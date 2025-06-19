@@ -2703,4 +2703,25 @@ begin
 end;
 
 {$endif ndef HAS_MEMORYMANAGER}
+
+procedure HeapMinimize; { Here because is not present as a field of MemoryManager and depends on HeapInc. }
+{$ifndef HAS_MEMORYMANAGER}
+var
+  ts: HeapInc.pThreadState;
+begin
+  ts := @HeapInc.thisTs;
+{$ifdef FPC_HAS_FEATURE_THREADING}
+  if Assigned(ts^.outgoingToFree) then
+    ts^.FlushOutgoingToFree;
+  if Assigned(ts^.incomingToFree) then
+    ts^.FlushIncomingToFree;
+{$endif FPC_HAS_FEATURE_THREADING}
+  ts^.FreeEmptyArenas;
+  ts^.ReplaceFreeOS1(nil);
+end;
+{$else HAS_MEMORYMANAGER}
+begin
+end;
+{$endif HAS_MEMORYMANAGER}
+
 {$endif FPC_HAS_FEATURE_HEAP}
