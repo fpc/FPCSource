@@ -1502,15 +1502,14 @@ unit scandir;
         var
           sym: ttypesym;
           value: tdynset;
+          bytes: array[0..sizeof(trtti_visibilities)-1] of byte;
         begin
           result:=[];
           sym:=search_system_type('TVISIBILITYCLASSES');
           if current_scanner.readpreprocset(tsetdef(sym.typedef),value,'RTTI') then
             begin
-              if length(value)>=sizeof(trtti_visibilities) then
-                result:=prtti_visibilities(@value[0])^
-              else
-                result:=[];
+              value.GetBytes(bytes);
+              result:=prtti_visibilities(@bytes[0])^;
             end;
         end;
 

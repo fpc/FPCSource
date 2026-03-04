@@ -608,9 +608,9 @@ implementation
              constsethi:=pos;
             if pos<constsetlo then
              constsetlo:=pos;
-            if DynSetIn(constp.value_set,pos) then
+            if pos in constp.value_set then
               Message(parser_e_illegal_set_expr);
-            DynSetInclude(constp.value_set,pos);
+            constp.value_set.Include(pos);
           end;
 
       var

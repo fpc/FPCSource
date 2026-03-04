@@ -3247,13 +3247,10 @@ implementation
               size:=sym.constdef.size;
               while (i<size) do
                 begin
-                  if i<length(tdynset(sym.value.valueptr)) then
-                    b:=tdynset(sym.value.valueptr)[i]
-                  else
-                    b:=0;
+                  b:=tdynset(sym.value.valueptr).getbyte(i);
                   if (target_info.endian<>source_info.endian) then
                     b:=reverse_byte(b);
-		  current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_8bit(b));
+                  current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_8bit(b));
                   inc(i);
                 end;
             end;

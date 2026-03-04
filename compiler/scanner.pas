@@ -1149,7 +1149,7 @@ type
     constructor create_uint(v: qword);
     constructor create_bool(b: boolean);
     constructor create_str(const s: string);
-    constructor create_set(ns: tdynset);
+    constructor create_set(const ns: tdynset);
     constructor create_real(r: bestreal);
     class function try_parse_number(const s:string):texprvalue; static;
     class function try_parse_real(const s:string):texprvalue; static;
@@ -1220,7 +1220,7 @@ type
           end;
         constset:
           begin
-            tdynset(value.valueptr):=DynSetCopy(tdynset(c.value.valueptr));
+            tdynset(value.valueptr):=tdynset(c.value.valueptr);
           end;
         constguid:
           begin
@@ -1289,11 +1289,11 @@ type
       def:=strdef;
     end;
 
-  constructor texprvalue.create_set(ns: tdynset);
+  constructor texprvalue.create_set(const ns: tdynset);
     begin
       fillchar(value,sizeof(value),#0);
       consttyp:=constset;
-      tdynset(value.valueptr):=DynSetCopy(ns);
+      tdynset(value.valueptr):=ns;
       def:=setdef;
     end;
 
@@ -1372,9 +1372,9 @@ type
             end
           else
           if value.valueord.signed then
-            result:=texprvalue.create_bool(DynSetIn(tdynset(v.value.valueptr), value.valueord.svalue))
+            result:=texprvalue.create_bool(value.valueord.svalue in tdynset(v.value.valueptr))
           else
-            result:=texprvalue.create_bool(DynSetIn(tdynset(v.value.valueptr), value.valueord.uvalue));
+            result:=texprvalue.create_bool(value.valueord.uvalue in tdynset(v.value.valueptr));
         end;
         _OP_NOT:
         begin
@@ -1630,7 +1630,7 @@ type
 
   function texprvalue.asSet: tdynset;
     begin
-      result:=DynSetCopy(tdynset(value.valueptr));
+      result:=tdynset(value.valueptr);
     end;
 
   function texprvalue.asStr: String;
@@ -1649,7 +1649,7 @@ type
           begin
             result:=',';
             for b:=0 to 255 do
-              if DynSetIn(tdynset(value.valueptr), b) then
+              if b in tdynset(value.valueptr) then
                 result:=result+tostr(b)+',';
           end;
         { error values }
@@ -1672,7 +1672,7 @@ type
         constreal :
           dispose(pbestreal(value.valueptr));
         constset :
-          tdynset(value.valueptr):=nil;
+          tdynset(value.valueptr).Clear; { Or Finalize(). }
         constguid :
           dispose(pguid(value.valueptr));
         constnil,
@@ -2477,7 +2477,7 @@ type
            else if current_scanner.preproc_token = _LECKKLAMMER then
              begin
                preproc_consume(_LECKKLAMMER);
-               ns:=nil;
+               ns:=TDynSet.Empty;
                read_next:=false;
                while (current_scanner.preproc_token in [_ID,_INTCONST]) or read_next do
                begin
@@ -2492,13 +2492,13 @@ type
                      break;
                    end;
                  { reject duplicate enums in the set }
-                 if DynSetIn(ns, exprvalue.asInt) then
+                 if exprvalue.asInt in ns then
                    begin
                      Message1(sym_e_duplicate_id,current_scanner.preproc_pattern);
                      result:=texprvalue.create_error;
                      break;
                    end;
-                 DynSetInclude(ns,exprvalue.asInt);
+                 ns.Include(exprvalue.asInt);
                  if current_scanner.preproc_token = _COMMA then
                    begin
                      preproc_consume(_COMMA);

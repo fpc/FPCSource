@@ -2934,6 +2934,7 @@ implementation
          pc : pchar;
          pw : tcompilerwidestring;
          i  : longint;
+         tmpset : array[0..31] of byte;
 
          procedure do_widestring_const;
          var
@@ -3001,8 +3002,8 @@ implementation
            constset :
              begin
                ppufile.getderef(constdefderef);
-               setlength(tdynset(value.valueptr),32);
-               ppufile.getset(tdynset(value.valueptr));
+               ppufile.getset(tmpset);
+               tdynset(value.valueptr).SetBytes(tmpset);
              end;
            constguid :
              begin
@@ -3036,7 +3037,7 @@ implementation
           constreal :
             dispose(pbestreal(value.valueptr));
           constset :
-            tdynset(value.valueptr):=nil;
+            tdynset(value.valueptr).Clear; { Or Finalize(). }
           constguid :
             dispose(pguid(value.valueptr));
         end;
@@ -3086,8 +3087,6 @@ implementation
 
     var
       tmpset: array[0..31] of byte;
-      setlen,
-      i: longint;
 
       begin
          inherited ppuwrite(ppufile);
@@ -3130,15 +3129,9 @@ implementation
              begin
                ppufile.putderef(constdefderef);
                { the ppu format supports only sets up to 256 elements }
-               setlen:=length(tdynset(value.valueptr));
-               for i:=sizeof(tmpset) to setlen-1 do
-                 if tdynset(value.valueptr)[i]<>0 then
-                   internalerror(2026102302);
-               if setlen>sizeof(tmpset) then
-                 setlen:=sizeof(tmpset);
-               fillchar(tmpset,sizeof(tmpset),0);
-               if setlen>0 then
-                 move(tdynset(value.valueptr)[0],tmpset[0],setlen);
+               if tdynset(value.valueptr).GetCount>256 then
+                 internalerror(2026102302);
+               tdynset(value.valueptr).GetBytes(tmpset);
                ppufile.putset(tmpset);
              end;
            constguid :

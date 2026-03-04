@@ -267,7 +267,7 @@ implementation
           begin
             wc:=0;
             for bit:=0 to 15 do
-              if DynSetIn(value_set, i*16+bit) then
+              if i*16+bit in value_set then
                 wc:=wc or (1 shl (15-bit));
             { don't add trailing zeroes }
             if wc=0 then
@@ -290,7 +290,7 @@ implementation
       var
         mp: tnode;
       begin
-        if DynSetIsEmpty(value_set) then
+        if value_set.IsEmpty then
           begin
             mp:=cloadvmtaddrnode.create(ctypenode.create(java_jubitset));
             result:=ccallnode.createinternmethod(mp,'CREATE',nil);
@@ -446,7 +446,7 @@ implementation
       begin
         { add a read-only typed constant }
         ps:=nil;
-        tdynset(ps):=DynSetCopy(value_set);
+        tdynset(ps):=value_set;
         csym:=cconstsym.create_ptr('_$setconst'+tostr(current_module.symlist.count),constset,ps,resultdef);
         csym.visibility:=vis_private;
         include(csym.symoptions,sp_internal);
@@ -465,17 +465,17 @@ implementation
         result:=true;
         { find first element in set }
         while (i<=255) and
-              not DynSetIn(value_set, i) do
+              not (i in value_set) do
           inc(i);
         start:=i;
         { go to end of the run }
         while (i<=255) and
-              DynSetIn(value_set, i) do
+              (i in value_set) do
           inc(i);
         len:=i-start;
         { rest must be unset }
         while (i<=255) and
-              not DynSetIn(value_set, i) do
+              (i in value_set) do
           inc(i);
         if i<>256 then
           result:=false;

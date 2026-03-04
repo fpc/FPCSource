@@ -1562,42 +1562,42 @@ const
              case nodetype of
                addn :
                  begin
-                   resultset:=DynSetUnionF(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
+                   resultset:=tsetconstnode(right).value_set+tsetconstnode(left).value_set;
                    t:=csetconstnode.create(@resultset,resultdef);
                  end;
                 muln :
                   begin
-                    resultset:=DynSetIntersectF(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
+                    resultset:=tsetconstnode(right).value_set*tsetconstnode(left).value_set;
                     t:=csetconstnode.create(@resultset,resultdef);
                   end;
                subn :
                   begin
-                    resultset:=DynSetDiffF(tsetconstnode(left).value_set, tsetconstnode(right).value_set);
-                            t:=csetconstnode.create(@resultset,resultdef);
+                    resultset:=tsetconstnode(left).value_set-tsetconstnode(right).value_set;
+                    t:=csetconstnode.create(@resultset,resultdef);
                   end;
                symdifn :
                   begin
-                    resultset:=DynSetSymDifF(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
-                        t:=csetconstnode.create(@resultset,resultdef);
+                    resultset:=tsetconstnode(right).value_set><tsetconstnode(left).value_set;
+                    t:=csetconstnode.create(@resultset,resultdef);
                   end;
                unequaln :
                   begin
-                    b:=not DynSetEqual(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
+                    b:=tsetconstnode(right).value_set<>tsetconstnode(left).value_set;
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                equaln :
                   begin
-                    b:=DynSetEqual(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
+                    b:=tsetconstnode(right).value_set=tsetconstnode(left).value_set;
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                lten :
                   begin
-                    b:=DynSetSubset(tsetconstnode(left).value_set, tsetconstnode(right).value_set);
+                    b:=tsetconstnode(left).value_set<=tsetconstnode(right).value_set;
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                gten :
                   begin
-                    b:=DynSetSubset(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
+                    b:=tsetconstnode(right).value_set<=tsetconstnode(left).value_set;
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                 else
@@ -5063,8 +5063,8 @@ const
                  if not(might_have_sideeffects(varsetnode)) then
                    begin
                      result:=nil;
-                     for i:=0 to length(constsetnode.value_set)*8-1 do
-                       if DynSetIn(constsetnode.value_set, i) then
+                     for i:=0 to constsetnode.value_set.GetCount-1 do
+                       if i in constsetnode.value_set then
                          begin
                            tempn:=cinnode.create(cordconstnode.create(i,tsetdef(constsetnode.resultdef).elementdef,false),varsetnode.getcopy);
                            if assigned(result) then

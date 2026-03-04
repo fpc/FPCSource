@@ -143,7 +143,7 @@ implementation
            setconstn :
              begin
                ps:=nil;
-               tdynset(ps):=DynSetCopy(tsetconstnode(p).value_set);
+               tdynset(ps):=tsetconstnode(p).value_set;
                hp:=cconstsym.create_ptr(orgname,constset,ps,p.resultdef);
              end;
            pointerconstn :

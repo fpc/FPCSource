@@ -176,13 +176,13 @@ interface
           function pass_1 : tnode;override;
           function pass_typecheck:tnode;override;
           function docompare(p: tnode) : boolean; override;
-          function elements : AInt;
+          function elements : AInt; inline;
           function low : AInt;
           function high : AInt;
           function emit_data(tcb:ttai_typedconstbuilder):sizeint;
           function getbyte(idx: integer): byte; inline;
           { first four bytes of the set in host byte order }
-          function getcardinal: cardinal;
+          function getcardinal: cardinal; inline;
        end;
        tsetconstnodeclass = class of tsetconstnode;
 
@@ -326,7 +326,7 @@ implementation
     function is_emptyset(p : tnode):boolean;
       begin
         is_emptyset:=(p.nodetype=setconstn) and
-                     DynSetIsEmpty(Tsetconstnode(p).value_set);
+                     Tsetconstnode(p).value_set.IsEmpty;
       end;
 
 
@@ -1403,42 +1403,37 @@ implementation
          inherited create(setconstn,nil);
          typedef:=def;
          if assigned(s) then
-           value_set:=DynSetCopy(s^)
-         else
-           value_set:=nil;
+           value_set:=s^;
       end;
 
 
     destructor tsetconstnode.destroy;
       begin
-        value_set:=nil;
         inherited destroy;
       end;
 
 
     constructor tsetconstnode.ppuload(t:tnodetype;ppufile:tcompilerppufile);
+      var
+        tmpset: array[0..31] of byte;
       begin
         inherited ppuload(t,ppufile);
         ppufile.getderef(typedefderef);
-        setlength(value_set,32);
-        ppufile.getset(value_set);
+        ppufile.getset(tmpset);
+        value_set.SetBytes(tmpset);
       end;
 
 
     procedure tsetconstnode.ppuwrite(ppufile:tcompilerppufile);
       var
         tmpset: array[0..31] of byte;
-        i: longint;
       begin
         inherited ppuwrite(ppufile);
         ppufile.putderef(typedefderef);
         { the ppu format supports only sets up to 256 elements }
-        for i:=sizeof(tmpset) to length(value_set)-1 do
-          if value_set[i]<>0 then
-            internalerror(2026102301);
-        fillchar(tmpset,sizeof(tmpset),0);
-        if length(value_set)>0 then
-          move(value_set[0],tmpset[0],min(length(value_set),32));
+        if value_set.GetCount>256 then
+          internalerror(2026102301);
+        value_set.GetBytes(tmpset);
         ppufile.putset(tmpset);
       end;
 
@@ -1457,8 +1452,6 @@ implementation
       end;
 
     procedure tsetconstnode.adjustforsetbase;
-      var
-        i, diff: longint;
       begin
         { Internally, the compiler stores all sets with setbase 0, so we have }
         { to convert the set to its actual format in case setbase<>0 when     }
@@ -1467,19 +1460,7 @@ implementation
           begin
             if (tsetdef(resultdef).setbase and 7)<>0 then
               internalerror(2007091501);
-            diff:=tsetdef(resultdef).setbase div 8;
-            DynSetExpand(value_set,(tsetdef(resultdef).size-1+diff)*8+7);
-            { This is endian-neutral in the new set format: in both cases, }
-            { the first byte contains the first elements of the set.       }
-            { Since the compiler/base rtl cannot contain packed sets before }
-            { they work for big endian, it's no problem that the code below }
-            { is wrong for the old big endian set format (setbase cannot be }
-            { <>0 with non-packed sets).                                    }
-            for i:=0 to tsetdef(resultdef).size-1 do
-              begin
-                value_set[i]:=value_set[i+diff];
-                value_set[i+diff]:=0;
-              end;
+            value_set.ShiftDown(tsetdef(resultdef).setbase);
           end;
       end;
 
@@ -1489,7 +1470,7 @@ implementation
          n : tsetconstnode;
       begin
          n:=tsetconstnode(inherited dogetcopy);
-         n.value_set:=DynSetCopy(value_set);
+         n.value_set:=value_set;
          n.typedef := typedef;
          n.lab_set:=lab_set;
          dogetcopy:=n;
@@ -1516,19 +1497,13 @@ implementation
     function tsetconstnode.docompare(p: tnode): boolean;
       begin
         docompare:=(inherited docompare(p)) and
-                   DynSetEqual(value_set,Tsetconstnode(p).value_set);
+                   (value_set=Tsetconstnode(p).value_set);
       end;
 
 
     function tsetconstnode.elements : AInt;
-      var
-        i : longint;
       begin
-        result:=0;
-        if length(value_set)=0 then
-          exit;
-        for i:=0 to min(tsetdef(resultdef).size,length(value_set))-1 do
-          result:=result+PopCnt(value_set[i]);
+        result:=value_set.PopCount;
       end;
 
 
@@ -1537,12 +1512,10 @@ implementation
         i: ASizeInt;
       begin
         result:=0;
-        if length(value_set)=0 then
-          exit;
         i:=0;
         while i<=tsetdef(resultdef).setmax do
           begin
-            if DynSetIn(value_set,i) then
+            if i in value_set then
               begin
                 result:=i;
                 exit;
@@ -1557,12 +1530,10 @@ implementation
         i: ASizeInt;
       begin
         result:=0;
-        if length(value_set)=0 then
-          exit;
         i:=tsetdef(resultdef).setmax;
         while i>=tsetdef(resultdef).setbase do
           begin
-            if DynSetIn(value_set,i) then
+            if i in value_set then
               begin
                 result:=i;
                 exit;
@@ -1621,18 +1592,13 @@ implementation
 
     function tsetconstnode.getbyte(idx: integer): byte;
       begin
-        if (idx>=0) and (idx<length(value_set)) then
-          result:=value_set[idx]
-        else
-          result:=0;
+        result:=value_set.getbyte(idx);
       end;
 
 
     function tsetconstnode.getcardinal: cardinal;
       begin
-        result:=0;
-        if length(value_set)>0 then
-          move(value_set[0],result,min(length(value_set),sizeof(result)));
+        result:=value_set.getcardinal;
       end;
 
 

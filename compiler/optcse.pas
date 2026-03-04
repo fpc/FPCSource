@@ -282,7 +282,7 @@ unit optcse;
 
               { short boolean evaluation might skip the right side of n in nested nodes }
               for i:=rightstart to plists(arg)^.nodelist.count-1 do
-                DynSetInclude(maybeskipped,i);
+                maybeskipped.Include(i);
             end
           else
             begin
@@ -292,8 +292,8 @@ unit optcse;
                 collected from such skipped right sides must therefore not be
                 available while collecting the right side of n }
               for i:=firstleftend to rightstart-1 do
-                if DynSetIn(maybeskipped,i) then
-                  DynSetExclude(plists(arg)^.avail,i);
+                if i in maybeskipped then
+                  plists(arg)^.avail.Exclude(i);
 
               { We can only collect the right nodes after excluding the left
                 side so newer entries don't reference them }
@@ -410,7 +410,7 @@ unit optcse;
             plists(arg)^.equalto.Add(pointer(-1));
 
             newindex:=plists(arg)^.nodelist.count-1;
-            DynSetInclude(plists(arg)^.avail,newindex);
+            plists(arg)^.avail.Include(newindex);
 
             if newindex>high(plists(arg)^.hashes) then
               begin
@@ -426,7 +426,7 @@ unit optcse;
             while i<>-1 do
               begin
                 next:=plists(arg)^.nextinbucket[i];
-                if (plists(arg)^.hashes[i]=hash) and DynSetIn(plists(arg)^.avail,i) and
+                if (plists(arg)^.hashes[i]=hash) and (i in plists(arg)^.avail) and
                   tnode(plists(arg)^.nodelist[i]).isequal(n) then
                   begin
                     { use always the first occurrence }
@@ -443,7 +443,7 @@ unit optcse;
                   end
                 { an entry never gets available again, so remove the unavailable ones
                   from the bucket to keep the search fast }
-                else if not(DynSetIn(plists(arg)^.avail,i)) then
+                else if not(i in plists(arg)^.avail) then
                   begin
                     if prev=-1 then
                       plists(arg)^.bucketfirst[bucket]:=next
@@ -473,14 +473,14 @@ unit optcse;
           as unavailable }
         if doshortbooleval(n) and is_boolean(taddnode(n).left.resultdef) then
           begin
-            SetLength(maybeskipped,0);
+            maybeskipped.Clear;
             firstleftend:=high(longint);
             recurseintobooleanchain(n.nodetype,n);
 
             { Exclude tge nodes from the chain if there's a chance they'll be skipped }
             for i:=firstleftend to plists(arg)^.nodelist.count-1 do
-              if DynSetIn(maybeskipped,i) then
-                DynSetExclude(plists(arg)^.avail,i);
+              if i in maybeskipped then
+                plists(arg)^.avail.Exclude(i);
 
             result:=fen_norecurse_false;
           end;

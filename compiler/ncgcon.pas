@@ -432,15 +432,15 @@ implementation
     procedure tcgsetconstnode.handlevarsetconst;
       var
          entry       : PHashSetItem;
+         bytes       : array of byte;
       begin
         location_reset_ref(location,LOC_CREFERENCE,OS_NO,const_align(8),[]);
         { const already used ? }
         if not assigned(lab_set) then
           begin
-            { ensure value_set has at least resultdef.size bytes for hashing }
-            if length(value_set)<resultdef.size then
-              DynSetExpand(value_set, resultdef.size*8-1);
-            entry := current_asmdata.ConstPools[sp_varsets].FindOrAdd(@value_set[0], resultdef.size);
+            SetLength(bytes,resultdef.size);
+            value_set.GetBytes(bytes);
+            entry := current_asmdata.ConstPools[sp_varsets].FindOrAdd(pointer(bytes), resultdef.size);
 
              { :-(, we must generate a new entry }
              if not assigned(entry^.Data) then

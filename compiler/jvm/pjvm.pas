@@ -652,7 +652,7 @@ implementation
                   conststr:='[';
                   first:=true;
                   for i:=0 to 255 do
-                    if DynSetIn(tdynset(csym.value.valueptr), i) then
+                    if i in tdynset(csym.value.valueptr) then
                       begin
                         if not first then
                           conststr:=conststr+',';

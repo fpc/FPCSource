@@ -232,13 +232,13 @@ implementation
               begin
                 for i := 0 to tenumdef(psd.elementdef).symtable.SymList.Count - 1 do
                   begin
-                    DynSetInclude(pcs^,tenumsym(tenumdef(psd.elementdef).symtable.SymList[i]).value);
+                    pcs^.Include(tenumsym(tenumdef(psd.elementdef).symtable.SymList[i]).value);
                   end;
               end;
             orddef :
               begin
                 for i:=int64(torddef(psd.elementdef).low) to int64(torddef(psd.elementdef).high) do
-                  DynSetInclude(pcs^,i);
+                  pcs^.Include(i);
               end;
             else
               internalerror(2019050516);
@@ -337,7 +337,7 @@ implementation
          { empty set then return false }
          if not assigned(tsetdef(right.resultdef).elementdef) or
             ((right.nodetype = setconstn) and
-             DynSetIsEmpty(tsetconstnode(right).value_set)) then
+             tsetconstnode(right).value_set.IsEmpty) then
           begin
             t:=cordconstnode.create(0,pasbool1type,false);
             typecheckpass(t);
@@ -366,10 +366,10 @@ implementation
                  { value > high(longint) if we don't take the signedness    }
                  { into account                                             }
                  if Tordconstnode(left).value.signed then
-                   t:=cordconstnode.create(byte(DynSetIn(Tsetconstnode(right).value_set, tordconstnode(left).value.svalue)),
+                   t:=cordconstnode.create(byte(tordconstnode(left).value.svalue in Tsetconstnode(right).value_set),
                      pasbool1type,true)
                  else
-                   t:=cordconstnode.create(byte(DynSetIn(Tsetconstnode(right).value_set, tordconstnode(left).value.uvalue)),
+                   t:=cordconstnode.create(byte(tordconstnode(left).value.uvalue in Tsetconstnode(right).value_set),
                      pasbool1type,true);
                  typecheckpass(t);
                  result:=t;

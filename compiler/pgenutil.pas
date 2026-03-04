@@ -233,12 +233,12 @@ uses
           setconstn:
             begin
               ps:=nil;
-              tdynset(ps):=DynSetCopy(tsetconstnode(node).value_set);
+              tdynset(ps):=tsetconstnode(node).value_set;
               sym:=cconstsym.create_ptr(undefinedname,constset,ps,fromdef);
               setdef:=tsetdef(tsetconstnode(node).resultdef);
               prettyname:='[';
               for i := setdef.setbase to setdef.setmax do
-                if DynSetIn(tsetconstnode(node).value_set, i) then
+                if i in tsetconstnode(node).value_set then
                   begin
                     if setdef.elementdef.typ=enumdef then
                       enumsym:=tenumdef(setdef.elementdef).int2enumsym(i)

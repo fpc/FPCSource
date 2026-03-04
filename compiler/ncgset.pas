@@ -147,9 +147,9 @@ implementation
         code is for littlesize also smaller when more compares are used }
       if is_small then
         maxcompares:=3;
-      maxelem:=length(Aset)*8-1;
+      maxelem:=Aset.GetCount-1;
       for i:=0 to maxelem do
-        if DynSetIn(Aset, i) then
+        if i in Aset then
           begin
             if (numparts=0) or (i<>setparts[numparts].stop+1) then
               begin
