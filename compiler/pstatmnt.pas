@@ -1464,7 +1464,7 @@ implementation
         old_block_type : tblock_type;
         excepTSymtable : TSymtable;
         oldcurrent_exceptblock: integer;
-        filepostry : tfileposinfo;
+        filepostry,filepos_fin : tfileposinfo;
       begin
         p_default:=nil;
         p_specific:=nil;
@@ -1498,6 +1498,7 @@ implementation
           end;
         p_try_block:=cblocknode.create(first);
 
+        filepos_fin:=current_filepos;
         if try_to_consume(_FINALLY) then
           begin
             inc(exceptblockcounter);
@@ -1505,6 +1506,7 @@ implementation
             p_finally_block:=statements_til_end;
             result:=ctryfinallynode.create(p_try_block,p_finally_block);
             result.fileinfo:=filepostry;
+            ttryfinallynode(result).fileinfo_fin:=filepos_fin;
           end
         else
           begin

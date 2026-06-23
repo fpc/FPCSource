@@ -943,6 +943,7 @@ implementation
 
             current_filepos:=entrypos;
             wrappedbody:=ctryfinallynode.create_implicit(code,finalcode);
+            ttryfinallynode(wrappedbody).fileinfo_fin:=exitpos;
             { afterconstruction must be called after finalizetemps, because it
                has to execute after the temps have been finalised in case of a
                refcounted class (afterconstruction decreases the refcount

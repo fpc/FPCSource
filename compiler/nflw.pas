@@ -30,7 +30,7 @@ interface
       cclasses,
       node,cpubase,
       symconst,symtype,symbase,symdef,symsym,
-      optloop;
+      optloop,globtype;
 
     type
        { flags used by loop nodes }
@@ -246,6 +246,8 @@ interface
        ttryfinallynode = class(ttertiarynode)
           implicitframe : boolean;
           dfaedges : array[ttryfinallyedge] of tnode;
+          fileinfo_fin  : tfileposinfo;
+          fileinfo_end  : tfileposinfo;
           constructor create(l,r:tnode);virtual;reintroduce;
           constructor create_implicit(l,r:tnode);virtual;
           destructor destroy;override;
@@ -306,7 +308,7 @@ interface
 implementation
 
     uses
-      globtype,systems,constexp,compinnr,
+      systems,constexp,compinnr,
       cutils,verbose,globals,ppu,
       symtable,paramgr,defcmp,defutil,htypechk,pass_1,
       ncal,nadd,ncon,nmem,nld,ncnv,nbas,nutils,ninl,nset,ngenutil,
@@ -2831,6 +2833,8 @@ implementation
         inherited create(tryfinallyn,l,r,nil);
         third:=nil;
         implicitframe:=false;
+        fileinfo_fin:=current_filepos;
+        fileinfo_end := current_filepos;
       end;
 
 
@@ -2839,6 +2843,8 @@ implementation
         inherited create(tryfinallyn,l,r,nil);
         third:=nil;
         implicitframe:=true;
+        fileinfo_fin:=current_filepos;
+        fileinfo_end := current_filepos;
       end;
 
 
@@ -2935,6 +2941,7 @@ implementation
        begin
          result:=inherited dogetcopy;
          ttryfinallynode(result).implicitframe:=implicitframe;
+         ttryfinallynode(result).fileinfo_fin:=fileinfo_fin;
          fillchar(ttryfinallynode(result).dfaedges,sizeof(dfaedges),0);
        end;
 
