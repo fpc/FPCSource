@@ -225,6 +225,8 @@ interface
        traisenodeclass = class of traisenode;
 
        ttryexceptnode = class(tloopnode)
+          fileinfo_except  : tfileposinfo;
+          fileinfo_end  : tfileposinfo;
           constructor create(l,r,_t1 : tnode);virtual;reintroduce;
           function pass_typecheck:tnode;override;
           function pass_1 : tnode;override;
@@ -2773,6 +2775,8 @@ implementation
     constructor ttryexceptnode.create(l,r,_t1 : tnode);
       begin
          inherited create(tryexceptn,l,r,_t1,nil);
+         fileinfo_except := current_filepos;
+         fileinfo_end := current_filepos;
       end;
 
 
