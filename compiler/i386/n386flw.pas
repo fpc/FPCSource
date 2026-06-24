@@ -218,6 +218,7 @@ function ti386tryfinallynode.pass_1: tnode;
 function ti386tryfinallynode.dogetcopy: tnode;
   var
     n: ti386tryfinallynode;
+    oldpos: tfileposinfo;
   begin
     n:=ti386tryfinallynode(inherited dogetcopy);
     if target_info.system=system_i386_win32 then
@@ -234,7 +235,10 @@ function ti386tryfinallynode.dogetcopy: tnode;
         if assigned(finalizepi.code) then
           begin
             n.finalizepi.code:=finalizepi.code.getcopy;
+            oldpos:=current_filepos;
+            current_filepos:=fileinfo_fin;
             n.right:=ccallnode.create(nil,tprocsym(n.finalizepi.procdef.procsym),nil,nil,[],nil);
+            current_filepos:=oldpos;
             firstpass(n.right);
           end;
       end;
@@ -242,6 +246,8 @@ function ti386tryfinallynode.dogetcopy: tnode;
   end;
 
 function ti386tryfinallynode.simplify(forinline: boolean): tnode;
+  var
+    oldpos: tfileposinfo;
   begin
     result:=inherited simplify(forinline);
     if (target_info.system<>system_i386_win32) then
@@ -252,7 +258,10 @@ function ti386tryfinallynode.simplify(forinline: boolean): tnode;
       begin
         finalizepi.code:=right;
         foreachnodestatic(right,@copy_parasize,finalizepi);
+        oldpos:=current_filepos;
+        current_filepos:=fileinfo_fin;
         right:=ccallnode.create(nil,tprocsym(finalizepi.procdef.procsym),nil,nil,[],nil);
+        current_filepos:=oldpos;
         firstpass(right);
         { For implicit frames, no actual code is available at this time,
           it is added later in assembler form. So store the nested procinfo
@@ -311,6 +320,7 @@ procedure ti386tryfinallynode.pass_generate_code;
     oldflowcontrol,tryflowcontrol : tflowcontrol;
     is_safecall: boolean;
     sym : tasmsymbol;
+    oldpos: tfileposinfo;
   begin
     if (target_info.system<>system_i386_win32) then
       begin
@@ -392,8 +402,9 @@ procedure ti386tryfinallynode.pass_generate_code;
           exit;
       end;
 
-    { don't generate line info for internal cleanup }
-    current_asmdata.CurrAsmList.concat(tai_marker.create(mark_NoLineInfoStart));
+    oldpos:=current_filepos;
+    current_filepos:=fileinfo_fin;
+    { internal cleanup }
 
     cg.a_label(current_asmdata.CurrAsmList,finallylabel);
     emit_scope_end;
@@ -408,12 +419,12 @@ procedure ti386tryfinallynode.pass_generate_code;
       end;
 
     { end cleanup }
-    current_asmdata.CurrAsmList.concat(tai_marker.create(mark_NoLineInfoEnd));
 
     { generate finally code as a separate procedure }
     { !!! this resets flowcontrol, how to check flow away? }
     if not implicitframe then
       tcgprocinfo(current_procinfo).generate_exceptfilter(tcgprocinfo(finalizepi));
+    current_filepos:=oldpos;
 
     flowcontrol:=[fc_inflowcontrol];
     { right is a call to finalizer procedure }
@@ -426,37 +437,43 @@ procedure ti386tryfinallynode.pass_generate_code;
     if codegenerror then
       exit;
 
-    { don't generate line info for internal cleanup }
-    current_asmdata.CurrAsmList.concat(tai_marker.create(mark_NoLineInfoStart));
+    { merge line info for internal cleanup to finally block }
 
     if not implicitframe then
       begin
+        current_filepos:=fileinfo_fin;
         if tryflowcontrol*[fc_exit,fc_break,fc_continue]<>[] then
           cg.a_jmp_always(current_asmdata.CurrAsmList,endfinallylabel);
         { do some magic for exit,break,continue in the try block }
         if fc_exit in tryflowcontrol then
           begin
+            current_filepos:=fileinfo_fin;
             cg.a_label(current_asmdata.CurrAsmList,exitfinallylabel);
             cg.g_call(current_asmdata.CurrAsmList,'_FPC_leave');
+            current_filepos:=fileinfo_end;
             cg.a_jmp_always(current_asmdata.CurrAsmList,oldCurrExitLabel);
           end;
         if fc_break in tryflowcontrol then
           begin
+            current_filepos:=fileinfo_fin;
             cg.a_label(current_asmdata.CurrAsmList,breakfinallylabel);
             cg.g_call(current_asmdata.CurrAsmList,'_FPC_leave');
+            current_filepos:=fileinfo_end;
             cg.a_jmp_always(current_asmdata.CurrAsmList,oldBreakLabel);
           end;
         if fc_continue in tryflowcontrol then
           begin
+            current_filepos:=fileinfo_fin;
             cg.a_label(current_asmdata.CurrAsmList,continuefinallylabel);
             cg.g_call(current_asmdata.CurrAsmList,'_FPC_leave');
+            current_filepos:=fileinfo_end;
             cg.a_jmp_always(current_asmdata.CurrAsmList,oldContinueLabel);
           end;
       end;
+    current_filepos:=fileinfo_end;
     cg.a_label(current_asmdata.CurrAsmList,endfinallylabel);
 
     { end cleanup }
-    current_asmdata.CurrAsmList.concat(tai_marker.create(mark_NoLineInfoEnd));
 
     current_procinfo.CurrExitLabel:=oldCurrExitLabel;
     if assigned(current_procinfo.CurrBreakLabel) then
