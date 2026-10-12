@@ -80,18 +80,20 @@ unit cgcpu;
     procedure tcgrv32.init_register_allocators;
       begin
         inherited init_register_allocators;
+        { x3 (gp) and x4 (tp) are not allocatable: the psABI reserves them
+          for the global and thread pointer, the startup code sets gp, and
+          interrupt entry code (hardware stacking or a software prologue)
+          does not save them }
         if CPURV_HAS_16REGISTERS in cpu_capabilities[current_settings.cputype] then
           rg[R_INTREGISTER]:=trgintcpu.create(R_INTREGISTER,R_SUBWHOLE,
             [RS_X10,RS_X11,RS_X12,RS_X13,RS_X14,RS_X15,
              RS_X5,RS_X6,RS_X7,
-             RS_X3,RS_X4,
              RS_X9],first_int_imreg,[])
         else
           rg[R_INTREGISTER]:=trgintcpu.create(R_INTREGISTER,R_SUBWHOLE,
             [RS_X10,RS_X11,RS_X12,RS_X13,RS_X14,RS_X15,RS_X16,RS_X17,
              RS_X31,RS_X30,RS_X29,RS_X28,
              RS_X5,RS_X6,RS_X7,
-             RS_X3,RS_X4,
              RS_X9,RS_X27,RS_X26,RS_X25,RS_X24,RS_X23,RS_X22,
              RS_X21,RS_X20,RS_X19,RS_X18],first_int_imreg,[]);
 
