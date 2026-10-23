@@ -1458,6 +1458,7 @@ unit cgcpu;
       var
         len : tcgint;
         href : treference;
+        tmpreg : tregister;
       begin
         { cgpara.size=OS_NO requires a copy on the stack }
         if use_push(cgpara) then
@@ -1468,7 +1469,16 @@ unit cgcpu;
                 cgpara.check_simple_location;
                 len:=align(cgpara.intsize,cgpara.alignment);
                 g_stackpointer_alloc(list,len);
-                reference_reset_base(href,NR_STACK_POINTER_REG,0,ctempposinvalid,4,[]);
+                { Address the copy through a copy of SP, not SP itself:
+                  g_concatcopy may call FPC_MOVE, whose parameters are
+                  pushed, so SP moves before the destination address is
+                  taken. Don't use a_load_reg_reg, that will add a move
+                  instruction that can confuse the reg allocator. }
+                tmpreg:=getaddressregister(list);
+                list.concat(taicpu.op_reg_reg(A_MOV,S_W,NR_STACK_POINTER_REG,tmpreg));
+                reference_reset_base(href,tmpreg,0,ctempposinvalid,2,[]);
+                if not segment_regs_equal(NR_SS,NR_DS) then
+                  href.segment:=NR_SS;
                 g_concatcopy(list,r,href,len);
               end
             else
