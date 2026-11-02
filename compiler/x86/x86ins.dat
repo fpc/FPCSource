@@ -102,12 +102,14 @@ mem,reg16             \1\x63\101                      286,PROT,SM,NOX86_64
 (Ch_Rop1, Ch_Rop2)
 reg16|32,mem          \320\1\x62\110                  186,NOX86_64
 
+; BSF/BSR dest is read-write: a zero source leaves it unchanged and the
+; bit scan code generator relies on this to preload the no-bit-found value
 [BSF,bsfX]
-(Ch_Wop2, Ch_Rop1, Ch_WZeroFlag, Ch_WUCarryFlag, Ch_WUOverflowFlag, Ch_WUSignFlag, Ch_WUAuxiliaryFlag, Ch_WUParityFlag)
+(Ch_RWop2, Ch_Rop1, Ch_WZeroFlag, Ch_WUCarryFlag, Ch_WUOverflowFlag, Ch_WUSignFlag, Ch_WUAuxiliaryFlag, Ch_WUParityFlag)
 reg16|32|64,regmem    \320\2\x0F\xBC\110              386,SM
 
 [BSR,bsrX]
-(Ch_Wop2, Ch_Rop1, Ch_WZeroFlag, Ch_WUCarryFlag, Ch_WUOverflowFlag, Ch_WUSignFlag, Ch_WUAuxiliaryFlag, Ch_WUParityFlag)
+(Ch_RWop2, Ch_Rop1, Ch_WZeroFlag, Ch_WUCarryFlag, Ch_WUOverflowFlag, Ch_WUSignFlag, Ch_WUAuxiliaryFlag, Ch_WUParityFlag)
 reg16|32|64,regmem    \320\2\x0F\xBD\110              386,SM
 
 [BSWAP,bswapX]
