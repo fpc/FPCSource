@@ -553,6 +553,14 @@ const
   tkernel_timespecs = array[0..1] of kernel_timespec;
 
   TTimespecArr = tkernel_timespecs;
+
+  { struct __kernel_itimerspec, used by the timer_*time64 system calls }
+  kernel_itimerspec = record
+    it_interval : kernel_timespec;
+    it_value    : kernel_timespec;
+  end;
+  tkernel_itimerspec = kernel_itimerspec;
+  pkernel_itimerspec = ^kernel_itimerspec;
 {$else FPC_USE_LIBC}
   TTimespecArr = array[0..1] of ttimespec;
 {$endif FPC_USE_LIBC}
