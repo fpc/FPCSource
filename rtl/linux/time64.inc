@@ -41,11 +41,13 @@ end;
 
 function time64_kts_to_timeval(const kts: kernel_timespec; tv: ptimeval): boolean;
 begin
+{$ifndef FPC_TIME_BITS64}
   if (kts.tv_sec<low(time_t)) or (kts.tv_sec>high(time_t)) then
     begin
       time64_seterrno(ESysEOVERFLOW);
       exit(false);
     end;
+{$endif FPC_TIME_BITS64}
   if assigned(tv) then
     begin
       tv^.tv_sec:=time_t(kts.tv_sec);
@@ -55,7 +57,34 @@ begin
 end;
 
 
-{ timespec <-> struct __kernel_timespec }
+{$ifdef FPC_TIME_BITS64}
+
+{ timespec has the same layout as struct __kernel_timespec, so it can be
+  passed to the kernel directly. Only timeval has to be converted to
+  struct __kernel_old_timeval for the system calls without a time64 version. }
+
+function time64_timeval_to_old(const tv: timeval; var otv: kernel_old_timeval): boolean;
+begin
+  if (tv.tv_sec<low(kernel_old_time_t)) or (tv.tv_sec>high(kernel_old_time_t)) then
+    begin
+      time64_seterrno(ESysEOVERFLOW);
+      exit(false);
+    end;
+  otv.tv_sec:=kernel_old_time_t(tv.tv_sec);
+  otv.tv_usec:=clong(tv.tv_usec);
+  time64_timeval_to_old:=true;
+end;
+
+
+procedure time64_old_to_timeval(const otv: kernel_old_timeval; var tv: timeval); inline;
+begin
+  tv.tv_sec:=otv.tv_sec;
+  tv.tv_usec:=otv.tv_usec;
+end;
+
+{$else FPC_TIME_BITS64}
+
+{ timespec (32 bit time_t) <-> struct __kernel_timespec }
 
 { returns nil if ts is nil, else the address of kts }
 function time64_ts_to_kts(ts: ptimespec; var kts: kernel_timespec): pkernel_timespec; inline;
@@ -90,5 +119,7 @@ begin
     end;
   time64_kts_to_ts:=true;
 end;
+
+{$endif FPC_TIME_BITS64}
 
 {$endif FPC_LINUX_SYSCALL_TIME64}

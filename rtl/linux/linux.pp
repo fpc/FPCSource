@@ -977,6 +977,7 @@ end;
   the timeout must be converted, but only for the operations which use it as
   a time, for the others it is a value (e.g. val2 of FUTEX_CMP_REQUEUE). }
 function futex_time64(uaddr:pointer;op,val:cint;timeout:Ptimespec;addr2:pointer;val3:cint):cint;
+{$ifndef FPC_TIME_BITS64}
 const
   FUTEX_WAIT_BITSET_      = 9;
   FUTEX_WAIT_REQUEUE_PI_  = 11;
@@ -985,11 +986,14 @@ const
   FUTEX_CLOCK_REALTIME_   = 256;
 var
   kts : kernel_timespec;
+{$endif FPC_TIME_BITS64}
 begin
+{$ifndef FPC_TIME_BITS64}
   case op and not(FUTEX_PRIVATE_FLAG_ or FUTEX_CLOCK_REALTIME_) of
     FUTEX_WAIT,FUTEX_LOCK_PI,FUTEX_WAIT_BITSET_,FUTEX_WAIT_REQUEUE_PI_,FUTEX_LOCK_PI2_:
       timeout:=Ptimespec(time64_ts_to_kts(timeout,kts));
   end;
+{$endif FPC_TIME_BITS64}
   futex_time64:=do_syscall(syscall_nr_futex_time64,Tsysparam(uaddr),Tsysparam(op),Tsysparam(val),Tsysparam(timeout),
                            Tsysparam(addr2),Tsysparam(val3));
 end;
@@ -1143,7 +1147,28 @@ begin
   inotify_rm_watch:=do_SysCall(syscall_nr_inotify_rm_watch,tsysparam(fd),tsysparam(wd));
 end;
 
-{$if defined(FPC_LINUX_SYSCALL_TIME64)}
+{$if defined(FPC_TIME_BITS64)}
+{ timespec has the layout of struct __kernel_timespec }
+
+function clock_getres(clk_id : clockid_t; res : ptimespec) : cint;
+
+begin
+  clock_getres:=do_SysCall(syscall_nr_clock_getres_time64,tsysparam(clk_id),tsysparam(res));
+end;
+
+function clock_gettime(clk_id : clockid_t; tp: ptimespec) : cint;
+
+begin
+  clock_gettime:=do_SysCall(syscall_nr_clock_gettime64,tsysparam(clk_id),tsysparam(tp));
+end;
+
+function clock_settime(clk_id : clockid_t; tp : ptimespec) : cint;
+
+begin
+  clock_settime:=do_SysCall(syscall_nr_clock_settime64,tsysparam(clk_id),tsysparam(tp));
+end;
+
+{$elseif defined(FPC_LINUX_SYSCALL_TIME64)}
 
 function clock_getres(clk_id : clockid_t; res : ptimespec) : cint;
 var
@@ -1202,7 +1227,22 @@ begin
   timer_create:=do_SysCall(syscall_nr_timer_create,tsysparam(clk_id),tsysparam(sevp),tsysparam(timerid));
 end;
 
-{$if defined(FPC_LINUX_SYSCALL_TIME64)}
+{$if defined(FPC_TIME_BITS64)}
+{ itimerspec has the layout of struct __kernel_itimerspec }
+
+function timer_settime(timerid : timer_t; flags : cint; new_value : pitimerspec; old_value : pitimerspec) : cint;
+
+begin
+  timer_settime:=do_SysCall(syscall_nr_timer_settime64,tsysparam(timerid),tsysparam(flags),tsysparam(new_value),tsysparam(old_value));
+end;
+
+function timer_gettime(timerid : timer_t; curr_value : pitimerspec) : cint;
+
+begin
+  timer_gettime:=do_SysCall(syscall_nr_timer_gettime64,tsysparam(timerid),tsysparam(curr_value));
+end;
+
+{$elseif defined(FPC_LINUX_SYSCALL_TIME64)}
 
 function timer_settime(timerid : timer_t; flags : cint; new_value : pitimerspec; old_value : pitimerspec) : cint;
 var

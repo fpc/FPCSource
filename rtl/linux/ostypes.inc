@@ -561,6 +561,27 @@ const
   end;
   tkernel_itimerspec = kernel_itimerspec;
   pkernel_itimerspec = ^kernel_itimerspec;
+
+{$ifndef cpu64}
+  { struct __kernel_old_timeval: there is no time64 version of the system calls
+    using it (setitimer, getitimer, settimeofday, ...), so it stays 32 bit
+    even if time_t is 64 bit }
+  kernel_old_time_t = clong;
+
+  kernel_old_timeval = record
+    tv_sec  : kernel_old_time_t;
+    tv_usec : clong;
+  end;
+  tkernel_old_timeval = kernel_old_timeval;
+  pkernel_old_timeval = ^kernel_old_timeval;
+
+  kernel_old_itimerval = record
+    it_interval : kernel_old_timeval;
+    it_value    : kernel_old_timeval;
+  end;
+  tkernel_old_itimerval = kernel_old_itimerval;
+  pkernel_old_itimerval = ^kernel_old_itimerval;
+{$endif cpu64}
 {$else FPC_USE_LIBC}
   TTimespecArr = array[0..1] of ttimespec;
 {$endif FPC_USE_LIBC}
