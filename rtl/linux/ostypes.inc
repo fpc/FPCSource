@@ -491,11 +491,12 @@ type
   tiovec=iovec;
   piovec=^tiovec;
 
+  { CPU_SETSIZE = 1024 bits = 128 bytes, like in glibc }
   cpu_set_t = record
 {$ifdef CPU64}
     __bits : array[0..15] of culong;
 {$else CPU64}
-    __bits : array[0..0] of culong;
+    __bits : array[0..31] of culong;
 {$endif CPU64}
   end;
 
