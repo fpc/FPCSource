@@ -1165,7 +1165,7 @@ var
   tsa: Array[0..1] of timespec;
 begin
 {$ifdef USE_TIME64}
-  utimensat:=do_syscall(syscall_nr_utimensat_time64,dfd,TSysParam(path),TSysParam(@times),0);
+  utimensat:=do_syscall(syscall_nr_utimensat_time64,dfd,TSysParam(path),TSysParam(@times),TSysParam(flags));
   if (utimensat>=0) or (fpgeterrno<>ESysENOSYS) then
     exit;
   { try 32 bit fall back }
@@ -1173,9 +1173,9 @@ begin
   tsa[0].tv_nsec := times[0].tv_nsec;
   tsa[1].tv_sec := times[1].tv_sec;
   tsa[1].tv_nsec := times[1].tv_nsec;
-  utimensat:=do_syscall(syscall_nr_utimensat,dfd,TSysParam(path),TSysParam(@tsa),0);
+  utimensat:=do_syscall(syscall_nr_utimensat,dfd,TSysParam(path),TSysParam(@tsa),TSysParam(flags));
 {$else USE_TIME64}
-  utimensat:=do_syscall(syscall_nr_utimensat,dfd,TSysParam(path),TSysParam(@times),0);
+  utimensat:=do_syscall(syscall_nr_utimensat,dfd,TSysParam(path),TSysParam(@times),TSysParam(flags));
 {$endif USE_TIME64}
 end;
 
