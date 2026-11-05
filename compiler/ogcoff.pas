@@ -1363,6 +1363,9 @@ const pemagic : array[0..3] of byte = (
 {$if defined(arm) or defined(aarch64)}
         addend   : aint;
 {$endif arm or aarch64}
+{$ifdef aarch64}
+        ldstshift : longint;
+{$endif aarch64}
         relocsec : TObjSection;
 {$ifdef cpu64bitaddr}
         s        : string;
@@ -1506,13 +1509,28 @@ const pemagic : array[0..3] of byte = (
                     address:=address and not (($3 shl 29) or ($7ffff shl 5));
                     address:=address or ((relocval and $3) shl 29) or (((relocval shr 2) and $7ffff) shl 5);
                   end;
-                RELOC_LDST8_ABS_LO12,
                 RELOC_ADD_ABS_LO12:
                   begin
                     addend:=(address shr 10) and $fff;
                     relocval:=(relocval + addend) and $fff;
                     address:=address and not ($fff shl 10);
                     address:=address or (relocval shl 10);
+                  end;
+                RELOC_LDST8_ABS_LO12:
+                  begin
+                    { IMAGE_REL_ARM64_PAGEOFFSET_12L: the immediate of a load/store
+                      with unsigned offset is scaled by the access size, which is
+                      given by the size field; 128 bit SIMD accesses are scaled
+                      by 16 }
+                    ldstshift:=(address shr 30) and $3;
+                    if (address and $04800000)=$04800000 then
+                      inc(ldstshift,4);
+                    addend:=((address shr 10) and $fff) shl ldstshift;
+                    relocval:=(relocval + addend) and $fff;
+                    if (relocval and ((1 shl ldstshift)-1))<>0 then
+                      internalerror(2026110501);  { misaligned page offset }
+                    address:=address and not ($fff shl 10);
+                    address:=address or ((relocval shr ldstshift) shl 10);
                   end;
 {$endif aarch64}
 {$ifdef x86_64}
