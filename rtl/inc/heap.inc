@@ -449,6 +449,8 @@ type
       prev, next: pThreadState; { For gs.threads. }
     {$endif SUPPORT_INIT_HEAP_PROCESS_WIDE and HAS_SYSOSFREE}
 
+      poisoned: boolean; { Catch allocations after FinalizeHeap (sometimes). }
+
     {$ifdef DEBUG_HEAP_INC}
       procedure Dump(var f: text);
     {$endif}
@@ -459,6 +461,7 @@ type
       function FreeFixed(p: pointer; h: SizeInt {$ifdef FPC_HAS_FEATURE_THREADING}; mayBeCrossThread: boolean {$endif}): SizeUint; {$ifndef DEBUG_HEAP_INC} inline; {$endif}
       procedure FreeEmptyArenas;
       procedure ReplaceFreeOS1(&with: pVarOSChunk); inline;
+      procedure Poison; inline;
       function AllocateOSChunk(minSize: SizeUint): pVarOSChunk;
 
       function AllocVar(size: SizeUint; isArenaMask: SizeUint): pointer;
@@ -1217,6 +1220,12 @@ type
     freeOS1 := &with;
   end;
 
+  procedure HeapInc.ThreadState.Poison;
+  begin
+    FillChar(partialArenas, sizeof(partialArenas), 0);
+    poisoned := true;
+  end;
+
   function HeapInc.ThreadState.AllocateOSChunk(minSize: SizeUint): pVarOSChunk;
   var
     query, maxSize {$ifdef HAS_SYSOSFREE}, prevQuery, statv {$endif}: SizeUint;
@@ -1306,6 +1315,10 @@ type
         FreeEmptyArenas;
         continue;
       end;
+
+      { Allocations after FinalizeHeap end up here. This is good timing (aka the last chance) to check this case. }
+      if poisoned then
+        RunError(204);
 
     {$ifdef FPC_HAS_FEATURE_THREADING}
       { Try reusing an orphaned chunk. }
@@ -1913,7 +1926,7 @@ type
       LeaveCriticalSection(gs.lock);
 
     ReplaceFreeOS1(nil); { Does not require gs.lock. }
-    FillChar(partialArenas, sizeof(partialArenas), 0); { Empty so we don’t accidentally re-use while doing teardown of thread. }
+    Poison;
   end;
 
   procedure HeapInc.ThreadState.AdoptArena(arena: pFixedArena);
@@ -2699,6 +2712,7 @@ begin
 {$else FPC_HAS_FEATURE_THREADING}
   HeapInc.thisTs.FreeEmptyArenas;
   HeapInc.thisTs.ReplaceFreeOS1(nil);
+  HeapInc.thisTs.Poison;
 {$endif FPC_HAS_FEATURE_THREADING}
 end;
 
