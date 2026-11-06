@@ -59,6 +59,8 @@ const
 
 { used OS file system APIs use unicodestring }
 {$define SYSUTILS_HAS_UNICODESTR_FILEUTIL_IMPL}
+{ names found by FindFirst/FindNext are converted to single byte without best fit }
+{$define SYSUTILS_HAS_FINDNAME_CONVERSION_IMPL}
 { OS has an ansistring/single byte environment variable API }
 {$define SYSUTILS_HAS_ANSISTR_ENVVAR_IMPL}
 { OS has a unicodestring/two byte environment variable API }
@@ -719,6 +721,48 @@ begin
     Result := FindMatch(Rslt, Name)
   else
     Result := GetLastError;
+end;
+
+{ A found name is converted without best fit, which can turn a character the
+  code page cannot hold into a path character (U+FF3C into '\'). Such a
+  character becomes '|' instead: reserved in file names, and no wildcard. }
+Procedure InternalFindNameToRawByteString (Const Name : UnicodeString; var Dest : RawByteString);
+var
+  cp : TSystemCodePage;
+  flags : DWORD;
+  pipe : WideChar;
+  { a double-byte code page can read a second byte of lpDefaultChar }
+  defaultchar : array[0..1] of AnsiChar;
+  pdefaultchar : PAnsiChar;
+  useddefault : BOOL;
+  destlen : longint;
+begin
+  cp:=DefaultRTLFileSystemCodePage;
+  flags:=WC_NO_BEST_FIT_CHARS;
+  pipe:='|';
+  useddefault:=false;
+  defaultchar[1]:=#0;
+  if (WideCharToMultiByte(cp,flags,@pipe,1,@defaultchar[0],1,nil,@useddefault)=1) and not useddefault then
+    pdefaultchar:=@defaultchar[0]
+  else
+    pdefaultchar:=nil;
+  destlen:=WideCharToMultiByte(cp,flags,PWideChar(Name),Length(Name),nil,0,pdefaultchar,nil);
+  if (destlen=0) and assigned(pdefaultchar) and (GetLastError=ERROR_INVALID_PARAMETER) then
+    begin
+      pdefaultchar:=nil;
+      destlen:=WideCharToMultiByte(cp,flags,PWideChar(Name),Length(Name),nil,0,nil,nil);
+    end;
+  if (destlen=0) and (GetLastError=ERROR_INVALID_FLAGS) then
+    begin
+      flags:=0;
+      destlen:=WideCharToMultiByte(cp,flags,PWideChar(Name),Length(Name),nil,0,nil,nil);
+    end;
+  SetLength(Dest,destlen);
+  if destlen>0 then
+    begin
+      WideCharToMultiByte(cp,flags,PWideChar(Name),Length(Name),PAnsiChar(Dest),destlen,pdefaultchar,nil);
+      SetCodePage(Dest,cp,False);
+    end;
 end;
 
 function FileGetDateTimeInfo(const FileName: string;
