@@ -1421,10 +1421,79 @@ begin
     Pointer(VariantToAnsiString(Right)), OpCode);
 end;
 
+function DoVarCmp(const vl, vr : TVarData; const OpCode : TVarOp) : ShortInt; forward;
+
+{ Source cast to NewType into Dest; a cast that yields another type is refused,
+  so that no comparison sees an operand of a type it did not ask for }
+procedure DoVarCastChecked(var Dest: TVarData; const Source: TVarData; NewType: TVarType);
+begin
+  DoVarCast(Dest, Source, NewType);
+  if Dest.vType <> NewType then
+    VarCastError(Source.vType, NewType);
+end;
+
+{ Handler.CompareOp with the left operand (CastLeft) or the right one cast to
+  NewType first, as its promotion asked }
+function DoVarCmpPromoted(Handler: TCustomVariantType; const Left, Right: TVarData;
+  CastLeft: Boolean; NewType: TVarType; const OpCode: TVarOp): Boolean;
+var
+  lTemp: TVarData;
+begin
+  if (CastLeft and (Left.vType = NewType)) or (not CastLeft and (Right.vType = NewType)) then
+    Exit(Handler.CompareOp(Left, Right, OpCode));
+  FillChar(lTemp, SizeOf(lTemp), 0);
+  try
+    if CastLeft then
+      begin
+      DoVarCastChecked(lTemp, Left, NewType);
+      Result := Handler.CompareOp(lTemp, Right, OpCode);
+      end
+    else
+      begin
+      DoVarCastChecked(lTemp, Right, NewType);
+      Result := Handler.CompareOp(Left, lTemp, OpCode);
+      end;
+  finally
+    DoVarClear(lTemp);
+  end;
+end;
+
+{ compares a custom operand whose type refused promotion with a simple one, by
+  casting the custom one (the left one if CastLeft) to the simple one's type }
+function DoVarCmpAsSimple(const Left, Right: TVarData; CastLeft: Boolean; const OpCode: TVarOp): ShortInt;
+var
+  lTemp: TVarData;
+begin
+  { an array operand is refused here, before the custom one is cast to its type }
+  if ((Left.vType or Right.vType) and varArray) <> 0 then
+    VarInvalidOp(Left.vType, Right.vType, OpCode);
+  FillChar(lTemp, SizeOf(lTemp), 0);
+  try
+    if CastLeft then
+      begin
+      DoVarCastChecked(lTemp, Left, VarTypeDeRef(Right));
+      Result := DoVarCmp(lTemp, Right, OpCode);
+      end
+    else
+      begin
+      DoVarCastChecked(lTemp, Right, VarTypeDeRef(Left));
+      Result := DoVarCmp(Left, lTemp, OpCode);
+      end;
+  finally
+    DoVarClear(lTemp);
+  end;
+end;
+
 function DoVarCmpComplex(const Left, Right: TVarData; const OpCode: TVarOp): ShortInt;
 var Handler: TCustomVariantType;
+    lType: TVarType;
     CmpRes: boolean;
 begin
+  { a reference to a variant is compared as the variant it refers to }
+  if Left.vType=(varVariant or varByRef) then
+    Exit(DoVarCmp(PVarData(Left.vPointer)^, Right, OpCode));
+  if Right.vType=(varVariant or varByRef) then
+    Exit(DoVarCmp(Left, PVarData(Right.vPointer)^, OpCode));
   if (Left.vType=varnull) or (Right.vType=varnull) then
     // don't bother custom variant handlers with conversion to NULL
     begin
@@ -1448,12 +1517,44 @@ begin
     end
   else
     begin
-    if FindCustomVariantType(Left.vType, Handler) then
-      CmpRes := Handler.CompareOp(Left, Right, OpCode)
-    else if FindCustomVariantType(Right.vType, Handler) then
-      CmpRes := Handler.CompareOp(Left, Right, OpCode)
+    { the promotion protocol of the arithmetic operators: a custom type decides
+      the type the other operand is cast to before its CompareOp sees it. A
+      type code in the custom range is never taken for a simple one: when it
+      names no registered type, the operand is cast, or handed to CompareOp,
+      only if a registered type on its left asks for that in its
+      RightPromotion, and is otherwise compared with nothing but Null and
+      Empty }
+    if (Left.vType and varTypeMask) < CFirstUserType then
+      begin
+      { neither operand is a custom one (an array, a decimal ...) }
+      if (Right.vType and varTypeMask) < CFirstUserType then
+        VarInvalidOp(Left.vType, Right.vType, OpCode);
+      { Empty is less than any custom value, as it is less than any simple one }
+      if Left.vType=varEmpty then
+        Exit(-1);
+      if not FindCustomVariantType(Right.vType, Handler) then
+        VarInvalidOp(Left.vType, Right.vType, OpCode);
+      if Handler.LeftPromotion(Left, opCompare, lType) then
+        CmpRes := DoVarCmpPromoted(Handler, Left, Right, True, lType, OpCode)
+      else
+        Exit(DoVarCmpAsSimple(Left, Right, False, OpCode));
+      end
     else
-    VarInvalidOp(Left.vType, Right.vType, OpCode);
+      begin
+      if Right.vType=varEmpty then
+        Exit(1);
+      if not FindCustomVariantType(Left.vType, Handler) then
+        VarInvalidOp(Left.vType, Right.vType, OpCode);
+      if Handler.RightPromotion(Right, opCompare, lType) then
+        CmpRes := DoVarCmpPromoted(Handler, Left, Right, False, lType, OpCode)
+      else if (Right.vType and varTypeMask) < CFirstUserType then
+        Exit(DoVarCmpAsSimple(Left, Right, True, OpCode))
+      else if FindCustomVariantType(Right.vType, Handler)
+          and Handler.LeftPromotion(Left, opCompare, lType) then
+        CmpRes := DoVarCmpPromoted(Handler, Left, Right, True, lType, OpCode)
+      else
+        VarInvalidOp(Left.vType, Right.vType, OpCode);
+      end;
 
     case OpCode of
       opCmpEq:
@@ -4296,15 +4397,26 @@ end;
 
 procedure TCustomVariantType.Cast(var Dest: TVarData; const Source: TVarData);
 
+var
+  Handler: TCustomVariantType;
 begin
-  DoVarCast(Dest,Source,VarType);
+  { the conversion of any other value to this type would ask this method again }
+  if (Source.vType=VarType) or (Source.vType=varAny) or FindCustomVariantType(Source.vType,Handler) then
+    DoVarCast(Dest,Source,VarType)
+  else
+    VarCastError(Source.vType,VarType);
 end;
 
 
 procedure TCustomVariantType.CastTo(var Dest: TVarData; const Source: TVarData; const aVarType: TVarType);
 
 begin
-  DoVarCast(Dest,Source,AVarType);
+  { the conversion of a value of this type to another type would ask this
+    method again }
+  if (Source.vType=VarType) and (aVarType<>VarType) then
+    VarCastError(Source.vType,aVarType)
+  else
+    DoVarCast(Dest,Source,AVarType);
 end;
 
 
