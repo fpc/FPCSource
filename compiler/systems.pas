@@ -79,6 +79,9 @@ interface
          { assembler is part of the LLVM toolchain }
          ,af_llvm
          ,af_supports_hlcfi
+         { the binary object writer produces correct output when the target
+           endianness differs from the host's }
+         ,af_supports_cross_endian
        );
 
        pasminfo = ^tasminfo;

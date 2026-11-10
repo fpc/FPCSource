@@ -5270,7 +5270,8 @@ begin
     begin
       if (option.paratargetasm=as_default) then
         begin
-          if (target_info.endian<>source_info.endian) then
+          if (target_info.endian<>source_info.endian) and
+             not (af_supports_cross_endian in target_asm.flags) then
             option.paratargetasm:=target_info.assemextern
           else
             option.paratargetasm:=target_info.assem;
@@ -5314,7 +5315,8 @@ begin
      ((cs_asm_leave in init_settings.globalswitches) or
       { if -s is passed, we shouldn't call the internal assembler }
       (cs_asm_extern in init_settings.globalswitches)) or
-      ((option.paratargetasm=as_none) and (target_info.endian<>source_info.endian)) then
+      ((option.paratargetasm=as_none) and (target_info.endian<>source_info.endian) and
+       not (af_supports_cross_endian in target_asm.flags)) then
    begin
      if ((option.paratargetasm=as_none) and (target_info.endian<>source_info.endian)) then
        begin
