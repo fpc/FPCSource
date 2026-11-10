@@ -55,6 +55,9 @@ interface
          ordinal_distance_lo : uint64;
          ordinal_distance_hi,ordinal_distance_secondary : uint32; { “hi” allows summing many uint64s, “secondary” allows tie-break corrections. }
          invalid : boolean;
+         { an argument is neither of its parameter's type nor close to it in the sense
+           of is_close_match; only kept where that decides, see get_information }
+         not_close_match : boolean;
 {$ifndef DISABLE_FAST_OVERLOAD_PATCH}
          saved_validity : boolean;
 {$endif}
@@ -229,7 +232,7 @@ implementation
        cutils,verbose,
        symtable,symutil,
        defutil,defcmp,
-       nbas,ncnv,nld,nmem,ncal,nmat,ninl,nutils,procinfo,
+       nbas,ncnv,ncon,nld,nmem,ncal,nmat,ninl,nutils,procinfo,
        pgenutil
        ;
 
@@ -2938,7 +2941,177 @@ implementation
               result:=1;
           end;
 
+        { false for an array constructor holding an element a Pascal array of const
+          may not take, as insert_varargstypeconv and the packing of its elements
+          judge it, or whose value is only known once that conversion runs (a
+          procedural variable or an invokable interface can be called there): an
+          element judged false only leaves the choice to the ordinary ranking }
+        function fits_array_of_const(n:tnode):boolean;
+          var
+            elem : tnode;
+          begin
+            result:=true;
+            if n.nodetype<>arrayconstructorn then
+              exit;
+            while assigned(n) do
+              begin
+                elem:=tarrayconstructornode(n).left;
+                if assigned(elem) then
+                  begin
+                    if (elem.nodetype=arrayconstructorrangen) or
+                       not assigned(elem.resultdef) then
+                      exit(false);
+                    case elem.resultdef.typ of
+                      enumdef,floatdef,stringdef,variantdef,pointerdef,classrefdef:
+                        ;
+                      arraydef:
+                        { cast to a pointer to its characters }
+                        if not(is_chararray(elem.resultdef) or is_widechararray(elem.resultdef)) or
+                           not is_zero_based_array(elem.resultdef) then
+                          exit(false);
+                      orddef:
+                        if torddef(elem.resultdef).ordtype in [uvoid,pasbool64,bool64bit] then
+                          exit(false);
+                      objectdef:
+                        if not(is_class(elem.resultdef) or is_interface(elem.resultdef) or
+                               is_objc_class_or_protocol(elem.resultdef)) or
+                           is_invokable(elem.resultdef) then
+                          exit(false);
+                      else
+                        exit(false);
+                    end;
+                  end;
+                n:=tarrayconstructornode(n).right;
+              end;
+          end;
+
+        { Delphi takes a non-generic overload before a generic one whose type argument
+          it would infer from the call when every argument is of its parameter's type
+          or close to it: the same kind of value, with nothing but its static type or
+          its form as a constant to adapt. eq is the comparison's result and is not
+          te_incompatible. }
+        function is_close_match(n:tnode;def_from,def_to:tdef;eq:tequaltype):boolean;
+          var
+            v : tconstexprint;
+            to_wide,
+            from_wide : boolean;
+          begin
+            result:=false;
+            if not assigned(def_to) or
+               (def_to.typ in [formaldef,variantdef]) or
+               (eq=te_convert_operator) then
+              exit;
+            { a cdecl routine's last array of const is passed as C varargs, whose
+              conversion is not judged here: never close }
+            if is_array_of_const(def_to) and
+               (hp^.data.proccalloption in cdecl_pocalls) and
+               (currpara=tparavarsym(hp^.data.paras[hp^.data.paras.count-1])) then
+              exit;
+            { the same definition also where the match was ranked lower, as for the
+              result of a procedural variable that is called }
+            if (eq=te_exact) or (def_from=def_to) then
+              exit(true);
+            { a constant has the type of the parameter it fits: an integer one any
+              type of up to 32 bits, or a 64 bit one if 32 bits cannot hold it }
+            if is_integer(def_to) then
+              begin
+                if is_constintnode(n) then
+                  begin
+                    v:=tordconstnode(n).value;
+                    result:=(v>=torddef(def_to).low) and
+                      (v<=torddef(def_to).high) and
+                      ((def_to.size=8)=(range_to_basetype(v,v) in [s64bit,u64bit]));
+                  end;
+              end
+            else if is_boolean(def_to) then
+              result:=is_boolean(def_from)
+            else if def_to.typ=floatdef then
+              result:=(n.nodetype=realconstn) and is_extended(def_to)
+            else if is_char(def_to) or is_widechar(def_to) then
+              result:=is_constcharnode(n) or is_constwidecharnode(n)
+            else if is_ansistring(def_to) or is_wide_or_unicode_string(def_to) or
+               is_pchar(def_to) or is_pwidechar(def_to) then
+              begin
+                { text of the same character width: a string, a character or a
+                  pointer to characters }
+                to_wide:=is_wide_or_unicode_string(def_to) or is_pwidechar(def_to);
+                { a constant is as wide as the mode's string type unless it says
+                  otherwise, and any constant is close to wide text }
+                if n.nodetype=stringconstn then
+                  from_wide:=to_wide or
+                    (tstringconstnode(n).cst_type in [cst_widestring,cst_unicodestring]) or
+                    ((tstringconstnode(n).cst_type=cst_conststring) and
+                     (m_default_unicodestring in current_settings.modeswitches))
+                else if is_constcharnode(n) or is_constwidecharnode(n) then
+                  from_wide:=to_wide or is_constwidecharnode(n) or
+                    (m_default_unicodestring in current_settings.modeswitches)
+                else if def_to.typ=pointerdef then
+                  { of text, only a constant becomes a pointer to characters }
+                  exit(n.nodetype=niln)
+                else if is_char(def_from) or is_pchar(def_from) or is_ansistring(def_from) then
+                  from_wide:=false
+                else if is_widechar(def_from) or is_pwidechar(def_from) or is_wide_or_unicode_string(def_from) then
+                  from_wide:=true
+                else
+                  exit;
+                result:=from_wide=to_wide;
+              end
+            else
+              case def_to.typ of
+                pointerdef:
+                  result:=(n.nodetype=niln) or
+                    ((def_from.typ=pointerdef) and is_voidpointer(def_to));
+                procvardef:
+                  result:=(n.nodetype=niln) or (def_from.typ in [procdef,procvardef]);
+                objectdef:
+                  result:=(def_from.typ=objectdef) and
+                    (
+                      def_is_related(tobjectdef(def_from),tobjectdef(def_to)) or
+                      (is_class(def_from) and (is_interface(def_to) or is_interfacecorba(def_to)))
+                    );
+                classrefdef:
+                  result:=(def_from.typ=classrefdef) and
+                    def_is_related(tclassrefdef(def_from).pointeddef,tclassrefdef(def_to).pointeddef);
+                setdef:
+                  result:=is_array_constructor(def_from);
+                arraydef:
+                  if is_array_of_const(def_to) then
+                    result:=(def_from.typ=arraydef) and fits_array_of_const(n)
+                  else if is_open_array(def_to) then
+                    result:=def_from.typ=arraydef
+                  else if is_dynamic_array(def_to) then
+                    result:=is_array_constructor(def_from);
+                else
+                  ;
+              end;
+          end;
+
+      var
+        check_close_match,
+        has_spez,
+        has_plain : boolean;
+        plain,
+        spez : pcandidate;
       begin
+        check_close_match:=[m_delphi,m_implicit_function_specialization]*current_settings.modeswitches=
+          [m_delphi,m_implicit_function_specialization];
+        { only a set holding both a specialization and a non-generic overload has
+          anything to decide }
+        if check_close_match then
+          begin
+            has_spez:=false;
+            has_plain:=false;
+            hp:=FCandidateProcs;
+            while assigned(hp) do
+              begin
+                if hp^.data.is_specialization then
+                  has_spez:=true
+                else
+                  has_plain:=true;
+                hp:=hp^.next;
+              end;
+            check_close_match:=has_spez and has_plain;
+          end;
         cdoptions:=[cdo_check_operator];
         if FAllowVariant then
           include(cdoptions,cdo_allow_variant);
@@ -3213,7 +3386,19 @@ implementation
 
               { increase correct counter }
               if eq<>te_incompatible then
-                inc(hp^.te_count[eq])
+                begin
+                  inc(hp^.te_count[eq]);
+                  if check_close_match and
+                     not hp^.not_close_match and
+                     not hp^.data.is_specialization and
+                     (
+                       { an argument beyond the declared parameters has no type to be close to }
+                       ((po_varargs in hp^.data.procoptions) and
+                        (currparanr>hp^.data.minparacount)) or
+                       not is_close_match(currpt.left,def_from,def_to,eq)
+                     ) then
+                    hp^.not_close_match:=true;
+                end
               else
                 hp^.invalid:=true;
 
@@ -3261,6 +3446,38 @@ implementation
            { next candidate }
            hp:=hp^.next;
          end;
+        { Delphi: a non-generic overload whose arguments are all close matches is taken
+          before any implicit specialization, however well that one matches, unless the
+          specialization is declared in a descendant of the overload's structure. Decided
+          here over all candidates, so that the comparison of two candidates stays an
+          ordering. }
+        if check_close_match then
+          begin
+            plain:=FCandidateProcs;
+            while assigned(plain) do
+              begin
+                if not plain^.invalid and
+                   not plain^.not_close_match and
+                   not plain^.data.is_specialization then
+                  begin
+                    spez:=FCandidateProcs;
+                    while assigned(spez) do
+                      begin
+                        if not spez^.invalid and
+                           spez^.data.is_specialization and
+                           not(
+                             assigned(spez^.data.struct) and
+                             assigned(plain^.data.struct) and
+                             (spez^.data.struct<>plain^.data.struct) and
+                             def_is_related(spez^.data.struct,plain^.data.struct)
+                           ) then
+                          spez^.invalid:=true;
+                        spez:=spez^.next;
+                      end;
+                  end;
+                plain:=plain^.next;
+              end;
+          end;
       end;
 
 
