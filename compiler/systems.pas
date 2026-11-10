@@ -186,7 +186,10 @@ interface
               executables }
             tf_init_final_units_by_calls,
             { indicates that the default value of the ts_wasm_threads target switch is 'on' for this target }
-            tf_wasm_threads
+            tf_wasm_threads,
+            { the internal linker produces correct output when the target
+              endianness differs from the host's }
+            tf_supports_cross_endian_internal_linker
        );
        psysteminfo = ^tsysteminfo;
        { using packed causes bus errors on processors which require alignment }

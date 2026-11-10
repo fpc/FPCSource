@@ -5957,7 +5957,8 @@ begin
 
   if not option.LinkTypeSetExplicitly then
     set_default_link_type;
-  if source_info.endian<>target_info.endian then
+  if (source_info.endian<>target_info.endian) and
+     not (tf_supports_cross_endian_internal_linker in target_info.flags) then
     begin
       if option.LinkInternSetExplicitly then
         Message(link_w_unsupported_cross_endian_internal_linker)
