@@ -247,6 +247,10 @@ interface
           procedure ppuwrite(ppufile:tcompilerppufile);override;final;
           procedure set_externalname(const s:string);virtual;
           function bitoffset: asizeuint;
+          { the field carries System.UnsafeAttribute and holds interface
+            references itself, one or a static array of them: they are not
+            reference counted }
+          function is_unsafe_ref: boolean;
           function mangledname:TSymStr;override;
           destructor destroy;override;
 {$ifdef DEBUG_NODE_XML}
@@ -1947,6 +1951,8 @@ implementation
 
     procedure tabstractvarsym.deref;
       begin
+        { the attributes, as buildderef has them built }
+        inherited;
         { assigning vardef also updates varregable. We just loaded this   }
         { value from a ppu, so it must not be changed (e.g. tw7817a.pp/   }
         { tw7817b.pp: the address is taken of a local variable in an      }
@@ -2151,6 +2157,42 @@ implementation
         result:=fieldoffset;
         if tabstractrecordsymtable(owner).fieldalignment<>bit_alignment then
          result:=result*8;
+      end;
+
+
+    function tfieldvarsym.is_unsafe_ref: boolean;
+      var
+        def : tdef;
+        unsafesym : ttypesym;
+        attr : trtti_attribute;
+        i : longint;
+      begin
+        result:=false;
+        if not assigned(rtti_attribute_list) or
+           (rtti_attribute_list.get_attribute_count=0) then
+          exit;
+        def:=vardef;
+        while assigned(def) and
+              (def.typ=arraydef) and
+              not is_special_array(def) do
+          def:=tarraydef(def).elementdef;
+        if not assigned(def) or
+           not is_interfacecom_or_dispinterface(def) then
+          exit;
+        unsafesym:=try_search_system_type('UNSAFEATTRIBUTE');
+        if not assigned(unsafesym) then
+          exit;
+        for i:=0 to rtti_attribute_list.rtti_attributes.count-1 do
+          begin
+            attr:=trtti_attribute(rtti_attribute_list.rtti_attributes[i]);
+            if assigned(attr.typesym) and
+               (attr.typesym.typ=typesym) and
+               (ttypesym(attr.typesym).typedef=unsafesym.typedef) then
+              begin
+                result:=true;
+                exit;
+              end;
+          end;
       end;
 
 

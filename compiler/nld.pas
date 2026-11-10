@@ -979,6 +979,7 @@ implementation
         hdef: tdef;
         hs: string;
         needrtti: boolean;
+        unsaferef: boolean;
       begin
          result:=nil;
          expectloc:=LOC_VOID;
@@ -1008,6 +1009,10 @@ implementation
          if is_managed_type(left.resultdef) then
            include(current_procinfo.flags,pi_do_call);
 
+         { a store into an [Unsafe] interface reference counts nothing: it is
+           a plain copy of the pointer(s) }
+         unsaferef:=is_unsafe_ref_node(left);
+
          needrtti:=false;
 
         if (is_shortstring(left.resultdef)) then
@@ -1031,6 +1036,8 @@ implementation
             end;
             exit;
            end
+        else if unsaferef then
+          exit
         { call helpers for composite types containing automated types }
         else if is_managed_type(left.resultdef) and
             (left.resultdef.typ in [arraydef,objectdef,recorddef]) and

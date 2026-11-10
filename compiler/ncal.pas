@@ -1150,6 +1150,24 @@ implementation
         statements : tstatementnode;
         temp : ttempcreatenode;
         owningprocdef: tprocdef;
+
+      { the number of this parameter as the user counts them }
+      function visible_para_nr: longint;
+        var
+          i : longint;
+          pd : tabstractprocdef;
+        begin
+          result:=0;
+          pd:=callnode.procdefinition;
+          for i:=0 to pd.paras.count-1 do
+            begin
+              if not(vo_is_hidden_para in tparavarsym(pd.paras[i]).varoptions) then
+                inc(result);
+              if pd.paras[i]=parasym then
+                break;
+            end;
+        end;
+
       begin
          { Be sure to have the resultdef }
          if not assigned(left.resultdef) then
@@ -1403,7 +1421,17 @@ implementation
                    begin
                      { check if the argument is allowed }
                      if (parasym.varspez in [vs_out,vs_var]) then
-                       valid_for_var(left,true);
+                       begin
+                         valid_for_var(left,true);
+                         { the callee would count an [Unsafe] reference as an
+                           ordinary one of its type }
+                         if is_managed_type(parasym.vardef) and
+                            is_unsafe_ref_node(left) then
+                           CGMessagePos3(left.fileinfo,parser_e_call_by_ref_without_typeconv,
+                             tostr(visible_para_nr),
+                             '[Unsafe] '+left.resultdef.typename,
+                             parasym.vardef.typename);
+                       end;
                    end;
 
                  if parasym.varspez in [vs_var,vs_out,vs_constref] then

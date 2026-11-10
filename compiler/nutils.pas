@@ -144,6 +144,11 @@ interface
       if no dirty tricks like buffer overflows or pointer magic are used }
     function is_const(node : tnode) : boolean;
 
+    { returns true, if node is a field carrying System.UnsafeAttribute that holds
+      interface references itself, or an element of such a static array field:
+      storing into it does not count the reference }
+    function is_unsafe_ref_node(node : tnode) : boolean;
+
     { returns a pointer to the real node a node refers to,
       skipping (absolute) equal type conversions. Returning
       a pointer allows the caller to move/remove/replace this
@@ -1484,6 +1489,23 @@ implementation
         result:=is_constnode(node) or
           ((node.nodetype=temprefn) and (ti_const in ttemprefnode(node).tempflags)) or
           ((node.nodetype=loadn) and (tloadnode(node).symtableentry.typ=paravarsym) and (tparavarsym(tloadnode(node).symtableentry).varspez in [vs_const,vs_constref]));
+      end;
+
+
+    function is_unsafe_ref_node(node : tnode) : boolean;
+      begin
+        { such a field is an interface or static arrays of one, so that an
+          index applied to it selects storage of the field itself, and so
+          does a type conversion that keeps the location }
+        while (node.nodetype=vecn) or
+              (
+               (node.nodetype=typeconvn) and
+               ttypeconvnode(node).retains_value_location
+              ) do
+          node:=tunarynode(node).left;
+        result:=(node.nodetype=subscriptn) and
+                assigned(tsubscriptnode(node).vs) and
+                tsubscriptnode(node).vs.is_unsafe_ref;
       end;
 
 

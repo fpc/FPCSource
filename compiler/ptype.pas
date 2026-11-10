@@ -931,6 +931,10 @@ implementation
                                     end;
                                   if fldCount<current_structdef.symtable.SymList.Count then
                                     trtti_attribute_list.bind(rtti_attrs_def,(current_structdef.symtable.SymList[fldCount] as tfieldvarsym).rtti_attribute_list);
+                                  { an attribute can decide whether its field is
+                                    managed, and a declaration read after the
+                                    field may have asked already }
+                                  tstoredsymtable(current_structdef.symtable).init_final_changed;
                                   end;
                               end;
                           end

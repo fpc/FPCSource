@@ -77,6 +77,9 @@ interface
           procedure check_forwards;
           procedure checklabels;
           function  needs_init_final : boolean; virtual;
+          { something needs_init_final depends on has changed without a
+            symbol being inserted or deleted: it is determined again }
+          procedure init_final_changed;
           function  has_non_trivial_init:boolean;virtual;
           function is_derefimpl_built: boolean;
           function is_deref_built: boolean;
@@ -1152,7 +1155,11 @@ implementation
            paravarsym :
              begin
                if assigned(tabstractvarsym(sym).vardef) and
-                  is_managed_type(tabstractvarsym(sym).vardef) then
+                  is_managed_type(tabstractvarsym(sym).vardef) and
+                  not(
+                      (tsym(sym).typ=fieldvarsym) and
+                      tfieldvarsym(sym).is_unsafe_ref
+                     ) then
                  include(tableoptions,sto_needs_init_final);
                if is_record((tabstractvarsym(sym).vardef)) and
                    (mop_initialize in trecordsymtable(trecorddef(tabstractvarsym(sym).vardef).symtable).managementoperators) then
@@ -1180,6 +1187,12 @@ implementation
       begin
          do_init_final_check;
          result:=sto_needs_init_final in tableoptions;
+      end;
+
+
+    procedure tstoredsymtable.init_final_changed;
+      begin
+        init_final_check_done:=false;
       end;
 
 

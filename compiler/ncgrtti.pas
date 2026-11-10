@@ -758,7 +758,8 @@ implementation
                  is_normal_fieldvarsym(sym) and
                  (
                   ((rt=fullrtti) and (sym.visibility<>vis_hidden)) or
-                  ((rt=initrtti) and tfieldvarsym(sym).vardef.needs_inittable)
+                  ((rt=initrtti) and tfieldvarsym(sym).vardef.needs_inittable and
+                   not tfieldvarsym(sym).is_unsafe_ref)
                  ) and
                  not is_objc_class_or_protocol(tfieldvarsym(sym).vardef)
                ) or ((rt=fullrtti) and symref_to_field_hidden_path(sym))
@@ -802,7 +803,8 @@ implementation
             if is_normal_fieldvarsym(sym) and
                (
                 (rt=fullrtti) or
-                tfieldvarsym(sym).vardef.needs_inittable
+                (tfieldvarsym(sym).vardef.needs_inittable and
+                 not tfieldvarsym(sym).is_unsafe_ref)
                ) then
               write_rtti(tfieldvarsym(sym).vardef,rt)
             else if (rt=fullrtti) and
