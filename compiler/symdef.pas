@@ -87,6 +87,9 @@ interface
           is_bound : Boolean;
           class procedure bind(var dangling,owned:trtti_attribute_list);
           class procedure copyandbind(alist :trtti_attribute_list; var owned : trtti_attribute_list);
+          { as bind, but owned may hold attributes already: dangling's come
+            first }
+          class procedure bind_before(var dangling,owned:trtti_attribute_list);
           procedure addattribute(atypesym:tsym;typeconstr:tdef;constructorcall:tnode;constref paras:array of tnode);
           procedure addattribute(attr:trtti_attribute);
           destructor destroy; override;
@@ -3627,6 +3630,34 @@ implementation
         end;
       current_module.used_rtti_attrs.concatlistcopy(owned.rtti_attributes);
     end;
+
+
+    class procedure trtti_attribute_list.bind_before(var dangling,owned:trtti_attribute_list);
+      var
+        i : longint;
+      begin
+        if not assigned(owned) then
+          begin
+            bind(dangling,owned);
+            exit;
+          end;
+        if not assigned(dangling) then
+          exit;
+        if dangling.is_bound then
+          internalerror(2026111601);
+        if assigned(dangling.rtti_attributes) then
+          begin
+            current_module.used_rtti_attrs.concatlistcopy(dangling.rtti_attributes);
+            if not assigned(owned.rtti_attributes) then
+              owned.rtti_attributes:=TFPObjectList.Create(true);
+            for i:=dangling.rtti_attributes.count-1 downto 0 do
+              owned.rtti_attributes.insert(0,dangling.rtti_attributes[i]);
+            { the attributes belong to owned now }
+            dangling.rtti_attributes.OwnsObjects:=false;
+          end;
+        dangling.free;
+        dangling:=nil;
+      end;
 
 
     procedure trtti_attribute_list.addattribute(atypesym:tsym;typeconstr:tdef;constructorcall:tnode;constref paras:array of tnode);
