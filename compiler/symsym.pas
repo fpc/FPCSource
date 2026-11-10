@@ -204,6 +204,12 @@ interface
           function  getsize : asizeint;
           function  getpackedbitsize : longint;
           function  is_regvar(refpara: boolean):boolean;
+          { the variable carries System.UnsafeAttribute and holds interface
+            references itself, which are not reference counted: for a field
+            one or a static array of them, for a local or global variable one }
+          function is_unsafe_ref: boolean;
+          { its attribute list holds System.UnsafeAttribute, whatever its type }
+          function has_unsafe_attribute: boolean;
         private
           _vardef     : tdef;
           vardefderef : tderef;
@@ -247,10 +253,6 @@ interface
           procedure ppuwrite(ppufile:tcompilerppufile);override;final;
           procedure set_externalname(const s:string);virtual;
           function bitoffset: asizeuint;
-          { the field carries System.UnsafeAttribute and holds interface
-            references itself, one or a static array of them: they are not
-            reference counted }
-          function is_unsafe_ref: boolean;
           function mangledname:TSymStr;override;
           destructor destroy;override;
 {$ifdef DEBUG_NODE_XML}
@@ -2025,6 +2027,58 @@ implementation
       end;
 
 
+    function tabstractvarsym.is_unsafe_ref: boolean;
+      var
+        def : tdef;
+      begin
+        result:=false;
+        def:=vardef;
+        case typ of
+          fieldvarsym:
+            { storage of the field itself, also each element of a static array }
+            while assigned(def) and
+                  (def.typ=arraydef) and
+                  not is_special_array(def) do
+              def:=tarraydef(def).elementdef;
+          localvarsym,
+          staticvarsym:
+            ;
+          else
+            exit;
+        end;
+        result:=assigned(def) and
+          is_interfacecom_or_dispinterface(def) and
+          has_unsafe_attribute;
+      end;
+
+
+    function tabstractvarsym.has_unsafe_attribute: boolean;
+      var
+        unsafesym : ttypesym;
+        attr : trtti_attribute;
+        i : longint;
+      begin
+        result:=false;
+        if not assigned(rtti_attribute_list) or
+           (rtti_attribute_list.get_attribute_count=0) then
+          exit;
+        unsafesym:=try_search_system_type('UNSAFEATTRIBUTE');
+        if not assigned(unsafesym) then
+          exit;
+        for i:=0 to rtti_attribute_list.rtti_attributes.count-1 do
+          begin
+            attr:=trtti_attribute(rtti_attribute_list.rtti_attributes[i]);
+            if assigned(attr.typesym) and
+               (attr.typesym.typ=typesym) and
+               (ttypesym(attr.typesym).typedef=unsafesym.typedef) then
+              begin
+                result:=true;
+                exit;
+              end;
+          end;
+      end;
+
+
     procedure tabstractvarsym.setvardef_and_regable(def:tdef);
       begin
         setvardef(def);
@@ -2157,42 +2211,6 @@ implementation
         result:=fieldoffset;
         if tabstractrecordsymtable(owner).fieldalignment<>bit_alignment then
          result:=result*8;
-      end;
-
-
-    function tfieldvarsym.is_unsafe_ref: boolean;
-      var
-        def : tdef;
-        unsafesym : ttypesym;
-        attr : trtti_attribute;
-        i : longint;
-      begin
-        result:=false;
-        if not assigned(rtti_attribute_list) or
-           (rtti_attribute_list.get_attribute_count=0) then
-          exit;
-        def:=vardef;
-        while assigned(def) and
-              (def.typ=arraydef) and
-              not is_special_array(def) do
-          def:=tarraydef(def).elementdef;
-        if not assigned(def) or
-           not is_interfacecom_or_dispinterface(def) then
-          exit;
-        unsafesym:=try_search_system_type('UNSAFEATTRIBUTE');
-        if not assigned(unsafesym) then
-          exit;
-        for i:=0 to rtti_attribute_list.rtti_attributes.count-1 do
-          begin
-            attr:=trtti_attribute(rtti_attribute_list.rtti_attributes[i]);
-            if assigned(attr.typesym) and
-               (attr.typesym.typ=typesym) and
-               (ttypesym(attr.typesym).typedef=unsafesym.typedef) then
-              begin
-                result:=true;
-                exit;
-              end;
-          end;
       end;
 
 

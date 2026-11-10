@@ -3608,6 +3608,11 @@ implementation
         if not valid_for_var(aktassignmentnode.left,false) then
           exit;
 
+        { the function would count the reference it stores there, and release
+          the uncounted one it replaces }
+        if is_unsafe_ref_node(aktassignmentnode.left) then
+          exit;
+
         { destination must be a simple load so it doesn't need a temp when
           it is evaluated }
         if not is_simple_para_load(aktassignmentnode.left,false) then

@@ -632,6 +632,9 @@ implementation
                         end;
                       fieldsym:=cfieldvarsym.create(fieldname,vs_value,fielddef,[]);
                       fieldsym.fileinfo:=sym.fileinfo;
+                      { the captured variable stays an uncounted reference }
+                      if tabstractvarsym(sym).is_unsafe_ref then
+                        trtti_attribute_list.copyandbind(tabstractvarsym(sym).rtti_attribute_list,fieldsym.rtti_attribute_list);
                       subcapturer.symtable.insertsym(fieldsym);
                       tabstractrecordsymtable(subcapturer.symtable).addfield(fieldsym,vis_public);
                     end;

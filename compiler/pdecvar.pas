@@ -68,7 +68,7 @@ implementation
        ngenutil,
        { parser }
        scanner,
-       pbase,pexpr,ptype,ptconst,pdecsub,pparautl;
+       pbase,pexpr,ptype,ptconst,pdecl,pdecsub,pparautl;
 
 
     function read_property_dec(is_classproperty:boolean;astruct:tabstractrecorddef):tpropertysym;
@@ -1396,24 +1396,45 @@ implementation
          typepos,
          tmp_filepos,
          old_current_filepos     : tfileposinfo;
+         rtti_attrs_def : trtti_attribute_list;
+
+      function attributes_follow:boolean;
+        begin
+          result:=(current_scanner.token=_LECKKLAMMER) and
+            (m_prefixed_attributes in current_settings.modeswitches);
+        end;
+
       begin
          old_block_type:=block_type;
          block_type:=bt_var;
          { Force an expected ID error message }
-         if not (current_scanner.token in [_ID,_CASE,_END]) then
+         if not (current_scanner.token in [_ID,_CASE,_END]) and
+            not attributes_follow then
            consume(_ID);
          { read vars }
          sc:=TFPObjectList.create(false);
          first:=true;
          had_generic:=false;
          vs:=nil;
+         rtti_attrs_def:=nil;
          fillchar(tmp_filepos,sizeof(tmp_filepos),0);
-         while (current_scanner.token=_ID) do
+         while (current_scanner.token=_ID) or attributes_follow do
            begin
              semicoloneaten:=false;
              hasdefaultvalue:=false;
              allowdefaultvalue:=true;
              sc.clear;
+             if attributes_follow then
+               begin
+                 { the attribute classes are read as types, as in a type section }
+                 block_type:=bt_type;
+                 while attributes_follow do
+                   parse_rttiattributes(rtti_attrs_def);
+                 block_type:=bt_var;
+                 { attributes are followed by the variables they are for }
+                 if current_scanner.token<>_ID then
+                   consume(_ID);
+               end;
              repeat
                if (current_scanner.token = _ID) then
                  begin
@@ -1471,7 +1492,13 @@ implementation
              until not try_to_consume(_COMMA);
 
              if had_generic then
-               break;
+               begin
+                 if assigned(rtti_attrs_def) and (rtti_attrs_def.get_attribute_count>0) then
+                   Message1(parser_e_unbound_attribute,trtti_attribute(rtti_attrs_def.rtti_attributes[0]).typesym.prettyname);
+                 rtti_attrs_def.free;
+                 rtti_attrs_def:=nil;
+                 break;
+               end;
 
              { read variable type def }
              block_type:=bt_var_type;
@@ -1525,6 +1552,20 @@ implementation
                    vs.deprecatedmsg:=stringdup(deprecatedmsg^);
                end;
              stringdispose(deprecatedmsg);
+
+             { a list of attributes is for every variable it precedes; bound only now,
+               since absolute replaces the variable's symbol }
+             if assigned(rtti_attrs_def) then
+               begin
+                 for i:=0 to sc.count-2 do
+                   trtti_attribute_list.copyandbind(rtti_attrs_def,tabstractvarsym(sc[i]).rtti_attribute_list);
+                 trtti_attribute_list.bind(rtti_attrs_def,tabstractvarsym(sc[sc.count-1]).rtti_attribute_list);
+                 { an alias is read as a conversion of the variable it names, which
+                   counts as that variable does }
+                 if (tsym(sc[0]).typ=absolutevarsym) and
+                    tabstractvarsym(sc[0]).has_unsafe_attribute then
+                   Message1(sym_w_non_implemented_symbol,'UnsafeAttribute on absolute '+tsym(sc[0]).realname);
+               end;
 
              { Handling of Delphi typed const = initialized vars }
              if allowdefaultvalue and

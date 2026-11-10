@@ -605,7 +605,13 @@
   end;
 
   WeakAttribute = class(TUnimplementedAttribute);
-  UnsafeAttribute = class(TUnimplementedAttribute);
+
+  { an interface reference with it is not reference counted }
+  UnsafeAttribute = class(TCustomAttribute)
+  public
+    constructor Create;
+  end;
+
   RefAttribute = class(TUnimplementedAttribute);
   VolatileAttribute = class(TUnimplementedAttribute);
 

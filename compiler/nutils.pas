@@ -144,9 +144,10 @@ interface
       if no dirty tricks like buffer overflows or pointer magic are used }
     function is_const(node : tnode) : boolean;
 
-    { returns true, if node is a field carrying System.UnsafeAttribute that holds
-      interface references itself, or an element of such a static array field:
-      storing into it does not count the reference }
+    { returns true, if node is a variable carrying System.UnsafeAttribute that
+      holds interface references itself (tabstractvarsym.is_unsafe_ref), or an
+      element of such a static array field: storing into it does not count the
+      reference }
     function is_unsafe_ref_node(node : tnode) : boolean;
 
     { returns a pointer to the real node a node refers to,
@@ -1496,16 +1497,33 @@ implementation
       begin
         { such a field is an interface or static arrays of one, so that an
           index applied to it selects storage of the field itself, and so
-          does a type conversion that keeps the location }
-        while (node.nodetype=vecn) or
-              (
-               (node.nodetype=typeconvn) and
-               ttypeconvnode(node).retains_value_location
-              ) do
-          node:=tunarynode(node).left;
-        result:=(node.nodetype=subscriptn) and
-                assigned(tsubscriptnode(node).vs) and
-                tsubscriptnode(node).vs.is_unsafe_ref;
+          do a type conversion that keeps the location and the intrinsics
+          that keep it (as valid_for_assign reads them) }
+        repeat
+          if (node.nodetype=vecn) or
+             (
+              (node.nodetype=typeconvn) and
+              ttypeconvnode(node).retains_value_location
+             ) then
+            node:=tunarynode(node).left
+          else if (node.nodetype=inlinen) and
+                  (tinlinenode(node).inlinenumber in [in_unaligned_x,in_aligned_x,in_volatile_x]) and
+                  assigned(tinlinenode(node).left) and
+                  (tinlinenode(node).left.nodetype=callparan) then
+            node:=tcallparanode(tinlinenode(node).left).left
+          else
+            break;
+        until false;
+        case node.nodetype of
+          subscriptn:
+            result:=assigned(tsubscriptnode(node).vs) and
+                    tsubscriptnode(node).vs.is_unsafe_ref;
+          loadn:
+            result:=(tloadnode(node).symtableentry.typ in [localvarsym,staticvarsym]) and
+                    tabstractvarsym(tloadnode(node).symtableentry).is_unsafe_ref;
+          else
+            result:=false;
+        end;
       end;
 
 

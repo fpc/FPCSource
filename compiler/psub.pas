@@ -242,6 +242,15 @@ implementation
             exit;
           end;
 
+        { inlining puts the locals in temps, which count their references }
+        for i:=0 to procdef.localst.SymList.count-1 do
+          if (tsym(procdef.localst.SymList[i]).typ=localvarsym) and
+             tlocalvarsym(procdef.localst.SymList[i]).is_unsafe_ref then
+            begin
+              _no_inline('[Unsafe] local variable');
+              exit;
+            end;
+
         if pi_uses_get_frame in current_procinfo.flags then
           begin
             _no_inline('get_frame');
@@ -324,7 +333,8 @@ implementation
         { occurs                                                            }
         if (tsym(p).typ=localvarsym) and
            (tlocalvarsym(p).refs>0) and
-           is_managed_type(tlocalvarsym(p).vardef) then
+           is_managed_type(tlocalvarsym(p).vardef) and
+           not tlocalvarsym(p).is_unsafe_ref then
           begin
             include(current_procinfo.flags,pi_needs_implicit_finally);
             include(current_procinfo.flags,pi_do_call);

@@ -402,7 +402,8 @@ implementation
            not(vo_is_default_var in tabstractvarsym(p).varoptions) or
            (tabstractvarsym(p).varspez<>vs_const)
          ) and
-         is_managed_type(tlocalvarsym(p).vardef) then
+         is_managed_type(tlocalvarsym(p).vardef) and
+         not tlocalvarsym(p).is_unsafe_ref then
         sym_maybe_finalize(tstatementnode(arg^),tsym(p));
     end;
 
@@ -430,6 +431,7 @@ implementation
                not(vo_is_funcret in tstaticvarsym(p).varoptions) and
                not(vo_is_external in tstaticvarsym(p).varoptions) and
                is_managed_type(tstaticvarsym(p).vardef) and
+               not tstaticvarsym(p).is_unsafe_ref and
                not (
                    assigned(tstaticvarsym(p).fieldvarsym) and
                    assigned(tstaticvarsym(p).fieldvarsym.owner.defowner) and
