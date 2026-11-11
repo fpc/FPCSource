@@ -783,7 +783,14 @@ implementation
           begin
             sym:=tsym(fields[i]);
             maybe_add_comment(tcb,'RTTI begin field '+tostr(i)+': '+sym.prettyname);
-            write_rtti_reference(tcb,reftarget(sym).vardef,rt);
+            { finalizing a [Weak] reference is the run-time library's: its
+              record stands in for the interface }
+            if (rt=initrtti) and
+               (sym.typ=fieldvarsym) and
+               tfieldvarsym(sym).is_weak_ref then
+              write_rtti_reference(tcb,search_system_type('TWEAKINTERFACEREF').typedef,rt)
+            else
+              write_rtti_reference(tcb,reftarget(sym).vardef,rt);
             tcb.emit_ord_const(symoffset(sym),sizeuinttype);
             maybe_add_comment(tcb,'RTTI end field '+tostr(i)+': '+sym.prettyname);
           end;

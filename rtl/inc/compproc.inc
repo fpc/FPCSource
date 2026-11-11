@@ -725,6 +725,8 @@ function fpc_do_as(aclass : tclass;aobject : tobject): tobject; compilerproc;
 procedure fpc_intf_decr_ref(var i: pointer); compilerproc;
 procedure fpc_intf_incr_ref(i: pointer); compilerproc;
 procedure fpc_intf_assign(var D: pointer; const S: pointer); compilerproc;
+procedure fpc_weak_intf_assign(var D: pointer; const S: pointer); compilerproc;
+procedure fpc_weak_intf_finalize(var D: pointer; Count: SizeInt); compilerproc;
 //procedure fpc_intf_assign_by_iid(var D: pointer; const S: pointer; const iid: TGUID); compilerproc;
 function fpc_intf_is(const S: pointer; const iid: TGUID): Boolean; compilerproc;
 function fpc_intf_is_class(const S: pointer; const aclass: tclass): Boolean; compilerproc;

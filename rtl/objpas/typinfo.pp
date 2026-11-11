@@ -3370,7 +3370,11 @@ begin
       begin
         case (PropInfo^.PropProcs shr 2) and 3 of
           ptField:
-            PInterface(Pointer(Instance)+PtrUInt(PropInfo^.SetProc))^:=Value;
+            { a field with WeakAttribute is stored as an assignment stores it }
+            if TWeakInterfaceRef.IsFieldOf(Instance,PtrUInt(PropInfo^.SetProc)) then
+              TWeakInterfaceRef.Assign(PPointer(Pointer(Instance)+PtrUInt(PropInfo^.SetProc))^,Pointer(Value))
+            else
+              PInterface(Pointer(Instance)+PtrUInt(PropInfo^.SetProc))^:=Value;
           ptStatic,
           ptVirtual:
             begin

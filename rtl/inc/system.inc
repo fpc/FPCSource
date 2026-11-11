@@ -1851,6 +1851,9 @@ end;
 {$i heap.inc}
 {$ENDIF LEGACYHEAP}
 
+{ the references System.WeakAttribute marks; after the heap for its OS allocator }
+{$i weakref.inc}
+
 {*****************************************************************************
                           Thread support
 *****************************************************************************}

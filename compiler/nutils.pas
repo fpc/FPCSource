@@ -150,6 +150,11 @@ interface
       reference }
     function is_unsafe_ref_node(node : tnode) : boolean;
 
+    { returns true, if node is a field carrying System.WeakAttribute that is
+      an uncounted interface reference the run-time library keeps track of
+      (tabstractvarsym.is_weak_ref): it is stored through fpc_weak_intf_assign }
+    function is_weak_ref_node(node : tnode) : boolean;
+
     { returns a pointer to the real node a node refers to,
       skipping (absolute) equal type conversions. Returning
       a pointer allows the caller to move/remove/replace this
@@ -1524,6 +1529,27 @@ implementation
           else
             result:=false;
         end;
+      end;
+
+
+    function is_weak_ref_node(node : tnode) : boolean;
+      begin
+        { as is_unsafe_ref_node, without the arrays }
+        repeat
+          if (node.nodetype=typeconvn) and
+             ttypeconvnode(node).retains_value_location then
+            node:=tunarynode(node).left
+          else if (node.nodetype=inlinen) and
+                  (tinlinenode(node).inlinenumber in [in_unaligned_x,in_aligned_x,in_volatile_x]) and
+                  assigned(tinlinenode(node).left) and
+                  (tinlinenode(node).left.nodetype=callparan) then
+            node:=tcallparanode(tinlinenode(node).left).left
+          else
+            break;
+        until false;
+        result:=(node.nodetype=subscriptn) and
+                assigned(tsubscriptnode(node).vs) and
+                tsubscriptnode(node).vs.is_weak_ref;
       end;
 
 

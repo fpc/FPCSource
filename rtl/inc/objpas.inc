@@ -1010,12 +1010,24 @@ end;
         begin
         end;
 
+      var
+        { assigned once a reference with WeakAttribute has named an object
+          (weakref.inc): makes the references to an object read nil }
+        WeakRefObjectGone : procedure(aObj: pointer) = nil;
+
       procedure TObject.CleanupInstance;
 
         var
            vmt  : PVmt;
            temp : pointer;
         begin
+{$if not defined(CPUI386) and not defined(CPUX86_64)}
+           { a reference registered by another thread before it gave up its
+             own count of this object is seen from here on }
+           ReadBarrier;
+{$endif}
+           if Assigned(WeakRefObjectGone) then
+             WeakRefObjectGone(Pointer(Self));
            vmt := PVmt(ClassType);
            while vmt<>nil do
              begin
@@ -1032,6 +1044,11 @@ end;
            if Assigned(_MonitorData) then
              TMonitor.FreeMonitorData(_MonitorData);
            {$ENDIF}
+           { finalizing the fields and releasing the monitor data run code on
+             this thread, which can store a weak reference to this object,
+             even the program's first one }
+           if Assigned(WeakRefObjectGone) then
+             WeakRefObjectGone(Pointer(Self));
         end;
 
       procedure TObject.AfterConstruction;
@@ -1535,6 +1552,12 @@ end;
 
 
     constructor UnsafeAttribute.Create;
+    begin
+      inherited;
+    end;
+
+
+    constructor WeakAttribute.Create;
     begin
       inherited;
     end;

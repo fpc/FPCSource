@@ -604,7 +604,28 @@
     constructor Create; unimplemented;
   end;
 
-  WeakAttribute = class(TUnimplementedAttribute);
+  { an interface reference with it is not reference counted, and reads nil
+    once the object it names is destroyed; honoured for a field of a class }
+  WeakAttribute = class(TCustomAttribute)
+  public
+    constructor Create;
+  end;
+
+  { what the init information of a class names for a field with
+    WeakAttribute, in place of the field's interface type: finalizing it
+    makes the run-time library forget the reference }
+  TWeakInterfaceRef = record
+  private
+    Ref : Pointer;
+    class operator Finalize(var aRef: TWeakInterfaceRef);
+  public
+    { for code that writes a field by its address (run-time type
+      information): stores the interface aValue in such a field as an
+      assignment to it does }
+    class procedure Assign(var aField: Pointer; aValue: Pointer); static;
+    { whether the class instance has such a field at this offset }
+    class function IsFieldOf(aInstance: TObject; aOffset: PtrUInt): Boolean; static;
+  end;
 
   { an interface reference with it is not reference counted }
   UnsafeAttribute = class(TCustomAttribute)

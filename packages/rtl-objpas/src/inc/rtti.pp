@@ -8434,12 +8434,25 @@ procedure TRttiField.SetValue(aInstance: Pointer; const aValue: TValue);
 
 var
   FldAddr : Pointer;
+  Intf : IInterface;
 
 begin
   if Not Assigned(FieldType) then
     raise EInsufficientRtti.Create(SErrNoFieldRtti);
   FldAddr:=PByte(aInstance)+Offset;
-  if aValue.TypeInfo=FieldType.Handle then
+  { a field of a class with WeakAttribute is stored as an assignment stores it }
+  if (FieldType.TypeKind=tkInterface) and
+     (Parent is TRttiInstanceType) and
+     TWeakInterfaceRef.IsFieldOf(TObject(aInstance),PtrUInt(Offset)) then
+    begin
+      Intf:=nil;
+      if aValue.TypeInfo=FieldType.Handle then
+        aValue.ExtractRawData(@Intf)
+      else
+        aValue.Cast(FieldType.Handle).ExtractRawData(@Intf);
+      TWeakInterfaceRef.Assign(PPointer(FldAddr)^,Pointer(Intf));
+    end
+  else if aValue.TypeInfo=FieldType.Handle then
     aValue.ExtractRawData(FldAddr)
   else
     aValue.Cast(FieldType.Handle).ExtractRawData(FldAddr);

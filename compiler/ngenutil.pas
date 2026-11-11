@@ -309,6 +309,17 @@ implementation
         begin
           if not assigned(p.resultdef) then
             typecheckpass(p);
+          { a [Weak] reference is forgotten, not released }
+          if is_weak_ref_node(p) then
+            begin
+              result:=ccallnode.createintern('fpc_weak_intf_assign',
+                 ccallparanode.create(
+                   cnilnode.create,
+                 ccallparanode.create(
+                   ctypeconvnode.create_internal(p,voidpointertype),
+                   nil)));
+              exit;
+            end;
           { 'decr_ref' suffix is somewhat misleading, all these helpers
             set the passed pointer to nil now }
           if is_ansistring(p.resultdef) then

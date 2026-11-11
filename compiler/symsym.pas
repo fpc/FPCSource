@@ -210,6 +210,16 @@ interface
           function is_unsafe_ref: boolean;
           { its attribute list holds System.UnsafeAttribute, whatever its type }
           function has_unsafe_attribute: boolean;
+          { the variable carries System.WeakAttribute and is an interface
+            reference that is not reference counted and reads nil once its
+            object is destroyed: an interface field of a class }
+          function is_weak_ref: boolean;
+          { warns of a System.WeakAttribute that is_weak_ref does not honour,
+            once the attributes are bound }
+          procedure check_weak_attribute;
+          { its attribute list holds the attribute class that the system unit
+            declares under this (upper case) name }
+          function has_system_attribute(const attrname: string): boolean;
         private
           _vardef     : tdef;
           vardefderef : tderef;
@@ -2053,8 +2063,14 @@ implementation
 
 
     function tabstractvarsym.has_unsafe_attribute: boolean;
+      begin
+        result:=has_system_attribute('UNSAFEATTRIBUTE');
+      end;
+
+
+    function tabstractvarsym.has_system_attribute(const attrname: string): boolean;
       var
-        unsafesym : ttypesym;
+        attrsym : ttypesym;
         attr : trtti_attribute;
         i : longint;
       begin
@@ -2062,20 +2078,57 @@ implementation
         if not assigned(rtti_attribute_list) or
            (rtti_attribute_list.get_attribute_count=0) then
           exit;
-        unsafesym:=try_search_system_type('UNSAFEATTRIBUTE');
-        if not assigned(unsafesym) then
+        attrsym:=try_search_system_type(attrname);
+        if not assigned(attrsym) then
           exit;
         for i:=0 to rtti_attribute_list.rtti_attributes.count-1 do
           begin
             attr:=trtti_attribute(rtti_attribute_list.rtti_attributes[i]);
             if assigned(attr.typesym) and
                (attr.typesym.typ=typesym) and
-               (ttypesym(attr.typesym).typedef=unsafesym.typedef) then
+               (ttypesym(attr.typesym).typedef=attrsym.typedef) then
               begin
                 result:=true;
                 exit;
               end;
           end;
+      end;
+
+
+    function tabstractvarsym.is_weak_ref: boolean;
+      begin
+        { the run-time library is told when such a reference is finalized
+          through the init information of the class; a record can be moved
+          without it being told, so its fields stay counted }
+        result:=(typ=fieldvarsym) and
+          not(sp_static in symoptions) and
+          assigned(owner) and
+          (owner.symtabletype=ObjectSymtable) and
+          is_class(tdef(owner.defowner)) and
+          assigned(vardef) and
+          is_interfacecom_or_dispinterface(vardef) and
+          has_system_attribute('WEAKATTRIBUTE') and
+          not has_unsafe_attribute and
+          assigned(try_search_system_type('TWEAKINTERFACEREF'));
+      end;
+
+
+    procedure tabstractvarsym.check_weak_attribute;
+      var
+        def : tdef;
+      begin
+        if not has_system_attribute('WEAKATTRIBUTE') or
+           is_weak_ref then
+          exit;
+        def:=vardef;
+        { static and dynamic arrays alike }
+        while assigned(def) and
+              (def.typ=arraydef) do
+          def:=tarraydef(def).elementdef;
+        { an object reference is not counted to begin with }
+        if assigned(def) and
+           is_interfacecom_or_dispinterface(def) then
+          Message1(sym_w_non_implemented_symbol,'WeakAttribute on '+realname);
       end;
 
 

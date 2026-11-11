@@ -1430,6 +1430,14 @@ implementation
                            CGMessagePos3(left.fileinfo,parser_e_call_by_ref_without_typeconv,
                              tostr(visible_para_nr),
                              '[Unsafe] '+left.resultdef.typename,
+                             parasym.vardef.typename)
+                         { and a [Weak] one, without telling the run-time
+                           library what the callee stores there }
+                         else if is_managed_type(parasym.vardef) and
+                            is_weak_ref_node(left) then
+                           CGMessagePos3(left.fileinfo,parser_e_call_by_ref_without_typeconv,
+                             tostr(visible_para_nr),
+                             '[Weak] '+left.resultdef.typename,
                              parasym.vardef.typename);
                        end;
                    end;

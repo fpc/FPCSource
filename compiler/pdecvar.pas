@@ -1565,6 +1565,8 @@ implementation
                  if (tsym(sc[0]).typ=absolutevarsym) and
                     tabstractvarsym(sc[0]).has_unsafe_attribute then
                    Message1(sym_w_non_implemented_symbol,'UnsafeAttribute on absolute '+tsym(sc[0]).realname);
+                 for i:=0 to sc.count-1 do
+                   tabstractvarsym(sc[i]).check_weak_attribute;
                end;
 
              { Handling of Delphi typed const = initialized vars }

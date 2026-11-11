@@ -1097,7 +1097,14 @@ implementation
             else if is_unicodestring(left.resultdef) then
               hs:='fpc_unicodestr_assign'
             else if is_interfacecom_or_dispinterface(left.resultdef) then
-              hs:='fpc_intf_assign'
+              begin
+                { a [Weak] reference is not counted, and the run-time library
+                  is told which object it names }
+                if is_weak_ref_node(left) then
+                  hs:='fpc_weak_intf_assign'
+                else
+                  hs:='fpc_intf_assign';
+              end
             else if is_dynamic_array(left.resultdef) then
               begin
                 hs:='fpc_dynarray_assign';

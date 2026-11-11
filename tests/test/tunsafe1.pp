@@ -188,14 +188,14 @@ begin
   lHolder.Grid[0] := lHolder.Grid[1];
   Check(34, gObj.RefCount, 1);
   Check(35, Ord(Pointer(lHolder.Grid[0, 2]) = Pointer(lHolder.Grid[1, 2])), 1);
-  { another attribute does not make a field unsafe, Weak included; Unsafe
-    among others does }
+  { another attribute does not make a field unsafe; Weak does not count
+    either (tweak1); Unsafe among others does }
   lHolder.Marked := gObj;
   Check(36, gObj.RefCount, 2);
   lHolder.Faint := gObj;
-  Check(37, gObj.RefCount, 3);
+  Check(37, gObj.RefCount, 2);
   lHolder.Both := gObj;
-  Check(38, gObj.RefCount, 3);
+  Check(38, gObj.RefCount, 2);
   lHolder.Marked := nil;
   lHolder.Faint := nil;
   Check(25, gObj.RefCount, 1);
