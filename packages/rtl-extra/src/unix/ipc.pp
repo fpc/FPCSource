@@ -542,6 +542,8 @@ type
     msg_stime  : ipc_time_t;
     msg_rtime  : ipc_time_t;
     msg_ctime  : ipc_time_t;
+    msg_lcbytes : culong;     { the kernel reuses these two fields for the }
+    msg_lqbytes : culong;     { values that do not fit into 16 bit }
     msg_cbytes : word;
     msg_qnum   : word;
     msg_qbytes : word;
