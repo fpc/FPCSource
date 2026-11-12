@@ -22,8 +22,17 @@
          SO_PEERCRED=    $0040;
          SO_RCVLOWAT=    $0800;
          SO_SNDLOWAT=    $1000;
+{$if defined(FPC_TIME_BITS64) and defined(cpu32)}
+{ With FPC_TIME_BITS64, timeval has 64 bit fields on 32 bit targets too. The
+  old options use struct __kernel_old_timeval (2 x 32 bit), so the options
+  with struct __kernel_sock_timeval (Linux 5.1) are needed, like glibc does
+  with _TIME_BITS=64 (bits/socket-constants.h). }
+         SO_RCVTIMEO=    $0044;   { SO_RCVTIMEO_NEW }
+         SO_SNDTIMEO=    $0045;   { SO_SNDTIMEO_NEW }
+{$else}
          SO_RCVTIMEO=    $2000;
          SO_SNDTIMEO=    $4000;
+{$endif}
 
          SO_SECURITY_AUTHENTICATION      =   $5001;
          SO_SECURITY_ENCRYPTION_TRANSPORT=   $5002;
@@ -34,7 +43,11 @@
          SO_ATTACH_FILTER=  $001A;
          SO_DETACH_FILTER=  $001B;
          SO_PEERNAME     =  $001C;
+{$if defined(FPC_TIME_BITS64) and defined(cpu32)}
+         SO_TIMESTAMP    = $0046;   { SO_TIMESTAMP_NEW, struct __kernel_sock_timeval }
+{$else}
          SO_TIMESTAMP    =  $001D;
+{$endif}
          SCM_TIMESTAMP   = SO_TIMESTAMP;
          SO_ACCEPTCONN   = $8000;
          SO_SNDBUFFORCE           = $100a;
@@ -43,10 +56,18 @@
          SO_DOMAIN                = $1029;
          SO_PEERSEC               = $001e;
          SO_PASSSEC               = $001f;
+{$if defined(FPC_TIME_BITS64) and defined(cpu32)}
+         SO_TIMESTAMPNS           = $0042;   { SO_TIMESTAMPNS_NEW, struct __kernel_timespec }
+{$else}
          SO_TIMESTAMPNS           = $0021;
+{$endif}
          SCM_TIMESTAMPNS          = SO_TIMESTAMPNS;
          SO_MARK                  = $0022;
+{$if defined(FPC_TIME_BITS64) and defined(cpu32)}
+         SO_TIMESTAMPING          = $0043;   { SO_TIMESTAMPING_NEW, struct scm_timestamping64 }
+{$else}
          SO_TIMESTAMPING          = $0023;
+{$endif}
          SCM_TIMESTAMPING         = SO_TIMESTAMPING;
          SO_RXQ_OVFL              = $0024;
          SO_WIFI_STATUS           = $0025;
