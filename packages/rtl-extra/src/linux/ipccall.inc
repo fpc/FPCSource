@@ -126,6 +126,12 @@ end;
 
 Function semtimedop(semid:cint; sops: psembuf; nsops: cuint; timeOut: ptimespec): cint;
 begin
+{$if defined(FPC_TIME_BITS64) and defined(cpu32)}
+  { timespec has the layout of struct __kernel_timespec, the old system call
+    expects struct old_timespec32 }
+  semtimedop:=do_syscall(syscall_nr_semtimedop_time64,TSysParam(semid),TSysParam(sops),TSysParam(nsops),TSysParam(timeOut));
+{$else}
   semtimedop:=ipccall(CALL_SEMTIMEDOP,semid,culong(nsops),culong(0),Pointer(sops),clong(timeOut));
+{$endif}
 end;
 
