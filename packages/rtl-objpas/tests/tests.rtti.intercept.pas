@@ -35,6 +35,22 @@ type
     function Add(aA, aB: Integer): Integer; override;
   end;
 
+  { TInterceptOwned: a destructor with RTTI, which is not intercepted }
+
+  TInterceptOwned = class
+  public
+    destructor Destroy; override;
+    function Value: Integer; virtual;
+  end;
+
+  { TInterceptClassy: a virtual class method with RTTI, which is not intercepted }
+
+  TInterceptClassy = class
+  public
+    class function Kind: String; virtual;
+    function Value: Integer; virtual;
+  end;
+
   {$RTTI EXPLICIT METHODS[]}
   { TNoRttiSample: 
     its virtual methods have no RTTI and sit beyond the standard TObject slots. 
@@ -55,6 +71,7 @@ type
     FAfterCount: Integer;
     FExceptCount: Integer;
     FLastMethodName: String;
+    FMethodNames: String;
     FLastInstance: TObject;
     FLastArgCount: SizeInt;
     FArg0, FArg1: Integer;
@@ -83,6 +100,8 @@ type
     procedure TestVarParameter;
     procedure TestChildOverride;
     procedure TestNoRttiVirtualMethodNotCrash;
+    procedure TestDestructorNotIntercepted;
+    procedure TestClassMethodNotIntercepted;
   end;
 
 implementation
@@ -133,6 +152,45 @@ begin
 end;
 
 
+{ TInterceptOwned }
+
+var
+  { the instance the destructor ran for, the class the class method ran for }
+  OwnedDestroyed: Pointer;
+  KindReceiver: TClass;
+
+destructor TInterceptOwned.Destroy;
+
+begin
+  OwnedDestroyed:=Pointer(Self);
+  inherited Destroy;
+end;
+
+
+function TInterceptOwned.Value: Integer;
+
+begin
+  Result:=42;
+end;
+
+
+{ TInterceptClassy }
+
+class function TInterceptClassy.Kind: String;
+
+begin
+  KindReceiver:=Self;
+  Result:='classy';
+end;
+
+
+function TInterceptClassy.Value: Integer;
+
+begin
+  Result:=42;
+end;
+
+
 { TNoRttiSample }
 
 function TNoRttiSample.Value: Integer;
@@ -152,6 +210,7 @@ begin
   FAfterCount:=0;
   FExceptCount:=0;
   FLastMethodName:='';
+  FMethodNames:=',';
   FLastInstance:=nil;
   FLastArgCount:=-1;
   FArg0:=0;
@@ -170,6 +229,7 @@ procedure TTestVirtualMethodInterceptor.DoBefore(aInstance: TObject; aMethod: TR
 begin
   Inc(FBeforeCount);
   FLastMethodName:=aMethod.Name;
+  FMethodNames:=FMethodNames + aMethod.Name + ',';
   FLastInstance:=aInstance;
   FLastArgCount:=Length(aArgs);
   if Length(aArgs) >= 1 then
@@ -494,6 +554,94 @@ begin
       cause an access violation because of a too-small proxy VMT. }
     CheckEquals(4711, obj.Value, 'Non-RTTI virtual method callable when proxified');
     itc.Unproxify(obj);
+  finally
+    obj.Free;
+    itc.Free;
+  end;
+end;
+
+
+procedure TTestVirtualMethodInterceptor.TestDestructorNotIntercepted;
+
+var
+  itc: TVirtualMethodInterceptor;
+  obj: TInterceptOwned;
+  ctx: TRttiContext;
+  m: TRttiMethod;
+  p: Pointer;
+
+begin
+  { the destructor has method RTTI, or the interceptor would not see it at all }
+  ctx:=TRttiContext.Create(False);
+  try
+    m:=ctx.GetType(TInterceptOwned).GetMethod('Destroy');
+    CheckNotNull(m, 'The destructor has RTTI');
+    CheckTrue(m.IsDestructor, 'It is a destructor');
+    CheckTrue(m.VirtualIndex >= 0, 'It is virtual');
+  finally
+    ctx.Free;
+  end;
+  itc:=CreateInterceptor(TInterceptOwned);
+  if not Assigned(itc) then
+    Exit;
+  obj:=TInterceptOwned.Create;
+  try
+    itc.OnBefore:=@DoBefore;
+    itc.Proxify(obj);
+    CheckEquals(42, obj.Value, 'Intercepted method result');
+    CheckEquals(',Value,', FMethodNames, 'The ordinary method is intercepted');
+    { freeing the proxified instance runs the class's destructor for that instance,
+      and no event fires for it }
+    OwnedDestroyed:=nil;
+    p:=Pointer(obj);
+    obj.Free;
+    obj:=nil;
+    CheckTrue(OwnedDestroyed = p, 'The destructor ran for the instance');
+    CheckEquals(0, Pos(',Destroy,', FMethodNames), 'No event for the destructor');
+  finally
+    obj.Free;
+    itc.Free;
+  end;
+end;
+
+
+procedure TTestVirtualMethodInterceptor.TestClassMethodNotIntercepted;
+
+var
+  itc: TVirtualMethodInterceptor;
+  obj: TInterceptClassy;
+  ctx: TRttiContext;
+  m: TRttiMethod;
+
+begin
+  { the class method has method RTTI, or the interceptor would not see it at all }
+  ctx:=TRttiContext.Create(False);
+  try
+    m:=ctx.GetType(TInterceptClassy).GetMethod('Kind');
+    CheckNotNull(m, 'The class method has RTTI');
+    CheckTrue(m.IsClassMethod, 'It is a class method');
+    CheckTrue(m.VirtualIndex >= 0, 'It is virtual');
+  finally
+    ctx.Free;
+  end;
+  itc:=CreateInterceptor(TInterceptClassy);
+  if not Assigned(itc) then
+    Exit;
+  obj:=TInterceptClassy.Create;
+  try
+    itc.OnBefore:=@DoBefore;
+    itc.Proxify(obj);
+    CheckEquals(42, obj.Value, 'Intercepted method result');
+    CheckEquals(',Value,', FMethodNames, 'The ordinary method is intercepted');
+    { a class method is called for a class: through the instance it runs for the
+      proxy class, through the class for the class itself, and no event fires }
+    KindReceiver:=nil;
+    CheckEquals('classy', obj.Kind, 'Class method called through the instance');
+    CheckTrue(KindReceiver = itc.ProxyClass, 'Through the instance: for the proxy class');
+    KindReceiver:=nil;
+    CheckEquals('classy', TInterceptClassy.Kind, 'Class method called through the class');
+    CheckTrue(KindReceiver = TInterceptClassy, 'Through the class: for the class');
+    CheckEquals(0, Pos(',Kind,', FMethodNames), 'No event for a class method');
   finally
     obj.Free;
     itc.Free;

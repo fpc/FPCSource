@@ -9294,7 +9294,11 @@ begin
   for m in methods do
     begin
     idx:=m.VirtualIndex;
-    if (idx<0) or (idx>=slotCount) or m.IsConstructor or m.IsStatic then
+    { a destructor has a hidden parameter the method implementation's callback does
+      not expose, and a class method is called for a class, not an instance: neither
+      is intercepted }
+    if (idx<0) or (idx>=slotCount) or m.IsConstructor or m.IsDestructor or
+       m.IsClassMethod or m.IsStatic then
       Continue;
     if filled[idx] then
       Continue;
