@@ -1488,12 +1488,10 @@ const pemagic : array[0..3] of byte = (
                     addend:=((address shr 29) and $3) or (((address shr 5) and $7ffff) shl 2);
                     { sign extend the value if necessary }
                     if (addend and (1 shl 20)) <> 0 then
-                      addend:=addend or sarint64(1 shl 63,12);
-                    { the addend is a byte offset, so it has to be applied to the
-                      symbol address before taking the page number: ADRP encodes
-                      page(S+A)-page(P), not page(S)-page(P)+A }
-                    relocval:=int64(((relocval+addend) shr 12)-((objsec.mempos+objreloc.dataoffset) shr 12));
-                    address:=address and ($3 shl 29) and ($7ffff shl 5);
+                      addend:=addend or sarint64(int64(1) shl 63, 42);
+                    { ADR encodes the 21-bit signed byte offset (S+A)-P }
+                    relocval:=int64(relocval - objsec.mempos - objreloc.dataoffset + addend);
+                    address:=address and not (($3 shl 29) or ($7ffff shl 5));
                     address:=address or ((relocval and $3) shl 29) or (((relocval shr 2) and $7ffff) shl 5);
                   end;
                 RELOC_ADR_PREL_PG_HI21:
@@ -1501,7 +1499,7 @@ const pemagic : array[0..3] of byte = (
                     addend:=((address shr 29) and $3) or (((address shr 5) and $7ffff) shl 2);
                     { sign extend the value if necessary }
                     if (addend and (1 shl 20)) <> 0 then
-                      addend:=addend or sarint64(1 shl 63, 12);
+                      addend:=addend or sarint64(int64(1) shl 63, 42);
                     { the addend is a byte offset, so it has to be applied to the
                       symbol address before taking the page number: ADRP encodes
                       page(S+A)-page(P), not page(S)-page(P)+A }
