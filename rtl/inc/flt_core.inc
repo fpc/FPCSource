@@ -2255,9 +2255,10 @@ var
     sl, xl: integer;
 begin
     match_special := false;
-    xl := length( src );
     sl := length( spec );
-    if ( sl <> xl - src_pos + 1 ) then
+    xl := src_pos + sl - 1;
+    // the name has to end the text: at the end of the string or at a #0
+    if ( xl > length( src ) ) or ( ( xl < length( src ) ) and ( src[xl + 1] <> #0 ) ) then
         exit;
 {$ifdef grisu1_debug}
     assert( sl > 0 );
@@ -2484,8 +2485,9 @@ begin
     end;
 
     // consume exponent digits
+    // a #0 ends the text, as it ends the number for the integer readers
     exp_read := 0;
-    if ( src_pos <= src_len ) then
+    if ( src_pos <= src_len ) and ( src[src_pos] <> #0 ) then
     begin
         exp_minus := false;
         case src[src_pos] of
@@ -2496,7 +2498,7 @@ begin
             exit;
         end;
         inc( src_pos );
-        if ( src_pos > src_len ) then
+        if ( src_pos > src_len ) or ( src[src_pos] = #0 ) then
         begin
             // syntax: empty exponent
             err_pos := src_pos;
@@ -2511,7 +2513,7 @@ begin
                 inc( src_pos );
             end;
         end;
-        while ( src_pos <= src_len ) do
+        while ( src_pos <= src_len ) and ( src[src_pos] <> #0 ) do
         begin
             a := src[src_pos];
             if ( a < '0' ) or ( a > '9' ) then
@@ -2538,7 +2540,7 @@ begin
         exp10 := exp_temp;
 
     // nothing should remain in the "src" here
-    if ( src_pos <= src_len ) then
+    if ( src_pos <= src_len ) and ( src[src_pos] <> #0 ) then
     begin
         err_pos := src_pos;
         exit;

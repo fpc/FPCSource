@@ -70,13 +70,14 @@ begin
             inc(lPos);
         end;
     end;
+    // a #0 ends the text, as it ends the number for the integer readers
     lExp := 0;
-    if lPos <= lLen then
+    if (lPos <= lLen) and (aSrc[lPos] <> #0) then
     begin
         if not (aSrc[lPos] in ['E', 'e']) then
             exit;
         inc(lPos);
-        if lPos > lLen then
+        if (lPos > lLen) or (aSrc[lPos] = #0) then
             exit;
         lExpNeg := false;
         case aSrc[lPos] of
@@ -88,7 +89,7 @@ begin
                     inc(lPos);
                 end;
         end;
-        while lPos <= lLen do
+        while (lPos <= lLen) and (aSrc[lPos] <> #0) do
         begin
             if not (aSrc[lPos] in ['0' .. '9']) then
                 exit;
