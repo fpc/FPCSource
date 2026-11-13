@@ -1476,11 +1476,11 @@ const pemagic : array[0..3] of byte = (
                   end;
                 RELOC_RELATIVE_19:
                   begin
-                    addend:=sarint64(((address and $7ffe0) shl 45),43); // Sign-extend while shifting left twice
-                    relocval:=int64(relocval - objsec.mempos - objreloc.dataoffset + addend) shr 2;
-                    address:=(address and $fff80000) or (relocval and $7ffff);
-                    relocval:=relocval shr 51;
-                    if (relocval<>$3f) and (relocval<>0) then
+                    addend:=sarint64(((int64(address) and $00ffffe0) shl 40),43); // Sign-extend while shifting left twice
+                    relocval:=sarint64(int64(relocval - objsec.mempos - objreloc.dataoffset + addend),2);
+                    address:=(address and not ($7ffff shl 5)) or ((relocval and $7ffff) shl 5);
+                    relocval:=sarint64(int64(relocval),18);
+                    if (relocval<>-1) and (relocval<>0) then
                       internalerror(2020032203);  { offset overflow }
                   end;
                 RELOC_ADR_PREL_LO21:
@@ -2423,7 +2423,8 @@ const pemagic : array[0..3] of byte = (
              //IMAGE_REL_ARM64_SECTION
              IMAGE_REL_ARM64_ADDR64:
                rel_type:=RELOC_ABSOLUTE;
-             //IMAGE_REL_ARM64_BRANCH19
+             IMAGE_REL_ARM64_BRANCH19:
+               rel_type:=RELOC_RELATIVE_19;
 {$endif aarch64}
            else
              begin
