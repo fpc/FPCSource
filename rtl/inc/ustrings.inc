@@ -1438,7 +1438,7 @@ begin
     code:=256
   else
     begin
-      SS:=ShortString(S);
+      int_Val_UnicodeStr_ToShortStr(S,SS);
       Val(SS,fpc_Val_Real_UnicodeStr,code);
     end;
 end;
@@ -1454,7 +1454,7 @@ begin
     code:=256
   else
     begin
-      SS:=ShortString(S);
+      int_Val_UnicodeStr_ToShortStr(S,SS);
       fpc_Val_Single_UnicodeStr:=val_single(SS,code);
     end;
 end;
@@ -1469,7 +1469,7 @@ begin
     code:=256
   else
     begin
-      SS:=ShortString(S);
+      int_Val_UnicodeStr_ToShortStr(S,SS);
       fpc_Val_Double_UnicodeStr:=val_double(SS,code);
     end;
 end;
@@ -1486,8 +1486,8 @@ begin
     code:=256
   else
     begin
-      ss:=ShortString(s);
-      val(ss,fpc_val_enum_unicodestr,code);
+      int_Val_UnicodeStr_ToShortStr(s,ss);
+      fpc_val_enum_unicodestr:=fpc_val_enum_shortstr(str2ordindex,ss,code);
     end;
 end;
 {$endif FPC_STR_ENUM_INTERN}
@@ -1504,7 +1504,7 @@ begin
     end
   else
     begin
-      SS:=ShortString(S);
+      int_Val_UnicodeStr_ToShortStr(S,SS);
       Val(SS,fpc_Val_Currency_UnicodeStr,code);
     end;
 end;
@@ -1519,7 +1519,7 @@ begin
     code:=256
   else
     begin
-      SS:=ShortString(S);
+      int_Val_UnicodeStr_ToShortStr(S,SS);
       fpc_Val_UInt_UnicodeStr := int_Val_UInt_ShortStr({$ifndef VER3_2}DestSize,{$endif VER3_2}SS,Code);
     end;
 end;
@@ -1534,7 +1534,7 @@ begin
     code:=256
   else
     begin
-      SS:=ShortString(S);
+      int_Val_UnicodeStr_ToShortStr(S,SS);
       fpc_Val_SInt_UnicodeStr := int_Val_SInt_ShortStr(DestSize,SS,Code);
     end;
 end;
@@ -1551,7 +1551,7 @@ begin
     code:=256
   else
     begin
-       SS:=ShortString(S);
+       int_Val_UnicodeStr_ToShortStr(S,SS);
        Val(SS,fpc_Val_qword_UnicodeStr,Code);
     end;
 end;
@@ -1566,7 +1566,7 @@ begin
     code:=256
   else
     begin
-       SS:=ShortString(S);
+       int_Val_UnicodeStr_ToShortStr(S,SS);
        Val(SS,fpc_Val_int64_UnicodeStr,Code);
     end;
 end;
@@ -1584,7 +1584,7 @@ begin
     code:=256
   else
     begin
-       SS:=ShortString(S);
+       int_Val_UnicodeStr_ToShortStr(S,SS);
        Val(SS,fpc_Val_longword_UnicodeStr,Code);
     end;
 end;
@@ -1599,7 +1599,7 @@ begin
     code:=256
   else
     begin
-       SS:=ShortString(S);
+       int_Val_UnicodeStr_ToShortStr(S,SS);
        Val(SS,fpc_Val_longint_UnicodeStr,Code);
     end;
 end;
@@ -1614,7 +1614,7 @@ begin
     code:=256
   else
     begin
-       SS:=ShortString(S);
+       int_Val_UnicodeStr_ToShortStr(S,SS);
        Val(SS,fpc_Val_word_UnicodeStr,Code);
     end;
 end;
@@ -1629,7 +1629,7 @@ begin
     code:=256
   else
     begin
-       SS:=ShortString(S);
+       int_Val_UnicodeStr_ToShortStr(S,SS);
        Val(SS,fpc_Val_smallint_UnicodeStr,Code);
     end;
 end;
