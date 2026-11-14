@@ -546,9 +546,11 @@ implementation
           in_typeinfo_x,
           in_objc_encode_x,
           in_gettypekind_x,
-          in_ismanagedtype_x:
+          in_ismanagedtype_x,
+          in_hasweakref_x:
             begin
               if (l in [in_typeinfo_x,in_gettypekind_x,in_ismanagedtype_x]) or
+                 (l=in_hasweakref_x) or
                  (m_objectivec1 in current_settings.modeswitches) then
                 begin
                   consume(_LKLAMMER);
@@ -567,7 +569,8 @@ implementation
                   begin
                     ttypenode(p1).allowed:=true;
                     { allow helpers for TypeInfo }
-                    if l in [in_typeinfo_x,in_gettypekind_x,in_ismanagedtype_x] then
+                    if (l in [in_typeinfo_x,in_gettypekind_x,in_ismanagedtype_x]) or
+                       (l=in_hasweakref_x) then
                       ttypenode(p1).helperallowed:=true;
                   end;
     {              else

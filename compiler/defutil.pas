@@ -127,6 +127,12 @@ interface
     { # Returns whether def is needs to load RTTI for reference counting }
     function is_rtti_managed_type(def: tdef) : boolean;
 
+    {# Returns whether the storage of def holds a reference with
+       System.WeakAttribute (a field of a record or an object, also of one
+       nested in it or in a static array): copying such storage must go
+       through its init information, never a plain move }
+    function has_weak_ref(def: tdef) : boolean;
+
 {    function is_in_limit_value(val_from:TConstExprInt;def_from,def_to : tdef) : boolean;}
 
 {*****************************************************************************
@@ -430,6 +436,7 @@ implementation
 
     uses
        verbose,cutils,
+       symbase,
        symtable, // search_system_type
        symsym,
        cpuinfo;
@@ -834,6 +841,49 @@ implementation
     function is_managed_type(def: tdef): boolean;{$ifdef USEINLINE}inline;{$endif}
       begin
         result:=def.needs_inittable;
+      end;
+
+
+    function has_weak_ref(def: tdef): boolean;
+      var
+        st : tsymtable;
+        sym : tsym;
+        i : longint;
+      begin
+        result:=false;
+        st:=nil;
+        while assigned(def) and
+              (def.typ=arraydef) and
+              not is_special_array(def) do
+          def:=tarraydef(def).elementdef;
+        if not assigned(def) or
+           not def.needs_inittable then
+          exit;
+        case def.typ of
+          recorddef:
+            st:=trecorddef(def).symtable;
+          objectdef:
+            if is_object(def) then
+              st:=tobjectdef(def).symtable
+            else
+              exit;
+          else
+            exit;
+        end;
+        for i:=0 to st.SymList.Count-1 do
+          begin
+            sym:=tsym(st.SymList[i]);
+            if (sym.typ=fieldvarsym) and
+               not(sp_static in sym.symoptions) and
+               (tfieldvarsym(sym).is_weak_ref or
+                has_weak_ref(tfieldvarsym(sym).vardef)) then
+              begin
+                result:=true;
+                exit;
+              end;
+          end;
+        if is_object(def) then
+          result:=has_weak_ref(tobjectdef(def).childof);
       end;
 
 

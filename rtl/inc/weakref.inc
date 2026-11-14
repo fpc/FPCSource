@@ -221,6 +221,55 @@ procedure WeakRefObjectDestroyed(aObj: pointer);
   end;
 
 
+{$if defined(FPC_HAS_FEATURE_RTTI) and defined(FPC_HAS_FEATURE_DYNARRAYS)}
+{ whether the storage of the type aTypeInfo describes holds a
+  TWeakInterfaceRef; the type is a record, an object or a static array }
+function WeakRefInStorage(aTypeInfo: pointer; aWeakInfo: PRecordInfoInit): boolean;
+  var
+    info : PRecordInfoInit;
+    element : PRecordElement;
+    i : longint;
+  begin
+    result:=false;
+    case PTypeKind(aTypeInfo)^ of
+      tkArray:
+        result:=WeakRefInStorage(PArrayInfo(aligntoqword(aTypeInfo+2+PByte(aTypeInfo)[1]))^.ElInfo^,aWeakInfo);
+      tkRecord,
+      tkObject:
+        begin
+          info:=RTTIRecordInfoInit(aTypeInfo);
+          if info=aWeakInfo then
+            begin
+              result:=true;
+              exit;
+            end;
+          element:=AlignTypeData(Pointer(@info^.Count)+SizeOf(info^.Count));
+          for i:=info^.Count downto 1 do
+            begin
+              if WeakRefInStorage(element^.TypeInfo^,aWeakInfo) then
+                begin
+                  result:=true;
+                  exit;
+                end;
+              inc(element);
+            end;
+        end;
+    end;
+  end;
+
+
+{ what dynarr.inc asks before it moves the elements of a dynamic array in
+  place: while any reference is registered, an element type that can hold
+  one is copied element by element instead }
+function WeakRefElementsMustCopy(aElementType: pointer): boolean;
+  begin
+    result:=(WeakRefCount<>0) and
+      (PTypeKind(aElementType)^ in [tkRecord,tkObject,tkArray]) and
+      WeakRefInStorage(aElementType,RTTIRecordInfoInit(TypeInfo(TWeakInterfaceRef)));
+  end;
+{$endif}
+
+
 { D is a reference with WeakAttribute: it takes S without counting it, and
   is registered under the object S belongs to. An interface that does not
   answer for its object (IObjectInstance) is stored unregistered. }
@@ -319,6 +368,9 @@ procedure WeakRefAssign(var D: pointer; S: pointer);
               WeakRefByObj[h]:=e;
               inc(WeakRefCount);
               WeakRefObjectGone:=@WeakRefObjectDestroyed;
+{$if defined(FPC_HAS_FEATURE_RTTI) and defined(FPC_HAS_FEATURE_DYNARRAYS)}
+              WeakRefMustCopyElements:=@WeakRefElementsMustCopy;
+{$endif}
             end;
           done:=true;
         end;
@@ -376,11 +428,33 @@ procedure fpc_weak_intf_finalize(var D: pointer; Count: SizeInt);[public,alias: 
   end;
 
 
+class operator TWeakInterfaceRef.Initialize(var aRef: TWeakInterfaceRef);
+  begin
+    { the storage may hold anything: nothing is registered for it }
+    aRef.Ref:=nil;
+  end;
+
+
 class operator TWeakInterfaceRef.Finalize(var aRef: TWeakInterfaceRef);
   begin
     { also for a nil one: its entry is still there if it was zeroed by a
       plain store }
     WeakRefAssign(aRef.Ref,nil);
+  end;
+
+
+class operator TWeakInterfaceRef.AddRef(var aRef: TWeakInterfaceRef);
+  begin
+    { the bytes of a reference registered elsewhere were copied here: this
+      copy names the same object and is registered at its own address }
+    if assigned(aRef.Ref) then
+      WeakRefAssign(aRef.Ref,aRef.Ref);
+  end;
+
+
+class operator TWeakInterfaceRef.Copy(constref aSrc: TWeakInterfaceRef; var aDst: TWeakInterfaceRef);
+  begin
+    WeakRefAssign(aDst.Ref,aSrc.Ref);
   end;
 
 
@@ -426,6 +500,48 @@ class function TWeakInterfaceRef.IsFieldOf(aInstance: TObject; aOffset: PtrUInt)
               end;
           end;
         vmt:=vmt^.vParent;
+      end;
+{$endif FPC_HAS_FEATURE_RTTI}
+  end;
+
+
+class function TWeakInterfaceRef.OccursIn(aTypeInfo: Pointer): Boolean;
+  begin
+{$if defined(FPC_HAS_FEATURE_RTTI) and defined(FPC_HAS_FEATURE_DYNARRAYS)}
+    result:=assigned(aTypeInfo) and
+      (PTypeKind(aTypeInfo)^ in [tkRecord,tkObject,tkArray]) and
+      WeakRefInStorage(aTypeInfo,RTTIRecordInfoInit(TypeInfo(TWeakInterfaceRef)));
+{$else}
+    result:=false;
+{$endif}
+  end;
+
+
+class function TWeakInterfaceRef.IsFieldOfRecord(aTypeInfo: Pointer; aOffset: PtrUInt): Boolean;
+  var
+    info,
+    weakinfo : PRecordInfoInit;
+    element : PRecordElement;
+    i : longint;
+  begin
+    result:=false;
+{$ifdef FPC_HAS_FEATURE_RTTI}
+    if not assigned(aTypeInfo) or
+       not(PTypeKind(aTypeInfo)^ in [tkRecord,tkObject]) then
+      exit;
+    weakinfo:=RTTIRecordInfoInit(TypeInfo(TWeakInterfaceRef));
+    info:=RTTIRecordInfoInit(aTypeInfo);
+    element:=AlignTypeData(Pointer(@info^.Count)+SizeOf(info^.Count));
+    for i:=info^.Count downto 1 do
+      begin
+        if (element^.Offset=aOffset) and
+           (PTypeKind(element^.TypeInfo^)^=tkRecord) and
+           (RTTIRecordInfoInit(element^.TypeInfo^)=weakinfo) then
+          begin
+            result:=true;
+            exit;
+          end;
+        inc(element);
       end;
 {$endif FPC_HAS_FEATURE_RTTI}
   end;

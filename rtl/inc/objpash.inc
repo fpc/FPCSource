@@ -605,19 +605,24 @@
   end;
 
   { an interface reference with it is not reference counted, and reads nil
-    once the object it names is destroyed; honoured for a field of a class }
+    once the object it names is destroyed; honoured for a field of a class
+    or a record and for a local or global variable }
   WeakAttribute = class(TCustomAttribute)
   public
     constructor Create;
   end;
 
-  { what the init information of a class names for a field with
-    WeakAttribute, in place of the field's interface type: finalizing it
-    makes the run-time library forget the reference }
+  { what the init information of a class or a record names for a field with
+    WeakAttribute, in place of the field's interface type: the run-time
+    library learns from it where such a reference is cleared, copied, or
+    lies once its bytes were copied, and forgets it when it is finalized }
   TWeakInterfaceRef = record
   private
     Ref : Pointer;
+    class operator Initialize(var aRef: TWeakInterfaceRef);
     class operator Finalize(var aRef: TWeakInterfaceRef);
+    class operator AddRef(var aRef: TWeakInterfaceRef);
+    class operator Copy(constref aSrc: TWeakInterfaceRef; var aDst: TWeakInterfaceRef);
   public
     { for code that writes a field by its address (run-time type
       information): stores the interface aValue in such a field as an
@@ -625,6 +630,13 @@
     class procedure Assign(var aField: Pointer; aValue: Pointer); static;
     { whether the class instance has such a field at this offset }
     class function IsFieldOf(aInstance: TObject; aOffset: PtrUInt): Boolean; static;
+    { whether the record or object type aTypeInfo has such a field of its
+      own at this offset }
+    class function IsFieldOfRecord(aTypeInfo: Pointer; aOffset: PtrUInt): Boolean; static;
+    { whether the storage of the type aTypeInfo (a record, an object or a
+      static array, nested too) holds such a field: its bytes may then not
+      be moved without its management operations }
+    class function OccursIn(aTypeInfo: Pointer): Boolean; static;
   end;
 
   { an interface reference with it is not reference counted }

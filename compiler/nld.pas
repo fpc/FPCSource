@@ -1053,7 +1053,10 @@ implementation
                ccallparanode.create(ctypeconvnode.create_internal(
                  caddrnode.create_internal(right),voidpointertype),
                nil)));
-           if tempreturnfromcall then
+           { a [Weak] reference inside is known to the run-time library by
+             its address, so a plain move of the bytes is no copy for it }
+           if tempreturnfromcall and
+              not has_weak_ref(left.resultdef) then
              result:=ccallnode.createintern('fpc_copy_with_move_semantics_proc',hp)
            else
              result:=ccallnode.createintern('fpc_copy_proc',hp);

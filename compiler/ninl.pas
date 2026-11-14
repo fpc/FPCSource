@@ -2522,6 +2522,15 @@ implementation
         else
           begin
             case inlinenumber of
+              in_hasweakref_x:
+                { a constant as soon as the type is known, so that a constant
+                  declaration can use it; a generic's own parameter is decided
+                  in each specialization, and a structure still being declared
+                  once its fields are all known }
+                if (left.resultdef.typ<>undefineddef) and
+                   not(df_generic in left.resultdef.defoptions) and
+                   (left.resultdef<>current_structdef) then
+                  result:=cordconstnode.create(ord(has_weak_ref(left.resultdef)),pasbool1type,false);
               in_lo_long,
               in_hi_long,
               in_lo_qword,
@@ -3645,7 +3654,8 @@ implementation
                   resultdef:=typekindtype;
                 end;
 
-              in_ismanagedtype_x:
+              in_ismanagedtype_x,
+              in_hasweakref_x:
                 begin
                   if target_info.system in systems_managed_vm then
                     message(parser_e_feature_unsupported_for_vm);
@@ -4510,6 +4520,14 @@ implementation
           in_ismanagedtype_x:
             begin
               if left.resultdef.needs_inittable then
+                result:=cordconstnode.create(1,resultdef,false)
+              else
+                result:=cordconstnode.create(0,resultdef,false);
+            end;
+
+          in_hasweakref_x:
+            begin
+              if has_weak_ref(left.resultdef) then
                 result:=cordconstnode.create(1,resultdef,false)
               else
                 result:=cordconstnode.create(0,resultdef,false);

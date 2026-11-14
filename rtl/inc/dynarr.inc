@@ -53,6 +53,19 @@ type
        );
    end;
 
+var
+  { assigned once a reference with WeakAttribute has named an object
+    (weakref.inc): whether elements of this type must be copied element by
+    element rather than moved, since such a reference is known by its address }
+  WeakRefMustCopyElements : function(aElementType: pointer): boolean = nil;
+
+function MustCopyElements(aElementType: pointer): boolean; inline;
+  begin
+    result:=assigned(aElementType) and
+      assigned(WeakRefMustCopyElements) and
+      WeakRefMustCopyElements(aElementType);
+  end;
+
 procedure fpc_dynarray_rangecheck(p : pointer;i : tdynarrayindex);[Public,Alias:'FPC_DYNARRAY_RANGECHECK']; compilerproc;
   begin
      if not(assigned(p)) or (i<0) or (i>pdynarray(p-sizeof(tdynarray))^.high) then
@@ -189,8 +202,27 @@ procedure fpc_dynarray_setlength(var p : pointer;pti : pointer;
                { Finalize if shrinking. }
                if assigned(eletypemngd) and (newlen<oldlen) then
                  int_finalizearray(p+elesize*newlen,eletypemngd,oldlen-newlen);
-               realp:=p-sizeof(tdynarray);
-               newp:=reallocmem(realp,size);
+               { the elements that stay are copied, not moved, when the run-time
+                 library knows a reference among them by its address; asked
+                 after the finalization above, which may have registered one }
+               if MustCopyElements(eletypemngd) then
+                 begin
+                   movelen:=oldlen;
+                   if newlen<movelen then
+                     movelen:=newlen;
+                   newp:=getmem(size);
+                   move(p^,(pointer(newp)+sizeof(tdynarray))^,elesize*movelen);
+                   int_AddRefArray(pointer(newp)+sizeof(tdynarray),eletypemngd,movelen);
+                   realp:=p-sizeof(tdynarray);
+                   p:=nil;
+                   int_finalizearray(pointer(realp)+sizeof(tdynarray),eletypemngd,movelen);
+                   freemem(realp);
+                 end
+               else
+                 begin
+                   realp:=p-sizeof(tdynarray);
+                   newp:=reallocmem(realp,size);
+                 end;
             end;
        end
      else
@@ -369,12 +401,30 @@ procedure fpc_dynarray_delete(var p : pointer;source,count : SizeInt;pti : point
           if assigned(eletypemngd) then
             int_FinalizeArray(pointer(oldp)+source*elesize,eletypemngd,count);
 
-          { close the gap by moving the trailing elements to the front }
-          move((pointer(oldp)+(source+count)*elesize)^,(pointer(oldp)+source*elesize)^,(newlen-source)*elesize);
+          { the elements that stay are copied, not moved, when the run-time
+            library knows a reference among them by its address; asked after
+            the finalization above, which may have registered one }
+          if MustCopyElements(eletypemngd) then
+            begin
+              newp:=getmem(elesize*newlen+sizeof(tdynarray));
+              newp^.refcount:=1;
+              move(oldp^,pointer(newp+1)^,source*elesize);
+              move((pointer(oldp)+(source+count)*elesize)^,(pointer(newp+1)+source*elesize)^,(newlen-source)*elesize);
+              int_AddRefArray(newp+1,eletypemngd,newlen);
+              p:=nil;
+              int_FinalizeArray(oldp,eletypemngd,source);
+              int_FinalizeArray(pointer(oldp)+(source+count)*elesize,eletypemngd,newlen-source);
+              freemem(oldp-1);
+            end
+          else
+            begin
+              { close the gap by moving the trailing elements to the front }
+              move((pointer(oldp)+(source+count)*elesize)^,(pointer(oldp)+source*elesize)^,(newlen-source)*elesize);
 
-          { resize the array }
-          realp:=oldp-1;
-          newp:=reallocmem(realp,elesize*newlen+sizeof(tdynarray));
+              { resize the array }
+              realp:=oldp-1;
+              newp:=reallocmem(realp,elesize*newlen+sizeof(tdynarray));
+            end;
         end;
     newp^.high:=newlen-1;
     p:=newp+1;
@@ -419,7 +469,8 @@ procedure fpc_dynarray_insert(var p : pointer;source : SizeInt;data : pointer;co
     if assigned(eletypemngd) then
       eletypemngd:=PPointer(eletypemngd)^;
 
-    if not assigned(oldp) or (oldp^.refcount<>1) then
+    if not assigned(oldp) or (oldp^.refcount<>1) or
+       MustCopyElements(eletypemngd) then
       begin
         newp:=getmem(elesize*newlen+sizeof(tdynarray));
 
@@ -520,7 +571,8 @@ procedure fpc_dynarray_concat_multi(var dest : pointer; pti: pointer; const sarr
 
     olddestp:=dest;
     { Reallocate when possible; in the hope this will reuse the chunk more often than do a redundant copy. }
-    if assigned(olddestp) and (olddestp[-1].refcount=1) then
+    if assigned(olddestp) and (olddestp[-1].refcount=1) and
+       not MustCopyElements(eletypemngd) then
       begin
         if assigned(eletypemngd) then
           begin
@@ -615,7 +667,8 @@ procedure fpc_dynarray_concat(var dest : pointer; pti: pointer; const src1,src2 
 
     olddestp:=dest;
     { Reallocate when possible; in the hope this will reuse the chunk more often than do a redundant copy. }
-    if assigned(olddestp) and (olddestp[-1].refcount=1) then
+    if assigned(olddestp) and (olddestp[-1].refcount=1) and
+       not MustCopyElements(eletypemngd) then
       begin
         { Finalize old dest contents, if they aren't going to be reused. }
         if assigned(eletypemngd) and (olddestp<>src1) and (olddestp<>src2) then

@@ -2100,13 +2100,17 @@ implementation
         result:=false;
         case typ of
           fieldvarsym:
-            { the run-time library is told when such a reference is finalized
-              through the init information of the class; a record can be moved
-              without it being told, so its fields stay counted }
+            { the run-time library is told when such a reference is finalized,
+              copied or its bytes copied through the init information of the
+              class or record holding it; what moves such records (dynamic
+              arrays, the generic containers) copies them element by element }
             if (sp_static in symoptions) or
                not assigned(owner) or
-               (owner.symtabletype<>ObjectSymtable) or
-               not is_class(tdef(owner.defowner)) then
+               not(
+                 ((owner.symtabletype=ObjectSymtable) and
+                  is_class(tdef(owner.defowner))) or
+                 (owner.symtabletype=RecordSymtable)
+               ) then
               exit;
           localvarsym:
             { the routine's finalization tells it, also when an exception

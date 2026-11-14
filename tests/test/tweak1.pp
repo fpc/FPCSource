@@ -2,7 +2,7 @@
   is not reference counted, and reads nil once the object it names is
   destroyed: whatever is stored into it, however many references name the
   object, and whichever of the object and the holder goes first. A field of
-  a record with the attribute stays an ordinary reference. }
+  a record with the attribute is not counted either (tweak10). }
 program tweak1;
 
 {$mode delphi}
@@ -655,7 +655,7 @@ begin
   lOne.Free;
 end;
 
-{ a record's field is an ordinary reference }
+{ a record's field is not counted, nor is its copy, and both read nil }
 procedure InRecord;
 var
   lObj: TObj;
@@ -664,12 +664,11 @@ begin
   lObj := TObj.Create;
   lObj._AddRef;
   lRec.Faint := lObj;
-  Check(110, lObj.RefCount, 2);
+  Check(110, lObj.RefCount, 1);
   lCopy := lRec;
-  Check(111, lObj.RefCount, 3);
-  lRec.Faint := nil;
-  lCopy.Faint := nil;
+  Check(111, lObj.RefCount, 1);
   Check(112, lObj._Release, 0);
+  Check(113, Ord(Assigned(lRec.Faint) or Assigned(lCopy.Faint)), 0);
 end;
 
 begin

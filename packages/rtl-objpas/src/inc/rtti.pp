@@ -2784,7 +2784,14 @@ begin
     if not Assigned(ACopyFromBuffer) then
       IntInitialize(FBuffer, FTypeInfo)
     else if not AMove then
-      IntAddRef(FBuffer, FTypeInfo);
+      IntAddRef(FBuffer, FTypeInfo)
+    else if TWeakInterfaceRef.OccursIn(FTypeInfo) then
+      begin
+        { a reference with WeakAttribute is known by its address: the copy is
+          made known where it now lies, and the source is given up }
+        IntAddRef(FBuffer, FTypeInfo);
+        IntFinalize(ACopyFromBuffer, FTypeInfo);
+      end;
   end;
 end;
 
@@ -8440,10 +8447,13 @@ begin
   if Not Assigned(FieldType) then
     raise EInsufficientRtti.Create(SErrNoFieldRtti);
   FldAddr:=PByte(aInstance)+Offset;
-  { a field of a class with WeakAttribute is stored as an assignment stores it }
+  { a field of a class or a record with WeakAttribute is stored as an
+    assignment stores it }
   if (FieldType.TypeKind=tkInterface) and
-     (Parent is TRttiInstanceType) and
-     TWeakInterfaceRef.IsFieldOf(TObject(aInstance),PtrUInt(Offset)) then
+     (((Parent is TRttiInstanceType) and
+       TWeakInterfaceRef.IsFieldOf(TObject(aInstance),PtrUInt(Offset))) or
+      ((Parent is TRttiRecordType) and
+       TWeakInterfaceRef.IsFieldOfRecord(TRttiRecordType(Parent).Handle,PtrUInt(Offset)))) then
     begin
       Intf:=nil;
       if aValue.TypeInfo=FieldType.Handle then

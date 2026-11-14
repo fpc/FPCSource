@@ -1885,6 +1885,8 @@ begin
 end;
 
 function TCustomList<T>.DoRemove(AIndex: SizeInt; ACollectionNotification: TCollectionNotification): T;
+var
+  i: SizeInt;
 begin
   if (AIndex < 0) or (AIndex >= FLength) then
     raise EArgumentOutOfRangeException.CreateRes(@SArgumentOutOfRange);
@@ -1894,10 +1896,18 @@ begin
 
   FItems[AIndex] := Default(T);
   if AIndex <> FLength then
-  begin
-    System.Move(FItems[AIndex + 1], FItems[AIndex], (FLength - AIndex) * SizeOf(T));
-    FillChar(FItems[FLength], SizeOf(T), 0);
-  end;
+    { a reference with WeakAttribute is known by its address: copy, not move }
+    if HasWeakRef(T) then
+    begin
+      for i := AIndex to FLength - 1 do
+        FItems[i] := FItems[i + 1];
+      FItems[FLength] := Default(T);
+    end
+    else
+    begin
+      System.Move(FItems[AIndex + 1], FItems[AIndex], (FLength - AIndex) * SizeOf(T));
+      FillChar(FItems[FLength], SizeOf(T), 0);
+    end;
 
   Notify(Result, ACollectionNotification);
 end;
@@ -2100,12 +2110,21 @@ end;
 {$ENDIF}
 
 procedure TList<T>.InternalInsert(AIndex: SizeInt; const AValue: T);
+var
+  i: SizeInt;
 begin
   if AIndex <> PrepareAddingItem then
-  begin
-    System.Move(FItems[AIndex], FItems[AIndex + 1], ((Count - AIndex) - 1) * SizeOf(T));
-    FillChar(FItems[AIndex], SizeOf(T), 0);
-  end;
+    if HasWeakRef(T) then
+    begin
+      for i := Count - 1 downto AIndex + 1 do
+        FItems[i] := FItems[i - 1];
+      FItems[AIndex] := Default(T);
+    end
+    else
+    begin
+      System.Move(FItems[AIndex], FItems[AIndex + 1], ((Count - AIndex) - 1) * SizeOf(T));
+      FillChar(FItems[AIndex], SizeOf(T), 0);
+    end;
 
   FItems[AIndex] := AValue;
   Notify(AValue, cnAdded);
@@ -2133,10 +2152,18 @@ begin
     Exit;
 
   if AIndex <> PrepareAddingRange(LLength) then
-  begin
-    System.Move(FItems[AIndex], FItems[AIndex + LLength], ((Count - AIndex) - LLength) * SizeOf(T));
-    FillChar(FItems[AIndex], SizeOf(T) * LLength, 0);
-  end;
+    if HasWeakRef(T) then
+    begin
+      for i := Count - 1 downto AIndex + LLength do
+        FItems[i] := FItems[i - LLength];
+      for i := AIndex to AIndex + LLength - 1 do
+        FItems[i] := Default(T);
+    end
+    else
+    begin
+      System.Move(FItems[AIndex], FItems[AIndex + LLength], ((Count - AIndex) - LLength) * SizeOf(T));
+      FillChar(FItems[AIndex], SizeOf(T) * LLength, 0);
+    end;
 
   LValue := @AValues[0];
   for i := AIndex to Pred(AIndex + LLength) do
@@ -2297,13 +2324,32 @@ begin
         OutOfMemoryError;
       LDeleted := LHeap;
     end;
-    System.Move(FItems[AIndex], LDeleted^, ACount * SizeOf(T));
+    if HasWeakRef(T) then
+      { a weak reference is known by its address: each removed item is
+        copied into the buffer, and the list's own is released below }
+      for i := 0 to ACount - 1 do
+      begin
+        Initialize((LDeleted + i)^);
+        (LDeleted + i)^ := FItems[AIndex + i];
+      end
+    else
+      System.Move(FItems[AIndex], LDeleted^, ACount * SizeOf(T));
   end;
 
   LMoveDelta := Count - (AIndex + ACount);
-  if LMoveDelta > 0 then
-    System.Move(FItems[AIndex + ACount], FItems[AIndex], LMoveDelta * SizeOf(T));
-  FillChar(FItems[Count - ACount], ACount * SizeOf(T), #0);
+  if HasWeakRef(T) then
+  begin
+    for i := AIndex to AIndex + LMoveDelta - 1 do
+      FItems[i] := FItems[i + ACount];
+    for i := Count - ACount to Count - 1 do
+      FItems[i] := Default(T);
+  end
+  else
+  begin
+    if LMoveDelta > 0 then
+      System.Move(FItems[AIndex + ACount], FItems[AIndex], LMoveDelta * SizeOf(T));
+    FillChar(FItems[Count - ACount], ACount * SizeOf(T), #0);
+  end;
 
   Dec(FLength, ACount);
 
@@ -2372,6 +2418,7 @@ end;
 procedure TList<T>.Move(AIndex, ANewIndex: SizeInt);
 var
   LTemp: T;
+  i: SizeInt;
 begin
   if ANewIndex = AIndex then
     Exit;
@@ -2382,12 +2429,24 @@ begin
   LTemp := FItems[AIndex];
   FItems[AIndex] := Default(T);
 
-  if AIndex < ANewIndex then
-    System.Move(FItems[Succ(AIndex)], FItems[AIndex], (ANewIndex - AIndex) * SizeOf(T))
+  if HasWeakRef(T) then
+  begin
+    if AIndex < ANewIndex then
+      for i := AIndex to ANewIndex - 1 do
+        FItems[i] := FItems[i + 1]
+    else
+      for i := AIndex downto ANewIndex + 1 do
+        FItems[i] := FItems[i - 1];
+  end
   else
-    System.Move(FItems[ANewIndex], FItems[Succ(ANewIndex)], (AIndex - ANewIndex) * SizeOf(T));
+  begin
+    if AIndex < ANewIndex then
+      System.Move(FItems[Succ(AIndex)], FItems[AIndex], (ANewIndex - AIndex) * SizeOf(T))
+    else
+      System.Move(FItems[ANewIndex], FItems[Succ(ANewIndex)], (AIndex - ANewIndex) * SizeOf(T));
 
-  FillChar(FItems[ANewIndex], SizeOf(T), #0);
+    FillChar(FItems[ANewIndex], SizeOf(T), #0);
+  end;
   FItems[ANewIndex] := LTemp;
 end;
 

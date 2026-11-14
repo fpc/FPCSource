@@ -2212,7 +2212,7 @@ type_e_type_inquiry_generic_param_needs_name=04136_E_"type of" gives the type "$
 #
 # Symtable
 #
-# 05103 is the last used one
+# 05104 is the last used one
 #
 % \section{Symbol handling}
 % This section lists all the messages that concern the handling of symbols.
@@ -2543,6 +2543,10 @@ sym_e_type_must_be_record=05102_E_Record type expected
 % The variable or expression isn't of the type \var{record}.
 sym_w_overload_not_possible=05103_W_Identifier "$1" cannot be overloaded for type "$2"
 % The identifier is already defined for this type, but cannot be overloaded
+sym_e_weak_ref_in_threadvar=05104_E_Thread variable "$1" cannot hold a reference with the Weak attribute
+% The variables of a thread are not finalized when the thread ends, so a reference
+% with the \var{Weak} attribute stored in one (as a field of a record type, for example)
+% would still be known to the run-time library after its storage has gone.
 %
 % \end{description}
 #
