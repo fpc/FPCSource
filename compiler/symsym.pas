@@ -2097,15 +2097,31 @@ implementation
 
     function tabstractvarsym.is_weak_ref: boolean;
       begin
-        { the run-time library is told when such a reference is finalized
-          through the init information of the class; a record can be moved
-          without it being told, so its fields stay counted }
-        result:=(typ=fieldvarsym) and
-          not(sp_static in symoptions) and
-          assigned(owner) and
-          (owner.symtabletype=ObjectSymtable) and
-          is_class(tdef(owner.defowner)) and
-          assigned(vardef) and
+        result:=false;
+        case typ of
+          fieldvarsym:
+            { the run-time library is told when such a reference is finalized
+              through the init information of the class; a record can be moved
+              without it being told, so its fields stay counted }
+            if (sp_static in symoptions) or
+               not assigned(owner) or
+               (owner.symtabletype<>ObjectSymtable) or
+               not is_class(tdef(owner.defowner)) then
+              exit;
+          localvarsym:
+            { the routine's finalization tells it, also when an exception
+              leaves the routine }
+            ;
+          staticvarsym:
+            { the variables of a thread are not finalized when the thread
+              ends, and an external one is finalized by nobody }
+            if (vo_is_thread_var in varoptions) or
+               (vo_is_external in varoptions) then
+              exit;
+          else
+            exit;
+        end;
+        result:=assigned(vardef) and
           is_interfacecom_or_dispinterface(vardef) and
           has_system_attribute('WEAKATTRIBUTE') and
           not has_unsafe_attribute and
