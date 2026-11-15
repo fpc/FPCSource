@@ -255,6 +255,9 @@ type
     function IsExtended : boolean; inline;
     Function IsString : boolean; inline;
     Function IsPointer : boolean; inline;
+{$ifdef CPUI8086}
+    Function IsCodePointer : boolean; inline;
+{$endif CPUI8086}
     Function IsVariant : boolean; inline;
     function AsCurrency: Currency;
     function AsSingle : Single;
@@ -270,6 +273,9 @@ type
     function AsUInt64: QWord;
     function AsInterface: IInterface;
     function AsPointer : Pointer;
+{$ifdef CPUI8086}
+    function AsCodePointer : CodePointer;
+{$endif CPUI8086}
     function AsVariant : Variant;
     // Value converted to a type that AsVarRec accepts: floating point types become Extended, other types are unchanged
     function CastToVarRec: TValue;
@@ -318,6 +324,9 @@ type
     class operator := (AValue: TObject): TValue; inline;
     class operator := (AValue: TClass): TValue; inline;
     class operator := (AValue: Pointer): TValue; inline;
+{$ifdef CPUI8086}
+    class operator := (AValue: CodePointer): TValue; inline;
+{$endif CPUI8086}
     class operator := (AValue: Boolean): TValue; inline;
     class operator := (AValue: IUnknown): TValue; inline;
     class operator := (AValue: TVarRec): TValue; inline;
@@ -3078,6 +3087,13 @@ begin
   Make(@AValue, System.TypeInfo(AValue), Result);
 end;
 
+{$ifdef CPUI8086}
+class operator TValue.:=(AValue: CodePointer): TValue;
+begin
+  Make(@AValue, System.TypeInfo(AValue), Result);
+end;
+{$endif CPUI8086}
+
 class operator TValue.:=(AValue: Boolean): TValue;
 begin
   Make(@AValue, System.TypeInfo(AValue), Result);
@@ -4413,6 +4429,9 @@ begin
     vtUnicodeString: Result:=UnicodeString(aValue.VUnicodeString);
     vtObject: Result:=TObject(aValue.VObject);
     vtPointer: TValue.Make(@aValue.VPointer,System.TypeInfo(Pointer),Result);
+{$ifdef CPUI8086}
+    vtCodePointer: TValue.Make(@aValue.VCodePointer,System.TypeInfo(CodePointer),Result);
+{$endif CPUI8086}
     vtInterface: Result:=IInterface(aValue.VInterface);
     vtClass: Result:=aValue.VClass;
     vtVariant: TValue.Make(@aValue.VVariant^,System.TypeInfo(Variant),result);
@@ -4554,6 +4573,12 @@ begin
   begin
     Result := Left.AsPointer = Right.AsPointer;
   end else
+{$ifdef CPUI8086}
+  if Left.IsCodePointer and Right.IsCodePointer then
+  begin
+    Result := Left.AsCodePointer = Right.AsCodePointer;
+  end else
+{$endif CPUI8086}
   if Left.IsVariant and Right.IsVariant then
   begin
     Result := Left.AsVariant = Right.AsVariant;
@@ -4803,6 +4828,13 @@ begin
   Result:=kind=tkPointer;
 end;
 
+{$ifdef CPUI8086}
+function TValue.IsCodePointer: boolean;
+begin
+  Result:=kind=tkProcVar;
+end;
+{$endif CPUI8086}
+
 function TValue.IsVariant: boolean;
 begin
   Result:=kind=tkVariant;
@@ -4949,6 +4981,17 @@ begin
     raise EInvalidCast.Create(SErrInvalidTypecast);
 end;
 
+{$ifdef CPUI8086}
+function TValue.AsCodePointer : CodePointer;
+
+begin
+  if Kind in [tkProcedure] then
+    Result:=FData.FAsMethod.Code
+  else
+    raise EInvalidCast.Create(SErrInvalidTypecast);
+end;
+{$endif CPUI8086}
+
 function TValue.AsVariant : Variant;
 
 begin
@@ -5074,8 +5117,13 @@ begin
       end;
     tkProcVar:
       begin
+{$ifdef CPUI8086}
+      Result.VType := vtCodePointer;
+      Result.VCodePointer := CodePointer(FData.FAsMethod.Code);
+{$else}
       Result.VType := vtPointer;
       Result.VPointer := Pointer(FData.FAsMethod.Code);
+{$endif}
       end;
     tkInterface:
       begin
