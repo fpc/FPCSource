@@ -757,6 +757,11 @@
       vtInt64         = 16;
       vtQWord         = 17;
       vtUnicodeString = 18;
+{$ifdef CPUI8086}
+      vtCodePointer   = 50;
+{$else}
+      vtCodePointer   = vtPointer;
+{$endif}
 
    type
       PVarRec = ^TVarRec;
@@ -778,6 +783,9 @@
 {$endif}
            vtString        : (VString: PShortString);
            vtPointer       : (VPointer: Pointer);
+{$ifdef CPUI8086}
+	   vtCodePointer   : (VCodePointer: CodePointer);
+{$endif}
            vtPChar         : (VPChar: PAnsiChar);
 {$ifdef FPC_HAS_FEATURE_CLASSES}
            vtObject        : (VObject: TObject);
