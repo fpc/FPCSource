@@ -3029,6 +3029,53 @@ begin
   SysVarFromInt(Variant(aDest), LongInt(VariantToIntInRange(aSource, aMin, aMax, aVarType)), aRange);
 end;
 
+{ a Null, held directly or in a variant held by reference }
+function IsNullSource(const aSource : TVarData) : Boolean;
+begin
+  Result := (aSource.vType = varNull) or
+    ((aSource.vType = (varVariant or varByRef)) and Assigned(aSource.vPointer) and IsNullSource(PVarData(aSource.vPointer)^));
+end;
+
+{ With NullStrictConvert on a Null does not cast. Off, it casts to a number, a date
+  or a boolean as an empty variant does, and to text as NullAsStringValue; False for
+  any other target. }
+function DoVarCastNull(var aDest : TVarData; aVarType : LongInt) : Boolean;
+var
+  lEmpty : TVarData;
+  lText : UnicodeString;
+begin
+  if NullStrictConvert and (aVarType <> varNull) then
+    VarCastError(varNull, aVarType);
+  Result := True;
+  case aVarType of
+    varSmallInt, varInteger, varBoolean, varShortInt, varByte, varWord, varLongWord, varInt64, varQWord
+{$ifndef FPUNONE}
+    , varSingle, varDouble, varCurrency, varDate
+{$endif}
+    : begin
+      VariantInit(lEmpty);
+      DoVarCast(aDest, lEmpty, aVarType);
+    end;
+    varOleStr:
+      SysVarFromWStr(Variant(aDest), WideString(NullAsStringValue));
+    varUString: begin
+      lText := UnicodeString(NullAsStringValue);
+      DoVarClearIfComplex(aDest);
+      aDest.vType := varUString;
+      aDest.vustring := nil;
+      UnicodeString(aDest.vustring) := lText;
+    end;
+    varString:
+      SysVarFromLStr(Variant(aDest), NullAsStringValue);
+    varEmpty, varNull: begin
+      DoVarClearIfComplex(aDest);
+      aDest.vType := aVarType;
+    end;
+  else
+    Result := False;
+  end;
+end;
+
 { Casts a variant VarForSystem accepts to a simple type; False for any other type }
 function DoVarCastViaSystem(var aDest : TVarData; const aSource : TVarData; aVarType : LongInt) : Boolean;
 var
@@ -3136,10 +3183,8 @@ begin
       finally
         DoVarClear(Value);
       end
-    else if not (VarForSystem(aSource) and DoVarCastViaSystem(aDest, aSource, aVarType)) then begin
-      if (vType = varNull) and NullStrictConvert then
-        VarCastError(varNull, aVarType);
-
+    else if not (IsNullSource(aSource) and DoVarCastNull(aDest, aVarType)) and
+            not (VarForSystem(aSource) and DoVarCastViaSystem(aDest, aSource, aVarType)) then begin
       if IsSimpleCastType(aVarType) then
         DoVarCastSimple(aDest, aSource, aVarType)
       else
@@ -3753,14 +3798,14 @@ end;
 function VarToStr(const V: Variant): RTLString;
 
 begin
-  Result:=VarToStrDef(V,'');
+  Result:=VarToStrDef(V,NullAsStringValue);
 end;
 
 
 function VarToStrDef(const V: Variant; const ADefault: RTLString): RTLString;
 
 begin
-  If TVarData(V).vType<>varNull then
+  If not IsNullSource(TVarData(V)) then
     Result:=V
   else
     Result:=ADefault;
@@ -3770,14 +3815,17 @@ end;
 function VarToWideStr(const V: Variant): WideString;
 
 begin
-  Result:=VarToWideStrDef(V,'');
+  If IsNullSource(TVarData(V)) then
+    Result:=WideString(NullAsStringValue)
+  else
+    Result:=V;
 end;
 
 
 function VarToWideStrDef(const V: Variant; const ADefault: WideString): WideString;
 
 begin
-  If TVarData(V).vType<>varNull then
+  If not IsNullSource(TVarData(V)) then
     Result:=V
   else
     Result:=ADefault;
@@ -3787,14 +3835,17 @@ end;
 function VarToUnicodeStr(const V: Variant): UnicodeString;
 
 begin
-  Result:=VarToUnicodeStrDef(V,'');
+  If IsNullSource(TVarData(V)) then
+    Result:=UnicodeString(NullAsStringValue)
+  else
+    Result:=V;
 end;
 
 
 function VarToUnicodeStrDef(const V: Variant; const ADefault: UnicodeString): UnicodeString;
 
 begin
-  If TVarData(V).vType<>varNull then
+  If not IsNullSource(TVarData(V)) then
     Result:=V
   else
     Result:=ADefault;
@@ -3807,7 +3858,13 @@ function VarToDateTime(const V: Variant): TDateTime;
 var
   dest: TVarData;
 begin
-  if MayHoldDispatch(TVarData(V)) and DispatchDefault(TVarData(V), dest) then
+  if IsNullSource(TVarData(V)) then
+    begin
+      if NullStrictConvert then
+        VarCastError(varNull, varDate);
+      Result := 0;
+    end
+  else if MayHoldDispatch(TVarData(V)) and DispatchDefault(TVarData(V), dest) then
     try
       Result := PlainToDate(dest);
     finally
