@@ -1531,6 +1531,7 @@ implementation
       i : longint;
       old_filepos : tfileposinfo;
       loadprocvar : boolean;
+      accessflags : tnodeflags;
       paras: tnode;
       cnf : tcallnodeflags;
       paraold,
@@ -1550,6 +1551,7 @@ implementation
                 old_filepos:=current_filepos;
                 current_filepos:=n.fileinfo;
                 loadprocvar:=nf_load_procvar in n.flags;
+                accessflags:=n.flags*[nf_modify,nf_write,nf_address_taken];
                 n.free;
                 n:=csubscriptnode.create(mapping^.newsym,mapping^.selfnode.getcopy);
                 if loadprocvar then
@@ -1558,6 +1560,8 @@ implementation
                     (vo_is_self in tparavarsym(mapping^.oldsym).varoptions) and
                     not is_implicit_pointer_object_type(tparavarsym(mapping^.oldsym).vardef) then
                   n:=cderefnode.create(n);
+                { inherit modification information, this is needed by the dfa/cse }
+                n.flags:=n.flags+accessflags;
                 typecheckpass(n);
                 current_filepos:=old_filepos;
                 break;
