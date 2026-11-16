@@ -448,7 +448,7 @@ Const
   psaElementSizes : Array [varEmpty..varQWord] of Byte =
     (0,0,                  // varempty, varnull
      SizeOf(SmallInt),     // varsmallint
-     SizeOf(Integer),      // varinteger
+     SizeOf(LongInt),      // varinteger
      SizeOf(Single),       // varsingle
      SizeOf(Double),       // vardouble
      SizeOf(Currency),     // varcurrency

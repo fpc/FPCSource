@@ -1273,7 +1273,7 @@ begin
     varSmallint:
       DataType:=System.TypeInfo(SmallInt);
     varInteger:
-      DataType:=System.TypeInfo(Integer);
+      DataType:=System.TypeInfo(LongInt);
     varSingle:
       DataType:=System.TypeInfo(Single);
     varCurrency:
@@ -3226,7 +3226,7 @@ end;
 procedure TValue.CastIntegerToInteger(out aRes: Boolean; out ADest: TValue; aDestType: PTypeInfo);
 
 var
-  Tmp : Integer;
+  Tmp : LongInt;
 
 begin
   with FData do
@@ -3235,7 +3235,7 @@ begin
       otSWord: Tmp:=FAsSWord;
       otSLong: Tmp:=FAsSLong;
     else
-      Tmp:=Integer(FAsULong);
+      Tmp:=LongInt(FAsULong);
     end;
   TValue.Make(@Tmp,aDestType,aDest);
   aRes:=True;
@@ -4417,7 +4417,7 @@ begin
   case aType of
     varEmpty,
     VarNull : TValue.Make(@aValue,System.TypeInfo(Variant),Result);
-    varInteger : Result:=Integer(aValue);
+    varInteger : Result:=LongInt(aValue);
     varSmallInt : Result:=SmallInt(aValue);
     varBoolean : Result:=Boolean(aValue);
     varOleStr: Result:=WideString(aValue);
@@ -4878,7 +4878,7 @@ function TValue.AsError: HRESULT;
 
 begin
   if (Kind = tkInteger) and (TypeInfo=System.TypeInfo(HRESULT)) then
-    result := HResult(AsInteger)
+    result := HResult(FData.FAsSLong)
   else
     raise EInvalidCast.Create(SErrInvalidTypecast);
 end;

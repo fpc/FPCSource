@@ -2513,7 +2513,7 @@ begin
             vType := varSmallInt;
           end;
           varInteger: begin
-            vInteger := -PInteger(vPointer)^;
+            vInteger := -PLongInt(vPointer)^;
             vType := varInteger;
           end;
 {$ifndef FPUNONE}
@@ -2594,11 +2594,11 @@ begin
   { only called for types that do no require finalization }
   i := VariantToInt64(v);
   with v do
-    if (i < Low(Integer)) or (i > High(Integer)) then begin
+    if (i < Low(LongInt)) or (i > High(LongInt)) then begin
       vInt64 := not i;
       vType := varInt64;
     end else begin
-      vInteger := not Integer(i);
+      vInteger := not LongInt(i);
       vType := varInteger;
     end
 end;
@@ -2613,11 +2613,11 @@ begin
   with v do
     if e = 0 then begin
       DoVarClearIfComplex(v);
-      if (i < Low(Integer)) or (i > High(Integer)) then begin
+      if (i < Low(LongInt)) or (i > High(LongInt)) then begin
         vInt64 := not i;
         vType := varInt64;
       end else begin
-        vInteger := not Integer(i);
+        vInteger := not LongInt(i);
         vType := varInteger;
       end
     end else begin
@@ -2639,11 +2639,11 @@ begin
   with v do
     if e = 0 then begin
       DoVarClearIfComplex(v);
-      if (i < Low(Integer)) or (i > High(Integer)) then begin
+      if (i < Low(LongInt)) or (i > High(LongInt)) then begin
         vInt64 := not i;
         vType := varInt64;
       end else begin
-        vInteger := not Integer(i);
+        vInteger := not LongInt(i);
         vType := varInteger;
       end
     end else begin
@@ -2699,7 +2699,7 @@ begin
             vType := varSmallInt;
           end;
           varInteger: begin
-            vInteger := not PInteger(vPointer)^;
+            vInteger := not PLongInt(vPointer)^;
             vType := varInteger;
           end;
 {$ifndef FPUNONE}
@@ -3255,7 +3255,7 @@ begin
 {$endif}
               DoVarCast(aDest, aSource, varInt64);
         varInt64:
-          if (vInt64 < Low(Integer)) or (vInt64 > High(Integer)) then
+          if (vInt64 < Low(LongInt)) or (vInt64 > High(LongInt)) then
 {$ifndef FPUNONE}
             if OleVariantInt64AsDouble then
               DoVarCast(aDest, aSource, varDouble)
@@ -3265,7 +3265,7 @@ begin
           else
             DoVarCast(aDest, aSource, varInteger);
         varQWord:
-          if vQWord > High(Integer) then
+          if vQWord > High(LongInt) then
 {$ifndef FPUNONE}
             if OleVariantInt64AsDouble or (vQWord and $8000000000000000 <> 0) then
               DoVarCast(aDest, aSource, varDouble)
@@ -4310,7 +4310,7 @@ procedure DynArrayToVariant(var V: Variant; const DynArray: Pointer; TypeInfo: P
             varSmallInt:
               temp:=PSmallInt(dynarriter.data)^;
             varInteger:
-              temp:=PInteger(dynarriter.data)^;
+              temp:=PLongInt(dynarriter.data)^;
 {$ifndef FPUNONE}
             varSingle:
               temp:=PSingle(dynarriter.data)^;
@@ -4404,7 +4404,7 @@ procedure DynArrayFromVariant(var DynArray: Pointer; const V: Variant; TypeInfo:
             varSmallInt:
               PSmallInt(dynarriter.data)^:=temp;
             varInteger:
-              PInteger(dynarriter.data)^:=temp;
+              PLongInt(dynarriter.data)^:=temp;
 {$ifndef FPUNONE}
             varSingle:
               PSingle(dynarriter.data)^:=temp;
