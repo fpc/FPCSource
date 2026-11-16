@@ -1877,6 +1877,8 @@ begin
         begin
           readnodetree;
         end;
+      writeln([space,'** Custom Attribute ',attr,' Constructor Call **']);
+      readnodetree;
       delete(space,1,4);
     end;
   delete(space,1,4);
