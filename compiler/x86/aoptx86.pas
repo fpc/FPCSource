@@ -8485,7 +8485,7 @@ unit aoptx86;
                               ) then
                               begin
                                 DebugMsg(SPeepholeOptimization + 'SUB; ADD/SUB -> ADD',p);
-                                taicpu(p).opcode := A_SUB;
+                                taicpu(p).opcode := A_ADD;
                                 taicpu(p).oper[0]^.val := -taicpu(p).oper[0]^.val;
                               end
                             else
