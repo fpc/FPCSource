@@ -71,6 +71,9 @@ type
     procedure TestUr_cycle2; //  ant->bird, bird.impl->ant
     procedure TestUr_pkg1; // pkg2 uses pkg1, pk1 changes
 
+    // positions in a loaded ppu
+    procedure TestMacroInclude1; // ant's first include file is named "Macro a.inc", prg reports declarations in it
+
     // resources
     procedure TestResourceLFM1; // ToDo: prg->ant, ant has {$R *.lfm}, touch lfm
 
@@ -585,6 +588,71 @@ begin
   // the main src bird is always compiled,
   // cat must be recompiled because cat.pas is available and used ant.ppu changed
   CheckCompiled(['ur_pkg1_bird.pas','ur_pkg1_cat.pas']);
+end;
+
+procedure TTestRecompile.TestMacroInclude1;
+// ant declares the overloads of P in two include files, the first named
+// "Macro a.inc". prg calls P wrongly, so the compiler lists both declarations
+// with their positions, which it takes from ant's ppu.
+var
+  Dir, Line: String;
+  Params, Lines: TStringList;
+  i: Integer;
+  FoundA, FoundB: Boolean;
+begin
+  Dir:='macroinclude1';
+  OutDir:=Dir+PathDelim+'ppus';
+  CleanOutputDir;
+
+  // compiled in its own directory, ant stores its include files without a path
+  Step:='Compile ant';
+  Lines:=nil;
+  Params:=TStringList.Create;
+  try
+    Params.Add('-FEppus');
+    Params.Add('macroinclude1_ant.pas');
+    if not RunTool(ExpandFileName(PP),Params,Dir,false,true,Lines) then
+      Fail('compile failed, Step='+Step);
+  finally
+    Lines.Free;
+    Params.Free;
+  end;
+
+  Step:='Compile prg';
+  Lines:=nil;
+  Params:=TStringList.Create;
+  try
+    Params.Add('-vh');
+    Params.Add('-Fu'+OutDir);
+    Params.Add('-FE'+OutDir);
+    Params.Add(Dir+PathDelim+'macroinclude1_prg.pas');
+    if RunTool(PP,Params,'',false,false,Lines) then
+      Fail('compile succeeded, Step='+Step);
+    FoundA:=false;
+    FoundB:=false;
+    for i:=0 to Lines.Count-1 do
+    begin
+      Line:=Lines[i];
+      if (LeftStr(Line,length('Compiling '))='Compiling ')
+          and (ExtractFileName(copy(Line,length('Compiling ')+1,length(Line)))='macroinclude1_ant.pas') then
+        Fail('ant was compiled again instead of read from its ppu, Step='+Step);
+      if Pos('Found declaration',Line)>0 then
+      begin
+        writeln(Line);
+        if (Pos('Macro a.inc(2,11)',Line)>0) and (Pos('P(LongInt)',Line)>0) then
+          FoundA:=true;
+        if (Pos('macroinclude1_b.inc(3,11)',Line)>0) and (Pos('ShortString',Line)>0) then
+          FoundB:=true;
+      end;
+    end;
+    if not FoundA then
+      Fail('P(LongInt) not reported at "Macro a.inc(2,11)", Step='+Step);
+    if not FoundB then
+      Fail('P(const ShortString) not reported at "macroinclude1_b.inc(3,11)", Step='+Step);
+  finally
+    Lines.Free;
+    Params.Free;
+  end;
 end;
 
 procedure TTestRecompile.TestResourceLFM1;
