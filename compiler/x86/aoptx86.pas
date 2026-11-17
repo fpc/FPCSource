@@ -14084,10 +14084,14 @@ unit aoptx86;
                           end;
 
                       end;
-
-                    { Mark the FLAGS register as used across this whole block }
-                    AllocRegBetween(NR_DEFAULTFLAGS, p, hp1, UsedRegs);
                   end;
+
+                { Mark the FLAGS register as used across this whole block, at
+                  every optimisation level: once the TEST is gone, the jump or
+                  SETcc after it reads the flags set before the first SETcc,
+                  and a later pass must not take them as free in between
+                  (e.g. turn a "mov $0,%reg" there into "xor %reg,%reg") }
+                AllocRegBetween(NR_DEFAULTFLAGS, p, hp1, UsedRegs);
 
                 UpdateUsedRegs(TmpUsedRegs, tai(hp1.next));
 
