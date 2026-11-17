@@ -867,6 +867,10 @@ implementation
        { try to reuse memory locations instead of copying }
        { copy to a memory location ... }
         else if (right.location.loc = LOC_REFERENCE) and
+           { ... of a value of the same size: two temps can have the same size
+             also for values of different sizes once locals are aligned, e.g.
+             an extended and a double under $codealign localmin=16 }
+           (left.resultdef.size = right.resultdef.size) and
            maybechangetemp(current_asmdata.CurrAsmList,left,right.location.reference) then
           begin
             { if it worked, we're done }
