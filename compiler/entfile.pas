@@ -1457,7 +1457,7 @@ var
   d : entryreal;
   hd : double;
 begin
-  if target_info.system=system_x86_64_win64 then
+  if target_info.system in systems_x86_64_no_x87_types then
     begin
       hd:=getrealsize(sizeof(hd));
       getreal:=hd;
@@ -1481,7 +1481,7 @@ end;
 
 function tentryfile.getrealbytesize:byte;
 begin
-  if target_info.system=system_x86_64_win64 then
+  if target_info.system in systems_x86_64_no_x87_types then
     getrealbytesize:=sizeof(double)
 {$ifndef FPC_HAS_TYPE_EXTENDED}
 {$ifdef FPC_SOFT_FPUX80}
@@ -1982,7 +1982,7 @@ var
 {$endif FPC_SOFT_FFPUX80}
 {$endif ndef FPC_HAS_TYPE_EXTENDED}
 begin
-  if target_info.system=system_x86_64_win64 then
+  if target_info.system in systems_x86_64_no_x87_types then
     begin
 {$ifdef DEBUG_PPU}
       ppu_log('putreal,size='+tostr(sizeof(hd)));

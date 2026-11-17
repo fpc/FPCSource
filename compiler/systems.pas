@@ -502,6 +502,11 @@ interface
          exception handling; a subset of systems_win64_abi }
        systems_x86_64_seh = [system_x86_64_win64];
 
+       { x86_64 systems without the x87 types: Extended is Double and Comp and
+         Currency are Int64 (unless the compiler is built with
+         FPC_SUPPORT_X87_TYPES_ON_WIN64), and a PPU stores reals as Double }
+       systems_x86_64_no_x87_types = [system_x86_64_win64];
+
        { all internal COFF writers }
        asms_int_coff = [as_arm_pecoffwince,as_x86_64_pecoff,as_i386_pecoffwince,
                         as_i386_pecoffwdosx,as_i386_pecoff,as_i386_coff];
