@@ -507,6 +507,11 @@ interface
          FPC_SUPPORT_X87_TYPES_ON_WIN64), and a PPU stores reals as Double }
        systems_x86_64_no_x87_types = [system_x86_64_win64];
 
+       { x86_64 systems whose images may be loaded anywhere in the 64-bit
+         address space, so symbols are always addressed RIP-relative rather
+         than with 32-bit absolute addresses }
+       systems_x86_64_rip_relative = [system_x86_64_win64,system_x86_64_darwin,system_x86_64_iphonesim];
+
        { all internal COFF writers }
        asms_int_coff = [as_arm_pecoffwince,as_x86_64_pecoff,as_i386_pecoffwince,
                         as_i386_pecoffwdosx,as_i386_pecoff,as_i386_coff];
