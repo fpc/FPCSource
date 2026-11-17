@@ -135,8 +135,9 @@ unit cgcpu;
         regs_to_save_mm: tcpuregisterarray;
       begin
         result:=0;
-        if (target_info.system<>system_x86_64_win64) or
-           (not uses_registers(R_MMREGISTER)) then
+        { the list is empty unless the calling convention is the MS ABI,
+          which may be used on any x86_64 target (ms_abi_default) }
+        if not uses_registers(R_MMREGISTER) then
           exit;
         regs_to_save_mm:=paramanager.get_saved_registers_mm(current_procinfo.procdef.proccalloption);
         for i:=low(regs_to_save_mm) to high(regs_to_save_mm) do
@@ -276,16 +277,19 @@ unit cgcpu;
                     if localsize<>0 then
                       list.concat(cai_seh_directive.create_offset(ash_stackalloc,localsize));
                     include(current_procinfo.flags,pi_has_unwind_info);
-                    if use_push and (xmmsize<>0) then
-                      begin
-                        href:=current_procinfo.save_regs_ref;
-                        for r:=low(regs_to_save_mm) to high(regs_to_save_mm) do
-                          if regs_to_save_mm[r] in rg[R_MMREGISTER].used_in_proc then
-                            begin
-                              a_loadmm_reg_ref(list,OS_VECTOR,OS_VECTOR,newreg(R_MMREGISTER,regs_to_save_mm[r],R_SUBMMWHOLE),href,nil);
-                              inc(href.offset,tcgsize2size[OS_VECTOR]);
-                            end;
-                      end;
+                  end;
+                { without a frame pointer, g_save_registers does nothing and the
+                  MS ABI's callee-saved xmm registers are saved here, on every
+                  target: the MS ABI is not only win64's (ms_abi_default) }
+                if use_push and (xmmsize<>0) then
+                  begin
+                    href:=current_procinfo.save_regs_ref;
+                    for r:=low(regs_to_save_mm) to high(regs_to_save_mm) do
+                      if regs_to_save_mm[r] in rg[R_MMREGISTER].used_in_proc then
+                        begin
+                          a_loadmm_reg_ref(list,OS_VECTOR,OS_VECTOR,newreg(R_MMREGISTER,regs_to_save_mm[r],R_SUBMMWHOLE),href,nil);
+                          inc(href.offset,tcgsize2size[OS_VECTOR]);
+                        end;
                   end;
                end;
           end;
