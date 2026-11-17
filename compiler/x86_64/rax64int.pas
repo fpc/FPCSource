@@ -79,7 +79,7 @@ Unit rax64int;
         lop: tframepseudoop;
       begin
         result:=false;
-        if target_info.system<>system_x86_64_win64 then exit;
+        if not (target_info.system in systems_x86_64_seh) then exit;
 
         actframeop:=fpo_none;
         for lop:=succ(fpo_none) to high(tframepseudoop) do
