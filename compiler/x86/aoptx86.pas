@@ -9797,7 +9797,10 @@ unit aoptx86;
                  je        @lbl
                  mov       x, y
                @lbl:
-                 (x and y can be constants, registers or references)
+                 (x can be a constant, a register or a reference; y, the
+                 destination, only a register: the MOV becomes unconditional,
+                 and a store to memory the code did not write when x = y
+                 faults on read-only memory and races with another thread)
 
                Change to:
                  mov       x, y    (x and y will always be equal in the end)
@@ -9823,6 +9826,10 @@ unit aoptx86;
                    MatchOperand(taicpu(p).oper[0]^, taicpu(hp2).oper[1]^) and
                    MatchOperand(taicpu(p).oper[1]^, taicpu(hp2).oper[0]^)
                  )
+               ) and
+               (
+                 (taicpu(hp1).condition in [C_NE, C_NZ]) or
+                 (taicpu(hp2).oper[1]^.typ = top_reg)
                ) and
                GetNextInstruction(hp2, hp1_label) and
                (hp1_label.typ = ait_label) and
