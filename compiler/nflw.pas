@@ -1374,13 +1374,19 @@ implementation
         p: tnode;
       begin
         result:=nil;
-        { convert while i>0 do ... dec(i); to if i>0 then repeat ... dec(i) until i=0; ? }
+        { convert while i>0 do ... dec(i); to if i>0 then repeat ... dec(i) until i<=0; ?
+          the latch is the negation of the loop's own test: i=0 would end the
+          loop as i>0 does only while i is never below 0 there, which neither the
+          body (it may change i otherwise) nor a jump into it guarantees }
         if (cs_opt_level2 in current_settings.optimizerswitches) and
           { while loop? }
           (lnf_testatbegin in loopflags) and not(lnf_checknegate in loopflags) then
           begin
-            if ((left.nodetype=gtn) and (taddnode(left).left.nodetype=loadn) and is_constintnode(taddnode(left).right) and
-              (tordconstnode(taddnode(left).right).value=0)) then
+            { the latch tests the condition again, so like the rotation below
+              this costs size }
+            if not(cs_opt_size in current_settings.optimizerswitches) and
+              (left.nodetype=gtn) and (taddnode(left).left.nodetype=loadn) and is_constintnode(taddnode(left).right) and
+              (tordconstnode(taddnode(left).right).value=0) then
               begin
                 p:=GetLastStatement(right);
                 if assigned(p) and (p.nodetype=inlinen) and (tinlinenode(p).inlinenumber=in_dec_x) and
@@ -1390,7 +1396,7 @@ implementation
                     result:=cifnode.create_internal(left.getcopy,cwhilerepeatnode.create(left,right,false,true),nil);
                     left:=nil;
                     right:=nil;
-                    twhilerepeatnode(tifnode(result).right).left.nodetype:=equaln;
+                    twhilerepeatnode(tifnode(result).right).left.nodetype:=lten;
                   end;
               end
             else if not(cs_opt_size in current_settings.optimizerswitches) and
