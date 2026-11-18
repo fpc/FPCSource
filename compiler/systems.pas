@@ -341,6 +341,9 @@ interface
        { systems that allow external far variables }
        systems_allow_external_far_var = [system_i8086_msdos,system_i8086_win16,system_i8086_embedded];
 
+       { systems that support '.data.rel.ro' sections }
+       systems_support_data_rel_ro = systems_android + systems_linux + systems_bsd;
+
        { all symbian systems }
        systems_symbian = [system_i386_symbian,system_arm_symbian];
 

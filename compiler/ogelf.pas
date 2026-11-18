@@ -592,6 +592,19 @@ implementation
                 exit;
               end;
 
+            { Use '.rodata' and '.data.rel.ro' section on systems supporting this section types }
+            if (target_info.system in systems_support_data_rel_ro) and (cs_create_pic in current_settings.moduleswitches) then
+              begin
+                case atype of
+                  sec_rodata:
+                    secname:='.data.rel.ro';
+                  sec_rodata_norel:
+                    secname:='.rodata';
+                  else
+                    ;
+                end;
+              end;
+
             if atype=sec_threadvar then
               begin
                 if (target_info.system in (systems_windows+systems_wince)) then
