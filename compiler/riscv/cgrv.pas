@@ -843,7 +843,8 @@ unit cgrv;
             list.concat(Taicpu.Op_none(A_MRET));
           end
         else
-          list.concat(taicpu.op_reg_reg(A_JALR,NR_X0,NR_RETURN_ADDRESS_REG));
+          { ret, not jalr x0,ra: GNU as compresses only the former, to c.jr ra }
+          list.concat(taicpu.op_none(A_RET));
       end;
 
 
