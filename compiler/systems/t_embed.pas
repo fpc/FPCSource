@@ -1510,7 +1510,6 @@ begin
       Add('  {');
       Add('    _data = .;');
       Add('    *(.data .data.*)');
-      Add('    KEEP (*(.fpc .fpc.n_version .fpc.n_links))');
       Add('    _edata = .;');
       if embedded_controllers[current_settings.controllertype].flashsize<>0 then
         begin
@@ -1564,6 +1563,9 @@ begin
       Add('  /* DWARF 3 */');
       Add('  .debug_pubtypes 0 : { *(.debug_pubtypes) }');
       Add('  .debug_ranges   0 : { *(.debug_ranges) }');
+      { compiler version string and debug-info references: needed in the
+        ELF only, so keep them out of .data, which is copied to RAM }
+      Add('  .fpc            0 : { KEEP (*(.fpc .fpc.n_version .fpc.n_links)) }');
 
       Add('}');
       Add('_end = .;');
