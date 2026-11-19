@@ -132,34 +132,21 @@ unit cgrv;
     procedure tcgrv.a_call_name(list : TAsmList;const s : string; weak: boolean);
       var
         href: treference;
-        l: TAsmLabel;
-        ai: taicpu;
       begin
         if not(weak) then
           reference_reset_symbol(href,current_asmdata.RefAsmSymbol(s,AT_FUNCTION),0,0,[])
         else
           reference_reset_symbol(href,current_asmdata.WeakRefAsmSymbol(s,AT_FUNCTION),0,0,[]);
 
+        { the call pseudo-instruction: the same auipc+jalr pair, but with
+          R_RISCV_CALL and R_RISCV_RELAX, so the linker shrinks it to jal or
+          c.jal when the target is in range (an explicit auipc+jalr carries
+          PCREL_HI20/LO12_I, which ld never relaxes) }
         if cs_create_pic in current_settings.moduleswitches then
-          begin
-            href.refaddr:=addr_plt;
-            list.concat(taicpu.op_ref(A_CALL,href));
-          end
+          href.refaddr:=addr_plt
         else
-          begin
-            current_asmdata.getjumplabel(l);
-
-            a_label(list,l);
-
-            href.refaddr:=addr_pcrel_hi20;
-            list.concat(taicpu.op_reg_ref(A_AUIPC,NR_RETURN_ADDRESS_REG,href));
-
-            reference_reset_symbol(href,l,0,0,[]);
-            href.refaddr:=addr_pcrel_lo12;
-            ai:=taicpu.op_reg_reg_ref(A_JALR,NR_RETURN_ADDRESS_REG,NR_RETURN_ADDRESS_REG,href);
-            ai.is_jmp:=true;
-            list.concat(ai);
-          end;
+          href.refaddr:=addr_full;
+        list.concat(taicpu.op_ref(A_CALL,href));
 
         { not assigned while generating external wrappers }
         if assigned(current_procinfo) then
