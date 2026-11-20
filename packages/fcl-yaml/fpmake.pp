@@ -62,6 +62,23 @@ begin
       AddUnit('fpyaml.types');
       AddUnit('fpyaml.data');
       AddUnit('fpyaml.scanner');
+      AddUnit('fpyaml.events');
+      end;
+
+    T:=P.Targets.AddUnit('fpyaml.events.pp');
+    with T.Dependencies do
+      begin
+      AddUnit('fpyaml.strings');
+      AddUnit('fpyaml.types');
+      AddUnit('fpyaml.scanner');
+      end;
+
+    T:=P.Targets.AddUnit('fpyaml.writer.pp');
+    with T.Dependencies do
+      begin
+      AddUnit('fpyaml.strings');
+      AddUnit('fpyaml.types');
+      AddUnit('fpyaml.data');
       end;
 
    T:=P.Targets.AddUnit('fpyaml.json.pp');

@@ -50,6 +50,7 @@ Type
     constructor Create(const aHandle, aPrefix: TYAMLString);
   end;
   TYAMLTagArray = Array of TYamlTag;
+  TYAMLStringArray = Array of TYAMLString;
 
   TYAMLTagType = (yttCustom,yttNull,yttBoolean,yttString,yttInteger,yttFloat,yttTimeStamp,yttSequence,yttMap);
 
@@ -89,7 +90,21 @@ Const
 
 Function IsYAMLFileName(const aFileName : string) : Boolean;
 
+{ YAML 1.2.2 core schema (chapter 10.3): determine the type of a plain scalar. }
+Function YAMLCoreScalarType(const aValue : TYAMLString) : TYAMLTagType;
+{ Conversions following the core schema notations (0x1F, 0o17, .inf, .nan, True ...) }
+Function TryYAMLStrToInt64(const aValue : TYAMLString; out aResult : Int64) : Boolean;
+Function TryYAMLStrToFloat(const aValue : TYAMLString; out aResult : Double) : Boolean;
+Function TryYAMLStrToBool(const aValue : TYAMLString; out aResult : Boolean) : Boolean;
+Function IsYAMLNullStr(const aValue : TYAMLString) : Boolean;
+
 implementation
+
+{$IFDEF FPC_DOTTEDUNITS}
+uses System.Math;
+{$ELSE}
+uses Math;
+{$ENDIF}
 
 
 { TYAMLVersion }
@@ -156,5 +171,212 @@ begin
 end;
 
 
-end.
+Function IsYAMLNullStr(const aValue : TYAMLString) : Boolean;
 
+begin
+  Result:=(aValue='') or (aValue='~') or (aValue='null') or (aValue='Null') or (aValue='NULL');
+end;
+
+
+Function TryYAMLStrToBool(const aValue : TYAMLString; out aResult : Boolean) : Boolean;
+
+begin
+  Result:=True;
+  if (aValue='true') or (aValue='True') or (aValue='TRUE') then
+    aResult:=True
+  else if (aValue='false') or (aValue='False') or (aValue='FALSE') then
+    aResult:=False
+  else
+    Result:=False;
+end;
+
+
+Function AllCharsIn(const S : TYAMLString; aFrom : Integer; const aSet : TSysCharSet) : Boolean;
+
+var
+  I : Integer;
+
+begin
+  Result:=aFrom<=Length(S);
+  I:=aFrom;
+  While Result and (I<=Length(S)) do
+    begin
+    Result:=S[I] in aSet;
+    Inc(I);
+    end;
+end;
+
+
+Function TryYAMLStrToInt64(const aValue : TYAMLString; out aResult : Int64) : Boolean;
+
+var
+  S : TYAMLString;
+  I,lCode : Integer;
+  Q : QWord;
+
+begin
+  Result:=False;
+  aResult:=0;
+  S:=aValue;
+  if Length(S)=0 then
+    exit;
+  if (Length(S)>2) and (S[1]='0') and (S[2]='x') then
+    begin
+    if not AllCharsIn(S,3,['0'..'9','a'..'f','A'..'F']) then
+      exit;
+    Val('$'+Copy(S,3,Length(S)-2),Q,lCode);
+    Result:=(lCode=0) and (Q<=QWord(High(Int64)));
+    if Result then
+      aResult:=Int64(Q);
+    end
+  else if (Length(S)>2) and (S[1]='0') and (S[2]='o') then
+    begin
+    if not AllCharsIn(S,3,['0'..'7']) or (Length(S)>23) then
+      exit;
+    Q:=0;
+    For I:=3 to Length(S) do
+      Q:=(Q shl 3) or QWord(Ord(S[I])-Ord('0'));
+    Result:=(Q<=QWord(High(Int64)));
+    if Result then
+      aResult:=Int64(Q);
+    end
+  else
+    begin
+    I:=1;
+    if S[1] in ['-','+'] then
+      I:=2;
+    if not AllCharsIn(S,I,['0'..'9']) then
+      exit;
+    if S[1]='+' then
+      Delete(S,1,1);
+    Val(S,aResult,lCode);
+    Result:=(lCode=0);
+    end;
+end;
+
+
+Function IsYAMLFloatStr(const S : TYAMLString) : Boolean;
+// [-+]? ( \. [0-9]+ | [0-9]+ ( \. [0-9]* )? ) ( [eE] [-+]? [0-9]+ )?
+
+var
+  I,L,lDigits : Integer;
+
+begin
+  Result:=False;
+  L:=Length(S);
+  I:=1;
+  if (I<=L) and (S[I] in ['-','+']) then
+    Inc(I);
+  lDigits:=0;
+  While (I<=L) and (S[I] in ['0'..'9']) do
+    begin
+    Inc(I);
+    Inc(lDigits);
+    end;
+  if (I<=L) and (S[I]='.') then
+    begin
+    Inc(I);
+    While (I<=L) and (S[I] in ['0'..'9']) do
+      begin
+      Inc(I);
+      Inc(lDigits);
+      end;
+    end;
+  if lDigits=0 then
+    exit;
+  if (I<=L) and (S[I] in ['e','E']) then
+    begin
+    Inc(I);
+    if (I<=L) and (S[I] in ['-','+']) then
+      Inc(I);
+    if not ((I<=L) and (S[I] in ['0'..'9'])) then
+      exit;
+    While (I<=L) and (S[I] in ['0'..'9']) do
+      Inc(I);
+    end;
+  Result:=I>L;
+end;
+
+
+Function TryYAMLStrToFloat(const aValue : TYAMLString; out aResult : Double) : Boolean;
+
+var
+  S : TYAMLString;
+  lCode,P : Integer;
+  lNeg : Boolean;
+
+begin
+  Result:=True;
+  aResult:=0;
+  S:=aValue;
+  if (S='.nan') or (S='.NaN') or (S='.NAN') then
+    begin
+    aResult:=NaN;
+    exit;
+    end;
+  lNeg:=(S<>'') and (S[1]='-');
+  if (S<>'') and (S[1] in ['-','+']) then
+    Delete(S,1,1);
+  if (S='.inf') or (S='.Inf') or (S='.INF') then
+    begin
+    if lNeg then
+      aResult:=NegInfinity
+    else
+      aResult:=Infinity;
+    exit;
+    end;
+  Result:=IsYAMLFloatStr(aValue);
+  if not Result then
+    exit;
+  // Normalize the notations Val() does not understand: ".5", "5.", "5.e3"
+  if S[1]='.' then
+    S:='0'+S;
+  P:=Pos('.',S);
+  if (P>0) and ((P=Length(S)) or not (S[P+1] in ['0'..'9'])) then
+    Insert('0',S,P+1);
+  Val(S,aResult,lCode);
+  Result:=(lCode=0);
+  if Result and lNeg then
+    aResult:=-aResult;
+end;
+
+
+Function YAMLCoreScalarType(const aValue : TYAMLString) : TYAMLTagType;
+
+var
+  B : Boolean;
+  I : Integer;
+  D : Double;
+
+begin
+  if IsYAMLNullStr(aValue) then
+    Exit(yttNull);
+  // Quick exit: everything else starts with a digit, sign, dot or t/f
+  if not (aValue[1] in ['0'..'9','-','+','.','t','T','f','F']) then
+    Exit(yttString);
+  if TryYAMLStrToBool(aValue,B) then
+    Exit(yttBoolean);
+  if (Length(aValue)>2) and (aValue[1]='0') and (aValue[2]='x') then
+    begin
+    if AllCharsIn(aValue,3,['0'..'9','a'..'f','A'..'F']) then
+      Exit(yttInteger);
+    Exit(yttString);
+    end;
+  if (Length(aValue)>2) and (aValue[1]='0') and (aValue[2]='o') then
+    begin
+    if AllCharsIn(aValue,3,['0'..'7']) then
+      Exit(yttInteger);
+    Exit(yttString);
+    end;
+  I:=1;
+  if aValue[1] in ['-','+'] then
+    I:=2;
+  if AllCharsIn(aValue,I,['0'..'9']) then
+    Exit(yttInteger);
+  if TryYAMLStrToFloat(aValue,D) then
+    Exit(yttFloat);
+  Result:=yttString;
+end;
+
+
+end.

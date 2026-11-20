@@ -703,6 +703,9 @@ begin
   if aValue<>'' then
     if aType in StructuredJSONTypes then
       AssertEquals('JSON value : ',aValue,JSON.AsJSON)
+    else if aType=jtBoolean then
+      // TJSONBoolean.AsString is 'True' in FPC 3.2.2, 'true' in later versions.
+      AssertEquals('String value : ',aValue,LowerCase(JSON.AsString))
     else
       AssertEquals('String value : ',aValue,JSON.AsString);
 end;

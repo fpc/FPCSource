@@ -59,9 +59,10 @@ Type
     procedure TestDocumentEnd;
     procedure TestComment;
     procedure TestAnchor;
-    procedure TestAnchorFailNoSpace;
+    procedure TestAnchorAtEOF;
+    procedure TestAnchorSpecialChars;
     procedure TestAlias;
-    procedure TestAliasFailNoSpace;
+    procedure TestAliasAtEOF;
     procedure TestScalar;
     procedure TestNumScalar;
     procedure TestSingleQuotedScalar;
@@ -220,7 +221,7 @@ end;
 procedure TTestYAMLScanner.TestEmpty;
 begin
   StartDocument('');
-  AssertToken('Empty',ytEOF,0,0);
+  AssertToken('Empty',ytEOF,1,1);
 end;
 
 procedure TTestYAMLScanner.TestDocumentStart;
@@ -240,7 +241,9 @@ end;
 procedure TTestYAMLScanner.TestComment;
 begin
   StartDocument('#');
-  AssertToken('Empty',ytEOF,1,0);
+  AssertToken('Empty',ytEOF,1,2);
+  AssertEquals('Comment count',1,Scanner.CommentCount);
+  AssertEquals('Comment text','#',Scanner.Comments[0].Text);
 end;
 
 procedure TTestYAMLScanner.TestAnchor;
@@ -249,10 +252,21 @@ begin
   AssertToken('anchor',ytAnchor,'one',1,2);
 end;
 
-procedure TTestYAMLScanner.TestAnchorFailNoSpace;
+procedure TTestYAMLScanner.TestAnchorAtEOF;
 begin
+  // An anchor at the end of the stream is an anchor for an empty node.
   StartDocument('&one');
-  AssertException('Need space',EYAMLScanner,@ReadToken);
+  AssertToken('anchor',ytAnchor,'one',1,2);
+  AssertEOF;
+end;
+
+procedure TTestYAMLScanner.TestAnchorSpecialChars;
+begin
+  // Anchor names can contain any non-space character, except flow indicators.
+  StartDocument('[&a:b-c*d, e]');
+  AssertToken('Flow sequence start',ytFlowSequenceStart,'',1,1);
+  AssertToken('anchor',ytAnchor,'a:b-c*d',1,3);
+  AssertToken('entry',ytFlowEntry,'',1,10);
 end;
 
 procedure TTestYAMLScanner.TestAlias;
@@ -261,10 +275,11 @@ begin
   AssertToken('Alias',ytAlias,'one',1,2);
 end;
 
-procedure TTestYAMLScanner.TestAliasFailNoSpace;
+procedure TTestYAMLScanner.TestAliasAtEOF;
 begin
   StartDocument('*alias');
-  AssertException('Need space',EYAMLScanner,@ReadToken);
+  AssertToken('Alias',ytAlias,'alias',1,2);
+  AssertEOF;
 end;
 
 procedure TTestYAMLScanner.TestScalar;
@@ -448,7 +463,7 @@ begin
   AssertToken('Key directive',ytKey,'',1,1);
   AssertToken('scalar key value',ytScalarPlain,'key',1,1);
   AssertToken('value directive',ytValue,'',1,4);
-  AssertToken('end mapping',ytBlockEnd,'',1,0);
+  AssertToken('end mapping',ytBlockEnd,'',1,6);
   AssertFalse('Block context',scanner.InFlowContext);
   AssertEOF;
 end;
@@ -461,7 +476,7 @@ begin
   AssertToken('Key directive',ytKey,'',1,1);
   AssertToken('scalar key value',ytScalarPlain,'long key',1,1);
   AssertToken('value directive',ytValue,'',1,9);
-  AssertToken('end mapping',ytBlockEnd,'',1,0);
+  AssertToken('end mapping',ytBlockEnd,'',1,11);
   AssertFalse('Block context',scanner.InFlowContext);
   AssertEOF;
 end;
@@ -473,9 +488,9 @@ begin
   AssertFalse('Block context',scanner.InFlowContext);
   AssertToken('Key directive',ytKey,'',1,1);
   AssertToken('scalar key value',ytScalarPlain,'key',1,3);
-  AssertToken('end mapping',ytBlockEnd,'',1,0);
+  AssertToken('end mapping',ytBlockEnd,'',1,6);
   AssertFalse('Block context',scanner.InFlowContext);
-  AssertToken('end',ytEOF,'',1,0);
+  AssertToken('end',ytEOF,'',1,6);
 end;
 
 procedure TTestYAMLScanner.AssertEscape(aEscape,aResult : TYAMLString);

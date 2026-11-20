@@ -263,7 +263,7 @@ procedure TTestYamlParser.TestFlowSequenceNestedBetween;
 var
   Seq : TYAMLSequence;
 begin
-  Parse(['[one ','[a,b]',',two]']);
+  Parse(['[one ,','[a,b]',',two]']);
   Seq:=TYAMLSequence(AssertValue(TYAMLSequence));
   AssertEquals('Element count',3,Seq.Count);
   AssertScalar('First',Seq.Items[0],yttString,'one');
