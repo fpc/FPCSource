@@ -92,6 +92,7 @@ begin
   Result:=TJSONObject.Create;
   try
     For I:=0 to aYAML.Count-1 do
+      if not aYAML.IsMergeKey[I] then // The << pair itself is not data, the merged pairs are.
       begin
       if Not (aYAML.Key[i] is TYAMLScalar) then
         Raise EConvertError.Create(SErrOnlyScalarKeys);

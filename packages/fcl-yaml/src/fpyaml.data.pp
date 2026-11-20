@@ -251,12 +251,20 @@ Type
   TYAMLMapItem = class
   Private
     Fkey,Fvalue : TYAMLData;
+    FIsMergeKey,FMerged : Boolean;
   Public
     constructor Create(aKey,aValue : TYAMLData);
     destructor Destroy; override;
     Property Key : TYAMLData Read FKey;
     Property Value : TYAMLData Read FValue;
+    // The pair is a merge key (<<: *anchor), see TYAMLMapping.ResolveMergeKeys.
+    Property IsMergeKey : Boolean Read FIsMergeKey Write FIsMergeKey;
+    // The pair was added by a merge key: it is not in the source of the mapping.
+    Property Merged : Boolean Read FMerged Write FMerged;
   end;
+
+  // Why TYAMLMapping.ResolveMergeKeys failed.
+  TYAMLMergeError = (ymeNone,ymeDuplicate,ymeInvalidValue,ymeInvalidItem);
 
   { TYAMLMapping }
 
@@ -292,6 +300,8 @@ Type
     function GetByKeyValue(aKey : TYAMLData): TYAMLData;
     function GetKey(aIndex : Integer): TYAMLData;
     function GetMapping(aIndex : Integer): TYAMLMapItem;
+    function GetIsMergeKey(aIndex : Integer): Boolean;
+    function GetMerged(aIndex : Integer): Boolean;
   Protected
     function GetItem(aIndex : Integer): TYAMLData; override;
     function GetItemCount: Integer; override;
@@ -311,6 +321,17 @@ Type
     function Extract(const aKey : TYAMLString) : TYAMLData;
     Function Keys: TYamlMappingKeyEnumerator;
     Function Clone : TYAMLData; override;
+    // True if aKey is a merge key: a plain << scalar, or one tagged tag:yaml.org,2002:merge.
+    Class Function IsMergeKeyData(aKey : TYAMLData) : Boolean;
+    // YAML 1.1 merge key (not part of YAML 1.2): resolve the << pair of this mapping. The pairs of the
+    // mapping (or mappings, in a sequence) that it refers to are added after the << pair, unless the key is
+    // already present: keys in the mapping itself win, then those of earlier mappings. The << pair stays
+    // (IsMergeKey) and the added pairs are marked Merged. Returns False on error, aNode is the offending node.
+    Function ResolveMergeKeys(out aNode : TYAMLData; out aError : TYAMLMergeError) : Boolean;
+    // The value that a merge key of this mapping gives for aKey. Nil if there is none.
+    Function MergeSource(aKey : TYAMLData) : TYAMLData;
+    Property IsMergeKey[aIndex : Integer] : Boolean Read GetIsMergeKey;
+    Property Merged[aIndex : Integer] : Boolean Read GetMerged;
     Function Add(const aKey : TYAMLString; aData : TYAMLData) : TYAMLData;
     Function Add(const aKey : TYAMLString; const aData : TYAMLString) : TYAMLData;
     Function Add(const aKey : TYAMLString; aData : Integer) : TYAMLData;
@@ -1144,6 +1165,129 @@ begin
 end;
 
 
+function TYAMLMapping.GetIsMergeKey(aIndex : Integer): Boolean;
+
+begin
+  Result:=Mapping[aIndex].IsMergeKey;
+end;
+
+
+function TYAMLMapping.GetMerged(aIndex : Integer): Boolean;
+
+begin
+  Result:=Mapping[aIndex].Merged;
+end;
+
+
+class function TYAMLMapping.IsMergeKeyData(aKey: TYAMLData): Boolean;
+
+begin
+  Result:=(aKey is TYAMLScalar) and (TYAMLScalar(aKey).Value='<<') and
+          ((aKey.Tag=YAMLMergeTag) or ((not aKey.TagExplicit) and (TYAMLScalar(aKey).Kind=yskPlain)));
+end;
+
+
+function TYAMLMapping.ResolveMergeKeys(out aNode: TYAMLData; out aError: TYAMLMergeError): Boolean;
+
+var
+  lMergeIdx,I,J,lPos : Integer;
+  lValue : TYAMLData;
+  lSources : Array of TYAMLMapping;
+  lSource : TYAMLMapping;
+
+begin
+  Result:=True;
+  aNode:=Nil;
+  aError:=ymeNone;
+  lMergeIdx:=-1;
+  For I:=0 to Count-1 do
+    if (not Mapping[I].Merged) and IsMergeKeyData(Key[I]) then
+      begin
+      if lMergeIdx<>-1 then
+        begin
+        aNode:=Key[I];
+        aError:=ymeDuplicate;
+        Exit(False);
+        end;
+      lMergeIdx:=I;
+      end;
+  if lMergeIdx=-1 then
+    Exit;
+  lValue:=Items[lMergeIdx];
+  SetLength(lSources,0);
+  if lValue is TYAMLMapping then
+    begin
+    SetLength(lSources,1);
+    lSources[0]:=TYAMLMapping(lValue);
+    end
+  else if lValue is TYAMLSequence then
+    begin
+    SetLength(lSources,lValue.Count);
+    For I:=0 to lValue.Count-1 do
+      if lValue[I] is TYAMLMapping then
+        lSources[I]:=TYAMLMapping(lValue[I])
+      else
+        begin
+        aNode:=lValue[I];
+        aError:=ymeInvalidItem;
+        Exit(False);
+        end;
+    end
+  else
+    begin
+    aNode:=lValue;
+    aError:=ymeInvalidValue;
+    Exit(False);
+    end;
+  Mapping[lMergeIdx].IsMergeKey:=True;
+  lPos:=lMergeIdx+1;
+  For I:=0 to Length(lSources)-1 do
+    begin
+    lSource:=lSources[I];
+    For J:=0 to lSource.Count-1 do
+      if (not lSource.IsMergeKey[J]) and (IndexOfKeyValue(lSource.Key[J])=-1) then
+        begin
+        FList.Insert(lPos,TYAMLMapItem.Create(lSource.Key[J].Clone,lSource.Items[J].Clone));
+        Mapping[lPos].Merged:=True;
+        Inc(lPos);
+        end;
+    end;
+end;
+
+
+function TYAMLMapping.MergeSource(aKey: TYAMLData): TYAMLData;
+
+var
+  I,J : Integer;
+  lValue : TYAMLData;
+
+  function Search(aMap : TYAMLMapping) : TYAMLData;
+  var
+    L : Integer;
+  begin
+    Result:=Nil;
+    For L:=0 to aMap.Count-1 do
+      if (not aMap.IsMergeKey[L]) and aMap.Key[L].Equals(aKey) then
+        Exit(aMap.Items[L]);
+  end;
+
+begin
+  Result:=Nil;
+  For I:=0 to Count-1 do
+    if Mapping[I].IsMergeKey then
+      begin
+      lValue:=Items[I];
+      if lValue is TYAMLMapping then
+        Result:=Search(TYAMLMapping(lValue))
+      else if lValue is TYAMLSequence then
+        For J:=0 to lValue.Count-1 do
+          if (Result=Nil) and (lValue[J] is TYAMLMapping) then
+            Result:=Search(TYAMLMapping(lValue[J]));
+      Exit;
+      end;
+end;
+
+
 function TYAMLMapping.GetKey(aIndex : Integer): TYAMLData;
 
 begin
@@ -1396,6 +1540,8 @@ begin
       lKey:=Key.Clone;
       lValue:=Value.Clone;
       aMap.Add(lKey,lValue);
+      aMap.Mapping[aMap.Count-1].IsMergeKey:=IsMergeKey;
+      aMap.Mapping[aMap.Count-1].Merged:=Merged;
       end;
 end;
 

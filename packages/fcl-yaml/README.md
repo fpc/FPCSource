@@ -56,6 +56,25 @@ between documents. For very large logs, use `TYAMLEventParser` to avoid building
 JSON writes a character outside the BMP as a surrogate pair (two `\u` escapes): in double-quoted scalars
 these are always accepted and combined to one character.
 
+
+### Merge keys
+
+YAML 1.1 has merge keys (`<<: *base`, from the [merge type](https://yaml.org/type/merge.html), a working draft
+that never became part of a YAML specification). YAML 1.2 has no such thing: `<<` is an ordinary string key, so it
+is off by default. With the parser option `ypoMergeKeys` it works as in YAML 1.1:
+
+```pascal
+Y:=YAMLFromString('base: &b {a: 1, b: 2}'#10'm:'#10'  <<: *b'#10'  a: 10'#10,[ypoMergeKeys]);
+// m is {a: 10, b: 2}
+```
+
+- The value is a mapping, or a sequence of mappings. Keys in the mapping itself win, wherever the `<<` is; of
+  several merged mappings, the earlier one wins. Anything else, and a second `<<` in one mapping, is an error.
+- Only a plain `<<` (or one tagged `!!merge`) is a merge key: `"<<"`, `'<<'` and `!!str <<` are ordinary keys.
+- The `<<` pair stays in the tree (`TYAMLMapping.IsMergeKey[I]`), and the pairs it added are marked
+  `Merged[I]`. `Find`, iteration and `YamlToJSON` see the merged keys; `YamlToJSON` does not write the `<<` pair.
+- The writer writes `<<: *b` again and leaves out the merged pairs as long as they are what the merge gives.
+  A merged value that was changed in code is written as a key of its own, which wins when the text is read again.
 ## Reading
 
 ```pascal
@@ -206,6 +225,11 @@ The commands are the same in cmd, PowerShell and sh; only the program names diff
 parsing never crashes, that written text parses back to the same data, that comments survive, and that
 writing is stable. `yamlfuzz -n 40000 -s 1 -o failures yaml-test-suite` runs in a few seconds;
 `-o` saves every failing input, the same `-s` seed reproduces the same inputs.
+
+`yamlfuzz -m` also turns on `ypoMergeKeys`, adds merge key constructs to the seeds and mutations, and checks that
+merged pairs agree with their source, that no key is both merged and explicit, and that the data (as JSON) is the
+same after writing and reading again, with the keys in the same order. After a merged value was changed in code the
+order of keys may differ (the changed pair is written as a key of its own, after the `<<`), so the keys are compared sorted.
 
 Add `-gh` to the `fpc` command line for a heaptrc build.
 The code compiles with FPC trunk (3.3.1) and FPC 3.2.2.

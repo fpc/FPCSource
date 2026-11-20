@@ -88,6 +88,9 @@ Const
   'tag:yaml.org,2002:seq',
   'tag:yaml.org,2002:map');
 
+  // The YAML 1.1 merge key type (not part of YAML 1.2): <<
+  YAMLMergeTag = 'tag:yaml.org,2002:merge';
+
 Function IsYAMLFileName(const aFileName : string) : Boolean;
 
 { YAML 1.2.2 core schema (chapter 10.3): determine the type of a plain scalar. }

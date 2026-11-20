@@ -347,6 +347,40 @@ begin
     end;
 end;
 
+type
+  TIndexArray = Array of Integer;
+
+function VisibleItems(aData : TYAMLData) : TIndexArray;
+// The items to write. A pair that a merge key (<<) added is not written as long as it is
+// what the merge key gives: the << pair stands for it. An edited pair is written as an explicit key.
+
+var
+  I,N : Integer;
+  lSource : TYAMLData;
+  lMap : TYAMLMapping;
+
+begin
+  Result:=Nil;
+  SetLength(Result,aData.Count);
+  N:=0;
+  For I:=0 to aData.Count-1 do
+    begin
+    if aData is TYAMLMapping then
+      begin
+      lMap:=TYAMLMapping(aData);
+      if lMap.Merged[I] then
+        begin
+        lSource:=lMap.MergeSource(lMap.Key[I]);
+        if (lSource<>Nil) and SameContent(lSource,lMap.Items[I]) then
+          Continue;
+        end;
+      end;
+    Result[N]:=I;
+    Inc(N);
+    end;
+  SetLength(Result,N);
+end;
+
 { TYAMLWriter }
 
 constructor TYAMLWriter.Create(aStream: TStream; aOwnsStream: Boolean);
@@ -1007,6 +1041,8 @@ var
   lPlain : Boolean;
   lProps,lKey,lText : TYAMLString;
   lMap : TYAMLMapping;
+  lVisible : TIndexArray;
+  N : Integer;
 
 begin
   if IsAlias(aData) then
@@ -1031,9 +1067,11 @@ begin
     begin
     lMap:=TYAMLMapping(aData);
     Result:='';
-    For I:=0 to lMap.Count-1 do
+    lVisible:=VisibleItems(lMap);
+    For N:=0 to High(lVisible) do
       begin
-      if I>0 then
+      I:=lVisible[N];
+      if N>0 then
         Result:=Result+', ';
       lKey:=FlowKeyText(lMap.Key[i]);
       if IsBareEmpty(lMap[I]) then
@@ -1079,6 +1117,8 @@ var
   lItem,lKey : TYAMLData;
   lIsMap : Boolean;
   lText : TYAMLString;
+  lVisible : TIndexArray;
+  N : Integer;
 
 begin
   lIsMap:=aData is TYAMLMapping;
@@ -1094,8 +1134,10 @@ begin
     Emit('[');
   NewLine;
   lItemIndent:=aIndent+FIndent;
-  For I:=0 to aData.Count-1 do
+  lVisible:=VisibleItems(aData);
+  For N:=0 to High(lVisible) do
     begin
+    I:=lVisible[N];
     lItem:=aData.Items[I];
     lKey:=Nil;
     if lIsMap then
@@ -1128,7 +1170,7 @@ begin
       else
         Emit(FlowText(lItem,not lIsMap));
       end;
-    if I<aData.Count-1 then
+    if N<High(lVisible) then
       Emit(',');
     if HasInline(lItem) then
       WriteInlineComment(lItem)
@@ -1454,12 +1496,16 @@ var
   lKey,lValue : TYAMLData;
   lText : TYAMLString;
   lValueOnNextLine : Boolean;
+  lVisible : TIndexArray;
+  N : Integer;
 
 begin
   lIndent:=ChildIndent(aMapping,aContext,aBase,aFreshColumn);
   WriteBlockHeader(aMapping,aContext,aBase,lIndent,HasBefore(aMapping.Key[0]));
-  For I:=0 to aMapping.Count-1 do
+  lVisible:=VisibleItems(aMapping);
+  For N:=0 to High(lVisible) do
     begin
+    I:=lVisible[N];
     lKey:=aMapping.Key[I];
     lValue:=aMapping.Items[I];
     WriteCommentsBefore(lKey,lIndent);
@@ -1503,7 +1549,7 @@ begin
       WriteNode(lKey,wcIndicator,lIndent,0);
       // An empty value can only be omitted if the next key does not start with ':'
       if (not (IsBareEmpty(lValue) and not lValue.HasComments))
-         or ((I<aMapping.Count-1) and IsBareEmpty(aMapping.Key[I+1])) then
+         or ((N<High(lVisible)) and IsBareEmpty(aMapping.Key[lVisible[N+1]])) then
         begin
         WriteCommentsBefore(lValue,lIndent);
         EmitIndent(lIndent);

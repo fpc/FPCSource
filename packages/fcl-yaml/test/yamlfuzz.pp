@@ -16,11 +16,15 @@
       comments  : all comments of the input are in the written text
       unstable  : parsing and writing the written text gives the same text again
       json      : converting to JSON only raises EConvertError or EYAML exceptions
+      merge     : with -m (merge keys on): merged pairs agree with their source, no key is both merged and explicit,
+                  and the JSON of the data is the same after writing and reading again, also after a merged
+                  value was changed in code
 
     Usage: yamlfuzz [options] <file or directory with seeds>...
       -n COUNT  number of mutated inputs (default 20000)
       -s SEED   seed of the random generator (default 1). The same seed gives the same inputs.
       -b        also insert bytes that are not valid in a YAML stream (invalid UTF-8, control characters)
+      -m        read with the parser option ypoMergeKeys, add merge key constructs to the seeds and mutations
       -o DIR    save every failing input in DIR
       -v        print every failure
 
@@ -43,11 +47,11 @@ uses
   fpyaml.types, fpyaml.scanner, fpyaml.events, fpyaml.data, fpyaml.parser, fpyaml.writer, fpyaml.json;
 
 Type
-  TResult = (rOK,rRejected,rCrash,rMismatch,rWrite,rReparse,rSemantic,rComments,rUnstable,rJSON);
+  TResult = (rOK,rRejected,rCrash,rMismatch,rWrite,rReparse,rSemantic,rComments,rUnstable,rJSON,rMerge);
 
 Const
   ResultNames : Array[TResult] of string
-              = ('ok','rejected','crash','mismatch','write','reparse','semantic','comments','unstable','json');
+              = ('ok','rejected','crash','mismatch','write','reparse','semantic','comments','unstable','json','merge');
   MaxSeedSize = 4000;
 
   Tokens : Array[0..65] of RawByteString = (
@@ -58,8 +62,25 @@ Const
     '-', '?', #10#10, ' '#10, #10' ', #10'  ', #10#9, 'x', '0', '[]', '{}', '""', '''''', '!!', '&', '*', 'a: b');
   BadTokens : Array[0..7] of RawByteString = (
     #0, #$FF, #$C3, #1, #$7F, #$C2#$85, #$EF#$BB#$BF, #$ED#$A0#$80);
+  // Added with -m
+  MergeTokens : Array[0..17] of RawByteString = (
+    '<<: *a'#10, '<<: *b'#10, '<<: [*a, *b]'#10, '<<: [*b, *a]', '<<: {x: 1}', '<<: [', '<<: ', ' <<: *a', '{<<: *a, ',
+    '!!merge ', '&b ', '&a {x: 1, y: 2}'#10, 'a: &a'#10'  x: 1'#10, 'x: 9'#10, 'y: ', '"<<": *a'#10, '? <<'#10': *a'#10, '*b');
+  // Added with -m
+  MergeSeeds : Array[0..5] of RawByteString = (
+    '- &CENTER { x: 1, y: 2 }'#10'- &LEFT { x: 0, y: 2 }'#10'- &BIG { r: 10 }'#10'- &SMALL { r: 1 }'#10 +
+    '- # Explicit keys'#10'  x: 1'#10'  y: 2'#10'  r: 10'#10'  label: center/big'#10 +
+    '- # Merge one map'#10'  << : *CENTER'#10'  r: 10'#10'  label: center/big'#10 +
+    '- # Merge multiple maps'#10'  << : [ *CENTER, *BIG ]'#10'  label: center/big'#10 +
+    '- # Override'#10'  << : [ *BIG, *LEFT, *SMALL ]'#10'  x: 1'#10'  label: center/big'#10,
+    'a: &a {x: 1}'#10'b: &b'#10'  <<: *a'#10'  y: 2'#10'c:'#10'  <<: [*b, *a]'#10'  z: 3'#10,
+    'a: &a {x: 1, y: 2}'#10'm: {<<: *a, y: 3}'#10,
+    'base: &b # c1'#10'  a: 1'#10'm:'#10'  # c2'#10'  <<: *b # c3'#10'  k: v'#10'---'#10'- &s {q: 1}'#10'- <<: *s'#10'  r: 2'#10,
+    'a: &a {x: 1}'#10'm:'#10'  <<: [*a, {w: 1}, {x: 5, v: 2}]'#10'  u: 3'#10,
+    '&a x: 1'#10'<<: {&a y: 2}'#10);
 
 var
+  MergeMode : Boolean;
   Seeds : Array of RawByteString;
   SeedCount : Integer;
   RandState : QWord;
@@ -166,6 +187,8 @@ var
   N : Cardinal;
 
 begin
+  if MergeMode and (NextRandom(3)=0) then
+    Exit(MergeTokens[NextRandom(Length(MergeTokens))]);
   if BadBytes then
     begin
     N:=NextRandom(Length(Tokens)+Length(BadTokens));
@@ -340,6 +363,184 @@ begin
 end;
 
 
+function ParserOptions : TYAMLParserOptions;
+
+begin
+  if MergeMode then
+    Result:=[ypoMergeKeys,ypoEmptyDocumentIsNull]
+  else
+    Result:=[ypoEmptyDocumentIsNull];
+end;
+
+
+function MergeInvariant(aData : TYAMLData; out aMsg : String) : Boolean;
+// A pair that a merge key added is what its source says, and no key is both merged and explicit.
+
+var
+  I,J : Integer;
+  lMap : TYAMLMapping;
+  lSource : TYAMLData;
+
+begin
+  Result:=True;
+  if aData is TYAMLMapping then
+    begin
+    lMap:=TYAMLMapping(aData);
+    For I:=0 to lMap.Count-1 do
+      if lMap.Merged[I] then
+        begin
+        lSource:=lMap.MergeSource(lMap.Key[I]);
+        if (lSource=Nil) or not lSource.Equals(lMap.Items[I]) then
+          begin
+          aMsg:='merged pair #'+IntToStr(I)+' differs from its source';
+          Exit(False);
+          end;
+        For J:=0 to lMap.Count-1 do
+          if (J<>I) and lMap.Key[J].Equals(lMap.Key[I]) then
+            begin
+            aMsg:='merged pair #'+IntToStr(I)+' has the same key as pair #'+IntToStr(J);
+            Exit(False);
+            end;
+        end;
+    end;
+  For I:=0 to aData.Count-1 do
+    if not MergeInvariant(aData.Items[I],aMsg) then
+      Exit(False);
+end;
+
+
+procedure CollectMerged(aData : TYAMLData; aList : TList);
+// The scalar values of the pairs that a merge key added.
+
+var
+  I : Integer;
+
+begin
+  if aData is TYAMLMapping then
+    For I:=0 to aData.Count-1 do
+      if TYAMLMapping(aData).Merged[I] and (aData.Items[I] is TYAMLScalar) then
+        aList.Add(aData.Items[I]);
+  For I:=0 to aData.Count-1 do
+    CollectMerged(aData.Items[I],aList);
+end;
+
+
+function Canon(aJSON : TJSONData; aSorted : Boolean) : String;
+// JSON text, with the keys of every object sorted if aSorted.
+
+var
+  I : Integer;
+  L : TStringList;
+
+begin
+  if aJSON is TJSONObject then
+    begin
+    L:=TStringList.Create;
+    try
+      L.CaseSensitive:=True;
+      L.UseLocale:=False;
+      For I:=0 to aJSON.Count-1 do
+        L.Add(TJSONObject(aJSON).Names[I]+#1+Canon(aJSON.Items[I],aSorted));
+      if aSorted then
+        L.Sort;
+      Result:='{';
+      For I:=0 to L.Count-1 do
+        Result:=Result+L[I]+#2;
+      Result:=Result+'}';
+    finally
+      L.Free;
+    end;
+    end
+  else if aJSON is TJSONArray then
+    begin
+    Result:='[';
+    For I:=0 to aJSON.Count-1 do
+      Result:=Result+Canon(aJSON.Items[I],aSorted)+#2;
+    Result:=Result+']';
+    end
+  else
+    Result:=aJSON.AsJSON;
+end;
+
+
+function JSONOf(aStream : TYAMLStream; aSorted : Boolean = False) : String;
+// The data as JSON, or a fixed text if it cannot be converted.
+
+var
+  I : Integer;
+  J : TJSONData;
+  lDocs : TYAMLDocumentArray;
+
+begin
+  Result:='';
+  lDocs:=aStream.Documents;
+  try
+    For I:=0 to Length(lDocs)-1 do
+      begin
+      J:=YamlToJSON(lDocs[I],[yjoNullKeys]);
+      try
+        Result:=Result+Canon(J,aSorted)+#10;
+      finally
+        J.Free;
+      end;
+      end;
+  except
+    on E : EConvertError do
+      Result:='#error';
+  end;
+end;
+
+
+function CheckMerge(aData,aData2 : TYAMLStream; out aMsg : String) : Boolean;
+// aData2 is aData, written and read again.
+
+var
+  lDocs : TYAMLDocumentArray;
+  I : Integer;
+  lList : TList;
+  lJSON,lText : String;
+  lEdited : TYAMLStream;
+
+begin
+  Result:=True;
+  lDocs:=aData.Documents;
+  For I:=0 to Length(lDocs)-1 do
+    if not MergeInvariant(lDocs[I],aMsg) then
+      Exit(False);
+  if JSONOf(aData)<>JSONOf(aData2) then
+    begin
+    aMsg:='the data changes when it is written and read again:'+sLineBreak+JSONOf(aData)+sLineBreak+JSONOf(aData2);
+    Exit(False);
+    end;
+  // Unchanged data keeps its order. A changed merged value is written as a key of its own, after the <<,
+  // and the merged keys come back right after it: the order may differ, so compare with sorted keys.
+  // Change a merged value: it must then be written as a key of its own
+  lList:=TList.Create;
+  try
+    For I:=0 to Length(lDocs)-1 do
+      CollectMerged(lDocs[I],lList);
+    if lList.Count=0 then
+      Exit;
+    TYAMLScalar(lList[NextRandom(lList.Count)]).Value:='EDITED';
+  finally
+    lList.Free;
+  end;
+  lJSON:=JSONOf(aData,True);
+  lText:=YAMLToString(aData);
+  lEdited:=YAMLFromString(lText,ParserOptions);
+  try
+    if lJSON<>JSONOf(lEdited,True) then
+      begin
+      aMsg:='the data changes when a merged value is changed, written and read again:'+sLineBreak+lJSON+sLineBreak
+            +JSONOf(lEdited,True)+sLineBreak+'--- written:'+sLineBreak+lText;
+      Exit(False);
+      end;
+  finally
+    lEdited.Free;
+  end;
+end;
+
+
 function Check(const aYAML : RawByteString; out aMsg : String) : TResult;
 
 var
@@ -370,7 +571,7 @@ begin
       Exit(rCrash);
       end;
     try
-      lData:=YAMLFromString(aYAML,[ypoEmptyDocumentIsNull]);
+      lData:=YAMLFromString(aYAML,ParserOptions);
     except
       on E : Exception do
         begin
@@ -378,7 +579,7 @@ begin
         if not IsYAMLError(E) then
           Exit(rCrash);
         // Aliases are only resolved by the DOM parser.
-        if (lError='') and (Pos('alias',LowerCase(E.Message))=0) then
+        if (lError='') and (Pos('alias',LowerCase(E.Message))=0) and (Pos('merge key',LowerCase(E.Message))=0) then
           Exit(rMismatch);
         Exit(rRejected);
         end;
@@ -420,7 +621,7 @@ begin
       Exit(rComments);
       end;
     try
-      lData2:=YAMLFromString(lText,[ypoEmptyDocumentIsNull]);
+      lData2:=YAMLFromString(lText,ParserOptions);
       lText2:=YAMLToString(lData2);
     except
       on E : Exception do
@@ -449,6 +650,17 @@ begin
           Exit(rJSON);
           end;
     end;
+    if MergeMode then
+      try
+        if not CheckMerge(lData,lData2,aMsg) then
+          Exit(rMerge);
+      except
+        on E : Exception do
+          begin
+          aMsg:='merge check: '+E.ClassName+': '+E.Message;
+          Exit(rMerge);
+          end;
+      end;
     Result:=rOK;
   finally
     lComments.Free;
@@ -481,7 +693,7 @@ end;
 procedure Usage;
 
 begin
-  Writeln('Usage: yamlfuzz [-n COUNT] [-s SEED] [-b] [-o DIR] [-v] <file or directory with seeds>...');
+  Writeln('Usage: yamlfuzz [-n COUNT] [-s SEED] [-b] [-m] [-o DIR] [-v] <file or directory with seeds>...');
   Halt(2);
 end;
 
@@ -520,6 +732,8 @@ begin
       end
     else if ParamStr(I)='-b' then
       BadBytes:=True
+    else if ParamStr(I)='-m' then
+      MergeMode:=True
     else if ParamStr(I)='-v' then
       Verbose:=True
     else if (ParamStr(I)='-h') then
@@ -528,6 +742,14 @@ begin
       AddSeeds(ParamStr(I));
     Inc(I);
     end;
+  if MergeMode then
+    For I:=0 to High(MergeSeeds) do
+      begin
+      if SeedCount=Length(Seeds) then
+        SetLength(Seeds,SeedCount+256);
+      Seeds[SeedCount]:=MergeSeeds[I];
+      Inc(SeedCount);
+      end;
   if SeedCount=0 then
     Usage;
   RandState:=QWord(lSeed)*2654435761+88172645463325252;

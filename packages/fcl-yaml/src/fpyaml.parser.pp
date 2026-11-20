@@ -48,6 +48,10 @@ Type
     // Extension, not YAML 1.2: documents that are flow collections can follow each other on separate lines,
     // without a --- marker in between. Use this to read JSON Lines / NDJSON.
     ypoFlowDocumentsByNewline,
+    // Extension, not YAML 1.2: apply YAML 1.1 merge keys (<<: *alias or <<: [*a, *b]). The pairs of the merged
+    // mappings are added to the mapping after the << pair; keys in the mapping itself win, then earlier mappings.
+    // Without this option, << is an ordinary key, as the YAML 1.2 core schema says.
+    ypoMergeKeys,
     // An empty document (--- followed by nothing) has a null value, as the YAML 1.2 specification says.
     // Without this option, it has no value at all (Count is 0), as it always had.
     ypoEmptyDocumentIsNull
@@ -146,6 +150,9 @@ uses fpyaml.strings;
 
 resourcestring
   SErrRecursiveAlias = 'Alias "%s" refers to a node that contains the alias: recursive data is not supported.';
+  SErrDuplicateMergeKey = 'A mapping can have only one merge key (<<).';
+  SErrInvalidMergeValue = 'The value of a merge key (<<) must be a mapping or a sequence of mappings.';
+  SErrInvalidMergeItem = 'An item of a merge key (<<) sequence must be a mapping.';
 
 function YAMLFromStream(aStream : TStream; aOptions : TYAMLParserOptions = []) : TYAMLStream;
 
@@ -685,7 +692,9 @@ function TYAMLParser.ParseMapping(const aEvent: TYAMLEvent): TYAMLMapping;
 var
   lEnd : TYAMLEvent;
   lColumn : Integer;
-  lKey,lValue : TYAMLData;
+  lKey,lValue,lErrNode : TYAMLData;
+  lMergeError : TYAMLMergeError;
+  lPos : TYAMLPos;
 
 begin
   Result:=CreateMapping(aEvent.CollectionKind);
@@ -712,6 +721,18 @@ begin
       end;
     Dec(FOpenCount);
     lEnd:=FEvents.Next;
+    if ypoMergeKeys in FOptions then
+      if not Result.ResolveMergeKeys(lErrNode,lMergeError) then
+        begin
+        lPos.Line:=lErrNode.SourceLine;
+        lPos.Column:=lErrNode.SourceColumn;
+        case lMergeError of
+          ymeDuplicate : Error(lPos,SErrDuplicateMergeKey);
+          ymeInvalidItem : Error(lPos,SErrInvalidMergeItem);
+        else
+          Error(lPos,SErrInvalidMergeValue);
+        end;
+        end;
     if (aEvent.CollectionKind=yckBlock) then
       begin
       PopBlock;
