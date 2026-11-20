@@ -4,7 +4,7 @@ program testyaml;
 
 uses
   ConsoleTestRunner, utyamlparser, fpyaml.data, fpyaml.scanner, utyamlscanner, fpyaml.types, utyamldata, fpyaml.parser, fpyaml.json,
-  fpyaml.strings, fpyaml.events, fpyaml.writer, utyamllimits;
+  fpyaml.strings, fpyaml.events, fpyaml.writer, utyamlwriter, utyamllimits;
 
 
 var
