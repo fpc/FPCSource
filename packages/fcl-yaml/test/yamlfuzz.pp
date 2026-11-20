@@ -19,12 +19,15 @@
       merge     : with -m (merge keys on): merged pairs agree with their source, no key is both merged and explicit,
                   and the JSON of the data is the same after writing and reading again, also after a merged
                   value was changed in code
+      path      : with -j: queries only raise EYAMLPath, the normalized path of every node selects that node, and
+                  $..* finds every node
 
     Usage: yamlfuzz [options] <file or directory with seeds>...
       -n COUNT  number of mutated inputs (default 20000)
       -s SEED   seed of the random generator (default 1). The same seed gives the same inputs.
       -b        also insert bytes that are not valid in a YAML stream (invalid UTF-8, control characters)
       -m        read with the parser option ypoMergeKeys, add merge key constructs to the seeds and mutations
+      -j        also run JSONPath queries on every document (random queries, and a check of the normalized paths)
       -o DIR    save every failing input in DIR
       -v        print every failure
 
@@ -44,14 +47,14 @@ program yamlfuzz;
 
 uses
   sysutils, classes, fpjson,
-  fpyaml.types, fpyaml.scanner, fpyaml.events, fpyaml.data, fpyaml.parser, fpyaml.writer, fpyaml.json;
+  fpyaml.types, fpyaml.scanner, fpyaml.events, fpyaml.data, fpyaml.parser, fpyaml.writer, fpyaml.json, fpyaml.path;
 
 Type
-  TResult = (rOK,rRejected,rCrash,rMismatch,rWrite,rReparse,rSemantic,rComments,rUnstable,rJSON,rMerge);
+  TResult = (rOK,rRejected,rCrash,rMismatch,rWrite,rReparse,rSemantic,rComments,rUnstable,rJSON,rMerge,rPath);
 
 Const
   ResultNames : Array[TResult] of string
-              = ('ok','rejected','crash','mismatch','write','reparse','semantic','comments','unstable','json','merge');
+              = ('ok','rejected','crash','mismatch','write','reparse','semantic','comments','unstable','json','merge','path');
   MaxSeedSize = 4000;
 
   Tokens : Array[0..65] of RawByteString = (
@@ -81,6 +84,7 @@ Const
 
 var
   MergeMode : Boolean;
+  PathMode : Boolean;
   Seeds : Array of RawByteString;
   SeedCount : Integer;
   RandState : QWord;
@@ -541,6 +545,136 @@ begin
 end;
 
 
+const
+  PathQueries : Array[0..23] of String = (
+    '$', '$.*', '$..*', '$..a', '$[0]', '$[-1]', '$[1:3]', '$[::-1]', '$..[0]', '$[''a'',''b'']',
+    '$..[?@]', '$[?@.a]', '$[?@.a==1]', '$..[?@==true]', '$[?!@.a || @.b]', '$..[?count(@.*)>1]',
+    '$[?length(@)>2]', '$..[?match(@,''a.*'')]', '$..[?search(@,''[a-c]+'')]', '$[?value(@.a)==''x'']',
+    '$..*[?@<5]', '$[?$.a]', '$..[0:2]', '$[?@..a]');
+  PathTokens : Array[0..19] of String = (
+    '$', '@', '.', '..', '*', '[', ']', '?', '(', ')', ',', ':', '''a''', '"b"', '-1', '0', '==', '&&', '!', 'length(');
+
+
+function HasDuplicateKeyText(aNode : TYAMLData) : Boolean;
+// Keys with the same text (1 and "1"): a name does not select one of them.
+
+var
+  I,J : Integer;
+  lMap : TYAMLMapping;
+
+begin
+  Result:=False;
+  if aNode is TYAMLMapping then
+    begin
+    lMap:=TYAMLMapping(aNode);
+    for I:=0 to lMap.Count-1 do
+      for J:=I+1 to lMap.Count-1 do
+        if (lMap.Key[I] is TYAMLScalar) and (lMap.Key[J] is TYAMLScalar) and
+           (TYAMLScalar(lMap.Key[I]).Value=TYAMLScalar(lMap.Key[J]).Value) then
+          Exit(True);
+    end;
+  if aNode is TYAMLMapping then
+    begin
+    for I:=0 to aNode.Count-1 do
+      if HasDuplicateKeyText(aNode[I]) then
+        Exit(True);
+    end
+  else if aNode is TYAMLSequence then
+    for I:=0 to aNode.Count-1 do
+      if HasDuplicateKeyText(aNode[I]) then
+        Exit(True);
+end;
+
+
+function CountDescendants(aNode : TYAMLData) : Integer;
+
+var
+  I : Integer;
+
+begin
+  Result:=0;
+  if (aNode is TYAMLMapping) or (aNode is TYAMLSequence) then
+    for I:=0 to aNode.Count-1 do
+      if not ((aNode is TYAMLMapping) and TYAMLMapping(aNode).IsMergeKey[I]) then
+        Result:=Result+1+CountDescendants(aNode[I]);
+end;
+
+
+function RandomQuery : String;
+
+var
+  I,N : Integer;
+
+begin
+  if NextRandom(2)=0 then
+    Exit(PathQueries[NextRandom(Length(PathQueries))]);
+  Result:='$';
+  N:=NextRandom(8);
+  for I:=0 to N do
+    Result:=Result+PathTokens[NextRandom(Length(PathTokens))];
+end;
+
+
+function CheckPath(aData : TYAMLStream; out aMsg : String) : Boolean;
+// Queries raise only EYAMLPath. The normalized path of each node selects that node, and $..* finds all nodes.
+
+var
+  I,J,K : Integer;
+  lRoot : TYAMLData;
+  R,R2 : TYAMLPathResult;
+  lQuery : String;
+
+begin
+  Result:=True;
+  for I:=0 to aData.DocumentCount-1 do
+    begin
+    if aData.Documents[I].Count<>1 then
+      Continue;
+    lRoot:=aData.Documents[I][0];
+    for K:=1 to 4 do
+      begin
+      lQuery:=RandomQuery;
+      try
+        YAMLPathSelect(lRoot,lQuery,NextRandom(2)=0).Free;
+      except
+        on E : EYAMLPath do ;
+        on E : Exception do
+          begin
+          aMsg:='query '+lQuery+': '+E.ClassName+': '+E.Message;
+          Exit(False);
+          end;
+      end;
+      end;
+    R:=YAMLPathSelect(lRoot,'$..*',True);
+    try
+      if R.Count<>CountDescendants(lRoot) then
+        begin
+        aMsg:=Format('$..* found %d nodes, the tree has %d',[R.Count,CountDescendants(lRoot)]);
+        Exit(False);
+        end;
+      if HasDuplicateKeyText(lRoot) then
+        Continue;
+      for J:=0 to R.Count-1 do
+        if Pos('?',R.Paths[J])=0 then   // ? stands for a key that is not a scalar
+          begin
+          R2:=YAMLPathSelect(lRoot,R.Paths[J]);
+          try
+            if (R2.Count<>1) or (R2[0]<>R[J]) then
+              begin
+              aMsg:=Format('the path %s selects %d nodes, not the node it came from',[R.Paths[J],R2.Count]);
+              Exit(False);
+              end;
+          finally
+            R2.Free;
+          end;
+          end;
+    finally
+      R.Free;
+    end;
+    end;
+end;
+
+
 function Check(const aYAML : RawByteString; out aMsg : String) : TResult;
 
 var
@@ -661,6 +795,17 @@ begin
           Exit(rMerge);
           end;
       end;
+    if PathMode then
+      try
+        if not CheckPath(lData,aMsg) then
+          Exit(rPath);
+      except
+        on E : Exception do
+          begin
+          aMsg:='path check: '+E.ClassName+': '+E.Message;
+          Exit(rPath);
+          end;
+      end;
     Result:=rOK;
   finally
     lComments.Free;
@@ -693,7 +838,7 @@ end;
 procedure Usage;
 
 begin
-  Writeln('Usage: yamlfuzz [-n COUNT] [-s SEED] [-b] [-m] [-o DIR] [-v] <file or directory with seeds>...');
+  Writeln('Usage: yamlfuzz [-n COUNT] [-s SEED] [-b] [-m] [-j] [-o DIR] [-v] <file or directory with seeds>...');
   Halt(2);
 end;
 
@@ -734,6 +879,8 @@ begin
       BadBytes:=True
     else if ParamStr(I)='-m' then
       MergeMode:=True
+    else if ParamStr(I)='-j' then
+      PathMode:=True
     else if ParamStr(I)='-v' then
       Verbose:=True
     else if (ParamStr(I)='-h') then

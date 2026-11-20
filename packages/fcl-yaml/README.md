@@ -13,6 +13,7 @@ upgraded to a complete YAML 1.2.2 implementation with a writer and comment round
 | `fpyaml.data`    | The data tree: `TYAMLStream`, `TYAMLDocument`, `TYAMLMapping`, `TYAMLSequence`, `TYAMLScalar`. |
 | `fpyaml.writer`  | **New.** Writes a data tree as YAML text, preserving comments and formatting.          |
 | `fpyaml.json`    | YAML to JSON (`YamlToJSON`) and JSON to YAML (`JSONToYAML`, new).                      |
+| `fpyaml.path`    | **New.** JSONPath (RFC 9535) queries on the data tree. `fpyaml.iregexp` is its regular expression (I-Regexp, RFC 9485). |
 | `fpyaml.types`   | Basic types and the core schema functions.                                             |
 
 ## Conformance
@@ -26,6 +27,8 @@ with `test/yamltestsuite.pp`:
 | `json`      | Data converted to JSON equals `in.json`                                     | 279 / 279 |
 | `roundtrip` | parse, write, parse again gives the same events                             | 308 / 308 |
 | `stable`    | Writing the re-parsed output gives identical text                           | 308 / 308 |
+
+JSONPath: 753 / 753 cases of the RFC 9535 compliance test suite (`yamlpathsuite`, see JSONPath below).
 
 ### YAML 1.3
 
@@ -94,6 +97,44 @@ The text of the scalar is kept, so a document is written back as it was (`yes` s
 `CoreValue` is the value in 1.2 notation). Quoted and tagged scalars are not affected. Not supported: `y`/`n`
 (ambiguous), sexagesimal numbers (`1:30`). A string created in code, such as `'yes'`, is still written plain
 if its tag is `!!str`: set its `Kind` to a quoted style when a YAML 1.1 reader must see a string.
+
+### JSONPath
+
+`fpyaml.path` runs JSONPath queries ([RFC 9535](https://www.rfc-editor.org/rfc/rfc9535)) on the data tree:
+
+```pascal
+uses fpyaml.path;
+
+R:=YAMLPathSelect(Y,'$.store.book[?@.price < 10].title');   // Y: stream, document or any node
+try
+  for I:=0 to R.Count-1 do
+    Writeln(R[I].AsString);
+finally
+  R.Free;
+end;
+```
+
+`YAMLPathSelect(aRoot,aQuery,True)` also gives the normalized path of each node (`R.Paths[I]`, like
+`$['store']['book'][0]`). `TYAMLPathQuery` parses a query once for many documents; `YAMLPathFirst` returns the
+first node or `Nil`. A query that is not valid JSONPath raises `EYAMLPath`.
+
+All selectors are supported: names, `*`, indexes, slices, `..`, filters with `&&` `||` `!` and comparisons, and the
+functions `length`, `count`, `match`, `search` and `value`. `match` and `search` take I-Regexp (RFC 9485,
+unit `fpyaml.iregexp`; it runs as a state machine, so a hostile pattern cannot take exponential time). The
+result is checked with the [JSONPath compliance test suite](https://github.com/jsonpath-standard/jsonpath-compliance-test-suite)
+(753 of 753 cases, with normalized paths, and every invalid query is rejected): `yamlpathsuite cts.json`.
+
+The nodes in a result are the nodes of the tree, not copies: change them in place, and write the tree. The result
+does not own them, so the tree must outlive it. How YAML data is seen by a query:
+
+- The data is what `YamlToJSON` would make of it: the core schema decides what is a number, boolean, null or string
+  (also with `ypoYAML11Scalars`), other tags (timestamps) are strings. Numbers compare by value, `1 == 1.0`.
+- A mapping key is matched by its text, a null key by `null`: `$['1']` finds the key `1`. A key that is not a
+  scalar cannot be named, but its value is visited by `*` and `..` (its path shows `?` for the key).
+- With `ypoMergeKeys`, the merged pairs are members and the `<<` pair is not.
+- The root is the single value of a stream or document: a stream with several documents raises `EYAMLPath`.
+  Query one document of it instead (`Y.Document[1]`).
+- An alias is a copy, so a query sees it as a node of its own, in each place.
 
 ## Reading
 
@@ -237,6 +278,8 @@ fpc -Mobjfpc -Sh -Fusrc -FUlib -FElib test/testyaml.lpr   # likewise the other p
 lib/testyaml --all --format=plain
 git clone -b data https://github.com/yaml/yaml-test-suite
 lib/yamltestsuite yaml-test-suite
+git clone https://github.com/jsonpath-standard/jsonpath-compliance-test-suite
+lib/yamlpathsuite jsonpath-compliance-test-suite/cts.json
 ```
 
 The commands are the same in cmd, PowerShell and sh; only the program names differ, because Windows needs a backslash and the extension in cmd (`lib\testyaml.exe`). Free Pascal does not create the output directory, hence the `mkdir`. The library itself needs no build step apart from this: the units in `src` are compiled with the programs that use them.
@@ -246,7 +289,7 @@ parsing never crashes, that written text parses back to the same data, that comm
 writing is stable. `yamlfuzz -n 40000 -s 1 -o failures yaml-test-suite` runs in a few seconds;
 `-o` saves every failing input, the same `-s` seed reproduces the same inputs.
 
-`yamlfuzz -m` also turns on `ypoMergeKeys`, adds merge key constructs to the seeds and mutations, and checks that
+`yamlfuzz -j` also runs random JSONPath queries on every document, checks that the normalized path of each node selects exactly that node and that `$..*` finds every node. `yamlfuzz -m` also turns on `ypoMergeKeys`, adds merge key constructs to the seeds and mutations, and checks that
 merged pairs agree with their source, that no key is both merged and explicit, and that the data (as JSON) is the
 same after writing and reading again, with the keys in the same order. After a merged value was changed in code the
 order of keys may differ (the changed pair is written as a key of its own, after the `<<`), so the keys are compared sorted.

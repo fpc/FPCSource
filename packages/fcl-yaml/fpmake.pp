@@ -89,6 +89,17 @@ begin
      AddUnit('fpyaml.data');
      end;
 
+    T:=P.Targets.AddUnit('fpyaml.iregexp.pp');
+
+    T:=P.Targets.AddUnit('fpyaml.path.pp');
+    with T.Dependencies do
+      begin
+      AddUnit('fpyaml.strings');
+      AddUnit('fpyaml.types');
+      AddUnit('fpyaml.data');
+      AddUnit('fpyaml.iregexp');
+      end;
+
 {$ifndef ALLPACKAGES}
     Run;
     end;
