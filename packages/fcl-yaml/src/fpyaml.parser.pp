@@ -52,6 +52,10 @@ Type
     // mappings are added to the mapping after the << pair; keys in the mapping itself win, then earlier mappings.
     // Without this option, << is an ordinary key, as the YAML 1.2 core schema says.
     ypoMergeKeys,
+    // Extension, not YAML 1.2: resolve plain scalars with the YAML 1.1 notations: yes/no/on/off are booleans,
+    // 0b1010, 0777 (octal), 1_000 are integers, 1_000.5 is a float. The text of the scalar is kept as written.
+    // Not supported: y/n, sexagesimal numbers (1:30). Without this option, these are strings (or core integers).
+    ypoYAML11Scalars,
     // An empty document (--- followed by nothing) has a null value, as the YAML 1.2 specification says.
     // Without this option, it has no value at all (Count is 0), as it always had.
     ypoEmptyDocumentIsNull
@@ -352,12 +356,16 @@ function TYAMLParser.GuessTagFromScalarValue(const aValue : TYAMLString; aKind :
 
 var
   D : TDateTime;
+  lCore : TYAMLString;
 
 begin
   // Only plain scalars are resolved
   if aKind<>yskPlain then
     Exit(yttString);
-  Result:=YAMLCoreScalarType(aValue);
+  if ypoYAML11Scalars in Options then
+    Result:=YAML11ScalarType(aValue,lCore)
+  else
+    Result:=YAMLCoreScalarType(aValue);
   if (Result=yttString) and (not (ypoNoTimestamps in Options)) then
     if (Length(aValue)>=10) and (aValue[1] in ['0'..'9']) and (aValue[5]='-') and (aValue[8]='-')
        and (TryISO8601ToDate(aValue,D) or TryISOStrToDate(aValue,D) or TryISOStrToDateTime(aValue,D)) then
@@ -415,6 +423,7 @@ function TYAMLParser.CreateScalar(const aValue: TYAMLString; aTag: TYAMLTagType)
 
 begin
   Result:=TYAMLScalar(CreateYAMLData(TYAMLScalar,aTag));
+  Result.YAML11:=ypoYAML11Scalars in Options; // so that Value keeps the tag; ParseScalar sets it exactly
   Result.Value:=aValue;
 end;
 
@@ -627,6 +636,7 @@ begin
   else
     Result:=CreateScalar(aEvent.Value,yttString);
   Result.Kind:=aEvent.ScalarKind;
+  Result.YAML11:=(ypoYAML11Scalars in Options) and (aEvent.Tag='') and (aEvent.ScalarKind=yskPlain);
   if (aEvent.ScalarKind=yskPlain) and (Pos(#10,aEvent.Value)>0) then
     // Multi-line plain scalar: remember that it was a plain scalar in the source.
     Result.SourceText:=aEvent.Value

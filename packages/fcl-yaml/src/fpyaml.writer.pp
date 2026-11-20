@@ -735,7 +735,7 @@ begin
   if aScalar.TagExplicit or (aScalar.Tag<>YAMLTagNames[yttString]) then
     Result:=True
   else
-    Result:=YAMLCoreScalarType(aScalar.Value)=yttString;
+    Result:=aScalar.ImplicitType=yttString;
 end;
 
 
@@ -754,7 +754,7 @@ begin
   if (T=YAMLTagNames[yttTimeStamp]) then
     Exit(False);
   if aPlain then
-    Result:=(T<>YAMLTagNames[YAMLCoreScalarType(aScalar.Value)])
+    Result:=(T<>YAMLTagNames[aScalar.ImplicitType])
   else
     Result:=True;
 end;

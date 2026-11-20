@@ -173,9 +173,14 @@ Type
     FValue: TYAMLString;
     FSourceText: TYAMLString;
     FSourceIndent: Integer;
+    FYAML11: Boolean;
     procedure SetKind(const aValue: TYAMLScalarKind);
     procedure SetValue(const aValue: TYAMLString);
   Public
+    // The type that the value has as a plain scalar: by the YAML 1.2 core schema, or by YAML 1.1 if YAML11 is set.
+    Function ImplicitType : TYAMLTagType;
+    // The value in a notation of the core schema (true, 511), for conversion. Differs from Value only if YAML11 is set.
+    Function CoreValue : TYAMLString;
     constructor Create(const aValue: TYAMLString; const aTag: TYAMLTagType = yttString; aKind: TYAMLScalarKind = yskPlain);
     Constructor Create(aValue : Integer; aStyle : TYAMLScalarKind = yskPlain);
     Constructor Create(aValue : Double; aStyle : TYAMLScalarKind = yskPlain);
@@ -194,6 +199,10 @@ Type
     // Literal and folded scalars: indentation of the content in the source, relative to the parent block.
     // 0 if not known.
     Property SourceIndent : Integer Read FSourceIndent Write FSourceIndent;
+    // Extension, not YAML 1.2: the value is a YAML 1.1 notation (yes, on, 0b101, 0777, 1_000): set by the parser
+    // with option ypoYAML11Scalars. AsBoolean, AsInteger, ... and the JSON conversion then understand it,
+    // and the writer writes it as it is.
+    Property YAML11 : Boolean Read FYAML11 Write FYAML11;
   end;
 
   { TYAMLDataList }
@@ -702,19 +711,50 @@ end;
 
 { TYAMLScalar }
 
-function TYAMLScalar.GetAsBoolean: Boolean;
+function TYAMLScalar.ImplicitType: TYAMLTagType;
+
+var
+  lCore : TYAMLString;
 
 begin
-  if not TryYAMLStrToBool(Value,Result) then
-    Result:=StrToBool(Value);
+  if FYAML11 then
+    Result:=YAML11ScalarType(Value,lCore)
+  else
+    Result:=YAMLCoreScalarType(Value);
+end;
+
+
+function TYAMLScalar.CoreValue: TYAMLString;
+
+begin
+  if FYAML11 then
+    YAML11ScalarType(Value,Result)
+  else
+    Result:=Value;
+end;
+
+
+function TYAMLScalar.GetAsBoolean: Boolean;
+
+var
+  V : TYAMLString;
+
+begin
+  V:=CoreValue;
+  if not TryYAMLStrToBool(V,Result) then
+    Result:=StrToBool(V);
 end;
 
 
 function TYAMLScalar.GetAsDouble: Double;
 
+var
+  V : TYAMLString;
+
 begin
-  if not TryYAMLStrToFloat(Value,Result) then
-    Result:=StrToFloat(Value,YAMLFormatSettings);
+  V:=CoreValue;
+  if not TryYAMLStrToFloat(V,Result) then
+    Result:=StrToFloat(V,YAMLFormatSettings);
 end;
 
 
@@ -744,12 +784,16 @@ end;
 
 function TYAMLScalar.GetAsInt64: Int64;
 
+var
+  V : TYAMLString;
+
 begin
-  if not TryYAMLStrToInt64(Value,Result) then
+  V:=CoreValue;
+  if not TryYAMLStrToInt64(V,Result) then
     begin
-    if IsYAMLIntegerNotation(Value) then
+    if IsYAMLIntegerNotation(V) then
       Raise EConvertError.CreateFmt(SErrIntegerOutOfRange,[Value]);
-    Result:=StrToInt64(Value);
+    Result:=StrToInt64(V);
     end;
 end;
 
@@ -758,19 +802,21 @@ function TYAMLScalar.GetAsInteger: Integer;
 
 var
   I : Int64;
+  V : TYAMLString;
 
 begin
-  if TryYAMLStrToInt64(Value,I) then
+  V:=CoreValue;
+  if TryYAMLStrToInt64(V,I) then
     begin
     if (I>=Low(Integer)) and (I<=High(Integer)) then
       Result:=I
     else
       Raise EConvertError.CreateFmt(SErrIntegerOutOfRange,[Value]);
     end
-  else if IsYAMLIntegerNotation(Value) then
+  else if IsYAMLIntegerNotation(V) then
     Raise EConvertError.CreateFmt(SErrIntegerOutOfRange,[Value])
   else
-    Result:=StrToInt(Value);
+    Result:=StrToInt(V);
 end;
 
 
@@ -787,7 +833,7 @@ begin
     if (Tag=YAMLTagNames[yttInteger]) or (Tag=YAMLTagNames[yttFloat]) or (Tag=YAMLTagNames[yttBoolean])
        or (Tag=YAMLTagNames[yttNull]) or (Tag=YAMLTagNames[yttTimeStamp]) then
       begin
-      lType:=YAMLCoreScalarType(aValue);
+      lType:=ImplicitType;
       // YAMLCoreScalarType never returns a timestamp: a timestamp stays unless the value is another core type.
       if (Tag<>YAMLTagNames[lType]) and ((Tag<>YAMLTagNames[yttTimeStamp]) or (lType<>yttString)) then
         Tag:=YAMLTagNames[lType];
@@ -902,6 +948,7 @@ begin
   aScalar.FKind:=Self.FKind;
   aScalar.FSourceText:=Self.FSourceText;
   aScalar.FSourceIndent:=Self.FSourceIndent;
+  aScalar.FYAML11:=Self.FYAML11;
 end;
 
 

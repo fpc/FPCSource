@@ -56,14 +56,14 @@ begin
     yttNull :
       Result:=TJSONNull.Create;
     yttInteger :
-      if TryYAMLStrToInt64(aYAML.Value,I) then
+      if TryYAMLStrToInt64(aYAML.CoreValue,I) then
         begin
         if (I>High(Integer)) or (I<Low(Integer)) then
           Result:=TJSONInt64Number.Create(I)
         else
           Result:=TJSONIntegerNumber.Create(I);
         end
-      else if TryYAMLStrToFloat(aYAML.Value,D) then
+      else if TryYAMLStrToFloat(aYAML.CoreValue,D) then
         // Too big for an integer
         Result:=TJSONFloatNumber.Create(D)
       else

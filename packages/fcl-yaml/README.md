@@ -75,6 +75,26 @@ Y:=YAMLFromString('base: &b {a: 1, b: 2}'#10'm:'#10'  <<: *b'#10'  a: 10'#10,[yp
   `Merged[I]`. `Find`, iteration and `YamlToJSON` see the merged keys; `YamlToJSON` does not write the `<<` pair.
 - The writer writes `<<: *b` again and leaves out the merged pairs as long as they are what the merge gives.
   A merged value that was changed in code is written as a key of its own, which wins when the text is read again.
+
+### YAML 1.1 scalars
+
+In YAML 1.2 `yes`, `on`, `0b1010` and `1_000` are strings, and `0777` is the decimal 777. With the parser
+option `ypoYAML11Scalars` plain scalars are resolved as in YAML 1.1:
+
+| Text                                    | Resolved as                                   |
+|-----------------------------------------|-----------------------------------------------|
+| `yes Yes YES on On ON` / `no ... off ...` | boolean true / false                        |
+| `0b1010`, `-0b11`                        | integer (10, -3)                              |
+| `0777`                                   | integer, octal (511); `08` is a string        |
+| `1_000`, `0x_FF`, `-0xFF`                | integer (1000, 255, -255)                     |
+| `1_000.5`                                | float                                         |
+
+The text of the scalar is kept, so a document is written back as it was (`yes` stays `yes`); `AsBoolean`,
+`AsInteger`, `AsInt64`, `AsDouble` and the JSON conversion understand it (`TYAMLScalar.YAML11` marks such a scalar,
+`CoreValue` is the value in 1.2 notation). Quoted and tagged scalars are not affected. Not supported: `y`/`n`
+(ambiguous), sexagesimal numbers (`1:30`). A string created in code, such as `'yes'`, is still written plain
+if its tag is `!!str`: set its `Kind` to a quoted style when a YAML 1.1 reader must see a string.
+
 ## Reading
 
 ```pascal
@@ -97,7 +117,7 @@ end;
 
 Plain scalars are typed with the YAML 1.2 core schema: `null ~`, `true false`, integers (`12`, `0x1F`, `0o17`),
 floats (`1.5`, `1e3`, `.inf`, `.nan`). Everything else, and every quoted scalar, is a string.
-YAML 1.1 values such as `yes`, `no`, `on` are strings.
+YAML 1.1 values such as `yes`, `no`, `on` are strings (unless `ypoYAML11Scalars` is set, see above).
 
 For large inputs, `TYAMLEventParser` (unit `fpyaml.events`) reads events without building a tree.
 
