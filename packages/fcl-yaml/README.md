@@ -270,7 +270,7 @@ overrides or calls them has to be changed.
 
 ## Building and testing
 
-Inside the FPC source tree, the package is built by `fpmake.pp` as before. Stand-alone, with a compiler whose `fpc.cfg` finds the FCL packages (the tests need `fcl-fpcunit`):
+Inside the FPC source tree, the package is built by `fpmake.pp` as before; it installs the sources of the examples, but does not build or run the tests. Stand-alone, with a compiler whose `fpc.cfg` finds the FCL packages (the tests need `fcl-fpcunit`):
 
 ```
 mkdir lib
