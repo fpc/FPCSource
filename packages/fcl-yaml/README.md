@@ -294,6 +294,12 @@ merged pairs agree with their source, that no key is both merged and explicit, a
 same after writing and reading again, with the keys in the same order. After a merged value was changed in code the
 order of keys may differ (the changed pair is written as a key of its own, after the `<<`), so the keys are compared sorted.
 
+`test/diff/` holds an optional differential test against other implementations: `diff11.py scalars|merge`
+compares `ypoYAML11Scalars` and `ypoMergeKeys` with PyYAML (YAML 1.1) on generated inputs, `diff11.py path` compares
+JSONPath with `jsonpath-rfc9535`, the Python reference implementation. It runs only on request: build `test/diff/ourjson.pp` like the other test programs (it is not part of fpmake), `pip install pyyaml jsonpath-rfc9535`, then `python test/diff/diff11.py path 6000 1`.
+Differences that are intended: sexagesimal numbers (`1:30`) are not supported, floats like `1e3` are accepted as in
+YAML 1.2, and PyYAML does not accept `-.5`.
+
 Add `-gh` to the `fpc` command line for a heaptrc build.
 The code compiles with FPC trunk (3.3.1) and FPC 3.2.2.
 
