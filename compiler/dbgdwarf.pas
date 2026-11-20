@@ -4996,9 +4996,15 @@ implementation
       procedure dostruct(tag: tdwarf_tag; has_children: boolean=true);
         begin
           if assigned(def.objname) then
-            append_entry(tag,has_children,[
-              DW_AT_name,DW_FORM_string,def.objrealname^+#0
-              ])
+            begin
+              if not(tf_dwarf_only_local_labels in target_info.flags) then
+                current_asmdata.asmlists[al_dwarf_info].concat(tai_symbol.create_global(def_dwarf_class_struct_lab(def),0))
+              else
+                current_asmdata.asmlists[al_dwarf_info].concat(tai_symbol.create(def_dwarf_class_struct_lab(def),0));
+              append_entry(tag,has_children,[
+                DW_AT_name,DW_FORM_string,def.objrealname^+#0
+                ])
+            end
           else
             append_entry(DW_TAG_structure_type,has_children,[]);
           append_attribute(DW_AT_byte_size,DW_FORM_udata,[tobjectsymtable(def.symtable).datasize]);
