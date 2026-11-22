@@ -39,6 +39,8 @@ Type
     function Send(Const Buffer; Count: Integer): Integer; override;
     function Recv(Const Buffer; Count: Integer): Integer; override;
     function BytesAvailable: Integer; override;
+    // True when the peer certificate of the established connection is valid for host or IP address aHost
+    function VerifyPeerHost(const aHost: AnsiString): Boolean; virtual;
     // Result of last CheckSSL call.
     Function SSLLastError: integer;
     property SSLLastErrorString: string read FSSLLastErrorString write SetSSLLastErrorString;
@@ -52,6 +54,7 @@ Resourcestring
   SErrNoLibraryInit = 'Could not initialize OpenSSL library';
   SErrCouldNotCreateSelfSignedCertificate = 'Failed to create self-signed certificate';
   SErrCouldNotInitSSLKeys = 'Failed to initialize SSL keys';
+  SErrHostMismatch = 'Server certificate is not valid for host %s';
 
 Procedure MaybeInitSSLInterface;
 
@@ -77,8 +80,24 @@ begin
   FSSLLastErrorString:=AValue;
 end;
 
-function TOpenSSLSocketHandler.Connect: Boolean;
+// Host name in lowercase without a trailing dot
+function NormalizeHostNameForSNI(const AHostName: AnsiString): AnsiString;
 begin
+  Result:=LowerCase(AHostName);
+  if (Length(Result)>0) and (Result[Length(Result)]='.') then
+    Delete(Result,Length(Result),1);
+end;
+
+function TOpenSSLSocketHandler.Connect: Boolean;
+
+var
+  lHost: AnsiString;
+  lSet1Host: Integer;
+  lCheckAfter: Boolean;
+
+begin
+  lCheckAfter:=False;
+  lHost:='';
   Result:=Inherited Connect;
   Result := Result and InitContext(False);
   if Result then
@@ -89,8 +108,19 @@ begin
      if SendHostAsSNI  and (Socket is TInetSocket) then
        FSSL.Ctrl(SSL_CTRL_SET_TLSEXT_HOSTNAME,TLSEXT_NAMETYPE_host_name,PAnsiChar(AnsiString((Socket as TInetSocket).Host)));
      if VerifyPeerCert and (Socket is TInetSocket) then
-       FSSL.Set1Host((Socket as TInetSocket).Host);
-     Result:=CheckSSL(FSSL.Connect);
+       begin
+       lHost:=NormalizeHostNameForSNI(AnsiString((Socket as TInetSocket).Host));
+       lSet1Host:=FSSL.Set1Host(lHost);
+       // -1: the library has no SSL_set1_host, the name is checked after the handshake
+       if lSet1Host=-1 then
+         lCheckAfter:=lHost<>''
+       else
+         Result:=CheckSSL(lSet1Host);
+       end;
+     if Result then
+       Result:=CheckSSL(FSSL.Connect);
+     if Result and lCheckAfter then
+       Result:=VerifyPeerHost(lHost);
      //if Result and VerifyPeerCert then
      //  Result:=(FSSL.VerifyResult<>0) or (not DoVerifyCert);
      if Result then
@@ -338,6 +368,38 @@ function TOpenSSLSocketHandler.BytesAvailable: Integer;
 begin
   Result:= FSSL.Pending;
 end;
+
+function TOpenSSLSocketHandler.VerifyPeerHost(const aHost: AnsiString): Boolean;
+
+var
+  lCert: PX509;
+  lHost: AnsiString;
+  lRes: Integer;
+
+begin
+  Result:=False;
+  lHost:=NormalizeHostNameForSNI(aHost);
+  if Assigned(FSSL) and (lHost<>'') then
+    begin
+    lCert:=FSSL.PeerCertificate;
+    if Assigned(lCert) then
+      try
+        lRes:=X509CheckIpAsc(lCert,lHost,0);
+        // -2: lHost is not an IP address
+        if lRes=-2 then
+          lRes:=X509CheckHost(lCert,lHost,0);
+        Result:=(lRes=1);
+      finally
+        X509Free(lCert);
+      end;
+    end;
+  if not Result then
+    begin
+    FSSLLastError:=0;
+    FSSLLastErrorString:=Format(SErrHostMismatch,[aHost]);
+    end;
+end;
+
 
 Function TOpenSSLSocketHandler.SSLLastError: integer;
 begin
