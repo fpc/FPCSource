@@ -81,6 +81,7 @@ interface
 {$endif mips}
          constructor create(const n:string);override;
          function  sectionname(atype:TAsmSectiontype;const aname:string;aorder:TAsmSectionOrder):string;override;
+         function  createsection(atype:TAsmSectionType;const aname:string='';aorder:TAsmSectionOrder=secorder_default):TObjSection;override;
          procedure CreateDebugSections;override;
          procedure writereloc(data:aint;len:aword;p:TObjSymbol;reltype:TObjRelocationType);override;
        end;
@@ -505,10 +506,38 @@ implementation
                             TElfObjData
 ****************************************************************************}
 
+    { the read-only data section of position independent code (sec_rodata,
+      which can hold addresses) is .data.rel.ro on the systems of
+      systems_internal_elf_data_rel_ro, as with the gas writer: it is written
+      when relocated, and is read-only after that where the link emits
+      PT_GNU_RELRO and the loader or the program's start applies it }
+    function is_data_rel_ro(atype:TAsmSectiontype):boolean;
+      begin
+        result:=(atype=sec_rodata) and
+                (target_info.system in systems_internal_elf_data_rel_ro) and
+                (cs_create_pic in current_settings.moduleswitches);
+      end;
+
+
     constructor TElfObjData.create(const n:string);
       begin
         inherited create(n);
         CObjSection:=TElfObjSection;
+      end;
+
+
+    function TElfObjData.createsection(atype:TAsmSectionType;const aname:string;aorder:TAsmSectionOrder):TObjSection;
+      var
+        options : TObjSectionOptions;
+      begin
+        if not is_data_rel_ro(atype) then
+          begin
+            result:=inherited createsection(atype,aname,aorder);
+            exit;
+          end;
+        options:=sectiontype2options(atype);
+        include(options,oso_write);
+        result:=inherited createsection(sectionname(atype,aname,aorder),sectiontype2align(atype),options);
       end;
 
 
@@ -586,6 +615,8 @@ implementation
         else
           begin
             secname:=secnames[atype];
+            if is_data_rel_ro(atype) then
+              secname:='.data.rel.ro';
             if (atype=sec_fpc) and (Copy(aname,1,3)='res') then
               begin
                 result:=secname+'.'+aname;
