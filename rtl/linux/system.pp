@@ -199,8 +199,19 @@ procedure InitTLS; [public,alias:'FPC_INITTLS'];
   const
     PT_TLS = 7;
     PT_DYNAMIC = 2;
+    PT_GNU_RELRO = $6474e552;
+    PROT_READ = 1;
+    AT_NULL = 0;
+    AT_PHDR = 3;
+    AT_PHNUM = 5;
+    AT_PAGESZ = 6;
 
   type
+    tauxv = record
+      a_type,
+      a_val : PtrUInt;
+    end;
+    pauxv = ^tauxv;
 {$ifdef CPU64}
     tphdr = record
       p_type,
@@ -228,11 +239,16 @@ procedure InitTLS; [public,alias:'FPC_INITTLS'];
 
   var
     phdr : pphdr;
-    phnum : dword;
+    phnum : PtrUInt;
     tls : pointer;
     auxp : ppointer;
+    auxv : pauxv;
     found : boolean;
     size : SizeUInt;
+    relro : boolean;
+    phdrs : pphdr;
+    count, pagesize : PtrUInt;
+    first, last : PtrUInt;
   begin
     auxp:=ppointer(envp);
     { skip environment }
@@ -241,19 +257,26 @@ procedure InitTLS; [public,alias:'FPC_INITTLS'];
     inc(auxp);
     phdr:=nil;
     phnum:=0;
+    pagesize:=0;
     { now we are at the auxiliary vector }
-    while assigned(auxp^) do
+    auxv:=pauxv(auxp);
+    while auxv^.a_type<>AT_NULL do
       begin
-        case plongint(auxp)^ of
-          3:
-            phdr:=pphdr(ppointer(auxp+1)^);
-          5:
-            phnum:=pdword(auxp+1)^;
+        case auxv^.a_type of
+          AT_PHDR:
+            phdr:=pphdr(auxv^.a_val);
+          AT_PHNUM:
+            phnum:=auxv^.a_val;
+          AT_PAGESZ:
+            pagesize:=auxv^.a_val;
         end;
-        inc(auxp,2);
+        inc(auxv);
       end;
     found:=false;
     size:=0;
+    relro:=false;
+    phdrs:=phdr;
+    count:=phnum;
     while phnum>0 do
       begin
         case phdr^.p_type of
@@ -263,6 +286,8 @@ procedure InitTLS; [public,alias:'FPC_INITTLS'];
               inc(size,phdr^.p_memsz);
               size:=Align(size,phdr^.p_align);
             end;
+          PT_GNU_RELRO:
+            relro:=true;
           PT_DYNAMIC:
             { if the program header contains a dynamic section, the program
               is linked dynamically so the dynamic linker takes care of the
@@ -291,6 +316,30 @@ procedure InitTLS; [public,alias:'FPC_INITTLS'];
         tls:=Fpmmap(nil,size,3,MAP_PRIVATE+MAP_ANONYMOUS,-1,0);
         fpset_tls(tls,size);
       end;
+    { a dynamically linked program's loader makes its PT_GNU_RELRO ranges
+      read-only once it has relocated them. A static program started here
+      gets no relocation applied at run time (this start applies none), so
+      each range is made read-only now, both ends rounded down to the page
+      size as the dynamic loader does. Best effort: an error of mprotect is
+      ignored, so a range can stay writable, wholly or in part, and without a
+      usable AT_PAGESZ nothing is protected. A static program linked with a C
+      library is started by that library, whose start applies PT_GNU_RELRO
+      or not, as for its C programs }
+    if relro and
+       (pagesize<>0) and
+       ((pagesize and (pagesize-1))=0) then
+      while count>0 do
+        begin
+          if phdrs^.p_type=PT_GNU_RELRO then
+            begin
+              first:=phdrs^.p_vaddr and not (pagesize-1);
+              last:=(phdrs^.p_vaddr+phdrs^.p_memsz) and not (pagesize-1);
+              if last>first then
+                Fpmprotect(pointer(first),last-first,PROT_READ);
+            end;
+          inc(phdrs);
+          dec(count);
+        end;
   end;
 {$endif INITTLS}
 
