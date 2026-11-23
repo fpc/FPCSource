@@ -401,6 +401,17 @@ interface
        systems_weak_linking = systems_darwin + systems_solaris + systems_linux + systems_android + systems_bsd +
                               [system_m68k_sinclairql];
 
+       { the systems on which the internal ELF writer puts the read-only data
+         of position independent code in .data.rel.ro, and the Linux linker
+         asks for PT_GNU_RELRO to make it read-only again once relocated: those
+         whose static programs make that range read-only (FPC's own start,
+         InitTLS in rtl/linux/system.pp, for i386, x86_64 and arm Linux, where
+         a static program linked with a C library depends on that library's
+         start; Bionic's start on Android). The gas writer does the same on
+         more systems (aggas.pas), among them the BSDs and 32-bit SPARC Linux,
+         whose static starts leave the range writable }
+       systems_internal_elf_data_rel_ro = [system_i386_linux,system_x86_64_linux,system_arm_linux] + systems_android;
+
        systems_internal_sysinit = [system_i386_win32,system_x86_64_win64,
                                    system_i386_linux,system_powerpc64_linux,system_sparc64_linux,system_x86_64_linux,
                                    system_xtensa_linux,system_mips64_linux,system_mips64el_linux,
