@@ -518,11 +518,23 @@ end;
 {$ifndef FPC_HAS_CHAR_TO_UCHAR}
 {$define FPC_HAS_CHAR_TO_UCHAR}
 Function fpc_Char_To_UChar(const c : AnsiChar): UnicodeChar; compilerproc;
-var
-  w: unicodestring;
+
+  { the managed temporary is kept in a nested routine, so that converting
+    an ASCII character has nothing to finalize }
+  function CharToUCharByMove(const ch : AnsiChar): UnicodeChar;
+  var
+    w: unicodestring;
+  begin
+    widestringmanager.Ansi2UnicodeMoveProc(@ch,DefaultSystemCodePage,w,1);
+    CharToUCharByMove:=w[1];
+  end;
+
 begin
-  widestringmanager.Ansi2UnicodeMoveProc(@c,DefaultSystemCodePage,w,1);
-  fpc_Char_To_UChar:=w[1];
+  { the system code page is taken to be ASCII compatible }
+  if ord(c)<=127 then
+    fpc_Char_To_UChar:=UnicodeChar(ord(c))
+  else
+    fpc_Char_To_UChar:=CharToUCharByMove(c);
 end;
 {$endif FPC_HAS_CHAR_TO_UCHAR}
 
