@@ -2439,17 +2439,16 @@ implementation
         end;
       a_load_loc_stack(list,fromdef,l);
       resize_stack_int_val(list,fromdef,maxdef,false);
-      a_load_const_stack(list,maxdef,tcgint(int64(lto)),R_INTREGISTER);
+      { the bounds and their difference can lie above high(int64); only
+        their bit patterns matter here }
+      a_load_const_stack(list,maxdef,tcgint(lto.svalue),R_INTREGISTER);
       a_op_stack(list,OP_SUB,maxdef);
       {
       if from_signed then
         a_cmp_const_reg_label(list,OS_INT,OC_GTE,aint(hto-lto),hreg,neglabel)
       else
       }
-      if qword(hto-lto)>qword(aintmax) then
-        a_load_const_stack(list,maxdef,aintmax,R_INTREGISTER)
-      else
-        a_load_const_stack(list,maxdef,tcgint(int64(hto-lto)),R_INTREGISTER);
+      a_load_const_stack(list,maxdef,tcgint((hto-lto).svalue),R_INTREGISTER);
 
       a_cmp_stack_stack(list,maxdef,OC_A);
 
