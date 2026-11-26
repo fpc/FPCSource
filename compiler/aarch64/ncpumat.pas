@@ -278,7 +278,8 @@ implementation
                           begin
                             largerresreg := newreg(getregtype(resultreg), getsupreg(resultreg), R_SUBWHOLE);
                             largernumreg := newreg(getregtype(numerator), getsupreg(numerator), R_SUBWHOLE);
-                            current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_MUL,largerresreg,largerresreg,largernumreg));
+                            { the full 64 bit product of the two signed 32 bit values is needed }
+                            current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_SMULL,largerresreg,resultreg,numerator));
                             expandword := True; { Merge the shift operation with something below }
                           end;
 
