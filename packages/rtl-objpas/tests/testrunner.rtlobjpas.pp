@@ -57,6 +57,7 @@ uses
   tests.rtti.&inherited,
   tests.rtti.declorder,
   tests.rtti.parent,
+  tests.rtti.weak,
   utmathvectorbase,
   utcmatrix,
   utcpoint,
