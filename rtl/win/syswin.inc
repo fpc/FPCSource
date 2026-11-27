@@ -583,6 +583,14 @@ begin
 end;
 
 
+{ Give a standard text file DefaultSystemCodePage when its handle is not a console. }
+procedure SetRedirectedStdIOCodePage(var f: Text);
+begin
+  if GetFileType(TextRec(f).Handle)<>FILE_TYPE_CHAR then
+    TextRec(f).CodePage:=DefaultSystemCodePage;
+end;
+
+
 procedure SysInitStdIO;
 begin
   { Setup stdin, stdout and stderr, for GUI apps redirect stderr,stdout to be
@@ -611,6 +619,11 @@ begin
      OpenStdIO(ErrOutput,fmOutput,StdErrorHandle);
      OpenStdIO(StdOut,fmOutput,StdOutputHandle);
      OpenStdIO(StdErr,fmOutput,StdErrorHandle);
+     SetRedirectedStdIOCodePage(Input);
+     SetRedirectedStdIOCodePage(Output);
+     SetRedirectedStdIOCodePage(ErrOutput);
+     SetRedirectedStdIOCodePage(StdOut);
+     SetRedirectedStdIOCodePage(StdErr);
    end;
 end;
 
@@ -653,6 +666,19 @@ procedure Win32Unicode2AnsiMove(source:punicodechar;var dest:RawByteString;cp : 
       end;
   end;
 
+{ the flags MultiByteToWideChar takes for cp: it refuses MB_PRECOMPOSED for
+  these code pages }
+function Win32MultiByteFlags(cp : TSystemCodePage) : DWORD;
+  begin
+    case cp of
+    // Under https://docs.microsoft.com/en-us/windows/desktop/api/stringapiset/nf-stringapiset-multibytetowidechar
+      CP_UTF8, CP_UTF7, 50220, 50221, 50222, 50225, 50227, 50229, 52936, 54936, 55000..55004, 57002..57011, 42:
+        result:=0;
+      else
+        result:=MB_PRECOMPOSED;
+      end;
+  end;
+
 procedure Win32Ansi2UnicodeMove(source:PAnsiChar;cp : TSystemCodePage;var dest:UnicodeString;len:SizeInt);
   var
     destlen: SizeInt;
@@ -660,13 +686,7 @@ procedure Win32Ansi2UnicodeMove(source:PAnsiChar;cp : TSystemCodePage;var dest:U
   begin
     // retrieve length including trailing #0
     // not anymore, because this must also be usable for single characters
-    case cp of
-    // Under https://docs.microsoft.com/en-us/windows/desktop/api/stringapiset/nf-stringapiset-multibytetowidechar
-      CP_UTF8, CP_UTF7, 50220, 50221, 50222, 50225, 50227, 50229, 57002..57011, 42:
-                           dwFlags:=0
-      else
-        dwFlags:=MB_PRECOMPOSED;
-      end;
+    dwFlags:=Win32MultiByteFlags(cp);
     destlen:=MultiByteToWideChar(cp, dwFlags, source, len, nil, 0);
     { destlen=0 means that Windows cannot convert, so call the default
       handler. This is similar to what unix does and is a good fallback
@@ -683,6 +703,28 @@ procedure Win32Ansi2UnicodeMove(source:PAnsiChar;cp : TSystemCodePage;var dest:U
         MultiByteToWideChar(cp, dwFlags, source, len, @dest[1], destlen);
         PUnicodeRec(pointer(dest)-UnicodeFirstOff)^.CodePage:=CP_UTF16;
       end;
+  end;
+
+
+{ Ansi2UnicodeBufProc of the widestring manager, using MultiByteToWideChar. }
+function Win32Ansi2UnicodeBuf(Source: PAnsiChar; SourceLen: SizeInt; CodePage: TSystemCodePage; Flags: Cardinal;
+  Dest: PUnicodeChar; DestLen: SizeInt): SizeInt;
+
+  begin
+    if (SourceLen>High(longint)) or (DestLen>High(longint)) then
+      exit(-1);
+    Result:=MultiByteToWideChar(CodePage,Flags,Source,SourceLen,Dest,DestLen);
+  end;
+
+
+{ Unicode2AnsiBufProc of the widestring manager, using WideCharToMultiByte. }
+function Win32Unicode2AnsiBuf(Source: PUnicodeChar; SourceLen: SizeInt; CodePage: TSystemCodePage; Flags: Cardinal;
+  Dest: PAnsiChar; DestLen: SizeInt; DefaultChar: PAnsiChar; UsedDefaultChar: PLongBool): SizeInt;
+
+  begin
+    if (SourceLen>High(longint)) or (DestLen>High(longint)) then
+      exit(-1);
+    Result:=WideCharToMultiByte(CodePage,Flags,Source,SourceLen,Dest,DestLen,DefaultChar,UsedDefaultChar);
   end;
 
 
@@ -714,10 +756,7 @@ procedure Win32Ansi2WideMove(source:PAnsiChar;cp : TSystemCodePage;var dest:wide
   begin
     // retrieve length including trailing #0
     // not anymore, because this must also be usable for single characters
-    if cp=CP_UTF8 then
-      dwFlags:=0
-    else
-      dwFlags:=MB_PRECOMPOSED;
+    dwFlags:=Win32MultiByteFlags(cp);
     destlen:=MultiByteToWideChar(cp, dwFlags, source, len, nil, 0);
     // this will null-terminate
     setlength(dest, destlen);
@@ -806,6 +845,8 @@ procedure InitWin32Widestrings;
     widestringmanager.Ansi2UnicodeMoveProc:=@Win32Ansi2UnicodeMove;
     widestringmanager.UpperUnicodeStringProc:=@Win32UnicodeUpper;
     widestringmanager.LowerUnicodeStringProc:=@Win32UnicodeLower;
+    widestringmanager.Ansi2UnicodeBufProc:=@Win32Ansi2UnicodeBuf;
+    widestringmanager.Unicode2AnsiBufProc:=@Win32Unicode2AnsiBuf;
     { Codepage }
     widestringmanager.GetStandardCodePageProc:=@Win32GetStandardCodePage;
 

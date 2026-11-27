@@ -208,10 +208,16 @@ type
     procedure DoCastFromVariant(out aRes: Boolean; out ADest: TValue; aDestType: PTypeInfo);
     // Cast entry
     procedure CastFromType(out aRes: Boolean; out ADest: TValue; aDestType: PTypeInfo);
+    // Shared implementation of Make (ACopy=True) and MakeWithoutCopy (ACopy=False)
+    class procedure DoMake(ABuffer: pointer; ATypeInfo: PTypeInfo; ACopy: Boolean; out Result: TValue); static;
+    // Address of element AIndex of the array data and the element type
+    function GetArrayElementData(AIndex: SizeInt; out AElType: PTypeInfo): Pointer;
   public
     class function Empty: TValue; static;
     class procedure Make(ABuffer: pointer; ATypeInfo: PTypeInfo; out result: TValue); static;
     class procedure Make(AValue: NativeInt; ATypeInfo: PTypeInfo; out Result: TValue); static; inline;
+    // Like Make, but takes over the references in ABuffer without incrementing them; the caller must not finalize ABuffer. AIsMoved is accepted for Delphi compatibility and has no effect.
+    class procedure MakeWithoutCopy(ABuffer: pointer; ATypeInfo: PTypeInfo; out Result: TValue; AIsMoved: Boolean = False); static;
     { Note: a TValue based on an open array is only valid until the routine having the open array parameter is left! }
     class procedure MakeOpenArray(AArray: Pointer; ALength: SizeInt; ATypeInfo: PTypeInfo; out Result: TValue); static;
     generic class procedure Make<T>(const AValue: T; out Result: TValue); static; inline;
@@ -236,6 +242,8 @@ type
     function IsClass: boolean; inline;
     function AsClass: TClass;
     function IsObject: boolean; inline;
+    // True when the value has a class type, also when the instance is nil
+    function IsObjectInstance: boolean; inline;
     function AsObject: TObject;
     function IsOrdinal: boolean; inline;
     function AsOrdinal: Int64;
@@ -263,11 +271,17 @@ type
     function AsInterface: IInterface;
     function AsPointer : Pointer;
     function AsVariant : Variant;
+    // Value converted to a type that AsVarRec accepts: floating point types become Extended, other types are unchanged
+    function CastToVarRec: TValue;
+    // TVarRec for an array of const argument; pointers in it refer to the data of this TValue and are valid while it is unchanged
+    function AsVarRec: TVarRec;
     function ToString: String; overload;
     function ToString(aSettings: TFormatSettings): String; overload;
     function GetArrayLength: SizeInt;
     function GetArrayElement(AIndex: SizeInt): TValue;
     procedure SetArrayElement(AIndex: SizeInt; constref AValue: TValue);
+    // Address of element AIndex in the array data, without range check
+    function GetReferenceToRawArrayElement(AIndex: SizeInt): Pointer;
     function IsType(aTypeInfo: PTypeInfo): boolean; inline;
     function IsType(aTypeInfo: PTypeInfo; const EmptyAsAnyType: Boolean) : Boolean;
     function IsInstanceOf(aClass : TClass): boolean; inline;
@@ -404,6 +418,9 @@ type
     function GetTypeKind: TTypeKind; virtual;
     function GetTypeSize: integer; virtual;
     function GetBaseType: TRttiType; virtual;
+    // Name of the unit declaring the type, empty when the RTTI does not contain it
+    function GetDeclaringUnitName: string; virtual;
+    function GetQualifiedName: string; virtual;
   public
     constructor Create(ATypeInfo : PTypeInfo);
     constructor Create(ATypeInfo : PTypeInfo; aUsePublishedOnly : Boolean);
@@ -437,6 +454,8 @@ type
     property AsRecord: TRttiRecordType read GetAsRecord;
     property TypeKind: TTypeKind read GetTypeKind;
     property TypeSize: integer read GetTypeSize;
+    // Unit name and type name separated by a dot; the type name alone when the unit name is unknown
+    property QualifiedName: string read GetQualifiedName;
   end;
 
   { TRttiFloatType }
@@ -471,7 +490,11 @@ type
   TRttiEnumerationType = class(TRttiOrdinalType)
   private
     function GetUnderlyingType: TRttiType;
+  protected
+    function GetDeclaringUnitName: string; override;
   public
+    // Name of the unit declaring the enumeration
+    property DeclaringUnitName: string read GetDeclaringUnitName;
     function GetNames: TStringDynArray;
     generic class function GetName<T{: enum}>(AValue: T): string; reintroduce; static;
     generic class function GetValue<T{: enum}>(const AName: string): T; static;
@@ -532,10 +555,11 @@ type
 
   TRttiDynamicArrayType = class(TRttiType)
   private
-    function GetDeclaringUnitName: String; inline;
     function GetElementSize: SizeUInt; inline;
     function GetElementType: TRttiType; inline;
     function GetOleAutoVarType: TVarType; inline;
+  protected
+    function GetDeclaringUnitName: String; override;
   public
     property DeclaringUnitName: String read GetDeclaringUnitName;
     property ElementSize: SizeUInt read GetElementSize;
@@ -853,7 +877,6 @@ type
     function MethodTable: PIntfMethodTable; virtual; abstract;
     function GetBaseType: TRttiType; override;
     function GetIntfBaseType: TRttiInterfaceType; virtual; abstract;
-    function GetDeclaringUnitName: String; virtual; abstract;
     function GetGUID: TGUID; virtual; abstract;
     function GetGUIDStr: String; virtual;
     function GetIntfFlags: TIntfFlags; virtual; abstract;
@@ -880,7 +903,6 @@ type
     FDeclaredMethods : TRttiMethodArray;
     FDeclaredProperties : TRttiPropertyArray;
     FDeclaredIndexedProperties : TRttiIndexedPropertyArray;
-    function GetDeclaringUnitName: string;
     function GetMetaClassType: TClass;
     procedure ResolveClassicDeclaredProperties;
     procedure ResolveExtendedDeclaredProperties;
@@ -891,11 +913,18 @@ type
     function GetIsInstance: boolean; override;
     function GetTypeSize: integer; override;
     function GetBaseType: TRttiType; override;
+    function GetDeclaringUnitName: string; override;
   public
     function GetDeclaredFields: TRttiFieldArray; override;
     function GetDeclaredMethods: TRttiMethodArray; override;
     function GetDeclaredProperties: TRttiPropertyArray; override;
     function GetDeclaredIndexedProperties: TRttiIndexedPropertyArray; override;
+{$ifndef VER3_2}
+    { the interfaces the class lists itself, in the order of its interface
+      table; and those with the ones of its ancestors, its own first }
+    function GetDeclaredImplementedInterfaces: specialize TArray<TRttiInterfaceType>;
+    function GetImplementedInterfaces: specialize TArray<TRttiInterfaceType>;
+{$endif VER3_2}
     property MetaClassType: TClass read GetMetaClassType;
     property DeclaringUnitName: string read GetDeclaringUnitName;
   end;
@@ -1323,8 +1352,9 @@ type
     FIsCopy: Boolean;
     FUseAddRef: Boolean;
   public
-    constructor CreateCopy(ACopyFromBuffer: Pointer; ALen: SizeInt; ATypeInfo: PTypeInfo; AAddRef: Boolean);
-    constructor CreateRef(AData: Pointer; ATypeInfo: PTypeInfo; AAddRef: Boolean);
+    // AAddRef: the data is managed; AMove: take over the references in the source without incrementing them
+    constructor CreateCopy(ACopyFromBuffer: Pointer; ALen: SizeInt; ATypeInfo: PTypeInfo; AAddRef: Boolean; AMove: Boolean = False);
+    constructor CreateRef(AData: Pointer; ATypeInfo: PTypeInfo; AAddRef: Boolean; AMove: Boolean = False);
     destructor Destroy; override;
     procedure ExtractRawData(ABuffer: pointer);
     procedure ExtractRawDataNoCopy(ABuffer: pointer);
@@ -1362,6 +1392,8 @@ type
   TRttiVmtMethodParameter = class(TRttiParameter)
   private
     FVmtMethodParam: PVmtMethodParam;
+    FAttributesResolved: Boolean;
+    FAttributes: TCustomAttributeArray;
   protected
     function GetHandle: Pointer; override;
     function GetName: String; override;
@@ -1369,6 +1401,7 @@ type
     function GetParamType: TRttiType; override;
   public
     constructor Create(AVmtMethodParam: PVmtMethodParam);
+    destructor Destroy; override;
     function GetAttributes: TCustomAttributeArray; override;
   end;
 
@@ -1416,6 +1449,7 @@ type
     function GetParameters(aWithHidden: Boolean): TRttiParameterArray; override;
   public
     constructor Create(AParent: TRttiType; AIntfMethodEntry: PIntfMethodEntry; AIndex: SmallInt);
+    destructor Destroy; override;
     function GetAttributes: TCustomAttributeArray; override;
     function Invoke(aInstance: TValue; const aArgs: array of TValue): TValue; override;
   end;
@@ -2714,7 +2748,7 @@ procedure IntAddRef(APointer, ATypeInfo: Pointer);
 function IntCopy(ASource, ADest, ATypeInfo: Pointer): SizeInt;
   external name 'FPC_COPY';
 
-constructor TValueDataIntImpl.CreateCopy(ACopyFromBuffer: Pointer; ALen: SizeInt; ATypeInfo: PTypeInfo; AAddRef: Boolean);
+constructor TValueDataIntImpl.CreateCopy(ACopyFromBuffer: Pointer; ALen: SizeInt; ATypeInfo: PTypeInfo; AAddRef: Boolean; AMove: Boolean);
 begin
   FTypeInfo := ATypeInfo;
   FDataSize:=ALen;
@@ -2729,14 +2763,14 @@ begin
   FIsCopy := True;
   FUseAddRef := AAddRef;
   if AAddRef and (ALen > 0) then begin
-    if Assigned(ACopyFromBuffer) then
-      IntAddRef(FBuffer, FTypeInfo)
-    else
-      IntInitialize(FBuffer, FTypeInfo);
+    if not Assigned(ACopyFromBuffer) then
+      IntInitialize(FBuffer, FTypeInfo)
+    else if not AMove then
+      IntAddRef(FBuffer, FTypeInfo);
   end;
 end;
 
-constructor TValueDataIntImpl.CreateRef(AData: Pointer; ATypeInfo: PTypeInfo; AAddRef: Boolean);
+constructor TValueDataIntImpl.CreateRef(AData: Pointer; ATypeInfo: PTypeInfo; AAddRef: Boolean; AMove: Boolean);
 begin
   FTypeInfo := ATypeInfo;
   FDataSize := SizeOf(Pointer);
@@ -2746,7 +2780,7 @@ begin
     FBuffer := Nil;
   FIsCopy := False;
   FUseAddRef := AAddRef;
-  if AAddRef and Assigned(AData) then
+  if AAddRef and Assigned(AData) and not AMove then
     IntAddRef(@FBuffer, FTypeInfo);
 end;
 
@@ -2823,6 +2857,13 @@ function TValue.IsObject: boolean;
 begin
   result := (Kind = tkClass) or ((Kind = tkUnknown) and not Assigned(FData.FAsObject));
 end;
+
+function TValue.IsObjectInstance: boolean;
+
+begin
+  Result := (Kind = tkClass);
+end;
+
 
 function TValue.IsClass: boolean;
 begin
@@ -4101,30 +4142,46 @@ end;
 
 
 class procedure TValue.Make(ABuffer: pointer; ATypeInfo: PTypeInfo; out result: TValue);
+
+begin
+  DoMake(ABuffer, ATypeInfo, True, result);
+end;
+
+
+class procedure TValue.MakeWithoutCopy(ABuffer: pointer; ATypeInfo: PTypeInfo; out Result: TValue; AIsMoved: Boolean);
+
+begin
+  DoMake(ABuffer, ATypeInfo, False, Result);
+end;
+
+
+class procedure TValue.DoMake(ABuffer: pointer; ATypeInfo: PTypeInfo; ACopy: Boolean; out Result: TValue);
 type
   PMethod = ^TMethod;
 var
   td: PTypeData;
+  lMove: Boolean;
 begin
   result.Init;
   result.FData.FTypeInfo:=ATypeInfo;
   if not Assigned(ATypeInfo) then
     Exit;
+  lMove := not ACopy;
   { first handle those types that need a TValueData implementation }
   case ATypeInfo^.Kind of
     tkSString  : begin
                    td := GetTypeData(ATypeInfo);
-                   result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, td^.MaxLength + 1, ATypeInfo, True);
+                   result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, td^.MaxLength + 1, ATypeInfo, True, lMove);
                  end;
     tkWString,
     tkUString,
-    tkAString  : result.FData.FValueData := TValueDataIntImpl.CreateRef(ABuffer, ATypeInfo, True);
-    tkDynArray : result.FData.FValueData := TValueDataIntImpl.CreateRef(ABuffer, ATypeInfo, True);
-    tkArray    : result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, Result.TypeData^.ArrayData.Size, ATypeInfo, IsManaged(ATypeInfo));
+    tkAString  : result.FData.FValueData := TValueDataIntImpl.CreateRef(ABuffer, ATypeInfo, True, lMove);
+    tkDynArray : result.FData.FValueData := TValueDataIntImpl.CreateRef(ABuffer, ATypeInfo, True, lMove);
+    tkArray    : result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, Result.TypeData^.ArrayData.Size, ATypeInfo, IsManaged(ATypeInfo), lMove);
     tkObject,
-    tkRecord   : result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, Result.TypeData^.RecSize, ATypeInfo, IsManaged(ATypeInfo));
-    tkVariant  : result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, SizeOf(Variant), ATypeInfo, True);
-    tkInterface: result.FData.FValueData := TValueDataIntImpl.CreateRef(ABuffer, ATypeInfo, True);
+    tkRecord   : result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, Result.TypeData^.RecSize, ATypeInfo, IsManaged(ATypeInfo), lMove);
+    tkVariant  : result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, SizeOf(Variant), ATypeInfo, True, lMove);
+    tkInterface: result.FData.FValueData := TValueDataIntImpl.CreateRef(ABuffer, ATypeInfo, True, lMove);
   else
     // Silence compiler warning
   end;
@@ -4880,6 +4937,150 @@ begin
     raise EInvalidCast.Create(SErrInvalidTypecast);
 end;
 
+
+function TValue.CastToVarRec: TValue;
+
+var
+  lExt: Extended;
+
+begin
+  if (Kind = tkFloat) and
+     not (TypeData^.FloatType in [ftCurr, {$ifdef FPC_HAS_TYPE_EXTENDED}ftExtended{$else}ftDouble{$endif}]) then
+    begin
+    lExt := AsExtended;
+    TValue.Make(@lExt, System.TypeInfo(Extended), Result);
+    end
+  else
+    Result := Self;
+end;
+
+
+function TValue.AsVarRec: TVarRec;
+
+begin
+  Result := Default(TVarRec);
+  if not Assigned(FData.FTypeInfo) then
+    raise EInvalidCast.Create(SErrInvalidTypecast);
+  case Kind of
+    tkInteger:
+      begin
+      Result.VType := vtInteger;
+      Result.VInteger := LongInt(AsOrdinal);
+      end;
+    tkBool:
+      begin
+      Result.VType := vtBoolean;
+      Result.VBoolean := AsBoolean;
+      end;
+    tkChar:
+      begin
+      Result.VType := vtChar;
+      Result.VChar := AnsiChar(FData.FAsUByte);
+      end;
+    tkWChar,
+    tkUChar:
+      begin
+      Result.VType := vtWideChar;
+      Result.VWideChar := WideChar(FData.FAsUWord);
+      end;
+    tkInt64:
+      begin
+      Result.VType := vtInt64;
+      Result.VInt64 := @FData.FAsSInt64;
+      end;
+    tkQWord:
+      begin
+      Result.VType := vtQWord;
+      Result.VQWord := @FData.FAsUInt64;
+      end;
+    tkFloat:
+      case TypeData^.FloatType of
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+        ftExtended:
+          begin
+          Result.VType := vtExtended;
+          Result.VExtended := @FData.FAsExtended;
+          end;
+{$else}
+        ftDouble:
+          begin
+          Result.VType := vtExtended;
+          Result.VExtended := @FData.FAsDouble;
+          end;
+{$endif}
+        ftCurr:
+          begin
+          Result.VType := vtCurrency;
+          Result.VCurrency := @FData.FAsCurr;
+          end;
+      else
+        raise EInvalidCast.Create(SErrInvalidTypecast);
+      end;
+    tkSString:
+      begin
+      Result.VType := vtString;
+      Result.VString := GetReferenceToRawData;
+      end;
+    tkAString:
+      begin
+      Result.VType := vtAnsiString;
+      Result.VAnsiString := PPointer(GetReferenceToRawData)^;
+      end;
+    tkUString:
+      begin
+      Result.VType := vtUnicodeString;
+      Result.VUnicodeString := PPointer(GetReferenceToRawData)^;
+      end;
+    tkWString:
+      begin
+      Result.VType := vtWideString;
+      Result.VWideString := PPointer(GetReferenceToRawData)^;
+      end;
+    tkClass:
+      begin
+      Result.VType := vtObject;
+      Result.VObject := TObject(FData.FAsObject);
+      end;
+    tkClassRef:
+      begin
+      Result.VType := vtClass;
+      Result.VClass := FData.FAsClass;
+      end;
+    tkPointer:
+      begin
+      Result.VType := vtPointer;
+      Result.VPointer := FData.FAsPointer;
+      end;
+    tkProcVar:
+      begin
+      Result.VType := vtPointer;
+      Result.VPointer := Pointer(FData.FAsMethod.Code);
+      end;
+    tkInterface:
+      begin
+      Result.VType := vtInterface;
+      Result.VInterface := PPointer(GetReferenceToRawData)^;
+      end;
+    tkInterfaceRaw:
+      begin
+      Result.VType := vtInterface;
+      Result.VInterface := FData.FAsPointer;
+      end;
+    tkVariant:
+      begin
+      Result.VType := vtVariant;
+      Result.VVariant := PVariant(GetReferenceToRawData);
+      end;
+    tkRecord:
+      if FData.FTypeInfo = System.TypeInfo(TVarRec) then
+        Result := PVarRec(GetReferenceToRawData)^
+      else
+        raise EInvalidCast.Create(SErrInvalidTypecast);
+  else
+    raise EInvalidCast.Create(SErrInvalidTypecast);
+  end;
+end;
+
 function TValue.AsInt64: Int64;
 begin
   if Kind in [tkInteger, tkInt64, tkQWord] then
@@ -4971,7 +5172,7 @@ begin
         ftCurr : Result:=CurrToStr(AsCurrency,aSettings);
       end;
     end;
-    tkInteger : result := IntToStr(AsInteger);
+    tkInteger : result := IntToStr(AsOrdinal);
     tkQWord   : result := IntToStr(AsUInt64);
     tkInt64   : result := IntToStr(AsInt64);
     tkBool    : result := BoolToStr(AsBoolean, True);
@@ -5036,32 +5237,50 @@ begin
   end;
 end;
 
-function TValue.GetArrayElement(AIndex: SizeInt): TValue;
+function TValue.GetArrayElementData(AIndex: SizeInt; out AElType: PTypeInfo): Pointer;
+
 var
-  data: Pointer;
-  eltype: PTypeInfo;
   elsize: SizeInt;
   td: PTypeData;
+
 begin
   if not IsArray then
     raise EInvalidCast.Create(SErrInvalidTypecast);
   if Kind = tkDynArray then begin
-    data := DynArrayIndex(PPointer(FData.FValueData.GetReferenceToRawData)^, [AIndex], FData.FTypeInfo);
-    eltype := TypeData^.elType2;
+    Result := DynArrayIndex(PPointer(FData.FValueData.GetReferenceToRawData)^, [AIndex], FData.FTypeInfo);
+    AElType := TypeData^.elType2;
   end else begin
     td := TypeData;
-    eltype := td^.ArrayData.ElType;
+    AElType := td^.ArrayData.ElType;
     { open array? }
     if (td^.ArrayData.Size = 0) and (td^.ArrayData.ElCount = 0) then begin
-      data := PPointer(FData.FValueData.GetReferenceToRawData)^;
+      Result := PPointer(FData.FValueData.GetReferenceToRawData)^;
       elsize := FData.FElSize
     end else begin
-      data := FData.FValueData.GetReferenceToRawData;
+      Result := FData.FValueData.GetReferenceToRawData;
       elsize := td^.ArrayData.Size div td^.ArrayData.ElCount;
     end;
-    data := PByte(data) + AIndex * elsize;
+    Result := PByte(Result) + AIndex * elsize;
   end;
-  { MakeWithoutCopy? }
+end;
+
+
+function TValue.GetReferenceToRawArrayElement(AIndex: SizeInt): Pointer;
+
+var
+  lElType: PTypeInfo;
+
+begin
+  Result := GetArrayElementData(AIndex, lElType);
+end;
+
+
+function TValue.GetArrayElement(AIndex: SizeInt): TValue;
+var
+  data: Pointer;
+  eltype: PTypeInfo;
+begin
+  data := GetArrayElementData(AIndex, eltype);
   Make(data, eltype, Result);
 end;
 
@@ -5069,28 +5288,9 @@ procedure TValue.SetArrayElement(AIndex: SizeInt; constref AValue: TValue);
 var
   data: Pointer;
   eltype: PTypeInfo;
-  elsize: SizeInt;
-  td: PTypeData;
   elvalue: TValue;
 begin
-  if not IsArray then
-    raise EInvalidCast.Create(SErrInvalidTypecast);
-  if Kind = tkDynArray then begin
-    data := DynArrayIndex(PPointer(FData.FValueData.GetReferenceToRawData)^, [AIndex], FData.FTypeInfo);
-    eltype := TypeData^.elType2;
-  end else begin
-    td := TypeData;
-    eltype := td^.ArrayData.ElType;
-    { open array? }
-    if (td^.ArrayData.Size = 0) and (td^.ArrayData.ElCount = 0) then begin
-      data := PPointer(FData.FValueData.GetReferenceToRawData)^;
-      elsize := FData.FElSize
-    end else begin
-      data := FData.FValueData.GetReferenceToRawData;
-      elsize := td^.ArrayData.Size div td^.ArrayData.ElCount;
-    end;
-    data := PByte(data) + AIndex * elsize;
-  end;
+  data := GetArrayElementData(AIndex, eltype);
   if not AValue.TryCast(eltype, elvalue) then
     raise EInvalidCast.Create(SErrInvalidTypecast);
   if Assigned(elvalue.FData.FValueData) and (eltype^.Kind <> tkSString) then
@@ -5483,8 +5683,56 @@ begin
 end;
 
 function TRttiVmtMethodParameter.GetAttributes: TCustomAttributeArray;
+var
+  lTable: PAttributeTable;
+  lList: TCustomAttributeArray;
+  lIdx, lBuilt: Integer;
 begin
-  Result:=Nil;
+  if not FAttributesResolved then
+    begin
+{$ifdef FPC_HAS_FEATURE_THREADING}
+      EnterCriticalsection(PoolOf(Self).FLock);
+      try
+{$endif}
+        if not FAttributesResolved then
+          begin
+            lList := nil;
+            lTable := FVmtMethodParam^.AttributeTable;
+            if Assigned(lTable) and (lTable^.AttributeCount > 0) then
+              begin
+                SetLength(lList, lTable^.AttributeCount);
+                lBuilt := 0;
+                try
+                  for lIdx := 0 to High(lList) do
+                    begin
+                      lList[lIdx] := {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}TypInfo.GetAttribute(lTable, lIdx);
+                      Inc(lBuilt);
+                    end;
+                except
+                  for lIdx := 0 to lBuilt - 1 do
+                    lList[lIdx].Free;
+                  raise;
+                end;
+              end;
+            FAttributes := lList;
+            FAttributesResolved := True;
+          end;
+{$ifdef FPC_HAS_FEATURE_THREADING}
+      finally
+        LeaveCriticalsection(PoolOf(Self).FLock);
+      end;
+{$endif}
+    end;
+  Result := FAttributes;
+end;
+
+destructor TRttiVmtMethodParameter.Destroy;
+var
+  lIdx: Integer;
+begin
+  for lIdx := 0 to High(FAttributes) do
+    FAttributes[lIdx].Free;
+  inherited Destroy;
 end;
 
 { TRttiMethodTypeParameter }
@@ -5598,28 +5846,61 @@ begin
   FIndex := AIndex;
 end;
 
-function TRttiIntfMethod.GetAttributes: TCustomAttributeArray;
-{var
-  i: SizeInt;
-  at: PAttributeTable;}
+destructor TRttiIntfMethod.Destroy;
+var
+  lIdx: Integer;
 begin
-  FAttributes:=Nil;
-  FAttributesResolved:=True;
-{ // needs extended RTTI branch
+  for lIdx := 0 to High(FAttributes) do
+    FAttributes[lIdx].Free;
+  inherited Destroy;
+end;
+
+function TRttiIntfMethod.GetAttributes: TCustomAttributeArray;
+{$ifndef VER3_2}
+var
+  lTable: PAttributeTable;
+  lList: TCustomAttributeArray;
+  lIdx, lBuilt: Integer;
+{$endif}
+begin
   if not FAttributesResolved then
     begin
-      at := FIntfMethodEntry^.Attributes
-      if Assigned(at) then
-        begin
-          SetLength(FAttributes, at^.AttributeCount);
-          for i := 0 to High(FAttributes) do
-            FAttributes[i] := TCustomAttribute({$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}TypInfo.GetAttribute(at, i));
-        end;
-      FAttributesResolved:=true;
+{$ifdef FPC_HAS_FEATURE_THREADING}
+      EnterCriticalsection(PoolOf(Self).FLock);
+      try
+{$endif}
+        if not FAttributesResolved then
+          begin
+{$ifndef VER3_2}
+            lList := nil;
+            lTable := FIntfMethodEntry^.AttributeTable;
+            if Assigned(lTable) and (lTable^.AttributeCount > 0) then
+              begin
+                SetLength(lList, lTable^.AttributeCount);
+                lBuilt := 0;
+                try
+                  for lIdx := 0 to High(lList) do
+                    begin
+                      lList[lIdx] := {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}TypInfo.GetAttribute(lTable, lIdx);
+                      Inc(lBuilt);
+                    end;
+                except
+                  for lIdx := 0 to lBuilt - 1 do
+                    lList[lIdx].Free;
+                  raise;
+                end;
+              end;
+            FAttributes := lList;
+{$endif}
+            FAttributesResolved := True;
+          end;
+{$ifdef FPC_HAS_FEATURE_THREADING}
+      finally
+        LeaveCriticalsection(PoolOf(Self).FLock);
+      end;
+{$endif}
     end;
-}
-  result := FAttributes;
-
+  Result := FAttributes;
 end;
 
 function TRttiIntfMethod.GetParameters(aWithHidden: Boolean): TRttiParameterArray;
@@ -5819,6 +6100,20 @@ function TRttiEnumerationType.GetUnderlyingType: TRttiType;
 
 begin
   Result:=PoolOf(Self).GetType(GetTypeData(Handle)^.BaseType);
+end;
+
+
+function TRttiEnumerationType.GetDeclaringUnitName: string;
+
+var
+  lName: PShortString;
+
+begin
+  { the unit name follows the last value name and precedes a zero byte }
+  lName:=@FTypeData^.NameList;
+  while PByte(Pointer(lName)+Length(lName^)+1)^<>0 do
+    lName:=PShortString(Pointer(lName)+Length(lName^)+1);
+  Result:=lName^;
 end;
 
 
@@ -7166,6 +7461,60 @@ begin
   Result:=FDeclaredMethods;
 end;
 
+{$ifndef VER3_2}
+function TRttiInstanceType.GetDeclaredImplementedInterfaces: specialize TArray<TRttiInterfaceType>;
+var
+  lTable: PInterfaceTable;
+  lEntry: PInterfaceEntry;
+  lInfo: PTypeInfo;
+  lType: TRttiType;
+  lIdx, lCount: SizeInt;
+begin
+  Result := nil;
+  lTable := MetaClassType.GetInterfaceTable;
+  if not Assigned(lTable) then
+    Exit;
+  SetLength(Result, lTable^.EntryCount);
+  lCount := 0;
+  lEntry := @lTable^.Entries[0];
+  for lIdx := 1 to SizeInt(lTable^.EntryCount) do
+    begin
+      lInfo := lEntry^.ITypeInfo;
+      if Assigned(lInfo) then
+        begin
+          lType := PoolOf(Self).GetType(lInfo);
+          if lType is TRttiInterfaceType then
+            begin
+              Result[lCount] := TRttiInterfaceType(lType);
+              Inc(lCount);
+            end;
+        end;
+      Inc(lEntry);
+    end;
+  SetLength(Result, lCount);
+end;
+
+function TRttiInstanceType.GetImplementedInterfaces: specialize TArray<TRttiInterfaceType>;
+var
+  lType: TRttiType;
+  lOwn: specialize TArray<TRttiInterfaceType>;
+  lIdx, lCount: SizeInt;
+begin
+  Result := nil;
+  lCount := 0;
+  lType := Self;
+  while lType is TRttiInstanceType do
+    begin
+      lOwn := TRttiInstanceType(lType).GetDeclaredImplementedInterfaces;
+      SetLength(Result, lCount + Length(lOwn));
+      for lIdx := 0 to High(lOwn) do
+        Result[lCount + lIdx] := lOwn[lIdx];
+      Inc(lCount, Length(lOwn));
+      lType := lType.BaseType;
+    end;
+end;
+{$endif VER3_2}
+
 { TRttiRecordType }
 
 function TRttiRecordType.GetMethods: TRttiMethodArray;
@@ -8102,6 +8451,22 @@ end;
 function TRttiType.GetName: string;
 begin
   Result:=FTypeInfo^.Name;
+end;
+
+function TRttiType.GetDeclaringUnitName: string;
+begin
+  Result:='';
+end;
+
+function TRttiType.GetQualifiedName: string;
+var
+  lUnitName: string;
+begin
+  lUnitName:=GetDeclaringUnitName;
+  if lUnitName='' then
+    Result:=Name
+  else
+    Result:=lUnitName+'.'+Name;
 end;
 
 function TRttiType.GetHandle: Pointer;
@@ -9205,7 +9570,6 @@ begin
   begin
     case aInstance.Kind of
       tkPointer:
-        { temporary implementation, before TValue.MakeWithoutCopy is added }
         inst := aInstance;
       tkRecord:
         inst := aInstance;

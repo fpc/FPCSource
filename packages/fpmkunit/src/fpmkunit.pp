@@ -202,7 +202,7 @@ Type
   TLogEvent = Procedure (Level : TVerboseLevel; Const Msg : String) of Object;
   TNotifyProcEvent = procedure(Sender: TObject);
 
-  TRunMode = (rmCompile,rmBuild,rmInstall,rmBuildInstall,rmArchive,rmClean,rmDistClean,rmManifest,rmZipInstall,rmPkgList,rmUnInstall,rmInfo,rmDocProject);
+  TRunMode = (rmCompile,rmBuild,rmInstall,rmBuildInstall,rmArchive,rmClean,rmDistClean,rmManifest,rmZipInstall,rmPkgList,rmUnInstall,rmInfo,rmDocProject,rmDoc);
 
   TBuildMode = (bmOneByOne, bmBuildUnit{, bmSkipImplicitUnits});
   TBuildModes = set of TBuildMode;
@@ -323,6 +323,7 @@ Const
   FpmkExt = '.fpm';
 
   FPMakePPFile = 'fpmake.pp';
+  PackageFpcFile = 'Package.fpc';
   ManifestFile = 'manifest.xml';
   DocProjectFileExt = '-docs.xml';
   PkgListFileBase = 'pkg-';
@@ -532,7 +533,8 @@ Type
                         neaBeforeManifest, neaAfterManifest, neaBeforePkgList, neaAfterPkgList,
                         neaBeforeUnInstall, neaAfterUnInstall,
                         neaBeforeCreateBuildEngine, neaAfterCreateBuildengine,
-                        neaBeforeDocProject, neaAfterDocProject);
+                        neaBeforeDocProject, neaAfterDocProject,
+                        neaBeforeDoc, neaAfterDoc);
 
   TNotifyEventActionSet = set of TNotifyEventAction;
 
@@ -1044,6 +1046,8 @@ Type
     Function  GetPackageUnitInstallDir(ACPU:TCPU; AOS : TOS; const aSubTarget : String):String;
     Procedure SetPackageUnitInstallDir(AValue: string);
     Function  GetBinOutputDir(const aTarget : TCompileTarget) : String;
+    // Output directory of example units and programs: the examples subdirectory of the units output directory.
+    Function  GetExamplesOutputDir(const aTarget : TCompileTarget) : String;
     Procedure GetCleanFiles(List : TStrings; const aTarget : TCompileTarget); virtual;
     procedure GetInstallFiles(List: TStrings;Types : TTargetTypes; const aTarget : TCompileTarget); virtual;
     procedure GetInstallSourceFiles(List: TStrings; SourceTypes : TSourceTypes; TargetTypes : TTargetTypes); virtual;
@@ -1170,6 +1174,7 @@ Type
     FFPUnitSourcePath: String;
     FIgnoreInvalidOptions: Boolean;
     FInstallExamples: Boolean;
+    FBuildExamples: Boolean;
     FMkDir: String;
     FMove: String;
     FNamespaces: Boolean;
@@ -1323,6 +1328,8 @@ Type
     Property BuildMode: TBuildMode read FBuildMode write FBuildMode;
     Property SingleFPDocFile : Boolean Read FSingleFPDocFile Write FSingleFPDocFile;
     Property Namespaces : Boolean Read FNamespaces Write FNameSpaces;
+    // Compile example units and programs, into the examples directory of the units output directory.
+    Property BuildExamples: Boolean read FBuildExamples write FBuildExamples;
     // Installation options
     Property InstallExamples: Boolean read FInstallExamples write FInstallExamples;
     Property SkipCrossPrograms: boolean read FSkipCrossPrograms write FSkipCrossPrograms;
@@ -1377,6 +1384,8 @@ Type
 {$endif HAS_TAR_SUPPORT}
     procedure AddFileToArchive(const APackage: TPackage; Const ASourceFileName, ADestFileName : String);
     procedure FinishArchive(Sender: TObject);
+    // Compile Packages when one of the packages to install is not compiled yet.
+    procedure CompileBeforeInstall(Packages: TPackages);
   Protected
     Procedure Error(const Msg : String);
     Procedure Error(const Fmt : String; const Args : Array of const);
@@ -1395,6 +1404,8 @@ Type
     Function GetCompiler : String;
     Function InstallPackageFiles(APAckage : TPackage; tt : TTargetTypes; Const Dest : String; Const InstallMode: TInstallMode):Boolean;
     Procedure InstallUnitConfigFile(APAckage : TPackage; Const Dest : String);
+    // Write an fpcmake Package.fpc for APackage and the current target, and install it in Dest.
+    Procedure InstallPackageFpcFile(APackage : TPackage; Const Dest : String);
     function GetUnitConfigFilesInstallDir(ABaseDir: string): String;
 
     Function InstallPackageSourceFiles(APAckage : TPackage; stt : TSourceTypes; ttt : TTargetTypes; Const Dest : String; Const InstallMode: TInstallMode):Boolean;
@@ -1471,6 +1482,12 @@ Type
     Procedure PkgList(PkgList: TStrings; APackage : TPackage);
     Procedure Clean(APackage : TPackage; AllTargets: boolean);
     procedure Clean(APackage: TPackage; const aTarget: TCompileTarget);
+    // Remove the files and directories written by Documentation for APackage
+    procedure CleanDocumentation(APackage: TPackage);
+    // Name of the file or directory fpdoc writes for APackage in format AFormat
+    Function GetFPDocOutputName(APackage : TPackage; AFormat : TFPDocFormat) : String;
+    // Run fpdoc for the fpdoc targets of APackage, once per format in APackage.FPDocFormat
+    Procedure Documentation(APackage : TPackage);
     Procedure CompileDependencies(APackage : TPackage);
     function CheckDependencies(APackage : TPackage; ErrorOnFailure: boolean): TCheckDependencyResult;
     Function  CheckExternalPackage(Const APackageName, ForPackageName : String; ErrorOnFailure: boolean):TPackage;
@@ -1484,6 +1501,8 @@ Type
     procedure Manifest(Packages: TPackages; Package: TPackage);
     procedure PkgList(Packages: TPackages);
     procedure FPDocProject(Packages: TPackages; SingleDocFile : Boolean);
+    // Run fpdoc for all packages
+    Procedure Documentation(Packages : TPackages);
     Procedure Clean(Packages : TPackages; AllTargets: boolean);
 
     Procedure Log(Level : TVerboseLevel; Msg : String);
@@ -1535,6 +1554,7 @@ Type
     Procedure Manifest; virtual;
     Procedure PkgList; virtual;
     Procedure FPDocProject; virtual;
+    Procedure Documentation; virtual;
     Procedure Info; virtual;
     procedure AddAutoPackageVariantsToPackage(APackage: TPackage); virtual;
   Public
@@ -1918,6 +1938,8 @@ ResourceString
   SErrAlreadyInitialized = 'Installer can only be initialized once';
   SErrInvalidState      = 'Invalid state for target %s';
   SErrCouldNotCompile   = 'Could not compile target %s from package %s';
+  SErrPackageNotCompiled = 'Package %s is not compiled, cannot install it';
+  SErrPackagesNotReady  = 'Cannot compile packages with unresolved dependencies: %s';
   SErrUnsupportedBuildmode = 'Package does not support this buildmode';
   SErrPackVarNotExist   = 'There is no package variant with the name "%s"';
   SErrEventNotSupported = 'Unsupported event type';
@@ -1967,6 +1989,7 @@ ResourceString
   SInfoCleanPackagecomplete = 'Clean of package %s completed';
   SInfoManifestPackage    = 'Creating manifest for package %s';
   SInfoPackageDocProject  = 'Creating fpdoc project file for package %s';
+  SInfoDocumentingPackage = 'Creating documentation for package %s';
   SInfoPkgListPackage    = 'Adding package %s to the package list';
   SInfoCopyingFile        = 'Copying file "%s" to "%s"';
   SInfoDeletedFile        = 'Deleted file "%s"';
@@ -2043,6 +2066,7 @@ ResourceString
   SHelpManifest       = 'Create a manifest suitable for import in repository.';
   SHelpPkgList        = 'Create list of all packages suitable for FPC installer.';
   SHelpFPDocProject   = 'Create fpdoc project file(s) for all packages';
+  SHelpDoc            = 'Create documentation with fpdoc for all packages';
   SHelpZipInstall     = 'Install all units in the package(s) into an archive.';
   SHelpCmdOptions     = 'Where options is one or more of the following:';
   SHelpCPU            = 'Compile for indicated CPU.';
@@ -2065,6 +2089,7 @@ ResourceString
   SHelpDebug          = 'Add debug information when working.';
   SHelpInteractive    = 'Allow to interact with child processes';
   SHelpInstExamples   = 'Install the example-sources.';
+  SHelpBuildExamples  = 'Compile the example units and programs.';
   SHelpSkipCrossProgs = 'Skip programs when cross-compiling/installing';
   SHelpSkipAllProgs   = 'Skip all programs even if native-compiling/installing';
   SHelpIgnoreInvOpt   = 'Ignore further invalid options.';
@@ -2116,6 +2141,7 @@ Const
   KeyDocInstallDir      = 'DocInstallDir';
   KeyExamplesInstallDir = 'ExamplesInstallDir';
   KeyInstallExamples    = 'InstallExamples';
+  KeyBuildExamples      = 'BuildExamples';
   KeySkipCrossPrograms  = 'SkipCrossPrograms';
   KeySkipAllPrograms    = 'SkipAllPrograms';
   // Keys for unit config
@@ -2627,9 +2653,31 @@ begin
 end;
 *)
 
+// Build OS from Defaults, or the compile-time host OS if Defaults is not assigned.
+function DefaultBuildOS : TOS;
+
+begin
+  if Assigned(Defaults) then
+    Result:=Defaults.BuildOS
+  else
+    Result:=StringToOS({$I %FPCTARGETOS%});
+end;
+
+
+// Build CPU from Defaults, or the compile-time host CPU if Defaults is not assigned.
+function DefaultBuildCPU : TCPU;
+
+begin
+  if Assigned(Defaults) then
+    Result:=Defaults.BuildCPU
+  else
+    Result:=StringToCPU({$I %FPCTARGETCPU%});
+end;
+
+
 function IsDifferentFromBuild(ACpu: TCPU; AOs: TOs): boolean;
 begin
-  result := (AOs<>Defaults.BuildOS) or (ACpu<>Defaults.BuildCPU);
+  result := (AOs<>DefaultBuildOS) or (ACpu<>DefaultBuildCPU);
 end;
 
 Function StringToCPU(const S : String) : TCPU;
@@ -2679,7 +2727,7 @@ end;
 Function MakeTargetString(const aTarget : TCompileTarget) : String;
 
 begin
-  Result:=aTarget.ToString((Defaults.BuildOS in AllLimit83fsOses) or (aTarget.OS in AllLimit83fsOses));
+  Result:=aTarget.ToString((DefaultBuildOS in AllLimit83fsOses) or (aTarget.OS in AllLimit83fsOses));
 end;
 
 Function MakeTargetString(CPU : TCPU;OS: TOS; aSubTarget : String = '') : String;
@@ -2735,7 +2783,7 @@ begin
   CT.CPU:=CPU;
   CT.OS:=OS;
   CT.Subtarget:=aSubTarget;
-  Result := MakeZipSuffix (CT,(Defaults.BuildOS in AllLimit83fsOses) or (OS in AllLimit83fsOses));
+  Result := MakeZipSuffix (CT,(DefaultBuildOS in AllLimit83fsOses) or (OS in AllLimit83fsOses));
 end;
 
 Procedure StringToCPUOS(const S : String; Var CPU : TCPU; Var OS: TOS);
@@ -2752,6 +2800,7 @@ begin
 end;
 
 
+// Link each package and unit dependency in L to its item in P, ignoring fpdoc targets
 Procedure ResolveDependencies(L : TDependencies; P : TNamedCollection);
 Var
   I,J : Integer;
@@ -2763,7 +2812,10 @@ begin
         C:=L[i];
         if C.DependencyType in [depPackage,depUnit] then
           begin
-            J:=P.IndexOfName(C.Value);
+            J:=P.Count-1;
+            While (J>=0) and ((CompareText(TNamedItem(P.Items[J]).Name,C.Value)<>0) or
+                  ((P.Items[J] is TTarget) and (TTarget(P.Items[J]).TargetType=ttFPDoc))) do
+              Dec(J);
             If J<>-1 then
               C.Target:=P.Items[J];
           end;
@@ -3102,7 +3154,8 @@ begin
     Proc.Free;
   end;
   SetLength(Result,Count);
-  Move(Buf,Result[1],Count);
+  if Count>0 then
+    Move(Buf,Result[1],Count);
 end;
 
 // Convenience function
@@ -3496,7 +3549,7 @@ begin
           // latter to detect packages compiled using old style Makefile's, like
           // the rtl). These directories which are not packages may exist in
           // Lazarus-source-repositories.
-          if not ABuildEngine.SysFileExists(ConcatPaths([PackageBaseDir, 'Package.fpc'])) then
+          if not ABuildEngine.SysFileExists(ConcatPaths([PackageBaseDir, PackageFpcFile])) then
             begin
               if IsPackageSourceLocation then
                 begin
@@ -4469,6 +4522,12 @@ begin
   Result:='bin'+PathDelim+MakeTargetString(aTarget);
 end;
 
+
+function TPackage.GetExamplesOutputDir(const aTarget : TCompileTarget): String;
+begin
+  Result:=IncludeTrailingPathDelimiter(GetUnitsOutputDir(aTarget))+'examples';
+end;
+
 function TPackage.GetBinOutputDir(ACPU: TCPU; AOS: TOS; const aSubTarget: String
   ): String;
 
@@ -4497,8 +4556,9 @@ end;
 
 procedure TPackage.GetCleanFiles(List: TStrings; const aTarget: TCompileTarget);
 Var
-  OB,OU : String;
+  OB,OU,OE : String;
   I : Integer;
+  T : TTarget;
 begin
   OB:=IncludeTrailingPathDelimiter(GetBinOutputDir(aTarget));
   if Not DirectoryExists(OB) then
@@ -4506,11 +4566,20 @@ begin
   OU:=IncludeTrailingPathDelimiter(GetUnitsOutputDir(aTarget));
   if not DirectoryExists(OU) then
     OU:='';
+  OE:=IncludeTrailingPathDelimiter(GetExamplesOutputDir(aTarget));
+  if not DirectoryExists(OE) then
+    OE:='';
   List.Add(GetUnitConfigOutputFilename(aTarget));
   List.Add(ManifestFile);
   AddConditionalStrings(Self, List,CleanFiles,aTarget);
   For I:=0 to FTargets.Count-1 do
-    FTargets.TargetItems[I].GetCleanFiles(List, OU, OB, aTarget);
+    begin
+    T:=FTargets.TargetItems[I];
+    if T.TargetType in [ttExampleUnit,ttExampleProgram] then
+      T.GetCleanFiles(List, OE, OE, aTarget)
+    else
+      T.GetCleanFiles(List, OU, OB, aTarget);
+    end;
 end;
 
 
@@ -5466,7 +5535,7 @@ function TCustomDefaults.GetDocInstallDir: String;
 begin
   If (FDocInstallDir<>'') then
     Result:=FDocInstallDir
-  else if (Defaults.BuildOS=freebsd) or (Defaults.BuildOS=dragonfly) then
+  else if UnixPaths and ((Defaults.BuildOS=freebsd) or (Defaults.BuildOS=dragonfly)) then
     Result:=Prefix+'share'+PathDelim+'doc'+PathDelim+'fpc-$(CompilerVersion)'+PathDelim+'$(PackageName)'
   else If UnixPaths then
     Result:=Prefix+'share'+PathDelim+'doc'+PathDelim+'fpc-$(CompilerVersion)'+PathDelim+'$(PackageName)'
@@ -5479,7 +5548,7 @@ function TCustomDefaults.GetExamplesInstallDir: String;
 begin
   If (FExamplesInstallDir<>'') then
     Result:=FExamplesInstallDir
-  else if (Defaults.BuildOS=freebsd) or (Defaults.BuildOS=dragonfly) then
+  else if UnixPaths and ((Defaults.BuildOS=freebsd) or (Defaults.BuildOS=dragonfly)) then
     Result:=Prefix+'share'+PathDelim+'examples'+PathDelim+'fpc-$(CompilerVersion)'+PathDelim+'$(PackageName)'+PathDelim+'examples'
   else If UnixPaths then
     Result:=Prefix+'share'+PathDelim+'doc'+PathDelim+'fpc-$(CompilerVersion)'+PathDelim+'$(PackageName)'+PathDelim+'examples'
@@ -5926,6 +5995,8 @@ begin
         Values[KeyUseEnv]:='Y';
       if FInstallExamples then
           Values[KeyInstallExamples]:='Y';
+      if FBuildExamples then
+        Values[KeyBuildExamples]:='Y';
       if FSkipCrossPrograms then
         Values[KeySkipCrossPrograms]:='Y';
       if FSkipAllPrograms then
@@ -5988,6 +6059,7 @@ begin
       FDocInstallDir:=Values[KeyDocInstallDir];
       FExamplesInstallDir:=Values[KeyExamplesInstallDir];
       FInstallExamples:=(Upcase(Values[KeyInstallExamples])='Y');
+      FBuildExamples:=(Upcase(Values[KeyBuildExamples])='Y');
       FSkipCrossPrograms:=(Upcase(Values[KeySkipCrossPrograms])='Y');
       FSkipAllPrograms:=(Upcase(Values[KeySkipAllPrograms])='Y');
       FNoFPCCfg:=(Upcase(Values[KeyNoFPCCfg])='Y');
@@ -6064,7 +6136,8 @@ begin
                                                            neaBeforeInstall, neaAfterInstall, neaBeforeArchive, neaAfterArchive,
                                                            neaBeforeManifest, neaAfterManifest, neaBeforePkgList, neaAfterPkgList,
                                                            neaBeforeUnInstall, neaAfterUnInstall,
-                                                           neaBeforeCreateBuildEngine, neaAfterCreateBuildengine]);
+                                                           neaBeforeCreateBuildEngine, neaAfterCreateBuildengine,
+                                                           neaBeforeDocProject, neaAfterDocProject, neaBeforeDoc, neaAfterDoc]);
   CreatePackages;
 end;
 
@@ -6382,6 +6455,8 @@ begin
       FRunMode:=rmInfo
     else if CheckCommand(I,'dp','fpdocproject') then
       FRunMode:=rmDocProject
+    else if CheckCommand(I,'D','doc') then
+      FRunMode:=rmDoc
     else if CheckOption(I,'h','help') then
       Usage('',[])
     else if Checkoption(I,'C','cpu') then
@@ -6460,6 +6535,8 @@ begin
       DefaultsFileName:=OptionArg(I)
     else if CheckOption(I,'ie','installexamples') then
       Defaults.InstallExamples:=true
+    else if CheckOption(I,'be','buildexamples') then
+      Defaults.BuildExamples:=true
     else if CheckOption(I,'sap','skipallprograms') then
       Defaults.SkipAllPrograms:=true
     else if CheckOption(I,'scp','skipcrossprograms') then
@@ -6470,9 +6547,9 @@ begin
       Defaults.IgnoreInvalidOptions:=true
     else if CheckOption(I,'df','doc-folder') then
       Defaults.FPDocOutputDir:=OptionArg(I)
-    else if CheckCommand(I,'do','doc-options') then
+    else if CheckOption(I,'do','doc-options') then
       Defaults.FPDocOptions:=OptionArg(I)
-    else if CheckCommand(I,'sd','single-docfile') then
+    else if CheckOption(I,'sd','single-docfile') then
       Defaults.SingleFPDocFile:=True
     else if CheckCommand(I,'ns','namespaces') then
       Defaults.Namespaces:=True
@@ -6537,6 +6614,7 @@ begin
   LogCmd('zipinstall',SHelpZipInstall);
   LogCmd('pkglist',SHelpPkgList);
   LogCmd('fpdocproject',SHelpFPDocProject);
+  LogCmd('doc',SHelpDoc);
   Log(vlInfo,SHelpCmdOptions);
   LogOption('h','help',SHelpHelp);
   LogOption('lc','list-commands',SHelpList);
@@ -6548,6 +6626,7 @@ begin
   LogOption('e', 'useenv', sHelpUseEnvironment);
 {$endif}
   LogOption('ie','installexamples',SHelpInstExamples);
+  LogOption('be','buildexamples',SHelpBuildExamples);
   LogOption('bu','buildunit',SHelpUseBuildUnit);
   LogOption('sap','skipallprograms',SHelpSkipAllProgs);
   LogOption('scp','skipcrossprograms',SHelpSkipCrossProgs);
@@ -6686,6 +6765,15 @@ begin
   NotifyEventCollection.CallEvents(neaAfterDocProject, self);
 end;
 
+
+procedure TCustomInstaller.Documentation;
+
+begin
+  NotifyEventCollection.CallEvents(neaBeforeDoc, self);
+  BuildEngine.Documentation(Packages);
+  NotifyEventCollection.CallEvents(neaAfterDoc, self);
+end;
+
 procedure TCustomInstaller.AddAutoPackageVariantsToPackage(APackage: TPackage);
 var
   i: Integer;
@@ -6744,6 +6832,7 @@ begin
       rmUnInstall : UnInstall;
       rmInfo      : Info;
       rmDocProject : FPDocProject;
+      rmDoc : Documentation;
     end;
   except
     On E : Exception do
@@ -6804,7 +6893,7 @@ begin
   FNotifyEventCollection := TNotifyEventCollection.create([neaAfterCompile, neaBeforeCompile, neaAfterInstall, neaBeforeInstall,
                                                            neaAfterClean, neaBeforeClean, neaAfterArchive, neaBeforeArchive,
                                                            neaAfterManifest, neaBeforeManifest, neaAfterPkgList, neaBeforePkgList,
-                                                           neaBeforeUnInstall, neaAfterUnInstall]);
+                                                           neaBeforeUnInstall, neaAfterUnInstall, neaBeforeDoc, neaAfterDoc]);
 {$ifndef NO_THREADING}
   InitCriticalSection(FGeneralCriticalSection);
 {$endif NO_THREADING}
@@ -6963,7 +7052,8 @@ begin
       finally
         ConsoleOutput.Seek(0, soBeginning);
         SetLength(Result,ConsoleOutput.Size);
-        ConsoleOutput.Read(Result[1],ConsoleOutput.Size);
+        if ConsoleOutput.Size>0 then
+          ConsoleOutput.Read(Result[1],ConsoleOutput.Size);
         ConsoleOutput.Free;
       end;
     end;
@@ -7000,7 +7090,7 @@ Var
   D,S : String;
   Fin,FOut : TFileStream;
   Count : Int64;
-  A : Integer;
+  A : Int64;
 {$ifdef UNIX}
   FileStat: stat;
 {$endif UNIX}
@@ -7528,7 +7618,7 @@ end;
 function TBuildEngine.FileNewer(const Src, Dest: String): Boolean;
 
 Var
-  DS,DD : Longint;
+  DS,DD : Int64;
   D1,D2 : TDateTime;
 
 begin
@@ -8098,9 +8188,18 @@ begin
   else If Defaults.Mode<>cmFPC then
     Args.Add('-M'+ModeToString(Defaults.Mode));
   // Output file paths
-  If ATarget.TargetType in ProgramTargets then
-    Args.Add('-FE'+AddPathPrefix(APackage,APackage.GetBinOutputDir(Defaults.CompileTarget)));
-  Args.Add('-FU'+AddPathPrefix(APackage,APackage.GetUnitsOutputDir(Defaults.CompileTarget)));
+  If ATarget.TargetType in [ttExampleUnit,ttExampleProgram] then
+    begin
+    Args.Add('-FE'+AddPathPrefix(APackage,APackage.GetExamplesOutputDir(Defaults.CompileTarget)));
+    Args.Add('-FU'+AddPathPrefix(APackage,APackage.GetExamplesOutputDir(Defaults.CompileTarget)));
+    Args.Add('-Fu'+AddPathPrefix(APackage,APackage.GetUnitsOutputDir(Defaults.CompileTarget)));
+    end
+  else
+    begin
+    If ATarget.TargetType in ProgramTargets then
+      Args.Add('-FE'+AddPathPrefix(APackage,APackage.GetBinOutputDir(Defaults.CompileTarget)));
+    Args.Add('-FU'+AddPathPrefix(APackage,APackage.GetUnitsOutputDir(Defaults.CompileTarget)));
+    end;
   // Object Path
   L:=TUnsortedDuplicatesStringList.Create;
   L.Duplicates:=dupIgnore;
@@ -8279,6 +8378,22 @@ begin
           break;
         end;
     end;
+
+  //and an examples directory when examples are compiled
+  if Defaults.BuildExamples then
+    For i := 0 to Pred(APackage.Targets.Count) do
+      begin
+        if APackage.Targets.TargetItems[i].TargetType in [ttExampleUnit,ttExampleProgram] then
+          begin
+            D:=AddPathPrefix(APackage,APackage.GetExamplesOutputDir(Defaults.CompileTarget));
+            If not SysDirectoryExists(D) then
+              begin
+                Log(vlInfo,SInfoCreatingOutputDir,[D]);
+                CmdCreateDir(D);
+              end;
+            break;
+          end;
+      end;
 end;
 
 
@@ -8360,16 +8475,16 @@ Var
 begin
   Result:=False;
 
+  // Examples are only compiled on request
+  if (ATarget.TargetType in [ttExampleUnit, ttExampleProgram]) and not Defaults.BuildExamples then
+    Exit;
+
   // Forced recompile?
   if FForceCompile then
     begin
     Result:=true;
     CompileReason:=SDbgForcedCompile;
     end;
-
-  // For now examples are not compiled at all
-  if ATarget.TargetType in [ttExampleUnit, ttExampleProgram] then
-    Exit;
 
   // Files which should not be compiled on this target can not trigger a compile.
   if not TargetOK(ATarget, Defaults.CompileTarget) then
@@ -8378,7 +8493,9 @@ begin
   // Check output file
   if not result then
     begin
-      if ATarget.TargetType in ProgramTargets then
+      if ATarget.TargetType in [ttExampleUnit, ttExampleProgram] then
+        OD:=APackage.GetExamplesOutputDir(Defaults.CompileTarget)
+      else if ATarget.TargetType in ProgramTargets then
         OD:=APackage.GetBinOutputDir(Defaults.CompileTarget)
       else
         OD:=APackage.GetUnitsOutputDir(Defaults.CompileTarget);
@@ -8471,7 +8588,7 @@ begin
     ExecuteCommands(ATarget.Commands,caBeforeCompile);
     If Assigned(ATarget.BeforeCompile) then
       ATarget.BeforeCompile(ATarget);
-    if (APackage.BuildMode=bmBuildUnit) and not (ATarget.TargetType in [ttProgram,ttSharedLibrary,ttExampleProgram]) then
+    if (APackage.BuildMode=bmBuildUnit) and not (ATarget.TargetType in [ttProgram,ttSharedLibrary,ttExampleUnit,ttExampleProgram]) then
       begin
         begin
         FN:=ExtractFileName(ATarget.TargetSourceFileName);
@@ -8765,13 +8882,7 @@ procedure TBuildEngine.Compile(APackage: TPackage);
 Var
   T : TTarget;
   I : Integer;
-  Cmd: string;
-  cmdOpts: string;
-  sFPDocFormat: string;
-  IFPDocFormat: TFPDocFormat;
-  d: integer;
   aPath,UC: string;
-  dep: TDependency;
   RegenerateUnitconfigFile: boolean;
   BUName: string;
 
@@ -8884,8 +8995,6 @@ Var
   end;
 
 begin
-  cmdOpts := '';
-
   log(vlWarning,SWarnStartCompilingPackage,[APackage.Name, Defaults.Target]);
 
   case Defaults.BuildMode of
@@ -8942,23 +9051,10 @@ begin
             ProcessCompileTarget;
           end;
         ttSharedLibrary,
-        ttProgram:
-          begin // do nothing, are compiled later
-          end;
+        ttProgram,
         ttFPDoc:
-          begin
-            for d := 0 to T.Dependencies.Count - 1 do
-            begin
-              dep := TDependency(T.Dependencies[d]);
-
-              //add unit dependencies
-              if dep.DependencyType = depUnit then
-                cmdOpts := cmdOpts + ' --input=' + AddPathPrefix(APackage,dep.Value);
-            end;
-
-            //check if a documentation target is given
-            cmdOpts := cmdOpts + ' --input=' + AddPathPrefix(APackage,T.Directory + T.Name + T.Extension) + ' --descr='+ T.XML;
-          end
+          begin // do nothing, programs are compiled later
+          end;
         else
           log(vldebug, SDbgTargetIsNotAUnitOrProgram,[T.Name]);
         end;
@@ -8978,40 +9074,20 @@ begin
           end;
       end;
 
+    if Defaults.BuildExamples then
+      For I:=0 to APackage.Targets.Count-1 do
+        begin
+          T:=APackage.Targets.TargetItems[i];
+          if T.TargetType in [ttExampleUnit,ttExampleProgram] then
+            ProcessCompileTarget;
+        end;
+
     if RegenerateUnitconfigFile then
       begin
         UC:=AddPathPrefix(APackage, APackage.GetUnitConfigOutputFilename(Defaults.CompileTarget));
         Log(vlInfo, Format(SDbgGenerating, [UC]));
         APackage.SaveUnitConfigToFile(UC,Defaults.CPU,Defaults.OS);
       end;
-
-    //compile documentation, because options were found
-    if cmdOpts <> '' then
-    begin
-      //append package name
-      cmdOpts := cmdOpts + ' --package=' + APackage.Name;
-
-      for IFPDocFormat:=Low(TFPDocFormat) to High(TFPDocFormat) do
-      begin
-        if IFPDocFormat in APackage.FPDocFormat then
-        begin
-          //prepend output format
-          case IFPDocFormat of
-            ffHtml:      sFPDocFormat := '--format=html --output=' + AddPathPrefix(APackage,Defaults.FPDocOutputDir);
-            ffHtm:       sFPDocFormat := '--format=htm --output=' + AddPathPrefix(APackage,Defaults.FPDocOutputDir);
-            ffXHtml:     sFPDocFormat := '--format=xhtml --output=' + AddPathPrefix(APackage,Defaults.FPDocOutputDir);
-            ffLaTex:     sFPDocFormat := '--format=latex --output=' + AddPathPrefix(APackage,Defaults.FPDocOutputDir) + APackage.Name + '.tex';
-            ffXMLStruct: sFPDocFormat := '--format=xml-struct --output=' + AddPathPrefix(APackage,Defaults.FPDocOutputDir);
-            ffChm:       sFPDocFormat := '--format=chm --output=' + AddPathPrefix(APackage,Defaults.FPDocOutputDir) + APackage.Name + '.chm';
-          end;
-
-          //execute fpdoc
-          Cmd:=ExeSearch('fpdoc',{$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.GetEnvironmentvariable('PATH'));
-          if Cmd = '' then Cmd := 'fpdoc';
-          ExecuteProcess(Cmd, sFPDocFormat + cmdOpts);
-        end;
-      end;
-    end;
 
     DoAfterCompile(APackage);
   Finally
@@ -9140,6 +9216,47 @@ begin
   end;
 end;
 
+
+procedure TBuildEngine.InstallPackageFpcFile(APackage: TPackage; const Dest: String);
+
+var
+  lContent, lList: TStringList;
+  lFileName, lRequires: String;
+  lIndex: Integer;
+  lDependency: TDependency;
+
+begin
+  lRequires:='rtl';
+  for lIndex:=0 to APackage.Dependencies.Count-1 do
+    begin
+      lDependency:=APackage.Dependencies[lIndex];
+      if (lDependency.DependencyType=depPackage)
+         and (Defaults.CPU in lDependency.CPUs) and (Defaults.OS in lDependency.OSes)
+         and not SameText(lDependency.Value,'rtl') then
+        lRequires:=lRequires+' '+lDependency.Value;
+    end;
+  lFileName:=IncludeTrailingPathDelimiter(APackage.GetUnitsOutputDir(Defaults.CompileTarget))+PackageFpcFile;
+  lContent:=TStringList.Create;
+  try
+    lContent.Add('[package]');
+    lContent.Add('name='+APackage.Name);
+    lContent.Add('version='+APackage.Version);
+    lContent.Add('[require]');
+    lContent.Add('packages_'+OSToString(Defaults.OS)+'_'+CPUToString(Defaults.CPU)+'='+lRequires);
+    lContent.SaveToFile(AddPathPrefix(APackage,lFileName));
+  finally
+    lContent.Free;
+  end;
+  lList:=TStringList.Create;
+  try
+    lList.Add(lFileName);
+    CmdCopyFiles(lList,Dest,APackage);
+  finally
+    lList.Free;
+  end;
+end;
+
+
 function TBuildEngine.InstallPackageSourceFiles(APAckage: TPackage;
   stt: TSourceTypes; ttt: TTargetTypes; const Dest: String;
   const InstallMode: TInstallMode): Boolean;
@@ -9191,6 +9308,8 @@ Var
 begin
   If (Apackage.State<>tsCompiled) then
     MaybeCompile(APackage);
+  if APackage.State=tsNeutral then
+    Error(SErrPackageNotCompiled,[APackage.Name]);
   Log(vlCommand,SInfoInstallingPackage,[APackage.Name]);
   if AnArchiveFiles then
     FinishArchive(APackage);
@@ -9216,7 +9335,10 @@ begin
       B:=true;
     D:=FixPath(APackage.Dictionary.ReplaceStrings(Defaults.UnitInstallDir), True)+ExcludeLeadingPathDelimiter(APackage.GetPackageUnitInstallDir(Defaults.CPU,Defaults.OS, Defaults.SubTarget));
     if InstallPackageFiles(APackage,[ttUnit, ttImplicitUnit],D, imInstall) then
+      begin
       B:=true;
+      InstallPackageFpcFile(APackage,IncludeTrailingPathDelimiter(D));
+      end;
     // By default do not install the examples. Maybe add an option for this later
     //if InstallPackageFiles(APAckage,ttExampleUnit,D) then
     //  B:=true;
@@ -9282,6 +9404,7 @@ begin
   InstallPackageFiles(APackage,[],D,imUnInstall);
   D:=FixPath(APackage.Dictionary.ReplaceStrings(Defaults.UnitInstallDir), True)+APackage.GetPackageUnitInstallDir(Defaults.CPU,Defaults.OS, Defaults.SubTarget);
   InstallPackageFiles(APackage,[ttUnit, ttImplicitUnit],D, imUnInstall);
+  SysDeleteFile(IncludeTrailingPathDelimiter(D)+PackageFpcFile);
   SysDeleteDirectory(D);
 
   // Unit (dependency) configuration
@@ -9494,6 +9617,7 @@ begin
       end
     else
       Clean(APackage, Defaults.CompileTarget);
+    CleanDocumentation(APackage);
     DoAfterClean(Apackage);
   Finally
     log(vlInfo, SInfoCleanPackagecomplete, [APackage.Name]);
@@ -9526,6 +9650,8 @@ begin
         DirectoryList.Clear;
         if DirectoryExists(APackage.GetBinOutputDir(aTarget)) then
           DirectoryList.Add(APackage.GetBinOutputDir(aTarget));
+        if DirectoryExists(APackage.GetExamplesOutputDir(aTarget)) then
+          DirectoryList.Add(APackage.GetExamplesOutputDir(aTarget));
         if DirectoryExists(APackage.GetUnitsOutputDir(aTarget)) then
           DirectoryList.Add(APackage.GetUnitsOutputDir(aTarget));
         CmdRemoveDirs(DirectoryList);
@@ -9593,6 +9719,145 @@ begin
 end;
 
 
+procedure TBuildEngine.CleanDocumentation(APackage: TPackage);
+
+var
+  lFiles,lDirs : TStringList;
+  lFormat : TFPDocFormat;
+  lName : String;
+  I : Integer;
+  lHasDoc : Boolean;
+
+begin
+  lHasDoc:=False;
+  for I:=0 to APackage.Targets.Count-1 do
+    if APackage.Targets.TargetItems[I].TargetType=ttFPDoc then
+      lHasDoc:=True;
+  if not lHasDoc then
+    Exit;
+  lDirs:=nil;
+  lFiles:=TStringList.Create;
+  try
+    lDirs:=TStringList.Create;
+    for lFormat in APackage.FPDocFormat do
+      begin
+      lName:=GetFPDocOutputName(APackage,lFormat);
+      if SysDirectoryExists(lName) then
+        lDirs.Add(lName)
+      else if SysFileExists(lName) then
+        lFiles.Add(lName);
+      end;
+    CmdDeleteFiles(lFiles);
+    CmdRemoveTrees(lDirs);
+    lDirs.Clear;
+    if IsDirectoryEmpty(ExcludeTrailingPathDelimiter(Defaults.FPDocOutputDir)) then
+      begin
+      lDirs.Add(ExcludeTrailingPathDelimiter(Defaults.FPDocOutputDir));
+      CmdRemoveDirs(lDirs);
+      end;
+  finally
+    lDirs.Free;
+    lFiles.Free;
+  end;
+end;
+
+
+function TBuildEngine.GetFPDocOutputName(APackage: TPackage; AFormat: TFPDocFormat): String;
+
+begin
+  Result:=Defaults.FPDocOutputDir+APackage.Name;
+  case AFormat of
+    ffHtml      : ;
+    ffHtm       : Result:=Result+'-htm';
+    ffXHtml     : Result:=Result+'-xhtml';
+    ffLaTex     : Result:=Result+'.tex';
+    ffXMLStruct : Result:=Result+'-xml';
+    ffChm       : Result:=Result+'.chm';
+  end;
+end;
+
+
+procedure TBuildEngine.Documentation(APackage: TPackage);
+
+const
+  FormatNames : array[TFPDocFormat] of String = ('html','htm','xhtml','latex','xml-struct','chm');
+
+var
+  lArgs,lRunArgs,lOpts : TStringList;
+  lTarget : TTarget;
+  lDep : TDependency;
+  lFormat : TFPDocFormat;
+  lCmd,lName,lValue : String;
+  I,J : Integer;
+
+begin
+  lOpts:=nil;
+  lRunArgs:=nil;
+  lArgs:=TStringList.Create;
+  try
+    for I:=0 to APackage.Targets.Count-1 do
+      begin
+      lTarget:=APackage.Targets.TargetItems[I];
+      if lTarget.TargetType<>ttFPDoc then
+        continue;
+      for J:=0 to lTarget.Dependencies.Count-1 do
+        begin
+        lDep:=lTarget.Dependencies[J];
+        if lDep.DependencyType=depUnit then
+          lArgs.Add('--input='+lDep.Value);
+        end;
+      lArgs.Add('--input='+lTarget.Directory+lTarget.Name+lTarget.Extension);
+      if lTarget.XML<>'' then
+        lArgs.Add('--descr='+lTarget.XML);
+      end;
+    if (lArgs.Count=0) or (APackage.FPDocFormat=[]) then
+      Exit;
+    Log(vlInfo,SInfoDocumentingPackage,[APackage.Name]);
+    lArgs.Add('--package='+APackage.Name);
+    if Defaults.FPDocOptions<>'' then
+      begin
+      lOpts:=TStringList.Create;
+      lOpts.LoadFromFile(Defaults.FPDocOptions);
+      for I:=0 to lOpts.Count-1 do
+        begin
+        lOpts.GetNameValue(I,lName,lValue);
+        if (lName='') or SameText(lValue,'false') then
+          continue;
+        if (lValue='') or SameText(lValue,'true') then
+          lArgs.Add('--'+lName)
+        else
+          lArgs.Add('--'+lName+'='+lValue);
+        end;
+      end;
+    lCmd:=ExeSearch('fpdoc',{$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.GetEnvironmentvariable('PATH'));
+    if lCmd='' then
+      lCmd:='fpdoc';
+    lRunArgs:=TStringList.Create;
+    if APackage.Directory<>'' then
+      EnterDir(APackage.Directory);
+    try
+      if not ListMode then
+        ForceDirectories(Defaults.FPDocOutputDir);
+      for lFormat in APackage.FPDocFormat do
+        begin
+        lRunArgs.Clear;
+        lRunArgs.Add('--format='+FormatNames[lFormat]);
+        lRunArgs.Add('--output='+GetFPDocOutputName(APackage,lFormat));
+        lRunArgs.AddStrings(lArgs);
+        ExecuteCommand(lCmd,lRunArgs);
+        end;
+    finally
+      if APackage.Directory<>'' then
+        EnterDir('');
+    end;
+  finally
+    lRunArgs.Free;
+    lOpts.Free;
+    lArgs.Free;
+  end;
+end;
+
+
 procedure TBuildEngine.PkgList(PkgList: TStrings; APackage: TPackage);
 begin
   Log(vlInfo, Format(SInfoPkgListPackage,[APackage.Name]));
@@ -9627,10 +9892,57 @@ Var
   ErrorMessage: string;
   NotifyThreadWaiting : PRTLEvent;
   Threads : array of TCompileWorkerThread;
+  lPending : Integer;
 {$endif NO_THREADING}
   P : TPackage;
 
 {$ifndef NO_THREADING}
+  // True if a worker thread has not yet reported back
+  function AnyThreadBusy: Boolean;
+
+  var
+    lThr: Integer;
+
+  begin
+    Result:=False;
+    for lThr:=0 to Length(Threads)-1 do
+      if Assigned(Threads[lThr]) and not Threads[lThr].Done then
+        Exit(True);
+  end;
+
+
+  // The number of packages that are neither compiled nor skipped
+  function PendingCount: Integer;
+
+  var
+    lIdx: Integer;
+
+  begin
+    Result:=0;
+    for lIdx:=0 to Packages.Count-1 do
+      if Packages.PackageItems[lIdx].State=tsNeutral then
+        Inc(Result);
+  end;
+
+
+  // Comma-separated names of the packages that are neither compiled nor skipped
+  function PendingNames: String;
+
+  var
+    lIdx: Integer;
+
+  begin
+    Result:='';
+    for lIdx:=0 to Packages.Count-1 do
+      if Packages.PackageItems[lIdx].State=tsNeutral then
+        begin
+        if Result<>'' then
+          Result:=Result+', ';
+        Result:=Result+Packages.PackageItems[lIdx].Name;
+        end;
+  end;
+
+
   procedure ProcessThreadResult(ATHread: TCompileWorkerThread);
   var
     StartI: integer;
@@ -9745,10 +10057,23 @@ begin
           // When a thread notifies this thread that it is ready, loop on all
           // threads to check their state and if possible assign a new package
           // to them to compile.
+          // With all threads idle, scan again as long as a scan skips packages.
+          lPending:=-1;
           while not Finished do
             begin
-              RTLeventWaitFor(NotifyThreadWaiting);
-              RTLeventResetEvent(NotifyThreadWaiting);
+              if AnyThreadBusy then
+                begin
+                RTLeventWaitFor(NotifyThreadWaiting);
+                RTLeventResetEvent(NotifyThreadWaiting);
+                end
+              else if PendingCount=lPending then
+                begin
+                ErrorMessage:=Format(SErrPackagesNotReady,[PendingNames]);
+                ErrorState:=true;
+                Finished:=true;
+                Break;
+                end;
+              lPending:=PendingCount;
               for Thr:=0 to Defaults.ThreadsAmount-1 do
                 if assigned(Threads[Thr]) and not Finished then
                   ProcessThreadResult(Threads[Thr]);
@@ -9795,11 +10120,31 @@ begin
 end;
 
 
+procedure TBuildEngine.CompileBeforeInstall(Packages: TPackages);
+
+Var
+  I : Integer;
+  P : TPackage;
+
+begin
+  For I:=0 to Packages.Count-1 do
+    begin
+      P:=Packages.PackageItems[i];
+      If PackageOK(P) and not (P.State in [tsCompiled,tsNoCompile]) then
+        begin
+          Compile(Packages);
+          Exit;
+        end;
+    end;
+end;
+
+
 procedure TBuildEngine.Install(Packages: TPackages);
 Var
   I : Integer;
   P : TPackage;
 begin
+  CompileBeforeInstall(Packages);
   NotifyEventCollection.CallEvents(neaBeforeInstall, Self);
   For I:=0 to Packages.Count-1 do
     begin
@@ -9820,10 +10165,15 @@ procedure TBuildEngine.ZipInstall(Packages: TPackages);
 var
   I : Integer;
   P : TPackage;
+  lOldUnixPaths : Boolean;
 
 begin
+  CompileBeforeInstall(Packages);
   NotifyEventCollection.CallEvents(neaBeforeInstall, Self);
 
+  { An archive has the directory layout of the target OS, not of the build OS }
+  lOldUnixPaths:=Defaults.UnixPaths;
+  Defaults.UnixPaths:=Defaults.OS in AllUnixOSes;
   if Defaults.UnixPaths then
     Defaults.IntSetBaseInstallDir('lib/fpc/' + Defaults.FCompilerVersion+ '/')
   else
@@ -9843,6 +10193,7 @@ begin
       end;
   finally
     FinishArchive(P);
+    Defaults.UnixPaths:=lOldUnixPaths;
   end;
 
   NotifyEventCollection.CallEvents(neaAfterInstall, Self);
@@ -10042,6 +10393,24 @@ begin
     Lopts.Free;
   end;
 end;
+
+procedure TBuildEngine.Documentation(Packages: TPackages);
+
+var
+  I : Integer;
+  P : TPackage;
+
+begin
+  NotifyEventCollection.CallEvents(neaBeforeDoc, Self);
+  for I:=0 to Packages.Count-1 do
+    begin
+    P:=Packages.PackageItems[I];
+    if PackageOK(P) then
+      Documentation(P);
+    end;
+  NotifyEventCollection.CallEvents(neaAfterDoc, Self);
+end;
+
 
 procedure TBuildEngine.Clean(Packages: TPackages; AllTargets: boolean);
 Var

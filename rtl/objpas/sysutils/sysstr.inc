@@ -91,39 +91,11 @@ begin
   Result:=AnsiChar(B) in LeadBytes;
 end;
 
-Function InternalChangeCase(Const S : AnsiString; const Chars: TSysCharSet; const Adjustment: Longint): AnsiString;
-  var
-    i : Integer;
-    P : PAnsiChar;
-    Unique : Boolean;
-  begin
-    Result := S;
-    if Result='' then
-      exit;
-    Unique:=false;
-    P:=PAnsiChar(Result);
-    for i:=1 to Length(Result) do
-      begin
-        if CharInSet(P^,Chars) then
-          begin
-            if not Unique then
-              begin
-                UniqueString(Result);
-                p:=@Result[i];
-                Unique:=true;
-              end;
-            P^:=AnsiChar(Ord(P^)+Adjustment);
-          end;
-        Inc(P);
-      end;
-  end;
-
-
 {   UpperCase returns a copy of S where all lowercase characters ( from a to z )
     have been converted to uppercase   }
 Function UpperCase(Const S : AnsiString) : AnsiString;
   begin
-    Result:=InternalChangeCase(S,['a'..'z'],-32);
+    Result:=System.UpCase(S);
   end;
 
 
@@ -139,7 +111,7 @@ function UpperCase(const s: ansistring; LocaleOptions: TLocaleOptions): ansistri
     have been converted to lowercase  }
 Function Lowercase(Const S : AnsiString) : AnsiString;
   begin
-    Result:=InternalChangeCase(S,['A'..'Z'],32);
+    Result:=System.LowerCase(S);
   end;
 
 
@@ -1178,6 +1150,27 @@ begin
    feInvalidArgIndex : raise EConvertError.Createfmt(SInvalidArgIndex,[s]);
  end;
 end;
+
+function CodePointDisplayWidth(const aText: UnicodeString; aMaxWidth: SizeInt; out aWidth: SizeInt): SizeInt;
+
+var
+  lLen : SizeInt;
+
+begin
+  Result:=0;
+  aWidth:=0;
+  lLen:=Length(aText);
+  while (Result<lLen) and ((aMaxWidth<0) or (aWidth<aMaxWidth)) do
+    begin
+    if (aText[Result+1]>=#$D800) and (aText[Result+1]<=#$DBFF) and (Result+1<lLen)
+       and (aText[Result+2]>=#$DC00) and (aText[Result+2]<=#$DFFF) then
+      Inc(Result,2)
+    else
+      Inc(Result);
+    Inc(aWidth);
+    end;
+end;
+
 
 { we've no templates, but with includes we can simulate this :) }
 
@@ -2396,7 +2389,7 @@ begin
   case ValueType of
     fvExtended:
       if Precision>17 then
-        // 19 significant digits, the size of TFloatRec.Digits
+        // 19 significant digits
         Str(Extended(Value):27, Buffer)
       else
         Str(Extended(Value):25, Buffer);

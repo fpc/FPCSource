@@ -1824,7 +1824,7 @@ begin
   liCache.Put(lCacheAddr, func, source, line);
   Unlock(LiCacheLock);
 {$endif has_LineInfoCache}
-  LookupLineInfo:=true;
+  LookupLineInfo:=(func <> '') or (source <> '') or (line <> 0);
 end;
 
 
@@ -1867,7 +1867,9 @@ begin
   Success:=LookupLineInfo(CallSiteAddress(codeptruint(addr)), func, source, line);
   { create string }
   DwarfBackTraceStr :='  $' + HexStr(addr);
-  if Success then
+  if not Success then
+    DwarfBackTraceStr := SysBackTraceStr(addr)
+  else
   begin
     if func<>'' then
       DwarfBackTraceStr := DwarfBackTraceStr + '  ' + func;

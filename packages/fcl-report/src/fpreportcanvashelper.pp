@@ -41,6 +41,7 @@ Type
     procedure RenderShapeLine(lpt1: TFPReportPoint; const AOrientation: TFPReportOrientation; const ALayout: TFPReportLayout);
     procedure RenderShapeRect(const lpt1: TFPReportPoint; const ALayout: TFPReportLayout);
     procedure RenderShapeTriangle(Alpt: TFPReportPoint; const AOrientation: TFPReportOrientation; const ALayout: TFPReportLayout);
+    procedure RenderShapeRoundedRect(const lpt1: TFPReportPoint; const ARadius: TFPReportUnits; const ALayout: TFPReportLayout);
   public
     constructor Create(aCanvas : TFPCustomCanvas; ADPI : Integer);
     procedure RenderImage(aRect: TFPReportRect; var AImage: TFPCustomImage); overload;
@@ -48,6 +49,7 @@ Type
     procedure RenderImage(const lpt1: TFPReportPoint; const AImage: TFPReportCustomImage);overload;
     procedure RenderCheckbox(const lPt: TFPReportPoint; const ACheckbox: TFPReportCustomCheckbox);
     function CoordToPoint(const APos: TFPReportPoint; const AHOffset: TFPReportUnits = 0; const AVOffset: TFPReportUnits = 0): TPoint;
+    // Pixel rectangle of AWidth x AHeight at APos, in the RectangleMode of Canvas
     function CoordToRect(const APos: TFPReportPoint; const AWidth: TFPReportUnits = 0; const AHeight: TFPReportUnits = 0): TRect;
     function mmToPixels(const AValue: TFPReportUnits): Integer;
     class function ColorToRGBTriple(const AColor: UInt32): TFPColor;
@@ -88,8 +90,14 @@ function TFPReportCanvasHelper.CoordToRect(const APos: TFPReportPoint;
 begin
   Result.Left:=mmToPixels(APos.Left);
   Result.Top:=mmToPixels(APos.Top);
-  Result.Right:=mmToPixels(APos.Left+AWidth)-1;
-  Result.Bottom:=mmToPixels(APos.Top+AHeight)-1;
+  Result.Right:=mmToPixels(APos.Left+AWidth);
+  Result.Bottom:=mmToPixels(APos.Top+AHeight);
+  // Right and Bottom are the last painted pixel unless the canvas excludes them
+  if not (Assigned(FCanvas) and (FCanvas.RectangleMode=rmExclude)) then
+    begin
+    Dec(Result.Right);
+    Dec(Result.Bottom);
+    end;
 end;
 
 function TFPReportCanvasHelper.CoordToPoint(const APos: TFPReportPoint;
@@ -153,6 +161,7 @@ begin
     stLine: RenderShapeLine(lpt1,TFPReportShape(AShape).Orientation, AShape.RTLayout);
     stSquare: RenderShapeRect(lpt1,AShape.RTLayout);
     stTriangle: RenderShapeTriangle(lpt1,TFPReportShape(AShape).Orientation, AShape.RTLayout);
+    stRoundedRect: RenderShapeRoundedRect(lpt1,TFPReportShape(AShape).CornerRadius, AShape.RTLayout);
   end;
 end;
 
@@ -276,6 +285,18 @@ begin
   { PDF origin coordinate is Bottom-Left, and Report Layout is Top-Left }
   P.Top := lPt1.Top + ldy;
   Canvas.rectangle(CoordToRect(P,lw,Lw));
+end;
+
+procedure TFPReportCanvasHelper.RenderShapeRoundedRect(const lpt1: TFPReportPoint;
+  const ARadius: TFPReportUnits; const ALayout: TFPReportLayout);
+
+var
+  lDiameter: Integer;
+
+begin
+  lDiameter:=2*mmToPixels(Max(0,Min(ARadius,Min(ALayout.Width,ALayout.Height)/2)));
+  Canvas.Brush.Style:=bsClear;
+  Canvas.RoundRect(CoordToRect(lpt1,ALayout.Width,ALayout.Height),lDiameter,lDiameter);
 end;
 
 procedure TFPReportCanvasHelper.RenderShapeTriangle(Alpt: TFPReportPoint;

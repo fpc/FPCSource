@@ -1,84 +1,113 @@
+{ The categories of the RTTI directive apply in whatever order they are
+  written, an empty one included. }
 program trtti28;
 
-{ TRttiType.GetPropertiesInDeclOrder must list all properties in declared order }
-
-{$IFDEF DCC}
-  {$APPTYPE CONSOLE}
-{$ELSE}
-  {$mode objfpc}{$H+}
-  {$modeswitch arrayoperators}
-{$ENDIF}
+{$mode delphi}
 
 uses
-  Classes, SysUtils, TypInfo, Rtti;
+  typinfo;
 
 type
-  TProp = record
-    Name: string;
-    Default: Integer;
+{$RTTI EXPLICIT METHODS([]) PROPERTIES([vcPublic]) FIELDS([vcPublic])}
+  TA = class
+  public
+    F: LongInt;
+    procedure M;
+    property P: LongInt read F;
   end;
-  TProps = array of TProp;
-  {$IFDEF DCC}
-  TRttiPropertyArray = TArray<TRttiProperty>;
-  {$ENDIF}
-
-  { TMyObject1 }
-
-  TMyObject1 = class(TPersistent)
-  private
-    FInt: integer;
-  published
-    property PublicInt: integer read FInt default 1;
-    property PublicInt2: integer read FInt default 2;
+{$RTTI EXPLICIT PROPERTIES([vcPublic]) FIELDS([vcPublic]) METHODS([])}
+  TB = class
+  public
+    F: LongInt;
+    procedure M;
+    property P: LongInt read F;
+  end;
+{$RTTI EXPLICIT FIELDS([vcPublic]) METHODS([]) PROPERTIES([vcPublic])}
+  TC = class
+  public
+    F: LongInt;
+    procedure M;
+    property P: LongInt read F;
+  end;
+{$RTTI EXPLICIT METHODS([]) FIELDS([vcPublic]) PROPERTIES([vcPublic])}
+  TD = class
+  public
+    F: LongInt;
+    procedure M;
+    property P: LongInt read F;
+  end;
+{$RTTI EXPLICIT FIELDS([vcPublic]) PROPERTIES([vcPublic]) METHODS([])}
+  TE = class
+  public
+    F: LongInt;
+    procedure M;
+    property P: LongInt read F;
+  end;
+{$RTTI EXPLICIT PROPERTIES([vcPublic]) METHODS([]) FIELDS([vcPublic])}
+  TF = class
+  public
+    F: LongInt;
+    procedure M;
+    property P: LongInt read F;
+  end;
+{$RTTI EXPLICIT FIELDS([]) METHODS([vcPublic]) PROPERTIES([])}
+  TG = class
+  public
+    F: LongInt;
+    procedure M;
+    property P: LongInt read F;
+  end;
+{$RTTI EXPLICIT FIELDS([])}
+  TH = class
+  public
+    F: LongInt;
+    procedure M;
+    property P: LongInt read F;
   end;
 
-  TMyObject2 = class(TMyObject1)
-  published
-    property PublicInt2 default 3;
-    property PublicInt default 4;
-  end;
+procedure TA.M; begin end;
+procedure TB.M; begin end;
+procedure TC.M; begin end;
+procedure TD.M; begin end;
+procedure TE.M; begin end;
+procedure TF.M; begin end;
+procedure TG.M; begin end;
+procedure TH.M; begin end;
 
-procedure GetProps(const aClass: TClass; out Props: TProps);
 var
-  fContext: TRttiContext;
-  fType: TRttiType;
-  xProp: TRttiProperty;
-  xProps: TRttiPropertyArray;
-  I: Integer;
-  P: TProp;
-begin
-  Props := nil;
-  fContext := TRttiContext.Create;
-  fType := fContext.GetType(aClass);
+  gErrors: LongInt = 0;
 
-  xProps := fType.GetPropertiesInDeclOrder;
-  for I := 0 to High(xProps) do
-  begin
-    xProp := xProps[I];
-    if (xProp.Visibility=mvPublished) and (xProp.PropertyType.IsOrdinal) then
+procedure Check(const aWhat: string; aClass: TClass; aFields, aMethods, aProps: LongInt);
+var
+  lFields: PExtendedFieldInfoTable;
+  lMethods: PExtendedMethodInfoTable;
+  lProps: PPropListEx;
+  lF, lM, lP: LongInt;
+begin
+  lF := GetFieldList(aClass, lFields, [vcPublic], False);
+  lM := GetMethodList(aClass.ClassInfo, lMethods, [vcPublic], False);
+  lP := GetPropListEx(aClass, lProps, [vcPublic]);
+  if lF > 0 then FreeMem(lFields);
+  if lM > 0 then FreeMem(lMethods);
+  if lP > 0 then FreeMem(lProps);
+  writeln(aWhat, ': fields ', lF, ', methods ', lM, ', properties ', lP);
+  if (lF <> aFields) or (lM <> aMethods) or (lP <> aProps) then
     begin
-      P.Name := xProp.Name;
-      P.Default := (xProp{$IFDEF DCC} as TRttiInstanceProperty{$ENDIF}).Default;
-      Props := Props + [P];
+      writeln('  expected fields ', aFields, ', methods ', aMethods, ', properties ', aProps);
+      Inc(gErrors);
     end;
-  end;
-end;
-
-
-function DefaultsToString(const aClass: TClass): string;
-var
-  Props: TProps;
-  P: TProp;
-begin
-  Result := '';
-  GetProps(aClass, Props);
-  for P in Props do
-    Result := Result + IntToStr(P.Default);
 end;
 
 begin
-  if DefaultsToString(TMyObject1)<>'12' then
+  Check('METHODS([]) PROPERTIES FIELDS', TA, 1, 0, 1);
+  Check('PROPERTIES FIELDS METHODS([])', TB, 1, 0, 1);
+  Check('FIELDS METHODS([]) PROPERTIES', TC, 1, 0, 1);
+  Check('METHODS([]) FIELDS PROPERTIES', TD, 1, 0, 1);
+  Check('FIELDS PROPERTIES METHODS([])', TE, 1, 0, 1);
+  Check('PROPERTIES METHODS([]) FIELDS', TF, 1, 0, 1);
+  Check('FIELDS([]) METHODS PROPERTIES([])', TG, 0, 1, 0);
+  Check('FIELDS([]) alone', TH, 0, 0, 0);
+  if gErrors <> 0 then
     Halt(1);
-  if DefaultsToString(TMyObject2)<>'1234' then
-    Halt(2);
+  writeln('ok');
 end.

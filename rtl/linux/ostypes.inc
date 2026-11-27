@@ -31,6 +31,7 @@ CONST
     UTSNAME_DOMAIN_LENGTH    = UTSNAME_LENGTH;
     {$endif}
 
+   FD_CLOEXEC	   = 1;
    FD_MAXFDSET     = 1024;
    BITSINWORD      = 8*sizeof(cuLong);
    wordsinsigset   = SIG_MAXSIG DIV BITSINWORD;         // words in sigset_t
@@ -305,6 +306,7 @@ CONST
     O_DIRECTORY =   $10000;
     O_NOFOLLOW =    $20000;
     O_DIRECT  =    $100000;
+    O_CLOEXEC =    $400000;
 {$else : not (cpusparc or cpusparc64)}
 {$ifdef cpumips}
     O_CREAT   =       $100;
@@ -331,6 +333,7 @@ CONST
     O_DIRECTORY =   $10000;
     O_NOFOLLOW =    $20000;
 {$endif not cpumips}
+    O_CLOEXEC =     $80000;
 {$endif not (cpusparc or cpusparc64)}
 
     AT_FDCWD = -100;
@@ -492,6 +495,20 @@ type
 
   tcpu_set_t = cpu_set_t;
   pcpu_set_t = ^tcpu_set_t;
+
+  { setitimer/getitimer }
+  itimerval = record
+    it_interval : timeval;      { period, 0 for a one-shot timer }
+    it_value    : timeval;      { time until the next expiration, 0 disarms }
+  end;
+  TItimerVal = itimerval;
+  PItimerVal = ^itimerval;
+
+const
+  ITIMER_REAL    = 0;           { real time, SIGALRM }
+  ITIMER_VIRTUAL = 1;           { process user time, SIGVTALRM }
+  ITIMER_PROF    = 2;           { process user and system time, SIGPROF }
+{$define FPC_HAS_ITIMER}
 
 {$if defined(cpupowerpc)}
 const

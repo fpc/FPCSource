@@ -97,6 +97,12 @@ const
 
 Function AddDisk(const path:string) : Byte;
 
+{$ifdef darwin}
+var
+  // GetAppConfigDir and GetAppConfigFile use ~/Library/Application Support and /Library/Application Support when True.
+  UseDarwinAppSupportDir : Boolean = False;
+{$endif darwin}
+
 { the following is Kylix compatibility stuff, it should be moved to a
   special compatibility unit (FK) }
   const
@@ -527,7 +533,18 @@ Function FileCreate (Const FileName : RawByteString; ShareMode : Longint; Rights
 
 Var
   fd: Longint;
+  SystemFileName: RawByteString;
 begin
+  if (ShareMode and fmExclusive)<>0 then
+    begin
+    SystemFileName:=ToSingleByteFileSystemEncodedFileName(FileName);
+    repeat
+      Result:=fpOpen(pointer(SystemFileName),O_RdWr or O_Creat or O_Excl,Rights);
+    until (Result<>-1) or (fpgeterrno<>ESysEINTR);
+    if (Result>=0) and ((ShareMode and fmShareNoLocking)=0) then
+      Result:=DoFileLocking(Result,ShareMode);
+    Exit;
+    end;
   { if the file already exists and we can't open it using the requested
     ShareMode (e.g. exclusive sharing), exit immediately so that we don't
     first empty the file and then check whether we can lock this new file
@@ -805,8 +822,8 @@ begin
 end;
 
 
-{ assumes that pattern and name have the same code page }
-Function FNMatch(const Pattern,Name:string):Boolean;
+{ assumes that pattern and name have the same code page; aCaseInsensitive compares AnsiLowerCase of both }
+Function FNMatch(const Pattern,Name:string; aCaseInsensitive: Boolean):Boolean;
 Var
   LenPat,LenName : longint;
 
@@ -995,6 +1012,8 @@ Var
   end;
 
 Begin {start FNMatch}
+  if aCaseInsensitive then
+    Exit(FNMatch(AnsiLowerCase(Pattern),AnsiLowerCase(Name),false));
   LenPat:=Length(Pattern);
   LenName:=Length(Name);
   FNMatch:=DoFNMatch(1,1);
@@ -1008,6 +1027,7 @@ Type
     SearchSpec : RawbyteString;
     SearchType : Byte;        {0=normal, 1=open will close, 2=only 1 file}
     SearchAttr : Longint;     {attribute we are searching for}
+    CaseInsensitive : Boolean; {match names case-insensitively}
   End;
   PUnixFindData = ^TUnixFindData;
 
@@ -1132,7 +1152,7 @@ Begin
      Else
       Begin
         SetCodePage(FName,DefaultFileSystemCodePage,false);
-        If FNMatch(SName,FName) Then
+        If FNMatch(SName,FName,UnixFindData^.CaseInsensitive) Then
          Begin
            Found:=FindGetFileInfo(Copy(UnixFindData^.SearchSpec,1,UnixFindData^.NamePos)+FName,Rslt,Name);
            if Found then
@@ -1178,6 +1198,14 @@ Begin
     UnixFindData^.NamePos := Length(UnixFindData^.SearchSpec);
     while (UnixFindData^.NamePos>0) and (UnixFindData^.SearchSpec[UnixFindData^.NamePos]<>'/') do
       dec(UnixFindData^.NamePos);
+    UnixFindData^.CaseInsensitive:=not FileNameCaseSensitive;
+{$IF defined(DARWIN)}
+    if not UnixFindData^.CaseInsensitive then
+      if UnixFindData^.NamePos=0 then
+        UnixFindData^.CaseInsensitive:=not IsFileNameCaseSensitive(RawByteString('.'))
+      else
+        UnixFindData^.CaseInsensitive:=not IsFileNameCaseSensitive(Copy(UnixFindData^.SearchSpec,1,UnixFindData^.NamePos));
+{$ENDIF}
     Result:=InternalFindNext(Rslt,Name);
     end;
   If (Result<>0) then
@@ -1798,13 +1826,37 @@ end;
 
 {$endif android}
 
-Function GetAppConfigDir(Global : Boolean) : String;
+// The base directory of GetAppConfigDir and GetAppConfigFile, ending with PathDelim.
+Function AppConfigBaseDir(Global : Boolean) : String;
 
 begin
+{$ifdef darwin}
+  if UseDarwinAppSupportDir then
+    begin
+    if Global then
+      Result:='/Library/Application Support/'
+    else
+      begin
+      Result:=GetEnvironmentVariable('XDG_CONFIG_HOME');
+      if Result='' then
+        Result:=GetHomeDir+'Library/Application Support/'
+      else
+        Result:=IncludeTrailingPathDelimiter(Result);
+      end;
+    exit;
+    end;
+{$endif darwin}
   If Global then
     Result:=IncludeTrailingPathDelimiter(SysConfigDir)
   else
     Result:=IncludeTrailingPathDelimiter(XdgConfigHome);
+end;
+
+
+Function GetAppConfigDir(Global : Boolean) : String;
+
+begin
+  Result:=AppConfigBaseDir(Global);
 {$ifdef android}
   if _HasPackageDataDir then
     exit;
@@ -1817,10 +1869,7 @@ end;
 Function GetAppConfigFile(Global : Boolean; SubDir : Boolean) : String;
 
 begin
-  If Global then
-    Result:=IncludeTrailingPathDelimiter(SysConfigDir)
-  else
-    Result:=IncludeTrailingPathDelimiter(XdgConfigHome);
+  Result:=AppConfigBaseDir(Global);
 {$ifdef android}
   if _HasPackageDataDir then
     begin

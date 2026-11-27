@@ -701,29 +701,30 @@ begin
   vli_set(X1, t7);
 end;
 
-procedure EccPointMult(out Output: TEccPoint; const Point: TEccPoint; Scalar: TVLI; InitialZ: PVLI);
+// Output = Scalar * Point for Scalar in [2, n-3]. The number of ladder steps does not depend on the value of Scalar.
+procedure EccPointLadder(out Output: TEccPoint; const Point: TEccPoint; const Scalar: TVLI; InitialZ: PVLI);
 var
   Rx, Ry: array[0..1] of TVLI;
+  Regular: array[0..1] of TVLI;
+  K: PVLI;
   z: TVLI;
   i, nb: Integer;
 begin
+  // Scalar + n or Scalar + 2n, whichever has bit 256 set: same product, fixed bit length
+  nb := vli_add(Regular[0], Scalar, Curve_N_32);
+  vli_add(Regular[1], Regular[0], Curve_N_32);
+  K := @Regular[1-nb];
   // R0 and R1
   vli_set(Rx[1], Point.x);
   vli_set(Ry[1], Point.y);
   XYcZ_initial_double(Rx[1], Ry[1], Rx[0], Ry[0], InitialZ);
-  for I := vli_numBits(Scalar)-2 downto 1 do
+  for I := ECC_BYTES*8-1 downto 1 do
   begin
-    if vli_testBit(Scalar, i) then
-      nb := 0
-    else
-      nb := 1;
+    nb := 1-Ord(vli_testBit(K^, i));
     XYcZ_addC(Rx[1-nb], Ry[1-nb], Rx[nb], Ry[nb]);
     XYcZ_add(Rx[nb], Ry[nb], Rx[1-nb], Ry[1-nb]);
   end;
-  if vli_testBit(Scalar, 0) then
-    nb := 0
-  else
-    nb := 1;
+  nb := 1-Ord(vli_testBit(K^, 0));
   XYcZ_addC(Rx[1-nb], Ry[1-nb], Rx[nb], Ry[nb]);
   // Find final 1/Z value.
   vli_modSub(z, Rx[1], Rx[0], Curve_P_32);  // X1 - X0
@@ -737,6 +738,45 @@ begin
   apply_z(Rx[0], Ry[0], z);
   vli_set(Output.x, Rx[0]);
   vli_set(Output.y, Ry[0]);
+end;
+
+
+// True when VLI equals the small number Value.
+function vli_isSmall(const VLI: TVLI; Value: UInt64): Boolean;
+var
+  I: Integer;
+begin
+  Result := VLI[0] = Value;
+  for I := 1 to NUM_ECC_DIGITS-1 do
+    Result := Result and (VLI[I] = 0);
+end;
+
+
+// Output = Scalar * Point; Scalar is used modulo n.
+procedure EccPointMult(out Output: TEccPoint; const Point: TEccPoint; const Scalar: TVLI; InitialZ: PVLI);
+var
+  K, NegK, Two: TVLI;
+begin
+  vli_set(K, Scalar);
+  if vli_cmp(Curve_N_32, K) <> 1 then
+    vli_sub(K, K, Curve_N_32);
+  vli_sub(NegK, Curve_N_32, K);
+  // 1, n-1 and n-2 reach the point at infinity inside the ladder
+  if vli_isSmall(K, 1) then
+    Output := Point
+  else if vli_isSmall(NegK, 1) or vli_isSmall(NegK, 2) then
+  begin
+    if vli_isSmall(NegK, 1) then
+      Output := Point
+    else
+    begin
+      vli_clear(Two);
+      Two[0] := 2;
+      EccPointLadder(Output, Point, Two, InitialZ);
+    end;
+    vli_sub(Output.y, Curve_P_32, Output.y);
+  end else
+    EccPointLadder(Output, Point, K, InitialZ);
 end;
 
 procedure EccBytes2Native(out Native: TVLI; Bytes: PByteBuffer);
@@ -807,23 +847,53 @@ begin
   Compressed^[0] := 2 + (PublicKey^[ECC_BYTES*2-1] and $01); // 2 + (9 and 1) -> 2 + 1 -> 3
 end;
 
-procedure EccPointDecompress(out Point: TEccPoint; Compressed: PByteBuffer);
+// Rhs = x^3 - 3x + b (mod p), for X < p.
+procedure EccCurveRHS(out Rhs: TVLI; const X: TVLI);
 var
   _3: TVLI;
 begin
   vli_clear(_3);
   _3[0] := 3; // -a = 3
+  vli_modSquare_fast(Rhs, X);                     // x^2
+  vli_modSub(Rhs, Rhs, _3, Curve_P_32);           // x^2 - 3
+  vli_modMult_fast(Rhs, Rhs, X);                  // x^3 - 3x
+  vli_modAdd(Rhs, Rhs, Curve_B_32, Curve_P_32);   // x^3 - 3x + b
+end;
+
+// True when x < p, y < p and y^2 = x^3 - 3x + b (mod p).
+function EccPointIsOnCurve(const Point: TEccPoint): Boolean;
+var
+  Rhs, Y2: TVLI;
+begin
+  Result := False;
+  if (vli_cmp(Curve_P_32, Point.x) <> 1) or (vli_cmp(Curve_P_32, Point.y) <> 1) then
+    Exit;
+  EccCurveRHS(Rhs, Point.x);
+  vli_modSquare_fast(Y2, Point.y);
+  Result := vli_cmp(Y2, Rhs) = 0;
+end;
+
+// Point from a compressed public key. False when the prefix is not 02 or 03 or there is no curve point with this x.
+function EccPointDecompress(out Point: TEccPoint; Compressed: PByteBuffer): Boolean;
+begin
+  Result := False;
+  vli_clear(Point.x);
+  vli_clear(Point.y);
+  if not (Compressed^[0] in [2, 3]) then
+    Exit;
   EccBytes2Native(Point.x, @Compressed[1]);
-  vli_modSquare_fast(Point.y, Point.x);           // y = x^2
-  vli_modSub(Point.y, Point.y, _3, Curve_P_32);          // y = x^2 - 3
-  vli_modMult_fast(Point.y, Point.y, Point.x);           // y = x^3 - 3x
-  vli_modAdd(Point.y, Point.y, Curve_B_32, Curve_P_32);  // y = x^3 - 3x + b
+  if vli_cmp(Curve_P_32, Point.x) <> 1 then
+    Exit;
+  EccCurveRHS(Point.y, Point.x);
   ModSqrt(Point.y);
   if (Point.y[0] and $01) <> (Compressed^[0] and $01) then
     vli_sub(Point.y, Curve_P_32, Point.y);
+  Result := EccPointIsOnCurve(Point);
 end;
 
 function EccImportX963(Input: PByteBuffer; InputLen: Integer; out PublicKey: TEccPublicKey): Boolean; //TLS_1_2
+var
+  Point: TEccPoint;
 begin
   Result := False;
   if Input = nil then
@@ -834,6 +904,10 @@ begin
     Exit;
   if Input^[0] <> 4 then // Check for 4 (Uncompressed)
     Exit;
+  EccBytes2Native(Point.x, @Input[1]);
+  EccBytes2Native(Point.y, @Input[1 + ECC_BYTES]);
+  if not EccPointIsOnCurve(Point) then
+    Exit;
   EccPointCompress(@Input[1], @PublicKey);
   Result := True;
 end;
@@ -841,8 +915,14 @@ end;
 function EccImportX963FromXY(InputX: PByteBuffer; InputXLen: Integer; InputY: PByteBuffer; InputYLen: Integer; out PublicKey: TEccPublicKey): Boolean;
 var
   Compressed: PByteBuffer;
+  Point: TEccPoint;
   I: Integer;
 begin
+  Result := False;
+  EccBytes2Native(Point.x, InputX);
+  EccBytes2Native(Point.y, InputY);
+  if not EccPointIsOnCurve(Point) then
+    Exit;
   Compressed := @PublicKey;
   for I := 0 to ECC_BYTES-1 do
     Compressed^[I+1] := InputX^[I];
@@ -860,7 +940,8 @@ begin
     Exit;
   if OutputLen < 1 + 2*ECC_BYTES then
     Exit;
-  EccPointDecompress(PublicPoint, @PublicKey);
+  if not EccPointDecompress(PublicPoint, @PublicKey) then
+    Exit;
   EccNative2Bytes(@Output[1], PublicPoint.x);
   EccNative2Bytes(@Output[1 + SizeOf(PublicPoint.x)], PublicPoint.y);
   Output^[0] := $04; // Mark as Uncompressed
@@ -880,6 +961,21 @@ begin
   PublicKey[0] := 2 + (PublicPoint.y[0] and $01);
 end;
 
+// Uniform random K in [1, n-1]: values out of range are drawn again. False when no random number is available.
+function EccRandomScalar(out K: TVLI): Boolean;
+var
+  Tries: Integer;
+begin
+  for Tries := 1 to MAX_TRIES do
+  begin
+    if not EccGetRandomNumber(K) then
+      Exit(False);
+    if not vli_isZero(K) and (vli_cmp(Curve_N_32, K) = 1) then
+      Exit(True);
+  end;
+  Result := False;
+end;
+
 function EccMakeKey(out PublicKey: TEccPublicKey; out PrivateKey: TEccPrivateKey): Boolean;
 
 var
@@ -892,14 +988,8 @@ begin
   Tries := 0;
   repeat
     Inc(Tries);
-    if not EccGetRandomNumber(PrivateK) or (Tries >= MAX_TRIES) then
+    if (Tries > MAX_TRIES) or not EccRandomScalar(PrivateK) then
       Exit;
-    if vli_isZero(PrivateK) then
-      Continue;
-    // Make sure the private key is in the range [1, n-1]
-    // For the supported curves, n is always large enough that we only need to subtract once at most
-    if vli_cmp(Curve_N_32, PrivateK) <> 1 then
-      vli_sub(PrivateK, PrivateK, Curve_N_32);
     EccPointMult(PublicPoint, Curve_G_32, PrivateK, nil);
   until not EccPointIsZero(PublicPoint);
   EccNative2Bytes(@PrivateKey, PrivateK);
@@ -920,7 +1010,8 @@ begin
   Result := False;
   if not EccGetRandomNumber(RandomKey) then
     Exit;
-  EccPointDecompress(PublicPoint, @PublicKey);
+  if not EccPointDecompress(PublicPoint, @PublicKey) then
+    Exit;
   EccBytes2Native(PrivateK, @PrivateKey);
   EccPointMult(Product, PublicPoint, PrivateK, @RandomKey);
   EccNative2Bytes(@Secret, Product.x);
@@ -1005,7 +1096,7 @@ end;
 function EcdsaSign(const PrivateKey: TEccPrivateKey; const Hash: TEccHash; out Signature: TSignature): Boolean;
 
 var
-  K, Temp, S: TVLI;
+  K, Blind, Temp, S: TVLI;
   P: TEccPoint;
   Tries: Integer;
 
@@ -1014,24 +1105,24 @@ begin
   Tries := 0;
   repeat
     Inc(Tries);
-    if not EccGetRandomNumber(k) or (Tries >= MAX_TRIES) then
+    if (Tries > MAX_TRIES) or not EccRandomScalar(k) then
       Exit;
-    if vli_isZero(k) then
-      Continue;
-    if vli_cmp(Curve_N_32, k) <> 1 then
-      vli_sub(k, k, Curve_N_32);
     // Temp = k * G
     EccPointMult(P, Curve_G_32, k, nil);
     // r = x1 (mod n)
     if vli_cmp(Curve_N_32, P.x) <> 1 then
       vli_sub(P.x, P.x, Curve_N_32);
   until not vli_isZero(p.x);
+  if not EccRandomScalar(Blind) then
+    Exit;
   EccNative2Bytes(@Signature, P.x);
   EccBytes2Native(Temp, @PrivateKey);
   vli_modMult(S, P.x, Temp, Curve_N_32); // s = r*d
   EccBytes2Native(Temp, @Hash);
   vli_modAdd(S, Temp, S, Curve_N_32); // s = e + r*d
-  vli_modInv(k, k, Curve_N_32); // k = 1 / k
+  vli_modMult(k, k, Blind, Curve_N_32); // k = k*b
+  vli_modInv(k, k, Curve_N_32); // k = 1 / (k*b)
+  vli_modMult(k, k, Blind, Curve_N_32); // k = 1 / k
   vli_modMult(S, S, k, Curve_N_32); // s = (e + r*d) / k
   EccNative2Bytes(@Signature[ECC_BYTES], S);
   Result := True;
@@ -1051,7 +1142,8 @@ var
 
 begin
   Result := False;
-  EccPointDecompress(PublicPoint, @PublicKey);
+  if not EccPointDecompress(PublicPoint, @PublicKey) then
+    Exit;
   EccBytes2Native(l_r, @Signature);
   EccBytes2Native(l_s, @Signature[ECC_BYTES]);
   if vli_isZero(l_r) or vli_isZero(l_s) then
@@ -1117,24 +1209,12 @@ begin
   Result := vli_cmp(rx, l_r) = 0; // Accept only if v == r
 end;
 
+// Fill VLI from GetRandomBytes. False when GetRandomBytes is not set or fails.
 function IntEccGetRandomNumber(out VLI: TVLI): Boolean;
 
-Var
-  P : PByte;
-  i : Integer;
-
 begin
-  Result:=True;
-  if (Pointer(@GetRandomBytes)=Nil) or not GetRandomBytes(@VLI,Sizeof(VLI)) then
-    begin
-    P:=@VLI;
-    For I:=0 to SizeOf(TVLI)-1 do
-      begin
-      P^:=Random(256);
-      Inc(P);
-      end;
-    Result:=True;
-    end;
+  FillChar(VLI,SizeOf(VLI),0);
+  Result:=(Pointer(@GetRandomBytes)<>Nil) and GetRandomBytes(@VLI,SizeOf(VLI));
 end;
 
 Function EccPublicKeyFromHexa(const Hexa: String) : TEccPublicKey;
@@ -1150,6 +1230,7 @@ var
   HLength: Integer;
   SHexa: String;
   Buf : TBytes;
+  Point: TEccPoint;
 
 begin
   hLength:=Length(Hexa);
@@ -1159,7 +1240,9 @@ begin
     Buf:=HexStrToBytes(Hexa);
     if Length(Buf)<SizeOf(PublicKey) then
       raise EHashUtil.CreateFmt('EccPublicKeyFromHexa - Invalid length: %d', [Length(buf)]);
-    Move(Buf[0],PublicKey,Sizeof(PublicKey)) // Compressed public key
+    Move(Buf[0],PublicKey,Sizeof(PublicKey)); // Compressed public key
+    if not EccPointDecompress(Point,@PublicKey) then
+      raise EHashUtil.Create('EccPublicKeyFromHexa - Point is not on the curve');
   end else
   begin // uncompressed public key as stored in PEM ASN.1
     if hLength = 2+2*(2*ECC_BYTES) then
@@ -1168,6 +1251,11 @@ begin
       raise EHashUtil.CreateFmt('EccPublicKeyFromHexa - Invalid length: %d', [hLength])
     else
       SHexa:=Hexa;
+    Buf:=HexStrToBytes(Copy(Hexa,hLength-4*ECC_BYTES+1,4*ECC_BYTES));
+    EccBytes2Native(Point.x,@Buf[0]);
+    EccBytes2Native(Point.y,@Buf[ECC_BYTES]);
+    if not EccPointIsOnCurve(Point) then
+      raise EHashUtil.Create('EccPublicKeyFromHexa - Point is not on the curve');
     Buf:=HexStrToBytes(SHexa);
     B:=StrToInt('$'+Copy(Hexa,hLength-1,2));
     PublicKey[0] := 2 + (B and $01);

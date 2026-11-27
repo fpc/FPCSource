@@ -28,6 +28,7 @@ Resourcestring
   SDatasetReadOnly         = 'Dataset is read-only.';
   SDatasetRegistered       = 'Dataset already registered : "%s"';
   SDuplicateFieldName      = 'Duplicate fieldname : "%s"';
+  SErrFieldDefClass        = 'A field definition of class %s cannot be added to %s, use FieldDefs.Add or FieldDefs.AddFieldDef';
   SErrAssTransaction       = 'Cannot assign transaction while old transaction active!';
   SErrColumnNotFound       = 'Column "%s" not found.';
   SErrDatabasenAssigned    = 'Database not assigned!';
@@ -113,6 +114,8 @@ Resourcestring
   SStreamNotRecognised     = 'The data-stream format is not recognized';
   SNoReaderClassRegistered = 'There is no TDatapacketReaderClass registered for this kind of data-stream';
   SErrCircularDataSourceReferenceNotAllowed = 'Circular datasource references are not allowed.';
+  SErrCircularParentField   = 'Field "%s" cannot be its own parent field.';
+  SErrParentFieldDataset    = 'Parent field "%s" belongs to a different dataset.';
   SCommitting               = 'Committing transaction';
   SRollingBack              = 'Rolling back transaction';
   SCommitRetaining          = 'Commit and retaining transaction';
@@ -120,6 +123,20 @@ Resourcestring
   SErrNoFieldsDefined       = 'Can not create a dataset when there are no fielddefinitions or fields defined';
   SErrApplyUpdBeforeRefresh = 'Must apply updates before refreshing data';
   SErrNoDataset             = 'Missing (compatible) underlying dataset, can not open';
+  SErrNoChildFieldDefs      = 'Field definition "%s" has no child field definitions';
+  SErrUnsupportedChildFieldType = 'Field type %s is not supported as element or member of "%s"';
+  SErrObjectFieldsNotSaved  = 'Datasets with array or object field "%s" can not be saved';
+  SErrArrayElementCount     = 'Array value of "%s" has %d elements, the field holds %d';
+  SErrArrayDimensions       = 'Array value of "%s" has %d dimensions, only one is supported';
+  SErrFieldDefListMismatch  = 'Field definition list does not match the field definitions';
+  SCircularDataLink         = 'Circular datalinks are not allowed';
+  SNestedDataSetClass       = 'Nested dataset must inherit from %s';
+  SErrNoNestedDataSet       = 'Dataset field "%s" has no nested dataset';
+  SErrNestedParentInactive  = 'The parent dataset of a nested dataset is not open';
+  SErrNestedNoFileName      = 'A nested dataset is not loaded from a file or stream';
+  SErrNestedApplyUpdates    = 'Updates of a nested dataset are applied with its parent dataset';
+  SErrNestedCopy            = 'Field "%s" is a dataset field; CopyFromDataset does not copy dataset fields';
+  SErrNestedDataNotSaved    = 'This format can not save dataset field "%s"';
   SErrDisconnectedPacketRecords = 'For disconnected TSQLQuery instances, packetrecords must be -1';
   SErrImplicitNoRollBack      = 'Implicit use of transactions does not allow rollback.';
   SErrNoImplicitTransaction   = 'Connection %s does not allow implicit transactions.';

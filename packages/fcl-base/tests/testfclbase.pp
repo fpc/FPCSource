@@ -35,7 +35,16 @@ uses
   utcFPObjectHashTable,
   utcExprParsNodes,
   utcInterlocked,
-  utcDirwatch
+  utcCountdownEvent,
+  utcSynchroObject,
+  utcConditionVariable,
+  utcLightweight,
+  utcDirwatch,
+  utcThreadPool,
+  utcEventLog,
+  utcCustApp,
+  utcFPTimer,
+  utcGetText
   ;
 
 var
@@ -70,7 +79,16 @@ begin
   utcExprParsAggr.RegisterTests(lSuite);
   utcExprBuiltin.RegisterTests(lSuite);
   utcInterlocked.RegisterTests;
+  utcCountdownEvent.RegisterTests;
+  utcSynchroObject.RegisterTests;
+  utcConditionVariable.RegisterTests;
+  utcLightweight.RegisterTests;
   utcDirwatch.RegisterTests;
+  utcThreadPool.RegisterTests;
+  utcEventLog.RegisterTests;
+  utcCustApp.RegisterTests;
+  utcFPTimer.RegisterTests;
+  utcGetText.RegisterTests;
   RunAllSysTests;
 end.
 

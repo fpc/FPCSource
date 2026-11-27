@@ -35,6 +35,9 @@ uses
   Markdown.Utils;
 
 Type
+  // Replacement for the emoji shortcode aName. aMarkup is True when aReplacement is markup, emitted without escaping.
+  TEmojiResolver = function(const aName : TMarkdownString; out aReplacement : TMarkdownString; out aMarkup : Boolean) : Boolean;
+
   TMarkdownDelimiterMode = (dmOpen,dmClose);
   TMarkdownDelimiterModes = Set of TMarkdownDelimiterMode;
 
@@ -43,12 +46,12 @@ Type
   TMarkdownDelimiter = class
   private
     FModes: TMarkdownDelimiterModes;
-    FDelimiter: String;
+    FDelimiter: TMarkdownString;
     FActive: boolean;
     FNode: TMarkdownTextNode;
     FSourcePos: Integer;
   public
-    constructor Create(aNode: TMarkdownTextNode; const aDelimiter: String; aModes: TMarkdownDelimiterModes);
+    constructor Create(aNode: TMarkdownTextNode; const aDelimiter: TMarkdownString; aModes: TMarkdownDelimiterModes);
     // Scanner position just after the delimiter
     property SourcePos : Integer read FSourcePos write FSourcePos;
     procedure RemoveLast(aCount : integer);
@@ -57,7 +60,7 @@ Type
     function Closes : Boolean;
     function OpensCloses : Boolean;
     property Node : TMarkdownTextNode read FNode;
-    property Delimiter : String read FDelimiter write FDelimiter;
+    property Delimiter : TMarkdownString read FDelimiter write FDelimiter;
     property Active : Boolean read FActive write FActive;
     property Modes : TMarkdownDelimiterModes read FModes write FModes;
     function IsEmph : Boolean;
@@ -69,7 +72,9 @@ Type
   TInlineTextProcessor = class
   Private
     FComments: Boolean;
+    FDirectives: Boolean;
     FFootnotes: Boolean;
+    FWikiLinks: Boolean;
     FLinkReferences: TMarkdownDocument;
     FGFMExtensions : Boolean;
     FScanner : TMarkdownTextScanner;
@@ -79,17 +84,17 @@ Type
     FStack : TMarkdownDelimiterList;
   protected
     // Reading
-    function ReadInlineBracketedLink(aBuilder: TStringBuilder): Boolean;
-    function ReadInlineNormalLink(aBuilder: TStringBuilder): Boolean;
-    function ReadLinkTitle(aBuilder: TStringBuilder): Boolean;
+    function ReadInlineBracketedLink(aBuilder: TMarkdownStringBuilder): Boolean;
+    function ReadInlineNormalLink(aBuilder: TMarkdownStringBuilder): Boolean;
+    function ReadLinkTitle(aBuilder: TMarkdownStringBuilder): Boolean;
     // Read (destination "title") at the scanner position
-    function ReadInlineDestination(aBuilder: TStringBuilder; out aURL, aTitle: String): Boolean;
+    function ReadInlineDestination(aBuilder: TMarkdownStringBuilder; out aURL, aTitle: TMarkdownString): Boolean;
     // Read the [label] or [] after a link text, or use aLinkText as shortcut label, and look it up
-    function ReadReferenceLink(const aLinkText: String; out aURL, aTitle: String): Boolean;
+    function ReadReferenceLink(const aLinkText: TMarkdownString; out aURL, aTitle: TMarkdownString): Boolean;
     // Turn the delimiter node into a link or image
-    procedure ApplyLink(aDelim: TMarkdownDelimiter; const aURL, aTitle: String);
+    procedure ApplyLink(aDelim: TMarkdownDelimiter; const aURL, aTitle: TMarkdownString);
     function PeekEmailAddress(out len: integer): boolean; virtual;
-    procedure AddTextTillNext(const aTerminal: String); virtual;
+    procedure AddTextTillNext(const aTerminal: TMarkdownString); virtual;
     // Remove the delimiter from the stack, restoring the unused part of its run as literal text
     procedure DiscardDelimiter(aIndex: Integer); virtual;
     // Handle various constructs
@@ -98,23 +103,44 @@ Type
     procedure HandleBackTick; virtual;
     procedure HandleDelimiter(aAllowMulti: boolean); virtual;
     procedure HandleEntity; virtual;
-    function  HandleEntityInner: String; virtual;
+    function  HandleEntityInner: TMarkdownString; virtual;
     procedure HandleTilde; virtual;
     procedure HandleTextEscape; virtual;
+    // Handle the text at the scanner position. A run of letters, digits and non-ASCII bytes is handled in one call.
     procedure HandleTextCore; virtual;
     procedure HandleAutoLink; virtual;
     // <!-- ... --> at the scanner position. Returns False when there is no closing -->.
     function HandleComment: Boolean; virtual;
     // [^label] at the scanner position. Returns False when it is not a footnote reference.
     function HandleFootnoteRef: Boolean; virtual;
+    // :name[label]{attributes} at the scanner position. Returns False when it is not an inline directive.
+    function HandleDirective: Boolean; virtual;
+    // :name: at the scanner position. Returns False when EmojiResolver has no replacement for name.
+    function HandleEmoji: Boolean; virtual;
+    // [[target#fragment|label]] at the scanner position. Returns False when it is not a wiki link.
+    function HandleWikiLink: Boolean; virtual;
+    // Process aText, which starts at aPos, into the children of aNode.
+    procedure ProcessNested(aNode: TMarkdownTextNode; const aText: TMarkdownString; aPos: TPosition); virtual;
     procedure HandleCloseDelimiter(); virtual;
     procedure HandleGFMExtensions; virtual;
+    // True when a GFM autolink may start at aPos: a www. link after the start, whitespace, '*', '_', '~' or '(';
+    // a protocol link after anything but an ASCII letter.
+    function GFMAutolinkMayStart(aPos : Integer; aWWW : Boolean) : Boolean;
+    // Length of the run of letters, digits and non-ASCII bytes at the scanner position, up to a GFM autolink or email start.
+    function PlainRunLength : Integer;
     procedure HandleGFMLinkEmail(aLength: integer); virtual;
-    procedure HandleGFMLinkURL(aStartChars : integer; const aProtocol : string = ''); virtual;
+    procedure HandleGFMLinkURL(aStartChars : integer; const aProtocol : TMarkdownString = ''); virtual;
+    // True when an active [ or ![ delimiter is open, so the text may be link text
+    function HasOpenBracket : Boolean;
   public
+    class var
+      // Resolves :name: emoji shortcodes. Nil until an add-on such as Markdown.Emoji installs one; shortcodes stay text while it is Nil.
+      EmojiResolver : TEmojiResolver;
+      // Characters allowed in an emoji shortcode name.
+      EmojiNameChars : TSysCharSet;
     constructor Create(aLexer : TMarkdownTextScanner; aNodes: TMarkdownTextNodeList; aEntities : TFPStringHashTable; awsMode : TWhitespaceMode);
     destructor Destroy; override;
-    function process(aCloseLast : boolean = false): TMarkdownTextNodeList;
+    function Process(aCloseLast : boolean = false): TMarkdownTextNodeList;
     procedure DumpNodes;
     property Scanner : TMarkdownTextScanner read FScanner;
     property Nodes : TMarkdownTextNodeList Read FNodes;
@@ -124,6 +150,10 @@ Type
     Property Comments : Boolean Read FComments Write FComments;
     // Recognize [^label] footnote references
     Property Footnotes : Boolean Read FFootnotes Write FFootnotes;
+    // Recognize :name[label]{attributes} inline directives
+    Property Directives : Boolean Read FDirectives Write FDirectives;
+    // Recognize [[target#fragment|label]] wiki links
+    Property WikiLinks : Boolean Read FWikiLinks Write FWikiLinks;
     // Document with the link reference definitions. Nil disables reference links.
     Property LinkReferences : TMarkdownDocument Read FLinkReferences Write FLinkReferences;
   end;
@@ -142,7 +172,7 @@ const
 
 { TMarkdownDelimiter }
 
-constructor TMarkdownDelimiter.Create(aNode: TMarkdownTextNode; const aDelimiter : String; aModes: TMarkdownDelimiterModes);
+constructor TMarkdownDelimiter.Create(aNode: TMarkdownTextNode; const aDelimiter : TMarkdownString; aModes: TMarkdownDelimiterModes);
 begin
   inherited create;
   FNode:=aNode;
@@ -219,7 +249,7 @@ end;
 procedure TInlineTextProcessor.HandleTextEscape;
 
 var
-  C : Char;
+  C : TMarkdownChar;
 
 begin
   Scanner.Bookmark;
@@ -240,11 +270,11 @@ end;
 procedure TInlineTextProcessor.HandleAutoLink;
 
 var
-  lText : String;
+  lText : TMarkdownString;
   lNode : TMarkdownTextNode;
   lAdd : boolean;
   lNodeKind : TTextNodeKind;
-  lURL : String;
+  lURL : TMarkdownString;
 
 begin
   Scanner.BookMark;
@@ -294,10 +324,10 @@ begin
     end
 end;
 
-function TInlineTextProcessor.HandleEntityInner: String;
+function TInlineTextProcessor.HandleEntityInner: TMarkdownString;
 
 var
-  lEntity : String;
+  lEntity : TMarkdownString;
   I,lLen : integer;
 
 begin
@@ -316,7 +346,7 @@ begin
     exit;
   // Unicode char.
   System.Delete(lEntity,1,1);
-  if TryStrToInt(lEntity,I) then
+  if TryMarkdownToInt(lEntity,I) then
     begin
     Scanner.NextChars(lLen+1);
     Result:=CodePointToUTF8(I);
@@ -325,7 +355,7 @@ end;
 
 procedure TInlineTextProcessor.HandleBackTick;
 var
-  lBackTick : String;
+  lBackTick : TMarkdownString;
   lLen : integer;
 
 begin
@@ -342,7 +372,7 @@ end;
 
 procedure TInlineTextProcessor.HandleTilde;
 var
-  lTilde : String;
+  lTilde : TMarkdownString;
   lLen : Integer;
   ldelete : boolean;
   lNode : TMarkdownTextNode;
@@ -361,17 +391,17 @@ begin
   AddTextTillNext(lTilde);
 end;
 
-procedure TInlineTextProcessor.AddTextTillNext(const aTerminal : String);
+procedure TInlineTextProcessor.AddTextTillNext(const aTerminal : TMarkdownString);
 var
   lWhitespace,lFirstWhitespace : boolean;
-  C : char;
+  C : TMarkdownChar;
   lLen : integer;
 begin
   lLen:=Length(aTerminal);
   Scanner.NextChars(lLen);
   lWhitespace:=false;
   lFirstWhitespace:=true;
-  while Scanner.PeekRun(True)<>aTerminal do
+  while not Scanner.PeekRunEquals(True,aTerminal) do
     begin
     C:=Scanner.Peek;
     if isWhitespaceChar(C) then
@@ -394,7 +424,7 @@ end;
 
 procedure TInlineTextProcessor.HandleDelimiter(aAllowMulti : boolean);
 
-  function IsWhiteSpace(aChar : Char) : boolean;
+  function IsWhitespace(aChar : TMarkdownChar) : boolean;
   // Handle end of line in addition to normal whitespace
   const
     EOL = [#0,#10];
@@ -402,7 +432,7 @@ procedure TInlineTextProcessor.HandleDelimiter(aAllowMulti : boolean);
     Result:=CharInSet(aChar,EOL) or Markdown.Utils.IsWhiteSpace(aChar);
   end;
 
-  function isPunctuation(aChar : Char) : boolean;
+  function isPunctuation(aChar : TMarkdownChar) : boolean;
   // Handle special chars in addition to Unicode punctuation
   const
     SpecialPunctuation = ['!','"','#','$','%','&','''','(',')','*','+',',','-','.','/',':',';','<','=','>','?','@','[','\',']','^','_','`','{','|','}','~'];
@@ -410,7 +440,7 @@ procedure TInlineTextProcessor.HandleDelimiter(aAllowMulti : boolean);
     Result:=CharInSet(aChar,SpecialPunctuation) or isUnicodePunctuation(aChar);
   end;
 
-  function isLeftFlanking(aPrevious,aNext : char) : boolean;
+  function isLeftFlanking(aPrevious,aNext : TMarkdownChar) : boolean;
 
   begin
    // (1) not followed by Unicode whitespace.
@@ -425,7 +455,7 @@ procedure TInlineTextProcessor.HandleDelimiter(aAllowMulti : boolean);
              or isPunctuation(aPrevious); // 2b
   end;
 
-  function isRightFlanking(aPrevious,aNext : char) : boolean;
+  function isRightFlanking(aPrevious,aNext : TMarkdownChar) : boolean;
 
   begin
     // (1) not preceded by Unicode whitespace.
@@ -440,8 +470,8 @@ procedure TInlineTextProcessor.HandleDelimiter(aAllowMulti : boolean);
   end;
 
 var
-  cPrevious,cNext : Char;
-  lDelim : String;
+  cPrevious,cNext : TMarkdownChar;
+  lDelim : TMarkdownString;
   lLeft,lRight : boolean;
   lPos : TPosition;
   lModes : TMarkdownDelimiterModes;
@@ -475,7 +505,7 @@ begin
   FStack[FStack.Count-1].SourcePos:=Scanner.CursorPos;
 end;
 
-function TInlineTextProcessor.ReadInlineBracketedLink(aBuilder : TStringBuilder) : Boolean;
+function TInlineTextProcessor.ReadInlineBracketedLink(aBuilder : TMarkdownStringBuilder) : Boolean;
 
 begin
   Result:=False;
@@ -506,15 +536,15 @@ begin
   Result:=Not Scanner.EOF;
 end;
 
-function TInlineTextProcessor.ReadInlineNormalLink(aBuilder : TStringBuilder) : Boolean;
+function TInlineTextProcessor.ReadInlineNormalLink(aBuilder : TMarkdownStringBuilder) : Boolean;
 
 var
   lLevel : Integer;
-  C : Char;
+  C : TMarkdownChar;
 
   function EndOfLink : boolean;
   var
-    lNext : Char;
+    lNext : TMarkdownChar;
   begin
     lNext:=Scanner.Peek;
     Result:=((lLevel=0) and (lNext=')')) or isWhitespace(lNext);
@@ -548,10 +578,10 @@ begin
   Result:=Not Scanner.EOF;
 end;
 
-function TInlineTextProcessor.ReadLinkTitle(aBuilder : TStringBuilder) : Boolean;
+function TInlineTextProcessor.ReadLinkTitle(aBuilder : TMarkdownStringBuilder) : Boolean;
 
 Var
-  C,EOT : char;
+  C,EOT : TMarkdownChar;
 
 begin
   Result:=False;
@@ -608,14 +638,14 @@ function TInlineTextProcessor.HandleInlineLink(aDelim : TMarkdownDelimiter): boo
 }
 
 var
-  lURL : String;
-  lTitle : String;
-  lLinkText : String;
-  lBuilder : TStringBuilder;
+  lURL : TMarkdownString;
+  lTitle : TMarkdownString;
+  lLinkText : TMarkdownString;
+  lBuilder : TMarkdownStringBuilder;
 
 begin
   Result:=false;
-  lBuilder:=TStringBuilder.Create;
+  lBuilder:=TMarkdownStringBuilder.Create;
   Scanner.BookMark;
   try
     lLinkText:=Scanner.TextRange(aDelim.SourcePos,Scanner.CursorPos);
@@ -638,7 +668,7 @@ begin
 end;
 
 
-function TInlineTextProcessor.ReadInlineDestination(aBuilder: TStringBuilder; out aURL, aTitle: String): Boolean;
+function TInlineTextProcessor.ReadInlineDestination(aBuilder: TMarkdownStringBuilder; out aURL, aTitle: TMarkdownString): Boolean;
 
 begin
   Result:=False;
@@ -654,14 +684,14 @@ begin
     end
   else if not ReadInlineNormalLink(aBuilder) then
     Exit;
-  aURL:=URLEscape(aBuilder.ToString);
+  aURL:=URLEscape(BuilderToMarkdown(aBuilder));
   if Scanner.Peek <> ')' then
     begin
     aBuilder.clear;
     if not ReadLinkTitle(aBuilder) then
       Exit;
     Scanner.NextChar;
-    aTitle:=aBuilder.toString;
+    aTitle:=BuilderToMarkdown(aBuilder);
     end;
   Scanner.skipWhiteSpace;
   if Scanner.Peek <> ')' then
@@ -671,11 +701,11 @@ begin
 end;
 
 
-function TInlineTextProcessor.ReadReferenceLink(const aLinkText: String; out aURL, aTitle: String): Boolean;
+function TInlineTextProcessor.ReadReferenceLink(const aLinkText: TMarkdownString; out aURL, aTitle: TMarkdownString): Boolean;
 
 var
   lRef : TMarkdownLinkReference;
-  lLabel : String;
+  lLabel : TMarkdownString;
 
 begin
   Result:=False;
@@ -706,10 +736,11 @@ begin
 end;
 
 
-procedure TInlineTextProcessor.ApplyLink(aDelim: TMarkdownDelimiter; const aURL, aTitle: String);
+procedure TInlineTextProcessor.ApplyLink(aDelim: TMarkdownDelimiter; const aURL, aTitle: TMarkdownString);
 
 var
   lDelim : TMarkdownDelimiter;
+  lChild : TMarkdownTextNode;
 
 begin
   HandleEmphasis(aDelim);
@@ -727,6 +758,11 @@ begin
     aDelim.Node.attrs.Add('href',aURL);
     aDelim.Node.active:=false;
     Nodes.MoveToChildren(aDelim.Node);
+    // Autolinks in the link text become plain text: links do not nest.
+    if aDelim.Node.HasChildren then
+      for lChild in aDelim.Node.Children do
+        if lChild.Kind in [nkURI,nkEmail] then
+          lChild.Kind:=nkText;
     for lDelim in FStack do
       if lDelim = aDelim then
         break
@@ -743,7 +779,7 @@ function TInlineTextProcessor.HandleComment: Boolean;
 
 var
   lEnd : Integer;
-  lText,lName,lArgument,lValue : String;
+  lText,lName,lArgument,lValue : TMarkdownString;
   lNode : TMarkdownTextNode;
 
 begin
@@ -766,8 +802,8 @@ end;
 function TInlineTextProcessor.HandleFootnoteRef: Boolean;
 
 var
-  lText : String;
-  C : Char;
+  lText : TMarkdownString;
+  C : TMarkdownChar;
   lNode : TMarkdownTextNode;
 
 begin
@@ -783,6 +819,158 @@ begin
   lNode.Attrs.Add('label',lText);
   Scanner.NextChars(Length(lText)+3);
   Result:=True;
+end;
+
+
+function TInlineTextProcessor.HandleDirective: Boolean;
+
+var
+  lPos,lCursor : Integer;
+  lName,lLabel,lAttrs,lID : TMarkdownString;
+  lHasLabel : Boolean;
+  lClasses : TMarkdownStringArray;
+  lPairs : TStringList;
+  lNode : TMarkdownTextNode;
+  lLocation : TPosition;
+  I : Integer;
+
+begin
+  Result:=False;
+  lCursor:=Scanner.CursorPos;
+  // A colon after a colon does not start a directive, unless that colon is escaped.
+  if (Scanner.PeekPrevious=':') and not ((lCursor>2) and (Scanner.Text[lCursor-2]='\')) then
+    Exit;
+  lPos:=lCursor+1;
+  if not ParseDirective(Scanner.Text,lPos,lName,lLabel,lAttrs,lHasLabel) then
+    Exit;
+  lLocation:=Scanner.Location;
+  lNode:=Nodes.AddTextNode(lLocation,nkDirective,'');
+  lNode.Name:=lName;
+  if lAttrs<>'' then
+    begin
+    lPairs:=TStringList.Create;
+    try
+      ParseAttributeSpec(lAttrs,lID,lClasses,lPairs,True);
+      if lID<>'' then
+        lNode.Attrs['id']:=lID;
+      if Length(lClasses)>0 then
+        lNode.Attrs['class']:=TMarkdownString.Join(' ',lClasses);
+      for I:=0 to lPairs.Count-1 do
+        lNode.Attrs[StringToMarkdown(lPairs.Names[I])]:=StringToMarkdown(lPairs.ValueFromIndex[I]);
+    finally
+      lPairs.Free;
+    end;
+    end;
+  if lHasLabel then
+    ProcessNested(lNode,lLabel,lLocation)
+  else if lAttrs='' then
+    lNode.SetNodeText(':'+lName);
+  Scanner.NextChars(lPos-lCursor);
+  Result:=True;
+end;
+
+
+function TInlineTextProcessor.HandleEmoji: Boolean;
+
+var
+  lName,lReplacement : TMarkdownString;
+  lPosition : TPosition;
+  lMarkup : Boolean;
+
+begin
+  Result:=False;
+  if not Assigned(EmojiResolver) then
+    Exit;
+  lPosition:=Scanner.Location;
+  Scanner.BookMark;
+  Scanner.NextChar;
+  lName:=Scanner.PeekWhile(EmojiNameChars);
+  if (lName<>'') and Scanner.Has(lName+':')
+     and EmojiResolver(lName,lReplacement,lMarkup) and (lReplacement<>'') then
+    begin
+    Scanner.NextChars(Length(lName)+1);
+    if lMarkup then
+      Nodes.AddTextNode(lPosition,nkRaw,lReplacement)
+    else
+      Nodes.AddText(lPosition,lReplacement);
+    Exit(True);
+    end;
+  Scanner.GotoBookMark;
+end;
+
+
+function TInlineTextProcessor.HandleWikiLink: Boolean;
+
+var
+  lEnd,P : Integer;
+  lText,lTarget,lFragment,lLabel : TMarkdownString;
+  lNode : TMarkdownTextNode;
+  lLocation : TPosition;
+
+begin
+  Result:=False;
+  lEnd:=Scanner.FindText(']]',2);
+  if lEnd=0 then
+    Exit;
+  lText:=Scanner.TextRange(Scanner.CursorPos+2,lEnd);
+  if (Pos(#10,lText)>0) or (Pos('[',lText)>0) or (Pos(']',lText)>0) then
+    Exit;
+  lLabel:='';
+  P:=Pos('|',lText);
+  if P>0 then
+    begin
+    lLabel:=Trim(Copy(lText,P+1,Length(lText)-P));
+    SetLength(lText,P-1);
+    end;
+  lText:=Trim(lText);
+  lTarget:=lText;
+  lFragment:='';
+  P:=Pos('#',lTarget);
+  if P>0 then
+    begin
+    lFragment:=Trim(Copy(lTarget,P+1,Length(lTarget)-P));
+    lTarget:=TrimRight(Copy(lTarget,1,P-1));
+    end;
+  if (lTarget='') and (lFragment='') then
+    Exit;
+  lLocation:=Scanner.Location;
+  lNode:=Nodes.AddTextNode(lLocation,nkWikiLink,'');
+  lNode.Attrs['target']:=lTarget;
+  if lFragment<>'' then
+    lNode.Attrs['fragment']:=lFragment;
+  if lLabel<>'' then
+    ProcessNested(lNode,lLabel,lLocation)
+  else
+    lNode.SetNodeText(lText);
+  Scanner.NextChars(lEnd+2-Scanner.CursorPos);
+  Result:=True;
+end;
+
+
+procedure TInlineTextProcessor.ProcessNested(aNode: TMarkdownTextNode; const aText: TMarkdownString; aPos: TPosition);
+
+var
+  lScanner : TMarkdownTextScanner;
+  lProcessor : TInlineTextProcessor;
+
+begin
+  lScanner:=TMarkdownTextScanner.Create(aText,aPos.line);
+  try
+    lProcessor:=TInlineTextProcessorClass(ClassType).Create(lScanner,aNode.Children,FEntities,FWhiteSpaceMode);
+    try
+      lProcessor.GFMExtensions:=GFMExtensions;
+      lProcessor.Comments:=Comments;
+      lProcessor.Footnotes:=Footnotes;
+      lProcessor.Directives:=Directives;
+      lProcessor.WikiLinks:=WikiLinks;
+      lProcessor.LinkReferences:=LinkReferences;
+      lProcessor.Process(True);
+    finally
+      lProcessor.Free;
+    end;
+  finally
+    lScanner.Free;
+  end;
 end;
 
 
@@ -917,6 +1105,9 @@ end;
 
 procedure TInlineTextProcessor.HandleTextCore;
 
+var
+  lCount : Integer;
+
 begin
   // code blocks leave whitespace intact
   if WhiteSpaceMode=wsLeave then
@@ -942,36 +1133,110 @@ begin
             HandleDelimiter(true)
           else
             Nodes.addText(Scanner.Location,Scanner.NextEquals());
-    '[' : if not (Footnotes and (Scanner.PeekNext='^') and HandleFootnoteRef) then
+    '[' : if not (WikiLinks and (Scanner.PeekNext='[') and HandleWikiLink)
+             and not (Footnotes and (Scanner.PeekNext='^') and HandleFootnoteRef) then
             HandleDelimiter(false);
     '!' : if Scanner.PeekNext='[' then
             HandleDelimiter(false)
           else
             Nodes.addText(Scanner.location,Scanner.NextChar);
     ']' : HandleCloseDelimiter();
+    ':' : if not HandleEmoji
+             and not (Directives and HandleDirective) then
+            Nodes.addText(Scanner.location,Scanner.NextChar);
   else
-    if GFMExtensions then
+    begin
+    lCount:=PlainRunLength;
+    if lCount>1 then
+      Nodes.addText(Scanner.location,Scanner.NextChars(lCount))
+    else if GFMExtensions then
       HandleGFMExtensions
     else
       Nodes.addText(Scanner.location,Scanner.NextChar);
+    end;
   end;
   //  DumpNodes;
+end;
+
+
+function TInlineTextProcessor.PlainRunLength : Integer;
+
+const
+  cBatch = ['A'..'Z','a'..'z','0'..'9',#128..#255];
+  cEMailChars = ['a'..'z','A'..'Z','0'..'9','+','-','_','@','.'];
+
+var
+  lText : TMarkdownString;
+  lStart,lPos,lLen,lScan : Integer;
+  c : TMarkdownChar;
+
+  function At(const aPrefix : TMarkdownString) : Boolean;
+  begin
+    Result:=(lPos+Length(aPrefix)-1<=lLen) and (CompareByte(lText[lPos],aPrefix[1],Length(aPrefix))=0);
+  end;
+
+begin
+  lText:=Scanner.Text;
+  lLen:=Length(lText);
+  lStart:=Scanner.CursorPos;
+  lPos:=lStart;
+  // lScan: end of the email-character run already known to contain no @
+  lScan:=lPos;
+  while lPos<=lLen do
+    begin
+    c:=lText[lPos];
+    if not (c in cBatch) then
+      Break;
+    if GFMExtensions then
+      begin
+      if (lPos>=lScan) and (c in cEmailChars) then
+        begin
+        lScan:=lPos;
+        while (lScan<=lLen) and (lText[lScan] in cEmailChars) and (lText[lScan]<>'@') do
+          Inc(lScan);
+        if (lScan<=lLen) and (lText[lScan]='@') then
+          Break;
+        end;
+      if ((c='w') and At('www.') and GFMAutolinkMayStart(lPos,True))
+         or ((c in ['h','f']) and (At('http://') or At('https://') or At('ftp://')) and GFMAutolinkMayStart(lPos,False)) then
+        Break;
+      end;
+    Inc(lPos);
+    end;
+  Result:=lPos-lStart;
+end;
+
+
+function TInlineTextProcessor.GFMAutolinkMayStart(aPos : Integer; aWWW : Boolean) : Boolean;
+
+var
+  c : TMarkdownChar;
+
+begin
+  if aPos<=1 then
+    Exit(True);
+  c:=Scanner.Text[aPos-1];
+  if aWWW then
+    Result:=c in [' ',#9,#10,#13,'*','_','~','(']
+  else
+    Result:=not (c in ['A'..'Z','a'..'z']);
 end;
 
 
 procedure TInlineTextProcessor.HandleGFMExtensions;
 
 var
-  lLen : integer;
+  lLen,lPos : integer;
 
 begin
-  if Scanner.has('www.') then
+  lPos:=Scanner.CursorPos;
+  if Scanner.has('www.') and GFMAutolinkMayStart(lPos,True) then
     HandleGFMLinkURL(4,'http://')
-  else if Scanner.has('http://') then
+  else if Scanner.has('http://') and GFMAutolinkMayStart(lPos,False) then
     HandleGFMLinkURL(7)
-  else if Scanner.has('https://') then
+  else if Scanner.has('https://') and GFMAutolinkMayStart(lPos,False) then
     HandleGFMLinkURL(8)
-  else if Scanner.has('ftp://') then
+  else if Scanner.has('ftp://') and GFMAutolinkMayStart(lPos,False) then
     HandleGFMLinkURL(6)
   else if PeekEmailAddress(lLen) then
     HandleGFMLinkEmail(lLen)
@@ -987,11 +1252,16 @@ const
 
 var
   lLen : integer;
-  cLast : Char;
-  S : String;
+  cLast : TMarkdownChar;
+  S : TMarkdownString;
 
 begin
   Result:=False;
+  lLen:=Scanner.CursorPos;
+  while (lLen<=Length(Scanner.Text)) and (Scanner.Text[lLen] in cEmailChars) and (Scanner.Text[lLen]<>'@') do
+    Inc(lLen);
+  if (lLen>Length(Scanner.Text)) or (Scanner.Text[lLen]<>'@') then
+    Exit;
   S:=Scanner.PeekWhile(cEmailChars);
   lLen:=Length(S);
   if lLen=0 then exit;
@@ -1007,11 +1277,11 @@ begin
 end;
 
 
-function TInlineTextProcessor.process(aCloseLast: boolean): TMarkdownTextNodeList;
+function TInlineTextProcessor.Process(aCloseLast: boolean): TMarkdownTextNodeList;
 
 var
-  c : Char;
-  lWhiteSpace : string;
+  c : TMarkdownChar;
+  lWhiteSpace : TMarkdownString;
   lHadNonWhitespace : boolean;
 
 begin
@@ -1062,30 +1332,44 @@ end;
 procedure TInlineTextProcessor.HandleGFMLinkEmail(aLength : integer);
 
 var
-  lEmail : String;
+  lEmail : TMarkdownString;
   lNode : TMarkdownTextNode;
 
 begin
   lEmail:=Scanner.NextChars(aLength);
-  lNode:=Nodes.addTextNode(Scanner.location,nkUri,lEmail);
+  lNode:=Nodes.addTextNode(Scanner.location,nkEmail,lEmail);
   lNode.attrs.Add('href','mailto:'+urlEscape(lEmail));
 end;
 
-procedure TInlineTextProcessor.HandleGFMLinkURL(aStartChars : integer; const aProtocol : String='');
+function TInlineTextProcessor.HasOpenBracket : Boolean;
+
+var
+  lDelim : TMarkdownDelimiter;
+
+begin
+  Result:=False;
+  for lDelim in FStack do
+    if lDelim.Active and ((lDelim.Delimiter='[') or (lDelim.Delimiter='![')) then
+      Exit(True);
+end;
+
+
+procedure TInlineTextProcessor.HandleGFMLinkURL(aStartChars : integer; const aProtocol : TMarkdownString='');
 
 Const
   URLChars = ['a'..'z','A'..'Z','0'..'9','_','-','.'];
   URLDelims = [' ',#10,'<'];
 
 var
-  lRewind : boolean;
+  lRewind,lInBracket : boolean;
   lRemove : Integer;
-  lLink,lUrl,lText : string;
+  lLink,lUrl,lText : TMarkdownString;
   lNode : TMarkdownTextNode;
 
 begin
   Scanner.BookMark;
   lRewind:=True;
+  lInBracket:=HasOpenBracket;
   try
     lLink:=Scanner.NextChars(aStartChars);
     while CharInSet(Scanner.Peek,UrlChars) do
@@ -1093,7 +1377,7 @@ begin
     if not lLink.Contains('.') then
       Exit;
     lRewind:=False;
-    while not (Scanner.EOF or CharInSet(Scanner.Peek,URLDelims)) do
+    while not (Scanner.EOF or CharInSet(Scanner.Peek,URLDelims) or (lInBracket and (Scanner.Peek=']'))) do
       lLink:=lLink+Scanner.NextChar;
     case lLink[lLink.Length] of
       '?','!','.',',',':','*','_','~':
@@ -1107,15 +1391,15 @@ begin
     end;
     if lRemove=0 then
       begin
-      lNode:=Nodes.addTextNode(Scanner.location,nkEmail,lLink);
+      lNode:=Nodes.addTextNode(Scanner.location,nkURI,lLink);
       lNode.attrs.Add('href',aProtocol+urlEscape(lLink));
       end
     else
       begin
       lUrl:=Copy(lLink,1,Length(lLink)-lRemove);
-      lNode:=Nodes.addTextNode(Scanner.location,nkURI,aProtocol+lUrl);
+      lNode:=Nodes.addTextNode(Scanner.location,nkURI,lUrl);
       lNode.attrs.Add('href',aProtocol+urlEscape(lUrl));
-      lText:=Copy(lLink,Length(lLink)-lRemove,lRemove);
+      lText:=Copy(lLink,Length(lLink)-lRemove+1,lRemove);
       Nodes.addTextNode(Scanner.location,nkText,lText);
       end;
   finally
@@ -1127,5 +1411,7 @@ begin
   end;
 end;
 
+initialization
+  TInlineTextProcessor.EmojiNameChars:=['a'..'z','A'..'Z','0'..'9','_','+','-'];
 end.
 

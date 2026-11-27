@@ -40,6 +40,7 @@ const
   ASN1_PRINTABLESTRING = $13;
   ASN1_IA5STRING  = $16;
   ASN1_UTCTIME    = $17;
+  ASN1_GENTIME    = $18;
   ASN1_SEQ        = $30;
   ASN1_SETOF      = $31;
   ASN1_IPADDR     = $40;
@@ -131,6 +132,7 @@ begin
                     : Result:='PrintableString';
     ASN1_IA5STRING  : Result:='IA5String';
     ASN1_UTCTIME    : Result:='UTCTIME';
+    ASN1_GENTIME    : Result:='GeneralizedTime';
     ASN1_SEQ        : Result:='Sequence';
     ASN1_SETOF      : Result:='SET';
     ASN1_IPADDR     : Result:='IPAddress';
@@ -245,8 +247,9 @@ end;
 function ASNReadLen(var Buffer: PByte; BufferEnd: PByte): Int32;
 var
   Len: Integer;
+  Size: Int64;
 begin
-  if Buffer>BufferEnd then
+  if Buffer>=BufferEnd then
     raise EHashUtil.Create('20220428135218');
   Result := Buffer^;
   Inc(Buffer);
@@ -255,13 +258,16 @@ begin
   Len := Result and $7F;
   if (Len>4) or (BufferEnd-Buffer < Len) then
     raise EHashUtil.Create('20220428135333');
-  Result := 0;
+  Size := 0;
   while Len > 0 do
   begin
-    Result := Result*256 + Buffer^;
+    Size := Size*256 + Buffer^;
     Inc(Buffer);
     Dec(Len);
   end;
+  if Size > High(Int32) then
+    raise EHashUtil.Create('20261126120000');
+  Result := Size;
 end;
 
 procedure ASNEncodeInt(Value: Int64; var Result: TBytes);
@@ -662,21 +668,26 @@ begin
         BufToString(S);
         OutputHexa(Output, S);
       end;
-    ASN1_UTCTIME:
-      begin // 180131123456Z -> 2018-01-31 12:34:56
-        AppendStringToBuffer(Output, ' UTCTIME: ');
+    ASN1_UTCTIME, ASN1_GENTIME:
+      begin // 180131123456Z, 20180131123456Z -> 2018-01-31 12:34:56
+        if ASNType = ASN1_UTCTIME then
+          AppendStringToBuffer(Output, ' UTCTIME: ')
+        else
+          AppendStringToBuffer(Output, ' GeneralizedTime: ');
         BufToString(S);
         AppendStringToBuffer(Output, S);
       end;
     ASN1_BITSTR:
       begin
+        if ASNSize < 1 then
+          raise EHashUtil.Create('20261127100000');
         AppendStringToBuffer(Output, ' BITSTR: len='+IntToStr(ASNSize)+' TrailBits='+IntToStr(Ord(Buffer^))+' ');
         Inc(Buffer); // this is the Trailing Length in bits
         Dec(ASNSize);
         OldBuffer:=Buffer;
         BufToString(S);
         OutputHexa(Output, S);
-        if (ASNType = ASN1_BITSTR) and (OldBuffer^ = ASN1_SEQ) then
+        if (ASNType = ASN1_BITSTR) and (ASNSize > 0) and (OldBuffer^ = ASN1_SEQ) then
         begin
           // continue to decode the bitstring as ASN.1 formatted content
           Buffer:=OldBuffer;
@@ -847,6 +858,7 @@ function ASNFetch(var Buffer: PByte; BufferEnd: PByte; out ASNType,
   ASNSize: Int32): Boolean;
 var
   Len: byte;
+  Size: Int64;
 begin
   Result:=false;
   if Buffer>=BufferEnd then exit;
@@ -860,13 +872,16 @@ begin
   Len := ASNSize and $7F;
   if (Len>4) or ((BufferEnd-Buffer)<Len) then
     exit;
-  ASNSize := 0;
+  Size := 0;
   while Len > 0 do
   begin
-    ASNSize := ASNSize*256 + Buffer^;
+    Size := Size*256 + Buffer^;
     Inc(Buffer);
     Dec(Len);
   end;
+  if Size > High(Int32) then
+    exit;
+  ASNSize := Size;
   Result:=true;
 end;
 
@@ -907,7 +922,11 @@ end;
 // Beginning with the @Start position, decode the ASN.1 item of the next element in @Buffer. Type of item is stored in @ASNType
 // @Offset starts at 0
 
-function ASNParseItem(var Buffer: PByte; BufferEnd: PByte; List: TStrings): boolean;
+const
+  // Maximum nesting of bit strings that contain DER
+  ASNMaxBitStringDepth = 32;
+
+function ASNParseItem(var Buffer: PByte; BufferEnd: PByte; List: TStrings; Depth: Integer = 0): boolean;
 
   function BufToString(Len : Integer): AnsiString;
   begin
@@ -922,18 +941,20 @@ var
   n: Integer;
   S,S2: AnsiString;
   y: Int64;
-  OldBuffer: PByte;
+  OldBuffer, ContentEnd: PByte;
 
 begin
   Result:=false;
   if not ASNFetch(Buffer, BufferEnd, ASNType, ASNSize) then
     Exit;
+  if (BufferEnd-Buffer) < ASNSize then
+    Exit;
   if (ASNType and $20) > 0 then
   begin // constructed
     ASNParseAdd(List, '', ASNType, ASNSize);
-    Exit;
+    Exit(True);
   end;
-  if (BufferEnd-Buffer) < ASNSize then
+  if (ASNType = ASN1_BITSTR) and (ASNSize < 1) then
     Exit;
   S:='';
   S2:='';
@@ -957,10 +978,16 @@ begin
         S2 := BufToString(ASNSize);
         S:=BytesToHexStr(S2);
         ASNParseAdd(List, S, ASNType, ASNSize);
-        if (ASNType = ASN1_BITSTR) and (OldBuffer^ = ASN1_SEQ) then
+        if (ASNType = ASN1_BITSTR) and (ASNSize > 0) and (OldBuffer^ = ASN1_SEQ) then
         begin
-          // continue to decode the bitstring as ASN.1 formatted content
+          // decode the bitstring content as ASN.1, within the bitstring
+          if Depth >= ASNMaxBitStringDepth then
+            Exit;
+          ContentEnd:=Buffer;
           Buffer:=OldBuffer;
+          while (Buffer < ContentEnd) and ASNParseItem(Buffer, ContentEnd, List, Depth+1) do ;
+          if Buffer <> ContentEnd then
+            Exit;
         end;
       end;
     ASN1_UTF8STRING, ASN1_PRINTABLESTRING, ASN1_IA5STRING:
@@ -968,8 +995,8 @@ begin
         S2 := BufToString(ASNSize);
         ASNParseAdd(List, S2, ASNType, ASNSize);
       end;
-    ASN1_UTCTIME:
-      begin // 180131123456Z -> 2018-01-31 12:34:56
+    ASN1_UTCTIME, ASN1_GENTIME:
+      begin // 180131123456Z, 20180131123456Z -> 2018-01-31 12:34:56
         S2 := BufToString(ASNSize);
         ASNParseAdd(List, S2, ASNType, ASNSize);
       end;
@@ -1003,6 +1030,7 @@ begin
       ASNParseAdd(List, S, ASNType, ASNSize);
     end;
   end;
+  Result:=True;
 end;
 
 procedure ASNDebugList(const Prefix: string; List: TStrings);
@@ -1027,8 +1055,7 @@ begin
   if length(Buffer)=0 then exit;
   P:=@Buffer[0];
   EndP:=P+length(Buffer);
-  while P < EndP do
-    ASNParseItem(p, EndP, List);
+  while (P < EndP) and ASNParseItem(p, EndP, List) do ;
 end;
 
 procedure ASNParse_GetItem(List: TStrings; Index: integer; out ASNType,

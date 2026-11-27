@@ -15,13 +15,18 @@
 unit UTest.Markdown.LaTeXRender;
 
 {$mode ObjFPC}{$H+}
+{$codepage utf8}
 
 interface
 
 uses
+{$IFDEF FPC_DOTTEDUNITS}
+  System.Classes, System.SysUtils, FpcUnit.Test, FpcUnit.Registry,
+{$ELSE}
   Classes, SysUtils, fpcunit, testregistry,
+{$ENDIF}
   MarkDown.Elements,
-  MarkDown.LatexRender;
+  Markdown.Utils, MarkDown.LatexRender;
 
 type
 
@@ -34,14 +39,14 @@ type
   Public
     Procedure SetUp; override;
     Procedure TearDown; override;
-    function CreateTextBlock(aParent: TMarkdownBlock; const aText,aTextNode: string; aNodeStyle : TNodeStyles=[]): TMarkDownTextBlock;
-    function CreateParagraphBlock(const aTextNode: string): TMarkdownBlock;
-    function CreateQuotedBlock(const aTextNode: string): TMarkdownBlock;
-    function CreateHeadingBlock(const aTextNode: string; aLevel : integer): TMarkdownBlock;
-    function CreateListBlock(aOrdered : boolean; const aListItemText : string): TMarkDownListBlock;
-    function CreateListItemBlock(aParent: TMarkDownContainerBlock; const aText: string): TMarkDownListItemBlock;
-    function AppendTextNode(aBlock: TMarkDownTextBlock; const aText: string; aNodeStyle : TNodeStyles) : TMarkDownTextNode;
-    procedure TestRender(const aLaTeX : string);
+    function CreateTextBlock(aParent: TMarkdownBlock; const aText,aTextNode: TMarkdownString; aNodeStyle : TNodeStyles=[]): TMarkDownTextBlock;
+    function CreateParagraphBlock(const aTextNode: TMarkdownString): TMarkdownBlock;
+    function CreateQuotedBlock(const aTextNode: TMarkdownString): TMarkdownBlock;
+    function CreateHeadingBlock(const aTextNode: TMarkdownString; aLevel : integer): TMarkdownBlock;
+    function CreateListBlock(aOrdered : boolean; const aListItemText : TMarkdownString): TMarkDownListBlock;
+    function CreateListItemBlock(aParent: TMarkDownContainerBlock; const aText: TMarkdownString): TMarkDownListItemBlock;
+    function AppendTextNode(aBlock: TMarkDownTextBlock; const aText: TMarkdownString; aNodeStyle : TNodeStyles) : TMarkDownTextNode;
+    procedure TestRender(const aLaTeX : TMarkdownString);
     Property Renderer : TMarkDownLaTeXRenderer Read FLaTeXRenderer;
     Property Document : TMarkDownDocument Read FDocument;
   Published
@@ -71,10 +76,11 @@ type
 
   TTestLaTeXRenderExtensions = Class(TTestCase)
   protected
-    function Render(const aMarkdown : String; aOptions : TLaTeXOptions = []) : String;
-    procedure CheckContains(const aMsg, aExpected, aActual : String);
+    function Render(const aMarkdown : TMarkdownString; aOptions : TLaTeXOptions = []) : TMarkdownString;
+    procedure CheckContains(const aMsg, aExpected, aActual : TMarkdownString);
   Published
     procedure TestHeadingLabel;
+    procedure TestNonAsciiText;
     procedure TestSetextHeading;
     procedure TestDeepHeading;
     procedure TestDescription;
@@ -86,6 +92,8 @@ type
     procedure TestFigure;
     procedure TestCommentWritesNothing;
     procedure TestEmptyLinkWritesTarget;
+    procedure TestDirectivesWriteContent;
+    procedure TestCodeBlockVerbatimNotEscaped;
   end;
 
 implementation
@@ -111,7 +119,7 @@ begin
 end;
 
 
-function TTestLaTeXRender.CreateTextBlock(aParent: TMarkdownBlock; const aText, aTextNode: string; aNodeStyle: TNodeStyles): TMarkDownTextBlock;
+function TTestLaTeXRender.CreateTextBlock(aParent: TMarkdownBlock; const aText, aTextNode: TMarkdownString; aNodeStyle: TNodeStyles): TMarkDownTextBlock;
 
 begin
   Result:=TMarkDownTextBlock.Create(aParent,1,aText);
@@ -119,7 +127,7 @@ begin
     AppendTextNode(Result,aTextNode,aNodeStyle);
 end;
 
-function TTestLaTeXRender.CreateParagraphBlock(const aTextNode: string): TMarkdownBlock;
+function TTestLaTeXRender.CreateParagraphBlock(const aTextNode: TMarkdownString): TMarkdownBlock;
 
 begin
   Result:=TMarkDownParagraphBlock.Create(FDocument,1);
@@ -127,7 +135,7 @@ begin
     CreateTextBlock(Result,aTextNode,aTextNode);
 end;
 
-function TTestLaTeXRender.CreateQuotedBlock(const aTextNode: string): TMarkdownBlock;
+function TTestLaTeXRender.CreateQuotedBlock(const aTextNode: TMarkdownString): TMarkdownBlock;
 
 begin
   Result:=TMarkDownQuoteBlock.Create(FDocument,1);
@@ -135,7 +143,7 @@ begin
     CreateTextBlock(Result,aTextNode,aTextNode);
 end;
 
-function TTestLaTeXRender.CreateHeadingBlock(const aTextNode: string; aLevel: integer): TMarkdownBlock;
+function TTestLaTeXRender.CreateHeadingBlock(const aTextNode: TMarkdownString; aLevel: integer): TMarkdownBlock;
 
 begin
   Result:=TMarkDownHeadingBlock.Create(FDocument,1,aLevel);
@@ -143,7 +151,7 @@ begin
     CreateTextBlock(Result,aTextNode,aTextNode);
 end;
 
-function TTestLaTeXRender.CreateListItemBlock(aParent: TMarkDownContainerBlock; const aText: string): TMarkDownListItemBlock;
+function TTestLaTeXRender.CreateListItemBlock(aParent: TMarkDownContainerBlock; const aText: TMarkdownString): TMarkDownListItemBlock;
 
 var
   lPar : TMarkDownParagraphBlock;
@@ -154,7 +162,7 @@ begin
 end;
 
 
-function TTestLaTeXRender.CreateListBlock(aOrdered: boolean; const aListItemText: string): TMarkDownListBlock;
+function TTestLaTeXRender.CreateListBlock(aOrdered: boolean; const aListItemText: TMarkdownString): TMarkDownListBlock;
 
 begin
   Result:=TMarkDownListBlock.Create(FDocument,1);
@@ -163,7 +171,7 @@ begin
     CreateListItemBlock(Result,aListItemText);
 end;
 
-function TTestLaTeXRender.AppendTextNode(aBlock: TMarkDownTextBlock; const aText: string; aNodeStyle: TNodeStyles): TMarkDownTextNode;
+function TTestLaTeXRender.AppendTextNode(aBlock: TMarkDownTextBlock; const aText: TMarkdownString; aNodeStyle: TNodeStyles): TMarkDownTextNode;
 
 var
   p : TPosition;
@@ -182,7 +190,7 @@ begin
   Result:=T;
 end;
 
-procedure TTestLaTeXRender.TestRender(const aLaTeX: string);
+procedure TTestLaTeXRender.TestRender(const aLaTeX: TMarkdownString);
 
 var
   L : TStrings;
@@ -373,7 +381,7 @@ end;
 
 { TTestLaTeXRenderExtensions }
 
-function TTestLaTeXRenderExtensions.Render(const aMarkdown: String; aOptions: TLaTeXOptions): String;
+function TTestLaTeXRenderExtensions.Render(const aMarkdown: TMarkdownString; aOptions: TLaTeXOptions): TMarkdownString;
 
 var
   lSource : TStringList;
@@ -381,7 +389,7 @@ var
 begin
   lSource:=TStringList.Create;
   try
-    lSource.Text:=aMarkdown;
+    lSource.Text:=MarkdownToString(aMarkdown);
     lDoc:=TMarkdownParser.FastParse(lSource,MarkdownDocExtensions);
     try
       Result:=TMarkdownLaTeXRenderer.FastRender(lDoc,aOptions);
@@ -394,10 +402,17 @@ begin
 end;
 
 
-procedure TTestLaTeXRenderExtensions.CheckContains(const aMsg, aExpected, aActual: String);
+procedure TTestLaTeXRenderExtensions.CheckContains(const aMsg, aExpected, aActual: TMarkdownString);
 
 begin
   AssertTrue(aMsg+': expected "'+aExpected+'" in "'+aActual+'"',Pos(aExpected,aActual)>0);
+end;
+
+
+procedure TTestLaTeXRenderExtensions.TestNonAsciiText;
+
+begin
+  CheckContains('UTF-8 text is kept',UnicodeToMarkdown('Grüße 日本語'),Render(UnicodeToMarkdown('Grüße 日本語')));
 end;
 
 
@@ -411,7 +426,7 @@ end;
 procedure TTestLaTeXRenderExtensions.TestSetextHeading;
 
 var
-  S : String;
+  S : TMarkdownString;
 begin
   S:=Render('First'#10'====='#10#10'Second'#10'------');
   CheckContains('Level 1 setext heading','\section*{First}\label{first}',S);
@@ -429,7 +444,7 @@ end;
 procedure TTestLaTeXRenderExtensions.TestDescription;
 
 var
-  S : String;
+  S : TMarkdownString;
 begin
   S:=Render('Term'#10': Definition');
   CheckContains('Description start','\begin{description}',S);
@@ -448,12 +463,23 @@ end;
 procedure TTestLaTeXRenderExtensions.TestAlertEnvironment;
 
 var
-  S : String;
+  S : TMarkdownString;
 begin
   S:=Render('> [!NOTE]'#10'> Text',[loEnvelope]);
   CheckContains('Environment defined','\newenvironment{mdalert}',S);
   CheckContains('Environment used','\begin{mdalert}{note}{Note}',S);
   CheckContains('Environment closed','\end{mdalert}',S);
+end;
+
+
+procedure TTestLaTeXRenderExtensions.TestCodeBlockVerbatimNotEscaped;
+
+var
+  S : TMarkdownString;
+begin
+  S:=Render('```'#10'x < y & z_1 % {a}'#10'```'#10#10'    if a > b then'#10);
+  CheckContains('Fenced code verbatim','\begin{verbatim}'+sLineBreak+'x < y & z_1 % {a}'+sLineBreak+'\end{verbatim}',S);
+  CheckContains('Indented code verbatim','\begin{verbatim}'+sLineBreak+'if a > b then'+sLineBreak+'\end{verbatim}',S);
 end;
 
 
@@ -474,7 +500,7 @@ end;
 procedure TTestLaTeXRenderExtensions.TestTableFloat;
 
 var
-  S : String;
+  S : TMarkdownString;
 begin
   S:=Render('| a |'#10'|---|'#10'| 1 |'#10#10'Table: Values {#tab}');
   CheckContains('Table float','\begin{table}[htbp]',S);
@@ -487,7 +513,7 @@ end;
 procedure TTestLaTeXRenderExtensions.TestFigure;
 
 var
-  S : String;
+  S : TMarkdownString;
 begin
   S:=Render('![A figure](pic.png){#fig width=50%}');
   CheckContains('Figure float','\begin{figure}[htbp]',S);
@@ -500,7 +526,7 @@ end;
 procedure TTestLaTeXRenderExtensions.TestCommentWritesNothing;
 
 var
-  S : String;
+  S : TMarkdownString;
 begin
   S:=Render('<!-- hidden -->'#10#10'A <!-- also hidden --> b');
   AssertEquals('No comment text',0,Pos('hidden',S));
@@ -512,6 +538,30 @@ procedure TTestLaTeXRenderExtensions.TestEmptyLinkWritesTarget;
 
 begin
   CheckContains('Target as text','\href{x.md}{x.md}',Render('[](x.md)'));
+end;
+
+
+procedure TTestLaTeXRenderExtensions.TestDirectivesWriteContent;
+
+var
+  lSource : TStringList;
+  lDoc : TMarkdownDocument;
+  S : TMarkdownString;
+begin
+  lSource:=TStringList.Create;
+  try
+    lSource.Text:=':::note[Heads up]'#10'Inside :kbd[Ctrl] and [[Page|the page]]'#10':::';
+    lDoc:=TMarkdownParser.FastParse(lSource,[mdoDirectives,mdoWikiLinks]);
+    try
+      S:=TMarkdownLaTeXRenderer.FastRender(lDoc,[]);
+    finally
+      lDoc.Free;
+    end;
+  finally
+    lSource.Free;
+  end;
+  CheckContains('Container label','Heads up',S);
+  CheckContains('Inline labels','Inside Ctrl and the page',S);
 end;
 
 initialization

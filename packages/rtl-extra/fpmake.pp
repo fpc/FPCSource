@@ -95,7 +95,6 @@ begin
     // Add clocale for Android first in order to compile the source file
     // from the 'android' dir, not the 'unix' dir.
     T:=P.Targets.AddUnit('real48utils.pp',AllTargetsextra-[msdos,win16]  { msdos,win16 excluded temporarily, until bitpacked records containing longints on 16-bit targets are fixed }
-                                                         -[wasip1,wasip1threads] { internal error on the WebAssembly target }
                                                          -[embedded]);   { at least avr has no floats }
     if Defaults.CPU<>jvm then
       T:=P.Targets.AddUnit('clocale.pp',[android]);
@@ -107,6 +106,12 @@ begin
       begin
         T:=P.Targets.AddUnit('ucomplex.pp',UComplexOSes);
         T:=P.Targets.AddUnit('matrix.pp',MatrixOSes);
+        with T.Dependencies do
+          begin
+            AddInclude('mvecimp.inc');
+            AddInclude('mmatimp.inc');
+          end;
+        T:=P.Targets.AddUnit('matrixo.pp',MatrixOSes);
         with T.Dependencies do
           begin
             AddInclude('mvecimp.inc');
@@ -141,10 +146,18 @@ begin
        addinclude('sockets.inc');
        addinclude('sockovl.inc');
        addinclude('unxsockh.inc',UnixLikes);
+       addinclude('sockopt-mips.inc',[linux,android]);
+       addinclude('sockopt-sparc.inc',[linux]);
+       addinclude('sockopt-powerpc.inc',[linux]);
        addinclude('stdsock.inc',socklibc);
        addinclude('unixsock.inc',socksyscall);
      end;
     T:=P.Targets.AddUnit('unixsockets.pp',[linux]);
+    with T.Dependencies do
+     begin
+       addinclude('unixsocketsh.inc');
+       addinclude('unixsockets.inc');
+     end;
 
     T:=P.Targets.AddUnit('ipc.pp',IPCOSes);
     with T.Dependencies do

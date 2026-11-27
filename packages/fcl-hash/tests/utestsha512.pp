@@ -24,6 +24,8 @@ type
     procedure TestSmallBase64;
     procedure TestSmallHMAC;
     procedure TestHMACStream;
+    procedure TestOver4GiB;
+    procedure TestHKDF;
   end;
 
   { TTestSHA384 }
@@ -163,6 +165,61 @@ begin
   finally
     S.Free;
   end;
+end;
+
+procedure TTestSHA512.TestOver4GiB;
+
+var
+  Data : TBytes;
+  Digest : AnsiString;
+
+begin
+{$IFDEF CPU64}
+  if GetEnvironmentVariable('FCLHASH_LARGE_TESTS')='' then
+    Ignore('Set FCLHASH_LARGE_TESTS to hash 4 GiB + 3 bytes');
+  try
+    SetLength(Data,(Int64(1) shl 32)+3);
+  except
+    on EOutOfMemory do
+      Ignore('Not enough memory for 4 GiB + 3 bytes');
+  end;
+  Digest:='';
+  TSHA512.DigestHexa(Data,Digest);
+  AssertEquals('Digest of 4 GiB + 3 zero bytes',
+    'C70898D877CC90BF09F45A1FEF9ED3EDFFBBB7135E83FDD02F346730D09B940D7AA0C4F0CB89C8A72201AA97622A3CF975D67D6DBD4BA52E80A671FB18BF189D',Digest);
+{$ELSE}
+  Ignore('Needs a 64-bit target');
+{$ENDIF}
+end;
+
+procedure TTestSHA512.TestHKDF;
+
+var
+  Salt, IKM, Info, Fresh, Output : TBytes;
+
+begin
+  Salt:=TBytes([1,2,3]);
+  IKM:=TBytes([4,5,6,7]);
+  Info:=TBytes([8,9]);
+  Fresh:=[];
+  AssertTrue('SHA-512 derived',TSHA512.HKDF(Salt,IKM,Info,Fresh,100));
+  Output:=[];
+  SetLength(Output,100);
+  FillChar(Output[0],100,$AA);
+  AssertTrue('SHA-512 derived with a prefilled output',TSHA512.HKDF(Salt,IKM,Info,Output,100));
+  AssertEquals('SHA-512 prefilled output is replaced',BytesToHexStr(Fresh),BytesToHexStr(Output));
+  AssertTrue('SHA-512 255 blocks',TSHA512.HKDF(Salt,IKM,Info,Output,255*64));
+  AssertFalse('SHA-512 more than 255 blocks',TSHA512.HKDF(Salt,IKM,Info,Output,255*64+1));
+  AssertFalse('SHA-512 negative length',TSHA512.HKDF(Salt,IKM,Info,Output,-1));
+
+  Fresh:=[];
+  AssertTrue('SHA-384 derived',TSHA384.HKDF(Salt,IKM,Info,Fresh,100));
+  SetLength(Output,100);
+  FillChar(Output[0],100,$AA);
+  AssertTrue('SHA-384 derived with a prefilled output',TSHA384.HKDF(Salt,IKM,Info,Output,100));
+  AssertEquals('SHA-384 prefilled output is replaced',BytesToHexStr(Fresh),BytesToHexStr(Output));
+  AssertTrue('SHA-384 255 blocks',TSHA384.HKDF(Salt,IKM,Info,Output,255*48));
+  AssertFalse('SHA-384 more than 255 blocks',TSHA384.HKDF(Salt,IKM,Info,Output,255*48+1));
 end;
 
 

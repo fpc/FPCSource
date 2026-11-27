@@ -478,10 +478,19 @@ type
   Private
     FName: TPasTreeString;
     FValue: TPasTreeString;
+    FFileName: String;
+    FRow: Integer;
+    FColumn: Integer;
   Public
     Constructor Create(Const AName,AValue : TPasTreeString);
     Property Name  : TPasTreeString Read FName;
     Property Value : TPasTreeString Read FValue Write FValue;
+    // File containing the definition; empty if the macro was not defined in a source file
+    Property FileName : String Read FFileName Write FFileName;
+    // Row of the first character of the value in FileName
+    Property Row : Integer Read FRow Write FRow;
+    // Column of the first character of the value in FileName
+    Property Column : Integer Read FColumn Write FColumn;
   end;
 
   { TLineReader }
@@ -829,6 +838,8 @@ type
     FCurLine: TPasScannerString;
     FMaxIncludeStackDepth: integer;
     FModuleRow: Integer;
+    FCommentRow: Integer;
+    FCommentColumn: Integer;
     FMacros: TStrings; // Objects are TMacroDef
     FDefines: TStrings;
     FMultilineStringsEOLStyle: TEOLStyle;
@@ -925,6 +936,8 @@ type
     procedure HandleELSE(const AParam: TPasScannerString);
     procedure HandleENDIF(const AParam: TPasScannerString);
     procedure HandleDefine(Param: TPasScannerString); virtual;
+    // Record the position of the value of the current {$define aName:=value} directive in macro aName
+    procedure SetMacroDefinitionPos(const aName: TPasScannerString);
     procedure HandleDispatchField(Param: TPasScannerString; vs: TValueSwitch); virtual;
     procedure HandlePackValue(vs: TValueSwitch; const Param: TPasScannerString); virtual;
     procedure HandleError(Param: TPasScannerString); virtual;
@@ -4881,9 +4894,19 @@ begin
   OldCol:=CurColumn;
   PushStackItem;
   M:=FMacros.Objects[AIndex] as TMacroDef;
-  ML:=TMacroReader.Create(FCurFileName,M.Value);
-  ML.CurRow:=OldRow;
-  ML.CurCol:=OldCol-length(M.Name);
+  if M.FileName<>'' then
+    begin
+    ML:=TMacroReader.Create(M.FileName,M.Value);
+    ML.CurRow:=M.Row;
+    ML.CurCol:=M.Column;
+    FCurFilename:=M.FileName;
+    end
+  else
+    begin
+    ML:=TMacroReader.Create(FCurFileName,M.Value);
+    ML.CurRow:=OldRow;
+    ML.CurCol:=OldCol-length(M.Name);
+    end;
   FCurSourceFile:=ML;
   Result:=DoFetchToken;
 //  Writeln(Result,Curtoken);
@@ -4996,8 +5019,44 @@ begin
     MName:=UpperCase(Trim(Copy(MValue,1,Index-1)));
     Delete(MValue,1,Index+1);
     AddMacro(MName,Trim(MValue));
+    SetMacroDefinitionPos(MName);
     end;
 end;
+
+procedure TPascalScanner.SetMacroDefinitionPos(const aName: TPasScannerString);
+
+var
+  lIndex, lPos, lRow, lCol, i: Integer;
+  lText: TPasScannerString;
+  lMacro: TMacroDef;
+
+begin
+  lIndex:=FMacros.IndexOf(aName);
+  if (lIndex<0) or (FCommentRow<=0) then
+    exit;
+  lText:=CurTokenString;
+  lPos:=Pos(':=',lText);
+  if lPos=0 then
+    exit;
+  Inc(lPos,2);
+  while (lPos<=Length(lText)) and (lText[lPos] in [' ',#9,#10,#13]) do
+    Inc(lPos);
+  lRow:=FCommentRow;
+  lCol:=FCommentColumn;
+  for i:=1 to lPos-1 do
+    if lText[i]=#10 then
+      begin
+      Inc(lRow);
+      lCol:=1;
+      end
+    else
+      Inc(lCol);
+  lMacro:=TMacroDef(FMacros.Objects[lIndex]);
+  lMacro.FileName:=FCurFilename;
+  lMacro.Row:=lRow;
+  lMacro.Column:=lCol;
+end;
+
 
 procedure TPascalScanner.HandleDispatchField(Param: TPasScannerString; vs: TValueSwitch);
 var
@@ -5476,7 +5535,7 @@ end;
 function TPascalScanner.HandleDirective(const ADirectiveText: TPasScannerString): TToken;
 
 Var
-  Directive,Param : TPasScannerString;
+  Directive,Param,Switches : TPasScannerString;
   P : Integer;
   IsFlowControl,Handled: Boolean;
 
@@ -5491,8 +5550,28 @@ Var
       Handled:=false;
   end;
 
+  // True if S is a comma-separated list of letter switches, such as Q-,R+
+  function IsLetterSwitchList(const S: TPasScannerString): Boolean;
+  var
+    i: Integer;
+  begin
+    Result:=(Length(S)>=5) and ((Length(S)+1) mod 3=0);
+    i:=1;
+    while Result and (i<=Length(S)) do
+      begin
+      Result:=(S[i] in ['a'..'z','A'..'Z']) and (S[i+1] in ['+','-'])
+        and ((i+2>Length(S)) or (S[i+2]=','));
+      Inc(i,3);
+      end;
+  end;
+
 begin
   Result:=tkComment;
+  Switches:='';
+  if Pos(',',ADirectiveText)>0 then
+    for P:=2 to Length(ADirectiveText) do
+      if not (ADirectiveText[P] in [' ',#9,#10,#13]) then
+        Switches:=Switches+ADirectiveText[P];
   // The directive NAME ends at the first whitespace, and a LINE ENDING counts:
   // an {$if} whose expression starts on the next line is legal, and taking only
   // space/tab left the line ending glued to the name so nothing matched below
@@ -5550,7 +5629,17 @@ begin
     if PPIsSkipping then exit;
     IsFlowControl:=False;
     Handled:=false;
-    if (length(Directive)=2)
+    if IsLetterSwitchList(Switches) then
+      begin
+      Handled:=true;
+      P:=1;
+      while P<Length(Switches) do
+        begin
+        Result:=HandleLetterDirective(Switches[P],Switches[P+1]='+');
+        Inc(P,3);
+        end;
+      end
+    else if (length(Directive)=2)
         and (Directive[1] in ['a'..'z','A'..'Z'])
         and (Directive[2] in ['-','+']) then
       begin
@@ -5858,6 +5947,8 @@ begin
   // Old-style multi-line comment
   Inc(FTokenPos);
   TokenStart := FTokenPos;
+  FCommentRow := FCurRow;
+  FCommentColumn := CurColumn;
   FCurTokenString := '';
   {$ifdef UsePChar}
   OldLength := 0;
@@ -5951,6 +6042,8 @@ var
 begin
   Inc(FTokenPos);
   TokenStart := FTokenPos;
+  FCommentRow := FCurRow;
+  FCommentColumn := CurColumn;
   FCurTokenString := '';
   {$ifdef UsePChar}
   LE:=LineEnding;
@@ -6995,7 +7088,8 @@ begin
       FCurLine := '';
       FTokenPos := {$ifdef UsePChar}nil{$else}-1{$endif};
       inc(FCurRow); // set CurRow to last line+1
-      inc(FModuleRow);
+      if not (FCurSourceFile is TMacroReader) then
+        inc(FModuleRow);
       FCurColumnOffset:=1;
       end;
     Result := false;
@@ -7014,7 +7108,8 @@ begin
       inc(FTokenPos, 3);
     {$endif}
     Inc(FCurRow);
-    inc(FModuleRow);
+    if not (FCurSourceFile is TMacroReader) then
+      inc(FModuleRow);
     FCurColumnOffset:=1;
     if (FCurSourceFile is TMacroReader) and (FCurRow=1) then
     begin
@@ -7109,8 +7204,12 @@ end;
 function TPascalScanner.IfOpt(Letter: AnsiChar): boolean;
 begin
   Letter:=upcase(Letter);
-  Result:=(Letter in ['A'..'Z']) and (LetterSwitchNames[Letter]<>'')
-    and IsDefined(LetterSwitchNames[Letter]);
+  if not (Letter in ['A'..'Z']) then
+    exit(false);
+  if LetterToBoolSwitch[Letter]<>bsNone then
+    Result:=LetterToBoolSwitch[Letter] in FCurrentBoolSwitches
+  else
+    Result:=(LetterSwitchNames[Letter]<>'') and IsDefined(LetterSwitchNames[Letter]);
 end;
 
 function TPascalScanner.AddMacro(const aName, aValue: TPasScannerString; Quiet: boolean
@@ -7125,6 +7224,7 @@ begin
     begin
     if TMacroDef(FMacros.Objects[Index]).Value=aValue then exit(false);
     TMacroDef(FMacros.Objects[Index]).Value:=aValue;
+    TMacroDef(FMacros.Objects[Index]).FileName:='';
     end;
   Result:=true;
   if (not Quiet) and LogEvent(sleConditionals) then

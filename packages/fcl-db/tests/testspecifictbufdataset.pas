@@ -43,6 +43,18 @@ type
     procedure IntTestAutoIncFieldStreaming(XML: boolean);
     // Returns a dataset with FieldDefs and persistent fields for ID and NAME, not yet linked to each other.
     function GetDefsAndFieldsDataset: TBufDataset;
+    // Returns an open dataset with a UTF-8 ftString(5) field NAME holding one Cyrillic word.
+    function GetCodePageDataset: TBufDataset;
+    procedure IntTestCodePageStreaming(aFormat: TDataPacketFormat);
+  private
+    FInternalCalcCount : Integer;
+    FWriteInternalCalcInCalc : Boolean;
+    FInternalCalcWriteRaised : Boolean;
+    procedure DoInternalCalcFields(DataSet: TDataSet);
+    // Fills an in-memory dataset with fields ID, NAME, internal calc DOUBLEID and calculated CALCFLD, and checks the values.
+    procedure IntTestInternalCalcField(aWithFieldDefs: Boolean);
+    // Returns a closed dataset with field definitions ID (integer) and ARR (array of 3 integers).
+    function GetArrayDataset: TBufDataset;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -66,6 +78,36 @@ type
     procedure TestNoRefreshForInMemory; // Test that refresh with in-memory data raises an error.
     procedure TestRefreshWithIndexOK; // Test that refresh works when indexes are defined
     procedure TestCancelUpdatesOnRefresh; // Test that refresh works when changes are present and cancelupdatesonrefresh is true.
+    procedure TestCodePageFieldDefClass;
+    procedure TestFieldDefWrongClass;
+    procedure TestCodePageValue;
+    procedure TestCodePageTruncate;
+    procedure TestCodePageStreamingBIN;
+    procedure TestCodePageStreamingXML;
+    procedure TestCodePageStreamVersion;
+    procedure TestCodePageComponentStreaming;
+    // IndexDefs.Add on an open dataset, then select the index, append and close (bug 37915)
+    procedure TestIndexDefsAddWhileOpen;
+    // IndexDefs.Add on an open dataset beyond MaxIndexesCount
+    procedure TestIndexDefsAddWhileOpenMaxIndexes;
+    // Case-insensitive filters on non-ASCII strings, also with DefaultSystemCodePage CP_UTF8 (bug 36512)
+    procedure TestFilterCaseInsensitiveNonASCII;
+    // IndexFieldNames with DESC fields, assigned repeatedly and alternated (bug 38884)
+    procedure TestIndexFieldNamesDescRepeated;
+    // Persistent fkInternalCalc field, field definitions created from the fields (bug 7157)
+    procedure TestInternalCalcField;
+    // Persistent fkInternalCalc field next to FieldDefs that do not define it (bug 7157)
+    procedure TestInternalCalcFieldWithFieldDefs;
+    // ftArray field definition with 3 integer elements: child fields, names, values after post (bug 26737)
+    procedure TestArrayField;
+    // The same array definition with ObjectView False: the elements are top-level fields
+    procedure TestArrayFieldFlat;
+    // ftADT field definition with members, and an array of ftADT elements
+    procedure TestADTField;
+    // Persistent TArrayField with child fields: field definitions created from the fields
+    procedure TestArrayFieldFromFields;
+    // Indexes on elements, saving, and blob elements are refused
+    procedure TestArrayFieldRestrictions;
   end;
 
 implementation
@@ -576,6 +618,915 @@ begin
     Dataset.Free;
   end;
 end;
+
+const
+  SCyrillicWord : UnicodeString = #$0421#$043B#$043E#$0432#$043E;
+
+function TTestSpecificTBufDataset.GetCodePageDataset: TBufDataset;
+
+begin
+  Result := TBufDataset.Create(nil);
+  try
+    Result.FieldDefs.Add('NAME', ftString, 5);
+    TBufFieldDef(Result.FieldDefs[0]).Codepage := CP_UTF8;
+    Result.CreateDataset;
+    Result.Append;
+    Result.FieldByName('NAME').AsUTF8String := UTF8Encode(SCyrillicWord);
+    Result.Post;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.IntTestCodePageStreaming(aFormat: TDataPacketFormat);
+
+var
+  lDS: TBufDataset;
+  lStream: TMemoryStream;
+
+begin
+  lStream := TMemoryStream.Create;
+  try
+    lDS := GetCodePageDataset;
+    try
+      lDS.SaveToStream(lStream, aFormat);
+    finally
+      lDS.Free;
+    end;
+    lStream.Position := 0;
+    lDS := TBufDataset.Create(nil);
+    try
+      lDS.LoadFromStream(lStream, aFormat);
+      AssertEquals('Code page of the loaded field def', Integer(CP_UTF8), Integer(lDS.FieldDefs[0].Codepage));
+      AssertEquals('Size of the loaded field def', 5, lDS.FieldDefs[0].Size);
+      AssertEquals('Loaded value', SCyrillicWord, UTF8Decode(lDS.FieldByName('NAME').AsUTF8String));
+    finally
+      lDS.Free;
+    end;
+  finally
+    lStream.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestCodePageFieldDefClass;
+
+var
+  lDS: TBufDataset;
+
+begin
+  lDS := TBufDataset.Create(nil);
+  try
+    lDS.FieldDefs.Add('NAME', ftString, 5);
+    AssertTrue('FieldDefs is a TBufFieldDefs', lDS.FieldDefs is TBufFieldDefs);
+    AssertTrue('Added field def is a TBufFieldDef', lDS.FieldDefs[0] is TBufFieldDef);
+    AssertTrue('AddFieldDef returns a TBufFieldDef', lDS.FieldDefs.AddFieldDef is TBufFieldDef);
+    AssertEquals('Default code page', Integer(CP_ACP), Integer(lDS.FieldDefs[0].Codepage));
+    TBufFieldDef(lDS.FieldDefs[0]).Codepage := CP_UTF8;
+    AssertEquals('Code page after setting it', Integer(CP_UTF8), Integer(lDS.FieldDefs[0].Codepage));
+    AssertEquals('Bytes per character of a UTF-8 def', 4, lDS.FieldDefs[0].CharSize);
+  finally
+    lDS.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestFieldDefWrongClass;
+
+var
+  lDS: TBufDataset;
+  lDefs: TFieldDefs;
+
+begin
+  lDS := TBufDataset.Create(nil);
+  try
+    try
+      TFieldDef.Create(lDS.FieldDefs, 'NAME', ftString, 10, False, 1);
+      Fail('TFieldDef.Create with name raises for TBufFieldDefs');
+    except
+      on E: EDatabaseError do ;
+    end;
+    try
+      TFieldDef.Create(lDS.FieldDefs);
+      Fail('TFieldDef.Create raises for TBufFieldDefs');
+    except
+      on E: EDatabaseError do ;
+    end;
+    AssertEquals('No field defs added to TBufFieldDefs', 0, lDS.FieldDefs.Count);
+    lDefs := TFieldDefs.Create(lDS);
+    try
+      TFieldDef.Create(lDefs, 'NAME', ftString, 10, False, 1);
+      AssertEquals('TFieldDef.Create adds to TFieldDefs', 1, lDefs.Count);
+    finally
+      lDefs.Free;
+    end;
+  finally
+    lDS.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestCodePageValue;
+
+var
+  lDS: TBufDataset;
+
+begin
+  lDS := GetCodePageDataset;
+  try
+    AssertEquals('Code page of the field', Integer(CP_UTF8), Integer(TStringField(lDS.FieldByName('NAME')).CodePage));
+    AssertEquals('Data size of a UTF-8 ftString(5) field', 21, lDS.FieldByName('NAME').DataSize);
+    AssertEquals('Value after posting', SCyrillicWord, UTF8Decode(lDS.FieldByName('NAME').AsUTF8String));
+    lDS.First;
+    AssertEquals('Value read from the record buffer', SCyrillicWord, UTF8Decode(lDS.FieldByName('NAME').AsUTF8String));
+  finally
+    lDS.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestCodePageTruncate;
+
+const
+  cSmiley : UnicodeString = #$D83D#$DE00;
+
+var
+  lDS: TBufDataset;
+
+begin
+  lDS := GetCodePageDataset;
+  try
+    lDS.Edit;
+    lDS.FieldByName('NAME').AsUTF8String := UTF8Encode(SCyrillicWord + 'ab');
+    lDS.Post;
+    AssertEquals('Two-byte characters cut after Size characters', SCyrillicWord, UTF8Decode(lDS.FieldByName('NAME').AsUTF8String));
+    lDS.Edit;
+    lDS.FieldByName('NAME').AsUTF8String := UTF8Encode('a' + cSmiley + cSmiley + cSmiley + cSmiley + cSmiley);
+    lDS.Post;
+    AssertEquals('Four-byte characters cut after Size characters', UTF8Encode('a' + cSmiley + cSmiley + cSmiley + cSmiley),
+      lDS.FieldByName('NAME').AsUTF8String);
+    lDS.Edit;
+    lDS.FieldByName('NAME').AsUTF8String := 'abcdefgh';
+    lDS.Post;
+    AssertEquals('ASCII characters cut after Size characters', 'abcde', lDS.FieldByName('NAME').AsUTF8String);
+  finally
+    lDS.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestCodePageStreamingBIN;
+
+begin
+  IntTestCodePageStreaming(dfBinary);
+end;
+
+
+procedure TTestSpecificTBufDataset.TestCodePageStreamingXML;
+
+begin
+  IntTestCodePageStreaming(dfXML);
+end;
+
+
+procedure TTestSpecificTBufDataset.TestCodePageStreamVersion;
+
+var
+  lDS: TBufDataset;
+  lStream: TMemoryStream;
+
+begin
+  lStream := TMemoryStream.Create;
+  try
+    lDS := TBufDataset.Create(nil);
+    try
+      lDS.FieldDefs.Add('NAME', ftString, 5);
+      lDS.CreateDataset;
+      lDS.SaveToStream(lStream, dfBinary);
+    finally
+      lDS.Free;
+    end;
+    AssertEquals('Format version without code pages', 30, PByte(lStream.Memory)[13]);
+    lStream.Clear;
+    lDS := GetCodePageDataset;
+    try
+      lDS.SaveToStream(lStream, dfBinary);
+    finally
+      lDS.Free;
+    end;
+    AssertEquals('Format version with code pages', 31, PByte(lStream.Memory)[13]);
+  finally
+    lStream.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestCodePageComponentStreaming;
+
+var
+  lDS, lCopy: TBufDataset;
+  lStream: TMemoryStream;
+  lBytes: AnsiString;
+
+begin
+  lCopy := nil;
+  lStream := TMemoryStream.Create;
+  lDS := TBufDataset.Create(nil);
+  try
+    lDS.FieldDefs.Add('PLAIN', ftString, 5);
+    lStream.WriteComponent(lDS);
+    SetString(lBytes, PAnsiChar(lStream.Memory), lStream.Size);
+    AssertEquals('Default code page is not written', 0, Pos('Codepage', lBytes));
+    lStream.Clear;
+    lDS.FieldDefs.Add('NAME', ftString, 5);
+    TBufFieldDef(lDS.FieldDefs[1]).Codepage := CP_UTF8;
+    lStream.WriteComponent(lDS);
+    lStream.Position := 0;
+    lCopy := TBufDataset.Create(nil);
+    lStream.ReadComponent(lCopy);
+    AssertEquals('Number of streamed field defs', 2, lCopy.FieldDefs.Count);
+    AssertEquals('Code page of a default def', Integer(CP_ACP), Integer(lCopy.FieldDefs[0].Codepage));
+    AssertEquals('Code page of a UTF-8 def', Integer(CP_UTF8), Integer(lCopy.FieldDefs[1].Codepage));
+    lCopy.CreateDataset;
+    lCopy.Append;
+    lCopy.FieldByName('NAME').AsUTF8String := UTF8Encode(SCyrillicWord);
+    lCopy.Post;
+    AssertEquals('Value in the streamed dataset', SCyrillicWord, UTF8Decode(lCopy.FieldByName('NAME').AsUTF8String));
+  finally
+    lCopy.Free;
+    lDS.Free;
+    lStream.Free;
+  end;
+end;
+
+procedure TTestSpecificTBufDataset.TestIndexDefsAddWhileOpen;
+
+var
+  lDS: TBufDataset;
+
+  procedure CheckOrder(const aMsg: string; const aIDs: array of Integer);
+
+  var
+    i: Integer;
+
+  begin
+    lDS.First;
+    for i:=0 to High(aIDs) do
+      begin
+      AssertFalse(aMsg+': Eof before record '+IntToStr(i), lDS.Eof);
+      AssertEquals(aMsg+': ID of record '+IntToStr(i), aIDs[i], lDS.FieldByName('ID').AsInteger);
+      lDS.Next;
+      end;
+    AssertTrue(aMsg+': Eof after the last record', lDS.Eof);
+  end;
+
+begin
+  lDS:=TBufDataset.Create(nil);
+  try
+    lDS.FieldDefs.Add('ID', ftInteger);
+    lDS.FieldDefs.Add('NAME', ftString, 20);
+    lDS.CreateDataset;
+    lDS.AppendRecord([3, 'c']);
+    lDS.AppendRecord([1, 'a']);
+    lDS.IndexDefs.Add('BYID', 'ID', []);
+    lDS.AppendRecord([2, 'b']);
+    CheckOrder('Default order before selecting the index', [3, 1, 2]);
+    lDS.IndexName:='BYID';
+    AssertEquals('IndexName', 'BYID', lDS.IndexName);
+    CheckOrder('Order of the index added while open', [1, 2, 3]);
+    lDS.AppendRecord([0, 'z']);
+    CheckOrder('Order after appending to the index', [0, 1, 2, 3]);
+    lDS.IndexName:='';
+    CheckOrder('Default order after deselecting the index', [3, 1, 2, 0]);
+    lDS.Close;
+    AssertEquals('Index definitions after Close', 1, lDS.IndexDefs.Count);
+    lDS.CreateDataset;
+    lDS.AppendRecord([5, 'e']);
+    lDS.AppendRecord([4, 'd']);
+    lDS.IndexName:='BYID';
+    CheckOrder('Order of the index after reopening', [4, 5]);
+    lDS.IndexDefs.Add('BYNAME', 'NAME', []);
+    lDS.Close;
+    AssertEquals('Index definitions after closing with an unused index', 2, lDS.IndexDefs.Count);
+  finally
+    lDS.Free;
+  end;
+end;
+
+procedure TTestSpecificTBufDataset.TestIndexDefsAddWhileOpenMaxIndexes;
+
+var
+  lDS: TBufDataset;
+  lRaised: Boolean;
+  i, lLast: Integer;
+
+begin
+  lDS:=TBufDataset.Create(nil);
+  try
+    lDS.FieldDefs.Add('ID', ftInteger);
+    lDS.CreateDataset;
+    lDS.AppendRecord([2]);
+    lDS.AppendRecord([1]);
+    lLast:=lDS.MaxIndexesCount;
+    for i:=lDS.IndexDefs.Count to lLast do
+      lDS.IndexDefs.Add('IDX'+IntToStr(i), 'ID', []);
+    lDS.IndexName:='IDX'+IntToStr(lLast-1);
+    AssertEquals('Index within MaxIndexesCount selected', 'IDX'+IntToStr(lLast-1), lDS.IndexName);
+    lRaised:=False;
+    try
+      lDS.IndexName:='IDX'+IntToStr(lLast);
+    except
+      on EDatabaseError do
+        lRaised:=True;
+    end;
+    AssertTrue('Selecting an index beyond MaxIndexesCount raises EDatabaseError', lRaised);
+    AssertEquals('IndexName after the failed selection', 'IDX'+IntToStr(lLast-1), lDS.IndexName);
+    lDS.AppendRecord([3]);
+    AssertEquals('Record count', 3, lDS.RecordCount);
+    lDS.First;
+    AssertEquals('First ID in the selected index', 1, lDS.FieldByName('ID').AsInteger);
+    lDS.Close;
+  finally
+    lDS.Free;
+  end;
+end;
+
+procedure TTestSpecificTBufDataset.TestFilterCaseInsensitiveNonASCII;
+
+var
+  lSavedCodePage: TSystemCodePage;
+
+  // Converts UTF-16 text to a string in the default system code page
+  function Native(const aText: UnicodeString): string;
+
+  begin
+    Result:=string(aText);
+  end;
+
+  procedure CheckFilters(const aCodePageName: string);
+
+  const
+    cLowerN = UnicodeString(#$00F1);
+    cUpperN = UnicodeString(#$00D1);
+
+  var
+    lDS: TBufDataset;
+
+    procedure CheckCount(const aFilter: UnicodeString; aExpected: Integer);
+
+    var
+      lCount: Integer;
+
+    begin
+      lDS.Filtered:=False;
+      lDS.Filter:=Native(aFilter);
+      lDS.Filtered:=True;
+      lCount:=0;
+      lDS.First;
+      while not lDS.Eof do
+        begin
+        Inc(lCount);
+        lDS.Next;
+        end;
+      AssertEquals(aCodePageName+': records for filter '+UTF8Encode(aFilter), aExpected, lCount);
+    end;
+
+  begin
+    lDS:=TBufDataset.Create(nil);
+    try
+      lDS.FieldDefs.Add('N', ftString, 20);
+      lDS.CreateDataset;
+      lDS.AppendRecord([Native(cLowerN)]);
+      lDS.AppendRecord([Native(cUpperN)]);
+      lDS.AppendRecord([Native('a')]);
+      lDS.AppendRecord([Native('a'+cLowerN+'b')]);
+      lDS.AppendRecord([Native('A'+cUpperN+'B')]);
+      lDS.First;
+      AssertEquals(aCodePageName+': stored value', UTF8Encode(cLowerN), UTF8Encode(UnicodeString(lDS.FieldByName('N').AsString)));
+      lDS.FilterOptions:=[foCaseInsensitive];
+      CheckCount('N='''+cLowerN+'''', 2);
+      CheckCount('N='''+cUpperN+'''', 2);
+      CheckCount('N<>'''+cLowerN+'''', 3);
+      CheckCount('N='''+cLowerN+'*''', 2);
+      CheckCount('N=''*'+cUpperN+'''', 2);
+      CheckCount('N=''*'+cLowerN+'*''', 4);
+      CheckCount('N=''*'+cUpperN+'b''', 2);
+      CheckCount('N=''a'+cUpperN+'*''', 2);
+      lDS.FilterOptions:=[];
+      CheckCount('N='''+cLowerN+'''', 1);
+      lDS.Close;
+    finally
+      lDS.Free;
+    end;
+  end;
+
+begin
+  lSavedCodePage:=DefaultSystemCodePage;
+  try
+    CheckFilters('System code page '+IntToStr(lSavedCodePage));
+    DefaultSystemCodePage:=CP_UTF8;
+    CheckFilters('CP_UTF8');
+  finally
+    DefaultSystemCodePage:=lSavedCodePage;
+  end;
+end;
+
+procedure TTestSpecificTBufDataset.TestIndexFieldNamesDescRepeated;
+
+const
+  cTitleLastNameDesc = 'Mr Zed,Mr Smith,Mr Brown,Ms Young,Ms Adams';
+  cTitleLastName = 'Mr Brown,Mr Smith,Mr Zed,Ms Adams,Ms Young';
+
+var
+  lDS: TBufDataset;
+
+  // Returns the records as a comma-separated list of 'Title LastName'
+  function Order: string;
+
+  begin
+    Result:='';
+    lDS.First;
+    while not lDS.Eof do
+      begin
+      if Result<>'' then
+        Result:=Result+',';
+      Result:=Result+lDS.FieldByName('TITLE').AsString+' '+lDS.FieldByName('LASTNAME').AsString;
+      lDS.Next;
+      end;
+  end;
+
+  // Returns the titles as a comma-separated list
+  function TitleOrder: string;
+
+  begin
+    Result:='';
+    lDS.First;
+    while not lDS.Eof do
+      begin
+      if Result<>'' then
+        Result:=Result+',';
+      Result:=Result+lDS.FieldByName('TITLE').AsString;
+      lDS.Next;
+      end;
+  end;
+
+begin
+  lDS:=TBufDataset.Create(nil);
+  try
+    lDS.FieldDefs.Add('TITLE', ftString, 10);
+    lDS.FieldDefs.Add('LASTNAME', ftString, 20);
+    lDS.CreateDataset;
+    lDS.AppendRecord(['Mr', 'Smith']);
+    lDS.AppendRecord(['Ms', 'Adams']);
+    lDS.AppendRecord(['Mr', 'Brown']);
+    lDS.AppendRecord(['Ms', 'Young']);
+    lDS.AppendRecord(['Mr', 'Zed']);
+    lDS.IndexFieldNames:='TITLE; LASTNAME DESC';
+    AssertEquals('First assignment of TITLE; LASTNAME DESC', cTitleLastNameDesc, Order);
+    lDS.IndexFieldNames:='TITLE; LASTNAME DESC';
+    AssertEquals('Second assignment of TITLE; LASTNAME DESC', cTitleLastNameDesc, Order);
+    lDS.IndexFieldNames:='TITLE DESC';
+    AssertEquals('TITLE DESC', 'Ms,Ms,Mr,Mr,Mr', TitleOrder);
+    lDS.IndexFieldNames:='TITLE; LASTNAME';
+    AssertEquals('TITLE; LASTNAME after TITLE DESC', cTitleLastName, Order);
+    lDS.IndexFieldNames:='TITLE; LASTNAME DESC';
+    AssertEquals('TITLE; LASTNAME DESC after TITLE; LASTNAME', cTitleLastNameDesc, Order);
+    lDS.IndexFieldNames:='TITLE;LASTNAME DESC';
+    AssertEquals('TITLE;LASTNAME DESC without space', cTitleLastNameDesc, Order);
+    lDS.IndexFieldNames:='TITLE; LASTNAME';
+    AssertEquals('TITLE; LASTNAME after TITLE;LASTNAME DESC', cTitleLastName, Order);
+  finally
+    lDS.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.DoInternalCalcFields(DataSet: TDataSet);
+
+begin
+  if DataSet.State = dsInternalCalc then
+    begin
+    Inc(FInternalCalcCount);
+    DataSet.FieldByName('DOUBLEID').AsInteger := DataSet.FieldByName('ID').AsInteger * 2;
+    DataSet.FieldByName('CALCFLD').AsInteger := -1;
+    end
+  else
+    begin
+    DataSet.FieldByName('CALCFLD').AsInteger := DataSet.FieldByName('DOUBLEID').AsInteger + 1;
+    if FWriteInternalCalcInCalc then
+      try
+        DataSet.FieldByName('DOUBLEID').AsInteger := 0;
+      except
+        on EDatabaseError do
+          FInternalCalcWriteRaised := True;
+      end;
+    end;
+end;
+
+
+procedure TTestSpecificTBufDataset.IntTestInternalCalcField(aWithFieldDefs: Boolean);
+
+var
+  lDS : TBufDataset;
+  lFld : TField;
+  i, lCount : Integer;
+
+begin
+  FInternalCalcCount := 0;
+  FWriteInternalCalcInCalc := False;
+  FInternalCalcWriteRaised := False;
+  lDS := TMyBufDataset.Create(nil);
+  try
+    if aWithFieldDefs then
+      begin
+      lDS.FieldDefs.Add('ID', ftInteger);
+      lDS.FieldDefs.Add('NAME', ftString, 20);
+      end;
+    lFld := TIntegerField.Create(lDS);
+    lFld.FieldName := 'ID';
+    lFld.DataSet := lDS;
+    lFld := TStringField.Create(lDS);
+    lFld.FieldName := 'NAME';
+    lFld.Size := 20;
+    lFld.DataSet := lDS;
+    lFld := TIntegerField.Create(lDS);
+    lFld.FieldName := 'DOUBLEID';
+    lFld.FieldKind := fkInternalCalc;
+    lFld.DataSet := lDS;
+    lFld := TIntegerField.Create(lDS);
+    lFld.FieldName := 'CALCFLD';
+    lFld.FieldKind := fkCalculated;
+    lFld.DataSet := lDS;
+    lDS.OnCalcFields := DoInternalCalcFields;
+    lDS.CreateDataset;
+    CheckTrue(lDS.FieldDefs.Find('DOUBLEID').InternalCalcField, 'Field definition DOUBLEID is an internal calc field');
+    CheckEquals(-1, lDS.FieldDefs.IndexOf('CALCFLD'), 'No field definition for CALCFLD');
+    for i := 1 to 5 do
+      begin
+      lDS.Append;
+      lDS.FieldByName('ID').AsInteger := i;
+      lDS.FieldByName('NAME').AsString := 'Name' + IntToStr(i);
+      lDS.Post;
+      end;
+    CheckTrue(FInternalCalcCount > 0, 'OnCalcFields called in dsInternalCalc');
+    lDS.First;
+    lCount := FInternalCalcCount;
+    for i := 1 to 5 do
+      begin
+      CheckEquals(i*2, lDS.FieldByName('DOUBLEID').AsInteger, 'Stored internal calc value of record ' + IntToStr(i));
+      CheckEquals(i*2+1, lDS.FieldByName('CALCFLD').AsInteger, 'Calculated field from internal calc value of record ' + IntToStr(i));
+      lDS.Next;
+      end;
+    lDS.First;
+    lDS.Last;
+    lDS.First;
+    CheckEquals(lCount, FInternalCalcCount, 'Scrolling does not recalculate internal calc fields');
+    lDS.Edit;
+    lDS.FieldByName('ID').AsInteger := 10;
+    CheckEquals(20, lDS.FieldByName('DOUBLEID').AsInteger, 'Internal calc value after field change in dsEdit');
+    CheckEquals(21, lDS.FieldByName('CALCFLD').AsInteger, 'Calculated field after field change in dsEdit');
+    lDS.Post;
+    lDS.Next;
+    lDS.First;
+    CheckEquals(20, lDS.FieldByName('DOUBLEID').AsInteger, 'Internal calc value after post and scroll');
+    lDS.Append;
+    lDS.FieldByName('ID').AsInteger := 7;
+    lDS.Cancel;
+    lDS.Insert;
+    lDS.Post;
+    CheckEquals(0, lDS.FieldByName('DOUBLEID').AsInteger, 'Internal calc value of a record posted without values');
+    CheckFalse(lDS.FieldByName('DOUBLEID').IsNull, 'Internal calc value set on post');
+    FWriteInternalCalcInCalc := True;
+    lDS.Resync([]);
+    CheckTrue(FInternalCalcWriteRaised, 'Writing an internal calc field in dsCalcFields raises');
+    FWriteInternalCalcInCalc := False;
+    lDS.Close;
+  finally
+    lDS.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestInternalCalcField;
+
+begin
+  IntTestInternalCalcField(False);
+end;
+
+
+procedure TTestSpecificTBufDataset.TestInternalCalcFieldWithFieldDefs;
+
+begin
+  IntTestInternalCalcField(True);
+end;
+
+
+function TTestSpecificTBufDataset.GetArrayDataset: TBufDataset;
+
+var
+  lDef: TFieldDef;
+
+begin
+  Result := TMyBufDataset.Create(nil);
+  Result.FieldDefs.Add('ID', ftInteger);
+  lDef := Result.FieldDefs.AddFieldDef;
+  lDef.Name := 'ARR';
+  lDef.DataType := ftArray;
+  lDef.Size := 3;
+  lDef.AddChild.DataType := ftInteger;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestArrayField;
+
+var
+  lDS: TBufDataset;
+  lArr: TArrayField;
+  lValue: Variant;
+
+begin
+  lDS := GetArrayDataset;
+  try
+    CheckTrue(lDS.ObjectView, 'ObjectView of a TBufDataset');
+    CheckSame(lDS.FieldDefs[1], lDS.FieldDefs[1].ChildDefs[0].ParentDef, 'ParentDef of the element definition');
+    lDS.CreateDataset;
+    CheckEquals(2, lDS.Fields.Count, 'Top-level fields');
+    CheckEquals(5, lDS.FieldDefList.Count, 'FieldDefList entries');
+    CheckEquals('ARR[2]', lDS.FieldDefList.Strings[4], 'FieldDefList name of the last element');
+    CheckSame(lDS.FieldDefs[1].ChildDefs[0], lDS.FieldDefList[4], 'FieldDefList definition of the last element');
+    CheckTrue(lDS.Fields[1] is TArrayField, 'Field class of the array field');
+    lArr := TArrayField(lDS.Fields[1]);
+    CheckEquals(3, lArr.FieldCount, 'Elements of the array field');
+    CheckEquals('ARR[1]', lArr.Fields[1].FieldName, 'Name of an element');
+    CheckEquals('ARR[1]', lArr.Fields[1].FullName, 'FullName of an element');
+    CheckSame(lArr.Fields[1], lDS.FieldByName('ARR[1]'), 'FieldByName of an element');
+    CheckSame(lArr, lArr.Fields[1].ParentField, 'ParentField of an element');
+
+    lDS.Append;
+    lDS.FieldByName('ID').AsInteger := 1;
+    lArr.FieldValues[0] := 10;
+    lArr.FieldValues[1] := 20;
+    lArr.FieldValues[2] := 30;
+    lDS.Post;
+    lDS.Append;
+    lDS.FieldByName('ID').AsInteger := 2;
+    lArr.Value := VarArrayOf([5, Null, 7]);
+    lDS.Post;
+    lDS.Append;
+    lDS.FieldByName('ID').AsInteger := 3;
+    lDS.Post;
+
+    lDS.First;
+    CheckEquals(10, lArr.Fields[0].AsInteger, 'Element 0 of record 1');
+    CheckEquals(20, lArr.FieldValues[1], 'Element 1 of record 1');
+    CheckEquals(30, lDS.FieldByName('ARR[2]').AsInteger, 'Element 2 of record 1');
+    lValue := lArr.AsVariant;
+    CheckTrue(VarIsArray(lValue), 'AsVariant of an array field is a variant array');
+    CheckEquals(20, lValue[1], 'Element 1 of AsVariant');
+    lDS.Next;
+    CheckEquals(5, lArr.Fields[0].AsInteger, 'Element 0 of record 2');
+    CheckTrue(lArr.Fields[1].IsNull, 'Null element of record 2');
+    CheckEquals(7, lArr.Fields[2].AsInteger, 'Element 2 of record 2');
+    CheckFalse(lArr.IsNull, 'Array field with values is not null');
+    lDS.Next;
+    CheckTrue(lArr.IsNull, 'Array field without values is null');
+    CheckTrue(VarIsNull(lArr.Value), 'Value of a null array field');
+
+    lDS.First;
+    lDS.Edit;
+    lArr.Fields[1].AsInteger := 99;
+    lDS.Cancel;
+    CheckEquals(20, lArr.Fields[1].AsInteger, 'Element after cancel');
+    lDS.Edit;
+    lArr.Value := VarArrayOf([1, 2]);
+    lDS.Post;
+    lDS.Last;
+    lDS.First;
+    CheckEquals(1, lArr.Fields[0].AsInteger, 'Element 0 after assigning two values');
+    CheckEquals(2, lArr.Fields[1].AsInteger, 'Element 1 after assigning two values');
+    CheckTrue(lArr.Fields[2].IsNull, 'Element 2 after assigning two values');
+    lDS.Edit;
+    lArr.Clear;
+    lDS.Post;
+    CheckTrue(lArr.IsNull, 'Array field after Clear');
+    CheckEquals(1, lDS.FieldByName('ID').AsInteger, 'Other field after clearing the array field');
+    lDS.Close;
+  finally
+    lDS.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestArrayFieldFlat;
+
+var
+  lDS: TBufDataset;
+
+begin
+  lDS := GetArrayDataset;
+  try
+    lDS.ObjectView := False;
+    lDS.CreateDataset;
+    CheckEquals(4, lDS.Fields.Count, 'Top-level fields');
+    CheckEquals('ARR[0]', lDS.Fields[1].FieldName, 'First element field');
+    CheckTrue(lDS.Fields[1] is TLongintField, 'Field class of an element field');
+    CheckNull(lDS.Fields[1].ParentField, 'ParentField of an element field');
+    lDS.Append;
+    lDS.FieldByName('ID').AsInteger := 1;
+    lDS.FieldByName('ARR[0]').AsInteger := 10;
+    lDS.FieldByName('ARR[2]').AsInteger := 30;
+    lDS.Post;
+    lDS.Append;
+    lDS.FieldByName('ID').AsInteger := 2;
+    lDS.FieldByName('ARR[1]').AsInteger := 21;
+    lDS.Post;
+    lDS.First;
+    CheckEquals(10, lDS.FieldByName('ARR[0]').AsInteger, 'Element 0 of record 1');
+    CheckTrue(lDS.FieldByName('ARR[1]').IsNull, 'Element 1 of record 1');
+    CheckEquals(30, lDS.FieldByName('ARR[2]').AsInteger, 'Element 2 of record 1');
+    lDS.Next;
+    CheckTrue(lDS.FieldByName('ARR[0]').IsNull, 'Element 0 of record 2');
+    CheckEquals(21, lDS.FieldByName('ARR[1]').AsInteger, 'Element 1 of record 2');
+    lDS.Close;
+  finally
+    lDS.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestADTField;
+
+var
+  lDS: TBufDataset;
+  lDef, lPoint: TFieldDef;
+  lAddr: TADTField;
+  lPoints: TArrayField;
+
+begin
+  lDS := TMyBufDataset.Create(nil);
+  try
+    lDS.FieldDefs.Add('ID', ftInteger);
+    lDef := lDS.FieldDefs.AddFieldDef;
+    lDef.Name := 'ADDR';
+    lDef.DataType := ftADT;
+    with lDef.AddChild do
+      begin
+      Name := 'STREET';
+      DataType := ftString;
+      Size := 20;
+      end;
+    with lDef.AddChild do
+      begin
+      Name := 'NUMBER';
+      DataType := ftInteger;
+      end;
+    lDef := lDS.FieldDefs.AddFieldDef;
+    lDef.Name := 'PTS';
+    lDef.DataType := ftArray;
+    lDef.Size := 2;
+    lPoint := lDef.AddChild;
+    lPoint.DataType := ftADT;
+    lPoint.AddChild.Name := 'X';
+    lPoint.ChildDefs[0].DataType := ftInteger;
+    lPoint.AddChild.Name := 'Y';
+    lPoint.ChildDefs[1].DataType := ftInteger;
+    lDS.CreateDataset;
+
+    CheckTrue(lDS.FieldByName('ADDR') is TADTField, 'Field class of the ADT field');
+    lAddr := TADTField(lDS.FieldByName('ADDR'));
+    CheckEquals(2, lAddr.FieldCount, 'Members of the ADT field');
+    CheckEquals('ADDR.NUMBER', lAddr.Fields[1].FullName, 'FullName of a member');
+    lPoints := lDS.FieldByName('PTS') as TArrayField;
+    CheckTrue(lPoints.Fields[1] is TADTField, 'Field class of an ADT element');
+    CheckEquals('PTS[1].Y', TADTField(lPoints.Fields[1]).Fields[1].FullName, 'FullName of a member of an element');
+
+    lDS.Append;
+    lDS.FieldByName('ID').AsInteger := 1;
+    lDS.FieldByName('ADDR.STREET').AsString := 'Main street';
+    lDS.FieldByName('ADDR.NUMBER').AsInteger := 12;
+    lDS.FieldByName('PTS[0].X').AsInteger := 1;
+    lDS.FieldByName('PTS[0].Y').AsInteger := 2;
+    lDS.FieldByName('PTS[1].X').AsInteger := 3;
+    lDS.FieldByName('PTS[1].Y').AsInteger := 4;
+    lDS.Post;
+    lDS.Append;
+    lDS.FieldByName('ID').AsInteger := 2;
+    lDS.FieldByName('ADDR.NUMBER').AsInteger := 7;
+    lDS.Post;
+    lDS.First;
+    CheckEquals('Main street', lDS.FieldByName('ADDR.STREET').AsString, 'Member STREET of record 1');
+    CheckEquals(12, lDS.FieldByName('ADDR.NUMBER').AsInteger, 'Member NUMBER of record 1');
+    CheckEquals(1, lDS.FieldByName('PTS[0].X').AsInteger, 'PTS[0].X of record 1');
+    CheckEquals(2, lDS.FieldByName('PTS[0].Y').AsInteger, 'PTS[0].Y of record 1');
+    CheckEquals(3, lDS.FieldByName('PTS[1].X').AsInteger, 'PTS[1].X of record 1');
+    CheckEquals(4, lDS.FieldByName('PTS[1].Y').AsInteger, 'PTS[1].Y of record 1');
+    lDS.Next;
+    CheckTrue(lDS.FieldByName('ADDR.STREET').IsNull, 'Member STREET of record 2');
+    CheckEquals(7, lDS.FieldByName('ADDR.NUMBER').AsInteger, 'Member NUMBER of record 2');
+    CheckTrue(lPoints.IsNull, 'Array of ADT elements without values');
+    lDS.Close;
+  finally
+    lDS.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestArrayFieldFromFields;
+
+var
+  lDS: TBufDataset;
+  lArr: TArrayField;
+  lFld: TField;
+  i: Integer;
+
+begin
+  lDS := TMyBufDataset.Create(nil);
+  try
+    lFld := TIntegerField.Create(lDS);
+    lFld.FieldName := 'ID';
+    lFld.DataSet := lDS;
+    lArr := TArrayField.Create(lDS);
+    lArr.FieldName := 'ARR';
+    lArr.DataSet := lDS;
+    for i := 0 to 2 do
+      begin
+      lFld := TStringField.Create(lDS);
+      lFld.FieldName := Format('ARR[%d]', [i]);
+      lFld.Size := 10;
+      lFld.ParentField := lArr;
+      end;
+    CheckEquals(2, lDS.Fields.Count, 'Top-level persistent fields');
+    lDS.CreateDataset;
+    CheckTrue(lDS.FieldDefs[1].DataType = ftArray, 'Data type of the created definition');
+    CheckEquals(3, lDS.FieldDefs[1].Size, 'Size of the created array definition');
+    CheckTrue(lDS.FieldDefs[1].ChildDefs[0].DataType = ftString, 'Data type of the created element definition');
+    lDS.Append;
+    lDS.FieldByName('ID').AsInteger := 1;
+    lArr.Value := VarArrayOf(['a', 'b', 'c']);
+    lDS.Post;
+    lDS.Append;
+    lDS.FieldByName('ID').AsInteger := 2;
+    lArr.FieldValues[2] := 'z';
+    lDS.Post;
+    lDS.First;
+    CheckEquals('b', lArr.Fields[1].AsString, 'Element 1 of record 1');
+    lDS.Next;
+    CheckEquals('z', lArr.Fields[2].AsString, 'Element 2 of record 2');
+    CheckTrue(lArr.Fields[0].IsNull, 'Element 0 of record 2');
+    lDS.Close;
+  finally
+    lDS.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestArrayFieldRestrictions;
+
+var
+  lDS: TBufDataset;
+  lRaised: Boolean;
+  lStream: TMemoryStream;
+
+begin
+  lDS := GetArrayDataset;
+  lStream := TMemoryStream.Create;
+  try
+    lDS.CreateDataset;
+    lDS.AppendRecord([1]);
+    lRaised := False;
+    try
+      lDS.IndexFieldNames := 'ARR[0]';
+    except
+      on EDatabaseError do
+        lRaised := True;
+    end;
+    CheckTrue(lRaised, 'An index on an array element raises EDatabaseError');
+    lDS.IndexFieldNames := '';
+    lDS.SaveToStream(lStream, dfXML);
+    CheckTrue(lStream.Size > 0, 'A dataset with an array field is saved as XML');
+    lDS.Close;
+  finally
+    lStream.Free;
+    lDS.Free;
+  end;
+  lDS := GetArrayDataset;
+  try
+    lDS.FieldDefs[1].ChildDefs[0].DataType := ftBlob;
+    lRaised := False;
+    try
+      lDS.CreateDataset;
+    except
+      on EDatabaseError do
+        lRaised := True;
+    end;
+    CheckTrue(lRaised, 'An array of blobs raises EDatabaseError');
+  finally
+    lDS.Free;
+  end;
+end;
+
 
 initialization
 {$ifdef fpc}

@@ -75,6 +75,8 @@ Type
     function UseCertificateChainFile(const Afile: PAnsiChar):cInt;
     function UseCertificate(x: SslPtr):cInt;
     function LoadVerifyLocations(const CAfile: String; const CApath: String):cInt;
+    // OpenSSL's own trust store: the system's CA certificates on most Unix systems
+    function SetDefaultVerifyPaths:cInt;
     function LoadPFX(Const S,APassword : AnsiString) : cint; deprecated 'use TBytes overload';
     function LoadPFX(Const Buf : TBytes;APassword : AnsiString) : cint;
     function LoadPFX(Data : TSSLData; Const APAssword : Ansistring) : cint;
@@ -106,6 +108,8 @@ Type
     function Write(buf: SslPtr; num: cInt):cInt;
     Function PeerCertificate : PX509;
     function Ctrl(cmd: cInt; larg: clong; parg: Pointer): cInt;
+    // Sets the SNI host name sent to the server
+    function SetTlsextHostName(const aHostName: AnsiString): cInt;
     function Pending:cInt;
     Function GetError(AResult :cint) : cint;
     function GetCurrentCipher :SslPtr;
@@ -349,6 +353,16 @@ begin
     stTLSv1: C := SslCtxNew(SslMethodTLSV1);
     stTLSv1_1: C := SslCtxNew(SslMethodTLSV1_1);
     stTLSv1_2: C := SslCtxNew(SslMethodTLSV1_2);
+    stTLSv1_3:
+      begin
+        // there is no TLSv1_3_method, use TLS_method with minimum TLS 1.3
+        if Assigned(SslTLSMethod) then
+          C := SslCtxNew(SslTLSMethod)
+        else
+          C := SslCtxNew(SslMethodV23);
+        if C<>nil then
+          SslCtxSetMinProtoVersion(C,TLS1_3_VERSION);
+      end;
   end;
   if (C=Nil) then
      Raise ESSL.Create(SErrCountNotGetContext);
@@ -476,18 +490,34 @@ Function TSSLContext.UsePrivateKey(Data: TSSLData): cint;
 Var
   FN : String;
   l : integer;
+  lKey : PEVP_PKEY;
+  lData : PByte;
 
 begin
   Result:=-1;
   L:=Length(Data.Value);
   If (l<>0) then
-    Result:=UsePrivateKeyASN1(EVP_PKEY_RSA,Data.Value,L)
+    begin
+    lData:=PByte(Data.Value);
+    lKey:=d2i_AutoPrivateKey(Nil,@lData,L);
+    if lKey=Nil then
+      Exit(0);
+    try
+      Result:=UsePrivateKey(lKey);
+    finally
+      EvpPkeyFree(lKey);
+    end;
+    end
   else if (Data.FileName<>'') then
     begin
     FN:=Data.FileName;
     Result:=UsePrivateKeyFile(FN,SSL_FILETYPE_PEM);
     if (Result<>1) then
+      begin
       Result:=UsePrivateKeyFile(FN,SSL_FILETYPE_ASN1);
+      if Result=1 then
+        ErrClearError;
+      end;
     end;
 end;
 
@@ -543,6 +573,11 @@ end;
 function TSSLContext.LoadVerifyLocations(const CAfile: String; const CApath: String): cInt;
 begin
   Result:=SslCtxLoadVerifyLocations(FCTX,CAfile,CApath);
+end;
+
+function TSSLContext.SetDefaultVerifyPaths: cInt;
+begin
+  Result:=SslCtxSetDefaultVerifyPaths(FCTX);
 end;
 
 function TSSLContext.LoadPFX(Const S, APassword: AnsiString): cint;
@@ -618,30 +653,22 @@ end;
 
 function TSSLContext.SetOptions(AOptions: cLong): cLong;
 begin
-  result := SslCtxCtrl(FCTX, SSL_CTRL_OPTIONS, AOptions, nil);
+  result := SslCtxSetOptions(FCTX, AOptions);
 end;
-
-Const
-  // OpenSSL SSL_CTX control id used by SetMinProtoVersion. Defined here (not in
-  // openssl.pas) to avoid re-opening that done unit (Story 4.5). Standard/stable
-  // across OpenSSL 1.1.x/3.x. (TLS1_2_VERSION = $0303 lives at the call site in
-  // opensslsockets.pp, the unit that passes it.)
-  SSL_CTRL_SET_MIN_PROTO_VERSION = 123;    // openssl/ssl.h
 
 function TSSLContext.SetMinProtoVersion(aVersion: cInt): cLong;
 begin
-  // Mirrors SetOptions: SSL_CTX_set_min_proto_version() is a macro over SSL_CTX_ctrl.
-  Result := SslCtxCtrl(FCTX, SSL_CTRL_SET_MIN_PROTO_VERSION, aVersion, nil);
+  Result := SslCtxSetMinProtoVersion(FCTX, aVersion);
 end;
 
 procedure TSSLContext.SetTlsextServernameCallback(cb: PCallbackCb);
 begin
-  SslCtxCallbackCtrl(FCTX, SSL_CTRL_SET_TLSEXT_SERVERNAME_CB, cb);
+  SslCtxSetTlsextServernameCallback(FCTX, cb);
 end;
 
 procedure TSSLContext.SetTlsextServernameArg(ATlsextcbp: SslPtr);
 begin
-  SslCtxCtrl(FCTX, SSL_CTRL_SET_TLSEXT_SERVERNAME_ARG, 0, ATlsextcbp);
+  SslCtxSetTlsextServernameArg(FCTX, ATlsextcbp);
 end;
 
 procedure TSSLContext.ActivateServerSNI(ATlsextcbp: TTlsExtCtx);
@@ -687,6 +714,13 @@ function TSSL.Ctrl(cmd: cInt; larg: clong; parg: Pointer): cInt;
 begin
   Result:=sslCtrl(fSSL,cmd,larg,parg);
 end;
+
+function TSSL.SetTlsextHostName(const aHostName: AnsiString): cInt;
+
+begin
+  Result:=SslSetTlsextHostName(fSSL,PAnsiChar(aHostName));
+end;
+
 
 function TSSL.SetFd(fd: cInt): cInt;
 begin
