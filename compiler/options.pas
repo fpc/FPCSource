@@ -3345,8 +3345,14 @@ begin
                 end;
                 inc(j);
               end
-            else
-              paratargetdbg:=dbg_dwarf2;
+            { Do not change dbg_dwarfX down to dbg_dwarf2 }
+            else if not (paratargetdbg in [dbg_dwarf2,dbg_dwarf3,dbg_dwarf4,dbg_dwarf5]) then
+              { for -gw use default target_info.dbg if it is one of dwarf versions }
+              if (target_info.dbg in [dbg_dwarf2,dbg_dwarf3,dbg_dwarf4,dbg_dwarf5]) then
+                paratargetdbg:=target_info.dbg
+              else
+              { otherwise use lowest dwarf version }
+                paratargetdbg:=dbg_dwarf2;
           end;
         else
           IllegalPara(opt);
@@ -5294,11 +5300,14 @@ begin
           exclude(init_settings.moduleswitches,cs_debuginfo);
         end;
       { Some assemblers, like clang, do not support
-        stabs debugging format, switch to dwordé in that case }
+        stabs debugging format, switch to dwarf in that case }
       if (af_no_stabs in asminfos[option.paratargetasm]^.flags) and
          (option.paratargetdbg=dbg_stabs) then
         begin
-          option.paratargetdbg:=dbg_dwarf2;
+          if (target_info.dbg in [dbg_dwarf2,dbg_dwarf3,dbg_dwarf4,dbg_dwarf5]) then
+            option.paratargetdbg:=target_info.dbg
+          else
+            option.paratargetdbg:=dbg_dwarf2;
         end;
     end;
 
@@ -5309,6 +5318,9 @@ begin
   if (option.paratargetdbg<>dbg_none) then
     if not set_target_dbg(option.paratargetdbg) then
       Message(option_w_unsupported_debug_format);
+  { Add a macro with used debug format }
+  if target_dbg.id<>dbg_none then
+    def_system_macro('FPC_DEBUG_'+target_dbg.idtxt);
 
   { switch assembler if it's binary and we got -a on the cmdline }
   if (af_outputbinary in target_asm.flags) and
