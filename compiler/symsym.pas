@@ -1823,7 +1823,9 @@ implementation
               propaccesslist[getset].procdef:=tprocsym(sym).find_procdef_bypara(accessordef.paras,accessordef.returndef,cpo);
               if not assigned(propaccesslist[getset].procdef) or
                  { because of cpo_ignorehidden we need to compare if it is a static class method and we have a class property }
-                 ((sp_static in symoptions)<>tprocdef(propaccesslist[getset].procdef).no_self_node) then
+                 ((sp_static in symoptions)<>tprocdef(propaccesslist[getset].procdef).no_self_node) or
+                 { reading or writing a property must not construct or destroy the instance }
+                 (tprocdef(propaccesslist[getset].procdef).proctypeoption in [potype_constructor,potype_destructor]) then
                 Message(parser_e_ill_property_access_sym)
               else
                 finalize_getter_or_setter_for_sym(getset,sym,fielddef,accessordef);
