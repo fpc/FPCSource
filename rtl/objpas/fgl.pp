@@ -996,6 +996,12 @@ end;
 
 constructor TFPGList.Create;
 begin
+{$ifndef VER3_2}
+  { the list moves its items in memory, and a reference with the Weak
+    attribute is known by its address }
+  if HasWeakRef(T) then
+    raise EListError.Create(SErrWeakRefItems);
+{$endif VER3_2}
   inherited Create(sizeof(T));
 end;
 
@@ -1303,6 +1309,12 @@ end;
 
 constructor TFPGInterfacedObjectList.Create;
 begin
+{$ifndef VER3_2}
+  { the list moves its items in memory, and a reference with the Weak
+    attribute is known by its address }
+  if HasWeakRef(T) then
+    raise EListError.Create(SErrWeakRefItems);
+{$endif VER3_2}
   inherited Create;
 end;
 
@@ -1698,6 +1710,12 @@ end;
 
 constructor TFPGMap.Create;
 begin
+{$ifndef VER3_2}
+  { the map moves its items in memory, and a reference with the Weak
+    attribute is known by its address }
+  if HasWeakRef(TKey) or HasWeakRef(TData) then
+    raise EListError.Create(SErrWeakRefItems);
+{$endif VER3_2}
   inherited Create(SizeOf(TKey), SizeOf(TData));
 end;
 
@@ -1871,6 +1889,12 @@ end;
 
 constructor TFPGMapObject.Create(AFreeObjects: Boolean);
 begin
+{$ifndef VER3_2}
+  { the map moves its items in memory, and a reference with the Weak
+    attribute is known by its address }
+  if HasWeakRef(TKey) then
+    raise EListError.Create(SErrWeakRefItems);
+{$endif VER3_2}
   inherited Create(SizeOf(TKey), SizeOf(TData));
   FFreeObjects := AFreeObjects;
 end;
@@ -2053,6 +2077,12 @@ end;
 
 constructor TFPGMapInterfacedObjectData.Create;
 begin
+{$ifndef VER3_2}
+  { the map moves its items in memory, and a reference with the Weak
+    attribute is known by its address }
+  if HasWeakRef(TKey) or HasWeakRef(TData) then
+    raise EListError.Create(SErrWeakRefItems);
+{$endif VER3_2}
   inherited Create(SizeOf(TKey), SizeOf(TData));
 end;
 

@@ -215,33 +215,65 @@ end;
 procedure TVector.Insert(Position: SizeUInt; const Value: T);
 var
   def: T;
+  i: SizeUInt;
 begin
   if Position <= Size then	// allow appending a new element at end of vector (but not beyond)
   begin
     if FDataSize = FCapacity then
       IncreaseCapacity;
-    if Position < FDataSize then
-      System.Move (FData[Position], FData[Position+1], (FDataSize - Position) * SizeOf(T));
-    // update inserted item
-    def := Default(T);
-    Move(def, FData[Position], SizeOf(T)); // this will clear FData[Position] without changing the reference count
+    if HasWeakRef(T) then
+    begin
+      // a reference with the Weak attribute is known by its address: copy
+      // each item one place up instead of moving them
+      i := FDataSize;
+      while i > Position do
+      begin
+        FData[i] := FData[i-1];
+        dec(i);
+      end;
+    end
+    else
+    begin
+      if Position < FDataSize then
+        System.Move (FData[Position], FData[Position+1], (FDataSize - Position) * SizeOf(T));
+      // update inserted item
+      def := Default(T);
+      Move(def, FData[Position], SizeOf(T)); // this will clear FData[Position] without changing the reference count
+    end;
     FData[Position] := Value;
     inc(FDataSize);
   end;
 end;
 
 procedure TVector.Erase(Position: SizeUInt);
+var
+  i: SizeUInt;
 begin
   if Position < Size then
   begin
     dec(FDataSize);
-    // ensure that the data we want to erase is released
-    FData[Position] := Default(T);
-    Move(FData[Position+1], FData[Position], (FDataSize - Position) * SizeOf(T));
-    // the vacated last slot still holds the moved item's bytes: clear them
-    // without changing the reference count
-    if IsManagedType(T) then
-      FillChar(FData[FDataSize], SizeOf(T), 0);
+    if HasWeakRef(T) then
+    begin
+      // a reference with the Weak attribute is known by its address: copy
+      // each later item one place down, then empty the last slot
+      i := Position;
+      while i < FDataSize do
+      begin
+        FData[i] := FData[i+1];
+        inc(i);
+      end;
+      FData[FDataSize] := Default(T);
+    end
+    else
+    begin
+      // ensure that the data we want to erase is released
+      FData[Position] := Default(T);
+      Move(FData[Position+1], FData[Position], (FDataSize - Position) * SizeOf(T));
+      // the vacated last slot still holds the moved item's bytes: clear them
+      // without changing the reference count
+      if IsManagedType(T) then
+        FillChar(FData[FDataSize], SizeOf(T), 0);
+    end;
   end;
 end;
 
