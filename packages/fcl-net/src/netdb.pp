@@ -933,11 +933,13 @@ end;
 function BuildPayLoadTCP(var Q: TQueryDataLength; Name: String; RR: Word;
   QClass: Word): Integer;
 var
-  l: Word;
+  l: Integer;
 begin
   l := BuildPayLoad(Q.hpl, Name, RR, QClass);
-  Q.length := htons(l + SizeOf(Q.hpl.h));
   Result := l;
+  if l < 0 then
+    exit;
+  Q.length := htons(l + SizeOf(Q.hpl.h));
 end;
 
 { ---------------------------------------------------------------------
@@ -2124,6 +2126,8 @@ Var
   cname               : string;
 begin
   QryLen:=BuildPayLoad(Qry,HostName,DNSQRY_A,1);
+  If QryLen<=0 then
+    Exit(-1);
   If Not Query(Resolver,Qry,Ans,QryLen,AnsLen) then
     Exit(-1);
   Result:=ExtractAnswerAddresses(Ans,AnsLen,Addresses,cname);
@@ -2164,6 +2168,8 @@ Var
 begin
   Result:=0;
   QryLen:=BuildPayLoad(Qry,HostName,DNSQRY_AAAA,1);
+  If QryLen<=0 then
+    Exit(-1);
   If Not Query(Resolver,Qry,Ans,QryLen,AnsLen) then begin
     // no answer? try IPv4 mapped addresses, maybe that will generate one
     LIP4Count := ResolveName(HostName, LIP4Mapped);
@@ -2214,6 +2220,8 @@ Var
 
 begin
   QryLen:=BuildPayLoad(Qry,Address,DNSQRY_PTR,1);
+  If QryLen<=0 then
+    Exit(-1);
   If Not Query(Resolver,Qry,Ans,QryLen,AnsLen) then
     Exit(-1);
   Result:=ExtractAnswerNames(Ans,AnsLen,Names,cname);
