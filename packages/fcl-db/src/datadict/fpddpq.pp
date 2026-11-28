@@ -630,12 +630,25 @@ begin
 end;
 
 
+// True if a native type declaration maps to another portable type, size or precision than the model has.
+function NativeTypeChanged(const ADBTypeName : String; AFieldType : TFieldType; ASize, APrecision : Integer) : Boolean;
+
+Var
+  lType : TFieldType;
+  lSize,lPrecision : Integer;
+
+begin
+  lType:=PQNativeTypeToFieldType(ADBTypeName,lSize,lPrecision);
+  Result:=(lType<>ftUnknown) and ((lType<>AFieldType) or (lSize<>ASize) or (lPrecision<>APrecision));
+end;
+
 
 function TFPDDPQSQLEngine.TypeDeclaration(AFieldType: TFieldType; ASize, APrecision: Integer;
   const ADBTypeName: String; ADictionary: TFPDataDictionary): String;
 
 begin
-  if (ADBTypeName<>'') and UseNativeType(ADictionary,ADBTypeName) then
+  if (ADBTypeName<>'') and UseNativeType(ADictionary,ADBTypeName)
+     and not NativeTypeChanged(ADBTypeName,AFieldType,ASize,APrecision) then
     Result:=ADBTypeName
   else
     Result:=FieldTypeString(AFieldType,ASize,APrecision);
@@ -699,6 +712,9 @@ begin
     else
       Result:='SERIAL';
     end
+  else if (FD.DBTypeName<>'') and (FD.DomainName='') and (FieldUserType(FD)=Nil)
+          and NativeTypeChanged(FD.DBTypeName,FD.FieldType,FD.Size,FD.Precision) then
+    Result:=FieldTypeString(FD.FieldType,FD.Size,FD.Precision)
   else
     Result:=inherited FieldTypeString(FD);
 end;

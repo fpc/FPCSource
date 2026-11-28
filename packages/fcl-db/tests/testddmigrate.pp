@@ -1489,6 +1489,19 @@ begin
 end;
 
 
+// Remove the tables of other tests sharing the database: names that do not start with dd_.
+procedure RemoveForeignTables(aDD: TFPDataDictionary);
+
+var
+  lIndex: Integer;
+
+begin
+  for lIndex:=aDD.Tables.Count-1 downto 0 do
+    if not SameText(Copy(aDD.Tables[lIndex].TableName,1,3),'dd_') then
+      aDD.Tables[lIndex].Free;
+end;
+
+
 procedure TTestDDMigrateLive.TestPostgreSQLMigration;
 
 const
@@ -1525,6 +1538,7 @@ begin
       lEngine.ImportDatadict(lDesired,DefaultImportOptions,False);
       lEngine.ImportDatadict(lActual,DefaultImportOptions,False);
       lTable:=lDesired.Tables.AddTable('dd_mig_new');
+      lTable.SchemaName:='public';
       with lTable.Fields.AddField('id') do
         begin
         FieldType:=ftInteger;
@@ -1565,6 +1579,8 @@ begin
       Transaction.Commit;
       lActual.Clear;
       lEngine.ImportDatadict(lActual,DefaultImportOptions,False);
+      RemoveForeignTables(lDesired);
+      RemoveForeignTables(lActual);
       lComparer.AddImportIgnores(SQLServerType);
       AssertDictionariesEqual('Database after the migration',lDesired,lActual,lComparer);
     finally

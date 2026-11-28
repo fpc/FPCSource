@@ -533,6 +533,10 @@ begin
   FDD.SourceDialect := 'PostgreSQL';
   AssertEquals('Native type of a PostgreSQL dictionary is used',
     'ALTER TABLE dd_customer ADD COLUMN updated_at timestamp with time zone', FEngine.AddFieldSQL(lField));
+  lField := AddField(FDD.Tables.TableByName('dd_customer'), 'email', ftString, 250);
+  lField.DBTypeName := 'character varying(200)';
+  AssertEquals('Native type that no longer matches the size is not used',
+    'ALTER TABLE dd_customer ALTER COLUMN email TYPE VARCHAR(250)', FEngine.AlterFieldTypeSQL(lField));
 end;
 
 

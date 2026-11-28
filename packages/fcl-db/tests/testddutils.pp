@@ -965,7 +965,8 @@ begin
     lSeq.Increment := 1;
     if ffSequenceOptions in lF then
       begin
-      lSeq.MinValue := 1;
+      if lST <> ssPostgreSQL then
+        lSeq.MinValue := 1;
       lSeq.MaxValue := 999999;
       lSeq.Cycle := True;
       lSeq.CacheSize := 5;
@@ -1200,7 +1201,10 @@ begin
     lProc.Kind := pkProcedure;
     AddRefParam(lProc, lParamPrefix + 'a_order_year', ftSmallint);
     AddRefParam(lProc, lParamPrefix + 'a_order_no', ftInteger);
-    AddRefParam(lProc, lParamPrefix + 'a_product_code', ftFixedChar, 8);
+    if lST = ssPostgreSQL then
+      AddRefParam(lProc, 'a_product_code', ftFixedChar)
+    else
+      AddRefParam(lProc, lParamPrefix + 'a_product_code', ftFixedChar, 8);
     AddRefParam(lProc, lParamPrefix + 'a_quantity', ftInteger);
     if lST = ssPostgreSQL then
       lProc.Language := 'plpgsql';
@@ -1223,7 +1227,10 @@ begin
     AddRefParam(lProc, lParamPrefix + 'a_order_year', ftSmallint);
     AddRefParam(lProc, lParamPrefix + 'a_order_no', ftInteger);
     if lST = ssPostgreSQL then
+      begin
       lProc.Language := 'sql';
+      lProc.ReturnType := 'numeric';
+      end;
     if lFBText then
       lProc.Body := RefLines([
         'BEGIN',
