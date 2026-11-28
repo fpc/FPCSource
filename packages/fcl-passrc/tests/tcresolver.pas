@@ -688,6 +688,7 @@ type
     Procedure TestClass_NestedProcHidesInheritedMethod;
     Procedure TestClass_OverrideArgSetAlias;
     Procedure TestClass_MethodHidesAncestorPrivateField;
+    Procedure TestProc_AddrHidesEnumValueOfUsedUnit;
     Procedure TestProcType_BareOverloadedMethodAddrAsArg;
     Procedure TestArray_ConstOfEnumSubrange;
     Procedure TestProperty_ReadArrayFieldElement;
@@ -11315,6 +11316,31 @@ begin
   '  B: TControl;',
   'begin',
   '  B.OnClick:=@D.FOnClick;',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestProc_AddrHidesEnumValueOfUsedUnit;
+// `@Named` names the program's own procedure, not the enumeration value of
+// the same name in a used unit, also when the procedure takes parameters.
+begin
+  AddModuleWithIntfImplSrc('unit2.pp',
+    LinesToStr([
+    'type',
+    '  TMode = (manual, named);',
+    '']),
+    '');
+  StartProgram(true);
+  Add([
+  'uses unit2;',
+  'type',
+  '  THandler = procedure(X: longint);',
+  'procedure Named(X: longint); begin end;',
+  'var',
+  '  H: THandler;',
+  'begin',
+  '  Named(1);',
+  '  H:=@Named;',
   '']);
   ParseProgram;
 end;
