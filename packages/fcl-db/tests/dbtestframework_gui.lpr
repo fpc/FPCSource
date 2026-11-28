@@ -50,7 +50,8 @@ uses
   testddsqlgen,
   testddscript,
   testddjson,
-  jsonparser;
+  jsonparser,
+  testddsqlite;
 
 {$R *.res}
 

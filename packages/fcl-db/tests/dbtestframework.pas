@@ -47,6 +47,7 @@ uses
   testddscript,
   testddjson,
   jsonparser,
+  testddsqlite,
   consoletestrunner;
 
 Procedure LegacyOutput;
