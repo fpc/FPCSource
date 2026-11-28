@@ -52,7 +52,8 @@ uses
   testddjson,
   jsonparser,
   testddsqlite,
-  testddmigrate;
+  testddmigrate,
+  testddfb;
 
 {$R *.res}
 

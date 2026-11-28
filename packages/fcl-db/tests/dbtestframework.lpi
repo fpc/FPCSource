@@ -37,7 +37,7 @@
         </Mode0>
       </Modes>
     </RunParams>
-    <Units Count="27">
+    <Units Count="28">
       <Unit0>
         <Filename Value="dbtestframework.pas"/>
         <IsPartOfProject Value="True"/>
@@ -161,6 +161,10 @@
         <IsPartOfProject Value="True"/>
         <UnitName Value="TestDDMigrate"/>
       </Unit26>
+      <Unit27>
+        <Filename Value="testddfb.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit27>
     </Units>
   </ProjectOptions>
   <CompilerOptions>

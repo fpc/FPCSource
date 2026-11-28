@@ -1088,7 +1088,10 @@ begin
       lField.CharacterSet := 'ISO8859_1';
   end;
   AddRefField(lTable, 'price', ftBCD, 4, 12, True);
-  lField := AddRefField(lTable, 'price_incl', ftBCD, 4, 16);
+  if lST = ssFirebird then
+    lField := AddRefField(lTable, 'price_incl', ftFMTBcd, 6, 38)
+  else
+    lField := AddRefField(lTable, 'price_incl', ftBCD, 4, 16);
   lField.ComputedExpression := 'price * 1.21';
   lField.ComputedStored := lST in [ssPostgreSQL, ssMSSQL];
   AddRefField(lTable, 'weight', ftFloat);
@@ -1214,6 +1217,8 @@ begin
     lProc := aDD.Procedures.AddProcedure('dd_f_order_total');
     lProc.Kind := pkFunction;
     lProc.ReturnFieldType := ftBCD;
+    if lST = ssFirebird then
+      lProc.ReturnType := 'NUMERIC(15,2)';
     AddRefParam(lProc, lParamPrefix + 'a_order_year', ftSmallint);
     AddRefParam(lProc, lParamPrefix + 'a_order_no', ftInteger);
     if lST = ssPostgreSQL then

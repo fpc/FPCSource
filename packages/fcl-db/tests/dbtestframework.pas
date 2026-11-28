@@ -49,6 +49,7 @@ uses
   testddmigrate,
   jsonparser,
   testddsqlite,
+  testddfb,
   consoletestrunner;
 
 Procedure LegacyOutput;
