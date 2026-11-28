@@ -80,6 +80,8 @@ Type
     function SetDefaultVerifyPaths:cInt;
     function LoadPFX(Const S,APassword : AnsiString) : cint; deprecated 'use TBytes overload';
     function LoadPFX(Const Buf : TBytes;APassword : AnsiString) : cint;
+    // Loads key, certificate and chain from Data.Value, or from file Data.FileName; -1 when Data is empty.
+    // ESSL when the file cannot be read.
     function LoadPFX(Data : TSSLData; Const APAssword : Ansistring) : cint;
     function SetOptions(AOptions: cLong): cLong;
     // Set the minimum negotiated TLS protocol version (e.g. TLS1_2_VERSION).
@@ -174,6 +176,7 @@ Resourcestring
   SErrCertSign = 'Failed to sign the certificate';
   SErrKeyGen = 'Failed to generate an RSA key of %d bits';
   SErrCertTime = 'Failed to set the certificate validity period';
+  SErrReadPFX = 'Cannot read PKCS#12 file "%s": %s';
 
 
 Function BioToString(B : PBIO; FreeBIO : Boolean = False) : AnsiString;
@@ -803,22 +806,26 @@ Var
 
 begin
   Result:=-1;
-  try
-    if (Length(Data.Value)<>0) then
-      B:=Data.Value
-    else
+  B:=Default(TBytes);
+  if (Length(Data.Value)<>0) then
+    B:=Data.Value
+  else if (Data.FileName<>'') then
+    try
       With TFileStream.Create(Data.FileName,fmOpenRead or fmShareDenyNone) do
         Try
           SetLength(B,Size);
-          ReadBuffer(B[0],Size);
+          if Size>0 then
+            ReadBuffer(B[0],Size);
         finally
           Free;
         end;
-    Result:=LoadPFX(B,APassword);
-  except
-    // Silently ignore
+    except
+      on E: Exception do
+        raise ESSL.CreateFmt(SErrReadPFX,[Data.FileName,E.Message]);
+    end
+  else
     Exit;
-  end;
+  Result:=LoadPFX(B,APassword);
 end;
 
 function TSSLContext.SetOptions(AOptions: cLong): cLong;

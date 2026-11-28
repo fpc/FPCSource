@@ -1,5 +1,6 @@
 { TSSLContext.LoadPFX with a PKCS#12 file that contains a CA chain: the chain is installed on the context,
   a client that trusts only the root CA accepts the server, and repeated loads do not leak memory.
+  A missing file raises ESSL naming the file; empty data or an empty file give a failure result.
   Exit code is the number of failed checks. }
 program tpfxchain;
 
@@ -218,6 +219,50 @@ begin
 end;
 
 
+// Checks LoadPFX with a missing file, an empty TSSLData and an empty file
+procedure CheckLoadErrors;
+
+var
+  lCtx: TSSLContext;
+  lData: TSSLData;
+  lMissing, lEmptyFile, lMessage: String;
+  lResult: cint;
+
+begin
+  lMissing:=IncludeTrailingPathDelimiter(GetTempDir(False))+'tpfxchain-missing'+IntToStr(GetProcessID)+'.pfx';
+  lEmptyFile:=IncludeTrailingPathDelimiter(GetTempDir(False))+'tpfxchain-empty'+IntToStr(GetProcessID)+'.pfx';
+  FileClose(FileCreate(lEmptyFile));
+  lCtx:=TSSLContext.Create(stAny);
+  lData:=TSSLData.Create;
+  try
+    lData.FileName:=lMissing;
+    lMessage:='';
+    try
+      lCtx.LoadPFX(lData,PFXPassword);
+    except
+      on E: ESSL do
+        lMessage:=E.Message;
+    end;
+    Check(Pos(lMissing,lMessage)>0,'missing PFX file raises ESSL naming the file ('+lMessage+')');
+    lData.FileName:='';
+    Check(lCtx.LoadPFX(lData,PFXPassword)=-1,'empty TSSLData gives -1');
+    lData.FileName:=lEmptyFile;
+    lResult:=0;
+    try
+      lResult:=lCtx.LoadPFX(lData,PFXPassword);
+    except
+      on E: Exception do
+        lMessage:=E.ClassName+': '+E.Message;
+    end;
+    Check(lResult<=0,'empty PFX file is refused without an exception (got '+IntToStr(lResult)+')');
+  finally
+    lData.Free;
+    lCtx.Free;
+    DeleteFile(lEmptyFile);
+  end;
+end;
+
+
 {$ifdef linux}
 // Resident memory of this process in KB
 function ResidentKB: Int64;
@@ -313,6 +358,7 @@ begin
     end;
   lPFX:=PFXBytes;
   CheckChainInstalled(lPFX);
+  CheckLoadErrors;
   {$ifdef linux}
   CheckNoLeak(lPFX);
   {$endif}

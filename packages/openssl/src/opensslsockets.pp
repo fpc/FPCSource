@@ -620,7 +620,13 @@ begin
       DoneContext;
       raise ESSL.Create(SErrCouldNotCreateSelfSignedCertificate);
       end;
-   if Not InitSSLKeys then
+   try
+     Result:=InitSSLKeys;
+   except
+     DoneContext;
+     raise;
+   end;
+   if Not Result then
      begin
      DoneContext;
      raise ESSL.Create(SErrCouldNotInitSSLKeys);
