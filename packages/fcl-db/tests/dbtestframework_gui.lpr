@@ -46,7 +46,11 @@ uses
   TestDBExport,
   testdddiff,
   testddutils,
-  testddmodel;
+  testddmodel,
+  testddsqlgen,
+  testddscript,
+  testddjson,
+  jsonparser;
 
 {$R *.res}
 

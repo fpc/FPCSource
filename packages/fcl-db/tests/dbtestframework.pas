@@ -43,6 +43,10 @@ uses
   testdddiff,
   testddutils,
   testddmodel,
+  testddsqlgen,
+  testddscript,
+  testddjson,
+  jsonparser,
   consoletestrunner;
 
 Procedure LegacyOutput;
