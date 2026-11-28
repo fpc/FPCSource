@@ -37,7 +37,7 @@
         </Mode0>
       </Modes>
     </RunParams>
-    <Units Count="19">
+    <Units Count="21">
       <Unit0>
         <Filename Value="dbtestframework.pas"/>
         <IsPartOfProject Value="True"/>
@@ -126,13 +126,22 @@
         <IsPartOfProject Value="True"/>
         <UnitName Value="TestSpecificTSQLite3Connection"/>
       </Unit18>
+      <Unit19>
+        <Filename Value="testdddiff.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit19>
+      <Unit20>
+        <Filename Value="testddutils.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestDDUtils"/>
+      </Unit20>
     </Units>
   </ProjectOptions>
   <CompilerOptions>
     <Version Value="11"/>
     <SearchPaths>
       <IncludeFiles Value="$(ProjOutDir)"/>
-      <OtherUnitFiles Value="../src/base;../src/dbase;../src/sqldb;../src/sqldb/interbase;../src/sqldb/mssql;../src/sqldb/mysql;../src/sqldb/odbc;../src/sqldb/oracle;../src/sqldb/postgres;../src/sqldb/sqlite;../src/memds;../src/sdf;../src/export"/>
+      <OtherUnitFiles Value="../src/base;../src/dbase;../src/sqldb;../src/sqldb/interbase;../src/sqldb/mssql;../src/sqldb/mysql;../src/sqldb/odbc;../src/sqldb/oracle;../src/sqldb/postgres;../src/sqldb/sqlite;../src/memds;../src/sdf;../src/export;../src/datadict"/>
     </SearchPaths>
     <Parsing>
       <SyntaxOptions>

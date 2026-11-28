@@ -43,7 +43,9 @@ uses
   TestSpecificTMemDataset,
   tcsdfdata,
   tccsvdataset,
-  TestDBExport;
+  TestDBExport,
+  testdddiff,
+  testddutils;
 
 {$R *.res}
 

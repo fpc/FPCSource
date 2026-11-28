@@ -49,6 +49,38 @@ initialization
 In your individual tests, you can indicate you want to run tests only in certain cases, e.g. for certain SQLDB databases:
   if not(SQLConnType in [interbase]) then Ignore(STestNotApplicable);
 
+Data dictionary tests
+=====================
+The tests for the data dictionary units in ../src/datadict are registered
+under the suite path DataDict and can be run on their own:
+  ./dbtestframework --suite=DataDict
+The first command-line argument may name the database.ini section to use
+instead of the [Database] type, e.g.
+  ./dbtestframework postgresql --suite=DataDict
+
+Tests that need no database (testdddiff and the other model, SQL generation,
+diff and script tests) are registered for every connector; with the dbf
+connector only these run.
+
+Tests that need a database are registered only when the connector is 'sql'.
+They run against the server of the selected section: Firebird, PostgreSQL,
+SQLite, MySQL, Oracle and MS SQL Server have fixture scripts. Features an
+engine lacks are reported as ignored tests. These tests:
+- run datadict/fixture-<engine>-drop.sql and datadict/fixture-<engine>.sql
+  in the test database (all objects are named dd_...);
+- create and drop a scratch database next to the test database: a second
+  database file for Firebird and SQLite, a database named dd_scratch for
+  PostgreSQL, MySQL and SQL Server, and a user dd_scratch for Oracle. The
+  database.ini user needs the rights for this (PostgreSQL CREATEDB, Oracle
+  CREATE USER and CREATE ROLE, SQL Server CREATE DATABASE);
+- for the cross-engine test, use the section named by CrossTarget in the
+  [datadict] section of database.ini as second connection.
+datadict/README.txt describes the fixture schema object by object.
+
+The program must find the datadict directory: it is looked up in the
+current directory and in the directory of the executable, so run the tests
+from this directory.
+
 Setting up your database
 ========================
 Some tests are file based (e.g. those for bufdataset); others by their nature need databases (e.g. a Firebird SQLDB test).

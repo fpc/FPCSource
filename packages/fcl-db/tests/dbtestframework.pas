@@ -40,6 +40,8 @@ uses
   TestDBExport,
   tccsvdataset,
   testsqlscript,
+  testdddiff,
+  testddutils,
   consoletestrunner;
 
 Procedure LegacyOutput;

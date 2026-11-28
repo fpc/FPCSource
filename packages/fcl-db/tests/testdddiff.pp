@@ -388,7 +388,7 @@ end;
 
 initialization
 
-  RegisterTest (TTestDDDiff);
+  RegisterTest('DataDict', TTestDDDiff);
 
 end.
 
