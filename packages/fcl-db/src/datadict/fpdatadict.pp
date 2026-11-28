@@ -1352,6 +1352,20 @@ Type
     Function GetStatementTerminator : String; virtual;
     Function GetNeedsSetTerm : Boolean; virtual;
     Function GetMaxIdentifierLength : Integer; virtual;
+    Function GetSupportsDomains : Boolean; virtual;
+    Function GetSupportsEnumTypes : Boolean; virtual;
+    // Identifier for AName in schema ASchemaName; the schema is left out when empty or not supported
+    Function QualifiedName(const ASchemaName, AName : String) : String; virtual;
+    // Identifier for a name that may have the form Schema.Name
+    Function QualifiedNameString(const AName : String) : String;
+    // Qualified name of a table, looked up in ADictionary when the name has no schema
+    Function TableReference(const ATableName : String; ADictionary : TFPDataDictionary) : String;
+    // Qualified name of the table a field, index, constraint or key belongs to
+    Function ObjectTableReference(AItem : TCollectionItem) : String;
+    // True if native type declarations of ADictionary can be used: its source dialect is this dialect
+    Function UseNativeTypes(ADictionary : TFPDataDictionary) : Boolean; virtual;
+    // User type named by the native type of a field, Nil if there is none
+    Function FieldUserType(FD : TDDFieldDef) : TDDUserTypeDef;
     // Name of the table a field, index, constraint or key belongs to; TableDef as fallback
     Function ObjectTableName(AItem : TCollectionItem) : String;
     // SQL keyword for an object type, as used in COMMENT ON, GRANT and DROP
@@ -1523,6 +1537,10 @@ Type
     Property NeedsSetTerm : Boolean Read GetNeedsSetTerm;
     // Maximum length of an identifier
     Property MaxIdentifierLength : Integer Read GetMaxIdentifierLength;
+    // True if the dialect has CREATE DOMAIN
+    Property SupportsDomains : Boolean Read GetSupportsDomains;
+    // True if the dialect has native enum types
+    Property SupportsEnumTypes : Boolean Read GetSupportsEnumTypes;
   Published
     Property MaxLineLength : Integer Read FMaxLineLength Write FMaxLineLength default 72;
     Property Indent : Integer Read FIndent Write FIndent default 2;
@@ -1834,14 +1852,14 @@ Const
   SConstraint  = 'CONSTRAINT';
 
   SQLFieldTypes : Array[TFieldType] of string = (
-    '', 'VARCHAR', 'SMALLINT', 'INT', 'SMALLINT',
-    'BOOL', 'FLOAT', 'DECIMAL','DECIMAL','DATE', 'TIME', 'TIMESTAMP',
-    '', '', 'INT', 'BLOB', 'BLOB', 'BLOB', 'BLOB',
+    '', 'VARCHAR', 'SMALLINT', 'INT', 'INT',
+    'BOOLEAN', 'FLOAT', 'DECIMAL(18,4)','DECIMAL','DATE', 'TIME', 'TIMESTAMP',
+    'BINARY', 'VARBINARY', 'INT', 'BLOB', 'CLOB', 'BLOB', 'CLOB',
     '', '', '', '', 'CHAR',
-    'CHAR', 'BIGINT', '', '', '',
+    'VARCHAR', 'BIGINT', '', '', '',
     '', '', '', '', '',
-    '', '', 'TIMESTAMP', 'DECIMAL','CHAR','BLOB',
-    '', '', '', '', '', '','FLOAT');
+    '', 'CHAR(38)', 'TIMESTAMP', 'DECIMAL','CHAR','CLOB',
+    '', '', 'BIGINT', 'SMALLINT', 'SMALLINT', 'FLOAT','REAL');
 
 { ---------------------------------------------------------------------
   Constants which can be localized
@@ -1887,6 +1905,10 @@ Resourcestring
   SErrForeignKeyNotFound      = '"%s": Foreign key "%s" not found.';
   SErrDuplicateForeignKey     = '"%s": Duplicate foreign key name: "%s"';
   SErrUnknownSQLDialect       = 'Unknown SQL dialect: "%s"';
+  SErrAmbiguousName           = '%s name "%s" is ambiguous: it exists in more than one schema.';
+  SKindTable                  = 'Table';
+  SKindSequence               = 'Sequence';
+  SKindDomain                 = 'Domain';
 
 Const
   SNewSequence                = 'NewSequence';
@@ -2431,6 +2453,231 @@ end;
 
 
 { ---------------------------------------------------------------------
+  Schema-qualified names
+  ---------------------------------------------------------------------}
+
+// Split AName at the first dot into schema and object name; False if there is no dot.
+function DDSplitQualifiedName(const AName : String; out ASchema, AObject : String) : Boolean;
+
+Var
+  P : Integer;
+
+begin
+  P:=Pos('.',AName);
+  Result:=(P>1) and (P<Length(AName));
+  if Result then
+    begin
+    ASchema:=Copy(AName,1,P-1);
+    AObject:=Copy(AName,P+1,Length(AName)-P);
+    end
+  else
+    begin
+    ASchema:='';
+    AObject:=AName;
+    end;
+end;
+
+
+// True if items of AClass belong to a schema.
+function DDClassHasSchema(AClass : TCollectionItemClass) : Boolean;
+
+begin
+  Result:=AClass.InheritsFrom(TDDTableDef) or AClass.InheritsFrom(TDDSequenceDef)
+          or AClass.InheritsFrom(TDDDomainDef) or AClass.InheritsFrom(TDDViewDef)
+          or AClass.InheritsFrom(TDDProcedureDef) or AClass.InheritsFrom(TDDUserTypeDef);
+end;
+
+
+// Name and schema of a dictionary item; the schema is empty for items without one.
+procedure DDItemNameAndSchema(AItem : TCollectionItem; out AName, ASchema : String);
+
+begin
+  ASchema:='';
+  if AItem is TDDTableDef then
+    begin
+    AName:=TDDTableDef(AItem).TableName;
+    ASchema:=TDDTableDef(AItem).SchemaName;
+    end
+  else if AItem is TDDSequenceDef then
+    begin
+    AName:=TDDSequenceDef(AItem).SequenceName;
+    ASchema:=TDDSequenceDef(AItem).SchemaName;
+    end
+  else if AItem is TDDDomainDef then
+    begin
+    AName:=TDDDomainDef(AItem).DomainName;
+    ASchema:=TDDDomainDef(AItem).SchemaName;
+    end
+  else if AItem is TDDViewDef then
+    begin
+    AName:=TDDViewDef(AItem).ViewName;
+    ASchema:=TDDViewDef(AItem).SchemaName;
+    end
+  else if AItem is TDDProcedureDef then
+    begin
+    AName:=TDDProcedureDef(AItem).ProcedureName;
+    ASchema:=TDDProcedureDef(AItem).SchemaName;
+    end
+  else if AItem is TDDUserTypeDef then
+    begin
+    AName:=TDDUserTypeDef(AItem).TypeName;
+    ASchema:=TDDUserTypeDef(AItem).SchemaName;
+    end
+  else if AItem is TDDObjectDef then
+    AName:=TDDObjectDef(AItem).ObjectName
+  else
+    AName:='';
+end;
+
+
+// Set the schema of a dictionary item that has one.
+procedure DDSetItemSchema(AItem : TCollectionItem; const ASchema : String);
+
+begin
+  if AItem is TDDTableDef then
+    TDDTableDef(AItem).SchemaName:=ASchema
+  else if AItem is TDDSequenceDef then
+    TDDSequenceDef(AItem).SchemaName:=ASchema
+  else if AItem is TDDDomainDef then
+    TDDDomainDef(AItem).SchemaName:=ASchema
+  else if AItem is TDDViewDef then
+    TDDViewDef(AItem).SchemaName:=ASchema
+  else if AItem is TDDProcedureDef then
+    TDDProcedureDef(AItem).SchemaName:=ASchema
+  else if AItem is TDDUserTypeDef then
+    TDDUserTypeDef(AItem).SchemaName:=ASchema;
+end;
+
+
+// Schema.Name of a dictionary item, or Name when it has no schema.
+function DDQualifiedItemName(AItem : TCollectionItem) : String;
+
+Var
+  lSchema : String;
+
+begin
+  DDItemNameAndSchema(AItem,Result,lSchema);
+  if lSchema<>'' then
+    Result:=lSchema+'.'+Result;
+end;
+
+
+// Ini section name of a dictionary item: escaped schema, a dot and the name, or the name alone.
+function DDItemSectionName(AItem : TCollectionItem) : String;
+
+Var
+  lSchema : String;
+
+begin
+  DDItemNameAndSchema(AItem,Result,lSchema);
+  if lSchema<>'' then
+    Result:=EscapeDDText(lSchema)+'.'+Result;
+end;
+
+
+// Name part of a section name written by DDItemSectionName for an item in schema ASchema.
+function DDSectionObjectName(const ASection, ASchema : String) : String;
+
+Var
+  lPrefix : String;
+
+begin
+  Result:=ASection;
+  if ASchema='' then
+    Exit;
+  lPrefix:=EscapeDDText(ASchema)+'.';
+  if Copy(Result,1,Length(lPrefix))=lPrefix then
+    Delete(Result,1,Length(lPrefix));
+end;
+
+
+// Index of the item with exactly schema ASchema and name AName, skipping AExclude; -1 if not found.
+function DDIndexOfExactItem(ACollection : TCollection; const ASchema, AName : String; AExclude : TCollectionItem) : Integer;
+
+Var
+  lName,lSchema : String;
+
+begin
+  Result:=0;
+  While (Result<ACollection.Count) do
+    begin
+    if ACollection.Items[Result]<>AExclude then
+      begin
+      DDItemNameAndSchema(ACollection.Items[Result],lName,lSchema);
+      if (CompareText(lName,AName)=0) and (CompareText(lSchema,ASchema)=0) then
+        Exit;
+      end;
+    Inc(Result);
+    end;
+  Result:=-1;
+end;
+
+
+// Index of the item named AName (Schema.Name or a bare name unique across schemas).
+// AAmbiguous is set when a bare name exists in more than one schema; the result is then -1.
+function DDIndexOfSchemaItem(ACollection : TCollection; const AName : String; out AAmbiguous : Boolean) : Integer;
+
+Var
+  lSchema,lObject,lName,lItemSchema,lFirstSchema : String;
+  I : Integer;
+
+begin
+  AAmbiguous:=False;
+  if DDSplitQualifiedName(AName,lSchema,lObject) then
+    begin
+    Result:=DDIndexOfExactItem(ACollection,lSchema,lObject,Nil);
+    if Result<>-1 then
+      Exit;
+    end;
+  Result:=-1;
+  lFirstSchema:='';
+  For I:=0 to ACollection.Count-1 do
+    begin
+    DDItemNameAndSchema(ACollection.Items[I],lName,lItemSchema);
+    if CompareText(lName,AName)=0 then
+      if Result=-1 then
+        begin
+        Result:=I;
+        lFirstSchema:=lItemSchema;
+        end
+      else if CompareText(lFirstSchema,lItemSchema)<>0 then
+        begin
+        AAmbiguous:=True;
+        Exit(-1);
+        end;
+    end;
+end;
+
+
+// Index of an item by schema-aware name in ACollection, -1 if not found or ambiguous.
+function DDIndexOfSchemaItem(ACollection : TCollection; const AName : String) : Integer;
+
+Var
+  lAmbiguous : Boolean;
+
+begin
+  Result:=DDIndexOfSchemaItem(ACollection,AName,lAmbiguous);
+end;
+
+
+// Item by schema-aware name; raises EDataDict with AKind in the message when not found or ambiguous.
+function DDSchemaItemByName(ACollection : TCollection; const AName, AKind, ANotFoundFmt : String) : TCollectionItem;
+
+Var
+  I : Integer;
+  lAmbiguous : Boolean;
+
+begin
+  I:=DDIndexOfSchemaItem(ACollection,AName,lAmbiguous);
+  if lAmbiguous then
+    Raise EDataDict.CreateFmt(SErrAmbiguousName,[AKind,AName]);
+  if I=-1 then
+    Raise EDataDict.CreateFmt(ANotFoundFmt,[AName]);
+  Result:=ACollection.Items[I];
+end;
+
+
+{ ---------------------------------------------------------------------
   Named object helpers
   ---------------------------------------------------------------------}
 
@@ -2438,6 +2685,8 @@ end;
 function DDIndexOfObject(ACollection : TCollection; const AName : String) : Integer;
 
 begin
+  if DDClassHasSchema(ACollection.ItemClass) then
+    Exit(DDIndexOfSchemaItem(ACollection,AName));
   Result:=ACollection.Count-1;
   While (Result>=0) and (CompareText(TDDObjectDef(ACollection.Items[Result]).ObjectName,AName)<>0) do
     Dec(Result);
@@ -2448,11 +2697,14 @@ end;
 function DDAddObject(ACollection : TCollection; const AName, AKindName : String; AllowDuplicate : Boolean) : TDDObjectDef;
 
 Var
-  lName : String;
+  lName,lSchema : String;
   I : Integer;
+  lHasSchema,lExists : Boolean;
 
 begin
   lName:=AName;
+  lSchema:='';
+  lHasSchema:=DDClassHasSchema(ACollection.ItemClass);
   if (lName='') then
     begin
     I:=0;
@@ -2461,10 +2713,24 @@ begin
       lName:='New'+AKindName+IntToStr(I);
     Until DDIndexOfObject(ACollection,lName)=-1;
     end
-  else if (not AllowDuplicate) and (DDIndexOfObject(ACollection,lName)<>-1) then
-    Raise EDataDict.CreateFmt(SErrDuplicateObject,[AKindName,lName]);
+  else if not AllowDuplicate then
+    begin
+    if lHasSchema then
+      begin
+      DDSplitQualifiedName(AName,lSchema,lName);
+      lExists:=DDIndexOfExactItem(ACollection,lSchema,lName,Nil)<>-1;
+      end
+    else
+      lExists:=DDIndexOfObject(ACollection,lName)<>-1;
+    if lExists then
+      Raise EDataDict.CreateFmt(SErrDuplicateObject,[AKindName,AName]);
+    end
+  else if lHasSchema then
+    DDSplitQualifiedName(AName,lSchema,lName);
   Result:=ACollection.Add as TDDObjectDef;
   Result.ObjectName:=lName;
+  if lSchema<>'' then
+    DDSetItemSchema(Result,lSchema);
 end;
 
 
@@ -2491,10 +2757,10 @@ Var
   I : Integer;
 
 begin
-  Result:=ObjectName;
+  Result:=DDItemSectionName(Self);
   if Assigned(Collection) then
     For I:=0 to Index-1 do
-      if CompareText(TDDObjectDef(Collection.Items[I]).ObjectName,Result)=0 then
+      if CompareText(DDItemSectionName(Collection.Items[I]),Result)=0 then
         Exit(Result+'#'+IntToStr(Index+1));
 end;
 
@@ -2598,8 +2864,23 @@ end;
 
 function TDDObjectDefs.ObjectByName(const AName: String): TDDObjectDef;
 
+Var
+  lAmbiguous : Boolean;
+  I : Integer;
+
 begin
-  Result:=FindObject(AName);
+  if DDClassHasSchema(ItemClass) then
+    begin
+    I:=DDIndexOfSchemaItem(Self,AName,lAmbiguous);
+    if lAmbiguous then
+      Raise EDataDict.CreateFmt(SErrAmbiguousName,[FKindName,AName]);
+    if I=-1 then
+      Result:=Nil
+    else
+      Result:=TDDObjectDef(Items[I]);
+    end
+  else
+    Result:=FindObject(AName);
   if Result=Nil then
     Raise EDataDict.CreateFmt(SErrObjectNotFound,[FKindName,AName]);
 end;
@@ -3075,12 +3356,23 @@ end;
 
 function TDDTableDef.GetSectionName: String;
 begin
-  Result:=FTableName;
+  Result:=DDItemSectionName(Self);
 end;
 
 procedure TDDTableDef.SetSectionName(const Value: String);
 begin
   TableName:=Value;
+end;
+
+// Set the ini section prefixes of the table collections to ASection.
+procedure SetTableSectionPrefixes(ATable : TDDTableDef; const ASection : String);
+
+begin
+  ATable.Fields.TableName:=ASection;
+  ATable.Indexes.TableName:=ASection;
+  ATable.ForeignKeys.TableName:=ASection;
+  ATable.CheckConstraints.TableName:=ASection;
+  ATable.UniqueConstraints.TableName:=ASection;
 end;
 
 constructor TDDTableDef.Create(ACollection: TCollection);
@@ -3210,11 +3502,16 @@ begin
   WriteEnum(Ini,ASection,KeyTemporary,TypeInfo(TDDTemporaryKind),Ord(Temporary));
   If Assigned(OnProgress) then
     OnProgress(Self,Format(SSavingFieldsFrom,[TableName]));
-  FFieldDefs.SaveToIni(Ini,ASection+SFieldSuffix);
-  FIndexDefs.SaveToIni(Ini,ASection+SIndexSuffix);
-  FKeyDefs.SaveToIni(Ini,ASection+SKeySuffix);
-  FCheckConstraints.SaveToIni(Ini,ASection+SCheckSuffix);
-  FUniqueConstraints.SaveToIni(Ini,ASection+SUniqueSuffix);
+  SetTableSectionPrefixes(Self,GetSectionName);
+  try
+    FFieldDefs.SaveToIni(Ini,ASection+SFieldSuffix);
+    FIndexDefs.SaveToIni(Ini,ASection+SIndexSuffix);
+    FKeyDefs.SaveToIni(Ini,ASection+SKeySuffix);
+    FCheckConstraints.SaveToIni(Ini,ASection+SCheckSuffix);
+    FUniqueConstraints.SaveToIni(Ini,ASection+SUniqueSuffix);
+  finally
+    SetTableSectionPrefixes(Self,TableName);
+  end;
 end;
 
 procedure TDDTableDef.LoadFromIni(Ini: TCustomInifile; ASection: String);
@@ -3226,11 +3523,16 @@ begin
   Temporary:=TDDTemporaryKind(ReadEnum(Ini,ASection,KeyTemporary,TypeInfo(TDDTemporaryKind),Ord(tmpNone)));
   If Assigned(OnProgress) then
     OnProgress(Self,Format(SLoadingFieldsFrom,[TableName]));
-  FFieldDefs.LoadFromIni(Ini,ASection+SFieldSuffix);
-  FIndexDefs.LoadFromIni(Ini,ASection+SIndexSuffix);
-  FKeyDefs.LoadFromIni(Ini,ASection+SKeySuffix);
-  FCheckConstraints.LoadFromIni(Ini,ASection+SCheckSuffix);
-  FUniqueConstraints.LoadFromIni(Ini,ASection+SUniqueSuffix);
+  SetTableSectionPrefixes(Self,GetSectionName);
+  try
+    FFieldDefs.LoadFromIni(Ini,ASection+SFieldSuffix);
+    FIndexDefs.LoadFromIni(Ini,ASection+SIndexSuffix);
+    FKeyDefs.LoadFromIni(Ini,ASection+SKeySuffix);
+    FCheckConstraints.LoadFromIni(Ini,ASection+SCheckSuffix);
+    FUniqueConstraints.LoadFromIni(Ini,ASection+SUniqueSuffix);
+  finally
+    SetTableSectionPrefixes(Self,TableName);
+  end;
 end;
 
 procedure TDDTableDef.PrimaryIndexToFields;
@@ -3302,27 +3604,33 @@ function TDDTableDefs.AddTable(ATableName: String): TDDTableDef;
 
 Var
   I : Integer;
+  lSchema,lName : String;
 
 begin
-  If (ATableName<>'') and (IndexOfTable(ATableName)<>-1) then
-    Raise EDataDict.CreateFmt(SErrDuplicateTableName,[ATableName]);
-  If (ATableName='') then
+  lSchema:='';
+  lName:=ATableName;
+  If (ATableName<>'') then
+    begin
+    DDSplitQualifiedName(ATableName,lSchema,lName);
+    if DDIndexOfExactItem(Self,lSchema,lName,Nil)<>-1 then
+      Raise EDataDict.CreateFmt(SErrDuplicateTableName,[ATableName]);
+    end
+  else
     begin
     I:=0;
     Repeat
       Inc(I);
-      ATAbleName:=SNewTable+IntToStr(i);
-    Until (IndexOfTable(ATableName)=-1);
+      lName:=SNewTable+IntToStr(i);
+    Until (IndexOfTable(lName)=-1);
     end;
   Result:=Add as TDDTableDef;
-  Result.TableName:=ATableName;
+  Result.TableName:=lName;
+  Result.SchemaName:=lSchema;
 end;
 
 function TDDTableDefs.IndexOfTable(const ATableName: String): Integer;
 begin
-  Result:=Count-1;
-  While (Result>=0) and (CompareText(GetTable(Result).TableName,ATableName)<>0) do
-    Dec(Result)
+  Result:=DDIndexOfSchemaItem(Self,ATableName);
 end;
 
 function TDDTableDefs.FindTable(const ATableName: String): TDDTableDef;
@@ -3340,9 +3648,7 @@ end;
 
 function TDDTableDefs.TableByName(const ATableName: String): TDDTableDef;
 begin
-  Result:=FindTable(ATableName);
-  If Result=Nil then
-    Raise EDatadict.CreateFmt(SErrTableNotFound,[ATableName]);
+  Result:=TDDTableDef(DDSchemaItemByName(Self,ATableName,SKindTable,SErrTableNotFound));
 end;
 
 { ---------------------------------------------------------------------
@@ -4233,6 +4539,267 @@ begin
 end;
 
 
+function TFPDDSQLEngine.GetSupportsDomains: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TFPDDSQLEngine.GetSupportsEnumTypes: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+// Dictionary an item, collection or definition belongs to, Nil if unknown.
+function DDOwnerDictionary(AObject : TPersistent) : TFPDataDictionary;
+
+Var
+  lColl : TCollection;
+
+begin
+  Result:=Nil;
+  if AObject is TFPDataDictionary then
+    Exit(TFPDataDictionary(AObject));
+  if AObject is TDDTableDef then
+    Exit(TDDTableDef(AObject).DataDictionary);
+  if AObject is TDDFieldDef then
+    Exit(TDDFieldDef(AObject).DataDictionary);
+  if AObject is TDDProcedureParamDef then
+    begin
+    lColl:=TDDProcedureParamDef(AObject).Collection;
+    if (lColl is TDDProcedureParamDefs) and Assigned(TDDProcedureParamDefs(lColl).ProcedureDef) then
+      Exit(DDOwnerDictionary(TDDProcedureParamDefs(lColl).ProcedureDef));
+    Exit;
+    end;
+  if AObject is TCollectionItem then
+    begin
+    lColl:=TCollectionItem(AObject).Collection;
+    if lColl is TDDTableCollection then
+      Result:=TDDTableCollection(lColl).DataDictionary
+    else if lColl is TDDObjectDefs then
+      Result:=TDDObjectDefs(lColl).DataDictionary
+    else if lColl is TDDTableDefs then
+      Result:=TDDTableDefs(lColl).DataDictionary
+    else if lColl is TDDSequenceDefs then
+      Result:=TDDSequenceDefs(lColl).DataDictionary
+    else if lColl is TDDDomainDefs then
+      Result:=TDDDomainDefs(lColl).DataDictionary;
+    end;
+end;
+
+
+// AExpression in parentheses, unless it is already enclosed in one matching pair.
+function DDBracketExpression(const AExpression : String) : String;
+
+Var
+  I,lDepth : Integer;
+  lEnclosed : Boolean;
+  lQuote : Char;
+
+begin
+  Result:=Trim(AExpression);
+  lEnclosed:=(Length(Result)>1) and (Result[1]='(') and (Result[Length(Result)]=')');
+  if lEnclosed then
+    begin
+    lDepth:=0;
+    lQuote:=#0;
+    I:=1;
+    While lEnclosed and (I<Length(Result)) do
+      begin
+      if lQuote<>#0 then
+        begin
+        if Result[I]=lQuote then
+          lQuote:=#0;
+        end
+      else if Result[I] in ['''','"'] then
+        lQuote:=Result[I]
+      else if Result[I]='(' then
+        Inc(lDepth)
+      else if Result[I]=')' then
+        begin
+        Dec(lDepth);
+        lEnclosed:=lDepth>0;
+        end;
+      Inc(I);
+      end;
+    end;
+  if not lEnclosed then
+    Result:='('+Result+')';
+end;
+
+
+// Split a semicolon-separated name list into trimmed, non-empty names.
+procedure DDSplitNameList(const ANames : String; AList : TStrings);
+
+Var
+  lList : TStringList;
+  I : Integer;
+
+begin
+  AList.Clear;
+  lList:=TStringList.Create;
+  try
+    lList.StrictDelimiter:=True;
+    lList.Delimiter:=';';
+    lList.DelimitedText:=ANames;
+    For I:=0 to lList.Count-1 do
+      if Trim(lList[I])<>'' then
+        AList.Add(Trim(lList[I]));
+  finally
+    lList.Free;
+  end;
+end;
+
+
+// Length of the longest value of an enum type, at least 1.
+function DDEnumLength(AUserType : TDDUserTypeDef) : Integer;
+
+Var
+  I : Integer;
+
+begin
+  Result:=1;
+  For I:=0 to AUserType.Values.Count-1 do
+    if Length(AUserType.Values[I])>Result then
+      Result:=Length(AUserType.Values[I]);
+end;
+
+
+// Comma-separated string literals of the values of an enum type.
+function DDEnumValueList(AEngine : TFPDDSQLEngine; AUserType : TDDUserTypeDef) : String;
+
+Var
+  I : Integer;
+
+begin
+  Result:='';
+  For I:=0 to AUserType.Values.Count-1 do
+    begin
+    if Result<>'' then
+      Result:=Result+', ';
+    Result:=Result+AEngine.QuoteString(AUserType.Values[I]);
+    end;
+end;
+
+
+// Native type to pass to DataTypeString: ADBTypeName when it may be used for ADictionary or when there is no portable type.
+function DDNativeType(AEngine : TFPDDSQLEngine; ADictionary : TFPDataDictionary; AFieldType : TFieldType;
+  const ADBTypeName : String) : String;
+
+begin
+  if (ADBTypeName<>'') and ((AFieldType=ftUnknown) or AEngine.UseNativeTypes(ADictionary)) then
+    Result:=ADBTypeName
+  else
+    Result:='';
+end;
+
+
+// True if AIndex is created by the primary key, a unique constraint or a foreign key of its table.
+function DDIsConstraintIndex(AIndex : TDDIndexDef) : Boolean;
+
+Var
+  TD : TDDTableDef;
+  lName : String;
+
+begin
+  Result:=ixPrimary in AIndex.Options;
+  lName:=AIndex.ConstraintName;
+  if Result or (lName='') or not (AIndex.Collection is TDDIndexDefs) then
+    Exit;
+  TD:=TDDIndexDefs(AIndex.Collection).TableDef;
+  if TD=Nil then
+    Exit;
+  Result:=(CompareText(TD.PrimaryKeyConstraintName,lName)=0)
+          or (TD.UniqueConstraints.IndexOfUniqueConstraint(lName)<>-1)
+          or (TD.ForeignKeys.IndexOfForeignKey(lName)<>-1);
+end;
+
+
+function TFPDDSQLEngine.QualifiedName(const ASchemaName, AName: String): String;
+
+begin
+  Result:=IdentifierString(AName);
+  if (ASchemaName<>'') and SupportsSchemas then
+    Result:=IdentifierString(ASchemaName)+'.'+Result;
+end;
+
+
+function TFPDDSQLEngine.QualifiedNameString(const AName: String): String;
+
+Var
+  lSchema,lName : String;
+
+begin
+  DDSplitQualifiedName(AName,lSchema,lName);
+  Result:=QualifiedName(lSchema,lName);
+end;
+
+
+function TFPDDSQLEngine.TableReference(const ATableName: String; ADictionary: TFPDataDictionary): String;
+
+Var
+  lSchema,lName : String;
+  TD : TDDTableDef;
+
+begin
+  if DDSplitQualifiedName(ATableName,lSchema,lName) then
+    Exit(QualifiedName(lSchema,lName));
+  TD:=Nil;
+  if Assigned(ADictionary) then
+    TD:=ADictionary.Tables.FindTable(ATableName);
+  if Assigned(TD) then
+    Result:=QualifiedName(TD.SchemaName,TD.TableName)
+  else
+    Result:=IdentifierString(ATableName);
+end;
+
+
+function TFPDDSQLEngine.ObjectTableReference(AItem: TCollectionItem): String;
+
+Var
+  TD : TDDTableDef;
+  lName : String;
+
+begin
+  TD:=Nil;
+  if Assigned(AItem) and (AItem.Collection is TDDTableCollection) then
+    TD:=TDDTableCollection(AItem.Collection).TableDef;
+  if Assigned(TD) then
+    Exit(QualifiedName(TD.SchemaName,TD.TableName));
+  lName:=ObjectTableName(AItem);
+  if Assigned(FTableDef) and (CompareText(lName,FTableDef.TableName)=0) then
+    Result:=QualifiedName(FTableDef.SchemaName,FTableDef.TableName)
+  else
+    Result:=QualifiedNameString(lName);
+end;
+
+
+function TFPDDSQLEngine.UseNativeTypes(ADictionary: TFPDataDictionary): Boolean;
+
+begin
+  Result:=Assigned(ADictionary) and (ADictionary.SourceDialect<>'')
+          and SameText(ADictionary.SourceDialect,DialectName);
+end;
+
+
+function TFPDDSQLEngine.FieldUserType(FD: TDDFieldDef): TDDUserTypeDef;
+
+Var
+  DD : TFPDataDictionary;
+
+begin
+  Result:=Nil;
+  if Trim(FD.DBTypeName)='' then
+    Exit;
+  DD:=FD.DataDictionary;
+  if Assigned(DD) then
+    Result:=DD.UserTypes.FindUserType(Trim(FD.DBTypeName));
+end;
+
+
 function TFPDDSQLEngine.ObjectTableName(AItem: TCollectionItem): String;
 
 begin
@@ -4471,22 +5038,16 @@ end;
 
 function TFPDDSQLEngine.CreateCheckConstraintSQL(ACheck: TDDCheckConstraintDef): String;
 
-Var
-  S : String;
-
 begin
-  S:=Trim(ACheck.Expression);
-  if (S='') or (S[1]<>'(') or (S[Length(S)]<>')') then
-    S:='('+S+')';
-  Result:='ALTER TABLE '+IdentifierString(ObjectTableName(ACheck))
-          +' ADD CONSTRAINT '+IdentifierString(ACheck.ConstraintName)+' CHECK '+S;
+  Result:='ALTER TABLE '+ObjectTableReference(ACheck)
+          +' ADD CONSTRAINT '+IdentifierString(ACheck.ConstraintName)+' CHECK '+DDBracketExpression(ACheck.Expression);
 end;
 
 
 function TFPDDSQLEngine.CreateUniqueConstraintSQL(AUnique: TDDUniqueConstraintDef): String;
 
 begin
-  Result:='ALTER TABLE '+IdentifierString(ObjectTableName(AUnique))
+  Result:='ALTER TABLE '+ObjectTableReference(AUnique)
           +' ADD CONSTRAINT '+IdentifierString(AUnique.ConstraintName)
           +' UNIQUE ('+NameListString(AUnique.Fields)+')';
 end;
@@ -4498,7 +5059,7 @@ begin
   Result:='CREATE ';
   if AView.Materialized then
     Result:=Result+'MATERIALIZED ';
-  Result:=Result+'VIEW '+IdentifierString(AView.ViewName);
+  Result:=Result+'VIEW '+QualifiedName(AView.SchemaName,AView.ViewName);
   if AView.ColumnNames<>'' then
     Result:=Result+' ('+NameListString(AView.ColumnNames)+')';
   Result:=Result+' AS'+LineEnding+AView.Source;
@@ -4539,13 +5100,13 @@ begin
   else
     begin
     Result:=Result+' '+TimingNames[ATrigger.Timing]+' '+lEvents
-            +' ON '+IdentifierString(ATrigger.TableName);
+            +' ON '+TableReference(ATrigger.TableName,DDOwnerDictionary(ATrigger));
     if ATrigger.ForEachRow then
       Result:=Result+' FOR EACH ROW'
     else
       Result:=Result+' FOR EACH STATEMENT';
     if ATrigger.WhenClause<>'' then
-      Result:=Result+' WHEN ('+ATrigger.WhenClause+')';
+      Result:=Result+' WHEN '+DDBracketExpression(ATrigger.WhenClause);
     end;
   Result:=Result+LineEnding+ATrigger.Body;
 end;
@@ -4560,8 +5121,10 @@ Var
   I : Integer;
   P : TDDProcedureParamDef;
   lParams : String;
+  DD : TFPDataDictionary;
 
 begin
+  DD:=DDOwnerDictionary(AProc);
   lParams:='';
   For I:=0 to AProc.Params.Count-1 do
     begin
@@ -4571,7 +5134,7 @@ begin
     if lParams<>'' then
       lParams:=lParams+', ';
     lParams:=lParams+DirectionNames[P.Direction]+IdentifierString(P.ParamName)+' '
-             +DataTypeString(P.FieldType,P.Size,P.Precision,P.DBTypeName);
+             +DataTypeString(P.FieldType,P.Size,P.Precision,DDNativeType(Self,DD,P.FieldType,P.DBTypeName));
     if P.DefaultValue<>'' then
       lParams:=lParams+' DEFAULT '+P.DefaultValue;
     end;
@@ -4579,9 +5142,10 @@ begin
     Result:='CREATE FUNCTION '
   else
     Result:='CREATE PROCEDURE ';
-  Result:=Result+IdentifierString(AProc.ProcedureName)+' ('+lParams+')';
+  Result:=Result+QualifiedName(AProc.SchemaName,AProc.ProcedureName)+' ('+lParams+')';
   if (AProc.Kind=pkFunction) and ((AProc.ReturnType<>'') or (AProc.ReturnFieldType<>ftUnknown)) then
-    Result:=Result+' RETURNS '+DataTypeString(AProc.ReturnFieldType,0,0,AProc.ReturnType);
+    Result:=Result+' RETURNS '+DataTypeString(AProc.ReturnFieldType,0,0,
+                                              DDNativeType(Self,DD,AProc.ReturnFieldType,AProc.ReturnType));
   if AProc.Language<>'' then
     Result:=Result+' LANGUAGE '+AProc.Language;
   if AProc.Deterministic then
@@ -4600,7 +5164,10 @@ end;
 function TFPDDSQLEngine.CreateSchemaSQL(ASchema: TDDSchemaDef): String;
 
 begin
-  Result:='CREATE SCHEMA '+IdentifierString(ASchema.SchemaName);
+  if SupportsSchemas then
+    Result:='CREATE SCHEMA '+IdentifierString(ASchema.SchemaName)
+  else
+    Result:='';
 end;
 
 
@@ -4614,44 +5181,43 @@ end;
 function TFPDDSQLEngine.CreateUserTypeSQL(AUserType: TDDUserTypeDef): String;
 
 Var
-  I,lLen : Integer;
-  lValues : String;
+  I : Integer;
   F : TDDFieldDef;
+  DD : TFPDataDictionary;
+  lName : String;
 
 begin
   Result:='';
+  DD:=DDOwnerDictionary(AUserType);
+  lName:=QualifiedName(AUserType.SchemaName,AUserType.TypeName);
   case AUserType.Kind of
     utEnum :
-      begin
-      lLen:=1;
-      lValues:='';
-      For I:=0 to AUserType.Values.Count-1 do
+      if SupportsEnumTypes then
+        Result:='CREATE TYPE '+lName+' AS ENUM ('+DDEnumValueList(Self,AUserType)+')'
+      else if SupportsDomains then
         begin
-        if Length(AUserType.Values[I])>lLen then
-          lLen:=Length(AUserType.Values[I]);
-        if lValues<>'' then
-          lValues:=lValues+', ';
-        lValues:=lValues+QuoteString(AUserType.Values[I]);
+        Result:='CREATE DOMAIN '+lName+' AS '+FieldTypeString(ftString,DDEnumLength(AUserType),0);
+        if AUserType.Values.Count>0 then
+          Result:=Result+' CHECK (VALUE IN ('+DDEnumValueList(Self,AUserType)+'))';
         end;
-      Result:='CREATE DOMAIN '+IdentifierString(AUserType.TypeName)+' VARCHAR('+IntToStr(lLen)+')';
-      if lValues<>'' then
-        Result:=Result+' CHECK (VALUE IN ('+lValues+'))';
-      end;
     utComposite :
       begin
-      Result:='CREATE TYPE '+IdentifierString(AUserType.TypeName)+' AS (';
+      Result:='CREATE TYPE '+lName+' AS (';
       For I:=0 to AUserType.Fields.Count-1 do
         begin
         F:=AUserType.Fields[I];
         if I>0 then
           Result:=Result+', ';
-        Result:=Result+IdentifierString(F.FieldName)+' '+DataTypeString(F.FieldType,F.Size,F.Precision,F.DBTypeName);
+        Result:=Result+IdentifierString(F.FieldName)+' '
+                +DataTypeString(F.FieldType,F.Size,F.Precision,DDNativeType(Self,DD,F.FieldType,F.DBTypeName));
         end;
       Result:=Result+')';
       end;
     utAlias :
-      Result:='CREATE DOMAIN '+IdentifierString(AUserType.TypeName)+' '
-              +DataTypeString(AUserType.FieldType,AUserType.Size,AUserType.Precision,AUserType.DBTypeName);
+      if SupportsDomains then
+        Result:='CREATE DOMAIN '+lName+' AS '
+                +DataTypeString(AUserType.FieldType,AUserType.Size,AUserType.Precision,
+                                DDNativeType(Self,DD,AUserType.FieldType,AUserType.DBTypeName));
   end;
 end;
 
@@ -4659,20 +5225,35 @@ end;
 function TFPDDSQLEngine.CreateCommentSQL(AObjectType: TObjectType; const AObjectName, AComment: String): String;
 
 Var
-  P : Integer;
-  lKind : String;
+  lParts : TStringList;
+  lKind,lName,lTable : String;
 
 begin
   lKind:=ObjectTypeSQL(AObjectType);
-  P:=Pos('.',AObjectName);
-  if (lKind='CONSTRAINT') and (P>0) then
-    Result:='COMMENT ON CONSTRAINT '+IdentifierString(Copy(AObjectName,P+1,Length(AObjectName)-P))
-            +' ON '+IdentifierString(Copy(AObjectName,1,P-1))
-  else if (lKind='COLUMN') and (P>0) then
-    Result:='COMMENT ON COLUMN '+IdentifierString(Copy(AObjectName,1,P-1))+'.'
-            +IdentifierString(Copy(AObjectName,P+1,Length(AObjectName)-P))
-  else
-    Result:='COMMENT ON '+lKind+' '+IdentifierString(AObjectName);
+  lParts:=TStringList.Create;
+  try
+    lParts.StrictDelimiter:=True;
+    lParts.Delimiter:='.';
+    lParts.DelimitedText:=AObjectName;
+    if ((lKind='COLUMN') or (lKind='CONSTRAINT')) and (lParts.Count>1) then
+      begin
+      lName:=IdentifierString(lParts[lParts.Count-1]);
+      if lParts.Count>2 then
+        lTable:=QualifiedName(lParts[lParts.Count-3],lParts[lParts.Count-2])
+      else
+        lTable:=IdentifierString(lParts[0]);
+      if lKind='COLUMN' then
+        Result:='COMMENT ON COLUMN '+lTable+'.'+lName
+      else
+        Result:='COMMENT ON CONSTRAINT '+lName+' ON '+lTable;
+      end
+    else if lParts.Count=2 then
+      Result:='COMMENT ON '+lKind+' '+QualifiedName(lParts[0],lParts[1])
+    else
+      Result:='COMMENT ON '+lKind+' '+IdentifierString(AObjectName);
+  finally
+    lParts.Free;
+  end;
   Result:=Result+' IS '+QuoteString(AComment);
 end;
 
@@ -4700,10 +5281,46 @@ begin
 end;
 
 
-function TFPDDSQLEngine.CreateGrantSQL(AGrant: TDDGrantDef): String;
+// Object type keyword and qualified name of the object of a grant, as used after ON.
+function GrantObjectSQL(AEngine : TFPDDSQLEngine; AGrant : TDDGrantDef) : String;
 
 Var
-  lKind : String;
+  DD : TFPDataDictionary;
+  lItem : TCollectionItem;
+  lKind,lName,lSchema : String;
+
+begin
+  lKind:=AEngine.ObjectTypeSQL(AGrant.ObjectType);
+  if (lKind='TABLE') or (lKind='VIEW') then
+    lKind:='';
+  DD:=DDOwnerDictionary(AGrant);
+  lItem:=Nil;
+  if Assigned(DD) and (Pos('.',AGrant.ObjectName)=0) then
+    case AGrant.ObjectType of
+      otTables,otTable : lItem:=DD.Tables.FindTable(AGrant.ObjectName);
+      otViewDefs,otViewDef : lItem:=DD.Views.FindView(AGrant.ObjectName);
+      otProcedureDefs,otProcedureDef : lItem:=DD.Procedures.FindProcedure(AGrant.ObjectName);
+      otSequenceDefs,otSequenceDef : lItem:=DD.Sequences.FindSequence(AGrant.ObjectName);
+      otDomainDefs,otDomainDef : lItem:=DD.Domains.FindDomain(AGrant.ObjectName);
+      otUserTypeDefs,otUserTypeDef : lItem:=DD.UserTypes.FindUserType(AGrant.ObjectName);
+    else
+      ;
+    end;
+  if Assigned(lItem) then
+    begin
+    DDItemNameAndSchema(lItem,lName,lSchema);
+    Result:=AEngine.QualifiedName(lSchema,lName);
+    end
+  else if AGrant.ObjectType in [otSchemaDefs,otSchemaDef] then
+    Result:=AEngine.IdentifierString(AGrant.ObjectName)
+  else
+    Result:=AEngine.QualifiedNameString(AGrant.ObjectName);
+  if lKind<>'' then
+    Result:=lKind+' '+Result;
+end;
+
+
+function TFPDDSQLEngine.CreateGrantSQL(AGrant: TDDGrantDef): String;
 
 begin
   if AGrant.ObjectType=otRoleDef then
@@ -4713,11 +5330,7 @@ begin
     Result:='GRANT '+GrantPrivilegesSQL(AGrant.Privileges);
     if AGrant.FieldNames<>'' then
       Result:=Result+' ('+NameListString(AGrant.FieldNames)+')';
-    Result:=Result+' ON ';
-    lKind:=ObjectTypeSQL(AGrant.ObjectType);
-    if (lKind<>'') and (lKind<>'TABLE') and (lKind<>'VIEW') then
-      Result:=Result+lKind+' ';
-    Result:=Result+IdentifierString(AGrant.ObjectName)+' TO '+IdentifierString(AGrant.Grantee);
+    Result:=Result+' ON '+GrantObjectSQL(Self,AGrant)+' TO '+IdentifierString(AGrant.Grantee);
     end;
   if AGrant.WithGrantOption then
     if AGrant.ObjectType=otRoleDef then
@@ -4729,9 +5342,6 @@ end;
 
 function TFPDDSQLEngine.RevokeGrantSQL(AGrant: TDDGrantDef): String;
 
-Var
-  lKind : String;
-
 begin
   if AGrant.ObjectType=otRoleDef then
     Result:='REVOKE '+IdentifierString(AGrant.ObjectName)+' FROM '+IdentifierString(AGrant.Grantee)
@@ -4740,11 +5350,7 @@ begin
     Result:='REVOKE '+GrantPrivilegesSQL(AGrant.Privileges);
     if AGrant.FieldNames<>'' then
       Result:=Result+' ('+NameListString(AGrant.FieldNames)+')';
-    Result:=Result+' ON ';
-    lKind:=ObjectTypeSQL(AGrant.ObjectType);
-    if (lKind<>'') and (lKind<>'TABLE') and (lKind<>'VIEW') then
-      Result:=Result+lKind+' ';
-    Result:=Result+IdentifierString(AGrant.ObjectName)+' FROM '+IdentifierString(AGrant.Grantee);
+    Result:=Result+' ON '+GrantObjectSQL(Self,AGrant)+' FROM '+IdentifierString(AGrant.Grantee);
     end;
 end;
 
@@ -4752,28 +5358,46 @@ end;
 function TFPDDSQLEngine.DropTableSQL(ATable: TDDTableDef): String;
 
 begin
-  Result:='DROP TABLE '+IdentifierString(ATable.TableName);
+  Result:='DROP TABLE '+TableNameString(ATable);
 end;
 
 
 function TFPDDSQLEngine.DropIndexSQL(AIndex: TDDIndexDef): String;
 
+Var
+  TD : TDDTableDef;
+
 begin
-  Result:='DROP INDEX '+IdentifierString(AIndex.IndexName);
+  TD:=Nil;
+  if AIndex.Collection is TDDIndexDefs then
+    TD:=TDDIndexDefs(AIndex.Collection).TableDef;
+  if Assigned(TD) then
+    Result:='DROP INDEX '+QualifiedName(TD.SchemaName,AIndex.IndexName)
+  else
+    Result:='DROP INDEX '+IdentifierString(AIndex.IndexName);
 end;
 
 
 function TFPDDSQLEngine.DropForeignKeySQL(AForeignKey: TDDForeignKeyDef): String;
 
+Var
+  TD : TDDTableDef;
+
 begin
-  Result:=DropConstraintSQL(ObjectTableName(AForeignKey),AForeignKey.KeyName);
+  TD:=Nil;
+  if AForeignKey.Collection is TDDForeignKeyDefs then
+    TD:=TDDForeignKeyDefs(AForeignKey.Collection).TableDef;
+  if Assigned(TD) then
+    Result:=DropConstraintSQL(DDQualifiedItemName(TD),AForeignKey.KeyName)
+  else
+    Result:=DropConstraintSQL(ObjectTableName(AForeignKey),AForeignKey.KeyName);
 end;
 
 
 function TFPDDSQLEngine.DropConstraintSQL(const ATableName, AConstraintName: String): String;
 
 begin
-  Result:='ALTER TABLE '+IdentifierString(ATableName)+' DROP CONSTRAINT '+IdentifierString(AConstraintName);
+  Result:='ALTER TABLE '+QualifiedNameString(ATableName)+' DROP CONSTRAINT '+IdentifierString(AConstraintName);
 end;
 
 
@@ -4784,7 +5408,7 @@ begin
     Result:='DROP MATERIALIZED VIEW '
   else
     Result:='DROP VIEW ';
-  Result:=Result+IdentifierString(AView.ViewName);
+  Result:=Result+QualifiedName(AView.SchemaName,AView.ViewName);
 end;
 
 
@@ -4802,21 +5426,21 @@ begin
     Result:='DROP FUNCTION '
   else
     Result:='DROP PROCEDURE ';
-  Result:=Result+IdentifierString(AProc.ProcedureName);
+  Result:=Result+QualifiedName(AProc.SchemaName,AProc.ProcedureName);
 end;
 
 
 function TFPDDSQLEngine.DropSequenceSQL(ASequence: TDDSequenceDef): String;
 
 begin
-  Result:='DROP SEQUENCE '+IdentifierString(ASequence.SequenceName);
+  Result:='DROP SEQUENCE '+QualifiedName(ASequence.SchemaName,ASequence.SequenceName);
 end;
 
 
 function TFPDDSQLEngine.DropDomainSQL(ADomain: TDDDomainDef): String;
 
 begin
-  Result:='DROP DOMAIN '+IdentifierString(ADomain.DomainName);
+  Result:='DROP DOMAIN '+QualifiedName(ADomain.SchemaName,ADomain.DomainName);
 end;
 
 
@@ -4830,7 +5454,10 @@ end;
 function TFPDDSQLEngine.DropSchemaSQL(ASchema: TDDSchemaDef): String;
 
 begin
-  Result:='DROP SCHEMA '+IdentifierString(ASchema.SchemaName);
+  if SupportsSchemas then
+    Result:='DROP SCHEMA '+IdentifierString(ASchema.SchemaName)
+  else
+    Result:='';
 end;
 
 
@@ -4843,33 +5470,45 @@ end;
 
 function TFPDDSQLEngine.DropUserTypeSQL(AUserType: TDDUserTypeDef): String;
 
+Var
+  lName : String;
+
 begin
-  if AUserType.Kind=utComposite then
-    Result:='DROP TYPE '
-  else
-    Result:='DROP DOMAIN ';
-  Result:=Result+IdentifierString(AUserType.TypeName);
+  Result:='';
+  lName:=QualifiedName(AUserType.SchemaName,AUserType.TypeName);
+  case AUserType.Kind of
+    utEnum :
+      if SupportsEnumTypes then
+        Result:='DROP TYPE '+lName
+      else if SupportsDomains then
+        Result:='DROP DOMAIN '+lName;
+    utComposite :
+      Result:='DROP TYPE '+lName;
+    utAlias :
+      if SupportsDomains then
+        Result:='DROP DOMAIN '+lName;
+  end;
 end;
 
 
 function TFPDDSQLEngine.AddFieldSQL(AField: TDDFieldDef): String;
 
 begin
-  Result:='ALTER TABLE '+IdentifierString(ObjectTableName(AField))+' ADD '+FieldDeclarationString(AField);
+  Result:='ALTER TABLE '+ObjectTableReference(AField)+' ADD '+FieldDeclarationString(AField);
 end;
 
 
 function TFPDDSQLEngine.DropFieldSQL(AField: TDDFieldDef): String;
 
 begin
-  Result:='ALTER TABLE '+IdentifierString(ObjectTableName(AField))+' DROP '+FieldNameString(AField);
+  Result:='ALTER TABLE '+ObjectTableReference(AField)+' DROP '+FieldNameString(AField);
 end;
 
 
 function TFPDDSQLEngine.AlterFieldTypeSQL(AField: TDDFieldDef): String;
 
 begin
-  Result:='ALTER TABLE '+IdentifierString(ObjectTableName(AField))+' ALTER COLUMN '+FieldNameString(AField)
+  Result:='ALTER TABLE '+ObjectTableReference(AField)+' ALTER COLUMN '+FieldNameString(AField)
           +' SET DATA TYPE '+FieldTypeString(AField);
 end;
 
@@ -4877,7 +5516,7 @@ end;
 function TFPDDSQLEngine.AlterFieldNullSQL(AField: TDDFieldDef): String;
 
 begin
-  Result:='ALTER TABLE '+IdentifierString(ObjectTableName(AField))+' ALTER COLUMN '+FieldNameString(AField);
+  Result:='ALTER TABLE '+ObjectTableReference(AField)+' ALTER COLUMN '+FieldNameString(AField);
   if AField.Required then
     Result:=Result+' SET NOT NULL'
   else
@@ -4888,7 +5527,7 @@ end;
 function TFPDDSQLEngine.AlterFieldDefaultSQL(AField: TDDFieldDef): String;
 
 begin
-  Result:='ALTER TABLE '+IdentifierString(ObjectTableName(AField))+' ALTER COLUMN '+FieldNameString(AField);
+  Result:='ALTER TABLE '+ObjectTableReference(AField)+' ALTER COLUMN '+FieldNameString(AField);
   if AField.DBDefault<>'' then
     Result:=Result+' SET DEFAULT '+AField.DBDefault
   else
@@ -4899,7 +5538,7 @@ end;
 function TFPDDSQLEngine.RenameFieldSQL(AField: TDDFieldDef; const ANewName: String): String;
 
 begin
-  Result:='ALTER TABLE '+IdentifierString(ObjectTableName(AField))+' RENAME COLUMN '+FieldNameString(AField)
+  Result:='ALTER TABLE '+ObjectTableReference(AField)+' RENAME COLUMN '+FieldNameString(AField)
           +' TO '+IdentifierString(ANewName);
 end;
 
@@ -4907,14 +5546,15 @@ end;
 function TFPDDSQLEngine.RenameTableSQL(ATable: TDDTableDef; const ANewName: String): String;
 
 begin
-  Result:='ALTER TABLE '+IdentifierString(ATable.TableName)+' RENAME TO '+IdentifierString(ANewName);
+  Result:='ALTER TABLE '+TableNameString(ATable)+' RENAME TO '+IdentifierString(ANewName);
 end;
 
 
 function TFPDDSQLEngine.SetSequenceValueSQL(ASequence: TDDSequenceDef; AValue: Int64): String;
 
 begin
-  Result:='ALTER SEQUENCE '+IdentifierString(ASequence.SequenceName)+' RESTART WITH '+IntToStr(AValue);
+  Result:='ALTER SEQUENCE '+QualifiedName(ASequence.SchemaName,ASequence.SequenceName)
+          +' RESTART WITH '+IntToStr(AValue);
 end;
 
 
@@ -4974,7 +5614,7 @@ end;
 
 procedure TFPDDSQLEngine.AddToString(Var Res: String; S: String);
 begin
-  If (FMaxLineLength>0) and (FLastLength+Length(S)+1>FMaxLineLength) then
+  If (FMaxLineLength>0) and (FLastLength>0) and (FLastLength+Length(S)+1>FMaxLineLength) then
     begin
     FLastLength:=0;
     Res:=Res+LineEnding;
@@ -5050,14 +5690,12 @@ end;
 
 function TFPDDSQLEngine.FieldNameString(FD: TDDFieldDef): string;
 begin
-  Result:=FD.FieldName;
-  if (eoQuoteFieldNames in FOptions) then
-    Result:=FFieldQuoteChar+Result+FFieldQuoteChar;
+  Result:=IdentifierString(FD.FieldName);
 end;
 
 function TFPDDSQLEngine.TableNameString(TD: TDDTableDef): string;
 begin
-  Result:=TD.TableName;
+  Result:=QualifiedName(TD.SchemaName,TD.TableName);
 end;
 
 function TFPDDSQLEngine.FieldParamString(FD: TDDFieldDef; UseOldParam: Boolean
@@ -5071,9 +5709,36 @@ end;
 
 function TFPDDSQLEngine.FieldTypeString(FD : TDDFieldDef) : String;
 
+Var
+  UT : TDDUserTypeDef;
+  D : TDDDomainDef;
+  DD : TFPDataDictionary;
+
 begin
-  if FD.DomainName <> '' then
-    Result := FD.DomainName
+  DD:=FD.DataDictionary;
+  UT:=FieldUserType(FD);
+  if Assigned(UT) then
+    begin
+    if (UT.Kind=utComposite) or ((UT.Kind=utEnum) and (SupportsEnumTypes or SupportsDomains))
+       or ((UT.Kind=utAlias) and SupportsDomains) then
+      Result:=QualifiedName(UT.SchemaName,UT.TypeName)
+    else if UT.Kind=utEnum then
+      Result:=FieldTypeString(ftString,DDEnumLength(UT),0)
+    else
+      Result:=DataTypeString(UT.FieldType,UT.Size,UT.Precision,DDNativeType(Self,DD,UT.FieldType,UT.DBTypeName));
+    end
+  else if FD.DomainName<>'' then
+    begin
+    D:=FD.Domain;
+    if (D=Nil) and Assigned(DD) then
+      D:=DD.Domains.FindDomain(FD.DomainName);
+    if Assigned(D) then
+      Result:=QualifiedName(D.SchemaName,D.DomainName)
+    else
+      Result:=QualifiedNameString(FD.DomainName);
+    end
+  else if (FD.DBTypeName<>'') and ((FD.FieldType=ftUnknown) or UseNativeTypes(DD)) then
+    Result:=FD.DBTypeName
   else
     Result:=FieldTypeString(FD.FieldType,FD.Size,FD.Precision);
 end;
@@ -5095,7 +5760,10 @@ begin
   case FT of
     ftString,
     ftFixedChar,
-    ftWideString :
+    ftWideString,
+    ftFixedWideChar,
+    ftBytes,
+    ftVarBytes :
       Result:=Result+Format('(%d)',[ASize]);
     ftBCD,
     ftFMTBCD :
@@ -5111,13 +5779,20 @@ end;
 
 function TFPDDSQLEngine.FieldCheckString(FD : TDDFieldDef) : String;
 
+Var
+  UT : TDDUserTypeDef;
+
 begin
   Result:=Trim(FD.Constraint);
   If (Result<>'') then
+    Result:=SCheck+' '+DDBracketExpression(Result);
+  UT:=FieldUserType(FD);
+  if Assigned(UT) and (UT.Kind=utEnum) and (UT.Values.Count>0)
+     and not (SupportsEnumTypes or SupportsDomains) then
     begin
-    If (Result[1]<>'(') or (Result[Length(Result)]<>')') then
-      Result:='('+Result+')';
-    Result:=SCheck+' '+Result;
+    if Result<>'' then
+      Result:=Result+' ';
+    Result:=Result+SCheck+' ('+FieldNameString(FD)+' IN ('+DDEnumValueList(Self,UT)+'))';
     end;
 end;
 
@@ -5128,13 +5803,42 @@ var
 
 begin
   Result:=FieldNameString(FD)+' '+FieldTypeString(FD);
-  If (FD.DBDefault<>'') then
+  If (FD.CharacterSet<>'') and (FD.DomainName='') and (FieldUserType(FD)=Nil)
+     and (DDNativeType(Self,FD.DataDictionary,FD.FieldType,FD.DBTypeName)='') then
+    Result:=Result+' CHARACTER SET '+IdentifierString(FD.CharacterSet);
+  if FD.ComputedExpression<>'' then
+    begin
+    Result:=Result+' GENERATED ALWAYS AS '+DDBracketExpression(FD.ComputedExpression);
+    if FD.ComputedStored then
+      Result:=Result+' STORED';
+    end
+  else if (FD.IdentityKind in [ikByDefault,ikAlways]) and SupportsIdentity then
+    begin
+    if FD.IdentityKind=ikAlways then
+      Result:=Result+' GENERATED ALWAYS AS IDENTITY'
+    else
+      Result:=Result+' GENERATED BY DEFAULT AS IDENTITY';
+    S:='';
+    if FD.IdentityStart<>0 then
+      S:='START WITH '+IntToStr(FD.IdentityStart);
+    if FD.IdentityIncrement<>0 then
+      begin
+      if S<>'' then
+        S:=S+' ';
+      S:=S+'INCREMENT BY '+IntToStr(FD.IdentityIncrement);
+      end;
+    if S<>'' then
+      Result:=Result+' ('+S+')';
+    end
+  else If (FD.DBDefault<>'') then
     Result:=Result+' '+FieldDefaultString(FD);
   If FD.Required then
     Result:=Result+' '+SNotNull;
   S:=FieldCheckString(FD);
   If (S<>'') then
     Result:=Result+' '+S;
+  if FD.Collation<>'' then
+    Result:=Result+' COLLATE '+IdentifierString(FD.Collation);
 end;
 
 { SQL Creation functions. Can be overridden if needed. }
@@ -5268,7 +5972,13 @@ begin
   CheckTableDef;
   Result:='';
   ResetLine;
-  AddToStringLn(Result,SCreateTable+' '+TableNameString(TableDef)+' (');
+  case TableDef.Temporary of
+    tmpGlobalDeleteRows,tmpGlobalPreserveRows : S:='CREATE GLOBAL TEMPORARY TABLE';
+    tmpLocalDeleteRows,tmpLocalPreserveRows : S:='CREATE LOCAL TEMPORARY TABLE';
+  else
+    S:=SCreateTable;
+  end;
+  AddToStringLn(Result,S+' '+TableNameString(TableDef)+' (');
   For I:=0 to Fields.Count-1 do
     begin
     S:=FieldDeclarationString(Fields[i]);
@@ -5278,19 +5988,24 @@ begin
     end;
   If (Assigned(KeyFields) and (KeyFields.Count<>0)) then
     begin
-    S:=SCONSTRAINT+' '+TableDef.PrimaryKeyConstraintName+' '+SPrimaryKey+' (';
+    S:=SCONSTRAINT+' '+IdentifierString(TableDef.PrimaryKeyConstraintName)+' '+SPrimaryKey+' (';
     For I:=0 to KeyFields.Count-1 do
       begin
       S:=S+FieldNameString(KeyFields[i]);
       If I<KeyFields.Count-1 then
-        S:=S+','
+        S:=S+', '
       else
         S:=S+')'
       end;
     AddToStringLn(Result,S);
     end;
   NoIndent;
-  AddToStringLn(Result,')');
+  case TableDef.Temporary of
+    tmpGlobalDeleteRows,tmpLocalDeleteRows : AddToStringLn(Result,') ON COMMIT DELETE ROWS');
+    tmpGlobalPreserveRows,tmpLocalPreserveRows : AddToStringLn(Result,') ON COMMIT PRESERVE ROWS');
+  else
+    AddToStringLn(Result,')');
+  end;
   FixUpStatement(Result);
 end;
 
@@ -5313,31 +6028,42 @@ end;
 function TFPDDSQLEngine.CreateIndexSQL(Index: TDDIndexDef): String;
 
 Var
-  L : TFPDDFieldList;
+  lFields,lDesc : TStringList;
   I : Integer;
+  lAllDesc : Boolean;
 
 begin
   Result:='CREATE ';
   If ixUnique in Index.Options then
     Result:=Result+'UNIQUE ';
-  If ixDescending in Index.Options then
-    Result:=Result+'DESCENDING ';
-  Result:=Result+'INDEX '+Index.IndexName;
-  Result:=Result+' ON '+TableDef.TableName+' (';
-  L:=TFPDDFieldList.Create;
-  try
-    L.OwnsObjects:=False;
-    TableDef.Fields.FillFieldList(Index.Fields,L);
-    For I:=0 to L.Count-1 do
-      begin
-      If (I>0) then
-        Result:=Result+',';
-      Result:=Result+L[I].FieldName;
-      end;
-  finally
-    L.Free;
-  end;
+  Result:=Result+'INDEX '+IdentifierString(Index.IndexName)+' ON '+ObjectTableReference(Index)+' (';
+  if (ixExpression in Index.Options) or ((Index.Expression<>'') and (Trim(Index.Fields)='')) then
+    Result:=Result+DDBracketExpression(Index.Expression)
+  else
+    begin
+    lFields:=TStringList.Create;
+    lDesc:=TStringList.Create;
+    try
+      DDSplitNameList(Index.Fields,lFields);
+      DDSplitNameList(Index.DescFields,lDesc);
+      lDesc.CaseSensitive:=False;
+      lAllDesc:=(ixDescending in Index.Options) and (lDesc.Count=0);
+      For I:=0 to lFields.Count-1 do
+        begin
+        If (I>0) then
+          Result:=Result+', ';
+        Result:=Result+IdentifierString(lFields[I]);
+        if lAllDesc or (lDesc.IndexOf(lFields[I])<>-1) then
+          Result:=Result+' DESC';
+        end;
+    finally
+      lDesc.Free;
+      lFields.Free;
+    end;
+    end;
   Result:=Result+')';
+  if Trim(Index.WhereClause)<>'' then
+    Result:=Result+' WHERE '+Trim(Index.WhereClause);
 end;
 
 function TFPDDSQLEngine.CreateIndexesSQL(Indexes: TFPDDIndexList): String;
@@ -5373,10 +6099,28 @@ end;
 function TFPDDSQLEngine.CreateForeignKeySQL(ForeignKey: TDDForeignKeyDef
   ): String;
 
+Const
+  ActionNames : Array[TDDForeignKeyAction] of String
+              = ('','NO ACTION','RESTRICT','CASCADE','SET NULL','SET DEFAULT');
+
 begin
-  Result:=Format('ALTER TABLE %s ADD CONSTRAINT %s',[TableDef.TableName,ForeignKey.KeyName]);
-  Result:=Result+Format(' FOREIGN KEY (%s)',[ForeignKey.KeyFields]);
-  Result:=Result+Format(' REFERENCES %s(%s)',[ForeignKey.ReferencesTable,ForeignKey.ReferencedFields])
+  Result:='ALTER TABLE '+ObjectTableReference(ForeignKey)+' ADD CONSTRAINT '+IdentifierString(ForeignKey.KeyName);
+  Result:=Result+' FOREIGN KEY ('+NameListString(ForeignKey.KeyFields)+')';
+  Result:=Result+' REFERENCES '+TableReference(ForeignKey.ReferencesTable,DDOwnerDictionary(ForeignKey));
+  if Trim(ForeignKey.ReferencedFields)<>'' then
+    Result:=Result+' ('+NameListString(ForeignKey.ReferencedFields)+')';
+  if ForeignKey.MatchType<>'' then
+    Result:=Result+' MATCH '+UpperCase(ForeignKey.MatchType);
+  if ForeignKey.OnDelete<>faNone then
+    Result:=Result+' ON DELETE '+ActionNames[ForeignKey.OnDelete];
+  if ForeignKey.OnUpdate<>faNone then
+    Result:=Result+' ON UPDATE '+ActionNames[ForeignKey.OnUpdate];
+  case ForeignKey.Deferrable of
+    dfInitiallyImmediate : Result:=Result+' DEFERRABLE INITIALLY IMMEDIATE';
+    dfInitiallyDeferred : Result:=Result+' DEFERRABLE INITIALLY DEFERRED';
+  else
+    ;
+  end;
 end;
 
 function TFPDDSQLEngine.CreateForeignKeysSQL(ForeignKeys: TDDForeignKeyDefs
@@ -5397,11 +6141,19 @@ end;
 
 function TFPDDSQLEngine.CreateSequenceSQL(Sequence: TDDSequenceDef): String;
 begin
-  Result:='CREATE SEQUENCE '+Sequence.SequenceName;
+  Result:='CREATE SEQUENCE '+QualifiedName(Sequence.SchemaName,Sequence.SequenceName);
   If (Sequence.StartValue<>0) then
     Result:=Result+' START WITH '+IntToStr(Sequence.StartValue);
   If (Sequence.Increment<>0) then
     Result:=Result+' INCREMENT BY '+IntToStr(Sequence.Increment);
+  If (Sequence.MinValue<>0) then
+    Result:=Result+' MINVALUE '+IntToStr(Sequence.MinValue);
+  If (Sequence.MaxValue<>0) then
+    Result:=Result+' MAXVALUE '+IntToStr(Sequence.MaxValue);
+  If Sequence.Cycle then
+    Result:=Result+' CYCLE';
+  If (Sequence.CacheSize<>0) then
+    Result:=Result+' CACHE '+IntToStr(Sequence.CacheSize);
 end;
 
 function TFPDDSQLEngine.CreateSequencesSQL(Sequences: TFPDDSequenceList): String;
@@ -5435,13 +6187,29 @@ begin
 end;
 
 function TFPDDSQLEngine.CreateDomainSQL(Domain: TDDDomainDef): String;
+
+Var
+  lNative : Boolean;
+
 begin
-  Result:='CREATE DOMAIN '+Domain.DomainName+' ';
-  Result:=Result+FieldTypeString(Domain.FieldType,Domain.Size,Domain.Precision);
+  lNative:=DDNativeType(Self,DDOwnerDictionary(Domain),Domain.FieldType,Domain.DBTypeName)<>'';
+  Result:='CREATE DOMAIN '+QualifiedName(Domain.SchemaName,Domain.DomainName)+' AS ';
+  if lNative then
+    Result:=Result+Domain.DBTypeName
+  else
+    begin
+    Result:=Result+FieldTypeString(Domain.FieldType,Domain.Size,Domain.Precision);
+    if Domain.CharacterSet<>'' then
+      Result:=Result+' CHARACTER SET '+IdentifierString(Domain.CharacterSet);
+    end;
+  If (Domain.DefaultExpression<>'') then
+    Result:=Result+' DEFAULT '+Domain.DefaultExpression;
   If Domain.Required then
     Result:=Result+' NOT NULL';
-  If (Domain.CheckConstraint<>'') then
-    Result:=Result+' CHECK ('+Domain.CheckConstraint+')';
+  If (Trim(Domain.CheckConstraint)<>'') then
+    Result:=Result+' CHECK '+DDBracketExpression(Domain.CheckConstraint);
+  if Domain.Collation<>'' then
+    Result:=Result+' COLLATE '+IdentifierString(Domain.Collation);
 end;
 
 function TFPDDSQLEngine.CreateDomainsSQL(Domains: TFPDDDomainList): String;
@@ -5516,6 +6284,10 @@ begin
           end;
       CreateCreateSQLStrings(KF,SQL);
       FixupStatement(SQL,True);
+      For I:=0 to TableDef.CheckConstraints.Count-1 do
+        SQL.Add(CreateCheckConstraintSQL(TableDef.CheckConstraints[I])+TerminatorChar);
+      For I:=0 to TableDef.UniqueConstraints.Count-1 do
+        SQL.Add(CreateUniqueConstraintSQL(TableDef.UniqueConstraints[I])+TerminatorChar);
       L.Text:=CreateIndexesSQL(TableDef.Indexes);
       If (L.Count>0) then
         begin
@@ -5578,7 +6350,7 @@ Var
 
 begin
   For I:=0 to Indexes.Count-1 do
-    if not (ixPrimary in Indexes[i].Options) then
+    if not DDIsConstraintIndex(Indexes[i]) then
       SQL.Add(CreateIndexSQL(Indexes[i])+TerminatorChar);
 end;
 
@@ -6025,11 +6797,12 @@ end;
 function TDDDomainDefs.AddDomain(const ADomainName: String): TDDDomainDef;
 
 Var
-  lName : String;
+  lName,lSchema : String;
   I : Integer;
 
 begin
-  lName:=ADomainName;
+  lSchema:='';
+  DDSplitQualifiedName(ADomainName,lSchema,lName);
   if lName='' then
     begin
     I:=0;
@@ -6040,6 +6813,7 @@ begin
     end;
   Result:=Add as TDDDomainDef;
   try
+    Result.FSchemaName:=lSchema;
     Result.DomainName:=lName;
   except
     Result.Free;
@@ -6050,10 +6824,7 @@ end;
 function TDDDomainDefs.IndexOfDomain(const ADomainName: String): Integer;
 
 begin
-  Result := Count;
-  repeat
-    Dec(Result);
-  until (Result < 0) or (CompareText(GetDomain(Result).DomainName,ADomainName) = 0);
+  Result:=DDIndexOfSchemaItem(Self,ADomainName);
 end;
 
 function TDDDomainDefs.FindDomain(const ADomainName: String): TDDDomainDef;
@@ -6071,32 +6842,24 @@ end;
 
 function TDDDomainDefs.DomainByName(const ADomainName: String): TDDDomainDef;
 begin
-  Result:=FindDomain(ADomainName);
-  If (Result=Nil) then
-    Raise EDatadict.CreateFmt(SErrDomainNotFound,[ADomainName]);
+  Result:=TDDDomainDef(DDSchemaItemByName(Self,ADomainName,SKindDomain,SErrDomainNotFound));
 end;
 
 { TDDDomainDef }
 
 procedure TDDDomainDef.SetDomainName(const AValue: String);
 
-Var
-  D : TDDDomainDef;
-
 begin
   if FDomainName=AValue then exit;
   If Assigned(Collection) and (AValue<>'') then
-    begin
-    D:=(Collection as TDDDomainDefs).FindDomain(AValue);
-    if (D<>Nil) and (D<>Self) then
+    if DDIndexOfExactItem(Collection,FSchemaName,AValue,Self)<>-1 then
       Raise EDataDict.CreateFmt(SErrDuplicateDomain,[AValue]);
-    end;
   FDomainName:=AValue;
 end;
 
 function TDDDomainDef.GetSectionName: String;
 begin
-  Result:=FDomainName;
+  Result:=DDItemSectionName(Self);
 end;
 
 procedure TDDDomainDef.SetSectionName(const Value: String);
@@ -6158,6 +6921,7 @@ begin
   DBTypeName:=ReadText(Ini,ASection,KeyDBTypeName,DBTypeName);
   SchemaName:=ReadText(Ini,ASection,KeySchemaName,SchemaName);
   Comment:=ReadText(Ini,ASection,KeyComment,Comment);
+  FDomainName:=DDSectionObjectName(FDomainName,SchemaName);
 end;
 
 { TFPDDDomainList }
@@ -6188,28 +6952,22 @@ end;
 
 procedure TDDSequenceDef.SetSequenceName(const AValue: String);
 
-Var
-  S : TDDSequenceDef;
-
 begin
   if FSequenceName=AValue then exit;
   If Assigned(Collection) and (AValue<>'') then
-    begin
-    S:=(Collection as TDDSequenceDefs).FindSequence(AValue);
-    if (S<>Nil) and (S<>Self) then
+    if DDIndexOfExactItem(Collection,FSchemaName,AValue,Self)<>-1 then
       Raise EDataDict.CreateFmt(SErrDuplicateSequence,[AValue]);
-    end;
   FSequenceName:=AValue;
 end;
 
 function TDDSequenceDef.GetSectionName: String;
 begin
-  Result:=SequenceName;
+  Result:=DDItemSectionName(Self);
 end;
 
 procedure TDDSequenceDef.SetSectionName(const Value: String);
 begin
-  SequenceName:=Value;
+  FSequenceName:=Value;
 end;
 
 procedure TDDSequenceDef.Assign(ASource: TPersistent);
@@ -6263,6 +7021,7 @@ begin
   OwnedByField:=ReadText(Ini,ASection,KeyOwnedByField,'');
   SchemaName:=ReadText(Ini,ASection,KeySchemaName,'');
   Comment:=ReadText(Ini,ASection,KeyComment,'');
+  FSequenceName:=DDSectionObjectName(FSequenceName,SchemaName);
 end;
 
 { TDDSequenceDefs }
@@ -6288,11 +7047,11 @@ end;
 function TDDSequenceDefs.AddSequence(const ASequenceName: String): TDDSequenceDef;
 
 Var
-  lName : String;
+  lName,lSchema : String;
   I : Integer;
 
 begin
-  lName:=ASequenceName;
+  DDSplitQualifiedName(ASequenceName,lSchema,lName);
   if lName='' then
     begin
     I:=0;
@@ -6303,6 +7062,7 @@ begin
     end;
   Result:=Add as TDDSequenceDef;
   try
+    Result.FSchemaName:=lSchema;
     Result.SequenceName:=lName;
   except
     Result.Free;
@@ -6312,10 +7072,7 @@ end;
 
 function TDDSequenceDefs.IndexOfSequence(const ASequenceName: String): Integer;
 begin
-  result := count;
-  repeat
-    Dec(Result);
-  until (Result<0) or (CompareText(GetSequence(Result).SequenceName,ASequenceName)=0);
+  Result:=DDIndexOfSchemaItem(Self,ASequenceName);
 end;
 
 function TDDSequenceDefs.FindSequence(const ASequenceName: String): TDDSequenceDef;
@@ -6333,9 +7090,7 @@ end;
 
 function TDDSequenceDefs.SequenceByName(const ASequenceName: String): TDDSequenceDef;
 begin
-  Result:=FindSequence(ASequenceName);
-  If (Result=Nil) then
-    Raise EDatadict.CreateFmt(SErrSequenceNotFound,[ASequenceName]);
+  Result:=TDDSequenceDef(DDSchemaItemByName(Self,ASequenceName,SKindSequence,SErrSequenceNotFound));
 end;
 
 
@@ -6986,18 +7741,8 @@ end;
 
 function TDDProcedureDefs.IndexOfProcedure(const AName: String): Integer;
 
-Var
-  I : Integer;
-
 begin
-  Result:=-1;
-  I:=0;
-  While (Result=-1) and (I<Count) do
-    begin
-    if CompareText(GetProcedure(I).ProcedureName,AName)=0 then
-      Result:=I;
-    Inc(I);
-    end;
+  Result:=DDIndexOfSchemaItem(Self,AName);
 end;
 
 
@@ -7018,9 +7763,7 @@ end;
 function TDDProcedureDefs.ProcedureByName(const AName: String): TDDProcedureDef;
 
 begin
-  Result:=FindProcedure(AName);
-  if Result=Nil then
-    Raise EDataDict.CreateFmt(SErrObjectNotFound,[SKindProcedure,AName]);
+  Result:=TDDProcedureDef(ObjectByName(AName));
 end;
 
 
