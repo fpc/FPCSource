@@ -2845,6 +2845,22 @@ const
                begin
                  { done here }
                end
+             { is there a signed 128 bit type ? }
+             else if ((torddef(rd).ordtype=s128bit) or (torddef(ld).ordtype=s128bit)) then
+               begin
+                  if (torddef(ld).ordtype<>s128bit) then
+                   inserttypeconv(left,s128inttype);
+                  if (torddef(rd).ordtype<>s128bit) then
+                   inserttypeconv(right,s128inttype);
+               end
+             { is there a unsigned 128 bit type ? }
+             else if ((torddef(rd).ordtype=u128bit) or (torddef(ld).ordtype=u128bit)) then
+               begin
+                  if (torddef(ld).ordtype<>u128bit) then
+                   inserttypeconv(left,u128inttype);
+                  if (torddef(rd).ordtype<>u128bit) then
+                   inserttypeconv(right,u128inttype);
+               end
              { is there a signed 64 bit type ? }
              else if ((torddef(rd).ordtype=s64bit) or (torddef(ld).ordtype=s64bit)) then
                begin
