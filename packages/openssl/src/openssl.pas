@@ -1262,6 +1262,7 @@ var
   Function ASN1TimeSetString(t : PASN1_TIME; s : PAnsichar) : cint;
   function Asn1UtctimeNew: PASN1_UTCTIME;
   procedure Asn1UtctimeFree(a: PASN1_UTCTIME);
+  // Sets a to v; 1 on success, 0 on failure
   function Asn1IntegerSet(a: PASN1_INTEGER; v: integer): integer;
   // Value of a; -1 when it does not fit in an Integer, on error, or when it is -1
   function Asn1IntegerGet(a: PASN1_INTEGER): integer;
@@ -1843,7 +1844,7 @@ type
   TAsn1TimeSetString = function(t : PASN1_TIME; S : PAnsiChar): cint; cdecl;
   TAsn1UtctimePrint = Function(b : PBio;a: PASN1_UTCTIME) : cint; cdecl;
   TAsn1UtctimeFree = procedure(a: PASN1_UTCTIME); cdecl;
-  TAsn1IntegerSet = function(a: PASN1_INTEGER; v: integer): integer; cdecl;
+  TAsn1IntegerSet = function(a: PASN1_INTEGER; v: clong): cint; cdecl;
   TAsn1IntegerGet = function(a: PASN1_INTEGER): clong; cdecl;
   Ti2aAsn1Integer = function(bp: PBIO; a: PASN1_INTEGER): cInt; cdecl;
   Ti2dX509bio = function(b: PBIO; x: PX509): cInt; cdecl;
@@ -3408,7 +3409,7 @@ end;
 function Asn1IntegerSet(a: PASN1_INTEGER; v: integer): integer;
 begin
   if InitSSLInterface and Assigned(_Asn1IntegerSet) then
-    Result := _Asn1IntegerSet(a, v)
+    Result := _Asn1IntegerSet(a, clong(v))
   else
     Result := 0;
 end;

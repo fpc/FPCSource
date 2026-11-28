@@ -1,6 +1,6 @@
-{ Asn1IntegerGet returns -1 instead of a truncated value for integers that do not fit in an Integer, and
-  i2aAsn1Integer, TSSL.PeerSerialNo and TSSL.PeerSerialNoHex give the serial of a peer certificate.
-  Exit code is the number of failed checks. }
+{ Asn1IntegerSet stores negative values as negative, Asn1IntegerGet returns -1 instead of a truncated value for
+  integers that do not fit in an Integer, and i2aAsn1Integer, TSSL.PeerSerialNo and TSSL.PeerSerialNoHex give
+  the serial of a peer certificate. Exit code is the number of failed checks. }
 program tpeerserial;
 
 {$mode objfpc}{$H+}
@@ -33,6 +33,7 @@ type
 var
   gFailures: Integer;
   ASN1_INTEGER_free: procedure(a: PASN1_INTEGER); cdecl;
+  ASN1_INTEGER_new: function: PASN1_INTEGER; cdecl;
 
 
 { TSerialServer }
@@ -153,6 +154,30 @@ begin
 end;
 
 
+// Checks that Asn1IntegerSet stores aValue: read back with Asn1IntegerGet and as hexadecimal digits aExpectedHex
+procedure CheckSet(aValue: Integer; const aExpectedHex: String);
+
+var
+  lInt: PASN1_INTEGER;
+  lBio: PBIO;
+  lHex: String;
+
+begin
+  lInt:=ASN1_INTEGER_new();
+  Check(Asn1IntegerSet(lInt,aValue)=1,'Asn1IntegerSet '+IntToStr(aValue));
+  Check(Asn1IntegerGet(lInt)=aValue,'Asn1IntegerGet after setting '+IntToStr(aValue)+' (got '
+        +IntToStr(Asn1IntegerGet(lInt))+')');
+  lBio:=BioNew(BioSMem);
+  lHex:='';
+  if i2aAsn1Integer(lBio,lInt)>0 then
+    lHex:=BioToString(lBio,True)
+  else
+    BioFreeAll(lBio);
+  Check(lHex=aExpectedHex,IntToStr(aValue)+' is stored as '+aExpectedHex+' (got '+lHex+')');
+  ASN1_INTEGER_free(lInt);
+end;
+
+
 // Connects to a server whose certificate has serial aSerial (0 for random) and returns the peer serial in both forms
 procedure PeerSerial(aSerial: Integer; out aNumber: Integer; out aHex: String);
 
@@ -207,6 +232,10 @@ begin
     Halt(1);
     end;
   Pointer(ASN1_INTEGER_free):=GetProcedureAddress(SSLUtilHandle,'ASN1_INTEGER_free');
+  Pointer(ASN1_INTEGER_new):=GetProcedureAddress(SSLUtilHandle,'ASN1_INTEGER_new');
+  CheckSet(-5,'-05');
+  CheckSet(0,'00');
+  CheckSet(High(Integer),'7FFFFFFF');
   CheckInteger([$30,$39],12345,'3039');
   CheckInteger([$12,$34,$56,$78,$9A],-1,'123456789A');
   CheckInteger([$5C,$3A,$9F,$0E,$1D,$2B,$4C,$6A,$8E,$7F,$10,$29,$38,$47,$56,$AB],-1,
