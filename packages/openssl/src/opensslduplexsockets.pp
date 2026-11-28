@@ -49,6 +49,7 @@ Type
     function OutputQueued: Boolean;
     procedure SetFlushError(aError: Integer);
   Protected
+    // Installs the socket read BIO and memory write BIO; ESSL when they cannot be created
     procedure HandshakeDone; override;
     function DoneContext: Boolean; override;
   Public
@@ -68,6 +69,9 @@ implementation
 
 const
   cOutBufSize = 32768;
+
+resourcestring
+  SErrDuplexBio = 'Could not create the BIO pair of the duplex TLS handler';
 
 { TOpenSSLDuplexSocketHandler }
 
@@ -96,12 +100,12 @@ begin
   inherited HandshakeDone;
   lReadBio:=BioNewSocket(Socket.Handle,BIO_NOCLOSE);
   if lReadBio=nil then
-    Exit;
+    raise ESSL.Create(SErrDuplexBio);
   lWriteBio:=BioNew(BioSMem);
   if lWriteBio=nil then
     begin
     BioFreeAll(lReadBio);
-    Exit;
+    raise ESSL.Create(SErrDuplexBio);
     end;
   SslSetBio(SSL.SSL,lReadBio,lWriteBio);
   FOutBio:=lWriteBio;
