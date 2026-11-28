@@ -3136,7 +3136,10 @@ asmw_e_illegal_use_of_sp=08036_E_Asm: ESP/RSP cannot be used as index register
 asmw_e_illegal_unset_index=08037_E_Wasm32 symbol $1 without index value error
 asmw_e_destination_and_source_registers_must_be_distinct=08038_E_Asm: $1 destination and source registers must be distinct.
 asmw_e_registers_should_be_distinct=08039_E_Asm: $1 registers should be distinct.
-asmw_e_rip_cannot_be_encoded=08040_E_Asm: RIP cannot be encoded with this instruction
+asmw_e_rip_cannot_be_encoded=08040_E_Asm: RIP-relative addressing cannot be used with this instruction, it requires a SIB byte
+% Instructions with a sibmem operand (e.g. the AMX instructions TILELOADD and TILESTORED) must be
+% encoded with a SIB byte, and RIP-relative addressing cannot be expressed with a SIB byte. Use a
+% base and/or index register instead.
 #
 # Executing linker/assembler
 #
