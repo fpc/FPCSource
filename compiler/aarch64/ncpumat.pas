@@ -211,22 +211,12 @@ implementation
               isabspowerof2(tordconstnode(right).value,power)) then
               begin
 
-                { Store divisor for later (and executed at the same time as the multiplication) }
-                if (nodetype=modn) then
+                if (nodetype=modn) and
+                  ((tordconstnode(right).value = 1) or (tordconstnode(right).value = int64(-1))) then
                   begin
-                    if (tordconstnode(right).value = 1) or (tordconstnode(right).value = int64(-1)) then
-                      begin
-                        { Just evaluates to zero }
-                        current_asmdata.CurrAsmList.concat(taicpu.op_reg_const(A_MOVZ,resultreg, 0));
-                        Exit;
-                      end
-                    { "not cs_opt_size" saves from checking the value of the divisor again
-                      (if cs_opt_size is not set, then the divisor is a power of 2) }
-                    else if not (cs_opt_size in current_settings.optimizerswitches) then
-                      begin
-                        divider:=cg.getintregister(current_asmdata.CurrAsmList,opsize);
-                        cg.a_load_const_reg(current_asmdata.CurrAsmList,opsize,tordconstnode(right).value.svalue,divider);
-                      end
+                    { Just evaluates to zero }
+                    current_asmdata.CurrAsmList.concat(taicpu.op_reg_const(A_MOVZ,resultreg, 0));
+                    Exit;
                   end;
 
                 genOrdConstNodeDiv;
@@ -236,12 +226,19 @@ implementation
                   from the numerator }
                 if (nodetype=modn) then
                   begin
-                    if ispowerof2(tordconstnode(right).value,power) then
+                    { genOrdConstNodeDiv does not load the divider into a register
+                      if its absolute value is a power of 2 }
+                    if isabspowerof2(tordconstnode(right).value,power) then
                       begin
+                        shifterop_reset(shifterop);
                         shifterop.shiftmode := SM_LSL;
                         shifterop.shiftimm := power;
 
-                        current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg_shifterop(A_SUB,resultreg,numerator,resultreg,shifterop));
+                        { x mod -2^n = x - (x div -2^n)*(-2^n) = x + (x div -2^n) shl n }
+                        if tordconstnode(right).value < 0 then
+                          current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg_shifterop(A_ADD,resultreg,numerator,resultreg,shifterop))
+                        else
+                          current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg_shifterop(A_SUB,resultreg,numerator,resultreg,shifterop));
                       end
                     else
                       current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg_reg(A_MSUB,resultreg,

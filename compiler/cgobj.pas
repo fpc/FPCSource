@@ -3071,7 +3071,12 @@ implementation
         u_magic: aWord;
         u_shift: byte;
         u_add: boolean;
+        opsize: tcgsize;
       begin
+        { do the arithmetic in the size of the division: on a 64 bit target, the
+          upper half of a register holding a 32 bit value is not guaranteed to be
+          a sign or zero extension, and the sign bit of a 32 bit value is bit 31 }
+        opsize:=tcgsize2unsigned[size];
         divreg:=getintregister(list,OS_INT);
         if (size in [OS_S32,OS_S64]) then
           begin
@@ -3082,17 +3087,17 @@ implementation
             a_mul_reg_reg_pair(list,size,src,divreg,NR_NO,dst);
             { add/subtract numerator }
             if (a>0) and (magic<0) then
-              a_op_reg_reg_reg(list,OP_ADD,OS_INT,src,dst,dst)
+              a_op_reg_reg_reg(list,OP_ADD,opsize,src,dst,dst)
             else if (a<0) and (magic>0) then
-              a_op_reg_reg_reg(list,OP_SUB,OS_INT,src,dst,dst);
+              a_op_reg_reg_reg(list,OP_SUB,opsize,src,dst,dst);
             { shift shift places to the right (arithmetic) }
-            a_op_const_reg_reg(list,OP_SAR,OS_INT,u_shift,dst,dst);
+            a_op_const_reg_reg(list,OP_SAR,opsize,u_shift,dst,dst);
             { extract and add sign bit }
             if (a>=0) then
-              a_op_const_reg_reg(list,OP_SHR,OS_INT,tcgsize2size[size]*8-1,src,divreg)
+              a_op_const_reg_reg(list,OP_SHR,opsize,tcgsize2size[size]*8-1,src,divreg)
             else
-              a_op_const_reg_reg(list,OP_SHR,OS_INT,tcgsize2size[size]*8-1,dst,divreg);
-            a_op_reg_reg_reg(list,OP_ADD,OS_INT,dst,divreg,dst);
+              a_op_const_reg_reg(list,OP_SHR,opsize,tcgsize2size[size]*8-1,dst,divreg);
+            a_op_reg_reg_reg(list,OP_ADD,opsize,dst,divreg,dst);
           end
         else if (size in [OS_32,OS_64]) then
           begin
@@ -3104,16 +3109,16 @@ implementation
             if (u_add) then
               begin
                 { Calculate "(numerator+result) shr u_shift", avoiding possible overflow }
-                a_op_reg_reg_reg(list,OP_SUB,OS_INT,dst,src,divreg);
+                a_op_reg_reg_reg(list,OP_SUB,opsize,dst,src,divreg);
                 { divreg=(numerator-result) }
-                a_op_const_reg_reg(list,OP_SHR,OS_INT,1,divreg,divreg);
+                a_op_const_reg_reg(list,OP_SHR,opsize,1,divreg,divreg);
                 { divreg=(numerator-result)/2 }
-                a_op_reg_reg_reg(list,OP_ADD,OS_INT,divreg,dst,divreg);
+                a_op_reg_reg_reg(list,OP_ADD,opsize,divreg,dst,divreg);
                 { divreg=(numerator+result)/2, already shifted by 1, so decrease u_shift. }
-                a_op_const_reg_reg(list,OP_SHR,OS_INT,u_shift-1,divreg,dst);
+                a_op_const_reg_reg(list,OP_SHR,opsize,u_shift-1,divreg,dst);
               end
             else
-              a_op_const_reg_reg(list,OP_SHR,OS_INT,u_shift,dst,dst);
+              a_op_const_reg_reg(list,OP_SHR,opsize,u_shift,dst,dst);
           end
         else
           InternalError(2014060601);
