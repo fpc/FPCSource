@@ -143,6 +143,12 @@ Type
     function CreateKey: PEVP_PKEY; virtual;
     procedure SetNameData(x: PX509); virtual;
     procedure SetTimes(x: PX509); virtual;
+    // Sets Serial, or a random positive 128-bit serial when Serial is 0
+    procedure SetSerial(x: PX509); virtual;
+    // Adds basicConstraints, keyUsage and subjectAltName for HostName
+    procedure SetExtensions(x: PX509); virtual;
+    // subjectAltName value for HostName: DNS or IP entries
+    function SubjectAltName: AnsiString; virtual;
   Public
     Function CreateCertificateAndKey : TCertAndKey; override;
   end;
@@ -162,6 +168,9 @@ uses dateutils;
 Resourcestring
   SErrCountNotGetContext = 'Failed to create SSL Context';
   SErrFailedToCreateSSL = 'Failed to create SSL';
+  SErrCertSerial = 'Failed to set the certificate serial number';
+  SErrCertExtension = 'Failed to add certificate extension %s';
+  SErrCertSign = 'Failed to sign the certificate';
 
 
 Function BioToString(B : PBIO; FreeBIO : Boolean = False) : AnsiString;
@@ -283,6 +292,105 @@ begin
 end;
 
 
+procedure TOpenSSLX509Certificate.SetSerial(x: PX509);
+
+var
+  lBuf: array[0..15] of Byte;
+  lBN: PBIGNUM;
+
+begin
+  if Serial>0 then
+    begin
+    if Asn1IntegerSet(X509GetSerialNumber(x),Serial)<>1 then
+      raise ESSL.Create(SErrCertSerial);
+    Exit;
+    end;
+  if RAND_bytes(@lBuf[0],SizeOf(lBuf))<>1 then
+    raise ESSL.Create(SErrCertSerial);
+  // Positive, and without a leading zero byte in the DER encoding
+  lBuf[0]:=(lBuf[0] and $7F) or $40;
+  lBN:=BN_bin2bn(@lBuf[0],SizeOf(lBuf),nil);
+  if lBN=nil then
+    raise ESSL.Create(SErrCertSerial);
+  try
+    if BN_to_ASN1_INTEGER(lBN,X509GetSerialNumber(x))=nil then
+      raise ESSL.Create(SErrCertSerial);
+  finally
+    BN_free(lBN);
+  end;
+end;
+
+
+// True when aHost is an IPv4 address in dotted decimal notation
+function IsIPv4Address(const aHost: AnsiString): Boolean;
+
+var
+  I, lDots, lDigits: Integer;
+
+begin
+  Result:=aHost<>'';
+  lDots:=0;
+  lDigits:=0;
+  for I:=1 to Length(aHost) do
+    if aHost[I]='.' then
+      begin
+      Result:=Result and (lDigits>0);
+      Inc(lDots);
+      lDigits:=0;
+      end
+    else if aHost[I] in ['0'..'9'] then
+      Inc(lDigits)
+    else
+      Result:=False;
+  Result:=Result and (lDots=3) and (lDigits>0);
+end;
+
+
+function TOpenSSLX509Certificate.SubjectAltName: AnsiString;
+
+var
+  lHost: AnsiString;
+
+begin
+  lHost:=HostName;
+  if (lHost='') or SameText(lHost,'localhost') then
+    Result:='DNS:localhost,IP:127.0.0.1,IP:::1'
+  else if IsIPv4Address(lHost) or (Pos(':',lHost)>0) then
+    Result:='IP:'+lHost
+  else
+    Result:='DNS:'+lHost;
+end;
+
+
+procedure TOpenSSLX509Certificate.SetExtensions(x: PX509);
+
+  procedure AddExtension(aNid: cint; const aName, aValue: AnsiString);
+
+  var
+    lCtx: TX509V3_CTX;
+    lExt: PX509_EXTENSION;
+
+  begin
+    FillChar(lCtx,SizeOf(lCtx),0);
+    X509V3_set_ctx(@lCtx,x,x,nil,nil,0);
+    lExt:=X509V3_EXT_conf_nid(nil,@lCtx,aNid,PAnsiChar(aValue));
+    if lExt=nil then
+      raise ESSL.CreateFmt(SErrCertExtension,[aName]);
+    try
+      if X509_add_ext(x,lExt,-1)<>1 then
+        raise ESSL.CreateFmt(SErrCertExtension,[aName]);
+    finally
+      X509_EXTENSION_free(lExt);
+    end;
+  end;
+
+begin
+  AddExtension(NID_basic_constraints,'basicConstraints','critical,CA:FALSE');
+  AddExtension(NID_key_usage,'keyUsage','critical,digitalSignature,keyEncipherment');
+  AddExtension(NID_subject_alt_name,'subjectAltName',SubjectAltName);
+end;
+
+
 function TOpenSSLX509Certificate.CreateKey : PEVP_PKEY;
 
 Var
@@ -310,13 +418,16 @@ begin
   pk := nil;
   x := X509New;
   try
-    X509SetVersion(x, Version);
-    Asn1IntegerSet(X509getSerialNumber(x), GetRealSerial);
+    X509SetVersion(x, Version-1);
+    SetSerial(x);
     SetTimes(X);
     pk:=CreateKey;
     X509SetPubkey(x, pk);
     SetNameData(x);
-    x509Sign(x,pk,EvpGetDigestByName('SHA1'));
+    if Version>=3 then
+      SetExtensions(x);
+    if x509Sign(x,pk,EvpGetDigestByName('SHA256'))<=0 then
+      raise ESSL.Create(SErrCertSign);
     // Certificate
     b := BioNew(BioSMem);
     i2dX509Bio(b, x);

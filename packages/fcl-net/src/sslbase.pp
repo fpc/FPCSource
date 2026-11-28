@@ -120,7 +120,7 @@ Type
     Property ValidFrom : TDateTime Read GetValidFrom Write FValidFrom;
     // Valid To. Default today + 31;
     Property ValidTo : TDateTime Read GetValidTo Write FValidTo;
-    // Version Default 1.
+    // X.509 version: 1 or 3. Default 3; extensions such as subjectAltName need version 3.
     Property Version : Integer Read GetVersion Write FVersion;
     // Serial. If zero, then a serial is generated.
     Property Serial : Integer Read FSerial Write FSerial;
@@ -245,8 +245,8 @@ end;
 function TX509Certificate.GetVersion: Integer;
 begin
   Result:=FVersion;
-  if FVersion=0 then
-    FVersion:=1;
+  if Result=0 then
+    Result:=3;
 end;
 
 function TX509Certificate.GetRealSerial: Integer;

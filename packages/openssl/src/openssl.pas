@@ -1590,6 +1590,22 @@ var
   function BN_get_word(a:PBIGNUM):BN_ULONG;
   function BN_cmp(a:PBIGNUM; b:PBIGNUM):cint;
   procedure BN_free(a:PBIGNUM);
+  function BN_to_ASN1_INTEGER(bn:PBIGNUM; ai:PASN1_INTEGER):PASN1_INTEGER;
+
+type
+  PX509_EXTENSION = SslPtr;
+  // Opaque X509V3_CTX, larger than the structure of OpenSSL 1.1 and 3.x
+  TX509V3_CTX = array[0..31] of Pointer;
+
+const
+  NID_key_usage = 83;
+  NID_subject_alt_name = 85;
+  NID_basic_constraints = 87;
+
+  procedure X509V3_set_ctx(ctx:Pointer; issuer, subject:PX509; req, crl:Pointer; flags:cint);
+  function X509V3_EXT_conf_nid(conf:Pointer; ctx:Pointer; ext_nid:cint; value:PAnsiChar):PX509_EXTENSION;
+  function X509_add_ext(x:PX509; ex:PX509_EXTENSION; loc:cint):cint;
+  procedure X509_EXTENSION_free(ex:PX509_EXTENSION);
 
 function IsSSLloaded: Boolean;
 function InitSSLInterface(Const aSSLName, acryptoName : AnsiString) : Boolean; overload;
@@ -2412,6 +2428,11 @@ var
   _BN_get_word : function(a:PBIGNUM):BN_ULONG; cdecl;
   _BN_cmp : function(a:PBIGNUM; b:PBIGNUM):cint; cdecl;
   _BN_free : procedure(a:PBIGNUM); cdecl;
+  _BN_to_ASN1_INTEGER : function(bn:PBIGNUM; ai:PASN1_INTEGER):PASN1_INTEGER; cdecl;
+  _X509V3_set_ctx : procedure(ctx:Pointer; issuer, subject:PX509; req, crl:Pointer; flags:cint); cdecl;
+  _X509V3_EXT_conf_nid : function(conf:Pointer; ctx:Pointer; ext_nid:cint; value:PAnsiChar):PX509_EXTENSION; cdecl;
+  _X509_add_ext : function(x:PX509; ex:PX509_EXTENSION; loc:cint):cint; cdecl;
+  _X509_EXTENSION_free : procedure(ex:PX509_EXTENSION); cdecl;
 
 // libssl.dll
 
@@ -5438,6 +5459,42 @@ begin
     _BN_free(a);
 end;
 
+function BN_to_ASN1_INTEGER(bn: PBIGNUM; ai: PASN1_INTEGER): PASN1_INTEGER;
+begin
+  if InitSSLInterface and Assigned(_BN_to_ASN1_INTEGER) then
+    Result:=_BN_to_ASN1_INTEGER(bn, ai)
+  else
+    Result:=Nil;
+end;
+
+procedure X509V3_set_ctx(ctx: Pointer; issuer, subject: PX509; req, crl: Pointer; flags: cint);
+begin
+  if InitSSLInterface and Assigned(_X509V3_set_ctx) then
+    _X509V3_set_ctx(ctx, issuer, subject, req, crl, flags);
+end;
+
+function X509V3_EXT_conf_nid(conf: Pointer; ctx: Pointer; ext_nid: cint; value: PAnsiChar): PX509_EXTENSION;
+begin
+  if InitSSLInterface and Assigned(_X509V3_EXT_conf_nid) then
+    Result:=_X509V3_EXT_conf_nid(conf, ctx, ext_nid, value)
+  else
+    Result:=Nil;
+end;
+
+function X509_add_ext(x: PX509; ex: PX509_EXTENSION; loc: cint): cint;
+begin
+  if InitSSLInterface and Assigned(_X509_add_ext) then
+    Result:=_X509_add_ext(x, ex, loc)
+  else
+    Result:=0;
+end;
+
+procedure X509_EXTENSION_free(ex: PX509_EXTENSION);
+begin
+  if InitSSLInterface and Assigned(_X509_EXTENSION_free) then
+    _X509_EXTENSION_free(ex);
+end;
+
 
 procedure CRYPTOcleanupAllExData;
 begin
@@ -5919,6 +5976,11 @@ begin
   _BN_get_word:=GetProcAddr(SSLUtilHandle,'BN_get_word');
   _BN_cmp:=GetProcAddr(SSLUtilHandle,'BN_cmp');
   _BN_free:=GetProcAddr(SSLUtilHandle,'BN_free');
+  _BN_to_ASN1_INTEGER:=GetProcAddr(SSLUtilHandle,'BN_to_ASN1_INTEGER');
+  _X509V3_set_ctx:=GetProcAddr(SSLUtilHandle,'X509V3_set_ctx');
+  _X509V3_EXT_conf_nid:=GetProcAddr(SSLUtilHandle,'X509V3_EXT_conf_nid');
+  _X509_add_ext:=GetProcAddr(SSLUtilHandle,'X509_add_ext');
+  _X509_EXTENSION_free:=GetProcAddr(SSLUtilHandle,'X509_EXTENSION_free');
 end;
 
 Procedure ClearSSLEntryPoints;
@@ -6097,6 +6159,11 @@ begin
   _BN_get_word:=nil;
   _BN_cmp:=nil;
   _BN_free:=nil;
+  _BN_to_ASN1_INTEGER:=nil;
+  _X509V3_set_ctx:=nil;
+  _X509V3_EXT_conf_nid:=nil;
+  _X509_add_ext:=nil;
+  _X509_EXTENSION_free:=nil;
 end;
 
 Procedure ClearUtilEntryPoints;
