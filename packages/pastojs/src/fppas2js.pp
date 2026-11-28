@@ -27430,6 +27430,7 @@ var
   ArgTypeEl, ExprTypeEl: TPasType;
   Call: TJSCallExpression;
   aResolver: TPas2JSResolver;
+  ArrLit: TJSArrayLiteral;
 begin
   Result:=nil;
   if TargetArg=nil then
@@ -27489,9 +27490,17 @@ begin
           Result:=TJSArrayLiteral(CreateElement(TJSArrayLiteral,El));
         exit;
         end
+      else if (not (ExprResolved.BaseType in btAllChars))
+          and aResolver.IsOpenArraySingleValue(ArgResolved,ExprResolved,El) then
+        begin
+        // pass a single value to an open array -> [value]
+        ArrLit:=TJSArrayLiteral(CreateElement(TJSArrayLiteral,El));
+        Result:=ArrLit;
+        ArrLit.Elements.AddElement.Expr:=CreateArrayEl(El,AContext);
+        end
       else if ExprResolved.BaseType in btAllStringAndChars then
         begin
-        // pass string to an array
+        // pass string or char to an array of char
         Result:=ConvertExpression(El,AContext);
         Result:=CreateDotSplit(El,Result);
         end

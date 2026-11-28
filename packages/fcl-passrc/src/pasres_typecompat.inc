@@ -905,9 +905,8 @@ function TPasResolver.CheckParamCompatibility(Expr: TPasExpr;
   Param: TPasArgument; ParamNo: integer; RaiseOnError: boolean;
   SetReferenceFlags: boolean): integer;
 var
-  ExprResolved, ParamResolved, ElTypeResolved: TPasResolverResult;
+  ExprResolved, ParamResolved: TPasResolverResult;
   NeedVar: Boolean;
-  ElCompat: integer;
   PtDestRes, ExDestRes: TPasResolverResult;
 
   function ArraySliceFitsOpenArray: boolean;
@@ -1186,9 +1185,8 @@ begin
       exit(cCompatible);
     {$endif}
 
-    // ppcx64 (defcmp.pas) calls two integer types EQUAL when they are stored
-    // the same way and the argument's range lies inside the parameter's: the
-    // LCL passes a `TConstraintSize = 0..MaxInt` field to `var Value: Integer`.
+    // two integer types are EQUAL when they are stored
+    // the same way and the argument's range lies inside the parameter's
     if (Param.Access in [argOut,argVar])
         and IntegerRangeFitsSameStorage(ExprResolved,ParamResolved) then
       exit(cCompatible);
@@ -1206,40 +1204,11 @@ begin
     end;
 
   // A SINGLE value where an OPEN ARRAY is declared becomes a one-element array:
-  // ppcx64 accepts `Show(B, 1)` for `Show(const D: array of Byte; ...)` and
-  // reports Length(D)=1 (paszlib's inflate_set_dictionary(.., dictionary^, ..)).
-  // Ranked as a conversion so a real array argument always wins.
-  // `array of const` (ElType=nil) is excluded: FPC demands the bracket form
-  // there, and computing its element type raises "not yet implemented: nil".
-  if (ParamResolved.BaseType=btContext)
-      and (ParamResolved.LoTypeEl is TPasArrayType)
-      and IsOpenArray(ParamResolved.LoTypeEl)
-      and (TPasArrayType(ParamResolved.LoTypeEl).ElType<>nil)
-      and (rrfReadable in ExprResolved.Flags)
-      and not (ExprResolved.BaseType in [btArrayLit,btArrayOrSet])
-      and not ((ExprResolved.BaseType=btContext)
-               and (ExprResolved.LoTypeEl is TPasArrayType)) then
-    begin
-    ComputeElement(TPasArrayType(ParamResolved.LoTypeEl).ElType,ElTypeResolved,
-                   [rcType]);
-    ElCompat:=CheckAssignResCompatibility(ElTypeResolved,ExprResolved,Expr,false);
-    if ElCompat<cIncompatible then
-      begin
-      // Rank by how well the value fits the ELEMENT, or two open-array
-      // overloads differing only in element type score the same and the call is
-      // ambiguous. An EXACT element is priced just BELOW cTypeConversion,
-      // because the candidate it competes with is a real conversion of the same
-      // value - a string reaches `array of AnsiChar` at exactly
-      // cTypeConversion - and FPC picks the exact element:
-      // `S.Split(SepString, Opts)` takes `array of AnsiString`, while a CHAR
-      // argument takes `array of AnsiChar` (fpmkunit's TStringHelper.Split,
-      // 16 corpus units). A real array argument still wins: it reaches cExact
-      // through the ordinary path below.
-      if ElCompat=cExact then
-        exit(cTypeConversion-1);
-      exit(cTypeConversion+ElCompat);
-      end;
-    end;
+  // e.g. `Show(aByte)` for `Show(const D: array of Byte)`. Only a value of exactly the element
+  // type: Show('abc') for an `array of string` is an error in ppcx64.
+  if IsOpenArraySingleValue(ParamResolved,ExprResolved,Expr) then
+    // just below cTypeConversion
+    exit(cTypeConversion-1);
   if Param.ArgType=nil then
     begin
     // Untyped CONST/value parameter: a catch-all, ranked BELOW a typed match so
