@@ -79,7 +79,7 @@ Type
 
   // SQL generation for SQLite 3. Keys and constraints are declared inside CREATE TABLE; statements
   // SQLite cannot run on an existing table return an empty string and need RebuildTableSQL.
-  TFPDDSQLiteSQLEngine = Class(TFPDDSQLEngine)
+  TFPDDSQLiteSQLEngine = Class(TFPDDSQLEngine, IDDTableRebuilder)
   Private
     function FieldDomain(aField : TDDFieldDef) : TDDDomainDef;
     function FieldDataType(aField : TDDFieldDef) : String;
@@ -177,6 +177,11 @@ Type
     // aFieldMap holds NewField=OldField pairs; other fields take the old field of the same name.
     // Run the statements in one transaction, with PRAGMA foreign_keys=OFF set before that transaction.
     Procedure RebuildTableSQL(aOldTable, aNewTable : TDDTableDef; aSQL : TStrings; aFieldMap : TStrings = Nil);
+    // IDDTableRebuilder.RebuildTableSQL maps to RebuildTable
+    Function IDDTableRebuilder.RebuildTableSQL = RebuildTable;
+  Public
+    // Add the rebuild of aCurrent into aDesired to aSQL; True if statements were added
+    Function RebuildTable(aCurrent, aDesired : TDDTableDef; aSQL : TStrings) : Boolean;
   end;
 
 Procedure RegisterSQLite3DDEngine;
@@ -2660,6 +2665,18 @@ begin
     else
       Result:=Copy(DefaultSQL(lDefault),1,1)<>'(';
     end;
+end;
+
+
+function TFPDDSQLiteSQLEngine.RebuildTable(aCurrent, aDesired: TDDTableDef; aSQL: TStrings): Boolean;
+
+Var
+  lCount : Integer;
+
+begin
+  lCount:=aSQL.Count;
+  RebuildTableSQL(aCurrent,aDesired,aSQL);
+  Result:=aSQL.Count>lCount;
 end;
 
 

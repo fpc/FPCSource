@@ -51,12 +51,6 @@ type
   TDDReplaceKind = (rkView, rkProcedure, rkTrigger);
   TDDReplaceKinds = set of TDDReplaceKind;
 
-  // Implemented by SQL engines that can rebuild a table to change what ALTER TABLE cannot
-  IDDTableRebuilder = interface ['{6F3C2A1E-8B47-4D2C-9E51-0A7B3C4D5E61}']
-    // Add the statements that turn aCurrent into aDesired, keeping the data; False if this is not possible
-    function RebuildTableSQL(aCurrent, aDesired : TDDTableDef; aSQL : TStrings) : Boolean;
-  end;
-
   // Add the statements that turn aCurrent into aDesired to aSQL and set aHandled
   TDDRebuildTableEvent = procedure(Sender : TObject; aCurrent, aDesired : TDDTableDef; aSQL : TStrings; var aHandled : Boolean) of object;
 

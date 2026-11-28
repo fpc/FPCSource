@@ -12,7 +12,7 @@ interface
 
 uses
   Classes, SysUtils, fpcunit, testregistry, db, sqldb, toolsunit, sqldbtoolsunit,
-  fpdatadict, fpdddiff, fpddmigrate, fpddscript, fpddsqldb, fpddpq;
+  fpdatadict, fpdddiff, fpddmigrate, fpddscript, fpddsqldb, fpddpq, fpddsqlite3;
 
 type
 
@@ -145,6 +145,7 @@ type
     procedure TestCannotAlterTypeNoRebuild;
     procedure TestCannotAlterNullNoRebuild;
     procedure TestRebuildInterface;
+    procedure TestSQLiteRebuild;
     procedure TestRebuildEvent;
     procedure TestRebuildBlockedByNarrowing;
     procedure TestRebuildBlockedByDropColumn;
@@ -1122,6 +1123,58 @@ begin
   AssertEquals('Rebuild replaces the alterations of MASTER only',
                'REBUILD MASTER AS MASTER | ADD FIELD DETAIL.EXTRA | COMMENT TABLE MASTER Masters',SQLText);
   AssertNoSkipped;
+end;
+
+
+procedure TTestDDMigrate.TestSQLiteRebuild;
+
+var
+  lEngine: TFPDDSQLiteSQLEngine;
+  lGenerator: TDDMigrationGenerator;
+  lDesired, lCurrent: TFPDataDictionary;
+  lList: TStringList;
+
+  // Dictionary with one table T (ID of type aIDType, NAME VARCHAR(20)).
+  procedure BuildTable(aDD: TFPDataDictionary; aIDType: TFieldType);
+
+  begin
+    with aDD.Tables.AddTable('T') do
+      begin
+      AddField('ID').FieldType:=aIDType;
+      with AddField('NAME') do
+        begin
+        FieldType:=ftString;
+        Size:=20;
+        end;
+      end;
+  end;
+
+begin
+  lEngine:=TFPDDSQLiteSQLEngine.Create;
+  lGenerator:=TDDMigrationGenerator.Create(lEngine);
+  lDesired:=TFPDataDictionary.Create;
+  lCurrent:=TFPDataDictionary.Create;
+  lList:=TStringList.Create;
+  try
+    AssertTrue('SQLite engine implements IDDTableRebuilder',Supports(lEngine,IDDTableRebuilder));
+    BuildTable(lCurrent,ftInteger);
+    BuildTable(lDesired,ftLargeint);
+    FSQL.Clear;
+    lGenerator.GenerateFromDictionaries(lDesired,lCurrent,FSQL);
+    lGenerator.Skipped.ToStrings(lList);
+    AssertEquals('No skipped changes: '+lList.CommaText,0,lGenerator.Skipped.Count);
+    AssertTrue('Rebuild creates the new table: '+SQLText,Pos('CREATE TABLE',UpperCase(FSQL.Text))>0);
+    AssertTrue('Rebuild copies the data: '+SQLText,Pos('INSERT INTO',UpperCase(FSQL.Text))>0);
+    AssertTrue('Rebuild drops the old table: '+SQLText,Pos('DROP TABLE',UpperCase(FSQL.Text))>0);
+    AssertTrue('Rebuild renames the new table: '+SQLText,Pos('RENAME TO',UpperCase(FSQL.Text))>0);
+    AssertEquals('No ALTER COLUMN: '+SQLText,0,Pos('ALTER COLUMN',UpperCase(FSQL.Text)));
+  finally
+    lList.Free;
+    lCurrent.Free;
+    lDesired.Free;
+    lGenerator.Free;
+    lEngine.Free;
+  end;
 end;
 
 
