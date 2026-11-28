@@ -272,6 +272,7 @@ var rtl = {
     } else if(!fn) {
       return null;
     } else {
+      if (!scope && fn.$safe) return fn.$safe;
       cb = function(){
         try{
           return fn.apply(scope,arguments);
@@ -279,6 +280,7 @@ var rtl = {
           if (!rtl.handleUncaughtException(err)) throw err;
         }
       };
+      if (!scope) fn.$safe = cb;
     };
     cb.scope = scope;
     cb.fn = fn;
