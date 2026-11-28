@@ -636,6 +636,12 @@ procedure fpc_Read_Text_Int64_Iso(var f : text; out i : int64); compilerproc;
 Procedure fpc_Read_Text_LongWord(var f : text; out q : longword); compilerproc;
 Procedure fpc_Read_Text_LongInt(var f : text; out i : longint); compilerproc;
 {$endif CPU16 or CPU8}
+{$ifdef FPC_HAS_TYPES_INT128_AND_UINT128}
+Procedure fpc_Read_Text_UInt128(var f : text; out q : uint128); compilerproc;
+procedure fpc_Read_Text_UInt128_Iso(var f : text; out q : uint128); compilerproc;
+Procedure fpc_Read_Text_Int128(var f : text; out i : int128); compilerproc;
+procedure fpc_Read_Text_Int128_Iso(var f : text; out i : int128); compilerproc;
+{$endif FPC_HAS_TYPES_INT128_AND_UINT128}
 function fpc_GetBuf_Text(var f : Text) : PAnsiChar; compilerproc;
 {$ifdef FPC_HAS_FEATURE_FILEIO}
 function fpc_GetBuf_TypedFile(var f : TypedFile) : pointer; compilerproc;

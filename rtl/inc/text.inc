@@ -2405,6 +2405,83 @@ End;
 {$endif CPU16 or CPU8}
 
 
+{$ifdef FPC_HAS_TYPES_INT128_AND_UINT128}
+procedure fpc_Read_Text_UInt128(var f : text; out q : uint128); iocheck; compilerproc;
+var
+  hs   : ShortString;
+  code : longint;
+Begin
+  q:=0;
+  If not CheckRead(f) then
+    exit;
+  hs:='';
+  if IgnoreSpaces(f) then
+   begin
+     { When spaces were found and we are now at EOF,
+       then we return 0 }
+     if (TextRec(f).BufPos>=TextRec(f).BufEnd) then
+      exit;
+     ReadNumeric(f,hs);
+   end;
+  val(hs,q,code);
+  If code<>0 Then
+   InOutRes:=106;
+End;
+
+procedure fpc_Read_Text_UInt128_Iso(var f : text; out q : uint128); iocheck; compilerproc;
+var
+  hs   : ShortString;
+  code : longint;
+Begin
+  q:=0;
+  if not CheckRead(f) then
+    Exit;
+
+  ReadInteger(f,hs);
+  Val(hs,q,code);
+  If code<>0 Then
+    InOutRes:=106;
+End;
+
+procedure fpc_Read_Text_Int128(var f : text; out i : int128); iocheck; compilerproc;
+var
+  hs   : ShortString;
+  code : Longint;
+Begin
+  i:=0;
+  If not CheckRead(f) then
+    exit;
+  hs:='';
+  if IgnoreSpaces(f) then
+   begin
+     { When spaces were found and we are now at EOF,
+       then we return 0 }
+     if (TextRec(f).BufPos>=TextRec(f).BufEnd) then
+      exit;
+     ReadNumeric(f,hs);
+   end;
+  Val(hs,i,code);
+  If code<>0 Then
+   InOutRes:=106;
+End;
+
+procedure fpc_Read_Text_Int128_Iso(var f : text; out i : int128); iocheck; compilerproc;
+var
+  hs   : ShortString;
+  code : Longint;
+Begin
+  i:=0;
+  if not CheckRead(f) then
+    Exit;
+
+  ReadInteger(f,hs);
+  Val(hs,i,code);
+  If code<>0 Then
+    InOutRes:=106;
+End;
+{$endif FPC_HAS_TYPES_INT128_AND_UINT128}
+
+
 
 {*****************************************************************************
                               WriteStr/ReadStr
