@@ -1563,6 +1563,7 @@ var
 begin
   CheckPostgreSQL;
   CreateExtra('CREATE TABLE dd_pq_serial (id serial NOT NULL, big bigserial, name text)', 'DROP TABLE dd_pq_serial');
+  CreateExtra('INSERT INTO dd_pq_serial (name) VALUES (''x'')', 'SELECT 1');
   Import;
   lField := FDD.Tables.TableByName('dd_pq_serial').Fields.FieldByName('id');
   AssertTrue('Serial is a sequence default', lField.IdentityKind = ikSequenceTrigger);
@@ -1573,6 +1574,8 @@ begin
   AssertEquals('Owner table', 'dd_pq_serial', lSeq.OwnedByTable);
   AssertEquals('Owner field', 'id', lSeq.OwnedByField);
   AssertEquals('Integer sequence maximum is the default', 0, lSeq.MaxValue);
+  AssertEquals('Current value after one insert', 1, lSeq.CurrentValue);
+  AssertEquals('Unused sequence has no current value', 0, FDD.Sequences.SequenceByName('dd_seq_invoice').CurrentValue);
 end;
 
 

@@ -2172,12 +2172,13 @@ begin
   StampDictionary(Sequences.DataDictionary);
   Q:=OpenQuery('SELECT c.relname, n.nspname, s.seqstart, s.seqincrement, s.seqmin, s.seqmax, s.seqcache, s.seqcycle,'
     +' format_type(s.seqtypid, NULL) AS seqtype, obj_description(c.oid, ''pg_class'') AS comment,'
-    +' ot.relname AS ownertable, otn.nspname AS ownerschema, oa.attname AS ownerfield'
+    +' ot.relname AS ownertable, otn.nspname AS ownerschema, oa.attname AS ownerfield, ps.last_value'
     +' FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_sequence s ON s.seqrelid = c.oid'
     +' LEFT JOIN pg_depend d ON d.classid = CAST(''pg_class'' AS regclass) AND d.objid = c.oid'
     +' AND d.refclassid = CAST(''pg_class'' AS regclass) AND d.refobjsubid > 0 AND d.deptype = ''a'''
     +' LEFT JOIN pg_class ot ON ot.oid = d.refobjid LEFT JOIN pg_namespace otn ON otn.oid = ot.relnamespace'
     +' LEFT JOIN pg_attribute oa ON oa.attrelid = d.refobjid AND oa.attnum = d.refobjsubid'
+    +' LEFT JOIN pg_sequences ps ON ps.schemaname = n.nspname AND ps.sequencename = c.relname'
     +' WHERE c.relkind = ''S'''+SchemaCondition('n.nspname')+' ORDER BY n.nspname, c.relname',[]);
   try
     While not Q.EOF do
@@ -2226,6 +2227,7 @@ begin
         lSeq.MaxValue:=lMax;
         lSeq.CacheSize:=lCache;
         lSeq.Cycle:=Q.FieldByName('seqcycle').AsBoolean;
+        lSeq.CurrentValue:=Q.FieldByName('last_value').AsLargeInt;
         if Q.FieldByName('ownertable').AsString<>'' then
           lSeq.OwnedByTable:=QualifiedName(Q.FieldByName('ownerschema').AsString,Q.FieldByName('ownertable').AsString)
         else
