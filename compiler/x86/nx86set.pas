@@ -652,8 +652,9 @@ implementation
               end
              else
               begin
-                { Emit code to check if left is an element }
-                current_asmdata.CurrAsmList.concat(taicpu.op_const_reg(A_CMP,TCGSize2OpSize[opsize],setparts[i].stop-adjustment,
+                { Emit code to check if left is an element; on i8086 elements >32767
+                  do not fit into aint, but only the lower 16 bits are compared }
+                current_asmdata.CurrAsmList.concat(taicpu.op_const_reg(A_CMP,TCGSize2OpSize[opsize],aint(setparts[i].stop-adjustment),
                   pleftreg));
                 { Result should be in carry flag when ranges are used }
                 if ranges then
