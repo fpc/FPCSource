@@ -236,6 +236,21 @@ unit opttail;
         i : longint;
         labelsym : tlabelsym;
       begin
+        { a routine's capturer is allocated and populated with captured
+          parameters once at routine entry (before the label we would jump to),
+          while the body reads those copies; turning a tail call into a jump
+          would leave captured parameters unchanged and reuse the same capturer
+          across recursive invocations for captured locals }
+        if p.has_capturer then
+          begin
+{$ifdef debug_opttail}
+        writeln('====================================================================================');
+        writeln('callnode: ',p.gettypename,' tail call opt disabled because routine has a capturer');
+        writeln('====================================================================================');
+{$endif debug_opttail}
+            exit;
+          end;
+
         { check if the parameters actually would support tail recursion elimination }
         for i:=0 to p.paras.count-1 do
           with tparavarsym(p.paras[i]) do
