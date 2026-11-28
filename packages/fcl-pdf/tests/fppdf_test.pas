@@ -249,11 +249,15 @@ type
     function ObjectText(const aOutput: String; aNumber: Integer): String;
     function ReferenceAfter(const aText, aKey: String): Integer;
     function Kids(const aObject: String): TStringArray;
+    function DestPage(const aEntry: String): Integer;
     procedure CheckSectionTree(aOutline: Boolean);
   published
     procedure TestTwoSectionsNoOutline;
     procedure TestTwoSectionsOutline;
     procedure TestOneSectionNoOutline;
+    procedure TestOutlineItems;
+    procedure TestOutlineReplacesSectionOutline;
+    procedure TestOutlineTitleEncoding;
   end;
 
 
@@ -1914,6 +1918,13 @@ begin
 end;
 
 
+function TTestPDFSections.DestPage(const aEntry: String): Integer;
+
+begin
+  Result:=ReferenceAfter(StringReplace(aEntry,'/Dest [','/Dest ',[]),'/Dest');
+end;
+
+
 procedure TTestPDFSections.CheckSectionTree(aOutline: Boolean);
 
 var
@@ -1968,6 +1979,72 @@ begin
   lKid:=ObjectText(lOutput,StrToInt(Trim(lKids[0]).Split([' '])[0]));
   AssertTrue('The kid of a single section is a /Page object',Pos('/Type /Page',lKid)>0);
   AssertTrue('The kid of a single section is not a /Pages object',Pos('/Type /Pages',lKid)=0);
+end;
+
+
+procedure TTestPDFSections.TestOutlineItems;
+
+var
+  lOutput, lCatalog, lRoot, lGroupA, lGroupB, lChild: String;
+  lItem: TPDFOutlineItem;
+
+begin
+  AddSections(2,False);
+  lItem:=FPDF.Outlines.AddItem('Group A',0,10);
+  lItem.Items.AddItem('Item 1',0,20);
+  lItem:=FPDF.Outlines.AddItem('Group B',1);
+  lItem.Expanded:=True;
+  lItem.Items.AddItem('Item 2',1,30);
+  lOutput:=Output;
+  lCatalog:=ObjectText(lOutput,1);
+  AssertTrue('Catalog shows the outline when opened',Pos('/PageMode /UseOutlines',lCatalog)>0);
+  lRoot:=ObjectText(lOutput,ReferenceAfter(lCatalog,'/Outlines'));
+  AssertTrue('Root is an /Outlines object',Pos('/Type /Outlines',lRoot)>0);
+  AssertTrue('Root counts two entries and the child of the expanded entry',Pos('/Count 3',lRoot)>0);
+  lGroupA:=ObjectText(lOutput,ReferenceAfter(lRoot,'/First'));
+  AssertTrue('First entry is Group A',Pos('/Title (Group A)',lGroupA)>0);
+  AssertTrue('Collapsed entry has a negative count',Pos('/Count -1',lGroupA)>0);
+  AssertTrue('Group A points 10mm below the top of the page',Pos('/XYZ 0 813.6',lGroupA)>0);
+  lGroupB:=ObjectText(lOutput,ReferenceAfter(lGroupA,'/Next'));
+  AssertTrue('Second entry is Group B',Pos('/Title (Group B)',lGroupB)>0);
+  AssertTrue('Expanded entry has a positive count',Pos('/Count 1',lGroupB)>0);
+  AssertTrue('Group B points to the top of the page',Pos('/XYZ 0 842 0',lGroupB)>0);
+  AssertEquals('Group B refers back to Group A',ReferenceAfter(lRoot,'/First'),ReferenceAfter(lGroupB,'/Prev'));
+  AssertEquals('Group B is the last entry of the root',ReferenceAfter(lGroupA,'/Next'),ReferenceAfter(lRoot,'/Last'));
+  lChild:=ObjectText(lOutput,ReferenceAfter(lGroupB,'/First'));
+  AssertTrue('Child of Group B is Item 2',Pos('/Title (Item 2)',lChild)>0);
+  AssertEquals('Item 2 refers to Group B as parent',ReferenceAfter(lGroupA,'/Next'),ReferenceAfter(lChild,'/Parent'));
+  AssertEquals('Group B and Item 2 point to the same page',DestPage(lGroupB),DestPage(lChild));
+  AssertTrue('Group A and Group B point to different pages',DestPage(lGroupA)<>DestPage(lGroupB));
+end;
+
+
+procedure TTestPDFSections.TestOutlineReplacesSectionOutline;
+
+var
+  lOutput: String;
+
+begin
+  AddSections(1,True);
+  FPDF.Outlines.AddItem('Only entry',0);
+  lOutput:=Output;
+  AssertTrue('Outline entry is written',Pos('/Title (Only entry)',lOutput)>0);
+  AssertTrue('Section outline is not written',Pos('(Section 1',lOutput)=0);
+end;
+
+
+procedure TTestPDFSections.TestOutlineTitleEncoding;
+
+var
+  lOutput: String;
+
+begin
+  AddSections(1,False);
+  FPDF.Outlines.AddItem('Group (A)',0);
+  FPDF.Outlines.AddItem('Gr'#$C3#$BC'e',0);
+  lOutput:=Output;
+  AssertTrue('Parentheses in a title are escaped',Pos('/Title (Group \(A\))',lOutput)>0);
+  AssertTrue('Non-ASCII title is written as UTF-16',Pos('/Title (\376\377',lOutput)>0);
 end;
 
 

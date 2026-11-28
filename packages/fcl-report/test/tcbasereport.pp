@@ -448,6 +448,7 @@ type
     procedure DoGetDataValue(Sender: TObject; const AValueName: string; var AValue: variant);
     procedure DoGetDataEOF(Sender: TObject; var IsEOF: boolean);
     procedure DoGetDataFieldNames(Sender: TObject; List: TStrings);
+    procedure DoGetOutlineText(Sender: TFPReportCustomBand; var aText: String);
   protected
     procedure Setup; override;
     procedure TearDown; override;
@@ -465,6 +466,7 @@ type
     procedure TestRTObjects4_OneDataItem;
     procedure TestRTObjects5_TwoDataItems;
     procedure TestRTHyperlink;
+    procedure TestRTOutline;
     procedure TestInternalFunction_Page;
     procedure TestInternalFunction_Page_with_text;
     procedure TestInternalFunction_RecNo;
@@ -3066,6 +3068,57 @@ begin
   AssertEquals('Memo hyperlink of record 1', 'drill:Item 1', rtPage.Bands[0].Child[0].Hyperlink);
   AssertEquals('Memo hyperlink of record 2', 'drill:Item 2', rtPage.Bands[1].Child[0].Hyperlink);
   AssertEquals('Design hyperlink unchanged', 'drill:[element]', Memo.Hyperlink);
+end;
+
+procedure TTestCustomReport.DoGetOutlineText(Sender: TFPReportCustomBand; var aText: String);
+begin
+  if aText = 'Inner Item 2' then
+    aText := '';
+end;
+
+procedure TTestCustomReport.TestRTOutline;
+var
+  p: TMyFPReportPage;
+  Outer, Inner: TFPReportGroupHeaderBand;
+  DataBand: TMyDataBand;
+  rtPage: TFPReportCustomPage;
+  i: integer;
+  lTexts: String;
+begin
+  SetReportData(2);
+  Data.Name := 'data';
+
+  p := TMyFPReportPage.Create(Report);
+  p.Name := 'Page1';
+  p.SetupPage;
+  p.Data := Data;
+
+  Outer := TFPReportGroupHeaderBand.Create(p);
+  Outer.Layout.Height := 10;
+  Outer.Data := Data;
+  Outer.GroupCondition := '''All''';
+  Outer.OutlineText := 'Outer';
+
+  Inner := TFPReportGroupHeaderBand.Create(p);
+  Inner.Layout.Height := 10;
+  Inner.Data := Data;
+  Inner.GroupCondition := 'data.element';
+  Inner.ParentGroupHeader := Outer;
+  Inner.OutlineText := 'Inner [element]';
+  Inner.OnGetOutlineText := @DoGetOutlineText;
+
+  DataBand := TMyDataBand.Create(p);
+  DataBand.Layout.Height := 10;
+  DataBand.Data := Data;
+
+  Report.RunReport;
+  rtPage := TFPReportCustomPage(Report.RTObjects[0]);
+  lTexts := '';
+  for i := 0 to rtPage.BandCount-1 do
+    lTexts := lTexts + Format('%s:%d;', [rtPage.Bands[i].OutlineText, rtPage.Bands[i].OutlineLevel]);
+  AssertEquals('Outline text and level of the runtime bands',
+    'Outer:0;Inner Item 1:1;:-1;:1;:-1;', lTexts);
+  AssertEquals('Design outline text unchanged', 'Inner [element]', Inner.OutlineText);
 end;
 
 procedure TTestCustomReport.TestInternalFunction_Page;

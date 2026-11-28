@@ -297,6 +297,8 @@ type
   TFPReportGetValueNamesEvent = procedure(Sender: TObject; List: TStrings) of object;
   TFPReportGetFieldKindEvent = Procedure(Sender: TObject; aName : String; var AKind : TFPReportFieldKind) of object;
   TFPReportBeforePrintEvent = procedure(Sender: TFPReportElement) of object;
+  // Sets the outline text of a band when the report runs; an empty text means no outline entry
+  TFPReportGetOutlineTextEvent = procedure(Sender: TFPReportCustomBand; var aText: String) of object;
   TFPReportQueryUsePrevValue = function: Boolean of object;
 
 
@@ -987,6 +989,9 @@ type
     FIsOverflowed: Boolean;
     FIsColumnType: Boolean;
     FBandPosition: TFPReportBandPosition;
+    FOutlineText: String;
+    FOutlineLevel: Integer;
+    FOnGetOutlineText: TFPReportGetOutlineTextEvent;
     function    GetParentFont: TFPReportFont;
     procedure HandleFontChange(Sender: TObject);
     procedure ReassignParentFont;
@@ -1019,6 +1024,10 @@ type
     procedure   BeforePrintWithChilds; virtual;
     procedure   MovedToNextPageWithChilds; virtual;
     procedure   AfterPrintWithChilds; virtual;
+    { outline text for the current record: the expanded OutlineText, changed by OnGetOutlineText }
+    function    DoGetOutlineText: String; virtual;
+    { nesting level of the band in the outline, -1 when the band does not start an outline level }
+    function    GetOutlineLevel: Integer; virtual;
     property    Font: TFPReportFont read FFont write SetFont;
     property    UseParentFont: boolean read FUseParentFont write SetUseParentFont;
     { when set to True then band and child bands are kept on the same page (no page break between them) }
@@ -1044,6 +1053,13 @@ type
     property    ParentBand: TFPReportCustomBand read FParentBand;
     property    MainBand: TFPReportCustomBand read FMainBand Write SetMainBand;
     property    Page : TFPReportCustomPage read GetReportPage;
+    // Runtime: outline level of a group header that starts a group, -1 for other bands
+    property    OutlineLevel: Integer read FOutlineLevel;
+  published
+    // Text of the band's entry in a document outline; [expressions] are expanded when the report runs
+    property    OutlineText: String read FOutlineText write FOutlineText;
+    // Called when the report runs, to change the outline text of the band
+    property    OnGetOutlineText: TFPReportGetOutlineTextEvent read FOnGetOutlineText write FOnGetOutlineText;
   end;
   TFPReportCustomBandClass = Class of TFPReportCustomBand;
 
@@ -1267,6 +1283,7 @@ type
     procedure   MovedToNextPageWithChilds; override;
     procedure   AfterPrintWithChilds; override;
     procedure   StoreRTBands(pBands: TBandList);
+    function    GetOutlineLevel: Integer; override;
     { This property defines the hierarchy of nested groups. For the top most group, this property will be nil. }
     property    ParentGroupHeader: TFPReportCustomGroupHeaderBand read FParentGroupHeader write SetGroupHeader;
     { Indicates related GroupFooter band. This will automatically be set by the GroupFooter. }
@@ -6204,6 +6221,22 @@ begin
       FRTBands.Add(pBands[i]);
 end;
 
+function TFPReportCustomGroupHeaderBand.GetOutlineLevel: Integer;
+
+var
+  lGrp: TFPReportCustomGroupHeaderBand;
+
+begin
+  Result:=0;
+  lGrp:=ParentGroupHeader;
+  while Assigned(lGrp) do
+    begin
+    Inc(Result);
+    lGrp:=lGrp.ParentGroupHeader;
+    end;
+end;
+
+
 function TFPReportCustomGroupHeaderBand.NeedsOverflowWithFirstDataBand(
   pIsLastColumn: Boolean): Boolean;
 begin
@@ -9508,6 +9541,7 @@ begin
   lBand.CreateRTLayout;
   if FHyperlink<>'' then
     lBand.FHyperlink:=ExpandMacro(FHyperlink,False);
+  lBand.FOutlineText:='';
   Result := lBand;
   PrepareObjects(lBand);
 end;
@@ -9542,6 +9576,8 @@ begin
     FBandPosition := E.BandPosition;
     Font.Assign(E.Font);
     UseParentFont := E.UseParentFont;
+    FOutlineText := E.OutlineText;
+    FOnGetOutlineText := E.OnGetOutlineText;
   end;
 end;
 
@@ -9639,6 +9675,25 @@ begin
   // Do nothing
 end;
 
+function TFPReportCustomBand.DoGetOutlineText: String;
+
+begin
+  if FOutlineText<>'' then
+    Result:=ExpandMacro(FOutlineText,False)
+  else
+    Result:='';
+  if Assigned(FOnGetOutlineText) then
+    FOnGetOutlineText(Self,Result);
+end;
+
+
+function TFPReportCustomBand.GetOutlineLevel: Integer;
+
+begin
+  Result:=-1;
+end;
+
+
 procedure TFPReportCustomBand.AfterPrintWithChilds;
 var
   i: integer;
@@ -9668,6 +9723,7 @@ begin
   FUseParentFont := True;
   FKeepTogetherWithChildren := True;
   FBandPosition := bpNormal;
+  FOutlineLevel := -1;
   FFont:=TFPReportFont.Create;
   FFont.OnChanged:=@HandleFontChange;
   ReassignParentFont;
@@ -9694,6 +9750,7 @@ begin
     AWriter.WriteString('Data', GetData.Name);
   AWriter.WriteString('VisibleOnPage', VisibleOnPageToString(FVisibleOnPage));
   AWriter.WriteBoolean('KeepTogetherWithChildren', FKeepTogetherWithChildren);
+  AWriter.WriteString('OutlineText', FOutlineText);
 end;
 
 procedure TFPReportCustomBand.ReadElement(AReader: TFPReportStreamer);
@@ -9709,6 +9766,7 @@ begin
   FVisibleOnPage := StringToVisibleOnPage(AReader.ReadString('VisibleOnPage', 'vpAll'));
   FKeepTogetherWithChildren := AReader.ReadBoolean('KeepTogetherWithChildren', FKeepTogetherWithChildren);
   FBandPosition := StringToBandPosition(AReader.ReadString('BandPosition', 'bpNormal'));
+  FOutlineText := AReader.ReadString('OutlineText', FOutlineText);
   UseParentFont := AReader.ReadBoolean('UseParentFont', UseParentFont);
   if not UseParentFont then
     ReadReportFont(AReader, Font)
@@ -11485,6 +11543,11 @@ begin
       Result.RTLayout.Top := FLastYPos;
     if aBand.FIsColumnType then
       Result.RTLayout.Left := FLastXPos;
+    if not Report.FRTInRepeatedGroupHeader then
+    begin
+      Result.FOutlineText := aBand.DoGetOutlineText;
+      Result.FOutlineLevel := aBand.GetOutlineLevel;
+    end;
   end
   else
   begin

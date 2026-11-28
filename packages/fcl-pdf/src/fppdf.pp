@@ -1412,6 +1412,44 @@ type
     Property Defs[AIndex : Integer] : TPDFLineStyleDef Read GetI; Default;
   end;
 
+  TPDFOutlineItems = class;
+
+  { TPDFOutlineItem }
+
+  TPDFOutlineItem = class(TCollectionItem)
+  private
+    FExpanded: Boolean;
+    FItems: TPDFOutlineItems;
+    FPageIndex: Integer;
+    FTitle: String;
+    FTop: TPDFFloat;
+  public
+    constructor Create(ACollection: TCollection); override;
+    destructor Destroy; override;
+    // Text of the entry, UTF-8 encoded
+    property Title: String read FTitle write FTitle;
+    // Index of the target page in the pages of the document
+    property PageIndex: Integer read FPageIndex write FPageIndex;
+    // Distance of the target from the top of the page, in the unit of measure of the page; negative for the top of the page
+    property Top: TPDFFloat read FTop write FTop;
+    // Show the child entries when the document is opened
+    property Expanded: Boolean read FExpanded write FExpanded;
+    // Child entries
+    property Items: TPDFOutlineItems read FItems;
+  end;
+
+  { TPDFOutlineItems }
+
+  TPDFOutlineItems = class(TCollection)
+  private
+    function GetI(AIndex: Integer): TPDFOutlineItem;
+  public
+    // Add an entry with title ATitle, pointing to page APageIndex at ATop
+    function AddItem(const ATitle: String; APageIndex: Integer; ATop: TPDFFloat = -1): TPDFOutlineItem;
+    // Entries of the list
+    property Items[AIndex: Integer]: TPDFOutlineItem read GetI; default;
+  end;
+
   { TPDFDocument }
 
   TPDFDocument = class(TComponent)
@@ -1445,6 +1483,7 @@ type
     FPageXRefs: array of Integer; // maps page index (document reading order) -> xref object number of that page
     FPendingDestArrays: array of TPDFArray;   // GoTo destination arrays awaiting page resolution
     FPendingDestPageIdx: array of Integer;    // target page index for each pending array, same order
+    FOutlines: TPDFOutlineItems;
     function GetForm(AIndex: Integer): TPDFForm;
     function GetFormCount: Integer;
     function GetX(AIndex : Integer): TPDFXRef;
@@ -1490,6 +1529,8 @@ type
     function CreatePageEntry(Parent, PageNum: integer): integer;virtual;
     function CreateOutlines: integer;virtual;
     function CreateOutlineEntry(Parent, SectNo, PageNo: integer; const ATitle: string): integer;virtual;
+    // Writes AItems below the outline object AParent; returns the number of entries visible when AParent is open
+    function CreateOutlineItems(AParent: integer; AItems: TPDFOutlineItems): integer; virtual;
     function LoadFont(AFont: TPDFFont): boolean;
     procedure CreateStdFont(const EmbeddedFontName: string; EmbeddedFontNum: integer);virtual;
     procedure CreateTTFFont(const EmbeddedFontNum: integer);virtual;
@@ -1616,6 +1657,8 @@ type
     Property FontFiles : TStrings Read FFontFiles Write SetFontFiles;
     Property FontDirectory: string Read FFontDirectory Write FFontDirectory;
     Property Sections : TPDFSectionList Read FSections;
+    // Document outline; when not empty, it replaces the outline of sections and pages of poOutline
+    Property Outlines : TPDFOutlineItems Read FOutlines;
     Property ObjectCount : Integer Read FObjectCount;
     Property LineCapStyle: TPDFLineCapStyle Read FLineCapStyle Write FLineCapStyle;
   Published
@@ -2589,6 +2632,44 @@ function TPDFLineStyleDefs.AddLineStyleDef: TPDFLineStyleDef;
 begin
   Result:=Add as TPDFLineStyleDef;
 end;
+
+{ TPDFOutlineItem }
+
+constructor TPDFOutlineItem.Create(ACollection: TCollection);
+
+begin
+  inherited Create(ACollection);
+  FItems:=TPDFOutlineItems.Create(TPDFOutlineItem);
+  FTop:=-1;
+end;
+
+
+destructor TPDFOutlineItem.Destroy;
+
+begin
+  FreeAndNil(FItems);
+  inherited Destroy;
+end;
+
+
+{ TPDFOutlineItems }
+
+function TPDFOutlineItems.GetI(AIndex: Integer): TPDFOutlineItem;
+
+begin
+  Result:=TPDFOutlineItem(inherited Items[AIndex]);
+end;
+
+
+function TPDFOutlineItems.AddItem(const ATitle: String; APageIndex: Integer; ATop: TPDFFloat): TPDFOutlineItem;
+
+begin
+  Result:=Add as TPDFOutlineItem;
+  Result.Title:=ATitle;
+  Result.PageIndex:=APageIndex;
+  Result.Top:=ATop;
+end;
+
 
 // A number with the precision a transformation matrix needs, written
 // without a decimal separator of the locale.
@@ -6535,6 +6616,78 @@ begin
   Result:=GLobalXRefCount-1;
 end;
 
+
+function TPDFDocument.CreateOutlineItems(AParent: integer; AItems: TPDFOutlineItems): integer;
+
+var
+  lRefs: array of Integer;
+  I, lPageRef, lChildCount: Integer;
+  lItem: TPDFOutlineItem;
+  lDict: TPDFDictionary;
+  lDest: TPDFArray;
+  lPage: TPDFPage;
+  lTop: TPDFFloat;
+  lPt: TPDFCoord;
+
+begin
+  Result:=0;
+  SetLength(lRefs,AItems.Count);
+  for I:=0 to AItems.Count-1 do
+    begin
+    lItem:=AItems[I];
+    lDict:=CreateGlobalXRef.Dict;
+    lRefs[I]:=GlobalXRefCount-1;
+    lDict.AddString('Title',UTF8Decode(lItem.Title));
+    lDict.AddReference('Parent',AParent);
+    lPageRef:=PageXRefOf(lItem.PageIndex);
+    if lPageRef>=0 then
+      begin
+      lPage:=Pages[lItem.PageIndex];
+      lTop:=lPage.Paper.H;
+      if lItem.Top>=0 then
+        begin
+        lPt.X:=0;
+        lPt.Y:=lItem.Top;
+        lPage.DoUnitConversion(lPt);
+        lTop:=lTop-lPt.Y;
+        end;
+      lDest:=CreateArray;
+      lDest.AddItem(CreateReference(lPageRef));
+      lDest.AddItem(CreateName('XYZ',False));
+      lDest.AddItem(CreateInteger(0));
+      lDest.AddItem(CreateFloat(lTop));
+      lDest.AddItem(CreateInteger(0));
+      lDict.AddElement('Dest',lDest);
+      end;
+    end;
+  if Length(lRefs)=0 then
+    exit;
+  GlobalXRefs[AParent].Dict.AddReference('First',lRefs[0]);
+  GlobalXRefs[AParent].Dict.AddReference('Last',lRefs[High(lRefs)]);
+  for I:=0 to AItems.Count-1 do
+    begin
+    lItem:=AItems[I];
+    lDict:=GlobalXRefs[lRefs[I]].Dict;
+    if I>0 then
+      lDict.AddReference('Prev',lRefs[I-1]);
+    if I<High(lRefs) then
+      lDict.AddReference('Next',lRefs[I+1]);
+    Inc(Result);
+    if lItem.Items.Count>0 then
+      begin
+      lChildCount:=CreateOutlineItems(lRefs[I],lItem.Items);
+      if lItem.Expanded then
+        begin
+        lDict.AddInteger('Count',lChildCount);
+        Inc(Result,lChildCount);
+        end
+      else
+        lDict.AddInteger('Count',-lChildCount);
+      end;
+    end;
+end;
+
+
 procedure TPDFDocument.AddFontNameToPages(const AName: String; ANum: Integer);
 
 Var
@@ -7085,6 +7238,7 @@ begin
   FShadings:=TPDFShadings.Create(TPDFShadingItem);
   FPatterns:=TPDFPatterns.Create(TPDFPatternItem);
   FForms:=TFPObjectList.Create(True);
+  FOutlines:=TPDFOutlineItems.Create(TPDFOutlineItem);
   FPreferences:=True;
   FPageLayout:=lSingle;
   FDefaultPaperType:=ptA4;
@@ -7122,6 +7276,7 @@ begin
   FShadings.Clear;
   FPatterns.Clear;
   FForms.Clear;
+  FOutlines.Clear;
   FreeAndNil(FPages);
   FPages:=CreatePDFPages;
   FreeAndNil(FSections);
@@ -7138,6 +7293,7 @@ begin
   FreeAndNil(FFontFiles);
   FreeAndNil(FPages);
   FreeAndNil(FSections);
+  FreeAndNil(FOutlines);
   FreeAndNil(FGraphicsStates);
   FreeAndNil(FShadings);
   FreeAndNil(FPatterns);
@@ -7222,17 +7378,19 @@ var
   Arr : TPDFArray;
   S : TPDFSection;
   GlobalPageIdx: integer;
+  lSectionOutline: Boolean;
 
 begin
   Result:=0;
   TreeRoot:=0;
   OutlineRoot:=0; // explicit init: must never be used uninitialized below
+  lSectionOutline:=(poOutline in Options) and (Outlines.Count=0);
 
   // The outline (bookmark) root object must be created whenever bookmarks
   // are requested, regardless of how many sections the document has.
   // A single-section report with poOutline enabled is a perfectly valid
   // use case (e.g. one bookmark per generated page).
-  If (poOutline in Options) then
+  If lSectionOutline or (Outlines.Count>0) then
     begin
     OutlineRoot:=CreateOutlines;
     // add outline reference to catalog dictionary
@@ -7257,7 +7415,7 @@ begin
   for J:=0 to Sections.Count-1 do
     begin
     S:=Sections[J];
-    if (poOutline in options) then
+    if lSectionOutline then
       begin
       ParentOutline:=CreateOutlineEntry(OutlineRoot,j+1,-1,S.Title);
       PrevSect:=CreateSectionOutline(J,OutlineRoot,ParentOutLine,NextSect,PrevSect);
@@ -7281,7 +7439,7 @@ begin
         end;
       PageNum:=CreateContentsEntry(GlobalPageIdx); // pagenum = object number in the pdf file
       CreatePageStream(S.Pages[k],PageNum);
-      if (poOutline in Options) then
+      if lSectionOutline then
         begin
         if S.PageTitles[k] <> '' then
           PageOutLine:=CreateOutlineEntry(ParentOutline,j+1,-1,S.PageTitles[k])
@@ -7299,6 +7457,8 @@ begin
   For J:=0 to Sections.Count-1 do
     Inc(Pc,Sections[J].PageCount);
   (ADict.ValueByName('Count') as TPDFInteger).Value:=PC;
+  if Outlines.Count>0 then
+    (GlobalXRefs[OutlineRoot].Dict.ValueByName('Count') as TPDFInteger).Value:=CreateOutlineItems(OutlineRoot,Outlines);
   // now that every page has a known xref object number, resolve all GoTo
   // destinations created by AddInternalLink (this allows links that point
   // forward to a page not yet written, e.g. an index page linking ahead)

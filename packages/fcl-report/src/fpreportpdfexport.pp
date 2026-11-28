@@ -51,7 +51,11 @@ type
     FFileName: string;
     FDocument: TPDFDocument;
     FAutoSave: boolean;
+    FOutlineExpandLevel: Integer;
+    FOutlineItems: array of TPDFOutlineItem;
+    FOutlineLevels: array of Integer;
   protected
+    procedure   AddOutlineEntry(const APageIndex: Integer; const ABand: TFPReportCustomBand); virtual;
     procedure   RenderElement(pg: TPDFPage; ABand: TFPReportCustomBand; el: TFPReportElement); virtual;
     Procedure   RenderImage(aRect : TFPReportRect; var AImage: TFPCustomImage) ; override;
     procedure   DoExecute(const ARTObjects: TFPList); override;
@@ -85,6 +89,8 @@ type
     property    FileName: string read FFileName write FFileName;
     Property    Options : TPDFOptions Read FOptions Write FOptions;
     property    PageLayout : TPDFPageLayout read FPageLayout write FPageLayout default lSingle;
+    // Number of outline levels shown expanded when the document opens; -1 expands all levels
+    property    OutlineExpandLevel: Integer read FOutlineExpandLevel write FOutlineExpandLevel default 0;
   end;
 
 implementation
@@ -767,6 +773,8 @@ var
 
 begin
   SetupPDFDocument;
+  SetLength(FOutlineItems,0);
+  SetLength(FOutlineLevels,0);
 
   for p := 0 to (ARTObjects.Count - 1) do
   begin
@@ -808,6 +816,7 @@ begin
       lPt1.Y := rband.RTLayout.Top + rband.RTLayout.Height;
       RenderFrame(pg, rband, rband.Frame, lPt1, rband.RTLayout.Width, rband.RTLayout.Height);
       RenderHyperlink(pg, 0, 0, rband);
+      AddOutlineEntry(FDocument.Pages.Count-1, rband);
       for m := 0 to (rband.ChildCount - 1) do
         RenderElement(pg, rband, rband.Child[m]);
       end;
@@ -858,6 +867,40 @@ begin
   { PDF link rectangles are positioned by their bottom-left corner }
   APage.AddExternalLink(AOffsetX + lLayout.Left, AOffsetY + lLayout.Top + lLayout.Height,
     lLayout.Width, lLayout.Height, AElement.Hyperlink);
+end;
+
+
+procedure TFPReportExportPDF.AddOutlineEntry(const APageIndex: Integer; const ABand: TFPReportCustomBand);
+
+var
+  lDepth: Integer;
+  lItems: TPDFOutlineItems;
+  lItem: TPDFOutlineItem;
+
+begin
+  lDepth:=Length(FOutlineLevels);
+  if ABand.OutlineLevel>=0 then
+    begin
+    while (lDepth>0) and (FOutlineLevels[lDepth-1]>=ABand.OutlineLevel) do
+      Dec(lDepth);
+    SetLength(FOutlineLevels,lDepth);
+    SetLength(FOutlineItems,lDepth);
+    end;
+  if ABand.OutlineText='' then
+    exit;
+  if lDepth=0 then
+    lItems:=Document.Outlines
+  else
+    lItems:=FOutlineItems[lDepth-1].Items;
+  lItem:=lItems.AddItem(ABand.OutlineText, APageIndex, ABand.RTLayout.Top);
+  lItem.Expanded:=(OutlineExpandLevel<0) or (lDepth<OutlineExpandLevel);
+  if ABand.OutlineLevel>=0 then
+    begin
+    SetLength(FOutlineLevels,lDepth+1);
+    SetLength(FOutlineItems,lDepth+1);
+    FOutlineLevels[lDepth]:=ABand.OutlineLevel;
+    FOutlineItems[lDepth]:=lItem;
+    end;
 end;
 
 
