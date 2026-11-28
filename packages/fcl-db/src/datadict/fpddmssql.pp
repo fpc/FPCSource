@@ -311,5 +311,10 @@ begin
     Result:=Result+' NOT NULL';
 end;
 
+initialization
+  RegisterSQLDialect('MSSQL',TFPDDMSSQLEngine);
+
+finalization
+  UnRegisterSQLDialect('MSSQL');
 end.
 

@@ -557,5 +557,10 @@ begin
   Result:='CREATE GENERATOR '+Sequence.SequenceName;
 end;
 
+initialization
+  RegisterSQLDialect('Firebird',TFPDDFBSQLEngine);
+
+finalization
+  UnRegisterSQLDialect('Firebird');
 end.
 
