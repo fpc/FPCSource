@@ -171,7 +171,7 @@ begin
         FOutStart:=0;
         FOutEnd:=lLen;
         end;
-      lLen:=fpSend(Socket.Handle,@FOutBuf[FOutStart],FOutEnd-FOutStart,Socket.WriteFlags);
+      lLen:=fpSend(Socket.Handle,@FOutBuf[FOutStart],FOutEnd-FOutStart,SendFlags);
       if lLen>0 then
         Inc(FOutStart,lLen)
       else

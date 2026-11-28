@@ -47,6 +47,11 @@ Const
   DefaultHandshakeTimeout = 10000;
 
 type
+  // How a write to a connection closed by the peer avoids SIGPIPE on Unix:
+  // hspNone: not at all (the default action ends the process),
+  // hspLocal: per socket or per call, without changing the process signal disposition,
+  // hspGlobal: SIGPIPE is ignored for the whole process.
+  THandleSigPipe = (hspNone, hspLocal, hspGlobal);
 
   TSocketErrorType = (
     seHostNotFound,
@@ -92,10 +97,15 @@ type
   TSocketHandler = Class(TObject)
   Private
     FSocket: TSocketStream;
+    class var FHandleSigPipe: THandleSigPipe;
+    class var FSigPipeIgnored: Boolean;
+    class procedure SetHandleSigPipe(aValue: THandleSigPipe); static;
   Protected
     FLastError : integer;
     Procedure SetSocket(const AStream: TSocketStream); virtual;
     Procedure CheckSocket;
+    // Flags for send(): Socket.WriteFlags, with MSG_NOSIGNAL added when HandleSigPipe is hspLocal
+    function SendFlags: Integer;
   Public
     constructor Create; virtual;
     // Called after the connect call succeeded. Returns True to continue, false to close connection.
@@ -117,6 +127,8 @@ type
     Function GetLastErrorDescription : String; virtual;
     Property Socket : TSocketStream Read FSocket;
     Property LastError : Integer Read FLastError;
+    // SIGPIPE handling for all socket handlers; default hspLocal. Set it before creating connections.
+    class property HandleSigPipe : THandleSigPipe Read FHandleSigPipe Write SetHandleSigPipe;
   end;
   TSocketHandlerClass = Class of TSocketHandler;
 
@@ -476,8 +488,58 @@ end;
 { TSocketHandler }
 
 Procedure TSocketHandler.SetSocket(const AStream: TSocketStream);
+{$if declared(SO_NOSIGPIPE)}
+var
+  lOn: cint;
+{$endif}
 begin
   FSocket:=AStream;
+{$if declared(SO_NOSIGPIPE)}
+  if (FHandleSigPipe=hspLocal) and Assigned(AStream) and (AStream.Handle>=0) then
+    begin
+    lOn:=1;
+    fpsetsockopt(AStream.Handle,SOL_SOCKET,SO_NOSIGPIPE,@lOn,SizeOf(lOn));
+    end;
+{$endif}
+end;
+
+
+function TSocketHandler.SendFlags: Integer;
+
+begin
+  Result:=FSocket.FWriteFlags;
+{$if declared(MSG_NOSIGNAL)}
+  if FHandleSigPipe=hspLocal then
+    Result:=Result or MSG_NOSIGNAL;
+{$endif}
+end;
+
+
+class procedure TSocketHandler.SetHandleSigPipe(aValue: THandleSigPipe);
+{$ifdef unix}
+var
+  lOld: SignalHandler;
+{$endif}
+begin
+  if aValue=FHandleSigPipe then
+    Exit;
+{$ifdef unix}
+  if aValue=hspGlobal then
+    begin
+    // Only replace the default action, not a handler installed by the application
+    lOld:=fpSignal(SIGPIPE,SignalHandler(SIG_IGN));
+    if lOld=SignalHandler(SIG_DFL) then
+      FSigPipeIgnored:=True
+    else
+      fpSignal(SIGPIPE,lOld);
+    end
+  else if FSigPipeIgnored then
+    begin
+    fpSignal(SIGPIPE,SignalHandler(SIG_DFL));
+    FSigPipeIgnored:=False;
+    end;
+{$endif}
+  FHandleSigPipe:=aValue;
 end;
 
 Procedure TSocketHandler.CheckSocket;
@@ -644,7 +706,7 @@ Var
   Flags : longint;
 
 begin
-  Flags:=FSocket.FWriteFlags;
+  Flags:=SendFlags;
 {$ifdef unix}
   FLastError:=ESysEINTR;
   While (FlastError=ESysEINTR) do
@@ -1988,4 +2050,7 @@ begin
 end;
 
 {$endif}
+
+initialization
+  TSocketHandler.FHandleSigPipe:=hspLocal;
 end.
