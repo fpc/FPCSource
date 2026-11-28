@@ -13854,3 +13854,21 @@ ymmreg_mz,ymmreg,ymmrm         \350\364\371\1\x52\75\120             AVX102,TFV
 ymmreg_mz,ymmreg,bmem32        \350\364\371\1\x52\75\120             AVX102,TFV
 zmmreg_mz,zmmreg,zmmrm         \350\351\371\1\x52\75\120             AVX102,TFV
 zmmreg_mz,zmmreg,bmem32        \350\351\371\1\x52\75\120             AVX102,TFV
+
+;--- BMM - Bit Matrix Multiply and Bit Reversal Instructions ---
+
+[VBMACOR16x16x16]
+(Ch_RWop3, Ch_Rop2, Ch_Rop1)
+ymmreg,ymmreg,ymmrm            \350\364\376\1\x80\75\120             AVX512,TFV
+zmmreg,zmmreg,zmmrm            \350\351\376\1\x80\75\120             AVX512,TFV
+
+[VBMACXOR16x16x16]
+(Ch_RWop3, Ch_Rop2, Ch_Rop1)
+ymmreg,ymmreg,ymmrm            \350\364\352\376\1\x80\75\120         AVX512,TFV
+zmmreg,zmmreg,zmmrm            \350\351\352\376\1\x80\75\120         AVX512,TFV
+
+[VBITREV,vbitrevb]
+(Ch_Wop2, Ch_Rop1)
+xmmreg_mz,xmmrm                \350\376\1\x81\110                    AVX512,TFV
+ymmreg_mz,ymmrm                \350\364\376\1\x81\110                AVX512,TFV
+zmmreg_mz,zmmrm                \350\351\376\1\x81\110                AVX512,TFV
