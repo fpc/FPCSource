@@ -45,7 +45,8 @@ uses
   tccsvdataset,
   TestDBExport,
   testdddiff,
-  testddutils;
+  testddutils,
+  testddmodel;
 
 {$R *.res}
 

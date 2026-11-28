@@ -42,6 +42,7 @@ uses
   testsqlscript,
   testdddiff,
   testddutils,
+  testddmodel,
   consoletestrunner;
 
 Procedure LegacyOutput;
