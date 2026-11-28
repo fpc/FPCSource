@@ -312,6 +312,7 @@ type
     Procedure TestInteger;
     Procedure TestIntegerRange;
     Procedure TestIntegerTypecasts;
+    Procedure TestIntegerTypecastsOfOperators;
     Procedure TestInteger_BitwiseShrNativeInt;
     Procedure TestInteger_BitwiseShlNativeInt;
     Procedure TestInteger_SystemFunc;
@@ -9045,6 +9046,49 @@ begin
     '$mod.sm = (($mod.i & 65535) << 16) >> 16;',
     '$mod.lw = $mod.i >>> 0;',
     '$mod.li = $mod.i & 0xFFFFFFFF;',
+    '']));
+end;
+
+procedure TTestModule.TestIntegerTypecastsOfOperators;
+// The result of an operator is not cut to its type at run time, so a type
+// cast to an integer type must do it, also when the type is the same.
+begin
+  StartProgram(false);
+  Add([
+  'var',
+  '  b: byte;',
+  '  w: word;',
+  '  lw: longword;',
+  '  si: shortint;',
+  'begin',
+  '  b:=byte(b+b);',
+  '  b:=byte(b);',
+  '  w:=word(b shl 12);',
+  '  lw:=longword(b shl 24);',
+  '  lw:=longword((b shl 24) or b);',
+  '  lw:=longword(b and w);',
+  '  b:=byte(not b);',
+  '  si:=shortint(si shr 1);',
+  '  b:=byte(b shr 1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestIntegerTypecastsOfOperators',
+    LinesToStr([
+    'this.b = 0;',
+    'this.w = 0;',
+    'this.lw = 0;',
+    'this.si = 0;',
+    '']),
+    LinesToStr([
+    '$mod.b = ($mod.b + $mod.b) & 255;',
+    '$mod.b = $mod.b;',
+    '$mod.w = ($mod.b << 12) & 65535;',
+    '$mod.lw = ($mod.b << 24) >>> 0;',
+    '$mod.lw = (($mod.b << 24) | $mod.b) >>> 0;',
+    '$mod.lw = $mod.b & $mod.w;',
+    '$mod.b = ~$mod.b & 255;',
+    '$mod.si = ((($mod.si >>> 1) & 255) << 24) >> 24;',
+    '$mod.b = $mod.b >>> 1;',
     '']));
 end;
 
