@@ -405,6 +405,14 @@ begin
     T.ResourceStrings:=true;
     T.Dependencies.AddUnit('fpdatadict');
 
+    T:=P.Targets.AddUnit('fpddmigrate.pp', DatadictOSes);
+    T.ResourceStrings:=true;
+      with T.Dependencies do
+        begin
+          AddUnit('fpdatadict');
+          AddUnit('fpdddiff');
+        end;
+
     T:=P.Targets.AddUnit('fpddcodegen.pp', DatadictOSes);
     T.ResourceStrings:=true;
       with T.Dependencies do

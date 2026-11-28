@@ -46,6 +46,7 @@ uses
   testddsqlgen,
   testddscript,
   testddjson,
+  testddmigrate,
   jsonparser,
   testddsqlite,
   consoletestrunner;
