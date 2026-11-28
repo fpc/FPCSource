@@ -17428,7 +17428,7 @@
     ops     : 2;
     optypes : (ot_xmmreg,ot_rm_gpr or ot_bits32,ot_none,ot_none);
     code    : #232#241#242#248#1#110#72;
-    flags   : [if_avx,if_sandybridge,if_t1s,if_maybeshorter]
+    flags   : [if_avx,if_sandybridge,if_t1s]
   ),
   (
     opcode  : A_VMOVD;
@@ -17778,7 +17778,7 @@
     ops     : 2;
     optypes : (ot_xmmreg,ot_rm_gpr or ot_bits64,ot_none,ot_none);
     code    : #232#234#241#242#243#248#1#110#72;
-    flags   : [if_avx,if_sandybridge,if_x86_64,if_t1s,if_maybeshorter]
+    flags   : [if_avx,if_sandybridge,if_x86_64,if_t1s]
   ),
   (
     opcode  : A_VMOVQ;

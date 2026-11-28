@@ -9,6 +9,12 @@
 ; [OPCODE,attnameX]  (X means suffix in att name)
 ; arguments   bytes   flags
 ;
+; MAYBESHORTER: if both operands are registers, the entry is skipped when a
+; later entry of the same opcode has a shorter (2 byte VEX) encoding, see
+; taicpu.Matches. Such an entry must be followed by an entry with the same
+; operands where only reg and rm are exchanged (e.g. xmmreg_mz,xmmrm and
+; xmmrm_mz,xmmreg), and no such entry may precede it.
+;
 
 
 [NONE]
@@ -5493,7 +5499,7 @@ zmmrm_mz,zmmreg                           \350\351\370\1\x29\101                
 
 [VMOVD]
 (Ch_Wop2, Ch_Rop1)
-xmmreg,rm32                               \350\361\362\370\1\x6E\110                AVX,SANDYBRIDGE,T1S,MAYBESHORTER
+xmmreg,rm32                               \350\361\362\370\1\x6E\110                AVX,SANDYBRIDGE,T1S
 rm32,xmmreg                               \350\361\362\370\1\x7E\101                AVX,SANDYBRIDGE,T1S
 xmmreg,xmmreg                             \350\333\370\1\x7E\110                    AVX102
 xmmreg,mem32                              \350\333\370\1\x7E\110                    AVX102,T1S
@@ -5599,7 +5605,7 @@ mem512,zmmreg                             \350\351\370\1\x2B\101                
 (Ch_Wop2, Ch_Rop1)
 mem64,xmmreg                              \361\362\370\1\xD6\101                    AVX,SANDYBRIDGE ; this is promoted to evex space, but to fall in line with Gas keep it strictly VEX
 xmmreg,mem64                              \333\362\370\1\x7E\110                    AVX,SANDYBRIDGE ; this is promoted to evex space, but to fall in line with Gas keep it strictly VEX
-xmmreg,rm64                               \350\352\361\362\363\370\1\x6E\110        AVX,SANDYBRIDGE,X86_64,T1S,MAYBESHORTER
+xmmreg,rm64                               \350\352\361\362\363\370\1\x6E\110        AVX,SANDYBRIDGE,X86_64,T1S
 rm64,xmmreg                               \350\352\361\362\363\370\1\x7E\101        AVX,SANDYBRIDGE,X86_64,T1S
 xmmreg,xmmreg                             \333\350\352\362\370\1\x7E\110            AVX,SANDYBRIDGE,MAYBESHORTER 
 xmmreg,xmmreg                             \350\352\361\362\370\1\xD6\101            AVX,SANDYBRIDGE
