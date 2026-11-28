@@ -228,7 +228,7 @@ end;
 
 procedure TSQLDBDDEngine.ApplyParams(DS: TDataset; Params: TParams);
 begin
-  if DS is TSQLQuery then
+  if Assigned(Params) and (DS is TSQLQuery) then
     TSQLQuery(DS).Params.Assign(Params);
 end;
 
