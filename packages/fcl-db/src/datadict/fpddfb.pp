@@ -35,7 +35,7 @@ Type
 
   TFPDDFBSQLEngine = Class(TFPDDSQLEngine)
   Private
-    function UseNativeType(aDD : TFPDataDictionary; const aDBTypeName : String) : Boolean;
+    function UseNativeType(aDD : TFPDataDictionary; aFieldType : TFieldType; const aDBTypeName : String) : Boolean;
     function TypeDeclaration(aFieldType : TFieldType; aSize, aPrecision : Integer; const aDBTypeName, aCharacterSet : String;
       aDD : TFPDataDictionary) : String;
     function ForeignKeyActionSQL(aAction : TDDForeignKeyAction) : String;
@@ -54,6 +54,8 @@ Type
     Function GetSupportsSchemas : Boolean; override;
     Function GetNeedsSetTerm : Boolean; override;
     Function GetMaxIdentifierLength : Integer; override;
+    Function GetSupportsDomains : Boolean; override;
+    Function GetSupportsEnumTypes : Boolean; override;
     Function ObjectTypeSQL(AObjectType : TObjectType) : String; override;
     Function FieldNameString(FD : TDDFieldDef) : string; override;
     Function TableNameString(TD : TDDTableDef) : string; override;
@@ -119,8 +121,10 @@ Type
     Function IdentityGeneratorName(AField : TDDFieldDef) : String;
     // Name of the trigger that fills an identity field on Firebird 2.5
     Function IdentityTriggerName(AField : TDDFieldDef) : String;
-    // Generator and trigger statements emulating an identity field before Firebird 3; nothing on 3 and later
-    Procedure CreateIdentitySQLStrings(AField : TDDFieldDef; ASQL : TStrings);
+    // Generator statements in ADDL and trigger in AProcedural emulating an identity field before Firebird 3; nothing on 3 and later
+    Procedure CreateIdentitySQLStrings(AField : TDDFieldDef; ADDL, AProcedural : TStrings);
+    // Identity emulation of the fields of ATable before Firebird 3
+    Procedure CreateTableExtraSQLStrings(ATable : TDDTableDef; ADDL, AProcedural : TStrings); override;
   end;
 
   { TSQLDBFBDDEngine }
@@ -141,6 +145,7 @@ Type
     function OpenQuery(const aSQL : String; const aParams : array of String) : TSQLQuery;
     function FillNameList(const aSQL : String; aList : TStrings) : Integer;
     function IndexSegments(const aIndexName : String) : String;
+    function SequenceCurrentValue(const aSequenceName : String) : Int64;
     function FieldsSQL : String;
     function ImportRelationFields(const aRelationName : String; aFields : TDDFieldDefs; aIsView : Boolean) : Integer;
     procedure DetectSequenceTriggers(aTable : TDDTableDef);
@@ -164,7 +169,7 @@ Type
     Function ImportUniqueConstraints(ATable : TDDTableDef) : Integer; override;
     // Names of the user generators, without identity generators
     function GetSequenceList(List : TStrings) : integer; override;
-    // Import generators with their first value and increment
+    // Import generators with their first value, increment and current value
     Function ImportSequences(Sequences : TDDSequenceDefs; List : TStrings; UpdateExisting : boolean) : Integer; override;
     // Names of the user domains
     function GetDomainList(List : TStrings) : integer; override;
@@ -784,6 +789,21 @@ begin
 end;
 
 
+function TSQLDBFBDDEngine.SequenceCurrentValue(const aSequenceName: String): Int64;
+
+var
+  lQuery : TSQLQuery;
+
+begin
+  lQuery:=OpenQuery('SELECT GEN_ID("'+StringReplace(aSequenceName,'"','""',[rfReplaceAll])+'", 0) FROM RDB$DATABASE',[]);
+  try
+    Result:=lQuery.Fields[0].AsLargeInt;
+  finally
+    lQuery.Free;
+  end;
+end;
+
+
 function TSQLDBFBDDEngine.GetTableList(List: TStrings): Integer;
 
 var
@@ -1276,6 +1296,7 @@ begin
             lStart:=lStart+lIncrement;
           lSeq.StartValue:=lStart;
           lSeq.Increment:=lIncrement;
+          lSeq.CurrentValue:=SequenceCurrentValue(lName);
           if ioComments in ImportOptions then
             lSeq.Comment:=lQuery.FieldByName('GDESCRIPTION').AsString;
           Inc(Result);
@@ -1987,6 +2008,20 @@ begin
 end;
 
 
+function TFPDDFBSQLEngine.GetSupportsDomains: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TFPDDFBSQLEngine.GetSupportsEnumTypes: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
 function TFPDDFBSQLEngine.SequenceKeyword: String;
 
 begin
@@ -2094,13 +2129,13 @@ begin
 end;
 
 
-function TFPDDFBSQLEngine.UseNativeType(aDD: TFPDataDictionary; const aDBTypeName: String): Boolean;
+function TFPDDFBSQLEngine.UseNativeType(aDD: TFPDataDictionary; aFieldType: TFieldType; const aDBTypeName: String): Boolean;
 
 var
   lText : String;
 
 begin
-  Result:=(aDBTypeName<>'') and ((aDD=Nil) or (aDD.SourceDialect='') or SameText(aDD.SourceDialect,DialectName));
+  Result:=(aDBTypeName<>'') and ((aFieldType=ftUnknown) or UseNativeTypes(aDD));
   if not Result then
     Exit;
   lText:=UpperCase(aDBTypeName);
@@ -2116,7 +2151,7 @@ function TFPDDFBSQLEngine.TypeDeclaration(aFieldType: TFieldType; aSize, aPrecis
   aCharacterSet: String; aDD: TFPDataDictionary): String;
 
 begin
-  if UseNativeType(aDD,aDBTypeName) then
+  if UseNativeType(aDD,aFieldType,aDBTypeName) then
     Result:=aDBTypeName
   else
     Result:=FieldTypeString(aFieldType,aSize,aPrecision);
@@ -2262,7 +2297,7 @@ begin
   if (ixDescending in Index.Options)
      or ((Index.DescFields<>'') and SameText(Index.DescFields,Index.Fields)) then
     Result:=Result+'DESCENDING ';
-  Result:=Result+'INDEX '+IdentifierString(Index.IndexName)+' ON '+IdentifierString(ObjectTableName(Index));
+  Result:=Result+'INDEX '+IdentifierString(Index.IndexName)+' ON '+ObjectTableReference(Index);
   if (Index.Expression<>'') and ((ixExpression in Index.Options) or (Index.Fields='')) then
     Result:=Result+' COMPUTED BY '+ParenthesizedSQL(Index.Expression)
   else
@@ -2278,7 +2313,7 @@ var
   lText : String;
 
 begin
-  Result:='ALTER TABLE '+IdentifierString(ObjectTableName(ForeignKey))
+  Result:='ALTER TABLE '+ObjectTableReference(ForeignKey)
           +' ADD CONSTRAINT '+IdentifierString(ForeignKey.KeyName)
           +' FOREIGN KEY ('+NameListString(ForeignKey.KeyFields)+')'
           +' REFERENCES '+IdentifierString(ForeignKey.ReferencesTable)
@@ -2342,7 +2377,7 @@ end;
 function TFPDDFBSQLEngine.CreateCheckConstraintSQL(ACheck: TDDCheckConstraintDef): String;
 
 begin
-  Result:='ALTER TABLE '+IdentifierString(ObjectTableName(ACheck))
+  Result:='ALTER TABLE '+ObjectTableReference(ACheck)
           +' ADD CONSTRAINT '+IdentifierString(ACheck.ConstraintName)+' CHECK '+ParenthesizedSQL(ACheck.Expression);
 end;
 
@@ -2350,7 +2385,7 @@ end;
 function TFPDDFBSQLEngine.CreateUniqueConstraintSQL(AUnique: TDDUniqueConstraintDef): String;
 
 begin
-  Result:='ALTER TABLE '+IdentifierString(ObjectTableName(AUnique))
+  Result:='ALTER TABLE '+ObjectTableReference(AUnique)
           +' ADD CONSTRAINT '+IdentifierString(AUnique.ConstraintName)
           +' UNIQUE ('+NameListString(AUnique.Fields)+')';
 end;
@@ -2704,7 +2739,7 @@ end;
 function TFPDDFBSQLEngine.AddFieldSQL(AField: TDDFieldDef): String;
 
 begin
-  Result:='ALTER TABLE '+IdentifierString(ObjectTableName(AField))+' ADD '+FieldDeclarationString(AField);
+  Result:='ALTER TABLE '+ObjectTableReference(AField)+' ADD '+FieldDeclarationString(AField);
 end;
 
 
@@ -2719,7 +2754,7 @@ begin
   else
     lText:=TypeDeclaration(AField.FieldType,AField.Size,AField.Precision,AField.DBTypeName,AField.CharacterSet,
                        AField.DataDictionary);
-  Result:='ALTER TABLE '+IdentifierString(ObjectTableName(AField))+' ALTER COLUMN '+FieldNameString(AField)
+  Result:='ALTER TABLE '+ObjectTableReference(AField)+' ALTER COLUMN '+FieldNameString(AField)
           +' TYPE '+lText;
 end;
 
@@ -2729,7 +2764,7 @@ function TFPDDFBSQLEngine.AlterFieldNullSQL(AField: TDDFieldDef): String;
 begin
   if TargetVersionAtLeast(3) then
     begin
-    Result:='ALTER TABLE '+IdentifierString(ObjectTableName(AField))+' ALTER COLUMN '+FieldNameString(AField);
+    Result:='ALTER TABLE '+ObjectTableReference(AField)+' ALTER COLUMN '+FieldNameString(AField);
     if AField.Required then
       Result:=Result+' SET NOT NULL'
     else
@@ -2751,7 +2786,7 @@ end;
 function TFPDDFBSQLEngine.AlterFieldDefaultSQL(AField: TDDFieldDef): String;
 
 begin
-  Result:='ALTER TABLE '+IdentifierString(ObjectTableName(AField))+' ALTER COLUMN '+FieldNameString(AField);
+  Result:='ALTER TABLE '+ObjectTableReference(AField)+' ALTER COLUMN '+FieldNameString(AField);
   if AField.DBDefault<>'' then
     Result:=Result+' SET DEFAULT '+AField.DBDefault
   else
@@ -2762,7 +2797,7 @@ end;
 function TFPDDFBSQLEngine.RenameFieldSQL(AField: TDDFieldDef; const ANewName: String): String;
 
 begin
-  Result:='ALTER TABLE '+IdentifierString(ObjectTableName(AField))+' ALTER COLUMN '+FieldNameString(AField)
+  Result:='ALTER TABLE '+ObjectTableReference(AField)+' ALTER COLUMN '+FieldNameString(AField)
           +' TO '+IdentifierString(ANewName);
 end;
 
@@ -2809,7 +2844,7 @@ begin
 end;
 
 
-procedure TFPDDFBSQLEngine.CreateIdentitySQLStrings(AField: TDDFieldDef; ASQL: TStrings);
+procedure TFPDDFBSQLEngine.CreateIdentitySQLStrings(AField: TDDFieldDef; ADDL, AProcedural: TStrings);
 
 var
   lGenerator, lField : String;
@@ -2823,17 +2858,28 @@ begin
   lIncrement:=AField.IdentityIncrement;
   if lIncrement=0 then
     lIncrement:=1;
-  ASQL.Add('CREATE GENERATOR '+lGenerator);
+  ADDL.Add('CREATE GENERATOR '+lGenerator);
   if (AField.IdentityStart<>0) and (AField.IdentityStart<>lIncrement) then
-    ASQL.Add('SET GENERATOR '+lGenerator+' TO '+IntToStr(AField.IdentityStart-lIncrement));
-  ASQL.Add('CREATE OR ALTER TRIGGER '+IdentifierString(IdentityTriggerName(AField))
-           +' FOR '+IdentifierString(ObjectTableName(AField))+LineEnding
+    ADDL.Add('SET GENERATOR '+lGenerator+' TO '+IntToStr(AField.IdentityStart-lIncrement));
+  AProcedural.Add('CREATE OR ALTER TRIGGER '+IdentifierString(IdentityTriggerName(AField))
+           +' FOR '+ObjectTableReference(AField)+LineEnding
            +'ACTIVE BEFORE INSERT POSITION 0'+LineEnding
            +'AS'+LineEnding
            +'BEGIN'+LineEnding
            +'  IF (NEW.'+lField+' IS NULL) THEN'+LineEnding
            +'    NEW.'+lField+' = GEN_ID('+lGenerator+', '+IntToStr(lIncrement)+');'+LineEnding
            +'END');
+end;
+
+
+procedure TFPDDFBSQLEngine.CreateTableExtraSQLStrings(ATable: TDDTableDef; ADDL, AProcedural: TStrings);
+
+var
+  lIndex : Integer;
+
+begin
+  For lIndex:=0 to ATable.Fields.Count-1 do
+    CreateIdentitySQLStrings(ATable.Fields[lIndex],ADDL,AProcedural);
 end;
 
 
