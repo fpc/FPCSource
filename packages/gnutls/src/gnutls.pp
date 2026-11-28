@@ -3204,6 +3204,15 @@ procedure LoadGnuTLS(alib : String = '');
       Writeln('Failed to get address for '+AName);
   end;
 
+  // Value of the exported variable aName that holds a function pointer
+  Function GPAVar(aName : string) : Pointer;
+
+  begin
+    Result:=GPA(aName);
+    if Result<>Nil then
+      Result:=PPointer(Result)^;
+  end;
+
 begin
   // Default if needed.
   if ALib='' then
@@ -3968,10 +3977,10 @@ begin
   pointer(gnutls_certificate_set_key):=GPA('gnutls_certificate_set_key');
   pointer(gnutls_pubkey_print):=GPA('gnutls_pubkey_print');
   pointer(gnutls_decode_rs_value):=GPA('gnutls_decode_rs_value');
-  pointer(gnutls_free):=GPA('gnutls_free');
-  pointer(gnutls_malloc):=GPA('gnutls_malloc');
-  pointer(gnutls_realloc):=GPA('gnutls_realloc');
-  pointer(gnutls_calloc):=GPA('gnutls_cealloc');
+  pointer(gnutls_free):=GPAVar('gnutls_free');
+  pointer(gnutls_malloc):=GPAVar('gnutls_malloc');
+  pointer(gnutls_realloc):=GPAVar('gnutls_realloc');
+  pointer(gnutls_calloc):=GPAVar('gnutls_calloc');
 
   pointer(gnutls_cipher_init):=GPA('gnutls_cipher_init');
   pointer(gnutls_cipher_encrypt):=GPA('gnutls_cipher_encrypt');
