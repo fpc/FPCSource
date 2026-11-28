@@ -10,7 +10,7 @@ interface
 
 uses
   Classes, SysUtils, fpcunit, testregistry, db, sqldb, toolsunit, sqldbtoolsunit,
-  fpdatadict, fpddsqlite3, testddutils;
+  fpdatadict, fpddsqlite3, fpddscript, testddutils;
 
 type
 
@@ -74,7 +74,7 @@ type
     procedure TestImportViews;
     procedure TestImportTriggers;
     procedure TestImportUnnamedConstraints;
-    procedure TestGeneratedSQLRecreatesSchema;
+    procedure TestRoundTrip;
     procedure TestRebuildTable;
   end;
 
@@ -112,9 +112,21 @@ end;
 
 function TTestDDSQLiteSQL.TableSQL(const aName: string): string;
 
+var
+  lKeys: TFPDDFieldList;
+  lTable: TDDTableDef;
+
 begin
-  FEngine.TableDef := Table(aName);
-  Result := FEngine.CreateTableSQL;
+  lTable := Table(aName);
+  lKeys := TFPDDFieldList.Create(False);
+  try
+    if Assigned(lTable.PrimaryIndexDef) then
+      lTable.Fields.FillFieldList(lTable.PrimaryIndexDef.Fields, lKeys);
+    FEngine.TableDef := lTable;
+    Result := FEngine.CreateCreateSQL(lKeys);
+  finally
+    lKeys.Free;
+  end;
 end;
 
 
@@ -224,7 +236,7 @@ end;
 procedure TTestDDSQLiteSQL.TestCreateTableCollation;
 
 begin
-  AssertEquals('Collation, defaults, unique and checks inline, then the indexes',
+  AssertEquals('Collation, defaults, unique and checks inline',
     'CREATE TABLE dd_customer (' + LE +
     '  id INTEGER PRIMARY KEY AUTOINCREMENT,' + LE +
     '  code VARCHAR(10) NOT NULL,' + LE +
@@ -240,9 +252,7 @@ begin
     '  CONSTRAINT ck_dd_customer_code CHECK (code = UPPER(code)),' + LE +
     '  CONSTRAINT ck_dd_customer_credit_limit CHECK (credit_limit >= 0),' + LE +
     '  CONSTRAINT ck_dd_customer_is_vip CHECK (is_vip IN (0, 1))' + LE +
-    ');' + LE +
-    'CREATE INDEX ix_dd_customer_name ON dd_customer (name);' + LE +
-    'CREATE INDEX ix_dd_customer_email_lower ON dd_customer (LOWER(email));' + LE,
+    ')',
     TableSQL('dd_customer'));
 end;
 
@@ -267,8 +277,7 @@ begin
     '  photo BLOB,' + LE +
     '  CONSTRAINT pk_dd_product PRIMARY KEY (product_code),' + LE +
     '  CONSTRAINT ck_dd_product_price CHECK (price >= 0)' + LE +
-    ');' + LE +
-    'CREATE UNIQUE INDEX ux_dd_product_description ON dd_product (description);' + LE,
+    ')',
     TableSQL('dd_product'));
   Table('dd_product').Fields.FieldByName('price_incl').ComputedStored := True;
   AssertTrue('Stored generated column', Pos('GENERATED ALWAYS AS (price * 1.21) STORED', TableSQL('dd_product')) > 0);
@@ -294,7 +303,7 @@ begin
     + ' ON DELETE CASCADE ON UPDATE CASCADE,' + LE +
     '  CONSTRAINT fk_dd_order_line_product FOREIGN KEY (product_code) REFERENCES dd_product (product_code)'
     + ' ON DELETE SET NULL ON UPDATE CASCADE' + LE +
-    ');' + LE,
+    ')',
     TableSQL('dd_order_line'));
   with Table('dd_order_line').ForeignKeys.ForeignKeyByName('fk_dd_order_line_product') do
     begin
@@ -960,15 +969,16 @@ begin
 end;
 
 
-procedure TTestDDSQLiteImport.TestGeneratedSQLRecreatesSchema;
+procedure TTestDDSQLiteImport.TestRoundTrip;
 
 var
   lScratch: TDDScratchDatabase;
   lEngine: TSQLDBSQLite3DDEngine;
   lSQL: TFPDDSQLEngine;
+  lBuilder: TDDScriptBuilder;
   lActual: TFPDataDictionary;
   lComparer: TDDDictionaryComparer;
-  lScript: TSQLScript;
+  lStatements: TStringList;
   I: Integer;
 
   // True for objects of the fixture.
@@ -981,45 +991,43 @@ var
 begin
   CheckSQLite;
   Import(FDD);
+  for I := FDD.Tables.Count - 1 downto 0 do
+    if not IsFixture(FDD.Tables[I].TableName) then
+      FDD.Tables[I].Free;
+  for I := FDD.Views.Count - 1 downto 0 do
+    if not IsFixture(FDD.Views[I].ViewName) then
+      FDD.Views[I].Free;
+  for I := FDD.Triggers.Count - 1 downto 0 do
+    if not IsFixture(FDD.Triggers[I].TriggerName) then
+      FDD.Triggers[I].Free;
   lActual := TFPDataDictionary.Create;
   lComparer := TDDDictionaryComparer.Create;
+  lStatements := TStringList.Create;
   lSQL := FEngine.CreateSQLEngine;
+  lBuilder := TDDScriptBuilder.Create(nil);
   lScratch := TDDScratchDatabase.Create(Connector.Connection, ssSQLite);
   lEngine := TSQLDBSQLite3DDEngine.Create(nil);
   try
     AssertEquals('Import engine creates the SQLite SQL engine', TFPDDSQLiteSQLEngine, lSQL.ClassType);
+    lBuilder.Dictionary := FDD;
+    lBuilder.Engine := lSQL;
+    lBuilder.CreateStatements(lStatements);
     lScratch.CreateScratch;
-    lScript := TSQLScript.Create(nil);
-    try
-      lScript.DataBase := lScratch.Connection;
-      lScript.Transaction := lScratch.Transaction;
-      for I := 0 to FDD.Tables.Count - 1 do
-        if IsFixture(FDD.Tables[I].TableName) then
-          begin
-          lSQL.TableDef := FDD.Tables[I];
-          lScript.Script.Add(lSQL.CreateTableSQL);
-          end;
-      lScratch.Transaction.StartTransaction;
-      lScript.Execute;
-    finally
-      lScript.Free;
-    end;
-    for I := 0 to FDD.Views.Count - 1 do
-      if IsFixture(FDD.Views[I].ViewName) then
-        lScratch.Connection.ExecuteDirect(lSQL.CreateViewSQL(FDD.Views[I]), lScratch.Transaction);
-    for I := 0 to FDD.Triggers.Count - 1 do
-      if IsFixture(FDD.Triggers[I].TriggerName) then
-        lScratch.Connection.ExecuteDirect(lSQL.CreateTriggerSQL(FDD.Triggers[I]), lScratch.Transaction);
+    lScratch.Transaction.StartTransaction;
+    for I := 0 to lStatements.Count - 1 do
+      lScratch.Connection.ExecuteDirect(lStatements[I], lScratch.Transaction);
     lScratch.Transaction.Commit;
     lEngine.AttachConnection(lScratch.Connection, lScratch.Transaction);
     lEngine.ImportDatadict(lActual, DefaultImportOptions, False);
     lScratch.Transaction.Commit;
-    lComparer.OnIgnoreItem := @DoIgnoreOtherObjects;
-    AssertDictionariesEqual('Generated SQL recreates the imported schema', FDD, lActual, lComparer);
+    AssertDictionariesEqual('Create script recreates the imported schema: ' + LE + lStatements.Text, FDD, lActual,
+      lComparer);
   finally
     lEngine.Free;
     lScratch.Free;
+    lBuilder.Free;
     lSQL.Free;
+    lStatements.Free;
     lComparer.Free;
     lActual.Free;
   end;

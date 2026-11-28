@@ -82,8 +82,6 @@ Type
   TFPDDSQLiteSQLEngine = Class(TFPDDSQLEngine)
   Private
     function FieldDomain(aField : TDDFieldDef) : TDDDomainDef;
-    function FieldUserType(aField : TDDFieldDef) : TDDUserTypeDef;
-    function UseNativeType(aField : TDDFieldDef) : Boolean;
     function FieldDataType(aField : TDDFieldDef) : String;
     function ColumnSQL(aField : TDDFieldDef; aPrimaryKey : Boolean; const aPKName : String) : String;
     function ForeignKeyClauseSQL(aKey : TDDForeignKeyDef) : String;
@@ -94,6 +92,8 @@ Type
     Function GetCanAlterNullability : Boolean; override;
     Function GetSupportsTransactionalDDL : Boolean; override;
     Function GetSupportsSchemas : Boolean; override;
+    Function GetSupportsDomains : Boolean; override;
+    Function GetSupportsEnumTypes : Boolean; override;
     Function FieldTypeString(ft : TFieldType; ASize,APrecision : Integer) : String; override;
     Function FieldDeclarationString(FD : TDDFieldDef) : String; override;
   Public
@@ -2004,6 +2004,20 @@ begin
 end;
 
 
+function TFPDDSQLiteSQLEngine.GetSupportsDomains : Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+function TFPDDSQLiteSQLEngine.GetSupportsEnumTypes : Boolean;
+
+begin
+  Result:=False;
+end;
+
+
 function TFPDDSQLiteSQLEngine.FieldTypeString(ft : TFieldType; ASize, APrecision : Integer) : String;
 
   // aName with the size in parentheses when it is set.
@@ -2076,34 +2090,6 @@ begin
 end;
 
 
-function TFPDDSQLiteSQLEngine.FieldUserType(aField : TDDFieldDef) : TDDUserTypeDef;
-
-Var
-  lDD : TFPDataDictionary;
-
-begin
-  Result:=Nil;
-  lDD:=aField.DataDictionary;
-  if (aField.DBTypeName<>'') and Assigned(lDD) then
-    Result:=lDD.UserTypes.FindUserType(aField.DBTypeName);
-end;
-
-
-function TFPDDSQLiteSQLEngine.UseNativeType(aField : TDDFieldDef) : Boolean;
-
-Var
-  lDD : TFPDataDictionary;
-
-begin
-  Result:=aField.DBTypeName<>'';
-  if Result then
-    begin
-    lDD:=aField.DataDictionary;
-    Result:=(lDD=Nil) or (lDD.SourceDialect='') or SameText(lDD.SourceDialect,DialectName);
-    end;
-end;
-
-
 function TFPDDSQLiteSQLEngine.FieldDataType(aField : TDDFieldDef) : String;
 
 Var
@@ -2131,7 +2117,7 @@ begin
     else
       Result:='TEXT';
     end
-  else if UseNativeType(aField) then
+  else if (aField.DBTypeName<>'') and UseNativeTypes(aField.DataDictionary) then
     Result:=aField.DBTypeName
   else if Assigned(lDomain) then
     Result:=FieldTypeString(lDomain.FieldType,lDomain.Size,lDomain.Precision)
@@ -2238,7 +2224,7 @@ begin
   Result:='';
   if aKey.KeyName<>'' then
     Result:='CONSTRAINT '+IdentifierString(aKey.KeyName)+' ';
-  Result:=Result+'FOREIGN KEY ('+NameListString(aKey.KeyFields)+') REFERENCES '+IdentifierString(aKey.ReferencesTable);
+  Result:=Result+'FOREIGN KEY ('+NameListString(aKey.KeyFields)+') REFERENCES '+TableReference(aKey.ReferencesTable,Nil);
   if aKey.ReferencedFields<>'' then
     Result:=Result+' ('+NameListString(aKey.ReferencedFields)+')';
   S:=ForeignKeyActionSQL(aKey.OnDelete);
@@ -2395,7 +2381,7 @@ begin
   Result:='CREATE ';
   if ixUnique in Index.Options then
     Result:=Result+'UNIQUE ';
-  Result:=Result+'INDEX '+IdentifierString(Index.IndexName)+' ON '+IdentifierString(ObjectTableName(Index))+' ('+lCols+')';
+  Result:=Result+'INDEX '+IdentifierString(Index.IndexName)+' ON '+ObjectTableReference(Index)+' ('+lCols+')';
   if Index.WhereClause<>'' then
     Result:=Result+' WHERE '+Index.WhereClause;
 end;
