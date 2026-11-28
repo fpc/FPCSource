@@ -1232,6 +1232,59 @@ begin
 end;
 {$endif CPU16 or CPU8}
 
+{$ifdef FPC_HAS_TYPES_INT128_AND_UINT128}
+procedure fpc_write_text_uint128(len : longint;var t : text;q : uint128); iocheck; compilerproc;
+var
+  s : shortstring;
+begin
+  if (InOutRes<>0) then
+   exit;
+  str(q,s);
+  write_str(len,t,s);
+end;
+
+procedure fpc_write_text_int128(len : longint;var t : text;i : int128); iocheck; compilerproc;
+var
+  s : shortstring;
+begin
+  if (InOutRes<>0) then
+   exit;
+  str(i,s);
+  write_str(len,t,s);
+end;
+
+procedure fpc_write_text_uint128_iso(len : longint;var t : text;q : uint128); iocheck; compilerproc;
+var
+  s : shortstring;
+begin
+  if (InOutRes<>0) then
+    exit;
+  str(q,s);
+  { default value? }
+  if len=-1 then
+    len:=40
+  else if len<length(s) then
+    len:=length(s);
+  write_str_iso(len,t,s);
+end;
+
+
+procedure fpc_write_text_int128_iso(len : longint;var t : text;i : int128); iocheck; compilerproc;
+var
+  s : shortstring;
+begin
+  if (InOutRes<>0) then
+   exit;
+  str(i,s);
+  { default value? }
+  if len=-1 then
+    len:=40
+  else if len<length(s) then
+    len:=length(s);
+  write_str_iso(len,t,s);
+end;
+{$endif FPC_HAS_TYPES_INT128_AND_UINT128}
+
 {$ifndef FPUNONE}
 Procedure fpc_Write_Text_Float(rt,fixkomma,Len : Longint;var t : Text;r : ValReal); iocheck; compilerproc;
 var

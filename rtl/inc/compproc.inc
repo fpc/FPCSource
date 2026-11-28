@@ -521,6 +521,12 @@ procedure fpc_write_text_smallint(len : longint;var t : text;i : smallint); comp
 procedure fpc_write_text_word_iso(len : longint;var t : text;q : word); compilerproc;
 procedure fpc_write_text_smallint_iso(len : longint;var t : text;i : smallint); compilerproc;
 {$endif CPU16 or CPU8}
+{$ifdef FPC_HAS_TYPES_INT128_AND_UINT128}
+procedure fpc_write_text_uint128(len : longint;var t : text;q : uint128); compilerproc;
+procedure fpc_write_text_int128(len : longint;var t : text;i : int128); compilerproc;
+procedure fpc_write_text_uint128_iso(len : longint;var t : text;q : uint128); compilerproc;
+procedure fpc_write_text_int128_iso(len : longint;var t : text;i : int128); compilerproc;
+{$endif FPC_HAS_TYPES_INT128_AND_UINT128}
 {$ifndef FPUNONE}
 Procedure fpc_Write_Text_Float(rt,fixkomma,Len : Longint;var t : Text;r : ValReal); compilerproc;
 Procedure fpc_Write_Text_Float_Iso(rt,fixkomma,Len : Longint;var t : Text;r : ValReal); compilerproc;

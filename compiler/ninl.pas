@@ -725,6 +725,16 @@ implementation
       if is_oversizedint(def) then
         begin
           case ordtype of
+            s128bit:
+              begin
+                func_suffix := 'int128';
+                readfunctype:=s128inttype;
+              end;
+            u128bit:
+              begin
+                func_suffix := 'uint128';
+                readfunctype:=u128inttype;
+              end;
             s64bit:
               begin
                 func_suffix := 'int64';
@@ -762,6 +772,7 @@ implementation
       else
         begin
           case ordtype of
+            s128bit,
             s64bit,
             s32bit,
             s16bit,
@@ -770,6 +781,7 @@ implementation
                 func_suffix := 'sint';
                 readfunctype := sinttype;
               end;
+            u128bit,
             u64bit,
             u32bit,
             u16bit,
@@ -914,10 +926,12 @@ implementation
                     s16bit,
                     s32bit,
                     s64bit,
+                    s128bit,
                     u8bit,
                     u16bit,
                     u32bit,
-                    u64bit:
+                    u64bit,
+                    u128bit:
                       begin
                         get_read_write_int_func(para.left.resultdef,func_suffix,readfunctype);
                         name := procprefixes[do_read]+func_suffix;
