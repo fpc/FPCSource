@@ -886,7 +886,7 @@ function epoll_wait(epfd: cint; events: pepoll_event; maxevents, timeout: cint):
 begin
 {$if defined(generic_linux_syscalls)}
   epoll_wait := do_syscall(syscall_nr_epoll_pwait, tsysparam(epfd),
-    tsysparam(events), tsysparam(maxevents), tsysparam(timeout),0,sizeof(TSigSet));
+    tsysparam(events), tsysparam(maxevents), tsysparam(timeout),0,KERNEL_SIGSET_SIZE);
 {$else}
   epoll_wait := do_syscall(syscall_nr_epoll_wait, tsysparam(epfd),
     tsysparam(events), tsysparam(maxevents), tsysparam(timeout));
@@ -901,7 +901,7 @@ end;
 function epoll_pwait(epfd: cint; events: pepoll_event; maxevents, timeout: cint; sigmask: PSigSet): cint;
 begin
   epoll_pwait := do_syscall(syscall_nr_epoll_pwait, tsysparam(epfd),
-    tsysparam(events), tsysparam(maxevents), tsysparam(timeout), tsysparam(sigmask), sizeof(TSigSet));
+    tsysparam(events), tsysparam(maxevents), tsysparam(timeout), tsysparam(sigmask), KERNEL_SIGSET_SIZE);
 end;
 
 function capget(header:Puser_cap_header;data:Puser_cap_data):cint;

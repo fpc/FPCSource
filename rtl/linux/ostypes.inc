@@ -36,6 +36,12 @@ CONST
    BITSINWORD      = 8*sizeof(cuLong);
    wordsinsigset   = SIG_MAXSIG DIV BITSINWORD;         // words in sigset_t
    wordsinfdset    = FD_MAXFDSET DIV BITSINWORD;        // words in fdset_t
+   // Size in bytes of the kernel sigset_t, for the sigsetsize argument of the rt_sig* and epoll_pwait syscalls
+   {$ifdef cpumips}
+   KERNEL_SIGSET_SIZE = 16;
+   {$else cpumips}
+   KERNEL_SIGSET_SIZE = 8;
+   {$endif cpumips}
    {$ifdef cpu32}
    ln2bitsinword   = 5;                                 { 32bit : ln(32)/ln(2)=5 }
    {$else cpu32}
