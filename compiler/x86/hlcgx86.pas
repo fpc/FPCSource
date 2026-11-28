@@ -106,11 +106,27 @@ implementation
   procedure thlcgx86.a_bit_set_reg_reg(list: TAsmList; doset: boolean; bitnumbersize, destsize: tdef; bitnumber, dest: tregister);
     const
       bit_set_clr_instr: array[boolean] of tasmop = (A_BTR,A_BTS);
+{$ifdef I8086}
+    var
+      tmpreg: tregister;
+{$endif I8086}
     begin
 {$ifdef I8086}
       { BTR/BTS is only supported by 80386 CPU or later }
       if not(CPUX86_HAS_BTX in cpu_capabilities[current_settings.optimizecputype]) then
-	inherited
+        begin
+          { the generic code shifts with bitnumber as count in the size of dest,
+            while the x86 code generator requires registers of the same size;
+            the bit number is always smaller than the number of bits of dest }
+          if bitnumbersize.size<>destsize.size then
+            begin
+              tmpreg:=getintregister(list,destsize);
+              a_load_reg_reg(list,bitnumbersize,destsize,bitnumber,tmpreg);
+              bitnumber:=tmpreg;
+              bitnumbersize:=destsize;
+            end;
+          inherited a_bit_set_reg_reg(list,doset,bitnumbersize,destsize,bitnumber,dest);
+        end
       else
 {$endif I8086}
         list.concat(taicpu.op_reg_reg(bit_set_clr_instr[doset],S_NO,bitnumber,dest));
