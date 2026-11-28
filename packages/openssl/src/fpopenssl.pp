@@ -124,6 +124,7 @@ Type
     function PeerSubject : String;
     Function PeerIssuer : String;
     Function PeerSerialNo : Integer;
+    // Raw digest of the peer certificate with digest algorithm name; '' without peer certificate or when the digest is unavailable
     Function PeerFingerprint(const name: string = 'MD5') : String;
     Function CertInfo : String;
     function CipherName: string;
@@ -904,16 +905,21 @@ Function TSSL.PeerFingerprint(const name: string): String;
 var
   C : PX509;
   L : integer;
+  MD : PEVP_MD;
 
 begin
   Result:='';
+  MD:=EvpGetDigestByName(name);
+  if MD=Nil then
+    Exit;
   C:=PeerCertificate;
   if (C=Nil) then
     Exit;
   try
     Result:=StringOfChar(#0,EVP_MAX_MD_SIZE);
     L:=0;
-    X509Digest(C,EvpGetDigestByName(name),Result,L);
+    if X509Digest(C,MD,Result,L)<>1 then
+      L:=0;
     SetLength(Result,L);
   finally
     X509Free(C);
