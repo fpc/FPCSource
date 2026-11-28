@@ -1164,8 +1164,10 @@ implementation
          orgsize: tcgsize;
         begin
 {$ifdef i8086}
-          { BTS and BTR are 386+ }
-          if current_settings.cputype < cpu_386 then
+          { BTS and BTR are 386+; their bit offset is a signed 16 bit value
+            here, so they can address only sets with up to 32768 elements }
+          if (current_settings.cputype < cpu_386) or
+             (tcallparanode(left).left.resultdef.size>4096) then
 {$else i8086}
           { bts on memory locations is very slow, so even the default code is faster }
           if not(cs_opt_size in current_settings.optimizerswitches) and (tcallparanode(tcallparanode(left).right).left.expectloc<>LOC_CONSTANT) and
