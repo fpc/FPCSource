@@ -411,6 +411,7 @@ begin
         begin
           AddUnit('fpdatadict');
           AddUnit('fpdddiff');
+          AddUnit('fpddscript');
         end;
 
     T:=P.Targets.AddUnit('fpddcodegen.pp', DatadictOSes);

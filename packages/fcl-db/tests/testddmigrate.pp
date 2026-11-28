@@ -12,7 +12,7 @@ interface
 
 uses
   Classes, SysUtils, fpcunit, testregistry, db, sqldb, toolsunit, sqldbtoolsunit,
-  fpdatadict, fpdddiff, fpddmigrate, fpddsqldb, fpddpq;
+  fpdatadict, fpdddiff, fpddmigrate, fpddscript, fpddsqldb, fpddpq;
 
 type
 
@@ -26,10 +26,12 @@ type
     FNoChecks: Boolean;
     FNoExceptions: Boolean;
     FNoSchemas: Boolean;
+    FNoDomains: Boolean;
   protected
     function GetCanAlterFieldType: Boolean; override;
     function GetCanAlterNullability: Boolean; override;
     function GetSupportsSchemas: Boolean; override;
+    function GetSupportsDomains: Boolean; override;
   public
     constructor Create; override;
     function CreateCreateSQL(KeyFields: TFPDDFieldList): String; override;
@@ -74,6 +76,7 @@ type
     property NoChecks: Boolean read FNoChecks write FNoChecks;
     property NoExceptions: Boolean read FNoExceptions write FNoExceptions;
     property NoSchemas: Boolean read FNoSchemas write FNoSchemas;
+    property NoDomains: Boolean read FNoDomains write FNoDomains;
   end;
 
   { TMigRebuildEngine }
@@ -163,7 +166,7 @@ type
     procedure TestCommentOnly;
     procedure TestChangedSequenceSkipped;
     procedure TestGenerateFromDictionaries;
-    procedure TestTextReferences;
+    procedure TestNoDomains;
   end;
 
   { TTestDDMigrateLive }
@@ -210,6 +213,13 @@ function TMigTestEngine.GetSupportsSchemas: Boolean;
 
 begin
   Result:=not FNoSchemas;
+end;
+
+
+function TMigTestEngine.GetSupportsDomains: Boolean;
+
+begin
+  Result:=not FNoDomains;
 end;
 
 
@@ -1404,14 +1414,16 @@ begin
 end;
 
 
-procedure TTestDDMigrate.TestTextReferences;
+procedure TTestDDMigrate.TestNoDomains;
 
 begin
-  AssertTrue('Plain name',DDTextReferences('SELECT * FROM master m','MASTER'));
-  AssertTrue('Quoted name',DDTextReferences('SELECT * FROM "MASTER"','MASTER'));
-  AssertTrue('Qualified name',DDTextReferences('SELECT * FROM s1.master','master'));
-  AssertFalse('Name inside a longer identifier',DDTextReferences('SELECT * FROM master_detail','master'));
-  AssertFalse('Name inside a string literal',DDTextReferences('SELECT ''master'' FROM x','master'));
+  FEngine.NoDomains:=True;
+  FDesired.Domains.AddDomain('D_NEW').FieldType:=ftInteger;
+  FCurrent.Domains.AddDomain('D_OLD').FieldType:=ftInteger;
+  Generate;
+  AssertEquals('No statements: '+SQLText,0,FSQL.Count);
+  AssertSkipped(otDomainDef,'D_NEW',srNotSupported,'domains');
+  AssertSkipped(otDomainDef,'D_OLD',srNotSupported,'domains');
 end;
 
 

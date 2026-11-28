@@ -23,10 +23,10 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.Classes, System.SysUtils, System.Contnrs, Data.Dict.Base, Data.Dict.Diff;
+  System.Classes, System.SysUtils, System.Contnrs, Data.Dict.Base, Data.Dict.Diff, Data.Dict.Script;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  Classes, SysUtils, contnrs, fpdatadict, fpdddiff;
+  Classes, SysUtils, contnrs, fpdatadict, fpdddiff, fpddscript;
 {$ENDIF FPC_DOTTEDUNITS}
 
 type
@@ -145,6 +145,7 @@ type
     function FindCounterpart(aDD : TFPDataDictionary; aObject : TPersistent) : TPersistent;
     function IndexBacksConstraint(aDiff : TDDDifference) : Boolean;
     function RoutineDiff(aObject : TPersistent) : TDDDifference;
+    procedure SortViewList(aList : TFPList; aReverse : Boolean);
   protected
     // Add a statement to a phase; False and a skipped change (srNotSupported) if aSQL is empty
     function Emit(aPhase : TDDMigrationPhase; const aSQL : String; aDiff : TDDDifference; const aWhat : String) : Boolean;
@@ -194,8 +195,6 @@ type
 
 // True if changing the type of aCurrent to that of aDesired can lose data; aEngine maps DBTypeName when FieldType is unknown
 function IsNarrowingFieldChange(aCurrent, aDesired : TDDFieldDef; aEngine : TFPDDSQLEngine = nil) : Boolean;
-// True if aText mentions the identifier aName outside string literals, case insensitive
-function DDTextReferences(const aText, aName : String) : Boolean;
 
 implementation
 
@@ -218,6 +217,7 @@ resourcestring
   SRebuildFailed = '%s needs a table rebuild, which the SQL engine could not generate';
   SCannotAlter = 'changing %s is not supported';
   SNoSchemas = 'the SQL engine has no schemas';
+  SNoDomains = 'the SQL engine has no domains';
 
 const
   FieldTypeProps : array[0..6] of String = ('FieldType','Size','Precision','DBTypeName','DomainName','Collation','CharacterSet');
@@ -404,68 +404,14 @@ begin
 end;
 
 
-// Next identifier token of aText from position aPos; string literals are skipped. False at the end.
-function NextIdentifier(const aText: String; var aPos: Integer; out aToken: String): Boolean;
-
-var
-  lStart, lLen: Integer;
+// Schema-qualified lookup key Schema.Name, or Name without a schema.
+function QualifiedKey(const aSchema, aName: String): String;
 
 begin
-  Result:=False;
-  aToken:='';
-  lLen:=Length(aText);
-  while aPos<=lLen do
-    begin
-    case aText[aPos] of
-      '''' :
-        begin
-        Inc(aPos);
-        while (aPos<=lLen) and (aText[aPos]<>'''') do
-          Inc(aPos);
-        Inc(aPos);
-        end;
-      '"', '`' :
-        begin
-        lStart:=aPos+1;
-        Inc(aPos);
-        while (aPos<=lLen) and (aText[aPos]<>aText[lStart-1]) do
-          Inc(aPos);
-        aToken:=Copy(aText,lStart,aPos-lStart);
-        Inc(aPos);
-        Exit(True);
-        end;
-      'A'..'Z', 'a'..'z', '_' :
-        begin
-        lStart:=aPos;
-        while (aPos<=lLen) and (aText[aPos] in ['A'..'Z','a'..'z','0'..'9','_','$']) do
-          Inc(aPos);
-        aToken:=Copy(aText,lStart,aPos-lStart);
-        Exit(True);
-        end;
-      '0'..'9' :
-        while (aPos<=lLen) and (aText[aPos] in ['A'..'Z','a'..'z','0'..'9','_','$']) do
-          Inc(aPos);
-    else
-      Inc(aPos);
-    end;
-    end;
-end;
-
-
-function DDTextReferences(const aText, aName: String): Boolean;
-
-var
-  lPos: Integer;
-  lToken: String;
-
-begin
-  Result:=False;
-  if aName='' then
-    Exit;
-  lPos:=1;
-  while NextIdentifier(aText,lPos,lToken) do
-    if SameText(lToken,aName) then
-      Exit(True);
+  if aSchema<>'' then
+    Result:=aSchema+'.'+aName
+  else
+    Result:=aName;
 end;
 
 
@@ -517,7 +463,7 @@ begin
           lReady:=True;
           for lOther:=0 to aList.Count-1 do
             if (lOther<>lIndex) and not lDone[lOther]
-               and DDTextReferences(RoutineText(TPersistent(aList[lIndex])),RoutineName(TPersistent(aList[lOther]))) then
+               and DDSourceRefersTo(RoutineText(TPersistent(aList[lIndex])),RoutineName(TPersistent(aList[lOther]))) then
               lReady:=False;
           if lReady then
             begin
@@ -910,9 +856,9 @@ begin
       end;
     end;
   if Assigned(lCurrent) and (lDesired=nil) and Assigned(FActiveSourceDD) then
-    lDesired:=FActiveSourceDD.Tables.FindTable(lCurrent.TableName);
+    lDesired:=FActiveSourceDD.Tables.FindTable(QualifiedKey(lCurrent.SchemaName,lCurrent.TableName));
   if Assigned(lDesired) and (lCurrent=nil) and Assigned(FActiveTargetDD) then
-    lCurrent:=FActiveTargetDD.Tables.FindTable(lDesired.TableName);
+    lCurrent:=FActiveTargetDD.Tables.FindTable(QualifiedKey(lDesired.SchemaName,lDesired.TableName));
   lState:=TDDTableState.Create(lCurrent,lDesired);
   FTables.Add(lState);
   Result:=lState;
@@ -1246,7 +1192,7 @@ begin
   if lPrimary then
     begin
     if aDiff.DifferenceType=dtSurplus then
-      AddAction(aDiff,mpDropIndexes,FEngine.DropConstraintSQL(aDiff.TableName,lCurrent.IndexName),'dropping the primary key')
+      AddAction(aDiff,mpDropIndexes,FEngine.DropConstraintSQL(QualifiedKey(aDiff.TargetTable.SchemaName,aDiff.TableName),lCurrent.IndexName),'dropping the primary key')
     else
       AddRebuildAction(aDiff,'changing the primary key');
     Exit;
@@ -1321,7 +1267,7 @@ begin
     Exit;
     end;
   if aDiff.DifferenceType in [dtSurplus,dtDifferent] then
-    AddAction(aDiff,mpDropConstraints,FEngine.DropConstraintSQL(aDiff.TableName,TDDObjectDef(aDiff.TargetObject).ObjectName),
+    AddAction(aDiff,mpDropConstraints,FEngine.DropConstraintSQL(QualifiedKey(aDiff.TargetTable.SchemaName,aDiff.TableName),TDDObjectDef(aDiff.TargetObject).ObjectName),
               'dropping a constraint');
   if aDiff.DifferenceType in [dtMissing,dtDifferent] then
     begin
@@ -1410,6 +1356,11 @@ begin
   if (aDiff.ObjectType=otSchemaDef) and not FEngine.SupportsSchemas then
     begin
     Skip(aDiff,srNotSupported,DiffDescription(aDiff)+': '+SNoSchemas);
+    Exit;
+    end;
+  if (aDiff.ObjectType=otDomainDef) and not FEngine.SupportsDomains then
+    begin
+    Skip(aDiff,srNotSupported,DiffDescription(aDiff)+': '+SNoDomains);
     Exit;
     end;
   if aDiff.DifferenceType=dtDifferent then
@@ -1538,13 +1489,55 @@ begin
   if aDD=nil then
     Exit;
   if aObject is TDDViewDef then
-    Result:=aDD.Views.FindView(TDDViewDef(aObject).ViewName)
+    Result:=aDD.Views.FindView(QualifiedKey(TDDViewDef(aObject).SchemaName,TDDViewDef(aObject).ViewName))
   else if aObject is TDDProcedureDef then
-    Result:=aDD.Procedures.FindProcedure(TDDProcedureDef(aObject).ProcedureName)
+    Result:=aDD.Procedures.FindProcedure(QualifiedKey(TDDProcedureDef(aObject).SchemaName,TDDProcedureDef(aObject).ProcedureName))
   else if aObject is TDDTriggerDef then
     Result:=aDD.Triggers.FindTrigger(TDDTriggerDef(aObject).TriggerName,TDDTriggerDef(aObject).TableName)
   else if aObject is TDDExceptionDef then
     Result:=aDD.Exceptions.FindException(TDDExceptionDef(aObject).ExceptionName);
+end;
+
+
+procedure TDDMigrationGenerator.SortViewList(aList: TFPList; aReverse: Boolean);
+
+var
+  lBuilder: TDDScriptBuilder;
+  lSorted: TFPList;
+  lDD: TFPDataDictionary;
+  lIndex: Integer;
+
+begin
+  if aList.Count<2 then
+    Exit;
+  lDD:=DictionaryOf(TPersistent(aList[0]));
+  if lDD=nil then
+    begin
+    OrderByReferences(aList,aReverse);
+    Exit;
+    end;
+  lBuilder:=TDDScriptBuilder.Create(nil);
+  lSorted:=TFPList.Create;
+  try
+    lBuilder.Dictionary:=lDD;
+    lBuilder.SortViews(lSorted);
+    for lIndex:=lSorted.Count-1 downto 0 do
+      if aList.IndexOf(lSorted[lIndex])<0 then
+        lSorted.Delete(lIndex);
+    for lIndex:=0 to aList.Count-1 do
+      if lSorted.IndexOf(aList[lIndex])<0 then
+        lSorted.Add(aList[lIndex]);
+    aList.Clear;
+    if aReverse then
+      for lIndex:=lSorted.Count-1 downto 0 do
+        aList.Add(lSorted[lIndex])
+    else
+      for lIndex:=0 to lSorted.Count-1 do
+        aList.Add(lSorted[lIndex]);
+  finally
+    lSorted.Free;
+    lBuilder.Free;
+  end;
 end;
 
 
@@ -1586,7 +1579,10 @@ var
     for lItem:=0 to aSource.Count-1 do
       if TObject(aSource[lItem]).InheritsFrom(aClass) then
         lList.Add(aSource[lItem]);
-    OrderByReferences(lList,aReverse);
+    if aClass=TDDViewDef then
+      SortViewList(lList,aReverse)
+    else
+      OrderByReferences(lList,aReverse);
     for lItem:=0 to lList.Count-1 do
       begin
       lObject:=TPersistent(lList[lItem]);
@@ -1642,7 +1638,7 @@ begin
         begin
         lObject:=TPersistent(lCandidates[lIndex]);
         for lDropped:=0 to FAlteredTables.Count-1 do
-          if (lObject is TDDViewDef) and DDTextReferences(RoutineText(lObject),FAlteredTables[lDropped]) then
+          if (lObject is TDDViewDef) and DDSourceRefersTo(RoutineText(lObject),FAlteredTables[lDropped]) then
             AddDrop(lObject);
         end;
       repeat
@@ -1654,7 +1650,7 @@ begin
             Continue;
           lReferences:=False;
           for lDropped:=0 to FDropRoutines.Count-1 do
-            if DDTextReferences(RoutineText(lObject),RoutineName(TPersistent(FDropRoutines[lDropped]))) then
+            if DDSourceRefersTo(RoutineText(lObject),RoutineName(TPersistent(FDropRoutines[lDropped]))) then
               lReferences:=True;
           if lReferences then
             AddDrop(lObject);
