@@ -140,6 +140,7 @@ Type
 
   TOpenSSLX509Certificate = Class (TX509Certificate)
   Protected
+    // New RSA key of KeySize bits; ESSL when it cannot be generated
     function CreateKey: PEVP_PKEY; virtual;
     procedure SetNameData(x: PX509); virtual;
     procedure SetTimes(x: PX509); virtual;
@@ -171,6 +172,7 @@ Resourcestring
   SErrCertSerial = 'Failed to set the certificate serial number';
   SErrCertExtension = 'Failed to add certificate extension %s';
   SErrCertSign = 'Failed to sign the certificate';
+  SErrKeyGen = 'Failed to generate an RSA key of %d bits';
 
 
 Function BioToString(B : PBIO; FreeBIO : Boolean = False) : AnsiString;
@@ -394,12 +396,21 @@ end;
 function TOpenSSLX509Certificate.CreateKey : PEVP_PKEY;
 
 Var
-  rsa: PRSA;
+  lCtx: PEVP_PKEY_CTX;
 
 begin
-  Result:=EvpPkeynew;
-  rsa:=RsaGenerateKey(KeySize,$10001,nil,nil);
-  EvpPkeyAssign(Result,EVP_PKEY_RSA,rsa);
+  Result:=nil;
+  lCtx:=EVP_PKEY_CTX_new_id(EVP_PKEY_RSA,nil);
+  if lCtx=nil then
+    raise ESSL.CreateFmt(SErrKeyGen,[KeySize]);
+  try
+    if (EVP_PKEY_keygen_init(lCtx)<=0)
+       or (EVP_PKEY_CTX_ctrl(lCtx,EVP_PKEY_RSA,EVP_PKEY_OP_KEYGEN,EVP_PKEY_CTRL_RSA_KEYGEN_BITS,KeySize,nil)<=0)
+       or (EVP_PKEY_keygen(lCtx,Result)<=0) then
+      raise ESSL.CreateFmt(SErrKeyGen,[KeySize]);
+  finally
+    EVP_PKEY_CTX_free(lCtx);
+  end;
 end;
 
 function TOpenSSLX509Certificate.CreateCertificateAndKey: TCertAndKey;
@@ -422,7 +433,8 @@ begin
     SetSerial(x);
     SetTimes(X);
     pk:=CreateKey;
-    X509SetPubkey(x, pk);
+    if (pk=nil) or (X509SetPubkey(x, pk)<>1) then
+      raise ESSL.CreateFmt(SErrKeyGen,[KeySize]);
     SetNameData(x);
     if Version>=3 then
       SetExtensions(x);

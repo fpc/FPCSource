@@ -1,6 +1,6 @@
 { TOpenSSLX509Certificate.CreateCertificateAndKey: X.509 version 3 signed with SHA-256, random or given serial,
-  subjectAltName for the host name, basicConstraints and keyUsage; version 1 without extensions.
-  Exit code is the number of failed checks. }
+  subjectAltName for the host name, basicConstraints and keyUsage; version 1 without extensions; the key size,
+  and ESSL for a key size OpenSSL refuses. Exit code is the number of failed checks. }
 program tcertgen;
 
 {$mode objfpc}{$H+}
@@ -33,6 +33,9 @@ var
   X509_check_host: TX509CheckHost;
   X509_check_ip_asc: TX509CheckIP;
   X509_get_ext_by_NID: TX509GetExtByNID;
+  X509_get_pubkey: TX509Ptr;
+  EVP_PKEY_bits: TX509Int;
+  EVP_PKEY_free: TX509Free;
 
 
 // Records the outcome of one check
@@ -90,9 +93,41 @@ begin
 end;
 
 
+// Number of bits of the public key in a certificate generated with key size aKeySize; -1 when ESSL is raised
+function GeneratedKeyBits(aKeySize: Integer): Integer;
+
+var
+  lGen: TOpenSSLX509Certificate;
+  lCertAndKey: TCertAndKey;
+  lData: PByte;
+  lCert, lKey: Pointer;
+
+begin
+  lGen:=TOpenSSLX509Certificate.Create;
+  try
+    lGen.KeySize:=aKeySize;
+    try
+      lCertAndKey:=lGen.CreateCertificateAndKey;
+    except
+      on ESSL do
+        Exit(-1);
+    end;
+  finally
+    lGen.Free;
+  end;
+  lData:=PByte(lCertAndKey.Certificate);
+  lCert:=d2i_X509(nil,@lData,Length(lCertAndKey.Certificate));
+  lKey:=X509_get_pubkey(lCert);
+  Result:=EVP_PKEY_bits(lKey);
+  EVP_PKEY_free(lKey);
+  X509_free(lCert);
+end;
+
+
 var
   lFirst, lSecond, lIP, lV1, lFixed: Pointer;
   lName: AnsiString;
+  lBits: Integer;
 
 begin
   if not InitSSLInterface then
@@ -109,6 +144,11 @@ begin
   X509_check_host:=TX509CheckHost(CryptoProc('X509_check_host'));
   X509_check_ip_asc:=TX509CheckIP(CryptoProc('X509_check_ip_asc'));
   X509_get_ext_by_NID:=TX509GetExtByNID(CryptoProc('X509_get_ext_by_NID'));
+  X509_get_pubkey:=TX509Ptr(CryptoProc('X509_get_pubkey'));
+  EVP_PKEY_bits:=TX509Int(GetProcedureAddress(SSLUtilHandle,'EVP_PKEY_get_bits'));
+  if not Assigned(EVP_PKEY_bits) then
+    EVP_PKEY_bits:=TX509Int(CryptoProc('EVP_PKEY_bits'));
+  EVP_PKEY_free:=TX509Free(CryptoProc('EVP_PKEY_free'));
 
   lFirst:=Generate('localhost',0,0);
   lSecond:=Generate('localhost',0,0);
@@ -140,6 +180,12 @@ begin
     X509_free(lV1);
     X509_free(lFixed);
   end;
+  lBits:=GeneratedKeyBits(0);
+  Check(lBits=2048,'default key size is 2048 bits (got '+IntToStr(lBits)+')');
+  lBits:=GeneratedKeyBits(3072);
+  Check(lBits=3072,'KeySize 3072 gives a 3072-bit key (got '+IntToStr(lBits)+')');
+  lBits:=GeneratedKeyBits(256);
+  Check(lBits=-1,'KeySize 256 raises ESSL (got '+IntToStr(lBits)+')');
   Writeln(gFailures,' failure(s)');
   Halt(gFailures);
 end.

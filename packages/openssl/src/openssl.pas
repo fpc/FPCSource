@@ -929,6 +929,8 @@ const
   SSL_FILETYPE_ASN1 = 2;
   SSL_FILETYPE_PEM = 1;
   EVP_PKEY_RSA = 6;
+  EVP_PKEY_OP_KEYGEN = 1 shl 2;
+  EVP_PKEY_CTRL_RSA_KEYGEN_BITS = $1003;
 
   // RSA
   RSA_PKCS1_PADDING      = 1;
@@ -1380,6 +1382,10 @@ var
   function EVP_PKEY_encrypt(ctx: PEVP_PKEY_CTX; out_: PByte; var outlen: csize_t; const in_: PByte; inlen: csize_t): integer;
   function EVP_PKEY_decrypt(ctx: PEVP_PKEY_CTX; out_: PByte; var outlen: csize_t; const in_: PByte; inlen: csize_t): integer;
   procedure EVP_PKEY_CTX_free(ctx: PEVP_PKEY_CTX);
+  function EVP_PKEY_CTX_new_id(id: cint; e: PENGINE): PEVP_PKEY_CTX;
+  function EVP_PKEY_keygen_init(ctx: PEVP_PKEY_CTX): cint;
+  function EVP_PKEY_CTX_ctrl(ctx: PEVP_PKEY_CTX; keytype, optype, cmd, p1: cint; p2: Pointer): cint;
+  function EVP_PKEY_keygen(ctx: PEVP_PKEY_CTX; var ppkey: PEVP_PKEY): cint;
   function EVP_PKEY_CTX_new_from_name(libctx: POSSL_LIB_CTX; const name: PAnsiChar; const propquery: PAnsiChar): PEVP_PKEY_CTX;
   function EVP_PKEY_CTX_new_from_pkey(libctx: POSSL_LIB_CTX; const pkey: PEVP_PKEY; const propquery: PAnsiChar): PEVP_PKEY_CTX;
   function EVP_VerifyFinal(ctx: pEVP_MD_CTX; sigbuf: pointer;
@@ -1936,6 +1942,10 @@ type
   TEVP_PKEY_encrypt = function(ctx: PEVP_PKEY_CTX; out_: PByte; var outlen: csize_t; const in_: PByte; inlen: csize_t): integer; cdecl;
   TEVP_PKEY_decrypt = function(ctx: PEVP_PKEY_CTX; out_: PByte; var outlen: csize_t; const in_: PByte; inlen: csize_t): integer; cdecl;
   TEVP_PKEY_CTX_free = procedure(pctx: PEVP_PKEY_CTX); cdecl;
+  TEVP_PKEY_CTX_new_id = function(id: cint; e: PENGINE): PEVP_PKEY_CTX; cdecl;
+  TEVP_PKEY_keygen_init = function(ctx: PEVP_PKEY_CTX): cint; cdecl;
+  TEVP_PKEY_CTX_ctrl = function(ctx: PEVP_PKEY_CTX; keytype, optype, cmd, p1: cint; p2: Pointer): cint; cdecl;
+  TEVP_PKEY_keygen = function(ctx: PEVP_PKEY_CTX; ppkey: PPEVP_PKEY): cint; cdecl;
   TEVP_PKEY_CTX_new_from_name = function(libctx: POSSL_LIB_CTX; const name: PAnsiChar; const propquery: PAnsiChar): PEVP_PKEY_CTX; cdecl;
   TEVP_PKEY_CTX_new_from_pkey = function(libctx: POSSL_LIB_CTX; const pkey: PEVP_PKEY; const propquery: PAnsiChar): PEVP_PKEY_CTX; cdecl;
   TEVP_VerifyFinal = function(ctx: pEVP_MD_CTX; sigbuf: pointer;
@@ -2246,6 +2256,10 @@ var
   _EVP_PKEY_encrypt: TEVP_PKEY_encrypt = nil;
   _EVP_PKEY_decrypt: TEVP_PKEY_decrypt = nil;
   _EVP_PKEY_CTX_free: TEVP_PKEY_CTX_free = nil;
+  _EVP_PKEY_CTX_new_id: TEVP_PKEY_CTX_new_id = nil;
+  _EVP_PKEY_keygen_init: TEVP_PKEY_keygen_init = nil;
+  _EVP_PKEY_CTX_ctrl: TEVP_PKEY_CTX_ctrl = nil;
+  _EVP_PKEY_keygen: TEVP_PKEY_keygen = nil;
   _EVP_PKEY_CTX_new_from_name: TEVP_PKEY_CTX_new_from_name = nil;
   _EVP_PKEY_CTX_new_from_pkey: TEVP_PKEY_CTX_new_from_pkey = nil;
   _EVP_PKEY_set1_EC_KEY: TEVP_PKEY_set1_EC_KEY = nil;
@@ -4117,6 +4131,38 @@ begin
     _EVP_PKEY_CTX_free(ctx);
 end;
 
+function EVP_PKEY_CTX_new_id(id: cint; e: PENGINE): PEVP_PKEY_CTX;
+begin
+  if InitSSLInterface and Assigned(_EVP_PKEY_CTX_new_id) then
+    Result := _EVP_PKEY_CTX_new_id(id, e)
+  else
+    Result := nil;
+end;
+
+function EVP_PKEY_keygen_init(ctx: PEVP_PKEY_CTX): cint;
+begin
+  if InitSSLInterface and Assigned(_EVP_PKEY_keygen_init) then
+    Result := _EVP_PKEY_keygen_init(ctx)
+  else
+    Result := -2;
+end;
+
+function EVP_PKEY_CTX_ctrl(ctx: PEVP_PKEY_CTX; keytype, optype, cmd, p1: cint; p2: Pointer): cint;
+begin
+  if InitSSLInterface and Assigned(_EVP_PKEY_CTX_ctrl) then
+    Result := _EVP_PKEY_CTX_ctrl(ctx, keytype, optype, cmd, p1, p2)
+  else
+    Result := -2;
+end;
+
+function EVP_PKEY_keygen(ctx: PEVP_PKEY_CTX; var ppkey: PEVP_PKEY): cint;
+begin
+  if InitSSLInterface and Assigned(_EVP_PKEY_keygen) then
+    Result := _EVP_PKEY_keygen(ctx, @ppkey)
+  else
+    Result := -2;
+end;
+
 function EVP_PKEY_CTX_new_from_name(libctx: POSSL_LIB_CTX; const name: PAnsiChar; const propquery: PAnsiChar): PEVP_PKEY_CTX;
 begin
   if InitSSLInterface and Assigned(_EVP_PKEY_CTX_new_from_name) then
@@ -5828,6 +5874,10 @@ begin
   _EVP_PKEY_encrypt := GetProcAddr(SSLUtilHandle,'EVP_PKEY_encrypt');
   _EVP_PKEY_decrypt := GetProcAddr(SSLUtilHandle,'EVP_PKEY_decrypt');
   _EVP_PKEY_CTX_free := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_free');
+  _EVP_PKEY_CTX_new_id := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_new_id');
+  _EVP_PKEY_keygen_init := GetProcAddr(SSLUtilHandle,'EVP_PKEY_keygen_init');
+  _EVP_PKEY_CTX_ctrl := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_ctrl');
+  _EVP_PKEY_keygen := GetProcAddr(SSLUtilHandle,'EVP_PKEY_keygen');
   _EVP_PKEY_CTX_new_from_name := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_new_from_name');
   _EVP_PKEY_CTX_new_from_pkey := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_new_from_pkey');
   _EVP_VerifyFinal := GetProcAddr(SSLUtilHandle,'EVP_VerifyFinal');
@@ -6309,6 +6359,10 @@ begin
       _EVP_PKEY_encrypt := nil;
       _EVP_PKEY_decrypt := nil;
       _EVP_PKEY_CTX_free := nil;
+      _EVP_PKEY_CTX_new_id := nil;
+      _EVP_PKEY_keygen_init := nil;
+      _EVP_PKEY_CTX_ctrl := nil;
+      _EVP_PKEY_keygen := nil;
       _EVP_PKEY_CTX_new_from_name := nil;
       _EVP_PKEY_CTX_new_from_pkey := nil;
       _EVP_VerifyFinal := nil;
