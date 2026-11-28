@@ -1779,7 +1779,7 @@ begin
   AssertEquals('Plain text unchanged','abc',EscapeDDText('abc'));
   AssertEquals('Backslash doubled','a\\b',EscapeDDText('a\b'));
   AssertEquals('Line feed','a\nb',EscapeDDText('a'#10'b'));
-  AssertEquals('Carriage return','a\r\nb',EscapeDDText('a'#13#10'b'));
+  AssertEquals('CR LF pair','a\r\nb',EscapeDDText('a'#13#10'b'));
 end;
 
 
@@ -1789,7 +1789,7 @@ begin
   AssertEquals('Plain text unchanged','abc',UnescapeDDText('abc'));
   AssertEquals('Backslash','a\b',UnescapeDDText('a\\b'));
   AssertEquals('Line feed','a'#10'b',UnescapeDDText('a\nb'));
-  AssertEquals('Carriage return','a'#13#10'b',UnescapeDDText('a\r\nb'));
+  AssertEquals('CR LF pair','a'#13#10'b',UnescapeDDText('a\r\nb'));
   AssertEquals('Unknown escape kept','a\xb',UnescapeDDText('a\xb'));
   AssertEquals('Trailing backslash kept','ab\',UnescapeDDText('ab\'));
   AssertEquals('Round trip',SMultiLine,UnescapeDDText(EscapeDDText(SMultiLine)));
