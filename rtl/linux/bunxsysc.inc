@@ -37,7 +37,13 @@ Function fpSigPending(var nset: TSigSet):cint;
   signals is set in SSet
 }
 begin
-  fpsigpending:=do_syscall(syscall_nr_rt_sigpending,TSysParam(@nset));
+  fpsigpending:=do_syscall(syscall_nr_rt_sigpending,TSysParam(@nset),
+{$ifdef CPUMIPS}
+                           TSysParam(16)
+{$else not CPUMIPS}
+                           TSysParam(8)
+{$endif not CPUMIPS}
+                           );
 end;
 
 function fpsigsuspend(const sigmask:TSigSet):cint;
