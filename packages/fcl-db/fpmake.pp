@@ -393,6 +393,18 @@ begin
     T.ResourceStrings:=true;
     T.Dependencies.AddUnit('fpdatadict');
 
+    T:=P.Targets.AddUnit('fpddscript.pp', DatadictOSes);
+    T.ResourceStrings:=true;
+      with T.Dependencies do
+        begin
+          AddUnit('db');
+          AddUnit('fpdatadict');
+        end;
+
+    T:=P.Targets.AddUnit('fpddjson.pp', DatadictOSes);
+    T.ResourceStrings:=true;
+    T.Dependencies.AddUnit('fpdatadict');
+
     T:=P.Targets.AddUnit('fpddcodegen.pp', DatadictOSes);
     T.ResourceStrings:=true;
       with T.Dependencies do
