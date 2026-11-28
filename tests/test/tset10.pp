@@ -4,11 +4,11 @@ program tset10;
 type
   { 13 bytes }
   t1 = set of 1000..1100;
-  { 4 bytes, not starting at a byte boundary }
+  { 4 bytes (3 on 8/16 bit CPUs), not starting at a byte boundary }
   t2 = set of 1003..1020;
   { 2 bytes }
   t3 = set of 1000..1010;
-  { 3 bytes are rounded up to 4 }
+  { 3 bytes are rounded up to 4, except on 8/16 bit CPUs }
   t4 = set of 1000..1017;
   t5 = set of 0..1100;
   te = (e0=600,e1,e2,e3=700,e4);
@@ -37,9 +37,15 @@ procedure fail(n : longint);
 
 begin
   if sizeof(t1)<>13 then fail(1);
+{$if defined(CPUINT8) or defined(CPUINT16)}
+  if sizeof(t2)<>3 then fail(2);
+  if sizeof(t3)<>2 then fail(3);
+  if sizeof(t4)<>3 then fail(4);
+{$else}
   if sizeof(t2)<>4 then fail(2);
   if sizeof(t3)<>2 then fail(3);
   if sizeof(t4)<>4 then fail(4);
+{$endif}
   if sizeof(t5)<>138 then fail(5);
 
   { constants }
