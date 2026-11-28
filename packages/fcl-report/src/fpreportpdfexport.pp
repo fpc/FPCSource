@@ -57,6 +57,7 @@ type
     procedure   DoExecute(const ARTObjects: TFPList); override;
     procedure   SetupPDFDocument; virtual;
     procedure   RenderFrame(const APage: TPDFPage; const ABand: TFPReportCustomBand; const AFrame: TFPReportFrame; const APos: TPDFCoord; const AWidth, AHeight: TFPReportUnits); virtual;
+    procedure   RenderHyperlink(const APage: TPDFPage; const AOffsetX, AOffsetY: TFPReportUnits; const AElement: TFPReportElement); virtual;
     procedure   RenderMemo(const APage: TPDFPage; const ABand: TFPReportCustomBand; const AMemo: TFPReportCustomMemo); virtual;
     procedure   RenderShape(const APage: TPDFPage; const ABand: TFPReportCustomBand; const AShape: TFPReportCustomShape); virtual;
     procedure   RenderImage(const APage: TPDFPage; const ABand: TFPReportCustomBand; const AImage: TFPReportCustomImage); virtual;
@@ -806,6 +807,7 @@ begin
       { PDF origin coordinate is Bottom-Left, and Report Layout is Top-Left }
       lPt1.Y := rband.RTLayout.Top + rband.RTLayout.Height;
       RenderFrame(pg, rband, rband.Frame, lPt1, rband.RTLayout.Width, rband.RTLayout.Height);
+      RenderHyperlink(pg, 0, 0, rband);
       for m := 0 to (rband.ChildCount - 1) do
         RenderElement(pg, rband, rband.Child[m]);
       end;
@@ -822,6 +824,7 @@ Var
   lpt : TPDFCoord;
 
 begin
+  RenderHyperlink(pg, ABand.RTLayout.Left, ABand.RTLayout.Top, el);
   if (el is TFPReportCustomMemo) then
     RenderMemo(pg, aband, TFPReportCustomMemo(el))
   else if (el is TFPReportCustomShape) then
@@ -842,6 +845,21 @@ begin
     RenderUnknownElement(C,El,72);
     end;
 end;
+
+procedure TFPReportExportPDF.RenderHyperlink(const APage: TPDFPage; const AOffsetX, AOffsetY: TFPReportUnits; const AElement: TFPReportElement);
+
+var
+  lLayout: TFPReportLayout;
+
+begin
+  if AElement.Hyperlink='' then
+    exit;
+  lLayout:=AElement.RTLayout;
+  { PDF link rectangles are positioned by their bottom-left corner }
+  APage.AddExternalLink(AOffsetX + lLayout.Left, AOffsetY + lLayout.Top + lLayout.Height,
+    lLayout.Width, lLayout.Height, AElement.Hyperlink);
+end;
+
 
 initialization
   TFPReportExportPDF.RegisterExporter;

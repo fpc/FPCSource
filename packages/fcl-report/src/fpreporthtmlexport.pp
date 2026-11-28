@@ -66,6 +66,10 @@ type
 
 Const
   seAll = [sePosition,seSize, seFrame, seBackGroundColor];
+  // Stacking order of band, element and memo text hyperlinks
+  cBandLinkZIndex = 1;
+  cElementLinkZIndex = 2;
+  cTextLinkZIndex = 3;
 
 Type
   THTMLExportOption = (heoFixedPositioning,heoInlineImage,heoUseIMGtag,heoTOCPage,heoTOCPageFrame,heoMemoAsIs,heoExternalJS);
@@ -183,6 +187,7 @@ Type
     // Various elements
     procedure RenderBand(Aband: TFPReportCustomBand); virtual;
     procedure RenderElement(ABand: TFPReportCustomBand; Element: TFPReportElement); virtual;
+    procedure RenderHyperlink(aDiv: THTMLElement; AElement: TFPReportElement; aZIndex: Integer); virtual;
     procedure RenderMemo(const ABand: TFPReportCustomBand; const AMemo: TFPReportCustomMemo); virtual;
     procedure RenderShape(const ABand: TFPReportCustomBand; const AShape: TFPReportCustomShape); virtual;
     procedure RenderImage(const ABand: TFPReportCustomBand; const AImage: TFPReportCustomImage); virtual; overload;
@@ -1049,12 +1054,30 @@ begin
       FCurrentDIV:=CreateDiv(CurrentBandDiv,FCurrentElement);
       CurrentBandDiv.AppendChild(FCurrentDIV);
       RenderElement(ABand,FCurrentElement);
+      RenderHyperlink(FCurrentDIV,FCurrentElement,cElementLinkZIndex);
       end;
+    RenderHyperlink(CurrentBandDiv,ABand,cBandLinkZIndex);
   finally
     FCurrentDiv:=Nil;
     FCurrentElement:=nil;
   end;
 end;
+
+
+procedure TFPReportExportHTML.RenderHyperlink(aDiv: THTMLElement; AElement: TFPReportElement; aZIndex: Integer);
+
+var
+  L : THTMLLinkElement;
+
+begin
+  if AElement.Hyperlink='' then
+    exit;
+  L:=FDoc.CreateLinkElement;
+  L.HRef:=AElement.Hyperlink;
+  ApplyStyle(L,Format('position: absolute; left: 0px; top: 0px; width: 100%%; height: 100%%; z-index: %d;',[aZIndex]));
+  aDiv.AppendChild(L);
+end;
+
 
 procedure TFPReportExportHTML.RenderElement(ABand : TFPReportCustomBand; Element : TFPReportElement);
 
@@ -1205,6 +1228,8 @@ begin
       else // Hope for the best...
         S:=S+Format(' font-family: "%s";',[txtblk.FontName]);
       S:=S+ColorToStyle('color',TxtBlk.FGColor);
+      if txtBlk is TFPHTTPTextBlock then
+        S:=S+Format(' z-index: %d;',[cTextLinkZIndex]);
       ApplyStyle(bDiv,S);
       if txtBlk is TFPHTTPTextBlock then
         begin

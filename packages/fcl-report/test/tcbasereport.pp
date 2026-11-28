@@ -464,6 +464,7 @@ type
     procedure TestRTObjects3;
     procedure TestRTObjects4_OneDataItem;
     procedure TestRTObjects5_TwoDataItems;
+    procedure TestRTHyperlink;
     procedure TestInternalFunction_Page;
     procedure TestInternalFunction_Page_with_text;
     procedure TestInternalFunction_RecNo;
@@ -3031,6 +3032,40 @@ begin
   {$IFDEF gdebug}
 //    writeln(Report.DebugPreparedPageAsJSON(0));
   {$ENDIF}
+end;
+
+procedure TTestCustomReport.TestRTHyperlink;
+var
+  p: TMyFPReportPage;
+  DataBand: TMyDataBand;
+  Memo: TFPReportMemo;
+  rtPage: TFPReportCustomPage;
+begin
+  SetReportData(2);
+
+  p := TMyFPReportPage.Create(Report);
+  p.Name := 'Page1';
+  p.SetupPage;
+  p.Data := Data;
+
+  DataBand := TMyDataBand.Create(p);
+  DataBand.Layout.Height := 23;
+  DataBand.Hyperlink := 'band:[element]';
+
+  Memo := TFPReportMemo.Create(DataBand);
+  Memo.Layout.Top := 5;
+  Memo.Layout.Left := 10;
+  Memo.Text := '[element]';
+  Memo.Hyperlink := 'drill:[element]';
+
+  Report.RunReport;
+  rtPage := TFPReportCustomPage(Report.RTObjects[0]);
+  AssertEquals('Two data bands', 2, rtPage.BandCount);
+  AssertEquals('Band hyperlink of record 1', 'band:Item 1', rtPage.Bands[0].Hyperlink);
+  AssertEquals('Band hyperlink of record 2', 'band:Item 2', rtPage.Bands[1].Hyperlink);
+  AssertEquals('Memo hyperlink of record 1', 'drill:Item 1', rtPage.Bands[0].Child[0].Hyperlink);
+  AssertEquals('Memo hyperlink of record 2', 'drill:Item 2', rtPage.Bands[1].Child[0].Hyperlink);
+  AssertEquals('Design hyperlink unchanged', 'drill:[element]', Memo.Hyperlink);
 end;
 
 procedure TTestCustomReport.TestInternalFunction_Page;

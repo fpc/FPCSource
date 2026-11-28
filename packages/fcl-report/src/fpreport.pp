@@ -729,6 +729,7 @@ type
     FOnBeforePrint: TFPReportBeforePrintEvent;
     FStretchMode: TFPReportStretchMode;
     FVisibleExpr: String;
+    FHyperlink: String;
     function GetReport: TFPCustomReport;
     procedure SetFrame(const AValue: TFPReportFrame);
     procedure SetLayout(const AValue: TFPReportLayout);
@@ -788,6 +789,8 @@ type
     property Frame: TFPReportFrame read FFrame write SetFrame;
     property Visible: boolean read FVisible write SetVisible;
     property VisibleExpr: String read FVisibleExpr write SetVisibleExpr;
+    // URL the element links to; [expressions] are expanded when the report runs
+    property Hyperlink: String read FHyperlink write FHyperlink;
   end;
 
 
@@ -7204,6 +7207,8 @@ begin
     Result:=TFPReportElementClass(Self.ClassType).Create(aRTParent);
     Result.Assign(self);
     Result.CreateRTLayout;
+    if FHyperlink<>'' then
+      Result.FHyperlink:=ExpandMacro(FHyperlink,False);
     end;
 end;
 
@@ -7329,7 +7334,8 @@ function TFPReportElement.Equals(AElement: TFPReportElement): boolean;
 begin
   Result := (AElement = Self) or ((AElement.ClassType = AElement.ClassType) and
     (AElement.Frame.Equals(Self.Frame)) and (AElement.Layout.Equals(Self.Layout))
-    and (AElement.Visible = Self.Visible) and (AElement.VisibleExpr = Self.VisibleExpr));
+    and (AElement.Visible = Self.Visible) and (AElement.VisibleExpr = Self.VisibleExpr)
+    and (AElement.Hyperlink = Self.Hyperlink));
 end;
 
 procedure TFPReportElement.WriteElement(AWriter: TFPReportStreamer; AOriginal: TFPReportElement);
@@ -7367,6 +7373,7 @@ begin
   end;
   AWriter.WriteBoolean('Visible', FVisible);
   AWriter.WriteString('VisibleExpr', FVisibleExpr);
+  AWriter.WriteString('Hyperlink', FHyperlink);
   AWriter.WriteString('StretchMode', StretchModeToString(StretchMode));
   DoWriteLocalProperties(AWriter, AOriginal);
 end;
@@ -7398,6 +7405,7 @@ begin
   end;
   FVisible := AReader.ReadBoolean('Visible', Visible);
   FVisibleExpr := AReader.ReadString('VisibleExpr', FVisibleExpr);
+  FHyperlink := AReader.ReadString('Hyperlink', FHyperlink);
   FStretchMode := StringToStretchMode(AReader.ReadString('StretchMode', 'smDontStretch'));
   // TODO: implement reading OnBeforePrint information
 end;
@@ -7416,6 +7424,7 @@ begin
     //FParent := E.Parent; // this is nonsense (e.g. in Destroy we need then parent used in Create)
     Visible := E.Visible;
     VisibleExpr := E.VisibleExpr;
+    Hyperlink := E.Hyperlink;
     StretchMode := E.StretchMode;
     OnBeforePrint := E.OnBeforePrint;
   end;
@@ -9497,6 +9506,8 @@ begin
   lBand := TFPReportBandClass(ClassType).Create(aRTParent);
   lBand.Assign(self);
   lBand.CreateRTLayout;
+  if FHyperlink<>'' then
+    lBand.FHyperlink:=ExpandMacro(FHyperlink,False);
   Result := lBand;
   PrepareObjects(lBand);
 end;

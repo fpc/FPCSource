@@ -148,6 +148,7 @@ type
     procedure TestWriteDiff2;
     procedure TestRead1;
     procedure TestRead2;
+    procedure TestHyperlink;
   end;
 
 
@@ -1397,6 +1398,21 @@ begin
   AssertEquals('Failed on 1', True, FE.Layout.Equals(F2.Layout));
   AssertEquals('Failed on 2', False, FE.Frame.Equals(F2.Frame));
   AssertEquals('Failed on 3', False, FE.Equals(F2));
+end;
+
+procedure TTestReportElementDOM.TestHyperlink;
+begin
+  FillFE;
+  FE.Hyperlink:='drill:id=[ID]';
+  FE.WriteElement(FRD, nil);
+  AssertEquals('Hyperlink written', 'drill:id=[ID]', FRD.ReadString('Hyperlink', ''));
+  F2.ReadElement(FRD);
+  AssertEquals('Hyperlink read', 'drill:id=[ID]', F2.Hyperlink);
+  AssertTrue('Elements with same hyperlink are equal', FE.Equals(F2));
+  F2.Hyperlink:='';
+  AssertFalse('Elements with different hyperlink differ', FE.Equals(F2));
+  F2.Assign(FE);
+  AssertEquals('Hyperlink assigned', 'drill:id=[ID]', F2.Hyperlink);
 end;
 
 
