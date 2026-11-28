@@ -125,7 +125,10 @@ Type
     function PeerNameHash: cardinal;
     function PeerSubject : String;
     Function PeerIssuer : String;
+    // Serial number of the peer certificate; -1 without peer certificate or when it does not fit in an Integer
     Function PeerSerialNo : Integer;
+    // Serial number of the peer certificate as upper case hexadecimal digits; '' without peer certificate
+    Function PeerSerialNoHex : String;
     // Raw digest of the peer certificate with digest algorithm name; '' without peer certificate or when the digest is unavailable
     Function PeerFingerprint(const name: string = 'MD5') : String;
     Function CertInfo : String;
@@ -1048,6 +1051,29 @@ begin
   try
     SN:=X509GetSerialNumber(C);
     Result:=Asn1IntegerGet(SN);
+  finally
+    X509Free(C);
+  end;
+end;
+
+Function TSSL.PeerSerialNoHex: String;
+var
+  C : PX509;
+  B : PBIO;
+
+begin
+  Result:='';
+  C:=PeerCertificate;
+  if (C=Nil) then
+    exit;
+  try
+    B:=BioNew(BioSMem);
+    if B=Nil then
+      exit;
+    if i2aAsn1Integer(B,X509GetSerialNumber(C))>0 then
+      Result:=BioToString(B,True)
+    else
+      BioFreeAll(B);
   finally
     X509Free(C);
   end;

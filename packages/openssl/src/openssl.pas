@@ -1263,7 +1263,10 @@ var
   function Asn1UtctimeNew: PASN1_UTCTIME;
   procedure Asn1UtctimeFree(a: PASN1_UTCTIME);
   function Asn1IntegerSet(a: PASN1_INTEGER; v: integer): integer;
+  // Value of a; -1 when it does not fit in an Integer, on error, or when it is -1
   function Asn1IntegerGet(a: PASN1_INTEGER): integer;
+  // Writes a as hexadecimal digits to bp; the number of characters written, or -1
+  function i2aAsn1Integer(bp: PBIO; a: PASN1_INTEGER): cInt;
   function i2dX509bio(b: PBIO; x: PX509): cInt;
   function i2dPrivateKeyBio(b: PBIO; pkey: PEVP_PKEY): cInt;
   function d2iX509bio(b:PBIO; x:PX509):  PX509;
@@ -1841,7 +1844,8 @@ type
   TAsn1UtctimePrint = Function(b : PBio;a: PASN1_UTCTIME) : cint; cdecl;
   TAsn1UtctimeFree = procedure(a: PASN1_UTCTIME); cdecl;
   TAsn1IntegerSet = function(a: PASN1_INTEGER; v: integer): integer; cdecl;
-  TAsn1IntegerGet = function(a: PASN1_INTEGER): integer; cdecl;
+  TAsn1IntegerGet = function(a: PASN1_INTEGER): clong; cdecl;
+  Ti2aAsn1Integer = function(bp: PBIO; a: PASN1_INTEGER): cInt; cdecl;
   Ti2dX509bio = function(b: PBIO; x: PX509): cInt; cdecl;
   Td2iX509bio = function(b:PBIO;  x:PX509):   PX509; cdecl;
   TPEMReadBioX509 = function(b:PBIO; x:PSslPtr; callback:PFunction; cb_arg:SslPtr): PX509; cdecl;
@@ -2142,6 +2146,7 @@ var
   _Asn1UtctimeFree: TAsn1UtctimeFree = nil;
   _Asn1IntegerSet: TAsn1IntegerSet = nil;
   _Asn1IntegerGet: TAsn1IntegerGet = nil;
+  _i2aAsn1Integer: Ti2aAsn1Integer = nil;
   _i2dX509bio: Ti2dX509bio = nil;
   _d2iX509bio: Td2iX509bio = nil;
   _PEMReadBioX509: TPEMReadBioX509 = nil;
@@ -3409,11 +3414,28 @@ begin
 end;
 
 function Asn1IntegerGet(a: PASN1_INTEGER): integer;
+
+var
+  lValue: clong;
+
 begin
+  Result := 0;
   if InitSSLInterface and Assigned(_Asn1IntegerGet) then
-    Result := _Asn1IntegerGet(a)
+    begin
+    lValue := _Asn1IntegerGet(a);
+    if (lValue >= Low(Integer)) and (lValue <= High(Integer)) then
+      Result := lValue
+    else
+      Result := -1;
+    end;
+end;
+
+function i2aAsn1Integer(bp: PBIO; a: PASN1_INTEGER): cInt;
+begin
+  if InitSSLInterface and Assigned(_i2aAsn1Integer) then
+    Result := _i2aAsn1Integer(bp, a)
   else
-    Result := 0;
+    Result := -1;
 end;
 
 function X509GmtimeAdj(s: PASN1_UTCTIME; adj: cLong): PASN1_UTCTIME;
@@ -5771,6 +5793,7 @@ begin
   _Asn1UtctimeFree := GetProcAddr(SSLUtilHandle, 'ASN1_UTCTIME_free');
   _Asn1IntegerSet := GetProcAddr(SSLUtilHandle, 'ASN1_INTEGER_set');
   _Asn1IntegerGet := GetProcAddr(SSLUtilHandle, 'ASN1_INTEGER_get');
+  _i2aAsn1Integer := GetProcAddr(SSLUtilHandle, 'i2a_ASN1_INTEGER');
   _i2dX509bio := GetProcAddr(SSLUtilHandle, 'i2d_X509_bio');
   _d2iX509bio := GetProcAddr(SSLUtilHandle, 'd2i_X509_bio');
   _PEMReadBioX509 := GetProcAddr(SSLUtilHandle, 'PEM_read_bio_X509');
@@ -6287,6 +6310,7 @@ begin
   _Asn1UtctimeFree := nil;
   _Asn1IntegerSet:= nil;
   _Asn1IntegerGet:= nil;
+  _i2aAsn1Integer:= nil;
   _i2dX509bio := nil;
   _d2iX509bio := nil;
   _PEMReadBioX509 := nil;
