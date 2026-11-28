@@ -173,6 +173,7 @@ Resourcestring
   SErrCertExtension = 'Failed to add certificate extension %s';
   SErrCertSign = 'Failed to sign the certificate';
   SErrKeyGen = 'Failed to generate an RSA key of %d bits';
+  SErrCertTime = 'Failed to set the certificate validity period';
 
 
 Function BioToString(B : PBIO; FreeBIO : Boolean = False) : AnsiString;
@@ -276,20 +277,41 @@ begin
   x509SetIssuerName(x,ND);
 end;
 
+// ASN.1 time string for local time aLocal in UTC: UTCTime for 1950-2049, GeneralizedTime otherwise (RFC 5280)
+function CertTimeString(aLocal: TDateTime): AnsiString;
+
+var
+  lUTC: TDateTime;
+  lYear: Word;
+
+begin
+  lUTC:=LocalTimeToUniversal(aLocal);
+  lYear:=YearOf(lUTC);
+  if (lYear>=1950) and (lYear<=2049) then
+    Result:=FormatDateTime('yymmddhhnnss"Z"',lUTC)
+  else
+    Result:=FormatDateTime('yyyymmddhhnnss"Z"',lUTC);
+end;
+
+
 Procedure TOpenSSLX509Certificate.SetTimes(x : PX509);
 
 var
-  Utc : PASN1_UTCTIME;
+  lTime : PASN1_TIME;
 
 begin
-  Utc:=Asn1UtctimeNew;
+  lTime:=PASN1_TIME(Asn1UtctimeNew);
+  if lTime=nil then
+    raise ESSL.Create(SErrCertTime);
   try
-    ASN1UtcTimeSetString(Utc,PAnsiChar(FormatDateTime('YYMMDDHHNNSS"Z"',ValidFrom)));
-    X509SetNotBefore(x, Utc);
-    ASN1UtcTimeSetString(Utc,PAnsiChar(FormatDateTime('YYMMDDHHNNSS"Z"',ValidTo)));
-    X509SetNotAfter(x,Utc);
+    if (ASN1TimeSetString(lTime,PAnsiChar(CertTimeString(ValidFrom)))<>1)
+       or (X509SetNotBefore(x,lTime)<>1) then
+      raise ESSL.Create(SErrCertTime);
+    if (ASN1TimeSetString(lTime,PAnsiChar(CertTimeString(ValidTo)))<>1)
+       or (X509SetNotAfter(x,lTime)<>1) then
+      raise ESSL.Create(SErrCertTime);
   finally
-    Asn1UtctimeFree(Utc);
+    Asn1UtctimeFree(PASN1_UTCTIME(lTime));
   end;
 end;
 

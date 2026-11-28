@@ -1258,6 +1258,8 @@ var
   function Asn1StringTypeNew(aType : cint): PASN1_STRING;
   Function Asn1UtctimePrint(b : PBio; a: PASN1_UTCTIME) : integer;
   Function ASN1UtcTimeSetString(t : PASN1_UTCTIME; s : PAnsichar) : cint;
+  // Sets t from YYMMDDHHMMSSZ (UTCTime) or YYYYMMDDHHMMSSZ (GeneralizedTime); the type of t follows the format
+  Function ASN1TimeSetString(t : PASN1_TIME; s : PAnsichar) : cint;
   function Asn1UtctimeNew: PASN1_UTCTIME;
   procedure Asn1UtctimeFree(a: PASN1_UTCTIME);
   function Asn1IntegerSet(a: PASN1_INTEGER; v: integer): integer;
@@ -1835,6 +1837,7 @@ type
   TPKCS12free = procedure(p12: SslPtr); cdecl;
   TAsn1StringTypeNew = function(aype : cint): SSlPtr; cdecl;
   TAsn1UtcTimeSetString = function(t : PASN1_UTCTIME; S : PAnsiChar): cint; cdecl;
+  TAsn1TimeSetString = function(t : PASN1_TIME; S : PAnsiChar): cint; cdecl;
   TAsn1UtctimePrint = Function(b : PBio;a: PASN1_UTCTIME) : cint; cdecl;
   TAsn1UtctimeFree = procedure(a: PASN1_UTCTIME); cdecl;
   TAsn1IntegerSet = function(a: PASN1_INTEGER; v: integer): integer; cdecl;
@@ -2134,6 +2137,7 @@ var
   _PKCS12free: TPKCS12free = nil;
   _Asn1StringTypeNew: TAsn1StringTypeNew = nil;
   _Asn1UtctimeSetString : TAsn1UtctimeSetString = Nil;
+  _Asn1TimeSetString : TAsn1TimeSetString = Nil;
   _Asn1UtctimePrint: TAsn1UtctimePrint = nil;
   _Asn1UtctimeFree: TAsn1UtctimeFree = nil;
   _Asn1IntegerSet: TAsn1IntegerSet = nil;
@@ -3384,6 +3388,14 @@ function ASN1UtcTimeSetString(t: PASN1_UTCTIME; s: PAnsichar): cint;
 begin
   if InitSSLInterface and Assigned(_Asn1UtctimeSetString) then
     Result:=_Asn1UtctimeSetString(t,s)
+  else
+    Result:=0;
+end;
+
+function ASN1TimeSetString(t: PASN1_TIME; s: PAnsichar): cint;
+begin
+  if InitSSLInterface and Assigned(_Asn1TimeSetString) then
+    Result:=_Asn1TimeSetString(t,s)
   else
     Result:=0;
 end;
@@ -5753,6 +5765,7 @@ begin
   _PKCS12parse := GetProcAddr(SSLUtilHandle, 'PKCS12_parse');
   _PKCS12free := GetProcAddr(SSLUtilHandle, 'PKCS12_free');
   _Asn1UtctimeSetString := GetProcAddr(SSLUtilHandle, 'ASN1_UTCTIME_set_string');
+  _Asn1TimeSetString := GetProcAddr(SSLUtilHandle, 'ASN1_TIME_set_string');
   _Asn1StringTypeNew := GetProcAddr(SSLUtilHandle, 'ASN1_STRING_type_new');
   _Asn1UtctimePrint := GetProcAddr(SSLUtilHandle, 'ASN1_UTCTIME_print');
   _Asn1UtctimeFree := GetProcAddr(SSLUtilHandle, 'ASN1_UTCTIME_free');
@@ -6268,6 +6281,7 @@ begin
   _PKCS12parse := nil;
   _PKCS12free := nil;
   _Asn1UtctimeSetString := nil;
+  _Asn1TimeSetString := nil;
   _Asn1StringTypeNew := nil;
   _Asn1UtctimePrint := nil;
   _Asn1UtctimeFree := nil;

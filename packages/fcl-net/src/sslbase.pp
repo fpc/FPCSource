@@ -116,9 +116,9 @@ Type
     Property CommonName : string Read FCommonName Write FCommonName;
     Property Organization : String Read FOrganization Write FOrganization;
     Property KeySize : Integer Read GetKeySize Write FKeySize;
-    // Valid from. Default today -1;
+    // Start of validity in local time. Default today -1;
     Property ValidFrom : TDateTime Read GetValidFrom Write FValidFrom;
-    // Valid To. Default today + 31;
+    // End of validity in local time. Default today + 31;
     Property ValidTo : TDateTime Read GetValidTo Write FValidTo;
     // X.509 version: 1 or 3. Default 3; extensions such as subjectAltName need version 3.
     Property Version : Integer Read GetVersion Write FVersion;

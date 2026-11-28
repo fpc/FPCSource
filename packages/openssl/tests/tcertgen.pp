@@ -1,6 +1,7 @@
 { TOpenSSLX509Certificate.CreateCertificateAndKey: X.509 version 3 signed with SHA-256, random or given serial,
   subjectAltName for the host name, basicConstraints and keyUsage; version 1 without extensions; the key size,
-  and ESSL for a key size OpenSSL refuses. Exit code is the number of failed checks. }
+  ESSL for a key size OpenSSL refuses; validity in UTC, as GeneralizedTime from 2050.
+  Exit code is the number of failed checks. }
 program tcertgen;
 
 {$mode objfpc}{$H+}
@@ -21,6 +22,12 @@ type
   TX509CheckHost = function(x: Pointer; chk: PAnsiChar; chklen: csize_t; flags: cuint; peername: PPAnsiChar): cint; cdecl;
   TX509CheckIP = function(x: Pointer; address: PAnsiChar; flags: cuint): cint; cdecl;
   TX509GetExtByNID = function(x: Pointer; nid, lastpos: cint): cint; cdecl;
+  TTm = record
+    tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst: cint;
+    tm_gmtoff: clong;
+    tm_zone: PAnsiChar;
+  end;
+  TAsn1TimeToTm = function(s: Pointer; var tm: TTm): cint; cdecl;
 
 var
   gFailures: Integer;
@@ -36,6 +43,10 @@ var
   X509_get_pubkey: TX509Ptr;
   EVP_PKEY_bits: TX509Int;
   EVP_PKEY_free: TX509Free;
+  X509_get0_notBefore: TX509Ptr;
+  X509_get0_notAfter: TX509Ptr;
+  ASN1_TIME_to_tm: TAsn1TimeToTm;
+  ASN1_STRING_type: TX509Int;
 
 
 // Records the outcome of one check
@@ -124,6 +135,54 @@ begin
 end;
 
 
+// Checks that aTime holds local time aLocal as UTC, encoded as UTCTime (type 23) or GeneralizedTime (type 24)
+procedure CheckTime(aTime: Pointer; aLocal: TDateTime; aType: cint; const aName: String);
+
+var
+  lTm: TTm;
+  lExpected, lGot: TDateTime;
+
+begin
+  FillChar(lTm,SizeOf(lTm),0);
+  Check(ASN1_TIME_to_tm(aTime,lTm)=1,aName+' decodes');
+  lGot:=EncodeDate(lTm.tm_year+1900,lTm.tm_mon+1,lTm.tm_mday)+EncodeTime(lTm.tm_hour,lTm.tm_min,lTm.tm_sec,0);
+  lExpected:=LocalTimeToUniversal(aLocal);
+  Check(Abs(lGot-lExpected)<1/86400,aName+' is '+FormatDateTime('yyyy-mm-dd hh:nn:ss',lExpected)+' UTC (got '
+        +FormatDateTime('yyyy-mm-dd hh:nn:ss',lGot)+')');
+  Check(ASN1_STRING_type(aTime)=aType,aName+' has ASN.1 type '+IntToStr(aType)+' (got '
+        +IntToStr(ASN1_STRING_type(aTime))+')');
+end;
+
+
+// Generates a certificate valid from aFrom to aTo (local time) and checks its validity period
+procedure CheckValidity(aFrom, aTo: TDateTime);
+
+var
+  lGen: TOpenSSLX509Certificate;
+  lCertAndKey: TCertAndKey;
+  lData: PByte;
+  lCert: Pointer;
+
+begin
+  lGen:=TOpenSSLX509Certificate.Create;
+  try
+    lGen.ValidFrom:=aFrom;
+    lGen.ValidTo:=aTo;
+    lCertAndKey:=lGen.CreateCertificateAndKey;
+  finally
+    lGen.Free;
+  end;
+  lData:=PByte(lCertAndKey.Certificate);
+  lCert:=d2i_X509(nil,@lData,Length(lCertAndKey.Certificate));
+  try
+    CheckTime(X509_get0_notBefore(lCert),aFrom,23,'notBefore in 2030');
+    CheckTime(X509_get0_notAfter(lCert),aTo,24,'notAfter in 2055');
+  finally
+    X509_free(lCert);
+  end;
+end;
+
+
 var
   lFirst, lSecond, lIP, lV1, lFixed: Pointer;
   lName: AnsiString;
@@ -149,6 +208,10 @@ begin
   if not Assigned(EVP_PKEY_bits) then
     EVP_PKEY_bits:=TX509Int(CryptoProc('EVP_PKEY_bits'));
   EVP_PKEY_free:=TX509Free(CryptoProc('EVP_PKEY_free'));
+  X509_get0_notBefore:=TX509Ptr(CryptoProc('X509_get0_notBefore'));
+  X509_get0_notAfter:=TX509Ptr(CryptoProc('X509_get0_notAfter'));
+  ASN1_TIME_to_tm:=TAsn1TimeToTm(CryptoProc('ASN1_TIME_to_tm'));
+  ASN1_STRING_type:=TX509Int(CryptoProc('ASN1_STRING_type'));
 
   lFirst:=Generate('localhost',0,0);
   lSecond:=Generate('localhost',0,0);
@@ -186,6 +249,7 @@ begin
   Check(lBits=3072,'KeySize 3072 gives a 3072-bit key (got '+IntToStr(lBits)+')');
   lBits:=GeneratedKeyBits(256);
   Check(lBits=-1,'KeySize 256 raises ESSL (got '+IntToStr(lBits)+')');
+  CheckValidity(EncodeDate(2030,6,1)+EncodeTime(12,0,0,0),EncodeDate(2055,1,1)+EncodeTime(8,30,0,0));
   Writeln(gFailures,' failure(s)');
   Halt(gFailures);
 end.
