@@ -18793,7 +18793,7 @@
     ops     : 4;
     optypes : (ot_ymmreg,ot_ymmreg,ot_ymmrm,ot_immediate or ot_bits8);
     code    : #232#241#242#244#250#1#68#61#80#23;
-    flags   : [if_avx512,if_tfv]
+    flags   : [if_clmul,if_avx,if_tfv]
   ),
   (
     opcode  : A_VPCLMULQDQ;
@@ -18814,7 +18814,7 @@
     ops     : 3;
     optypes : (ot_ymmreg,ot_ymmreg,ot_ymmrm,ot_none);
     code    : #232#241#242#244#250#1#68#61#80#1#0;
-    flags   : [if_avx512,if_tfv]
+    flags   : [if_clmul,if_avx,if_tfv]
   ),
   (
     opcode  : A_VPCLMULLQLQDQ;
@@ -18835,7 +18835,7 @@
     ops     : 3;
     optypes : (ot_ymmreg,ot_ymmreg,ot_ymmrm,ot_none);
     code    : #232#241#242#244#250#1#68#61#80#1#1;
-    flags   : [if_avx512,if_tfv]
+    flags   : [if_clmul,if_avx,if_tfv]
   ),
   (
     opcode  : A_VPCLMULHQLQDQ;
@@ -18856,7 +18856,7 @@
     ops     : 3;
     optypes : (ot_ymmreg,ot_ymmreg,ot_ymmrm,ot_none);
     code    : #232#241#242#244#250#1#68#61#80#1#16;
-    flags   : [if_avx512,if_tfv]
+    flags   : [if_clmul,if_avx,if_tfv]
   ),
   (
     opcode  : A_VPCLMULLQHQDQ;
@@ -18877,7 +18877,7 @@
     ops     : 3;
     optypes : (ot_ymmreg,ot_ymmreg,ot_ymmrm,ot_none);
     code    : #232#241#242#244#250#1#68#61#80#1#17;
-    flags   : [if_avx512,if_tfv]
+    flags   : [if_clmul,if_avx,if_tfv]
   ),
   (
     opcode  : A_VPCLMULHQHQDQ;
