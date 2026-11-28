@@ -6276,6 +6276,15 @@ begin
   end;
 end;
 
+// Add AStatement with ATerminator to ASQL, unless AStatement is empty.
+procedure DDAddStatementLine(ASQL : TStrings; const AStatement : String; ATerminator : Char);
+
+begin
+  if Trim(AStatement)<>'' then
+    ASQL.Add(AStatement+ATerminator);
+end;
+
+
 procedure TFPDDSQLEngine.CreateTableSQLStrings(SQL: TStrings);
 
 Var
@@ -6305,9 +6314,9 @@ begin
       CreateCreateSQLStrings(KF,SQL);
       FixupStatement(SQL,True);
       For I:=0 to TableDef.CheckConstraints.Count-1 do
-        SQL.Add(CreateCheckConstraintSQL(TableDef.CheckConstraints[I])+TerminatorChar);
+        DDAddStatementLine(SQL,CreateCheckConstraintSQL(TableDef.CheckConstraints[I]),TerminatorChar);
       For I:=0 to TableDef.UniqueConstraints.Count-1 do
-        SQL.Add(CreateUniqueConstraintSQL(TableDef.UniqueConstraints[I])+TerminatorChar);
+        DDAddStatementLine(SQL,CreateUniqueConstraintSQL(TableDef.UniqueConstraints[I]),TerminatorChar);
       L.Text:=CreateIndexesSQL(TableDef.Indexes);
       If (L.Count>0) then
         begin
@@ -6371,7 +6380,7 @@ Var
 begin
   For I:=0 to Indexes.Count-1 do
     if not DDIsConstraintIndex(Indexes[i]) then
-      SQL.Add(CreateIndexSQL(Indexes[i])+TerminatorChar);
+      DDAddStatementLine(SQL,CreateIndexSQL(Indexes[i]),TerminatorChar);
 end;
 
 procedure TFPDDSQLEngine.CreateForeignKeysSQLStrings(
@@ -6382,7 +6391,7 @@ Var
 
 begin
   For I:=0 to ForeignKeys.Count-1 do
-    SQL.Add(CreateForeignKeySQL(ForeignKeys[i])+TerminatorChar);
+    DDAddStatementLine(SQL,CreateForeignKeySQL(ForeignKeys[i]),TerminatorChar);
 end;
 
 procedure TFPDDSQLEngine.CreateSequencesSQLStrings(Sequences: TFPDDSequenceList;
@@ -6393,7 +6402,7 @@ Var
 
 begin
   For I:=0 to Sequences.Count-1 do
-    SQL.Add(CreateSequenceSQL(Sequences[i])+TerminatorChar);
+    DDAddStatementLine(SQL,CreateSequenceSQL(Sequences[i]),TerminatorChar);
 end;
 
 procedure TFPDDSQLEngine.CreateDomainsSQLStrings(Domains: TFPDDDomainList;
@@ -6404,7 +6413,7 @@ Var
 
 begin
   For I:=0 to Domains.Count-1 do
-    SQL.Add(CreateDomainSQL(Domains[i])+TerminatorChar);
+    DDAddStatementLine(SQL,CreateDomainSQL(Domains[i]),TerminatorChar);
 end;
 
 { ---------------------------------------------------------------------

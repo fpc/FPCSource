@@ -31,6 +31,15 @@ type
     function GetSupportsSchemas : Boolean; override;
   end;
 
+  { TTestNoCheckSQLEngine }
+
+  // ANSI engine that generates nothing for check constraints and foreign keys.
+  TTestNoCheckSQLEngine = class(TFPDDSQLEngine)
+  public
+    function CreateCheckConstraintSQL(ACheck : TDDCheckConstraintDef) : String; override;
+    function CreateForeignKeySQL(ForeignKey : TDDForeignKeyDef) : String; override;
+  end;
+
   { TTestDDSQLGen }
 
   TTestDDSQLGen = class(TTestCase)
@@ -52,6 +61,7 @@ type
     procedure TestCreateTableReserved;
     procedure TestCreateTemporaryTable;
     procedure TestCreateTableSQLStrings;
+    procedure TestSQLStringsSkipEmpty;
     procedure TestFieldTypes;
     procedure TestIdentity;
     procedure TestIdentityUnsupported;
@@ -143,6 +153,20 @@ function TTestPlainSQLEngine.GetSupportsSchemas: Boolean;
 
 begin
   Result:=False;
+end;
+
+
+function TTestNoCheckSQLEngine.CreateCheckConstraintSQL(ACheck: TDDCheckConstraintDef): String;
+
+begin
+  Result:='';
+end;
+
+
+function TTestNoCheckSQLEngine.CreateForeignKeySQL(ForeignKey: TDDForeignKeyDef): String;
+
+begin
+  Result:='';
 end;
 
 
@@ -308,6 +332,42 @@ begin
     '  ID INT'+LineEnding+
     ') ON COMMIT PRESERVE ROWS;'+LineEnding,
     FEngine.CreateTableSQL);
+end;
+
+
+procedure TTestDDSQLGen.TestSQLStringsSkipEmpty;
+
+var
+  lTD : TDDTableDef;
+  lSQL : TStringList;
+  lEngine : TTestNoCheckSQLEngine;
+  lIndex : Integer;
+
+begin
+  lTD:=AddTable('T');
+  AddField(lTD,'ID',ftInteger,0,0,True);
+  lTD.CheckConstraints.AddCheckConstraint('CK_T').Expression:='ID > 0';
+  with lTD.ForeignKeys.AddForeignKey('FK_T') do
+    begin
+    KeyFields:='ID';
+    ReferencesTable:='T';
+    ReferencedFields:='ID';
+    end;
+  lEngine:=TTestNoCheckSQLEngine.Create;
+  lSQL:=TStringList.Create;
+  try
+    lEngine.TableDef:=lTD;
+    lEngine.CreateTableSQLStrings(lSQL);
+    for lIndex:=0 to lSQL.Count-1 do
+      AssertTrue('No lone terminator line: '+lSQL.Text,Trim(lSQL[lIndex])<>';');
+    AssertTrue('Table is created',Pos('CREATE TABLE',lSQL.Text)>0);
+    lSQL.Clear;
+    lEngine.CreateForeignKeysSQLStrings(lTD.ForeignKeys,lSQL);
+    AssertEquals('Empty foreign keys add no line',0,lSQL.Count);
+  finally
+    lSQL.Free;
+    lEngine.Free;
+  end;
 end;
 
 
