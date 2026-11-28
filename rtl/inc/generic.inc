@@ -3592,6 +3592,13 @@ function fpc_PopCnt_qword(AValue : QWord): QWord;[Public,Alias:'FPC_POPCNT_QWORD
   end;
 {$endif}
 
+{$ifdef FPC_HAS_TYPES_INT128_AND_UINT128}
+function fpc_PopCnt_uint128(AValue : UInt128): UInt128;[Public,Alias:'FPC_POPCNT_UINT128'];compilerproc;
+  begin
+    Result:=PopCnt(lo(AValue))+PopCnt(hi(AValue))
+  end;
+{$endif FPC_HAS_TYPES_INT128_AND_UINT128}
+
 {$if not defined(VER3_2) and not defined(CPUJVM)}
 {$push}
 {$R-,Q-}

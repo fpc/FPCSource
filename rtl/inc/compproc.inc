@@ -730,6 +730,9 @@ function fpc_popcnt_byte(AValue : Byte): Byte;compilerproc;
 function fpc_popcnt_word(AValue : Word): Word;compilerproc;
 function fpc_popcnt_dword(AValue : DWord): DWord;compilerproc;
 function fpc_popcnt_qword(AValue : QWord): QWord;compilerproc;
+{$ifdef FPC_HAS_TYPES_INT128_AND_UINT128}
+function fpc_popcnt_uint128(AValue : UInt128): UInt128;compilerproc;
+{$endif FPC_HAS_TYPES_INT128_AND_UINT128}
 
 {$if not defined(VER3_2) and not defined(CPUJVM)}
 function fpc_atomic_inc_8(var Target: shortint): shortint;compilerproc;

@@ -5580,6 +5580,7 @@ implementation
            u16bit: suffix:='word';
            u32bit: suffix:='dword';
            u64bit: suffix:='qword';
+           u128bit: suffix:='uint128';
          else
            internalerror(2012082601);
          end;

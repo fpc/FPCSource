@@ -1377,6 +1377,9 @@ function PopCnt(Const AValue: Byte): Byte;[internproc:fpc_in_popcnt_x];
 function PopCnt(Const AValue: Word): Word;[internproc:fpc_in_popcnt_x];
 function PopCnt(Const AValue : DWord): DWord;[internproc:fpc_in_popcnt_x];
 function PopCnt(Const AValue : QWord): QWord;[internproc:fpc_in_popcnt_x];
+{$ifdef FPC_HAS_TYPES_INT128_AND_UINT128}
+function PopCnt(Const AValue : UInt128): UInt128;[internproc:fpc_in_popcnt_x];
+{$endif FPC_HAS_TYPES_INT128_AND_UINT128}
 
 {$ifndef FPUNONE}
 { float math routines }
