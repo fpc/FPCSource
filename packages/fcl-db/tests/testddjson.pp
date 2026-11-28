@@ -172,6 +172,7 @@ begin
     WithGrantOption:=True;
     end;
   FExpected.Triggers[0].Events:=[teInsert,teUpdate,teDelete];
+  FExpected.Sequences[0].CurrentValue:=Int64(8000000000);
   FStreamer.StringToDictionary(FStreamer.DictionaryToString(FExpected),FActual);
   lComparer:=TDDDictionaryComparer.Create;
   try

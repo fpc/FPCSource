@@ -1905,6 +1905,7 @@ begin
   lSeq.StartValue:=Int64(9000000000);
   lSeq.Increment:=7;
   lSeq.MinValue:=-Int64(9000000000);
+  lSeq.CurrentValue:=Int64(8000000000);
   DD.SaveToFile(FFileName,False);
   lLoaded:=TFPDataDictionary.Create;
   try
@@ -1913,6 +1914,7 @@ begin
     AssertEquals('Start value',Int64(9000000000),lSeq.StartValue);
     AssertEquals('Increment',7,lSeq.Increment);
     AssertEquals('Min value',-Int64(9000000000),lSeq.MinValue);
+    AssertEquals('Current value',Int64(8000000000),lSeq.CurrentValue);
   finally
     lLoaded.Free;
   end;

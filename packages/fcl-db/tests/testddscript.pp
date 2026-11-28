@@ -23,6 +23,14 @@ type
     function GetNeedsSetTerm : Boolean; override;
   end;
 
+  { TTestTableExtraEngine }
+
+  // SET TERM engine that adds a DDL and a procedural statement after every table.
+  TTestTableExtraEngine = class(TTestSetTermEngine)
+  public
+    procedure CreateTableExtraSQLStrings(ATable : TDDTableDef; ADDL, AProcedural : TStrings); override;
+  end;
+
   { TTestDDScript }
 
   TTestDDScript = class(TTestCase)
@@ -49,6 +57,7 @@ type
     procedure TestConstraintIndexSkipped;
     procedure TestIdentitySequenceSkipped;
     procedure TestSequenceValues;
+    procedure TestTableExtraStatements;
     procedure TestTerminators;
     procedure TestEngineTerminatorOption;
     procedure TestSetTerm;
@@ -76,6 +85,14 @@ function TTestSetTermEngine.GetNeedsSetTerm: Boolean;
 
 begin
   Result:=True;
+end;
+
+
+procedure TTestTableExtraEngine.CreateTableExtraSQLStrings(ATable: TDDTableDef; ADDL, AProcedural: TStrings);
+
+begin
+  ADDL.Add('CREATE SEQUENCE '+ATable.TableName+'_seq');
+  AProcedural.Add('CREATE TRIGGER '+ATable.TableName+'_bi'+LineEnding+'BEGIN END');
 end;
 
 
@@ -385,12 +402,62 @@ end;
 procedure TTestDDScript.TestSequenceValues;
 
 begin
-  FDD.Sequences.AddSequence('s').StartValue:=42;
+  with FDD.Sequences.AddSequence('s') do
+    begin
+    StartValue:=1;
+    CurrentValue:=42;
+    end;
+  FDD.Sequences.AddSequence('unused').StartValue:=10;
   FBuilder.CreateStatements(FList);
   AssertEquals('No restart by default',-1,IndexOfStart('ALTER SEQUENCE'));
   FBuilder.Options:=FBuilder.Options+[soSequenceValues];
   FBuilder.CreateStatements(FList);
-  AssertEquals('Restart value last','ALTER SEQUENCE s RESTART WITH 42',FList[FList.Count-1]);
+  AssertEquals('Restart value last, from the current value','ALTER SEQUENCE s RESTART WITH 42',FList[FList.Count-1]);
+  AssertEquals('No restart without a current value',-1,IndexOfStart('ALTER SEQUENCE unused'));
+end;
+
+
+procedure TTestDDScript.TestTableExtraStatements;
+
+var
+  lEngine : TTestTableExtraEngine;
+  lScript : TStringList;
+
+begin
+  FDD.Tables.AddTable('t').AddField('a').FieldType:=ftInteger;
+  FDD.Tables.AddTable('u').AddField('b').FieldType:=ftInteger;
+  lEngine:=TTestTableExtraEngine.Create;
+  lScript:=TStringList.Create;
+  try
+    FBuilder.Engine:=lEngine;
+    FBuilder.CreateStatements(FList);
+    AssertEquals('Table, its DDL and its procedural statement, per table',6,FList.Count);
+    AssertEquals('Extra DDL after its table','CREATE SEQUENCE t_seq',FList[1]);
+    AssertEquals('Procedural statement after the DDL','CREATE TRIGGER t_bi'+LineEnding+'BEGIN END',FList[2]);
+    AssertEquals('Next table after the extra statements','CREATE SEQUENCE u_seq',FList[4]);
+    FBuilder.CreateScript(lScript);
+    AssertEquals('Procedural statements in SET TERM blocks',
+      'CREATE TABLE t ('+LineEnding+
+      '  a INT'+LineEnding+
+      ');'+LineEnding+
+      'CREATE SEQUENCE t_seq;'+LineEnding+
+      'SET TERM ^ ;'+LineEnding+
+      'CREATE TRIGGER t_bi'+LineEnding+
+      'BEGIN END^'+LineEnding+
+      'SET TERM ; ^'+LineEnding+
+      'CREATE TABLE u ('+LineEnding+
+      '  b INT'+LineEnding+
+      ');'+LineEnding+
+      'CREATE SEQUENCE u_seq;'+LineEnding+
+      'SET TERM ^ ;'+LineEnding+
+      'CREATE TRIGGER u_bi'+LineEnding+
+      'BEGIN END^'+LineEnding+
+      'SET TERM ; ^'+LineEnding,lScript.Text);
+  finally
+    FBuilder.Engine:=FEngine;
+    lScript.Free;
+    lEngine.Free;
+  end;
 end;
 
 

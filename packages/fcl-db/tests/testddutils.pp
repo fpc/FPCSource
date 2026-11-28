@@ -497,11 +497,12 @@ end;
 procedure TDDDictionaryComparer.AddImportIgnores(aServerType: TSQLServerType);
 
 const
-  ImportIgnores: array[0..14] of string = (
+  ImportIgnores: array[0..15] of string = (
     'DBTypeName', 'SourceDialect', 'TFPDataDictionary.DataDictionaryName', 'TFPDataDictionary.SourceVersion',
     'TDDFieldDef.AlignMent', 'TDDFieldDef.CustomConstraint', 'TDDFieldDef.ConstraintErrorMessage',
     'TDDFieldDef.DisplayLabel', 'TDDFieldDef.DisplayWidth', 'TDDFieldDef.ReadOnly', 'TDDFieldDef.Visible',
-    'TDDFieldDef.Hint', 'TDDFieldDef.ProviderFlags', 'TDDFieldDef.DefaultExpression', 'TDDIndexDef.Source');
+    'TDDFieldDef.Hint', 'TDDFieldDef.ProviderFlags', 'TDDFieldDef.DefaultExpression', 'TDDIndexDef.Source',
+    'TDDSequenceDef.CurrentValue');
 
 var
   lName: string;

@@ -569,6 +569,7 @@ Type
   private
     FCacheSize: Int64;
     FComment: String;
+    FCurrentValue: Int64;
     FCycle: Boolean;
     FIncrement: Int64;
     FMaxValue: Int64;
@@ -590,6 +591,8 @@ Type
     Property SequenceName : String Read FSequenceName Write SetSequenceName;
     Property StartValue : Int64 Read FStartValue Write FStartValue;
     Property Increment : Int64 Read FIncrement Write FIncrement;
+    // Current value of the sequence at import, the value last handed out
+    Property CurrentValue : Int64 Read FCurrentValue Write FCurrentValue;
     // Minimum value, 0 for the database default
     Property MinValue : Int64 Read FMinValue Write FMinValue;
     // Maximum value, 0 for the database default
@@ -1518,6 +1521,8 @@ Type
     Function  RenameTableSQL(ATable : TDDTableDef; const ANewName : String) : String; virtual;
     // Set the current value of a sequence
     Function  SetSequenceValueSQL(ASequence : TDDSequenceDef; AValue : Int64) : String; virtual;
+    // Statements that belong after CREATE TABLE of ATable: plain DDL in ADDL, procedural statements in AProcedural
+    Procedure CreateTableExtraSQLStrings(ATable : TDDTableDef; ADDL, AProcedural : TStrings); virtual;
     Property TableDef : TDDTableDef Read FTableDef Write FTableDef;
     // Reserved words of the dialect, sorted
     Property ReservedWords : TStrings Read GetReservedWords;
@@ -1828,6 +1833,7 @@ Const
   SDatadictSequences        = SDataDict+'_Sequences';
   KeyStartValue             = 'StartValue';
   KeyIncrement              = 'Increment';
+  KeyCurrentValue           = 'CurrentValue';
 
   // Domain saving
   SDataDictDomains          = SDataDict+'_Domains';
@@ -5558,6 +5564,12 @@ begin
 end;
 
 
+procedure TFPDDSQLEngine.CreateTableExtraSQLStrings(ATable: TDDTableDef; ADDL, AProcedural: TStrings);
+
+begin
+end;
+
+
 procedure TFPDDSQLEngine.CheckTableDef;
 begin
   If (FTableDef=Nil) then
@@ -6982,6 +6994,7 @@ begin
     FSequenceName:=S.SequenceName;
     FStartvalue:=S.Startvalue;
     FIncrement:=S.Increment;
+    FCurrentValue:=S.CurrentValue;
     FMinValue:=S.MinValue;
     FMaxValue:=S.MaxValue;
     FCycle:=S.Cycle;
@@ -6999,6 +7012,7 @@ procedure TDDSequenceDef.SaveToIni(Ini: TCustomInifile; ASection: String);
 begin
   Ini.WriteInt64(ASection,KeyStartValue,StartValue);
   Ini.WriteInt64(ASection,KeyIncrement,Increment);
+  Ini.WriteInt64(ASection,KeyCurrentValue,CurrentValue);
   Ini.WriteInt64(ASection,KeyMinValue,MinValue);
   Ini.WriteInt64(ASection,KeyMaxValue,MaxValue);
   Ini.WriteBool(ASection,KeyCycle,Cycle);
@@ -7013,6 +7027,7 @@ procedure TDDSequenceDef.LoadFromIni(Ini: TCustomInifile; ASection: String);
 begin
   StartValue:=Ini.ReadInt64(ASection,KeyStartValue,0);
   Increment:=Ini.ReadInt64(ASection,KeyIncrement,0);
+  CurrentValue:=Ini.ReadInt64(ASection,KeyCurrentValue,0);
   MinValue:=Ini.ReadInt64(ASection,KeyMinValue,0);
   MaxValue:=Ini.ReadInt64(ASection,KeyMaxValue,0);
   Cycle:=Ini.ReadBool(ASection,KeyCycle,False);

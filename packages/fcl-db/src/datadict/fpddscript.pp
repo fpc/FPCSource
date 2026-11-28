@@ -322,6 +322,7 @@ procedure TDDScriptBuilder.CreateTableStatement(ATable: TDDTableDef);
 Var
   KF : TFPDDFieldList;
   I : Integer;
+  lDDL,lProcedural : TStringList;
 
 begin
   KF:=TFPDDFieldList.Create(False);
@@ -336,6 +337,18 @@ begin
     Add(FEngine.CreateCreateSQL(KF),ATable);
   finally
     KF.Free;
+  end;
+  lDDL:=TStringList.Create;
+  lProcedural:=TStringList.Create;
+  try
+    FEngine.CreateTableExtraSQLStrings(ATable,lDDL,lProcedural);
+    For I:=0 to lDDL.Count-1 do
+      Add(lDDL[I],ATable);
+    For I:=0 to lProcedural.Count-1 do
+      Add(lProcedural[I],ATable,skProcedural);
+  finally
+    lProcedural.Free;
+    lDDL.Free;
   end;
 end;
 
@@ -572,8 +585,8 @@ begin
     if soSequenceValues in FOptions then
       For I:=0 to FDictionary.Sequences.Count-1 do
         With FDictionary.Sequences[I] do
-          if (StartValue<>0) and not IsIdentitySequence(FDictionary.Sequences[I]) then
-            Add(FEngine.SetSequenceValueSQL(FDictionary.Sequences[I],StartValue),FDictionary.Sequences[I]);
+          if (CurrentValue<>0) and not IsIdentitySequence(FDictionary.Sequences[I]) then
+            Add(FEngine.SetSequenceValueSQL(FDictionary.Sequences[I],CurrentValue),FDictionary.Sequences[I]);
   finally
     FEngine.Options:=lOptions;
   end;
