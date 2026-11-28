@@ -158,6 +158,7 @@ type
     procedure TestUS_UsesInFile;
     procedure TestUS_UsesInFile_Duplicate;
     procedure TestUS_UsesInFile_IndirectDuplicate;
+    procedure TestUS_UsesInFile_InvalidFilename;
     procedure TestUS_UsesInFile_WorkNotEqProgDir;
     procedure TestUS_UsesInFileTwice;
 
@@ -918,6 +919,22 @@ begin
     'end.']);
   Compile(['test1.pas','-Jc'],ExitCodeSyntaxError);
   AssertEquals('ErrorMsg','Duplicate file found: "'+WorkDir+'unit1.pas" and "'+WorkDir+'sub'+PathDelim+'unit1.pas"',ErrorMsg);
+end;
+
+procedure TTestCLI_UnitSearch.TestUS_UsesInFile_InvalidFilename;
+begin
+  AddUnit('system.pp',[''],['']);
+  AddFile('my-greeting.pas',[
+    'unit Greeting;',
+    'interface',
+    'implementation',
+    'end.']);
+  AddFile('test1.pas',[
+    'uses Greeting in ''my-greeting.pas'';',
+    'begin',
+    'end.']);
+  Compile(['test1.pas','-Jc'],ExitCodeSyntaxError);
+  AssertEquals('ErrorMsg','Invalid unit file name "my-greeting.pas", its name must be a valid identifier',ErrorMsg);
 end;
 
 procedure TTestCLI_UnitSearch.TestUS_UsesInFile_WorkNotEqProgDir;
