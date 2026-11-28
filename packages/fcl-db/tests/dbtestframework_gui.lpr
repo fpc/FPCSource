@@ -53,7 +53,8 @@ uses
   jsonparser,
   testddsqlite,
   testddmigrate,
-  testddfb;
+  testddfb,
+  testddpq;
 
 {$R *.res}
 

@@ -47,6 +47,7 @@ uses
   testddscript,
   testddjson,
   testddmigrate,
+  testddpq,
   jsonparser,
   testddsqlite,
   testddfb,
