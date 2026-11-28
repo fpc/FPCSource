@@ -79,15 +79,16 @@ Type
 
   TGNUTLSX509Certificate = class(TX509Certificate)
   private
-    FMyFormat : tgnutls_x509_crt_fmt_t;
     procedure Check(Aret: cint); inline;
-    procedure Check(Aexp: Boolean; Aret: cint); inline;
-    function GenCACert(const Aca_priv_key: TBytes; const Acommon_name, Aserial: AnsiString; Adays: Word): TBytes;
-    function GenPrivKey: TBytes;
-    function GenSrvCert(const Aca_priv_key, Aca_pem, Asrv_priv_key: TBytes; const Acommon_name, Aorganization, Aserial: AnsiString;
-      Adays: Word): TBytes;
+  protected
+    // Sets Serial, or a random positive 128-bit serial when Serial is 0
+    procedure SetSerial(aCrt: Tgnutls_x509_crt_t); virtual;
+    // Sets the subject (and issuer) name: C, CN and O
+    procedure SetNameData(aCrt: Tgnutls_x509_crt_t); virtual;
+    // Adds basicConstraints, keyUsage, extendedKeyUsage serverAuth and subjectAltName for HostName
+    procedure SetExtensions(aCrt: Tgnutls_x509_crt_t); virtual;
   public
-    constructor create;
+    // Self-signed certificate and RSA key in PEM format, from the generator settings
     function CreateCertificateAndKey: TCertAndKey; override;
   end;
 
@@ -215,166 +216,226 @@ begin
     raise EGnuTLS.Create(gnutls_strerror(Aret));
 end;
 
-procedure TGNUTLSX509Certificate.Check(Aexp: Boolean; Aret: cint); inline;
-begin
-  if Aexp then
-    raise EGnuTLS.Create(gnutls_strerror(Aret));
-end;
-
-function TGNUTLSX509Certificate.GenPrivKey : TBytes;
+// True when aHost is an IPv4 address in dotted decimal notation
+function IsIPv4Address(const aHost: AnsiString): Boolean;
 
 var
-  akey: Tgnutls_x509_privkey_t;
-  aSize: cuint;
+  I, lDots, lDigits: Integer;
+
+begin
+  Result:=aHost<>'';
+  lDots:=0;
+  lDigits:=0;
+  for I:=1 to Length(aHost) do
+    if aHost[I]='.' then
+      begin
+      Result:=Result and (lDigits>0);
+      Inc(lDots);
+      lDigits:=0;
+      end
+    else if aHost[I] in ['0'..'9'] then
+      Inc(lDigits)
+    else
+      Result:=False;
+  Result:=Result and (lDots=3) and (lDigits>0);
+end;
+
+
+// PEM text of aCrt
+function ExportCertificate(aCrt: Tgnutls_x509_crt_t): TBytes;
+
+var
+  lSize: csize_t;
+  lRes: cint;
 
 begin
   Result:=Default(TBytes);
-  try
-    Check(gnutls_x509_privkey_init(@akey));
-    aSize := gnutls_sec_param_to_pk_bits(GNUTLS_PK_RSA, GNUTLS_SEC_PARAM_HIGH);
-    SetLength(Result,asize);
-    Check(gnutls_x509_privkey_generate(akey, GNUTLS_PK_RSA, aSize, 0));
-    Check(gnutls_x509_privkey_export(akey,FMyFormat,Pointer(Result), @aSize));
-    SetLength(Result,asize);
-  except
-    gnutls_x509_privkey_deinit(akey);
-    raise;
-  end;
+  lSize:=0;
+  lRes:=gnutls_x509_crt_export(aCrt,GNUTLS_X509_FMT_PEM,nil,@lSize);
+  if lRes<>GNUTLS_E_SHORT_MEMORY_BUFFER then
+    raise EGnuTLS.Create(gnutls_strerror(lRes));
+  SetLength(Result,lSize);
+  lRes:=gnutls_x509_crt_export(aCrt,GNUTLS_X509_FMT_PEM,Pointer(Result),@lSize);
+  if lRes<>GNUTLS_E_SUCCESS then
+    raise EGnuTLS.Create(gnutls_strerror(lRes));
+  while (lSize>0) and (Result[lSize-1]=0) do
+    Dec(lSize);
+  SetLength(Result,lSize);
 end;
 
 
-Function TGNUTLSX509Certificate.GenCACert(const Aca_priv_key: TBytes; const Acommon_name, Aserial: AnsiString; Adays: Word) : TBytes;
+// PEM text of aKey
+function ExportPrivateKey(aKey: Tgnutls_x509_privkey_t): TBytes;
 
 var
-  Vkey: Tgnutls_x509_privkey_t;
-  Vcrt: Tgnutls_x509_crt_t = nil;
-  Vdata: Tgnutls_datum_t;
-  Vkeyid: TBytes;
-  Vkeyidsize: csize_t;
-  Vactivation: ttime_t;
-  Vca_pem_size: csize_t;
-  Vret: cint;
+  lSize: csize_t;
+  lRes: cint;
 
 begin
-  Vkeyid:=Default(TBytes);
   Result:=Default(TBytes);
-  try
-    Check(gnutls_x509_privkey_init(@Vkey));
-    Vdata.data := Pointer(Aca_priv_key);
-    Vdata.size := Length(Aca_priv_key);
-    Check(gnutls_x509_privkey_import(Vkey, @Vdata, FMyFormat));
-    Check(gnutls_x509_crt_init(@Vcrt));
-    Check(gnutls_x509_crt_set_key(Vcrt, Vkey));
-    Check(gnutls_x509_crt_set_dn_by_oid(Vcrt, GNUTLS_OID_X520_COMMON_NAME,0, @Acommon_name[1], Length(Acommon_name)));
-    Check(gnutls_x509_crt_set_version(Vcrt, 3));
-    Check(gnutls_x509_crt_set_serial(Vcrt, @Aserial[1], Length(Aserial)));
-    Vactivation := DateTimeToUnix(Now,False);
-    Check(gnutls_x509_crt_set_activation_time(Vcrt, Vactivation));
-    Check(gnutls_x509_crt_set_expiration_time(Vcrt, Vactivation + (Adays * 86400)));
-    Check(gnutls_x509_crt_set_ca_status(Vcrt, Ord(True)));
-    Check(gnutls_x509_crt_set_key_usage(Vcrt, GNUTLS_KEY_KEY_CERT_SIGN));
-    Vkeyidsize := 0;
-    Vret := gnutls_x509_crt_get_key_id(Vcrt, GNUTLS_KEYID_USE_SHA1, nil, @Vkeyidsize);
-    Check((Vret <> GNUTLS_E_SHORT_MEMORY_BUFFER) or (Vkeyidsize < 1), Vret);
-    SetLength(Vkeyid, Vkeyidsize);
-    Check(gnutls_x509_crt_get_key_id(Vcrt, GNUTLS_KEYID_USE_SHA1, Pointer(Vkeyid), @Vkeyidsize));
-    Check(gnutls_x509_crt_set_subject_key_id(Vcrt, Pointer(Vkeyid), Vkeyidsize));
-    Check(gnutls_x509_crt_sign2(Vcrt, Vcrt, Vkey, GNUTLS_DIG_SHA256, 0));
-    Vca_pem_size := DefCertSize;
-    SetLength(Result, Vca_pem_size);
-    Check(gnutls_x509_crt_export(Vcrt, FMyFormat, Pointer(Result), @Vca_pem_size));
-    SetLength(Result, Pred(Vca_pem_size));
-  except
-    gnutls_x509_privkey_deinit(Vkey);
-    gnutls_x509_crt_deinit(Vcrt);
-    raise;
-  end;
+  lSize:=0;
+  lRes:=gnutls_x509_privkey_export(aKey,GNUTLS_X509_FMT_PEM,nil,@lSize);
+  if lRes<>GNUTLS_E_SHORT_MEMORY_BUFFER then
+    raise EGnuTLS.Create(gnutls_strerror(lRes));
+  SetLength(Result,lSize);
+  lRes:=gnutls_x509_privkey_export(aKey,GNUTLS_X509_FMT_PEM,Pointer(Result),@lSize);
+  if lRes<>GNUTLS_E_SUCCESS then
+    raise EGnuTLS.Create(gnutls_strerror(lRes));
+  while (lSize>0) and (Result[lSize-1]=0) do
+    Dec(lSize);
+  SetLength(Result,lSize);
 end;
 
-Function TGNUTLSX509Certificate.GenSrvCert(const Aca_priv_key, Aca_pem, Asrv_priv_key: TBytes;  const Acommon_name, Aorganization,  Aserial: AnsiString; Adays: Word) : TBytes;
+
+procedure TGNUTLSX509Certificate.SetSerial(aCrt: Tgnutls_x509_crt_t);
 
 var
-  Vsrv_key: Tgnutls_x509_privkey_t = nil;
-  Vca_key: Tgnutls_x509_privkey_t = nil;
-  Vca_crt: Tgnutls_x509_crt_t = nil;
-  Vsrv_crt: Tgnutls_x509_crt_t = nil;
-  Vdata: Tgnutls_datum_t;
-  Vkeyid: TBytes;
-  Vkeyidsize: csize_t;
-  Vactivation: ttime_t;
-  Vsrv_pem_size: csize_t;
-  Vret: cint;
+  lBuf: array[0..15] of Byte;
+  lLen: Integer;
+  lValue: Cardinal;
 
 begin
-  Vkeyid:=Default(TBytes);
-  Result:=Default(TBytes);
-  try
-    Check(gnutls_x509_privkey_init(@Vca_key));
-    Vdata.data := Pointer(Aca_priv_key);
-    Vdata.size := Length(Aca_priv_key);
-    Check(gnutls_x509_privkey_import(Vca_key, @Vdata, FMyFormat));
-    Check(gnutls_x509_privkey_init(@Vsrv_key));
-    Vdata.data := Pointer(Asrv_priv_key);
-    Vdata.size := Length(Asrv_priv_key);
-    Check(gnutls_x509_privkey_import(Vsrv_key, @Vdata, FMyFormat));
-    Check(gnutls_x509_crt_init(@Vca_crt));
-    Vdata.data := Pointer(Aca_pem);
-    Vdata.size := Length(Aca_pem);
-    Check(gnutls_x509_crt_import(Vca_crt, @Vdata, FMyFormat));
-    Check(gnutls_x509_crt_init(@Vsrv_crt));
-    Check(gnutls_x509_crt_set_key(Vsrv_crt, Vsrv_key));
-    Check(gnutls_x509_crt_set_dn_by_oid(Vsrv_crt, GNUTLS_OID_X520_COMMON_NAME, 0, @Acommon_name[1], Length(Acommon_name)));
-    if (AOrganization<>'') then
-      Check(gnutls_x509_crt_set_dn_by_oid(Vsrv_crt, GNUTLS_OID_X520_ORGANIZATION_NAME, 0, @Aorganization[1], Length(Aorganization)));
-    Check(gnutls_x509_crt_set_version(Vsrv_crt, 3));
-    Check(gnutls_x509_crt_set_serial(Vsrv_crt, @Aserial[1],Length(Aserial)));
-    Vactivation := DateTimeToUnix(Now,False);
-    Check(gnutls_x509_crt_set_activation_time(Vsrv_crt, Vactivation));
-    Check(gnutls_x509_crt_set_expiration_time(Vsrv_crt, Vactivation + (Adays * 86400)));
-    Check(gnutls_x509_crt_set_ca_status(Vsrv_crt, Ord(False)));
-    Check(gnutls_x509_crt_set_key_purpose_oid(Vsrv_crt,  @GNUTLS_KP_TLS_WWW_SERVER[1], Ord(False)));
-    Vkeyidsize := 0;
-    Vret := gnutls_x509_crt_get_subject_key_id(Vca_crt, nil, @Vkeyidsize, nil);
-    Check((Vret <> GNUTLS_E_SHORT_MEMORY_BUFFER) or  (Vkeyidsize < 1), Vret);
-    SetLength(Vkeyid, Vkeyidsize);
-    Check(gnutls_x509_crt_get_subject_key_id(Vca_crt, Pointer(Vkeyid), @Vkeyidsize, nil));
-    Check(gnutls_x509_crt_set_subject_key_id(Vsrv_crt, Pointer(Vkeyid), Vkeyidsize));
-    Vkeyidsize := 0;
-    Vret := gnutls_x509_crt_get_key_id(Vsrv_crt, GNUTLS_KEYID_USE_SHA1, nil, @Vkeyidsize);
-    Check((Vret <> GNUTLS_E_SHORT_MEMORY_BUFFER) or (Vkeyidsize < 1), Vret);
-    SetLength(Vkeyid, Vkeyidsize);
-    Check(gnutls_x509_crt_get_key_id(Vsrv_crt, GNUTLS_KEYID_USE_SHA1, Pointer(Vkeyid), @Vkeyidsize));
-    Check(gnutls_x509_crt_set_authority_key_id(Vsrv_crt,  Pointer(Vkeyid), Vkeyidsize));
-    Check(gnutls_x509_crt_sign2(Vsrv_crt, Vca_crt, Vca_key,  GNUTLS_DIG_SHA256, 0));
-    Vsrv_pem_size := DefCertSize;
-    SetLength(Result, Vsrv_pem_size);
-    Check(gnutls_x509_crt_export(Vsrv_crt, FMyFormat,Pointer(Result), @Vsrv_pem_size));
-    SetLength(Result, Vsrv_pem_size);
-  except
-    gnutls_x509_privkey_deinit(Vsrv_key);
-    gnutls_x509_privkey_deinit(Vca_key);
-    gnutls_x509_crt_deinit(Vca_crt);
-    gnutls_x509_crt_deinit(Vsrv_crt);
-    raise;
+  if Serial>0 then
+    begin
+    lValue:=Serial;
+    lLen:=0;
+    while lValue>0 do
+      begin
+      Move(lBuf[0],lBuf[1],lLen);
+      lBuf[0]:=lValue and $FF;
+      lValue:=lValue shr 8;
+      Inc(lLen);
+      end;
+    // A leading byte with the high bit set would make the serial negative
+    if lBuf[0]>=$80 then
+      begin
+      Move(lBuf[0],lBuf[1],lLen);
+      lBuf[0]:=0;
+      Inc(lLen);
+      end;
+    end
+  else
+    begin
+    lLen:=SizeOf(lBuf);
+    Check(gnutls_rnd(GNUTLS_RND_NONCE,@lBuf[0],lLen));
+    lBuf[0]:=(lBuf[0] and $7F) or $40;
+    end;
+  Check(gnutls_x509_crt_set_serial(aCrt,@lBuf[0],lLen));
+end;
+
+
+procedure TGNUTLSX509Certificate.SetNameData(aCrt: Tgnutls_x509_crt_t);
+
+  procedure SetEntry(const aOid: AnsiString; const aValue: AnsiString);
+
+  begin
+    if aValue<>'' then
+      Check(gnutls_x509_crt_set_dn_by_oid(aCrt,PAnsiChar(aOid),0,PAnsiChar(aValue),Length(aValue)));
   end;
+
+var
+  lValue: AnsiString;
+
+begin
+  lValue:=Country;
+  if lValue='' then
+    lValue:='BE';
+  SetEntry(GNUTLS_OID_X520_COUNTRY_NAME,lValue);
+  lValue:=HostName;
+  if lValue='' then
+    lValue:='localhost';
+  SetEntry(GNUTLS_OID_X520_COMMON_NAME,lValue);
+  SetEntry(GNUTLS_OID_X520_ORGANIZATION_NAME,Organization);
 end;
 
-constructor TGNUTLSX509Certificate.create;
+
+procedure TGNUTLSX509Certificate.SetExtensions(aCrt: Tgnutls_x509_crt_t);
+
+  procedure AddDNS(const aName: AnsiString);
+
+  begin
+    Check(gnutls_x509_crt_set_subject_alt_name(aCrt,GNUTLS_SAN_DNSNAME,PAnsiChar(aName),Length(aName),GNUTLS_FSAN_APPEND));
+  end;
+
+  procedure AddIP(const aAddress: AnsiString);
+
+  var
+    lIP4: in_addr;
+    lIP6: in6_addr;
+
+  begin
+    if Pos(':',aAddress)>0 then
+      begin
+      lIP6:=StrToNetAddr6(aAddress);
+      Check(gnutls_x509_crt_set_subject_alt_name(aCrt,GNUTLS_SAN_IPADDRESS,@lIP6,SizeOf(lIP6),GNUTLS_FSAN_APPEND));
+      end
+    else
+      begin
+      lIP4:=StrToNetAddr(aAddress);
+      Check(gnutls_x509_crt_set_subject_alt_name(aCrt,GNUTLS_SAN_IPADDRESS,@lIP4,SizeOf(lIP4),GNUTLS_FSAN_APPEND));
+      end;
+  end;
+
+var
+  lHost: AnsiString;
+
 begin
-  FMyFormat:=GNUTLS_X509_FMT_PEM;
+  Check(gnutls_x509_crt_set_ca_status(aCrt,0));
+  Check(gnutls_x509_crt_set_key_usage(aCrt,GNUTLS_KEY_DIGITAL_SIGNATURE or GNUTLS_KEY_KEY_ENCIPHERMENT));
+  Check(gnutls_x509_crt_set_key_purpose_oid(aCrt,PAnsiChar(GNUTLS_KP_TLS_WWW_SERVER),0));
+  lHost:=HostName;
+  if (lHost='') or SameText(lHost,'localhost') then
+    begin
+    AddDNS('localhost');
+    AddIP('127.0.0.1');
+    AddIP('::1');
+    end
+  else if IsIPv4Address(lHost) or (Pos(':',lHost)>0) then
+    AddIP(lHost)
+  else
+    AddDNS(lHost);
 end;
+
 
 function TGNUTLSX509Certificate.CreateCertificateAndKey: TCertAndKey;
 
-Var
-  PK,cacert : TBytes;
+var
+  lKey: Tgnutls_x509_privkey_t;
+  lCrt: Tgnutls_x509_crt_t;
+  lKeyId: array[0..63] of Byte;
+  lKeyIdSize: csize_t;
 
 begin
   Result:=Default(TCertAndKey);
-  PK:=GenPrivKey;
-  CaCErt:=GenCACert(PK,Self.HostName,IntToStr(Serial),30);
-  Result.PrivateKey:=PK;
-  Result.Certificate:=GenSrvCert(PK,CaCert,PK,Self.HostName,'',IntToStr(Serial),30);
+  MaybeInitGNUTLS;
+  lKey:=nil;
+  lCrt:=nil;
+  try
+    Check(gnutls_x509_privkey_init(@lKey));
+    Check(gnutls_x509_privkey_generate(lKey,GNUTLS_PK_RSA,KeySize,0));
+    Check(gnutls_x509_crt_init(@lCrt));
+    Check(gnutls_x509_crt_set_key(lCrt,lKey));
+    Check(gnutls_x509_crt_set_version(lCrt,Version));
+    SetSerial(lCrt);
+    SetNameData(lCrt);
+    Check(gnutls_x509_crt_set_activation_time(lCrt,DateTimeToUnix(ValidFrom,False)));
+    Check(gnutls_x509_crt_set_expiration_time(lCrt,DateTimeToUnix(ValidTo,False)));
+    if Version>=3 then
+      begin
+      SetExtensions(lCrt);
+      lKeyIdSize:=SizeOf(lKeyId);
+      Check(gnutls_x509_crt_get_key_id(lCrt,GNUTLS_KEYID_USE_SHA1,@lKeyId[0],@lKeyIdSize));
+      Check(gnutls_x509_crt_set_subject_key_id(lCrt,@lKeyId[0],lKeyIdSize));
+      end;
+    Check(gnutls_x509_crt_sign2(lCrt,lCrt,lKey,GNUTLS_DIG_SHA256,0));
+    Result.Certificate:=ExportCertificate(lCrt);
+    Result.PrivateKey:=ExportPrivateKey(lKey);
+  finally
+    if lCrt<>nil then
+      gnutls_x509_crt_deinit(lCrt);
+    if lKey<>nil then
+      gnutls_x509_privkey_deinit(lKey);
+  end;
 end;
 
 function TGNUTLSSocketHandler.CreateCertGenerator: TX509Certificate;
