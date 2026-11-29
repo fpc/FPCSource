@@ -1136,7 +1136,8 @@ procedure TTestDDFBImport.TearDown;
 begin
   FreeAndNil(FDD);
   FreeAndNil(FEngine);
-  if (DBConnector is TSQLDBConnector) and Connector.Transaction.Active then
+  if (DBConnector is TSQLDBConnector) and (SQLServerType in [ssFirebird, ssInterbase])
+     and Connector.Transaction.Active then
     Connector.Transaction.Commit;
 end;
 
