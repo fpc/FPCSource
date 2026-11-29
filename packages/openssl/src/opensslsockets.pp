@@ -77,6 +77,7 @@ Type
     function Shutdown(BiDirectional : Boolean): boolean; override;
     // Writes Count bytes; -1 with LastError EsockEWOULDBLOCK when Socket.IOTimeout passes without progress
     function Send(Const Buffer; Count: Integer): Integer; override;
+    // Reads up to Count bytes; 0 when the peer closed, -1 with LastError EsockEWOULDBLOCK when Socket.IOTimeout passes without data
     function Recv(Const Buffer; Count: Integer): Integer; override;
     function BytesAvailable: Integer; override;
     // True when the peer certificate of the established connection is valid for host or IP address aHost
@@ -794,7 +795,11 @@ begin
       e:=FSSL.GetError(Result);
       // A blocking socket with a receive timeout reports the timeout as WANT_READ
       if (e=SSL_ERROR_WANT_READ) and not FNonBlocking and (Socket.IOTimeout>0) then
-        e:=SSL_ERROR_ZERO_RETURN;
+        begin
+        SetIOError(SSL_ERROR_SYSCALL);
+        FLastError:=EsockEWOULDBLOCK;
+        Exit(-1);
+        end;
       if not (e in [SSL_ERROR_WANT_READ,SSL_ERROR_WANT_WRITE]) then
         begin
         SetIOError(e);
@@ -812,7 +817,11 @@ begin
       else
         lCheck:=[sosCanWrite];
       if not WaitForSocket(lCheck,lDeadline) then
-        Exit(0);
+        begin
+        SetIOError(SSL_ERROR_SYSCALL);
+        FLastError:=EsockEWOULDBLOCK;
+        Exit(-1);
+        end;
       end;
   until Not (e in [SSL_ERROR_WANT_READ,SSL_ERROR_WANT_WRITE]);
 end;
