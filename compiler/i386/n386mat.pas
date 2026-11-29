@@ -96,7 +96,7 @@ implementation
             if power=1 then
               emit_reg(A_INC,S_L,hreg1)
             else
-              emit_const_reg(A_ADD,S_L,tordconstnode(right).value.svalue-1,hreg1);
+              emit_const_reg(A_ADD,S_L,tordconstnode(right).value.AsInt64-1,hreg1);
             cg.a_label(current_asmdata.CurrAsmList,hl);
             emit_const_reg(A_SAR,S_L,power,hreg1);
             location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
@@ -146,14 +146,14 @@ implementation
                     hreg64hi:=cg.getintregister(current_asmdata.CurrAsmList,OS_32);
                     emit_reg_reg(A_XOR,S_L,hreg64hi,hreg64hi);
                     if ((v and 31) <> 0) then
-                      emit_const_reg(A_SHL,S_L,v.svalue and 31,hreg64lo);
+                      emit_const_reg(A_SHL,S_L,v.AsInt64 and 31,hreg64lo);
                   end
                 else
                   begin
                     hreg64lo:=cg.getintregister(current_asmdata.CurrAsmList,OS_32);
                     emit_reg_reg(A_XOR,S_L,hreg64lo,hreg64lo);
                     if ((v and 31) <> 0) then
-                      emit_const_reg(A_SHR,S_L,v.svalue and 31,hreg64hi);
+                      emit_const_reg(A_SHR,S_L,v.AsInt64 and 31,hreg64hi);
                   end;
                 location.register64.reghi:=hreg64lo;
                 location.register64.reglo:=hreg64hi;
@@ -164,13 +164,13 @@ implementation
                   begin
                     if nodetype=shln then
                       begin
-                        emit_const_reg_reg(A_SHLD,S_L,v.svalue and 31,hreg64lo,hreg64hi);
-                        emit_const_reg(A_SHL,S_L,v.svalue and 31,hreg64lo);
+                        emit_const_reg_reg(A_SHLD,S_L,v.AsInt64 and 31,hreg64lo,hreg64hi);
+                        emit_const_reg(A_SHL,S_L,v.AsInt64 and 31,hreg64lo);
                       end
                     else
                       begin
-                        emit_const_reg_reg(A_SHRD,S_L,v.svalue and 31,hreg64hi,hreg64lo);
-                        emit_const_reg(A_SHR,S_L,v.svalue and 31,hreg64hi);
+                        emit_const_reg_reg(A_SHRD,S_L,v.AsInt64 and 31,hreg64hi,hreg64lo);
+                        emit_const_reg(A_SHR,S_L,v.AsInt64 and 31,hreg64hi);
                       end;
                   end;
                 location.register64.reglo:=hreg64lo;
