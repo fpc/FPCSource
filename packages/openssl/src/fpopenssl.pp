@@ -79,6 +79,8 @@ Type
     // OpenSSL's own trust store: the system's CA certificates on most Unix systems
     function SetDefaultVerifyPaths:cInt;
     function LoadPFX(Const S,APassword : AnsiString) : cint; deprecated 'use TBytes overload';
+    // Loads key, certificate and chain from PKCS#12 data; 1 on success, 0 or -1 on failure. On OpenSSL 3 a file
+    // with legacy encryption (RC2, 3DES) is read with the legacy provider, loaded for this call only.
     function LoadPFX(Const Buf : TBytes;APassword : AnsiString) : cint;
     // Loads key, certificate and chain from Data.Value, or from file Data.FileName; -1 when Data is empty.
     // ESSL when the file cannot be read.
@@ -774,6 +776,8 @@ function TSSLContext.LoadPFX(const Buf: TBytes; APassword: AnsiString): cint;
 var
   b: PBIO;
   p12,c,pk,ca: SslPtr;
+  lLegacy: Pointer;
+  lParsed: Boolean;
 
 begin
   Result:=-1;
@@ -791,7 +795,21 @@ begin
       Exit;
     p12:=d2iPKCS12bio(b,nil);
     if Assigned(p12) then
-      if PKCS12parse(p12,APassword,pk,c,ca)>0 then
+      begin
+      lParsed:=PKCS12parse(p12,APassword,pk,c,ca)>0;
+      if not lParsed then
+        begin
+        // Retry with the OpenSSL 3 legacy provider (RC2, 3DES), loaded only for this call
+        lLegacy:=OSSL_PROVIDER_try_load(nil,'legacy',1);
+        if lLegacy<>nil then
+          try
+            ErrClearError;
+            lParsed:=PKCS12parse(p12,APassword,pk,c,ca)>0;
+          finally
+            OSSL_PROVIDER_unload(lLegacy);
+          end;
+        end;
+      if lParsed then
         begin
         Result:=UseCertificate(c);
         if (Result>0) then
@@ -804,6 +822,7 @@ begin
         if Result>0 then
           ErrClearError;
         end;
+      end;
   finally
     if pk<>Nil then
       EvpPkeyFree(pk);

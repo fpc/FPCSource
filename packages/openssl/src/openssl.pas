@@ -1395,6 +1395,10 @@ var
   function EVP_PKEY_keygen_init(ctx: PEVP_PKEY_CTX): cint;
   function EVP_PKEY_CTX_ctrl(ctx: PEVP_PKEY_CTX; keytype, optype, cmd, p1: cint; p2: Pointer): cint;
   function EVP_PKEY_keygen(ctx: PEVP_PKEY_CTX; var ppkey: PEVP_PKEY): cint;
+  // Loads provider name (OpenSSL 3), keeping the default providers when retain_fallbacks is 1; nil on failure
+  function OSSL_PROVIDER_try_load(libctx: POSSL_LIB_CTX; const name: PAnsiChar; retain_fallbacks: cint): Pointer;
+  // Unloads a provider loaded with OSSL_PROVIDER_try_load; 1 on success
+  function OSSL_PROVIDER_unload(prov: Pointer): cint;
   function EVP_PKEY_CTX_new_from_name(libctx: POSSL_LIB_CTX; const name: PAnsiChar; const propquery: PAnsiChar): PEVP_PKEY_CTX;
   function EVP_PKEY_CTX_new_from_pkey(libctx: POSSL_LIB_CTX; const pkey: PEVP_PKEY; const propquery: PAnsiChar): PEVP_PKEY_CTX;
   function EVP_VerifyFinal(ctx: pEVP_MD_CTX; sigbuf: pointer;
@@ -1958,6 +1962,8 @@ type
   TEVP_PKEY_keygen_init = function(ctx: PEVP_PKEY_CTX): cint; cdecl;
   TEVP_PKEY_CTX_ctrl = function(ctx: PEVP_PKEY_CTX; keytype, optype, cmd, p1: cint; p2: Pointer): cint; cdecl;
   TEVP_PKEY_keygen = function(ctx: PEVP_PKEY_CTX; ppkey: PPEVP_PKEY): cint; cdecl;
+  TOSSL_PROVIDER_try_load = function(libctx: POSSL_LIB_CTX; const name: PAnsiChar; retain_fallbacks: cint): Pointer; cdecl;
+  TOSSL_PROVIDER_unload = function(prov: Pointer): cint; cdecl;
   TEVP_PKEY_CTX_new_from_name = function(libctx: POSSL_LIB_CTX; const name: PAnsiChar; const propquery: PAnsiChar): PEVP_PKEY_CTX; cdecl;
   TEVP_PKEY_CTX_new_from_pkey = function(libctx: POSSL_LIB_CTX; const pkey: PEVP_PKEY; const propquery: PAnsiChar): PEVP_PKEY_CTX; cdecl;
   TEVP_VerifyFinal = function(ctx: pEVP_MD_CTX; sigbuf: pointer;
@@ -2275,6 +2281,8 @@ var
   _EVP_PKEY_keygen_init: TEVP_PKEY_keygen_init = nil;
   _EVP_PKEY_CTX_ctrl: TEVP_PKEY_CTX_ctrl = nil;
   _EVP_PKEY_keygen: TEVP_PKEY_keygen = nil;
+  _OSSL_PROVIDER_try_load: TOSSL_PROVIDER_try_load = nil;
+  _OSSL_PROVIDER_unload: TOSSL_PROVIDER_unload = nil;
   _EVP_PKEY_CTX_new_from_name: TEVP_PKEY_CTX_new_from_name = nil;
   _EVP_PKEY_CTX_new_from_pkey: TEVP_PKEY_CTX_new_from_pkey = nil;
   _EVP_PKEY_set1_EC_KEY: TEVP_PKEY_set1_EC_KEY = nil;
@@ -4216,6 +4224,22 @@ begin
     Result := -2;
 end;
 
+function OSSL_PROVIDER_try_load(libctx: POSSL_LIB_CTX; const name: PAnsiChar; retain_fallbacks: cint): Pointer;
+begin
+  if InitSSLInterface and Assigned(_OSSL_PROVIDER_try_load) then
+    Result := _OSSL_PROVIDER_try_load(libctx, name, retain_fallbacks)
+  else
+    Result := nil;
+end;
+
+function OSSL_PROVIDER_unload(prov: Pointer): cint;
+begin
+  if InitSSLInterface and Assigned(_OSSL_PROVIDER_unload) then
+    Result := _OSSL_PROVIDER_unload(prov)
+  else
+    Result := 0;
+end;
+
 function EVP_PKEY_CTX_new_from_name(libctx: POSSL_LIB_CTX; const name: PAnsiChar; const propquery: PAnsiChar): PEVP_PKEY_CTX;
 begin
   if InitSSLInterface and Assigned(_EVP_PKEY_CTX_new_from_name) then
@@ -5937,6 +5961,8 @@ begin
   _EVP_PKEY_keygen_init := GetProcAddr(SSLUtilHandle,'EVP_PKEY_keygen_init');
   _EVP_PKEY_CTX_ctrl := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_ctrl');
   _EVP_PKEY_keygen := GetProcAddr(SSLUtilHandle,'EVP_PKEY_keygen');
+  _OSSL_PROVIDER_try_load := GetProcAddr(SSLUtilHandle,'OSSL_PROVIDER_try_load');
+  _OSSL_PROVIDER_unload := GetProcAddr(SSLUtilHandle,'OSSL_PROVIDER_unload');
   _EVP_PKEY_CTX_new_from_name := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_new_from_name');
   _EVP_PKEY_CTX_new_from_pkey := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_new_from_pkey');
   _EVP_VerifyFinal := GetProcAddr(SSLUtilHandle,'EVP_VerifyFinal');
@@ -6425,6 +6451,8 @@ begin
       _EVP_PKEY_keygen_init := nil;
       _EVP_PKEY_CTX_ctrl := nil;
       _EVP_PKEY_keygen := nil;
+      _OSSL_PROVIDER_try_load := nil;
+      _OSSL_PROVIDER_unload := nil;
       _EVP_PKEY_CTX_new_from_name := nil;
       _EVP_PKEY_CTX_new_from_pkey := nil;
       _EVP_VerifyFinal := nil;
