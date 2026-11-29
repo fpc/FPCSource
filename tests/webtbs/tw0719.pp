@@ -5,14 +5,15 @@ var
   S : string;
   SR : TSearchRec;
   r : longint;
+  age :int64;
 begin
 r:=FindFirst('*.*',faAnyFile,SR);
 while r=0 do
   begin
-    r:=FileAge(SR.Name);
-    if r<>-1 then
+    age:=FileAge(SR.Name);
+    if age<>-1 then
       begin
-        S:=DateTimeToStr(FileDateToDateTime(r));
+        S:=DateTimeToStr(FileDateToDateTime(age));
         Writeln(SR.Name,' has Date ',S);
       end;
     r:=FindNext(SR);
