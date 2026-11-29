@@ -1447,13 +1447,23 @@ implementation
           tcb.next_field_name:='typ_union_rec';
           tcb.begin_anonymous_record(internaltypeprefixName[itp_rtti_enum_size_start_rec2]+def.unique_id_str,defaultpacking,reqalign,
             targetinfos[target_info.system]^.alignment.recordalignmin);
+          { a negative value makes the ordinal type signed, as for a subrange }
           case longint(def.size) of
             1 :
-              tcb.emit_ord_const(otUByte,u8inttype);
+              if def.minval<0 then
+                tcb.emit_ord_const(otSByte,u8inttype)
+              else
+                tcb.emit_ord_const(otUByte,u8inttype);
             2 :
-              tcb.emit_ord_const(otUWord,u8inttype);
+              if def.minval<0 then
+                tcb.emit_ord_const(otSWord,u8inttype)
+              else
+                tcb.emit_ord_const(otUWord,u8inttype);
             4 :
-              tcb.emit_ord_const(otULong,u8inttype);
+              if def.minval<0 then
+                tcb.emit_ord_const(otSLong,u8inttype)
+              else
+                tcb.emit_ord_const(otULong,u8inttype);
           end;
           { we need to align by Tconstptruint here to satisfy the alignment
             rules set by records: in the typinfo unit we overlay a TTypeData
