@@ -120,6 +120,13 @@ implementation
               if assigned(def) and (tdef(def).typ = procdef) then
                 begin
                   proc := tprocdef(def);
+                  { nested routines of other units are stored in their ppu only as part of
+                    generic routines (routines with nested routines are not inlined), so they
+                    are never called from the current module; skip them, because they are
+                    not dereferenced yet if that unit waits for the current module to load
+                    its implementation (circular unit dependency) }
+                  if (u<>current_module) and (proc.owner.symtabletype=localsymtable) then
+                    continue;
                   if (po_external in proc.procoptions) and (po_has_importdll in proc.procoptions) then
                     WriteImportDll(list,proc)
                   else if not proc.owner.iscurrentunit or (po_external in proc.procoptions) then
