@@ -21,6 +21,22 @@ begin
  getint64_2 := value;
 end;
 
+function getint128_1 : int128;
+var
+ value : longint;
+begin
+ value:=1;
+ getint128_1 := int128(value) shl 80;
+end;
+
+function getint128_2 : int128;
+var
+ value : longint;
+begin
+ value:=65535;
+ getint128_2 := value;
+end;
+
 procedure test_rwtext;
 var
   t: text;
@@ -39,6 +55,8 @@ var
   r: real;
   vl : int64;
   vl1 : int64;
+  vvl : int128;
+  vvl1 : int128;
   tmplong : longint;
 begin
   bool := true;
@@ -70,6 +88,10 @@ begin
   vl1:=getint64_2;
   writeln('int64 test : ',vl, ' ',vl1);
 
+  vvl:=getint128_1;
+  vvl1:=getint128_2;
+  writeln('int128 test : ',vvl, ' ',vvl1);
+
 {$ifdef HASWIDESTR}
   wc := 'y';
   writeln('widechar: ',wc);
@@ -91,6 +113,8 @@ begin
   writeln(t,b);
   writeln(t,vl);
   writeln(t,vl1);
+  writeln(t,vvl);
+  writeln(t,vvl1);
   l := 0;
   c := #32;
   b := 5;
@@ -116,6 +140,13 @@ begin
     halt(1);
   readln(t,vl1);
   if vl1 <> getint64_2 then
+    halt(1);
+  { 128-bit read testing }
+  readln(t,vvl);
+  if vvl <> getint128_1 then
+    halt(1);
+  readln(t,vvl1);
+  if vvl1 <> getint128_2 then
     halt(1);
   close(t);
   erase(t);
