@@ -45,7 +45,9 @@ uses
   {$DEFINE extdecl:=cdecl}
   const
     mysqllib = 'libmysqlclient.'+sharedsuffix;
-  {$IF DEFINED(mysql81)}
+  {$IF DEFINED(mysql83)}
+    mysqlvlib = mysqllib+'.23';
+  {$ELSEIF DEFINED(mysql81)}
     mysqlvlib = mysqllib+'.22';
   {$ELSEIF DEFINED(mysql80)}
     mysqlvlib = mysqllib+'.21';
@@ -70,6 +72,10 @@ uses
     mysqlvlib = 'libmysql.dll';
 {$ENDIF}
 
+
+{$IFDEF mysql83}
+  {$DEFINE mysql81}
+{$ENDIF mysql83}
 
 {$IFDEF mysql81}
   {$DEFINE mysql80}
@@ -862,7 +868,10 @@ uses
 {$IFDEF mysql41}
             catalog : PAnsiChar;          // Catalog for table
 {$ENDIF}
+{$IFNDEF mysql83}
+            // was removed from MYSQL_FIELD in MySQL 8.3.0
             def : PAnsiChar;              // Default value (set by mysql_list_fields)
+{$ENDIF}
             length : culong;          // Width of column (create length)
             max_length : culong;      // Max width for selected set
 {$IFDEF mysql41}
@@ -872,7 +881,10 @@ uses
             org_table_length : cuint;
             db_length : cuint;
             catalog_length : cuint;
+{$IFNDEF mysql83}
+            // was removed from MYSQL_FIELD in MySQL 8.3.0
             def_length : cuint;
+{$ENDIF}
 {$ENDIF}
             flags : cuint;            // Div flags
             decimals : cuint;         // Number of decimals in field

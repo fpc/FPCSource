@@ -30,7 +30,7 @@ type
   TNamespacePairArray = array of TNamespacePair;
 
 const
-  cNamespaceMap: array[0..2337] of TNamespacePair = (
+  cNamespaceMap: array[0..2338] of TNamespacePair = (
     (Plain: 'a52'; Dotted: 'Api.A52'),
     (Plain: 'abactions'; Dotted: 'MacOsApi.ABActions'),
     (Plain: 'abaddressbook'; Dotted: 'MacOsApi.ABAddressBook'),
@@ -1654,6 +1654,7 @@ const
     (Plain: 'mysql80conn'; Dotted: 'Data.SqlDb.Mysql80'),
     (Plain: 'mysql80dyn'; Dotted: 'Api.Mysql80dyn'),
     (Plain: 'mysql81dyn'; Dotted: 'Api.Mysql81dyn'),
+    (Plain: 'mysql83dyn'; Dotted: 'Api.Mysql83dyn'),
     (Plain: 'mysticview'; Dotted: 'Amiga.Other.Mysticview'),
     (Plain: 'navigation'; Dotted: 'MacOsApi.Navigation'),
     (Plain: 'nb30'; Dotted: 'WinApi.Nb30'),
