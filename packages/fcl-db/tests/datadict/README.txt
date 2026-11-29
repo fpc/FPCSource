@@ -24,6 +24,27 @@ All objects are named in lower case without quotes and start with dd_, so
 they do not collide with other tests that use the same database. Firebird and
 Oracle store the names in upper case.
 
+Cross-engine test
+-----------------
+testddcrossengine.pp loads the fixture of the current connection, imports it,
+translates the dictionary with TDDDictionaryTranslator (fpddtranslate.pp) to
+the dialect of a second server, runs the generated script in a scratch
+database there (TDDScratchDatabase), imports that database again and compares
+it with the translated dictionary. The second server is the database.ini
+section named by the CrossTarget key of the [datadict] section:
+
+  [datadict]
+  CrossTarget=postgresql
+
+The section must use connectorparams interbase, postgresql or sqlite3, and
+must differ from the current section; otherwise the test is ignored. Run the
+interbase section with CrossTarget=postgresql and the postgresql section with
+CrossTarget=interbase to test both directions. Procedures, triggers and
+exceptions are not translated: the translator reports them and the script
+contains them as comment blocks, so they are left out of the comparison, as
+are roles and grants. The offline part of the test generates scripts from
+the reference dictionary of every server type for every registered dialect.
+
 Reference dictionary
 --------------------
 BuildDDReference(DD, ServerType) in testddutils.pp fills a TFPDataDictionary

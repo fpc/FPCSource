@@ -414,6 +414,16 @@ begin
           AddUnit('fpddscript');
         end;
 
+    T:=P.Targets.AddUnit('fpddtranslate.pp', DatadictOSes);
+    T.ResourceStrings:=true;
+      with T.Dependencies do
+        begin
+          AddUnit('db');
+          AddUnit('fpdatadict');
+          AddUnit('fpdddiff');
+          AddUnit('fpddscript');
+        end;
+
     T:=P.Targets.AddUnit('fpddcodegen.pp', DatadictOSes);
     T.ResourceStrings:=true;
       with T.Dependencies do

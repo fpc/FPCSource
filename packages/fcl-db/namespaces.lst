@@ -149,3 +149,4 @@ src/datadict/fpddscript.pp=namespaced/Data.Dict.Script.pp
 src/datadict/fpddjson.pp=namespaced/Data.Dict.Json.pp
 src/datadict/fpddmigrate.pp=namespaced/Data.Dict.Migrate.pp
 src/datadict/fpddmysqlbase.pp=namespaced/Data.Dict.MysqlBase.pp
+src/datadict/fpddtranslate.pp=namespaced/Data.Dict.Translate.pp

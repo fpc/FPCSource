@@ -57,7 +57,9 @@ uses
   testddpq,
   testddmssql,
   testddoracle,
-  testddmysql;
+  testddmysql,
+  testddtranslate,
+  testddcrossengine;
 
 {$R *.res}
 

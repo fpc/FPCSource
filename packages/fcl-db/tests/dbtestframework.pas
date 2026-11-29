@@ -54,6 +54,8 @@ uses
   testddmssql,
   testddoracle,
   testddmysql,
+  testddtranslate,
+  testddcrossengine,
   consoletestrunner;
 
 Procedure LegacyOutput;
