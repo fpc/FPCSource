@@ -129,8 +129,10 @@ Type
     Function PeerSerialNo : Integer;
     // Serial number of the peer certificate as upper case hexadecimal digits; '' without peer certificate
     Function PeerSerialNoHex : String;
+    // Raw MD5 digest of the peer certificate
+    Function PeerFingerprint : String; overload; deprecated 'pass a digest name, e.g. SHA256';
     // Raw digest of the peer certificate with digest algorithm name; '' without peer certificate or when the digest is unavailable
-    Function PeerFingerprint(const name: string = 'MD5') : String;
+    Function PeerFingerprint(const name: string) : String; overload;
     Function CertInfo : String;
     function CipherName: string;
     function CipherBits: integer;
@@ -1077,6 +1079,12 @@ begin
   finally
     X509Free(C);
   end;
+end;
+
+Function TSSL.PeerFingerprint: String;
+
+begin
+  Result:=PeerFingerprint('MD5');
 end;
 
 Function TSSL.PeerFingerprint(const name: string): String;
