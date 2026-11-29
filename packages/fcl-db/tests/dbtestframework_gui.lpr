@@ -56,7 +56,8 @@ uses
   testddfb,
   testddpq,
   testddmssql,
-  testddoracle;
+  testddoracle,
+  testddmysql;
 
 {$R *.res}
 

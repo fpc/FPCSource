@@ -37,8 +37,11 @@ Conventions of the reference:
   based on a domain has DomainName and inherits NOT NULL and the default
   from the domain (FieldIsRequired gives the effective value);
 - the primary key is an index with ixPrimary whose IndexName and
-  ConstraintName are the constraint name; indexes created implicitly for
-  unique constraints and foreign keys are not in the reference;
+  ConstraintName are the constraint name (PRIMARY on MySQL); indexes created
+  implicitly for unique constraints and foreign keys are not in the reference;
+- MySQL does not tell unique indexes from unique constraints, so its
+  reference has ux_dd_product_description as a unique constraint; its
+  triggers have Position 1 and the function its declared return type;
 - identity columns use IdentityKind/IdentityStart/IdentityIncrement;
 - procedure and trigger bodies are only filled for Firebird and ssUnknown;
   view result columns (TDDViewDef.Fields) are left empty.
@@ -46,8 +49,8 @@ TDDDictionaryComparer.AddImportIgnores(ServerType) sets up the comparer for
 checking an import against the reference.
 
 Validated server versions: Firebird 4.0.5, PostgreSQL 16, SQLite 3.45,
-Oracle 23ai Free (23.26). The MySQL script targets 8.0.16 or later and the
-SQL Server script 2016 or later.
+Oracle 23ai Free (23.26), MySQL 8.0.46. The MySQL script targets 8.0.16 or
+later and the SQL Server script 2016 or later.
 
 
 Logical schema

@@ -881,6 +881,7 @@ var
   lCurrentTimestamp, lParamPrefix: string;
   lOnUpdate: TDDForeignKeyAction;
   lProcIndex, lParamIndex: Integer;
+  lIndexNo: Integer;
 
   // Use aDomain on servers with domains, otherwise give the field aDefault.
   procedure SetDomainOrDefault(aField: TDDFieldDef; const aDomain, aDefault: string);
@@ -1122,7 +1123,10 @@ begin
   AddRefField(lTable, 'photo', ftBlob);
   AddRefPrimaryKey(lTable, 'pk_dd_product', 'product_code', False);
   AddRefCheck(lTable, 'ck_dd_product_price', 'price >= 0');
-  AddRefIndex(lTable, 'ux_dd_product_description', 'description', [ixUnique]);
+  if lST = ssMySQL then
+    lTable.UniqueConstraints.AddUniqueConstraint('ux_dd_product_description').Fields := 'description'
+  else
+    AddRefIndex(lTable, 'ux_dd_product_description', 'description', [ixUnique]);
   if ffIndexMethods in lF then
     AddRefIndex(lTable, 'ix_dd_product_legacy_hash', 'legacy_code', []).IndexMethod := 'hash';
 
@@ -1241,7 +1245,9 @@ begin
     lProc.Kind := pkFunction;
     lProc.ReturnFieldType := ftBCD;
     if lST in [ssFirebird, ssMSSQL] then
-      lProc.ReturnType := 'NUMERIC(15,2)';
+      lProc.ReturnType := 'NUMERIC(15,2)'
+    else if lST = ssMySQL then
+      lProc.ReturnType := 'decimal(15,2)';
     AddRefParam(lProc, lParamPrefix + 'a_order_year', ftSmallint);
     AddRefParam(lProc, lParamPrefix + 'a_order_no', ftInteger);
     if lST = ssPostgreSQL then
@@ -1317,6 +1323,11 @@ begin
       lTrigger.WhenClause := 'NEW.stock < 0';
       lTrigger.UpdateFields := 'stock';
       end;
+    ssMySQL:
+      begin
+      lTrigger.Position := 1;
+      aDD.Triggers.FindTrigger('dd_tr_order_line_audit', 'dd_order_line').Position := 1;
+      end;
   end;
   if lFBText then
     lTrigger.Body := RefLines([
@@ -1335,6 +1346,20 @@ begin
     if lST = ssPostgreSQL then
       aDD.Grants.AddGrant(otSchemaDef, 'dd_extra', 'dd_r_reader').Privileges := [gpUsage];
     end;
+
+  // MySQL names every primary key PRIMARY
+  if lST = ssMySQL then
+    for lIndexNo := 0 to aDD.Tables.Count - 1 do
+      begin
+      lTable := aDD.Tables[lIndexNo];
+      lIndex := lTable.PrimaryIndexDef;
+      if Assigned(lIndex) then
+        begin
+        lIndex.IndexName := 'PRIMARY';
+        lIndex.ConstraintName := 'PRIMARY';
+        lTable.PrimaryKeyConstraintName := 'PRIMARY';
+        end;
+      end;
 end;
 
 

@@ -53,6 +53,7 @@ uses
   testddfb,
   testddmssql,
   testddoracle,
+  testddmysql,
   consoletestrunner;
 
 Procedure LegacyOutput;
