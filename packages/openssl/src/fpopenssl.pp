@@ -122,6 +122,7 @@ Type
     function GetCurrentCipher :SslPtr;
     function Version: String;
     function PeerName: string;
+    // Subject name hash of the peer certificate, as in openssl x509 -subject_hash; 0 without peer certificate
     function PeerNameHash: cardinal;
     function PeerSubject : String;
     Function PeerIssuer : String;

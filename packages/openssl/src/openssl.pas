@@ -1225,6 +1225,7 @@ var
   function X509CheckIpAsc(x: PX509; const address: AnsiString; flags: cuInt): cInt;
   function X509GetSubjectName(a: PX509):PX509_NAME;
   function X509GetIssuerName(a: PX509):PX509_NAME;
+  // Hash of name x as used for the file names in a CA directory; 0 on error
   function X509NameHash(x: PX509_NAME):cuLong;
 //  function SslX509Digest(data: PX509; _type: PEVP_MD; md: PAnsiChar; len: PcInt):cInt;
   function X509Digest(data: PX509; _type: PEVP_MD; md: AnsiString; var len: cInt):cInt;
@@ -1804,6 +1805,7 @@ type
   TX509GetSubjectName = function(a: PX509):PX509_NAME; cdecl;
   TX509GetIssuerName = function(a: PX509):PX509_NAME; cdecl;
   TX509NameHash = function(x: PX509_NAME):cuLong; cdecl;
+  TX509NameHashEx = function(x: PX509_NAME; libctx: Pointer; propq: PAnsiChar; ok: PcInt):cuLong; cdecl;
   TX509Digest = function(data: PX509; _type: PEVP_MD; md: PAnsiChar; len: PcInt):cInt; cdecl;
   TX509print = function(b: PBIO; a: PX509): cInt; cdecl;
   TX509SetVersion = function(x: PX509; version: cInt): cInt; cdecl;
@@ -2106,6 +2108,7 @@ var
   _X509GetSubjectName: TX509GetSubjectName = nil;
   _X509GetIssuerName: TX509GetIssuerName = nil;
   _X509NameHash: TX509NameHash = nil;
+  _X509NameHashEx: TX509NameHashEx = nil;
   _X509Digest: TX509Digest = nil;
   _X509print: TX509print = nil;
   _X509SetVersion: TX509SetVersion = nil;
@@ -3126,10 +3129,13 @@ end;
 
 function X509NameHash(x: PX509_NAME):cuLong;
 begin
-  if InitSSLInterface and Assigned(_X509NameHash) then
+  Result := 0;
+  if not InitSSLInterface then
+    Exit;
+  if Assigned(_X509NameHash) then
     Result := _X509NameHash(x)
-  else
-    Result := 0;
+  else if Assigned(_X509NameHashEx) then
+    Result := _X509NameHashEx(x, nil, nil, nil);
 end;
 
 function X509Digest(data: PX509; _type: PEVP_MD; md: AnsiString; var len: cInt):cInt;
@@ -5751,6 +5757,8 @@ begin
   _X509GetSubjectName := GetProcAddr(SSLUtilHandle, 'X509_get_subject_name');
   _X509GetIssuerName := GetProcAddr(SSLUtilHandle, 'X509_get_issuer_name');
   _X509NameHash := GetProcAddr(SSLUtilHandle, 'X509_NAME_hash');
+  if not Assigned(_X509NameHash) then
+    _X509NameHashEx := GetProcAddr(SSLUtilHandle, 'X509_NAME_hash_ex');
   _X509Digest := GetProcAddr(SSLUtilHandle, 'X509_digest');
   _X509print := GetProcAddr(SSLUtilHandle, 'X509_print');
   _X509SetVersion := GetProcAddr(SSLUtilHandle, 'X509_set_version');
@@ -6277,6 +6285,7 @@ begin
   _X509GetSubjectName := nil;
   _X509GetIssuerName := nil;
   _X509NameHash := nil;
+  _X509NameHashEx := nil;
   _X509Digest := nil;
   _X509print := nil;
   _X509SetVersion := nil;
