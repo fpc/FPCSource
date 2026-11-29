@@ -38,18 +38,21 @@ procedure DoKey(Const FNPrivate, FNPublic : String; AKeySize : Integer = 1024);
     move(P^,Result[1],l);
   end;
 
-  Procedure WriteKey(Const FN,Key : String);
+  // Writes Key to the new file FN with Unix permissions ARights
+  Procedure WriteKey(Const FN,Key : String; ARights : Integer);
 
   Var
-    F : Text;
+    H : THandle;
 
   begin
-    Assign(F,FN);
-    Rewrite(F);
+    H:=FileCreate(FN,fmShareExclusive,ARights);
+    if H=THandle(-1) then
+      Raise Exception.Create('Could not create '+FN);
     try
-      Write(F,Key);
+      if FileWrite(H,Key[1],Length(Key))<>Length(Key) then
+        Raise Exception.Create('Could not write '+FN);
     finally
-      Close(F);
+      FileClose(H);
     end;
   end;
 
@@ -82,7 +85,7 @@ begin
     if PEM_write_bio_PrivateKey(PrivKey, PK, nil, nil, 0, @PasswordCallBack, Nil)=0 then
       RaiseErr('Could not write private key');
     Key:=GetKey(PrivKey);
-    WriteKey(FNPrivate,Key);
+    WriteKey(FNPrivate,Key,&600);
   finally
     BioFreeAll(PrivKey);
   end;
@@ -94,14 +97,23 @@ begin
     if PEM_write_bio_PubKey(PubKey,PK)=0 then
       RaiseErr('Could not write public key');
     Key:=GetKey(PubKey);
-    WriteKey(FNPublic,Key);
+    WriteKey(FNPublic,Key,&644);
   finally
     BioFreeAll(PubKey);
   end;
 end;
 
+Const
+  FNPrivate = 'private.pem';
+  FNPublic = 'public.pem';
+
 begin
-  writeln('Writing private/public key of length 1024 to id_rsa/id_rsa.pub');
-  DoKey('id_rsa','id_rsa.pub',1024);
+  if FileExists(FNPrivate) or FileExists(FNPublic) then
+    begin
+    writeln(FNPrivate,' or ',FNPublic,' already exists; remove them first.');
+    Halt(1);
+    end;
+  writeln('Writing private/public key of length 1024 to ',FNPrivate,'/',FNPublic,' (PEM format)');
+  DoKey(FNPrivate,FNPublic,1024);
 end.
 
