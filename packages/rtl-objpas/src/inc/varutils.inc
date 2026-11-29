@@ -60,9 +60,13 @@ begin
   With Varg do
     if (VType and varArray)=varArray then
       begin
-        Result:=SafeArrayDestroy(VArray);
-        if Result<>VAR_OK then
-          exit;
+        { a reference to an array does not own it: only the reference is cleared }
+        if (VType and varByRef)=0 then
+          begin
+            Result:=SafeArrayDestroy(VArray);
+            if Result<>VAR_OK then
+              exit;
+          end;
       end
     else
       begin
