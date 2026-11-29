@@ -1015,13 +1015,13 @@ function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask; inl
 { Clear pending floating-point exception flags. With ExceptionFlags=[] all flags are cleared,
   otherwise only the given ones. RaisePending first raises the pending exceptions that are
   not masked. }
-procedure ClearExceptions(RaisePending: Boolean = true; ExceptionFlags: TArithmeticExceptions = DefaultExceptionFlags); inline;
+procedure ClearExceptions(RaisePending: Boolean = true; ExceptionFlags: TArithmeticExceptions = DefaultExceptionFlags);
 // Return the cumulative floating-point exception flags.
 function GetExceptions: TArithmeticExceptions; inline;
 // Set the cumulative floating-point exception flags and return the previous ones.
 function SetExceptions(const Exceptions: TArithmeticExceptions): TArithmeticExceptions; inline;
 // Raise the pending unmasked exceptions among ExceptionFlags (all when []) and clear those flags.
-procedure RaiseExceptions(const ExceptionFlags: TArithmeticExceptions = DefaultExceptionFlags); inline;
+procedure RaiseExceptions(const ExceptionFlags: TArithmeticExceptions = DefaultExceptionFlags);
 
 
 implementation
@@ -1064,9 +1064,11 @@ function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
   end;
 
 
+{ ClearExceptions and RaiseExceptions are not inlined: they pass their caller as the
+  address of a runtime error }
 procedure ClearExceptions(RaisePending: Boolean; ExceptionFlags: TArithmeticExceptions);
   begin
-    basemathunit.ClearExceptions(RaisePending,ExceptionFlags);
+    basemathunit.ClearExceptionsAddrFrame(RaisePending,ExceptionFlags,get_caller_addr(get_frame),get_caller_frame(get_frame));
   end;
 
 
@@ -1084,7 +1086,7 @@ function SetExceptions(const Exceptions: TArithmeticExceptions): TArithmeticExce
 
 procedure RaiseExceptions(const ExceptionFlags: TArithmeticExceptions);
   begin
-    basemathunit.RaiseExceptions(ExceptionFlags);
+    basemathunit.ClearExceptionsAddrFrame(True,ExceptionFlags,get_caller_addr(get_frame),get_caller_frame(get_frame));
   end;
 
 

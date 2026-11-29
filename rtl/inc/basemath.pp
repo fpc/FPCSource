@@ -83,6 +83,9 @@ function GetExceptions: TArithmeticExceptions;
 function SetExceptions(const Exceptions: TArithmeticExceptions): TArithmeticExceptions;
 { Raise the pending unmasked exceptions among ExceptionFlags (all when []) and clear those flags. }
 procedure RaiseExceptions(const ExceptionFlags: TArithmeticExceptions = DefaultExceptionFlags);
+{ ClearExceptions which reports the runtime error of an unmasked exception at ErrorAddr/ErrorFrame;
+  used by the math unit to report the error at the caller of its routines }
+procedure ClearExceptionsAddrFrame(RaisePending: Boolean; ExceptionFlags: TArithmeticExceptions; ErrorAddr: CodePointer; ErrorFrame: Pointer);
 
 {$endif FPUNONE}
 
@@ -109,9 +112,13 @@ end;
 {$endif FPC_MATH_HAS_EXCEPTION_FLAGS}
 
 
-{ Runtime error, passed to ErrorProc first, for an exception of aFlags that is not
-  masked; the error codes are those of float_raise. }
-procedure RaiseUnmaskedExceptions(aFlags: TArithmeticExceptions);
+{ system unit: calls ErrorProc, then halts with a runtime error at addr/frame }
+procedure HandleErrorAddrFrame(Errno: TExitCode; addr: CodePointer; frame: Pointer); {$ifdef CPUI386} register; {$endif} external name 'FPC_BREAK_ERROR';
+
+
+{ Runtime error at aAddr/aFrame, passed to ErrorProc first, for an exception of aFlags
+  that is not masked; the error codes are those of float_raise. }
+procedure RaiseUnmaskedExceptions(aFlags: TArithmeticExceptions; aAddr: CodePointer; aFrame: Pointer);
 var
   lCode: Longint;
 begin
@@ -130,13 +137,11 @@ begin
     lCode:=216
   else
     exit;
-  if Assigned(ErrorProc) then
-    ErrorProc(lCode,get_caller_addr(get_frame),get_caller_frame(get_frame));
-  RunError(lCode);
+  HandleErrorAddrFrame(lCode,aAddr,aFrame);
 end;
 
 
-procedure ClearExceptions(RaisePending: Boolean; ExceptionFlags: TArithmeticExceptions);
+procedure ClearExceptionsAddrFrame(RaisePending: Boolean; ExceptionFlags: TArithmeticExceptions; ErrorAddr: CodePointer; ErrorFrame: Pointer);
 var
   lPending: TArithmeticExceptions;
 begin
@@ -147,14 +152,20 @@ begin
     lPending:=GetExceptions*ExceptionFlags;
     SetExceptions(GetExceptions-ExceptionFlags);
     if RaisePending then
-      RaiseUnmaskedExceptions(lPending);
+      RaiseUnmaskedExceptions(lPending,ErrorAddr,ErrorFrame);
     end;
+end;
+
+
+procedure ClearExceptions(RaisePending: Boolean; ExceptionFlags: TArithmeticExceptions);
+begin
+  ClearExceptionsAddrFrame(RaisePending,ExceptionFlags,get_caller_addr(get_frame),get_caller_frame(get_frame));
 end;
 
 
 procedure RaiseExceptions(const ExceptionFlags: TArithmeticExceptions);
 begin
-  ClearExceptions(True,ExceptionFlags);
+  ClearExceptionsAddrFrame(True,ExceptionFlags,get_caller_addr(get_frame),get_caller_frame(get_frame));
 end;
 
 {$endif FPUNONE}
