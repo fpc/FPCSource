@@ -45,7 +45,9 @@ uses
   {$DEFINE extdecl:=cdecl}
   const
     mysqllib = 'libmysqlclient.'+sharedsuffix;
-  {$IF DEFINED(mysql80)}
+  {$IF DEFINED(mysql81)}
+    mysqlvlib = mysqllib+'.22';
+  {$ELSEIF DEFINED(mysql80)}
     mysqlvlib = mysqllib+'.21';
   {$ELSEIF DEFINED(mysql57)}
     mysqlvlib = mysqllib+'.20';
@@ -68,6 +70,10 @@ uses
     mysqlvlib = 'libmysql.dll';
 {$ENDIF}
 
+
+{$IFDEF mysql81}
+  {$DEFINE mysql80}
+{$ENDIF mysql81}
 
 {$IFDEF mysql80}
   {$DEFINE mysql57}
@@ -1035,6 +1041,10 @@ uses
          MYSQL_OPT_LOAD_DATA_LOCAL_DIR,
          MYSQL_OPT_USER_PASSWORD,
          MYSQL_OPT_SSL_SESSION_DATA
+         {$IFDEF mysql81}
+         // MySQL 8.1 and newer
+         ,MYSQL_OPT_TLS_SNI_SERVERNAME
+         {$ENDIF}
          {$ELSE}
          MYSQL_OPT_USE_REMOTE_CONNECTION,
          MYSQL_OPT_USE_EMBEDDED_CONNECTION,

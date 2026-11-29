@@ -1621,6 +1621,7 @@ mysql57conn=Data.SqlDb.Mysql57
 mysql57dyn=Api.Mysql57dyn
 mysql80conn=Data.SqlDb.Mysql80
 mysql80dyn=Api.Mysql80dyn
+mysql81dyn=Api.Mysql81dyn
 mysticview=Amiga.Other.Mysticview
 navigation=MacOsApi.Navigation
 nb30=WinApi.Nb30
