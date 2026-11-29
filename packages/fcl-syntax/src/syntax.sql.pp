@@ -450,7 +450,6 @@ begin
       endPos := FPos;
       Inc(FPos);
     end;
-    if FPos = endPos then Inc(FPos);
   end;
 end;
 

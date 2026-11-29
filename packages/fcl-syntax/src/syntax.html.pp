@@ -185,9 +185,11 @@ var
   startPos, nameStart, nameEnd, attrStart: Integer;
   tagName, attrName: string;
   quoteChar: Char;
+  lIsStyle: Boolean;
 
 begin
   startPos := FPos;
+  FCurrentTag := '';
 
   // Process opening <
   AddToken('<', shSymbol);
@@ -211,14 +213,8 @@ begin
   while (FPos <= FSourceLen) and (FSource[FPos] <> '>') do
     begin
     attrStart := FPos;
-    // Skip whitespace
-    while (FPos <= FSourceLen) and (FSource[FPos] in [' ', #9, #10, #13]) do
-      begin
-      startPos := FPos;
-      while (FPos <= FSourceLen) and (FSource[FPos] in [' ', #9, #10, #13]) do
-        Inc(FPos);
-      AddSourceToken(FSource, startPos, FPos - startPos, shDefault);
-      end;
+    lIsStyle := False;
+    ProcessWhiteSpace;
     if (FPos <= FSourceLen) and (FSource[FPos] = '>') then
       break;
     // Self-closing tag
@@ -236,31 +232,21 @@ begin
     if FPos > startPos then
       begin
       attrName := SourceText(FSource, startPos, FPos - startPos);
-      if attrName = 'style' then
+      lIsStyle := (Length(attrName) = 5) and SameText(attrName, 'style');
+      if lIsStyle then
         AddToken(attrName, shDefault, CategoryHTMLStyleAttr)
       else
         AddToken(attrName, shDefault, CategoryHTMLAttribute);
       end;
 
-    // Skip whitespace around =
-    while (FPos <= FSourceLen) and (FSource[FPos] in [' ', #9]) do
-      begin
-      AddSourceToken(FSource, FPos, 1, shDefault);
-      Inc(FPos);
-      end;
+    ProcessWhiteSpace;
 
     // Process = sign
     if (FPos <= FSourceLen) and (FSource[FPos] = '=') then
       begin
       AddToken('=', shSymbol);
       Inc(FPos);
-
-      // Skip whitespace after =
-      while (FPos <= FSourceLen) and (FSource[FPos] in [' ', #9]) do
-        begin
-        AddSourceToken(FSource, FPos, 1, shDefault);
-        Inc(FPos);
-        end;
+      ProcessWhiteSpace;
 
       // Process attribute value
       if (FPos <= FSourceLen) and (FSource[FPos] in ['"', '''']) then
@@ -275,7 +261,7 @@ begin
         if (FPos <= FSourceLen) and (FSource[FPos] = quoteChar) then
           Inc(FPos);
 
-        if (attrName = 'style') and (FPos > startPos + 2) then
+        if lIsStyle and (FPos > startPos + 2) then
           begin
           // Delegate CSS content to CSS highlighter (excluding quotes)
           AddSourceToken(FSource, startPos, 1, shSymbol); // Opening quote
@@ -440,6 +426,7 @@ begin
   if endPos >= startPos then
     begin
     scriptContent := Copy(FSource, startPos, endPos - startPos + 1);
+    FJsHighlighter.ShareTexts := ShareTexts;
     FJsHighlighter.Execute(scriptContent, @EmbeddedToken);
     end;
 
@@ -459,6 +446,7 @@ begin
   if endPos >= startPos then
     begin
     styleContent := Copy(FSource, startPos, endPos - startPos + 1);
+    FCssHighlighter.ShareTexts := ShareTexts;
     FCssHighlighter.Execute(styleContent, @EmbeddedToken);
     end;
   FState := hsText;
