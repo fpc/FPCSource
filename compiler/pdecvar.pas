@@ -1277,7 +1277,7 @@ implementation
                         else
                           abssym.addroffset:=tmpaddr;
                       {$elseif defined(i386)}
-                        tmpaddr:=abssym.addroffset shl 4+tordconstnode(pt).value.svalue;
+                        tmpaddr:=abssym.addroffset shl 4+tordconstnode(pt).value.AsInt64;
                         if (tmpaddr<int64(low(abssym.addroffset))) or
                            (tmpaddr>int64(high(abssym.addroffset))) then
                           message3(type_e_range_check_error_bounds,tostr(Tordconstnode(pt).value),tostr(low(abssym.addroffset)),tostr(high(abssym.addroffset)))
