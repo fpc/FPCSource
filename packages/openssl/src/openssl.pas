@@ -1627,7 +1627,15 @@ const
   function X509_add_ext(x:PX509; ex:PX509_EXTENSION; loc:cint):cint;
   procedure X509_EXTENSION_free(ex:PX509_EXTENSION);
 
+var
+  // Lowest accepted library version, as OPENSSL_VERSION_NUMBER (default 1.1.1); 0 accepts any version
+  MinOpenSSLVersion: culong = $10101000;
+  // Why the last library pair tried by InitSSLInterface was rejected; empty when a library was loaded
+  OpenSSLLoadError: AnsiString;
+
 function IsSSLloaded: Boolean;
+// Loads the libraries and entry points. A library pair is only used when the core TLS functions exist and its
+// version is at least MinOpenSSLVersion; otherwise the next candidate name is tried.
 function InitSSLInterface(Const aSSLName, acryptoName : AnsiString) : Boolean; overload;
 function InitSSLInterface: Boolean; overload;
 function DestroySSLInterface: Boolean;
@@ -6557,6 +6565,42 @@ begin
   end;
 end;
 
+// Empty when the loaded library pair has the core TLS functions and a version of at least MinOpenSSLVersion,
+// otherwise the reason it cannot be used
+function CheckLibPair(const SSL_DLL_Name: AnsiString): AnsiString;
+
+const
+  CoreSSL: array[0..6] of AnsiString = ('SSL_CTX_new', 'SSL_new', 'SSL_connect', 'SSL_accept', 'SSL_read',
+                                        'SSL_write', 'SSL_free');
+
+type
+  TVersionNum = function: culong; cdecl;
+
+var
+  I: Integer;
+  lVersionNum: TVersionNum;
+  lVersion: culong;
+
+begin
+  Result := '';
+  for I := Low(CoreSSL) to High(CoreSSL) do
+    if GetProcAddress(SSLLibHandle, PAnsiChar(CoreSSL[I])) = nil then
+      Exit(SSL_DLL_Name + ' has no ' + CoreSSL[I]);
+  if GetProcAddress(SSLUtilHandle, 'ERR_get_error') = nil then
+    Exit(SSL_DLL_Name + ': the crypto library has no ERR_get_error');
+  if MinOpenSSLVersion = 0 then
+    Exit;
+  lVersionNum := TVersionNum(GetProcAddress(SSLUtilHandle, 'OpenSSL_version_num'));
+  if not Assigned(lVersionNum) then
+    lVersionNum := TVersionNum(GetProcAddress(SSLUtilHandle, 'SSLeay'));
+  if Assigned(lVersionNum) then
+    lVersion := lVersionNum()
+  else
+    lVersion := 0;
+  if lVersion < MinOpenSSLVersion then
+    Result := Format('%s has version $%.8x, below MinOpenSSLVersion $%.8x', [SSL_DLL_Name, lVersion, MinOpenSSLVersion]);
+end;
+
 function TryLoadLibPair(const SSL_DLL_Name, Crypto_DLL_Name: AnsiString):boolean;
 begin
   Assert((SSLUtilHandle = 0) and (SSLLibHandle = 0),
@@ -6567,6 +6611,11 @@ begin
     SSLLibHandle := LoadLibrary(SSL_DLL_Name);
 
   Result := (SSLUtilHandle <> 0) and (SSLLibHandle <> 0);
+  if Result then
+    begin
+    OpenSSLLoadError := CheckLibPair(SSL_DLL_Name);
+    Result := OpenSSLLoadError = '';
+    end;
   if not Result then UnloadLibraries;
 end;
 
@@ -6660,9 +6709,12 @@ begin
   try
     if SSLloaded then
       Exit(True);
+    OpenSSLLoadError:='';
     Result:=LoadLibraries(aSSLName,aCryptoName);
     if Not Result then
       begin
+      if OpenSSLLoadError='' then
+        OpenSSLLoadError:='No OpenSSL library found';
       UnloadLibraries;
       Exit;
       end;
