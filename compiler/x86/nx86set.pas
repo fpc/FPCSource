@@ -51,6 +51,9 @@ implementation
       aasmbase,aasmtai,aasmdata,aasmcpu,
       cgbase,pass_2,tgobj,
       ncon,
+{$ifdef i8086}
+      nbas,nadd,ncnv,nld,
+{$endif i8086}
       cpubase,
       cga,cgobj,hlcgobj,cgutils,ncgutil,
       cgx86,
@@ -416,8 +419,59 @@ implementation
 *****************************************************************************}
 
     function tx86innode.pass_1 : tnode;
+{$ifdef i8086}
+      var
+        lo,hi : TConstExprInt;
+        setmax : asizeint;
+        block : tblocknode;
+        stat : tstatementnode;
+        temp,restemp : ttempcreatenode;
+        expr : tnode;
+{$endif i8086}
       begin
          result:=nil;
+{$ifdef i8086}
+         { the code generator works with 16 bit values: if the left operand
+           has values which do not fit into 16 bits or is signed and the set
+           has elements >32767, it would alias set elements, so check its
+           range first:
+             (longword(left)<=setmax) and (word(left) in right)
+         }
+         if is_integer(left.resultdef) and
+            (right.resultdef.typ=setdef) and
+            assigned(tsetdef(right.resultdef).elementdef) then
+           begin
+             getrange(left.resultdef,lo,hi);
+             setmax:=tsetdef(right.resultdef).setmax;
+             if (hi>high(word)) or
+                ((lo<0) and ((left.resultdef.size>2) or (setmax>high(smallint)))) then
+               begin
+                 block:=nil;
+                 stat:=nil;
+                 temp:=maybereplacewithtemp(left,block,stat,left.resultdef.size,true);
+                 expr:=caddnode.create_internal(andn,
+                   caddnode.create_internal(lten,
+                     ctypeconvnode.create_internal(left.getcopy,u32inttype),
+                     cordconstnode.create(setmax,u32inttype,false)),
+                   cinnode.create(ctypeconvnode.create_internal(left,u16inttype),right));
+                 left:=nil;
+                 right:=nil;
+                 if assigned(temp) then
+                   begin
+                     restemp:=ctempcreatenode.create(pasbool1type,pasbool1type.size,tt_persistent,true);
+                     addstatement(stat,restemp);
+                     addstatement(stat,cassignmentnode.create(ctemprefnode.create(restemp),expr));
+                     addstatement(stat,ctempdeletenode.create(temp));
+                     addstatement(stat,ctempdeletenode.create_normal_temp(restemp));
+                     addstatement(stat,ctemprefnode.create(restemp));
+                     result:=block;
+                   end
+                 else
+                   result:=expr;
+                 exit;
+               end;
+           end;
+{$endif i8086}
          { this is the only difference from the generic version }
          expectloc:=LOC_FLAGS;
 
