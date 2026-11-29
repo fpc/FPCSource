@@ -1671,6 +1671,29 @@ implementation
 
     function tifnode.internalsimplify(warn: boolean) : tnode;
 {$if defined(HAS_MINMAX_INTRINSICS)}
+
+      { the min/max assignment always writes its destination; where the source
+        writes it only when the condition holds, the destination must be a
+        direct load of a local variable or value parameter of this routine, or
+        a non-reference compiler temp: other memory can be read-only, or
+        written by another thread meanwhile }
+      function is_direct_local_target(n: tnode): boolean;
+        begin
+          result:=false;
+          case n.nodetype of
+            temprefn:
+              { a reference temp stands for the memory it was taken from }
+              result:=not(ti_reference in ttemprefnode(n).tempflags);
+            loadn:
+              result:=not assigned(tloadnode(n).left) and
+                ((tloadnode(n).symtableentry.typ=localvarsym) or
+                 ((tloadnode(n).symtableentry.typ=paravarsym) and
+                  (tparavarsym(tloadnode(n).symtableentry).varspez=vs_value)));
+            else
+              ;
+          end;
+        end;
+
       var
         thenstmnt, elsestmnt: tnode;
         in_nr: tinlinenumber;
@@ -1704,7 +1727,7 @@ implementation
           end;
 {$if defined(HAS_MINMAX_INTRINSICS)}
         { use min/max intrinsic?
-          convert (with <op> being <, >, >=, <=
+          convert (with <op> being <, >, >=, <=)
           if a <op> b then
             x:=a
           else
@@ -1712,9 +1735,12 @@ implementation
 
           and
 
-          if a <op> b then
-            x:=a;
+          if a > b then
+            a:=b;
 
+          (the latter copies one compared operand into the other, with any
+          <op> and either operand order, and only where the destination passes
+          is_direct_local_target)
           into appropriate min/max intrinsics
 
           }
@@ -1726,6 +1752,7 @@ implementation
           (thenstmnt.nodetype=assignn) and ((t1=nil) or (elsestmnt.nodetype=assignn)) and
           not(might_have_sideeffects(left)) and
           ((t1=nil) or tassignmentnode(thenstmnt).left.isequal(tassignmentnode(elsestmnt).left)) and
+          ((t1<>nil) or is_direct_local_target(tassignmentnode(thenstmnt).left)) and
 {$if defined(i386) or defined(x86_64)}
 {$ifdef i386}
           (((current_settings.fputype>=fpu_sse) and is_single(tassignmentnode(thenstmnt).left.resultdef)) or
