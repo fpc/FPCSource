@@ -476,6 +476,19 @@ var
 
 
 begin
+  { a broadcast is only possible if the instruction has a form with a broadcast
+    memory operand; report it and continue without the broadcast to avoid
+    follow-up errors }
+  for i := 1 to ops do
+    if (operands[i].Opr.Typ in [OPR_REFERENCE, OPR_LOCAL]) and
+       (tx86operand(operands[i]).vbcst <> 0) and
+       (MemRefInfo(opcode).MemRefSizeBCST = msbUnknown) then
+    begin
+      Message1(asmr_e_broadcast_not_supported, std_op2str[opcode]);
+      tx86operand(operands[i]).vbcst := 0;
+      tx86operand(operands[i]).vopext := tx86operand(operands[i]).vopext and not(OTVE_VECTOR_BCST or OTVE_VECTOR_BCST_MASK);
+    end;
+
   ExistsMemRefNoSize := false;
   ExistsMemRef       := false;
   ExistsConstNoSize  := false;

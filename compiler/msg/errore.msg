@@ -2726,7 +2726,7 @@ cg_e_intrinsic_not_supported_by_instruction_set=06064_E_Intrinsic not supported 
 #
 # Assembler reader
 #
-# 07147 is the last used one
+# 07148 is the last used one
 #
 asmr_d_start_reading=07000_DL_Starting $1 styled assembler parsing
 % This informs you that an assembler block is being parsed
@@ -3072,6 +3072,9 @@ asmr_e_unknown_field=07145_E_Unknown field identifier
 % The internal assembler read cannot find the passed field identifier.
 asmr_e_not_supported_combination_attsuffix_memrefsize_type=07146_E_Not supported combination opcode: $1 - att-suffix-type {$2} and memrefsize-type {$3}
 asmr_e_a64_regset_too_large=07147_E_Too many registers in register set.
+asmr_e_broadcast_not_supported=07148_E_Instruction "$1" does not support broadcasting
+% A broadcast specifier like \var{1to16} was used with a memory operand of an instruction
+% which has no form with a broadcast memory operand.
 #
 # Assembler/binary writers
 #
