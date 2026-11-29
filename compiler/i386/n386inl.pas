@@ -81,7 +81,7 @@ implementation
             begin
               op1:=tcallparanode(tcallparanode(left).right).left;
               secondpass(tcallparanode(left).left);
-              v:=Tordconstnode(tcallparanode(left).left).value.svalue and 63;
+              v:=Tordconstnode(tcallparanode(left).left).value.AsInt64 and 63;
             end
           else
             begin
