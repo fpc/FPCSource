@@ -1995,8 +1995,13 @@ begin
       else
         begin
           FillChar(lTemp, SizeOf(lTemp), 0);
-          DoVarCast(lTemp, vl, lType);
-          DoVarClear(vl);
+          try
+            DoVarCast(lTemp, vl, lType);
+            DoVarClear(vl);
+          except
+            DoVarClear(lTemp);
+            raise;
+          end;
           vl := lTemp;
           if lType = Handler.VarType then
             Handler.BinaryOp(vl, vr, OpCode)
@@ -2473,7 +2478,9 @@ end;
   This procedure is needed to destroy and clear non-standard variant type array elements,
   which can not be handled by SafeArrayDestroy.
   If array element type is varVariant, then clear each element individually before
-  calling VariantClear for array. VariantClear just calls SafeArrayDestroy.
+  calling VariantClear for array, also for an array held by reference. VariantClear then
+  destroys the array, or clears only the reference; a locked array the variant owns is
+  refused and reported, and stays in the variant.
 }
 procedure DoVarClearArray(var VArray: TVarData);
 var
@@ -2506,7 +2513,8 @@ begin
       VarResultCheck(SafeArrayUnaccessData(arr));
     end;
   end;
-  VariantClear(VArray);
+  if VariantClear(VArray)=VAR_ARRAYISLOCKED then
+    VarArrayLockedError;
 end;
 
 procedure DoVarClearComplex(var v : TVarData);
@@ -2579,7 +2587,13 @@ begin
       if not Assigned(DestArray) then
         VarArrayCreateError;
 
-      DoVarClearIfComplex(aDest);
+      try
+        DoVarClearIfComplex(aDest);
+      except
+        { the new array has no owner yet }
+        SafeArrayDestroy(DestArray);
+        raise;
+      end;
       with aDest do begin
         vType := varVariant or varArray;
         vArray := DestArray;
@@ -2960,12 +2974,11 @@ begin
                 VarInvalidOp;
             end;
         end;
+        if assigned(tempp) then
+          DoVarCopy(Dest^,tempp^);
       finally
         if assigned(tempp) then
-          begin
-            DoVarCopy(Dest^,tempp^);
-            DoVarClear(temp);
-          end;
+          DoVarClear(temp);
       end;
     end;
 end;
