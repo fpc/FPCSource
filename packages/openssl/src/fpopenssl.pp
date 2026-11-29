@@ -56,6 +56,8 @@ Type
     function UsePrivateKeyFile(const Afile: String; Atype: cInt): cInt;
   Public
     Constructor Create(AContext : PSSL_CTX = Nil); overload;
+    // New context for AType: stAny negotiates the highest common version from TLS 1.2 on, stTLSv1_3 only TLS 1.3,
+    // the other values only their own version
     Constructor Create(AType : TSSLType); overload;
     Destructor Destroy; override;
     Function SetCipherList(Var ACipherList : AnsiString) : Integer;
@@ -522,6 +524,8 @@ begin
           C := SslCtxNew(SslTLSMethod)
         else
           C := SslCtxNew(SslMethodV23);
+        if C<>nil then
+          SslCtxSetMinProtoVersion(C,TLS1_2_VERSION);
       end;
     stSSLv2: C := SslCtxNew(SslMethodV2);
     stSSLv3: C := SslCtxNew(SslMethodV3);

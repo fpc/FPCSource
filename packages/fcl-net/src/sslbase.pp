@@ -30,6 +30,8 @@ uses
 {$ENDIF FPC_DOTTEDUNITS}
 
 Type
+  // Protocol of a TLS connection: stAny is the highest version both sides support, from TLS 1.2 on with OpenSSL;
+  // the other values select one version
   TSSLType = (stAny,stSSLv2,stSSLv3,stTLSv1,stTLSv1_1,stTLSv1_2,stTLSv1_3);
 
   { TSSLData }
