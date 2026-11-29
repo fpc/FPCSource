@@ -1777,7 +1777,10 @@ implementation
               end;
             end;
           floatdef:
-            suffix:='real_';
+            if is_currency(destpara.resultdef) then
+              suffix:='currency_'
+            else
+              suffix:='real_';
           enumdef:
             begin
               suffix:='enum_';
