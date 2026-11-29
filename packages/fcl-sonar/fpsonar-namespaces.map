@@ -1589,6 +1589,7 @@ multiprocessing=MacOsApi.Multiprocessing
 multiprocessinginfo=MacOsApi.MultiProcessingInfo
 musicdevice=MacOsApi.MusicDevice
 my4_sys=Api.My4_sys
+mysql267dyn=Api.Mysql267dyn
 mysql3=Api.Mysql3
 mysql3_com=Api.Mysql3_com
 mysql3_comdyn=Api.Mysql3_comdyn

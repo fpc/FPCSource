@@ -45,7 +45,7 @@ uses
   {$DEFINE extdecl:=cdecl}
   const
     mysqllib = 'libmysqlclient.'+sharedsuffix;
-  {$IF DEFINED(mysql90) or DEFINED(mysql84)}
+  {$IF DEFINED(mysql267) or DEFINED(mysql90) or DEFINED(mysql84)}
     mysqlvlib = mysqllib+'.24';
   {$ELSEIF DEFINED(mysql83)}
     mysqlvlib = mysqllib+'.23';
@@ -74,6 +74,10 @@ uses
     mysqlvlib = 'libmysql.dll';
 {$ENDIF}
 
+
+{$IFDEF mysql267}
+  {$DEFINE mysql90}
+{$ENDIF mysql267}
 
 {$IFDEF mysql90}
   {$DEFINE mysql84}
@@ -1069,6 +1073,12 @@ uses
          {$IFDEF mysql81}
          // MySQL 8.1 and newer
          ,MYSQL_OPT_TLS_SNI_SERVERNAME
+         {$ENDIF}
+         {$IFDEF mysql267}
+         // MySQL 26.7 and newer
+         ,MYSQL_OPT_TLS_KEX,
+         MYSQL_OPT_FORCE_PQC,
+         MYSQL_OPT_USE_PQC_SIGN
          {$ENDIF}
          {$ELSE}
          MYSQL_OPT_USE_REMOTE_CONNECTION,
