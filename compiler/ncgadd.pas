@@ -598,6 +598,7 @@ interface
 //            internalerror(2002072803);
 //        end;
 {$else cpuhighleveltarget}
+{$ifdef cpu64bitalu}
         case nodetype of
           xorn,orn,andn,addn:
             begin
@@ -643,6 +644,9 @@ interface
           else
             internalerror(2002072804);
         end;
+{$else cpu64bitalu}
+        internalerror(2026112901);
+{$endif cpu64bitalu}
 {$endif cpuhighleveltarget}
 
         { emit overflow check if enabled }
