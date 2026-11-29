@@ -43,6 +43,7 @@ Procedure FWaitWarning;
   s is the text between the curly brackets; returns false if s is no valid extension }
 function x86_operand_extension(const s: string; out vopext: smallint; out vbcst: byte): boolean;
 function is_x86_operand_extension(const s: string): boolean;
+function is_x86_operand_extension_like(const s: string): boolean;
 
 type
   Tx86Operand=class(TOperand)
@@ -186,6 +187,53 @@ var
   vbcst: byte;
 begin
   result:=x86_operand_extension(s,vopext,vbcst);
+end;
+
+
+{ returns true if s (the text between curly brackets) looks like an operand extension, i.e. it is a valid one or
+  an opmask (k<n>, %k<n>), a broadcast (1to<n>) or a rounding control (<x>-sae) with an invalid value; so the
+  assembler readers can give an error instead of treating it as comment }
+function is_x86_operand_extension_like(const s: string): boolean;
+var
+  hs : string;
+  i,start : longint;
+
+  function all_digits(first: longint): boolean;
+  var
+    j : longint;
+  begin
+    result:=first<=length(hs);
+    for j:=first to length(hs) do
+      if not(hs[j] in ['0'..'9']) then
+        begin
+          result:=false;
+          exit;
+        end;
+  end;
+
+begin
+  result:=true;
+  if is_x86_operand_extension(s) then
+    exit;
+  hs:=lower(s);
+  start:=1;
+  if (length(hs)>0) and (hs[1]='%') then
+    start:=2;
+  if (length(hs)>start) and (hs[start]='k') and all_digits(start+1) then
+    exit;
+  if (start=1) and (copy(hs,1,3)='1to') and all_digits(4) then
+    exit;
+  if (start=1) and (length(hs)>4) and (copy(hs,length(hs)-3,4)='-sae') then
+    begin
+      for i:=1 to length(hs)-4 do
+        if not(hs[i] in ['a'..'z']) then
+          begin
+            result:=false;
+            exit;
+          end;
+      exit;
+    end;
+  result:=false;
 end;
 
 
@@ -1937,6 +1985,15 @@ begin
   for i:=1 to Ops do
     if not operands[i].CheckOperand(self) then
       exit;
+
+  { zeroing-masking is only possible with an opmask, k0 cannot be encoded as opmask }
+  for i:=1 to Ops do
+    if ((tx86operand(operands[i]).vopext and OTVE_VECTOR_ZERO)<>0) and
+       ((tx86operand(operands[i]).vopext and OTVE_VECTOR_WRITEMASK)=0) then
+      begin
+        Message(asmr_e_zeroing_without_opmask);
+        tx86operand(operands[i]).vopext:=tx86operand(operands[i]).vopext and not(OTVE_VECTOR_ZERO);
+      end;
 
 { Get Opsize }
   if (opsize<>S_NO) or (Ops=0) then

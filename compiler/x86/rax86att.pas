@@ -1030,8 +1030,12 @@ Implementation
             AS_VOPEXT: { AVX-512 operand extension }
               begin
                 if not x86_operand_extension(actasmpattern,vopext,vbcst) then
-                  internalerror(2026112901);
-                if (vopext and (OTVE_VECTOR_SAE or OTVE_VECTOR_ER))<>0 then
+                  begin
+                    { looks like an operand extension, but has an invalid value }
+                    Message1(asmr_e_invalid_operand_extension,'{'+actasmpattern+'}');
+                    Consume(AS_VOPEXT);
+                  end
+                else if (vopext and (OTVE_VECTOR_SAE or OTVE_VECTOR_ER))<>0 then
                   begin
                     { sae and rounding control are written like an operand in front of
                       the operand they belong to }

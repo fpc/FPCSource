@@ -2728,7 +2728,7 @@ cg_e_intrinsic_not_supported_by_instruction_set=06064_E_Intrinsic not supported 
 #
 # Assembler reader
 #
-# 07148 is the last used one
+# 07150 is the last used one
 #
 asmr_d_start_reading=07000_DL_Starting $1 styled assembler parsing
 % This informs you that an assembler block is being parsed
@@ -3077,6 +3077,13 @@ asmr_e_a64_regset_too_large=07147_E_Too many registers in register set.
 asmr_e_broadcast_not_supported=07148_E_Instruction "$1" does not support broadcasting
 % A broadcast specifier like \var{1to16} was used with a memory operand of an instruction
 % which has no form with a broadcast memory operand.
+asmr_e_invalid_operand_extension=07149_E_Invalid operand extension "$1"
+% An AVX-512 operand extension like an opmask (\var{k1}..\var{k7}), a broadcast (\var{1to2},
+% \var{1to4}, \var{1to8}, \var{1to16}, \var{1to32}) or a rounding control (\var{rn-sae},
+% \var{rd-sae}, \var{ru-sae}, \var{rz-sae}) with an invalid value was used.
+asmr_e_zeroing_without_opmask=07150_E_Zeroing-masking requires an opmask register
+% The zeroing-masking specifier \var{z} can only be used together with an opmask
+% register \var{k1}..\var{k7}.
 #
 # Assembler/binary writers
 #
