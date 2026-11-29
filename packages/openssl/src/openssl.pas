@@ -1191,6 +1191,7 @@ var
   function SslPending(ssl: PSSL):cInt;
   function SslGetVersion(ssl: PSSL):AnsiString;
   function SslGetPeerCertificate(ssl: PSSL):PX509;
+  // Sets the verification mode of ctx and the callback arg2 (nil for the default verification)
   procedure SslCtxSetVerify(ctx: PSSL_CTX; mode: cInt; arg2: TSSLCTXVerifyCallback);
   { ALPN (RFC 7301) — Assigned-guarded public wrappers (older libssl may lack these) }
   function  SslCtxSetAlpnProtos(ctx: PSSL_CTX; protos: PByte; protos_len: cuint): cint;
@@ -1780,7 +1781,7 @@ type
   TSslPending = function(ssl: PSSL):cInt; cdecl;
   TSslGetVersion = function(ssl: PSSL):PAnsiChar; cdecl;
   TSslGetPeerCertificate = function(ssl: PSSL):PX509; cdecl;
-  TSslCtxSetVerify = procedure(ctx: PSSL_CTX; mode: cInt; arg2: SslPtr); cdecl;
+  TSslCtxSetVerify = procedure(ctx: PSSL_CTX; mode: cInt; arg2: TSSLCTXVerifyCallback); cdecl;
   { ALPN (RFC 7301) — Assigned-guarded; older libssl may lack these }
   TSslCtxSetAlpnProtos   = function(ctx: PSSL_CTX; protos: PByte; protos_len: cuint): cint; cdecl;
   TSslCtxSetAlpnSelectCb = procedure(ctx: PSSL_CTX; cb: Pointer; arg: Pointer); cdecl;
@@ -2921,7 +2922,7 @@ end;
 procedure SslCtxSetVerify(ctx: PSSL_CTX; mode: cInt; arg2: TSSLCTXVerifyCallback);
 begin
   if InitSSLInterface and Assigned(_SslCtxSetVerify) then
-    _SslCtxSetVerify(ctx, mode, @arg2);
+    _SslCtxSetVerify(ctx, mode, arg2);
 end;
 
 function SslCtxSetAlpnProtos(ctx: PSSL_CTX; protos: PByte; protos_len: cuint): cint;
