@@ -1246,6 +1246,7 @@ var
   function EvpGetDigestByName(Name: AnsiString): PEVP_MD;
   procedure EVPcleanup;
   function SSLeayversion(t: cInt): AnsiString;  deprecated 'For 1.1+ use OpenSSLGetVersion';
+  // Text of error e in buf, at most len-1 characters; len < 1 means 256. The incoming content of buf is not used.
   procedure ErrErrorString(e: cInt; var buf: AnsiString; len: cInt);
   function ErrGetError: cInt;
   procedure ErrClearError;
@@ -3155,11 +3156,16 @@ end;
 
 procedure ErrErrorString(e: cInt; var buf: AnsiString; len: cInt);
 begin
+  if len < 1 then
+    len := 256;
+  SetLength(buf, len);
   if InitSSLInterface and Assigned(_ErrErrorString) then
-    _ErrErrorString(e, @buf[1], len)
+    begin
+    _ErrErrorString(e, PAnsiChar(buf), len);
+    buf := PAnsiChar(buf);
+    end
   else
     buf := SFailedToLoadOpenSSL;
-  buf := PAnsiChar(Buf);
 end;
 
 function ErrGetError: cInt;
