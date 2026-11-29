@@ -45,7 +45,9 @@ uses
   {$DEFINE extdecl:=cdecl}
   const
     mysqllib = 'libmysqlclient.'+sharedsuffix;
-  {$IF DEFINED(mysql83)}
+  {$IF DEFINED(mysql84)}
+    mysqlvlib = mysqllib+'.24';
+  {$ELSEIF DEFINED(mysql83)}
     mysqlvlib = mysqllib+'.23';
   {$ELSEIF DEFINED(mysql81)}
     mysqlvlib = mysqllib+'.22';
@@ -72,6 +74,10 @@ uses
     mysqlvlib = 'libmysql.dll';
 {$ENDIF}
 
+
+{$IFDEF mysql84}
+  {$DEFINE mysql81}
+{$ENDIF mysql84}
 
 {$IFDEF mysql83}
   {$DEFINE mysql81}

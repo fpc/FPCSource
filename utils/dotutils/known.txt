@@ -380,6 +380,7 @@ mysql3=*Api.Mysql3
 mysql80dyn=*Api.Mysql80dyn
 mysql81dyn=*Api.Mysql81dyn
 mysql83dyn=*Api.Mysql83dyn
+mysql84dyn=*Api.Mysql84dyn
 mysql55=*Api.Mysql55
 mysql57dyn=*Api.Mysql57dyn
 mysql3_version=*Api.Mysql3_version
