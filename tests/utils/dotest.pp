@@ -783,6 +783,109 @@ begin
   CheckForMessages:=fnd=Length(Msgs);
 end;
 
+{ Checks the messages with the ids listed by SCANMESSAGES against the
+  message markers in the source of the test: each marker must be matched by
+  a message with its id on its line and each message with a listed id
+  in the source file of the test must be on a line with a marker for its id.
+  Messages for other files are ignored. Mismatches are added to Errors. }
+function CheckScannedMessages(const OutName,SrcName:string;const Config:TConfig;Errors:TStrings):boolean;
+
+  function ParseNumber(const s:string;var p:longint;out n:longint):boolean;
+    var
+      start,code : longint;
+    begin
+      start:=p;
+      while (p<=length(s)) and (s[p] in ['0'..'9']) do
+        inc(p);
+      val(copy(s,start,p-start),n,code);
+      ParseNumber:=(p>start) and (code=0);
+    end;
+
+  function IsScanned(id:longint):boolean;
+    var
+      i : longint;
+    begin
+      IsScanned:=true;
+      for i:=0 to high(Config.ScanMsgs) do
+        if Config.ScanMsgs[i]=id then
+          exit;
+      IsScanned:=false;
+    end;
+
+var
+  t : text;
+  s,fname : string;
+  i,p,col,line,id : longint;
+  hasline,matched : boolean;
+  found : array of boolean;
+begin
+  CheckScannedMessages:=false;
+  found:=nil;
+  SetLength(found,length(Config.MsgMarkers));
+  assign(t,OutName);
+  {$I-}
+  reset(t);
+  {$I+}
+  if ioresult<>0 then
+    begin
+      Errors.Add('Cannot open compiler output '+OutName);
+      exit;
+    end;
+  while not eof(t) do
+    begin
+      readln(t,s);
+      { the message id: "(id)" at the start or after ": " }
+      if (s<>'') and (s[1]='(') then
+        p:=2
+      else
+        begin
+          p:=pos(': (',s);
+          if p=0 then
+            continue;
+          inc(p,3);
+        end;
+      if not ParseNumber(s,p,id) or (p>length(s)) or (s[p]<>')') or
+         not IsScanned(id) then
+        continue;
+      { the position: "file(line,col)" at the start of the line }
+      hasline:=false;
+      p:=pos('(',s);
+      if p>1 then
+        begin
+          fname:=copy(s,1,p-1);
+          inc(p);
+          hasline:=ParseNumber(s,p,line) and (p<=length(s)) and (s[p]=',');
+          if hasline then
+            begin
+              inc(p);
+              hasline:=ParseNumber(s,p,col) and (p<=length(s)) and (s[p]=')');
+            end;
+        end;
+      if not hasline then
+        begin
+          Errors.Add(message_mismatch+'message '+ToStr(id)+' without line information: '+s);
+          continue;
+        end;
+      if not SameFileName(ExtractFileName(fname),ExtractFileName(SrcName)) then
+        continue;
+      matched:=false;
+      for i:=0 to high(Config.MsgMarkers) do
+        if (Config.MsgMarkers[i].Line=line) and (Config.MsgMarkers[i].Id=id) then
+          begin
+            found[i]:=true;
+            matched:=true;
+          end;
+      if not matched then
+        Errors.Add(message_mismatch+'unexpected message '+ToStr(id)+' in line '+ToStr(line)+': '+s);
+    end;
+  close(t);
+  for i:=0 to high(Config.MsgMarkers) do
+    if not found[i] then
+      Errors.Add(message_mismatch+'expected message '+ToStr(Config.MsgMarkers[i].Id)+' in line '+
+        ToStr(Config.MsgMarkers[i].Line)+' not found');
+  CheckScannedMessages:=Errors.Count=0;
+end;
+
 { Takes each option from AddOptions list
   considered as a space separated list
   and adds the option to args
@@ -914,6 +1017,7 @@ var
   EndTicks,
   StartTicks : int64;
   fndmsgs : array of boolean;
+  msgerrors : TStringList;
 begin
   RunCompiler:=false;
   args:='-n -T'+CompilerTarget+' -Fu'+RTLUnitsDir;
@@ -953,7 +1057,9 @@ begin
     begin
       AppendOptions('-vq',args);
       SetLength(fndmsgs,Length(Config.ExpectMsgs));
-    end;
+    end
+  else if Length(Config.ScanMsgs) <> 0 then
+    AppendOptions('-vq',args);
   wpoargs:='';
   wposuffix:='';
   if (Config.WpoPasses=0) or
@@ -1052,6 +1158,38 @@ begin
             end
           else
             Verbose(V_Debug,'All messages found');
+        end;
+
+      if length(Config.ScanMsgs)<>0 then
+        begin
+          Verbose(V_Debug,'Checking messages against '+ToStr(Length(Config.MsgMarkers))+' message markers');
+          msgerrors:=TStringList.Create;
+          try
+            if not CheckScannedMessages(CompilerLogFile,PPFile[current],Config,msgerrors) then
+              begin
+                AddLog(FailLogFile,TestName);
+                if Config.Note<>'' then
+                  AddLog(FailLogFile,Config.Note);
+                AddLog(ResLogFile,message_mismatch+PPFileInfo[current]);
+                AddLog(LongLogFile,line_separation);
+                AddLog(LongLogFile,message_mismatch+PPFileInfo[current]);
+                if Config.Note<>'' then
+                  AddLog(LongLogFile,Config.Note);
+                for i:=0 to msgerrors.Count-1 do
+                  begin
+                    Verbose(V_Normal,msgerrors[i]);
+                    AddLog(LongLogFile,msgerrors[i]);
+                  end;
+                CopyFile(CompilerLogFile,LongLogFile,true);
+                { avoid to try again }
+                AddLog(ExeLogFile,message_mismatch+PPFileInfo[current]);
+                exit;
+              end
+            else
+              Verbose(V_Debug,'All messages match the message markers');
+          finally
+            msgerrors.Free;
+          end;
         end;
     end;
 
