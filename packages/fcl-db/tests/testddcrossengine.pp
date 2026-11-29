@@ -11,7 +11,7 @@ interface
 
 uses
   Classes, SysUtils, IniFiles, fpcunit, testregistry, db, sqldb, toolsunit, sqldbtoolsunit,
-  fpdatadict, fpddsqldb, fpddscript, fpddtranslate, fpddfb, fpddpq, fpddsqlite3, testddutils;
+  fpdatadict, fpddsqldb, fpddscript, fpddtranslate, fpddfb, fpddpq, fpddsqlite3, fpddmssql, testddutils;
 
 type
 
@@ -52,7 +52,7 @@ function DDServerDialect(aServerType: TSQLServerType): string;
 implementation
 
 uses
-  ibconnection, pqconnection, sqlite3conn;
+  ibconnection, pqconnection, sqlite3conn, mssqlconn;
 
 
 function DDServerDialect(aServerType: TSQLServerType): string;
@@ -79,6 +79,7 @@ begin
     ssFirebird, ssInterbase: Result := TSQLDBFBDDEngine.Create(nil);
     ssPostgreSQL: Result := TSQLDBPostGreSQLDDEngine.Create(nil);
     ssSQLite: Result := TSQLDBSQLite3DDEngine.Create(nil);
+    ssMSSQL: Result := TSQLDBMSSQLDDEngine.Create(nil);
   else
     Result := nil;
   end;
@@ -93,6 +94,8 @@ begin
     Result := TSQLDBFBDDEngine(aEngine).ServerVersion
   else if aEngine is TSQLDBPostGreSQLDDEngine then
     Result := TSQLDBPostGreSQLDDEngine(aEngine).ServerVersion
+  else if aEngine is TSQLDBMSSQLDDEngine then
+    Result := TSQLDBMSSQLDDEngine(aEngine).ServerVersion
   else
     Result := '';
 end;
@@ -376,6 +379,11 @@ begin
       Result := TPQConnection.Create(nil);
       aServerType := ssPostgreSQL;
       end;
+    'mssql':
+      begin
+      Result := TMSSQLConnection.Create(nil);
+      aServerType := ssMSSQL;
+      end;
     'sqlite3':
       begin
       Result := TSQLite3Connection.Create(nil);
@@ -447,7 +455,7 @@ begin
       with Connector do
         begin
         if Transaction.Active then
-          Transaction.Commit;
+          Transaction.Rollback;
         DropDDFixture(Connection, Transaction, SQLServerType);
         end;
     end;

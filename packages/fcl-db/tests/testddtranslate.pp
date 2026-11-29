@@ -253,6 +253,9 @@ procedure TTestDDTranslateExpression.TestDateKeywords;
 
 begin
   CheckTranslation('MSSQL date of today', 'CAST(GETDATE() AS date)', 'MSSQL', SFirebird, 'CURRENT_DATE');
+  CheckTranslation('MSSQL CONVERT', 'CONVERT([date], GETDATE())', 'MSSQL', SPostgreSQL, 'CURRENT_DATE');
+  CheckTranslation('MSSQL CONVERT to a type', 'CONVERT(varchar(10), code)', 'MSSQL', SFirebird,
+    'CAST(code AS VARCHAR(10))');
   CheckTranslation('Oracle date of today', 'TRUNC(SYSDATE)', 'Oracle', SPostgreSQL, 'CURRENT_DATE');
   CheckTranslation('To MSSQL', 'CURRENT_DATE', SFirebird, 'MSSQL', 'CAST(GETDATE() AS DATE)');
 end;

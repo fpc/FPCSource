@@ -172,6 +172,20 @@ Type
     Function IndexExpressionNeedsParens : Boolean; virtual;
     // True if the database creates an index for every foreign key
     Function ForeignKeyIndexes : Boolean; virtual;
+    // True if domains can have a default and a check
+    Function SupportsDomainConstraints : Boolean; virtual;
+    // True if identity columns are always generated, without BY DEFAULT
+    Function IdentityAlwaysOnly : Boolean; virtual;
+    // True if national (wide) character types differ from the plain ones
+    Function WideCharacterTypes : Boolean; virtual;
+    // True if the single identity column of a table without primary key index is its primary key
+    Function IdentityIsPrimaryKey : Boolean; virtual;
+    // True if identity columns can be ALWAYS and have a start value and increment
+    Function SupportsIdentityOptions : Boolean; virtual;
+    // Type of an identity column, ftUnknown if any integer type can be used
+    Function IdentityFieldType : TFieldType; virtual;
+    // True if the indexes of unique constraints are part of the dictionary
+    Function UniqueConstraintIndexes : Boolean; virtual;
     // Schema used for objects without explicit schema, empty if none
     Function DefaultSchema : String; virtual;
     // SQL for the next value of sequence aSequence, empty if the dialect cannot express it
@@ -238,6 +252,10 @@ Type
     Procedure FillFunctionMaps(aToPortable, aFromPortable : TStrings); override;
   Public
     Class Function DialectName : String; override;
+    Function IdentityIsPrimaryKey : Boolean; override;
+    Function SupportsIdentityOptions : Boolean; override;
+    Function IdentityFieldType : TFieldType; override;
+    Function UniqueConstraintIndexes : Boolean; override;
     Function SequenceInDefault : Boolean; override;
     Function SupportsSequenceOptions : Boolean; override;
     Function SupportsCharacterSets : Boolean; override;
@@ -287,6 +305,10 @@ Type
     Function IdentifierQuoteClose : Char; override;
     Function ConcatStyle : TDDConcatStyle; override;
     Function HasBooleanLiterals(aEngine : TFPDDSQLEngine) : Boolean; override;
+    Function ComputedFieldTypes : Boolean; override;
+    Function SupportsDomainConstraints : Boolean; override;
+    Function IdentityAlwaysOnly : Boolean; override;
+    Function WideCharacterTypes : Boolean; override;
     Function SequenceInDefault : Boolean; override;
     Function SupportsSequenceOptions : Boolean; override;
     Function SupportsMaterializedViews : Boolean; override;
@@ -307,6 +329,7 @@ Type
     Class Function DialectName : String; override;
     Function HasBooleanLiterals(aEngine : TFPDDSQLEngine) : Boolean; override;
     Function ComputedStorage : TDDComputedStorage; override;
+    Function WideCharacterTypes : Boolean; override;
     Function SupportsPartialIndexes(aEngine : TFPDDSQLEngine) : Boolean; override;
     Function SupportsDeferrable : Boolean; override;
     Function SupportsMatchType : Boolean; override;
@@ -341,6 +364,8 @@ Type
     procedure WalkToPortable(aList : TDDExprNodes);
     procedure WalkFromPortable(aList : TDDExprNodes);
     procedure WalkCanonical(aList : TDDExprNodes);
+    procedure CanonicalInLists(aList : TDDExprNodes);
+    function NodesText(aList : TDDExprNodes; aFrom, aTo : Integer) : String;
     procedure TranslateCasts(aList : TDDExprNodes);
     procedure TranslateIdentifiers(aList : TDDExprNodes);
     procedure TranslateBooleans(aList : TDDExprNodes);
@@ -480,14 +505,17 @@ Type
     procedure TranslateUserTypes;
     procedure TranslateDomains;
     procedure InlineDomains;
+    procedure MoveDomainConstraints;
     procedure TranslateSequences;
     procedure TranslateExceptions;
     procedure TranslateField(aTable : TDDTableDef; aField : TDDFieldDef);
     procedure TranslateTable(aTable : TDDTableDef);
+    procedure AddIdentityPrimaryKey(aTable : TDDTableDef);
     procedure TranslateViews;
     procedure TranslateRoutines;
     procedure TranslateTriggers;
     procedure TranslateGrants;
+    procedure TranslateComments;
     procedure TranslateCollation(var aCollation : String; aObjectType : TObjectType; const aName : String);
     procedure TranslateCharacterSet(var aCharacterSet : String; aObjectType : TObjectType; const aName : String);
     function TranslateProcedural(aObject : TDDObjectDef; var aSource : String; const aSourceDialect : String) : Boolean;
@@ -640,6 +668,13 @@ Resourcestring
   SIssueViewDepends      = 'depends on view %s, which was not translated';
   SIssueProcedural       = 'procedural source of dialect %s is not translated to %s';
   SIssueBooleanDefault   = 'boolean default written as a boolean literal';
+  SIssueDomainChecks     = 'domains of %s have no default or check; they are copied to the fields';
+  SIssueIdentityAlways   = 'identity columns of %s are always generated';
+  SIssueIndexNotCreated  = 'index cannot be created by %s';
+  SIssueIdentityKey      = 'identity column %s declared as primary key';
+  SIssueIdentityOptions  = 'identity options are not supported by %s';
+  SIssueComments         = 'comments are not supported by %s';
+  SIssueUniqueIndex      = 'index of a unique constraint is not part of a %s dictionary';
   SIssueForeignKeyIndex  = 'index of a foreign key is not created by %s';
 
 Const
@@ -1680,6 +1715,55 @@ begin
 end;
 
 
+function TDDDialectRules.SupportsDomainConstraints: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TDDDialectRules.IdentityAlwaysOnly: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+function TDDDialectRules.WideCharacterTypes: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+function TDDDialectRules.IdentityIsPrimaryKey: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+function TDDDialectRules.SupportsIdentityOptions: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TDDDialectRules.IdentityFieldType: TFieldType;
+
+begin
+  Result:=ftUnknown;
+end;
+
+
+function TDDDialectRules.UniqueConstraintIndexes: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
 function TDDDialectRules.IndexExpressionNeedsParens: Boolean;
 
 begin
@@ -2129,6 +2213,34 @@ begin
 end;
 
 
+function TDDSQLiteRules.IdentityIsPrimaryKey: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TDDSQLiteRules.SupportsIdentityOptions: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+function TDDSQLiteRules.IdentityFieldType: TFieldType;
+
+begin
+  Result:=ftInteger;
+end;
+
+
+function TDDSQLiteRules.UniqueConstraintIndexes: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
 function TDDSQLiteRules.SequenceInDefault: Boolean;
 
 begin
@@ -2435,6 +2547,34 @@ begin
 end;
 
 
+function TDDMSSQLRules.ComputedFieldTypes: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+function TDDMSSQLRules.SupportsDomainConstraints: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+function TDDMSSQLRules.IdentityAlwaysOnly: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TDDMSSQLRules.WideCharacterTypes: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
 function TDDMSSQLRules.SequenceInDefault: Boolean;
 
 begin
@@ -2480,12 +2620,26 @@ end;
 procedure TDDMSSQLRules.ToPortable(aTranslator: TDDExpressionTranslator; aList: TDDExprNodes);
 
 Var
-  I : Integer;
+  I,lComma : Integer;
+  N : TDDExprNode;
 
 begin
   For I:=1 to aList.Count-2 do
     if aList[I].IsSymbol('+') and (aList[I-1].IsString or aList[I+1].IsString) then
       aList[I].Text:='||';
+  For I:=0 to aList.Count-1 do
+    begin
+    N:=aList[I];
+    if (N.Kind=enCall) and SameText(N.Text,'CONVERT') and (ArgumentCount(N)=2) then
+      begin
+      lComma:=N.Items.IndexOfSymbol(',');
+      N.Kind:=enCast;
+      N.Text:='CAST';
+      N.TypeText:=UnquoteIdentifier(Trim(N.Items.SQLText(0,lComma-1)),'[',']');
+      For lComma:=lComma downto 0 do
+        N.Items.Delete(lComma);
+      end;
+    end;
   inherited ToPortable(aTranslator,aList);
 end;
 
@@ -2555,6 +2709,13 @@ function TDDOracleRules.ComputedStorage: TDDComputedStorage;
 
 begin
   Result:=cpVirtualOnly;
+end;
+
+
+function TDDOracleRules.WideCharacterTypes: Boolean;
+
+begin
+  Result:=True;
 end;
 
 
@@ -3266,6 +3427,111 @@ begin
       Inc(I);
   While (aList.Count>0) and aList[aList.Count-1].IsSymbol(';') do
     aList.Delete(aList.Count-1);
+  CanonicalInLists(aList);
+end;
+
+
+procedure CanonicalNodes(aList : TDDExprNodes; aRules : TDDDialectRules; var aText : String); forward;
+
+
+function TDDExpressionTranslator.NodesText(aList: TDDExprNodes; aFrom, aTo: Integer): String;
+
+Var
+  lList : TDDExprNodes;
+  I : Integer;
+
+begin
+  Result:='';
+  lList:=TDDExprNodes.Create;
+  try
+    lList.OwnsObjects:=False;
+    For I:=aFrom to aTo do
+      lList.Add(aList[I]);
+    CanonicalNodes(lList,FSourceRules,Result);
+  finally
+    lList.Free;
+  end;
+end;
+
+
+procedure TDDExpressionTranslator.CanonicalInLists(aList: TDDExprNodes);
+
+Var
+  lStarts : Array of Integer;
+  I,J,lEnd,lCount : Integer;
+  lKey,S : String;
+  lSame : Boolean;
+  G : TDDExprNode;
+  lValues : TStringList;
+
+begin
+  lStarts:=[0];
+  For I:=0 to aList.Count-1 do
+    if aList[I].IsWord('OR') then
+      lStarts:=Concat(lStarts,[I+1]);
+  lCount:=Length(lStarts);
+  lSame:=lCount>1;
+  lKey:='';
+  J:=0;
+  While lSame and (J<lCount) do
+    begin
+    if J<lCount-1 then
+      lEnd:=lStarts[J+1]-2
+    else
+      lEnd:=aList.Count-1;
+    lSame:=(lEnd-lStarts[J]>=2) and (aList[lEnd].IsString or aList[lEnd].IsNumber) and aList[lEnd-1].IsSymbol('=');
+    if lSame then
+      begin
+      S:=NodesText(aList,lStarts[J],lEnd-2);
+      lSame:=(J=0) or (S=lKey);
+      lKey:=S;
+      end;
+    Inc(J);
+    end;
+  if lSame then
+    begin
+    G:=TDDExprNode.Create(enGroup,tkSymbol,'(');
+    For J:=0 to lCount-1 do
+      begin
+      if J<lCount-1 then
+        lEnd:=lStarts[J+1]-2
+      else
+        lEnd:=aList.Count-1;
+      if J>0 then
+        G.Items.Add(TDDExprNode.Create(enToken,tkSymbol,','));
+      G.Items.Add(TDDExprNode.Create(enToken,aList[lEnd].TokenKind,aList[lEnd].Text));
+      end;
+    For I:=aList.Count-1 downto lStarts[1]-3 do
+      aList.Delete(I);
+    aList.Add(TDDExprNode.Create(enToken,tkIdentifier,'IN'));
+    aList.Add(G);
+    end;
+  lValues:=TStringList.Create;
+  try
+    For I:=0 to aList.Count-2 do
+      if (aList[I].IsWord('IN') or aList[I].IsWord('NOT IN')) and (aList[I+1].Kind=enGroup)
+         and (aList[I+1].Text='(') then
+        begin
+        G:=aList[I+1];
+        lValues.Clear;
+        lSame:=True;
+        For J:=0 to G.Items.Count-1 do
+          if Odd(J) then
+            lSame:=lSame and G.Items[J].IsSymbol(',')
+          else if G.Items[J].IsString or G.Items[J].IsNumber then
+            lValues.Add(G.Items[J].Text)
+          else
+            lSame:=False;
+        if lSame then
+          begin
+          lValues.Sort;
+          For J:=0 to lValues.Count-1 do
+            G.Items[J*2].Text:=lValues[J];
+          end;
+        end;
+  finally
+    lValues.Free;
+  end;
 end;
 
 
@@ -3984,6 +4250,52 @@ begin
 end;
 
 
+procedure TDDDictionaryTranslator.MoveDomainConstraints;
+
+Var
+  I,J : Integer;
+  T : TDDTableDef;
+  F : TDDFieldDef;
+  D : TDDDomainDef;
+  lName : String;
+
+begin
+  For I:=0 to FDD.Tables.Count-1 do
+    begin
+    T:=FDD.Tables[I];
+    For J:=0 to T.Fields.Count-1 do
+      begin
+      F:=T.Fields[J];
+      if F.DomainName='' then
+        Continue;
+      D:=FDD.Domains.FindDomain(F.DomainName);
+      if D=Nil then
+        Continue;
+      if (F.DBDefault='') and (F.IdentityKind=ikNone) then
+        F.DBDefault:=D.DefaultExpression;
+      if Trim(D.CheckConstraint)<>'' then
+        begin
+        lName:=Copy('ck_'+T.TableName+'_'+F.FieldName,1,Engine.MaxIdentifierLength);
+        if T.TableName=UpperCase(T.TableName) then
+          lName:=UpperCase(lName);
+        if T.CheckConstraints.FindCheckConstraint(lName)=Nil then
+          T.CheckConstraints.AddCheckConstraint(lName).Expression:=ReplaceValueKeyword(D.CheckConstraint,F.FieldName,Rules);
+        end;
+      end;
+    end;
+  For I:=0 to FDD.Domains.Count-1 do
+    begin
+    D:=FDD.Domains[I];
+    if (D.DefaultExpression<>'') or (Trim(D.CheckConstraint)<>'') then
+      begin
+      Issue(tikInfo,otDomainDef,D.DomainName,'','',Format(SIssueDomainChecks,[FTargetDialect]));
+      D.DefaultExpression:='';
+      D.CheckConstraint:='';
+      end;
+    end;
+end;
+
+
 // True if aSequence feeds an identity column of a table of aDD.
 function IsIdentityOwned(aDD : TFPDataDictionary; aSequence : TDDSequenceDef) : Boolean;
 
@@ -4062,6 +4374,22 @@ Var
 
 begin
   lName:=aTable.TableName+'.'+aField.FieldName;
+  if (aField.IdentityKind=ikByDefault) and Rules.IdentityAlwaysOnly then
+    begin
+    Issue(tikInfo,otField,lName,'IdentityKind','',Format(SIssueIdentityAlways,[FTargetDialect]));
+    aField.IdentityKind:=ikAlways;
+    end;
+  if (aField.IdentityKind in [ikByDefault,ikAlways]) and not Rules.SupportsIdentityOptions then
+    begin
+    if (aField.IdentityKind=ikAlways) or not (aField.IdentityStart in [0,1])
+       or not (aField.IdentityIncrement in [0,1]) then
+      Issue(tikWarning,otField,lName,'IdentityKind','',Format(SIssueIdentityOptions,[FTargetDialect]));
+    aField.IdentityKind:=ikByDefault;
+    aField.IdentityStart:=0;
+    aField.IdentityIncrement:=0;
+    end;
+  if (aField.IdentityKind in [ikByDefault,ikAlways]) and (Rules.IdentityFieldType<>ftUnknown) then
+    aField.FieldType:=Rules.IdentityFieldType;
   if (aField.DBTypeName='') or (FDD.UserTypes.FindUserType(Trim(aField.DBTypeName))=Nil) then
     begin
     lType:=aField.FieldType;
@@ -4152,6 +4480,39 @@ begin
 end;
 
 
+procedure TDDDictionaryTranslator.AddIdentityPrimaryKey(aTable: TDDTableDef);
+
+Var
+  I : Integer;
+  F : TDDFieldDef;
+  X : TDDIndexDef;
+  lName : String;
+
+begin
+  if aTable.PrimaryIndexDef<>Nil then
+    Exit;
+  F:=Nil;
+  For I:=0 to aTable.Fields.Count-1 do
+    if aTable.Fields[I].IdentityKind in [ikByDefault,ikAlways] then
+      begin
+      if Assigned(F) then
+        Exit;
+      F:=aTable.Fields[I];
+      end;
+  if F=Nil then
+    Exit;
+  lName:=Copy('pk_'+aTable.TableName,1,Engine.MaxIdentifierLength);
+  if aTable.TableName=UpperCase(aTable.TableName) then
+    lName:=UpperCase(lName);
+  X:=aTable.Indexes.AddIndex(lName);
+  X.Fields:=F.FieldName;
+  X.Options:=[ixPrimary,ixUnique];
+  X.ConstraintName:=lName;
+  aTable.PrimaryKeyConstraintName:=lName;
+  Issue(tikInfo,otField,aTable.TableName+'.'+F.FieldName,'','',Format(SIssueIdentityKey,[F.FieldName]));
+end;
+
+
 procedure TDDDictionaryTranslator.TranslateTable(aTable: TDDTableDef);
 
 Var
@@ -4164,6 +4525,8 @@ Var
 
 begin
   lTable:=aTable.TableName;
+  if FExpr.SourceRules.IdentityIsPrimaryKey and not Rules.IdentityIsPrimaryKey then
+    AddIdentityPrimaryKey(aTable);
   For I:=0 to aTable.Fields.Count-1 do
     TranslateField(aTable,aTable.Fields[I]);
   For I:=aTable.Indexes.Count-1 downto 0 do
@@ -4174,6 +4537,13 @@ begin
        and not Rules.ForeignKeyIndexes then
       begin
       Issue(tikInfo,otIndexDef,lName,'','',Format(SIssueForeignKeyIndex,[FTargetDialect]));
+      X.Free;
+      Continue;
+      end;
+    if (X.ConstraintName<>'') and (aTable.UniqueConstraints.FindUniqueConstraint(X.ConstraintName)<>Nil)
+       and not Rules.UniqueConstraintIndexes then
+      begin
+      Issue(tikInfo,otIndexDef,lName,'','',Format(SIssueUniqueIndex,[FTargetDialect]));
       X.Free;
       Continue;
       end;
@@ -4213,6 +4583,12 @@ begin
       begin
       if not FIssues.IsUntranslated(otIndexDef,lName) then
         Issue(tikUntranslated,otIndexDef,lName,'','',Format(SIssueDropped,[X.IndexName]));
+      X.Free;
+      Continue;
+      end;
+    if not (ixPrimary in X.Options) and (X.ConstraintName='') and (Engine.CreateIndexSQL(X)='') then
+      begin
+      Issue(tikUntranslated,otIndexDef,lName,'','',Format(SIssueIndexNotCreated,[FTargetDialect]));
       X.Free;
       Continue;
       end;
@@ -4494,6 +4870,54 @@ begin
 end;
 
 
+procedure TDDDictionaryTranslator.TranslateComments;
+
+Var
+  I,J : Integer;
+  T : TDDTableDef;
+  lFound : Boolean;
+
+begin
+  if Engine.CreateCommentSQL(otTable,'t','c')<>'' then
+    Exit;
+  lFound:=False;
+  For I:=0 to FDD.Tables.Count-1 do
+    begin
+    T:=FDD.Tables[I];
+    lFound:=lFound or (T.Comment<>'');
+    T.Comment:='';
+    For J:=0 to T.Fields.Count-1 do
+      begin
+      lFound:=lFound or (T.Fields[J].Comment<>'');
+      T.Fields[J].Comment:='';
+      end;
+    For J:=0 to T.Indexes.Count-1 do
+      T.Indexes[J].Comment:='';
+    For J:=0 to T.ForeignKeys.Count-1 do
+      T.ForeignKeys[J].Comment:='';
+    For J:=0 to T.CheckConstraints.Count-1 do
+      T.CheckConstraints[J].Comment:='';
+    For J:=0 to T.UniqueConstraints.Count-1 do
+      T.UniqueConstraints[J].Comment:='';
+    end;
+  For I:=0 to FDD.Views.Count-1 do
+    begin
+    lFound:=lFound or (FDD.Views[I].Comment<>'');
+    FDD.Views[I].Comment:='';
+    end;
+  For I:=0 to FDD.Procedures.Count-1 do
+    FDD.Procedures[I].Comment:='';
+  For I:=0 to FDD.Triggers.Count-1 do
+    FDD.Triggers[I].Comment:='';
+  For I:=0 to FDD.Sequences.Count-1 do
+    FDD.Sequences[I].Comment:='';
+  For I:=0 to FDD.Domains.Count-1 do
+    FDD.Domains[I].Comment:='';
+  if lFound then
+    Issue(tikInfo,otUnknown,'','Comment','',Format(SIssueComments,[FTargetDialect]));
+end;
+
+
 function TDDDictionaryTranslator.Translate(aSource, aTarget: TFPDataDictionary): Boolean;
 
 Var
@@ -4526,6 +4950,8 @@ begin
     TranslateDomains;
     For I:=0 to FDD.Tables.Count-1 do
       TranslateTable(FDD.Tables[I]);
+    if lEngine.SupportsDomains and not Rules.SupportsDomainConstraints then
+      MoveDomainConstraints;
     TranslateSequences;
     TranslateExceptions;
     if not lEngine.SupportsDomains then
@@ -4534,6 +4960,7 @@ begin
     TranslateRoutines;
     TranslateTriggers;
     TranslateGrants;
+    TranslateComments;
   finally
     FDD:=Nil;
   end;
@@ -4673,6 +5100,20 @@ begin
 end;
 
 
+// Plain character type of a national (wide) character type; other types unchanged.
+function PlainCharacterType(aType : TFieldType) : TFieldType;
+
+begin
+  case aType of
+    ftWideString : Result:=ftString;
+    ftFixedWideChar : Result:=ftFixedChar;
+    ftWideMemo : Result:=ftMemo;
+  else
+    Result:=aType;
+  end;
+end;
+
+
 function TDDTypeEquivalence.FieldTypesEquivalent(aType1: TFieldType; aSize1, aPrecision1: Integer;
   aType2: TFieldType; aSize2, aPrecision2: Integer): Boolean;
 
@@ -4683,6 +5124,13 @@ begin
   if (aType1=aType2) and (aSize1=aSize2) and (aPrecision1=aPrecision2) then
     Exit(True);
   CheckHelpers;
+  if not FTargetRules.WideCharacterTypes then
+    begin
+    aType1:=PlainCharacterType(aType1);
+    aType2:=PlainCharacterType(aType2);
+    if (aType1=aType2) and (aSize1=aSize2) and (aPrecision1=aPrecision2) then
+      Exit(True);
+    end;
   try
     S1:=EngineTypeString(FEngine,aType1,aSize1,aPrecision1);
     S2:=EngineTypeString(FEngine,aType2,aSize2,aPrecision2);
@@ -4813,6 +5261,9 @@ begin
     'MatchType' :
       Result:=((aSourceValue='') or SameText(aSourceValue,'SIMPLE'))
               and ((aTargetValue='') or SameText(aTargetValue,'SIMPLE'));
+    'MinValue' :
+      Result:=(aSource is TDDSequenceDef) and (TDDSequenceDef(aSource).Increment>=0)
+              and ((aSourceValue='0') or (aSourceValue='1')) and ((aTargetValue='0') or (aTargetValue='1'));
     'DBDefault' :
       Result:=ExpressionsEquivalent(aSourceValue,aTargetValue)
               or ((aSource is TDDFieldDef) and (aTarget is TDDFieldDef)
