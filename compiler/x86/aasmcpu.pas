@@ -973,6 +973,29 @@ implementation
 
 
     function MightHaveExtension(AsmOp : TAsmOp): Boolean;
+
+      { returns true if the instruction table entry is EVEX encoded }
+      function IsEVEXEncoded(insentry: pinsentry): boolean;
+        var
+          i: longint;
+        begin
+          result:=false;
+          for i:=0 to high(insentry^.code) do
+            case byte(insentry^.code[i]) of
+              { end of the code or literal bytes (the opcode) follow, the
+                prefix codes are located before them }
+              0..3,&10..&13,&23:
+                exit;
+              &350:
+                begin
+                  result:=true;
+                  exit;
+                end;
+              else
+                ;
+            end;
+        end;
+
       var
         i,j: LongInt;
         insentry: pinsentry;
@@ -984,6 +1007,12 @@ implementation
             insentry:=@instab[i];
             while insentry^.opcode=AsmOp do
               begin
+                { EVEX encoded instructions might be written with an operand
+                  extension even if they do not support it, parse it, so the
+                  instruction does not match and an error is given instead of
+                  ignoring the extension silently }
+                if IsEVEXEncoded(insentry) then
+                  exit;
                 for j:=0 to insentry^.ops-1 do
                   begin
                     if (insentry^.optypes[j] and OT_VECTOR_EXT)<>0 then
