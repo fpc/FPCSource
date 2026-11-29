@@ -60,6 +60,9 @@ type
     procedure TestDuplicateSequence;
     procedure TestDomainResolution;
     procedure TestNewProperties;
+    procedure TestIncludedFields;
+    procedure TestRoutineCharacteristics;
+    procedure TestSequenceDataType;
   end;
 
   { TTestDDAssign }
@@ -121,6 +124,8 @@ type
     procedure TestDialectListSorted;
     procedure TestEngineDefaultSQLEngine;
     procedure TestCapabilityDefaults;
+    procedure TestPublicFieldTypeString;
+    procedure TestServerVersionDefault;
     procedure TestQuoteIdentifier;
     procedure TestReservedWords;
     procedure TestTargetVersion;
@@ -1415,6 +1420,89 @@ begin
 end;
 
 
+procedure TTestDDObjects.TestIncludedFields;
+
+var
+  lTD : TDDTableDef;
+  lID : TDDIndexDef;
+  lLoaded : TFPDataDictionary;
+  lFileName : String;
+
+begin
+  lTD:=DD.Tables.AddTable('T');
+  lID:=lTD.Indexes.AddIndex('I');
+  AssertEquals('No included fields by default','',lID.IncludedFields);
+  lID.Fields:='A';
+  lID.IncludedFields:='B;C';
+  lFileName:=GetTempFileName(GetTempDir,'ddinc');
+  lLoaded:=TFPDataDictionary.Create;
+  try
+    DD.SaveToFile(lFileName,False);
+    lLoaded.LoadFromFile(lFileName);
+    AssertEquals('Included fields after ini round trip','B;C',
+      lLoaded.Tables.TableByName('T').Indexes.IndexByName('I').IncludedFields);
+  finally
+    lLoaded.Free;
+    DeleteFile(lFileName);
+  end;
+end;
+
+
+procedure TTestDDObjects.TestRoutineCharacteristics;
+
+var
+  lProc : TDDProcedureDef;
+  lLoaded : TFPDataDictionary;
+  lFileName : String;
+
+begin
+  lProc:=DD.Procedures.AddProcedure('P');
+  AssertTrue('Default SQL security',lProc.SQLSecurity=sqsDefault);
+  AssertTrue('Default data access',lProc.DataAccess=dacDefault);
+  AssertTrue('Default volatility',lProc.Volatility=volDefault);
+  lProc.SQLSecurity:=sqsInvoker;
+  lProc.DataAccess:=dacReadsSQLData;
+  lProc.Volatility:=volStable;
+  lFileName:=GetTempFileName(GetTempDir,'ddproc');
+  lLoaded:=TFPDataDictionary.Create;
+  try
+    DD.SaveToFile(lFileName,False);
+    lLoaded.LoadFromFile(lFileName);
+    lProc:=lLoaded.Procedures.ProcedureByName('P');
+    AssertTrue('SQL security after ini round trip',lProc.SQLSecurity=sqsInvoker);
+    AssertTrue('Data access after ini round trip',lProc.DataAccess=dacReadsSQLData);
+    AssertTrue('Volatility after ini round trip',lProc.Volatility=volStable);
+  finally
+    lLoaded.Free;
+    DeleteFile(lFileName);
+  end;
+end;
+
+
+procedure TTestDDObjects.TestSequenceDataType;
+
+var
+  lSeq : TDDSequenceDef;
+  lLoaded : TFPDataDictionary;
+  lFileName : String;
+
+begin
+  lSeq:=DD.Sequences.AddSequence('S');
+  AssertTrue('Database default type',lSeq.DataType=ftUnknown);
+  lSeq.DataType:=ftSmallint;
+  lFileName:=GetTempFileName(GetTempDir,'ddseq');
+  lLoaded:=TFPDataDictionary.Create;
+  try
+    DD.SaveToFile(lFileName,False);
+    lLoaded.LoadFromFile(lFileName);
+    AssertTrue('Data type after ini round trip',lLoaded.Sequences.SequenceByName('S').DataType=ftSmallint);
+  finally
+    lLoaded.Free;
+    DeleteFile(lFileName);
+  end;
+end;
+
+
 { ---------------------------------------------------------------------
   TTestDDAssign
   ---------------------------------------------------------------------}
@@ -2156,6 +2244,38 @@ begin
     AssertEquals('Statement terminator',';',lEngine.StatementTerminator);
     AssertFalse('No SET TERM',lEngine.NeedsSetTerm);
     AssertEquals('Max identifier length',128,lEngine.MaxIdentifierLength);
+    AssertTrue('Supports comments',lEngine.SupportsComments);
+    AssertTrue('Supports expression indexes',lEngine.SupportsExpressionIndexes);
+  finally
+    lEngine.Free;
+  end;
+end;
+
+
+procedure TTestDDDialects.TestPublicFieldTypeString;
+
+var
+  lEngine : TFPDDSQLEngine;
+
+begin
+  lEngine:=TFPDDSQLEngine.Create;
+  try
+    AssertEquals('Portable integer type','INT',lEngine.FieldTypeString(ftInteger,0,0));
+  finally
+    lEngine.Free;
+  end;
+end;
+
+
+procedure TTestDDDialects.TestServerVersionDefault;
+
+var
+  lEngine : TBareEngine;
+
+begin
+  lEngine:=TBareEngine.Create(nil);
+  try
+    AssertEquals('No server version without a connection','',lEngine.ServerVersion);
   finally
     lEngine.Free;
   end;

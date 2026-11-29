@@ -78,6 +78,12 @@ Type
   TDDGrantPrivilege = (gpSelect, gpInsert, gpUpdate, gpDelete, gpReferences, gpExecute,
                        gpUsage, gpTrigger, gpTruncate, gpCreate, gpAlter, gpDrop);
   TDDGrantPrivileges = Set of TDDGrantPrivilege;
+  // SQL SECURITY of a routine: rights it runs with
+  TDDSQLSecurity = (sqsDefault, sqsDefiner, sqsInvoker);
+  // SQL data access characteristic of a routine
+  TDDDataAccess = (dacDefault, dacContainsSQL, dacNoSQL, dacReadsSQLData, dacModifiesSQLData);
+  // Volatility of a function: whether its result can change for the same arguments
+  TDDVolatility = (volDefault, volImmutable, volStable, volVolatile);
 
   TDDProgressEvent = Procedure(Sender : TObject; Const Msg : String) of Object;
 
@@ -281,6 +287,7 @@ Type
     FDescFields: string;
     FExpression: string;
     FFields: string;
+    FIncludedFields: String;
     FIndexMethod: String;
     FIndexName: String;
     FOptions: TIndexOptions;
@@ -309,6 +316,8 @@ Type
     Property ConstraintName : String Read FConstraintName Write FConstraintName;
     // Database comment of the index
     Property Comment : String Read FComment Write FComment;
+    // Semicolon-separated non-key columns stored in the index (INCLUDE)
+    Property IncludedFields : String Read FIncludedFields Write FIncludedFields;
   end;
 
   { TDDIndexDefs }
@@ -572,6 +581,7 @@ Type
     FComment: String;
     FCurrentValue: Int64;
     FCycle: Boolean;
+    FDataType: TFieldType;
     FIncrement: Int64;
     FMaxValue: Int64;
     FMinValue: Int64;
@@ -610,6 +620,8 @@ Type
     Property SchemaName : String Read FSchemaName Write FSchemaName;
     // Database comment of the sequence
     Property Comment : String Read FComment Write FComment;
+    // Portable integer type of the sequence values; ftUnknown for the database default (bigint)
+    Property DataType : TFieldType Read FDataType Write FDataType default ftUnknown;
   end;
 
   { TDDSequenceDefs }
@@ -863,6 +875,7 @@ Type
   private
     FBody: String;
     FComment: String;
+    FDataAccess: TDDDataAccess;
     FDeterministic: Boolean;
     FKind: TDDProcedureKind;
     FLanguage: String;
@@ -872,6 +885,8 @@ Type
     FReturnType: String;
     FSchemaName: String;
     FSourceDialect: String;
+    FSQLSecurity: TDDSQLSecurity;
+    FVolatility: TDDVolatility;
   protected
     function GetObjectName: String; override;
     procedure SetObjectName(const AValue: String); override;
@@ -902,6 +917,12 @@ Type
     Property Language : String Read FLanguage Write FLanguage;
     // True if the function is deterministic (immutable)
     Property Deterministic : Boolean Read FDeterministic Write FDeterministic;
+    // Rights the routine runs with
+    Property SQLSecurity : TDDSQLSecurity Read FSQLSecurity Write FSQLSecurity default sqsDefault;
+    // SQL data access of the routine
+    Property DataAccess : TDDDataAccess Read FDataAccess Write FDataAccess default dacDefault;
+    // Volatility of the function
+    Property Volatility : TDDVolatility Read FVolatility Write FVolatility default volDefault;
     // Body text of the procedure
     Property Body : String Read FBody Write FBody;
     // Dialect the body is written in
@@ -1358,6 +1379,8 @@ Type
     Function GetMaxIdentifierLength : Integer; virtual;
     Function GetSupportsDomains : Boolean; virtual;
     Function GetSupportsEnumTypes : Boolean; virtual;
+    Function GetSupportsComments : Boolean; virtual;
+    Function GetSupportsExpressionIndexes : Boolean; virtual;
     // Identifier for AName in schema ASchemaName; the schema is left out when empty or not supported
     Function QualifiedName(const ASchemaName, AName : String) : String; virtual;
     // Identifier for a name that may have the form Schema.Name
@@ -1394,8 +1417,6 @@ Type
     Function FieldNameString(FD : TDDFieldDef) : string; virtual;
     Function TableNameString(TD : TDDTableDef) : string; virtual;
     Function FieldParamString(FD : TDDFieldDef; UseOldParam : Boolean) : string; virtual;
-    Function FieldTypeString(ft : TFieldType; ASize,APrecision : Integer) : String; virtual;
-    Function FieldTypeString(FD : TDDFieldDef) : String;
     Function FieldDefaultString(FD : TDDFieldDef) : String; virtual;
     Function FieldCheckString(FD : TDDFieldDef) : String; virtual;
     Function FieldDeclarationString(FD : TDDFieldDef) : String; virtual;
@@ -1418,6 +1439,10 @@ Type
     Function TargetVersionAtLeast(AMajor : Integer; AMinor : Integer = 0) : Boolean;
     // Map a native type declaration to a portable type; ASize is the length or scale, APrecision the precision
     Function NativeTypeToFieldType(const ADBTypeName : String; out ASize, APrecision : Integer) : TFieldType; virtual;
+    // Declaration of portable type ft in the dialect
+    Function FieldTypeString(ft : TFieldType; ASize,APrecision : Integer) : String; virtual;
+    // Declaration of the portable type of a field, or of the user type it names
+    Function FieldTypeString(FD : TDDFieldDef) : String;
     function  CreateWhereSQL(Var Res : String; FieldList: TFPDDFieldList; UseOldParam:Boolean): String;
     // Methods that fill a stringlist
     Procedure CreateSelectSQLStrings(FieldList,KeyFields : TFPDDFieldList; SQL : TStrings);
@@ -1547,6 +1572,10 @@ Type
     Property SupportsDomains : Boolean Read GetSupportsDomains;
     // True if the dialect has native enum types
     Property SupportsEnumTypes : Boolean Read GetSupportsEnumTypes;
+    // True if the dialect can store comments on tables and fields
+    Property SupportsComments : Boolean Read GetSupportsComments;
+    // True if indexes can be created on an expression
+    Property SupportsExpressionIndexes : Boolean Read GetSupportsExpressionIndexes;
   Published
     Property MaxLineLength : Integer Read FMaxLineLength Write FMaxLineLength default 72;
     Property Indent : Integer Read FIndent Write FIndent default 2;
@@ -1593,6 +1622,8 @@ Type
     FConnected: Boolean;
     FConnectString: String;
     Procedure DoProgress(Const Msg : String);
+    // Version of the attached server; empty in the base class
+    Function GetServerVersion : String; virtual;
     // Utility routine which can be used by descendents.
     procedure IndexDefsToDDIndexDefs(IDS : TIndexDefs; DDIDS : TDDindexDefs);
   Public
@@ -1679,6 +1710,8 @@ Type
     Property Connected : Boolean Read FConnected Write FConnected;
     // Object kinds being imported; set by ImportDatadict, used by the Import methods
     Property ImportOptions : TDDImportOptions Read FImportOptions Write FImportOptions;
+    // Version of the server the engine is connected or attached to; empty when not connected
+    Property ServerVersion : String Read GetServerVersion;
   end;
   TFPDDEngineClass = Class of TFPDDEngine;
 
@@ -1806,6 +1839,7 @@ Const
   KeyWhereClause            = 'WhereClause';
   KeyIndexMethod            = 'IndexMethod';
   KeyConstraintName         = 'ConstraintName';
+  KeyIncludedFields         = 'IncludedFields';
 
   // Foreign key saving (new keys)
   KeyOnDelete               = 'OnDelete';
@@ -1820,6 +1854,7 @@ Const
   KeyCacheSize              = 'CacheSize';
   KeyOwnedByTable           = 'OwnedByTable';
   KeyOwnedByField           = 'OwnedByField';
+  KeyDataType               = 'DataType';
 
   // Index saving
   SIndexSuffix              = '_Indices';
@@ -3989,6 +4024,14 @@ begin
     FOnProgress(Self,Msg);
 end;
 
+
+function TFPDDEngine.GetServerVersion: String;
+
+begin
+  Result:='';
+end;
+
+
 procedure TFPDDEngine.IndexDefsToDDIndexDefs(IDS: TIndexDefs; DDIDS: TDDindexDefs
   );
 
@@ -4519,6 +4562,20 @@ end;
 
 
 function TFPDDSQLEngine.GetSupportsIdentity: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TFPDDSQLEngine.GetSupportsComments: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TFPDDSQLEngine.GetSupportsExpressionIndexes: Boolean;
 
 begin
   Result:=True;
@@ -5164,6 +5221,16 @@ begin
     Result:=Result+' LANGUAGE '+AProc.Language;
   if AProc.Deterministic then
     Result:=Result+' DETERMINISTIC';
+  case AProc.DataAccess of
+    dacContainsSQL : Result:=Result+' CONTAINS SQL';
+    dacNoSQL : Result:=Result+' NO SQL';
+    dacReadsSQLData : Result:=Result+' READS SQL DATA';
+    dacModifiesSQLData : Result:=Result+' MODIFIES SQL DATA';
+  end;
+  case AProc.SQLSecurity of
+    sqsDefiner : Result:=Result+' SQL SECURITY DEFINER';
+    sqsInvoker : Result:=Result+' SQL SECURITY INVOKER';
+  end;
   Result:=Result+LineEnding+AProc.Body;
 end;
 
@@ -6162,6 +6229,8 @@ end;
 function TFPDDSQLEngine.CreateSequenceSQL(Sequence: TDDSequenceDef): String;
 begin
   Result:='CREATE SEQUENCE '+QualifiedName(Sequence.SchemaName,Sequence.SequenceName);
+  if Sequence.DataType<>ftUnknown then
+    Result:=Result+' AS '+FieldTypeString(Sequence.DataType,0,0);
   If (Sequence.StartValue<>0) then
     Result:=Result+' START WITH '+IntToStr(Sequence.StartValue);
   If (Sequence.Increment<>0) then
@@ -6503,6 +6572,7 @@ begin
     IndexMethod:=DD.IndexMethod;
     ConstraintName:=DD.ConstraintName;
     Comment:=DD.Comment;
+    IncludedFields:=DD.IncludedFields;
     end
   else if ASource is TIndexDef then
     begin
@@ -6538,6 +6608,8 @@ begin
   WriteText(Ini,ASection,KeyIndexMethod,IndexMethod);
   WriteText(Ini,ASection,KeyConstraintName,ConstraintName);
   WriteText(Ini,ASection,KeyComment,Comment);
+  if IncludedFields<>'' then
+    WriteText(Ini,ASection,KeyIncludedFields,IncludedFields);
 end;
 
 procedure TDDIndexDef.LoadFromIni(Ini: TCustomInifile; ASection: String);
@@ -6563,6 +6635,7 @@ begin
   IndexMethod:=ReadText(Ini,ASection,KeyIndexMethod,'');
   ConstraintName:=ReadText(Ini,ASection,KeyConstraintName,'');
   Comment:=ReadText(Ini,ASection,KeyComment,'');
+  IncludedFields:=ReadText(Ini,ASection,KeyIncludedFields,'');
 end;
 
 { TDDIndexDefs }
@@ -7020,6 +7093,7 @@ begin
     FOwnedByField:=S.OwnedByField;
     FSchemaName:=S.SchemaName;
     FComment:=S.Comment;
+    FDataType:=S.DataType;
     end
   else
     inherited Assign(ASource);
@@ -7038,6 +7112,8 @@ begin
   WriteText(Ini,ASection,KeyOwnedByField,OwnedByField);
   WriteText(Ini,ASection,KeySchemaName,SchemaName);
   WriteText(Ini,ASection,KeyComment,Comment);
+  if DataType<>ftUnknown then
+    WriteEnum(Ini,ASection,KeyDataType,TypeInfo(TFieldType),Ord(DataType));
 end;
 
 procedure TDDSequenceDef.LoadFromIni(Ini: TCustomInifile; ASection: String);
@@ -7053,6 +7129,7 @@ begin
   OwnedByField:=ReadText(Ini,ASection,KeyOwnedByField,'');
   SchemaName:=ReadText(Ini,ASection,KeySchemaName,'');
   Comment:=ReadText(Ini,ASection,KeyComment,'');
+  DataType:=TFieldType(ReadEnum(Ini,ASection,KeyDataType,TypeInfo(TFieldType),Ord(ftUnknown)));
   FSequenceName:=DDSectionObjectName(FSequenceName,SchemaName);
 end;
 

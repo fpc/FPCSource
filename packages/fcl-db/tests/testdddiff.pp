@@ -130,17 +130,21 @@ type
     procedure TestFieldDifferent;
     procedure TestFieldBlobSize;
     procedure TestIndexDifferent;
+    procedure TestIncludedFieldsDifferent;
+    procedure TestIncludedFieldsCase;
     procedure TestForeignKeyMissing;
     procedure TestForeignKeyDifferent;
     procedure TestCheckDifferent;
     procedure TestUniqueSurplus;
     procedure TestSequenceDifferent;
+    procedure TestSequenceDataType;
     procedure TestDomainDifferent;
     procedure TestSchemaMissing;
     procedure TestViewDifferent;
     procedure TestViewFields;
     procedure TestProcedureParams;
     procedure TestProcedureSurplus;
+    procedure TestRoutineCharacteristics;
     procedure TestTriggerDifferent;
     procedure TestExceptionDifferent;
     procedure TestRoleSurplus;
@@ -927,6 +931,25 @@ begin
 end;
 
 
+procedure TTestDDDiffer.TestIncludedFieldsDifferent;
+
+begin
+  FSource.Tables.TableByName('MASTER').Indexes.IndexByName('IDX_MASTER_NAME').IncludedFields:='ID';
+  DoCompare;
+  AssertSingle('Changed included fields',dtDifferent,otIndexDef,'IDX_MASTER_NAME','IncludedFields');
+end;
+
+
+procedure TTestDDDiffer.TestIncludedFieldsCase;
+
+begin
+  FSource.Tables.TableByName('MASTER').Indexes.IndexByName('IDX_MASTER_NAME').IncludedFields:='ID';
+  FTarget.Tables.TableByName('MASTER').Indexes.IndexByName('IDX_MASTER_NAME').IncludedFields:='id';
+  DoCompare;
+  AssertEquals('Included field names compared without case',0,Diffs.Count);
+end;
+
+
 procedure TTestDDDiffer.TestForeignKeyMissing;
 
 begin
@@ -989,6 +1012,15 @@ begin
 end;
 
 
+procedure TTestDDDiffer.TestSequenceDataType;
+
+begin
+  FSource.Sequences.SequenceByName('SEQ_ID').DataType:=ftInteger;
+  DoCompare;
+  AssertSingle('Changed sequence type',dtDifferent,otSequenceDef,'SEQ_ID','DataType');
+end;
+
+
 procedure TTestDDDiffer.TestDomainDifferent;
 
 begin
@@ -1047,6 +1079,21 @@ begin
   FTarget.Procedures.AddProcedure('P_OLD').Body:='BEGIN END';
   DoCompare;
   AssertSingle('Surplus procedure',dtSurplus,otProcedureDef,'P_OLD');
+end;
+
+
+procedure TTestDDDiffer.TestRoutineCharacteristics;
+
+begin
+  with FSource.Procedures.ProcedureByName('P_COUNT') do
+    begin
+    SQLSecurity:=sqsDefiner;
+    DataAccess:=dacReadsSQLData;
+    Volatility:=volStable;
+    end;
+  DoCompare;
+  AssertSingle('Changed routine characteristics',dtDifferent,otProcedureDef,'P_COUNT',
+    'SQLSecurity,DataAccess,Volatility');
 end;
 
 

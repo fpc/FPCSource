@@ -173,6 +173,14 @@ begin
     end;
   FExpected.Triggers[0].Events:=[teInsert,teUpdate,teDelete];
   FExpected.Sequences[0].CurrentValue:=Int64(8000000000);
+  FExpected.Sequences[0].DataType:=ftInteger;
+  FExpected.Tables.TableByName('dd_customer').Indexes.IndexByName('ix_dd_customer_name').IncludedFields:='email;code';
+  with FExpected.Procedures[0] do
+    begin
+    SQLSecurity:=sqsInvoker;
+    DataAccess:=dacModifiesSQLData;
+    Volatility:=volVolatile;
+    end;
   FStreamer.StringToDictionary(FStreamer.DictionaryToString(FExpected),FActual);
   lComparer:=TDDDictionaryComparer.Create;
   try
@@ -182,6 +190,12 @@ begin
     lComparer.Free;
   end;
   AssertEquals('Composite type field',60,FActual.UserTypes.UserTypeByName('address').Fields[0].Size);
+  AssertEquals('Included fields','email;code',
+    FActual.Tables.TableByName('dd_customer').Indexes.IndexByName('ix_dd_customer_name').IncludedFields);
+  AssertTrue('Sequence type',FActual.Sequences[0].DataType=ftInteger);
+  AssertTrue('SQL security',FActual.Procedures[0].SQLSecurity=sqsInvoker);
+  AssertTrue('Data access',FActual.Procedures[0].DataAccess=dacModifiesSQLData);
+  AssertTrue('Volatility',FActual.Procedures[0].Volatility=volVolatile);
 end;
 
 

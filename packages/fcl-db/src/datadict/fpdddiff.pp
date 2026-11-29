@@ -251,12 +251,13 @@ resourcestring
   SErrMissingDatadict = 'Source and/or target datadictionary not assigned.';
 
 const
-  DefaultNameProperties : array[0..31] of String = (
+  DefaultNameProperties : array[0..32] of String = (
     'TableName', 'FieldName', 'IndexName', 'KeyName', 'Fields', 'KeyFields', 'ReferencedFields',
     'ReferencesTable', 'DescFields', 'CaseInsFields', 'ConstraintName', 'PrimaryKeyConstraintName',
     'DomainName', 'SequenceName', 'SchemaName', 'ViewName', 'ColumnNames', 'ProcedureName', 'ParamName',
     'TriggerName', 'ExceptionName', 'RoleName', 'ObjectName', 'Grantee', 'TypeName', 'UpdateFields',
-    'OwnedByTable', 'OwnedByField', 'Collation', 'CharacterSet', 'FieldNames', 'IndexMethod');
+    'OwnedByTable', 'OwnedByField', 'Collation', 'CharacterSet', 'FieldNames', 'IndexMethod',
+    'IncludedFields');
   DefaultSourceProperties : array[0..10] of String = (
     'Source', 'Body', 'Expression', 'WhereClause', 'ComputedExpression', 'CheckConstraint', 'WhenClause',
     'DBDefault', 'DefaultExpression', 'ReturnType', 'Constraint');

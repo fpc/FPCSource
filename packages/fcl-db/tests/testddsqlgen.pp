@@ -738,6 +738,10 @@ begin
   AssertEquals('Partial index, no index method',
     'CREATE INDEX ix_dd_order_open ON dd_order (customer_id) WHERE status <> ''cancelled''',
     FEngine.CreateIndexSQL(lID));
+  lID.IncludedFields:='total';
+  AssertEquals('No INCLUDE in ANSI',
+    'CREATE INDEX ix_dd_order_open ON dd_order (customer_id) WHERE status <> ''cancelled''',
+    FEngine.CreateIndexSQL(lID));
 end;
 
 
@@ -886,6 +890,11 @@ begin
     FEngine.CreateSequenceSQL(lSeq));
   lSeq.StartValue:=10000000000;
   AssertTrue('Int64 start value',Pos('START WITH 10000000000 ',FEngine.CreateSequenceSQL(lSeq))>0);
+  lSeq.StartValue:=1;
+  lSeq.DataType:=ftInteger;
+  AssertEquals('Sequence with a data type',
+    'CREATE SEQUENCE sales.dd_seq_ticket AS INT START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 999999 CYCLE CACHE 5',
+    FEngine.CreateSequenceSQL(lSeq));
 end;
 
 
@@ -1079,6 +1088,19 @@ begin
   lProc.ReturnType:='trigger';
   AssertEquals('Native return type without portable type',
     'CREATE FUNCTION dd_f_total () RETURNS trigger LANGUAGE sql DETERMINISTIC'+LineEnding+'RETURN 1',
+    FEngine.CreateProcedureSQL(lProc));
+  lProc.DataAccess:=dacReadsSQLData;
+  lProc.SQLSecurity:=sqsInvoker;
+  lProc.Volatility:=volStable;
+  AssertEquals('Data access and SQL security; no volatility in ANSI',
+    'CREATE FUNCTION dd_f_total () RETURNS trigger LANGUAGE sql DETERMINISTIC READS SQL DATA SQL SECURITY INVOKER'
+    +LineEnding+'RETURN 1',
+    FEngine.CreateProcedureSQL(lProc));
+  lProc.DataAccess:=dacNoSQL;
+  lProc.SQLSecurity:=sqsDefiner;
+  AssertEquals('No SQL, definer',
+    'CREATE FUNCTION dd_f_total () RETURNS trigger LANGUAGE sql DETERMINISTIC NO SQL SQL SECURITY DEFINER'
+    +LineEnding+'RETURN 1',
     FEngine.CreateProcedureSQL(lProc));
 end;
 
