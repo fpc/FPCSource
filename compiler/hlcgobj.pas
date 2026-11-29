@@ -5322,6 +5322,7 @@ implementation
             location_get_data_ref(list,tparavarsym(p).vardef,tparavarsym(p).localloc,href,
               is_open_array(tparavarsym(p).vardef) or
               ((target_info.system in systems_caller_copy_addr_value_para) and
+               not(vo_has_local_copy in tparavarsym(p).varoptions) and
                paramanager.push_addr_param(vs_value,tparavarsym(p).vardef,current_procinfo.procdef.proccalloption)),
               sizeof(pint));
             if is_open_array(tparavarsym(p).vardef) then
@@ -5391,6 +5392,7 @@ implementation
                      location_get_data_ref(list,tparavarsym(p).vardef,tparavarsym(p).initialloc,href,
                        is_open_array(tparavarsym(p).vardef) or
                        ((target_info.system in systems_caller_copy_addr_value_para) and
+                        not(vo_has_local_copy in tparavarsym(p).varoptions) and
                         paramanager.push_addr_param(vs_value,tparavarsym(p).vardef,current_procinfo.procdef.proccalloption)),
                        sizeof(pint));
                      if is_open_array(tparavarsym(p).vardef) then
