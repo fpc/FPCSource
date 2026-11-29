@@ -3404,13 +3404,12 @@ begin
       else
         p:=src.vArray;
 
-{$push}
-{$r-}
-      if highbound<p^.Bounds[p^.dimcount-1].LowBound-1 then
+      { SafeArrayRedim changes the last dimension, which the descriptor
+        holds first }
+      if highbound<p^.Bounds[0].LowBound-1 then
         VarInvalidArgError;
 
-      newbounds.LowBound:=p^.Bounds[p^.dimcount-1].LowBound;
-{$pop}
+      newbounds.LowBound:=p^.Bounds[0].LowBound;
       newbounds.ElementCount:=highbound-newbounds.LowBound+1;
 
       VarResultCheck(SafeArrayRedim(p,newbounds));
