@@ -109,7 +109,8 @@ Sequences
 ---------
 dd_seq_invoice START WITH 1000 INCREMENT BY 10
 dd_seq_ticket  START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 999999 CYCLE
-               CACHE 5 (PostgreSQL: AS integer, SQL Server: AS int).
+               CACHE 5 (PostgreSQL: AS integer, SQL Server: AS int; the
+               reference has DataType ftInteger there, bigint is ftUnknown).
                Firebird: plain sequence, it has no min/max/cycle/cache.
                Not on SQLite or MySQL.
                Oracle: MINVALUE 1 is the default and does not show in the
@@ -263,7 +264,8 @@ dd_p_add_line (a_order_year SMALLINT, a_order_no INTEGER,
 dd_f_order_total (a_order_year SMALLINT, a_order_no INTEGER)
                RETURNS NUMERIC(15,2)
   function; sum of quantity * unit_price of an order.
-  PostgreSQL: LANGUAGE sql STABLE; MySQL: READS SQL DATA; Oracle: RETURN NUMBER.
+  PostgreSQL: LANGUAGE sql STABLE (Volatility volStable); MySQL: READS SQL DATA
+  (DataAccess dacReadsSQLData); Oracle: RETURN NUMBER.
 PostgreSQL also has the trigger functions dd_tf_order_line_audit and
 dd_tf_product_stock (RETURNS trigger, plpgsql).
 

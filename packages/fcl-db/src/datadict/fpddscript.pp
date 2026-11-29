@@ -87,6 +87,8 @@ Type
     procedure CheckSetup;
     procedure Add(const ASQL : String; ASource : TPersistent; AKind : TDDScriptStatementKind = skDDL);
     procedure AddSource(const ASQL : String; AObject : TDDObjectDef; const ASourceDialect : String; AKind : TDDScriptStatementKind);
+    procedure AddNotCreated(AObject : TPersistent; const AKind, AName, AReason : String);
+    procedure AddProcedural(AObject : TDDObjectDef; const ASourceDialect : String; AKind : TDDScriptStatementKind);
     procedure AddComment(AObjectType : TObjectType; const AName, AComment : String; ASource : TPersistent);
     function ForeignDialect(const ASourceDialect : String) : Boolean;
     function SameDialectGrants : Boolean;
@@ -140,6 +142,8 @@ Resourcestring
   SErrNoDictionary = 'Script builder: no data dictionary set';
   SErrNoEngine     = 'Script builder: no SQL engine set';
   SUntranslated    = 'WARNING: %s %s is written in dialect %s and was not translated to %s.';
+  SNotCreated      = 'WARNING: %s %s is not created: %s';
+  SNoExpressionIndexes = '%s has no expression indexes';
 
 Const
   IdentChars = ['A'..'Z','a'..'z','0'..'9','_','$'];
@@ -297,10 +301,52 @@ begin
 end;
 
 
+procedure TDDScriptBuilder.AddNotCreated(AObject: TPersistent; const AKind, AName, AReason: String);
+
+begin
+  Add('/* '+StringReplace(Format(SNotCreated,[AKind,AName,AReason]),'*/','* /',[rfReplaceAll])+' */',AObject,skComment);
+end;
+
+
+procedure TDDScriptBuilder.AddProcedural(AObject: TDDObjectDef; const ASourceDialect: String;
+  AKind: TDDScriptStatementKind);
+
+Var
+  S : String;
+
+begin
+  try
+    if AObject is TDDViewDef then
+      S:=FEngine.CreateViewSQL(TDDViewDef(AObject))
+    else if AObject is TDDProcedureDef then
+      S:=FEngine.CreateProcedureSQL(TDDProcedureDef(AObject))
+    else if AObject is TDDTriggerDef then
+      S:=FEngine.CreateTriggerSQL(TDDTriggerDef(AObject))
+    else
+      S:='';
+  except
+    on E : EDataDict do
+      begin
+      AddNotCreated(AObject,ObjectKindName(AObject),AObject.ObjectName,E.Message);
+      Exit;
+      end;
+  end;
+  AddSource(S,AObject,ASourceDialect,AKind);
+end;
+
+
+// True if the index is on an expression instead of fields.
+function IsExpressionIndex(AIndex : TDDIndexDef) : Boolean;
+
+begin
+  Result:=(ixExpression in AIndex.Options) or ((AIndex.Expression<>'') and (Trim(AIndex.Fields)=''));
+end;
+
+
 procedure TDDScriptBuilder.AddComment(AObjectType: TObjectType; const AName, AComment: String; ASource: TPersistent);
 
 begin
-  if AComment<>'' then
+  if (AComment<>'') and FEngine.SupportsComments then
     Add(FEngine.CreateCommentSQL(AObjectType,AName,AComment),ASource);
 end;
 
@@ -551,7 +597,11 @@ begin
           if not (ixPrimary in TD.Indexes[J].Options)
              and ((TD.Indexes[J].ConstraintName='')
                   or not ((soConstraints in FOptions) or (soForeignKeys in FOptions))) then
-            Add(FEngine.CreateIndexSQL(TD.Indexes[J]),TD.Indexes[J]);
+            if IsExpressionIndex(TD.Indexes[J]) and not FEngine.SupportsExpressionIndexes then
+              AddNotCreated(TD.Indexes[J],'index',TD.Indexes[J].IndexName,
+                            Format(SNoExpressionIndexes,[FEngine.DialectName]))
+            else
+              Add(FEngine.CreateIndexSQL(TD.Indexes[J]),TD.Indexes[J]);
         end;
     if soForeignKeys in FOptions then
       For I:=0 to FDictionary.Tables.Count-1 do
@@ -569,7 +619,7 @@ begin
         For I:=0 to lList.Count-1 do
           begin
           lView:=TDDViewDef(lList[I]);
-          AddSource(FEngine.CreateViewSQL(lView),lView,lView.SourceDialect,skDDL);
+          AddProcedural(lView,lView.SourceDialect,skDDL);
           end;
       finally
         lList.Free;
@@ -579,13 +629,13 @@ begin
       For I:=0 to FDictionary.Procedures.Count-1 do
         begin
         lProc:=FDictionary.Procedures[I];
-        AddSource(FEngine.CreateProcedureSQL(lProc),lProc,lProc.SourceDialect,skProcedural);
+        AddProcedural(lProc,lProc.SourceDialect,skProcedural);
         end;
     if soTriggers in FOptions then
       For I:=0 to FDictionary.Triggers.Count-1 do
         begin
         lTrig:=FDictionary.Triggers[I];
-        AddSource(FEngine.CreateTriggerSQL(lTrig),lTrig,lTrig.SourceDialect,skProcedural);
+        AddProcedural(lTrig,lTrig.SourceDialect,skProcedural);
         end;
     if soComments in FOptions then
       AddCreateComments;

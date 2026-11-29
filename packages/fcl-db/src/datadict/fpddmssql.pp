@@ -44,15 +44,20 @@ Type
     function GrantObjectString(AGrant : TDDGrantDef) : String;
     function DropDefaultSQL(AField : TDDFieldDef) : String;
   Protected
+    // True: tables and fields can have comments
+    Function GetSupportsComments : Boolean; override;
+    // False: SQL Server indexes computed columns, not expressions
+    Function GetSupportsExpressionIndexes : Boolean; override;
     Procedure FillReservedWords(AList : TStrings); override;
     Function GetSupportsTransactionalDDL : Boolean; override;
     Function GetStatementTerminator : String; override;
     Function ObjectTypeSQL(AObjectType : TObjectType) : String; override;
-    Function FieldTypeString(ft : TFieldType; ASize,APrecision : Integer) : String; override;
     Function FieldDeclarationString(FD : TDDFieldDef) : String; override;
     // Type of a field: domain, user type, native type of an MSSQL dictionary or the mapped portable type
     Function FieldDataTypeString(FD : TDDFieldDef) : String; virtual;
   Public
+    // Declaration of portable type ft in the dialect
+    Function FieldTypeString(ft : TFieldType; ASize,APrecision : Integer) : String; override;
     // Registered dialect name: MSSQL
     Class Function DialectName : String; override;
     // Identifier in square brackets, doubling embedded closing brackets
@@ -61,11 +66,11 @@ Type
     Function NativeTypeToFieldType(const ADBTypeName : String; out ASize, APrecision : Integer) : TFieldType; override;
     // CREATE TABLE; a primary key index with IndexMethod NONCLUSTERED gives a nonclustered key
     Function CreateCreateSQL(Fields,KeyFields : TFPDDFieldList) : String; override;
-    // CREATE [UNIQUE] [CLUSTERED|NONCLUSTERED] INDEX with INCLUDE and WHERE; empty for expression indexes
+    // CREATE [UNIQUE] [CLUSTERED|NONCLUSTERED] INDEX with INCLUDE and WHERE; raises EDataDict for expression indexes
     Function CreateIndexSQL(Index : TDDIndexDef) : String; override;
     // ALTER TABLE ... ADD CONSTRAINT ... FOREIGN KEY with ON DELETE and ON UPDATE
     Function CreateForeignKeySQL(ForeignKey : TDDForeignKeyDef) : String; override;
-    // CREATE SEQUENCE with all options
+    // CREATE SEQUENCE [AS type] with all options
     Function CreateSequenceSQL(Sequence : TDDSequenceDef) : String; override;
     // CREATE TYPE ... FROM: alias type for a domain
     Function CreateDomainSQL(Domain : TDDDomainDef) : String; override;
@@ -118,7 +123,6 @@ Type
     FDefaultSchema : String;
     FDatabaseCollation : String;
     procedure CheckServerInfo;
-    function GetServerVersion : String;
     function OpenQuery(const ASQL : String; const AParams : Array of const) : TSQLQuery;
     function GetNameList(const ASQL : String; AList : TStrings) : Integer;
     function WithComments : Boolean;
@@ -131,6 +135,8 @@ Type
     procedure ImportParams(AObjectID : Integer; AProc : TDDProcedureDef);
     procedure CollectGrants(AGrants : TDDGrantDefs);
   Protected
+    // Version of the attached server, read once per connection; empty without a connection
+    function GetServerVersion : String; override;
     Function CreateConnection(AConnectString  : String) : TSQLConnection; override;
   Public
     // Description shown in engine lists
@@ -195,8 +201,6 @@ Type
     Function ImportUserTypes(AUserTypes : TDDUserTypeDefs; AList : TStrings; AUpdateExisting : Boolean) : Integer; override;
     // Create the SQL Server dialect engine
     Function CreateSQLEngine : TFPDDSQLEngine; override;
-    // Server version, e.g. 16.0.4325.4
-    Property ServerVersion : String Read GetServerVersion;
   end;
 
 Const
@@ -223,6 +227,7 @@ uses mssqlconn, strutils;
 
 Resourcestring
   SErrMSSQLTableNotFound = 'SQL Server table "%s" not found';
+  SErrMSSQLExpressionIndex = 'SQL Server has no expression indexes: index "%s" cannot be created';
 
 Const
   MSSQLDialectName = 'MSSQL';
@@ -859,6 +864,20 @@ begin
 end;
 
 
+function TFPDDMSSQLEngine.GetSupportsComments: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TFPDDMSSQLEngine.GetSupportsExpressionIndexes: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
 function TFPDDMSSQLEngine.FieldTypeString(ft: TFieldType; ASize, APrecision: Integer): String;
 
 begin
@@ -1068,9 +1087,8 @@ Var
   lAllDesc : Boolean;
 
 begin
-  Result:='';
   if (ixExpression in Index.Options) or ((Index.Expression<>'') and (Trim(Index.Fields)='')) then
-    Exit;
+    Raise EDataDict.CreateFmt(SErrMSSQLExpressionIndex,[Index.IndexName]);
   lColumns:='';
   lFields:=TStringList.Create;
   lDesc:=TStringList.Create;
@@ -1102,7 +1120,9 @@ begin
   if Index.IndexMethod<>'' then
     Result:=Result+UpperCase(Index.IndexMethod)+' ';
   Result:=Result+'INDEX '+IdentifierString(Index.IndexName)+' ON '+ObjectTableReference(Index)+' ('+lColumns+')';
-  lInclude:=IncludedColumns(Index.Source);
+  lInclude:=Index.IncludedFields;
+  if lInclude='' then
+    lInclude:=IncludedColumns(Index.Source);
   if lInclude<>'' then
     Result:=Result+' INCLUDE ('+NameListString(lInclude)+')';
   if Trim(Index.WhereClause)<>'' then
@@ -1149,6 +1169,12 @@ function TFPDDMSSQLEngine.CreateSequenceSQL(Sequence: TDDSequenceDef): String;
 
 begin
   Result:='CREATE SEQUENCE '+QualifiedName(Sequence.SchemaName,Sequence.SequenceName);
+  case Sequence.DataType of
+    ftUnknown : ;
+    ftBCD,ftFMTBcd : Result:=Result+' AS DECIMAL(38,0)';
+  else
+    Result:=Result+' AS '+FieldTypeString(Sequence.DataType,0,0);
+  end;
   if Sequence.StartValue<>0 then
     Result:=Result+' START WITH '+IntToStr(Sequence.StartValue)
   else if (Sequence.MinValue=0) and (Sequence.Increment>=0) then
@@ -2028,7 +2054,7 @@ function TSQLDBMSSQLDDEngine.ImportIndexes(Table: TDDTableDef): Integer;
 Var
   Q : TSQLQuery;
   lID : Integer;
-  lName,lType,lFields,lDesc,lInclude,lColumns,lColumn,lTable,lComment,lFilter : String;
+  lName,lType,lFields,lDesc,lInclude,lColumn,lComment,lFilter : String;
   lUnique,lPrimary,lConstraint,lAllDesc,lColumnStore : Boolean;
   lCount : Integer;
 
@@ -2036,7 +2062,7 @@ Var
 
   Var
     lIndex : TDDIndexDef;
-    lSource,lDefault : String;
+    lDefault : String;
 
   begin
     if lName='' then
@@ -2068,16 +2094,8 @@ Var
       lIndex.ConstraintName:=lName
     else
       lIndex.ConstraintName:='';
-    lSource:='CREATE ';
-    if lUnique then
-      lSource:=lSource+'UNIQUE ';
-    lSource:=lSource+lType+' INDEX ['+StringReplace(lName,']',']]',[rfReplaceAll])+'] ON '+lTable
-             +' ('+lColumns+')';
-    if lInclude<>'' then
-      lSource:=lSource+' INCLUDE ('+lInclude+')';
-    if lFilter<>'' then
-      lSource:=lSource+' WHERE '+lFilter;
-    lIndex.Source:=lSource;
+    lIndex.IncludedFields:=lInclude;
+    lIndex.Source:='';
     if WithComments then
       lIndex.Comment:=lComment;
     Inc(lCount);
@@ -2089,8 +2107,6 @@ begin
     Exit;
   lCount:=0;
   lID:=TableObjectID(Table);
-  lTable:='['+StringReplace(Table.SchemaName,']',']]',[rfReplaceAll])+'].['
-          +StringReplace(Table.TableName,']',']]',[rfReplaceAll])+']';
   Q:=OpenQuery('SELECT i.name AS indexname, i.type_desc, CAST(i.is_unique AS int) AS isunique,'
     +' CAST(i.is_primary_key AS int) AS isprimary, CAST(i.is_unique_constraint AS int) AS isconstraint,'
     +' i.filter_definition, CAST(ic.is_descending_key AS int) AS isdesc,'
@@ -2118,31 +2134,25 @@ begin
         lFields:='';
         lDesc:='';
         lInclude:='';
-        lColumns:='';
         lAllDesc:=True;
         end;
       lColumn:=Q.FieldByName('colname').AsString;
       if (Q.FieldByName('isincluded').AsInteger<>0) and not lColumnStore then
         begin
         if lInclude<>'' then
-          lInclude:=lInclude+', ';
-        lInclude:=lInclude+'['+StringReplace(lColumn,']',']]',[rfReplaceAll])+']';
+          lInclude:=lInclude+';';
+        lInclude:=lInclude+lColumn;
         end
       else
         begin
         if lFields<>'' then
-          begin
           lFields:=lFields+';';
-          lColumns:=lColumns+', ';
-          end;
         lFields:=lFields+lColumn;
-        lColumns:=lColumns+'['+StringReplace(lColumn,']',']]',[rfReplaceAll])+']';
         if Q.FieldByName('isdesc').AsInteger<>0 then
           begin
           if lDesc<>'' then
             lDesc:=lDesc+';';
           lDesc:=lDesc+lColumn;
-          lColumns:=lColumns+' DESC';
           end
         else
           lAllDesc:=False;
@@ -2432,21 +2442,31 @@ begin
         end;
       if Assigned(lSeq) then
         begin
+        lSeq.DataType:=ftUnknown;
         case LowerCase(Q.FieldByName('typname').AsString) of
           'tinyint' :
             begin
             lTypeMin:=0;
             lTypeMax:=255;
+            lSeq.DataType:=ftByte;
             end;
           'smallint' :
             begin
             lTypeMin:=-32768;
             lTypeMax:=32767;
+            lSeq.DataType:=ftSmallint;
             end;
           'int' :
             begin
             lTypeMin:=-2147483648;
             lTypeMax:=2147483647;
+            lSeq.DataType:=ftInteger;
+            end;
+          'decimal','numeric' :
+            begin
+            lTypeMin:=Low(Int64);
+            lTypeMax:=High(Int64);
+            lSeq.DataType:=ftFMTBcd;
             end;
         else
           lTypeMin:=Low(Int64);

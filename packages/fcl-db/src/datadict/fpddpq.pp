@@ -47,6 +47,10 @@ Type
     function GranteeString(const AGrantee : String) : String;
     function TriggerActionString(const ABody : String) : String;
   Protected
+    // True: tables and fields can have comments
+    Function GetSupportsComments : Boolean; override;
+    // True if indexes can be created on an expression
+    Function GetSupportsExpressionIndexes : Boolean; override;
     Procedure FillReservedWords(AList : TStrings); override;
     Function GetSupportsTransactionalDDL : Boolean; override;
     Function GetSupportsIdentity : Boolean; override;
@@ -54,22 +58,23 @@ Type
     Function GetSupportsDomains : Boolean; override;
     Function GetSupportsEnumTypes : Boolean; override;
     Function ObjectTypeSQL(AObjectType : TObjectType) : String; override;
-    Function FieldTypeString(ft : TFieldType; ASize,APrecision : Integer) : String; override;
     Function FieldDeclarationString(FD : TDDFieldDef) : String; override;
     // Type of a field: serial before 10 for identity fields, else the type chosen by FieldTypeString
     Function FieldDataTypeString(FD : TDDFieldDef) : String; virtual;
   Public
+    // Declaration of portable type ft in the dialect
+    Function FieldTypeString(ft : TFieldType; ASize,APrecision : Integer) : String; override;
     // Registered dialect name: PostgreSQL
     Class Function DialectName : String; override;
     // True for names that need quotes, including mixed-case names
     Function NeedsQuoting(const AIdentifier : String) : Boolean; override;
     // Map a PostgreSQL type declaration as returned by format_type to a portable type
     Function NativeTypeToFieldType(const ADBTypeName : String; out ASize, APrecision : Integer) : TFieldType; override;
-    // CREATE [UNIQUE] INDEX with method, expression, descending fields and WHERE clause
+    // CREATE [UNIQUE] INDEX with method, expression, descending fields, INCLUDE (11+) and WHERE clause
     Function CreateIndexSQL(Index : TDDIndexDef) : String; override;
     // ALTER TABLE ... ADD CONSTRAINT ... FOREIGN KEY with match type, actions and deferrability
     Function CreateForeignKeySQL(ForeignKey : TDDForeignKeyDef) : String; override;
-    // CREATE SEQUENCE with all options
+    // CREATE SEQUENCE [AS type] (10+) with all options
     Function CreateSequenceSQL(Sequence : TDDSequenceDef) : String; override;
     // CREATE DOMAIN with collation, default, NOT NULL and check
     Function CreateDomainSQL(Domain : TDDDomainDef) : String; override;
@@ -81,7 +86,7 @@ Type
     Function CreateViewSQL(AView : TDDViewDef) : String; override;
     // CREATE TRIGGER ... EXECUTE FUNCTION
     Function CreateTriggerSQL(ATrigger : TDDTriggerDef) : String; override;
-    // CREATE OR REPLACE FUNCTION or PROCEDURE with a dollar-quoted body
+    // CREATE OR REPLACE FUNCTION or PROCEDURE with volatility, SECURITY and a dollar-quoted body
     Function CreateProcedureSQL(AProc : TDDProcedureDef) : String; override;
     // CREATE TYPE ... AS ENUM, CREATE TYPE ... AS (...) or CREATE DOMAIN for an alias
     Function CreateUserTypeSQL(AUserType : TDDUserTypeDef) : String; override;
@@ -138,7 +143,6 @@ Type
     FServerVersion : String;
     FServerVersionNum : Integer;
     FDefaultSchema : String;
-    function GetServerVersion : String;
     procedure CheckServerInfo;
     function OpenQuery(const ASQL : String; const AParams : Array of const) : TSQLQuery;
     function GetNameList(const ASQL : String; AList : TStrings) : Integer;
@@ -154,6 +158,8 @@ Type
     procedure ImportParams(AOid : Int64; AProc : TDDProcedureDef; const ADefaults : String);
     procedure CollectGrants(AGrants : TDDGrantDefs);
   Protected
+    // Version of the attached server, read once per connection; empty without a connection
+    function GetServerVersion : String; override;
     Function CreateConnection(AConnectString  : String) : TSQLConnection; override;
   Public
     Class function Description : string; override;
@@ -208,8 +214,6 @@ Type
     Function GetUserTypeList(AList : TStrings) : Integer; override;
     // Import the enum and composite types named in AList
     Function ImportUserTypes(AUserTypes : TDDUserTypeDefs; AList : TStrings; AUpdateExisting : Boolean) : Integer; override;
-    // Server version, e.g. 16.4
-    Property ServerVersion : String Read GetServerVersion;
   end;
 
 // Map a PostgreSQL type declaration to a portable type; ASize is the length or scale, APrecision the precision
@@ -655,6 +659,20 @@ begin
 end;
 
 
+function TFPDDPQSQLEngine.GetSupportsComments: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TFPDDPQSQLEngine.GetSupportsExpressionIndexes: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
 function TFPDDPQSQLEngine.FieldTypeString(ft: TFieldType; ASize, APrecision: Integer): String;
 
 begin
@@ -828,6 +846,8 @@ begin
     end;
     end;
   Result:=Result+' ('+lColumns+')';
+  if (Index.IncludedFields<>'') and TargetVersionAtLeast(11) then
+    Result:=Result+' INCLUDE ('+NameListString(Index.IncludedFields)+')';
   if Index.WhereClause<>'' then
     Result:=Result+' WHERE '+Index.WhereClause;
 end;
@@ -884,6 +904,8 @@ function TFPDDPQSQLEngine.CreateSequenceSQL(Sequence: TDDSequenceDef): String;
 
 begin
   Result:='CREATE SEQUENCE '+QualifiedName(Sequence.SchemaName,Sequence.SequenceName);
+  if (Sequence.DataType in [ftSmallint,ftShortint,ftByte,ftInteger,ftWord,ftLargeint]) and TargetVersionAtLeast(10) then
+    Result:=Result+' AS '+FieldTypeString(Sequence.DataType,0,0);
   if Sequence.Increment<>0 then
     Result:=Result+' INCREMENT BY '+IntToStr(Sequence.Increment);
   if Sequence.MinValue<>0 then
@@ -1085,8 +1107,17 @@ begin
   if lLanguage='' then
     lLanguage:='plpgsql';
   Result:=Result+LineEnding+'LANGUAGE '+lLanguage;
-  if AProc.Deterministic then
-    Result:=Result+LineEnding+'IMMUTABLE';
+  if AProc.Kind=pkFunction then
+    if AProc.Deterministic or (AProc.Volatility=volImmutable) then
+      Result:=Result+LineEnding+'IMMUTABLE'
+    else if AProc.Volatility=volStable then
+      Result:=Result+LineEnding+'STABLE'
+    else if AProc.Volatility=volVolatile then
+      Result:=Result+LineEnding+'VOLATILE';
+  case AProc.SQLSecurity of
+    sqsDefiner : Result:=Result+LineEnding+'SECURITY DEFINER';
+    sqsInvoker : Result:=Result+LineEnding+'SECURITY INVOKER';
+  end;
   lBody:=LowerCase(TrimLeft(AProc.Body));
   if SameText(lLanguage,'sql') and (AnsiStartsStr('begin atomic',lBody) or AnsiStartsStr('return ',lBody)) then
     Result:=Result+LineEnding+AProc.Body
@@ -1834,7 +1865,10 @@ begin
       +' THEN ''E'' || pg_get_indexdef(i.indexrelid, CAST(k.n AS int), true) ELSE ''C'' || a.attname END'
       +' FROM unnest(CAST(i.indkey AS int2[])) WITH ORDINALITY AS k(attnum, n)'
       +' LEFT JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum'
-      +' WHERE k.n <= '+lKeyCount+' ORDER BY k.n), chr(1)) AS cols'
+      +' WHERE k.n <= '+lKeyCount+' ORDER BY k.n), chr(1)) AS cols,'
+      +' array_to_string(ARRAY(SELECT a.attname FROM unnest(CAST(i.indkey AS int2[])) WITH ORDINALITY AS k(attnum, n)'
+      +' JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum'
+      +' WHERE k.n > '+lKeyCount+' ORDER BY k.n), '';'') AS incl'
       +' FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid JOIN pg_am am ON am.oid = ic.relam'
       +' LEFT JOIN pg_constraint con ON con.conindid = i.indexrelid AND con.conrelid = i.indrelid'
       +' AND con.contype IN (''p'',''u'',''x'')'
@@ -1904,6 +1938,7 @@ begin
         else
           lIndex.IndexMethod:=Q.FieldByName('amname').AsString;
         lIndex.ConstraintName:=Q.FieldByName('conname').AsString;
+        lIndex.IncludedFields:=Q.FieldByName('incl').AsString;
         lIndex.Source:=Q.FieldByName('src').AsString;
         if WithComments then
           lIndex.Comment:=Q.FieldByName('comment').AsString;
@@ -2195,16 +2230,19 @@ begin
         end;
       if Assigned(lSeq) then
         begin
+        lSeq.DataType:=ftUnknown;
         case Q.FieldByName('seqtype').AsString of
           'smallint' :
             begin
             lTypeMin:=-32768;
             lTypeMax:=32767;
+            lSeq.DataType:=ftSmallint;
             end;
           'integer' :
             begin
             lTypeMin:=-2147483648;
             lTypeMax:=2147483647;
+            lSeq.DataType:=ftInteger;
             end;
         else
           lTypeMin:=Low(Int64);
@@ -2527,7 +2565,7 @@ begin
   try
     Q:=OpenQuery('SELECT CAST(p.oid AS int8) AS procoid, p.proname, n.nspname,'
       +' CAST('+ProKindColumn+' AS varchar(1)) AS kind, l.lanname, CAST(p.provolatile AS varchar(1)) AS volatile,'
-      +' p.prosrc, '+lBody+' AS sqlbody, pg_get_function_result(p.oid) AS result,'
+      +' p.prosecdef, p.prosrc, '+lBody+' AS sqlbody, pg_get_function_result(p.oid) AS result,'
       +' pg_get_expr(p.proargdefaults, 0) AS defaults, obj_description(p.oid, ''pg_proc'') AS comment'
       +' FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang'
       +' WHERE '+ProKindColumn+' IN (''f'',''p'')'+SchemaCondition('n.nspname')+ExtensionCondition('pg_proc','p.oid')
@@ -2563,6 +2601,16 @@ begin
             lProc.Kind:=pkFunction;
           lProc.Language:=Q.FieldByName('lanname').AsString;
           lProc.Deterministic:=Q.FieldByName('volatile').AsString='i';
+          case Q.FieldByName('volatile').AsString of
+            'i' : lProc.Volatility:=volImmutable;
+            's' : lProc.Volatility:=volStable;
+          else
+            lProc.Volatility:=volDefault;
+          end;
+          if Q.FieldByName('prosecdef').AsBoolean then
+            lProc.SQLSecurity:=sqsDefiner
+          else
+            lProc.SQLSecurity:=sqsDefault;
           if Q.FieldByName('sqlbody').IsNull then
             lProc.Body:=Q.FieldByName('prosrc').AsString
           else

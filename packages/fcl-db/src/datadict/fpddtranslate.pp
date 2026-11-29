@@ -114,6 +114,7 @@ Type
     FKeywordsToPortable : TStringList;
     FKeywordsFromPortable : TStringList;
     FCallsToPortable : TStringList;
+    FCharacterSets : TStringList;
   Protected
     // Fill the function name maps, as NATIVE=PORTABLE and PORTABLE=NATIVE lines
     Procedure FillFunctionMaps(aToPortable, aFromPortable : TStrings); virtual;
@@ -121,6 +122,8 @@ Type
     Procedure FillKeywordMaps(aToPortable, aFromPortable : TStrings); virtual;
     // Fill the map of function calls without arguments to portable SQL, e.g. NOW=CURRENT_TIMESTAMP
     Procedure FillCallMap(aToPortable : TStrings); virtual;
+    // Fill the character set map as NATIVE=PORTABLE lines; the first line for a portable name is its native name
+    Procedure FillCharacterSets(aMap : TStrings); virtual;
     // Replace aList[aIndex..aIndex+aCount-1] by the nodes of aSQL parsed with these rules
     Procedure ReplaceBySQL(aList : TDDExprNodes; aIndex, aCount : Integer; const aSQL : String);
   Public
@@ -156,6 +159,20 @@ Type
     Function SupportsSequenceOptions : Boolean; virtual;
     // True if fields and domains can have a character set
     Function SupportsCharacterSets : Boolean; virtual;
+    // Portable name (UTF8, LATIN1, ASCII, WIN1252) of a character set of the dialect, empty if unknown
+    Function PortableCharacterSet(const aName : String) : String;
+    // Character set of the dialect for a portable name, empty if there is none
+    Function NativeCharacterSet(const aPortable : String) : String;
+    // True if indexes can have non-key INCLUDE columns for aEngine
+    Function SupportsIncludedFields(aEngine : TFPDDSQLEngine) : Boolean; virtual;
+    // True if a sequence can be declared with a data type
+    Function SupportsSequenceDataType : Boolean; virtual;
+    // True if routines can be declared SQL SECURITY DEFINER or INVOKER
+    Function SupportsSQLSecurity : Boolean; virtual;
+    // True if routines can declare their SQL data access
+    Function SupportsDataAccess : Boolean; virtual;
+    // True if functions can be declared immutable, stable or volatile
+    Function SupportsVolatility : Boolean; virtual;
     // True if composite types can be created
     Function SupportsCompositeTypes : Boolean; virtual;
     // True if views can be materialized
@@ -206,6 +223,8 @@ Type
   { TDDFirebirdRules }
 
   TDDFirebirdRules = Class(TDDDialectRules)
+  Protected
+    Procedure FillCharacterSets(aMap : TStrings); override;
   Public
     Class Function DialectName : String; override;
     Function HasBooleanLiterals(aEngine : TFPDDSQLEngine) : Boolean; override;
@@ -229,12 +248,17 @@ Type
   Protected
     Procedure FillFunctionMaps(aToPortable, aFromPortable : TStrings); override;
     Procedure FillCallMap(aToPortable : TStrings); override;
+    Procedure FillCharacterSets(aMap : TStrings); override;
   Public
     Class Function DialectName : String; override;
     Function HasDoubleColonCast : Boolean; override;
     Function ComputedStorage : TDDComputedStorage; override;
     Function SupportsIndexMethod(const aMethod : String) : Boolean; override;
     Function SupportsCharacterSets : Boolean; override;
+    Function SupportsIncludedFields(aEngine : TFPDDSQLEngine) : Boolean; override;
+    Function SupportsSequenceDataType : Boolean; override;
+    Function SupportsSQLSecurity : Boolean; override;
+    Function SupportsVolatility : Boolean; override;
     Function SupportsCompositeTypes : Boolean; override;
     Function SupportsMaterializedViews : Boolean; override;
     Function VarcharNeedsLength : Boolean; override;
@@ -274,6 +298,7 @@ Type
   Protected
     Procedure FillFunctionMaps(aToPortable, aFromPortable : TStrings); override;
     Procedure FillCallMap(aToPortable : TStrings); override;
+    Procedure FillCharacterSets(aMap : TStrings); override;
   Public
     Class Function DialectName : String; override;
     Function IdentifierQuoteOpen : Char; override;
@@ -284,6 +309,8 @@ Type
     Function ForeignKeyIndexes : Boolean; override;
     Function SupportsPartialIndexes(aEngine : TFPDDSQLEngine) : Boolean; override;
     Function SupportsSequenceOptions : Boolean; override;
+    Function SupportsSQLSecurity : Boolean; override;
+    Function SupportsDataAccess : Boolean; override;
     Function SupportsMaterializedViews : Boolean; override;
     Function SupportsDeferrable : Boolean; override;
     Function SupportsMatchType : Boolean; override;
@@ -311,6 +338,9 @@ Type
     Function WideCharacterTypes : Boolean; override;
     Function SequenceInDefault : Boolean; override;
     Function SupportsSequenceOptions : Boolean; override;
+    Function SupportsCharacterSets : Boolean; override;
+    Function SupportsIncludedFields(aEngine : TFPDDSQLEngine) : Boolean; override;
+    Function SupportsSequenceDataType : Boolean; override;
     Function SupportsMaterializedViews : Boolean; override;
     Function SupportsDeferrable : Boolean; override;
     Function SupportsMatchType : Boolean; override;
@@ -325,6 +355,7 @@ Type
   Protected
     Procedure FillFunctionMaps(aToPortable, aFromPortable : TStrings); override;
     Procedure FillKeywordMaps(aToPortable, aFromPortable : TStrings); override;
+    Procedure FillCharacterSets(aMap : TStrings); override;
   Public
     Class Function DialectName : String; override;
     Function HasBooleanLiterals(aEngine : TFPDDSQLEngine) : Boolean; override;
@@ -521,6 +552,8 @@ Type
     procedure TranslateCharacterSet(var aCharacterSet : String; aObjectType : TObjectType; const aName : String);
     function TranslateProcedural(aObject : TDDObjectDef; var aSource : String; const aSourceDialect : String) : Boolean;
     function EngineRejects(aObject : TDDObjectDef) : Boolean;
+    function DefaultCharacterSet(const aCharacterSet : String; out aMapped : String) : Boolean;
+    procedure TranslateRoutineCharacteristics(aProc : TDDProcedureDef);
   Public
     // Create a translator with empty maps
     Constructor Create(aOwner : TComponent); override;
@@ -534,6 +567,8 @@ Type
     Procedure CreateStatements(aSource : TFPDataDictionary; aList : TStrings; aOptions : TDDScriptOptions = DefaultScriptOptions);
     // SQL engine of the target dialect: TargetEngine if set, else an engine created for TargetDialect
     Function Engine : TFPDDSQLEngine;
+    // Set TargetDialect and TargetVersion from an engine connected to the target server
+    Procedure SetTargetServer(aEngine : TFPDDEngine);
     // Issues of the last translation
     Property Issues : TDDTranslateIssues Read FIssues;
   Published
@@ -547,7 +582,7 @@ Type
     Property TargetEngine : TFPDDSQLEngine Read FTargetEngine Write SetTargetEngine;
     // Collation names of the source mapped to the target, as Source=Target lines; unmapped collations are dropped
     Property CollationMap : TStrings Read FCollationMap Write SetCollationMap;
-    // Character set names of the source mapped to the target, as Source=Target lines
+    // Character set names of the source mapped to the target, as Source=Target lines; overrides the default mapping
     Property CharacterSetMap : TStrings Read FCharacterSetMap Write SetCharacterSetMap;
     // Translation options
     Property Options : TDDTranslateOptions Read FOptions Write FOptions;
@@ -671,12 +706,17 @@ Resourcestring
   SIssueBooleanDefault   = 'boolean default written as a boolean literal';
   SIssueDomainChecks     = 'domains of %s have no default or check; they are copied to the fields';
   SIssueIdentityAlways   = 'identity columns of %s are always generated';
-  SIssueIndexNotCreated  = 'index cannot be created by %s';
   SIssueIdentityKey      = 'identity column %s declared as primary key';
   SIssueIdentityOptions  = 'identity options are not supported by %s';
   SIssueComments         = 'comments are not supported by %s';
   SIssueUniqueIndex      = 'index of a unique constraint is not part of a %s dictionary';
   SIssueForeignKeyIndex  = 'index of a foreign key is not created by %s';
+  SIssueExpressionIndex  = 'expression indexes are not supported by %s';
+  SIssueIncludedFields   = 'included index columns are not supported by %s';
+  SIssueSequenceDataType = 'sequence data types are not supported by %s';
+  SIssueSQLSecurity      = 'SQL SECURITY of routines is not supported by %s';
+  SIssueDataAccess       = 'SQL data access of routines is not supported by %s';
+  SIssueVolatility       = 'volatility of functions is not supported by %s';
 
 Const
   IdentStartChars = ['A'..'Z','a'..'z','_',#128..#255];
@@ -694,10 +734,6 @@ Const
   CharTypes = [ftString,ftFixedChar,ftWideString,ftFixedWideChar,ftMemo,ftWideMemo,ftFmtMemo,ftOraClob];
   NumericTypes = [ftBCD,ftFMTBcd];
 
-Type
-  // Access to the protected type mapping of the SQL engines
-  TDDSQLEngineAccess = Class(TFPDDSQLEngine);
-
 Var
   DDDialectRules : TStringList = nil;
 
@@ -706,7 +742,7 @@ Var
 function EngineTypeString(aEngine : TFPDDSQLEngine; aType : TFieldType; aSize, aPrecision : Integer) : String;
 
 begin
-  Result:=TDDSQLEngineAccess(aEngine).FieldTypeString(aType,aSize,aPrecision);
+  Result:=aEngine.FieldTypeString(aType,aSize,aPrecision);
 end;
 
 { ---------------------------------------------------------------------
@@ -1503,9 +1539,11 @@ begin
   FKeywordsToPortable:=NewMap;
   FKeywordsFromPortable:=NewMap;
   FCallsToPortable:=NewMap;
+  FCharacterSets:=NewMap;
   FillFunctionMaps(FToPortable,FFromPortable);
   FillKeywordMaps(FKeywordsToPortable,FKeywordsFromPortable);
   FillCallMap(FCallsToPortable);
+  FillCharacterSets(FCharacterSets);
 end;
 
 
@@ -1517,6 +1555,7 @@ begin
   FreeAndNil(FKeywordsToPortable);
   FreeAndNil(FKeywordsFromPortable);
   FreeAndNil(FCallsToPortable);
+  FreeAndNil(FCharacterSets);
   inherited Destroy;
 end;
 
@@ -1664,6 +1703,67 @@ function TDDDialectRules.SupportsCharacterSets: Boolean;
 
 begin
   Result:=True;
+end;
+
+
+procedure TDDDialectRules.FillCharacterSets(aMap: TStrings);
+
+begin
+end;
+
+
+function TDDDialectRules.PortableCharacterSet(const aName: String): String;
+
+begin
+  Result:=FCharacterSets.Values[aName];
+end;
+
+
+function TDDDialectRules.NativeCharacterSet(const aPortable: String): String;
+
+Var
+  I : Integer;
+
+begin
+  Result:='';
+  For I:=0 to FCharacterSets.Count-1 do
+    if SameText(FCharacterSets.ValueFromIndex[I],aPortable) then
+      Exit(FCharacterSets.Names[I]);
+end;
+
+
+function TDDDialectRules.SupportsIncludedFields(aEngine: TFPDDSQLEngine): Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+function TDDDialectRules.SupportsSequenceDataType: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+function TDDDialectRules.SupportsSQLSecurity: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+function TDDDialectRules.SupportsDataAccess: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+function TDDDialectRules.SupportsVolatility: Boolean;
+
+begin
+  Result:=False;
 end;
 
 
@@ -1887,6 +1987,17 @@ begin
 end;
 
 
+procedure TDDFirebirdRules.FillCharacterSets(aMap: TStrings);
+
+begin
+  aMap.Add('UTF8=UTF8');
+  aMap.Add('UNICODE_FSS=UTF8');
+  aMap.Add('ISO8859_1=LATIN1');
+  aMap.Add('ASCII=ASCII');
+  aMap.Add('WIN1252=WIN1252');
+end;
+
+
 function TDDFirebirdRules.HasBooleanLiterals(aEngine: TFPDDSQLEngine): Boolean;
 
 begin
@@ -2031,6 +2142,44 @@ procedure TDDPostgreSQLRules.FillCallMap(aToPortable: TStrings);
 begin
   aToPortable.Add('NOW=CURRENT_TIMESTAMP');
   aToPortable.Add('TRANSACTION_TIMESTAMP=CURRENT_TIMESTAMP');
+end;
+
+
+procedure TDDPostgreSQLRules.FillCharacterSets(aMap: TStrings);
+
+begin
+  aMap.Add('UTF8=UTF8');
+  aMap.Add('LATIN1=LATIN1');
+  aMap.Add('SQL_ASCII=ASCII');
+  aMap.Add('WIN1252=WIN1252');
+end;
+
+
+function TDDPostgreSQLRules.SupportsIncludedFields(aEngine: TFPDDSQLEngine): Boolean;
+
+begin
+  Result:=(aEngine=Nil) or aEngine.TargetVersionAtLeast(11);
+end;
+
+
+function TDDPostgreSQLRules.SupportsSequenceDataType: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TDDPostgreSQLRules.SupportsSQLSecurity: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TDDPostgreSQLRules.SupportsVolatility: Boolean;
+
+begin
+  Result:=True;
 end;
 
 
@@ -2363,6 +2512,31 @@ begin
 end;
 
 
+procedure TDDMySQLRules.FillCharacterSets(aMap: TStrings);
+
+begin
+  aMap.Add('utf8mb4=UTF8');
+  aMap.Add('utf8mb3=UTF8');
+  aMap.Add('utf8=UTF8');
+  aMap.Add('latin1=LATIN1');
+  aMap.Add('ascii=ASCII');
+end;
+
+
+function TDDMySQLRules.SupportsSQLSecurity: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TDDMySQLRules.SupportsDataAccess: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
 function TDDMySQLRules.IdentifierQuoteOpen: Char;
 
 begin
@@ -2517,6 +2691,27 @@ procedure TDDMSSQLRules.FillCallMap(aToPortable: TStrings);
 begin
   aToPortable.Add('GETDATE=CURRENT_TIMESTAMP');
   aToPortable.Add('SYSDATETIME=CURRENT_TIMESTAMP');
+end;
+
+
+function TDDMSSQLRules.SupportsCharacterSets: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+function TDDMSSQLRules.SupportsIncludedFields(aEngine: TFPDDSQLEngine): Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TDDMSSQLRules.SupportsSequenceDataType: Boolean;
+
+begin
+  Result:=True;
 end;
 
 
@@ -2696,6 +2891,17 @@ procedure TDDOracleRules.FillKeywordMaps(aToPortable, aFromPortable: TStrings);
 begin
   aToPortable.Add('SYSDATE=CURRENT_TIMESTAMP');
   aToPortable.Add('SYSTIMESTAMP=CURRENT_TIMESTAMP');
+end;
+
+
+procedure TDDOracleRules.FillCharacterSets(aMap: TStrings);
+
+begin
+  aMap.Add('AL32UTF8=UTF8');
+  aMap.Add('UTF8=UTF8');
+  aMap.Add('WE8ISO8859P1=LATIN1');
+  aMap.Add('US7ASCII=ASCII');
+  aMap.Add('WE8MSWIN1252=WIN1252');
 end;
 
 
@@ -3795,6 +4001,14 @@ begin
 end;
 
 
+procedure TDDDictionaryTranslator.SetTargetServer(aEngine: TFPDDEngine);
+
+begin
+  FTargetDialect:=aEngine.SQLDialect;
+  FTargetVersion:=aEngine.ServerVersion;
+end;
+
+
 function TDDDictionaryTranslator.Rules: TDDDialectRules;
 
 begin
@@ -3935,11 +4149,27 @@ begin
     end
   else if MapName(FCharacterSetMap,aCharacterSet,lMapped) then
     aCharacterSet:=lMapped
+  else if DefaultCharacterSet(aCharacterSet,lMapped) then
+    aCharacterSet:=lMapped
   else if not (toKeepCharacterSets in FOptions) then
     begin
     Issue(tikWarning,aObjectType,aName,'CharacterSet',aCharacterSet,Format(SIssueCharacterSet,[aCharacterSet,FTargetDialect]));
     aCharacterSet:='';
     end;
+end;
+
+
+function TDDDictionaryTranslator.DefaultCharacterSet(const aCharacterSet: String; out aMapped: String): Boolean;
+
+Var
+  lPortable : String;
+
+begin
+  lPortable:=FExpr.SourceRules.PortableCharacterSet(aCharacterSet);
+  if lPortable='' then
+    lPortable:=aCharacterSet;
+  aMapped:=Rules.NativeCharacterSet(lPortable);
+  Result:=aMapped<>'';
 end;
 
 
@@ -3961,8 +4191,6 @@ Var
 
 begin
   lSupported:=Engine.SupportsSchemas;
-  For I:=0 to FDD.Schemas.Count-1 do
-    lSupported:=lSupported and (Engine.CreateSchemaSQL(FDD.Schemas[I])<>'');
   FSchemasSupported:=lSupported;
   lDefault:=FExpr.SourceRules.DefaultSchema;
   if not lSupported then
@@ -4333,13 +4561,15 @@ begin
       begin
       Issue(tikInfo,otSequenceDef,Q.SequenceName,'','',SIssueIdentitySequence);
       Q.Free;
-      end
-    else if Engine.CreateSequenceSQL(Q)='' then
+      Continue;
+      end;
+    if Engine.CreateSequenceSQL(Q)='' then
       begin
       Issue(tikUntranslated,otSequenceDef,Q.SequenceName,'','',Format(SIssueSequenceDropped,[FTargetDialect]));
       Q.Free;
-      end
-    else if (not Rules.SupportsSequenceOptions)
+      Continue;
+      end;
+    if (not Rules.SupportsSequenceOptions)
             and ((Q.MinValue<>0) or (Q.MaxValue<>0) or Q.Cycle or (Q.CacheSize>1)) then
       begin
       Issue(tikWarning,otSequenceDef,Q.SequenceName,'','',Format(SIssueSequenceOptions,[FTargetDialect]));
@@ -4347,6 +4577,11 @@ begin
       Q.MaxValue:=0;
       Q.Cycle:=False;
       Q.CacheSize:=0;
+      end;
+    if (Q.DataType<>ftUnknown) and not Rules.SupportsSequenceDataType then
+      begin
+      Issue(tikInfo,otSequenceDef,Q.SequenceName,'DataType','',Format(SIssueSequenceDataType,[FTargetDialect]));
+      Q.DataType:=ftUnknown;
       end;
     end;
 end;
@@ -4590,11 +4825,17 @@ begin
       X.Free;
       Continue;
       end;
-    if not (ixPrimary in X.Options) and (X.ConstraintName='') and (Engine.CreateIndexSQL(X)='') then
+    if ((ixExpression in X.Options) or ((X.Expression<>'') and (Trim(X.Fields)='')))
+       and not Engine.SupportsExpressionIndexes then
       begin
-      Issue(tikUntranslated,otIndexDef,lName,'','',Format(SIssueIndexNotCreated,[FTargetDialect]));
+      Issue(tikUntranslated,otIndexDef,lName,'','',Format(SIssueExpressionIndex,[FTargetDialect]));
       X.Free;
       Continue;
+      end;
+    if (X.IncludedFields<>'') and not Rules.SupportsIncludedFields(Engine) then
+      begin
+      Issue(tikWarning,otIndexDef,lName,'IncludedFields',X.IncludedFields,Format(SIssueIncludedFields,[FTargetDialect]));
+      X.IncludedFields:='';
       end;
     if not Rules.SupportsIndexMethod(X.IndexMethod) then
       begin
@@ -4775,6 +5016,7 @@ begin
       A.Size:=lSize;
       A.Precision:=lPrecision;
       end;
+    TranslateRoutineCharacteristics(P);
     if P.ReturnType<>'' then
       begin
       lType:=FExpr.SourceFieldType(P.ReturnType,lSize,lPrecision);
@@ -4805,6 +5047,27 @@ begin
   For I:=FDD.Procedures.Count-1 downto 0 do
     if EngineRejects(FDD.Procedures[I]) then
       FDD.Procedures[I].Free;
+end;
+
+
+procedure TDDDictionaryTranslator.TranslateRoutineCharacteristics(aProc: TDDProcedureDef);
+
+begin
+  if (aProc.SQLSecurity<>sqsDefault) and not Rules.SupportsSQLSecurity then
+    begin
+    Issue(tikInfo,otProcedureDef,aProc.ProcedureName,'SQLSecurity','',Format(SIssueSQLSecurity,[FTargetDialect]));
+    aProc.SQLSecurity:=sqsDefault;
+    end;
+  if (aProc.DataAccess<>dacDefault) and not Rules.SupportsDataAccess then
+    begin
+    Issue(tikInfo,otProcedureDef,aProc.ProcedureName,'DataAccess','',Format(SIssueDataAccess,[FTargetDialect]));
+    aProc.DataAccess:=dacDefault;
+    end;
+  if (aProc.Volatility<>volDefault) and not Rules.SupportsVolatility then
+    begin
+    Issue(tikInfo,otProcedureDef,aProc.ProcedureName,'Volatility','',Format(SIssueVolatility,[FTargetDialect]));
+    aProc.Volatility:=volDefault;
+    end;
 end;
 
 
@@ -4882,7 +5145,7 @@ Var
   lFound : Boolean;
 
 begin
-  if Engine.CreateCommentSQL(otTable,'t','c')<>'' then
+  if Engine.SupportsComments then
     Exit;
   lFound:=False;
   For I:=0 to FDD.Tables.Count-1 do

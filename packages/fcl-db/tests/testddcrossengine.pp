@@ -87,21 +87,6 @@ begin
 end;
 
 
-// Version of the server an engine is attached to, empty if the engine cannot tell.
-function ServerVersion(aEngine: TSQLDBDDEngine): string;
-
-begin
-  if aEngine is TSQLDBFBDDEngine then
-    Result := TSQLDBFBDDEngine(aEngine).ServerVersion
-  else if aEngine is TSQLDBPostGreSQLDDEngine then
-    Result := TSQLDBPostGreSQLDDEngine(aEngine).ServerVersion
-  else if aEngine is TSQLDBMSSQLDDEngine then
-    Result := TSQLDBMSSQLDDEngine(aEngine).ServerVersion
-  else
-    Result := '';
-end;
-
-
 // True if the item belongs to the fixture: its name starts with dd_.
 function IsFixtureItem(aItem: TCollectionItem): Boolean;
 
@@ -464,8 +449,9 @@ begin
     KeepFixtureObjects(lSource);
     lScratch.CreateScratch;
     lTargetEngine.AttachConnection(lScratch.Connection, lScratch.Transaction);
-    lTranslator.TargetDialect := lTargetDialect;
-    lTranslator.TargetVersion := ServerVersion(lTargetEngine);
+    lTranslator.SetTargetServer(lTargetEngine);
+    AssertEquals('Target dialect of the engine', lTargetDialect, lTranslator.TargetDialect);
+    AssertTrue('Version of the target server', lTranslator.TargetVersion <> '');
     if lScratch.Transaction.Active then
       lScratch.Transaction.Commit;
     lTranslator.Translate(lSource, lTranslated);

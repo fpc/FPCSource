@@ -46,13 +46,13 @@ Type
     procedure SetSourceInfo(aDD : TFPDataDictionary);
   Protected
     Function CreateConnection(AConnectString  : String) : TSQLConnection; override;
+    // Version of the SQLite library, from sqlite_version(); empty without a connection
+    Function GetServerVersion : String; override;
   Public
     Class function Description : string; override;
     Class function DBType : String; override;
     Class function EngineCapabilities : TFPDDEngineCapabilities; override;
     Class function SQLDialect : String; override;
-    // Version of the SQLite library, from sqlite_version()
-    Function ServerVersion : String;
     // Names of the tables; sqlite_ tables only with ioSystemObjects
     Function GetTableList(List : TStrings) : Integer; override;
     // Import the columns of a table, including generated columns
@@ -87,6 +87,10 @@ Type
     function ForeignKeyClauseSQL(aKey : TDDForeignKeyDef) : String;
     function BuildCreateTable(aTable : TDDTableDef; const aTableName : String; aFields, aKeyFields : TFPDDFieldList) : String;
   Protected
+    // False: SQLite stores no comments
+    Function GetSupportsComments : Boolean; override;
+    // True if indexes can be created on an expression
+    Function GetSupportsExpressionIndexes : Boolean; override;
     Procedure FillReservedWords(AList : TStrings); override;
     Function GetCanAlterFieldType : Boolean; override;
     Function GetCanAlterNullability : Boolean; override;
@@ -94,9 +98,10 @@ Type
     Function GetSupportsSchemas : Boolean; override;
     Function GetSupportsDomains : Boolean; override;
     Function GetSupportsEnumTypes : Boolean; override;
-    Function FieldTypeString(ft : TFieldType; ASize,APrecision : Integer) : String; override;
     Function FieldDeclarationString(FD : TDDFieldDef) : String; override;
   Public
+    // Declaration of portable type ft in the dialect
+    Function FieldTypeString(ft : TFieldType; ASize,APrecision : Integer) : String; override;
     Constructor Create; override;
     Class Function DialectName : String; override;
     // Default expression as SQLite accepts it after DEFAULT: literals as is, other expressions in parentheses
@@ -119,7 +124,8 @@ Type
     Function CreateUniqueConstraintSQL(AUnique : TDDUniqueConstraintDef) : String; override;
     // CREATE VIEW with the column names and the stored SELECT
     Function CreateViewSQL(AView : TDDViewDef) : String; override;
-    // CREATE TRIGGER with the stored body; raises EDataDict unless the trigger has exactly one event
+    // CREATE TRIGGER with the stored body; raises EDataDict for a SQLite trigger without exactly one event.
+    // A trigger of another dialect gets its events joined with OR
     Function CreateTriggerSQL(ATrigger : TDDTriggerDef) : String; override;
     // Empty: SQLite has no stored procedures
     Function CreateProcedureSQL(AProc : TDDProcedureDef) : String; override;
@@ -1411,12 +1417,14 @@ begin
 end;
 
 
-function TSQLDBSQLite3DDEngine.ServerVersion : String;
+function TSQLDBSQLite3DDEngine.GetServerVersion : String;
 
 Var
   lQuery : TSQLQuery;
 
 begin
+  if Connection=Nil then
+    Exit('');
   lQuery:=OpenQuery('SELECT sqlite_version()',[]);
   try
     Result:=lQuery.Fields[0].AsString;
@@ -2023,6 +2031,20 @@ begin
 end;
 
 
+function TFPDDSQLiteSQLEngine.GetSupportsComments: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+function TFPDDSQLiteSQLEngine.GetSupportsExpressionIndexes: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
 function TFPDDSQLiteSQLEngine.FieldTypeString(ft : TFieldType; ASize, APrecision : Integer) : String;
 
   // aName with the size in parentheses when it is set.
@@ -2443,9 +2465,17 @@ Const
   TimingNames : Array[TDDTriggerTiming] of String = ('BEFORE','AFTER','INSTEAD OF');
 
 Var
-  lEvent : String;
+  lEvent,lDialect : String;
+  lDD : TFPDataDictionary;
 
 begin
+  lDialect:=ATrigger.SourceDialect;
+  if (lDialect='') and (ATrigger.Collection is TDDObjectDefs) then
+    begin
+    lDD:=TDDObjectDefs(ATrigger.Collection).DataDictionary;
+    if Assigned(lDD) then
+      lDialect:=lDD.SourceDialect;
+    end;
   if ATrigger.Events=[teInsert] then
     lEvent:='INSERT'
   else if ATrigger.Events=[teDelete] then
@@ -2455,6 +2485,18 @@ begin
     lEvent:='UPDATE';
     if ATrigger.UpdateFields<>'' then
       lEvent:=lEvent+' OF '+NameListString(ATrigger.UpdateFields);
+    end
+  else if (lDialect<>'') and not SameText(lDialect,DialectName) then
+    begin
+    lEvent:='';
+    if teInsert in ATrigger.Events then
+      lEvent:='INSERT';
+    if teUpdate in ATrigger.Events then
+      lEvent:=lEvent+' OR UPDATE';
+    if teDelete in ATrigger.Events then
+      lEvent:=lEvent+' OR DELETE';
+    if Copy(lEvent,1,4)=' OR ' then
+      Delete(lEvent,1,4);
     end
   else
     Raise EDataDict.CreateFmt(SErrSQLiteTriggerEvents,[ATrigger.TriggerName]);

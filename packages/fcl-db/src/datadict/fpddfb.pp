@@ -47,6 +47,10 @@ Type
     function StoredName(const aName : String) : String;
     function SequenceKeyword : String;
   Protected
+    // True: tables and fields can have comments
+    Function GetSupportsComments : Boolean; override;
+    // True if indexes can be created on an expression
+    Function GetSupportsExpressionIndexes : Boolean; override;
     Procedure FillReservedWords(AList : TStrings); override;
     Function GetCanAlterNullability : Boolean; override;
     Function GetSupportsTransactionalDDL : Boolean; override;
@@ -59,10 +63,11 @@ Type
     Function ObjectTypeSQL(AObjectType : TObjectType) : String; override;
     Function FieldNameString(FD : TDDFieldDef) : string; override;
     Function TableNameString(TD : TDDTableDef) : string; override;
-    Function FieldTypeString(ft : TFieldType; ASize,APrecision : Integer) : String; override;
     Function FieldCheckString(FD : TDDFieldDef) : String; override;
     Function FieldDeclarationString(FD : TDDFieldDef) : String; override;
   Public
+    // Declaration of portable type ft in the dialect
+    Function FieldTypeString(ft : TFieldType; ASize,APrecision : Integer) : String; override;
     // Firebird
     Class Function DialectName : String; override;
     // Portable type of a Firebird type declaration, including BLOB sub-types, INT128 and DECFLOAT
@@ -131,7 +136,7 @@ Type
 
   TSQLDBFBDDEngine = Class(TSQLDBDDEngine)
   private
-    FInfoRead : Boolean;
+    FInfoConnection : TSQLConnection;
     FServerVersion : String;
     FServerMajor : Integer;
     FServerMinor : Integer;
@@ -139,7 +144,6 @@ Type
     procedure ReadServerInfo;
     function GetServerMajor: Integer;
     function GetServerMinor: Integer;
-    function GetServerVersion: String;
     function GetDefaultCharacterSet: String;
     procedure SetSourceInfo(aDD : TFPDataDictionary);
     function OpenQuery(const aSQL : String; const aParams : array of String) : TSQLQuery;
@@ -151,6 +155,8 @@ Type
     procedure DetectSequenceTriggers(aTable : TDDTableDef);
     function ImportParams(aProc : TDDProcedureDef; aIsFunction : Boolean) : Integer;
   Protected
+    // Version of the attached server, read once per connection; empty without a connection
+    function GetServerVersion : String; override;
     Function CreateConnection(AConnectString  : String) : TSQLConnection; override;
   Public
     // Disconnect and forget the server information
@@ -207,8 +213,6 @@ Type
     Class function Description : string; override;
     // Database type name
     Class function DBType : String; override;
-    // Engine version of the connected server, e.g. 4.0.5
-    Property ServerVersion : String Read GetServerVersion;
     // Major engine version of the connected server
     Property ServerMajor : Integer Read GetServerMajor;
     // Minor engine version of the connected server
@@ -616,7 +620,11 @@ end;
 procedure TSQLDBFBDDEngine.Disconnect;
 
 begin
-  FInfoRead:=False;
+  FInfoConnection:=Nil;
+  FServerVersion:='';
+  FServerMajor:=0;
+  FServerMinor:=0;
+  FDefaultCharacterSet:='';
   inherited Disconnect;
 end;
 
@@ -659,16 +667,27 @@ var
   lPos : Integer;
 
 begin
-  if FInfoRead then
+  if (FInfoConnection=Connection) and (FServerVersion<>'') then
     Exit;
-  lQuery:=OpenQuery('SELECT RDB$GET_CONTEXT(''SYSTEM'', ''ENGINE_VERSION'') AS VERSION, '
-               +'RDB$CHARACTER_SET_NAME AS CHARSET FROM RDB$DATABASE',[]);
+  lQuery:=OpenQuery('SELECT RDB$CHARACTER_SET_NAME AS CHARSET FROM RDB$DATABASE',[]);
   try
-    FServerVersion:=Trim(lQuery.FieldByName('VERSION').AsString);
     FDefaultCharacterSet:=Trim(lQuery.FieldByName('CHARSET').AsString);
   finally
     lQuery.Free;
   end;
+  try
+    lQuery:=OpenQuery('SELECT RDB$GET_CONTEXT(''SYSTEM'', ''ENGINE_VERSION'') AS VERSION FROM RDB$DATABASE',[]);
+    try
+      FServerVersion:=Trim(lQuery.FieldByName('VERSION').AsString);
+    finally
+      lQuery.Free;
+    end;
+  except
+    FServerVersion:='';
+  end;
+  // Major.minor version reported by the attachment when ENGINE_VERSION is unavailable
+  if FServerVersion='' then
+    FServerVersion:=Trim(Connection.GetConnectionInfo(citServerVersion));
   if FDefaultCharacterSet='' then
     FDefaultCharacterSet:='NONE';
   lText:=FServerVersion;
@@ -681,7 +700,7 @@ begin
   if lPos=0 then
     lPos:=Length(lText)+1;
   FServerMinor:=StrToIntDef(Copy(lText,1,lPos-1),0);
-  FInfoRead:=True;
+  FInfoConnection:=Connection;
 end;
 
 
@@ -704,7 +723,8 @@ end;
 function TSQLDBFBDDEngine.GetServerVersion: String;
 
 begin
-  ReadServerInfo;
+  if Assigned(Connection) then
+    ReadServerInfo;
   Result:=FServerVersion;
 end;
 
@@ -2067,6 +2087,20 @@ begin
 end;
 
 
+function TFPDDFBSQLEngine.GetSupportsComments: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TFPDDFBSQLEngine.GetSupportsExpressionIndexes: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
 function TFPDDFBSQLEngine.FieldTypeString(ft: TFieldType; ASize, APrecision: Integer): String;
 
 var
@@ -2074,10 +2108,14 @@ var
 
 begin
   case ft of
-    ftString,ftWideString :
+    ftString :
       Result:=Format('VARCHAR(%d)',[ASize]);
-    ftFixedChar,ftFixedWideChar :
+    ftWideString :
+      Result:=Format('VARCHAR(%d) CHARACTER SET UTF8',[ASize]);
+    ftFixedChar :
       Result:=Format('CHAR(%d)',[ASize]);
+    ftFixedWideChar :
+      Result:=Format('CHAR(%d) CHARACTER SET UTF8',[ASize]);
     ftSmallint,ftShortint,ftByte :
       Result:='SMALLINT';
     ftInteger,ftWord,ftAutoInc :
@@ -2153,8 +2191,16 @@ function TFPDDFBSQLEngine.TypeDeclaration(aFieldType: TFieldType; aSize, aPrecis
 begin
   if UseNativeType(aDD,aFieldType,aDBTypeName) then
     Result:=aDBTypeName
+  else if aCharacterSet='' then
+    Result:=FieldTypeString(aFieldType,aSize,aPrecision)
   else
-    Result:=FieldTypeString(aFieldType,aSize,aPrecision);
+    case aFieldType of
+      ftWideString : Result:=FieldTypeString(ftString,aSize,aPrecision);
+      ftFixedWideChar : Result:=FieldTypeString(ftFixedChar,aSize,aPrecision);
+      ftWideMemo : Result:=FieldTypeString(ftMemo,aSize,aPrecision);
+    else
+      Result:=FieldTypeString(aFieldType,aSize,aPrecision);
+    end;
   if (aCharacterSet<>'') and (Pos('CHARACTER SET',UpperCase(Result))=0) then
     Result:=Result+' CHARACTER SET '+aCharacterSet;
 end;

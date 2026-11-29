@@ -191,18 +191,21 @@ type
     procedure TestDetectDomain;
     procedure TestDetectUserType;
     procedure TestDetectSequence;
+    procedure TestDetectSequenceDataType;
     procedure TestDetectException;
     procedure TestDetectTable;
     procedure TestDetectField;
     procedure TestDetectIdentity;
     procedure TestDetectComputed;
     procedure TestDetectIndex;
+    procedure TestDetectIncludedFields;
     procedure TestDetectForeignKey;
     procedure TestDetectCheckConstraint;
     procedure TestDetectUniqueConstraint;
     procedure TestDetectView;
     procedure TestDetectViewField;
     procedure TestDetectProcedure;
+    procedure TestDetectRoutineCharacteristics;
     procedure TestDetectParam;
     procedure TestDetectTrigger;
     procedure TestDetectRole;
@@ -406,12 +409,13 @@ end;
 { TDDDictionaryComparer }
 
 const
-  DefaultNameProperties: array[0..31] of string = (
+  DefaultNameProperties: array[0..32] of string = (
     'TableName', 'FieldName', 'IndexName', 'KeyName', 'Fields', 'KeyFields', 'ReferencedFields',
     'ReferencesTable', 'DescFields', 'CaseInsFields', 'ConstraintName', 'PrimaryKeyConstraintName',
     'DomainName', 'SequenceName', 'SchemaName', 'ViewName', 'ColumnNames', 'ProcedureName', 'ParamName',
     'TriggerName', 'ExceptionName', 'RoleName', 'ObjectName', 'Grantee', 'TypeName', 'UpdateFields',
-    'OwnedByTable', 'OwnedByField', 'Collation', 'CharacterSet', 'FieldNames', 'IndexMethod');
+    'OwnedByTable', 'OwnedByField', 'Collation', 'CharacterSet', 'FieldNames', 'IndexMethod',
+    'IncludedFields');
   DefaultSourceProperties: array[0..9] of string = (
     'Source', 'Body', 'Expression', 'WhereClause', 'ComputedExpression', 'CheckConstraint', 'WhenClause',
     'DBDefault', 'DefaultExpression', 'ReturnType');
@@ -979,6 +983,8 @@ begin
       lSeq.Cycle := True;
       lSeq.CacheSize := 5;
       end;
+    if lST in [ssPostgreSQL, ssMSSQL] then
+      lSeq.DataType := ftInteger;
     end;
 
   if ffExceptions in lF then
@@ -1254,7 +1260,10 @@ begin
       begin
       lProc.Language := 'sql';
       lProc.ReturnType := 'numeric';
+      lProc.Volatility := volStable;
       end;
+    if lST = ssMySQL then
+      lProc.DataAccess := dacReadsSQLData;
     if lFBText then
       lProc.Body := RefLines([
         'BEGIN',
@@ -1842,6 +1851,14 @@ begin
 end;
 
 
+procedure TTestDDReference.TestDetectSequenceDataType;
+
+begin
+  FActual.Sequences.SequenceByName('dd_seq_ticket').DataType := ftSmallint;
+  CheckDetected('Sequence type', 'Sequences[dd_seq_ticket].DataType');
+end;
+
+
 procedure TTestDDReference.TestDetectException;
 
 begin
@@ -1887,6 +1904,17 @@ procedure TTestDDReference.TestDetectIndex;
 begin
   FActual.Tables.TableByName('dd_order').Indexes.IndexByName('ix_dd_order_open').WhereClause := 'status = ''new''';
   CheckDetected('Index', 'Tables[dd_order].Indexes[ix_dd_order_open].WhereClause');
+end;
+
+
+procedure TTestDDReference.TestDetectIncludedFields;
+
+begin
+  FActual.Tables.TableByName('dd_order').Indexes.IndexByName('ix_dd_order_open').IncludedFields := 'total';
+  CheckDetected('Included fields', 'Tables[dd_order].Indexes[ix_dd_order_open].IncludedFields');
+  FExpected.Tables.TableByName('dd_order').Indexes.IndexByName('ix_dd_order_open').IncludedFields := 'TOTAL';
+  AssertTrue('Included field names compared without case: ' + FComparer.Differences.Text,
+    FComparer.Compare(FExpected, FActual));
 end;
 
 
@@ -1940,6 +1968,20 @@ procedure TTestDDReference.TestDetectProcedure;
 begin
   FActual.Procedures.ProcedureByName('dd_p_add_line').Language := 'sql';
   CheckDetected('Procedure', 'Procedures[dd_p_add_line].Language');
+end;
+
+
+procedure TTestDDReference.TestDetectRoutineCharacteristics;
+
+begin
+  FActual.Procedures.ProcedureByName('dd_p_add_line').SQLSecurity := sqsInvoker;
+  CheckDetected('SQL security', 'Procedures[dd_p_add_line].SQLSecurity');
+  FActual.Procedures.ProcedureByName('dd_p_add_line').SQLSecurity := sqsDefault;
+  FActual.Procedures.ProcedureByName('dd_p_add_line').DataAccess := dacModifiesSQLData;
+  CheckDetected('Data access', 'Procedures[dd_p_add_line].DataAccess');
+  FActual.Procedures.ProcedureByName('dd_p_add_line').DataAccess := dacDefault;
+  FActual.Procedures.ProcedureByName('dd_p_add_line').Volatility := volImmutable;
+  CheckDetected('Volatility', 'Procedures[dd_p_add_line].Volatility');
 end;
 
 

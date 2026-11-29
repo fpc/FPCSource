@@ -47,15 +47,24 @@ Type
     function GranteeString(const AGrantee : String) : String;
     procedure CreateIdentitySQLStrings(AField : TDDFieldDef; ADDL, AProcedural : TStrings);
   Protected
+    // False: an Oracle schema is a user and is not created by a script
+    Function GetSupportsSchemas : Boolean; override;
+    // Name qualified with its owner (schema) when one is given
+    Function QualifiedName(const ASchemaName, AName : String) : String; override;
+    // True: tables and fields can have comments
+    Function GetSupportsComments : Boolean; override;
+    // True if indexes can be created on an expression
+    Function GetSupportsExpressionIndexes : Boolean; override;
     Procedure FillReservedWords(AList : TStrings); override;
     Function GetSupportsIdentity : Boolean; override;
     Function GetMaxIdentifierLength : Integer; override;
     Function GetSupportsDomains : Boolean; override;
-    Function FieldTypeString(ft : TFieldType; ASize,APrecision : Integer) : String; override;
     Function FieldDeclarationString(FD : TDDFieldDef) : String; override;
     // Type of a field: the type of its domain, its native type, or the type chosen by FieldTypeString
     Function FieldDataTypeString(FD : TDDFieldDef) : String; virtual;
   Public
+    // Declaration of portable type ft in the dialect
+    Function FieldTypeString(ft : TFieldType; ASize,APrecision : Integer) : String; override;
     // Registered dialect name: Oracle
     Class Function DialectName : String; override;
     // True for names that need quotes: special characters, reserved words and mixed case
@@ -120,7 +129,6 @@ Type
     FServerMajor : Integer;
     FServerMinor : Integer;
     FCurrentUser : String;
-    function GetServerVersion : String;
     procedure CheckServerInfo;
     function ServerAtLeast(AMajor, AMinor : Integer) : Boolean;
     function OpenQuery(const ASQL : String; const AParams : Array of const) : TSQLQuery;
@@ -137,6 +145,8 @@ Type
     procedure ImportParams(AProc : TDDProcedureDef; const AName, AParamText : String);
     procedure CollectGrants(AGrants : TDDGrantDefs);
   Protected
+    // Version of the attached server, read once per connection; empty without a connection
+    function GetServerVersion : String; override;
     Function CreateConnection(AConnectString  : String) : TSQLConnection; override;
   Public
     // Description shown in engine lists
@@ -185,8 +195,6 @@ Type
     Function ImportRoles(ARoles : TDDRoleDefs; AList : TStrings; AUpdateExisting : Boolean) : Integer; override;
     // Import the grants on tables, views, sequences, columns and routines of the connected user
     Function ImportGrants(AGrants : TDDGrantDefs; AList : TStrings; AUpdateExisting : Boolean) : Integer; override;
-    // Server version, e.g. 23.0.0.0.0
-    Property ServerVersion : String Read GetServerVersion;
   end;
 
 // Map an Oracle type declaration to a portable type; ASize is the length or scale, APrecision the precision
@@ -954,6 +962,36 @@ function TFPDDOracleSQLEngine.ProceduralTerminatorLine: String;
 
 begin
   Result:='/';
+end;
+
+
+function TFPDDOracleSQLEngine.GetSupportsSchemas: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+function TFPDDOracleSQLEngine.QualifiedName(const ASchemaName, AName: String): String;
+
+begin
+  Result:=IdentifierString(AName);
+  if ASchemaName<>'' then
+    Result:=IdentifierString(ASchemaName)+'.'+Result;
+end;
+
+
+function TFPDDOracleSQLEngine.GetSupportsComments: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TFPDDOracleSQLEngine.GetSupportsExpressionIndexes: Boolean;
+
+begin
+  Result:=True;
 end;
 
 

@@ -104,6 +104,9 @@ type
     procedure TestCompositeType;
     procedure TestForeignKeyOptions;
     procedure TestTriggerOptions;
+    procedure TestIncludedIndexColumns;
+    procedure TestRoutineCharacteristics;
+    procedure TestSequenceDataType;
     procedure TestColumnGrant;
     procedure TestUpdateExisting;
     procedure TestRoundTrip;
@@ -305,6 +308,8 @@ procedure TTestDDPQSQL.TestCapabilities;
 
 begin
   AssertTrue('Schemas', FEngine.SupportsSchemas);
+  AssertTrue('Comments', FEngine.SupportsComments);
+  AssertTrue('Expression indexes', FEngine.SupportsExpressionIndexes);
   AssertTrue('Transactional DDL', FEngine.SupportsTransactionalDDL);
   AssertTrue('Identity', FEngine.SupportsIdentity);
   AssertTrue('Alter field type', FEngine.CanAlterFieldType);
@@ -673,6 +678,19 @@ begin
   lSeq.Increment := 1;
   AssertEquals('Start below the default minimum', 'CREATE SEQUENCE dd_seq_negative INCREMENT BY 1 MINVALUE -10 START WITH -10',
     FEngine.CreateSequenceSQL(lSeq));
+  lSeq := FDD.Sequences.AddSequence('dd_seq_small');
+  lSeq.DataType := ftSmallint;
+  lSeq.StartValue := 1;
+  AssertEquals('Sequence with a data type', 'CREATE SEQUENCE dd_seq_small AS SMALLINT START WITH 1',
+    FEngine.CreateSequenceSQL(lSeq));
+  lSeq.DataType := ftInteger;
+  AssertEquals('Integer sequence', 'CREATE SEQUENCE dd_seq_small AS INTEGER START WITH 1', FEngine.CreateSequenceSQL(lSeq));
+  lSeq.DataType := ftLargeint;
+  AssertEquals('Bigint sequence', 'CREATE SEQUENCE dd_seq_small AS BIGINT START WITH 1', FEngine.CreateSequenceSQL(lSeq));
+  FEngine.TargetVersion := '9.6';
+  AssertEquals('No data type before PostgreSQL 10', 'CREATE SEQUENCE dd_seq_small START WITH 1',
+    FEngine.CreateSequenceSQL(lSeq));
+  FEngine.TargetVersion := '';
   AssertEquals('Restart', 'ALTER SEQUENCE dd_seq_invoice RESTART WITH 2000',
     FEngine.SetSequenceValueSQL(FDD.Sequences.SequenceByName('dd_seq_invoice'), 2000));
 end;
@@ -720,6 +738,15 @@ begin
   lIndex.Fields := 'logged_at';
   AssertEquals('Index on a table in a schema', 'CREATE INDEX ix_log ON dd_extra.dd_audit_log (logged_at)',
     FEngine.CreateIndexSQL(lIndex));
+  lIndex.IncludedFields := 'table_name;operation';
+  lIndex.WhereClause := 'operation = ''D''';
+  AssertEquals('Included columns before the WHERE clause',
+    'CREATE INDEX ix_log ON dd_extra.dd_audit_log (logged_at) INCLUDE (table_name, operation) WHERE operation = ''D''',
+    FEngine.CreateIndexSQL(lIndex));
+  FEngine.TargetVersion := '10';
+  AssertEquals('No INCLUDE before PostgreSQL 11',
+    'CREATE INDEX ix_log ON dd_extra.dd_audit_log (logged_at) WHERE operation = ''D''', FEngine.CreateIndexSQL(lIndex));
+  FEngine.TargetVersion := '';
   AssertEquals('Drop index in a schema', 'DROP INDEX dd_extra.ix_log', FEngine.DropIndexSQL(lIndex));
 end;
 
@@ -861,6 +888,23 @@ begin
   lProc.Body := 'RETURN 1';
   AssertEquals('SQL standard body is not quoted', 'CREATE OR REPLACE FUNCTION dd_f_atomic()' + LineEnding
     + 'RETURNS integer' + LineEnding + 'LANGUAGE sql' + LineEnding + 'RETURN 1', FEngine.CreateProcedureSQL(lProc));
+  lProc.Volatility := volStable;
+  lProc.SQLSecurity := sqsDefiner;
+  lProc.DataAccess := dacReadsSQLData;
+  AssertEquals('Stable security definer function', 'CREATE OR REPLACE FUNCTION dd_f_atomic()' + LineEnding
+    + 'RETURNS integer' + LineEnding + 'LANGUAGE sql' + LineEnding + 'STABLE' + LineEnding + 'SECURITY DEFINER'
+    + LineEnding + 'RETURN 1', FEngine.CreateProcedureSQL(lProc));
+  lProc.Volatility := volVolatile;
+  lProc.SQLSecurity := sqsInvoker;
+  AssertEquals('Volatile security invoker function', 'CREATE OR REPLACE FUNCTION dd_f_atomic()' + LineEnding
+    + 'RETURNS integer' + LineEnding + 'LANGUAGE sql' + LineEnding + 'VOLATILE' + LineEnding + 'SECURITY INVOKER'
+    + LineEnding + 'RETURN 1', FEngine.CreateProcedureSQL(lProc));
+  lProc.Volatility := volImmutable;
+  lProc.Deterministic := True;
+  lProc.SQLSecurity := sqsDefault;
+  AssertEquals('Immutable written once', 'CREATE OR REPLACE FUNCTION dd_f_atomic()' + LineEnding
+    + 'RETURNS integer' + LineEnding + 'LANGUAGE sql' + LineEnding + 'IMMUTABLE' + LineEnding + 'RETURN 1',
+    FEngine.CreateProcedureSQL(lProc));
 end;
 
 
@@ -1217,6 +1261,7 @@ begin
   AssertTrue('Source version is a number: ' + FDD.SourceVersion,
     (FDD.SourceVersion <> '') and (FDD.SourceVersion[1] in ['1'..'9']) and (Pos(' ', FDD.SourceVersion) = 0));
   AssertEquals('Engine reports the same version', FDD.SourceVersion, FEngine.ServerVersion);
+  AssertEquals('Base class reports the version', FDD.SourceVersion, TFPDDEngine(FEngine).ServerVersion);
 end;
 
 
@@ -1693,6 +1738,57 @@ begin
   AssertTrue('Deferred', lKey.Deferrable = dfInitiallyDeferred);
   AssertEquals('Comment', 'Ref', lKey.Comment);
   AssertEquals('Table in the second schema', 'dd_extra', FDD.Tables.TableByName('dd_pq_ref').SchemaName);
+end;
+
+
+procedure TTestDDPQImport.TestIncludedIndexColumns;
+
+var
+  lIndex: TDDIndexDef;
+
+begin
+  CheckPostgreSQL;
+  CreateExtra('CREATE INDEX dd_pq_ix_incl ON dd_customer (name) INCLUDE (email, code) WHERE is_active',
+    'DROP INDEX dd_pq_ix_incl');
+  Import;
+  lIndex := FDD.Tables.TableByName('dd_customer').Indexes.IndexByName('dd_pq_ix_incl');
+  AssertEquals('Key fields only', 'name', lIndex.Fields);
+  AssertEquals('Included fields', 'email;code', lIndex.IncludedFields);
+  AssertEquals('Plain index has no included fields', '',
+    FDD.Tables.TableByName('dd_customer').Indexes.IndexByName('ix_dd_customer_name').IncludedFields);
+end;
+
+
+procedure TTestDDPQImport.TestRoutineCharacteristics;
+
+var
+  lProc: TDDProcedureDef;
+
+begin
+  CheckPostgreSQL;
+  CreateExtra('CREATE FUNCTION dd_pq_f_secure (a integer) RETURNS integer LANGUAGE sql IMMUTABLE SECURITY DEFINER'
+    + ' AS ''SELECT a + 1''', 'DROP FUNCTION dd_pq_f_secure(integer)');
+  Import;
+  lProc := FDD.Procedures.ProcedureByName('dd_pq_f_secure');
+  AssertTrue('Security definer', lProc.SQLSecurity = sqsDefiner);
+  AssertTrue('Immutable', lProc.Volatility = volImmutable);
+  AssertTrue('Immutable is deterministic', lProc.Deterministic);
+  lProc := FDD.Procedures.ProcedureByName('dd_f_order_total');
+  AssertTrue('Stable', lProc.Volatility = volStable);
+  AssertTrue('Invoker is the default', lProc.SQLSecurity = sqsDefault);
+  AssertTrue('Volatile is the default', FDD.Procedures.ProcedureByName('dd_tf_product_stock').Volatility = volDefault);
+end;
+
+
+procedure TTestDDPQImport.TestSequenceDataType;
+
+begin
+  CheckPostgreSQL;
+  CreateExtra('CREATE SEQUENCE dd_pq_seq_small AS smallint', 'DROP SEQUENCE dd_pq_seq_small');
+  Import;
+  AssertTrue('Smallint sequence', FDD.Sequences.SequenceByName('dd_pq_seq_small').DataType = ftSmallint);
+  AssertTrue('Integer sequence', FDD.Sequences.SequenceByName('dd_seq_ticket').DataType = ftInteger);
+  AssertTrue('Bigint is the default', FDD.Sequences.SequenceByName('dd_seq_invoice').DataType = ftUnknown);
 end;
 
 

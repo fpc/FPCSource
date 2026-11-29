@@ -83,6 +83,7 @@ type
   published
     procedure TestImportFixture;
     procedure TestImportSource;
+    procedure TestServerVersion;
     procedure TestImportDomains;
     procedure TestImportSequences;
     procedure TestImportExceptions;
@@ -200,6 +201,8 @@ begin
   AssertTrue('Transactional DDL', FEngine.SupportsTransactionalDDL);
   AssertTrue('Procedural statements need SET TERM', FEngine.NeedsSetTerm);
   AssertFalse('No schemas', FEngine.SupportsSchemas);
+  AssertTrue('Comments', FEngine.SupportsComments);
+  AssertTrue('Expression indexes', FEngine.SupportsExpressionIndexes);
   AssertTrue('Field types can be altered', FEngine.CanAlterFieldType);
   AssertEquals('Statement terminator', ';', FEngine.StatementTerminator);
   AssertTrue('Domains', FEngine.SupportsDomains);
@@ -252,6 +255,16 @@ begin
     FEngine.AddFieldSQL(AddField(lTable, 'f11', ftDateTime)));
   AssertEquals('Wide memo', 'ALTER TABLE dd_t ADD f12 BLOB SUB_TYPE TEXT CHARACTER SET UTF8',
     FEngine.AddFieldSQL(AddField(lTable, 'f12', ftWideMemo)));
+  AssertEquals('Wide string', 'ALTER TABLE dd_t ADD f13 VARCHAR(40) CHARACTER SET UTF8',
+    FEngine.AddFieldSQL(AddField(lTable, 'f13', ftWideString, 40)));
+  AssertEquals('Fixed wide char', 'ALTER TABLE dd_t ADD f14 CHAR(2) CHARACTER SET UTF8',
+    FEngine.AddFieldSQL(AddField(lTable, 'f14', ftFixedWideChar, 2)));
+  with AddField(lTable, 'f15', ftWideString, 10) do
+    CharacterSet := 'UNICODE_FSS';
+  AssertEquals('Character set of the field wins', 'ALTER TABLE dd_t ADD f15 VARCHAR(10) CHARACTER SET UNICODE_FSS',
+    FEngine.AddFieldSQL(lTable.Fields.FieldByName('f15')));
+  AssertEquals('Plain string has no character set', 'ALTER TABLE dd_t ADD f16 VARCHAR(10)',
+    FEngine.AddFieldSQL(AddField(lTable, 'f16', ftString, 10)));
 end;
 
 
@@ -1169,10 +1182,35 @@ begin
   Import;
   AssertEquals('Source dialect', 'Firebird', FDD.SourceDialect);
   AssertEquals('Source version', FEngine.ServerVersion, FDD.SourceVersion);
+  AssertEquals('Base class reports the version', FDD.SourceVersion, TFPDDEngine(FEngine).ServerVersion);
   AssertTrue('Server version is known', FEngine.ServerMajor >= 2);
   AssertEquals('View source dialect', 'Firebird', FDD.Views.ViewByName('dd_v_order_total').SourceDialect);
   AssertEquals('Procedure source dialect', 'Firebird', FDD.Procedures.ProcedureByName('dd_p_add_line').SourceDialect);
   AssertEquals('Trigger source dialect', 'Firebird', FDD.Triggers.TriggerByName('dd_tr_product_stock').SourceDialect);
+end;
+
+
+procedure TTestDDFBImport.TestServerVersion;
+
+var
+  lEngine: TSQLDBFBDDEngine;
+  lVersion: string;
+
+begin
+  CheckFirebird;
+  lEngine := TSQLDBFBDDEngine.Create(nil);
+  try
+    AssertEquals('No version without a connection', '', lEngine.ServerVersion);
+    lEngine.AttachConnection(Connector.Connection, Connector.Transaction);
+    lVersion := lEngine.ServerVersion;
+    AssertTrue('Version after attaching: ' + lVersion, (lVersion <> '') and (lVersion[1] in ['1'..'9']));
+    lEngine.Disconnect;
+    AssertEquals('No version after disconnecting', '', lEngine.ServerVersion);
+    lEngine.AttachConnection(Connector.Connection, Connector.Transaction);
+    AssertEquals('Version read again after attaching', lVersion, TFPDDEngine(lEngine).ServerVersion);
+  finally
+    lEngine.Free;
+  end;
 end;
 
 

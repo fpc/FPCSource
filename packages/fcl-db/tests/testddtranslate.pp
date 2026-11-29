@@ -9,8 +9,8 @@ unit TestDDTranslate;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testregistry, db, sqldbtoolsunit, fpdatadict, fpdddiff, fpddscript, fpddtranslate,
-  fpddfb, fpddpq, fpddsqlite3, fpddoracle, testddutils;
+  Classes, SysUtils, fpcunit, testregistry, db, sqltypes, sqldbtoolsunit, fpdatadict, fpdddiff, fpddscript, fpddtranslate,
+  fpddfb, fpddpq, fpddsqlite3, fpddoracle, fpddmssql, fpddmysqlbase, testddutils;
 
 type
 
@@ -99,6 +99,35 @@ type
     procedure TestOnTranslateExpression;
     procedure TestKeepGrants;
     procedure TestCreateScript;
+    procedure TestTargetServer;
+    procedure TestCommentsDroppedWithoutSupport;
+    procedure TestExpressionIndexWithoutSupport;
+    procedure TestIncludedFieldsDropped;
+    procedure TestIncludedFieldsKept;
+    procedure TestRoutineCharacteristicsDropped;
+    procedure TestRoutineCharacteristicsKept;
+    procedure TestSequenceDataTypeDropped;
+    procedure TestSequenceDataTypeKept;
+    procedure TestDefaultCharacterSets;
+    procedure TestCharacterSetMapOverridesDefault;
+  end;
+
+  { TTargetServerEngine }
+
+  // Engine with a fixed dialect and server version, without a connection.
+  TTargetServerEngine = class(TFPDDEngine)
+  protected
+    function GetServerVersion: string; override;
+  public
+    class function Description: string; override;
+    class function DBType: string; override;
+    class function SQLDialect: string; override;
+    function Connect(const aConnectString: string): Boolean; override;
+    procedure Disconnect; override;
+    function GetTableList(aList: TStrings): Integer; override;
+    function GetObjectList(aSchemaType: TSchemaType; aList: TSqlObjectIdentifierList): Integer; override;
+    function ImportFields(aTable: TDDTableDef): Integer; override;
+    function ImportIndexes(aTable: TDDTableDef): Integer; override;
   end;
 
   { TTestDDTypeEquivalence }
@@ -136,6 +165,102 @@ const
   SFirebird = 'Firebird';
   SPostgreSQL = 'PostgreSQL';
   SSQLite = 'SQLite';
+  SMySQL = 'MySQL';
+  SMSSQL = 'MSSQL';
+  SOracle = 'Oracle';
+
+type
+  // PostgreSQL engine without comments and expression indexes.
+  TLimitedPQEngine = class(TFPDDPQSQLEngine)
+  protected
+    function GetSupportsComments: Boolean; override;
+    function GetSupportsExpressionIndexes: Boolean; override;
+  end;
+
+
+function TLimitedPQEngine.GetSupportsComments: Boolean;
+
+begin
+  Result := False;
+end;
+
+
+function TLimitedPQEngine.GetSupportsExpressionIndexes: Boolean;
+
+begin
+  Result := False;
+end;
+
+
+{ TTargetServerEngine }
+
+function TTargetServerEngine.GetServerVersion: string;
+
+begin
+  Result := '11.2';
+end;
+
+
+class function TTargetServerEngine.Description: string;
+
+begin
+  Result := 'Target server';
+end;
+
+
+class function TTargetServerEngine.DBType: string;
+
+begin
+  Result := 'Target';
+end;
+
+
+class function TTargetServerEngine.SQLDialect: string;
+
+begin
+  Result := SPostgreSQL;
+end;
+
+
+function TTargetServerEngine.Connect(const aConnectString: string): Boolean;
+
+begin
+  Result := False;
+end;
+
+
+procedure TTargetServerEngine.Disconnect;
+
+begin
+end;
+
+
+function TTargetServerEngine.GetTableList(aList: TStrings): Integer;
+
+begin
+  Result := 0;
+end;
+
+
+function TTargetServerEngine.GetObjectList(aSchemaType: TSchemaType; aList: TSqlObjectIdentifierList): Integer;
+
+begin
+  Result := 0;
+end;
+
+
+function TTargetServerEngine.ImportFields(aTable: TDDTableDef): Integer;
+
+begin
+  Result := 0;
+end;
+
+
+function TTargetServerEngine.ImportIndexes(aTable: TDDTableDef): Integer;
+
+begin
+  Result := 0;
+end;
 
 
 { TTestDDTranslateExpression }
@@ -802,6 +927,7 @@ begin
   TranslateTo(SFirebird);
   AssertEquals('Mapped character set', 'UTF8', FTarget.Tables[0].Fields[0].CharacterSet);
   FTranslator.CharacterSetMap.Clear;
+  FSource.Tables[0].Fields[0].CharacterSet := 'koi8r';
   TranslateTo(SFirebird);
   AssertEquals('Unmapped character set dropped', '', FTarget.Tables[0].Fields[0].CharacterSet);
   CheckIssue('Character set', tikWarning, otField, 't.a', 'CharacterSet');
@@ -1050,6 +1176,228 @@ begin
   finally
     lScript.Free;
   end;
+end;
+
+
+
+procedure TTestDDTranslateDictionary.TestTargetServer;
+
+var
+  lEngine: TTargetServerEngine;
+
+begin
+  lEngine := TTargetServerEngine.Create(nil);
+  try
+    FTranslator.SetTargetServer(lEngine);
+    AssertEquals('Dialect of the engine', SPostgreSQL, FTranslator.TargetDialect);
+    AssertEquals('Version of the server', '11.2', FTranslator.TargetVersion);
+    AssertEquals('SQL engine generates for the server version', '11.2', FTranslator.Engine.TargetVersion);
+  finally
+    lEngine.Free;
+  end;
+end;
+
+
+procedure TTestDDTranslateDictionary.TestCommentsDroppedWithoutSupport;
+
+var
+  lEngine: TLimitedPQEngine;
+
+begin
+  Build(ssFirebird, SFirebird);
+  lEngine := TLimitedPQEngine.Create;
+  try
+    FTranslator.TargetEngine := lEngine;
+    FTranslator.Translate(FSource, FTarget);
+    AssertEquals('Table comment dropped', '', FTarget.Tables.TableByName('dd_customer').Comment);
+    CheckIssue('Comments', tikInfo, otUnknown, '', 'Comment');
+  finally
+    FTranslator.TargetEngine := nil;
+    lEngine.Free;
+  end;
+  FTranslator.TargetDialect := '';
+  TranslateTo(SPostgreSQL);
+  AssertEquals('Table comment kept', 'Customers', FTarget.Tables.TableByName('dd_customer').Comment);
+end;
+
+
+procedure TTestDDTranslateDictionary.TestExpressionIndexWithoutSupport;
+
+var
+  lEngine: TLimitedPQEngine;
+
+begin
+  Build(ssFirebird, SFirebird);
+  lEngine := TLimitedPQEngine.Create;
+  try
+    FTranslator.TargetEngine := lEngine;
+    FTranslator.Translate(FSource, FTarget);
+    AssertNull('Expression index dropped',
+      FTarget.Tables.TableByName('dd_customer').Indexes.FindIndex('ix_dd_customer_email_lower'));
+    CheckIssue('Expression index', tikUntranslated, otIndexDef, 'dd_customer.ix_dd_customer_email_lower');
+  finally
+    FTranslator.TargetEngine := nil;
+    lEngine.Free;
+  end;
+  FTranslator.TargetDialect := '';
+  TranslateTo(SMSSQL);
+  AssertNull('No expression index on SQL Server',
+    FTarget.Tables.TableByName('dd_customer').Indexes.FindIndex('ix_dd_customer_email_lower'));
+  CheckIssue('Expression index on SQL Server', tikUntranslated, otIndexDef, 'dd_customer.ix_dd_customer_email_lower');
+end;
+
+
+procedure TTestDDTranslateDictionary.TestIncludedFieldsDropped;
+
+begin
+  Build(ssMSSQL, SMSSQL);
+  FSource.Tables.TableByName('dd_customer').Indexes.IndexByName('ix_dd_customer_name').IncludedFields := 'email';
+  TranslateTo(SFirebird);
+  AssertEquals('No INCLUDE on Firebird', '',
+    FTarget.Tables.TableByName('dd_customer').Indexes.IndexByName('ix_dd_customer_name').IncludedFields);
+  CheckIssue('Included fields', tikWarning, otIndexDef, 'dd_customer.ix_dd_customer_name', 'IncludedFields');
+  TranslateTo(SPostgreSQL, '10');
+  AssertEquals('No INCLUDE before PostgreSQL 11', '',
+    FTarget.Tables.TableByName('dd_customer').Indexes.IndexByName('ix_dd_customer_name').IncludedFields);
+end;
+
+
+procedure TTestDDTranslateDictionary.TestIncludedFieldsKept;
+
+begin
+  Build(ssMSSQL, SMSSQL);
+  FSource.Tables.TableByName('dd_customer').Indexes.IndexByName('ix_dd_customer_name').IncludedFields := 'email';
+  TranslateTo(SPostgreSQL);
+  AssertEquals('INCLUDE on PostgreSQL', 'email',
+    FTarget.Tables.TableByName('dd_customer').Indexes.IndexByName('ix_dd_customer_name').IncludedFields);
+  AssertNull('No issue', FTranslator.Issues.FindIssue(otIndexDef, 'dd_customer.ix_dd_customer_name', 'IncludedFields'));
+end;
+
+
+procedure TTestDDTranslateDictionary.TestRoutineCharacteristicsDropped;
+
+var
+  lProc: TDDProcedureDef;
+
+begin
+  Build(ssPostgreSQL, SPostgreSQL);
+  lProc := FSource.Procedures.ProcedureByName('dd_f_order_total');
+  lProc.Volatility := volStable;
+  lProc.SQLSecurity := sqsDefiner;
+  lProc.DataAccess := dacReadsSQLData;
+  TranslateTo(SFirebird);
+  lProc := FTarget.Procedures.ProcedureByName('dd_f_order_total');
+  AssertTrue('No volatility on Firebird', lProc.Volatility = volDefault);
+  AssertTrue('No data access on Firebird', lProc.DataAccess = dacDefault);
+  CheckIssue('Volatility', tikInfo, otProcedureDef, 'dd_f_order_total', 'Volatility');
+  CheckIssue('Data access', tikInfo, otProcedureDef, 'dd_f_order_total', 'DataAccess');
+  TranslateTo(SMSSQL);
+  lProc := FTarget.Procedures.ProcedureByName('dd_f_order_total');
+  AssertTrue('No SQL security on SQL Server', lProc.SQLSecurity = sqsDefault);
+  CheckIssue('SQL security', tikInfo, otProcedureDef, 'dd_f_order_total', 'SQLSecurity');
+end;
+
+
+procedure TTestDDTranslateDictionary.TestRoutineCharacteristicsKept;
+
+var
+  lProc: TDDProcedureDef;
+
+begin
+  Build(ssPostgreSQL, SPostgreSQL);
+  lProc := FSource.Procedures.ProcedureByName('dd_f_order_total');
+  lProc.SQLSecurity := sqsDefiner;
+  lProc.DataAccess := dacReadsSQLData;
+  TranslateTo(SMySQL);
+  lProc := FTarget.Procedures.ProcedureByName('dd_f_order_total');
+  AssertTrue('SQL security on MySQL', lProc.SQLSecurity = sqsDefiner);
+  AssertTrue('Data access on MySQL', lProc.DataAccess = dacReadsSQLData);
+  FSource.SourceDialect := SMySQL;
+  lProc := FSource.Procedures.ProcedureByName('dd_f_order_total');
+  lProc.Volatility := volDefault;
+  lProc.DataAccess := dacDefault;
+  lProc.SQLSecurity := sqsInvoker;
+  TranslateTo(SPostgreSQL);
+  AssertTrue('SQL security on PostgreSQL',
+    FTarget.Procedures.ProcedureByName('dd_f_order_total').SQLSecurity = sqsInvoker);
+end;
+
+
+procedure TTestDDTranslateDictionary.TestSequenceDataTypeDropped;
+
+begin
+  Build(ssPostgreSQL, SPostgreSQL);
+  FSource.Sequences.SequenceByName('dd_seq_ticket').DataType := ftInteger;
+  TranslateTo(SFirebird);
+  AssertTrue('No sequence type on Firebird', FTarget.Sequences.SequenceByName('dd_seq_ticket').DataType = ftUnknown);
+  CheckIssue('Sequence type', tikInfo, otSequenceDef, 'dd_seq_ticket', 'DataType');
+end;
+
+
+procedure TTestDDTranslateDictionary.TestSequenceDataTypeKept;
+
+begin
+  Build(ssPostgreSQL, SPostgreSQL);
+  FSource.Sequences.SequenceByName('dd_seq_ticket').DataType := ftInteger;
+  TranslateTo(SMSSQL);
+  AssertTrue('Sequence type on SQL Server', FTarget.Sequences.SequenceByName('dd_seq_ticket').DataType = ftInteger);
+  AssertNull('No issue', FTranslator.Issues.FindIssue(otSequenceDef, 'dd_seq_ticket', 'DataType'));
+end;
+
+
+procedure TTestDDTranslateDictionary.TestDefaultCharacterSets;
+
+var
+  lField: TDDFieldDef;
+
+begin
+  FSource.SourceDialect := SFirebird;
+  lField := FSource.Tables.AddTable('t').AddField('a');
+  lField.FieldType := ftString;
+  lField.Size := 10;
+  lField.CharacterSet := 'UTF8';
+  lField := FSource.Tables[0].AddField('b');
+  lField.FieldType := ftString;
+  lField.Size := 10;
+  lField.CharacterSet := 'ISO8859_1';
+  TranslateTo(SMySQL);
+  AssertEquals('Firebird UTF8 on MySQL', 'utf8mb4', FTarget.Tables[0].Fields[0].CharacterSet);
+  AssertEquals('Firebird ISO8859_1 on MySQL', 'latin1', FTarget.Tables[0].Fields[1].CharacterSet);
+  AssertNull('No issue for a mapped character set', FTranslator.Issues.FindIssue(otField, 't.a', 'CharacterSet'));
+  TranslateTo(SOracle);
+  AssertEquals('Firebird UTF8 on Oracle', 'AL32UTF8', FTarget.Tables[0].Fields[0].CharacterSet);
+  TranslateTo(SMSSQL);
+  AssertEquals('No character sets on SQL Server', '', FTarget.Tables[0].Fields[0].CharacterSet);
+  CheckIssue('SQL Server character set', tikInfo, otField, 't.a', 'CharacterSet');
+  TranslateTo(SPostgreSQL);
+  AssertEquals('No column character sets on PostgreSQL', '', FTarget.Tables[0].Fields[0].CharacterSet);
+  FSource.SourceDialect := SMySQL;
+  FSource.Tables[0].Fields[0].CharacterSet := 'utf8mb4';
+  FSource.Tables[0].Fields[1].CharacterSet := 'latin1';
+  TranslateTo(SFirebird);
+  AssertEquals('MySQL utf8mb4 on Firebird', 'UTF8', FTarget.Tables[0].Fields[0].CharacterSet);
+  AssertEquals('MySQL latin1 on Firebird', 'ISO8859_1', FTarget.Tables[0].Fields[1].CharacterSet);
+  FSource.SourceDialect := SOracle;
+  FSource.Tables[0].Fields[0].CharacterSet := 'AL32UTF8';
+  TranslateTo(SFirebird);
+  AssertEquals('Oracle AL32UTF8 on Firebird', 'UTF8', FTarget.Tables[0].Fields[0].CharacterSet);
+end;
+
+
+procedure TTestDDTranslateDictionary.TestCharacterSetMapOverridesDefault;
+
+var
+  lField: TDDFieldDef;
+
+begin
+  FSource.SourceDialect := SMySQL;
+  lField := FSource.Tables.AddTable('t').AddField('a');
+  lField.FieldType := ftString;
+  lField.Size := 10;
+  lField.CharacterSet := 'utf8mb4';
+  FTranslator.CharacterSetMap.Values['utf8mb4'] := 'UNICODE_FSS';
+  TranslateTo(SFirebird);
+  AssertEquals('Map wins over the default', 'UNICODE_FSS', FTarget.Tables[0].Fields[0].CharacterSet);
 end;
 
 

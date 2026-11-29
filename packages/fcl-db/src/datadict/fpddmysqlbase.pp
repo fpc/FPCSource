@@ -37,16 +37,21 @@ Type
     function GrantObjectString(aGrant : TDDGrantDef) : String;
     function GranteeString(const aGrantee : String) : String;
   Protected
+    // True: tables and fields can have comments
+    Function GetSupportsComments : Boolean; override;
+    // True if indexes can be created on an expression
+    Function GetSupportsExpressionIndexes : Boolean; override;
     Procedure FillReservedWords(aList : TStrings); override;
     Function GetSupportsDomains : Boolean; override;
     Function GetSupportsEnumTypes : Boolean; override;
     Function GetNeedsSetTerm : Boolean; override;
     Function GetMaxIdentifierLength : Integer; override;
     Function QuoteString(const aText : String) : String; override;
-    Function FieldTypeString(ft : TFieldType; aSize,aPrecision : Integer) : String; override;
     Function FieldDefaultString(FD : TDDFieldDef) : String; override;
     Function FieldDeclarationString(FD : TDDFieldDef) : String; override;
   Public
+    // Declaration of portable type ft in the dialect
+    Function FieldTypeString(ft : TFieldType; aSize,aPrecision : Integer) : String; override;
     // Use backticks for quoted identifiers
     Constructor Create; override;
     // Registered dialect name: MySQL
@@ -71,7 +76,7 @@ Type
     Function CreateViewSQL(aView : TDDViewDef) : String; override;
     // CREATE TRIGGER for the first event, in the schema of its table, with FOLLOWS for its position
     Function CreateTriggerSQL(aTrigger : TDDTriggerDef) : String; override;
-    // CREATE PROCEDURE or CREATE FUNCTION with the stored body
+    // CREATE PROCEDURE or CREATE FUNCTION with its characteristics and the stored body
     Function CreateProcedureSQL(aProc : TDDProcedureDef) : String; override;
     // Empty: enum types are declared on the fields that use them
     Function CreateUserTypeSQL(aUserType : TDDUserTypeDef) : String; override;
@@ -124,7 +129,6 @@ Type
     FCurrentUser : String;
     FPrivilegeTables : Integer;
     FQuoter : TFPDDMySQLSQLEngine;
-    function GetServerVersion : String;
     function GetIsMariaDB : Boolean;
     function GetPrivilegeTablesReadable : Boolean;
     procedure CheckServerInfo;
@@ -145,6 +149,9 @@ Type
       out aHasAutoIncrement : Boolean) : Integer;
     procedure ImportParams(const aSchema, aName, aKind : String; aProc : TDDProcedureDef);
     procedure CollectGrants(aGrants : TDDGrantDefs);
+  Protected
+    // Version of the attached server, read once per connection; empty without a connection
+    function GetServerVersion : String; override;
   Public
     // Free the identifier quoter
     Destructor Destroy; override;
@@ -188,8 +195,6 @@ Type
     Function GetSchemaList(aList : TStrings) : Integer; override;
     // Import the databases named in aList as schemas
     Function ImportSchemas(aSchemas : TDDSchemaDefs; aList : TStrings; aUpdateExisting : Boolean) : Integer; override;
-    // Server version, e.g. 8.0.36 or 10.11.6-MariaDB
-    Property ServerVersion : String Read GetServerVersion;
     // True if the server is MariaDB
     Property IsMariaDB : Boolean Read GetIsMariaDB;
     // True if the mysql privilege tables can be read
@@ -990,6 +995,20 @@ begin
 end;
 
 
+function TFPDDMySQLSQLEngine.GetSupportsComments: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TFPDDMySQLSQLEngine.GetSupportsExpressionIndexes: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
 function TFPDDMySQLSQLEngine.FieldTypeString(ft: TFieldType; aSize, aPrecision: Integer): String;
 
 begin
@@ -1491,6 +1510,16 @@ begin
     end;
   if aProc.Deterministic then
     Result:=Result+LineEnding+'DETERMINISTIC';
+  case aProc.DataAccess of
+    dacContainsSQL : Result:=Result+LineEnding+'CONTAINS SQL';
+    dacNoSQL : Result:=Result+LineEnding+'NO SQL';
+    dacReadsSQLData : Result:=Result+LineEnding+'READS SQL DATA';
+    dacModifiesSQLData : Result:=Result+LineEnding+'MODIFIES SQL DATA';
+  end;
+  case aProc.SQLSecurity of
+    sqsDefiner : Result:=Result+LineEnding+'SQL SECURITY DEFINER';
+    sqsInvoker : Result:=Result+LineEnding+'SQL SECURITY INVOKER';
+  end;
   if aProc.Comment<>'' then
     Result:=Result+LineEnding+'COMMENT '+QuoteString(aProc.Comment);
   Result:=Result+LineEnding+aProc.Body;
@@ -2822,7 +2851,7 @@ function TSQLDBMySQLDDEngine.ImportProcedures(aProcedures: TDDProcedureDefs; aLi
 Var
   lQuery : TSQLQuery;
   lIndex,lItem : Integer;
-  lSchema,lName,lQualified,lKind,lBody,lAccess,lStoredSchema : String;
+  lSchema,lName,lQualified,lKind,lAccess,lStoredSchema : String;
   lProc : TDDProcedureDef;
   lSize,lPrecision : Integer;
 
@@ -2872,13 +2901,20 @@ begin
           end;
         lProc.Language:='';
         lProc.Deterministic:=SameText(lQuery.FieldByName('rdet').AsString,'YES');
-        lBody:='';
         lAccess:=UpperCase(lQuery.FieldByName('raccess').AsString);
-        if (lAccess<>'') and (lAccess<>'CONTAINS SQL') then
-          lBody:=lAccess+LineEnding;
+        if lAccess='NO SQL' then
+          lProc.DataAccess:=dacNoSQL
+        else if lAccess='READS SQL DATA' then
+          lProc.DataAccess:=dacReadsSQLData
+        else if lAccess='MODIFIES SQL DATA' then
+          lProc.DataAccess:=dacModifiesSQLData
+        else
+          lProc.DataAccess:=dacDefault;
         if SameText(lQuery.FieldByName('rsecurity').AsString,'INVOKER') then
-          lBody:=lBody+'SQL SECURITY INVOKER'+LineEnding;
-        lProc.Body:=lBody+lQuery.FieldByName('rbody').AsString;
+          lProc.SQLSecurity:=sqsInvoker
+        else
+          lProc.SQLSecurity:=sqsDefault;
+        lProc.Body:=lQuery.FieldByName('rbody').AsString;
         lProc.SourceDialect:=MySQLDialectName;
         if WithComments then
           lProc.Comment:=lQuery.FieldByName('rcomment').AsString;

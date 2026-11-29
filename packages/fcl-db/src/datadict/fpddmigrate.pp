@@ -212,6 +212,7 @@ resourcestring
   SCannotAlter = 'changing %s is not supported';
   SNoSchemas = 'the SQL engine has no schemas';
   SNoDomains = 'the SQL engine has no domains';
+  SExpressionIndex = 'an expression index';
 
 const
   FieldTypeProps : array[0..6] of String = ('FieldType','Size','Precision','DBTypeName','DomainName','Collation','CharacterSet');
@@ -756,6 +757,14 @@ begin
 end;
 
 
+// True if the index is on an expression instead of fields.
+function IsExpressionIndex(aIndex: TDDIndexDef): Boolean;
+
+begin
+  Result:=(ixExpression in aIndex.Options) or ((aIndex.Expression<>'') and (Trim(aIndex.Fields)=''));
+end;
+
+
 function TDDMigrationGenerator.Emit(aPhase: TDDMigrationPhase; const aSQL: String; aDiff: TDDDifference;
   const aWhat: String): Boolean;
 
@@ -1024,7 +1033,10 @@ begin
                 or Assigned(aTable.ForeignKeys.FindForeignKey(lIndexDef.ConstraintName)))) then
       Continue;
     FEngine.TableDef:=aTable;
-    Emit(mpCreateIndexes,FEngine.CreateIndexSQL(lIndexDef),aDiff,'CREATE INDEX '+lIndexDef.IndexName);
+    if IsExpressionIndex(lIndexDef) and not FEngine.SupportsExpressionIndexes then
+      Emit(mpCreateIndexes,'',aDiff,'CREATE INDEX '+lIndexDef.IndexName)
+    else
+      Emit(mpCreateIndexes,FEngine.CreateIndexSQL(lIndexDef),aDiff,'CREATE INDEX '+lIndexDef.IndexName);
     if lIndexDef.Comment<>'' then
       EmitComment(aDiff,otIndexDef,lIndexDef.IndexName,lIndexDef.Comment);
     end;
@@ -1189,6 +1201,11 @@ begin
       AddAction(aDiff,mpDropIndexes,FEngine.DropConstraintSQL(QualifiedKey(aDiff.TargetTable.SchemaName,aDiff.TableName),lCurrent.IndexName),'dropping the primary key')
     else
       AddRebuildAction(aDiff,'changing the primary key');
+    Exit;
+    end;
+  if Assigned(lDesired) and IsExpressionIndex(lDesired) and not FEngine.SupportsExpressionIndexes then
+    begin
+    Skip(aDiff,srNotSupported,DiffDescription(aDiff)+': '+Format(SNotSupported,[SExpressionIndex]));
     Exit;
     end;
   if aDiff.DifferenceType=dtSurplus then

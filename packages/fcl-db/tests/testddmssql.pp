@@ -47,6 +47,7 @@ type
     procedure TestCreateDomainAndTypes;
     procedure TestCreateSequence;
     procedure TestCreateIndex;
+    procedure TestScriptExpressionIndex;
     procedure TestCreateForeignKey;
     procedure TestCreateConstraints;
     procedure TestCreateView;
@@ -235,6 +236,8 @@ procedure TTestDDMSSQLSQL.TestCapabilities;
 
 begin
   AssertTrue('Schemas', FEngine.SupportsSchemas);
+  AssertTrue('Comments', FEngine.SupportsComments);
+  AssertFalse('No expression indexes', FEngine.SupportsExpressionIndexes);
   AssertTrue('Transactional DDL', FEngine.SupportsTransactionalDDL);
   AssertTrue('Identity', FEngine.SupportsIdentity);
   AssertTrue('Alias types are domains', FEngine.SupportsDomains);
@@ -639,6 +642,13 @@ begin
   AssertEquals('Start without value begins at 1', 'CREATE SEQUENCE dd_gen START WITH 1', FEngine.CreateSequenceSQL(lSeq));
   lSeq.CacheSize := 1;
   AssertEquals('Cache size 1 is no cache', 'CREATE SEQUENCE dd_gen START WITH 1 NO CACHE', FEngine.CreateSequenceSQL(lSeq));
+  lSeq.DataType := ftInteger;
+  AssertEquals('Sequence with a data type', 'CREATE SEQUENCE dd_gen AS INT START WITH 1 NO CACHE',
+    FEngine.CreateSequenceSQL(lSeq));
+  lSeq.DataType := ftSmallint;
+  AssertEquals('Smallint sequence', 'CREATE SEQUENCE dd_gen AS SMALLINT START WITH 1 NO CACHE',
+    FEngine.CreateSequenceSQL(lSeq));
+  lSeq.DataType := ftUnknown;
   AssertEquals('Restart', 'ALTER SEQUENCE dd_gen RESTART WITH 42', FEngine.SetSequenceValueSQL(lSeq, 42));
   AssertEquals('Drop', 'DROP SEQUENCE dd_gen', FEngine.DropSequenceSQL(lSeq));
 end;
@@ -669,15 +679,66 @@ begin
   lIndex.IndexMethod := 'CLUSTERED';
   lIndex.Source := 'CREATE UNIQUE CLUSTERED INDEX [ux_dd_order] ON [dbo].[dd_order] ([order_year], [order_no])'
     + ' INCLUDE ([status], [my col])';
-  AssertEquals('Clustered with included columns from the source',
+  AssertEquals('Clustered with included columns from an old source',
+    'CREATE UNIQUE CLUSTERED INDEX ux_dd_order ON dd_order (order_year, order_no) INCLUDE (status, [my col])',
+    FEngine.CreateIndexSQL(lIndex));
+  lIndex.IncludedFields := 'total';
+  AssertEquals('Included fields win over the source',
+    'CREATE UNIQUE CLUSTERED INDEX ux_dd_order ON dd_order (order_year, order_no) INCLUDE (total)',
+    FEngine.CreateIndexSQL(lIndex));
+  lIndex.Source := '';
+  lIndex.IncludedFields := 'status;my col';
+  AssertEquals('Included fields',
     'CREATE UNIQUE CLUSTERED INDEX ux_dd_order ON dd_order (order_year, order_no) INCLUDE (status, [my col])',
     FEngine.CreateIndexSQL(lIndex));
   lIndex := lTable.Indexes.AddIndex('ix_expr');
   lIndex.Options := [ixExpression];
   lIndex.Expression := 'LOWER(email)';
-  AssertEquals('Expression indexes are left out', '', FEngine.CreateIndexSQL(lIndex));
+  try
+    FEngine.CreateIndexSQL(lIndex);
+    Fail('An expression index raises EDataDict');
+  except
+    on E: EDataDict do
+      AssertTrue('Message names the index: ' + E.Message, Pos('ix_expr', E.Message) > 0);
+  end;
   AssertEquals('Drop', 'DROP INDEX ix_dd_order_open ON dd_order',
     FEngine.DropIndexSQL(lTable.Indexes.IndexByName('ix_dd_order_open')));
+end;
+
+
+procedure TTestDDMSSQLSQL.TestScriptExpressionIndex;
+
+var
+  lBuilder: TDDScriptBuilder;
+  lStatements: TStringList;
+  lIndex: Integer;
+  lFound: Boolean;
+
+begin
+  with AddTable('dd_customer').Indexes.AddIndex('ix_expr') do
+    begin
+    Options := [ixExpression];
+    Expression := 'LOWER(email)';
+    end;
+  FDD.Tables.TableByName('dd_customer').AddField('email').FieldType := ftString;
+  lBuilder := TDDScriptBuilder.Create(nil);
+  lStatements := TStringList.Create;
+  try
+    lBuilder.Dictionary := FDD;
+    lBuilder.Engine := FEngine;
+    lBuilder.Options := [soTables, soIndexes];
+    lBuilder.CreateStatements(lStatements);
+    AssertEquals('Only the table is executed: ' + lStatements.Text, 1, lStatements.Count);
+    lFound := False;
+    for lIndex := 0 to lBuilder.Statements.Count - 1 do
+      with lBuilder.Statements[lIndex] do
+        if (Kind = skComment) and (Pos('ix_expr', SQL) > 0) then
+          lFound := True;
+    AssertTrue('Expression index reported as a comment', lFound);
+  finally
+    lStatements.Free;
+    lBuilder.Free;
+  end;
 end;
 
 
@@ -1233,6 +1294,7 @@ begin
   AssertTrue('Source version is a number: ' + FDD.SourceVersion,
     (FDD.SourceVersion <> '') and (FDD.SourceVersion[1] in ['1'..'9']) and (Pos('.', FDD.SourceVersion) > 0));
   AssertEquals('Engine reports the same version', FDD.SourceVersion, FEngine.ServerVersion);
+  AssertEquals('Base class reports the version', FDD.SourceVersion, TFPDDEngine(FEngine).ServerVersion);
   AssertFalse('Not a Sybase connection', FEngine.IsSybase);
 end;
 
@@ -1325,8 +1387,8 @@ begin
   AssertEquals('Nonclustered index is the default', '', lIndex.IndexMethod);
   lIndex := lIndexes.IndexByName('ix_dd_order_open');
   AssertEquals('Filtered', '[status]<>''cancelled''', lIndex.WhereClause);
-  AssertEquals('Source', 'CREATE NONCLUSTERED INDEX [ix_dd_order_open] ON [dbo].[dd_order] ([customer_id])'
-    + ' WHERE ([status]<>''cancelled'')', lIndex.Source);
+  AssertEquals('No CREATE text in Source', '', lIndex.Source);
+  AssertEquals('No included fields', '', lIndex.IncludedFields);
   lIndexes := FDD.Tables.TableByName('dd_customer').Indexes;
   AssertEquals('Unique constraint index', 'uq_dd_customer_code', lIndexes.IndexByName('uq_dd_customer_code').ConstraintName);
   lIndexes := FDD.Tables.TableByName('dd_product').Indexes;
@@ -1389,7 +1451,9 @@ begin
   AssertEquals('Default maximum', 0, lSeq.MaxValue);
   AssertEquals('Default cache', 0, lSeq.CacheSize);
   AssertEquals('Not used yet', 0, lSeq.CurrentValue);
+  AssertTrue('Bigint is the default type', lSeq.DataType = ftUnknown);
   lSeq := FDD.Sequences.SequenceByName('dd_seq_ticket');
+  AssertTrue('Int sequence', lSeq.DataType = ftInteger);
   AssertEquals('Minimum', 1, lSeq.MinValue);
   AssertEquals('Maximum', 999999, lSeq.MaxValue);
   AssertTrue('Cycle', lSeq.Cycle);
@@ -1562,7 +1626,7 @@ begin
   AssertEquals('Descending field', 'qty', lIndex.DescFields);
   AssertTrue('Not all descending', lIndex.Options = []);
   AssertEquals('Filter', '[qty] IS NOT NULL', lIndex.WhereClause);
-  AssertTrue('Included column in the source: ' + lIndex.Source, Pos('INCLUDE ([note])', lIndex.Source) > 0);
+  AssertEquals('Included fields', 'note', lIndex.IncludedFields);
   AssertEquals('Index comment', 'By quantity', lIndex.Comment);
   lSQLEngine := FEngine.CreateSQLEngine;
   try

@@ -39,6 +39,7 @@ type
     procedure TestCreateView;
     procedure TestCreateTrigger;
     procedure TestTriggerNeedsOneEvent;
+    procedure TestScriptMultiEventTrigger;
     procedure TestNoSeparateStatements;
     procedure TestAlterTable;
     procedure TestCanAddFieldInPlace;
@@ -160,6 +161,8 @@ begin
   AssertTrue('DDL is transactional', FEngine.SupportsTransactionalDDL);
   AssertTrue('AUTOINCREMENT identity', FEngine.SupportsIdentity);
   AssertFalse('No schemas', FEngine.SupportsSchemas);
+  AssertFalse('No comments', FEngine.SupportsComments);
+  AssertTrue('Expression indexes', FEngine.SupportsExpressionIndexes);
   AssertTrue('AUTOINCREMENT is reserved', FEngine.IsReservedWord('autoincrement'));
   AssertFalse('NAME is not reserved', FEngine.IsReservedWord('name'));
   AssertEquals('Reserved word is quoted', '"order"', FEngine.IdentifierString('order'));
@@ -390,6 +393,7 @@ var
 begin
   lTrigger := FDD.Triggers.TriggerByName('dd_tr_order_line_audit');
   lTrigger.Events := [teInsert, teUpdate, teDelete];
+  lTrigger.SourceDialect := 'SQLite';
   lRaised := False;
   try
     FEngine.CreateTriggerSQL(lTrigger);
@@ -397,7 +401,57 @@ begin
     on E: EDataDict do
       lRaised := True;
   end;
-  AssertTrue('A trigger on several events raises EDataDict', lRaised);
+  AssertTrue('A SQLite trigger on several events raises EDataDict', lRaised);
+  lTrigger.SourceDialect := 'Firebird';
+  AssertTrue('Trigger of another dialect gives text to comment out',
+    Pos('AFTER INSERT OR UPDATE OR DELETE ON dd_order_line', FEngine.CreateTriggerSQL(lTrigger)) > 0);
+end;
+
+
+procedure TTestDDSQLiteSQL.TestScriptMultiEventTrigger;
+
+var
+  lBuilder: TDDScriptBuilder;
+  lStatements: TStringList;
+  lTrigger: TDDTriggerDef;
+
+  // Number of comment statements that mention the trigger
+  function TriggerComments: Integer;
+
+  var
+    lIndex: Integer;
+
+  begin
+    Result := 0;
+    for lIndex := 0 to lBuilder.Statements.Count - 1 do
+      with lBuilder.Statements[lIndex] do
+        if (Kind = skComment) and (Pos('dd_tr_order_line_audit', SQL) > 0) then
+          Inc(Result);
+  end;
+
+begin
+  lTrigger := FDD.Triggers.TriggerByName('dd_tr_order_line_audit');
+  lTrigger.Events := [teInsert, teUpdate, teDelete];
+  lBuilder := TDDScriptBuilder.Create(nil);
+  lStatements := TStringList.Create;
+  try
+    lBuilder.Dictionary := FDD;
+    lBuilder.Engine := FEngine;
+    lBuilder.Options := [soTriggers];
+    lTrigger.SourceDialect := 'Firebird';
+    lBuilder.CreateStatements(lStatements);
+    AssertEquals('Trigger of another dialect commented out', 1, TriggerComments);
+    AssertTrue('Statements without the trigger: ' + lStatements.Text,
+      Pos('dd_tr_order_line_audit', lStatements.Text) = 0);
+    lTrigger.SourceDialect := 'SQLite';
+    lBuilder.CreateStatements(lStatements);
+    AssertEquals('SQLite trigger on several events reported', 1, TriggerComments);
+    AssertTrue('Statements without the trigger: ' + lStatements.Text,
+      Pos('dd_tr_order_line_audit', lStatements.Text) = 0);
+  finally
+    lStatements.Free;
+    lBuilder.Free;
+  end;
 end;
 
 
@@ -744,6 +798,7 @@ begin
   AssertEquals('Source dialect', 'SQLite', FDD.SourceDialect);
   AssertEquals('Source version from sqlite_version()', QueryValue('SELECT sqlite_version()'), FDD.SourceVersion);
   AssertEquals('Source version is SQLite 3', '3.', Copy(FDD.SourceVersion, 1, 2));
+  AssertEquals('Base class reports the version', FDD.SourceVersion, TFPDDEngine(FEngine).ServerVersion);
   AssertFalse('sqlite_sequence is a system table', FDD.Tables.IndexOfTable('sqlite_sequence') >= 0);
 end;
 

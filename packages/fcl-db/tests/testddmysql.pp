@@ -95,6 +95,7 @@ type
     procedure TestSystemObjects;
     procedure TestExtraColumns;
     procedure TestExtraIndexes;
+    procedure TestRoutineCharacteristics;
     procedure TestUpdateExisting;
     procedure TestRoundTrip;
   end;
@@ -328,6 +329,8 @@ procedure TTestDDMySQLSQL.TestCapabilities;
 
 begin
   AssertTrue('Schemas', FEngine.SupportsSchemas);
+  AssertTrue('Comments', FEngine.SupportsComments);
+  AssertTrue('Expression indexes', FEngine.SupportsExpressionIndexes);
   AssertFalse('No transactional DDL', FEngine.SupportsTransactionalDDL);
   AssertTrue('Identity', FEngine.SupportsIdentity);
   AssertTrue('Alter field type', FEngine.CanAlterFieldType);
@@ -851,10 +854,24 @@ begin
     FieldType := ftInteger;
   lProc.ReturnType := 'decimal(15,2)';
   lProc.ReturnFieldType := ftBCD;
-  lProc.Body := 'READS SQL DATA' + LineEnding + 'BEGIN' + LineEnding + '  RETURN 1;' + LineEnding + 'END';
+  lProc.DataAccess := dacReadsSQLData;
+  lProc.Body := 'BEGIN' + LineEnding + '  RETURN 1;' + LineEnding + 'END';
   AssertEquals('Function', 'CREATE FUNCTION dd_f_order_total (a_order_year smallint, a_order_no INT) RETURNS decimal(15,2)'
     + LineEnding + 'READS SQL DATA' + LineEnding + 'BEGIN' + LineEnding + '  RETURN 1;' + LineEnding + 'END',
     FEngine.CreateProcedureSQL(lProc));
+  lProc.SQLSecurity := sqsInvoker;
+  lProc.Volatility := volStable;
+  AssertEquals('SQL security, no volatility', 'CREATE FUNCTION dd_f_order_total (a_order_year smallint, a_order_no INT)'
+    + ' RETURNS decimal(15,2)' + LineEnding + 'READS SQL DATA' + LineEnding + 'SQL SECURITY INVOKER' + LineEnding
+    + 'BEGIN' + LineEnding + '  RETURN 1;' + LineEnding + 'END', FEngine.CreateProcedureSQL(lProc));
+  lProc.SQLSecurity := sqsDefiner;
+  lProc.DataAccess := dacModifiesSQLData;
+  AssertEquals('Definer, modifies SQL data', 'CREATE FUNCTION dd_f_order_total (a_order_year smallint, a_order_no INT)'
+    + ' RETURNS decimal(15,2)' + LineEnding + 'MODIFIES SQL DATA' + LineEnding + 'SQL SECURITY DEFINER' + LineEnding
+    + 'BEGIN' + LineEnding + '  RETURN 1;' + LineEnding + 'END', FEngine.CreateProcedureSQL(lProc));
+  lProc.SQLSecurity := sqsDefault;
+  lProc.DataAccess := dacDefault;
+  lProc.Volatility := volDefault;
   AssertEquals('Drop function', 'DROP FUNCTION dd_f_order_total', FEngine.DropProcedureSQL(lProc));
   lProc.Deterministic := True;
   lProc.Comment := 'Total';
@@ -1231,6 +1248,7 @@ begin
   AssertTrue('Source version is a number: ' + FDD.SourceVersion,
     (FDD.SourceVersion <> '') and (FDD.SourceVersion[1] in ['1'..'9']) and (Pos(' ', FDD.SourceVersion) = 0));
   AssertEquals('Engine reports the same version', FDD.SourceVersion, FEngine.ServerVersion);
+  AssertEquals('Base class reports the version', FDD.SourceVersion, TFPDDEngine(FEngine).ServerVersion);
   AssertEquals('MariaDB is recognized', Pos('MariaDB', FDD.SourceVersion) > 0, FEngine.IsMariaDB);
 end;
 
@@ -1434,7 +1452,11 @@ begin
   AssertTrue('Return field type', lProc.ReturnFieldType = ftBCD);
   AssertEquals('Function parameters', 2, lProc.Params.Count);
   AssertFalse('Not deterministic', lProc.Deterministic);
-  AssertTrue('Data access before the body', Pos('READS SQL DATA' + LineEnding + 'BEGIN', lProc.Body) = 1);
+  AssertTrue('Data access', lProc.DataAccess = dacReadsSQLData);
+  AssertTrue('Definer is the default', lProc.SQLSecurity = sqsDefault);
+  AssertTrue('Body starts with BEGIN: ' + lProc.Body, Pos('BEGIN', lProc.Body) = 1);
+  AssertTrue('Contains SQL is the default',
+    FDD.Procedures.ProcedureByName('dd_p_add_line').DataAccess = dacDefault);
   AssertEquals('Source dialect', 'MySQL', lProc.SourceDialect);
 end;
 
@@ -1563,6 +1585,28 @@ begin
   AssertEquals('Column comment', 'it''s', lTable.Fields.FieldByName('n').Comment);
   AssertEquals('Stored generated column', '`k` * 2',lTable.Fields.FieldByName('g').ComputedExpression);
   AssertTrue('Stored', lTable.Fields.FieldByName('g').ComputedStored);
+end;
+
+
+procedure TTestDDMySQLImport.TestRoutineCharacteristics;
+
+var
+  lProc: TDDProcedureDef;
+
+begin
+  CheckMySQL;
+  CreateExtra('CREATE PROCEDURE dd_my_p_secure () SQL SECURITY INVOKER MODIFIES SQL DATA BEGIN END',
+    'DROP PROCEDURE dd_my_p_secure');
+  CreateExtra('CREATE FUNCTION dd_my_f_nosql (a INT) RETURNS INT DETERMINISTIC NO SQL RETURN a + 1',
+    'DROP FUNCTION dd_my_f_nosql');
+  Import;
+  lProc := FDD.Procedures.ProcedureByName('dd_my_p_secure');
+  AssertTrue('Invoker', lProc.SQLSecurity = sqsInvoker);
+  AssertTrue('Modifies SQL data', lProc.DataAccess = dacModifiesSQLData);
+  AssertEquals('Body without characteristics', 'BEGIN END', Trim(lProc.Body));
+  lProc := FDD.Procedures.ProcedureByName('dd_my_f_nosql');
+  AssertTrue('No SQL', lProc.DataAccess = dacNoSQL);
+  AssertTrue('Deterministic', lProc.Deterministic);
 end;
 
 

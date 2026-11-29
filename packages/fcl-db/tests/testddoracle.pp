@@ -222,7 +222,9 @@ end;
 procedure TTestDDOracleSQL.TestCapabilities;
 
 begin
-  AssertTrue('Schemas', FEngine.SupportsSchemas);
+  AssertFalse('A schema is a user: no schemas', FEngine.SupportsSchemas);
+  AssertTrue('Comments', FEngine.SupportsComments);
+  AssertTrue('Expression indexes', FEngine.SupportsExpressionIndexes);
   AssertFalse('No transactional DDL', FEngine.SupportsTransactionalDDL);
   AssertTrue('Identity', FEngine.SupportsIdentity);
   AssertFalse('No domains', FEngine.SupportsDomains);
@@ -1198,6 +1200,7 @@ begin
   AssertTrue('Source version is a number: ' + FDD.SourceVersion,
     (FDD.SourceVersion <> '') and (FDD.SourceVersion[1] in ['1'..'9']) and (Pos(' ', FDD.SourceVersion) = 0));
   AssertEquals('Engine reports the same version', FDD.SourceVersion, FEngine.ServerVersion);
+  AssertEquals('Base class reports the version', FDD.SourceVersion, TFPDDEngine(FEngine).ServerVersion);
   lEngine := FEngine.CreateSQLEngine;
   try
     AssertTrue('Target version of the SQL engine: ' + lEngine.TargetVersion,
