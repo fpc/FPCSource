@@ -91,6 +91,8 @@ procedure BIRelease(var Context: TBigIntContext; BI: PBigInt);
 function BICopy(BI: PBigInt): PBigInt;
 function BIClone(var Context: TBigIntContext; const BI: TBigInt): PBigInt;
 
+// Write BI big-endian to Size bytes at Data, padded with leading zeros, and release BI when Release is True.
+// EHashUtil when BI does not fit in Size bytes; BI is released also then.
 procedure BIExport(var Context: TBigIntContext; BI: PBigInt; Data: PByte; Size: Integer; Release: boolean = true);
 function BIImport(var Context: TBigIntContext; Data: PByte; const Size: Integer): PBigInt; overload;
 function BIImport(var Context: TBigIntContext; const Data: TBytes): PBigInt; overload;
@@ -149,7 +151,7 @@ end;
 
 {Internal Functions}
 
-{Perform a sanity check on bi}
+{Sanity check of BI with BIGINT_DEBUG defined, raising EHashUtil for a released or free-list bigint; otherwise always True}
 function BICheck(const BI: TBigInt): Boolean; inline;
 begin
   {$IFDEF BIGINT_DEBUG}
@@ -613,11 +615,12 @@ procedure BIExport(var Context: TBigIntContext; BI: PBigInt; Data: PByte;
 {Context: The bigint session context}
 {BI: The bigint to be converted}
 {Data: The converted data as a byte stream}
-{Size: The maximum size of the byte stream. Unused bytes will be zeroed}
+{Size: The size of the byte stream. Unused bytes will be zeroed. EHashUtil when the number does not fit}
 var
   I: Integer;
   J: Integer;
   K: Integer;
+  B: Byte;
 begin
   if not BICheck(BI^) then
     Exit;
@@ -628,10 +631,13 @@ begin
     begin
       for J := 0 to BIGINT_COMP_BYTE_SIZE - 1 do
       begin
-        Data[K]:=(BI^.Components[I] shr (J * 8)) and $ff;
-        Dec(K);
-        if K < 0 then
-          Exit;
+        B := (BI^.Components[I] shr (J * 8)) and $ff;
+        if K >= 0 then
+        begin
+          Data[K] := B;
+          Dec(K);
+        end else if B <> 0 then
+          raise EHashUtil.CreateFmt('Number does not fit in %d bytes', [Size]);
       end;
     end;
   finally
@@ -649,7 +655,8 @@ var
 begin
   J := 0;
   Offset := 0;
-  Result := BIAllocate(Context, (Size+BIGINT_COMP_BYTE_SIZE-1) div BIGINT_COMP_BYTE_SIZE);
+  // At least one component, holding 0 for empty input
+  Result := BIAllocate(Context, Max(1, (Size+BIGINT_COMP_BYTE_SIZE-1) div BIGINT_COMP_BYTE_SIZE));
   FillByte(Result^.Components^, Result^.Size*BIGINT_COMP_BYTE_SIZE, 0);
   for I := Size-1 downto 0 do
   begin
@@ -665,13 +672,13 @@ end;
 
 function BIImport(var Context: TBigIntContext; const Data: TBytes): PBigInt;
 begin
-  Result := BIImport(Context, @Data[0], Length(Data));
+  Result := BIImport(Context, PByte(Data), Length(Data));
 end;
 
 function BIImport(var Context: TBigIntContext; const Data: AnsiString): PBigInt; overload;
 
 begin
-  Result:=BIImport(Context,@Data[1],length(Data));
+  Result:=BIImport(Context,PByte(PAnsiChar(Data)),length(Data));
 end;
 
 
@@ -946,47 +953,56 @@ begin
     J := J div 5;
   end;
   BIPrecomputeSlideWindow(Context, WindowSize, BI); // Work out the sliding window constants
-  repeat // If sliding-window is off, then only one bit will be done at a time and will reduce to standard left-to-right exponentiation
-    if BIExpBitIsOne(BIExp,I) then
-    begin
-      L := I-WindowSize+1;
-      PartExp := 0;
-      if L < 0 then // LSB of exponent will always be 1
-      begin
-        L := 0;
-      end else
-      begin
-        while not BIExpBitIsOne(BIExp,L) do
-          Inc(L); // Go back up
-      end;
-      // Build up the section of the exponent
-      J := I;
-      while J >= L do
-      begin
-        BIR := BIResidue(Context, BISquare(Context,BIR));
-        if BIExpBitIsOne(BIExp, J) then
-          Inc(PartExp);
-        if J <> L then
-          PartExp := PartExp shl 1;
-        Dec(J);
-      end;
-      PartExp := (PartExp-1) div 2; // Adjust for array
-      BIR := BIResidue(Context, BIMultiply(Context, BIR, Context.G[PartExp]));
-      I := L-1;
-    end else
-    begin // Square it
-      BIR := BIResidue(Context, BISquare(Context, BIR));
-      Dec(I);
+  try
+    try
+      repeat // If sliding-window is off, then only one bit will be done at a time and will reduce to standard left-to-right exponentiation
+        if BIExpBitIsOne(BIExp,I) then
+        begin
+          L := I-WindowSize+1;
+          PartExp := 0;
+          if L < 0 then // LSB of exponent will always be 1
+          begin
+            L := 0;
+          end else
+          begin
+            while not BIExpBitIsOne(BIExp,L) do
+              Inc(L); // Go back up
+          end;
+          // Build up the section of the exponent
+          J := I;
+          while J >= L do
+          begin
+            BIR := BIResidue(Context, BISquare(Context,BIR));
+            if BIExpBitIsOne(BIExp, J) then
+              Inc(PartExp);
+            if J <> L then
+              PartExp := PartExp shl 1;
+            Dec(J);
+          end;
+          PartExp := (PartExp-1) div 2; // Adjust for array
+          BIR := BIResidue(Context, BIMultiply(Context, BIR, Context.G[PartExp]));
+          I := L-1;
+        end else
+        begin // Square it
+          BIR := BIResidue(Context, BISquare(Context, BIR));
+          Dec(I);
+        end;
+      until I < 0;
+    except
+      BIRelease(Context, BIR);
+      raise;
     end;
-  until I < 0;
-  for I := 0 to Context.Window-1 do
-  begin // Cleanup
-    BIDepermanent(Context.G[I]);
-    BIRelease(Context, Context.G[I]);
+  finally
+    for I := 0 to Context.Window-1 do
+    begin // Cleanup
+      BIDepermanent(Context.G[I]);
+      BIRelease(Context, Context.G[I]);
+    end;
+    FreeMem(Context.G);
+    Context.G := nil;
+    BIRelease(Context, BI);
+    BIRelease(Context, BIExp);
   end;
-  FreeMem(Context.G);
-  BIRelease(Context, BI);
-  BIRelease(Context, BIExp);
   Result := BIR;
 end;
 
@@ -1168,16 +1184,18 @@ end;
 // @DP: CRT's dP bigint, @Q: CRT's dQ bigint, @: CRT's p bigint, @: CRT's q bigint, @Inv: CRT's qInv bigint
 function BICRT(var Context: TBigIntContext; BI, DP, DQ, P, Q, QInv: PBigInt): PBigInt;
 var
-  H, M1, M2: PBigInt;
+  H, M1, M2, M2P: PBigInt;
   IsNegative: Boolean;
 begin
   Context.ModOffset := BIGINT_P_OFFSET;
   M1 := BIModPower(Context, BICopy(BI), DP);
   Context.ModOffset := BIGINT_Q_OFFSET;
   M2 := BIModPower(Context, BI, DQ);
-  H := BISubtract(Context, BIAdd(Context, M1, P), BICopy(M2), IsNegative);
-  H := BIMultiply(Context, H, QInv);
   Context.ModOffset := BIGINT_P_OFFSET;
+  // m1 + p - (m2 mod p) is positive for any order of p and q
+  M2P := BIResidue(Context, BIClone(Context, M2^));
+  H := BISubtract(Context, BIAdd(Context, M1, P), M2P, IsNegative);
+  H := BIMultiply(Context, H, QInv);
   H := BIResidue(Context, H);
   Result := BIAdd(Context, M2, BIMultiply(Context, Q, H));
 end;

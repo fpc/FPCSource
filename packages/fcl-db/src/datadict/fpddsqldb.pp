@@ -52,7 +52,7 @@ Type
     Function ViewTable(Const TableName: String; DatasetOwner : TComponent) : TDataset; override;
     Function RunQuery(SQL : String) : Integer; override; overload;
     Function RunQuery(SQL : String; Params : TParams) : Integer; override; overload;
-    Procedure ApplyParams(DS : TDataset; Params : TParams); virtual;
+    Procedure ApplyParams(DS : TDataset; Params : TParams); override;
     Function CreateQuery(SQL : String; DatasetOwner : TComponent) : TDataset; override;
     Procedure SetQueryStatement(SQL : String; AQuery : TDataset); override;
     Function GetTableIndexDefs(ATableName : String; Defs : TDDIndexDefs) : integer ; override;
@@ -228,7 +228,7 @@ end;
 
 procedure TSQLDBDDEngine.ApplyParams(DS: TDataset; Params: TParams);
 begin
-  if DS is TSQLQuery then
+  if Assigned(Params) and (DS is TSQLQuery) then
     TSQLQuery(DS).Params.Assign(Params);
 end;
 

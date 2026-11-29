@@ -597,12 +597,15 @@ begin
     // a built-in never shadows a declaration of the same name found in a nearer
     // scope, not even when that declaration needs parameters (iso7185.FilePos)
     exit;
-  if (Data^.Found is TPasProcedure) and (El is TPasVariable) then
+  if (Data^.Found is TPasProcedure)
+      and ((El is TPasVariable) or (El is TPasEnumValue)) then
     begin
-    // A routine hides a variable, field or property of the same name further
-    // out, whether or not it needs parameters: the LCL's `@FForm.FOnClick`, where
-    // FOnClick is a method of the form and a private field of TControl, and
-    // `@ReleaseGDIObject` in a method next to a global procvar of that name.
+    // A routine hides a variable, field, property or enumeration value of the
+    // same name further out, whether or not it needs parameters: the LCL's
+    // `@FForm.FOnClick`, where FOnClick is a method of the form and a private
+    // field of TControl, `@ReleaseGDIObject` in a method next to a global
+    // procvar of that name, and `@Named` next to an enum value `named` of a
+    // used unit.
     Abort:=true;
     exit;
     end;

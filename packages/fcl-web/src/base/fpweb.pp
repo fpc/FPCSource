@@ -502,7 +502,7 @@ end;
 
 class function TCustomFPWebModule.HasToken(ARequest: TRequest; const aToken : string) : boolean;
 begin
-  Result:=(ARequest.ContentFields.Values[cCSRFVariable]=aToken)
+  Result:=SecureCompare(ARequest.ContentFields.Values[cCSRFVariable],aToken);
 end;
 
 procedure TCustomFPWebModule.HandleRequest(ARequest: TRequest; AResponse: TResponse);
@@ -524,7 +524,7 @@ begin
     InitSession(AResponse);
     if not CORS.HandleRequest(aRequest,aResponse,[hcDetect,hcSend]) then
       begin
-      if IsWriteRequest(aRequest.Method) and (Session.Variables[cCSRFVariable]<>'') then
+      if SessionExists and IsWriteRequest(aRequest.Method) and (Session.Variables[cCSRFVariable]<>'') then
         begin
         if not HasToken(aRequest,Session.Variables[cCSRFVariable]) then
           begin

@@ -56,10 +56,14 @@ function PemLoadECDSA(const aStream : TStream; out PrivateKey: TEccPrivateKey; o
 function PemLoadECDSA(const aStream : TStream; out PrivateKey: TEccPrivateKey; out PublicKey: TEccPublicKey; out PublicKeyX64, PublicKeyY64: AnsiString): Boolean;
 
 procedure PemLoadPrivateKeyAsDER(const PEM: String; out PrivateKey, ECParams: TBytes; out PrivateKeyType: TPrivateKeyType);
+// Expiry date as YYYYMMDD from a certificate parsed with ASNParse: the second of the first two consecutive
+// UTCTime or GeneralizedTime items (notBefore, notAfter). Empty when there are no such items.
 function PemParseValidUntil(List: TStrings): String;
 
 function PemLineIsTag(const Line, Tag: string): boolean; // true if Line contains Tag, ignoring leading and trailing spaces
 function PemLineIsBase64(const Line: string): boolean; // true if Line contains only spaces and base64 chars
+// Line indexes of the first complete BeginTag..EndTag block without another BeginTag inside;
+// False and both indexes 0 when there is none.
 function PemFindTags(List: TStrings; const BeginTag, EndTag: string; out StartIndex, EndIndex: integer): boolean;
 function PemExtractBetween(const PEM, BeginTag, EndTag: String): String;
 function PemToDER(const PEM, BeginTag, EndTag: String): TBytes; overload;
@@ -82,26 +86,47 @@ begin
   TSHA256.DigestBase64(GetRawStringBytes(S),True,ThumbPrint);
 end;
 
+// True when List, from ASNParse, has the shape of an SEC1 EC private key with a public key:
+// INTEGER version, OCTET STRING private key, [0] curve OID, [1] BIT STRING public key.
+function PemIsECPrivateKeyList(List: TStrings): Boolean;
+
+  function ItemType(aIndex: Integer): Integer;
+  var
+    lSize: Integer;
+  begin
+    ASNParse_GetItem(List, aIndex, Result, lSize);
+  end;
+
+begin
+  Result := (List.Count >= 7)
+            and (ItemType(1) = ASN1_INT)
+            and (ItemType(2) = ASN1_OCTSTR)
+            and (ItemType(4) = ASN1_OBJID)
+            and (ItemType(6) = ASN1_BITSTR);
+end;
+
 procedure PemLoadPublicKey64FromList(List: TStrings; out PrivateKey: TEccPrivateKey; out PublicKey: TEccPublicKey; out PublicKeyX64, PublicKeyY64: AnsiString);
 
 var
-  SPrivateKeyHexa, SPublicKeyHexa: AnsiString;
-  DecompressedPublicKey, SPrivateKey : TBytes;
+  SPrivateKeyHexa: AnsiString;
+  SPrivateKey : TBytes;
+  Uncompressed: array[0..2*ECC_BYTES] of Byte;
 
 begin
+  if not PemIsECPrivateKeyList(List) then
+    Raise EHashUtil.Create('Not an EC private key');
   SPrivateKeyHexa := List.Strings[2];
   HexStrToBytes(SPrivateKeyHexa, SPrivateKey);
   if Length(SPrivateKey)>=SizeOf(PrivateKey) then
     BytesToVar(SPrivateKey,Privatekey,SizeOf(Privatekey))
   else
     Raise EHashUtil.CreateFmt('Wrong private key length, got %d, expected %d',[Length(SPrivateKey),SizeOf(TPrivateKey)]);
-  SPublicKeyHexa := List.Strings[6]; // 132 chars
-  if Length(SPublicKeyHexa) = 2+2*(2*ECC_BYTES) then
-    Delete(SPublicKeyHexa,1,2); // skip the leading $04 for uncompressed publickey
-  DecompressedPublicKey:=HexStrToBytes(SPublicKeyHexa);
-  EccPublicKeyFromHexa(PublicKey, SPublicKeyHexa);
-  PublicKeyX64:=base64URL.Encode(Copy(DecompressedPublicKey,0,32),False);
-  PublicKeyY64:=base64URL.Encode(Copy(DecompressedPublicKey, 32, 32),False);
+  // Compressed (02/03 x) or uncompressed (04 x y) public key; raises EHashUtil for a point not on the curve
+  EccPublicKeyFromHexa(PublicKey, List.Strings[6]);
+  if not EccExportX963(PublicKey, @Uncompressed, SizeOf(Uncompressed)) then
+    Raise EHashUtil.Create('Invalid EC public key');
+  PublicKeyX64:=base64URL.Encode(BytesFromVar(@Uncompressed[1],ECC_BYTES),False);
+  PublicKeyY64:=base64URL.Encode(BytesFromVar(@Uncompressed[1+ECC_BYTES],ECC_BYTES),False);
 end;
 
 function PemIsECDSA(const FileName: String; List: TStrings): Boolean;
@@ -167,9 +192,8 @@ begin
   SetLength(Buffer,aStream.Size);
   aStream.ReadBuffer(Buffer,aStream.Size);
   ASNParsePemSection(Buffer, List, _BEGIN_EC_PRIVATE_KEY, _END_EC_PRIVATE_KEY);
-  if List.Count < 7 then
+  if not PemIsECPrivateKeyList(List) then
     Exit;
-//  Writeln(List.Text);
   CurveOID := List.Strings[4];
   Result := (CurveOID=ASN_secp256r1);
 end;
@@ -236,25 +260,36 @@ begin
   end;
 end;
 
+// YYYYMMDD from a UTCTime (YYMMDD...) or GeneralizedTime (YYYYMMDD...) value, empty when too short.
+function PemTimeToDate(const aTime: String; aASNType: Integer): String;
+begin
+  Result:='';
+  if aASNType=ASN1_GENTIME then
+  begin
+    if Length(aTime)>=8 then
+      Result:=Copy(aTime,1,8);
+  end else if Length(aTime)>=6 then
+  begin
+    // RFC 5280: YY >= 50 is 19YY, otherwise 20YY
+    if aTime[1]>='5' then
+      Result:='19'+Copy(aTime,1,6)
+    else
+      Result:='20'+Copy(aTime,1,6);
+  end;
+end;
+
 function PemParseValidUntil(List: TStrings): String;
 var
-  ASNType: LongInt;
-  S: String;
+  Type1, Type2, Size1, Size2: Integer;
   i: Integer;
 begin
+  Result:='';
   for i := 0 to List.Count-2 do
   begin
-    ASNType := StrToIntDef(List[i],0) shr 16;
-    if ASNType <> ASN1_UTCTIME then
-      Continue;
-    S := List.Strings[i+1];
-    ASNType := StrToIntDef(S,0) shr 16;
-    if ASNType <> ASN1_UTCTIME then
-      Continue;
-    if (S.Length > 6) and (S[length(s)] = 'Z') then
-      SetLength(S,6); // 181231
-    Result:='20'+S; // 20181231
-    Break;
+    ASNParse_GetItem(List, i, Type1, Size1);
+    ASNParse_GetItem(List, i+1, Type2, Size2);
+    if (Type1 in [ASN1_UTCTIME, ASN1_GENTIME]) and (Type2 in [ASN1_UTCTIME, ASN1_GENTIME]) then
+      Exit(PemTimeToDate(List[i+1], Type2));
   end;
 end;
 
@@ -276,7 +311,7 @@ begin
     begin
       inc(LineP,TagLen);
       while LineP^ in [' ',#9] do inc(LineP);
-      Result:=LineP^ in [#0,#10,#13];
+      exit(LineP^ in [#0,#10,#13]);
     end else if LineP^ in [' ',#9] then
       inc(LineP)
     else
@@ -298,11 +333,18 @@ begin
         if PemLineIsTag(List[EndIndex],EndTag) then
           exit(true)
         else
+        begin
+          // A later BeginTag starts a new block
+          if PemLineIsTag(List[EndIndex],BeginTag) then
+            StartIndex:=EndIndex;
           inc(EndIndex);
+        end;
+      // No EndTag after this BeginTag
+      break;
     end else
       inc(StartIndex);
   end;
-  // BeginTag missing
+  // BeginTag or EndTag missing
   StartIndex:=0;
   EndIndex:=0;
 end;

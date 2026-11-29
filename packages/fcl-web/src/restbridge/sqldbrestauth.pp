@@ -22,7 +22,7 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.Classes, System.SysUtils, Data.Sqldb, Data.Db, FpWeb.RestBridge.Consts, FpWeb.RestBridge.Io, FpWeb.Http.Defs;
+  System.Classes, System.SysUtils, Data.Sqldb, Data.Db, FpWeb.RestBridge.Consts, FpWeb.RestBridge.IO, FpWeb.Http.Defs;
 {$ELSE FPC_DOTTEDUNITS}
 uses
   Classes, SysUtils, sqldb, db, sqldbrestconst, sqldbrestio, httpdefs;
@@ -232,6 +232,7 @@ function TRestBasicAuthenticator.DoAuthenticateRequest(IO: TRestIO): Boolean;
 
 Var
   UID,UN,PW : UTF8String;
+  lUserOK, lPasswordOK : Boolean;
 
 begin
   Result:=False;
@@ -241,7 +242,9 @@ begin
     if (UN<>'') and (PW<>'') then
       If (DefaultUserName<>'') and (DefaultPassword<>'') then
         begin
-        Result:=(UN=DefaultUserName) and (PW=DefaultPassword);
+        lUserOK:=SecureCompare(UN,DefaultUserName);
+        lPasswordOK:=SecureCompare(PW,DefaultPassword);
+        Result:=lUserOK and lPasswordOK;
         If Result then
           begin
           UID:=DefaultUserID;

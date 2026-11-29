@@ -37,7 +37,7 @@ Function fpSigPending(var nset: TSigSet):cint;
   signals is set in SSet
 }
 begin
-  fpsigpending:=do_syscall(syscall_nr_rt_sigpending,TSysParam(@nset));
+  fpsigpending:=do_syscall(syscall_nr_rt_sigpending,TSysParam(@nset),TSysParam(KERNEL_SIGSET_SIZE));
 end;
 
 function fpsigsuspend(const sigmask:TSigSet):cint;
@@ -47,19 +47,17 @@ function fpsigsuspend(const sigmask:TSigSet):cint;
 }
 
 begin
-  fpsigsuspend:= do_syscall(syscall_nr_rt_sigsuspend,TSysParam(@sigmask),TSysParam(8));
+  fpsigsuspend:= do_syscall(syscall_nr_rt_sigsuspend,TSysParam(@sigmask),TSysParam(KERNEL_SIGSET_SIZE));
 end;
 
 function fpsigtimedwait(const sigset:TSigSet;info:Psiginfo;timeout:Ptimespec):cint;
 
 begin
-  {Sizeof(Tsigset)=16 for Free Pascal, but the Linux kernel has a different idea,
-   it wants a Tsigset of 8 bytes. So we have to hardcode :( }
   FpSigTimedWait:=do_syscall(syscall_nr_rt_sigtimedwait,
                              Tsysparam(@sigset),
                              Tsysparam(info),
                              Tsysparam(timeout),
-                             Tsysparam(8 {sizeof(Tsigset)}));
+                             Tsysparam(KERNEL_SIGSET_SIZE));
 end;
 
 

@@ -281,6 +281,7 @@ type
       IF_USERMSR,     { USER_MSR }
       IF_AVXVNNI,     { AVX-VNNI }
       IF_AMX,         { AMX-BF16, AMX-TILE, AMX-INT8, AMX-FP16, AMX-FP8, AMX-TF32, AMX-COMPLEX, AMX-MOVRS, AMX-TRANSPOSE, AMX-AVX512 }
+      IF_BMM,         { AMD BMM: bit matrix multiply and bit reversal (AVX512_BMM) }
       IF_APX,         { APX_F }
 
       { mask for processor level }
@@ -340,8 +341,10 @@ type
       IF_THVM,
       IF_TOVM,
       IF_DISTINCT,            { destination and source registers must be distinct }
-      IF_DALL                 { destination, index and mask registers should be distinct }
-
+      IF_DALL,                { destination, index and mask registers should be distinct }
+      IF_MAYBESHORTER         { skip this entry if ahead is better one                               }
+                              {   whenever possible chose 2 byte VEX encoded version for VMOV* rv,rv }
+                              {   position "load" version of VMOV* first (code silently expects this) }
     );
     tinsflags=set of tinsflag;
 

@@ -30,7 +30,7 @@ uses
 {$ENDIF FPC_DOTTEDUNITS}
 
 Type
-  TSSLType = (stAny,stSSLv2,stSSLv3,stTLSv1,stTLSv1_1,stTLSv1_2);
+  TSSLType = (stAny,stSSLv2,stSSLv3,stTLSv1,stTLSv1_1,stTLSv1_2,stTLSv1_3);
 
   { TSSLData }
 
@@ -116,11 +116,11 @@ Type
     Property CommonName : string Read FCommonName Write FCommonName;
     Property Organization : String Read FOrganization Write FOrganization;
     Property KeySize : Integer Read GetKeySize Write FKeySize;
-    // Valid from. Default today -1;
+    // Start of validity in local time. Default today -1;
     Property ValidFrom : TDateTime Read GetValidFrom Write FValidFrom;
-    // Valid To. Default today + 31;
+    // End of validity in local time. Default today + 31;
     Property ValidTo : TDateTime Read GetValidTo Write FValidTo;
-    // Version Default 1.
+    // X.509 version: 1 or 3. Default 3; extensions such as subjectAltName need version 3.
     Property Version : Integer Read GetVersion Write FVersion;
     // Serial. If zero, then a serial is generated.
     Property Serial : Integer Read FSerial Write FSerial;
@@ -245,8 +245,8 @@ end;
 function TX509Certificate.GetVersion: Integer;
 begin
   Result:=FVersion;
-  if FVersion=0 then
-    FVersion:=1;
+  if Result=0 then
+    Result:=3;
 end;
 
 function TX509Certificate.GetRealSerial: Integer;

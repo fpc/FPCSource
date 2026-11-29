@@ -58,7 +58,10 @@ interface
       tparse_proc_flag=(
         ppf_classmethod,
         ppf_generic,
-        ppf_anonymous
+        ppf_anonymous,
+        { a member's declaration in its structure: only it keeps the attributes
+          of its parameters, whatever else parses a header can be discarded }
+        ppf_member_declaration
       );
       tparse_proc_flags=set of tparse_proc_flag;
 
@@ -67,7 +70,8 @@ interface
     function  proc_get_importname(pd:tprocdef):string;
     procedure proc_set_mangledname(pd:tprocdef);
 
-    procedure parse_parameter_dec(pd:tabstractprocdef);
+    { attributes on the parameters are parsed always, and kept with keep_attributes }
+    procedure parse_parameter_dec(pd:tabstractprocdef;keep_attributes:boolean=false);
     procedure parse_proc_directives(pd:tabstractprocdef;var pdflags:tpdflags);
     procedure parse_proctype_directives(pd_or_invkdef:tdef);
     procedure parse_object_proc_directives(pd:tprocdef);
@@ -197,7 +201,7 @@ implementation
       end;
 
 
-    procedure parse_parameter_dec(pd:tabstractprocdef);
+    procedure parse_parameter_dec(pd:tabstractprocdef;keep_attributes:boolean);
       {
         handle_procvar needs the same changes
       }
@@ -221,8 +225,24 @@ implementation
         paranr : integer;
         explicit_paraloc,
         need_array,
-        is_univ: boolean;
+        is_univ,
+        refattr: boolean;
+        para_attrs : trtti_attribute_list;
         stoptions : TSingleTypeOptions;
+
+        { Parses the attribute lists before or after const, var or out; the system unit's RefAttribute among them sets refattr }
+        procedure parse_para_attributes;
+          var
+            saved_block_type : tblock_type;
+          begin
+            if not (m_prefixed_attributes in current_settings.modeswitches) then
+              exit;
+            saved_block_type:=block_type;
+            block_type:=bt_type;
+            while current_scanner.token=_LECKKLAMMER do
+              parse_rttiattributes(para_attrs,@refattr);
+            block_type:=saved_block_type;
+          end;
 
         procedure handle_default_para_value;
           var
@@ -286,8 +306,11 @@ implementation
         paranr:=0;
         block_type:=bt_var;
         is_univ:=false;
+        para_attrs:=nil;
         repeat
           parseprocvar:=pv_none;
+          refattr:=false;
+          parse_para_attributes;
           if try_to_consume(_VAR) then
             varspez:=vs_var
           else
@@ -323,6 +346,13 @@ implementation
               end
           else
               varspez:=vs_value;
+          if parseprocvar=pv_none then
+            parse_para_attributes;
+          { a const or value parameter with [Ref] is passed as constref; a value
+            parameter so passed cannot be assigned to, where Delphi's assignment
+            would change the caller's variable }
+          if refattr and (varspez in [vs_value,vs_const]) then
+            varspez:=vs_constref;
           defaultvalue:=nil;
           hdef:=nil;
           { read identifiers and insert with error type }
@@ -332,11 +362,18 @@ implementation
             vs:=cparavarsym.create(current_scanner.orgpattern,paranr*10,varspez,generrordef,[]);
             currparast.insertsym(vs);
             if assigned(vs.owner) then
-             sc.add(vs)
+             begin
+               sc.add(vs);
+               { the attributes belong to the first name after them }
+               if keep_attributes then
+                 trtti_attribute_list.bind(para_attrs,vs.rtti_attribute_list);
+             end
             else
              vs.free; // no nil needed
             consume(_ID);
           until not try_to_consume(_COMMA);
+          para_attrs.free;
+          para_attrs:=nil;
           locationstr:='';
           { macpas anonymous procvar }
           if parseprocvar<>pv_none then
@@ -522,6 +559,7 @@ implementation
 {$endif wasm}
             end;
         until not try_to_consume(_SEMICOLON);
+        para_attrs.free;
 
         if explicit_paraloc then
           include(pd.procoptions,po_explicitparaloc);
@@ -754,7 +792,7 @@ implementation
                 module:=find_module_from_symtable(ttypesym(typesrsym).typedef.owner);
                 if not assigned(module) then
                   internalerror(2016112803);
-                specializename:=specializename+'_$'+hexstr(module.moduleid,8)+'$$'+ttypesym(typesrsym).typedef.unique_id_str;
+                specializename:=specializename+'_$'+module.modulename^+'$$'+ttypesym(typesrsym).typedef.unique_id_str;
                 if i>0 then
                   prettyname:=prettyname+',';
                 prettyname:=prettyname+ttypesym(typesrsym).prettyname;
@@ -923,11 +961,12 @@ implementation
                    exit;
                  end
                else
-                 { in case of a generic or specialized interface we need to use the
-                   name of the def instead of the symbol, so that always the correct
-                   name is used }
-                 if [df_generic,df_specialization]*ttypesym(srsym).typedef.defoptions<>[] then
-                   sp:=tobjectdef(ttypesym(srsym).typedef).objname^;
+                 { key the mapping by the name of the implemented interface's def,
+                   which is what TVMTBuilder.intf_get_procdefs looks it up by, not
+                   by the symbol: the interface can be named through a type alias
+                   (IInterface is one of IUnknown), and a generic or specialized
+                   one by a name other than its def's }
+                 sp:=ImplIntf.IntfDef.symtable.name^;
                { must be a directly implemented interface }
                if Assigned(ImplIntf.ImplementsGetter) then
                  Message2(parser_e_implements_no_mapping,ImplIntf.IntfDef.typename,astruct.objrealname^);
@@ -1355,7 +1394,7 @@ implementation
             { Add parameter symtable }
             if pd.parast.symtabletype<>staticsymtable then
               symtablestack.push(pd.parast);
-            parse_parameter_dec(pd);
+            parse_parameter_dec(pd,ppf_member_declaration in flags);
             if pd.parast.symtabletype<>staticsymtable then
               symtablestack.pop(pd.parast);
             current_genericdef:=old_current_genericdef;
@@ -1636,12 +1675,24 @@ implementation
                    if not assigned(pd.struct) or assigned(astruct) then
                      begin
                        if (optoken in [_ASSIGNMENT,_OP_EXPLICIT]) and
+                          (pd.parast.SymList.Count>0) and
                           equal_defs(pd.returndef,tparavarsym(pd.parast.SymList[0]).vardef) and
                           (pd.returndef.typ<>undefineddef) and (tparavarsym(pd.parast.SymList[0]).vardef.typ<>undefineddef) then
-                         message(parser_e_no_such_assignment)
+                         begin
+                           message(parser_e_no_such_assignment);
+                           { marked all the same: the implementation of a
+                             class operator is marked, and would otherwise
+                             be reported as matching no declaration too }
+                           markoperatorcheckparas(pd);
+                         end
                        else if not isoperatoracceptable(pd,optoken) then
                          Message(parser_e_overload_impossible);
-                     end;
+                     end
+                   else
+                     { the implementation of an operator declared in a
+                       structure: its hidden parameters must be marked as
+                       those of the declaration were, or it matches none }
+                     markoperatorcheckparas(pd);
                  end;
             end;
           else
@@ -1734,9 +1785,9 @@ implementation
             begin
               consume(_CONSTRUCTOR);
               if ppf_classmethod in flags then
-                recover:=not parse_proc_head(astruct,potype_class_constructor,[],nil,nil,pd)
+                recover:=not parse_proc_head(astruct,potype_class_constructor,flags*[ppf_member_declaration],nil,nil,pd)
               else
-                recover:=not parse_proc_head(astruct,potype_constructor,[],nil,nil,pd);
+                recover:=not parse_proc_head(astruct,potype_constructor,flags*[ppf_member_declaration],nil,nil,pd);
               if not recover then
                 parse_proc_dec_finish(pd,flags,astruct);
             end;
@@ -1745,9 +1796,9 @@ implementation
             begin
               consume(_DESTRUCTOR);
               if ppf_classmethod in flags then
-                recover:=not parse_proc_head(astruct,potype_class_destructor,[],nil,nil,pd)
+                recover:=not parse_proc_head(astruct,potype_class_destructor,flags*[ppf_member_declaration],nil,nil,pd)
               else
-                recover:=not parse_proc_head(astruct,potype_destructor,[],nil,nil,pd);
+                recover:=not parse_proc_head(astruct,potype_destructor,flags*[ppf_member_declaration],nil,nil,pd);
               if not recover then
                 parse_proc_dec_finish(pd,flags,astruct);
             end;
@@ -1761,7 +1812,7 @@ implementation
               old_block_type:=block_type;
               block_type:=bt_body;
               consume(_OPERATOR);
-              parse_proc_head(astruct,potype_operator,[],nil,nil,pd);
+              parse_proc_head(astruct,potype_operator,flags*[ppf_member_declaration],nil,nil,pd);
               block_type:=old_block_type;
               if assigned(pd) then
                 parse_proc_dec_finish(pd,flags,astruct)
@@ -1804,7 +1855,7 @@ implementation
       begin
         oldparse_only:=parse_only;
         parse_only:=true;
-        flags:=[];
+        flags:=[ppf_member_declaration];
         if is_classdef then
           include(flags,ppf_classmethod);
         if hadgeneric then

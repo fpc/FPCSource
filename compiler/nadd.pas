@@ -160,6 +160,7 @@ implementation
       fksysutl,
 {$ENDIF}
       uinteger128,
+      cdynset,
       globtype,systems,constexp,compinnr,
       cutils,verbose,globals,widestr,
       tokens,
@@ -744,10 +745,11 @@ const
         rvd,lvd : bestreal;
         ws1,ws2 : tcompilerwidestring;
         concatstrings : boolean;
+        operandsconverted : boolean;
         c1,c2   : array[0..1] of char;
         s1,s2,stmp   : pchar;
         l1,l2   : longint;
-        resultset : Tconstset;
+        resultset : TDynSet;
         res,
         b       : boolean;
         cr, cl  : Tconstexprint;
@@ -1462,6 +1464,7 @@ const
 
         { concatenating strings ? }
         concatstrings:=false;
+        operandsconverted:=false;
 
         if (lt=ordconstn) and (rt=ordconstn) and
            is_char(ld) and is_char(rd) then
@@ -1498,6 +1501,17 @@ const
           end
         else if (lt=stringconstn) and (rt=stringconstn) then
           begin
+             { each operand is converted from its own code page to the
+               result's before the bytes are joined }
+             if (nodetype=addn) and
+                is_ansistring(resultdef) and
+                (tstringdef(resultdef).encoding<>globals.CP_NONE) and
+                (is_ansistring(ld) or is_ansistring(rd)) then
+               begin
+                 tstringconstnode(left).changestringtype(resultdef);
+                 tstringconstnode(right).changestringtype(resultdef);
+                 operandsconverted:=true;
+               end;
              s1:=tstringconstnode(left).asconstpchar;
              l1:=tstringconstnode(left).len;
              s2:=tstringconstnode(right).asconstpchar;
@@ -1510,10 +1524,15 @@ const
                 addn :
                   begin
                     stmp:=concatansistrings(s1,s2,l1,l2);
-                    t:=cstringconstnode.createpchar(stmp,l1+l2,nil);
+                    if operandsconverted then
+                      t:=cstringconstnode.createpchar(stmp,l1+l2,resultdef)
+                    else
+                      t:=cstringconstnode.createpchar(stmp,l1+l2,nil);
                     Freemem(stmp);
                     typecheckpass(t);
-                    if not is_ansistring(resultdef) or
+                    if operandsconverted then
+                      { in the result's code page already }
+                    else if not is_ansistring(resultdef) or
                        (tstringdef(resultdef).encoding<>globals.CP_NONE) then
                       tstringconstnode(t).changestringtype(resultdef)
                     else
@@ -1547,42 +1566,42 @@ const
              case nodetype of
                addn :
                  begin
-                   resultset:=tsetconstnode(right).value_set^ + tsetconstnode(left).value_set^;
+                   resultset:=DynSetUnionF(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
                    t:=csetconstnode.create(@resultset,resultdef);
                  end;
                 muln :
                   begin
-                    resultset:=tsetconstnode(right).value_set^ * tsetconstnode(left).value_set^;
+                    resultset:=DynSetIntersectF(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
                     t:=csetconstnode.create(@resultset,resultdef);
                   end;
                subn :
                   begin
-                    resultset:=tsetconstnode(left).value_set^ - tsetconstnode(right).value_set^;
+                    resultset:=DynSetDiffF(tsetconstnode(left).value_set, tsetconstnode(right).value_set);
                             t:=csetconstnode.create(@resultset,resultdef);
                   end;
                symdifn :
                   begin
-                    resultset:=tsetconstnode(right).value_set^ >< tsetconstnode(left).value_set^;
+                    resultset:=DynSetSymDifF(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
                         t:=csetconstnode.create(@resultset,resultdef);
                   end;
                unequaln :
                   begin
-                    b:=tsetconstnode(right).value_set^ <> tsetconstnode(left).value_set^;
+                    b:=not DynSetEqual(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                equaln :
                   begin
-                    b:=tsetconstnode(right).value_set^ = tsetconstnode(left).value_set^;
+                    b:=DynSetEqual(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                lten :
                   begin
-                    b:=tsetconstnode(left).value_set^ <= tsetconstnode(right).value_set^;
+                    b:=DynSetSubset(tsetconstnode(left).value_set, tsetconstnode(right).value_set);
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                gten :
                   begin
-                    b:=tsetconstnode(left).value_set^ >= tsetconstnode(right).value_set^;
+                    b:=DynSetSubset(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                 else
@@ -1709,6 +1728,49 @@ const
           begin
             if nodetype in [addn,muln,subn] then
               begin
+                { try to fold
+                         addn/subn
+                           /  \
+                     addn/subn const1
+                        /  \
+                      val const2
+
+                  for integers into val+(+/-const2+/-const1): without
+                  overflow checking, the calculations wrap around, so the
+                  result is the same. Such expressions are e.g. generated by
+                  the for loop optimizer: it turns "for i:=0 to n-1" into a
+                  loop counting down from (n-1)-0+1.
+                }
+                if (nodetype in [addn,subn]) and
+                  (lt in [addn,subn]) and
+                  is_constintnode(right) and
+                  is_constintnode(taddnode(left).right) and
+                  (compare_defs(resultdef,ld,nothingn)=te_exact) and
+                  (compare_defs(ld,taddnode(left).left.resultdef,nothingn)=te_exact) and
+                  not(cs_check_overflow in localswitches) and
+                  not(cs_check_overflow in left.localswitches) then
+                  begin
+                    if lt=addn then
+                      v:=tordconstnode(taddnode(left).right).value
+                    else
+                      v:=-tordconstnode(taddnode(left).right).value;
+                    if nodetype=addn then
+                      v:=v+tordconstnode(right).value
+                    else
+                      v:=v-tordconstnode(right).value;
+                    if v=0 then
+                      begin
+                        result:=taddnode(left).left.getcopy;
+                        exit;
+                      end
+                    else if (resultdef.typ=orddef) and (v>=torddef(resultdef).low) and
+                      (v<=torddef(resultdef).high) then
+                      begin
+                        result:=caddnode.create(addn,taddnode(left).left.getcopy,cordconstnode.create(v,resultdef,false));
+                        exit;
+                      end;
+                  end;
+
                 { convert a+const1-const2 into a+const1+(-const2) so it is folded later on }
                 if (left.nodetype=addn) and
                   (nodetype=subn) and
@@ -2223,6 +2285,7 @@ const
       var
         hp          : tnode;
         rd,ld,nd    : tdef;
+        lctx,rctx   : tdef;
         hsym        : tfieldvarsym;
         llow,lhigh,
         rlow,rhigh  : tconstexprint;
@@ -2235,6 +2298,18 @@ const
         factval     : Tnode;
         change      : boolean;
 {$endif}
+
+        { returns the set type limiting the range of the variable elements of an
+          array constructor whose other operand is other, nil if there is none }
+        function set_operand_context(other: tnode): tdef;
+          begin
+            result:=nil;
+            { the result of +, - and * has the type of the set operand, while for
+              comparisons elements outside the other operand's range matter }
+            if (nodetype in [addn,subn,muln]) and
+               (other.resultdef.typ=setdef) then
+              result:=other.resultdef;
+          end;
 
         function maybe_cast_ordconst(var n: tnode; adef: tdef): boolean;
           begin
@@ -2355,14 +2430,17 @@ const
                  ) and
                  not isbinaryoverloaded(hp,[ocf_check_only]) then
                begin
+                 { determine the contexts before any operand is converted }
+                 lctx:=set_operand_context(right);
+                 rctx:=set_operand_context(left);
                  if is_array_constructor(left.resultdef) then
                    begin
-                     arrayconstructor_to_set(left);
+                     arrayconstructor_to_set(left,lctx);
                      typecheckpass(left);
                    end;
                  if is_array_constructor(right.resultdef) then
                    begin
-                     arrayconstructor_to_set(right);
+                     arrayconstructor_to_set(right,rctx);
                      typecheckpass(right);
                    end;
                end;
@@ -3168,13 +3246,16 @@ const
           begin
             if (nodetype in [addn,equaln,unequaln,lten,gten,ltn,gtn]) then
               begin
-                { Is there a unicodestring? }
+                { Is there a unicodestring? A string constant counts only while
+                  it has no string type of its own, as a typecast gives it }
                 if is_unicodestring(rd) or is_unicodestring(ld) or
                    ((m_default_unicodestring in current_settings.modeswitches) and
                     (cs_refcountedstrings in current_settings.localswitches) and
                     (
-                     is_pwidechar(rd) or is_widechararray(rd) or is_open_widechararray(rd) or (lt = stringconstn) or
-                     is_pwidechar(ld) or is_widechararray(ld) or is_open_widechararray(ld) or (rt = stringconstn)
+                     is_pwidechar(rd) or is_widechararray(rd) or is_open_widechararray(rd) or
+                     ((lt = stringconstn) and (tstringconstnode(left).cst_type = cst_conststring)) or
+                     is_pwidechar(ld) or is_widechararray(ld) or is_open_widechararray(ld) or
+                     ((rt = stringconstn) and (tstringconstnode(right).cst_type = cst_conststring))
                     )
                    ) then
                   strtype:=st_unicodestring
@@ -3666,7 +3747,12 @@ const
               muln :
                 if (nf_is_currency in flags) then
                   begin
-                    if (nf_is_currency in left.flags) and (nf_is_currency in right.flags) then
+                    { the product of two real constants is folded by simplify, which removes the extra
+                      scalar itself: dividing one of them by the scalar here would be folded into a
+                      scaled constant again and the re-evaluation would never end }
+                    if (left.nodetype=realconstn) and (right.nodetype=realconstn) then
+                      { nothing to do }
+                    else if (nf_is_currency in left.flags) and (nf_is_currency in right.flags) then
                       begin
                         if s64currencytype.typ=floatdef then
                           begin
@@ -3758,6 +3844,12 @@ const
                         else if (nf_is_currency in left.flags) xor (nf_is_currency in right.flags) then
                           begin
                             { If one is scaled and one isn't, then the result is scaled }
+                            Include(flags,nf_is_currency);
+                          end
+                        else if (nf_is_currency in left.flags) and (nf_is_currency in right.flags) and
+                          (left.nodetype=realconstn) and (right.nodetype=realconstn) then
+                          begin
+                            { simplify folds the product and removes one of the scalars, see above }
                             Include(flags,nf_is_currency);
                           end
                         else if (nf_is_currency in left.flags) and (nf_is_currency in right.flags) then
@@ -4372,13 +4464,13 @@ const
                   valid_for_var(aktassignmentnode.left,false) then
                 begin
                   para:=ccallparanode.create(
-                          ctypeconvnode.create_internal(right,voidcodepointertype),
+                          ctypeconvnode.create_internal(right,voidpointertype),
                         ccallparanode.create(
-                          ctypeconvnode.create_internal(left,voidcodepointertype),
+                          ctypeconvnode.create_internal(left,voidpointertype),
                         ccallparanode.create(
                           caddrnode.create_internal(crttinode.create(tstoreddef(resultdef),initrtti,rdt_normal)),
                         ccallparanode.create(
-                          ctypeconvnode.create_internal(aktassignmentnode.left.getcopy,voidcodepointertype),nil)
+                          ctypeconvnode.create_internal(aktassignmentnode.left.getcopy,voidpointertype),nil)
                         )));
                   result:=ccallnode.createintern(
                             'fpc_dynarray_concat',
@@ -4403,13 +4495,13 @@ const
                       ccallparanode.create(genintconstnode(0),
                         ccallparanode.create(ctemprefnode.create(tempnode),nil))));
                   para:=ccallparanode.create(
-                          ctypeconvnode.create_internal(right,voidcodepointertype),
+                          ctypeconvnode.create_internal(right,voidpointertype),
                         ccallparanode.create(
-                          ctypeconvnode.create_internal(left,voidcodepointertype),
+                          ctypeconvnode.create_internal(left,voidpointertype),
                         ccallparanode.create(
                           caddrnode.create_internal(crttinode.create(tstoreddef(resultdef),initrtti,rdt_normal)),
                         ccallparanode.create(
-                          ctypeconvnode.create_internal(ctemprefnode.create(tempnode),voidcodepointertype),nil)
+                          ctypeconvnode.create_internal(ctemprefnode.create(tempnode),voidpointertype),nil)
                         )));
                   addstatement(
                     newstatement,
@@ -5156,8 +5248,8 @@ const
                  if not(might_have_sideeffects(varsetnode)) then
                    begin
                      result:=nil;
-                     for i:=low(tconstset) to high(tconstset) do
-                       if i in constsetnode.value_set^ then
+                     for i:=0 to length(constsetnode.value_set)*8-1 do
+                       if DynSetIn(constsetnode.value_set, i) then
                          begin
                            tempn:=cinnode.create(cordconstnode.create(i,tsetdef(constsetnode.resultdef).elementdef,false),varsetnode.getcopy);
                            if assigned(result) then

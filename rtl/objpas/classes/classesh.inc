@@ -1134,15 +1134,15 @@ type
     function GetText: PChar; virtual;
     function Contains(const S: string): Boolean;
     function ContainsObject(const AObject: TObject): Boolean; inline;
-    function IndexOf(const S: string): Integer; virtual;
-    function IndexOf(const S: string; aStart : Integer): Integer; virtual;
+    function IndexOf(const S: string): Integer; overload; virtual;
+    function IndexOf(const S: string; aStart : Integer): Integer; overload; virtual;
     function ContainsName(const Name: string): Boolean; virtual;
     function IndexOfName(const Name: string): Integer; virtual;
     function IndexOfObject(AObject: TObject): Integer; virtual;
     procedure Insert(Index: Integer; const S: string); virtual; abstract;
     procedure InsertObject(Index: Integer; const S: string; AObject: TObject); virtual;
-    function LastIndexOf(const S: string; aStart : Integer): Integer; virtual;
-    function LastIndexOf(const S: string): Integer;
+    function LastIndexOf(const S: string; aStart : Integer): Integer; overload; virtual;
+    function LastIndexOf(const S: string): Integer; overload;
     procedure LoadFromFile(const FileName: string); overload; virtual;
     procedure LoadFromFile(const FileName: string; IgnoreEncoding : Boolean);
     procedure LoadFromFile(const FileName: string; AEncoding: TEncoding); overload; virtual;
@@ -1262,7 +1262,8 @@ type
     procedure Delete(Index: Integer); override;
     procedure Exchange(Index1, Index2: Integer); override;
     function Find(const S: string; Out Index: Integer): Boolean; virtual;
-    function IndexOf(const S: string): Integer; override;
+    function IndexOf(const S: string): Integer; overload; override;
+    function IndexOf(const S: string; aStart: Integer): Integer; overload; override;
     procedure Insert(Index: Integer; const S: string); override;
     procedure Sort; virtual;
     procedure Sort(SortingAlgorithm: PSortingAlgorithm); virtual;
@@ -1319,7 +1320,8 @@ type
     procedure Delete(Index: Integer); override;
     procedure Exchange(Index1, Index2: Integer); override;
     function Find(const S: string; var Index: Integer): Boolean; virtual;
-    function IndexOf(const S: string): Integer; override;
+    function IndexOf(const S: string): Integer; overload; override;
+    function IndexOf(const S: string; aStart: Integer): Integer; overload; override;
     procedure Insert(Index: Integer; const S: string); override;
     procedure Sort; virtual;
     procedure Sort(SortingAlgorithm: PSortingAlgorithm); virtual;
@@ -1631,6 +1633,10 @@ type
     procedure SetCapacity(NewCapacity: PtrInt);
   protected
     function Realloc(var NewCapacity: PtrInt): Pointer; virtual;
+{$ifdef CPU64}
+    { protected, so that a call from outside sees only the public form, as before }
+    procedure SetSize(NewSize: LongInt); override;
+{$endif CPU64}
     property Capacity: PtrInt read FCapacity write SetCapacity;
   public
     destructor Destroy; override;
@@ -2415,7 +2421,7 @@ type
   private
     class var FProcessorCount: LongWord;
   private
-    FHandle: TThreadID;
+    FHandle: TThreadHandle;
     FTerminated: Boolean;
     FFreeOnTerminate: Boolean;
     FFinished: Boolean;
@@ -2548,7 +2554,7 @@ type
     class property ProcessorCount: LongWord read FProcessorCount;
     class property IsSingleProcessor: Boolean read GetIsSingleProcessor;
     property FreeOnTerminate: Boolean read FFreeOnTerminate write FFreeOnTerminate;
-    property Handle: TThreadID read FHandle;
+    property Handle: TThreadHandle read FHandle;
     property ExternalThread: Boolean read FExternalThread;
     property Priority: TThreadPriority read GetPriority write SetPriority;
     property Suspended: Boolean read GetSuspended write SetSuspended;

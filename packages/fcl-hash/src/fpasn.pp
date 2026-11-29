@@ -40,6 +40,7 @@ const
   ASN1_PRINTABLESTRING = $13;
   ASN1_IA5STRING  = $16;
   ASN1_UTCTIME    = $17;
+  ASN1_GENTIME    = $18;
   ASN1_SEQ        = $30;
   ASN1_SETOF      = $31;
   ASN1_IPADDR     = $40;
@@ -94,7 +95,8 @@ procedure ASNWriteBitStrEnd(BitStrBegin: int64; s: TMemoryStream);
 
 // Encodes ASN.1 object to binary form
 procedure ASNObject(const Data: AnsiString; const ASNType: Integer; var Buffer: TBytes);
-// Encodes an MIB OID String to binary form
+// Appends the binary form of the dotted OID Mib to Result. EHashUtil for an invalid OID:
+// an empty or non-numeric arc, fewer than two arcs, a first arc above 2, or a second arc above 39 under first arc 0 or 1.
 procedure MibToId(Mib: AnsiString; var Result: AnsiString);
 // Decodes MIB OID from binary form to String form.
 procedure IdToMib(const Id: AnsiString; var Result: AnsiString); overload;
@@ -131,6 +133,7 @@ begin
                     : Result:='PrintableString';
     ASN1_IA5STRING  : Result:='IA5String';
     ASN1_UTCTIME    : Result:='UTCTIME';
+    ASN1_GENTIME    : Result:='GeneralizedTime';
     ASN1_SEQ        : Result:='Sequence';
     ASN1_SETOF      : Result:='SET';
     ASN1_IPADDR     : Result:='IPAddress';
@@ -245,8 +248,9 @@ end;
 function ASNReadLen(var Buffer: PByte; BufferEnd: PByte): Int32;
 var
   Len: Integer;
+  Size: Int64;
 begin
-  if Buffer>BufferEnd then
+  if Buffer>=BufferEnd then
     raise EHashUtil.Create('20220428135218');
   Result := Buffer^;
   Inc(Buffer);
@@ -255,13 +259,16 @@ begin
   Len := Result and $7F;
   if (Len>4) or (BufferEnd-Buffer < Len) then
     raise EHashUtil.Create('20220428135333');
-  Result := 0;
+  Size := 0;
   while Len > 0 do
   begin
-    Result := Result*256 + Buffer^;
+    Size := Size*256 + Buffer^;
     Inc(Buffer);
     Dec(Len);
   end;
+  if Size > High(Int32) then
+    raise EHashUtil.Create('20261126120000');
+  Result := Size;
 end;
 
 procedure ASNEncodeInt(Value: Int64; var Result: TBytes);
@@ -307,7 +314,7 @@ begin
   repeat
     y := x mod 256;
     x := x div 256;
-    S:=AnsiChar(y);
+    S:=S+AnsiChar(y);
   until x = 0;
   if neg then
     S[Length(S)]:=AnsiChar(Ord(S[Length(S)]) or $80);
@@ -476,46 +483,78 @@ end;
 
 procedure MibToId(Mib: AnsiString; var Result: AnsiString);
 
-  function WalkInt(var S: AnsiString): Integer;
-  var
-    P : Integer;
+var
+  P: Integer;
+
+  // Raise EHashUtil for the OID being converted
+  procedure Invalid;
   begin
-    P:=Pos('.',S);
-    If P=0 then
-      P:=Length(S)+1;
-    Result:=StrToIntDef(Copy(S,1,P-1),0);
-    S:=Copy(S,P+1,Length(S));
+    raise EHashUtil.CreateFmt('Invalid object identifier "%s"', [Mib]);
+  end;
+
+  // Arc at position P, which then points after the arc and its '.'
+  function NextArc: Int64;
+  var
+    Start: Integer;
+  begin
+    Start := P;
+    Result := 0;
+    while (P <= Length(Mib)) and (Mib[P] in ['0'..'9']) do
+    begin
+      Result := Result*10 + Ord(Mib[P]) - Ord('0');
+      if Result > High(Integer) then
+        Invalid;
+      Inc(P);
+    end;
+    if P = Start then
+      Invalid;
+    if P <= Length(Mib) then
+    begin
+      if Mib[P] <> '.' then
+        Invalid;
+      Inc(P);
+      if P > Length(Mib) then
+        Invalid;
+    end;
   end;
 
 var
-  x: Integer;
+  First, Second: Int64;
 begin
-  x := WalkInt(Mib);
-  x := x*40 + WalkInt(Mib);
-  ASNEncodeOID(x, Result);
-  while (Mib<>'') do
-  begin
-    x := WalkInt(Mib);
-    ASNEncodeOID(x, Result);
-  end;
+  P := 1;
+  First := NextArc;
+  if P > Length(Mib) then
+    Invalid;
+  Second := NextArc;
+  if (First > 2) or ((First < 2) and (Second > 39)) then
+    Invalid;
+  ASNEncodeOID(First*40 + Second, Result);
+  while P <= Length(Mib) do
+    ASNEncodeOID(NextArc, Result);
+end;
+
+// First two arcs of an OID from its first encoded number: 40*first+second, where only first arc 2 has a second arc above 39.
+function FirstArcsToMib(aValue: Int64): AnsiString;
+begin
+  if aValue < 80 then
+    Result:=IntToStr(aValue div 40)+'.'+IntToStr(aValue mod 40)
+  else
+    Result:='2.'+IntToStr(aValue-80);
 end;
 
 procedure IdToMib(const Id: AnsiString; var Result: AnsiString);
 var
-  x, y, Index: Integer;
+  x, Index: Integer;
 begin
+  Result:='';
   Index := 1;
   while Index <= Length(ID) do
   begin
     x := ASNDecodeOID(Index, ID);
-    if Index = 2 then
-    begin
-      y := x div 40;
-      x := x mod 40;
-      Result:=IntToStr(y);
-    end;
-    Result:=Result+'.';
-    Result:=Result+IntToStr(x);
+    if Result = '' then
+      Result:=FirstArcsToMib(x)
+    else
+      Result:=Result+'.'+IntToStr(x);
   end;
 end;
 
@@ -662,21 +701,26 @@ begin
         BufToString(S);
         OutputHexa(Output, S);
       end;
-    ASN1_UTCTIME:
-      begin // 180131123456Z -> 2018-01-31 12:34:56
-        AppendStringToBuffer(Output, ' UTCTIME: ');
+    ASN1_UTCTIME, ASN1_GENTIME:
+      begin // 180131123456Z, 20180131123456Z -> 2018-01-31 12:34:56
+        if ASNType = ASN1_UTCTIME then
+          AppendStringToBuffer(Output, ' UTCTIME: ')
+        else
+          AppendStringToBuffer(Output, ' GeneralizedTime: ');
         BufToString(S);
         AppendStringToBuffer(Output, S);
       end;
     ASN1_BITSTR:
       begin
+        if ASNSize < 1 then
+          raise EHashUtil.Create('20261127100000');
         AppendStringToBuffer(Output, ' BITSTR: len='+IntToStr(ASNSize)+' TrailBits='+IntToStr(Ord(Buffer^))+' ');
         Inc(Buffer); // this is the Trailing Length in bits
         Dec(ASNSize);
         OldBuffer:=Buffer;
         BufToString(S);
         OutputHexa(Output, S);
-        if (ASNType = ASN1_BITSTR) and (OldBuffer^ = ASN1_SEQ) then
+        if (ASNType = ASN1_BITSTR) and (ASNSize > 0) and (OldBuffer^ = ASN1_SEQ) then
         begin
           // continue to decode the bitstring as ASN.1 formatted content
           Buffer:=OldBuffer;
@@ -738,11 +782,9 @@ begin
     if x<0 then
       raise EHashUtil.Create('20220427114808');
     if Result='' then
-    begin
-      Result:=IntToStr(x div 40);
-      x := x mod 40;
-    end;
-    Result:=Result+'.'+IntToStr(x);
+      Result:=FirstArcsToMib(x)
+    else
+      Result:=Result+'.'+IntToStr(x);
   end;
 end;
 
@@ -847,6 +889,7 @@ function ASNFetch(var Buffer: PByte; BufferEnd: PByte; out ASNType,
   ASNSize: Int32): Boolean;
 var
   Len: byte;
+  Size: Int64;
 begin
   Result:=false;
   if Buffer>=BufferEnd then exit;
@@ -860,13 +903,16 @@ begin
   Len := ASNSize and $7F;
   if (Len>4) or ((BufferEnd-Buffer)<Len) then
     exit;
-  ASNSize := 0;
+  Size := 0;
   while Len > 0 do
   begin
-    ASNSize := ASNSize*256 + Buffer^;
+    Size := Size*256 + Buffer^;
     Inc(Buffer);
     Dec(Len);
   end;
+  if Size > High(Int32) then
+    exit;
+  ASNSize := Size;
   Result:=true;
 end;
 
@@ -907,7 +953,11 @@ end;
 // Beginning with the @Start position, decode the ASN.1 item of the next element in @Buffer. Type of item is stored in @ASNType
 // @Offset starts at 0
 
-function ASNParseItem(var Buffer: PByte; BufferEnd: PByte; List: TStrings): boolean;
+const
+  // Maximum nesting of bit strings that contain DER
+  ASNMaxBitStringDepth = 32;
+
+function ASNParseItem(var Buffer: PByte; BufferEnd: PByte; List: TStrings; Depth: Integer = 0): boolean;
 
   function BufToString(Len : Integer): AnsiString;
   begin
@@ -922,18 +972,20 @@ var
   n: Integer;
   S,S2: AnsiString;
   y: Int64;
-  OldBuffer: PByte;
+  OldBuffer, ContentEnd: PByte;
 
 begin
   Result:=false;
   if not ASNFetch(Buffer, BufferEnd, ASNType, ASNSize) then
     Exit;
+  if (BufferEnd-Buffer) < ASNSize then
+    Exit;
   if (ASNType and $20) > 0 then
   begin // constructed
     ASNParseAdd(List, '', ASNType, ASNSize);
-    Exit;
+    Exit(True);
   end;
-  if (BufferEnd-Buffer) < ASNSize then
+  if (ASNType = ASN1_BITSTR) and (ASNSize < 1) then
     Exit;
   S:='';
   S2:='';
@@ -957,10 +1009,16 @@ begin
         S2 := BufToString(ASNSize);
         S:=BytesToHexStr(S2);
         ASNParseAdd(List, S, ASNType, ASNSize);
-        if (ASNType = ASN1_BITSTR) and (OldBuffer^ = ASN1_SEQ) then
+        if (ASNType = ASN1_BITSTR) and (ASNSize > 0) and (OldBuffer^ = ASN1_SEQ) then
         begin
-          // continue to decode the bitstring as ASN.1 formatted content
+          // decode the bitstring content as ASN.1, within the bitstring
+          if Depth >= ASNMaxBitStringDepth then
+            Exit;
+          ContentEnd:=Buffer;
           Buffer:=OldBuffer;
+          while (Buffer < ContentEnd) and ASNParseItem(Buffer, ContentEnd, List, Depth+1) do ;
+          if Buffer <> ContentEnd then
+            Exit;
         end;
       end;
     ASN1_UTF8STRING, ASN1_PRINTABLESTRING, ASN1_IA5STRING:
@@ -968,8 +1026,8 @@ begin
         S2 := BufToString(ASNSize);
         ASNParseAdd(List, S2, ASNType, ASNSize);
       end;
-    ASN1_UTCTIME:
-      begin // 180131123456Z -> 2018-01-31 12:34:56
+    ASN1_UTCTIME, ASN1_GENTIME:
+      begin // 180131123456Z, 20180131123456Z -> 2018-01-31 12:34:56
         S2 := BufToString(ASNSize);
         ASNParseAdd(List, S2, ASNType, ASNSize);
       end;
@@ -1003,6 +1061,7 @@ begin
       ASNParseAdd(List, S, ASNType, ASNSize);
     end;
   end;
+  Result:=True;
 end;
 
 procedure ASNDebugList(const Prefix: string; List: TStrings);
@@ -1027,8 +1086,7 @@ begin
   if length(Buffer)=0 then exit;
   P:=@Buffer[0];
   EndP:=P+length(Buffer);
-  while P < EndP do
-    ASNParseItem(p, EndP, List);
+  while (P < EndP) and ASNParseItem(p, EndP, List) do ;
 end;
 
 procedure ASNParse_GetItem(List: TStrings; Index: integer; out ASNType,

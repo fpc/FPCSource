@@ -71,10 +71,14 @@ Type
     // Socket methods
     Function CreateCertificateData : TCertificateData; virtual;
     Function CreateCertGenerator : TX509Certificate; virtual;
+    // Puts a self-signed certificate and key from CertGenerator in CertificateData. The result is cached per process
+    // and reused while the generator settings, including the validity dates, are the same.
     function CreateSelfSignedCertificate: Boolean; virtual;
     // Negotiated ALPN protocol after a completed handshake; '' when nothing negotiated.
     // Provider-neutral default — non-OpenSSL handlers degrade gracefully
     Function GetSelectedALPNProtocol : string; virtual;
+    // Reports sosCanRead without waiting when decrypted data is buffered (BytesAvailable>0); other states come from the socket
+    function Select(aCheck: TSocketStates; TimeOut: Integer): TSocketStates; override;
     Property CertGenerator : TX509Certificate Read FCertGenerator;
     Property SSLActive: Boolean read FSSLActive;
     Property LastSSLErrorString : String Read GetLastSSLErrorString;
@@ -233,15 +237,49 @@ begin
   Raise ESSLSocketError.Create(SErrNoX509Certificate);
 end;
 
+var
+  // Last generated self-signed certificate and key, for the generator settings in GCertCacheKey
+  GCertCacheLock: TRTLCriticalSection;
+  GCertCacheKey: String;
+  GCertCache: TCertAndKey;
+
+
+// Settings of aGenerator that determine the generated certificate
+function CertCacheKey(aGenerator: TX509Certificate): String;
+
+begin
+  Result:=aGenerator.ClassName+'|'+aGenerator.HostName+'|'+aGenerator.Country+'|'+aGenerator.Organization
+          +'|'+IntToStr(aGenerator.KeySize)+'|'+IntToStr(aGenerator.Serial)
+          +'|'+FloatToStr(aGenerator.ValidFrom)+'|'+FloatToStr(aGenerator.ValidTo);
+end;
+
+
 function TSSLSocketHandler.CreateSelfSignedCertificate: Boolean;
 
 Var
   CK:TCertAndKey;
+  lKey: String;
 
 begin
-  CK:=CertGenerator.CreateCertificateAndKey;
-  CertificateData.Certificate.Value:=CK.Certificate;
-  CertificateData.PrivateKey.Value:=CK.PrivateKey;
+  lKey:=CertCacheKey(CertGenerator);
+  EnterCriticalSection(GCertCacheLock);
+  try
+    if (lKey=GCertCacheKey) and (Length(GCertCache.Certificate)<>0) then
+      CK:=GCertCache
+    else
+      begin
+      CK:=CertGenerator.CreateCertificateAndKey;
+      if (Length(CK.Certificate)<>0) and (Length(CK.PrivateKey)<>0) then
+        begin
+        GCertCache:=CK;
+        GCertCacheKey:=lKey;
+        end;
+      end;
+  finally
+    LeaveCriticalSection(GCertCacheLock);
+  end;
+  CertificateData.Certificate.Value:=Copy(CK.Certificate);
+  CertificateData.PrivateKey.Value:=Copy(CK.PrivateKey);
   Result:=(Length(CK.Certificate)<>0) and (Length(CK.PrivateKey)<>0);
 end;
 
@@ -250,6 +288,23 @@ begin
   Result:='';
 end;
 
+function TSSLSocketHandler.Select(aCheck: TSocketStates; TimeOut: Integer): TSocketStates;
 
+begin
+  if (sosCanRead in aCheck) and (BytesAvailable>0) then
+    begin
+    Result:=[sosCanRead];
+    if aCheck-[sosCanRead]<>[] then
+      Result:=Result+inherited Select(aCheck-[sosCanRead],0);
+    end
+  else
+    Result:=inherited Select(aCheck,TimeOut);
+end;
+
+
+initialization
+  InitCriticalSection(GCertCacheLock);
+finalization
+  DoneCriticalSection(GCertCacheLock);
 end.
 

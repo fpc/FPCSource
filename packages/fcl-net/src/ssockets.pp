@@ -42,7 +42,16 @@ uses
   SysUtils, Classes, ctypes, sockets, fpsockets, tuples;
 {$ENDIF FPC_DOTTEDUNITS}
 
+Const
+  // Default TInetServer.HandshakeTimeout in milliseconds
+  DefaultHandshakeTimeout = 10000;
+
 type
+  // How a write to a connection closed by the peer avoids SIGPIPE on Unix:
+  // hspNone: not at all (the default action ends the process),
+  // hspLocal: per socket or per call, without changing the process signal disposition,
+  // hspGlobal: SIGPIPE is ignored for the whole process.
+  THandleSigPipe = (hspNone, hspLocal, hspGlobal);
 
   TSocketErrorType = (
     seHostNotFound,
@@ -88,10 +97,15 @@ type
   TSocketHandler = Class(TObject)
   Private
     FSocket: TSocketStream;
+    class var FHandleSigPipe: THandleSigPipe;
+    class var FSigPipeIgnored: Boolean;
+    class procedure SetHandleSigPipe(aValue: THandleSigPipe); static;
   Protected
     FLastError : integer;
     Procedure SetSocket(const AStream: TSocketStream); virtual;
     Procedure CheckSocket;
+    // Flags for send(): Socket.WriteFlags, with MSG_NOSIGNAL added when HandleSigPipe is hspLocal
+    function SendFlags: Integer;
   Public
     constructor Create; virtual;
     // Called after the connect call succeeded. Returns True to continue, false to close connection.
@@ -113,6 +127,8 @@ type
     Function GetLastErrorDescription : String; virtual;
     Property Socket : TSocketStream Read FSocket;
     Property LastError : Integer Read FLastError;
+    // SIGPIPE handling for all socket handlers; default hspLocal. Set it before creating connections.
+    class property HandleSigPipe : THandleSigPipe Read FHandleSigPipe Write SetHandleSigPipe;
   end;
   TSocketHandlerClass = Class of TSocketHandler;
 
@@ -150,6 +166,8 @@ type
     destructor Destroy; override;
     Class Function Select(Var aRead,aWrite,aExceptions : TSocketStreamArray; aTimeOut: Integer): Boolean; virtual;
     Procedure Close;
+    // Releases a read blocked on another thread: shuts the socket down and, on Windows, cancels the pending receive. Nothing is closed or freed.
+    Procedure WakeBlockedRead;
     function Seek(Offset: Longint; Origin: Word): Longint; override;
     function Select(aCheck : TSocketStates; TimeOut : Integer): TSocketStates;
     Function CanRead(TimeOut : Integer): Boolean; virtual;
@@ -224,6 +242,8 @@ type
     Procedure DoDisconnect(aSocket : TSocketStream); virtual;
     Procedure DoConnect(ASocket : TSocketStream); Virtual;
     function DoConnectQuery(const ASocket:TFPSocket):Boolean;Virtual;
+    // True if aSocket is to be served: accepting and DoConnectQuery agrees; closes aSocket when DoConnectQuery raises
+    function AcceptQuery(const aSocket: TFPSocket): Boolean;
     Procedure Bind; Virtual; Abstract;
     // For backwards compatibility, these call accept and socktostream in case
     // they were overridden and the new calls are not overridden.
@@ -238,7 +258,10 @@ type
 
     Function RunIdleLoop : Boolean;
     function GetConnection: TSocketStream; virtual; abstract;
-    Function HandleAcceptError(E : ESocketError) : TAcceptErrorAction;
+    // Asks OnAcceptSocketError/OnAcceptError what to do with E; aeaRaise while accepting, aeaStop otherwise
+    Function HandleAcceptError(E : ESocketError) : TAcceptErrorAction; overload;
+    // Asks OnAcceptSocketError/OnAcceptError what to do with E; aDefault while accepting, aeaStop otherwise
+    Function HandleAcceptError(E : Exception; aDefault : TAcceptErrorAction) : TAcceptErrorAction; overload;
     Function GetClientSocketHandler(aSocket : TFPSocket) : TSocketHandler; virtual;
     Property Handler : TSocketHandler Read FHandler;
   Public
@@ -285,6 +308,7 @@ type
   TInetServer = Class(TSocketServer)
   private
     FEndPoint: TEndPoint;
+    FHandshakeTimeout: Integer;
     function GetAddr:TAddressUnion;inline;
     function GetHost: string;
   Protected
@@ -302,6 +326,8 @@ type
     Property Port : Word Read FEndPoint.Second;
     Property NetworkAddress : TNetworkAddress Read FEndPoint.First;
     Property Host : string Read GetHost;
+    // Read/write timeout in milliseconds for the handler's Accept (the TLS handshake) of a new connection; 0 for none
+    Property HandshakeTimeout : Integer Read FHandshakeTimeout Write FHandshakeTimeout;
   end;
 
 {$ifdef Unix}
@@ -462,8 +488,58 @@ end;
 { TSocketHandler }
 
 Procedure TSocketHandler.SetSocket(const AStream: TSocketStream);
+{$if declared(SO_NOSIGPIPE)}
+var
+  lOn: cint;
+{$endif}
 begin
   FSocket:=AStream;
+{$if declared(SO_NOSIGPIPE)}
+  if (FHandleSigPipe=hspLocal) and Assigned(AStream) and (AStream.Handle>=0) then
+    begin
+    lOn:=1;
+    fpsetsockopt(AStream.Handle,SOL_SOCKET,SO_NOSIGPIPE,@lOn,SizeOf(lOn));
+    end;
+{$endif}
+end;
+
+
+function TSocketHandler.SendFlags: Integer;
+
+begin
+  Result:=FSocket.FWriteFlags;
+{$if declared(MSG_NOSIGNAL)}
+  if FHandleSigPipe=hspLocal then
+    Result:=Result or MSG_NOSIGNAL;
+{$endif}
+end;
+
+
+class procedure TSocketHandler.SetHandleSigPipe(aValue: THandleSigPipe);
+{$ifdef unix}
+var
+  lOld: SignalHandler;
+{$endif}
+begin
+  if aValue=FHandleSigPipe then
+    Exit;
+{$ifdef unix}
+  if aValue=hspGlobal then
+    begin
+    // Only replace the default action, not a handler installed by the application
+    lOld:=fpSignal(SIGPIPE,SignalHandler(SIG_IGN));
+    if lOld=SignalHandler(SIG_DFL) then
+      FSigPipeIgnored:=True
+    else
+      fpSignal(SIGPIPE,lOld);
+    end
+  else if FSigPipeIgnored then
+    begin
+    fpSignal(SIGPIPE,SignalHandler(SIG_DFL));
+    FSigPipeIgnored:=False;
+    end;
+{$endif}
+  FHandleSigPipe:=aValue;
 end;
 
 Procedure TSocketHandler.CheckSocket;
@@ -630,7 +706,7 @@ Var
   Flags : longint;
 
 begin
-  Flags:=FSocket.FWriteFlags;
+  Flags:=SendFlags;
 {$ifdef unix}
   FLastError:=ESysEINTR;
   While (FlastError=ESysEINTR) do
@@ -819,13 +895,43 @@ end;
 
 procedure TSocketStream.Close;
 begin
+  if FClosed then
+    Exit;
   DoOnClose;
   if FSocketInitialized then
     FHandler.Close; // Ignore the result
   FSocketInitialized:=False;
   FreeAndNil(FHandler);
-  CloseSocket(FSocket);
+  if not SocketInvalid(FSocket.FD) then
+    CloseSocket(FSocket);
+  FSocket.FD:=-1;
   FClosed:=True;
+end;
+
+{$IFDEF Windows}
+type
+  TCancelIoExFunc = function(aHandle: THandle; aOverlapped: Pointer): BOOL; stdcall;
+{$ENDIF}
+
+procedure TSocketStream.WakeBlockedRead;
+
+var
+  lFD: TSocket;
+{$IFDEF Windows}
+  lCancelIoEx: TCancelIoExFunc;
+{$ENDIF}
+
+begin
+  lFD:=FSocket.FD;
+  if SocketInvalid(lFD) then
+    Exit;
+  {$IFDEF FPC_DOTTEDUNITS}System.Net.{$ENDIF}sockets.fpShutdown(lFD,{$IFDEF FPC_DOTTEDUNITS}System.Net.{$ENDIF}sockets.SHUT_RDWR);
+{$IFDEF Windows}
+  // Releases a receive already blocked on another thread
+  lCancelIoEx:=TCancelIoExFunc(GetProcAddress(GetModuleHandle('kernel32.dll'),'CancelIoEx'));
+  if Assigned(lCancelIoEx) then
+    lCancelIoEx(THandle(lFD),Nil);
+{$ENDIF}
 end;
 
 procedure TSocketStream.GetSockOptions;
@@ -1005,8 +1111,12 @@ end;
 destructor TSocketServer.Destroy;
 
 begin
-  RemoveSelfFromConnections;
-  FreeAndNil(FConnections);
+  { FConnections is nil when a descendant constructor raised before inherited Create. }
+  if Assigned(FConnections) then
+    begin
+    RemoveSelfFromConnections;
+    FreeAndNil(FConnections);
+    end;
   Close;
   FreeAndNil(FHandler);
   Inherited;
@@ -1014,25 +1124,35 @@ end;
 
 procedure TSocketServer.Close;
 
+var
+  lSocket: TFPSocket;
+
 begin
-  If not SocketInvalid(FSocket.FD) Then
-    CloseSocket(FSocket);
+  // Self can be freed by the accepting thread as soon as the socket is closed
+  lSocket:=FSocket;
   FSocket.FD:=-1;
+  If not SocketInvalid(lSocket.FD) Then
+    CloseSocket(lSocket);
 end;
 
 procedure TSocketServer.Abort;
-{$if defined(unix) or defined(windows) or defined(hasamiga)}
-{$else}
+{$if not (defined(unix) and not defined(BSD))}
 var
-  ASocket: longint;
+  lSocket: TFPSocket;
 {$endif}
 begin
-{$if defined(unix)}
+{$if defined(unix) and not defined(BSD)}
   fpShutdown(FSocket.FD,SHUT_RDWR);
-{$elseif defined(windows) or defined(hasamiga)}
-  CloseSocket(FSocket);
 {$else}
-  CloseSocket(FSocket);
+  // Self can be freed by the accepting thread as soon as the socket is shut down or closed
+  lSocket:=FSocket;
+  FSocket.FD:=-1;
+  if SocketInvalid(lSocket.FD) then
+    Exit;
+  {$ifdef BSD}
+  fpShutdown(lSocket.FD,SHUT_RDWR);
+  {$endif}
+  CloseSocket(lSocket);
 {$endif}
 end;
 
@@ -1136,16 +1256,32 @@ begin
       exit
     else
       Raise ESocketError.Create(seAcceptFailed,[FSocket.FD,SocketError]);
-  If FAccepting and DoConnectQuery(NewSocket) Then
+  if AcceptQuery(NewSocket) then
     Result:=SocketToStream(NewSocket)
   else
     CloseSocket(NewSocket);
 end;
 
+function TSocketServer.AcceptQuery(const aSocket: TFPSocket): Boolean;
+
+begin
+  try
+    Result:=FAccepting and DoConnectQuery(aSocket);
+  except
+    CloseSocket(aSocket);
+    raise;
+  end;
+end;
+
 function TSocketServer.HandleAcceptError(E: ESocketError): TAcceptErrorAction;
 begin
+  Result:=HandleAcceptError(E,aeaRaise);
+end;
+
+function TSocketServer.HandleAcceptError(E: Exception; aDefault: TAcceptErrorAction): TAcceptErrorAction;
+begin
   if FAccepting then
-    Result:=aeaRaise
+    Result:=aDefault
   else
     Result:=aeaStop;
   if Assigned(FOnAcceptSocketError) then
@@ -1207,6 +1343,13 @@ begin
               aeaStop : FAccepting:=False;
               aeaRaise : Raise;
             end;
+          end;
+        // Raised while serving one client: its socket is already closed, or the stream was handed to OnConnect
+        On E : Exception do
+          Case HandleAcceptError(E,aeaIgnore) of
+            aeaIgnore : ;
+            aeaStop : FAccepting:=False;
+            aeaRaise : Raise;
           end;
        end;
     Until (Stream<>Nil) or (Not NonBlocking);
@@ -1438,7 +1581,7 @@ end;
 
 constructor TInetServer.Create(const aHost: string; const APort: Word; AHandler: TSocketHandler);
 begin
-  Create(AHost, aPort,nil,False);
+  Create(AHost, aPort,AHandler,False);
 end;
 
 constructor TInetServer.Create(const aHost: TNetworkAddress; const APort: Word;
@@ -1447,6 +1590,10 @@ constructor TInetServer.Create(const aHost: TNetworkAddress; const APort: Word;
 Var S : TFPSocket;
 
 begin
+  FSocket.FD:=-1;
+  FHandshakeTimeout:=DefaultHandshakeTimeout;
+  { The destructor frees the handler when the constructor raises. }
+  FHandler:=AHandler;
   case aHost.AddressType of
   atIN4:
     S.SocketType:=stIPv4;
@@ -1484,6 +1631,7 @@ function TInetServer.SocketToStream(const ASocket: TFPSocket): TSocketStream;
 Var
   H : TSocketHandler;
   ok : Boolean;
+  lTimeout : Integer;
   aClass : TServerSocketStreamClass;
 
   procedure ShutDownH;
@@ -1493,7 +1641,12 @@ Var
   end;
 
 begin
-  H:=GetClientSocketHandler(aSocket);
+  try
+    H:=GetClientSocketHandler(aSocket);
+  except
+    CloseSocket(aSocket);
+    raise;
+  end;
   aClass:=DefaultServerSocketClass;
 
   if aClass=Nil then
@@ -1502,7 +1655,12 @@ begin
 
   ok:=false;
   try
+    lTimeout:=Result.IOTimeout;
+    if FHandshakeTimeout>0 then
+      Result.IOTimeout:=FHandshakeTimeout;
     ok:=H.Accept;
+    if ok and (FHandshakeTimeout>0) then
+      Result.IOTimeout:=lTimeout;
   finally
     if not ok then
       ShutDownH;
@@ -1519,8 +1677,9 @@ Var
 begin
   // Is basically the same except that the handle will be overwritten
   Result:=FSocket;
-  naddr.SocketType:=Result.SocketType;
-  naddr.GetAddrAndSize(AddrPtr,addrSize);
+  naddr:=Default(TAddressUnion);
+  addrPtr:=naddr.GetAddr;
+  addrSize:=SizeOf(TAddressUnion);
   Result.FD:=-1;
 {$IFDEF UNIX}
   R:=ESysEINTR;
@@ -1555,6 +1714,9 @@ Constructor TUnixServer.Create(const AFileName : String; AHandler : TSocketHandl
 Var S : TFPSocket;
 
 begin
+  FSocket.FD:=-1;
+  { The destructor frees the handler when the constructor raises. }
+  FHandler:=AHandler;
   FFileName:=AFileName;
   S.Protocol:=spStream;
   s.SocketType:=stUnixSocket;
@@ -1622,7 +1784,7 @@ begin
   NewSocket:=AcceptSocket;
   if SocketInvalid(NewSocket.FD) then
     Raise ESocketError.Create(seAcceptFailed,[FSocket.FD,SocketError]);
-  If FAccepting and DoConnectQuery(NewSocket) Then
+  if AcceptQuery(NewSocket) then
     Result:=SocketToStream(NewSocket)
   else
     CloseSocket(NewSocket);
@@ -1794,10 +1956,10 @@ begin
           not possible (note to self: rework resolve) }
         If Not NameLookup(FEndPoint.First.Address) then
           raise ESocketError.Create(seHostNotFound, [FEndPoint.First.Address]);
+        addr:=Default(TAddressUnion);
         addr.In4Addr.sin_family := AF_INET;
         addr.In4Addr.sin_port := ShortHostToNet(FEndPoint.Second);
         addr.In4Addr.sin_addr.s_addr := HostToNet(HostAddress.s_addr);
-        addr.SocketType:=stIPv4;
       finally
         free;
       end
@@ -1834,7 +1996,10 @@ begin
     begin
     IsError:=Not FHandler.Connect;
     if IsError then
+      begin
       CloseSocket(FSocket);
+      FSocket.FD:=-1;
+      end;
     end;
   If IsError then
     if TimeoutResult=ctrTimeout then
@@ -1885,4 +2050,7 @@ begin
 end;
 
 {$endif}
+
+initialization
+  TSocketHandler.FHandleSigPipe:=hspLocal;
 end.

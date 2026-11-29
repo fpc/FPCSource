@@ -163,6 +163,8 @@ type
             moResetAggregateOnColumn
             );
   TFPReportMemoOptions    = set of TFPReportMemoOption;
+  TFPReportFontEffect     = (feUnderline, feStrikeThrough);
+  TFPReportFontEffects    = set of TFPReportFontEffect;
   TFPReportWordOverflow = (woTruncate, // truncate the word
                            woOverflow, // Allow to overflow
                            woSplit,    // Split word at max char count that fits length.
@@ -274,6 +276,14 @@ const
   cCMperInch = 2.54;
   cMMperCM = 10;
   cEllipsis : UnicodeChar = #$2026; // '…';
+  // Corner radius of a fsRoundedRect frame, in mm
+  cFrameCornerRadius = 2.0;
+  // Distance between the outer and the inner rectangle of a fsDoubleRect frame, in mm
+  cFrameDoubleGap = 1.0;
+  // Width of the shadow at the right and bottom of a fsShadow frame, in mm
+  cFrameShadowWidth = 1.5;
+  // Color of the shadow of a fsShadow frame without frame color
+  cFrameShadowColor = clGray;
   DefaultBandNames : Array[TFPReportBandType] of string
     = ('Unknown','Page Header','Report Title','Column Header', 'Data Header','Group Header','Data','Group Footer',
        'Data Footer','Column Footer','Report Summary','PageFooter','Child');
@@ -287,6 +297,8 @@ type
   TFPReportGetValueNamesEvent = procedure(Sender: TObject; List: TStrings) of object;
   TFPReportGetFieldKindEvent = Procedure(Sender: TObject; aName : String; var AKind : TFPReportFieldKind) of object;
   TFPReportBeforePrintEvent = procedure(Sender: TFPReportElement) of object;
+  // Sets the outline text of a band when the report runs; an empty text means no outline entry
+  TFPReportGetOutlineTextEvent = procedure(Sender: TFPReportCustomBand; var aText: String) of object;
   TFPReportQueryUsePrevValue = function: Boolean of object;
 
 
@@ -349,9 +361,11 @@ type
     FFontName: string;
     FFontSize: integer;
     FFontColor: TFPReportColor;
+    FFontEffects: TFPReportFontEffects;
     procedure   SetFontName(const avalue: string);
     procedure   SetFontSize(const avalue: integer);
     procedure   SetFontColor(const avalue: TFPReportColor);
+    procedure   SetFontEffects(const aValue: TFPReportFontEffects);
     Procedure Changed;
     Property OnChanged : TNotifyEvent Read FOnChanged Write FOnChanged;
   public
@@ -362,6 +376,8 @@ type
     { value is in font Point units }
     property    Size: integer read FFontSize write SetFontSize default 10;
     property    Color: TFPReportColor read FFontColor write SetFontColor default clBlack;
+    // Lines drawn under or through the text
+    property    Effects: TFPReportFontEffects read FFontEffects write SetFontEffects default [];
   end;
 
 
@@ -715,6 +731,7 @@ type
     FOnBeforePrint: TFPReportBeforePrintEvent;
     FStretchMode: TFPReportStretchMode;
     FVisibleExpr: String;
+    FHyperlink: String;
     function GetReport: TFPCustomReport;
     procedure SetFrame(const AValue: TFPReportFrame);
     procedure SetLayout(const AValue: TFPReportLayout);
@@ -774,6 +791,8 @@ type
     property Frame: TFPReportFrame read FFrame write SetFrame;
     property Visible: boolean read FVisible write SetVisible;
     property VisibleExpr: String read FVisibleExpr write SetVisibleExpr;
+    // URL the element links to; [expressions] are expanded when the report runs
+    property Hyperlink: String read FHyperlink write FHyperlink;
   end;
 
 
@@ -970,6 +989,9 @@ type
     FIsOverflowed: Boolean;
     FIsColumnType: Boolean;
     FBandPosition: TFPReportBandPosition;
+    FOutlineText: String;
+    FOutlineLevel: Integer;
+    FOnGetOutlineText: TFPReportGetOutlineTextEvent;
     function    GetParentFont: TFPReportFont;
     procedure HandleFontChange(Sender: TObject);
     procedure ReassignParentFont;
@@ -1002,6 +1024,10 @@ type
     procedure   BeforePrintWithChilds; virtual;
     procedure   MovedToNextPageWithChilds; virtual;
     procedure   AfterPrintWithChilds; virtual;
+    { outline text for the current record: the expanded OutlineText, changed by OnGetOutlineText }
+    function    DoGetOutlineText: String; virtual;
+    { nesting level of the band in the outline, -1 when the band does not start an outline level }
+    function    GetOutlineLevel: Integer; virtual;
     property    Font: TFPReportFont read FFont write SetFont;
     property    UseParentFont: boolean read FUseParentFont write SetUseParentFont;
     { when set to True then band and child bands are kept on the same page (no page break between them) }
@@ -1027,6 +1053,13 @@ type
     property    ParentBand: TFPReportCustomBand read FParentBand;
     property    MainBand: TFPReportCustomBand read FMainBand Write SetMainBand;
     property    Page : TFPReportCustomPage read GetReportPage;
+    // Runtime: outline level of a group header that starts a group, -1 for other bands
+    property    OutlineLevel: Integer read FOutlineLevel;
+  published
+    // Text of the band's entry in a document outline; [expressions] are expanded when the report runs
+    property    OutlineText: String read FOutlineText write FOutlineText;
+    // Called when the report runs, to change the outline text of the band
+    property    OnGetOutlineText: TFPReportGetOutlineTextEvent read FOnGetOutlineText write FOnGetOutlineText;
   end;
   TFPReportCustomBandClass = Class of TFPReportCustomBand;
 
@@ -1250,6 +1283,7 @@ type
     procedure   MovedToNextPageWithChilds; override;
     procedure   AfterPrintWithChilds; override;
     procedure   StoreRTBands(pBands: TBandList);
+    function    GetOutlineLevel: Integer; override;
     { This property defines the hierarchy of nested groups. For the top most group, this property will be nil. }
     property    ParentGroupHeader: TFPReportCustomGroupHeaderBand read FParentGroupHeader write SetGroupHeader;
     { Indicates related GroupFooter band. This will automatically be set by the GroupFooter. }
@@ -2458,7 +2492,7 @@ resourcestring
   SErrUnknownElementName = 'Unknown element name : %s';
   SErrUnknownElementClass = 'Unknown element class : %s';
   SErrResetGroupMissing = 'ResetType is rtGroup but no ResetGroup specified';
-  SErrEmptyResetValue = 'ResetType is specified, but no ResetExpression is provided';
+  SErrEmptyResetValue = 'Variable "%s": ResetType is specified, but no ResetExpression is provided';
   SErrExprVariableAggregateOnWrongLevel= 'ExprVariable has Aggregate but not on highest level: %s';
   SErrAggregateWithoutDataName = 'ExprVariable has Aggregate but cannot determine data source: %s';
 
@@ -2731,6 +2765,70 @@ begin
     end;
   end;
 end;
+
+// Convert a comma-separated list of font effect names to a set
+function StringToFontEffects(const aValue: string): TFPReportFontEffects;
+
+var
+  lList: TStrings;
+  lIndex, lOrd: integer;
+
+begin
+  Result := [];
+  lList := TStringList.Create;
+  try
+    lList.Delimiter := ',';
+    lList.DelimitedText := aValue;
+    for lIndex := 0 to lList.Count - 1 do
+      begin
+      lOrd := GetEnumValue(TypeInfo(TFPReportFontEffect), lList[lIndex]);
+      if lOrd >= 0 then
+        Include(Result, TFPReportFontEffect(lOrd));
+      end;
+  finally
+    lList.Free;
+  end;
+end;
+
+
+// Convert a set of font effects to a comma-separated list of names
+function FontEffectsToString(const aValue: TFPReportFontEffects): String;
+
+var
+  lEffect: TFPReportFontEffect;
+
+begin
+  Result := '';
+  for lEffect in aValue do
+    begin
+    if Result <> '' then
+      Result := Result + ',';
+    Result := Result + GetEnumName(TypeInfo(TFPReportFontEffect), Ord(lEffect));
+    end;
+end;
+
+
+// Write the font properties
+procedure WriteReportFont(aWriter: TFPReportStreamer; aFont: TFPReportFont);
+
+begin
+  aWriter.WriteString('FontName', aFont.Name);
+  aWriter.WriteInteger('FontSize', aFont.Size);
+  aWriter.WriteQWord('FontColor', aFont.Color);
+  aWriter.WriteString('FontEffects', FontEffectsToString(aFont.Effects));
+end;
+
+
+// Read the font properties, keeping the current values as default
+procedure ReadReportFont(aReader: TFPReportStreamer; aFont: TFPReportFont);
+
+begin
+  aFont.Name := aReader.ReadString('FontName', aFont.Name);
+  aFont.Size := aReader.ReadInteger('FontSize', aFont.Size);
+  aFont.Color := QWordToReportColor(aReader.ReadQWord('FontColor', aFont.Color));
+  aFont.Effects := StringToFontEffects(aReader.ReadString('FontEffects', FontEffectsToString(aFont.Effects)));
+end;
+
 
 function FPReportStreamToMIMEEncodeString(const AStream: TStream): string;
 var
@@ -3324,6 +3422,8 @@ begin
     if (FDataName='') then
       raise EReportError.CreateFmt(SErrAggregateWithoutDataName, [FExpressionNode.AsString]);
     FExpressionNode.InitAggregate;
+    if (FResetType<>rtNone) and (ResetValueExpression='') then
+      raise EReportError.CreateFmt(SErrEmptyResetValue, [Name]);
     end
   else
     begin
@@ -5010,11 +5110,7 @@ begin
 
   AWriter.WriteBoolean('UseParentFont', UseParentFont);
   if not UseParentFont then
-  begin
-    AWriter.WriteString('FontName', Font.Name);
-    AWriter.WriteInteger('FontSize', Font.Size);
-    AWriter.WriteQWord('FontColor', Font.Color);
-  end;
+    WriteReportFont(AWriter, Font);
 
   AWriter.WriteFloat('LineSpacing', LineSpacing);
   AWriter.WriteQWord('LinkColor', LinkColor);
@@ -5240,11 +5336,7 @@ begin
   FCullThreshold := AReader.ReadInteger('CullThreshold', CullThreshold);
   UseParentFont := AReader.ReadBoolean('UseParentFont', UseParentFont);
   if not UseParentFont then
-    begin
-    Font.Name := AReader.ReadString('FontName', Font.Name);
-    Font.Size := AReader.ReadInteger('FontSize', Font.Size);
-    Font.Color := QWordToReportColor(AReader.ReadQWord('FontColor', Font.Color));
-    end
+    ReadReportFont(AReader, Font)
   else
     ReAssignParentFont;
   FLineSpacing := AReader.ReadFloat('LineSpacing', LineSpacing);
@@ -6128,6 +6220,22 @@ begin
     for i := 0 to pBands.Count-1 do
       FRTBands.Add(pBands[i]);
 end;
+
+function TFPReportCustomGroupHeaderBand.GetOutlineLevel: Integer;
+
+var
+  lGrp: TFPReportCustomGroupHeaderBand;
+
+begin
+  Result:=0;
+  lGrp:=ParentGroupHeader;
+  while Assigned(lGrp) do
+    begin
+    Inc(Result);
+    lGrp:=lGrp.ParentGroupHeader;
+    end;
+end;
+
 
 function TFPReportCustomGroupHeaderBand.NeedsOverflowWithFirstDataBand(
   pIsLastColumn: Boolean): Boolean;
@@ -7132,6 +7240,8 @@ begin
     Result:=TFPReportElementClass(Self.ClassType).Create(aRTParent);
     Result.Assign(self);
     Result.CreateRTLayout;
+    if FHyperlink<>'' then
+      Result.FHyperlink:=ExpandMacro(FHyperlink,False);
     end;
 end;
 
@@ -7257,7 +7367,8 @@ function TFPReportElement.Equals(AElement: TFPReportElement): boolean;
 begin
   Result := (AElement = Self) or ((AElement.ClassType = AElement.ClassType) and
     (AElement.Frame.Equals(Self.Frame)) and (AElement.Layout.Equals(Self.Layout))
-    and (AElement.Visible = Self.Visible) and (AElement.VisibleExpr = Self.VisibleExpr));
+    and (AElement.Visible = Self.Visible) and (AElement.VisibleExpr = Self.VisibleExpr)
+    and (AElement.Hyperlink = Self.Hyperlink));
 end;
 
 procedure TFPReportElement.WriteElement(AWriter: TFPReportStreamer; AOriginal: TFPReportElement);
@@ -7295,6 +7406,7 @@ begin
   end;
   AWriter.WriteBoolean('Visible', FVisible);
   AWriter.WriteString('VisibleExpr', FVisibleExpr);
+  AWriter.WriteString('Hyperlink', FHyperlink);
   AWriter.WriteString('StretchMode', StretchModeToString(StretchMode));
   DoWriteLocalProperties(AWriter, AOriginal);
 end;
@@ -7326,6 +7438,7 @@ begin
   end;
   FVisible := AReader.ReadBoolean('Visible', Visible);
   FVisibleExpr := AReader.ReadString('VisibleExpr', FVisibleExpr);
+  FHyperlink := AReader.ReadString('Hyperlink', FHyperlink);
   FStretchMode := StringToStretchMode(AReader.ReadString('StretchMode', 'smDontStretch'));
   // TODO: implement reading OnBeforePrint information
 end;
@@ -7344,6 +7457,7 @@ begin
     //FParent := E.Parent; // this is nonsense (e.g. in Destroy we need then parent used in Create)
     Visible := E.Visible;
     VisibleExpr := E.VisibleExpr;
+    Hyperlink := E.Hyperlink;
     StretchMode := E.StretchMode;
     OnBeforePrint := E.OnBeforePrint;
   end;
@@ -7854,9 +7968,7 @@ begin
   Pagesize.PaperName := AReader.ReadString('PageSize.PaperName', 'A4');
   Pagesize.Width := AReader.ReadFloat('PageSize.Width', 210);
   Pagesize.Height := AReader.ReadFloat('PageSize.Height', 297);
-  Font.Name := AReader.ReadString('FontName', Font.Name);
-  Font.Size := AReader.ReadInteger('FontSize', Font.Size);
-  Font.Color := QWordToReportColor(AReader.ReadQWord('FontColor', Font.Color));
+  ReadReportFont(AReader, Font);
   FDataName:=AReader.ReadString('Data','');
   if FDataName<>'' then
     RestoreDataFromNames;
@@ -7995,9 +8107,7 @@ begin
   AWriter.WriteString('PageSize.PaperName', PageSize.PaperName);
   AWriter.WriteFloat('PageSize.Width', PageSize.Width);
   AWriter.WriteFloat('PageSize.Height', PageSize.Height);
-  AWriter.WriteString('FontName', Font.Name);
-  AWriter.WriteInteger('FontSize', Font.Size);
-  AWriter.WriteQWord('FontColor', Font.Color);
+  WriteReportFont(AWriter, Font);
   if Assigned(FData) then
     AWriter.WriteString('Data',FData.Name);
   AWriter.PushElement('Margins');
@@ -9429,6 +9539,9 @@ begin
   lBand := TFPReportBandClass(ClassType).Create(aRTParent);
   lBand.Assign(self);
   lBand.CreateRTLayout;
+  if FHyperlink<>'' then
+    lBand.FHyperlink:=ExpandMacro(FHyperlink,False);
+  lBand.FOutlineText:='';
   Result := lBand;
   PrepareObjects(lBand);
 end;
@@ -9463,6 +9576,8 @@ begin
     FBandPosition := E.BandPosition;
     Font.Assign(E.Font);
     UseParentFont := E.UseParentFont;
+    FOutlineText := E.OutlineText;
+    FOnGetOutlineText := E.OnGetOutlineText;
   end;
 end;
 
@@ -9527,11 +9642,7 @@ begin
   AWriter.WriteBoolean('UseParentFont', UseParentFont);
   AWriter.WriteString('BandPosition', BandPositionToString(FBandPosition));
   if not UseParentFont then
-  begin
-    AWriter.WriteString('FontName', Font.Name);
-    AWriter.WriteInteger('FontSize', Font.Size);
-    AWriter.WriteQWord('FontColor', Font.Color);
-  end;
+    WriteReportFont(AWriter, Font);
 end;
 
 procedure TFPReportCustomBand.BeginRuntimeProcessing;
@@ -9564,6 +9675,25 @@ begin
   // Do nothing
 end;
 
+function TFPReportCustomBand.DoGetOutlineText: String;
+
+begin
+  if FOutlineText<>'' then
+    Result:=ExpandMacro(FOutlineText,False)
+  else
+    Result:='';
+  if Assigned(FOnGetOutlineText) then
+    FOnGetOutlineText(Self,Result);
+end;
+
+
+function TFPReportCustomBand.GetOutlineLevel: Integer;
+
+begin
+  Result:=-1;
+end;
+
+
 procedure TFPReportCustomBand.AfterPrintWithChilds;
 var
   i: integer;
@@ -9593,6 +9723,7 @@ begin
   FUseParentFont := True;
   FKeepTogetherWithChildren := True;
   FBandPosition := bpNormal;
+  FOutlineLevel := -1;
   FFont:=TFPReportFont.Create;
   FFont.OnChanged:=@HandleFontChange;
   ReassignParentFont;
@@ -9619,6 +9750,7 @@ begin
     AWriter.WriteString('Data', GetData.Name);
   AWriter.WriteString('VisibleOnPage', VisibleOnPageToString(FVisibleOnPage));
   AWriter.WriteBoolean('KeepTogetherWithChildren', FKeepTogetherWithChildren);
+  AWriter.WriteString('OutlineText', FOutlineText);
 end;
 
 procedure TFPReportCustomBand.ReadElement(AReader: TFPReportStreamer);
@@ -9634,13 +9766,10 @@ begin
   FVisibleOnPage := StringToVisibleOnPage(AReader.ReadString('VisibleOnPage', 'vpAll'));
   FKeepTogetherWithChildren := AReader.ReadBoolean('KeepTogetherWithChildren', FKeepTogetherWithChildren);
   FBandPosition := StringToBandPosition(AReader.ReadString('BandPosition', 'bpNormal'));
+  FOutlineText := AReader.ReadString('OutlineText', FOutlineText);
   UseParentFont := AReader.ReadBoolean('UseParentFont', UseParentFont);
   if not UseParentFont then
-    begin
-    Font.Name := AReader.ReadString('FontName', Font.Name);
-    Font.Size := AReader.ReadInteger('FontSize', Font.Size);
-    Font.Color := QWordToReportColor(AReader.ReadQWord('FontColor', Font.Color));
-    end
+    ReadReportFont(AReader, Font)
   else
     ReAssignParentFont;
   S:=AReader.ReadString('Data','');
@@ -10508,6 +10637,12 @@ begin
   Changed;
 end;
 
+procedure TFPReportFont.SetFontEffects(const aValue: TFPReportFontEffects);
+begin
+  FFontEffects := aValue;
+  Changed;
+end;
+
 procedure TFPReportFont.Changed;
 begin
   If Assigned(FOnChanged) then
@@ -10532,6 +10667,7 @@ begin
     FFontName := o.Name;
     FFontSize := o.Size;
     FFontColor := o.Color;
+    FFontEffects := o.Effects;
     Changed;
     end
   else
@@ -11407,6 +11543,11 @@ begin
       Result.RTLayout.Top := FLastYPos;
     if aBand.FIsColumnType then
       Result.RTLayout.Left := FLastXPos;
+    if not Report.FRTInRepeatedGroupHeader then
+    begin
+      Result.FOutlineText := aBand.DoGetOutlineText;
+      Result.FOutlineLevel := aBand.GetOutlineLevel;
+    end;
   end
   else
   begin

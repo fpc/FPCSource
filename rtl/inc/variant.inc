@@ -386,7 +386,7 @@ operator :=(const source : variant) dest : smallint;{$ifdef SYSTEMINLINE}inline;
 
 operator :=(const source : variant) dest : dword;{$ifdef SYSTEMINLINE}inline;{$endif}
   begin
-    dest:=variantmanager.vartoint(source);
+    dest:=dword(variantmanager.vartoint64(source));
   end;
 
 
@@ -489,6 +489,15 @@ var
 begin
   VariantManager.VarToWStr(temp,Source);
   dest:=UTF8Encode(temp);
+end;
+
+
+operator :=(const source : variant) dest : RawByteString;{$ifdef SYSTEMINLINE}inline;{$endif}
+var
+  temp : AnsiString;
+begin
+  VariantManager.vartolstr(temp,source);
+  dest:=temp;
 end;
 
 
@@ -753,7 +762,7 @@ operator :=(const source : olevariant) dest : smallint;{$ifdef SYSTEMINLINE}inli
 
 operator :=(const source : olevariant) dest : dword;{$ifdef SYSTEMINLINE}inline;{$endif}
   begin
-    dest:=variantmanager.vartoint(variant(tvardata(source)));
+    dest:=dword(variantmanager.vartoint64(variant(tvardata(source))));
   end;
 
 
@@ -765,13 +774,13 @@ operator :=(const source : olevariant) dest : longint;{$ifdef SYSTEMINLINE}inlin
 
 operator :=(const source : olevariant) dest : qword;{$ifdef SYSTEMINLINE}inline;{$endif}
   begin
-    dest:=variantmanager.vartoint64(variant(tvardata(source)));
+    dest:=variantmanager.vartoword64(variant(tvardata(source)));
   end;
 
 
 operator :=(const source : olevariant) dest : int64;{$ifdef SYSTEMINLINE}inline;{$endif}
   begin
-    dest:=variantmanager.vartoword64(variant(tvardata(source)));
+    dest:=variantmanager.vartoint64(variant(tvardata(source)));
   end;
 
 

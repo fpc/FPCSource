@@ -13288,6 +13288,33 @@ var
     JSBaseType:=JSBaseTypeData.JSBaseType;
   end;
 
+  function CanLeaveIntRange(Expr: TPasExpr; Signed: boolean): boolean;
+  // true if Expr is an operator whose result can be outside the range of its
+  // integer type at run time, e.g. aByte+aByte, aByte shl 24 or aShortInt shr 1
+  begin
+    Result:=false;
+    if Expr is TBinaryExpr then
+      case Expr.OpCode of
+      eopAdd,eopSubtract,eopMultiply,eopPower,eopShl:
+        Result:=true;
+      eopShr:
+        // shr of a negative value gives a big positive one
+        Result:=Signed
+             or CanLeaveIntRange(TBinaryExpr(Expr).left,Signed)
+             or CanLeaveIntRange(TBinaryExpr(Expr).right,Signed);
+      eopDiv,eopMod,eopAnd,eopOr,eopXor:
+        Result:=CanLeaveIntRange(TBinaryExpr(Expr).left,Signed)
+             or CanLeaveIntRange(TBinaryExpr(Expr).right,Signed);
+      end
+    else if Expr is TUnaryExpr then
+      case Expr.OpCode of
+      eopSubtract,eopNot:
+        Result:=true;
+      eopAdd:
+        Result:=CanLeaveIntRange(TUnaryExpr(Expr).Operand,Signed);
+      end;
+  end;
+
 var
   NotEqual: TJSEqualityExpressionNE;
   CondExpr: TJSConditionalExpression;
@@ -13316,6 +13343,12 @@ begin
     FromTypeEl:=ElTypeResolved.LoTypeEl;
     end;
   to_bt:=ToBaseTypeData.BaseType;
+  if (to_bt in [btByte,btShortInt,btWord,btSmallInt,btLongWord,btLongint])
+      and (from_bt in [btByte,btShortInt,btWord,btSmallInt,btLongWord,btLongint])
+      and CanLeaveIntRange(Param,from_bt in [btShortInt,btSmallInt,btLongint]) then
+    // e.g. byte(aByte+aByte): the sum is not cut to a byte at run time, so
+    // the type cast must do it, whatever the type of the expression
+    from_bt:=btIntDouble;
   if from_bt=to_bt then
     begin
     Result:=ConvertExpression(Param,AContext);
@@ -27430,6 +27463,7 @@ var
   ArgTypeEl, ExprTypeEl: TPasType;
   Call: TJSCallExpression;
   aResolver: TPas2JSResolver;
+  ArrLit: TJSArrayLiteral;
 begin
   Result:=nil;
   if TargetArg=nil then
@@ -27489,9 +27523,17 @@ begin
           Result:=TJSArrayLiteral(CreateElement(TJSArrayLiteral,El));
         exit;
         end
+      else if (not (ExprResolved.BaseType in btAllChars))
+          and aResolver.IsOpenArraySingleValue(ArgResolved,ExprResolved,El) then
+        begin
+        // pass a single value to an open array -> [value]
+        ArrLit:=TJSArrayLiteral(CreateElement(TJSArrayLiteral,El));
+        Result:=ArrLit;
+        ArrLit.Elements.AddElement.Expr:=CreateArrayEl(El,AContext);
+        end
       else if ExprResolved.BaseType in btAllStringAndChars then
         begin
-        // pass string to an array
+        // pass string or char to an array of char
         Result:=ConvertExpression(El,AContext);
         Result:=CreateDotSplit(El,Result);
         end

@@ -44,6 +44,11 @@ type
     procedure TestUpdateServerIndexDefs;
     Procedure TestKeepOpenOnCommit;
     Procedure TestKeepOpenOnCommitPacketRecords;
+    Procedure TestKeepOpenOnCommitNewQuery;
+    // A prepared query opened again after a commit uses the new parameter value
+    Procedure TestPreparedOpenAfterCommit;
+    // A prepared statement executed again after a commit is part of the new transaction
+    Procedure TestPreparedExecAfterCommit;
     Procedure TestCheckSettingsOnlyWhenInactive;
     Procedure TestAutoApplyUpdatesPost;
     Procedure TestAutoApplyUpdatesDelete;
@@ -66,6 +71,16 @@ type
     Procedure TestWideStringParam;
     procedure TestChangeSQLCloseUnprepare;
     procedure TestChangeSQLCloseUnprepareDisabled;
+    procedure TestAutoGenerateValueReturning;
+    procedure TestAutoGenerateValueRefreshSelect;
+    procedure TestExecuteServerPrepared;
+    procedure TestTextResultFormat;
+    // PostgreSQL array columns as array fields: element definitions, values, nulls, updates (bug 26737)
+    procedure TestArrayFieldPostgreSQL;
+    // PostgreSQL arrays of boolean, date, timestamp, numeric and text elements, read and written back
+    procedure TestArrayFieldPostgreSQLTypes;
+    // Firebird array columns as array fields: element definitions, a two-dimensional array, writing and reading
+    procedure TestArrayFieldFirebird;
   end;
 
   { TTestTSQLConnection }
@@ -84,10 +99,14 @@ type
     procedure TestUseExplicitTransaction;
     procedure TestExplicitConnect;
     procedure TestGetStatementInfo;
+    // DDL action, object kind, object name and keywords of DDL statements (issue 37144)
+    procedure TestGetStatementInfoDDL;
     procedure TestGetNextValue;
     procedure TestGetAsSQLTextWideString;
     Procedure TestCommitUnprepares;
     Procedure TestRollBackUnprepares;
+    // A transaction committed while another transaction of the connection has an open query (issue 33873)
+    procedure TestSecondTransactionCommits;
   end;
 
   { TTestTSQLScript }
@@ -100,6 +119,9 @@ type
   end;
 
 implementation
+
+uses
+  pqconnection, variants;
 
 type
   { Access to the protected TSQLConnection.GetAsSQLText }
@@ -167,9 +189,13 @@ begin
     // embedded quote in table name
     if SQLServerType in [ssMySQL] then
       name3 := '`FPdev``2`'
+    else if SQLServerType=ssOracle then
+      // Oracle does not accept a double quote inside a quoted identifier
+      name3 := ''
     else
       name3 := Connection.FieldNameQuoteChars[0]+'FPdev""2'+Connection.FieldNameQuoteChars[1];
-    ExecuteDirect('create table '+name3+' (Id3 integer not null, constraint PK_FPDEV23 primary key(Id3))');
+    if name3<>'' then
+      ExecuteDirect('create table '+name3+' (Id3 integer not null, constraint PK_FPDEV23 primary key(Id3))');
     CommitDDL;
   end;
 
@@ -187,19 +213,23 @@ begin
     CheckTrue(CompareText('ID2', Q.ServerIndexDefs[0].Fields)=0, '2.2'+Q.ServerIndexDefs[0].Fields);
     CheckTrue(Q.ServerIndexDefs[0].Options=[ixPrimary,ixUnique], '2.3');
 
-    Q.SQL.Text:='select * from '+name3;
-    Q.Prepare;
-    Q.ServerIndexDefs.Update;
-    CheckEquals(1, Q.ServerIndexDefs.Count, '3.1');
-    CheckTrue(CompareText('ID3', Q.ServerIndexDefs[0].Fields)=0, '3.2');
-    CheckTrue(Q.ServerIndexDefs[0].Options=[ixPrimary,ixUnique], '3.3');
+    if name3<>'' then
+      begin
+      Q.SQL.Text:='select * from '+name3;
+      Q.Prepare;
+      Q.ServerIndexDefs.Update;
+      CheckEquals(1, Q.ServerIndexDefs.Count, '3.1');
+      CheckTrue(CompareText('ID3', Q.ServerIndexDefs[0].Fields)=0, '3.2');
+      CheckTrue(Q.ServerIndexDefs[0].Options=[ixPrimary,ixUnique], '3.3');
+      end;
   finally
     Q.UnPrepare;
     with SQLDBConnector do
     begin
       ExecuteDirect('DROP TABLE '+name1);
       ExecuteDirect('DROP TABLE '+name2);
-      ExecuteDirect('DROP TABLE '+name3);
+      if name3<>'' then
+        ExecuteDirect('DROP TABLE '+name3);
       CommitDDL;
     end;
   end;
@@ -257,6 +287,105 @@ begin
     AssertException('Cannot set PacketRecords when sqoKeepOpenOnCommit is active',EDatabaseError,@TrySetPacketRecords);
     end;
 end;
+
+procedure TTestTSQLQuery.TestKeepOpenOnCommitNewQuery;
+
+var
+  lQuery: TSQLQuery;
+  I: Integer;
+
+begin
+  with SQLDBConnector do
+    begin
+    ExecuteDirect('create table FPDEV2 (id integer not null, a varchar(10), constraint PK_FPDEV2 primary key(id))');
+    Transaction.Commit;
+    for I:=1 to 20 do
+      ExecuteDirect(Format('INSERT INTO FPDEV2 values (%d,''%.6d'')',[i,i]));
+    Transaction.Commit;
+    end;
+  lQuery:=TSQLQuery.Create(Nil);
+  try
+    lQuery.DataBase:=SQLDBConnector.Connection;
+    lQuery.Transaction:=SQLDBConnector.Transaction;
+    lQuery.SQL.Text:='select * from FPDEV2';
+    lQuery.Options:=[sqoKeepOpenOnCommit];
+    lQuery.Open;
+    AssertEquals('Got all records',20,lQuery.RecordCount);
+    lQuery.SQLTransaction.Commit;
+    AssertTrue('Still open after transaction',lQuery.Active);
+    AssertTrue('Can modify after transaction',lQuery.CanModify);
+    lQuery.Locate('id',20,[]);
+    lQuery.Edit;
+    lQuery.FieldByName('a').AsString:='abc';
+    lQuery.Post;
+    lQuery.ApplyUpdates;
+    lQuery.SQLTransaction.Commit;
+    lQuery.Close;
+    lQuery.SQL.Text:='select a from FPDEV2 where id=20';
+    lQuery.Open;
+    AssertEquals('Modified value in database','abc',lQuery.Fields[0].AsString);
+    lQuery.Close;
+  finally
+    lQuery.Free;
+  end;
+end;
+
+procedure TTestTSQLQuery.TestPreparedOpenAfterCommit;
+
+var
+  I: Integer;
+
+begin
+  with SQLDBConnector do
+    begin
+    ExecuteDirect('create table FPDEV2 (id integer not null, a varchar(10), constraint PK_FPDEV2 primary key(id))');
+    Transaction.Commit;
+    for I:=1 to 3 do
+      ExecuteDirect(Format('INSERT INTO FPDEV2 values (%d,''%.6d'')',[i,i]));
+    Transaction.Commit;
+    end;
+  FMyQ:=SQLDBConnector.Query;
+  FMyQ.SQL.Text:='select a from FPDEV2 where id=:id';
+  FMyQ.Prepare;
+  FMyQ.Params[0].AsInteger:=1;
+  FMyQ.Open;
+  AssertEquals('Value before commit','000001',FMyQ.Fields[0].AsString);
+  FMyQ.Close;
+  FMyQ.SQLTransaction.Commit;
+  FMyQ.Params[0].AsInteger:=2;
+  FMyQ.Open;
+  AssertEquals('Value after commit','000002',FMyQ.Fields[0].AsString);
+  FMyQ.Close;
+end;
+
+
+procedure TTestTSQLQuery.TestPreparedExecAfterCommit;
+
+begin
+  with SQLDBConnector do
+    begin
+    ExecuteDirect('create table FPDEV2 (id integer not null, a varchar(10), constraint PK_FPDEV2 primary key(id))');
+    Transaction.Commit;
+    end;
+  FMyQ:=SQLDBConnector.Query;
+  FMyQ.SQL.Text:='insert into FPDEV2 (id,a) values (:id,''x'')';
+  FMyQ.Prepare;
+  FMyQ.Params[0].AsInteger:=1;
+  FMyQ.ExecSQL;
+  FMyQ.SQLTransaction.Commit;
+  FMyQ.Params[0].AsInteger:=2;
+  FMyQ.ExecSQL;
+  FMyQ.SQLTransaction.Rollback;
+  FMyQ.SQL.Text:='select count(*) from FPDEV2 where id=1';
+  FMyQ.Open;
+  AssertEquals('Row inserted before the commit is kept',1,FMyQ.Fields[0].AsInteger);
+  FMyQ.Close;
+  FMyQ.SQL.Text:='select count(*) from FPDEV2 where id=2';
+  FMyQ.Open;
+  AssertEquals('Row inserted after the commit is removed by the rollback',0,FMyQ.Fields[0].AsInteger);
+  FMyQ.Close;
+end;
+
 
 procedure TTestTSQLQuery.TrySetQueryOptions;
 begin
@@ -926,6 +1055,363 @@ begin
     end;
 end;
 
+procedure TTestTSQLQuery.TestAutoGenerateValueReturning;
+
+var
+  lIDType: string;
+
+begin
+  if not (sqSupportReturning in SQLDBConnector.Connection.ConnOptions) then
+    Ignore(STestNotApplicable);
+  case SQLServerType of
+    ssFirebird:
+      lIDType:='integer generated by default as identity';
+    ssPostgreSQL:
+      lIDType:='serial';
+  else
+    Ignore(STestNotApplicable);
+  end;
+  SQLDBConnector.ExecuteDirect('create table FPDEV2 (id '+lIDType+' primary key, a varchar(10) default ''abcde'', f varchar(5))');
+  SQLDBConnector.CommitDDL;
+  FMyQ:=SQLDBConnector.Query;
+  FMyQ.SQL.Text:='select * from FPDEV2';
+  FMyQ.Open;
+  FMyQ.FieldByName('id').AutoGenerateValue:=arAutoInc;
+  FMyQ.FieldByName('a').AutoGenerateValue:=arDefault;
+  FMyQ.Append;
+  FMyQ.FieldByName('f').AsString:='x';
+  FMyQ.Post;
+  AssertTrue('id is null before ApplyUpdates',FMyQ.FieldByName('id').IsNull);
+  FMyQ.ApplyUpdates;
+  AssertFalse('arAutoInc field id is set after ApplyUpdates',FMyQ.FieldByName('id').IsNull);
+  AssertTrue('arAutoInc field id is positive',FMyQ.FieldByName('id').AsInteger>0);
+  AssertEquals('arDefault field a has the column default','abcde',FMyQ.FieldByName('a').AsString);
+end;
+
+procedure TTestTSQLQuery.TestAutoGenerateValueRefreshSelect;
+
+begin
+  SQLDBConnector.ExecuteDirect('create table FPDEV2 (id integer not null, a varchar(10) default ''abcde'', f varchar(5), constraint PK_FPDEV2 primary key(id))');
+  SQLDBConnector.CommitDDL;
+  FMyQ:=SQLDBConnector.Query;
+  FMyQ.Options:=FMyQ.Options+[sqoRefreshUsingSelect];
+  FMyQ.SQL.Text:='select * from FPDEV2';
+  FMyQ.Open;
+  with FMyQ.FieldByName('id') do
+    ProviderFlags:=ProviderFlags+[pfInKey];
+  FMyQ.FieldByName('a').AutoGenerateValue:=arDefault;
+  FMyQ.Append;
+  FMyQ.FieldByName('id').AsInteger:=1;
+  FMyQ.FieldByName('f').AsString:='x';
+  FMyQ.Post;
+  AssertTrue('a is null before ApplyUpdates',FMyQ.FieldByName('a').IsNull);
+  FMyQ.ApplyUpdates;
+  AssertEquals('arDefault field a has the column default after the refresh select','abcde',FMyQ.FieldByName('a').AsString);
+end;
+
+procedure TTestTSQLQuery.TestExecuteServerPrepared;
+
+begin
+  if SQLServerType<>ssPostgreSQL then
+    Ignore(STestNotApplicable);
+  FMyQ:=SQLDBConnector.Query;
+  FMyQ.SQL.Text:='prepare fpdevstmt as select 1::int4 as i, 2.5::float8 as f, date ''2021-05-15'' as d, ''abc''::varchar(10) as s';
+  FMyQ.ExecSQL;
+  try
+    FMyQ.SQL.Text:='execute fpdevstmt';
+    FMyQ.Open;
+    AssertEquals('Record count',1,FMyQ.RecordCount);
+    AssertEquals('int4 field',1,FMyQ.FieldByName('i').AsInteger);
+    AssertEquals('float8 field',2.5,FMyQ.FieldByName('f').AsFloat,0);
+    AssertEquals('date field',EncodeDate(2021,5,15),FMyQ.FieldByName('d').AsDateTime);
+    AssertEquals('varchar field','abc',FMyQ.FieldByName('s').AsString);
+    FMyQ.Close;
+  finally
+    FMyQ.SQL.Text:='deallocate fpdevstmt';
+    FMyQ.ExecSQL;
+  end;
+end;
+
+procedure TTestTSQLQuery.TestTextResultFormat;
+
+var
+  lRaised : Boolean;
+
+begin
+  if SQLServerType<>ssPostgreSQL then
+    Ignore(STestNotApplicable);
+  FMyQ:=SQLDBConnector.Query;
+  FMyQ.SQL.Text:='values (''abc''::varchar(10))';
+  FMyQ.Open;
+  AssertEquals('Text format varchar field','abc',FMyQ.Fields[0].AsString);
+  FMyQ.Close;
+  FMyQ.SQL.Text:='values (1::int4)';
+  lRaised:=False;
+  try
+    FMyQ.Open;
+  except
+    on E : EDatabaseError do
+      lRaised:=True;
+  end;
+  AssertTrue('Text format int4 field raises EDatabaseError',lRaised);
+end;
+
+
+procedure TTestTSQLQuery.TestArrayFieldPostgreSQL;
+
+var
+  lInts, lNames, lVals : TArrayField;
+  lRaised : Boolean;
+
+begin
+  if SQLServerType<>ssPostgreSQL then
+    Ignore(STestNotApplicable);
+  with SQLDBConnector do
+    begin
+    ExecuteDirect('create table FPDEV2 (id integer not null, ints integer[], names varchar(10)[], vals float8[], '+
+                  'constraint PK_FPDEV2 primary key(id))');
+    Transaction.Commit;
+    ExecuteDirect('insert into FPDEV2 values (1, ''{1,2,3}'', ''{"a","b,c",NULL}'', ''{1.5}'')');
+    ExecuteDirect('insert into FPDEV2 values (2, ''{}'', NULL, NULL)');
+    Transaction.Commit;
+    end;
+  (SQLDBConnector.Connection as TPQConnection).ArraySize:=4;
+  try
+    FMyQ:=SQLDBConnector.Query;
+    FMyQ.SQL.Text:='select * from FPDEV2 order by id';
+    FMyQ.Open;
+    AssertTrue('Field class of an integer[] column',FMyQ.FieldByName('ints') is TArrayField);
+    lInts:=TArrayField(FMyQ.FieldByName('ints'));
+    lNames:=FMyQ.FieldByName('names') as TArrayField;
+    lVals:=FMyQ.FieldByName('vals') as TArrayField;
+    AssertEquals('Elements of an array field',4,lInts.FieldCount);
+    AssertTrue('Element type of integer[]',FMyQ.FieldDefs.Find('ints').ChildDefs[0].DataType=ftInteger);
+    AssertTrue('Element type of varchar(10)[]',FMyQ.FieldDefs.Find('names').ChildDefs[0].DataType=ftString);
+    AssertEquals('Element size of varchar(10)[]',10,FMyQ.FieldDefs.Find('names').ChildDefs[0].Size);
+    AssertTrue('Element type of float8[]',FMyQ.FieldDefs.Find('vals').ChildDefs[0].DataType=ftFloat);
+
+    AssertEquals('ints[0] of record 1',1,lInts.Fields[0].AsInteger);
+    AssertEquals('ints[2] of record 1',3,lInts.Fields[2].AsInteger);
+    AssertTrue('ints[3] of record 1 is null',lInts.Fields[3].IsNull);
+    AssertEquals('names[1] of record 1','b,c',lNames.Fields[1].AsString);
+    AssertTrue('names[2] of record 1 is null',lNames.Fields[2].IsNull);
+    AssertEquals('vals[0] of record 1',1.5,lVals.Fields[0].AsFloat,0);
+    FMyQ.Next;
+    AssertTrue('Empty array of record 2 is null',lInts.IsNull);
+    AssertTrue('Null array of record 2 is null',lNames.IsNull);
+
+    FMyQ.First;
+    FMyQ.Edit;
+    lInts.Value:=VarArrayOf([7,Null,9]);
+    lNames.Fields[1].AsString:='x"y\z';
+    FMyQ.Post;
+    FMyQ.Append;
+    FMyQ.FieldByName('id').AsInteger:=3;
+    lInts.FieldValues[1]:=42;
+    lVals.FieldValues[0]:=2.25;
+    FMyQ.Post;
+    FMyQ.ApplyUpdates;
+    SQLDBConnector.Transaction.Commit;
+
+    FMyQ.SQL.Text:='select * from FPDEV2 order by id';
+    FMyQ.Open;
+    lInts:=FMyQ.FieldByName('ints') as TArrayField;
+    lNames:=FMyQ.FieldByName('names') as TArrayField;
+    lVals:=FMyQ.FieldByName('vals') as TArrayField;
+    AssertEquals('ints[0] after update',7,lInts.Fields[0].AsInteger);
+    AssertTrue('ints[1] after update is null',lInts.Fields[1].IsNull);
+    AssertEquals('ints[2] after update',9,lInts.Fields[2].AsInteger);
+    AssertEquals('names[1] after update','x"y\z',lNames.Fields[1].AsString);
+    AssertEquals('names[0] after update','a',lNames.Fields[0].AsString);
+    FMyQ.Last;
+    AssertEquals('ints[1] of the inserted record',42,lInts.Fields[1].AsInteger);
+    AssertTrue('ints[0] of the inserted record is null',lInts.Fields[0].IsNull);
+    AssertEquals('vals[0] of the inserted record',2.25,lVals.Fields[0].AsFloat,0);
+    FMyQ.Close;
+
+    FMyQ.SQL.Text:='select ints[2] as second, array_length(ints,1) as len from FPDEV2 where id=3';
+    FMyQ.Open;
+    AssertEquals('Second element in the database',42,FMyQ.FieldByName('second').AsInteger);
+    AssertEquals('Array length in the database',2,FMyQ.FieldByName('len').AsInteger);
+    FMyQ.Close;
+
+    SQLDBConnector.ExecuteDirect('insert into FPDEV2 (id, ints) values (4, ''{1,2,3,4,5}'')');
+    FMyQ.SQL.Text:='select * from FPDEV2 where id=4';
+    lRaised:=False;
+    try
+      FMyQ.Open;
+      FMyQ.First;
+    except
+      on EDatabaseError do
+        lRaised:=True;
+    end;
+    AssertTrue('An array with more elements than ArraySize raises EDatabaseError',lRaised);
+  finally
+    (SQLDBConnector.Connection as TPQConnection).ArraySize:=10;
+  end;
+end;
+
+
+procedure TTestTSQLQuery.TestArrayFieldFirebird;
+
+var
+  lInts, lNames, lVals, lDates, lAmounts, lGrid : TArrayField;
+  i : Integer;
+
+  procedure GetFields;
+  begin
+    lInts:=FMyQ.FieldByName('ints') as TArrayField;
+    lNames:=FMyQ.FieldByName('names') as TArrayField;
+    lVals:=FMyQ.FieldByName('vals') as TArrayField;
+    lDates:=FMyQ.FieldByName('dates') as TArrayField;
+    lAmounts:=FMyQ.FieldByName('amounts') as TArrayField;
+    lGrid:=FMyQ.FieldByName('grid') as TArrayField;
+  end;
+
+begin
+  if SQLServerType<>ssFirebird then
+    Ignore(STestNotApplicable);
+  with SQLDBConnector do
+    begin
+    ExecuteDirect('create table FPDEV2 (id integer not null, ints integer[3], names varchar(10)[3], '+
+                  'vals double precision[2], dates date[2], amounts numeric(10,2)[2], grid integer[2,3], '+
+                  'constraint PK_FPDEV2 primary key(id))');
+    Transaction.Commit;
+    ExecuteDirect('insert into FPDEV2 (id) values (1)');
+    Transaction.Commit;
+    end;
+  FMyQ:=SQLDBConnector.Query;
+  FMyQ.SQL.Text:='select * from FPDEV2';
+  FMyQ.Open;
+  GetFields;
+  AssertEquals('Elements of integer[3]',3,lInts.FieldCount);
+  AssertEquals('Elements of integer[2,3]',6,lGrid.FieldCount);
+  AssertTrue('Element type of integer[3]',FMyQ.FieldDefs.Find('ints').ChildDefs[0].DataType=ftInteger);
+  AssertTrue('Element type of varchar(10)[3]',FMyQ.FieldDefs.Find('names').ChildDefs[0].DataType=ftString);
+  AssertEquals('Element size of varchar(10)[3]',10,FMyQ.FieldDefs.Find('names').ChildDefs[0].Size);
+  AssertTrue('Element type of double precision[2]',FMyQ.FieldDefs.Find('vals').ChildDefs[0].DataType=ftFloat);
+  AssertTrue('Element type of date[2]',FMyQ.FieldDefs.Find('dates').ChildDefs[0].DataType=ftDate);
+  AssertTrue('Element type of numeric(10,2)[2]',FMyQ.FieldDefs.Find('amounts').ChildDefs[0].DataType=ftBCD);
+  AssertTrue('Null array',lInts.IsNull);
+
+  FMyQ.Edit;
+  lInts.Value:=VarArrayOf([1,2,3]);
+  lNames.Value:=VarArrayOf(['a','bc','def']);
+  lVals.FieldValues[1]:=2.5;
+  lDates.FieldValues[0]:=EncodeDate(2026,11,15);
+  lAmounts.FieldValues[1]:=12.34;
+  for i:=0 to 5 do
+    lGrid.FieldValues[i]:=10+i;
+  FMyQ.Post;
+  FMyQ.ApplyUpdates;
+  SQLDBConnector.Transaction.Commit;
+
+  FMyQ.SQL.Text:='select ints[2] as i2, names[3] as n3, grid[2,3] as g23, grid[1,2] as g12, amounts[2] as a2 from FPDEV2';
+  FMyQ.Open;
+  AssertEquals('ints[2] in the database',2,FMyQ.FieldByName('i2').AsInteger);
+  AssertEquals('names[3] in the database','def',FMyQ.FieldByName('n3').AsString);
+  AssertEquals('grid[2,3] in the database',15,FMyQ.FieldByName('g23').AsInteger);
+  AssertEquals('grid[1,2] in the database',11,FMyQ.FieldByName('g12').AsInteger);
+  AssertEquals('amounts[2] in the database',12.34,FMyQ.FieldByName('a2').AsFloat,1e-9);
+  FMyQ.Close;
+
+  FMyQ.SQL.Text:='select * from FPDEV2';
+  FMyQ.Open;
+  GetFields;
+  AssertEquals('ints[0]',1,lInts.Fields[0].AsInteger);
+  AssertEquals('ints[2]',3,lInts.Fields[2].AsInteger);
+  AssertEquals('names[1]','bc',lNames.Fields[1].AsString);
+  AssertEquals('names[2]','def',lNames.Fields[2].AsString);
+  AssertEquals('vals[1]',2.5,lVals.Fields[1].AsFloat,0);
+  AssertEquals('vals[0], not written, holds 0',0,lVals.Fields[0].AsFloat,0);
+  AssertEquals('dates[0]',EncodeDate(2026,11,15),lDates.Fields[0].AsDateTime,0);
+  AssertEquals('amounts[1]',12.34,lAmounts.Fields[1].AsFloat,1e-9);
+  AssertEquals('grid element 5',15,lGrid.Fields[5].AsInteger);
+  AssertEquals('grid element 1',11,lGrid.Fields[1].AsInteger);
+
+  FMyQ.Edit;
+  lInts.Fields[1].AsInteger:=20;
+  FMyQ.Post;
+  FMyQ.ApplyUpdates;
+  SQLDBConnector.Transaction.Commit;
+  FMyQ.Open;
+  GetFields;
+  AssertEquals('ints[1] after update',20,lInts.Fields[1].AsInteger);
+  AssertEquals('ints[2] after update',3,lInts.Fields[2].AsInteger);
+  AssertEquals('names[2] after update of another array','def',lNames.Fields[2].AsString);
+  FMyQ.Close;
+end;
+
+
+procedure TTestTSQLQuery.TestArrayFieldPostgreSQLTypes;
+
+var
+  lFlags, lDates, lStamps, lAmounts, lTexts : TArrayField;
+  cText : UTF8String;
+
+  procedure GetFields;
+  begin
+    lFlags:=FMyQ.FieldByName('flags') as TArrayField;
+    lDates:=FMyQ.FieldByName('dates') as TArrayField;
+    lStamps:=FMyQ.FieldByName('stamps') as TArrayField;
+    lAmounts:=FMyQ.FieldByName('amounts') as TArrayField;
+    lTexts:=FMyQ.FieldByName('texts') as TArrayField;
+  end;
+
+begin
+  if SQLServerType<>ssPostgreSQL then
+    Ignore(STestNotApplicable);
+  cText:=UTF8Encode(UnicodeString('caf')+WideChar($E9)+UnicodeString(' "{1}"'));
+  with SQLDBConnector do
+    begin
+    ExecuteDirect('create table FPDEV2 (id integer not null, flags boolean[], dates date[], stamps timestamp[], '+
+                  'amounts numeric(10,2)[], texts text[], note varchar(20), constraint PK_FPDEV2 primary key(id))');
+    Transaction.Commit;
+    ExecuteDirect('insert into FPDEV2 values (1, ''{t,f}'', ''{2026-11-15,1999-12-31}'', '+
+                  '''{"2026-11-15 13:14:15.5"}'', ''{12.34,-5.6}'', ''{"one","two words"}'')');
+    Transaction.Commit;
+    end;
+  FMyQ:=SQLDBConnector.Query;
+  FMyQ.SQL.Text:='select * from FPDEV2';
+  FMyQ.Open;
+  GetFields;
+  AssertTrue('Element type of boolean[]',FMyQ.FieldDefs.Find('flags').ChildDefs[0].DataType=ftBoolean);
+  AssertTrue('Element type of date[]',FMyQ.FieldDefs.Find('dates').ChildDefs[0].DataType=ftDate);
+  AssertTrue('Element type of text[]',FMyQ.FieldDefs.Find('texts').ChildDefs[0].DataType=ftString);
+  AssertTrue('flags[0]',lFlags.Fields[0].AsBoolean);
+  AssertFalse('flags[1]',lFlags.Fields[1].AsBoolean);
+  AssertEquals('dates[0]',EncodeDate(2026,11,15),lDates.Fields[0].AsDateTime,0);
+  AssertEquals('dates[1]',EncodeDate(1999,12,31),lDates.Fields[1].AsDateTime,0);
+  AssertEquals('stamps[0]',EncodeDate(2026,11,15)+EncodeTime(13,14,15,500),lStamps.Fields[0].AsDateTime,1e-9);
+  AssertEquals('amounts[0]',12.34,lAmounts.Fields[0].AsFloat,1e-9);
+  AssertEquals('amounts[1]',-5.6,lAmounts.Fields[1].AsFloat,1e-9);
+  AssertEquals('texts[1]','two words',lTexts.Fields[1].AsString);
+
+  FMyQ.Edit;
+  lFlags.Value:=VarArrayOf([False,True,True]);
+  lDates.Fields[0].AsDateTime:=EncodeDate(2000,2,29);
+  lStamps.Fields[0].AsDateTime:=EncodeDate(2001,1,2)+EncodeTime(3,4,5,0);
+  lAmounts.Fields[1].AsFloat:=7.25;
+  lTexts.Fields[0].AsUTF8String:=cText;
+  FMyQ.FieldByName('note').AsUTF8String:=cText;
+  FMyQ.Post;
+  FMyQ.ApplyUpdates;
+  SQLDBConnector.Transaction.Commit;
+
+  FMyQ.Open;
+  GetFields;
+  AssertFalse('flags[0] after update',lFlags.Fields[0].AsBoolean);
+  AssertTrue('flags[2] after update',lFlags.Fields[2].AsBoolean);
+  AssertEquals('dates[0] after update',EncodeDate(2000,2,29),lDates.Fields[0].AsDateTime,0);
+  AssertEquals('dates[1] after update',EncodeDate(1999,12,31),lDates.Fields[1].AsDateTime,0);
+  AssertEquals('stamps[0] after update',EncodeDate(2001,1,2)+EncodeTime(3,4,5,0),lStamps.Fields[0].AsDateTime,1e-9);
+  AssertEquals('amounts[1] after update',7.25,lAmounts.Fields[1].AsFloat,1e-9);
+  AssertEquals('note after update',cText,FMyQ.FieldByName('note').AsUTF8String);
+  AssertEquals('texts[0] after update',cText,lTexts.Fields[0].AsUTF8String);
+  AssertEquals('texts[1] after update','two words',lTexts.Fields[1].AsString);
+  FMyQ.Close;
+end;
+
 
 { TTestTSQLConnection }
 
@@ -1083,6 +1569,63 @@ begin
   end;
 end;
 
+procedure TTestTSQLConnection.TestSecondTransactionCommits;
+
+var
+  lQ1, lQ3: TSQLQuery;
+  lT2, lT3: TSQLTransaction;
+
+begin
+  if not (SQLServerType in [ssMSSQL, ssPostgreSQL, ssFirebird, ssInterbase]) then
+    Ignore(STestNotApplicable);
+  with SQLDBConnector do
+    begin
+    ExecuteDirect('create table FPDEV2 (id integer not null, val integer, constraint PK_FPDEV2 primary key(id))');
+    CommitDDL;
+    ExecuteDirect('insert into FPDEV2 values (1, 0)');
+    Transaction.Commit;
+    end;
+  lQ1:=Nil;
+  lQ3:=Nil;
+  lT2:=Nil;
+  lT3:=Nil;
+  try
+    lQ1:=TSQLQuery.Create(Nil);
+    lQ1.DataBase:=SQLDBConnector.Connection;
+    lQ1.Transaction:=SQLDBConnector.Transaction;
+    lQ1.SQL.Text:='select * from FPDEV2';
+    lQ1.Open;
+    AssertEquals('Value read in transaction 1', 0, lQ1.FieldByName('val').AsInteger);
+
+    lT2:=TSQLTransaction.Create(Nil);
+    lT2.DataBase:=SQLDBConnector.Connection;
+    lT2.StartTransaction;
+    if SQLServerType=ssMSSQL then
+      SQLDBConnector.Connection.ExecuteDirect('SET LOCK_TIMEOUT 5000', lT2);
+    SQLDBConnector.Connection.ExecuteDirect('update FPDEV2 set val=42 where id=1', lT2);
+    lT2.Commit;
+    AssertTrue('Transaction 1 still active', SQLDBConnector.Transaction.Active);
+    lQ1.Close;
+    SQLDBConnector.Transaction.Rollback;
+
+    lT3:=TSQLTransaction.Create(Nil);
+    lT3.DataBase:=SQLDBConnector.Connection;
+    lQ3:=TSQLQuery.Create(Nil);
+    lQ3.DataBase:=SQLDBConnector.Connection;
+    lQ3.Transaction:=lT3;
+    lQ3.SQL.Text:='select val from FPDEV2 where id=1';
+    lQ3.Open;
+    AssertEquals('Update of transaction 2 survives the rollback of transaction 1', 42, lQ3.Fields[0].AsInteger);
+    lQ3.Close;
+    lT3.Commit;
+  finally
+    lQ1.Free;
+    lQ3.Free;
+    lT2.Free;
+    lT3.Free;
+  end;
+end;
+
 procedure TTestTSQLConnection.TestUseExplicitTransaction;
 begin
   SQLDBConnector.Transaction.Active:=False;
@@ -1130,6 +1673,48 @@ begin
   StmtInfo := SQLDBConnector.Connection.GetStatementInfo('SELECT * FROM dbo.fn1(1)');
   AssertEquals('TableName', '', StmtInfo.TableName);
   AssertEquals('Updateable', False, StmtInfo.Updateable);
+end;
+
+procedure TTestTSQLConnection.TestGetStatementInfoDDL;
+
+  procedure CheckDDL(const aSQL: string; aType: TStatementType; aAction: TDDLAction;
+    aObject: TDDLObject; const aName, aKeywords: string);
+
+  var
+    lInfo: TSQLStatementInfo;
+
+  begin
+    lInfo := SQLDBConnector.Connection.GetStatementInfo(aSQL);
+    AssertEquals(aSQL+': StatementType', Ord(aType), Ord(lInfo.StatementType));
+    AssertEquals(aSQL+': DDLAction', Ord(aAction), Ord(lInfo.DDLAction));
+    AssertEquals(aSQL+': DDLObject', Ord(aObject), Ord(lInfo.DDLObject));
+    AssertEquals(aSQL+': DDLObjectName', aName, lInfo.DDLObjectName);
+    AssertEquals(aSQL+': DDLKeywords', aKeywords, lInfo.DDLKeywords);
+  end;
+
+begin
+  CheckDDL('CREATE TABLE tab1 (id INT)', stDDL, daCreate, doTable, 'tab1', 'CREATE TABLE');
+  CheckDDL('create table tab1(id int)', stDDL, daCreate, doTable, 'tab1', 'CREATE TABLE');
+  CheckDDL('ALTER TABLE tab1 ADD col2 INT', stDDL, daAlter, doTable, 'tab1', 'ALTER TABLE');
+  CheckDDL('DROP VIEW v1', stDDL, daDrop, doView, 'v1', 'DROP VIEW');
+  CheckDDL('DROP TABLE IF EXISTS tab1', stDDL, daDrop, doTable, 'tab1', 'DROP TABLE IF EXISTS');
+  CheckDDL('CREATE UNIQUE INDEX idx1 ON tab1 (id)', stDDL, daCreate, doIndex, 'idx1', 'CREATE UNIQUE INDEX');
+  CheckDDL('CREATE OR ALTER PROCEDURE p1 AS BEGIN END', stDDL, daCreate, doProcedure, 'p1', 'CREATE OR ALTER PROCEDURE');
+  CheckDDL('CREATE OR REPLACE VIEW v1 AS SELECT 1', stDDL, daCreate, doView, 'v1', 'CREATE OR REPLACE VIEW');
+  CheckDDL('CREATE GLOBAL TEMPORARY TABLE tmp1 (id INT)', stDDL, daCreate, doTable, 'tmp1', 'CREATE GLOBAL TEMPORARY TABLE');
+  CheckDDL('RECREATE TABLE tab1 (id INT)', stDDL, daRecreate, doTable, 'tab1', 'RECREATE TABLE');
+  CheckDDL('CREATE GENERATOR gen1', stDDL, daCreate, doSequence, 'gen1', 'CREATE GENERATOR');
+  CheckDDL('CREATE SHADOW 1 ''/tmp/shadow.fdb''', stDDL, daCreate, doOther, '1', 'CREATE SHADOW');
+  CheckDDL('CREATE TABLE dbo.tab1 (id INT)', stDDL, daCreate, doTable, 'dbo.tab1', 'CREATE TABLE');
+  CheckDDL('CREATE TABLE "my schema"."my table" (id INT)', stDDL, daCreate, doTable, '"my schema"."my table"', 'CREATE TABLE');
+  CheckDDL('DROP TABLE "tab1"', stDDL, daDrop, doTable, '"tab1"', 'DROP TABLE');
+  CheckDDL('/* comment */ DROP /* comment */ TABLE tab1', stDDL, daDrop, doTable, 'tab1', 'DROP TABLE');
+  CheckDDL('TRUNCATE TABLE tab1', stDDL, daOther, doNone, '', 'TRUNCATE');
+  CheckDDL('GRANT SELECT ON tab1 TO PUBLIC', stDDL, daOther, doNone, '', 'GRANT');
+  CheckDDL('REVOKE SELECT ON tab1 FROM PUBLIC', stDDL, daOther, doNone, '', 'REVOKE');
+  CheckDDL('COMMENT ON TABLE tab1 IS ''x''', stDDL, daOther, doNone, '', 'COMMENT');
+  CheckDDL('SELECT * FROM tab1', stSelect, daNone, doNone, '', '');
+  CheckDDL('INSERT INTO tab1 VALUES (1)', stInsert, daNone, doNone, '', '');
 end;
 
 procedure TTestTSQLConnection.TestGetAsSQLTextWideString;

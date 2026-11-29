@@ -373,7 +373,7 @@ begin
 {$endif}
   { the -8 stems from the fact that the adress is supposed to be a value from a sub-routine
     call stored into register %i7 to which +8 is added upon return }
-  Fpsigaction:=do_syscall(syscall_nr_rt_sigaction,TSysParam(sig),TSysParam(new_action),TSysParam(old_action),TSysParam(ptruint(@Fprt_sigreturn_stub)-8),TSysParam(8));
+  Fpsigaction:=do_syscall(syscall_nr_rt_sigaction,TSysParam(sig),TSysParam(new_action),TSysParam(old_action),TSysParam(ptruint(@Fprt_sigreturn_stub)-8),TSysParam(KERNEL_SIGSET_SIZE));
 {$else not (defined(cpusparc) or defined(cpusparc64))}
 {$ifdef NEED_USER_TRAMPOLINE}
   if new_action <> nil then
@@ -393,11 +393,7 @@ begin
 {$endif}
   Fpsigaction:=do_syscall(syscall_nr_rt_sigaction,TSysParam(sig),
                           TSysParam(new_action),TSysParam(old_action),
-  {$ifdef cpumips}
-                          TSysParam(16{should be wordsinsigset})
-  {$else not cpumips}
-                          TSysParam(8)
-  {$endif not cpumips}
+                          TSysParam(KERNEL_SIGSET_SIZE)
                           );
 {$endif cpusparc}
 end;
@@ -710,13 +706,7 @@ function FPSigProcMask(how:cint;nset : psigset;oset : psigset):cint; [public, al
 
 begin
   FPsigprocmask:=do_syscall(syscall_nr_rt_sigprocmask,TSysParam(how),
-		                    TSysParam(nset),TSysParam(oset),
-{$ifdef CPUMIPS}
-							TSysParam(16)
-{$else not CPUMIPS}
-							TSysParam(8)
-{$endif not CPUMIPS}
-					);
+		                    TSysParam(nset),TSysParam(oset),TSysParam(KERNEL_SIGSET_SIZE));
 end;
 
 Function FpNanoSleep(req : ptimespec;rem : ptimespec):cint; [public, alias : 'FPC_SYSC_NANOSLEEP'];

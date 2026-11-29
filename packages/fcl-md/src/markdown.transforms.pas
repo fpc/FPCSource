@@ -42,6 +42,17 @@ type
     procedure Apply(aDocument : TMarkdownDocument); override;
   end;
 
+  { TTaskListTransform }
+
+  // Turns list items whose text starts with [ ], [x] or [X] into task list items.
+  TTaskListTransform = class(TMarkdownTransform)
+  private
+    procedure CheckItem(aItem : TMarkdownListItemBlock);
+    procedure Walk(aBlock : TMarkdownBlock);
+  public
+    procedure Apply(aDocument : TMarkdownDocument); override;
+  end;
+
   { TCaptionTransform }
 
   // Merges Table: paragraphs into the adjacent table and turns single-image paragraphs into figures.
@@ -121,7 +132,7 @@ end;
 function TAlertTransform.GetAlertType(aQuote: TMarkdownBlock; out aType: TAlertType): Boolean;
 
 var
-  lText : String;
+  lText : TMarkdownString;
   P : Integer;
   lType : TAlertType;
 
@@ -149,7 +160,7 @@ function TAlertTransform.ConvertQuote(aParent: TMarkdownContainerBlock; aQuote: 
 var
   lPar : TMarkdownBlock;
   lText : TMarkdownTextBlock;
-  lRest : String;
+  lRest : TMarkdownString;
   P : Integer;
 
 begin
@@ -200,6 +211,52 @@ begin
     Walk(aDocument);
 end;
 
+{ TTaskListTransform }
+
+procedure TTaskListTransform.CheckItem(aItem: TMarkdownListItemBlock);
+
+var
+  lText : TMarkdownTextBlock;
+  S : TMarkdownString;
+
+begin
+  if (aItem.ChildCount=0) or not IsPlainParagraph(aItem.Children[0]) then
+    Exit;
+  lText:=TMarkdownTextBlock(aItem.Children[0].Children[0]);
+  S:=TrimLeft(lText.Text);
+  if (Length(S)<5) or (S[1]<>'[') or not (S[2] in [' ','x','X']) or (S[3]<>']') or not (S[4] in [' ',#9,#10]) then
+    Exit;
+  if S[2]=' ' then
+    aItem.TaskState:=tisUnchecked
+  else
+    aItem.TaskState:=tisChecked;
+  S:=TrimLeft(Copy(S,5,Length(S)-4));
+  lText.Text:=S;
+  lText.Nodes.Free;
+  lText.Nodes:=Parser.ParseInlineText(S,lText.Line);
+end;
+
+
+procedure TTaskListTransform.Walk(aBlock: TMarkdownBlock);
+
+var
+  I : Integer;
+
+begin
+  if aBlock is TMarkdownListItemBlock then
+    CheckItem(TMarkdownListItemBlock(aBlock));
+  for I:=0 to aBlock.ChildCount-1 do
+    Walk(aBlock.Children[I]);
+end;
+
+
+procedure TTaskListTransform.Apply(aDocument: TMarkdownDocument);
+
+begin
+  if mdoTaskLists in Parser.Options then
+    Walk(aDocument);
+end;
+
 { TCaptionTransform }
 
 function TCaptionTransform.IsCaptionParagraph(aBlock: TMarkdownBlock): Boolean;
@@ -215,7 +272,7 @@ procedure TCaptionTransform.CaptionTable(aParent: TMarkdownContainerBlock; aTabl
 var
   lIdx,lCapIdx,lTableEnd : Integer;
   lPar : TMarkdownBlock;
-  lText,lSpec : String;
+  lText,lSpec : TMarkdownString;
 
   function LastLine(aBlock : TMarkdownBlock) : Integer;
   begin
@@ -260,7 +317,7 @@ function TCaptionTransform.MakeFigure(aParent: TMarkdownContainerBlock; aPar: TM
 var
   lTextBlock : TMarkdownTextBlock;
   lImage,lNode : TMarkdownTextNode;
-  lTrail,lSpec,lAlt,lRaw : String;
+  lTrail,lSpec,lAlt,lRaw : TMarkdownString;
   I,lImgIdx,lDepth : Integer;
   lFigure : TMarkdownFigureBlock;
 
@@ -382,7 +439,7 @@ procedure TFootnoteTransform.ResolveNodes(aNodes: TMarkdownTextNodeList);
 
 var
   lNode : TMarkdownTextNode;
-  lLabel : String;
+  lLabel : TMarkdownString;
   lDef : TMarkdownFootnoteBlock;
   lIdx : Integer;
 
@@ -397,7 +454,7 @@ begin
       lDef:=FDocument.FindFootnoteDef(lLabel);
       if lDef=Nil then
         begin
-        Parser.DoMessageFmt(mlError,lNode.Pos.line,SErrUndefinedFootnote,[lLabel]);
+        Parser.DoMessageFmt(mlError,lNode.Pos.line,SErrUndefinedFootnote,[MarkdownToString(lLabel)]);
         lNode.Kind:=nkText;
         lNode.SetNodeText('[^'+lLabel+']');
         lNode.Attrs.Clear;
@@ -410,12 +467,12 @@ begin
           lDef.Number:=FCount;
           FDocument.Footnotes.Add(lDef);
           end;
-        lIdx:=FRefCounts.IndexOf(lDef.FootnoteLabel);
+        lIdx:=FRefCounts.IndexOf(MarkdownToString(lDef.FootnoteLabel));
         if lIdx<0 then
-          lIdx:=FRefCounts.AddObject(lDef.FootnoteLabel,TObject(PtrInt(0)));
+          lIdx:=FRefCounts.AddObject(MarkdownToString(lDef.FootnoteLabel),TObject(PtrInt(0)));
         FRefCounts.Objects[lIdx]:=TObject(PtrInt(FRefCounts.Objects[lIdx])+1);
-        lNode.Attrs.Add('number',IntToStr(lDef.Number));
-        lNode.Attrs.Add('refindex',IntToStr(PtrInt(FRefCounts.Objects[lIdx])));
+        lNode.Attrs.Add('number',IntToMarkdown(lDef.Number));
+        lNode.Attrs.Add('refindex',IntToMarkdown(PtrInt(FRefCounts.Objects[lIdx])));
         end;
       end;
     if lNode.HasChildren then
@@ -435,7 +492,9 @@ begin
   else if aBlock is TMarkdownTableBlock then
     ResolveNodes(TMarkdownTableBlock(aBlock).Caption)
   else if aBlock is TMarkdownFigureBlock then
-    ResolveNodes(TMarkdownFigureBlock(aBlock).Caption);
+    ResolveNodes(TMarkdownFigureBlock(aBlock).Caption)
+  else if aBlock is TMarkdownDirectiveBlock then
+    ResolveNodes(TMarkdownDirectiveBlock(aBlock).LabelNodes);
   for I:=0 to aBlock.ChildCount-1 do
     Walk(aBlock.Children[I]);
 end;
@@ -448,7 +507,7 @@ var
 
 begin
   if (aBlock is TMarkdownFootnoteBlock) and (TMarkdownFootnoteBlock(aBlock).Number=0) then
-    Parser.DoMessageFmt(mlWarning,aBlock.Line,SWarnUnusedFootnote,[TMarkdownFootnoteBlock(aBlock).FootnoteLabel]);
+    Parser.DoMessageFmt(mlWarning,aBlock.Line,SWarnUnusedFootnote,[MarkdownToString(TMarkdownFootnoteBlock(aBlock).FootnoteLabel)]);
   for I:=0 to aBlock.ChildCount-1 do
     CheckUnused(aBlock.Children[I]);
 end;
@@ -476,7 +535,7 @@ end;
 procedure THeadingIDTransform.AssignID(aBlock: TMarkdownBlock);
 
 var
-  lBase,lID : String;
+  lBase,lID : TMarkdownString;
   lCount : Integer;
 
 begin
@@ -488,13 +547,13 @@ begin
   while FDocument.FindAnchor(lID)<>Nil do
     begin
     Inc(lCount);
-    lID:=lBase+'-'+IntToStr(lCount);
+    lID:=lBase+'-'+IntToMarkdown(lCount);
     end;
-  if (lCount>0) and (FAutoIDs.IndexOf(lBase)<0) then
-    Parser.DoMessageFmt(mlWarning,aBlock.Line,SWarnAutoIDClash,[lBase,lID]);
+  if (lCount>0) and (FAutoIDs.IndexOf(MarkdownToString(lBase))<0) then
+    Parser.DoMessageFmt(mlWarning,aBlock.Line,SWarnAutoIDClash,[MarkdownToString(lBase),MarkdownToString(lID)]);
   aBlock.ID:=lID;
   FDocument.AddAnchor(lID,aBlock);
-  FAutoIDs.Add(lID);
+  FAutoIDs.Add(MarkdownToString(lID));
 end;
 
 
@@ -570,7 +629,9 @@ begin
   else if aBlock is TMarkdownTableBlock then
     AddNodes(aBlock,TMarkdownTableBlock(aBlock).Caption)
   else if aBlock is TMarkdownFigureBlock then
-    AddNodes(aBlock,TMarkdownFigureBlock(aBlock).Caption);
+    AddNodes(aBlock,TMarkdownFigureBlock(aBlock).Caption)
+  else if aBlock is TMarkdownDirectiveBlock then
+    AddNodes(aBlock,TMarkdownDirectiveBlock(aBlock).LabelNodes);
   for I:=0 to aBlock.ChildCount-1 do
     Walk(aBlock.Children[I]);
 end;
@@ -587,6 +648,7 @@ end;
 
 
 initialization
+  TTaskListTransform.Register('tasklists');
   TAlertTransform.Register('alerts');
   TCaptionTransform.Register('captions');
   TFootnoteTransform.Register('footnotes');

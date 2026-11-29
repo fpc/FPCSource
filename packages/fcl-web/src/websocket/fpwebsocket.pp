@@ -104,8 +104,8 @@ type
   EWSReadError = class(EWSTransportError);
   EWSWriteError = class(EWSTransportError);
 
-  { RFC protocol errors carry the close status which should be returned to
-    the peer before the connection is discarded. }
+  { RFC protocol error with the close status to return to the peer before
+    the connection is discarded. }
   EWSProtocolError = class(EWebSocket)
   private
     FCloseCode: Word;
@@ -232,6 +232,8 @@ type
     function ReadSocket(var aBuffer; aCount : LongInt) : LongInt;
     Procedure ReadSocketBuffer(var aBuffer; aCount : LongInt);
     function WriteSocket(const aBuffer; aCount : LongInt) : LongInt;
+    // Error text for a failed read or write: the handler's description when aErrorCode is 0 (TLS errors), else the system message
+    function HandlerErrorText(aErrorCode : LongInt) : String;
   Public
     Constructor Create (aSocket : TSocketStream);
     Destructor Destroy; override;
@@ -417,6 +419,8 @@ type
     Procedure Disconnect; inline;
     // Descendents can override this to provide custom frames
     Function FrameClass : TWSFrameClass; virtual;
+    // Return a new random nonzero mask when OutgoingFrameMask is nonzero, 0 otherwise.
+    Function NextFrameMask : Integer;
     // Send raw frame. No checking is done !
     procedure Send(aFrame : TWSFrame); virtual;
     // Send message
@@ -439,7 +443,7 @@ type
     property HandshakeCompleted: Boolean read GetHandshakeCompleted;
     // Options passed by server
     Property Options : TWSOptions Read FOptions;
-    // Mask to use when sending frames. Set to nonzero value to send masked frames.
+    // Set to a nonzero value to send masked frames, each with a new random mask.
     Property OutgoingFrameMask : Integer Read FOutgoingFrameMask Write FOutgoingFrameMask;
     // Maximum accepted payload of one incoming frame. 0 disables the policy limit.
     property MaxFramePayloadSize: QWord read FMaxFramePayloadSize write FMaxFramePayloadSize;
@@ -838,7 +842,7 @@ begin
   FReadState:=WSReadIdle;
   FReadsCancelled:=0;
   InitCriticalSection(FWriteLock);
-{$if defined(FreeBSD) or defined(Linux)}
+{$if defined(FreeBSD) or defined(Linux) or defined(Haiku)}
   FSocket.ReadFlags:=MSG_NOSIGNAL;
   FSocket.WriteFlags:=MSG_NOSIGNAL;
 {$endif}
@@ -890,23 +894,36 @@ end;
 function TWSSocketHelper.ReadSocket(var aBuffer; aCount: LongInt): LongInt;
 var
   ErrorCode: LongInt;
+  ErrorText: String;
   ReadResult: LongInt;
 begin
   ErrorCode:=0;
+  ErrorText:='';
   BeginRead;
   try
     ReadResult:=FSocket.Read(aBuffer,aCount);
     if ReadResult<0 then
+      begin
       { Capture this before EndRead performs any synchronization operation. }
       ErrorCode:=WSLastSocketError;
+      ErrorText:=HandlerErrorText(ErrorCode);
+      end;
   finally
     EndRead;
   end;
   if ReadResult<0 then
     raise EWSReadError.Create(
-      Format(SErrReadReturnedError,
-        [ErrorCode,SysErrorMessage(ErrorCode)]),ErrorCode);
+      Format(SErrReadReturnedError,[ErrorCode,ErrorText]),ErrorCode);
   Result:=ReadResult;
+end;
+
+function TWSSocketHelper.HandlerErrorText(aErrorCode: LongInt): String;
+begin
+  Result:='';
+  if (aErrorCode=0) and Assigned(FSocket.Handler) then
+    Result:=FSocket.Handler.GetLastErrorDescription;
+  if Result='' then
+    Result:=SysErrorMessage(aErrorCode);
 end;
 
 procedure TWSSocketHelper.ReadSocketBuffer(var aBuffer; aCount: LongInt);
@@ -945,7 +962,7 @@ begin
     ErrorCode:=WSLastSocketError;
     raise EWSWriteError.Create(
       Format(SErrWriteReturnedError,
-        [ErrorCode,SysErrorMessage(ErrorCode)]),ErrorCode);
+        [ErrorCode,HandlerErrorText(ErrorCode)]),ErrorCode);
     end;
 end;
 
@@ -1664,6 +1681,18 @@ end;
 
 { TWSConnection }
 
+function TWSConnection.NextFrameMask: Integer;
+
+begin
+  Result:=0;
+  if OutgoingFrameMask=0 then
+    Exit;
+  repeat
+    Result:=Integer(Random(Int64($100000000)));
+  until Result<>0;
+end;
+
+
 procedure TWSConnection.Send(aFrameType : TFrameType; aData : TBytes = Nil);
 
 Var
@@ -1672,7 +1701,7 @@ Var
 begin
   if not (aFrameType in [ftClose,ftPing,ftPong]) then
     Raise EWebSocket.CreateFmt(SErrNotSimpleOperation,[Ord(aFrameType)]);
-  aFrame:=FrameClass.Create(aFrameType,True,aData, OutgoingFrameMask);
+  aFrame:=FrameClass.Create(aFrameType,True,aData,NextFrameMask);
   try
     Send(aFrame);
   finally
@@ -2161,7 +2190,7 @@ var
   aFrame: TWSFrame;
 
 begin
-  aFrame:=FrameClass.Create(aMessage, OutgoingFrameMask);
+  aFrame:=FrameClass.Create(aMessage,NextFrameMask);
   try
     Send(aFrame);
   finally
@@ -2173,7 +2202,7 @@ procedure TWSConnection.Send(const ABytes: TBytes);
 var
   aFrame: TWSFrame;
 begin
-  aFrame:=FrameClass.Create(ftBinary,True,ABytes, OutgoingFrameMask);
+  aFrame:=FrameClass.Create(ftBinary,True,ABytes,NextFrameMask);
   try
     Send(aFrame);
   finally
@@ -2295,7 +2324,7 @@ function TWSConnection.WriteControlFrame(aFrameType: TFrameType;
 var
   Frame: TWSFrame;
 begin
-  Frame:=FrameClass.Create(aFrameType,True,aData,OutgoingFrameMask);
+  Frame:=FrameClass.Create(aFrameType,True,aData,NextFrameMask);
   try
     Result:=WriteFrame(Frame,aErrorMessage);
   finally

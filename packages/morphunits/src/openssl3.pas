@@ -771,7 +771,7 @@ end;
 
 procedure SslCtxSetVerify(ctx: PSSL_CTX; mode: cInt; arg2: TSSLCTXVerifyCallback);
 begin
-  SSL_CTX_set_verify(ctx, mode, @arg2);
+  SSL_CTX_set_verify(ctx, mode, Pointer(arg2));
 end;
 
 function SslCtxUsePrivateKeyASN1(pk: cInt; ctx: PSSL_CTX; d: String; len: cLong):cInt; overload;
@@ -856,8 +856,11 @@ end;
 
 procedure ErrErrorString(e: cInt; var buf: string; len: cInt);
 begin
-  ERR_error_string_n(e, @buf[1], len);
-  buf := PChar(Buf);
+  if len < 1 then
+    len := 256;
+  SetLength(buf, len);
+  ERR_error_string_n(e, PChar(buf), len);
+  buf := PChar(buf);
 end;
 
 initialization

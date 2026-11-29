@@ -1392,7 +1392,7 @@
 'vpcmpleud',
 'vpcmpnequd',
 'vpcmpnltud',
-'vpcmpmleud',
+'vpcmpnleud',
 'vpcmpequq',
 'vpcmpltuq',
 'vpcmpleuq',
@@ -1903,5 +1903,8 @@
 'vminmaxsd',
 'vminmaxsh',
 'vminmaxss',
-'vdpphps'
+'vdpphps',
+'vbmacor16x16x16',
+'vbmacxor16x16x16',
+'vbitrevb'
 );

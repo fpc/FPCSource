@@ -42,27 +42,24 @@ type
   protected
     function IsQuotedLine(aLine: TMarkdownLine; SkipLevels: Boolean; aWhiteSpaceLen : Integer = 3): boolean;
     function StripLinePrefix(aLine : TMarkdownLine) : Boolean; override;
-    function inListOrQuote : boolean; override;
+    function InListOrQuote : boolean; override;
     function IsRoot(aParent : TMarkdownContainerBlock) : Boolean;
   public
     function LineEndsBlock(aBlock: TMarkdownContainerBlock; aLine: TMarkdownLine): Boolean; override;
     function EndsList: Boolean; override;
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
   end;
 
   { TMarkdownListProcessor }
 
   TMarkdownListProcessor = class (TMarkdownBlockProcessor)
   private
-    FHasContent : boolean;
-    FEmptyLine : integer;
     FLastList : TMarkdownListBlock;
     FLastItem : TMarkdownListItemBlock;
     FOuter : TMarkdownBlockProcessor;
   protected
-    function inListOrQuote : boolean; override;
-    function Root : Boolean;
+    function InListOrQuote : boolean; override;
     function LastList : TMarkdownListBlock;
     // Set the processor enclosing the outermost list, returns the previous one.
     function EnterList : TMarkdownBlockProcessor;
@@ -75,23 +72,26 @@ type
     // Is the next line an item of aList ? If so, it becomes the current line.
     function NextItemLine(aList : TMarkdownListBlock; out aLine : TMarkdownLine) : Boolean;
     function IsItemInList(aList : TMarkdownListBlock; aLine : TMarkdownLine) : Boolean; virtual; abstract;
+    // Does the blank line aLine stay in the last item of aList ?
+    // True when the next non-blank line continues that item or is an item of aList.
+    function BlankLineContinuesItem(aList : TMarkdownListBlock; aLine : TMarkdownLine) : Boolean;
     // Column at which the content of an item starts, for a line positioned just after the marker.
     class function ContentIndent(aLine : TMarkdownLine) : Integer;
   public
-    function prepareline(aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : boolean;
+    function PrepareLine(aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : boolean;
   end;
 
   { TUListProcessor }
 
   TUListProcessor = class (TMarkdownListProcessor)
   private
-    function HasMarker(aLine: TMarkdownLine; out aIndent: Integer; out aMarker: String): boolean;
+    function HasMarker(aLine: TMarkdownLine; out aIndent: Integer; out aMarker: TMarkdownString): boolean;
   protected
     function IsItemInList(aList: TMarkdownListBlock; aLine: TMarkdownLine): boolean; override;
   public
     function LineEndsBlock(aBlock: TMarkdownContainerBlock; aLine: TMarkdownLine): Boolean; override;
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : boolean; override;
   end;
 
   { TOListProcessor }
@@ -99,20 +99,20 @@ type
   TOListProcessor = class (TMarkdownListProcessor)
   private
     FStart : Integer;
-    function HasMarker(aLine: TMarkdownLine; out aIndent: integer; out aMarker: String; out aValue: Integer): boolean;
+    function HasMarker(aLine: TMarkdownLine; out aIndent: integer; out aMarker: TMarkdownString; out aValue: Integer): boolean;
   protected
     function IsItemInList(aList: TMarkdownListBlock; aLine: TMarkdownLine): boolean; override;
   Public
     function LineEndsBlock(aBlock: TMarkdownContainerBlock; aLine: TMarkdownLine): Boolean; override;
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : boolean; override;
   end;
 
   { TSeTextHeaderProcessor }
 
   TSeTextHeaderProcessor = class(TMarkdownBlockProcessor)
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : boolean; override;
   end;
 
   { TThematicBreakProcessor }
@@ -120,7 +120,7 @@ type
   TThematicBreakProcessor = class(TMarkdownBlockProcessor)
     function EndsList: Boolean; override;
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
   end;
 
 
@@ -131,7 +131,7 @@ type
     procedure ProcessCodeBlock(C: TMarkdownCodeBlock; aLine: TMarkdownLine);
   public
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
   end;
 
   { TFencedCodeBlockProcessor }
@@ -139,14 +139,14 @@ type
   TFencedCodeBlockProcessor = class (TMarkdownBlockProcessor)
   Private
     FIndent : Integer;
-    FLang : String;
-    FTerminal: string;
-    FAttributeSpec : String;
+    FLang : TMarkdownString;
+    FTerminal: TMarkdownString;
+    FAttributeSpec : TMarkdownString;
   Public
     function LineEndsBlock(aBlock: TMarkdownContainerBlock; aLine: TMarkdownLine): Boolean; override;
     function EndsList: Boolean; override;
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
   end;
 
   { TMarkdownHeadingProcessor }
@@ -155,7 +155,7 @@ type
     FLen : Integer;
     function EndsList: Boolean; override;
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
   end;
 
   { TTableProcessor }
@@ -172,7 +172,7 @@ type
     class var
       DefaultStrict : Boolean;
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
   end;
 
   { TFrontmatterProcessor }
@@ -180,18 +180,18 @@ type
   TFrontmatterProcessor = class(TMarkdownBlockProcessor)
   private
     FFrontMatterType: TFrontMatterType;
-    FTerminal: String;
+    FTerminal: TMarkdownString;
   public
     class var lenient: Boolean;
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
   end;
 
   { TParagraphProcessor }
 
   TParagraphProcessor = class(TMarkdownBlockProcessor)
   public
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
   end;
 
@@ -200,7 +200,7 @@ type
   TCommentBlockProcessor = class(TMarkdownBlockProcessor)
   public
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
   end;
 
   { TIndentedContainerProcessor }
@@ -243,7 +243,7 @@ type
     function IsContainerStart(aLine : TMarkdownLine) : Boolean; override;
   public
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
   end;
 
   { TFootnoteDefinitionProcessor }
@@ -251,11 +251,57 @@ type
   TFootnoteDefinitionProcessor = class(TIndentedContainerProcessor)
   protected
     // Is aLine a footnote definition line ? aLabel receives the label, aLength the length of the [^label]: prefix.
-    class function IsFootnoteLine(aLine : TMarkdownLine; aMaxIndent : Integer; out aLabel : String; out aLength : Integer) : Boolean;
+    class function IsFootnoteLine(aLine : TMarkdownLine; aMaxIndent : Integer; out aLabel : TMarkdownString; out aLength : Integer) : Boolean;
     function IsContainerStart(aLine : TMarkdownLine) : Boolean; override;
   public
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
+  end;
+
+  { TAdmonitionProcessor }
+
+  // !!! type "title" admonitions, parsed as alert blocks whose content is indented 4 columns.
+  TAdmonitionProcessor = class(TIndentedContainerProcessor)
+  protected
+    // Is aLine an admonition marker line ? aType receives the alert type, aTitle the title text.
+    class function IsAdmonitionLine(aLine : TMarkdownLine; aMaxIndent : Integer; out aType : TAlertType; out aTitle : TMarkdownString) : Boolean;
+    function IsContainerStart(aLine : TMarkdownLine) : Boolean; override;
+  public
+    function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
+  end;
+
+  { TDirectiveProcessor }
+
+  // Container directives :::name[label]{attributes} ... ::: and leaf directives ::name[label]{attributes}.
+  TDirectiveProcessor = class(TMarkdownBlockProcessor)
+  private
+    type
+      TDirectiveContext = record
+        Block : TMarkdownContainerDirectiveBlock;
+        Outer : TMarkdownBlockProcessor;
+      end;
+    var
+      FContexts : array of TDirectiveContext;
+      FContextCount : Integer;
+      FColons : Integer;
+      FName : TMarkdownString;
+      FLabel : TMarkdownString;
+      FAttributes : TMarkdownString;
+      FHasLabel : Boolean;
+    function ContextIndex(aBlock : TMarkdownBlock) : Integer;
+    function StripOuter(aIndex : Integer; aLine : TMarkdownLine) : Boolean;
+    function StripContext(aIndex : Integer; aLine : TMarkdownLine) : Boolean;
+    procedure ParseContainer(aBlock : TMarkdownContainerDirectiveBlock);
+  protected
+    // Is aLine a fence of colons that closes aBlock ? Does not move the cursor.
+    function IsClosingFence(aBlock : TMarkdownContainerDirectiveBlock; aLine : TMarkdownLine) : Boolean;
+    function StripLinePrefix(aLine : TMarkdownLine) : Boolean; override;
+  public
+    function LineEndsBlock(aBlock: TMarkdownContainerBlock; aLine: TMarkdownLine): Boolean; override;
+    function EndsList: Boolean; override;
+    function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
   end;
 
   { TLinkReferenceProcessor }
@@ -263,10 +309,10 @@ type
   TLinkReferenceProcessor = class(TMarkdownBlockProcessor)
   protected
     // Parse a link reference definition [label]: destination "title".
-    class function ParseDefinition(const aText : String; out aLabel, aURL, aTitle : String) : Boolean;
+    class function ParseDefinition(const aText : TMarkdownString; out aLabel, aURL, aTitle : TMarkdownString) : Boolean;
   public
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
   end;
 
 implementation
@@ -395,7 +441,7 @@ begin
 end;
 
 
-function TMarkdownQuoteProcessor.inListOrQuote: boolean;
+function TMarkdownQuoteProcessor.InListOrQuote: boolean;
 begin
   Result:=true;
 end;
@@ -417,7 +463,7 @@ begin
     end;
 end;
 
-function TMarkdownQuoteProcessor.processLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): Boolean;
+function TMarkdownQuoteProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): Boolean;
 
 var
   oldLevel : Integer;
@@ -438,14 +484,9 @@ end;
   TMarkdownListProcessor
   ---------------------------------------------------------------------}
 
-function TMarkdownListProcessor.inListOrQuote: boolean;
+function TMarkdownListProcessor.InListOrQuote: boolean;
 begin
   Result:=true;
-end;
-
-function TMarkdownListProcessor.Root: Boolean;
-begin
-  Result:=False;
 end;
 
 function TMarkdownListProcessor.LastList: TMarkdownListBlock;
@@ -519,6 +560,35 @@ begin
 end;
 
 
+function TMarkdownListProcessor.BlankLineContinuesItem(aList: TMarkdownListBlock; aLine: TMarkdownLine): Boolean;
+
+var
+  lNext : TMarkdownLine;
+  lPos : Integer;
+  lFound : Boolean;
+
+begin
+  Result:=False;
+  lFound:=False;
+  lNext:=LineAfter(aLine);
+  while Assigned(lNext) and not lFound do
+    begin
+    lPos:=lNext.CursorPos;
+    lNext.Reset;
+    if not StripOuter(lNext) then
+      lFound:=True
+    else if not lNext.IsWhitespace then
+      begin
+      lFound:=True;
+      Result:=(lNext.LeadingWhitespace>=aList.ContentIndent) or IsItemInList(aList,lNext);
+      end;
+    lNext.CursorPos:=lPos;
+    if not lFound then
+      lNext:=LineAfter(lNext);
+    end;
+end;
+
+
 class function TMarkdownListProcessor.ContentIndent(aLine: TMarkdownLine): Integer;
 
 var
@@ -536,14 +606,13 @@ begin
 end;
 
 
-function TMarkdownListProcessor.prepareLine(aLine: TMarkdownLine; aContext : TMarkdownBlockProcessingContext): boolean;
+function TMarkdownListProcessor.PrepareLine(aLine: TMarkdownLine; aContext : TMarkdownBlockProcessingContext): boolean;
 
 var
-  lWhiteSpace, lCurrLineNo,lLastIndent,len : integer;
+  lWhiteSpace,lLastIndent,len : integer;
 
 begin
   Result:=False;
-  lCurrLineNo:=aLine.LineNo;
   lLastIndent:=LastList.LastIndent;
   lWhiteSpace:=aLine.LeadingWhitespace;
 
@@ -558,27 +627,6 @@ begin
     Result:=False
   else if not aLine.isWhitespace and isBlock(LastList, FLastItem.blocks, aLine.Remainder, LastList.LastIndent+LastList.grace) then
     Result:=true;
-  if not root then
-    Exit;
-  if not aLine.isWhiteSpace then
-   begin
-      FHasContent:=true;
-      if root and not Result and LastList.HasSeenEmptyLine then
-        LastList.loose:=true;
-    end
-    else if not Result  then
-    begin
-      Parser.Lazy:=true;
-      if not FHasContent then
-      begin
-        if FEmptyLine = -1 then
-          FEmptyLine:=lCurrLineNo
-        else if FEmptyLine <> CurrentLine.LineNo then
-          Result:=true;
-      end;
-      if (aContext = bpGeneral) and (lCurrLineNo<>FLastItem.Line) then
-        LastList.HasSeenEmptyLine:=true;
-    end;
 end;
 
 
@@ -593,7 +641,7 @@ end;
 
 function TMarkdownHeadingProcessor.HandlesLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine): boolean;
 var
-  ls : string;
+  ls : TMarkdownString;
   lLen,lCount : integer;
 begin
   FLen:=0;
@@ -608,12 +656,12 @@ begin
 end;
 
 
-function TMarkdownHeadingProcessor.processLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): Boolean;
+function TMarkdownHeadingProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): Boolean;
 
 var
   lBlock : TMarkdownHeadingBlock;
   lLen : integer;
-  s : String;
+  s : TMarkdownString;
 
 begin
   lBlock:=TMarkdownHeadingBlock.Create(aParent,aLine.LineNo,Flen);
@@ -667,7 +715,9 @@ begin
   if (lBlock is TMarkdownListItemBlock) and (lBlock.Parent is TMarkdownListBlock) then
      lBlock:=lBlock.Parent as TMarkdownListBlock;
   if (lBlock is TMarkdownListBlock) then
-    if aLine.LeadingWhitespace>=lList.LastIndent then
+    if aLine.IsWhitespace and (aLine.LeadingWhitespace<lList.LastIndent) then
+      Result:=not BlankLineContinuesItem(lList,aLine)
+    else if aLine.LeadingWhitespace>=lList.LastIndent then
       begin
 //      aLine.Advance(lList.LastIndent);
       Result:=False;
@@ -696,9 +746,9 @@ begin
     aLine.CursorPos:=lStart;
 end;
 
-function TUListProcessor.HasMarker(aLine: TMarkdownLine; Out aIndent : Integer; out aMarker : String): boolean;
+function TUListProcessor.HasMarker(aLine: TMarkdownLine; Out aIndent : Integer; out aMarker : TMarkdownString): boolean;
 var
-  lMarker : string;
+  lMarker : TMarkdownString;
   lIndent : Integer;
 
 begin
@@ -711,7 +761,7 @@ begin
     Exit;
   if not CharInSet(lMarker[1],['+','-','*']) then
     Exit;
-  if (lMarker[2]<>' ') then
+  if (Length(lMarker)<2) or not CharInSet(lMarker[2],[' ',#9]) then
     exit;
   aMarker:=lMarker[1];
   aIndent:=lIndent;
@@ -721,7 +771,7 @@ end;
 function TUListProcessor.HandlesLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine): boolean;
 
 var
-  lMarker : string;
+  lMarker : TMarkdownString;
   lIndent : integer;
 begin
   Result:=HasMarker(aLine,lIndent,lMarker);
@@ -731,7 +781,7 @@ function TUListProcessor.IsItemInList(aList : TMarkdownListBlock; aLine : TMarkd
 
 var
   len : integer;
-  lLine : String;
+  lLine : TMarkdownString;
 
 begin
   Result:=Assigned(aLine);
@@ -752,13 +802,13 @@ begin
     end;
 end;
 
-function TUListProcessor.processLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): boolean;
+function TUListProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): boolean;
 
 var
   lOldLastList, lList : TMarkdownListBlock;
   lOldLastItem, lItem : TMarkdownListItemBlock;
   lOldOuter : TMarkdownBlockProcessor;
-  lRemain,lMarker : string;
+  lRemain,lMarker : TMarkdownString;
   lIndent,lContentIndent : Integer;
   lNewItem : Boolean;
 
@@ -806,10 +856,10 @@ end;
   TOListProcessor
   ---------------------------------------------------------------------}
 
-function TOListProcessor.HasMarker(aLine: TMarkdownLine; out aIndent : integer; out aMarker : String; out aValue : Integer): boolean;
+function TOListProcessor.HasMarker(aLine: TMarkdownLine; out aIndent : integer; out aMarker : TMarkdownString; out aValue : Integer): boolean;
 var
   lValueLen,lIndent : integer;
-  lLine,lValue,lMarker : string;
+  lLine,lValue,lMarker : TMarkdownString;
 
 begin
   Result:=False;
@@ -824,9 +874,11 @@ begin
   if not CharInSet(LMarker[1], ['.', ')']) then
     Exit;
   Delete(lLine,1,lValueLen+1);
+  if (lLine='') or not CharInSet(lLine[1],[' ',#9]) then
+    Exit;
   if isWhitespace(lLine) then
     Exit;
-  aValue:=StrToIntDef(lValue,1);
+  aValue:=MarkdownToIntDef(lValue,1);
   aIndent:=lIndent;
   aMarker:=lMarker;
   Result:=True;
@@ -836,7 +888,7 @@ function TOListProcessor.HandlesLine(aParent: TMarkdownContainerBlock; aLine: TM
 
 var
   lIndent,lStart : integer;
-  lMarker : String;
+  lMarker : TMarkdownString;
 begin
   Result:=HasMarker(aLine,lIndent,lMarker,lStart);
 end;
@@ -845,7 +897,7 @@ function TOListProcessor.IsItemInList(aList : TMarkdownListBlock; aLine : TMarkd
 
 var
   len : integer;
-  lLine : string;
+  lLine : TMarkdownString;
 
 begin
   Result:=Assigned(aLine);
@@ -863,7 +915,7 @@ begin
     lLine:=CopySkipped(lLine,['0'..'9']);
     Result:=(lLine<>'') and (aList.marker=lLine[1]);
     if Result then
-      Result:=(Length(lLine)>1) and (lLine[2]=' ');
+      Result:=(Length(lLine)>1) and CharInSet(lLine[2],[' ',#9]);
     end
   else
     Result:=False;
@@ -897,7 +949,9 @@ begin
     Exit;
     end;
   // Check if we're still in the parent list
-  if aLine.LeadingWhitespace>=lList.baseIndent then
+  if aLine.IsWhitespace and (aLine.LeadingWhitespace<lList.BaseIndent) then
+    Result:=not BlankLineContinuesItem(lList,aLine)
+  else if aLine.LeadingWhitespace>=lList.baseIndent then
     begin
     Result:=False;
     if aLine.LeadingWhitespace <= lList.BaseIndent then
@@ -921,21 +975,19 @@ begin
          and (not IsItemInList(lList,aLine)) then
         Result:=True;
       end;
-    if not Result then
-      aLine.Advance(lList.LastIndent);
     end;
   if Result then
     aLine.CursorPos:=lStart;
 end;
 
 
-function TOListProcessor.processLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): boolean;
+function TOListProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): boolean;
 var
   lOldLastList, lList : TMarkdownListBlock;
   lOldLastItem, lItem : TMarkdownListItemBlock;
   lOldOuter : TMarkdownBlockProcessor;
   lNewItem : Boolean;
-  lMarker : String;
+  lMarker : TMarkdownString;
   lStart,lIndent,lContentIndent : Integer;
 begin
   Result:=False;
@@ -960,8 +1012,7 @@ begin
     lList.Start:=lStart;
     FLastList:=lList;
     end;
-  // Continuation lines of an ordered item arrive with LastIndent already removed.
-  lList.ContentIndent:=lContentIndent-lIndent;
+  lList.ContentIndent:=lContentIndent;
   // While we have a line that part of this list block, add an item and parse it.
   repeat
     lItem:=TMarkdownListItemBlock.Create(lList,aLine.LineNo);
@@ -1003,7 +1054,7 @@ end;
 procedure TCodeBlockProcessor.ProcessCodeBlock(C: TMarkdownCodeBlock; aLine: TMarkdownLine);
 
 var
-  S : String;
+  S : TMarkdownString;
   lContinue : boolean;
   lIndent : Integer;
 begin
@@ -1037,7 +1088,7 @@ begin
     end;
 end;
 
-function TCodeBlockProcessor.processLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): Boolean;
+function TCodeBlockProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): Boolean;
 
 var
   lBlock : TMarkdownCodeBlock;
@@ -1060,8 +1111,8 @@ end;
 function TFencedCodeBlockProcessor.HandlesLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine): boolean;
 
 var
-  s, s1 : String;
-  c : char;
+  s, s1 : TMarkdownString;
+  c : TMarkdownChar;
   len, i, j : integer;
 begin
   Result:=False;
@@ -1124,7 +1175,7 @@ end;
 function TFencedCodeBlockProcessor.LineEndsBlock(aBlock: TMarkdownContainerBlock; aLine: TMarkdownLine): Boolean;
 
 var
-  s : String;
+  s : TMarkdownString;
   lBlock: TMarkdownCodeBlock absolute aBlock;
 
 begin
@@ -1139,13 +1190,13 @@ begin
   Result:=IsStringOfChar(s) and s.StartsWith(FTerminal);
 end;
 
-function TFencedCodeBlockProcessor.processLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): Boolean;
+function TFencedCodeBlockProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): Boolean;
 
 var
   lBlock : TMarkdownCodeBlock;
   lLine : TMarkdownLine;
   lClosed : Boolean;
-  s : String;
+  s : TMarkdownString;
 
 begin
   lBlock:=TMarkdownCodeBlock.Create(aParent,aLine.LineNo);
@@ -1183,9 +1234,9 @@ end;
 function TTableProcessor.CountCells(aLine: TMarkdownLine): Integer;
 
 var
-  c : char;
+  c : TMarkdownChar;
   lEscaped: boolean;
-  S : String;
+  S : TMarkdownString;
 
 begin
   Result:=0;
@@ -1204,9 +1255,9 @@ begin
   S:=Trim(aLine.Line);
   if (S<>'') then
     begin
-    if not StartsStr('|',S) then
+    if not S.StartsWith('|') then
       inc(Result);
-    if not EndsStr('|',S) or EndsStr('\|',S) then
+    if not S.EndsWith('|') or S.EndsWith('\|') then
       inc(Result);
     end;
 end;
@@ -1216,8 +1267,8 @@ function TTableProcessor.HandlesLine(aParent: TMarkdownContainerBlock; aLine: TM
 var
   lCount,lCountNext  : integer;
   lNextLine : TMarkdownLine;
-  lLine : string;
-  c : char;
+  lLine : TMarkdownString;
+  c : TMarkdownChar;
 
 begin
   Result:=False;
@@ -1239,13 +1290,13 @@ begin
   Result:=(lCount=lCountNext)
 end;
 
-function TTableProcessor.processLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): Boolean;
+function TTableProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): Boolean;
 
 var
   i : integer;
-  lLine,lCell : String;
+  lLine,lCell : TMarkdownString;
   lTable : TMarkdownTableBlock;
-  lCells : TStringDynArray;
+  lCells : TMarkdownStringArray;
   lColumns : TCellAlignArray;
 
 begin
@@ -1253,9 +1304,9 @@ begin
   lTable:=TMarkdownTableBlock.Create(aParent,aLine.LineNo);
   parseTableLine(lTable, aLine);
   lLine:=Trim(NextLine.Line);
-  if StartsStr('|',lLine) then
+  if lLine.StartsWith('|') then
     lLine:=Copy(lLine,2,Length(lLine)-1);
-  if EndsStr('|',lLine) then
+  if lLine.EndsWith('|') then
     SetLength(lLine,Length(lLine)-1);
   lCells:=lLine.Split(['|']);
   SetLength(LColumns, length(lCells));
@@ -1263,9 +1314,9 @@ begin
     begin
     lColumns[i]:=caLeft;
     lCell:=Trim(lCells[i]);
-    if StartsStr(':',lCell) and EndsStr(':',lCell) then
+    if lCell.StartsWith(':') and lCell.EndsWith(':') then
       lColumns[i]:=caCenter
-    else if EndsStr(':',lCell) then
+    else if lCell.EndsWith(':') then
       lColumns[i]:=caRight
     end;
   lTable.Columns:=lColumns;
@@ -1281,13 +1332,13 @@ var
   lLen,lStart, i : integer;
   lMaxCells, lCellCount : integer;
   lEscaped : boolean;
-  lLine : string;
-  lChar : char;
+  lLine : TMarkdownString;
+  lChar : TMarkdownChar;
 
   procedure AddCell(aStart,aEnd : integer);
 
   var
-    lCell : String;
+    lCell : TMarkdownString;
 
   begin
     if (lMaxCells>0) and (lCellCount>=lMaxCells) then
@@ -1330,7 +1381,7 @@ end;
 function TTableProcessor.IsEndOfTable(aLine: TMarkdownLine): boolean;
 
 var
-  S : String;
+  S : TMarkdownString;
   lLen : integer;
 
 begin
@@ -1340,7 +1391,8 @@ begin
   lLen:=Length(S);
   Result:=(Trim(S) = '')
           or ((lLen>0) and (S[1] in ['#','~']))
-          or StartsStr('   ',S);
+          or S.StartsWith('   ')
+          or ((mdoDirectives in Parser.Options) and (CountStartChars(TrimLeft(S),':')>=3));
 end;
 
 function TTableProcessor.Strict: boolean;
@@ -1357,7 +1409,7 @@ begin
   Result:=True;
 end;
 
-function TParagraphProcessor.processLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): boolean;
+function TParagraphProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): boolean;
 
 var
   lPar : TMarkdownParagraphBlock;
@@ -1376,13 +1428,7 @@ begin
   else
     begin
     if Not Assigned(lPar) then
-      begin
-      // A second paragraph in an item follows a blank line, which makes the list loose.
-      if (aParent is TMarkdownListItemBlock) and (aParent.Blocks.Count>0)
-         and (aParent.Parent is TMarkdownListBlock) then
-        TMarkdownListBlock(aParent.Parent).Loose:=True;
       lPar:=TMarkdownParagraphBlock.Create(aParent,aLine.LineNo);
-      end;
     Parser.parseInLine(lPar,aLine.Remainder);
     end;
 end;
@@ -1395,7 +1441,7 @@ function TSeTextHeaderProcessor.HandlesLine(aParent: TMarkdownContainerBlock; aL
 
 var
   p : TMarkdownParagraphBlock;
-  s : String;
+  s : TMarkdownString;
 
 begin
   Result:=False;
@@ -1421,10 +1467,10 @@ begin
 end;
 
 
-function TSeTextHeaderProcessor.processLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): boolean;
+function TSeTextHeaderProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): boolean;
 
 var
-  S,lText : String;
+  S,lText : TMarkdownString;
   h : integer;
   P : TMarkdownParagraphBlock;
 
@@ -1461,8 +1507,8 @@ end;
 function TThematicBreakProcessor.HandlesLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine): boolean;
 
 var
-  S : String;
-  C : char;
+  S : TMarkdownString;
+  C : TMarkdownChar;
 
 begin
   Result:=False;
@@ -1476,7 +1522,7 @@ begin
 end;
 
 
-function TThematicBreakProcessor.processLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): Boolean;
+function TThematicBreakProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): Boolean;
 
 begin
   TMarkdownThematicBreakBlock.Create(aParent,aLine.LineNo);
@@ -1490,7 +1536,7 @@ end;
 function TFrontmatterProcessor.HandlesLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine): boolean;
 
 var
-  S : String;
+  S : TMarkdownString;
 
 begin
   Result := False;
@@ -1516,7 +1562,7 @@ begin
     FTerminal:=S;
 end;
 
-function TFrontmatterProcessor.processLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): Boolean;
+function TFrontmatterProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine; aContext: TMarkdownBlockProcessingContext): Boolean;
 
 var
   lBlock : TMarkdownFrontmatterBlock;
@@ -1536,7 +1582,7 @@ begin
       Break;
       end;
     lLine := NextLine;
-    lBlock.Content.Add(lLine.Remainder);
+    lBlock.Content.Add(MarkdownToString(lLine.Remainder));
     end;
   if aParent is TMarkdownDocument then
     TMarkdownDocument(aParent).Frontmatter := lBlock;
@@ -1561,13 +1607,13 @@ begin
 end;
 
 
-function TCommentBlockProcessor.processLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine;
+function TCommentBlockProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine;
   aContext: TMarkdownBlockProcessingContext): Boolean;
 
 var
   lBlock : TMarkdownCommentBlock;
   lLine : TMarkdownLine;
-  S,lText : String;
+  S,lText : TMarkdownString;
   P : Integer;
 
 begin
@@ -1699,7 +1745,7 @@ end;
 class function TDefinitionListProcessor.IsDefinitionLine(aLine: TMarkdownLine; aMaxIndent: Integer; out aIndent: Integer): Boolean;
 
 var
-  S : String;
+  S : TMarkdownString;
   lWhite,lSpaces : Integer;
 
 begin
@@ -1768,7 +1814,7 @@ begin
 end;
 
 
-function TDefinitionListProcessor.processLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine;
+function TDefinitionListProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine;
   aContext: TMarkdownBlockProcessingContext): Boolean;
 
 var
@@ -1777,7 +1823,7 @@ var
   lTerm : TMarkdownDefinitionTermBlock;
   lDef : TMarkdownDefinitionBlock;
   lText : TMarkdownTextBlock;
-  lTermText : String;
+  lTermText : TMarkdownString;
   lIndent,lTermLine,P,lIdx : Integer;
   lPrevious : TMarkdownBlock;
   lLoose : Boolean;
@@ -1838,11 +1884,11 @@ end;
   TFootnoteDefinitionProcessor
   ---------------------------------------------------------------------}
 
-class function TFootnoteDefinitionProcessor.IsFootnoteLine(aLine: TMarkdownLine; aMaxIndent: Integer; out aLabel: String;
+class function TFootnoteDefinitionProcessor.IsFootnoteLine(aLine: TMarkdownLine; aMaxIndent: Integer; out aLabel: TMarkdownString;
   out aLength: Integer): Boolean;
 
 var
-  S : String;
+  S : TMarkdownString;
   lWhite,P,I : Integer;
 
 begin
@@ -1871,7 +1917,7 @@ end;
 function TFootnoteDefinitionProcessor.IsContainerStart(aLine: TMarkdownLine): Boolean;
 
 var
-  lLabel : String;
+  lLabel : TMarkdownString;
   lLength : Integer;
 
 begin
@@ -1882,7 +1928,7 @@ end;
 function TFootnoteDefinitionProcessor.HandlesLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine): boolean;
 
 var
-  lLabel : String;
+  lLabel : TMarkdownString;
   lLength : Integer;
 
 begin
@@ -1890,12 +1936,12 @@ begin
 end;
 
 
-function TFootnoteDefinitionProcessor.processLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine;
+function TFootnoteDefinitionProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine;
   aContext: TMarkdownBlockProcessingContext): Boolean;
 
 var
   lBlock : TMarkdownFootnoteBlock;
-  lLabel : String;
+  lLabel : TMarkdownString;
   lLength : Integer;
 
 begin
@@ -1904,8 +1950,115 @@ begin
   lBlock.FootnoteLabel:=lLabel;
   lBlock.ContentIndent:=aLine.LeadingWhitespace+4;
   if Assigned(Parser.Document) and not Parser.Document.AddFootnoteDef(lBlock) then
-    Parser.DoMessageFmt(mlError,aLine.LineNo,SErrDuplicateFootnote,[lLabel]);
+    Parser.DoMessageFmt(mlError,aLine.LineNo,SErrDuplicateFootnote,[MarkdownToString(lLabel)]);
   aLine.Advance(lLength);
+  ParseContainer(lBlock);
+  lBlock.Closed:=True;
+  Result:=True;
+end;
+
+{ ---------------------------------------------------------------------
+  TAdmonitionProcessor
+  ---------------------------------------------------------------------}
+
+// Alert type for an admonition keyword; unknown keywords are notes.
+function AdmonitionAlertType(const aKeyword : TMarkdownString) : TAlertType;
+
+begin
+  case LowerCase(aKeyword) of
+    'tip','hint','example' :
+      Result:=atTip;
+    'success','check','done' :
+      Result:=atSuccess;
+    'important','question','help','faq' :
+      Result:=atImportant;
+    'warning','attention' :
+      Result:=atWarning;
+    'caution','danger','error','bug','failure','fail','missing' :
+      Result:=atCaution;
+  else
+    Result:=atNote;
+  end;
+end;
+
+
+class function TAdmonitionProcessor.IsAdmonitionLine(aLine: TMarkdownLine; aMaxIndent: Integer; out aType: TAlertType;
+  out aTitle: TMarkdownString): Boolean;
+
+var
+  S : TMarkdownString;
+  lWhite,I,lLen : Integer;
+
+begin
+  Result:=False;
+  aType:=atNote;
+  aTitle:='';
+  lWhite:=aLine.LeadingWhitespace;
+  if lWhite>=aMaxIndent then
+    Exit;
+  S:=aLine.Remainder;
+  Delete(S,1,lWhite);
+  if not S.StartsWith('!!!') then
+    Exit;
+  Delete(S,1,3);
+  lLen:=Length(S);
+  I:=1;
+  while (I<=lLen) and IsWhitespaceChar(S[I]) do
+    Inc(I);
+  if I=1 then
+    Exit;
+  Delete(S,1,I-1);
+  lLen:=Length(S);
+  I:=1;
+  while (I<=lLen) and (S[I] in ['A'..'Z','a'..'z','0'..'9','-','_']) do
+    Inc(I);
+  if (I=1) or ((I<=lLen) and not IsWhitespaceChar(S[I])) then
+    Exit;
+  aType:=AdmonitionAlertType(Copy(S,1,I-1));
+  aTitle:=Trim(Copy(S,I,lLen-I+1));
+  if (Length(aTitle)>=2) and (aTitle[1]='"') and (aTitle[Length(aTitle)]='"') then
+    aTitle:=Copy(aTitle,2,Length(aTitle)-2);
+  Result:=True;
+end;
+
+
+function TAdmonitionProcessor.IsContainerStart(aLine: TMarkdownLine): Boolean;
+
+var
+  lType : TAlertType;
+  lTitle : TMarkdownString;
+
+begin
+  Result:=IsAdmonitionLine(aLine,4,lType,lTitle);
+end;
+
+
+function TAdmonitionProcessor.HandlesLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine): boolean;
+
+var
+  lType : TAlertType;
+  lTitle : TMarkdownString;
+
+begin
+  Result:=(mdoAdmonitions in Parser.Options) and IsAdmonitionLine(aLine,MaxBlockIndent(aParent),lType,lTitle);
+end;
+
+
+function TAdmonitionProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine;
+  aContext: TMarkdownBlockProcessingContext): Boolean;
+
+var
+  lBlock : TMarkdownAlertBlock;
+  lType : TAlertType;
+  lTitle : TMarkdownString;
+
+begin
+  IsAdmonitionLine(aLine,MaxBlockIndent(aParent),lType,lTitle);
+  lBlock:=TMarkdownAlertBlock.Create(aParent,aLine.LineNo);
+  lBlock.AlertType:=lType;
+  lBlock.TitleText:=lTitle;
+  lBlock.ContentIndent:=aLine.LeadingWhitespace+4;
+  aLine.Advance(Length(aLine.Remainder));
   ParseContainer(lBlock);
   lBlock.Closed:=True;
   Result:=True;
@@ -1915,14 +2068,14 @@ end;
   TLinkReferenceProcessor
   ---------------------------------------------------------------------}
 
-class function TLinkReferenceProcessor.ParseDefinition(const aText: String; out aLabel, aURL, aTitle: String): Boolean;
+class function TLinkReferenceProcessor.ParseDefinition(const aText: TMarkdownString; out aLabel, aURL, aTitle: TMarkdownString): Boolean;
 
 var
-  S : String;
+  S : TMarkdownString;
   P,lLen : Integer;
-  lClose : Char;
+  lClose : TMarkdownChar;
 
-  function Unescape(const aValue : String) : String;
+  function Unescape(const aValue : TMarkdownString) : TMarkdownString;
   var
     I : Integer;
   begin
@@ -2012,7 +2165,7 @@ end;
 function TLinkReferenceProcessor.HandlesLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine): boolean;
 
 var
-  lLabel,lURL,lTitle : String;
+  lLabel,lURL,lTitle : TMarkdownString;
 
 begin
   Result:=False;
@@ -2026,16 +2179,169 @@ begin
 end;
 
 
-function TLinkReferenceProcessor.processLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine;
+function TLinkReferenceProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine;
   aContext: TMarkdownBlockProcessingContext): Boolean;
 
 var
-  lLabel,lURL,lTitle : String;
+  lLabel,lURL,lTitle : TMarkdownString;
 
 begin
   ParseDefinition(aLine.Remainder,lLabel,lURL,lTitle);
   if Assigned(Parser.Document) and not Parser.Document.AddLinkRef(lLabel,lURL,lTitle) then
-    Parser.DoMessageFmt(mlWarning,aLine.LineNo,SWarnDuplicateLinkRef,[lLabel]);
+    Parser.DoMessageFmt(mlWarning,aLine.LineNo,SWarnDuplicateLinkRef,[MarkdownToString(lLabel)]);
+  Result:=True;
+end;
+
+
+{ ---------------------------------------------------------------------
+  TDirectiveProcessor
+  ---------------------------------------------------------------------}
+
+function TDirectiveProcessor.ContextIndex(aBlock: TMarkdownBlock): Integer;
+
+begin
+  Result:=FContextCount-1;
+  while (Result>=0) and (FContexts[Result].Block<>aBlock) do
+    Dec(Result);
+end;
+
+
+function TDirectiveProcessor.StripOuter(aIndex: Integer; aLine: TMarkdownLine): Boolean;
+
+var
+  lOuter : TMarkdownBlockProcessor;
+
+begin
+  lOuter:=FContexts[aIndex].Outer;
+  if lOuter=Self then
+    Result:=(aIndex>0) and StripContext(aIndex-1,aLine)
+  else if Assigned(lOuter) then
+    Result:=lOuter.StripLinePrefix(aLine)
+  else
+    Result:=True;
+end;
+
+
+function TDirectiveProcessor.StripContext(aIndex: Integer; aLine: TMarkdownLine): Boolean;
+
+begin
+  Result:=StripOuter(aIndex,aLine) and not IsClosingFence(FContexts[aIndex].Block,aLine);
+end;
+
+
+function TDirectiveProcessor.IsClosingFence(aBlock: TMarkdownContainerDirectiveBlock; aLine: TMarkdownLine): Boolean;
+
+var
+  S : TMarkdownString;
+  lColons : Integer;
+
+begin
+  Result:=aLine.LeadingWhitespace<MaxBlockIndent(aBlock.Parent);
+  if not Result then
+    Exit;
+  S:=Trim(aLine.Remainder);
+  lColons:=CountStartChars(S,':');
+  Result:=(lColons>=aBlock.FenceLength) and (lColons=Length(S));
+end;
+
+
+procedure TDirectiveProcessor.ParseContainer(aBlock: TMarkdownContainerDirectiveBlock);
+
+var
+  lLine : TMarkdownLine;
+  lStart : Integer;
+
+begin
+  if FContextCount=Length(FContexts) then
+    SetLength(FContexts,FContextCount+4);
+  FContexts[FContextCount].Block:=aBlock;
+  FContexts[FContextCount].Outer:=ParentProcessor;
+  Inc(FContextCount);
+  try
+    Parse(aBlock,Self);
+    lLine:=PeekLine;
+    if Assigned(lLine) then
+      begin
+      lStart:=lLine.CursorPos;
+      if StripOuter(FContextCount-1,lLine) and IsClosingFence(aBlock,lLine) then
+        NextLine
+      else
+        lLine.CursorPos:=lStart;
+      end;
+  finally
+    Dec(FContextCount);
+  end;
+end;
+
+
+function TDirectiveProcessor.StripLinePrefix(aLine: TMarkdownLine): Boolean;
+
+begin
+  Result:=(FContextCount>0) and StripContext(FContextCount-1,aLine);
+end;
+
+
+function TDirectiveProcessor.LineEndsBlock(aBlock: TMarkdownContainerBlock; aLine: TMarkdownLine): Boolean;
+
+var
+  lIdx,lStart : Integer;
+
+begin
+  Result:=(aLine=Nil);
+  if Result then
+    Exit;
+  lIdx:=ContextIndex(aBlock);
+  if lIdx<0 then
+    Exit(True);
+  lStart:=aLine.CursorPos;
+  Result:=not StripContext(lIdx,aLine);
+  if Result then
+    aLine.CursorPos:=lStart;
+end;
+
+
+function TDirectiveProcessor.EndsList: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TDirectiveProcessor.HandlesLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine): boolean;
+
+begin
+  Result:=False;
+  if not (mdoDirectives in Parser.Options) then
+    Exit;
+  if aLine.LeadingWhitespace>=MaxBlockIndent(aParent) then
+    Exit;
+  Result:=ParseDirectiveFence(TrimLeft(aLine.Remainder),FColons,FName,FLabel,FAttributes,FHasLabel) and (FName<>'');
+end;
+
+
+function TDirectiveProcessor.ProcessLine(aParent: TMarkdownContainerBlock; aLine: TMarkdownLine;
+  aContext: TMarkdownBlockProcessingContext): Boolean;
+
+var
+  lBlock : TMarkdownDirectiveBlock;
+
+begin
+  if FColons=2 then
+    lBlock:=TMarkdownLeafDirectiveBlock.Create(aParent,aLine.LineNo)
+  else
+    lBlock:=TMarkdownContainerDirectiveBlock.Create(aParent,aLine.LineNo);
+  lBlock.DirectiveName:=FName;
+  lBlock.LabelText:=FLabel;
+  lBlock.HasLabel:=FHasLabel;
+  lBlock.ContentIndent:=aLine.LeadingWhitespace;
+  if lBlock.ApplyAttributes(FAttributes,True) and (lBlock.ID<>'') then
+    Parser.RegisterAnchor(lBlock.ID,lBlock,aLine.LineNo);
+  if lBlock is TMarkdownContainerDirectiveBlock then
+    begin
+    TMarkdownContainerDirectiveBlock(lBlock).FenceLength:=FColons;
+    ParseContainer(TMarkdownContainerDirectiveBlock(lBlock));
+    end;
+  lBlock.Closed:=True;
   Result:=True;
 end;
 
@@ -2058,6 +2364,8 @@ begin
   TFootnoteDefinitionProcessor.Register('footnote');
   TLinkReferenceProcessor.Register('linkreference');
   TDefinitionListProcessor.Register('definitionlist');
+  TAdmonitionProcessor.Register('admonition');
+  TDirectiveProcessor.Register('directive');
   TParagraphProcessor.Register('paragraph');
 end;
 

@@ -34,6 +34,9 @@ type
   TDBEventType = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.TDBEventType;
   TDBEventTypes = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.TDBEventTypes;
   TQuoteChars = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.TQuoteChars;
+  TDDLAction = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.TDDLAction;
+  TDDLObject = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.TDDLObject;
+  TSQLStatementInfo = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.TSQLStatementInfo;
 
 const
   StatementTokens : Array[TStatementType] of string = ('(unknown)', 'select',
@@ -84,17 +87,31 @@ const
   detRollBack    = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.detRollBack;
   detParamValue  = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.detParamValue;
   detActualSQL   = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.detActualSQL;
+
+  daNone         = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.daNone;
+  daCreate       = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.daCreate;
+  daAlter        = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.daAlter;
+  daDrop         = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.daDrop;
+  daRecreate     = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.daRecreate;
+  daOther        = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.daOther;
+
+  doNone         = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.doNone;
+  doTable        = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.doTable;
+  doView         = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.doView;
+  doIndex        = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.doIndex;
+  doSequence     = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.doSequence;
+  doProcedure    = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.doProcedure;
+  doFunction     = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.doFunction;
+  doTrigger      = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.doTrigger;
+  doSchema       = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.doSchema;
+  doDatabase     = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.doDatabase;
+  doDomain       = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.doDomain;
+  doUser         = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.doUser;
+  doRole         = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.doRole;
+  doOther        = {$IFDEF FPC_DOTTEDUNITS}Data.Sql.Types{$ELSE}sqltypes{$ENDIF}.doOther;
   DefaultMacroChar     = '%';
 Type
   TRowsCount = LargeInt;
-
-  TSQLStatementInfo = Record
-    StatementType : TStatementType;
-    TableName : String;
-    Updateable : Boolean;
-    WhereStartPos ,
-    WhereStopPos : integer;
-  end;
 
   TSQLConnection = class;
   TSQLTransaction = class;
@@ -681,6 +698,8 @@ type
     property MaxIndexesCount;
    // TDataset stuff
     property FieldDefs;
+    // True: object fields have child fields; False: array elements and object members are top-level fields
+    property ObjectView default True;
     Property Active;
     Property AutoCalcFields;
     Property Filter;
@@ -887,6 +906,14 @@ uses dbconst, strutils;
 Const
   // Flags to check which fields must be refreshed.
   RefreshFlags : Array [ukModify..ukInsert] of TProviderFlag = (pfRefreshOnUpdate,pfRefreshOnInsert);
+
+// True when aField is refreshed after an update of kind aUpdateKind
+function NeedFieldRefresh(aField: TField; aUpdateKind: TUpdateKind): Boolean;
+
+begin
+  Result:=(RefreshFlags[aUpdateKind] in aField.ProviderFlags)
+          or ((aUpdateKind=ukInsert) and (aField.AutoGenerateValue<>arNone));
+end;
 
 
 function TimeIntervalToString(Time: TDateTime): string;
@@ -1096,6 +1123,7 @@ begin
   FRowsAffected:=-1;
   If (FParams.Count>0) and Assigned(DataSource) then
     CopyParamsFromMaster(False);
+  Transaction.MaybeStartTransaction;
   If LogEvent(detExecute) then
     Log(detExecute,FServerSQL);
   Database.Execute(FCursor,Transaction, FParams);
@@ -1446,7 +1474,12 @@ begin
   for T:=stSelect to stRollback do
     if (LS=StatementTokens[T]) then
       Exit(T);
-  Result:=stUnknown;
+  case LS of
+    'alter', 'drop', 'recreate', 'truncate', 'grant', 'revoke', 'comment', 'rename':
+      Result:=stDDL;
+  else
+    Result:=stUnknown;
+  end;
 end;
 
 procedure TSQLConnection.SetTransaction(Value : TSQLTransaction);
@@ -1780,16 +1813,58 @@ begin
       end;
 end;
 
+// Returns the DDL action for the first word of a DDL statement
+function WordToDDLAction(const aWord: string): TDDLAction;
+
+begin
+  case UpperCase(aWord) of
+    'CREATE': Result:=daCreate;
+    'ALTER': Result:=daAlter;
+    'DROP': Result:=daDrop;
+    'RECREATE': Result:=daRecreate;
+  else
+    Result:=daOther;
+  end;
+end;
+
+
+// Returns the DDL object kind for an object keyword, doNone for a modifier keyword
+function WordToDDLObject(const aWord: string): TDDLObject;
+
+begin
+  case UpperCase(aWord) of
+    'OR', 'REPLACE', 'ALTER', 'UNIQUE', 'ASC', 'ASCENDING', 'DESC', 'DESCENDING',
+    'GLOBAL', 'LOCAL', 'TEMPORARY', 'TEMP', 'MATERIALIZED', 'CLUSTERED',
+    'NONCLUSTERED', 'UNLOGGED', 'IF', 'NOT', 'EXISTS':
+      Result:=doNone;
+    'TABLE': Result:=doTable;
+    'VIEW': Result:=doView;
+    'INDEX': Result:=doIndex;
+    'SEQUENCE', 'GENERATOR': Result:=doSequence;
+    'PROCEDURE': Result:=doProcedure;
+    'FUNCTION': Result:=doFunction;
+    'TRIGGER': Result:=doTrigger;
+    'SCHEMA': Result:=doSchema;
+    'DATABASE': Result:=doDatabase;
+    'DOMAIN': Result:=doDomain;
+    'USER': Result:=doUser;
+    'ROLE': Result:=doRole;
+  else
+    Result:=doOther;
+  end;
+end;
+
+
 function TSQLConnection.GetStatementInfo(const ASQL: string): TSQLStatementInfo;
 
 type
-  TParsePart = (ppStart,ppWith,ppSelect,ppTableName,ppFrom,ppWhere,ppGroup,ppOrder,ppBogus);
+  TParsePart = (ppStart,ppWith,ppSelect,ppTableName,ppFrom,ppWhere,ppGroup,ppOrder,ppDDLObject,ppDDLName,ppBogus);
   TPhraseSeparator = (sepNone, sepWhiteSpace, sepComma, sepComment, sepParentheses, sepDoubleQuote, sepEnd);
-  TKeyword = (kwWITH, kwSELECT, kwINSERT, kwUPDATE, kwDELETE, kwFROM, kwJOIN, kwWHERE, kwGROUP, kwORDER, kwUNION, kwROWS, kwLIMIT, kwUnknown);
+  TKeyword = (kwWITH, kwSELECT, kwINSERT, kwUPDATE, kwDELETE, kwFROM, kwJOIN, kwWHERE, kwGROUP, kwORDER, kwUNION, kwROWS, kwLIMIT, kwFETCH, kwUnknown);
 
 const
   KeywordNames: array[TKeyword] of string =
-    ('WITH', 'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'FROM', 'JOIN', 'WHERE', 'GROUP', 'ORDER', 'UNION', 'ROWS', 'LIMIT', '');
+    ('WITH', 'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'FROM', 'JOIN', 'WHERE', 'GROUP', 'ORDER', 'UNION', 'ROWS', 'LIMIT', 'FETCH', '');
 
 var
   PSQL, CurrentP, SavedP,
@@ -1799,6 +1874,7 @@ var
   BracketCount            : Integer;
   Separator               : TPhraseSeparator;
   Keyword, K              : TKeyword;
+  DDLWord                 : TDDLObject;
 
 begin
   PSQL:=PChar(ASQL);
@@ -1811,6 +1887,10 @@ begin
   Result.Updateable := False;
   Result.WhereStartPos := 0;
   Result.WhereStopPos := 0;
+  Result.DDLAction := daNone;
+  Result.DDLObject := doNone;
+  Result.DDLObjectName := '';
+  Result.DDLKeywords := '';
 
   repeat
     inc(CurrentP);
@@ -1869,11 +1949,51 @@ begin
         case ParsePart of
           ppStart  : begin
                      Result.StatementType := StrToStatementType(s);
-                     case Keyword of
-                       kwWITH  : ParsePart := ppWith;
-                       kwSELECT: ParsePart := ppSelect;
-                       else      break;
+                     if Result.StatementType = stDDL then
+                       begin
+                       Result.DDLAction := WordToDDLAction(s);
+                       Result.DDLKeywords := UpperCase(s);
+                       if Result.DDLAction = daOther then
+                         break;
+                       ParsePart := ppDDLObject;
+                       end
+                     else
+                       case Keyword of
+                         kwWITH  : ParsePart := ppWith;
+                         kwSELECT: ParsePart := ppSelect;
+                         else      break;
+                       end;
                      end;
+          ppDDLObject:
+                     if s <> '' then
+                       begin
+                       if s[1] in ['"','`','['] then
+                         DDLWord := doOther
+                       else
+                         DDLWord := WordToDDLObject(s);
+                       if (Result.DDLObject = doNone) and not (s[1] in ['"','`','[']) then
+                         begin
+                         // modifier or object keyword
+                         Result.DDLKeywords := Result.DDLKeywords + ' ' + UpperCase(s);
+                         Result.DDLObject := DDLWord;
+                         end
+                       else if DDLWord = doNone then
+                         Result.DDLKeywords := Result.DDLKeywords + ' ' + UpperCase(s)
+                       else
+                         begin
+                         if Result.DDLObject = doNone then
+                           Result.DDLObject := doOther;
+                         Result.DDLObjectName := s;
+                         if not (CurrentP^ in ['.','"']) then
+                           break;
+                         ParsePart := ppDDLName;
+                         end;
+                       end;
+          ppDDLName: begin
+                     // compound delimited name like: "schema name"."object name"
+                     Result.DDLObjectName := Result.DDLObjectName + s;
+                     if not (CurrentP^ in ['.','"']) then
+                       break;
                      end;
           ppWith   : begin
                      // WITH [RECURSIVE] CTE_name [ ( column_names ) ] AS ( CTE_query_definition ) [, ...]
@@ -1905,7 +2025,7 @@ begin
                        ParsePart := ppFrom;
                      end;
           ppFrom   : begin
-                     if (Keyword in [kwWHERE, kwGROUP, kwORDER, kwLIMIT, kwROWS]) or
+                     if (Keyword in [kwWHERE, kwGROUP, kwORDER, kwLIMIT, kwROWS, kwFETCH]) or
                         (Separator = sepEnd) then
                        begin
                        case Keyword of
@@ -1927,7 +2047,7 @@ begin
                        end;
                      end;
           ppWhere  : begin
-                     if (Keyword in [kwGROUP, kwORDER, kwLIMIT, kwROWS]) or
+                     if (Keyword in [kwGROUP, kwORDER, kwLIMIT, kwROWS, kwFETCH]) or
                         (Separator = sepEnd) then
                        begin
                        ParsePart := ppBogus;
@@ -2069,6 +2189,16 @@ begin
     FStatements.Remove(S);
 end;
 
+// True if aStatement is the statement of an open query.
+function IsOpenQueryStatement(aStatement: TCustomSQLStatement): Boolean;
+
+begin
+  Result:=(aStatement.Owner is TCustomSQLQuery)
+          and (TCustomSQLQuery(aStatement.Owner).FStatement=aStatement)
+          and TCustomSQLQuery(aStatement.Owner).Active;
+end;
+
+
 procedure TSQLConnection.UnPrepareStatements(aTransaction: TSQLTransaction);
 Var
   I : integer;
@@ -2083,7 +2213,7 @@ begin
     For I:=0 to L.Count-1 do
       begin
       S:=TCustomSQLStatement(L[i]);
-      if (S.Transaction=aTransaction) then
+      if (S.Transaction=aTransaction) and not IsOpenQueryStatement(S) then
         S.Unprepare;
       end;
     L.Clear;
@@ -2118,6 +2248,8 @@ end;
 procedure TSQLConnection.AddFieldToUpdateWherePart(var sql_where : string;UpdateMode : TUpdateMode; F : TField);
 
 begin
+  if (F.FieldKind = fkInternalCalc) or (F.FieldDefListIndex >= 0) then
+    Exit;
   if (pfInKey in F.ProviderFlags)
      or ((UpdateMode = upWhereAll) and (pfInWhere in F.ProviderFlags))
      or ((UpdateMode = UpWhereChanged) and (pfInWhere in F.ProviderFlags) and (F.Value <> F.OldValue)) then
@@ -2152,12 +2284,13 @@ begin
   for x := 0 to Query.Fields.Count -1 do
     begin
     F:=Query.Fields[x];
-    if (not F.IsNull) and (pfInUpdate in F.ProviderFlags) and (not F.ReadOnly) then
+    if (not F.IsNull) and (pfInUpdate in F.ProviderFlags) and (not F.ReadOnly) and (F.FieldKind <> fkInternalCalc)
+       and (F.FieldDefListIndex < 0) then
       begin
       sql_fields := sql_fields + FieldNameQuoteChars[0] + F.FieldName + FieldNameQuoteChars[1] + ',';
       sql_values := sql_values + ':"' + F.FieldName + '",';
       end;
-    if ReturningClause and (pfRefreshOnInsert in F.ProviderFlags) then
+    if ReturningClause and NeedFieldRefresh(F,ukInsert) then
       returning_fields := returning_fields + FieldNameQuoteChars[0] + F.FieldName + FieldNameQuoteChars[1] + ',';
     end;
   if length(sql_fields) = 0 then
@@ -2194,9 +2327,10 @@ begin
     begin
     F:=Query.Fields[x];
     AddFieldToUpdateWherePart(sql_where,Query.UpdateMode,F);
-    if (pfInUpdate in F.ProviderFlags) and (not F.ReadOnly) then
+    if (pfInUpdate in F.ProviderFlags) and (not F.ReadOnly) and (F.FieldKind <> fkInternalCalc)
+       and (F.FieldDefListIndex < 0) then
       sql_set := sql_set +FieldNameQuoteChars[0] + F.FieldName + FieldNameQuoteChars[1] +'=:"' + F.FieldName + '",';
-    if ReturningClause and (pfRefreshOnUpdate in F.ProviderFlags) then
+    if ReturningClause and NeedFieldRefresh(F,ukModify) then
       returning_fields := returning_fields + FieldNameQuoteChars[0] + F.FieldName + FieldNameQuoteChars[1] + ',';
     end;
   if length(sql_set) = 0 then DatabaseErrorFmt(sNoUpdateFields,['update'],self);
@@ -2234,7 +2368,6 @@ function TSQLConnection.ConstructRefreshSQL(Query: TCustomSQLQuery; UpdateKind: 
 
 Var
   F : TField;
-  PF : TProviderFlag;
   Where : String;
 
 begin
@@ -2242,10 +2375,9 @@ begin
   if (Result='') then
     begin
     Where:='';
-    PF:=RefreshFlags[UpdateKind];
     For F in Query.Fields do
       begin
-      if PF in F.ProviderFlags then
+      if NeedFieldRefresh(F,UpdateKind) then
         begin
         if (Result<>'') then
           Result:=Result+', ';
@@ -2545,7 +2677,10 @@ begin
       // No database, we must unprepare...
       Q.UnPrepare // Unprepare checks if there is still a cursor.
     else if UnPrepOptions[InCommit] in C.ConnOptions then
-      Q.UnPrepare;
+      if Q.Active then
+        C.UnPrepareStatement(Q.Cursor)
+      else
+        Q.UnPrepare;
 end;
 
 procedure TSQLTransaction.Commit;
@@ -2970,7 +3105,6 @@ function TCustomSQLQuery.NeedRefreshRecord(UpdateKind: TUpdateKind): Boolean;
 
 
 Var
-  PF : TProviderFlag;
   I : Integer;
   DoReturning : Boolean;
 
@@ -2979,11 +3113,10 @@ begin
   DoReturning:=(sqSupportReturning in SQLConnection.ConnOptions) and not (sqoRefreshUsingSelect in Options);
   if Not (Result or DoReturning) then
     begin
-    PF:=RefreshFlags[UpdateKind];
     I:=0;
     While (Not Result) and (I<Fields.Count) do
       begin
-      Result:=PF in Fields[i].ProviderFlags;
+      Result:=NeedFieldRefresh(Fields[i],UpdateKind);
       Inc(I);
       end;
     end;
@@ -3043,15 +3176,13 @@ procedure TCustomSQLQuery.ApplyReturningResult(Q: TCustomSQLQuery; UpdateKind : 
 
 Var
   S : TDataSetState;
-  refreshFlag  : TProviderFlag;
   F : TField;
 
 begin
-  RefreshFlag:=RefreshFlags[UpdateKind];
   S:=SetTempState(dsRefreshFields);
   try
     For F in Fields do
-      if RefreshFlag in F.ProviderFlags then
+      if NeedFieldRefresh(F,UpdateKind) then
         F.Assign(Q.FieldByName(F.FieldName));
   finally
     RestoreState(S);
@@ -3302,6 +3433,7 @@ begin
             end;
       end;
     end;
+  AddInternalCalcFieldDefs;
   BindFields(True);
 
   if not ReadOnly and not FUpdateable and (FSchemaType=stNoSchema) then
@@ -3716,7 +3848,7 @@ begin
   else
     ErrorCode := 0;
 
-  Result := EUpdateError.Create(SOnUpdateError, E.Message, ErrorCode, PrevErrorCode, E);
+  Result := EUpdateError.Create(Format(SOnUpdateError, [E.Message]), E.Message, ErrorCode, PrevErrorCode, E);
 end;
 
 function TCustomSQLQuery.PSGetTableName: string;

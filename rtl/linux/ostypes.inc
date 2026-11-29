@@ -31,10 +31,17 @@ CONST
     UTSNAME_DOMAIN_LENGTH    = UTSNAME_LENGTH;
     {$endif}
 
+   FD_CLOEXEC	   = 1;
    FD_MAXFDSET     = 1024;
    BITSINWORD      = 8*sizeof(cuLong);
    wordsinsigset   = SIG_MAXSIG DIV BITSINWORD;         // words in sigset_t
    wordsinfdset    = FD_MAXFDSET DIV BITSINWORD;        // words in fdset_t
+   // Size in bytes of the kernel sigset_t, for the sigsetsize argument of the rt_sig* and epoll_pwait syscalls
+   {$ifdef cpumips}
+   KERNEL_SIGSET_SIZE = 16;
+   {$else cpumips}
+   KERNEL_SIGSET_SIZE = 8;
+   {$endif cpumips}
    {$ifdef cpu32}
    ln2bitsinword   = 5;                                 { 32bit : ln(32)/ln(2)=5 }
    {$else cpu32}
@@ -305,6 +312,7 @@ CONST
     O_DIRECTORY =   $10000;
     O_NOFOLLOW =    $20000;
     O_DIRECT  =    $100000;
+    O_CLOEXEC =    $400000;
 {$else : not (cpusparc or cpusparc64)}
 {$ifdef cpumips}
     O_CREAT   =       $100;
@@ -331,6 +339,7 @@ CONST
     O_DIRECTORY =   $10000;
     O_NOFOLLOW =    $20000;
 {$endif not cpumips}
+    O_CLOEXEC =     $80000;
 {$endif not (cpusparc or cpusparc64)}
 
     AT_FDCWD = -100;

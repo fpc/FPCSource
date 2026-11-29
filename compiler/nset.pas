@@ -159,6 +159,7 @@ interface
 implementation
 
     uses
+      cdynset,
       verbose,cutils,
       symconst,symdef,symsym,symtable,defutil,defcmp,
       htypechk,pass_1,
@@ -220,9 +221,9 @@ implementation
       var
         t : tnode;
 
-        function createsetconst(psd : tsetdef) : pconstset;
+        function createsetconst(psd : tsetdef) : pdynset;
         var
-          pcs : pconstset;
+          pcs : pdynset;
           i : longint;
         begin
           new(pcs);
@@ -231,13 +232,13 @@ implementation
               begin
                 for i := 0 to tenumdef(psd.elementdef).symtable.SymList.Count - 1 do
                   begin
-                    include(pcs^,tenumsym(tenumdef(psd.elementdef).symtable.SymList[i]).value);
+                    DynSetInclude(pcs^,tenumsym(tenumdef(psd.elementdef).symtable.SymList[i]).value);
                   end;
               end;
             orddef :
               begin
                 for i:=torddef(psd.elementdef).low.ToInt64 to torddef(psd.elementdef).high.ToInt64 do
-                  include(pcs^,i);
+                  DynSetInclude(pcs^,i);
               end;
             else
               internalerror(2019050516);
@@ -249,23 +250,26 @@ implementation
          result:=nil;
 
          resultdef:=pasbool1type;
+         typecheckpass(left);
+         set_varstate(left,vs_read,[vsf_must_be_valid]);
+         if codegenerror then
+           exit;
+
          typecheckpass(right);
          set_varstate(right,vs_read,[vsf_must_be_valid]);
          if codegenerror then
           exit;
 
-         { Convert array constructor first to set }
+         { Convert array constructor to set, only elements in the range of left matter }
          if is_array_constructor(right.resultdef) then
           begin
-            arrayconstructor_to_set(right);
+            if is_ordinal(left.resultdef) then
+              arrayconstructor_to_set(right,left.resultdef)
+            else
+              arrayconstructor_to_set(right);
             if codegenerror then
              exit;
           end;
-
-         typecheckpass(left);
-         set_varstate(left,vs_read,[vsf_must_be_valid]);
-         if codegenerror then
-           exit;
 
          if not assigned(left.resultdef) then
            internalerror(20021126);
@@ -333,7 +337,7 @@ implementation
          { empty set then return false }
          if not assigned(tsetdef(right.resultdef).elementdef) or
             ((right.nodetype = setconstn) and
-             (tnormalset(tsetconstnode(right).value_set^) = [])) then
+             DynSetIsEmpty(tsetconstnode(right).value_set)) then
           begin
             t:=cordconstnode.create(0,pasbool1type,false);
             typecheckpass(t);
@@ -362,10 +366,10 @@ implementation
                  { value > high(longint) if we don't take the signedness    }
                  { into account                                             }
                  if Tordconstnode(left).value.signed then
-                   t:=cordconstnode.create(byte(tordconstnode(left).value.AsInt64 in Tsetconstnode(right).value_set^),
+                   t:=cordconstnode.create(byte(DynSetIn(Tsetconstnode(right).value_set, tordconstnode(left).value.AsInt64)),
                      pasbool1type,true)
                  else
-                   t:=cordconstnode.create(byte(tordconstnode(left).value.AsQWord in Tsetconstnode(right).value_set^),
+                   t:=cordconstnode.create(byte(DynSetIn(Tsetconstnode(right).value_set, tordconstnode(left).value.AsQWord)),
                      pasbool1type,true);
                  typecheckpass(t);
                  result:=t;

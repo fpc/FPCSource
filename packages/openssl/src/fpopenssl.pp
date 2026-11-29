@@ -48,6 +48,7 @@ Type
   TSSLContext = Class(TObject)
   private
     FCTX: PSSL_CTX;
+    FSNIHosts: TTlsExtCtx;
     FALPNWire : TBytes;   // ALPN preference list, [len][bytes]… wire form (RFC 7301); read by the unit-level ALPN select callback
     function UsePrivateKey(pkey: SslPtr): cInt;
     function UsePrivateKeyASN1(pk: cInt; d: String; len: cLong): cInt;
@@ -75,8 +76,12 @@ Type
     function UseCertificateChainFile(const Afile: PAnsiChar):cInt;
     function UseCertificate(x: SslPtr):cInt;
     function LoadVerifyLocations(const CAfile: String; const CApath: String):cInt;
+    // OpenSSL's own trust store: the system's CA certificates on most Unix systems
+    function SetDefaultVerifyPaths:cInt;
     function LoadPFX(Const S,APassword : AnsiString) : cint; deprecated 'use TBytes overload';
     function LoadPFX(Const Buf : TBytes;APassword : AnsiString) : cint;
+    // Loads key, certificate and chain from Data.Value, or from file Data.FileName; -1 when Data is empty.
+    // ESSL when the file cannot be read.
     function LoadPFX(Data : TSSLData; Const APAssword : Ansistring) : cint;
     function SetOptions(AOptions: cLong): cLong;
     // Set the minimum negotiated TLS protocol version (e.g. TLS1_2_VERSION).
@@ -85,6 +90,10 @@ Type
     Function SetMinProtoVersion(aVersion : cInt) : cLong;
     procedure SetTlsextServernameCallback(cb: PCallbackCb);
     procedure SetTlsextServernameArg(ATlsextcbp: SslPtr);
+    // Switch to the context in ATlsextcbp whose domains contain the client's SNI name, compared case-insensitively.
+    // Entry 0 is this context; an unknown name is not acknowledged and keeps this context.
+    // This context keeps a reference to the table; the contexts in it must outlive this context.
+    // Each context needs its own settings (ALPN, verification, protocol versions): they are not inherited.
     procedure ActivateServerSNI(ATlsextcbp: TTlsExtCtx);
     procedure SetEcdhAuto(const onoff: boolean);
     Property CTX: PSSL_CTX Read FCTX;
@@ -106,6 +115,8 @@ Type
     function Write(buf: SslPtr; num: cInt):cInt;
     Function PeerCertificate : PX509;
     function Ctrl(cmd: cInt; larg: clong; parg: Pointer): cInt;
+    // Sets the SNI host name sent to the server
+    function SetTlsextHostName(const aHostName: AnsiString): cInt;
     function Pending:cInt;
     Function GetError(AResult :cint) : cint;
     function GetCurrentCipher :SslPtr;
@@ -114,7 +125,11 @@ Type
     function PeerNameHash: cardinal;
     function PeerSubject : String;
     Function PeerIssuer : String;
+    // Serial number of the peer certificate; -1 without peer certificate or when it does not fit in an Integer
     Function PeerSerialNo : Integer;
+    // Serial number of the peer certificate as upper case hexadecimal digits; '' without peer certificate
+    Function PeerSerialNoHex : String;
+    // Raw digest of the peer certificate with digest algorithm name; '' without peer certificate or when the digest is unavailable
     Function PeerFingerprint(const name: string = 'MD5') : String;
     Function CertInfo : String;
     function CipherName: string;
@@ -130,9 +145,16 @@ Type
 
   TOpenSSLX509Certificate = Class (TX509Certificate)
   Protected
+    // New RSA key of KeySize bits; ESSL when it cannot be generated
     function CreateKey: PEVP_PKEY; virtual;
     procedure SetNameData(x: PX509); virtual;
     procedure SetTimes(x: PX509); virtual;
+    // Sets Serial, or a random positive 128-bit serial when Serial is 0
+    procedure SetSerial(x: PX509); virtual;
+    // Adds basicConstraints, keyUsage and subjectAltName for HostName
+    procedure SetExtensions(x: PX509); virtual;
+    // subjectAltName value for HostName: DNS or IP entries
+    function SubjectAltName: AnsiString; virtual;
   Public
     Function CreateCertificateAndKey : TCertAndKey; override;
   end;
@@ -152,6 +174,12 @@ uses dateutils;
 Resourcestring
   SErrCountNotGetContext = 'Failed to create SSL Context';
   SErrFailedToCreateSSL = 'Failed to create SSL';
+  SErrCertSerial = 'Failed to set the certificate serial number';
+  SErrCertExtension = 'Failed to add certificate extension %s';
+  SErrCertSign = 'Failed to sign the certificate';
+  SErrKeyGen = 'Failed to generate an RSA key of %d bits';
+  SErrCertTime = 'Failed to set the certificate validity period';
+  SErrReadPFX = 'Cannot read PKCS#12 file "%s": %s';
 
 
 Function BioToString(B : PBIO; FreeBIO : Boolean = False) : AnsiString;
@@ -187,31 +215,42 @@ begin
     BioFreeAll(B);
 end;
 
-function SelectSNIContextCallback(ASSL: TSSL; ad: integer; arg: TTlsExtCtx): integer; cdecl;
+// OpenSSL servername callback: switches aSSL to the context of the TTlsExtCtx entry at aArg matching the SNI name.
+function SelectSNIContextCallback(aSSL: PSSL; aAlert: PCInt; aArg: Pointer): cInt; cdecl;
+
 var
-  sHostName: string;
-  o, i, f: integer;
+  lHostName: AnsiString;
+  lIdx, lDom, lFound: Integer;
+  lHosts: TTlsExtCtx;
+
 begin
-  sHostName := SSLGetServername(ASSL, TLSEXT_NAMETYPE_host_name);
-  if (sHostName <> '') and (length(arg) > 0) then
-  begin
-    f := -1;
-    for o:=0 to length(arg)-1 do
+  Result := SSL_TLSEXT_ERR_OK;
+  lHostName := SSLGetServername(aSSL, TLSEXT_NAMETYPE_host_name);
+  if (lHostName = '') or (aArg = nil) then
+    Exit;
+  lFound := -1;
+  // Borrow the table without reference counting
+  Pointer(lHosts) := aArg;
+  try
+    for lIdx := 0 to Length(lHosts)-1 do
     begin
-      for i:=0 to length(arg[o].domains)-1 do
-        if sHostName = arg[o].domains[i] then
+      for lDom := 0 to Length(lHosts[lIdx].domains)-1 do
+        if SameText(lHostName, lHosts[lIdx].domains[lDom]) then
         begin
-          f := o;
-          break;
+          lFound := lIdx;
+          Break;
         end;
-      if f <> -1 then break
+      if lFound <> -1 then
+        Break;
     end;
-    if f = -1 then
-      result := SSL_TLSEXT_ERR_NOACK
-    else if f > 1 then // first one should be the main certificate
-      SslSetSslCtx(ASSL, arg[f].CTX);
+    if lFound = -1 then
+      Result := SSL_TLSEXT_ERR_NOACK
+    else if lFound > 0 then // first one should be the main certificate
+      if SslSetSslCtx(aSSL, lHosts[lFound].CTX.CTX) = nil then
+        Result := SSL_TLSEXT_ERR_ALERT_FATAL;
+  finally
+    Pointer(lHosts) := nil;
   end;
-  result := SSL_TLSEXT_ERR_OK;
 end;
 
 { TOpenSSLX509Certificate }
@@ -244,33 +283,162 @@ begin
   x509SetIssuerName(x,ND);
 end;
 
+// ASN.1 time string for local time aLocal in UTC: UTCTime for 1950-2049, GeneralizedTime otherwise (RFC 5280)
+function CertTimeString(aLocal: TDateTime): AnsiString;
+
+var
+  lUTC: TDateTime;
+  lYear: Word;
+
+begin
+  lUTC:=LocalTimeToUniversal(aLocal);
+  lYear:=YearOf(lUTC);
+  if (lYear>=1950) and (lYear<=2049) then
+    Result:=FormatDateTime('yymmddhhnnss"Z"',lUTC)
+  else
+    Result:=FormatDateTime('yyyymmddhhnnss"Z"',lUTC);
+end;
+
+
 Procedure TOpenSSLX509Certificate.SetTimes(x : PX509);
 
 var
-  Utc : PASN1_UTCTIME;
+  lTime : PASN1_TIME;
 
 begin
-  Utc:=Asn1UtctimeNew;
+  lTime:=PASN1_TIME(Asn1UtctimeNew);
+  if lTime=nil then
+    raise ESSL.Create(SErrCertTime);
   try
-    ASN1UtcTimeSetString(Utc,PAnsiChar(FormatDateTime('YYMMDDHHNNSS"Z"',ValidFrom)));
-    X509SetNotBefore(x, Utc);
-    ASN1UtcTimeSetString(Utc,PAnsiChar(FormatDateTime('YYMMDDHHNNSS"Z"',ValidTo)));
-    X509SetNotAfter(x,Utc);
+    if (ASN1TimeSetString(lTime,PAnsiChar(CertTimeString(ValidFrom)))<>1)
+       or (X509SetNotBefore(x,lTime)<>1) then
+      raise ESSL.Create(SErrCertTime);
+    if (ASN1TimeSetString(lTime,PAnsiChar(CertTimeString(ValidTo)))<>1)
+       or (X509SetNotAfter(x,lTime)<>1) then
+      raise ESSL.Create(SErrCertTime);
   finally
-    Asn1UtctimeFree(Utc);
+    Asn1UtctimeFree(PASN1_UTCTIME(lTime));
   end;
+end;
+
+
+procedure TOpenSSLX509Certificate.SetSerial(x: PX509);
+
+var
+  lBuf: array[0..15] of Byte;
+  lBN: PBIGNUM;
+
+begin
+  if Serial>0 then
+    begin
+    if Asn1IntegerSet(X509GetSerialNumber(x),Serial)<>1 then
+      raise ESSL.Create(SErrCertSerial);
+    Exit;
+    end;
+  if RAND_bytes(@lBuf[0],SizeOf(lBuf))<>1 then
+    raise ESSL.Create(SErrCertSerial);
+  // Positive, and without a leading zero byte in the DER encoding
+  lBuf[0]:=(lBuf[0] and $7F) or $40;
+  lBN:=BN_bin2bn(@lBuf[0],SizeOf(lBuf),nil);
+  if lBN=nil then
+    raise ESSL.Create(SErrCertSerial);
+  try
+    if BN_to_ASN1_INTEGER(lBN,X509GetSerialNumber(x))=nil then
+      raise ESSL.Create(SErrCertSerial);
+  finally
+    BN_free(lBN);
+  end;
+end;
+
+
+// True when aHost is an IPv4 address in dotted decimal notation
+function IsIPv4Address(const aHost: AnsiString): Boolean;
+
+var
+  I, lDots, lDigits: Integer;
+
+begin
+  Result:=aHost<>'';
+  lDots:=0;
+  lDigits:=0;
+  for I:=1 to Length(aHost) do
+    if aHost[I]='.' then
+      begin
+      Result:=Result and (lDigits>0);
+      Inc(lDots);
+      lDigits:=0;
+      end
+    else if aHost[I] in ['0'..'9'] then
+      Inc(lDigits)
+    else
+      Result:=False;
+  Result:=Result and (lDots=3) and (lDigits>0);
+end;
+
+
+function TOpenSSLX509Certificate.SubjectAltName: AnsiString;
+
+var
+  lHost: AnsiString;
+
+begin
+  lHost:=HostName;
+  if (lHost='') or SameText(lHost,'localhost') then
+    Result:='DNS:localhost,IP:127.0.0.1,IP:::1'
+  else if IsIPv4Address(lHost) or (Pos(':',lHost)>0) then
+    Result:='IP:'+lHost
+  else
+    Result:='DNS:'+lHost;
+end;
+
+
+procedure TOpenSSLX509Certificate.SetExtensions(x: PX509);
+
+  procedure AddExtension(aNid: cint; const aName, aValue: AnsiString);
+
+  var
+    lCtx: TX509V3_CTX;
+    lExt: PX509_EXTENSION;
+
+  begin
+    FillChar(lCtx,SizeOf(lCtx),0);
+    X509V3_set_ctx(@lCtx,x,x,nil,nil,0);
+    lExt:=X509V3_EXT_conf_nid(nil,@lCtx,aNid,PAnsiChar(aValue));
+    if lExt=nil then
+      raise ESSL.CreateFmt(SErrCertExtension,[aName]);
+    try
+      if X509_add_ext(x,lExt,-1)<>1 then
+        raise ESSL.CreateFmt(SErrCertExtension,[aName]);
+    finally
+      X509_EXTENSION_free(lExt);
+    end;
+  end;
+
+begin
+  AddExtension(NID_basic_constraints,'basicConstraints','critical,CA:FALSE');
+  AddExtension(NID_key_usage,'keyUsage','critical,digitalSignature,keyEncipherment');
+  AddExtension(NID_subject_alt_name,'subjectAltName',SubjectAltName);
 end;
 
 
 function TOpenSSLX509Certificate.CreateKey : PEVP_PKEY;
 
 Var
-  rsa: PRSA;
+  lCtx: PEVP_PKEY_CTX;
 
 begin
-  Result:=EvpPkeynew;
-  rsa:=RsaGenerateKey(KeySize,$10001,nil,nil);
-  EvpPkeyAssign(Result,EVP_PKEY_RSA,rsa);
+  Result:=nil;
+  lCtx:=EVP_PKEY_CTX_new_id(EVP_PKEY_RSA,nil);
+  if lCtx=nil then
+    raise ESSL.CreateFmt(SErrKeyGen,[KeySize]);
+  try
+    if (EVP_PKEY_keygen_init(lCtx)<=0)
+       or (EVP_PKEY_CTX_ctrl(lCtx,EVP_PKEY_RSA,EVP_PKEY_OP_KEYGEN,EVP_PKEY_CTRL_RSA_KEYGEN_BITS,KeySize,nil)<=0)
+       or (EVP_PKEY_keygen(lCtx,Result)<=0) then
+      raise ESSL.CreateFmt(SErrKeyGen,[KeySize]);
+  finally
+    EVP_PKEY_CTX_free(lCtx);
+  end;
 end;
 
 function TOpenSSLX509Certificate.CreateCertificateAndKey: TCertAndKey;
@@ -289,13 +457,17 @@ begin
   pk := nil;
   x := X509New;
   try
-    X509SetVersion(x, Version);
-    Asn1IntegerSet(X509getSerialNumber(x), GetRealSerial);
+    X509SetVersion(x, Version-1);
+    SetSerial(x);
     SetTimes(X);
     pk:=CreateKey;
-    X509SetPubkey(x, pk);
+    if (pk=nil) or (X509SetPubkey(x, pk)<>1) then
+      raise ESSL.CreateFmt(SErrKeyGen,[KeySize]);
     SetNameData(x);
-    x509Sign(x,pk,EvpGetDigestByName('SHA1'));
+    if Version>=3 then
+      SetExtensions(x);
+    if x509Sign(x,pk,EvpGetDigestByName('SHA256'))<=0 then
+      raise ESSL.Create(SErrCertSign);
     // Certificate
     b := BioNew(BioSMem);
     i2dX509Bio(b, x);
@@ -349,6 +521,16 @@ begin
     stTLSv1: C := SslCtxNew(SslMethodTLSV1);
     stTLSv1_1: C := SslCtxNew(SslMethodTLSV1_1);
     stTLSv1_2: C := SslCtxNew(SslMethodTLSV1_2);
+    stTLSv1_3:
+      begin
+        // there is no TLSv1_3_method, use TLS_method with minimum TLS 1.3
+        if Assigned(SslTLSMethod) then
+          C := SslCtxNew(SslTLSMethod)
+        else
+          C := SslCtxNew(SslMethodV23);
+        if C<>nil then
+          SslCtxSetMinProtoVersion(C,TLS1_3_VERSION);
+      end;
   end;
   if (C=Nil) then
      Raise ESSL.Create(SErrCountNotGetContext);
@@ -357,6 +539,9 @@ end;
 
 Destructor TSSLContext.Destroy;
 begin
+  if Length(FSNIHosts)>0 then
+    SetTlsextServernameArg(nil);
+  FSNIHosts:=nil;
   SslCtxFree(FCTX);
   inherited Destroy;
 end;
@@ -476,18 +661,34 @@ Function TSSLContext.UsePrivateKey(Data: TSSLData): cint;
 Var
   FN : String;
   l : integer;
+  lKey : PEVP_PKEY;
+  lData : PByte;
 
 begin
   Result:=-1;
   L:=Length(Data.Value);
   If (l<>0) then
-    Result:=UsePrivateKeyASN1(EVP_PKEY_RSA,Data.Value,L)
+    begin
+    lData:=PByte(Data.Value);
+    lKey:=d2i_AutoPrivateKey(Nil,@lData,L);
+    if lKey=Nil then
+      Exit(0);
+    try
+      Result:=UsePrivateKey(lKey);
+    finally
+      EvpPkeyFree(lKey);
+    end;
+    end
   else if (Data.FileName<>'') then
     begin
     FN:=Data.FileName;
     Result:=UsePrivateKeyFile(FN,SSL_FILETYPE_PEM);
     if (Result<>1) then
+      begin
       Result:=UsePrivateKeyFile(FN,SSL_FILETYPE_ASN1);
+      if Result=1 then
+        ErrClearError;
+      end;
     end;
 end;
 
@@ -545,6 +746,11 @@ begin
   Result:=SslCtxLoadVerifyLocations(FCTX,CAfile,CApath);
 end;
 
+function TSSLContext.SetDefaultVerifyPaths: cInt;
+begin
+  Result:=SslCtxSetDefaultVerifyPaths(FCTX);
+end;
+
 function TSSLContext.LoadPFX(Const S, APassword: AnsiString): cint;
 
 var
@@ -578,13 +784,18 @@ begin
         Result:=UseCertificate(c);
         if (Result>0) then
           Result:=UsePrivateKey(pk);
+        // SSL_CTX_set1_chain: the context takes its own references to the certificates
+        if (Result>0) and (ca<>nil) then
+          if SslCTXCtrl(FCTX,SSL_CTRL_CHAIN,1,ca)<>1 then
+            Result:=0;
         end;
   finally
     if pk<>Nil then
       EvpPkeyFree(pk);
     if c<>nil then
       X509free(c);
-//  SkX509PopFree(ca,_X509Free);
+    if ca<>nil then
+      SkX509PopFree(ca);
     if p12<>Nil then
       PKCS12free(p12);
     BioFreeAll(b);
@@ -598,56 +809,53 @@ Var
 
 begin
   Result:=-1;
-  try
-    if (Length(Data.Value)<>0) then
-      B:=Data.Value
-    else
+  B:=Default(TBytes);
+  if (Length(Data.Value)<>0) then
+    B:=Data.Value
+  else if (Data.FileName<>'') then
+    try
       With TFileStream.Create(Data.FileName,fmOpenRead or fmShareDenyNone) do
         Try
           SetLength(B,Size);
-          ReadBuffer(B[0],Size);
+          if Size>0 then
+            ReadBuffer(B[0],Size);
         finally
           Free;
         end;
-    Result:=LoadPFX(B,APassword);
-  except
-    // Silently ignore
+    except
+      on E: Exception do
+        raise ESSL.CreateFmt(SErrReadPFX,[Data.FileName,E.Message]);
+    end
+  else
     Exit;
-  end;
+  Result:=LoadPFX(B,APassword);
 end;
 
 function TSSLContext.SetOptions(AOptions: cLong): cLong;
 begin
-  result := SslCtxCtrl(FCTX, SSL_CTRL_OPTIONS, AOptions, nil);
+  result := SslCtxSetOptions(FCTX, AOptions);
 end;
-
-Const
-  // OpenSSL SSL_CTX control id used by SetMinProtoVersion. Defined here (not in
-  // openssl.pas) to avoid re-opening that done unit (Story 4.5). Standard/stable
-  // across OpenSSL 1.1.x/3.x. (TLS1_2_VERSION = $0303 lives at the call site in
-  // opensslsockets.pp, the unit that passes it.)
-  SSL_CTRL_SET_MIN_PROTO_VERSION = 123;    // openssl/ssl.h
 
 function TSSLContext.SetMinProtoVersion(aVersion: cInt): cLong;
 begin
-  // Mirrors SetOptions: SSL_CTX_set_min_proto_version() is a macro over SSL_CTX_ctrl.
-  Result := SslCtxCtrl(FCTX, SSL_CTRL_SET_MIN_PROTO_VERSION, aVersion, nil);
+  Result := SslCtxSetMinProtoVersion(FCTX, aVersion);
 end;
 
 procedure TSSLContext.SetTlsextServernameCallback(cb: PCallbackCb);
 begin
-  SslCtxCallbackCtrl(FCTX, SSL_CTRL_SET_TLSEXT_SERVERNAME_CB, cb);
+  SslCtxSetTlsextServernameCallback(FCTX, cb);
 end;
 
 procedure TSSLContext.SetTlsextServernameArg(ATlsextcbp: SslPtr);
 begin
-  SslCtxCtrl(FCTX, SSL_CTRL_SET_TLSEXT_SERVERNAME_ARG, 0, ATlsextcbp);
+  SslCtxSetTlsextServernameArg(FCTX, ATlsextcbp);
 end;
 
 procedure TSSLContext.ActivateServerSNI(ATlsextcbp: TTlsExtCtx);
 begin
+  FSNIHosts := ATlsextcbp;
   SetTlsextServernameCallback(@SelectSNIContextCallback);
-  SetTlsextServernameArg(Pointer(ATlsextcbp));
+  SetTlsextServernameArg(Pointer(FSNIHosts));
 end;
 
 procedure TSSLContext.SetEcdhAuto(const onoff: boolean);
@@ -687,6 +895,13 @@ function TSSL.Ctrl(cmd: cInt; larg: clong; parg: Pointer): cInt;
 begin
   Result:=sslCtrl(fSSL,cmd,larg,parg);
 end;
+
+function TSSL.SetTlsextHostName(const aHostName: AnsiString): cInt;
+
+begin
+  Result:=SslSetTlsextHostName(fSSL,PAnsiChar(aHostName));
+end;
+
 
 function TSSL.SetFd(fd: cInt): cInt;
 begin
@@ -841,20 +1056,48 @@ begin
   end;
 end;
 
+Function TSSL.PeerSerialNoHex: String;
+var
+  C : PX509;
+  B : PBIO;
+
+begin
+  Result:='';
+  C:=PeerCertificate;
+  if (C=Nil) then
+    exit;
+  try
+    B:=BioNew(BioSMem);
+    if B=Nil then
+      exit;
+    if i2aAsn1Integer(B,X509GetSerialNumber(C))>0 then
+      Result:=BioToString(B,True)
+    else
+      BioFreeAll(B);
+  finally
+    X509Free(C);
+  end;
+end;
+
 Function TSSL.PeerFingerprint(const name: string): String;
 var
   C : PX509;
   L : integer;
+  MD : PEVP_MD;
 
 begin
   Result:='';
+  MD:=EvpGetDigestByName(name);
+  if MD=Nil then
+    Exit;
   C:=PeerCertificate;
   if (C=Nil) then
     Exit;
   try
     Result:=StringOfChar(#0,EVP_MAX_MD_SIZE);
     L:=0;
-    X509Digest(C,EvpGetDigestByName(name),Result,L);
+    if X509Digest(C,MD,Result,L)<>1 then
+      L:=0;
     SetLength(Result,L);
   finally
     X509Free(C);

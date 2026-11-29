@@ -688,6 +688,7 @@ type
     Procedure TestClass_NestedProcHidesInheritedMethod;
     Procedure TestClass_OverrideArgSetAlias;
     Procedure TestClass_MethodHidesAncestorPrivateField;
+    Procedure TestProc_AddrHidesEnumValueOfUsedUnit;
     Procedure TestProcType_BareOverloadedMethodAddrAsArg;
     Procedure TestArray_ConstOfEnumSubrange;
     Procedure TestProperty_ReadArrayFieldElement;
@@ -1116,6 +1117,13 @@ type
     Procedure TestArray_OpenArrayAsDynArray;
     Procedure TestArray_OpenArrayDelphi;
     Procedure TestArray_OpenArrayChar;
+    Procedure TestArray_OpenArraySingleValue;
+    Procedure TestArray_OpenArraySingleValue_StringLiteralFail;
+    Procedure TestArray_OpenArraySingleValue_UntypedConstFail;
+    Procedure TestArray_OpenArraySingleValue_CharFail;
+    Procedure TestArray_OpenArraySingleValue_ShortStringFail;
+    Procedure TestArray_OpenArraySingleValue_ByteFail;
+    Procedure TestArray_OpenArraySingleValue_IntLiteralFail;
     Procedure TestArray_DynArrayChar;
     Procedure TestArray_CopyConcat;
     Procedure TestStaticArray_CopyConcat;// ToDo
@@ -11312,6 +11320,31 @@ begin
   ParseProgram;
 end;
 
+procedure TTestResolver.TestProc_AddrHidesEnumValueOfUsedUnit;
+// `@Named` names the program's own procedure, not the enumeration value of
+// the same name in a used unit, also when the procedure takes parameters.
+begin
+  AddModuleWithIntfImplSrc('unit2.pp',
+    LinesToStr([
+    'type',
+    '  TMode = (manual, named);',
+    '']),
+    '');
+  StartProgram(true);
+  Add([
+  'uses unit2;',
+  'type',
+  '  THandler = procedure(X: longint);',
+  'procedure Named(X: longint); begin end;',
+  'var',
+  '  H: THandler;',
+  'begin',
+  '  Named(1);',
+  '  H:=@Named;',
+  '']);
+  ParseProgram;
+end;
+
 procedure TTestResolver.TestProcType_BareOverloadedMethodAddrAsArg;
 // A bare `@WriteData` argument picks the class's overload that fits the
 // parameter's procedure type.
@@ -20191,6 +20224,130 @@ begin
   '  CharInSet(Key,Key);',
   '']);
   ParseProgram;
+end;
+
+procedure TTestResolver.TestArray_OpenArraySingleValue;
+begin
+  StartProgram(false);
+  Add([
+  '{$H+}',
+  'type',
+  '  TVector3 = array[0..2] of longint;',
+  'procedure Show(const Names: array of string);',
+  'begin',
+  'end;',
+  'procedure ShowI(const a: array of longint);',
+  'begin',
+  'end;',
+  'procedure ShowVec(const a: array of TVector3);',
+  'begin',
+  'end;',
+  'const',
+  '  TC: string = ''abc'';',
+  '  A1: TVector3 = (1, 2, 3);',
+  'var',
+  '  S: string;',
+  '  i: longint;',
+  'begin',
+  '  Show(S);',
+  '  Show(S+S);',
+  '  Show(TC);',
+  '  ShowI(i);',
+  '  ShowVec(A1);',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestArray_OpenArraySingleValue_StringLiteralFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$H+}',
+  'procedure Show(const Names: array of string);',
+  'begin',
+  'end;',
+  'begin',
+  '  Show(''abc'');',
+  '']);
+  CheckResolverException('Incompatible type for arg no. 1: Got "String", expected "open array"',
+    nIncompatibleTypeArgNo);
+end;
+
+procedure TTestResolver.TestArray_OpenArraySingleValue_UntypedConstFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$H+}',
+  'procedure Show(const Names: array of string);',
+  'begin',
+  'end;',
+  'const UC = ''abc'';',
+  'begin',
+  '  Show(UC);',
+  '']);
+  CheckResolverException('Incompatible type for arg no. 1: Got "String", expected "open array"',
+    nIncompatibleTypeArgNo);
+end;
+
+procedure TTestResolver.TestArray_OpenArraySingleValue_CharFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$H+}',
+  'procedure Show(const Names: array of string);',
+  'begin',
+  'end;',
+  'var C: char;',
+  'begin',
+  '  Show(C);',
+  '']);
+  CheckResolverException('Incompatible type for arg no. 1: Got "Char", expected "open array"',
+    nIncompatibleTypeArgNo);
+end;
+
+procedure TTestResolver.TestArray_OpenArraySingleValue_ShortStringFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$H+}',
+  'procedure Show(const Names: array of string);',
+  'begin',
+  'end;',
+  'var SS: shortstring;',
+  'begin',
+  '  Show(SS);',
+  '']);
+  CheckResolverException('Incompatible type for arg no. 1: Got "ShortString", expected "open array"',
+    nIncompatibleTypeArgNo);
+end;
+
+procedure TTestResolver.TestArray_OpenArraySingleValue_ByteFail;
+begin
+  StartProgram(false);
+  Add([
+  'procedure ShowI(const a: array of longint);',
+  'begin',
+  'end;',
+  'var b: byte;',
+  'begin',
+  '  ShowI(b);',
+  '']);
+  CheckResolverException('Incompatible type for arg no. 1: Got "Byte", expected "open array"',
+    nIncompatibleTypeArgNo);
+end;
+
+procedure TTestResolver.TestArray_OpenArraySingleValue_IntLiteralFail;
+begin
+  StartProgram(false);
+  Add([
+  'procedure ShowI(const a: array of longint);',
+  'begin',
+  'end;',
+  'begin',
+  '  ShowI(1);',
+  '']);
+  CheckResolverException('Incompatible type for arg no. 1: Got "Longint", expected "open array"',
+    nIncompatibleTypeArgNo);
 end;
 
 procedure TTestResolver.TestArray_DynArrayChar;

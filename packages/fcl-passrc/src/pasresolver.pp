@@ -2822,6 +2822,10 @@ type
     function IsDefinitelyInaccessible(El: TPasElement): boolean;
     function IsDynArray(TypeEl: TPasType; OptionalOpenArray: boolean = true): boolean;
     function IsOpenArray(TypeEl: TPasType): boolean;
+    // Expr, a single value, passed to an open array parameter of type ParamResolved
+    // is an array of one element
+    function IsOpenArraySingleValue(const ParamResolved, ExprResolved: TPasResolverResult;
+      Expr: TPasExpr): boolean;
     function IsDynOrOpenArray(TypeEl: TPasType): boolean;
     function IsArrayOfConst(TypeEl: TPasType): boolean;
     function GetArrayElType(ArrType: TPasArrayType): TPasType;

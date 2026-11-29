@@ -2171,7 +2171,7 @@ type_e_function_reference_kind=04123_E_Subroutine references cannot be declared 
 % Subroutine references can refer to any kind of subroutine and hence do not
 % require specialisation for methods or nested subroutines.
 type_e_seg_procvardef_wrong_memory_model=04124_E_Procedure variables in that memory model do not store segment information
-type_w_empty_constant_range_set=04125_W_The first value of a set constructur range is greater then the second value, so the range describes an empty set.
+type_w_empty_constant_range_set=04125_W_The first value of a set constructor range is greater then the second value, so the range describes an empty set.
 % If a set is constructed like this: \var{s:=[9..7];]}, then an empty set is generated. As this is something normally not desired, the compiler warns about it.
 type_e_cblock_callconv=04126_E_C block reference must use CDECL or MWPASCAL calling convention.
 % When declaring a C block reference ensure that it uses either the \var{cdecl} or \var{mwpascal}
@@ -2202,6 +2202,9 @@ type_e_ordinal_or_pointer_expr_expected=04134_E_Ordinal or pointer expression ex
 type_e_interface_has_no_name=04135_E_Interface type $1 has no valid name
 % When applying the as-operator to an interface or class, the desired interface (i.e. the right operand of the
 % as-operator) must have a valid name.
+type_e_type_inquiry_generic_param_needs_name=04136_E_"type of" gives the type "$1", which has no name and cannot be a generic parameter, declare a named type
+% A generic can only be specialized with named types. Declare e.g. "TMyType = type of X;"
+% and use TMyType as the type parameter.
 %
 % \end{description}
 #
@@ -3072,7 +3075,7 @@ asmr_e_a64_regset_too_large=07147_E_Too many registers in register set.
 #
 # Assembler/binary writers
 #
-# 08039 is the last used one
+# 08040 is the last used one
 #
 asmw_f_too_many_asm_files=08000_F_Too many assembler files
 % With smartlinking enabled, there are too many assembler
@@ -3133,6 +3136,10 @@ asmw_e_illegal_use_of_sp=08036_E_Asm: ESP/RSP cannot be used as index register
 asmw_e_illegal_unset_index=08037_E_Wasm32 symbol $1 without index value error
 asmw_e_destination_and_source_registers_must_be_distinct=08038_E_Asm: $1 destination and source registers must be distinct.
 asmw_e_registers_should_be_distinct=08039_E_Asm: $1 registers should be distinct.
+asmw_e_rip_cannot_be_encoded=08040_E_Asm: RIP-relative addressing cannot be used with this instruction, it requires a SIB byte
+% Instructions with a sibmem operand (e.g. the AMX instructions TILELOADD and TILESTORED) must be
+% encoded with a SIB byte, and RIP-relative addressing cannot be expressed with a SIB byte. Use a
+% base and/or index register instead.
 #
 # Executing linker/assembler
 #
@@ -4322,6 +4329,7 @@ F*2P<x>_Set target CPU (aarch64,arm,avr,i386,i8086,jvm,loongarch64,m68k,mips,mip
 **1S<x>_Syntax options:
 **2S2_Same as -Mobjfpc
 **2Sa_Turn on assertions
+**2Sb_Skip a first line starting with #! in the main source file
 **2Sc_Support operators as in the C language (*=, +=, /= and -=)
 **2Sd_Same as -Mdelphi
 **2Se<x>_Error options. <x> is a combination of the following:

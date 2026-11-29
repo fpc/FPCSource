@@ -31,35 +31,55 @@ uses
 const
   TOTP_Mod = 1000000;
   TOTP_KeyRegeneration = 30; // Time step for TOTP generation. Google Authenticator uses 30 seconds.
+  // Default shared secret length in bytes (160 bits, RFC 6238 for HMAC-SHA1).
+  TOTP_SecretLength = 20;
+  // Minimum shared secret length in bytes (128 bits, RFC 4226 R6).
+  TOTP_MinSecretLength = 16;
 
 Type
+  // Fills all bytes of aBytes with cryptographically secure random data.
   TRandomBytes = Procedure (aBytes : TByteDynArray);
+  EOTPError = Class(Exception);
 
-function HOTPCalculateToken(const aSecret: AnsiString; const Counter: LongInt): LongInt;
+// 6 digit HOTP token (RFC 4226, HMAC-SHA1) of Base32 secret aSecret for Counter.
+// Counter -1 means the current TOTP time step instead.
+function HOTPCalculateToken(const aSecret: AnsiString; const Counter: Int64): LongInt;
+// 6 digit TOTP token (RFC 6238, 30 second steps) of Base32 secret aSecret for the current time.
 function TOTPCalculateToken(const aSecret: AnsiString): LongInt;
+// Same as TOTPCalculateToken.
 function TOTPGenerateToken(const aSecret: AnsiString): LongInt;
+// True when Token is the TOTP token of aSecret for one of the time steps current-WindowSize..current+WindowSize.
+// The input value of Counter is not used. On success Counter is the matching time step, otherwise
+// the last step tried plus 1. False for a negative WindowSize. There is no protection against reuse of a token.
 function TOTPValidate(const aSecret: AnsiString; const Token: LongInt; const WindowSize: LongInt; var Counter: LongInt): Boolean;
-Function TOTPSharedSecret(aRandom : TRandomBytes = Nil) : AnsiString;
+// Validate Token for Unix time aUnixTime (seconds since 1970-01-01 UTC) instead of the current time.
+function TOTPValidate(const aSecret: AnsiString; const Token: LongInt; const WindowSize: LongInt; const aUnixTime: Int64; var Counter: LongInt): Boolean;
+// Return a new Base32 encoded shared secret of aLength random bytes (at least TOTP_MinSecretLength).
+// aRandom supplies the bytes; when it is Nil, fphashutils.GetRandomBytes is used.
+// Raises EOTPError when aLength is too small or no random bytes can be obtained.
+Function TOTPSharedSecret(aRandom : TRandomBytes = Nil; aLength : Integer = TOTP_SecretLength) : AnsiString;
 
 implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
-uses System.Hash.Sha1, System.Hash.Hmac;
+uses System.Hash.Sha1, System.Hash.Hmac, System.Hash.Utils;
 {$ELSE FPC_DOTTEDUNITS}
-uses sha1, hmac;
+uses sha1, hmac, fphashutils;
 {$ENDIF FPC_DOTTEDUNITS}
 
-// @Result[8]
+resourcestring
+  SErrSecretTooShort = 'Shared secret length %d is below the minimum of %d bytes';
+  SErrNoRandomBytes = 'Cannot obtain random bytes for the shared secret';
+
+// Value as 8 bytes, most significant byte first.
 Function Int64ToRawString(const Value: Int64) : AnsiString;
 
 var
-  B: array[0..7] of Byte;
   I: Int32;
 begin
-  PInt64(@B)^ := Value;
   Result:='';
   for I := 7 downto 0 do
-    Result:=Result+AnsiChar(B[I]);
+    Result:=Result+AnsiChar((QWord(Value) shr (8*I)) and $FF);
 end;
 
 function TOTPCalculateToken(const aSecret: AnsiString): Longint;
@@ -68,7 +88,7 @@ begin
   Result:=HOTPCalculateToken(aSecret,-1);
 end;
 
-function HOTPCalculateToken(const aSecret: AnsiString; const Counter: Longint): Longint;
+function HOTPCalculateToken(const aSecret: AnsiString; const Counter: Int64): Longint;
 
 var
   Digest: TSHA1Digest;
@@ -77,7 +97,7 @@ var
   Part1, Part2, Part3, Part4: UInt32;
   SecretBinBuf: TBytes;
   STime, SSecretBin: RawbyteString;
-  Time: Longint;
+  Time: Int64;
 
 begin
   Time := Counter;
@@ -103,40 +123,47 @@ begin
   Result := HOTPCalculateToken(aSecret, -1);
 end;
 
-Function TOTPSharedSecret(aRandom : TRandomBytes = Nil) : AnsiString;
+Function TOTPSharedSecret(aRandom : TRandomBytes = Nil; aLength : Integer = TOTP_SecretLength) : AnsiString;
 
 var
   RandomKey: TByteDynArray;
-  I : Integer;
 
 begin
+  if aLength<TOTP_MinSecretLength then
+    Raise EOTPError.CreateFmt(SErrSecretTooShort,[aLength,TOTP_MinSecretLength]);
   RandomKey:=[];
-  SetLength(RandomKey,10);
+  SetLength(RandomKey,aLength);
   if aRandom <> Nil then
     aRandom(RandomKey)
-  else
-    For I:=0 to 9 do
-      RandomKey[I]:=Random(256);
+  else if (Pointer(GetRandomBytes)=Nil) or not GetRandomBytes(PByte(RandomKey),aLength) then
+    Raise EOTPError.Create(SErrNoRandomBytes);
   Result:=Base32.Encode(RandomKey);
 end;
 
 // @Secret Base32 encoded, @WindowSize=1
 function TOTPValidate(const aSecret: AnsiString; const Token: LongInt; const WindowSize: LongInt; var Counter: LongInt): Boolean;
+begin
+  Result := TOTPValidate(aSecret, Token, WindowSize, DateTimeToUnix(Now,False), Counter);
+end;
+
+function TOTPValidate(const aSecret: AnsiString; const Token: LongInt; const WindowSize: LongInt; const aUnixTime: Int64; var Counter: LongInt): Boolean;
 var
-  TimeStamp: Longint;
-  UnixTime: Longint;
+  TimeStamp, Step: Int64;
 begin
   Result := False;
-  UnixTime := DateTimeToUnix(Now,False);
-  TimeStamp := UnixTime div TOTP_KeyRegeneration;
-  Counter := Timestamp-WindowSize;
-  while Counter <= TimeStamp+WindowSize do
+  TimeStamp := aUnixTime div TOTP_KeyRegeneration;
+  Counter := TimeStamp;
+  if WindowSize < 0 then
+    Exit;
+  Step := TimeStamp-WindowSize;
+  while Step <= TimeStamp+WindowSize do
   begin
-    Result := HOTPCalculateToken(aSecret, Counter) = Token;
+    Result := HOTPCalculateToken(aSecret, Step) = Token;
     if Result then
-      Exit;
-    Inc(Counter);
+      Break;
+    Inc(Step);
   end;
+  Counter := Step;
 end;
 
 end.

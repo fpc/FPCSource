@@ -33,7 +33,8 @@ Const
   ReadBufLen = 4096;
   DefaultMaxHeaderLineLength = 8*ReadBufLen;
   DefaultMaxHeaderCount = 256;
-  DefaultMaxResponseSize = MaxInt;
+  // 0: no limit
+  DefaultMaxResponseSize = 0;
   // Default for MaxRedirects Request redirection is aborted after this number of redirects.
   DefMaxRedirects = 16;
 
@@ -117,7 +118,8 @@ Type
     FContentLength : Int64;
     FMaxHeaderCount: SizeInt;
     FMaxHeaderLineLength: SizeInt;
-    FMaxResponseSize: SizeInt;
+    FMaxResponseSize: Int64;
+    FResponseLimit: Int64;
     FOnEventStream: THTTPEventStreamHandler;
     FRequestCookies: TCookies;
     FRequestDataWritten : Int64;
@@ -166,7 +168,6 @@ Type
     function GetCookies: TStrings;
     function GetCookieList: TCookies;
     function GetProxy: TProxyData;
-    Procedure ResetResponse;
     procedure SetConnectTimeout(AValue: Integer);
     Procedure SetCookies(const AValue: TStrings);
     Procedure SetCookieList(const AValue: TCookies);
@@ -182,6 +183,12 @@ Type
   protected
     // Return header value. aHeader is the header name, followed by a colon ':'
     function CheckHeader(const aHeader: string): string;
+    // Clear the status, headers and cookies of the previous response.
+    Procedure ResetResponse; virtual;
+    // Fill aHeaders with the request header lines (no request line), including authorization, host, content-length and cookies.
+    Procedure PrepareRequestHeaders(const AMethod: String; URI: TURI; aHeaders: TStrings); virtual;
+    // Add one response header line to ResponseHeaders, handling Set-Cookie.
+    Procedure AddResponseHeader(const aLine: String); virtual;
     // Event stream handling:
     function CreateEventSource(aSocket: TSocketStream; const aBuffer: AnsiString): TCustomHTTPEventSource; virtual;
     // transfers socket to event stream handler.
@@ -231,6 +238,8 @@ Type
     function CheckResponseCode(ACode: Integer;  const AllowedResponseCodes: array of Integer): Boolean; virtual;
     // Read response from server, and write any document to Stream.
     Function ReadResponse(Stream: TStream;  const AllowedResponseCodes: array of Integer; HeadersOnly: Boolean = False): Boolean; virtual;
+    // The maximum content size that can be written to aStream: MaxResponseSize, capped for memory streams; 0 for no limit.
+    Function GetResponseLimit(aStream: TStream): Int64; virtual;
     // Read server response line and headers. Returns status code.
     Function ReadResponseHeaders : integer; virtual;
     // Allow header in request ? (currently checks only if non-empty and contains : token)
@@ -467,8 +476,8 @@ Type
     Property MaxHeaderLineLength : SizeInt Read FMaxHeaderLineLength Write FMaxHeaderLineLength default DefaultMaxHeaderLineLength;
     // Max header count.
     Property MaxHeaderCount : SizeInt Read FMaxHeaderCount Write FMaxHeaderCount default DefaultMaxHeaderCount;
-    // Maximum response content Size
-    Property MaxResponseSize : SizeInt Read FMaxResponseSize Write FMaxResponseSize default DefaultMaxResponseSize;
+    // Maximum response content size in bytes, 0 for no limit.
+    Property MaxResponseSize : Int64 Read FMaxResponseSize Write FMaxResponseSize default DefaultMaxResponseSize;
   end;
 
 
@@ -508,6 +517,9 @@ Type
     Property AfterSocketHandlerCreate;
     Property OnVerifySSLCertificate;
     Property OnEventStream;
+    Property MaxHeaderLineLength;
+    Property MaxHeaderCount;
+    Property MaxResponseSize;
   end;
 
   EHTTPClient = Class(EHTTP)
@@ -917,7 +929,7 @@ begin
   Result := CompareText(GetHeader('Connection'), 'close') = 0;
 end;
 
-procedure TFPCustomHTTPClient.SendRequest(const AMethod: String; URI: TURI);
+procedure TFPCustomHTTPClient.PrepareRequestHeaders(const AMethod: String; URI: TURI; aHeaders: TStrings);
 
 Var
   PH,UN,PW,S,L : String;
@@ -925,7 +937,6 @@ Var
   AddContentLength : Boolean;
 
 begin
-  S:=Uppercase(AMethod)+' '+GetServerURL(URI)+' '+'HTTP/'+FHTTPVersion+CRLF;
   UN:=URI.Username;
   PW:=URI.Password;
   if (UserName<>'') then
@@ -935,7 +946,7 @@ begin
     end;
   If (UN<>'') then
     begin
-    S:=S+'Authorization: Basic ' + EncodeStringBase64(UN+':'+PW)+CRLF;
+    aHeaders.Add('Authorization: Basic ' + EncodeStringBase64(UN+':'+PW));
     I:=IndexOfHeader('Authorization');
     If I<>-1 then
       RequestHeaders.Delete(i);
@@ -944,12 +955,15 @@ begin
     begin
     PH:=FProxy.GetProxyHeaders;
     if (PH<>'') then
-      S:=S+PH+CRLF;
+      aHeaders.Add(PH);
     end;
-  S:=S+'Host: '+URI.Host;
-  If (URI.Port<>0) then
-    S:=S+':'+IntToStr(URI.Port);
-  S:=S+CRLF;
+  if IndexOfHeader('Host')=-1 then
+    begin
+    S:='Host: '+URI.Host;
+    If (URI.Port<>0) then
+      S:=S+':'+IntToStr(URI.Port);
+    aHeaders.Add(S);
+    end;
   AddContentLength:=Assigned(RequestBody) and (IndexOfHeader('Content-Length')=-1);
   If AddContentLength then
     AddHeader('Content-Length',IntToStr(RequestBody.Size));
@@ -958,38 +972,58 @@ begin
     begin
     l:=FRequestHeaders[i];
     If AllowHeader(L) then
-      S:=S+L+CRLF;
+      aHeaders.Add(L);
     end;
   If AddContentLength then
     FRequestHeaders.Delete(FRequestHeaders.IndexOfName('Content-Length'));
+  L:='';
   if Assigned(FCookies) then
-    begin
-    L:='';
     For I:=0 to FCookies.Count-1 do
       begin
       If (I>0) then
         L:=L+'; ';
       L:=L+FCookies[i];
       end;
-    For I:=0 to FRequestCookies.Count-1 do
-      begin
-      if L<>'' then
-        L:=L+'; ';
-      L:=FRequestCookies[I].Name+'='+FRequestCookies[I].Value;
-      end;
+  For I:=0 to FRequestCookies.Count-1 do
+    begin
+    if L<>'' then
+      L:=L+'; ';
+    L:=L+FRequestCookies[I].Name+'='+FRequestCookies[I].Value;
+    end;
+  if L<>'' then
+    begin
     L:='Cookie: '+L;
     if AllowHeader(L) then
-      S:=S+L+CRLF;
+      aHeaders.Add(L);
     end;
   FreeAndNil(FSentCookies);
   FSentCookies:=FCookies;
   FCookies:=Nil;
-  S:=S+CRLF;
   if Assigned(FRequestBody) then
     FRequestContentLength:=FRequestBody.Size
   else
     FRequestContentLength:=0;
   FRequestDataWritten:=0;
+end;
+
+procedure TFPCustomHTTPClient.SendRequest(const AMethod: String; URI: TURI);
+
+Var
+  S : String;
+  I : Integer;
+  lHeaders : TStrings;
+
+begin
+  S:=Uppercase(AMethod)+' '+GetServerURL(URI)+' '+'HTTP/'+FHTTPVersion+CRLF;
+  lHeaders:=TStringList.Create;
+  try
+    PrepareRequestHeaders(AMethod,URI,lHeaders);
+    For I:=0 to lHeaders.Count-1 do
+      S:=S+lHeaders[I]+CRLF;
+  finally
+    lHeaders.Free;
+  end;
+  S:=S+CRLF;
   if not Terminated and not WriteString(S) then
     raise EHTTPClientSocketWrite.Create(SErrWritingSocket);
   if not Terminated and Assigned(FRequestBody) and not WriteRequestBody then
@@ -1171,7 +1205,7 @@ begin
   FResponseStatusText:=AStatusLine;
 end;
 
-function TFPCustomHTTPClient.ReadResponseHeaders: integer;
+procedure TFPCustomHTTPClient.AddResponseHeader(const aLine: String);
 
   Procedure DoCookies(S : String);
 
@@ -1197,6 +1231,19 @@ function TFPCustomHTTPClient.ReadResponseHeaders: integer;
 Const
   SetCookie = 'set-cookie';
 
+begin
+  if (MaxHeaderCount>0) and (ResponseHeaders.Count>MaxHeaderCount) then
+    raise EHTTPClient.CreateFmt(SErrResponseTooManyHeaders, [MaxHeaderCount]);
+  ResponseHeaders.Add(aLine);
+  If StartsText(SetCookie,aLine) then
+    begin
+    DoCookies(aLine);
+    ResponseCookies.AddFromString(aLine);
+    end;
+end;
+
+function TFPCustomHTTPClient.ReadResponseHeaders: integer;
+
 Var
   StatusLine,S : String;
 
@@ -1208,16 +1255,7 @@ begin
   Result:=ParseStatusLine(StatusLine);
   Repeat
     if ReadString(S) and (S<>'') then
-      begin
-      if (MaxHeaderCount>0) and (ResponseHeaders.Count>MaxHeaderCount) then
-        raise EHTTPClient.CreateFmt(SErrResponseTooManyHeaders, [MaxHeaderCount]);
-      ResponseHeaders.Add(S);
-      If StartsText(SetCookie,S) then
-        begin
-        DoCookies(S);
-        ResponseCookies.AddFromString(S);
-        end;
-      end
+      AddResponseHeader(S);
   Until (S='') or Terminated;
 end;
 
@@ -1252,7 +1290,7 @@ function TFPCustomHTTPClient.CheckContentLength: Int64;
 Const CL ='content-length:';
 
 begin
-  Result:=StrToIntDef(CheckHeader(CL),-1);
+  Result:=StrToInt64Def(CheckHeader(CL),-1);
   FContentLength:=Result;
 end;
 
@@ -1380,8 +1418,8 @@ function TFPCustomHTTPClient.ReadResponse(Stream: TStream; const AllowedResponse
     if (Result>0) then
       begin
       FDataRead:=FDataRead+Result;
-      if (MaxResponseSize>0) and (FDataRead>MaxResponseSize) then
-        raise EHTTPClient.CreateFmt(SerrResponseContentTooBig, [MaxResponseSize]);
+      if (FResponseLimit>0) and (FDataRead>FResponseLimit) then
+        raise EHTTPClient.CreateFmt(SerrResponseContentTooBig, [FResponseLimit]);
       DoDataRead;
       Stream.Write(FBuffer[1],Result);
       end;
@@ -1446,8 +1484,10 @@ function TFPCustomHTTPClient.ReadResponse(Stream: TStream; const AllowedResponse
     c: AnsiChar;
     ChunkSize: SizeUInt;
     l: Integer;
+    lContentSize: Int64;
   begin
     BufPos:=1;
+    lContentSize:=0;
     repeat
       // read ChunkSize
       ChunkSize:=0;
@@ -1470,6 +1510,10 @@ function TFPCustomHTTPClient.ReadResponse(Stream: TStream; const AllowedResponse
       while (c<>#10) and not Terminated do
         if ReadData(@c,1)<1 then exit;
       if ChunkSize=0 then exit;
+      // Content bytes only: chunk headers and line ends do not count.
+      if (FResponseLimit>0) and (QWord(ChunkSize)>QWord(FResponseLimit-lContentSize)) then
+        raise EHTTPClient.CreateFmt(SerrResponseContentTooBig, [FResponseLimit]);
+      Inc(lContentSize,ChunkSize);
       // read data
       repeat
         if Terminated then
@@ -1510,6 +1554,7 @@ Var
 begin
   FDataRead:=0;
   FContentLength:=0;
+  FResponseLimit:=GetResponseLimit(Stream);
   SetLength(FBuffer,0);
   FResponseStatusCode:=ReadResponseHeaders;
   If Assigned(FOnHeaders) and not Terminated then
@@ -1527,14 +1572,19 @@ begin
     ReadChunkedResponse
   else
     begin
+    L:=CheckContentLength;
+    // Refuse a declared content length above the limit before reading any content.
+    if (FResponseLimit>0) and (L>FResponseLimit) then
+      raise EHTTPClient.CreateFmt(SerrResponseContentTooBig, [FResponseLimit]);
     // Write remains of buffer to output.
     LB:=Length(FBuffer);
     FDataRead:=LB;
+    if (FResponseLimit>0) and (FDataRead>FResponseLimit) then
+      raise EHTTPClient.CreateFmt(SerrResponseContentTooBig, [FResponseLimit]);
     If (LB>0) then
       Stream.WriteBuffer(FBuffer[1],LB);
     // Now read the rest, if any.
     SetLength(FBuffer,ReadBuflen);
-    L:=CheckContentLength;
     If (L>LB) then
       begin
       // We cannot use copyfrom, it uses ReadBuffer, and this is dangerous with sockets
@@ -1556,6 +1606,25 @@ begin
       end;
     end;
 end;
+
+function TFPCustomHTTPClient.GetResponseLimit(aStream: TStream): Int64;
+
+var
+  lRoom: Int64;
+
+begin
+  Result:=MaxResponseSize;
+  // A memory stream cannot grow past High(PtrInt).
+  if aStream is TCustomMemoryStream then
+    begin
+    lRoom:=High(PtrInt)-aStream.Position;
+    if lRoom<1 then
+      lRoom:=1;
+    if (Result<=0) or (Result>lRoom) then
+      Result:=lRoom;
+    end;
+end;
+
 
 procedure TFPCustomHTTPClient.ExtractHostPort(AURI: TURI; out AHost: String; out APort: Word);
 Begin

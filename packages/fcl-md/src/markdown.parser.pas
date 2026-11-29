@@ -21,7 +21,7 @@ interface
 
 uses
 {$IFDEF FPC_DOTTEDUNITS}
-  System.CodePages.UnicodeData, System.SysUtils, System.Classes, System.Contnrs,
+  System.CodePages.unicodedata, System.SysUtils, System.Classes, System.Contnrs,
 {$ELSE}
   UnicodeData, SysUtils, Classes, Contnrs,
 {$ENDIF}
@@ -55,7 +55,11 @@ type
     mdoAlerts,           // > [!NOTE] alerts
     mdoFootnotes,        // footnote references and definitions
     mdoCaptions,         // Table: captions and implicit figures
-    mdoLinkReferences    // link reference definitions and reference links
+    mdoLinkReferences,   // link reference definitions and reference links
+    mdoAdmonitions,      // !!! type "title" admonitions with an indented body
+    mdoTaskLists,        // - [ ] and - [x] task list items
+    mdoDirectives,       // :::container, ::leaf and :inline generic directives
+    mdoWikiLinks         // [[target#fragment|label]] wiki links
   );
   TMarkdownOptions = set of TMarkdownOption;
 
@@ -78,20 +82,19 @@ type
     FParser : TMarkdownParser;
     function GetParentProcessor: TMarkdownBlockProcessor;
   protected
-    function inListOrQuote : boolean; virtual;
+    function InListOrQuote : boolean; virtual;
     // Access to parser methods
     function PeekLine : TMarkdownLine;
     function NextLine : TMarkdownLine;
+    // The source line following aLine, Nil after the last line. Does not move the current line pointer.
+    function LineAfter(aLine : TMarkdownLine) : TMarkdownLine;
     function Done : Boolean;
     procedure RedoLine(aResetLine: Boolean);
-    // Take off the prefix that this processor's block puts in front of its content lines.
-    // Returns False when the line does not jave it, and so leaves the block.
-    function StripLinePrefix(aLine : TMarkdownLine) : Boolean; virtual;
     // Same, for the enclosing block, when a line is consumed outside the parse loop.
     // Returns True when the line no longer belongs to that block.
     function ParentEndsLine(aLine : TMarkdownLine) : Boolean;
-    function InList(aBlock : TMarkdownBlock; ordered : boolean; const marker : String; indent : integer; grace : integer; out list : TMarkdownListBlock) : boolean;
-    function IsBlock(aBlock : TMarkdownBlock; blocks : TMarkdownBlockList; const aLine : String; wsLen : integer = 3) : boolean;
+    function InList(aBlock : TMarkdownBlock; ordered : boolean; const marker : TMarkdownString; indent : integer; grace : integer; out list : TMarkdownListBlock) : boolean;
+    function IsBlock(aBlock : TMarkdownBlock; blocks : TMarkdownBlockList; const aLine : TMarkdownString; wsLen : integer = 3) : boolean;
     function CurrentLine : TMarkdownLine;
     procedure Parse(aParent: TMarkdownContainerBlock; aPArentProcessor: TMarkdownBlockProcessor); overload;
     // Our parser
@@ -103,7 +106,10 @@ type
     // One instance is created for each block type.
     constructor Create(aParser : TMarkdownParser); virtual;
     // Register for given block type
-    class procedure register(const aBlockType : String);
+    class procedure Register(const aBlockType : String);
+    // Take off the prefix that this processor's block puts in front of its content lines.
+    // Returns False when the line does not have it, and so leaves the block.
+    function StripLinePrefix(aLine : TMarkdownLine) : Boolean; virtual;
     // This is called to see whether aLine closes the current block.
     function LineEndsBlock(aBlock : TMarkdownContainerBlock; aLine: TMarkdownLine): Boolean; virtual;
     // Return true if a line this processor would handle should terminate an
@@ -118,7 +124,7 @@ type
     // If ProcessLine returned true, the next line is started.
     // If it is false, the line is given to another processor.
     // processline is where a new block is created and attached to the parent block.
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; context : TMarkdownBlockProcessingContext) : boolean; virtual; abstract;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; context : TMarkdownBlockProcessingContext) : boolean; virtual; abstract;
   end;
   TMarkdownBlockProcessorArray = array of TMarkdownBlockProcessor;
   TMarkdownBlockProcessorClass = class of TMarkdownBlockProcessor;
@@ -129,7 +135,7 @@ type
   // We always need this one. It is not registered, but created hardcoded
   TMarkdownDocumentProcessor = class (TMarkdownBlockProcessor)
   public
-    function processLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
+    function ProcessLine(aParent : TMarkdownContainerBlock; aLine : TMarkdownLine; aContext : TMarkdownBlockProcessingContext) : Boolean; override;
     function HandlesLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine): boolean; override;
   end;
 
@@ -144,12 +150,12 @@ type
     FLazy: Boolean;
     FLines : TMarkdownLineList;
     FCurrentLine : integer;
-    FBuilder : TStringBuilder;
+    FBuilder : TMarkdownStringBuilder;
     FEntities : TFPStringHashTable;
     FOptions : TMarkdownOptions;
     FProcessors : TMarkdownBlockProcessorArray;
     FProcessorStack : TStack;
-    function CreateScanner(const aText: String; aStartLine: Integer): TMarkdownTextScanner;
+    function CreateScanner(const aText: TMarkdownString; aStartLine: Integer): TMarkdownTextScanner;
   Protected
     // Collect all entitues
     procedure CollectEntities(aList: TFPStringHashTable);
@@ -171,16 +177,16 @@ type
     // status
     // Is the last block a list with the given properties ?
     // if yes, return the list
-    function InList(aBlock: TMarkdownBlock; aOrdered: boolean; const aMarker: String; aIndent: integer; aGrace: integer; out
+    function InList(aBlock: TMarkdownBlock; aOrdered: boolean; const aMarker: TMarkdownString; aIndent: integer; aGrace: integer; out
       aList: TMarkdownListBlock): boolean;
     // Does aLine start a new block (true) or can it be a continuation (false) ?
-    function IsBlock(aParent: TMarkdownBlock; aBlocks: TMarkdownBlockList; const aLine: String; aWhiteSpaceLen: integer): boolean;
+    function IsBlock(aParent: TMarkdownBlock; aBlocks: TMarkdownBlockList; const aLine: TMarkdownString; aWhiteSpaceLen: integer): boolean;
     // block parsing loop
     procedure Parse(aParent: TMarkdownContainerBlock; aPArentProcessor: TMarkdownBlockProcessor); overload;
     // Parent processor of current processor
     function ParentProcessor : TMarkdownBlockProcessor;
     // process a text line
-    function ProcessText(const aText: String; wsMode: TWhitespaceMode; aStartLine: integer): TMarkdownTextNodeList;
+    function ProcessText(const aText: TMarkdownString; wsMode: TWhitespaceMode; aStartLine: integer): TMarkdownTextNodeList;
     // Recursively process inline text
     procedure ProcessInlines(aBlock : TMarkdownBlock; wsMode : TWhitespaceMode);
     // Initialize processors
@@ -195,6 +201,10 @@ type
     function CreateDocumentProcessor: TMarkdownDocumentProcessor; virtual;
     // Run all registered transforms on aDocument
     procedure ApplyTransforms(aDocument : TMarkdownDocument); virtual;
+    // Is source line aLineNo blank once aQuoteDepth block quote markers are removed ?
+    function IsBlankSourceLine(aLineNo, aQuoteDepth : Integer) : Boolean;
+    // Set Loose on the lists in aBlock, which is inside aQuoteDepth block quotes.
+    procedure DetermineLooseLists(aBlock : TMarkdownBlock; aQuoteDepth : Integer);
   public
     class var
       // Inline text processor to use. Assign to install an add-on such as emoji shortcodes.
@@ -202,25 +212,25 @@ type
     Constructor Create(aOwner : TComponent); override;
     Destructor Destroy; override;
     // Utility function to handle parsing of inline text.
-    procedure ParseInline(aParent : TMarkdownContainerBlock; const aLine : String);
+    procedure ParseInline(aParent : TMarkdownContainerBlock; const aLine : TMarkdownString);
     // Parse the markDown in strings
     function Parse(aSource: TStrings): TMarkdownDocument; overload;
     // Utility function: Parse the markDown in file aFileName.
-    function ParseFile(const aFilename : string): TMarkdownDocument;
+    function ParseFile(const aFilename : String): TMarkdownDocument;
     // Helper : is the last block a plain paragraph ?
     class function InPara(blocks : TMarkdownBlockList; canBeQuote : boolean) : boolean;
     // Helper to quickly parse a stringlist into a markdown document
     class function FastParse(aSource: TStrings; aOptions: TMarkdownOptions): TMarkdownDocument;
     // Helper to quickly parse a stringlist into a markdown document
-    class function FastParseFile(const aFileName : string; aOptions: TMarkdownOptions = []): TMarkdownDocument;
+    class function FastParseFile(const aFileName : String; aOptions: TMarkdownOptions = []): TMarkdownDocument;
     // Report a problem through OnMessage
     procedure DoMessage(aLevel : TMarkdownMessageLevel; aLine : Integer; const aMessage : String);
     // Report a problem through OnMessage, formatting aFmt with aArgs
     procedure DoMessageFmt(aLevel : TMarkdownMessageLevel; aLine : Integer; const aFmt : String; const aArgs : Array of const);
     // Register aTarget under aID in the document being parsed. A duplicate id is reported and returns False.
-    function RegisterAnchor(const aID : String; aTarget : TMarkdownElement; aLine : Integer) : Boolean;
+    function RegisterAnchor(const aID : TMarkdownString; aTarget : TMarkdownElement; aLine : Integer) : Boolean;
     // Inline processing of aText, which starts on line aLine. The caller owns the result.
-    function ParseInlineText(const aText : String; aLine : Integer) : TMarkdownTextNodeList;
+    function ParseInlineText(const aText : TMarkdownString; aLine : Integer) : TMarkdownTextNodeList;
     // State control in lazy continuation .
     property Lazy : Boolean Read FLazy Write FLazy;
     // The document being parsed
@@ -265,8 +275,8 @@ type
   public
     constructor Create;
     destructor Destroy; override;
-    class constructor init;
-    class destructor done;
+    class constructor Init;
+    class destructor Done;
     // All registered transforms, in registration order
     function All : TMarkdownTransformClassArray;
     // Register aTransform as aName. An existing registration with that name is replaced in place.
@@ -285,9 +295,9 @@ type
   private
     Type
       TRegisteredProcessor = class(TObject)
-        Name : string;
+        Name : String;
         Processor : TMarkdownBlockProcessorClass;
-        constructor create(const aName : String; aProcessor : TMarkdownBlockProcessorClass);
+        constructor Create(const aName : String; aProcessor : TMarkdownBlockProcessorClass);
       end;
       TRegisteredProcessorList = class(Specialize TGFPObjectList<TRegisteredProcessor>);
   Private
@@ -296,12 +306,12 @@ type
   public
     constructor Create;
     destructor Destroy; override;
-    class constructor init;
-    class destructor done;
+    class constructor Init;
+    class destructor Done;
     // Return an array with all known processors.
     function All : TMarkdownBlockProcessorClassArray;
     // Find a processor for a block of type aBlockType
-    function FindProcessor(const aBlockType : string) : TMarkdownBlockProcessorClass;
+    function FindProcessor(const aBlockType : String) : TMarkdownBlockProcessorClass;
     // Register a processor for block type aBlockType. Existing processor will be overwritten
     Procedure RegisterProcessor(const aBlockType : String; aProcessor : TMarkdownBlockProcessorClass);
     // Singleton instance
@@ -321,7 +331,7 @@ begin
 end;
 
 
-class procedure TMarkdownBlockProcessor.register(const aBlockType: String);
+class procedure TMarkdownBlockProcessor.Register(const aBlockType: String);
 
 begin
   TMarkdownProcessorFactory.Instance.RegisterProcessor(aBlockType,Self);
@@ -342,7 +352,7 @@ begin
 end;
 
 
-function TMarkdownBlockProcessor.inListOrQuote: boolean;
+function TMarkdownBlockProcessor.InListOrQuote: boolean;
 
 begin
   // Todo
@@ -364,6 +374,16 @@ begin
 end;
 
 
+function TMarkdownBlockProcessor.LineAfter(aLine: TMarkdownLine): TMarkdownLine;
+
+begin
+  Result:=Nil;
+  // LineNo is 1-based, so it is the index of the following line.
+  if Assigned(aLine) and (aLine.LineNo<FParser.FLines.Count) then
+    Result:=FParser.FLines[aLine.LineNo];
+end;
+
+
 function TMarkdownBlockProcessor.Done: Boolean;
 
 begin
@@ -378,7 +398,7 @@ begin
 end;
 
 
-function TMarkdownBlockProcessor.InList(aBlock: TMarkdownBlock; ordered: boolean; const marker: String; indent: integer;
+function TMarkdownBlockProcessor.InList(aBlock: TMarkdownBlock; ordered: boolean; const marker: TMarkdownString; indent: integer;
   grace: integer; out list: TMarkdownListBlock): boolean;
 
 begin
@@ -386,7 +406,7 @@ begin
 end;
 
 
-function TMarkdownBlockProcessor.IsBlock(aBlock: TMarkdownBlock; blocks: TMarkdownBlockList; const aLine: String; wsLen: integer
+function TMarkdownBlockProcessor.IsBlock(aBlock: TMarkdownBlock; blocks: TMarkdownBlockList; const aLine: TMarkdownString; wsLen: integer
   ): boolean;
 
 begin
@@ -437,7 +457,7 @@ end;
 
 { TMarkdownDocumentProcessor }
 
-function TMarkdownDocumentProcessor.processLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine; aContext : TMarkdownBlockProcessingContext): Boolean;
+function TMarkdownDocumentProcessor.ProcessLine(aParent : TMarkdownContainerBlock; aLine: TMarkdownLine; aContext : TMarkdownBlockProcessingContext): Boolean;
 
 begin
   Result:=False;
@@ -474,7 +494,7 @@ begin
   end;
 end;
 
-class function TMarkdownParser.FastParseFile(const aFileName: string; aOptions: TMarkdownOptions): TMarkdownDocument;
+class function TMarkdownParser.FastParseFile(const aFileName: String; aOptions: TMarkdownOptions): TMarkdownDocument;
 var
   lFile : TStrings;
 begin
@@ -495,7 +515,31 @@ var
 
 begin
   for ent in EntityDefList do
-    aList.Add(ent.e,Utf8Encode(ent.u));
+    aList.Add(ent.e,UnicodeToMarkdown(ent.u));
+end;
+
+var
+  GlobalEntities : TFPStringHashTable = Nil;
+
+// Process-wide entity table, built on first use; concurrent first callers race with a compare-and-swap.
+function SharedEntities : TFPStringHashTable;
+
+var
+  lEnt : THTMLEntityDef;
+  lNew : TFPStringHashTable;
+
+begin
+  Result:=TFPStringHashTable(InterlockedCompareExchange(Pointer(GlobalEntities),Nil,Nil));
+  if Result<>Nil then
+    Exit;
+  lNew:=TFPStringHashTable.Create;
+  for lEnt in EntityDefList do
+    lNew.Add(lEnt.e,UnicodeToMarkdown(lEnt.u));
+  Result:=TFPStringHashTable(InterlockedCompareExchange(Pointer(GlobalEntities),Pointer(lNew),Nil));
+  if Result=Nil then
+    Result:=lNew
+  else
+    lNew.Free;
 end;
 
 
@@ -504,18 +548,16 @@ constructor TMarkdownParser.Create(aOwner : TComponent);
 begin
   inherited ;
   FOptions:=[];
-  FBuilder:=TStringBuilder.Create;
+  FBuilder:=TMarkdownStringBuilder.Create;
   FProcessorStack:=TStack.Create;
   FLines:=TMarkdownLineList.create(true);
-  FEntities:=TFPStringHashTable.create;
-  CollectEntities(FEntities);
+  FEntities:=SharedEntities;
 end;
 
 
 destructor TMarkdownParser.Destroy;
 
 begin
-  FreeAndNil(FEntities);
   FreeAndNil(FProcessorStack);
   FreeAndNil(FBuilder);
   FreeAndNil(FLines);
@@ -554,6 +596,7 @@ begin
     Result.FileName:=FFileName;
     FDocument:=Result;
     parse(Result,lProc);
+    DetermineLooseLists(Result,0);
     processInlines(Result, wsTrim);
     ApplyTransforms(Result);
     lDone:=True;
@@ -567,7 +610,7 @@ begin
   end;
 end;
 
-function TMarkdownParser.ParseFile(const aFilename: string): TMarkdownDocument;
+function TMarkdownParser.ParseFile(const aFilename: String): TMarkdownDocument;
 var
   lFile : TStrings;
 begin
@@ -597,16 +640,16 @@ begin
 end;
 
 
-function TMarkdownParser.RegisterAnchor(const aID: String; aTarget: TMarkdownElement; aLine: Integer): Boolean;
+function TMarkdownParser.RegisterAnchor(const aID: TMarkdownString; aTarget: TMarkdownElement; aLine: Integer): Boolean;
 
 begin
   Result:=Assigned(FDocument) and FDocument.AddAnchor(aID,aTarget);
   if not Result and Assigned(FDocument) then
-    DoMessageFmt(mlError,aLine,SErrDuplicateID,[aID]);
+    DoMessageFmt(mlError,aLine,SErrDuplicateID,[MarkdownToString(aID)]);
 end;
 
 
-function TMarkdownParser.ParseInlineText(const aText: String; aLine: Integer): TMarkdownTextNodeList;
+function TMarkdownParser.ParseInlineText(const aText: TMarkdownString; aLine: Integer): TMarkdownTextNodeList;
 
 begin
   Result:=ProcessText(aText,wsTrim,aLine);
@@ -629,6 +672,60 @@ begin
       lTransform.Free;
     end;
     end;
+end;
+
+
+function TMarkdownParser.IsBlankSourceLine(aLineNo, aQuoteDepth: Integer): Boolean;
+
+var
+  lText : TMarkdownString;
+  P,lLen,lDepth : Integer;
+
+begin
+  Result:=False;
+  if (aLineNo<1) or (aLineNo>FLines.Count) then
+    Exit;
+  lText:=FLines[aLineNo-1].Line;
+  lLen:=Length(lText);
+  P:=1;
+  for lDepth:=1 to aQuoteDepth do
+    begin
+    while (P<=lLen) and (lText[P] in [' ',#9]) do
+      Inc(P);
+    if (P<=lLen) and (lText[P]='>') then
+      Inc(P);
+    end;
+  while (P<=lLen) and (lText[P] in [' ',#9]) do
+    Inc(P);
+  Result:=P>lLen;
+end;
+
+
+procedure TMarkdownParser.DetermineLooseLists(aBlock: TMarkdownBlock; aQuoteDepth: Integer);
+
+var
+  lList : TMarkdownListBlock;
+  lItem : TMarkdownBlock;
+  I,J : Integer;
+
+begin
+  if aBlock is TMarkdownQuoteBlock then
+    Inc(aQuoteDepth);
+  if aBlock is TMarkdownListBlock then
+    begin
+    lList:=TMarkdownListBlock(aBlock);
+    for I:=0 to lList.ChildCount-1 do
+      begin
+      lItem:=lList.Children[I];
+      if (I>0) and IsBlankSourceLine(lItem.Line-1,aQuoteDepth) then
+        lList.Loose:=True;
+      for J:=1 to lItem.ChildCount-1 do
+        if IsBlankSourceLine(lItem.Children[J].Line-1,aQuoteDepth) then
+          lList.Loose:=True;
+      end;
+    end;
+  for I:=0 to aBlock.ChildCount-1 do
+    DetermineLooseLists(aBlock.Children[I],aQuoteDepth);
 end;
 
 
@@ -673,7 +770,7 @@ begin
 end;
 
 
-function TMarkdownParser.InList(aBlock: TMarkdownBlock; aOrdered: boolean; const aMarker: String; aIndent: integer;
+function TMarkdownParser.InList(aBlock: TMarkdownBlock; aOrdered: boolean; const aMarker: TMarkdownString; aIndent: integer;
   aGrace: integer; out aList: TMarkdownListBlock): boolean;
 var
   lBlock: TMarkdownBlock;
@@ -712,7 +809,7 @@ begin
 end;
 
 
-function TMarkdownParser.IsBlock(aParent: TMarkdownBlock; aBlocks: TMarkdownBlockList; const aLine: String; aWhiteSpaceLen: integer): boolean;
+function TMarkdownParser.IsBlock(aParent: TMarkdownBlock; aBlocks: TMarkdownBlockList; const aLine: TMarkdownString; aWhiteSpaceLen: integer): boolean;
 
   function inOrderedList : boolean;
   begin
@@ -725,13 +822,18 @@ function TMarkdownParser.IsBlock(aParent: TMarkdownBlock; aBlocks: TMarkdownBloc
   end;
 
 var
-  lSkip : integer;
-  lLine,lMarker : String;
+  lSkip,lColons : integer;
+  lLine,lMarker,lName,lLabel,lAttrs : TMarkdownString;
+  lHasLabel : Boolean;
 
 begin
   // Known blocks
   Result:=True;
   if StartsWithWhitespace(aLine, ['*','-','+','#','`','~','>'],lSkip,aWhiteSpaceLen) then
+    Exit;
+  if (mdoDirectives in Options) and StartsWithWhitespace(aLine,'::',lSkip,aWhiteSpaceLen)
+     and ParseDirectiveFence(Copy(aLine,lSkip+1,Length(aLine)-lSkip),lColons,lName,lLabel,lAttrs,lHasLabel)
+     and ((lName<>'') or (lColons>=3)) then
     Exit;
   // Thematic break
   if StartsWithWhitespace(aLine, '___',lSkip) then
@@ -764,7 +866,7 @@ begin
 end;
 
 
-procedure TMarkdownParser.ParseInline(aParent: TMarkdownContainerBlock; const aLine: String);
+procedure TMarkdownParser.ParseInline(aParent: TMarkdownContainerBlock; const aLine: TMarkdownString);
 
 var
   lBlock : TMarkdownTextBlock;
@@ -774,9 +876,7 @@ begin
     lBlock:=aParent.blocks.Last as TMarkdownTextBlock
   else
     lBlock:=TMarkdownTextBlock.create(aParent,FCurrentLine,'');
-  if lBlock.Text<>'' then
-    lBlock.Text:=lBlock.Text+#10;
-  lBlock.Text:=lBlock.Text+aLine;
+  lBlock.AppendText(aLine);
 end;
 
 
@@ -828,7 +928,7 @@ var
 begin
   FLines.Clear;
   For I:=0 to aLines.Count-1 do
-    FLines.Add(TMarkdownLine.Create(aLines[i],I+1));
+    FLines.Add(TMarkdownLine.Create(StringToMarkdown(aLines[i]),I+1));
   FCurrentLine:=-1;
 end;
 
@@ -847,12 +947,12 @@ begin
   Result:=TMarkdownBlockProcessor(FProcessorStack.Peek);
 end;
 
-function TMarkdownParser.CreateScanner(const aText : String; aStartLine : Integer) : TMarkdownTextScanner;
+function TMarkdownParser.CreateScanner(const aText : TMarkdownString; aStartLine : Integer) : TMarkdownTextScanner;
 begin
   Result:=TMarkdownTextScanner.Create(aText,aStartLine);
 end;
 
-function TMarkdownParser.ProcessText(const aText: String; wsMode: TWhitespaceMode; aStartLine: integer): TMarkdownTextNodeList;
+function TMarkdownParser.ProcessText(const aText: TMarkdownString; wsMode: TWhitespaceMode; aStartLine: integer): TMarkdownTextNodeList;
 
 var
   Scanner : TMarkdownTextScanner;
@@ -867,6 +967,8 @@ begin
     Processor.GFMExtensions:=mdoGithubFlavoured in Options;
     Processor.Comments:=mdoComments in Options;
     Processor.Footnotes:=mdoFootnotes in Options;
+    Processor.Directives:=mdoDirectives in Options;
+    Processor.WikiLinks:=mdoWikiLinks in Options;
     if mdoLinkReferences in Options then
       Processor.LinkReferences:=FDocument;
     Processor.process(true);
@@ -882,10 +984,16 @@ procedure TMarkdownParser.ProcessInlines(aBlock: TMarkdownBlock; wsMode: TWhites
 var
   I : Integer;
   lTextBlock : TMarkdownTextBlock absolute aBlock;
+  lAlert : TMarkdownAlertBlock absolute aBlock;
+  lDirective : TMarkdownDirectiveBlock absolute aBlock;
 
 begin
   if aBlock is TMarkdownTextBlock then
-    lTextBlock.Nodes:=processText(lTextBlock.Text,wsMode,aBlock.Line);
+    lTextBlock.Nodes:=processText(lTextBlock.Text,wsMode,aBlock.Line)
+  else if (aBlock is TMarkdownAlertBlock) and (lAlert.TitleText<>'') then
+    lAlert.Title:=processText(lAlert.TitleText,wsTrim,aBlock.Line)
+  else if (aBlock is TMarkdownDirectiveBlock) and lDirective.HasLabel then
+    lDirective.LabelNodes:=ProcessText(lDirective.LabelText,wsTrim,aBlock.Line);
   for I:=0 to aBlock.ChildCount-1 do
     processInlines(aBlock.Children[i],aBlock.WhiteSpaceMode);
 end;
@@ -978,14 +1086,14 @@ begin
 end;
 
 
-class constructor TMarkdownProcessorFactory.init;
+class constructor TMarkdownProcessorFactory.Init;
 
 begin
   _instance:=TMarkdownProcessorFactory.Create;
 end;
 
 
-class destructor TMarkdownProcessorFactory.done;
+class destructor TMarkdownProcessorFactory.Done;
 
 begin
   FreeAndNil(_instance);
@@ -1005,7 +1113,7 @@ begin
 end;
 
 
-function TMarkdownProcessorFactory.FindProcessor(const aBlockType: string): TMarkdownBlockProcessorClass;
+function TMarkdownProcessorFactory.FindProcessor(const aBlockType: String): TMarkdownBlockProcessorClass;
 
 var
   lReg : TRegisteredProcessor;
@@ -1031,7 +1139,7 @@ end;
 
 { TMarkdownProcessorFactory.TRegisteredProcessor }
 
-constructor TMarkdownProcessorFactory.TRegisteredProcessor.create(const aName: String; aProcessor: TMarkdownBlockProcessorClass);
+constructor TMarkdownProcessorFactory.TRegisteredProcessor.Create(const aName: String; aProcessor: TMarkdownBlockProcessorClass);
 
 begin
   Name:=aName;
@@ -1071,14 +1179,14 @@ begin
 end;
 
 
-class constructor TMarkdownTransformFactory.init;
+class constructor TMarkdownTransformFactory.Init;
 
 begin
   _instance:=TMarkdownTransformFactory.Create;
 end;
 
 
-class destructor TMarkdownTransformFactory.done;
+class destructor TMarkdownTransformFactory.Done;
 
 begin
   FreeAndNil(_instance);
@@ -1125,4 +1233,6 @@ begin
 end;
 
 
+finalization
+  FreeAndNil(GlobalEntities);
 end.

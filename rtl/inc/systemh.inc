@@ -703,6 +703,25 @@ Type
 { platform-dependent types }
 {$i sysosh.inc}
 
+{$ifndef HAS_TTHREADHANDLE}
+type
+  { Handle of a thread as returned by BeginThread }
+  TThreadHandle = TThreadID;
+{$endif HAS_TTHREADHANDLE}
+
+{$ifndef HAS_CREATE_SUSPENDED}
+const
+  { BeginThread creationFlags: start the thread suspended until ResumeThread }
+  CREATE_SUSPENDED = 4;
+  { BeginThread creationFlags: stacksize is the reserved instead of the committed size }
+  STACK_SIZE_PARAM_IS_A_RESERVATION = $10000;
+{$endif HAS_CREATE_SUSPENDED}
+
+{ The thread manager handles CREATE_SUSPENDED: the OS, or cthreads on unix }
+{$if defined(HAS_CREATE_SUSPENDED) or defined(UNIX)}
+  {$define TM_HAS_CREATE_SUSPENDED}
+{$endif}
+
 { platform-dependent defines }
 {$i rtldefs.inc}
 
@@ -1432,9 +1451,9 @@ Function  BinStr(Val:Longint;cnt:byte):shortstring;
 Function  HexStr(Val:int64;cnt:byte):shortstring;
 Function  OctStr(Val:int64;cnt:byte):shortstring;
 Function  BinStr(Val:int64;cnt:byte):shortstring;
-Function  HexStr(Val:qword;cnt:byte):shortstring;
-Function  OctStr(Val:qword;cnt:byte):shortstring;
-Function  BinStr(Val:qword;cnt:byte):shortstring;
+Function  HexStr(Val:qword;cnt:byte):shortstring;{$ifdef SYSTEMINLINE}inline;{$endif}
+Function  OctStr(Val:qword;cnt:byte):shortstring;{$ifdef SYSTEMINLINE}inline;{$endif}
+Function  BinStr(Val:qword;cnt:byte):shortstring;{$ifdef SYSTEMINLINE}inline;{$endif}
 {$ifdef FPC_HAS_TYPES_INT128_AND_UINT128}
 Function  HexStr(Val:int128;cnt:byte):shortstring;
 Function  OctStr(Val:int128;cnt:byte):shortstring;
@@ -1454,7 +1473,7 @@ function  HexStr(Val:NearGsPointer):shortstring;
 Function  HexStr(Val:FarPointer):shortstring;
 Function  HexStr(Val:HugePointer):shortstring;{$ifdef SYSTEMINLINE}inline;{$endif}
 {$else CPUI8086}
-Function  HexStr(Val:Pointer):shortstring;
+Function  HexStr(Val:Pointer):shortstring;{$ifdef SYSTEMINLINE}inline;{$endif}
 {$endif CPUI8086}
 
 { AnsiChar functions }
@@ -1886,7 +1905,7 @@ const
   ExceptClsProc     : Pointer = nil;
 {$endif FPC_HAS_FEATURE_EXCEPTIONS}
 {$ifdef ENABLE_UNIT_INIT_TRACKING}
-  UnitInitTrackingProc : TUnitInitTrackProc;
+  UnitInitTrackingProc : TUnitInitTrackProc = nil;
 {$endif ENABLE_UNIT_INIT_TRACKING}
 
 {*****************************************************************************

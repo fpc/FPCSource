@@ -48,6 +48,7 @@ function  WinThreadGetPriority (threadHandle : THandle): LongInt; {$ifdef wince}
 function WinGetCurrentThread: THandle; stdcall; external KernelDLL name 'GetCurrentThread';
 function WinOpenThread(dwDesiredAccess: DWord; bInheritHandle: Boolean; dwThreadId: DWord): THandle; stdcall; external KernelDLL name 'OpenThread';
 function WinIsDebuggerPresent: Boolean; stdcall; external KernelDLL name 'IsDebuggerPresent';
+function TerminateProcess(hProcess : THandle;uExitCode : UINT) : longbool; stdcall; external KernelDLL name 'TerminateProcess';
 type
   TSetThreadDescription = function(threadHandle: THandle; lpThreadDescription: PWideChar): HResult; stdcall;
 var
@@ -117,6 +118,39 @@ function WinTryEnterCriticalSection(var cs : TRTLCriticalSection):longint;
       end;
 
 
+    { A thread without its threadvars cannot run the code that reports a run
+      time error once threadvars are relocated: InternalExit uses threadvars,
+      so RunError would come back here over and over. Report it with the
+      operating system alone and end the process. Not ExitProcess: it would run
+      the finalization of a library on this thread, which needs threadvars
+      again. }
+    procedure ThreadvarsUnavailable;
+{$ifndef WINCE}
+      const
+        msg : array[0..18] of AnsiChar = 'Runtime error 226'#13#10;
+      var
+        stdh : THandle;
+        written : longint;
+{$endif WINCE}
+      begin
+{$ifndef WINCE}
+        { A library's own threadvars, set up while it is loaded: they are not
+          relocated yet, so RunError cannot come back here, and it makes
+          LoadLibrary fail instead of ending the process that loads it }
+        if IsLibrary and not assigned(fpc_threadvar_relocate_proc) then
+          RunError(226);
+        if WriteErrorsToStdErr then
+          stdh:=STD_ERROR_HANDLE
+        else
+          stdh:=STD_OUTPUT_HANDLE;
+        WriteFile(GetStdHandle(stdh),@msg,sizeof(msg),written,nil);
+        TerminateProcess(GetCurrentProcess,226);
+{$else WINCE}
+        RunError(226);
+{$endif WINCE}
+      end;
+
+
     procedure SysAllocateThreadVars; public name '_FPC_SysAllocateThreadVars';
       var
         tn,nx : PThreadvarNode;
@@ -129,14 +163,21 @@ function WinTryEnterCriticalSection(var cs : TRTLCriticalSection):longint;
         { allocate room on the heap for the thread vars }
         errorsave:=GetLastError;
         if tlskey^=$ffffffff then
-          RunError(226);
+          ThreadvarsUnavailable;
         if TlsGetValue(tlskey^)=nil then
           begin
             prepend:=ord(IsLibrary)*AlignedThreadvarNodeSize;
             tn:=HeapAlloc(GetProcessHeap,HEAP_ZERO_MEMORY,prepend+threadvarblocksize);
             if tn=nil then
-              RunError(226);
-            TlsSetValue(tlskey^,pointer(tn)+prepend);
+              ThreadvarsUnavailable;
+            { a slot of 64 or above has its storage made for a thread when it
+              is first set, which can fail: then the thread has no threadvars
+              either, and every threadvar it uses would allocate a block again }
+            if not TlsSetValue(tlskey^,pointer(tn)+prepend) then
+              begin
+                HeapFree(GetProcessHeap,0,tn);
+                ThreadvarsUnavailable;
+              end;
 
             if IsLibrary then
             begin
@@ -383,7 +424,7 @@ function WinTryEnterCriticalSection(var cs : TRTLCriticalSection):longint;
 
     function SysBeginThread(sa : Pointer;stacksize : ptruint;
                          ThreadFunction : tthreadfunc;p : pointer;
-                         creationFlags : dword;var ThreadId : TThreadID) : TThreadID;
+                         creationFlags : dword;var ThreadId : TThreadID) : TThreadHandle;
       var
         ti : pthreadinfo;
         _threadid : dword;
@@ -391,14 +432,7 @@ function WinTryEnterCriticalSection(var cs : TRTLCriticalSection):longint;
 {$ifdef DEBUG_MT}
         writeln('Creating new thread');
 {$endif DEBUG_MT}
-        { Initialize multithreading if not done }
-        SysInitTLS;
-        if not IsMultiThread then
-          begin
-           { lazy initialize thread support }
-            LazyInitThreading;
-            IsMultiThread:=true;
-          end;
+        InitMultiThreading;
 
         { the only way to pass data to the newly created thread
           in a MT safe way, is to use the heap }
@@ -438,19 +472,19 @@ function WinTryEnterCriticalSection(var cs : TRTLCriticalSection):longint;
     end;
 
 
-    function  SysSuspendThread (threadHandle : TThreadID) : dword;
+    function  SysSuspendThread (threadHandle : TThreadHandle) : dword;
     begin
       SysSuspendThread:=WinSuspendThread(threadHandle);
     end;
 
 
-    function  SysResumeThread  (threadHandle : TThreadID) : dword;
+    function  SysResumeThread  (threadHandle : TThreadHandle) : dword;
     begin
       SysResumeThread:=WinResumeThread(threadHandle);
     end;
 
 
-    function  SysKillThread (threadHandle : TThreadID) : dword;
+    function  SysKillThread (threadHandle : TThreadHandle) : dword;
     var exitCode : dword;
     begin
       if not TerminateThread (threadHandle, exitCode) then
@@ -459,12 +493,12 @@ function WinTryEnterCriticalSection(var cs : TRTLCriticalSection):longint;
         SysKillThread := 0;
     end;
 
-    function  SysCloseThread (threadHandle : TThreadID) : dword;
+    function  SysCloseThread (threadHandle : TThreadHandle) : dword;
     begin
       SysCloseThread:=winCloseHandle(threadHandle);
     end;
 
-    function  SysWaitForThreadTerminate (threadHandle : TThreadID; TimeoutMs : longint) : dword;
+    function  SysWaitForThreadTerminate (threadHandle : TThreadHandle; TimeoutMs : longint) : dword;
     var
       lExitCode : dword;
     begin
@@ -479,13 +513,13 @@ function WinTryEnterCriticalSection(var cs : TRTLCriticalSection):longint;
     end;
 
 
-    function  SysThreadSetPriority (threadHandle : TThreadID; Prio: longint): boolean;            {-15..+15, 0=normal}
+    function  SysThreadSetPriority (threadHandle : TThreadHandle; Prio: longint): boolean;            {-15..+15, 0=normal}
     begin
       SysThreadSetPriority:=WinThreadSetPriority(threadHandle,Prio);
     end;
 
 
-    function  SysThreadGetPriority (threadHandle : TThreadID): longint;
+    function  SysThreadGetPriority (threadHandle : TThreadHandle): longint;
     begin
       SysThreadGetPriority:=WinThreadGetPriority(threadHandle);
     end;
@@ -771,6 +805,7 @@ begin
     RTLEventResetEvent     :=@intRTLEventResetEvent;
     RTLEventWaitFor        :=@intRTLEventWaitFor;
     RTLEventWaitForTimeout :=@intRTLEventWaitForTimeout;
+    InitMultiThreading     :=@SysInitTLS;
     end;
   SetThreadManager(WinThreadManager);
   ThreadID := GetCurrentThreadID;

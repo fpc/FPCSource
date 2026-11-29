@@ -832,6 +832,9 @@ implementation
         until not changed and
           (defidmax=current_module.deflist.count) and
           (symidmax=current_module.symlist.count);
+        { Re-resolving a local symtable visits only registered entries. }
+        deref_built:=true;
+        derefimpl_built:=true;
       end;
 
 
@@ -870,6 +873,10 @@ implementation
                (sym.typ<>typesym) then
               sym.deref;
           end;
+        { PPU-loaded tables already contain dereference data, without going
+          through buildderef. Keep them eligible for re-resolving when a used
+          unit is recompiled and its old definitions are freed. }
+        deref_built:=true;
       end;
 
 
@@ -886,6 +893,9 @@ implementation
                def.is_registered then
               def.derefimpl;
           end;
+        { The implementation references become usable only after its used
+          units have been loaded and this first dereference has completed. }
+        derefimpl_built:=true;
       end;
 
 
@@ -4340,11 +4350,12 @@ implementation
 
     function search_assignment_operator(from_def,to_def:Tdef;explicit:boolean):Tprocdef;
       begin
-        { search record/object symtable first for a suitable operator }
+        { search record/object symtable first for a suitable operator; only for
+          this search, so the module's helpers and generics stay as they are }
         if from_def.typ in [recorddef,objectdef] then
-          symtablestack.push(tabstractrecorddef(from_def).symtable);
+          symtablestack.pushplain(tabstractrecorddef(from_def).symtable);
         if to_def.typ in [recorddef,objectdef] then
-          symtablestack.push(tabstractrecorddef(to_def).symtable);
+          symtablestack.pushplain(tabstractrecorddef(to_def).symtable);
 
         { if type conversion is explicit then search first for explicit
           operator overload and if not found then use implicit operator }
@@ -4367,9 +4378,9 @@ implementation
 
         { restore symtable stack }
         if to_def.typ in [recorddef,objectdef] then
-          symtablestack.pop(tabstractrecorddef(to_def).symtable);
+          symtablestack.popplain(tabstractrecorddef(to_def).symtable);
         if from_def.typ in [recorddef,objectdef] then
-          symtablestack.pop(tabstractrecorddef(from_def).symtable);
+          symtablestack.popplain(tabstractrecorddef(from_def).symtable);
       end;
 
 
@@ -4998,6 +5009,7 @@ implementation
            end;
          Message1(parser_c_macro_defined,mac.name);
          mac.defined:=true;
+         mac.defined_by_modeswitch:=false;
       end;
 
 

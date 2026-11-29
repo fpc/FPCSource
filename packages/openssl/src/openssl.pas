@@ -765,6 +765,17 @@ const
   SSL_CTRL_CHANNEL_ID                         = 117;
   SSL_CTRL_GET_CHANNEL_ID                     = 118;
   SSL_CTRL_SET_CHANNEL_ID                     = 119;
+  SSL_CTRL_SET_MIN_PROTO_VERSION              = 123;
+
+  // protocol versions, see openssl/ssl3.h, tls1.h, dtls1.h
+  SSL3_VERSION    = $0300;
+  TLS1_VERSION    = $0301;
+  TLS1_1_VERSION  = $0302;
+  TLS1_2_VERSION  = $0303;
+  TLS1_3_VERSION  = $0304;
+  TLS_MAX_VERSION = TLS1_3_VERSION;
+  DTLS1_VERSION   = $FEFF;
+  DTLS1_2_VERSION = $FEFD;
 
 
   DTLS_CTRL_GET_TIMEOUT            = 73;
@@ -918,6 +929,8 @@ const
   SSL_FILETYPE_ASN1 = 2;
   SSL_FILETYPE_PEM = 1;
   EVP_PKEY_RSA = 6;
+  EVP_PKEY_OP_KEYGEN = 1 shl 2;
+  EVP_PKEY_CTRL_RSA_KEYGEN_BITS = $1003;
 
   // RSA
   RSA_PKCS1_PADDING      = 1;
@@ -1122,9 +1135,21 @@ var
   function SslCtxNew(meth: PSSL_METHOD):PSSL_CTX;
   procedure SslCtxFree(arg0: PSSL_CTX);
   function SslSetFd(s: PSSL; fd: cInt):cInt;
+  // Sets the read and write BIO of s; s takes ownership of both
+  procedure SslSetBio(s: PSSL; rbio, wbio: PBIO);
 
   function SslCtrl(ssl: PSSL; cmd: cInt; larg: clong; parg: Pointer): cLong;
   function SslCTXCtrl(ctx: PSSL_CTX; cmd: cInt; larg: clong; parg: Pointer): cLong;
+  // Sets the SNI host name sent by ssl; uses SSL_set_tlsext_host_name when the library exports it (BoringSSL)
+  function SslSetTlsextHostName(ssl: PSSL; name: PAnsiChar): cLong;
+  // Sets the server name callback of ctx; uses SSL_CTX_set_tlsext_servername_callback when exported
+  function SslCtxSetTlsextServernameCallback(ctx: PSSL_CTX; cb: PCallbackCb): cLong;
+  // Sets the argument of the server name callback of ctx; uses SSL_CTX_set_tlsext_servername_arg when exported
+  function SslCtxSetTlsextServernameArg(ctx: PSSL_CTX; arg: Pointer): cLong;
+  // Adds options to ctx and returns the resulting options; uses SSL_CTX_set_options when the library exports it
+  function SslCtxSetOptions(ctx: PSSL_CTX; options: cLong): cLong;
+  // Sets the minimum protocol version of ctx; uses SSL_CTX_set_min_proto_version when the library has no SSL_CTX_ctrl
+  function SslCtxSetMinProtoVersion(ctx: PSSL_CTX; version: cLong): cLong;
 
   function SSLCTXSetMode(ctx: PSSL_CTX; mode: cLong): cLong;
   function SSLSetMode(s: PSSL; mode: cLong): cLong;
@@ -1154,6 +1179,7 @@ var
   procedure SslCtxSetDefaultPasswdCbUserdata(ctx: PSSL_CTX; u: SslPtr);
 //  function SslCtxLoadVerifyLocations(ctx: PSSL_CTX; const CAfile: PAnsiChar; const CApath: PAnsiChar):cInt;
   function SslCtxLoadVerifyLocations(ctx: PSSL_CTX; const CAfile: AnsiString; const CApath: AnsiString):cInt;
+  function SslCtxSetDefaultVerifyPaths(ctx: PSSL_CTX):cInt;
   function SslNew(ctx: PSSL_CTX):PSSL;
   procedure SslFree(ssl: PSSL);
   function SslAccept(ssl: PSSL):cInt;
@@ -1180,6 +1206,7 @@ var
   function SSLGetServername(ssl: PSSL; _type: cInt = TLSEXT_NAMETYPE_host_name): AnsiString;
   procedure SslCtxCallbackCtrl(ssl: PSSL; _type: cInt; cb: PCallbackCb);
   function SslSetSslCtx(ssl: PSSL; ctx: PSSL_CTX): PSSL;
+  // 1 on success, 0 on failure, -1 when the library has no SSL_set1_host
   function SslSet1Host(ssl: PSSL; hostname: string): cInt;
 
 // libeay.dll
@@ -1192,6 +1219,10 @@ var
   function X509New: PX509;
   procedure X509Free(x: PX509);
   function X509NameOneline(a: PX509_NAME; var buf: AnsiString; size: cInt):AnsiString;
+  // 1 when the certificate matches name, 0 when not, negative on error or when unavailable
+  function X509CheckHost(x: PX509; const name: AnsiString; flags: cuInt): cInt;
+  // As X509CheckHost for an IP address; -2 when address is not an IP address
+  function X509CheckIpAsc(x: PX509; const address: AnsiString; flags: cuInt): cInt;
   function X509GetSubjectName(a: PX509):PX509_NAME;
   function X509GetIssuerName(a: PX509):PX509_NAME;
   function X509NameHash(x: PX509_NAME):cuLong;
@@ -1215,6 +1246,7 @@ var
   function EvpGetDigestByName(Name: AnsiString): PEVP_MD;
   procedure EVPcleanup;
   function SSLeayversion(t: cInt): AnsiString;  deprecated 'For 1.1+ use OpenSSLGetVersion';
+  // Text of error e in buf, at most len-1 characters; len < 1 means 256. The incoming content of buf is not used.
   procedure ErrErrorString(e: cInt; var buf: AnsiString; len: cInt);
   function ErrGetError: cInt;
   procedure ErrClearError;
@@ -1227,10 +1259,16 @@ var
   function Asn1StringTypeNew(aType : cint): PASN1_STRING;
   Function Asn1UtctimePrint(b : PBio; a: PASN1_UTCTIME) : integer;
   Function ASN1UtcTimeSetString(t : PASN1_UTCTIME; s : PAnsichar) : cint;
+  // Sets t from YYMMDDHHMMSSZ (UTCTime) or YYYYMMDDHHMMSSZ (GeneralizedTime); the type of t follows the format
+  Function ASN1TimeSetString(t : PASN1_TIME; s : PAnsichar) : cint;
   function Asn1UtctimeNew: PASN1_UTCTIME;
   procedure Asn1UtctimeFree(a: PASN1_UTCTIME);
+  // Sets a to v; 1 on success, 0 on failure
   function Asn1IntegerSet(a: PASN1_INTEGER; v: integer): integer;
+  // Value of a; -1 when it does not fit in an Integer, on error, or when it is -1
   function Asn1IntegerGet(a: PASN1_INTEGER): integer;
+  // Writes a as hexadecimal digits to bp; the number of characters written, or -1
+  function i2aAsn1Integer(bp: PBIO; a: PASN1_INTEGER): cInt;
   function i2dX509bio(b: PBIO; x: PX509): cInt;
   function i2dPrivateKeyBio(b: PBIO; pkey: PEVP_PKEY): cInt;
   function d2iX509bio(b:PBIO; x:PX509):  PX509;
@@ -1351,6 +1389,10 @@ var
   function EVP_PKEY_encrypt(ctx: PEVP_PKEY_CTX; out_: PByte; var outlen: csize_t; const in_: PByte; inlen: csize_t): integer;
   function EVP_PKEY_decrypt(ctx: PEVP_PKEY_CTX; out_: PByte; var outlen: csize_t; const in_: PByte; inlen: csize_t): integer;
   procedure EVP_PKEY_CTX_free(ctx: PEVP_PKEY_CTX);
+  function EVP_PKEY_CTX_new_id(id: cint; e: PENGINE): PEVP_PKEY_CTX;
+  function EVP_PKEY_keygen_init(ctx: PEVP_PKEY_CTX): cint;
+  function EVP_PKEY_CTX_ctrl(ctx: PEVP_PKEY_CTX; keytype, optype, cmd, p1: cint; p2: Pointer): cint;
+  function EVP_PKEY_keygen(ctx: PEVP_PKEY_CTX; var ppkey: PEVP_PKEY): cint;
   function EVP_PKEY_CTX_new_from_name(libctx: POSSL_LIB_CTX; const name: PAnsiChar; const propquery: PAnsiChar): PEVP_PKEY_CTX;
   function EVP_PKEY_CTX_new_from_pkey(libctx: POSSL_LIB_CTX; const pkey: PEVP_PKEY; const propquery: PAnsiChar): PEVP_PKEY_CTX;
   function EVP_VerifyFinal(ctx: pEVP_MD_CTX; sigbuf: pointer;
@@ -1418,6 +1460,8 @@ var
   function PEM_write_bio_PKCS7(bp : PBIO; x : PPKCS7) : cint;
   // BIO Functions - bio.h
   function BioNew(b: PBIO_METHOD): PBIO;
+  // Creates a socket BIO for sock; nil when BIO_new_socket or SSL_set_bio is not exported
+  function BioNewSocket(sock: cInt; close_flag: cInt): PBIO;
   procedure BioFreeAll(b: PBIO);
   function BioSMem: PBIO_METHOD;
   function BioCtrlPending(b: PBIO): cInt;
@@ -1559,6 +1603,22 @@ var
   function BN_get_word(a:PBIGNUM):BN_ULONG;
   function BN_cmp(a:PBIGNUM; b:PBIGNUM):cint;
   procedure BN_free(a:PBIGNUM);
+  function BN_to_ASN1_INTEGER(bn:PBIGNUM; ai:PASN1_INTEGER):PASN1_INTEGER;
+
+type
+  PX509_EXTENSION = SslPtr;
+  // Opaque X509V3_CTX, larger than the structure of OpenSSL 1.1 and 3.x
+  TX509V3_CTX = array[0..31] of Pointer;
+
+const
+  NID_key_usage = 83;
+  NID_subject_alt_name = 85;
+  NID_basic_constraints = 87;
+
+  procedure X509V3_set_ctx(ctx:Pointer; issuer, subject:PX509; req, crl:Pointer; flags:cint);
+  function X509V3_EXT_conf_nid(conf:Pointer; ctx:Pointer; ext_nid:cint; value:PAnsiChar):PX509_EXTENSION;
+  function X509_add_ext(x:PX509; ex:PX509_EXTENSION; loc:cint):cint;
+  procedure X509_EXTENSION_free(ex:PX509_EXTENSION);
 
 function IsSSLloaded: Boolean;
 function InitSSLInterface(Const aSSLName, acryptoName : AnsiString) : Boolean; overload;
@@ -1669,8 +1729,21 @@ type
   TSslCtxNew = function(meth: PSSL_METHOD):PSSL_CTX; cdecl;
   TSslCtxFree = procedure(arg0: PSSL_CTX); cdecl;
   TSslSetFd = function(s: PSSL; fd: cInt):cInt; cdecl;
+  TSslSetBio = procedure(s: PSSL; rbio, wbio: PBIO); cdecl;
   TSslCtrl = function(ssl: PSSL; cmd: cInt; larg: clong; parg: Pointer): cLong; cdecl;
   TSslCTXCtrl = function(ctx: PSSL_CTX; cmd: cInt; larg: clong; parg: Pointer): cLong; cdecl;
+  TSslSetTlsextHostName = function(ssl: PSSL; name: PAnsiChar): cInt; cdecl;
+  TSslCtxSetTlsextServernameCallback = function(ctx: PSSL_CTX; cb: PCallbackCb): cInt; cdecl;
+  TSslCtxSetTlsextServernameArg = function(ctx: PSSL_CTX; arg: Pointer): cInt; cdecl;
+  TSslCtxSetOptions32 = function(ctx: PSSL_CTX; options: cuint32): cuint32; cdecl;
+  TSslCtxSetOptionsLong = function(ctx: PSSL_CTX; options: culong): culong; cdecl;
+  TSslCtxSetOptions64 = function(ctx: PSSL_CTX; options: cuint64): cuint64; cdecl;
+  TOpenSSLVersionNum = function: culong; cdecl;
+  TSslCtxSetMinProtoVersion = function(ctx: PSSL_CTX; version: cuint16): cInt; cdecl;
+  TSslCtxSetMode = function(ctx: PSSL_CTX; mode: cuint32): cuint32; cdecl;
+  TSslSetModeFunc = function(ssl: PSSL; mode: cuint32): cuint32; cdecl;
+  TSslCtxGetMode = function(ctx: PSSL_CTX): cuint32; cdecl;
+  TSslGetModeFunc = function(ssl: PSSL): cuint32; cdecl;
   TSslMethodV2 = function:PSSL_METHOD; cdecl;
   TSslMethodV3 = function:PSSL_METHOD; cdecl;
   TSslMethodTLSV1 = function:PSSL_METHOD; cdecl;
@@ -1689,6 +1762,7 @@ type
   TSslCtxSetDefaultPasswdCb = procedure(ctx: PSSL_CTX; cb: SslPtr); cdecl;
   TSslCtxSetDefaultPasswdCbUserdata = procedure(ctx: PSSL_CTX; u: SslPtr); cdecl;
   TSslCtxLoadVerifyLocations = function(ctx: PSSL_CTX; const CAfile: PAnsiChar; const CApath: PAnsiChar):cInt; cdecl;
+  TSslCtxSetDefaultVerifyPaths = function(ctx: PSSL_CTX):cInt; cdecl;
   TSslNew = function(ctx: PSSL_CTX):PSSL; cdecl;
   TSslFree = procedure(ssl: PSSL); cdecl;
   TSslAccept = function(ssl: PSSL):cInt; cdecl;
@@ -1718,13 +1792,15 @@ type
   TSSLGetServername = function(ssl: PSSL; _type: cInt = TLSEXT_NAMETYPE_host_name): PAnsiChar; cdecl;
   TSSLCtxCallbackCtrl = procedure(ctx: PSSL_CTX; _type: cInt; cb: PCallbackCb); cdecl;
   TSSLSetSslCtx = function(ssl: PSSL; ctx: PSSL_CTX): PSSL; cdecl;
-  TSslSet1Host = function(ssl: PSSL; hostname: string): cInt; cdecl;
+  TSslSet1Host = function(ssl: PSSL; hostname: PAnsiChar): cInt; cdecl;
 
 // libeay.dll
   TERR_load_crypto_strings = procedure; cdecl;
   TX509New = function: PX509; cdecl;
   TX509Free = procedure(x: PX509); cdecl;
   TX509NameOneline = function(a: PX509_NAME; buf: PAnsiChar; size: cInt):PAnsiChar; cdecl;
+  TX509CheckHost = function(x: PX509; chk: PAnsiChar; chklen: csize_t; flags: cuInt; peername: PPAnsiChar): cInt; cdecl;
+  TX509CheckIpAsc = function(x: PX509; address: PAnsiChar; flags: cuInt): cInt; cdecl;
   TX509GetSubjectName = function(a: PX509):PX509_NAME; cdecl;
   TX509GetIssuerName = function(a: PX509):PX509_NAME; cdecl;
   TX509NameHash = function(x: PX509_NAME):cuLong; cdecl;
@@ -1755,6 +1831,7 @@ type
   TErrRemoveState = procedure(pid: cInt); cdecl;
   TRandScreen = procedure; cdecl;
   TBioNew = function(b: PBIO_METHOD): PBIO; cdecl;
+  TBioNewSocket = function(sock: cInt; close_flag: cInt): PBIO; cdecl;
   TBioFreeAll = procedure(b: PBIO); cdecl;
   TBioSMem = function: PBIO_METHOD; cdecl;
   TBioCtrlPending = function(b: PBIO): cInt; cdecl;
@@ -1765,10 +1842,12 @@ type
   TPKCS12free = procedure(p12: SslPtr); cdecl;
   TAsn1StringTypeNew = function(aype : cint): SSlPtr; cdecl;
   TAsn1UtcTimeSetString = function(t : PASN1_UTCTIME; S : PAnsiChar): cint; cdecl;
+  TAsn1TimeSetString = function(t : PASN1_TIME; S : PAnsiChar): cint; cdecl;
   TAsn1UtctimePrint = Function(b : PBio;a: PASN1_UTCTIME) : cint; cdecl;
   TAsn1UtctimeFree = procedure(a: PASN1_UTCTIME); cdecl;
-  TAsn1IntegerSet = function(a: PASN1_INTEGER; v: integer): integer; cdecl;
-  TAsn1IntegerGet = function(a: PASN1_INTEGER): integer; cdecl;
+  TAsn1IntegerSet = function(a: PASN1_INTEGER; v: clong): cint; cdecl;
+  TAsn1IntegerGet = function(a: PASN1_INTEGER): clong; cdecl;
+  Ti2aAsn1Integer = function(bp: PBIO; a: PASN1_INTEGER): cInt; cdecl;
   Ti2dX509bio = function(b: PBIO; x: PX509): cInt; cdecl;
   Td2iX509bio = function(b:PBIO;  x:PX509):   PX509; cdecl;
   TPEMReadBioX509 = function(b:PBIO; x:PSslPtr; callback:PFunction; cb_arg:SslPtr): PX509; cdecl;
@@ -1872,6 +1951,10 @@ type
   TEVP_PKEY_encrypt = function(ctx: PEVP_PKEY_CTX; out_: PByte; var outlen: csize_t; const in_: PByte; inlen: csize_t): integer; cdecl;
   TEVP_PKEY_decrypt = function(ctx: PEVP_PKEY_CTX; out_: PByte; var outlen: csize_t; const in_: PByte; inlen: csize_t): integer; cdecl;
   TEVP_PKEY_CTX_free = procedure(pctx: PEVP_PKEY_CTX); cdecl;
+  TEVP_PKEY_CTX_new_id = function(id: cint; e: PENGINE): PEVP_PKEY_CTX; cdecl;
+  TEVP_PKEY_keygen_init = function(ctx: PEVP_PKEY_CTX): cint; cdecl;
+  TEVP_PKEY_CTX_ctrl = function(ctx: PEVP_PKEY_CTX; keytype, optype, cmd, p1: cint; p2: Pointer): cint; cdecl;
+  TEVP_PKEY_keygen = function(ctx: PEVP_PKEY_CTX; ppkey: PPEVP_PKEY): cint; cdecl;
   TEVP_PKEY_CTX_new_from_name = function(libctx: POSSL_LIB_CTX; const name: PAnsiChar; const propquery: PAnsiChar): PEVP_PKEY_CTX; cdecl;
   TEVP_PKEY_CTX_new_from_pkey = function(libctx: POSSL_LIB_CTX; const pkey: PEVP_PKEY; const propquery: PAnsiChar): PEVP_PKEY_CTX; cdecl;
   TEVP_VerifyFinal = function(ctx: pEVP_MD_CTX; sigbuf: pointer;
@@ -1951,8 +2034,19 @@ var
   _SslCtxNew: TSslCtxNew = nil;
   _SslCtxFree: TSslCtxFree = nil;
   _SslSetFd: TSslSetFd = nil;
+  _SslSetBio: TSslSetBio = nil;
   _SslCtrl: TSslCtrl = nil;
   _SslCTXCtrl: TSslCTXCtrl = nil;
+  _SslSetTlsextHostName: TSslSetTlsextHostName = nil;
+  _SslCtxSetTlsextServernameCallback: TSslCtxSetTlsextServernameCallback = nil;
+  _SslCtxSetTlsextServernameArg: TSslCtxSetTlsextServernameArg = nil;
+  _SslCtxSetOptions: Pointer = nil;
+  _OpenSSLVersionNum: TOpenSSLVersionNum = nil;
+  _SslCtxSetMinProtoVersion: TSslCtxSetMinProtoVersion = nil;
+  _SslCtxSetMode: TSslCtxSetMode = nil;
+  _SslSetMode: TSslSetModeFunc = nil;
+  _SslCtxGetMode: TSslCtxGetMode = nil;
+  _SslGetMode: TSslGetModeFunc = nil;
   _SslMethodV2: TSslMethodV2 = nil;
   _SslMethodV3: TSslMethodV3 = nil;
   _SslMethodTLSV1: TSslMethodTLSV1 = nil;
@@ -1971,6 +2065,7 @@ var
   _SslCtxSetDefaultPasswdCb: TSslCtxSetDefaultPasswdCb = nil;
   _SslCtxSetDefaultPasswdCbUserdata: TSslCtxSetDefaultPasswdCbUserdata = nil;
   _SslCtxLoadVerifyLocations: TSslCtxLoadVerifyLocations = nil;
+  _SslCtxSetDefaultVerifyPaths: TSslCtxSetDefaultVerifyPaths = nil;
   _SslNew: TSslNew = nil;
   _SslFree: TSslFree = nil;
   _SslAccept: TSslAccept = nil;
@@ -2006,6 +2101,8 @@ var
   _X509New: TX509New = nil;
   _X509Free: TX509Free = nil;
   _X509NameOneline: TX509NameOneline = nil;
+  _X509CheckHost: TX509CheckHost = nil;
+  _X509CheckIpAsc: TX509CheckIpAsc = nil;
   _X509GetSubjectName: TX509GetSubjectName = nil;
   _X509GetIssuerName: TX509GetIssuerName = nil;
   _X509NameHash: TX509NameHash = nil;
@@ -2035,6 +2132,7 @@ var
   _ErrRemoveState: TErrRemoveState = nil;
   _RandScreen: TRandScreen = nil;
   _BioNew: TBioNew = nil;
+  _BioNewSocket: TBioNewSocket = nil;
   _BioFreeAll: TBioFreeAll = nil;
   _BioSMem: TBioSMem = nil;
   _BioCtrlPending: TBioCtrlPending = nil;
@@ -2045,10 +2143,12 @@ var
   _PKCS12free: TPKCS12free = nil;
   _Asn1StringTypeNew: TAsn1StringTypeNew = nil;
   _Asn1UtctimeSetString : TAsn1UtctimeSetString = Nil;
+  _Asn1TimeSetString : TAsn1TimeSetString = Nil;
   _Asn1UtctimePrint: TAsn1UtctimePrint = nil;
   _Asn1UtctimeFree: TAsn1UtctimeFree = nil;
   _Asn1IntegerSet: TAsn1IntegerSet = nil;
   _Asn1IntegerGet: TAsn1IntegerGet = nil;
+  _i2aAsn1Integer: Ti2aAsn1Integer = nil;
   _i2dX509bio: Ti2dX509bio = nil;
   _d2iX509bio: Td2iX509bio = nil;
   _PEMReadBioX509: TPEMReadBioX509 = nil;
@@ -2167,6 +2267,10 @@ var
   _EVP_PKEY_encrypt: TEVP_PKEY_encrypt = nil;
   _EVP_PKEY_decrypt: TEVP_PKEY_decrypt = nil;
   _EVP_PKEY_CTX_free: TEVP_PKEY_CTX_free = nil;
+  _EVP_PKEY_CTX_new_id: TEVP_PKEY_CTX_new_id = nil;
+  _EVP_PKEY_keygen_init: TEVP_PKEY_keygen_init = nil;
+  _EVP_PKEY_CTX_ctrl: TEVP_PKEY_CTX_ctrl = nil;
+  _EVP_PKEY_keygen: TEVP_PKEY_keygen = nil;
   _EVP_PKEY_CTX_new_from_name: TEVP_PKEY_CTX_new_from_name = nil;
   _EVP_PKEY_CTX_new_from_pkey: TEVP_PKEY_CTX_new_from_pkey = nil;
   _EVP_PKEY_set1_EC_KEY: TEVP_PKEY_set1_EC_KEY = nil;
@@ -2349,6 +2453,11 @@ var
   _BN_get_word : function(a:PBIGNUM):BN_ULONG; cdecl;
   _BN_cmp : function(a:PBIGNUM; b:PBIGNUM):cint; cdecl;
   _BN_free : procedure(a:PBIGNUM); cdecl;
+  _BN_to_ASN1_INTEGER : function(bn:PBIGNUM; ai:PASN1_INTEGER):PASN1_INTEGER; cdecl;
+  _X509V3_set_ctx : procedure(ctx:Pointer; issuer, subject:PX509; req, crl:Pointer; flags:cint); cdecl;
+  _X509V3_EXT_conf_nid : function(conf:Pointer; ctx:Pointer; ext_nid:cint; value:PAnsiChar):PX509_EXTENSION; cdecl;
+  _X509_add_ext : function(x:PX509; ex:PX509_EXTENSION; loc:cint):cint; cdecl;
+  _X509_EXTENSION_free : procedure(ex:PX509_EXTENSION); cdecl;
 
 // libssl.dll
 
@@ -2417,6 +2526,12 @@ begin
     Result := 0;
 end;
 
+procedure SslSetBio(s: PSSL; rbio, wbio: PBIO);
+begin
+  if InitSSLInterface and Assigned(_SslSetBio) then
+    _SslSetBio(s, rbio, wbio);
+end;
+
 function SslCtrl(ssl: PSSL; cmd: cInt; larg: clong; parg: Pointer): cLong;
 begin
   if InitSSLInterface and Assigned(_SslCtrl) then
@@ -2434,24 +2549,102 @@ begin
     Result := 0;
 end;
 
+function SslSetTlsextHostName(ssl: PSSL; name: PAnsiChar): cLong;
+
+begin
+  if InitSSLInterface and Assigned(_SslSetTlsextHostName) then
+    Result := _SslSetTlsextHostName(ssl, name)
+  else
+    Result := SslCtrl(ssl, SSL_CTRL_SET_TLSEXT_HOSTNAME, TLSEXT_NAMETYPE_host_name, name);
+end;
+
+
+function SslCtxSetTlsextServernameCallback(ctx: PSSL_CTX; cb: PCallbackCb): cLong;
+
+begin
+  Result := 0;
+  if not InitSSLInterface then
+    Exit;
+  if Assigned(_SslCtxSetTlsextServernameCallback) then
+    Result := _SslCtxSetTlsextServernameCallback(ctx, cb)
+  else if Assigned(_SslCtxCallbackCtrl) then
+    begin
+    _SslCtxCallbackCtrl(ctx, SSL_CTRL_SET_TLSEXT_SERVERNAME_CB, cb);
+    Result := 1;
+    end;
+end;
+
+
+function SslCtxSetTlsextServernameArg(ctx: PSSL_CTX; arg: Pointer): cLong;
+
+begin
+  if InitSSLInterface and Assigned(_SslCtxSetTlsextServernameArg) then
+    Result := _SslCtxSetTlsextServernameArg(ctx, arg)
+  else
+    Result := SslCTXCtrl(ctx, SSL_CTRL_SET_TLSEXT_SERVERNAME_ARG, 0, arg);
+end;
+
+
+function SslCtxSetOptions(ctx: PSSL_CTX; options: cLong): cLong;
+
+begin
+  if not InitSSLInterface then
+    Exit(0);
+  if not Assigned(_SslCtxSetOptions) then
+    // OpenSSL 1.0 and LibreSSL: SSL_CTX_set_options is a macro over SSL_CTX_ctrl
+    Result := SslCTXCtrl(ctx, SSL_CTRL_OPTIONS, options, nil)
+  else if not Assigned(_SslCTXCtrl) then
+    // BoringSSL: uint32_t options
+    Result := cLong(TSslCtxSetOptions32(_SslCtxSetOptions)(ctx, cuint32(options)))
+  else if Assigned(_OpenSSLVersionNum) and (_OpenSSLVersionNum() >= $30000000) then
+    // OpenSSL 3: uint64_t options
+    Result := cLong(TSslCtxSetOptions64(_SslCtxSetOptions)(ctx, cuint64(options)))
+  else
+    // OpenSSL 1.1: unsigned long options
+    Result := cLong(TSslCtxSetOptionsLong(_SslCtxSetOptions)(ctx, culong(options)));
+end;
+
+
+function SslCtxSetMinProtoVersion(ctx: PSSL_CTX; version: cLong): cLong;
+
+begin
+  if InitSSLInterface and not Assigned(_SslCTXCtrl) and Assigned(_SslCtxSetMinProtoVersion) then
+    Result := _SslCtxSetMinProtoVersion(ctx, cuint16(version))
+  else
+    Result := SslCTXCtrl(ctx, SSL_CTRL_SET_MIN_PROTO_VERSION, version, nil);
+end;
+
+
 function SSLCTXSetMode(ctx: PSSL_CTX; mode: cLong): cLong;
 begin
-  Result := SslCTXCtrl(ctx, SSL_CTRL_MODE, mode, nil);
+  if InitSSLInterface and not Assigned(_SslCTXCtrl) and Assigned(_SslCtxSetMode) then
+    Result := _SslCtxSetMode(ctx, cuint32(mode))
+  else
+    Result := SslCTXCtrl(ctx, SSL_CTRL_MODE, mode, nil);
 end;
 
 function SSLSetMode(s: PSSL; mode: cLong): cLong;
 begin
-  Result := SSLctrl(s, SSL_CTRL_MODE, mode, nil);
+  if InitSSLInterface and not Assigned(_SslCtrl) and Assigned(_SslSetMode) then
+    Result := _SslSetMode(s, cuint32(mode))
+  else
+    Result := SSLctrl(s, SSL_CTRL_MODE, mode, nil);
 end;
 
 function SSLCTXGetMode(ctx: PSSL_CTX): cLong;
 begin
-  Result := SSLCTXctrl(ctx, SSL_CTRL_MODE, 0, nil);
+  if InitSSLInterface and not Assigned(_SslCTXCtrl) and Assigned(_SslCtxGetMode) then
+    Result := _SslCtxGetMode(ctx)
+  else
+    Result := SSLCTXctrl(ctx, SSL_CTRL_MODE, 0, nil);
 end;
 
 function SSLGetMode(s: PSSL): cLong;
 begin
-  Result := SSLctrl(s, SSL_CTRL_MODE, 0, nil);
+  if InitSSLInterface and not Assigned(_SslCtrl) and Assigned(_SslGetMode) then
+    Result := _SslGetMode(s)
+  else
+    Result := SSLctrl(s, SSL_CTRL_MODE, 0, nil);
 end;
 
 function SslMethodV2:PSSL_METHOD;
@@ -2606,6 +2799,14 @@ function SslCtxLoadVerifyLocations(ctx: PSSL_CTX; const CAfile: AnsiString; cons
 begin
   if InitSSLInterface and Assigned(_SslCtxLoadVerifyLocations) then
     Result := _SslCtxLoadVerifyLocations(ctx, SslPtr(CAfile), SslPtr(CApath))
+  else
+    Result := 0;
+end;
+
+function SslCtxSetDefaultVerifyPaths(ctx: PSSL_CTX):cInt;
+begin
+  if InitSSLInterface and Assigned(_SslCtxSetDefaultVerifyPaths) then
+    Result := _SslCtxSetDefaultVerifyPaths(ctx)
   else
     Result := 0;
 end;
@@ -2806,9 +3007,9 @@ end;
 function SslSet1Host(ssl: PSSL; hostname: string): cInt;
 begin
   if InitSSLInterface and Assigned(_SslSet1Host) then
-    result := _SslSet1Host(ssl, hostname)
+    result := _SslSet1Host(ssl, PAnsiChar(AnsiString(hostname)))
   else
-    result := 0;
+    result := -1;
 end;
 
 // libeay.dll
@@ -2891,6 +3092,22 @@ begin
     Result := '';
 end;
 
+function X509CheckHost(x: PX509; const name: AnsiString; flags: cuInt): cInt;
+begin
+  if InitSSLInterface and Assigned(_X509CheckHost) then
+    Result := _X509CheckHost(x, PAnsiChar(name), Length(name), flags, nil)
+  else
+    Result := -1;
+end;
+
+function X509CheckIpAsc(x: PX509; const address: AnsiString; flags: cuInt): cInt;
+begin
+  if InitSSLInterface and Assigned(_X509CheckIpAsc) then
+    Result := _X509CheckIpAsc(x, PAnsiChar(address), flags)
+  else
+    Result := -1;
+end;
+
 function X509GetSubjectName(a: PX509):PX509_NAME;
 begin
   if InitSSLInterface and Assigned(_X509GetSubjectName) then
@@ -2939,11 +3156,16 @@ end;
 
 procedure ErrErrorString(e: cInt; var buf: AnsiString; len: cInt);
 begin
+  if len < 1 then
+    len := 256;
+  SetLength(buf, len);
   if InitSSLInterface and Assigned(_ErrErrorString) then
-    _ErrErrorString(e, @buf[1], len)
+    begin
+    _ErrErrorString(e, PAnsiChar(buf), len);
+    buf := PAnsiChar(buf);
+    end
   else
     buf := SFailedToLoadOpenSSL;
-  buf := PAnsiChar(Buf);
 end;
 
 function ErrGetError: cInt;
@@ -2988,6 +3210,14 @@ function BioNew(b: PBIO_METHOD): PBIO;
 begin
   if InitSSLInterface and Assigned(_BioNew) then
     Result := _BioNew(b)
+  else
+    Result := nil;
+end;
+
+function BioNewSocket(sock: cInt; close_flag: cInt): PBIO;
+begin
+  if InitSSLInterface and Assigned(_BioNewSocket) and Assigned(_SslSetBio) then
+    Result := _BioNewSocket(sock, close_flag)
   else
     Result := nil;
 end;
@@ -3174,20 +3404,45 @@ begin
     Result:=0;
 end;
 
+function ASN1TimeSetString(t: PASN1_TIME; s: PAnsichar): cint;
+begin
+  if InitSSLInterface and Assigned(_Asn1TimeSetString) then
+    Result:=_Asn1TimeSetString(t,s)
+  else
+    Result:=0;
+end;
+
 function Asn1IntegerSet(a: PASN1_INTEGER; v: integer): integer;
 begin
   if InitSSLInterface and Assigned(_Asn1IntegerSet) then
-    Result := _Asn1IntegerSet(a, v)
+    Result := _Asn1IntegerSet(a, clong(v))
   else
     Result := 0;
 end;
 
 function Asn1IntegerGet(a: PASN1_INTEGER): integer;
+
+var
+  lValue: clong;
+
 begin
+  Result := 0;
   if InitSSLInterface and Assigned(_Asn1IntegerGet) then
-    Result := _Asn1IntegerGet(a)
+    begin
+    lValue := _Asn1IntegerGet(a);
+    if (lValue >= Low(Integer)) and (lValue <= High(Integer)) then
+      Result := lValue
+    else
+      Result := -1;
+    end;
+end;
+
+function i2aAsn1Integer(bp: PBIO; a: PASN1_INTEGER): cInt;
+begin
+  if InitSSLInterface and Assigned(_i2aAsn1Integer) then
+    Result := _i2aAsn1Integer(bp, a)
   else
-    Result := 0;
+    Result := -1;
 end;
 
 function X509GmtimeAdj(s: PASN1_UTCTIME; adj: cLong): PASN1_UTCTIME;
@@ -3915,6 +4170,38 @@ procedure EVP_PKEY_CTX_free(ctx: PEVP_PKEY_CTX);
 begin
   if InitSSLInterface and Assigned(_EVP_PKEY_CTX_free) then
     _EVP_PKEY_CTX_free(ctx);
+end;
+
+function EVP_PKEY_CTX_new_id(id: cint; e: PENGINE): PEVP_PKEY_CTX;
+begin
+  if InitSSLInterface and Assigned(_EVP_PKEY_CTX_new_id) then
+    Result := _EVP_PKEY_CTX_new_id(id, e)
+  else
+    Result := nil;
+end;
+
+function EVP_PKEY_keygen_init(ctx: PEVP_PKEY_CTX): cint;
+begin
+  if InitSSLInterface and Assigned(_EVP_PKEY_keygen_init) then
+    Result := _EVP_PKEY_keygen_init(ctx)
+  else
+    Result := -2;
+end;
+
+function EVP_PKEY_CTX_ctrl(ctx: PEVP_PKEY_CTX; keytype, optype, cmd, p1: cint; p2: Pointer): cint;
+begin
+  if InitSSLInterface and Assigned(_EVP_PKEY_CTX_ctrl) then
+    Result := _EVP_PKEY_CTX_ctrl(ctx, keytype, optype, cmd, p1, p2)
+  else
+    Result := -2;
+end;
+
+function EVP_PKEY_keygen(ctx: PEVP_PKEY_CTX; var ppkey: PEVP_PKEY): cint;
+begin
+  if InitSSLInterface and Assigned(_EVP_PKEY_keygen) then
+    Result := _EVP_PKEY_keygen(ctx, @ppkey)
+  else
+    Result := -2;
 end;
 
 function EVP_PKEY_CTX_new_from_name(libctx: POSSL_LIB_CTX; const name: PAnsiChar; const propquery: PAnsiChar): PEVP_PKEY_CTX;
@@ -5259,6 +5546,42 @@ begin
     _BN_free(a);
 end;
 
+function BN_to_ASN1_INTEGER(bn: PBIGNUM; ai: PASN1_INTEGER): PASN1_INTEGER;
+begin
+  if InitSSLInterface and Assigned(_BN_to_ASN1_INTEGER) then
+    Result:=_BN_to_ASN1_INTEGER(bn, ai)
+  else
+    Result:=Nil;
+end;
+
+procedure X509V3_set_ctx(ctx: Pointer; issuer, subject: PX509; req, crl: Pointer; flags: cint);
+begin
+  if InitSSLInterface and Assigned(_X509V3_set_ctx) then
+    _X509V3_set_ctx(ctx, issuer, subject, req, crl, flags);
+end;
+
+function X509V3_EXT_conf_nid(conf: Pointer; ctx: Pointer; ext_nid: cint; value: PAnsiChar): PX509_EXTENSION;
+begin
+  if InitSSLInterface and Assigned(_X509V3_EXT_conf_nid) then
+    Result:=_X509V3_EXT_conf_nid(conf, ctx, ext_nid, value)
+  else
+    Result:=Nil;
+end;
+
+function X509_add_ext(x: PX509; ex: PX509_EXTENSION; loc: cint): cint;
+begin
+  if InitSSLInterface and Assigned(_X509_add_ext) then
+    Result:=_X509_add_ext(x, ex, loc)
+  else
+    Result:=0;
+end;
+
+procedure X509_EXTENSION_free(ex: PX509_EXTENSION);
+begin
+  if InitSSLInterface and Assigned(_X509_EXTENSION_free) then
+    _X509_EXTENSION_free(ex);
+end;
+
 
 procedure CRYPTOcleanupAllExData;
 begin
@@ -5347,8 +5670,18 @@ begin
   _SslCtxNew := GetProcAddr(SSLLibHandle, 'SSL_CTX_new');
   _SslCtxFree := GetProcAddr(SSLLibHandle, 'SSL_CTX_free');
   _SslSetFd := GetProcAddr(SSLLibHandle, 'SSL_set_fd');
+  _SslSetBio := GetProcAddr(SSLLibHandle, 'SSL_set_bio');
   _SslCtrl := GetProcAddr(SSLLibHandle, 'SSL_ctrl');
   _SslCTXCtrl := GetProcAddr(SSLLibHandle, 'SSL_CTX_ctrl');
+  _SslSetTlsextHostName := GetProcAddr(SSLLibHandle, 'SSL_set_tlsext_host_name');
+  _SslCtxSetTlsextServernameCallback := GetProcAddr(SSLLibHandle, 'SSL_CTX_set_tlsext_servername_callback');
+  _SslCtxSetTlsextServernameArg := GetProcAddr(SSLLibHandle, 'SSL_CTX_set_tlsext_servername_arg');
+  _SslCtxSetOptions := GetProcAddr(SSLLibHandle, 'SSL_CTX_set_options');
+  _SslCtxSetMinProtoVersion := GetProcAddr(SSLLibHandle, 'SSL_CTX_set_min_proto_version');
+  _SslCtxSetMode := GetProcAddr(SSLLibHandle, 'SSL_CTX_set_mode');
+  _SslSetMode := GetProcAddr(SSLLibHandle, 'SSL_set_mode');
+  _SslCtxGetMode := GetProcAddr(SSLLibHandle, 'SSL_CTX_get_mode');
+  _SslGetMode := GetProcAddr(SSLLibHandle, 'SSL_get_mode');
   _SslMethodV2 := GetProcAddr(SSLLibHandle, 'SSLv2_method');
   _SslMethodV3 := GetProcAddr(SSLLibHandle, 'SSLv3_method');
   _SslMethodTLSV1 := GetProcAddr(SSLLibHandle, 'TLSv1_method');
@@ -5358,9 +5691,7 @@ begin
   _SslTLSMethod := GetProcAddr(SSLLibHandle, 'TLS_method');
   _SslCtxUsePrivateKey := GetProcAddr(SSLLibHandle, 'SSL_CTX_use_PrivateKey');
   _SslCtxUsePrivateKeyASN1 := GetProcAddr(SSLLibHandle, 'SSL_CTX_use_PrivateKey_ASN1');
-  //use SSL_CTX_use_RSAPrivateKey_file instead SSL_CTX_use_PrivateKey_file,
-  //because SSL_CTX_use_PrivateKey_file not support DER format. :-O
-  _SslCtxUsePrivateKeyFile := GetProcAddr(SSLLibHandle, 'SSL_CTX_use_RSAPrivateKey_file');
+  _SslCtxUsePrivateKeyFile := GetProcAddr(SSLLibHandle, 'SSL_CTX_use_PrivateKey_file');
   _SslCtxUseCertificate := GetProcAddr(SSLLibHandle, 'SSL_CTX_use_certificate');
   _SslCtxUseCertificateASN1 := GetProcAddr(SSLLibHandle, 'SSL_CTX_use_certificate_ASN1');
   _SslCtxUseCertificateFile := GetProcAddr(SSLLibHandle, 'SSL_CTX_use_certificate_file');
@@ -5369,6 +5700,7 @@ begin
   _SslCtxSetDefaultPasswdCb := GetProcAddr(SSLLibHandle, 'SSL_CTX_set_default_passwd_cb');
   _SslCtxSetDefaultPasswdCbUserdata := GetProcAddr(SSLLibHandle, 'SSL_CTX_set_default_passwd_cb_userdata');
   _SslCtxLoadVerifyLocations := GetProcAddr(SSLLibHandle, 'SSL_CTX_load_verify_locations');
+  _SslCtxSetDefaultVerifyPaths := GetProcAddr(SSLLibHandle, 'SSL_CTX_set_default_verify_paths');
   _SslNew := GetProcAddr(SSLLibHandle, 'SSL_new');
   _SslFree := GetProcAddr(SSLLibHandle, 'SSL_free');
   _SslAccept := GetProcAddr(SSLLibHandle, 'SSL_accept');
@@ -5414,6 +5746,8 @@ begin
   _X509New := GetProcAddr(SSLUtilHandle, 'X509_new');
   _X509Free := GetProcAddr(SSLUtilHandle, 'X509_free');
   _X509NameOneline := GetProcAddr(SSLUtilHandle, 'X509_NAME_oneline');
+  _X509CheckHost := GetProcAddr(SSLUtilHandle, 'X509_check_host');
+  _X509CheckIpAsc := GetProcAddr(SSLUtilHandle, 'X509_check_ip_asc');
   _X509GetSubjectName := GetProcAddr(SSLUtilHandle, 'X509_get_subject_name');
   _X509GetIssuerName := GetProcAddr(SSLUtilHandle, 'X509_get_issuer_name');
   _X509NameHash := GetProcAddr(SSLUtilHandle, 'X509_NAME_hash');
@@ -5439,6 +5773,7 @@ begin
   _EVPCleanup := GetProcAddr(SSLUtilHandle, 'EVP_cleanup');
   _EvpGetDigestByName := GetProcAddr(SSLUtilHandle, 'EVP_get_digestbyname');
   _OpenSSLVersion := GetProcAddr(SSLUtilHandle, 'OpenSSL_version');
+  _OpenSSLVersionNum := GetProcAddr(SSLUtilHandle, 'OpenSSL_version_num');
   _SSLeayversion := GetProcAddr(SSLUtilHandle, 'SSLeay_version');
   if @_SSLeayversion=Nil then
     _SSLeayversion := _OpenSSLVersion;
@@ -5449,6 +5784,7 @@ begin
   _ErrRemoveState := GetProcAddr(SSLUtilHandle, 'ERR_remove_state');
   _RandScreen := GetProcAddr(SSLUtilHandle, 'RAND_screen');
   _BioNew := GetProcAddr(SSLUtilHandle, 'BIO_new');
+  _BioNewSocket := GetProcAddr(SSLUtilHandle, 'BIO_new_socket');
   _BioFreeAll := GetProcAddr(SSLUtilHandle, 'BIO_free_all');
   _BioSMem := GetProcAddr(SSLUtilHandle, 'BIO_s_mem');
   _BioCtrlPending := GetProcAddr(SSLUtilHandle, 'BIO_ctrl_pending');
@@ -5458,15 +5794,19 @@ begin
   _PKCS12parse := GetProcAddr(SSLUtilHandle, 'PKCS12_parse');
   _PKCS12free := GetProcAddr(SSLUtilHandle, 'PKCS12_free');
   _Asn1UtctimeSetString := GetProcAddr(SSLUtilHandle, 'ASN1_UTCTIME_set_string');
+  _Asn1TimeSetString := GetProcAddr(SSLUtilHandle, 'ASN1_TIME_set_string');
   _Asn1StringTypeNew := GetProcAddr(SSLUtilHandle, 'ASN1_STRING_type_new');
   _Asn1UtctimePrint := GetProcAddr(SSLUtilHandle, 'ASN1_UTCTIME_print');
   _Asn1UtctimeFree := GetProcAddr(SSLUtilHandle, 'ASN1_UTCTIME_free');
   _Asn1IntegerSet := GetProcAddr(SSLUtilHandle, 'ASN1_INTEGER_set');
   _Asn1IntegerGet := GetProcAddr(SSLUtilHandle, 'ASN1_INTEGER_get');
+  _i2aAsn1Integer := GetProcAddr(SSLUtilHandle, 'i2a_ASN1_INTEGER');
   _i2dX509bio := GetProcAddr(SSLUtilHandle, 'i2d_X509_bio');
   _d2iX509bio := GetProcAddr(SSLUtilHandle, 'd2i_X509_bio');
   _PEMReadBioX509 := GetProcAddr(SSLUtilHandle, 'PEM_read_bio_X509');
-  _SkX509PopFree := GetProcAddr(SSLUtilHandle, 'SK_X509_POP_FREE');
+  _SkX509PopFree := GetProcAddr(SSLUtilHandle, 'OPENSSL_sk_pop_free');
+  if not Assigned(_SkX509PopFree) then
+    _SkX509PopFree := GetProcAddr(SSLUtilHandle, 'sk_pop_free');
   _i2dPrivateKeyBio := GetProcAddr(SSLUtilHandle, 'i2d_PrivateKey_bio');
   _EVP_enc_null := GetProcAddr(SSLUtilHandle, 'EVP_enc_null');
   _EVP_rc2_cbc := GetProcAddr(SSLUtilHandle, 'EVP_rc2_cbc');
@@ -5577,6 +5917,10 @@ begin
   _EVP_PKEY_encrypt := GetProcAddr(SSLUtilHandle,'EVP_PKEY_encrypt');
   _EVP_PKEY_decrypt := GetProcAddr(SSLUtilHandle,'EVP_PKEY_decrypt');
   _EVP_PKEY_CTX_free := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_free');
+  _EVP_PKEY_CTX_new_id := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_new_id');
+  _EVP_PKEY_keygen_init := GetProcAddr(SSLUtilHandle,'EVP_PKEY_keygen_init');
+  _EVP_PKEY_CTX_ctrl := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_ctrl');
+  _EVP_PKEY_keygen := GetProcAddr(SSLUtilHandle,'EVP_PKEY_keygen');
   _EVP_PKEY_CTX_new_from_name := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_new_from_name');
   _EVP_PKEY_CTX_new_from_pkey := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_new_from_pkey');
   _EVP_VerifyFinal := GetProcAddr(SSLUtilHandle,'EVP_VerifyFinal');
@@ -5725,6 +6069,11 @@ begin
   _BN_get_word:=GetProcAddr(SSLUtilHandle,'BN_get_word');
   _BN_cmp:=GetProcAddr(SSLUtilHandle,'BN_cmp');
   _BN_free:=GetProcAddr(SSLUtilHandle,'BN_free');
+  _BN_to_ASN1_INTEGER:=GetProcAddr(SSLUtilHandle,'BN_to_ASN1_INTEGER');
+  _X509V3_set_ctx:=GetProcAddr(SSLUtilHandle,'X509V3_set_ctx');
+  _X509V3_EXT_conf_nid:=GetProcAddr(SSLUtilHandle,'X509V3_EXT_conf_nid');
+  _X509_add_ext:=GetProcAddr(SSLUtilHandle,'X509_add_ext');
+  _X509_EXTENSION_free:=GetProcAddr(SSLUtilHandle,'X509_EXTENSION_free');
 end;
 
 Procedure ClearSSLEntryPoints;
@@ -5738,8 +6087,18 @@ begin
   _SslCtxNew := nil;
   _SslCtxFree := nil;
   _SslSetFd := nil;
+  _SslSetBio := nil;
   _SslCtrl := nil;
   _SslCTXCtrl := nil;
+  _SslSetTlsextHostName := nil;
+  _SslCtxSetTlsextServernameCallback := nil;
+  _SslCtxSetTlsextServernameArg := nil;
+  _SslCtxSetOptions := nil;
+  _SslCtxSetMinProtoVersion := nil;
+  _SslCtxSetMode := nil;
+  _SslSetMode := nil;
+  _SslCtxGetMode := nil;
+  _SslGetMode := nil;
   _SslMethodV2 := nil;
   _SslMethodV3 := nil;
   _SslMethodTLSV1 := nil;
@@ -5758,6 +6117,7 @@ begin
   _SslCtxSetDefaultPasswdCb := nil;
   _SslCtxSetDefaultPasswdCbUserdata := nil;
   _SslCtxLoadVerifyLocations := nil;
+  _SslCtxSetDefaultVerifyPaths := nil;
   _SslNew := nil;
   _SslFree := nil;
   _SslAccept := nil;
@@ -5782,6 +6142,8 @@ begin
   _SslCtxCallbackCtrl := nil;
   _SslSetSslCtx := nil;
   _SslSet1Host := nil;
+  _X509CheckHost := nil;
+  _X509CheckIpAsc := nil;
   _PKCS7_ISSUER_AND_SERIAL_new:=nil;
   _PKCS7_ISSUER_AND_SERIAL_free:=nil;
   _PKCS7_ISSUER_AND_SERIAL_digest:=nil;
@@ -5890,12 +6252,18 @@ begin
   _BN_get_word:=nil;
   _BN_cmp:=nil;
   _BN_free:=nil;
+  _BN_to_ASN1_INTEGER:=nil;
+  _X509V3_set_ctx:=nil;
+  _X509V3_EXT_conf_nid:=nil;
+  _X509_add_ext:=nil;
+  _X509_EXTENSION_free:=nil;
 end;
 
 Procedure ClearUtilEntryPoints;
 
 begin
   _OpenSSLVersion := Nil;
+  _OpenSSLVersionNum := Nil;
   _SSLeayversion := nil;
   _ERR_load_crypto_strings := nil;
   _OPENSSL_init_crypto:=Nil;
@@ -5933,6 +6301,7 @@ begin
   _ErrRemoveState := nil;
   _RandScreen := nil;
   _BioNew := nil;
+  _BioNewSocket := nil;
   _BioFreeAll := nil;
   _BioSMem := nil;
   _BioCtrlPending := nil;
@@ -5942,11 +6311,13 @@ begin
   _PKCS12parse := nil;
   _PKCS12free := nil;
   _Asn1UtctimeSetString := nil;
+  _Asn1TimeSetString := nil;
   _Asn1StringTypeNew := nil;
   _Asn1UtctimePrint := nil;
   _Asn1UtctimeFree := nil;
   _Asn1IntegerSet:= nil;
   _Asn1IntegerGet:= nil;
+  _i2aAsn1Integer:= nil;
   _i2dX509bio := nil;
   _d2iX509bio := nil;
   _PEMReadBioX509 := nil;
@@ -6033,6 +6404,10 @@ begin
       _EVP_PKEY_encrypt := nil;
       _EVP_PKEY_decrypt := nil;
       _EVP_PKEY_CTX_free := nil;
+      _EVP_PKEY_CTX_new_id := nil;
+      _EVP_PKEY_keygen_init := nil;
+      _EVP_PKEY_CTX_ctrl := nil;
+      _EVP_PKEY_keygen := nil;
       _EVP_PKEY_CTX_new_from_name := nil;
       _EVP_PKEY_CTX_new_from_pkey := nil;
       _EVP_VerifyFinal := nil;

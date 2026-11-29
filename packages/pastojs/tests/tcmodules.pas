@@ -312,6 +312,7 @@ type
     Procedure TestInteger;
     Procedure TestIntegerRange;
     Procedure TestIntegerTypecasts;
+    Procedure TestIntegerTypecastsOfOperators;
     Procedure TestInteger_BitwiseShrNativeInt;
     Procedure TestInteger_BitwiseShlNativeInt;
     Procedure TestInteger_SystemFunc;
@@ -522,6 +523,7 @@ type
     Procedure TestArray_SetLengthDynOfStatic;
     Procedure TestArray_OpenArrayOfString;
     Procedure TestArray_ArrayOfCharAssignString;
+    Procedure TestArray_OpenArraySingleValue;
     Procedure TestArray_ConstRef;
     Procedure TestArray_Concat;
     Procedure TestArray_Concat_Append;
@@ -9047,6 +9049,49 @@ begin
     '']));
 end;
 
+procedure TTestModule.TestIntegerTypecastsOfOperators;
+// The result of an operator is not cut to its type at run time, so a type
+// cast to an integer type must do it, also when the type is the same.
+begin
+  StartProgram(false);
+  Add([
+  'var',
+  '  b: byte;',
+  '  w: word;',
+  '  lw: longword;',
+  '  si: shortint;',
+  'begin',
+  '  b:=byte(b+b);',
+  '  b:=byte(b);',
+  '  w:=word(b shl 12);',
+  '  lw:=longword(b shl 24);',
+  '  lw:=longword((b shl 24) or b);',
+  '  lw:=longword(b and w);',
+  '  b:=byte(not b);',
+  '  si:=shortint(si shr 1);',
+  '  b:=byte(b shr 1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestIntegerTypecastsOfOperators',
+    LinesToStr([
+    'this.b = 0;',
+    'this.w = 0;',
+    'this.lw = 0;',
+    'this.si = 0;',
+    '']),
+    LinesToStr([
+    '$mod.b = ($mod.b + $mod.b) & 255;',
+    '$mod.b = $mod.b;',
+    '$mod.w = ($mod.b << 12) & 65535;',
+    '$mod.lw = ($mod.b << 24) >>> 0;',
+    '$mod.lw = (($mod.b << 24) | $mod.b) >>> 0;',
+    '$mod.lw = $mod.b & $mod.w;',
+    '$mod.b = ~$mod.b & 255;',
+    '$mod.si = ((($mod.si >>> 1) & 255) << 24) >> 24;',
+    '$mod.b = $mod.b >>> 1;',
+    '']));
+end;
+
 procedure TTestModule.TestInteger_BitwiseShrNativeInt;
 begin
   StartProgram(false);
@@ -12235,6 +12280,72 @@ begin
     '$mod.a = "Foo".split("");',
     '$mod.Run($mod.c.split(""));',
     '$mod.Run($mod.s.split(""));',
+    '']));
+end;
+
+procedure TTestModule.TestArray_OpenArraySingleValue;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TVector3 = array[0..2] of longint;',
+  '  TPoint = record x: longint; end;',
+  'procedure Show(const Names: array of string);',
+  'begin',
+  'end;',
+  'procedure ShowI(const a: array of longint);',
+  'begin',
+  'end;',
+  'procedure ShowVec(const a: array of TVector3);',
+  'begin',
+  'end;',
+  'procedure ShowP(const a: array of TPoint);',
+  'begin',
+  'end;',
+  'var',
+  '  S: string;',
+  '  i: longint;',
+  '  v: TVector3;',
+  '  p: TPoint;',
+  'begin',
+  '  Show(S);',
+  '  Show(S+S);',
+  '  ShowI(i);',
+  '  ShowVec(v);',
+  '  ShowP(p);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_OpenArraySingleValue',
+    LinesToStr([ // statements
+    'rtl.recNewT(this, "TPoint", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '});',
+    'this.Show = function (Names) {',
+    '};',
+    'this.ShowI = function (a) {',
+    '};',
+    'this.ShowVec = function (a) {',
+    '};',
+    'this.ShowP = function (a) {',
+    '};',
+    'this.S = "";',
+    'this.i = 0;',
+    'this.v = rtl.arraySetLength(null, 0, 3);',
+    'this.p = this.TPoint.$new();',
+    '']),
+    LinesToStr([
+    '$mod.Show([$mod.S]);',
+    '$mod.Show([$mod.S + $mod.S]);',
+    '$mod.ShowI([$mod.i]);',
+    '$mod.ShowVec([$mod.v.slice(0)]);',
+    '$mod.ShowP([$mod.TPoint.$clone($mod.p)]);',
     '']));
 end;
 
