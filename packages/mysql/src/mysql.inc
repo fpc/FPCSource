@@ -45,7 +45,7 @@ uses
   {$DEFINE extdecl:=cdecl}
   const
     mysqllib = 'libmysqlclient.'+sharedsuffix;
-  {$IF DEFINED(mysql84)}
+  {$IF DEFINED(mysql90) or DEFINED(mysql84)}
     mysqlvlib = mysqllib+'.24';
   {$ELSEIF DEFINED(mysql83)}
     mysqlvlib = mysqllib+'.23';
@@ -74,6 +74,10 @@ uses
     mysqlvlib = 'libmysql.dll';
 {$ENDIF}
 
+
+{$IFDEF mysql90}
+  {$DEFINE mysql84}
+{$ENDIF mysql90}
 
 {$IFDEF mysql84}
   {$DEFINE mysql81}
@@ -563,6 +567,9 @@ uses
          MYSQL_TYPE_TIMESTAMP2, MYSQL_TYPE_DATETIME2, MYSQL_TYPE_TIME2,
    {$IFDEF mysql80}
          MYSQL_TYPE_TYPED_ARRAY, // Used for replication only
+  {$IFDEF mysql90}
+         MYSQL_TYPE_VECTOR := 242, // MySQL 9.0 and newer
+  {$ENDIF}
          MYSQL_TYPE_INVALID := 243,
          MYSQL_TYPE_BOOL := 244, // Currently just a placeholder
          MYSQL_TYPE_JSON := 245,
