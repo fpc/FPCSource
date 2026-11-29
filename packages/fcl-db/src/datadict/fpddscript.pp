@@ -8,6 +8,7 @@ unit fpddscript;
 {$ENDIF FPC_DOTTEDUNITS}
 
 {$mode objfpc}{$H+}
+{$INTERFACES CORBA}
 
 interface
 
@@ -28,6 +29,12 @@ Type
 
   // Kind of a script statement
   TDDScriptStatementKind = (skDDL, skProcedural, skComment);
+
+  // Implemented by SQL engines whose scripts end each procedural statement with a line of its own
+  IDDProceduralTerminator = interface ['{7D6EE330-53CE-4B05-831B-F3689CB14E5F}']
+    // Line written after a procedural statement in a script, e.g. / for Oracle
+    function ProceduralTerminatorLine : String;
+  end;
 
   // Called for a view, procedure or trigger written in another dialect.
   // ASQL holds the generated statement; set AHandled to use ASQL as the translation.
@@ -667,9 +674,10 @@ procedure TDDScriptBuilder.FormatScript(AScript: TStrings);
 
 Var
   I : Integer;
-  lTerm,S : String;
+  lTerm,lLine,S : String;
   lInSetTerm : Boolean;
   lStatement : TDDScriptStatement;
+  lTerminator : IDDProceduralTerminator;
 
   // Append AText with terminator ATerm unless it already ends with it.
   procedure AddTerminated(const AText, ATerm : String);
@@ -683,6 +691,9 @@ Var
 begin
   AScript.Clear;
   lTerm:=FEngine.StatementTerminator;
+  lLine:='';
+  if Supports(FEngine,IDDProceduralTerminator,lTerminator) then
+    lLine:=lTerminator.ProceduralTerminatorLine;
   lInSetTerm:=False;
   For I:=0 to FStatements.Count-1 do
     begin
@@ -700,6 +711,11 @@ begin
             lInSetTerm:=True;
             end;
           AddTerminated(S,FSetTermTerminator);
+          end
+        else if lLine<>'' then
+          begin
+          AScript.AddText(S);
+          AScript.Add(lLine);
           end
         else
           AddTerminated(S,lTerm);
