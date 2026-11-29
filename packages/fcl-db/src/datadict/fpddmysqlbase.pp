@@ -129,6 +129,7 @@ Type
     FCurrentUser : String;
     FPrivilegeTables : Integer;
     FQuoter : TFPDDMySQLSQLEngine;
+    FDefaultSchemaOnly : Boolean;
     function GetIsMariaDB : Boolean;
     function GetPrivilegeTablesReadable : Boolean;
     procedure CheckServerInfo;
@@ -191,7 +192,7 @@ Type
     Function ImportRoles(aRoles : TDDRoleDefs; aList : TStrings; aUpdateExisting : Boolean) : Integer; override;
     // Import the grants to other users and roles from the mysql privilege tables; 0 when these cannot be read
     Function ImportGrants(aGrants : TDDGrantDefs; aList : TStrings; aUpdateExisting : Boolean) : Integer; override;
-    // Accessible databases other than the current one, without system databases unless ioSystemObjects is set
+    // Accessible databases other than the current one, without system databases unless ioSystemObjects is set; none with DefaultSchemaOnly
     Function GetSchemaList(aList : TStrings) : Integer; override;
     // Import the databases named in aList as schemas
     Function ImportSchemas(aSchemas : TDDSchemaDefs; aList : TStrings; aUpdateExisting : Boolean) : Integer; override;
@@ -199,6 +200,8 @@ Type
     Property IsMariaDB : Boolean Read GetIsMariaDB;
     // True if the mysql privilege tables can be read
     Property PrivilegeTablesReadable : Boolean Read GetPrivilegeTablesReadable;
+    // Only list the objects of the current database
+    Property DefaultSchemaOnly : Boolean Read FDefaultSchemaOnly Write FDefaultSchemaOnly;
   end;
 
 // Map a MySQL column type to a portable type; aSize is the length or scale, aPrecision the precision
@@ -1995,6 +1998,8 @@ begin
     Result:=''
   else
     Result:=' AND '+aColumn+' NOT IN ('+SystemSchemas+')';
+  if FDefaultSchemaOnly then
+    Result:=Result+' AND '+aColumn+' = DATABASE()';
 end;
 
 
@@ -3230,7 +3235,7 @@ Var
 begin
   aList.Clear;
   Result:=0;
-  if not HasInformationSchema then
+  if not HasInformationSchema or FDefaultSchemaOnly then
     Exit;
   if ioSystemObjects in ImportOptions then
     lCondition:=''

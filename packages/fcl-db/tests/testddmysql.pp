@@ -83,6 +83,7 @@ type
     procedure TestImportMatchesReference;
     procedure TestSourceInfo;
     procedure TestSchemaNames;
+    procedure TestDefaultSchemaOnly;
     procedure TestFields;
     procedure TestIndexes;
     procedure TestForeignKeys;
@@ -1265,6 +1266,19 @@ begin
   AssertNotNull('Second database is a schema', FDD.Schemas.FindSchema('dd_extra'));
   AssertNull('The current database is not a schema', FDD.Schemas.FindSchema(Connector.Connection.DatabaseName));
   AssertNull('No system database', FDD.Schemas.FindSchema('mysql'));
+end;
+
+
+procedure TTestDDMySQLImport.TestDefaultSchemaOnly;
+
+begin
+  CheckMySQL;
+  FEngine.DefaultSchemaOnly := True;
+  Import;
+  AssertNotNull('Table in the current database', FDD.Tables.FindTable('dd_customer'));
+  AssertNull('Table in the second database', FDD.Tables.FindTable('dd_audit_log'));
+  AssertNotNull('View in the current database', FDD.Views.FindView('dd_v_order_total'));
+  AssertNull('Second database', FDD.Schemas.FindSchema('dd_extra'));
 end;
 
 

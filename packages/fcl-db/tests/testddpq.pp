@@ -84,6 +84,7 @@ type
     procedure TestImportMatchesReference;
     procedure TestSourceInfo;
     procedure TestSchemaNames;
+    procedure TestDefaultSchemaOnly;
     procedure TestFields;
     procedure TestIndexes;
     procedure TestForeignKeys;
@@ -1279,6 +1280,19 @@ begin
   AssertEquals('User type', 'public', FDD.UserTypes.UserTypeByName('dd_t_status').SchemaName);
   AssertNull('The public schema is not imported', FDD.Schemas.FindSchema('public'));
   AssertNotNull('Second schema is imported', FDD.Schemas.FindSchema('dd_extra'));
+end;
+
+
+procedure TTestDDPQImport.TestDefaultSchemaOnly;
+
+begin
+  CheckPostgreSQL;
+  FEngine.DefaultSchemaOnly := True;
+  Import;
+  AssertNotNull('Table in the current schema', FDD.Tables.FindTable('dd_customer'));
+  AssertNull('Table in the second schema', FDD.Tables.FindTable('dd_audit_log'));
+  AssertNotNull('View in the current schema', FDD.Views.FindView('dd_v_order_total'));
+  AssertNull('Second schema', FDD.Schemas.FindSchema('dd_extra'));
 end;
 
 
