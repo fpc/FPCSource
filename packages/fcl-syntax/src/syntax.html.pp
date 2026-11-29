@@ -68,7 +68,6 @@ type
     function IsWordChar(ch: Char): Boolean;
     function IsTagChar(ch: Char): Boolean;
     function PeekString(const s: string): Boolean;
-    function ExtractTagName(const tagContent: string): string;
     class function GetLanguages: TStringDynArray; override;
     class procedure RegisterDefaultCategories; override;
     procedure CheckCategories;
@@ -85,18 +84,6 @@ type
     destructor Destroy; override;
     procedure reset; override;
   end;
-
-const
-  MaxKeywordLength = 15;
-  MaxKeyword = 46;
-
-  HtmlTagTable: array[0..MaxKeyword] of String = (
-    'a', 'abbr', 'address', 'area', 'article', 'aside', 'audio', 'b', 'base', 'bdi',
-    'bdo', 'blockquote', 'body', 'br', 'button', 'canvas', 'caption', 'cite', 'code', 'col',
-    'colgroup', 'data', 'datalist', 'dd', 'del', 'details', 'dfn', 'dialog', 'div', 'dl',
-    'dt', 'em', 'embed', 'fieldset', 'figure', 'footer', 'form', 'h1', 'h2', 'h3',
-    'h4', 'h5', 'h6', 'head', 'header', 'hr', 'html'
-  );
 
 function DoHtmlHighlighting(const source: string): TSyntaxTokenArray;
 
@@ -553,26 +540,6 @@ begin
   Result := FSourceLen + 1;
 end;
 
-
-function THtmlSyntaxHighlighter.ExtractTagName(const tagContent: string): string;
-
-var
-  i: Integer;
-
-begin
-  Result := '';
-  i := 1;
-  while (i <= Length(tagContent)) and (tagContent[i] in [' ', #9, #10, #13]) do
-    Inc(i);
-
-  while (i <= Length(tagContent)) and IsTagChar(tagContent[i]) do
-    begin
-    Result := Result + tagContent[i];
-    Inc(i);
-    end;
-
-  Result := LowerCase(Result);
-end;
 
 class function THtmlSyntaxHighlighter.GetLanguages: TStringDynArray;
 begin
