@@ -41,6 +41,7 @@ Type
     Function GetSupportsComments : Boolean; override;
     // True if indexes can be created on an expression
     Function GetSupportsExpressionIndexes : Boolean; override;
+    Function GetSupportsIfNotExists : Boolean; override;
     Procedure FillReservedWords(aList : TStrings); override;
     Function GetSupportsDomains : Boolean; override;
     Function GetSupportsEnumTypes : Boolean; override;
@@ -1012,6 +1013,13 @@ begin
 end;
 
 
+function TFPDDMySQLSQLEngine.GetSupportsIfNotExists: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
 function TFPDDMySQLSQLEngine.FieldTypeString(ft: TFieldType; aSize, aPrecision: Integer): String;
 
 begin
@@ -1043,8 +1051,16 @@ begin
       else
         Result:='DECIMAL(65,30)';
     ftDate : Result:='DATE';
-    ftTime : Result:='TIME';
-    ftDateTime,ftTimeStamp,ftOraTimeStamp : Result:='DATETIME';
+    ftTime :
+      if aPrecision in [1..6] then
+        Result:=Format('TIME(%d)',[aPrecision])
+      else
+        Result:='TIME';
+    ftDateTime,ftTimeStamp,ftOraTimeStamp :
+      if aPrecision in [1..6] then
+        Result:=Format('DATETIME(%d)',[aPrecision])
+      else
+        Result:='DATETIME';
     ftBytes :
       if aSize>0 then
         Result:=Format('BINARY(%d)',[aSize])

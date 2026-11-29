@@ -238,6 +238,7 @@ begin
   AssertTrue('Schemas', FEngine.SupportsSchemas);
   AssertTrue('Comments', FEngine.SupportsComments);
   AssertFalse('No expression indexes', FEngine.SupportsExpressionIndexes);
+  AssertFalse('No IF NOT EXISTS', FEngine.SupportsIfNotExists);
   AssertTrue('Transactional DDL', FEngine.SupportsTransactionalDDL);
   AssertTrue('Identity', FEngine.SupportsIdentity);
   AssertTrue('Alias types are domains', FEngine.SupportsDomains);

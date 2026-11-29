@@ -311,6 +311,7 @@ begin
   AssertTrue('Schemas', FEngine.SupportsSchemas);
   AssertTrue('Comments', FEngine.SupportsComments);
   AssertTrue('Expression indexes', FEngine.SupportsExpressionIndexes);
+  AssertTrue('IF NOT EXISTS', FEngine.SupportsIfNotExists);
   AssertTrue('Transactional DDL', FEngine.SupportsTransactionalDDL);
   AssertTrue('Identity', FEngine.SupportsIdentity);
   AssertTrue('Alter field type', FEngine.CanAlterFieldType);

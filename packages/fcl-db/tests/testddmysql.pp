@@ -35,6 +35,7 @@ type
     procedure TestCapabilities;
     procedure TestQuoting;
     procedure TestTypeMap;
+    procedure TestFractionalSeconds;
     procedure TestNativeTypes;
     procedure TestCleanExpression;
     procedure TestDefaultSQL;
@@ -326,12 +327,24 @@ begin
 end;
 
 
+procedure TTestDDMySQLSQL.TestFractionalSeconds;
+
+begin
+  CheckType(ftDateTime, 0, 3, 'DATETIME(3)');
+  CheckType(ftTimeStamp, 0, 6, 'DATETIME(6)');
+  CheckType(ftTime, 0, 3, 'TIME(3)');
+  CheckType(ftDateTime, 0, 0, 'DATETIME');
+  CheckType(ftTime, 0, 7, 'TIME');
+end;
+
+
 procedure TTestDDMySQLSQL.TestCapabilities;
 
 begin
   AssertTrue('Schemas', FEngine.SupportsSchemas);
   AssertTrue('Comments', FEngine.SupportsComments);
   AssertTrue('Expression indexes', FEngine.SupportsExpressionIndexes);
+  AssertTrue('IF NOT EXISTS', FEngine.SupportsIfNotExists);
   AssertFalse('No transactional DDL', FEngine.SupportsTransactionalDDL);
   AssertTrue('Identity', FEngine.SupportsIdentity);
   AssertTrue('Alter field type', FEngine.CanAlterFieldType);

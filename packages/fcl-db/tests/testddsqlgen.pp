@@ -63,6 +63,7 @@ type
     procedure TestCreateTableSQLStrings;
     procedure TestSQLStringsSkipEmpty;
     procedure TestFieldTypes;
+    procedure TestNoIfNotExists;
     procedure TestIdentity;
     procedure TestIdentityUnsupported;
     procedure TestComputed;
@@ -413,6 +414,13 @@ begin
   finally
     lSQL.Free;
   end;
+end;
+
+
+procedure TTestDDSQLGen.TestNoIfNotExists;
+
+begin
+  AssertFalse('The generic engine has no CREATE TABLE IF NOT EXISTS', FEngine.SupportsIfNotExists);
 end;
 
 

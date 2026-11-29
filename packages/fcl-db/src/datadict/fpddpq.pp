@@ -51,6 +51,7 @@ Type
     Function GetSupportsComments : Boolean; override;
     // True if indexes can be created on an expression
     Function GetSupportsExpressionIndexes : Boolean; override;
+    Function GetSupportsIfNotExists : Boolean; override;
     Procedure FillReservedWords(AList : TStrings); override;
     Function GetSupportsTransactionalDDL : Boolean; override;
     Function GetSupportsIdentity : Boolean; override;
@@ -670,6 +671,13 @@ end;
 
 
 function TFPDDPQSQLEngine.GetSupportsExpressionIndexes: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TFPDDPQSQLEngine.GetSupportsIfNotExists: Boolean;
 
 begin
   Result:=True;

@@ -163,6 +163,7 @@ begin
   AssertFalse('No schemas', FEngine.SupportsSchemas);
   AssertFalse('No comments', FEngine.SupportsComments);
   AssertTrue('Expression indexes', FEngine.SupportsExpressionIndexes);
+  AssertTrue('IF NOT EXISTS', FEngine.SupportsIfNotExists);
   AssertTrue('AUTOINCREMENT is reserved', FEngine.IsReservedWord('autoincrement'));
   AssertFalse('NAME is not reserved', FEngine.IsReservedWord('name'));
   AssertEquals('Reserved word is quoted', '"order"', FEngine.IdentifierString('order'));
