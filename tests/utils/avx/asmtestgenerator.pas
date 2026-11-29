@@ -281,6 +281,7 @@ type
       IF_USERMSR,     { USER_MSR }
       IF_AVXVNNI,     { AVX-VNNI }
       IF_AMX,         { AMX-BF16, AMX-TILE, AMX-INT8, AMX-FP16, AMX-FP8, AMX-TF32, AMX-COMPLEX, AMX-MOVRS, AMX-TRANSPOSE, AMX-AVX512 }
+      IF_BMM,         { AMD BMM: bit matrix multiply and bit reversal (AVX512_BMM) }
       IF_APX,         { APX_F }
 
       { mask for processor level }

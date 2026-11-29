@@ -50216,48 +50216,48 @@
     ops     : 3;
     optypes : (ot_ymmreg,ot_ymmreg,ot_ymmrm,ot_none);
     code    : #232#244#254#1#128#61#80;
-    flags   : [if_avx512,if_tfv]
+    flags   : [if_avx512,if_bmm,if_tfv]
   ),
   (
     opcode  : A_VBMACOR16X16X16;
     ops     : 3;
     optypes : (ot_zmmreg,ot_zmmreg,ot_zmmrm,ot_none);
     code    : #232#233#254#1#128#61#80;
-    flags   : [if_avx512,if_tfv]
+    flags   : [if_avx512,if_bmm,if_tfv]
   ),
   (
     opcode  : A_VBMACXOR16X16X16;
     ops     : 3;
     optypes : (ot_ymmreg,ot_ymmreg,ot_ymmrm,ot_none);
     code    : #232#244#234#254#1#128#61#80;
-    flags   : [if_avx512,if_tfv]
+    flags   : [if_avx512,if_bmm,if_tfv]
   ),
   (
     opcode  : A_VBMACXOR16X16X16;
     ops     : 3;
     optypes : (ot_zmmreg,ot_zmmreg,ot_zmmrm,ot_none);
     code    : #232#233#234#254#1#128#61#80;
-    flags   : [if_avx512,if_tfv]
+    flags   : [if_avx512,if_bmm,if_tfv]
   ),
   (
     opcode  : A_VBITREVB;
     ops     : 2;
     optypes : (ot_xmmreg_mz,ot_xmmrm,ot_none,ot_none);
     code    : #232#254#1#129#72;
-    flags   : [if_avx512,if_tfv]
+    flags   : [if_avx512,if_bmm,if_tfv]
   ),
   (
     opcode  : A_VBITREVB;
     ops     : 2;
     optypes : (ot_ymmreg_mz,ot_ymmrm,ot_none,ot_none);
     code    : #232#244#254#1#129#72;
-    flags   : [if_avx512,if_tfv]
+    flags   : [if_avx512,if_bmm,if_tfv]
   ),
   (
     opcode  : A_VBITREVB;
     ops     : 2;
     optypes : (ot_zmmreg_mz,ot_zmmrm,ot_none,ot_none);
     code    : #232#233#254#1#129#72;
-    flags   : [if_avx512,if_tfv]
+    flags   : [if_avx512,if_bmm,if_tfv]
   )
 );
