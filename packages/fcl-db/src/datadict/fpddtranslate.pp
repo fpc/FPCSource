@@ -490,6 +490,7 @@ Type
     FExpr : TDDExpressionTranslator;
     FDD : TFPDataDictionary;
     FSource : String;
+    FSchemasSupported : Boolean;
     procedure SetCharacterSetMap(aValue: TStrings);
     procedure SetCollationMap(aValue: TStrings);
     procedure SetTargetEngine(aValue: TFPDDSQLEngine);
@@ -3892,7 +3893,7 @@ begin
     Exit;
   lSchema:=Copy(aName,1,P-1);
   lName:=Copy(aName,P+1,Length(aName)-P);
-  if (not Engine.SupportsSchemas) or SameText(lSchema,FExpr.SourceRules.DefaultSchema) then
+  if (not FSchemasSupported) or SameText(lSchema,FExpr.SourceRules.DefaultSchema) then
     Result:=lName
   else
     Result:=lSchema+'.'+lName;
@@ -3960,6 +3961,9 @@ Var
 
 begin
   lSupported:=Engine.SupportsSchemas;
+  For I:=0 to FDD.Schemas.Count-1 do
+    lSupported:=lSupported and (Engine.CreateSchemaSQL(FDD.Schemas[I])<>'');
+  FSchemasSupported:=lSupported;
   lDefault:=FExpr.SourceRules.DefaultSchema;
   if not lSupported then
     For I:=FDD.Schemas.Count-1 downto 0 do

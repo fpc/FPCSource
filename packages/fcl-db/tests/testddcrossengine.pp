@@ -11,7 +11,8 @@ interface
 
 uses
   Classes, SysUtils, IniFiles, fpcunit, testregistry, db, sqldb, toolsunit, sqldbtoolsunit,
-  fpdatadict, fpddsqldb, fpddscript, fpddtranslate, fpddfb, fpddpq, fpddsqlite3, fpddmssql, testddutils;
+  fpdatadict, fpddsqldb, fpddscript, fpddtranslate, fpddfb, fpddpq, fpddsqlite3, fpddmssql,
+  fpddmysqlbase, fpddoracle, testddutils;
 
 type
 
@@ -208,7 +209,8 @@ begin
     BuildDDReference(lSource, aServerType);
     lSource.SourceDialect := lSourceDialect;
     GetSQLDialectList(lDialects);
-    AssertTrue('Dialects are registered', lDialects.Count >= 4);
+    for lTarget in ['ANSI', 'Firebird', 'PostgreSQL', 'SQLite', 'MySQL', 'MSSQL', 'Oracle'] do
+      AssertTrue('Dialect ' + lTarget + ' is registered', lDialects.IndexOf(lTarget) >= 0);
     for lDialect := 0 to lDialects.Count - 1 do
       begin
       lTarget := lDialects[lDialect];

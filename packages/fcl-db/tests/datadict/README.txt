@@ -36,7 +36,7 @@ section named by the CrossTarget key of the [datadict] section:
   [datadict]
   CrossTarget=postgresql
 
-The section must use connectorparams interbase, postgresql or sqlite3, and
+The section must use connectorparams interbase, postgresql, sqlite3 or mssql, and
 must differ from the current section; otherwise the test is ignored. Run the
 interbase section with CrossTarget=postgresql and the postgresql section with
 CrossTarget=interbase to test both directions. Procedures, triggers and

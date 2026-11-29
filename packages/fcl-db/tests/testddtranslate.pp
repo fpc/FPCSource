@@ -10,7 +10,7 @@ interface
 
 uses
   Classes, SysUtils, fpcunit, testregistry, db, sqldbtoolsunit, fpdatadict, fpdddiff, fpddscript, fpddtranslate,
-  fpddfb, fpddpq, fpddsqlite3, testddutils;
+  fpddfb, fpddpq, fpddsqlite3, fpddoracle, testddutils;
 
 type
 
@@ -94,6 +94,7 @@ type
     procedure TestUntranslatableView;
     procedure TestIndexExpressionParens;
     procedure TestSchemaQualifiedReferences;
+    procedure TestSchemasNotCreated;
     procedure TestOnTranslateSource;
     procedure TestOnTranslateExpression;
     procedure TestKeepGrants;
@@ -973,6 +974,17 @@ begin
   AssertEquals('Other schema dropped', '', FTarget.Tables[1].SchemaName);
   AssertEquals('Reference without schema', 'a', FTarget.Tables[1].ForeignKeys[0].ReferencesTable);
   AssertEquals('Trigger table without schema', 'b', FTarget.Triggers[0].TableName);
+end;
+
+
+procedure TTestDDTranslateDictionary.TestSchemasNotCreated;
+
+begin
+  Build(ssPostgreSQL, SPostgreSQL);
+  TranslateTo('Oracle');
+  AssertEquals('Schema left out', 0, FTarget.Schemas.Count);
+  AssertEquals('Table without schema', '', FTarget.Tables.TableByName('dd_audit_log').SchemaName);
+  CheckIssue('Schema', tikInfo, otSchemaDef, 'dd_extra');
 end;
 
 
