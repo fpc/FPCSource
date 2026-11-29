@@ -302,6 +302,43 @@ begin
      Result:=Result*Bounds[I].ElementCount;
 end;
 
+{ The size in bytes of psa's data when dimension 0 holds aCount elements. False when the
+  element count does not fit an Integer, which SafeArrayElementTotal returns, or the size
+  does not fit a SizeInt }
+Function SafeArrayDataSize(psa: PVarArray; aCount: Longint; out aSize: SizeUInt): Boolean;
+
+var
+  I: Integer;
+  Total: QWord;
+
+begin
+  Result:=False;
+  aSize:=0;
+  With psa^ do
+    begin
+    if DimCount=0 then
+      Total:=1
+    else if aCount<0 then
+      exit
+    else
+      Total:=QWord(aCount);
+    { each product stays below 2^62: both factors are below 2^31 }
+    for I:=1 to DimCount - 1 do
+      begin
+      if (Total>QWord(High(Integer))) or (Bounds[I].ElementCount<0) then
+        exit;
+      Total:=Total*QWord(Bounds[I].ElementCount);
+      end;
+    if (Total>QWord(High(Integer))) or (ElementSize<0) then
+      exit;
+    Total:=Total*QWord(ElementSize);
+    if Total>QWord(High(SizeInt)) then
+      exit;
+    aSize:=SizeUInt(Total);
+    end;
+  Result:=True;
+end;
+
 type
   TVariantArrayType = (vatNormal, vatInterface, vatWideString, vatVariant);
 
@@ -473,12 +510,21 @@ begin
 end;
 
 Function SafeArrayAllocData(psa: PVarArray): HRESULT;stdcall;
+var
+  First: Longint;
+  Size: SizeUInt;
 begin
   try
+    if psa^.DimCount=0 then
+      First:=0
+    else
+      First:=psa^.Bounds[0].ElementCount;
+    if not SafeArrayDataSize(psa,First,Size) then
+      Exit(VAR_OUTOFMEMORY);
     With psa^ do
       begin
-        Data:=GetMem(SafeArrayElementTotal(psa)*ElementSize);
-        fillchar(Data^,SafeArrayElementTotal(psa)*ElementSize,0);
+        Data:=GetMem(Size);
+        fillchar(Data^,Size,0);
       end;
     Result:=VAR_OK;
   except
@@ -544,6 +590,7 @@ var
   vat: TVariantArrayType;
   i, D,j,count : Integer;
   P : Pointer;
+  OldSize, NewSize : SizeUInt;
 
 begin
   Result:=CheckVarArray(psa);
@@ -551,6 +598,8 @@ begin
     exit;
   if (psa^.Flags and ARR_FIXEDSIZE) <> 0 then
     Exit(VAR_INVALIDARG);
+  if not SafeArrayDataSize(psa,NewBound.ElementCount,NewSize) then
+    Exit(VAR_OUTOFMEMORY);
   Result:=SafeArrayLock(psa);
   if Result<>VAR_OK then
     exit;
@@ -575,9 +624,10 @@ begin
             VariantClear(PVarData(P)^);
           end;
         end;
-      ReAllocMem(psa^.Data,(Count+D)*psa^.ElementSize);
+      OldSize:=SizeUInt(Count)*SizeUInt(psa^.ElementSize);
+      ReAllocMem(psa^.Data,NewSize);
       if D>0 then
-        fillchar((PAnsiChar(psa^.Data)+Count*psa^.ElementSize)^,D*psa^.ElementSize,0);
+        fillchar((PAnsiChar(psa^.Data)+OldSize)^,NewSize-OldSize,0);
       end;
     psa^.Bounds[0].ElementCount:=NewBound.ElementCount;
     psa^.Bounds[0].LowBound:=NewBound.LowBound;
