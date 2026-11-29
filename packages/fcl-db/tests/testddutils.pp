@@ -327,7 +327,13 @@ begin
     lScript.Script.LoadFromFile(aFileName);
     if not aTransaction.Active then
       aTransaction.StartTransaction;
-    lScript.Execute;
+    try
+      lScript.Execute;
+    except
+      if aTransaction.Active then
+        aTransaction.Rollback;
+      raise;
+    end;
     if aTransaction.Active then
       aTransaction.Commit;
     Result := lScript.Errors.Count;
@@ -1002,7 +1008,10 @@ begin
   AddRefField(lTable, 'operation', ftFixedChar, 1, 0, True);
   AddRefField(lTable, 'logged_at', ftDateTime, 0, 0, True).DBDefault := lCurrentTimestamp;
   AddRefPrimaryKey(lTable, 'pk_dd_audit_log', 'id', lRowId);
-  AddRefCheck(lTable, 'ck_dd_audit_log_operation', 'operation IN (''I'', ''U'', ''D'')');
+  if lST = ssMSSQL then
+    AddRefCheck(lTable, 'ck_dd_audit_log_operation', 'operation = ''D'' OR operation = ''U'' OR operation = ''I''')
+  else
+    AddRefCheck(lTable, 'ck_dd_audit_log_operation', 'operation IN (''I'', ''U'', ''D'')');
 
   // dd_customer
   lTable := aDD.Tables.AddTable('dd_customer');
@@ -1071,7 +1080,10 @@ begin
     begin
     AddRefCheck(lTable, 'ck_dd_customer_code', 'code = UPPER(code)');
     AddRefCheck(lTable, 'ck_dd_customer_credit_limit', 'credit_limit >= 0');
-    AddRefCheck(lTable, 'ck_dd_customer_is_vip', 'is_vip IN (0, 1)');
+    if lST = ssMSSQL then
+      AddRefCheck(lTable, 'ck_dd_customer_is_vip', 'is_vip = 1 OR is_vip = 0')
+    else
+      AddRefCheck(lTable, 'ck_dd_customer_is_vip', 'is_vip IN (0, 1)');
     end;
   AddRefIndex(lTable, 'ix_dd_customer_name', 'name', []);
   if ffExpressionIndexes in lF then
@@ -1092,6 +1104,8 @@ begin
   AddRefField(lTable, 'price', ftBCD, 4, 12, True);
   if lST = ssFirebird then
     lField := AddRefField(lTable, 'price_incl', ftFMTBcd, 6, 38)
+  else if lST = ssMSSQL then
+    lField := AddRefField(lTable, 'price_incl', ftBCD, 6, 16)
   else
     lField := AddRefField(lTable, 'price_incl', ftBCD, 4, 16);
   lField.ComputedExpression := 'price * 1.21';
@@ -1118,7 +1132,7 @@ begin
   AddRefField(lTable, 'customer_id', ftInteger, 0, 0, True);
   lField := AddRefField(lTable, 'order_date', ftDate, 0, 0, True);
   case lST of
-    ssMSSQL: lField.DBDefault := 'CAST(GETDATE() AS date)';
+    ssMSSQL: lField.DBDefault := 'CONVERT(date, GETDATE())';
     ssOracle: lField.DBDefault := 'TRUNC(SYSDATE)';
   else
     lField.DBDefault := 'CURRENT_DATE';
@@ -1141,7 +1155,10 @@ begin
   SetDomainOrDefault(lField, 'dd_d_amount', '0');
   AddRefPrimaryKey(lTable, 'pk_dd_order', 'order_year;order_no', False);
   AddRefForeignKey(lTable, 'fk_dd_order_customer', 'customer_id', 'dd_customer', 'id', faNoAction, lOnUpdate);
-  if not ((ffUserTypes in lF) or (lST = ssMySQL)) then
+  if lST = ssMSSQL then
+    AddRefCheck(lTable, 'ck_dd_order_status',
+      'status = ''cancelled'' OR status = ''shipped'' OR status = ''paid'' OR status = ''new''')
+  else if not ((ffUserTypes in lF) or (lST = ssMySQL)) then
     AddRefCheck(lTable, 'ck_dd_order_status', 'status IN (''new'', ''paid'', ''shipped'', ''cancelled'')');
   if not (ffDomainChecks in lF) then
     AddRefCheck(lTable, 'ck_dd_order_total', 'total >= 0');
@@ -1222,7 +1239,7 @@ begin
     lProc := aDD.Procedures.AddProcedure('dd_f_order_total');
     lProc.Kind := pkFunction;
     lProc.ReturnFieldType := ftBCD;
-    if lST = ssFirebird then
+    if lST in [ssFirebird, ssMSSQL] then
       lProc.ReturnType := 'NUMERIC(15,2)';
     AddRefParam(lProc, lParamPrefix + 'a_order_year', ftSmallint);
     AddRefParam(lProc, lParamPrefix + 'a_order_no', ftInteger);
@@ -1407,6 +1424,13 @@ begin
     FConnection.CreateDB;
   end;
   FConnection.Open;
+  if FServerType = ssMSSQL then
+    begin
+    FTransaction.StartTransaction;
+    FConnection.ExecuteDirect('SET ANSI_NULLS, ANSI_PADDING, ANSI_WARNINGS, ARITHABORT, CONCAT_NULL_YIELDS_NULL,'
+      + ' QUOTED_IDENTIFIER ON', FTransaction);
+    FTransaction.Commit;
+    end;
   FCreated := True;
 end;
 

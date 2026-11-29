@@ -37,7 +37,7 @@
         </Mode0>
       </Modes>
     </RunParams>
-    <Units Count="29">
+    <Units Count="30">
       <Unit0>
         <Filename Value="dbtestframework.pas"/>
         <IsPartOfProject Value="True"/>
@@ -170,6 +170,11 @@
         <IsPartOfProject Value="True"/>
         <UnitName Value="TestDDPQ"/>
       </Unit28>
+      <Unit29>
+        <Filename Value="testddmssql.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestDDMSSQL"/>
+      </Unit29>
     </Units>
   </ProjectOptions>
   <CompilerOptions>

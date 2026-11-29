@@ -51,6 +51,7 @@ uses
   jsonparser,
   testddsqlite,
   testddfb,
+  testddmssql,
   consoletestrunner;
 
 Procedure LegacyOutput;

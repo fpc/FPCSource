@@ -54,7 +54,8 @@ uses
   testddsqlite,
   testddmigrate,
   testddfb,
-  testddpq;
+  testddpq,
+  testddmssql;
 
 {$R *.res}
 
