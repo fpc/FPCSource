@@ -273,17 +273,17 @@ begin
   Count:=0;
   If Result<>VAR_OK then
     exit;
-  D:=0;
-  for I:=0 to psa^.DimCount-1 do
+  { Bounds holds the dimensions last first; as in an OLE safe array the
+    first index varies fastest, so the last dimension is the one
+    SafeArrayRedim can grow in place }
+  D:=1;
+  for I:=psa^.DimCount-1 downto 0 do
     begin
       Idx:=Indices^[psa^.DimCount-I-1] - psa^.Bounds[I].LowBound;
       if (Idx<0) or (Idx>=psa^.Bounds[I].ElementCount) then
         Exit(VAR_BADINDEX);
-      if I=0 then
-        Count:=Idx
-      else
-        Inc(Count,Idx*D);
-      Inc(D,psa^.Bounds[I].ElementCount);
+      Inc(Count,Idx*D);
+      D:=D*psa^.Bounds[I].ElementCount;
     end;
   Address:=SafeArrayCalculateElementAddress(psa, Count);
   if LockIt then
