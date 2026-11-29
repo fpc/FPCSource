@@ -53,18 +53,18 @@ type
   TFPUPrecisionMode = system.TFPUPrecisionMode;
   TFPUException = system.TFPUException;
   TFPUExceptionMask = system.TFPUExceptionMask;
-  // Floating-point exception, Delphi name of TFPUException.
+  { Floating-point exception, Delphi name of TFPUException. }
   TArithmeticException = TFPUException;
-  // Set of floating-point exception flags.
+  { Set of floating-point exception flags. }
   TArithmeticExceptions = TFPUExceptionMask;
-  // Set of masked floating-point exceptions.
+  { Set of masked floating-point exceptions. }
   TArithmeticExceptionMask = TFPUExceptionMask;
 
 const
   exAllArithmeticExceptions = [exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision];
-  // Default flags of ClearExceptions and RaiseExceptions: all pending exceptions.
+  { Default flags of ClearExceptions and RaiseExceptions: all pending exceptions. }
   DefaultExceptionFlags = [];
-  // Value of DefaultExceptionFlags in Delphi versions before 12.
+  { Value of DefaultExceptionFlags in Delphi versions before 12. }
   LegacyExceptionFlags = [exInvalidOp, exZeroDivide, exOverflow];
 
 function GetRoundMode: TFPURoundingMode;
@@ -77,11 +77,11 @@ function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
   otherwise only the given ones. RaisePending first raises the pending exceptions that are
   not masked. }
 procedure ClearExceptions(RaisePending: Boolean = true; ExceptionFlags: TArithmeticExceptions = DefaultExceptionFlags);
-// Return the cumulative floating-point exception flags.
+{ Return the cumulative floating-point exception flags. }
 function GetExceptions: TArithmeticExceptions;
-// Set the cumulative floating-point exception flags and return the previous ones.
+{ Set the cumulative floating-point exception flags and return the previous ones. }
 function SetExceptions(const Exceptions: TArithmeticExceptions): TArithmeticExceptions;
-// Raise the pending unmasked exceptions among ExceptionFlags (all when []) and clear those flags.
+{ Raise the pending unmasked exceptions among ExceptionFlags (all when []) and clear those flags. }
 procedure RaiseExceptions(const ExceptionFlags: TArithmeticExceptions = DefaultExceptionFlags);
 
 {$endif FPUNONE}

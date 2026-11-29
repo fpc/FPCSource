@@ -81,7 +81,7 @@ end;
 
 {$define FPC_MATH_HAS_EXCEPTION_FLAGS}
 
-// x87 status word
+{ x87 status word }
 function Get8087SW: word; assembler; nostackframe;
 asm
   fnstsw %ax
