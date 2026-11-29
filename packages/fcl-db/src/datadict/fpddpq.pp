@@ -51,6 +51,7 @@ Type
     Function GetSupportsComments : Boolean; override;
     // True if indexes can be created on an expression
     Function GetSupportsExpressionIndexes : Boolean; override;
+    Function GetSupportsIfNotExists : Boolean; override;
     Procedure FillReservedWords(AList : TStrings); override;
     Function GetSupportsTransactionalDDL : Boolean; override;
     Function GetSupportsIdentity : Boolean; override;
@@ -143,6 +144,7 @@ Type
     FServerVersion : String;
     FServerVersionNum : Integer;
     FDefaultSchema : String;
+    FDefaultSchemaOnly : Boolean;
     procedure CheckServerInfo;
     function OpenQuery(const ASQL : String; const AParams : Array of const) : TSQLQuery;
     function GetNameList(const ASQL : String; AList : TStrings) : Integer;
@@ -214,6 +216,8 @@ Type
     Function GetUserTypeList(AList : TStrings) : Integer; override;
     // Import the enum and composite types named in AList
     Function ImportUserTypes(AUserTypes : TDDUserTypeDefs; AList : TStrings; AUpdateExisting : Boolean) : Integer; override;
+    // Only list the objects of the current schema (the first one of the search path)
+    Property DefaultSchemaOnly : Boolean Read FDefaultSchemaOnly Write FDefaultSchemaOnly;
   end;
 
 // Map a PostgreSQL type declaration to a portable type; ASize is the length or scale, APrecision the precision
@@ -667,6 +671,13 @@ end;
 
 
 function TFPDDPQSQLEngine.GetSupportsExpressionIndexes: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TFPDDPQSQLEngine.GetSupportsIfNotExists: Boolean;
 
 begin
   Result:=True;
@@ -1601,6 +1612,8 @@ begin
   else
     Result:=' AND '+AColumn+' NOT IN (''pg_catalog'',''information_schema'',''pg_toast'')'
             +' AND '+AColumn+' NOT LIKE ''pg\_temp\_%'' AND '+AColumn+' NOT LIKE ''pg\_toast\_temp\_%''';
+  if FDefaultSchemaOnly then
+    Result:=Result+' AND '+AColumn+' = current_schema()';
 end;
 
 

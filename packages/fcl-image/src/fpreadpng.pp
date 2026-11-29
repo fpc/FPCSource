@@ -259,10 +259,8 @@ begin
 end;
 
 procedure TFPReaderPNG.HandleData;
-var OldSize : longword;
 begin
-  OldSize := ZData.size;
-  ZData.Size := OldSize + Chunk.aLength;
+  // TMemoryStream auto increases allocation on write. Bug 42137
   ZData.Write (chunk.Data^, chunk.aLength);
 end;
 

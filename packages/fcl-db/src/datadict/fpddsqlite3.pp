@@ -91,6 +91,7 @@ Type
     Function GetSupportsComments : Boolean; override;
     // True if indexes can be created on an expression
     Function GetSupportsExpressionIndexes : Boolean; override;
+    Function GetSupportsIfNotExists : Boolean; override;
     Procedure FillReservedWords(AList : TStrings); override;
     Function GetCanAlterFieldType : Boolean; override;
     Function GetCanAlterNullability : Boolean; override;
@@ -2039,6 +2040,13 @@ end;
 
 
 function TFPDDSQLiteSQLEngine.GetSupportsExpressionIndexes: Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+function TFPDDSQLiteSQLEngine.GetSupportsIfNotExists: Boolean;
 
 begin
   Result:=True;

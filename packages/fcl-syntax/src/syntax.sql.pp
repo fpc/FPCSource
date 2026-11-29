@@ -22,9 +22,9 @@ interface
 
 uses
   {$IFDEF FPC_DOTTEDUNITS}
-  System.Types, System.SysUtils, syntax.highlighter;
+  System.Types, System.SysUtils, syntax.highlighter, syntax.table;
   {$ELSE}
-  types, sysutils, syntax.highlighter;
+  types, sysutils, syntax.highlighter, syntax.table;
   {$ENDIF}
 
 type
@@ -41,6 +41,12 @@ type
     FSource: string;
     FPos: integer;
     FStringEscapeMode: TSqlStringEscapeMode;
+    class var
+      FKeywords: TSyntaxWordTable;
+    class constructor Init;
+    class destructor Done;
+    // Kind of the aLength characters at aStart in the source: shKeyword or shDefault
+    function WordKind(aStart, aLength: integer): TSyntaxHighlightKind;
   protected
     procedure ProcessSingleQuoteString(var endPos: integer);
     procedure ProcessDoubleQuoteString(var endPos: integer);
@@ -209,9 +215,9 @@ begin
   startPos := FPos;
   Inc(FPos, 2); // Skip the opening /*
 
-  while FPos < Length(FSource) do
+  while FPos <= Length(FSource) do
   begin
-    if (FSource[FPos] = '*') and (FSource[FPos + 1] = '/') then
+    if (FPos < Length(FSource)) and (FSource[FPos] = '*') and (FSource[FPos + 1] = '/') then
     begin
       Inc(FPos, 2);
       break;
@@ -258,33 +264,51 @@ begin
   AddSourceToken(FSource, startPos, endPos - startPos + 1, shNumbers);
 end;
 
-function TSqlSyntaxHighlighter.CheckForKeyword(var endPos: integer): boolean;
+class constructor TSqlSyntaxHighlighter.Init;
+
 var
-  i, j: integer;
-  keyword, ukeyword: string;
+  lWords: string;
+  lIndex: integer;
 begin
-  Result := False;
-  i := 0;
+  lWords := '';
+  for lIndex := 0 to MaxKeyword do
+    lWords := lWords + ' ' + SqlKeywordTable[lIndex];
+  FKeywords := TSyntaxWordTable.Create(False);
+  FKeywords.AddWords(lWords, shKeyword);
+end;
 
-  while (FPos + i <= Length(FSource)) and (i < MaxKeywordLength) and
-    IsWordChar(FSource[FPos + i]) do
-    Inc(i);
 
-  keyword := SourceText(FSource, FPos, i);
-  ukeyword := UpperCase(keyword);
+class destructor TSqlSyntaxHighlighter.Done;
 
-  for j := 0 to MaxKeyword do
-    if SqlKeywordTable[j] = ukeyword then
-    begin
-      Result := True;
-      break;
-    end;
+begin
+  FreeAndNil(FKeywords);
+end;
 
+
+function TSqlSyntaxHighlighter.WordKind(aStart, aLength: integer): TSyntaxHighlightKind;
+
+begin
+  if aLength > MaxKeywordLength then
+    Result := shDefault
+  else
+    Result := FKeywords.Lookup(@FSource[aStart], aLength, shDefault);
+end;
+
+
+function TSqlSyntaxHighlighter.CheckForKeyword(var endPos: integer): boolean;
+
+var
+  lLength: integer;
+begin
+  lLength := 0;
+  while (FPos + lLength <= Length(FSource)) and IsWordChar(FSource[FPos + lLength]) do
+    Inc(lLength);
+  Result := (lLength > 0) and (WordKind(FPos, lLength) = shKeyword);
   if Result then
   begin
-    Inc(FPos, i);
+    AddSourceToken(FSource, FPos, lLength, shKeyword);
+    Inc(FPos, lLength);
     endPos := FPos - 1;
-    AddToken(keyword, shKeyword);
   end;
 end;
 
@@ -378,14 +402,11 @@ begin
       end;
     'a'..'z', 'A'..'Z', '_':
       begin
-      if not CheckForKeyword(endPos) then
-      begin
-        startPos := FPos;
-        while (FPos <= Length(FSource)) and IsWordChar(FSource[FPos]) do
-          Inc(FPos);
-        endPos := FPos - 1;
-        AddSourceToken(FSource, startPos, endPos - startPos + 1, shDefault);
-      end;
+      startPos := FPos;
+      while (FPos <= Length(FSource)) and IsWordChar(FSource[FPos]) do
+        Inc(FPos);
+      endPos := FPos - 1;
+      AddSourceToken(FSource, startPos, FPos - startPos, WordKind(startPos, FPos - startPos));
       end;
     '(', ')', '[', ']', '{', '}', ';', ',':
       begin
@@ -429,7 +450,6 @@ begin
       endPos := FPos;
       Inc(FPos);
     end;
-    if FPos = endPos then Inc(FPos);
   end;
 end;
 

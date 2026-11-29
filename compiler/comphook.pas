@@ -117,7 +117,7 @@ procedure def_initsymbolinfo;
 procedure def_donesymbolinfo;
 procedure def_extractsymbolinfo;
 function  def_openinputfile(const filename: TPathStr): tinputfile;
-Function  def_getnamedfiletime(Const F : TPathStr) : Longint;
+Function  def_getnamedfiletime(Const F : TPathStr) : int64;
 { Function redirecting for IDE support }
 type
   tstopprocedure         = procedure(err:longint);
@@ -131,7 +131,7 @@ type
   tdonesymbolinfoproc = procedure;
   textractsymbolinfoproc = procedure;
   topeninputfilefunc = function(const filename: TPathStr): tinputfile;
-  tgetnamedfiletimefunc = function(const filename: TPathStr): longint;
+  tgetnamedfiletimefunc = function(const filename: TPathStr): int64;
 
 var
   do_status        : tstatusfunction  = @def_status;
@@ -469,7 +469,7 @@ begin
 end;
 
 
-Function def_GetNamedFileTime (Const F : TPathStr) : Longint;
+Function def_GetNamedFileTime (Const F : TPathStr) : int64;
 begin
   Result:=FileAge(F);
 end;

@@ -338,7 +338,7 @@ end;
 procedure TTestSafetyCommon.DropTables;
 const
   // Typed: an untyped array constant takes the length of its first element
-  Tables: array[0..8] of String = ('SafeTree', 'SafeNote', 'SafeChild', 'SafeParent', 'SafeItem', '"Order"',
+  Tables: array[0..8] of String = ('SafeTree', 'SafeNote', 'SafeChild', 'SafeParent', 'SafeItem', 'Order',
     'SafeLoopA', 'SafeLoopB', cTrackingTable);
   LoopKeys: array[0..1] of String = ('SafeLoopA:fk_SafeLoopA_SafeLoopB', 'SafeLoopB:fk_SafeLoopB_SafeLoopA');
 var
@@ -359,7 +359,7 @@ begin
   // Children first: they reference the parents
   for T in Tables do
     try
-      DeleteTables([T]);
+      DeleteTables([FDDLBuilder.MaybeQuoteIdentifier(T, itTable)]);
     except
       on Exception do
         if Assigned(FConn.Transaction) and FConn.Transaction.Active then
@@ -1241,7 +1241,7 @@ var
 begin
   if not FDDLBuilder.Driver.SupportsTransactionalDDL then
     Ignore(Dialect.ToString+' has no transactional DDL');
-  // The index name is taken: the last statement of the migration fails
+  // The index name is taken, and the index is kept: the last statement of the migration fails
   FConn.ExecuteDirect('CREATE INDEX idx_taken ON '+FSQLBuilder.Identifier('SafeParent', itTable)+' ('+FSQLBuilder.Identifier('Name')+')');
   EndConnectionTransaction;
   D:=FRegistry.RegisterPersister(TSafeNote, TRTTIPersister);
@@ -1252,7 +1252,7 @@ begin
   D.Indexes:=[Idx];
   Raised:=False;
   try
-    FMigrator.MigrateSchema(FConn, 2);
+    FMigrator.MigrateSchema(FConn, 2, [moKeepIndexes]);
   except
     on E: EOPF do
       Raised:=True;

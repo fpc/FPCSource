@@ -203,6 +203,7 @@ begin
   AssertFalse('No schemas', FEngine.SupportsSchemas);
   AssertTrue('Comments', FEngine.SupportsComments);
   AssertTrue('Expression indexes', FEngine.SupportsExpressionIndexes);
+  AssertFalse('No IF NOT EXISTS', FEngine.SupportsIfNotExists);
   AssertTrue('Field types can be altered', FEngine.CanAlterFieldType);
   AssertEquals('Statement terminator', ';', FEngine.StatementTerminator);
   AssertTrue('Domains', FEngine.SupportsDomains);

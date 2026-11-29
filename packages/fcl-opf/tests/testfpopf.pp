@@ -74,7 +74,8 @@ uses
   Opf.ChangeTracking, utc.opf.changetracking,
   Opf.Memento, utc.opf.memento,
   Opf.MementoTracker, utc.opf.mementotracker,
-  Opf.Proxy, utc.opf.proxy;
+  Opf.Proxy, utc.opf.proxy,
+  Opf.DataDict, utc.opf.datadict;
 
 type
 

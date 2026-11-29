@@ -68,7 +68,6 @@ type
     function IsWordChar(ch: Char): Boolean;
     function IsTagChar(ch: Char): Boolean;
     function PeekString(const s: string): Boolean;
-    function ExtractTagName(const tagContent: string): string;
     class function GetLanguages: TStringDynArray; override;
     class procedure RegisterDefaultCategories; override;
     procedure CheckCategories;
@@ -85,18 +84,6 @@ type
     destructor Destroy; override;
     procedure reset; override;
   end;
-
-const
-  MaxKeywordLength = 15;
-  MaxKeyword = 46;
-
-  HtmlTagTable: array[0..MaxKeyword] of String = (
-    'a', 'abbr', 'address', 'area', 'article', 'aside', 'audio', 'b', 'base', 'bdi',
-    'bdo', 'blockquote', 'body', 'br', 'button', 'canvas', 'caption', 'cite', 'code', 'col',
-    'colgroup', 'data', 'datalist', 'dd', 'del', 'details', 'dfn', 'dialog', 'div', 'dl',
-    'dt', 'em', 'embed', 'fieldset', 'figure', 'footer', 'form', 'h1', 'h2', 'h3',
-    'h4', 'h5', 'h6', 'head', 'header', 'hr', 'html'
-  );
 
 function DoHtmlHighlighting(const source: string): TSyntaxTokenArray;
 
@@ -185,9 +172,11 @@ var
   startPos, nameStart, nameEnd, attrStart: Integer;
   tagName, attrName: string;
   quoteChar: Char;
+  lIsStyle: Boolean;
 
 begin
   startPos := FPos;
+  FCurrentTag := '';
 
   // Process opening <
   AddToken('<', shSymbol);
@@ -211,14 +200,8 @@ begin
   while (FPos <= FSourceLen) and (FSource[FPos] <> '>') do
     begin
     attrStart := FPos;
-    // Skip whitespace
-    while (FPos <= FSourceLen) and (FSource[FPos] in [' ', #9, #10, #13]) do
-      begin
-      startPos := FPos;
-      while (FPos <= FSourceLen) and (FSource[FPos] in [' ', #9, #10, #13]) do
-        Inc(FPos);
-      AddSourceToken(FSource, startPos, FPos - startPos, shDefault);
-      end;
+    lIsStyle := False;
+    ProcessWhiteSpace;
     if (FPos <= FSourceLen) and (FSource[FPos] = '>') then
       break;
     // Self-closing tag
@@ -236,31 +219,21 @@ begin
     if FPos > startPos then
       begin
       attrName := SourceText(FSource, startPos, FPos - startPos);
-      if attrName = 'style' then
+      lIsStyle := (Length(attrName) = 5) and SameText(attrName, 'style');
+      if lIsStyle then
         AddToken(attrName, shDefault, CategoryHTMLStyleAttr)
       else
         AddToken(attrName, shDefault, CategoryHTMLAttribute);
       end;
 
-    // Skip whitespace around =
-    while (FPos <= FSourceLen) and (FSource[FPos] in [' ', #9]) do
-      begin
-      AddSourceToken(FSource, FPos, 1, shDefault);
-      Inc(FPos);
-      end;
+    ProcessWhiteSpace;
 
     // Process = sign
     if (FPos <= FSourceLen) and (FSource[FPos] = '=') then
       begin
       AddToken('=', shSymbol);
       Inc(FPos);
-
-      // Skip whitespace after =
-      while (FPos <= FSourceLen) and (FSource[FPos] in [' ', #9]) do
-        begin
-        AddSourceToken(FSource, FPos, 1, shDefault);
-        Inc(FPos);
-        end;
+      ProcessWhiteSpace;
 
       // Process attribute value
       if (FPos <= FSourceLen) and (FSource[FPos] in ['"', '''']) then
@@ -275,7 +248,7 @@ begin
         if (FPos <= FSourceLen) and (FSource[FPos] = quoteChar) then
           Inc(FPos);
 
-        if (attrName = 'style') and (FPos > startPos + 2) then
+        if lIsStyle and (FPos > startPos + 2) then
           begin
           // Delegate CSS content to CSS highlighter (excluding quotes)
           AddSourceToken(FSource, startPos, 1, shSymbol); // Opening quote
@@ -440,6 +413,7 @@ begin
   if endPos >= startPos then
     begin
     scriptContent := Copy(FSource, startPos, endPos - startPos + 1);
+    FJsHighlighter.ShareTexts := ShareTexts;
     FJsHighlighter.Execute(scriptContent, @EmbeddedToken);
     end;
 
@@ -459,6 +433,7 @@ begin
   if endPos >= startPos then
     begin
     styleContent := Copy(FSource, startPos, endPos - startPos + 1);
+    FCssHighlighter.ShareTexts := ShareTexts;
     FCssHighlighter.Execute(styleContent, @EmbeddedToken);
     end;
   FState := hsText;
@@ -565,26 +540,6 @@ begin
   Result := FSourceLen + 1;
 end;
 
-
-function THtmlSyntaxHighlighter.ExtractTagName(const tagContent: string): string;
-
-var
-  i: Integer;
-
-begin
-  Result := '';
-  i := 1;
-  while (i <= Length(tagContent)) and (tagContent[i] in [' ', #9, #10, #13]) do
-    Inc(i);
-
-  while (i <= Length(tagContent)) and IsTagChar(tagContent[i]) do
-    begin
-    Result := Result + tagContent[i];
-    Inc(i);
-    end;
-
-  Result := LowerCase(Result);
-end;
 
 class function THtmlSyntaxHighlighter.GetLanguages: TStringDynArray;
 begin

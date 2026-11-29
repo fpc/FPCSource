@@ -1381,6 +1381,7 @@ Type
     Function GetSupportsEnumTypes : Boolean; virtual;
     Function GetSupportsComments : Boolean; virtual;
     Function GetSupportsExpressionIndexes : Boolean; virtual;
+    Function GetSupportsIfNotExists : Boolean; virtual;
     // Identifier for AName in schema ASchemaName; the schema is left out when empty or not supported
     Function QualifiedName(const ASchemaName, AName : String) : String; virtual;
     // Identifier for a name that may have the form Schema.Name
@@ -1576,6 +1577,8 @@ Type
     Property SupportsComments : Boolean Read GetSupportsComments;
     // True if indexes can be created on an expression
     Property SupportsExpressionIndexes : Boolean Read GetSupportsExpressionIndexes;
+    // True if CREATE TABLE accepts IF NOT EXISTS
+    Property SupportsIfNotExists : Boolean Read GetSupportsIfNotExists;
   Published
     Property MaxLineLength : Integer Read FMaxLineLength Write FMaxLineLength default 72;
     Property Indent : Integer Read FIndent Write FIndent default 2;
@@ -4579,6 +4582,13 @@ function TFPDDSQLEngine.GetSupportsExpressionIndexes: Boolean;
 
 begin
   Result:=True;
+end;
+
+
+function TFPDDSQLEngine.GetSupportsIfNotExists: Boolean;
+
+begin
+  Result:=False;
 end;
 
 

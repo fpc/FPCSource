@@ -217,6 +217,22 @@ begin
       AddUnit('opf.fieldvalue');
       end;
 
+    T:=P.Targets.AddUnit('opf.datadict.pp');
+    T.ResourceStrings:=true;
+    with T.Dependencies do
+      begin
+      AddUnit('opf.types');
+      AddUnit('opf.fields');
+      AddUnit('opf.schema');
+      AddUnit('opf.driver');
+      AddUnit('opf.registry');
+      AddUnit('opf.relations');
+      AddUnit('opf.m2m');
+      AddUnit('opf.sql');
+      AddUnit('opf.ddl');
+      AddUnit('opf.consts');
+      end;
+
     T:=P.Targets.AddUnit('opf.migration.pp');
     with T.Dependencies do
       begin
@@ -232,6 +248,7 @@ begin
       AddUnit('opf.types');
       AddUnit('opf.consts');
       AddUnit('opf.transaction');
+      AddUnit('opf.datadict');
       end;
 
     T:=P.Targets.AddUnit('opf.executor.pp');

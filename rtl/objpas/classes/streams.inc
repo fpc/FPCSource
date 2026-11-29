@@ -1753,24 +1753,38 @@ end;
 function TStringStream.ReadString(Count: Longint): string;
 
 begin
+{$IF SIZEOF(CHAR)=1}
   Result:=ReadAnsiString(Count);
+{$ELSE}
+  Result:=ReadUnicodeString(Count);
+{$ENDIF}
 end;
 
 function TStringStream.ReadUnicodeString(Count: Longint): UnicodeString;
 
 Var
-  NewLen,SLen : Longint;
+  NewLen : Longint;
 
 begin
-  NewLen:=Size-FPosition;
-  If NewLen>Count then NewLen:=Count;
+  Result:='';
+  if (Count<=0) or (FPosition<0) or (FPosition>=Size) then
+    exit;
+  if Size-FPosition<Count then
+    NewLen:=Size-FPosition
+  else
+    NewLen:=Count;
   Result:=FEncoding.GetString(FBytes,FPosition,NewLen);
+  Inc(FPosition,NewLen);
 end;
 
 procedure TStringStream.WriteString(const AString: string);
 
 begin
+{$IF SIZEOF(CHAR)=1}
   WriteAnsiString(AString);
+{$ELSE}
+  WriteUnicodeString(AString);
+{$ENDIF}
 end;
 
 procedure TStringStream.WriteUnicodeString(const AString: UnicodeString);
@@ -1789,8 +1803,13 @@ Var
   NewLen : Longint;
 
 begin
-  NewLen:=Size-FPosition;
-  If NewLen>Count then NewLen:=Count;
+  Result:='';
+  if (Count<=0) or (FPosition<0) or (FPosition>=Size) then
+    exit;
+  if Size-FPosition<Count then
+    NewLen:=Size-FPosition
+  else
+    NewLen:=Count;
   Result:=FEncoding.GetAnsiString(FBytes,FPosition,NewLen);
   Inc(FPosition,NewLen);
 end;

@@ -108,6 +108,8 @@ type
     procedure TestArrayFieldFromFields;
     // Indexes on elements, saving, and blob elements are refused
     procedure TestArrayFieldRestrictions;
+    // Wide string values shorter and longer than the field size, fixed and dynamic buffer (bug 42116)
+    procedure TestWideStringFieldLength;
   end;
 
 implementation
@@ -1522,6 +1524,50 @@ begin
         lRaised := True;
     end;
     CheckTrue(lRaised, 'An array of blobs raises EDatabaseError');
+  finally
+    lDS.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestWideStringFieldLength;
+
+const
+  cLengths : array[0..3] of Integer = (0, 3, 255, 300);
+var
+  lDS : TBufDataset;
+  lIndex : Integer;
+  lExpected : UnicodeString;
+begin
+  lDS := TBufDataset.Create(nil);
+  try
+    lDS.FieldDefs.Add('ID',ftInteger);
+    lDS.FieldDefs.Add('SHORT',ftWideString,255);
+    lDS.FieldDefs.Add('LONG',ftWideString,5000);
+    lDS.CreateDataset;
+    lDS.Open;
+    for lIndex := 0 to High(cLengths) do
+      begin
+      lDS.Append;
+      lDS.FieldByName('ID').AsInteger := lIndex;
+      lDS.FieldByName('SHORT').AsUnicodeString := StringOfChar(UnicodeChar('x'), cLengths[lIndex]);
+      lDS.FieldByName('LONG').AsUnicodeString := StringOfChar(UnicodeChar('y'), cLengths[lIndex]);
+      lDS.Post;
+      end;
+    lDS.First;
+    for lIndex := 0 to High(cLengths) do
+      begin
+      if cLengths[lIndex] > 255 then
+        lExpected := StringOfChar(UnicodeChar('x'), 255)
+      else
+        lExpected := StringOfChar(UnicodeChar('x'), cLengths[lIndex]);
+      AssertEquals(Format('Size 255 field holds %d characters, cut to the field size', [cLengths[lIndex]]),
+        lExpected, lDS.FieldByName('SHORT').AsUnicodeString);
+      AssertEquals(Format('Size 5000 field holds %d characters', [cLengths[lIndex]]),
+        StringOfChar(UnicodeChar('y'), cLengths[lIndex]), lDS.FieldByName('LONG').AsUnicodeString);
+      lDS.Next;
+      end;
+    AssertTrue('All records read back', lDS.EOF);
   finally
     lDS.Free;
   end;
