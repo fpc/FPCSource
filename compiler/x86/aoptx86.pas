@@ -12763,13 +12763,16 @@ unit aoptx86;
                 if ((TargetSize = S_L) and (taicpu(hp1).opsize in [S_L, S_BL, S_WL])) or
                   ((TargetSize = S_W) and (taicpu(hp1).opsize in [S_W, S_BW])) then
                   begin
-                    { Convert the output MOVZX to a MOV }
-                    if SuperRegistersEqual(taicpu(hp1).oper[1]^.reg, ThisReg) then
+                    { Make sure the zero-expansion covers at least the minimum size,
+                      i.e. the value in ThisReg is known to fit into the source
+                      operand of the output MOVZX - otherwise dropping the zero
+                      extension would leak the upper bits (fixes i40003 and i42129) }
+                    if (MinSize = S_B) or
+                      (not ShiftDownOverflow and (TryShiftDown = S_B)) or
+                      ((MinSize = S_W) and (taicpu(hp1).opsize = S_WL)) then
                       begin
-                        { Make sure the zero-expansion covers at least the minimum size (fixes i40003) }
-                        if (MinSize = S_B) or
-                          (not ShiftDownOverflow and (TryShiftDown = S_B)) or
-                          ((MinSize = S_W) and (taicpu(hp1).opsize = S_WL)) then
+                        { Convert the output MOVZX to a MOV }
+                        if SuperRegistersEqual(taicpu(hp1).oper[1]^.reg, ThisReg) then
                           begin
                             { Remove it completely! }
                             DebugMsg(SPeepholeOptimization + 'Movzx2Nop 2', hp1);
@@ -12785,14 +12788,14 @@ unit aoptx86;
                               RemoveInstruction(hp1);
 
                             hp1_removed := True;
+                          end
+                        else
+                          begin
+                            DebugMsg(SPeepholeOptimization + 'Movzx2Mov 2', hp1);
+                            taicpu(hp1).opcode := A_MOV;
+                            taicpu(hp1).oper[0]^.reg := ThisReg;
+                            taicpu(hp1).opsize := TargetSize;
                           end;
-                      end
-                    else
-                      begin
-                        DebugMsg(SPeepholeOptimization + 'Movzx2Mov 2', hp1);
-                        taicpu(hp1).opcode := A_MOV;
-                        taicpu(hp1).oper[0]^.reg := ThisReg;
-                        taicpu(hp1).opsize := TargetSize;
                       end;
                   end
                 else if (TargetSize = S_B) and (MaxSize = S_W) and (taicpu(hp1).opsize = S_WL) then
