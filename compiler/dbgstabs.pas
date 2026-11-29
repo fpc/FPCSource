@@ -719,7 +719,7 @@ implementation
               u128bit:
                 ss:=def_stabstr_evaluate(def,'r${numberstring};0;-1;',[]);
               else
-                ss:=def_stabstr_evaluate(def,'r${numberstring};$1;$2;',[tostr(longint(def.low.svalue)),tostr(longint(def.high.svalue))]);
+                ss:=def_stabstr_evaluate(def,'r${numberstring};$1;$2;',[tostr(longint(def.low.AsInt64)),tostr(longint(def.high.AsInt64))]);
             end;
           end
         else
@@ -756,7 +756,7 @@ implementation
                     ss:='@s'+tostr(def.size*8)+';'
                   else
                     ss:='';
-                  ss:=ss+def_stabstr_evaluate(def,'r${numberstring};$1;$2;',[tostr(longint(def.low.svalue)),tostr(longint(def.high.svalue))]);
+                  ss:=ss+def_stabstr_evaluate(def,'r${numberstring};$1;$2;',[tostr(longint(def.low.AsInt64)),tostr(longint(def.high.AsInt64))]);
                 end;
             end;
          end;
@@ -932,7 +932,7 @@ implementation
             if (def.elementdef.typ = enumdef) then
               st:=st+get_enum_defstr(tenumdef(def.elementdef),def.setbase)
             else
-              st:=st+def_stabstr_evaluate(def.elementdef,'r'+elementdefstabnr+';$1;$2;',[tostr(longint(def.setbase)),tostr(longint(get_max_value(def.elementdef).svalue))]);
+              st:=st+def_stabstr_evaluate(def.elementdef,'r'+elementdefstabnr+';$1;$2;',[tostr(longint(def.setbase)),tostr(longint(get_max_value(def.elementdef).AsInt64))]);
             st:=st+'",'+base_stabs_str(def_stab,'0','0','0');
             { add to list }
             list.concat(Tai_stab.create_ansistr(stabsdir,st));
