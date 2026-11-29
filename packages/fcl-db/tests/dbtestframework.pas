@@ -52,6 +52,7 @@ uses
   testddsqlite,
   testddfb,
   testddmssql,
+  testddoracle,
   consoletestrunner;
 
 Procedure LegacyOutput;

@@ -516,6 +516,7 @@ begin
           AddUnit('fpdatadict');
           AddUnit('fpddsqldb');
           AddUnit('oracleconnection');
+          AddUnit('fpddscript');
         end;
     T:=P.Targets.AddUnit('fpddpq.pp', DatadictOSes);
       with T.Dependencies do

@@ -880,6 +880,7 @@ var
   lSeq: TDDSequenceDef;
   lCurrentTimestamp, lParamPrefix: string;
   lOnUpdate: TDDForeignKeyAction;
+  lProcIndex, lParamIndex: Integer;
 
   // Use aDomain on servers with domains, otherwise give the field aDefault.
   procedure SetDomainOrDefault(aField: TDDFieldDef; const aDomain, aDefault: string);
@@ -971,7 +972,7 @@ begin
     lSeq.Increment := 1;
     if ffSequenceOptions in lF then
       begin
-      if lST <> ssPostgreSQL then
+      if not (lST in [ssPostgreSQL, ssOracle]) then
         lSeq.MinValue := 1;
       lSeq.MaxValue := 999999;
       lSeq.Cycle := True;
@@ -1265,6 +1266,23 @@ begin
       lProc.ReturnType := 'trigger';
       lProc.Language := 'plpgsql';
       end;
+    if lST = ssOracle then
+      for lProcIndex := 0 to aDD.Procedures.Count - 1 do
+        begin
+        lProc := aDD.Procedures[lProcIndex];
+        for lParamIndex := 0 to lProc.Params.Count - 1 do
+          with lProc.Params[lParamIndex] do
+            begin
+            if FieldType <> ftFixedChar then
+              FieldType := ftFMTBcd;
+            Size := 0;
+            end;
+        if lProc.Kind = pkFunction then
+          begin
+          lProc.ReturnFieldType := ftFMTBcd;
+          lProc.ReturnType := 'NUMBER';
+          end;
+        end;
     end;
 
   // Triggers

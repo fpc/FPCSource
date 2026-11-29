@@ -88,6 +88,8 @@ dd_seq_ticket  START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 999999 CYCLE
                CACHE 5 (PostgreSQL: AS integer, SQL Server: AS int).
                Firebird: plain sequence, it has no min/max/cycle/cache.
                Not on SQLite or MySQL.
+               Oracle: MINVALUE 1 is the default and does not show in the
+               import; the start value is the next value of the sequence.
 
 Exceptions
 ----------
