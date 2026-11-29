@@ -2391,7 +2391,8 @@ implementation
               begin
                 if (aInput.ref^.offset <> 0) and
                    ((aInput.ref^.offset mod tuplesize) = 0) and
-                   (abs(aInput.ref^.offset) div tuplesize <= 127) then
+                   (aInput.ref^.offset div tuplesize >= -128) and
+                   (aInput.ref^.offset div tuplesize <= 127) then
                 begin
                   aInput.ref^.offset := aInput.ref^.offset div tuplesize;
                   EVEXTupleState := etsIsTuple;
