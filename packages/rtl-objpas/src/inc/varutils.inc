@@ -73,7 +73,7 @@ begin
           varSingle, varDouble, varCurrency, varDate,
 {$endif}
           varError, varBoolean, varByte,VarShortInt,
-          varInt64, VarLongWord,VarQWord:
+          varInt64, VarLongWord,VarQWord,varDecimal:
             ;
           varOleStr:
             WideString(Pointer(VOleStr)):='';
@@ -113,7 +113,10 @@ begin
           varSingle, varDouble, varCurrency, varDate,
 {$endif}
           varError, varBoolean, varByte,VarShortInt,
-          varInt64, VarLongWord,VarQWord:
+          varInt64, VarLongWord,VarQWord,
+          { a decimal is sixteen bytes: the type's word and the fourteen
+            bytes after it }
+          varDecimal:
             Move(VBytes, VargDest.VBytes, SizeOf(VargDest.VBytes));
           varOleStr:
             CopyAsWideString(VargDest.VOleStr,VOleStr);
