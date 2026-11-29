@@ -206,7 +206,7 @@ begin
           VarInt64    : VargDest.Vint64:=VariantToInt64(Tmp);
           VarLongWord : VargDest.VLongWord:=VariantToCardinal(Tmp);
           VarQWord    : VargDest.VQWord:=VariantToQword(tmp);
-          varUString  : UnicodeString(VargDest.vustring):=UnicodeString(tmp.vustring);
+          varUString  : UnicodeString(VargDest.vustring):=VariantToUnicodeString(Tmp);
        else
           Result:=VAR_BADVARTYPE;
        end;
