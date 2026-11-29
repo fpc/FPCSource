@@ -103,13 +103,13 @@ begin
     exit;
   With VargSrc do
     begin
-    if (VType and varArray) <> 0 then
+    { a reference, to an array too, is copied as the reference }
+    if (VType and varByRef) <> 0 then
+      VArgDest.VPointer:=VPointer
+    else if (VType and varArray) <> 0 then
       Result:=SafeArrayCopy(VArray,VargDest.VArray)
     else
       begin
-      if (VType and varByRef) <> 0 then
-        VArgDest.VPointer:=VPointer
-      else
         case (VType and varTypeMask) of
           varEmpty, varNull:;
           varSmallint, varInteger, varWord,
