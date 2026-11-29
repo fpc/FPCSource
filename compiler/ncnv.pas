@@ -314,7 +314,7 @@ interface
     procedure inserttypeconv_explicit(var p:tnode;def:tdef);
     procedure inserttypeconv_internal(var p:tnode;def:tdef);
 
-    { Converts an array constructur into a set
+    { Converts an array constructor into a set
 
       contextdef is the set or ordinal type which determines the range of
       variable set elements (e.g. the destination set type of an assignment),
@@ -323,7 +323,7 @@ interface
 
       <set of byte>:=[<word>]
 
-      There is now need to create first a temporary set with 65536 elements and then convert it
+      There is no need to create first a temporary set with 65536 elements and then convert it
       to a set of byte. Instead, the word variable can be already clamped down to a byte before
       creating the set. }
     procedure arrayconstructor_to_set(var p : tnode;contextdef : tdef = nil);inline;
