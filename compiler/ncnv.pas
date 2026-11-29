@@ -443,12 +443,13 @@ implementation
         constsetlo,
         constsethi  : TConstExprInt;
         { type to which variable integer elements are converted and the
-          highest element they can contribute }
+          lowest/highest element they can contribute }
         varelementdef : tdef;
+        minelem,
         maxelem     : asizeint;
         hdefwidened : boolean;
 
-        { determines varelementdef and maxelem: variable integer elements are
+        { determines varelementdef, minelem and maxelem: variable integer elements are
           range checked against/truncated to a type whose range the set covers,
           so they can be added without further checks }
         procedure init_varelementdef;
@@ -457,6 +458,7 @@ implementation
             l,h : TConstExprInt;
           begin
             varelementdef:=u8inttype;
+            minelem:=0;
             maxelem:=high(byte);
             { TP and Delphi: always a byte }
             if max_set_element<=high(byte) then
@@ -484,6 +486,7 @@ implementation
                    (h<max_set_element) then
                   begin
                     varelementdef:=ctxelemdef;
+                    minelem:=l.svalue;
                     maxelem:=h.svalue;
                     exit;
                   end;
@@ -515,6 +518,8 @@ implementation
           end;
 
         procedure update_constsethi(def:tdef; maybetruncenumrange: boolean);
+          var
+            elemlo,elemhi : TConstExprInt;
           begin
             if (def.typ=orddef) and
                ((torddef(def).high>=constsethi) or
@@ -529,12 +534,18 @@ implementation
                   end
                 else
                   begin
-                    if (torddef(def).high>=constsethi) then
-                      constsethi:=torddef(def).high;
-                    if (torddef(def).low<=constsetlo) then
-                      constsetlo:=torddef(def).low;
-                    if constsethi>maxelem then
-                      constsethi:=maxelem;
+                    { variable elements are converted to varelementdef, so they
+                      contribute only elements in minelem..maxelem }
+                    elemhi:=torddef(def).high;
+                    if elemhi>maxelem then
+                      elemhi:=maxelem;
+                    elemlo:=torddef(def).low;
+                    if elemlo<minelem then
+                      elemlo:=minelem;
+                    if elemhi>=constsethi then
+                      constsethi:=elemhi;
+                    if elemlo<=constsetlo then
+                      constsetlo:=elemlo;
                     if hdef=nil then
                       begin
                          if (constsethi>255) or
@@ -618,7 +629,7 @@ implementation
         init_varelementdef;
         { make sure to set constsetlo correctly for empty sets }
         if assigned(tarrayconstructornode(p).left) then
-          constsetlo:=high(aint)
+          constsetlo:=high(asizeint)
         else
           constsetlo:=0;
         constsethi:=0;
