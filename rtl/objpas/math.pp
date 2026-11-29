@@ -66,6 +66,14 @@ interface
        basemath, sysutils, types;
 {$ENDIF FPC_DOTTEDUNITS}
 
+{ qualifier for identifiers of the basemath unit }
+{$macro on}
+{$IFDEF FPC_DOTTEDUNITS}
+{$define basemathunit:=System.BaseMath}
+{$ELSE FPC_DOTTEDUNITS}
+{$define basemathunit:=basemath}
+{$ENDIF FPC_DOTTEDUNITS}
+
 {$IFDEF FPDOC_MATH}
 Type
   Float = MaxFloatType;
@@ -980,23 +988,23 @@ generic function RandomFrom<T>(const AValues:array of T):T;
 { cpu specific stuff }
 
 type
-  TFPURoundingMode = basemath.TFPURoundingMode;
-  TFPUPrecisionMode = basemath.TFPUPrecisionMode;
-  TFPUException = basemath.TFPUException;
-  TFPUExceptionMask = basemath.TFPUExceptionMask;
+  TFPURoundingMode = basemathunit.TFPURoundingMode;
+  TFPUPrecisionMode = basemathunit.TFPUPrecisionMode;
+  TFPUException = basemathunit.TFPUException;
+  TFPUExceptionMask = basemathunit.TFPUExceptionMask;
   // Floating-point exception, Delphi name of TFPUException.
-  TArithmeticException = basemath.TArithmeticException;
+  TArithmeticException = basemathunit.TArithmeticException;
   // Set of floating-point exception flags.
-  TArithmeticExceptions = basemath.TArithmeticExceptions;
+  TArithmeticExceptions = basemathunit.TArithmeticExceptions;
   // Set of masked floating-point exceptions.
-  TArithmeticExceptionMask = basemath.TArithmeticExceptionMask;
+  TArithmeticExceptionMask = basemathunit.TArithmeticExceptionMask;
 
 const
-  exAllArithmeticExceptions = basemath.exAllArithmeticExceptions;
+  exAllArithmeticExceptions = basemathunit.exAllArithmeticExceptions;
   // Default flags of ClearExceptions and RaiseExceptions: all pending exceptions.
-  DefaultExceptionFlags = basemath.DefaultExceptionFlags;
+  DefaultExceptionFlags = basemathunit.DefaultExceptionFlags;
   // Value of DefaultExceptionFlags in Delphi versions before 12.
-  LegacyExceptionFlags = basemath.LegacyExceptionFlags;
+  LegacyExceptionFlags = basemathunit.LegacyExceptionFlags;
 
 function GetRoundMode: TFPURoundingMode; inline;
 function SetRoundMode(const RoundMode: TFPURoundingMode): TFPURoundingMode; inline;
@@ -1022,61 +1030,61 @@ implementation
 
 function GetRoundMode: TFPURoundingMode;
   begin
-    Result:=BaseMath.GetRoundMode;
+    Result:=basemathunit.GetRoundMode;
   end;
 
 
 function SetRoundMode(const RoundMode: TFPURoundingMode): TFPURoundingMode;
   begin
-    Result:=BaseMath.SetRoundMode(RoundMode);
+    Result:=basemathunit.SetRoundMode(RoundMode);
   end;
 
 
 function GetPrecisionMode: TFPUPrecisionMode;
   begin
-    Result:=BaseMath.GetPrecisionMode;
+    Result:=basemathunit.GetPrecisionMode;
   end;
 
 
 function SetPrecisionMode(const Precision: TFPUPrecisionMode): TFPUPrecisionMode;
   begin
-    Result:=BaseMath.SetPrecisionMode(Precision);
+    Result:=basemathunit.SetPrecisionMode(Precision);
   end;
 
 
 function GetExceptionMask: TFPUExceptionMask;
   begin
-    Result:=BaseMath.GetExceptionMask;
+    Result:=basemathunit.GetExceptionMask;
   end;
 
 
 function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
   begin
-    Result:=BaseMath.SetExceptionMask(Mask);
+    Result:=basemathunit.SetExceptionMask(Mask);
   end;
 
 
 procedure ClearExceptions(RaisePending: Boolean; ExceptionFlags: TArithmeticExceptions);
   begin
-    BaseMath.ClearExceptions(RaisePending,ExceptionFlags);
+    basemathunit.ClearExceptions(RaisePending,ExceptionFlags);
   end;
 
 
 function GetExceptions: TArithmeticExceptions;
   begin
-    Result:=BaseMath.GetExceptions;
+    Result:=basemathunit.GetExceptions;
   end;
 
 
 function SetExceptions(const Exceptions: TArithmeticExceptions): TArithmeticExceptions;
   begin
-    Result:=BaseMath.SetExceptions(Exceptions);
+    Result:=basemathunit.SetExceptions(Exceptions);
   end;
 
 
 procedure RaiseExceptions(const ExceptionFlags: TArithmeticExceptions);
   begin
-    BaseMath.RaiseExceptions(ExceptionFlags);
+    basemathunit.RaiseExceptions(ExceptionFlags);
   end;
 
 
