@@ -44,6 +44,8 @@ unit BaseMath;
 {$ENDIF FPC_DOTTEDUNITS}
 interface
 
+{$ifndef FPUNONE}
+
 { cpu specific stuff }
 
 type
@@ -82,7 +84,11 @@ function SetExceptions(const Exceptions: TArithmeticExceptions): TArithmeticExce
 // Raise the pending unmasked exceptions among ExceptionFlags (all when []) and clear those flags.
 procedure RaiseExceptions(const ExceptionFlags: TArithmeticExceptions = DefaultExceptionFlags);
 
+{$endif FPUNONE}
+
 implementation
+
+{$ifndef FPUNONE}
 
 { include CPU specific stuff }
 
@@ -150,5 +156,7 @@ procedure RaiseExceptions(const ExceptionFlags: TArithmeticExceptions);
 begin
   ClearExceptions(True,ExceptionFlags);
 end;
+
+{$endif FPUNONE}
 
 end.
