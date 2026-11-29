@@ -112,7 +112,9 @@ Type
     Function CreateCertificateAndKey : TCertAndKey; virtual; abstract;
     Procedure CreateCertificateAndKey(Var aCertificate,aKey : TBytes);
     Property Country : String Read FCountry Write FCountry;
+    // Host name or IP address for the subjectAltName; also the subject CN when CommonName is empty
     Property HostName : string Read FHostName Write FHostName;
+    // Subject CN; HostName (or localhost) when empty
     Property CommonName : string Read FCommonName Write FCommonName;
     Property Organization : String Read FOrganization Write FOrganization;
     Property KeySize : Integer Read GetKeySize Write FKeySize;

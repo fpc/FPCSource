@@ -119,6 +119,7 @@ begin
     lGen.HostName:='custom.test';
     lGen.Country:='NL';
     lGen.Organization:='Test Org';
+    lGen.CommonName:='My Service';
     lGen.KeySize:=3072;
     lGen.ValidFrom:=lFrom;
     lGen.ValidTo:=lTo;
@@ -144,6 +145,8 @@ begin
     Check(gnutls_x509_crt_check_hostname(lCustom,'custom.test')<>0,'valid for host custom.test');
     Check(DNEntry(lCustom,GNUTLS_OID_X520_COUNTRY_NAME)='NL','Country NL in the subject');
     Check(DNEntry(lCustom,GNUTLS_OID_X520_ORGANIZATION_NAME)='Test Org','Organization in the subject');
+    Check(DNEntry(lCustom,GNUTLS_OID_X520_COMMON_NAME)='My Service','CommonName gives the subject CN');
+    Check(DNEntry(lFirst,GNUTLS_OID_X520_COMMON_NAME)='localhost','without CommonName the CN is the host name');
     lBits:=0;
     gnutls_x509_crt_get_pk_algorithm(lCustom,@lBits);
     Check(lBits=3072,'KeySize 3072 gives a 3072-bit key (got '+IntToStr(lBits)+')');

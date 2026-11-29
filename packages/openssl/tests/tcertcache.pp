@@ -127,6 +127,38 @@ begin
 end;
 
 
+// Subject of the certificate a handler generates when only CertificateData.HostName is aHost
+function SubjectFromCertificateData(const aHost: String): String;
+
+var
+  lHandler: TOpenSSLSocketHandler;
+  lDER: TBytes;
+  lBio: PBIO;
+  lCert: PX509;
+  lName: AnsiString;
+
+begin
+  Result:='';
+  lHandler:=TOpenSSLSocketHandler.Create;
+  try
+    lHandler.CertificateData.HostName:=aHost;
+    Check(lHandler.CreateSelfSignedCertificate,'certificate generated from CertificateData.HostName');
+    lDER:=lHandler.CertificateData.Certificate.Value;
+  finally
+    lHandler.Free;
+  end;
+  lBio:=BioNew(BioSMem);
+  BioWrite(lBio,lDER,Length(lDER));
+  lCert:=d2iX509bio(lBio,nil);
+  BioFreeAll(lBio);
+  if lCert=nil then
+    Exit;
+  lName:=StringOfChar(#0,256);
+  Result:=X509NameOneline(X509GetSubjectName(lCert),lName,Length(lName));
+  X509Free(lCert);
+end;
+
+
 // SHA256 fingerprint of the server certificate seen by a new client connection
 function ServerFingerprint: String;
 
@@ -154,6 +186,7 @@ var
   lPrints: array[1..Connections] of String;
   I: Integer;
   lSame: Boolean;
+  lSubject: String;
 
 begin
   {$ifdef unix}
@@ -169,6 +202,8 @@ begin
   Check(SameBytes(lFirst,lSecond),'same settings give the same certificate ('+IntToStr(lFirstTime)+' ms, then '
         +IntToStr(lSecondTime)+' ms)');
   Check(not SameBytes(lFirst,lOther),'another host name gives another certificate');
+  lSubject:=SubjectFromCertificateData('data.test');
+  Check(Pos('CN=data.test',lSubject)>0,'CertificateData.HostName reaches the generator ('+lSubject+')');
   lServer:=TPerConnectionServer.Create(ServerPort);
   try
     Sleep(200);

@@ -200,7 +200,9 @@ begin
   lSkNum:=TSkNum(GetProcedureAddress(SSLUtilHandle,'OPENSSL_sk_num'));
   lCtx:=TSSLContext.Create(stAny);
   try
+    ErrClearError;
     Check(lCtx.LoadPFX(aPFX,PFXPassword)>0,'LoadPFX succeeds');
+    Check(ErrGetError=0,'error queue empty after a successful LoadPFX');
     lStack:=nil;
     SslCTXCtrl(lCtx.CTX,SSL_CTRL_GET_CHAIN_CERTS,0,@lStack);
     if not Assigned(lSkNum) then
@@ -255,6 +257,15 @@ begin
         lMessage:=E.ClassName+': '+E.Message;
     end;
     Check(lResult<=0,'empty PFX file is refused without an exception (got '+IntToStr(lResult)+')');
+    lResult:=0;
+    try
+      {$push}{$warn symbol_deprecated off}
+      lResult:=lCtx.LoadPFX('',PFXPassword);
+      {$pop}
+    except
+      lResult:=1;
+    end;
+    Check(lResult=-1,'deprecated LoadPFX with an empty string gives -1 (got '+IntToStr(lResult)+')');
   finally
     lData.Free;
     lCtx.Free;

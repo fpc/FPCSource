@@ -1272,6 +1272,7 @@ var
   function i2aAsn1Integer(bp: PBIO; a: PASN1_INTEGER): cInt;
   function i2dX509bio(b: PBIO; x: PX509): cInt;
   function i2dPrivateKeyBio(b: PBIO; pkey: PEVP_PKEY): cInt;
+  // Certificate read in DER format from b; nil on error. Pass nil for x to get a new certificate object.
   function d2iX509bio(b:PBIO; x:PX509):  PX509;
   function PEMReadBioX509(b:PBIO; x:PSslPtr; callback:PFunction; cb_arg: SslPtr): PX509;
   procedure SkX509PopFree(st: SslPtr);
@@ -1851,7 +1852,7 @@ type
   TAsn1IntegerGet = function(a: PASN1_INTEGER): clong; cdecl;
   Ti2aAsn1Integer = function(bp: PBIO; a: PASN1_INTEGER): cInt; cdecl;
   Ti2dX509bio = function(b: PBIO; x: PX509): cInt; cdecl;
-  Td2iX509bio = function(b:PBIO;  x:PX509):   PX509; cdecl;
+  Td2iX509bio = function(b:PBIO;  x:PPX509):   PX509; cdecl;
   TPEMReadBioX509 = function(b:PBIO; x:PSslPtr; callback:PFunction; cb_arg:SslPtr): PX509; cdecl;
   TSkX509PopFree = procedure(st: PSslPtr; func: TX509Free); cdecl;
   Ti2dPrivateKeyBio= function(b: PBIO; pkey: PEVP_PKEY): cInt; cdecl;
@@ -3494,7 +3495,12 @@ end;
 function d2iX509bio(b:PBIO; x:PX509):  PX509;
 begin
   if InitSSLInterface and Assigned(_d2iX509bio) then
-    Result := _d2iX509bio(x,b)
+    begin
+    if x=nil then
+      Result := _d2iX509bio(b,nil)
+    else
+      Result := _d2iX509bio(b,@x);
+    end
   else
     Result := nil;
 end;
@@ -5920,6 +5926,8 @@ begin
   _EVP_DigestFinal := GetProcAddr(SSLUtilHandle, 'EVP_DigestFinal');
   _EVP_SignFinal := GetProcAddr(SSLUtilHandle, 'EVP_SignFinal');
   _EVP_PKEY_size := GetProcAddr(SSLUtilHandle,'EVP_PKEY_size');
+  if not Assigned(_EVP_PKEY_size) then
+    _EVP_PKEY_size := GetProcAddr(SSLUtilHandle,'EVP_PKEY_get_size');
   _EVP_PKEY_free := GetProcAddr(SSLUtilHandle,'EVP_PKEY_free');
   _EVP_PKEY_encrypt_init_ex := GetProcAddr(SSLUtilHandle,'EVP_PKEY_encrypt_init_ex');
   _EVP_PKEY_encrypt := GetProcAddr(SSLUtilHandle,'EVP_PKEY_encrypt');

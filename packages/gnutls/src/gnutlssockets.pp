@@ -341,7 +341,9 @@ begin
   if lValue='' then
     lValue:='BE';
   SetEntry(GNUTLS_OID_X520_COUNTRY_NAME,lValue);
-  lValue:=HostName;
+  lValue:=CommonName;
+  if lValue='' then
+    lValue:=HostName;
   if lValue='' then
     lValue:='localhost';
   SetEntry(GNUTLS_OID_X520_COMMON_NAME,lValue);

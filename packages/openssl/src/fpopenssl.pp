@@ -278,7 +278,9 @@ begin
   if S='' then
     S:='BE';
   SetEntry('C',S);
-  S:=HostName;
+  S:=CommonName;
+  if S='' then
+    S:=HostName;
   if S='' then
     S:='localhost';
   SetEntry('CN',S);
@@ -760,8 +762,10 @@ var
   Buf : TBytes;
 
 begin
+  Buf:=Default(TBytes);
   SetLength(Buf,Length(S));
-  Move(S[1],Buf[0],Length(S));
+  if Length(S)>0 then
+    Move(S[1],Buf[0],Length(S));
   Result:=LoadPFX(Buf,APAssword);
 end;
 
@@ -777,9 +781,14 @@ begin
   pk:=nil;
   ca:=nil;
   p12:=Nil;
+  if Length(Buf)=0 then
+    Exit;
   b:=BioNew(BioSMem);
+  if b=Nil then
+    Exit;
   try
-    BioWrite(b,Buf,Length(Buf));
+    if BioWrite(b,Buf,Length(Buf))<>Length(Buf) then
+      Exit;
     p12:=d2iPKCS12bio(b,nil);
     if Assigned(p12) then
       if PKCS12parse(p12,APassword,pk,c,ca)>0 then
@@ -791,6 +800,9 @@ begin
         if (Result>0) and (ca<>nil) then
           if SslCTXCtrl(FCTX,SSL_CTRL_CHAIN,1,ca)<>1 then
             Result:=0;
+        // Clear error queue entries that PKCS12_parse leaves on success
+        if Result>0 then
+          ErrClearError;
         end;
   finally
     if pk<>Nil then
@@ -923,11 +935,7 @@ end;
 
 function TSSL.Shutdown: cInt;
 begin
-  try
-    Result:=sslShutDown(fSSL);
-  except
-    // Sometimes, SSL gives an error when the connection is lost
-  end;
+  Result:=sslShutDown(fSSL);
 end;
 
 function TSSL.Read(buf: SslPtr; num: cInt): cInt;
