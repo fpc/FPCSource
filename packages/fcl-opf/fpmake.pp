@@ -230,6 +230,7 @@ begin
       AddUnit('opf.m2m');
       AddUnit('opf.sql');
       AddUnit('opf.ddl');
+      AddUnit('opf.consts');
       end;
 
     T:=P.Targets.AddUnit('opf.migration.pp');
@@ -247,6 +248,7 @@ begin
       AddUnit('opf.types');
       AddUnit('opf.consts');
       AddUnit('opf.transaction');
+      AddUnit('opf.datadict');
       end;
 
     T:=P.Targets.AddUnit('opf.executor.pp');

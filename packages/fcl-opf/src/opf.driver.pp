@@ -23,9 +23,9 @@ interface
 
 uses
 {$IFDEF FPC_DOTTEDUNITS}
-  System.Classes, System.SysUtils, System.TypInfo, Data.Db, Data.Sqldb,
+  System.Classes, System.SysUtils, System.TypInfo, Data.Db, Data.Sqldb, Data.Dict.Base,
 {$ELSE}
-  Classes, SysUtils, typinfo, db, sqldb,
+  Classes, SysUtils, typinfo, db, sqldb, fpdatadict,
 {$ENDIF}
   Opf.Fields, Opf.Schema;
 
@@ -63,7 +63,9 @@ Type
     FQuoteChar: String;
     FReservedWordStrategy: TReservedWordStrategy;
     FReservedWordCache: TStringList;
+    FSQLEngine: TFPDDSQLEngine;
     procedure EnsureReservedWordCache;
+    function GetQuoteChar: String;
   public
     // Creates a driver for the given database dialect
     Constructor Create(aDialect: TSQLDialect); virtual;
@@ -89,20 +91,22 @@ Type
     function GetSequenceNextValSQL(const aSequenceName: UTF8String): UTF8String; virtual;
     // List of auto-increment columns to return after an insert, empty if not supported
     function GetReturningClause(aMap: TOPFieldMapArray): UTF8String; virtual;
+    // The data dictionary SQL engine of the dialect, which writes the DDL statements
+    function SQLEngine: TFPDDSQLEngine;
 
-    // Keyword for the column type of true/false values
+    // Keyword of the column type of true/false values (GetBooleanTypeSQL): BOOLEAN, BIT or SMALLINT
     function GetBooleanKeyword: TSQLKeyWord; virtual;
-    // Keyword for the column type of binary data
+    // Keyword of the column type of binary data (GetBlobTypeSQL)
     function GetBlobKeyword: TSQLKeyWord; virtual;
-    // Keyword for the column type of long text
+    // Keyword of the column type of long text (GetMemoTypeSQL)
     function GetMemoKeyword: TSQLKeyWord; virtual;
-    // Text added after the long text column type, empty if none
+    // Text after BLOB in the column type of long text, empty if none
     function GetMemoSuffix: UTF8String; virtual;
     // True if FLOAT columns should be used instead of DECIMAL columns
     function NeedsFloatOverDecimal: Boolean; virtual;
     // True if the database accepts IF NOT EXISTS when creating tables
     function SupportsIfNotExists: Boolean; virtual;
-    // Column types. An empty memo/blob type means: use the keyword functions above.
+    // Column type of a date, a time or a date and time
     function GetDateTimeTypeSQL(aKind: TOPFloatKind): UTF8String; virtual;
     // Column type for a double precision floating point number
     function GetDoubleTypeSQL: UTF8String; virtual;
@@ -112,17 +116,20 @@ Type
     function GetCurrencyTypeSQL: UTF8String; virtual;
     // Column type for a 64-bit whole number
     function GetBigIntTypeSQL: UTF8String; virtual;
-    // Column type for a 32-bit whole number, empty to use the INT keyword
+    // Column type for a 32-bit whole number
     function GetIntTypeSQL: UTF8String; virtual;
-    // Column type for a 16-bit whole number, empty to use the SMALLINT keyword
+    // Column type for a 16-bit whole number
     function GetSmallIntTypeSQL: UTF8String; virtual;
-    // Column type for long text, empty to use the long text keyword
+    // Column type for true/false values
+    function GetBooleanTypeSQL: UTF8String; virtual;
+    // Column type for long text
     function GetMemoTypeSQL: UTF8String; virtual;
-    // Column type for binary data, empty to use the binary data keyword
+    // Column type for binary data
     function GetBlobTypeSQL: UTF8String; virtual;
-    // Column type for a string of at most aLength characters (aFixed: exactly
-    // aLength), empty to use the CHAR/VARCHAR keywords
+    // Column type for a string of at most aLength characters (aFixed: exactly aLength)
     function GetStringTypeSQL(aFixed: Boolean; aLength: Integer): UTF8String; virtual;
+    // Column type of an auto-increment primary key
+    function GetAutoIncTypeSQL(aIs64Bit: Boolean): UTF8String; virtual;
     // Complete definition of an auto-increment primary key column
     function GetAutoIncColumnSQL(const aQuotedName: UTF8String; aIs64Bit: Boolean): UTF8String; virtual;
 
@@ -183,8 +190,8 @@ Type
 
     // The database dialect of this driver
     property Dialect: TSQLDialect read FDialect;
-    // Character used to put quotes around names
-    property QuoteChar: String read FQuoteChar write FQuoteChar;
+    // Character used to put quotes around names; by default the one of the SQL engine
+    property QuoteChar: String read GetQuoteChar write FQuoteChar;
     // What to do with names that are reserved words
     property ReservedWordStrategy: TReservedWordStrategy read FReservedWordStrategy write FReservedWordStrategy;
   end;
@@ -195,8 +202,6 @@ Type
   public
     // Returns True: FLOAT columns are used instead of DECIMAL columns
     function NeedsFloatOverDecimal: Boolean; override;
-    // Column type FLOAT for a double precision number
-    function GetDoubleTypeSQL: UTF8String; override;
     // Column type FLOAT for a currency value
     function GetCurrencyTypeSQL: UTF8String; override;
     // Returns True: IF NOT EXISTS is accepted when creating tables
@@ -211,22 +216,10 @@ Type
   public
     // LIMIT clause meaning "all rows", needed before an OFFSET in SQLite
     function GetNoLimitSQL: UTF8String; override;
-    // Returns True: table changes in SQLite can be rolled back
-    function SupportsTransactionalDDL: Boolean; override;
-    // Returns False: SQLite cannot change the type of an existing column
-    function CanAlterColumnType: Boolean; override;
-    // Returns False: SQLite cannot change the nullability of an existing column
-    function CanAlterNullability: Boolean; override;
     // Query that fetches the row id of the last inserted row
     function GetPostInsertValueSQL: UTF8String; override;
-    // Keyword BOOLEAN for boolean columns
-    function GetBooleanKeyword: TSQLKeyWord; override;
-    // Keyword TEXT for long text columns
-    function GetMemoKeyword: TSQLKeyWord; override;
-    // Returns True: IF NOT EXISTS is accepted when creating tables
-    function SupportsIfNotExists: Boolean; override;
-    // Reads the tables, columns, indexes and foreign keys of an SQLite database through the data dictionary
-    function IntrospectSchema(aConnection: TSQLConnection): TOPSchemaInfo; override;
+    // INTEGER: the integer primary key is the 64-bit row id
+    function GetAutoIncTypeSQL(aIs64Bit: Boolean): UTF8String; override;
     // List of the reserved words of SQLite
     class function GetReservedWords: TUTF8StringArray; override;
   end;
@@ -235,32 +228,16 @@ Type
 
   TSQLDriverMySQL = Class(TSQLDriver)
   public
-    // Creates a MySQL driver, which puts backticks around names
-    Constructor Create(aDialect: TSQLDialect); override;
     // LIMIT clause meaning "all rows", needed before an OFFSET in MySQL
     function GetNoLimitSQL: UTF8String; override;
     // INSERT statement with an empty column list and no values
     function GetEmptyInsertSQL(const aTable, aAutoIncColumn: UTF8String): UTF8String; override;
     // String literal with quotes doubled and backslashes escaped
     function QuoteStringLiteral(const aValue: UTF8String): UTF8String; override;
-    // Returns 64, the longest name MySQL accepts
-    function MaxIdentifierLength: Integer; override;
     // Query that fetches the key generated by the last insert
     function GetPostInsertValueSQL: UTF8String; override;
-    // Keyword TEXT for long text columns
-    function GetMemoKeyword: TSQLKeyWord; override;
     // Column type for a date, time or date and time, with milliseconds
     function GetDateTimeTypeSQL(aKind: TOPFloatKind): UTF8String; override;
-    // Column type DOUBLE for a double precision number
-    function GetDoubleTypeSQL: UTF8String; override;
-    // Column type FLOAT for a single precision number
-    function GetSingleTypeSQL: UTF8String; override;
-    // Definition of an auto-increment primary key column using AUTO_INCREMENT
-    function GetAutoIncColumnSQL(const aQuotedName: UTF8String; aIs64Bit: Boolean): UTF8String; override;
-    // Returns True: IF NOT EXISTS is accepted when creating tables
-    function SupportsIfNotExists: Boolean; override;
-    // Reads the tables, columns, indexes and foreign keys of the current MySQL database through the data dictionary
-    function IntrospectSchema(aConnection: TSQLConnection): TOPSchemaInfo; override;
     // List of the reserved words of MySQL
     class function GetReservedWords: TUTF8StringArray; override;
   end;
@@ -269,26 +246,10 @@ Type
 
   TSQLDriverPostgreSQL = Class(TSQLDriver)
   public
-    // Returns 63, the longest name PostgreSQL accepts
-    function MaxIdentifierLength: Integer; override;
-    // Returns True: table changes in PostgreSQL can be rolled back
-    function SupportsTransactionalDDL: Boolean; override;
     // Returns True: generated keys can be returned by the insert itself
     function SupportsReturningClause: Boolean; override;
-    // Definition of an auto-increment primary key column using SERIAL or BIGSERIAL
-    function GetAutoIncColumnSQL(const aQuotedName: UTF8String; aIs64Bit: Boolean): UTF8String; override;
     // Query that fetches the next value of a sequence using nextval
     function GetSequenceNextValSQL(const aSequenceName: UTF8String): UTF8String; override;
-    // Keyword BOOLEAN for boolean columns
-    function GetBooleanKeyword: TSQLKeyWord; override;
-    // Keyword BYTEA for binary data columns
-    function GetBlobKeyword: TSQLKeyWord; override;
-    // Keyword TEXT for long text columns
-    function GetMemoKeyword: TSQLKeyWord; override;
-    // Returns True: IF NOT EXISTS is accepted when creating tables
-    function SupportsIfNotExists: Boolean; override;
-    // Reads the tables, columns, indexes and foreign keys of the current PostgreSQL schema through the data dictionary
-    function IntrospectSchema(aConnection: TSQLConnection): TOPSchemaInfo; override;
     // List of the reserved words of PostgreSQL
     class function GetReservedWords: TUTF8StringArray; override;
   end;
@@ -299,22 +260,14 @@ Type
     // Paging clause in the ROWS ... TO ... form of Firebird before version 3
     function GetLimitOffsetSQL(aLimit, aOffset: Integer): UTF8String; override;
   public
-    // Returns the longest name Firebird accepts
-    function MaxIdentifierLength: Integer; override;
-    // Returns False: Firebird before version 3 cannot change the nullability of a column
-    function CanAlterNullability: Boolean; override;
     // Returns True: generated keys can be returned by the insert itself
     function SupportsReturningClause: Boolean; override;
     // Query that fetches the next value of a sequence using NEXT VALUE FOR
     function GetSequenceNextValSQL(const aSequenceName: UTF8String): UTF8String; override;
-    // Returns SUB_TYPE 1, which makes a binary column hold text
-    function GetMemoSuffix: UTF8String; override;
     // True if the name starts with a letter and can be used without quotes
     function IsRegularIdentifier(const aIdentifier: UTF8String): Boolean; override;
-    // Raises an error: auto-increment columns need Firebird 3 or later
-    function GetAutoIncColumnSQL(const aQuotedName: UTF8String; aIs64Bit: Boolean): UTF8String; override;
-    // Reads the tables, columns, indexes and foreign keys of a Firebird (2.5 or later) database through the data dictionary
-    function IntrospectSchema(aConnection: TSQLConnection): TOPSchemaInfo; override;
+    // False: ExecDDLList commits each statement on its own
+    function SupportsTransactionalDDL: Boolean; override;
     // List of the reserved words of Firebird
     class function GetReservedWords: TUTF8StringArray; override;
   end;
@@ -325,13 +278,6 @@ Type
     // Paging clause in the OFFSET ... FETCH NEXT ... form
     function GetLimitOffsetSQL(aLimit, aOffset: Integer): UTF8String; override;
   public
-    // Returns True: Firebird 3 can change the nullability of a column
-    function CanAlterNullability: Boolean; override;
-    // Definition of an auto-increment primary key column using GENERATED AS IDENTITY
-    function GetAutoIncColumnSQL(const aQuotedName: UTF8String; aIs64Bit: Boolean): UTF8String; override;
-    // Keyword BOOLEAN for boolean columns
-    function GetBooleanKeyword: TSQLKeyWord; override;
-    // Note: CREATE TABLE IF NOT EXISTS needs Firebird 6, so SupportsIfNotExists is False
   end;
 
   { TSQLDriverSQLServer }
@@ -346,30 +292,12 @@ Type
     function PaginationRequiresOrderBy: Boolean; override;
     // Text escaped for a LIKE pattern, including the [ character
     function EscapeLikeText(const aText: UTF8String): UTF8String; override;
-    // Returns 128, the longest name SQL Server accepts
-    function MaxIdentifierLength: Integer; override;
-    // Returns True: table changes in SQL Server can be rolled back
-    function SupportsTransactionalDDL: Boolean; override;
     // Query that fetches the key generated by the last insert
     function GetPostInsertValueSQL: UTF8String; override;
     // SET NOCOUNT OFF: an insert batch that failed may have left NOCOUNT on
     function GetSameBatchResetSQL: UTF8String; override;
-    // Keyword BIT for boolean columns
-    function GetBooleanKeyword: TSQLKeyWord; override;
-    // Keyword for long text columns
-    function GetMemoKeyword: TSQLKeyWord; override;
-    // Column type for a date, time or date and time (DATETIME2)
-    function GetDateTimeTypeSQL(aKind: TOPFloatKind): UTF8String; override;
-    // Column type FLOAT(53) for a double precision number
-    function GetDoubleTypeSQL: UTF8String; override;
-    // Column type NVARCHAR(MAX) for long text
+    // Column type of wide long text (NVARCHAR(MAX))
     function GetMemoTypeSQL: UTF8String; override;
-    // Column type VARBINARY(MAX) for binary data
-    function GetBlobTypeSQL: UTF8String; override;
-    // Definition of an auto-increment primary key column using IDENTITY
-    function GetAutoIncColumnSQL(const aQuotedName: UTF8String; aIs64Bit: Boolean): UTF8String; override;
-    // The name between square brackets
-    function QuoteIdentifier(const aIdentifier: UTF8String): UTF8String; override;
     // List of the reserved words of SQL Server
     class function GetReservedWords: TUTF8StringArray; override;
   private
@@ -377,7 +305,7 @@ Type
   public
     // Creates a SQL Server driver with UnicodeStrings on
     Constructor Create(aDialect: TSQLDialect); override;
-    // NVARCHAR/NCHAR when UnicodeStrings is set, otherwise the VARCHAR/CHAR keywords
+    // The wide string types (NVARCHAR/NCHAR) of the SQL engine when UnicodeStrings is set
     function GetStringTypeSQL(aFixed: Boolean; aLength: Integer): UTF8String; override;
     { String columns as NVARCHAR/NCHAR, which hold any Unicode text (default).
       False creates VARCHAR/CHAR columns, which only hold the characters of
@@ -398,32 +326,12 @@ Type
     function GetEmptyInsertSQL(const aTable, aAutoIncColumn: UTF8String): UTF8String; override;
     // Date or timestamp literal for a DEFAULT clause
     function GetDateTimeLiteral(aKind: TOPFloatKind; aValue: TDateTime): UTF8String; override;
-    // Returns the longest name Oracle accepts
-    function MaxIdentifierLength: Integer; override;
     // Query that fetches the next value of a sequence
     function GetSequenceNextValSQL(const aSequenceName: UTF8String): UTF8String; override;
-    // Keyword CLOB for long text columns
-    function GetMemoKeyword: TSQLKeyWord; override;
     // True if the name starts with a letter and can be used without quotes
     function IsRegularIdentifier(const aIdentifier: UTF8String): Boolean; override;
     // False for a reserved word or a name that does not start with a letter
     function IsValidParamName(const aName: UTF8String): Boolean; override;
-    // Column type for a date or a date and time (time values use TIMESTAMP)
-    function GetDateTimeTypeSQL(aKind: TOPFloatKind): UTF8String; override;
-    // Column type BINARY_DOUBLE for a double precision number
-    function GetDoubleTypeSQL: UTF8String; override;
-    // Column type NUMBER(18,4) for a currency value
-    function GetCurrencyTypeSQL: UTF8String; override;
-    // Column type NUMBER(19) for a 64-bit whole number
-    function GetBigIntTypeSQL: UTF8String; override;
-    // Column type NUMBER(10) for a 32-bit whole number
-    function GetIntTypeSQL: UTF8String; override;
-    // Column type NUMBER(5) for a 16-bit whole number
-    function GetSmallIntTypeSQL: UTF8String; override;
-    // Reads the tables, columns, indexes and foreign keys of the current Oracle schema through the data dictionary
-    function IntrospectSchema(aConnection: TSQLConnection): TOPSchemaInfo; override;
-    // Definition of an auto-increment primary key column using GENERATED AS IDENTITY
-    function GetAutoIncColumnSQL(const aQuotedName: UTF8String; aIs64Bit: Boolean): UTF8String; override;
     // List of the reserved words of Oracle
     class function GetReservedWords: TUTF8StringArray; override;
   end;
@@ -647,15 +555,46 @@ constructor TSQLDriver.Create(aDialect: TSQLDialect);
 begin
   inherited Create;
   FDialect:=aDialect;
-  FQuoteChar:='"';
+  FQuoteChar:='';
   FReservedWordStrategy:=rwsNone;
   FReservedWordCache:=Nil;
 end;
 
 destructor TSQLDriver.Destroy;
 begin
+  FreeAndNil(FSQLEngine);
   FreeAndNil(FReservedWordCache);
   inherited Destroy;
+end;
+
+function TSQLDriver.SQLEngine: TFPDDSQLEngine;
+var
+  E: TFPDDSQLEngine;
+begin
+  if FSQLEngine=Nil then
+  begin
+    // Created before it is published
+    E:=CreateDatadictSQLEngine(FDialect);
+    EnterCriticalSection(OPFSingletonLock);
+    try
+      if FSQLEngine=Nil then
+      begin
+        FSQLEngine:=E;
+        E:=Nil;
+      end;
+    finally
+      LeaveCriticalSection(OPFSingletonLock);
+    end;
+    E.Free;
+  end;
+  Result:=FSQLEngine;
+end;
+
+function TSQLDriver.GetQuoteChar: String;
+begin
+  Result:=FQuoteChar;
+  if Result='' then
+    Result:=Copy(SQLEngine.QuoteIdentifier(''), 1, 1);
 end;
 
 procedure TSQLDriver.EnsureReservedWordCache;
@@ -753,23 +692,50 @@ begin
 end;
 
 function TSQLDriver.GetBooleanKeyword: TSQLKeyWord;
+var
+  T: UTF8String;
 begin
-  Result:=kwSmallInt;
+  T:=UpperCase(GetBooleanTypeSQL);
+  if T='BOOLEAN' then
+    Result:=kwBoolean
+  else if T='BIT' then
+    Result:=kwBit
+  else
+    Result:=kwSmallInt;
 end;
 
 function TSQLDriver.GetBlobKeyword: TSQLKeyWord;
 begin
-  Result:=kwBlob;
+  if Pos('BYTEA', UpperCase(GetBlobTypeSQL))=1 then
+    Result:=kwByteA
+  else
+    Result:=kwBlob;
 end;
 
 function TSQLDriver.GetMemoKeyword: TSQLKeyWord;
+var
+  T: UTF8String;
 begin
-  Result:=kwBlob;
+  T:=UpperCase(GetMemoTypeSQL);
+  if Pos('BLOB', T)=1 then
+    Result:=kwBlob
+  else if Pos('CLOB', T)>0 then
+    Result:=kwClob
+  else if Pos('TEXT', T)>0 then
+    Result:=kwText
+  else
+    Result:=kwMemo;
 end;
 
 function TSQLDriver.GetMemoSuffix: UTF8String;
+var
+  T: UTF8String;
 begin
-  Result:='';
+  T:=GetMemoTypeSQL;
+  if Pos('BLOB', UpperCase(T))=1 then
+    Result:=Copy(T, 5, Length(T))
+  else
+    Result:='';
 end;
 
 function TSQLDriver.NeedsFloatOverDecimal: Boolean;
@@ -779,80 +745,131 @@ end;
 
 function TSQLDriver.SupportsIfNotExists: Boolean;
 begin
-  Result:=False;
+  Result:=SQLEngine.SupportsIfNotExists;
 end;
 
 function TSQLDriver.GetDateTimeTypeSQL(aKind: TOPFloatKind): UTF8String;
 begin
   case aKind of
-    fkDate: Result:='DATE';
-    fkTime: Result:='TIME';
+    fkDate: Result:=SQLEngine.FieldTypeString(ftDate, 0, 0);
+    fkTime: Result:=SQLEngine.FieldTypeString(ftTime, 0, 0);
   else
-    Result:='TIMESTAMP';
+    Result:=SQLEngine.FieldTypeString(ftDateTime, 0, 0);
   end;
 end;
 
 function TSQLDriver.GetDoubleTypeSQL: UTF8String;
 begin
-  Result:='DOUBLE PRECISION';
+  Result:=SQLEngine.FieldTypeString(ftFloat, 0, 0);
 end;
 
 function TSQLDriver.GetSingleTypeSQL: UTF8String;
 begin
-  Result:='REAL';
+  Result:=SQLEngine.FieldTypeString(ftSingle, 0, 0);
 end;
 
 function TSQLDriver.GetCurrencyTypeSQL: UTF8String;
 begin
   // Currency has 4 decimals and at most 15 integer digits
-  Result:='DECIMAL(18,4)';
+  Result:=SQLEngine.FieldTypeString(ftBCD, 4, 18);
 end;
 
 function TSQLDriver.GetBigIntTypeSQL: UTF8String;
 begin
-  Result:='BIGINT';
+  Result:=SQLEngine.FieldTypeString(ftLargeint, 0, 0);
 end;
 
 function TSQLDriver.GetIntTypeSQL: UTF8String;
 begin
-  Result:='';
+  Result:=SQLEngine.FieldTypeString(ftInteger, 0, 0);
 end;
 
 function TSQLDriver.GetSmallIntTypeSQL: UTF8String;
 begin
-  Result:='';
+  Result:=SQLEngine.FieldTypeString(ftSmallint, 0, 0);
+end;
+
+function TSQLDriver.GetBooleanTypeSQL: UTF8String;
+begin
+  Result:=SQLEngine.FieldTypeString(ftBoolean, 0, 0);
 end;
 
 function TSQLDriver.GetMemoTypeSQL: UTF8String;
 begin
-  Result:='';
+  Result:=SQLEngine.FieldTypeString(ftMemo, 0, 0);
 end;
 
 function TSQLDriver.GetBlobTypeSQL: UTF8String;
 begin
-  Result:='';
+  Result:=SQLEngine.FieldTypeString(ftBlob, 0, 0);
 end;
 
 function TSQLDriver.GetStringTypeSQL(aFixed: Boolean; aLength: Integer): UTF8String;
 begin
-  Result:='';
+  if aFixed then
+    Result:=SQLEngine.FieldTypeString(ftFixedChar, aLength, 0)
+  else
+    Result:=SQLEngine.FieldTypeString(ftString, aLength, 0);
 end;
 
-function TSQLDriver.GetAutoIncColumnSQL(const aQuotedName: UTF8String; aIs64Bit: Boolean): UTF8String;
+function TSQLDriver.GetAutoIncTypeSQL(aIs64Bit: Boolean): UTF8String;
 begin
-  // SQLite: an INTEGER PRIMARY KEY is the 64-bit rowid
-  Result:=aQuotedName+' INTEGER PRIMARY KEY';
+  if aIs64Bit then
+    Result:=GetBigIntTypeSQL
+  else
+    Result:=GetIntTypeSQL;
+end;
+
+type
+  // Access to the column declaration of an SQL engine
+  TFPDDSQLEngineAccess = class(TFPDDSQLEngine);
+
+function TSQLDriver.GetAutoIncColumnSQL(const aQuotedName: UTF8String; aIs64Bit: Boolean): UTF8String;
+const
+  cName = 'opf_autoinc';
+var
+  DD: TFPDataDictionary;
+  T: TDDTableDef;
+  F: TDDFieldDef;
+  S, P: Integer;
+  Decl: UTF8String;
+begin
+  if (Dialect<>dSQLite) and not SQLEngine.SupportsIdentity then
+    raise EOPF.CreateFmt(SErrAutoIncNeedsFirebird3, [aQuotedName]);
+  DD:=TFPDataDictionary.Create;
+  try
+    DD.SourceDialect:=SQLEngine.DialectName;
+    T:=DD.Tables.AddTable('opf_table');
+    F:=T.Fields.AddField(cName);
+    F.DBTypeName:=GetAutoIncTypeSQL(aIs64Bit);
+    F.FieldType:=SQLEngine.NativeTypeToFieldType(F.DBTypeName, S, P);
+    if Dialect<>dSQLite then
+      F.IdentityKind:=ikByDefault;
+    SQLEngine.TableDef:=T;
+    try
+      Decl:=TFPDDSQLEngineAccess(SQLEngine).FieldDeclarationString(F);
+    finally
+      SQLEngine.TableDef:=Nil;
+    end;
+    Result:=aQuotedName+Copy(Decl, Length(SQLEngine.IdentifierString(cName))+1, Length(Decl))+' PRIMARY KEY';
+  finally
+    DD.Free;
+  end;
 end;
 
 function TSQLDriver.IntrospectSchema(aConnection: TSQLConnection): TOPSchemaInfo;
 begin
-  Result:=nil;
-  raise EOPF.CreateFmt('IntrospectSchema is not supported by %s dialect', [Dialect.ToString]);
+  if not DatadictCanImport(Dialect) then
+    raise EOPF.CreateFmt('IntrospectSchema is not supported by %s dialect', [Dialect.ToString]);
+  Result:=DatadictIntrospectSchema(aConnection, Dialect);
 end;
 
 function TSQLDriver.QuoteIdentifier(const aIdentifier: UTF8String): UTF8String;
 begin
-  Result:=FQuoteChar+StringReplace(aIdentifier,FQuoteChar,FQuoteChar+FQuoteChar,[rfReplaceAll])+FQuoteChar;
+  if FQuoteChar='' then
+    Result:=SQLEngine.QuoteIdentifier(aIdentifier)
+  else
+    Result:=FQuoteChar+StringReplace(aIdentifier,FQuoteChar,FQuoteChar+FQuoteChar,[rfReplaceAll])+FQuoteChar;
 end;
 
 function TSQLDriver.IsReservedWord(const aWord: UTF8String): Boolean;
@@ -1019,22 +1036,22 @@ end;
 
 function TSQLDriver.MaxIdentifierLength: Integer;
 begin
-  Result:=0;
+  Result:=SQLEngine.MaxIdentifierLength;
 end;
 
 function TSQLDriver.SupportsTransactionalDDL: Boolean;
 begin
-  Result:=False;
+  Result:=SQLEngine.SupportsTransactionalDDL;
 end;
 
 function TSQLDriver.CanAlterColumnType: Boolean;
 begin
-  Result:=True;
+  Result:=SQLEngine.CanAlterFieldType;
 end;
 
 function TSQLDriver.CanAlterNullability: Boolean;
 begin
-  Result:=True;
+  Result:=SQLEngine.CanAlterNullability;
 end;
 
 { TSQLDriverVanilla }
@@ -1068,40 +1085,15 @@ begin
   Result:='SELECT last_insert_rowid()';
 end;
 
-function TSQLDriverSQLite.GetBooleanKeyword: TSQLKeyWord;
+function TSQLDriverSQLite.GetAutoIncTypeSQL(aIs64Bit: Boolean): UTF8String;
 begin
-  Result:=kwBoolean;
-end;
-
-function TSQLDriverSQLite.GetMemoKeyword: TSQLKeyWord;
-begin
-  Result:=kwText;
-end;
-
-function TSQLDriverSQLite.SupportsIfNotExists: Boolean;
-begin
-  Result:=True;
+  Result:=SQLEngine.FieldTypeString(ftInteger, 0, 0);
 end;
 
 function TSQLDriverSQLite.GetNoLimitSQL: UTF8String;
 begin
   // SQLite has no OFFSET without LIMIT
   Result:='LIMIT -1';
-end;
-
-function TSQLDriverSQLite.SupportsTransactionalDDL: Boolean;
-begin
-  Result:=True;
-end;
-
-function TSQLDriverSQLite.CanAlterColumnType: Boolean;
-begin
-  Result:=False;
-end;
-
-function TSQLDriverSQLite.CanAlterNullability: Boolean;
-begin
-  Result:=False;
 end;
 
 class function TSQLDriverSQLite.GetReservedWords: TUTF8StringArray;
@@ -1128,32 +1120,11 @@ begin
   );
 end;
 
-function TSQLDriverSQLite.IntrospectSchema(aConnection: TSQLConnection): TOPSchemaInfo;
-begin
-  Result:=DatadictIntrospectSchema(aConnection, Dialect);
-end;
-
 { TSQLDriverMySQL }
-
-constructor TSQLDriverMySQL.Create(aDialect: TSQLDialect);
-begin
-  inherited Create(aDialect);
-  FQuoteChar:='`';
-end;
 
 function TSQLDriverMySQL.GetPostInsertValueSQL: UTF8String;
 begin
   Result:='SELECT LAST_INSERT_ID()';
-end;
-
-function TSQLDriverMySQL.GetMemoKeyword: TSQLKeyWord;
-begin
-  Result:=kwText;
-end;
-
-function TSQLDriverMySQL.SupportsIfNotExists: Boolean;
-begin
-  Result:=True;
 end;
 
 function TSQLDriverMySQL.GetNoLimitSQL: UTF8String;
@@ -1171,11 +1142,6 @@ function TSQLDriverMySQL.QuoteStringLiteral(const aValue: UTF8String): UTF8Strin
 begin
   // Backslash is an escape character in MySQL string literals
   Result:=inherited QuoteStringLiteral(StringReplace(aValue, '\', '\\', [rfReplaceAll]));
-end;
-
-function TSQLDriverMySQL.MaxIdentifierLength: Integer;
-begin
-  Result:=64;
 end;
 
 class function TSQLDriverMySQL.GetReservedWords: TUTF8StringArray;
@@ -1221,11 +1187,6 @@ begin
   );
 end;
 
-function TSQLDriverMySQL.IntrospectSchema(aConnection: TSQLConnection): TOPSchemaInfo;
-begin
-  Result:=DatadictIntrospectSchema(aConnection, Dialect);
-end;
-
 { TSQLDriverPostgreSQL }
 
 function TSQLDriverPostgreSQL.SupportsReturningClause: Boolean;
@@ -1237,36 +1198,6 @@ function TSQLDriverPostgreSQL.GetSequenceNextValSQL(const aSequenceName: UTF8Str
 begin
   // nextval takes the name as text, parsed like an identifier in SQL
   Result:='SELECT nextval('+QuoteStringLiteral(FormatQualifiedIdentifier(aSequenceName))+')';
-end;
-
-function TSQLDriverPostgreSQL.GetBooleanKeyword: TSQLKeyWord;
-begin
-  Result:=kwBoolean;
-end;
-
-function TSQLDriverPostgreSQL.GetBlobKeyword: TSQLKeyWord;
-begin
-  Result:=kwByteA;
-end;
-
-function TSQLDriverPostgreSQL.GetMemoKeyword: TSQLKeyWord;
-begin
-  Result:=kwText;
-end;
-
-function TSQLDriverPostgreSQL.SupportsIfNotExists: Boolean;
-begin
-  Result:=True;
-end;
-
-function TSQLDriverPostgreSQL.MaxIdentifierLength: Integer;
-begin
-  Result:=63;
-end;
-
-function TSQLDriverPostgreSQL.SupportsTransactionalDDL: Boolean;
-begin
-  Result:=True;
 end;
 
 class function TSQLDriverPostgreSQL.GetReservedWords: TUTF8StringArray;
@@ -1293,11 +1224,6 @@ begin
   );
 end;
 
-function TSQLDriverPostgreSQL.IntrospectSchema(aConnection: TSQLConnection): TOPSchemaInfo;
-begin
-  Result:=DatadictIntrospectSchema(aConnection, Dialect);
-end;
-
 { TSQLDriverFirebird }
 
 function TSQLDriverFirebird.SupportsReturningClause: Boolean;
@@ -1305,14 +1231,14 @@ begin
   Result:=True;
 end;
 
+function TSQLDriverFirebird.SupportsTransactionalDDL: Boolean;
+begin
+  Result:=False;
+end;
+
 function TSQLDriverFirebird.GetSequenceNextValSQL(const aSequenceName: UTF8String): UTF8String;
 begin
   Result:='SELECT NEXT VALUE FOR '+FormatQualifiedIdentifier(aSequenceName)+' FROM RDB$DATABASE';
-end;
-
-function TSQLDriverFirebird.GetMemoSuffix: UTF8String;
-begin
-  Result:=' SUB_TYPE 1';
 end;
 
 function TSQLDriverFirebird.IsRegularIdentifier(const aIdentifier: UTF8String): Boolean;
@@ -1362,24 +1288,7 @@ begin
     Result:='ROWS ' + IntToStr(Int64(aOffset) + 1) + ' TO ' + IntToStr(High(Int64));
 end;
 
-function TSQLDriverFirebird.MaxIdentifierLength: Integer;
-begin
-  // 31 up to Firebird 3; Firebird 4 allows 63, but the dialect does not tell
-  Result:=31;
-end;
-
-function TSQLDriverFirebird.CanAlterNullability: Boolean;
-begin
-  // SET/DROP NOT NULL needs Firebird 3
-  Result:=False;
-end;
-
 { TSQLDriverFirebird3 }
-
-function TSQLDriverFirebird3.CanAlterNullability: Boolean;
-begin
-  Result:=True;
-end;
 
 function TSQLDriverFirebird3.GetLimitOffsetSQL(aLimit, aOffset: Integer): UTF8String;
 begin
@@ -1395,19 +1304,6 @@ begin
   end;
 end;
 
-function TSQLDriverFirebird3.GetBooleanKeyword: TSQLKeyWord;
-begin
-  Result:=kwBoolean;
-end;
-
-{ Only uses system tables and columns that exist since Firebird 2.5. In 2.5,
-  RDB$SYSTEM_FLAG of user tables and indexes can be NULL. }
-
-function TSQLDriverFirebird.IntrospectSchema(aConnection: TSQLConnection): TOPSchemaInfo;
-begin
-  Result:=DatadictIntrospectSchema(aConnection, Dialect);
-end;
-
 { TSQLDriverSQLServer }
 
 function TSQLDriverSQLServer.GetPostInsertValueSQL: UTF8String;
@@ -1418,31 +1314,6 @@ end;
 function TSQLDriverSQLServer.GetSameBatchResetSQL: UTF8String;
 begin
   Result:='SET NOCOUNT OFF';
-end;
-
-function TSQLDriverSQLServer.GetBooleanKeyword: TSQLKeyWord;
-begin
-  Result:=kwBit;
-end;
-
-function TSQLDriverSQLServer.GetMemoKeyword: TSQLKeyWord;
-begin
-  Result:=kwMemo;
-end;
-
-function TSQLDriverSQLServer.QuoteIdentifier(const aIdentifier: UTF8String): UTF8String;
-begin
-  Result:='['+StringReplace(aIdentifier,']',']]',[rfReplaceAll])+']';
-end;
-
-function TSQLDriverSQLServer.MaxIdentifierLength: Integer;
-begin
-  Result:=128;
-end;
-
-function TSQLDriverSQLServer.SupportsTransactionalDDL: Boolean;
-begin
-  Result:=True;
 end;
 
 function TSQLDriverSQLServer.AutoIncRetrieval: TOPAutoIncRetrieval;
@@ -1526,11 +1397,6 @@ begin
   Result:='SELECT '+FormatQualifiedIdentifier(aSequenceName)+'.NEXTVAL FROM DUAL';
 end;
 
-function TSQLDriverOracle.GetMemoKeyword: TSQLKeyWord;
-begin
-  Result:=kwClob;
-end;
-
 function TSQLDriverOracle.IsRegularIdentifier(const aIdentifier: UTF8String): Boolean;
 begin
   // Oracle identifiers must start with a letter
@@ -1554,49 +1420,6 @@ begin
   end;
 end;
 
-function TSQLDriverOracle.GetDateTimeTypeSQL(aKind: TOPFloatKind): UTF8String;
-begin
-  // Oracle has no TIME type, and its DATE holds a time part
-  case aKind of
-    fkDate: Result:='DATE';
-  else
-    Result:='TIMESTAMP';
-  end;
-end;
-
-function TSQLDriverOracle.GetDoubleTypeSQL: UTF8String;
-begin
-  Result:='BINARY_DOUBLE';
-end;
-
-function TSQLDriverOracle.GetCurrencyTypeSQL: UTF8String;
-begin
-  Result:='NUMBER(18,4)';
-end;
-
-function TSQLDriverOracle.GetBigIntTypeSQL: UTF8String;
-begin
-  Result:='NUMBER(19)';
-end;
-
-function TSQLDriverOracle.GetIntTypeSQL: UTF8String;
-begin
-  Result:='NUMBER(10)';
-end;
-
-function TSQLDriverOracle.GetSmallIntTypeSQL: UTF8String;
-begin
-  Result:='NUMBER(5)';
-end;
-
-{ NUMBER columns report their precision and scale; a NUMBER declared as
-  INTEGER (no precision, scale 0) reports precision 38. }
-
-function TSQLDriverOracle.IntrospectSchema(aConnection: TSQLConnection): TOPSchemaInfo;
-begin
-  Result:=DatadictIntrospectSchema(aConnection, Dialect);
-end;
-
 function TSQLDriverOracle.GetEmptyInsertSQL(const aTable, aAutoIncColumn: UTF8String): UTF8String;
 begin
   // Oracle has no DEFAULT VALUES
@@ -1615,32 +1438,12 @@ begin
     Result:='TIMESTAMP ' + inherited GetDateTimeLiteral(fkDateTime, aValue);
 end;
 
-function TSQLDriverOracle.MaxIdentifierLength: Integer;
-begin
-  // 128 since Oracle 12.2, 30 before
-  Result:=30;
-end;
-
 function TSQLDriverOracle.AutoIncRetrieval: TOPAutoIncRetrieval;
 begin
   Result:=airReturningInto;
 end;
 
-function TSQLDriverOracle.GetAutoIncColumnSQL(const aQuotedName: UTF8String; aIs64Bit: Boolean): UTF8String;
-begin
-  // Oracle 12c and later
-  if aIs64Bit then
-    Result:=aQuotedName+' NUMBER(19) GENERATED BY DEFAULT ON NULL AS IDENTITY PRIMARY KEY'
-  else
-    Result:=aQuotedName+' NUMBER(10) GENERATED BY DEFAULT ON NULL AS IDENTITY PRIMARY KEY';
-end;
-
 { Type overrides for the other dialects }
-
-function TSQLDriverVanilla.GetDoubleTypeSQL: UTF8String;
-begin
-  Result:='FLOAT';
-end;
 
 function TSQLDriverVanilla.GetCurrencyTypeSQL: UTF8String;
 begin
@@ -1650,79 +1453,18 @@ end;
 
 function TSQLDriverMySQL.GetDateTimeTypeSQL(aKind: TOPFloatKind): UTF8String;
 begin
-  // Millisecond precision; MySQL TIMESTAMP has a limited range and time zone handling
+  // With milliseconds
   case aKind of
-    fkDate: Result:='DATE';
-    fkTime: Result:='TIME(3)';
+    fkDate: Result:=inherited GetDateTimeTypeSQL(aKind);
+    fkTime: Result:=SQLEngine.FieldTypeString(ftTime, 0, 3);
   else
-    Result:='DATETIME(3)';
+    Result:=SQLEngine.FieldTypeString(ftDateTime, 0, 3);
   end;
-end;
-
-function TSQLDriverMySQL.GetDoubleTypeSQL: UTF8String;
-begin
-  Result:='DOUBLE';
-end;
-
-function TSQLDriverMySQL.GetSingleTypeSQL: UTF8String;
-begin
-  Result:='FLOAT';
-end;
-
-function TSQLDriverMySQL.GetAutoIncColumnSQL(const aQuotedName: UTF8String; aIs64Bit: Boolean): UTF8String;
-begin
-  if aIs64Bit then
-    Result:=aQuotedName+' BIGINT PRIMARY KEY AUTO_INCREMENT'
-  else
-    Result:=aQuotedName+' INTEGER PRIMARY KEY AUTO_INCREMENT';
-end;
-
-function TSQLDriverPostgreSQL.GetAutoIncColumnSQL(const aQuotedName: UTF8String; aIs64Bit: Boolean): UTF8String;
-begin
-  if aIs64Bit then
-    Result:=aQuotedName+' BIGSERIAL PRIMARY KEY'
-  else
-    Result:=aQuotedName+' SERIAL PRIMARY KEY';
-end;
-
-function TSQLDriverFirebird.GetAutoIncColumnSQL(const aQuotedName: UTF8String; aIs64Bit: Boolean): UTF8String;
-begin
-  // Firebird before 3.0 needs a generator and a trigger, which the DDL builder does not create
-  Result:='';
-  raise EOPF.CreateFmt(SErrAutoIncNeedsFirebird3, [aQuotedName]);
-end;
-
-function TSQLDriverFirebird3.GetAutoIncColumnSQL(const aQuotedName: UTF8String; aIs64Bit: Boolean): UTF8String;
-begin
-  if aIs64Bit then
-    Result:=aQuotedName+' BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY'
-  else
-    Result:=aQuotedName+' INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY';
-end;
-
-function TSQLDriverSQLServer.GetDateTimeTypeSQL(aKind: TOPFloatKind): UTF8String;
-begin
-  case aKind of
-    fkDate: Result:='DATE';
-    fkTime: Result:='TIME';
-  else
-    Result:='DATETIME2';
-  end;
-end;
-
-function TSQLDriverSQLServer.GetDoubleTypeSQL: UTF8String;
-begin
-  Result:='FLOAT(53)';
 end;
 
 function TSQLDriverSQLServer.GetMemoTypeSQL: UTF8String;
 begin
-  Result:='NVARCHAR(MAX)';
-end;
-
-function TSQLDriverSQLServer.GetBlobTypeSQL: UTF8String;
-begin
-  Result:='VARBINARY(MAX)';
+  Result:=SQLEngine.FieldTypeString(ftWideMemo, 0, 0);
 end;
 
 constructor TSQLDriverSQLServer.Create(aDialect: TSQLDialect);
@@ -1734,22 +1476,11 @@ end;
 function TSQLDriverSQLServer.GetStringTypeSQL(aFixed: Boolean; aLength: Integer): UTF8String;
 begin
   if not FUnicodeStrings then
-    Exit('');
-  // NCHAR/NVARCHAR take at most 4000 characters
-  if aLength>4000 then
-    Result:='NVARCHAR(MAX)'
+    Result:=inherited GetStringTypeSQL(aFixed, aLength)
   else if aFixed then
-    Result:='NCHAR('+IntToStr(aLength)+')'
+    Result:=SQLEngine.FieldTypeString(ftFixedWideChar, aLength, 0)
   else
-    Result:='NVARCHAR('+IntToStr(aLength)+')';
-end;
-
-function TSQLDriverSQLServer.GetAutoIncColumnSQL(const aQuotedName: UTF8String; aIs64Bit: Boolean): UTF8String;
-begin
-  if aIs64Bit then
-    Result:=aQuotedName+' BIGINT IDENTITY(1,1) PRIMARY KEY'
-  else
-    Result:=aQuotedName+' INT IDENTITY(1,1) PRIMARY KEY';
+    Result:=SQLEngine.FieldTypeString(ftWideString, aLength, 0);
 end;
 
 class function TSQLDriverOracle.GetReservedWords: TUTF8StringArray;

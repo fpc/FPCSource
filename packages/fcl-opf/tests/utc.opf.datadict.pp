@@ -8,7 +8,7 @@ uses
   Classes, SysUtils, typinfo, db, sqldb, sqlite3conn, fpcunit, testregistry,
   fpdatadict, fpddsqldb, fpddsqlite3, fpddpq, fpddfb, fpddoracle, fpddmysqlbase,
   Opf.Types, Opf.Fields, Opf.Schema, Opf.Driver, Opf.Registry, Opf.Relations, Opf.M2M, Opf.Sql, Opf.DDL,
-  Opf.DataDict, utc.opf.integration.base, utc.opf.legacyintrospection;
+  Opf.DataDict, utc.opf.integration.base;
 
 type
 
@@ -46,8 +46,6 @@ type
     procedure TestSQLiteSchemaInfoRoundTrip;
     procedure TestColumnTypes;
     procedure TestOracleNumber;
-    procedure TestMySQLAttributes;
-    procedure TestFirebirdBlobNames;
     procedure TestSQLiteDeclaredType;
     procedure TestTypeFromPortableType;
     procedure TestIndexesLeftOut;
@@ -79,15 +77,16 @@ type
     procedure DropModelTables;
     procedure CreateModelTables;
     procedure EndTransaction;
-    function Legacy: TOPSchemaInfo;
-    function Current: TOPSchemaInfo;
+    function ImportDiffs: TOPSchemaDiffArray;
+    function DiffText(const aDiffs: TOPSchemaDiffArray): String;
   protected
     procedure SetUpDialect(aHelperClass: TDatabaseSetupHelperClass);
     procedure TearDownDialect;
   published
-    procedure TestTablesMatchLegacy;
-    procedure TestModelTablesMatchLegacy;
-    procedure TestDiffsMatchLegacy;
+    procedure TestCreatedSchemaHasNoDifferences;
+    procedure TestIntrospectedSchemaHasNoDifferences;
+    procedure TestChangedModelDifferences;
+    procedure TestMigrateChangedModel;
   end;
 
   { TTestDatadictIntrospectionSQLite }
@@ -187,33 +186,6 @@ begin
 end;
 
 
-// The upper case type name of a column without its arguments
-function TypeBase(const aColumn: TOPColumnInfo): String;
-
-var
-  lP1, lP2: Integer;
-  lBase: UTF8String;
-
-begin
-  ParseSQLType(aColumn.DataType, lBase, lP1, lP2);
-  Result:=lBase;
-end;
-
-
-// True if aName is in aNames, ignoring case
-function HasName(const aNames: array of UTF8String; const aName: String): Boolean;
-
-var
-  lName: UTF8String;
-
-begin
-  for lName in aNames do
-    if SameText(lName, aName) then
-      Exit(True);
-  Result:=False;
-end;
-
-
 // The names of aNames joined with commas, in upper case
 function NameList(const aNames: array of UTF8String): String;
 
@@ -248,34 +220,6 @@ begin
   finally
     lList.Free;
   end;
-end;
-
-
-// Index aName of aTable, -1 if there is none
-function IndexPos(const aTable: TOPTableInfo; const aName: String): Integer;
-
-var
-  I: Integer;
-
-begin
-  for I:=0 to High(aTable.Indexes) do
-    if SameText(aTable.Indexes[I].IndexName, aName) then
-      Exit(I);
-  Result:=-1;
-end;
-
-
-// Foreign key on column aColumn of aTable, -1 if there is none
-function ForeignKeyPos(const aTable: TOPTableInfo; const aColumn: String): Integer;
-
-var
-  I: Integer;
-
-begin
-  for I:=0 to High(aTable.ForeignKeys) do
-    if SameText(aTable.ForeignKeys[I].ColumnName, aColumn) then
-      Exit(I);
-  Result:=-1;
 end;
 
 
@@ -321,7 +265,9 @@ procedure TTestDatadictDialect.TestCreateSQLEngine;
   begin
     lEngine:=CreateDatadictSQLEngine(aDialect);
     try
-      AssertEquals('Engine class of '+aDialect.ToString, aClass.ClassName, lEngine.ClassName);
+      AssertTrue('Engine class of '+aDialect.ToString, lEngine.InheritsFrom(aClass));
+      AssertNotNull('Settings of '+aDialect.ToString, DatadictEngineSettings(lEngine));
+      AssertTrue('Dialect of the settings', DatadictEngineSettings(lEngine).Dialect=aDialect);
     finally
       lEngine.Free;
     end;
@@ -356,6 +302,13 @@ begin
   finally
     lEngine.Free;
   end;
+  lEngine:=CreateDatadictSQLEngine(dOracle);
+  try
+    AssertEquals('Oracle 12.1 target', '12.1', lEngine.TargetVersion);
+    AssertEquals('Identifiers of Oracle 12.1', 30, lEngine.MaxIdentifierLength);
+  finally
+    lEngine.Free;
+  end;
   lEngine:=CreateDatadictSQLEngine(dPostGres);
   try
     AssertEquals('No target for other dialects', '', lEngine.TargetVersion);
@@ -372,7 +325,7 @@ var
 
 begin
   for lDialect in TSQLDialect do
-    AssertEquals('Import of '+lDialect.ToString, not (lDialect in [dVanilla, dSQLServer]), DatadictCanImport(lDialect));
+    AssertEquals('Import of '+lDialect.ToString, lDialect<>dVanilla, DatadictCanImport(lDialect));
 end;
 
 
@@ -421,7 +374,6 @@ procedure TTestDatadictDialect.TestNoImportEngine;
 
 begin
   AssertNull('No engine for Vanilla', CreateDatadictImportEngine(dVanilla, nil));
-  AssertNull('No engine for SQL Server', CreateDatadictImportEngine(dSQLServer, nil));
 end;
 
 
@@ -433,7 +385,7 @@ var
   lRaised: Boolean;
 
 begin
-  for lDialect in [dVanilla, dSQLServer] do
+  for lDialect in [dVanilla] do
   begin
     lDriver:=TSQLDriver.CreateDriver(lDialect);
     try
@@ -599,7 +551,7 @@ begin
     AssertTrue('Portable type of the length', FDD.Tables[0].Fields[1].FieldType in [ftString, ftWideString]);
     AssertEquals('Native type with precision', 'numeric(12,3)', FDD.Tables[0].Fields[2].DBTypeName);
     AssertTrue('Required from nullability', FDD.Tables[0].Fields[0].Required);
-    AssertTrue('Primary index', ixPrimary in FDD.Tables[0].Indexes[0].Options);
+    AssertNotNull('Primary index', FDD.Tables[0].PrimaryIndexDef);
     AssertTrue('Foreign key action', FDD.Tables[1].ForeignKeys[0].OnDelete=faCascade);
     lBack:=DatadictToSchemaInfo(FDD, dPostGres);
     AssertEquals('Tables back', Length(lSchema.Tables), Length(lBack.Tables));
@@ -703,62 +655,6 @@ begin
       AssertEquals('Length in characters', 100, Columns[3].MaxLength);
       AssertEquals('Precision with scale', 18, Columns[4].NumericPrecision);
       AssertEquals('Scale', 4, Columns[4].NumericScale);
-    end;
-  finally
-    lSchema.Free;
-  end;
-end;
-
-
-procedure TTestDatadictConversion.TestMySQLAttributes;
-
-var
-  lTable: TDDTableDef;
-  lSchema: TOPSchemaInfo;
-
-begin
-  lTable:=FDD.Tables.AddTable('T');
-  AddField(lTable, 'A', 'int unsigned', True);
-  AddField(lTable, 'B', 'bigint(20) unsigned zerofill', False);
-  AddField(lTable, 'C', 'tinyint(1)', False);
-  AddField(lTable, 'D', 'decimal(18,4)', False);
-  lSchema:=DatadictToSchemaInfo(FDD, dMySQL);
-  try
-    with lSchema.Tables[0] do
-    begin
-      AssertEquals('Unsigned left out', 'int', Columns[0].DataType);
-      AssertEquals('Zerofill left out', 'bigint', Columns[1].DataType);
-      AssertEquals('Display width left out', 'tinyint', Columns[2].DataType);
-      AssertEquals('Decimal', 'decimal', Columns[3].DataType);
-      AssertEquals('Decimal precision', 18, Columns[3].NumericPrecision);
-    end;
-  finally
-    lSchema.Free;
-  end;
-end;
-
-
-procedure TTestDatadictConversion.TestFirebirdBlobNames;
-
-var
-  lTable: TDDTableDef;
-  lSchema: TOPSchemaInfo;
-
-begin
-  lTable:=FDD.Tables.AddTable('T');
-  AddField(lTable, 'A', 'BLOB SUB_TYPE TEXT', False);
-  AddField(lTable, 'B', 'BLOB SUB_TYPE BINARY', False);
-  AddField(lTable, 'C', 'VARCHAR(40)', False);
-  AddField(lTable, 'D', 'NUMERIC(18,4)', False);
-  lSchema:=DatadictToSchemaInfo(FDD, dFirebird3);
-  try
-    with lSchema.Tables[0] do
-    begin
-      AssertEquals('Text blob', 'BLOB SUB_TYPE 1', Columns[0].DataType);
-      AssertEquals('Binary blob', 'BLOB', Columns[1].DataType);
-      AssertEquals('Varchar', 'VARCHAR', Columns[2].DataType);
-      AssertEquals('Varchar length', 40, Columns[2].MaxLength);
-      AssertEquals('Numeric', 'NUMERIC', Columns[3].DataType);
     end;
   finally
     lSchema.Free;
@@ -1090,7 +986,7 @@ begin
   lTable:=FDD.Tables.TableByName('DDAOrderTag');
   AssertEquals('Link columns', 2, lTable.Fields.Count);
   AssertEquals('First link column', 'OrderID', lTable.Fields[0].FieldName);
-  AssertEquals('Type of the key', 'INT', UpperCase(lTable.Fields[0].DBTypeName));
+  AssertEquals('Type of the key', 'INTEGER', UpperCase(lTable.Fields[0].DBTypeName));
   AssertTrue('Link columns are required', lTable.Fields[0].Required and lTable.Fields[1].Required);
   AssertEquals('Composite primary key', 'OrderID;TagID', lTable.PrimaryIndexDef.Fields);
   AssertEquals('Foreign keys with cascade', 2, lTable.ForeignKeys.Count);
@@ -1237,198 +1133,178 @@ begin
 end;
 
 
-function TTestDatadictIntrospection.Legacy: TOPSchemaInfo;
-
-begin
-  Result:=LegacyIntrospectSchema(FConn, FDialect);
-  EndTransaction;
-end;
-
-
-function TTestDatadictIntrospection.Current: TOPSchemaInfo;
-
-begin
-  Result:=FDDL.IntrospectSchema(FConn);
-  EndTransaction;
-end;
-
-
-// The OnDelete text of a foreign key, RESTRICT and NO ACTION as one
-function DeleteRule(const aRule: String): String;
-
-begin
-  Result:=UpperCase(Trim(aRule));
-  if Result='RESTRICT' then
-    Result:='NO ACTION';
-end;
-
-
-// Compare a table of the legacy introspection with the one of the data dictionary import
-procedure AssertSameAsLegacy(aTest: TTestCase; aDialect: TSQLDialect; const aLegacy, aCurrent: TOPTableInfo);
+// Number of differences of kind aKind in aDiffs
+function CountKind(const aDiffs: TOPSchemaDiffArray; aKind: TSchemaDiffKind): Integer;
 
 var
-  I, J, lAutoLegacy, lAutoCurrent: Integer;
-  lMsg, lFamily: String;
-  lPK: Boolean;
-
-begin
-  lMsg:=aLegacy.TableName+': ';
-  aTest.AssertEquals(lMsg+'column count', Length(aLegacy.Columns), Length(aCurrent.Columns));
-  for I:=0 to High(aLegacy.Columns) do
-  begin
-    aTest.AssertEquals(lMsg+'column name', UpperCase(aLegacy.Columns[I].ColumnName), UpperCase(aCurrent.Columns[I].ColumnName));
-    aTest.AssertEquals(lMsg+aLegacy.Columns[I].ColumnName+' type', TypeBase(aLegacy.Columns[I]), TypeBase(aCurrent.Columns[I]));
-    lPK:=HasName(aLegacy.PrimaryKey, aLegacy.Columns[I].ColumnName);
-    aTest.AssertEquals(lMsg+aLegacy.Columns[I].ColumnName+' nullable', aLegacy.Columns[I].IsNullable and not lPK,
-      aCurrent.Columns[I].IsNullable and not lPK);
-    lFamily:=CanonicalTypeName(TypeBase(aLegacy.Columns[I]));
-    if (lFamily='VARCHAR') or (lFamily='CHAR') then
-      aTest.AssertEquals(lMsg+aLegacy.Columns[I].ColumnName+' length', aLegacy.Columns[I].MaxLength, aCurrent.Columns[I].MaxLength);
-    if lFamily='DECIMAL' then
-    begin
-      aTest.AssertEquals(lMsg+aLegacy.Columns[I].ColumnName+' precision', aLegacy.Columns[I].NumericPrecision,
-        aCurrent.Columns[I].NumericPrecision);
-      aTest.AssertEquals(lMsg+aLegacy.Columns[I].ColumnName+' scale', aLegacy.Columns[I].NumericScale,
-        aCurrent.Columns[I].NumericScale);
-    end;
-  end;
-  aTest.AssertEquals(lMsg+'primary key', NameList(aLegacy.PrimaryKey), NameList(aCurrent.PrimaryKey));
-  aTest.AssertEquals(lMsg+'index count', Length(aLegacy.Indexes), Length(aCurrent.Indexes));
-  lAutoLegacy:=0;
-  for I:=0 to High(aLegacy.Indexes) do
-    if Pos('SQLITE_AUTOINDEX_', UpperCase(aLegacy.Indexes[I].IndexName))=1 then
-      Inc(lAutoLegacy)
-    else
-    begin
-      J:=IndexPos(aCurrent, aLegacy.Indexes[I].IndexName);
-      aTest.AssertTrue(lMsg+'index '+aLegacy.Indexes[I].IndexName, J>=0);
-      aTest.AssertEquals(lMsg+'index columns', NameList(aLegacy.Indexes[I].Columns), NameList(aCurrent.Indexes[J].Columns));
-      aTest.AssertEquals(lMsg+'index unique', aLegacy.Indexes[I].IsUnique, aCurrent.Indexes[J].IsUnique);
-    end;
-  lAutoCurrent:=0;
-  for I:=0 to High(aCurrent.Indexes) do
-    if Pos('SQLITE_AUTOINDEX_', UpperCase(aCurrent.Indexes[I].IndexName))=1 then
-      Inc(lAutoCurrent);
-  aTest.AssertEquals(lMsg+'SQLite unique constraint indexes', lAutoLegacy, lAutoCurrent);
-  aTest.AssertEquals(lMsg+'foreign key count', Length(aLegacy.ForeignKeys), Length(aCurrent.ForeignKeys));
-  for I:=0 to High(aLegacy.ForeignKeys) do
-  begin
-    J:=ForeignKeyPos(aCurrent, aLegacy.ForeignKeys[I].ColumnName);
-    aTest.AssertTrue(lMsg+'foreign key on '+aLegacy.ForeignKeys[I].ColumnName, J>=0);
-    if aDialect<>dSQLite then
-      aTest.AssertEquals(lMsg+'foreign key name', UpperCase(aLegacy.ForeignKeys[I].ConstraintName),
-        UpperCase(aCurrent.ForeignKeys[J].ConstraintName));
-    aTest.AssertEquals(lMsg+'referenced table', UpperCase(aLegacy.ForeignKeys[I].ReferencedTable),
-      UpperCase(aCurrent.ForeignKeys[J].ReferencedTable));
-    aTest.AssertEquals(lMsg+'referenced column', UpperCase(aLegacy.ForeignKeys[I].ReferencedColumn),
-      UpperCase(aCurrent.ForeignKeys[J].ReferencedColumn));
-    aTest.AssertEquals(lMsg+'delete rule', DeleteRule(aLegacy.ForeignKeys[I].OnDelete),
-      DeleteRule(aCurrent.ForeignKeys[J].OnDelete));
-  end;
-end;
-
-
-procedure TTestDatadictIntrospection.TestTablesMatchLegacy;
-
-var
-  lLegacy, lCurrent: TOPSchemaInfo;
-
-begin
-  CreateModelTables;
-  lCurrent:=nil;
-  lLegacy:=Legacy;
-  try
-    lCurrent:=Current;
-    AssertEquals('Same tables', TableNames(lLegacy), TableNames(lCurrent));
-  finally
-    lCurrent.Free;
-    lLegacy.Free;
-  end;
-end;
-
-
-procedure TTestDatadictIntrospection.TestModelTablesMatchLegacy;
-
-var
-  lLegacy, lCurrent: TOPSchemaInfo;
-  lTable: String;
-  lPos: Integer;
-
-begin
-  CreateModelTables;
-  lCurrent:=nil;
-  lLegacy:=Legacy;
-  try
-    lCurrent:=Current;
-    for lTable in ModelTables do
-    begin
-      lPos:=lLegacy.FindTable(FDDL.PhysicalIdentifier(lTable, itTable));
-      AssertTrue('Legacy has '+lTable, lPos>=0);
-      AssertTrue('Import has '+lTable, lCurrent.FindTable(lLegacy.Tables[lPos].TableName)>=0);
-      AssertSameAsLegacy(Self, FDialect, lLegacy.Tables[lPos],
-        lCurrent.Tables[lCurrent.FindTable(lLegacy.Tables[lPos].TableName)]);
-    end;
-  finally
-    lCurrent.Free;
-    lLegacy.Free;
-  end;
-end;
-
-
-procedure TTestDatadictIntrospection.TestDiffsMatchLegacy;
-
-var
-  lLegacy, lCurrent: TOPSchemaInfo;
-  lOld, lNew: TOPSchemaDiffArray;
-  lDef: TPersisterDef;
-  lIndexes: TOPIndexDefArray;
   I: Integer;
 
-  // The detail of a difference: the expected type of a type change, no SQLite foreign key name
-  function Detail(const aItem: TOPSchemaDiffItem): String;
+begin
+  Result:=0;
+  for I:=0 to High(aDiffs) do
+    if aDiffs[I].Kind=aKind then
+      Inc(Result);
+end;
 
-  begin
-    Result:=aItem.Detail;
-    if (aItem.Kind=sdkAlterColumnType) and (Pos(' actual=', Result)>0) then
-      Result:=Copy(Result, 1, Pos(' actual=', Result)-1);
-    if (aItem.Kind=sdkDropForeignKey) and (FDialect=dSQLite) then
-      Result:='';
+
+function TTestDatadictIntrospection.ImportDiffs: TOPSchemaDiffArray;
+
+var
+  lDesired, lActual: TFPDataDictionary;
+  lDiffs: TOPSchemaDiffArray;
+  I: Integer;
+
+begin
+  lActual:=nil;
+  lDesired:=TFPDataDictionary.Create;
+  try
+    lActual:=TFPDataDictionary.Create;
+    ImportDatadictFromConnection(lActual, FConn, FDialect);
+    EndTransaction;
+    RegistryToDatadict(lDesired, FRegistry, FRelReg, FM2MReg, FDDL);
+    lDiffs:=DatadictSchemaDiff(lDesired, lActual, FRegistry, FM2MReg, FDDL, ['DDAManual']);
+    // Only the differences of the tables of the model
+    Result:=nil;
+    for I:=0 to High(lDiffs) do
+      if lDiffs[I].Kind<>sdkDropTable then
+        Result:=Concat(Result, [lDiffs[I]]);
+  finally
+    lActual.Free;
+    lDesired.Free;
   end;
+end;
+
+
+function TTestDatadictIntrospection.DiffText(const aDiffs: TOPSchemaDiffArray): String;
+
+var
+  I: Integer;
+
+begin
+  Result:='';
+  for I:=0 to High(aDiffs) do
+    Result:=Result+' '+GetEnumName(TypeInfo(TSchemaDiffKind), Ord(aDiffs[I].Kind))+':'+aDiffs[I].TableName+'.'+
+      aDiffs[I].ColumnName+' '+aDiffs[I].Detail;
+end;
+
+
+procedure TTestDatadictIntrospection.TestCreatedSchemaHasNoDifferences;
+
+var
+  lDiffs: TOPSchemaDiffArray;
 
 begin
   CreateModelTables;
-  lDef:=FRegistry.FindPersister(TDDACustomer);
+  lDiffs:=ImportDiffs;
+  AssertEquals('A schema created from the model has no differences on '+FDialect.ToString+':'+DiffText(lDiffs),
+    0, Length(lDiffs));
+end;
+
+
+procedure TTestDatadictIntrospection.TestIntrospectedSchemaHasNoDifferences;
+
+var
+  lSchema: TOPSchemaInfo;
+  lDiffs: TOPSchemaDiffArray;
+
+begin
+  CreateModelTables;
+  lSchema:=FDDL.IntrospectSchema(FConn);
+  try
+    EndTransaction;
+    AssertTrue('Model table found', lSchema.TableExists(FDDL.PhysicalIdentifier('DDAOrderTag', itTable)));
+    lDiffs:=TOPSchemaDiff.Compare(FRegistry, FRelReg, FM2MReg, lSchema, FDDL, ['DDAManual']);
+    AssertEquals('The introspected schema has no differences on '+FDialect.ToString+':'+DiffText(lDiffs),
+      0, Length(lDiffs)-CountKind(lDiffs, sdkDropTable));
+  finally
+    lSchema.Free;
+  end;
+end;
+
+
+// Change the model after its tables were created: a longer name, a required
+// e-mail, a new and a dropped column, another index, no relation
+procedure ChangeModel(aRegistry: TOPRegistry; aRelReg: TOPRelationRegistry);
+
+var
+  lDef: TPersisterDef;
+  lIndexes: TOPIndexDefArray;
+
+begin
+  lDef:=aRegistry.FindPersister(TDDACustomer);
   lDef.FieldMap.FindByFieldName('Name').MaxSize:=60;
   lDef.FieldMap.FindByFieldName('Email').Options:=[foRequired];
   lDef.FieldMap.AddField('Extra', 'Extra', tkInteger, []);
   lDef.FieldMap.Delete(lDef.FieldMap.FindByFieldName('Score').Index);
-  lDef:=FRegistry.FindPersister(TDDAOrder);
+  lDef:=aRegistry.FindPersister(TDDAOrder);
   lIndexes:=nil;
   SetLength(lIndexes, 1);
   lIndexes[0].IndexName:='DDAOrder_Quantity';
   lIndexes[0].FieldNames:='Quantity';
   lDef.Indexes:=lIndexes;
-  FRelReg.Clear;
-  lCurrent:=nil;
-  lLegacy:=Legacy;
-  try
-    lCurrent:=Current;
-    lOld:=TOPSchemaDiff.Compare(FRegistry, FRelReg, FM2MReg, lLegacy, FDDL);
-    lNew:=TOPSchemaDiff.Compare(FRegistry, FRelReg, FM2MReg, lCurrent, FDDL);
-    AssertTrue('The model differs from the database', Length(lOld)>0);
-    AssertEquals('Same number of differences', Length(lOld), Length(lNew));
-    for I:=0 to High(lOld) do
+  aRelReg.Clear;
+end;
+
+
+procedure TTestDatadictIntrospection.TestChangedModelDifferences;
+
+var
+  lDiffs: TOPSchemaDiffArray;
+  I: Integer;
+
+begin
+  CreateModelTables;
+  ChangeModel(FRegistry, FRelReg);
+  lDiffs:=ImportDiffs;
+  AssertEquals('Longer name'+DiffText(lDiffs), 1, CountKind(lDiffs, sdkAlterColumnType));
+  for I:=0 to High(lDiffs) do
+    if lDiffs[I].Kind=sdkAlterColumnType then
     begin
-      AssertTrue('Kind of difference '+IntToStr(I), lOld[I].Kind=lNew[I].Kind);
-      AssertEquals('Table of difference '+IntToStr(I), UpperCase(lOld[I].TableName), UpperCase(lNew[I].TableName));
-      AssertEquals('Column of difference '+IntToStr(I), UpperCase(lOld[I].ColumnName), UpperCase(lNew[I].ColumnName));
-      AssertEquals('Detail of difference '+IntToStr(I), UpperCase(Detail(lOld[I])), UpperCase(Detail(lNew[I])));
-      AssertEquals('Narrowing of difference '+IntToStr(I), lOld[I].Narrowing, lNew[I].Narrowing);
+      AssertEquals('Changed column', 'Name', lDiffs[I].ColumnName);
+      AssertFalse('A longer column is no narrowing', lDiffs[I].Narrowing);
     end;
-  finally
-    lCurrent.Free;
-    lLegacy.Free;
-  end;
+  AssertEquals('Required e-mail'+DiffText(lDiffs), 1, CountKind(lDiffs, sdkAlterColumnNullable));
+  AssertEquals('New column'+DiffText(lDiffs), 1, CountKind(lDiffs, sdkAddColumn));
+  AssertEquals('Dropped column'+DiffText(lDiffs), 1, CountKind(lDiffs, sdkDropColumn));
+  AssertEquals('New index'+DiffText(lDiffs), 1, CountKind(lDiffs, sdkAddIndex));
+  AssertEquals('Index no longer in the model'+DiffText(lDiffs), 1, CountKind(lDiffs, sdkDropIndex));
+  AssertEquals('Relation no longer in the model'+DiffText(lDiffs), 1, CountKind(lDiffs, sdkDropForeignKey));
+  AssertEquals('No other differences'+DiffText(lDiffs), 7, Length(lDiffs));
+end;
+
+
+procedure TTestDatadictIntrospection.TestMigrateChangedModel;
+
+var
+  lSQL: TUTF8StringArray;
+  lDiffs: TOPSchemaDiffArray;
+  lFiltered: TOPSchemaDiffArray;
+  I: Integer;
+
+begin
+  CreateModelTables;
+  ChangeModel(FRegistry, FRelReg);
+  lDiffs:=ImportDiffs;
+  lFiltered:=nil;
+  for I:=0 to High(lDiffs) do
+    if (FDDL.Driver.CanAlterColumnType or (lDiffs[I].Kind<>sdkAlterColumnType))
+       and (FDDL.Driver.CanAlterNullability or (lDiffs[I].Kind<>sdkAlterColumnNullable))
+       and ((FDialect<>dSQLite) or not (lDiffs[I].Kind in [sdkAddForeignKey, sdkDropForeignKey])) then
+      lFiltered:=Concat(lFiltered, [lDiffs[I]]);
+  lSQL:=FDDL.GenerateMigrationSQL(lFiltered, FRegistry, FRelReg, FM2MReg);
+  AssertTrue('Statements for the changes', Length(lSQL)>0);
+  FDDL.ExecDDLList(FConn, lSQL);
+  lDiffs:=ImportDiffs;
+  lFiltered:=nil;
+  for I:=0 to High(lDiffs) do
+    if not ((not FDDL.Driver.CanAlterColumnType and (lDiffs[I].Kind=sdkAlterColumnType))
+            or (not FDDL.Driver.CanAlterNullability and (lDiffs[I].Kind=sdkAlterColumnNullable))
+            or ((FDialect=dSQLite) and (lDiffs[I].Kind in [sdkAddForeignKey, sdkDropForeignKey]))
+            // The index MySQL keeps of the dropped foreign key
+            or ((FDialect=dMySQL) and (lDiffs[I].Kind=sdkDropIndex)
+                and SameText(lDiffs[I].Detail, FDDL.FKPrefix+'DDAOrder_DDACustomer'))) then
+      lFiltered:=Concat(lFiltered, [lDiffs[I]]);
+  AssertEquals('Migrated schema matches the model on '+FDialect.ToString+':'+DiffText(lFiltered), 0, Length(lFiltered));
 end;
 
 

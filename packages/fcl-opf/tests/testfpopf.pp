@@ -75,7 +75,7 @@ uses
   Opf.Memento, utc.opf.memento,
   Opf.MementoTracker, utc.opf.mementotracker,
   Opf.Proxy, utc.opf.proxy,
-  Opf.DataDict, utc.opf.legacyintrospection, utc.opf.datadict;
+  Opf.DataDict, utc.opf.datadict;
 
 type
 

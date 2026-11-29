@@ -1241,7 +1241,7 @@ var
 begin
   if not FDDLBuilder.Driver.SupportsTransactionalDDL then
     Ignore(Dialect.ToString+' has no transactional DDL');
-  // The index name is taken: the last statement of the migration fails
+  // The index name is taken, and the index is kept: the last statement of the migration fails
   FConn.ExecuteDirect('CREATE INDEX idx_taken ON '+FSQLBuilder.Identifier('SafeParent', itTable)+' ('+FSQLBuilder.Identifier('Name')+')');
   EndConnectionTransaction;
   D:=FRegistry.RegisterPersister(TSafeNote, TRTTIPersister);
@@ -1252,7 +1252,7 @@ begin
   D.Indexes:=[Idx];
   Raised:=False;
   try
-    FMigrator.MigrateSchema(FConn, 2);
+    FMigrator.MigrateSchema(FConn, 2, [moKeepIndexes]);
   except
     on E: EOPF do
       Raised:=True;

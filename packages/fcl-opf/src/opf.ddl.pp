@@ -21,9 +21,9 @@ interface
 
 uses
 {$IFDEF FPC_DOTTEDUNITS}
-  System.Classes, System.SysUtils, System.TypInfo, Data.Db, Data.Sqldb,
+  System.Classes, System.SysUtils, System.TypInfo, Data.Db, Data.Sqldb, Data.Dict.Base,
 {$ELSE}
-  Classes, SysUtils, typinfo, db, sqldb,
+  Classes, SysUtils, typinfo, db, sqldb, fpdatadict,
 {$ENDIF}
   Opf.Types, Opf.Driver, Opf.Sql, Opf.Registry, Opf.Fields, Opf.Relations, Opf.M2M, Opf.Schema;
 
@@ -79,10 +79,6 @@ Type
     Function KeyWord(aKeyWord : TSQLKeyword) : UTF8String; virtual;
     // Format a type name obtained from the driver like a keyword
     Function TypeSQL(const aType : UTF8String) : UTF8String;
-    // 'ALTER TABLE <table> '
-    Function AlterTablePrefix(const aTable : UTF8String) : UTF8String;
-    // NULL or NOT NULL
-    Function NullClause(aNullable : Boolean) : UTF8String;
     // Dialect keyword resolution - delegates to Driver
     function GetBooleanKeyword: TSQLKeyWord; virtual;
     // Column type for a 32-bit whole number: the driver type or the INT keyword
@@ -104,18 +100,22 @@ Type
     function GetBooleanField(aField: TOPFieldMap; const aTable: UTF8string): UTF8string; virtual;
     // ' DEFAULT <value>' for a field with a default value, empty otherwise
     function GetDefaultClauseSQL(aField: TOPFieldMap): UTF8String; virtual;
-    // MySQL MODIFY COLUMN repeats the whole column: type, null constraint,
-    // default and AUTO_INCREMENT (these are lost otherwise)
-    function GetMySQLColumnRedefinition(const aTable: UTF8String; aField: TOPFieldMap; aNullable: Boolean): UTF8String; virtual;
     // Generated constraint name, shortened to the dialect's identifier length.
     // For a foreign key aObjectName is the parent table.
     Function GetConstraintName(Const aTableName,aObjectName : String; aType : TSQLConstraintType) : UTF8String; virtual;
     // A user supplied name: quoted as needed, raises if too long for the dialect
     Function CheckedName(Const aName : UTF8String) : UTF8String;
-    // The foreign key of GetForeignKeySQL as a table constraint for CREATE TABLE
-    // (CONSTRAINT ... FOREIGN KEY ...), empty if it cannot be derived
-    Function GetInlineForeignKeySQL(aRelation: TOPRelationDef; aRegistry: TOPRegistry;
-      aCreateOptions: TSQLCreateOptions): UTF8String; virtual;
+    // A name as written in SQL without its quotes
+    Function StoredName(Const aSQLName : UTF8String) : UTF8String;
+    // Identifier formatter of the SQL engines of CreateSQLEngine
+    Function EngineIdentifier(const aName : String; aForce : Boolean) : String;
+    // An empty data dictionary of the dialect
+    Function NewDictionary : TFPDataDictionary;
+    // CREATE TABLE of aTable written by aEngine
+    Function TableCreateSQL(aEngine : TFPDDSQLEngine; aTable : TDDTableDef) : UTF8String;
+    // Field aColumn of a new table aTable of aDD: the column of aField, or one with only a name
+    Function ColumnDef(aDD : TFPDataDictionary; aEngine : TFPDDSQLEngine; const aTable, aColumn : UTF8String;
+      aField : TOPFieldMap) : TDDFieldDef;
     // Patterns that are not allowed in SQL identifiers. Override to adapt per dialect.
     Function GetUnsafeIdentifierPatterns : TUTF8StringArray; virtual;
   Public
@@ -138,8 +138,19 @@ Type
     // Identifier for use in DDL: validated, quoted (aForce or sboQuoteIdentifiers)
     // or transformed according to the driver's reserved word strategy.
     Function MaybeQuoteIdentifier(Const S : UTF8string; aType : TIdentifierType = itField; aForce : Boolean = False) : UTF8String; virtual;
-    // Column definition of the field, as used when creating the table
+    // Column definition of the field: type, NOT NULL, UNIQUE and DEFAULT
     function GetPropertyDefSQL(Const aTable: UTF8string; aField: TOPFieldMap): UTF8String; virtual;
+    // Column type of the field
+    function GetColumnTypeSQL(Const aTable: UTF8string; aField: TOPFieldMap): UTF8String; virtual;
+    // Column type of an auto-increment primary key field
+    function GetAutoIncTypeSQL(aField: TOPFieldMap): UTF8String; virtual;
+    { Data dictionary SQL engine of the dialect that writes the statements of
+      this builder: identifiers as MaybeQuoteIdentifier writes them (always
+      quoted with coForceQuotes), IF NOT EXISTS with coIfNotExists. The
+      caller frees it. }
+    Function CreateSQLEngine(aCreateOptions : TSQLCreateOptions = []) : TFPDDSQLEngine; virtual; overload;
+    // CreateSQLEngine for another dialect than SQLDialect
+    Function CreateSQLEngine(aCreateOptions : TSQLCreateOptions; aDialect : TSQLDialect) : TFPDDSQLEngine; virtual; overload;
     // Statement that creates the table
     Function GetCreateSQL(Const aTable : UTF8string; aMap : TOPFieldMapArray; aCreateOptions : TSQLCreateOptions = []) : UTF8string; virtual;
     // Create table SQL with the given name for the primary key constraint
@@ -181,8 +192,8 @@ Type
     // aAllowCycles: classes in a relation cycle are added in registration order
     // instead of raising. Only valid when foreign keys are added after all tables.
     Function GetCreationOrder(aRegistry: TOPRegistry; aRelationRegistry: TOPRelationRegistry; aAllowCycles: Boolean): TClassArray; virtual; overload;
-    // The statements of CreateSchema, in execution order. SQLite cannot add a
-    // foreign key to an existing table: there they are part of CREATE TABLE.
+    // The statements of CreateSchema, in execution order, written by the data dictionary
+    // script builder. On SQLite the foreign keys are part of CREATE TABLE.
     Function GetCreateSchemaSQL(aRegistry: TOPRegistry; aRelationRegistry: TOPRelationRegistry;
       aM2MRegistry: TOPManyToManyRegistry; aCreateOptions: TSQLCreateOptions;
       aSchemaOptions: TSchemaCreateOptions): TUTF8StringArray; virtual;
@@ -193,9 +204,8 @@ Type
       aCreateOptions: TSQLCreateOptions = []; aSchemaOptions: TSchemaCreateOptions = [scoForeignKeys, scoIndexes, scoJunctionTables]); virtual;
     // Statement that adds a column to a table
     Function GetAddColumnSQL(const aTable: UTF8String; aField: TOPFieldMap): UTF8String; virtual;
-    // Statement to run after GetAddColumnSQL, empty if none. SQLite cannot add
-    // a UNIQUE column: the column is added without it, and this creates a
-    // unique index (named like a unique constraint) instead.
+    // Statement to run after GetAddColumnSQL for a unique field, empty for another field:
+    // the unique constraint; on SQLite a unique index of that name
     Function GetAddUniqueIndexSQL(const aTable: UTF8String; aField: TOPFieldMap): UTF8String; virtual;
     // Statement that removes a column from a table
     Function GetDropColumnSQL(const aTable, aColumn: UTF8String): UTF8String; virtual;
@@ -217,7 +227,8 @@ Type
     Function GetDropIndexSQL(const aIndexName: UTF8String; const aTable: UTF8String = ''): UTF8String; virtual;
     // Statement that removes a foreign key constraint from a table
     Function GetDropForeignKeySQL(const aTable, aConstraintName: UTF8String): UTF8String; virtual;
-    // Generate migration SQL from schema diff array
+    // Migration statements for the differences, ordered and written by the data dictionary
+    // migration generator. Changes the database cannot make are left out.
     Function GenerateMigrationSQL(const aDiffs: TOPSchemaDiffArray;
       aRegistry: TOPRegistry; aRelationRegistry: TOPRelationRegistry;
       aM2MRegistry: TOPManyToManyRegistry): TUTF8StringArray; virtual;
@@ -252,11 +263,11 @@ implementation
 
 uses
 {$IFDEF FPC_DOTTEDUNITS}
-  System.Variants,
+  System.Variants, Data.Dict.Diff, Data.Dict.Script, Data.Dict.Migrate, Data.Dict.Sqlite3,
 {$ELSE}
-  Variants,
+  Variants, fpdddiff, fpddscript, fpddmigrate, fpddsqlite3,
 {$ENDIF}
-  Opf.Consts, Opf.Logging, Opf.Transaction, Opf.FieldValue;
+  Opf.Consts, Opf.Logging, Opf.Transaction, Opf.FieldValue, Opf.DataDict;
 
 var
   SQLFormatSettings: TFormatSettings;
@@ -574,6 +585,13 @@ end;
 function TOPDDLBuilder.GetBooleanField(aField: TOPFieldMap;const aTable: UTF8string): UTF8string;
 
 begin
+  // The type of the driver, unless a descendant chose another keyword
+  if GetBooleanKeyword=Driver.GetBooleanKeyword then
+    Result:=TypeSQL(Driver.GetBooleanTypeSQL)
+  else
+    Result:='';
+  if Result<>'' then
+    Exit;
   if GetBooleanKeyword=kwSmallInt then
     Result:=SmallIntTypeSQL
   else
@@ -603,7 +621,7 @@ begin
     aMap:=PD.FieldMap.FindByPropertyName(aField.ReferencedPropertyName);
     if AMap=Nil then
       RaiseError('GetClassField', SErrNoFieldsForClassRefField, [aField.PropertyName,CT.ClassName,aTable,aField.ReferencedPropertyName]);
-    Result:=GetPropertyDefSQL(PD.TableName,aMap);
+    Result:=GetColumnTypeSQL(PD.TableName,aMap);
     end;
 end;
 
@@ -661,6 +679,17 @@ end;
 function TOPDDLBuilder.GetPropertyDefSQL(const aTable: UTF8string; aField: TOPFieldMap): UTF8String;
 
 begin
+  Result:=GetColumnTypeSQL(aTable,aField);
+  if (foRequired in aField.Options) then
+    Result:=Result+' '+keyword(kwNot)+' '+keyword(kwNull);
+  if (foUnique in aField.Options) then
+    Result:=Result+' '+keyword(kwUnique);
+  Result:=Result+GetDefaultClauseSQL(aField);
+end;
+
+function TOPDDLBuilder.GetColumnTypeSQL(const aTable: UTF8string; aField: TOPFieldMap): UTF8String;
+
+begin
   SetLength(Result,0);
   Case aField.PropertyKind of
     tkInteger : Result:=GetIntegerField(aField,aTable);
@@ -692,11 +721,87 @@ begin
   else
     RaiseError('GetPropertyDefSQL', SErrUnsupportedPropertyType, [GetEnumName(TypeInfo(TTypeKind),Ord(aField.PropertyKind))]);
   end;
-  if (foRequired in aField.Options) then
-    Result:=Result+' '+keyword(kwNot)+' '+keyword(kwNull);
-  if (foUnique in aField.Options) then
-    Result:=Result+' '+keyword(kwUnique);
-  Result:=Result+GetDefaultClauseSQL(aField);
+end;
+
+function TOPDDLBuilder.GetAutoIncTypeSQL(aField: TOPFieldMap): UTF8String;
+
+begin
+  Result:=TypeSQL(Driver.GetAutoIncTypeSQL(OPFIsWideOrdinal(aField)));
+end;
+
+function TOPDDLBuilder.EngineIdentifier(const aName: String; aForce: Boolean): String;
+
+begin
+  Result:=MaybeQuoteIdentifier(aName,itField,aForce);
+end;
+
+function TOPDDLBuilder.CreateSQLEngine(aCreateOptions: TSQLCreateOptions): TFPDDSQLEngine;
+
+begin
+  Result:=CreateSQLEngine(aCreateOptions, SQLDialect);
+end;
+
+function TOPDDLBuilder.CreateSQLEngine(aCreateOptions: TSQLCreateOptions; aDialect: TSQLDialect): TFPDDSQLEngine;
+
+var
+  Settings: TOPSQLEngineSettings;
+
+begin
+  Result:=CreateDatadictSQLEngine(aDialect);
+  Settings:=DatadictEngineSettings(Result);
+  if Assigned(Settings) then
+  begin
+    Settings.Formatter:=@EngineIdentifier;
+    Settings.ForceQuotes:=coForceQuotes in aCreateOptions;
+    Settings.IfNotExists:=coIfNotExists in aCreateOptions;
+    Settings.LowerCaseKeywords:=sboKeywordsLowerCase in Options;
+  end;
+end;
+
+function TOPDDLBuilder.NewDictionary: TFPDataDictionary;
+
+begin
+  Result:=TFPDataDictionary.Create;
+  Result.SourceDialect:=DatadictDialectName(SQLDialect);
+end;
+
+function TOPDDLBuilder.TableCreateSQL(aEngine: TFPDDSQLEngine; aTable: TDDTableDef): UTF8String;
+
+var
+  Keys: TFPDDFieldList;
+
+begin
+  Keys:=TFPDDFieldList.Create(False);
+  try
+    if Assigned(aTable.PrimaryIndexDef) then
+      aTable.Fields.FillFieldList(aTable.PrimaryIndexDef.Fields,Keys);
+    aEngine.TableDef:=aTable;
+    Result:=aEngine.CreateCreateSQL(Keys);
+  finally
+    Keys.Free;
+  end;
+end;
+
+function TOPDDLBuilder.ColumnDef(aDD: TFPDataDictionary; aEngine: TFPDDSQLEngine; const aTable, aColumn: UTF8String;
+  aField: TOPFieldMap): TDDFieldDef;
+
+var
+  T: TDDTableDef;
+
+begin
+  if Assigned(aField) then
+  begin
+    T:=FieldMapToDatadict(aDD, Self, aEngine, aTable, [aField], '');
+    Result:=T.Fields[0];
+    Result.FieldName:=PhysicalIdentifier(aColumn);
+    // Key columns are NOT NULL
+    Result.Required:=([foRequired, foInKey, foAutoInc]*aField.Options)<>[];
+  end
+  else
+  begin
+    T:=aDD.Tables.AddTable(PhysicalIdentifier(aTable,itTable));
+    Result:=T.Fields.AddField(PhysicalIdentifier(aColumn));
+  end;
 end;
 
 function TOPDDLBuilder.GetDefaultClauseSQL(aField: TOPFieldMap): UTF8String;
@@ -743,19 +848,12 @@ end;
 function TOPDDLBuilder.GetCreateSQL(const aTable: UTF8string; aMap: TOPFieldMapArray;
   const aPKConstraintName: UTF8String; aCreateOptions: TSQLCreateOptions): UTF8string;
 
-  Function MaybeNewLine : String;
-  begin
-    if (coForceNewLine in aCreateOptions) then
-      Result:=sLineBreak+'  '
-    else
-      Result:='';
-  end;
-
 Var
   F : TOPFieldMap;
-  PK,aDef,aFieldName,ConstraintStr : UTF8String;
   KeyCount : Integer;
   HasAutoIncKey : Boolean;
+  DD : TFPDataDictionary;
+  Engine : TFPDDSQLEngine;
 
 begin
   if aTable='' then
@@ -764,7 +862,7 @@ begin
     RaiseError('GetCreateSQL', SErrDDLEmptyFieldMap);
   if (coIfNotExists in aCreateOptions) and not SupportsIfNotExists then
     RaiseError('GetCreateSQL', SErrIfNotExistsNotSupported, [SQLDialect.ToString]);
-  // An auto-increment key is declared inline: it cannot be combined with other key fields
+  // An auto-increment key cannot be combined with other key fields
   KeyCount:=0;
   HasAutoIncKey:=False;
   for F in aMap do
@@ -776,42 +874,17 @@ begin
       end;
   if HasAutoIncKey and (KeyCount>1) then
     RaiseError('GetCreateSQL', SErrAutoIncCompositeKey, [aTable]);
-  Result:='';
-  PK:='';
-  for F in aMap do
-    begin
-    aFieldName:=MaybeQuoteIdentifier(F.FieldName,itField,(coForceQuotes in aCreateOptions));
-    if AddSep(Result,stComma) then
-      Result:=Result+MaybeNewLine;
-    if (foAutoInc in F.Options) and (foInKey in F.Options) then
-      Result:=Result+Driver.GetAutoIncColumnSQL(aFieldName, OPFIsWideOrdinal(F))
-    else
-      begin
-      aDef:=GetPropertyDefSQL(aTable,F);
-      // Firebird requires primary key columns to be declared NOT NULL
-      if (foInKey in F.Options) and not (foRequired in F.Options)
-         and (FSQLDialect in [dFirebird, dFirebird3]) then
-        aDef:=aDef+' '+KeyWord(kwNot)+' '+KeyWord(kwNull);
-      Result:=Result+aFieldName+' '+aDef;
-      if foInKey in F.Options then
-        begin
-        AddSep(PK,stComma);
-        PK:=PK+aFieldName;
-        end;
-      end;
-    end;
-  if (PK<>'') then
-  begin
-    if aPKConstraintName<>'' then
-      ConstraintStr:=CheckedName(aPKConstraintName)
-    else
-      ConstraintStr:=GetConstraintName(aTable,'',ctPrimaryKey);
-    Result:=Result+', '+MaybeNewLine+KeyWord(kwConstraint)+' '+ConstraintStr+' '+keyword(kwPrimaryKey)+'('+PK+')';
+  if HasAutoIncKey and (SQLDialect in [dFirebird]) then
+    RaiseError('GetCreateSQL', SErrAutoIncNeedsFirebird3, [MaybeQuoteIdentifier(aTable,itTable)]);
+  DD:=NewDictionary;
+  Engine:=CreateSQLEngine(aCreateOptions);
+  try
+    DatadictEngineSettings(Engine).InlineUniques:=True;
+    Result:=TableCreateSQL(Engine,FieldMapToDatadict(DD,Self,Engine,aTable,aMap,aPKConstraintName));
+  finally
+    Engine.Free;
+    DD.Free;
   end;
-  if coIfNotExists in aCreateOptions then
-    Result:=keyword(kwCreate)+' '+keyword(kwTable)+' IF NOT EXISTS '+MaybeQuoteIdentifier(aTable,itTable,(coForceQuotes in aCreateOptions))+' ('+MaybeNewLine+Result+MaybeNewLine+')'
-  else
-    Result:=keyword(kwCreate)+' '+keyword(kwTable)+' '+MaybeQuoteIdentifier(aTable,itTable,(coForceQuotes in aCreateOptions))+' ('+MaybeNewLine+Result+MaybeNewLine+')';
 end;
 
 procedure TOPDDLBuilder.ExecDDL(aConnection: TSQLConnection; const aSQL: UTF8String);
@@ -935,24 +1008,36 @@ function TOPDDLBuilder.GetAddForeignKeySQL(const aChildTable, aFKFieldName,
   const aConstraintName: UTF8String; aCreateOptions: TSQLCreateOptions): UTF8String;
 var
   CN: UTF8String;
-  Q: Boolean;
+  DD: TFPDataDictionary;
+  Engine: TFPDDSQLEngine;
+  Key: TDDForeignKeyDef;
 begin
-  Q:=coForceQuotes in aCreateOptions;
   if aConstraintName<>'' then
     CN:=CheckedName(aConstraintName)
   else
     CN:=GetConstraintName(aChildTable, aParentTable, ctForeignKey);
-  Result:=KeyWord(kwAlter)+' '+KeyWord(kwTable)+' '+MaybeQuoteIdentifier(aChildTable, itTable, Q)+
-    ' '+KeyWord(kwAdd)+' '+KeyWord(kwConstraint)+' '+CN+
-    ' '+KeyWord(kwForeign)+' '+KeyWord(kwKey)+
-    ' ('+MaybeQuoteIdentifier(aFKFieldName, itField, Q)+')'+
-    ' '+KeyWord(kwReferences)+' '+MaybeQuoteIdentifier(aParentTable, itTable, Q)+
-    '('+MaybeQuoteIdentifier(aPKFieldName, itField, Q)+')';
-  if aDBCascade then
-    Result:=Result+' '+KeyWord(kwOn)+' '+KeyWord(kwDelete)+' '+KeyWord(kwCascade);
+  DD:=NewDictionary;
+  // SQLite: the statement of the generic engine
+  if FSQLDialect=dSQLite then
+    Engine:=CreateSQLEngine(aCreateOptions-[coIfNotExists], dVanilla)
+  else
+    Engine:=CreateSQLEngine(aCreateOptions-[coIfNotExists]);
+  try
+    Engine.TableDef:=DD.Tables.AddTable(PhysicalIdentifier(aChildTable, itTable));
+    Key:=Engine.TableDef.ForeignKeys.AddForeignKey(StoredName(CN));
+    Key.KeyFields:=PhysicalIdentifier(aFKFieldName);
+    Key.ReferencesTable:=PhysicalIdentifier(aParentTable, itTable);
+    Key.ReferencedFields:=PhysicalIdentifier(aPKFieldName);
+    if aDBCascade then
+      Key.OnDelete:=faCascade;
+    Result:=Engine.CreateForeignKeySQL(Key);
+  finally
+    Engine.Free;
+    DD.Free;
+  end;
   // PostgreSQL has no ADD CONSTRAINT IF NOT EXISTS: check the catalog first
   if (coIfNotExists in aCreateOptions) and (FSQLDialect=dPostGres) then
-    Result:=PGIfNoConstraint(MaybeQuoteIdentifier(aChildTable, itTable, Q), CN, Result);
+    Result:=PGIfNoConstraint(MaybeQuoteIdentifier(aChildTable, itTable, coForceQuotes in aCreateOptions), CN, Result);
 end;
 
 { Wrap aStatement so it only runs when table aTable (as written in SQL) has no
@@ -998,23 +1083,6 @@ begin
     aCreateOptions);
 end;
 
-function TOPDDLBuilder.GetInlineForeignKeySQL(aRelation: TOPRelationDef; aRegistry: TOPRegistry;
-  aCreateOptions: TSQLCreateOptions): UTF8String;
-var
-  ChildDef: TPersisterDef;
-  Prefix: UTF8String;
-begin
-  // Part of CREATE TABLE: no existence check
-  Result:=GetForeignKeySQL(aRelation, aRegistry, aCreateOptions-[coIfNotExists]);
-  ChildDef:=aRegistry.FindPersister(aRelation.ChildClass);
-  Prefix:=KeyWord(kwAlter)+' '+KeyWord(kwTable)+' '+
-    MaybeQuoteIdentifier(ChildDef.TableName, itTable, coForceQuotes in aCreateOptions)+' '+KeyWord(kwAdd)+' ';
-  if Copy(Result, 1, Length(Prefix))=Prefix then
-    Result:=Copy(Result, Length(Prefix)+1, Length(Result))
-  else
-    Result:='';
-end;
-
 procedure TOPDDLBuilder.CreateForeignKey(aConnection: TSQLConnection;
   aRelation: TOPRelationDef; aRegistry: TOPRegistry; aCreateOptions: TSQLCreateOptions);
 begin
@@ -1024,84 +1092,23 @@ end;
 function TOPDDLBuilder.GetCreateJunctionTableSQL(aDef: TOPManyToManyDef;
   aRegistry: TOPRegistry; aCreateOptions: TSQLCreateOptions): UTF8String;
 var
-  DefA, DefB: TPersisterDef;
-  PKFieldA, PKFieldB: TOPFieldMap;
-  TypeA, TypeB, FKA, FKB, TblName, ConstraintStr: UTF8String;
-  NotNull: UTF8String;
-  ParentTableA, ParentTableB, PKNameA, PKNameB: UTF8String;
-  Q: Boolean;
+  DD: TFPDataDictionary;
+  Engine: TFPDDSQLEngine;
+  Table: TDDTableDef;
 begin
-  Q:=coForceQuotes in aCreateOptions;
-  DefA:=aRegistry.FindPersister(aDef.ClassA);
-  if DefA=nil then
-    RaiseError('GetCreateJunctionTableSQL', SErrJunctionClassANotRegistered, [aDef.ClassA.ClassName]);
-  DefB:=aRegistry.FindPersister(aDef.ClassB);
-  if DefB=nil then
-    RaiseError('GetCreateJunctionTableSQL', SErrJunctionClassBNotRegistered, [aDef.ClassB.ClassName]);
-  PKFieldA:=DefA.FieldMap.FindPrimaryKeyField;
-  if PKFieldA=nil then
-    RaiseError('GetCreateJunctionTableSQL', SErrJunctionClassANoPrimaryKey, [aDef.ClassA.ClassName]);
-  PKFieldB:=DefB.FieldMap.FindPrimaryKeyField;
-  if PKFieldB=nil then
-    RaiseError('GetCreateJunctionTableSQL', SErrJunctionClassBNoPrimaryKey, [aDef.ClassB.ClassName]);
-
-  TblName:=aDef.JunctionTable;
-  FKA:=MaybeQuoteIdentifier(aDef.ForeignKeyA, itField, Q);
-  FKB:=MaybeQuoteIdentifier(aDef.ForeignKeyB, itField, Q);
-  TypeA:=GetPropertyDefSQL(TblName, PKFieldA);
-  TypeB:=GetPropertyDefSQL(TblName, PKFieldB);
-  // Strip trailing constraints from type strings - we add our own NOT NULL unconditionally.
-  // GetPropertyDefSQL may append NOT NULL, UNIQUE, and DEFAULT clauses that are not
-  // appropriate for junction table FK columns. Extract only the base type by finding
-  // the first appended constraint keyword.
-  NotNull:=' '+KeyWord(kwNot)+' '+KeyWord(kwNull);
-  if Pos(NotNull, TypeA) > 0 then
-    TypeA:=Copy(TypeA, 1, Pos(NotNull, TypeA)-1);
-  if Pos(NotNull, TypeB) > 0 then
-    TypeB:=Copy(TypeB, 1, Pos(NotNull, TypeB)-1);
-  if Pos(' '+KeyWord(kwUnique), TypeA) > 0 then
-    TypeA:=Copy(TypeA, 1, Pos(' '+KeyWord(kwUnique), TypeA)-1);
-  if Pos(' '+KeyWord(kwUnique), TypeB) > 0 then
-    TypeB:=Copy(TypeB, 1, Pos(' '+KeyWord(kwUnique), TypeB)-1);
-  if Pos(' '+KeyWord(kwDefault), TypeA) > 0 then
-    TypeA:=Copy(TypeA, 1, Pos(' '+KeyWord(kwDefault), TypeA)-1);
-  if Pos(' '+KeyWord(kwDefault), TypeB) > 0 then
-    TypeB:=Copy(TypeB, 1, Pos(' '+KeyWord(kwDefault), TypeB)-1);
-  ParentTableA:=DefA.TableName;
-  ParentTableB:=DefB.TableName;
-  PKNameA:=PKFieldA.FieldName;
-  PKNameB:=PKFieldB.FieldName;
-
-  if (coIfNotExists in aCreateOptions) and not SupportsIfNotExists then
-    RaiseError('GetCreateJunctionTableSQL', SErrIfNotExistsNotSupported, [SQLDialect.ToString]);
-
-  // Build column definitions
-  Result:=FKA+' '+TypeA+NotNull+', '+
-          FKB+' '+TypeB+NotNull;
-
-  // Add composite primary key constraint
-  ConstraintStr:=GetConstraintName(TblName, '', ctPrimaryKey);
-  Result:=Result+', '+KeyWord(kwConstraint)+' '+ConstraintStr+' '+KeyWord(kwPrimaryKey)+
-    '('+FKA+', '+FKB+')';
-
-  // Add FK constraints when DBCascade is True
-  if aDef.DBCascade then
-  begin
-    Result:=Result+', '+KeyWord(kwForeign)+' '+KeyWord(kwKey)+' ('+FKA+') '+
-      KeyWord(kwReferences)+' '+MaybeQuoteIdentifier(ParentTableA, itTable, Q)+
-      '('+MaybeQuoteIdentifier(PKNameA, itField, Q)+') '+KeyWord(kwOn)+' '+KeyWord(kwDelete)+' '+KeyWord(kwCascade);
-    Result:=Result+', '+KeyWord(kwForeign)+' '+KeyWord(kwKey)+' ('+FKB+') '+
-      KeyWord(kwReferences)+' '+MaybeQuoteIdentifier(ParentTableB, itTable, Q)+
-      '('+MaybeQuoteIdentifier(PKNameB, itField, Q)+') '+KeyWord(kwOn)+' '+KeyWord(kwDelete)+' '+KeyWord(kwCascade);
+  DD:=NewDictionary;
+  Engine:=CreateSQLEngine(aCreateOptions);
+  try
+    Table:=JunctionToDatadict(DD, Self, Engine, aRegistry, aDef);
+    if (coIfNotExists in aCreateOptions) and not SupportsIfNotExists then
+      RaiseError('GetCreateJunctionTableSQL', SErrIfNotExistsNotSupported, [SQLDialect.ToString]);
+    DatadictEngineSettings(Engine).InlineUniques:=True;
+    DatadictEngineSettings(Engine).InlineForeignKeys:=True;
+    Result:=TableCreateSQL(Engine, Table);
+  finally
+    Engine.Free;
+    DD.Free;
   end;
-
-  // Wrap in CREATE TABLE
-  if coIfNotExists in aCreateOptions then
-    Result:=KeyWord(kwCreate)+' '+KeyWord(kwTable)+' IF NOT EXISTS '+
-      MaybeQuoteIdentifier(TblName, itTable, (coForceQuotes in aCreateOptions))+' ('+Result+')'
-  else
-    Result:=KeyWord(kwCreate)+' '+KeyWord(kwTable)+' '+
-      MaybeQuoteIdentifier(TblName, itTable, (coForceQuotes in aCreateOptions))+' ('+Result+')';
 end;
 
 procedure TOPDDLBuilder.CreateJunctionTable(aConnection: TSQLConnection;
@@ -1115,9 +1122,10 @@ var
   Fields, FN: UTF8String;
   Parts: specialize TArray<String>;
   I: Integer;
-  Q: Boolean;
+  DD: TFPDataDictionary;
+  Engine: TFPDDSQLEngine;
+  Index: TDDIndexDef;
 begin
-  Q:=coForceQuotes in aCreateOptions;
   Parts:=String(aIndex.FieldNames).Split([',']);
   Fields:='';
   for I:=0 to High(Parts) do
@@ -1125,16 +1133,20 @@ begin
     FN:=Trim(Parts[I]);
     if FN='' then Continue;
     if Fields<>'' then
-      Fields:=Fields+', ';
-    Fields:=Fields+MaybeQuoteIdentifier(FN, itField, Q);
+      Fields:=Fields+';';
+    Fields:=Fields+PhysicalIdentifier(FN);
   end;
-  // Only SQLite and PostgreSQL have CREATE INDEX IF NOT EXISTS: elsewhere
-  // coIfNotExists does not apply to indexes
-  if (coIfNotExists in aCreateOptions) and (FSQLDialect in [dSQLite, dPostGres]) then
-    Result:='CREATE INDEX IF NOT EXISTS '
-  else
-    Result:='CREATE INDEX ';
-  Result:=Result+CheckedName(aIndex.IndexName)+' ON '+MaybeQuoteIdentifier(aTable, itTable, Q)+' ('+Fields+')';
+  DD:=NewDictionary;
+  Engine:=CreateSQLEngine(aCreateOptions);
+  try
+    Engine.TableDef:=DD.Tables.AddTable(PhysicalIdentifier(aTable, itTable));
+    Index:=Engine.TableDef.Indexes.AddIndex(StoredName(CheckedName(aIndex.IndexName)));
+    Index.Fields:=Fields;
+    Result:=Engine.CreateIndexSQL(Index);
+  finally
+    Engine.Free;
+    DD.Free;
+  end;
 end;
 
 procedure TOPDDLBuilder.CreateIndexes(aConnection: TSQLConnection; const aTable: UTF8String;
@@ -1263,159 +1275,138 @@ function TOPDDLBuilder.GetCreateSchemaSQL(aRegistry: TOPRegistry;
   aRelationRegistry: TOPRelationRegistry; aM2MRegistry: TOPManyToManyRegistry;
   aCreateOptions: TSQLCreateOptions; aSchemaOptions: TSchemaCreateOptions): TUTF8StringArray;
 var
-  Order: TClassArray;
+  DD: TFPDataDictionary;
+  Engine: TFPDDSQLEngine;
+  Script: TDDScriptBuilder;
+  List: TStringList;
+  Table: TDDTableDef;
+  Relations: TOPRelationRegistry;
   I, J: Integer;
-  Def: TPersisterDef;
-  S, FK: UTF8String;
-  InlineFK: Boolean;
-  Rel: TOPRelationDef;
-
-  procedure Add(const aSQL: UTF8String);
-  begin
-    SetLength(Result, Length(Result)+1);
-    Result[High(Result)]:=aSQL;
-  end;
-
+  SQL: UTF8String;
 begin
   Result:=Nil;
-  // Step 1: Get dependency-ordered class list. Foreign keys are added after
-  // all tables, so classes that reference each other are no problem.
-  Order:=GetCreationOrder(aRegistry, aRelationRegistry, True);
-  // SQLite cannot add a foreign key to an existing table: the foreign keys
-  // are part of CREATE TABLE (a referenced table need not exist yet)
-  InlineFK:=(FSQLDialect=dSQLite) and (scoForeignKeys in aSchemaOptions);
-
-  // Step 2: Create entity tables in order
-  for I:=0 to High(Order) do
-  begin
-    Def:=aRegistry.FindPersister(Order[I]);
-    S:=GetCreateSQL(Def.TableName, Def.FieldMap.AsArray, Def.PKConstraintName, aCreateOptions);
-    if InlineFK then
-      for J:=0 to aRelationRegistry.RelationCount-1 do
+  // Without foreign keys, the tables are created without the relations
+  Relations:=aRelationRegistry;
+  if not (scoForeignKeys in aSchemaOptions) then
+    Relations:=Nil;
+  DD:=NewDictionary;
+  Engine:=CreateSQLEngine(aCreateOptions);
+  Script:=TDDScriptBuilder.Create(Nil);
+  List:=TStringList.Create;
+  try
+    RegistryToDatadict(DD, aRegistry, Relations, Nil, Self);
+    if not (scoIndexes in aSchemaOptions) then
+      for I:=0 to DD.Tables.Count-1 do
       begin
-        Rel:=aRelationRegistry.Relations[J];
-        if Rel.ChildClass<>Order[I] then
-          Continue;
-        FK:=GetInlineForeignKeySQL(Rel, aRegistry, aCreateOptions);
-        if FK='' then
-          RaiseError('GetCreateSchemaSQL', 'Cannot declare the foreign key %s of table %s in CREATE TABLE',
-            [Rel.ForeignKeyFieldName, Def.TableName]);
-        // GetCreateSQL ends with the closing parenthesis
-        S:=Copy(S, 1, Length(S)-1)+', '+FK+')';
+        Table:=DD.Tables[I];
+        for J:=Table.Indexes.Count-1 downto 0 do
+          if not (ixPrimary in Table.Indexes[J].Options) then
+            Table.Indexes[J].Free;
       end;
-    Add(S);
-  end;
-
-  // Step 3: Create indexes
-  if scoIndexes in aSchemaOptions then
-    for I:=0 to High(Order) do
+    DatadictEngineSettings(Engine).InlineUniques:=True;
+    Script.Dictionary:=DD;
+    Script.Engine:=Engine;
+    Script.Options:=[soTables, soConstraints, soIndexes, soForeignKeys];
+    Script.CreateStatements(List);
+    for I:=0 to List.Count-1 do
     begin
-      Def:=aRegistry.FindPersister(Order[I]);
-      for J:=0 to High(Def.Indexes) do
-        Add(GetCreateIndexSQL(Def.TableName, Def.Indexes[J], aCreateOptions));
+      SQL:=List[I];
+      // PostgreSQL: ADD CONSTRAINT inside a catalog check
+      if (coIfNotExists in aCreateOptions) and (FSQLDialect=dPostGres) and (List.Objects[I] is TDDForeignKeyDef) then
+        SQL:=PGIfNoConstraint(Engine.IdentifierString(TDDTableCollection(TDDForeignKeyDef(List.Objects[I]).Collection).TableName),
+          Engine.IdentifierString(TDDForeignKeyDef(List.Objects[I]).KeyName), SQL);
+      Result:=Concat(Result, [SQL]);
     end;
-
-  // Step 4: Create foreign keys
-  if (scoForeignKeys in aSchemaOptions) and not InlineFK then
-    for I:=0 to aRelationRegistry.RelationCount-1 do
-      Add(GetForeignKeySQL(aRelationRegistry.Relations[I], aRegistry, aCreateOptions));
-
-  // Step 5: Create junction tables
-  if scoJunctionTables in aSchemaOptions then
+  finally
+    List.Free;
+    Script.Free;
+    Engine.Free;
+    DD.Free;
+  end;
+  if (scoJunctionTables in aSchemaOptions) and Assigned(aM2MRegistry) then
     for I:=0 to aM2MRegistry.DefCount-1 do
-      Add(GetCreateJunctionTableSQL(aM2MRegistry.Defs[I], aRegistry, aCreateOptions));
-end;
-
-function TOPDDLBuilder.AlterTablePrefix(const aTable: UTF8String): UTF8String;
-begin
-  Result:=KeyWord(kwAlter)+' '+KeyWord(kwTable)+' '+MaybeQuoteIdentifier(aTable, itTable)+' ';
-end;
-
-function TOPDDLBuilder.NullClause(aNullable: Boolean): UTF8String;
-begin
-  if aNullable then
-    Result:=KeyWord(kwNull)
-  else
-    Result:=KeyWord(kwNot)+' '+KeyWord(kwNull);
-end;
-
-{ The column must be NOT NULL: required, or part of the primary key }
-
-function IsNotNullField(aField: TOPFieldMap): Boolean;
-begin
-  Result:=([foRequired, foInKey, foAutoInc]*aField.Options)<>[];
+      Result:=Concat(Result, [GetCreateJunctionTableSQL(aM2MRegistry.Defs[I], aRegistry, aCreateOptions)]);
 end;
 
 function TOPDDLBuilder.GetAddColumnSQL(const aTable: UTF8String; aField: TOPFieldMap): UTF8String;
 var
-  ColDef: UTF8String;
+  DD: TFPDataDictionary;
+  Engine: TFPDDSQLEngine;
 begin
-  ColDef:=MaybeQuoteIdentifier(aField.FieldName)+' '+GetPropertyDefSQL(aTable, aField);
-  // SQLite cannot add a UNIQUE column: GetAddUniqueIndexSQL adds the constraint
-  if (FSQLDialect=dSQLite) and (foUnique in aField.Options) then
-    ColDef:=StringReplace(ColDef, ' '+KeyWord(kwUnique), '', []);
-  case FSQLDialect of
-    // ADD without COLUMN
-    dFirebird, dFirebird3, dSQLServer:
-      Result:=AlterTablePrefix(aTable)+KeyWord(kwAdd)+' '+ColDef;
-    dOracle:
-      Result:=AlterTablePrefix(aTable)+KeyWord(kwAdd)+' ('+ColDef+')';
-  else
-    Result:=AlterTablePrefix(aTable)+KeyWord(kwAdd)+' '+KeyWord(kwColumn)+' '+ColDef;
+  DD:=NewDictionary;
+  Engine:=CreateSQLEngine;
+  try
+    Result:=Engine.AddFieldSQL(ColumnDef(DD, Engine, aTable, aField.FieldName, aField));
+  finally
+    Engine.Free;
+    DD.Free;
   end;
 end;
 
 function TOPDDLBuilder.GetAddUniqueIndexSQL(const aTable: UTF8String; aField: TOPFieldMap): UTF8String;
+var
+  DD: TFPDataDictionary;
+  Engine: TFPDDSQLEngine;
+  Table: TDDTableDef;
+  Index: TDDIndexDef;
 begin
   Result:='';
-  if (FSQLDialect<>dSQLite) or not (foUnique in aField.Options) then
+  if not (foUnique in aField.Options) then
     Exit;
-  Result:=KeyWord(kwCreate)+' '+KeyWord(kwUnique)+' '+KeyWord(kwIndex)+' '+
-    GetConstraintName(aTable, aField.FieldName, ctUnique)+' '+KeyWord(kwOn)+' '+
-    MaybeQuoteIdentifier(aTable, itTable)+' ('+MaybeQuoteIdentifier(aField.FieldName)+')';
+  DD:=NewDictionary;
+  Engine:=CreateSQLEngine;
+  try
+    Table:=TDDFieldDefs(ColumnDef(DD, Engine, aTable, aField.FieldName, aField).Collection).TableDef;
+    Engine.TableDef:=Table;
+    if FSQLDialect=dSQLite then
+    begin
+      Index:=Table.Indexes.AddIndex(Table.UniqueConstraints[0].ConstraintName);
+      Index.Fields:=Table.UniqueConstraints[0].Fields;
+      Index.Options:=[ixUnique];
+      Result:=Engine.CreateIndexSQL(Index);
+    end
+    else
+      Result:=Engine.CreateUniqueConstraintSQL(Table.UniqueConstraints[0]);
+  finally
+    Engine.Free;
+    DD.Free;
+  end;
 end;
 
 function TOPDDLBuilder.GetDropColumnSQL(const aTable, aColumn: UTF8String): UTF8String;
+var
+  DD: TFPDataDictionary;
+  Engine: TFPDDSQLEngine;
 begin
-  if FSQLDialect in [dFirebird, dFirebird3] then
-    Result:=AlterTablePrefix(aTable)+KeyWord(kwDrop)+' '+MaybeQuoteIdentifier(aColumn)
-  else
-    Result:=AlterTablePrefix(aTable)+KeyWord(kwDrop)+' '+KeyWord(kwColumn)+' '+MaybeQuoteIdentifier(aColumn);
-end;
-
-function TOPDDLBuilder.GetMySQLColumnRedefinition(const aTable: UTF8String; aField: TOPFieldMap;
-  aNullable: Boolean): UTF8String;
-begin
-  // UNIQUE is not repeated: it would add a second unique index
-  Result:=ExtractBaseType(GetPropertyDefSQL(aTable, aField))+' '+NullClause(aNullable);
-  if ([foAutoInc, foInKey]*aField.Options)=[foAutoInc, foInKey] then
-    // The column stays the primary key: only AUTO_INCREMENT is repeated
-    Result:=Result+' AUTO_INCREMENT'
-  else
-    Result:=Result+GetDefaultClauseSQL(aField);
+  DD:=NewDictionary;
+  Engine:=CreateSQLEngine;
+  try
+    Result:=Engine.DropFieldSQL(ColumnDef(DD, Engine, aTable, aColumn, Nil));
+  finally
+    Engine.Free;
+    DD.Free;
+  end;
+  if Result='' then
+    RaiseError('GetDropColumnSQL', SErrAlterColumnNotSupported, [FSQLDialect.ToString]);
 end;
 
 function TOPDDLBuilder.GetAlterColumnTypeSQL(const aTable, aColumn: UTF8String; aField: TOPFieldMap): UTF8String;
 var
-  BaseType, Col: UTF8String;
+  DD: TFPDataDictionary;
+  Engine: TFPDDSQLEngine;
 begin
-  if FSQLDialect=dSQLite then
-    RaiseError('GetAlterColumnTypeSQL', SErrAlterColumnNotSupported, [FSQLDialect.ToString]);
-  BaseType:=ExtractBaseType(GetPropertyDefSQL(aTable, aField));
-  Col:=MaybeQuoteIdentifier(aColumn);
-  case FSQLDialect of
-    // These redefine the whole column: repeat the null constraint, or it is lost
-    dMySQL:
-      Result:=AlterTablePrefix(aTable)+'MODIFY '+KeyWord(kwColumn)+' '+Col+' '+
-        GetMySQLColumnRedefinition(aTable, aField, not IsNotNullField(aField));
-    dSQLServer:
-      Result:=AlterTablePrefix(aTable)+KeyWord(kwAlter)+' '+KeyWord(kwColumn)+' '+Col+' '+BaseType+' '+
-        NullClause(not IsNotNullField(aField));
-    dOracle:
-      Result:=AlterTablePrefix(aTable)+'MODIFY ('+Col+' '+BaseType+')';
-  else
-    Result:=AlterTablePrefix(aTable)+KeyWord(kwAlter)+' '+KeyWord(kwColumn)+' '+Col+' TYPE '+BaseType;
+  Result:='';
+  DD:=NewDictionary;
+  Engine:=CreateSQLEngine;
+  try
+    if Engine.CanAlterFieldType then
+      Result:=Engine.AlterFieldTypeSQL(ColumnDef(DD, Engine, aTable, aColumn, aField));
+  finally
+    Engine.Free;
+    DD.Free;
   end;
+  if Result='' then
+    RaiseError('GetAlterColumnTypeSQL', SErrAlterColumnNotSupported, [FSQLDialect.ToString]);
 end;
 
 function TOPDDLBuilder.GetAlterAutoIncTypeSQL(const aTable, aColumn: UTF8String; aField: TOPFieldMap): UTF8String;
@@ -1442,11 +1433,18 @@ begin
 end;
 
 function TOPDDLBuilder.PhysicalIdentifier(const aName: UTF8String; aType: TIdentifierType): UTF8String;
+begin
+  if aName='' then
+    Exit('');
+  Result:=StoredName(MaybeQuoteIdentifier(aName, aType));
+end;
+
+function TOPDDLBuilder.StoredName(const aSQLName: UTF8String): UTF8String;
 var
   QE: Char;
 begin
-  Result:=MaybeQuoteIdentifier(aName, aType);
-  if (Result=aName) or (Length(Result)<2) then
+  Result:=aSQLName;
+  if Length(Result)<2 then
     Exit;
   case Result[1] of
     '[': QE:=']';
@@ -1462,64 +1460,116 @@ end;
 function TOPDDLBuilder.GetAlterColumnNullableSQL(const aTable, aColumn: UTF8String; aNullable: Boolean;
   aField: TOPFieldMap): UTF8String;
 var
-  Col: UTF8String;
+  DD: TFPDataDictionary;
+  Engine: TFPDDSQLEngine;
+  Field: TDDFieldDef;
 begin
-  // SQLite cannot alter a column; Firebird before 3.0 has no SET/DROP NOT NULL
-  if FSQLDialect in [dSQLite, dFirebird] then
-    RaiseError('GetAlterColumnNullableSQL', SErrAlterColumnNotSupported, [FSQLDialect.ToString]);
   // MySQL and SQL Server need the column type to change the null constraint
   if (FSQLDialect in [dMySQL, dSQLServer]) and (aField=Nil) then
     RaiseError('GetAlterColumnNullableSQL', SErrAlterColumnNotSupported, [FSQLDialect.ToString]);
-  Col:=MaybeQuoteIdentifier(aColumn);
-  case FSQLDialect of
-    dMySQL:
-      Result:=AlterTablePrefix(aTable)+'MODIFY '+KeyWord(kwColumn)+' '+Col+' '+
-        GetMySQLColumnRedefinition(aTable, aField, aNullable);
-    dSQLServer:
-      Result:=AlterTablePrefix(aTable)+KeyWord(kwAlter)+' '+KeyWord(kwColumn)+' '+Col+' '+
-        ExtractBaseType(GetPropertyDefSQL(aTable, aField))+' '+NullClause(aNullable);
-    dOracle:
-      Result:=AlterTablePrefix(aTable)+'MODIFY ('+Col+' '+NullClause(aNullable)+')';
-  else
-    if aNullable then
-      Result:=AlterTablePrefix(aTable)+KeyWord(kwAlter)+' '+KeyWord(kwColumn)+' '+Col+
-        ' '+KeyWord(kwDrop)+' '+KeyWord(kwNot)+' '+KeyWord(kwNull)
-    else
-      Result:=AlterTablePrefix(aTable)+KeyWord(kwAlter)+' '+KeyWord(kwColumn)+' '+Col+
-        ' SET '+KeyWord(kwNot)+' '+KeyWord(kwNull);
+  Result:='';
+  DD:=NewDictionary;
+  Engine:=CreateSQLEngine;
+  try
+    if Engine.CanAlterNullability then
+    begin
+      Field:=ColumnDef(DD, Engine, aTable, aColumn, aField);
+      Field.Required:=not aNullable;
+      Result:=Engine.AlterFieldNullSQL(Field);
+    end;
+  finally
+    Engine.Free;
+    DD.Free;
   end;
+  if Result='' then
+    RaiseError('GetAlterColumnNullableSQL', SErrAlterColumnNotSupported, [FSQLDialect.ToString]);
 end;
 
 function TOPDDLBuilder.GetDropTableSQL(const aTable: UTF8String): UTF8String;
+var
+  DD: TFPDataDictionary;
+  Engine: TFPDDSQLEngine;
 begin
-  Result:=KeyWord(kwDrop)+' '+KeyWord(kwTable)+' '+MaybeQuoteIdentifier(aTable, itTable);
+  DD:=NewDictionary;
+  Engine:=CreateSQLEngine;
+  try
+    Result:=Engine.DropTableSQL(DD.Tables.AddTable(PhysicalIdentifier(aTable, itTable)));
+  finally
+    Engine.Free;
+    DD.Free;
+  end;
 end;
 
 function TOPDDLBuilder.GetDropIndexSQL(const aIndexName: UTF8String; const aTable: UTF8String): UTF8String;
+var
+  DD: TFPDataDictionary;
+  Engine: TFPDDSQLEngine;
 begin
-  Result:=KeyWord(kwDrop)+' '+KeyWord(kwIndex)+' '+MaybeQuoteIdentifier(aIndexName);
   // Index names are per table in MySQL and SQL Server
-  if FSQLDialect in [dMySQL, dSQLServer] then
-  begin
-    if aTable='' then
-      RaiseError('GetDropIndexSQL', SErrDropIndexNeedsTable, [aIndexName, FSQLDialect.ToString]);
-    Result:=Result+' '+KeyWord(kwOn)+' '+MaybeQuoteIdentifier(aTable, itTable);
+  if (FSQLDialect in [dMySQL, dSQLServer]) and (aTable='') then
+    RaiseError('GetDropIndexSQL', SErrDropIndexNeedsTable, [aIndexName, FSQLDialect.ToString]);
+  DD:=NewDictionary;
+  Engine:=CreateSQLEngine;
+  try
+    Engine.TableDef:=DD.Tables.AddTable(PhysicalIdentifier(aTable, itTable));
+    Result:=Engine.DropIndexSQL(Engine.TableDef.Indexes.AddIndex(PhysicalIdentifier(aIndexName)));
+  finally
+    Engine.Free;
+    DD.Free;
   end;
 end;
 
 function TOPDDLBuilder.GetDropForeignKeySQL(const aTable, aConstraintName: UTF8String): UTF8String;
+var
+  DD: TFPDataDictionary;
+  Engine: TFPDDSQLEngine;
 begin
-  if FSQLDialect=dMySQL then
-    Result:=KeyWord(kwAlter)+' '+KeyWord(kwTable)+' '+MaybeQuoteIdentifier(aTable, itTable)+
-      ' '+KeyWord(kwDrop)+' '+KeyWord(kwForeign)+' '+KeyWord(kwKey)+' '+MaybeQuoteIdentifier(aConstraintName)
-  else
-    Result:=KeyWord(kwAlter)+' '+KeyWord(kwTable)+' '+MaybeQuoteIdentifier(aTable, itTable)+
-      ' '+KeyWord(kwDrop)+' '+KeyWord(kwConstraint)+' '+MaybeQuoteIdentifier(aConstraintName);
+  DD:=NewDictionary;
+  Engine:=CreateSQLEngine;
+  try
+    Engine.TableDef:=DD.Tables.AddTable(PhysicalIdentifier(aTable, itTable));
+    Result:=Engine.DropForeignKeySQL(Engine.TableDef.ForeignKeys.AddForeignKey(PhysicalIdentifier(aConstraintName)));
+  finally
+    Engine.Free;
+    DD.Free;
+  end;
+end;
+
+type
+
+  { TOPMigrationGenerator }
+
+  // The migration generator of fcl-opf: no table rebuilds
+  TOPMigrationGenerator = class(TDDMigrationGenerator)
+  protected
+    // False: a change that needs a table rebuild is skipped
+    function CanRebuild: Boolean; override;
+    // Not recorded for a new SQLite table: its constraints and foreign keys are part of CREATE TABLE
+    procedure Skip(aDiff: TDDDifference; aReason: TDDSkipReason; const aMessage: String); override;
+  end;
+
+function TOPMigrationGenerator.CanRebuild: Boolean;
+begin
+  Result:=False;
+end;
+
+procedure TOPMigrationGenerator.Skip(aDiff: TDDDifference; aReason: TDDSkipReason; const aMessage: String);
+begin
+  if (Engine is TFPDDSQLiteSQLEngine) and (aDiff.ObjectType=otTable) and (aDiff.DifferenceType=dtMissing) then
+    Exit;
+  inherited Skip(aDiff, aReason, aMessage);
 end;
 
 function TOPDDLBuilder.GenerateMigrationSQL(const aDiffs: TOPSchemaDiffArray;
   aRegistry: TOPRegistry; aRelationRegistry: TOPRelationRegistry;
   aM2MRegistry: TOPManyToManyRegistry): TUTF8StringArray;
+
+var
+  Desired, Current: TFPDataDictionary;
+  Engine: TFPDDSQLEngine;
+  Gen: TOPMigrationGenerator;
+  Diffs: TDDDifferenceList;
+  SQL, Added, After, Extra, Messages: TStringList;
 
   function FindPersisterByTable(const aTableName: UTF8String): TPersisterDef;
   var
@@ -1531,14 +1581,107 @@ function TOPDDLBuilder.GenerateMigrationSQL(const aDiffs: TOPSchemaDiffArray;
     Result:=nil;
   end;
 
-  function FindIndexInPersister(aPD: TPersisterDef; const aIndexName: UTF8String): Integer;
+  function NeedPersister(const aTableName: UTF8String): TPersisterDef;
+  begin
+    Result:=FindPersisterByTable(aTableName);
+    if Result=nil then
+      RaiseError('GenerateMigrationSQL', SErrMigrationPersisterNotFound, [aTableName]);
+  end;
+
+  function NeedField(aPD: TPersisterDef; const aColumn: UTF8String): TOPFieldMap;
+  begin
+    Result:=aPD.FieldMap.FindByFieldName(aColumn);
+    if Result=nil then
+      RaiseError('GenerateMigrationSQL', SErrMigrationFieldNotFound, [aColumn, aPD.TableName]);
+  end;
+
+  // The table of the model for a table name of the model
+  function DesiredTable(const aTableName: UTF8String): TDDTableDef;
+  begin
+    Result:=Desired.Tables.TableByName(PhysicalIdentifier(aTableName, itTable));
+  end;
+
+  function DesiredField(aPD: TPersisterDef; aField: TOPFieldMap): TDDFieldDef;
+  begin
+    Result:=DesiredTable(aPD.TableName).Fields.FindField(PhysicalIdentifier(aField.FieldName));
+  end;
+
+  // The table of the database, created with only a name
+  function CurrentTable(const aTableName: UTF8String): TDDTableDef;
+  begin
+    Result:=Current.Tables.FindTable(PhysicalIdentifier(aTableName, itTable));
+    if Result=nil then
+      Result:=Current.Tables.AddTable(PhysicalIdentifier(aTableName, itTable));
+  end;
+
+  function CurrentField(const aTableName, aColumn: UTF8String): TDDFieldDef;
   var
+    T: TDDTableDef;
+  begin
+    T:=CurrentTable(aTableName);
+    Result:=T.Fields.FindField(PhysicalIdentifier(aColumn));
+    if Result=nil then
+      Result:=T.Fields.AddField(PhysicalIdentifier(aColumn));
+  end;
+
+  function TableOf(aItem: TCollectionItem): TDDTableDef;
+  begin
+    Result:=TDDTableCollection(aItem.Collection).TableDef;
+  end;
+
+  procedure AddDiff(aType: TDifferenceType; aObjectType: TObjectType; aSource, aTarget: TPersistent;
+    const aChanged: String = '');
+  var
+    Changed: TStringList;
+    SourceTable, TargetTable: TDDTableDef;
+  begin
+    SourceTable:=nil;
+    TargetTable:=nil;
+    if aSource is TDDTableDef then
+      SourceTable:=TDDTableDef(aSource)
+    else if aSource is TCollectionItem then
+      SourceTable:=TableOf(TCollectionItem(aSource));
+    if aTarget is TDDTableDef then
+      TargetTable:=TDDTableDef(aTarget)
+    else if aTarget is TCollectionItem then
+      TargetTable:=TableOf(TCollectionItem(aTarget));
+    Changed:=nil;
+    try
+      if aChanged<>'' then
+      begin
+        Changed:=TStringList.Create;
+        Changed.Add(aChanged);
+      end;
+      Diffs.Add(TDDDifference.Create(aType, aObjectType, aSource, aTarget, SourceTable, TargetTable, Changed));
+    finally
+      Changed.Free;
+    end;
+  end;
+
+  // Add the unique constraint of new field aField; on SQLite a unique index of that name
+  procedure AddUnique(aField: TDDFieldDef);
+  var
+    T: TDDTableDef;
+    U: TDDUniqueConstraintDef;
+    Index: TDDIndexDef;
     K: Integer;
   begin
-    for K:=0 to High(aPD.Indexes) do
-      if SameText(aPD.Indexes[K].IndexName, aIndexName) then
-        Exit(K);
-    Result:=-1;
+    T:=TableOf(aField);
+    for K:=0 to T.UniqueConstraints.Count-1 do
+    begin
+      U:=T.UniqueConstraints[K];
+      if not SameText(U.Fields, aField.FieldName) then
+        Continue;
+      if FSQLDialect=dSQLite then
+      begin
+        Index:=T.Indexes.AddIndex(U.ConstraintName);
+        Index.Fields:=U.Fields;
+        Index.Options:=[ixUnique];
+        AddDiff(dtMissing, otIndexDef, Index, nil);
+      end
+      else
+        AddDiff(dtMissing, otUniqueConstraintDef, U, nil);
+    end;
   end;
 
   function FindRelationByFK(const aChildTable, aFKColumn: UTF8String): TOPRelationDef;
@@ -1566,110 +1709,173 @@ function TOPDDLBuilder.GenerateMigrationSQL(const aDiffs: TOPSchemaDiffArray;
     Result:=nil;
   end;
 
+  procedure AddForeignKey(const aItem: TOPSchemaDiffItem);
+  var
+    RelDef: TOPRelationDef;
+    PD, ParentPD: TPersisterDef;
+    T: TDDTableDef;
+    K: Integer;
+  begin
+    RelDef:=FindRelationByFK(aItem.TableName, aItem.ColumnName);
+    if RelDef=nil then
+      RaiseError('GenerateMigrationSQL', SErrMigrationRelationNotFound, [aItem.ColumnName, aItem.TableName]);
+    ParentPD:=aRegistry.FindPersister(RelDef.ParentClass);
+    if ParentPD=nil then
+      RaiseError('GenerateMigrationSQL', SErrFKParentNotRegistered, [RelDef.ParentClass.ClassName]);
+    PD:=aRegistry.FindPersister(RelDef.ChildClass);
+    if PD=nil then
+      RaiseError('GenerateMigrationSQL', SErrFKChildNotRegistered, [RelDef.ChildClass.ClassName]);
+    if ParentPD.FieldMap.FindPrimaryKeyField=nil then
+      RaiseError('GenerateMigrationSQL', SErrFKParentNoPrimaryKey, [RelDef.ParentClass.ClassName]);
+    if Added.IndexOf(UpperCase(PD.TableName))>=0 then
+      Exit;
+    T:=DesiredTable(PD.TableName);
+    for K:=0 to T.ForeignKeys.Count-1 do
+      if SameText(T.ForeignKeys[K].KeyFields, PhysicalIdentifier(RelDef.ForeignKeyFieldName)) then
+        AddDiff(dtMissing, otForeignKeyDef, T.ForeignKeys[K], nil);
+  end;
+
 var
-  I, IdxPos: Integer;
+  I, K, P: Integer;
   PD: TPersisterDef;
   FM: TOPFieldMap;
-  RelDef: TOPRelationDef;
   M2MDef: TOPManyToManyDef;
-  ParentPD: TPersisterDef;
-  PKField: TOPFieldMap;
-  // A statement that must follow the one of the same difference
-  Extra: TUTF8StringArray;
+  Field: TDDFieldDef;
+  Key: TDDForeignKeyDef;
 begin
-  SetLength(Result, Length(aDiffs));
-  SetLength(Extra, Length(aDiffs));
-  for I:=0 to High(aDiffs) do
-  begin
-    case aDiffs[I].Kind of
-      sdkAddTable:
-        begin
-          PD:=FindPersisterByTable(aDiffs[I].TableName);
-          if PD=nil then
-            RaiseError('GenerateMigrationSQL', SErrMigrationPersisterNotFound, [aDiffs[I].TableName]);
-          Result[I]:=GetCreateSQL(PD.TableName, PD.FieldMap.AsArray, PD.PKConstraintName);
-        end;
-      sdkDropTable:
-        Result[I]:=GetDropTableSQL(aDiffs[I].TableName);
-      sdkAddColumn:
-        begin
-          PD:=FindPersisterByTable(aDiffs[I].TableName);
-          if PD=nil then
-            RaiseError('GenerateMigrationSQL', SErrMigrationPersisterNotFound, [aDiffs[I].TableName]);
-          FM:=PD.FieldMap.FindByFieldName(aDiffs[I].ColumnName);
-          if FM=nil then
-            RaiseError('GenerateMigrationSQL', SErrMigrationFieldNotFound, [aDiffs[I].ColumnName, aDiffs[I].TableName]);
-          Result[I]:=GetAddColumnSQL(PD.TableName, FM);
-          Extra[I]:=GetAddUniqueIndexSQL(PD.TableName, FM);
-        end;
-      sdkDropColumn:
-        Result[I]:=GetDropColumnSQL(aDiffs[I].TableName, aDiffs[I].ColumnName);
-      sdkAlterColumnType:
-        begin
-          PD:=FindPersisterByTable(aDiffs[I].TableName);
-          if PD=nil then
-            RaiseError('GenerateMigrationSQL', SErrMigrationPersisterNotFound, [aDiffs[I].TableName]);
-          FM:=PD.FieldMap.FindByFieldName(aDiffs[I].ColumnName);
-          if FM=nil then
-            RaiseError('GenerateMigrationSQL', SErrMigrationFieldNotFound, [aDiffs[I].ColumnName, aDiffs[I].TableName]);
-          Result[I]:=GetAlterColumnTypeSQL(PD.TableName, aDiffs[I].ColumnName, FM);
-          Extra[I]:=GetAlterAutoIncTypeSQL(PD.TableName, aDiffs[I].ColumnName, FM);
-        end;
-      sdkAlterColumnNullable:
-        begin
+  Desired:=NewDictionary;
+  Current:=NewDictionary;
+  Engine:=CreateSQLEngine;
+  Gen:=TOPMigrationGenerator.Create(Engine);
+  Diffs:=TDDDifferenceList.Create(True);
+  SQL:=TStringList.Create;
+  Added:=TStringList.Create;
+  After:=TStringList.Create;
+  Extra:=TStringList.Create;
+  try
+    RegistryToDatadict(Desired, aRegistry, aRelationRegistry, aM2MRegistry, Self);
+    // New tables: their indexes and foreign keys are part of the table
+    for I:=0 to High(aDiffs) do
+      if aDiffs[I].Kind in [sdkAddTable, sdkAddJunctionTable] then
+        Added.Add(UpperCase(aDiffs[I].TableName));
+    for I:=0 to High(aDiffs) do
+      case aDiffs[I].Kind of
+        sdkAddTable:
+          AddDiff(dtMissing, otTable, DesiredTable(NeedPersister(aDiffs[I].TableName).TableName), nil);
+        sdkAddJunctionTable:
+          begin
+          M2MDef:=FindM2MByJunction(aDiffs[I].TableName);
+          if M2MDef=nil then
+            RaiseError('GenerateMigrationSQL', SErrMigrationM2MNotFound, [aDiffs[I].TableName]);
+          // Raises when a class is not registered or has no primary key
+          if DesiredTable(M2MDef.JunctionTable).Fields.Count=0 then
+            GetCreateJunctionTableSQL(M2MDef, aRegistry);
+          AddDiff(dtMissing, otTable, DesiredTable(M2MDef.JunctionTable), nil);
+          end;
+        sdkDropTable:
+          AddDiff(dtSurplus, otTable, nil, CurrentTable(aDiffs[I].TableName));
+        sdkAddColumn:
+          begin
+          PD:=NeedPersister(aDiffs[I].TableName);
+          Field:=DesiredField(PD, NeedField(PD, aDiffs[I].ColumnName));
+          AddDiff(dtMissing, otField, Field, nil);
+          AddUnique(Field);
+          end;
+        sdkDropColumn:
+          AddDiff(dtSurplus, otField, nil, CurrentField(aDiffs[I].TableName, aDiffs[I].ColumnName));
+        sdkAlterColumnType:
+          begin
+          PD:=NeedPersister(aDiffs[I].TableName);
+          FM:=NeedField(PD, aDiffs[I].ColumnName);
+          Field:=DesiredField(PD, FM);
+          AddDiff(dtDifferent, otField, Field, CurrentField(aDiffs[I].TableName, aDiffs[I].ColumnName), 'FieldType');
+          // PostgreSQL: the sequence of a widened auto-increment key
+          if GetAlterAutoIncTypeSQL(PD.TableName, aDiffs[I].ColumnName, FM)<>'' then
+          begin
+            After.Add(Engine.AlterFieldTypeSQL(Field));
+            Extra.Add(GetAlterAutoIncTypeSQL(PD.TableName, aDiffs[I].ColumnName, FM));
+          end;
+          end;
+        sdkAlterColumnNullable:
+          begin
           FM:=Nil;
           PD:=FindPersisterByTable(aDiffs[I].TableName);
           if PD<>nil then
             FM:=PD.FieldMap.FindByFieldName(aDiffs[I].ColumnName);
-          Result[I]:=GetAlterColumnNullableSQL(aDiffs[I].TableName, aDiffs[I].ColumnName,
-            aDiffs[I].Detail='NULL', FM);
-        end;
-      sdkAddIndex:
-        begin
-          PD:=FindPersisterByTable(aDiffs[I].TableName);
-          if PD=nil then
-            RaiseError('GenerateMigrationSQL', SErrMigrationPersisterNotFound, [aDiffs[I].TableName]);
-          IdxPos:=FindIndexInPersister(PD, aDiffs[I].Detail);
-          if IdxPos<0 then
+          if FM<>nil then
+            Field:=DesiredField(PD, FM)
+          else if FSQLDialect in [dMySQL, dSQLServer] then
+            RaiseError('GenerateMigrationSQL', SErrAlterColumnNotSupported, [FSQLDialect.ToString])
+          else
+            Field:=Desired.Tables.AddTable(PhysicalIdentifier(aDiffs[I].TableName, itTable)).Fields.AddField(
+              PhysicalIdentifier(aDiffs[I].ColumnName));
+          Field.Required:=aDiffs[I].Detail<>'NULL';
+          AddDiff(dtDifferent, otField, Field, CurrentField(aDiffs[I].TableName, aDiffs[I].ColumnName), 'Required');
+          end;
+        sdkAddIndex:
+          begin
+          PD:=NeedPersister(aDiffs[I].TableName);
+          P:=-1;
+          for K:=0 to High(PD.Indexes) do
+            if SameText(PD.Indexes[K].IndexName, aDiffs[I].Detail) then
+              P:=K;
+          if P<0 then
             RaiseError('GenerateMigrationSQL', SErrMigrationIndexNotFound, [aDiffs[I].Detail, aDiffs[I].TableName]);
-          Result[I]:=GetCreateIndexSQL(PD.TableName, PD.Indexes[IdxPos]);
-        end;
-      sdkDropIndex:
-        Result[I]:=GetDropIndexSQL(aDiffs[I].Detail, aDiffs[I].TableName);
-      sdkAddForeignKey:
-        begin
-          RelDef:=FindRelationByFK(aDiffs[I].TableName, aDiffs[I].ColumnName);
-          if RelDef=nil then
-            RaiseError('GenerateMigrationSQL', SErrMigrationRelationNotFound, [aDiffs[I].ColumnName, aDiffs[I].TableName]);
-          ParentPD:=aRegistry.FindPersister(RelDef.ParentClass);
-          if ParentPD=nil then
-            RaiseError('GenerateMigrationSQL', SErrFKParentNotRegistered, [RelDef.ParentClass.ClassName]);
-          PD:=aRegistry.FindPersister(RelDef.ChildClass);
-          if PD=nil then
-            RaiseError('GenerateMigrationSQL', SErrFKChildNotRegistered, [RelDef.ChildClass.ClassName]);
-          PKField:=ParentPD.FieldMap.FindPrimaryKeyField;
-          if PKField=nil then
-            RaiseError('GenerateMigrationSQL', SErrFKParentNoPrimaryKey, [RelDef.ParentClass.ClassName]);
-          Result[I]:=GetAddForeignKeySQL(PD.TableName, RelDef.ForeignKeyFieldName,
-            ParentPD.TableName, PKField.FieldName, RelDef.DBCascade, RelDef.ConstraintName);
-        end;
-      sdkDropForeignKey:
-        Result[I]:=GetDropForeignKeySQL(aDiffs[I].TableName, aDiffs[I].Detail);
-      sdkAddJunctionTable:
-        begin
-          M2MDef:=FindM2MByJunction(aDiffs[I].TableName);
-          if M2MDef=nil then
-            RaiseError('GenerateMigrationSQL', SErrMigrationM2MNotFound, [aDiffs[I].TableName]);
-          Result[I]:=GetCreateJunctionTableSQL(M2MDef, aRegistry);
-        end;
-    else
-      RaiseError('GenerateMigrationSQL', 'Unsupported schema diff kind: %d', [Ord(aDiffs[I].Kind)]);
+          if Added.IndexOf(UpperCase(PD.TableName))<0 then
+            AddDiff(dtMissing, otIndexDef,
+              DesiredTable(PD.TableName).Indexes.IndexByName(StoredName(CheckedName(PD.Indexes[P].IndexName))), nil);
+          end;
+        sdkDropIndex:
+          AddDiff(dtSurplus, otIndexDef, nil,
+            CurrentTable(aDiffs[I].TableName).Indexes.AddIndex(PhysicalIdentifier(aDiffs[I].Detail)));
+        sdkAddForeignKey:
+          AddForeignKey(aDiffs[I]);
+        sdkDropForeignKey:
+          begin
+          Key:=CurrentTable(aDiffs[I].TableName).ForeignKeys.AddForeignKey(PhysicalIdentifier(aDiffs[I].Detail));
+          if aDiffs[I].ColumnName<>'' then
+            Key.KeyFields:=PhysicalIdentifier(aDiffs[I].ColumnName);
+          AddDiff(dtSurplus, otForeignKeyDef, nil, Key);
+          end;
+      else
+        RaiseError('GenerateMigrationSQL', 'Unsupported schema diff kind: %d', [Ord(aDiffs[I].Kind)]);
+      end;
+    Gen.Options:=[dmoAllowDropColumn, dmoAllowDropTable, dmoAllowNarrowing];
+    Gen.SourceDD:=Desired;
+    Gen.TargetDD:=Current;
+    Gen.Generate(Diffs, SQL);
+    if Gen.Skipped.Count>0 then
+    begin
+      Messages:=TStringList.Create;
+      try
+        Gen.Skipped.ToStrings(Messages);
+        for I:=0 to Messages.Count-1 do
+          TOPLogger(GetLogger).LogWarning(Self, 'GenerateMigrationSQL: %s', [Messages[I]]);
+      finally
+        Messages.Free;
+      end;
     end;
+    // The extra statements follow the statement they belong to
+    for I:=0 to After.Count-1 do
+    begin
+      P:=SQL.IndexOf(After[I]);
+      if P>=0 then
+        SQL.Insert(P+1, Extra[I]);
+    end;
+    SetLength(Result, SQL.Count);
+    for I:=0 to SQL.Count-1 do
+      Result[I]:=SQL[I];
+  finally
+    Extra.Free;
+    After.Free;
+    Added.Free;
+    SQL.Free;
+    Diffs.Free;
+    Gen.Free;
+    Engine.Free;
+    Current.Free;
+    Desired.Free;
   end;
-  // The extra statements follow the statement of their difference
-  for I:=High(Extra) downto 0 do
-    if Extra[I]<>'' then
-      Insert(Extra[I], Result, I+1);
 end;
 
 function TOPDDLBuilder.IntrospectSchema(aConnection: TSQLConnection): TOPSchemaInfo;
