@@ -36,6 +36,9 @@ Type
     function ProceduralTerminatorLine : String;
   end;
 
+  // Command that changes the statement terminator around procedural statements: SET TERM or DELIMITER (MySQL client)
+  TDDSetTermStyle = (tsSetTerm, tsDelimiter);
+
   // Called for a view, procedure or trigger written in another dialect.
   // ASQL holds the generated statement; set AHandled to use ASQL as the translation.
   TDDTranslateSourceEvent = Procedure(Sender : TObject; AObject : TDDObjectDef; const ASourceDialect : String;
@@ -79,6 +82,7 @@ Type
     FOnTranslateSource: TDDTranslateSourceEvent;
     FOptions: TDDScriptOptions;
     FSetTermTerminator: String;
+    FSetTermStyle: TDDSetTermStyle;
     FStatements : TDDScriptStatements;
     procedure CheckSetup;
     procedure Add(const ASQL : String; ASource : TPersistent; AKind : TDDScriptStatementKind = skDDL);
@@ -117,6 +121,8 @@ Type
     Property Options : TDDScriptOptions Read FOptions Write FOptions;
     // Terminator used inside SET TERM blocks
     Property SetTermTerminator : String Read FSetTermTerminator Write FSetTermTerminator;
+    // Command written around procedural statements when the engine needs SET TERM
+    Property SetTermStyle : TDDSetTermStyle Read FSetTermStyle Write FSetTermStyle default tsSetTerm;
     // Hook to translate views, procedures and triggers written in another dialect
     Property OnTranslateSource : TDDTranslateSourceEvent Read FOnTranslateSource Write FOnTranslateSource;
   end;
@@ -688,6 +694,15 @@ Var
       AScript.AddText(AText);
   end;
 
+  // Add the command that switches the terminator from AFrom to ATo.
+  procedure AddSetTerm(const ATo, AFrom : String);
+  begin
+    if FSetTermStyle=tsDelimiter then
+      AScript.Add('DELIMITER '+ATo)
+    else
+      AScript.Add('SET TERM '+ATo+' '+AFrom);
+  end;
+
 begin
   AScript.Clear;
   lTerm:=FEngine.StatementTerminator;
@@ -707,7 +722,7 @@ begin
           begin
           if not lInSetTerm then
             begin
-            AScript.Add('SET TERM '+FSetTermTerminator+' '+lTerm);
+            AddSetTerm(FSetTermTerminator,lTerm);
             lInSetTerm:=True;
             end;
           AddTerminated(S,FSetTermTerminator);
@@ -723,7 +738,7 @@ begin
       begin
       if lInSetTerm then
         begin
-        AScript.Add('SET TERM '+lTerm+' '+FSetTermTerminator);
+        AddSetTerm(lTerm,FSetTermTerminator);
         lInSetTerm:=False;
         end;
       AddTerminated(S,lTerm);
@@ -731,7 +746,7 @@ begin
     end;
     end;
   if lInSetTerm then
-    AScript.Add('SET TERM '+lTerm+' '+FSetTermTerminator);
+    AddSetTerm(lTerm,FSetTermTerminator);
 end;
 
 
