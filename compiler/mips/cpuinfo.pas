@@ -46,11 +46,13 @@ Type
        cpu_pic32mx
       );
 
-   tfputype =(fpu_none,fpu_soft,fpu_mips2,fpu_mips3);
+   tfputype =(fpu_none,fpu_soft,fpu_libgcc,fpu_mips2,fpu_mips3);
 
 Const
    {# Size of native extended floating point type }
    extended_size = 8;
+
+var
    { calling conventions supported by the code generator }
    supported_calling_conventions : tproccalloptions = [
      pocall_internproc,
@@ -62,8 +64,9 @@ Const
      pocall_cppdecl
    ];
 
-   { cpu strings as accepted by 
-     GNU assembler in -arch=XXX option 
+const
+   { cpu strings as accepted by
+     GNU assembler in -arch=XXX option
      this ilist needs to be uppercased }
    cputypestr : array[tcputype] of string[8] = ('',
      { cpu_mips1        } 'MIPS1',
@@ -79,6 +82,7 @@ Const
    fputypestr : array[tfputype] of string[9] = (
      'NONE',
      'SOFT',
+     'LIBGCC',
      'MIPS2','MIPS3'
    );
 

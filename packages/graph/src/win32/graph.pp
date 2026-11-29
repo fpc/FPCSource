@@ -28,7 +28,7 @@ interface
 {
   To be able to use standard file handles in the graph thread,
   we need to use the system functions handling threads,
-  to ensure that thread varaibles are correctly initialized.
+  to ensure that thread variables are correctly initialized.
   This new default setting can be overridden by defining
   USE_WINDOWS_API_THREAD_FUNCTIONS macro.
 
@@ -151,9 +151,9 @@ uses
         - the behavior of xor/or/and put isn't 100%:
           it is done using the RGB color getting from windows
           instead of the palette index!
-        - palette operations aren't supported
-      To solve these drawbacks, setpalette must be implemented
-      by exchanging the colors in the DCs, further GetPaletteEntry
+        - a palette change recolors existing pixels by their RGB value,
+          so all entries sharing the old RGB value change
+      To solve these drawbacks, GetPaletteEntry
       must be used when doing xor/or/and operations
 }
 
@@ -1173,8 +1173,54 @@ Begin
   currentColor := oldCurrentColor;
 end;
 }
+// Replaces every pixel of color aOld by aNew in the backing bitmap and copies the bitmap to the window
+procedure ReplaceBitmapColor(aOld,aNew : COLORREF);
+
+  var
+     lInfo : BITMAPINFO;
+     lPixels : PDWord;
+     lCount,i : longint;
+     lOld,lNew : DWord;
+
+  begin
+     if not graphrunning or not drawtobitmap or (aOld=aNew) then
+       exit;
+     lCount:=(maxx+1)*(maxy+1);
+     getmem(lPixels,lCount*sizeof(DWord));
+     fillchar(lInfo,sizeof(lInfo),0);
+     with lInfo.bmiHeader do
+       begin
+          biSize:=sizeof(BITMAPINFOHEADER);
+          biWidth:=maxx+1;
+          biHeight:=-(maxy+1);
+          biPlanes:=1;
+          biBitCount:=32;
+          biCompression:=BI_RGB;
+       end;
+     { 32 bit DIB pixels are $00RRGGBB, a COLORREF is $00BBGGRR }
+     lOld:=(aOld and $ff) shl 16 or (aOld and $ff00) or (aOld shr 16) and $ff;
+     lNew:=(aNew and $ff) shl 16 or (aNew and $ff00) or (aNew shr 16) and $ff;
+     EnterCriticalSection(graphdrawing);
+     SelectObject(bitmapdc,oldbitmap);
+     if GetDIBits(bitmapdc,savedscreen,0,maxy+1,lPixels,lInfo,DIB_RGB_COLORS)<>0 then
+       begin
+          for i:=0 to lCount-1 do
+            if (lPixels[i] and $ffffff)=lOld then
+              lPixels[i]:=lNew;
+          SetDIBits(bitmapdc,savedscreen,0,maxy+1,lPixels,lInfo,DIB_RGB_COLORS);
+       end;
+     SelectObject(bitmapdc,savedscreen);
+     if drawtoscreen then
+       BitBlt(windc,0,0,maxx+1,maxy+1,bitmapdc,0,0,SRCCOPY);
+     LeaveCriticalSection(graphdrawing);
+     freemem(lPixels);
+  end;
+
 procedure SetRGBPaletteWin32GUI(colorNum,redValue,greenvalue,
       bluevalue : smallint);
+
+  var
+     lOld : COLORREF;
 
   begin
      if directcolor or (colornum<0) or (colornum>=maxcolor) then
@@ -1182,6 +1228,7 @@ procedure SetRGBPaletteWin32GUI(colorNum,redValue,greenvalue,
          _graphresult:=grerror;
          exit;
        end;
+     lOld:=RGB(pal[colorNum].red,pal[colorNum].green,pal[colorNum].blue);
      pal[colorNum].red:=redValue;
      pal[colorNum].green:=greenValue;
      pal[colorNum].blue:=blueValue;
@@ -1190,6 +1237,7 @@ procedure SetRGBPaletteWin32GUI(colorNum,redValue,greenvalue,
           DeleteObject(pens[colorNum]);
           pens[colorNum]:=0;
        end;
+     ReplaceBitmapColor(lOld,RGB(pal[colorNum].red,pal[colorNum].green,pal[colorNum].blue));
   end;
 
 procedure GetRGBPaletteWin32GUI(colorNum : smallint;
@@ -1265,6 +1313,9 @@ begin
     wm_command:
       if assigned(commandmessagehandler) then
         WindowProcGraph:=commandmessagehandler(window,amessage,wparam,lparam);
+    wm_syskeyup,
+    wm_syskeydown,
+    {wm_syschar,}
     wm_keydown,
     wm_keyup,
     wm_char:
@@ -1381,6 +1432,9 @@ function WindowProcParent(Window: HWnd; AMessage:UInt; WParam : WParam;
 begin
   WindowProcParent := 0;
   case AMessage of
+    wm_syskeyup,
+    wm_syskeydown,
+    {wm_syschar,}
     wm_keydown,
     wm_keyup,
     wm_char:
@@ -1530,7 +1584,7 @@ const
    winregistered : boolean = false;
 
    { Thread functions have different return type and calling convention
-     for system unit funcitons andfor windows API. }
+     for system unit functions andfor windows API. }
 {$ifdef USE_SYSTEM_BEGIN_THREAD}
 function MessageHandleThread(p : pointer) : ptrint;
 {$else not USE_SYSTEM_BEGIN_THREAD}
@@ -1604,10 +1658,10 @@ procedure InitWin32GUI16colors;
      { start graph subsystem }
      InitializeCriticalSection(graphdrawing);
      graphrunning:=false;
-     {Use system BeginThread instead of CreteThreead
+     {Use system BeginThread instead of CreteThread
      function BeginThread(sa : Pointer;stacksize : SizeUInt;
   ThreadFunction : tthreadfunc;p : pointer;creationFlags : dword;
-  var ThreadId : TThreadID) : TThreadID;}
+  var ThreadId : TThreadID) : TThreadHandle;}
 {$ifdef USE_SYSTEM_BEGIN_THREAD}
      MessageThreadHandle:=System.BeginThread(nil,0,@MessageHandleThread,
        nil,0,MessageThreadID);
@@ -1965,7 +2019,7 @@ procedure LineWin32GUI(X1, Y1, X2, Y2: smallint); {$ifndef fpc}far;{$endif fpc}
                    end
                   else
                    Begin
-                    { instead of putting in loop , substract by one now }
+                    { instead of putting in loop , subtract by one now }
                     TmpNumPixels := NumPixels-1;
                    { NormWidth }
                     for i := 0 to TmpNumPixels do
@@ -2043,7 +2097,7 @@ function queryadapterinfo : pmodeinfo;
      ScreenHeight:=GetSystemMetrics(SM_CYSCREEN)-
        2*GetSystemMetrics(SM_CYFRAME)-
        GetSystemMetrics(SM_CYCAPTION);
-     { for maximozed windows it's again different }
+     { for maximized windows it's again different }
      { here we've only a caption }
      ScreenWidthMaximized:=GetSystemMetrics(SM_CXFULLSCREEN);
      { neither GetSystemMetrics(SM_CYFULLSCREEN nor     }

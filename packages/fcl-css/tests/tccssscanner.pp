@@ -19,14 +19,23 @@ unit tcCSSScanner;
 
 interface
 
+{$IFDEF FPC_DOTTEDUNITS}
 uses
-  TypInfo, Classes, SysUtils, fpcunit, testregistry, fpcssscanner;
+  System.TypInfo, System.Classes, System.SysUtils, FpcUnit.Test,
+  FpcUnit.Registry, FpCss.Scanner, FpCss.Tree;
+{$ELSE FPC_DOTTEDUNITS}
+uses
+  TypInfo, Classes, SysUtils, fpcunit, testregistry, fpcssscanner, fpCSSTree;
+{$ENDIF FPC_DOTTEDUNITS}
 
 type
+
+  { TTestLineReader }
+
   TTestLineReader = Class(TTestCase)
   Private
     FData: TStringStream;
-    FReader : TStreamLineReader;
+    FReader : TCSSStreamLineReader;
   protected
     Procedure CreateReader(AInput : String);
     procedure TearDown; override;
@@ -42,29 +51,40 @@ type
     procedure TestReadEmptyLines101010;
   end;
 
+  TTestCSSWarning = record
+    Msg: string;
+    Row, Col: integer;
+  end;
+
   { TTestCSSScanner }
 
   TTestCSSScanner = class(TTestCase)
   Private
+    FCollectWarnings: boolean;
     FPSeudoDisabled,
     FNeedWhiteSpace : Boolean;
     FStream : TStream;
-    FLineReader : TLineReader;
+    FLineReader : TCSSLineReader;
     FScanner : TCSSScanner;
     FErrorSource : String;
+    FWarnings: array of TTestCSSWarning;
     procedure AssertEquals(AMessage: String; AExpected, AActual : TCSSToken); overload;
     procedure CheckToken(AToken: TCSSToken; ASource: String);
+    procedure CheckTokenString(AToken: TCSSToken; ASource, AString: String);
     procedure CheckTokens(ASource: String; ATokens: array of TCSSToken);
+    procedure CheckWarning(Msg: string; Row, Col: integer);
     procedure DoTestFloat(F: Double);
     procedure DoTestFloat(F: Double; S: String);
     procedure DoTestString(S: String);
-    procedure TestErrorSource;
+    function OnScannerWarn(Sender: TObject; Msg: TCSSString; aRow, aCol: integer): boolean;
+    procedure SetCollectWarnings(const AValue: boolean);
   protected
     Function CreateScanner(AInput : String) : TCSSScanner;
     procedure FreeScanner;
     procedure SetUp; override;
     procedure TearDown; override;
-    Property Scanner : TCSSScanner Read FScanner;
+    property Scanner : TCSSScanner Read FScanner;
+    property CollectWarnings: boolean read FCollectWarnings write SetCollectWarnings;
   published
     procedure TestEmpty;
     Procedure TestEOF;
@@ -96,6 +116,7 @@ type
     Procedure TestLBRACKET;
     Procedure TestRBRACKET;
     Procedure TestSTR;
+    Procedure TestSTRExceedsLine;
     Procedure TestStrEscapeUnicode;
     procedure TestStrEscapeUnicode2;
     Procedure TestCOMMA;
@@ -109,6 +130,7 @@ type
     Procedure TestINT;
     Procedure TestFLOAT;
     Procedure TestFLOATNegDot;
+    Procedure TestFLOATNegAndExp;
     Procedure TestDOUBLE;
     Procedure TestHASH1;
     Procedure TestHASH2;
@@ -124,6 +146,10 @@ type
     Procedure TestURL;
     Procedure TestURLAltQuote;
     Procedure TestURL2;
+    Procedure TestURLValue;
+    Procedure TestURLValueQuoted;
+    Procedure TestURLValueAltQuote;
+    Procedure TestURLValueFragment;
     Procedure TestBADURL;
     Procedure TestBADEOF;
     Procedure TestJUNK;
@@ -137,12 +163,13 @@ function TTestCSSScanner.CreateScanner(AInput: String): TCSSScanner;
 begin
   FreeScanner;
   FStream:=TStringStream.Create(AInput);
-  FLineReader:=TStreamLineReader.Create(Fstream);
+  FLineReader:=TCSSStreamLineReader.Create(Fstream);
   FScanner:=TCSSScanner.Create(FLineReader);
   FScanner.DisablePseudo:=FPSeudoDisabled;
   Result:=FScanner;
   if FNeedWhiteSpace then
     FScanner.ReturnWhiteSpace:=True;
+  FScanner.OnWarn:=@OnScannerWarn;
 end;
 
 procedure TTestCSSScanner.FreeScanner;
@@ -155,12 +182,14 @@ end;
 procedure TTestCSSScanner.SetUp;
 begin
   inherited SetUp;
+  CollectWarnings:=false;
   FNeedWhiteSpace:=False;
   FPSeudoDisabled:=False;
 end;
 
 procedure TTestCSSScanner.TearDown;
 begin
+  FWarnings:=[];
   FreeScanner;
   Inherited;
 end;
@@ -224,15 +253,25 @@ begin
   end;
 end;
 
-procedure TTestCSSScanner.TestErrorSource;
-
+function TTestCSSScanner.OnScannerWarn(Sender: TObject; Msg: TCSSString; aRow, aCol: integer
+  ): boolean;
+var
+  Item: TTestCSSWarning;
 begin
-  CreateScanner(FErrorSource);
-  try
-    While (FScanner.FetchToken<>ctkEOF) do ;
-  finally
-    FreeScanner;
-  end;
+  if not CollectWarnings then
+    exit(false); // raise exception
+  Result:=true;
+  Item.Msg:=Msg;
+  Item.Row:=aRow;
+  Item.Col:=aCol;
+  Insert(Item,FWarnings,length(FWarnings));
+end;
+
+procedure TTestCSSScanner.SetCollectWarnings(const AValue: boolean);
+begin
+  if FCollectWarnings=AValue then Exit;
+  FCollectWarnings:=AValue;
+  FWarnings:=[];
 end;
 
 procedure TTestCSSScanner.TestEmpty;
@@ -365,17 +404,23 @@ begin
   CheckToken(ctkSTRING,'"abc"');
 end;
 
+procedure TTestCSSScanner.TestSTRExceedsLine;
+begin
+  CollectWarnings:=true;
+  CheckToken(ctkINVALID,'"bla');
+  CheckWarning('String exceeds end of line',1,4);
+end;
+
 procedure TTestCSSScanner.TestStrEscapeUnicode;
 begin
- CheckToken(ctkSTRING,'"\00a0\00a0\00a0\00a0"');
- CheckToken(ctkSTRING,'"\2a"');
+  CheckToken(ctkSTRING,'"\00a0\00a0\00a0\00a0"');
+  CheckToken(ctkSTRING,'"\2a"');
 end;
 
 procedure TTestCSSScanner.TestStrEscapeUnicode2;
 begin
- CheckToken(ctkSTRING,'"\2a"');
+  CheckToken(ctkSTRING,'"\2a"');
 end;
-
 
 procedure TTestCSSScanner.TestCOMMA;
 begin
@@ -430,6 +475,11 @@ end;
 procedure TTestCSSScanner.TestFLOATNegDot;
 begin
   DoTestFloat(-0.123,'-.123');
+end;
+
+procedure TTestCSSScanner.TestFLOATNegAndExp;
+begin
+  DoTestFloat(-1020.0,'-10.2e+2');
 end;
 
 procedure TTestCSSScanner.TestDOUBLE;
@@ -507,6 +557,28 @@ begin
   CheckToken(ctkURL,'url(abc)');
 end;
 
+procedure TTestCSSScanner.TestURLValue;
+begin
+  // The token of a url is the address alone, whatever it was written
+  // with. The brackets around it are not part of it.
+  CheckTokenString(ctkURL,'url(abc)','abc');
+end;
+
+procedure TTestCSSScanner.TestURLValueQuoted;
+begin
+  CheckTokenString(ctkURL,'url("abc")','abc');
+end;
+
+procedure TTestCSSScanner.TestURLValueAltQuote;
+begin
+  CheckTokenString(ctkURL,'url(''abc'')','abc');
+end;
+
+procedure TTestCSSScanner.TestURLValueFragment;
+begin
+  CheckTokenString(ctkURL,'url(#a)','#a');
+end;
+
 procedure TTestCSSScanner.TestBADURL;
 begin
   CheckToken(ctkBADURL,'url(de f)');
@@ -525,7 +597,7 @@ end;
 
 procedure TTestCSSScanner.TestPSEUDO2;
 begin
-  CheckToken(ctkPSEUDO,'::name');
+  CheckTokens('::name',[ctkDOUBLECOLON,ctkIDENTIFIER]);
 end;
 
 procedure TTestCSSScanner.TestPSEUDOMinus;
@@ -535,7 +607,7 @@ end;
 
 procedure TTestCSSScanner.TestPSEUDO2Minus;
 begin
-  CheckToken(ctkPSEUDO,'::-name');
+  CheckTokens('::-name',[ctkDOUBLECOLON,ctkIDENTIFIER]);
 end;
 
 procedure TTestCSSScanner.TestPSEUDODisabled;
@@ -567,15 +639,24 @@ end;
 
 procedure TTestCSSScanner.TestPSEUDOFUNCTION2;
 begin
-  CheckToken(ctkPSEUDOFUNCTION,'::name(');
+  CheckTokens('::name(',[ctkDOUBLECOLON,ctkFUNCTION]);
 end;
 
-
-
 procedure TTestCSSScanner.TestJUNK;
+var
+  HasUnknown: Boolean;
 begin
   FErrorSource:='?';
-  AssertException('Exception',ECSSScanner, @TestErrorSource);
+  HasUnknown:=false;
+  CreateScanner(FErrorSource);
+  try
+    While (FScanner.FetchToken<>ctkEOF) do
+      if FScanner.CurToken=ctkUNKNOWN then HasUnknown:=true;
+  finally
+    FreeScanner;
+  end;
+  if not HasUnknown then
+    Fail('missing unknown');
 end;
 
 procedure TTestCSSScanner.TestSQUARED;
@@ -611,6 +692,23 @@ begin
   AssertEquals(Format('Source %s should result in %s.',[ASource,EN2]),AToken,J);
 end;
 
+// Checks the kind of the first token of ASource and the text it carries.
+procedure TTestCSSScanner.CheckTokenString(AToken: TCSSToken; ASource,
+  AString: String);
+
+Var
+  J : TCSSToken;
+  EN2 : String;
+
+begin
+  CreateScanner(ASource);
+  J:=Scanner.FetchToken;
+  EN2:=GetEnumName(TypeINfo(TCSSToken),Ord(AToken));
+  AssertEquals(Format('Source %s should result in %s.',[ASource,EN2]),AToken,J);
+  AssertEquals(Format('Source %s should carry %s.',[ASource,AString]),
+               AString,Scanner.CurTokenString);
+end;
+
 procedure TTestCSSScanner.CheckTokens(ASource: String;
   ATokens: array of TCSSToken);
 
@@ -630,6 +728,16 @@ begin
     end;
 end;
 
+procedure TTestCSSScanner.CheckWarning(Msg: string; Row, Col: integer);
+var
+  Actual, Expected: String;
+begin
+  AssertEquals('Expected one warning',1,length(FWarnings));
+  Actual:='('+IntToStr(FWarnings[0].Row)+','+IntToStr(FWarnings[0].Col)+'): '+FWarnings[0].Msg;
+  Expected:='('+IntToStr(Row)+','+IntToStr(Col)+'): '+Msg;
+  AssertEquals('Expected Warning',Expected,Actual);
+end;
+
 
 
 { TTestLineReader }
@@ -637,7 +745,7 @@ end;
 procedure TTestLineReader.CreateReader(AInput: String);
 begin
   FData:=TStringStream.Create(AInput);
-  FReader:=TStreamLineReader.Create(FData);
+  FReader:=TCSSStreamLineReader.Create(FData);
 end;
 
 

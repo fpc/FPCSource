@@ -103,6 +103,7 @@ program fpcmake;
           if ParaTargets<>'' then
            CurrFPCMake.SetTargets(ParaTargets);
           CurrFPCMake.LoadMakefileFPC;
+          CurrFPCMake.CheckUnknownEntries;
 //          CurrFPCMake.Print;
 
           { Add the subdirs }
@@ -184,6 +185,7 @@ program fpcmake;
            CurrFPCMake.SetTargets(ParaTargets);
           CurrFPCMake.ExtraTargetsFile:=aExtra;
           CurrFPCMake.LoadMakefileFPC;
+          CurrFPCMake.CheckUnknownEntries;
 //          CurrFPCMake.Print;
 
           { Write Package.fpc }
@@ -286,7 +288,7 @@ end;
 
 Procedure ProcessOpts;
 {
-  Process command line opions, and checks if command line options OK.
+  Process command line options, and checks if command line options OK.
 }
 const
   ShortOpts = 'pwqrvh?VsT:o:x:';

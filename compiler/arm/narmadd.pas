@@ -238,7 +238,7 @@ interface
 
               current_asmdata.CurrAsmList.concat(setoppostfix(taicpu.op_reg_reg_reg(op,
                  location.register,left.location.register,right.location.register),pf));
-              cg.maybe_check_for_fpu_exception(current_asmdata.CurrAsmList);
+              cg.maybe_check_for_fpu_exception(current_asmdata.currasmlist);
             end
           else if FPUARM_HAS_VFP_EXTENSION in fpu_capabilities[current_settings.fputype] then
             begin
@@ -346,6 +346,7 @@ interface
             { this case should be handled already by pass1 }
             internalerror(2009112404);
         end;
+        cg.maybe_check_for_fpu_compare_exception(current_asmdata.currasmlist);
       end;
 
 
@@ -442,7 +443,7 @@ interface
             { Optimize for the common case of int64 < 0 }
             if nodetype in [ltn, gtn] then
               begin
-                {Just check for the MSB in reghi to be set or not, this is independed from nf_swapped}
+                {Just check for the MSB in reghi to be set or not, this is independent from nf_swapped}
                 location.resflags:=F_NE;
                 current_asmdata.CurrAsmList.concat(taicpu.op_reg_const(A_TST,left.location.register64.reghi, aint($80000000)));
               end
@@ -520,7 +521,7 @@ interface
                 end;
                 cg.a_reg_alloc(current_asmdata.CurrAsmList,NR_DEFAULTFLAGS);
                 current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg(A_CMP,left.location.register64.reglo,right.location.register64.reglo));
-                { the comparisaion of the low dword have to be
+                { the comparison of the low dword have to be
                    always unsigned!                            }
                 cg.a_jmp_flags(current_asmdata.CurrAsmList,getresflags(true),location.truelabel);
                 cg.a_jmp_always(current_asmdata.CurrAsmList,location.falselabel);

@@ -26,7 +26,7 @@ unit njvmcon;
 interface
 
     uses
-       globtype,aasmbase,
+       cdynset,globtype,aasmbase,
        symtype,
        node,ncal,ncon,ncgcon;
 
@@ -61,14 +61,14 @@ interface
            keep the set constant instead }
          sct_notransform,
          { actually construct a JUBitSet/JUEnumSet that contains the set value
-           (for initializing the sets contstants) }
+           (for initializing the sets constants) }
          sct_construct
          );
        tjvmsetconstnode = class(tcgsetconstnode)
           setconsttype: tjvmsetconsttype;
           function pass_1: tnode; override;
           procedure pass_generate_code; override;
-          constructor create(s : pconstset;def:tdef);override;
+          constructor create(s : pdynset;def:tdef);override;
           function docompare(p: tnode): boolean; override;
           function dogetcopy: tnode; override;
          protected
@@ -164,7 +164,6 @@ implementation
     function tjvmstringconstnode.pass_1: tnode;
       var
         strclass: tobjectdef;
-        pw: pcompilerwidestring;
         paras: tcallparanode;
         wasansi: boolean;
       begin
@@ -181,10 +180,9 @@ implementation
           exit;
         { convert the constant into a widestring representation without any
           code page conversion }
-        initwidestring(pw);
-        ascii2unicode(value_str,len,current_settings.sourcecodepage,pw,false);
-        ansistringdispose(value_str,len);
-        pcompilerwidestring(value_str):=pw;
+        initwidestring(valuews);
+        ascii2unicode(asconstpchar,len,current_settings.sourcecodepage,valuews,false);
+        setlength(valueas,0);
         { and now add a node to convert the data into ansistring format at
           run time }
         wasansi:=false;
@@ -239,7 +237,7 @@ implementation
             internalerror(2012052601);
           cst_unicodestring,
           cst_widestring:
-            current_asmdata.CurrAsmList.concat(taicpu.op_wstring(a_ldc,pcompilerwidestring(value_str)));
+            current_asmdata.CurrAsmList.concat(taicpu.op_wstring(a_ldc,valuews));
           else
             internalerror(2012052602);
         end;
@@ -259,7 +257,7 @@ implementation
 
     function tjvmsetconstnode.buildsetfromstring(const helpername: string; otherparas: tcallparanode): tnode;
       var
-        pw: pcompilerwidestring;
+        pw: tcompilerwidestring;
         wc: tcompilerwidechar;
         i, j, bit, nulls: longint;
       begin
@@ -269,7 +267,7 @@ implementation
           begin
             wc:=0;
             for bit:=0 to 15 do
-              if (i*16+bit) in value_set^ then
+              if DynSetIn(value_set, i*16+bit) then
                 wc:=wc or (1 shl (15-bit));
             { don't add trailing zeroes }
             if wc=0 then
@@ -292,7 +290,7 @@ implementation
       var
         mp: tnode;
       begin
-        if value_set^=[] then
+        if DynSetIsEmpty(value_set) then
           begin
             mp:=cloadvmtaddrnode.create(ctypenode.create(java_jubitset));
             result:=ccallnode.createinternmethod(mp,'CREATE',nil);
@@ -418,7 +416,7 @@ implementation
         end;
       end;
 
-    constructor tjvmsetconstnode.create(s: pconstset; def: tdef);
+    constructor tjvmsetconstnode.create(s: pdynset; def: tdef);
       begin
         inherited create(s, def);
         setconsttype:=sct_constsymbol;
@@ -444,11 +442,11 @@ implementation
       var
         csym: tconstsym;
         ssym: tstaticvarsym;
-        ps: pnormalset;
+        ps: pointer;
       begin
         { add a read-only typed constant }
-        new(ps);
-        ps^:=value_set^;
+        ps:=nil;
+        tdynset(ps):=DynSetCopy(value_set);
         csym:=cconstsym.create_ptr('_$setconst'+tostr(current_module.symlist.count),constset,ps,resultdef);
         csym.visibility:=vis_private;
         include(csym.symoptions,sp_internal);
@@ -467,17 +465,17 @@ implementation
         result:=true;
         { find first element in set }
         while (i<=255) and
-              not(i in value_set^) do
+              not DynSetIn(value_set, i) do
           inc(i);
         start:=i;
         { go to end of the run }
         while (i<=255) and
-              (i in value_set^) do
+              DynSetIn(value_set, i) do
           inc(i);
         len:=i-start;
         { rest must be unset }
         while (i<=255) and
-              not(i in value_set^) do
+              not DynSetIn(value_set, i) do
           inc(i);
         if i<>256 then
           result:=false;

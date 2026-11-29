@@ -38,7 +38,7 @@ Type
   TNativeIntBitIndex = TInt64BitIndex;
 {$ENDIF}
 
-  
+
 Const
   CPUEndian = {$IFDEF FPC_LITTLE_ENDIAN}TEndian.Little{$ELSE}TEndian.Big{$ENDIF};
 
@@ -205,8 +205,8 @@ Type
     property Chars[AIndex: SizeInt]: AnsiChar read GetChar;
     property Length: SizeInt read GetLength;
   end;
-  
-  
+
+
 
   TCurrencyHelper = type helper for Currency
   private
@@ -662,7 +662,7 @@ Type
   end;
 {$ELSE}
   TStringHelper = Type helper(TAnsiStringHelper) for ansistring
-  end;  
+  end;
 {$ENDIF}
 
 {$IFDEF FPC_HAS_TYPE_SINGLE}
@@ -684,6 +684,7 @@ Type
 {$Q-}
     const
       Epsilon          : Single = 1.4012984643248170709e-45;
+      MachineEpsilon   : Single = 1.1920928955078125e-7;
       MaxValue         : Single = 340282346638528859811704183484516925440.0;
       MinValue         : Single = -340282346638528859811704183484516925440.0;
       PositiveInfinity : Single = 1.0/0.0;
@@ -746,6 +747,7 @@ Type
     {$R-}
     {$Q-}
       Epsilon          : Double = 4.9406564584124654418e-324;
+      MachineEpsilon   : Double = 2.220446049250313080847e-16;
       MaxValue         : Double = 1.7976931348623157081e+308;
       MinValue         : Double = -1.7976931348623157081e+308;
       PositiveInfinity : Double = 1.0/0.0;
@@ -786,6 +788,11 @@ Type
     property Exp: QWord read GetE write SetE;
     property Frac: QWord read GetF write SetF;
   end;
+
+{$IFNDEF VER3_2}
+  TRealHelper = Type Helper(TDoubleHelper) for Real
+  end;
+{$ENDIF}
 {$ENDIF FPC_HAS_TYPE_DOUBLE}
 
 {$ifdef FPC_HAS_TYPE_EXTENDED}
@@ -807,6 +814,7 @@ Type
     {$Q-}
     const
       Epsilon           : Extended = 3.64519953188247460253e-4951;
+      MachineEpsilon    : Extended = 1.084202172485504434007e-19;
       MaxValue          : Extended = 1.18973149535723176505e+4932;
       MinValue          : Extended = -1.18973149535723176505e+4932;
       PositiveInfinity  : Extended = 1.0/0.0;
@@ -860,7 +868,7 @@ Type
     1: (AsNibble: bitpacked array[TByteNibbleIndex] of nibble);
     2: (AsByte:   byte);
   end;
-  
+
   TByteHelper = Type Helper for Byte
   const
     MaxValue  = High(byte);
@@ -957,7 +965,7 @@ Type
     // recursive overlay:
     4: (AsByteOverlay:      array[TWordByteIndex]   of TByteOverlay);
   end;
-  
+
   TWordHelper = Type Helper for Word
   const
     MaxValue  = High(word);
@@ -992,7 +1000,7 @@ Type
     Function SetBit(const Index: TWordBitIndex) : Word; inline;
     Function ClearBit(const Index: TWordBitIndex) : Word; inline;
     Function ToggleBit(const Index: TWordBitIndex) : Word; inline;
-    Function TestBit(const Index:TWordBitIndex):Boolean; inline;   
+    Function TestBit(const Index:TWordBitIndex):Boolean; inline;
     procedure Clear; inline;
     function  HighestSetBitPos: int8; inline;
     function  LowestSetBitPos: int8; inline;
@@ -1007,7 +1015,7 @@ Type
   TSmallIntNibbleIndex = TWordNibbleIndex;
 
   TSmallIntOverlay = TWordOverlay;
-  
+
   TSmallIntHelper = Type Helper for SmallInt
   const
     MaxValue  = High(SmallInt);
@@ -1042,7 +1050,7 @@ Type
     Function SetBit(const Index: TSmallIntBitIndex) : Smallint; inline;
     Function ClearBit(const Index: TSmallIntBitIndex) : Smallint; inline;
     Function ToggleBit(const Index: TSmallIntBitIndex) : Smallint; inline;
-    Function TestBit(const Index:TSmallIntBitIndex):Boolean;    
+    Function TestBit(const Index:TSmallIntBitIndex):Boolean;
     procedure Clear; inline;
     function  HighestSetBitPos: int8; inline;
     function  LowestSetBitPos: int8; inline;
@@ -1051,7 +1059,7 @@ Type
     property  Nibbles [aIndex: TSmallIntNibbleIndex]: nibble read GetNibble write PutNibble;
     property  Bytes [aIndex: TSmallIntByteIndex]: byte     read GetByte write PutByte;
   end;
-  
+
   TDwordBitIndex    = TCardinalBitIndex;
   TDwordNibbleIndex = 0..7;
   TDwordByteIndex   = 0..3;
@@ -1074,7 +1082,7 @@ Type
   TCardinalWordIndex   = TDwordWordIndex;
 
   TCardinalOverlay = TDwordOverlay;
-  
+
   TCardinalHelper = Type Helper for Cardinal { for LongWord Type too }
   const
     MaxValue  = High(Cardinal);
@@ -1113,7 +1121,7 @@ Type
     Function SetBit(const Index: TCardinalBitIndex) : Cardinal; inline;
     Function ClearBit(const Index: TCardinalBitIndex) : Cardinal; inline;
     Function ToggleBit(const Index: TCardinalBitIndex) : Cardinal; inline;
-    Function TestBit(const Index:TCardinalBitIndex):Boolean; inline;   
+    Function TestBit(const Index:TCardinalBitIndex):Boolean; inline;
     procedure Clear; inline;
     function  HighestSetBitPos: int8; inline;
     function  LowestSetBitPos: int8; inline;
@@ -1182,7 +1190,7 @@ Type
     Function SetBit(const Index: TIntegerBitIndex) : Integer; inline;
     Function ClearBit(const Index: TIntegerBitIndex) : Integer; inline;
     Function ToggleBit(const Index: TIntegerBitIndex) : Integer; inline;
-    Function TestBit(const Index:TIntegerBitIndex):Boolean; inline;   
+    Function TestBit(const Index:TIntegerBitIndex):Boolean; inline;
     procedure Clear; inline;
     function  HighestSetBitPos: int8; inline;
     function  LowestSetBitPos: int8; inline;
@@ -1240,7 +1248,7 @@ Type
     Function SetBit(const Index: TLongIntBitIndex) : LongInt; inline;
     Function ClearBit(const Index: TLongIntBitIndex) : LongInt; inline;
     Function ToggleBit(const Index: TLongIntBitIndex) : LongInt; inline;
-    Function TestBit(const Index:TLongIntBitIndex):Boolean; inline;   
+    Function TestBit(const Index:TLongIntBitIndex):Boolean; inline;
     procedure Clear; inline;
     function  HighestSetBitPos: int8; inline;
     function  LowestSetBitPos: int8; inline;
@@ -1458,7 +1466,7 @@ Type
     Function SetBit(const Index: TNativeIntBitIndex) : NativeInt; inline;
     Function ClearBit(const Index: TNativeIntBitIndex) : NativeInt; inline;
     Function ToggleBit(const Index: TNativeIntBitIndex) : NativeInt; inline;
-    Function TestBit(const Index:TNativeIntBitIndex):Boolean; inline; 
+    Function TestBit(const Index:TNativeIntBitIndex):Boolean; inline;
     procedure Clear; inline;
     function  HighestSetBitPos: int8; inline;
     function  LowestSetBitPos: int8; inline;

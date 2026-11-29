@@ -1,24 +1,42 @@
 { %RESULT=202 }
-{ %opt=-gl -Ct }
+{ %opt=-gl -Ct -Oonostackframe }
 
 {$mode objfpc}
 
+{$ifdef linux}
+uses
+  baseunix;
+{$endif linux}
+
 type
   TForm1 = class
-    procedure Button1Click(Sender: TObject);
+    function Button1Click(Sender: TObject): ptrint;
   end;
 
-procedure TForm1.Button1Click(Sender: TObject);
+function TForm1.Button1Click(Sender: TObject): ptrint;
+var
+  l: ptrint;
 begin
   writeln(hexstr(stackbottom));
+  l := ptrint(sptr);
   writeln(hexstr(sptr));
-  Button1Click(self);
+  // prevent an endless loop due to tail call optimization
+  result := l + Button1Click(self) + ptrint(sptr);
 end;
 
 var
   Form1 : TForm1;
+{$ifdef linux}
+  limits : TRLimit;
+{$endif linux}
 
 begin
+{$ifdef linux}
+  FpGetRLimit(RLIMIT_STACK, @limits);
+  writeln('Cur: ',limits.rlim_cur);
+  writeln('Max: ',limits.rlim_max);
+  writeln('StackLength: ',StackLength);
+{$endif linux}
   Form1:=TForm1.Create;
-  Form1.Button1Click(nil);
+  writeln(Form1.Button1Click(nil));
 end.

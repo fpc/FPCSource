@@ -14,7 +14,7 @@
  **********************************************************************}
 
 {$IFNDEF FPC_DOTTEDUNITS}
-unit fpfcmtypes;
+unit FpFCMTypes;
 {$ENDIF}
 
 {$mode ObjFPC}
@@ -449,7 +449,7 @@ implementation
 
 
 {$IFDEF FPC_DOTTEDUNITS}
-uses System.DateUtils, FCM.Strings;
+uses System.DateUtils, Fcm.Strings;
 {$ELSE}
 uses dateutils, fpfcmstrings;
 {$ENDIF}

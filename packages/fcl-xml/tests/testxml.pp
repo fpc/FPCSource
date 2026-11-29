@@ -21,7 +21,7 @@ uses
   {$ifdef unix}
   cwstring,
   {$endif}
-  Classes, readertest, consoletestrunner;
+  Classes, readertest, tcxpathscanner, tcxpath, tcxmlencoding, tchtmlwhitespace, tcsaxxml, tchtmlcase, tcxmlids, tcxmltypeinfo, tcxmlcustomelement, consoletestrunner;
 
 type
   { TLazTestRunner }
@@ -29,7 +29,7 @@ type
    protected
      // override the protected methods of TTestRunner to customize its behavior
    end;
-      
+
 var
   Application: TMyTestRunner;
 begin
@@ -37,6 +37,6 @@ begin
   DefaultRunAllTests := True;
   Application := TMyTestRunner.Create(nil);
   Application.Initialize;
-  Application.Run;  
+  Application.Run;
   Application.Free;
 end.

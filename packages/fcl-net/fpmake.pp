@@ -30,7 +30,7 @@ begin
     P.Email := '';
     P.Description := 'Network related parts of Free Component Libraries (FCL), FPC''s OOP library.';
     P.NeedLibC:= false;
-    P.OSes:=P.OSes-[embedded,msdos,win16,macosclassic,palmos,zxspectrum,msxdos,amstradcpc,sinclairql,wasi,human68k];
+    P.OSes:=P.OSes-[embedded,msdos,win16,macosclassic,palmos,zxspectrum,msxdos,amstradcpc,sinclairql,wasip1,wasip1threads,human68k,ps1,wasip2];
     if Defaults.CPU=jvm then
       P.OSes := P.OSes - [java,android];
 
@@ -42,6 +42,7 @@ begin
     P.IncludePath.Add('src/$(OS)',AllOSes-AllWindowsOSes-AllUnixOSes-[EMX]);
 
     // IP and Sockets
+    T:=P.Targets.AddUnit('fpsockets.pp',AllUnixOSes+AllWindowsOSes+AllAmigaLikeOSes);
     T:=P.Targets.AddUnit('netdb.pp',AllUnixOSes);
     T:=P.Targets.AddUnit('sslbase.pp');
     T:=P.Targets.AddUnit('resolve.pp',AllUnixOSes+AllWindowsOSes+AllAmigaLikeOSes+[OS2,EMX]);
@@ -65,6 +66,16 @@ begin
         end;
     T.ResourceStrings := True;
 
+    T:=P.Targets.AddUnit('schannelsspi.pp',[win32,win64]);
+    T:=P.Targets.AddUnit('schannelsslsockets.pp',[win32,win64]);
+    T.Dependencies.AddUnit('schannelsspi');
+    T.Dependencies.AddUnit('sslsockets');
+    T.ResourceStrings := True;
+
+    T:=P.Targets.AddUnit('networkframeworksslsockets.pp',[darwin]);
+    T.Dependencies.AddUnit('sslsockets');
+    T.ResourceStrings := True;
+
     // HTTP Client
     T:=P.Targets.AddUnit('fpsock.pp',[linux,freebsd,netbsd,openbsd,dragonfly]);
       with T.Dependencies do
@@ -73,11 +84,10 @@ begin
         end;
     T.ResourceStrings := True;
 
-    T:=P.Targets.AddUnit('cnetdb.pp',[linux,freebsd,solaris,android,openbsd,dragonfly]);
+    T:=P.Targets.AddUnit('cnetdb.pp',[linux,freebsd,solaris,android,openbsd,dragonfly,darwin,ios,iphonesim]);
 
     P.ExamplePath.Add('examples');
     P.Targets.AddExampleProgram('examples/ip6test.pp');
-    P.Targets.AddExampleProgram('examples/svrclass.pp');
     P.Targets.AddExampleProgram('examples/testdns.pp');
     P.Targets.AddExampleProgram('examples/testnet.pp');
     P.Targets.AddExampleProgram('examples/testhosts.pp');

@@ -45,7 +45,7 @@ end;
 
 Function QuoteString (Const S : String; Const Quote : String) : String;
 Var
-  I,J : Integer;
+  I,J : SizeInt;
 begin
   J:=0;
   Result:=S;
@@ -172,25 +172,8 @@ end;
 
 function TStrings.GetCommaText: string;
 
-Var
-  C1,C2 : Char;
-  FSD : Boolean;
-
 begin
-  CheckSpecialChars;
-  FSD:=StrictDelimiter;
-  C1:=Delimiter;
-  C2:=QuoteChar;
-  Delimiter:=',';
-  QuoteChar:='"';
-  StrictDelimiter:=False;
-  Try
-    Result:=GetDelimitedText;
-  Finally
-    Delimiter:=C1;
-    QuoteChar:=C2;
-    StrictDelimiter:=FSD;
-  end;
+  Result:=DoGetDelimitedText(',','"',False);
 end;
 
 function TStrings.GetLineBreakCharLBS: string;
@@ -215,28 +198,34 @@ end;
 
 Function TStrings.GetDelimitedText: string;
 
+begin
+  CheckSpecialChars;
+  Result:=DoGetDelimitedText(FDelimiter,FQuoteChar,StrictDelimiter);
+end;
+
+
+Function TStrings.DoGetDelimitedText(aDelimiter, aQuoteChar: Char; aStrictDelimiter: Boolean): string;
+
 Var
   I : integer;
-  Pend,P : PChar;
+  P : PChar;
   S : String;
   doQuote : Boolean;
 
   Function IsBreakChar(C : Char) : Boolean;
 
   begin
-    Result:=(C=QuoteChar) or (C=Delimiter) or (C=#0);
-    if Not StrictDelimiter then
+    Result:=(C=aQuoteChar) or (C=aDelimiter) or (C=#0);
+    if Not aStrictDelimiter then
       Result:=Result or (Ord(C)<=Ord(' '));
   end;
 
 begin
-  CheckSpecialChars;
   result:='';
   // Check for break characters and quote if required.
   For i:=0 to count-1 do
     begin
     S:=Strings[i];
-    PEnd:=PChar(S)+length(S)*SizeOf(Char);
     doQuote:=FAlwaysQuote;
     If not DoQuote then
       begin
@@ -246,21 +235,21 @@ begin
         inc(p);
       DoQuote:=(p^<>#0);
       end;
-    if DoQuote and (QuoteChar<>#0) then
-      Result:=Result+QuoteString(S,QuoteChar)
+    if DoQuote and (aQuoteChar<>#0) then
+      Result:=Result+QuoteString(S,aQuoteChar)
     else
       Result:=Result+S;
-    if I<Count-1 then 
-      Result:=Result+Delimiter;
+    if I<Count-1 then
+      Result:=Result+aDelimiter;
     end;
   // Quote empty string:
-  If (Length(Result)=0) and (Count=1) and (QuoteChar<>#0) then
-    Result:=QuoteChar+QuoteChar;
+  If (Length(Result)=0) and (Count=1) and (aQuoteChar<>#0) then
+    Result:=aQuoteChar+aQuoteChar;
 end;
 
 procedure TStrings.GetNameValue(Index : Integer; Out AName,AValue : String);
 
-Var L : longint;
+Var L : SizeInt;
 
 begin
   aName:='';
@@ -289,7 +278,7 @@ end;
 
 function TStrings.ExtractName(const s:String):String;
 var
-  L: Longint;
+  L: SizeInt;
 begin
   CheckSpecialChars;
   L:=Pos(FNameValueSeparator,S);
@@ -422,34 +411,75 @@ end;
 Procedure TStrings.Reverse(aList : TStrings);
 
 Var
-  I : Integer;
+  I,J : Integer;
 
 begin
-  for I:=Count-1 downto 0 do
-    aList.Add(Strings[i]);
+  if aList=self then
+    begin
+    I:=0;
+    J:=Count-1;
+    beginUpdate;
+    try
+      while I<J do
+        begin
+        Exchange(I, J);
+        Inc(I);
+        Dec(J);
+        end;
+    finally
+      EndUpdate;
+    end;
+    end
+  else
+    begin
+    aList.BeginUpdate;
+    try
+      aList.Clear;
+      if aList.Capacity<Self.Count then
+        aList.Capacity:=Self.Count;
+      for I:=Count-1 downto 0 do
+        aList.AddObject(Strings[i],Objects[i]);
+    finally
+      aList.EndUpdate;
+    end;
+    end;
 end;
 
 
-Procedure TStrings.Slice(fromIndex: integer; aList : TStrings);
+Procedure TStrings.Slice(fromIndex, toIndex: integer; aList : TStrings);
 
 var
   i: integer;
 
 begin
-  for i:=fromIndex to Count-1 do
+  for i:=fromIndex to toIndex do
     aList.Add(Self[i]);
 end;
 
-Function TStrings.Slice(fromIndex: integer) :  TStrings;
+
+Procedure TStrings.Slice(fromIndex: integer; aList : TStrings);
+
+begin
+  Slice(fromIndex,Count-1,aList);
+end;
+
+Function TStrings.Slice(fromIndex, toIndex: integer) :  TStrings;
 
 begin
   Result:=TStringsClass(Self.ClassType).Create;
   try
-    Slice(FromIndex,Result);
+    Slice(FromIndex, toIndex,Result);
   except
     FreeAndNil(Result);
     Raise;
   end;
+end;
+
+
+Function TStrings.Slice(fromIndex: integer) :  TStrings;
+
+begin
+  Result := Slice(fromIndex,Count-1);
 end;
 
 function TStrings.GetName(Index: Integer): string;
@@ -484,7 +514,7 @@ end;
 Function TStrings.GetValue(const Name: string): string;
 
 Var
-  L : longint;
+  L : Longint;
   N : String;
 
 begin
@@ -884,7 +914,7 @@ Function TStrings.GetNextLineBreak (Const Value : String; Var S : String; Var P 
 
 var
   StartPos, FuturePos: SizeInt;
-  
+
 begin
   StartPos := P;
   if (StartPos <= 0) or (StartPos > Length(Value)) then // True for Length <= 0
@@ -900,14 +930,14 @@ begin
     if Pointer(S) = Pointer(Value) then
       // Nothing to do
     else
-      SetString(S, @Value[StartPos], FuturePos - StartPos)
+      SetString(S, PChar(@Value[StartPos]), FuturePos - StartPos)
     end
   else
     if Pointer(S) = Pointer(Value) then
       System.Delete(S, FuturePos, High(FuturePos))
     else
       begin
-      SetString(S, @Value[StartPos], FuturePos - StartPos);
+      SetString(S, PChar(@Value[StartPos]), FuturePos - StartPos);
       Inc(FuturePos, Length(FLineBreak));
       end;
   P := FuturePos;
@@ -1285,6 +1315,18 @@ Function TStrings.DoCompareText(const s1,s2 : string) : PtrInt;
   end;
 
 
+Function TStrings.Contains(const S: string): Boolean;
+
+begin
+  Result:=Indexof(S)<>-1;
+end;
+
+Function TStrings.ContainsObject(const AObject: TObject): Boolean;
+
+begin
+  Result:=IndexOfObject(AObject)<>-1;
+end;
+
 Function TStrings.IndexOf(const S: string): Integer;
 begin
   Result:=0;
@@ -1305,10 +1347,16 @@ begin
   if Result=Count then Result:=-1;
 end;
 
+Function TStrings.ContainsName(const Name: string): Boolean;
+
+begin
+  Result:=IndexOfName(Name)<>-1;
+end;
+
 
 Function TStrings.IndexOfName(const Name: string): Integer;
 Var
-  len : longint;
+  len : SizeInt;
   S : String;
 begin
   CheckSpecialChars;
@@ -1499,7 +1547,7 @@ Var
   Obj : TObject;
   Str : String;
 begin
-  if (CurIndex=NewIndex) then 
+  if (CurIndex=NewIndex) then
     Exit;
   BeginUpdate;
   Try
@@ -1670,7 +1718,7 @@ begin
     S:=StrPas(TheText)
   else
     S:='';
-  SetTextStr(S);  
+  SetTextStr(S);
 end;
 
 
@@ -1919,13 +1967,13 @@ end;
 
 Constructor TStringList.Create;
 begin
-  inherited Create;  
+  inherited Create;
 end;
 
 Constructor TStringList.Create(anOwnsObjects : Boolean);
 begin
   inherited Create;
-  FOwnsObjects:=anOwnsObjects; 
+  FOwnsObjects:=anOwnsObjects;
 end;
 
 destructor TStringList.Destroy;
@@ -1935,20 +1983,37 @@ begin
   Inherited destroy;
 end;
 
-
-
-function TStringList.Add(const S: string): Integer;
+function TStringList.DoAddObject(const S: string; AObject: TObject): Integer;
 
 begin
   If (SortStyle<>sslAuto) then
     Result:=FCount
   else
     If Find (S,Result) then
-      Case DUplicates of
+      Case Duplicates of
         DupIgnore : Exit;
         DupError : Error(SDuplicateString,0)
       end;
-   InsertItem (Result,S);
+   BeginUpdate;
+   try
+     InsertItem (Result,S);
+     if (aObject<>Nil) then
+      Objects[Result]:=AObject;
+   finally
+     EndUpdate;
+   end;
+end;
+
+function TStringList.Add(const S: string): Integer;
+
+begin
+  Result:=DoAddObject(S, nil);
+end;
+
+function TStringList.AddObject(const S: string; AObject: TObject): Integer;
+
+begin
+  Result:=DoAddObject(S,aObject);
 end;
 
 procedure TStringList.Clear;
@@ -2083,6 +2148,33 @@ begin
 end;
 
 
+function TStringList.IndexOf(const S: string; aStart: Integer): Integer;
+
+begin
+  if not Sorted then
+    Exit(inherited IndexOf(S,aStart));
+  if aStart<0 then
+    begin
+    aStart:=Count+aStart;
+    if aStart<0 then
+      aStart:=0;
+    end;
+  if not Find(S,Result) then
+    Exit(-1);
+  // Equal strings are adjacent in a sorted list
+  if Result<aStart then
+    begin
+    if (aStart>=Count) or (DoCompareText(S,Flist^[aStart].FString)<>0) then
+      Result:=-1
+    else
+      Result:=aStart;
+    end
+  else
+    while (Result>aStart) and (DoCompareText(S,Flist^[Result-1].FString)=0) do
+      Dec(Result);
+end;
+
+
 
 procedure TStringList.Insert(Index: Integer; const S: string);
 
@@ -2139,7 +2231,7 @@ begin
     Context.ListStartPtr := FList;
     Context.CompareFn := CompareFn;
 
-    //if ExchangeItems is overriden call that, else call (faster) ItemListSorter_ContextComparer
+    //if ExchangeItems is overridden call that, else call (faster) ItemListSorter_ContextComparer
     if TMethod(@Self.ExchangeItems).Code = CodePointer(@TStringList.ExchangeItems) then
       SortingAlgorithm^.ItemListSorter_ContextComparer(
         FList, FCount, SizeOf(TStringItem), @TStringList_CustomSort_Comparer,
@@ -2348,6 +2440,31 @@ end;
 function TStringList.IndexOf(const S: string): Integer;
 begin
   Result := FMap.IndexOf(S);
+end;
+
+function TStringList.IndexOf(const S: string; aStart: Integer): Integer;
+begin
+  if not Sorted then
+    Exit(inherited IndexOf(S, aStart));
+  if aStart < 0 then
+  begin
+    aStart := Count + aStart;
+    if aStart < 0 then
+      aStart := 0;
+  end;
+  if not Find(S, Result) then
+    Exit(-1);
+  // Equal strings are adjacent in a sorted list
+  if Result < aStart then
+  begin
+    if (aStart >= Count) or (DoCompareText(S, Strings[aStart]) <> 0) then
+      Result := -1
+    else
+      Result := aStart;
+  end
+  else
+    while (Result > aStart) and (DoCompareText(S, Strings[Result - 1]) = 0) do
+      Dec(Result);
 end;
 
 procedure TStringList.Insert(Index: Integer; const S: string);

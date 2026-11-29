@@ -42,7 +42,8 @@ unit aoptx86;
       TOptsToCheck = (
         aoc_MovAnd2Mov_3,
         aoc_ForceNewIteration,
-        aoc_DoPass2JccOpts
+        aoc_DoPass2JccOpts,
+        aoc_MovlMovq2MovlMovl
       );
 
       TX86AsmOptimizer = class(TAsmOptimizer)
@@ -91,6 +92,20 @@ unit aoptx86;
         }
         function GetNextInstructionUsingRegTrackingUse(Current: tai; out Next: tai; reg: TRegister): Boolean;
         function RegModifiedByInstruction(Reg: TRegister; p1: tai): boolean; override;
+
+        { Returns true if the flags set by the comparison or test cmpinstr are read
+          by a single conditional instruction right after it, with an equality or
+          unsigned condition, and are unused or overwritten after that; UsedRegs must stand at p,
+          an instruction before cmpinstr. Only then can a comparison of a
+          zero-extended register be made on the register it was extended from:
+          the zero and carry flags come out the same, but the sign and overflow
+          flags do not when the top bit of the smaller register is set. }
+        function FlagsReadOnlyUnsigned(p, cmpinstr: tai): Boolean;
+
+        { returns true if any of the registers in ref are modified by any
+          instruction between p1 and p2, or if those instructions write to the
+          reference }
+        function RefModifiedBetween(Ref: TReference; RefSize: ASizeInt; p1, p2: tai): Boolean;
       private
         function SkipSimpleInstructions(var hp1: tai): Boolean;
 
@@ -112,7 +127,7 @@ unit aoptx86;
         class function Reg1WriteOverwritesReg2Entirely(reg1, reg2: tregister): boolean; static;
         { checks whether reading the value in reg1 depends on the value of reg2. This
           is very similar to SuperRegisterEquals, except it takes into account that
-          R_SUBH and R_SUBL are independendent (e.g. reading from AL does not
+          R_SUBH and R_SUBL are independent (e.g. reading from AL does not
           depend on the value in AH). }
         class function Reg1ReadDependsOnReg2(reg1, reg2: tregister): boolean; static;
 
@@ -137,9 +152,20 @@ unit aoptx86;
         { Like UpdateUsedRegs, but ignores deallocations }
         class procedure UpdateIntRegsNoDealloc(var AUsedRegs: TAllUsedRegs; p: Tai); static;
 
+{$ifdef x86_64}
+        { Returns true if the last instruction before p which writes to the
+          super register of Reg left the upper 32 bits of the 64-bit register
+          zero. Only straight-line code is searched and, under -O2, only the
+          instruction right before p }
+        function UpperRegBitsZeroBefore(p: tai; Reg: TRegister): Boolean;
+{$endif x86_64}
+
         { Returns true if the given logic instruction can be converted into a BTx instruction (BT not included) }
         class function IsBTXAcceptable(p : tai) : boolean; static;
 
+        { Returns the index of an input operand that can take a register or a
+          reference, or -1 if there isn't one }
+        class function GetRMReadIndex(var p : tai) : integer; static;
 
         { Converts the LEA instruction to ADD/INC/SUB/DEC. Returns True if the
           conversion was successful }
@@ -149,16 +175,34 @@ unit aoptx86;
 
         function FuncMov2Func(var p: tai; const hp1: tai): Boolean;
 
+        { If p is to be deleted and a reference from it has been loaded into hp1, make
+          sure register tracking and symbol reference counts have been corrected.
+          Only set "correct_symrefs" to True if you used loadref() or loadoper() to
+          transfer a reference, as these increase the symbol reference counts. }
+        procedure TrackAndCorrectRefMove(const ref: TReference; var p: tai; const hp1: tai; const correct_symrefs: Boolean);
+{$ifdef x86_64}
+        { If a "mov %reg1d,%reg2d; and %reg1d,%reg1d" is found, we can possibly
+          replace %reg2q with %reg1q in later instructions }
+        function DoZeroUpper32Opt(var mov_p: tai; var and_p: tai): Boolean;
+{$endif x86_64}
+
         procedure DebugMsg(const s : string; p : tai);inline;
 
         class function IsExitCode(p : tai) : boolean; static;
         class function isFoldableArithOp(hp1 : taicpu; reg : tregister) : boolean; static;
+        class procedure ChangeArithmeticOpSize(const p: taicpu; const NewSize: topsize); static;
         class function IsShrMovZFoldable(shr_size, movz_size: topsize; Shift: TCGInt): Boolean; static;
         procedure RemoveLastDeallocForFuncRes(p : tai);
 
         function DoArithCombineOpt(var p : tai) : Boolean;
         function DoMovCmpMemOpt(var p : tai; const hp1: tai) : Boolean;
+{$ifdef x86_64}
+        function DoMovImm64Opt(var p : tai) : Boolean;
+{$endif x86_64}
+        function DoMovLoadForwarding(var p : tai) : Boolean;
         function DoSETccLblRETOpt(var p: tai; const hp_label: tai_label) : Boolean;
+        function DoJpRemoval(var p : tai) : Boolean;
+        function HandleSHRMerge(var p: tai; const PostPeephole: Boolean): Boolean;
 
         function PrePeepholeOptSxx(var p : tai) : boolean;
         function PrePeepholeOptIMUL(var p : tai) : boolean;
@@ -171,8 +215,12 @@ unit aoptx86;
         function OptPass1_V_MOVAP(var p : tai) : boolean;
         function OptPass1VOP(var p : tai) : boolean;
         function OptPass1MOV(var p : tai) : boolean;
+        function OptPass1MOVD(var p : tai) : boolean;
         function OptPass1Movx(var p : tai) : boolean;
         function OptPass1MOVXX(var p : tai) : boolean;
+{$ifndef i8086}
+        function OptPass1NOT(var p : tai) : boolean;
+{$endif not i8086}
         function OptPass1OP(var p : tai) : boolean;
         function OptPass1LEA(var p : tai) : boolean;
         function OptPass1Sub(var p : tai) : boolean;
@@ -219,6 +267,9 @@ unit aoptx86;
         function PostPeepholeOptShr(var p : tai) : boolean;
         function PostPeepholeOptADDSUB(var p : tai) : Boolean;
         function PostPeepholeOptVPXOR(var p: tai): Boolean;
+        function PostPeepholeOptRET(var p: tai): Boolean;
+        function PostPeepholeOptRORX(var p: tai): Boolean;
+        function PostPeepholeOptSARXSHLXSHRX(var p: tai): Boolean;
 
         procedure ConvertJumpToRET(const p: tai; const ret_p: tai);
 
@@ -246,10 +297,15 @@ unit aoptx86;
 
     function RefsEqual(const r1, r2: treference): boolean;
 
+    { Like RefsEqual, but doesn't compare the offsets }
+    function RefsAlmostEqual(const r1, r2: treference): boolean;
+
     { Note that Result is set to True if the references COULD overlap but the
       compiler cannot be sure (e.g. "(%reg1)" and "4(%reg2)" with a range of 4
       might still overlap because %reg2 could be equal to %reg1-4 }
     function RefsMightOverlap(const r1, r2: treference; const Range: asizeint): boolean;
+    { Same as above, but r1 accesses Size1 and r2 accesses Size2 bytes }
+    function RefsMightOverlap(const r1, r2: treference; const Size1, Size2: asizeint): boolean;
 
     function MatchReference(const ref : treference;base,index : TRegister) : Boolean;
 
@@ -319,6 +375,7 @@ unit aoptx86;
         function TryCMOVConst(p, start, stop: tai; var Count: LongInt): Boolean;
         function InitialiseBlock(BlockStart, OneBeforeBlock: tai; out BlockStop: tai; out EndJump: tai): Boolean;
         function AnalyseMOVBlock(BlockStart, BlockStop, SearchStart: tai): LongInt;
+        function SecondBlockReadsReg(Reg: TRegister): Boolean;
       public
         RegisterTracking: TAllUsedRegs;
         constructor Init(Optimizer: TX86AsmOptimizer; var p_initialjump, p_initialmov: tai; var AFirstLabel: TAsmLabel);
@@ -326,8 +383,6 @@ unit aoptx86;
         procedure Process(out new_p: tai);
         property State: TCMovTrackingState read fState;
       end;
-
-      PCMOVTracking = ^TCMOVTracking;
 {$endif 8086}
 
 
@@ -481,20 +536,42 @@ unit aoptx86;
       end;
 
 
+    function RefsAlmostEqual(const r1, r2: treference): boolean;
+      begin
+        RefsAlmostEqual :=
+          (r1.symbol=r2.symbol) and (r1.refaddr = r2.refaddr) and
+          (r1.relsymbol = r2.relsymbol) and
+          (r1.segment = r2.segment) and (r1.base = r2.base) and
+          (r1.index = r2.index) and (r1.scalefactor = r2.scalefactor) and
+          { Don't compare the offsets }
+          (r1.volatility + r2.volatility = []);
+      end;
+
+
     function RefsMightOverlap(const r1, r2: treference; const Range: asizeint): boolean;
       begin
-        if (r1.symbol<>r2.symbol) then
-          { If the index registers are different, there's a chance one could
-            be set so it equals the other symbol }
-          Exit((r1.index<>r2.index) or (r1.scalefactor<>r2.scalefactor));
+        Result := RefsMightOverlap(r1, r2, Range, Range);
+      end;
 
-        if (r1.symbol=r2.symbol) and (r1.refaddr = r2.refaddr) and
+
+    function RefsMightOverlap(const r1, r2: treference; const Size1, Size2: asizeint): boolean;
+      begin
+        if (r1.refaddr = r2.refaddr) and
           (r1.relsymbol = r2.relsymbol) and
           (r1.segment = r2.segment) and (r1.base = r2.base) and
           (r1.index = r2.index) and (r1.scalefactor = r2.scalefactor) and
           (r1.volatility + r2.volatility = []) then
-          { In this case, it all depends on the offsets }
-          Exit(abs(r1.offset - r2.offset) < Range);
+          begin
+            if (r1.symbol = r2.symbol) then
+              { In this case, it all depends on the offsets }
+              Exit((r1.offset < r2.offset + Size2) and (r2.offset < r1.offset + Size1));
+
+            { Different symbols with the same registers address different
+              objects. If only one reference has a symbol, the registers
+              of the other one could point to it }
+            if Assigned(r1.symbol) and Assigned(r2.symbol) then
+              Exit(False);
+          end;
 
         { There's a chance things MIGHT overlap, so take no chances }
         Result := True;
@@ -809,7 +886,7 @@ unit aoptx86;
   class function TX86AsmOptimizer.RegReadByInstruction(reg: TRegister; hp: tai): boolean;
     var
       p: taicpu;
-      opcount: longint;
+      opcount, opidx: longint;
     begin
       RegReadByInstruction := false;
       if hp.typ <> ait_instruction then
@@ -883,49 +960,49 @@ unit aoptx86;
                     begin
                       case getsupreg(reg) of
                         RS_EAX:
-                          if [Ch_REAX,Ch_RWEAX,Ch_MEAX]*Ch<>[] then
+                          if [Ch_REAX,Ch_RWEAX,Ch_MEAX,Ch_WRAX,Ch_RWRAX,Ch_MRAX]*Ch<>[] then
                             begin
                               RegReadByInstruction := true;
                               exit
                             end;
                         RS_ECX:
-                          if [Ch_RECX,Ch_RWECX,Ch_MECX]*Ch<>[] then
+                          if [Ch_RECX,Ch_RWECX,Ch_MECX,Ch_WRCX,Ch_RWRCX,Ch_MRCX]*Ch<>[] then
                             begin
                               RegReadByInstruction := true;
                               exit
                             end;
                         RS_EDX:
-                          if [Ch_REDX,Ch_RWEDX,Ch_MEDX]*Ch<>[] then
+                          if [Ch_REDX,Ch_RWEDX,Ch_MEDX,Ch_WRDX,Ch_RWRDX,Ch_MRDX]*Ch<>[] then
                             begin
                               RegReadByInstruction := true;
                               exit
                             end;
                         RS_EBX:
-                          if [Ch_REBX,Ch_RWEBX,Ch_MEBX]*Ch<>[] then
+                          if [Ch_REBX,Ch_RWEBX,Ch_MEBX,Ch_WRBX,Ch_RWRBX,Ch_MRBX]*Ch<>[] then
                             begin
                               RegReadByInstruction := true;
                               exit
                             end;
                         RS_ESP:
-                          if [Ch_RESP,Ch_RWESP,Ch_MESP]*Ch<>[] then
+                          if [Ch_RESP,Ch_RWESP,Ch_MESP,Ch_WRSP,Ch_RWRSP,Ch_MRSP]*Ch<>[] then
                             begin
                               RegReadByInstruction := true;
                               exit
                             end;
                         RS_EBP:
-                          if [Ch_REBP,Ch_RWEBP,Ch_MEBP]*Ch<>[] then
+                          if [Ch_REBP,Ch_RWEBP,Ch_MEBP,Ch_WRBP,Ch_RWRBP,Ch_MRBP]*Ch<>[] then
                             begin
                               RegReadByInstruction := true;
                               exit
                             end;
                         RS_ESI:
-                          if [Ch_RESI,Ch_RWESI,Ch_MESI]*Ch<>[] then
+                          if [Ch_RESI,Ch_RWESI,Ch_MESI,Ch_WRSI,Ch_RWRSI,Ch_MRSI]*Ch<>[] then
                             begin
                               RegReadByInstruction := true;
                               exit
                             end;
                         RS_EDI:
-                          if [Ch_REDI,Ch_RWEDI,Ch_MEDI]*Ch<>[] then
+                          if [Ch_REDI,Ch_RWEDI,Ch_MEDI,Ch_WRDI,Ch_RWRDI,Ch_MRDI]*Ch<>[] then
                             begin
                               RegReadByInstruction := true;
                               exit
@@ -1012,26 +1089,12 @@ unit aoptx86;
                    (p.oper[0]^.typ=top_reg) and (p.oper[1]^.typ=top_reg) and
                    (p.oper[0]^.reg=p.oper[1]^.reg) then
                   exit;
-                if ([CH_RWOP1,CH_ROP1,CH_MOP1]*Ch<>[]) and reginop(reg,p.oper[0]^) then
-                  begin
-                    RegReadByInstruction := true;
-                    exit
-                  end;
-                if ([Ch_RWOP2,Ch_ROP2,Ch_MOP2]*Ch<>[]) and reginop(reg,p.oper[1]^) then
-                  begin
-                    RegReadByInstruction := true;
-                    exit
-                  end;
-                if ([Ch_RWOP3,Ch_ROP3,Ch_MOP3]*Ch<>[]) and reginop(reg,p.oper[2]^) then
-                  begin
-                    RegReadByInstruction := true;
-                    exit
-                  end;
-                if ([Ch_RWOP4,Ch_ROP4,Ch_MOP4]*Ch<>[]) and reginop(reg,p.oper[3]^) then
-                  begin
-                    RegReadByInstruction := true;
-                    exit
-                  end;
+                for opidx:=0 to max_operands-1 do
+                  if InsChangeReadsOp(Ch,opidx) and reginop(reg,p.oper[opidx]^) then
+                    begin
+                      RegReadByInstruction := true;
+                      exit
+                    end;
               end;
           end;
       end;
@@ -1151,12 +1214,6 @@ unit aoptx86;
 
 
     function TX86AsmOptimizer.RegModifiedByInstruction(Reg: TRegister; p1: tai): boolean;
-      const
-        WriteOps: array[0..3] of set of TInsChange =
-          ([CH_RWOP1,CH_WOP1,CH_MOP1],
-           [Ch_RWOP2,Ch_WOP2,Ch_MOP2],
-           [Ch_RWOP3,Ch_WOP3,Ch_MOP3],
-           [Ch_RWOP4,Ch_WOP4,Ch_MOP4]);
       var
         OperIdx: Integer;
       begin
@@ -1304,7 +1361,7 @@ unit aoptx86;
               end;
 
             for OperIdx := 0 to taicpu(p1).ops - 1 do
-              if (WriteOps[OperIdx]*Ch<>[]) and
+              if InsChangeWritesOp(Ch,OperIdx) and
                 { The register doesn't get modified inside a reference }
                 (taicpu(p1).oper[OperIdx]^.typ = top_reg) and
                 SuperRegistersEqual(reg,taicpu(p1).oper[OperIdx]^.reg) then
@@ -1315,6 +1372,178 @@ unit aoptx86;
           end;
       end;
 
+
+{$ifdef x86_64}
+    function TX86AsmOptimizer.UpperRegBitsZeroBefore(p: tai; Reg: TRegister): Boolean;
+      var
+        hp: tai;
+        Reg64: TRegister;
+        SupReg: TSuperRegister;
+        OperIdx, Written: Integer;
+      begin
+        Result := False;
+        SupReg := getsupreg(Reg);
+        Reg64 := newreg(R_INTREGISTER, SupReg, R_SUBQ);
+        hp := p;
+        while GetLastInstruction(hp, hp) and (hp.typ = ait_instruction) do
+          begin
+            if RegModifiedByInstruction(Reg64, hp) then
+              begin
+                with taicpu(hp) do
+                  case opcode of
+                    { The 32-bit forms do not write the destination
+                      (BSF/BSR with a zero source, CMPXCHG if the comparison
+                      fails) or might be encoded as NOP (XCHG %eax,%eax), so
+                      the upper 32 bits are not necessarily cleared }
+                    A_BSF, A_BSR, A_CMPXCHG, A_XCHG:
+                      Exit;
+                    A_MUL, A_DIV, A_IDIV, A_IMUL:
+                      if (ops = 1) then
+                        begin
+                          { Writes %edx:%eax implicitly }
+                          Result := (opsize = S_L) and (SupReg in [RS_EAX, RS_EDX]);
+                          Exit;
+                        end;
+                    A_SHR:
+                      if opsize = S_Q then
+                        begin
+                          Result := (ops = 2) and
+                            (oper[0]^.typ = top_const) and ((oper[0]^.val and 63) >= 32) and
+                            MatchOperand(oper[1]^, Reg64);
+                          Exit;
+                        end;
+                    A_MOV, A_AND:
+                      if opsize = S_Q then
+                        begin
+                          Result := (oper[0]^.typ = top_const) and
+                            (oper[0]^.val >= 0) and (oper[0]^.val <= $FFFFFFFF) and
+                            MatchOperand(oper[1]^, Reg64);
+                          Exit;
+                        end;
+                    A_MOVZX:
+                      if opsize in [S_BQ, S_WQ] then
+                        begin
+                          Result := MatchOperand(oper[1]^, Reg64);
+                          Exit;
+                        end;
+                    else
+                      ;
+                  end;
+
+                { Writing to a 32-bit register clears the upper 32 bits; the
+                  register must be written through an explicit operand and only
+                  as a 32-bit register }
+                Written := 0;
+                for OperIdx := 0 to taicpu(hp).ops - 1 do
+                  with taicpu(hp).oper[OperIdx]^ do
+                    if (typ = top_reg) and (getregtype(reg) = R_INTREGISTER) and
+                      (getsupreg(reg) = SupReg) and
+                      (taicpu(hp).spilling_get_operation_type(OperIdx) <> operand_read) then
+                      begin
+                        if getsubreg(reg) <> R_SUBD then
+                          Exit;
+                        Inc(Written);
+                      end;
+                Result := Written > 0;
+                Exit;
+              end;
+
+            { Under -O2, only look at the previous instruction }
+            if not (cs_opt_level3 in current_settings.optimizerswitches) then
+              Exit;
+          end;
+      end;
+{$endif x86_64}
+
+
+    function TX86AsmOptimizer.FlagsReadOnlyUnsigned(p, cmpinstr: tai): Boolean;
+      var
+        hp_cond, hp_next: tai;
+        lCount: Integer;
+      begin
+        Result :=
+          GetNextInstruction(cmpinstr, hp_cond) and
+          MatchInstruction(hp_cond, [A_Jcc, A_SETcc, A_CMOVcc], []) and
+          (taicpu(hp_cond).condition in [C_E, C_Z, C_NE, C_NZ,
+            C_A, C_AE, C_B, C_BE, C_C, C_NA, C_NAE, C_NB, C_NBE, C_NC]);
+        if Result then
+          begin
+            TransferUsedRegs(TmpUsedRegs);
+            UpdateUsedRegsBetween(TmpUsedRegs, tai(p.Next), hp_cond);
+            Result := not RegUsedAfterInstruction(NR_DEFAULTFLAGS, hp_cond, TmpUsedRegs);
+            hp_next := hp_cond;
+            lCount := 0;
+            { the flags are also unused if a few straight-line instructions later all of them are written before any is read }
+            while not Result and (lCount < 4) and
+              GetNextInstruction(hp_next, hp_next) and
+              (hp_next.typ = ait_instruction) and
+              not is_calljmp(taicpu(hp_next).opcode) and
+              not RegReadByInstruction(NR_DEFAULTFLAGS, hp_next) and
+              not (
+                { a shift by a count that is not a constant, or is 0, leaves the flags alone }
+                MatchInstruction(hp_next, [A_SHL, A_SAL, A_SHR, A_SAR, A_SHLD, A_SHRD], []) and
+                (taicpu(hp_next).ops > 1) and
+                (
+                  (taicpu(hp_next).oper[0]^.typ <> top_const) or
+                  ((taicpu(hp_next).oper[0]^.val and 31) = 0)
+                )
+              ) do
+              begin
+                Result := RegLoadedWithNewValue(NR_DEFAULTFLAGS, hp_next);
+                Inc(lCount);
+              end;
+          end;
+      end;
+
+
+    function TX86AsmOptimizer.RefModifiedBetween(Ref: TReference; RefSize: ASizeInt; p1, p2: tai): Boolean;
+      var
+        X: Integer;
+        CurrentP1Size: asizeint;
+      begin
+        Result := (
+          (Ref.base <> NR_NO) and
+{$ifdef x86_64}
+          (Ref.base <> NR_RIP) and
+{$endif x86_64}
+          RegModifiedBetween(Ref.base, p1, p2)
+        ) or
+        (
+          (Ref.index <> NR_NO) and
+          (Ref.index <> Ref.base) and
+          RegModifiedBetween(Ref.index, p1, p2)
+        );
+
+        { Now check to see if the memory itself is written to }
+        while not(Result) and assigned(p1) and assigned(p2) and GetNextInstruction(p1,p1) and (p1<>p2) do
+          if p1.typ = ait_instruction then
+            begin
+              CurrentP1Size := topsize2memsize[taicpu(p1).opsize] shr 3; { Convert to bytes }
+              with insprop[taicpu(p1).opcode] do
+                begin
+                  { calls and string instructions might write to any memory location }
+                  if ([Ch_All,Ch_WMemEDI]*Ch)<>[] then
+                    begin
+                      Result := True;
+                      Break;
+                    end;
+                  for X := 0 to taicpu(p1).ops - 1 do
+                    if (taicpu(p1).oper[X]^.typ = top_ref) and
+                      { Reference is used, but does the instruction write to it? }
+                      InsChangeWritesOp(Ch, X) and
+                      { catch any potential overlaps }
+                      (
+                        (RefSize = 0) or
+                        (CurrentP1Size = 0) or
+                        RefsMightOverlap(Ref, taicpu(p1).oper[X]^.ref^, RefSize, CurrentP1Size)
+                      ) then
+                      begin
+                        Result := True;
+                        Break;
+                      end;
+                end;
+            end;
+      end;
 
 {$ifdef DEBUG_AOPTCPU}
     procedure TX86AsmOptimizer.DebugMsg(const s: string;p : tai);
@@ -1675,7 +1904,15 @@ unit aoptx86;
           OpsEqual(taicpu(hp1).oper[1]^, taicpu(p).oper[1]^) then
           begin
             if (taicpu(p).oper[0]^.val > taicpu(hp1).oper[0]^.val) and
-              not(cs_opt_size in current_settings.optimizerswitches) then
+              not(cs_opt_size in current_settings.optimizerswitches)
+{$ifdef x86_64}
+              and (
+                (taicpu(p).opsize <> S_Q) or
+                { 64-bit AND can only store signed 32-bit immediates }
+                (taicpu(p).oper[0]^.val < 32)
+              )
+{$endif x86_64}
+              then
               begin
                 { shr/sar const1, %reg
                   shl     const2, %reg
@@ -1694,7 +1931,15 @@ unit aoptx86;
                 end;
               end
             else if (taicpu(p).oper[0]^.val<taicpu(hp1).oper[0]^.val) and
-              not(cs_opt_size in current_settings.optimizerswitches) then
+              not(cs_opt_size in current_settings.optimizerswitches)
+{$ifdef x86_64}
+              and (
+                (taicpu(p).opsize <> S_Q) or
+                { 64-bit AND can only store signed 32-bit immediates }
+                (taicpu(p).oper[0]^.val < 32)
+              )
+{$endif x86_64}
+              then
               begin
                 { shr/sar const1, %reg
                   shl     const2, %reg
@@ -1712,7 +1957,15 @@ unit aoptx86;
                     Internalerror(2017050702)
                 end;
               end
-            else if (taicpu(p).oper[0]^.val = taicpu(hp1).oper[0]^.val) then
+            else if (taicpu(p).oper[0]^.val = taicpu(hp1).oper[0]^.val)
+{$ifdef x86_64}
+              and (
+                (taicpu(p).opsize <> S_Q) or
+                { 64-bit AND can only store signed 32-bit immediates }
+                (taicpu(p).oper[0]^.val < 32)
+              )
+{$endif x86_64}
+              then
               begin
                 { shr/sar const1, %reg
                   shl     const2, %reg
@@ -1781,10 +2034,10 @@ unit aoptx86;
                   lea (reg1,reg1,YY), reg1
                   shl ZZ,reg2
 
-                This optimziation makes sense for pretty much every x86, except the VIA Nano3000: it has IMUL latency 2, lea/shl pair as well,
+                This optimization makes sense for pretty much every x86, except the VIA Nano3000: it has IMUL latency 2, lea/shl pair as well,
                 it does not exist as a separate optimization target in FPC though.
 
-                This optimziation can be applied as long as only two bits are set in the constant and those two bits are separated by
+                This optimization can be applied as long as only two bits are set in the constant and those two bits are separated by
                 at most two zeros
               }
               reference_reset(tmpref,1,[]);
@@ -1833,7 +2086,7 @@ unit aoptx86;
     function TX86AsmOptimizer.RegLoadedWithNewValue(reg: tregister; hp: tai): boolean;
       var
         p: taicpu absolute hp; { Implicit typecast }
-        i: Integer;
+        i, opidx: Integer;
       begin
         Result := False;
         if not assigned(hp) or
@@ -2002,138 +2255,37 @@ unit aoptx86;
                   if (getregtype(reg) = R_INTREGISTER) then
                     begin
 
-                      if (p.ops > 0) then
-                        begin
-                          if RegInOp(reg, p.oper[0]^) then
-                            begin
-                              if (p.oper[0]^.typ = top_ref) then
-                                begin
-                                  if RegInRef(reg, p.oper[0]^.ref^) then
-                                    begin
-                                      Result := False;
-                                      Exit;
-                                    end;
-                                 end
-                              else if (p.oper[0]^.typ = top_reg) then
-                                begin
+                      for opidx := 0 to p.ops - 1 do
+                        if RegInOp(reg, p.oper[opidx]^) then
+                          begin
+                            if (p.oper[opidx]^.typ = top_ref) then
+                              begin
+                                if RegInRef(reg, p.oper[opidx]^.ref^) then
+                                  begin
+                                    Result := False;
+                                    Exit;
+                                  end;
+                               end
+                            else if (p.oper[opidx]^.typ = top_reg) then
+                              begin
 
-                                  if ([Ch_ROp1, Ch_RWOp1, Ch_MOp1]*Ch<>[]) then
-                                    begin
-                                      Result := False;
-                                      Exit;
-                                    end
-                                  else if ([Ch_WOp1]*Ch<>[]) then
-                                    begin
-                                      if Reg1WriteOverwritesReg2Entirely(p.oper[0]^.reg, reg) then
-                                        Result := True
-                                      else
-                                        begin
-                                          Result := False;
-                                          Exit;
-                                        end;
-                                    end;
-                                end;
-                            end;
-
-                          if (p.ops > 1) then
-                            begin
-                              if RegInOp(reg, p.oper[1]^) then
-                                begin
-                                  if (p.oper[1]^.typ = top_ref) then
-                                    begin
-                                      if RegInRef(reg, p.oper[1]^.ref^) then
-                                        begin
-                                          Result := False;
-                                          Exit;
-                                        end;
-                                     end
-                                  else if (p.oper[1]^.typ = top_reg) then
-                                    begin
-
-                                      if ([Ch_ROp2, Ch_RWOp2, Ch_MOp2]*Ch<>[]) then
-                                        begin
-                                          Result := False;
-                                          Exit;
-                                        end
-                                      else if ([Ch_WOp2]*Ch<>[]) then
-                                        begin
-                                          if Reg1WriteOverwritesReg2Entirely(p.oper[1]^.reg, reg) then
-                                            Result := True
-                                          else
-                                            begin
-                                              Result := False;
-                                              Exit;
-                                            end;
-                                        end;
-                                    end;
-                                end;
-
-                              if (p.ops > 2) then
-                                begin
-                                  if RegInOp(reg, p.oper[2]^) then
-                                    begin
-                                      if (p.oper[2]^.typ = top_ref) then
-                                        begin
-                                          if RegInRef(reg, p.oper[2]^.ref^) then
-                                            begin
-                                              Result := False;
-                                              Exit;
-                                            end;
-                                         end
-                                      else if (p.oper[2]^.typ = top_reg) then
-                                        begin
-
-                                          if ([Ch_ROp3, Ch_RWOp3, Ch_MOp3]*Ch<>[]) then
-                                            begin
-                                              Result := False;
-                                              Exit;
-                                            end
-                                          else if ([Ch_WOp3]*Ch<>[]) then
-                                            begin
-                                              if Reg1WriteOverwritesReg2Entirely(p.oper[2]^.reg, reg) then
-                                                Result := True
-                                              else
-                                                begin
-                                                  Result := False;
-                                                  Exit;
-                                                end;
-                                            end;
-                                        end;
-                                    end;
-
-                                  if (p.ops > 3) and RegInOp(reg, p.oper[3]^) then
-                                    begin
-                                      if (p.oper[3]^.typ = top_ref) then
-                                        begin
-                                          if RegInRef(reg, p.oper[3]^.ref^) then
-                                            begin
-                                              Result := False;
-                                              Exit;
-                                            end;
-                                         end
-                                      else if (p.oper[3]^.typ = top_reg) then
-                                        begin
-
-                                          if ([Ch_ROp4, Ch_RWOp4, Ch_MOp4]*Ch<>[]) then
-                                            begin
-                                              Result := False;
-                                              Exit;
-                                            end
-                                          else if ([Ch_WOp4]*Ch<>[]) then
-                                            begin
-                                              if Reg1WriteOverwritesReg2Entirely(p.oper[3]^.reg, reg) then
-                                                Result := True
-                                              else
-                                                begin
-                                                  Result := False;
-                                                  Exit;
-                                                end;
-                                            end;
-                                        end;
-                                    end;
-                                end;
-                            end;
-                        end;
+                                if InsChangeReadsOp(Ch, opidx) then
+                                  begin
+                                    Result := False;
+                                    Exit;
+                                  end
+                                else if InsChangeWritesOp(Ch, opidx) then
+                                  begin
+                                    if Reg1WriteOverwritesReg2Entirely(p.oper[opidx]^.reg, reg) then
+                                      Result := True
+                                    else
+                                      begin
+                                        Result := False;
+                                        Exit;
+                                      end;
+                                  end;
+                              end;
+                          end;
 
                       { Don't do these ones first in case an input operand is equal to an explicit output register }
                       case getsupreg(reg) of
@@ -2255,6 +2407,19 @@ unit aoptx86;
           else
             ;
         end;
+      end;
+
+
+    class procedure TX86AsmOptimizer.ChangeArithmeticOpSize(const p: taicpu; const NewSize: topsize);
+      var
+        NewBitSize: longint;
+      begin
+        NewBitSize:=topsize2memsize[NewSize];
+        if (topsize2memsize[p.opsize]>NewBitSize) and
+          (p.oper[0]^.typ=top_const) and
+          (NewBitSize<=63) then
+          p.oper[0]^.val:=p.oper[0]^.val and ((qword(1) shl NewBitSize)-1);
+        p.changeopsize(NewSize);
       end;
 
 
@@ -2512,7 +2677,7 @@ unit aoptx86;
                                               A_VFNMSUB231PS,
                                               A_VFNMSUB231SD,
                                               A_VFNMSUB231SS],[S_NO]) and
-                  { we mix single and double opperations here because we assume that the compiler
+                  { we mix single and double operations here because we assume that the compiler
                     generates vmovapd only after double operations and vmovaps only after single operations }
                   MatchOperand(taicpu(p).oper[1]^,taicpu(hp1).oper[2]^.reg) and
                   GetNextInstructionUsingReg(hp1, hp2, taicpu(hp1).oper[2]^.reg) and
@@ -2726,15 +2891,13 @@ unit aoptx86;
 
     { Replaces all references to AOldReg in an instruction to ANewReg }
     class function TX86AsmOptimizer.ReplaceRegisterInInstruction(const p: taicpu; const AOldReg, ANewReg: TRegister): Boolean;
-      const
-        ReadFlag: array[0..3] of TInsChange = (Ch_Rop1, Ch_Rop2, Ch_Rop3, Ch_Rop4);
       var
         OperIdx: Integer;
       begin
         Result := False;
 
         for OperIdx := 0 to p.ops - 1 do
-          if (ReadFlag[OperIdx] in InsProp[p.Opcode].Ch) then
+          if InsChangeOnlyReadsOp(InsProp[p.Opcode].Ch, OperIdx) then
             begin
             { The shift and rotate instructions can only use CL }
               if not (
@@ -2767,6 +2930,115 @@ unit aoptx86;
             (ref^.base = NR_STACK_POINTER_REG) or
             (ref^.base = current_procinfo.framepointer)
           );
+      end;
+
+
+    class function TX86AsmOptimizer.GetRMReadIndex(var p : taI): integer;
+      var
+        hp: taicpu absolute p; { Implicit typecast }
+      begin
+        if p.typ<>ait_instruction then
+          begin
+            Result:=-1;
+            Exit;
+          end;
+
+        { Remember we're looking for input operands that can either be a
+          register or a reference.  If it can take only a register or only a
+          reference, or is read/write, it doesn't count }
+        case hp.opcode of
+          A_MOV,
+          A_ADC,
+          A_ADD,
+          A_AND,
+          A_CMP,
+          A_OR,
+          A_SBB,
+          A_SUB,
+          A_TEST,
+          A_XOR:
+            if (hp.oper[0]^.typ=top_reg) and
+              (hp.oper[1]^.typ=top_reg) and
+              { Don't count "xor %reg,%reg" etc. }
+              (hp.oper[0]^.reg<>hp.oper[1]^.reg) then
+              Result:=0
+            else
+              Result:=-1;
+
+          A_MOVZX,
+          A_MOVSX,
+{$ifdef x86_64}
+          A_MOVSXD,
+{$endif x86_64}
+          A_BSF,
+          A_BSR,
+          A_CMOVcc,
+          A_CVTSI2SS,
+          A_CVTSI2SD,
+          A_LZCNT,
+          A_POPCNT,
+          A_VCVTSI2SS,
+          A_VCVTSI2SD,
+          { BMI1 instructions }
+          A_ANDN, A_BLSI, A_BLSMSK, A_BLSR, A_TZCNT,
+          { BMI2 instructions }
+          A_MULX, A_PDEP, A_PEXT,
+          { ADX }
+          A_ADCX, A_ADOX:
+            Result:=0;
+
+          { BMI1 instructions }
+          A_BEXTR,
+          { BMI2 instructions }
+          A_BZHI, A_RORX, A_SARX, A_SHLX, A_SHRX:
+            Result:=1;
+
+          A_MOVD,
+          A_MOVQ,
+          A_VMOVD,
+          A_VMOVQ:
+            if (hp.oper[0]^.typ = top_reg) and
+              (getregtype(hp.oper[0]^.reg) = R_INTREGISTER) then
+              Result:=0
+            else
+              Result:=-1;
+
+          A_DIV,
+          A_IDIV:
+            if (taicpu(p).oper[0]^.typ=top_reg) and
+              (
+                (getsupreg(taicpu(p).oper[0]^.reg)=RS_EAX) or { EAX is also used implicitly; don't change }
+                (
+                  (hp.opsize<>S_B) and
+                  (getsupreg(taicpu(p).oper[0]^.reg)=RS_EDX) { EDX is also used implicitly; don't change }
+                )
+              ) then
+              Result:=-1
+            else
+              Result:=0;
+
+          A_MUL:
+            if (taicpu(p).oper[0]^.typ=top_reg) and (getsupreg(taicpu(p).oper[0]^.reg)=RS_EAX) then
+              Result:=-1 { EAX is also used implicitly; don't change }
+            else
+              Result:=0;
+
+          A_IMUL:
+            case hp.ops of
+              3:
+                Result:=1;
+              2:
+                Result:=0;
+              else
+                if (taicpu(p).oper[0]^.typ=top_reg) and (getsupreg(taicpu(p).oper[0]^.reg)=RS_EAX) then
+                  Result:=-1 { EAX is also used implicitly; don't change }
+                else
+                  Result:=0;
+            end;
+
+          else
+            Result:=-1;
+        end;
       end;
 
 
@@ -2923,7 +3195,12 @@ unit aoptx86;
             p_SourceReg := taicpu(p).oper[0]^.reg;
             p_TargetReg := taicpu(p).oper[1]^.reg;
             TransferUsedRegs(TmpUsedRegs);
-            if not RegUsedAfterInstruction(p_SourceReg, p, TmpUsedRegs) and
+            { Never fold away a write to the stack or frame pointer: after an
+              assembler block the optimiser does not see their allocation, so
+              RegUsedAfterInstruction can report them as unused }
+            if (p_SourceReg <> NR_STACK_POINTER_REG) and
+              (p_SourceReg <> current_procinfo.framepointer) and
+              not RegUsedAfterInstruction(p_SourceReg, p, TmpUsedRegs) and
               GetLastInstruction(p, hp2) and
               (hp2.typ = ait_instruction) and
               { Have to make sure it's an instruction that only reads from
@@ -3013,6 +3290,35 @@ unit aoptx86;
       end;
 
 
+    procedure TX86AsmOptimizer.TrackAndCorrectRefMove(const ref: TReference; var p: tai; const hp1: tai; const correct_symrefs: Boolean);
+      begin
+        { Update the register tracking for the registers inside the reference }
+        if (ref.index<>NR_NO) then
+          AllocRegBetween(ref.index,p,hp1,UsedRegs);
+
+        if (ref.refaddr=addr_no) then
+          begin
+            if
+              (ref.base<>NR_NO) and
+{$ifdef x86_64}
+              (ref.base<>NR_RIP) and
+{$endif x86_64}
+              (ref.base<>NR_STACK_POINTER_REG) and
+              (ref.base<>current_procinfo.framepointer) and
+              (ref.base<>ref.index) then
+              AllocRegBetween(ref.base,p,hp1,UsedRegs);
+          end
+        else if correct_symrefs then
+          begin
+            { loadref increases the reference count, so decrement it again }
+            if Assigned(ref.symbol) then
+              ref.symbol.decrefs;
+            if Assigned(ref.relsymbol) then
+              ref.relsymbol.decrefs;
+          end;
+      end;
+
+
     function TX86AsmOptimizer.CheckMovMov2MovMov2(const p, hp1: tai) : boolean;
       begin
         Result := False;
@@ -3028,14 +3334,16 @@ unit aoptx86;
             DebugMsg(SPeepholeOptimization + 'MovMov2MovMov 2',p);
             taicpu(hp1).loadReg(0,taicpu(p).oper[1]^.reg);
             Result := True;
+            Include(OptsToCheck, aoc_ForceNewIteration);
           end;
       end;
 
 
     function TX86AsmOptimizer.OptPass1MOV(var p : tai) : boolean;
     var
-      hp1, hp2, hp3, hp4: tai;
-      DoOptimisation, TempBool: Boolean;
+      hp1, hp2, hp3, hp4, last_hp1: tai;
+      GetNextInstruction_p, DoOptimisation, TempBool: Boolean;
+      p_SourceReg, p_TargetReg, NewMMReg: TRegister;
 {$ifdef x86_64}
       NewConst: TCGInt;
 {$endif x86_64}
@@ -3051,6 +3359,15 @@ unit aoptx86;
             taicpu(p).oper[0]^.val:=taicpu(p).oper[0]^.val and max_value; { Trim to unsigned }
         end;
 
+      function GetNextHp1(const in_p: tai): Boolean;
+        begin
+          if NotFirstIteration and (cs_opt_level3 in current_settings.optimizerswitches) then
+            GetNextInstruction_p := GetNextInstructionUsingReg(in_p, hp1, p_TargetReg)
+          else
+            GetNextInstruction_p := GetNextInstruction(in_p, hp1);
+          Result := GetNextInstruction_p and (hp1.typ = ait_instruction);
+        end;
+
       function TryConstMerge(var p1, p2: tai): Boolean;
         var
           ThisRef: TReference;
@@ -3064,7 +3381,7 @@ unit aoptx86;
               (ThisRef.base = current_procinfo.framepointer)
             ) then
             begin
-              case taicpu(p).opsize of
+              case taicpu(p1).opsize of
                 S_B:
                   begin
                     { Word writes must be on a 2-byte boundary }
@@ -3136,18 +3453,15 @@ unit aoptx86;
         end;
 
       var
-        GetNextInstruction_p, TempRegUsed, CrossJump: Boolean;
+        TempRegUsed, CrossJump: Boolean;
         PreMessage, RegName1, RegName2, InputVal, MaskNum: string;
         NewSize: topsize; NewOffset: asizeint;
-        p_SourceReg, p_TargetReg, NewMMReg: TRegister;
         SourceRef, TargetRef: TReference;
         MovAligned, MovUnaligned: TAsmOp;
-        ThisRef: TReference;
         JumpTracking: TLinkedList;
+        op_idx: integer;
       begin
         Result:=false;
-
-        GetNextInstruction_p:=GetNextInstruction(p, hp1);
 
         {  remove mov reg1,reg1? }
         if MatchOperand(taicpu(p).oper[0]^,taicpu(p).oper[1]^)
@@ -3155,646 +3469,1355 @@ unit aoptx86;
           begin
             DebugMsg(SPeepholeOptimization + 'Mov2Nop 1 done',p);
             { take care of the register (de)allocs following p }
-            RemoveCurrentP(p, hp1);
-            Result:=true;
+            RemoveCurrentP(p);
+            Result := True;
             exit;
           end;
 
-        { All the next optimisations require a next instruction }
-        if not GetNextInstruction_p or (hp1.typ <> ait_instruction) then
-          Exit;
+        { Remove or simplify a later load of the same reference }
+        if DoMovLoadForwarding(p) then
+          begin
+            Result := True;
+            Exit;
+          end;
 
         { Prevent compiler warnings }
+        p_SourceReg := NR_NO;
         p_TargetReg := NR_NO;
+        hp1 := nil;
 
         if taicpu(p).oper[1]^.typ = top_reg then
           begin
             { Saves on a large number of dereferences }
             p_TargetReg := taicpu(p).oper[1]^.reg;
 
-            { Look for:
-                mov %reg1,%reg2
-                ??? %reg2,r/m
-              Change to:
-                mov %reg1,%reg2
-                ??? %reg1,r/m
-            }
-            if taicpu(p).oper[0]^.typ = top_reg then
-              begin
-                if RegReadByInstruction(p_TargetReg, hp1) and
-                  DeepMOVOpt(taicpu(p), taicpu(hp1)) then
-                  begin
-                    { A change has occurred, just not in p }
-                    Result := True;
+            TransferUsedRegs(TmpUsedRegs);
+            last_hp1 := p;
+            if GetNextHp1(p) then
+              while True do
+                begin
+                  if (taicpu(hp1).opcode = A_AND) and
+                    (taicpu(hp1).oper[1]^.typ = top_reg) and
+                    SuperRegistersEqual(p_TargetReg, taicpu(hp1).oper[1]^.reg) then
+                    begin
+                      UpdateUsedRegsBetween(TmpUsedRegs, last_hp1, hp1);
 
-                    TransferUsedRegs(TmpUsedRegs);
-                    UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
+                      if not RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) and
+                        (taicpu(hp1).oper[0]^.typ = top_const) and
+                        (taicpu(p).opsize = taicpu(hp1).opsize) then
+                        begin
+                          case taicpu(p).opsize of
+                            S_L:
+                              if (taicpu(hp1).oper[0]^.val = $ffffffff) then
+                                begin
+                                  { Optimize out:
+                                      mov x, %reg
+                                      and ffffffffh, %reg
+                                  }
+                                  DebugMsg(SPeepholeOptimization + 'MovAnd2Mov 1 done',p);
+                                  hp2 := tai(hp1.Previous);
+                                  RemoveInstruction(hp1);
 
-                    if not RegUsedAfterInstruction(p_TargetReg, hp1, TmpUsedRegs) and
-                      { Just in case something didn't get modified (e.g. an
-                        implicit register) }
-                      not RegReadByInstruction(p_TargetReg, hp1) then
-                      begin
-                        { We can remove the original MOV }
-                        DebugMsg(SPeepholeOptimization + 'Mov2Nop 3 done',p);
-                        RemoveCurrentp(p, hp1);
+                                  //Include(OptsToCheck, aoc_ForceNewIteration);
 
-                        { UsedRegs got updated by RemoveCurrentp }
-                        Result := True;
-                        Exit;
-                      end;
-
-                    { If we know a MOV instruction has become a null operation, we might as well
-                      get rid of it now to save time. }
-                    if (taicpu(hp1).opcode = A_MOV) and
-                      (taicpu(hp1).oper[1]^.typ = top_reg) and
-                      SuperRegistersEqual(taicpu(hp1).oper[1]^.reg, taicpu(p).oper[0]^.reg) and
-                      { Just being a register is enough to confirm it's a null operation }
-                      (taicpu(hp1).oper[0]^.typ = top_reg) then
-                      begin
-
-                        Result := True;
-
-                        { Speed-up to reduce a pipeline stall... if we had something like...
-
-                            movl %eax,%edx
-                            movw %dx,%ax
-
-                          ... the second instruction would change to movw %ax,%ax, but
-                          given that it is now %ax that's active rather than %eax,
-                          penalties might occur due to a partial register write, so instead,
-                          change it to a MOVZX instruction when optimising for speed.
-                        }
-                        if not (cs_opt_size in current_settings.optimizerswitches) and
-                          IsMOVZXAcceptable and
-                          (taicpu(hp1).opsize < taicpu(p).opsize)
-{$ifdef x86_64}
-                          { operations already implicitly set the upper 64 bits to zero }
-                          and not ((taicpu(hp1).opsize = S_L) and (taicpu(p).opsize = S_Q))
-{$endif x86_64}
-                          then
-                          begin
-                            DebugMsg(SPeepholeOptimization + 'Zero-extension to minimise pipeline stall (Mov2Movz)',hp1);
-                            case taicpu(p).opsize of
-                              S_W:
-                                if taicpu(hp1).opsize = S_B then
-                                  taicpu(hp1).opsize := S_BL
-                                else
-                                  InternalError(2020012911);
-                              S_L{$ifdef x86_64}, S_Q{$endif x86_64}:
-                                case taicpu(hp1).opsize of
-                                  S_B:
-                                    taicpu(hp1).opsize := S_BL;
-                                  S_W:
-                                    taicpu(hp1).opsize := S_WL;
+                                  if GetNextHp1(hp2) then
+                                    Continue
                                   else
-                                    InternalError(2020012912);
+                                    Exit;
                                 end;
-                              else
-                                InternalError(2020012910);
+                            S_Q: { TODO: Confirm if this is even possible }
+                              if (taicpu(hp1).oper[0]^.val = $ffffffffffffffff) then
+                                begin
+                                  { Optimize out:
+                                      mov x, %reg
+                                      and ffffffffffffffffh, %reg
+                                  }
+                                  DebugMsg(SPeepholeOptimization + 'MovAnd2Mov 2 done',p);
+
+                                  hp2 := tai(hp1.Previous);
+                                  RemoveInstruction(hp1);
+
+                                  //Include(OptsToCheck, aoc_ForceNewIteration);
+
+                                  if GetNextHp1(hp2) then
+                                    Continue
+                                  else
+                                    Exit;
+                                end;
+                            else
+                              ;
+                          end;
+                          if (
+                              { Make sure that if a reference is used, its registers
+                                are not modified in between }
+                              (
+                                (taicpu(p).oper[0]^.typ = top_reg) and
+                                not RegModifiedBetween(taicpu(p).oper[0]^.reg, p, hp1)
+                              ) or
+                              (
+                                (taicpu(p).oper[0]^.typ = top_ref) and
+                                (taicpu(p).oper[0]^.ref^.refaddr <> addr_full) and
+                                not RefModifiedBetween(taicpu(p).oper[0]^.ref^, topsize2memsize[taicpu(p).opsize] shr 3, p, hp1)
+                              )
+                            ) and
+                            GetNextInstruction(hp1,hp2) and
+                            MatchInstruction(hp2,A_TEST,[]) and
+                            (
+                              MatchOperand(taicpu(hp1).oper[1]^,taicpu(hp2).oper[1]^) or
+                              (
+                                { If the register being tested is smaller than the one
+                                  that received a bitwise AND, permit it if the constant
+                                  fits into the smaller size  }
+                                (taicpu(hp1).oper[1]^.typ = top_reg) and (taicpu(hp2).oper[1]^.typ = top_reg) and
+                                SuperRegistersEqual(taicpu(hp1).oper[1]^.reg,taicpu(hp2).oper[1]^.reg) and
+                                (taicpu(hp1).oper[0]^.typ = top_const) and (taicpu(hp1).oper[0]^.val >= 0) and
+                                (GetSubReg(taicpu(hp2).oper[1]^.reg) < GetSubReg(taicpu(hp1).oper[1]^.reg)) and
+                                (
+                                  (
+                                    (GetSubReg(taicpu(hp2).oper[1]^.reg) = R_SUBL) and
+                                    (taicpu(hp1).oper[0]^.val <= $FF)
+                                  ) or
+                                  (
+                                    (GetSubReg(taicpu(hp2).oper[1]^.reg) = R_SUBW) and
+                                    (taicpu(hp1).oper[0]^.val <= $FFFF)
+{$ifdef x86_64}
+                                  ) or
+                                  (
+                                    (GetSubReg(taicpu(hp2).oper[1]^.reg) = R_SUBD) and
+                                    (taicpu(hp1).oper[0]^.val <= $FFFFFFFF)
+{$endif x86_64}
+                                  )
+                                )
+                              )
+                            ) and
+                            (
+                              MatchOperand(taicpu(hp2).oper[0]^,taicpu(hp2).oper[1]^) or
+                              MatchOperand(taicpu(hp2).oper[0]^,-1)
+                            ) and
+                            GetNextInstruction(hp2,hp3) and
+                            MatchInstruction(hp3,A_Jcc,A_Setcc,[]) and
+                            (taicpu(hp3).condition in [C_E,C_NE]) then
+                            begin
+                              TransferUsedRegs(TmpUsedRegs);
+                              UpdateUsedRegsBetween(TmpUsedRegs, tai(p.Next), hp1);
+                              UpdateUsedRegs(TmpUsedRegs, tai(hp1.Next));
+                              if not(RegUsedAfterInstruction(taicpu(hp2).oper[1]^.reg, hp2, TmpUsedRegs)) then
+                                begin
+                                  DebugMsg(SPeepholeOptimization + 'MovAndTest2Test done',p);
+                                  taicpu(hp1).loadoper(1,taicpu(p).oper[0]^);
+                                  taicpu(hp1).opcode:=A_TEST;
+
+                                  { Shrink the TEST instruction down to the smallest possible size }
+                                  case taicpu(hp1).oper[0]^.val of
+                                    0..255:
+                                      if (taicpu(hp1).opsize <> S_B)
+{$ifndef x86_64}
+                                        and (
+                                          (taicpu(hp1).oper[1]^.typ <> top_reg) or
+                                          { Cannot encode byte-sized ESI, EDI, EBP or ESP under i386 }
+                                          (GetSupReg(taicpu(hp1).oper[1]^.reg) in [RS_EAX, RS_EBX, RS_ECX, RS_EDX])
+                                        )
+{$endif x86_64}
+                                        then
+                                        begin
+                                          if taicpu(hp1).opsize <> taicpu(hp2).opsize then
+                                            { Only print debug message if the TEST instruction
+                                              is a different size before and after }
+                                            DebugMsg(SPeepholeOptimization + 'test' + debug_opsize2str(taicpu(hp1).opsize) + ' -> testb to reduce instruction size (Test2Test 1a)' , p);
+
+                                          taicpu(hp1).opsize := S_B;
+                                          if (taicpu(hp1).oper[1]^.typ = top_reg) then
+                                            setsubreg(taicpu(hp1).oper[1]^.reg, R_SUBL);
+                                        end;
+                                    256..65535:
+                                      if (taicpu(hp1).opsize <> S_W) then
+                                        begin
+                                          if taicpu(hp1).opsize <> taicpu(hp2).opsize then
+                                            { Only print debug message if the TEST instruction
+                                              is a different size before and after }
+                                            DebugMsg(SPeepholeOptimization + 'test' + debug_opsize2str(taicpu(hp1).opsize) + ' -> testw to reduce instruction size (Test2Test 1b)' , p);
+
+                                          taicpu(hp1).opsize := S_W;
+                                          if (taicpu(hp1).oper[1]^.typ = top_reg) then
+                                            setsubreg(taicpu(hp1).oper[1]^.reg, R_SUBW);
+                                        end;
+{$ifdef x86_64}
+                                    65536..$7FFFFFFF:
+                                      if (taicpu(hp1).opsize <> S_L) then
+                                        begin
+                                          if taicpu(hp1).opsize <> taicpu(hp2).opsize then
+                                            { Only print debug message if the TEST instruction
+                                              is a different size before and after }
+                                            DebugMsg(SPeepholeOptimization + 'test' + debug_opsize2str(taicpu(hp1).opsize) + ' -> testl to reduce instruction size (Test2Test 1c)' , p);
+
+                                          taicpu(hp1).opsize := S_L;
+                                          if (taicpu(hp1).oper[1]^.typ = top_reg) then
+                                            setsubreg(taicpu(hp1).oper[1]^.reg, R_SUBD);
+                                        end;
+{$endif x86_64}
+                                    else
+                                      ;
+                                  end;
+
+                                  RemoveInstruction(hp2);
+                                  RemoveCurrentP(p);
+                                  Result:=true;
+                                  exit;
+                                end;
                             end;
+                        end;
 
-                            taicpu(hp1).opcode := A_MOVZX;
-                            setsubreg(taicpu(hp1).oper[1]^.reg, R_SUBD);
-                          end
-                        else
-                          begin
-                            GetNextInstruction_p := GetNextInstruction(hp1, hp2);
-                            DebugMsg(SPeepholeOptimization + 'Mov2Nop 4 done',hp1);
-                            RemoveInstruction(hp1);
+                      if not RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) and
+                        (taicpu(p).opsize = taicpu(hp1).opsize) and
+                        (taicpu(hp1).oper[0]^.typ <> top_ref) and
+                        MatchOperand(taicpu(p).oper[0]^, taicpu(hp1).oper[0]^) and
+                        MatchOperand(taicpu(p).oper[1]^, taicpu(hp1).oper[1]^) and
+                        (
+                          not (cs_opt_level3 in current_settings.optimizerswitches) or
+                          (taicpu(hp1).oper[0]^.typ = top_const) or
+                          not RegModifiedBetween(taicpu(hp1).oper[0]^.reg, p, hp1)
+                        ) then
+                        begin
+                          { With:
+                              mov %reg1,%reg2
+                              ...
+                              and %reg1,%reg2
+                            Or:
+                              mov $x,%reg2
+                              ...
+                              and $x,%reg2
 
-                            { The instruction after what was hp1 is now the immediate next instruction,
-                              so we can continue to make optimisations if it's present }
-                            if not GetNextInstruction_p or (hp2.typ <> ait_instruction) then
+                            Remove the 'and' instruction
+                          }
+                          DebugMsg(SPeepholeOptimization + 'MovAnd2Mov 4 done',hp1);
+
+                          hp2 := tai(hp1.Previous);
+                          RemoveInstruction(hp1);
+
+                          //Include(OptsToCheck, aoc_ForceNewIteration);
+
+                          if GetNextHp1(hp2) then
+                            Continue
+                          else
+                            Exit;
+                        end;
+
+                      if IsMOVZXAcceptable and
+                        (taicpu(p).oper[0]^.typ <> top_const) then { MOVZX only supports registers and memory, not immediates (use MOV for that!) }
+                        begin
+                          InputVal := debug_operstr(taicpu(p).oper[0]^);
+                          MaskNum := debug_tostr(taicpu(hp1).oper[0]^.val);
+
+                          case taicpu(p).opsize of
+                            S_B:
+                              if (taicpu(hp1).oper[0]^.val = $ff) then
+                                begin
+                                  { Convert:
+                                      movb x, %regl        movb x, %regl
+                                      andw ffh, %regw      andl ffh, %regd
+                                    To:
+                                      movzbw x, %regd      movzbl x, %regd
+
+                                    (Identical registers, just different sizes)
+                                  }
+                                  RegName1 := debug_regname(taicpu(p).oper[1]^.reg); { 8-bit register name }
+                                  RegName2 := debug_regname(taicpu(hp1).oper[1]^.reg); { 16/32-bit register name }
+
+                                  case taicpu(hp1).opsize of
+                                    S_W: NewSize := S_BW;
+                                    S_L: NewSize := S_BL;
+{$ifdef x86_64}
+                                    S_Q: NewSize := S_BQ;
+{$endif x86_64}
+                                    else
+                                      InternalError(2018011510);
+                                  end;
+                                end
+                              else
+                                NewSize := S_NO;
+                            S_W:
+                              if (taicpu(hp1).oper[0]^.val = $ffff) then
+                                begin
+                                  { Convert:
+                                      movw x, %regw
+                                      andl ffffh, %regd
+                                    To:
+                                      movzwl x, %regd
+
+                                    (Identical registers, just different sizes)
+                                  }
+                                  RegName1 := debug_regname(taicpu(p).oper[1]^.reg); { 16-bit register name }
+                                  RegName2 := debug_regname(taicpu(hp1).oper[1]^.reg); { 32-bit register name }
+
+                                  case taicpu(hp1).opsize of
+                                    S_L: NewSize := S_WL;
+{$ifdef x86_64}
+                                    S_Q: NewSize := S_WQ;
+{$endif x86_64}
+                                    else
+                                      InternalError(2018011511);
+                                  end;
+                                end
+                              else
+                                NewSize := S_NO;
+                            else
+                              NewSize := S_NO;
+                          end;
+
+                          if NewSize <> S_NO then
+                            begin
+                              PreMessage := 'mov' + debug_opsize2str(taicpu(p).opsize) + ' ' + InputVal + ',' + RegName1;
+
+                              { The actual optimization }
+                              taicpu(p).opcode := A_MOVZX;
+                              taicpu(p).changeopsize(NewSize);
+                              taicpu(p).loadoper(1, taicpu(hp1).oper[1]^);
+                              { Make sure we deal with any reference counts that were increased }
+                              if taicpu(hp1).oper[1]^.typ = top_ref then
+                                begin
+                                  if Assigned(taicpu(hp1).oper[1]^.ref^.symbol) then
+                                    taicpu(hp1).oper[1]^.ref^.symbol.decrefs;
+                                  if Assigned(taicpu(hp1).oper[1]^.ref^.relsymbol) then
+                                    taicpu(hp1).oper[1]^.ref^.relsymbol.decrefs;
+                                end;
+
+                              { Safeguard if "and" is followed by a conditional command }
+                              TransferUsedRegs(TmpUsedRegs);
+                              UpdateUsedRegsBetween(TmpUsedRegs, tai(p.next), hp1);
+
+                              if (RegUsedAfterInstruction(NR_DEFAULTFLAGS, hp1, TmpUsedRegs)) then
+                                begin
+                                  { At this point, the "and" command is effectively equivalent to
+                                    "test %reg,%reg". This will be handled separately by the
+                                    Peephole Optimizer. [Kit] }
+
+                                  DebugMsg(SPeepholeOptimization + PreMessage +
+                                    ' -> movz' + debug_opsize2str(NewSize) + ' ' + InputVal + ',' + RegName2, p);
+                                end
+                              else
+                                begin
+                                  DebugMsg(SPeepholeOptimization + PreMessage + '; and' + debug_opsize2str(taicpu(hp1).opsize) + ' $' + MaskNum + ',' + RegName2 +
+                                    ' -> movz' + debug_opsize2str(NewSize) + ' ' + InputVal + ',' + RegName2, p);
+
+                                  RemoveInstruction(hp1);
+                                end;
+
+                              Result := True;
                               Exit;
 
-                            hp1 := hp2;
-                          end;
-                      end;
-
-                  end;
-              end;
-          end;
-
-        { Depending on the DeepMOVOpt above, it may turn out that hp1 completely
-          overwrites the original destination register.  e.g.
-
-          movl   ###,%reg2d
-          movslq ###,%reg2q (### doesn't have to be the same as the first one)
-
-          In this case, we can remove the MOV (Go to "Mov2Nop 5" below)
-        }
-        if (taicpu(p).oper[1]^.typ = top_reg) and
-          MatchInstruction(hp1, [A_LEA, A_MOV, A_MOVSX, A_MOVZX{$ifdef x86_64}, A_MOVSXD{$endif x86_64}], []) and
-          (taicpu(hp1).oper[1]^.typ = top_reg) and
-          Reg1WriteOverwritesReg2Entirely(taicpu(hp1).oper[1]^.reg, taicpu(p).oper[1]^.reg) then
-            begin
-              if RegInOp(taicpu(p).oper[1]^.reg, taicpu(hp1).oper[0]^) then
-                begin
-                  if (taicpu(hp1).oper[0]^.typ = top_reg) then
-                    case taicpu(p).oper[0]^.typ of
-                      top_const:
-                        { We have something like:
-
-                          movb   $x,   %regb
-                          movzbl %regb,%regd
-
-                          Change to:
-
-                          movl   $x,   %regd
-                        }
-                        begin
-                          case taicpu(hp1).opsize of
-                            S_BW:
-                              begin
-                                convert_mov_value(A_MOVSX, $FF);
-                                setsubreg(taicpu(p).oper[1]^.reg, R_SUBW);
-                                taicpu(p).opsize := S_W;
-                              end;
-                            S_BL:
-                              begin
-                                convert_mov_value(A_MOVSX, $FF);
-                                setsubreg(taicpu(p).oper[1]^.reg, R_SUBD);
-                                taicpu(p).opsize := S_L;
-                              end;
-                            S_WL:
-                              begin
-                                convert_mov_value(A_MOVSX, $FFFF);
-                                setsubreg(taicpu(p).oper[1]^.reg, R_SUBD);
-                                taicpu(p).opsize := S_L;
-                              end;
-{$ifdef x86_64}
-                            S_BQ:
-                              begin
-                                convert_mov_value(A_MOVSX, $FF);
-                                setsubreg(taicpu(p).oper[1]^.reg, R_SUBQ);
-                                taicpu(p).opsize := S_Q;
-                              end;
-                            S_WQ:
-                              begin
-                                convert_mov_value(A_MOVSX, $FFFF);
-                                setsubreg(taicpu(p).oper[1]^.reg, R_SUBQ);
-                                taicpu(p).opsize := S_Q;
-                              end;
-                            S_LQ:
-                              begin
-                                convert_mov_value(A_MOVSXD, $FFFFFFFF);  { Note it's MOVSXD, not MOVSX }
-                                setsubreg(taicpu(p).oper[1]^.reg, R_SUBQ);
-                                taicpu(p).opsize := S_Q;
-                              end;
-{$endif x86_64}
-                            else
-                              { If hp1 was a MOV instruction, it should have been
-                                optimised already }
-                              InternalError(2020021001);
-                          end;
-                          DebugMsg(SPeepholeOptimization + 'MovMovXX2MovXX 2 done',p);
-                          RemoveInstruction(hp1);
-                          Result := True;
-                          Exit;
+                              { Go through DeepMOVOpt again (jump to "while True do") }
+                              Continue;
+                            end;
                         end;
-                      top_ref:
+                    end;
+
+                  if taicpu(p).oper[0]^.typ = top_reg then
+                    begin
+                      p_SourceReg := taicpu(p).oper[0]^.reg;
+
+                      { Look for:
+                          mov %reg1,%reg2
+                          ??? %reg2,r/m
+                        Change to:
+                          mov %reg1,%reg2
+                          ??? %reg1,r/m
+                      }
+                      if RegReadByInstruction(p_TargetReg, hp1) and
+                        not RegModifiedBetween(p_SourceReg, p, hp1) and
+                        DeepMOVOpt(taicpu(p), taicpu(hp1)) then
                         begin
-                          { We have something like:
+                          { A change has occurred, just not in p }
+                          Include(OptsToCheck, aoc_ForceNewIteration);
 
-                            movb   mem,  %regb
-                            movzbl %regb,%regd
+                          TransferUsedRegs(TmpUsedRegs);
+                          UpdateUsedRegsBetween(TmpUsedRegs, tai(p.Next), hp1);
 
-                            Change to:
-
-                            movzbl mem,  %regd
-                          }
-                          ThisRef := taicpu(p).oper[0]^.ref^;
-                          if (ThisRef.refaddr<>addr_full) and (IsMOVZXAcceptable or (taicpu(hp1).opcode<>A_MOVZX)) then
+                          if not RegUsedAfterInstruction(p_TargetReg, hp1, TmpUsedRegs) and
+                            { Just in case something didn't get modified (e.g. an
+                              implicit register) }
+                            not RegReadByInstruction(p_TargetReg, hp1) then
                             begin
-                              DebugMsg(SPeepholeOptimization + 'MovMovXX2MovXX 1 done',p);
-                              taicpu(hp1).loadref(0, ThisRef);
+                              { We can remove the original MOV }
+                              DebugMsg(SPeepholeOptimization + 'Mov2Nop 3 done',p);
+                              RemoveCurrentP(p);
 
-                              { Make sure any registers in the references are properly tracked }
-                              if (ThisRef.base <> NR_NO){$ifdef x86_64} and (ThisRef.base <> NR_RIP){$endif x86_64} then
-                                AllocRegBetween(ThisRef.base, p, hp1, UsedRegs);
+                              { UsedRegs got updated by RemoveCurrentp }
+                              Result := True;
+                              Exit;
+                            end;
 
-                              if (ThisRef.index <> NR_NO) then
-                                AllocRegBetween(ThisRef.index, p, hp1, UsedRegs);
+                          { If we know a MOV instruction has become a null operation, we might as well
+                            get rid of it now to save time. }
+                          if (taicpu(hp1).opcode = A_MOV) and
+                            (taicpu(hp1).oper[1]^.typ = top_reg) and
+                            SuperRegistersEqual(taicpu(hp1).oper[1]^.reg, taicpu(p).oper[0]^.reg) and
+                            { Just being a register is enough to confirm it's a null operation }
+                            (taicpu(hp1).oper[0]^.typ = top_reg) then
+                            begin
 
-                              RemoveCurrentP(p, hp1);
+                              Result := True;
+
+                              { Speed-up to reduce a pipeline stall... if we had something like...
+
+                                  movl %eax,%edx
+                                  movw %dx,%ax
+
+                                ... the second instruction would change to movw %ax,%ax, but
+                                given that it is now %ax that's active rather than %eax,
+                                penalties might occur due to a partial register write, so instead,
+                                change it to a MOVZX instruction when optimising for speed.
+                              }
+                              if not (cs_opt_size in current_settings.optimizerswitches) and
+                                IsMOVZXAcceptable and
+                                (taicpu(hp1).opsize < taicpu(p).opsize)
+{$ifdef x86_64}
+                                { operations already implicitly set the upper 64 bits to zero }
+                                and not ((taicpu(hp1).opsize = S_L) and (taicpu(p).opsize = S_Q))
+{$endif x86_64}
+                                then
+                                begin
+                                  DebugMsg(SPeepholeOptimization + 'Zero-extension to minimise pipeline stall (Mov2Movz)',hp1);
+                                  case taicpu(p).opsize of
+                                    S_W:
+                                      if taicpu(hp1).opsize = S_B then
+                                        taicpu(hp1).opsize := S_BL
+                                      else
+                                        InternalError(2020012911);
+                                    S_L{$ifdef x86_64}, S_Q{$endif x86_64}:
+                                      case taicpu(hp1).opsize of
+                                        S_B:
+                                          taicpu(hp1).opsize := S_BL;
+                                        S_W:
+                                          taicpu(hp1).opsize := S_WL;
+                                        else
+                                          InternalError(2020012912);
+                                      end;
+                                    else
+                                      InternalError(2020012910);
+                                  end;
+
+                                  taicpu(hp1).opcode := A_MOVZX;
+                                  setsubreg(taicpu(hp1).oper[1]^.reg, R_SUBD);
+                                end
+                              else
+                                begin
+                                  GetNextInstruction_p := GetNextInstruction(hp1, hp2);
+                                  DebugMsg(SPeepholeOptimization + 'Mov2Nop 4 done',hp1);
+                                  RemoveInstruction(hp1);
+
+                                  { The instruction after what was hp1 is now the immediate next instruction,
+                                    so we can continue to make optimisations if it's present }
+                                  if not GetNextInstruction_p or (hp2.typ <> ait_instruction) then
+                                    Exit;
+
+                                  hp1 := hp2;
+                                end;
+                            end;
+                        end;
+{$ifdef x86_64}
+                      { Change:
+                          movl %reg1l,%reg2l
+                          movq %reg2q,%reg1q
+
+                        To:
+                          movl %reg1l,%reg2l
+                          andl %reg1l,%reg1l
+                      }
+                      if (taicpu(p).opsize = S_L) and MatchInstruction(hp1,A_MOV,[S_Q]) and
+                        not RegModifiedBetween(p_SourceReg, p, hp1) and
+                        MatchOpType(taicpu(hp1), top_reg, top_reg) and
+                        SuperRegistersEqual(p_TargetReg, taicpu(hp1).oper[0]^.reg) and
+                        SuperRegistersEqual(p_SourceReg, taicpu(hp1).oper[1]^.reg) then
+                        begin
+                          TransferUsedRegs(TmpUsedRegs);
+                          UpdateUsedRegsBetween(TmpUsedRegs, tai(p.Next), hp1);
+
+                          taicpu(hp1).opsize := S_L;
+                          taicpu(hp1).loadreg(0, p_SourceReg);
+                          setsubreg(taicpu(hp1).oper[1]^.reg, R_SUBD);
+
+                          AllocRegBetween(p_SourceReg, p, hp1, UsedRegs);
+
+                          DebugMsg(SPeepholeOptimization + 'Made 32-to-64-bit zero extension more efficient (MovlMovq2MovlAndl 1)', hp1);
+                          taicpu(hp1).opcode := A_AND;
+
+                          { We may be able to do more and replace references
+                            to %reg2q with %reg1q etc. }
+                          if (cs_opt_level3 in current_settings.optimizerswitches) and
+                            { p_TargetReg is not used between, otherwise the earlier
+                              GetNextInstructionUsingReg would have stopped sooner }
+                            DoZeroUpper32Opt(p,hp1) then
+                            begin
                               Result := True;
                               Exit;
                             end;
                         end;
-                      else
-                        if (taicpu(hp1).opcode <> A_MOV) and (taicpu(hp1).opcode <> A_LEA) then
-                          { Just to make a saving, since there are no more optimisations with MOVZX and MOVSX/D }
+
+                      {
+                        If we have the following already in the code...
+                          movl %reg1l,%reg2l
+                          andl %reg1l,%reg1l
+
+                        ...we may be able to do more and replace references to
+                        %reg2q with %reg1q etc. (program flow won't reach this
+                        point if the second instruction was originally a MOV
+                        and just got changed to AND)
+                      }
+                      if (cs_opt_level3 in current_settings.optimizerswitches) and
+                        (taicpu(p).opsize = S_L) and MatchInstruction(hp1,A_AND,[S_L]) and
+                        not RegModifiedBetween(p_SourceReg, p, hp1) and
+                        { p_TargetReg is not used between, otherwise the earlier
+                          GetNextInstructionUsingReg would have stopped sooner }
+                        MatchOperand(taicpu(hp1).oper[1]^, p_SourceReg) and
+                        (
+                          MatchOperand(taicpu(hp1).oper[0]^, p_SourceReg) or
+                          MatchOperand(taicpu(hp1).oper[0]^, $ffffffff)
+                        ) and
+                        DoZeroUpper32Opt(p,hp1) then
+                        begin
+                          Result := True;
                           Exit;
-                    end;
-                end
-             { The RegInOp check makes sure that movl r/m,%reg1l; movzbl (%reg1l),%reg1l"
-               and "movl r/m,%reg1; leal $1(%reg1,%reg2),%reg1" etc. are not incorrectly
-               optimised }
-              else
-                begin
-                  DebugMsg(SPeepholeOptimization + 'Mov2Nop 5 done',p);
-                  RemoveCurrentP(p, hp1);
-                  Result := True;
-                  Exit;
-                end;
-            end;
-
-        if (taicpu(hp1).opcode = A_AND) and
-          (taicpu(p).oper[1]^.typ = top_reg) and
-          MatchOpType(taicpu(hp1),top_const,top_reg) then
-          begin
-            if MatchOperand(taicpu(p).oper[1]^,taicpu(hp1).oper[1]^) then
-              begin
-                case taicpu(p).opsize of
-                  S_L:
-                    if (taicpu(hp1).oper[0]^.val = $ffffffff) then
-                      begin
-                        { Optimize out:
-                            mov x, %reg
-                            and ffffffffh, %reg
-                        }
-                        DebugMsg(SPeepholeOptimization + 'MovAnd2Mov 1 done',p);
-                        RemoveInstruction(hp1);
-                        Result:=true;
-                        exit;
-                      end;
-                  S_Q: { TODO: Confirm if this is even possible }
-                    if (taicpu(hp1).oper[0]^.val = $ffffffffffffffff) then
-                      begin
-                        { Optimize out:
-                            mov x, %reg
-                            and ffffffffffffffffh, %reg
-                        }
-                        DebugMsg(SPeepholeOptimization + 'MovAnd2Mov 2 done',p);
-                        RemoveInstruction(hp1);
-                        Result:=true;
-                        exit;
-                      end;
-                  else
-                    ;
-                end;
-                if (
-                    (taicpu(p).oper[0]^.typ=top_reg) or
-                    (
-                      (taicpu(p).oper[0]^.typ=top_ref) and
-                      (taicpu(p).oper[0]^.ref^.refaddr<>addr_full)
-                    )
-                  ) and
-                  GetNextInstruction(hp1,hp2) and
-                  MatchInstruction(hp2,A_TEST,[]) and
-                  (
-                    MatchOperand(taicpu(hp1).oper[1]^,taicpu(hp2).oper[1]^) or
-                    (
-                      { If the register being tested is smaller than the one
-                        that received a bitwise AND, permit it if the constant
-                        fits into the smaller size  }
-                      (taicpu(hp1).oper[1]^.typ = top_reg) and (taicpu(hp2).oper[1]^.typ = top_reg) and
-                      SuperRegistersEqual(taicpu(hp1).oper[1]^.reg,taicpu(hp2).oper[1]^.reg) and
-                      (taicpu(hp1).oper[0]^.typ = top_const) and (taicpu(hp1).oper[0]^.val >= 0) and
-                      (GetSubReg(taicpu(hp2).oper[1]^.reg) < GetSubReg(taicpu(hp1).oper[1]^.reg)) and
-                      (
-                        (
-                          (GetSubReg(taicpu(hp2).oper[1]^.reg) = R_SUBL) and
-                          (taicpu(hp1).oper[0]^.val <= $FF)
-                        ) or
-                        (
-                          (GetSubReg(taicpu(hp2).oper[1]^.reg) = R_SUBW) and
-                          (taicpu(hp1).oper[0]^.val <= $FFFF)
-{$ifdef x86_64}
-                        ) or
-                        (
-                          (GetSubReg(taicpu(hp2).oper[1]^.reg) = R_SUBD) and
-                          (taicpu(hp1).oper[0]^.val <= $FFFFFFFF)
+                        end;
 {$endif x86_64}
-                        )
-                      )
-                    )
-                  ) and
-                  (
-                    MatchOperand(taicpu(hp2).oper[0]^,taicpu(hp2).oper[1]^) or
-                    MatchOperand(taicpu(hp2).oper[0]^,-1)
-                  ) and
-                  GetNextInstruction(hp2,hp3) and
-                  MatchInstruction(hp3,A_Jcc,A_Setcc,[]) and
-                  (taicpu(hp3).condition in [C_E,C_NE]) then
-                  begin
-                    TransferUsedRegs(TmpUsedRegs);
-                    UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
-                    UpdateUsedRegs(TmpUsedRegs, tai(hp1.Next));
-                    if not(RegUsedAfterInstruction(taicpu(hp2).oper[1]^.reg, hp2, TmpUsedRegs)) then
-                      begin
-                        DebugMsg(SPeepholeOptimization + 'MovAndTest2Test done',p);
-                        taicpu(hp1).loadoper(1,taicpu(p).oper[0]^);
-                        taicpu(hp1).opcode:=A_TEST;
+                    end
+                  else if taicpu(p).oper[0]^.typ = top_const then
+                    begin
+                      if (taicpu(hp1).opcode = A_OR) and
+                        (taicpu(p).oper[1]^.typ = top_reg) and
+                        MatchOperand(taicpu(p).oper[0]^, 0) and
+                        MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[1]^.reg) then
+                        begin
+                          {   mov 0,  %reg
+                              or  ###,%reg
+                            Change to (only if the flags are not used):
+                              mov ###,%reg
+                          }
+                          TransferUsedRegs(TmpUsedRegs);
+                          UpdateUsedRegsBetween(TmpUsedRegs, tai(p.Next), hp1);
+                          DoOptimisation := True;
 
-                        { Shrink the TEST instruction down to the smallest possible size }
-                        case taicpu(hp1).oper[0]^.val of
-                          0..255:
-                            if (taicpu(hp1).opsize <> S_B)
-{$ifndef x86_64}
-                              and (
-                                (taicpu(hp1).oper[1]^.typ <> top_reg) or
-                                { Cannot encode byte-sized ESI, EDI, EBP or ESP under i386 }
-                                (GetSupReg(taicpu(hp1).oper[1]^.reg) in [RS_EAX, RS_EBX, RS_ECX, RS_EDX])
+                          { Even if the flags are used, we might be able to do the optimisation
+                            if the conditions are predictable }
+                          if RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) then
+                            begin
+                              { Only perform if ### = %reg (the same register) or equal to 0,
+                                so %reg is guaranteed to still have a value of zero }
+                              if MatchOperand(taicpu(hp1).oper[0]^, 0) or
+                                MatchOperand(taicpu(hp1).oper[0]^, taicpu(hp1).oper[1]^.reg) then
+                                begin
+                                  hp2 := hp1;
+                                  UpdateUsedRegs(TmpUsedRegs, tai(hp1.Next));
+                                  while RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) and
+                                    GetNextInstruction(hp2, hp3) do
+                                    begin
+                                      { Don't continue modifying if the flags state is getting changed }
+                                      if RegModifiedByInstruction(NR_DEFAULTFLAGS, hp3) then
+                                        Break;
+
+                                      UpdateUsedRegs(TmpUsedRegs, tai(hp2.Next));
+                                      if MatchInstruction(hp3, A_Jcc, A_SETcc, A_CMOVcc, []) then
+                                        begin
+
+                                          if condition_in(C_E, taicpu(hp3).condition) or (taicpu(hp3).condition in [C_NC, C_NS, C_NO]) then
+                                            begin
+                                              { Condition is always true }
+                                              case taicpu(hp3).opcode of
+                                                A_Jcc:
+                                                  begin
+                                                    { Check for jump shortcuts before we destroy the condition }
+                                                    hp4 := hp3;
+                                                    DoJumpOptimizations(hp3, TempBool);
+                                                    { Make sure hp3 hasn't changed }
+                                                    if (hp4 = hp3) then
+                                                      begin
+                                                        DebugMsg(SPeepholeOptimization + 'Condition is always true (jump made unconditional)', hp3);
+                                                        MakeUnconditional(taicpu(hp3));
+                                                      end;
+                                                    Result := True;
+                                                  end;
+                                                A_CMOVcc:
+                                                  begin
+                                                    DebugMsg(SPeepholeOptimization + 'Condition is always true (CMOVcc -> MOV)', hp3);
+                                                    taicpu(hp3).opcode := A_MOV;
+                                                    taicpu(hp3).condition := C_None;
+                                                    Result := True;
+                                                  end;
+                                                A_SETcc:
+                                                  begin
+                                                    DebugMsg(SPeepholeOptimization + 'Condition is always true (changed to MOV 1)', hp3);
+                                                    { Convert "set(c) %reg" instruction to "movb 1,%reg" }
+                                                    taicpu(hp3).opcode := A_MOV;
+                                                    taicpu(hp3).ops := 2;
+                                                    taicpu(hp3).condition := C_None;
+                                                    taicpu(hp3).opsize := S_B;
+                                                    taicpu(hp3).loadreg(1,taicpu(hp3).oper[0]^.reg);
+                                                    taicpu(hp3).loadconst(0, 1);
+                                                    Result := True;
+                                                  end;
+                                                else
+                                                  InternalError(2021090701);
+                                              end;
+                                            end
+                                          else if (taicpu(hp3).condition in [C_A, C_B, C_C, C_G, C_L, C_NE, C_NZ, C_O, C_S]) then
+                                            begin
+                                              { Condition is always false }
+                                              case taicpu(hp3).opcode of
+                                                A_Jcc:
+                                                  begin
+                                                    DebugMsg(SPeepholeOptimization + 'Condition is always false (jump removed)', hp3);
+                                                    TAsmLabel(taicpu(hp3).oper[0]^.ref^.symbol).decrefs;
+                                                    RemoveInstruction(hp3);
+                                                    Result := True;
+                                                    { Since hp3 was deleted, hp2 must not be updated }
+                                                    Continue;
+                                                  end;
+                                                A_CMOVcc:
+                                                  begin
+                                                    DebugMsg(SPeepholeOptimization + 'Condition is always false (conditional load removed)', hp3);
+                                                    RemoveInstruction(hp3);
+                                                    Result := True;
+                                                    { Since hp3 was deleted, hp2 must not be updated }
+                                                    Continue;
+                                                  end;
+                                                A_SETcc:
+                                                  begin
+                                                    DebugMsg(SPeepholeOptimization + 'Condition is always false (changed to MOV 0)', hp3);
+                                                    { Convert "set(c) %reg" instruction to "movb 0,%reg" }
+                                                    taicpu(hp3).opcode := A_MOV;
+                                                    taicpu(hp3).ops := 2;
+                                                    taicpu(hp3).condition := C_None;
+                                                    taicpu(hp3).opsize := S_B;
+                                                    taicpu(hp3).loadreg(1,taicpu(hp3).oper[0]^.reg);
+                                                    taicpu(hp3).loadconst(0, 0);
+                                                    Result := True;
+                                                  end;
+                                                else
+                                                  InternalError(2021090702);
+                                              end;
+                                            end
+                                          else
+                                            { Uncertain what to do - don't optimise (although optimise other conditional statements if present) }
+                                            DoOptimisation := False;
+                                        end;
+
+                                      hp2 := hp3;
+                                    end;
+
+                                  if DoOptimisation then
+                                    begin
+                                      UpdateUsedRegs(TmpUsedRegs, tai(hp2.Next));
+                                      if RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) then
+                                        { Flags are still in use - don't optimise }
+                                        DoOptimisation := False;
+                                    end;
+                                end
+                              else
+                                DoOptimisation := False;
+                            end;
+
+                          if DoOptimisation then
+                            begin
+{$ifdef x86_64}
+                              { OR only supports 32-bit sign-extended constants for 64-bit
+                                instructions, so compensate for this if the constant is
+                                encoded as a value greater than or equal to 2^31 }
+                              if (taicpu(hp1).opsize = S_Q) and
+                                (taicpu(hp1).oper[0]^.typ = top_const) and
+                                (taicpu(hp1).oper[0]^.val >= $80000000) then
+                                taicpu(hp1).oper[0]^.val := taicpu(hp1).oper[0]^.val or $FFFFFFFF00000000;
+{$endif x86_64}
+                              DebugMsg(SPeepholeOptimization + 'MOV 0 / OR -> MOV', p);
+                              taicpu(hp1).opcode := A_MOV;
+                              RemoveCurrentP(p);
+                              Result := True;
+                              Exit;
+                            end;
+                        end;
+                    end
+                  else if
+                    { oper[0] is a reference }
+                    (taicpu(p).oper[0]^.ref^.refaddr <> addr_full) then
+                    begin
+                      if MatchInstruction(hp1,A_LEA,[S_L{$ifdef x86_64},S_Q{$endif x86_64}]) then
+                        begin
+                          if ((MatchReference(Taicpu(hp1).oper[0]^.ref^,Taicpu(hp1).oper[1]^.reg,Taicpu(p).oper[1]^.reg) and
+                               (Taicpu(hp1).oper[0]^.ref^.base<>Taicpu(p).oper[1]^.reg)
+                              ) or
+                              (MatchReference(Taicpu(hp1).oper[0]^.ref^,Taicpu(p).oper[1]^.reg,Taicpu(hp1).oper[1]^.reg) and
+                               (Taicpu(hp1).oper[0]^.ref^.index<>Taicpu(p).oper[1]^.reg)
                               )
-{$endif x86_64}
-                              then
-                              begin
-                                if taicpu(hp1).opsize <> taicpu(hp2).opsize then
-                                  { Only print debug message if the TEST instruction
-                                    is a different size before and after }
-                                  DebugMsg(SPeepholeOptimization + 'test' + debug_opsize2str(taicpu(hp1).opsize) + ' -> testb to reduce instruction size (Test2Test 1a)' , p);
+                             ) and
+                            not RegModifiedBetween(Taicpu(hp1).oper[1]^.reg, p, hp1) then
+                             { mov ref,reg1
+                               lea (reg1,reg2),reg2
 
-                                taicpu(hp1).opsize := S_B;
-                                if (taicpu(hp1).oper[1]^.typ = top_reg) then
-                                  setsubreg(taicpu(hp1).oper[1]^.reg, R_SUBL);
-                              end;
-                          256..65535:
-                            if (taicpu(hp1).opsize <> S_W) then
-                              begin
-                                if taicpu(hp1).opsize <> taicpu(hp2).opsize then
-                                  { Only print debug message if the TEST instruction
-                                    is a different size before and after }
-                                  DebugMsg(SPeepholeOptimization + 'test' + debug_opsize2str(taicpu(hp1).opsize) + ' -> testw to reduce instruction size (Test2Test 1b)' , p);
+                               to
 
-                                taicpu(hp1).opsize := S_W;
-                                if (taicpu(hp1).oper[1]^.typ = top_reg) then
-                                  setsubreg(taicpu(hp1).oper[1]^.reg, R_SUBW);
-                              end;
-{$ifdef x86_64}
-                          65536..$7FFFFFFF:
-                            if (taicpu(hp1).opsize <> S_L) then
-                              begin
-                                if taicpu(hp1).opsize <> taicpu(hp2).opsize then
-                                  { Only print debug message if the TEST instruction
-                                    is a different size before and after }
-                                  DebugMsg(SPeepholeOptimization + 'test' + debug_opsize2str(taicpu(hp1).opsize) + ' -> testl to reduce instruction size (Test2Test 1c)' , p);
+                               add ref,reg2 }
+                            begin
+                              TransferUsedRegs(TmpUsedRegs);
+                              UpdateUsedRegsBetween(TmpUsedRegs, tai(p.Next), hp1);
 
-                                taicpu(hp1).opsize := S_L;
-                                if (taicpu(hp1).oper[1]^.typ = top_reg) then
-                                  setsubreg(taicpu(hp1).oper[1]^.reg, R_SUBD);
-                              end;
-{$endif x86_64}
-                          else
-                            ;
+                              { If the flags register is in use, don't change the instruction to an
+                                ADD otherwise this will scramble the flags. [Kit] }
+                              if not RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) and
+                                { reg1 may not be used afterwards }
+                                not(RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, hp1, TmpUsedRegs)) then
+                                begin
+                                  Taicpu(hp1).opcode:=A_ADD;
+                                  { Just transfer the ref pointer for speed }
+                                  taicpu(hp1).oper[0]^.ref:=Taicpu(p).oper[0]^.ref;
+                                  TrackAndCorrectRefMove(taicpu(p).oper[0]^.ref^,p,hp1,False);
+                                  DebugMsg(SPeepholeOptimization + 'MovLea2Add done',hp1);
+                                  { Set the original ref pointer to nil so it doesn't get freed }
+                                  taicpu(p).oper[0]^.ref:=nil;
+                                  RemoveCurrentp(p);
+                                  result:=true;
+                                  exit;
+                                end;
+                            end;
+
+                          { If the LEA instruction can be converted into an arithmetic instruction,
+                            it may be possible to then fold it in the next optimisation. }
+                          if ConvertLEA(taicpu(hp1)) then
+                            Include(OptsToCheck, aoc_ForceNewIteration);
                         end;
 
-                        RemoveInstruction(hp2);
-                        RemoveCurrentP(p, hp1);
-                        Result:=true;
-                        exit;
-                      end;
-                  end;
-              end
-            else if IsMOVZXAcceptable and
-              (taicpu(p).oper[1]^.typ = top_reg) and (taicpu(hp1).oper[1]^.typ = top_reg) and
-              (taicpu(p).oper[0]^.typ <> top_const) and { MOVZX only supports registers and memory, not immediates (use MOV for that!) }
-              (getsupreg(taicpu(p).oper[1]^.reg) = getsupreg(taicpu(hp1).oper[1]^.reg))
-              then
-              begin
-                InputVal := debug_operstr(taicpu(p).oper[0]^);
-                MaskNum := debug_tostr(taicpu(hp1).oper[0]^.val);
+                      {
+                        mov ref,reg0
+                        <op> reg0,reg1
+                        dealloc reg0
 
-                case taicpu(p).opsize of
-                  S_B:
-                    if (taicpu(hp1).oper[0]^.val = $ff) then
-                      begin
-                        { Convert:
-                            movb x, %regl        movb x, %regl
-                            andw ffh, %regw      andl ffh, %regd
-                          To:
-                            movzbw x, %regd      movzbl x, %regd
+                        to
 
-                          (Identical registers, just different sizes)
-                        }
-                        RegName1 := debug_regname(taicpu(p).oper[1]^.reg); { 8-bit register name }
-                        RegName2 := debug_regname(taicpu(hp1).oper[1]^.reg); { 16/32-bit register name }
+                        <op> ref,reg1
+                      }
+                      op_idx := -1; { Needed to prevent compiler warnings }
+                      if (SetAndPassThrough(GetRMReadIndex(hp1),op_idx)<>-1) and
+                        (taicpu(hp1).oper[op_idx]^.reg = p_TargetReg) and
+                        not RefModifiedBetween(taicpu(p).oper[0]^.ref^, topsize2memsize[taicpu(p).opsize] shr 3, p, hp1) then
+                        begin
+                          TransferUsedRegs(TmpUsedRegs);
+                          UpdateUsedRegsBetween(TmpUsedRegs, tai(p.Next), hp1);
 
-                        case taicpu(hp1).opsize of
-                          S_W: NewSize := S_BW;
-                          S_L: NewSize := S_BL;
-{$ifdef x86_64}
-                          S_Q: NewSize := S_BQ;
-{$endif x86_64}
-                          else
-                            InternalError(2018011510);
+                          DoOptimisation := True;
+                          if RegUsedAfterInstruction(p_TargetReg, hp1, TmpUsedRegs) then
+                            begin
+                              { We may still be able to perform the optimisation if we're careful }
+
+                              { A trick so RegLoadedWithNewValue will not return False
+                                if p_TargetReg is read from or appears in the reference }
+                              taicpu(hp1).loadreg(op_idx,NR_NO);
+
+                              TransferUsedRegs(TmpUsedRegs);
+                              UpdateUsedRegsBetween(TmpUsedRegs, tai(p.Next), hp1);
+
+                              { Note, RegReadByInstruction is indirectly called by
+                                RegUsedAfterInstruction and will return True if
+                                another operand reads from p_TargetReg or is read
+                                from implicitly, so RegLoadedWithNewValue will
+                                return False in this situation, and hence
+                                RegUsedAfterInstruction will return True }
+                              if RegUsedAfterInstruction(p_TargetReg, hp1, TmpUsedRegs) then
+                                begin
+                                  { Abort }
+                                  taicpu(hp1).loadreg(op_idx,p_TargetReg);
+                                  DoOptimisation := False;
+                                end;
+                            end;
+
+                          if DoOptimisation then
+                            begin
+                              taicpu(hp1).loadref(op_idx,taicpu(p).oper[0]^.ref^);
+
+                              { loadref increases the reference count, so decrement it again }
+                              if Assigned(taicpu(p).oper[0]^.ref^.symbol) then
+                                taicpu(p).oper[0]^.ref^.symbol.decrefs;
+                              if Assigned(taicpu(p).oper[0]^.ref^.relsymbol) then
+                                taicpu(p).oper[0]^.ref^.relsymbol.decrefs;
+
+                              DebugMsg(SPeepholeOptimization + 'MovOp2Op done',hp1);
+
+                              { See if we can remove the allocation of reg0 }
+                              if not RegInRef(p_TargetReg, taicpu(p).oper[0]^.ref^) then
+                                TryRemoveRegAlloc(p_TargetReg, p, hp1);
+
+                              { Update the register tracking for the registers inside the reference }
+                              if (taicpu(p).oper[0]^.ref^.base<>NR_NO) then
+                                AllocRegBetween(taicpu(p).oper[0]^.ref^.base, p, hp1, UsedRegs);
+
+                              if (taicpu(p).oper[0]^.ref^.index<>NR_NO) and
+                                (taicpu(p).oper[0]^.ref^.index<>taicpu(p).oper[0]^.ref^.base) then
+                                AllocRegBetween(taicpu(p).oper[0]^.ref^.index, p, hp1, UsedRegs);
+
+                              RemoveCurrentp(p);
+                              Result:=true;
+                              exit;
+                            end;
                         end;
-                      end
-                    else
-                      NewSize := S_NO;
-                  S_W:
-                    if (taicpu(hp1).oper[0]^.val = $ffff) then
-                      begin
-                        { Convert:
-                            movw x, %regw
-                            andl ffffh, %regd
-                          To:
-                            movzwl x, %regd
+                    end;
 
-                          (Identical registers, just different sizes)
-                        }
-                        RegName1 := debug_regname(taicpu(p).oper[1]^.reg); { 16-bit register name }
-                        RegName2 := debug_regname(taicpu(hp1).oper[1]^.reg); { 32-bit register name }
+                  { Depending on the DeepMOVOpt above, it may turn out that hp1 completely
+                    overwrites the original destination register.  e.g.
 
-                        case taicpu(hp1).opsize of
-                          S_L: NewSize := S_WL;
+                    movl   ###,%reg2d
+                    movslq ###,%reg2q (### doesn't have to be the same as the first one)
+
+                    In this case, we can remove the MOV (Go to "Mov2Nop 5" below)
+                  }
+                  if MatchInstruction(hp1, [A_LEA, A_MOV, A_MOVSX, A_MOVZX{$ifdef x86_64}, A_MOVSXD{$endif x86_64}], []) and
+                    (taicpu(hp1).oper[1]^.typ = top_reg) and
+                    Reg1WriteOverwritesReg2Entirely(taicpu(hp1).oper[1]^.reg, taicpu(p).oper[1]^.reg) then
+                    begin
+                      if RegInOp(taicpu(p).oper[1]^.reg, taicpu(hp1).oper[0]^) then
+                        begin
+                          if (taicpu(hp1).oper[0]^.typ = top_reg) then
+                            case taicpu(p).oper[0]^.typ of
+                              top_const:
+                                { We have something like:
+
+                                  movb   $x,   %regb
+                                  movzbl %regb,%regd
+
+                                  Change to:
+
+                                  movl   $x,   %regd
+                                }
+                                begin
+                                  case taicpu(hp1).opsize of
+                                    S_BW:
+                                      begin
+                                        convert_mov_value(A_MOVSX, $FF);
+                                        setsubreg(taicpu(p).oper[1]^.reg, R_SUBW);
+                                        taicpu(p).opsize := S_W;
+                                      end;
+                                    S_BL:
+                                      begin
+                                        convert_mov_value(A_MOVSX, $FF);
+                                        setsubreg(taicpu(p).oper[1]^.reg, R_SUBD);
+                                        taicpu(p).opsize := S_L;
+                                      end;
+                                    S_WL:
+                                      begin
+                                        convert_mov_value(A_MOVSX, $FFFF);
+                                        setsubreg(taicpu(p).oper[1]^.reg, R_SUBD);
+                                        taicpu(p).opsize := S_L;
+                                      end;
 {$ifdef x86_64}
-                          S_Q: NewSize := S_WQ;
+                                    S_BQ:
+                                      begin
+                                        convert_mov_value(A_MOVSX, $FF);
+                                        setsubreg(taicpu(p).oper[1]^.reg, R_SUBQ);
+                                        taicpu(p).opsize := S_Q;
+                                      end;
+                                    S_WQ:
+                                      begin
+                                        convert_mov_value(A_MOVSX, $FFFF);
+                                        setsubreg(taicpu(p).oper[1]^.reg, R_SUBQ);
+                                        taicpu(p).opsize := S_Q;
+                                      end;
+                                    S_LQ:
+                                      begin
+                                        convert_mov_value(A_MOVSXD, $FFFFFFFF);  { Note it's MOVSXD, not MOVSX }
+                                        setsubreg(taicpu(p).oper[1]^.reg, R_SUBQ);
+                                        taicpu(p).opsize := S_Q;
+                                      end;
 {$endif x86_64}
-                          else
-                            InternalError(2018011511);
+                                    else
+                                      { If hp1 was a MOV instruction, it should have been
+                                        optimised already }
+                                      InternalError(2020021001);
+                                  end;
+                                  DebugMsg(SPeepholeOptimization + 'MovMovXX2MovXX 2 done',p);
+                                  RemoveInstruction(hp1);
+                                  Result := True;
+                                  Exit;
+                                end;
+                              top_ref:
+                                begin
+                                  { We have something like:
+
+                                    movb   mem,  %regb
+                                    movzbl %regb,%regd
+
+                                    Change to:
+
+                                    movzbl mem,  %regd
+                                  }
+                                  if (taicpu(p).oper[0]^.ref^.refaddr<>addr_full) and (IsMOVZXAcceptable or (taicpu(hp1).opcode<>A_MOVZX)) then
+                                    begin
+                                      DebugMsg(SPeepholeOptimization + 'MovMovXX2MovXX 1 done',p);
+
+                                      taicpu(p).opcode := taicpu(hp1).opcode;
+                                      taicpu(p).opsize := taicpu(hp1).opsize;
+                                      taicpu(p).oper[1]^.reg := taicpu(hp1).oper[1]^.reg;
+
+                                      RemoveInstruction(hp1);
+                                      Result := True;
+                                      Exit;
+                                    end;
+                                end;
+                              else
+                                if (taicpu(hp1).opcode <> A_MOV) and (taicpu(hp1).opcode <> A_LEA) then
+                                  { Just to make a saving, since there are no more optimisations with MOVZX and MOVSX/D }
+                                  Exit;
+                            end;
+                        end
+                     { The RegInOp check makes sure that movl r/m,%reg1l; movzbl (%reg1l),%reg1l"
+                       and "movl r/m,%reg1; leal $1(%reg1,%reg2),%reg1" etc. are not incorrectly
+                       optimised }
+                      else
+                        begin
+                          DebugMsg(SPeepholeOptimization + 'Mov2Nop 5 done',p);
+                          RemoveCurrentP(p);
+                          Result := True;
+                          Exit;
                         end;
-                      end
-                    else
-                      NewSize := S_NO;
-                  else
-                    NewSize := S_NO;
+                    end;
+
+                  if (taicpu(hp1).opcode = A_MOV) and
+                    (
+                      MatchOperand(taicpu(p).oper[1]^,taicpu(hp1).oper[0]^)
+{$ifdef x86_64}
+                      or (
+                        { Permit zero extension from 32- to 64-bit when writing
+                          a constant (it will be checked to see if it fits into
+                          a signed 32-bit integer) }
+                        (taicpu(p).opsize=S_L) and (taicpu(hp1).opsize=S_Q) and
+                        (
+                          { Valid situations... writing an unsigned 32-bit
+                            immediate, or the destination is a 64-bit register }
+                          (taicpu(p).oper[0]^.typ = top_const) or
+                          (taicpu(hp1).oper[1]^.typ = top_reg)
+                        ) and
+                        (taicpu(hp1).oper[0]^.typ = top_reg) and
+                        SuperRegistersEqual(p_TargetReg, taicpu(hp1).oper[0]^.reg)
+                      )
+{$endif x86_64}
+                    ) then
+                    begin
+                      { Remember that p_TargetReg contains taicpu(p).oper[1]^.reg }
+                      TransferUsedRegs(TmpUsedRegs);
+                      UpdateUsedRegsBetween(TmpUsedRegs, tai(p.Next), hp1);
+                      { we have
+                          mov x, %treg
+                          mov %treg, y
+                      }
+                      if not(RegInOp(p_TargetReg, taicpu(hp1).oper[1]^)) then
+                        if not(RegUsedAfterInstruction(p_TargetReg, hp1, TmpUsedRegs)) then
+                        begin
+                          { we've got
+
+                            mov x, %treg
+                            mov %treg, y
+
+                            with %treg is not used after }
+                          case taicpu(p).oper[0]^.typ Of
+                            { top_reg is covered by DeepMOVOpt }
+                            top_const:
+                              begin
+                                { change
+                                    mov const, %treg
+                                    mov %treg, y
+
+                                    to
+
+                                    mov const, y
+                                }
+{$ifdef x86_64}
+                                if (taicpu(hp1).oper[1]^.typ=top_reg) or
+                                  (
+                                    { For 32-to-64-bit zero-extension, the immediate
+                                      must be between 0 and 2^31 - 1}
+                                    (taicpu(p).opsize=S_L) and (taicpu(hp1).opsize=S_Q) and
+                                    ((taicpu(p).oper[0]^.val>=0) and (taicpu(p).oper[0]^.val<=high(longint)))
+                                  ) or
+                                  (
+                                    not ((taicpu(p).opsize=S_L) and (taicpu(hp1).opsize=S_Q)) and
+                                    (
+                                      (taicpu(p).oper[0]^.val>=low(longint)) and (taicpu(p).oper[0]^.val<=high(longint))
+                                    )
+                                  ) then
+{$endif x86_64}
+                                  begin
+                                    taicpu(hp1).loadconst(0, taicpu(p).oper[0]^.val);
+                                    DebugMsg(SPeepholeOptimization + 'MovMov2Mov 5 done', hp1);
+                                    RemoveCurrentP(p);
+                                    Result := True;
+                                    Exit;
+                                  end;
+                              end;
+                            top_ref:
+                              case taicpu(hp1).oper[1]^.typ of
+                                top_reg:
+                                  { change
+                                       mov mem, %treg
+                                       mov %treg, %reg
+
+                                       to
+
+                                       mov mem, %reg"
+                                  }
+                                  if not RegUsedBetween(taicpu(hp1).oper[1]^.reg, p, hp1) then
+                                    begin
+{$ifdef x86_64}
+                                      { If zero extending from 32-bit to 64-bit,
+                                        we have to make sure the replaced
+                                        register is the right size }
+                                      taicpu(p).loadreg(1, newreg(R_INTREGISTER,getsupreg(taicpu(hp1).oper[1]^.reg),getsubreg(p_TargetReg)));
+{$else}
+                                      taicpu(p).loadreg(1, taicpu(hp1).oper[1]^.reg);
+{$endif x86_64}
+                                      DebugMsg(SPeepholeOptimization + 'MovMov2Mov 3a done', p);
+                                      AllocRegBetween(taicpu(hp1).oper[1]^.reg, p, hp1, UsedRegs);
+                                      RemoveInstruction(hp1);
+                                      Result := True;
+                                      Exit;
+                                    end
+                                  else if
+                                    { Make sure that if a reference is used, its
+                                      registers are not modified in between }
+                                    not RefModifiedBetween(taicpu(p).oper[0]^.ref^, topsize2memsize[taicpu(p).opsize] shr 3, p, hp1) then
+                                    begin
+                                      if (taicpu(p).oper[0]^.ref^.base <> NR_NO){$ifdef x86_64} and (taicpu(p).oper[0]^.ref^.base <> NR_RIP){$endif x86_64} then
+                                        AllocRegBetween(taicpu(p).oper[0]^.ref^.base, p, hp1, UsedRegs);
+                                      if (taicpu(p).oper[0]^.ref^.index <> NR_NO) and (taicpu(p).oper[0]^.ref^.index <> taicpu(p).oper[0]^.ref^.base) then
+                                        AllocRegBetween(taicpu(p).oper[0]^.ref^.index, p, hp1, UsedRegs);
+
+                                      taicpu(hp1).loadref(0, taicpu(p).oper[0]^.ref^);
+
+                                      if Assigned(taicpu(p).oper[0]^.ref^.symbol) then
+                                        taicpu(p).oper[0]^.ref^.symbol.decrefs;
+                                      if Assigned(taicpu(p).oper[0]^.ref^.relsymbol) then
+                                        taicpu(p).oper[0]^.ref^.relsymbol.decrefs;
+
+                                      DebugMsg(SPeepholeOptimization + 'MovMov2Mov 3 done', hp1);
+                                      RemoveCurrentP(p);
+                                      Result := True;
+                                      Exit;
+                                    end;
+                                top_ref:
+                                  if not RegInRef(p_TargetReg, taicpu(p).oper[0]^.ref^) then
+                                    begin
+{$ifdef x86_64}
+                                      { Look for the following to simplify:
+
+                                          mov x(mem1), %reg
+                                          mov %reg, y(mem2)
+                                          mov x+8(mem1), %reg
+                                          mov %reg, y+8(mem2)
+
+                                        Change to:
+                                          movdqu x(mem1), %xmmreg
+                                          movdqu %xmmreg, y(mem2)
+
+                                        ...but only as long as the memory blocks don't overlap
+                                      }
+                                      SourceRef := taicpu(p).oper[0]^.ref^;
+                                      TargetRef := taicpu(hp1).oper[1]^.ref^;
+                                      if (taicpu(p).opsize = S_Q) and
+                                        not RegUsedAfterInstruction(p_TargetReg, hp1, TmpUsedRegs) and
+                                        GetNextInstruction(hp1, hp2) and
+                                        MatchInstruction(hp2, A_MOV, [taicpu(p).opsize]) and
+                                        MatchOpType(taicpu(hp2), top_ref, top_reg) then
+                                        begin
+                                          { Delay calling GetNextInstruction(hp2, hp3) for as long as possible }
+
+                                          UpdateUsedRegs(TmpUsedRegs, tai(hp1.Next));
+
+                                          Inc(SourceRef.offset, 8);
+
+                                          if UseAVX then
+                                            begin
+                                              MovAligned :=  A_VMOVDQA;
+                                              MovUnaligned := A_VMOVDQU;
+                                            end
+                                          else
+                                            begin
+                                              MovAligned := A_MOVDQA;
+                                              MovUnaligned := A_MOVDQU;
+                                            end;
+
+                                          if RefsEqual(SourceRef, taicpu(hp2).oper[0]^.ref^) and
+                                            not RefsMightOverlap(taicpu(p).oper[0]^.ref^, TargetRef, 16) then
+                                            begin
+                                              UpdateUsedRegs(TmpUsedRegs, tai(hp2.Next));
+                                              Inc(TargetRef.offset, 8);
+                                              if GetNextInstruction(hp2, hp3) and
+                                                MatchInstruction(hp3, A_MOV, [taicpu(p).opsize]) and
+                                                MatchOpType(taicpu(hp3), top_reg, top_ref) and
+                                                (taicpu(hp2).oper[1]^.reg = taicpu(hp3).oper[0]^.reg) and
+                                                RefsEqual(TargetRef, taicpu(hp3).oper[1]^.ref^) and
+                                                not RegUsedAfterInstruction(taicpu(hp2).oper[1]^.reg, hp3, TmpUsedRegs) then
+                                                begin
+                                                  NewMMReg := GetMMRegisterBetween(R_SUBMMX, UsedRegs, p, hp3);
+                                                  if NewMMReg <> NR_NO then
+                                                    begin
+                                                      { Remember that the offsets are 8 ahead }
+                                                      if ((SourceRef.offset mod 16) = 8) and
+                                                        (
+                                                          { Base pointer is always aligned (stack pointer won't be if there's no stack frame) }
+                                                          (SourceRef.base = current_procinfo.framepointer) or
+                                                          ((SourceRef.alignment >= 16) and ((SourceRef.alignment mod 16) = 0))
+                                                        ) then
+                                                        taicpu(p).opcode := MovAligned
+                                                      else
+                                                        taicpu(p).opcode := MovUnaligned;
+
+                                                      taicpu(p).opsize := S_XMM;
+                                                      taicpu(p).oper[1]^.reg := NewMMReg;
+
+                                                      if ((TargetRef.offset mod 16) = 8) and
+                                                        (
+                                                          { Base pointer is always aligned (stack pointer won't be if there's no stack frame) }
+                                                          (TargetRef.base = current_procinfo.framepointer) or
+                                                          ((TargetRef.alignment >= 16) and ((TargetRef.alignment mod 16) = 0))
+                                                        ) then
+                                                        taicpu(hp1).opcode := MovAligned
+                                                      else
+                                                        taicpu(hp1).opcode := MovUnaligned;
+
+                                                      taicpu(hp1).opsize := S_XMM;
+                                                      taicpu(hp1).oper[0]^.reg := NewMMReg;
+
+                                                      DebugMsg(SPeepholeOptimization + 'Used ' + debug_regname(NewMMReg) + ' to merge a pair of memory moves (MovMovMovMov2MovdqMovdq 1)', p);
+
+                                                      RemoveInstruction(hp2);
+                                                      RemoveInstruction(hp3);
+                                                      Result := True;
+                                                      Exit;
+                                                    end;
+                                                end;
+                                            end
+                                          else
+                                            begin
+                                              { See if the next references are 8 less rather than 8 greater }
+
+                                              Dec(SourceRef.offset, 16); { -8 the other way }
+                                              if RefsEqual(SourceRef, taicpu(hp2).oper[0]^.ref^) then
+                                                begin
+                                                  UpdateUsedRegs(TmpUsedRegs, tai(hp2.Next));
+                                                  Dec(TargetRef.offset, 8); { Only 8, not 16, as it wasn't incremented unlike SourceRef }
+                                                  if not RefsMightOverlap(SourceRef, TargetRef, 16) and
+                                                    GetNextInstruction(hp2, hp3) and
+                                                    MatchInstruction(hp3, A_MOV, [taicpu(p).opsize]) and
+                                                    MatchOpType(taicpu(hp3), top_reg, top_ref) and
+                                                    (taicpu(hp2).oper[1]^.reg = taicpu(hp3).oper[0]^.reg) and
+                                                    RefsEqual(TargetRef, taicpu(hp3).oper[1]^.ref^) and
+                                                    not RegUsedAfterInstruction(taicpu(hp2).oper[1]^.reg, hp3, TmpUsedRegs) then
+                                                    begin
+                                                      NewMMReg := GetMMRegisterBetween(R_SUBMMX, UsedRegs, p, hp3);
+                                                      if NewMMReg <> NR_NO then
+                                                        begin
+                                                          { hp2 and hp3 are the starting offsets, so mod = 0 this time }
+                                                          if ((SourceRef.offset mod 16) = 0) and
+                                                            (
+                                                              { Base pointer is always aligned (stack pointer won't be if there's no stack frame) }
+                                                              (SourceRef.base = current_procinfo.framepointer) or
+                                                              ((SourceRef.alignment >= 16) and ((SourceRef.alignment mod 16) = 0))
+                                                            ) then
+                                                            taicpu(hp2).opcode := MovAligned
+                                                          else
+                                                            taicpu(hp2).opcode := MovUnaligned;
+
+                                                          taicpu(hp2).opsize := S_XMM;
+                                                          taicpu(hp2).oper[1]^.reg := NewMMReg;
+
+                                                          if ((TargetRef.offset mod 16) = 0) and
+                                                            (
+                                                              { Base pointer is always aligned (stack pointer won't be if there's no stack frame) }
+                                                              (TargetRef.base = current_procinfo.framepointer) or
+                                                              ((TargetRef.alignment >= 16) and ((TargetRef.alignment mod 16) = 0))
+                                                            ) then
+                                                            taicpu(hp3).opcode := MovAligned
+                                                          else
+                                                            taicpu(hp3).opcode := MovUnaligned;
+
+                                                          taicpu(hp3).opsize := S_XMM;
+                                                          taicpu(hp3).oper[0]^.reg := NewMMReg;
+
+                                                          DebugMsg(SPeepholeOptimization + 'Used ' + debug_regname(NewMMReg) + ' to merge a pair of memory moves (MovMovMovMov2MovdqMovdq 2)', p);
+
+                                                          RemoveInstruction(hp1);
+                                                          RemoveCurrentP(p);
+                                                          Result := True;
+                                                          Exit;
+                                                        end;
+                                                    end;
+                                                end;
+                                            end;
+                                        end;
+{$endif x86_64}
+                                    end;
+                                else
+                                  { The write target should be a reg or a ref }
+                                  InternalError(2021091601);
+                              end;
+                            else
+                              ;
+                          end;
+                        end
+                      else if (taicpu(p).oper[0]^.typ = top_const) and
+                        { %treg is used afterwards, but all eventualities other
+                          than the first MOV instruction being a constant are
+                          covered by DeepMOVOpt, so only check for that }
+                        (
+                          { For MOV operations, a size saving is only made if the register/const is byte-sized }
+                          not (cs_opt_size in current_settings.optimizerswitches) or
+                          (taicpu(hp1).opsize = S_B)
+                        ) and
+                        (
+                          (taicpu(hp1).oper[1]^.typ=top_reg) or
+                          (
+                            { For 32-to-64-bit zero-extension, the immediate
+                              must be between 0 and 2^31 - 1}
+                            (taicpu(p).opsize=S_L) and (taicpu(hp1).opsize=S_Q) and
+                            ((taicpu(p).oper[0]^.val>=0) and (taicpu(p).oper[0]^.val<=high(longint)))
+                          ) or
+                          (
+                            not ((taicpu(p).opsize=S_L) and (taicpu(hp1).opsize=S_Q)) and
+                            (
+                              (taicpu(p).oper[0]^.val>=low(longint)) and (taicpu(p).oper[0]^.val<=high(longint))
+                            )
+                          )
+                        ) then
+                        begin
+                          DebugMsg(SPeepholeOptimization + debug_operstr(taicpu(hp1).oper[0]^) + ' = $' + debug_tostr(taicpu(p).oper[0]^.val) + '; changed to minimise pipeline stall (MovMov2Mov 6b)',hp1);
+                          taicpu(hp1).loadconst(0, taicpu(p).oper[0]^.val);
+                          Include(OptsToCheck, aoc_ForceNewIteration);
+                        end;
+                    end;
+                  Break;
                 end;
+          end;
 
-                if NewSize <> S_NO then
+        if taicpu(p).oper[0]^.typ = top_reg then
+          begin
+            { oper[1] is a reference }
+
+            { Saves on a large number of dereferences }
+            p_SourceReg := taicpu(p).oper[0]^.reg;
+
+            if NotFirstIteration and (cs_opt_level3 in current_settings.optimizerswitches) then
+              GetNextInstruction_p := GetNextInstructionUsingReg(p, hp1, p_SourceReg)
+            else
+              GetNextInstruction_p := GetNextInstruction(p, hp1);
+
+            if GetNextInstruction_p and (hp1.typ = ait_instruction) then
+              begin
+
+                if taicpu(p).oper[1]^.typ = top_reg then
                   begin
-                    PreMessage := 'mov' + debug_opsize2str(taicpu(p).opsize) + ' ' + InputVal + ',' + RegName1;
+                    p_TargetReg := taicpu(p).oper[1]^.reg;
 
-                    { The actual optimization }
-                    taicpu(p).opcode := A_MOVZX;
-                    taicpu(p).changeopsize(NewSize);
-                    taicpu(p).oper[1]^ := taicpu(hp1).oper[1]^;
-
-                    { Safeguard if "and" is followed by a conditional command }
-                    TransferUsedRegs(TmpUsedRegs);
-                    UpdateUsedRegs(TmpUsedRegs,tai(p.next));
-
-                    if (RegUsedAfterInstruction(NR_DEFAULTFLAGS, hp1, TmpUsedRegs)) then
+                    { Change:
+                        movl %reg1,%reg2
+                        ...
+                        movl x(%reg1),%reg1  (If something other than %reg1 is written to, DeepMOVOpt would have caught it)
+                        ...
+                        movl x(%reg2),%regX  (%regX can be %reg2 or something else)
+                      To:
+                        movl %reg1,%reg2 (if %regX = %reg2, then remove this instruction)
+                        ...
+                        movl x(%reg1),%reg1
+                        ...
+                        movl %reg1,%regX
+                    }
+                    if MatchInstruction(hp1, A_MOV, [taicpu(p).opsize]) and
+                      (taicpu(hp1).oper[0]^.typ = top_ref) { The other operand will be a register } and
+                      (taicpu(hp1).oper[1]^.reg = p_SourceReg) and
+                      RegInRef(p_SourceReg, taicpu(hp1).oper[0]^.ref^) and
+                      not RegModifiedBetween(p_TargetReg, p, hp1) and
+                      GetNextInstructionUsingReg(hp1, hp2, p_TargetReg) and
+                      MatchInstruction(hp2, A_MOV, [taicpu(p).opsize]) and
+                      (taicpu(hp2).oper[0]^.typ = top_ref) { The other operand will be a register } and
+                      not RegModifiedBetween(p_SourceReg, hp1, hp2) then
                       begin
-                        { At this point, the "and" command is effectively equivalent to
-                          "test %reg,%reg". This will be handled separately by the
-                          Peephole Optimizer. [Kit] }
+                        SourceRef := taicpu(hp2).oper[0]^.ref^;
+                        if RegInRef(p_TargetReg, SourceRef) and
+                          { If %reg1 also appears in the second reference, then it will
+                            not refer to the same memory block as the first reference }
+                          not RegInRef(p_SourceReg, SourceRef) then
+                          begin
+                            { Check to see if the references match if %reg2 is changed to %reg1 }
+                            if SourceRef.base = p_TargetReg then
+                              SourceRef.base := p_SourceReg;
 
-                        DebugMsg(SPeepholeOptimization + PreMessage +
-                          ' -> movz' + debug_opsize2str(NewSize) + ' ' + InputVal + ',' + RegName2, p);
-                      end
-                    else
-                      begin
-                        DebugMsg(SPeepholeOptimization + PreMessage + '; and' + debug_opsize2str(taicpu(hp1).opsize) + ' $' + MaskNum + ',' + RegName2 +
-                          ' -> movz' + debug_opsize2str(NewSize) + ' ' + InputVal + ',' + RegName2, p);
+                            if SourceRef.index = p_TargetReg then
+                              SourceRef.index := p_SourceReg;
 
-                        RemoveInstruction(hp1);
+                            { RefsEqual also checks to ensure both references are non-volatile }
+                            if RefsEqual(taicpu(hp1).oper[0]^.ref^, SourceRef) then
+                              begin
+                                taicpu(hp2).loadreg(0, p_SourceReg);
+
+                                TransferUsedRegs(TmpUsedRegs);
+                                UpdateUsedRegsBetween(TmpUsedRegs, tai(p.Next), hp1);
+                                { Make sure the register is allocated between these instructions
+                                  even though it doesn't change value, since it may cause
+                                  optimisations on a later pass to behave incorrectly. (Fixes #41155) }
+                                AllocRegBetween(p_SourceReg, hp1, hp2, TmpUsedRegs);
+
+                                DebugMsg(SPeepholeOptimization + 'Optimised register duplication and memory read (MovMovMov2MovMovMov)', p);
+                                Result := True;
+                                if taicpu(hp2).oper[1]^.reg = p_TargetReg then
+                                  begin
+                                    DebugMsg(SPeepholeOptimization + 'Mov2Nop 5a done', p);
+                                    RemoveCurrentP(p);
+                                    Exit;
+                                  end
+                                else
+                                  begin
+                                    if not RegUsedAfterInstruction(p_TargetReg, hp2, TmpUsedRegs) then
+                                      begin
+                                        DebugMsg(SPeepholeOptimization + 'Mov2Nop 5b done', p);
+                                        RemoveCurrentP(p);
+                                        Exit;
+                                      end;
+                                  end;
+                                { If we reach this point, p and hp1 weren't actually modified,
+                                  so we can do a bit more work on this pass }
+                              end;
+                          end;
                       end;
-
-                    Result := True;
-                    Exit;
-
                   end;
               end;
           end;
 
-        if (taicpu(hp1).opcode = A_OR) and
-          (taicpu(p).oper[1]^.typ = top_reg) and
-          MatchOperand(taicpu(p).oper[0]^, 0) and
-          MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[1]^.reg) then
+        GetNextInstruction_p:=GetNextInstruction(p, hp1);
+
+        { All the next optimisations require a next instruction }
+        if not GetNextInstruction_p or (hp1.typ <> ait_instruction) then
+          Exit;
+
+        { Change:
+            movl/q (ref), %reg
+            movd/q %reg,  %xmm0
+            (dealloc %reg)
+          To:
+            movd/q (ref), %xmm0
+        }
+        if MatchOpType(taicpu(p),top_ref,top_reg) and
+          MatchInstruction(hp1,[A_MOVD,A_VMOVD{$ifdef x86_64},A_MOVQ,A_VMOVQ{$endif x86_64}],[]) and
+          MatchOperand(taicpu(hp1).oper[0]^,taicpu(p).oper[1]^.reg) and
+          (taicpu(hp1).oper[1]^.typ=top_reg) and
+          (GetRegType(taicpu(hp1).oper[1]^.reg)=R_MMREGISTER) then
           begin
-            {   mov 0,  %reg
-                or  ###,%reg
-              Change to (only if the flags are not used):
-                mov ###,%reg
-            }
             TransferUsedRegs(TmpUsedRegs);
             UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
-            DoOptimisation := True;
-
-            { Even if the flags are used, we might be able to do the optimisation
-              if the conditions are predictable }
-            if RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) then
+            if not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg,hp1,TmpUsedRegs) then
               begin
-                { Only perform if ### = %reg (the same register) or equal to 0,
-                  so %reg is guaranteed to still have a value of zero }
-                if MatchOperand(taicpu(hp1).oper[0]^, 0) or
-                  MatchOperand(taicpu(hp1).oper[0]^, taicpu(hp1).oper[1]^.reg) then
-                  begin
-                    hp2 := hp1;
-                    UpdateUsedRegs(TmpUsedRegs, tai(hp1.Next));
-                    while RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) and
-                      GetNextInstruction(hp2, hp3) do
-                      begin
-                        { Don't continue modifying if the flags state is getting changed }
-                        if RegModifiedByInstruction(NR_DEFAULTFLAGS, hp3) then
-                          Break;
+                taicpu(hp1).loadref(0,taicpu(p).oper[0]^.ref^);
 
-                        UpdateUsedRegs(TmpUsedRegs, tai(hp3.Next));
-                        if MatchInstruction(hp3, A_Jcc, A_SETcc, A_CMOVcc, []) then
-                          begin
+                { loadref increases the reference count, so decrement it again }
+                if Assigned(taicpu(p).oper[0]^.ref^.symbol) then
+                  taicpu(p).oper[0]^.ref^.symbol.decrefs;
+                if Assigned(taicpu(p).oper[0]^.ref^.relsymbol) then
+                  taicpu(p).oper[0]^.ref^.relsymbol.decrefs;
 
-                            if condition_in(C_E, taicpu(hp3).condition) or (taicpu(hp3).condition in [C_NC, C_NS, C_NO]) then
-                              begin
-                                { Condition is always true }
-                                case taicpu(hp3).opcode of
-                                  A_Jcc:
-                                    begin
-                                      { Check for jump shortcuts before we destroy the condition }
-                                      hp4 := hp3;
-                                      DoJumpOptimizations(hp3, TempBool);
-                                      { Make sure hp3 hasn't changed }
-                                      if (hp4 = hp3) then
-                                        begin
-                                          DebugMsg(SPeepholeOptimization + 'Condition is always true (jump made unconditional)', hp3);
-                                          MakeUnconditional(taicpu(hp3));
-                                        end;
-                                      Result := True;
-                                    end;
-                                  A_CMOVcc:
-                                    begin
-                                      DebugMsg(SPeepholeOptimization + 'Condition is always true (CMOVcc -> MOV)', hp3);
-                                      taicpu(hp3).opcode := A_MOV;
-                                      taicpu(hp3).condition := C_None;
-                                      Result := True;
-                                    end;
-                                  A_SETcc:
-                                    begin
-                                      DebugMsg(SPeepholeOptimization + 'Condition is always true (changed to MOV 1)', hp3);
-                                      { Convert "set(c) %reg" instruction to "movb 1,%reg" }
-                                      taicpu(hp3).opcode := A_MOV;
-                                      taicpu(hp3).ops := 2;
-                                      taicpu(hp3).condition := C_None;
-                                      taicpu(hp3).opsize := S_B;
-                                      taicpu(hp3).loadreg(1,taicpu(hp3).oper[0]^.reg);
-                                      taicpu(hp3).loadconst(0, 1);
-                                      Result := True;
-                                    end;
-                                  else
-                                    InternalError(2021090701);
-                                end;
-                              end
-                            else if (taicpu(hp3).condition in [C_A, C_B, C_C, C_G, C_L, C_NE, C_NZ, C_O, C_S]) then
-                              begin
-                                { Condition is always false }
-                                case taicpu(hp3).opcode of
-                                  A_Jcc:
-                                    begin
-                                      DebugMsg(SPeepholeOptimization + 'Condition is always false (jump removed)', hp3);
-                                      TAsmLabel(taicpu(hp3).oper[0]^.ref^.symbol).decrefs;
-                                      RemoveInstruction(hp3);
-                                      Result := True;
-                                      { Since hp3 was deleted, hp2 must not be updated }
-                                      Continue;
-                                    end;
-                                  A_CMOVcc:
-                                    begin
-                                      DebugMsg(SPeepholeOptimization + 'Condition is always false (conditional load removed)', hp3);
-                                      RemoveInstruction(hp3);
-                                      Result := True;
-                                      { Since hp3 was deleted, hp2 must not be updated }
-                                      Continue;
-                                    end;
-                                  A_SETcc:
-                                    begin
-                                      DebugMsg(SPeepholeOptimization + 'Condition is always false (changed to MOV 0)', hp3);
-                                      { Convert "set(c) %reg" instruction to "movb 0,%reg" }
-                                      taicpu(hp3).opcode := A_MOV;
-                                      taicpu(hp3).ops := 2;
-                                      taicpu(hp3).condition := C_None;
-                                      taicpu(hp3).opsize := S_B;
-                                      taicpu(hp3).loadreg(1,taicpu(hp3).oper[0]^.reg);
-                                      taicpu(hp3).loadconst(0, 0);
-                                      Result := True;
-                                    end;
-                                  else
-                                    InternalError(2021090702);
-                                end;
-                              end
-                            else
-                              { Uncertain what to do - don't optimise (although optimise other conditional statements if present) }
-                              DoOptimisation := False;
-                          end;
-
-                        hp2 := hp3;
-                      end;
-
-                    { Flags are still in use - don't optimise }
-                    if DoOptimisation and RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) then
-                      DoOptimisation := False;
-
-                  end
-                else
-                  DoOptimisation := False;
-              end;
-
-            if DoOptimisation then
-              begin
-{$ifdef x86_64}
-                { OR only supports 32-bit sign-extended constants for 64-bit
-                  instructions, so compensate for this if the constant is
-                  encoded as a value greater than or equal to 2^31 }
-                if (taicpu(hp1).opsize = S_Q) and
-                  (taicpu(hp1).oper[0]^.typ = top_const) and
-                  (taicpu(hp1).oper[0]^.val >= $80000000) then
-                  taicpu(hp1).oper[0]^.val := taicpu(hp1).oper[0]^.val or $FFFFFFFF00000000;
-{$endif x86_64}
-
-                DebugMsg(SPeepholeOptimization + 'MOV 0 / OR -> MOV', p);
-                taicpu(hp1).opcode := A_MOV;
-                RemoveCurrentP(p, hp1);
-                Result := True;
+                DebugMsg(SPeepholeOptimization+'Merged MOV and (V)MOVD/(V)MOVQ to eliminate intermediate register (MovMovD/Q2MovD/Q)',p);
+                RemoveCurrentP(p,hp1);
+                Result:=True;
                 Exit;
               end;
           end;
@@ -3856,244 +4879,6 @@ unit aoptx86;
                 Exit;
               end;
 
-            if (taicpu(p).oper[1]^.typ = top_reg) and
-              MatchOperand(taicpu(p).oper[1]^,taicpu(hp1).oper[0]^) then
-              begin
-                { Remember that p_TargetReg contains taicpu(p).oper[1]^.reg }
-                TransferUsedRegs(TmpUsedRegs);
-                UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
-                { we have
-                    mov x, %treg
-                    mov %treg, y
-                }
-                if not(RegInOp(p_TargetReg, taicpu(hp1).oper[1]^)) then
-                  if not(RegUsedAfterInstruction(p_TargetReg, hp1, TmpUsedRegs)) then
-                    { we've got
-
-                      mov x, %treg
-                      mov %treg, y
-
-                      with %treg is not used after }
-                    case taicpu(p).oper[0]^.typ Of
-                      { top_reg is covered by DeepMOVOpt }
-                      top_const:
-                        begin
-                          { change
-                              mov const, %treg
-                              mov %treg, y
-
-                              to
-
-                              mov const, y
-                          }
-                          if (taicpu(hp1).oper[1]^.typ=top_reg) or
-                            ((taicpu(p).oper[0]^.val>=low(longint)) and (taicpu(p).oper[0]^.val<=high(longint))) then
-                            begin
-                              if taicpu(hp1).oper[1]^.typ=top_reg then
-                                AllocRegBetween(taicpu(hp1).oper[1]^.reg,p,hp1,usedregs);
-                              taicpu(p).loadOper(1,taicpu(hp1).oper[1]^);
-                              DebugMsg(SPeepholeOptimization + 'MovMov2Mov 5 done',p);
-                              RemoveInstruction(hp1);
-                              Result:=true;
-                              Exit;
-                            end;
-                        end;
-                      top_ref:
-                        case taicpu(hp1).oper[1]^.typ of
-                          top_reg:
-                            begin
-                              { change
-                                   mov mem, %treg
-                                   mov %treg, %reg
-
-                                   to
-
-                                   mov mem, %reg"
-                              }
-                              AllocRegBetween(taicpu(hp1).oper[1]^.reg,p,hp1,usedregs);
-                              taicpu(p).loadreg(1, taicpu(hp1).oper[1]^.reg);
-                              DebugMsg(SPeepholeOptimization + 'MovMov2Mov 3 done',p);
-                              RemoveInstruction(hp1);
-                              Result:=true;
-                              Exit;
-                            end;
-                          top_ref:
-                            begin
-{$ifdef x86_64}
-                              { Look for the following to simplify:
-
-                                  mov x(mem1), %reg
-                                  mov %reg, y(mem2)
-                                  mov x+8(mem1), %reg
-                                  mov %reg, y+8(mem2)
-
-                                Change to:
-                                  movdqu x(mem1), %xmmreg
-                                  movdqu %xmmreg, y(mem2)
-
-                                ...but only as long as the memory blocks don't overlap
-                              }
-                              SourceRef := taicpu(p).oper[0]^.ref^;
-                              TargetRef := taicpu(hp1).oper[1]^.ref^;
-                              if (taicpu(p).opsize = S_Q) and
-                                GetNextInstruction(hp1, hp2) and
-                                MatchInstruction(hp2, A_MOV, [taicpu(p).opsize]) and
-                                MatchOpType(taicpu(hp2), top_ref, top_reg) then
-                                begin
-                                  { Delay calling GetNextInstruction(hp2, hp3) for as long as possible }
-
-                                  UpdateUsedRegs(TmpUsedRegs, tai(hp1.Next));
-
-                                  Inc(SourceRef.offset, 8);
-
-                                  if UseAVX then
-                                    begin
-                                      MovAligned :=  A_VMOVDQA;
-                                      MovUnaligned := A_VMOVDQU;
-                                    end
-                                  else
-                                    begin
-                                      MovAligned := A_MOVDQA;
-                                      MovUnaligned := A_MOVDQU;
-                                    end;
-
-                                  if RefsEqual(SourceRef, taicpu(hp2).oper[0]^.ref^) and
-                                    not RefsMightOverlap(taicpu(p).oper[0]^.ref^, TargetRef, 16) then
-                                    begin
-                                      UpdateUsedRegs(TmpUsedRegs, tai(hp2.Next));
-                                      Inc(TargetRef.offset, 8);
-                                      if GetNextInstruction(hp2, hp3) and
-                                        MatchInstruction(hp3, A_MOV, [taicpu(p).opsize]) and
-                                        MatchOpType(taicpu(hp3), top_reg, top_ref) and
-                                        (taicpu(hp2).oper[1]^.reg = taicpu(hp3).oper[0]^.reg) and
-                                        RefsEqual(TargetRef, taicpu(hp3).oper[1]^.ref^) and
-                                        not RegUsedAfterInstruction(taicpu(hp2).oper[1]^.reg, hp3, TmpUsedRegs) then
-                                        begin
-                                          NewMMReg := GetMMRegisterBetween(R_SUBMMX, UsedRegs, p, hp3);
-                                          if NewMMReg <> NR_NO then
-                                            begin
-                                              { Remember that the offsets are 8 ahead }
-                                              if ((SourceRef.offset mod 16) = 8) and
-                                                (
-                                                  { Base pointer is always aligned (stack pointer won't be if there's no stack frame) }
-                                                  (SourceRef.base = current_procinfo.framepointer) or
-                                                  ((SourceRef.alignment >= 16) and ((SourceRef.alignment mod 16) = 0))
-                                                ) then
-                                                taicpu(p).opcode := MovAligned
-                                              else
-                                                taicpu(p).opcode := MovUnaligned;
-
-                                              taicpu(p).opsize := S_XMM;
-                                              taicpu(p).oper[1]^.reg := NewMMReg;
-
-                                              if ((TargetRef.offset mod 16) = 8) and
-                                                (
-                                                  { Base pointer is always aligned (stack pointer won't be if there's no stack frame) }
-                                                  (TargetRef.base = current_procinfo.framepointer) or
-                                                  ((TargetRef.alignment >= 16) and ((TargetRef.alignment mod 16) = 0))
-                                                ) then
-                                                taicpu(hp1).opcode := MovAligned
-                                              else
-                                                taicpu(hp1).opcode := MovUnaligned;
-
-                                              taicpu(hp1).opsize := S_XMM;
-                                              taicpu(hp1).oper[0]^.reg := NewMMReg;
-
-                                              DebugMsg(SPeepholeOptimization + 'Used ' + debug_regname(NewMMReg) + ' to merge a pair of memory moves (MovMovMovMov2MovdqMovdq 1)', p);
-
-                                              RemoveInstruction(hp2);
-                                              RemoveInstruction(hp3);
-                                              Result := True;
-                                              Exit;
-                                            end;
-                                        end;
-                                    end
-                                  else
-                                    begin
-                                      { See if the next references are 8 less rather than 8 greater }
-
-                                      Dec(SourceRef.offset, 16); { -8 the other way }
-                                      if RefsEqual(SourceRef, taicpu(hp2).oper[0]^.ref^) then
-                                        begin
-                                          UpdateUsedRegs(TmpUsedRegs, tai(hp2.Next));
-                                          Dec(TargetRef.offset, 8); { Only 8, not 16, as it wasn't incremented unlike SourceRef }
-                                          if not RefsMightOverlap(SourceRef, TargetRef, 16) and
-                                            GetNextInstruction(hp2, hp3) and
-                                            MatchInstruction(hp3, A_MOV, [taicpu(p).opsize]) and
-                                            MatchOpType(taicpu(hp3), top_reg, top_ref) and
-                                            (taicpu(hp2).oper[1]^.reg = taicpu(hp3).oper[0]^.reg) and
-                                            RefsEqual(TargetRef, taicpu(hp3).oper[1]^.ref^) and
-                                            not RegUsedAfterInstruction(taicpu(hp2).oper[1]^.reg, hp3, TmpUsedRegs) then
-                                            begin
-                                              NewMMReg := GetMMRegisterBetween(R_SUBMMX, UsedRegs, p, hp3);
-                                              if NewMMReg <> NR_NO then
-                                                begin
-                                                  { hp2 and hp3 are the starting offsets, so mod = 0 this time }
-                                                  if ((SourceRef.offset mod 16) = 0) and
-                                                    (
-                                                      { Base pointer is always aligned (stack pointer won't be if there's no stack frame) }
-                                                      (SourceRef.base = current_procinfo.framepointer) or
-                                                      ((SourceRef.alignment >= 16) and ((SourceRef.alignment mod 16) = 0))
-                                                    ) then
-                                                    taicpu(hp2).opcode := MovAligned
-                                                  else
-                                                    taicpu(hp2).opcode := MovUnaligned;
-
-                                                  taicpu(hp2).opsize := S_XMM;
-                                                  taicpu(hp2).oper[1]^.reg := NewMMReg;
-
-                                                  if ((TargetRef.offset mod 16) = 0) and
-                                                    (
-                                                      { Base pointer is always aligned (stack pointer won't be if there's no stack frame) }
-                                                      (TargetRef.base = current_procinfo.framepointer) or
-                                                      ((TargetRef.alignment >= 16) and ((TargetRef.alignment mod 16) = 0))
-                                                    ) then
-                                                    taicpu(hp3).opcode := MovAligned
-                                                  else
-                                                    taicpu(hp3).opcode := MovUnaligned;
-
-                                                  taicpu(hp3).opsize := S_XMM;
-                                                  taicpu(hp3).oper[0]^.reg := NewMMReg;
-
-                                                  DebugMsg(SPeepholeOptimization + 'Used ' + debug_regname(NewMMReg) + ' to merge a pair of memory moves (MovMovMovMov2MovdqMovdq 2)', p);
-
-                                                  RemoveInstruction(hp1);
-                                                  RemoveCurrentP(p, hp2);
-                                                  Result := True;
-                                                  Exit;
-                                                end;
-                                            end;
-                                        end;
-                                    end;
-                                end;
-{$endif x86_64}
-                            end;
-                          else
-                            { The write target should be a reg or a ref }
-                            InternalError(2021091601);
-                        end;
-                      else
-                        ;
-                    end
-                  else
-                    { %treg is used afterwards, but all eventualities
-                      other than the first MOV instruction being a constant
-                      are covered by DeepMOVOpt, so only check for that }
-                    if (taicpu(p).oper[0]^.typ = top_const) and
-                      (
-                        { For MOV operations, a size saving is only made if the register/const is byte-sized }
-                        not (cs_opt_size in current_settings.optimizerswitches) or
-                        (taicpu(hp1).opsize = S_B)
-                      ) and
-                      (
-                        (taicpu(hp1).oper[1]^.typ = top_reg) or
-                        ((taicpu(p).oper[0]^.val >= low(longint)) and (taicpu(p).oper[0]^.val <= high(longint)))
-                      ) then
-                      begin
-                        DebugMsg(SPeepholeOptimization + debug_operstr(taicpu(hp1).oper[0]^) + ' = $' + debug_tostr(taicpu(p).oper[0]^.val) + '; changed to minimise pipeline stall (MovMov2Mov 6b)',hp1);
-                        taicpu(hp1).loadconst(0, taicpu(p).oper[0]^.val);
-                      end;
-              end;
             if (taicpu(hp1).oper[0]^.typ = taicpu(p).oper[1]^.typ) and
                (taicpu(hp1).oper[1]^.typ = taicpu(p).oper[0]^.typ) then
                 {  mov reg1, mem1     or     mov mem1, reg1
@@ -4108,11 +4893,49 @@ unit aoptx86;
                         mov reg1, mem1/reg2
                         mov mem1/reg2, reg1 }
                       begin
-                        if taicpu(p).oper[0]^.typ=top_reg then
-                          AllocRegBetween(taicpu(p).oper[0]^.reg,p,hp1,usedregs);
-                        DebugMsg(SPeepholeOptimization + 'MovMov2Mov 1',p);
-                        RemoveInstruction(hp1);
-                        Result:=true;
+{$ifdef x86_64}
+                        { a 32-bit mov to a register clears the upper 32 bits
+                          of the 64-bit register, so the second mov is only
+                          redundant if they are zero already; otherwise
+                          replace it by andl reg1,reg1 which is cheaper than
+                          a load and is removed later by And2Nop if it turns
+                          out to be unnecessary }
+                        if (taicpu(p).opsize=S_L) and
+                          (taicpu(hp1).oper[1]^.typ=top_reg) and
+                          not(UpperRegBitsZeroBefore(p,taicpu(hp1).oper[1]^.reg)) then
+                          begin
+                            TransferUsedRegs(TmpUsedRegs);
+                            UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
+                            if RegUsedAfterInstruction(NR_DEFAULTFLAGS,hp1,TmpUsedRegs) then
+                              Exit;
+                            if taicpu(p).oper[0]^.typ=top_reg then
+                              AllocRegBetween(taicpu(p).oper[0]^.reg,p,hp1,usedregs);
+                            DebugMsg(SPeepholeOptimization + 'MovMov2MovAnd (upper 32 bits must be cleared)',p);
+                            taicpu(hp1).opcode:=A_AND;
+                            taicpu(hp1).loadreg(0,taicpu(hp1).oper[1]^.reg);
+                            Result:=true;
+                          end
+                        else
+{$endif x86_64}
+                          begin
+                            if taicpu(p).oper[0]^.typ=top_reg then
+                              AllocRegBetween(taicpu(p).oper[0]^.reg,p,hp1,usedregs);
+                            DebugMsg(SPeepholeOptimization + 'MovMov2Mov 1',p);
+                            RemoveInstruction(hp1);
+                            Result:=true;
+                          end;
+
+                        if (taicpu(p).oper[1]^.typ = top_reg) then
+                          begin
+                            TransferUsedRegs(TmpUsedRegs);
+                            if not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, p, TmpUsedRegs) then
+                              begin
+                                { reg2 is no longer in use }
+                                DebugMsg(SPeepholeOptimization + 'Mov2Nop 6 done',p);
+                                RemoveCurrentP(p);
+                              end;
+                          end;
+
                         exit;
                       end
                     else
@@ -4260,134 +5083,7 @@ unit aoptx86;
               end;
 
               { mov x,reg1; mov y,reg1 -> mov y,reg1 is handled by the Mov2Nop 5 optimisation }
-
-            { Change:
-                movl %reg1,%reg2
-                movl x(%reg1),%reg1  (If something other than %reg1 is written to, DeepMOVOpt would have caught it)
-                movl x(%reg2),%regX  (%regX can be %reg2 or something else)
-              To:
-                movl %reg1,%reg2 (if %regX = %reg2, then remove this instruction)
-                movl x(%reg1),%reg1
-                movl %reg1,%regX
-            }
-            if MatchOpType(taicpu(p), top_reg, top_reg) then
-              begin
-                p_SourceReg := taicpu(p).oper[0]^.reg;
-                { Remember that p_TargetReg contains taicpu(p).oper[1]^.reg }
-
-                if (taicpu(hp1).oper[0]^.typ = top_ref) { The other operand will be a register } and
-                  (taicpu(hp1).oper[1]^.reg = p_SourceReg) and
-                  RegInRef(p_SourceReg, taicpu(hp1).oper[0]^.ref^) and
-                  GetNextInstruction(hp1, hp2) and
-                  MatchInstruction(hp2, A_MOV, [taicpu(p).opsize]) and
-                  (taicpu(hp2).oper[0]^.typ = top_ref) { The other operand will be a register } then
-                  begin
-                    SourceRef := taicpu(hp2).oper[0]^.ref^;
-                    if RegInRef(p_TargetReg, SourceRef) and
-                      { If %reg1 also appears in the second reference, then it will
-                        not refer to the same memory block as the first reference }
-                      not RegInRef(p_SourceReg, SourceRef) then
-                      begin
-                        { Check to see if the references match if %reg2 is changed to %reg1 }
-                        if SourceRef.base = p_TargetReg then
-                          SourceRef.base := p_SourceReg;
-
-                        if SourceRef.index = p_TargetReg then
-                          SourceRef.index := p_SourceReg;
-
-                        { RefsEqual also checks to ensure both references are non-volatile }
-                        if RefsEqual(taicpu(hp1).oper[0]^.ref^, SourceRef) then
-                          begin
-                            taicpu(hp2).loadreg(0, p_SourceReg);
-
-                            DebugMsg(SPeepholeOptimization + 'Optimised register duplication and memory read (MovMovMov2MovMovMov)', p);
-                            Result := True;
-                            if taicpu(hp2).oper[1]^.reg = p_TargetReg then
-                              begin
-                                DebugMsg(SPeepholeOptimization + 'Mov2Nop 5a done', p);
-                                RemoveCurrentP(p, hp1);
-                                Exit;
-                              end
-                            else
-                              begin
-                                { Check to see if %reg2 is no longer in use }
-                                TransferUsedRegs(TmpUsedRegs);
-                                UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
-                                UpdateUsedRegs(TmpUsedRegs, tai(hp1.Next));
-
-                                if not RegUsedAfterInstruction(p_TargetReg, hp2, TmpUsedRegs) then
-                                  begin
-                                    DebugMsg(SPeepholeOptimization + 'Mov2Nop 5b done', p);
-                                    RemoveCurrentP(p, hp1);
-                                    Exit;
-                                  end;
-                              end;
-                            { If we reach this point, p and hp1 weren't actually modified,
-                              so we can do a bit more work on this pass }
-                          end;
-                      end;
-                  end;
-              end;
           end;
-
-{$ifdef x86_64}
-        { Change:
-            movl %reg1l,%reg2l
-            movq %reg2q,%reg3q  (%reg1 <> %reg3)
-
-          To:
-            movl %reg1l,%reg2l
-            movl %reg1l,%reg3l  (Upper 32 bits of %reg3q will be zero)
-
-          If %reg1 = %reg3, convert to:
-            movl %reg1l,%reg2l
-            andl %reg1l,%reg1l
-        }
-        if (taicpu(p).opsize = S_L) and MatchInstruction(hp1,A_MOV,[S_Q]) and
-          MatchOpType(taicpu(p), top_reg, top_reg) and
-          MatchOpType(taicpu(hp1), top_reg, top_reg) and
-          SuperRegistersEqual(taicpu(p).oper[1]^.reg, taicpu(hp1).oper[0]^.reg) then
-          begin
-            TransferUsedRegs(TmpUsedRegs);
-            UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
-
-            taicpu(hp1).opsize := S_L;
-            taicpu(hp1).loadreg(0, taicpu(p).oper[0]^.reg);
-            setsubreg(taicpu(hp1).oper[1]^.reg, R_SUBD);
-
-            AllocRegBetween(taicpu(p).oper[0]^.reg, p, hp1, UsedRegs);
-
-            if (taicpu(p).oper[0]^.reg = taicpu(hp1).oper[1]^.reg) then
-              begin
-                { %reg1 = %reg3 }
-                DebugMsg(SPeepholeOptimization + 'Made 32-to-64-bit zero extension more efficient (MovlMovq2MovlAndl 1)', hp1);
-                taicpu(hp1).opcode := A_AND;
-              end
-            else
-              begin
-                { %reg1 <> %reg3 }
-                DebugMsg(SPeepholeOptimization + 'Made 32-to-64-bit zero extension more efficient (MovlMovq2MovlMovl 1)', hp1);
-              end;
-
-            if not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, hp1, TmpUsedRegs) then
-              begin
-                DebugMsg(SPeepholeOptimization + 'Mov2Nop 8 done', p);
-                RemoveCurrentP(p, hp1);
-                Result := True;
-                Exit;
-              end
-            else
-              begin
-                { Initial instruction wasn't actually changed }
-                Include(OptsToCheck, aoc_ForceNewIteration);
-
-                { if %reg1 = %reg3, don't do the long-distance lookahead that
-                  appears below since %reg1 has technically changed }
-                if taicpu(hp1).opcode = A_AND then
-                  Exit;
-              end;
-          end;
-{$endif x86_64}
 
         { search further than the next instruction for a mov (as long as it's not a jump) }
         if not is_calljmpuncondret(taicpu(hp1).opcode) and
@@ -4408,10 +5104,9 @@ unit aoptx86;
             TransferUsedRegs(TmpUsedRegs);
             UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
 
+            JumpTracking := nil;
             if NotFirstIteration then
-              JumpTracking := TLinkedList.Create
-            else
-              JumpTracking := nil;
+              JumpTracking := TLinkedList.Create;
 
             while GetNextInstructionUsingRegCond(hp3,hp2,p_TargetReg,JumpTracking,CrossJump) and
               { GetNextInstructionUsingRegCond only searches one instruction ahead unless -O3 is specified }
@@ -4565,6 +5260,7 @@ unit aoptx86;
                                         DebugMsg(SPeepholeOptimization + 'MovMov2Mov 7 done',p);
                                         RemoveCurrentP(p, hp1);
                                         Result:=true;
+                                        JumpTracking.Free;
                                         Exit;
                                       end;
                                   end;
@@ -4583,6 +5279,7 @@ unit aoptx86;
                             DebugMsg(SPeepholeOptimization + 'Mov2Nop 3a done',p);
                             RemoveCurrentp(p, hp1);
                             Result := True;
+                            JumpTracking.Free;
                             Exit;
                           end;
 
@@ -4593,6 +5290,7 @@ unit aoptx86;
                               begin
                                 { Same value - register hasn't changed }
                                 DebugMsg(SPeepholeOptimization + 'Mov2Nop 2 done', hp2);
+                                AllocRegBetween(p_TargetReg, p, hp2, UsedRegs);
                                 RemoveInstruction(hp2);
 
                                 Include(OptsToCheck, aoc_ForceNewIteration);
@@ -4622,7 +5320,7 @@ unit aoptx86;
                       (taicpu(p).oper[0]^.typ = top_reg) and
                       MatchOpType(taicpu(hp2), top_reg, top_reg) and
                       SuperRegistersEqual(p_TargetReg, taicpu(hp2).oper[0]^.reg) and
-                      not RegModifiedBetween(p_TargetReg, p, hp2) then
+                      not RegModifiedBetween(taicpu(p).oper[0]^.reg, p, hp2) then
                       begin
                         TempRegUsed :=
                           CrossJump { Assume the register is in use if it crossed a conditional jump } or
@@ -4652,6 +5350,7 @@ unit aoptx86;
                             DebugMsg(SPeepholeOptimization + 'Mov2Nop 8a done', p);
                             RemoveCurrentP(p, hp1);
                             Result := True;
+                            JumpTracking.Free;
                             Exit;
                           end
                         else
@@ -4777,31 +5476,119 @@ unit aoptx86;
 
           end;
 
-        if (aoc_MovAnd2Mov_3 in OptsToCheck) and
-          (taicpu(p).oper[1]^.typ = top_reg) and
-          (taicpu(p).opsize = S_L) and
+        if (taicpu(p).oper[1]^.typ = top_reg) and
+          (
+{$ifndef x86_64}
+            (
+              { See if we can catch:
+                  mov ###,%ecx (or any of the ecx family)
+                  ...
+                  shl %cl,###  (or another shift or rotate instruction)
+
+                And change to...
+                  mov ###,%cl  (using only %cl)
+                  ...
+                  shl %cl,###
+              }
+              (taicpu(p).opsize <> S_B) and
+              (getsupreg(taicpu(p).oper[1]^.reg) = RS_ECX) and
+              (
+                (taicpu(p).oper[0]^.typ <> top_reg) or
+                (getsupreg(taicpu(p).oper[0]^.reg) in [RS_EAX, RS_EBX, RS_EDX])
+              )
+            ) or
+{$endif not x86_64}
+            (
+              { Tends to be a very slow operation that is rarely successful,
+                so only enable if it's definitely not impossible }
+              (aoc_MovAnd2Mov_3 in OptsToCheck) and
+              (taicpu(p).opsize = S_L)
+            )
+          ) and
           GetNextInstructionUsingRegTrackingUse(p,hp2,taicpu(p).oper[1]^.reg) and
-          (hp2.typ = ait_instruction) and
-          (taicpu(hp2).opcode = A_AND) and
-          (MatchOpType(taicpu(hp2),top_const,top_reg) or
-           (MatchOpType(taicpu(hp2),top_reg,top_reg) and
-            MatchOperand(taicpu(hp2).oper[0]^,taicpu(hp2).oper[1]^))
-           ) then
+          (hp2.typ = ait_instruction) then
           begin
-            if SuperRegistersEqual(taicpu(p).oper[1]^.reg,taicpu(hp2).oper[1]^.reg) then
+            if (taicpu(hp2).opcode = A_AND) then
               begin
-                if ((taicpu(hp2).oper[0]^.typ=top_const) and (taicpu(hp2).oper[0]^.val = $ffffffff)) or
-                  ((taicpu(hp2).oper[0]^.typ=top_reg) and (taicpu(hp2).opsize=S_L)) then
+                if (MatchOpType(taicpu(hp2),top_const,top_reg) or
+                   (MatchOpType(taicpu(hp2),top_reg,top_reg) and
+                    MatchOperand(taicpu(hp2).oper[0]^,taicpu(hp2).oper[1]^))
+                   ) then
                   begin
-                    { Optimize out:
-                        mov x, %reg
-                        and ffffffffh, %reg
-                    }
-                    DebugMsg(SPeepholeOptimization + 'MovAnd2Mov 3 done',p);
-                    RemoveInstruction(hp2);
-                    Result:=true;
-                    exit;
+                    if SuperRegistersEqual(taicpu(p).oper[1]^.reg,taicpu(hp2).oper[1]^.reg) then
+                      begin
+                        if ((taicpu(hp2).oper[0]^.typ=top_const) and (taicpu(hp2).oper[0]^.val = $ffffffff)) or
+                          ((taicpu(hp2).oper[0]^.typ=top_reg) and (taicpu(hp2).opsize=S_L)) then
+                          begin
+                            { Optimize out:
+                                mov x, %reg
+                                and ffffffffh, %reg
+                            }
+                            DebugMsg(SPeepholeOptimization + 'MovAnd2Mov 3 done',p);
+                            RemoveInstruction(hp2);
+                            Result:=true;
+                            exit;
+                          end;
+                      end;
                   end;
+{$ifndef x86_64} { This is handled during the code generation stage under x86_64 }
+              end
+            else if
+              { Need to check again in case we entered this block because aoc_MovAnd2Mov_3 was set }
+              (getsupreg(taicpu(p).oper[1]^.reg) = RS_ECX) and
+              (
+                (taicpu(p).oper[0]^.typ <> top_reg) or
+                { Only EAX, ECX, EDX and EBX have 8-bit counterparts }
+                (getsupreg(taicpu(p).oper[0]^.reg) in [RS_EAX, RS_ECX, RS_EDX, RS_EBX])
+              ) and
+              MatchInstruction(hp2, [A_SHL, A_SHR, A_SHLD, A_SHRD, A_SAR, A_ROR, A_ROL, A_RCR, A_RCL], []) and
+              (taicpu(hp2).oper[0]^.typ = top_reg) { Will be %cl } and
+              (
+                (
+                  (taicpu(hp2).oper[1]^.typ = top_reg) and
+                  (getsupreg(taicpu(hp2).oper[1]^.reg) <> RS_ECX) and
+                  (
+                    (taicpu(hp2).ops = 2) or
+                    (
+                      { For SHLD/SHRD }
+                      (
+                        (taicpu(hp2).oper[2]^.typ = top_reg) and
+                        (getsupreg(taicpu(hp2).oper[2]^.reg) <> RS_ECX)
+                      ) or (
+                        (taicpu(hp2).oper[2]^.typ = top_ref) and
+                        not RegInRef(NR_ECX, taicpu(hp2).oper[2]^.ref^)
+                      )
+                    )
+                  )
+                ) or (
+                  (taicpu(hp2).oper[1]^.typ = top_ref) and
+                  not RegInRef(NR_ECX, taicpu(hp2).oper[1]^.ref^)
+                )
+              ) then
+              begin
+                TransferUsedRegs(TmpUsedRegs);
+                UpdateUsedRegsBetween(TmpUsedRegs, p, hp2);
+                if not RegUsedAfterInstruction(NR_ECX, hp2, TmpUsedRegs) then
+                  begin
+                    DebugMsg(SPeepholeOptimization + 'Resized mov' + debug_opsize2str(taicpu(p).opsize) + ' to 8-bit to match ' + debug_op2str(taicpu(hp2).opcode)+debug_opsize2str(taicpu(hp2).opsize) + ' instruction (MovOp2MovOp 1)', p);
+
+                    taicpu(p).opsize := S_B;
+
+                    setsubreg(taicpu(p).oper[1]^.reg, R_SUBL);
+                    case taicpu(p).oper[0]^.typ of
+                      top_reg:
+                        setsubreg(taicpu(p).oper[0]^.reg, R_SUBL);
+                      top_const:
+                        if (taicpu(p).oper[0]^.val < -128) or (taicpu(p).oper[0]^.val > 127) then
+                          taicpu(p).oper[0]^.val := taicpu(p).oper[0]^.val and $FF;
+                      else
+                        { i.e. a reference, which doesn't change };
+                    end;
+
+                    Result := True;
+                    Exit;
+                  end;
+{$endif not x86_64}
               end;
           end;
 
@@ -4865,47 +5652,6 @@ unit aoptx86;
               end;
           end;
 
-        if MatchInstruction(hp1,A_LEA,[S_L{$ifdef x86_64},S_Q{$endif x86_64}]) and
-          { If the flags register is in use, don't change the instruction to an
-            ADD otherwise this will scramble the flags. [Kit] }
-          not RegInUsedRegs(NR_DEFAULTFLAGS, UsedRegs) then
-          begin
-            if MatchOpType(Taicpu(p),top_ref,top_reg) and
-               ((MatchReference(Taicpu(hp1).oper[0]^.ref^,Taicpu(hp1).oper[1]^.reg,Taicpu(p).oper[1]^.reg) and
-                 (Taicpu(hp1).oper[0]^.ref^.base<>Taicpu(p).oper[1]^.reg)
-                ) or
-                (MatchReference(Taicpu(hp1).oper[0]^.ref^,Taicpu(p).oper[1]^.reg,Taicpu(hp1).oper[1]^.reg) and
-                 (Taicpu(hp1).oper[0]^.ref^.index<>Taicpu(p).oper[1]^.reg)
-                )
-               ) then
-               { mov reg1,ref
-                 lea reg2,[reg1,reg2]
-
-                 to
-
-                 add reg2,ref}
-              begin
-                TransferUsedRegs(TmpUsedRegs);
-                { reg1 may not be used afterwards }
-                if not(RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, hp1, TmpUsedRegs)) then
-                  begin
-                    Taicpu(hp1).opcode:=A_ADD;
-                    Taicpu(hp1).oper[0]^.ref^:=Taicpu(p).oper[0]^.ref^;
-                    DebugMsg(SPeepholeOptimization + 'MovLea2Add done',hp1);
-                    RemoveCurrentp(p, hp1);
-                    result:=true;
-                    exit;
-                  end;
-              end;
-
-            { If the LEA instruction can be converted into an arithmetic instruction,
-              it may be possible to then fold it in the next optimisation, otherwise
-              there's nothing more that can be optimised here. }
-            if not ConvertLEA(taicpu(hp1)) then
-              Exit;
-
-          end;
-
         if (taicpu(p).oper[1]^.typ = top_reg) and
           (hp1.typ = ait_instruction) and
           GetNextInstruction(hp1, hp2) and
@@ -4950,7 +5696,7 @@ unit aoptx86;
                           debug_op2str(taicpu(p).opcode)+debug_opsize2str(taicpu(p).opsize)+' '+
                           debug_op2str(taicpu(hp1).opcode)+debug_opsize2str(taicpu(hp1).opsize)+' '+
                           debug_op2str(taicpu(hp2).opcode)+debug_opsize2str(taicpu(hp2).opsize)+')',p);
-                    taicpu(hp1).changeopsize(taicpu(hp2).opsize);
+                    ChangeArithmeticOpSize(taicpu(hp1),taicpu(hp2).opsize);
                     {
                       ->
                         movswl  %si,%eax        movswl  %si,%eax      p
@@ -4991,6 +5737,10 @@ unit aoptx86;
               ((topsize2memsize[taicpu(hp1).opsize]<= topsize2memsize[taicpu(hp2).opsize]) or
                { opsize matters for these opcodes, we could probably work around this, but it is not worth the effort }
                ((taicpu(hp1).opcode<>A_SHL) and (taicpu(hp1).opcode<>A_SHR) and (taicpu(hp1).opcode<>A_SAR))
+              ) and
+              { if ref contains a symbol, we cannot change its size to a smaller size }
+              ((taicpu(p).oper[0]^.typ<>top_ref) or (taicpu(p).oper[0]^.ref^.symbol=nil) or
+               (topsize2memsize[taicpu(p).opsize]<=topsize2memsize[taicpu(hp2).opsize])
               )
 {$ifdef i386}
               { byte registers of esi, edi, ebp, esp are not available on i386 }
@@ -5029,7 +5779,6 @@ unit aoptx86;
                       check opsize to avoid overflow when left shifting the 1 }
                     if (taicpu(p).oper[0]^.typ=top_const) and (topsize2memsize[taicpu(hp2).opsize]<=63) then
                       taicpu(p).oper[0]^.val:=taicpu(p).oper[0]^.val and ((qword(1) shl topsize2memsize[taicpu(hp2).opsize])-1);
-
 {$ifdef x86_64}
                     { Be careful of, for example:
                         movl %reg1,%reg2
@@ -5046,7 +5795,7 @@ unit aoptx86;
                       end;
 {$endif x86_64}
 
-                    taicpu(hp1).changeopsize(taicpu(hp2).opsize);
+                    ChangeArithmeticOpSize(taicpu(hp1),taicpu(hp2).opsize);
                     taicpu(p).changeopsize(taicpu(hp2).opsize);
                     if taicpu(p).oper[0]^.typ=top_reg then
                       setsubreg(taicpu(p).oper[0]^.reg,getsubreg(taicpu(hp2).oper[0]^.reg));
@@ -5126,29 +5875,6 @@ unit aoptx86;
           begin
             DebugMsg(SPeepholeOptimization + 'MovSubCmp2MovSub done',p);
             RemoveInstruction(hp2);
-            Result:=true;
-            exit;
-          end;
-
-        {
-          mov ref,reg0
-          <op> reg0,reg1
-          dealloc reg0
-
-          to
-
-          <op> ref,reg1
-        }
-        if MatchOpType(taicpu(p),top_ref,top_reg) and
-          MatchOpType(taicpu(hp1),top_reg,top_reg) and
-          MatchOperand(taicpu(p).oper[1]^,taicpu(hp1).oper[0]^) and
-          MatchInstruction(hp1,[A_AND,A_OR,A_XOR,A_ADD,A_SUB,A_CMP],[Taicpu(p).opsize]) and
-          not(MatchOperand(taicpu(hp1).oper[0]^,taicpu(hp1).oper[1]^)) and
-          RegEndOfLife(taicpu(p).oper[1]^.reg,taicpu(hp1)) then
-          begin
-            taicpu(hp1).loadoper(0,taicpu(p).oper[0]^);
-            DebugMsg(SPeepholeOptimization + 'MovOp2Op done',hp1);
-            RemoveCurrentp(p, hp1);
             Result:=true;
             exit;
           end;
@@ -5312,6 +6038,87 @@ unit aoptx86;
       end;
 
 
+   function TX86AsmOptimizer.OptPass1MOVD(var p : tai) : boolean;
+      { This function also handles the 64-bit version, MOVQ }
+      var
+        hp1: tai;
+      begin
+        Result:=false;
+        { Change:
+            movd/q %xmm0, %reg
+            ...
+            movl/q %reg,  (ref)
+            (dealloc %reg)
+          To:
+            movd/q %xmm0, (ref)
+        }
+        if MatchOpType(taicpu(p),top_reg,top_reg) and
+          (GetRegType(taicpu(p).oper[0]^.reg)=R_MMREGISTER) and
+          (GetRegType(taicpu(p).oper[1]^.reg)=R_INTREGISTER) and
+          GetNextInstructionUsingReg(p,hp1,taicpu(p).oper[1]^.reg) and
+          MatchInstruction(hp1, A_MOV, []) and
+          MatchOperand(taicpu(hp1).oper[0]^,taicpu(p).oper[1]^.reg) and
+          (taicpu(hp1).oper[1]^.typ=top_ref) and
+          not RegInRef(taicpu(p).oper[1]^.reg,taicpu(hp1).oper[1]^.ref^) then
+          begin
+            TransferUsedRegs(TmpUsedRegs);
+            UpdateUsedRegsBetween(TmpUsedRegs,p,hp1);
+            if not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg,hp1,TmpUsedRegs) then
+              begin
+
+                if (
+                    { Instructions are always adjacent under -O2 and under }
+                    not(cs_opt_level3 in current_settings.optimizerswitches) or
+                    (
+                      (
+                        (taicpu(hp1).oper[1]^.ref^.base=NR_NO) or
+                        not RegModifiedBetween(taicpu(hp1).oper[1]^.ref^.base,p,hp1)
+                      ) and
+                      (
+                        (taicpu(hp1).oper[1]^.ref^.index=NR_NO) or
+                        not RegModifiedBetween(taicpu(hp1).oper[1]^.ref^.index,p,hp1)
+                      )
+                    )
+                  ) then
+                  begin
+                    DebugMsg(SPeepholeOptimization+'Merged (V)MOVD/(V)MOVQ and MOV to eliminate intermediate register (MovD/QMov2MovD/Q 1a)',p);
+
+                    taicpu(p).loadref(1,taicpu(hp1).oper[1]^.ref^);
+
+                    { loadref increases the reference count, so decrement it again }
+                    if Assigned(taicpu(hp1).oper[1]^.ref^.symbol) then
+                      taicpu(hp1).oper[1]^.ref^.symbol.decrefs;
+                    if Assigned(taicpu(hp1).oper[1]^.ref^.relsymbol) then
+                      taicpu(hp1).oper[1]^.ref^.relsymbol.decrefs;
+
+                    RemoveInstruction(hp1);
+                    Include(OptsToCheck, aoc_ForceNewIteration);
+                  end
+                else if not RegModifiedBetween(taicpu(p).oper[0]^.reg,p,hp1) then
+                  begin
+                    { Still possible to optimise if hp1 is converted instead }
+                    DebugMsg(SPeepholeOptimization+'Merged (V)MOVD/(V)MOVQ and MOV to eliminate intermediate register (MovD/QMov2MovD/Q 1b)',hp1);
+
+                    { Decrement the reference prior to replacing it }
+                    if Assigned(taicpu(hp1).oper[1]^.ref^.symbol) then
+                      taicpu(hp1).oper[1]^.ref^.symbol.decrefs;
+                    if Assigned(taicpu(hp1).oper[1]^.ref^.relsymbol) then
+                      taicpu(hp1).oper[1]^.ref^.relsymbol.decrefs;
+
+                    taicpu(hp1).opcode:=taicpu(p).opcode;
+                    taicpu(hp1).opsize:=taicpu(p).opsize;
+                    taicpu(hp1).loadreg(0,taicpu(p).oper[0]^.reg);
+
+                    TransferUsedRegs(TmpUsedRegs);
+                    AllocRegBetween(taicpu(p).oper[0]^.reg,p,hp1,TmpUsedRegs);
+                    RemoveCurrentP(p);
+                    Result:=True;
+                    Exit;
+                  end;
+              end;
+          end;
+      end;
+
    function TX86AsmOptimizer.OptPass1MOVXX(var p : tai) : boolean;
       var
         hp1 : tai;
@@ -5370,6 +6177,88 @@ unit aoptx86;
           end;
       end;
 
+{$ifndef i8086}
+       function TX86AsmOptimizer.OptPass1NOT(var p: tai): Boolean;
+         var
+           hp1, p_next: tai;
+           flags_used: Boolean;
+
+           procedure Do_NotAnd2Andn1;
+             var
+               tempoper: poper;
+             begin
+               { Change "and %reg1,%reg2" to "andn %reg2,%reg1,%reg2" }
+               taicpu(hp1).allocate_oper(3);
+               taicpu(hp1).ops:=3;
+               { Swap the 1st and 2nd operands by swapping their pointers }
+               tempoper:=taicpu(hp1).oper[1];
+               taicpu(hp1).oper[1]:=taicpu(hp1).oper[0];
+               taicpu(hp1).oper[0]:=tempoper;
+               taicpu(hp1).loadreg(2, tempoper^.reg);
+               taicpu(hp1).opcode:=A_ANDN;
+             end;
+
+         begin
+           Result:=False;
+           { Don't optimise this for size as ANDN is bigger than NOT and AND combined }
+           if not (cs_opt_size in current_settings.optimizerswitches) and
+             (CPUX86_HAS_BMI2 in cpu_capabilities[current_settings.optimizecputype]) then
+             begin
+               { Convert:           To:
+                   not %reg1          andn %reg2,%reg1,%reg2
+                   and %reg1,%reg2    not %reg1
+
+                 Or remove "not %reg1" completely if %reg1 is deallocated.
+
+                 This breaks the dependency chain.
+               }
+               if (taicpu(p).oper[0]^.typ=top_reg) and
+                 { ANDN only supports 32-bit and 64-bit }
+                 (taicpu(p).opsize in [S_L{$ifdef x86_64},S_Q{$endif x86_64}]) and
+                 GetNextInstructionUsingReg(p, hp1, taicpu(p).oper[0]^.reg) and
+                 MatchInstruction(hp1, A_AND, [taicpu(p).opsize]) and
+                 MatchOperand(taicpu(hp1).oper[0]^,taicpu(p).oper[0]^.reg) and
+                 (taicpu(hp1).oper[1]^.typ=top_reg) and
+                 (taicpu(hp1).oper[1]^.reg<>taicpu(p).oper[0]^.reg) and
+                 (
+                   { p and hp1 are adjacent on -O2 and below }
+                   not(cs_opt_level3 in current_settings.optimizerswitches) or
+                   not RegModifiedBetween(taicpu(hp1).oper[1]^.reg,p,hp1)
+                 ) then
+                 begin
+                   p_next:=tai(p.Next);
+                   TransferUsedRegs(TmpUsedRegs);
+                   UpdateUsedRegsBetween(TmpUsedRegs, p_next, hp1);
+                   { Make a note as to whether the flags are in use because
+                     RegUsedAfterInstruction might change the state }
+                   flags_used:=RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs);
+
+                   if not RegUsedAfterInstruction(taicpu(p).oper[0]^.reg, hp1, TmpUsedRegs) then
+                     begin
+                       DebugMsg(SPeepholeOptimization + 'NotAnd2Andn 1 done', p);
+                       Do_NotAnd2Andn1;
+                       RemoveCurrentP(p, p_next);
+                       Result:=True;
+                       Exit;
+                     end
+                   else if not flags_used then
+                     begin
+                       DebugMsg(SPeepholeOptimization + 'NotAnd2AndnNot 1 done', p);
+                       Do_NotAnd2Andn1;
+                       asml.Remove(p);
+                       asml.InsertAfter(p, hp1);
+                       AllocRegBetween(taicpu(p).oper[0]^.reg, hp1, p, TmpUsedRegs);
+                       { Make sure the pass 2 iteration continues from the
+                         correct place, right after p }
+                       p:=p_next;
+
+                       Result:=True;
+                       Exit;
+                     end;
+                 end;
+             end;
+         end;
+{$endif not i8086}
 
     function TX86AsmOptimizer.OptPass1OP(var p : tai) : boolean;
       var
@@ -5386,7 +6275,7 @@ unit aoptx86;
           ?
         }
         if GetNextInstruction(p,hp1) and
-          { we mix single and double opperations here because we assume that the compiler
+          { we mix single and double operations here because we assume that the compiler
             generates vmovapd only after double operations and vmovaps only after single operations }
           MatchInstruction(hp1,A_MOVAPD,A_MOVAPS,[S_NO]) and
           MatchOperand(taicpu(p).oper[1]^,taicpu(hp1).oper[0]^) and
@@ -5607,6 +6496,7 @@ unit aoptx86;
                   ) and
                   { Make sure the destination operands are actually the same }
                   MatchOperand(taicpu(p_dist).oper[1]^, taicpu(p).oper[1]^) and
+                  (taicpu(p_dist).opsize = taicpu(p).opsize) and
                   GetNextInstruction(p_dist, hp1_dist) and
                   MatchInstruction(hp1_dist, A_JCC, []) then
                   begin
@@ -5894,8 +6784,10 @@ unit aoptx86;
             if (taicpu(p).opsize >= S_L) and
               GetNextInstructionUsingReg(p,hp1, ActiveReg) and
               MatchInstruction(hp1,A_LEA,[]) and
-              (SuperRegistersEqual(ActiveReg, taicpu(hp1).oper[0]^.ref^.base) or
-               SuperRegistersEqual(ActiveReg, taicpu(hp1).oper[0]^.ref^.index)) and
+              { The reference must use the register itself, not another size of it: the
+                address is then computed at the ADD's width, so its wrap-around is kept }
+              ((ActiveReg = taicpu(hp1).oper[0]^.ref^.base) or
+               (ActiveReg = taicpu(hp1).oper[0]^.ref^.index)) and
               (
                 { Cover the case where the register in the reference is also the destination register }
                 Reg1WriteOverwritesReg2Entirely(taicpu(hp1).oper[1]^.reg, ActiveReg) or
@@ -5945,67 +6837,62 @@ unit aoptx86;
               MatchInstruction(hp1,A_ADD,A_SUB,[taicpu(p).opsize]) and
               (taicpu(hp1).oper[1]^.reg = ActiveReg) then
               begin
-                if taicpu(hp1).oper[0]^.typ = top_const then
+                { Make sure the flags aren't in use by the second operation }
+                TransferUsedRegs(TmpUsedRegs);
+                UpdateUsedRegsBetween(TmpUsedRegs, tai(p.next), hp1);
+
+                if not RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) then
                   begin
-                    { Merge add const1,%reg; add/sub const2,%reg to add const1+/-const2,%reg }
-                    if taicpu(hp1).opcode = A_ADD then
-                      ThisConst := taicpu(p).oper[0]^.val + taicpu(hp1).oper[0]^.val
-                    else
-                      ThisConst := taicpu(p).oper[0]^.val - taicpu(hp1).oper[0]^.val;
-
-                    Result := True;
-
-                    { Handle any overflows }
-                    case taicpu(p).opsize of
-                      S_B:
-                        taicpu(p).oper[0]^.val := ThisConst and $FF;
-                      S_W:
-                        taicpu(p).oper[0]^.val := ThisConst and $FFFF;
-                      S_L:
-                        taicpu(p).oper[0]^.val := ThisConst and $FFFFFFFF;
-{$ifdef x86_64}
-                      S_Q:
-                        if (ThisConst > $7FFFFFFF) or (ThisConst < -2147483648) then
-                          { Overflow; abort }
-                          Result := False
-                        else
-                          taicpu(p).oper[0]^.val := ThisConst;
-{$endif x86_64}
-                      else
-                        InternalError(2021102610);
-                    end;
-
-                    { Result may get set to False again if the combined immediate overflows for S_Q sizes }
-                    if Result then
+                    if taicpu(hp1).oper[0]^.typ = top_const then
                       begin
-                        if (taicpu(p).oper[0]^.val < 0) and
-                          (
-                            ((taicpu(p).opsize = S_B) and (taicpu(p).oper[0]^.val <> -128)) or
-                            ((taicpu(p).opsize = S_W) and (taicpu(p).oper[0]^.val <> -32768)) or
-                            ((taicpu(p).opsize in [S_L{$ifdef x86_64}, S_Q{$endif x86_64}]) and (taicpu(p).oper[0]^.val <> -2147483648))
-                          ) then
-                          begin
-                            DebugMsg(SPeepholeOptimization + 'ADD; ADD/SUB -> SUB',p);
-                            taicpu(p).opcode := A_SUB;
-                            taicpu(p).oper[0]^.val := -taicpu(p).oper[0]^.val;
-                          end
+                        { Merge add const1,%reg; add/sub const2,%reg to add const1+/-const2,%reg }
+                        if taicpu(hp1).opcode = A_ADD then
+                          ThisConst := taicpu(p).oper[0]^.val + taicpu(hp1).oper[0]^.val
                         else
-                          DebugMsg(SPeepholeOptimization + 'ADD; ADD/SUB -> ADD',p);
-                        RemoveInstruction(hp1);
-                      end;
-                  end
-                else
-                  begin
-                    { Make doubly sure the flags aren't in use because the order of additions may affect them }
-                    TransferUsedRegs(TmpUsedRegs);
-                    UpdateUsedRegs(TmpUsedRegs, tai(p.next));
-                    hp2 := p;
+                          ThisConst := taicpu(p).oper[0]^.val - taicpu(hp1).oper[0]^.val;
 
-                    while not (cs_opt_level3 in current_settings.optimizerswitches) and
-                      GetNextInstruction(hp2, hp2) and (hp2 <> hp1) do
-                      UpdateUsedRegs(TmpUsedRegs, tai(hp2.next));
+                        Result := True;
 
-                    if not RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) then
+                        { Handle any overflows }
+                        case taicpu(p).opsize of
+                          S_B:
+                            taicpu(p).oper[0]^.val := ThisConst and $FF;
+                          S_W:
+                            taicpu(p).oper[0]^.val := ThisConst and $FFFF;
+                          S_L:
+                            taicpu(p).oper[0]^.val := ThisConst and $FFFFFFFF;
+{$ifdef x86_64}
+                          S_Q:
+                            if (ThisConst > $7FFFFFFF) or (ThisConst < -2147483648) then
+                              { Overflow; abort }
+                              Result := False
+                            else
+                              taicpu(p).oper[0]^.val := ThisConst;
+{$endif x86_64}
+                          else
+                            InternalError(2021102610);
+                        end;
+
+                        { Result may get set to False again if the combined immediate overflows for S_Q sizes }
+                        if Result then
+                          begin
+                            if (taicpu(p).oper[0]^.val < 0) and
+                              (
+                                ((taicpu(p).opsize = S_B) and (taicpu(p).oper[0]^.val <> -128)) or
+                                ((taicpu(p).opsize = S_W) and (taicpu(p).oper[0]^.val <> -32768)) or
+                                ((taicpu(p).opsize in [S_L{$ifdef x86_64}, S_Q{$endif x86_64}]) and (taicpu(p).oper[0]^.val <> -2147483648))
+                              ) then
+                              begin
+                                DebugMsg(SPeepholeOptimization + 'ADD; ADD/SUB -> SUB',p);
+                                taicpu(p).opcode := A_SUB;
+                                taicpu(p).oper[0]^.val := -taicpu(p).oper[0]^.val;
+                              end
+                            else
+                              DebugMsg(SPeepholeOptimization + 'ADD; ADD/SUB -> ADD',p);
+                            RemoveInstruction(hp1);
+                          end;
+                      end
+                    else
                       begin
                         { Move the constant addition to after the reg/ref addition to improve optimisation }
                         DebugMsg(SPeepholeOptimization + 'Add/sub swap 1a done',p);
@@ -6101,7 +6988,8 @@ unit aoptx86;
                 UpdateUsedRegs(TmpUsedRegs, tai(p.next));
                 if not(RegUsedAfterInstruction(taicpu(p).oper[1]^.reg,hp1,TmpUsedRegs)) then
                   begin
-                    taicpu(p).loadoper(1,taicpu(hp1).oper[1]^);
+                    taicpu(p).loadreg(1,taicpu(hp1).oper[1]^.reg);
+                    AllocRegBetween(taicpu(hp1).oper[1]^.reg,p,hp1,UsedRegs);
                     DebugMsg(SPeepholeOptimization + 'LeaMov2Lea done',p);
                     RemoveInstruction(hp1);
                     result:=true;
@@ -6170,10 +7058,15 @@ unit aoptx86;
                             if taicpu(p).oper[0]^.ref^.scalefactor > 1 then
                               taicpu(hp1).oper[ref]^.ref^.scalefactor:=taicpu(p).oper[0]^.ref^.scalefactor;
                             inc(taicpu(hp1).oper[ref]^.ref^.offset,taicpu(p).oper[0]^.ref^.offset);
+
+                            { Make sure the registers in the reference are
+                              tracked and symbols aren't double-counted }
+                            TrackAndCorrectRefMove(taicpu(p).oper[0]^.ref^, p, hp1, False);
+
                             RemoveCurrentP(p, hp1);
                             result:=true;
                             exit;
-                          end
+                          end;
                       end;
                   end;
                 { recover }
@@ -6245,7 +7138,12 @@ unit aoptx86;
                       (
                         { Don't optimise if size is a concern and the intermediate register remains in use }
                         IntermediateRegDiscarded or
-                        not (cs_opt_size in current_settings.optimizerswitches)
+                        (
+                          not (cs_opt_size in current_settings.optimizerswitches) and
+                          { If the intermediate register is not discarded, it must not
+                            appear in the first LEA's reference.  (Fixes #41166) }
+                          not RegInRef(taicpu(p).oper[1]^.reg, taicpu(p).oper[0]^.ref^)
+                        )
                       ) and
                       (taicpu(hp1).oper[0]^.ref^.index = taicpu(p).oper[1]^.reg) and
                       (
@@ -6320,6 +7218,14 @@ unit aoptx86;
                             else
                               taicpu(hp1).oper[0]^.ref^.scalefactor := taicpu(hp1).oper[0]^.ref^.scalefactor * max(taicpu(p).oper[0]^.ref^.scalefactor, 1);
 
+                            if (taicpu(p).oper[0]^.ref^.base<>NR_NO) and
+                               (not RegInUsedRegs(taicpu(p).oper[0]^.ref^.base, TmpUsedRegs)) then
+                              AllocRegBetween(taicpu(p).oper[0]^.ref^.base , p, hp1, TmpUsedRegs);
+                            if (taicpu(p).oper[0]^.ref^.index<>NR_NO) and
+                               (not RegInUsedRegs(taicpu(p).oper[0]^.ref^.index, TmpUsedRegs)) then
+                              AllocRegBetween(taicpu(p).oper[0]^.ref^.index , p, hp1, TmpUsedRegs);
+                            UpdateUsedRegsBetween(TmpUsedRegs, p, hp1);
+
                             { Only remove the first LEA if we don't need the intermediate register's value as is }
                             if IntermediateRegDiscarded then
                               begin
@@ -6342,7 +7248,12 @@ unit aoptx86;
                     if (
                         { Don't optimise if size is a concern and the intermediate register remains in use }
                         IntermediateRegDiscarded or
-                        not (cs_opt_size in current_settings.optimizerswitches)
+                        (
+                          not (cs_opt_size in current_settings.optimizerswitches) and
+                          { If the intermediate register is not discarded, it must not
+                            appear in the first LEA's reference.  (Fixes #41166) }
+                          not RegInRef(taicpu(p).oper[1]^.reg, taicpu(p).oper[0]^.ref^)
+                        )
                       ) and
                       (
                         (
@@ -6411,6 +7322,14 @@ unit aoptx86;
                                 else
                                   taicpu(hp1).oper[0]^.ref^.scalefactor := taicpu(p).oper[0]^.ref^.scalefactor;
                               end;
+
+                            if (taicpu(p).oper[0]^.ref^.base<>NR_NO) and
+                               (not RegInUsedRegs(taicpu(p).oper[0]^.ref^.base, TmpUsedRegs)) then
+                              AllocRegBetween(taicpu(p).oper[0]^.ref^.base , p, hp1, TmpUsedRegs);
+                            if (taicpu(p).oper[0]^.ref^.index<>NR_NO) and
+                               (not RegInUsedRegs(taicpu(p).oper[0]^.ref^.index, TmpUsedRegs)) then
+                              AllocRegBetween(taicpu(p).oper[0]^.ref^.index , p, hp1, TmpUsedRegs);
+                            UpdateUsedRegsBetween(TmpUsedRegs, p, hp1);
 
                             { Only remove the first LEA if we don't need the intermediate register's value as is }
                             if IntermediateRegDiscarded then
@@ -6542,9 +7461,10 @@ unit aoptx86;
 
         SubInstr := (taicpu(p).opcode = A_SUB);
 
-        if GetLastInstruction(p, hp1) and
-           (hp1.typ = ait_instruction) and
-           (taicpu(hp1).opsize = taicpu(p).opsize) then
+        if not RegInUsedRegs(NR_DEFAULTFLAGS, UsedRegs) and
+          GetLastInstruction(p, hp1) and
+          (hp1.typ = ait_instruction) and
+          (taicpu(hp1).opsize = taicpu(p).opsize) then
           begin
             if not (taicpu(p).opsize in [S_B, S_W, S_L{$ifdef x86_64}, S_Q{$endif x86_64}]) then
               { Bad size }
@@ -6636,6 +7556,436 @@ unit aoptx86;
       end;
 
 
+{$ifdef x86_64}
+    {
+      Search for:
+        movq  $imm64,%reg1
+        ...
+        op    %reg1,%reg2/ref  (op = and, or, xor, test or cmp)
+
+      where the constant does not fit into a sign-extended 32-bit immediate and
+      %reg1 is not used afterwards. Depending on the constant and on the use of
+      the flags, the constant load is removed and the operation is replaced:
+
+        and $not(2^k)          -> btr $k              (flags not used)
+        or/xor $2^k            -> bts/btc $k          (flags not used)
+        and $(2^k-1)           -> shl $(64-k); shr $(64-k)
+                                  (andl %reg32,%reg32 for k = 32)
+        and $not(2^k-1)        -> shr $k; shl $k
+        test/and $2^k; jcc     -> bt $k; jc/jnc       (only ZF used)
+        test/and $2^63; jcc    -> test %reg2,%reg2; js/jns
+        cmp $2^63,%reg2; je    -> neg %reg2; jo       (%reg2 not used afterwards)
+
+      If %reg2 is not used afterwards, a masking AND is handled like TEST and
+      a single shift is enough.
+
+      The flags may only be used by Jcc/SETcc/CMOVcc instructions shortly
+      after op.
+    }
+    function TX86AsmOptimizer.DoMovImm64Opt(var p : tai) : Boolean;
+
+      function IsLowMask(x: QWord; out bits: longint): Boolean;
+        begin
+          bits := PopCnt(x);
+          Result := (x <> 0) and (x <> High(QWord)) and ((x and (x + 1)) = 0);
+        end;
+
+      const
+        { Maximum number of instructions searched for the users of the flags
+          set by hp1 }
+        MaxFlagSearch = 8;
+      var
+        hp1, hp2, hp_new, hp_last: tai;
+        v: QWord;
+        ConstReg, DstReg: TRegister;
+        k, Count: longint;
+        FlagsUsed, DstDead, ZFOnly, ZFSFOnly: Boolean;
+        Conds: set of TAsmCond;
+        NewOpcode: TAsmOp;
+
+      { changes the conditions of the instructions using the flags: E/Z is
+        replaced by IfZero, NE/NZ by IfNotZero }
+      procedure ChangeConditions(IfZero, IfNotZero: TAsmCond);
+        var
+          hp: tai;
+        begin
+          hp := hp1;
+          repeat
+            GetNextInstruction(hp, hp);
+            if MatchInstruction(hp, [A_Jcc, A_SETcc, A_CMOVcc], []) then
+              begin
+                if taicpu(hp).condition in [C_E, C_Z] then
+                  taicpu(hp).condition := IfZero
+                else
+                  taicpu(hp).condition := IfNotZero;
+              end;
+          until hp = hp_last;
+        end;
+
+      begin
+        Result := False;
+
+        ConstReg := taicpu(p).oper[1]^.reg;
+        if not GetNextInstructionUsingReg(p, hp1, ConstReg) or
+          not MatchInstruction(hp1, [A_AND, A_OR, A_XOR, A_TEST, A_CMP], [S_Q]) or
+          not MatchOperand(taicpu(hp1).oper[0]^, ConstReg) or
+          not (taicpu(hp1).oper[1]^.typ in [top_reg, top_ref]) or
+          RegInOp(ConstReg, taicpu(hp1).oper[1]^) then
+          Exit;
+
+        TransferUsedRegs(TmpUsedRegs);
+        UpdateUsedRegsBetween(TmpUsedRegs, tai(p.Next), hp1);
+        if RegUsedAfterInstruction(ConstReg, hp1, TmpUsedRegs) then
+          Exit;
+
+        { AND sets the same flags as a following TEST of its result }
+        if (taicpu(hp1).opcode = A_AND) and
+          (taicpu(hp1).oper[1]^.typ = top_reg) and
+          GetNextInstruction(hp1, hp2) and
+          MatchInstruction(hp2, A_TEST, [S_Q]) and
+          MatchOperand(taicpu(hp2).oper[0]^, taicpu(hp1).oper[1]^.reg) and
+          MatchOperand(taicpu(hp2).oper[1]^, taicpu(hp1).oper[1]^.reg) then
+          begin
+            DebugMsg(SPeepholeOptimization + 'Removed TEST after AND (AndTest2And)', hp2);
+            RemoveInstruction(hp2);
+          end;
+
+        { hp1 writes the flags, so check if they are allocated after it }
+        TransferUsedRegs(TmpUsedRegs);
+        UpdateUsedRegsBetween(TmpUsedRegs, tai(p.Next), hp1);
+        UpdateUsedRegs(TmpUsedRegs, tai(hp1.Next));
+        FlagsUsed := RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs);
+
+        { the flags may be used only by Jcc/SETcc/CMOVcc shortly after hp1,
+          other instructions in between must not touch the flags }
+        hp_last := hp1;
+        Conds := [];
+        if FlagsUsed then
+          begin
+            Count := 0;
+            repeat
+              Inc(Count);
+              if (Count > MaxFlagSearch) or
+                not GetNextInstruction(hp_last, hp_last) or
+                (hp_last.typ <> ait_instruction) then
+                Exit;
+              if MatchInstruction(hp_last, [A_Jcc, A_SETcc, A_CMOVcc], []) then
+                Include(Conds, taicpu(hp_last).condition)
+              else if is_calljmp(taicpu(hp_last).opcode) or
+                RegInInstruction(NR_DEFAULTFLAGS, hp_last) then
+                Exit;
+              TransferUsedRegs(TmpUsedRegs);
+              UpdateUsedRegsBetween(TmpUsedRegs, tai(p.Next), hp_last);
+            until not RegUsedAfterInstruction(NR_DEFAULTFLAGS, hp_last, TmpUsedRegs);
+          end;
+        ZFOnly := FlagsUsed and (Conds <= [C_E, C_Z, C_NE, C_NZ]);
+        ZFSFOnly := FlagsUsed and (Conds <= [C_E, C_Z, C_NE, C_NZ, C_S, C_NS]);
+
+        DstReg := NR_NO;
+        DstDead := False;
+        if taicpu(hp1).oper[1]^.typ = top_reg then
+          begin
+            DstReg := taicpu(hp1).oper[1]^.reg;
+            TransferUsedRegs(TmpUsedRegs);
+            UpdateUsedRegsBetween(TmpUsedRegs, tai(p.Next), hp1);
+            DstDead := not RegUsedAfterInstruction(DstReg, hp1, TmpUsedRegs);
+          end;
+
+        v := QWord(taicpu(p).oper[0]^.val);
+        NewOpcode := A_NONE;
+
+        case taicpu(hp1).opcode of
+          A_AND:
+            begin
+              if not FlagsUsed and (PopCnt(not v) = 1) then
+                begin
+                  DebugMsg(SPeepholeOptimization + 'Changed AND (not $' + debug_hexstr(tcgint(not v)) + ') to BTR $' + debug_tostr(BsrQWord(not v)) + ' (MovAnd2Btr)', hp1);
+                  taicpu(hp1).opcode := A_BTR;
+                  taicpu(hp1).loadconst(0, BsrQWord(not v));
+                  RemoveCurrentP(p);
+                  Result := True;
+                  Exit;
+                end;
+
+              if DstReg = NR_NO then
+                Exit;
+
+              if IsLowMask(v, k) then
+                begin
+                  if DstDead and ZFOnly then
+                    begin
+                      DebugMsg(SPeepholeOptimization + 'Changed AND $' + debug_hexstr(v) + ' to SHL $' + debug_tostr(64 - k) + ' as only the flags are used (MovAnd2Shl)', hp1);
+                      taicpu(hp1).opcode := A_SHL;
+                      taicpu(hp1).loadconst(0, 64 - k);
+                    end
+                  else if (k = 32) and (not FlagsUsed or ZFOnly) then
+                    begin
+                      DebugMsg(SPeepholeOptimization + 'Changed AND $ffffffff to a 32-bit AND to zero-extend (MovAnd2And)', hp1);
+                      taicpu(hp1).opsize := S_L;
+                      setsubreg(DstReg, R_SUBD);
+                      taicpu(hp1).loadreg(0, DstReg);
+                      taicpu(hp1).loadreg(1, DstReg);
+                    end
+                  else if not FlagsUsed or ZFSFOnly then
+                    begin
+                      DebugMsg(SPeepholeOptimization + 'Changed AND $' + debug_hexstr(v) + ' to SHL $' + debug_tostr(64 - k) + '; SHR $' + debug_tostr(64 - k) + ' (MovAnd2ShlShr)', hp1);
+                      taicpu(hp1).opcode := A_SHL;
+                      taicpu(hp1).loadconst(0, 64 - k);
+                      hp_new := taicpu.op_const_reg(A_SHR, S_Q, 64 - k, DstReg);
+                      taicpu(hp_new).fileinfo := taicpu(hp1).fileinfo;
+                      AsmL.InsertAfter(hp_new, hp1);
+                    end
+                  else
+                    Exit;
+                  RemoveCurrentP(p);
+                  Result := True;
+                  Exit;
+                end;
+
+              if IsLowMask(not v, k) then
+                begin
+                  if DstDead and ZFOnly then
+                    begin
+                      DebugMsg(SPeepholeOptimization + 'Changed AND $' + debug_hexstr(v) + ' to SHR $' + debug_tostr(k) + ' as only the flags are used (MovAnd2Shr)', hp1);
+                      taicpu(hp1).opcode := A_SHR;
+                      taicpu(hp1).loadconst(0, k);
+                    end
+                  else if not FlagsUsed or ZFSFOnly then
+                    begin
+                      DebugMsg(SPeepholeOptimization + 'Changed AND $' + debug_hexstr(v) + ' to SHR $' + debug_tostr(k) + '; SHL $' + debug_tostr(k) + ' (MovAnd2ShrShl)', hp1);
+                      taicpu(hp1).opcode := A_SHR;
+                      taicpu(hp1).loadconst(0, k);
+                      hp_new := taicpu.op_const_reg(A_SHL, S_Q, k, DstReg);
+                      taicpu(hp_new).fileinfo := taicpu(hp1).fileinfo;
+                      AsmL.InsertAfter(hp_new, hp1);
+                    end
+                  else
+                    Exit;
+                  RemoveCurrentP(p);
+                  Result := True;
+                  Exit;
+                end;
+
+              { a masking AND whose result is not needed is a TEST }
+              if DstDead then
+                NewOpcode := A_TEST;
+            end;
+          A_TEST:
+            NewOpcode := A_TEST;
+          A_OR, A_XOR:
+            if not FlagsUsed and (PopCnt(v) = 1) then
+              begin
+                if taicpu(hp1).opcode = A_OR then
+                  begin
+                    DebugMsg(SPeepholeOptimization + 'Changed OR $' + debug_hexstr(v) + ' to BTS $' + debug_tostr(BsrQWord(v)) + ' (MovOr2Bts)', hp1);
+                    taicpu(hp1).opcode := A_BTS;
+                  end
+                else
+                  begin
+                    DebugMsg(SPeepholeOptimization + 'Changed XOR $' + debug_hexstr(v) + ' to BTC $' + debug_tostr(BsrQWord(v)) + ' (MovXor2Btc)', hp1);
+                    taicpu(hp1).opcode := A_BTC;
+                  end;
+                taicpu(hp1).loadconst(0, BsrQWord(v));
+                RemoveCurrentP(p);
+                Result := True;
+                Exit;
+              end;
+          A_CMP:
+            if (v = QWord($8000000000000000)) and DstDead and ZFOnly then
+              begin
+                DebugMsg(SPeepholeOptimization + 'Changed CMP $8000000000000000 to NEG as the register is not used afterwards (MovCmp2Neg)', hp1);
+                taicpu(hp1).opcode := A_NEG;
+                taicpu(hp1).loadoper(0, taicpu(hp1).oper[1]^);
+                taicpu(hp1).clearop(1);
+                taicpu(hp1).ops := 1;
+                ChangeConditions(C_O, C_NO);
+                RemoveCurrentP(p);
+                Result := True;
+                Exit;
+              end;
+          else
+            ;
+        end;
+
+        if (NewOpcode = A_TEST) and ZFOnly and (PopCnt(v) = 1) then
+          begin
+            if (v = QWord($8000000000000000)) and (DstReg <> NR_NO) then
+              begin
+                DebugMsg(SPeepholeOptimization + 'Changed TEST $8000000000000000 to a sign test (MovTest2Test)', hp1);
+                taicpu(hp1).opcode := A_TEST;
+                taicpu(hp1).loadreg(0, DstReg);
+                ChangeConditions(C_NS, C_S);
+              end
+            else
+              begin
+                DebugMsg(SPeepholeOptimization + 'Changed TEST $' + debug_hexstr(v) + ' to BT $' + debug_tostr(BsrQWord(v)) + ' (MovTest2Bt)', hp1);
+                taicpu(hp1).opcode := A_BT;
+                taicpu(hp1).loadconst(0, BsrQWord(v));
+                ChangeConditions(C_NC, C_C);
+              end;
+            RemoveCurrentP(p);
+            Result := True;
+          end;
+      end;
+{$endif x86_64}
+
+
+    {
+      Search for:
+        mov   ref,%reg1   or   mov   %reg1,ref
+        ...
+        mov   ref,%reg2   (or movzx/movsx with the same memory size)
+
+      And change the second load to:
+        mov   %reg1,%reg2 (or movzx/movsx %reg1,%reg2)
+
+      If %reg1 and %reg2 are the same register, the second load is removed.
+
+      The instructions in between may contain conditional jumps (only the
+      fall-through path matters), but no labels, calls or other jumps. They
+      must not modify %reg1, the registers of the reference or the stack
+      pointer, and they may only write to memory that provably does not
+      overlap with the reference.
+    }
+    function TX86AsmOptimizer.DoMovLoadForwarding(var p : tai) : Boolean;
+      const
+        { Maximum number of instructions searched }
+        MaxSearchDepth = 16;
+      var
+        hp1: tai;
+        p_Reg, hp1_Reg: TRegister;
+        p_Ref: preference;
+        p_Size, hp1_Size: asizeint;
+        Count, X: Integer;
+        Match: Boolean;
+        hp1_Ch: TInsChanges;
+      begin
+        Result := False;
+        if not (cs_opt_level3 in current_settings.optimizerswitches) or
+          not (taicpu(p).opsize in [S_B, S_W, S_L{$ifdef x86_64}, S_Q{$endif x86_64}]) then
+          Exit;
+
+        if MatchOpType(taicpu(p), top_ref, top_reg) then
+          begin
+            p_Ref := taicpu(p).oper[0]^.ref;
+            p_Reg := taicpu(p).oper[1]^.reg;
+            { The load must not change the reference }
+            if RegInRef(p_Reg, p_Ref^) then
+              Exit;
+          end
+        else if MatchOpType(taicpu(p), top_reg, top_ref) then
+          begin
+            p_Reg := taicpu(p).oper[0]^.reg;
+            p_Ref := taicpu(p).oper[1]^.ref;
+          end
+        else
+          Exit;
+
+        { %ah etc. cannot be used together with registers needing a REX
+          prefix }
+        if (getregtype(p_Reg) <> R_INTREGISTER) or
+          (getsubreg(p_Reg) = R_SUBH) or
+          (p_Ref^.volatility <> []) then
+          Exit;
+
+        p_Size := topsize2memsize[taicpu(p).opsize] shr 3;
+
+        hp1 := p;
+        for Count := 1 to MaxSearchDepth do
+          begin
+            if not GetNextInstruction(hp1, hp1) or
+              (hp1.typ <> ait_instruction) then
+              Exit;
+
+            if MatchOpType(taicpu(hp1), top_ref, top_reg) and
+              RefsEqual(p_Ref^, taicpu(hp1).oper[0]^.ref^) then
+              begin
+                Match := False;
+                case taicpu(hp1).opcode of
+                  A_MOV:
+                    Match := (taicpu(hp1).opsize = taicpu(p).opsize);
+                  A_MOVZX, A_MOVSX:
+                    case taicpu(hp1).opsize of
+                      S_BW, S_BL{$ifdef x86_64}, S_BQ{$endif x86_64}:
+                        Match := (taicpu(p).opsize = S_B);
+                      S_WL{$ifdef x86_64}, S_WQ{$endif x86_64}:
+                        Match := (taicpu(p).opsize = S_W);
+                      else
+                        ;
+                    end;
+{$ifdef x86_64}
+                  A_MOVSXD:
+                    Match := (taicpu(hp1).opsize = S_LQ) and (taicpu(p).opsize = S_L);
+{$endif x86_64}
+                  else
+                    ;
+                end;
+
+                if Match then
+                  begin
+                    hp1_Reg := taicpu(hp1).oper[1]^.reg;
+                    { UsedRegs must be updated as well since p is the current
+                      instruction of the main loop }
+                    AllocRegBetween(p_Reg, p, hp1, UsedRegs);
+                    if (taicpu(hp1).opcode = A_MOV) and (hp1_Reg = p_Reg) then
+                      begin
+                        DebugMsg(SPeepholeOptimization + 'Removed load of ' + debug_regname(p_Reg) + ' since it already contains the value (MovMov2Nop, load forwarding)', hp1);
+                        RemoveInstruction(hp1);
+                      end
+                    else
+                      begin
+                        DebugMsg(SPeepholeOptimization + 'Load replaced with ' + debug_regname(p_Reg) + ' since it already contains the value (MovMov2MovMov, load forwarding)', hp1);
+                        taicpu(hp1).loadreg(0, p_Reg);
+                      end;
+                    Result := True;
+                    Exit;
+                  end;
+              end;
+
+            hp1_Ch := insprop[taicpu(hp1).opcode].Ch;
+            { The flags of MOVSD describe the string instruction, the SSE
+              instruction has two operands }
+            if (taicpu(hp1).opcode = A_MOVSD) and (taicpu(hp1).ops = 2) then
+              hp1_Ch := [Ch_Rop1, Ch_Wop2];
+
+            if (is_calljmp(taicpu(hp1).opcode) and (taicpu(hp1).opcode <> A_Jcc)) or
+              ([Ch_All, Ch_WMemEDI] * hp1_Ch <> []) or
+              RegModifiedByInstruction(p_Reg, hp1) or
+              RegModifiedByInstruction(NR_STACK_POINTER_REG, hp1) or
+              (
+                (p_Ref^.base <> NR_NO) and
+{$ifdef x86_64}
+                (p_Ref^.base <> NR_RIP) and
+{$endif x86_64}
+                RegModifiedByInstruction(p_Ref^.base, hp1)
+              ) or
+              (
+                (p_Ref^.index <> NR_NO) and
+                RegModifiedByInstruction(p_Ref^.index, hp1)
+              ) or
+              (
+                (p_Ref^.segment <> NR_NO) and
+                RegModifiedByInstruction(p_Ref^.segment, hp1)
+              ) then
+              Exit;
+
+            { Memory operands which are not known to be only read must not
+              overlap with the reference (the operand of a conditional jump
+              is its destination) }
+            if taicpu(hp1).opcode <> A_Jcc then
+              for X := 0 to taicpu(hp1).ops - 1 do
+                if (taicpu(hp1).oper[X]^.typ = top_ref) and
+                  not InsChangeOnlyReadsOp(hp1_Ch, X) then
+                  begin
+                    hp1_Size := topsize2memsize[taicpu(hp1).opsize] shr 3;
+                    if (hp1_Size = 0) or
+                      RefsMightOverlap(p_Ref^, taicpu(hp1).oper[X]^.ref^, p_Size, hp1_Size) then
+                      Exit;
+                  end;
+          end;
+      end;
+
+
     function TX86AsmOptimizer.DoMovCmpMemOpt(var p : tai; const hp1: tai) : Boolean;
       begin
         Result := False;
@@ -6679,6 +8029,7 @@ unit aoptx86;
                     taicpu(hp1).loadconst(0, 0);
                   end;
                 taicpu(hp1).loadref(1, taicpu(p).oper[0]^.ref^);
+                TrackAndCorrectRefMove(taicpu(p).oper[0]^.ref^,p,hp1,True);
                 DebugMsg(SPeepholeOptimization + 'MOV/CMP -> CMP (memory check)', p);
 
                 RemoveCurrentP(p);
@@ -6763,8 +8114,7 @@ unit aoptx86;
             )
           ) and
           GetNextInstruction(hp3, hp4) and
-          (hp4.typ=ait_label) and
-          (tai_label(hp4).labsym=JumpLoc) and
+          FindLabel(JumpLoc, hp4) and
           (
             not (cs_opt_size in current_settings.optimizerswitches) or
             { If the initial jump is the label's only reference, then it will
@@ -6784,7 +8134,7 @@ unit aoptx86;
           MatchOperand(taicpu(hp2).oper[1]^,taicpu(hp5).oper[1]^) and
           GetNextInstruction(hp5,hp6) and
           (
-            (hp6.typ<>ait_label) or
+            not (hp6.typ in [ait_align, ait_label]) or
             SkipLabels(hp6, hp6)
           ) and
           (hp6.typ=ait_instruction) then
@@ -6806,8 +8156,8 @@ unit aoptx86;
                     { Reuse hp5 }
                     hp5 := getlabelwithsym(TAsmLabel(JumpTargetOp(taicpu(hp3))^.ref^.symbol));
 
-                    { Make sure hp5 doesn't jump back to .L2 (infinite loop) }
-                    if not Assigned(hp5) or (hp5=hp4) or not GetNextInstruction(hp5, hp5) then
+                    { Make sure hp5 doesn't jump back to .L1 (zero distance jump) or .L2 (infinite loop) }
+                    if not Assigned(hp5) or (hp5 = hp_label) or (hp5 = hp4) or not GetNextInstruction(hp5, hp5) then
                       Exit;
 
                     if MatchInstruction(hp5, A_RET, []) then
@@ -6931,8 +8281,8 @@ unit aoptx86;
               begin
                 JumpLoc.decrefs;
                 MakeUnconditional(taicpu(p));
+                { This also increases the reference count }
                 taicpu(p).loadref(0, JumpTargetOp(taicpu(hp3))^.ref^);
-                TAsmLabel(JumpTargetOp(taicpu(hp3))^.ref^.symbol).increfs;
               end
             else
               ConvertJumpToRET(p, hp3);
@@ -6983,8 +8333,10 @@ unit aoptx86;
             if (taicpu(p).opsize >= S_L) and
               GetNextInstructionUsingReg(p,hp1, ActiveReg) and
               MatchInstruction(hp1,A_LEA,[]) and
-              (SuperRegistersEqual(ActiveReg, taicpu(hp1).oper[0]^.ref^.base) or
-               SuperRegistersEqual(ActiveReg, taicpu(hp1).oper[0]^.ref^.index)) and
+              { The reference must use the register itself, not another size of it: the
+                address is then computed at the SUB's width, so its wrap-around is kept }
+              ((ActiveReg = taicpu(hp1).oper[0]^.ref^.base) or
+               (ActiveReg = taicpu(hp1).oper[0]^.ref^.index)) and
               (
                 { Cover the case where the register in the reference is also the destination register }
                 Reg1WriteOverwritesReg2Entirely(taicpu(hp1).oper[1]^.reg, ActiveReg) or
@@ -6997,9 +8349,9 @@ unit aoptx86;
               begin
                 OldOffset := taicpu(hp1).oper[0]^.ref^.offset;
 
-                if ActiveReg=taicpu(hp1).oper[0]^.ref^.base then
+                if SuperRegistersEqual(ActiveReg,taicpu(hp1).oper[0]^.ref^.base) then
                   Dec(taicpu(hp1).oper[0]^.ref^.offset,taicpu(p).oper[0]^.val);
-                if ActiveReg=taicpu(hp1).oper[0]^.ref^.index then
+                if SuperRegistersEqual(ActiveReg,taicpu(hp1).oper[0]^.ref^.index) then
                   Dec(taicpu(hp1).oper[0]^.ref^.offset,taicpu(p).oper[0]^.val*max(taicpu(hp1).oper[0]^.ref^.scalefactor,1));
 
 {$ifdef x86_64}
@@ -7032,63 +8384,58 @@ unit aoptx86;
               MatchInstruction(hp1,A_SUB,[taicpu(p).opsize]) and
               (taicpu(hp1).oper[1]^.reg = ActiveReg) then
               begin
-                if taicpu(hp1).oper[0]^.typ = top_const then
+                { Make sure the flags aren't in use by the second operation }
+                TransferUsedRegs(TmpUsedRegs);
+                UpdateUsedRegsBetween(TmpUsedRegs, tai(p.next), hp1);
+
+                if not RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) then
                   begin
-                    { Merge add const1,%reg; add const2,%reg to add const1+const2,%reg }
-                    ThisConst := taicpu(p).oper[0]^.val + taicpu(hp1).oper[0]^.val;
-                    Result := True;
-
-                    { Handle any overflows }
-                    case taicpu(p).opsize of
-                      S_B:
-                        taicpu(p).oper[0]^.val := ThisConst and $FF;
-                      S_W:
-                        taicpu(p).oper[0]^.val := ThisConst and $FFFF;
-                      S_L:
-                        taicpu(p).oper[0]^.val := ThisConst and $FFFFFFFF;
-{$ifdef x86_64}
-                      S_Q:
-                        if (ThisConst > $7FFFFFFF) or (ThisConst < -2147483648) then
-                          { Overflow; abort }
-                          Result := False
-                        else
-                          taicpu(p).oper[0]^.val := ThisConst;
-{$endif x86_64}
-                      else
-                        InternalError(2021102611);
-                    end;
-
-                    { Result may get set to False again if the combined immediate overflows for S_Q sizes }
-                    if Result then
+                    if (taicpu(hp1).oper[0]^.typ = top_const) then
                       begin
-                        if (taicpu(p).oper[0]^.val < 0) and
-                          (
-                            ((taicpu(p).opsize = S_B) and (taicpu(p).oper[0]^.val <> -128)) or
-                            ((taicpu(p).opsize = S_W) and (taicpu(p).oper[0]^.val <> -32768)) or
-                            ((taicpu(p).opsize in [S_L{$ifdef x86_64}, S_Q{$endif x86_64}]) and (taicpu(p).oper[0]^.val <> -2147483648))
-                          ) then
+                        { Merge add const1,%reg; add const2,%reg to add const1+const2,%reg }
+                        ThisConst := taicpu(p).oper[0]^.val + taicpu(hp1).oper[0]^.val;
+                        Result := True;
+
+                        { Handle any overflows }
+                        case taicpu(p).opsize of
+                          S_B:
+                            taicpu(p).oper[0]^.val := ThisConst and $FF;
+                          S_W:
+                            taicpu(p).oper[0]^.val := ThisConst and $FFFF;
+                          S_L:
+                            taicpu(p).oper[0]^.val := ThisConst and $FFFFFFFF;
+{$ifdef x86_64}
+                          S_Q:
+                            if (ThisConst > $7FFFFFFF) or (ThisConst < -2147483648) then
+                              { Overflow; abort }
+                              Result := False
+                            else
+                              taicpu(p).oper[0]^.val := ThisConst;
+{$endif x86_64}
+                          else
+                            InternalError(2021102611);
+                        end;
+
+                        { Result may get set to False again if the combined immediate overflows for S_Q sizes }
+                        if Result then
                           begin
-                            DebugMsg(SPeepholeOptimization + 'SUB; ADD/SUB -> ADD',p);
-                            taicpu(p).opcode := A_SUB;
-                            taicpu(p).oper[0]^.val := -taicpu(p).oper[0]^.val;
-                          end
-                        else
-                          DebugMsg(SPeepholeOptimization + 'SUB; ADD/SUB -> SUB',p);
-                        RemoveInstruction(hp1);
-                      end;
-                  end
-                else
-                  begin
-                    { Make doubly sure the flags aren't in use because the order of subtractions may affect them }
-                    TransferUsedRegs(TmpUsedRegs);
-                    UpdateUsedRegs(TmpUsedRegs, tai(p.next));
-                    hp2 := p;
-
-                    while not (cs_opt_level3 in current_settings.optimizerswitches) and
-                      GetNextInstruction(hp2, hp2) and (hp2 <> hp1) do
-                      UpdateUsedRegs(TmpUsedRegs, tai(hp2.next));
-
-                    if not RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) then
+                            if (taicpu(p).oper[0]^.val < 0) and
+                              (
+                                ((taicpu(p).opsize = S_B) and (taicpu(p).oper[0]^.val <> -128)) or
+                                ((taicpu(p).opsize = S_W) and (taicpu(p).oper[0]^.val <> -32768)) or
+                                ((taicpu(p).opsize in [S_L{$ifdef x86_64}, S_Q{$endif x86_64}]) and (taicpu(p).oper[0]^.val <> -2147483648))
+                              ) then
+                              begin
+                                DebugMsg(SPeepholeOptimization + 'SUB; ADD/SUB -> ADD',p);
+                                taicpu(p).opcode := A_SUB;
+                                taicpu(p).oper[0]^.val := -taicpu(p).oper[0]^.val;
+                              end
+                            else
+                              DebugMsg(SPeepholeOptimization + 'SUB; ADD/SUB -> SUB',p);
+                            RemoveInstruction(hp1);
+                          end;
+                      end
+                    else
                       begin
                         { Move the constant subtraction to after the reg/ref addition to improve optimisation }
                         DebugMsg(SPeepholeOptimization + 'Add/sub swap 1b done',p);
@@ -7496,19 +8843,18 @@ unit aoptx86;
         end;
       end;
 
-    function TX86AsmOptimizer.OptPass1SHR(var p : tai) : boolean;
+
+    function TX86AsmOptimizer.HandleSHRMerge(var p: tai; const PostPeephole: Boolean): Boolean;
       var
         hp1, hp2: tai;
-        Shift: TCGInt;
+        IdentityMask, Shift: TCGInt;
         LimitSize: Topsize;
         DoNotMerge: Boolean;
       begin
+        if not MatchInstruction(p, A_SHR, []) then
+          InternalError(2025040301);
+
         Result := False;
-
-        { All these optimisations work on "shr const,%reg" }
-        if not MatchOpType(taicpu(p), top_const, top_reg) then
-          Exit;
-
         DoNotMerge := False;
         Shift := taicpu(p).oper[0]^.val;
         LimitSize := taicpu(p).opsize;
@@ -7519,7 +8865,77 @@ unit aoptx86;
             Exit;
 
           case taicpu(hp1).opcode of
-            A_TEST, A_CMP, A_Jcc:
+            A_AND:
+              { Detect:
+                  shr x, %reg
+                  and y, %reg
+
+                If and y, %reg doesn't actually change the value of %reg (e.g. with
+                "shrl $24,%reg; andl $255,%reg", remove the AND instruction.
+
+                (Post-peephole only)
+              }
+              if PostPeephole and
+                (taicpu(hp1).opsize = taicpu(p).opsize) and
+                MatchOpType(taicpu(hp1), top_const, top_reg) and
+                (taicpu(hp1).oper[1]^.reg = taicpu(p).oper[1]^.reg) then
+                begin
+                  { Make sure the FLAGS register isn't in use }
+                  TransferUsedRegs(TmpUsedRegs);
+                  hp2 := p;
+                  repeat
+                    UpdateUsedRegs(TmpUsedRegs, tai(hp2.Next));
+                  until not GetNextInstruction(hp2, hp2) or (hp2 = hp1);
+
+                  if not RegUsedAfterInstruction(NR_DEFAULTFLAGS, hp1, TmpUsedRegs) then
+                    begin
+                      { Generate the identity mask }
+                      case taicpu(p).opsize of
+                        S_B:
+                          IdentityMask := $FF shr Shift;
+                        S_W:
+                          IdentityMask := $FFFF shr Shift;
+                        S_L:
+                          IdentityMask := $FFFFFFFF shr Shift;
+{$ifdef x86_64}
+                        S_Q:
+                          { We need to force the operands to be unsigned 64-bit
+                            integers otherwise the wrong value is generated }
+                          IdentityMask := TCGInt(QWord($FFFFFFFFFFFFFFFF) shr QWord(Shift));
+{$endif x86_64}
+                        else
+                          InternalError(2022081501);
+                      end;
+
+                      if (taicpu(hp1).oper[0]^.val and IdentityMask) = IdentityMask then
+                        begin
+                          DebugMsg(SPeepholeOptimization + 'Removed AND instruction since previous SHR makes this an identity operation (ShrAnd2Shr)', hp1);
+                          { All the possible 1 bits are covered, so we can remove the AND }
+                          hp2 := tai(hp1.Previous);
+                          RemoveInstruction(hp1);
+
+                          { p wasn't actually changed, so don't set Result to True,
+                            but a change was nonetheless made elsewhere }
+                          Include(OptsToCheck, aoc_ForceNewIteration);
+
+                          { Do another pass in case other AND or MOVZX instructions
+                            follow }
+                          hp1 := hp2;
+                          Continue;
+                        end;
+
+                    end;
+                end;
+
+            A_TEST, A_CMP:
+              { Skip over relevant comparisons, but shift instructions must
+                now not be merged since the original value is being read }
+              begin
+                DoNotMerge := True;
+                Continue;
+              end;
+
+            A_Jcc:
               { Skip over conditional jumps and relevant comparisons }
               Continue;
 
@@ -7533,7 +8949,21 @@ unit aoptx86;
 
                   if IsShrMovZFoldable(taicpu(p).opsize, taicpu(hp1).opsize, Shift) then
                     begin
-                      if not SuperRegistersEqual(taicpu(hp1).oper[0]^.reg, taicpu(hp1).oper[1]^.reg) then { Different register target }
+                      if SuperRegistersEqual(taicpu(hp1).oper[0]^.reg, taicpu(hp1).oper[1]^.reg) then
+                        begin
+                          { If the MOVZX instruction reads and writes the same register,
+                            defer this to the post-peephole optimisation stage }
+                          if PostPeephole then
+                            begin
+                              DebugMsg(SPeepholeOptimization + 'Removed MOVZX instruction since previous SHR makes it unnecessary (ShrMovz2Shr)', hp1);
+                              { All the possible 1 bits are covered, so we can remove the MOVZX }
+                              hp2 := tai(hp1.Previous);
+                              RemoveInstruction(hp1);
+
+                              hp1 := hp2;
+                            end;
+                        end
+                      else { Different register target }
                         begin
                           DebugMsg(SPeepholeOptimization + 'Converted MOVZX instruction to MOV since previous SHR makes zero-extension unnecessary (ShrMovz2ShrMov 1)', hp1);
                           taicpu(hp1).opcode := A_MOV;
@@ -7555,10 +8985,49 @@ unit aoptx86;
                           Continue;
                         end;
 
-                      { NOTE: If the MOVZX instruction reads and writes the same
-                        register, defer this to the post-peephole optimisation stage }
                       Exit;
+                    end
+                  else if PostPeephole and
+                    (Shift > 0) and
+                    (taicpu(p).opsize = S_W) and
+                    (taicpu(hp1).opsize = S_WL) and
+                    (taicpu(hp1).oper[0]^.reg = NR_AX) and
+                    (taicpu(hp1).oper[1]^.reg = NR_EAX) then
+                    begin
+                      { Detect:
+                          shr    x,  %ax (x > 0)
+                          ...
+                          movzwl %ax,%eax
+-
+                        Change movzwl %ax,%eax to cwtl (shorter encoding for movswl %ax,%eax)
+
+                        But first, check to see if movzwl %ax,%eax can be removed...
+                      }
+                      hp2 := tai(hp1.Previous);
+
+                      TransferUsedRegs(TmpUsedRegs);
+                      UpdateUsedRegsBetween(UsedRegs, p, hp1);
+
+                      if PostPeepholeOptMovZX(hp1) then
+                        hp1 := hp2
+                      else
+                        begin
+                          DebugMsg(SPeepholeOptimization + 'Converted movzwl %ax,%eax to cwtl (via ShrMovz2ShrCwtl)', hp1);
+                          taicpu(hp1).opcode := A_CWDE;
+                          taicpu(hp1).clearop(0);
+                          taicpu(hp1).clearop(1);
+                          taicpu(hp1).ops := 0;
+                        end;
+
+                      RestoreUsedRegs(TmpUsedRegs);
+                      { Don't need to set aoc_ForceNewIteration if
+                        PostPeepholeOptMovZX returned True because it's the
+                        post-peephole stage }
+
                     end;
+
+                  { Move onto the next instruction }
+                  Continue;
                 end;
             A_SHL, A_SAL, A_SHR:
               if (taicpu(hp1).opsize <= LimitSize) and
@@ -7606,8 +9075,33 @@ unit aoptx86;
               ;
           end;
 
+          { If the register isn't actually modified, move onto the next instruction,
+            but set DoNotMerge to True since the register is being read }
+          if (
+              { Under -O2 and below, GetNextInstructionUsingReg only returns
+                the next instruction, whether or not it contains the register }
+              (cs_opt_level3 in current_settings.optimizerswitches) or
+              RegReadByInstruction(taicpu(p).oper[1]^.reg, hp1)
+            ) and not RegModifiedByInstruction(taicpu(p).oper[1]^.reg, hp1) then
+            begin
+              DoNotMerge := True;
+              Continue;
+            end;
+
           Break;
         until False;
+      end;
+
+
+    function TX86AsmOptimizer.OptPass1SHR(var p : tai) : boolean;
+      begin
+        Result := False;
+
+        { All these optimisations work on "shr const,%reg" }
+        if not MatchOpType(taicpu(p), top_const, top_reg) then
+          Exit;
+
+        Result := HandleSHRMerge(p, False);
       end;
 
 
@@ -7732,6 +9226,56 @@ unit aoptx86;
 
     function TX86AsmOptimizer.OptPass1FSTP(var p: tai): boolean;
       { returns true if a "continue" should be done after this optimization }
+
+      { checks if the temp at ref, written by p, is released within a few instructions
+        after hp and not accessed in between }
+      function TempReleasedSoon(const ref: treference; hp: tai): boolean;
+        const
+          { maximum size of a memory operand, used if the opsize does not tell it }
+          MaxOperSize = 64;
+        var
+          i, count, opersize: longint;
+        begin
+          Result:=false;
+          count:=0;
+          while assigned(hp) do
+            begin
+              case hp.typ of
+                ait_tempalloc:
+                  if not(tai_tempalloc(hp).allocation) and
+                    (tai_tempalloc(hp).temppos=ref.offset) then
+                    begin
+                      { the released temp must cover everything written by p }
+                      Result:=tai_tempalloc(hp).tempsize>=topsize2memsize[taicpu(p).opsize] shr 3;
+                      exit;
+                    end;
+                ait_instruction:
+                  begin
+                    inc(count);
+                    if (count>4) or
+                      is_calljmp(taicpu(hp).opcode) then
+                      exit;
+                    { only accept memory accesses which are known to be disjoint from the temp }
+                    opersize:=topsize2memsize[taicpu(hp).opsize] shr 3;
+                    if opersize=0 then
+                      opersize:=MaxOperSize;
+                    for i:=0 to taicpu(hp).ops-1 do
+                      if (taicpu(hp).oper[i]^.typ=top_ref) and
+                        RefsMightOverlap(taicpu(hp).oper[i]^.ref^,ref,opersize,topsize2memsize[taicpu(p).opsize] shr 3) then
+                        exit;
+                  end;
+                ait_label:
+                  if tai_label(hp).labsym.is_used then
+                    exit;
+                ait_marker:
+                  exit;
+                else
+                  ;
+              end;
+              hp:=tai(hp.next);
+            end;
+        end;
+
       var
         hp1, hp2, hp3: tai;
       begin
@@ -7750,74 +9294,80 @@ unit aoptx86;
           begin
             { replacing fstp f;fld f by fst f is only valid for extended because of rounding or if fastmath is on }
             if ((taicpu(p).opsize=S_FX) or (cs_opt_fastmath in current_settings.optimizerswitches)) and
-               GetNextInstruction(hp1, hp2) and
-               (((hp2.typ = ait_instruction) and
-               IsExitCode(hp2) and
-               (taicpu(p).oper[0]^.ref^.base = current_procinfo.FramePointer) and
-               not(assigned(current_procinfo.procdef.funcretsym) and
-                   (taicpu(p).oper[0]^.ref^.offset < tabstractnormalvarsym(current_procinfo.procdef.funcretsym).localloc.reference.offset)) and
-               (taicpu(p).oper[0]^.ref^.index = NR_NO)) or
-               { fstp <temp>
-                 fld  <temp>
-                 <dealloc> <temp>
-               }
-               ((taicpu(p).oper[0]^.ref^.base = current_procinfo.FramePointer) and
-                (taicpu(p).oper[0]^.ref^.index = NR_NO) and
-                SetAndTest(FindTempDeAlloc(taicpu(p).oper[0]^.ref^.offset,tai(hp1.next)),hp2) and
-                (tai_tempalloc(hp2).temppos=taicpu(p).oper[0]^.ref^.offset) and
-                (((taicpu(p).opsize=S_FX) and (tai_tempalloc(hp2).tempsize=16)) or
-                 ((taicpu(p).opsize in [S_IQ,S_FL]) and (tai_tempalloc(hp2).tempsize=8)) or
-                 ((taicpu(p).opsize=S_FS) and (tai_tempalloc(hp2).tempsize=4))
-                )
-               )
-               ) then
+              (taicpu(p).oper[0]^.ref^.base = current_procinfo.FramePointer) and
+              (taicpu(p).oper[0]^.ref^.index = NR_NO) then
               begin
-                DebugMsg(SPeepholeOptimization + 'FstpFld2<Nop>',p);
-                RemoveInstruction(hp1);
-                RemoveCurrentP(p, hp2);
-                { first case: exit code }
-                if hp2.typ = ait_instruction then
-                  RemoveLastDeallocForFuncRes(p);
-                Result := true;
-              end
-            else
-              { we can do this only in fast math mode as fstp is rounding ...
-                ... still disabled as it breaks the compiler and/or rtl }
-              if { (cs_opt_fastmath in current_settings.optimizerswitches) or }
-                { ... or if another fstp equal to the first one follows }
-                GetNextInstruction(hp1,hp2) and
-                (hp2.typ = ait_instruction) and
-                (taicpu(p).opcode=taicpu(hp2).opcode) and
-                (taicpu(p).opsize=taicpu(hp2).opsize) then
-                begin
-                  if (taicpu(p).oper[0]^.ref^.base = current_procinfo.FramePointer) and
-                    (taicpu(p).oper[0]^.ref^.index = NR_NO) and
-                    SetAndTest(FindTempDeAlloc(taicpu(p).oper[0]^.ref^.offset,tai(hp2.next)),hp3) and
-                    MatchOperand(taicpu(p).oper[0]^,taicpu(hp1).oper[0]^) and
-                    (tai_tempalloc(hp3).temppos=taicpu(p).oper[0]^.ref^.offset) and
-                    (((taicpu(p).opsize=S_FX) and (tai_tempalloc(hp3).tempsize=16)) or
-                     ((taicpu(p).opsize in [S_IQ,S_FL]) and (tai_tempalloc(hp3).tempsize=8)) or
-                     ((taicpu(p).opsize=S_FS) and (tai_tempalloc(hp3).tempsize=4))
-                    ) then
-                    begin
-                      DebugMsg(SPeepholeOptimization + 'FstpFldFstp2Fstp',p);
-                      RemoveCurrentP(p,hp2);
-                      RemoveInstruction(hp1);
-                      Result := true;
-                    end
-                  else if { fst can't store an extended/comp value }
-                    (taicpu(p).opsize <> S_FX) and
-                    (taicpu(p).opsize <> S_IQ) then
-                    begin
-                      if (taicpu(p).opcode = A_FSTP) then
-                        taicpu(p).opcode := A_FST
-                      else
-                        taicpu(p).opcode := A_FIST;
-                      DebugMsg(SPeepholeOptimization + 'FstpFld2Fst',p);
-                      RemoveInstruction(hp1);
-                      Result := true;
-                    end;
-                end;
+                { fstp <local>
+                  fld  <local>
+                  <exit code>
+                }
+                if GetNextInstruction(hp1, hp2) and
+                  (hp2.typ = ait_instruction) and
+                  IsExitCode(hp2) and
+                  not(assigned(current_procinfo.procdef.funcretsym) and
+                      (taicpu(p).oper[0]^.ref^.offset < tabstractnormalvarsym(current_procinfo.procdef.funcretsym).localloc.reference.offset)) then
+                  begin
+                    DebugMsg(SPeepholeOptimization + 'FstpFld2<Nop>',p);
+                    RemoveInstruction(hp1);
+                    RemoveCurrentP(p, hp2);
+                    RemoveLastDeallocForFuncRes(p);
+                    Result := true;
+                    exit;
+                  end;
+                { fstp <temp>
+                  fld  <temp>
+                  <a few instructions not accessing temp>
+                  <dealloc> <temp>
+                }
+                if not(assigned(taicpu(p).oper[0]^.ref^.symbol)) and
+                  TempReleasedSoon(taicpu(p).oper[0]^.ref^,tai(hp1.next)) then
+                  begin
+                    DebugMsg(SPeepholeOptimization + 'FstpFld2<Nop>',p);
+                    hp2:=tai(hp1.next);
+                    RemoveInstruction(hp1);
+                    RemoveCurrentP(p, hp2);
+                    Result := true;
+                    exit;
+                  end;
+              end;
+
+            { we can do this only in fast math mode as fstp is rounding ...
+              ... still disabled as it breaks the compiler and/or rtl }
+            if { (cs_opt_fastmath in current_settings.optimizerswitches) or }
+              { ... or if another fstp equal to the first one follows }
+              GetNextInstruction(hp1,hp2) and
+              (hp2.typ = ait_instruction) and
+              (taicpu(p).opcode=taicpu(hp2).opcode) and
+              (taicpu(p).opsize=taicpu(hp2).opsize) then
+              begin
+                if (taicpu(p).oper[0]^.ref^.base = current_procinfo.FramePointer) and
+                  (taicpu(p).oper[0]^.ref^.index = NR_NO) and
+                  SetAndTest(FindTempDeAlloc(taicpu(p).oper[0]^.ref^.offset,tai(hp2.next)),hp3) and
+                  MatchOperand(taicpu(p).oper[0]^,taicpu(hp1).oper[0]^) and
+                  (tai_tempalloc(hp3).temppos=taicpu(p).oper[0]^.ref^.offset) and
+                  (((taicpu(p).opsize=S_FX) and (tai_tempalloc(hp3).tempsize=16)) or
+                   ((taicpu(p).opsize in [S_IQ,S_FL]) and (tai_tempalloc(hp3).tempsize=8)) or
+                   ((taicpu(p).opsize=S_FS) and (tai_tempalloc(hp3).tempsize=4))
+                  ) then
+                  begin
+                    DebugMsg(SPeepholeOptimization + 'FstpFldFstp2Fstp',p);
+                    RemoveCurrentP(p,hp2);
+                    RemoveInstruction(hp1);
+                    Result := true;
+                  end
+                else if { fst can't store an extended/comp value }
+                  (taicpu(p).opsize <> S_FX) and
+                  (taicpu(p).opsize <> S_IQ) then
+                  begin
+                    if (taicpu(p).opcode = A_FSTP) then
+                      taicpu(p).opcode := A_FST
+                    else
+                      taicpu(p).opcode := A_FIST;
+                    DebugMsg(SPeepholeOptimization + 'FstpFld2Fst',p);
+                    RemoveInstruction(hp1);
+                    Result := true;
+                  end;
+              end;
           end;
       end;
 
@@ -7943,8 +9493,8 @@ unit aoptx86;
      function TX86AsmOptimizer.OptPass1Cmp(var p: tai): boolean;
        var
          v: TCGInt;
-         true_hp1, hp1, hp2, p_dist, p_jump, hp1_dist, p_label, hp1_label: tai;
-         FirstMatch, TempBool: Boolean;
+         true_hp1, hp1, hp2, p_dist, p_jump, hp1_dist, p_label, hp1_label, hp_jcc, hp_mov: tai;
+         FirstMatch, do_opt: Boolean;
          NewReg: TRegister;
          JumpLabel, JumpLabel_dist, JumpLabel_far: TAsmLabel;
        begin
@@ -7980,9 +9530,9 @@ unit aoptx86;
                  { Do jump optimisations first in case the condition becomes
                    unnecessary }
 
-                 TempBool := True;
-                 if DoJumpOptimizations(p_jump, TempBool) or
-                   not TempBool then
+                 do_opt := True;
+                 if DoJumpOptimizations(p_jump, do_opt) or
+                   not do_opt then
                    begin
 
                      if Assigned(p_jump) then
@@ -8022,8 +9572,8 @@ unit aoptx86;
                  JumpLabel := TAsmLabel(taicpu(p_jump).oper[0]^.ref^.symbol);
                  if GetNextInstruction(p_jump, hp2) and
                    (
-                     OptimizeConditionalJump(JumpLabel, p_jump, hp2, TempBool) or
-                     not TempBool
+                     OptimizeConditionalJump(JumpLabel, p_jump, hp2, do_opt) or
+                     not do_opt
                    ) then
                    begin
                      hp1 := p_jump;
@@ -8038,6 +9588,7 @@ unit aoptx86;
                  if Assigned(p_label) and
                    GetNextInstruction(p_label, p_dist) and
                    MatchInstruction(p_dist, A_CMP, []) and
+                   (taicpu(p_dist).opsize=taicpu(p).opsize) and
                    MatchOperand(taicpu(p_dist).oper[0]^, taicpu(p).oper[0]^) and
                    MatchOperand(taicpu(p_dist).oper[1]^, taicpu(p).oper[1]^) and
                    GetNextInstruction(p_dist, hp1_dist) and
@@ -8166,7 +9717,7 @@ unit aoptx86;
 
                Change to:
                  mov       x, y    (x and y will always be equal in the end)
-               @lbl:               (may beceome a dead label)
+               @lbl:               (may become a dead label)
 
 
                Also:
@@ -8269,7 +9820,7 @@ unit aoptx86;
                          tai_label(p_label).labsym.decrefs;
 
                          { Prefer adding before the next instruction so the FLAGS
-                           register is deallicated first  }
+                           register is deallocated first  }
                          AsmL.InsertBefore(
                            taicpu.op_reg_reg(A_OR, S_B, NewReg, taicpu(p_dist).oper[0]^.reg),
                            hp1_dist
@@ -8280,6 +9831,105 @@ unit aoptx86;
                            modified, is still intact and might be optimised by the
                            SETcc optimisation below }
                        end;
+                   end;
+               end;
+           end;
+
+         {
+           Search for:
+             cmp   $x,ref
+             j(c)  @lbl
+             mov   ref,%reg   (same reference and size)
+
+           And change to:
+             mov   ref,%reg
+             cmp   $x,%reg
+             j(c)  @lbl
+
+           If %reg is not in use before the comparison, it is not in use at
+           @lbl either, so loading it on both paths is safe. This saves a
+           memory access and the comparison becomes shorter ("cmp $0,%reg" is
+           turned into "test %reg,%reg" on the next iteration).
+
+           The load may also be a zero (sign) extension if the condition is an
+           equality or unsigned (signed) one and the flags are not used
+           afterwards; the comparison is then done with the extended value.
+         }
+         if (taicpu(p).oper[0]^.typ = top_const) and
+           (taicpu(p).oper[1]^.typ = top_ref) and
+           GetNextInstruction(p, hp_jcc) and
+           MatchInstruction(hp_jcc, A_Jcc, []) and
+           GetNextInstruction(hp_jcc, hp_mov) and
+           MatchInstruction(hp_mov, [A_MOV, A_MOVZX, A_MOVSX{$ifdef x86_64}, A_MOVSXD{$endif x86_64}], []) and
+           MatchOpType(taicpu(hp_mov), top_ref, top_reg) and
+           RefsEqual(taicpu(p).oper[1]^.ref^, taicpu(hp_mov).oper[0]^.ref^) then
+           begin
+             do_opt := False;
+             v := taicpu(p).oper[0]^.val;
+             if taicpu(hp_mov).opcode = A_MOV then
+               do_opt := (taicpu(hp_mov).opsize = taicpu(p).opsize)
+             else
+               begin
+                 { size of the memory operand of the extension }
+                 case taicpu(hp_mov).opsize of
+                   S_BW, S_BL{$ifdef x86_64}, S_BQ{$endif x86_64}:
+                     do_opt := (taicpu(p).opsize = S_B);
+                   S_WL{$ifdef x86_64}, S_WQ{$endif x86_64}:
+                     do_opt := (taicpu(p).opsize = S_W);
+{$ifdef x86_64}
+                   S_LQ:
+                     do_opt := (taicpu(p).opsize = S_L);
+{$endif x86_64}
+                   else
+                     ;
+                 end;
+                 if do_opt then
+                   begin
+{$push}{$R-}{$Q-}
+                     if taicpu(hp_mov).opcode = A_MOVZX then
+                       begin
+                         do_opt := taicpu(hp_jcc).condition in [C_E, C_Z, C_NE, C_NZ,
+                           C_A, C_AE, C_B, C_BE, C_C, C_NA, C_NAE, C_NB, C_NBE, C_NC];
+                         case taicpu(p).opsize of
+                           S_B: v := v and $FF;
+                           S_W: v := v and $FFFF;
+                           else
+                             ;
+                         end;
+                       end
+                     else
+                       begin
+                         do_opt := taicpu(hp_jcc).condition in [C_E, C_Z, C_NE, C_NZ,
+                           C_G, C_GE, C_L, C_LE, C_NG, C_NGE, C_NL, C_NLE];
+                         case taicpu(p).opsize of
+                           S_B: v := shortint(v);
+                           S_W: v := smallint(v);
+                           S_L: v := longint(v);
+                           else
+                             ;
+                         end;
+                       end;
+{$pop}
+                   end;
+               end;
+
+             if do_opt then
+               begin
+                 { taicpu(hp_mov).oper[1]^.reg and flags could be in use (in theory) in a loop }
+                 TransferUsedRegs(TmpUsedRegs);
+                 UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
+                 if not RegInUsedRegs(taicpu(hp_mov).oper[1]^.reg, TmpUsedRegs) and
+                   not RegUsedAfterInstruction(NR_DEFAULTFLAGS, hp_jcc, TmpUsedRegs) then
+                   begin
+                     DebugMsg(SPeepholeOptimization + 'CmpJccMov2MovCmpJcc', p);
+                     asml.Remove(hp_mov);
+                     asml.InsertBefore(hp_mov, p);
+                     AllocRegBetween(taicpu(hp_mov).oper[1]^.reg, hp_mov, hp_jcc, UsedRegs);
+                     taicpu(p).loadreg(1, taicpu(hp_mov).oper[1]^.reg);
+                     taicpu(p).loadconst(0, v);
+                     taicpu(p).opsize := reg2opsize(taicpu(hp_mov).oper[1]^.reg);
+                     Result := True;
+                     Exit;
                    end;
                end;
            end;
@@ -8512,7 +10162,7 @@ unit aoptx86;
              pxor reg2,reg2
         }
         else if GetNextInstruction(p,hp1) and
-          { we mix single and double opperations here because we assume that the compiler
+          { we mix single and double operations here because we assume that the compiler
             generates vmovapd only after double operations and vmovaps only after single operations }
           MatchInstruction(hp1,A_MOVAPD,A_MOVAPS,[S_NO]) and
           MatchOperand(taicpu(p).oper[0]^,taicpu(p).oper[1]^) and
@@ -8597,13 +10247,13 @@ unit aoptx86;
 
              vpxor reg2,reg2,reg2
 
-             to avoid unncessary data dependencies
+             to avoid unnecessary data dependencies
        }
        else if MatchOperand(taicpu(p).oper[0]^,taicpu(p).oper[1]^) and
          MatchOpType(taicpu(p),top_reg,top_reg,top_reg) then
          begin
            DebugMsg(SPeepholeOptimization + 'VPXor2VPXor done',p);
-           { avoid unncessary data dependency }
+           { avoid unnecessary data dependency }
            taicpu(p).loadreg(0,taicpu(p).oper[2]^.reg);
            taicpu(p).loadreg(1,taicpu(p).oper[2]^.reg);
            result:=true;
@@ -8727,12 +10377,99 @@ unit aoptx86;
      end;
 
 
+   { Removes a "jp" that is not needed because the flags come from a floating
+     point comparison: an unordered result sets ZF, PF and CF to 1, so
+       jp  .L1                  jp  .L1
+       jna .L1        or        jae .L2
+                              .L1:
+     behave the same without the jp (jna/jnae/je/jp jump to .L1 anyway,
+     jnbe/jnb/jne/jnp don't jump and fall through to .L1). Such pairs
+     appear after the jump optimizations, the code generator emits
+     "jp .Lx; ja .Ly; .Lx:" for > and >= (tcgx86.a_jmp_flags). }
+   function TX86AsmOptimizer.DoJpRemoval(var p : tai) : Boolean;
+     const
+       { conditions which are true resp. false after an unordered result,
+         SF and OF are not considered }
+       UnorderedTrueConds = [C_E, C_Z, C_B, C_C, C_NAE, C_BE, C_NA, C_P, C_PE];
+       UnorderedFalseConds = [C_NE, C_NZ, C_AE, C_NB, C_NC, C_A, C_NBE, C_NP, C_PO];
+     var
+       hp1, hp2: tai;
+       JumpLabel: TAsmLabel;
+       Count: Integer;
+     begin
+       Result := False;
+       if not IsJumpToLabel(taicpu(p)) or
+         not GetNextInstruction(p, hp1) or
+         not MatchInstruction(hp1, A_Jcc, []) or
+         not IsJumpToLabel(taicpu(hp1)) then
+         Exit;
+
+       JumpLabel := TAsmLabel(taicpu(p).oper[0]^.ref^.symbol);
+       if taicpu(hp1).condition in UnorderedTrueConds then
+         begin
+           if taicpu(hp1).oper[0]^.ref^.symbol <> JumpLabel then
+             Exit;
+         end
+       else if taicpu(hp1).condition in UnorderedFalseConds then
+         begin
+           if not GetNextInstruction(hp1, hp2) or
+             not FindLabel(JumpLabel, hp2) then
+             Exit;
+         end
+       else
+         Exit;
+
+       { The flags must come from a floating point comparison; go back on the
+         fall-through path over instructions that don't change the flags }
+       hp2 := p;
+       Count := 0;
+       repeat
+         { the loop may only be left by finding the comparison, so the limits
+           of the search are checked here }
+         if (Count > 8) or
+           (not(cs_opt_level3 in current_settings.optimizerswitches) and (Count > 1)) or
+           not GetLastInstruction(hp2, hp2) or
+           (hp2.typ <> ait_instruction) then
+           Exit;
+
+         case taicpu(hp2).opcode of
+           A_COMISS, A_COMISD, A_UCOMISS, A_UCOMISD,
+           A_VCOMISS, A_VCOMISD, A_VUCOMISS, A_VUCOMISD,
+           A_VCOMISH, A_VUCOMISH,
+           A_FCOMI, A_FCOMIP, A_FUCOMI, A_FUCOMIP:
+             Break;
+           A_Jcc:
+             { a conditional jump does not change the flags and p is on its
+               fall-through path };
+           else
+             if is_calljmp(taicpu(hp2).opcode) or
+               RegModifiedByInstruction(NR_DEFAULTFLAGS, hp2) then
+               Exit;
+         end;
+         Inc(Count);
+       until False;
+
+       if taicpu(hp1).condition in UnorderedTrueConds then
+         DebugMsg(SPeepholeOptimization + 'JpJcc2Jcc (unordered result already jumps)', p)
+       else
+         DebugMsg(SPeepholeOptimization + 'JpJccLbl2JccLbl (unordered result falls through to label)', p);
+
+       JumpLabel.DecRefs;
+       RemoveCurrentP(p, hp1);
+       Result := True;
+     end;
+
+
    function TX86AsmOptimizer.OptPass1Jcc(var p : tai) : boolean;
      var
        hp1, hp2, hp3, hp4, hp5: tai;
        ThisReg: TRegister;
      begin
        Result := False;
+       if (taicpu(p).condition in [C_P, C_PE]) and
+         DoJpRemoval(p) then
+           Exit(True);
+
        if not GetNextInstruction(p,hp1) then
          Exit;
 
@@ -8779,8 +10516,7 @@ unit aoptx86;
          GetNextInstruction(hp1,hp2) and
          MatchInstruction(hp2,A_JMP,[]) and (taicpu(hp2).oper[0]^.ref^.refaddr=addr_full) and
          GetNextInstruction(hp2,hp3) and
-         (hp3.typ=ait_label) and
-         (tasmlabel(taicpu(p).oper[0]^.ref^.symbol)=tai_label(hp3).labsym) and
+         FindLabel(tasmlabel(taicpu(p).oper[0]^.ref^.symbol), hp3) and
          GetNextInstruction(hp3,hp4) and
          MatchInstruction(hp4,A_MOV,[taicpu(hp1).opsize]) and
          (taicpu(hp4).oper[0]^.typ = top_const) and
@@ -8790,8 +10526,7 @@ unit aoptx86;
          ) and
          MatchOperand(taicpu(hp1).oper[1]^,taicpu(hp4).oper[1]^) and
          GetNextInstruction(hp4,hp5) and
-         (hp5.typ=ait_label) and
-         (tasmlabel(taicpu(hp2).oper[0]^.ref^.symbol)=tai_label(hp5).labsym) then
+         FindLabel(tasmlabel(taicpu(hp2).oper[0]^.ref^.symbol), hp5) then
          begin
            if (taicpu(hp1).oper[0]^.val = 1) and (taicpu(hp4).oper[0]^.val = 0) then
              taicpu(p).condition := inverse_cond(taicpu(p).condition);
@@ -8993,8 +10728,11 @@ unit aoptx86;
                         RemoveInstruction(hp2)
                       else
                         begin
+                          { Upper 128 bits will be set to zero; change to XMM
+                            to avoid requirement of AVX2 }
+                          setsubreg(CurrentReg, R_SUBMMX);
                           taicpu(hp2).opcode := A_VPXOR;
-                          taicpu(hp2).opsize := S_YMM;
+                          taicpu(hp2).opsize := S_XMM;
                           taicpu(hp2).loadreg(0, CurrentReg);
                           taicpu(hp2).loadreg(1, CurrentReg);
                           taicpu(hp2).loadreg(2, CurrentReg);
@@ -9054,8 +10792,11 @@ unit aoptx86;
                             RemoveInstruction(hp1)
                           else
                             begin
+                              { Upper 128 bits will be set to zero; change to
+                                XMM to avoid requirement of AVX2 }
+                              setsubreg(CurrentReg, R_SUBMMX);
                               taicpu(hp1).opcode := A_VPXOR;
-                              taicpu(hp1).opsize := S_YMM;
+                              taicpu(hp1).opsize := S_XMM;
                               taicpu(hp1).loadreg(0, CurrentReg);
                               taicpu(hp1).loadreg(1, CurrentReg);
                               taicpu(hp1).loadreg(2, CurrentReg);
@@ -9349,13 +11090,7 @@ unit aoptx86;
 
 
   const
-    WriteOp: array[0..3] of set of TInsChange = (
-      [Ch_Wop1, Ch_RWop1, Ch_Mop1],
-      [Ch_Wop2, Ch_RWop2, Ch_Mop2],
-      [Ch_Wop3, Ch_RWop3, Ch_Mop3],
-      [Ch_Wop4, Ch_RWop4, Ch_Mop4]);
-
-    RegWriteFlags: array[0..7] of set of TInsChange = (
+    RegWriteFlags: array[0..7] of TInsChanges = (
       { The order is important: EAX, ECX, EDX, EBX, ESI, EDI, EBP, ESP }
       [Ch_WEAX, Ch_RWEAX, Ch_MEAX{$ifdef x86_64}, Ch_WRAX, Ch_RWRAX, Ch_MRAX{$endif x86_64}],
       [Ch_WECX, Ch_RWECX, Ch_MECX{$ifdef x86_64}, Ch_WRCX, Ch_RWRCX, Ch_MRCX{$endif x86_64}],
@@ -9409,7 +11144,7 @@ unit aoptx86;
       for X := 0 to taicpu(hp1).ops - 1 do
         begin
           { Check to see if this operand writes to something }
-          if ((WriteOp[X] * InsProp[taicpu(hp1).opcode].Ch) <> []) and
+          if InsChangeWritesOp(InsProp[taicpu(hp1).opcode].Ch, X) and
             { And matches something in the CMP/TEST instruction }
             (
               MatchOperand(taicpu(hp1).oper[X]^, taicpu(p).oper[0]^) or
@@ -9436,7 +11171,7 @@ unit aoptx86;
       for X := 0 to taicpu(p).ops - 1 do
         begin
           { Check to see if this operand writes to something }
-          if ((WriteOp[X] * InsProp[taicpu(p).opcode].Ch) <> []) and
+          if InsChangeWritesOp(InsProp[taicpu(p).opcode].Ch, X) and
             { And matches something in hp1 }
             (taicpu(p).oper[X]^.typ = top_reg) and
             RegInInstruction(taicpu(p).oper[X]^.reg, hp1) then
@@ -9587,10 +11322,6 @@ unit aoptx86;
             { Re-evaluate from p_last.  Probably could be faster, but it's guaranteed to be correct }
             Continue;
 
-          JumpLabel := TAsmLabel(taicpu(hp1).oper[0]^.ref^.symbol);
-          if not Assigned(JumpLabel) then
-            InternalError(2024012801);
-
           { Optimise the J(c); stc/clc optimisation first since this will
             get missed if the main optimisation takes place }
           if (taicpu(hp1).opcode = A_JCC) then
@@ -9602,6 +11333,12 @@ unit aoptx86;
                   Result := True;
                   Exit;
                 end;
+
+              { TryJccStcClcOpts calls "DoJumpOptimizations", which may change
+                the label destination, so only grab the label name afterwards }
+              JumpLabel := TAsmLabel(taicpu(hp1).oper[0]^.ref^.symbol);
+              if not Assigned(JumpLabel) then
+                InternalError(2024012802);
 
               hp2 := nil; { Suppress compiler warning }
 
@@ -9642,6 +11379,12 @@ unit aoptx86;
                       Exit;
                     end;
                 end;
+            end
+          else
+            begin
+              JumpLabel := TAsmLabel(taicpu(hp1).oper[0]^.ref^.symbol);
+              if not Assigned(JumpLabel) then
+                InternalError(2024012801);
             end;
 
           hp2 := nil; { Suppress compiler warning }
@@ -9816,7 +11559,7 @@ unit aoptx86;
         Exit;}
 
       { Sometimes, the CMOV optimisations in OptPass2Jcc are a bit overzealous
-        and make a slightly inefficent result on branching-type blocks, notably
+        and make a slightly inefficient result on branching-type blocks, notably
         when setting a function result then jumping to the function epilogue.
 
         In this case, change:
@@ -9883,7 +11626,10 @@ unit aoptx86;
                           { Found a constant! }
                           taicpu(p).loadconst(0, taicpu(hp1).oper[0]^.val);
 
-                          if not RegUsedAfterInstruction(taicpu(hp1).oper[1]^.reg, p, UsedRegs) then
+                          { A CMOV block can share this register between several
+                            CMOVs, and an earlier one may still read it }
+                          if not RegUsedBetween(taicpu(hp1).oper[1]^.reg, hp1, p) and
+                            not RegUsedAfterInstruction(taicpu(hp1).oper[1]^.reg, p, UsedRegs) then
                             { The source register is no longer in use }
                             RemoveInstruction(hp1);
 
@@ -9926,55 +11672,71 @@ unit aoptx86;
 
       var
         NewRef: TReference;
-        hp1, hp2, hp3, hp4: Tai;
+        hp1, hp2, hp3: Tai;
 {$ifndef x86_64}
+        hp4: tai;
         OperIdx: Integer;
 {$endif x86_64}
         NewInstr : Taicpu;
-        NewAligh : Tai_align;
         DestLabel: TAsmLabel;
         TempTracking: TAllUsedRegs;
 
         function TryMovArith2Lea(InputInstr: tai): Boolean;
           var
             NextInstr: tai;
+            NextPresent: Boolean;
           begin
             Result := False;
-            UpdateUsedRegs(TmpUsedRegs, tai(InputInstr.Next));
 
-            if not GetNextInstruction(InputInstr, NextInstr) or
-              (
-                { The FLAGS register isn't always tracked properly, so do not
-                  perform this optimisation if a conditional statement follows }
-                not RegReadByInstruction(NR_DEFAULTFLAGS, NextInstr) and
-                not RegUsedAfterInstruction(NR_DEFAULTFLAGS, NextInstr, TmpUsedRegs)
-              ) then
+            { be lazy, checking separately for sub would be slightly better }
+            if (taicpu(InputInstr).oper[0]^.typ = top_const) and
+              (abs(taicpu(InputInstr).oper[0]^.val)<=$7fffffff) then
               begin
-                reference_reset(NewRef, 1, []);
-                NewRef.base := taicpu(p).oper[0]^.reg;
-                NewRef.scalefactor := 1;
-
-                if taicpu(InputInstr).opcode = A_ADD then
+                NextPresent := GetNextInstruction(InputInstr, NextInstr);
+                if NextPresent then
                   begin
-                    DebugMsg(SPeepholeOptimization + 'MovAdd2Lea', p);
-                    NewRef.offset := taicpu(InputInstr).oper[0]^.val;
-                  end
-                else
-                  begin
-                    DebugMsg(SPeepholeOptimization + 'MovSub2Lea', p);
-                    NewRef.offset := -taicpu(InputInstr).oper[0]^.val;
+                    { Try to avoid using TmpUsedRegs if possible (it's slow!) }
+                    TransferUsedRegs(TmpUsedRegs);
+                    UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
+                    UpdateUsedRegs(TmpUsedRegs, tai(InputInstr.Next));
                   end;
 
-                taicpu(p).opcode := A_LEA;
-                taicpu(p).loadref(0, NewRef);
+                if (
+                    not NextPresent or
+                    (
+                      { The FLAGS register isn't always tracked properly, so do not
+                        perform this optimisation if a conditional statement follows }
+                      not RegReadByInstruction(NR_DEFAULTFLAGS, NextInstr) and
+                      not RegUsedAfterInstruction(NR_DEFAULTFLAGS, NextInstr, TmpUsedRegs)
+                    )
+                  ) then
+                  begin
+                    reference_reset(NewRef, 1, []);
+                    NewRef.base := taicpu(p).oper[0]^.reg;
+                    NewRef.scalefactor := 1;
 
-                { For the sake of debugging, have the line info match the
-                  arithmetic instruction rather than the MOV instruction }
-                taicpu(p).fileinfo := taicpu(InputInstr).fileinfo;
+                    if taicpu(InputInstr).opcode = A_ADD then
+                      begin
+                        DebugMsg(SPeepholeOptimization + 'MovAdd2Lea', p);
+                        NewRef.offset := taicpu(InputInstr).oper[0]^.val;
+                      end
+                    else
+                      begin
+                        DebugMsg(SPeepholeOptimization + 'MovSub2Lea', p);
+                        NewRef.offset := -taicpu(InputInstr).oper[0]^.val;
+                      end;
 
-                RemoveInstruction(InputInstr);
+                    taicpu(p).opcode := A_LEA;
+                    taicpu(p).loadref(0, NewRef);
 
-                Result := True;
+                    { For the sake of debugging, have the line info match the
+                      arithmetic instruction rather than the MOV instruction }
+                    taicpu(p).fileinfo := taicpu(InputInstr).fileinfo;
+
+                    RemoveInstruction(InputInstr);
+
+                    Result := True;
+                  end;
               end;
           end;
 
@@ -10086,7 +11848,7 @@ unit aoptx86;
 
                       if Result then
                         begin
-                          { Just so we have something to insert as a paremeter}
+                          { Just so we have something to insert as a parameter}
                           reference_reset(NewRef, 1, []);
                           NewInstr := taicpu.op_ref(A_JMP, S_NO, NewRef);
 
@@ -10166,7 +11928,7 @@ unit aoptx86;
               SuperRegistersEqual(taicpu(hp2).oper[1]^.reg, taicpu(p).oper[0]^.reg) and
               GetNextInstruction(hp2, hp3) and
               MatchInstruction(hp3, A_MOV, A_Jcc, []) and
-              { Make sure the operands in the camparison can be safely replaced }
+              { Make sure the operands in the comparison can be safely replaced }
               (
                 not RegInOp(taicpu(p).oper[0]^.reg, taicpu(hp1).oper[0]^) or
                 ReplaceRegisterInOper(taicpu(hp1), 0, taicpu(p).oper[0]^.reg, taicpu(p).oper[1]^.reg)
@@ -10230,36 +11992,32 @@ unit aoptx86;
               To:
                 leal/q x(%reg1),%reg2   leal/q -x(%reg1),%reg2
             }
-            if (taicpu(hp1).oper[0]^.typ = top_const) and
-              { be lazy, checking separately for sub would be slightly better }
-              (abs(taicpu(hp1).oper[0]^.val)<=$7fffffff) then
+            if TryMovArith2Lea(hp1) then
               begin
-                TransferUsedRegs(TmpUsedRegs);
-                UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
-                if TryMovArith2Lea(hp1) then
-                  begin
-                    Result := True;
-                    Exit;
-                  end
+                Result := True;
+                Exit;
               end
-            else if not RegInOp(taicpu(p).oper[1]^.reg, taicpu(hp1).oper[0]^) and
-              GetNextInstructionUsingReg(hp1, hp2, taicpu(p).oper[1]^.reg) and
+            else if
               { Same as above, but also adds or subtracts to %reg2 in between.
                 It's still valid as long as the flags aren't in use }
+              (
+                (
+                  MatchInstruction(hp1,A_ADD,A_SUB,A_LEA,[]) and
+                  not RegInOp(taicpu(p).oper[1]^.reg, taicpu(hp1).oper[0]^)
+                ) or
+                (
+                  not RegModifiedByInstruction(taicpu(p).oper[1]^.reg, taicpu(hp1)) and
+                  { If it's not modified, make sure it isn't read as is }
+                  not RegReadByInstruction(taicpu(p).oper[1]^.reg, taicpu(hp1))
+                )
+              ) and
+              GetNextInstructionUsingReg(hp1, hp2, taicpu(p).oper[1]^.reg) and
               MatchInstruction(hp2,A_ADD,A_SUB,[taicpu(p).opsize]) and
-              MatchOpType(taicpu(hp2), top_const, top_reg) and
-              (taicpu(hp2).oper[1]^.reg = taicpu(p).oper[1]^.reg) and
-              { be lazy, checking separately for sub would be slightly better }
-              (abs(taicpu(hp2).oper[0]^.val)<=$7fffffff) then
+              MatchOperand(taicpu(hp2).oper[1]^, taicpu(p).oper[1]^.reg) and
+              TryMovArith2Lea(hp2) then
               begin
-                TransferUsedRegs(TmpUsedRegs);
-                UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
-                UpdateUsedRegs(TmpUsedRegs, tai(hp1.Next));
-                if TryMovArith2Lea(hp2) then
-                  begin
-                    Result := True;
-                    Exit;
-                  end;
+                Result := True;
+                Exit;
               end;
           end;
 
@@ -10739,6 +12497,93 @@ unit aoptx86;
 {$endif x86_64}
           end;
 
+{$ifdef x86_64}
+        { Note, this optimisation was moved from Pass 1 because the CMOV
+          optimisations in OptPass2Jcc fall foul of the loss of information
+          about the upper 32 bits of the target register.  Fixes #41317. }
+
+        { Change:
+            movl %reg1l,%reg2l
+            movq %reg2q,%reg3q  (%reg1 <> %reg3)
+
+          To:
+            movl %reg1l,%reg2l
+            movl %reg1l,%reg3l  (Upper 32 bits of %reg3q will be zero)
+        }
+        if MatchOpType(taicpu(p), top_reg, top_reg) and
+          (taicpu(p).opsize = S_L) then
+          begin
+            { If the movq instruction is followed by addq or subq, it
+              might be possible to convert them to a leaq instruction
+              whose opportunity might be lost if it's changed to a movl
+              first, so we can't do this optimisation on a first iteration }
+            if not (aoc_MovlMovq2MovlMovl in OptsToCheck) and
+              not NotFirstIteration and
+              { If -O2 and under, do the optimisation anyway because Pass 2
+                won't run more than once }
+              (cs_opt_level3 in current_settings.optimizerswitches) then
+              begin
+                { Flag that we need to run Pass 2 again }
+                Include(OptsToCheck, aoc_ForceNewIteration);
+              end
+            else
+              begin
+                TransferUsedRegs(TmpUsedRegs);
+                 { Mark the start point for sequential calls to
+                   GetNextInstructionUsingReg, RegModifiedBetween and
+                   UpdateUsedRegsBetween in case this optimisation is run multiple
+                   times }
+                hp2 := p;
+                repeat
+                  if (
+                      not(cs_opt_level3 in current_settings.optimizerswitches) or
+                      { Look further ahead for this one }
+                      GetNextInstructionUsingReg(hp2, hp1, taicpu(p).oper[1]^.reg)
+                    ) and
+                    MatchInstruction(hp1,A_MOV,[S_Q]) and
+                    not RegModifiedBetween(taicpu(p).oper[0]^.reg, hp2, hp1) and
+                    MatchOpType(taicpu(hp1), top_reg, top_reg) and
+                    SuperRegistersEqual(taicpu(p).oper[1]^.reg, taicpu(hp1).oper[0]^.reg) then
+                    begin
+                      UpdateUsedRegsBetween(TmpUsedRegs, tai(hp2.Next), hp1);
+
+                      taicpu(hp1).opsize := S_L;
+                      taicpu(hp1).loadreg(0, taicpu(p).oper[0]^.reg);
+                      setsubreg(taicpu(hp1).oper[1]^.reg, R_SUBD);
+
+                      AllocRegBetween(taicpu(p).oper[0]^.reg, p, hp1, TmpUsedRegs);
+
+                      DebugMsg(SPeepholeOptimization + 'Made 32-to-64-bit zero extension more efficient (MovlMovq2MovlMovl 1)', hp1);
+
+                      if not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, hp1, TmpUsedRegs) then
+                        begin
+                          DebugMsg(SPeepholeOptimization + 'Mov2Nop 8 done', p);
+                          RemoveCurrentP(p);
+                          Result := True;
+                          Exit;
+                        end;
+
+                      { Initial instruction wasn't actually changed }
+                      Include(OptsToCheck, aoc_ForceNewIteration);
+
+                      if (cs_opt_level3 in current_settings.optimizerswitches) then
+                        begin
+                          { GetNextInstructionUsingReg will return a different
+                            instruction, so check this optimisation again }
+
+                          { Update the start point for the next calls to
+                            GetNextInstructionUsingReg, RegModifiedBetween and
+                            UpdateUsedRegsBetween to grant a speed boost }
+                          hp2 := hp1;
+                          Continue; { Jump back to "repeat" }
+                        end;
+                    end;
+                  Break;
+                until False;
+              end;
+          end;
+{$endif x86_64}
+
         if FuncMov2Func(p, hp1) then
           begin
             Result := True;
@@ -10762,16 +12607,16 @@ unit aoptx86;
         InstrList: array of taicpu;
         InstrMax, Index: Integer;
         UpperLimit, SignedUpperLimit, SignedUpperLimitBottom,
-        LowerLimit, SignedLowerLimit, SignedLowerLimitBottom,
+        LowerLimit, SignedLowerLimit,
         TryShiftDownLimit, TryShiftDownSignedLimit, TryShiftDownSignedLimitLower,
         WorkingValue: TCgInt;
 
         PreMessage: string;
 
         { Data flow analysis }
-        TestValMin, TestValMax, TestValSignedMax: TCgInt;
-        BitwiseOnly, OrXorUsed,
-        ShiftDownOverflow, UpperSignedOverflow, UpperUnsignedOverflow, LowerSignedOverflow, LowerUnsignedOverflow: Boolean;
+        TestValMin, TestValMax, TestValSignedMax, LowestMin: TCgInt;
+        BitwiseOnly, OrXorUsed, LinearOnly, LowerLimitExceeded,
+        ShiftDownOverflow, UpperSignedOverflow, UpperUnsignedOverflow, LowerUnsignedOverflow: Boolean;
 
         function CheckOverflowConditions: Boolean;
           begin
@@ -10779,11 +12624,14 @@ unit aoptx86;
             if (TestValSignedMax > SignedUpperLimit) then
               UpperSignedOverflow := True;
 
-            if (TestValSignedMax > SignedLowerLimit) or (TestValSignedMax < SignedLowerLimitBottom) then
-              LowerSignedOverflow := True;
-
             if (TestValMin > LowerLimit) or (TestValMax > LowerLimit) then
-              LowerUnsignedOverflow := True;
+              begin
+                LowerUnsignedOverflow := True;
+                LowerLimitExceeded := True;
+              end;
+
+            if TestValMin < LowestMin then
+              LowestMin := TestValMin;
 
             if (TestValMin > UpperLimit) or (TestValMax > UpperLimit) or (TestValSignedMax > UpperLimit) or
               (TestValMin < SignedUpperLimitBottom) or (TestValMax < SignedUpperLimitBottom) or (TestValSignedMax < SignedUpperLimitBottom) then
@@ -11091,8 +12939,10 @@ unit aoptx86;
 
                     DebugMsg(SPeepholeOptimization + 'Simplified register usage so ' + debug_regname(ThisReg) + ' = ' + debug_regname(taicpu(p).oper[1]^.reg), p);
 
-                    TransferUsedRegs(TmpUsedRegs);
-                    AllocRegBetween(ThisReg, p, hp1, TmpUsedRegs);
+                    { use UsedRegs and not a copy of it: the allocation of ThisReg is moved
+                      before p which UsedRegs has already passed, so UsedRegs must be updated
+                      as well, else ThisReg is not considered as being in use after p }
+                    AllocRegBetween(ThisReg, p, hp1, UsedRegs);
 
                     DebugMsg(SPeepholeOptimization + 'Movzx2Nop 3', hp1);
                     if p = hp1 then
@@ -11215,13 +13065,11 @@ unit aoptx86;
             )
           ) and
           MatchInstruction(hp1, [A_SHL, A_SHR, A_SAR, A_ROR, A_ROL, A_RCR, A_RCL], []) and
-          (taicpu(hp1).oper[0]^.typ = top_reg) { This is enough to determine that it's %cl } then
+          (taicpu(hp1).oper[0]^.typ = top_reg) { This is enough to determine that it's %cl } and
+          not RegInOp(NR_ECX, taicpu(hp1).oper[1]^) then
           begin
             TransferUsedRegs(TmpUsedRegs);
-            hp2 := p;
-            repeat
-              UpdateUsedRegs(TmpUsedRegs, tai(hp2.Next));
-            until not GetNextInstruction(hp2, hp2) or (hp2 = hp1);
+            UpdateUsedRegsBetween(TmpUsedRegs, p, hp1);
 
             if not RegUsedAfterInstruction(NR_CL, hp1, TmpUsedRegs) then
               begin
@@ -11295,7 +13143,6 @@ unit aoptx86;
 
               LowerLimit := $FF;
               SignedLowerLimit := $7F;
-              SignedLowerLimitBottom := -128;
               MinSize := S_B;
               if taicpu(p).opsize = S_BW then
                 begin
@@ -11318,7 +13165,6 @@ unit aoptx86;
               { Keep at a 32-bit limit for WQ as well since one can't really optimise otherwise }
               LowerLimit := $FFFF;
               SignedLowerLimit := $7FFF;
-              SignedLowerLimitBottom := -32768;
               UpperLimit := $FFFFFFFF;
               SignedUpperLimit := $7FFFFFFF;
               SignedUpperLimitBottom := -2147483648;
@@ -11332,7 +13178,6 @@ unit aoptx86;
                 is breached, then optimisation is impossible }
               LowerLimit := $FFFFFFFF;
               SignedLowerLimit := $7FFFFFFF;
-              SignedLowerLimitBottom := -2147483648;
               UpperLimit := $FFFFFFFF;
               SignedUpperLimit := $7FFFFFFF;
               SignedUpperLimitBottom := -2147483648;
@@ -11353,8 +13198,10 @@ unit aoptx86;
         RegChanged := False;
         BitwiseOnly := True;
         OrXorUsed := False;
+        LinearOnly := True;
+        LowerLimitExceeded := False;
+        LowestMin := 0;
         UpperSignedOverflow := False;
-        LowerSignedOverflow := False;
         UpperUnsignedOverflow := False;
         LowerUnsignedOverflow := False;
 
@@ -11416,17 +13263,20 @@ unit aoptx86;
                       (taicpu(hp1).oper[0]^.reg <> ThisReg)
                     ) or
                     (taicpu(hp1).oper[0]^.typ <> top_const) or
-                    { Make sure the comparison value is not smaller than the
-                      smallest allowed signed value for the minimum size (e.g.
-                      -128 for 8-bit) }
-                    not (
-                      ((taicpu(hp1).oper[0]^.val and LowerLimit) = taicpu(hp1).oper[0]^.val) or
-                      { Is it in the negative range? }
-                      (
+                    { Make sure the comparison value fits the minimum size as
+                      an unsigned value: the register is zero-extended, so a
+                      negative value never compares equal to it }
+                    (
+                      ((taicpu(hp1).oper[0]^.val and LowerLimit) <> taicpu(hp1).oper[0]^.val) and
+                      { a negative TEST mask only adds bits that are zero }
+                      not (
+                        (taicpu(hp1).opcode = A_TEST) and
                         (taicpu(hp1).oper[0]^.val < 0) and
-                        (taicpu(hp1).oper[0]^.val >= SignedLowerLimitBottom)
+                        (taicpu(hp1).oper[0]^.val >= -(SignedLowerLimit + 1)) and
+                        not LowerUnsignedOverflow
                       )
-                    ) then
+                    ) or
+                    not FlagsReadOnlyUnsigned(p, hp1) then
                     Break;
 
                   { Check to see if the active register is used afterwards }
@@ -11442,9 +13292,19 @@ unit aoptx86;
                           { Exceeded lower bound but not upper bound }
                           Exit;
                         end
-                      else if not LowerSignedOverflow or not LowerUnsignedOverflow then
+                      else if not LowerUnsignedOverflow then
                         begin
-                          { Size didn't exceed lower bound }
+                          { Size didn't exceed lower bound. Only the unsigned
+                            range will do: the flags are only read with an
+                            equality or unsigned condition }
+                          TargetSize := MinSize;
+                        end
+                      else if LinearOnly and not LowerLimitExceeded and
+                        (LowestMin >= -(SignedLowerLimit + 1)) and
+                        ((taicpu(hp1).oper[0]^.val and LowerLimit) = taicpu(hp1).oper[0]^.val) and
+                        (LowestMin + LowerLimit >= taicpu(hp1).oper[0]^.val) then
+                        begin
+                          { negative only through additions, and wrapped into MinSize still above the compared value }
                           TargetSize := MinSize;
                         end
                       else
@@ -11461,8 +13321,8 @@ unit aoptx86;
                           InternalError(2021051002);
                       end;
 
-		      if TargetSize <> MaxSize then
-		        begin
+                      if TargetSize <> MaxSize then
+                        begin
                           { Update the register to its new size }
                           setsubreg(ThisReg, TargetSubReg);
 
@@ -11545,6 +13405,9 @@ unit aoptx86;
                       )
                     ) then
                     Break;
+
+                  if (taicpu(hp1).opcode <> A_ADD) and (taicpu(hp1).opcode <> A_SUB) then
+                    LinearOnly := False;
 
                   { Only process OR and XOR if there are only bitwise operations,
                     since otherwise they can too easily fool the data flow
@@ -11860,7 +13723,14 @@ unit aoptx86;
                       if SuperRegistersEqual(taicpu(hp1).oper[0]^.reg, ThisReg) then
                         begin
                           { Optimise around i40003 }
-                          if SuperRegistersEqual(taicpu(hp1).oper[1]^.reg, ThisReg) and
+
+                          { Check to see if the active register is used afterwards }
+                          TransferUsedRegs(TmpUsedRegs);
+                          IncludeRegInUsedRegs(ThisReg, TmpUsedRegs);
+                          if (
+                              SuperRegistersEqual(taicpu(hp1).oper[1]^.reg, ThisReg) or
+                              not RegUsedAfterInstruction(ThisReg, hp1, TmpUsedRegs)
+                            ) and
                             (taicpu(p).opsize = S_WL) and (taicpu(hp1).opsize = S_BL)
 {$ifndef x86_64}
                             and (
@@ -11877,8 +13747,13 @@ unit aoptx86;
                                 DebugMsg(SPeepholeOptimization + 'movzwl2movzbl 1', p);
                                 taicpu(p).opsize := S_BL;
 
-                                DebugMsg(SPeepholeOptimization + 'Movzx2Nop 2a', hp1);
-                                RemoveInstruction(hp1);
+                                { Only remove if the active register is overwritten }
+                                if SuperRegistersEqual(taicpu(hp1).oper[1]^.reg, ThisReg) then
+                                  begin
+                                    DebugMsg(SPeepholeOptimization + 'Movzx2Nop 2a', hp1);
+                                    RemoveInstruction(hp1);
+                                  end;
+
                                 Result := True;
                                 Exit;
                               end;
@@ -12071,8 +13946,8 @@ unit aoptx86;
                                 end;
                               A_ADD:
                                 begin
-                                  if (taicpu(next).opsize = S_B) or
-                                    { LEA doesn't support 8-bit operands }
+                                  if { LEA doesn't support 8-bit in general and 16-bit on x86-64 operands }
+                                    (taicpu(next).opsize in [S_B{$ifdef x86_64},S_W{$endif x86_64}]) or
                                     (taicpu(next).oper[1]^.typ <> top_reg) or
                                     { Must write to a register }
                                     (taicpu(next).oper[0]^.typ = top_ref) then
@@ -12083,8 +13958,8 @@ unit aoptx86;
                                 end;
                               A_SUB:
                                 begin
-                                  if (taicpu(next).opsize = S_B) or
-                                    { LEA doesn't support 8-bit operands }
+                                  if { LEA doesn't support 8-bit in general and 16-bit on x86-64 operands }
+                                    (taicpu(next).opsize in [S_B{$ifdef x86_64},S_W{$endif x86_64}]) or
                                     (taicpu(next).oper[1]^.typ <> top_reg) or
                                     { Must write to a register }
                                     (taicpu(next).oper[0]^.typ <> top_const) or
@@ -12099,8 +13974,8 @@ unit aoptx86;
                               A_SAL,
                               A_SHL:
                                 begin
-                                  if (taicpu(next).opsize = S_B) or
-                                    { LEA doesn't support 8-bit operands }
+                                  if { LEA doesn't support 8-bit in general and 16-bit on x86-64 operands }
+                                    (taicpu(next).opsize in [S_B{$ifdef x86_64},S_W{$endif x86_64}]) or
                                     (taicpu(next).oper[1]^.typ <> top_reg) or
                                     { Must write to a register }
                                     (taicpu(next).oper[0]^.typ <> top_const) or
@@ -12209,10 +14084,14 @@ unit aoptx86;
                           end;
 
                       end;
-
-                    { Mark the FLAGS register as used across this whole block }
-                    AllocRegBetween(NR_DEFAULTFLAGS, p, hp1, UsedRegs);
                   end;
+
+                { Mark the FLAGS register as used across this whole block, at
+                  every optimisation level: once the TEST is gone, the jump or
+                  SETcc after it reads the flags set before the first SETcc,
+                  and a later pass must not take them as free in between
+                  (e.g. turn a "mov $0,%reg" there into "xor %reg,%reg") }
+                AllocRegBetween(NR_DEFAULTFLAGS, p, hp1, UsedRegs);
 
                 UpdateUsedRegs(TmpUsedRegs, tai(hp1.next));
 
@@ -12224,7 +14103,7 @@ unit aoptx86;
                 else if conditions_equal(JumpC, C_NE) then
                   SetC := taicpu(p).condition
                 else
-                  { We've got something weird here (and inefficent) }
+                  { We've got something weird here (and inefficient) }
                   begin
                     DebugMsg('DEBUG: Inefficient jump - check code generation', p);
                     SetC := C_NONE;
@@ -12366,7 +14245,7 @@ unit aoptx86;
       begin
         Result := False;
         { In some situations, the CMOV optimisations in OptPass2Jcc can't
-          create the most optimial instructions possible due to limited
+          create the most optimal instructions possible due to limited
           register availability, and there are situations where two
           complementary "simple" CMOV blocks are created which, after the fact
           can be merged into a "double" block.  For example:
@@ -12429,7 +14308,7 @@ unit aoptx86;
           InternalError(2024012501);
 
         if not MatchInstruction(pCond, A_CMP, A_TEST, []) then
-          { We should get the CMP or TEST instructeion }
+          { We should get the CMP or TEST instruction }
           InternalError(2024012502);
 
         if (
@@ -12490,6 +14369,19 @@ unit aoptx86;
             if not Assigned(pCMOV) then
               { No complementary CMOV found }
               Exit;
+
+            { pCMOV is going to become a MOV ahead of everything since the
+              comparison, where it executes whichever way the condition goes,
+              so none of that can still need the old value of TargetReg, nor
+              can a CMOV change what pCMOV reads }
+            hp2 := pCond;
+            while GetNextInstruction(hp2, hp2) and (hp2 <> pCMOV) do
+              if RegInOp(TargetReg, taicpu(hp2).oper[0]^) or
+                (
+                  (taicpu(hp2).opcode = A_CMOVcc) and
+                  RegInOp(taicpu(hp2).oper[1]^.reg, taicpu(pCMOV).oper[0]^)
+                ) then
+                Exit;
 
             if not Assigned(pFirstMov) or (taicpu(pCMOV).oper[0]^.typ = top_ref) then
               begin
@@ -12846,7 +14738,7 @@ unit aoptx86;
                       RefsEqual(taicpu(cond_p).oper[0]^.ref^, taicpu(p).oper[0]^.ref^) and
                       (
                         { Check that we're not modifying a register that appears in the reference }
-                        (InsProp[taicpu(cond_p).opcode].Ch * [Ch_Mop2, Ch_RWop2, Ch_Wop2] = []) or
+                        not InsChangeWritesOp(InsProp[taicpu(cond_p).opcode].Ch, 1) or
                         (taicpu(cond_p).oper[1]^.typ <> top_reg) or
                         not RegInRef(taicpu(cond_p).oper[1]^.reg, taicpu(cond_p).oper[0]^.ref^)
                       )
@@ -13047,35 +14939,10 @@ unit aoptx86;
         fOptimizer := Optimizer;
         fLabel := AFirstLabel;
 
-        CMOVScore := 0;
-        ConstCount := 0;
-
-        { Initialise RegWrites, ConstRegs, ConstVals, ConstSizes, ConstWriteSizes and ConstMovs }
-        FillChar(RegWrites[0], MAX_CMOV_INSTRUCTIONS * 2 * SizeOf(TRegister), 0);
-        FillChar(ConstRegs[0], MAX_CMOV_REGISTERS * SizeOf(TRegister), 0);
-        FillChar(ConstVals[0], MAX_CMOV_REGISTERS * SizeOf(TCGInt), 0);
-        FillChar(ConstSizes[0], MAX_CMOV_REGISTERS * SizeOf(TSubRegister), 0);
-        FillChar(ConstWriteSizes[0], first_int_imreg * SizeOf(TOpSize), 0);
-        FillChar(ConstMovs[0], MAX_CMOV_REGISTERS * SizeOf(taicpu), 0);
-
+        { ...Object constructor supposedly zeroes fields so don’t bother with manual zeroing... }
         fInsertionPoint := p_initialjump;
-        fCondition := nil;
         fInitialJump := p_initialjump;
         fFirstMovBlock := p_initialmov;
-        fFirstMovBlockStop := nil;
-
-        fSecondJump := nil;
-        fSecondMovBlock := nil;
-        fSecondMovBlockStop := nil;
-
-        fMidLabel := nil;
-
-        fSecondJump := nil;
-        fSecondMovBlock := nil;
-
-        fEndLabel := nil;
-
-        fAllocationRange := nil;
 
         { Assume it all goes horribly wrong! }
         fState := tsInvalid;
@@ -13376,6 +15243,26 @@ unit aoptx86;
         TAOptObj.ReleaseUsedRegs(RegisterTracking);
       end;
 
+    { Returns True if a source operand in the second block of MOVs reads Reg }
+    function TCMOVTracking.SecondBlockReadsReg(Reg: TRegister): Boolean;
+      var
+        hp1: tai;
+      begin
+        Result := False;
+        hp1 := fSecondMovBlock;
+        while (hp1 <> fSecondMovBlockStop) do
+          begin
+            if (hp1.typ = ait_instruction) and
+              fOptimizer.RegInOp(Reg, taicpu(hp1).oper[0]^) then
+              begin
+                Result := True;
+                Exit;
+              end;
+
+            fOptimizer.GetNextInstruction(hp1, hp1);
+          end;
+      end;
+
     procedure TCMOVTracking.Process(out new_p: tai);
       var
         Count, Writes: LongInt;
@@ -13530,9 +15417,12 @@ unit aoptx86;
                 InternalError(2018062905);
 
               { Search through the RegWrites list to see if there are any
-                opposing CMOV pairs that write to the same register }
+                opposing CMOV pairs that write to the same register.  A MOV
+                executes whichever way the condition goes, so it can only be
+                kept if the second block doesn't need the register's old value }
               for Count := 0 to Writes - 1 do
-                if (RegWrites[Count] = taicpu(hp1).oper[1]^.reg) then
+                if (RegWrites[Count] = taicpu(hp1).oper[1]^.reg) and
+                  not SecondBlockReadsReg(RegWrites[Count]) then
                   begin
                     { We have a match.  Keep this as a MOV }
 
@@ -13588,13 +15478,6 @@ unit aoptx86;
 
               taicpu(hp1).opcode := A_CMOVcc;
               taicpu(hp1).condition := inverted_condition;
-
-              if (fState = tsDoubleBranchDifferent) then
-                begin
-                  { Store these writes to search for duplicates later on }
-                  RegWrites[Writes] := taicpu(hp1).oper[1]^.reg;
-                  Inc(Writes);
-                end;
             end;
 
           fOptimizer.GetNextInstruction(hp1, hp1);
@@ -13673,7 +15556,7 @@ unit aoptx86;
         symbol: TAsmSymbol;
         increg, tmpreg: TRegister;
 {$ifndef i8086}
-        CMOVTracking: PCMOVTracking;
+        CMOVTracking: TCMOVTracking;
         hp3,hp4,hp5: tai;
 {$endif i8086}
         TempBool: Boolean;
@@ -13681,6 +15564,9 @@ unit aoptx86;
       begin
         if (aoc_DoPass2JccOpts in OptsToCheck) and
           DoJumpOptimizations(p, TempBool) then
+          Exit(True);
+
+        if DoJpRemoval(p) then
           Exit(True);
 
         result:=false;
@@ -13704,8 +15590,7 @@ unit aoptx86;
                 ((Taicpu(hp1).opcode=A_INC) or (Taicpu(hp1).opcode=A_DEC))
               ) and
               GetNextInstruction(hp1,hp2) and
-              (hp2.typ = ait_label) and
-              (Tasmlabel(symbol) = Tai_label(hp2).labsym) then
+              FindLabel(TAsmLabel(symbol), hp2) then
              { jb @@1                            cmc
                inc/dec operand           -->     adc/sbb operand,0
                @@1:
@@ -13966,15 +15851,15 @@ unit aoptx86;
                         <several cmovs with inverted condition>
                         jmp   xxx  (only for the 2nd case)
                   }
-                  CMOVTracking := New(PCMOVTracking, Init(Self, p, hp1, TAsmLabel(symbol)));
+                  CMOVTracking.Init(Self, p, hp1, TAsmLabel(symbol));
 
-                  if CMOVTracking^.State <> tsInvalid then
+                  if CMOVTracking.State <> tsInvalid then
                     begin
-                      CMovTracking^.Process(p);
+                      CMovTracking.Process(p);
                       Result := True;
                     end;
 
-                  CMOVTracking^.Done;
+                  CMOVTracking.Done;
 {$endif i8086}
               end;
           end;
@@ -14038,7 +15923,7 @@ unit aoptx86;
                 decw    %eax            addw    %edx,%eax     hp1
                 movw    %ax,%si         movw    %ax,%si       hp2
             }
-            taicpu(hp1).changeopsize(taicpu(hp2).opsize);
+            ChangeArithmeticOpSize(taicpu(hp1),taicpu(hp2).opsize);
             {
               ->
                 movswl  %si,%eax        movswl  %si,%eax      p
@@ -14104,6 +15989,7 @@ unit aoptx86;
                 else
 {$endif x86_64}
                   taicpu(p).loadreg(1,taicpu(hp1).oper[1]^.reg);
+                AllocRegBetween(taicpu(hp1).oper[1]^.reg,p,hp1,UsedRegs);
                 RemoveInstruction(hp1);
                 Result := True;
                 Exit;
@@ -14153,9 +16039,9 @@ unit aoptx86;
 
               into
 
-              op     %reg1,%reg3
+              test    $x,(oper)
 
-              if the second op accesses only the bits stored in reg1
+              if the second op accesses only the bits stored in (oper)
             }
             if ((taicpu(p).oper[0]^.typ=top_reg) or
               ((taicpu(p).oper[0]^.typ=top_ref) and (taicpu(p).oper[0]^.ref^.refaddr<>addr_full))) and
@@ -14202,6 +16088,10 @@ unit aoptx86;
                       begin
                         DebugMsg(SPeepholeOptimization + 'MovxAndTest2Test done',p);
                         taicpu(hp1).loadoper(1, taicpu(p).oper[0]^);
+                        if taicpu(p).oper[0]^.typ=top_reg then
+                          AllocRegBetween(taicpu(p).oper[0]^.reg,p,hp1,UsedRegs)
+                        else
+                          TrackAndCorrectRefMove(taicpu(p).oper[0]^.ref^,p,hp1,True);
                         taicpu(hp1).opcode := A_TEST;
                         taicpu(hp1).opsize := NewSize;
                         RemoveInstruction(hp2);
@@ -14248,28 +16138,54 @@ unit aoptx86;
 
                 if not RegUsed then
                   begin
-                    DebugMsg(SPeepholeOptimization + 'MovxOp2Op 1',p);
-                    if taicpu(p).oper[0]^.typ=top_reg then
+{$ifndef x86_64}
+                    if (taicpu(hp1).opsize=S_B) and (taicpu(p).oper[0]^.typ=top_reg) and
+                      not (getsupreg(taicpu(p).oper[0]^.reg) in [RS_EAX, RS_ECX, RS_EDX, RS_EBX]) then
                       begin
-                        case taicpu(hp1).opsize of
-                          S_B:
-                            taicpu(hp1).loadreg(0,newreg(R_INTREGISTER,getsupreg(taicpu(p).oper[0]^.reg),R_SUBL));
-                          S_W:
-                            taicpu(hp1).loadreg(0,newreg(R_INTREGISTER,getsupreg(taicpu(p).oper[0]^.reg),R_SUBW));
-                          S_L:
-                            taicpu(hp1).loadreg(0,newreg(R_INTREGISTER,getsupreg(taicpu(p).oper[0]^.reg),R_SUBD));
-                          else
-                            Internalerror(2020102301);
-                        end;
-                        AllocRegBetween(taicpu(hp1).oper[0]^.reg,p,hp1,UsedRegs);
+                        { Only EAX, ECX, EDX and EBX have 8-bit counterparts }
+                        if (taicpu(hp1).opcode=A_MOV) then
+                          begin
+                            { We can expand a MOV to Word-sized though }
+                            DebugMsg(SPeepholeOptimization + 'MovxOp2Op 1a (byte-to-word)',p);
+                            taicpu(hp1).opsize:=S_W;
+                            taicpu(hp1).oper[0]^.reg:=newreg(R_INTREGISTER,getsupreg(taicpu(p).oper[0]^.reg),R_SUBW);
+                            setsubreg(taicpu(hp1).oper[1]^.reg, R_SUBW);
+                            RemoveCurrentP(p);
+                            if AndTest then
+                              RemoveInstruction(hp2);
+                            result:=true;
+                            exit;
+                          end;
                       end
                     else
-                      taicpu(hp1).loadref(0,taicpu(p).oper[0]^.ref^);
-                    RemoveCurrentP(p);
-                    if AndTest then
-                      RemoveInstruction(hp2);
-                    result:=true;
-                    exit;
+{$endif not x86_64}
+                      begin
+                        DebugMsg(SPeepholeOptimization + 'MovxOp2Op 1',p);
+                        if taicpu(p).oper[0]^.typ=top_reg then
+                          begin
+                            case taicpu(hp1).opsize of
+                              S_B:
+                                taicpu(hp1).loadreg(0,newreg(R_INTREGISTER,getsupreg(taicpu(p).oper[0]^.reg),R_SUBL));
+                              S_W:
+                                taicpu(hp1).loadreg(0,newreg(R_INTREGISTER,getsupreg(taicpu(p).oper[0]^.reg),R_SUBW));
+                              S_L:
+                                taicpu(hp1).loadreg(0,newreg(R_INTREGISTER,getsupreg(taicpu(p).oper[0]^.reg),R_SUBD));
+                              else
+                                Internalerror(2020102301);
+                            end;
+                            AllocRegBetween(taicpu(hp1).oper[0]^.reg,p,hp1,UsedRegs);
+                          end
+                        else
+                          begin
+                            taicpu(hp1).loadref(0,taicpu(p).oper[0]^.ref^);
+                            TrackAndCorrectRefMove(taicpu(p).oper[0]^.ref^,p,hp1,True);
+                          end;
+                        RemoveCurrentP(p);
+                        if AndTest then
+                          RemoveInstruction(hp2);
+                        result:=true;
+                        exit;
+                      end;
                   end;
               end
             else if (taicpu(p).oper[1]^.reg = taicpu(hp1).oper[1]^.reg) and
@@ -14928,6 +16844,75 @@ unit aoptx86;
           end;
       end;
 
+{$ifdef x86_64}
+    function TX86AsmOptimizer.DoZeroUpper32Opt(var mov_p: tai; var and_p: tai): Boolean;
+      var
+        hp1, old_hp1: tai;
+        FullSourceReg, FullTargetReg: TRegister;
+      begin
+        if (mov_p.typ<>ait_instruction) or
+          (taicpu(mov_p).opsize<>S_L) or
+          not MatchOpType(taicpu(mov_p),top_reg,top_reg) then
+          InternalError(2025062801);
+
+        Result:=False;
+
+        FullSourceReg:=taicpu(mov_p).oper[0]^.reg; setsubreg(FullSourceReg, R_SUBQ);
+        FullTargetReg:=taicpu(mov_p).oper[1]^.reg; setsubreg(FullTargetReg, R_SUBQ);
+
+        { Mark the registers in the MOV command as "used" }
+        IncludeRegInUsedRegs(FullSourceReg,UsedRegs);
+        IncludeRegInUsedRegs(FullTargetReg,UsedRegs);
+
+        { This is a little hack to get DeepMOVOpt to replace the full 64-bit
+          registers.  The MOV instruction will be put back as it was afterwards
+          (unless it got removed). }
+        taicpu(mov_p).oper[0]^.reg:=FullSourceReg;
+        taicpu(mov_p).oper[1]^.reg:=FullTargetReg;
+
+        { Start after the and_p otherwise that instruction will be considered
+          to have modified the source register }
+        old_hp1:=and_p;
+
+        while GetNextInstructionUsingReg(old_hp1,hp1,FullTargetReg) and
+          (hp1.typ=ait_instruction) do
+          begin
+            if RegReadByInstruction(FullTargetReg,hp1) and
+              not RegModifiedBetween(FullSourceReg,old_hp1,hp1) and
+              DeepMOVOpt(taicpu(mov_p),taicpu(hp1)) then
+              begin
+                { A change has occurred, just not in mov_p }
+                Include(OptsToCheck, aoc_ForceNewIteration);
+
+                TransferUsedRegs(TmpUsedRegs);
+                UpdateUsedRegsBetween(TmpUsedRegs,tai(mov_p.Next), hp1);
+
+                if not RegUsedAfterInstruction(FullTargetReg,hp1,TmpUsedRegs) and
+                  { Just in case something didn't get modified (e.g. an
+                    implicit register) }
+                  not RegReadByInstruction(FullTargetReg,hp1) then
+                  begin
+                    { We can remove the original MOV }
+                    DebugMsg(SPeepholeOptimization + 'Mov2Nop 3d done',mov_p);
+                    RemoveCurrentP(mov_p);
+
+                    Result := True;
+                    Exit;
+                  end;
+              end
+            else
+              Break;
+
+            old_hp1:=hp1;
+          end;
+
+        { Put the MOV instruction back as it was }
+        setsubreg(taicpu(mov_p).oper[0]^.reg,R_SUBD);
+        setsubreg(taicpu(mov_p).oper[1]^.reg,R_SUBD);
+      end;
+
+{$endif x86_64}
+
 
     function TX86AsmOptimizer.OptPass1AND(var p : tai) : boolean;
       var
@@ -14941,6 +16926,9 @@ unit aoptx86;
         { There are no optimisations for reference targets }
         if (taicpu(p).oper[1]^.typ <> top_reg) then
           Exit;
+
+        { Saves on a bunch of dereferences }
+        ActiveReg := taicpu(p).oper[1]^.reg;
 
         while GetNextInstruction(p, hp1) and
           (hp1.typ = ait_instruction) do
@@ -14999,6 +16987,13 @@ unit aoptx86;
                     else if ((taicpu(p).oper[0]^.val=$ff) or (taicpu(p).oper[0]^.val=$ffff) or (taicpu(p).oper[0]^.val=$ffffffff)) and
                       MatchOpType(taicpu(hp1),top_const,top_reg) and
                       (taicpu(p).oper[0]^.val>=taicpu(hp1).oper[0]^.val) and
+{$ifndef x86_64}
+                      (
+                        (taicpu(p).oper[0]^.val <> $ff) or 
+                        { Only EAX, ECX, EDX and EBX have 8-bit counterparts }
+                        (getsupreg(taicpu(hp1).oper[1]^.reg) in [RS_EAX, RS_ECX, RS_EDX, RS_EBX])
+                      ) and
+{$endif x86_64}
                       SuperRegistersEqual(taicpu(p).oper[1]^.reg,taicpu(hp1).oper[1]^.reg) then
                         { change
                             and  $ff/$ff/$ffff, reg
@@ -15207,9 +17202,6 @@ unit aoptx86;
                 TransferUsedRegs(TmpUsedRegs);
                 UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
 
-                { Saves on a bunch of dereferences }
-                ActiveReg := taicpu(p).oper[1]^.reg;
-
                 case taicpu(hp1).opcode of
                   A_MOV, A_MOVZX, A_MOVSX{$ifdef x86_64}, A_MOVSXD{$endif x86_64}:
 
@@ -15349,26 +17341,45 @@ unit aoptx86;
         { Backward check to determine necessity of and %reg,%reg }
         if (taicpu(p).oper[0]^.typ = top_reg) and
           (taicpu(p).oper[0]^.reg = taicpu(p).oper[1]^.reg) and
-          not RegInUsedRegs(NR_DEFAULTFLAGS, UsedRegs) and
-          GetLastInstruction(p, hp2) and
-          RegModifiedByInstruction(taicpu(p).oper[1]^.reg, hp2) and
-          { Check size of adjacent instruction to determine if the AND is
-            effectively a null operation }
-          (
-            (taicpu(p).opsize = taicpu(hp2).opsize) or
-            { Note: Don't include S_Q }
-            ((taicpu(p).opsize = S_L) and (taicpu(hp2).opsize in [S_BL, S_WL])) or
-            ((taicpu(p).opsize = S_W) and (taicpu(hp2).opsize in [S_BW, S_BL, S_WL, S_L])) or
-            ((taicpu(p).opsize = S_B) and (taicpu(hp2).opsize in [S_BW, S_BL, S_WL, S_W, S_L]))
-          ) then
+          not RegInUsedRegs(NR_DEFAULTFLAGS, UsedRegs) then
           begin
-            DebugMsg(SPeepholeOptimization + 'And2Nop', p);
-            { If GetNextInstruction returned False, hp1 will be nil }
-            RemoveCurrentP(p, hp1);
-            Result := True;
-            Exit;
-          end;
+{$ifdef x86_64}
+            if taicpu(p).opsize = S_L then
+              begin
+                if UpperRegBitsZeroBefore(p, ActiveReg) then
+                  begin
+                    DebugMsg(SPeepholeOptimization + 'AND %reg,%reg proven unnecessary after backward search (And2Nop)', p);
+                    RemoveCurrentP(p, hp1);
+                    Result:=True;
+                  end;
+                Exit;
+              end;
+{$endif x86_64}
+            hp2:=p;
+            while GetLastInstruction(hp2, hp2) and
+              (cs_opt_level3 in current_settings.optimizerswitches) and
+              (hp2.typ=ait_instruction) and
+              not RegModifiedByInstruction(ActiveReg,hp2) do { loop };
 
+            if Assigned(hp2) and
+              RegModifiedByInstruction(ActiveReg,hp2) and { Also checks if hp2 is an instruction }
+              { Check size of instruction to determine if the AND is effectively
+                a null operation }
+              (
+                (taicpu(p).opsize = taicpu(hp2).opsize) or
+                { Note: Don't include S_Q }
+                ((taicpu(p).opsize = S_L) and (taicpu(hp2).opsize in [S_BL, S_WL])) or
+                ((taicpu(p).opsize = S_W) and (taicpu(hp2).opsize in [S_BW, S_BL, S_WL, S_L])) or
+                ((taicpu(p).opsize = S_B) and (taicpu(hp2).opsize in [S_BW, S_BL, S_WL, S_W, S_L]))
+              ) then
+              begin
+                { AND %reg,%reg is unnecessary to zero the upper 32 bits. }
+                DebugMsg(SPeepholeOptimization + 'AND %reg,%reg proven unnecessary after backward search (And2Nop)', p);
+                RemoveCurrentP(p, hp1);
+                Result:=True;
+                Exit;
+              end;
+          end;
       end;
 
 
@@ -15378,6 +17389,7 @@ unit aoptx86;
         NewRef: TReference;
         Distance: Cardinal;
         TempTracking: TAllUsedRegs;
+        DoAddMov2Lea: Boolean;
 
         { This entire nested function is used in an if-statement below, but we
           want to avoid all the used reg transfers and GetNextInstruction calls
@@ -15387,16 +17399,18 @@ unit aoptx86;
             hp2: tai;
           begin
             TransferUsedRegs(TmpUsedRegs);
-            hp2 := p;
-            repeat
-              UpdateUsedRegs(TmpUsedRegs, tai(hp2.Next));
-            until not (cs_opt_level3 in current_settings.optimizerswitches) or not GetNextInstruction(hp2, hp2) or (hp2 = hp1);
+            if (cs_opt_level3 in current_settings.optimizerswitches) then
+              UpdateUsedRegsBetween(TmpUsedRegs, p, hp1)
+            else
+              { p and hp1 will be adjacent }
+              UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
 
             Result := not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, hp1, TmpUsedRegs);
           end;
 
       begin
         Result := False;
+        DoAddMov2Lea:=false;
 
         if (taicpu(p).opsize in [S_L{$ifdef x86_64}, S_Q{$endif}]) and
           (taicpu(p).oper[1]^.typ = top_reg) then
@@ -15439,31 +17453,30 @@ unit aoptx86;
               begin
                 { Update the register tracking to the MOV instruction }
                 CopyUsedRegs(TempTracking);
-                hp2 := p;
-                repeat
-                  UpdateUsedRegs(tai(hp2.Next));
-                until not (cs_opt_level3 in current_settings.optimizerswitches) or not GetNextInstruction(hp2, hp2) or (hp2 = hp1);
+                if (cs_opt_level3 in current_settings.optimizerswitches) then
+                  UpdateUsedRegsBetween(UsedRegs, p, hp1)
+                else
+                  { p and hp1 will be adjacent }
+                  UpdateUsedRegs(UsedRegs, tai(p.Next));
 
-                { if hp1 <> hp2 after the call, then hp1 got removed, so let
-                  OptPass2ADD get called again }
-                if OptPass2MOV(hp1) and (hp1 <> hp2) then
-                  begin
-                    { Reset the tracking to the current instruction }
-                    RestoreUsedRegs(TempTracking);
-                    ReleaseUsedRegs(TempTracking);
-
-                    Result := True;
-                    Exit;
-                  end;
+                hp2 := hp1;
+                Include(OptsToCheck, aoc_MovlMovq2MovlMovl);
+                if OptPass2MOV(hp1) then
+                  Include(OptsToCheck, aoc_ForceNewIteration);
+                Exclude(OptsToCheck, aoc_MovlMovq2MovlMovl);
 
                 { Reset the tracking to the current instruction }
                 RestoreUsedRegs(TempTracking);
                 ReleaseUsedRegs(TempTracking);
 
-                { If OptPass2MOV returned True, we don't need to set Result to
-                  True if hp1 didn't change because the ADD instruction didn't
-                  get modified and we'll be evaluating hp1 again when the
-                  peephole optimizer reaches it }
+                { if hp1 <> hp2 after the call, then hp1 got removed, so let
+                  OptPass2ADD get called again }
+
+                if (hp1 <> hp2) then
+                  begin
+                    Result := True;
+                    Exit;
+                  end;
               end;
 
             { Change:
@@ -15552,22 +17565,34 @@ unit aoptx86;
               (
                 { Instructions are guaranteed to be adjacent on -O2 and under }
                 not (cs_opt_level3 in current_settings.optimizerswitches) or
-                not RegUsedBetween(taicpu(hp1).oper[1]^.reg, p, hp1)
+                (
+                  { If the flags are used, don't make the optimisation,
+                    otherwise they will be scrambled.  Fixes #41148 }
+                  (
+                    not RegInUsedRegs(NR_DEFAULTFLAGS, UsedRegs) or
+                    not RegUsedBetween(NR_DEFAULTFLAGS, p, hp1)
+                  ) and
+                  not RegUsedBetween(taicpu(hp1).oper[1]^.reg, p, hp1)
+                )
               ) then
               begin
                 TransferUsedRegs(TmpUsedRegs);
-                hp2 := p;
-                repeat
-                  UpdateUsedRegs(TmpUsedRegs, tai(hp2.Next));
-                until not (cs_opt_level3 in current_settings.optimizerswitches) or not GetNextInstruction(hp2, hp2) or (hp2 = hp1);
+                if (cs_opt_level3 in current_settings.optimizerswitches) then
+                  UpdateUsedRegsBetween(TmpUsedRegs, p, hp1)
+                else
+                  { p and hp1 will be adjacent }
+                  UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
 
                 if (
+                    SetAndTest(
+                      (
+                        not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, hp1, TmpUsedRegs) and
+                        not RegUsedAfterInstruction(NR_DEFAULTFLAGS, hp1, TmpUsedRegs)
+                      ),
+                      DoAddMov2Lea
+                    ) or
                     { Don't do AddMov2LeaAdd under -Os, but do allow AddMov2Lea }
-                    not (cs_opt_size in current_settings.optimizerswitches) or
-                    (
-                      not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, hp1, TmpUsedRegs) and
-                      not RegUsedAfterInstruction(NR_DEFAULTFLAGS, hp1, TmpUsedRegs)
-                    )
+                    not (cs_opt_size in current_settings.optimizerswitches)
                   ) then
                   begin
                     { Change the MOV instruction to a LEA instruction, and update the
@@ -15576,13 +17601,27 @@ unit aoptx86;
                     reference_reset(NewRef, 1, []);
                     NewRef.base := taicpu(p).oper[1]^.reg;
                     NewRef.scalefactor := 1;
-                    NewRef.offset := asizeint(taicpu(p).oper[0]^.val);
+                    { if the destination reg is the same as the ADD register,
+                      and we keep the ADD instruction, do not add the offset
+                      to LEA instruction, otherwise the reg gets increased by 2 times the offset value }
+                    if DoAddMov2Lea or not MatchOperand(taicpu(hp1).oper[0]^,taicpu(hp1).oper[1]^.reg) then
+                      NewRef.offset := asizeint(taicpu(p).oper[0]^.val);
 
                     taicpu(hp1).opcode := A_LEA;
                     taicpu(hp1).loadref(0, NewRef);
 
-                    if RegUsedAfterInstruction(NewRef.base, hp1, TmpUsedRegs) or
-                      RegUsedAfterInstruction(NR_DEFAULTFLAGS, hp1, TmpUsedRegs) then
+                    if DoAddMov2Lea then
+                      begin
+                        { Since %reg1 or the flags aren't used afterwards, we can delete p completely }
+                        DebugMsg(SPeepholeOptimization + 'AddMov2Lea', hp1);
+
+                        if (cs_opt_level3 in current_settings.optimizerswitches) then
+                          { hp1 may not be the immediate next instruction under -O3 }
+                          RemoveCurrentp(p)
+                        else
+                          RemoveCurrentp(p, hp1);
+                      end
+                    else
                       begin
                         hp2 := tai(hp1.Next); { for the benefit of AllocRegBetween }
 
@@ -15593,17 +17632,6 @@ unit aoptx86;
 
                         DebugMsg(SPeepholeOptimization + 'AddMov2LeaAdd', p);
                         p := hp1;
-                      end
-                    else
-                      begin
-                        { Since %reg1 or the flags aren't used afterwards, we can delete p completely }
-                        DebugMsg(SPeepholeOptimization + 'AddMov2Lea', hp1);
-
-                        if (cs_opt_level3 in current_settings.optimizerswitches) then
-                          { hp1 may not be the immediate next instruction under -O3 }
-                          RemoveCurrentp(p)
-                        else
-                          RemoveCurrentp(p, hp1);
                       end;
 
                     Result := True;
@@ -15622,6 +17650,7 @@ unit aoptx86;
         Result := False;
         CallJmp := False;
         SubReg := getsubreg(taicpu(p).oper[1]^.reg);
+
         if not (RegInUsedRegs(NR_DEFAULTFLAGS,UsedRegs)) then
           with taicpu(p).oper[0]^.ref^ do
             if not Assigned(symbol) and not Assigned(relsymbol) and (index <> NR_NO) then
@@ -15666,6 +17695,7 @@ unit aoptx86;
                   perform this optimisation }
                 not (CPUX86_HINT_FAST_3COMP_ADDR in cpu_optimization_hints[current_settings.optimizecputype]) and
                 GetNextInstruction(p, hp1) and
+                (hp1.typ = ait_instruction) and
                 (
                   (
                     { Permit jumps and calls since they have a larger degree of overhead }
@@ -15686,6 +17716,7 @@ unit aoptx86;
                   (
                     { Check up to two instructions ahead }
                     GetNextInstruction(hp1, hp2) and
+                    (hp2.typ = ait_instruction) and
                     (
                       not SetAndTest(is_calljmp(taicpu(hp2).opcode), CallJmp) or
                       (
@@ -15726,9 +17757,11 @@ unit aoptx86;
         NewRef: TReference;
         Distance: Cardinal;
         TempTracking: TAllUsedRegs;
+        DoSubMov2Lea: Boolean;
 
       begin
         Result := False;
+        DoSubMov2Lea:=false;
 
         if (taicpu(p).opsize in [S_L{$ifdef x86_64}, S_Q{$endif}]) and
           MatchOpType(taicpu(p),top_const,top_reg) then
@@ -15771,31 +17804,30 @@ unit aoptx86;
               begin
                 { Update the register tracking to the MOV instruction }
                 CopyUsedRegs(TempTracking);
-                hp2 := p;
-                repeat
-                  UpdateUsedRegs(tai(hp2.Next));
-                until not (cs_opt_level3 in current_settings.optimizerswitches) or not GetNextInstruction(hp2, hp2) or (hp2 = hp1);
+                if (cs_opt_level3 in current_settings.optimizerswitches) then
+                  UpdateUsedRegsBetween(UsedRegs, p, hp1)
+                else
+                  { p and hp1 will be adjacent }
+                  UpdateUsedRegs(UsedRegs, tai(p.Next));
 
-                { if hp1 <> hp2 after the call, then hp1 got removed, so let
-                  OptPass2SUB get called again }
-                if OptPass2MOV(hp1) and (hp1 <> hp2) then
-                  begin
-                    { Reset the tracking to the current instruction }
-                    RestoreUsedRegs(TempTracking);
-                    ReleaseUsedRegs(TempTracking);
-
-                    Result := True;
-                    Exit;
-                  end;
+                hp2 := hp1;
+                Include(OptsToCheck, aoc_MovlMovq2MovlMovl);
+                if OptPass2MOV(hp1) then
+                  Include(OptsToCheck, aoc_ForceNewIteration);
+                Exclude(OptsToCheck, aoc_MovlMovq2MovlMovl);
 
                 { Reset the tracking to the current instruction }
                 RestoreUsedRegs(TempTracking);
                 ReleaseUsedRegs(TempTracking);
 
-                { If OptPass2MOV returned True, we don't need to set Result to
-                  True if hp1 didn't change because the SUB instruction didn't
-                  get modified and we'll be evaluating hp1 again when the
-                  peephole optimizer reaches it }
+                { if hp1 <> hp2 after the call, then hp1 got removed, so let
+                  OptPass2SUB get called again }
+
+                if (hp1 <> hp2) then
+                  begin
+                    Result := True;
+                    Exit;
+                  end;
               end;
 
             { Change:
@@ -15814,22 +17846,34 @@ unit aoptx86;
               (
                 { Instructions are guaranteed to be adjacent on -O2 and under }
                 not (cs_opt_level3 in current_settings.optimizerswitches) or
-                not RegUsedBetween(taicpu(hp1).oper[1]^.reg, p, hp1)
+                (
+                  { If the flags are used, don't make the optimisation,
+                    otherwise they will be scrambled.  Fixes #41148 }
+                  (
+                    not RegInUsedRegs(NR_DEFAULTFLAGS, UsedRegs) or
+                    not RegUsedBetween(NR_DEFAULTFLAGS, p, hp1)
+                  ) and
+                  not RegUsedBetween(taicpu(hp1).oper[1]^.reg, p, hp1)
+                )
               ) then
               begin
                 TransferUsedRegs(TmpUsedRegs);
-                hp2 := p;
-                repeat
-                  UpdateUsedRegs(TmpUsedRegs, tai(hp2.Next));
-                until not (cs_opt_level3 in current_settings.optimizerswitches) or not GetNextInstruction(hp2, hp2) or (hp2 = hp1);
+                if (cs_opt_level3 in current_settings.optimizerswitches) then
+                  UpdateUsedRegsBetween(TmpUsedRegs, p, hp1)
+                else
+                  { p and hp1 will be adjacent }
+                  UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
 
                 if (
+                    SetAndTest(
+                      (
+                        not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, hp1, TmpUsedRegs) and
+                        not RegUsedAfterInstruction(NR_DEFAULTFLAGS, hp1, TmpUsedRegs)
+                      ),
+                      DoSubMov2Lea
+                    ) or
                     { Don't do SubMov2LeaSub under -Os, but do allow SubMov2Lea }
-                    not (cs_opt_size in current_settings.optimizerswitches) or
-                    (
-                      not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, hp1, TmpUsedRegs) and
-                      not RegUsedAfterInstruction(NR_DEFAULTFLAGS, hp1, TmpUsedRegs)
-                    )
+                    not (cs_opt_size in current_settings.optimizerswitches)
                   ) then
                   begin
                     { Change the MOV instruction to a LEA instruction, and update the
@@ -15837,15 +17881,27 @@ unit aoptx86;
                     reference_reset(NewRef, 1, []);
                     NewRef.base := taicpu(p).oper[1]^.reg;
                     NewRef.scalefactor := 1;
-                    NewRef.offset := -taicpu(p).oper[0]^.val;
+                    { if the destination reg is the same as the SUB register,
+                      and we keep the ADD instruction, do not subtract the offset
+                      to LEA instruction, otherwise the reg gets decreased by 2 times the offset value }
+                    if DoSubMov2Lea or not MatchOperand(taicpu(hp1).oper[0]^,taicpu(hp1).oper[1]^.reg) then
+                       NewRef.offset := -taicpu(p).oper[0]^.val;
 
                     taicpu(hp1).opcode := A_LEA;
                     taicpu(hp1).loadref(0, NewRef);
 
-                    TransferUsedRegs(TmpUsedRegs);
-                    UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
-                    if RegUsedAfterInstruction(NewRef.base, hp1, TmpUsedRegs) or
-                      RegUsedAfterInstruction(NR_DEFAULTFLAGS, hp1, TmpUsedRegs) then
+                    if DoSubMov2Lea then
+                      begin
+                        { Since %reg1 or the flags aren't used afterwards, we can delete p completely }
+                        DebugMsg(SPeepholeOptimization + 'SubMov2Lea', hp1);
+
+                        if (cs_opt_level3 in current_settings.optimizerswitches) then
+                          { hp1 may not be the immediate next instruction under -O3 }
+                          RemoveCurrentp(p)
+                        else
+                          RemoveCurrentp(p, hp1);
+                      end
+                    else
                       begin
                         hp2 := tai(hp1.Next); { for the benefit of AllocRegBetween }
 
@@ -15856,17 +17912,6 @@ unit aoptx86;
 
                         DebugMsg(SPeepholeOptimization + 'SubMov2LeaSub', p);
                         p := hp1;
-                      end
-                    else
-                      begin
-                        { Since %reg1 or the flags aren't used afterwards, we can delete p completely }
-                        DebugMsg(SPeepholeOptimization + 'SubMov2Lea', hp1);
-
-                        if (cs_opt_level3 in current_settings.optimizerswitches) then
-                          { hp1 may not be the immediate next instruction under -O3 }
-                          RemoveCurrentp(p)
-                        else
-                          RemoveCurrentp(p, hp1);
                       end;
 
                     Result := True;
@@ -15900,6 +17945,36 @@ unit aoptx86;
         hp1, hp2, hp3, hp4, hp5, hp6, hp7, hp8: tai;
       begin
         Result:=false;
+
+{$ifdef x86_64}
+        { Change:
+            lea x(%reg1d,%reg2d),%reg3d
+
+          To:
+            lea x(%reg1q,%reg2q),%reg3d
+
+          Reduces the number of bytes of machine code
+        }
+        if (getsubreg(taicpu(p).oper[1]^.reg)=R_SUBD) and
+          (
+            (getsubreg(taicpu(p).oper[0]^.ref^.base)=R_SUBD) or
+            (getsubreg(taicpu(p).oper[0]^.ref^.index)=R_SUBD)
+          ) then
+          begin
+            DebugMsg(SPeepholeOptimization + 'Changed 32-bit registers in reference to 64-bit (reduces instruction size)', p);
+            if (getsubreg(taicpu(p).oper[0]^.ref^.base)=R_SUBD) then
+              setsubreg(taicpu(p).oper[0]^.ref^.base,R_SUBQ);
+            if (getsubreg(taicpu(p).oper[0]^.ref^.index)=R_SUBD) then
+              setsubreg(taicpu(p).oper[0]^.ref^.index,R_SUBQ);
+
+            { sign extend offset }
+            if taicpu(p).oper[0]^.ref^.offset>$7fffffff then
+              taicpu(p).oper[0]^.ref^.offset:=taicpu(p).oper[0]^.ref^.offset or $ffffffff00000000;
+
+            { No reason to set Result to true }
+          end;
+{$endif x86_64}
+
         hp5:=nil;
         hp6:=nil;
         hp7:=nil;
@@ -15919,7 +17994,7 @@ unit aoptx86;
           but do it only on level 4 because it destroys stack back traces
         }
         if (cs_opt_level4 in current_settings.optimizerswitches) and
-          MatchOpType(taicpu(p),top_ref,top_reg) and
+          (taicpu(p).oper[1]^.reg=NR_STACK_POINTER_REG) and
           (taicpu(p).oper[0]^.ref^.base=NR_STACK_POINTER_REG) and
           (taicpu(p).oper[0]^.ref^.index=NR_NO) and
           { the -8, -24, -40 are not required, but bail out early if possible,
@@ -15929,7 +18004,6 @@ unit aoptx86;
            (taicpu(p).oper[0]^.ref^.offset=-40))  and
           (taicpu(p).oper[0]^.ref^.symbol=nil) and
           (taicpu(p).oper[0]^.ref^.relsymbol=nil) and
-          (taicpu(p).oper[1]^.reg=NR_STACK_POINTER_REG) and
           GetNextInstruction(p, hp1) and
           { Take a copy of hp1 }
           SetAndTest(hp1, hp4) and
@@ -15952,14 +18026,13 @@ unit aoptx86;
             GetNextInstruction(hp2,hp2) and
             MatchInstruction(hp2,A_LEA,[taicpu(p).opsize]))
           ) and
-          MatchOpType(taicpu(hp2),top_ref,top_reg) and
+          (taicpu(hp2).oper[1]^.reg=NR_STACK_POINTER_REG) and
           (taicpu(hp2).oper[0]^.ref^.offset=-taicpu(p).oper[0]^.ref^.offset) and
           (taicpu(hp2).oper[0]^.ref^.base=NR_STACK_POINTER_REG) and
           (taicpu(hp2).oper[0]^.ref^.index=NR_NO) and
           (taicpu(hp2).oper[0]^.ref^.symbol=nil) and
           (taicpu(hp2).oper[0]^.ref^.relsymbol=nil) and
           { Segment register will be NR_NO }
-          (taicpu(hp2).oper[1]^.reg=NR_STACK_POINTER_REG) and
           GetNextInstruction(hp2, hp3) and
           { trick to skip label }
           ((hp3.typ=ait_instruction) or GetNextInstruction(hp3, hp3)) and
@@ -16084,7 +18157,20 @@ unit aoptx86;
         Value, RegName: string;
         hp1: tai;
       begin
-        Result:=false;
+        Result := false;
+
+{$ifdef x86_64}
+        if MatchOpType(taicpu(p), top_const, top_reg) and
+          (taicpu(p).opsize = S_Q) and
+          (
+            (taicpu(p).oper[0]^.val < -2147483648) or
+            (taicpu(p).oper[0]^.val > 2147483647)
+          ) then
+          Result := DoMovImm64Opt(p);
+        if Result then
+          exit;
+{$endif x86_64}
+
         if (taicpu(p).oper[1]^.typ = top_reg) and (taicpu(p).oper[0]^.typ = top_const) then
           begin
 
@@ -16209,6 +18295,21 @@ unit aoptx86;
         Value: TCGInt;
       begin
         Result := False;
+{$ifdef x86_64}
+        { Instructions that already zero the upper 32 bits might only have
+          appeared before the AND after pass 1 (e.g. CMOV), so check again }
+        if (taicpu(p).opsize = S_L) and
+          MatchOpType(taicpu(p), top_reg, top_reg) and
+          (taicpu(p).oper[0]^.reg = taicpu(p).oper[1]^.reg) and
+          not RegInUsedRegs(NR_DEFAULTFLAGS, UsedRegs) and
+          UpperRegBitsZeroBefore(p, taicpu(p).oper[1]^.reg) then
+          begin
+            DebugMsg(SPeepholeOptimization + 'AND %reg,%reg proven unnecessary after backward search (And2Nop 2)', p);
+            RemoveCurrentP(p);
+            Result := True;
+            Exit;
+          end;
+{$endif x86_64}
         if MatchOpType(taicpu(p), top_const, top_reg) then
           begin
             { Detect:
@@ -16323,10 +18424,7 @@ unit aoptx86;
 
     function TX86AsmOptimizer.PostPeepholeOptShr(var p : tai) : boolean;
       var
-        hp1, hp2: tai;
-        IdentityMask, Shift: TCGInt;
-        LimitSize: Topsize;
-        DoNotMerge: Boolean;
+        hp1: tai;
       begin
         Result := False;
 
@@ -16334,181 +18432,11 @@ unit aoptx86;
         if not MatchOpType(taicpu(p), top_const, top_reg) then
           Exit;
 
-        DoNotMerge := False;
-        Shift := taicpu(p).oper[0]^.val;
-        LimitSize := taicpu(p).opsize;
-
-        hp1 := p;
-        repeat
-          if not GetNextInstructionUsingReg(hp1, hp1, taicpu(p).oper[1]^.reg) or (hp1.typ <> ait_instruction) then
-            Break;
-
-          { Detect:
-              shr x, %reg
-              and y, %reg
-
-            If and y, %reg doesn't actually change the value of %reg (e.g. with
-            "shrl $24,%reg; andl $255,%reg", remove the AND instruction.
-          }
-
-          case taicpu(hp1).opcode of
-            A_AND:
-              if (taicpu(hp1).opsize = taicpu(p).opsize) and
-                MatchOpType(taicpu(hp1), top_const, top_reg) and
-                (taicpu(hp1).oper[1]^.reg = taicpu(p).oper[1]^.reg) then
-                begin
-                  { Make sure the FLAGS register isn't in use }
-                  TransferUsedRegs(TmpUsedRegs);
-                  hp2 := p;
-                  repeat
-                    UpdateUsedRegs(TmpUsedRegs, tai(hp2.Next));
-                  until not GetNextInstruction(hp2, hp2) or (hp2 = hp1);
-
-                  if not RegUsedAfterInstruction(NR_DEFAULTFLAGS, hp1, TmpUsedRegs) then
-                    begin
-                      { Generate the identity mask }
-                      case taicpu(p).opsize of
-                        S_B:
-                          IdentityMask := $FF shr Shift;
-                        S_W:
-                          IdentityMask := $FFFF shr Shift;
-                        S_L:
-                          IdentityMask := $FFFFFFFF shr Shift;
-{$ifdef x86_64}
-                        S_Q:
-                          { We need to force the operands to be unsigned 64-bit
-                            integers otherwise the wrong value is generated }
-                          IdentityMask := TCGInt(QWord($FFFFFFFFFFFFFFFF) shr QWord(Shift));
-{$endif x86_64}
-                        else
-                          InternalError(2022081501);
-                      end;
-
-                      if (taicpu(hp1).oper[0]^.val and IdentityMask) = IdentityMask then
-                        begin
-                          DebugMsg(SPeepholeOptimization + 'Removed AND instruction since previous SHR makes this an identity operation (ShrAnd2Shr)', hp1);
-                          { All the possible 1 bits are covered, so we can remove the AND }
-                          hp2 := tai(hp1.Previous);
-                          RemoveInstruction(hp1);
-
-                          { p wasn't actually changed, so don't set Result to True,
-                            but a change was nonetheless made elsewhere }
-                          Include(OptsToCheck, aoc_ForceNewIteration);
-
-                          { Do another pass in case other AND or MOVZX instructions
-                            follow }
-                          hp1 := hp2;
-                          Continue;
-                        end;
-
-                    end;
-                end;
-
-            A_TEST, A_CMP, A_Jcc:
-              { Skip over conditional jumps and relevant comparisons }
-              Continue;
-
-            A_MOVZX:
-              if MatchOpType(taicpu(hp1), top_reg, top_reg) and
-                SuperRegistersEqual(taicpu(hp1).oper[0]^.reg, taicpu(p).oper[1]^.reg) then
-                begin
-                  { Since the original register is being read as is, subsequent
-                    SHRs must not be merged at this point }
-                  DoNotMerge := True;
-
-                  if IsShrMovZFoldable(taicpu(p).opsize, taicpu(hp1).opsize, Shift) then
-                    begin
-                      if SuperRegistersEqual(taicpu(hp1).oper[0]^.reg, taicpu(hp1).oper[1]^.reg) then
-                        begin
-                          DebugMsg(SPeepholeOptimization + 'Removed MOVZX instruction since previous SHR makes it unnecessary (ShrMovz2Shr)', hp1);
-                          { All the possible 1 bits are covered, so we can remove the AND }
-                          hp2 := tai(hp1.Previous);
-                          RemoveInstruction(hp1);
-
-                          hp1 := hp2;
-                        end
-                      else { Different register target }
-                        begin
-                          DebugMsg(SPeepholeOptimization + 'Converted MOVZX instruction to MOV since previous SHR makes zero-extension unnecessary (ShrMovz2ShrMov 2)', hp1);
-                          taicpu(hp1).opcode := A_MOV;
-                          setsubreg(taicpu(hp1).oper[0]^.reg, getsubreg(taicpu(hp1).oper[1]^.reg));
-                          case taicpu(hp1).opsize of
-                            S_BW:
-                              taicpu(hp1).opsize := S_W;
-                            S_BL, S_WL:
-                              taicpu(hp1).opsize := S_L;
-                            else
-                              InternalError(2022081503);
-                          end;
-                        end;
-                    end
-                  else if (Shift > 0) and
-                    (taicpu(p).opsize = S_W) and
-                    (taicpu(hp1).opsize = S_WL) and
-                    (taicpu(hp1).oper[0]^.reg = NR_AX) and
-                    (taicpu(hp1).oper[1]^.reg = NR_EAX) then
-                    begin
-                      { Detect:
-                          shr    x,  %ax (x > 0)
-                          ...
-                          movzwl %ax,%eax
-
-                        Change movzwl %ax,%eax to cwtl (shorter encoding for movswl %ax,%eax)
-                      }
-                      DebugMsg(SPeepholeOptimization + 'Converted movzwl %ax,%eax to cwtl (via ShrMovz2ShrCwtl)', hp1);
-                      taicpu(hp1).opcode := A_CWDE;
-                      taicpu(hp1).clearop(0);
-                      taicpu(hp1).clearop(1);
-                      taicpu(hp1).ops := 0;
-                    end;
-
-                  { Move onto the next instruction }
-                  Continue;
-                end;
-
-            A_SHL, A_SAL, A_SHR:
-              if (taicpu(hp1).opsize <= LimitSize) and
-                MatchOpType(taicpu(hp1), top_const, top_reg) and
-                SuperRegistersEqual(taicpu(hp1).oper[1]^.reg, taicpu(p).oper[1]^.reg) then
-                begin
-                  { Make sure the sizes don't exceed the register size limit
-                    (measured by the shift value falling below the limit) }
-
-                  if taicpu(hp1).opsize < LimitSize then
-                    LimitSize := taicpu(hp1).opsize;
-
-                  if taicpu(hp1).opcode = A_SHR then
-                    Inc(Shift, taicpu(hp1).oper[0]^.val)
-                  else
-                    begin
-                      Dec(Shift, taicpu(hp1).oper[0]^.val);
-                      DoNotMerge := True;
-                    end;
-
-                  if Shift < topsize2memsize[taicpu(p).opsize] - topsize2memsize[LimitSize] then
-                    Break;
-
-                  { Since we've established that the combined shift is within
-                    limits, we can actually combine the adjacent SHR
-                    instructions even if they're different sizes }
-                  if not DoNotMerge and (taicpu(hp1).opcode = A_SHR) then
-                    begin
-                      hp2 := tai(hp1.Previous);
-                      DebugMsg(SPeepholeOptimization + 'ShrShr2Shr 2', p);
-                      Inc(taicpu(p).oper[0]^.val, taicpu(hp1).oper[0]^.val);
-                      RemoveInstruction(hp1);
-                      hp1 := hp2;
-                    end;
-
-                  { Move onto the next instruction }
-                  Continue;
-                end;
-            else
-              ;
+        if HandleSHRMerge(p, True) then
+          begin
+            Result := True;
+            Exit;
           end;
-
-          Break;
-        until False;
 
         { Detect the following (looking backwards):
             shr %cl,%reg
@@ -16551,7 +18479,7 @@ unit aoptx86;
           To:
             sub/add -128,(dest)
 
-          This generaally takes fewer bytes to encode because -128 can be stored
+          This generally takes fewer bytes to encode because -128 can be stored
           in a signed byte, whereas +128 cannot.
         }
         if (taicpu(p).opsize <> S_B) and MatchOperand(taicpu(p).oper[0]^, 128) then
@@ -17134,15 +19062,17 @@ unit aoptx86;
 
     function TX86AsmOptimizer.PostPeepholeOptMovzx(var p : tai) : Boolean;
 
+      { The zero-extended register is never negative, so it can only equal or be
+        ordered against a constant that is not negative either }
       function ConstInRange(const Val: TCGInt; const OpSize: TOpSize): Boolean;
         begin
           case OpSize of
             S_B, S_BW, S_BL{$ifdef x86_64}, S_BQ{$endif x86_64}:
-              Result := (Val <= $FF) and (Val >= -128);
+              Result := (Val <= $FF) and (Val >= 0);
             S_W, S_WL{$ifdef x86_64}, S_WQ{$endif x86_64}:
-              Result := (Val <= $FFFF) and (Val >= -32768);
+              Result := (Val <= $FFFF) and (Val >= 0);
             S_L{$ifdef x86_64}, S_LQ{$endif x86_64}:
-              Result := (Val <= $FFFFFFFF) and (Val >= -2147483648);
+              Result := (Val <= $FFFFFFFF) and (Val >= 0);
             else
               Result := True;
           end;
@@ -17185,7 +19115,11 @@ unit aoptx86;
                 )
               ) and
               (reg2opsize(taicpu(hp1).oper[1]^.reg) <= reg2opsize(taicpu(p).oper[1]^.reg)) and
-              SuperRegistersEqual(taicpu(p).oper[1]^.reg, taicpu(hp1).oper[1]^.reg) then
+              { A comparison already smaller than the register extended from
+                would be widened }
+              (reg2opsize(taicpu(hp1).oper[1]^.reg) >= reg2opsize(taicpu(p).oper[0]^.reg)) and
+              SuperRegistersEqual(taicpu(p).oper[1]^.reg, taicpu(hp1).oper[1]^.reg) and
+              FlagsReadOnlyUnsigned(p, hp1) then
               begin
                 PreMessage := debug_op2str(taicpu(hp1).opcode) + debug_opsize2str(taicpu(hp1).opsize) + ' ' + debug_operstr(taicpu(hp1).oper[0]^) + ',' + debug_regname(taicpu(hp1).oper[1]^.reg) + ' -> ' + debug_op2str(taicpu(hp1).opcode);
 
@@ -17218,7 +19152,7 @@ unit aoptx86;
 
                 UpdateUsedRegs(tai(p.Next));
 
-                { Check if the register is used aferwards - if not, we can
+                { Check if the register is used afterwards - if not, we can
                   remove the movzx instruction completely }
                 if not RegUsedAfterInstruction(taicpu(hp1).oper[1]^.reg, p, UsedRegs) then
                   begin
@@ -17260,7 +19194,7 @@ unit aoptx86;
                 if taicpu(hp1).oper[1]^.typ = top_reg then
                   AllocRegBetween(taicpu(hp1).oper[1]^.reg, hp1, hp2, UsedRegs);
 
-                { Check if the register is used aferwards - if not, we can
+                { Check if the register is used afterwards - if not, we can
                   remove the movzx instruction completely }
 
                 if not RegUsedAfterInstruction(taicpu(hp1).oper[0]^.reg, p, UsedRegs) then
@@ -17375,6 +19309,88 @@ unit aoptx86;
                 taicpu(p).oper[1]^.reg := XReg;
                 Result := True;
               end;
+          end;
+      end;
+
+
+    function TX86AsmOptimizer.PostPeepholeOptRET(var p: tai): Boolean;
+      var
+        hp1, p_new: tai;
+      begin
+        Result := False;
+        { Check for:
+              ret
+            .Lbl:
+              ret
+
+          Remove first 'ret'
+        }
+        if GetNextInstruction(p, hp1) and
+          { Remember where the label is }
+          SetAndTest(hp1, p_new) and
+          (hp1.typ in [ait_align, ait_label]) and
+          SkipLabels(hp1, hp1) and
+          MatchInstruction(hp1, A_RET, []) and
+          { To be safe, make sure the RET instructions are identical }
+          (taicpu(p).ops = taicpu(hp1).ops) and
+          (
+            (taicpu(p).ops = 0) or
+            (
+              (taicpu(p).ops = 1) and
+              MatchOperand(taicpu(p).oper[0]^, taicpu(hp1).oper[0]^)
+            )
+          ) then
+          begin
+            DebugMsg(SPeepholeOptimization + 'Removed superfluous RET', p);
+            UpdateUsedRegs(tai(p.Next));
+            RemoveCurrentP(p, p_new);
+            Result := True;
+            Exit;
+          end;
+      end;
+
+
+    function TX86AsmOptimizer.PostPeepholeOptRORX(var p: tai): Boolean;
+      begin
+        Result := False;
+        { Change:                 To:
+            rorx #x,%reg,%reg       ror #x,%reg
+
+          (Smaller instruction size)
+        }
+        if MatchOperand(taicpu(p).oper[1]^,taicpu(p).oper[2]^.reg) and
+          not RegInUsedRegs(NR_DEFAULTFLAGS, UsedRegs) then
+          begin
+            taicpu(p).opcode:=A_ROR;
+            taicpu(p).ops:=2;
+            taicpu(p).clearop(2);
+          end;
+      end;
+
+
+    function TX86AsmOptimizer.PostPeepholeOptSARXSHLXSHRX(var p: tai): Boolean;
+      begin
+        Result := False;
+        { Change:                bTo:
+            shlx %ecx,%reg,%reg     shl %cl,%reg
+
+          (Smaller instruction size)
+          Same with SARX and SHRX (and when using %rcx for 64-bit)
+        }
+        if (getsupreg(taicpu(p).oper[0]^.reg)=RS_ECX) and
+          MatchOperand(taicpu(p).oper[1]^,taicpu(p).oper[2]^.reg) and
+          not RegInUsedRegs(NR_DEFAULTFLAGS, UsedRegs) then
+          begin
+            case taicpu(p).opcode of
+              A_SARX: taicpu(p).opcode:=A_SAR;
+              A_SHLX: taicpu(p).opcode:=A_SHL;
+              A_SHRX: taicpu(p).opcode:=A_SHR;
+              else
+                InternalError(2025090501);
+            end;
+            setsubreg(taicpu(p).oper[0]^.reg, R_SUBL);
+            taicpu(p).ops:=2;
+            taicpu(p).clearop(2);
           end;
       end;
 

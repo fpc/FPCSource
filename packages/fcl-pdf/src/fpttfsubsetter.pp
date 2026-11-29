@@ -268,6 +268,8 @@ begin
   result := $00010000 + ToUInt32(nTables, searchRange) + ToUInt32(entrySelector, rangeShift);
 end;
 
+// The checksum is a sum of 32-bit words modulo 2^32.
+{$push}{$R-}{$Q-}
 function TFontSubsetter.WriteTableHeader(AOutStream: TStream; const ATag: AnsiString; const AOffset: UInt32;
   const AData: TStream): UInt32;
 var
@@ -304,6 +306,7 @@ begin
   // account for the checksum twice, once for the header field, once for the content itself
   Result := ToUInt32(ATag) + checksum + checksum + AOffset + AData.Size;
 end;
+{$pop}
 
 function TFontSubsetter.GetNewGlyphId(const OldGid: integer): Integer;
 var
@@ -355,14 +358,10 @@ var
 begin
   for itm in FGlyphIDs do
   begin
+    // Update every code point using the glyph, not just the first one
     for i := 0 to FGlyphIDList.Count-1 do
-    begin
       if FGlyphIDList[i].GlyphID = itm.GID then
-      begin
         FGlyphIDList[i].NewGlyphID := itm.NewGID;
-        break;
-      end;
-    end;
   end;
 end;
 
@@ -647,11 +646,8 @@ begin
   rec.CaretSlopeRun := NtoBE(t.CaretSlopeRun);
   rec.caretOffset := NtoBE(t.caretOffset);
   rec.metricDataFormat := NtoBE(t.metricDataFormat);
-//  rec.numberOfHMetrics := NtoBE(t.numberOfHMetrics);
-
+  // buildHmtxTable writes a long metric for every glyph
   hmetrics := FGlyphIDs.Count;
-  if (FGlyphIDs.Items[FGlyphIDs.Count-1].GID >= t.numberOfHMetrics) and (not FGlyphIDs.Contains(t.numberOfHMetrics-1)) then
-    inc(hmetrics);
   rec.numberOfHMetrics := NtoBE(hmetrics);
 
   Result.WriteBuffer(rec, SizeOf(THHead));
@@ -1003,8 +999,10 @@ begin
   if Assigned(FGlyphIDList) then
   begin
     FGlyphIDList.Sort;
+    // Several code points can share one glyph, so add each glyph only once
     for i := 0 to FGlyphIDList.Count-1 do
-      FGlyphIDs.Add(FGlyphIDList[i].GlyphID);
+      if not FGlyphIDs.Contains(FGlyphIDList[i].GlyphID) then
+        FGlyphIDs.Add(FGlyphIDList[i].GlyphID);
   end;
 
   if FFontInfo.Filename <> '' then
@@ -1111,7 +1109,9 @@ begin
   begin
     if tables.Objects[i] <> nil then
     begin
+      {$push}{$R-}{$Q-}
       checksum := checksum + WriteTableHeader(AStream, tables.Strings[i], offset, TStream(tables.Objects[i]));
+      {$pop}
       p := TStream(tables.Objects[i]).Size;
       // table bodies must be 4-byte aligned - calculate the padding so the tableHeader.Offset field can reflect that.
       if (p mod 4) = 0 then
@@ -1122,7 +1122,9 @@ begin
       offset := offset + o;
     end;
   end;
+  {$push}{$R-}{$Q-}
   checksum := UInt32($B1B0AFBA) - checksum;
+  {$pop}
 
   // update head.ChecksumAdjustment field
   head.Seek(8, soBeginning);

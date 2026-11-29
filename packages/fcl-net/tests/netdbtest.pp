@@ -198,6 +198,8 @@ type
     procedure TestBuildPayloadSimpleEndDot;
     procedure TestBuildPayloadSimpleStartDot;
     procedure TestBuildPayloadSimpleMultipleDot;
+    procedure TestBuildPayloadLabelBytes;
+    procedure TestStringFromLabelBytes;
 
     { * straightforward tests for the api with valid data. Have to test each
       * known RR type with both TCP and UDP buffer functions, and with and
@@ -385,9 +387,50 @@ type
     // calculations in stringfromlabel are correct
     procedure TestCompressShortDomain;
     procedure TestCompressShortDomainTCP;
+
+    // ExtractAnswer*, the answer parsing used by ResolveName, ResolveName6 and ResolveAddress
+    procedure TestExtractAnswerAddresses;
+    procedure TestExtractAnswerAddressesCompressed;
+    procedure TestExtractAnswerAddresses6;
+    procedure TestExtractAnswerNames;
+    procedure TestExtractAnswerCName;
+    procedure TestExtractAnswerAddressesArrayFull;
+    procedure TestExtractAnswerAddressesAnCountTooHigh;
+    procedure TestExtractAnswerAddressesSkipsBadRDLength;
+    procedure TestExtractAnswerAddressesRDLengthPastEnd;
+    procedure TestExtractAnswerAddressesRecordPastAnsLen;
+    procedure TestExtractAnswerAddressesLabelPastEnd;
+    procedure TestExtractAnswerAddressesPointerByteAtEnd;
+    procedure TestExtractAnswerNamesPointerLoop;
+    procedure TestExtractAnswerNamesSelfPointer;
+
+    // RandomQueryID and IsAnswerTo, the reply checks used by Query
+    procedure TestRandomQueryIDIgnoresRandSeed;
+    procedure TestRandomQueryIDSpread;
+    procedure TestIsAnswerTo;
+    procedure TestIsAnswerToCaseInsensitive;
+    procedure TestIsAnswerToWrongID;
+    procedure TestIsAnswerToNotResponse;
+    procedure TestIsAnswerToOtherName;
+    procedure TestIsAnswerToOtherType;
+    procedure TestIsAnswerToShort;
+    procedure TestIsAnswerToErrorWithoutQuestion;
+    procedure TestIsAnswerToNoQuestionNoError;
+
+    // Query against a UDP server on the loopback interface
+    procedure TestQueryGoodReply;
+    procedure TestQuerySkipsWrongID;
+    procedure TestQuerySkipsOtherQuestion;
+    procedure TestQueryIgnoresOtherSource;
+    procedure TestQueryErrorReply;
+    procedure TestQueryOnlyWrongReplies;
+    procedure TestQueryTimeout;
   end;
 
 implementation
+
+uses
+  BaseUnix;
 
 procedure dump_payload(const pl: TBuffer);
 var
@@ -1290,6 +1333,52 @@ begin
   AssertEquals('Payload byte count wrong:',-1, R);
 end;
 
+procedure TNetDbTest.TestBuildPayloadLabelBytes;
+var
+  Q: TQueryData;
+  R, I, lOffset: Integer;
+begin
+  R := BuildPayLoad(Q, FAKEFQDN, DNSQRY_A, 1);
+  AssertEquals('Payload byte count wrong:',
+    Length(FAKEDOMAIN)+Length(FAKETLD)+7, R);
+  AssertEquals('Length of first label', Length(FAKEDOMAIN), Q.Payload[0]);
+  for I := 1 to Length(FAKEDOMAIN) do
+    AssertEquals('Byte '+IntToStr(I)+' of first label',
+      Ord(FAKEDOMAIN[I]), Q.Payload[I]);
+  lOffset := Length(FAKEDOMAIN)+1;
+  AssertEquals('Length of second label', Length(FAKETLD), Q.Payload[lOffset]);
+  for I := 1 to Length(FAKETLD) do
+    AssertEquals('Byte '+IntToStr(I)+' of second label',
+      Ord(FAKETLD[I]), Q.Payload[lOffset+I]);
+  AssertEquals('Terminating zero label', 0,
+    Q.Payload[lOffset+Length(FAKETLD)+1]);
+end;
+
+procedure TNetDbTest.TestStringFromLabelBytes;
+var
+  PL: TPayLoad;
+  PLTCP: TPayLoadTCP;
+  I, lStart: Integer;
+begin
+  FillChar(PL, SizeOf(PL), 0);
+  PL[0] := Length(FAKEDOMAIN);
+  for I := 1 to Length(FAKEDOMAIN) do
+    PL[I] := Ord(FAKEDOMAIN[I]);
+  PL[Length(FAKEDOMAIN)+1] := Length(FAKETLD);
+  for I := 1 to Length(FAKETLD) do
+    PL[Length(FAKEDOMAIN)+1+I] := Ord(FAKETLD[I]);
+  lStart := 0;
+  AssertEquals('Name read from UDP payload', FAKEFQDN,
+    stringfromlabel(PL, lStart));
+  AssertEquals('Index after UDP name', Length(FAKEFQDN)+2, lStart);
+  FillChar(PLTCP, SizeOf(PLTCP), 0);
+  Move(PL, PLTCP, SizeOf(PL));
+  lStart := 0;
+  AssertEquals('Name read from TCP payload', FAKEFQDN,
+    stringfromlabel(PLTCP, lStart));
+  AssertEquals('Index after TCP name', Length(FAKEFQDN)+2, lStart);
+end;
+
 procedure TNetDbTest.TestDnsQueryUDP_A;
 var
   fakeresp: TFakeDNSResponse;
@@ -1425,9 +1514,9 @@ begin
   AssertEquals('Wrong AAAA record name for RR 1', FAKEFQDN,
     RRArr[1].RRName);
   AssertTrue('Did not get RR AAAA data.', DNSRRGetAAAA(RRArr[0], qd.Payload, ip));
-  AssertEquals('Wrong ip for AAAA.', 'FE80::3B92:3429:FF16:A3E4', HostAddrToStr6(ip));
+  AssertEquals('Wrong ip for AAAA.', 'fe80::3b92:3429:ff16:a3e4', HostAddrToStr6(ip));
   AssertTrue('Did not get RR AAAA data.', DNSRRGetAAAA(RRArr[1], qd.Payload, ip));
-  AssertEquals('Wrong ip for AAAA.', 'FE80::92E6:BAFF:FE44:FFBB', HostAddrToStr6(ip));
+  AssertEquals('Wrong ip for AAAA.', 'fe80::92e6:baff:fe44:ffbb', HostAddrToStr6(ip));
 end;
 
 procedure TNetDbTest.TestDnsQueryTCP_AAAA;
@@ -1454,11 +1543,11 @@ begin
     RRArr[1].RRName);
   AssertTrue('Did not get RR AAAA data.', DNSRRGetAAAA(RRArr[0],
     qd.Payload, ip));
-  AssertEquals('Wrong ip for AAAA.', 'FE80::3B92:3429:FF16:A3E4',
+  AssertEquals('Wrong ip for AAAA.', 'fe80::3b92:3429:ff16:a3e4',
     HostAddrToStr6(ip));
   AssertTrue('Did not get RR AAAA data.', DNSRRGetAAAA(RRArr[1],
     qd.Payload, ip));
-  AssertEquals('Wrong ip for AAAA.', 'FE80::92E6:BAFF:FE44:FFBB',
+  AssertEquals('Wrong ip for AAAA.', 'fe80::92e6:baff:fe44:ffbb',
     HostAddrToStr6(ip));
 end;
 
@@ -1486,11 +1575,11 @@ begin
     RRArr[1].RRName);
   AssertTrue('Did not get RR AAAA data.', DNSRRGetAAAA(RRArr[0],
     qd.Payload, ip));
-  AssertEquals('Wrong ip for AAAA.', 'FE80::3B92:3429:FF16:A3E4',
+  AssertEquals('Wrong ip for AAAA.', 'fe80::3b92:3429:ff16:a3e4',
     HostAddrToStr6(ip));
   AssertTrue('Did not get RR AAAA data.', DNSRRGetAAAA(RRArr[1],
     qd.Payload, ip));
-  AssertEquals('Wrong ip for AAAA.', 'FE80::92E6:BAFF:FE44:FFBB',
+  AssertEquals('Wrong ip for AAAA.', 'fe80::92e6:baff:fe44:ffbb',
     HostAddrToStr6(ip));
 end;
 
@@ -1518,11 +1607,11 @@ begin
     RRArr[1].RRName);
   AssertTrue('Did not get RR AAAA data.', DNSRRGetAAAA(RRArr[0],
     qd.Payload, ip));
-  AssertEquals('Wrong ip for AAAA.', 'FE80::3B92:3429:FF16:A3E4',
+  AssertEquals('Wrong ip for AAAA.', 'fe80::3b92:3429:ff16:a3e4',
     HostAddrToStr6(ip));
   AssertTrue('Did not get RR AAAA data.', DNSRRGetAAAA(RRArr[1],
     qd.Payload, ip));
-  AssertEquals('Wrong ip for AAAA.', 'FE80::92E6:BAFF:FE44:FFBB',
+  AssertEquals('Wrong ip for AAAA.', 'fe80::92e6:baff:fe44:ffbb',
     HostAddrToStr6(ip));
 end;
 
@@ -1563,7 +1652,7 @@ begin
   AssertTrue('Did not get RR AAAA data.', DNSRRGetAAAA(RRArr[1], qd.Payload, ip6));
 
   AssertEquals('Wrong ip for A.', '172.16.27.238', HostAddrToStr(ip));
-  AssertEquals('Wrong ip for AAAA.', 'FE80::3B92:3429:FF16:A3E4',
+  AssertEquals('Wrong ip for AAAA.', 'fe80::3b92:3429:ff16:a3e4',
     HostAddrToStr6(ip6));
 end;
 
@@ -1604,7 +1693,7 @@ begin
   AssertTrue('Did not get RR AAAA data.', DNSRRGetAAAA(RRArr[1], qd.Payload, ip6));
 
   AssertEquals('Wrong ip for A.', '172.16.27.238', HostAddrToStr(ip));
-  AssertEquals('Wrong ip for AAAA.', 'FE80::3B92:3429:FF16:A3E4',
+  AssertEquals('Wrong ip for AAAA.', 'fe80::3b92:3429:ff16:a3e4',
     HostAddrToStr6(ip6));
 end;
 
@@ -1646,7 +1735,7 @@ begin
     ip6));
 
   AssertEquals('Wrong ip for A.', '172.16.27.238', HostAddrToStr(ip));
-  AssertEquals('Wrong ip for AAAA.', 'FE80::3B92:3429:FF16:A3E4',
+  AssertEquals('Wrong ip for AAAA.', 'fe80::3b92:3429:ff16:a3e4',
     HostAddrToStr6(ip6));
 end;
 
@@ -1688,7 +1777,7 @@ begin
     ip6));
 
   AssertEquals('Wrong ip for A.', '172.16.27.238', HostAddrToStr(ip));
-  AssertEquals('Wrong ip for AAAA.', 'FE80::3B92:3429:FF16:A3E4',
+  AssertEquals('Wrong ip for AAAA.', 'fe80::3b92:3429:ff16:a3e4',
     HostAddrToStr6(ip6));
 end;
 
@@ -4606,6 +4695,759 @@ begin
   qd.h.id[1] := fdr.hdr.id[1];
   SetLength(buf, truncoffset);
   Result := BufferToPayload(buf, qd.Payload);
+end;
+
+const
+  cAnswerQuestion : array[0..6] of Byte = (1,Ord('a'),0, 0,1, 0,1);
+  cAnswerA : array[0..15] of Byte = ($C0,12, 0,1, 0,1, 0,0,0,0, 0,4, 127,0,0,1);
+  cAnswerA2 : array[0..15] of Byte = ($C0,12, 0,1, 0,1, 0,0,0,0, 0,4, 127,0,5,1);
+
+
+// Fill aQD with a response for aAnCount answers whose payload is a question for "a" followed by aAnswer.
+procedure BuildRawAnswer(out aQD: TQueryData; aAnCount: Word; const aAnswer: array of Byte;
+  out aAnsLen: Integer);
+
+begin
+  aQD:=Default(TQueryData);
+  aQD.h.flags1:=QF_QR;
+  aQD.h.qdcount:=HToNs(1);
+  aQD.h.ancount:=aAnCount;
+  Move(cAnswerQuestion,aQD.Payload[0],Length(cAnswerQuestion));
+  if Length(aAnswer)>0 then
+    Move(aAnswer[0],aQD.Payload[Length(cAnswerQuestion)],Length(aAnswer));
+  aAnsLen:=Length(cAnswerQuestion)+Length(aAnswer);
+end;
+
+
+// Concatenate two byte arrays.
+function JoinBytes(const aFirst, aSecond: array of Byte): TBytes;
+
+begin
+  Result:=Default(TBytes);
+  SetLength(Result,Length(aFirst)+Length(aSecond));
+  Move(aFirst[0],Result[0],Length(aFirst));
+  Move(aSecond[0],Result[Length(aFirst)],Length(aSecond));
+end;
+
+
+procedure TNetDbTest.TestExtractAnswerAddresses;
+
+var
+  lFake: TFakeDNSResponse;
+  lQD: TQueryData;
+  lAnsLen: Word;
+  lAddr: array[0..4] of THostAddr;
+  lCName: String;
+
+begin
+  BuildFakeResponseA(FAKEFQDN, lFake);
+  AssertTrue('Unable to convert fake dns response to querydata',
+    BuildQueryData(lFake, lQD, lAnsLen));
+  AssertTrue('CheckAnswer should return true.', CheckAnswer(lQD.h,lQD.h));
+  AssertEquals('Number of addresses', 2, ExtractAnswerAddresses(lQD, lAnsLen, lAddr, lCName));
+  AssertEquals('No CNAME', '', lCName);
+  AssertEquals('First address in network order', '127.0.0.1', NetAddrToStr(lAddr[0]));
+  AssertEquals('Second address in network order', '127.0.5.1', NetAddrToStr(lAddr[1]));
+end;
+
+
+procedure TNetDbTest.TestExtractAnswerAddressesCompressed;
+
+var
+  lFake: TFakeDNSResponse;
+  lQD: TQueryData;
+  lAnsLen: Word;
+  lAddr: array[0..4] of THostAddr;
+  lCName: String;
+
+begin
+  BuildFakeResponseA(FAKEFQDN, lFake);
+  AssertTrue('Unable to convert fake dns response to querydata',
+    BuildQueryData(lFake, lQD, lAnsLen, True));
+  AssertTrue('CheckAnswer should return true.', CheckAnswer(lQD.h,lQD.h));
+  AssertEquals('Number of addresses', 2, ExtractAnswerAddresses(lQD, lAnsLen, lAddr, lCName));
+  AssertEquals('First address', '127.0.0.1', NetAddrToStr(lAddr[0]));
+  AssertEquals('Second address', '127.0.5.1', NetAddrToStr(lAddr[1]));
+end;
+
+
+procedure TNetDbTest.TestExtractAnswerAddresses6;
+
+var
+  lFake: TFakeDNSResponse;
+  lQD: TQueryData;
+  lAnsLen: Word;
+  lAddr: array[0..4] of THostAddr6;
+  lExpected: THostAddr6;
+  lCName: String;
+
+begin
+  BuildFakeResponseAAAA(FAKEFQDN, lFake);
+  AssertTrue('Unable to convert fake dns response to querydata',
+    BuildQueryData(lFake, lQD, lAnsLen));
+  AssertTrue('CheckAnswer should return true.', CheckAnswer(lQD.h,lQD.h));
+  AssertEquals('Number of addresses', 2, ExtractAnswerAddresses6(lQD, lAnsLen, lAddr, lCName));
+  AssertEquals('No CNAME', '', lCName);
+  lExpected:=StrToNetAddr6('fe80::3b92:3429:ff16:a3e4');
+  AssertTrue('First address', CompareMem(@lAddr[0], @lExpected, SizeOf(THostAddr6)));
+  lExpected:=StrToNetAddr6('fe80::92e6:baff:fe44:ffbb');
+  AssertTrue('Second address', CompareMem(@lAddr[1], @lExpected, SizeOf(THostAddr6)));
+end;
+
+
+procedure TNetDbTest.TestExtractAnswerNames;
+
+var
+  lFake: TFakeDNSResponse;
+  lQD: TQueryData;
+  lAnsLen: Word;
+  lNames: array[0..4] of String;
+  lCName: String;
+
+begin
+  BuildFakeResponsePTR(FAKEFQDN, lFake);
+  AssertTrue('Unable to convert fake dns response to querydata',
+    BuildQueryData(lFake, lQD, lAnsLen));
+  AssertTrue('CheckAnswer should return true.', CheckAnswer(lQD.h,lQD.h));
+  AssertEquals('Number of names', 1, ExtractAnswerNames(lQD, lAnsLen, lNames, lCName));
+  AssertEquals('No CNAME', '', lCName);
+  AssertEquals('PTR name', 'fakeptrans.'+FAKEFQDN, lNames[0]);
+end;
+
+
+procedure TNetDbTest.TestExtractAnswerCName;
+
+var
+  lFake: TFakeDNSResponse;
+  lQD: TQueryData;
+  lAnsLen: Word;
+  lAddr: array[0..4] of THostAddr;
+  lCName: String;
+
+begin
+  BuildFakeResponseCNAME(FAKEFQDN, lFake);
+  AssertTrue('Unable to convert fake dns response to querydata',
+    BuildQueryData(lFake, lQD, lAnsLen));
+  AssertTrue('CheckAnswer should return true.', CheckAnswer(lQD.h,lQD.h));
+  AssertEquals('Number of addresses', 0, ExtractAnswerAddresses(lQD, lAnsLen, lAddr, lCName));
+  AssertEquals('CNAME target', 'fakecname.'+FAKEFQDN, lCName);
+end;
+
+
+procedure TNetDbTest.TestExtractAnswerAddressesArrayFull;
+
+var
+  lQD: TQueryData;
+  lAnsLen: Integer;
+  lAddr: array[0..0] of THostAddr;
+  lCName: String;
+
+begin
+  BuildRawAnswer(lQD, 2, JoinBytes(cAnswerA, cAnswerA2), lAnsLen);
+  AssertEquals('Only as many addresses as the array holds', 1,
+    ExtractAnswerAddresses(lQD, lAnsLen, lAddr, lCName));
+  AssertEquals('First address', '127.0.0.1', NetAddrToStr(lAddr[0]));
+end;
+
+
+procedure TNetDbTest.TestExtractAnswerAddressesAnCountTooHigh;
+
+var
+  lQD: TQueryData;
+  lAnsLen: Integer;
+  lAddr: array[0..4] of THostAddr;
+  lCName: String;
+
+begin
+  BuildRawAnswer(lQD, 5, cAnswerA, lAnsLen);
+  AssertEquals('Records missing from the payload are not returned', 1,
+    ExtractAnswerAddresses(lQD, lAnsLen, lAddr, lCName));
+end;
+
+
+procedure TNetDbTest.TestExtractAnswerAddressesSkipsBadRDLength;
+
+const
+  cShortA : array[0..14] of Byte = ($C0,12, 0,1, 0,1, 0,0,0,0, 0,3, 10,0,0);
+
+var
+  lQD: TQueryData;
+  lAnsLen: Integer;
+  lAddr: array[0..4] of THostAddr;
+  lCName: String;
+
+begin
+  BuildRawAnswer(lQD, 2, JoinBytes(cShortA, cAnswerA), lAnsLen);
+  AssertEquals('A record with RDLength 3 is skipped', 1,
+    ExtractAnswerAddresses(lQD, lAnsLen, lAddr, lCName));
+  AssertEquals('Record after the bad one', '127.0.0.1', NetAddrToStr(lAddr[0]));
+end;
+
+
+procedure TNetDbTest.TestExtractAnswerAddressesRDLengthPastEnd;
+
+const
+  cLongA : array[0..15] of Byte = ($C0,12, 0,1, 0,1, 0,0,0,0, $FF,$FF, 127,0,0,1);
+
+var
+  lQD: TQueryData;
+  lAnsLen: Integer;
+  lAddr: array[0..4] of THostAddr;
+  lCName: String;
+
+begin
+  BuildRawAnswer(lQD, 2, JoinBytes(cLongA, cAnswerA), lAnsLen);
+  AssertEquals('RDLength 65535 ends parsing', 0,
+    ExtractAnswerAddresses(lQD, lAnsLen, lAddr, lCName));
+end;
+
+
+procedure TNetDbTest.TestExtractAnswerAddressesRecordPastAnsLen;
+
+var
+  lQD: TQueryData;
+  lAnsLen: Integer;
+  lAddr: array[0..4] of THostAddr;
+  lCName: String;
+
+begin
+  BuildRawAnswer(lQD, 1, cAnswerA, lAnsLen);
+  AssertEquals('Record ending one byte past the answer length is rejected', 0,
+    ExtractAnswerAddresses(lQD, lAnsLen-1, lAddr, lCName));
+end;
+
+
+procedure TNetDbTest.TestExtractAnswerAddressesLabelPastEnd;
+
+var
+  lQD: TQueryData;
+  lAnsLen: Integer;
+  lAddr: array[0..4] of THostAddr;
+  lCName: String;
+
+begin
+  BuildRawAnswer(lQD, 1, [63], lAnsLen);
+  AssertEquals('Owner label longer than the answer', 0,
+    ExtractAnswerAddresses(lQD, lAnsLen, lAddr, lCName));
+end;
+
+
+procedure TNetDbTest.TestExtractAnswerAddressesPointerByteAtEnd;
+
+var
+  lQD: TQueryData;
+  lAnsLen: Integer;
+  lAddr: array[0..4] of THostAddr;
+  lCName: String;
+
+begin
+  BuildRawAnswer(lQD, 1, [$FF], lAnsLen);
+  AssertEquals('Pointer byte as the last answer byte', 0,
+    ExtractAnswerAddresses(lQD, lAnsLen, lAddr, lCName));
+end;
+
+
+procedure TNetDbTest.TestExtractAnswerNamesPointerLoop;
+
+const
+  cLoopPTR : array[0..15] of Byte = ($C0,12, 0,12, 0,1, 0,0,0,0, 0,4, 1,Ord('x'), $C0,31);
+
+var
+  lQD: TQueryData;
+  lAnsLen: Integer;
+  lNames: array[0..4] of String;
+  lCName: String;
+
+begin
+  BuildRawAnswer(lQD, 1, cLoopPTR, lAnsLen);
+  AssertEquals('PTR whose name points back at its own label', 1,
+    ExtractAnswerNames(lQD, lAnsLen, lNames, lCName));
+  AssertTrue('Looping name is cut off at 255 characters', Length(lNames[0])<=255);
+  AssertEquals('Looping name starts with the label', 'x.x.', Copy(lNames[0],1,4));
+end;
+
+
+procedure TNetDbTest.TestExtractAnswerNamesSelfPointer;
+
+const
+  cSelfPTR : array[0..13] of Byte = ($C0,12, 0,12, 0,1, 0,0,0,0, 0,2, $C0,31);
+
+var
+  lQD: TQueryData;
+  lAnsLen: Integer;
+  lNames: array[0..4] of String;
+  lCName: String;
+
+begin
+  BuildRawAnswer(lQD, 1, cSelfPTR, lAnsLen);
+  AssertEquals('PTR whose name is a pointer to itself', 1,
+    ExtractAnswerNames(lQD, lAnsLen, lNames, lCName));
+  AssertEquals('Self pointer gives an empty name', '', lNames[0]);
+end;
+
+
+// Fill aQry with a query for example.test and aAns with its matching response.
+procedure BuildQueryPair(out aQry, aAns: TQueryData; out aQryLen: Integer);
+
+begin
+  aQry:=Default(TQueryData);
+  aQryLen:=BuildPayLoad(aQry,'example.test',DNSQRY_A,1);
+  aQry.h.ID[0]:=$12;
+  aQry.h.ID[1]:=$34;
+  aQry.h.Flags1:=QF_RD;
+  aQry.h.qdcount:=HToNs(1);
+  aAns:=aQry;
+  aAns.h.Flags1:=QF_QR or QF_RD;
+end;
+
+
+type
+  TFakeReplyKind = (frGood, frWrongID, frOtherName, frOtherSource, frNXDomain);
+
+  // UDP server on 127.0.0.1 that answers one query with a list of replies.
+  TFakeDNSServer = class(TThread)
+  private
+    FSock: TSocket;
+    FOtherSock: TSocket;
+    FPort: Word;
+    FReplies: array of TFakeReplyKind;
+    procedure SendReply(aKind: TFakeReplyKind; const aQry: TQueryData; aQryLen: Integer;
+      const aTo: TInetSockAddr);
+  protected
+    procedure Execute; override;
+  public
+    // Bind 127.0.0.1 for the server and 127.0.0.2 for frOtherSource, then start.
+    constructor Create(const aReplies: array of TFakeReplyKind);
+    destructor Destroy; override;
+    // Port the server listens on, in host order.
+    property Port: Word read FPort;
+  end;
+
+
+// Open a UDP socket bound to aAddress on a free port.
+function BindUDP(const aAddress: String): TSocket;
+
+var
+  lAddr: TInetSockAddr;
+
+begin
+  Result:=fpSocket(AF_INET,SOCK_DGRAM,0);
+  if Result<0 then
+    raise Exception.Create('Cannot create UDP socket');
+  lAddr:=Default(TInetSockAddr);
+  lAddr.sin_family:=AF_INET;
+  lAddr.sin_addr:=StrToNetAddr(aAddress);
+  if fpBind(Result,@lAddr,SizeOf(lAddr))<>0 then
+    raise Exception.CreateFmt('Cannot bind UDP socket to %s',[aAddress]);
+end;
+
+
+constructor TFakeDNSServer.Create(const aReplies: array of TFakeReplyKind);
+
+var
+  lAddr: TInetSockAddr;
+  lLen: TSockLen;
+  i: Integer;
+
+begin
+  inherited Create(True);
+  FSock:=-1;
+  FOtherSock:=-1;
+  SetLength(FReplies,Length(aReplies));
+  for i:=0 to Length(aReplies)-1 do
+    FReplies[i]:=aReplies[i];
+  FSock:=BindUDP('127.0.0.1');
+  FOtherSock:=BindUDP('127.0.0.2');
+  lAddr:=Default(TInetSockAddr);
+  lLen:=SizeOf(lAddr);
+  fpGetSockName(FSock,@lAddr,@lLen);
+  FPort:=NToHs(lAddr.sin_port);
+  Start;
+end;
+
+
+destructor TFakeDNSServer.Destroy;
+
+begin
+  if FSock>=0 then
+    CloseSocket(FSock);
+  if FOtherSock>=0 then
+    CloseSocket(FOtherSock);
+  inherited Destroy;
+end;
+
+
+procedure TFakeDNSServer.SendReply(aKind: TFakeReplyKind; const aQry: TQueryData;
+  aQryLen: Integer; const aTo: TInetSockAddr);
+
+const
+  cRecord : array[0..11] of Byte = ($C0,12, 0,1, 0,1, 0,0,0,0, 0,4);
+  cGood : array[0..3] of Byte = (127,0,0,1);
+  cBad : array[0..3] of Byte = (10,6,6,6);
+
+var
+  lAns: TQueryData;
+  lLen: Integer;
+  lSock: TSocket;
+
+begin
+  lAns:=aQry;
+  lAns.h.Flags1:=lAns.h.Flags1 or QF_QR;
+  lLen:=aQryLen;
+  lSock:=FSock;
+  if aKind=frNXDomain then
+    lAns.h.Flags2:=3
+  else
+    begin
+    lAns.h.ancount:=HToNs(1);
+    Move(cRecord,lAns.Payload[lLen],SizeOf(cRecord));
+    Inc(lLen,SizeOf(cRecord));
+    if aKind=frGood then
+      Move(cGood,lAns.Payload[lLen],4)
+    else
+      Move(cBad,lAns.Payload[lLen],4);
+    Inc(lLen,4);
+    end;
+  case aKind of
+    frWrongID: lAns.h.ID[0]:=lAns.h.ID[0] xor $FF;
+    frOtherName: lAns.Payload[1]:=lAns.Payload[1] xor 1;
+    frOtherSource: lSock:=FOtherSock;
+  else
+  end;
+  fpSendTo(lSock,@lAns,lLen+SizeOf(lAns.h),0,@aTo,SizeOf(aTo));
+end;
+
+
+procedure TFakeDNSServer.Execute;
+
+var
+  lQry: TQueryData;
+  lFrom: TInetSockAddr;
+  lFromLen: TSockLen;
+  lLen: Integer;
+  lFDS: TFDSet;
+  lKind: TFakeReplyKind;
+
+begin
+  fpFD_ZERO(lFDS);
+  fpFD_SET(FSock,lFDS);
+  if fpSelect(FSock+1,@lFDS,nil,nil,3000)<=0 then
+    Exit;
+  lQry:=Default(TQueryData);
+  lFrom:=Default(TInetSockAddr);
+  lFromLen:=SizeOf(lFrom);
+  lLen:=fpRecvFrom(FSock,@lQry,SizeOf(lQry),0,@lFrom,@lFromLen);
+  if lLen<SizeOf(lQry.h) then
+    Exit;
+  for lKind in FReplies do
+    SendReply(lKind,lQry,lLen-SizeOf(lQry.h),lFrom);
+end;
+
+
+// Send a query for example.test with Query to a TFakeDNSServer that sends aReplies.
+function RunFakeQuery(const aReplies: array of TFakeReplyKind; aTimeOutMS: Integer;
+  out aAns: TQueryData; out aAnsLen: Integer): Boolean;
+
+var
+  lServer: TFakeDNSServer;
+  lQry: TQueryData;
+  lQryLen: Integer;
+  lServers: TDNSServerArray;
+  lPort: Word;
+  lTimeOutS, lTimeOutMS: Longint;
+
+begin
+  aAns:=Default(TQueryData);
+  aAnsLen:=-1;
+  lQry:=Default(TQueryData);
+  lQryLen:=BuildPayLoad(lQry,'example.test',DNSQRY_A,1);
+  lServers:=Copy(DNSServers);
+  lPort:=DNSServerPort;
+  lTimeOutS:=TimeOutS;
+  lTimeOutMS:=TimeOutMS;
+  lServer:=TFakeDNSServer.Create(aReplies);
+  try
+    SetLength(DNSServers,1);
+    DNSServers[0]:=StrToNetAddr('127.0.0.1');
+    DNSServerPort:=lServer.Port;
+    TimeOutS:=0;
+    TimeOutMS:=aTimeOutMS;
+    Result:=Query(0,lQry,aAns,lQryLen,aAnsLen);
+  finally
+    DNSServers:=lServers;
+    DNSServerPort:=lPort;
+    TimeOutS:=lTimeOutS;
+    TimeOutMS:=lTimeOutMS;
+    lServer.WaitFor;
+    lServer.Free;
+  end;
+end;
+
+
+// Return the first A record address of a response returned by Query.
+function FirstAddress(var aAns: TQueryData; aAnsLen: Integer): String;
+
+var
+  lAddr: array[0..4] of THostAddr;
+  lCName: String;
+
+begin
+  if ExtractAnswerAddresses(aAns,aAnsLen,lAddr,lCName)>0 then
+    Result:=NetAddrToStr(lAddr[0])
+  else
+    Result:='';
+end;
+
+
+procedure TNetDbTest.TestRandomQueryIDIgnoresRandSeed;
+
+var
+  lSeed: Cardinal;
+  lFirst, lSecond: array[0..1] of Word;
+
+begin
+  lSeed:=RandSeed;
+  try
+    RandSeed:=42;
+    lFirst[0]:=RandomQueryID;
+    lFirst[1]:=RandomQueryID;
+    RandSeed:=42;
+    lSecond[0]:=RandomQueryID;
+    lSecond[1]:=RandomQueryID;
+  finally
+    RandSeed:=lSeed;
+  end;
+  AssertTrue('Query IDs do not repeat after resetting RandSeed',
+    (lFirst[0]<>lSecond[0]) or (lFirst[1]<>lSecond[1]));
+end;
+
+
+procedure TNetDbTest.TestRandomQueryIDSpread;
+
+var
+  lSeen: array of Boolean;
+  i, lDistinct: Integer;
+  lID: Word;
+
+begin
+  lSeen:=nil;
+  SetLength(lSeen,65536);
+  lDistinct:=0;
+  for i:=1 to 64 do
+    begin
+    lID:=RandomQueryID;
+    if not lSeen[lID] then
+      Inc(lDistinct);
+    lSeen[lID]:=True;
+    end;
+  AssertTrue('64 query IDs have at least 60 distinct values', lDistinct>=60);
+end;
+
+
+procedure TNetDbTest.TestIsAnswerTo;
+
+var
+  lQry, lAns: TQueryData;
+  lQryLen: Integer;
+
+begin
+  BuildQueryPair(lQry,lAns,lQryLen);
+  AssertTrue('Response with the same ID and question', IsAnswerTo(lQry,lQryLen,lAns,lQryLen));
+end;
+
+
+procedure TNetDbTest.TestIsAnswerToCaseInsensitive;
+
+var
+  lQry, lAns: TQueryData;
+  lQryLen: Integer;
+
+begin
+  BuildQueryPair(lQry,lAns,lQryLen);
+  lAns.Payload[1]:=Ord('E');
+  AssertTrue('Question name differing only in case', IsAnswerTo(lQry,lQryLen,lAns,lQryLen));
+end;
+
+
+procedure TNetDbTest.TestIsAnswerToWrongID;
+
+var
+  lQry, lAns: TQueryData;
+  lQryLen: Integer;
+
+begin
+  BuildQueryPair(lQry,lAns,lQryLen);
+  lAns.h.ID[1]:=lAns.h.ID[1] xor 1;
+  AssertFalse('Response with another ID', IsAnswerTo(lQry,lQryLen,lAns,lQryLen));
+end;
+
+
+procedure TNetDbTest.TestIsAnswerToNotResponse;
+
+var
+  lQry, lAns: TQueryData;
+  lQryLen: Integer;
+
+begin
+  BuildQueryPair(lQry,lAns,lQryLen);
+  lAns.h.Flags1:=QF_RD;
+  AssertFalse('Packet without the response flag', IsAnswerTo(lQry,lQryLen,lAns,lQryLen));
+end;
+
+
+procedure TNetDbTest.TestIsAnswerToOtherName;
+
+var
+  lQry, lAns: TQueryData;
+  lQryLen: Integer;
+
+begin
+  BuildQueryPair(lQry,lAns,lQryLen);
+  lAns.Payload[1]:=Ord('f');
+  AssertFalse('Response for another name', IsAnswerTo(lQry,lQryLen,lAns,lQryLen));
+end;
+
+
+procedure TNetDbTest.TestIsAnswerToOtherType;
+
+var
+  lQry, lAns: TQueryData;
+  lQryLen: Integer;
+
+begin
+  BuildQueryPair(lQry,lAns,lQryLen);
+  lAns.Payload[lQryLen-3]:=DNSQRY_AAAA;
+  AssertFalse('Response for another record type', IsAnswerTo(lQry,lQryLen,lAns,lQryLen));
+end;
+
+
+procedure TNetDbTest.TestIsAnswerToShort;
+
+var
+  lQry, lAns: TQueryData;
+  lQryLen: Integer;
+
+begin
+  BuildQueryPair(lQry,lAns,lQryLen);
+  AssertFalse('Response shorter than the question', IsAnswerTo(lQry,lQryLen,lAns,lQryLen-1));
+end;
+
+
+procedure TNetDbTest.TestIsAnswerToErrorWithoutQuestion;
+
+var
+  lQry, lAns: TQueryData;
+  lQryLen: Integer;
+
+begin
+  BuildQueryPair(lQry,lAns,lQryLen);
+  lAns.h.qdcount:=0;
+  lAns.h.Flags2:=1;
+  AssertTrue('Error response without a question section', IsAnswerTo(lQry,lQryLen,lAns,0));
+end;
+
+
+procedure TNetDbTest.TestIsAnswerToNoQuestionNoError;
+
+var
+  lQry, lAns: TQueryData;
+  lQryLen: Integer;
+
+begin
+  BuildQueryPair(lQry,lAns,lQryLen);
+  lAns.h.qdcount:=0;
+  AssertFalse('Response without a question section or error code', IsAnswerTo(lQry,lQryLen,lAns,lQryLen));
+end;
+
+
+procedure TNetDbTest.TestQueryGoodReply;
+
+var
+  lAns: TQueryData;
+  lAnsLen: Integer;
+
+begin
+  AssertTrue('Query succeeds', RunFakeQuery([frGood],2000,lAns,lAnsLen));
+  AssertEquals('Address from the reply', '127.0.0.1', FirstAddress(lAns,lAnsLen));
+end;
+
+
+procedure TNetDbTest.TestQuerySkipsWrongID;
+
+var
+  lAns: TQueryData;
+  lAnsLen: Integer;
+
+begin
+  AssertTrue('Query succeeds after a reply with another ID',
+    RunFakeQuery([frWrongID,frGood],2000,lAns,lAnsLen));
+  AssertEquals('Address from the reply with the right ID', '127.0.0.1', FirstAddress(lAns,lAnsLen));
+end;
+
+
+procedure TNetDbTest.TestQuerySkipsOtherQuestion;
+
+var
+  lAns: TQueryData;
+  lAnsLen: Integer;
+
+begin
+  AssertTrue('Query succeeds after a reply for another name',
+    RunFakeQuery([frOtherName,frGood],2000,lAns,lAnsLen));
+  AssertEquals('Address from the reply for the queried name', '127.0.0.1', FirstAddress(lAns,lAnsLen));
+end;
+
+
+procedure TNetDbTest.TestQueryIgnoresOtherSource;
+
+var
+  lAns: TQueryData;
+  lAnsLen: Integer;
+
+begin
+  AssertTrue('Query succeeds after a reply from another address',
+    RunFakeQuery([frOtherSource,frGood],2000,lAns,lAnsLen));
+  AssertEquals('Address from the resolver, not from 127.0.0.2', '127.0.0.1', FirstAddress(lAns,lAnsLen));
+end;
+
+
+procedure TNetDbTest.TestQueryErrorReply;
+
+var
+  lAns: TQueryData;
+  lAnsLen: Integer;
+
+begin
+  AssertFalse('NXDOMAIN reply fails the query', RunFakeQuery([frNXDomain],2000,lAns,lAnsLen));
+  AssertTrue('AnsLen shows that the server responded', lAnsLen>=0);
+end;
+
+
+procedure TNetDbTest.TestQueryOnlyWrongReplies;
+
+var
+  lAns: TQueryData;
+  lAnsLen: Integer;
+  lStart: QWord;
+
+begin
+  lStart:=GetTickCount64;
+  AssertFalse('Query fails when no reply matches',
+    RunFakeQuery([frWrongID,frOtherName,frOtherSource],300,lAns,lAnsLen));
+  AssertEquals('AnsLen shows that no response was accepted', -1, lAnsLen);
+  AssertTrue('Wrong replies do not end the wait before the timeout', GetTickCount64-lStart>=250);
+end;
+
+
+procedure TNetDbTest.TestQueryTimeout;
+
+var
+  lAns: TQueryData;
+  lAnsLen: Integer;
+
+begin
+  AssertFalse('Query fails without a reply', RunFakeQuery([],300,lAns,lAnsLen));
+  AssertEquals('AnsLen shows that no response was accepted', -1, lAnsLen);
 end;
 
 initialization

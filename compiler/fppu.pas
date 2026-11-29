@@ -39,7 +39,7 @@ interface
     uses
       cmsgs,verbose,
       cutils,cclasses,cstreams,
-      globtype,globals,finput,fmodule,
+      globtype,globals,globstat,fpchash,finput,fmodule,
       symbase,ppu,symtype;
 
     type
@@ -65,18 +65,30 @@ interface
 {$endif def Test_Double_checksum}
           constructor create(LoadedFrom:TModule;const amodulename: string; const afilename:TPathStr;_is_unit:boolean);
           destructor destroy;override;
+          function statestr: string; override;
+          procedure checkstate; override;
           procedure reset(for_recompile: boolean);override;
-          procedure re_resolve(loadfrom: tmodule);
+          procedure re_resolve;
           function  openppufile:boolean;
           function  openppustream(strm:TCStream):boolean;
           procedure getppucrc;
+          function dependent_module_has_our_crc: boolean;
+          function dependent_module_crc_mismatch: boolean;
           procedure writeppu;
           function loadppu(from_module : tmodule) : boolean;
-          procedure post_load_or_compile(from_module : tmodule; second_time: boolean);
+          function get_check_uses(out check_impl_uses, check_crc: boolean): boolean;
+          function continueloadppu : boolean;
+          function canreload(out firstwaiting: tmodule; ignore_do_reload: boolean): boolean;
+          procedure reload;
+          function ppuloadcancontinue(out firstwaiting: tmodule): boolean;
+          function is_reload_needed(pu: tdependent_unit): boolean; override;
+          procedure restore_state;
+          procedure store_state;
+          procedure recompile_from_sources;
+          procedure check_sources_for_recompile;
+          procedure post_load_or_compile(from_module : tmodule);
           procedure discardppu;
-          function  needrecompile:boolean;
           procedure setdefgeneration;
-          procedure reload_flagged_units;
           procedure end_of_parsing;override;
        private
           unitimportsymsderefs : tfplist;
@@ -86,24 +98,24 @@ interface
            they have been resolved only for an older generation, in order to
            avoid endless resolving loops in case of cyclic dependencies. }
           defsgeneration : longint;
+          stored_state: tglobalstate;
 
           function check_loadfrompackage: boolean;
-          procedure check_reload(from_module: tmodule; var do_load: boolean);
           function  openppu(ppufiletime:longint):boolean;
-          procedure prepare_second_load(from_module: tmodule);
-          procedure recompile_from_sources(from_module: tmodule);
+          procedure mark_recompile_needed(reason: trecompile_reason);
           function  search_unit_files(loaded_from : tmodule; onlysource:boolean):TAvailableUnitFiles;
           function  search_unit(loaded_from : tmodule; onlysource,shortname:boolean):TAvailableUnitFiles;
           function  loadfrompackage:boolean;
           procedure load_interface;
           procedure load_implementation;
-          procedure load_usedunits;
+          function load_usedunits: boolean;
+          function load_usedunits_section: boolean;
+          function ppu_check_used_crcs: boolean;
           procedure printcomments;
           procedure queuecomment(const s:TMsgStr;v,w:longint);
           procedure buildderefunitimportsyms;
           procedure derefunitimportsyms;
           procedure freederefunitimportsyms;
-          procedure try_load_ppufile(from_module: tmodule);
           procedure writesourcefiles;
           procedure writeusedunit(intf:boolean);
           procedure writelinkcontainer(var p:tlinkcontainer;id:byte;strippath:boolean);
@@ -147,7 +159,6 @@ uses
   wpoinfo,
   scanner,
   aasmbase,ogbase,
-  parser,
   comphook,
   entfile,fpkg,fpcp;
 
@@ -181,10 +192,30 @@ var
         inherited Destroy;
       end;
 
+    function tppumodule.statestr: string;
+      begin
+        Result:=inherited statestr;
+        if state<>ms_load then exit;
+        if ppu_waitingfor_crc then
+          Result:=Result+',waitcrc'
+        else if interface_compiled then
+          Result:=Result+',interface_compiled'
+        else
+          Result:=Result+',waitintf';
+      end;
+
+    procedure tppumodule.checkstate;
+      begin
+        if state=ms_load then
+
+        else
+          inherited checkstate;
+      end;
 
     procedure tppumodule.reset(for_recompile : boolean);
       begin
-        inc(currentdefgeneration);
+        loadedfrommodule:=nil;
+        ppu_waitingfor_crc:=false;
         discardppu;
         freederefunitimportsyms;
         unitimportsymsderefs.free;
@@ -192,7 +223,7 @@ var
         inherited reset(for_recompile);
       end;
 
-    procedure tppumodule.re_resolve(loadfrom: tmodule);
+    procedure tppumodule.re_resolve;
 
       begin
         Message1(unit_u_reresolving_unit,modulename^);
@@ -209,23 +240,15 @@ var
             if tstoredsymtable(localsymtable).is_derefimpl_built then
               tstoredsymtable(localsymtable).derefimpl(true);
           end;
+        derefimportedsymbols;
         if assigned(wpoinfo) then
           begin
             tunitwpoinfo(wpoinfo).deref;
             tunitwpoinfo(wpoinfo).derefimpl;
           end;
 
-        { We have to flag the units that depend on this unit even
-          though it didn't change, because they might also
-          indirectly depend on the unit that did change (e.g.,
-          in case rgobj, rgx86 and rgcpu have been compiled
-          already, and then rgobj is recompiled for some reason
-          -> rgx86 is re-reresolved, but the vmtentries of trgcpu
-          must also be re-resolved, because they will also contain
-          pointers to procdefs in the old trgobj (in case of a
-          recompile, all old defs are freed) }
-        flagdependent(loadfrom);
-        reload_flagged_units;
+        { all dependent units were already flagged recursively for reload }
+        defsgeneration:=currentdefgeneration;
       end;
 
 
@@ -293,6 +316,9 @@ var
     function tppumodule.openppu(ppufiletime:longint):boolean;
 
       function checkheader: boolean;
+        var
+          psi: psysteminfo;
+          system_name: shortstring;
         begin
           result:=false;
           { check for a valid PPU file }
@@ -304,19 +330,24 @@ var
           { check for allowed PPU versions }
             if not (ppufile.getversion = CurrentPPUVersion) then
              begin
-               Message1(unit_u_ppu_invalid_version,tostr(ppufile.getversion),@queuecomment);
+               Message2(unit_u_ppu_invalid_version,tostr(ppufile.getversion),tostr(CurrentPPUVersion),@queuecomment);
                exit;
              end;
           { check the target processor }
             if tsystemcpu(ppufile.header.common.cpu)<>target_cpu then
              begin
-               Message(unit_u_ppu_invalid_processor,@queuecomment);
+               Message1(unit_u_ppu_invalid_processor,cpu2str[tsystemcpu(ppufile.header.common.cpu)],@queuecomment);
                exit;
              end;
           { check target }
             if tsystem(ppufile.header.common.target)<>target_info.system then
              begin
-               Message(unit_u_ppu_invalid_target,@queuecomment);
+               psi:=targetinfos[tsystem(ppufile.header.common.target)];
+               if assigned(psi) then
+                 system_name:=psi^.shortname
+               else
+                 system_name:='invalid ('+tostr(ppufile.header.common.target)+')';
+               Message1(unit_u_ppu_invalid_target,system_name,@queuecomment);
                exit;
              end;
 {$ifdef cpufpemu}
@@ -344,7 +375,7 @@ var
           if (longversion<>CurrentPPULongVersion) or
              not ppufile.EndOfEntry then
             begin
-              Message(unit_u_ppu_invalid_header);
+              Message2(unit_u_ppu_invalid_long_version,tostr(longversion),tostr(CurrentPPULongVersion),@queuecomment);
               exit;
             end;
 {$ifdef i8086}
@@ -386,10 +417,10 @@ var
               (ts_wasm_no_exceptions in current_settings.targetswitches)) or
              ((mf_wasm_bf_exceptions in moduleflags) <>
               (ts_wasm_bf_exceptions in current_settings.targetswitches)) or
-             ((mf_wasm_js_exceptions in moduleflags) <>
-              (ts_wasm_js_exceptions in current_settings.targetswitches)) or
+             ((mf_wasm_exnref_exceptions in moduleflags) <>
+              (ts_wasm_native_exnref_exceptions in current_settings.targetswitches)) or
              ((mf_wasm_native_exceptions in moduleflags) <>
-              (ts_wasm_native_exceptions in current_settings.targetswitches)) then
+              (ts_wasm_native_legacy_exceptions in current_settings.targetswitches)) then
             begin
               Message(unit_u_ppu_invalid_wasm_exceptions_mode,@queuecomment);
               exit;
@@ -423,9 +454,10 @@ var
             exit;
           end;
 
-      { Load values to be access easier }
+      { Load values for easier access }
         headerflags:=ppufile.header.common.flags;
         crc:=ppufile.header.checksum;
+        crc_final:=true;
         interface_crc:=ppufile.header.interface_checksum;
         indirect_crc:=ppufile.header.indirect_checksum;
         change_endian:=ppufile.change_endian;
@@ -455,7 +487,6 @@ var
            found:=search_unit(loaded_from,onlysource,true);
         search_unit_files:=found;
       end;
-
 
     function tppumodule.search_unit(loaded_from : tmodule; onlysource,shortname:boolean):TAvailableUnitFiles;
       var
@@ -634,9 +665,9 @@ var
        begin
          fnd:=[];
          if shortname then
-          filename:=FixFileName(Copy(realmodulename^,1,8))
+           filename:=FixFileName(Copy(realmodulename^,1,8))
          else
-          filename:=FixFileName(realmodulename^);
+           filename:=FixFileName(realmodulename^);
          { try to find unit
             1. look for ppu in cwd
             2. look for ppu in outputpath if set, this is tp7 compatible (PFV)
@@ -678,6 +709,9 @@ var
             if [auSrc]=fnd then
              begin
                sources_avail:=true;
+               {$IFDEF DEBUG_PPU_CYCLES}
+               writeln('PPUALGO tppumodule.search_unit only sources, no ppu -> ',modulename^,' old=',state,' new=',ms_compile);
+               {$ENDIF}
                state:=ms_compile;
                recompile_reason:=rr_noppu;
                mainsource:=hs;
@@ -775,8 +809,8 @@ var
 
                 { now load the unit and all used units }
                 load_interface;
-                setdefgeneration;
-                load_usedunits;
+                if not load_usedunits then
+                  internalerror(2026020415);
                 Message1(unit_u_finished_loading_unit,modulename^);
 
                 result:=true;
@@ -787,21 +821,25 @@ var
 
 
     procedure tppumodule.buildderefunitimportsyms;
+      { called by writeppu }
       var
         i : longint;
         deref : pderef;
+        importsym: tunitimportsym;
       begin
         unitimportsymsderefs.capacity:=unitimportsymsderefs.count+unitimportsyms.count;
         for i:=0 to unitimportsyms.count-1 do
           begin
+            importsym:=tunitimportsym(unitimportsyms[i]);
             new(deref);
-            deref^.build(unitimportsyms[i]);
+            deref^.build(importsym.sym);
             unitimportsymsderefs.add(deref);
           end;
       end;
 
 
     procedure tppumodule.derefunitimportsyms;
+      { called at end of loading a ppu }
       var
         i : longint;
         sym : tsym;
@@ -810,7 +848,7 @@ var
         for i:=0 to unitimportsymsderefs.count-1 do
           begin
             sym:=tsym(pderef(unitimportsymsderefs[i])^.resolve);
-            unitimportsyms.add(sym);
+            addimportedsym(sym,false);
           end;
       end;
 
@@ -845,7 +883,10 @@ var
       end;
 
     procedure tppumodule.writeusedmacros;
+      var
+        oldcrc : boolean;
       begin
+        oldcrc:=ppufile.do_crc;
         ppufile.do_crc:=false;
         is_initial:= true;
         initialmacrosymtable.foreach(@writeusedmacro,nil);
@@ -854,7 +895,7 @@ var
           globalmacrosymtable.foreach(@writeusedmacro,nil);
         localmacrosymtable.foreach(@writeusedmacro,nil);
         ppufile.writeentry(ibusedmacros);
-        ppufile.do_crc:=true;
+        ppufile.do_crc:=oldcrc;
       end;
 {$ENDIF}
 
@@ -862,8 +903,10 @@ var
       var
         hp  : tinputfile;
         ifile : sizeint;
+        oldcrc : boolean;
       begin
-      { second write the used source files }
+      { write the used source files }
+        oldcrc:=ppufile.do_crc;
         ppufile.do_crc:=false;
       { write source files directly in good order }
         for ifile:=0 to sourcefiles.nfiles-1 do
@@ -873,7 +916,7 @@ var
             ppufile.putlongint(hp.getfiletime);
          end;
         ppufile.writeentry(ibsourcefiles);
-        ppufile.do_crc:=true;
+        ppufile.do_crc:=oldcrc;
       end;
 
 
@@ -881,28 +924,47 @@ var
       var
         hp : tused_unit;
         oldcrc : boolean;
+        u: tmodule;
       begin
         { write a reference for each used unit }
+        {$IFDEF Debug_WaitCRC}
+        writeln('tppumodule.writeusedunit START ',realmodulename^,' intf=',intf);
+        {$ENDIF}
+        {$IFDEF Debug_IndirectCRC}
+        if intf then
+          writeln('INDIRECT_CRC tppumodule.writeusedunit ',hexstr(ppufile.indirect_crc,8));
+        {$ENDIF}
         hp:=tused_unit(used_units.first);
         while assigned(hp) do
          begin
            if hp.in_interface=intf then
              begin
-               ppufile.putstring(hp.u.realmodulename^);
+               u:=hp.u;
+               ppufile.putstring(u.realmodulename^);
                { the checksum should not affect the crc of this unit ! (PFV) }
                oldcrc:=ppufile.do_crc;
                ppufile.do_crc:=false;
+               {$IFDEF Debug_WaitCRC}
+               writeln('tppumodule.writeusedunit ',u.realmodulename^,' crc=',hexstr(u.crc,8),' interface_crc=',hexstr(u.interface_crc,8),' indirect_crc=',hexstr(u.indirect_crc,8));
+               {$ENDIF}
+               hp.checksum:=u.crc;
+               hp.interface_checksum:=u.interface_crc;
+               hp.indirect_checksum:=u.indirect_crc;
                ppufile.putlongint(longint(hp.checksum));
                ppufile.putlongint(longint(hp.interface_checksum));
                ppufile.putlongint(longint(hp.indirect_checksum));
                ppufile.do_crc:=oldcrc;
-               { combine all indirect checksums from units used by this unit }
+               { Combine all indirect checksums from units used by this unit.
+                 The indirect_crc contains the classes+records of this unit as well. }
                if intf then
-                 ppufile.indirect_crc:=ppufile.indirect_crc xor hp.indirect_checksum;
+                 ppufile.indirect_crc:=UpdateCrc32(ppufile.indirect_crc,u.indirect_crc,sizeof(u.indirect_crc));
+               {$IFDEF Debug_IndirectCRC}
+               if intf then
+                 writeln('INDIRECT_CRC tppumodule.writeusedunit ',hexstr(ppufile.indirect_crc,8),' ',u.modulename^,' ',hexstr(u.indirect_crc,8),' ');
+               {$ENDIF}
              end;
            hp:=tused_unit(hp.next);
          end;
-        ppufile.do_interface_crc:=true;
         ppufile.writeentry(ibloadunit);
       end;
 
@@ -1101,10 +1163,10 @@ var
 {$ifdef wasm}
         if ts_wasm_no_exceptions in current_settings.targetswitches then
           include(moduleflags,mf_wasm_no_exceptions);
-        if ts_wasm_native_exceptions in current_settings.targetswitches then
+        if ts_wasm_native_exnref_exceptions in current_settings.targetswitches then
+          include(moduleflags,mf_wasm_exnref_exceptions);
+        if ts_wasm_native_legacy_exceptions in current_settings.targetswitches then
           include(moduleflags,mf_wasm_native_exceptions);
-        if ts_wasm_js_exceptions in current_settings.targetswitches then
-          include(moduleflags,mf_wasm_js_exceptions);
         if ts_wasm_bf_exceptions in current_settings.targetswitches then
           include(moduleflags,mf_wasm_bf_exceptions);
         if ts_wasm_threads in current_settings.targetswitches then
@@ -1120,6 +1182,7 @@ var
         old_docrc:=ppufile.do_crc;
         ppufile.do_crc:=false;
         ppufile.putlongint(longint(CurrentPPULongVersion));
+        ppufile.putbyte(ppufile.getrealbytesize);
         ppufile.putset(tppuset4(moduleflags));
         ppufile.writeentry(ibextraheader);
         ppufile.do_crc:=old_docrc;
@@ -1265,6 +1328,9 @@ var
                       if (orgfiletime<>-1) and
                          (source_time<>orgfiletime) then
                         begin
+                          {$IFDEF DEBUG_PPU_CYCLES}
+                          writeln('PPUALGO tppumodule.readsourcefiles sourcechanged ',modulename^,' old=',state,' new=',ms_compile);
+                          {$ENDIF}
                           state:=ms_compile;
                           recompile_reason:=rr_sourcenewer;
                           Message2(unit_u_source_modified,hs,ppufilename,@queuecomment);
@@ -1301,8 +1367,11 @@ var
         available }
         if do_build and sources_avail then
           begin
-             state:=ms_compile;
-             recompile_reason:=rr_build;
+            {$IFDEF DEBUG_PPU_CYCLES}
+            writeln('PPUALGO tppumodule.readsourcefiles do_build ',modulename^,' old=',state,' new=',ms_compile);
+            {$ENDIF}
+            state:=ms_compile;
+            recompile_reason:=rr_build;
           end;
       end;
 
@@ -1318,7 +1387,6 @@ var
         isnew : boolean;
 
       begin
-
         while not ppufile.endofentry do
          begin
            hs:=ppufile.getstring;
@@ -1330,16 +1398,9 @@ var
            hp:=registerunit(self,hs,'',isnew);
            if isnew then
              usedunits.Concat(tused_unit.create(hp,in_interface,true,nil));
-           if LoadCount=1 then
-             pu:=addusedunit(hp,false,nil)
-           else
-             begin
-             pu:=findusedunit(hp);
-             { Safety, normally this should not happen:
-               The used units list cannot change between loads unless recompiled and then loadcount is 1... }
-             if pu=nil then
-               pu:=addusedunit(hp,false,nil);
-             end;
+           pu:=findusedunit(hp);
+           if pu=nil then
+             pu:=addusedunit(hp,false,nil);
            pu.checksum:=checksum;
            pu.interface_checksum:=intfchecksum;
            pu.indirect_checksum:=indchecksum;
@@ -1369,8 +1430,7 @@ var
         { Load unit map used for resolving }
         derefmapsize:=ppufile.getlongint;
         derefmapcnt:=derefmapsize;
-        getmem(derefmap,derefmapsize*sizeof(tderefmaprec));
-        fillchar(derefmap^,derefmapsize*sizeof(tderefmaprec),0);
+        setlength(derefmap,derefmapsize);
         for i:=0 to derefmapsize-1 do
           derefmap[i].modulename:=ppufile.getpshortstring;
       end;
@@ -1498,6 +1558,7 @@ var
     procedure tppumodule.readextraheader;
       begin
         longversion:=cardinal(ppufile.getlongint);
+        bytesizeofppureal:=ppufile.getbyte;
         ppufile.getset(tppuset4(moduleflags));
       end;
 
@@ -1644,17 +1705,17 @@ var
                begin
                  dispose(ppufile.interface_crc_array);
                  ppufile.interface_crc_array:=interface_crc_array;
-               end; 
+               end;
              if assigned(ppufile.implementation_crc_array) then
                begin
                  dispose(ppufile.implementation_crc_array);
                  ppufile.implementation_crc_array:=implementation_crc_array;
-               end; 
+               end;
              if assigned(ppufile.indirect_crc_array) then
                begin
                  dispose(ppufile.indirect_crc_array);
                  ppufile.indirect_crc_array:=indirect_crc_array;
-               end; 
+               end;
            end;
          if FileExists(ppufilename+'.IMP',false) then
            RenameFile(ppufilename+'.IMP',ppufilename+'.IMP-old');
@@ -1804,11 +1865,24 @@ var
 
          { flush to be sure }
          ppufile.flush;
+
+         { save crc in current module also }
+         if not crc_final then
+           begin
+             crc_final:=true;
+             crc:=ppufile.crc;
+           end;
+         {$IFDEF Debug_WaitCRC}
+         writeln('tppumodule.writeppu ',modulename^,' crc=',hexstr(crc,8));
+         {$ENDIF}
+
          { create and write header }
+         { Note: the interface_crc and indirect_crc were computed in getppucrc
+                 after the interface was compiled. The implementation must *not* effect them. }
          ppufile.header.common.size:=ppufile.size;
-         ppufile.header.checksum:=ppufile.crc;
-         ppufile.header.interface_checksum:=ppufile.interface_crc;
-         ppufile.header.indirect_checksum:=ppufile.indirect_crc;
+         ppufile.header.checksum:=crc;
+         ppufile.header.interface_checksum:=interface_crc;
+         ppufile.header.indirect_checksum:=indirect_crc;
          ppufile.header.common.compiler:=wordversion;
          ppufile.header.common.cpu:=word(target_cpu);
          ppufile.header.common.target:=word(target_info.system);
@@ -1816,11 +1890,6 @@ var
          ppufile.header.deflistsize:=current_module.deflist.count;
          ppufile.header.symlistsize:=current_module.symlist.count;
          ppufile.writeheader;
-
-         { save crc in current module also }
-         crc:=ppufile.crc;
-         interface_crc:=ppufile.interface_crc;
-         indirect_crc:=ppufile.indirect_crc;
 
 {$ifdef Test_Double_checksum_write}
          Writeln(ppufile.CRCFile,'End of implementation CRC in writeppu method of ',ppufilename,
@@ -1840,13 +1909,16 @@ var
 
     procedure tppumodule.getppucrc;
       begin
-
          { create new ppufile }
          ppufile:=tcompilerppufile.create(ppufilename);
          ppufile.crc_only:=true;
          if not ppufile.createfile then
            Message(unit_f_ppu_cannot_write);
 
+{$ifdef DEBUG_GENERATE_INTERFACE_PPU}
+        if ppufile.writing_interface_ppu then
+          ppufile.crc_only:=false;
+{$endif DEBUG_GENERATE_INTERFACE_PPU}
 {$ifdef Test_Double_checksum_write}
          if FileExists(ppufilename+'.INT',false) then
            RenameFile(ppufilename+'.INT',ppufilename+'.INT-old');
@@ -1855,18 +1927,19 @@ var
          Writeln(ppufile.CRCFile,'CRC of getppucrc of ',ppufilename,
                  ' defsgeneration=',defsgeneration);
 {$endif def Test_Double_checksum_write}
+         { extra header (sub version, module flags) }
+         writeextraheader;
+
          { first the (JVM) namespace }
          if assigned(namespace) then
            begin
              ppufile.putstring(namespace^);
              ppufile.writeentry(ibjvmnamespace);
            end;
+
          { the unitname }
          ppufile.putstring(realmodulename^);
          ppufile.writeentry(ibmodulename);
-
-         { extra header (sub version, module flags) }
-         writeextraheader;
 
          ppufile.putset(tppuset1(moduleoptions));
          if mo_has_deprecated_msg in moduleoptions then
@@ -1902,11 +1975,18 @@ var
 
          { save crc  }
          crc:=ppufile.crc;
-         interface_crc:=ppufile.interface_crc;
-         indirect_crc:=ppufile.indirect_crc;
+         if in_interface then
+           begin
+             { Note: the interface_crc and indirect_crc are not affected by the implementation }
+             interface_crc:=ppufile.interface_crc;
+             indirect_crc:=ppufile.indirect_crc;
+           end;
+         {$IFDEF Debug_WaitCRC}
+         writeln('tppumodule.getppucrc ',realmodulename^,' in_interface=',in_interface,' crc=',hexstr(crc,8),' interface_crc=',hexstr(interface_crc,8),' indirect_crc=',hexstr(indirect_crc,8));
+         {$ENDIF}
 
          { end of implementation, to generate a correct ppufile
-           for ppudump when using INTFPPU define }
+           for ppudump when using DEBUG_GENERATE_INTERFACE_PPU define }
          ppufile.writeentry(ibendimplementation);
 
 {$ifdef Test_Double_checksum_write}
@@ -1934,9 +2014,9 @@ var
          { create and write header, this will only be used
            for debugging purposes }
          ppufile.header.common.size:=ppufile.size;
-         ppufile.header.checksum:=ppufile.crc;
-         ppufile.header.interface_checksum:=ppufile.interface_crc;
-         ppufile.header.indirect_checksum:=ppufile.indirect_crc;
+         ppufile.header.checksum:=crc;
+         ppufile.header.interface_checksum:=interface_crc;
+         ppufile.header.indirect_checksum:=indirect_crc;
          ppufile.header.common.compiler:=wordversion;
          ppufile.header.common.cpu:=word(target_cpu);
          ppufile.header.common.target:=word(target_info.system);
@@ -1946,163 +2026,363 @@ var
          discardppu;
       end;
 
-
-    procedure tppumodule.load_usedunits;
+    function tppumodule.dependent_module_has_our_crc: boolean;
+      { returns true, if any dependent module has crc for this module }
       var
-        pu           : tused_unit;
+        pu: tdependent_unit;
+        m: fmodule.tmodule;
       begin
-        if current_module<>self then
-         internalerror(200212284);
-        { load the used units from interface }
-        in_interface:=true;
-        pu:=tused_unit(used_units.first);
-        while assigned(pu) do
-         begin
-           if pu.in_interface then
-            begin
-              tppumodule(pu.u).loadppu(self);
-              { if this unit is scheduled for compilation or compiled we can stop }
-              if state in [ms_compile,ms_compiled,ms_processed] then
-               exit;
-              { add this unit to the dependencies }
-              pu.u.adddependency(self,true);
-              { need to recompile the current unit, check the interface
-                crc. And when not compiled with -Ur then check the complete
-                crc }
-              if (pu.u.interface_crc<>pu.interface_checksum) or
-                 (pu.u.indirect_crc<>pu.indirect_checksum) or
-                 (
-                  (not(mf_release in moduleflags)) and
-                  (pu.u.crc<>pu.checksum)
-                 ) then
-               begin
-                 Message2(unit_u_recompile_crc_change,realmodulename^,pu.u.ppufilename,@queuecomment);
-{$ifdef DEBUG_UNIT_CRC_CHANGES}
-                 if (pu.u.interface_crc<>pu.interface_checksum) then
-                   Comment(V_Normal,'  intfcrc change: '+hexstr(pu.u.interface_crc,8)+' for '+pu.u.ppufilename+' <> '+hexstr(pu.interface_checksum,8)+' in unit '+realmodulename^)
-                 else if (pu.u.indirect_crc<>pu.indirect_checksum) then
-                   Comment(V_Normal,'  indcrc change: '+hexstr(pu.u.indirect_crc,8)+' for '+pu.u.ppufilename+' <> '+hexstr(pu.indirect_checksum,8)+' in unit '+realmodulename^)
-                 else
-                   Comment(V_Normal,'  implcrc change: '+hexstr(pu.u.crc,8)+' for '+pu.u.ppufilename+' <> '+hexstr(pu.checksum,8)+' in unit '+realmodulename^);
-{$endif DEBUG_UNIT_CRC_CHANGES}
-                 recompile_reason:=rr_crcchanged;
-                 state:=ms_compile;
-                 exit;
-               end;
-            end;
-           pu:=tused_unit(pu.next);
-         end;
-        { ok, now load the interface of this unit }
-        if current_module<>self then
-         internalerror(200208187);
-        deflist.count:=ppufile.header.deflistsize;
-        symlist.count:=ppufile.header.symlistsize;
-        globalsymtable:=tglobalsymtable.create(modulename^,moduleid);
-        tstoredsymtable(globalsymtable).ppuload(ppufile);
-
-        if ppufile.readentry<>ibexportedmacros then
-          Message(unit_f_ppu_read_error);
-        if boolean(ppufile.getbyte) then
+        pu:=tdependent_unit(dependent_units.First);
+        while Assigned(pu) do
           begin
-            globalmacrosymtable:=tmacrosymtable.Create(true);
-            tstoredsymtable(globalmacrosymtable).ppuload(ppufile)
+            m:=pu.u;
+            if m.fromppu or (m.state in [ms_compiled,ms_processed]) then
+              exit(true);
+            pu:=tdependent_unit(pu.Next);
           end;
+        Result:=false;
+      end;
 
-        interface_compiled:=true;
+    function tppumodule.dependent_module_crc_mismatch: boolean;
+      { called after an interface crc or crc was computed.
+        Checks if any dependent module needs a recompile.
+        The compile goes back to the ctask scheduler which recompiles. }
+      var
+        pu: tdependent_unit;
+        m: tppumodule;
+        uu: tused_unit;
+        check_crc, used_by_interface: boolean;
+      begin
+        Result:=false;
+        if not interface_compiled then
+          Internalerror(2026033101);
+        pu:=tdependent_unit(dependent_units.First);
+        while Assigned(pu) do
+          begin
+            m:=tppumodule(pu.u);
+            used_by_interface:=pu.in_interface;
+            pu:=tdependent_unit(pu.Next);
+            if not m.fromppu then
+              begin
+                if used_by_interface then
+                  begin
+                    if not m.interface_compiled then continue;
+                  end
+                else
+                  { uses by implementation }
+                  case m.state of
+                  ms_compiling_waitfinish,
+                  ms_compiled_waitcrc:
+                    ; { m has crc of its impl uses }
+                  ms_compiled,
+                  ms_processed:
+                    Internalerror(2026033111);
+                  else
+                    continue; { m does not yet have its impl uses crc }
+                  end;
+              end;
 
-        { read the implementation part, containing
-          the implementation uses and ObjData }
-        in_interface:=false;
-        load_implementation;
+            check_crc:=crc_final and (m.fromppu or (m.state in [ms_compiled,ms_processed]));
+            uu:=tused_unit(m.used_units.First);
+            while assigned(uu) do
+              begin
+                if (uu.u=self)
+                    and ( (interface_crc<>uu.interface_checksum)
+                        or (indirect_crc<>uu.indirect_checksum)
+                        or (check_crc and (crc<>uu.checksum) ) ) then
+                  begin
+                    Result:=true;
+                    {$ifdef DEBUG_UNIT_CRC_CHANGES}
+                    if (interface_crc<>uu.interface_checksum) then
+                      Comment(V_Normal,'  intfcrc change: '+hexstr(interface_crc,8)+' of '+ppufilename+' <> '+hexstr(uu.interface_checksum,8)+' in unit '+m.realmodulename^)
+                    else if (indirect_crc<>uu.indirect_checksum) then
+                      Comment(V_Normal,'  indcrc change: '+hexstr(indirect_crc,8)+' of '+ppufilename+' <> '+hexstr(uu.indirect_checksum,8)+' in unit '+m.realmodulename^)
+                    else
+                      Comment(V_Normal,'  implcrc change: '+hexstr(crc,8)+' for '+ppufilename+' <> '+hexstr(uu.checksum,8)+' in unit '+m.realmodulename^);
+                    {$endif DEBUG_UNIT_CRC_CHANGES}
+                    {$IFDEF DEBUG_PPU_CYCLES}
+                    writeln('PPUALGO tppumodule.dependent_module_crc_mismatch ',modulename^,' used by ',BoolToStr(uu.in_interface,'interface','implementation'),' of "',m.modulename^,'" old=',m.statestr,' new=',ms_compile);
+                    {$ENDIF}
+                    m.mark_recompile_needed(rr_crcchanged);
+                  end;
+                uu:=tused_unit(uu.Next);
+              end;
+          end;
+      end;
+
+    function tppumodule.load_usedunits: boolean;
+      { self is a ppu (or in a package) }
+      begin
+        Result:=true;
+        if current_module<>self then
+          internalerror(200212284);
+
+        if not interface_compiled then
+        begin
+          { load the used units from interface }
+          in_interface:=true;
+          if not load_usedunits_section then
+            exit(false); { e.g. fail or some used unit interface is not ready }
+          if current_module<>self then
+            internalerror(2026022317);
+          { ok, now load the interface of this unit }
+          if current_module<>self then
+            internalerror(200208187);
+          deflist.count:=ppufile.header.deflistsize;
+          symlist.count:=ppufile.header.symlistsize;
+          globalsymtable:=tglobalsymtable.create(realmodulename^,moduleid);
+          tstoredsymtable(globalsymtable).ppuload(ppufile);
+
+          if ppufile.readentry<>ibexportedmacros then
+            Message(unit_f_ppu_read_error);
+          if boolean(ppufile.getbyte) then
+            begin
+              globalmacrosymtable:=tmacrosymtable.Create(true);
+              tstoredsymtable(globalmacrosymtable).ppuload(ppufile)
+            end;
+
+          interface_compiled:=true;
+
+          { read the implementation part, containing
+            the implementation uses and ObjData }
+          in_interface:=false;
+          load_implementation;
+        end;
 
         { now only read the implementation uses }
-        pu:=tused_unit(used_units.first);
-        while assigned(pu) do
-         begin
-           if (not pu.in_interface) then
-            begin
-              tppumodule(pu.u).loadppu(self);
-              { if this unit is compiled we can stop }
-              if state=ms_compiled then
-               exit;
-              { add this unit to the dependencies }
-              pu.u.adddependency(self,false);
-              { need to recompile the current unit ? }
-              if (pu.u.interface_crc<>pu.interface_checksum) or
-                 (pu.u.indirect_crc<>pu.indirect_checksum) then
-                begin
-                  Message2(unit_u_recompile_crc_change,realmodulename^,pu.u.ppufilename+' {impl}',@queuecomment);
-{$ifdef DEBUG_UNIT_CRC_CHANGES}
-                  if (pu.u.interface_crc<>pu.interface_checksum) then
-                    Comment(V_Normal,'  intfcrc change (2): '+hexstr(pu.u.interface_crc,8)+' for '+pu.u.ppufilename+' <> '+hexstr(pu.interface_checksum,8)+' in unit '+realmodulename^)
-                  else if (pu.u.indirect_crc<>pu.indirect_checksum) then
-                    Comment(V_Normal,'  indcrc change (2): '+hexstr(pu.u.indirect_crc,8)+' for '+pu.u.ppufilename+' <> '+hexstr(pu.indirect_checksum,8)+' in unit '+realmodulename^);
-{$endif DEBUG_UNIT_CRC_CHANGES}
-                  recompile_reason:=rr_crcchanged;
-                  state:=ms_compile;
-                  exit;
-                end;
-            end;
-           pu:=tused_unit(pu.next);
-         end;
+        if not ppu_waitingfor_crc then
+        begin
+          if not load_usedunits_section then
+            exit(false); { fail or some used unit interface is not ready }
+          if current_module<>self then
+            internalerror(2026022316);
+        end;
 
-        { load implementation symtable }
-        if mf_local_symtable in moduleflags then
+        if not ppu_waitingfor_crc then
           begin
-            localsymtable:=tstaticsymtable.create(modulename^,moduleid);
-            tstaticsymtable(localsymtable).ppuload(ppufile);
+            ppu_waitingfor_crc:=true;
+
+            { load implementation symtable }
+            if mf_local_symtable in moduleflags then
+              begin
+                localsymtable:=tstaticsymtable.create(realmodulename^,moduleid);
+                tstaticsymtable(localsymtable).ppuload(ppufile);
+              end;
+
+            { we can now dereference all pointers to the implementation parts }
+            tstoredsymtable(globalsymtable).derefimpl(false);
+            { we've just loaded the localsymtable from the ppu file, so everything
+              in it was registered by definition (otherwise it wouldn't have been in
+              there) }
+            if assigned(localsymtable) then
+              tstoredsymtable(localsymtable).derefimpl(false);
+
+            remove_waitforunit_cycles;
+
           end;
 
-        { we can now derefence all pointers to the implementation parts }
-        tstoredsymtable(globalsymtable).derefimpl(false);
-        { we've just loaded the localsymtable from the ppu file, so everything
-          in it was registered by definition (otherwise it wouldn't have been in
-          there) }
-        if assigned(localsymtable) then
-          tstoredsymtable(localsymtable).derefimpl(false);
+        { the implementation uses were just connected,
+          the scc_tree_crc_wait is outdated.
+          If all used units are compiled, continue.
+          otherwise some used units might still change }
+        if find_used_unit_compiling<>nil then
+          exit(false);
+
+        { check that all used units have their crc and checksums match }
+        if not ppu_check_used_crcs then
+          exit(false);
+        ppu_waitingfor_crc:=false;
 
         derefunitimportsyms;
 
-         { read whole program optimisation-related information }
-         wpoinfo:=tunitwpoinfo.ppuload(ppufile);
-         tunitwpoinfo(wpoinfo).deref;
-         tunitwpoinfo(wpoinfo).derefimpl;
+        { read whole program optimisation-related information }
+        wpoinfo:=tunitwpoinfo.ppuload(ppufile);
+        tunitwpoinfo(wpoinfo).deref;
+        tunitwpoinfo(wpoinfo).derefimpl;
+
+        remove_all_waitsforthisunit;
+
+        state:=ms_compiled;
       end;
 
-
-    function tppumodule.needrecompile:boolean;
+    function tppumodule.load_usedunits_section: boolean;
       var
-        pu : tused_unit;
+        pu: tused_unit;
+        IntfCRCValid, CRCValid: Boolean;
       begin
-        result:=false;
+        Result:=true;
         pu:=tused_unit(used_units.first);
         while assigned(pu) do
-         begin
-           { need to recompile the current unit, check the interface
-             crc. And when not compiled with -Ur then check the complete
-             crc }
-           if (pu.u.interface_crc<>pu.interface_checksum) or
-              (pu.u.indirect_crc<>pu.indirect_checksum) or
-              (
-               (pu.in_interface) and
-               (pu.u.crc<>pu.checksum)
-              ) then
-             begin
-{$ifdef DEBUG_UNIT_CRC_CHANGES}
-               if (pu.u.interface_crc<>pu.interface_checksum) then
-                 Comment(V_Normal,'  intfcrc change (3): '+hexstr(pu.u.interface_crc,8)+' for '+pu.u.ppufilename+' <> '+hexstr(pu.interface_checksum,8)+' in unit '+realmodulename^)
-               else if (pu.u.indirect_crc<>pu.indirect_checksum) then
-                 Comment(V_Normal,'  indcrc change (3): '+hexstr(pu.u.indirect_crc,8)+' for '+pu.u.ppufilename+' <> '+hexstr(pu.indirect_checksum,8)+' in unit '+realmodulename^)
-               else
-                 Comment(V_Normal,'  implcrc change (3): '+hexstr(pu.u.crc,8)+' for '+pu.u.ppufilename+' <> '+hexstr(pu.checksum,8)+' in unit '+realmodulename^);
-{$endif DEBUG_UNIT_CRC_CHANGES}
-               result:=true;
-               exit;
-             end;
-           pu:=tused_unit(pu.next);
-         end;
+        begin
+          if pu.in_interface=in_interface then
+          begin
+            { adddependency before loadppu for invalid cycle test }
+            if not pu.dependent_added then
+            begin
+              pu.u.adddependency(self,in_interface);
+              pu.dependent_added:=true;
+            end;
+
+            tppumodule(pu.u).loadppu(self);
+            { if this unit is scheduled for compilation or compiled we can stop }
+            if state<>ms_load then
+            begin
+              {$IFDEF DEBUG_PPU_CYCLES}
+              writeln('tppumodule.load_usedunits_section STOPPED ',modulename^,' ',statestr);
+              {$ENDIF}
+              exit(false);
+            end;
+            {$IFDEF DEBUG_PPU_CYCLES}
+            writeln('PPUALGO tppumodule.load_usedunits_section ',modulename^,' (',statestr,') ',BoolToStr(in_interface,'interface','implementation'),' uses "',pu.u.modulename^,'" state=',pu.u.statestr);
+            {$ENDIF}
+
+            { check crc(s) if recompile is needed.
+              Currently ppus wait for a pas to be compiled, because a ppu cannot
+              use only the interface of a pas.
+              If an unit of a cycle is recompiled, the whole cycle is recompiled.
+
+              If this ppu was compiled with -Ur only check interface_crc, not crc }
+            CRCValid:=(not pu.u.do_reload) and pu.u.crc_final;
+            IntfCRCValid:=(not pu.u.do_reload) and pu.u.interface_compiled;
+
+            if (IntfCRCValid and
+                     ((pu.u.interface_crc<>pu.interface_checksum) or
+                      (pu.u.indirect_crc<>pu.indirect_checksum)))
+                or (CRCValid and
+                  {$IFNDEF DisableUrCRC}
+                  (not (mf_release in moduleflags)) and
+                  {$ENDIF}
+                  (pu.u.crc<>pu.checksum)
+                 ) then
+            begin
+              Message2(unit_u_recompile_crc_change,realmodulename^,pu.u.ppufilename,@queuecomment);
+  {$ifdef DEBUG_UNIT_CRC_CHANGES}
+              if (pu.u.interface_crc<>pu.interface_checksum) then
+                Comment(V_Normal,'  intfcrc change: '+hexstr(pu.u.interface_crc,8)+' for '+pu.u.ppufilename+' <> '+hexstr(pu.interface_checksum,8)+' in unit '+realmodulename^)
+              else if (pu.u.indirect_crc<>pu.indirect_checksum) then
+                Comment(V_Normal,'  indcrc change: '+hexstr(pu.u.indirect_crc,8)+' for '+pu.u.ppufilename+' <> '+hexstr(pu.indirect_checksum,8)+' in unit '+realmodulename^)
+              else
+                Comment(V_Normal,'  implcrc change: '+hexstr(pu.u.crc,8)+' for '+pu.u.ppufilename+' <> '+hexstr(pu.checksum,8)+' in unit '+realmodulename^);
+  {$endif DEBUG_UNIT_CRC_CHANGES}
+              {$IFDEF DEBUG_PPU_CYCLES}
+              writeln('PPUALGO tppumodule.load_usedunits_section ',modulename^,' ',BoolToStr(in_interface,'interface','implementation'),' uses "',pu.u.modulename^,'" old=',statestr,' new=',ms_compile);
+              {$ENDIF}
+              mark_recompile_needed(rr_crcchanged);
+              exit(false);
+            end;
+
+            if pu.u.do_reload
+                or (not pu.u.interface_compiled)
+                or ctask_fast_backtrack then
+            begin
+              { this used unit is delayed
+                Important: do not break, load the remaining uses section, so the scheduler
+                           has more information about cycles }
+              {$IFDEF DEBUG_PPU_CYCLES}
+              writeln('PPUALGO tppumodule.load_usedunits_section ',modulename^,' ',BoolToStr(in_interface,'interface','implementation'),' uses "',pu.u.modulename^,'", state=',pu.u.statestr,', waiting ...');
+              {$ENDIF}
+              ctask_fast_backtrack:=true;
+              Result:=false;
+            end;
+          end;
+          pu:=tused_unit(pu.next);
+        end;
       end;
 
+    function tppumodule.ppu_check_used_crcs: boolean;
+    // check crcs
+    var
+      pu: tused_unit;
+    begin
+      Result:=false;
+      pu:=tused_unit(used_units.first);
+      while assigned(pu) do
+      begin
+        if pu.u.crc_final then
+        begin
+          if (pu.u.interface_crc<>pu.interface_checksum)
+              or (pu.u.indirect_crc<>pu.indirect_checksum)
+              or (pu.u.crc<>pu.checksum) then
+          begin
+            {$ifdef DEBUG_UNIT_CRC_CHANGES}
+            Comment(V_Normal,'  implcrc change: '+hexstr(pu.u.crc,8)+' for '+pu.u.ppufilename+' <> '+hexstr(pu.checksum,8)+' in unit '+realmodulename^);
+            {$endif DEBUG_UNIT_CRC_CHANGES}
+            {$IFDEF DEBUG_PPU_CYCLES}
+            writeln('PPUALGO tppumodule.ppu_check_used_crcs ',modulename^,' interface uses "',pu.u.modulename^,'" old=',statestr,' new=',ms_compile);
+            {$ENDIF}
+            mark_recompile_needed(rr_crcchanged);
+            exit;
+          end;
+        end else begin
+          { waiting for crc }
+          exit;
+        end;
+        pu:=tused_unit(pu.next);
+      end;
+
+      Result:=true;
+    end;
+
+    function tppumodule.ppuloadcancontinue(out firstwaiting: tmodule): boolean;
+    var
+      pu: tused_unit;
+    begin
+      Result:=false;
+      firstwaiting:=nil;
+      if state<>ms_load then
+        Internalerror(2026020610);
+
+      if do_reload and not interface_compiled then
+        exit(true);
+
+      if ppu_waitingfor_crc and (scc_tree_crc_wait<>nil) then
+        begin
+          firstwaiting:=scc_tree_crc_wait;
+          exit; { the final load step needs all used units and their used units }
+        end;
+
+      pu:=tused_unit(used_units.first);
+      while assigned(pu) do
+      begin
+        if pu.in_interface or interface_compiled then
+        begin
+          if pu.u.do_reload
+              or not pu.u.interface_compiled
+              or (ppu_waitingfor_crc and not pu.u.crc_final
+                 {$IFNDEF DisableUrCRC}and not (mf_release in moduleflags){$ENDIF} ) then
+          begin
+            firstwaiting:=pu.u;
+            exit;
+          end;
+        end;
+        pu:=tused_unit(pu.next);
+      end;
+      Result:=true;
+    end;
+
+    function tppumodule.is_reload_needed(pu: tdependent_unit): boolean;
+      begin
+        if pu.u.state=ms_load then
+          Result:=pu.u.ppu_waitingfor_crc
+                or (pu.in_interface and pu.u.interface_compiled)
+        else
+          Result:=inherited is_reload_needed(pu);
+      end;
+
+    procedure tppumodule.restore_state;
+      begin
+        set_current_module(self);
+        if stored_state<>nil then
+          stored_state.restore;
+      end;
+
+    procedure tppumodule.store_state;
+      begin
+        if stored_state=nil then
+          stored_state:=tglobalstate.Create(true)
+        else
+          stored_state.save(true);
+      end;
 
     procedure tppumodule.setdefgeneration;
       begin
@@ -2110,63 +2390,12 @@ var
         inc(currentdefgeneration);
       end;
 
-
-    procedure tppumodule.reload_flagged_units;
-      var
-        hp : tppumodule;
-      begin
-        { now reload all dependent units with outdated defs }
-        hp:=tppumodule(loaded_units.first);
-        while assigned(hp) do
-         begin
-           if hp.do_reload and
-              (hp.defsgeneration<defsgeneration) then
-             begin
-               hp.defsgeneration:=defsgeneration;
-               hp.loadppu(self)
-             end
-           else
-             hp.do_reload:=false;
-           hp:=tppumodule(hp.next);
-         end;
-      end;
-
     procedure tppumodule.end_of_parsing;
       begin
-        { module is now compiled }
-        state:=ms_compiled;
-
         { free ppu }
         discardppu;
 
         inherited end_of_parsing;
-      end;
-
-    procedure tppumodule.check_reload(from_module : tmodule; var do_load : boolean);
-
-      begin
-        { A force reload }
-        if not do_reload then
-          exit;
-        Message(unit_u_forced_reload);
-        do_reload:=false;
-        { When the unit is already loaded or being loaded
-         we can maybe skip a complete reload/recompile }
-        if assigned(globalsymtable) and
-          (not needrecompile) then
-         begin
-           { When we don't have any data stored yet there
-             is nothing to resolve }
-           if interface_compiled and
-             { it makes no sense to re-resolve the unit if it is already finally compiled }
-             not(state=ms_compiled) then
-             begin
-               re_resolve(from_module);
-             end
-           else
-             Message1(unit_u_skipping_reresolving_unit,modulename^);
-           do_load:=false;
-         end;
       end;
 
     { Returns true if the module was loaded from package }
@@ -2189,70 +2418,50 @@ var
           end;
       end;
 
-      procedure tppumodule.prepare_second_load(from_module: tmodule);
-
-      const
-         CompileStates  = [ms_compile, ms_compiling_waitintf, ms_compiling_waitimpl,
-                           ms_compiling_waitfinish, ms_compiling_wait, ms_compiled,
-                           ms_processed];
-
-
-        begin
-          { try to load the unit a second time first }
-          Message1(unit_u_second_load_unit,modulename^);
-          Message2(unit_u_previous_state,modulename^,ModuleStateStr[state]);
-          { Flag modules to reload }
-          flagdependent(from_module);
-          { Reset the module }
-          reset(false);
-          if state in CompileStates then
-            begin
-              Message1(unit_u_second_compile_unit,modulename^);
-              state:=ms_compile;
-            end
-          else
-            state:=ms_load;
-        end;
-
-    procedure tppumodule.try_load_ppufile(from_module : tmodule);
-
-      begin
-        Message1(unit_u_loading_unit,modulename^);
-        if auPPU in search_unit_files(from_module,false) then
-          state:=ms_load
-        else
-          state:=ms_compile;
-        if not (state=ms_compile) then
-         begin
-           load_interface;
-           setdefgeneration;
-           if not (state=ms_compile) then
-            begin
-              load_usedunits;
-              if not (state=ms_compile) then
-                Message1(unit_u_finished_loading_unit,modulename^);
-            end;
-         end;
-        { PPU is not needed anymore }
-        if assigned(ppufile) then
-            discardppu;
-      end;
-
-    procedure tppumodule.recompile_from_sources(from_module : tmodule);
+    procedure tppumodule.recompile_from_sources;
 
       var
-        pu : tused_unit;
+        was_interfaced_compiled: Boolean;
+      begin
+        set_current_module(self);
+        check_sources_for_recompile;
+
+        {$IFDEF DEBUG_PPU_CYCLES}
+        writeln('PPUALGO tppumodule.recompile_from_sources ',modulename^,' old=',statestr,' new=',ms_compile);
+        {$ENDIF}
+        was_interfaced_compiled:=interface_compiled;
+        { disconnect used modules }
+        disconnect_depending_modules;
+        if fromppu then
+          ppu_discarded:=true;
+        { Flag modules to reload }
+        flagdependent;
+        { Reset stack, parser, scanner, etc }
+        if not fromppu then
+          end_of_parsing;
+        { Reset the module }
+        reset(true);
+
+        { mark this module for recompilation }
+        state:=ms_compile;
+        if was_interfaced_compiled then
+          setdefgeneration;
+      end;
+
+    procedure tppumodule.check_sources_for_recompile;
+      var
+        pu: tused_unit;
       begin
         { recompile the unit or give a fatal error if sources not available }
-        if not(sources_avail) then
+        if not sources_avail then
          begin
-           search_unit_files(from_module,true);
-           if not(sources_avail) then
+           search_unit_files(loadedfrommodule,true);
+           if not sources_avail then
             begin
               printcomments;
               if recompile_reason=rr_noppu then
                 begin
-                  pu:=tused_unit(from_module.used_units.first);
+                  pu:=tused_unit(loadedfrommodule.used_units.first);
                   while assigned(pu) do
                     begin
                       if pu.u=self then
@@ -2260,9 +2469,9 @@ var
                       pu:=tused_unit(pu.next);
                     end;
                   if assigned(pu) and assigned(pu.unitsym) then
-                    MessagePos2(pu.unitsym.fileinfo,unit_f_cant_find_ppu,realmodulename^,from_module.realmodulename^)
+                    MessagePos2(pu.unitsym.fileinfo,unit_f_cant_find_ppu,realmodulename^,loadedfrommodule.realmodulename^)
                   else
-                    Message2(unit_f_cant_find_ppu,realmodulename^,from_module.realmodulename^);
+                    Message2(unit_f_cant_find_ppu,realmodulename^,loadedfrommodule.realmodulename^);
                 end
               else
                 Message1(unit_f_cant_compile_unit,realmodulename^);
@@ -2274,126 +2483,232 @@ var
           comments.free;
           comments:=nil;
         end;
-        { Flag modules to reload }
-        flagdependent(from_module);
-        { Reset the module }
-        reset(true);
-        { mark this module for recompilation }
-        if not (state in [ms_compile]) then
-          state:=ms_compile;
-        setdefgeneration;
       end;
 
-    procedure tppumodule.post_load_or_compile(from_module : tmodule; second_time : boolean);
+    procedure tppumodule.mark_recompile_needed(reason: trecompile_reason);
+      begin
+        {$IFDEF DEBUG_PPU_CYCLES}
+        writeln('PPUALGO tppumodule.mark_recompile_needed ',modulename^,' old=',statestr,' new=',ms_compile);
+        {$ENDIF}
+        recompile_reason:=reason;
+        do_recompile:=true;
+        do_reload:=true;
+        state:=ms_compile;
+      end;
 
-    begin
-      if current_module<>self then
-        internalerror(200212282);
+    procedure tppumodule.post_load_or_compile(from_module : tmodule);
+      begin
+        if in_interface then
+          internalerror(200212283);
 
-      if in_interface then
-        internalerror(200212283);
-
-      { for a second_time recompile reload all dependent units,
-        for a first time compile register the unit _once_ }
-      if second_time then
-        reload_flagged_units;
-
-      { reopen the old module }
-{$ifdef SHORT_ON_FILE_HANDLES}
-      if from_module.is_unit and
-          assigned(tppumodule(from_module).ppufile) then
-         tppumodule(from_module).ppufile.tempopen;
-{$endif SHORT_ON_FILE_HANDLES}
-      state:=ms_processed;
-    end;
+        { reopen the old module }
+  {$ifdef SHORT_ON_FILE_HANDLES}
+        if from_module.is_unit and
+            assigned(tppumodule(from_module).ppufile) then
+           tppumodule(from_module).ppufile.tempopen;
+  {$endif SHORT_ON_FILE_HANDLES}
+      end;
 
     function tppumodule.loadppu(from_module : tmodule) : boolean;
       const
         ImplIntf : array[boolean] of string[15]=('implementation','interface');
       var
-        do_load,
-        second_time        : boolean;
-
+        old_module: tmodule;
       begin
-        Inc(LoadCount);
-
         Result:=false;
+
+        {$IFDEF DEBUG_PPU_CYCLES}
+        writeln('PPUALGO tppumodule.loadppu START ',modulename^,' (',statestr,') used by "',from_module.modulename^,'" (',from_module.statestr,')');
+        {$ENDIF}
+
         Message3(unit_u_load_unit,from_module.modulename^,
                  ImplIntf[from_module.in_interface],
                  modulename^);
 
-        { check if the globalsymtable is already available, but
-          we must reload when the do_reload flag is set }
-        if (not do_reload) and
-           assigned(globalsymtable) then
-           exit(True);
+        if do_reload then
+          exit; { reload needed. see scheduler }
 
-        { reset }
-        do_load:=true;
-        second_time:=false;
+        if state>ms_registered then
+          exit(interface_compiled); { loading has already started or is finished }
+
+        if ppu_discarded then
+          exit; { the ppu crc didn't match and this module was reset, don't load the ppu }
+
+        if ctask_fast_backtrack then
+          exit; { return to scheduler }
+
+        loadedfrommodule:=from_module;
+
+        old_module:=current_module;
         set_current_module(self);
 
-        do_load:=not check_loadfrompackage;
-
-        { A force reload }
-        check_reload(from_module, do_load);
-
-        if not do_load then
-          begin
-            // No need to do anything, restore situation and exit.
-            set_current_module(from_module);
-            exit(state=ms_compiled);
-          end;
-
-        { loading the unit for a second time? }
-        if state=ms_registered then
-          state:=ms_load
-        else if (state in [ms_compile, ms_compiling_waitintf]) then
-          begin
-          { no use continuing if we must be compiled }
-          // but we still need to restore current_module!
-          set_current_module(from_module);
-          exit(false)
-          end
-        else
-          begin
-            second_time:=true;
-            prepare_second_load(from_module);
-          end;
+        if check_loadfrompackage then
+        begin
+          { No need to do anything, restore situation and exit. }
+          set_current_module(old_module);
+          {$IFDEF DEBUG_PPU_CYCLES}
+          writeln('PPUALGO tppumodule.loadppu from package: ',modulename^,' (',statestr,') used by "',from_module.modulename^,'" (',from_module.statestr,')');
+          {$ENDIF}
+          exit(state in [ms_compiled,ms_processed]);
+        end;
 
         { close old_current_ppu on system that are
           short on file handles like DOS PM }
 {$ifdef SHORT_ON_FILE_HANDLES}
         if from_module.is_unit and
-           assigned(tppumodule(from_module).ppufile) then
+            assigned(tppumodule(from_module).ppufile) then
           tppumodule(from_module).ppufile.tempclose;
 {$endif SHORT_ON_FILE_HANDLES}
 
-        { try to opening ppu, skip this when we already
-          know that we need to compile the unit }
-        if not (state=ms_compile) then
-          try_load_ppufile(from_module);
+        { search ppu file }
+        Message1(unit_u_loading_unit,modulename^);
+        if auPPU in search_unit_files(from_module,false) then
+        begin
+          state:=ms_load;
+          fromppu:=true;
+          load_interface;
+        end
+        else begin
+          {$IFDEF DEBUG_PPU_CYCLES}
+          writeln('PPUALGO tppumodule.try_load_ppufile ',modulename^,' no ppu found old=',statestr,' new=',ms_compile);
+          {$ENDIF}
+          { recompile_reason is already set by search_unit_files }
+          state:=ms_compile;
+        end;
 
-        { Do we need to recompile the unit }
-        if (state=ms_compile) then
-          recompile_from_sources(from_module)
+        Result:=continueloadppu;
+
+        set_current_module(old_module);
+      end;
+
+    function tppumodule.get_check_uses(out check_impl_uses, check_crc: boolean): boolean;
+      begin
+        check_impl_uses:=false;
+        check_crc:=false;
+        if not interface_compiled then
+          exit(false);
+        Result:=true;
+
+        { if implementation was parsed then implementation uses must be checked too }
+        if state=ms_load then
+          check_impl_uses:=ppu_waitingfor_crc
+        else if fromppu then
+          check_impl_uses:=true
         else
-          state:=ms_compiled;
+          check_impl_uses:=state in [ms_compiling_waitfinish..ms_compiled,ms_processed];
 
-        Result:=(state=ms_compiled);
+        { if the crc(s) of used unit are known }
+        check_crc:={$IFNDEF DisableUrCRC}not (mf_release in moduleflags) and{$ENDIF}
+                   (fromppu or (state in [ms_load,ms_compiled,ms_processed]));
+      end;
 
-        // We cannot do this here, the order is all messed up...
-        // if not second_time then
-        //   usedunits.concat(tused_unit.create(self,true,false,nil));
+    function tppumodule.continueloadppu: boolean;
+      var
+        old_module: tmodule;
+      begin
+        Result:=false;
+        old_module:=current_module;
 
-        if result then
-          post_load_or_compile(from_module,second_time);
+        restore_state;
+
+        if do_reload then
+          Internalerror(2026021017);
+
+        if state=ms_load then
+        begin
+          if load_usedunits then
+          begin
+            {$IFDEF DEBUG_PPU_CYCLES}
+            writeln('PPUALGO tppumodule.continueloadppu ',modulename^,' finished state=',statestr);
+            {$ENDIF}
+            Message1(unit_u_finished_loading_unit,modulename^);
+          end else if state=ms_load then
+          begin
+            {$IFDEF DEBUG_PPU_CYCLES}
+            writeln('PPUALGO tppumodule.continueloadppu ',modulename^,' delay state=',statestr);
+            {$ENDIF}
+            store_state;
+            { loading unfinished or reset, restore current_module }
+            set_current_module(old_module);
+            exit;
+          end else if state<>ms_compile then
+            internalerror(2026020510);
+        end;
+
+        { PPU is not needed anymore }
+        if assigned(ppufile) then
+          discardppu;
+
+        if state=ms_compiled then
+        begin
+          Result:=true;
+          post_load_or_compile(loadedfrommodule);
+        end else if state=ms_compile then
+          mark_recompile_needed(recompile_reason);
+
+        { finished or recompile: no need to store state }
+        FreeAndNil(stored_state);
 
         { we are back, restore current_module }
-        set_current_module(from_module);
-        { safety, so it does not become negative }
-        if LoadCount>0 then
-          Dec(LoadCount);
+        set_current_module(old_module);
+      end;
+
+    function tppumodule.canreload(out firstwaiting: tmodule; ignore_do_reload: boolean): boolean;
+      var
+        check_impl_uses, check_crc: Boolean;
+        pu: tused_unit;
+      begin
+        firstwaiting:=nil;
+        if not get_check_uses(check_impl_uses, check_crc) then
+          exit(true);
+
+        pu:=tused_unit(used_units.first);
+        while assigned(pu) do
+        begin
+          if pu.in_interface or check_impl_uses then
+          begin
+            if not pu.u.interface_compiled
+                or (pu.u.do_reload and not ignore_do_reload) then
+            begin
+              firstwaiting:=pu.u;
+              exit(false);
+            end;
+          end;
+          pu:=tused_unit(pu.next);
+        end;
+        Result:=true;
+      end;
+
+    procedure tppumodule.reload;
+      var
+        firstwaiting: tmodule;
+      begin
+        if not do_reload then
+          Internalerror(2026021015);
+
+        if state in [ms_compiled,ms_processed] then
+        begin
+          writeln('tppumodule.reload_module ',modulename^,' ',statestr);
+          Internalerror(2026022410);
+        end;
+
+        if not canreload(firstwaiting,true) then
+        begin
+          if do_reload then
+          begin
+            writeln('tppumodule.reload_module ',modulename^,' ',statestr,' RELOAD FAILED');
+            Internalerror(2026022413);
+          end;
+          exit;
+        end;
+
+        {$IFDEF DEBUG_PPU_CYCLES}
+        writeln('PPUALGO tppumodule.reload ',modulename^,' ',statestr,' RELOADING');
+        {$ENDIF}
+        Message(unit_u_forced_reload);
+        do_reload:=false;
+        set_current_module(self);
+        re_resolve;
       end;
 
     procedure tppumodule.discardppu;
@@ -2413,111 +2728,95 @@ var
 
     function registerunit(callermodule:tmodule;const s : TIDString;const fn:string; out is_new:boolean) : tppumodule;
 
-
-          function FindCycle(aFile, SearchFor: TModule; var Cycle: TFPList): boolean;
-          // Note: when traversing, add every search file to Cycle, to avoid running in circles.
-          // When a cycle is detected, clear the Cycle list and build the cycle path
+          function FindCycle(aFile, SearchFor: tppumodule; var Cycle: TFPList): boolean;
           var
-
             aParent: tdependent_unit;
           begin
-            Cycle.Add(aFile);
-            aParent:=tdependent_unit(afile.dependent_units.First);
+            { check already visited }
+            if aFile.cycle_search_stamp=tppumodule.cycle_stamp then
+              exit(false);
+            aFile.cycle_search_stamp:=tppumodule.cycle_stamp; { mark visited }
+
+            if aFile=SearchFor then
+            begin
+              { unit cycle found }
+              if Cycle=nil then Cycle:=TFPList.Create;
+              Cycle.Add(aFile);
+              //Writeln('exit at ',aFile.modulename^,' callermodule=',callermodule.modulename^,' in_interface=',callermodule.in_interface);
+              exit(true);
+            end;
+
+            aParent:=tdependent_unit(aFile.dependent_units.First);
             While Assigned(aParent) do
-              begin
+            begin
+              //writeln('Registering ',Callermodule.modulename^,': checking cyclic dependency of ',aFile.modulename^, ' on ',aParent.u.modulename^);
               if aParent.in_interface then
-                begin
+              begin
                 // writeln('Registering ',Callermodule.get_modulename,': checking cyclic dependency of ',aFile.get_modulename, ' on ',aparent.u.get_modulename);
-                if aParent.u=SearchFor then
+                if FindCycle(tppumodule(aParent.u),SearchFor,Cycle) then
                 begin
-                  // unit cycle found
-                  Cycle.Clear;
-                  Cycle.Add(aParent.u);
+                  //Writeln('Cycle found, exit at ',aParent.u.modulename^,' uses ',aFile.modulename^);
                   Cycle.Add(aFile);
-                  // Writeln('exit at ',aParent.u.get_modulename);
                   exit(true);
                 end;
-                if Cycle.IndexOf(aParent.u)<0 then
-                  if FindCycle(aParent.u,SearchFor,Cycle) then
-                    begin
-                    // Writeln('Cycle found, exit at ',aParent.u.get_modulename);
-                    Cycle.Add(aFile);
-                    exit(true);
-                    end;
-                end;
-              aParent:=tdependent_unit(aParent.Next);
               end;
-           Result:=false;
+              aParent:=tdependent_unit(aParent.Next);
+            end;
+            Result:=false;
           end;
-
 
       var
         ups   : TIDString;
         hp    : tppumodule;
-        hp2   : tmodule;
         cycle : TFPList;
-        havecycle: boolean;
 {$IFDEF DEBUGCYCLE}
-        cyclepath : ansistring
+        cyclepath : ansistring;
+        hp2   : tmodule;
 {$ENDIF}
 
       begin
         { Info }
         ups:=upper(s);
-        { search all loaded units }
+
+        { search all loaded units, skip program/library }
         hp:=tppumodule(loaded_units.first);
-        hp2:=nil;
-        while assigned(hp) do
-         begin
-           if hp.modulename^=ups then
-            begin
-              { only check for units. The main program is also
-                as a unit in the loaded_units list. We simply need
-                to ignore this entry (PFV) }
-              if hp.is_unit then
-               begin
-                 { both units in interface ? }
-                 if hp.in_interface and callermodule.in_interface then
-                  begin
-                    { check for a cycle }
-                    Cycle:=TFPList.Create;
-                    try
-                      HaveCycle:=FindCycle(CallerModule,hp,Cycle);
-                      if HaveCycle then
-                      begin
-                      {$IFDEF DEBUGCYCLE}
-                         Writeln('Done cycle check');
-                        CyclePath:='';
-                        hp2:=TModule(Cycle[Cycle.Count-1]);
-                        for i:=0 to Cycle.Count-1 do begin
-                          if i>0 then CyclePath:=CyclePath+',';
-                          CyclePath:=CyclePath+TModule(Cycle[i]).realmodulename^;
-                        end;
-                        Writeln('Unit cycle detected: ',CyclePath);
-                        {$ENDIF}
-                        Message2(unit_f_circular_unit_reference,callermodule.realmodulename^,hp.realmodulename^);
-                      end;
-                    finally
-                      Cycle.Free;
-                    end;
-                    if assigned(hp2) then
-                      Message2(unit_f_circular_unit_reference,callermodule.realmodulename^,hp.realmodulename^);
-                  end;
-                 break;
-               end;
-            end;
-           { the next unit }
-           hp:=tppumodule(hp.next);
-         end;
-        { the unit is not in the loaded units,
-          we create an entry and register the unit }
+        while assigned(hp) and ((hp.modulename^<>ups) or not hp.is_unit) do
+          hp:=tppumodule(hp.next);
+
         is_new:=not assigned(hp);
         if is_new then
-         begin
-           Message1(unit_u_registering_new_unit,ups);
-           hp:=tppumodule.create(callermodule,s,fn,true);
-           addloadedunit(hp);
-         end;
+        begin
+          { the unit is not in the loaded units,
+            we create an entry and register the unit }
+          Message1(unit_u_registering_new_unit,ups);
+          hp:=tppumodule.create(callermodule,s,fn,true);
+          addloadedunit(hp);
+        end
+        else if callermodule.in_interface then
+        begin
+          { check for a cycle }
+          Cycle:=nil;
+          try
+            tmodule.increase_cycle_stamp;
+            if FindCycle(tppumodule(CallerModule),hp,Cycle) then
+            begin
+              {$IFDEF DEBUGCYCLE}
+              Writeln('Done cycle check');
+              CyclePath:='';
+              hp2:=TModule(Cycle[Cycle.Count-1]);
+              for i:=0 to Cycle.Count-1 do begin
+                if i>0 then CyclePath:=CyclePath+',';
+                CyclePath:=CyclePath+TModule(Cycle[i]).realmodulename^;
+              end;
+              Writeln('Unit cycle detected: ',CyclePath);
+              {$ENDIF}
+              Message2(unit_f_circular_unit_reference,callermodule.realmodulename^,hp.realmodulename^);
+            end;
+          finally
+            Cycle.Free;
+          end;
+        end;
+
         { return }
         registerunit:=hp;
       end;

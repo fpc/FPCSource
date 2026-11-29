@@ -42,22 +42,25 @@ unit rgobj;
       aasmtai,aasmdata,aasmsym,aasmcpu,
       cclasses,globtype,cgbase,cgutils;
 
+    const
+      interferenceBitmap2Size = 256;
+
     type
       {
         The interference bitmap contains of 2 layers:
           layer 1 - 256*256 blocks with pointers to layer 2 blocks
           layer 2 - blocks of 32*256 (32 bytes = 256 bits)
       }
-      Tinterferencebitmap2 = array[byte] of set of byte;
-      Pinterferencebitmap2 = ^Tinterferencebitmap2;
-      Tinterferencebitmap1 = array[byte] of Pinterferencebitmap2;
-      pinterferencebitmap1 = ^tinterferencebitmap1;
+
+      Tinterferencebitmap2 = array of set of byte;
+      Tinterferencebitmap1 = array[byte] of Tinterferencebitmap2;
+      tinterferencebitmap1Array = array of tinterferencebitmap1;
 
       Tinterferencebitmap=class
       private
         maxx1,
         maxy1    : byte;
-        fbitmap  : pinterferencebitmap1;
+        fbitmap  : tinterferencebitmap1Array;
         function getbitmap(x,y:tsuperregister):boolean;
         procedure setbitmap(x,y:tsuperregister;b:boolean);
       public
@@ -70,7 +73,7 @@ unit rgobj;
        These instructions are moved between five linked lists. There
        is also a linked list per register to keep track about the moves
        it is associated with. Because we need to determine quickly in
-       which of the five lists it is we add anu enumeradtion to each
+       which of the five lists it is we add anu enumeration to each
        move instruction.}
 
       Tmoveset=(ms_coalesced_moves,ms_constrained_moves,ms_frozen_moves,
@@ -97,7 +100,8 @@ unit rgobj;
         ri_coalesced,       { the register is coalesced with other register }
         ri_selected,        { the register is put to selectstack }
         ri_spill_helper,    { the register contains a value of a previously spilled register }
-        ri_has_initial_loc  { the register has the initial memory location (e.g. a parameter in the stack) }
+        ri_has_initial_loc, { the register has the initial memory location (e.g. a parameter in the stack) }
+        ri_used_whole       { the register is used with its full size (R_SUBWHOLE) }
       );
       Treginfoflagset=set of Treginfoflag;
 
@@ -120,7 +124,8 @@ unit rgobj;
         total_interferences : longint;
         real_reg_interferences: word;
       end;
-      Preginfo=^TReginfo;
+      // Preginfo=^TReginfo;
+      TReginfoArray = Array of TReginfo;
 
       tspillreginfo = record
         { a single register may appear more than once in an instruction,
@@ -138,8 +143,9 @@ unit rgobj;
         spillreginfo: array[0..3] of tspillreginfo;
       end;
 
-      Pspill_temp_list=^Tspill_temp_list;
-      Tspill_temp_list=array[tsuperregister] of Treference;
+//      Pspill_temp_list=^Tspill_temp_list;
+      Tspill_temp_list = array of Treference;
+
 
       { used to store where a register is spilled and what interferences it has at the point of being spilled }
       tspillinfo = record
@@ -226,10 +232,10 @@ unit rgobj;
                                       const spilltemplist:Tspill_temp_list): boolean;virtual;
         procedure insert_regalloc_info_all(list:TAsmList);
         procedure determine_spill_registers(list:TAsmList;headertail:tai); virtual;
-        procedure get_spill_temp(list:TAsmlist;spill_temps: Pspill_temp_list; supreg: tsuperregister);virtual;
+        procedure get_spill_temp(list:TAsmlist;spill_temps: Tspill_temp_list; supreg: tsuperregister);virtual;
       strict protected
         { Highest register allocated until now.}
-        reginfo           : PReginfo;
+        reginfo           : TReginfoArray;
         usable_registers_cnt : word;
       private
         int_live_range_direction: TRADirection;
@@ -367,7 +373,7 @@ unit rgobj;
       begin
         inherited create;
         maxx1:=1;
-        fbitmap:=AllocMem(sizeof(tinterferencebitmap1)*2);
+        SetLength(fbitmap,2);
       end;
 
 
@@ -379,21 +385,20 @@ unit rgobj;
       for i:=0 to maxx1 do
         for j:=0 to maxy1 do
           if assigned(fbitmap[i,j]) then
-            dispose(fbitmap[i,j]);
-      freemem(fbitmap);
+            fbitmap[i,j]:=nil;
+      fbitmap:=nil;
     end;
 
 
     function tinterferencebitmap.getbitmap(x,y:tsuperregister):boolean;
-      var
-        page : pinterferencebitmap2;
       begin
         result:=false;
         if (x shr 8>maxx1) then
           exit;
-        page:=fbitmap[x shr 8,y shr 8];
-        result:=assigned(page) and
-          ((x and $ff) in page^[y and $ff]);
+        { no local copy of the page: a dynamic array variable is reference counted,
+          which costs more than the test itself in this hot function }
+        result:=assigned(fbitmap[x shr 8,y shr 8]) and
+          ((x and $ff) in fbitmap[x shr 8,y shr 8][y and $ff]);
       end;
 
 
@@ -405,21 +410,19 @@ unit rgobj;
         y1:=y shr 8;
         if x1>maxx1 then
           begin
-            reallocmem(fbitmap,sizeof(tinterferencebitmap1)*(x1+1));
-            fillchar(fbitmap[maxx1+1],sizeof(tinterferencebitmap1)*(x1-maxx1),0);
+            Setlength(fbitmap,x1+1);
             maxx1:=x1;
           end;
         if not assigned(fbitmap[x1,y1]) then
           begin
             if y1>maxy1 then
               maxy1:=y1;
-            new(fbitmap[x1,y1]);
-            fillchar(fbitmap[x1,y1]^,sizeof(tinterferencebitmap2),0);
+            SetLength(fbitmap[x1,y1],interferenceBitmap2Size);
           end;
         if b then
-          include(fbitmap[x1,y1]^[y and $ff],(x and $ff))
+          include(fbitmap[x1,y1][y and $ff],(x and $ff))
         else
-          exclude(fbitmap[x1,y1]^[y and $ff],(x and $ff));
+          exclude(fbitmap[x1,y1][y and $ff],(x and $ff));
       end;
 
 
@@ -454,7 +457,7 @@ unit rgobj;
          moveins_id_counter:=0;
          worklist_moves:=Tlinkedlist.create;
          move_garbage:=TLinkedList.Create;
-         reginfo:=allocmem(first_imaginary*sizeof(treginfo));
+         SetLength(reginfo,first_imaginary);
          for i:=0 to first_imaginary-1 do
            begin
              reginfo[i].degree:=high(tsuperregister);
@@ -466,9 +469,14 @@ unit rgobj;
          for i:=low(Ausable) to high(Ausable) do
            begin
              usable_registers[i]:=Ausable[i];
-             include(usable_register_set,Ausable[i]);
+	     if (Ausable[i] in usable_register_set) then
+               internalerror(2025112601)
+             else
+               begin
+                 include(usable_register_set,Ausable[i]);
+                 inc(usable_registers_cnt);
+               end;
            end;
-         usable_registers_cnt:=high(Ausable)+1;
          { Initialize Worklists }
          spillednodes.init;
          simplifyworklist.init;
@@ -490,11 +498,15 @@ unit rgobj;
         live_registers.done;
 
         move_garbage.free;
+        move_garbage := nil;
         worklist_moves.free;
+        worklist_moves := nil;
 
         dispose_reginfo;
         extended_backwards.free;
+        extended_backwards := nil;
         backwards_was_first.free;
+        backwards_was_first := nil;
       end;
 
 
@@ -512,7 +524,6 @@ unit rgobj;
                   if movelist<>nil then
                     dispose(movelist);
                 end;
-            freemem(reginfo);
             reginfo:=nil;
           end;
       end;
@@ -538,9 +549,7 @@ unit rgobj;
                 if maxreginfoinc<256 then
                   maxreginfoinc:=maxreginfoinc*2;
               end;
-            reallocmem(reginfo,maxreginfo*sizeof(treginfo));
-            { Do we really need it to clear it ? At least for 1.0.x (PFV) }
-            fillchar(reginfo[oldmaxreginfo],(maxreginfo-oldmaxreginfo)*sizeof(treginfo),0);
+            SetLength(reginfo,maxreginfo);
           end;
         reginfo[result].subreg:=subreg;
       end;
@@ -607,7 +616,7 @@ unit rgobj;
           ungetcpuregister(list,newreg(regtype,i,defaultsub));
     end;
 
-    const
+    var
       rtindex : longint = 0;
     procedure trgobj.do_register_allocation(list:TAsmList;headertai:tai);
       var
@@ -639,7 +648,7 @@ unit rgobj;
           i8086 where indexed memory access instructions allow only
           few registers as arguments and additionally the calling convention
           provides no general purpose volatile registers.
-          
+
           Also spill registers which have the initial memory location
           and are used only once. This allows to access the memory location
           directly, without preloading it to a register.
@@ -678,6 +687,7 @@ unit rgobj;
             end;
         until endspill;
         ibitmap.free;
+        ibitmap := nil;
 
         translate_registers(list);
 
@@ -690,7 +700,7 @@ unit rgobj;
         }
 
         for i:=0 to High(spillinfo) do
-          spillinfo[i].interferences.Free;
+          FreeAndNil(spillinfo[i].interferences);
         spillinfo:=nil;
       end;
 
@@ -745,7 +755,7 @@ unit rgobj;
       with live_registers do
         if length>0 then
           for i:=0 to length-1 do
-            add_edge(u,get_alias(buf^[i]));
+            add_edge(u,get_alias(buf[i]));
     end;
 
 {$ifdef EXTDEBUG}
@@ -895,6 +905,10 @@ unit rgobj;
         if supreg>=first_imaginary then
           with reginfo[supreg] do
             begin
+              { only instructions really use the register, e.g. a sync just extends the life time }
+              if (getsubreg(r)=R_SUBWHOLE) and
+                 (instr.typ=ait_instruction) then
+                include(flags,ri_used_whole);
               { avoid overflow }
               if high(weight)-aweight<weight then
                 weight:=high(weight)
@@ -1015,22 +1029,22 @@ unit rgobj;
             for h:=p to length-1 do
               begin
                 i:=h;
-                t:=buf^[i];
-                adjt:=reginfo[buf^[i]].adjlist;
+                t:=buf[i];
+                adjt:=reginfo[buf[i]].adjlist;
                 lent:=0;
                 if adjt<>nil then
                   lent:=adjt^.length;
                 repeat
-                  adji:=reginfo[buf^[i-p]].adjlist;
+                  adji:=reginfo[buf[i-p]].adjlist;
                   leni:=0;
                   if adji<>nil then
                     leni:=adji^.length;
                   if leni>=lent then
                     break;
-                  buf^[i]:=buf^[i-p];
+                  buf[i]:=buf[i-p];
                   dec(i,p)
                 until i<p;
-                buf^[i]:=t;
+                buf[i]:=t;
               end;
             p:=p shr 1;
           until p=0;
@@ -1054,22 +1068,22 @@ unit rgobj;
               for h:=p to length-1 do
                 begin
                   i:=h;
-                  t:=buf^[i];
-                  adjt:=reginfo[buf^[i]].adjlist;
+                  t:=buf[i];
+                  adjt:=reginfo[buf[i]].adjlist;
                   lent:=0;
                   if adjt<>nil then
                     lent:=adjt^.length;
                   repeat
-                    adji:=reginfo[buf^[i-p]].adjlist;
+                    adji:=reginfo[buf[i-p]].adjlist;
                     leni:=0;
                     if adji<>nil then
                       leni:=adji^.length;
                     if leni<=lent then
                       break;
-                    buf^[i]:=buf^[i-p];
+                    buf[i]:=buf[i-p];
                     dec(i,p)
                   until i<p;
-                  buf^[i]:=t;
+                  buf[i]:=t;
                 end;
               p:=p shr 1;
             until p=0;
@@ -1155,7 +1169,7 @@ unit rgobj;
               if adj<>nil then
                 for i:=1 to adj^.length do
                   begin
-                    n:=adj^.buf^[i-1];
+                    n:=adj^.buf[i-1];
                     if reginfo[n].flags*[ri_selected,ri_coalesced]<>[] then
                       enable_moves(n);
                   end;
@@ -1192,7 +1206,7 @@ unit rgobj;
       if adj<>nil then
         for i:=1 to adj^.length do
           begin
-            n:=adj^.buf^[i-1];
+            n:=adj^.buf[i-1];
             if (n>=first_imaginary) and
                (reginfo[n].flags*[ri_selected,ri_coalesced]=[]) then
               decrement_degree(n);
@@ -1246,7 +1260,7 @@ unit rgobj;
           if adj<>nil then
             for i:=1 to adj^.length do
               begin
-                n:=adj^.buf^[i-1];
+                n:=adj^.buf[i-1];
                 if (reginfo[n].flags*[ri_coalesced]=[]) and not ok(n,u) then
                   begin
                     adjacent_ok:=false;
@@ -1272,7 +1286,7 @@ unit rgobj;
           if adj<>nil then
             for i:=1 to adj^.length do
               begin
-                n:=adj^.buf^[i-1];
+                n:=adj^.buf[i-1];
                 if reginfo[n].flags*[ri_coalesced,ri_selected]=[] then
                   begin
                     supregset_include(done,n);
@@ -1285,7 +1299,7 @@ unit rgobj;
       if adj<>nil then
         for i:=1 to adj^.length do
           begin
-            n:=adj^.buf^[i-1];
+            n:=adj^.buf[i-1];
             if (u<first_imaginary) and
                (n>=first_imaginary) and
                not ibitmap[u,n] and
@@ -1338,6 +1352,8 @@ unit rgobj;
       coalescednodes.add(v);
       include(reginfo[v].flags,ri_coalesced);
       reginfo[v].alias:=u;
+      if ri_used_whole in reginfo[v].flags then
+        include(reginfo[u].flags,ri_used_whole);
 
       {Combine both movelists. Since the movelists are sets, only add
        elements that are not already present. The movelists cannot be
@@ -1407,7 +1423,7 @@ unit rgobj;
       if adj<>nil then
         for i:=1 to adj^.length do
           begin
-            t:=adj^.buf^[i-1];
+            t:=adj^.buf[i-1];
             with reginfo[t] do
               if not(ri_coalesced in flags) then
                 begin
@@ -1469,7 +1485,7 @@ unit rgobj;
           add_worklist(u);
         end
       {Do u and v interfere? In that case the move is constrained. Two
-       precoloured nodes interfere allways. If v is precoloured, by the above
+       precoloured nodes interfere always. If v is precoloured, by the above
        code u is precoloured, thus interference...}
       else if (v<first_imaginary) or ibitmap[u,v] then
         begin
@@ -1550,108 +1566,101 @@ unit rgobj;
       freeze_moves(n);
     end;
 
-{ The spilling approach selected by SPILLING_NEW does not work well for AVR as it eploits apparently the problem of the current
-  reg. allocator with AVR. The current reg. allocator is not aware of the fact that r1-r15 and r16-r31 are not equal on AVR }
-{$if defined(AVR)}
-{$define SPILLING_OLD}
-{$else defined(AVR)}
-{ $define SPILLING_NEW}
-{$endif defined(AVR)}
-{$ifndef SPILLING_NEW}
-{$define SPILLING_OLD}
-{$endif SPILLING_NEW}
+{ The spill candidate selection based on the weights (SPILLING_NEW) is used by default. Defining SPILLING_OLD
+  selects only the candidates based on the number of interferences. }
+{$ifndef SPILLING_OLD}
+{$define SPILLING_NEW}
+{$endif SPILLING_OLD}
     procedure trgobj.select_spill;
     var
       n : tsuperregister;
       adj : psuperregisterworklist;
       maxlength,minlength,p,i :word;
       minweight: longint;
-      {$ifdef SPILLING_NEW}
-      dist: Double;
-      {$endif}
     begin
-{$ifdef SPILLING_NEW}
-      { This new approach for selecting the next spill candidate takes care of the weight of a register:
-        It spills the register with the lowest weight but only if it is expected that it results in convergence of
-        register allocation. Convergence is expected if a register is spilled where the average of the active interferences
-        - active interference means that the register is used in an instruction - is lower than
-        the degree.
-
-        Example (modify means read and the write):
-
-        modify reg1
-
-        loop:
-          modify reg2
-          modify reg3
-          modify reg4
-          modify reg5
-          modify reg6
-          modify reg7
-
-        modify reg1
-
-        In this example, all register have the same degree. However, spilling reg1 is most benefical as it is used least. Furthermore,
-        spilling reg1 is a step toward solving the coloring problem as the registers used during spilling will have a lower degree
-        as no register are in use at the location where reg1 is spilled.
-      }
-      minweight:=high(longint);
-      p:=0;
-      with spillworklist do
-        begin
-          { Safe: This procedure is only called if length<>0 }
-          for i:=0 to length-1 do
-            begin
-              adj:=reginfo[buf^[i]].adjlist;
-              dist:=adj^.length-reginfo[buf^[i]].total_interferences/reginfo[buf^[i]].count_uses;
-              if assigned(adj) and
-                (reginfo[buf^[i]].weight<minweight) and
-                (dist>=1) and
-                (reginfo[buf^[i]].weight>0) then
-                begin
-                  p:=i;
-                  minweight:=reginfo[buf^[i]].weight;
-                end;
-            end;
-          n:=buf^[p];
-          deleteidx(p);
-        end;
-{$endif SPILLING_NEW}
-{$ifdef SPILLING_OLD}
-      { We must look for the element with the most interferences in the
-        spillworklist. This is required because those registers are creating
-        the most conflicts and keeping them in a register will not reduce the
-        complexity and even can cause the help registers for the spilling code
-        to get too much conflicts with the result that the spilling code
-        will never converge (PFV)
-
-        We need a special processing for nodes with the ri_spill_helper flag set. 
-        These nodes contain a value of a previously spilled node.
-        We need to avoid another spilling of ri_spill_helper nodes, since it will 
-        likely lead to an endless loop and the register allocation will fail.
-      }
-      maxlength:=0;
-      minweight:=high(longint);
       p:=high(p);
       with spillworklist do
         begin
           {Safe: This procedure is only called if length<>0}
-          { Search for a candidate to be spilled, ignoring nodes with the ri_spill_helper flag set. }
+{$ifdef SPILLING_NEW}
+          { This approach for selecting the next spill candidate takes care of the weight of a register:
+            It spills the register with the lowest weight but only if it is expected that it results in convergence of
+            register allocation. Convergence is expected if a register is spilled where the average of the active interferences
+            - active interference means that the register is used in an instruction - is lower than
+            the degree.
+
+            Example (modify means read and the write):
+
+            modify reg1
+
+            loop:
+              modify reg2
+              modify reg3
+              modify reg4
+              modify reg5
+              modify reg6
+              modify reg7
+
+            modify reg1
+
+            In this example, all register have the same degree. However, spilling reg1 is most beneficial as it is used least. Furthermore,
+            spilling reg1 is a step toward solving the coloring problem as the registers used during spilling will have a lower degree
+            as no register are in use at the location where reg1 is spilled.
+
+            Nodes with the ri_spill_helper flag set are never selected, see below. The number of interferences at the uses
+            is only known for registers which existed when the interference graph was generated, so count_uses=0 for
+            registers created later. If no register fulfills the conditions, the candidate is selected based on the number
+            of interferences below. }
+          minweight:=high(minweight);
           for i:=0 to length-1 do
-            if not(ri_spill_helper in reginfo[buf^[i]].flags) then
+            if not(ri_spill_helper in reginfo[buf[i]].flags) then
               begin
-                adj:=reginfo[buf^[i]].adjlist;
+                adj:=reginfo[buf[i]].adjlist;
                 if assigned(adj) and
-                   (
-                    (adj^.length>maxlength) or
-                    ((adj^.length=maxlength) and (reginfo[buf^[i]].weight<minweight))
-                   ) then
+                   (reginfo[buf[i]].count_uses>0) and
+                   (reginfo[buf[i]].weight>0) and
+                   (reginfo[buf[i]].weight<minweight) and
+                   { degree-total_interferences/count_uses>=1 }
+                   ((int64(adj^.length)-1)*reginfo[buf[i]].count_uses>=reginfo[buf[i]].total_interferences) then
                   begin
                     p:=i;
-                    maxlength:=adj^.length;
-                    minweight:=reginfo[buf^[i]].weight;
+                    minweight:=reginfo[buf[i]].weight;
                   end;
               end;
+{$endif SPILLING_NEW}
+          { We must look for the element with the most interferences in the
+            spillworklist. This is required because those registers are creating
+            the most conflicts and keeping them in a register will not reduce the
+            complexity and even can cause the help registers for the spilling code
+            to get too much conflicts with the result that the spilling code
+            will never converge (PFV)
+
+            We need a special processing for nodes with the ri_spill_helper flag set.
+            These nodes contain a value of a previously spilled node.
+            We need to avoid another spilling of ri_spill_helper nodes, since it will
+            likely lead to an endless loop and the register allocation will fail.
+          }
+          if p=high(p) then
+            begin
+              maxlength:=0;
+              minweight:=high(longint);
+              { Search for a candidate to be spilled, ignoring nodes with the ri_spill_helper flag set. }
+              for i:=0 to length-1 do
+                if not(ri_spill_helper in reginfo[buf[i]].flags) then
+                  begin
+                    adj:=reginfo[buf[i]].adjlist;
+                    if assigned(adj) and
+                       (
+                        (adj^.length>maxlength) or
+                        ((adj^.length=maxlength) and (reginfo[buf[i]].weight<minweight))
+                       ) then
+                      begin
+                        p:=i;
+                        maxlength:=adj^.length;
+                        minweight:=reginfo[buf[i]].weight;
+                      end;
+                  end;
+            end;
 
           if p=high(p) then
             begin
@@ -1667,26 +1676,26 @@ unit rgobj;
               p:=0;
               for i:=0 to length-1 do
                 begin
-                  adj:=reginfo[buf^[i]].adjlist;
+                  adj:=reginfo[buf[i]].adjlist;
                   if assigned(adj) and
                      (
                       (adj^.length<minlength) or
-                      ((adj^.length=minlength) and (reginfo[buf^[i]].weight<minweight))
+                      ((adj^.length=minlength) and (reginfo[buf[i]].weight<minweight))
                      ) then
                     begin
                       p:=i;
                       minlength:=adj^.length;
-                      minweight:=reginfo[buf^[i]].weight;
+                      minweight:=reginfo[buf[i]].weight;
                     end;
                 end;
             end;
-          n:=buf^[p];
+          n:=buf[p];
           deleteidx(p);
         end;
-{$endif SPILLING_OLD}
       simplifyworklist.add(n);
       freeze_moves(n);
     end;
+
 
     procedure trgobj.assign_colours;
 
@@ -1725,7 +1734,7 @@ unit rgobj;
         if adj<>nil then
           for j:=0 to adj^.length-1 do
             begin
-              a:=get_alias(adj^.buf^[j]);
+              a:=get_alias(adj^.buf[j]);
               if supregset_in(colourednodes,a) and (reginfo[a].colour<=255) then
                 include(adj_colours,reginfo[a].colour);
             end;
@@ -1765,7 +1774,7 @@ unit rgobj;
       spill_loop:=false;
       for i:=selectstack.length downto 1 do
         begin
-          n:=selectstack.buf^[i-1];
+          n:=selectstack.buf[i-1];
           if not colour_register(n) and
             (ri_spill_helper in reginfo[n].flags) then
             begin
@@ -1780,12 +1789,12 @@ unit rgobj;
       if spill_loop then
         begin
           { Spilling loop is detected when colouring registers using the select-stack order.
-            Trying to eliminte this by using a different colouring order. }
+            Trying to eliminate this by using a different colouring order. }
           reset_colours;
           { To prevent spilling of helper registers it is needed to assign colours to them first. }
           for i:=selectstack.length downto 1 do
             begin
-              n:=selectstack.buf^[i-1];
+              n:=selectstack.buf[i-1];
               if ri_spill_helper in reginfo[n].flags then
                 if not colour_register(n) then
                   { Can't colour the spill helper register n.
@@ -1796,7 +1805,7 @@ unit rgobj;
           { Assign colours for the rest of the registers }
           for i:=selectstack.length downto 1 do
             begin
-              n:=selectstack.buf^[i-1];
+              n:=selectstack.buf[i-1];
               if not (ri_spill_helper in reginfo[n].flags) then
                 colour_register(n);
             end;
@@ -1805,7 +1814,7 @@ unit rgobj;
       {Finally colour the nodes that were coalesced.}
       for i:=1 to coalescednodes.length do
         begin
-          n:=coalescednodes.buf^[i-1];
+          n:=coalescednodes.buf[i-1];
           k:=get_alias(n);
           reginfo[n].colour:=reginfo[k].colour;
         end;
@@ -1869,7 +1878,7 @@ unit rgobj;
         begin
           for i:=1 to adj^.length do
             begin
-              v:=adj^.buf^[i-1];
+              v:=adj^.buf[i-1];
               {Remove (u,v) and (v,u) from bitmap.}
               ibitmap[u,v]:=false;
               ibitmap[v,u]:=false;
@@ -1952,17 +1961,33 @@ unit rgobj;
                 { Insert live end deallocation before reg allocations
                   to reduce conflicts }
                 p:=live_end;
-                while assigned(p) and
-                      assigned(p.previous) and
-                      (tai(p.previous).typ=ait_regalloc) and
-                      (tai_regalloc(p.previous).ratype=ra_alloc) and
-                      (tai_regalloc(p.previous).reg<>r) do
-                  p:=tai(p.previous);
-                { , but add release after a reg_a_sync }
-                if assigned(p) and
-                   (p.typ=ait_regalloc) and
-                   (tai_regalloc(p).ratype=ra_sync) then
-                  p:=tai(p.next);
+                if assigned(p) then
+                  begin
+                    while assigned(p.previous) and
+                      (
+                        (
+                          (tai(p.previous).typ=ait_regalloc) and
+                          (
+                            (
+                              (tai_regalloc(p.previous).ratype=ra_alloc) and
+                              (tai_regalloc(p.previous).reg<>r)
+                            ) or (
+                              (tai_regalloc(p.previous).ratype=ra_resize)
+                              { Don't worry if a resize for the same supreg as
+                                r appears - it won't cause issues in the end
+                                since it's stripped out anyway and the deallocs
+                                are adjusted after graph colouring }
+                            )
+                          )
+                        ) or
+                        (tai(p.previous).typ in [ait_comment,ait_tempalloc,ait_varloc])
+                      ) do
+                      p:=tai(p.previous);
+                    { , but add release after a reg_a_sync }
+                    if (p.typ=ait_regalloc) and
+                      (tai_regalloc(p).ratype=ra_sync) then
+                    p:=tai(p.next);
+                  end;
                 if assigned(p) then
                   list.insertbefore(pdealloc,p)
                 else
@@ -1990,7 +2015,7 @@ unit rgobj;
       end;
 
 
-    procedure trgobj.get_spill_temp(list: TAsmlist; spill_temps: Pspill_temp_list; supreg: tsuperregister);
+    procedure trgobj.get_spill_temp(list: TAsmlist; spill_temps: Tspill_temp_list; supreg: tsuperregister);
       var
         size: ptrint;
       begin
@@ -2006,7 +2031,7 @@ unit rgobj;
           size:=tcgsize2size[reg_cgsize(newreg(regtype,supreg,reginfo[supreg].subreg))];
         tg.gettemp(list,
                    size,size,
-                   tt_noreuse,spill_temps^[supreg]);
+                   tt_noreuse,spill_temps[supreg]);
       end;
 
 
@@ -2131,7 +2156,7 @@ unit rgobj;
 {$ifdef DEBUG_REGISTERLIFE}
                               write(live_registers.length,'  ');
                               for i:=0 to live_registers.length-1 do
-                                write(std_regname(newreg(regtype,live_registers.buf^[i],defaultsub)),' ');
+                                write(std_regname(newreg(regtype,live_registers.buf[i],defaultsub)),' ');
                               writeln;
 {$endif DEBUG_REGISTERLIFE}
                               add_edges_used(supreg);
@@ -2142,7 +2167,7 @@ unit rgobj;
 {$ifdef DEBUG_REGISTERLIFE}
                               write(live_registers.length,'  ');
                               for i:=0 to live_registers.length-1 do
-                                write(std_regname(newreg(regtype,live_registers.buf^[i],defaultsub)),' ');
+                                write(std_regname(newreg(regtype,live_registers.buf[i],defaultsub)),' ');
                               writeln;
 {$endif DEBUG_REGISTERLIFE}
                               add_edges_used(supreg);
@@ -2173,8 +2198,8 @@ unit rgobj;
             for i:=0 to live_registers.length-1 do
               begin
                 { Only report for imaginary registers }
-                if live_registers.buf^[i]>=first_imaginary then
-                  Comment(V_Warning,'Register '+std_regname(newreg(regtype,live_registers.buf^[i],defaultsub))+' not released');
+                if live_registers.buf[i]>=first_imaginary then
+                  Comment(V_Warning,'Register '+std_regname(newreg(regtype,live_registers.buf[i],defaultsub))+' not released');
               end;
           end;
 {$endif}
@@ -2395,6 +2420,23 @@ unit rgobj;
                       it is a move and both arguments are the same }
                     if is_same_reg_move(regtype) then
                       begin
+                        { Be careful of dangling pointers in previous reg_allocs,
+                          ss these can confuse the register allocator }
+                        hp:=tai(p.previous);
+                        while Assigned(hp) do
+                          begin
+                            if (hp.typ in [ait_comment,ait_tempalloc,ait_varloc]) then
+                              { Do nothing, but pass control flow to
+                                "hp:=tai(hp.previous)" and continue the loop }
+                            else if (hp.typ=ait_regalloc) then
+                              begin
+                                if tai_regalloc(hp).instr=p then
+                                  tai_regalloc(hp).instr:=nil;
+                              end
+                            else
+                              Break;
+                            hp:=tai(hp.previous);
+                          end;
                         remove_ai(list,p);
                         continue;
                       end;
@@ -2415,7 +2457,7 @@ unit rgobj;
         t : tsuperregister;
         p : Tai;
         regs_to_spill_set:Tsuperregisterset;
-        spill_temps : ^Tspill_temp_list;
+        spill_temps : Tspill_temp_list;
         supreg,x,y : tsuperregister;
         templist : TAsmList;
         j : Longint;
@@ -2428,7 +2470,7 @@ unit rgobj;
         sort_spillednodes;
         for i:=first_imaginary to maxreg-1 do
           exclude(reginfo[i].flags,ri_selected);
-        spill_temps:=allocmem(sizeof(treference)*maxreg);
+        SetLength(spill_temps,maxreg);
         supregset_reset(regs_to_spill_set,false,$ffff);
 
 {$ifdef DEBUG_SPILLCOALESCE}
@@ -2444,7 +2486,7 @@ unit rgobj;
           { the node with the highest interferences is the last one }
           for i:=length-1 downto 0 do
             begin
-              t:=buf^[i];
+              t:=buf[i];
 
 {$ifdef DEBUG_SPILLCOALESCE}
               writeln('trgobj.spill_registers: Spilling ',t);
@@ -2463,7 +2505,7 @@ unit rgobj;
 
               getnewspillloc:=not (ri_has_initial_loc in reginfo[t].flags);
               if not getnewspillloc then
-                spill_temps^[t]:=spillinfo[t].spilllocation;
+                spill_temps[t]:=spillinfo[t].spilllocation;
 
               { check if we can "coalesce" spilled nodes. To do so, it is required that they do not
                 interfere but are connected by a move instruction
@@ -2480,7 +2522,7 @@ unit rgobj;
                       (spillinfo[get_alias(y)].spilled) and
                       not(spillinfo[get_alias(y)].interferences[0,t]) then
                       begin
-                        spill_temps^[t]:=spillinfo[get_alias(y)].spilllocation;
+                        spill_temps[t]:=spillinfo[get_alias(y)].spilllocation;
 {$ifdef DEBUG_SPILLCOALESCE}
                         writeln('trgobj.spill_registers: Spill coalesce ',t,' to ',y);
 {$endif DEBUG_SPILLCOALESCE}
@@ -2494,7 +2536,7 @@ unit rgobj;
 {$ifdef DEBUG_SPILLCOALESCE}
                         writeln('trgobj.spill_registers: Spill coalesce ',t,' to ',x);
 {$endif DEBUG_SPILLCOALESCE}
-                        spill_temps^[t]:=spillinfo[get_alias(x)].spilllocation;
+                        spill_temps[t]:=spillinfo[get_alias(x)].spilllocation;
                         getnewspillloc:=false;
                         break;
                       end;
@@ -2504,16 +2546,17 @@ unit rgobj;
                 get_spill_temp(templist,spill_temps,t);
 
 {$ifdef DEBUG_SPILLCOALESCE}
-              writeln('trgobj.spill_registers: Spill temp: ',getsupreg(spill_temps^[t].base),'+',spill_temps^[t].offset);
+              writeln('trgobj.spill_registers: Spill temp: ',getsupreg(spill_temps[t].base),'+',spill_temps[t].offset);
 {$endif DEBUG_SPILLCOALESCE}
 
               { set spilled only as soon as a temp is assigned, else a mov iregX,iregX results in a spill coalesce with itself }
               spillinfo[t].spilled:=true;
 
-              spillinfo[t].spilllocation:=spill_temps^[t];
+              spillinfo[t].spilllocation:=spill_temps[t];
             end;
         list.insertlistafter(headertai,templist);
         templist.free;
+        templist := nil;
         { Walk through all instructions, we can start with the headertai,
           because before the header tai is only symbols }
         p:=headertai;
@@ -2525,7 +2568,7 @@ unit rgobj;
                   begin
                     if (getregtype(reg)=regtype) then
                       begin
-                        {A register allocation of the spilled register (and all coalesced registers) 
+                        {A register allocation of the spilled register (and all coalesced registers)
                          must be removed.}
                         supreg:=get_alias(getsupreg(reg));
                         if supregset_in(regs_to_spill_set,supreg) then
@@ -2565,7 +2608,7 @@ unit rgobj;
                   begin
 //                    writeln(gas_op2str[tai_cpu_abstract_sym(p).opcode]);
                     current_filepos:=fileinfo;
-                    if instr_spill_register(list,tai_cpu_abstract_sym(p),regs_to_spill_set,spill_temps^) then
+                    if instr_spill_register(list,tai_cpu_abstract_sym(p),regs_to_spill_set,spill_temps) then
                       spill_registers:=true;
                   end;
               else
@@ -2578,11 +2621,11 @@ unit rgobj;
         with spillednodes do
           for i:=0 to length-1 do
             begin
-              j:=buf^[i];
-              if tg.istemp(spill_temps^[j]) then
-                tg.ungettemp(list,spill_temps^[j]);
+              j:=buf[i];
+              if tg.istemp(spill_temps[j]) then
+                tg.ungettemp(list,spill_temps[j]);
             end;
-        freemem(spill_temps);
+        spill_temps:=nil;
       end;
 
 
@@ -2838,7 +2881,7 @@ unit rgobj;
           following code for it. The used positions where code need
           to be inserted are marked using #. Note that code is always inserted
           before the positions using pos.previous. This way the position is always
-          the same since pos doesn't change, but pos.previous is modified everytime
+          the same since pos doesn't change, but pos.previous is modified every time
           new code is inserted.
 
           [
@@ -2868,7 +2911,7 @@ unit rgobj;
         oldlive_registers.copyfrom(live_registers);
 
         { Process all tai_regallocs belonging to this instruction, ignore explicit
-          inserted regallocs. These can happend for example in i386:
+          inserted regallocs. These can happened for example in i386:
              mov ref,ireg26
              <regdealloc ireg26, instr=taicpu of lea>
              <regalloc edi, insrt=nil>
@@ -2877,13 +2920,21 @@ unit rgobj;
           they can't be used during the spilling }
         loadpos:=tai(instr.previous);
         while assigned(loadpos) and
+          (
+            (loadpos.typ in [ait_comment,ait_tempalloc,ait_varloc]) or
+            (
               (loadpos.typ=ait_regalloc) and
-              ((tai_regalloc(loadpos).instr=nil) or
-               (tai_regalloc(loadpos).instr=instr)) do
+              (
+                (tai_regalloc(loadpos).instr=nil) or
+                (tai_regalloc(loadpos).instr=instr)
+              )
+            )
+          ) do
           begin
             { Only add deallocs belonging to the instruction. Explicit inserted deallocs
               belong to the previous instruction and not the current instruction }
-            if (tai_regalloc(loadpos).instr=instr) and
+            if (loadpos.typ=ait_regalloc) and
+               (tai_regalloc(loadpos).instr=instr) and
                (tai_regalloc(loadpos).ratype=ra_dealloc) then
               live_registers.add(get_alias(getsupreg(tai_regalloc(loadpos).reg)));
             loadpos:=tai(loadpos.previous);
@@ -3002,7 +3053,7 @@ unit rgobj;
 {$ifdef DEBUG_SPILLCOALESCE}
     procedure trgobj.write_spill_stats;
 
-      { This procedure outputs spilling statistincs.
+      { This procedure outputs spilling statistics.
         If no spilling has occurred, no output is provided.
         NUM is the number of spilled registers.
         EFF is efficiency of the spilling which is based on

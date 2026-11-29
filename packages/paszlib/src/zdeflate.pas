@@ -9,12 +9,13 @@ unit ZDeflate;
 {$IFNDEF NOGOTO}
 {$goto on}
 {$ENDIF}
+{$modeswitch exceptions}
 
 { Orginal: deflate.h -- internal compression state
            deflate.c -- compress data using the deflation algorithm
   Copyright (C) 1995-1996 Jean-loup Gailly.
 
-  Pascal tranlastion
+  Pascal translation
   Copyright (C) 1998 by Jacques Nomssi Nzali
   For conditions of distribution and use, see copyright notice in readme.txt
 }
@@ -572,12 +573,17 @@ begin
     exit;
   end;
 
+  { a call whose allocation fails leaves the stream without a state }
+  strm.state := nil;
   getmem(s,sizeof(deflate_state));
   if (s = nil) then
   begin
     deflateInit2_ := Z_MEM_ERROR;
     exit;
   end;
+  fillchar(s^,sizeof(deflate_state),0);
+  { a status deflateEnd accepts, so that it frees a partly made state }
+  s^.status := INIT_STATE;
   strm.state := pInternal_state(s);
   s^.strm := @strm;
 
@@ -591,13 +597,17 @@ begin
   s^.hash_mask := s^.hash_size - 1;
   s^.hash_shift :=  ((s^.hash_bits+MIN_MATCH-1) div MIN_MATCH);
 
-  getmem(s^.window,s^.w_size*2*sizeof(byte));
-  getmem(s^.prev,s^.w_size*sizeof(pos));
-  getmem(s^.head,s^.hash_size*sizeof(pos));
-
   s^.lit_bufsize := 1 shl (memLevel + 6); { 16K elements by default }
 
-  getmem(overlay,s^.lit_bufsize*(sizeof(word)+2));
+  try
+    getmem(s^.window,s^.w_size*2*sizeof(byte));
+    getmem(s^.prev,s^.w_size*sizeof(pos));
+    getmem(s^.head,s^.hash_size*sizeof(pos));
+    getmem(overlay,s^.lit_bufsize*(sizeof(word)+2));
+  except
+    deflateEnd (strm);
+    raise;
+  end;
   s^.pending_buf := Pbytearray(overlay);
   s^.pending_buf_size := longint(s^.lit_bufsize) * (sizeof(word)+longint(2));
 
@@ -610,6 +620,7 @@ begin
     deflateInit2_ := Z_MEM_ERROR;
     exit;
   end;
+  fillchar(s^.window^,s^.w_size*2*sizeof(byte),0);
   s^.d_buf := Pwordarray( @overlay^[s^.lit_bufsize div sizeof(word)] );
   s^.l_buf := Pbytearray( @s^.pending_buf^[(1+sizeof(word))*s^.lit_bufsize] );
 
@@ -1099,8 +1110,16 @@ begin
     deflateCopy := Z_STREAM_ERROR;
     exit;
   end;
+  { a stream is already a copy of itself }
+  if dest=source then
+  begin
+    deflateCopy := Z_OK;
+    exit;
+  end;
   ss := deflate_state_ptr(source^.state);
   dest^ := source^;
+  { until it has its own, dest must not share the source's state }
+  dest^.state := nil;
 
   getmem(ds,sizeof(deflate_state));
   if ds=nil then
@@ -1111,11 +1130,21 @@ begin
   dest^.state := pInternal_state(ds);
   ds^ := ss^;
   ds^.strm := dest;
+  { nor its buffers: deflateEnd frees whichever of these are set }
+  ds^.window := nil;
+  ds^.prev := nil;
+  ds^.head := nil;
+  ds^.pending_buf := nil;
 
-  getmem(ds^.window,ds^.w_size*2*sizeof(byte));
-  getmem(ds^.prev,ds^.w_size*sizeof(pos));
-  getmem(ds^.head,ds^.hash_size*sizeof(pos));
-  getmem(overlay,ds^.lit_bufsize*(sizeof(word)+2));
+  try
+    getmem(ds^.window,ds^.w_size*2*sizeof(byte));
+    getmem(ds^.prev,ds^.w_size*sizeof(pos));
+    getmem(ds^.head,ds^.hash_size*sizeof(pos));
+    getmem(overlay,ds^.lit_bufsize*(sizeof(word)+2));
+  except
+    deflateEnd (dest^);
+    raise;
+  end;
   ds^.pending_buf := Pbytearray ( overlay );
 
   if (ds^.window=nil) or (ds^.prev=nil) or (ds^.head=nil)
@@ -1247,18 +1276,18 @@ var
 {$endif}
 var
   MAX_DIST : cardinal;
-  
-{$IFNDEF NOGOTO}  
+
+{$IFNDEF NOGOTO}
 label
   nextstep;
-{$ELSE}  
+{$ELSE}
   Procedure DoNextStep; inline;
-  
+
   begin
     cur_match := prev^[cur_match and wmask];
     dec(chain_length);
   end;
-{$ENDIF}  
+{$ENDIF}
 
 begin
   chain_length := s.max_chain_length; { max hash chain length }
@@ -1337,15 +1366,15 @@ distances are limited to MAX_DIST instead of WSIZE. }
   {$PUSH} {$R-}
         if (match[best_len-1]<>scan_end) or
            (match^ <> scan_start) then
-          {$IFDEF NOGOTO} 
+          {$IFDEF NOGOTO}
           begin
             DoNextStep;
             Continue;
-          end;  
+          end;
           {$ELSE}
           goto nextstep; {continue;}
           {$ENDIF}
-          
+
   {$POP}
 
         { It is not necessary to compare scan[2] and match[2] since they are
@@ -1391,7 +1420,7 @@ distances are limited to MAX_DIST instead of WSIZE. }
         if (Pbytearray(match)^[best_len]   <> scan_end) or
            (Pbytearray(match)^[best_len-1] <> scan_end1) or
            (match^ <> scan^) then
-          {$IFDEF NOGOTO} 
+          {$IFDEF NOGOTO}
           begin
             DoNextStep;
             Continue;
@@ -1402,7 +1431,7 @@ distances are limited to MAX_DIST instead of WSIZE. }
   {$POP}
         inc(match);
         if (match^ <> Pbytearray(scan)^[1]) then
-          {$IFDEF NOGOTO} 
+          {$IFDEF NOGOTO}
           begin
             DoNextStep;
             Continue;
@@ -1463,11 +1492,19 @@ distances are limited to MAX_DIST instead of WSIZE. }
 {$endif}
 {$pop}
         end;
-{$ifndef NOGOTO}        
+{$ifndef NOGOTO}
     nextstep:
+{$ENDIF}
+      { Advance to the next hash-chain entry and count down. 
+        This MUST run on every fall-through iteration 
+        (mismatch paths already advanced via DoNextStep + Continue, which skips these statements). 
+        Previously these two lines were inside "$ifndef NOGOTO", 
+        so in NOGOTO (wasm) mode a   match that was found but shorter than nice_match fell through to
+        'until' WITHOUT advancing cur_match / chain_length
+        This resulted in an infinite loop on compressible data. 
+        The goto build was unaffected (the label is here). }
       cur_match := prev^[cur_match and wmask];
       dec(chain_length);
-{$ENDIF}      
     until (cur_match <= limit) or (chain_length = 0);
 
     if (cardinal(best_len) <= s.lookahead) then

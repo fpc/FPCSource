@@ -13,7 +13,7 @@
 {$mode objfpc}
 {$H+}
 {$IFNDEF FPC_DOTTEDUNITS}
-unit fpfcgi;
+unit FpFCGI;
 {$ENDIF FPC_DOTTEDUNITS}
 
 interface
@@ -34,7 +34,7 @@ Type
 Var
   Application : TFCGIApplication;
   ShowCleanUpErrors : Boolean = False;
-  
+
 Implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
@@ -66,8 +66,8 @@ end;
 
 Initialization
   InitFCGI;
-  
+
 Finalization
   DoneFCGI;
-  
+
 end.

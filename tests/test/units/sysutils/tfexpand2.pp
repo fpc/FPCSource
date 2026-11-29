@@ -1,4 +1,4 @@
-{ %target=linux,freebsd,openbsd,netbsd,win32,win64,darwin,haiku,morphos }
+{ %target=linux,freebsd,openbsd,netbsd,win32,win64,darwin,haiku,morphos,os2 }
 
 {
     This file is part of the Free Pascal test suite.
@@ -22,7 +22,7 @@ program TFExpand;
 {$DEFINE DEBUG}
 (* Defining DEBUG causes all the source and target strings *)
 (* to be written to the console to make debugging easier.  *)
-{$ifdef go32v2}
+{$if defined(go32v2) or defined(wasi)}
   {$define USE_INTERNAL_UNICODE}
 {$endif}
 
@@ -410,7 +410,7 @@ if CDir [Length (CDir)] = DirSep then Check ('c:anything', CDir + 'anything')
 { $ ifndef unix }
 {   avoid a and b drives for
    no unix systems to reduce the
-   probablility of getting an alert message box }
+   probability of getting an alert message box }
  { This should not be needed - unit popuperr should solve this?! TH }
  I := 3;
 {$else unix} *)

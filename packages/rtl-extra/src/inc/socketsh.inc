@@ -29,14 +29,14 @@ const
   SOCK_RDM        = 5;               { reliably-delivered message }
   SOCK_SEQPACKET  = 6;               { sequenced packet stream }
 {$else}
-  {$if defined(cpumips) and defined(linux)}
+  {$if defined(cpumips) and (defined(linux) or defined(android))}
   { mips-linux has these two swapped for some reason }
   SOCK_STREAM     = 2;
   SOCK_DGRAM      = 1;
-  {$else cpumips and linux}
+  {$else}
   SOCK_STREAM     = 1;               { stream (connection) socket   }
   SOCK_DGRAM      = 2;               { datagram (conn.less) socket  }
-  {$endif cpumips and linux}
+  {$endif}
   SOCK_RAW        = 3;               { raw socket                   }
   SOCK_RDM        = 4;               { reliably-delivered message   }
   SOCK_SEQPACKET  = 5;               { sequential packet socket     }
@@ -131,6 +131,9 @@ type
     sin6_flowinfo : cuint32;
     sin6_addr     : in6_addr;
     sin6_scope_id : cuint32;
+    {$ifdef sunos}
+    __sin6_src_id : cuint32;
+    {$endif}
   end;
 
   TInetSockAddr6 = sockaddr_in6;
@@ -151,7 +154,7 @@ type
 
   Tsocket=longint;   {To easy porting code from Kylix libc unit to sockets unit.}
 
-function socketerror : cint; 
+function socketerror : cint;
 
 function  fpsocket      (domain:cint; xtype:cint; protocol: cint):cint;
 function  fprecv        (s:cint; buf: pointer; len: size_t; flags: cint):ssize_t;
@@ -161,6 +164,10 @@ function  fpsendto      (s:cint; msg:pointer; len:size_t; flags:cint; tox :psock
 function  fpbind        (s:cint; addrx : psockaddr; addrlen : tsocklen):cint;
 function  fplisten      (s:cint; backlog : cint):cint;
 function  fpaccept      (s:cint; addrx : psockaddr; addrlen : psocklen):cint;
+{$ifdef SOCK_HAS_ACCEPT4}
+{ fpaccept that applies the SOCK_CLOEXEC and SOCK_NONBLOCK bits of flags to the new socket }
+function  fpaccept4     (s:cint; addrx : psockaddr; addrlen : psocklen; flags:cint):cint;
+{$endif}
 function  fpconnect     (s:cint; name  : psockaddr; namelen : tsocklen):cint;
 function  fpshutdown    (s:cint; how:cint):cint;
 function  fpgetsockname (s:cint; name  : psockaddr; namelen : psocklen):cint;
@@ -194,6 +201,7 @@ function StrToHostAddr(IP : AnsiString) : in_addr ;
 function StrToNetAddr (IP : AnsiString) : in_addr;
 
 function TryStrToHostAddr(IP : AnsiString; out ip4: in_addr) : Boolean ;
+function TryStrToNetAddr(IP : AnsiString; out ip4: in_addr) : Boolean ;
 
 { these for are for netdb legacy compat}
 Function HostToNet     (Host : in_addr) : in_addr; deprecated;
@@ -204,6 +212,7 @@ Function ShortHostToNet(Host : Word) : Word; deprecated;
 Function ShortNetToHost(Net  : Word) : Word; deprecated;
 
 function NetAddrIsPrivate(const IP: in_addr): Boolean;
+function NetAddrIsPrivate6(const IP: in6_addr): Boolean;
 
 
 // ipv6

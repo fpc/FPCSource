@@ -75,6 +75,7 @@ const
   nParserSyntaxError = 2022;
   nParserTypeSyntaxError = 2023;
   nParserArrayTypeSyntaxError = 2024;
+  nParserParamsOrResultTypesNoLocalTypeDefs = 2025;
   nParserExpectedIdentifier = 2026;
   nParserNotAProcToken = 2026;
   nRangeExpressionExpected = 2027;
@@ -110,6 +111,7 @@ const
   nFileSystemsNotSupported = 2057;
   nInvalidMessageType = 2058;
   nErrCompilationAborted = 2059; // FPC = 1018;
+  nErrInvalidParamsForDirectiveX = 2060;
 
 // resourcestring patterns of messages
 resourcestring
@@ -137,6 +139,7 @@ resourcestring
   SParserSyntaxError = 'Syntax error';
   SParserTypeSyntaxError = 'Syntax error in type';
   SParserArrayTypeSyntaxError = 'Syntax error in array type';
+  SParserParamsOrResultTypesNoLocalTypeDefs = 'Parameters or result types cannot contain local type definitions. Use a separate type definition in a type block.';
   SParserExpectedIdentifier = 'Identifier expected';
   SParserNotAProcToken = 'Not a procedure or function token';
   SRangeExpressionExpected = 'Range expression expected';
@@ -172,6 +175,7 @@ resourcestring
   SErrFileSystemNotSupported = 'No support for filesystems enabled';
   SErrInvalidMessageType = 'Invalid message type: string or integer expression expected';
   SErrCompilationAborted = 'Compilation aborted';
+  SErrInvalidParamsForDirectiveX = 'Invalid parameters for compiler directive %s';
 
 type
   TPasScopeType = (
@@ -221,10 +225,11 @@ type
     function CreateElement(AClass: TPTreeElement; const AName: String;
       AParent: TPasElement; const ASourceFilename: String;
       ASourceLinenumber: Integer): TPasElement;overload;
+    // Create an element of class AClass, owned by this container
     function CreateElement(AClass: TPTreeElement; const AName: String;
       AParent: TPasElement; AVisibility: TPasMemberVisibility;
       const ASourceFilename: String; ASourceLinenumber: Integer): TPasElement;overload;
-      virtual; abstract;
+      virtual;
     function CreateElement(AClass: TPTreeElement; const AName: String;
       AParent: TPasElement; AVisibility: TPasMemberVisibility;
       const ASrcPos: TPasSourcePos; TypeParams: TFPList = nil): TPasElement; overload;
@@ -343,10 +348,12 @@ type
   private
     FCurModule: TPasModule;
     FCurTokenEscaped: Boolean;
+    FEndExprTokenExtra: set of TToken;
     FFailOnModuleErors: Boolean;
     FFileResolver: TBaseFileResolver;
     FIdentifierPos: TPasSourcePos;
     FImplicitUses: TStrings;
+    FLastDotWasSpecialize: Boolean; // set by ReadDottedIdentifier if a `.specialize` was consumed
     FLastMsg: string;
     FLastMsgArgs: TMessageArgs;
     FLastMsgNumber: integer;
@@ -388,6 +395,8 @@ type
     procedure SetOptions(AValue: TPOptions);
     procedure OnScannerModeChanged(Sender: TObject; NewMode: TModeSwitch;
       Before: boolean; var Handled: boolean);
+    procedure OnScannerDirectiveRTTI(Sender: TObject; Directive, Param: TPasScannerString;
+      var Handled: boolean);
   protected
     function AllowFinal(aType: TPasType): Boolean;
     function CheckCurtokenIsFinal(aType: TPasType): boolean;
@@ -400,8 +409,9 @@ type
     procedure ParseAsmBlock(AsmBlock: TPasImplAsmStatement); virtual;
     procedure ParseRecordMembers(ARec: TPasRecordType; AEndToken: TToken; AllowMethods : Boolean);
     procedure ParseRecordVariantParts(ARec: TPasRecordType; AEndToken: TToken);
+    procedure ParseRecordContains(ARec: TPasRecordType; AVisibility: TPasMemberVisibility; ClosingBrace: Boolean);
     function GetProcedureClass(ProcType : TProcType): TPTreeElement;
-    procedure ParseClassFields(AType: TPasClassType; const AVisibility: TPasMemberVisibility; IsClassField : Boolean);
+    procedure ParseClassFields(AType: TPasClassType; const AVisibility: TPasMemberVisibility; IsClassField : Boolean; IsThreadVar : Boolean = False);
     procedure ParseClassMembers(AType: TPasClassType);
     procedure ProcessMethod(AType: TPasClassType; IsClass : Boolean; AVisibility : TPasMemberVisibility; MustBeGeneric: boolean);
     procedure ReadGenericArguments(List: TFPList; Parent: TPasElement);
@@ -412,7 +422,7 @@ type
     function CheckProcedureArgs(Parent: TPasElement;
       Args: TFPList; // list of TPasArgument
       ProcType: TProcType): boolean;
-    function CheckVisibility(S: String; var AVisibility: TPasMemberVisibility; IsObjCProtocol : Boolean = False): Boolean;
+    function CheckVisibility(var AVisibility: TPasMemberVisibility; IsObjCProtocol : Boolean = False): Boolean;
     function OpLevel(t: TToken): Integer;
     Function TokenToExprOp (AToken : TToken) : TExprOpCode;
     function CreateElement(AClass: TPTreeElement; const AName: String; AParent: TPasElement): TPasElement;overload;
@@ -479,8 +489,9 @@ type
     // Set this to false to NOT raise an error when errors were ignored during parsing.
     Property FailOnModuleErors : Boolean Read FFailOnModuleErors Write FFailOnModuleErors;
   public
+    RTTIVisibility: TPasMembersType.TRTTIVisibility;
     constructor Create(AScanner: TPascalScanner; AFileResolver: TBaseFileResolver;  AEngine: TPasTreeContainer);
-    Destructor Destroy; override;
+    destructor Destroy; override;
     procedure SetLastMsg(MsgType: TMessageType; MsgNumber: integer; Const Fmt : String; Args : Array of const);
     // General parsing routines
     function CurTokenName: String;
@@ -489,7 +500,7 @@ type
     function CurTokenPos: TPasSourcePos;
     function CurSourcePos: TPasSourcePos;
     function HasToken: boolean;
-    Function SavedComments : String;
+    function SavedComments : String;
     procedure NextToken; // read next non whitespace, non space
     procedure ChangeToken(tk: TToken);
     procedure UngetToken;
@@ -499,8 +510,10 @@ type
     procedure ExpectTokens(tk:  TTokens);
     function GetPrevToken: TToken;
     function ExpectIdentifier(CountAsIdentifier : TTokens = []): String;
-    Procedure SaveIdentifierPosition;
-    Function CurTokenIsIdentifier(Const S : String) : Boolean;
+    procedure SaveIdentifierPosition;
+    function CurTokenIsIdentifier(Const S : String) : Boolean;
+    function NextTokenIsToKeyword : Boolean;
+    function CurTokenIsTypeOf : Boolean;
     // Expression parsing
     function isEndOfExp(AllowEqual : Boolean = False; CheckHints : Boolean = True): Boolean;
     function ExprToText(Expr: TPasExpr): String;
@@ -521,6 +534,7 @@ type
     function ParseTypeReference(Parent: TPasElement; NeedExpr: boolean; out Expr: TPasExpr): TPasType;
     function ParseSpecializeType(Parent: TPasElement; Const NamePos: TPasSourcePos; const TypeName, GenName: string; var GenNameExpr: TPasExpr): TPasSpecializeType;
     function ParsePointerType(Parent: TPasElement; Const NamePos: TPasSourcePos; Const TypeName: String): TPasPointerType;
+    function ParseTypeOfType(Parent: TPasElement; Const NamePos: TPasSourcePos; Const TypeName: String): TPasTypeOfType;
     Function ParseArrayType(Parent : TPasElement; Const NamePos: TPasSourcePos; Const TypeName : String; PackMode : TPackMode) : TPasArrayType;
     Function ParseFileType(Parent : TPasElement; Const NamePos: TPasSourcePos; Const TypeName  : String) : TPasFileType;
     Function ParseRecordDecl(Parent: TPasElement; Const NamePos: TPasSourcePos; Const TypeName : string; const Packmode : TPackMode = pmNone) : TPasRecordType;
@@ -558,8 +572,7 @@ type
     procedure ParseStatement(Parent: TPasImplBlock; out NewImplElement: TPasImplElement);
     procedure ParseAdhocExpression(out NewExprElement: TPasExpr);
     procedure ParseLabels(AParent: TPasElement);
-    procedure ParseProcBeginBlock(Parent: TProcedureBody);
-    procedure ParseProcAsmBlock(Parent: TProcedureBody);
+    function ParseRTTIDirective(const Param: TPasScannerString; out Vis: TPasMembersType.TRTTIVisibility): boolean;
     // Function/Procedure declaration
     function ParseProcedureOrFunctionDecl(Parent: TPasElement;
       ProcType: TProcType; MustBeGeneric: boolean;
@@ -571,6 +584,8 @@ type
       Element: TPasProcedureType; ProcType: TProcType; OfObjectPossible: Boolean);
     procedure ParseProcedureBody(Parent: TPasElement);
     function ParseMethodResolution(Parent: TPasElement): TPasMethodResolution;
+    procedure ParseProcBeginBlock(Parent: TProcedureBody);
+    procedure ParseProcAsmBlock(Parent: TProcedureBody);
     // Properties for external access
     property FileResolver: TBaseFileResolver read FFileResolver;
     property Scanner: TPascalScanner read FScanner;
@@ -640,6 +655,11 @@ uses strutils;
 
 const
   WhitespaceTokensToIgnore = [tkWhitespace, tkComment, tkLineEnding, tkTab];
+
+  // What may name a parameter. `absolute` and `inline` are DIRECTIVES in fpc,
+  // not reserved words, and it accepts both here - libpipewire's libspa declares
+  // `absolute: T_Bool` and fcl-css `Inline: boolean`.
+  ParamNameTokens = [tkIdentifier, tkabsolute, tkinline];
 
 type
   TDeclType = (declNone, declConst, declResourcestring, declType,
@@ -747,13 +767,21 @@ Var
   CCNames : Array[TCallingConvention] of String
          = ('','register','pascal','cdecl','stdcall','oldfpccall','safecall','syscall',
            'mwpascal', 'hardfloat','sysv_abi_default','sysv_abi_cdecl',
-           'ms_abi_default','ms_abi_cdecl','vectorcall');
+           'ms_abi_default','ms_abi_cdecl','vectorcall','winapi');
 Var
   C : TCallingConvention;
 
 begin
   S:=Lowercase(s);
   Result:=False;
+  // cppdecl (C++ calling convention) is not a distinct value in the
+  // TCallingConvention enum; it is an alias of cdecl at the AST level (name
+  // mangling is applied separately via external/alias directives).
+  if s='cppdecl' then
+    begin
+    CC:=ccCDecl;
+    Exit(True);
+    end;
   for C:=Low(TCallingConvention) to High(TCallingConvention) do
     begin
     Result:=(CCNames[c]<>'') and (s=CCnames[c]);
@@ -1019,6 +1047,17 @@ end;
 
 function TPasTreeContainer.CreateElement(AClass: TPTreeElement;
   const AName: String; AParent: TPasElement; AVisibility: TPasMemberVisibility;
+  const ASourceFilename: String; ASourceLinenumber: Integer): TPasElement;
+begin
+  Result := AClass.Create(AName, AParent);
+  AddOwnedElement(Result);
+  Result.Visibility := AVisibility;
+  Result.SourceFilename := ASourceFilename;
+  Result.SourceLinenumber := ASourceLinenumber;
+end;
+
+function TPasTreeContainer.CreateElement(AClass: TPTreeElement;
+  const AName: String; AParent: TPasElement; AVisibility: TPasMemberVisibility;
   const ASrcPos: TPasSourcePos; TypeParams: TFPList): TPasElement;
 begin
   Result := CreateElement(AClass, AName, AParent, AVisibility, ASrcPos.FileName,
@@ -1100,15 +1139,32 @@ begin
 end;
 
 function TPasTreeContainer.NeedArrayValues(El: TPasElement): boolean;
+var
+  V: TPasVariable;
+  T: TPasType;
+  i: Integer;
 begin
   Result:=false;
-  if El=nil then ;  // avoid compiler warning
+  if El=nil then exit;
+  if (El.ClassType=TPasConst) or (El.ClassType=TPasVariable) then
+    begin
+    V:=TPasVariable(El);
+    T:=V.VarType;
+    // follow alias chains, at most 32 deep
+    i:=0;
+    while (T is TPasAliasType) and (i<32) do
+      begin
+      T:=TPasAliasType(T).DestType;
+      Inc(i);
+      end;
+    Result:=(T<>nil) and (T.ClassType=TPasArrayType);
+    end;
 end;
 
 function TPasTreeContainer.GetDefaultClassVisibility(AClass: TPasClassType
   ): TPasMemberVisibility;
 begin
-  Result:=visDefault; 
+  Result:=visDefault;
   if AClass=nil then ;  // avoid compiler warning
 end;
 
@@ -1243,6 +1299,7 @@ begin
   FScanner := AScanner;
   if FScanner.OnModeChanged=nil then
     FScanner.OnModeChanged:=@OnScannerModeChanged;
+  FScanner.RegisterDirectiveHandler('rtti',@OnScannerDirectiveRTTI);
   FFileResolver := AFileResolver;
   FTokenRingCur:=High(FTokenRing);
   FEngine := AEngine;
@@ -1256,7 +1313,7 @@ begin
   FMaxErrorCount:=1;
   FFailOnModuleErors:=True;
   FImplicitUses := TStringList.Create;
-  FImplicitUses.Add('System'); // system always implicitely first.
+  FImplicitUses.Add('System'); // system always implicitly first.
 end;
 
 destructor TPasParser.Destroy;
@@ -1541,12 +1598,35 @@ begin
   Result:=(Curtoken=tkIdentifier) and (CompareText(S,CurtokenText)=0);
 end;
 
+function TPasParser.NextTokenIsToKeyword: Boolean;
+// One-token lookahead: is the token after the current one 'to'? Used to decide
+// whether "reference" starts a "reference to procedure/function" type (a
+// context-sensitive keyword) or is an ordinary identifier (e.g. a user type
+// named "reference" used without the functionreferences modeswitch). The
+// current token is restored via UngetToken.
+begin
+  NextToken;
+  Result:=(CurToken=tkto);
+  UngetToken;
+end;
+
+function TPasParser.CurTokenIsTypeOf: Boolean;
+// true if the current token is the "type" of a "type of" operator
+begin
+  Result:=false;
+  if CurToken<>tkType then exit;
+  if not (msTypeInquiry in CurrentModeswitches) then exit;
+  NextToken;
+  Result:=(CurToken=tkOf);
+  UngetToken;
+end;
+
 function TPasParser.TryErrorRecovery(const aContext: TRecoveryContext): boolean;
 
 var
   StopAt : TTokens;
   Obj : TObject;
-  
+
 begin
   Inc(FErrorCount);
   Result:=FErrorCount<FMaxErrorCount;
@@ -1629,6 +1709,9 @@ begin
         Allowed:=IntfAllowed;
         if TPasClassType(Parent).IsExternal then
           Include(Allowed,pmExternal);
+        // real-FPC accepts and ignores these on an interface method
+        if po_IntfMethodModifiers in Options then
+          Allowed:=Allowed+[pmVirtual,pmDynamic,pmAbstract,pmOverride,pmReintroduce];
         if not (PM in Allowed) then
           exit(false);
         end;
@@ -1706,6 +1789,10 @@ begin
     Found:=IsCurTokenHint(h);
     If Found then
       begin
+      // The same hint modifier may not be specified twice (thintdir2a).
+      if h in Result then
+        ParseExc(nParserExpectTokenError,
+          'Hint modifier "%s" specified more than once', [CurTokenString]);
       Include(Result,h);
       if (h=hDeprecated) then
         begin
@@ -1736,7 +1823,12 @@ function TPasParser.CheckPackMode: TPackMode;
 begin
   NextToken;
   Case CurToken of
-    tkPacked    : Result:=pmPacked;
+    tkPacked    :
+      // Under {$bitpacking on}, `packed` means bit-packed (sub-byte fields).
+      if bsBitPacking in Scanner.CurrentBoolSwitches then
+        Result:=pmBitPacked
+      else
+        Result:=pmPacked;
     tkbitpacked : Result:=pmBitPacked;
   else
     result:=pmNone;
@@ -1773,6 +1865,13 @@ begin
   if Result Then
     AName:=SimpleTypeCaseNames[I];
 end;
+
+var
+  { Uniquifies the synthetic name of an anonymous inline string[N] type, so two
+    string[N] declarations of the same N in one scope do not collide on
+    'string$_N' (classes/parser.inc: a const string[3] and a var string[3] in
+    the same routine). The name is anonymous, so any unique value works. }
+  AnonStringTypeCounter: Integer = 0;
 
 function TPasParser.ParseStringType(Parent: TPasElement;
   const NamePos: TPasSourcePos; const TypeName: String): TPasAliasType;
@@ -1813,7 +1912,20 @@ begin
     end
   else
     UngetToken;
-  Result.DestType:=TPasStringType(CreateElement(TPasStringType,'string',Result));
+  // Use unique names so AddType won't collide on bare 'string':
+  //   string[N]      -> 'string$_N'    (length-qualified)
+  //   string(CP)     -> 'string$CP'    (codepage-qualified, existing convention)
+  //   plain string   -> 'string'
+  if LengthAsText <> '' then
+    begin
+    Inc(AnonStringTypeCounter);
+    Result.DestType:=TPasStringType(CreateElement(TPasStringType,
+      'string$_'+LengthAsText+'$'+IntToStr(AnonStringTypeCounter),Result));
+    end
+  else if CodePageAsText <> '' then
+    Result.DestType:=TPasStringType(CreateElement(TPasStringType,'string$'+CodePageAsText,Result))
+  else
+    Result.DestType:=TPasStringType(CreateElement(TPasStringType,'string',Result));
   TPasStringType(Result.DestType).LengthExpr:=LengthAsText;
   TPasStringType(Result.DestType).CodePageExpr:=CodePageAsText;
 end;
@@ -1828,15 +1940,18 @@ Type
 Var
   Ref: TPasType;
   K : TSimpleTypeKind;
-  Name : String;
+  lName,Name : String;
   Expr: TPasExpr;
   MustBeSpecialize: Boolean;
+  LeadingSpecialize: Boolean;
 
 begin
   Result:=nil;
+  LeadingSpecialize:=false;
   if CurToken=tkspecialize then
     begin
     MustBeSpecialize:=true;
+    LeadingSpecialize:=true;
     ExpectIdentifier;
     end
   else
@@ -1845,17 +1960,36 @@ begin
   Expr:=nil;
   Ref:=nil;
   if IsFull then
-    Name:=ReadDottedIdentifier(Parent,Expr,true)
+    begin
+    Name:=ReadDottedIdentifier(Parent,Expr,true);
+    if FLastDotWasSpecialize then
+      MustBeSpecialize:=true;
+    end
   else
     begin
     NextToken;
     while CurToken=tkDot do
       begin
-      ExpectIdentifier;
+      NextToken;
+      if CurToken=tkspecialize then
+        begin
+        MustBeSpecialize:=true;
+        ExpectIdentifier;
+        end
+      else if CurToken<>tkIdentifier then
+        ParseExcTokenError(TokenInfos[tkIdentifier]);
       Name := Name+'.'+CurTokenString;
       NextToken;
       end;
     end;
+  lName:=LowerCase(Name);
+
+  // A leading `specialize` must be followed by a simple (non-dotted) generic name:
+  // `specialize Unit.Gen<...>` is illegal, the qualifier has to carry the keyword
+  // as `Unit.specialize Gen<...>` (tgeneric100/101 reject; tgeneric99 accepts the
+  // `.specialize` form, which sets FLastDotWasSpecialize instead).
+  if LeadingSpecialize and (Pos('.',Name)>0) then
+    ParseExcSyntaxError;
 
   if MustBeSpecialize and (CurToken<>tkLessThan) then
     ParseExcTokenError('<');
@@ -1866,12 +2000,16 @@ begin
     K:=stkAlias;
     UnGetToken;
     end
+  else if (CurToken=tkSquaredBraceOpen) and (lName='string') then
+    begin
+    // String[N] shortstring — valid in any context (type decl, var, field,
+    // array element type), not only a full `Type A = String[12]` declaration.
+    K:=stkString;
+    UnGetToken;
+    end
   else if IsFull and (CurToken=tkSquaredBraceOpen) then
     begin
-    if LowerCase(Name)='string' then // Type A = String[12]; shortstring
-      K:=stkString
-    else
-      ParseExcSyntaxError;
+    ParseExcSyntaxError;
     UnGetToken;
     end
   else if (CurToken = tkLessThan)
@@ -1880,12 +2018,12 @@ begin
     Result:=ParseSpecializeType(Parent,NamePos,TypeName,Name,Expr);
     exit;
     end
-  else if (CurToken in [tkBraceOpen,tkDotDot])  then // A: B..C or A: string(CP);
+  else if (CurToken in [tkBraceOpen,tkDotDot,tkPlus,tkMinus,tkMul,tkdiv,tkmod])  then // A: B..C, A: B+1..C or A: string(CP);
     begin
-    if not (LowerCase(Name)='string') then
-      K:=stkRange
+    if (lName='string') or (lName='ansistring') then
+      K:=stkString
     else
-      K:=stkString;
+      K:=stkRange;
     UnGetToken;
     end
   else
@@ -2039,12 +2177,31 @@ function TPasParser.ParsePointerType(Parent: TPasElement;
 
 var
   Name: String;
+  SavedBoolSwitches: TBoolSwitches;
+  WasSpecialize: Boolean;
+  Expr: TPasExpr;
 begin
   Result := TPasPointerType(CreateElement(TPasPointerType, TypeName, Parent, NamePos));
 
-  // only allowed: ^dottedidentifer
+  // only allowed: ^dottedidentifer or ^specialize Type<Params>
   // forbidden: ^^identifier, ^array of word, ^A<B>
-  ExpectTokens([tkIdentifier,tkFile]);
+  // Check `specialize` separately so the ExpectTokens error message for the plain
+  // pointer case is unchanged (TestPointer_AnonymousSetFail).
+  NextToken;
+  if CurTokenIsTypeOf then
+    begin
+    // ^type of Operand
+    Result.DestType:=ParseTypeOfType(Result,CurSourcePos,'');
+    Engine.FinishScope(stTypeDef,Result);
+    exit;
+    end;
+  // ^specialize Type<Params> is a pas2llvm/real-FPC extension, gated on
+  // po_AllowPointerToSpecialize so upstream keeps rejecting it (default off).
+  WasSpecialize:=(CurToken=tkspecialize) and (po_AllowPointerToSpecialize in Options);
+  if WasSpecialize then
+    ExpectIdentifier
+  else
+    CheckTokens([tkIdentifier,tkFile]);
   Name:=CurTokenString;
   repeat
     NextToken;
@@ -2058,12 +2215,27 @@ begin
   until false;
   if CurToken=tkLessThan then
     begin
+    // ^specialize Generic<Args> (objfpc/fpc mode) or the bare Delphi-style
+    // ^Generic<Args> — both are pas2llvm/real-FPC extensions gated on
+    // po_AllowPointerToSpecialize. Upstream (option off) keeps rejecting them
+    // (TestGen_PointerDirectSpecializeFail).
+    if WasSpecialize or (po_AllowPointerToSpecialize in Options) then
+      begin
+      Expr:=nil;
+      Result.DestType:=ParseSpecializeType(Result,NamePos,'',Name,Expr);
+      Engine.FinishScope(stTypeDef,Result);
+      exit;
+      end;
     Repeat
       NextToken; // We should do something with this.
     Until CurToken=tkGreaterThan;
     end
   else
     begin
+    // Save BoolSwitches before the far/near look-ahead: the look-ahead may cause
+    // the scanner to process e.g. {$POINTERMATH OFF} and corrupt the state before
+    // FinishScope is called.
+    SavedBoolSwitches := Scanner.CurrentBoolSwitches;
     if Curtoken=tkSemicolon then
       begin
       NextToken;
@@ -2076,8 +2248,24 @@ begin
         UnGetToken;
       end;
     UngetToken;
+    Scanner.CurrentBoolSwitches := SavedBoolSwitches;
     end;
   Result.DestType:=ResolveTypeReference(Name,Result);
+  Engine.FinishScope(stTypeDef,Result);
+end;
+
+// On entry, we're on the TYPE token of "type of"
+function TPasParser.ParseTypeOfType(Parent: TPasElement;
+  const NamePos: TPasSourcePos; const TypeName: String): TPasTypeOfType;
+begin
+  Result := TPasTypeOfType(CreateElement(TPasTypeOfType, TypeName, Parent, NamePos));
+  ExpectToken(tkOf);
+  NextToken;
+  Result.Expr:=ParseExprOperand(Result);
+  if Result.Expr=nil then
+    ParseExcSyntaxError;
+  // CurToken is behind the operand, a type ends at its last token
+  UngetToken;
   Engine.FinishScope(stTypeDef,Result);
 end;
 
@@ -2150,7 +2338,7 @@ Const
   NoHintTokens = [tkProcedure,tkFunction];
   InterfaceKindTypes : Array[Boolean] of TPasObjKind = (okInterface,okObjcProtocol);
   ClassKindTypes : Array[TLocalClassType] of TPasObjKind = (okClass,okObjCClass,okObjcCategory,okClassHelper);
-
+  FuncArgResultTypeTokens = [tkIdentifier,tkarray,tkSpecialize,tkfile];
 
 var
   PM: TPackMode;
@@ -2161,6 +2349,14 @@ begin
   Result := nil;
   // NextToken and check pack mode
   Pm:=CheckPackMode;
+  if CurTokenIsTypeOf then
+    begin
+    // "type of" is allowed everywhere a type is expected
+    Result:=ParseTypeOfType(Parent,NamePos,TypeName);
+    if DeclParseType=dptFull then
+      CheckHint(Result,True);
+    exit;
+    end;
   if DeclParseType=dptFull then
     CH:=Not (CurToken in NoHintTokens)
   else
@@ -2169,6 +2365,10 @@ begin
     if (CurToken in FullTypeTokens) then
       ParseExc(nParserTypeNotAllowedHere,SParserTypeNotAllowedHere,[CurtokenText]);
     end;
+
+  if (not (CurToken in FuncArgResultTypeTokens))
+     and ((Parent is TPasArgument) or (Parent is TPasResultElement)) then
+    ParseExc(nParserParamsOrResultTypesNoLocalTypeDefs,SParserParamsOrResultTypesNoLocalTypeDefs);
 
   case CurToken of
     // types only allowed when full
@@ -2198,7 +2398,15 @@ begin
            ParseExc(nParserTypeNotAllowedHere,SParserTypeNotAllowedHere,[CurtokenText]);
          //  Parser.CurrentModeswitches:=Parser.CurrentModeswitches+[msClass];
 
-        if CurTokenIsIdentifier('Helper') then
+        // "class helper" is only valid when the Delphi class model is enabled
+        // (msClass — present in objfpc/delphi, absent in fpc/tp modes). Under
+        // po_StrictClassHelperMode (a native/FPC target), treat "Helper" as an
+        // ordinary identifier without msClass so ParseClassDecl errors on it,
+        // matching real FPC (thlp42). Upstream (option off) keeps the lenient
+        // behavior its test-suite relies on.
+        if CurTokenIsIdentifier('Helper')
+            and (not (po_StrictClassHelperMode in Options)
+                 or (msClass in Scanner.CurrentModeSwitches)) then
           begin
           // class helper: atype end;
           // class helper for atype end;
@@ -2237,7 +2445,8 @@ begin
       begin
       // Bug 31709: PReference = ^Reference;
       // Checked in Delphi: ^Reference to procedure; is not allowed !!
-      if CurTokenIsIdentifier('reference') and Not (Parent is TPasPointerType) then
+      if (not CurTokenEscaped) and CurTokenIsIdentifier('reference') and Not (Parent is TPasPointerType)
+          and ((msFunctionReferences in CurrentModeswitches) or NextTokenIsToKeyword) then
         begin
         CH:=False;
         Result:=ParseReferencetoProcedureType(Parent,NamePos,TypeName)
@@ -2270,8 +2479,9 @@ begin
       else
         Result:=ParseRecordDecl(Parent,NamePos,TypeName,PM);
       end;
-    tkNumber,tkMinus,tkChar:
+    tkNumber,tkMinus,tkChar,tkfalse,tktrue:
       begin
+      // tkfalse/tktrue: a boolean-literal subrange, e.g. `c: false..true`
       UngetToken;
       Result:=ParseRangeType(Parent,NamePos,TypeName,declParseType=dptFull);
       end;
@@ -2356,7 +2566,9 @@ const
     tkdo, tkdownto, tkelse, tkend, tkof, tkthen, tkto, tkotherwise
   ];
 begin
-  if (CurToken in EndExprToken) or (CheckHints and IsCurTokenHint) then
+  if (CurToken in EndExprToken)
+      or (CurToken in FEndExprTokenExtra)
+      or (CheckHints and IsCurTokenHint) then
     exit(true);
   if AllowEqual and (CurToken=tkEqual) then
     exit(true);
@@ -2380,7 +2592,12 @@ begin
   else if C=TInheritedExpr then
     Result:='inherited'
   else if C=TUnaryExpr then
-    Result:=OpcodeStrings[TUnaryExpr(Expr).OpCode]+ExprToText(TUnaryExpr(Expr).Operand)
+    begin
+    Result:=OpcodeStrings[TUnaryExpr(Expr).OpCode];
+    if TUnaryExpr(Expr).OpCode=eopTypeOf then
+      Result:=Result+' ';
+    Result:=Result+ExprToText(TUnaryExpr(Expr).Operand);
+    end
   else if C=TBinaryExpr then
     begin
     Result:=ExprToText(TBinaryExpr(Expr).Left);
@@ -2401,6 +2618,12 @@ begin
       else ParseExc(nErrUnknownOperatorType,SErrUnknownOperatorType,[ExprKindNames[TParamsExpr(Expr).Kind]]);
     end;
     end
+  else if C=TIfExpr then
+    Result:='if '+ExprToText(TIfExpr(Expr).ConditionExpr)
+      +' then '+ExprToText(TIfExpr(Expr).ThenExpr)
+      +' else '+ExprToText(TIfExpr(Expr).ElseExpr)
+  else if (C=TCaseExpr) or (C=TTryExceptExpr) then
+    Result:=Expr.GetDeclaration(true)
   else
     ParseExc(nErrUnknownOperatorType,SErrUnknownOperatorType,['TPasParser.ExprToText: '+Expr.ClassName]);
 end;
@@ -2454,7 +2677,8 @@ function TPasParser.ParseParams(AParent: TPasElement; ParamsKind: TPasExprKind;
   AllowFormatting: Boolean = False): TParamsExpr;
 var
   Params  : TParamsExpr;
-  Expr    : TPasExpr;
+  ValueExpr, Expr    : TPasExpr;
+  NamedArg : TNamedArgExpr;
   PClose  : TToken;
 
 begin
@@ -2471,7 +2695,6 @@ begin
       ParseExc(nParserExpectTokenError,SParserExpectTokenError,['(']);
     PClose:=tkBraceClose;
     end;
-
   Params:=TParamsExpr(CreateElement(TParamsExpr,'',AParent,CurTokenPos));
   Params.Kind:=ParamsKind;
   NextToken;
@@ -2482,7 +2705,23 @@ begin
       if not Assigned(Expr) then
         ParseExcSyntaxError;
       Params.AddParam(Expr);
-      if (CurToken=tkColon) then
+      // ActiveX calls: Arg.DoIt(X:=13);
+      if (CurToken=tkAssign) then
+        begin
+        // Named parameter: Identifier := Value
+        if (not (Expr is TPrimitiveExpr)) or (Expr.Kind<>pekIdent) then
+          ParseExcSyntaxError;
+        NextToken;
+        ValueExpr:=DoParseExpression(Params);
+        NamedArg:=TNamedArgExpr(CreateElement(TNamedArgExpr,'',Params,CurTokenPos));
+        NamedArg.Kind:=pekNamedArg;
+        NamedArg.OpCode:=eopNone;
+        NamedArg.NameExpr:=TPrimitiveExpr(Expr);
+        NamedArg.ValueExpr:=ValueExpr;
+        // Replace the last param (the bare identifier) with the named arg
+        Params.Params[Length(Params.Params)-1]:=NamedArg;
+        end
+      else if (CurToken=tkColon) then
         if Not AllowFormatting then
           ParseExc(nParserExpectTokenError,SParserExpectTokenError,[','])
         else
@@ -2600,7 +2839,15 @@ type
     CheckToken(tkLessThan);
     try
       Next;
-      if not (CurToken in [tkIdentifier,tkself]) then exit;
+      // The first specialize argument may be a type identifier OR a const-generic
+      // value: a (optionally signed) number, string/char literal, true/false/nil.
+      if CurToken in [tkMinus,tkPlus] then
+        begin
+        if not Next then exit;
+        if not (CurToken in [tkNumber,tkIdentifier,tkself]) then exit;
+        end
+      else if not (CurToken in [tkIdentifier,tkself,tkNumber,tkString,tkChar,tktrue,tkfalse,tknil]) then
+        exit;
       while Next do
         case CurToken of
         tkDot:
@@ -2611,7 +2858,14 @@ type
         tkComma:
           begin
           if not Next then exit;
-          if not (CurToken in [tkIdentifier,tkself]) then exit;
+          // like the first argument, a comma-separated arg may be a const value
+          if CurToken in [tkMinus,tkPlus] then
+            begin
+            if not Next then exit;
+            if not (CurToken in [tkNumber,tkIdentifier,tkself]) then exit;
+            end
+          else if not (CurToken in [tkIdentifier,tkself,tkNumber,tkString,tkChar,tktrue,tkfalse,tknil]) then
+            exit;
           end;
         tkLessThan:
           begin
@@ -2623,6 +2877,20 @@ type
           begin
           // e.g. A<B>
           exit(true);
+          end;
+        tkshr:
+          begin
+          // e.g. A<B>> — the merged ">>" (scanned as tkshr) closes this
+          // specialization together with an enclosing one; without this a
+          // nested type argument like TList<TList<Integer>> is mis-parsed as
+          // the comparison "TList < Integer" (tgeneric130). The "shr" KEYWORD
+          // is ALSO tkshr but a genuine operator (a < b shr c stays a
+          // comparison); the ">>" symbol has an empty CurTokenString, the
+          // keyword's is "shr", so exclude the keyword.
+          if not SameText(CurTokenString,'shr') then
+            exit(true)
+          else
+            exit;
           end;
         else
           exit;
@@ -2643,7 +2911,15 @@ var
   SrcPos, ScrPos: TPasSourcePos;
   ProcType: TProcType;
   ProcExpr: TProcedureExpr;
+  IfExpr: TIfExpr;
+  CaseExpr: TCaseExpr;
+  CaseBranch: TCaseExprBranch;
+  TryExpr: TTryExceptExpr;
+  TryOn: TTryExceptExprOn;
+  OnTypeEl: TPasType;
+  OnSrcPos: TPasSourcePos;
   AllowKWAsSubIdent : Boolean;
+  OldEndExpr: set of TToken;
 
 begin
   Result:=nil;
@@ -2654,7 +2930,10 @@ begin
     tkString: Last:=CreatePrimitiveExpr(AParent,pekString,CurTokenString);
     tkStringMultiLine: Last:=CreatePrimitiveExpr(AParent,pekStringMultiLine,CurTokenString);
     tkNumber: Last:=CreatePrimitiveExpr(AParent,pekNumber,CurTokenString);
-    tkIdentifier:
+    // tkabsolute/tkinline: fpc treats both as DIRECTIVES, so they can name a
+    // parameter and then be READ in the body - fcl-css' ParseCSSSource takes an
+    // `Inline: boolean` and tests `if Inline then`.
+    tkIdentifier, tkabsolute, tkinline:
       begin
       if msDelphi in CurrentModeswitches then
         CanSpecialize:=aCan
@@ -2665,6 +2944,14 @@ begin
         Last:=CreateSelfExpr(AParent)
       else
         Last:=CreatePrimitiveExpr(AParent,pekIdent,aName);
+      end;
+    tkfile:
+      begin
+      // `file` names the untyped file TYPE in an expression - real FPC folds
+      // `SizeOf(file)` (unzip51g). TypedFile is the registered name of that type.
+      CanSpecialize:=aCannot;
+      aName:='TypedFile';
+      Last:=CreatePrimitiveExpr(AParent,pekIdent,aName);
       end;
     tkspecialize:
       begin
@@ -2713,8 +3000,10 @@ begin
       ProcExpr:=TProcedureExpr(CreateElement(TProcedureExpr,'',AParent,visPublic));
       ProcExpr.Proc:=TPasAnonymousProcedure(ParseProcedureOrFunctionDecl(ProcExpr,ProcType,false));
       Engine.FinishScope(stProcedure,ProcExpr.Proc);
-      Result:=ProcExpr;
-      exit; // do not allow postfix operators . ^. [] ()
+      Last:=ProcExpr;
+      // ParseProcBeginBlock already called NextToken after 'end',
+      // so UngetToken to let the NextToken below re-read it for postfix handling
+      UngetToken;
       end;
     tkCaret:
       begin
@@ -2731,13 +3020,170 @@ begin
     tkBraceOpen:
       begin
       NextToken;
-      Last:=DoParseExpression(AParent);
+      // handle specializations like this: TA.X<B>()
+      if CurToken=tkBraceClose then
+        begin
+        Params:=TParamsExpr(CreateElement(TParamsExpr,'',aParent,CurTokenPos));
+        Params.Kind:=pekFuncParams;
+        Last:=Params;
+        end
+      else
+        begin
+        { Inside a parenthesized sub-expression the generic-closing tokens ('>','>>') 
+          that an outer context may have added to FEndExprTokenExtra are not
+          terminators — a '>' here is an ordinary comparison, delimited by the
+          matching ')'. 
+          Clearing them lets e.g. 'TFoo<(1>2)>' parse the inner 1>2 (GitLab #41154); 
+          the set is restored for the closing generic '>'. }
+        OldEndExpr:=FEndExprTokenExtra;
+        FEndExprTokenExtra:=FEndExprTokenExtra-[tkGreaterThan,tkshr];
+        try
+          Last:=DoParseExpression(AParent);
+        finally
+          FEndExprTokenExtra:=OldEndExpr;
+        end;
+        end;
       if not Assigned(Last) then
         ParseExcSyntaxError;
       if (CurToken<>tkBraceClose) then
         begin
         CheckToken(tkBraceClose);
         end;
+      end;
+    tkType:
+      begin
+      // type of Operand
+      if not CurTokenIsTypeOf then
+        ParseExcExpectedIdentifier;
+      SrcPos:=CurTokenPos;
+      NextToken; // of
+      NextToken;
+      // the operand includes its postfix operators, e.g. "type of a.b[1]"
+      Last:=ParseExprOperand(AParent);
+      if Last=nil then
+        ParseExcSyntaxError;
+      // no postfix operators, CurToken is already the token behind the operand
+      exit(CreateUnaryExpr(AParent,Last,eopTypeOf,SrcPos));
+      end;
+    tkif:
+      begin
+      // if-expression: if Cond then A else B
+      if not (msStatementExpressions in CurrentModeswitches) then
+        ParseExcExpectedIdentifier;
+      IfExpr:=TIfExpr(CreateElement(TIfExpr,'',AParent,CurTokenPos));
+      NextToken;
+      IfExpr.ConditionExpr:=DoParseExpression(IfExpr);
+      CheckToken(tkthen);
+      NextToken;
+      IfExpr.ThenExpr:=DoParseExpression(IfExpr);
+      CheckToken(tkelse);
+      NextToken;
+      // lowest precedence: the else-part extends as far as possible
+      IfExpr.ElseExpr:=DoParseExpression(IfExpr);
+      // no postfix operators, CurToken is already the token behind the expression
+      exit(IfExpr);
+      end;
+    tkcase:
+      begin
+      // case-expression: case Expr of Label1, Label2: Value1; ... else ElseValue end
+      if not (msStatementExpressions in CurrentModeswitches) then
+        ParseExcExpectedIdentifier;
+      CaseExpr:=TCaseExpr(CreateElement(TCaseExpr,'',AParent,CurTokenPos));
+      Last:=CaseExpr;
+      NextToken;
+      CaseExpr.CaseExpr:=DoParseExpression(CaseExpr);
+      CheckToken(tkof);
+      NextToken;
+      if CurToken in [tkelse,tkotherwise,tkend] then
+        ParseExc(nParserExpectCase,SParserExpectCase);
+      repeat
+        CaseBranch:=TCaseExprBranch(CreateElement(TCaseExprBranch,'',CaseExpr,CurTokenPos));
+        CaseExpr.Branches.Add(CaseBranch);
+        // read labels
+        repeat
+          CaseBranch.AddLabel(DoParseExpression(CaseBranch));
+          if CurToken=tkComma then
+            NextToken
+          else if CurToken<>tkColon then
+            ParseExcTokenError(TokenInfos[tkColon]);
+        until CurToken=tkColon;
+        NextToken;
+        CaseBranch.Value:=DoParseExpression(CaseBranch);
+        if CurToken=tkSemicolon then
+          NextToken
+        else if not (CurToken in [tkelse,tkotherwise,tkend]) then
+          ParseExcTokenError(TokenInfos[tkSemicolon]);
+      until CurToken in [tkelse,tkotherwise,tkend];
+      if CurToken in [tkelse,tkotherwise] then
+        begin
+        NextToken;
+        CaseExpr.ElseExpr:=DoParseExpression(CaseExpr);
+        if CurToken=tkSemicolon then
+          NextToken;
+        end;
+      CheckToken(tkend);
+      // CurToken is 'end', the NextToken below reads the postfix operators
+      end;
+    tktry:
+      begin
+      // try-except-expression:
+      //   try Expr except Value end
+      //   try Expr except on E: Type do Value1; on Type do Value2; else Value3 end
+      if not (msStatementExpressions in CurrentModeswitches) then
+        ParseExcExpectedIdentifier;
+      TryExpr:=TTryExceptExpr(CreateElement(TTryExceptExpr,'',AParent,CurTokenPos));
+      Last:=TryExpr;
+      NextToken;
+      TryExpr.TryExpr:=DoParseExpression(TryExpr);
+      CheckToken(tkexcept);
+      NextToken;
+      if (CurToken=tkIdentifier) and (CompareText(CurTokenString,'on')=0) then
+        begin
+        repeat
+          if (CurToken<>tkIdentifier) or (CompareText(CurTokenString,'on')<>0) then
+            ParseExcExpectedAorB('else','on');
+          TryOn:=TTryExceptExprOn(CreateElement(TTryExceptExprOn,'',TryExpr,CurTokenPos));
+          TryExpr.OnBranches.Add(TryOn);
+          ExpectIdentifier;
+          OnSrcPos:=CurSourcePos;
+          aName:=CurTokenString;
+          NextToken;
+          if CurToken=tkColon then
+            begin
+            // on E: Type do
+            NextToken;
+            OnTypeEl:=ParseSimpleType(TryOn,OnSrcPos,'');
+            TryOn.TypeEl:=OnTypeEl;
+            TryOn.VarEl:=TPasVariable(CreateElement(TPasVariable,aName,TryOn,OnSrcPos));
+            TryOn.VarEl.VarType:=OnTypeEl;
+            if OnTypeEl.Parent=TryOn then
+              OnTypeEl.Parent:=TryOn.VarEl;
+            end
+          else
+            begin
+            // on Type do
+            UngetToken;
+            TryOn.TypeEl:=ParseSimpleType(TryOn,OnSrcPos,'');
+            end;
+          Engine.FinishScope(stExceptOnExpr,TryOn);
+          ExpectToken(tkdo);
+          NextToken;
+          TryOn.Value:=DoParseExpression(TryOn);
+          Engine.FinishScope(stExceptOnStatement,TryOn);
+          if CurToken=tkSemicolon then
+            NextToken
+          else if not (CurToken in [tkelse,tkend]) then
+            ParseExcTokenError(TokenInfos[tkSemicolon]);
+        until CurToken in [tkelse,tkend];
+        // an else-branch is required
+        CheckToken(tkelse);
+        NextToken;
+        end;
+      TryExpr.ElseExpr:=DoParseExpression(TryExpr);
+      if CurToken=tkSemicolon then
+        NextToken;
+      CheckToken(tkend);
+      // CurToken is 'end', the NextToken below reads the postfix operators
       end
   else
     ParseExcExpectedIdentifier;
@@ -2755,17 +3201,31 @@ begin
       NextToken;
       if CurToken=tkspecialize then
         begin
-        // Obj.specialize ...
-        if CanSpecialize=aMust then
-          CheckToken(tkLessThan);
-        CanSpecialize:=aMust;
+        // Obj.specialize ... - unless nothing follows that could be specialized,
+        // in which case `specialize` is the MEMBER's name (it is a soft keyword,
+        // an ordinary identifier everywhere but a declaration).
         NextToken;
+        if not (CurToken in [tkIdentifier,tktrue,tkfalse,tkself]) then
+          UngetToken
+        else
+          begin
+          UngetToken;
+          if CanSpecialize=aMust then
+            CheckToken(tkLessThan);
+          CanSpecialize:=aMust;
+          NextToken;
+          end;
         end
       else if msDelphi in CurrentModeswitches then
         CanSpecialize:=aCan
       else
         CanSpecialize:=aCannot;
-      if CurToken in [tkIdentifier,tktrue,tkfalse,tkself] then // true and false are sub identifiers as well
+      // The SOFT keywords are ordinary identifiers after a dot, in every mode:
+      // ppcx64 accepts TEnum.Generic / .Specialize / .Absolute in objfpc and
+      // rejects the hard ones (.In, .Type, .Operator, .Xor), which the Delphi
+      // rule below still allows. vcl-compat's TJsonBinaryType has a Generic.
+      if CurToken in [tkIdentifier,tktrue,tkfalse,tkself,
+                      tkgeneric,tkspecialize,tkabsolute] then // true and false are sub identifiers as well
         begin
         aName:=aName+'.'+CurTokenString;
         Expr:=CreatePrimitiveExpr(AParent,pekIdent,CurTokenString);
@@ -2896,6 +3356,7 @@ function TPasParser.DoParseExpression(AParent: TPaselement; InitExpr: TPasExpr;
 type
   TOpStackItem = record
     Token: TToken;
+    Negated: Boolean; // tkis: "is not", tkin: "not in"
     SrcPos: TPasSourcePos;
   end;
 
@@ -2908,6 +3369,7 @@ var
   i         : Integer;
   TempOp    : TToken;
   NotBinary : Boolean;
+  LeafParent: TBinaryExpr;
 
 const
   PrefixSym = [tkPlus, tkMinus, tknot, tkAt, tkAtAt]; // + - not @ @@
@@ -2932,6 +3394,7 @@ const
     if OpStackTop=length(OpStack) then
       SetLength(OpStack,length(OpStack)*2+4);
     OpStack[OpStackTop].Token:=Token;
+    OpStack[OpStackTop].Negated:=false;
     OpStack[OpStackTop].SrcPos:=CurTokenPos;
   end;
 
@@ -2960,7 +3423,9 @@ const
     xleft   : TPasExpr;
     bin     : TBinaryExpr;
     SrcPos: TPasSourcePos;
+    IsNegated: Boolean;
   begin
+    IsNegated:=(OpStackTop>=0) and OpStack[OpStackTop].Negated;
     t:=PopOper(SrcPos);
     xright:=PopExp;
     xleft:=PopExp;
@@ -2969,6 +3434,10 @@ const
       bin:=CreateBinaryExpr(AParent,xleft,xright,eopNone,SrcPos);
       bin.Kind:=pekRange;
       end
+    else if IsNegated and (t=tkis) then
+      bin:=CreateBinaryExpr(AParent,xleft,xright,eopIsNot,SrcPos)
+    else if IsNegated and (t=tkin) then
+      bin:=CreateBinaryExpr(AParent,xleft,xright,eopNotIn,SrcPos)
     else
       bin:=CreateBinaryExpr(AParent,xleft,xright,TokenToExprOp(t),SrcPos);
     ExpStack.Add(bin);
@@ -2976,10 +3445,11 @@ const
 
 Var
   AllowedBinaryOps : Set of TToken;
-  SrcPos: TPasSourcePos;
+  SrcPos, NotSrcPos: TPasSourcePos;
+  IsNotIn: Boolean;
 
 begin
-  AllowedBinaryOps:=BinaryOP;
+  AllowedBinaryOps:=BinaryOP-FEndExprTokenExtra;
   if Not AllowEqual then
     Exclude(AllowedBinaryOps,tkEqual);
   {$ifdef VerbosePasParserWriteln}
@@ -3019,6 +3489,27 @@ begin
                                                  eopSubtract, SrcPos);
             ExpStack.Add(x);
             end
+          else if (TempOp=tkMinus) and (x is TBinaryExpr)
+              and (TBinaryExpr(x).OpCode=eopSubIdent) then
+            begin
+            // -N.member parses as -(N.member) by default, but FPC binds the sign
+            // to the numeric literal first: (-N).member — so the member (e.g. a
+            // type helper) is selected on the SIGNED value (tthlp4: -2.Test is
+            // (-2).Test = ShortInt, not -(2.Test)). Rotate the minus down onto the
+            // leftmost leaf of the member-access chain, but only when that leaf is
+            // a numeric literal — for -a.b (a variable) the sign stays outermost.
+            LeafParent:=TBinaryExpr(x);
+            while (LeafParent.Left is TBinaryExpr)
+                and (TBinaryExpr(LeafParent.Left).OpCode=eopSubIdent) do
+              LeafParent:=TBinaryExpr(LeafParent.Left);
+            if (LeafParent.Left is TPrimitiveExpr)
+                and (TPrimitiveExpr(LeafParent.Left).Kind=pekNumber) then
+              LeafParent.Left:=CreateUnaryExpr(LeafParent, LeafParent.Left,
+                                               eopSubtract, SrcPos)
+            else
+              x:=CreateUnaryExpr(AParent, x, TokenToExprOp(TempOp), SrcPos);
+            ExpStack.Add(x);
+            end
           else
             ExpStack.Add(CreateUnaryExpr(AParent, x, TokenToExprOp(TempOp), SrcPos));
           end;
@@ -3040,6 +3531,17 @@ begin
         ExpStack.Add(InitExpr);
         InitExpr:=nil;
         end;
+      IsNotIn:=false;
+      if (CurToken=tknot) and (tkin in AllowedBinaryOps) then
+        begin
+        // a "not" after an operand can only be the start of "not in"
+        NotSrcPos:=CurTokenPos;
+        NextToken;
+        if CurToken=tkin then
+          IsNotIn:=true
+        else
+          UngetToken;
+        end;
       if (CurToken in AllowedBinaryOPs) then
         begin
         // process operators of higher precedence than next operator
@@ -3050,7 +3552,19 @@ begin
           TempOp:=PeekOper;
         end;
         PushOper(CurToken);
+        if IsNotIn then
+          begin
+          // "not in": same precedence as "in", element starts at the "not"
+          OpStack[OpStackTop].Negated:=true;
+          OpStack[OpStackTop].SrcPos:=NotSrcPos;
+          end;
         NextToken;
+        if (OpStack[OpStackTop].Token=tkis) and (CurToken=tknot) then
+          begin
+          // "is not": the "not" belongs to the "is", not to the right operand
+          OpStack[OpStackTop].Negated:=true;
+          NextToken;
+          end;
         end;
        //Writeln('Bin ',NotBinary ,' or EOE ',isEndOfExp, ' Ex ',Assigned(x),' stack ',ExpStack.Count);
     until NotBinary or isEndOfExp(AllowEqual, NotBinary);
@@ -3122,23 +3636,78 @@ function TPasParser.DoParseConstValueExpression(AParent: TPasElement): TPasExpr;
     Result:=a;
   end;
 
+  // At "(": return true if "identifier :" follows, leaving CurToken at "(".
+  function IsRecordValuesStart: boolean;
+
+  begin
+    NextToken;
+    Result:=CurToken=tkIdentifier;
+    if Result then
+      begin
+      NextToken;
+      Result:=CurToken=tkColon;
+      UngetToken;
+      end;
+    UngetToken;
+  end;
+
 var
   x , v: TPasExpr;
   n : String;
   r : TRecordValues;
+  NeedArray: boolean;
 begin
-  if CurToken <> tkBraceOpen then
+  if CurToken = tkSquaredBraceOpen then
+    begin
+    NeedArray:=Engine.NeedArrayValues(AParent);
+    // Peek at first element to decide parsing strategy
+    NextToken;
+    if NeedArray and (CurToken = tkSquaredBraceClose) then
+      begin
+      // Empty array: []
+      Result:=CreateArrayValues(AParent);
+      NextToken;
+      Exit;
+      end;
+    if (CurToken = tkBraceOpen) and (NeedArray or IsRecordValuesStart) then
+      begin
+      // First element starts with ( - record elements [(field:value), ...]
+      UngetToken;
+      ReadArrayValues(nil);
+      if CurToken <> tkSquaredBraceClose then
+        ParseExc(nParserExpectedCommaRBracket,SParserExpectedCommaRBracket);
+      NextToken;
+      Exit;
+      end;
+    // Not record elements, fall through to expression parser
+    UngetToken;
+    // Parse [...] as expression (set/array literal)
+    Result:=DoParseExpression(AParent);
+    Exit;
+    end
+  else if CurToken <> tkBraceOpen then
     Result:=DoParseExpression(AParent)
   else begin
     Result:=nil;
     if Engine.NeedArrayValues(AParent) then
-      ReadArrayValues(nil)
+      begin
+      // Empty dynamic-array initializer: `a: array of T = ()`. 
+      NextToken;
+      if CurToken=tkBraceClose then
+        begin
+        Result:=CreateArrayValues(AParent);
+        NextToken;
+        Exit;
+        end;
+      UngetToken;
+      ReadArrayValues(nil);
+      end
     else
       begin
       NextToken;
-      // Empty record constant: a: Record .. end = ();
       if (CurToken=tkBraceClose) then
         begin
+        // Empty record constant: a: Record .. end = ();
         Result:=CreateRecordValues(AParent);
         NextToken;
         Exit;
@@ -3474,6 +4043,8 @@ Var
   N : String;
   StartPos: TPasSourcePos;
   HasFinished: Boolean;
+  ProgParamName: String;
+  ProgParamIdx: Integer;
   {$IFDEF VerbosePasResolver}
   aSection: TPasSection;
   {$ENDIF}
@@ -3511,13 +4082,23 @@ begin
       NextToken;
       If (CurToken=tkBraceOpen) then
         begin
-        PP.InputFile:=ExpectIdentifier;
-        NextToken;
-        if Not (CurToken in [tkBraceClose,tkComma]) then
-          ParseExc(nParserExpectedCommaRBracket,SParserExpectedCommaRBracket);
-        If (CurToken=tkComma) then
-          PP.OutPutFile:=ExpectIdentifier;
-        ExpectToken(tkBraceClose);
+        // program name(file1, file2, ...): any number of program-parameter
+        // identifiers. The first two map to Input/OutputFile; every parameter
+        // (in order) is recorded on PP.ProgramParameters so a native/ISO
+        // consumer can bind file-typed program parameters.
+        ProgParamIdx:=0;
+        repeat
+          ProgParamName:=ExpectIdentifier; // advances to the identifier
+          if ProgParamIdx=0 then
+            PP.InputFile:=ProgParamName
+          else if ProgParamIdx=1 then
+            PP.OutPutFile:=ProgParamName;
+          SetLength(PP.ProgramParameters,Length(PP.ProgramParameters)+1);
+          PP.ProgramParameters[High(PP.ProgramParameters)]:=ProgParamName;
+          Inc(ProgParamIdx);
+          NextToken; // past identifier -> ',' or ')'
+        until CurToken<>tkComma;
+        CheckToken(tkBraceClose);
         NextToken;
         end;
       if (CurToken<>tkSemicolon) then
@@ -3818,18 +4399,24 @@ var
   MustBeGeneric: Boolean;
   Proc: TPasProcedure;
   CurEl: TPasElement;
+  isThreadVar : boolean;
 begin
   CurBlock := declNone;
   HadTypeSection:=false;
   while True do
   begin
-    if CurBlock in [DeclNone,declConst,declType,declVar] then
+    // A resourcestring or threadvar section ends at `operator` just as a var
+    // section does; without them the word arrives as an identifier and reads
+    // as one more declaration in the section (fcl-net's ssockets.pp puts
+    // `operator :=` straight after a resourcestring block).
+    if CurBlock in [DeclNone,declConst,declResourcestring,declType,declVar,
+        declThreadVar] then
       Scanner.SetTokenOption(toOperatorToken)
     else
       Scanner.UnSetTokenOption(toOperatorToken);
     NextToken;
     Scanner.SkipGlobalSwitches:=true;
-  //  writeln('TPasParser.ParseDeclarations Token=',CurTokenString,' ',CurToken, ' ',scanner.CurFilename);
+    //writeln('TPasParser.ParseDeclarations Token=',CurTokenString,' ',CurToken, ' ',scanner.CurFilename);
     case CurToken of
     tkend:
       begin
@@ -3920,7 +4507,10 @@ begin
       pt:=GetProcTypeFromToken(CurToken,True);
       AddProcOrFunction(Declarations,ParseProcedureOrFunctionDecl(Declarations, pt, MustBeGeneric));
       end;
-    tkAbsolute,
+    // `true` and `false` are CONSTANTS of the system unit, not reserved words,
+    // so a declaration may shadow them - exactly as `absolute` above may be a
+    // name. fcl-jsonschema declares a local `False: Boolean`.
+    tkAbsolute, tktrue, tkfalse,
     tkIdentifier:
       begin
       Scanner.UnSetTokenOption(toOperatorToken);
@@ -3994,6 +4584,7 @@ begin
           end;
         declVar, declThreadVar:
           begin
+            isThreadVar:=CurBlock=declThreadvar;
             List := TFPList.Create;
             try
               ParseVarDecl(Declarations, List);
@@ -4004,7 +4595,12 @@ begin
                 if CurEl.ClassType=TPasAttributes then
                   Declarations.Attributes.Add(CurEl)
                 else
+                  begin
+                  if isThreadVar then
+                    Include(TPasVariable(CurEl).VarModifiers,vmThread);
                   Declarations.Variables.Add(TPasVariable(CurEl));
+
+                  end;
                 Engine.FinishScope(stDeclaration,CurEl);
               end;
               if (CurToken<>tkSemicolon) then
@@ -4341,7 +4937,7 @@ begin
       else if CurToken=tkSemicolon then
         begin
         NextToken;
-        if CurTokenIsIdentifier('external') then
+        if CurTokenIsIdentifier('external') or CurTokenIsIdentifier('weakexternal') then
           begin
           // typed external const without expression is allowed
           Result.IsConst:=true;
@@ -4468,14 +5064,35 @@ Var
   T : TPasGenericTemplateType;
   Expr: TPasExpr;
   TypeEl: TPasType;
+  GroupIsConst: Boolean;
+  ConstGroupStartIdx: Integer;
+  j: Integer;
+  PrevT: TPasGenericTemplateType;
+  PropTypeEl: TPasType;
 begin
   ExpectToken(tkLessThan);
+  GroupIsConst:=False;
+  ConstGroupStartIdx:=0;
   repeat
-    N:=ExpectIdentifier;
+    NextToken;
+    TypeEl:=nil;
+    if CurToken=tkconst then
+      begin
+      GroupIsConst:=True;
+      ConstGroupStartIdx:=List.Count;
+      N:=ExpectIdentifier;
+      end
+    else
+      begin
+      CheckToken(tkIdentifier);
+      N:=CurTokenString;
+      end;
     T:=TPasGenericTemplateType(CreateElement(TPasGenericTemplateType,N,Parent));
+    T.IsConst:=GroupIsConst;
     List.Add(T);
     NextToken;
     if Curtoken = tkColon then
+      begin
       repeat
         NextToken;
         // comma separated list of constraints: identifier, class, record, constructor
@@ -4499,7 +5116,43 @@ begin
           CheckToken(tkIdentifier);
         end;
       until CurToken<>tkComma;
-    Engine.FinishScope(stTypeDef,T);
+      // Propagate the type annotation of "const A,B: integer" back to the earlier
+      // const params (A) in this comma group, which were created before the type.
+      if GroupIsConst and (TypeEl <> nil) then
+        begin
+        for j := ConstGroupStartIdx to List.Count-2 do
+          begin
+          PrevT := TPasGenericTemplateType(List[j]);
+          if PrevT.IsConst and (length(PrevT.Constraints) = 0) then
+            begin
+            PropTypeEl := ResolveTypeReference(TypeEl.Name, PrevT);
+            PrevT.AddConstraint(PropTypeEl);
+            if PrevT.TypeConstraint = '' then
+              PrevT.TypeConstraint := TypeEl.Name;
+            Engine.FinishScope(stTypeDef, PrevT);
+            end;
+          end;
+        // type annotation terminates the const group (FPC: is_const:=false)
+        GroupIsConst := False;
+        end;
+      end;
+    // Deferred FinishScope for earlier const params that got NO type annotation
+    // (an annotation-less const group like <const U1, U2>).
+    if GroupIsConst and (CurToken <> tkComma) then
+      for j := ConstGroupStartIdx to List.Count-2 do
+        begin
+        PrevT := TPasGenericTemplateType(List[j]);
+        if PrevT.IsConst and (length(PrevT.Constraints) = 0) then
+          Engine.FinishScope(stTypeDef, PrevT);
+        end;
+    // Defer FinishScope for a const param still waiting for a type annotation.
+    if not (GroupIsConst and (CurToken = tkComma)) then
+      Engine.FinishScope(stTypeDef,T);
+    if CurToken=tkSemicolon then
+      begin
+      GroupIsConst:=False;
+      ConstGroupStartIdx:=List.Count;
+      end;
   until not (CurToken in [tkSemicolon,tkComma]);
   if Not (CurToken in [tkGreaterThan,tkGreaterEqualThan]) then
     ParseExcExpectedAorB(TokenInfos[tkComma], TokenInfos[tkGreaterThan])
@@ -4515,14 +5168,104 @@ procedure TPasParser.ReadSpecializeArguments(Parent: TPasElement;
 // after parsing CurToken is on tkGreaterThan
 Var
   TypeEl: TPasType;
+  Expr: TPasExpr;
+  OldExtra: set of TToken;
+
+  function IdentifierSpecializeArgIsConst: Boolean;
+  // CurToken is a tkIdentifier beginning a specialize argument. Returns True when
+  // the identifier (possibly starting a const expression like "Base + 3") is bound
+  // by the resolver to a const/enum VALUE - a const-generic argument, not a type.
+  // A '.' (dotted name) or '<' (nested generic) marks a type → False → ParseType.
+  var
+    Name: string;
+    Ref: TPasElement;
+  begin
+    Result:=False;
+    Name:=CurTokenString;
+    NextToken; // peek the token after the identifier
+    if CurToken in [tkDot,tkLessThan] then
+      begin
+      UngetToken; // dotted name / nested generic — let ParseType handle it
+      exit;
+      end;
+    if CurToken=tkBraceOpen then
+      begin
+      { Identifier(...) - a function-call const expression such as High(N),
+        Succ(3) or SizeOf(T), or a typecast: 
+        always a value in a specialize argument, never a type. }
+      UngetToken; // back to the identifier for DoParseExpression
+      exit(True);
+      end;
+    UngetToken; // back to the identifier
+    if Engine=nil then exit;
+    try
+      Ref:=Engine.FindElementFor(Name,Parent,-1);
+    except
+      Ref:=nil;
+    end;
+    Result:=(Ref<>nil) and not (Ref is TPasType) and not (Ref is TPasModule);
+  end;
+
 begin
   //writeln('START TPasParser.ReadSpecializeArguments ',CurTokenText,' ',CurTokenString);
   CheckToken(tkLessThan);
   repeat
     //writeln('ARG TPasParser.ReadSpecializeArguments ',CurTokenText,' ',CurTokenString);
-    TypeEl:=ParseType(Parent,CurTokenPos,'');
-    Params.Add(TypeEl);
     NextToken;
+    case CurToken of
+      tkNumber, tkString, tkChar, tktrue, tkfalse, tknil,
+      tkSquaredBraceOpen, tkBraceOpen, tkMinus, tkPlus, tknot:
+        begin
+        { Const generic argument - parse as expression. A leading '(' (tkBraceOpen)
+          opens a parenthesized const value such as (1=2) or (2+3): 
+          a type neverstarts with '(', so this is unambiguously a const-generic argument. 
+          Inside the () a '<'/'>' is an ordinary comparison, which is why the
+          parenthesized forms (1<2)/(1>2) parse here where the bare ones cannot (GitLab #41154)
+        }
+        OldExtra:=FEndExprTokenExtra;
+        FEndExprTokenExtra:=FEndExprTokenExtra+[tkGreaterThan,tkshr];
+        try
+          Expr:=DoParseExpression(Parent);
+          Params.Add(Expr);
+        finally
+          FEndExprTokenExtra:=OldExtra;
+        end;
+        end;
+      tkIdentifier:
+        begin
+        // An identifier specialize-arg is normally a TYPE (TList<Integer>) and is
+        // parsed as such. But for const generics it may be a const VALUE — a named
+        // const or an (unqualified) enum value. Only in that case parse it as an
+        // expression; type identifiers keep their TPasType representation so the
+        // downstream generic machinery is unaffected.
+        if IdentifierSpecializeArgIsConst then
+          begin
+          OldExtra:=FEndExprTokenExtra;
+          FEndExprTokenExtra:=FEndExprTokenExtra+[tkGreaterThan,tkshr];
+          try
+            Expr:=DoParseExpression(Parent);
+            Params.Add(Expr);
+          finally
+            FEndExprTokenExtra:=OldExtra;
+          end;
+          end
+        else
+          begin
+          UngetToken;
+          TypeEl:=ParseType(Parent,CurTokenPos,'');
+          Params.Add(TypeEl);
+          NextToken;
+          end;
+        end;
+    else
+      begin
+      // Non-identifier type syntax (array, record, class, ^ptr, etc.)
+      UngetToken;
+      TypeEl:=ParseType(Parent,CurTokenPos,'');
+      Params.Add(TypeEl);
+      NextToken;
+      end;
+    end;
     if CurToken=tkComma then
       continue
     else if CurToken=tkshr then
@@ -4543,6 +5286,7 @@ var
   SrcPos: TPasSourcePos;
 begin
   Expr:=nil;
+  FLastDotWasSpecialize:=false;
   if NeedAsString then
     Result := CurTokenString
   else
@@ -4553,7 +5297,17 @@ begin
   while CurToken=tkDot do
     begin
     SrcPos:=CurTokenPos;
-    ExpectIdentifier;
+    NextToken;
+    // Unit.specialize Type<...>: a dotted qualifier before a `specialize`. The
+    // non-full ParseSimpleType path already accepts this; handle it here too so
+    // full type declarations (Type A = Unit.specialize Gen<...>) parse (tgeneric108/109).
+    if CurToken=tkspecialize then
+      begin
+      FLastDotWasSpecialize:=true;
+      ExpectIdentifier;
+      end
+    else
+      CheckToken(tkIdentifier);
     if NeedAsString then
       Result := Result+'.'+CurTokenString;
     AddToBinaryExprChain(Expr,CreatePrimitiveExpr(Parent,pekIdent,CurTokenString),
@@ -4653,6 +5407,13 @@ begin
   try
     OldForceCaret:=Scanner.SetForceCaret(True);
     IsDelphiGenericType:=false;
+    if (CurToken=tkGeneric) and not (msDelphi in CurrentModeswitches) then
+      begin
+      NextToken;
+      CheckToken(tkIdentifier);
+      Result:=ParseGenericTypeDecl(Parent,false);
+      Exit;
+      end;
     if (msDelphi in CurrentModeswitches) then
       begin
       NextToken;
@@ -4737,6 +5498,7 @@ var
   RecordEl: TPasRecordType;
   ArrEl: TPasArrayType;
   AObjKind: TPasObjKind;
+  PM: TPackMode;
 begin
   Result:=nil;
   TypeName := CurTokenString;
@@ -4746,6 +5508,18 @@ begin
     ReadGenericArguments(TypeParams,Parent);
     ExpectToken(tkEqual);
     NextToken;
+    // Handle packed/bitpacked modifier
+    PM:=pmNone;
+    if CurToken=tkPacked then
+      begin
+      PM:=pmPacked;
+      NextToken;
+      end
+    else if CurToken=tkbitpacked then
+      begin
+      PM:=pmBitPacked;
+      NextToken;
+      end;
     Case CurToken of
       tkObject,
       tkClass,
@@ -4763,6 +5537,7 @@ begin
         ClassEl := TPasClassType(CreateElement(TPasClassType,
           TypeName, Parent, visDefault, NamePos, TypeParams));
         ClassEl.ObjKind:=AObjKind;
+        ClassEl.PackMode:=PM;
         if AObjKind=okInterface then
           if SameText(Scanner.CurrentValueSwitch[vsInterfaces],'CORBA') then
             ClassEl.InterfaceType:=citCorba;
@@ -4773,6 +5548,8 @@ begin
           ClassEl.ExternalName:={$ifdef pas2js}DeQuoteString{$else}AnsiDequotedStr{$endif}(AExternalName,'''');
         if AExternalNameSpace<>'' then
           ClassEl.ExternalNameSpace:={$ifdef pas2js}DeQuoteString{$else}AnsiDequotedStr{$endif}(AExternalNameSpace,'''');
+        if not ClassEl.IsExternal then
+          ClassEl.RTTIVisibility:=RTTIVisibility;
         InitGenericType(ClassEl,TypeParams);
         DoParseClassType(ClassEl);
         CheckHint(ClassEl,True);
@@ -4782,6 +5559,8 @@ begin
        begin
        RecordEl := TPasRecordType(CreateElement(TPasRecordType,
          TypeName, Parent, visDefault, NamePos, TypeParams));
+       RecordEl.PackMode:=PM;
+       RecordEl.RTTIVisibility:=RTTIVisibility;
        if AddToParent and (Parent is TPasDeclarations) then
          TPasDeclarations(Parent).Classes.Add(RecordEl);
        InitGenericType(RecordEl,TypeParams);
@@ -4790,6 +5569,11 @@ begin
                         (msAdvancedRecords in Scanner.CurrentModeSwitches)
                         and not (Parent is TProcedureBody)
                         and (RecordEl.Name<>''));
+       NextToken;
+       if CurTokenIsIdentifier('align') then
+         // ParseRecordAlign
+       else
+         UngetToken;
        CheckHint(RecordEl,True);
        Engine.FinishScope(stTypeDef,RecordEl);
        end;
@@ -4797,6 +5581,7 @@ begin
        begin
        ArrEl := TPasArrayType(CreateElement(TPasArrayType,
          TypeName, Parent, visDefault, NamePos, TypeParams));
+       ArrEl.PackMode:=PM;
        if AddToParent and (Parent is TPasDeclarations) then
          TPasDeclarations(Parent).Types.Add(ArrEl);
        InitGenericType(ArrEl,TypeParams);
@@ -4805,10 +5590,17 @@ begin
        Engine.FinishScope(stTypeDef,ArrEl);
        end;
     tkprocedure,tkfunction:
+      begin
+      if PM<>pmNone then
+        ParseExcTokenError('ARRAY, RECORD, OBJECT or CLASS');
       ParseProcType(TypeName,NamePos,TypeParams,false);
+      end;
     tkIdentifier:
-      if CurTokenIsIdentifier('reference') then
+      if (not CurTokenEscaped) and CurTokenIsIdentifier('reference')
+          and ((msFunctionReferences in CurrentModeswitches) or NextTokenIsToKeyword) then
         begin
+        if PM<>pmNone then
+          ParseExcTokenError('ARRAY, RECORD, OBJECT or CLASS');
         NextToken;
         CheckToken(tkto);
         NextToken;
@@ -4827,6 +5619,9 @@ end;
 
 function TPasParser.GetVariableValueAndLocation(Parent: TPasElement; IsUntypedInline: Boolean; out Value: TPasExpr; out
   AbsoluteExpr: TPasExpr; out Location: String): Boolean;
+
+var
+  IndexParams: TParamsExpr;
 
 begin
   Value:=Nil;
@@ -4858,6 +5653,17 @@ begin
     else
       begin
       Location:=ReadDottedIdentifier(Parent,AbsoluteExpr,true);
+      // `absolute Arr[i]` names an ELEMENT as the location, which real FPC
+      // accepts (rtl-generics: `LHash1: UInt32 absolute LHash[0]`)
+      while (CurToken=tkSquaredBraceOpen) and (AbsoluteExpr<>nil) do
+        begin
+        IndexParams:=ParseParams(Parent,pekArrayParams,false);
+        if IndexParams=nil then break;
+        IndexParams.Value:=AbsoluteExpr;
+        AbsoluteExpr.Parent:=IndexParams;
+        AbsoluteExpr:=IndexParams;
+        NextToken;
+        end;
       if CurToken<>tkSemicolon then
         AbsoluteExpr:=DoParseExpression(Parent,AbsoluteExpr,false);
       UnGetToken;
@@ -4888,7 +5694,7 @@ begin
     NextToken;
     end;
   s:=LowerCase(CurTokenText);
-  if (vmExternal in AllowedMods) and (s='external') then
+  if (vmExternal in AllowedMods) and ((s='external') or (s='weakexternal')) then
     ExtMod:=vmExternal
   else if (vmPublic in AllowedMods) and (s='public') then
     ExtMod:=vmPublic
@@ -4905,7 +5711,7 @@ begin
   Result:=Result+';'+CurTokenText;
 
   NextToken;
-  if not (CurToken in [tkString,tkIdentifier]) then
+  if not (CurToken in [tkString,tkStringMultiLine,tkIdentifier]) then
     begin
     if (CurToken=tkSemicolon) and (ExtMod in [vmExternal,vmPublic,vmExport]) then
       exit;
@@ -4918,7 +5724,7 @@ begin
   // external libname;
   // external libname name exportname;
   // external name exportname;
-  if (ExtMod=vmExternal) and (CurToken in [tkString,tkIdentifier])
+  if (ExtMod=vmExternal) and (CurToken in [tkString,tkStringMultiLine,tkIdentifier])
       and Not (CurTokenIsIdentifier('name')) then
     begin
     Result := Result + ' ' + CurTokenText;
@@ -4929,12 +5735,11 @@ begin
   if not CurTokenIsIdentifier('name') then
     ParseExcSyntaxError;
   NextToken;
-  if not (CurToken in [tkChar,tkString,tkIdentifier]) then
+  if not (CurToken in [tkChar,tkString,tkStringMultiLine,tkIdentifier]) then
     ParseExcTokenError(TokenInfos[tkString]);
   Result := Result + ' ' + CurTokenText;
   ExportName:=DoParseExpression(Parent);
 end;
-
 
 // Full means that a full variable declaration is being parsed.
 procedure TPasParser.ParseVarList(Parent: TPasElement; VarList: TFPList; AVisibility: TPasMemberVisibility;
@@ -4942,7 +5747,7 @@ procedure TPasParser.ParseVarList(Parent: TPasElement; VarList: TFPList; AVisibi
 // on Exception the VarList is restored, no need to Release the new elements
 
 var
-  i, VarCnt: Integer;
+  i, AttrCnt, VarCnt: Integer;
   Value , aLibName, aExpName, AbsoluteExpr: TPasExpr;
   VarType: TPasType;
   VarEl: TPasVariable;
@@ -4958,6 +5763,7 @@ begin
   aExpName:=nil;
   AbsoluteExpr:=nil;
   AbsoluteLocString:='';
+  AttrCnt:=0;
   VarCnt:=0;
   ok:=false;
   IsUntyped:=False;
@@ -4971,6 +5777,7 @@ begin
       if msPrefixedAttributes in CurrentModeswitches then
         begin
         VarList.Add(ParseAttributes(Parent,false));
+        inc(AttrCnt);
         NextToken;
         end
       else
@@ -5002,14 +5809,30 @@ begin
 
     // read type
     VarType:=nil;
+
+    // VarEl is the last created TPasVariable
     if CurToken=tkColon then
       begin
       OldForceCaret:=Scanner.SetForceCaret(True);
       try
         VarType := ParseVarType(VarEl); // Note: this can insert elements into VarList!
+        if VarList[VarList.Count-1]<>Pointer(VarEl) then
+          begin
+          // Elements were inserted after VarEl (e.g. specialized types from
+          // specialize expressions during type resolution). Relocate them
+          // before the variable elements to preserve correct ordering.
+          i:=VarList.IndexOf(VarEl);
+          if i<0 then
+            raise Exception.Create('20241121115919');
+          if VarCnt > 1 then
+            i:=i-VarCnt+1; // move before first var in multi-var declaration
+          while VarList[VarList.Count-1]<>Pointer(VarEl) do
+            VarList.Move(VarList.Count-1, i);
+          end;
       finally
         Scanner.SetForceCaret(OldForceCaret);
       end;
+
       // read type
       for i := VarList.Count-VarCnt to VarList.Count - 1 do
         begin
@@ -5022,6 +5845,7 @@ begin
     // read hints
     H:=CheckHint(Nil,False);
     // read value and location
+    // VarEl is the last created TPasVariable
     If VarParseType in [dptFull,dptInline]then
       GetVariableValueAndLocation(VarEl,IsUnTyped,Value,AbsoluteExpr,AbsoluteLocString);
     if VarCnt>1 then
@@ -5067,7 +5891,6 @@ begin
     for i := VarList.Count-VarCnt to VarList.Count - 1 do
       begin
       VarEl:=TPasVariable(VarList[i]);
-      // Writeln(VarEl.Name, AVisibility);
       // Procedure declaration eats the hints.
       if Assigned(VarType) and (VarType is TPasProcedureType) then
         VarEl.Hints:=VarType.Hints
@@ -5095,9 +5918,7 @@ begin
     ok:=true;
   finally
     if not ok then
-      begin
-      VarList.Count:=VarList.Count-VarCnt;
-      end;
+      VarList.Count:=VarList.Count-VarCnt-AttrCnt;
   end;
 end;
 
@@ -5113,6 +5934,23 @@ procedure TPasParser.OnScannerModeChanged(Sender: TObject;
   NewMode: TModeSwitch; Before: boolean; var Handled: boolean);
 begin
   Engine.ModeChanged(Self,NewMode,Before,Handled);
+  if Sender=nil then ;
+end;
+
+procedure TPasParser.OnScannerDirectiveRTTI(Sender: TObject; Directive, Param: TPasScannerString;
+  var Handled: boolean);
+var
+  NewVisibility: TPasMembersType.TRTTIVisibility;
+begin
+  if not (po_CheckDirectiveRTTI in Options) then exit;
+  Handled:=true;
+  // The $RTTI directive is only valid inside a program/unit. If it appears
+  // before the module header (no current module), reject it (texrtti9).
+  if FCurModule=nil then
+    ParseExc(nErrInvalidParamsForDirectiveX,SErrInvalidParamsForDirectiveX,[Directive]);
+  if not ParseRTTIDirective(Param,NewVisibility) then
+    ParseExc(nErrInvalidParamsForDirectiveX,SErrInvalidParamsForDirectiveX,[Directive]);
+  RTTIVisibility:=NewVisibility;
   if Sender=nil then ;
 end;
 
@@ -5211,6 +6049,7 @@ procedure TPasParser.ParseArgList(Parent: TPasElement; Args: TFPList; EndToken: 
 
 var
   HasRef: Boolean;
+  Attributes: TPasAttributes;
 
   Function GetParamName : string;
 
@@ -5229,18 +6068,39 @@ var
 
   Procedure ParseAttr(Peek : Boolean);
 
+  var
+    Expr: TPasExpr;
+    i: Integer;
+    AddAttributes: TPasAttributes;
   begin
     HasRef:=False;
-    NextToken;
-    While CurToken=tkIdentifier do
+
+    AddAttributes:=ParseAttributes(Parent,false);
+    if AddAttributes<>nil then
       begin
-      HasRef:=HasRef or CurTokenIsIdentifier('ref');
-      NextToken;
-      // We ignore the attribute value for the moment.
-      if CurToken=tkComma then
-        NextToken;
+      // check for 'ref' attribute
+      for i:=0 to length(AddAttributes.Calls)-1 do
+        begin
+        Expr:=AddAttributes.Calls[i];
+        if (Expr.Kind=pekIdent) and (TPrimitiveExpr(Expr).Value='ref') then
+          HasRef:=true;
+        end;
+      if Attributes=nil then
+        Attributes:=AddAttributes
+      else
+        begin
+        // move attributes to first array
+        for i:=0 to length(AddAttributes.Calls)-1 do
+          begin
+          Expr:=AddAttributes.Calls[i];
+          Attributes.AddCall(Expr);
+          Expr.Parent:=Attributes;
+          end;
+        AddAttributes.Calls:=nil;
+        AddAttributes.Free;
+        end;
       end;
-    CheckToken(tkSquaredBraceClose);
+
     if not Peek then
       NextToken;
   end;
@@ -5269,139 +6129,225 @@ var
   Arg: TPasArgument;
   Access: TArgumentAccess;
   ArgType: TPasType;
+  IsFuncParam: Boolean;
+  ProcTypeEl: TPasProcedureType;
 
 begin
   LastHadDefaultValue := false;
-  while True do
-  begin
-    OldArgCount:=Args.Count;
-    Access := argDefault;
-    IsUntyped := False;
-    ArgType := nil;
-    NextToken;
-    // [ref] (const|var|) a : type;
-    HasRef:=False;
-    CheckAttributes(False);
-
-    if CurToken = tkDotDotDot then
-    begin
-      expectToken(endToken);
-      Break;
-    end else  if CurToken = tkConst then
-    begin
-      Access := argConst;
-      // (const|var|) [ref]  a : type;
-      CheckAttributes(True);
-      if HasRef then
-        Access := argConstRef;
-      Name := GetParamName;
-    end else if CurToken = tkConstRef then
-    begin
-      Access := argConstref;
-      CheckAttributes(True);
-      Name := getParamName;
-    end else if CurToken = tkVar then
-    begin
-      Access := ArgVar;
-      // (const|var|) [ref]  a : type;
-      CheckAttributes(True);
-      Name:=GetParamName;
-    end else if (CurToken = tkIdentifier) and (UpperCase(CurTokenString) = 'OUT') then
-    begin
-      if  ([msObjfpc, msDelphi, msDelphiUnicode, msOut] * CurrentModeswitches)<>[] then
-        begin
-        Access := ArgOut;
-        Name := ExpectIdentifier
-        end
-      else
-        Name := CurTokenString
-    end else if (CurToken = tkproperty) or (CurToken=tkClass) then
-      begin
-      if ([msDelphi,msDelphiUnicode,msObjfpc]* CurrentModeswitches)<>[] then
-        ParseExcTokenError('identifier')
-      else
-        Name := CurTokenString
-    end else if CurToken = tkIdentifier then
-      Name := CurTokenString
-    else
-      ParseExc(nParserExpectedConstVarID,SParserExpectedConstVarID);
+  try
     while True do
     begin
-      Arg := TPasArgument(CreateElement(TPasArgument, Name, Parent));
-      Arg.Access := Access;
-      Args.Add(Arg);
+      // parse modifiers and attributes
+      Access := argDefault;
+      IsUntyped := False;
+      ArgType := nil;
       NextToken;
-      if CurToken = tkColon then
-        break
-      else if ((CurToken = tkSemicolon) or (CurToken = tkBraceClose)) and
-        (Access <> argDefault) then
+      // [ref] (const|var|) a : type;
+      HasRef:=False;
+      Attributes:=nil;
+      CheckAttributes(False);
+
+      // Inline procedural parameter (Mac/ISO/TP nestedprocvars):
+      //   procedure pp(pi: longint)   /   function ff(...): rettype
+      // The parameter name follows the procedure/function keyword and its type
+      // is an (anonymous, nested) procedural type built from the inline header.
+      if (CurToken in [tkProcedure, tkFunction]) and
+         (msNestedProcVars in CurrentModeswitches) then
       begin
-        // found an untyped const or var argument
-        UngetToken;
-        IsUntyped := True;
-        break
-      end
-      else if CurToken <> tkComma then
-        ParseExc(nParserExpectedCommaColon,SParserExpectedCommaColon);
-      NextToken;
-      if CurToken = tkIdentifier then
+        IsFuncParam := CurToken = tkFunction;
+        Name := ExpectIdentifier;
+        Arg := TPasArgument(CreateElement(TPasArgument, Name, Parent));
+        Arg.Access := Access;
+        Args.Add(Arg);
+        // Build the (anonymous, nested) procedural type from the inline
+        // signature only -- the full proc-type parser would demand a ';'
+        // terminator that an inline parameter does not have.
+        if IsFuncParam then
+          ProcTypeEl := CreateFunctionType('', 'Result', Arg, False, CurSourcePos)
+        else
+          ProcTypeEl := TPasProcedureType(CreateElement(TPasProcedureType, '', Arg, CurSourcePos));
+        ProcTypeEl.IsNested := True;
+        Arg.ArgType := ProcTypeEl;
+        // optional parameter list
+        NextToken;
+        if CurToken = tkBraceOpen then
+          begin
+          NextToken;
+          if CurToken <> tkBraceClose then
+            begin
+            UngetToken;
+            ParseArgList(ProcTypeEl, ProcTypeEl.Args, tkBraceClose);
+            end;
+          NextToken;
+          end;
+        // optional function result type
+        if IsFuncParam and (CurToken = tkColon) then
+          begin
+          TPasFunctionType(ProcTypeEl).ResultEl.ResultType :=
+            ParseType(TPasFunctionType(ProcTypeEl).ResultEl, CurSourcePos);
+          NextToken;
+          end;
+        Engine.FinishScope(stProcedureHeader, ProcTypeEl);
+        Engine.FinishScope(stDeclaration, Arg);
+        // CurToken now at the separator (';' or the closing ')').
+        if CurToken = tkEqual then
+          begin
+          NextToken;
+          Arg.ValueExpr := DoParseExpression(Arg, Nil);
+          NextToken;
+          end;
+        if CurToken = EndToken then
+          Break;
+        CheckToken(tkSemicolon);
+        Continue;
+      end;
+
+      if CurToken = tkDotDotDot then
+      begin
+        expectToken(endToken);
+        Break;
+      end else  if CurToken = tkConst then
+      begin
+        Access := argConst;
+        // (const|var|) [ref]  a : type;
+        CheckAttributes(True);
+        if HasRef then
+          Access := argConstRef;
+        Name := GetParamName;
+      end else if CurToken = tkConstRef then
+      begin
+        Access := argConstref;
+        CheckAttributes(True);
+        Name := getParamName;
+      end else if CurToken = tkVar then
+      begin
+        Access := ArgVar;
+        // (const|var|) [ref]  a : type;
+        CheckAttributes(True);
+        Name:=GetParamName;
+      end else if (CurToken = tkIdentifier) and (not CurTokenEscaped)
+          and (UpperCase(CurTokenString) = 'OUT') then
+      begin
+        // `&out` is the NAME out, not the out access specifier - libxml's
+        // xsltGetNamespace declares `&out: xmlNodePtr`.
+        if ([msObjfpc, msDelphi, msDelphiUnicode, msOut] * CurrentModeswitches)<>[] then
+          begin
+          Access := ArgOut;
+          Name := ExpectIdentifier
+          end
+        else
+          Name := CurTokenString
+      end else if (CurToken = tkproperty) or (CurToken=tkClass) then
+        begin
+        if ([msDelphi,msDelphiUnicode,msObjfpc]* CurrentModeswitches)<>[] then
+          ParseExcTokenError('identifier')
+        else
+          Name := CurTokenString
+      end else if CurToken in ParamNameTokens then
         Name := CurTokenString
       else
         ParseExc(nParserExpectedConstVarID,SParserExpectedConstVarID);
-    end;
-    Value:=Nil;
-    if not IsUntyped then
-      begin
-      Arg := TPasArgument(Args[OldArgCount]);
-      ArgType:=Nil;
-      oldForceCaret:=Scanner.SetForceCaret(True);
-      try
-        ArgType := ParseType(Arg,CurSourcePos);
+
+      // parse names
+      OldArgCount:=Args.Count;
+      while True do
+        begin
+        Arg := TPasArgument(CreateElement(TPasArgument, Name, Parent));
+        Arg.Access := Access;
+        Args.Add(Arg);
         NextToken;
-        if CurToken = tkEqual then
+        if CurToken = tkColon then
+          break
+        else if ((CurToken = tkSemicolon) or (CurToken = tkBraceClose)) and
+          (Access <> argDefault) then
           begin
-          if (Args.Count>OldArgCount+1) then
-            begin
-            ArgType:=nil;
-            ParseExc(nParserOnlyOneArgumentCanHaveDefault,SParserOnlyOneArgumentCanHaveDefault);
-            end;
-          if Parent is TPasProperty then
-            ParseExc(nParserPropertyArgumentsCanNotHaveDefaultValues,
-              SParserPropertyArgumentsCanNotHaveDefaultValues);
-          NextToken;
-          Value := DoParseExpression(Arg,Nil);
-          // After this, we're on ), which must be unget.
-          LastHadDefaultValue:=true;
+          // found an untyped const or var argument
+          UngetToken;
+          IsUntyped := True;
+          break
           end
-        else if LastHadDefaultValue then
-          ParseExc(nParserDefaultParameterRequiredFor,
-            SParserDefaultParameterRequiredFor,[TPasArgument(Args[OldArgCount]).Name]);
-        UngetToken;
-      finally
-        Scanner.SetForceCaret(oldForceCaret);
-      end;
-      end;
+        else if CurToken <> tkComma then
+          ParseExc(nParserExpectedCommaColon,SParserExpectedCommaColon);
+        NextToken;
+        if CurToken in ParamNameTokens then
+          Name := CurTokenString
+        else
+          ParseExc(nParserExpectedConstVarID,SParserExpectedConstVarID);
+        end;
 
-    for i := OldArgCount to Args.Count - 1 do
-    begin
-      Arg := TPasArgument(Args[i]);
-      Arg.ArgType := ArgType;
-      Arg.ValueExpr := Value;
-      Value:=Nil; // Only the first gets a value. OK, since Var A,B : Integer = 1 is not allowed.
-    end;
+      // parse type and default value
+      Value:=Nil;
+      if not IsUntyped then
+        begin
+        Arg := TPasArgument(Args[OldArgCount]);
+        ArgType:=Nil;
+        oldForceCaret:=Scanner.SetForceCaret(True);
+        try
+          ArgType := ParseType(Arg,CurSourcePos);
+          NextToken;
+          if CurToken = tkEqual then
+            begin
+            if (Args.Count>OldArgCount+1) then
+              begin
+              ArgType:=nil;
+              ParseExc(nParserOnlyOneArgumentCanHaveDefault,SParserOnlyOneArgumentCanHaveDefault);
+              end;
+            if Parent is TPasProperty then
+              ParseExc(nParserPropertyArgumentsCanNotHaveDefaultValues,
+                SParserPropertyArgumentsCanNotHaveDefaultValues);
+            NextToken;
+            Value := DoParseExpression(Arg,Nil);
+            // After this, we're on ), which must be unget.
+            LastHadDefaultValue:=true;
+            end
+          else if LastHadDefaultValue
+              // fpc does not ask an open array parameter for a default (it
+              // cannot have one), so it may follow a defaulted parameter:
+              // lazutils' WriteProperty(...; DefInstance: TObject = nil;
+              // const OnlyProperty: array of String).
+              and not ((ArgType is TPasArrayType)
+                       and (length(TPasArrayType(ArgType).Ranges)=0)) then
+            ParseExc(nParserDefaultParameterRequiredFor,
+              SParserDefaultParameterRequiredFor,[TPasArgument(Args[OldArgCount]).Name]);
+          UngetToken;
+        finally
+          Scanner.SetForceCaret(oldForceCaret);
+        end;
+        end;
 
-    for i := OldArgCount to Args.Count - 1 do
-      Engine.FinishScope(stDeclaration,TPasArgument(Args[i]));
+      for i := OldArgCount to Args.Count - 1 do
+        begin
+        Arg := TPasArgument(Args[i]);
+        if Attributes<>nil then
+          begin
+          Arg.Attributes := Attributes;
+          if (i=OldArgCount) then
+            begin
+            Attributes.Parent := Arg;
+            Engine.FinishScope(stDeclaration,Attributes);
+            end;
+          end;
+        Arg.ArgType := ArgType;
+        Arg.ValueExpr := Value;
+        Value:=Nil; // Only the first gets a value. OK, since Var A,B : Integer = 1 is not allowed.
+        end;
+      Attributes:=nil;
 
-    NextToken;
-    if (CurToken = tkIdentifier) and (LowerCase(CurTokenString) = 'location') then
-      begin
+      for i := OldArgCount to Args.Count - 1 do
+        Engine.FinishScope(stDeclaration,TPasArgument(Args[i]));
+
+      NextToken;
+      if (CurToken = tkIdentifier) and (LowerCase(CurTokenString) = 'location') then
+        begin
         NextToken; // remove 'location'
         NextToken; // remove register
-      end;
-    if CurToken = EndToken then
-      break;
-    CheckToken(tkSemicolon);
+        end;
+      if CurToken = EndToken then
+        break;
+      CheckToken(tkSemicolon);
+    end;
+  finally
+    Attributes.Free;
   end;
 end;
 
@@ -5446,6 +6392,8 @@ begin
         tkColon, // e.g. function: id
         tkof, // e.g. procedure of object
         tkis, // e.g. procedure is nested
+        tkBraceClose, // e.g. a param-less inline proc parameter: (procedure pp)
+        tkEqual, // e.g. const p: array[0..1] of procedure = (@a, @b);
         tkIdentifier: // e.g. procedure cdecl;
           UngetToken;
       else
@@ -5471,13 +6419,22 @@ Var
 
 begin
   P:=TPasProcedure(Parent);
+  // real-FPC accepts and IGNORES these on an interface method, so the modifier is
+  // dropped instead of recorded - an interface method is virtual+abstract anyway
+  if (po_IntfMethodModifiers in Options)
+      and (pm in [pmVirtual,pmDynamic,pmAbstract,pmOverride,pmReintroduce])
+      and (P<>nil) and (P.Parent is TPasClassType)
+      and (TPasClassType(P.Parent).ObjKind in [okInterface,okDispInterface]) then
+    exit;
   if pm<>pmPublic then
     AddModifier;
   Case pm of
-  pmExternal:
+  pmExternal,pmWeakExternal:
     begin
+    // weakexternal takes the same [libname] [name X] [index X] clause as external
+    // (e.g. Linux's statx: `cdecl; weakexternal name 'statx';`).
     NextToken;
-    if CurToken in [tkChar,tkString,tkIdentifier] then
+    if CurToken in [tkChar,tkString,tkStringMultiLine,tkIdentifier] then
       begin
       // external libname
       // external libname name XYZ
@@ -5493,7 +6450,7 @@ begin
       if CurTokenIsIdentifier('NAME') then
         begin
         NextToken;
-        if not (CurToken in [tkChar,tkString,tkIdentifier]) then
+        if not (CurToken in [tkChar,tkString,tkStringMultiLine,tkIdentifier]) then
           ParseExcTokenError(TokenInfos[tkString]);
         E:=DoParseExpression(Parent);
         if Assigned(P) then
@@ -5550,7 +6507,7 @@ begin
       begin
       AddModifier;
       NextToken;  // Should be "public name string".
-      if not (CurToken in [tkString,tkIdentifier]) then
+      if not (CurToken in [tkString,tkStringMultiLine,tkIdentifier]) then
         ParseExcTokenError(TokenInfos[tkString]);
       E:=DoParseExpression(Parent);
       if Parent is TPasProcedure then
@@ -5577,7 +6534,7 @@ begin
       case E.Kind of
         pekNumber, pekUnary:
           TPasProcedure(Parent).Messagetype:=pmtInteger;
-        pekString:
+        pekString, pekStringMultiLine:
           TPasProcedure(Parent).Messagetype:=pmtString;
         pekIdent : ; // unknown at this time
       else
@@ -5605,6 +6562,22 @@ begin
       NextToken;
       end;
     if CurToken<>tkSemicolon then
+      UngetToken;
+    end;
+  pmInternProc:
+    begin
+    // [internproc:fpc_in_and_assign_x_y] — capture the intrinsic name (the
+    // part after the colon) so codegen can emit it inline. Stored in
+    // MessageName, which is otherwise unused for internproc procedures.
+    NextToken;
+    if CurToken=tkColon then
+      begin
+      NextToken;
+      E:=DoParseExpression(Parent);
+      if E is TPrimitiveExpr then
+        P.MessageName:=TPrimitiveExpr(E).Value;
+      end
+    else
       UngetToken;
     end;
   else
@@ -5646,6 +6619,10 @@ begin
   Result:= IsCurTokenHint(ahint);
   if Result then  // deprecated,platform,experimental,library, unimplemented etc
     begin
+    // The same hint modifier may not be specified twice (thintdir2a/2b).
+    if ahint in Element.Hints then
+      ParseExc(nParserExpectTokenError,
+        'Hint modifier "%s" specified more than once', [CurTokenString]);
     Element.Hints:=Element.Hints+[ahint];
     if aHint=hDeprecated then
       begin
@@ -5717,6 +6694,20 @@ begin
           Scanner.SetForceCaret(OldForceCaret);
         end;
         end
+      // Named result for an anonymous function: function(args) Name : Type
+      // (allowed for consistency with operator result renaming, in every mode).
+      else if IsAnonymous and (CurToken = tkIdentifier) then
+        begin
+        ResultEl:=TPasFunctionType(Element).ResultEl;
+        ResultEl.Name := CurTokenString;
+        ExpectToken(tkColon);
+        OldForceCaret:=Scanner.SetForceCaret(True);
+        try
+          ResultEl.ResultType := ParseType(ResultEl,CurSourcePos);
+        finally
+          Scanner.SetForceCaret(OldForceCaret);
+        end;
+        end
       // In Delphi mode, the signature in the implementation section can be
       // without result as it was declared
       // We actually check if the function exists in the interface section.
@@ -5751,7 +6742,7 @@ begin
       ResultEl:=TPasFunctionType(Element).ResultEl;
       if (CurToken=tkIdentifier) then
         begin
-        ResultEl.Name := CurTokenName;
+        ResultEl.Name := CurTokenString;
         ExpectToken(tkColon);
         ResultEl.ResultType := ParseType(ResultEl,CurSourcePos);
         end
@@ -5883,7 +6874,15 @@ begin
       else if IsAnonymous then
         // No semicolon
       else
-        ExpectTokens([tkSemicolon]);
+        begin
+        // fpc also takes a directive right after it: `cdecl external 'lib'`
+        NextToken;
+        if (CurToken<>tkSemicolon)
+            and TokenIsProcedureModifier(Parent,CurTokenString,PM) then
+          UngetToken
+        else
+          CheckToken(tkSemicolon);
+        end;
       end
     else if IsAnonymous and TokenIsAnonymousProcedureModifier(Parent,CurTokenString,PM) then
       HandleProcedureModifier(Parent,PM)
@@ -5926,6 +6925,12 @@ begin
         (Parent as TPasProcedure).AliasName:=CurTokenText;
       ExpectToken(tkSemicolon);
       end
+    else if (CurToken=tkIdentifier) and (not IsProcType) and (not IsAnonymous)
+        and ((CompareText(CurTokenText,'noinline')=0)
+          or (CompareText(CurTokenText,'interrupt')=0)) then
+      // noinline/interrupt: accepted and ignored (we never inline; the interrupt
+      // calling convention is unsupported, so the routine compiles as a normal
+      // proc). The trailing semicolon is consumed by the loop.
     else if (CurToken = tkSquaredBraceOpen) then
       begin
       if msPrefixedAttributes in CurrentModeswitches then
@@ -5940,7 +6945,15 @@ begin
         repeat
           NextToken;
           if TokenIsProcedureModifier(Parent,CurtokenString,Pm) then
-            HandleProcedureModifier(Parent,Pm,True);
+            HandleProcedureModifier(Parent,Pm,True)
+          else if (CurToken=tkIdentifier) and (CompareText(CurTokenText,'alias')=0)
+              and (Parent is TPasProcedure) then
+            begin
+            // [public, alias:'symbol'] — record the extra exported symbol name
+            ExpectToken(tkColon);
+            ExpectToken(tkString);
+            TPasProcedure(Parent).AliasName:=CurTokenText;
+            end;
           if CurToken in [tkSquaredBraceOpen,tkSemicolon] then
             CheckToken(tkSquaredBraceClose);
         until CurToken = tkSquaredBraceClose;
@@ -5986,14 +6999,34 @@ end;
 
 function TPasParser.ParseMethodResolution(Parent: TPasElement
   ): TPasMethodResolution;
+var
+  ISE: TInlineSpecializeExpr;
 begin
   Result:=TPasMethodResolution(CreateElement(TPasMethodResolution,'',Parent));
   if CurToken=tkfunction then
     Result.ProcClass:=TPasFunction
   else
     Result.ProcClass:=TPasProcedure;
-  ExpectToken(tkIdentifier);
+  // The interface name may be an inline-specialized generic:
+  //   function specialize IFoo<T>.Method = Impl;   (objfpc, tgeneric79)
+  //   function IFoo<LongInt>.Method = Impl;         (Delphi-style, tgeneric78)
+  NextToken;
+  if CurToken=tkspecialize then
+    ExpectToken(tkIdentifier)
+  else
+    CheckToken(tkIdentifier);
   Result.InterfaceName:=CreatePrimitiveExpr(Result,pekIdent,CurTokenString);
+  NextToken;
+  if CurToken=tkLessThan then
+    begin
+    ISE:=TInlineSpecializeExpr(CreateElement(TInlineSpecializeExpr,'',Result,CurTokenPos));
+    ReadSpecializeArguments(ISE,ISE.Params);
+    ISE.NameExpr:=Result.InterfaceName;
+    Result.InterfaceName.Parent:=ISE;
+    Result.InterfaceName:=ISE;
+    end
+  else
+    UngetToken;
   ExpectToken(tkDot);
   ExpectToken(tkIdentifier);
   Result.InterfaceProc:=CreatePrimitiveExpr(Result,pekIdent,CurTokenString);
@@ -6034,11 +7067,12 @@ function TPasParser.ParseProperty(Parent: TPasElement; const AName: String;
       Expr.Parent:=Params;
       Expr:=Params;
       NextToken;
+      // the index belongs to the [...] expression, not to the property
       case CurToken of
-        tkChar:             Param:=CreatePrimitiveExpr(aParent,pekString, CurTokenText);
-        tkNumber:           Param:=CreatePrimitiveExpr(aParent,pekNumber, CurTokenString);
-        tkIdentifier:       Param:=CreatePrimitiveExpr(aParent,pekIdent, CurTokenText);
-        tkfalse, tktrue:    Param:=CreateBoolConstExpr(aParent,pekBoolConst, CurToken=tktrue);
+        tkChar:             Param:=CreatePrimitiveExpr(Params,pekString, CurTokenText);
+        tkNumber:           Param:=CreatePrimitiveExpr(Params,pekNumber, CurTokenString);
+        tkIdentifier:       Param:=CreatePrimitiveExpr(Params,pekIdent, CurTokenText);
+        tkfalse, tktrue:    Param:=CreateBoolConstExpr(Params,pekBoolConst, CurToken=tktrue);
       else
         ParseExcExpectedIdentifier;
       end;
@@ -6373,7 +7407,7 @@ var
        tkIdentifier,tkspecialize,
        tkNumber,tkString,tkfalse,tktrue,tkChar,
        tkBraceOpen,tkSquaredBraceOpen,
-       tkMinus,tkPlus,tkinherited
+       tkMinus,tkPlus,tkinherited,tkType
        ];
     Result:=(Curtoken<>tkEOF);
     if Result then
@@ -6522,7 +7556,7 @@ begin
       tkIdentifier,tkspecialize,
       tkNumber,tkString,tkfalse,tktrue,tkChar,
       tkBraceOpen,tkSquaredBraceOpen,
-      tkMinus,tkPlus,tkinherited:
+      tkMinus,tkPlus,tkinherited,tkType:
         begin
         // Do not check this here:
         //      if (CurToken=tkAt) and not (msDelphi in CurrentModeswitches) then
@@ -6539,6 +7573,16 @@ begin
           end
         else
           Params.ParseExpr;
+        end;
+      tkProcedure, tkFunction:
+        begin
+        if msAnonymousFunctions in CurrentModeswitches then
+          begin
+          CheckStatementCanStart;
+          Params.ParseExpr;
+          end
+        else
+          ParseExcSyntaxError;
         end;
       else
         ParseExcSyntaxError;
@@ -6573,6 +7617,113 @@ begin
     TPasDeclarations(aParent).Labels.Add(Labels);
     end;
 
+end;
+
+function TPasParser.ParseRTTIDirective(const Param: TPasScannerString; out Vis: TPasMembersType.
+  TRTTIVisibility): boolean;
+// $rtti explicit|inherit space-separated-clauses
+// clause: methods|fields|properties([enums])
+// enums: comma separated list of vcPrivate,vcProtected,vcPublic,vcPublished
+var
+  p, l: Integer;
+
+  procedure SkipWhiteSpace;
+  begin
+    while (p<=l) and (Param[p] in [' ',#9,#10,#13]) do
+      inc(p);
+  end;
+
+  function ReadIdentifier: TPasScannerString;
+  var
+    StartP: Integer;
+  begin
+    StartP:=p;
+    while (p<=l) and (Param[p] in ['a'..'z','A'..'Z','0'..'9','_']) do
+      inc(p);
+    Result:=copy(Param,StartP,p-StartP);
+  end;
+
+var
+  ElType: Integer;
+  Value: TPasScannerString;
+  Visibility: TPasMembersType.TRTTIVisibilitySections;
+begin
+  Result:=false;
+  Vis:=Default(TPasMembersType.TRTTIVisibility);
+
+  p:=1;
+  l:=length(Param);
+
+  // read Explicit, Inherit
+  SkipWhiteSpace;
+  Value:=ReadIdentifier;
+  case lowercase(Value) of
+  'explicit': Vis.Explicit:=true;
+  'inherit': Vis.Explicit:=false;
+  else exit;
+  end;
+
+  // read clauses
+  while p<=l do
+    begin
+    // read what type of elements
+    SkipWhiteSpace;
+    if p>l then break;
+    Value:=ReadIdentifier;
+    case lowercase(Value) of
+    'fields': ElType:=0;
+    'methods': ElType:=1;
+    'properties': ElType:=2;
+    else exit;
+    end;
+
+    // parameters
+    SkipWhiteSpace;
+    if (p>l) or (Param[p]<>'(') then
+      exit;
+    inc(p);
+    SkipWhiteSpace;
+    if (p>l) or (Param[p]<>'[') then
+      exit;
+    inc(p);
+
+    Visibility:=[];
+    SkipWhiteSpace;
+    if (p<=l) and (Param[p]=']') then
+      inc(p)   // empty list []
+    else
+      repeat
+        SkipWhiteSpace;
+        Value:=ReadIdentifier;
+        case lowercase(Value) of
+        'vcprivate': Include(Visibility,vcPrivate);
+        'vcprotected': Include(Visibility,vcProtected);
+        'vcpublic': Include(Visibility,vcPublic);
+        'vcpublished': Include(Visibility,vcPublished);
+        else exit;       // empty (e.g. a trailing comma) or unknown -> reject
+        end;
+        SkipWhiteSpace;
+        if p>l then
+          exit;
+        case Param[p] of
+        ',': inc(p);     // another element required — no trailing comma allowed
+        ']': begin inc(p); break; end;
+        else exit;
+        end;
+      until false;
+    SkipWhiteSpace;
+    if (p>l) or (Param[p]<>')') then
+      exit;
+    inc(p);
+
+    case ElType of
+    0: Vis.Fields:=Visibility;
+    1: Vis.Methods:=Visibility;
+    2: Vis.Properties:=Visibility;
+    end;
+
+    end;
+  Result:=true;
 end;
 
 // Starts after the "procedure" or "function" token
@@ -6690,7 +7841,13 @@ var
       else
         break;
     until false;
-    if (NameParts=nil) and MustBeGeneric then
+    if (NameParts=nil) and MustBeGeneric and (Cnt=1) then
+      // A QUALIFIED name needs no type parameters of its own: it is the
+      // implementation header of a generic class's method, and the class
+      // carries them - `generic function TFuture.GetValue: T;` in
+      // vcl-compat's system.threading. ppcx64 accepts that (and, in fact, an
+      // unqualified one too); only the unqualified form still has to say
+      // which parameters it introduces.
       CheckToken(tkLessThan);
     UngetToken;
   end;
@@ -6701,6 +7858,8 @@ var
   Ot : TOperatorType;
   IsTokenBased: Boolean;
   j, i: Integer;
+  OpTemplates: TFPList;
+  OpNamePart: TProcedureNamePart;
 
 begin
   OperatorTypeName:='';
@@ -6720,10 +7879,25 @@ begin
         begin
         OT:=TPasOperator.NameToOperatorType(CurTokenString);
         OperatorTypeName:=CurTokenString;
-        // Case Class operator TMyRecord.+
+        // Case Class operator TMyRecord.+  or  TMyRecord<T>.Implicit
         if (OT=otUnknown) then
           begin
           NextToken;
+          // Generic operator implementation header: TMyRecord<T>.Op
+          // Read the type parameters into NameParts so they reach the element,
+          // mirroring what ExpectProcName does for generic method bodies.
+          if CurToken=tkLessThan then
+            begin
+            NameParts:=TProcedureNameParts.Create;
+            OpNamePart:=TProcedureNamePart.Create;
+            NameParts.Add(OpNamePart);
+            OpNamePart.Name:=OperatorTypeName;
+            UngetToken;
+            OpTemplates:=TFPList.Create;
+            OpNamePart.Templates:=OpTemplates;
+            ReadGenericArguments(OpTemplates,Parent);
+            NextToken;
+            end;
           if CurToken<>tkDot then
             ParseExc(nErrUnknownOperatorType,SErrUnknownOperatorType,[OperatorTypeName]);
           NextToken;
@@ -6732,7 +7906,35 @@ begin
             OT:=TPasOperator.TokenToOperatorType(CurTokenText)
           else
             OT:=TPasOperator.NameToOperatorType(CurTokenString);
-          end;
+          // A NESTED type needs more than one qualifier:
+          // `class operator TThreadPool.TSafeSharedInteger.Explicit` names the
+          // enclosing class, the record, and only then the operator.
+          while (OT=otUnknown) and not IsTokenBased do
+            begin
+            OperatorTypeName:=OperatorTypeName+'.'+CurTokenString;
+            NextToken;
+            if CurToken<>tkDot then
+              begin
+              UngetToken;
+              break;
+              end;
+            NextToken;
+            IsTokenBased:=CurToken<>tkIdentifier;
+            if IsTokenBased then
+              OT:=TPasOperator.TokenToOperatorType(CurTokenText)
+            else
+              OT:=TPasOperator.NameToOperatorType(CurTokenString);
+            end;
+          // Second name part = the operator's canonical name (generic impl only).
+          if NameParts<>nil then
+            begin
+            OpNamePart:=TProcedureNamePart.Create;
+            NameParts.Add(OpNamePart);
+            OpNamePart.Name:=OperatorNames[OT];
+            end;
+          end
+        else
+          OperatorTypeName:='';
         end;
       if (ot=otUnknown) then
         ParseExc(nErrUnknownOperatorType,SErrUnknownOperatorType,[CurTokenString]);
@@ -6801,7 +8003,11 @@ begin
               otNegative : OperatorType:=otMinus;
             else
             end;
-            Name:=OperatorNames[OperatorType];
+            { Do not reset Name to the bare operator name here: 
+              for a generic operator implementation header (TFoo<T>.+) 
+              that would drop the "TFoo." class prefix that the specialization 
+              machinery needs to build the specialized impl-proc name. 
+              CorrectName already rebuilds the name from the existing prefix. }
             TPasOperator(Result).CorrectName;
             end;
           end;
@@ -6817,7 +8023,7 @@ procedure TPasParser.ParseRecordVariantParts(ARec: TPasRecordType;
   AEndToken: TToken);
 
 Var
-  M : TPasRecordType;
+  RecordEl : TPasRecordType;
   V : TPasVariant;
   Done : Boolean;
 
@@ -6833,9 +8039,10 @@ begin
     Until (curToken=tkColon);
     ExpectToken(tkBraceOpen);
     NextToken;
-    M:=TPasRecordType(CreateElement(TPasRecordType,'',V));
-    V.Members:=M;
-    ParseRecordMembers(M,tkBraceClose,False);
+    RecordEl:=TPasRecordType(CreateElement(TPasRecordType,'',V));
+    RecordEl.RTTIVisibility:=RTTIVisibility;
+    V.Members:=RecordEl;
+    ParseRecordMembers(RecordEl,tkBraceClose,False);
     // Current token is closing ), so we eat that
     NextToken;
     // If there is a semicolon, we eat that too.
@@ -6847,6 +8054,72 @@ begin
     If not Done then
       Ungettoken;
   Until Done;
+end;
+
+// record composition, on entry CurToken is 'contains', on exit ; or end or )
+procedure TPasParser.ParseRecordContains(ARec: TPasRecordType;
+  AVisibility: TPasMemberVisibility; ClosingBrace: Boolean);
+var
+  tt: TTokens;
+  AliasEl: TPasContainsAlias;
+  VarEl: TPasVariable;
+  El: TPasElement;
+  OldCount, i: Integer;
+  IsNamed: Boolean;
+  TypePos: TPasSourcePos;
+begin
+  tt:=[tkEnd,tkSemicolon];
+  if ClosingBrace then
+    Include(tt,tkBraceClose);
+  NextToken;
+  if CurTokenIsIdentifier('alias') then
+    begin
+    // contains alias FieldName
+    ExpectIdentifier;
+    AliasEl:=TPasContainsAlias(CreateElement(TPasContainsAlias,'',ARec,AVisibility,CurTokenPos));
+    ARec.Members.Add(AliasEl);
+    AliasEl.Expr:=CreatePrimitiveExpr(AliasEl,pekIdent,CurTokenString);
+    NextToken;
+    if not (CurToken in tt) then
+      ParseExc(nParserExpectedSemiColonEnd,SParserExpectedSemiColonEnd);
+    Engine.FinishScope(stDeclaration,AliasEl);
+    exit;
+    end;
+
+  IsNamed:=false;
+  if CurToken=tkIdentifier then
+    begin
+    NextToken;
+    IsNamed:=CurToken=tkColon;
+    UngetToken;
+    end;
+  if IsNamed then
+    begin
+    // contains Name: Type
+    OldCount:=ARec.Members.Count;
+    ParseInlineVarDecl(ARec,ARec.Members,AVisibility,ClosingBrace);
+    for i:=OldCount to ARec.Members.Count-1 do
+      begin
+      El:=TPasElement(ARec.Members[i]);
+      if El.ClassType<>TPasVariable then continue;
+      with TPasVariable(El) do
+        VarModifiers:=VarModifiers+[vmContains];
+      end;
+    end
+  else
+    begin
+    // contains Type
+    TypePos:=CurTokenPos;
+    UngetToken;
+    VarEl:=TPasVariable(CreateElement(TPasVariable,'',ARec,AVisibility,TypePos));
+    VarEl.VarModifiers:=[vmContains];
+    VarEl.VarType:=ParseType(VarEl,TypePos);
+    ARec.Members.Add(VarEl);
+    VarEl.Hints:=CheckHint(nil,False);
+    NextToken;
+    if not (CurToken in tt) then
+      ParseExc(nParserExpectedSemiColonEnd,SParserExpectedSemiColonEnd);
+    end;
 end;
 
 {$ifdef VerbosePasParserWriteln}
@@ -6949,7 +8222,12 @@ begin
           ParseExc(nErrRecordTypesNotAllowed,SErrRecordTypesNotAllowed);
         if CheckSection then
           continue;
-        ExpectToken(tkIdentifier);
+        // A record type section may start with a `generic` nested type
+        // (tgeneric99/ugeneric99) — accept it like the class member parser does,
+        // rather than forcing an identifier.
+        NextToken;
+        if not (CurToken in [tkIdentifier,tkGeneric]) then
+          CheckToken(tkIdentifier);
         ParseMembersLocalTypes(ARec,v);
         end;
       tkConst:
@@ -7026,7 +8304,23 @@ begin
         Engine.FinishScope(stProcedure,Proc);
         end;
       tkDestructor:
-        ParseExc(nParserNoConstructorAllowed,SParserNoConstructorAllowed);
+        begin
+        // Advanced records have no instance destructors, but a "class
+        // destructor" (static, runs once at finalization) is allowed — mirror
+        // the tkConstructor path above. terecs_u1.
+        if LastToken<>tkclass then
+          ParseExc(nParserNoConstructorAllowed,SParserNoConstructorAllowed);
+        DisableIsClass;
+        if Not AllowMethods then
+          ParseExc(nErrRecordMethodsNotAllowed,SErrRecordMethodsNotAllowed);
+        ProcType:=GetProcTypeFromToken(CurToken,LastToken=tkclass);
+        Proc:=ParseProcedureOrFunctionDecl(ARec,ProcType,IsGeneric,v);
+        if Proc.Parent is TPasOverloadedProc then
+          TPasOverloadedProc(Proc.Parent).Overloads.Add(Proc)
+        else
+          ARec.Members.Add(Proc);
+        Engine.FinishScope(stProcedure,Proc);
+        end;
       tkGeneric, // Can count as field name
       tkabsolute,
       tkis,
@@ -7043,7 +8337,7 @@ begin
             end;
           UnGetToken;
           end;
-        If AllowVisibility and CheckVisibility(CurTokenString,v) then
+        If AllowVisibility and CheckVisibility(v) then
           begin
           if not (v in [visPrivate,visPublic,visStrictPrivate]) then
             ParseExc(nParserInvalidRecordVisibility,SParserInvalidRecordVisibility);
@@ -7051,7 +8345,15 @@ begin
           Continue;
           end;
         OldCount:=ARec.Members.Count;
-        ParseInlineVarDecl(ARec, ARec.Members, v, AEndToken=tkBraceClose);
+        if (msRecordComposition in CurrentModeswitches)
+            and CurTokenIsIdentifier('contains') then
+          begin
+          if isClass then
+            ParseExc(nParserTypeSyntaxError,SParserTypeSyntaxError);
+          ParseRecordContains(ARec, v, AEndToken=tkBraceClose);
+          end
+        else
+          ParseInlineVarDecl(ARec, ARec.Members, v, AEndToken=tkBraceClose);
         for i:=OldCount to ARec.Members.Count-1 do
           begin
           CurEl:=TPasElement(ARec.Members[i]);
@@ -7109,16 +8411,31 @@ var
   AllowAdvanced : Boolean;
 begin
   Result := TPasRecordType(CreateElement(TPasRecordType, TypeName, Parent, NamePos));
+  Result.RTTIVisibility:=RTTIVisibility;
   Result.PackMode:=PackMode;
   NextToken;
   AllowAdvanced:=(msAdvancedRecords in Scanner.CurrentModeSwitches)
                  and not (Parent is TProcedureBody)
                  and (Result.Name<>'');
   ParseRecordMembers(Result,tkEnd,AllowAdvanced);
+  NextToken;
+  if CurTokenIsIdentifier('align') then
+    begin
+    ExpectToken(tkNumber);
+    Result.Align:=StrToInt(CurtokenString);
+    // Record alignment must be a power of 2 in the range 1..64 (talignrecbad*).
+    if (Result.Align < 1) or (Result.Align > 64)
+        or ((Result.Align and (Result.Align - 1)) <> 0) then
+      ParseExc(nParserExpectTokenError,
+        'Invalid record alignment (must be a power of 2 in 1..64): %s',
+        [CurtokenString]);
+    end
+  else
+    UngetToken;
   Engine.FinishScope(stTypeDef,Result);
 end;
 
-Function IsVisibility(S : String;  var AVisibility :TPasMemberVisibility; IsObjCProtocol : Boolean) : Boolean;
+Function IsVisibility(S : String; var AVisibility: TPasMemberVisibility; IsObjCProtocol: Boolean): Boolean;
 
 Const
   VNames : array[TPasMemberVisibility] of string =
@@ -7142,10 +8459,12 @@ begin
     end;
 end;
 
-function TPasParser.CheckVisibility(S: String; var AVisibility: TPasMemberVisibility; IsObjCProtocol : Boolean = false): Boolean;
+function TPasParser.CheckVisibility(var AVisibility: TPasMemberVisibility; IsObjCProtocol: Boolean
+  ): Boolean;
 
 Var
   B : Boolean;
+  s: String;
 
 begin
   if CurtokenEscaped then
@@ -7191,7 +8510,8 @@ begin
 end;
 
 procedure TPasParser.ParseClassFields(AType: TPasClassType;
-  const AVisibility: TPasMemberVisibility; IsClassField: Boolean);
+  const AVisibility: TPasMemberVisibility; IsClassField: Boolean;
+  IsThreadVar: Boolean);
 
 Var
   Element: TPasElement;
@@ -7221,6 +8541,8 @@ begin
     VarEl:=TPasVariable(Element);
     if IsClassField then
       Include(VarEl.VarModifiers,vmClass);
+    if IsThreadVar then
+      Include(VarEl.VarModifiers,vmThread);
     if isStatic then
       Include(VarEl.VarModifiers,vmStatic);
     Engine.FinishScope(stDeclaration,VarEl);
@@ -7233,6 +8555,7 @@ procedure TPasParser.ParseMembersLocalTypes(AType: TPasMembersType;
 Var
   T : TPasType;
   Done : Boolean;
+  TmpVis : TPasMemberVisibility;
 begin
   Done:=False;
   //Writeln('Parsing local types');
@@ -7243,6 +8566,24 @@ begin
     NextToken;
     end;
   Repeat
+    // A generic type may not be declared nested inside another generic type
+    // (FPC rejects e.g. "generic TInner<U>" inside "generic TOuter<T>" — tgeneric21).
+    if (CurToken=tkGeneric) and Assigned(AType.GenericTemplateTypes)
+        and (AType.GenericTemplateTypes.Count>0) then
+      ParseExc(nParserXNotAllowedInY,SParserXNotAllowedInY,
+               ['generic type','a generic type']);
+    // FPC allows an empty type section.
+    TmpVis:=visPublic;
+    if ((CurToken=tkIdentifier) and (not CurTokenEscaped)
+        and (SameText(CurTokenString,'strict')
+             or IsVisibility(LowerCase(CurTokenString),TmpVis,
+                  (AType is TPasClassType) and (TPasClassType(AType).ObjKind=okObjcProtocol))))
+       or not (CurToken in [tkIdentifier,tkGeneric,tkSquaredBraceOpen]) then
+      begin
+      UngetToken;
+      Done:=True;
+      break;
+      end;
     T:=ParseTypeDecl(AType);
     T.Visibility:=AVisibility;
     AType.Members.Add(t);
@@ -7258,7 +8599,13 @@ begin
       end;
     tkIdentifier:
       begin
-      Done:=CheckVisibility(CurTokenString,AVisibility);
+      // Only RECOGNISE a visibility here: the caller reads it. Consuming
+      // `strict private` and putting back one token lost the `strict`.
+      TmpVis:=visPublic;
+      Done:=(not CurTokenEscaped)
+        and (SameText(CurTokenString,'strict')
+             or IsVisibility(LowerCase(CurTokenString),TmpVis,
+                  (AType is TPasClassType) and (TPasClassType(AType).ObjKind=okObjcProtocol)));
       if not done and CheckCurtokenIsFinal(aType) then
         Done:=True;
       end;
@@ -7289,6 +8636,19 @@ end;
 procedure TPasParser.ParseMembersLocalConsts(AType: TPasMembersType;
   AVisibility: TPasMemberVisibility);
 
+  // A visibility starts here (`strict private`, `public`, ...). Only RECOGNISED:
+  // the caller reads it, so the `strict` is not lost.
+  function VisibilityAhead: Boolean;
+  var
+    TmpVis: TPasMemberVisibility;
+  begin
+    TmpVis:=visPublic;
+    Result:=(CurToken=tkIdentifier) and (not CurTokenEscaped)
+      and (SameText(CurTokenString,'strict')
+           or IsVisibility(LowerCase(CurTokenString),TmpVis,
+                (AType is TPasClassType) and (TPasClassType(AType).ObjKind=okObjcProtocol)));
+  end;
+
 Var
   C : TPasConst;
   Done : Boolean;
@@ -7301,6 +8661,20 @@ begin
     NextToken;
     end;
   Repeat
+    // Empty const section guard: a visibility specifier or "final" may follow
+    // "const" directly (empty generator output, IFDEF'ed-out bodies). Do not
+    // consume such a token as a constant name.
+    case CurToken of
+    tkAbsolute,
+    tkIdentifier:
+      if VisibilityAhead then
+        begin
+        UngetToken;
+        Exit;
+        end
+      else if CheckCurtokenIsFinal(aType) then
+        Exit;
+    end;
     SaveIdentifierPosition;
     C:=ParseConstDecl(AType);
     if assigned(C) then
@@ -7317,7 +8691,7 @@ begin
     case CurToken of
     tkAbsolute,
     tkIdentifier:
-      Done:=CheckVisibility(CurTokenString,AVisibility) or CheckCurtokenIsFinal(aType);
+      Done:=VisibilityAhead or CheckCurtokenIsFinal(aType);
     tkSquaredBraceOpen:
       if msPrefixedAttributes in CurrentModeswitches then
         repeat
@@ -7360,7 +8734,7 @@ procedure TPasParser.ParseClassMembers(AType: TPasClassType);
 
 
 Type
-  TSectionType = (stNone,stConst,stType,stVar,stClassVar);
+  TSectionType = (stNone,stConst,stType,stVar,stClassVar,stClassThreadVar);
 Var
   CurVisibility : TPasMemberVisibility;
   CurSection : TSectionType;
@@ -7369,6 +8743,7 @@ Var
   LastToken: TToken;
   PropEl: TPasProperty;
   MethodRes: TPasMethodResolution;
+  i, j: Integer;
 
 begin
   CurSection:=stNone;
@@ -7432,6 +8807,19 @@ begin
       else
         CurSection:=stVar;
       end;
+    tkthreadvar:
+      begin
+      // `class threadvar` - a class variable with one copy per thread.
+      // vcl-compat's TThreadPool declares `class threadvar QueueThread`.
+      if not haveClass then
+        ParseExc(nParserXNotAllowedInY,SParserXNotAllowedInY,['THREADVAR',ObjKindNames[AType.ObjKind]]);
+      if (AType.ObjKind in okWithFields)
+        or (AType.ObjKind in okAllHelpers) then
+        // ok
+      else
+        ParseExc(nParserXNotAllowedInY,SParserXNotAllowedInY,['THREADVAR',ObjKindNames[AType.ObjKind]]);
+      CurSection:=stClassThreadVar;
+      end;
     tkabsolute,
     tkIdentifier:
      // create the TPasVariable here, so that SourceLineNumber is correct
@@ -7440,7 +8828,7 @@ begin
         NextToken;
         Continue;
         end
-      else if CheckVisibility(CurTokenString,CurVisibility,(AType.ObjKind=okObjcProtocol)) then
+      else if CheckVisibility(CurVisibility,(AType.ObjKind=okObjcProtocol)) then
         CurSection:=stNone
       else
         begin
@@ -7461,13 +8849,14 @@ begin
           if Curtoken=tkEnd then // case Ta = Class x : String end;
             UngetToken;
           end;
-        stClassVar:
+        stClassVar,
+        stClassThreadVar:
           begin
           if not
             ((AType.ObjKind in okWithClassFields)
             or ((aType.ObjKind=okInterface) and aType.IsExternal)) then
             ParseExc(nParserNoFieldsAllowed,SParserNoFieldsAllowedInX,[ObjKindNames[AType.ObjKind]]);
-          ParseClassFields(AType,CurVisibility,true);
+          ParseClassFields(AType,CurVisibility,true,CurSection=stClassThreadVar);
           end;
         else
           Raise Exception.Create('Internal error 201704251415');
@@ -7506,9 +8895,38 @@ begin
           if CurToken=tkIdentifier then
             begin
             NextToken;
-            IsMethodResolution:=CurToken=tkDot;
+            if CurToken=tkLessThan then
+              begin
+              // Could be method resolution: function IGenericIntf<LongInt>.Method = Impl;
+              // Or a generic method: function Add<T>(args): T;
+              // Skip the <...> tokens and check whether a '.' follows (tgeneric78).
+              i:=1; // nesting level
+              j:=1; // tokens consumed after '<'
+              while (i>0) and (j<20) do
+                begin
+                NextToken;
+                inc(j);
+                if CurToken=tkLessThan then inc(i)
+                else if CurToken=tkGreaterThan then dec(i)
+                else if CurToken=tkEOF then break;
+                end;
+              if i=0 then
+                begin
+                NextToken;
+                inc(j);
+                IsMethodResolution:=CurToken=tkDot;
+                end;
+              // unget consumed tokens back to '<'
+              for i:=1 to j-1 do
+                UngetToken;
+              end
+            else
+              IsMethodResolution:=CurToken=tkDot;
             UngetToken;
-            end;
+            end
+          else if CurToken=tkspecialize then
+            // function specialize IIntf<T>.Method = Impl; (tgeneric79)
+            IsMethodResolution:=true;
           UngetToken;
           end;
         end;
@@ -7589,6 +9007,7 @@ procedure TPasParser.DoParseClassType(AType: TPasClassType);
 var
   s: String;
   Expr: TPasExpr;
+  IsEmptyModifiedClass: Boolean;
 begin
   if (CurToken=tkIdentifier) and (AType.ObjKind in [okClass,okObject]) then
     begin
@@ -7599,8 +9018,11 @@ begin
       NextToken;
       end;
     end;
-  // Parse ancestor list
-  AType.IsForward:=(CurToken=tkSemiColon);
+  // Parse ancestor list.
+  // A bare "TFoo = class;" is a forward declaration. "TFoo = class abstract;"
+  // (or "class sealed;") has a modifier and is a complete but empty class, not a forward 
+  AType.IsForward:=(CurToken=tkSemiColon) and (AType.Modifiers.Count=0);
+  IsEmptyModifiedClass:=(CurToken=tkSemiColon) and (AType.Modifiers.Count>0);
   if (CurToken=tkBraceOpen) then
     begin
     // read ancestor and interfaces
@@ -7628,7 +9050,7 @@ begin
     AType.HelperForType:=ParseTypeReference(AType,false,Expr);
     end;
   Engine.FinishScope(stAncestors,AType);
-  if AType.IsShortDefinition or AType.IsForward then
+  if AType.IsShortDefinition or AType.IsForward or IsEmptyModifiedClass then
     UngetToken
   else
     begin
@@ -7688,6 +9110,7 @@ procedure TPasParser.DoParseArrayType(ArrType: TPasArrayType);
 var
   S: String;
   RangeExpr: TPasExpr;
+  IsEqual: Boolean;
 begin
   NextToken;
   S:='';
@@ -7740,7 +9163,16 @@ begin
   // TPasProcedureType parsing has eaten the semicolon;
   // We know it was a local definition if the array def (ArrType) is the parent
   if (ArrType.ElType is TPasProcedureType) and (ArrType.ElType.Parent=ArrType) then
+    begin
+    // A typed constant (`array[0..1] of Procedure = (@a, @b)`) stops the
+    // procedure-type parse at the '=' without eating a semicolon, so there is
+    // nothing to give back there.
+    NextToken;
+    IsEqual:=CurToken=tkEqual;
     UnGetToken;
+    if not IsEqual then
+      UnGetToken;
+    end;
 end;
 
 function TPasParser.ParseClassDecl(Parent: TPasElement;
@@ -7750,7 +9182,7 @@ function TPasParser.ParseClassDecl(Parent: TPasElement;
 Var
   isExternal, isSealed, isAbstract, ok: Boolean;
   AExternalNameSpace,AExternalName : String;
-  PCT:TPasClassType;
+  ClassEl: TPasClassType;
 
 begin
   NextToken;
@@ -7766,11 +9198,15 @@ begin
     end;
   isAbstract:=False;
   isSealed:=False;
-  // Abstract can appear before 'external'
-  if (AObjKind = okClass) and (CurTokenIsIdentifier('abstract') or CurTokenIsIdentifier('sealed')) then
+  // abstract/sealed modifiers (before 'external'). FPC allows them on classes and
+  // TP objects, and they may be repeated/idempotent (class abstract abstract ...).
+  while (AObjKind in [okClass, okObject])
+      and (CurTokenIsIdentifier('abstract') or CurTokenIsIdentifier('sealed')) do
     begin
-    isAbstract:=CurTokenIsIdentifier('abstract');
-    isSealed:=CurTokenIsIdentifier('sealed');
+    if CurTokenIsIdentifier('abstract') then
+      isAbstract:=True;
+    if CurTokenIsIdentifier('sealed') then
+      isSealed:=True;
     NextToken;
     end;
   isExternal:=DoParseClassExternalHeader(AObjKind,AExternalNameSpace,AExternalName);
@@ -7780,34 +9216,36 @@ begin
       ParseExcSyntaxError;
     NextToken;
     end;
-  PCT := TPasClassType(CreateElement(TPasClassType, AClassName,
+  ClassEl := TPasClassType(CreateElement(TPasClassType, AClassName,
     Parent, NamePos));
-  Result:=PCT;
+  Result:=ClassEl;
   ok:=false;
   try
     if IsAbstract then
-      PCT.Modifiers.Add('abstract');
+      ClassEl.Modifiers.Add('abstract');
     if IsSealed then
-      PCT.Modifiers.Add('sealed');
-    PCT.HelperForType:=nil;
-    PCT.IsExternal:=IsExternal;
+      ClassEl.Modifiers.Add('sealed');
+    ClassEl.HelperForType:=nil;
+    ClassEl.IsExternal:=IsExternal;
     if AExternalName<>'' then
-      PCT.ExternalName:={$ifdef pas2js}DeQuoteString{$else}AnsiDequotedStr{$endif}(AExternalName,'''');
+      ClassEl.ExternalName:={$ifdef pas2js}DeQuoteString{$else}AnsiDequotedStr{$endif}(AExternalName,'''');
     if AExternalNameSpace<>'' then
-      PCT.ExternalNameSpace:={$ifdef pas2js}DeQuoteString{$else}AnsiDequotedStr{$endif}(AExternalNameSpace,'''');
-    PCT.ObjKind := AObjKind;
-    PCT.PackMode:=PackMode;
+      ClassEl.ExternalNameSpace:={$ifdef pas2js}DeQuoteString{$else}AnsiDequotedStr{$endif}(AExternalNameSpace,'''');
+    ClassEl.ObjKind := AObjKind;
+    ClassEl.PackMode:=PackMode;
     if AObjKind=okInterface then
       begin
       if SameText(Scanner.CurrentValueSwitch[vsInterfaces],'CORBA') then
-        PCT.InterfaceType:=citCorba;
+        ClassEl.InterfaceType:=citCorba;
       end;
-    DoParseClassType(PCT);
+    if not ClassEl.IsExternal then
+      ClassEl.RTTIVisibility:=RTTIVisibility;
+    DoParseClassType(ClassEl);
     Engine.FinishScope(stTypeDef,Result);
     ok:=true;
   finally
     if not ok then
-      PCT.Parent:=nil; // clear references from members to PCT
+      ClassEl.Parent:=nil; // clear references from members to ClassEl
   end;
 end;
 
@@ -8049,7 +9487,10 @@ begin
     if NeedUnget then
       Parser.NextToken;
     tk:=Parser.CurToken;
-    if (tk in [tkend,tkelse])
+    // A further semicolon is an EMPTY STATEMENT, which is legal after a
+    // handler: fcl-wit's utcrundirtests ends one with `lErr:=...;;` and fpc
+    // accepts it. Ungetting below leaves it for the enclosing except block.
+    if (tk in [tkend,tkelse,tkSemicolon])
         or ((tk=tkIdentifier) and (lowercase(Parser.CurTokenString)='on')) then
       // ok
     else
@@ -8252,6 +9693,7 @@ procedure TPasParser.TParseStatementParams.ParseFor;
 var
   ForLoop: TPasImplForLoop;
   Expr: TPasExpr;
+  CastParams: TParamsExpr;
   lt: TLoopType;
   SrcPos: TPasSourcePos;
   isVarDef : Boolean;
@@ -8265,10 +9707,12 @@ begin
     if not IsVarDef then
       Parser.UngetToken;
     end;
+  ForLoop.IsVarDef:=isVarDef; // set on every parse path (for var I:=, for var I: T:=, for var I in)
   SrcPos:=Parser.CurTokenPos;
   Parser.ExpectIdentifier;
   Expr:=Parser.CreatePrimitiveExpr(ForLoop,pekIdent,Parser.CurTokenString);
   ForLoop.VariableName:=Expr;
+  ForLoop.IsVarDef:=IsVarDef;
   repeat
     Parser.NextToken;
     case Parser.CurToken of
@@ -8301,6 +9745,18 @@ begin
           Parser.CreatePrimitiveExpr(ForLoop,pekIdent,Parser.CurTokenString),
           eopSubIdent,SrcPos);
         ForLoop.VariableName:=Expr;
+        end;
+      tkBraceOpen:
+        begin
+        // The loop variable is a typecast: for Pointer(N) in List do
+        if IsVarDef then
+          Parser.ParseExc(nParserExpectedAssignIn,SParserExpectedAssignIn);
+        CastParams:=Parser.ParseParams(ForLoop,pekFuncParams);
+        CastParams.Value:=Expr;
+        Expr.Parent:=CastParams;
+        Expr:=CastParams;
+        ForLoop.VariableName:=Expr;
+        Parser.UngetToken;
         end;
     else
       Parser.ParseExc(nParserExpectedAssignIn,SParserExpectedAssignIn);
@@ -8434,13 +9890,8 @@ end;
 procedure TPasParser.TParseStatementParams.ParseVarStatement;
 
 var
-  List : TFPList;
   VarSt : TPasInlineVarDeclStatement;
   SrcPos: TPasSourcePos;
-  I : Integer;
-  V : TPasVariable;
-  Obj: TObject;
-
 begin
   // var a : Integer;
   // var a : Integer = Expr;
@@ -8449,25 +9900,7 @@ begin
   VarSt:=TPasInlineVarDeclStatement(CreateElement(TPasInlineVarDeclStatement,SrcPos));
   NewImplElement:=VarSt;
   CurBlock.AddElement(VarSt);
-  List := TFPList.Create;
-  try
-    Parser.ParseVarList(VarSt,List,visDefault,dptInline);
-    For I:=0 to List.Count-1 do
-      begin
-      V:=TPasVariable(List[i]);
-      List[i]:=Nil;
-      VarSt.Declarations.Add(V);
-      end;
-  finally
-     For I:=0 to List.count-1 do
-       if List[i]<>Nil then
-         begin
-         Obj:=TObject(List[I]);
-         Obj.Free;
-         end;
-     List.Free;
-  end;
-
+  Parser.ParseVarList(VarSt,VarSt.Declarations,visDefault,dptInline);
 end;
 
 function TPasParser.TParseStatementParams.ParseOn: boolean;
@@ -8629,6 +10062,11 @@ begin
       Mark:=TPasImplLabelMark(CreateElement(TPasImplLabelMark,SrcPos));
       Mark.LabelId:=TPrimitiveExpr(Left).Value;
       CurBlock.AddElement(Mark);
+      // A label mark completes a statement position like any other element. Not
+      // recording it left the statement loop thinking none had been parsed, and
+      // a label immediately before END then consumed the END itself.
+      if NewImplElement=nil then
+        NewImplElement:=Mark;
       end;
   else
     // simple statement (function call)

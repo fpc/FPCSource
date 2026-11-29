@@ -22,8 +22,8 @@ uses
   MemCheck,
   {$ENDIF}
   Classes, consoletestrunner, tcconverter, TCModules, TCSrcMap,
-  TCFiler, TCUnitSearch, TCOptimizations, TCGenerics, TCPrecompile, 
-  TCPas2JSAnalyzer;
+  TCFiler, TCUnitSearch, TCOptimizations, TCGenerics, TCPrecompile,
+  TCPas2JSAnalyzer, tcoperatoroverload;
 
 type
 

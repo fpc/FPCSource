@@ -35,15 +35,6 @@ type
    tdynarraytypedata =
 {$ifndef FPC_REQUIRES_PROPER_ALIGNMENT}
    packed
-{$else}
-  {$ifdef powerpc64}
-    { 3.0.0 does not align elType field on a 8-byte boundary,
-      thus use packed also in this case }
-    {$ifdef VER3_0_0}
-      packed
-    {$endif VER3_0_0}
-  {$endif powerpc64}
-
 {$endif FPC_REQUIRES_PROPER_ALIGNMENT}
    record
      {$if declared(TRttiDataCommon)}
@@ -52,17 +43,9 @@ type
      case TTypeKind of
        tkArray: (
          elSize : SizeUInt;
-         {$ifdef VER3_0}
-         elType2 : Pointer;
-         {$else}
          elType2 : PPointer;
-         {$endif}
          varType : Longint;
-         {$ifdef VER3_0}
-         elType : Pointer;
-         {$else}
          elType : PPointer;
-         {$endif}
        );
        { include for proper alignment }
        tkInt64: (
@@ -97,26 +80,19 @@ function fpc_dynarray_high(p : pointer) : tdynarrayindex;[Public,Alias:'FPC_DYNA
 
 procedure fpc_dynarray_clear(var p : pointer;ti : pointer); [Public,Alias:'FPC_DYNARRAY_CLEAR']; compilerproc;
   var
-     realp : pdynarray;
+    pv : pdynarray;
   begin
-    if (P=Nil) then
+    pv:=p;
+    if not assigned(pv) then
       exit;
-    realp:=pdynarray(p-sizeof(tdynarray));
-    if realp^.refcount=0 then
-      HandleErrorAddrFrameInd(204,get_pc_addr,get_frame);
-
-    if (realp^.refcount>0) and declocked(realp^.refcount) then
-      begin
-{$ifdef VER3_0}
-        ti:=aligntoptr(ti+2+PByte(ti)[1]);
-{$else VER3_0}
-        ti:=aligntoqword(ti+2+PByte(ti)[1]);
-{$endif VER3_0}
-        if assigned(pdynarraytypedata(ti)^.elType) then
-          int_finalizearray(p,pdynarraytypedata(ti)^.elType{$ifndef VER3_0}^{$endif},realp^.high+1);
-        freemem(realp);
-      end;
     p:=nil;
+    if (pv[-1].refcount=1) or (pv[-1].refcount>0) and declocked(pv[-1].refcount) then
+      begin
+        ti:=pdynarraytypedata(aligntoqword(ti+2+PByte(ti)[1]))^.elType;
+        if assigned(ti) then
+          int_finalizearray(pv,PPointer(ti)^,pv[-1].high+1);
+        freemem(pv-1);
+      end;
   end;
 
 { alias for internal use }
@@ -124,17 +100,9 @@ Procedure fpc_dynarray_clear (var p : pointer;ti : pointer);[external name 'FPC_
 
 
 procedure fpc_dynarray_incr_ref(p : pointer);[Public,Alias:'FPC_DYNARRAY_INCR_REF']; compilerproc;
-  var
-     realp : pdynarray;
   begin
-     if p=nil then
-       exit;
-
-     realp:=pdynarray(p-sizeof(tdynarray));
-     if realp^.refcount=0 then
-       HandleErrorAddrFrameInd(204,get_pc_addr,get_frame)
-     else if realp^.refcount>0 then
-       inclocked(realp^.refcount);
+     if assigned(p) and (pdynarray(p)[-1].refcount>0) then
+       inclocked(pdynarray(p)[-1].refcount);
   end;
 
 { provide local access to dynarr_decr_ref for dynarr_setlength }
@@ -159,98 +127,56 @@ procedure fpc_dynarray_setlength(var p : pointer;pti : pointer;
 
   var
      i : tdynarrayindex;
-     movelen,
-     size : sizeint;
+     movelen,size,_size,elesize,oldlen,newlen : sizeint;
      { contains the "fixed" pointers where the refcount }
      { and high are at positive offsets                 }
      realp,newp : pdynarray;
-     ti : pointer;
-     elesize : sizeint;
-     eletype,eletypemngd : pointer;
-     movsize : sizeint;
+     ti,eletypemngd : pointer;
 
   begin
+     newlen:=dims[0];
      { negative or zero length? }
-     if dims[0]<=0 then
-       { negative length is not allowed }
-       if dims[0]<0 then
-         HandleErrorAddrFrameInd(201,get_pc_addr,get_frame)
-       else
-         begin
-           { if the new dimension is 0, we've to release all data }
-           fpc_dynarray_clear(p,pti);
-           exit;
-         end;
+     if newlen<=0 then
+       begin
+         { negative length is not allowed }
+         if newlen<0 then
+           HandleErrorAddrFrameInd(201,get_pc_addr,get_frame);
+         { if the new dimension is 0, we've to release all data }
+         fpc_dynarray_clear(p,pti);
+         exit;
+       end;
 
      { skip kind and name }
-{$ifdef VER3_0}
-     ti:=aligntoptr(Pointer(pti)+2+PByte(pti)[1]);
-{$else VER3_0}
      ti:=aligntoqword(Pointer(pti)+2+PByte(pti)[1]);
-{$endif VER3_0}
 
      elesize:=pdynarraytypedata(ti)^.elSize;
-     {$ifdef VER3_0}
-     eletype:=pdynarraytypedata(ti)^.elType2;
-     {$else}
-     eletype:=pdynarraytypedata(ti)^.elType2^;
-     {$endif}
      { only set if type needs finalization }
-     {$ifdef VER3_0}
      eletypemngd:=pdynarraytypedata(ti)^.elType;
-     {$else}
-     if assigned(pdynarraytypedata(ti)^.elType) then
-       eletypemngd:=pdynarraytypedata(ti)^.elType^
-     else
-       eletypemngd:=nil;
-     {$endif}
+     if assigned(eletypemngd) then
+       eletypemngd:=PPointer(eletypemngd)^;
 
      { determine new memory size, throw a runtime error on overflow }
 {$push} {$q+,r+}
-     size:=elesize*dims[0]+sizeof(tdynarray);
+     size:=elesize*newlen+sizeof(tdynarray);
 {$pop}
 
-     { not assigned yet? }
-     if not(assigned(p)) then
+     if assigned(p) then
        begin
-          newp:=AllocMem(size);
-{$ifndef VER3_0}
-          { call int_InitializeArray for management operators }
-          if assigned(eletypemngd) and (PTypeKind(eletype)^ in [tkRecord, tkObject]) then
-            int_InitializeArray(pointer(newp)+sizeof(tdynarray), eletype, dims[0]);
-{$endif VER3_0}
-       end
-     else
-       begin
-          realp:=pdynarray(p-sizeof(tdynarray));
-          newp := realp;
-
-          if realp^.refcount<>1 then
+          oldlen:=pdynarray(p-sizeof(tdynarray))^.high+1;
+          if pdynarray(p-sizeof(tdynarray))^.refcount<>1 then
             begin
-               { make an unique copy }
                newp:=getmem(size);
-               fillchar(newp^,sizeof(tdynarray),0);
-               if realp^.high < dims[0] then
-                 movelen := realp^.high+1
-               else
-                 movelen := dims[0];
-               movsize := elesize*movelen;
-               move(p^,(pointer(newp)+sizeof(tdynarray))^, movsize);
-               if size-sizeof(tdynarray)>movsize then
-                 begin
-                   fillchar((pointer(newp)+sizeof(tdynarray)+movsize)^,size-sizeof(tdynarray)-movsize,0);
-{$ifndef VER3_0}
-                   if assigned(eletypemngd) and (PTypeKind(eletype)^ in [tkRecord, tkObject]) then
-                     int_InitializeArray(pointer(newp)+sizeof(tdynarray)+movsize, eletype, dims[0]-movelen);
-{$endif VER3_0}
-                 end;
-
+               { make an unique copy }
+               movelen:=oldlen;
+               if newlen<movelen then
+                 movelen:=newlen;
+               move(p^,(pointer(newp)+sizeof(tdynarray))^,elesize*movelen);
                { increment ref. count of managed members }
                if assigned(eletypemngd) then
                  int_AddRefArray(pointer(newp)+sizeof(tdynarray),eletypemngd,movelen);
 
                { a declock(ref. count) isn't enough here }
-               { it could be that the in MT environments  }
+               { it could be that the in MT environments }
                { in the mean time the refcount was       }
                { decremented                             }
 
@@ -258,41 +184,38 @@ procedure fpc_dynarray_setlength(var p : pointer;pti : pointer;
                { if the array is now removed             }
                fpc_dynarray_clear(p,pti);
             end
-          else if dims[0]<newp^.high+1 then
+          else
             begin
-               { shrink the array }
-               if assigned(eletypemngd) then
-                 int_finalizearray(pointer(newp)+sizeof(tdynarray)+
-                    elesize*dims[0],
-                    eletypemngd,newp^.high-dims[0]+1);
-               reallocmem(realp,size);
-               newp := realp;
-            end
-          else if dims[0]>newp^.high+1 then
-            begin
-               { grow the array }
-               reallocmem(realp,size);
-               newp := realp;
-               fillchar((pointer(newp)+sizeof(tdynarray)+elesize*(newp^.high+1))^,
-                 (dims[0]-newp^.high-1)*elesize,0);
-{$ifndef VER3_0}
-               { call int_InitializeArray for management operators }
-               if assigned(eletypemngd) and (PTypeKind(eletype)^ in [tkRecord, tkObject]) then
-                 int_InitializeArray(pointer(newp)+sizeof(tdynarray)+elesize*(newp^.high+1),
-                   eletype, dims[0]-newp^.high-1);
-{$endif VER3_0}
+               { Finalize if shrinking. }
+               if assigned(eletypemngd) and (newlen<oldlen) then
+                 int_finalizearray(p+elesize*newlen,eletypemngd,oldlen-newlen);
+               realp:=p-sizeof(tdynarray);
+               newp:=reallocmem(realp,size);
             end;
+       end
+     else
+       begin
+          oldlen:=0;
+          newp:=AllocMem(size);
        end;
-    p:=pointer(newp)+sizeof(tdynarray);
-    newp^.refcount:=1;
-    newp^.high:=dims[0]-1;
-    { handle nested arrays }
-    if dimcount>1 then
-      begin
-         for i:=0 to dims[0]-1 do
-           int_dynarray_setlength(pointer((pointer(newp)+sizeof(tdynarray)+i*elesize)^),
-             eletype,dimcount-1,@dims[1]);
-      end;
+     if newlen>oldlen then
+       begin
+          { Initialize new items. }
+          if oldlen<>0 then { Skip if AllocMem was used. CAREFUL: Assigned(p) won’t work because of fpc_dynarray_clear above. }
+            fillchar((pointer(newp)+sizeof(tdynarray)+elesize*oldlen)^,(newlen-oldlen)*elesize,0);
+          if assigned(eletypemngd) and (PTypeKind(eletypemngd)^ in [tkRecord, tkObject, tkArray]) and RTTIManagementAndSize(eletypemngd, rotInitialize, _size, true) then
+            int_InitializeArray(pointer(newp)+sizeof(tdynarray)+elesize*oldlen,eletypemngd,newlen-oldlen);
+       end;
+     p:=pointer(newp)+sizeof(tdynarray);
+     newp^.refcount:=1;
+     newp^.high:=newlen-1;
+     { handle nested arrays }
+     if dimcount>1 then
+       begin
+          for i:=0 to newlen-1 do
+            int_dynarray_setlength(pointer((pointer(newp)+sizeof(tdynarray)+i*elesize)^),
+              pdynarraytypedata(ti)^.elType2^,dimcount-1,@dims[1]);
+       end;
   end;
 
 
@@ -304,7 +227,7 @@ function int_array_to_dynarray_copy(psrc : pointer;ti : pointer;
     ) : fpc_stub_dynarray;[external name 'FPC_ARR_TO_DYNARR_COPY'];
 
 
-{$if defined(VER3_0) or defined(VER3_2)}
+{$if defined(VER3_2)}
 function fpc_dynarray_copy(psrc : pointer;ti : pointer;
     lowidx,count:tdynarrayindex) : fpc_stub_dynarray;[Public,Alias:'FPC_DYNARR_COPY'];compilerproc;
   var
@@ -315,29 +238,19 @@ function fpc_dynarray_copy(psrc : pointer;ti : pointer;
      fpc_dynarray_clear(pointer(result),ti);
      if psrc=nil then
        exit;
-
      realpsrc:=pdynarray(psrc-sizeof(tdynarray));
 
-{$ifdef VER3_0}
-     tti:=aligntoptr(ti+2+PByte(ti)[1]);
-{$else VER3_0}
      tti:=aligntoqword(ti+2+PByte(ti)[1]);
-{$endif VER3_0}
-
      elesize:=pdynarraytypedata(tti)^.elSize;
-{$ifdef VER3_0}
-     eletype:=pdynarraytypedata(tti)^.elType;
-{$else VER3_0}
      { only set if type needs finalization }
      if assigned(pdynarraytypedata(tti)^.elType) then
        eletype:=pdynarraytypedata(tti)^.elType^
      else
        eletype:=nil;
-{$endif VER3_0}
 
-     fpc_array_to_dynarray_copy(psrc,ti,lowidx,count,realpsrc^.high+1,elesize,eletype);
+     result:=fpc_array_to_dynarray_copy(psrc,ti,lowidx,count,realpsrc^.high+1,elesize,eletype);
   end;
-{$endif VER3_0 or VER3_2}
+{$endif VER3_2}
 
 { copy a custom array (open/dynamic/static) to dynamic array }
 function fpc_array_to_dynarray_copy(psrc : pointer;ti : pointer;
@@ -388,7 +301,6 @@ function fpc_array_to_dynarray_copy(psrc : pointer;ti : pointer;
   end;
 
 
-{$ifndef VER3_0}
 procedure fpc_dynarray_delete(var p : pointer;source,count : SizeInt;pti : pointer);
    var
       newlen : tdynarrayindex;
@@ -572,7 +484,7 @@ procedure fpc_dynarray_insert(var p : pointer;source : SizeInt;data : pointer;co
 
 procedure fpc_dynarray_concat_multi(var dest : pointer; pti: pointer; const sarr:array of pointer); compilerproc;
   var
-    i,firstnonempty,elesize,totallen,copybytes,skip : sizeint;
+    i,firstnonempty,elesize,totallen,copybytes,newdestdatapos : sizeint;
     newp,realp,copysrc,olddestp : pdynarray;
     ti,eletypemngd,copydest : pointer;
   begin
@@ -606,46 +518,67 @@ procedure fpc_dynarray_concat_multi(var dest : pointer; pti: pointer; const sarr
     if Assigned(eletypemngd) then
       eletypemngd:=PPointer(eletypemngd)^;
 
-    { Can append? }
     olddestp:=dest;
-    if (olddestp=sarr[firstnonempty]) and (olddestp[-1].refcount=1) then
+    { Reallocate when possible; in the hope this will reuse the chunk more often than do a redundant copy. }
+    if assigned(olddestp) and (olddestp[-1].refcount=1) then
       begin
-        { Append, and be careful with 'dest' occuring among pieces. }
+        if assigned(eletypemngd) then
+          begin
+            { Find dest occurrence among inputs. If found, reuse: remember its position, don't finalize now and don't AddRef later. }
+            newdestdatapos:=0;
+            for i:=0 to high(sarr) do
+              if assigned(sarr[i]) then
+                if sarr[i]<>olddestp then
+                  inc(newdestdatapos,pdynarray(sarr[i])[-1].high+1)
+                else
+                  break;
+            if newdestdatapos=totallen then { Dest doesn't occur among inputs. }
+              int_FinalizeArray(olddestp,eletypemngd,olddestp[-1].high+1);
+          end;
         realp:=olddestp-1;
         newp:=reallocmem(realp,totallen*elesize+sizeof(tdynarray));
-        copydest:=pointer(newp+1)+(newp^.high+1)*elesize;
-        inc(firstnonempty); { Start from the next element. }
+        { First array can be skipped if appending. }
+        if olddestp=sarr[firstnonempty] then
+          inc(firstnonempty);
       end
     else
       begin
-        olddestp:=nil; { Append case is distinguished later as assigned(olddestp). }
+        olddestp:=nil; { Realloc case is distinguished later as assigned(olddestp). }
         { allocate new array }
         newp:=getmem(totallen*elesize+sizeof(tdynarray));
         newp^.refcount:=1;
-        copydest:=newp+1;
       end;
 
-    while firstnonempty<=high(sarr) do
+    { Copy arrays from last to the first, so that possible occurences of Dest could read from the beginning of the reallocated Dest. }
+    copydest:=pointer(newp+1)+totallen*elesize;
+    for i:=high(sarr) downto firstnonempty do
       begin
-        copysrc:=sarr[firstnonempty];
-        inc(firstnonempty);
+        copysrc:=sarr[i];
         if not assigned(copysrc) then
           continue;
         if copysrc=olddestp then
           { Dest used as one of the pieces! Use new pointer instead. Array header still conveniently contains original 'high'.
-            Can trigger only when appending, as otherwise olddestp = nil. }
+            Can trigger only in the ReallocMem case, as otherwise olddestp = nil. }
           copysrc:=newp+1;
         copybytes:=(copysrc[-1].high+1)*elesize;
+        dec(copydest,copybytes);
         move(copysrc^,copydest^,copybytes);
-        inc(copydest,copybytes);
       end;
 
     if assigned(eletypemngd) then
       begin
-        skip:=0;
-        if assigned(olddestp) then
-          skip:=newp^.high+1;
-        int_AddRefArray(pointer(newp+1)+skip*elesize,eletypemngd,totallen-skip);
+        { AddRef everything in GetMem case or if Dest data was not reused in the ReallocMem case. }
+        if not assigned(olddestp) or (newdestdatapos=totallen) then
+          int_AddRefArray(pointer(newp+1),eletypemngd,totallen)
+        else
+          begin
+            { Dest := A + Dest + B, Dest data reused. }
+            if newdestdatapos>0 then
+              { AddRef A. Since Dest := Dest + B is a common case, shortcut if nothing to do. }
+              int_AddRefArray(newp+1,eletypemngd,newdestdatapos);
+            { AddRef B. }
+            int_AddRefArray(pointer(newp+1)+(newdestdatapos+newp^.high+1)*elesize,eletypemngd,totallen-(newdestdatapos+newp^.high+1));
+          end;
       end;
 
     if not assigned(olddestp) then
@@ -678,28 +611,44 @@ procedure fpc_dynarray_concat(var dest : pointer; pti: pointer; const src1,src2 
     eletypemngd:=pdynarraytypedata(ti)^.elType;
     if assigned(eletypemngd) then
       eletypemngd:=PPointer(eletypemngd)^;
+    ofs2:=(pdynarray(src1)[-1].high+1)*elesize; { Offset of src2 data in the resulting array. }
 
     olddestp:=dest;
-    { Can append? }
-    if (olddestp=src1) and (olddestp[-1].refcount=1) then
+    { Reallocate when possible; in the hope this will reuse the chunk more often than do a redundant copy. }
+    if assigned(olddestp) and (olddestp[-1].refcount=1) then
       begin
-        { Append, and be careful with dest = src2. }
+        { Finalize old dest contents, if they aren't going to be reused. }
+        if assigned(eletypemngd) and (olddestp<>src1) and (olddestp<>src2) then
+          int_FinalizeArray(olddestp,eletypemngd,olddestp[-1].high+1);
+
         realp:=olddestp-1;
         newp:=reallocmem(realp,totallen*elesize+sizeof(tdynarray));
+        { Copy src2 first, as in the case of olddestp = src2 it must be copied first and in other cases the order does not matter. }
         copysrc:=src2;
-        if src2=olddestp then
+        if copysrc=olddestp then
           { Use new pointer instead. Array header still conveniently contains original 'high'. }
           copysrc:=newp+1;
-        move(copysrc^,(pointer(newp+1)+(newp^.high+1)*elesize)^,(copysrc[-1].high+1)*elesize);
+        move(copysrc^,(pointer(newp+1)+ofs2)^,(copysrc[-1].high+1)*elesize);
+        if olddestp<>src1 then { Not an append, need to copy src1? }
+          move(src1^,newp[1],(pdynarray(src1)[-1].high+1)*elesize);
+
+        { AddRef new data. }
         if assigned(eletypemngd) then
-          int_AddRefArray(pointer(newp+1)+(newp^.high+1)*elesize,eletypemngd,copysrc[-1].high+1);
+          if src1=olddestp then
+            { Dest data stayed in the same position; AddRef only copied src2. }
+            int_AddRefArray(pointer(newp+1)+ofs2,eletypemngd,copysrc[-1].high+1)
+          else if src2=olddestp then
+            { Dest data was moved as if it was src2; AddRef only copied src1. }
+            int_AddRefArray(newp+1,eletypemngd,pdynarray(src1)[-1].high+1)
+          else
+            { Dest data was not used, AddRef everything. }
+            int_AddRefArray(newp+1,eletypemngd,totallen);
       end
     else
       begin
         { allocate new array }
         newp:=getmem(totallen*elesize+sizeof(tdynarray));
         newp^.refcount:=1;
-        ofs2:=(pdynarray(src1)[-1].high+1)*elesize;
         move(src1^,newp[1],ofs2);
         move(src2^,(pointer(newp+1)+ofs2)^,(pdynarray(src2)[-1].high+1)*elesize);
 
@@ -713,14 +662,19 @@ procedure fpc_dynarray_concat(var dest : pointer; pti: pointer; const src1,src2 
     newp^.high:=totallen-1;
     dest:=newp+1;
   end;
-{$endif VER3_0}
-
 
 procedure DynArraySetLength(var a: Pointer; typeInfo: Pointer; dimCnt: SizeInt; lengthVec: PSizeInt);
   external name 'FPC_DYNARR_SETLENGTH';
 
 function DynArraySize(a : pointer): tdynarrayindex;
   external name 'FPC_DYNARRAY_LENGTH';
+
+function DynArrayRefCount(a : pointer): SizeInt;
+  begin
+    if a=nil then
+      exit(0);
+    result:=pdynarray(a)[-1].refcount;
+  end;
 
 procedure DynArrayClear(var a: Pointer; typeInfo: Pointer);
   external name 'FPC_DYNARRAY_CLEAR';
@@ -734,18 +688,10 @@ function DynArrayDim(typeInfo: Pointer): Integer;
     while (typeInfo <> nil) and (pdynarraytypeinfo(typeInfo)^.kind = tkDynArray) do
     begin
       { skip kind and name }
-{$ifdef VER3_0}
-      typeInfo:=aligntoptr(typeInfo+2+PByte(typeInfo)[1]);
-{$else VER3_0}
       typeInfo:=aligntoqword(typeInfo+2+PByte(typeInfo)[1]);
-{$endif VER3_0}
 
       { element type info}
-      {$ifdef VER3_0}
-      typeInfo:=pdynarraytypedata(typeInfo)^.elType2;
-      {$else VER3_0}
       typeInfo:=pdynarraytypedata(typeInfo)^.elType2^;
-      {$endif VER3_0}
 
       Inc(result);
     end;
@@ -763,8 +709,8 @@ function DynArrayBounds(a: Pointer; typeInfo: Pointer): TBoundArray;
         exit
       else
       begin
-        result[i]:=DynArraySize(a)-1;
         a:=PPointerArray(a)^[0];
+        result[i]:=DynArraySize(a)-1;
       end;
   end;
 
@@ -795,20 +741,12 @@ function DynArrayIndex(a: Pointer; const indices: array of SizeInt; typeInfo: Po
     for i:=0 to h do
     begin
       { skip kind and name }
-{$ifdef VER3_0}
-      typeInfo:=aligntoptr(Pointer(typeInfo)+2+PByte(typeInfo)[1]);
-{$else VER3_0}
       typeInfo:=aligntoqword(Pointer(typeInfo)+2+PByte(typeInfo)[1]);
-{$endif VER3_0}
       if i=h then
         break;
       a := PPointerArray(a)^[indices[i]];
       { element type info}
-      {$ifdef VER3_0}
-      typeInfo:=pdynarraytypedata(typeInfo)^.elType2;
-      {$else VER3_0}
       typeInfo:=pdynarraytypedata(typeInfo)^.elType2^;
-      {$endif VER3_0}
     end;
     result:=a+SizeUint(indices[h])*pdynarraytypedata(typeInfo)^.elSize;
   end;

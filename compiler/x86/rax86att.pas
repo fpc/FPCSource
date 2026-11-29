@@ -183,7 +183,7 @@ Implementation
           else
            begin
              Consume(AS_RPAREN);
-             if not (actasmtoken in [AS_COMMA,AS_SEPARATOR,AS_END]) then
+             if not (actasmtoken in [AS_COMMA,AS_SEPARATOR,AS_END,AS_VOPEXT]) then
               Begin
                 Message(asmr_e_invalid_reference_syntax);
                 RecoverConsume(true);
@@ -707,7 +707,8 @@ Implementation
                   case actasmtoken of
                     AS_END,
                     AS_SEPARATOR,
-                    AS_COMMA: ;
+                    AS_COMMA,
+                    AS_VOPEXT: ;
                     AS_LPAREN:
                       BuildReference(oper);
                   else
@@ -905,7 +906,7 @@ Implementation
                   end;
                end
               { Simple register  }
-              else if (actasmtoken in [AS_END,AS_SEPARATOR,AS_COMMA]) then
+              else if (actasmtoken in [AS_END,AS_SEPARATOR,AS_COMMA,AS_VOPEXT]) then
                 Begin
                   if not (oper.opr.typ in [OPR_NONE,OPR_REGISTER]) then
                     Message(asmr_e_invalid_operand_type);
@@ -918,7 +919,8 @@ Implementation
             end;
           AS_END,
           AS_SEPARATOR,
-          AS_COMMA: ;
+          AS_COMMA,
+          AS_VOPEXT: ;
         else
           Begin
             Message(asmr_e_syn_operand);
@@ -933,7 +935,12 @@ Implementation
         operandnum : longint;
         PrefixOp,OverrideOp: tasmop;
         di_param, si_param: ShortInt;
+        vopext, pendingvopext: smallint;
+        vbcst: byte;
+        oper: tx86operand;
       Begin
+        check_operand_extension:=false;
+        pendingvopext:=0;
         PrefixOp:=A_None;
         OverrideOp:=A_None;
         { prefix seg opcode / prefix opcode }
@@ -993,10 +1000,14 @@ Implementation
           Message1(asmr_e_invalid_override_and_opcode,actasmpattern);
         { We are reading operands, so opcode will be an AS_ID }
         operandnum:=1;
+        { AVX-512 operand extensions are only recognized for instructions which might
+          have them, for all other instructions curly brackets start a comment }
+        check_operand_extension:=instr.MightHaveExtension;
         Consume(AS_OPCODE);
         { Zero operand opcode ?  }
         if actasmtoken in [AS_SEPARATOR,AS_END] then
          begin
+           check_operand_extension:=false;
            operandnum:=0;
            exit;
          end;
@@ -1016,10 +1027,51 @@ Implementation
               begin
                 break;
               end;
+            AS_VOPEXT: { AVX-512 operand extension }
+              begin
+                if not x86_operand_extension(actasmpattern,vopext,vbcst) then
+                  internalerror(2026112901);
+                if (vopext and (OTVE_VECTOR_SAE or OTVE_VECTOR_ER))<>0 then
+                  begin
+                    { sae and rounding control are written like an operand in front of
+                      the operand they belong to }
+                    pendingvopext:=pendingvopext or vopext;
+                    Consume(AS_VOPEXT);
+                    if actasmtoken=AS_COMMA then
+                      Consume(AS_COMMA)
+                    else
+                      Message(asmr_e_syntax_error);
+                  end
+                else
+                  begin
+                    { opmask, zeroing and broadcast follow the operand they belong to }
+                    oper:=instr.Operands[operandnum] as tx86operand;
+                    if oper.opr.typ=OPR_NONE then
+                      Message(asmr_e_syntax_error)
+                    else if ((vopext and OTVE_VECTOR_WRITEMASK)<>0) and ((vopext and 7)=0) then
+                      { k0 cannot be used as opmask }
+                      Message(asmr_e_invalid_register)
+                    else
+                      begin
+                        oper.vopext:=oper.vopext or vopext;
+                        if vbcst<>0 then
+                          oper.vbcst:=vbcst;
+                      end;
+                    Consume(AS_VOPEXT);
+                  end;
+              end;
           else
-            BuildOperand(instr.Operands[operandnum] as tx86operand);
+            begin
+              oper:=instr.Operands[operandnum] as tx86operand;
+              BuildOperand(oper);
+              oper.vopext:=oper.vopext or pendingvopext;
+              pendingvopext:=0;
+            end;
           end; { end case }
         until false;
+        check_operand_extension:=false;
+        if pendingvopext<>0 then
+          Message(asmr_e_syntax_error);
         instr.Ops:=operandnum;
         { handle string instructions with parameters }
         with instr do

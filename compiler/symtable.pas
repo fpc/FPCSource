@@ -113,6 +113,7 @@ interface
        public
           usefieldalignment,     { alignment to use for fields (PACKRECORDS value), C_alignment is C style }
           recordalignment,       { alignment desired when inserting this record }
+          explicitrecordalignment, { explicit alignment for inserting this record, given by align XX at end of declaration }
           fieldalignment,        { alignment current alignment used when fields are inserted }
           padalignment : shortint;   { size to a multiple of which the symtable has to be rounded up }
           recordalignmin: shortint; { local equivalentsof global settings, so that records can be created with custom settings internally }
@@ -137,6 +138,8 @@ interface
             is not cleared); the entries are copies and thus must be freed by the
             caller }
           procedure get_managementoperator_offset_list(mop:tmanagementoperator;list:tfplist);
+          { add all subfields from a fieldvar for composition }
+          procedure add_composition_references(fieldvs:tfieldvarsym;visibility:tvisibility);
         protected
           { size in bytes including padding }
           _datasize      : asizeint;
@@ -369,6 +372,8 @@ interface
     function  try_search_system_type(const s: TIDString): ttypesym;
     function  try_search_current_module_type(const s: TIDString): ttypesym;
     function  search_system_proc(const s: TIDString): tprocdef;
+    { true if the system unit declares procedure s }
+    function  system_proc_exists(const s: TIDString): boolean;
     function  search_named_unit_globaltype(const unitname, typename: TIDString; throwerror: boolean): ttypesym;
     function  search_struct_member(pd : tabstractrecorddef;const s : string):tsym;
     function  search_struct_member_no_helper(pd : tabstractrecorddef;const s : string):tsym;
@@ -428,7 +433,7 @@ interface
 {$endif UNITALIASES}
 
 {*** Init / Done ***}
-    procedure IniTSymtable;
+    procedure InitSymtable;
     procedure DoneSymtable;
 
     const
@@ -635,6 +640,7 @@ implementation
                  ibsyssym : sym:=csyssym.ppuload(ppufile);
                ibmacrosym : sym:=tmacro.ppuload(ppufile);
            ibnamespacesym : sym:=cnamespacesym.ppuload(ppufile);
+              ibsymrefsym : sym:=csymrefsym.ppuload(ppufile);
                 ibendsyms : break;
                     ibend : Message(unit_f_ppu_read_error);
            else
@@ -823,9 +829,12 @@ implementation
         { stop when no new defs or syms have been registered while processing
           the currently registered ones (defs/syms get added to the module's
           deflist/symlist when they are registered) }
-        until not changed and 
+        until not changed and
           (defidmax=current_module.deflist.count) and
           (symidmax=current_module.symlist.count);
+        { Re-resolving a local symtable visits only registered entries. }
+        deref_built:=true;
+        derefimpl_built:=true;
       end;
 
 
@@ -835,7 +844,7 @@ implementation
         def : tstoreddef;
         sym : tstoredsym;
       begin
-        { first deref the interface ttype symbols. This is needs
+        { first deref the interface ttype symbols. This needs
           to be done before the interface defs are derefed, because
           the interface defs can contain references to the type symbols
           which then already need to contain a resolved typedef field (PFV) }
@@ -864,6 +873,10 @@ implementation
                (sym.typ<>typesym) then
               sym.deref;
           end;
+        { PPU-loaded tables already contain dereference data, without going
+          through buildderef. Keep them eligible for re-resolving when a used
+          unit is recompiled and its old definitions are freed. }
+        deref_built:=true;
       end;
 
 
@@ -880,6 +893,9 @@ implementation
                def.is_registered then
               def.derefimpl;
           end;
+        { The implementation references become usable only after its used
+          units have been loaded and this first dereference has completed. }
+        derefimpl_built:=true;
       end;
 
 
@@ -1193,6 +1209,7 @@ implementation
         _datasize:=0;
         databitsize:=0;
         recordalignment:=1;
+        explicitrecordalignment:=0;
         usefieldalignment:=usealign;
         recordalignmin:=recordminalign;
         padalignment:=1;
@@ -1211,46 +1228,17 @@ implementation
 
 
     destructor tabstractrecordsymtable.destroy;
-
-      { for some reason a compiler built with 3.3.1 fails building the libxml2
-        package if the below define is not defined and thus the code snippet is
-        part of the destructor itself and not a nested procedure; until that bug
-        is fixed this is used as a workaround :/ }
-{$define codegen_workaround}
-{$ifdef codegen_workaround}
-      procedure free_mop_list(mop:tmanagementoperator);
-        var
-          i : longint;
-        begin
-          if assigned(mop_list[mop]) then
-            for i:=0 to mop_list[mop].count-1 do
-              dispose(pmanagementoperator_offset_entry(mop_list[mop][i]));
-          mop_list[mop].free;
-        end;
-{$endif codegen_workaround}
-
       var
         mop : tmanagementoperator;
-{$ifndef codegen_workaround}
-        i : longint;
-{$endif codegen_workaround}
       begin
         if refcount>1 then
           exit;
 {$ifdef llvm}
         fllvmst.free;
+        fllvmst := nil;
 {$endif llvm}
         for mop:=low(tmanagementoperator) to high(tmanagementoperator) do
-          begin
-{$ifdef codegen_workaround}
-            free_mop_list(mop);
-{$else codegen_workaround}
-            if assigned(mop_list[mop]) then
-              for i:=0 to mop_list[mop].count-1 do
-                dispose(pmanagementoperator_offset_entry(mop_list[mop][i]));
-            mop_list[mop].free;
-{$endif codegen_workaround}
-          end;
+          TFPList.FreeAndNilDisposing(mop_list[mop],TypeInfo(tmanagementoperator_offset_entry));
         inherited destroy;
       end;
 
@@ -1260,6 +1248,7 @@ implementation
         if ppufile.readentry<>ibrecsymtableoptions then
           Message(unit_f_ppu_read_error);
         recordalignment:=shortint(ppufile.getbyte);
+        explicitrecordalignment:=shortint(ppufile.getbyte);
         usefieldalignment:=shortint(ppufile.getbyte);
         recordalignmin:=shortint(ppufile.getbyte);
         if (usefieldalignment=C_alignment) then
@@ -1278,6 +1267,7 @@ implementation
          { in case of classes using C alignment, the alignment of the parent
            affects the alignment of fields of the childs }
          ppufile.putbyte(byte(recordalignment));
+         ppufile.putbyte(byte(explicitrecordalignment));
          ppufile.putbyte(byte(usefieldalignment));
          ppufile.putbyte(byte(recordalignmin));
          if (usefieldalignment=C_alignment) then
@@ -1642,11 +1632,11 @@ implementation
         result:=usefieldalignment=bit_alignment;
       end;
 
+
     function tabstractrecordsymtable.has_double_field(out def1,def2:tdef; out offset:integer): integer;
       var
         i,cnt: longint;
         currentsymlist: TFPHashObjectList;
-        currentdef: tdef;
         sym: tfieldvarsym;
       begin
         has_double_field := 0;
@@ -1659,7 +1649,6 @@ implementation
           exit;
         if currentsymlist.Count <> 2 then
           exit;
-        currentdef := nil;
         if is_normal_fieldvarsym(tsym(currentsymlist[0])) then
           begin
             sym:=tfieldvarsym(currentsymlist[0]);
@@ -1675,14 +1664,15 @@ implementation
         else
           exit;
         offset := sym.fieldoffset;
-        if(def2.typ = def1.typ)then
+        if def2.typ = def1.typ then
           cnt := 2
         else
           cnt := 1;
-        if((offset = 0))then
+        if offset = 0 then
           cnt := 0;
         has_double_field := cnt;
       end;
+
 
     function tabstractrecordsymtable.has_single_field(out def:tdef): boolean;
       var
@@ -1702,55 +1692,57 @@ implementation
         { a record/object can contain other things than fields }
         currentsymlist:=symlist;
         { recurse in arrays and records }
-        repeat
-          sym:=nil;
-          { record has one field? }
-          for i:=0 to currentsymlist.Count-1 do
-            begin
-              if is_normal_fieldvarsym(tsym(currentsymlist[i])) then
-                begin
-                  if result then
-                    begin
-                      result:=false;
-                      exit;
-                    end;
-                  result:=true;
-                  sym:=tfieldvarsym(currentsymlist[i]);
-                end;
-            end;
-          if assigned(sym) then
-            begin
-              { if the field is an array, does it contain one element? }
-              currentdef:=sym.vardef;
-              while (currentdef.typ=arraydef) and
-                    not is_special_array(currentdef) do
-                begin
-                  if tarraydef(currentdef).elecount<>1 then
-                    begin
-                      result:=false;
-                      exit;
-                    end;
-                  currentdef:=tarraydef(currentdef).elementdef;
-                end;
-              { if the array element is again a record, continue descending }
-              if currentdef.typ=recorddef then
-                begin
-                  { the record might be empty, so reset the result until we've
-                    really found something }
-                  result:=false;
-                  currentsymlist:=trecorddef(currentdef).symtable.SymList
-                end
-              else
-                begin
-                  { otherwise we found the type of the single element }
-                  def:=currentdef;
-                  exit;
-                end;
-            end
-          else
-            exit
-        until false;
+        while true do
+          begin
+            sym:=nil;
+            { record has one field? }
+            for i:=0 to currentsymlist.Count-1 do
+              begin
+                if is_normal_fieldvarsym(tsym(currentsymlist[i])) then
+                  begin
+                    if result then
+                      begin
+                        result:=false;
+                        exit;
+                      end;
+                    result:=true;
+                    sym:=tfieldvarsym(currentsymlist[i]);
+                  end;
+              end;
+            if assigned(sym) then
+              begin
+                { if the field is an array, does it contain one element? }
+                currentdef:=sym.vardef;
+                while (currentdef.typ=arraydef) and
+                      not is_special_array(currentdef) do
+                  begin
+                    if tarraydef(currentdef).elecount<>1 then
+                      begin
+                        result:=false;
+                        exit;
+                      end;
+                    currentdef:=tarraydef(currentdef).elementdef;
+                  end;
+                { if the array element is again a record, continue descending }
+                if currentdef.typ=recorddef then
+                  begin
+                    { the record might be empty, so reset the result until we've
+                      really found something }
+                    result:=false;
+                    currentsymlist:=trecorddef(currentdef).symtable.SymList
+                  end
+                else
+                  begin
+                    { otherwise we found the type of the single element }
+                    def:=currentdef;
+                    exit;
+                  end;
+              end
+            else
+              exit
+          end;
       end;
+
 
     procedure tabstractrecordsymtable.do_get_managementoperator_offset_list(data:tobject;arg:pointer);
       var
@@ -1793,6 +1785,7 @@ implementation
           end;
         { we don't need to remove the entries as they become part of list }
         sublist.free;
+        sublist := nil;
       end;
 
     procedure tabstractrecordsymtable.get_managementoperator_offset_list(mop:tmanagementoperator;list:tfplist);
@@ -1818,6 +1811,63 @@ implementation
             New(entrycopy);
             entrycopy^:=entry^;
             list.add(entrycopy);
+          end;
+      end;
+
+    procedure tabstractrecordsymtable.add_composition_references(fieldvs:tfieldvarsym;visibility:tvisibility);
+      var
+        ard : tabstractrecorddef;
+        recst : tabstractrecordsymtable;
+        i : longint;
+        sym : tsym;
+        refsym : tsymrefsym;
+        hashedid : thashedidstring;
+        collision_sym : pointer;
+      begin
+        ard:=tabstractrecorddef(fieldvs.vardef);
+        recst:=tabstractrecordsymtable(ard.symtable);
+
+        sym:=tsym(symlist.FindWithHash(fieldvs.name,fieldvs.hash));
+        if not assigned(sym) then
+          internalerror(2024010601);
+
+        for i:=0 to recst.symlist.count-1 do
+          begin
+            sym:=tsym(recst.symlist[i]);
+           { composition should only be used for directly addressible symbols }
+           { so all invisible symbols will be ignored }
+            if (sym.visibility=vis_hidden) or
+               not is_visible_for_object(sym,tabstractrecorddef(defowner)) or
+               (length(sym.RealName)=0) or (sym.RealName[1]='$') then
+              continue;
+            { It seems sensible to only restrict to actual accesses to the referenced object }
+            { i.e. fields, methods, constants and properties }
+            if not (sym.typ in [fieldvarsym,procsym,constsym,propertysym,symrefsym]) then
+              continue;
+            { check for collisions with self defined symbols }
+            hashedid.Id:=upper(sym.Name);
+            collision_sym:=symlist.FindWithHash(hashedid.Id,hashedid.Hash);
+            if assigned(collision_sym) then
+              begin
+                if (fieldvs.visibility=vis_hidden) then
+                  MessagePos1(sym.fileinfo,sym_e_duplicate_id,sym.realname)
+                else { if it's a named field, disambiguation is possible through that field }
+                  if (sym.typ=procsym) or ((sym.typ=propertysym) and
+                      (ppo_hasparameters in tpropertysym(sym).propoptions)) then
+                    { if it's a method, or an parametized property, one may expect
+                      it to be overloaded, but because it uses one sym for overloads
+                      this is in the current architecture not possible }
+                    MessagePos2(sym.fileinfo,sym_w_overload_not_possible,sym.realname,realname^)
+                  else
+                    MessagePos1(sym.fileinfo,sym_w_duplicate_id,sym.realname);
+                continue;
+              end;
+            refsym:=tsymrefsym.create(sym,fieldvs);
+            if visibility<sym.visibility then
+              refsym.visibility:=visibility
+            else
+              refsym.visibility:=sym.visibility;
+            insertsym(refsym,false);
           end;
       end;
 
@@ -1938,6 +1988,14 @@ implementation
         for i:=0 to unionst.SymList.Count-1 do
           begin
             sym:=TSym(unionst.SymList[i]);
+            if sym.typ=symrefsym then
+              begin
+                { with record composition union branches can now contain
+                  symrefsyms. These don't need to be aligned, so just add
+                  them to record symtable and go on to next }
+                insertsym(sym);
+                Continue;
+              end;
             if not is_normal_fieldvarsym(sym) then
               internalerror(200601272);
             if tfieldvarsym(sym).fieldoffset=0 then
@@ -2062,7 +2120,7 @@ implementation
                   ) or
                   (
                    { In Delphi, you can repeat members of a parent class. You can't }
-                   { do this for objects however, and you (obviouly) can't          }
+                   { do this for objects however, and you (obviously) can't         }
                    { declare two fields with the same name in a single class        }
                    (m_delphi in current_settings.modeswitches) and
                    (
@@ -2130,6 +2188,7 @@ implementation
     destructor tllvmshadowsymtable.destroy;
       begin
         symdeflist.free;
+        symdeflist := nil;
       end;
 
 
@@ -2430,7 +2489,9 @@ implementation
         buildmapping(tempsymlist, variantstarts);
 
         variantstarts.free;
+        variantstarts := nil;
         tempsymlist.free;
+        tempsymlist := nil;
       end;
 
 {$endif llvm}
@@ -2850,6 +2911,7 @@ implementation
         if refcount>1 then
           exit;
         withrefnode.free;
+        withrefnode := nil;
         { Disable SymList because we don't Own it }
         SymList:=nil;
         inherited destroy;
@@ -3458,7 +3520,7 @@ implementation
                          (symownerdef.owner.iscurrentunit)
                        ) or
                        { access from a generic method that belongs to the class
-                         but that is specialized elsewere }
+                         but that is specialized elsewhere }
                        (
                          isspezproc and
                          (current_procinfo.procdef.struct=curstruct)
@@ -3526,7 +3588,7 @@ implementation
                         )
                        ) or
                        { access from a generic method that belongs to the class
-                         but that is specialized elsewere }
+                         but that is specialized elsewhere }
                        (
                          isspezproc and
                          (current_procinfo.procdef.struct=curstruct)
@@ -3583,7 +3645,7 @@ implementation
                     exit;
                   end;
               end;
-            { check dummy sym visbility by following associated procsyms }
+            { check dummy sym visibility by following associated procsyms }
             if tprocsym(sym).could_be_implicitly_specialized then
               begin
                 for i:=0 to tprocsym(sym).genprocsymovlds.count-1 do
@@ -4264,7 +4326,7 @@ implementation
                     break;
                   end;
                 { independently of the operator being better count if we encountered
-                  multpile String[x] operators }
+                  multiple String[x] operators }
                 if checkshortstring and assigned(currpd) and is_shortstring(currpd.returndef) then
                   inc(shortstringcount);
                 if curreq>besteq then
@@ -4288,11 +4350,12 @@ implementation
 
     function search_assignment_operator(from_def,to_def:Tdef;explicit:boolean):Tprocdef;
       begin
-        { search record/object symtable first for a suitable operator }
+        { search record/object symtable first for a suitable operator; only for
+          this search, so the module's helpers and generics stay as they are }
         if from_def.typ in [recorddef,objectdef] then
-          symtablestack.push(tabstractrecorddef(from_def).symtable);
+          symtablestack.pushplain(tabstractrecorddef(from_def).symtable);
         if to_def.typ in [recorddef,objectdef] then
-          symtablestack.push(tabstractrecorddef(to_def).symtable);
+          symtablestack.pushplain(tabstractrecorddef(to_def).symtable);
 
         { if type conversion is explicit then search first for explicit
           operator overload and if not found then use implicit operator }
@@ -4303,11 +4366,21 @@ implementation
         if result=nil then
           result:=search_specific_assignment_operator(_ASSIGNMENT,from_def,to_def);
 
+        { if we're assigning to a typed pointer, but we did not find a suitable assignment
+          operator then we also check for a untyped pointer assignment operator }
+        if not assigned(result) and is_pointer(to_def) and not is_voidpointer(to_def) then
+          begin
+            if explicit then
+              result:=search_specific_assignment_operator(_OP_EXPLICIT,from_def,voidpointertype);
+            if not assigned(result) then
+              result:=search_specific_assignment_operator(_ASSIGNMENT,from_def,voidpointertype);
+          end;
+
         { restore symtable stack }
         if to_def.typ in [recorddef,objectdef] then
-          symtablestack.pop(tabstractrecorddef(to_def).symtable);
+          symtablestack.popplain(tabstractrecorddef(to_def).symtable);
         if from_def.typ in [recorddef,objectdef] then
-          symtablestack.pop(tabstractrecorddef(from_def).symtable);
+          symtablestack.popplain(tabstractrecorddef(from_def).symtable);
       end;
 
 
@@ -4410,10 +4483,7 @@ implementation
         srsymtable: tsymtable;
         srsym: tsym;
       begin
-        if s[1]='$' then
-          found:=searchsym_in_module(current_module,copy(s,2,length(s)),srsym,srsymtable)
-        else
-          found:=searchsym_in_module(current_module,s,srsym,srsymtable);
+        found:=searchsym_in_module(current_module,tsymtable.maybe_adjust_symname(s),srsym,srsymtable);
         if found then
           begin
             if (srsym.typ<>typesym) then
@@ -4439,6 +4509,19 @@ implementation
           message1(cg_f_unknown_compilerproc,s);
         result:=tprocdef(tprocsym(srsym).procdeflist[0]);
     end;
+
+
+    function  system_proc_exists(const s: TIDString): boolean;
+      var
+        srsym: tsym;
+      begin
+        check_systemunit_loaded;
+        srsym:=tsym(systemunit.find(s));
+        if not assigned(srsym) and
+           (cs_compilesystem in current_settings.moduleswitches) then
+          srsym:=tsym(systemunit.Find(upper(s)));
+        result:=assigned(srsym) and (srsym.typ=procsym);
+      end;
 
 
     function search_named_unit_globaltype(const unitname, typename: TIDString; throwerror: boolean): ttypesym;
@@ -4597,7 +4680,7 @@ implementation
               dec(i);
             until result or (i<0);
             if not result then
-              { just to be sure that noone uses odef }
+              { just to be sure that none uses odef }
               odef:=nil;
           end;
       end;
@@ -4926,6 +5009,7 @@ implementation
            end;
          Message1(parser_c_macro_defined,mac.name);
          mac.defined:=true;
+         mac.defined_by_modeswitch:=false;
       end;
 
 
@@ -4949,13 +5033,11 @@ implementation
          else
            begin
              mac.is_compiler_var:=false;
-             if assigned(mac.buftext) then
-               freemem(mac.buftext,mac.buflen);
+             mac.free_buftext;
            end;
+           mac.is_c_macro:=true;
          Message2(parser_c_macro_set_to,mac.name,value);
-         mac.buflen:=length(value);
-         getmem(mac.buftext,mac.buflen);
-         move(value[1],mac.buftext^,mac.buflen);
+         move(value[1],mac.allocate_buftext(length(value))^,length(value));
          mac.defined:=true;
       end;
 
@@ -4979,15 +5061,9 @@ implementation
                initialmacrosymtable.insertsym(mac);
            end
          else
-           begin
-             mac.is_compiler_var:=true;
-             if assigned(mac.buftext) then
-               freemem(mac.buftext,mac.buflen);
-           end;
+           mac.is_compiler_var:=true;
          Message2(parser_c_macro_set_to,mac.name,value);
-         mac.buflen:=length(value);
-         getmem(mac.buftext,mac.buflen);
-         move(value[1],mac.buftext^,mac.buflen);
+         move(value[1],mac.allocate_buftext(length(value))^,length(value));
          mac.defined:=true;
       end;
 
@@ -5009,11 +5085,7 @@ implementation
              mac.defined:=false;
              mac.is_compiler_var:=false;
              { delete old definition }
-             if assigned(mac.buftext) then
-               begin
-                  freemem(mac.buftext,mac.buflen);
-                  mac.buftext:=nil;
-               end;
+             mac.free_buftext;
            end;
       end;
 
@@ -5081,19 +5153,6 @@ implementation
        { unit aliases }
        unitaliases:=TFPHashObjectList.create;
 {$endif}
-       { set some global vars to nil, might be important for the ide }
-       class_tobject:=nil;
-       class_tcustomattribute:=nil;
-       interface_iunknown:=nil;
-       interface_idispatch:=nil;
-       rec_tguid:=nil;
-       rec_jmp_buf:=nil;
-       rec_exceptaddr:=nil;
-       objc_metaclasstype:=nil;
-       objc_superclasstype:=nil;
-       objc_idtype:=nil;
-       objc_seltype:=nil;
-       objc_objecttype:=nil;
        dupnr:=0;
      end;
 
@@ -5102,12 +5161,17 @@ implementation
       begin
         generrorsym.owner:=nil;
         generrorsym.free;
+        generrorsym := nil;
         generrordef.owner:=nil;
         generrordef.free;
+        generrordef := nil;
         initialmacrosymtable.free;
+        initialmacrosymtable := nil;
         macrosymtablestack.free;
+        macrosymtablestack := nil;
 {$ifdef UNITALIASES}
         unitaliases.free;
+        unitaliases := nil;
 {$endif}
      end;
 

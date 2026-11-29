@@ -44,6 +44,11 @@ const
   FPC_ABSMASK_SINGLE: array[0..1] of qword=($7fffffff7fffffff,$7fffffff7fffffff); cvar; public;
   FPC_ABSMASK_DOUBLE: array[0..1] of qword=($7fffffffffffffff,$7fffffffffffffff); cvar; public;
 {$pop}
+  FPC_LOG2E: Double   =  1.4426950408889634073599246810019; {  1/log(2)    }
+
+  FPC_INFINITY_DOUBLE: QWord = $7ff0000000000000;     { IEEE 754 bit representation of +oo for binary64 }
+  FPC_MAXLOG_DOUBLE: Double  =  709.78271289338399684324569237317; { log(2**1024)  }
+  FPC_MINLOG_DOUBLE: QWord   = $C0874910D52D3051;     { -745.1332191019411, the least argument whose exp rounds to non-zero (to nearest); exp returns 0 for anything less }
 
 {****************************************************************************
                             FPU Control word
@@ -432,5 +437,148 @@ const
         subsd     %xmm4,  %xmm0
       end;
     {$endif FPC_SYSTEM_HAS_FRAC}
+
+    {$ifndef FPC_SYSTEM_HAS_EXP}
+    {$define FPC_SYSTEM_HAS_EXP}
+
+{$push}
+{$codealign constmin=16}
+  const
+    { coefficients of P(-x) and P(x), P(x) = x^6 + 42x^5 + 840x^4 + 10080x^3 + 75600x^2 + 332640x + 665280 }
+    FPC_EXP_C5_ARRAY: array[0..1] of Double = (-42.0,     42.0);
+    FPC_EXP_C4_ARRAY: array[0..1] of Double = (840.0,     840.0);
+    FPC_EXP_C3_ARRAY: array[0..1] of Double = (-10080.0,  10080.0);
+    FPC_EXP_C2_ARRAY: array[0..1] of Double = (75600.0,   75600.0);
+    FPC_EXP_C1_ARRAY: array[0..1] of Double = (-332640.0, 332640.0);
+    FPC_EXP_C0_ARRAY: array[0..1] of Double = (665280.0,  665280.0);
+{$pop}
+    FPC_HALF_DOUBLE: Double = 0.5;
+    FPC_ONE_DOUBLE: Double = 1.0;
+    { ln 2 = FPC_LN2_HI + FPC_LN2_LO; k * FPC_LN2_HI is exact for abs(k) < 2048 }
+    FPC_LN2_HI: QWord = $3FE62E42FEE00000;
+    FPC_LN2_LO: QWord = $3DEA39EF35793C76;
+
+    function fpc_exp_real(d : ValReal) : ValReal; compilerproc; assembler; nostackframe;
+    {*****************************************************************}
+    { Exponential Function                                            }
+    {*****************************************************************}
+    {                                                                 }
+    { SYNOPSIS:                                                       }
+    {                                                                 }
+    { double d, y, exp();                                             }
+    {                                                                 }
+    { y = exp(d);                                                     }
+    {                                                                 }
+    { DESCRIPTION:                                                    }
+    {                                                                 }
+    { Returns e (2.71828...) raised to the d power.                   }
+    {                                                                 }
+    { First calculate z = d log2 e, then break z into integer and     }
+    { fractional components k and f.                                  }
+    {                                                                 }
+    {     d    z      k + f    k f                                    }
+    {    e  = 2   => 2      = 2 2                                     }
+    {                                                                 }
+    { 2^k can be calculated very quickly with bit manipulation, then  }
+    { x = d - k ln 2 = f ln 2 and a Padé approximant gives e^x for x  }
+    { between -0.5 ln 2 and 0.5 ln 2                                  }
+    {*****************************************************************}
+      asm
+        movsd     FPC_LOG2E(%rip), %xmm4
+        ucomisd   FPC_MAXLOG_DOUBLE(%rip), %xmm0
+        jp        .LNaN { Propagate NaN into result }
+        jae       .LOverflow
+        movsd     FPC_ONE_DOUBLE(%rip), %xmm5
+        xorpd     %xmm3, %xmm3
+        comisd    FPC_MINLOG_DOUBLE(%rip), %xmm0
+        jae       .LNoUnderflow
+        xorpd     %xmm0, %xmm0 { Set result to zero }
+    .LNaN:
+        ret
+    .LOverflow:
+        movsd     FPC_INFINITY_DOUBLE(%rip), %xmm0 { Set result to infinity }
+        ret
+        .balign   16
+    .LNoUnderflow:
+        movsd     FPC_HALF_DOUBLE(%rip), %xmm2
+        comisd    %xmm3, %xmm0
+        jnz .LNotZero
+        movsd     %xmm5, %xmm0 { e^0 = 1 }
+        ret
+        .balign   16
+    .LNotZero:
+        movapd    %xmm0, %xmm5 { d }
+        mulsd     %xmm4, %xmm0 { z }
+        { k = trunc(z + copysign(0.5, z)): z rounded half away from zero }
+        movupd    FPC_ABSMASK_DOUBLE(%rip), %xmm1
+        andnpd    %xmm0, %xmm1 { sign of z }
+        orpd      %xmm2, %xmm1 { copysign(0.5, z) }
+        addsd     %xmm0, %xmm1
+        { %xmm1 won't be out of range due to the earlier checks }
+        cvttsd2si %xmm1, %rax
+        cvtsi2sd  %rax,  %xmm1 { k }
+
+        { x = (d - k ln2_hi) - k ln2_lo }
+        movsd     FPC_LN2_HI(%rip), %xmm0
+        mulsd     %xmm1, %xmm0
+        subsd     %xmm0, %xmm5
+        mulsd     FPC_LN2_LO(%rip), %xmm1
+        subsd     %xmm1, %xmm5
+        movapd    %xmm5, %xmm0 { x }
+
+        { %rcx: bits of the extra factor, 2.0 for k=1024 and 2^-64 for k<-1022, 0 otherwise }
+        xorl      %ecx,  %ecx
+        cmpl      $1023, %eax
+        jg        .LBigK
+        cmpl      $-1022, %eax
+        jl        .LSmallK
+    .LKReady:
+        { Some slightly evil floating-point bit manipulation to calculate 2^k }
+        addw      $1023, %ax
+        shlw      $4,    %ax
+        pinsrw $3,%eax,  %xmm3 { Insert into the most-significant 16 bits }
+                               { %xmm3 now contains 2^k }
+
+        { [6/6] Padé approximant e^x = P(x) / P(-x), both evaluated with Horner, P(-x) in the low lane }
+        shufpd $0,%xmm0, %xmm0 { x, x }
+        movapd    %xmm0, %xmm4 { x, x }
+        addpd     FPC_EXP_C5_ARRAY(%rip), %xmm0
+        mulpd     %xmm4, %xmm0
+        addpd     FPC_EXP_C4_ARRAY(%rip), %xmm0
+        mulpd     %xmm4, %xmm0
+        addpd     FPC_EXP_C3_ARRAY(%rip), %xmm0
+        mulpd     %xmm4, %xmm0
+        addpd     FPC_EXP_C2_ARRAY(%rip), %xmm0
+        mulpd     %xmm4, %xmm0
+        addpd     FPC_EXP_C1_ARRAY(%rip), %xmm0
+        mulpd     %xmm4, %xmm0
+        addpd     FPC_EXP_C0_ARRAY(%rip), %xmm0 { P(-x), P(x) }
+
+        movapd    %xmm0, %xmm4
+        shufpd $1,%xmm0, %xmm0 { P(x), P(-x) }
+        divsd     %xmm4, %xmm0 { e^x }
+
+        mulsd     %xmm3, %xmm0 { Apply the integer component calculated earlier }
+        testq     %rcx,  %rcx
+        jnz       .LExtraFactor
+        ret
+    .LExtraFactor:
+        movq      %rcx,  %xmm1
+        mulsd     %xmm1, %xmm0
+        ret
+    .LBigK:
+        decl      %eax { 2^1024 = 2^1023 * 2.0 }
+        movl      $0x400, %ecx
+        shlq      $52,   %rcx
+        jmp       .LKReady
+    .LSmallK:
+        { 2^k = 2^(k+64) * 2^-64: e^x * 2^(k+64) is normal, so exact, and only
+          the multiplication with 2^-64 rounds the scaled result }
+        addl      $64,   %eax
+        movl      $0x3BF, %ecx
+        shlq      $52,   %rcx
+        jmp       .LKReady
+      end;
+    {$endif FPC_SYSTEM_HAS_EXP}
 
 {$endif FPC_HAS_TYPE_EXTENDED}

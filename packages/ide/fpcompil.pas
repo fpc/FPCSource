@@ -17,7 +17,7 @@ unit FPCompil;
 interface
 
 { don't redir under linux, because all stdout (also from the ide!) will
-  then be redired (PFV) }
+  then be redirected (PFV) }
 { this should work now correctly because
   RedirDisableAll and RedirEnableAll function are added in fpredir (PM) }
 
@@ -78,6 +78,7 @@ type
     PCompilerStatusDialog = ^TCompilerStatusDialog;
     TCompilerStatusDialog = object(TCenterDialog)
       ST    : PAdvancedStaticText;
+      ST2   : PAdvancedStaticText;
       KeyST : PColorStaticText;
       starttime : real;
       constructor Init;
@@ -133,7 +134,7 @@ uses
   fpcatch,
 { $endif HasSignal}
   Dos,
-  Video,
+  Video,Keyboard,
   globals,
   StdDlg,App,tokens,
   FVConsts,
@@ -290,7 +291,7 @@ begin
           SetStatus('Parsing User Screen line '+IntToStr(y)+'/'+IntToStr(YMax));
           CompilerMessageWindow^.Lock;
         end;
-      GetKeyEvent(LEvent);
+      Drivers.GetKeyEvent(LEvent);
       if (LEvent.What=evKeyDown) and (LEvent.KeyCode=kbEsc) then
         break;
       SearchBackTrace;
@@ -470,6 +471,14 @@ end;}
 procedure TCompilerMessageWindow.HandleEvent(var Event: TEvent);
 begin
   case Event.What of
+    evKeyDown :
+      begin
+        if (Event.KeyCode=kbEsc) then
+          begin
+            ClearEvent(Event);
+            Hide;
+          end;
+      end;
     evBroadcast :
       case Event.Command of
         cmListFocusChanged :
@@ -572,8 +581,13 @@ begin
   starttime:=getrealtime;
   GetExtent(R); R.B.Y:=11;
   R.Grow(-3,-2);
+  R.B.Y:=R.B.Y-4;
   New(ST, Init(R, ''));
   Insert(ST);
+  GetExtent(R); R.B.Y:=11;
+  R.Grow(-3,-2); R.A.Y:=R.A.Y+3;
+  New(ST2, Init(R, ''));
+  Insert(ST2);
   GetExtent(R); R.B.Y:=11;
   R.Grow(-1,-1); R.A.Y:=R.B.Y-1;
   New(KeyST, Init(R, '', Blue*16+White+longint($80+Blue*16+White)*256,true));
@@ -654,6 +668,13 @@ begin
   AddFormatParamStr(ShrinkPath(SmartPath(MainFile),
     MaxFileNameSize-Length('Main file: %s')));
   AddFormatParamStr(StatusS);
+  ST^.SetText(
+   FormatStrF(
+    'Main file: %s'#13+
+    '%s'+#13#13,
+   FormatParams)
+  );
+  ClearFormatParams;
   AddFormatParamStr(KillTilde(TargetSwitches^.ItemName(TargetSwitches^.GetCurrSel)));
   AddFormatParamInt(Status.CurrentLine);
   AddFormatParamInt(Status.CompiledLines);
@@ -664,10 +685,8 @@ begin
   r:=getrealtime;
   AddFormatParamInt(trunc(r-starttime));
   AddFormatParamInt(trunc(frac(r-starttime)*10));
-  ST^.SetText(
+  ST2^.SetText(
    FormatStrF(
-    'Main file: %s'#13+
-    '%s'+#13#13+
     'Target: %s'#13+
     'Line number: %6d     '+'Total lines:      %6d'+#13+
     'Used memory: %6dK    '+'Allocated memory: %6dK'#13+
@@ -690,40 +709,60 @@ function CompilerStatus: boolean;
      event : tevent;
 
 begin
-  GetKeyEvent(Event);
-  if (Event.What=evKeyDown) and (Event.KeyCode=kbEsc) then
-    begin
-       CompilationPhase:=cpAborted;
-       { update info messages }
-       if assigned(CompilerStatusDialog) then
-        begin
-{$ifdef redircompiler}
-          RedirDisableAll;
-{$endif}
-          CompilerStatusDialog^.Update;
-{$ifdef redircompiler}
-          RedirEnableAll;
-{$endif}
-        end;
-       CompilerStatus:=true;
-       exit;
-    end;
-{ only display line info every 100 lines, ofcourse all other messages
+{ only display line info every 0.1 seconds, of course all other messages
   will be displayed directly }
   if (getrealtime-lasttime>=CompilerStatusUpdateDelay) or (status.compiledlines=1) then
    begin
      lasttime:=getrealtime;
-     { update info messages }
-{$ifdef redircompiler}
-          RedirDisableAll;
+
+     { abort compilation on Esc key press }
+{$if defined(UNIX) or defined(WINDOWS)}
+     while KeyPressed do
+     begin
+{$else}
+     repeat
 {$endif}
+       Drivers.GetKeyEvent(Event);
+       if (Event.What=evKeyDown) and (Event.KeyCode=kbEsc) then
+         begin
+            CompilationPhase:=cpAborted;
+            { update info messages }
+            if assigned(CompilerStatusDialog) then
+             begin
+{$ifdef redircompiler}
+               RedirDisableAll;
+{$endif}
+               CompilerStatusDialog^.Update;
+{$ifdef redircompiler}
+               RedirEnableAll;
+{$endif}
+             end;
+            CompilerStatus:=true;
+            exit;
+         end;
+{$if defined(UNIX) or defined(WINDOWS)}
+     end;
+{$else}
+     until Event.What=evNothing;
+{$endif}
+
+
+{$ifdef redircompiler}
+     RedirDisableAll;
+{$endif}
+{$if defined(UNIX)}
+     GetSystemEvent(Event);         { Load system event }
+     If (Event.What <> evNothing) Then
+       Application^.HandleEvent(Event); {Might be resize, handle it right away}
+{$endif}
+     { update info messages }
      if assigned(CompilerStatusDialog) then
       CompilerStatusDialog^.Update;
-{$ifdef redircompiler}
-          RedirEnableAll;
-{$endif}
      { update memory usage }
-     { HeapView^.Update; }
+     // HeapView^.Update;
+{$ifdef redircompiler}
+     RedirEnableAll;
+{$endif}
    end;
   CompilerStatus:=false;
 end;
@@ -831,7 +870,7 @@ begin
           FileName:=P^.Editor^.FileName;
           if FileName='' then
             begin
-              P^.Editor^.SaveAsk(true);
+              P^.Editor^.SaveAsk(cmValid,true);
               FileName:=P^.Editor^.FileName;
             end;
         end
@@ -941,6 +980,10 @@ begin
   do_initsymbolinfo:=@InitBrowserCol;
   do_donesymbolinfo:=@DoneBrowserCol;
   do_extractsymbolinfo:=@CreateBrowserCol;
+  { Compiler will set "needsymbolinfo" to true for program.
+    If this is set to true for unit, then
+    loaded units are destroyed while references is still in use. }
+  needsymbolinfo:=false;
 { Compile ! }
 {$ifdef redircompiler}
   ChangeRedirOut(FPOutFileName,false);
@@ -952,7 +995,7 @@ begin
     FileName:='"'+FileName+'"';
   if mode=cBuild then
     FileName:='-B '+FileName;
-  { tokens are created and distroed by compiler.compile !! PM }
+  { tokens are created and destroyed by compiler.compile !! PM }
   DoneTokens;
   PPasFile:='ppas'+source_info.scriptext;
   WUtils.DeleteFile(GetExePath+PpasFile);
@@ -980,11 +1023,11 @@ begin
 
   { Retrieve created exefile }
   If GetEXEPath<>'' then
-    EXEFile:=FixFileName(GetEXEPath+NameOf(MainFile)+GetTargetExeExt)
+    EXEFile:=FixFileName(GetEXEPath)+NameOf(MainFile)+GetTargetExeExt
   else
     EXEFile:=DirOf(MainFile)+NameOf(MainFile)+GetTargetExeExt;
   DefaultReplacements(ExeFile);
-  { tokens are created and distroyed by compiler.compile !! PM }
+  { tokens are created and destroyed by compiler.compile !! PM }
   InitTokens;
   if LinkAfter and
      ExistsFile(GetExePath+PpasFile) and

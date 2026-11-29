@@ -2194,7 +2194,7 @@ cg_e_labels_cannot_defined_outside_declaration_scope=06052_E_R¢tulo deve ser def
 % In ISO mode, labels must be defined in the same scope as they are declared.
 cg_e_goto_across_procedures_with_exceptions_not_allowed=06053_E_Deixar procedimentos contendo quadros de exceá‰es expl°citas ou impl°citas usando 'goto' n∆o Ç permitido
 % Non-local gotos might not be used to leave procedures using exceptions either implicitly or explicitly. Procedures
-% which use automated types like ansistrings or class constructurs are affected by this too.
+% which use automated types like ansistrings or class constructors are affected by this too.
 cg_e_mod_only_defined_for_pos_quotient=06054_E_No modo ISO, o operador 'mod' Ç definido apenas para quociente positivo
 % In ISO pascal, only positive values are allowed for the quotient: \var{n mod m} is only valid if \var{m>0}.
 % \end{description}
@@ -3086,7 +3086,7 @@ wpo_cant_create_feedback_file=12019_E_Imposs°vel criar arquivo retorno otimizaá‰
 #
 option_logo=11023_[
 Compilador Free Pascal vers∆o $FPCFULLVERSION [$FPCDATE] para $FPCCPU
-Copyright (c) 1993-2024 by Florian Klaempfl and others
+Copyright (c) 1993-2026 by Florian Klaempfl and others
 ]
 
 #

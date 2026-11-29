@@ -34,9 +34,9 @@ unit SAX_HTML;
 interface
 
 {$IFDEF FPC_DOTTEDUNITS}
-uses System.SysUtils, System.Classes, Xml.Sax, Xml.Dom, Html.Dom, Html.Defs,Xml.Utils;
+uses System.SysUtils, System.Classes, Xml.Sax, Xml.Dom, Html.Dom, Html.Defs,Xml.Utils, Xml.Reader;
 {$ELSE FPC_DOTTEDUNITS}
-uses SysUtils, Classes, SAX, DOM, DOM_HTML,htmldefs,xmlutils;
+uses SysUtils, Classes, SAX, DOM, DOM_HTML,htmldefs,xmlutils, XmlReader;
 {$ENDIF FPC_DOTTEDUNITS}
 
 type
@@ -66,6 +66,7 @@ type
     FAttrNameRead: Boolean;
     FStack: array of THTMLElementTag;
     FNesting: Integer;
+    FSkipLeadingLF: Boolean;
     procedure AutoClose(const aName: SAXString);
     procedure NamePush(const aName: SAXString);
     procedure NamePop;
@@ -75,7 +76,7 @@ type
     constructor Create;
     destructor Destroy; override;
 
-    procedure Parse(AInput: TSAXInputSource); override; overload;
+    procedure Parse(AInput: TXmlInputSource); override; overload;
 
     property EndOfStream: Boolean read FEndOfStream;
     property ScannerContext: THTMLScannerContext read FScannerContext;
@@ -161,7 +162,7 @@ begin
   end;
 end;
 
-procedure THTMLReader.Parse(AInput: TSAXInputSource);
+procedure THTMLReader.Parse(AInput: TXmlInputSource);
 const
   MaxBufferSize = 1024;
 var
@@ -290,6 +291,13 @@ begin
                   EnterNewScannerContext(scUnknown);
               end;
             '<':    // either an unclosed tag or unescaped '<' in text; attempt recovery
+              if FCurStringValueDelimiter <> #0 then
+              begin
+                // Inside quoted attribute value - treat '<' as literal character
+                FRawTokenText := FRawTokenText + Buffer[BufferPos];
+                Inc(BufferPos);
+              end
+              else
               begin
                 // TODO: this check is hardly complete, probably must also check if
                 // tag name is followed by legal attributes.
@@ -497,6 +505,15 @@ begin
   until false;
 end;
 
+// Remove one line break (CR LF, LF or CR) from the start of s
+procedure StripLeadingLineBreak(var s: SAXString);
+begin
+  if (Length(s) > 1) and (s[1] = #13) and (s[2] = #10) then
+    Delete(s, 1, 2)
+  else if (s <> '') and (s[1] in [#10, #13]) then
+    Delete(s, 1, 1);
+end;
+
 procedure THTMLReader.EnterNewScannerContext(NewContext: THTMLScannerContext);
 var
   Attr: TSAXAttributes;
@@ -504,16 +521,26 @@ var
   Ent: SAXChar;
   i: Integer;
   elTag: THTMLElementTag;
+  SkipLeadingLF: Boolean;
 begin
   FTokenText := FRawTokenText;
+  { the first token after <pre> or <textarea> loses a leading line break }
+  SkipLeadingLF := FSkipLeadingLF;
+  if ScannerContext <> scUnknown then
+    FSkipLeadingLF := False;
+  if SkipLeadingLF and (ScannerContext in [scWhitespace, scText]) then
+    StripLeadingLineBreak(FTokenText);
   case ScannerContext of
     scWhitespace:
-      if (FNesting > 0) and (efPCDataContent in HTMLElementProps[FStack[FNesting-1]].Flags) then
+      if TokenText = '' then
+        { only the stripped line break }
+      else if (FNesting > 0) and (efPCDataContent in HTMLElementProps[FStack[FNesting-1]].Flags) then
         DoCharacters(PSAXChar(TokenText), 0, Length(TokenText))
       else
         DoIgnorableWhitespace(PSAXChar(TokenText), 0, Length(TokenText));
     scText:
-      DoCharacters(PSAXChar(TokenText), 0, Length(TokenText));
+      if TokenText <> '' then
+        DoCharacters(PSAXChar(TokenText), 0, Length(TokenText));
     scEntityReference:
       begin
         if ResolveHTMLEntityReference(TokenText, Ent) then
@@ -570,7 +597,9 @@ begin
             // do not push empty elements, don't wait for AutoClose
             DoEndElement('', TagName, '');
             NamePop;
-          end;
+          end
+          else if FStack[FNesting-1] in [etPre, etTextArea] then
+            FSkipLeadingLF := True;
         end;
         if Assigned(Attr) then
           Attr.Free;
@@ -662,7 +691,10 @@ begin
   {$ifdef SAX_HTML_DEBUG}
   WriteLn('Start: ', LocalName, '. Node buffer before: ', FNodeBuffer.Count, ' elements');
   {$endif}
-  Element := FDocument.CreateElement(LocalName);
+  if FDocument is THTMLDocument then
+    Element := THTMLDocument(FDocument).CreateElement(LocalName)
+  else
+    Element := FDocument.CreateElement(LocalName);
   if Assigned(Attr) then
   begin
     {$ifdef SAX_HTML_DEBUG}

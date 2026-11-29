@@ -44,7 +44,7 @@ uses
  {$ENDIF FPC_DOTTEDUNITS}
 
 Type
-  THostAddr = in_addr;		
+  THostAddr = in_addr;
   PHostAddr = ^THostAddr;
   TNetAddr = in_addr;
   PNetAddr = ^TNetAddr;
@@ -338,7 +338,7 @@ begin
     if not Result then
       Result:=ResolveHostByName(S,H)
     else
-      H.Addr:=HostToNet(H.Addr);    
+      H.Addr:=HostToNet(H.Addr);
     If Result then
       SaveHostEntry(@H);
     end;
@@ -423,10 +423,12 @@ Function THostResolver.AddressLookup (Const Address: THostAddr) : Boolean;
 
 Var
   FHostEntry : PHostEntry;
+  lNet : THostAddr;
 
 begin
   ClearData;
-  FHostEntry:=GetHostByAddr(PAnsiChar(@Address),SizeOf(Address),AF_INET);
+  lNet:=HostToNet(Address);
+  FHostEntry:=GetHostByAddr(PAnsiChar(@lNet),SizeOf(lNet),AF_INET);
   Result:=FHostEntry<>Nil;
   If Result then
     SaveHostEntry(FHostEntry)

@@ -18,7 +18,7 @@ begin
     P.Directory:=ADirectory;
 {$endif ALLPACKAGES}
     P.Version:='3.3.1';
-    P.OSes:=AllUnixOSes+[Win32,Win64]+[MorphOS]-[Android];
+    P.OSes:=AllUnixOSes+[Win32,Win64]+[MorphOS]-[Android]+[OS2];
 
     P.Dependencies.Add('x11',AllUnixOSes-[darwin,iphonesim,ios]);
     if Defaults.CPU<>arm then
@@ -30,6 +30,7 @@ begin
 
     T:=P.Targets.AddImplicitUnit('freeglut.pp',AllOSes-[morphos]);
     T:=P.Targets.AddUnit('glext.pp',AllOSes-[morphos]);
+    T:=P.Targets.AddUnit('glcorearb.pp',AllOSes-[morphos]);
     T:=P.Targets.AddUnit('gl.pp');
     T:=P.Targets.AddUnit('glu.pp');
     T:=P.Targets.AddUnit('glut.pp');

@@ -154,7 +154,11 @@ type
 {$endif WITH_CRT}
 
 const
+{$if defined(unix) or defined(windows)}
+      MaxVideoLine = 65520 div ({2*}255); { maximum number of lines (don't have to fit in 64K) }
+{$else}
       MaxVideoLine = 65520 div (2*MaxViewWidth); { maximum number of lines that fit in 64K }
+{$endif}
 
 type
      TAnsiBuffer = array[0..MaxViewWidth*MaxVideoLine] of word;
@@ -181,6 +185,7 @@ type
      TANSIView = object(TScroller)
        Console : PANSIViewConsole;
        Buffer  : PAnsiBuffer;
+       BufSize : LongWord;
        LockCount : word;
        constructor Init(var Bounds: TRect; AHScrollBar, AVScrollBar:PScrollBar);
        function    LoadFile(const FileName: string): boolean;
@@ -215,6 +220,7 @@ type
      TANSIBackground = object(TBackground)
        Console : PANSIBackgroundConsole;
        Buffer  : TAnsiBuffer;
+       BufSize : LongWord;
        LockCount : word;
        constructor Init(var Bounds: TRect);
        function    LoadFile(const FileName: string): boolean;
@@ -687,7 +693,7 @@ begin
 end;
 
 procedure TANSIViewConsole.ClrScr;
-var X,Y: word;
+var X,Y: sw_word;
     Pos: longint;
 begin
   GotoXY(1,1);
@@ -695,12 +701,13 @@ begin
   for X:=0 to MaxViewWidth-1 do for Y:=0 to Size.Y-1 do
       begin
         Pos:=(Owner^.Delta.Y+Y)*MaxViewWidth+X;
-        Owner^.Buffer^[Pos]:=32+256*word(TextAttr);
+        if Pos<Owner^.BufSize then
+          Owner^.Buffer^[Pos]:=32+256*word(TextAttr);
       end;
 end;
 
 procedure TANSIViewConsole.ClrEol;
-var X,Y: word;
+var X,Y: sw_word;
     Pos: longint;
 begin
   if Owner<>nil then
@@ -709,7 +716,8 @@ begin
     for X:=CurPos.X to MaxViewWidth-1 do
         begin
           Pos:=(Owner^.Delta.Y*MaxViewWidth)+X+Y*MaxViewWidth;
-          Owner^.Buffer^[Pos]:=32+256*word(TextAttr);
+          if Pos<Owner^.BufSize then
+            Owner^.Buffer^[Pos]:=32+256*word(TextAttr);
         end;
   end;
 end;
@@ -721,7 +729,8 @@ begin
        #8 : begin
               CursorBack(1);
               Pos:=(CurPos.Y-1)*MaxViewWidth+(WhereX-1);
-              Owner^.Buffer^[Pos]:=ord(' ')+256*word(TextAttr);
+              if Pos<Owner^.BufSize then
+                Owner^.Buffer^[Pos]:=ord(' ')+256*word(TextAttr);
             end;
        #0..#7,#9,
        #11..#12,
@@ -729,7 +738,8 @@ begin
        #32..#255
             : begin
                 Pos:=(CurPos.Y-1)*MaxViewWidth+(WhereX-1);
-                Owner^.Buffer^[Pos]:=ord(C)+256*word(TextAttr);
+                if Pos<Owner^.BufSize then
+                  Owner^.Buffer^[Pos]:=ord(C)+256*word(TextAttr);
                 GotoXY(WhereX+1,WhereY);
               end;
        #10  :
@@ -744,7 +754,8 @@ procedure TANSIViewConsole.WriteCharRaw(C: AnsiChar);
 var Pos: longint;
 begin
   Pos:=(CurPos.Y-1)*MaxViewWidth+(WhereX-1);
-  Owner^.Buffer^[Pos]:=ord(C)+256*word(TextAttr);
+  if Pos<Owner^.BufSize then
+    Owner^.Buffer^[Pos]:=ord(C)+256*word(TextAttr);
   GotoXY(WhereX+1,WhereY);
 end;
 
@@ -765,13 +776,13 @@ begin
 end;
 
 procedure TANSIViewConsole.GotoXY(X,Y: integer);
-var W: word;
+var W: sw_word;
 begin
   if Owner<>nil then
   while Y>MaxVideoLine do
   begin
-    Move(Owner^.Buffer^[MaxViewWidth],Owner^.Buffer,SizeOf(Owner^.Buffer^)-(MaxViewWidth*2));
-    W:=(MaxViewWidth*MaxVideoLine)-1-(MaxViewWidth);
+    Move(Owner^.Buffer^[MaxViewWidth],Owner^.Buffer,Owner^.BufSize*2-(MaxViewWidth*2));
+    W:=Owner^.BufSize-1-(MaxViewWidth);
     FillChar(Owner^.Buffer^[W],MaxViewWidth*2,0);
     Dec(Y);
   end;
@@ -785,6 +796,7 @@ begin
   LockCount:=0; Options:=Options or ofTopSelect;
   GrowMode:=gfGrowHiX or gfGrowHiY;
   New(Buffer);
+  BufSize:=sizeof(Buffer^) div sizeof(Word);
   SetLimit({MaxViewWidth}80,MaxVideoLine);
   New(Console, Init(@Self));
   Console^.Size.X:=80; Console^.Size.Y:=25;
@@ -827,7 +839,8 @@ begin
   for I:=0 to Size.Y-1 do
   begin
     Pos:=Delta.X+(Delta.Y+I)*MaxViewWidth;
-    WriteLine(0,I,Size.X,1,Buffer^[Pos]);
+    if Pos+MaxViewWidth<=BufSize then
+      WriteLine(0,I,Size.X,1,Buffer^[Pos]);
   end;
   if Console=nil then Exit;
   X:=Console^.WhereX-Delta.X; Y:=Console^.WhereY-Delta.Y;
@@ -904,7 +917,7 @@ begin
 end;
 
 procedure TANSIBackgroundConsole.ClrScr;
-var X,Y: word;
+var X,Y: sw_word;
     Pos: longint;
 begin
   GotoXY(1,1);
@@ -913,12 +926,13 @@ begin
     for Y:=0 to Size.Y-1 do
       begin
         Pos:=X+Y*MaxViewWidth;
-        Owner^.Buffer[Pos]:=32+256*word(TextAttr);
+        if Pos < Owner^.BufSize then
+          Owner^.Buffer[Pos]:=32+256*word(TextAttr);
       end;
 end;
 
 procedure TANSIBackgroundConsole.ClrEol;
-var X,Y: word;
+var X,Y: sw_word;
     Pos: longint;
 begin
   if Owner<>nil then
@@ -927,7 +941,8 @@ begin
     for X:=CurPos.X to MaxViewWidth-1 do
         begin
           Pos:=X+Y*MaxViewWidth;
-          Owner^.Buffer[Pos]:=32+256*word(TextAttr);
+          if Pos < Owner^.BufSize then
+            Owner^.Buffer[Pos]:=32+256*word(TextAttr);
         end;
   end;
 end;
@@ -939,7 +954,8 @@ begin
        #8 : begin
               CursorBack(1);
               Pos:=(CurPos.Y-1)*MaxViewWidth+(WhereX-1);
-              Owner^.Buffer[Pos]:=ord(' ')+256*word(TextAttr);
+              if Pos < Owner^.BufSize then
+                Owner^.Buffer[Pos]:=ord(' ')+256*word(TextAttr);
             end;
        #0..#7,#9,
        #11..#12,
@@ -947,7 +963,8 @@ begin
        #32..#255
             : begin
                 Pos:=(CurPos.Y-1)*MaxViewWidth+(WhereX-1);
-                Owner^.Buffer[Pos]:=ord(C)+256*word(TextAttr);
+                if Pos < Owner^.BufSize then
+                  Owner^.Buffer[Pos]:=ord(C)+256*word(TextAttr);
                 GotoXY(WhereX+1,WhereY);
               end;
        #10  :
@@ -975,13 +992,13 @@ begin
 end;
 
 procedure TANSIBackgroundConsole.GotoXY(X,Y: integer);
-var W: word;
+var W: sw_word;
 begin
   if Owner<>nil then
   while Y>MaxVideoLine do
   begin
-    Move(Owner^.Buffer[MaxViewWidth],Owner^.Buffer,SizeOf(Owner^.Buffer)-(MaxViewWidth*2));
-    W:=(MaxViewWidth*MaxVideoLine)-1-(MaxViewWidth);
+    Move(Owner^.Buffer[MaxViewWidth],Owner^.Buffer,Owner^.BufSize*2-(MaxViewWidth*2));
+    W:=Owner^.BufSize-1-(MaxViewWidth);
     FillChar(Owner^.Buffer[W],MaxViewWidth*2,0);
     Dec(Y);
   end;
@@ -994,7 +1011,9 @@ begin
   LockCount:=0;
   GrowMode:=gfGrowHiX or gfGrowHiY;
   New(Console, Init(@Self));
-  Console^.Size.X:=Bounds.B.X+1; Console^.Size.Y:=Bounds.B.Y+1;
+  BufSize:=sizeof(Buffer) div sizeof(Word);
+  Console^.Size.X:=Max(Bounds.B.X+1,80); { 80 is for LoadFile to not wrap lines around too soon}
+  Console^.Size.Y:=Bounds.B.Y+1;
   Console^.ClrScr;
   Console^.CursorOn;
 end;
@@ -1032,6 +1051,8 @@ begin
   for I:=0 to Size.Y-1 do
   begin
     Pos:=I*MaxViewWidth;
+    if Pos+MaxViewWidth >= BufSize then
+      break;
     WriteLine(0,I,Size.X,1,Buffer[Pos]);
   end;
   if Console=nil then Exit;

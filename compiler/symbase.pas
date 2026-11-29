@@ -122,11 +122,13 @@ interface
           { includes the flag in this symtable and all parent symtables; if
             it's already set the flag is not set again }
           procedure includeoption(option:tsymtableoption);
+          class function maybe_adjust_symname(const s:tsymstr):tsymstr;
        end;
 
        psymtablestackitem = ^TSymtablestackitem;
        TSymtablestackitem = record
          symtable : TSymtable;
+         saved_moduleid : longint;
          next     : psymtablestackitem;
        end;
 
@@ -139,6 +141,15 @@ interface
          procedure push(st:TSymtable); virtual;
          procedure pushafter(st,afterst:TSymtable); virtual;
          procedure pop(st:TSymtable); virtual;
+         { a push and a pop that change the stack and nothing else: what a
+           descendant's push and pop do besides stays undone }
+         procedure pushplain(st:TSymtable);
+         procedure popplain(st:TSymtable);
+         { Remove st from anywhere in the stack without raising an error if
+           it is not present.  Used by the CTask PPU-cycle fix to excise a
+           symtable that is about to be freed (via tmodule.reset) from a
+           suspended module's saved symtablestack before RestoreState runs. }
+         procedure remove(st:TSymtable);
          function  top:TSymtable;
          function getcopyuntil(finalst: TSymtable): TSymtablestack;
        end;
@@ -270,9 +281,11 @@ implementation
           exit;
         Clear;
         DefList.Free;
+        DefList := nil;
         { SymList can already be disposed or set to nil for withsymtable, }
         { but in that case Free does nothing                              }
         SymList.Free;
+        SymList := nil;
         stringdispose(name);
         stringdispose(realname);
       end;
@@ -347,25 +360,20 @@ implementation
     procedure TSymtable.insertsym(sym:TSymEntry;checkdup:boolean=true);
       var
         hashedid : THashedIDString;
+        s : tsymstr;
       begin
+         s:=maybe_adjust_symname(sym.realname);
          if checkdup then
            begin
-             if sym.realname[1]='$' then
-               hashedid.id:=Copy(sym.realname,2,maxidlen+1)
-             else
-               hashedid.id:=Upper(sym.realname);
+             hashedid.id:=s;
              { First check for duplicates, this can change the symbol name
                in case of a duplicate entry }
-             checkduplicate(hashedid,sym);
+             if checkduplicate(hashedid,sym) then
+               s:=maybe_adjust_symname(sym.realname);
            end;
          { Now we can insert the symbol, any duplicate entries
-           are renamed to an unique (and for users unaccessible) name }
-         if sym.realname[1]='$' then
-           sym.ChangeOwnerAndName(SymList,Copy(sym.realname,2,maxidlen+1))
-         else if length(sym.realname)>maxidlen then
-           sym.ChangeOwnerAndName(SymList,Upper(Copy(sym.realname,1,maxidlen)))
-         else
-           sym.ChangeOwnerAndName(SymList,Upper(sym.realname));
+           are renamed to an unique (and for users inaccessible) name }
+         sym.ChangeOwnerAndName(SymList,s);
          sym.Owner:=self;
       end;
 
@@ -403,6 +411,17 @@ implementation
     function TSymtable.FindWithHash(const s:THashedIDString) : TSymEntry;
       begin
         result:=TSymEntry(SymList.FindWithHash(s.id,s.hash));
+      end;
+
+
+    class function TSymtable.maybe_adjust_symname(const s:tsymstr):tsymstr;
+      begin
+        if s[1]='$' then
+          result:=copy(s,2,maxidlen+1)
+        else if length(s)>maxidlen then
+          result:=upper(copy(s,1,maxidlen))
+        else
+          result:=upper(s);
       end;
 
 
@@ -444,6 +463,11 @@ implementation
       end;
 
     procedure TSymtablestack.push(st:TSymtable);
+      begin
+        pushplain(st);
+      end;
+
+    procedure TSymtablestack.pushplain(st:TSymtable);
       var
         hp : psymtablestackitem;
       begin
@@ -470,6 +494,11 @@ implementation
       end;
 
     procedure TSymtablestack.pop(st:TSymtable);
+      begin
+        popplain(st);
+      end;
+
+    procedure TSymtablestack.popplain(st:TSymtable);
       var
         hp : psymtablestackitem;
       begin
@@ -480,6 +509,34 @@ implementation
         hp:=stack;
         stack:=hp^.next;
         dispose(hp);
+      end;
+
+
+    procedure TSymtablestack.remove(st: TSymtable);
+      { Remove st from anywhere in the stack.  If st appears more than once
+        (which should not happen in normal operation) all occurrences are
+        removed.  A missing st is silently ignored. }
+      var
+        prev, cur, nxt: psymtablestackitem;
+      begin
+        prev:=nil;
+        cur:=stack;
+        while assigned(cur) do
+          begin
+            nxt:=cur^.next;
+            if cur^.symtable=st then
+              begin
+                if assigned(prev) then
+                  prev^.next:=nxt
+                else
+                  stack:=nxt;
+                dispose(cur);
+                { do NOT update prev ? the item at prev is still valid }
+              end
+            else
+              prev:=cur;
+            cur:=nxt;
+          end;
       end;
 
 
@@ -522,5 +579,6 @@ initialization
 
 finalization
   memrealnames.free;
+  memrealnames := nil;
 {$endif MEMDEBUG}
 end.

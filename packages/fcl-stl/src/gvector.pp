@@ -232,12 +232,16 @@ end;
 
 procedure TVector.Erase(Position: SizeUInt);
 begin
-  if Position < Size then 
+  if Position < Size then
   begin
     dec(FDataSize);
     // ensure that the data we want to erase is released
     FData[Position] := Default(T);
     Move(FData[Position+1], FData[Position], (FDataSize - Position) * SizeOf(T));
+    // the vacated last slot still holds the moved item's bytes: clear them
+    // without changing the reference count
+    if IsManagedType(T) then
+      FillChar(FData[FDataSize], SizeOf(T), 0);
   end;
 end;
 
@@ -248,11 +252,11 @@ end;
 
 procedure TVector.Reserve(Num: SizeUInt);
 begin
-  if(Num < FCapacity) then 
+  if(Num < FCapacity) then
     exit
-  else if (Num <= NewCapacity) then 
+  else if (Num <= NewCapacity) then
     IncreaseCapacity
-  else begin 
+  else begin
     SetLength(FData, Num);
     FCapacity:=Num;
   end;

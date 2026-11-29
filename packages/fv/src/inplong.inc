@@ -23,7 +23,7 @@ Unit InpLong;
 {$ENDIF FPC_DOTTEDUNITS}
 
 (*--
-TInputLong is a derivitave of TInputline designed to accept LongInt
+TInputLong is a derivative of TInputline designed to accept LongInt
 numeric input.  Since both the upper and lower limit of acceptable numeric
 input can be set, TInputLong may be used for SmallInt, Word, or Byte input
 as well.  Option flag bits allow optional hex input and display.  A blank
@@ -148,6 +148,14 @@ const
     Store : @TInputLong.Store);
 
 Implementation
+
+{$ifdef USE_RESOURCESTRING}
+  resourcestring
+{$else}
+  const
+{$endif}
+                 sNotInRange = 'Value not within range';
+                 sTo = 'to';
 
 {-----------------TInputLong.Init}
 constructor TInputLong.Init(var R : TRect; AMaxLen : Sw_Integer;
@@ -294,7 +302,7 @@ if Labl <> '' then
     end;
   Labl := '"'+Labl+'"';
   end;
-MessageBox(Labl + ^M^J'Value not within range '+SL+' to '+SU, Nil,
+MessageBox(Labl + ^M^J+sNotInRange+' '+SL+' '+sTo+' '+SU, Nil,
                             mfError+mfOKButton);
 end;
 

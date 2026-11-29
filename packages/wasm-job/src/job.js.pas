@@ -169,7 +169,7 @@ type
     function GetString: UnicodeString;
     function GetObject(aResultClass: TJSObjectClass): TJSObject;
     function GetValue: TJOB_JSValue;
-    function GetVariant: Variant;
+    function GetVariant(OwnsObject : Boolean = False): Variant;
     function GetLongInt: longint;
     function GetMaxInt: int64;
     function GetArray : TJSArray;
@@ -264,54 +264,57 @@ type
     function GetJSObjectID: TJOBObjectID;
     function GetJSObjectCastSrc: IJSObject;
     function GetPascalClassName: UTF8string;
-    function GetProperties(const PropName: UTF8String): Variant; virtual;
-    procedure SetProperties(const PropName: UTF8String; const AValue: Variant); virtual;
+    function GetProperties(const PropName: UTF8String): Variant;
+    procedure SetProperties(const PropName: UTF8String; const AValue: Variant);
     // call a function
-    procedure InvokeJSNoResult(const aName: UTF8String; Const Args: Array of const; Invoke: TJOBInvokeType = jiCall); virtual;
-    function InvokeJSBooleanResult(const aName: UTF8String; Const Args: Array of const; Invoke: TJOBInvokeType = jiCall): Boolean; virtual;
-    function InvokeJSDoubleResult(const aName: UTF8String; Const Args: Array of const; Invoke: TJOBInvokeType = jiCall): Double; virtual;
-    function InvokeJSUnicodeStringResult(const aName: UTF8String; Const Args: Array of const; Invoke: TJOBInvokeType = jiCall): UnicodeString; virtual;
-    function InvokeJSObjectResult(const aName: UTF8String; Const Args: Array of const; aResultClass: TJSObjectClass; Invoke: TJOBInvokeType = jiCall): TJSObject; virtual;
-    function InvokeJSValueResult(const aName: UTF8String; Const Args: Array of const; Invoke: TJOBInvokeType = jiCall): TJOB_JSValue; virtual;
-    function InvokeJSVariantResult(const aName: UTF8String; Const Args: Array of const; Invoke: TJOBInvokeType = jiCall): Variant; virtual;
-    function InvokeJSUtf8StringResult(const aName: UTF8String; Const args: Array of const; Invoke: TJOBInvokeType = jiCall): UTF8String; virtual;
-    function InvokeJSLongIntResult(const aName: UTF8String; Const args: Array of const; Invoke: TJOBInvokeType = jiCall): LongInt; virtual;
-    function InvokeJSTypeOf(const aName: UTF8String; Const Args: Array of const): TJOBResult; virtual;
-    function InvokeJSUnicodeStringArrayResult(const aName: UTF8String; Const Args: Array of const; Invoke: TJOBInvokeType = jiCall): TUnicodeStringDynArray; virtual;
+    procedure InvokeJSNoResult(const aName: UTF8String; Const Args: Array of const; Invoke: TJOBInvokeType = jiCall);
+    function InvokeJSBooleanResult(const aName: UTF8String; Const Args: Array of const; Invoke: TJOBInvokeType = jiCall): Boolean;
+    function InvokeJSDoubleResult(const aName: UTF8String; Const Args: Array of const; Invoke: TJOBInvokeType = jiCall): Double;
+    function InvokeJSUnicodeStringResult(const aName: UTF8String; Const Args: Array of const; Invoke: TJOBInvokeType = jiCall): UnicodeString;
+    function InvokeJSObjectResult(const aName: UTF8String; Const Args: Array of const; aResultClass: TJSObjectClass; Invoke: TJOBInvokeType = jiCall): TJSObject;
+    function InvokeJSValueResult(const aName: UTF8String; Const Args: Array of const; Invoke: TJOBInvokeType = jiCall): TJOB_JSValue;
+    function InvokeJSVariantResult(const aName: UTF8String; Const Args: Array of const; Invoke: TJOBInvokeType = jiCall): Variant;
+    function InvokeJSUtf8StringResult(const aName: UTF8String; Const args: Array of const; Invoke: TJOBInvokeType = jiCall): UTF8String;
+    function InvokeJSLongIntResult(const aName: UTF8String; Const args: Array of const; Invoke: TJOBInvokeType = jiCall): LongInt;
+    function InvokeJSTypeOf(const aName: UTF8String; Const Args: Array of const): TJOBResult;
+    function InvokeJSUnicodeStringArrayResult(const aName: UTF8String; Const Args: Array of const; Invoke: TJOBInvokeType = jiCall): TUnicodeStringDynArray;
     // read a property
-    function ReadJSPropertyBoolean(const aName: UTF8String): boolean; virtual;
-    function ReadJSPropertyDouble(const aName: UTF8String): double; virtual;
-    function ReadJSPropertyUnicodeString(const aName: UTF8String): UnicodeString; virtual;
-    function ReadJSPropertyObject(const aName: UTF8String; aResultClass: TJSObjectClass): TJSObject; virtual;
-    function ReadJSPropertyUtf8String(const aName: UTF8String): UTF8String; virtual;
-    function ReadJSPropertyLongInt(const aName: UTF8String): LongInt; virtual;
-    function ReadJSPropertyInt64(const aName: UTF8String): Int64; virtual;
-    function ReadJSPropertyValue(const aName: UTF8String): TJOB_JSValue; virtual;
-    function ReadJSPropertyVariant(const aName: UTF8String): Variant; virtual;
-    function ReadJSPropertyMethod(const aName: UTF8String):  TMethod; virtual;
+    function ReadJSPropertyBoolean(const aName: UTF8String): boolean;
+    function ReadJSPropertyDouble(const aName: UTF8String): double;
+    function ReadJSPropertyUnicodeString(const aName: UTF8String): UnicodeString;
+    function ReadJSPropertyObject(const aName: UTF8String; aResultClass: TJSObjectClass): TJSObject;
+    function ReadJSPropertyUtf8String(const aName: UTF8String): UTF8String;
+    function ReadJSPropertyLongInt(const aName: UTF8String): LongInt;
+    function ReadJSPropertyInt64(const aName: UTF8String): Int64;
+    function ReadJSPropertyValue(const aName: UTF8String): TJOB_JSValue;
+    function ReadJSPropertyVariant(const aName: UTF8String): Variant;
+    function ReadJSPropertyMethod(const aName: UTF8String):  TMethod;
     // write a property
-    procedure WriteJSPropertyBoolean(const aName: UTF8String; Value: Boolean); virtual;
-    procedure WriteJSPropertyDouble(const aName: UTF8String; Value: Double); virtual;
-    procedure WriteJSPropertyUnicodeString(const aName: UTF8String; const Value: UnicodeString); virtual;
-    procedure WriteJSPropertyUtf8String(const aName: UTF8String; const Value: UTF8String); virtual;
-    procedure WriteJSPropertyObject(const aName: UTF8String; Value: IJSObject); virtual;
-    procedure WriteJSPropertyLongInt(const aName: UTF8String; Value: LongInt); virtual;
-    procedure WriteJSPropertyInt64(const aName: UTF8String; Value: Int64); virtual;
-    procedure WriteJSPropertyValue(const aName: UTF8String; Value: TJOB_JSValue); virtual;
-    procedure WriteJSPropertyVariant(const aName: UTF8String; const Value: Variant); virtual;
-    procedure WriteJSPropertyMethod(const aName: UTF8String; const Value: TMethod); virtual;
+    procedure WriteJSPropertyBoolean(const aName: UTF8String; Value: Boolean);
+    procedure WriteJSPropertyDouble(const aName: UTF8String; Value: Double);
+    procedure WriteJSPropertyUnicodeString(const aName: UTF8String; const Value: UnicodeString);
+    procedure WriteJSPropertyUtf8String(const aName: UTF8String; const Value: UTF8String);
+    procedure WriteJSPropertyObject(const aName: UTF8String; Value: IJSObject);
+    procedure WriteJSPropertyLongInt(const aName: UTF8String; Value: LongInt);
+    procedure WriteJSPropertyInt64(const aName: UTF8String; Value: Int64);
+    procedure WriteJSPropertyValue(const aName: UTF8String; Value: TJOB_JSValue);
+    procedure WriteJSPropertyVariant(const aName: UTF8String; const Value: Variant);
+    procedure WriteJSPropertyMethod(const aName: UTF8String; const Value: TMethod);
+
+    procedure ShareObject(aThreadID : TThreadID = Nil);
     // create a new object using the new-operator
-    function NewJSObject(Const Args: Array of const; aResultClass: TJSObjectClass): TJSObject; virtual;
+    function NewJSObject(Const Args: Array of const; aResultClass: TJSObjectClass): TJSObject;
+    procedure ShowAsDebug(Const aMessage : string);
     // JS members
     function getOwnPropertyNames(const Obj: IJSObject): TUnicodeStringDynArray;
     function getPrototypeOf(const Obj: IJSObject): IJSObject;
-    function hasOwnProperty(const PropName: UTF8String): boolean; virtual;
-    function isPrototypeOf(const Obj: IJSObject): boolean; virtual;
-    function propertyIsEnumerable(const PropName: UTF8String): boolean; virtual;
-    function toLocaleString: UnicodeString; virtual; overload;
+    function hasOwnProperty(const PropName: UTF8String): boolean;
+    function isPrototypeOf(const Obj: IJSObject): boolean;
+    function propertyIsEnumerable(const PropName: UTF8String): boolean;
+    function toLocaleString: UnicodeString; overload;
     function toString: RTLString; override; overload;
-    function toUString: UnicodeString; virtual; overload;
-    function valueOf: Variant; virtual; overload;
+    function toUString: UnicodeString; overload;
+    function valueOf: Variant;  overload;
     property Properties[const PropName: UTF8String]: Variant read GetProperties write SetProperties; default;
   end;
 
@@ -361,6 +364,7 @@ type
     constructor JOBCreate(aOwnsObjectID : Boolean; const Args : Array of const);
     class function JSClassName : UnicodeString; virtual;
     class function Cast(const Intf: IJSObject): IJSObject; overload;
+    procedure ShowAsDebug(Const aMessage : string);
     constructor Create; virtual;
     destructor Destroy; override;
     property JOBObjectID: TJOBObjectID read FJOBObjectID;
@@ -403,6 +407,8 @@ type
     procedure WriteJSPropertyMethod(const aName: UTF8String; const Value: TMethod); virtual;
     // create a new object using the new-operator
     function NewJSObject(Const Args: Array of const; aResultClass: TJSObjectClass): TJSObject; virtual;
+    // Share the javascript object with a thread (worker). 0 means share with all current and future threads (workers).
+    procedure ShareObject(aThreadID : TThreadID = Nil);
     // JS members
     function getOwnPropertyNames(const Obj: IJSObject): TUnicodeStringDynArray;
     function getPrototypeOf(const Obj: IJSObject): IJSObject;
@@ -567,10 +573,10 @@ type
   public
     class function Cast(const Intf: IJSObject): IJSString; overload;
   end;
-  
+
   IJSIterator = interface (IJSObject) ['{21E331BA-7B57-42DD-8DCE-B26FEA85C639}']
   end;
-  
+
   TJSIterator = class(TJSObject,IJSIterator)
   end;
 
@@ -625,6 +631,11 @@ type
     //Function map(const aCallBack: TJSArrayMapEvent; aThis: TObject): TJSArray; overload;
     function pop: TJOB_JSValue;
     function push(aElement: TJOB_JSValue): NativeInt; overload; {varargs;}
+    function push(aValue : Integer): NativeInt; overload; {varargs;}
+    function push(aValue : Double): NativeInt; overload; {varargs;}
+    function push(aValue : rawByteString): NativeInt; overload; {varargs;}
+    function push(aValue : UnicodeString): NativeInt; overload; {varargs;}
+    function push(aValue : IJSObject): NativeInt; overload; {varargs;}
     //function reduce(const aCallBack: TJSArrayReduceCallBack): TJOB_JSValue; overload;
     //function reduce(const aCallBack: TJSArrayReduceCallBack; initialValue: TJOB_JSValue): TJOB_JSValue; overload;
     //function reduceRight(const aCallBack: TJSArrayReduceCallBack): TJOB_JSValue; overload;
@@ -708,6 +719,11 @@ type
     //Function map(const aCallBack: TJSArrayMapEvent; aThis: TObject): IJSArray; overload;
     function pop: TJOB_JSValue;
     function push(aElement: TJOB_JSValue): NativeInt; overload; {varargs;}
+    function push(aValue : Integer): NativeInt; overload; {varargs;}
+    function push(aValue : Double): NativeInt; overload; {varargs;}
+    function push(aValue : rawByteString): NativeInt; overload; {varargs;}
+    function push(aValue : UnicodeString): NativeInt; overload; {varargs;}
+    function push(aValue : IJSObject): NativeInt; overload; {varargs;}
     //function reduce(const aCallBack: TJSArrayReduceCallBack): TJOB_JSValue; overload;
     //function reduce(const aCallBack: TJSArrayReduceCallBack; initialValue: TJOB_JSValue): TJOB_JSValue; overload;
     //function reduceRight(const aCallBack: TJSArrayReduceCallBack): TJOB_JSValue; overload;
@@ -724,13 +740,14 @@ type
     function splice(aStart: NativeInt): IJSArray; overload;
     function splice(aStart,aDeleteCount: NativeInt): IJSArray; {varargs;} overload;
     function toLocaleString(const locales: UnicodeString): UnicodeString; overload;
-    //function toLocaleString(locales: string; const Options: TLocaleCompareOptions): String; overload;
     function unshift: NativeInt; {varargs;}
+    //function toLocaleString(locales: string; const Options: TLocaleCompareOptions): String; overload;
     //function values: TJSIterator;
     Property Length: NativeInt Read _GetLength Write _SetLength;
     property Elements[Index: NativeInt]: TJOB_JSValue read _GetElements write _SetElements; default;
-    // Convenience properties
-
+    // Convenience properties & functions
+    procedure CopyToMemory(aMemory : PByte; aMaxByteLen : Cardinal = 0);
+    procedure CopyFromMemory(aMemory : PByte; aMaxByteLen : Cardinal);
     Property Floats[Index: NativeInt] : Double Read _GetFloats;
     Property NativeInts[Index: NativeInt] : NativeInt Read _GetNativeInts;
     Property Strings[Index: NativeInt] : UnicodeString Read _GetStrings;
@@ -741,80 +758,141 @@ type
     class function JSClassName: UnicodeString; override;
   end;
 
+  IJSBaseArrayBuffer = interface(IJSObject) ['{F08E3A2D-8948-44C9-9F4A-4E1422C01640}']
+    function _getByteLength: Nativeint;
+    function _getMaxByteLength: Nativeint;
+    property maxByteLength : Nativeint Read _getMaxByteLength;
+    property byteLength : Nativeint Read _getByteLength;
+  end;
+
+  TJSBaseArrayBuffer = class(TJSObject,IJSBaseArrayBuffer)
+  Protected
+    function _getByteLength: Nativeint;
+    function _getMaxByteLength: Nativeint;
+  Public
+    property maxByteLength : Nativeint Read _getMaxByteLength;
+    property byteLength : Nativeint Read _getByteLength;
+  end;
+
+
   { IJSArrayBuffer }
 
-  IJSArrayBuffer = interface(IJSObject)
+  IJSArrayBuffer = interface(IJSBaseArrayBuffer)
     ['{A1612EED-4F05-46C0-90BE-ACD511B15E89}']
     function Slice : IJSArrayBuffer;
     function Slice (aStart : NativeInt): IJSArrayBuffer;
     function Slice (aStart,aEndExclusive : NativeInt): IJSArrayBuffer;
-    function _getByteLength: Nativeint;
     function _getDetached: Boolean;
-    function _getMaxByteLength: Nativeint;
     function _getResizable: Boolean;
-    property byteLength : Nativeint Read _getByteLength;
-    property maxByteLength : Nativeint Read _getMaxByteLength;
+    procedure CopyToMemory(aMemory : PByte; aMaxByteLen : Cardinal = 0);
+    procedure CopyFromMemory(aMemory : PByte; aMaxByteLen : Cardinal);
     property detached : Boolean Read _getDetached;
     property resizable : Boolean Read _getResizable;
   end;
 
 
+
   { TJSArrayBuffer }
 
-  TJSArrayBuffer = class(TJSObject,IJSArrayBuffer)
+  TJSArrayBuffer = class(TJSBaseArrayBuffer,IJSArrayBuffer)
   Protected
-    function _getByteLength: Nativeint;
     function _getDetached: Boolean;
-    function _getMaxByteLength: Nativeint;
     function _getResizable: Boolean;
   public
     constructor create (aSize : integer);
-    class function GlobalMemory : TJSArrayBuffer;
+    class function GlobalMemory : IJSArrayBuffer;
     function Slice : IJSArrayBuffer;
     function Slice (aStart : NativeInt): IJSArrayBuffer;
     function Slice (aStart,aEndExclusive : NativeInt): IJSArrayBuffer;
     class function Cast(const Intf: IJSObject): IJSArrayBuffer; overload;
     class function JSClassName: UnicodeString; override;
+    procedure CopyToMemory(aMemory : PByte; aMaxByteLen : Cardinal = 0);
+    procedure CopyFromMemory(aMemory : PByte; aMaxByteLen : Cardinal);
     property byteLength : Nativeint Read _getByteLength;
     property maxByteLength : Nativeint Read _getMaxByteLength;
     property detached : Boolean Read _getDetached;
     property resizable : Boolean Read _getResizable;
-
   end;
 
-  { IJSArrayBufferView }
-  IJSArrayBufferView = interface(IJSObject)
-    ['{A1612EED-4F05-46C0-90BE-ACD511B1598E}']
+  IJSSharedArrayBuffer = interface(IJSBaseArrayBuffer) ['{667CD88A-4BB2-4C14-BDBD-39BDEA8DC7A1}']
+    function _getgrowable : Boolean;
+    function Slice : IJSSharedArrayBuffer;
+    function Slice (aStart : NativeInt): IJSSharedArrayBuffer;
+    function Slice (aStart,aEndExclusive : NativeInt): IJSSharedArrayBuffer;
+    procedure grow(aNewSize : NativeInt);
+    property growable : Boolean read _getgrowable;
   end;
 
-  { TJSArrayBufferView }
+  { IJSSharedArrayBufferOptions }
 
-  TJSArrayBufferView = class(TJSObject,IJSArrayBufferView)
+  IJSSharedArrayBufferOptions = interface(IJSObject) ['{FB7C6786-AF40-4B98-92CA-50CF2E64E931}']
+    function _maxByteLength: NativeInt;
+    procedure _setmaxByteLength(AValue: NativeInt);
+    property maxByteLength : NativeInt read _maxByteLength Write _setmaxByteLength;
+  end;
+
+  { TJSSharedArrayBufferOptions }
+
+  TJSSharedArrayBufferOptions = Class(TJSObject,IJSSharedArrayBufferOptions)
+  Protected
+    function _maxByteLength: NativeInt;
+    procedure _setmaxByteLength(AValue: NativeInt);
+  Public
+    class function Cast(const Intf: IJSObject): IJSSharedArrayBufferOptions; overload;
+    property maxByteLength : NativeInt read _maxByteLength Write _setmaxByteLength;
+  end;
+
+  { TJSSharedArrayBuffer }
+
+  TJSSharedArrayBuffer = class(TJSBaseArrayBuffer,IJSSharedArrayBuffer)
+  Protected
+    function _getGrowable: Boolean;
   public
-    class function Cast(const Intf: IJSObject): IJSArrayBufferView; overload;
+    constructor create (aSize : integer);
+    constructor create (aSize : integer; aOptions : IJSObject);
+    class function GlobalMemory : IJSSharedArrayBuffer;
+    class function Cast(const Intf: IJSObject): IJSSharedArrayBuffer; overload;
+    class function JSClassName: UnicodeString; override;
+    procedure CopyToMemory(aMemory : PByte; aMaxByteLen : Cardinal = 0);
+    procedure CopyFromMemory(aMemory : PByte; aMaxByteLen : Cardinal);
+    function Slice : IJSSharedArrayBuffer;
+    function Slice (aStart : NativeInt): IJSSharedArrayBuffer;
+    function Slice (aStart,aEndExclusive : NativeInt): IJSSharedArrayBuffer;
+    procedure grow(aNewSize : NativeInt);
+    property growable : Boolean read _getgrowable;
+  end;
+
+  IJSArrayBufferView = interface (IJSObject) ['{E4585865-E907-40CE-B3E5-7E5E343EBED6}']
+
+    function _getBuffer: IJSArrayBuffer;
+    function _getSharedBuffer: IJSSharedArrayBuffer;
+    function _getByteLength: NativeInt;
+    function _getByteOffset: NativeInt;
+
+    property buffer : IJSArrayBuffer Read _getBuffer;
+    property Sharedbuffer : IJSSharedArrayBuffer Read _getSharedBuffer;
+    property byteLength : NativeInt Read _getByteLength;
+    property byteOffset : NativeInt Read _getByteOffset;
   end;
 
   { IJSTypedArray }
 
-  IJSTypedArray = interface(IJSObject)
+  IJSTypedArray = interface(IJSArrayBufferView)
     ['{6A76602B-9555-4136-A7B7-2E683265EA82}']
-    function GetBuffer: IJSArrayBuffer;
+    procedure CopyToMemory(aMemory : PByte; aMaxByteLen : Cardinal = 0);
+    procedure CopyFromMemory(aMemory : PByte; aMaxByteLen : Cardinal);
     function _GetLength: NativeInt;
-    function _GetByteLength: NativeInt;
-    function _GetByteOffset: NativeInt;
     procedure  set_(aArray : IJSTypedArray; TargetOffset : Integer);
     procedure  set_(aArray : IJSTypedArray);
-    property Buffer : IJSArrayBuffer read GetBuffer;
     Property Length: NativeInt Read _GetLength;
-    Property byteLength: NativeInt Read _GetByteLength;
-    Property byteOffset: NativeInt Read _GetByteOffset;
   end;
 
   { TJSTypedArray }
 
   TJSTypedArray = class(TJSObject,IJSTypedArray)
-  private
-    function GetBuffer: IJSArrayBuffer;
+  protected
+    function _GetBuffer: IJSArrayBuffer;
+    function _GetSharedBuffer: IJSSharedArrayBuffer;
     function _GetLength: NativeInt;
     function _GetByteLength: NativeInt;
     function _GetByteOffset: NativeInt;
@@ -823,15 +901,23 @@ type
     constructor Create(aObject : IJSObject);
     constructor Create(aBytes : PByte; aLen : NativeUInt);
     constructor Create(aBytes : TBytes);
-    constructor create(aArray : IJSArrayBuffer);
+    constructor create(aArray : IJSBaseArrayBuffer);
+    constructor create(aArray : IJSBaseArrayBuffer; aByteOffset: NativeUint);
+    constructor create(aArray : IJSBaseArrayBuffer; aByteOffset: NativeUint; Len : NativeUint);
     class function Cast(const Intf: IJSObject): IJSTypedArray; overload;
     procedure set_(aArray : IJSTypedArray; TargetOffset : Integer);
     procedure set_(aArray : IJSTypedArray);
-    property Buffer : IJSArrayBuffer read GetBuffer;
+    procedure CopyToMemory(aMemory : PByte; aMaxByteLen : Cardinal = 0);
+    procedure CopyFromMemory(aMemory : PByte; aMaxByteLen : Cardinal);
+    property Buffer : IJSArrayBuffer read _GetBuffer;
+    property SharedBuffer : IJSSharedArrayBuffer read _GetSharedBuffer;
     Property Length: NativeInt Read _GetLength;
     Property byteLength: NativeInt Read _GetByteLength;
     Property byteOffset: NativeInt Read _GetByteOffset;
   end;
+
+  // We need to be able to create a IJSArrayBufferView
+  TJSArrayBufferView = TJSTypedArray;
 
   { IJSInt8Array }
 
@@ -1036,18 +1122,100 @@ type
     class function Cast(const Intf: IJSObject): IJSBufferSource; overload;
   end;
 
+
+
   { IJSDataView }
 
-  IJSDataView = interface(IJSObject)
+  IJSDataView = interface(IJSArrayBufferView)
     ['{42F14387-FAD2-46BA-8CB4-057445095CEE}']
+
+    function getBigInt64(aByteOffset : Longint) : Int64;
+    function getBigInt64(aByteOffset : Longint; littleEndian : Boolean) : Int64;
+    function getInt32(aByteOffset : Longint) : Longint;
+    function getInt32(aByteOffset : Longint; littleEndian : Boolean) : Longint;
+    function getInt16(aByteOffset : Longint) : Smallint;
+    function getInt16(aByteOffset : Longint; littleEndian : Boolean) : Smallint;
+    function getInt8(aByteOffset : Longint) : ShortInt;
+    function getUint32(aByteOffset : Longint) : Cardinal;
+    function getUint32(aByteOffset : Longint; littleEndian : Boolean) : Cardinal;
+    function getUint16(aByteOffset : Longint) : Word;
+    function getUint16(aByteOffset : Longint; littleEndian : Boolean) : Word;
+    function getUint8(aByteOffset : Longint) : Byte;
+    function getFloat64(aByteOffset : Longint) : Double;
+    function getFloat64(aByteOffset : Longint; littleEndian : Boolean) : Double;
+    function getFloat32(aByteOffset : Longint) : Single;
+    function getFloat32(aByteOffset : Longint; littleEndian : Boolean) : Single;
+
+    procedure setBigInt64(aByteOffset : Longint; aValue : Int64);
+    procedure setBigInt64(aByteOffset : Longint; aValue : Int64; littleEndian : Boolean);
+    procedure setInt32(aByteOffset : Longint; aValue : Longint);
+    procedure setInt32(aByteOffset : Longint; aValue : Longint; littleEndian : Boolean);
+    procedure setInt16(aByteOffset : Longint; aValue : Smallint);
+    procedure setInt16(aByteOffset : Longint; aValue : Smallint; littleEndian : Boolean);
+    procedure setInt8(aByteOffset : Longint; aValue : Shortint);
+    procedure setUint32(aByteOffset : Longint; aValue : Cardinal);
+    procedure setUint32(aByteOffset : Longint; aValue : Cardinal; littleEndian : Boolean);
+    procedure setUint16(aByteOffset : Longint; aValue : Word);
+    procedure setUint16(aByteOffset : Longint; aValue : Word; littleEndian : Boolean);
+    procedure setUint8(aByteOffset : Longint; aValue : Byte);
+    procedure setFloat64(aByteOffset : Longint; aValue: Double);
+    procedure setFloat64(aByteOffset : Longint; aValue : Double; littleEndian : Boolean);
+    procedure setFloat32(aByteOffset : Longint; aValue : Single);
+    procedure setFloat32(aByteOffset : Longint; aValue : Single; littleEndian : Boolean);
+
   end;
+
+
 
   { TJSDataView }
 
   TJSDataView = class(TJSObject,IJSDataView)
+  protected
+    function _getBuffer: IJSArrayBuffer;
+    function _getSharedBuffer: IJSSharedArrayBuffer;
+    function _getByteLength: NativeInt;
+    function _getByteOffset: NativeInt;
   public
+    constructor create(aBuffer : IJSBaseArrayBuffer);
+    constructor create(aBuffer : IJSBAseArrayBuffer; aOffset : longint);
+    constructor create(aBuffer : IJSBaseArrayBuffer; aOffset, aByteLength : longint);
+    class function JSClassName: UnicodeString; override;
     class function Cast(const Intf: IJSObject): IJSDataView; overload;
+    function getBigInt64(aByteOffset : Longint) : Int64;
+    function getBigInt64(aByteOffset : Longint; littleEndian : Boolean) : Int64;
+    function getInt32(aByteOffset : Longint) : Longint;
+    function getInt32(aByteOffset : Longint; littleEndian : Boolean) : Longint;
+    function getInt16(aByteOffset : Longint) : Smallint;
+    function getInt16(aByteOffset : Longint; littleEndian : Boolean) : Smallint;
+    function getInt8(aByteOffset : Longint) : ShortInt;
+    function getUint32(aByteOffset : Longint) : Cardinal;
+    function getUint32(aByteOffset : Longint; littleEndian : Boolean) : Cardinal;
+    function getUint16(aByteOffset : Longint) : Word;
+    function getUint16(aByteOffset : Longint; littleEndian : Boolean) : Word;
+    function getUint8(aByteOffset : Longint) : Byte;
+    function getFloat64(aByteOffset : Longint) : Double;
+    function getFloat64(aByteOffset : Longint; littleEndian : Boolean) : Double;
+    function getFloat32(aByteOffset : Longint) : Single;
+    function getFloat32(aByteOffset : Longint; littleEndian : Boolean) : Single;
+
+    procedure setBigInt64(aByteOffset : Longint; aValue : Int64);
+    procedure setBigInt64(aByteOffset : Longint; aValue : Int64; littleEndian : Boolean);
+    procedure setInt32(aByteOffset : Longint; aValue : Longint);
+    procedure setInt32(aByteOffset : Longint; aValue : Longint; littleEndian : Boolean);
+    procedure setInt16(aByteOffset : Longint; aValue : Smallint);
+    procedure setInt16(aByteOffset : Longint; aValue : Smallint; littleEndian : Boolean);
+    procedure setInt8(aByteOffset : Longint; aValue : Shortint);
+    procedure setUint32(aByteOffset : Longint; aValue : Cardinal);
+    procedure setUint32(aByteOffset : Longint; aValue : Cardinal; littleEndian : Boolean);
+    procedure setUint16(aByteOffset : Longint; aValue : Word);
+    procedure setUint16(aByteOffset : Longint; aValue : Word; littleEndian : Boolean);
+    procedure setUint8(aByteOffset : Longint; aValue : Byte);
+    procedure setFloat64(aByteOffset : Longint; aValue: Double);
+    procedure setFloat64(aByteOffset : Longint; aValue : Double; littleEndian : Boolean);
+    procedure setFloat32(aByteOffset : Longint; aValue : Single);
+    procedure setFloat32(aByteOffset : Longint; aValue : Single; littleEndian : Boolean);
   end;
+
 
   { IJSJSON }
 
@@ -1080,13 +1248,17 @@ type
 
   IJSError = interface(IJSObject)
     ['{80532C4D-CAD2-4C70-A4EA-01B29BB8C2C8}']
+    function _getMessage : String;
+    property Message : string Read _getMessage;
   end;
 
   { TJSError }
 
   TJSError = class(TJSObject,IJSError)
+    function _getMessage : String;
   public
     class function Cast(const Intf: IJSObject): IJSError; overload;
+    property Message : string Read _GetMessage;
   end;
 
   TJSPromiseResolver = function(const aValue: Variant): Variant of object;
@@ -1161,10 +1333,54 @@ type
     class function Cast(const Intf: IJSObject): IJSTextEncoder; overload;
   end;
 
+  IJSAtomics = interface
+  end;
+
+  IJSAtomicAsyncWaitResult = Interface(IJSObject) ['{FCAA8244-08C2-4638-89F2-408473EC0096}']
+    function getAsync : Boolean;
+    function getValueAsString : UnicodeString;
+    function getValueAsPromise : IJSPromise;
+    property Async : boolean read getAsync;
+    property valueAsPromise : IJSPromise read GetValueAsPromise;
+    property valueAsString: UnicodeString read GetValueAsString;
+  end;
+
+  { TJSAtomicAsyncWaitResult }
+
+  TJSAtomicAsyncWaitResult = class(TJSObject,IJSAtomicAsyncWaitResult)
+    function getAsync : Boolean;
+    function getValueAsString : UnicodeString;
+    function getValueAsPromise : IJSPromise;
+    property Async : boolean read getAsync;
+    property valueAsPromise : IJSPromise read GetValueAsPromise;
+    property valueAsString: UnicodeString read GetValueAsString;
+  end;
+
+  { TJSAtomics }
+
+  TJSAtomics = class (TJSObject,IJSAtomics)
+    class function add(aTypedArray : IJSTypedArray; index: integer; value : Integer) : integer;
+    class function and_(aTypedArray : IJSTypedArray; index: integer; value : Integer) : integer;
+    class function compareExchange(aTypedArray : IJSTypedArray; index: integer; ExpectedValue, ReplacementValue : Integer) : integer;
+    class function exchange(aTypedArray : IJSTypedArray; index: integer; ReplacementValue : Integer) : integer;
+    class function isLockFree(size : integer) : boolean;
+    class function load(aTypedArray : IJSTypedArray; Index : integer) : integer;
+    class function notify(aTypedArray : IJSTypedArray; Index : integer; count : integer) : integer;
+    class function or_(aTypedArray : IJSTypedArray; index: integer; value : Integer) : integer;
+    class function store(aTypedArray : IJSTypedArray; index: integer; value : Integer) : integer;
+    class function sub(aTypedArray : IJSTypedArray; index: integer; value : Integer) : integer;
+    class function wait(aTypedArray: IJSTypedArray; index: integer; value: Integer): unicodestring;
+    class function wait(aTypedArray: IJSTypedArray; index: integer; value: Integer; TimeOut: integer): unicodestring;
+    class function waitAsync(aTypedArray: IJSTypedArray; index: integer; value: Integer; TimeOut: integer): IJSAtomicAsyncWaitResult;
+    class function waitAsync(aTypedArray: IJSTypedArray; index: integer; value: Integer): IJSAtomicAsyncWaitResult;
+    class function xor_(aTypedArray : IJSTypedArray; index: integer; value : Integer) : integer;
+  end;
+
 var
   JSObject: IJSObject; // singleton of JS 'Object'
   JSDate: IJSDate; // singleton of JS 'Date'
   JSJSON: IJSJSON; // singleton of JS 'Date'
+  JSAtomics: TJSAtomics; // Singleton of JS 'Atomics'
 
 // imported functions from browser
 function __job_invoke_noresult(
@@ -1251,8 +1467,48 @@ function __job_create_object(
   ArgP: PByte
   ): TJOBObjectID; external JOBExportName name JOBFn_CreateObject;
 
+function __job_create_object_at(
+  NameP: PWideChar;
+  NameLen: longint;
+  ArgP: PByte;
+  ObjID: TJOBObjectID) : longint; external JOBExportName name JOBFn_CreateObjectAt;
+
+
+procedure __job_set_mem_from_array (
+  aObjectID : integer;
+  aPointer : PByte;
+  aMaxLen : cardinal
+  ); external JOBExportName name JOBFn_SetMemFromArray;
+
+procedure __job_set_array_from_mem (
+  aObjectID : integer;
+  aPointer : PByte;
+  aMaxLen : cardinal
+  ); external JOBExportName name JOBFn_SetArrayFromMem;
+
+function __job_debug_object (
+  aObjectID : integer;
+  aMessage : PByte;
+  aMessageLen : Longint;
+  aFlags : Longint) : longint; external JOBExportName name JOBFn_DebugObject;
+
 function JOBCallback(const Func: TJOBCallback; Data, Code: Pointer; Args: PByte): PByte;
 function VarRecToJSValue(const V: TVarRec): TJOB_JSValue;
+
+Procedure DebugObject(const Message: String; aObject : IJSObject);
+Procedure DebugObject(const Message: String; aObject : TJSObject);
+Procedure DebugObject(const Message: String; aObject : TJOB_JSValue);
+Procedure ShowLiveObjects(const Message: String);
+
+Type
+  TJobCallbackErrorEvent = Procedure (E : Exception; M : TMethod; H : TJobCallbackHelper; Var ReRaise : Boolean) of Object;
+  TJobCallBackErrorCallback = Procedure (E : Exception; M : TMethod; H : TJobCallbackHelper; Var ReRaise : Boolean);
+  TJobShareObjectCallback = Procedure (aObjID: TJOBObjectID; aThreadID: TThreadID; out aResult: TJOBResult);
+
+var
+  JobCallbackErrorHandler : TJobCallbackErrorEvent;
+  JobCallbackErrorCallBack : TJobCallBackErrorCallback;
+  JobShareObjectCallBack : TJobShareObjectCallback;
 
 implementation
 
@@ -1264,6 +1520,141 @@ const
     JOBInvokeSet,
     JOBInvokeNew
     );
+
+Procedure DebugObject(const Message : String; aObject : IJSObject);
+
+var
+  msg : Rawbytestring;
+
+begin
+  {$IF SIZEOF(CHAR)=2}
+  msg:=UTF8Encode(Message);
+  {$ELSE}
+  msg:=Message;
+  {$ENDIF}
+  __job_debug_object(aObject.GetJSObjectID,PByte(Msg),Length(Msg),0);
+end;
+
+Procedure DebugObject(const Message : String; aObject : TJSObject);
+
+var
+  msg : Rawbytestring;
+
+begin
+  {$IF SIZEOF(CHAR)=2}
+  msg:=UTF8Encode(Message);
+  {$ELSE}
+  msg:=Message;
+  {$ENDIF}
+  __job_debug_object(aObject.GetJSObjectID,PByte(Msg),Length(Msg),0);
+end;
+
+Procedure DebugObject(const Message : String; aObject : TJOB_JSValue);
+
+begin
+  if (aObject is TJOB_Object) then
+    DebugObject(Message,TJOB_Object(aObject).Value)
+  else if aObject is TJOB_String then
+    Writeln(Message,': ',UTF8Encode(TJOB_String(aObject).Value))
+  else if aObject is TJOB_Boolean then
+    Writeln(Message,': ',TJOB_Boolean(aObject).Value)
+  else if aObject is TJOB_Double then
+    Writeln(Message,': ',TJOB_Double(aObject).Value)
+  else
+    Writeln(Message,': ',TJOB_Double(aObject).AsString);
+end;
+
+Procedure NoShareSupport(aObjID: TJOBObjectID; aThreadID: TThreadID; out aResult: TJOBResult);
+
+begin
+  aResult:=0;
+  Raise EJSObject.CreateFmt('Cannot share object %d with thread %d, recompile your program with unit job.threading included in the uses clause.',[aObjId,PtrInt(aThreadId)]);
+end;
+
+{ ---------------------------------------------------------------------
+  Job ID handling
+  ---------------------------------------------------------------------}
+
+
+Type
+  TIDStack = record
+    Const GrowDelta = 32;
+  Private
+    IDs : Array of TJOBObjectID;
+    Count : Integer;
+  Public
+    // Not threadsafe
+    Function PopID : TJOBObjectID; // -1 if no id
+    procedure PushID(aID : TJOBObjectID);
+  end;
+
+
+Function TIDStack.PopID : TJOBObjectID;
+begin
+  if Count<=0 then
+    Result:=-1
+  else
+    begin
+    Dec(Count);
+    Result:=IDS[Count];
+    end;
+end;
+
+Procedure TIDStack.PushID(aID : TJOBObjectID);
+
+
+begin
+  If Count=Length(IDS) then
+    SetLength(IDS,Length(IDS)+GrowDelta);
+  IDS[Count]:=aID;
+  Inc(Count);
+end;
+
+var
+  Lock: TRTLCriticalSection;
+  Stack : TIDStack;
+  CurrentID : TJOBObjectID;
+
+Function AllocateJobObjectID : TJOBObjectID;
+
+begin
+  EnterCriticalSection(Lock);
+  try
+    Result:=Stack.PopID;
+    if Result=-1 then
+      begin
+      Inc(CurrentID);
+      Result:=CurrentID;
+      end;
+  finally
+    LeaveCriticalSection(Lock);
+  end;
+end;
+
+procedure ReleaseJobObjectID(aObjID : TJOBObjectID);
+
+begin
+  EnterCriticalSection(Lock);
+  try
+    Stack.PushID(aObjID);
+  finally
+    LeaveCriticalSection(Lock);
+  end;
+end;
+
+
+procedure ShowLiveObjects(const Message: String);
+var
+  msg : Rawbytestring;
+begin
+  {$IF SIZEOF(CHAR)=2}
+  msg:=UTF8Encode(Message);
+  {$ELSE}
+  msg:=Message;
+  {$ENDIF}
+  if not __job_debug_object(-1,PByte(msg),Length(msg),0)=JOBResult_Success then
+    Writeln('Failed to show live objects');
+end;
 
 {$IFDEF VerboseJOB}
 function GetVarRecName(vt: word): string;
@@ -1309,16 +1700,34 @@ function JOBCallback(const Func: TJOBCallback; Data, Code: Pointer; Args: PByte
 var
   m: TMethod;
   h: TJOBCallbackHelper;
+  reraise : Boolean;
+
 begin
   Result:=nil;
   try
-    {$IFDEF VERBOSEJOB}
-    writeln('In JOBCallback');
-    {$ENDIF}
-    m.Data:=Data;
-    m.Code:=Code;
-    h.Init(Args);
-    Result:=Func(m,h);
+    try
+      {$IFDEF VERBOSEJOB}
+      writeln('In JOBCallback');
+      {$ENDIF}
+      m.Data:=Data;
+      m.Code:=Code;
+      h.Init(Args);
+      Result:=Func(m,h);
+    except
+      On E : Exception do
+        begin
+        {$IFDEF VERBOSEJOB}
+        writeln('In JOBCallback: caught exception ',E.ClassName,': ',E.Message);
+        {$ENDIF}
+        ReRaise:=True;
+        If Assigned(JobCallbackErrorHandler) then
+          JobCallbackErrorHandler(E,M,H,ReRaise)
+        else If Assigned(JobCallbackErrorCallback) then
+          JobCallbackErrorCallback(E,M,H,ReRaise);
+        if ReRaise then
+          Raise;
+        end
+    end;
   finally
     if Args<>nil then
       FreeMem(Args);
@@ -1404,12 +1813,15 @@ begin
   end;
 end;
 
+
 function JOBCallTJSPromiseResolver(const aMethod: TMethod; var H: TJOBCallbackHelper): PByte;
 var
   aValue: Variant;
+  aRes : Variant;
 begin
-  aValue:=H.GetVariant;
-  Result:=H.AllocVariant(TJSPromiseResolver(aMethod)(aValue));
+  aValue:=H.GetVariant(True);
+  aRes:=TJSPromiseResolver(aMethod)(aValue);
+  Result:=H.AllocVariant(aRes);
 end;
 
 function JOBCallTJSPromiseFinallyHandler(const aMethod: TMethod; var H: TJOBCallbackHelper): PByte;
@@ -1457,6 +1869,108 @@ end;
 class function TJSTextEncoder.Cast(const Intf: IJSObject): IJSTextEncoder;
 begin
   Result:=TJSTextEncoder.JOBCast(Intf);
+end;
+
+{ TJSAtomicAsyncWaitResult }
+
+function TJSAtomicAsyncWaitResult.getAsync: Boolean;
+begin
+  Result:=ReadJSPropertyBoolean('async');
+end;
+
+function TJSAtomicAsyncWaitResult.getValueAsString: UnicodeString;
+begin
+  if getAsync then
+    Result:=''
+  else
+    Result:=ReadJSPropertyUnicodeString('value');
+end;
+
+function TJSAtomicAsyncWaitResult.getValueAsPromise: IJSPromise;
+begin
+  if getAsync then
+    Result:=ReadJSPropertyObject('value',TJSPromise) as IJSPromise
+  else
+    Result:=Nil
+end;
+
+{ TJSAtomics }
+
+class function TJSAtomics.add(aTypedArray: IJSTypedArray; index: integer; value: Integer): integer;
+begin
+  Result:=JSAtomics.InvokeJSLongIntResult('add',[aTypedArray,Index,Value]);
+end;
+
+class function TJSAtomics.and_(aTypedArray: IJSTypedArray; index: integer; value: Integer): integer;
+begin
+  Result:=JSAtomics.InvokeJSLongIntResult('and',[aTypedArray,Index,Value]);
+end;
+
+class function TJSAtomics.compareExchange(aTypedArray: IJSTypedArray; index: integer; ExpectedValue, ReplacementValue: Integer
+  ): integer;
+begin
+  Result:=JSAtomics.InvokeJSLongIntResult('compareExchange',[aTypedArray,Index,ExpectedValue, ReplacementValue]);
+end;
+
+class function TJSAtomics.exchange(aTypedArray: IJSTypedArray; index: integer; ReplacementValue: Integer): integer;
+begin
+  Result:=JSAtomics.InvokeJSLongIntResult('exchange',[aTypedArray,Index, ReplacementValue]);
+end;
+
+class function TJSAtomics.isLockFree(size: integer): boolean;
+begin
+  Result:=JSAtomics.InvokeJSBooleanResult('isLockFree',[Size]);
+end;
+
+class function TJSAtomics.load(aTypedArray: IJSTypedArray; Index: integer): integer;
+begin
+  Result:=JSAtomics.InvokeJSLongintResult('load',[aTypedArray,Index]);
+end;
+
+class function TJSAtomics.notify(aTypedArray: IJSTypedArray; Index: integer; count: integer): integer;
+begin
+  Result:=JSAtomics.InvokeJSLongintResult('notify',[aTypedArray,Index,count]);
+end;
+
+class function TJSAtomics.or_(aTypedArray: IJSTypedArray; index: integer; value: Integer): integer;
+begin
+  Result:=JSAtomics.InvokeJSLongintResult('or',[aTypedArray,Index,value]);
+end;
+
+class function TJSAtomics.store(aTypedArray: IJSTypedArray; index: integer; value: Integer): integer;
+begin
+  Result:=JSAtomics.InvokeJSLongintResult('store',[aTypedArray,Index,value]);
+end;
+
+class function TJSAtomics.sub(aTypedArray: IJSTypedArray; index: integer; value: Integer): integer;
+begin
+  Result:=JSAtomics.InvokeJSLongintResult('sub',[aTypedArray,Index,value]);
+end;
+
+class function TJSAtomics.wait(aTypedArray: IJSTypedArray; index: integer; value: Integer): unicodestring;
+begin
+  Result:=JSAtomics.InvokeJSUnicodeStringResult('wait',[aTypedArray,Index,value]);
+end;
+
+class function TJSAtomics.wait(aTypedArray: IJSTypedArray; index: integer; value: Integer; TimeOut: integer): unicodestring;
+begin
+  Result:=JSAtomics.InvokeJSUnicodeStringResult('wait',[aTypedArray,Index,value,timeout]);
+end;
+
+class function TJSAtomics.waitAsync(aTypedArray: IJSTypedArray; index: integer; value: Integer; TimeOut: integer
+  ): IJSAtomicAsyncWaitResult;
+begin
+  Result:=JSAtomics.InvokeJSObjectResult('waitAsync',[aTypedArray,Index,value,timeout],TJSAtomicAsyncWaitResult) as IJSAtomicAsyncWaitResult;
+end;
+
+class function TJSAtomics.waitAsync(aTypedArray: IJSTypedArray; index: integer; value: Integer): IJSAtomicAsyncWaitResult;
+begin
+  Result:=JSAtomics.InvokeJSObjectResult('waitAsync',[aTypedArray,Index,value],TJSAtomicAsyncWaitResult) as IJSAtomicAsyncWaitResult;
+end;
+
+class function TJSAtomics.xor_(aTypedArray: IJSTypedArray; index: integer; value: Integer): integer;
+begin
+  Result:=JSAtomics.InvokeJSLongintResult('xor',[aTypedArray,Index,value]);
 end;
 
 { TJSTextDecoder }
@@ -1593,10 +2107,17 @@ end;
 
 { TJSError }
 
+function TJSError._getMessage: String;
+begin
+  Result:=ReadJSPropertyUnicodeString('message');
+end;
+
 class function TJSError.Cast(const Intf: IJSObject): IJSError;
 begin
   Result:=TJSError.JOBCast(Intf);
 end;
+
+
 
 { TJSJSON }
 
@@ -1639,9 +2160,209 @@ end;
 
 { TJSDataView }
 
+function TJSDataView._getBuffer: IJSArrayBuffer;
+begin
+  Result:=ReadJSPropertyObject('buffer',TJSArrayBuffer) as IJSArrayBuffer;
+end;
+
+function TJSDataView._getSharedBuffer: IJSSharedArrayBuffer;
+begin
+  Result:=ReadJSPropertyObject('buffer',TJSSharedArrayBuffer) as IJSSharedArrayBuffer;
+end;
+
+function TJSDataView._getByteLength: NativeInt;
+begin
+  Result:=ReadJSPropertyLongInt('byteLength');
+end;
+
+function TJSDataView._getByteOffset: NativeInt;
+begin
+  Result:=ReadJSPropertyLongInt('byteOffset');
+end;
+
+constructor TJSDataView.create(aBuffer: IJSBaseArrayBuffer);
+begin
+  JOBCreate([aBuffer]);
+end;
+
+constructor TJSDataView.create(aBuffer: IJSBaseArrayBuffer; aOffset: longint);
+begin
+  JOBCreate([aBuffer,aOffset]);
+end;
+
+constructor TJSDataView.create(aBuffer: IJSBaseArrayBuffer; aOffset, aByteLength: longint);
+begin
+  JOBCreate([aBuffer,aOffset,aByteLength]);
+end;
+
+class function TJSDataView.JSClassName: UnicodeString;
+begin
+  Result:='DataView';
+end;
+
 class function TJSDataView.Cast(const Intf: IJSObject): IJSDataView;
 begin
   Result:=TJSDataView.JOBCast(Intf);
+end;
+
+function TJSDataView.getBigInt64(aByteOffset: Longint): Int64;
+begin
+  Result:=InvokeJSMaxIntResult('getBigInt64',[aByteOffset],jiCall);
+end;
+
+function TJSDataView.getBigInt64(aByteOffset: Longint; littleEndian: Boolean): Int64;
+begin
+  Result:=InvokeJSMaxIntResult('getBigInt64',[aByteOffset,littleEndian],jiCall);
+end;
+
+function TJSDataView.getInt32(aByteOffset: Longint): Longint;
+begin
+  Result:=InvokeJSLongIntResult('getInt32',[aByteOffset],jiCall);
+end;
+
+function TJSDataView.getInt32(aByteOffset: Longint; littleEndian: Boolean): Longint;
+begin
+  Result:=InvokeJSLongIntResult('getInt32',[aByteOffset,littleEndian],jiCall);
+end;
+
+function TJSDataView.getInt16(aByteOffset: Longint): Smallint;
+begin
+  Result:=InvokeJSLongIntResult('getInt16',[aByteOffset],jiCall);
+end;
+
+function TJSDataView.getInt16(aByteOffset: Longint; littleEndian: Boolean): Smallint;
+begin
+  Result:=InvokeJSLongIntResult('getInt16',[aByteOffset,littleEndian],jiCall);
+end;
+
+function TJSDataView.getInt8(aByteOffset: Longint): ShortInt;
+begin
+  Result:=InvokeJSLongIntResult('getInt8',[aByteOffset],jiCall);
+end;
+
+function TJSDataView.getUint32(aByteOffset: Longint): Cardinal;
+begin
+  Result:=InvokeJSMaxIntResult('getUint32',[aByteOffset],jiCall);
+end;
+
+function TJSDataView.getUint32(aByteOffset: Longint; littleEndian: Boolean): Cardinal;
+begin
+  Result:=InvokeJSMaxIntResult('getUint32',[aByteOffset,littleEndian],jiCall);
+end;
+
+function TJSDataView.getUint16(aByteOffset: Longint): Word;
+begin
+  Result:=InvokeJSLongIntResult('getUint16',[aByteOffset],jiCall);
+end;
+
+function TJSDataView.getUint16(aByteOffset: Longint; littleEndian: Boolean): Word;
+begin
+  Result:=InvokeJSLongIntResult('getUint16',[aByteOffset,littleEndian],jiCall);
+end;
+
+function TJSDataView.getUint8(aByteOffset: Longint): Byte;
+begin
+  Result:=InvokeJSLongIntResult('getUint8',[aByteOffset],jiCall);
+end;
+
+function TJSDataView.getFloat64(aByteOffset: Longint): Double;
+begin
+  Result:=InvokeJSDoubleResult('getFloat64',[aByteOffset],jiCall);
+end;
+
+function TJSDataView.getFloat64(aByteOffset: Longint; littleEndian: Boolean): Double;
+begin
+  Result:=InvokeJSDoubleResult('getFloat64',[aByteOffset,littleEndian],jiCall);
+end;
+
+function TJSDataView.getFloat32(aByteOffset: Longint): Single;
+begin
+  Result:=InvokeJSDoubleResult('getFloat32',[aByteOffset],jiCall);
+end;
+
+function TJSDataView.getFloat32(aByteOffset: Longint; littleEndian: Boolean): Single;
+begin
+  Result:=InvokeJSDoubleResult('getFloat32',[aByteOffset,littleEndian],jiCall);
+end;
+
+procedure TJSDataView.setBigInt64(aByteOffset: Longint; aValue: Int64);
+begin
+  InvokeJSNoResult('setBigInt64',[aByteOffset,aValue],jiCall);
+end;
+
+procedure TJSDataView.setBigInt64(aByteOffset: Longint; aValue: Int64; littleEndian: Boolean);
+begin
+  InvokeJSNoResult('setBigInt64',[aByteOffset,aValue,littleEndian],jiCall);
+end;
+
+procedure TJSDataView.setInt32(aByteOffset: Longint; aValue: Longint);
+begin
+  InvokeJSNoResult('setInt32',[aByteOffset,aValue],jiCall);
+end;
+
+procedure TJSDataView.setInt32(aByteOffset: Longint; aValue: Longint; littleEndian: Boolean);
+begin
+  InvokeJSNoResult('setInt32',[aByteOffset,aValue,littleEndian],jiCall);
+end;
+
+procedure TJSDataView.setInt16(aByteOffset: Longint; aValue: Smallint);
+begin
+  InvokeJSNoResult('setInt16',[aByteOffset,aValue],jiCall);
+end;
+
+procedure TJSDataView.setInt16(aByteOffset: Longint; aValue: Smallint; littleEndian: Boolean);
+begin
+  InvokeJSNoResult('setInt16',[aByteOffset,aValue,littleEndian],jiCall);
+end;
+
+procedure TJSDataView.setInt8(aByteOffset: Longint; aValue: Shortint);
+begin
+  InvokeJSNoResult('setInt8',[aByteOffset,aValue],jiCall);
+end;
+
+procedure TJSDataView.setUint32(aByteOffset: Longint; aValue: Cardinal);
+begin
+  InvokeJSNoResult('setUint32',[aByteOffset,aValue],jiCall);
+end;
+
+procedure TJSDataView.setUint32(aByteOffset: Longint; aValue: Cardinal; littleEndian: Boolean);
+begin
+  InvokeJSNoResult('setUint32',[aByteOffset,aValue,littleEndian],jiCall);
+end;
+
+procedure TJSDataView.setUint16(aByteOffset: Longint; aValue: Word);
+begin
+  InvokeJSNoResult('setUint16',[aByteOffset,aValue],jiCall);
+end;
+
+procedure TJSDataView.setUint16(aByteOffset: Longint; aValue: Word; littleEndian: Boolean);
+begin
+  InvokeJSNoResult('setUint16',[aByteOffset,aValue,littleEndian],jiCall);
+end;
+
+procedure TJSDataView.setUint8(aByteOffset: Longint; aValue: Byte);
+begin
+  InvokeJSNoResult('setUint8',[aByteOffset,aValue],jiCall);
+end;
+
+procedure TJSDataView.setFloat64(aByteOffset: Longint; aValue: Double);
+begin
+  InvokeJSNoResult('setFloat64',[aByteOffset,aValue],jiCall);
+end;
+
+procedure TJSDataView.setFloat64(aByteOffset: Longint; aValue: Double; littleEndian: Boolean);
+begin
+  InvokeJSNoResult('setFloat64',[aByteOffset,aValue,littleEndian],jiCall);
+end;
+
+procedure TJSDataView.setFloat32(aByteOffset: Longint; aValue: Single);
+begin
+  InvokeJSNoResult('setFloat32',[aByteOffset,aValue],jiCall);
+end;
+
+procedure TJSDataView.setFloat32(aByteOffset: Longint; aValue: Single; littleEndian: Boolean);
+begin
+  InvokeJSNoResult('setFloat32',[aByteOffset,aValue,littleEndian],jiCall);
 end;
 
 { TJSBufferSource }
@@ -1859,9 +2580,14 @@ end;
 
 { TJSTypedArray }
 
-function TJSTypedArray.GetBuffer: IJSArrayBuffer;
+function TJSTypedArray._GetBuffer: IJSArrayBuffer;
 begin
   Result:=ReadJSPropertyObject('buffer',TJSArrayBuffer) as IJSArrayBuffer;
+end;
+
+function TJSTypedArray._GetSharedBuffer: IJSSharedArrayBuffer;
+begin
+  Result:=ReadJSPropertyObject('buffer',TJSSharedArrayBuffer) as IJSSharedArrayBuffer;
 end;
 
 function TJSTypedArray._GetLength: NativeInt;
@@ -1908,9 +2634,19 @@ begin
   JobCreate(True,[Data]);
 end;
 
-constructor TJSTypedArray.create(aArray: IJSArrayBuffer);
+constructor TJSTypedArray.create(aArray: IJSBAseArrayBuffer);
 begin
   JobCreate(True,[aArray]);
+end;
+
+constructor TJSTypedArray.create(aArray: IJSBaseArrayBuffer; aByteOffset: NativeUint);
+begin
+  JobCreate(True,[aArray,aByteOffset]);
+end;
+
+constructor TJSTypedArray.create(aArray: IJSBaseArrayBuffer; aByteOffset: NativeUint; Len: NativeUint);
+begin
+  JobCreate(True,[aArray,aByteOffset,Len]);
 end;
 
 class function TJSTypedArray.Cast(const Intf: IJSObject): IJSTypedArray;
@@ -1928,12 +2664,35 @@ begin
   InvokeJSNoResult('set',[aArray]);
 end;
 
+procedure TJSTypedArray.CopyToMemory(aMemory: PByte; aMaxByteLen : Cardinal = 0);
+begin
+  __job_set_mem_from_array(GetJSObjectID,aMemory,aMaxByteLen);
+end;
+
+procedure TJSTypedArray.CopyFromMemory(aMemory: PByte; aMaxByteLen: Cardinal);
+begin
+  __job_set_array_from_mem(GetJSObjectID,aMemory,aMaxByteLen);
+end;
+
 { TJSArrayBuffer }
 
-function TJSArrayBuffer._getByteLength: Nativeint;
+function TJSBaseArrayBuffer._getByteLength: Nativeint;
 begin
   Result:=ReadJSPropertyInt64('byteLength');
+end;
 
+
+function TJSBaseArrayBuffer._getMaxByteLength: Nativeint;
+begin
+  Result:=ReadJSPropertyInt64('maxByteLength');
+end;
+
+
+{ TJSArrayBuffer }
+
+constructor TJSArrayBuffer.create(aSize: integer);
+begin
+  JobCreate(True,[aSize])
 end;
 
 function TJSArrayBuffer._getDetached: Boolean;
@@ -1941,24 +2700,20 @@ begin
   Result:=ReadJSPropertyBoolean('detached');
 end;
 
-function TJSArrayBuffer._getMaxByteLength: Nativeint;
-begin
-  Result:=ReadJSPropertyInt64('maxByteLength');
-end;
-
 function TJSArrayBuffer._getResizable: Boolean;
 begin
   Result:=ReadJSPropertyBoolean('resizable');
 end;
 
-constructor TJSArrayBuffer.create(aSize: integer);
-begin
-  JobCreate(True,[aSize])
-end;
+class function TJSArrayBuffer.GlobalMemory: IJSArrayBuffer;
 
-class function TJSArrayBuffer.GlobalMemory: TJSArrayBuffer;
+var
+  Obj : TJSArrayBuffer;
+
 begin
-  Result:=JOBCreateGlobal('InstanceBuffer');
+  Obj:=TJSArrayBuffer.JOBCreateGlobal('InstanceBuffer');
+  Obj.FJOBObjectIDOwner:=True;
+  Result:=Obj;
 end;
 
 function TJSArrayBuffer.Slice: IJSArrayBuffer;
@@ -1986,12 +2741,102 @@ begin
   Result:='ArrayBuffer';
 end;
 
-{ TJSArrayBufferView }
-
-class function TJSArrayBufferView.Cast(const Intf: IJSObject): IJSArrayBufferView;
+procedure TJSArrayBuffer.CopyToMemory(aMemory: PByte; aMaxByteLen : Cardinal = 0);
 begin
-  Result:=TJSArrayBufferView.JOBCast(Intf);
+  __job_set_mem_from_array(GetJSObjectID,aMemory,aMaxByteLen);
 end;
+
+procedure TJSArrayBuffer.CopyFromMemory(aMemory: PByte; aMaxByteLen: Cardinal);
+begin
+  __job_set_array_from_mem(GetJSObjectID,aMemory,aMaxByteLen);
+end;
+
+{ TJSSharedArrayBufferOptions }
+
+function TJSSharedArrayBufferOptions._maxByteLength: NativeInt;
+begin
+  Result:=ReadJSPropertyLongInt('maxByteLength');
+end;
+
+procedure TJSSharedArrayBufferOptions._setmaxByteLength(AValue: NativeInt);
+begin
+  WriteJSPropertyLongInt('maxByteLength',aValue);
+end;
+
+class function TJSSharedArrayBufferOptions.Cast(const Intf: IJSObject): IJSSharedArrayBufferOptions;
+begin
+  Result:=TJSSharedArrayBufferOptions.JOBCast(Intf);
+end;
+
+{ TJSSharedArrayBuffer }
+
+
+function TJSSharedArrayBuffer._getGrowable: Boolean;
+begin
+  Result:=ReadJSPropertyBoolean('growable');
+end;
+
+constructor TJSSharedArrayBuffer.create(aSize: integer);
+begin
+  JobCreate(True,[aSize])
+end;
+
+constructor TJSSharedArrayBuffer.create(aSize: integer; aOptions: IJSObject);
+begin
+  JobCreate(True,[aSize,aOptions])
+end;
+
+class function TJSSharedArrayBuffer.GlobalMemory: IJSSharedArrayBuffer;
+
+var
+  Obj : TJSSharedArrayBuffer;
+
+begin
+  Obj:=TJSSharedArrayBuffer.JOBCreateGlobal('InstanceBuffer');
+  Obj.FJOBObjectIDOwner:=True;
+  Result:=Obj;
+end;
+
+class function TJSSharedArrayBuffer.Cast(const Intf: IJSObject): IJSSharedArrayBuffer;
+begin
+  Result:=TJSSharedArrayBuffer.JOBCast(Intf);
+end;
+
+class function TJSSharedArrayBuffer.JSClassName: UnicodeString;
+begin
+  Result:='SharedArrayBuffer';
+end;
+
+procedure TJSSharedArrayBuffer.CopyToMemory(aMemory: PByte; aMaxByteLen: Cardinal);
+begin
+  __job_set_mem_from_array(GetJSObjectID,aMemory,aMaxByteLen);
+end;
+
+procedure TJSSharedArrayBuffer.CopyFromMemory(aMemory: PByte; aMaxByteLen: Cardinal);
+begin
+  __job_set_array_from_mem(GetJSObjectID,aMemory,aMaxByteLen);
+end;
+
+function TJSSharedArrayBuffer.Slice: IJSSharedArrayBuffer;
+begin
+  Result:=InvokeJSObjectResult('slice',[],TJSSharedArrayBuffer) as IJSSharedArrayBuffer;
+end;
+
+function TJSSharedArrayBuffer.Slice(aStart: NativeInt): IJSSharedArrayBuffer;
+begin
+  Result:=InvokeJSObjectResult('slice',[aStart],TJSSharedArrayBuffer) as IJSSharedArrayBuffer;
+end;
+
+function TJSSharedArrayBuffer.Slice(aStart, aEndExclusive: NativeInt): IJSSharedArrayBuffer;
+begin
+  Result:=InvokeJSObjectResult('slice',[aStart,aEndExclusive],TJSSharedArrayBuffer) as IJSSharedArrayBuffer;
+end;
+
+procedure TJSSharedArrayBuffer.grow(aNewSize: NativeInt);
+begin
+  InvokeJSNoResult('grow',[aNewSize]);
+end;
+
 
 { TJSArray }
 
@@ -2047,6 +2892,7 @@ function TJSArray._GetNativeInts(Index: NativeInt): NativeInt;
 
 var
   V : TJOB_JSValue;
+  I : Integer;
 
 begin
   V:=Elements[Index];
@@ -2056,8 +2902,11 @@ begin
         Exit(Round(TJOB_Double(V).Value));
     if V is TJOB_String then
       begin
-      if TryStrToInt(TJOB_STRING(V).Value,Result) then
+      if TryStrToInt(TJOB_STRING(V).Value,I) then
+        begin
+        Result:=I;
         Exit
+        end;
       end;
   finally
     V.Free;
@@ -2095,14 +2944,14 @@ begin
     else
       begin
       Str(TJOB_Double(V).Value,S);
-      Result:=S;
+      Exit(S);
       end;
     if V is TJOB_String then
-      Result:=TJOB_STRING(V).Value;
+      Exit(TJOB_STRING(V).Value);
   finally
     V.Free;
   end;
-  Raise EConvertError.CreateFmt('Element %d is not a valid integer value',[Index]);
+  Raise EConvertError.CreateFmt('Element %d is not a valid string value',[Index]);
 end;
 
 procedure TJSArray._SetBooleans(Index: NativeInt; aValue: Boolean);
@@ -2268,6 +3117,72 @@ begin
   Result:=InvokeJSMaxIntResult('push',[aElement]);
 end;
 
+function TJSArray.push(aValue: Integer): NativeInt;
+
+var
+  Obj : TJOB_Double;
+
+begin
+  Obj:=TJOB_Double.Create(aValue);
+  try
+    Result:=Push(Obj);
+  finally
+    Obj.Free;
+  end;
+end;
+
+function TJSArray.push(aValue: Double): NativeInt;
+var
+  Obj : TJOB_Double;
+
+begin
+  Obj:=TJOB_Double.Create(aValue);
+  try
+    Result:=Push(Obj);
+  finally
+    Obj.Free;
+  end;
+end;
+
+function TJSArray.push(aValue: rawByteString): NativeInt;
+var
+  Obj : TJOB_String;
+
+begin
+  Obj:=TJOB_String.Create(UTF8Decode(aValue));
+  try
+    Result:=Push(Obj);
+  finally
+    Obj.Free;
+  end;
+end;
+
+function TJSArray.push(aValue: UnicodeString): NativeInt;
+var
+  Obj : TJOB_String;
+
+begin
+  Obj:=TJOB_String.Create(aValue);
+  try
+    Result:=Push(Obj);
+  finally
+    Obj.Free;
+  end;
+end;
+
+function TJSArray.push(aValue: IJSObject): NativeInt;
+var
+  Obj : TJOB_Object;
+
+begin
+  Obj:=TJOB_Object.Create(aValue);
+  try
+    Result:=Push(Obj);
+  finally
+    Obj.Free;
+  end;
+end;
+
 function TJSArray.reverse: IJSArray;
 begin
   Result:=InvokeJSObjectResult('reverse',[],TJSArray) as IJSArray;
@@ -2316,6 +3231,16 @@ end;
 function TJSArray.unshift: NativeInt;
 begin
   Result:=InvokeJSMaxIntResult('unshift',[]);
+end;
+
+procedure TJSArray.CopyToMemory(aMemory: PByte; aMaxByteLen : Cardinal = 0);
+begin
+  __job_set_mem_from_array(GetJSObjectID,aMemory,aMaxByteLen);
+end;
+
+procedure TJSArray.CopyFromMemory(aMemory: PByte; aMaxByteLen: Cardinal);
+begin
+  __job_set_array_from_mem(GetJSObjectID,aMemory,aMaxByteLen);
 end;
 
 class function TJSArray.Cast(const Intf: IJSObject): IJSArray;
@@ -2651,7 +3576,7 @@ begin
       ObjId:=PLongWord(p)^;
       inc(p,4);
       Result:=aResultClass.JOBCreateFromID(ObjId);
-      Result.JOBObjectIDOwner:=false; // owned by caller (JS code in browser)
+      Result.JOBObjectIDOwner:=True; // The objects passed are not freed, we need to do it.
     end
   else
     raise EJSArgParse.Create(JOBArgNames[p^]);
@@ -2776,7 +3701,7 @@ begin
   inc(Index);
 end;
 
-function TJOBCallbackHelper.GetVariant: Variant;
+function TJOBCallbackHelper.GetVariant(OwnsObject : Boolean = False): Variant;
 var
   ObjId, Len: LongWord;
   Obj: TJSObject;
@@ -2834,7 +3759,7 @@ begin
       ObjId:=PLongWord(p)^;
       inc(p,4);
       Obj:=TJSObject.JOBCreateFromID(ObjId);
-      Obj.JOBObjectIDOwner:=false;
+      Obj.JOBObjectIDOwner:=OwnsObject;
       Result:=Obj as IJSObject;
     end;
   else
@@ -3874,7 +4799,8 @@ begin
   else
     InvokeArgs:=Nil;
   FJOBObjectIDOwner:=aOwnsObjectID;
-  FJobObjectID:=__job_create_object(PWideChar(N),Length(N),InvokeArgs);
+  FJobObjectID:=AllocateJobObjectID;
+  __job_create_object_at(PWideChar(N),Length(N),InvokeArgs,FJobObjectID);
   {$IFDEF VERBOSEJOB}
   Writeln('[',ClassName,'] Created new object with ID: ',FJobObjectID);
   {$ENDIF}
@@ -3884,6 +4810,16 @@ end;
 class function TJSObject.Cast(const Intf: IJSObject): IJSObject;
 begin
   Result:=JOBCast(Intf);
+end;
+
+procedure TJSObject.ShowAsDebug(const aMessage : string);
+var
+  Msg : String;
+begin
+  Msg:=aMessage;
+  if Msg='' then
+    Msg:='Object '+ClassName;
+  DebugObject(Msg,Self);
 end;
 
 class function TJSObject.JSClassName : UnicodeString;
@@ -4021,9 +4957,10 @@ var
   Buf: array[0..7] of byte;
   p: PByte;
   r: TJOBResult;
-  Obj: TJSObject;
+  Obj: IInterface;
   func : TJSFunction;
   objid,thisid : TJOBObjectID;
+  Tmp : TJSObject;
 begin
   FillByte(Buf[0],length(Buf),0);
   p:=@Buf[0];
@@ -4049,8 +4986,10 @@ begin
     end;
   JOBResult_Object:
     begin
-    Obj:=TJSObject.JOBCreateFromID(PJOBObjectID(p)^);
-    Result:=Obj as IJSObject;
+    Tmp:=TJSObject.JOBCreateFromID(PJOBObjectID(p)^);
+    Obj:=Tmp;
+    Result:=Obj;
+    Obj:=nil;
     end;
   else
     VarClear(Result);
@@ -4216,6 +5155,17 @@ begin
   Result:=InvokeJSObjectResult('',Args,aResultClass,jiNew);
 end;
 
+procedure TJSObject.ShareObject(aThreadID: TThreadID = Nil);
+var
+  Res : TJOBResult;
+begin
+  if not assigned(JobShareObjectCallBack) then
+    JobShareObjectCallBack:=@NoShareSupport;
+  JobShareObjectCallBack(JOBObjectID,aThreadID,Res);
+  if (Res<>JOBResult_Success) then
+    Raise EJSObject.CreateFmt('Failed to share object %d with thread %d',[JOBObjectID,PtrInt(aThreadID)]);
+end;
+
 function TJSObject.getOwnPropertyNames(const Obj: IJSObject
   ): TUnicodeStringDynArray;
 begin
@@ -4282,11 +5232,17 @@ begin
 end;
 
 
-exports JOBCallback;
+exports JOBCallback, AllocateJobObjectID, ReleaseJobObjectID;
 
 initialization
+  CurrentID:=0;
+  InitCriticalSection(Lock);
+  JobShareObjectCallBack:=@NoShareSupport;
   JSObject:=TJSObject.JOBCreateGlobal('Object') as IJSObject;
   JSDate:=TJSDate.JOBCreateGlobal('Date') as IJSDate;
   JSJSON:=TJSJSON.JOBCreateGlobal('JSON') as IJSJSON;
+  JSAtomics:=TJSAtomics.JOBCreateGlobal('Atomics');
+finalization
+  DoneCriticalSection(Lock);
 end.
 

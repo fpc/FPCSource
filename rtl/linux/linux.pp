@@ -37,7 +37,7 @@ uses
 {$ENDIF FPC_DOTTEDUNITS}
 
 const
-  O_CLOEXEC = $80000;
+  O_CLOEXEC = {$IFDEF FPC_DOTTEDUNITS}UnixApi.Base{$ELSE}BaseUnix{$ENDIF}.O_CLOEXEC;
 
 type
   { used by newer Linux headers }
@@ -71,6 +71,13 @@ type
   PSysInfo = ^TSysInfo;
 
 function Sysinfo(Info: PSysinfo): cInt; {$ifdef FPC_USE_LIBC} cdecl; external name 'sysinfo'; {$endif}
+
+const
+  { getrandom flags }
+  GRND_NONBLOCK        = $0001; // do not block, return -1 with errno set to EAGAIN
+  GRND_RANDOM          = $0002; // use /dev/random source instead of /dev/urandom
+
+function getrandom(buf: pointer; buflen: size_t; flags: cuint): ssize_t; {$ifdef FPC_USE_LIBC} cdecl; external name 'getrandom'; {$endif}
 
 const
   CSIGNAL              = $000000ff; // signal mask to be sent at exit
@@ -232,11 +239,12 @@ const
 type
   TCloneFunc = function(args:pointer):longint;cdecl;
 
-{$ifdef cpui386}
+{$if defined(FPC_USE_LIBC) or defined(cpui386) or defined(cpux86_64) or defined(cpuaarch64)}
   {$define clone_implemented}
 {$endif}
 
 {$ifdef clone_implemented}
+// Starts func(args) in a new process or thread with stack top sp; returns its id, or -1 and sets errno.
 function clone(func:TCloneFunc;sp:pointer;flags:longint;args:pointer):longint; {$ifdef FPC_USE_LIBC} cdecl; external name 'clone'; {$endif}
 {$endif}
 
@@ -410,7 +418,7 @@ Type
     mask   : cuint32;
     cookie : cuint32;
     len    : cuint32;
-    name   : AnsiChar;
+    name   : record end;
   end;
   Pinotify_event = ^inotify_event;
 
@@ -490,6 +498,69 @@ Type
 function clock_getres(clk_id : clockid_t; res : ptimespec) : cint; {$ifdef FPC_USE_LIBC} cdecl; external name 'clock_getres'; {$ENDIF}
 function clock_gettime(clk_id : clockid_t; tp: ptimespec) : cint;  {$ifdef FPC_USE_LIBC} cdecl; external name 'clock_gettime'; {$ENDIF}
 function clock_settime(clk_id : clockid_t; tp : ptimespec) : cint; {$ifdef FPC_USE_LIBC} cdecl; external name 'clock_settime'; {$ENDIF}
+
+{ POSIX per-process timers: timer_create, timer_settime, timer_gettime, timer_getoverrun, timer_delete }
+
+Const
+  // sigevent.sigev_notify values
+  SIGEV_SIGNAL    = 0;
+  SIGEV_NONE      = 1;
+  // Only with FPC_USE_LIBC: the C library calls sigev_notify_function in a new thread
+  SIGEV_THREAD    = 2;
+  SIGEV_THREAD_ID = 4;
+  // timer_settime flag: it_value is an absolute time of the timer's clock
+  TIMER_ABSTIME   = 1;
+  SIGEV_MAX_SIZE  = 64;
+  SIGEV_PAD_SIZE  = (SIGEV_MAX_SIZE-2*SizeOf(cint)-SizeOf(pointer)) div SizeOf(cint);
+
+Type
+{$ifdef FPC_USE_LIBC}
+  timer_t = pointer;
+{$else}
+  timer_t = cint;
+{$endif}
+  ptimer_t = ^timer_t;
+
+  sigval_t = record
+    case integer of
+      0: (sival_int : cint);
+      1: (sival_ptr : pointer);
+  end;
+  TSigVal = sigval_t;
+
+  TSigEvThreadProc = procedure(value : sigval_t); cdecl;
+
+  sigevent = record
+    sigev_value  : sigval_t;
+    sigev_signo  : cint;
+    sigev_notify : cint;
+    case integer of
+      0: (_pad : array[0..SIGEV_PAD_SIZE-1] of cint);
+      1: (sigev_notify_thread_id : cint);
+      2: (sigev_notify_function : TSigEvThreadProc;
+          sigev_notify_attributes : pointer);
+  end;
+  TSigEvent = sigevent;
+  psigevent = ^sigevent;
+
+  itimerspec = record
+    it_interval : timespec;
+    it_value    : timespec;
+  end;
+  TITimerSpec = itimerspec;
+  pitimerspec = ^itimerspec;
+
+// Creates a timer on clock clk_id that notifies as sevp describes (nil: SIGALRM), and stores its id in timerid
+function timer_create(clk_id : clockid_t; sevp : psigevent; timerid : ptimer_t) : cint; {$ifdef FPC_USE_LIBC} cdecl; external name 'timer_create'; {$ENDIF}
+// Arms (it_value not zero) or disarms the timer; returns the previous setting in old_value when not nil
+function timer_settime(timerid : timer_t; flags : cint; new_value : pitimerspec; old_value : pitimerspec) : cint; {$ifdef FPC_USE_LIBC} cdecl; external name 'timer_settime'; {$ENDIF}
+// Returns the time until the next expiration and the interval of the timer
+function timer_gettime(timerid : timer_t; curr_value : pitimerspec) : cint; {$ifdef FPC_USE_LIBC} cdecl; external name 'timer_gettime'; {$ENDIF}
+// Returns the number of expirations between the generation and the delivery of the last timer signal
+function timer_getoverrun(timerid : timer_t) : cint; {$ifdef FPC_USE_LIBC} cdecl; external name 'timer_getoverrun'; {$ENDIF}
+// Deletes the timer
+function timer_delete(timerid : timer_t) : cint; {$ifdef FPC_USE_LIBC} cdecl; external name 'timer_delete'; {$ENDIF}
+
 function setregid(rgid,egid : uid_t): cint; {$ifdef FPC_USE_LIBC} cdecl; external name 'setregid'; {$ENDIF}
 function setreuid(ruid,euid : uid_t): cint; {$ifdef FPC_USE_LIBC} cdecl; external name 'setreuid'; {$ENDIF}
 
@@ -554,6 +625,110 @@ Type
 Function utimensat(dfd: cint; path:PAnsiChar;const times:TTimespecArr;flags:cint):cint; {$ifdef FPC_USE_LIBC} cdecl; external name 'utimensat'; {$ENDIF}
 Function futimens(fd: cint; const times:TTimespecArr):cint; {$ifdef FPC_USE_LIBC} cdecl; external name 'futimens'; {$ENDIF}
 
+{$if defined(cpuriscv)}
+  type
+    priscv_hwprobe = ^triscv_hwprobe;
+    triscv_hwprobe = record
+      key : __s64;
+      value : __u64;
+    end;
+
+  const
+    RISCV_HWPROBE_KEY_MVENDORID = 0;
+    RISCV_HWPROBE_KEY_MARCHID = 1;
+    RISCV_HWPROBE_KEY_MIMPID = 2;
+    RISCV_HWPROBE_KEY_BASE_BEHAVIOR = 3;
+    RISCV_HWPROBE_BASE_BEHAVIOR_IMA = 1 shl 0;
+    RISCV_HWPROBE_KEY_IMA_EXT_0 = 4;
+    RISCV_HWPROBE_IMA_FD = 1 shl 0;
+    RISCV_HWPROBE_IMA_C = 1 shl 1;
+    RISCV_HWPROBE_IMA_V = 1 shl 2;
+    RISCV_HWPROBE_EXT_ZBA = 1 shl 3;
+    RISCV_HWPROBE_EXT_ZBB = 1 shl 4;
+    RISCV_HWPROBE_EXT_ZBS = 1 shl 5;
+    RISCV_HWPROBE_EXT_ZICBOZ = 1 shl 6;
+    RISCV_HWPROBE_EXT_ZBC = 1 shl 7;
+    RISCV_HWPROBE_EXT_ZBKB = 1 shl 8;
+    RISCV_HWPROBE_EXT_ZBKC = 1 shl 9;
+    RISCV_HWPROBE_EXT_ZBKX = 1 shl 10;
+    RISCV_HWPROBE_EXT_ZKND = 1 shl 11;
+    RISCV_HWPROBE_EXT_ZKNE = 1 shl 12;
+    RISCV_HWPROBE_EXT_ZKNH = 1 shl 13;
+    RISCV_HWPROBE_EXT_ZKSED = 1 shl 14;
+    RISCV_HWPROBE_EXT_ZKSH = 1 shl 15;
+    RISCV_HWPROBE_EXT_ZKT = 1 shl 16;
+    RISCV_HWPROBE_EXT_ZVBB = 1 shl 17;
+    RISCV_HWPROBE_EXT_ZVBC = 1 shl 18;
+    RISCV_HWPROBE_EXT_ZVKB = 1 shl 19;
+    RISCV_HWPROBE_EXT_ZVKG = 1 shl 20;
+    RISCV_HWPROBE_EXT_ZVKNED = 1 shl 21;
+    RISCV_HWPROBE_EXT_ZVKNHA = 1 shl 22;
+    RISCV_HWPROBE_EXT_ZVKNHB = 1 shl 23;
+    RISCV_HWPROBE_EXT_ZVKSED = 1 shl 24;
+    RISCV_HWPROBE_EXT_ZVKSH = 1 shl 25;
+    RISCV_HWPROBE_EXT_ZVKT = 1 shl 26;
+    RISCV_HWPROBE_EXT_ZFH = 1 shl 27;
+    RISCV_HWPROBE_EXT_ZFHMIN = 1 shl 28;
+    RISCV_HWPROBE_EXT_ZIHINTNTL = 1 shl 29;
+    RISCV_HWPROBE_EXT_ZVFH = 1 shl 30;
+    RISCV_HWPROBE_EXT_ZVFHMIN = 1 shl 31;
+    RISCV_HWPROBE_EXT_ZFA = 1 shl 32;
+    RISCV_HWPROBE_EXT_ZTSO = 1 shl 33;
+    RISCV_HWPROBE_EXT_ZACAS = 1 shl 34;
+    RISCV_HWPROBE_EXT_ZICOND = 1 shl 35;
+    RISCV_HWPROBE_EXT_ZIHINTPAUSE = 1 shl 36;
+    RISCV_HWPROBE_EXT_ZVE32X = 1 shl 37;
+    RISCV_HWPROBE_EXT_ZVE32F = 1 shl 38;
+    RISCV_HWPROBE_EXT_ZVE64X = 1 shl 39;
+    RISCV_HWPROBE_EXT_ZVE64F = 1 shl 40;
+    RISCV_HWPROBE_EXT_ZVE64D = 1 shl 41;
+    RISCV_HWPROBE_EXT_ZIMOP = 1 shl 42;
+    RISCV_HWPROBE_EXT_ZCA = 1 shl 43;
+    RISCV_HWPROBE_EXT_ZCB = 1 shl 44;
+    RISCV_HWPROBE_EXT_ZCD = 1 shl 45;
+    RISCV_HWPROBE_EXT_ZCF = 1 shl 46;
+    RISCV_HWPROBE_EXT_ZCMOP = 1 shl 47;
+    RISCV_HWPROBE_EXT_ZAWRS = 1 shl 48;
+    RISCV_HWPROBE_EXT_SUPM = 1 shl 49;
+    RISCV_HWPROBE_EXT_ZFBFMIN = 1 shl 50;
+    RISCV_HWPROBE_EXT_ZIHPM = 1 shl 51;
+    RISCV_HWPROBE_EXT_ZFBMIN = 1 shl 52;
+    RISCV_HWPROBE_EXT_ZVFBFMIN =  1 shl 53;
+    RISCV_HWPROBE_EXT_ZVFBFWMA =  1 shl 54;
+    RISCV_HWPROBE_EXT_ZICBOM = 1 shl 55;
+    RISCV_HWPROBE_EXT_ZAAMO = 1 shl 56;
+    RISCV_HWPROBE_EXT_ZALRSC = 1 shl 57;
+    RISCV_HWPROBE_EXT_ZABHA = 1 shl 58;
+
+    RISCV_HWPROBE_KEY_CPUPERF_0 = 5;
+    RISCV_HWPROBE_MISALIGNED_UNKNOWN = 0 shl 0;
+    RISCV_HWPROBE_MISALIGNED_EMULATED = 1 shl 0;
+    RISCV_HWPROBE_MISALIGNED_SLOW = 2 shl 0;
+    RISCV_HWPROBE_MISALIGNED_FAST = 3 shl 0;
+    RISCV_HWPROBE_MISALIGNED_UNSUPPORTED = 4 shl 0;
+    RISCV_HWPROBE_MISALIGNED_MASK = 7 shl 0;
+    RISCV_HWPROBE_KEY_ZICBOZ_BLOCK_SIZE = 6;
+    RISCV_HWPROBE_KEY_HIGHEST_VIRT_ADDRESS = 7;
+    RISCV_HWPROBE_KEY_TIME_CSR_FREQ = 8;
+    RISCV_HWPROBE_KEY_MISALIGNED_SCALAR_PERF = 9;
+    RISCV_HWPROBE_MISALIGNED_SCALAR_UNKNOWN = 0;
+    RISCV_HWPROBE_MISALIGNED_SCALAR_EMULATED = 1;
+    RISCV_HWPROBE_MISALIGNED_SCALAR_SLOW = 2;
+    RISCV_HWPROBE_MISALIGNED_SCALAR_FAST = 3;
+    RISCV_HWPROBE_MISALIGNED_SCALAR_UNSUPPORTED = 4;
+    RISCV_HWPROBE_KEY_MISALIGNED_VECTOR_PERF = 10;
+    RISCV_HWPROBE_MISALIGNED_VECTOR_UNKNOWN = 0;
+    RISCV_HWPROBE_MISALIGNED_VECTOR_SLOW = 2;
+    RISCV_HWPROBE_MISALIGNED_VECTOR_FAST = 3;
+    RISCV_HWPROBE_MISALIGNED_VECTOR_UNSUPPORTED = 4;
+    RISCV_HWPROBE_WHICH_CPUS = 1 shl 0;
+
+function riscv_hwprobe(pairs:priscv_hwprobe; pair_count:size_t; cpusetsize:size_t; cpus:pdword; flags:dword):longint;
+{$ifdef FPC_USE_LIBC}
+ cdecl; external name '__riscv_hwprobe';
+{$endif}
+{$endif defined(cpuriscv)}
+
 implementation
 
 
@@ -572,12 +747,77 @@ begin
   Sysinfo := do_SysCall(SysCall_nr_Sysinfo, TSysParam(info));
 end;
 
+function getrandom(buf: pointer; buflen: size_t; flags: cuint): ssize_t;
+begin
+  getrandom := do_SysCall(syscall_nr_getrandom, TSysParam(buf),
+    TSysParam(buflen), TSysParam(flags));
+end;
+
 {$ifdef clone_implemented}
+{$if defined(cpux86_64) or defined(cpuaarch64)}
+// Clone syscall whose child runs aFunc(aArgs) on the 16-byte aligned aSp and exits with its result; returns the raw syscall result.
+function do_clone(aFunc:TCloneFunc;aSp:pointer;aFlags:longint;aArgs:pointer):longint; assembler; nostackframe;
+{$ifdef cpux86_64}
+asm
+        andq    $0xfffffffffffffff0,%rsi
+        subq    $16,%rsi
+        movq    %rcx,8(%rsi)
+        movq    %rdi,0(%rsi)
+        movl    %edx,%edi
+        xorl    %edx,%edx
+        xorl    %r10d,%r10d
+        xorl    %r8d,%r8d
+        movl    $syscall_nr_clone,%eax
+        syscall
+        testq   %rax,%rax
+        jz      .Lchild
+        ret
+.Lchild:
+        xorl    %ebp,%ebp
+        popq    %rax
+        popq    %rdi
+        call    *%rax
+        movl    %eax,%edi
+        movl    $syscall_nr_exit,%eax
+        syscall
+end;
+{$endif cpux86_64}
+{$ifdef cpuaarch64}
+asm
+        mov     x10,x0
+        mov     x11,x3
+        and     x1,x1,#0xfffffffffffffff0
+        mov     w0,w2
+        mov     x2,xzr
+        mov     x3,xzr
+        mov     x4,xzr
+        mov     x8,syscall_nr_clone
+        svc     #0
+        cbz     x0,.Lchild
+        ret
+.Lchild:
+        mov     x29,xzr
+        mov     x30,xzr
+        mov     x0,x11
+        blr     x10
+        mov     x8,syscall_nr_exit
+        svc     #0
+end;
+{$endif cpuaarch64}
+{$endif cpux86_64 or cpuaarch64}
+
+
 function clone(func:TCloneFunc;sp:pointer;flags:longint;args:pointer):longint;
 
 begin
   if (pointer(func)=nil) or (sp=nil) then
-   exit(-1); // give an error result
+    begin
+    fpseterrno(ESysEINVAL);
+    exit(-1);
+    end;
+{$if defined(cpux86_64) or defined(cpuaarch64)}
+  clone:=do_clone(func,sp,flags,args);
+{$endif}
 {$ifdef cpui386}
 {$ASMMODE ATT}
   asm
@@ -613,6 +853,11 @@ begin
         movl    %eax,__RESULT
   end;
 {$endif cpui386}
+  if clone<0 then
+    begin
+    fpseterrno(-clone);
+    clone:=-1;
+    end;
 end;
 {$endif}
 
@@ -641,7 +886,7 @@ function epoll_wait(epfd: cint; events: pepoll_event; maxevents, timeout: cint):
 begin
 {$if defined(generic_linux_syscalls)}
   epoll_wait := do_syscall(syscall_nr_epoll_pwait, tsysparam(epfd),
-    tsysparam(events), tsysparam(maxevents), tsysparam(timeout),0,sizeof(TSigSet));
+    tsysparam(events), tsysparam(maxevents), tsysparam(timeout),0,KERNEL_SIGSET_SIZE);
 {$else}
   epoll_wait := do_syscall(syscall_nr_epoll_wait, tsysparam(epfd),
     tsysparam(events), tsysparam(maxevents), tsysparam(timeout));
@@ -656,7 +901,7 @@ end;
 function epoll_pwait(epfd: cint; events: pepoll_event; maxevents, timeout: cint; sigmask: PSigSet): cint;
 begin
   epoll_pwait := do_syscall(syscall_nr_epoll_pwait, tsysparam(epfd),
-    tsysparam(events), tsysparam(maxevents), tsysparam(timeout), tsysparam(sigmask), sizeof(TSigSet));
+    tsysparam(events), tsysparam(maxevents), tsysparam(timeout), tsysparam(sigmask), KERNEL_SIGSET_SIZE);
 end;
 
 function capget(header:Puser_cap_header;data:Puser_cap_data):cint;
@@ -856,15 +1101,53 @@ begin
   clock_settime:=do_SysCall(syscall_nr_clock_settime,tsysparam(clk_id),tsysparam(tp));
 end;
 
+function timer_create(clk_id : clockid_t; sevp : psigevent; timerid : ptimer_t) : cint;
+
+begin
+  timer_create:=do_SysCall(syscall_nr_timer_create,tsysparam(clk_id),tsysparam(sevp),tsysparam(timerid));
+end;
+
+function timer_settime(timerid : timer_t; flags : cint; new_value : pitimerspec; old_value : pitimerspec) : cint;
+
+begin
+  timer_settime:=do_SysCall(syscall_nr_timer_settime,tsysparam(timerid),tsysparam(flags),tsysparam(new_value),tsysparam(old_value));
+end;
+
+function timer_gettime(timerid : timer_t; curr_value : pitimerspec) : cint;
+
+begin
+  timer_gettime:=do_SysCall(syscall_nr_timer_gettime,tsysparam(timerid),tsysparam(curr_value));
+end;
+
+function timer_getoverrun(timerid : timer_t) : cint;
+
+begin
+  timer_getoverrun:=do_SysCall(syscall_nr_timer_getoverrun,tsysparam(timerid));
+end;
+
+function timer_delete(timerid : timer_t) : cint;
+
+begin
+  timer_delete:=do_SysCall(syscall_nr_timer_delete,tsysparam(timerid));
+end;
+
 function setregid(rgid,egid : uid_t): cint;
 
 begin
+{$ifdef FPC_LINUX_ID32_SYSCALLS}
+  setregid:=do_syscall(syscall_nr_setregid32,rgid,egid);
+{$else}
   setregid:=do_syscall(syscall_nr_setregid,rgid,egid);
+{$endif}
 end;
 
 function setreuid(ruid,euid : uid_t): cint;
 begin
+{$ifdef FPC_LINUX_ID32_SYSCALLS}
+  setreuid:=do_syscall(syscall_nr_setreuid32,ruid,euid);
+{$else}
   setreuid:=do_syscall(syscall_nr_setreuid,ruid,euid);
+{$endif}
 end;
 
 
@@ -920,7 +1203,15 @@ begin
 {$endif USE_TIME64}
 end;
 
+{$if defined(cpuriscv)}
+function riscv_hwprobe(pairs:priscv_hwprobe; pair_count:size_t; cpusetsize:size_t; cpus:pdword; flags:dword):longint;
+begin
+  riscv_hwprobe:=do_syscall(syscall_nr_riscv_hwprobe,TSysParam(pairs),TSysParam(pair_count),TSysParam(cpusetsize),TSysParam(cpus),TSysParam(flags));
+end;
+{$endif defined(cpuriscv)}
+
 {$endif not FPC_USE_LIBC}
+
 
 end.
 

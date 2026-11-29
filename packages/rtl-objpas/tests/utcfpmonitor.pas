@@ -37,9 +37,9 @@ Type
   Private
     FObj : TTestObject;
     FOperation : TThreadOperation;
-    FTimeout : Integer;
+    FTimeout : Cardinal;
     FID : Integer;
-    Constructor Create(aObj : TTestObject; aOperation : TThreadOperation; aId,aTimeout : Integer; aOnFree : TNotifyEvent);
+    Constructor Create(aObj : TTestObject; aOperation : TThreadOperation; aId : Integer; aTimeout : Cardinal; aOnFree : TNotifyEvent);
   Public
     Procedure Execute; override;
   end;
@@ -50,11 +50,11 @@ Type
     FThrdCount : Integer;
     FObj : Array[1..MaxObjCount] of  TTestObject;
     FThrd : Array[1..MaxThrdCount] of TThread;
-    function DoCreateThread(aObj: TTestObject; aOperation: TThreadOperation; aId, aTimeout: Integer): TTestThread;
+    function DoCreateThread(aObj: TTestObject; aOperation: TThreadOperation; aId: Integer; aTimeout: Cardinal): TTestThread;
     class procedure AssertEquals(Msg: String; aExpected, aActual: TThreadOperation); overload;
     function GetObj(AIndex: Integer): TTestObject;
     procedure ThreadDone(Sender : TObject);
-    procedure WaitForAllThreads(aTimeOut: Integer=0);
+    procedure WaitForAllThreads(aTimeOut: Cardinal=0);
   public
     Procedure Setup; override;
     Procedure TearDown; override;
@@ -76,7 +76,7 @@ Uses TypInfo;
 
 { TTestThread }
 
-constructor TTestThread.Create(aObj: TTestObject; aOperation: TThreadOperation; aId,aTimeout: Integer; aOnFree : TNotifyEvent);
+constructor TTestThread.Create(aObj: TTestObject; aOperation: TThreadOperation; aId: Integer;aTimeout: Cardinal; aOnFree : TNotifyEvent);
 begin
   FObj:=aObj;
   FOperation:=aOperation;
@@ -93,7 +93,7 @@ var
   OpRes : TOperationResult;
 
 begin
-  {$IFDEF DEBUG_MONITOR}  Writeln(StdErr,GetTickCount64,': Thread ',GetCurrentThreadID,' Begin executing operation ',FOperation);{$ENDIF}
+  {$IFDEF DEBUG_MONITOR}  Writeln(StdErr,GetTickCount64,': Thread ',ptruint(GetCurrentThreadID),' Begin executing operation ',FOperation);{$ENDIF}
   try
     OpRes.Res:=True;
     Case FOperation of
@@ -128,7 +128,7 @@ begin
         if OpRes.Res then
           begin
           TMonitor.Exit(Fobj);
-            {$IFDEF DEBUG_MONITOR}  Writeln(StdErr,GetTickCount64,': Thread ',GetCurrentThreadID,' Unlocking previously locked object ',FOperation);{$ENDIF}
+            {$IFDEF DEBUG_MONITOR}  Writeln(StdErr,GetTickCount64,': Thread ',ptruint(GetCurrentThreadID),' Unlocking previously locked object ',FOperation);{$ENDIF}
           end;
         end;
     else
@@ -137,9 +137,9 @@ begin
 
   except
     On E : Exception do
-      Writeln(StdErr,GetTickCount64,': Thread ',GetCurrentThreadID,' exception ',E.ClassName,' during operation ',FOperation,' : ',E.Message);
+      Writeln(StdErr,GetTickCount64,': Thread ',ptruint(GetCurrentThreadID),' exception ',E.ClassName,' during operation ',FOperation,' : ',E.Message);
   end;
-  {$IFDEF DEBUG_MONITOR}Writeln(StdErr,GetTickCount64,': Thread ',GetCurrentThreadID,' End executing operation ',FOperation);{$ENDIF}
+  {$IFDEF DEBUG_MONITOR}Writeln(StdErr,GetTickCount64,': Thread ',ptruint(GetCurrentThreadID),' End executing operation ',FOperation);{$ENDIF}
 end;
 
 { TTestMonitorSupport }
@@ -156,21 +156,21 @@ var
 
 begin
   aCount:=0;
-  {$IFDEF DEBUG_MONITOR}Writeln(StdErr,GetTickCount64,': Thread ',GetCurrentThreadID,' Begin done executing');{$ENDIF}
+  {$IFDEF DEBUG_MONITOR}Writeln(StdErr,GetTickCount64,': Thread ',ptruint(GetCurrentThreadID),' Begin done executing');{$ENDIF}
   For I:=1 to MaxThrdCount do
     begin
     if FThrd[i]=Sender then
       begin
-      {$IFDEF DEBUG_MONITOR}Writeln(StdErr,GetTickCount64,': Thread ',GetCurrentThreadID,' Done executing: found thread at ',I){$ENDIF};
+      {$IFDEF DEBUG_MONITOR}Writeln(StdErr,GetTickCount64,': Thread ',ptruint(GetCurrentThreadID),' Done executing: found thread at ',I){$ENDIF};
       FThrd[i]:=Nil;
       end
     else if assigned(FThrd[I]) then
       inc(aCount);
     end;
-  {$IFDEF DEBUG_MONITOR}Writeln(StdErr,GetTickCount64,': Thread ',GetCurrentThreadID,' End done executing. Threads still active: ',aCount);{$ENDIF}
+  {$IFDEF DEBUG_MONITOR}Writeln(StdErr,GetTickCount64,': Thread ',ptruint(GetCurrentThreadID),' End done executing. Threads still active: ',aCount);{$ENDIF}
 end;
 
-procedure TTestMonitorSupport.WaitForAllThreads(aTimeOut : Integer = 0);
+procedure TTestMonitorSupport.WaitForAllThreads(aTimeOut : Cardinal = 0);
 
 var
   I : Integer;
@@ -181,7 +181,7 @@ begin
   If aTimeOut=0 then
     aTimeout:=WaitTimeout;
   Start:=GetTickCount64;
-  {$IFDEF DEBUG_MONITOR}  Writeln(StdErr,Start,': Thread ',GetCurrentThreadID,' Waiting for ', FThrdCount,' threads to stop');{$ENDIF}
+  {$IFDEF DEBUG_MONITOR}  Writeln(StdErr,Start,': Thread ',ptruint(GetCurrentThreadID),' Waiting for ', FThrdCount,' threads to stop');{$ENDIF}
   Timeout:=False;
   Repeat
     OK:=True;
@@ -197,7 +197,7 @@ begin
   Until OK or TimeOut;
   {$IFDEF DEBUG_MONITOR}
   if not OK then
-    Writeln(StdErr,Last,': Thread ',GetCurrentThreadId,' Not all threads stopped');
+    Writeln(StdErr,Last,': Thread ',ptruint(GetCurrentThreadId),' Not all threads stopped');
   {$ENDIF}
 end;
 
@@ -242,7 +242,7 @@ begin
     AssertNull('Thrd '+IntToStr(i),FThrd[I]);
 end;
 
-function TTestMonitorSupport.DoCreateThread(aObj: TTestObject; aOperation: TThreadOperation; aId, aTimeout: Integer): TTestThread;
+function TTestMonitorSupport.DoCreateThread(aObj: TTestObject; aOperation: TThreadOperation; aId : Integer; aTimeout: Cardinal): TTestThread;
 
 begin
   Inc(FThrdCount);
@@ -297,7 +297,7 @@ begin
   DoCreateThread(Obj1,toTryEnter,1,0);
   Sleep(WaitPeriod);
   TMonitor.Exit(Obj1);
-  Writeln(GetTickCount64,': Thread ',GetCurrentThreadID,' Released lock');
+  Writeln(GetTickCount64,': Thread ',ptruint(GetCurrentThreadID),' Released lock');
   WaitForAllThreads;
   AssertEquals('Thread tried a lock ',toTryEnter,Obj1.Res[1].Op);
   AssertFalse('Thread lock failed ',Obj1.Res[1].Res);
@@ -336,11 +336,15 @@ begin
   N:=GetTickCount64;
   TMonitor.PulseAll(Obj1);
   WaitForAllThreads(WaitTimeOut*MaxThrdCount);
-  For I:=0 to MaxThrdCount do
+  For I:=1 to MaxThrdCount do
     begin
-    AssertEquals('Thread '+IntToStr(i)+' did a Wait',toPulseAll,Obj1.Res[1].Op);
-    AssertTrue('Thread '+IntToStr(i)+' Wait was successful',Obj1.Res[1].Res);
-    AssertTrue('Thread '+IntToStr(i)+' pulse timestamp ',N<=FObj[1].Res[1].Tick);
+    AssertEquals('Thread '+IntToStr(i)+' did a Wait',toPulseAll,Obj1.Res[i].Op);
+    AssertTrue('Thread '+IntToStr(i)+' Wait was successful',Obj1.Res[i].Res);
+{$IFDEF DEBUG_MONITOR}
+    if FObj[1].Res[I].Tick<N then
+      writeln(StdErr,'Error for i=',I,': FObj[1].Res[I].Tick=',FObj[1].Res[I].Tick,', global N=',N,', diff=',FObj[1].Res[i].tick -N,' should be positive');
+{$ENDIF DEBUG_MONITOR}
+    AssertTrue('Thread '+IntToStr(i)+' pulse timestamp ',N<=FObj[1].Res[i].Tick);
     end;
 end;
 

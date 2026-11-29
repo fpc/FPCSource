@@ -17,20 +17,38 @@ unit fpCSSParser;
 {$ENDIF FPC_DOTTEDUNITS}
 
 {$mode ObjFPC}{$H+}
+{$IF FPC_FULLVERSION>30300}
 {$WARN 6060 off} // Case statement does not handle all possible cases
+{$WARN 6058 off} // Call to subroutine "$1" marked as inline is not inlined
+{$ENDIF}
 
 interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.TypInfo, System.Classes, System.SysUtils, FPCSS.Tree, FPCSS.Scanner;
+  System.TypInfo, System.Classes, System.SysUtils, FpCss.Tree, FpCss.Scanner;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  TypInfo, Classes, SysUtils, fpcsstree, fpcssscanner;
+  TypInfo, Classes, SysUtils, fpCSSTree, fpCSSScanner;
 {$ENDIF FPC_DOTTEDUNITS}
 
-Type
+Type	
   ECSSParser = Class(ECSSException);
+
+  // Complete parser position, see TCSSParser.SaveState.
+  TCSSParserState = record
+    ScannerState: TCSSScannerState;
+    Previous, Current: TCSSToken;
+    CurrentTokenString: TCSSString;
+    PeekToken: TCSSToken;
+    PeekTokenString: TCSSString;
+    CurrentTokenRow, CurrentTokenCol, CurrentTokenPos: Integer;
+    PeekTokenRow, PeekTokenCol, PeekTokenPos: Integer;
+    CurrentTokenEndRow, CurrentTokenEndCol: Integer;
+    PeekTokenEndRow, PeekTokenEndCol: Integer;
+    CurSigTokenEndRow, CurSigTokenEndCol: Integer;
+    PrevSigTokenEndRow, PrevSigTokenEndCol: Integer;
+  end;
 
   { TCSSParser }
 
@@ -43,8 +61,21 @@ Type
     FCurrentTokenString : TCSSString;
     FPeekToken : TCSSToken;
     FPeekTokenString : TCSSString;
+    // start location (row,col of the first character, 0-based stream position) of tokens.
+    // Note: the scanner only knows the last fetched token, which is the peeked
+    // one while a peek is pending, so the parser has to remember these.
+    FCurrentTokenRow, FCurrentTokenCol, FCurrentTokenPos : Integer; // current token
+    FPeekTokenRow, FPeekTokenCol, FPeekTokenPos : Integer;          // peeked token
+    // end location (row,col right after the last character) of tokens.
+    FCurrentTokenEndRow, FCurrentTokenEndCol : Integer; // current token
+    FPeekTokenEndRow, FPeekTokenEndCol : Integer;       // peeked token
+    // end of the current/previous significant token (skipping whitespace and comments),
+    // used to determine where a value ends without counting trailing whitespace.
+    FCurSigTokenEndRow, FCurSigTokenEndCol : Integer;
+    FPrevSigTokenEndRow, FPrevSigTokenEndCol : Integer;
     FFreeScanner : Boolean;
     FRuleLevel : Integer;
+    FInvalidDeclarationValue : Boolean;
     function GetAtEOF: Boolean;
     function GetCurSource: TCSSString;
     Function GetCurLine : Integer;
@@ -59,37 +90,55 @@ Type
     Procedure DoError(const Fmt : TCSSString; const Args : Array of const);
     Procedure DoErrorExpectedButGot(const Expected: string);
     Procedure Consume(aToken : TCSSToken); virtual;
+    // Close a block: an unclosed block at end of input is auto closed, as required by the CSS syntax spec.
+    Procedure ConsumeRBrace;
     Procedure SkipWhiteSpace;
+    Procedure SkipRule;
     function ParseComponentValueList(AllowRules: Boolean=True): TCSSElement; virtual;
     function ParseComponentValue: TCSSElement; virtual;
     function ParseExpression: TCSSElement; virtual;
-    function ParseRule: TCSSElement; virtual;
-    function ParseAtUnknownRule: TCSSElement; virtual;
+    function ParseRule: TCSSRuleElement; virtual;
+    function ParseAtRulePrelude: TCSSAtRuleElement; virtual;
+    function ParseAtUnknownRule(aSkipDeclarations : Boolean = False): TCSSElement; virtual;
+    function ParseAtNestedRule: TCSSAtRuleElement; virtual;
+    function ParseAtMediaRulePrelude: TCSSAtRuleElement; virtual;
     function ParseAtMediaRule: TCSSAtRuleElement; virtual;
-    function ParseAtSimpleRule: TCSSAtRuleElement; virtual;
-    function ParseMediaCondition: TCSSElement; virtual;
-    function ParseRuleList(aStopOn : TCSStoken = ctkEOF): TCSSElement; virtual;
+    function ParseAtSimpleRule(aSkipDeclarations : Boolean = False): TCSSAtRuleElement; virtual;
+    function IsAtKeyframesKeyword(const aKeyword : TCSSString): Boolean; virtual;
+    function ParseAtKeyframesRule: TCSSAtRuleElement; virtual;
+    function ParseKeyframeSelector: TCSSElement; virtual;
+    function ParseMediaCondition(TopLvl: boolean): TCSSElement; virtual;
+    function ParseMediaBracket: TCSSElement; virtual;
+    function ParseRuleList(aStopOn : TCSStoken = ctkEOF;
+                           aSkipDeclarations : Boolean = False): TCSSElement; virtual;
     function ParseSelector: TCSSElement; virtual;
     function ParseAttributeSelector: TCSSElement; virtual;
     function ParseWQName: TCSSElement;
     function ParseDeclaration(aIsAt : Boolean = false): TCSSDeclarationElement; virtual;
-    function ParseCall(aName: TCSSString): TCSSElement; virtual;
+    function ParseCall(aName: TCSSString; IsSelector: boolean): TCSSCallElement; virtual;
     procedure ParseSelectorCommaList(aCall: TCSSCallElement); virtual;
     procedure ParseRelationalSelectorCommaList(aCall: TCSSCallElement); virtual;
     procedure ParseNthChildParams(aCall: TCSSCallElement); virtual;
     function ParseUnary: TCSSElement; virtual;
-    function ParseUnit: TCSSUnits; virtual;
+    function ParseUnit: TCSSUnit; virtual;
     function ParseIdentifier : TCSSIdentifierElement; virtual;
     function ParseHashIdentifier : TCSSHashIdentifierElement; virtual;
     function ParseClassName : TCSSClassNameElement; virtual;
     function ParseParenthesis: TCSSElement; virtual;
-    function ParsePseudo: TCSSElement; virtual;
-    Function ParseRuleBody(aRule: TCSSRuleElement; aIsAt : Boolean = False) : integer; virtual;
+    function ParsePseudoClass: TCSSElement; virtual;
+    function ParsePseudoElement: TCSSElement; virtual;
+    function ParseRuleBody(aRule: TCSSRuleElement; aIsAt : Boolean = False;
+                           aSkipDeclarations : Boolean = False) : integer; virtual;
+    function CurrentStartsNestedRule : Boolean; virtual;
+    function CurrentStartsDeclaration : Boolean; virtual;
+    procedure SkipInvalidDeclaration(aIsAt : Boolean = False); virtual;
+    function LookAheadIsNestedRule : Boolean;
     function ParseInteger: TCSSElement; virtual;
     function ParseFloat: TCSSElement; virtual;
     function ParseString: TCSSElement; virtual;
+    function ParseHashValue: TCSSElement; virtual;
     Function ParseUnicodeRange : TCSSElement; virtual;
-    function ParseArray(aPrefix: TCSSElement): TCSSElement; virtual;
+    function ParseArray(aPrefix: TCSSElement; AllowRules: boolean): TCSSElement; virtual;
     function ParseURL: TCSSElement; virtual;
     function ParseInvalidToken: TCSSElement; virtual;
     Property CurrentSource : TCSSString Read GetCurSource;
@@ -108,27 +157,37 @@ Type
     CSSIdentifierElementClass: TCSSIdentifierElementClass;
     CSSIntegerElementClass: TCSSIntegerElementClass;
     CSSListElementClass: TCSSListElementClass;
+    CSSParenthesisElementClass: TCSSParenthesisElementClass;
     CSSPseudoClassElementClass: TCSSPseudoClassElementClass;
     CSSRuleElementClass: TCSSRuleElementClass;
     CSSStringElementClass: TCSSStringElementClass;
+    CSSHashValueElementClass: TCSSHashValueElementClass;
     CSSUnaryElementClass: TCSSUnaryElementClass;
     CSSUnicodeRangeElementClass: TCSSUnicodeRangeElementClass;
     CSSURLElementClass: TCSSURLElementClass;
-    Constructor Create(AInput: TStream; ExtraScannerOptions : TCSSScannerOptions = []); overload;
+    Constructor Create(AInput: TStream; ExtraScannerOptions : TCSSScannerOptions = []); overload; // AInput is not freed
     Constructor Create(AScanner : TCSSScanner); virtual; overload;
     Destructor Destroy; override;
     Function Parse : TCSSElement;
     Function ParseInline : TCSSElement;
     Property CurrentToken : TCSSToken Read FCurrent;
     Property CurrentTokenString : TCSSString Read FCurrentTokenString;
+    Property PreviousToken : TCSSToken Read FPrevious;
     Function GetNextToken : TCSSToken;
     Function PeekNextToken : TCSSToken;
+    // Speculative scanning: SaveState remembers the current position,
+    // RestoreState rewinds to it, DropState commits.
+    function SaveState : TCSSParserState;
+    procedure RestoreState(const aState : TCSSParserState);
+    procedure DropState;
     Property Scanner : TCSSScanner Read FScanner;
     Property atEOF : Boolean Read GetAtEOF;
   end;
 
 Function TokenToBinaryOperation(aToken : TCSSToken) : TCSSBinaryOperation;
 Function TokenToUnaryOperation(aToken : TCSSToken) : TCSSUnaryOperation;
+Function IsValidCSSAttributeName(const aName: TCSSString): boolean;
+Function CSSIsKeyframesAtKeyword(const aKeyword: TCSSString): Boolean;
 
 implementation
 
@@ -187,6 +246,48 @@ begin
   end;
 end;
 
+function IsValidCSSAttributeName(const aName: TCSSString): boolean;
+var
+  p, StartP: PCSSChar;
+begin
+  if aName='' then exit(false);
+  StartP:=PCSSChar(aName);
+  p:=StartP;
+  if p^='-' then
+  begin
+    inc(p);
+    if p^='-' then
+      inc(p);
+    if not (p^ in ['A'..'Z','a'..'z']) then
+      exit;
+    inc(p);
+  end;
+  while p^ in ['A'..'Z','a'..'z','_','-'] do inc(p);
+  Result:=p=StartP+length(aName);
+end;
+
+function CSSIsKeyframesAtKeyword(const aKeyword: TCSSString): Boolean;
+// true for '@keyframes' and its vendor prefixed forms, e.g. '@-webkit-keyframes'
+
+var
+  s : TCSSString;
+  p : Integer;
+
+begin
+  Result:=false;
+  s:=lowercase(aKeyword);
+  if (s='') or (s[1]<>'@') then exit;
+  Delete(s,1,1);
+  if (s<>'') and (s[1]='-') then
+    begin
+    // skip the vendor prefix, e.g. '-webkit-'
+    p:=Pos('-',s,2);
+    if p<1 then exit;
+    Delete(s,1,p);
+    end;
+  Result:=s='keyframes';
+end;
+
 { TCSSParser }
 
 function TCSSParser.GetAtEOF: Boolean;
@@ -232,10 +333,54 @@ begin
   GetNextToken;
 end;
 
+procedure TCSSParser.ConsumeRBrace;
+begin
+  if CurrentToken=ctkRBRACE then
+    GetNextToken
+  else if CurrentToken<>ctkEOF then
+    DoWarnExpectedButGot('}');
+end;
+
 procedure TCSSParser.SkipWhiteSpace;
 begin
   while CurrentToken=ctkWHITESPACE do
     GetNextToken;
+end;
+
+procedure TCSSParser.SkipRule;
+var
+  Lvl: Integer;
+begin
+{$ifdef VerboseCSSParser}
+  Writeln('Skip rule');
+{$endif}
+  // skip selectors
+  While Not (CurrentToken in [ctkEOF,ctkLBRACE,ctkSEMICOLON]) do
+    GetNextToken;
+  if (CurrentToken=ctkLBRACE) then
+    begin
+    // skip the block, including nested blocks
+    Lvl:=1;
+    repeat
+      GetNextToken;
+      case CurrentToken of
+      ctkEOF:
+        break;
+      ctkLBRACE:
+        inc(Lvl);
+      ctkRBRACE:
+        begin
+        dec(Lvl);
+        if Lvl=0 then
+          begin
+          GetNextToken;
+          break;
+          end;
+        end;
+      end;
+    until false;
+    end;
+{$ifdef VerboseCSSParser}  Writeln('Done Skip rule '); {$endif}
 end;
 
 function TCSSParser.GetCurSource: TCSSString;
@@ -265,9 +410,11 @@ end;
 procedure TCSSParser.DoWarn(const Msg: TCSSString);
 begin
   if Assigned(Scanner.OnWarn) then
-    Scanner.OnWarn(Self,Msg)
-  else
-    DoError(Msg);
+    begin
+    if Scanner.OnWarn(Self,Msg,Scanner.CurRow,Scanner.CurColumn) then
+      exit;
+    end;
+  DoError(Msg);
 end;
 
 procedure TCSSParser.DoWarn(const Fmt: TCSSString; const Args: array of const);
@@ -310,9 +457,11 @@ begin
   CSSIdentifierElementClass:=TCSSIdentifierElement;
   CSSIntegerElementClass:=TCSSIntegerElement;
   CSSListElementClass:=TCSSListElement;
+  CSSParenthesisElementClass:=TCSSParenthesisElement;
   CSSPseudoClassElementClass:=TCSSPseudoClassElement;
   CSSRuleElementClass:=TCSSRuleElement;
   CSSStringElementClass:=TCSSStringElement;
+  CSSHashValueElementClass:=TCSSHashValueElement;
   CSSUnaryElementClass:=TCSSUnaryElement;
   CSSUnicodeRangeElementClass:=TCSSUnicodeRangeElement;
   CSSURLElementClass:=TCSSURLElement;
@@ -338,28 +487,18 @@ begin
     aList.Free;
 end;
 
-function TCSSParser.ParseAtUnknownRule: TCSSElement;
-// read unknown at-rule
+function TCSSParser.ParseAtRulePrelude: TCSSAtRuleElement;
+// read the at-keyword and the selectors/condition up to the '{', ';' or EOF
 
 Var
-  aRule : TCSSRuleElement;
   aSel : TCSSElement;
   Term : TCSSTokens;
-  aLast : TCSSToken;
   aList : TCSSListElement;
-  {$ifdef VerboseCSSParser}
-  aAt : TCSSString;
-  {$endif}
 
 begin
-  Inc(FRuleLevel);
-{$ifdef VerboseCSSParser}
-  aAt:=Format(' Level %d at (%d:%d)',[FRuleLevel,CurrentLine,CurrentPos]);
-  Writeln('Parse @ rule');
-{$endif}
   Term:=[ctkLBRACE,ctkEOF,ctkSEMICOLON];
-  aRule:=TCSSAtRuleElement(CreateElement(CSSAtRuleElementClass));
-  TCSSAtRuleElement(aRule).AtKeyWord:=CurrentTokenString;
+  Result:=TCSSAtRuleElement(CreateElement(CSSAtRuleElementClass));
+  Result.AtKeyWord:=CurrentTokenString;
   GetNextToken;
   aList:=nil;
   try
@@ -370,19 +509,41 @@ begin
       aList.AddChild(aSel);
       if CurrentToken=ctkCOMMA then
         begin
-        Consume(ctkCOMMA);
-        aRule.AddSelector(GetAppendElement(aList));
+        GetNextToken;
+        Result.AddSelector(GetAppendElement(aList));
         aList:=TCSSListElement(CreateElement(CSSListElementClass));
         end;
       end;
-    aRule.AddSelector(GetAppendElement(aList));
+    Result.AddSelector(GetAppendElement(aList));
     aList:=nil;
-    aLast:=CurrentToken;
-    if (aLast<>ctkSEMICOLON) then
+  finally
+    aList.Free;
+  end;
+end;
+
+function TCSSParser.ParseAtUnknownRule(aSkipDeclarations : Boolean): TCSSElement;
+// read unknown at-rule, its block contains only rules
+
+Var
+  aRule : TCSSAtRuleElement;
+  {$ifdef VerboseCSSParser}
+  aAt : TCSSString;
+  {$endif}
+
+begin
+  Result:=nil;
+  Inc(FRuleLevel);
+{$ifdef VerboseCSSParser}
+  aAt:=Format(' Level %d at (%d:%d)',[FRuleLevel,CurrentLine,CurrentPos]);
+  Writeln('Parse @ rule');
+{$endif}
+  aRule:=ParseAtRulePrelude;
+  try
+    if (CurrentToken=ctkLBRACE) then
       begin
-      Consume(ctkLBRACE);
-      aRule.AddChild(ParseRuleList(ctkRBRACE));
-      Consume(ctkRBRACE);
+      GetNextToken;
+      aRule.AddChild(ParseRuleList(ctkRBRACE,aSkipDeclarations));
+      ConsumeRBrace;
       end;
     Result:=aRule;
     aRule:=nil;
@@ -390,6 +551,99 @@ begin
     Inc(FRuleLevel);
   finally
     aRule.Free;
+  end;
+end;
+
+function TCSSParser.ParseAtNestedRule: TCSSAtRuleElement;
+// read an at-rule nested inside a style rule, e.g.
+//   .foo { @supports (display:grid) { display:grid; } }
+// Its block can contain declarations as well as nested rules.
+
+Var
+  aRule : TCSSAtRuleElement;
+  {$ifdef VerboseCSSParser}
+  aAt : TCSSString;
+  {$endif}
+
+begin
+  Result:=nil;
+  if IsAtKeyframesKeyword(CurrentTokenString) then
+    // a nested @keyframes is read like a top level one, e.g.
+    //   div { @keyframes fade { from{ opacity:0; } to{ opacity:1; } } }
+    // Note: ParseAtKeyframesRule does its own FRuleLevel bookkeeping.
+    Exit(ParseAtKeyframesRule);
+  Inc(FRuleLevel);
+{$ifdef VerboseCSSParser}
+  aAt:=Format(' Level %d at (%d:%d)',[FRuleLevel,CurrentLine,CurrentPos]);
+  Writeln('Parse nested @ rule');
+{$endif}
+  if lowercase(CurrentTokenString)='@media' then
+    // a nested @media has the same conditions as a top level @media
+    aRule:=ParseAtMediaRulePrelude
+  else
+    aRule:=ParseAtRulePrelude;
+  try
+    if (CurrentToken=ctkLBRACE) then
+      begin
+      GetNextToken;
+      ParseRuleBody(aRule);
+      ConsumeRBrace;
+      end;
+    Result:=aRule;
+    aRule:=nil;
+{$ifdef VerboseCSSParser}  Writeln('Done Parse nested @ rule ',aAt); {$endif}
+    Inc(FRuleLevel);
+  finally
+    aRule.Free;
+  end;
+end;
+
+function TCSSParser.ParseAtMediaRulePrelude: TCSSAtRuleElement;
+// read the @media keyword and the media conditions up to the '{', ';' or EOF
+
+Var
+  Term : TCSSTokens;
+  aToken: TCSSToken;
+  aList : TCSSListElement;
+  OldOptions: TCSSScannerOptions;
+begin
+  Term:=[ctkLBRACE,ctkEOF,ctkSEMICOLON];
+  Result:=TCSSAtRuleElement(CreateElement(CSSAtRuleElementClass));
+  Result.AtKeyWord:=CurrentTokenString;
+  aList:=nil;
+  OldOptions:=Scanner.Options;
+  try
+    // A media query has no pseudo classes, so that 'max-width:100px' gives a
+    // ctkCOLON instead of a ctkPSEUDO ':100px'. Whitespace around the ':' of a
+    // media feature is optional.
+    Scanner.DisablePseudo:=True;
+    GetNextToken;
+    aList:=TCSSListElement(CreateElement(CSSListElementClass));
+    While Not (CurrentToken in Term) do
+      begin
+      aToken:=CurrentToken;
+      //  writeln('TCSSParser.ParseAtMediaRulePrelude Token=',CurrentToken);
+      case aToken of
+      ctkIDENTIFIER:
+        aList.AddChild(ParseMediaCondition(true));
+      ctkLPARENTHESIS:
+        aList.AddChild(ParseMediaBracket);
+      else
+        DoWarnExpectedButGot('identifier');
+        SkipRule;
+      end;
+      if CurrentToken=ctkCOMMA then
+        begin
+        GetNextToken;
+        Result.AddSelector(GetAppendElement(aList));
+        aList:=TCSSListElement(CreateElement(CSSListElementClass));
+        end;
+      end;
+    Result.AddSelector(GetAppendElement(aList));
+    aList:=nil;
+  finally
+    Scanner.Options:=OldOptions;
+    aList.Free;
   end;
 end;
 
@@ -401,49 +655,37 @@ Var
   {$endif}
   aRule : TCSSAtRuleElement;
   Term : TCSSTokens;
-  aLast , aToken: TCSSToken;
-  aList : TCSSListElement;
-
+  El: TCSSElement;
 begin
+  Result:=nil;
   Inc(FRuleLevel);
 {$ifdef VerboseCSSParser}
   aAt:=Format(' Level %d at (%d:%d)',[FRuleLevel,CurrentLine,CurrentPos]);
   Writeln('Parse @media rule');
 {$endif}
-  Term:=[ctkLBRACE,ctkEOF,ctkSEMICOLON];
-  aRule:=TCSSAtRuleElement(CreateElement(CSSAtRuleElementClass));
-  aRule.AtKeyWord:=CurrentTokenString;
-  GetNextToken;
-  aList:=nil;
+  aRule:=ParseAtMediaRulePrelude;
   try
-    aList:=TCSSListElement(CreateElement(CSSListElementClass));
-    While Not (CurrentToken in Term) do
+    if (CurrentToken=ctkLBRACE) then
       begin
-      aToken:=CurrentToken;
-      //  writeln('TCSSParser.ParseAtMediaRule Token=',CurrentToken);
-      case aToken of
-      ctkIDENTIFIER:
-        aList.AddChild(ParseIdentifier);
-      ctkLPARENTHESIS:
-        aList.AddChild(ParseMediaCondition);
-      else
-        Consume(ctkIDENTIFIER);
-      end;
-      if CurrentToken=ctkCOMMA then
+      GetNextToken;
+      Term:=[ctkEOF,ctkRBRACE];
+      While not (CurrentToken in Term) do
         begin
-        Consume(ctkCOMMA);
-        aRule.AddSelector(GetAppendElement(aList));
-        aList:=TCSSListElement(CreateElement(CSSListElementClass));
+        if CurrentStartsDeclaration then
+          // a declaration directly in a @media block: only rules allowed
+          SkipInvalidDeclaration
+        else
+          begin
+          El:=ParseExpression;
+          if El is TCSSRuleElement then
+            aRule.AddNestedRule(TCSSRuleElement(El))
+          else
+            aRule.AddChild(ParseExpression);
+          end;
+        if CurrentToken=ctkSEMICOLON then
+          GetNextToken;
         end;
-      end;
-    aRule.AddSelector(GetAppendElement(aList));
-    aList:=nil;
-    aLast:=CurrentToken;
-    if (aLast<>ctkSEMICOLON) then
-      begin
-      Consume(ctkLBRACE);
-      aRule.AddChild(ParseRuleList(ctkRBRACE));
-      Consume(ctkRBRACE);
+      ConsumeRBrace;
       end;
     Result:=aRule;
     aRule:=nil;
@@ -454,7 +696,7 @@ begin
   end;
 end;
 
-function TCSSParser.ParseAtSimpleRule: TCSSAtRuleElement;
+function TCSSParser.ParseAtSimpleRule(aSkipDeclarations : Boolean): TCSSAtRuleElement;
 var
   {$ifdef VerboseCSSParser}
   aAt : TCSSString;
@@ -476,8 +718,11 @@ begin
     repeat
       case CurrentToken of
       ctkEOF:
-        DoErrorExpectedButGot('{');
-      ctkRBRACE, ctkRPARENTHESIS, ctkSEMICOLON:
+        begin
+          DoWarnExpectedButGot('{');
+          exit;
+        end;
+      ctkRBRACE, ctkLPARENTHESIS, ctkRPARENTHESIS, ctkLBRACKET,ctkRBRACKET, ctkSEMICOLON:
         begin
         DoWarnExpectedButGot('{');
         Result:=aRule;
@@ -491,7 +736,7 @@ begin
     GetNextToken;
 
     // read declarations
-    ParseRuleBody(aRule);
+    ParseRuleBody(aRule,false,aSkipDeclarations);
     if CurrentToken=ctkRBRACE then
       GetNextToken;
 
@@ -504,20 +749,196 @@ begin
   end;
 end;
 
-function TCSSParser.ParseMediaCondition: TCSSElement;
+function TCSSParser.IsAtKeyframesKeyword(const aKeyword: TCSSString): Boolean;
+// true for '@keyframes' and its vendor prefixed forms, e.g. '@-webkit-keyframes'
+
+begin
+  Result:=CSSIsKeyframesAtKeyword(aKeyword);
+end;
+
+function TCSSParser.ParseAtKeyframesRule: TCSSAtRuleElement;
+// read '@keyframes name { <keyframe selectors> { declarations } ... }', e.g.
+//   @keyframes fade { from { opacity: 0; } 50%, 75% { opacity: 0.5; } to { opacity: 1; } }
+// The name becomes the selector of the at-rule, each keyframe becomes a nested rule.
+
+Var
+  {$ifdef VerboseCSSParser}
+  aAt : TCSSString;
+  {$endif}
+  aRule : TCSSAtRuleElement;
+  aKeyframe : TCSSRuleElement;
+  aSel : TCSSElement;
+  Valid : Boolean;
+
+begin
+  Result:=nil;
+  Inc(FRuleLevel);
+{$ifdef VerboseCSSParser}
+  aAt:=Format(' Level %d at (%d:%d)',[FRuleLevel,CurrentLine,CurrentPos]);
+  Writeln('Parse @keyframes rule');
+{$endif}
+  aRule:=TCSSAtRuleElement(CreateElement(CSSAtRuleElementClass));
+  try
+    aRule.AtKeyWord:=CurrentTokenString;
+    GetNextToken;
+
+    // read the name of the animation
+    case CurrentToken of
+    ctkIDENTIFIER:
+      aRule.AddSelector(ParseIdentifier);
+    ctkSTRING:
+      aRule.AddSelector(ParseString);
+    else
+      DoWarnExpectedButGot('identifier');
+    end;
+
+    if CurrentToken<>ctkLBRACE then
+      begin
+      if CurrentToken<>ctkEOF then
+        begin
+        DoWarnExpectedButGot('{');
+        SkipRule;
+        end;
+      Result:=aRule;
+      aRule:=nil;
+      exit;
+      end;
+    GetNextToken;
+
+    // read the keyframes
+    While Not (CurrentToken in [ctkEOF,ctkRBRACE]) do
+      begin
+      if CurrentToken=ctkSEMICOLON then
+        begin
+        GetNextToken;
+        continue;
+        end;
+      aKeyframe:=TCSSRuleElement(CreateElement(CSSRuleElementClass));
+      try
+        // read the keyframe selectors, e.g. 'from', 'to', '0%, 50%'
+        Valid:=true;
+        While Not (CurrentToken in [ctkEOF,ctkLBRACE,ctkRBRACE]) do
+          begin
+          aSel:=ParseKeyframeSelector;
+          if aSel=nil then
+            begin
+            Valid:=false;
+            break;
+            end;
+          aKeyframe.AddSelector(aSel);
+          if CurrentToken<>ctkCOMMA then
+            break;
+          GetNextToken;
+          end;
+
+        if not Valid then
+          // an invalid keyframe selector: skip the whole keyframe
+          SkipRule
+        else
+          begin
+          if CurrentToken=ctkLBRACE then
+            begin
+            GetNextToken;
+            // a keyframe contains only declarations
+            ParseRuleBody(aKeyframe);
+            ConsumeRBrace;
+            end;
+          aRule.AddNestedRule(aKeyframe);
+          aKeyframe:=nil;
+          end;
+      finally
+        aKeyframe.Free;
+      end;
+      end;
+    ConsumeRBrace;
+
+    Result:=aRule;
+    aRule:=nil;
+{$ifdef VerboseCSSParser}  Writeln('Done Parse @keyframes rule ',aAt); {$endif}
+    Dec(FRuleLevel);
+  finally
+    aRule.Free;
+  end;
+end;
+
+function TCSSParser.ParseKeyframeSelector: TCSSElement;
+// read a single keyframe selector: 'from', 'to' or a percentage
+
+begin
+  Result:=nil;
+  case CurrentToken of
+  ctkIDENTIFIER:
+    begin
+    case lowercase(CurrentTokenString) of
+    'from','to': ;
+    else
+      DoWarnExpectedButGot('from or to');
+    end;
+    Result:=ParseIdentifier;
+    end;
+  ctkINTEGER:
+    begin
+    Result:=ParseInteger;
+    if (Result is TCSSIntegerElement) and (TCSSIntegerElement(Result).Units<>cuPercent) then
+      DoWarnExpectedButGot('percentage');
+    end;
+  ctkFLOAT:
+    begin
+    Result:=ParseFloat;
+    if (Result is TCSSFloatElement) and (TCSSFloatElement(Result).Units<>cuPercent) then
+      DoWarnExpectedButGot('percentage');
+    end;
+  else
+    DoWarnExpectedButGot('percentage');
+  end;
+end;
+
+function TCSSParser.ParseMediaCondition(TopLvl: boolean): TCSSElement;
 // for example:
 //   (color)
 //   (color: #fff)
 //   (30em <= width)
 //   (30em >= width > 20em)
+//   (aspect-ratio < 3/2)
 //   (not(MediaCondition))
+//   (not print)
+//   (print or screen)
+//   ((print))
+//   ((print) and not screen)
+
+  function ReadBinRightRatio(Bin: TCSSBinaryElement; Num: TCSSElement): boolean;
+  var
+    Sub: TCSSBinaryElement;
+  begin
+    Result:=false;
+    // ratio value N/M
+    GetNextToken; // consume '/'
+    Sub:=TCSSBinaryElement(CreateElement(CSSBinaryElementClass));
+    Sub.Operation:=boDIV;
+    Bin.Right:=Sub;
+    Sub.Left:=Num;
+    if CurrentToken=ctkINTEGER then
+      Sub.Right:=ParseInteger
+    else if CurrentToken=ctkFLOAT then
+      Sub.Right:=ParseFloat
+    else
+      begin
+      DoWarnExpectedButGot('integer');
+      exit;
+      end;
+    Result:=Sub.Right<>nil;
+  end;
+
 var
-  El: TCSSElement;
+  El, Sub: TCSSElement;
   Bin: TCSSBinaryElement;
-  List: TCSSListElement;
+  List, AndOrList: TCSSListElement;
   aToken: TCSSToken;
+  IsAnd: boolean;
+  Term: TCSSTokens;
 begin
-  Consume(ctkLPARENTHESIS);
+  Result:=nil;
+  Term:=[ctkRPARENTHESIS,ctkSEMICOLON,ctkRBRACKET,ctkRBRACE,ctkLBRACE,ctkCOMMA];
   {$IFDEF VerboseCSSParser}
   writeln('TCSSParser.ParseMediaCondition START ',CurrentToken);
   {$ENDIF}
@@ -525,69 +946,180 @@ begin
   El:=nil;
   Bin:=nil;
   List:=nil;
+  AndOrList:=nil;
   try
-    case CurrentToken of
-    ctkIDENTIFIER:
-      begin
-      El:=ParseIdentifier;
-      if TCSSIdentifierElement(El).Value='not' then
+    IsAnd:=false;
+    repeat
+      case CurrentToken of
+      ctkIDENTIFIER:
         begin
-        // (not(mediacondition))
-        List:=TCSSListElement(CreateElement(CSSListElementClass));
-        List.AddChild(El);
-        El:=nil;
-        List.AddChild(ParseMediaCondition());
-        Result:=List;
-        List:=nil;
-        exit;
-        end
-      else if CurrentToken=ctkCOLON then
-        begin
-        // (mediaproperty: value)
-        Bin:=TCSSBinaryElement(CreateElement(CSSBinaryElementClass));
-        Bin.Left:=El;
-        El:=nil;
-        Consume(ctkCOLON);
-        Bin.Right:=ParseComponentValue;
-        Consume(ctkRPARENTHESIS);
-        Result:=Bin;
-        Bin:=nil;
-        exit;
+        El:=ParseIdentifier;
+        if (TCSSIdentifierElement(El).Value='not')
+            or (TopLvl and (TCSSIdentifierElement(El).Value='only')) then
+          begin
+          if CurrentToken=ctkLPARENTHESIS then
+            begin
+            // not (mediacondition) ...
+            List:=TCSSListElement(CreateElement(CSSListElementClass));
+            List.AddChild(El);
+            El:=nil;
+            Sub:=ParseMediaBracket();
+            if Sub=nil then
+              exit;
+            List.AddChild(Sub);
+
+            El:=List;
+            List:=nil;
+            end
+          else if CurrentToken=ctkIDENTIFIER then
+            begin
+            // not identifier ...
+            List:=TCSSListElement(CreateElement(CSSListElementClass));
+            List.AddChild(El);
+            El:=nil;
+            List.AddChild(ParseIdentifier);
+            El:=List;
+            List:=nil;
+            end
+          else
+            begin
+            DoWarnExpectedButGot('identifier');
+            exit;
+            end;
+          end
+        else if CurrentToken=ctkCOLON then
+          begin
+          // (mediaproperty: value)
+          Bin:=TCSSBinaryElement(CreateElement(CSSBinaryElementClass));
+          Bin.Operation:=boColon;
+          Bin.Left:=El;
+          El:=nil;
+          GetNextToken;
+          Bin.Right:=ParseComponentValue;
+          if Bin.Right=nil then
+            exit;
+          El:=Bin;
+          Bin:=nil;
+          end;
         end;
+      ctkSTRING:
+        El:=ParseString;
+      ctkINTEGER:
+        El:=ParseInteger;
+      ctkFLOAT:
+        El:=ParseFloat;
+      ctkLPARENTHESIS:
+        El:=ParseMediaBracket();
+      else
+        DoWarnExpectedButGot('identifier');
+        exit;
       end;
-    ctkSTRING:
-      El:=ParseString;
-    ctkINTEGER:
-      El:=ParseInteger;
-    ctkFLOAT:
-      El:=ParseFloat;
-    else
-      Consume(ctkIDENTIFIER);
-    end;
+      if El=nil then exit;
+
+      aToken:=CurrentToken;
+      if AndOrList<>nil then
+        begin
+        AndOrList.AddChild(El);
+        El:=nil;
+        if aToken=ctkIDENTIFIER then
+          begin
+          if (CurrentTokenString='and') then
+            begin
+            if not IsAnd then
+              begin
+              // mixing "and" and "or" is not allowed
+              DoWarnExpectedButGot('or');
+              exit;
+              end;
+            end
+          else if (CurrentTokenString='or') then
+            begin
+            if IsAnd then
+              begin
+              // mixing "and" and "or" is not allowed
+              DoWarnExpectedButGot('or');
+              exit;
+              end;
+            end
+          else
+            begin
+            if TopLvl then
+              DoWarnExpectedButGot('{')
+            else
+              DoWarnExpectedButGot(')');
+            exit;
+            end;
+          AndOrList.AddChild(ParseIdentifier);
+          end
+        else if aToken in Term then
+          begin
+          Result:=AndOrList;
+          AndOrList:=nil;
+          exit;
+          end
+        else
+          begin
+          if TopLvl then
+            DoWarnExpectedButGot('{')
+          else
+            DoWarnExpectedButGot(')');
+          exit;
+          end;
+        end
+      else if aToken=ctkIDENTIFIER then
+        begin
+        if (CurrentTokenString='and') then
+          begin
+          // "and" list
+          IsAnd:=true;
+          AndOrList:=TCSSListElement(CreateElement(CSSListElementClass));
+          AndOrList.AddChild(El);
+          El:=nil;
+          end
+        else if (CurrentTokenString='or') then
+          begin
+          // "or" list
+          IsAnd:=false;
+          AndOrList:=TCSSListElement(CreateElement(CSSListElementClass));
+          AndOrList.AddChild(El);
+          El:=nil;
+          end
+        else
+          break;
+        AndOrList.AddChild(ParseIdentifier);
+        end
+      else
+        break;
+    until false;
 
     // read binaryoperator operand til bracket close
     repeat
       aToken:=CurrentToken;
-      {$IFDEF VerboseCSSResolver}
+      {$IFDEF VerboseCSSParser}
       writeln('TCSSParser.ParseMediaCondition NEXT ',CurrentToken);
       {$ENDIF}
-      case aToken of
-      ctkRPARENTHESIS:
+      if aToken in Term then
         begin
         Result:=El;
-        GetNextToken;
+        El:=nil;
         break;
         end;
+      case aToken of
       ctkEQUALS,
       ctkGE,ctkGT,ctkLE,ctkLT:
         begin
         Bin:=TCSSBinaryElement(CreateElement(CSSBinaryElementClass));
         Bin.Left:=El;
+        El:=nil;
         Bin.Operation:=TokenToBinaryOperation(aToken);
         GetNextToken;
         end;
       else
-        Consume(ctkRPARENTHESIS);
+        if TopLvl then
+          DoWarnExpectedButGot('{')
+        else
+          DoWarnExpectedButGot(')');
+        exit;
       end;
 
       case CurrentToken of
@@ -596,17 +1128,45 @@ begin
       ctkSTRING:
         Bin.Right:=ParseString;
       ctkINTEGER:
-        Bin.Right:=ParseInteger;
+        begin
+        Sub:=ParseInteger;
+        if (Sub<>nil) and (CurrentToken=ctkDIV) then
+          begin
+          if not ReadBinRightRatio(Bin,Sub) then exit;
+          Sub:=nil;
+          end
+        else
+          begin
+          Bin.Right:=Sub;
+          Sub:=nil;
+          end;
+        end;
       ctkFLOAT:
-        Bin.Right:=ParseFloat;
+        begin
+        Sub:=ParseFloat;
+        if (Sub<>nil) and (CurrentToken=ctkDIV) then
+          begin
+          if not ReadBinRightRatio(Bin,Sub) then exit;
+          Sub:=nil;
+          end
+        else
+          begin
+          Bin.Right:=Sub;
+          Sub:=nil;
+          end;
+        end;
       else
-        Consume(ctkIDENTIFIER);
+        DoWarnExpectedButGot('identifier');
+        exit;
       end;
+      if Bin.Right=nil then
+        exit;
       El:=Bin;
       Bin:=nil;
     until false;
 
   finally
+    AndOrList.Free;
     List.Free;
     Bin.Free;
     El.Free;
@@ -617,13 +1177,27 @@ begin
   {$ENDIF}
 end;
 
+function TCSSParser.ParseMediaBracket: TCSSElement;
+begin
+  Consume(ctkLPARENTHESIS);
+  Result:=ParseMediaCondition(false);
+  if CurrentToken=ctkRPARENTHESIS then
+    GetNextToken
+  else
+    begin
+    Result.Free;
+    Result:=nil;
+    DoWarnExpectedButGot(')');
+    end;
+end;
+
 function TCSSParser.ParseExpression: TCSSElement;
 
 Const
   RuleTokens =
        [ctkIDENTIFIER,ctkCLASSNAME,ctkHASH,ctkINTEGER,
         ctkPSEUDO,ctkPSEUDOFUNCTION,
-        ctkCOLON,ctkDOUBLECOLON,ctkSTAR,ctkTILDE,ctkLBRACKET];
+        ctkCOLON,ctkDOUBLECOLON,ctkSTAR,ctkTILDE,ctkLBRACKET,ctkDOT,ctkPERCENTAGE];
 
 begin
   if CurrentToken in RuleTokens then
@@ -633,14 +1207,22 @@ begin
     '@media': Result:=ParseAtMediaRule;
     '@font-face',
     '@page': Result:=ParseAtSimpleRule;
+    // a top level @starting-style contains only rules, no declarations
+    '@starting-style': Result:=ParseAtSimpleRule(true);
     else
-      Result:=ParseAtUnknownRule;
+      if IsAtKeyframesKeyword(CurrentTokenString) then
+        // @keyframes and its vendor prefixed forms
+        Result:=ParseAtKeyframesRule
+      else
+        // e.g. @supports: only rules are allowed in the block of a top level at-rule
+        Result:=ParseAtUnknownRule(true);
     end
   else
     Result:=ParseComponentValueList;
 end;
 
-function TCSSParser.ParseRuleList(aStopOn : TCSStoken = ctkEOF): TCSSElement;
+function TCSSParser.ParseRuleList(aStopOn : TCSStoken = ctkEOF;
+  aSkipDeclarations : Boolean = False): TCSSElement;
 
 Var
   aList : TCSSCompoundElement;
@@ -652,10 +1234,16 @@ begin
   Try
     While not (CurrentToken in Terms) do
       begin
-      aEl:=ParseExpression;
-      aList.AddChild(aEl);
+      if aSkipDeclarations and CurrentStartsDeclaration then
+        // a declaration directly in this at-rule block: only rules allowed
+        SkipInvalidDeclaration
+      else
+        begin
+        aEl:=ParseExpression;
+        aList.AddChild(aEl);
+        end;
       if CurrentToken=ctkSEMICOLON then
-        Consume(ctkSEMICOLON);
+        GetNextToken;
       end;
     Result:=aList;
     aList:=nil;
@@ -666,6 +1254,7 @@ end;
 
 function TCSSParser.Parse: TCSSElement;
 begin
+  FPrevious:=ctkUNKNOWN;
   GetNextToken;
   if CurrentToken=ctkLBRACE then
     Result:=ParseRule
@@ -677,6 +1266,7 @@ function TCSSParser.ParseInline: TCSSElement;
 var
   aRule: TCSSRuleElement;
 begin
+  FPrevious:=ctkUNKNOWN;
   GetNextToken;
   aRule:=TCSSRuleElement(CreateElement(CSSRuleElementClass));
   try
@@ -695,6 +1285,11 @@ begin
     begin
     FCurrent:=FPeekToken;
     FCurrentTokenString:=FPeekTokenString;
+    FCurrentTokenRow:=FPeekTokenRow;
+    FCurrentTokenCol:=FPeekTokenCol;
+    FCurrentTokenPos:=FPeekTokenPos;
+    FCurrentTokenEndRow:=FPeekTokenEndRow;
+    FCurrentTokenEndCol:=FPeekTokenEndCol;
     FPeekToken:=ctkUNKNOWN;
     FPeekTokenString:='';
     end
@@ -702,6 +1297,19 @@ begin
     begin
     FCurrent:=FScanner.FetchToken;
     FCurrentTokenString:=FScanner.CurTokenString;
+    FCurrentTokenRow:=FScanner.CurTokenRow;
+    FCurrentTokenCol:=FScanner.CurTokenColumn;
+    FCurrentTokenPos:=FScanner.CurTokenPos;
+    FCurrentTokenEndRow:=FScanner.CurRow;
+    FCurrentTokenEndCol:=FScanner.CurColumn;
+    end;
+  if not (FCurrent in [ctkWhitespace,ctkComment]) then
+    begin
+    // remember the end of the significant token before this one
+    FPrevSigTokenEndRow:=FCurSigTokenEndRow;
+    FPrevSigTokenEndCol:=FCurSigTokenEndCol;
+    FCurSigTokenEndRow:=FCurrentTokenEndRow;
+    FCurSigTokenEndCol:=FCurrentTokenEndCol;
     end;
   Result:=FCurrent;
   {$ifdef VerboseCSSParser}
@@ -719,39 +1327,114 @@ begin
     begin
     FPeekToken:=FScanner.FetchToken;
     FPeekTokenString:=FScanner.CurTokenString;
+    FPeekTokenRow:=FScanner.CurTokenRow;
+    FPeekTokenCol:=FScanner.CurTokenColumn;
+    FPeekTokenPos:=FScanner.CurTokenPos;
+    FPeekTokenEndRow:=FScanner.CurRow;
+    FPeekTokenEndCol:=FScanner.CurColumn;
     end;
   {$ifdef VerboseCSSParser}Writeln('PeekNextToken : ',GetEnumName(TypeInfo(TCSSToken),Ord(FPeekToken)), ' As TCSSString: ',FPeekTokenString);{$endif VerboseCSSParser}
   Result:=FPeekToken;
 end;
 
-function TCSSParser.ParseUnit : TCSSUnits;
+function TCSSParser.SaveState: TCSSParserState;
+begin
+  Result.ScannerState:=FScanner.SaveState;
+  Result.Previous:=FPrevious;
+  Result.Current:=FCurrent;
+  Result.CurrentTokenString:=FCurrentTokenString;
+  Result.PeekToken:=FPeekToken;
+  Result.PeekTokenString:=FPeekTokenString;
+  Result.CurrentTokenRow:=FCurrentTokenRow;
+  Result.CurrentTokenCol:=FCurrentTokenCol;
+  Result.CurrentTokenPos:=FCurrentTokenPos;
+  Result.PeekTokenRow:=FPeekTokenRow;
+  Result.PeekTokenCol:=FPeekTokenCol;
+  Result.PeekTokenPos:=FPeekTokenPos;
+  Result.CurrentTokenEndRow:=FCurrentTokenEndRow;
+  Result.CurrentTokenEndCol:=FCurrentTokenEndCol;
+  Result.PeekTokenEndRow:=FPeekTokenEndRow;
+  Result.PeekTokenEndCol:=FPeekTokenEndCol;
+  Result.CurSigTokenEndRow:=FCurSigTokenEndRow;
+  Result.CurSigTokenEndCol:=FCurSigTokenEndCol;
+  Result.PrevSigTokenEndRow:=FPrevSigTokenEndRow;
+  Result.PrevSigTokenEndCol:=FPrevSigTokenEndCol;
+end;
 
+procedure TCSSParser.RestoreState(const aState: TCSSParserState);
+begin
+  FScanner.RestoreState(aState.ScannerState);
+  FPrevious:=aState.Previous;
+  FCurrent:=aState.Current;
+  FCurrentTokenString:=aState.CurrentTokenString;
+  FPeekToken:=aState.PeekToken;
+  FPeekTokenString:=aState.PeekTokenString;
+  FCurrentTokenRow:=aState.CurrentTokenRow;
+  FCurrentTokenCol:=aState.CurrentTokenCol;
+  FCurrentTokenPos:=aState.CurrentTokenPos;
+  FPeekTokenRow:=aState.PeekTokenRow;
+  FPeekTokenCol:=aState.PeekTokenCol;
+  FPeekTokenPos:=aState.PeekTokenPos;
+  FCurrentTokenEndRow:=aState.CurrentTokenEndRow;
+  FCurrentTokenEndCol:=aState.CurrentTokenEndCol;
+  FPeekTokenEndRow:=aState.PeekTokenEndRow;
+  FPeekTokenEndCol:=aState.PeekTokenEndCol;
+  FCurSigTokenEndRow:=aState.CurSigTokenEndRow;
+  FCurSigTokenEndCol:=aState.CurSigTokenEndCol;
+  FPrevSigTokenEndRow:=aState.PrevSigTokenEndRow;
+  FPrevSigTokenEndCol:=aState.PrevSigTokenEndCol;
+end;
+
+procedure TCSSParser.DropState;
+begin
+  FScanner.DropState;
+end;
+
+function TCSSParser.ParseUnit : TCSSUnit;
+
+var
+  aName: TCSSString;
+  U: TCSSUnit;
 begin
   Result:=cuNone;
-  if (CurrentToken in [ctkIDENTIFIER,ctkPERCENTAGE]) then
+  case CurrentToken of
+  ctkPERCENTAGE:
     begin
-    Case currentTokenString of
-    '%'   : Result:=cuPERCENT;
-    'px'  : Result:=cuPX;
-    'rem' : Result:=cuREM;
-    'em'  : Result:=cuEM;
-    'fr'  : Result:=cuFR;
-    'vw'  : Result:=cuVW;
-    'vh'  : Result:=cuVH;
-    'pt'  : Result:=cuPT;
-    'deg' : Result:=cuDEG;
-    else
-      // Ignore. For instance margin: 0 auto
+    Result:=cuPercent;
+    GetNextToken;
     end;
-    if Result<>cuNone then
-      Consume(CurrentToken);
+  ctkIDENTIFIER:
+    begin
+    // match the whole unit name, not just a prefix, otherwise a short name eats
+    // every longer identifier starting with it, e.g. 'in' would match 'index'
+    aName:=CurrentTokenString;
+    for U:=Succ(cuNone) to High(TCSSUnit) do
+      if CSSUnitNames[U]=aName then
+        begin
+        Result:=U;
+        GetNextToken;
+        break;
+        end;
     end;
+  ctkWHITESPACE:
+    GetNextToken;
+  end;
 end;
 
 function TCSSParser.CreateElement(aClass : TCSSElementClass): TCSSElement;
 
 begin
-  Result:=aClass.Create(CurrentSource,CurrentLine,CurrentPos);
+  // Use the start of the current token, so the element position points at the
+  // first character of the token (e.g. the start of a declaration's attribute name).
+  if Assigned(FScanner) then
+    begin
+    // Note: FScanner knows only the last fetched token, which is the peeked one
+    // while a peek is pending, so use the position remembered by GetNextToken.
+    Result:=aClass.Create(CurrentSource,FCurrentTokenRow,FCurrentTokenCol);
+    Result.SourcePos:=FCurrentTokenPos;
+    end
+  else
+    Result:=aClass.Create(CurrentSource,CurrentLine,CurrentPos);
 end;
 
 function TCSSParser.ParseIdentifier: TCSSIdentifierElement;
@@ -795,20 +1478,31 @@ end;
 function TCSSParser.ParseInteger: TCSSElement;
 
 Var
-  aValue : Integer;
+  aCode, aValue : Integer;
   aInt : TCSSIntegerElement;
+  OldReturnWhiteSpace: Boolean;
 
 begin
-  aValue:=StrToInt(CurrentTokenString);
+  Val(CurrentTokenString,aValue,aCode);
+  if aCode<>0 then
+    begin
+    DoWarn(SErrInvalidFloat,[CurrentTokenString]);
+    GetNextToken;
+    exit(nil);
+    end;
   aInt:=TCSSIntegerElement(CreateElement(CSSIntegerElementClass));
+  OldReturnWhiteSpace:=Scanner.ReturnWhiteSpace;
   try
     aInt.Value:=aValue;
+    Scanner.ReturnWhiteSpace:=true;
     Consume(ctkINTEGER);
     aInt.Units:=ParseUnit;
     Result:=aInt;
     aInt:=nil;
   finally
     aInt.Free;
+    Scanner.ReturnWhiteSpace:=OldReturnWhiteSpace;
+    SkipWhiteSpace;
   end;
 end;
 
@@ -817,19 +1511,29 @@ Var
   aCode : Integer;
   aValue : Double;
   aFloat : TCSSFloatElement;
+  OldReturnWhiteSpace: Boolean;
 
 begin
   Val(CurrentTokenString,aValue,aCode);
   if aCode<>0 then
-    DoError(SErrInvalidFloat,[CurrentTokenString]);
+    begin
+    DoWarn(SErrInvalidFloat,[CurrentTokenString]);
+    GetNextToken;
+    exit(nil);
+    end;
   aFloat:=TCSSFloatElement(CreateElement(CSSFloatElementClass));
+  OldReturnWhiteSpace:=Scanner.ReturnWhiteSpace;
   try
-    Consume(ctkFloat);
     aFloat.Value:=aValue;
+    Scanner.ReturnWhiteSpace:=true;
+    Consume(ctkFloat);
     aFloat.Units:=ParseUnit;
+    if CurrentToken=ctkWHITESPACE then
+      GetNextToken;
     Result:=aFloat;
     aFloat:=nil;
   finally
+    Scanner.ReturnWhiteSpace:=OldReturnWhiteSpace;
     aFloat.Free;
   end;
 end;
@@ -838,16 +1542,35 @@ end;
 function TCSSParser.ParseParenthesis: TCSSElement;
 
 var
+  aParen : TCSSParenthesisElement;
   aList: TCSSElement;
 begin
-  Consume(ctkLPARENTHESIS);
-  aList:=ParseComponentValueList;
+  // Create the parenthesis node while the '(' is current, so it points at the opening bracket.
+  aParen:=TCSSParenthesisElement(CreateElement(CSSParenthesisElementClass));
   try
-    Consume(ctkRPARENTHESIS);
-    Result:=aList;
-    aList:=nil;
+    Consume(ctkLPARENTHESIS);
+    if CurrentToken in [ctkEOF, ctkSEMICOLON, ctkRBRACE] then
+      begin
+      FInvalidDeclarationValue:=True;
+      DoWarn(SErrUnexpectedEndOfFile,['(']);
+      Result:=aParen;
+      aParen:=nil;
+      exit;
+      end;
+    aList:=ParseComponentValueList;
+    if CurrentToken<>ctkRPARENTHESIS then
+      begin
+      FInvalidDeclarationValue:=True;
+      DoWarn(SErrUnexpectedEndOfFile,['(']);
+      end
+    else
+      GetNextToken;
+    if Assigned(aList) then
+      aParen.AddChild(aList);
+    Result:=aParen;
+    aParen:=nil;
   finally
-    aList.Free;
+    aParen.Free;
   end;
 end;
 
@@ -860,12 +1583,9 @@ begin
   aURL:=TCSSURLElement(CreateElement(CSSURLElementClass));
   try
     aURL.Value:=CurrentTokenString;
-    if CurrentToken=ctkURL then
-      Consume(ctkURL)
-    else
-      Consume(ctkBADURL);
-     Result:=aURL;
-     aURL:=nil;
+    Consume(ctkURL);
+    Result:=aURL;
+    aURL:=nil;
   finally
     aURL.Free;
   end;
@@ -877,7 +1597,7 @@ begin
   GetNextToken;
 end;
 
-function TCSSParser.ParsePseudo: TCSSElement;
+function TCSSParser.ParsePseudoClass: TCSSElement;
 
 Var
   aPseudo : TCSSPseudoClassElement;
@@ -896,54 +1616,204 @@ begin
   end;
 end;
 
-function TCSSParser.ParseRuleBody(aRule: TCSSRuleElement; aIsAt: Boolean = false): integer;
+function TCSSParser.ParsePseudoElement: TCSSElement;
+begin
+  if CurrentToken<>ctkDOUBLECOLON then
+    raise ECSSParser.Create('20250224201230');
+  GetNextToken;
+  case CurrentToken of
+  ctkIDENTIFIER: Result:=ParseIdentifier;
+  ctkFUNCTION: Result:=ParseCall('',false);
+  else
+    DoWarnExpectedButGot('pseudo element name');
+    Result:=nil;
+  end;
+end;
+
+function TCSSParser.LookAheadIsNestedRule: Boolean;
+// The current token starts a statement of a rule body, which can be a
+// declaration "color:red;" or a nested rule "div:hover{}".
+// Scan forward until { or ; and rewind:
+// Note: the scanned tokens cannot be buffered and reused, because the scanner
+// options change how the source is tokenized. For example ParseDeclaration sets
+// DisablePseudo, so that 'width:10px' gives a ctkCOLON instead of a ctkPSEUDO.
+// That is why everything is scanned again after RestoreState.
+var
+  State: TCSSParserState;
+  Depth: Integer;
+  aToken: TCSSToken;
+  First: Boolean;
+begin
+  Result:=false;
+  if FPeekToken=ctkUNKNOWN then
+    // Most statements end on the line they start, so try the cheap way first:
+    // read the rest of the current line, without fetching tokens and without
+    // having to rewind.
+    case FScanner.SearchStatementEndInCurLine of
+    cseLBrace: exit(true);
+    cseEnd: exit(false);
+    end;
+
+  State:=SaveState;
+  try
+    Depth:=0;
+    First:=true;
+    repeat
+      aToken:=GetNextToken;
+      if First then
+        begin
+        First:=false;
+        if aToken=ctkCOLON then
+          // e.g. 'color: red'. Note: 'div:hover' gives a single ctkPSEUDO token,
+          // because the scanner option DisablePseudo is not set here.
+          break;
+        end;
+      case aToken of
+      ctkEOF:
+        break;
+      ctkLPARENTHESIS,ctkLBRACKET,
+      ctkFUNCTION,ctkPSEUDOFUNCTION: // these tokens contain the opening '('
+        Inc(Depth);
+      ctkRPARENTHESIS,ctkRBRACKET:
+        begin
+        if Depth=0 then break;
+        Dec(Depth);
+        end;
+      ctkLBRACE:
+        begin
+        Result:=Depth=0;
+        break;
+        end;
+      ctkSEMICOLON,ctkRBRACE:
+        if Depth=0 then break;
+      end;
+    until false;
+  finally
+    RestoreState(State);
+  end;
+end;
+
+function TCSSParser.CurrentStartsNestedRule: Boolean;
+
+Const
+  NestedRuleTokens: TCSSTokens = [ctkAND, ctkCLASSNAME, ctkHASH, ctkPSEUDO,
+                                  ctkPSEUDOFUNCTION, ctkLBRACKET, ctkDOUBLECOLON,
+                                  ctkPLUS, ctkGT, ctkTILDE];
+  // These start a type or universal selector, but a declaration as well.
+  AmbiguousTokens: TCSSTokens = [ctkIDENTIFIER, ctkSTAR];
+
+begin
+  if CurrentToken in NestedRuleTokens then
+    exit(true);
+  if not (CurrentToken in AmbiguousTokens) then
+    exit(false);
+  if (CurrentToken=ctkIDENTIFIER) and (Copy(CurrentTokenString,1,2)='--') then
+    exit(false); // a custom property, its value may contain a block
+  Result:=LookAheadIsNestedRule;
+end;
+
+function TCSSParser.CurrentStartsDeclaration: Boolean;
+// Whether the current token starts a declaration instead of a rule.
+// Only an identifier can start a declaration, e.g. 'color:red' or '--foo:red'.
+begin
+  Result:=(CurrentToken=ctkIDENTIFIER) and not CurrentStartsNestedRule;
+end;
+
+procedure TCSSParser.SkipInvalidDeclaration(aIsAt: Boolean);
+// Skip a declaration in a block where only rules are allowed, e.g. the body of
+// a top level @media, @supports or @starting-style.
+var
+  aDecl : TCSSElement;
+begin
+  DoWarnExpectedButGot('selector');
+  aDecl:=ParseDeclaration(aIsAt);
+  if aDecl=nil then
+    // skip invalid
+    while not (CurrentToken in [ctkEOF,ctkSEMICOLON,ctkRBRACE]) do
+      GetNextToken
+  else
+    aDecl.Free;
+end;
+
+function TCSSParser.ParseRuleBody(aRule: TCSSRuleElement; aIsAt: Boolean = false;
+  aSkipDeclarations: Boolean = false): integer;
 
 Var
   aDecl : TCSSElement;
+  aNestedRule: TCSSRuleElement;
 
 begin
   aDecl:=nil;
-  if not (CurrentToken in [ctkRBRACE,ctkSEMICOLON]) then
-    begin
-    aDecl:=ParseDeclaration(aIsAt);
-    aRule.AddChild(aDecl);
-    end;
   While Not (CurrentToken in [ctkEOF,ctkRBRACE]) do
     begin
-    While CurrentToken=ctkSEMICOLON do
-      Consume(ctkSEMICOLON);
-    if Not (CurrentToken in [ctkEOF,ctkRBRACE]) then
+    While CurrentToken in [ctkSEMICOLON,ctkUNKNOWN] do
+      GetNextToken;
+    if (CurrentToken in [ctkEOF,ctkRBRACE]) then
+      break;
+    if CurrentToken=ctkATKEYWORD then
       begin
-      if CurrentToken=ctkATKEYWORD then
-        aDecl:=ParseAtUnknownRule
+      // an at-rule nested in a style rule, e.g. @supports or @starting-style,
+      // can contain declarations as well as nested rules
+      aNestedRule:=ParseAtNestedRule;
+      if aNestedRule<>nil then
+        aRule.AddNestedRule(aNestedRule);
+      end
+    else if CurrentStartsNestedRule then
+      begin
+      aNestedRule:=ParseRule;
+      if aNestedRule<>nil then
+        aRule.AddNestedRule(aNestedRule);
+      end
+    else if aSkipDeclarations then
+      // e.g. a declaration directly in a top level @starting-style: only rules allowed
+      SkipInvalidDeclaration(aIsAt)
+    else
+      begin
+      aDecl:=ParseDeclaration(aIsAt);
+      if aDecl=nil then
+        begin
+        // skip invalid
+        while not (CurrentToken in [ctkEOF,ctkSEMICOLON,ctkRBRACE]) do
+          GetNextToken;
+        end
+      else if aRule.NestedRuleCount=0 then
+        aRule.AddChild(aDecl)
       else
-        aDecl:=ParseDeclaration(aIsAt);
-      aRule.AddChild(aDecl);
+        begin
+        // declarations behind nested rules are added to a special nested rule
+        aNestedRule:=aRule.NestedRules[aRule.NestedRuleCount-1];
+        if (aNestedRule.SelectorCount>0) or (aNestedRule is TCSSAtRuleElement) then
+          begin
+          // add special nested rule
+          aNestedRule:=TCSSRuleElement(CreateElement(CSSRuleElementClass));
+          aRule.AddNestedRule(aNestedRule);
+          end;
+        aNestedRule.AddChild(aDecl);
+        end;
       end;
     end;
   Result:=aRule.ChildCount;
 end;
 
-function TCSSParser.ParseRule: TCSSElement;
+function TCSSParser.ParseRule: TCSSRuleElement;
 
 Var
   aRule : TCSSRuleElement;
   aSel : TCSSElement;
   Term : TCSSTokens;
-  aLast : TCSSToken;
-  aList: TCSSListElement;
 {$IFDEF VerboseCSSParser}
   aAt : TCSSString;
 {$ENDIF}
 
 begin
+  Result:=nil;
   Inc(FRuleLevel);
 {$IFDEF VerboseCSSParser}
   aAt:=Format(' Level %d at (%d:%d)',[FRuleLevel,CurrentLine,CurrentPos]);
   Writeln('Parse rule.: ',aAt);
 {$ENDIF}
   case CurrentToken of
-  ctkEOF: exit(nil);
+  ctkEOF: exit;
   ctkSEMICOLON:
     begin
     Result:=TCSSRuleElement(CreateElement(CSSRuleElementClass));
@@ -953,29 +1823,25 @@ begin
 
   Term:=[ctkLBRACE,ctkEOF,ctkSEMICOLON];
   aRule:=TCSSRuleElement(CreateElement(CSSRuleElementClass));
-  aList:=nil;
   try
-    aList:=TCSSListElement(CreateElement(CSSListElementClass));
     While Not (CurrentToken in Term) do
       begin
       aSel:=ParseSelector;
+      if aSel=nil then
+        begin
+        SkipRule;
+        exit;
+        end;
       aRule.AddSelector(aSel);
       if CurrentToken=ctkCOMMA then
-        begin
-        Consume(ctkCOMMA);
-        aRule.AddSelector(GetAppendElement(aList));
-        aList:=TCSSListElement(CreateElement(CSSListElementClass));
-        end;
+        GetNextToken;
       end;
     // Note: no selectors is allowed
-    aRule.AddSelector(GetAppendElement(aList));
-    aList:=nil;
-    aLast:=CurrentToken;
-    if (aLast<>ctkSEMICOLON) then
+    if (CurrentToken=ctkLBRACE) then
       begin
-      Consume(ctkLBrace);
+      GetNextToken;
       ParseRuleBody(aRule);
-      Consume(ctkRBRACE);
+      ConsumeRBrace;
       end;
     Result:=aRule;
     aRule:=nil;
@@ -985,7 +1851,6 @@ begin
     Dec(FRuleLevel);
   finally
     aRule.Free;
-    aList.Free;
   end;
 end;
 
@@ -994,22 +1859,31 @@ function TCSSParser.ParseUnary: TCSSElement;
 var
   Un : TCSSUnaryElement;
   Op : TCSSUnaryOperation;
+  El: TCSSElement;
+  aRow, aCol, aPos : Integer;
+  aFileName : TCSSString;
 
 begin
   Result:=nil;
   if not (CurrentToken in [ctkDOUBLECOLON, ctkMinus, ctkPlus, ctkDiv, ctkGT, ctkTILDE]) then
     Raise ECSSParser.CreateFmt(SUnaryInvalidToken,[CurrentTokenString]);
+  op:=TokenToUnaryOperation(CurrentToken);
+  // Remember the operator location, so the element position points at the start of the unary value.
+  aRow:=FScanner.CurTokenRow;
+  aCol:=FScanner.CurTokenColumn;
+  aPos:=FScanner.CurTokenPos;
+  aFileName:=CurrentSource;
+  GetNextToken;
+  if CurrentToken=ctkWHITESPACE then
+    Raise ECSSParser.CreateFmt(SUnaryInvalidToken,['white space']);
+  El:=ParseComponentValue;
+
   Un:=TCSSUnaryElement(CreateElement(CSSUnaryElementClass));
-  try
-    op:=TokenToUnaryOperation(CurrentToken);
-    Un.Operation:=op;
-    Consume(CurrentToken);
-    Un.Right:=ParseComponentValue;
-    Result:=Un;
-    Un:=nil;
-  finally
-    Un.Free;
-  end;
+  Un.SetLocation(aRow,aCol,aFileName);
+  Un.SourcePos:=aPos;
+  Un.Operation:=op;
+  Un.Right:=El;
+  Result:=Un;
 end;
 
 function TCSSParser.ParseComponentValueList(AllowRules : Boolean = True): TCSSElement;
@@ -1029,10 +1903,10 @@ Const
       Bin.Left:=ALeft;
       aLeft:=Nil;
       Bin.Operation:=TokenToBinaryOperation(CurrentToken);
-      Consume(CurrentToken);
+      GetNextToken;
       Bin.Right:=ParseComponentValue;
       if Bin.Right=nil then
-        DoError(SErrUnexpectedToken ,[
+        DoWarn(SErrUnexpectedToken ,[
                GetEnumName(TypeInfo(TCSSToken),Ord(CurrentToken)),
                CurrentTokenString,
                'value'
@@ -1062,11 +1936,17 @@ begin
     else
       aFactor:=ParseComponentValue;
     if aFactor=nil then
-      DoError(SErrUnexpectedToken ,[
+      begin
+      DoWarn(SErrUnexpectedToken ,[
              GetEnumName(TypeInfo(TCSSToken),Ord(CurrentToken)),
              CurrentTokenString,
              'value'
              ]);
+      GetNextToken;
+      Result:=GetAppendElement(List);
+      List:=nil;
+      exit;
+      end;
     While Assigned(aFactor) do
       begin
       While CurrentToken in TermSeps do
@@ -1097,50 +1977,98 @@ var
 
 begin
   aToken:=CurrentToken;
+  if aToken=ctkUNKNOWN then
+    begin
+    DoWarn('invalid');
+    repeat
+      GetNextToken;
+    until CurrentToken<>ctkUNKNOWN;
+    aToken:=CurrentToken;
+    end;
   Case aToken of
+    ctkEOF: exit(nil);
     ctkLPARENTHESIS: Result:=ParseParenthesis;
     ctkURL: Result:=ParseURL;
-    ctkPSEUDO: Result:=ParsePseudo;
+    ctkPSEUDO: Result:=ParsePseudoClass;
     ctkLBRACE: Result:=ParseRule;
-    ctkLBRACKET: Result:=ParseArray(Nil);
+    ctkLBRACKET: Result:=ParseArray(Nil,false);
     ctkMinus,
     ctkPlus,
     ctkDiv,
     ctkGT,
     ctkTilde: Result:=ParseUnary;
     ctkUnicodeRange: Result:=ParseUnicodeRange;
-    ctkSTRING,
-    ctkHASH : Result:=ParseString;
+    ctkSTRING: Result:=ParseString;
+    ctkHASH: Result:=ParseHashValue;
     ctkINTEGER: Result:=ParseInteger;
     ctkFloat : Result:=ParseFloat;
     ctkPSEUDOFUNCTION,
-    ctkFUNCTION : Result:=ParseCall('');
+    ctkFUNCTION : Result:=ParseCall('',false);
     ctkSTAR: Result:=ParseInvalidToken;
-    ctkIDENTIFIER: Result:=ParseIdentifier;
+    ctkIDENTIFIER,ctkPERCENTAGE: Result:=ParseIdentifier;
     ctkCLASSNAME : Result:=ParseClassName;
   else
     Result:=nil;
-//    Consume(aToken);// continue
   end;
-  if aToken in FinalTokens then
+  if (aToken in FinalTokens) or (PreviousToken=ctkWHITESPACE) then
     exit;
   if (CurrentToken=ctkLBRACKET) then
-    Result:=ParseArray(Result);
+    Result:=ParseArray(Result,false);
 end;
 
 function TCSSParser.ParseSelector: TCSSElement;
 
+  function ParseBinaryPseudoElement(var El: TCSSElement): boolean;
+  var
+    Bin: TCSSBinaryElement;
+  begin
+    Bin:=TCSSBinaryElement(CreateElement(CSSBinaryElementClass));
+    Bin.Left:=El;
+    El:=Bin;
+    Bin.Operation:=boDoubleColon;
+    Bin.Right:=ParsePseudoElement;
+    Result:=Bin.Right<>nil;
+  end;
+
+  function ParseUnaryPseudoElement: TCSSElement;
+  var
+    Un: TCSSUnaryElement;
+  begin
+    Un:=TCSSUnaryElement(CreateElement(CSSUnaryElementClass));
+    Result:=Un;
+    Un.Operation:=uoDoubleColon;
+    Un.Right:=ParsePseudoElement;
+  end;
+
   function ParseSub: TCSSElement;
+  var
+    Un: TCSSUnaryElement;
+    Sub: TCSSElement;
+    aOperation: TCSSUnaryOperation;
   begin
     Result:=nil;
     Case CurrentToken of
+      ctkAND, // the & of a nested rule
       ctkSTAR,
       ctkIDENTIFIER : Result:=ParseIdentifier;
       ctkHASH : Result:=ParseHashIdentifier;
       ctkCLASSNAME : Result:=ParseClassName;
       ctkLBRACKET: Result:=ParseAttributeSelector;
-      ctkPSEUDO: Result:=ParsePseudo;
-      ctkPSEUDOFUNCTION: Result:=ParseCall('');
+      ctkPSEUDO: Result:=ParsePseudoClass;
+      ctkPSEUDOFUNCTION: Result:=ParseCall('',true);
+      ctkDOUBLECOLON: Result:=ParseUnaryPseudoElement;
+      ctkPLUS, ctkGT, ctkTILDE:
+        begin
+        aOperation:=TokenToUnaryOperation(CurrentToken);
+        GetNextToken;
+        SkipWhiteSpace;
+        Sub:=ParseSub();
+        if Sub=nil then exit;
+        Un:=TCSSUnaryElement(CreateElement(CSSUnaryElementClass));
+        Un.Operation:=aOperation;
+        Un.Right:=Sub;
+        Result:=Un;
+        end;
     else
       DoWarn(SErrUnexpectedToken ,[
                GetEnumName(TypeInfo(TCSSToken),Ord(CurrentToken)),
@@ -1158,7 +2086,7 @@ function TCSSParser.ParseSelector: TCSSElement;
 var
   ok, OldReturnWhiteSpace: Boolean;
   Bin: TCSSBinaryElement;
-  El: TCSSElement;
+  El, Sub: TCSSElement;
   List: TCSSListElement;
 begin
   Result:=nil;
@@ -1170,18 +2098,21 @@ begin
   ok:=false;
   //writeln('TCSSParser.ParseSelector START ',CurrentToken);
   OldReturnWhiteSpace:=Scanner.ReturnWhiteSpace;
-  Scanner.ReturnWhiteSpace:=true;
+  Scanner.ReturnWhiteSpace:=true; // needed for the descendant operator - a whitespace
   try
     repeat
-      {$IFDEF VerbosecSSParser}
+      {$IFDEF VerboseCSSParser}
       writeln('TCSSParser.ParseSelector LIST START ',CurrentToken,' ',CurrentTokenString);
       {$ENDIF}
       // read list
       List:=nil;
       El:=ParseSub;
-      {$IFDEF VerbosecSSParser}
+      {$IFDEF VerboseCSSParser}
       writeln('TCSSParser.ParseSelector LIST NEXT ',CurrentToken,' ',CurrentTokenString,' El=',GetCSSObj(El));
       {$ENDIF}
+      if El=nil then
+        exit;
+
       while CurrentToken in [ctkSTAR,ctkHASH,ctkIDENTIFIER,ctkCLASSNAME,ctkLBRACKET,ctkPSEUDO,ctkPSEUDOFUNCTION] do
         begin
         if List=nil then
@@ -1190,9 +2121,15 @@ begin
           List.AddChild(El);
           El:=List;
           end;
-        List.AddChild(ParseSub);
+        Sub:=ParseSub;
+        if Sub=nil then break;
+        List.AddChild(Sub);
         end;
       List:=nil;
+
+      // read postfix pseudo elements
+      while CurrentToken=ctkDOUBLECOLON do
+        if not ParseBinaryPseudoElement(El) then break;
 
       // use element
       if Bin<>nil then
@@ -1202,7 +2139,7 @@ begin
       El:=nil;
 
       SkipWhiteSpace;
-      {$IFDEF VerbosecSSParser}
+      {$IFDEF VerboseCSSParser}
       writeln('TCSSParser.ParseSelector LIST END ',CurrentToken,' ',CurrentTokenString);
       {$ENDIF}
 
@@ -1219,9 +2156,9 @@ begin
         GetNextToken;
         SkipWhiteSpace;
         end;
-      ctkSTAR,ctkHASH,ctkIDENTIFIER,ctkCLASSNAME,ctkLBRACKET,ctkPSEUDO,ctkPSEUDOFUNCTION:
+      ctkSTAR,ctkHASH,ctkIDENTIFIER,ctkCLASSNAME,ctkLBRACKET,ctkPSEUDO,ctkPSEUDOFUNCTION,ctkAND:
         begin
-        // decendant combinator
+        // descendant combinator
         Bin:=TCSSBinaryElement(CreateElement(CSSBinaryElementClass));
         Bin.Left:=Result;
         Result:=Bin;
@@ -1236,12 +2173,16 @@ begin
     Scanner.ReturnWhiteSpace:=OldReturnWhiteSpace;
     if not ok then
       begin
+      if Result=Bin then Bin:=nil;
+      if El=List then List:=nil;
+      if Result=El then El:=nil;
       Result.Free;
       El.Free;
       List.Free;
       Bin.Free;
       end;
   end;
+  SkipWhiteSpace;
 end;
 
 function TCSSParser.ParseAttributeSelector: TCSSElement;
@@ -1259,6 +2200,13 @@ begin
   try
     Consume(ctkLBRACKET);
     SkipWhiteSpace;
+    if CurrentToken<>ctkIDENTIFIER then
+      begin
+      DoWarnExpectedButGot('identifier');
+      Result:=aArray;
+      aArray:=nil;
+      exit;
+      end;
     aEl:=ParseWQName;
     SkipWhiteSpace;
     aToken:=CurrentToken;
@@ -1288,7 +2236,7 @@ begin
       ctkFLOAT:
         Bin.Right:=ParseFloat;
       else
-        DoError(SErrUnexpectedToken ,[
+        DoWarn(SErrUnexpectedToken ,[
                  GetEnumName(TypeInfo(TCSSToken),Ord(CurrentToken)),
                  CurrentTokenString,
                  'attribute value'
@@ -1306,7 +2254,10 @@ begin
       aArray.AddChild(ParseIdentifier);
       SkipWhiteSpace;
       end;
-    Consume(ctkRBRACKET);
+    if CurrentToken=ctkRBRACKET then
+      GetNextToken
+    else
+      DoWarnExpectedButGot(']');
 
     Result:=aArray;
     aArray:=nil;
@@ -1318,11 +2269,15 @@ end;
 function TCSSParser.ParseWQName: TCSSElement;
 begin
   if CurrentToken<>ctkIDENTIFIER then
-    DoError(SErrUnexpectedToken ,[
+    begin
+    DoWarn(SErrUnexpectedToken ,[
              GetEnumName(TypeInfo(TCSSToken),Ord(CurrentToken)),
              CurrentTokenString,
              'identifier'
              ]);
+    Result:=nil;
+    exit;
+    end;
   Result:=ParseIdentifier;
   // todo: parse optional ns-prefix
 end;
@@ -1332,14 +2287,16 @@ function TCSSParser.ParseDeclaration(aIsAt: Boolean = false): TCSSDeclarationEle
 Var
   aDecl : TCSSDeclarationElement;
   aKey,aValue : TCSSElement;
-  aPrevDisablePseudo : Boolean;
   aList : TCSSListElement;
+  OldOptions: TCSSScannerOptions;
 
 begin
   aList:=nil;
-  aDecl:= TCSSDeclarationElement(CreateElement(CSSDeclarationElementClass));
+  FInvalidDeclarationValue:=False;
+  OldOptions:=Scanner.Options;
+  aDecl:=TCSSDeclarationElement(CreateElement(CSSDeclarationElementClass));
   try
-    aPrevDisablePseudo:= Scanner.DisablePseudo;
+    // read attribute names
     Scanner.DisablePseudo:=True;
     aKey:=ParseComponentValue;
     aDecl.AddKey(aKey);
@@ -1348,33 +2305,40 @@ begin
       While (CurrentToken=ctkCOMMA) do
         begin
         while (CurrentToken=ctkCOMMA) do
-          Consume(ctkCOMMA);
+          GetNextToken;
         aKey:=ParseComponentValue;
         aDecl.AddKey(aKey);
         end;
       end;
     if Not aIsAt then
       begin
+      if CurrentToken<>ctkCOLON then
+        begin
+        DoWarnExpectedButGot(':');
+        Result:=nil;
+        exit;
+        end;
       aDecl.Colon:=True;
-      Consume(ctkCOLON);
+      GetNextToken;
       end
     else
       begin
       aDecl.Colon:=CurrentToken=ctkColon;
       if aDecl.Colon then
-        Consume(ctkColon)
+        GetNextToken
       end;
-    Scanner.DisablePseudo:=aPrevDisablePseudo;
     aValue:=ParseComponentValue;
     aList:=TCSSListElement(CreateElement(CSSListElementClass));
     aList.AddChild(aValue);
     if aDecl.Colon then
       begin
+      // read attribute value
+      // + and - must be enclosed in whitespace, +3 and -4 are values
       While not (CurrentToken in [ctkEOF,ctkSemicolon,ctkRBRACE,ctkImportant]) do
         begin
         While CurrentToken=ctkCOMMA do
           begin
-          Consume(ctkCOMMA);
+          GetNextToken;
           aDecl.AddChild(GetAppendElement(aList));
           aList:=TCSSListElement(CreateElement(CSSListElementClass));
           end;
@@ -1382,34 +2346,47 @@ begin
         if aValue=nil then break;
         aList.AddChild(aValue);
         end;
+      // Store the end of the value: the significant token before the current
+      // terminator (';', '}', EOF or !important), skipping trailing whitespace.
+      aDecl.EndRow:=FPrevSigTokenEndRow;
+      aDecl.EndCol:=FPrevSigTokenEndCol;
       if CurrentToken=ctkImportant then
         begin
-        Consume(ctkImportant);
+        GetNextToken;
         aDecl.IsImportant:=True;
         end;
+      end
+    else
+      begin
+      // Store the end of the value.
+      aDecl.EndRow:=FPrevSigTokenEndRow;
+      aDecl.EndCol:=FPrevSigTokenEndCol;
+      end;
+    if FInvalidDeclarationValue then
+      begin
+      Result:=nil;
+      exit;
       end;
     aDecl.AddChild(GetAppendElement(aList));
     aList:=nil;
     Result:=aDecl;
     aDecl:=nil;
   finally
-    Scanner.DisablePseudo:=False;
+    Scanner.Options:=OldOptions;
     aDecl.Free;
     aList.Free;
   end;
 end;
 
-function TCSSParser.ParseCall(aName : TCSSString): TCSSElement;
-
+function TCSSParser.ParseCall(aName: TCSSString; IsSelector: boolean
+  ): TCSSCallElement;
 var
   aCall : TCSSCallElement;
   l : Integer;
-  OldReturnWhiteSpace: Boolean;
   aValue: TCSSElement;
+  aList: TCSSListElement;
 begin
-  OldReturnWhiteSpace:=Scanner.ReturnWhiteSpace;
-  Scanner.ReturnWhiteSpace:=false;
-  aCall:=TCSSCallElement(CreateELement(CSSCallElementClass));
+  aCall:=TCSSCallElement(CreateElement(CSSCallElementClass));
   try
     if (aName='') then
       aName:=CurrentTokenString;
@@ -1417,9 +2394,10 @@ begin
     if (L>0) and (aName[L]='(') then
       aName:=Copy(aName,1,L-1);
     aCall.Name:=aName;
-    if CurrentToken=ctkPSEUDOFUNCTION then
+    if IsSelector and (CurrentToken=ctkPSEUDOFUNCTION) then
       begin
-      Consume(ctkPSEUDOFUNCTION);
+      GetNextToken;
+      SkipWhiteSpace;
       case aName of
       ':not',':is',':where':
         ParseSelectorCommaList(aCall);
@@ -1429,28 +2407,53 @@ begin
         ParseNthChildParams(aCall);
       end;
       end
-    else
+    else begin
       Consume(ctkFUNCTION);
+    end;
     // Call argument list can be empty: mask()
-    While not (CurrentToken in [ctkRPARENTHESIS,ctkEOF]) do
+    While not (CurrentToken in [ctkRPARENTHESIS,ctkEOF,ctkSEMICOLON,ctkRBRACE]) do
       begin
       aValue:=ParseComponentValue;
       if aValue=nil then
-      begin
+        begin
         aValue:=TCSSElement(CreateElement(TCSSElement));
         GetNextToken;
+        end;
+      if (CurrentToken in [ctkCOMMA,ctkRPARENTHESIS,ctkEOF,ctkSEMICOLON,ctkRBRACE]) then
+        begin
+        aCall.AddArg(aValue);
+        if CurrentToken=ctkCOMMA then
+          GetNextToken;
+        end
+      else
+        begin
+        // e.g. repeat(5, 1em 2em)  the "1em 2em" is one arg
+        aList:=TCSSListElement(CreateElement(CSSListElementClass));
+        aList.AddChild(aValue);
+        aCall.AddArg(aList);
+        repeat
+          aValue:=ParseComponentValue;
+          if aValue=nil then
+            begin
+            aValue:=TCSSElement(CreateElement(TCSSElement));
+            GetNextToken;
+            end;
+          aList.AddChild(aValue);
+        until CurrentToken in [ctkCOMMA,ctkRPARENTHESIS,ctkEOF,ctkSEMICOLON,ctkRBRACE];
+        if CurrentToken=ctkCOMMA then
+          GetNextToken;
+        end;
       end;
-      aCall.AddArg(aValue);
-      if (CurrentToken=ctkCOMMA) then
-        Consume(ctkCOMMA);
-      end;
-    if CurrentToken=ctkEOF then
-      DoError(SErrUnexpectedEndOfFile,[aName]);
-    Consume(ctkRPARENTHESIS);
+    if CurrentToken<>ctkRPARENTHESIS then
+      begin
+      FInvalidDeclarationValue:=True;
+      DoWarn(SErrUnexpectedEndOfFile,[aName]);
+      end
+    else
+      GetNextToken;
     Result:=aCall;
     aCall:=nil;
   finally
-    Scanner.ReturnWhiteSpace:=OldReturnWhiteSpace;
     aCall.Free;
   end;
 end;
@@ -1462,12 +2465,12 @@ begin
   while not (CurrentToken in [ctkEOF,ctkRBRACKET,ctkRBRACE,ctkRPARENTHESIS]) do
     begin
     El:=ParseSelector;
-    if EL=nil then exit;
+    if El=nil then exit;
     aCall.AddArg(El);
-    SkipWhiteSpace;
     if CurrentToken<>ctkCOMMA then
       exit;
     GetNextToken;
+    SkipWhiteSpace;
   end;
 end;
 
@@ -1541,17 +2544,16 @@ begin
   ctkINTEGER:
     begin
     aCall.AddArg(ParseInteger);
-    if (CurrentToken<>ctkIDENTIFIER) then
+    // optional 'n': with it An+B, without it a plain integer B (a=0), e.g. nth-child(2)
+    if (CurrentToken=ctkIDENTIFIER) then
       begin
-      DoWarnExpectedButGot('An+B');
-      exit;
+      if (lowercase(CurrentTokenString)<>'n') then
+        begin
+        DoWarnExpectedButGot('An+B');
+        exit;
+        end;
+      aCall.AddArg(ParseIdentifier);
       end;
-    if (lowercase(CurrentTokenString)<>'n') then
-      begin
-      DoWarnExpectedButGot('An+B');
-      exit;
-      end;
-    aCall.AddArg(ParseIdentifier);
     end;
   else
     DoWarnExpectedButGot('An+B');
@@ -1560,40 +2562,47 @@ begin
 
   if CurrentToken in [ctkMINUS,ctkPLUS] then
     aCall.AddArg(ParseUnary);
-  if CurrentToken=ctkINTEGER then
-    aCall.AddArg(ParseInteger);
   if (CurrentToken=ctkIDENTIFIER) and SameText(CurrentTokenString,'of') then
     begin
     aCall.AddArg(ParseIdentifier);
+    SkipWhiteSpace;
     aCall.AddArg(ParseSelector);
+    SkipWhiteSpace;
     end;
 end;
 
 function TCSSParser.ParseString: TCSSElement;
-
-Var
-  aValue : TCSSString;
-  aEl : TCSSElement;
-  aStr : TCSSStringElement;
-
+var
+  aStr: TCSSStringElement;
+  aValue: TCSSString;
 begin
   aValue:=CurrentTokenString;
   aStr:=TCSSStringElement(CreateElement(CSSStringElementClass));
   try
-    if CurrentToken=ctkSTRING then
-      Consume(ctkSTRING)
-    else
-      Consume(ctkHASH); // e.g. #rrggbb
     aStr.Value:=aValue;
-    While (CurrentToken in [ctkIDENTIFIER,ctkSTRING,ctkINTEGER,ctkFLOAT,ctkHASH]) do
-      begin
-      aEl:=ParseComponentValue;
-      aStr.Children.Add(aEl);
-      end;
+    Consume(ctkSTRING);
     Result:=aStr;
     aStr:=nil;
   finally
     aStr.Free;
+  end;
+end;
+
+function TCSSParser.ParseHashValue: TCSSElement;
+var
+  aHash: TCSSHashValueElement;
+  aValue: TCSSString;
+begin
+  aValue:=CurrentTokenString;
+  system.delete(aValue,1,1);
+  aHash:=TCSSHashValueElement(CreateElement(CSSHashValueElementClass));
+  try
+    aHash.Value:=aValue;
+    Consume(ctkHASH); // e.g. #rrggbb
+    Result:=aHash;
+    aHash:=nil;
+  finally
+    aHash.Free;
   end;
 end;
 
@@ -1615,7 +2624,7 @@ begin
   end;
 end;
 
-function TCSSParser.ParseArray(aPrefix: TCSSElement): TCSSElement;
+function TCSSParser.ParseArray(aPrefix: TCSSElement; AllowRules: boolean): TCSSElement;
 
 Var
   aEl : TCSSElement;
@@ -1627,14 +2636,32 @@ begin
   try
     aArray.Prefix:=aPrefix;
     Consume(ctkLBRACKET);
-    While CurrentToken<>ctkRBRACKET do
+    if CurrentToken in [ctkEOF, ctkSEMICOLON, ctkRBRACE] then
       begin
-      aEl:=ParseComponentValueList;
+      FInvalidDeclarationValue:=True;
+      DoWarn(SErrUnexpectedEndOfFile,['[']);
+      Result:=aArray;
+      aArray:=nil;
+      exit;
+      end;
+    While not (CurrentToken in [ctkRBRACKET, ctkEOF, ctkSEMICOLON, ctkRBRACE]) do
+      begin
+      aEl:=ParseComponentValueList(AllowRules);
       aArray.AddChild(aEl);
       end;
-    Consume(ctkRBRACKET);
-    Result:=aArray;
-    aArray:=nil;
+    if CurrentToken=ctkRBRACKET then
+      begin
+      GetNextToken;
+      Result:=aArray;
+      aArray:=nil;
+      end
+    else
+      begin
+      FInvalidDeclarationValue:=True;
+      DoWarn(SErrUnexpectedEndOfFile,['[']);
+      Result:=aArray;
+      aArray:=nil;
+      end;
   finally
     aArray.Free;
   end;

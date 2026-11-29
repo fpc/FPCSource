@@ -147,14 +147,19 @@ implementation
     function tmoddivnode.simplify(forinline : boolean):tnode;
       var
         rv,lv : tconstexprint;
+        identity : int64;
         hp: tnode;
       begin
         result:=nil;
 
         if is_constintnode(right) then
           begin
+            if is_currency(right.resultdef) and (nf_is_currency in right.flags) then
+              identity:=10000
+            else
+              identity:=1;
             rv:=tordconstnode(right).value;
-            if rv = 1 then
+            if rv = identity then
               begin
                 case nodetype of
                   modn:
@@ -178,7 +183,7 @@ implementation
             { the following simplification is also required for correctness
               on x86, as its transformation of divisions by constants to
               multiplications and shifts does not handle -1 correctly }
-            if (rv=-1) and
+            if (rv=-identity) and
                (nodetype=divn) then
               begin
                 result:=cunaryminusnode.create(left);
@@ -192,7 +197,7 @@ implementation
                  { recover }
                  tordconstnode(right).value := 1;
                end
-            else if (rv=-1) and
+            else if (rv=-identity) and
               (nodetype=modn) then
               begin
                 result:=cordconstnode.create(0,left.resultdef,true);
@@ -276,7 +281,7 @@ implementation
     function tmoddivnode.pass_typecheck:tnode;
       var
         else_block,
-        hp,t : tnode;
+        hp,l,r,t : tnode;
         rd,ld : torddef;
         else_statements,
         statements : tstatementnode;
@@ -436,7 +441,7 @@ implementation
            end
          else
            begin
-              { Make everything always default singed int }
+              { Make everything always default signed int }
               if not(rd.ordtype in [torddef(sinttype).ordtype,torddef(uinttype).ordtype]) then
                 inserttypeconv(right,sinttype);
               if not(ld.ordtype in [torddef(sinttype).ordtype,torddef(uinttype).ordtype]) then
@@ -452,12 +457,51 @@ implementation
            division. this should not be done when the divn node is
            created internally }
          if (nodetype=divn) and
+            not(nf_internal in flags) and
             not(nf_is_currency in flags) and
-            is_currency(resultdef) then
+            is_currency(resultdef) and
+            (nf_is_currency in left.flags) then
           begin
-            hp:=caddnode.create(muln,getcopy,cordconstnode.create(10000,s64currencytype,false));
-            include(hp.flags,nf_is_currency);
-            result:=hp;
+            if (nf_is_currency in right.flags) then
+              begin
+                { Create a copy of the node but avoid processing the left and right
+                  nodes again unnecessarily }
+                l:=left;
+                left:=nil;
+                r:=right;
+                right:=nil;
+                t:=getcopy;
+                tbinarynode(t).left:=l;
+                tbinarynode(t).right:=r;
+
+                if s64currencytype.typ = floatdef then
+                  hp:=caddnode.create_internal(muln,t,crealconstnode.create_currency_scalar(s64currencytype))
+                else
+                  hp:=caddnode.create_internal(muln,t,cordconstnode.create_currency_scalar(s64currencytype));
+                include(hp.flags,nf_is_currency);
+                result:=hp;
+              end
+            else
+              begin
+                { If dividing a Currency by a non-Currency integer, the result
+                  is already scaled }
+                include(flags,nf_is_currency);
+              end;
+          end;
+
+         { When calculating A mod B, the result is already scaled if both are
+           Currency, and if B is a non-Currency integer, then it must be
+           converted. }
+         if (nodetype=modn) and
+            not(nf_internal in flags) and
+            not(nf_is_currency in flags) and
+            is_currency(resultdef) and
+            (nf_is_currency in left.flags) then
+          begin
+            if not (nf_is_currency in right.flags) then
+              inserttypeconv(right,s64currencytype);
+
+            include(flags,nf_is_currency)
           end;
 
          if (nodetype=modn) and (mdnf_isomod in moddivnodeflags) then
@@ -671,6 +715,7 @@ implementation
                     addstatement(statements,ctempdeletenode.create_normal_temp(resulttemp));
                     addstatement(statements,ctemprefnode.create(resulttemp));
                     right.Free;
+                    right := nil;
                   end
                 else
                   begin
@@ -926,7 +971,7 @@ implementation
              if (not is_64bit(left.resultdef)) and
                 (torddef(left.resultdef).ordtype<>u32bit) then
                begin
-                 { keep singness of orignal type }
+                 { keep signedness of original type }
                  if is_signed(left.resultdef) then
                    begin
 {$if defined(cpu64bitalu) or defined(cpu32bitalu)}
@@ -1012,7 +1057,7 @@ implementation
 
     constructor tunaryminusnode.create(expr : tnode);
       begin
-         inherited create(unaryminusn,expr);
+        inherited create(unaryminusn,expr);
       end;
 
 
@@ -1137,6 +1182,10 @@ implementation
          resultdef:=left.resultdef;
          if is_currency(left.resultdef) then
            begin
+             { negating a currency value does not change its scaling, so the
+               result is scaled exactly like the operand }
+             if nf_is_currency in left.flags then
+               Include(flags,nf_is_currency);
            end
          else if left.resultdef.typ=floatdef then
            begin
@@ -1346,7 +1395,7 @@ implementation
         def : tdef;
       begin
         result:=nil;
-        { Try optmimizing ourself away }
+        { Try optimizing ourself away }
         if left.nodetype=notn then
           begin
             { Double not. Remove both }
@@ -1359,9 +1408,13 @@ implementation
          begin
            { Not of boolean expression. Turn around the operator and remove
              the not. This is not allowed for sets with the gten/lten,
-             because there is no ltn/gtn support }
-           if (taddnode(left).left.resultdef.typ<>setdef) or
-              (left.nodetype in [equaln,unequaln]) then
+             because there is no ltn/gtn support, and for floating point
+             types with the ordering operators, because e.g. not(a<b) is
+             true and a>=b is false if a or b is NaN }
+           if (left.nodetype in [equaln,unequaln]) or
+              ((taddnode(left).left.resultdef.typ<>setdef) and
+               ((taddnode(left).left.resultdef.typ<>floatdef) or
+                (cs_opt_fastmath in current_settings.optimizerswitches))) then
             begin
               result:=left;
               left.nodetype:=boolean_reverse[left.nodetype];
@@ -1381,7 +1434,7 @@ implementation
              { not-nodes are not range checked by the code generator -> also
                don't range check while inlining; the resultdef is a bit tricky
                though: the node's resultdef gets changed in most cases compared
-               to left, but the not-operation itself is caried out in the code
+               to left, but the not-operation itself is carried out in the code
                generator using the size of left
                }
              if not(forinline) then
@@ -1473,7 +1526,7 @@ implementation
            begin
              if (expectloc in [LOC_REFERENCE,LOC_CREFERENCE,LOC_CREGISTER]) then
                expectloc:=LOC_REGISTER;
-             { xtensa has boolean registers which are treateed as flags but they
+             { xtensa has boolean registers which are treated as flags but they
                are not used for boolean expressions }
 {$if defined(cpuflags) and not(defined(xtensa))}
              if left.expectloc<>LOC_JUMP then

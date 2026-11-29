@@ -85,12 +85,12 @@ implementation
           begin
             result:=true;
             def:=nil;
-            if token=_ID then
+            if current_scanner.token=_ID then
              begin
                if assigned(astruct) then
-                 sym:=search_struct_member(astruct,pattern)
+                 sym:=search_struct_member(astruct,current_scanner.pattern)
                else
-                 searchsym(pattern,sym,srsymtable);
+                 searchsym(current_scanner.pattern,sym,srsymtable);
                if assigned(sym) then
                 begin
                   if assigned(astruct) and
@@ -110,7 +110,7 @@ implementation
                       end;
                     else
                       begin
-                        Message1(parser_e_illegal_field_or_method,orgpattern);
+                        Message1(parser_e_illegal_field_or_method,current_scanner.orgpattern);
                         def:=generrordef;
                         result:=false;
                       end;
@@ -118,13 +118,13 @@ implementation
                 end
                else
                 begin
-                  Message1(parser_e_illegal_field_or_method,orgpattern);
+                  Message1(parser_e_illegal_field_or_method,current_scanner.orgpattern);
                   def:=generrordef;
                   result:=false;
                 end;
                consume(_ID);
                repeat
-                 case token of
+                 case current_scanner.token of
                    _ID,
                    _SEMICOLON :
                      begin
@@ -140,9 +140,9 @@ implementation
                           st:=def.GetSymtable(gs_record);
                           if assigned(st) then
                            begin
-                             sym:=tsym(st.Find(pattern));
+                             sym:=tsym(st.Find(current_scanner.pattern));
                              if not(assigned(sym)) and is_object(def) then
-                               sym:=search_struct_member(tobjectdef(def),pattern);
+                               sym:=search_struct_member(tobjectdef(def),current_scanner.pattern);
                              if assigned(sym) then
                               begin
                                 pl.addsym(sl_subscript,sym);
@@ -151,14 +151,14 @@ implementation
                                     def:=tfieldvarsym(sym).vardef;
                                   else
                                     begin
-                                      Message1(sym_e_illegal_field,orgpattern);
+                                      Message1(sym_e_illegal_field,current_scanner.orgpattern);
                                       result:=false;
                                     end;
                                 end;
                               end
                              else
                               begin
-                                Message1(sym_e_illegal_field,orgpattern);
+                                Message1(sym_e_illegal_field,current_scanner.orgpattern);
                                 result:=false;
                               end;
                            end
@@ -200,6 +200,7 @@ implementation
                              end;
                             pl.addconst(sl_vec,idx,p.resultdef);
                             p.free;
+                            p := nil;
                             def:=tarraydef(def).elementdef;
                           end
                          else
@@ -306,6 +307,7 @@ implementation
                   else
                     Message(parser_e_dispid_must_be_ord_const);
                   pt.free;
+                  pt := nil;
                 end
               else
                 hdispid:=tobjectdef(astruct).get_next_dispid;
@@ -347,6 +349,7 @@ implementation
          sc : TFPObjectList;
          paranr : word;
          i      : longint;
+	 s : single;
          ImplIntf     : TImplementedInterface;
          found,
          gotreadorwrite: boolean;
@@ -372,14 +375,14 @@ implementation
              writeprocdef.procoptions:=[po_staticmethod,po_classmethod];
            end;
 
-         if token<>_ID then
+         if current_scanner.token<>_ID then
            begin
               consume(_ID);
               consume(_SEMICOLON);
               exit;
            end;
          { Generate propertysym and insert in symtablestack }
-         p:=cpropertysym.create(orgpattern);
+         p:=cpropertysym.create(current_scanner.orgpattern);
          p.visibility:=symtablestack.top.currentvisibility;
          p.default:=longint($80000000);
          if is_classproperty then
@@ -389,8 +392,9 @@ implementation
          { property parameters ? }
          if try_to_consume(_LECKKLAMMER) then
            begin
+              { Published indexed properties are allowed in Delphi in interfaces compiled with $M+. }
               if (p.visibility=vis_published) and
-                not (m_delphi in current_settings.modeswitches) then
+                not((m_delphi in current_settings.modeswitches) and is_interfacecom_or_dispinterface(astruct)) then
                 Message(parser_e_cant_publish_that_property);
               { create a list of the parameters }
               p.parast:=tparasymtable.create(nil,0);
@@ -410,7 +414,7 @@ implementation
                 sc.clear;
                 repeat
                   inc(paranr);
-                  hreadparavs:=cparavarsym.create(orgpattern,10*paranr,varspez,generrordef,[]);
+                  hreadparavs:=cparavarsym.create(current_scanner.orgpattern,10*paranr,varspez,generrordef,[]);
                   p.parast.insertsym(hreadparavs);
                   sc.add(hreadparavs);
                   consume(_ID);
@@ -436,6 +440,7 @@ implementation
                   tparavarsym(sc[i]).vardef:=hdef;
               until not try_to_consume(_SEMICOLON);
               sc.free;
+              sc := nil;
               symtablestack.pop(p.parast);
               consume(_RECKKLAMMER);
 
@@ -451,7 +456,7 @@ implementation
          { force property interface
              there is a property parameter
              a global property }
-         if (token=_COLON) or (paranr>0) or (astruct=nil) then
+         if (current_scanner.token=_COLON) or (paranr>0) or (astruct=nil) then
            begin
               consume(_COLON);
               single_type(p.propdef,[stoAllowSpecialization]);
@@ -459,7 +464,7 @@ implementation
               if is_dispinterface(astruct) and not is_automatable(p.propdef) then
                 Message1(type_e_not_automatable,p.propdef.typename);
 
-              if (idtoken=_INDEX) then
+              if (current_scanner.idtoken=_INDEX) then
                 begin
                    consume(_INDEX);
                    pt:=comp_expr([ef_accept_equal]);
@@ -493,6 +498,7 @@ implementation
                    { concat a longint to the para templates }
                    p.add_index_parameter(paranr,readprocdef,writeprocdef);
                    pt.free;
+                   pt := nil;
                 end;
            end
          else
@@ -515,7 +521,8 @@ implementation
                   message(parser_e_no_property_found_to_override);
                 end;
            end;
-         if ((p.visibility=vis_published) or is_dispinterface(astruct)) then
+         if ((p.visibility=vis_published) or is_dispinterface(astruct))
+             and not (astruct.is_generic and (p.propdef.typ=undefineddef)) then
            begin
              { ignore is_publishable for interfaces (related to $M+ directive).
                $M has effect on visibility of default section for classes.
@@ -568,7 +575,7 @@ implementation
                     sym:=p.propaccesslist[palt_write].firstsym^.sym;
                     if sym.typ=procsym then
                       begin
-                        { settter is a procedure with an extra value parameter
+                        { setter is a procedure with an extra value parameter
                           of the of the property }
                         writeprocdef.returndef:=voidtype;
                         inc(paranr);
@@ -605,13 +612,13 @@ implementation
               begin
                 include(p.propoptions,ppo_stored);
                 p.propaccesslist[palt_stored].clear;
-                if token=_ID then
+                if current_scanner.token=_ID then
                   begin
                     { in the case that idtoken=_DEFAULT }
                     { we have to do nothing except      }
                     { setting ppo_stored, it's the same }
                     { as stored true                    }
-                    if idtoken<>_DEFAULT then
+                    if current_scanner.idtoken<>_DEFAULT then
                      begin
                        { parse_symlist cannot deal with constsyms, and
                          we also don't want to put constsyms in symlists
@@ -629,8 +636,8 @@ implementation
                        }
                        sym:=nil;
                        if (not assigned(astruct) or
-                           (search_struct_member(astruct,pattern)=nil)) and
-                          searchsym(pattern,sym,srsymtable) and
+                           (search_struct_member(astruct,current_scanner.pattern)=nil)) and
+                          searchsym(current_scanner.pattern,sym,srsymtable) and
                           (sym.typ = constsym) then
                          begin
                             addsymref(sym);
@@ -704,6 +711,7 @@ implementation
                   { Error recovery }
                   pt:=comp_expr([ef_accept_equal]);
                   pt.free;
+                  pt := nil;
                 end
               else
                 begin
@@ -713,7 +721,7 @@ implementation
                   if (p.propdef.typ=setdef) and
                      (pt.nodetype=arrayconstructorn) then
                     begin
-                      arrayconstructor_to_set(pt);
+                      arrayconstructor_to_set(pt,p.propdef);
                       do_typecheckpass(pt);
                     end;
                   inserttypeconv(pt,p.propdef);
@@ -722,9 +730,24 @@ implementation
                   { Set default value }
                   case pt.nodetype of
                     setconstn :
-                      p.default:=plongint(tsetconstnode(pt).value_set)^;
+                      begin
+                        if (source_info.endian=target_info.endian) then
+                          p.default:=longint(tsetconstnode(pt).getcardinal)
+                        else
+                          p.default:=longint(reverse_longword(tsetconstnode(pt).getcardinal));
+                        include(p.propoptions,ppo_default_is_set);
+                      end;
                     ordconstn :
-                      if (Tordconstnode(pt).value<int64(low(longint))) or
+                      if is_real(p.propdef) then
+                        begin
+                          if TOrdconstnode(pt).value.is_negative then
+                            s:=TOrdconstnode(pt).value.svalue
+                          else
+                            s:=TOrdconstnode(pt).value.uvalue;
+                          p.default:=plongint(@s)^;
+                          include(p.propoptions,ppo_default_is_single);
+                        end
+                      else if (Tordconstnode(pt).value<int64(low(longint))) or
                          (Tordconstnode(pt).value>int64(high(cardinal))) then
                         message3(type_e_range_check_error_bounds,tostr(Tordconstnode(pt).value),tostr(low(longint)),tostr(high(cardinal)))
                       else
@@ -732,11 +755,16 @@ implementation
                     niln :
                       p.default:=0;
                     realconstn:
-                      p.default:=longint(single(trealconstnode(pt).value_real));
+                      begin
+                        s:=single(trealconstnode(pt).value_real);
+                        p.default:=plongint(@s)^;
+                        include(p.propoptions,ppo_default_is_single);
+                      end;
                     else if not codegenerror then
                       internalerror(2019050525);
                   end;
                   pt.free;
+                  pt := nil;
                 end;
            end
          else if not is_record(astruct) and try_to_consume(_NODEFAULT) then
@@ -870,22 +898,22 @@ implementation
              if readprocdef.proctypeoption=potype_propgetter then
                readprocdef.register_def
              else
-               readprocdef.free;
+               readprocdef.free; // no nil needed
              if writeprocdef.proctypeoption=potype_propsetter then
                writeprocdef.register_def
              else
-               writeprocdef.free;
+               writeprocdef.free; // no nil needed
            end
          else
            begin
              if readprocdef.proctypeoption=potype_propgetter then
                readprocdef.maybe_put_in_symtable_stack
              else
-               readprocdef.free;
+               readprocdef.free; // no nil needed
              if writeprocdef.proctypeoption=potype_propsetter then
                writeprocdef.maybe_put_in_symtable_stack
              else
-               writeprocdef.free;
+               writeprocdef.free; // no nil needed
            end;
 
          result:=p;
@@ -909,7 +937,7 @@ implementation
        end;
 
 
-    const
+    var
        variantrecordlevel : longint = 0;
 
 
@@ -920,7 +948,7 @@ implementation
       { only allowed for one var }
       vs:=tabstractvarsym(sc[0]);
       if sc.count>1 then
-        Message1(parser_e_directive_only_one_var,arraytokeninfo[idtoken].str);
+        Message1(parser_e_directive_only_one_var,arraytokeninfo[current_scanner.idtoken].str);
       read_public_and_external(vs);
     end;
 
@@ -989,7 +1017,7 @@ implementation
               else if try_to_consume(_NEAR) then
                 is_far:=false;
             end;
-          if (idtoken<>_NAME) and (token<>_SEMICOLON) then
+          if (current_scanner.idtoken<>_NAME) and (current_scanner.token<>_SEMICOLON) then
             begin
               is_dll:=true;
               dll_name:=get_stringconst;
@@ -1002,7 +1030,7 @@ implementation
         end;
 
       { export or public }
-      if idtoken in [_EXPORT,_PUBLIC] then
+      if current_scanner.idtoken in [_EXPORT,_PUBLIC] then
         begin
           consume(_ID);
           if is_external_var then
@@ -1085,7 +1113,7 @@ implementation
 
     procedure try_consume_sectiondirective(var asection: ansistring);
       begin
-        if idtoken=_SECTION then
+        if current_scanner.idtoken=_SECTION then
           begin
             consume(_ID);
             asection:=get_stringconst;
@@ -1115,7 +1143,7 @@ implementation
       { only allowed for one var }
       vs:=tabstractvarsym(sc[0]);
       if sc.count>1 then
-        Message1(parser_e_directive_only_one_var,arraytokeninfo[idtoken].str);
+        Message1(parser_e_directive_only_one_var,arraytokeninfo[current_scanner.idtoken].str);
       try_read_field_external(vs);
     end;
 
@@ -1152,6 +1180,7 @@ implementation
                     current_asmdata.asmlists[al_typedconsts].concatlist(templist);
                   end;
                 templist.free;
+                templist := nil;
               end;
             staticvarsym :
               begin
@@ -1211,10 +1240,9 @@ implementation
               abssym:=cabsolutevarsym.create(vs.realname,vs.vardef);
               abssym.fileinfo:=vs.fileinfo;
               if pt.nodetype=stringconstn then
-                abssym.asmname:=stringdup(strpas(tstringconstnode(pt).value_str))
+                abssym.asmname:=stringdup(tstringconstnode(pt).asrawbytestring)
               else
                 abssym.asmname:=stringdup(chr(tordconstnode(pt).value.svalue));
-              consume(token);
               abssym.abstyp:=toasm;
             end
           { address }
@@ -1320,24 +1348,26 @@ implementation
                       abssym.fileinfo:=vs.fileinfo;
                       abssym.abstyp:=tovar;
                       abssym.ref:=node_to_propaccesslist(pt);
+                      { if the sizes are different, can't be a regvar since you }
+                      { can't be "absolute upper 8 bits of a register" (except  }
+                      { if its a record field of the same size of a record      }
+                      { regvar, but in that case pt.resultdef.size will have    }
+                      { the same size since it refers to the field and not to   }
+                      { the whole record -- which is why we use pt and not hp)  }
+
+                      { we can't take the size of an open array or an array of const }
+                      if is_open_array(pt.resultdef) or
+                         is_array_of_const(pt.resultdef) or
+                         (vs.vardef.size <> pt.resultdef.size) then
+                        make_not_regable(pt,[ra_addr_regable]);
+                      tabsolutevarsym(abssym).adjust_varregable;
                     end;
-
-                  { if the sizes are different, can't be a regvar since you }
-                  { can't be "absolute upper 8 bits of a register" (except  }
-                  { if its a record field of the same size of a record      }
-                  { regvar, but in that case pt.resultdef.size will have    }
-                  { the same size since it refers to the field and not to   }
-                  { the whole record -- which is why we use pt and not hp)  }
-
-                  { we can't take the size of an open array }
-                  if is_open_array(pt.resultdef) or
-                     (vs.vardef.size <> pt.resultdef.size) then
-                    make_not_regable(pt,[ra_addr_regable]);
                 end
               else
                 Message(parser_e_absolute_only_to_var_or_const);
             end;
           pt.free;
+          pt := nil;
           { replace old varsym with the new absolutevarsym }
           if assigned(abssym) then
             begin
@@ -1370,7 +1400,7 @@ implementation
          old_block_type:=block_type;
          block_type:=bt_var;
          { Force an expected ID error message }
-         if not (token in [_ID,_CASE,_END]) then
+         if not (current_scanner.token in [_ID,_CASE,_END]) then
            consume(_ID);
          { read vars }
          sc:=TFPObjectList.create(false);
@@ -1378,25 +1408,25 @@ implementation
          had_generic:=false;
          vs:=nil;
          fillchar(tmp_filepos,sizeof(tmp_filepos),0);
-         while (token=_ID) do
+         while (current_scanner.token=_ID) do
            begin
              semicoloneaten:=false;
              hasdefaultvalue:=false;
              allowdefaultvalue:=true;
              sc.clear;
              repeat
-               if (token = _ID) then
+               if (current_scanner.token = _ID) then
                  begin
                    isgeneric:=(vd_check_generic in options) and
                                 not (m_delphi in current_settings.modeswitches) and
-                                (idtoken=_GENERIC);
+                                (current_scanner.idtoken=_GENERIC);
                    case symtablestack.top.symtabletype of
                      localsymtable :
-                       vs:=clocalvarsym.create(orgpattern,vs_value,generrordef,[]);
+                       vs:=clocalvarsym.create(current_scanner.orgpattern,vs_value,generrordef,[]);
                      staticsymtable,
                      globalsymtable :
                        begin
-                         vs:=cstaticvarsym.create(orgpattern,vs_value,generrordef,[]);
+                         vs:=cstaticvarsym.create(current_scanner.orgpattern,vs_value,generrordef,[]);
                          if vd_threadvar in options then
                            include(vs.varoptions,vo_is_thread_var);
                        end;
@@ -1416,9 +1446,10 @@ implementation
                if not first
                    and isgeneric
                    and (sc.count=1)
-                   and (token in [_PROCEDURE,_FUNCTION,_CLASS]) then
+                   and (current_scanner.token in [_PROCEDURE,_FUNCTION,_CLASS]) then
                  begin
                    vs.free;
+                   vs := nil;
                    sc.clear;
                    had_generic:=true;
                    break;
@@ -1450,7 +1481,7 @@ implementation
 {$ifdef gpc_mode}
              if (m_gpc in current_settings.modeswitches) and
                 (token=_ID) and
-                (orgpattern='__asmname__') then
+                (current_scanner.orgpattern='__asmname__') then
                read_gpc_name(sc);
 {$endif}
 
@@ -1475,7 +1506,7 @@ implementation
                end;
 
              { Check for EXTERNAL etc directives before a semicolon }
-             if (idtoken in [_EXPORT,_EXTERNAL,_PUBLIC,_CVAR]) or (idtoken = _WEAKEXTERNAL) then
+             if (current_scanner.idtoken in [_EXPORT,_EXTERNAL,_PUBLIC,_CVAR]) or (current_scanner.idtoken = _WEAKEXTERNAL) then
                begin
                  read_public_and_external_sc(sc);
                  allowdefaultvalue:=false;
@@ -1497,7 +1528,7 @@ implementation
 
              { Handling of Delphi typed const = initialized vars }
              if allowdefaultvalue and
-                (token=_EQ) and
+                (current_scanner.token=_EQ) and
                 not(m_tp7 in current_settings.modeswitches) and
                 (symtablestack.top.symtabletype<>parasymtable) then
                begin
@@ -1572,7 +1603,7 @@ implementation
                    flags:=hcc_default_actions_intf_struct;
                  handle_calling_convention(hdef,flags);
                  { Handling of Delphi typed const = initialized vars }
-                 if (token=_EQ) and
+                 if (current_scanner.token=_EQ) and
                     not(m_tp7 in current_settings.modeswitches) and
                     (symtablestack.top.symtabletype<>parasymtable) then
                    begin
@@ -1584,7 +1615,7 @@ implementation
              { Check for EXTERNAL etc directives or, in macpas, if cs_external_var is set}
              if (
                  (
-                  ((idtoken in [_EXPORT,_EXTERNAL,_PUBLIC,_CVAR]) or (idtoken = _WEAKEXTERNAL)) and
+                  ((current_scanner.idtoken in [_EXPORT,_EXTERNAL,_PUBLIC,_CVAR]) or (current_scanner.idtoken = _WEAKEXTERNAL)) and
                   (m_cvar_support in current_settings.modeswitches)
                  ) or
                  (
@@ -1600,7 +1631,7 @@ implementation
              { try to parse a section directive }
              if (target_info.system in systems_allow_section) and
                 (symtablestack.top.symtabletype in [staticsymtable,globalsymtable]) and
-                (idtoken=_SECTION) then
+                (current_scanner.idtoken=_SECTION) then
                begin
                  try_consume_sectiondirective(sectionname);
                  if sectionname<>'' then
@@ -1635,6 +1666,7 @@ implementation
          block_type:=old_block_type;
          { free the list }
          sc.free;
+         sc := nil;
       end;
 
 
@@ -1680,7 +1712,14 @@ implementation
 
 
     procedure read_record_fields(options:Tvar_dec_options; reorderlist: TFPObjectList; variantdesc : ppvariantrecdesc;out had_generic:boolean; out attr_element_count : integer);
+      type
+        tcompositefield=record
+          fieldvs:tfieldvarsym;
+          visibility:tvisibility;
+        end;
+        pcompositefield=^tcompositefield;
       var
+         cf : TFPList;
          sc : TFPObjectList;
          i  : longint;
          hs,sorg : string;
@@ -1693,6 +1732,7 @@ implementation
          maxpadalign, startpadalign: shortint;
          pt : tnode;
          fieldvs   : tfieldvarsym;
+         cfvs : pcompositefield;
          hstaticvs : tstaticvarsym;
          vs    : tabstractvarsym;
          srsym : tsym;
@@ -1706,7 +1746,7 @@ implementation
          deprecatedmsg : pshortstring;
          hadgendummy,
          semicoloneaten,
-         removeclassoption: boolean;
+         removeclassoption : boolean;
          dummyattrelementcount : integer;
 {$if defined(powerpc) or defined(powerpc64)}
          tempdef: tdef;
@@ -1722,64 +1762,171 @@ implementation
          is_first_type:=true;
 {$endif powerpc or powerpc64}
          { Force an expected ID error message }
-         if not (token in [_ID,_CASE,_END]) then
+         if not (current_scanner.token in [_ID,_CASE,_END]) then
            consume(_ID);
          { read vars }
          sc:=TFPObjectList.create(false);
+         cf:=TFPList.create;
          removeclassoption:=false;
          had_generic:=false;
          attr_element_count:=0;
-         while (token=_ID) and
+         while (current_scanner.token=_ID) and
             not(((vd_object in options) or
                  ((vd_record in options) and (m_advanced_records in current_settings.modeswitches))) and
-                ((idtoken in [_PUBLIC,_PRIVATE,_PUBLISHED,_PROTECTED,_STRICT]) or
+                ((current_scanner.idtoken in [_PUBLIC,_PRIVATE,_PUBLISHED,_PROTECTED,_STRICT]) or
                  ((m_final_fields in current_settings.modeswitches) and
-                  (idtoken=_FINAL)))) do
+                  (current_scanner.idtoken=_FINAL)))) do
            begin
              visibility:=symtablestack.top.currentvisibility;
              semicoloneaten:=false;
              sc.clear;
-             repeat
-               sorg:=orgpattern;
-               if token=_ID then
-                 begin
-                   vs:=cfieldvarsym.create(sorg,vs_value,generrordef,[]);
+             { Check for composition "contains" }
+             if (m_record_composition in current_settings.modeswitches) and
+               { make sure only usable for records (in case this method is called for other types) }
+                (recst.symtabletype=recordsymtable) and
+                try_to_consume(_CONTAINS) then
+               begin
+                 sorg:='';
+                 srsym:=nil;
+                 { Read alias composition for existing fields }
+                 if try_to_consume(_ALIAS) then
+                   begin
+                     sorg:=current_scanner.orgpattern;
+                     hs:=current_scanner.pattern;
+                     consume(_ID);
+                     searchsym(hs,srsym,srsymtable);
+                     if not assigned(srsym) or (srsym.typ<>fieldvarsym) then
+                       begin
+                         Message(parser_e_illegal_expression);
+                         { try to recover to find more errors }
+                         consume(_ID);
+                         consume(_SEMICOLON);
+                         continue;
+                       end;
+                     { check for duplicates }
+                     for i:=0 to cf.count-1 do
+                       if pcompositefield(cf[i])^.fieldvs=srsym then
+                         begin
+                           Message(sym_e_duplicate_id);
+                           consume(_SEMICOLON);
+                           continue;
+                         end;
 
-                   { normally the visibility is set via addfield, but sometimes
-                     we collect symbols so we can add them in a batch of
-                     potentially mixed visibility, and then the individual
-                     symbols need to have their visibility already set }
-                   vs.visibility:=visibility;
-                   if (vd_check_generic in options) and (idtoken=_GENERIC) then
-                     had_generic:=true;
-                 end
-               else
-                 vs:=nil;
-               consume(_ID);
-               if assigned(vs) and
-                  (
-                    not had_generic or
-                    not (token in [_PROCEDURE,_FUNCTION,_CLASS])
-                  ) then
-                 begin
-                   vs.register_sym;
-                   sc.add(vs);
-                   recst.insertsym(vs);
-                   had_generic:=false;
-                 end
-               else
-                 vs.free;
-             until not try_to_consume(_COMMA);
-             if m_delphi in current_settings.modeswitches then
-               block_type:=bt_var_type
+                     new(cfvs);
+                     cfvs^.visibility:=visibility;
+                     cfvs^.fieldvs:=tfieldvarsym(srsym);
+                     cf.add(cfvs);
+                     { because no new field is added, early "exit" and continue
+                       with the next field }
+                     consume(_SEMICOLON);
+                     continue;
+                   end;
+                 { read field name if named composition }
+                 if current_scanner.token=_ID then
+                   begin
+                     sorg:=current_scanner.orgpattern;
+                     hs:=current_scanner.pattern;
+                     searchsym(hs,srsym,srsymtable);
+                     if assigned(srsym) then
+                       case srsym.typ of
+                       fieldvarsym:
+                         begin
+                           consume(_ID);
+                           { existing fields must be referenced with alias }
+                           if current_scanner.token=_COLON then
+                             Message1(sym_e_duplicate_id,srsym.realname)
+                           else
+                             Message(type_e_type_id_expected);
+                           { this is just to allow to find additional errors,
+                             otherwise parsing stop could be forced with consume(_SEMICOLON) }
+                           consume(_COLON);
+                           consume(_ID);
+                           consume(_SEMICOLON);
+                           continue;
+                         end;
+                       typesym,unitsym:
+                           { unnamed field: create unique identifier }
+                           sorg:='';
+                       else
+                         begin
+                           Message(parser_e_illegal_expression);
+                           { try to recover to find more errors }
+                           consume(_ID);
+                           consume(_SEMICOLON);
+                           continue;
+                         end;
+                       end
+                     else
+                       begin
+                         { when a new field symbol is read, we need a type }
+                         consume(_ID);
+                         consume(_COLON);
+                       end;
+                   end;
+                 if sorg='' then
+                   { generate a unique name for an unnamed field }
+                   sorg:='$unknown_'+IntToStr(variantrecordlevel)+'_'+inttostr(recst.symlist.count);
+                 fieldvs:=cfieldvarsym.create(sorg,vs_value,generrordef,[]);
+                 { very dirty hack to check if it's a hidden variabel }
+                 if sorg[1]='$' then
+                   fieldvs.visibility:=vis_hidden
+                 else
+                   fieldvs.visibility:=visibility;
+                 fieldvs.register_sym;
+                 sc.add(fieldvs);
+                 recst.insertsym(fieldvs);
+                 had_generic:=false;
+
+                 new(cfvs);
+                 cfvs^.visibility:=visibility;
+                 cfvs^.fieldvs:=fieldvs;
+                 cf.Add(cfvs);
+
+                 block_type:=bt_var_type;
+               end
              else
-               block_type:=old_block_type;
-             if had_generic and (sc.count=0) then
-               break;
-             consume(_COLON);
-             if attr_element_count=0 then
-               attr_element_count:=sc.Count;
+               begin
+                 repeat
+                   sorg:=current_scanner.orgpattern;
+                   if current_scanner.token=_ID then
+                     begin
+                       vs:=cfieldvarsym.create(sorg,vs_value,generrordef,[]);
 
+                       { normally the visibility is set via addfield, but sometimes
+                         we collect symbols so we can add them in a batch of
+                         potentially mixed visibility, and then the individual
+                         symbols need to have their visibility already set }
+                       vs.visibility:=visibility;
+                       if (vd_check_generic in options) and (current_scanner.idtoken=_GENERIC) then
+                         had_generic:=true;
+                     end
+                   else
+                     vs:=nil;
+                   consume(_ID);
+                   if assigned(vs) and
+                      (
+                        not had_generic or
+                        not (current_scanner.token in [_PROCEDURE,_FUNCTION,_CLASS])
+                      ) then
+                     begin
+                       vs.register_sym;
+                       sc.add(vs);
+                       recst.insertsym(vs);
+                       had_generic:=false;
+                     end
+                   else
+                     vs.free; // no nil needed
+                 until not try_to_consume(_COMMA);
+                 if m_delphi in current_settings.modeswitches then
+                   block_type:=bt_var_type
+                 else
+                   block_type:=old_block_type;
+                 if had_generic and (sc.count=0) then
+                   break;
+                 consume(_COLON);
+                 if attr_element_count=0 then
+                   attr_element_count:=sc.Count;
+               end;
              typepos:=current_filepos;
 
              { make sure that the correct genericdef is set up, especially if
@@ -1878,7 +2025,7 @@ implementation
 
              { Records and objects can't have default values }
              { for a record there doesn't need to be a ; before the END or )    }
-             if not(token in [_END,_RKLAMMER]) and
+             if not(current_scanner.token in [_END,_RKLAMMER]) and
                 not(semicoloneaten) then
                consume(_SEMICOLON);
 
@@ -2003,10 +2150,10 @@ implementation
 
               { including a field declaration? }
               fieldvs:=nil;
-              if token=_ID then
+              if current_scanner.token=_ID then
                 begin
-                  sorg:=orgpattern;
-                  hs:=pattern;
+                  sorg:=current_scanner.orgpattern;
+                  hs:=current_scanner.pattern;
                   searchsym(hs,srsym,srsymtable);
                   if not(assigned(srsym) and (srsym.typ in [typesym,unitsym])) then
                     begin
@@ -2063,7 +2210,8 @@ implementation
                         end;
                     end;
                   pt.free;
-                  if token=_COMMA then
+                  pt := nil;
+                  if current_scanner.token=_COMMA then
                     consume(_COMMA)
                   else
                     break;
@@ -2076,7 +2224,7 @@ implementation
                 { read the vars }
                 consume(_LKLAMMER);
                 inc(variantrecordlevel);
-                if token<>_RKLAMMER then
+                if current_scanner.token<>_RKLAMMER then
                   read_record_fields([vd_record],nil,@variantdesc^^.branches[high(variantdesc^^.branches)].nestedvariant,hadgendummy,dummyattrelementcount);
                 dec(variantrecordlevel);
                 consume(_RKLAMMER);
@@ -2089,11 +2237,11 @@ implementation
                 unionsymtable.datasize:=startvarrecsize;
                 unionsymtable.fieldalignment:=startvarrecalign;
                 unionsymtable.padalignment:=startpadalign;
-                if (token<>_END) and (token<>_RKLAMMER) then
+                if (current_scanner.token<>_END) and (current_scanner.token<>_RKLAMMER) then
                   consume(_SEMICOLON)
                 else
                   break;
-              until (token=_END) or (token=_RKLAMMER);
+              until (current_scanner.token=_END) or (current_scanner.token=_RKLAMMER);
               symtablestack.pop(UnionSymtable);
               { at last set the record size to that of the biggest variant }
               unionsymtable.datasize:=maxsize;
@@ -2130,11 +2278,49 @@ implementation
               if unionsymtable.recordalignment>recst.fieldalignment then
                 recst.fieldalignment:=unionsymtable.recordalignment;
 
+              if unionsymtable.explicitrecordalignment>recst.explicitrecordalignment then
+                recst.explicitrecordalignment:=unionsymtable.explicitrecordalignment;
+
               trecordsymtable(recst).insertunionst(Unionsymtable,offset);
               uniondef.owner.deletedef(uniondef);
            end;
-         { free the list }
+         { Because of duplication checks add composite symbols after all normal symbols have been read }
+         for i:=0 to cf.count-1 do
+           begin
+             visibility:=pcompositefield(cf[i])^.visibility;
+             fieldvs:=pcompositefield(cf[i])^.fieldvs;
+             dispose(pcompositefield(cf[i]));
+             { Only composition with records are allowed }
+             if not (
+               (fieldvs.vardef.typ in [recorddef]) or (
+                 { also allow for generic params that are resolved later }
+                 (fieldvs.vardef.typ=undefineddef) and
+                 (sp_generic_para in fieldvs.vardef.typesym.symoptions)
+               )
+             ) then
+               begin
+                 Message(sym_e_type_must_be_record);
+                 continue;
+               end;
+             { if we compose an undefineddef, we don't need mark and skip }
+             if fieldvs.vardef.typ=undefineddef then
+               begin
+                 include(tabstractrecorddef(recst.defowner).objectoptions, oo_composites_generic);
+                 continue;
+               end;
+             { Composition of generic parameters will be deferred to when the
+               type is specialized. Then this same function will be called
+               again and the type is resolved }
+             if not (
+               (fieldvs.vardef.typ=undefineddef) and
+               (sp_generic_para in fieldvs.vardef.typesym.symoptions)
+             ) then
+               recst.add_composition_references(fieldvs,visibility);
+           end;
+         { free the lists }
+         cf.free;
          sc.free;
+         sc := nil;
 {$ifdef powerpc}
          is_first_type := false;
 {$endif powerpc}

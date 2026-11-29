@@ -64,6 +64,12 @@ type
     property GDSErrorCode: integer read ErrorCode; deprecated 'Please use ErrorCode instead of GDSErrorCode'; // Nov 2014
   end;
 
+  // Type and length of an input variable as described by the server.
+  TIBInVarType = record
+    SQLType : Short;
+    SQLLen  : Short;
+  end;
+
   { TIBCursor }
 
   TIBCursor = Class(TSQLCursor)
@@ -73,8 +79,10 @@ type
     StatementHandle      : pointer;
     SQLDA                : PXSQLDA;
     in_SQLDA             : PXSQLDA;
+    FInVarTypes          : array of TIBInVarType;
     ParamBinding         : array of integer;
     FieldBinding         : array of integer;
+    ArrayDescs           : array of TISC_ARRAY_DESC;
     CursorName : AnsiString;
   end;
 
@@ -94,7 +102,7 @@ type
     FStatus                : TStatusVector;
     FDatabaseInfo          : TDatabaseInfo;
     FDialect               : integer;
-    FBlobSegmentSize       : word; //required for backward compatibilty; not used
+    FBlobSegmentSize       : word; //required for backward compatibility; not used
     FUseConnectionCharSetIfNone: Boolean;
     FWireCompression       : Boolean;
     FCursorCount : Integer;
@@ -117,6 +125,16 @@ type
     procedure SetDateTime(CurrBuff: pointer; PTime : TDateTime; AType : integer);
     procedure GetFloat(CurrBuff, Buffer : pointer; Size : Byte);
     procedure SetFloat(CurrBuff: pointer; Dbl: Double; Size: integer);
+    // SQL type, length and slice size of the elements described by aDesc; False for an unsupported element type.
+    function ArrayElementType(const aDesc : TISC_ARRAY_DESC; out aSQLType, aSQLLen, aElementSize : integer) : boolean;
+    // Makes slices of the varchar elements described by aDesc null-terminated strings.
+    procedure SetSliceArrayDesc(var aDesc : TISC_ARRAY_DESC);
+    // Number of elements of all dimensions described by aDesc.
+    function ArrayElementCount(const aDesc : TISC_ARRAY_DESC) : integer;
+    // Stores the value of VSQLVar in buffer as a value of FieldDef; False when it is null.
+    function LoadSQLVarValue(VSQLVar : PXSQLVAR; FieldDef : TFieldDef; buffer : pointer) : boolean;
+    // Reads the array of output column aIndex of cursor into buffer, the record value of array definition FieldDef.
+    procedure LoadArrayValue(cursor : TIBCursor; aIndex : integer; FieldDef : TFieldDef; buffer : pointer);
 
     procedure CheckError(const ProcName : string; Status : PISC_STATUS;IgnoreErrors : Array of Longint); overload;
     procedure CheckError(const ProcName : string; Status : PISC_STATUS); overload;
@@ -172,9 +190,9 @@ type
     Property UseConnectionCharSetIfNone : Boolean Read FUseConnectionCharSetIfNone Write FUseConnectionCharSetIfNone;
     property WireCompression: Boolean read FWireCompression write FWireCompression default False;
   end;
-  
+
   { TIBConnectionDef }
-  
+
   TIBConnectionDef = Class(TConnectionDef)
     Class Function TypeName : String; override;
     Class Function ConnectionClass : TSQLConnectionClass; override;
@@ -184,22 +202,39 @@ type
     Class Function UnLoadFunction : TLibraryUnLoadFunction; override;
     Class Function LoadedLibraryName: string; override;
   end;
-                  
+
 implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.StrUtils, Data.FMTBcd;
+  System.StrUtils, System.Variants, Data.FMTBcd;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  StrUtils, FmtBCD;
+  StrUtils, Variants, FmtBCD;
 {$ENDIF FPC_DOTTEDUNITS}
 
-const
-  SQL_BOOLEAN_INTERBASE = 590;
-  SQL_BOOLEAN_FIREBIRD = 32764;
-  SQL_NULL = 32767;
-  INVALID_DATA = -1;
+
+// Byte length of the first aChars UTF-8 characters in aData, at most aMaxBytes
+function UTF8PrefixLength(aData: PByte; aMaxBytes, aChars: Integer): Integer;
+
+var
+  lCount: Integer;
+
+begin
+  Result:=0;
+  lCount:=0;
+  while Result<aMaxBytes do
+    begin
+    if (aData[Result] and $C0)<>$80 then
+      begin
+      if lCount=aChars then
+        Exit;
+      Inc(lCount);
+      end;
+    Inc(Result);
+    end;
+end;
+
 
 procedure TIBConnection.CheckError(const ProcName : string; Status : PISC_STATUS);
 
@@ -506,8 +541,10 @@ begin
   ReleaseIBase60;
 {$ELSE}
   // Shutdown embedded subsystem with timeout 300ms (Firebird 2.5+)
-  // Required before unloading library; has no effect on non-embedded client
-  if (pointer(fb_shutdown)<>nil) and (fb_shutdown(300,1)<>0) then
+  // Only call fb_shutdown for embedded Firebird; calling it for a
+  // client connection shuts down the networking subsystem, causing
+  // subsequent reconnect attempts to fail with "connection shutdown".
+  if UseEmbeddedFirebird and (pointer(fb_shutdown)<>nil) and (fb_shutdown(300,1)<>0) then
   begin
     //todo: log error; still try to unload library below as the timeout may have been insufficient
   end;
@@ -679,7 +716,7 @@ var
   ADatabaseName: String;
   DPB: string;
   HN : String;
-  
+
 begin
   DPB := chr(isc_dpb_version1);
   if (UserName <> '') then
@@ -698,13 +735,13 @@ begin
 
   FDatabaseHandle := nil;
   HN:=HostName;
-  if HN <> '' then 
+  if HN <> '' then
     begin
     if Port<>0 then
       HN:=HN+'/'+IntToStr(Port);
     ADatabaseName := HN+':'+DatabaseName
     end
-  else 
+  else
     ADatabaseName := DatabaseName;
   if isc_attach_database(@FStatus[0], Length(ADatabaseName), @ADatabaseName[1],
     @FDatabaseHandle, Length(DPB), @DPB[1]) <> 0 then
@@ -804,6 +841,9 @@ begin
         TrType := ftFloat;
     SQL_BOOLEAN_INTERBASE, SQL_BOOLEAN_FIREBIRD :
         TrType := ftBoolean;
+    SQL_INT128,
+    SQL_DEC16, SQL_DEC34:
+        TrType := ftFmtBCD;
     else
         TrType := ftUnknown;
   end;
@@ -877,6 +917,7 @@ begin
         CheckError('PrepareStatement', Status);
       if in_SQLDA^.SQLD > in_SQLDA^.SQLN then
         DatabaseError(SParameterCountIncorrect,self);
+      SetLength(FInVarTypes, in_SQLDA^.SQLD);
       {$push}
       {$R-}
       for x := 0 to in_SQLDA^.SQLD - 1 do with in_SQLDA^.SQLVar[x] do
@@ -891,6 +932,8 @@ begin
         // the database server will generate the appropriate error.
         sqltype := sqltype or 1;
         new(sqlind);
+        FInVarTypes[x].SQLType := sqltype;
+        FInVarTypes[x].SQLLen := sqllen;
         end;
       {$pop}
       end
@@ -1011,7 +1054,7 @@ begin
       begin
       if isc_dsql_free_statement(@Status, @StatementHandle, DSQL_close)<>0 then
         // If transaction was closed (keepOpenOnCommit, then the cursor is already closed.
-        CheckError('Close Cursor', Status, [335544577]); 
+        CheckError('Close Cursor', Status, [335544577]);
       end;
     end;
 end;
@@ -1059,17 +1102,48 @@ var
   TransLen,
   TransPrec : word;
   TransType : TFieldType;
+  lDef      : TFieldDef;
 
   function GetBlobCharset(TableName,ColumnName: Pointer): smallint;
   var TransactionHandle: pointer;
       BlobDesc: TISC_BLOB_DESC;
-      Global: array[0..31] of AnsiChar;
   begin
     TransactionHandle := TIBCursor(cursor).TransactionHandle;
     if isc_blob_lookup_desc(@FStatus[0], @FDatabaseHandle, @TransactionHandle,
-         TableName, ColumnName, @BlobDesc, @Global) <> 0 then
+         TableName, ColumnName, @BlobDesc, nil) <> 0 then
       CheckError('Blob Charset', FStatus);
     Result := BlobDesc.blob_desc_charset;
+  end;
+
+  // Sets the element count of array definition aDef and adds its element definition, or makes it ftUnknown.
+  procedure SetArrayElementDef(aDef: TFieldDef; aIndex: integer);
+  var
+    lTransactionHandle: pointer;
+    lRelation, lColumn: AnsiString;
+    lSQLType, lSQLLen, lElementSize: integer;
+    lType: TFieldType;
+    lLen, lPrec: word;
+    lFound: boolean;
+  begin
+    lTransactionHandle := TIBCursor(cursor).TransactionHandle;
+    SetString(lRelation, PAnsiChar(@PSQLVar^.relname), PSQLVar^.relname_length);
+    SetString(lColumn, PAnsiChar(@PSQLVar^.sqlname), PSQLVar^.sqlname_length);
+    with TIBCursor(cursor) do
+      begin
+      lFound := (lRelation <> '') and (lColumn <> '')
+         and (isc_array_lookup_bounds(@FStatus[0], @FDatabaseHandle, @lTransactionHandle,
+                PAnsiChar(lRelation), PAnsiChar(lColumn), @ArrayDescs[aIndex]) = 0);
+      if lFound then
+        SetSliceArrayDesc(ArrayDescs[aIndex]);
+      if lFound and ArrayElementType(ArrayDescs[aIndex], lSQLType, lSQLLen, lElementSize) then
+        begin
+        TranslateFldType(lSQLType, 0, lSQLLen, ShortInt(ArrayDescs[aIndex].array_desc_scale), lType, lLen, lPrec);
+        aDef.Size := ArrayElementCount(ArrayDescs[aIndex]);
+        AddFieldDef(aDef.ChildDefs, 1, aDef.Name, lType, lLen, lPrec, True, False, False);
+        end
+      else
+        aDef.DataType := ftUnknown;
+      end;
   end;
 
 begin
@@ -1078,19 +1152,22 @@ begin
   with cursor as TIBCursor do
     begin
     setlength(FieldBinding,SQLDA^.SQLD);
+    setlength(ArrayDescs,SQLDA^.SQLD);
     for i := 0 to SQLDA^.SQLD - 1 do
       begin
       PSQLVar := @SQLDA^.SQLVar[i];
       TranslateFldType(PSQLVar^.SQLType, PSQLVar^.sqlsubtype, PSQLVar^.SQLLen, PSQLVar^.SQLScale,
         TransType, TransLen, TransPrec);
 
-      // [var]AnsiChar or blob column character set NONE or OCTETS overrides connection charset
+      // [var]char or blob column character set NONE or OCTETS overrides connection charset
       if (((TransType in [ftString, ftFixedChar]) and (PSQLVar^.sqlsubtype and $FF in [CS_NONE,CS_BINARY])) and not UseConnectionCharSetIfNone)
          or
          ((TransType = ftMemo) and (PSQLVar^.relname_length>0) and (PSQLVar^.sqlname_length>0) and (GetBlobCharset(@PSQLVar^.relname,@PSQLVar^.sqlname) in [CS_NONE,CS_BINARY])) then
-        FieldDefs.Add(PSQLVar^.AliasName, TransType, TransLen, TransPrec, (PSQLVar^.sqltype and 1)=0, False, i+1, CP_NONE)
+        lDef := FieldDefs.Add(PSQLVar^.AliasName, TransType, TransLen, TransPrec, (PSQLVar^.sqltype and 1)=0, False, i+1, CP_NONE)
       else
-        AddFieldDef(FieldDefs, i+1, PSQLVar^.AliasName, TransType, TransLen, TransPrec, True, (PSQLVar^.sqltype and 1)=0, False);
+        lDef := AddFieldDef(FieldDefs, i+1, PSQLVar^.AliasName, TransType, TransLen, TransPrec, True, (PSQLVar^.sqltype and 1)=0, False);
+      if TransType = ftArray then
+        SetArrayElementDef(lDef, i);
 
       FieldBinding[i] := i;
       end;
@@ -1139,6 +1216,52 @@ begin
   if e < 0 then
     Result := 1 / Result;
 end;
+
+
+// 10 to the power aExponent, for aExponent in 0..18.
+function Int64Power10(aExponent: integer): Int64;
+
+var
+  i: integer;
+
+begin
+  Result:=1;
+  for i:=1 to aExponent do
+    Result:=Result*10;
+end;
+
+
+// Currency value as an integer with -aScale decimals (aScale in -4..-1), rounded half to even.
+function CurrencyToScaledInt(aValue: Currency; aScale: integer): Int64;
+
+var
+  lDivisor, lRest: Int64;
+
+begin
+  lDivisor:=Int64Power10(4+aScale);
+  Result:=PInt64(@aValue)^ div lDivisor;
+  lRest:=Abs(PInt64(@aValue)^ mod lDivisor);
+  if (2*lRest>lDivisor) or ((2*lRest=lDivisor) and Odd(Result)) then
+    if aValue<0 then
+      Dec(Result)
+    else
+      Inc(Result);
+end;
+
+
+// Currency value of an integer with -aScale decimals (aScale in -4..-1); False if it is outside the Currency range.
+function ScaledIntToCurrency(aValue: Int64; aScale: integer; out aCurrency: Currency): Boolean;
+
+var
+  lFactor: Int64;
+
+begin
+  lFactor:=Int64Power10(4+aScale);
+  Result:=(aValue<=High(Int64) div lFactor) and (aValue>=Low(Int64) div lFactor);
+  if Result then
+    PInt64(@aCurrency)^:=aValue*lFactor;
+end;
+
 
 procedure TIBConnection.SetParameters(cursor : TSQLCursor; aTransation : TSQLTransaction; AParams : TParams);
 
@@ -1195,26 +1318,127 @@ var
     {$pop}
   end;
 
+  // Writes aText into the SQL_VARYING or SQL_TEXT parameter VSQLVar.
+  procedure SetTextParam(aText: rawbytestring);
+  var
+    lLen  : word;
+    lBuff : PAnsiChar;
+  begin
+    {$push}
+    {$R-}
+    lLen := length(aText); // a word is enough, since the max-length of a string in interbase is 32k
+    if ((VSQLVar^.SQLType and not 1) = SQL_VARYING) then
+      begin
+      VSQLVar^.SQLLen := lLen;
+      ReAllocMem(VSQLVar^.SQLData, VSQLVar^.SQLLen+2);
+      lBuff := VSQLVar^.SQLData;
+      move(lLen,lBuff^,sizeof(lLen));
+      inc(lBuff,sizeof(lLen));
+      end
+    else
+      begin
+      // The buffer-length is always VSQLVar^.sqllen, nothing more, nothing less
+      // so fill the complete buffer with valid data. Adding #0 will lead
+      // to problems, because the #0 will be seen as a part of the (binary) string
+      lBuff := VSQLVar^.SQLData;
+      lLen := VSQLVar^.sqllen;
+      aText := PadRight(aText,lLen);
+      end;
+    Move(aText[1], lBuff^, lLen);
+    {$pop}
+  end;
+
 var
   SQLVarNr : integer;
   si       : smallint;
   li       : LargeInt;
-  CurrBuff : PAnsiChar;
-  w        : word;
+  i128     : Int128Rec;
 
-begin
-  {$push}
-  {$R-}
-  with cursor as TIBCursor do for SQLVarNr := 0 to High(ParamBinding){AParams.count-1} do
-    begin
-    AParam := AParams[ParamBinding[SQLVarNr]];
-    VSQLVar := @in_sqlda^.SQLvar[SQLVarNr];
-    if AParam.IsNull then
-      VSQLVar^.SQLInd^ := -1
-    else
-      begin
-      VSQLVar^.SQLInd^ := 0;
+  // Stores the value of AParam in VSQLVar.
+  procedure SetValue; forward;
 
+  // Writes the variant array of AParam into a new array and stores its id in VSQLVar.
+  procedure SetArrayParam;
+  var
+    lTransactionHandle : pointer;
+    lDesc              : TISC_ARRAY_DESC;
+    lRelation, lColumn : AnsiString;
+    lSlice             : array of byte;
+    lSliceLen          : ISC_LONG;
+    lSQLType, lSQLLen, lElementSize, lCount, lLow, j : integer;
+    lArrayId           : ISC_QUAD;
+    lVar               : TXSQLVAR;
+    lParam             : TParam;
+    lSaveVar           : PXSQLVAR;
+    lSaveParam         : TParam;
+    lText              : rawbytestring;
+    lTextLen           : word;
+    lValue             : Variant;
+  begin
+    lTransactionHandle := aTransation.Handle;
+    SetString(lRelation, PAnsiChar(@VSQLVar^.relname), VSQLVar^.relname_length);
+    SetString(lColumn, PAnsiChar(@VSQLVar^.sqlname), VSQLVar^.sqlname_length);
+    if isc_array_lookup_bounds(@FStatus[0], @FDatabaseHandle, @lTransactionHandle,
+         PAnsiChar(lRelation), PAnsiChar(lColumn), @lDesc) <> 0 then
+      CheckError('TIBConnection.SetParameters array', FStatus);
+    SetSliceArrayDesc(lDesc);
+    if not ArrayElementType(lDesc, lSQLType, lSQLLen, lElementSize) then
+      DatabaseErrorFmt(SUnsupportedParameter, [FieldTypeNames[AParam.DataType]], Self);
+    lCount := ArrayElementCount(lDesc);
+    lSliceLen := lCount * lElementSize;
+    SetLength(lSlice, lSliceLen);
+    FillChar(lSlice[0], lSliceLen, 0);
+    lValue := AParam.Value;
+    lLow := VarArrayLowBound(lValue, 1);
+    if VarArrayHighBound(lValue, 1) - lLow + 1 < lCount then
+      lCount := VarArrayHighBound(lValue, 1) - lLow + 1;
+    FillChar(lVar, SizeOf(lVar), 0);
+    lVar.SQLType := lSQLType;
+    lVar.SQLScale := ShortInt(lDesc.array_desc_scale);
+    lParam := TParam.Create(nil);
+    lSaveVar := VSQLVar;
+    lSaveParam := AParam;
+    try
+      for j := 0 to lCount-1 do
+        if not (VarIsNull(lValue[lLow+j]) or VarIsEmpty(lValue[lLow+j])) then
+          begin
+          lParam.Clear;
+          lParam.DataType := ftUnknown;
+          lParam.Value := lValue[lLow+j];
+          lVar.SQLData := @lSlice[j*lElementSize];
+          lVar.SQLLen := lSQLLen;
+          if lSQLType = SQL_VARYING then
+            begin
+            lText := GetAsString(lParam);
+            if Length(lText) > lSQLLen then
+              SetLength(lText, lSQLLen);
+            lTextLen := Length(lText);
+            if lTextLen > 0 then
+              Move(lText[1], lVar.SQLData^, lTextLen);
+            end
+          else
+            begin
+            VSQLVar := @lVar;
+            AParam := lParam;
+            SetValue;
+            VSQLVar := lSaveVar;
+            AParam := lSaveParam;
+            end;
+          end;
+    finally
+      VSQLVar := lSaveVar;
+      AParam := lSaveParam;
+      lParam.Free;
+    end;
+    lArrayId := Default(ISC_QUAD);
+    if isc_array_put_slice(@FStatus[0], @FDatabaseHandle, @lTransactionHandle, @lArrayId, @lDesc,
+         @lSlice[0], @lSliceLen) <> 0 then
+      CheckError('TIBConnection.SetParameters array', FStatus);
+    Move(lArrayId, VSQLVar^.SQLData^, SizeOf(lArrayId));
+  end;
+
+  procedure SetValue;
+  begin
       case (VSQLVar^.sqltype and not 1) of
         SQL_SHORT, SQL_BOOLEAN_INTERBASE :
           begin
@@ -1237,10 +1461,10 @@ begin
           begin
             if VSQLVar^.sqlscale = 0 then
               li := AParam.AsLargeInt
-            else if AParam.DataType = ftFMTBcd then
+            else if (AParam.DataType = ftFMTBcd) or (-VSQLVar^.sqlscale > MaxBCDScale) then
               li := AParam.AsFMTBCD * IntPower10(-VSQLVar^.sqlscale)
             else
-              li := Round(AParam.AsCurrency * IntPower10(-VSQLVar^.sqlscale));
+              li := CurrencyToScaledInt(AParam.AsCurrency, VSQLVar^.sqlscale);
             Move(li, VSQLVar^.SQLData^, VSQLVar^.SQLLen);
           end;
         SQL_DOUBLE, SQL_FLOAT:
@@ -1260,34 +1484,54 @@ begin
             else
               s := GetAsString(AParam);
           end;
-          w := length(s); // a word is enough, since the max-length of a string in interbase is 32k
-          if ((VSQLVar^.SQLType and not 1) = SQL_VARYING) then
-            begin
-            VSQLVar^.SQLLen := w;
-            ReAllocMem(VSQLVar^.SQLData, VSQLVar^.SQLLen+2);
-            CurrBuff := VSQLVar^.SQLData;
-            move(w,CurrBuff^,sizeof(w));
-            inc(CurrBuff,sizeof(w));
-            end
-          else
-            begin
-            // The buffer-length is always VSQLVar^.sqllen, nothing more, nothing less
-            // so fill the complete buffer with valid data. Adding #0 will lead
-            // to problems, because the #0 will be seen as a part of the (binary) string
-            CurrBuff := VSQLVar^.SQLData;
-            w := VSQLVar^.sqllen;
-            s := PadRight(s,w);
-            end;
-          Move(s[1], CurrBuff^, w);
+          SetTextParam(s);
           end;
         SQL_TYPE_DATE, SQL_TYPE_TIME, SQL_TIMESTAMP :
-          SetDateTime(VSQLVar^.SQLData, AParam.AsDateTime, VSQLVar^.SQLType);
+          if AParam.DataType in [ftString, ftFixedChar, ftWideString, ftFixedWideChar] then
+            begin
+            // Passed as text, converted by the server
+            VSQLVar^.SQLType := SQL_VARYING or (VSQLVar^.SQLType and 1);
+            SetTextParam(GetAsString(AParam));
+            end
+          else
+            SetDateTime(VSQLVar^.SQLData, AParam.AsDateTime, VSQLVar^.SQLType);
         SQL_BOOLEAN_FIREBIRD:
           PByte(VSQLVar^.SQLData)^ := Byte(AParam.AsBoolean);
+        SQL_INT128:
+          begin
+            i128 := BCDToInt128(AParam.AsFMTBCD);
+            Move(i128, VSQLVar^.SQLData^, VSQLVar^.SQLLen);
+          end;
+        SQL_DEC16:
+          PQWord(VSQLVar^.SQLData)^ := BCDToDPDec64(AParam.AsFMTBCD);
+        SQL_ARRAY:
+          SetArrayParam;
       else
         if (VSQLVar^.sqltype <> SQL_NULL) then
           DatabaseErrorFmt(SUnsupportedParameter,[FieldTypeNames[AParam.DataType]],self);
       end {case}
+  end;
+
+begin
+  {$push}
+  {$R-}
+  with cursor as TIBCursor do for SQLVarNr := 0 to High(ParamBinding){AParams.count-1} do
+    begin
+    AParam := AParams[ParamBinding[SQLVarNr]];
+    VSQLVar := @in_sqlda^.SQLvar[SQLVarNr];
+    if (SQLVarNr < Length(FInVarTypes)) and (VSQLVar^.SQLType <> FInVarTypes[SQLVarNr].SQLType) then
+      begin
+      // Restore a date/time variable that a previous string parameter changed to SQL_VARYING
+      VSQLVar^.SQLType := FInVarTypes[SQLVarNr].SQLType;
+      VSQLVar^.SQLLen := FInVarTypes[SQLVarNr].SQLLen;
+      ReAllocMem(VSQLVar^.SQLData, VSQLVar^.SQLLen);
+      end;
+    if AParam.IsNull then
+      VSQLVar^.SQLInd^ := -1
+    else
+      begin
+      VSQLVar^.SQLInd^ := 0;
+      SetValue;
       end;
     end;
   {$pop}
@@ -1296,11 +1540,137 @@ end;
 function TIBConnection.LoadField(cursor : TSQLCursor; FieldDef : TFieldDef; buffer : pointer; out CreateBlob : boolean) : boolean;
 
 var
-  VSQLVar    : PXSQLVAR;
+  VSQLVar : PXSQLVAR;
+  lIndex  : integer;
+
+begin
+  CreateBlob := False;
+  with cursor as TIBCursor do
+    begin
+    {$push}
+    {$R-}
+    lIndex := FieldBinding[FieldDef.FieldNo-1];
+    VSQLVar := @SQLDA^.SQLVar[lIndex];
+    {$pop}
+    if FieldDef.DataType <> ftArray then
+      Result := LoadSQLVarValue(VSQLVar, FieldDef, buffer)
+    else if assigned(VSQLVar^.SQLInd) and (VSQLVar^.SQLInd^ = -1) then
+      Result := False
+    else
+      begin
+      LoadArrayValue(TIBCursor(cursor), lIndex, FieldDef, buffer);
+      Result := True;
+      end;
+    end;
+end;
+
+
+function TIBConnection.ArrayElementType(const aDesc: TISC_ARRAY_DESC; out aSQLType, aSQLLen, aElementSize: integer): boolean;
+
+const
+  blr_bool = 23;
+
+begin
+  Result := True;
+  aSQLLen := aDesc.array_desc_length;
+  aElementSize := aDesc.array_desc_length;
+  case aDesc.array_desc_dtype of
+    blr_short : aSQLType := SQL_SHORT;
+    blr_long : aSQLType := SQL_LONG;
+    blr_int64 : aSQLType := SQL_INT64;
+    blr_float : aSQLType := SQL_FLOAT;
+    blr_double, blr_d_float : aSQLType := SQL_DOUBLE;
+    blr_text, blr_text2 : aSQLType := SQL_TEXT;
+    blr_cstring :
+      begin
+      aSQLType := SQL_VARYING;
+      aSQLLen := aDesc.array_desc_length-1;
+      end;
+    blr_sql_date : aSQLType := SQL_TYPE_DATE;
+    blr_sql_time : aSQLType := SQL_TYPE_TIME;
+    blr_timestamp : aSQLType := SQL_TIMESTAMP;
+    blr_bool : aSQLType := SQL_BOOLEAN_FIREBIRD;
+  else
+    Result := False;
+  end;
+end;
+
+
+procedure TIBConnection.SetSliceArrayDesc(var aDesc: TISC_ARRAY_DESC);
+
+begin
+  if aDesc.array_desc_dtype in [blr_varying, blr_varying2] then
+    begin
+    aDesc.array_desc_dtype := blr_cstring;
+    Inc(aDesc.array_desc_length);
+    end;
+end;
+
+
+function TIBConnection.ArrayElementCount(const aDesc: TISC_ARRAY_DESC): integer;
+
+var
+  i : integer;
+
+begin
+  Result := 1;
+  for i := 0 to aDesc.array_desc_dimensions-1 do
+    Result := Result * (aDesc.array_desc_bounds[i].array_bound_upper - aDesc.array_desc_bounds[i].array_bound_lower + 1);
+end;
+
+
+procedure TIBConnection.LoadArrayValue(cursor: TIBCursor; aIndex: integer; FieldDef: TFieldDef; buffer: pointer);
+
+var
+  lDesc : TISC_ARRAY_DESC;
+  lTransactionHandle : pointer;
+  lSlice : array of byte;
+  lSliceLen : ISC_LONG;
+  lSQLType, lSQLLen, lElementSize, i : integer;
+  lVar : TXSQLVAR;
+  lElement : TFieldDef;
+  lDataSet : TCustomBufDataset;
+
+begin
+  {$push}
+  {$R-}
+  lDesc := cursor.ArrayDescs[aIndex];
+  ArrayElementType(lDesc, lSQLType, lSQLLen, lElementSize);
+  lSliceLen := FieldDef.Size * lElementSize;
+  SetLength(lSlice, lSliceLen);
+  FillChar(lSlice[0], lSliceLen, 0);
+  lTransactionHandle := cursor.TransactionHandle;
+  if isc_array_get_slice(@FStatus[0], @FDatabaseHandle, @lTransactionHandle, PISC_QUAD(cursor.SQLDA^.SQLVar[aIndex].SQLData),
+       @lDesc, @lSlice[0], @lSliceLen) <> 0 then
+    CheckError('TIBConnection.LoadField array', FStatus);
+  lElement := FieldDef.ChildDefs[0];
+  lDataSet := (FieldDef.Collection as TFieldDefs).Dataset as TCustomBufDataset;
+  FillChar(lVar, SizeOf(lVar), 0);
+  if lSQLType = SQL_VARYING then
+    lVar.SQLType := SQL_TEXT
+  else
+    lVar.SQLType := lSQLType;
+  lVar.SQLLen := lSQLLen;
+  lVar.SQLScale := ShortInt(lDesc.array_desc_scale);
+  for i := 0 to FieldDef.Size-1 do
+    begin
+    lVar.SQLData := @lSlice[i*lElementSize];
+    if LoadSQLVarValue(@lVar, lElement, lDataSet.ArrayElementBuffer(FieldDef, buffer, i)) then
+      lDataSet.SetArrayElementNull(FieldDef, buffer, i, False);
+    end;
+  {$pop}
+end;
+
+
+function TIBConnection.LoadSQLVarValue(VSQLVar : PXSQLVAR; FieldDef : TFieldDef; buffer : pointer) : boolean;
+
+type
+  PInt128Rec = ^Int128Rec;
+var
   VarcharLen : word;
-  CurrBuff     : PAnsiChar;
-  c            : currency;
-  AFmtBcd      : tBCD;
+  CurrBuff   : PAnsiChar;
+  c          : currency;
+  AFmtBcd    : tBCD;
 
   function BcdDivPower10(Dividend: largeint; e: integer): TBCD;
   var d: double;
@@ -1310,22 +1680,10 @@ var
   end;
 
 begin
-  CreateBlob := False;
-  with cursor as TIBCursor do
-    begin
     {$push}
     {$R-}
-    VSQLVar := @SQLDA^.SQLVar[ FieldBinding[FieldDef.FieldNo-1] ];
-
-    // Joost, 5 jan 2006: I disabled the following, since it's useful for
-    // debugging, but it also slows things down. In principle things can only go
-    // wrong when FieldDefs is changed while the dataset is opened. A user just
-    // shoudn't do that. ;) (The same is done in PQConnection)
-
-    // if VSQLVar^.AliasName <> FieldDef.Name then
-    // DatabaseErrorFmt(SFieldNotFound,[FieldDef.Name],self);
     if assigned(VSQLVar^.SQLInd) and (VSQLVar^.SQLInd^ = -1) then
-      result := false
+      Result := False
     else
       begin
 
@@ -1338,10 +1696,16 @@ begin
         else
           begin
           CurrBuff := SQLData;
-          VarCharLen := FieldDef.Size;
+          // A UTF8 CHAR(n) value is padded to 4*n bytes; it holds the first n characters
+          if FieldDef.CodePage = CP_UTF8 then
+            VarCharLen := UTF8PrefixLength(PByte(SQLData), SQLLen, FieldDef.Size)
+          else
+            VarCharLen := FieldDef.Size;
+          if VarCharLen > SQLLen then
+            VarCharLen := SQLLen;
           end;
 
-      Result := true;
+      Result := True;
       case FieldDef.DataType of
         ftBCD :
           begin
@@ -1350,7 +1714,7 @@ begin
               4 : c := PLongint(CurrBuff)^  / IntPower10(-VSQLVar^.SQLScale);
               8 : if Dialect < 3 then
                     c := PDouble(CurrBuff)^
-                  else
+                  else if not ScaledIntToCurrency(PLargeint(CurrBuff)^, VSQLVar^.SQLScale, c) then
                     c := PLargeint(CurrBuff)^ / IntPower10(-VSQLVar^.SQLScale);
               else
                 Result := False; // Just to be sure, in principle this will never happen
@@ -1359,15 +1723,23 @@ begin
           end;
         ftFMTBcd :
           begin
-            case VSQLVar^.SQLLen of
-              2 : AFmtBcd := BcdDivPower10(PSmallint(CurrBuff)^, -VSQLVar^.SQLScale);
-              4 : AFmtBcd := BcdDivPower10(PLongint(CurrBuff)^,  -VSQLVar^.SQLScale);
-              8 : if Dialect < 3 then
-                    AFmtBcd := PDouble(CurrBuff)^
-                  else
-                    AFmtBcd := BcdDivPower10(PLargeint(CurrBuff)^, -VSQLVar^.SQLScale);
+            case (VSQLVar^.sqltype and not 1) of
+              SQL_DEC16:
+                AFmtBcd := DPDec64ToBcd(PQWord(CurrBuff)^);
+              SQL_DEC34:
+                Result := False; // Not implemented yet
               else
-                Result := False; // Just to be sure, in principle this will never happen
+                case VSQLVar^.SQLLen of
+                  2 : AFmtBcd := BcdDivPower10(PSmallint(CurrBuff)^, -VSQLVar^.SQLScale);
+                  4 : AFmtBcd := BcdDivPower10(PLongint(CurrBuff)^,  -VSQLVar^.SQLScale);
+                  8 : if Dialect < 3 then
+                        AFmtBcd := PDouble(CurrBuff)^
+                      else
+                        AFmtBcd := BcdDivPower10(PLargeint(CurrBuff)^, -VSQLVar^.SQLScale);
+                  16: AFmtBcd := Int128ToBcd(PInt128Rec(CurrBuff)^);
+                  else
+                    Result := False; // Just to be sure, in principle this will never happen
+                end; {case}
             end; {case}
             Move(AFmtBcd, buffer^ , sizeof(AFmtBcd));
           end;
@@ -1410,13 +1782,12 @@ begin
           end
         else
           begin
-            result := false;
-            databaseerrorfmt(SUnsupportedFieldType, [Fieldtypenames[FieldDef.DataType], Self]);
+            Result := False;
+            DatabaseErrorFmt(SUnsupportedFieldType, [Fieldtypenames[FieldDef.DataType], Self]);
           end
       end;  { case }
       end; { if/else }
       {$pop}
-    end; { with cursor }
 end;
 
 {$DEFINE SUPPORT_MSECS}
@@ -1502,7 +1873,7 @@ var
 begin
   {$IFNDEF SUPPORT_MSECS}
   DateTimeToSystemTime(PTime,STime);
-  
+
   CTime.tm_year := STime.Year - 1900;
   CTime.tm_mon  := STime.Month -1;
   CTime.tm_mday := STime.Day;
@@ -1609,7 +1980,7 @@ begin
                         'WHERE '+
                           '(r.rdb$system_flag = 0 or r.rdb$system_flag is null) and (rdb$relation_name = ''' + Uppercase(SchemaObjectName) + ''') ' +
                         'ORDER BY '+
-                          'r.rdb$field_name';
+                          'r.rdb$field_position';
     stSequences  : s := 'SELECT ' +
                           'rdb$generator_id         as recno,' +
                           '''' + DatabaseName + ''' as sequence_catalog,' +
@@ -1801,7 +2172,7 @@ var info_request       : string;
     subBlockSize       : integer;
     SelectedRows,
     InsertedRows       : integer;
-    
+
 begin
   SelectedRows:=-1;
   InsertedRows:=-1;
@@ -1845,12 +2216,12 @@ class function TIBConnectionDef.TypeName: String;
 begin
   Result:='Firebird';
 end;
-  
+
 class function TIBConnectionDef.ConnectionClass: TSQLConnectionClass;
 begin
   Result:=TIBConnection;
 end;
-    
+
 class function TIBConnectionDef.Description: String;
 begin
   Result:='Connect to Firebird/Interbase directly via the client library';

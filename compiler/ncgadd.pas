@@ -110,7 +110,16 @@ interface
         if (left.location.loc=LOC_FPUREGISTER) and
            (node_resources_fpu(right)>=maxfpuregs) then
           begin
-            hlcg.location_force_mem(current_asmdata.CurrAsmList,left.location,left.resultdef);
+            { an intermediate currency value need not be a whole number of
+              units of its scale (an operand divided by 10000, a quotient), and
+              a currency temp would round it, so keep it as extended }
+            if is_currency(left.resultdef) and (left.resultdef.typ=floatdef) then
+              begin
+                left.location.size:=OS_F80;
+                hlcg.location_force_mem(current_asmdata.CurrAsmList,left.location,s80floattype);
+              end
+            else
+              hlcg.location_force_mem(current_asmdata.CurrAsmList,left.location,left.resultdef);
             pushedfpu:=true;
           end;
 {$endif x86 and not llvm}
@@ -182,8 +191,9 @@ interface
             { when it is not allowed to swap we have a constant on
               left, that will give problems }
             if not allow_swap then
-              internalerror(200307043);
-            swapleftright;
+              hlcg.location_force_reg(current_asmdata.CurrAsmList,left.location,left.resultdef,left.resultdef,false)
+            else
+              swapleftright;
           end;
       end;
 
@@ -312,7 +322,7 @@ interface
       var
         tmpreg : tregister;
         mask,
-        setbase : aint;
+        setbase : asizeint;
         cgop    : TOpCg;
       begin
         if nodetype<>addn then
@@ -665,7 +675,7 @@ interface
         ovloc.loc:=LOC_VOID;
 
         pass_left_right;
-        force_reg_left_right(false,true);
+        force_reg_left_right(true,true);
         set_result_location_reg;
 
         { determine if the comparison will be unsigned }

@@ -157,25 +157,29 @@ begin
 end;
 
 procedure TranslateMxcsr(mxcsr: longword; var code: longint);
+var
+  lUnmasked : longword;
 begin
+  // Only consider unmasked flags (issue #36900)
+  lUnmasked:=mxcsr and not (mxcsr shr 7) and $3F;
   { we can return only one value, further one's are lost }
   { InvalidOp }
-  if (mxcsr and 1)<>0 then
+  if (lUnmasked and 1)<>0 then
     code:=-207
   { Denormal }
-  else if (mxcsr and 2)<>0 then
+  else if (lUnmasked and 2)<>0 then
     code:=-206
   { !!reZeroDivide }
-  else if (mxcsr and 4)<>0 then
+  else if (lUnmasked and 4)<>0 then
     code:=-208
   { reOverflow }
-  else if (mxcsr and 8)<>0 then
+  else if (lUnmasked and 8)<>0 then
     code:=-205
   { Underflow }
-  else if (mxcsr and 16)<>0 then
+  else if (lUnmasked and 16)<>0 then
     code:=-206
   { Precision }
-  else if (mxcsr and 32)<>0 then
+  else if (lUnmasked and 32)<>0 then
     code:=-207
   else { this should not happen }
     code:=-255
@@ -201,7 +205,7 @@ begin
     CurFilt:=@PFilterRec(Filter+sizeof(Longint))[i];
     if (CurFilt^.RvaClass=$FFFFFFFF) or
       { TODO: exception might be coming from another module, need more advanced comparing }
-      (ExClass.InheritsFrom({$if not defined(ver3_0) and not defined(ver3_2)}PClass(imagebase+CurFilt^.RvaClass)^{$else}TClass(imagebase+CurFilt^.RvaClass){$endif})) then
+      (ExClass.InheritsFrom({$if not defined(ver3_2)}PClass(imagebase+CurFilt^.RvaClass)^{$else}TClass(imagebase+CurFilt^.RvaClass){$endif})) then
     begin
       result:=Pointer(imagebase+CurFilt^.RvaHandler);
       exit;
@@ -401,13 +405,16 @@ function Dll_entry{$ifdef FPC_HAS_INDIRECT_ENTRY_INFORMATION}(constref info : TE
      case DLLreason of
        DLL_PROCESS_ATTACH :
          begin
-           MainThreadIdWin32 := Win32GetCurrentThreadId;
+           DllProcessAttachPerformed := true;
 
            If SetJmp(DLLBuf) = 0 then
              begin
 {$ifdef FPC_USE_SEH}
                try
 {$endif}
+{$ifndef LEGACYHEAP}
+               DeferInitHeapProcessWide;
+{$endif ndef LEGACYHEAP}
 {$ifdef FPC_HAS_INDIRECT_ENTRY_INFORMATION}
                EntryInformation.PascalMain();
 {$else FPC_HAS_INDIRECT_ENTRY_INFORMATION}
@@ -448,7 +455,7 @@ function Dll_entry{$ifdef FPC_HAS_INDIRECT_ENTRY_INFORMATION}(constref info : TE
          end;
        DLL_PROCESS_DETACH :
          begin
-           if MainThreadIDWin32=0 then // already been here.
+           if not DllProcessAttachPerformed then // already been here.
              exit;
            If SetJmp(DLLBuf) = 0 then
              begin
@@ -457,10 +464,13 @@ function Dll_entry{$ifdef FPC_HAS_INDIRECT_ENTRY_INFORMATION}(constref info : TE
                InternalExit;
              end;
 
+{$ifndef LEGACYHEAP}
+           DoneHeapProcessWide; { Iterates alive “HeapInc.ThreadState”s so requires alive threadvars, careful. }
+{$endif ndef LEGACYHEAP}
            SysReleaseThreadVars;
            { Free TLS resources used by ThreadVars }
            SysFiniMultiThreading;
-           MainThreadIDWin32:=0;
+           DllProcessAttachPerformed:=false;
          end;
      end;
      DllInitState:=-1;
@@ -471,7 +481,7 @@ function Dll_entry{$ifdef FPC_HAS_INDIRECT_ENTRY_INFORMATION}(constref info : TE
                     Error Message writing using messageboxes
 ****************************************************************************}
 
-function MessageBox(w1:THandle;l1,l2:pointer;w2:longint):longint;
+function MessageBox(hWnd:THandle;lpText,lpCaption:PAnsiChar;uType:uint32):longint;
    stdcall;external 'user32' name 'MessageBoxA';
 
 const
@@ -480,43 +490,79 @@ var
   ErrorBuf : array[0..ErrorBufferLength] of AnsiChar;
   ErrorLen : SizeInt;
 
+procedure ShowError(final: boolean);
+const
+  IDCANCEL = 2;
+var
+  showStart, showEnd, tailStart, errLen: SizeInt;
+begin
+  errLen:=ErrorLen; { Local copy of ErrorLen, to soften (when multithreading) or avoid (with single thread) reenterancy issues. }
+  { See e.g. comment in ErrorOpen about why not set ErrorLen := 0 there. }
+  tailStart:=errLen;
+  if tailStart=0 then
+    exit;
+
+  { Search for last line ending to show prettier message.
+    line1 #13 #10 line2 #13 #10 line3
+                        ^       ^
+                   showEnd     tailStart
+    #0 is then written at showEnd (possibly overwriting EOL character). In the worst case of race, there always will be #0 at ErrorBufferLength. }
+  if not final then
+    begin
+      while (tailStart>ErrorBufferLength div 2) and not (ErrorBuf[tailStart-1] in [#13,#10]) do
+        dec(tailStart);
+      if tailStart=ErrorBufferLength div 2 then
+        tailStart:=errLen;
+    end;
+
+  if not NoErrMsg then
+    begin
+      { Strip trailing EOLs even if final. Required when not final (to have a spare character for #0), but even if final, they aren’t pretty and don’t add to anything. }
+      showEnd:=tailStart;
+      while (showEnd>0) and (ErrorBuf[showEnd-1] in [#13,#10]) do
+        dec(showEnd);
+
+      { Also strip starting EOLs. }
+      showStart:=0;
+      while (showStart<showEnd) and (ErrorBuf[showStart] in [#13,#10]) do
+        inc(showStart);
+
+      ErrorBuf[showEnd]:=#0;
+      NoErrMsg:=NoErrMsg or (MessageBox(0,@ErrorBuf[showStart],nil,ord(not final) {MB_OK is 0 and MB_OKCANCEL is 1})=IDCANCEL);
+    end;
+
+  dec(errLen,tailStart);
+  Move(ErrorBuf[tailStart],ErrorBuf[0],errLen*sizeof(ErrorBuf[0]));
+  ErrorLen:=errLen;
+end;
+
 procedure ErrorWrite(Var F: TextRec);
 {
   An error message should always end with #13#10#13#10
 }
 var
-  i : SizeInt;
+  i,errLen : SizeInt;
 Begin
   while F.BufPos>0 do
     begin
-      begin
-        if F.BufPos+ErrorLen>ErrorBufferLength then
-          i:=ErrorBufferLength-ErrorLen
-        else
-          i:=F.BufPos;
-        Move(F.BufPtr^,ErrorBuf[ErrorLen],i);
-        inc(ErrorLen,i);
-        ErrorBuf[ErrorLen]:=#0;
-      end;
-      if ErrorLen=ErrorBufferLength then
-        begin
-          if not NoErrMsg then
-            MessageBox(0,@ErrorBuf,PAnsiChar('Error'),0);
-          ErrorLen:=0;
-        end;
+      errLen:=ErrorLen; { Not required for single thread unlike in ShowError, but still prevents crashes on races. }
+      i:=ErrorBufferLength-errLen;
+      if i>F.BufPos then
+        i:=F.BufPos;
+      Move(F.BufPtr^,ErrorBuf[errLen],i);
+      inc(errLen,i);
+      ErrorLen:=errLen;
+      if errLen=ErrorBufferLength then
+        ShowError(false);
       Dec(F.BufPos,i);
+      Move(PAnsiChar(F.BufPtr^)[i],F.BufPtr^[0],F.BufPos);
     end;
 End;
 
 
 procedure ErrorClose(Var F: TextRec);
 begin
-  if ErrorLen>0 then
-   begin
-     MessageBox(0,@ErrorBuf,PAnsiChar('Error'),0);
-     ErrorLen:=0;
-   end;
-  ErrorLen:=0;
+  ShowError(true);
 end;
 
 
@@ -525,7 +571,7 @@ Begin
   TextRec(F).InOutFunc:=@ErrorWrite;
   TextRec(F).FlushFunc:=@ErrorWrite;
   TextRec(F).CloseFunc:=@ErrorClose;
-  ErrorLen:=0;
+  { Better not to set ErrorLen := 0 here: MessageBox performed by ShowError might/will lead to TLS callbacks that might/will open their own stderrs... }
 End;
 
 
@@ -534,6 +580,14 @@ begin
   Assign(T,'');
   TextRec(T).OpenFunc:=@ErrorOpen;
   Rewrite(T);
+end;
+
+
+{ Give a standard text file DefaultSystemCodePage when its handle is not a console. }
+procedure SetRedirectedStdIOCodePage(var f: Text);
+begin
+  if GetFileType(TextRec(f).Handle)<>FILE_TYPE_CHAR then
+    TextRec(f).CodePage:=DefaultSystemCodePage;
 end;
 
 
@@ -565,6 +619,11 @@ begin
      OpenStdIO(ErrOutput,fmOutput,StdErrorHandle);
      OpenStdIO(StdOut,fmOutput,StdOutputHandle);
      OpenStdIO(StdErr,fmOutput,StdErrorHandle);
+     SetRedirectedStdIOCodePage(Input);
+     SetRedirectedStdIOCodePage(Output);
+     SetRedirectedStdIOCodePage(ErrOutput);
+     SetRedirectedStdIOCodePage(StdOut);
+     SetRedirectedStdIOCodePage(StdErr);
    end;
 end;
 
@@ -607,6 +666,19 @@ procedure Win32Unicode2AnsiMove(source:punicodechar;var dest:RawByteString;cp : 
       end;
   end;
 
+{ the flags MultiByteToWideChar takes for cp: it refuses MB_PRECOMPOSED for
+  these code pages }
+function Win32MultiByteFlags(cp : TSystemCodePage) : DWORD;
+  begin
+    case cp of
+    // Under https://docs.microsoft.com/en-us/windows/desktop/api/stringapiset/nf-stringapiset-multibytetowidechar
+      CP_UTF8, CP_UTF7, 50220, 50221, 50222, 50225, 50227, 50229, 52936, 54936, 55000..55004, 57002..57011, 42:
+        result:=0;
+      else
+        result:=MB_PRECOMPOSED;
+      end;
+  end;
+
 procedure Win32Ansi2UnicodeMove(source:PAnsiChar;cp : TSystemCodePage;var dest:UnicodeString;len:SizeInt);
   var
     destlen: SizeInt;
@@ -614,16 +686,10 @@ procedure Win32Ansi2UnicodeMove(source:PAnsiChar;cp : TSystemCodePage;var dest:U
   begin
     // retrieve length including trailing #0
     // not anymore, because this must also be usable for single characters
-    case cp of
-    // Under https://docs.microsoft.com/en-us/windows/desktop/api/stringapiset/nf-stringapiset-multibytetowidechar
-      CP_UTF8, CP_UTF7, 50220, 50221, 50222, 50225, 50227, 50229, 57002..57011, 42:
-                           dwFlags:=0
-      else
-        dwFlags:=MB_PRECOMPOSED;
-      end;
+    dwFlags:=Win32MultiByteFlags(cp);
     destlen:=MultiByteToWideChar(cp, dwFlags, source, len, nil, 0);
     { destlen=0 means that Windows cannot convert, so call the default
-      handler. This is similiar to what unix does and is a good fallback
+      handler. This is similar to what unix does and is a good fallback
       if rawbyte strings are passed }
     if destlen=0 then
       begin
@@ -637,6 +703,28 @@ procedure Win32Ansi2UnicodeMove(source:PAnsiChar;cp : TSystemCodePage;var dest:U
         MultiByteToWideChar(cp, dwFlags, source, len, @dest[1], destlen);
         PUnicodeRec(pointer(dest)-UnicodeFirstOff)^.CodePage:=CP_UTF16;
       end;
+  end;
+
+
+{ Ansi2UnicodeBufProc of the widestring manager, using MultiByteToWideChar. }
+function Win32Ansi2UnicodeBuf(Source: PAnsiChar; SourceLen: SizeInt; CodePage: TSystemCodePage; Flags: Cardinal;
+  Dest: PUnicodeChar; DestLen: SizeInt): SizeInt;
+
+  begin
+    if (SourceLen>High(longint)) or (DestLen>High(longint)) then
+      exit(-1);
+    Result:=MultiByteToWideChar(CodePage,Flags,Source,SourceLen,Dest,DestLen);
+  end;
+
+
+{ Unicode2AnsiBufProc of the widestring manager, using WideCharToMultiByte. }
+function Win32Unicode2AnsiBuf(Source: PUnicodeChar; SourceLen: SizeInt; CodePage: TSystemCodePage; Flags: Cardinal;
+  Dest: PAnsiChar; DestLen: SizeInt; DefaultChar: PAnsiChar; UsedDefaultChar: PLongBool): SizeInt;
+
+  begin
+    if (SourceLen>High(longint)) or (DestLen>High(longint)) then
+      exit(-1);
+    Result:=WideCharToMultiByte(CodePage,Flags,Source,SourceLen,Dest,DestLen,DefaultChar,UsedDefaultChar);
   end;
 
 
@@ -668,10 +756,7 @@ procedure Win32Ansi2WideMove(source:PAnsiChar;cp : TSystemCodePage;var dest:wide
   begin
     // retrieve length including trailing #0
     // not anymore, because this must also be usable for single characters
-    if cp=CP_UTF8 then
-      dwFlags:=0
-    else
-      dwFlags:=MB_PRECOMPOSED;
+    dwFlags:=Win32MultiByteFlags(cp);
     destlen:=MultiByteToWideChar(cp, dwFlags, source, len, nil, 0);
     // this will null-terminate
     setlength(dest, destlen);
@@ -729,14 +814,13 @@ function Win32GetStandardCodePage(const stdcp: TStandardCodePageEnum): TSystemCo
     end;
   end;
 
-{ there is a similiar procedure in sysutils which inits the fields which
+{ there is a similar procedure in sysutils which inits the fields which
   are only relevant for the sysutils units }
 procedure InitWin32Widestrings;
   var
     i: longint;
     ptable: PWStrInitEntry;
   begin
-{$if not(defined(VER2_2) or defined(VER2_4))}
     { assign initial values to global Widestring typed consts }
     for i:=1 to WStrInitTablesTable^.count do
       begin
@@ -747,7 +831,6 @@ procedure InitWin32Widestrings;
             Inc(ptable);
           end;
       end;
-{$endif}
 
     { Note: since WideChar=UnicodeChar and PWideChar=PUnicodeChar,
       Wide2AnsiMoveProc is identical to Unicode2AnsiStrMoveProc. }
@@ -762,6 +845,8 @@ procedure InitWin32Widestrings;
     widestringmanager.Ansi2UnicodeMoveProc:=@Win32Ansi2UnicodeMove;
     widestringmanager.UpperUnicodeStringProc:=@Win32UnicodeUpper;
     widestringmanager.LowerUnicodeStringProc:=@Win32UnicodeLower;
+    widestringmanager.Ansi2UnicodeBufProc:=@Win32Ansi2UnicodeBuf;
+    widestringmanager.Unicode2AnsiBufProc:=@Win32Unicode2AnsiBuf;
     { Codepage }
     widestringmanager.GetStandardCodePageProc:=@Win32GetStandardCodePage;
 
@@ -775,14 +860,14 @@ type
   WINBOOL = longbool;
   PHANDLER_ROUTINE = function (dwCtrlType:DWORD):WINBOOL; stdcall;
 
-function SetConsoleCtrlHandler(HandlerRoutine:PHANDLER_ROUTINE; Add:WINBOOL):WINBOOL; stdcall; 
+function SetConsoleCtrlHandler(HandlerRoutine:PHANDLER_ROUTINE; Add:WINBOOL):WINBOOL; stdcall;
   external 'kernel32' name 'SetConsoleCtrlHandler';
 
 function WinCtrlBreakHandler(dwCtrlType:DWORD): WINBOOL;stdcall;
 const
   CTRL_BREAK_EVENT = 1;
 begin
-  if Assigned(CtrlBreakHandler) then 
+  if Assigned(CtrlBreakHandler) then
     Result:=CtrlBreakHandler((dwCtrlType and CTRL_BREAK_EVENT > 0))
   else
     Result:=false;
@@ -791,7 +876,7 @@ end;
 function SysSetCtrlBreakHandler (Handler: TCtrlBreakHandler): TCtrlBreakHandler;
 begin
   (* Return either nil or previous handler *)
-  if (Assigned(CtrlBreakHandler)) and (not Assigned(Handler)) then   
+  if (Assigned(CtrlBreakHandler)) and (not Assigned(Handler)) then
     SetConsoleCtrlHandler(@WinCtrlBreakHandler, false)
   else if (not Assigned(CtrlBreakHandler)) and (Assigned(Handler)) then
     SetConsoleCtrlHandler(@WinCtrlBreakHandler, true);

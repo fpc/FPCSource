@@ -1,4 +1,4 @@
-{ %OPT=-CE }
+{ %OPT=-CE -OoNOCONSTPROP }
 { %result=217 }
 
 { Source provided for Free Pascal Bug Report 4100 }
@@ -20,5 +20,5 @@
         writeln('test');
         writeln(StrToFloat('1e7'));
         writeln(Z);
-        end.
+    end.
 

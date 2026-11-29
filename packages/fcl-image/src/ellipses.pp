@@ -38,6 +38,9 @@ procedure FillEllipseHashDiagCross (Canv:TFPCustomCanvas; const Bounds:TRect; wi
 procedure FillEllipseHashCross (Canv:TFPCustomCanvas; const Bounds:TRect; width:integer; const c:TFPColor);
 procedure FillEllipseImage (Canv:TFPCustomCanvas; const Bounds:TRect; const Image:TFPCustomImage);
 procedure FillEllipseImageRel (Canv:TFPCustomCanvas; const Bounds:TRect; const Image:TFPCustomImage);
+// Fills the ellipse with the hatch aStyle counted from (aOriginX, aOriginY).
+procedure FillEllipseHatch (Canv:TFPCustomCanvas; const Bounds:TRect; aStyle:TFPBrushStyle;
+  aWidth, aOriginX,aOriginY:integer; const c:TFPColor);
 
 type
 
@@ -71,6 +74,12 @@ type
   end;
 
 implementation
+
+{$IFDEF FPC_DOTTEDUNITS}
+uses FpImage.PixelTools;
+{$ELSE FPC_DOTTEDUNITS}
+uses PixTools;
+{$ENDIF FPC_DOTTEDUNITS}
 
 constructor TEllipseInfo.Create;
 begin
@@ -116,10 +125,10 @@ begin
   result := GetInfoForX (x, r);
   if assigned(r) then
     begin
-    ytopmax := ytopmax;
-    ytopmin := ytopmin;
-    ybotmax := ybotmax;
-    ybotmin := ybotmin;
+    ytopmax := r^.ytopmax;
+    ytopmin := r^.ytopmin;
+    ybotmax := r^.ybotmax;
+    ybotmin := r^.ybotmin;
     end;
 end;
 
@@ -174,15 +183,12 @@ end;
 
 procedure TEllipseInfo.GatherEllipseInfo (const bounds:TRect);
 var infoP, infoM : PEllipseInfoData;
-    halfnumber,
     r, NumberPixels, xtemp,yt,yb : integer;
-    pPy, pMy, x,y, rx,ry, xd,yd,ra, rdelta : real;
+    x,y, rx,ry, xd,yd,ra, rdelta : real;
     ras,rac : single;
-    
 begin
   ClearList;
   CalculateCircular (bounds, x,y,rx,ry);
-  with bounds do
   fcx := x;
   fcy := y;
   frx := rx;
@@ -198,9 +204,6 @@ begin
   else
     begin
     PrepareCalculation (NumberPixels, rdelta);
-    halfnumber := NumberPixels div 2;
-    pPy := maxint;
-    pMy := maxint;
     ra := 0;
     infoP := NewInfoRec (round(x + rx));
     infoM := NewInfoRec (round(x - rx));
@@ -216,28 +219,8 @@ begin
       // quarter 1 and 4 at the same x line
       if infoP^.x <> xtemp then                  // has correct record ?
         begin
-        with infoP^ do                           // ensure single width
-          begin
-          if r < halfnumber then
-            begin
-            if ytopmin = yt then
-              begin
-              inc (ytopmin);
-              dec (ybotmax);
-              end;
-            end
-          else
-            begin
-            if (ytopmax = pPy) and (ytopmax <> ytopmin) then
-              begin
-              dec (ytopmax);
-              inc (ybotmin);
-              end;
-            end;
-          pPy := ytopmin;
-          end;
         if not GetInfoForX (xtemp, infoP) then  // record exists already ?
-          infoP := NewInfoRec (xtemp);          // create a new recod
+          infoP := NewInfoRec (xtemp);          // create a new record
         end;
       // lower y is top, min is lowest
       with InfoP^ do
@@ -255,28 +238,8 @@ begin
       xtemp := round(x - xd);
       if infoM^.x <> xtemp then                  // has correct record ?
         begin
-        with infoM^ do             // ensure single width
-          begin
-          if r < halfnumber then
-            begin
-            if ytopmin = yt then
-              begin
-              inc (ytopmin);
-              dec (ybotmax);
-              end;
-            end
-          else
-            begin
-            if (ytopmax = pMy) and (ytopmax <> ytopmin) then
-              begin
-              dec (ytopmax);
-              inc (ybotmin);
-              end;
-            end;
-          pMy := ytopmin;
-          end;
         if not GetInfoForX (xtemp, infoM) then  // record exists already ?
-          infoM := NewInfoRec (xtemp);          // create a new recod
+          infoM := NewInfoRec (xtemp);          // create a new record
         end;
       // lower y is top, min is lowest
       with InfoM^ do
@@ -316,28 +279,11 @@ begin
   LinePoints^[0] := (APattern and i) <> 0;
 end;
 
-procedure PutPixelCopy(Canv:TFPCustomCanvas; x,y:integer; const color:TFPColor);
+// Draws color at (x, y) with DrawPenPixel: combined with the pixel there by Pen.Mode, and by
+// DrawingMode when Pen.Mode is pmCopy.
+procedure PutPixelPen(Canv:TFPCustomCanvas; x,y:integer; const color:TFPColor);
 begin
-  with Canv do
-    DrawPixel(x,y,color);
-end;
-
-procedure PutPixelXor(Canv:TFPCustomCanvas; x,y:integer; const color:TFPColor);
-begin
-  with Canv do
-    Colors[x,y] := Colors[x,y] xor color;
-end;
-
-procedure PutPixelOr(Canv:TFPCustomCanvas; x,y:integer; const color:TFPColor);
-begin
-  with Canv do
-    Colors[x,y] := Colors[x,y] or color;
-end;
-
-procedure PutPixelAnd(Canv:TFPCustomCanvas; x,y:integer; const color:TFPColor);
-begin
-  with Canv do
-    Colors[x,y] := Colors[x,y] and color;
+  Canv.DrawPenPixel(x,y,color);
 end;
 
 procedure DrawSolidEllipse (Canv:TFPCustomCanvas; const Bounds:TRect; const c:TFPColor);
@@ -345,13 +291,7 @@ var info : TEllipseInfo;
     r, y : integer;
     MyPutPix : TPutPixelProc;
 begin
-  with canv.pen do
-    case mode of
-      pmMask : MyPutPix := @PutPixelAnd;
-      pmMerge : MyPutPix := @PutPixelOr;
-      pmXor : MyPutPix := @PutPixelXor;
-      else MyPutPix := @PutPixelCopy;
-    end;
+  MyPutPix := @PutPixelPen;
   info := TEllipseInfo.Create;
   with Canv, info do
     try
@@ -371,25 +311,24 @@ end;
 
 procedure DrawSolidEllipse (Canv:TFPCustomCanvas; const Bounds:TRect; Width:integer; const c:TFPColor);
 var infoOut, infoIn : TEllipseInfo;
-    r, y : integer;
+    r, y, dw : integer;
     id : PEllipseInfoData;
     MyPutPix : TPutPixelProc;
+    rct: TRect;
 begin
-  with canv.pen do
-    case mode of
-      pmMask : MyPutPix := @PutPixelAnd;
-      pmMerge : MyPutPix := @PutPixelOr;
-      pmXor : MyPutPix := @PutPixelXor;
-      else MyPutPix := @PutPixelCopy;
-    end;
+  MyPutPix := @PutPixelPen;
   infoIn := TEllipseInfo.Create;
   infoOut := TEllipseInfo.Create;
-  dec (width);
+  dec(Width);
+  dw := Width div 2;
   id:=Nil;
   try
-    infoOut.GatherEllipseInfo(bounds);
-    with bounds do
-      infoIn.GatherEllipseInfo (Rect(left+width,top+width,right-width,bottom-width));
+    rct := bounds;
+    if Canv.EllipseMode = emCentered then
+      rct.Inflate(dw, dw);
+    infoOut.GatherEllipseInfo(rct);
+    rct.Inflate(-Width, -Width);
+    infoIn.GatherEllipseInfo(rct);
     with Canv do
       for r := 0 to infoOut.infolist.count-1 do
         with PEllipseInfoData (infoOut.infolist[r])^ do
@@ -422,13 +361,7 @@ var info : TEllipseInfo;
     CountDown, CountUp, half : integer;
 begin
   id:=Nil;
-  with canv.pen do
-    case mode of
-      pmMask : MyPutPix := @PutPixelAnd;
-      pmMerge : MyPutPix := @PutPixelOr;
-      pmXor : MyPutPix := @PutPixelXor;
-      else MyPutPix := @PutPixelCopy;
-    end;
+  MyPutPix := @PutPixelPen;
   PatternToPoints (pattern, @LinePoints);
   info := TEllipseInfo.Create;
   with Canv, info do
@@ -478,6 +411,24 @@ begin
     finally
       info.Free;
     end;
+end;
+
+procedure FillEllipseHatch (Canv:TFPCustomCanvas; const Bounds:TRect; aStyle:TFPBrushStyle;
+  aWidth, aOriginX,aOriginY:integer; const c:TFPColor);
+var info : TEllipseInfo;
+    r, y : integer;
+begin
+  info := TEllipseInfo.Create;
+  try
+    info.GatherEllipseInfo(bounds);
+    for r := 0 to info.infolist.count-1 do
+      with PEllipseInfoData (info.infolist[r])^ do
+        for y := ytopmin to ybotmax do
+          if HatchPixel (aStyle, x,y, aWidth, aOriginX,aOriginY) then
+            Canv.DrawPixel(x,y,c);
+  finally
+    info.Free;
+  end;
 end;
 
 procedure FillEllipseColor (Canv:TFPCustomCanvas; const Bounds:TRect; const c:TFPColor);

@@ -67,6 +67,7 @@ interface
 {$ifdef DEBUG_NODE_XML}
           procedure XMLPrintNodeInfo(var T: Text); override;
 {$endif DEBUG_NODE_XML}
+          procedure convert_deferred_stmt_expr;
           function pass_1 : tnode;override;
           function pass_typecheck:tnode;override;
           function simplify(forinline : boolean):tnode; override;
@@ -312,8 +313,21 @@ interface
     procedure inserttypeconv(var p:tnode;def:tdef);
     procedure inserttypeconv_explicit(var p:tnode;def:tdef);
     procedure inserttypeconv_internal(var p:tnode;def:tdef);
-    procedure arrayconstructor_to_set(var p : tnode);inline;
-    function arrayconstructor_to_set(p:tnode;freep:boolean):tnode;
+
+    { Converts an array constructor into a set
+
+      contextdef is the set or ordinal type which determines the range of
+      variable set elements (e.g. the destination set type of an assignment),
+      nil if there is none. Contextdef is not needed, but it helps to strip down the number
+      of elements of the resulting set. Example:
+
+      <set of byte>:=[<word>]
+
+      There is no need to create first a temporary set with 65536 elements and then convert it
+      to a set of byte. Instead, the word variable can be already clamped down to a byte before
+      creating the set. }
+    procedure arrayconstructor_to_set(var p : tnode;contextdef : tdef = nil);inline;
+    function arrayconstructor_to_set(p:tnode;freep:boolean;contextdef : tdef = nil):tnode;
     function arrayconstructor_can_be_set(p:tnode):boolean;
     procedure insert_varargstypeconv(var p : tnode; iscvarargs: boolean);
 
@@ -323,6 +337,7 @@ interface
 implementation
 
    uses
+      cdynset,
       globtype,systems,constexp,compinnr,
       cutils,verbose,globals,widestr,ppu,
       symconst,symdef,symsym,symcpu,symtable,
@@ -383,6 +398,8 @@ implementation
              tct_internal:
                p:=ctypeconvnode.create_internal(p,def);
            end;
+           if not (nf_internal in p.flags) and is_currency(def) then
+             Include(p.flags, nf_is_currency);
            p.fileinfo:=ttypeconvnode(p).left.fileinfo;
            typecheckpass(p);
          end;
@@ -413,21 +430,96 @@ implementation
                     Array constructor to Set Conversion
 *****************************************************************************}
 
-    procedure arrayconstructor_to_set(var p : tnode);
+    procedure arrayconstructor_to_set(var p : tnode;contextdef : tdef);
       begin
-        p:=arrayconstructor_to_set(p,true);
+        p:=arrayconstructor_to_set(p,true,contextdef);
       end;
 
-    function arrayconstructor_to_set(p:tnode;freep:boolean):tnode;
+    function arrayconstructor_to_set(p:tnode;freep:boolean;contextdef : tdef):tnode;
       var
         constp      : tsetconstnode;
         p2,p3,p4    : tnode;
         hdef        : tdef;
-        constset    : Pconstset;
         constsetlo,
         constsethi  : TConstExprInt;
+        { type to which variable integer elements are converted and the
+          lowest/highest element they can contribute }
+        varelementdef : tdef;
+        minelem,
+        maxelem     : asizeint;
+        hdefwidened : boolean;
+
+        { determines varelementdef, minelem and maxelem: variable integer elements are
+          range checked against/truncated to a type whose range the set covers,
+          so they can be added without further checks }
+        procedure init_varelementdef;
+          var
+            ctxelemdef : tdef;
+            l,h : TConstExprInt;
+          begin
+            varelementdef:=u8inttype;
+            minelem:=0;
+            maxelem:=high(byte);
+            { TP and Delphi: always a byte }
+            if max_set_element<=high(byte) then
+              exit;
+            ctxelemdef:=nil;
+            if assigned(contextdef) then
+              case contextdef.typ of
+                setdef:
+                  ctxelemdef:=tsetdef(contextdef).elementdef;
+                orddef,
+                enumdef:
+                  ctxelemdef:=contextdef;
+                else
+                  ;
+              end;
+            if assigned(ctxelemdef) then
+              begin
+                getrange(ctxelemdef,l,h);
+                { only elements in the range of the context matter }
+                if h<=high(byte) then
+                  exit;
+                { use the type of the context, so e.g. s:=s+[i] can be done in place }
+                if is_integer(ctxelemdef) and
+                   (l>=0) and
+                   (h<max_set_element) then
+                  begin
+                    varelementdef:=ctxelemdef;
+                    minelem:=l.svalue;
+                    maxelem:=h.svalue;
+                    exit;
+                  end;
+              end;
+            { a set of 0..65535 covers all values of a word }
+            if max_set_element<>high(word) then
+              internalerror(2026103002);
+            varelementdef:=u16inttype;
+            maxelem:=high(word);
+          end;
+
+        { convert the elements added before hdef was widened to the new hdef }
+        procedure convert_set_elements(n : tnode);
+          var
+            elem : tsetelementnode;
+          begin
+            while n.nodetype=addn do
+              begin
+                if taddnode(n).right.nodetype<>setelementn then
+                  internalerror(2026103001);
+                elem:=tsetelementnode(taddnode(n).right);
+                if not equal_defs(elem.left.resultdef,hdef) then
+                  inserttypeconv(elem.left,hdef);
+                if assigned(elem.right) and
+                   not equal_defs(elem.right.resultdef,hdef) then
+                  inserttypeconv(elem.right,hdef);
+                n:=taddnode(n).left;
+              end;
+          end;
 
         procedure update_constsethi(def:tdef; maybetruncenumrange: boolean);
+          var
+            elemlo,elemhi : TConstExprInt;
           begin
             if (def.typ=orddef) and
                ((torddef(def).high>=constsethi) or
@@ -442,20 +534,34 @@ implementation
                   end
                 else
                   begin
-                    if (torddef(def).high>=constsethi) then
-                      constsethi:=torddef(def).high;
-                    if (torddef(def).low<=constsetlo) then
-                      constsetlo:=torddef(def).low;
+                    { variable elements are converted to varelementdef, so they
+                      contribute only elements in minelem..maxelem }
+                    elemhi:=torddef(def).high;
+                    if elemhi>maxelem then
+                      elemhi:=maxelem;
+                    elemlo:=torddef(def).low;
+                    if elemlo<minelem then
+                      elemlo:=minelem;
+                    if elemhi>=constsethi then
+                      constsethi:=elemhi;
+                    if elemlo<=constsetlo then
+                      constsetlo:=elemlo;
                     if hdef=nil then
                       begin
                          if (constsethi>255) or
                             (torddef(def).low<0) then
-                           hdef:=u8inttype
+                           hdef:=varelementdef
                          else
                            hdef:=def;
+                      end
+                    { an integer element type chosen for earlier elements might be too small now }
+                    else if (constsethi>255) and
+                       is_integer(hdef) and
+                       (constsethi>torddef(hdef).high) then
+                      begin
+                        hdef:=varelementdef;
+                        hdefwidened:=true;
                       end;
-                    if constsethi>255 then
-                      constsethi:=255;
                     if constsetlo<0 then
                       constsetlo:=0;
                   end;
@@ -482,9 +588,18 @@ implementation
               end;
           end;
 
+        { type to which constant integer set elements are converted }
+        function constelementdef : tdef;
+          begin
+            if max_set_element<=high(byte) then
+              result:=u8inttype
+            else
+              result:=u16inttype;
+          end;
+
         procedure do_set(pos : longint);
           begin
-            if (pos and not $ff)<>0 then
+            if (pos<0) or (pos>max_set_element) then
               begin
                 Message(parser_e_illegal_set_expr);
                 exit;
@@ -493,9 +608,9 @@ implementation
              constsethi:=pos;
             if pos<constsetlo then
              constsetlo:=pos;
-            if pos in constset^ then
+            if DynSetIn(constp.value_set,pos) then
               Message(parser_e_illegal_set_expr);
-            include(constset^,pos);
+            DynSetInclude(constp.value_set,pos);
           end;
 
       var
@@ -508,17 +623,17 @@ implementation
         { keep in sync with arrayconstructor_can_be_set }
         if p.nodetype<>arrayconstructorn then
           internalerror(200205105);
-        new(constset);
-        constset^:=[];
         hdef:=nil;
+        hdefwidened:=false;
+        varelementdef:=nil;
+        init_varelementdef;
         { make sure to set constsetlo correctly for empty sets }
         if assigned(tarrayconstructornode(p).left) then
-          constsetlo:=high(aint)
+          constsetlo:=high(asizeint)
         else
           constsetlo:=0;
         constsethi:=0;
         constp:=csetconstnode.create(nil,hdef);
-        constp.value_set:=constset;
         result:=constp;
         hp:=tarrayconstructornode(p);
         if assigned(hp.left) then
@@ -603,8 +718,8 @@ implementation
                                  end
                                else
                                  begin
-                                   inserttypeconv(p3,u8inttype);
-                                   inserttypeconv(p2,u8inttype);
+                                   inserttypeconv(p3,constelementdef);
+                                   inserttypeconv(p2,constelementdef);
                                  end;
 
                               if tordconstnode(p2).value.svalue>tordconstnode(p3).value.svalue then
@@ -612,7 +727,9 @@ implementation
                               for l:=tordconstnode(p2).value.svalue to tordconstnode(p3).value.svalue do
                                 do_set(l);
                               p2.free;
+                              p2 := nil;
                               p3.free;
+                              p3 := nil;
                             end
                            else
                             begin
@@ -627,7 +744,7 @@ implementation
                               else if first then
                                 hdef:=p3.resultdef
                               else
-                                inserttypeconv(p3,u8inttype);
+                                inserttypeconv(p3,varelementdef);
                               p4:=csetelementnode.create(p2,p3);
                             end;
                          end;
@@ -642,13 +759,14 @@ implementation
                           else if not(is_integer(p2.resultdef)) and first then
                             hdef:=p2.resultdef
                           else
-                            inserttypeconv(p2,u8inttype);
+                            inserttypeconv(p2,constelementdef);
 
                           if not(is_integer(p2.resultdef)) then
                             update_constsethi(p2.resultdef,true);
 
                           do_set(tordconstnode(p2).value.svalue);
                           p2.free;
+                          p2 := nil;
                         end
                        else
                         begin
@@ -659,7 +777,7 @@ implementation
                           else if not(is_integer(p2.resultdef)) and first then
                             hdef:=p2.resultdef
                           else
-                            inserttypeconv(p2,u8inttype);
+                            inserttypeconv(p2,varelementdef);
 
                           p4:=csetelementnode.create(p2,nil);
                         end;
@@ -676,18 +794,25 @@ implementation
               hp:=tarrayconstructornode(tarrayconstructornode(p2).right);
               tarrayconstructornode(p2).right:=nil;
               if freep then
-                p2.free;
+                p2.free; // no nil needed
               current_filepos:=oldfilepos;
               first:=false;
             end;
           if (hdef=nil) then
-            hdef:=u8inttype;
+            begin
+              if constsethi>high(byte) then
+                hdef:=constelementdef
+              else
+                hdef:=u8inttype;
+            end
+          else if hdefwidened then
+            convert_set_elements(result);
          end
         else
          begin
            { empty set [], only remove node }
            if freep then
-             p.free;
+             p.free; // no nil needed
          end;
         { set the initial set type }
         constp.resultdef:=csetdef.create(hdef,constsetlo.svalue,constsethi.svalue,true);
@@ -895,6 +1020,7 @@ implementation
             typecheckpass(fromnode);
             ttypeconvnode(hp).left:=nil;
             hp.free;
+            hp := nil;
             result:=true;
           end;
       end;
@@ -929,6 +1055,7 @@ implementation
             typecheckpass(fromnode);
             ttypeconvnode(hp).left:=nil;
             hp.free;
+            hp := nil;
             result:=true;
           end;
       end;
@@ -1048,7 +1175,9 @@ implementation
         i: ttypeconvnodeflag;
       begin
         inherited printnodeinfo(t);
+        write(t,', totypedef = ',totypedef.GetTypeName);
         write(t,', convtype = ',convtype);
+        write(t,', assignment_side = ',assignment_side);
         write(t,', convnodeflags = [');
         first:=true;
         for i:=low(ttypeconvnodeflag) to high(ttypeconvnodeflag) do
@@ -1188,6 +1317,7 @@ implementation
         pchtemp  : pchar;
         arrsize  : tcgint;
         chartype : string[8];
+
       begin
         result := nil;
         with tarraydef(resultdef) do
@@ -1211,9 +1341,10 @@ implementation
                  { (2.0.x compatible)                               }
                  if (arrsize>tstringconstnode(left).len) then
                    begin
-                     pchtemp:=concatansistrings(tstringconstnode(left).value_str,pchar(StringOfChar(#0,arrsize-tstringconstnode(left).len)),tstringconstnode(left).len,arrsize-tstringconstnode(left).len);
+                     pchtemp:=concatansistrings(tstringconstnode(left).asconstpchar,pchar(StringOfChar(#0,arrsize-tstringconstnode(left).len)),tstringconstnode(left).len,arrsize-tstringconstnode(left).len);
                      left.free;
                      left:=cstringconstnode.createpchar(pchtemp,arrsize,nil);
+                     freemem(pchtemp);
                      typecheckpass(left);
                    end;
                  exit;
@@ -1251,7 +1382,7 @@ implementation
         procname: string[31];
         para : tcallparanode;
         hp : tstringconstnode;
-        ws : pcompilerwidestring;
+        ws : tcompilerwidestring;
         sa : ansistring;
         cw : tcompilerwidechar;
         l : SizeUInt;
@@ -1373,7 +1504,7 @@ implementation
 {$else cpu8bitalu}
                exprtype:=uinttype;
 {$endif cpu8bitalu}
-               { create word(byte(char) shl 8 or 1) for litte endian machines }
+               { create word(byte(char) shl 8 or 1) for little endian machines}
                { and word(byte(char) or 256) for big endian machines          }
                left := ctypeconvnode.create_internal(left,exprtype);
                if (target_info.endian = endian_little) then
@@ -1424,7 +1555,7 @@ implementation
                 (tstringdef(left.resultdef).stringtype in [st_unicodestring,st_widestring]) and
                 (tstringdef(resultdef).stringtype=st_shortstring) then
           begin
-            if not hasnonasciichars(pcompilerwidestring(tstringconstnode(left).value_str)) then
+            if not hasnonasciichars(tstringconstnode(left).valuews) then
               begin
                 tstringconstnode(left).changestringtype(resultdef);
                 Result:=left;
@@ -1487,6 +1618,17 @@ implementation
               end
              else
               internalerror(200105131);
+             { the type converted to can be another type of that char type (a distinct type, a
+               subrange): what is left is a conversion within one char type, an ordinary
+               ordinal one. For an absolute conversion it is internal: the character is
+               converted already, nothing is left to reinterpret }
+             if resultdef<>hp.typedef then
+               begin
+                 result:=ctypeconvnode.create(hp,resultdef);
+                 result.flags:=result.flags+(flags*[nf_explicit,nf_internal]);
+                 if nf_absolute in flags then
+                   include(result.flags,nf_internal);
+               end;
              exit;
            end;
       end;
@@ -1495,27 +1637,40 @@ implementation
     function ttypeconvnode.typecheck_int_to_int : tnode;
       var
         v : TConstExprInt;
+        n : TNode;
+        SetCurFlag: Boolean;
       begin
+        SetCurFlag:=False;
         result:=nil;
         if left.nodetype=ordconstn then
          begin
            v:=tordconstnode(left).value;
            if is_currency(resultdef) and
+              (nf_is_currency in flags) and
               not(nf_internal in flags) then
-             v:=v*10000;
+             begin
+               if not(nf_is_currency in left.flags) then
+                 v:=v*10000;
+               SetCurFlag:=True;
+             end;
            if (resultdef.typ=pointerdef) then
              result:=cpointerconstnode.create(TConstPtrUInt(v.uvalue),resultdef)
            else
              begin
-               if is_currency(left.resultdef) then
+               if (nf_is_currency in left.flags) and
+                 is_currency(left.resultdef) then
                  begin
-                  if not(nf_internal in flags) then
+                  if not(nf_internal in flags) and
+                    not(nf_is_currency in flags) then
                     v:=v div 10000;
                  end
                else if (resultdef.typ in [orddef,enumdef]) then
                  adaptrange(resultdef,v,([nf_internal,nf_absolute]*flags)<>[],nf_explicit in flags,cs_check_range in localswitches);
                result:=cordconstnode.create(v,resultdef,false);
              end;
+
+           if SetCurFlag then
+             Include(result.flags, nf_is_currency);
          end
         else if left.nodetype=pointerconstn then
          begin
@@ -1524,35 +1679,34 @@ implementation
              result:=cpointerconstnode.create(v.uvalue,resultdef)
            else
              begin
-               if is_currency(resultdef) and
+               if (nf_is_currency in flags) and
+                 is_currency(resultdef) and
                   not(nf_internal in flags) then
                  v:=v*10000;
                result:=cordconstnode.create(v,resultdef,false);
              end;
          end
         else
-         begin
-           if (is_currency(resultdef) or
-               is_currency(left.resultdef)) and
-              (nf_internal in flags) then
-             begin
-               include(flags,nf_is_currency)
-             end
+         if not (nf_internal in flags) then
+          begin
            { multiply by 10000 for currency. We need to use getcopy to pass
              the argument because the current node is always disposed. Only
              inserting the multiply in the left node is not possible because
              it'll get in an infinite loop to convert int->currency }
-           else if is_currency(resultdef) then
+           if (nf_is_currency in flags) and not (nf_is_currency in left.flags) then
             begin
-              result:=caddnode.create(muln,getcopy,cordconstnode.create(10000,resultdef,false));
+              n:=getcopy;
+              result:=caddnode.create(muln,n,cordconstnode.create_currency_scalar(resultdef));
               include(result.flags,nf_is_currency);
-              include(taddnode(result).left.flags,nf_internal);
+              exclude(n.flags,nf_is_currency);
+              include(n.flags,nf_internal);
             end
-           else if is_currency(left.resultdef) then
+           else if not (nf_is_currency in flags) and (nf_is_currency in left.flags) then
             begin
-              result:=cmoddivnode.create(divn,getcopy,cordconstnode.create(10000,resultdef,false));
-              include(result.flags,nf_is_currency);
-              include(tmoddivnode(result).left.flags,nf_internal);
+              n:=getcopy;
+              result:=cmoddivnode.create(divn,n,cordconstnode.create_currency_scalar(resultdef));
+              include(n.flags,nf_is_currency);
+              include(n.flags,nf_internal);
             end;
          end;
       end;
@@ -1561,69 +1715,96 @@ implementation
     function ttypeconvnode.typecheck_int_to_real : tnode;
       var
         rv : bestreal;
+        n : TNode;
+        SetCurFlag: Boolean;
       begin
         result:=nil;
         if left.nodetype=ordconstn then
          begin
            rv:=tordconstnode(left).value;
-           if is_currency(resultdef) and
-              not(nf_internal in flags) then
-             rv:=rv*10000.0
-           else if is_currency(left.resultdef) and
-              not(nf_internal in flags) then
-             rv:=rv/10000.0;
-           result:=crealconstnode.create(rv,resultdef);
-         end
-        else
-         begin
-           if (is_currency(resultdef) or
-               is_currency(left.resultdef)) and
-              (nf_internal in flags) then
+
+           if not(nf_internal in flags) then
              begin
-               include(flags,nf_is_currency)
+               SetCurFlag:=(nf_is_currency in flags); { Make sure the flag gets preserved }
+
+               if (nf_is_currency in flags) and is_currency(resultdef) then
+                 begin
+                   if not(nf_is_currency in left.flags) then
+                     begin
+                       rv:=rv*BestReal(10000.0);
+                       SetCurFlag:=True;
+                     end
+                 end
+               else if is_currency(left.resultdef) and
+                 (nf_is_currency in left.flags) and
+                 not SetCurFlag then
+                 rv:=rv/BestReal(10000.0);
              end
+           else
+             SetCurFlag:=False;
+
+           result:=crealconstnode.create(rv,resultdef);
+           if SetCurFlag then
+             include(result.flags,nf_is_currency)
+         end
+        else if not(nf_internal in flags) then
+         begin
            { multiply by 10000 for currency. We need to use getcopy to pass
              the argument because the current node is always disposed. Only
              inserting the multiply in the left node is not possible because
              it'll get in an infinite loop to convert int->currency }
-           else if is_currency(resultdef) then
+           if is_currency(resultdef) and
+             not (nf_is_currency in left.flags) then
             begin
-              result:=caddnode.create(muln,getcopy,crealconstnode.create(10000.0,resultdef));
-              include(result.flags,nf_is_currency);
+              n:=getcopy;
+              Exclude(n.flags,nf_is_currency);
+              result:=caddnode.create(muln,n,crealconstnode.create_currency_scalar(resultdef));
+              Include(result.flags,nf_is_currency);
             end
-           else if is_currency(left.resultdef) then
+           else if is_currency(left.resultdef) and
+            (nf_is_currency in left.flags) and
+            not (nf_is_currency in flags) then
             begin
-              result:=caddnode.create(slashn,getcopy,crealconstnode.create(10000.0,resultdef));
-              include(result.flags,nf_is_currency);
+              n:=getcopy;
+              Include(n.flags,nf_is_currency);
+              result:=caddnode.create(slashn,n,crealconstnode.create_currency_scalar(resultdef));
             end;
          end;
       end;
 
 
     function ttypeconvnode.typecheck_real_to_currency : tnode;
+      var
+        n: TNode;
       begin
         if not is_currency(resultdef) then
           internalerror(200304221);
-        result:=nil;
-        if not(nf_internal in flags) then
+
+        { Convert constants directly, else call Round() }
+        if left.nodetype=realconstn then
           begin
-            left:=caddnode.create(muln,left,crealconstnode.create(10000.0,left.resultdef));
-            include(left.flags,nf_is_currency);
-            { Convert constants directly, else call Round() }
-            if left.nodetype=realconstn then
+            if (nf_is_currency in left.flags) then
               result:=cordconstnode.create(round(trealconstnode(left).value_real),resultdef,false)
             else
-              begin
-                result:=cinlinenode.create(in_round_real,false,left);
-                { Internal type cast to currency }
-                result:=ctypeconvnode.create_internal(result,s64currencytype);
-                left:=nil;
-              end
+              { Try to use the value stored directly in value_currency to
+                minimise rounding errors and compiler errors (Currency won't be
+                floating-point) }
+              result:=cordconstnode.create(PInt64(@trealconstnode(left).value_currency)^,resultdef,false);
+            include(result.flags,nf_is_currency);
           end
         else
           begin
-            include(left.flags,nf_is_currency);
-            result:=left;
+            if not (nf_is_currency in left.flags) then
+              begin
+                left:=caddnode.create(muln,left,crealconstnode.create_currency_scalar(left.resultdef));
+                include(left.flags,nf_is_currency);
+              end;
+
+            result:=cinlinenode.create(in_round_real,false,left);
+            include(result.flags,nf_is_currency);
+            { Internal type cast to currency }
+            result:=ctypeconvnode.create_internal(result,s64currencytype);
+            include(result.flags,nf_is_currency);
             left:=nil;
           end;
       end;
@@ -1634,27 +1815,25 @@ implementation
          result:=nil;
          if not(nf_internal in flags) then
            begin
-             if is_currency(left.resultdef) and not(is_currency(resultdef)) then
+             if not (nf_is_currency in flags) and not(is_currency(resultdef))
+               and (nf_is_currency in left.flags) and is_currency(left.resultdef) then
                begin
-                 left:=caddnode.create(slashn,left,crealconstnode.create(10000.0,left.resultdef));
-                 include(left.flags,nf_is_currency);
+                 left:=caddnode.create_internal(slashn,left,crealconstnode.create_currency_scalar(left.resultdef));
                  typecheckpass(left);
                end
              else
-               if is_currency(resultdef) and not(is_currency(left.resultdef)) then
+               if (nf_is_currency in flags) and is_currency(resultdef) and
+                 not (nf_is_currency in left.flags) then { Regardless of whether or not the type is Currency }
                  begin
-                   left:=caddnode.create(muln,left,crealconstnode.create(10000.0,left.resultdef));
+                   left:=caddnode.create_internal(muln,left,crealconstnode.create_currency_scalar(left.resultdef));
                    include(left.flags,nf_is_currency);
-                   include(flags,nf_is_currency);
                    typecheckpass(left);
                  end;
              { comp is handled by the fpu but not a floating type point }
              if is_fpucomp(resultdef) and not(is_fpucomp(left.resultdef)) and
                not (nf_explicit in flags) then
                Message(type_w_convert_real_2_comp);
-           end
-         else
-           include(flags,nf_is_currency);
+           end;
       end;
 
 
@@ -1668,7 +1847,7 @@ implementation
          inserttypeconv(left,cunicodestringtype);
          { evaluate again, reset resultdef so the convert_typ
            will be calculated again and cstring_to_pchar will
-           be used for futher conversion }
+           be used for further conversion }
          convtype:=tc_none;
          result:=pass_typecheck;
       end;
@@ -1711,7 +1890,7 @@ implementation
             (tstringconstnode(left).cst_type=cst_conststring) and
             (tstringconstnode(left).len=4) then
            begin
-             pb:=pbyte(tstringconstnode(left).value_str);
+             pb:=pbyte(tstringconstnode(left).asconstpchar);
              fcc:=(pb[0] shl 24) or (pb[1] shl 16) or (pb[2] shl 8) or pb[3];
              result:=cordconstnode.create(fcc,u32inttype,false);
            end
@@ -1731,7 +1910,7 @@ implementation
         hp:=left;
         left:=nil;
         { create a set constructor tree }
-        arrayconstructor_to_set(hp);
+        arrayconstructor_to_set(hp,totypedef);
         if is_emptyset(hp) then
           begin
             { enforce the result type for an empty set }
@@ -1760,6 +1939,9 @@ implementation
         { constant sets can be converted by changing the type only }
         if (left.nodetype=setconstn) then
          begin
+           if (cs_check_range in current_settings.localswitches) and (tsetconstnode(left).elements>0) and ((tsetconstnode(left).low<tsetdef(resultdef).setlow) or (tsetconstnode(left).high>tsetdef(resultdef).setmax)) then
+             Message(parser_e_range_check_error);
+
            left.resultdef:=resultdef;
            result:=left;
            left:=nil;
@@ -1807,7 +1989,7 @@ implementation
         if assigned(tobjectdef(left.resultdef).iidstr) then
           begin
             if not(oo_has_valid_guid in tobjectdef(left.resultdef).objectoptions) then
-              CGMessage1(type_e_interface_has_no_guid,tobjectdef(left.resultdef).typename);
+              CGMessage1(type_e_interface_has_no_name,tobjectdef(left.resultdef).typename);
             result:=cstringconstnode.createstr(tobjectdef(left.resultdef).iidstr^);
             tstringconstnode(result).changestringtype(cshortstringtype);
           end
@@ -2099,7 +2281,7 @@ implementation
                  nil))))
 
           ));
-        { add assignment statememnts }
+        { add assignment statements }
         addstatement(newstatement,ctempdeletenode.create(temp2));
         addstatement(newstatement,assnode);
         { the last statement should return the value as
@@ -2157,7 +2339,7 @@ implementation
         temp2:=ctempcreatenode.create_value(sinttype,sinttype.size,tt_persistent,false,cordconstnode.create(paracount,s32inttype,true));
         addstatement(newstatement,temp2);
 
-        { add assignment statememnts }
+        { add assignment statements }
         addstatement(newstatement,ctempdeletenode.create(temp2));
         addstatement(newstatement,assnode);
         { the last statement should return the value as
@@ -2709,6 +2891,7 @@ implementation
             typecheckpass(left);
             ttypeconvnode(hp).left:=nil;
             hp.free;
+            hp := nil;
           end;
 
         intfdef:=capturer_add_procvar_or_proc(current_procinfo,left,capturer,hp);
@@ -2760,6 +2943,78 @@ implementation
           result:=cerrornode.create;
       end;
 
+    procedure ttypeconvnode.convert_deferred_stmt_expr;
+    { A statement expression (if-, case-, try-expression) with anonymous
+      functions as values is created without the assignments to its result
+      temp, because the type of the temp is only known now (see pstatmnt).
+      Retype the temp, add the assignments and typecheck again. }
+      var
+        stmt : tstatementnode;
+        resulttemp : ttempcreatenode;
+        valuenode,onnode : tnode;
+        i : longint;
+
+        procedure assign_to_temp(var n : tnode);
+          begin
+            if assigned(n) then
+              n:=cassignmentnode.create(ctemprefnode.create(resulttemp),n);
+          end;
+
+      begin
+        { skip the nothing node created by internalstatements }
+        stmt:=tstatementnode(tblocknode(left).left);
+        while stmt.left.nodetype=nothingn do
+          stmt:=tstatementnode(stmt.right);
+
+        resulttemp:=ttempcreatenode(stmt.left);
+        resulttemp.tempinfo^.typedef:=resultdef;
+        resulttemp.size:=resultdef.size;
+        left.resultdef:=nil;
+
+        { the statement computing the value }
+        stmt:=tstatementnode(stmt.right);
+        valuenode:=stmt.left;
+        case valuenode.nodetype of
+          ifn:
+            begin
+              assign_to_temp(tifnode(valuenode).right);
+              assign_to_temp(tifnode(valuenode).t1);
+              valuenode.resultdef:=nil;
+            end;
+          casen:
+            begin
+              for i:=0 to tcasenode(valuenode).blocks.count-1 do
+                assign_to_temp(pcaseblock(tcasenode(valuenode).blocks[i])^.statement);
+              assign_to_temp(tcasenode(valuenode).elseblock);
+              valuenode.resultdef:=nil;
+            end;
+          tryexceptn:
+            begin
+              assign_to_temp(ttryexceptnode(valuenode).left);
+              onnode:=ttryexceptnode(valuenode).right;
+              while assigned(onnode) and (onnode.nodetype=onn) do
+                begin
+                  assign_to_temp(tonnode(onnode).right);
+                  onnode:=tonnode(onnode).left;
+                end;
+              assign_to_temp(ttryexceptnode(valuenode).t1);
+              valuenode.resultdef:=nil;
+            end;
+          else
+            { simplified to a single value, e.g. constant condition }
+            assign_to_temp(stmt.left);
+        end;
+
+        { the temp delete and temp ref }
+        stmt:=tstatementnode(stmt.right);
+        while assigned(stmt) do
+          begin
+            stmt.left.resultdef:=nil;
+            stmt:=tstatementnode(stmt.right);
+          end;
+
+        typecheckpass(left);
+      end;
 
     function ttypeconvnode.typecheck_call_helper(c : tconverttype) : tnode;
       const
@@ -2826,7 +3081,6 @@ implementation
 
 
     function ttypeconvnode.pass_typecheck:tnode;
-
       var
         hdef : tdef;
         hp : tnode;
@@ -2844,7 +3098,15 @@ implementation
 
         typecheckpass(left);
         if codegenerror then
-         exit;
+          exit;
+
+        if is_deferred_stmt_expr(left) and
+            ((resultdef.typ=procvardef) or is_funcref(resultdef)) then
+          begin
+            convert_deferred_stmt_expr;
+            if codegenerror then
+              exit;
+          end;
 
         { When absolute force tc_equal }
         if (nf_absolute in flags) then
@@ -2918,8 +3180,20 @@ implementation
                      (not is_managed_type(left.resultdef) or
                      { different kinds of refcounted types may need calls
                        to different kinds of refcounting helpers }
-                      (resultdef=left.resultdef)) then
-                   begin
+                      (resultdef=left.resultdef)) and
+                     { changing the type of a range checked integer conversion
+                       would make it check the range of the new type, e.g.
+                       smallint(tsubrange(longintvar)) on 16 bit targets would
+                       check only the range of smallint, so keep this conversion }
+                     not((left.nodetype=typeconvn) and
+                       (cs_check_range in left.localswitches) and
+                       { play safe }
+                       (left.resultdef.typ=orddef) and
+                       (resultdef.typ=orddef) and
+                       ((torddef(left.resultdef).low<>torddef(resultdef).low) or
+                       (torddef(left.resultdef).high<>torddef(resultdef).high))
+                     ) then
+                    begin
 {$ifdef llvm}
                      { we still may have to insert a type conversion at the
                        llvm level }
@@ -3474,6 +3748,7 @@ implementation
                       n:=newblock;
                       do_typecheckpass(n);
                       originaldivtree.free;
+                      originaldivtree := nil;
                     end;
                 end
               else
@@ -3545,6 +3820,7 @@ implementation
       var
         hp: tnode;
         v: Tconstexprint;
+        f: bestreal;
 {$ifndef CPUNO32BITOPS}
         foundsint: boolean;
 {$endif not CPUNO32BITOPS}
@@ -3611,6 +3887,7 @@ implementation
                   if ([nf_explicit,nf_internal] * flags <> []) then
                     include(result.flags, nf_explicit);
                   hp.free;
+                  hp := nil;
                 end;
             end;
 
@@ -3639,7 +3916,7 @@ implementation
               else
                { remove typeconv after niln, but not when the result is a
                  methodpointer. The typeconv of the methodpointer will then
-                 take care of updateing size of niln to OS_64 }
+                 take care of updating size of niln to OS_64 }
                if not((resultdef.typ=procvardef) and
                       not(tprocvardef(resultdef).is_addressonly)) and
                   { converting (dynamic array) nil to a an open array is not allowed }
@@ -3656,7 +3933,7 @@ implementation
 
           ordconstn :
             begin
-              { ordinal contants can be directly converted }
+              { ordinal constants can be directly converted }
               { but not char to char because it is a widechar to char or via versa }
               { which needs extra code to do the code page transistion             }
               { constant ordinal to pointer }
@@ -3683,7 +3960,7 @@ implementation
                      exclude(left.flags, nf_explicit);
                    { when converting from one boolean type to another, force }
                    { booleans to 0/1, and byte/word/long/qwordbool to 0/-1   }
-                   { (Delphi-compatibile)                                    }
+                   { (Delphi-compatible)                                     }
                    if is_boolean(left.resultdef) and
                       is_boolean(resultdef) and
                       (is_cbool(left.resultdef) or
@@ -3745,9 +4022,30 @@ implementation
                 is_currency(resultdef) then
                 begin
                   v:=tordconstnode(left).value;
-                  if not(nf_internal in flags) and not(is_currency(left.resultdef)) then
-                    v:=v*10000;
-                  result:=cordconstnode.create(v,resultdef,false);
+                  if (nf_is_currency in flags) and not(nf_internal in flags) and not(nf_is_currency in left.flags) then
+                    begin
+                      result:=cordconstnode.create(v*10000,resultdef,false);
+                      Include(result.flags, nf_is_currency);
+                    end
+                  else
+                    result:=cordconstnode.create(v,resultdef,false);
+                  exit;
+                end
+              else if (convtype=tc_int_2_real) and
+                is_currency(resultdef) then
+                begin
+                  if (resultdef.typ<>floatdef) then
+                    { It should be a floating-point-based Currency if int-to-real was selected }
+                    InternalError(2024091801);
+
+                  f := bestreal(tordconstnode(left).value);
+                  if not(nf_internal in flags) and not(nf_is_currency in left.flags) then
+                    begin
+                      result:=crealconstnode.create(f*BestReal(10000.0),resultdef);
+                      Include(result.flags,nf_is_currency);
+                    end
+                  else
+                    result:=crealconstnode.create(f,resultdef);
                   exit;
                 end;
             end;
@@ -3821,7 +4119,27 @@ implementation
                       left:=nil;
                       exit;
                     end;
-                  if (convtype=tc_int_2_int) and (left.nodetype=typeconvn) and (ttypeconvnode(left).convtype=tc_bool_2_int) then
+                  { remove a conversion back to the original type after a
+                    conversion to an integer type at least as large, e.g.
+                    longint(int64(l)) which might be left over by the
+                    simplification of (l-1)+1 }
+                  if (convtype=tc_int_2_int) and (left.nodetype=typeconvn) and
+                    (ttypeconvnode(left).convtype=tc_int_2_int) and
+                    ([nf_absolute]*(flags+left.flags)=[]) and
+                    (ttypeconvnode(left).localswitches*[cs_check_range,cs_check_overflow]=[]) and
+                    is_integer(resultdef) and
+                    is_integer(left.resultdef) and
+                    (left.resultdef.size>=resultdef.size) and
+                    equal_defs(ttypeconvnode(left).left.resultdef,resultdef) then
+                    begin
+                      result:=ttypeconvnode(left).left;
+                      ttypeconvnode(left).left:=nil;
+                      exit;
+                    end;
+                  { a conversion to currency scales the value, so it cannot be
+                    folded into the boolean to integer conversion below it }
+                  if (convtype=tc_int_2_int) and (left.nodetype=typeconvn) and (ttypeconvnode(left).convtype=tc_bool_2_int) and
+                     not is_currency(resultdef) then
                     begin
                       ttypeconvnode(left).totypedef:=resultdef;
                       ttypeconvnode(left).resultdef:=resultdef;
@@ -4634,7 +4952,7 @@ implementation
                 is_void(left.resultdef) or
                 (left.resultdef.typ=formaldef) or
                 { int 2 int with same size reuses same location, or for
-                  tp7 mode also allow size < orignal size }
+                  tp7 mode also allow size < original size }
                 (
                  (convtype=tc_int_2_int) and
                  (
@@ -4665,8 +4983,11 @@ implementation
         { the same goes for changing the sign of equal-sized values which
           are smaller than an entire register }
         if result and
-           { don't try to check the size of an open array }
+           { don't try to check the size of an open array or an array of const }
            (is_open_array(resultdef) or
+            is_open_array(left.resultdef) or
+            is_array_of_const(resultdef) or
+            is_array_of_const(left.resultdef) or
             (resultdef.size<left.resultdef.size) or
             ((resultdef.size=left.resultdef.size) and
              (left.resultdef.size<sizeof(aint)) and
@@ -4976,6 +5297,8 @@ implementation
                       begin
                         if assigned(tobjectdef(right.resultdef).iidstr) then
                           begin
+                            if not(oo_has_valid_guid in tobjectdef(right.resultdef).objectoptions) and not is_typeparam(right.resultdef) then
+                              CGMessage1(type_e_interface_has_no_name,tobjectdef(right.resultdef).typename);
                             hp:=cstringconstnode.createstr(tobjectdef(right.resultdef).iidstr^);
                             tstringconstnode(hp).changestringtype(cshortstringtype);
                             right.free;
@@ -4988,7 +5311,7 @@ implementation
                       begin
                         if assigned(tobjectdef(right.resultdef).iidguid) then
                           begin
-                            if not(oo_has_valid_guid in tobjectdef(right.resultdef).objectoptions) then
+                            if not(oo_has_valid_guid in tobjectdef(right.resultdef).objectoptions) and not is_typeparam(right.resultdef) then
                               CGMessage1(type_e_interface_has_no_guid,tobjectdef(right.resultdef).typename);
                             hp:=cguidconstnode.create(tobjectdef(right.resultdef).iidguid^);
                             right.free;
@@ -5127,6 +5450,7 @@ implementation
 
       begin
         call.free;
+        call := nil;
         inherited destroy;
       end;
 

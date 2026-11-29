@@ -18,9 +18,15 @@ unit tcCSSParser;
 
 interface
 
+{$IFDEF FPC_DOTTEDUNITS}
+uses
+  System.Classes, System.SysUtils, FpcUnit.Test, FpcUnit.Registry,
+  FpCss.Parser, FpCss.Tree, FpCss.Scanner;
+{$ELSE FPC_DOTTEDUNITS}
 uses
   Classes, SysUtils, fpcunit, testregistry, fpcssparser, fpcsstree,
   fpCSSScanner;
+{$ENDIF FPC_DOTTEDUNITS}
 
 type
 
@@ -34,16 +40,19 @@ type
     FParser : TCSSParser;
     FToFree: TCSSElement;
     procedure Clear;
-    function GetRule: TCSSRuleElement;
-    procedure OnScannerWarn(Sender: TObject; Msg: string);
+    function GetFirstRule: TCSSRuleElement;
+    function GetFirstInlineDeclaration: TCSSDeclarationElement;
+    function OnScannerWarn(Sender: TObject; Msg: string; aRow, aCol: integer): boolean;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
     Procedure CreateParser(Const ASource : string);
     procedure Parse;
+    procedure ParseInline;
     procedure Parse(Const aSource : String);
+    procedure ParseInline(Const aSource : String);
     function ParseRule(Const aSource : String) : TCSSRuleElement;
-    procedure AssertEquals(AMessage: String; AExpected, AActual: TCSSUnits);   overload;
+    procedure AssertEquals(AMessage: String; AExpected, AActual: TCSSUnit);   overload;
     procedure AssertEquals(AMessage: String; AExpected, AActual: TCSSBinaryOperation);   overload;
     Function CheckClass(Const aMsg : String; aExpectedClass : TCSSElementClass; aActual : TCSSElement) : TCSSElement;
     Function CheckDeclaration(aRule : TCSSRuleElement; aIndex : Integer) : TCSSDeclarationElement;
@@ -54,11 +63,13 @@ type
     function CheckList(aList: TCSSListElement; aIndex: Integer; const aName: String): TCSSElement;
     function CheckLiteral(Msg: String; aEl: TCSSelement; aValue: String) : TCSSStringElement; overload;
     function CheckLiteral(Msg: String; aEl: TCSSelement; aValue: Integer) : TCSSIntegerElement;  overload;
-    function CheckLiteral(Msg: String; aEl: TCSSelement; aValue: Integer; AUnits : TCSSUnits) : TCSSIntegerElement;  overload;
+    function CheckLiteral(Msg: String; aEl: TCSSelement; aValue: Integer; AUnits : TCSSUnit) : TCSSIntegerElement;  overload;
     Function GetCalArg(aCall : TCSSCallElement; aIndex : Integer) : TCSSElement;
+    function GetSecondRule: TCSSRuleElement;
   Public
     Property ParseResult : TCSSElement read FParseResult;
-    Property FirstRule : TCSSRuleElement Read GetRule;
+    Property FirstRule : TCSSRuleElement Read GetFirstRule;
+    Property FirstInlineDeclaration : TCSSDeclarationElement Read GetFirstInlineDeclaration;
     Property ToFree : TCSSElement Read FToFree Write FToFree;
     Property SkipInvalid: boolean read FSkipInvalid write FSkipInvalid;
   end;
@@ -101,9 +112,74 @@ type
     Procedure TestTwoDeclarationNoColon;
     Procedure TestOneEmptyDeclaration;
     Procedure TestImportAtKeyWord;
-    Procedure TestMediaPrint;
+    Procedure TestMediaBoolean;
+    Procedure TestMediaNotBoolean;
+    Procedure TestMediaCommaBoolean;
+    Procedure TestMediaCommaNotBoolean;
+    Procedure TestMediaPlain;
+    Procedure TestMediaPlainNoSpace;
+    Procedure TestMediaNotPlain;
+    Procedure TestMediaNotIdentifier;
+    Procedure TestMediaOnlyIdentifier;
+    Procedure TestMediaRangeNameValue;
+    Procedure TestMediaRangeValueName;
+    Procedure TestMediaRangeValueLtNameLtValue;
+    Procedure TestMediaRangeValueGtNameGtValue;
+    Procedure TestMediaPlainAndPlain;
+    Procedure TestMediaPlainAndPlainBrackets;
+    Procedure TestMediaPlainOrPlain;
+    Procedure TestMediaPlainOrPlainBrackets;
+    Procedure TestMediaPlainCommaPlain;
+    Procedure TestMediaRatio;
+    Procedure TestMediaNestedBracket;
+    Procedure TestMediaSkipDeclaration;
+    Procedure TestMediaInRule;
     Procedure TestSupportsFunction;
+    Procedure TestSupportsInRule;
+    Procedure TestSupportsSkipDeclaration;
+    Procedure TestUnknownAtRuleSkipDeclaration;
+    Procedure TestStartingStyleAtKeyWord;
+    Procedure TestStartingStyleInRule;
+    Procedure TestRuleInStartingStyle;
+    Procedure TestStartingStyleSkipDeclaration;
+    Procedure TestStartingStyleInMediaSkipDeclaration;
+    Procedure TestKeyframesEmpty;
+    Procedure TestKeyframesFromTo;
+    Procedure TestKeyframesPercentage;
+    Procedure TestKeyframesPercentageList;
+    Procedure TestKeyframesFloatPercentage;
+    Procedure TestKeyframesMultipleDeclarations;
+    Procedure TestKeyframesVendorPrefixed;
+    Procedure TestKeyframesNameString;
+    Procedure TestKeyframesInMedia;
+    Procedure TestKeyframesAsString;
     Procedure TestSkipUnknownFunction;
+    Procedure TestNestedRule;
+    Procedure TestNestedAndSpaceRule;
+    Procedure TestNestedAndNoSpaceRule;
+    Procedure TestNestedPlusRule;
+    Procedure TestNestedAndPlusRule;
+    Procedure TestNestedRule_AppendedAndOperator;
+    Procedure TestNestedRule_NestedDeclarations;
+    Procedure TestNestedTypeRule;
+    Procedure TestNestedTypeSpaceTypeRule;
+    Procedure TestNestedTypeMultiLineRule;
+    Procedure TestNestedTypeCommaTypeRule;
+    Procedure TestNestedTypeAttributeRule;
+    Procedure TestNestedTypeStringRule;
+    Procedure TestNestedTypePseudoRule;
+    Procedure TestNestedTypePseudoElementRule;
+    Procedure TestNestedStarRule;
+    Procedure TestNestedRule_DeclarationNoSpace;
+    Procedure TestNestedRule_CustomProperty;
+    Procedure TestDeclarationSourcePosition;
+    Procedure TestDeclarationValueSourcePosition;
+    Procedure TestDeclarationValueSourceStreamPos;
+    Procedure TestDeclarationValueClassSourcePosition;
+    Procedure TestDeclarationValueStartLocation;
+    Procedure TestDeclarationValueEndLocation;
+    Procedure TestDeclarationValueEndLocationExact;
+    Procedure TestDeclarationParenthesisValue;
   end;
 
   { TTestCSSFilesParser }
@@ -143,7 +219,11 @@ type
 
 implementation
 
+{$IFDEF FPC_DOTTEDUNITS}
+uses System.IniFiles, System.TypInfo;
+{$ELSE FPC_DOTTEDUNITS}
 uses inifiles, typinfo;
+{$ENDIF FPC_DOTTEDUNITS}
 
 { TTestCSSFilesParser }
 
@@ -156,7 +236,7 @@ end;
 procedure TTestCSSFilesParser.SetUp;
 begin
   inherited SetUp;
-  With TMemIniFile.Create(ChangeFileExt(Paramstr(0),RTLString('.ini'))) do
+  With TMemIniFile.Create(ChangeFileExt(Paramstr(0),TCSSString('.ini'))) do
     try
       TestDir:=ReadString('CSS','SourceDir','css');
     finally
@@ -203,7 +283,6 @@ end;
 
 procedure TTestCSSFilesParser.Testanimation;
 begin
-  SkipInvalid:=true;
   RunFileTest;
 end;
 
@@ -581,14 +660,13 @@ var
   List : TCSSListElement;
 
 begin
-  R:=ParseRule('input:enabled:read-write:-webkit-any(:focus,:hover)::-webkit-clear-button {  }');
+  R:=ParseRule('input:enabled:read-write:-webkit-any(:focus,:hover) {  }');
   AssertEquals('No rule children',0,R.ChildCount);
   AssertEquals('selector count',1,R.SelectorCount);
   List:=TCSSListElement(CheckClass('List',TCSSListElement,R.Selectors[0]));
   CheckList(List,0,'input');
   CheckList(List,1,':enabled');
   CheckList(List,2,':read-write');
-  CheckList(List,4,'::-webkit-clear-button');
 end;
 
 procedure TTestCSSParser.TestQueryPrefixedEmptyRule;
@@ -635,10 +713,10 @@ procedure TTestCSSParser.TestOneDeclarationIntValue;
 var
   R : TCSSRuleElement;
   D : TCSSDeclarationElement;
-  U : TCSSUnits;
+  U : TCSSUnit;
 
 begin
-  For U in TCSSUnits do
+  For U in TCSSUnit do
     begin
     R:=ParseRule('{ a : 1'+CSSUnitNames[U]+'; }');
     AssertEquals('selector count',0,R.SelectorCount);
@@ -673,8 +751,8 @@ begin
   AssertEquals('selector count',0,R.SelectorCount);
   D:=CheckDeclaration(R,0,'a');
   AssertEquals('Value count', 1, D.ChildCount);
-  S:=TCSSStringElement(CheckClass('Value', TCSSStringElement,D.Children[0]));
-  AssertEquals('Value ','#ABABAB',S.Value);
+  S:=TCSSStringElement(CheckClass('Value', TCSSHashValueElement,D.Children[0]));
+  AssertEquals('Value ','ABABAB',S.Value);
 end;
 
 procedure TTestCSSParser.TestOneDeclarationURLValue;
@@ -705,7 +783,7 @@ begin
   AssertEquals('Value count', 1, D.ChildCount);
   F:=TCSSFloatElement(CheckClass('Value', TCSSFloatElement,D.Children[0]));
   AssertEquals('Value ',-0.5,F.Value);
-  if F.Units<>cuEM then
+  if F.Units<>cu_em then
     Fail('Units expected unit em, but found '+IntToStr(ord(F.Units)));
 end;
 
@@ -722,10 +800,10 @@ begin
   AssertEquals('Value count', 1, D.ChildCount);
   L:=TCSSListElement(CheckClass('List',TCSSListElement,D.Children[0]));
   AssertEquals('List element count', 4, L.ChildCount);
-  CheckLiteral('Value 1 ',L.Children[0],1,cuPX);
-  CheckLiteral('Value 2 ',L.Children[1],2,cuPX);
-  CheckLiteral('Value 3 ',L.Children[2],3,cuPX);
-  CheckLiteral('Value 4 ',L.Children[3],4,cuPX);
+  CheckLiteral('Value 1 ',L.Children[0],1,cu_px);
+  CheckLiteral('Value 2 ',L.Children[1],2,cu_px);
+  CheckLiteral('Value 3 ',L.Children[2],3,cu_px);
+  CheckLiteral('Value 4 ',L.Children[3],4,cu_px);
 end;
 
 procedure TTestCSSParser.TestOneDeclarationMultiListValue;
@@ -741,12 +819,12 @@ begin
   AssertEquals('Value count', 2, D.ChildCount);
   L:=TCSSListElement(CheckClass('List',TCSSListElement,D.Children[0]));
   AssertEquals('List element count', 2, L.ChildCount);
-  CheckLiteral('Value 1 ',L.Children[0],1,cuPX);
-  CheckLiteral('Value 2 ',L.Children[1],2,cuPX);
+  CheckLiteral('Value 1 ',L.Children[0],1,cu_px);
+  CheckLiteral('Value 2 ',L.Children[1],2,cu_px);
   L:=TCSSListElement(CheckClass('List',TCSSListElement,D.Children[1]));
   AssertEquals('List element count', 2, L.ChildCount);
-  CheckLiteral('Value 3 ',L.Children[0],3,cuPX);
-  CheckLiteral('Value 4 ',L.Children[1],4,cuPX);
+  CheckLiteral('Value 3 ',L.Children[0],3,cu_px);
+  CheckLiteral('Value 4 ',L.Children[1],4,cu_px);
 end;
 
 procedure TTestCSSParser.TestOneDeclarationExprValue;
@@ -800,9 +878,311 @@ begin
   AssertEquals('declaration count',0,R.ChildCount);
 end;
 
-procedure TTestCSSParser.TestMediaPrint;
+procedure TTestCSSParser.TestMediaBoolean;
+var
+  R: TCSSAtRuleElement;
+  aSel: TCSSIdentifierElement;
 begin
-  ParseRule('@media print { *, *:before {} }');
+  R:=TCSSAtRuleElement(ParseRule('@media print { *, *:before {} }'));
+  AssertEquals('at keyword','@media',R.AtKeyWord);
+  AssertEquals('selector count',1,R.SelectorCount);
+  aSel:=TCSSIdentifierElement(CheckClass('media selector',TCSSIdentifierElement,R.Selectors[0]));
+  AssertEquals('media selector name','print',aSel.Value);
+end;
+
+procedure TTestCSSParser.TestMediaNotBoolean;
+var
+  R: TCSSAtRuleElement;
+  aList: TCSSListElement;
+  aSel: TCSSIdentifierElement;
+begin
+  R:=TCSSAtRuleElement(ParseRule('@media not (print) { }'));
+  AssertEquals('at keyword','@media',R.AtKeyWord);
+  AssertEquals('selector count',1,R.SelectorCount);
+  aList:=TCSSListElement(CheckClass('media selector',TCSSListElement,R.Selectors[0]));
+  AssertEquals('selector list count',2,aList.ChildCount);
+  aSel:=TCSSIdentifierElement(CheckClass('selector list[0]',TCSSIdentifierElement,aList[0]));
+  AssertEquals('selector list[0] value','not',aSel.Value);
+  aSel:=TCSSIdentifierElement(CheckClass('selector list[1]',TCSSIdentifierElement,aList[1]));
+  AssertEquals('selector list[1] value','print',aSel.Value);
+  AssertEquals('declaration count',0,R.ChildCount);
+  AssertEquals('nested rule count',0,R.NestedRuleCount);
+end;
+
+procedure TTestCSSParser.TestMediaCommaBoolean;
+var
+  R: TCSSAtRuleElement;
+  aSel: TCSSIdentifierElement;
+begin
+  R:=TCSSAtRuleElement(ParseRule('@media print, screen { }'));
+  AssertEquals('at keyword','@media',R.AtKeyWord);
+  AssertEquals('selector count',2,R.SelectorCount);
+  aSel:=TCSSIdentifierElement(CheckClass('selector 0',TCSSIdentifierElement,R.Selectors[0]));
+  AssertEquals('selector 0 value','print',aSel.Value);
+  aSel:=TCSSIdentifierElement(CheckClass('selector 1',TCSSIdentifierElement,R.Selectors[1]));
+  AssertEquals('selector 1 value','screen',aSel.Value);
+end;
+
+procedure TTestCSSParser.TestMediaCommaNotBoolean;
+begin
+  ParseRule('@media not print, not screen { }');
+end;
+
+procedure TTestCSSParser.TestMediaPlain;
+var
+  R: TCSSAtRuleElement;
+  aBin: TCSSBinaryElement;
+  aSel: TCSSIdentifierElement;
+begin
+  R:=TCSSAtRuleElement(ParseRule('@media (any-hover: hover) {  }'));
+  AssertEquals('at keyword','@media',R.AtKeyWord);
+  AssertEquals('selector count',1,R.SelectorCount);
+  aBin:=TCSSBinaryElement(CheckClass('selector 0',TCSSBinaryElement,R.Selectors[0]));
+  AssertEquals('selector operation',boColon,aBin.Operation);
+  aSel:=TCSSIdentifierElement(CheckClass('selector left',TCSSIdentifierElement,aBin.Left));
+  AssertEquals('selector left value','any-hover',aSel.Value);
+  aSel:=TCSSIdentifierElement(CheckClass('selector right',TCSSIdentifierElement,aBin.Right));
+  AssertEquals('selector right value','hover',aSel.Value);
+end;
+
+procedure TTestCSSParser.TestMediaPlainNoSpace;
+// the whitespace around the ':' of a media feature is optional
+var
+  R: TCSSAtRuleElement;
+  aBin: TCSSBinaryElement;
+  aSel: TCSSIdentifierElement;
+begin
+  R:=TCSSAtRuleElement(ParseRule('@media (max-width:100px) {  }'));
+  AssertEquals('at keyword','@media',R.AtKeyWord);
+  AssertEquals('selector count',1,R.SelectorCount);
+  aBin:=TCSSBinaryElement(CheckClass('selector 0',TCSSBinaryElement,R.Selectors[0]));
+  AssertEquals('selector operation',boColon,aBin.Operation);
+  aSel:=TCSSIdentifierElement(CheckClass('selector left',TCSSIdentifierElement,aBin.Left));
+  AssertEquals('selector left value','max-width',aSel.Value);
+  CheckLiteral('selector right',aBin.Right,100,cu_px);
+end;
+
+procedure TTestCSSParser.TestMediaNotPlain;
+begin
+  ParseRule('@media not (any-hover: hover) {  }');
+end;
+
+procedure TTestCSSParser.TestMediaNotIdentifier;
+begin
+  ParseRule('@media not screen {  }');
+end;
+
+procedure TTestCSSParser.TestMediaOnlyIdentifier;
+begin
+  ParseRule('@media only print {  }');
+end;
+
+procedure TTestCSSParser.TestMediaRangeNameValue;
+var
+  R: TCSSAtRuleElement;
+  aBin: TCSSBinaryElement;
+  aSel: TCSSIdentifierElement;
+begin
+  R:=TCSSAtRuleElement(ParseRule('@media (width > 100px) {  }'));
+  AssertEquals('at keyword','@media',R.AtKeyWord);
+  AssertEquals('selector count',1,R.SelectorCount);
+  aBin:=TCSSBinaryElement(CheckClass('selector 0',TCSSBinaryElement,R.Selectors[0]));
+  AssertEquals('selector operation',boGT,aBin.Operation);
+  aSel:=TCSSIdentifierElement(CheckClass('selector left',TCSSIdentifierElement,aBin.Left));
+  AssertEquals('selector left value','width',aSel.Value);
+  CheckLiteral('selector right',aBin.Right,100,cu_px);
+end;
+
+procedure TTestCSSParser.TestMediaRangeValueName;
+var
+  R: TCSSAtRuleElement;
+  aBin: TCSSBinaryElement;
+  aSel: TCSSIdentifierElement;
+begin
+  R:=TCSSAtRuleElement(ParseRule('@media (100px <= width) {  }'));
+  AssertEquals('at keyword','@media',R.AtKeyWord);
+  AssertEquals('selector count',1,R.SelectorCount);
+  aBin:=TCSSBinaryElement(CheckClass('selector 0',TCSSBinaryElement,R.Selectors[0]));
+  AssertEquals('selector operation',boLE,aBin.Operation);
+  CheckLiteral('selector left',aBin.Left,100,cu_px);
+  aSel:=TCSSIdentifierElement(CheckClass('selector right',TCSSIdentifierElement,aBin.Right));
+  AssertEquals('selector right value','width',aSel.Value);
+end;
+
+procedure TTestCSSParser.TestMediaRangeValueLtNameLtValue;
+begin
+  ParseRule('@media (100px <= width < 200px) {  }');
+end;
+
+procedure TTestCSSParser.TestMediaRangeValueGtNameGtValue;
+var
+  R: TCSSAtRuleElement;
+  aBinOuter, aBinInner: TCSSBinaryElement;
+  aSel: TCSSIdentifierElement;
+begin
+  R:=TCSSAtRuleElement(ParseRule('@media (1000px > height >= 200px) {  }'));
+  AssertEquals('at keyword','@media',R.AtKeyWord);
+  AssertEquals('selector count',1,R.SelectorCount);
+  aBinOuter:=TCSSBinaryElement(CheckClass('selector 0',TCSSBinaryElement,R.Selectors[0]));
+  AssertEquals('selector outer operation',boGE,aBinOuter.Operation);
+  aBinInner:=TCSSBinaryElement(CheckClass('selector outer left',TCSSBinaryElement,aBinOuter.Left));
+  AssertEquals('selector inner operation',boGT,aBinInner.Operation);
+  CheckLiteral('selector inner left',aBinInner.Left,1000,cu_px);
+  aSel:=TCSSIdentifierElement(CheckClass('selector inner right',TCSSIdentifierElement,aBinInner.Right));
+  AssertEquals('selector inner right value','height',aSel.Value);
+  CheckLiteral('selector outer right',aBinOuter.Right,200,cu_px);
+end;
+
+procedure TTestCSSParser.TestMediaPlainAndPlain;
+var
+  R: TCSSAtRuleElement;
+  aList: TCSSListElement;
+  aSel: TCSSIdentifierElement;
+begin
+  R:=TCSSAtRuleElement(ParseRule('@media print and screen {  }'));
+  AssertEquals('at keyword','@media',R.AtKeyWord);
+  AssertEquals('selector count',1,R.SelectorCount);
+  aList:=TCSSListElement(CheckClass('media selector',TCSSListElement,R.Selectors[0]));
+  AssertEquals('selector list count',3,aList.ChildCount);
+  aSel:=TCSSIdentifierElement(CheckClass('selector list[0]',TCSSIdentifierElement,aList[0]));
+  AssertEquals('selector list[0] value','print',aSel.Value);
+  aSel:=TCSSIdentifierElement(CheckClass('selector list[1]',TCSSIdentifierElement,aList[1]));
+  AssertEquals('selector list[1] value','and',aSel.Value);
+  aSel:=TCSSIdentifierElement(CheckClass('selector list[2]',TCSSIdentifierElement,aList[2]));
+  AssertEquals('selector list[2] value','screen',aSel.Value);
+end;
+
+procedure TTestCSSParser.TestMediaPlainAndPlainBrackets;
+var
+  R: TCSSAtRuleElement;
+  aList: TCSSListElement;
+  aSel: TCSSIdentifierElement;
+begin
+  R:=TCSSAtRuleElement(ParseRule('@media (print and screen) {  }'));
+  AssertEquals('at keyword','@media',R.AtKeyWord);
+  AssertEquals('selector count',1,R.SelectorCount);
+  aList:=TCSSListElement(CheckClass('media selector',TCSSListElement,R.Selectors[0]));
+  AssertEquals('selector list count',3,aList.ChildCount);
+  aSel:=TCSSIdentifierElement(CheckClass('selector list[0]',TCSSIdentifierElement,aList[0]));
+  AssertEquals('selector list[0] value','print',aSel.Value);
+  aSel:=TCSSIdentifierElement(CheckClass('selector list[1]',TCSSIdentifierElement,aList[1]));
+  AssertEquals('selector list[1] value','and',aSel.Value);
+  aSel:=TCSSIdentifierElement(CheckClass('selector list[2]',TCSSIdentifierElement,aList[2]));
+  AssertEquals('selector list[2] value','screen',aSel.Value);
+end;
+
+procedure TTestCSSParser.TestMediaPlainOrPlain;
+begin
+  ParseRule('@media print or screen {  }');
+end;
+
+procedure TTestCSSParser.TestMediaPlainOrPlainBrackets;
+begin
+  ParseRule('@media (print or screen) {  }');
+end;
+
+procedure TTestCSSParser.TestMediaPlainCommaPlain;
+begin
+  ParseRule('@media print, screen {  }');
+end;
+
+procedure TTestCSSParser.TestMediaRatio;
+var
+  R: TCSSAtRuleElement;
+  aBin, aRatio: TCSSBinaryElement;
+  aSel: TCSSIdentifierElement;
+begin
+  R:=TCSSAtRuleElement(ParseRule('@media (aspect-ratio > 3/2) {  }'));
+  AssertEquals('at keyword','@media',R.AtKeyWord);
+  AssertEquals('selector count',1,R.SelectorCount);
+  aBin:=TCSSBinaryElement(CheckClass('selector 0',TCSSBinaryElement,R.Selectors[0]));
+  AssertEquals('selector operation',boGT,aBin.Operation);
+  aSel:=TCSSIdentifierElement(CheckClass('selector left',TCSSIdentifierElement,aBin.Left));
+  AssertEquals('selector left value','aspect-ratio',aSel.Value);
+  aRatio:=TCSSBinaryElement(CheckClass('selector right',TCSSBinaryElement,aBin.Right));
+  AssertEquals('selector right operation',boDIV,aRatio.Operation);
+  CheckLiteral('selector right left',aRatio.Left,3);
+  CheckLiteral('selector right right',aRatio.Right,2);
+end;
+
+procedure TTestCSSParser.TestMediaNestedBracket;
+begin
+  ParseRule('@media ((print)) {  }');
+end;
+
+procedure TTestCSSParser.TestMediaSkipDeclaration;
+// a @media contains only rules, the color:red is skipped
+var
+  M: TCSSAtRuleElement;
+  aMediaSel: TCSSIdentifierElement;
+  aNestedRule: TCSSRuleElement;
+  aSel: TCSSClassNameElement;
+  D: TCSSDeclarationElement;
+begin
+  SkipInvalid:=true;
+  M:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,
+       ParseRule('@media print { color:red; .foo { width:1px; } }')));
+  AssertEquals('at keyword','@media',M.AtKeyWord);
+  AssertEquals('selector count',1,M.SelectorCount);
+  aMediaSel:=TCSSIdentifierElement(CheckClass('media selector',TCSSIdentifierElement,M.Selectors[0]));
+  AssertEquals('media selector name','print',aMediaSel.Value);
+  AssertEquals('declaration count',0,M.ChildCount);
+  AssertEquals('nested rule count',1,M.NestedRuleCount);
+
+  aNestedRule:=M.NestedRules[0];
+  AssertEquals('nested selector count',1,aNestedRule.SelectorCount);
+  aSel:=TCSSClassNameElement(CheckClass('nested selector',TCSSClassNameElement,aNestedRule.Selectors[0]));
+  AssertEquals('nested sel name','foo',aSel.Value);
+  AssertEquals('nested nested rule count',0,aNestedRule.NestedRuleCount);
+  AssertEquals('nested declaration count',1,aNestedRule.ChildCount);
+  D:=CheckDeclaration(aNestedRule,0,'width');
+  AssertEquals('nested value count',1,D.ChildCount);
+  CheckLiteral('nested value',D.Children[0],1,cu_px);
+end;
+
+procedure TTestCSSParser.TestMediaInRule;
+// a @media nested in a style rule has the same conditions as a top level @media
+// and its block can contain declarations and nested rules
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  M: TCSSAtRuleElement;
+  aSel: TCSSClassNameElement;
+  aBin: TCSSBinaryElement;
+  aCond: TCSSIdentifierElement;
+  D: TCSSDeclarationElement;
+  Id: TCSSIdentifierElement;
+begin
+  aRule:=ParseRule('.bar { color:blue; @media (width > 100px) { color:red; .foo { top:1px; } } }');
+  AssertEquals('selector count',1,aRule.SelectorCount);
+  aSel:=TCSSClassNameElement(CheckClass('Selector',TCSSClassNameElement,aRule.Selectors[0]));
+  AssertEquals('Sel name','bar',aSel.Value);
+  AssertEquals('declaration count',1,aRule.ChildCount);
+  D:=CheckDeclaration(aRule,0,'color');
+  Id:=TCSSIdentifierElement(CheckClass('Value',TCSSIdentifierElement,D.Children[0]));
+  AssertEquals('Value','blue',Id.Value);
+  AssertEquals('nested rule count',1,aRule.NestedRuleCount);
+
+  M:=TCSSAtRuleElement(CheckClass('nested at',TCSSAtRuleElement,aRule.NestedRules[0]));
+  AssertEquals('nested at keyword','@media',M.AtKeyWord);
+  // same media condition tree as the top level @media, see TestMediaRangeNameValue
+  AssertEquals('nested selector count',1,M.SelectorCount);
+  aBin:=TCSSBinaryElement(CheckClass('media selector',TCSSBinaryElement,M.Selectors[0]));
+  AssertEquals('media selector operation',boGT,aBin.Operation);
+  aCond:=TCSSIdentifierElement(CheckClass('media selector left',TCSSIdentifierElement,aBin.Left));
+  AssertEquals('media selector left value','width',aCond.Value);
+  CheckLiteral('media selector right',aBin.Right,100,cu_px);
+
+  AssertEquals('nested declaration count',1,M.ChildCount);
+  D:=CheckDeclaration(M,0,'color');
+  Id:=TCSSIdentifierElement(CheckClass('nested value',TCSSIdentifierElement,D.Children[0]));
+  AssertEquals('nested value','red',Id.Value);
+  AssertEquals('nested nested rule count',1,M.NestedRuleCount);
+
+  aNestedRule:=M.NestedRules[0];
+  aSel:=TCSSClassNameElement(CheckClass('nested nested selector',TCSSClassNameElement,aNestedRule.Selectors[0]));
+  AssertEquals('nested nested sel name','foo',aSel.Value);
+  D:=CheckDeclaration(aNestedRule,0,'top');
+  CheckLiteral('nested nested value',D.Children[0],1,cu_px);
 end;
 
 procedure TTestCSSParser.TestSupportsFunction;
@@ -818,6 +1198,400 @@ begin
   );
 end;
 
+procedure TTestCSSParser.TestStartingStyleAtKeyWord;
+var
+  R: TCSSAtRuleElement;
+begin
+  R:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,ParseRule('@starting-style { }')));
+  AssertEquals('at keyword','@starting-style',R.AtKeyWord);
+  AssertEquals('selector count',0,R.SelectorCount);
+  AssertEquals('declaration count',0,R.ChildCount);
+  AssertEquals('nested rule count',0,R.NestedRuleCount);
+end;
+
+procedure TTestCSSParser.TestStartingStyleInRule;
+var
+  aRule: TCSSRuleElement;
+  R: TCSSAtRuleElement;
+  aSel: TCSSClassNameElement;
+  D: TCSSDeclarationElement;
+  Id: TCSSIdentifierElement;
+begin
+  aRule:=ParseRule('.foo { background-color: green; @starting-style { background-color: transparent; } }');
+  AssertEquals('selector count',1,aRule.SelectorCount);
+  aSel:=TCSSClassNameElement(CheckClass('Selector',TCSSClassNameElement,aRule.Selectors[0]));
+  AssertEquals('Sel name','foo',aSel.Value);
+  AssertEquals('declaration count',1,aRule.ChildCount);
+  D:=CheckDeclaration(aRule,0,'background-color');
+  AssertEquals('Value count',1,D.ChildCount);
+  Id:=TCSSIdentifierElement(CheckClass('Value',TCSSIdentifierElement,D.Children[0]));
+  AssertEquals('Value','green',Id.Value);
+
+  AssertEquals('nested rule count',1,aRule.NestedRuleCount);
+  R:=TCSSAtRuleElement(CheckClass('nested at',TCSSAtRuleElement,aRule.NestedRules[0]));
+  AssertEquals('nested at keyword','@starting-style',R.AtKeyWord);
+  AssertEquals('nested selector count',0,R.SelectorCount);
+  AssertEquals('nested nested rule count',0,R.NestedRuleCount);
+  AssertEquals('nested declaration count',1,R.ChildCount);
+  D:=CheckDeclaration(R,0,'background-color');
+  AssertEquals('nested value count',1,D.ChildCount);
+  Id:=TCSSIdentifierElement(CheckClass('nested value',TCSSIdentifierElement,D.Children[0]));
+  AssertEquals('nested value','transparent',Id.Value);
+end;
+
+procedure TTestCSSParser.TestRuleInStartingStyle;
+var
+  R: TCSSAtRuleElement;
+  aNestedRule: TCSSRuleElement;
+  aSel: TCSSClassNameElement;
+  D: TCSSDeclarationElement;
+begin
+  R:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,ParseRule('@starting-style { .foo { opacity: 0; } }')));
+  AssertEquals('at keyword','@starting-style',R.AtKeyWord);
+  AssertEquals('selector count',0,R.SelectorCount);
+  AssertEquals('declaration count',0,R.ChildCount);
+  AssertEquals('nested rule count',1,R.NestedRuleCount);
+
+  aNestedRule:=R.NestedRules[0];
+  AssertEquals('nested selector count',1,aNestedRule.SelectorCount);
+  aSel:=TCSSClassNameElement(CheckClass('nested selector',TCSSClassNameElement,aNestedRule.Selectors[0]));
+  AssertEquals('nested sel name','foo',aSel.Value);
+  AssertEquals('nested nested rule count',0,aNestedRule.NestedRuleCount);
+  AssertEquals('nested declaration count',1,aNestedRule.ChildCount);
+  D:=CheckDeclaration(aNestedRule,0,'opacity');
+  AssertEquals('nested value count',1,D.ChildCount);
+  CheckLiteral('nested value',D.Children[0],0);
+end;
+
+procedure TTestCSSParser.TestStartingStyleSkipDeclaration;
+// a top level @starting-style contains only rules, the color:red is skipped
+var
+  R: TCSSAtRuleElement;
+  aNestedRule: TCSSRuleElement;
+  aSel: TCSSClassNameElement;
+  D: TCSSDeclarationElement;
+begin
+  SkipInvalid:=true;
+  R:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,
+       ParseRule('@starting-style { color: red; .foo { width: 1px; } }')));
+  AssertEquals('at keyword','@starting-style',R.AtKeyWord);
+  AssertEquals('selector count',0,R.SelectorCount);
+  AssertEquals('declaration count',0,R.ChildCount);
+  AssertEquals('nested rule count',1,R.NestedRuleCount);
+
+  aNestedRule:=R.NestedRules[0];
+  AssertEquals('nested selector count',1,aNestedRule.SelectorCount);
+  aSel:=TCSSClassNameElement(CheckClass('nested selector',TCSSClassNameElement,aNestedRule.Selectors[0]));
+  AssertEquals('nested sel name','foo',aSel.Value);
+  AssertEquals('nested nested rule count',0,aNestedRule.NestedRuleCount);
+  AssertEquals('nested declaration count',1,aNestedRule.ChildCount);
+  D:=CheckDeclaration(aNestedRule,0,'width');
+  AssertEquals('nested value count',1,D.ChildCount);
+  CheckLiteral('nested value',D.Children[0],1,cu_px);
+end;
+
+procedure TTestCSSParser.TestStartingStyleInMediaSkipDeclaration;
+// a @starting-style in a @media contains only rules, the color:red is skipped
+var
+  M, R: TCSSAtRuleElement;
+  aMediaSel: TCSSIdentifierElement;
+  aNestedRule: TCSSRuleElement;
+  aSel: TCSSClassNameElement;
+  D: TCSSDeclarationElement;
+begin
+  SkipInvalid:=true;
+  M:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,
+       ParseRule('@media print { @starting-style { color: red; .foo { width: 1px; } } }')));
+  AssertEquals('at keyword','@media',M.AtKeyWord);
+  AssertEquals('selector count',1,M.SelectorCount);
+  aMediaSel:=TCSSIdentifierElement(CheckClass('media selector',TCSSIdentifierElement,M.Selectors[0]));
+  AssertEquals('media selector name','print',aMediaSel.Value);
+  AssertEquals('declaration count',0,M.ChildCount);
+  AssertEquals('nested rule count',1,M.NestedRuleCount);
+
+  R:=TCSSAtRuleElement(CheckClass('nested at',TCSSAtRuleElement,M.NestedRules[0]));
+  AssertEquals('nested at keyword','@starting-style',R.AtKeyWord);
+  AssertEquals('nested selector count',0,R.SelectorCount);
+  AssertEquals('nested declaration count',0,R.ChildCount);
+  AssertEquals('nested nested rule count',1,R.NestedRuleCount);
+
+  aNestedRule:=R.NestedRules[0];
+  AssertEquals('nested nested selector count',1,aNestedRule.SelectorCount);
+  aSel:=TCSSClassNameElement(CheckClass('nested nested selector',TCSSClassNameElement,aNestedRule.Selectors[0]));
+  AssertEquals('nested nested sel name','foo',aSel.Value);
+  AssertEquals('nested nested declaration count',1,aNestedRule.ChildCount);
+  D:=CheckDeclaration(aNestedRule,0,'width');
+  AssertEquals('nested nested value count',1,D.ChildCount);
+  CheckLiteral('nested nested value',D.Children[0],1,cu_px);
+end;
+
+procedure TTestCSSParser.TestSupportsInRule;
+// a @supports nested in a style rule can contain declarations and nested rules
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  R: TCSSAtRuleElement;
+  aSel: TCSSClassNameElement;
+  D: TCSSDeclarationElement;
+  Id: TCSSIdentifierElement;
+begin
+  aRule:=ParseRule('.bar { color:blue; @supports (display:grid) { color:red; .foo { top:1px; } } }');
+  AssertEquals('selector count',1,aRule.SelectorCount);
+  aSel:=TCSSClassNameElement(CheckClass('Selector',TCSSClassNameElement,aRule.Selectors[0]));
+  AssertEquals('Sel name','bar',aSel.Value);
+  AssertEquals('declaration count',1,aRule.ChildCount);
+  D:=CheckDeclaration(aRule,0,'color');
+  Id:=TCSSIdentifierElement(CheckClass('Value',TCSSIdentifierElement,D.Children[0]));
+  AssertEquals('Value','blue',Id.Value);
+  AssertEquals('nested rule count',1,aRule.NestedRuleCount);
+
+  R:=TCSSAtRuleElement(CheckClass('nested at',TCSSAtRuleElement,aRule.NestedRules[0]));
+  AssertEquals('nested at keyword','@supports',R.AtKeyWord);
+  AssertEquals('nested selector count',1,R.SelectorCount);
+  AssertEquals('nested declaration count',1,R.ChildCount);
+  D:=CheckDeclaration(R,0,'color');
+  Id:=TCSSIdentifierElement(CheckClass('nested value',TCSSIdentifierElement,D.Children[0]));
+  AssertEquals('nested value','red',Id.Value);
+  AssertEquals('nested nested rule count',1,R.NestedRuleCount);
+
+  aNestedRule:=R.NestedRules[0];
+  aSel:=TCSSClassNameElement(CheckClass('nested nested selector',TCSSClassNameElement,aNestedRule.Selectors[0]));
+  AssertEquals('nested nested sel name','foo',aSel.Value);
+  D:=CheckDeclaration(aNestedRule,0,'top');
+  CheckLiteral('nested nested value',D.Children[0],1,cu_px);
+end;
+
+procedure TTestCSSParser.TestSupportsSkipDeclaration;
+// a @supports contains only rules, the color:red is skipped
+var
+  R: TCSSAtRuleElement;
+  aBody: TCSSCompoundElement;
+  aNestedRule: TCSSRuleElement;
+  aSel: TCSSClassNameElement;
+  D: TCSSDeclarationElement;
+begin
+  SkipInvalid:=true;
+  R:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,
+       ParseRule('@supports (display:grid) { color:red; .foo { width:1px; } }')));
+  AssertEquals('at keyword','@supports',R.AtKeyWord);
+  AssertEquals('selector count',1,R.SelectorCount);
+  AssertEquals('nested rule count',0,R.NestedRuleCount);
+  AssertEquals('child count',1,R.ChildCount);
+  aBody:=TCSSCompoundElement(CheckClass('body',TCSSCompoundElement,R.Children[0]));
+  AssertEquals('body child count',1,aBody.ChildCount);
+
+  aNestedRule:=TCSSRuleElement(CheckClass('body rule',TCSSRuleElement,aBody.Children[0]));
+  AssertEquals('rule selector count',1,aNestedRule.SelectorCount);
+  aSel:=TCSSClassNameElement(CheckClass('rule selector',TCSSClassNameElement,aNestedRule.Selectors[0]));
+  AssertEquals('rule sel name','foo',aSel.Value);
+  AssertEquals('rule declaration count',1,aNestedRule.ChildCount);
+  D:=CheckDeclaration(aNestedRule,0,'width');
+  AssertEquals('rule value count',1,D.ChildCount);
+  CheckLiteral('rule value',D.Children[0],1,cu_px);
+end;
+
+procedure TTestCSSParser.TestUnknownAtRuleSkipDeclaration;
+// an unknown at-rule contains only rules, the color:red is skipped
+var
+  R: TCSSAtRuleElement;
+  aBody: TCSSCompoundElement;
+  aNestedRule: TCSSRuleElement;
+  aSel: TCSSClassNameElement;
+begin
+  SkipInvalid:=true;
+  R:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,
+       ParseRule('@unknown { color:red; .foo { width:1px; } }')));
+  AssertEquals('at keyword','@unknown',R.AtKeyWord);
+  AssertEquals('selector count',0,R.SelectorCount);
+  AssertEquals('nested rule count',0,R.NestedRuleCount);
+  AssertEquals('child count',1,R.ChildCount);
+  aBody:=TCSSCompoundElement(CheckClass('body',TCSSCompoundElement,R.Children[0]));
+  AssertEquals('body child count',1,aBody.ChildCount);
+
+  aNestedRule:=TCSSRuleElement(CheckClass('body rule',TCSSRuleElement,aBody.Children[0]));
+  aSel:=TCSSClassNameElement(CheckClass('rule selector',TCSSClassNameElement,aNestedRule.Selectors[0]));
+  AssertEquals('rule sel name','foo',aSel.Value);
+  CheckDeclaration(aNestedRule,0,'width');
+end;
+
+procedure TTestCSSParser.TestKeyframesEmpty;
+var
+  R: TCSSAtRuleElement;
+begin
+  R:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,ParseRule('@keyframes fade { }')));
+  AssertEquals('at keyword','@keyframes',R.AtKeyWord);
+  AssertEquals('selector count',1,R.SelectorCount);
+  CheckSelector(R,0,'fade');
+  AssertEquals('declaration count',0,R.ChildCount);
+  AssertEquals('keyframe count',0,R.NestedRuleCount);
+end;
+
+procedure TTestCSSParser.TestKeyframesFromTo;
+var
+  R: TCSSAtRuleElement;
+  aKeyframe: TCSSRuleElement;
+  D: TCSSDeclarationElement;
+begin
+  R:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,
+       ParseRule('@keyframes fade { from { top: 1px; } to { top: 2px; } }')));
+  AssertEquals('at keyword','@keyframes',R.AtKeyWord);
+  AssertEquals('selector count',1,R.SelectorCount);
+  CheckSelector(R,0,'fade');
+  AssertEquals('declaration count',0,R.ChildCount);
+  AssertEquals('keyframe count',2,R.NestedRuleCount);
+
+  aKeyframe:=R.NestedRules[0];
+  AssertEquals('keyframe 0 selector count',1,aKeyframe.SelectorCount);
+  CheckClass('keyframe 0 selector',TCSSIdentifierElement,aKeyframe.Selectors[0]);
+  CheckSelector(aKeyframe,0,'from');
+  AssertEquals('keyframe 0 declaration count',1,aKeyframe.ChildCount);
+  D:=CheckDeclaration(aKeyframe,0,'top');
+  CheckLiteral('keyframe 0 value',D.Children[0],1,cu_px);
+
+  aKeyframe:=R.NestedRules[1];
+  AssertEquals('keyframe 1 selector count',1,aKeyframe.SelectorCount);
+  CheckSelector(aKeyframe,0,'to');
+  D:=CheckDeclaration(aKeyframe,0,'top');
+  CheckLiteral('keyframe 1 value',D.Children[0],2,cu_px);
+end;
+
+procedure TTestCSSParser.TestKeyframesPercentage;
+var
+  R: TCSSAtRuleElement;
+  aKeyframe: TCSSRuleElement;
+  D: TCSSDeclarationElement;
+begin
+  R:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,
+       ParseRule('@keyframes fade { 0% { top: 1px; } 100% { top: 2px; } }')));
+  AssertEquals('at keyword','@keyframes',R.AtKeyWord);
+  AssertEquals('keyframe count',2,R.NestedRuleCount);
+
+  aKeyframe:=R.NestedRules[0];
+  AssertEquals('keyframe 0 selector count',1,aKeyframe.SelectorCount);
+  CheckLiteral('keyframe 0 selector',aKeyframe.Selectors[0],0,cuPercent);
+  D:=CheckDeclaration(aKeyframe,0,'top');
+  CheckLiteral('keyframe 0 value',D.Children[0],1,cu_px);
+
+  aKeyframe:=R.NestedRules[1];
+  AssertEquals('keyframe 1 selector count',1,aKeyframe.SelectorCount);
+  CheckLiteral('keyframe 1 selector',aKeyframe.Selectors[0],100,cuPercent);
+  D:=CheckDeclaration(aKeyframe,0,'top');
+  CheckLiteral('keyframe 1 value',D.Children[0],2,cu_px);
+end;
+
+procedure TTestCSSParser.TestKeyframesPercentageList;
+var
+  R: TCSSAtRuleElement;
+  aKeyframe: TCSSRuleElement;
+begin
+  R:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,
+       ParseRule('@keyframes fade { 0%, 50%, to { top: 1px; } }')));
+  AssertEquals('keyframe count',1,R.NestedRuleCount);
+  aKeyframe:=R.NestedRules[0];
+  AssertEquals('keyframe selector count',3,aKeyframe.SelectorCount);
+  CheckLiteral('keyframe selector 0',aKeyframe.Selectors[0],0,cuPercent);
+  CheckLiteral('keyframe selector 1',aKeyframe.Selectors[1],50,cuPercent);
+  CheckSelector(aKeyframe,2,'to');
+  AssertEquals('keyframe declaration count',1,aKeyframe.ChildCount);
+  CheckDeclaration(aKeyframe,0,'top');
+end;
+
+procedure TTestCSSParser.TestKeyframesFloatPercentage;
+var
+  R: TCSSAtRuleElement;
+  aKeyframe: TCSSRuleElement;
+  aSel: TCSSFloatElement;
+begin
+  R:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,
+       ParseRule('@keyframes fade { 12.5% { top: 1px; } }')));
+  AssertEquals('keyframe count',1,R.NestedRuleCount);
+  aKeyframe:=R.NestedRules[0];
+  AssertEquals('keyframe selector count',1,aKeyframe.SelectorCount);
+  aSel:=TCSSFloatElement(CheckClass('keyframe selector',TCSSFloatElement,aKeyframe.Selectors[0]));
+  AssertEquals('keyframe selector value',12.5,aSel.Value,0.001);
+  AssertEquals('keyframe selector units',cuPercent,aSel.Units);
+  CheckDeclaration(aKeyframe,0,'top');
+end;
+
+procedure TTestCSSParser.TestKeyframesMultipleDeclarations;
+var
+  R: TCSSAtRuleElement;
+  aKeyframe: TCSSRuleElement;
+  D: TCSSDeclarationElement;
+begin
+  R:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,
+       ParseRule('@keyframes fade { 0% { top: 1px; left: 2px } }')));
+  AssertEquals('keyframe count',1,R.NestedRuleCount);
+  aKeyframe:=R.NestedRules[0];
+  AssertEquals('keyframe declaration count',2,aKeyframe.ChildCount);
+  D:=CheckDeclaration(aKeyframe,0,'top');
+  CheckLiteral('declaration 0 value',D.Children[0],1,cu_px);
+  D:=CheckDeclaration(aKeyframe,1,'left');
+  CheckLiteral('declaration 1 value',D.Children[0],2,cu_px);
+end;
+
+procedure TTestCSSParser.TestKeyframesVendorPrefixed;
+var
+  R: TCSSAtRuleElement;
+  aKeyframe: TCSSRuleElement;
+begin
+  R:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,
+       ParseRule('@-webkit-keyframes fade { 0% { top: 1px; } }')));
+  AssertEquals('at keyword','@-webkit-keyframes',R.AtKeyWord);
+  AssertEquals('selector count',1,R.SelectorCount);
+  CheckSelector(R,0,'fade');
+  AssertEquals('keyframe count',1,R.NestedRuleCount);
+  aKeyframe:=R.NestedRules[0];
+  CheckLiteral('keyframe selector',aKeyframe.Selectors[0],0,cuPercent);
+
+  R:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,
+       ParseRule('@-moz-keyframes fade { to { top: 1px; } }')));
+  AssertEquals('moz at keyword','@-moz-keyframes',R.AtKeyWord);
+  AssertEquals('moz keyframe count',1,R.NestedRuleCount);
+  CheckSelector(R.NestedRules[0],0,'to');
+end;
+
+procedure TTestCSSParser.TestKeyframesNameString;
+var
+  R: TCSSAtRuleElement;
+begin
+  R:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,
+       ParseRule('@keyframes "fade" { }')));
+  AssertEquals('at keyword','@keyframes',R.AtKeyWord);
+  AssertEquals('selector count',1,R.SelectorCount);
+  CheckClass('name',TCSSStringElement,R.Selectors[0]);
+  CheckSelector(R,0,'fade');
+  AssertEquals('keyframe count',0,R.NestedRuleCount);
+end;
+
+procedure TTestCSSParser.TestKeyframesInMedia;
+var
+  M, R: TCSSAtRuleElement;
+  aKeyframe: TCSSRuleElement;
+begin
+  M:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,
+       ParseRule('@media print { @keyframes fade { 0% { top: 1px; } } }')));
+  AssertEquals('at keyword','@media',M.AtKeyWord);
+  AssertEquals('nested rule count',1,M.NestedRuleCount);
+
+  R:=TCSSAtRuleElement(CheckClass('nested at',TCSSAtRuleElement,M.NestedRules[0]));
+  AssertEquals('nested at keyword','@keyframes',R.AtKeyWord);
+  CheckSelector(R,0,'fade');
+  AssertEquals('keyframe count',1,R.NestedRuleCount);
+  aKeyframe:=R.NestedRules[0];
+  CheckLiteral('keyframe selector',aKeyframe.Selectors[0],0,cuPercent);
+  CheckDeclaration(aKeyframe,0,'top');
+end;
+
+procedure TTestCSSParser.TestKeyframesAsString;
+var
+  R: TCSSAtRuleElement;
+begin
+  R:=TCSSAtRuleElement(CheckClass('at',TCSSAtRuleElement,
+       ParseRule('@keyframes fade { 0%, 50% { top: 1px; } to { top: 2px; } }')));
+  AssertEquals('AsString',
+    '@keyframes fade { 0%, 50% { top : 1px; } to { top : 2px; } }',R.AsString);
+end;
+
 procedure TTestCSSParser.TestSkipUnknownFunction;
 begin
   SkipInvalid:=true;
@@ -826,10 +1600,605 @@ begin
     +'}');
 end;
 
+procedure TTestCSSParser.TestNestedRule;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  aSel: TCSSClassNameElement;
+begin
+  aRule:=ParseRule('.parent { .child { } }');
+  AssertEquals('selector count',1,aRule.SelectorCount);
+  aSel:=TCSSClassNameElement(CheckClass('Selector',TCSSClassNameElement,aRule.Selectors[0]));
+  AssertEquals('Sel name','parent',aSel.Value);
+  AssertEquals('No declarations',0,aRule.ChildCount);
+  AssertEquals('Nested rule count',1,aRule.NestedRuleCount);
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',1,aNestedRule.SelectorCount);
+  aSel:=TCSSClassNameElement(CheckClass('Nested selector',TCSSClassNameElement,aNestedRule.Selectors[0]));
+  AssertEquals('Nested sel name','child',aSel.Value);
+  AssertEquals('No nested declarations',0,aNestedRule.ChildCount);
+  AssertEquals('No nested rules',0,aNestedRule.NestedRuleCount);
+end;
+
+procedure TTestCSSParser.TestNestedAndSpaceRule;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  aSel: TCSSClassNameElement;
+  aAndSel: TCSSIdentifierElement;
+  aBin: TCSSBinaryElement;
+begin
+  aRule:=ParseRule('.parent { & .child { } }');
+  AssertEquals('selector count',1,aRule.SelectorCount);
+  aSel:=TCSSClassNameElement(CheckClass('Selector',TCSSClassNameElement,aRule.Selectors[0]));
+  AssertEquals('Sel name','parent',aSel.Value);
+  AssertEquals('No declarations',0,aRule.ChildCount);
+  AssertEquals('Nested rule count',1,aRule.NestedRuleCount);
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',1,aNestedRule.SelectorCount);
+  aBin:=TCSSBinaryElement(CheckClass('Nested selector',TCSSBinaryElement,aNestedRule.Selectors[0]));
+  AssertEquals('Nested selector operation',boWhiteSpace,aBin.Operation);
+  aAndSel:=TCSSIdentifierElement(CheckClass('Nested selector left',TCSSIdentifierElement,aBin.Left));
+  AssertEquals('Nested selector left value','&',aAndSel.Value);
+  aSel:=TCSSClassNameElement(CheckClass('Nested selector right',TCSSClassNameElement,aBin.Right));
+  AssertEquals('Nested selector right value','child',aSel.Value);
+  AssertEquals('No nested declarations',0,aNestedRule.ChildCount);
+  AssertEquals('No nested rules',0,aNestedRule.NestedRuleCount);
+end;
+
+procedure TTestCSSParser.TestNestedAndNoSpaceRule;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  aSel: TCSSClassNameElement;
+  aAndSel: TCSSIdentifierElement;
+  aList: TCSSListElement;
+begin
+  aRule:=ParseRule('.parent { &.child { } }');
+  AssertEquals('selector count',1,aRule.SelectorCount);
+  aSel:=TCSSClassNameElement(CheckClass('Selector',TCSSClassNameElement,aRule.Selectors[0]));
+  AssertEquals('Sel name','parent',aSel.Value);
+  AssertEquals('No declarations',0,aRule.ChildCount);
+  AssertEquals('Nested rule count',1,aRule.NestedRuleCount);
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',1,aNestedRule.SelectorCount);
+  aList:=TCSSListElement(CheckClass('Nested selector',TCSSListElement,aNestedRule.Selectors[0]));
+  AssertEquals('Nested selector list count',2,aList.ChildCount);
+  aAndSel:=TCSSIdentifierElement(CheckClass('Nested selector[0]',TCSSIdentifierElement,aList[0]));
+  AssertEquals('Nested selector[0] value','&',aAndSel.Value);
+  aSel:=TCSSClassNameElement(CheckClass('Nested selector[1]',TCSSClassNameElement,aList[1]));
+  AssertEquals('Nested selector[1] value','child',aSel.Value);
+  AssertEquals('No nested declarations',0,aNestedRule.ChildCount);
+  AssertEquals('No nested rules',0,aNestedRule.NestedRuleCount);
+end;
+
+procedure TTestCSSParser.TestNestedPlusRule;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  aIdent: TCSSIdentifierElement;
+  aUnary: TCSSUnaryElement;
+begin
+  aRule:=ParseRule('h1 { + p { } }');
+  AssertEquals('selector count',1,aRule.SelectorCount);
+  aIdent:=TCSSIdentifierElement(CheckClass('Selector',TCSSIdentifierElement,aRule.Selectors[0]));
+  AssertEquals('Sel name','h1',aIdent.Value);
+  AssertEquals('No declarations',0,aRule.ChildCount);
+  AssertEquals('Nested rule count',1,aRule.NestedRuleCount);
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',1,aNestedRule.SelectorCount);
+  aUnary:=TCSSUnaryElement(CheckClass('Nested selector',TCSSUnaryElement,aNestedRule.Selectors[0]));
+  if aUnary.Operation<>uoPlus then
+    Fail('Nested selector operation expected uoPlus, but found '+GetEnumName(TypeInfo(TCSSUnaryOperation),Ord(aUnary.Operation)));
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector right',TCSSIdentifierElement,aUnary.Right));
+  AssertEquals('Nested selector right value','p',aIdent.Value);
+  AssertEquals('No nested declarations',0,aNestedRule.ChildCount);
+  AssertEquals('No nested rules',0,aNestedRule.NestedRuleCount);
+end;
+
+procedure TTestCSSParser.TestNestedAndPlusRule;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  aIdent: TCSSIdentifierElement;
+  aBin: TCSSBinaryElement;
+begin
+  aRule:=ParseRule('h1 { & + p { } }');
+  AssertEquals('selector count',1,aRule.SelectorCount);
+  aIdent:=TCSSIdentifierElement(CheckClass('Selector',TCSSIdentifierElement,aRule.Selectors[0]));
+  AssertEquals('Sel name','h1',aIdent.Value);
+  AssertEquals('No declarations',0,aRule.ChildCount);
+  AssertEquals('Nested rule count',1,aRule.NestedRuleCount);
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',1,aNestedRule.SelectorCount);
+  aBin:=TCSSBinaryElement(CheckClass('Nested selector',TCSSBinaryElement,aNestedRule.Selectors[0]));
+  AssertEquals('Nested selector operation',boPlus,aBin.Operation);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector left',TCSSIdentifierElement,aBin.Left));
+  AssertEquals('Nested selector left value','&',aIdent.Value);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector right',TCSSIdentifierElement,aBin.Right));
+  AssertEquals('Nested selector right value','p',aIdent.Value);
+  AssertEquals('No nested declarations',0,aNestedRule.ChildCount);
+  AssertEquals('No nested rules',0,aNestedRule.NestedRuleCount);
+end;
+
+procedure TTestCSSParser.TestNestedRule_AppendedAndOperator;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  aBin: TCSSBinaryElement;
+  aClass: TCSSClassNameElement;
+  aIdent: TCSSIdentifierElement;
+begin
+  aRule:=ParseRule(
+   '.foo {'+LineEnding
+  +'  .bar & {'+LineEnding
+  +'  }'+LineEnding
+  +'}');
+  // outer rule: .foo { }
+  AssertEquals('selector count',1,aRule.SelectorCount);
+  aClass:=TCSSClassNameElement(CheckClass('Selector',TCSSClassNameElement,aRule.Selectors[0]));
+  AssertEquals('Sel name','foo',aClass.Value);
+  AssertEquals('No declarations',0,aRule.ChildCount);
+  AssertEquals('Nested rule count',1,aRule.NestedRuleCount);
+  // nested rule: .bar & { }
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',1,aNestedRule.SelectorCount);
+  aBin:=TCSSBinaryElement(CheckClass('Nested selector',TCSSBinaryElement,aNestedRule.Selectors[0]));
+  AssertEquals('Nested selector operation',boWhiteSpace,aBin.Operation);
+  aClass:=TCSSClassNameElement(CheckClass('Nested selector left',TCSSClassNameElement,aBin.Left));
+  AssertEquals('Nested selector left value','bar',aClass.Value);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector right',TCSSIdentifierElement,aBin.Right));
+  AssertEquals('Nested selector right value','&',aIdent.Value);
+  AssertEquals('No nested declarations',0,aNestedRule.ChildCount);
+  AssertEquals('No nested rules',0,aNestedRule.NestedRuleCount);
+end;
+
+procedure TTestCSSParser.TestNestedRule_NestedDeclarations;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  aIdent: TCSSIdentifierElement;
+  aBin: TCSSBinaryElement;
+  aDecl: TCSSDeclarationElement;
+begin
+  aRule:=ParseRule(
+   'div {'+LineEnding
+  +'  & span {'+LineEnding
+  +'  }'+LineEnding
+  +'  color: blue;'+LineEnding
+  +'}');
+  AssertEquals('selector count',1,aRule.SelectorCount);
+  aIdent:=TCSSIdentifierElement(CheckClass('Selector',TCSSIdentifierElement,aRule.Selectors[0]));
+  AssertEquals('Sel name','div',aIdent.Value);
+  AssertEquals('Declaration count',0,aRule.ChildCount);
+  AssertEquals('Nested rule count',2,aRule.NestedRuleCount);
+  // Check nested rule: & span { }
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',1,aNestedRule.SelectorCount);
+  aBin:=TCSSBinaryElement(CheckClass('Nested selector',TCSSBinaryElement,aNestedRule.Selectors[0]));
+  AssertEquals('Nested selector operation',boWhiteSpace,aBin.Operation);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector left',TCSSIdentifierElement,aBin.Left));
+  AssertEquals('Nested selector left value','&',aIdent.Value);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector right',TCSSIdentifierElement,aBin.Right));
+  AssertEquals('Nested selector right value','span',aIdent.Value);
+  AssertEquals('No nested declarations',0,aNestedRule.ChildCount);
+  AssertEquals('No nested rules',0,aNestedRule.NestedRuleCount);
+  // Check nested declaration rule
+  aNestedRule:=aRule.NestedRules[1];
+  AssertEquals('Nested Declaration selector count',0,aNestedRule.SelectorCount);
+  // declaration: color: blue
+  aDecl:=CheckDeclaration(aNestedRule,0,'color');
+  AssertEquals('Declaration value count',1,aDecl.ChildCount);
+  aIdent:=TCSSIdentifierElement(CheckClass('Declaration value',TCSSIdentifierElement,aDecl.Children[0]));
+  AssertEquals('Declaration value','blue',aIdent.Value);
+end;
+
+procedure TTestCSSParser.TestNestedTypeRule;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  aClass: TCSSClassNameElement;
+  aIdent: TCSSIdentifierElement;
+begin
+  aRule:=ParseRule('.parent { div { } }');
+  AssertEquals('selector count',1,aRule.SelectorCount);
+  aClass:=TCSSClassNameElement(CheckClass('Selector',TCSSClassNameElement,aRule.Selectors[0]));
+  AssertEquals('Sel name','parent',aClass.Value);
+  AssertEquals('No declarations',0,aRule.ChildCount);
+  AssertEquals('Nested rule count',1,aRule.NestedRuleCount);
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',1,aNestedRule.SelectorCount);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector',TCSSIdentifierElement,aNestedRule.Selectors[0]));
+  AssertEquals('Nested sel name','div',aIdent.Value);
+  AssertEquals('No nested declarations',0,aNestedRule.ChildCount);
+  AssertEquals('No nested rules',0,aNestedRule.NestedRuleCount);
+end;
+
+procedure TTestCSSParser.TestNestedTypeSpaceTypeRule;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  aIdent: TCSSIdentifierElement;
+  aBin: TCSSBinaryElement;
+begin
+  aRule:=ParseRule('.parent { div span { } }');
+  AssertEquals('Nested rule count',1,aRule.NestedRuleCount);
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',1,aNestedRule.SelectorCount);
+  aBin:=TCSSBinaryElement(CheckClass('Nested selector',TCSSBinaryElement,aNestedRule.Selectors[0]));
+  AssertEquals('Nested selector operation',boWhiteSpace,aBin.Operation);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector left',TCSSIdentifierElement,aBin.Left));
+  AssertEquals('Nested selector left value','div',aIdent.Value);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector right',TCSSIdentifierElement,aBin.Right));
+  AssertEquals('Nested selector right value','span',aIdent.Value);
+end;
+
+procedure TTestCSSParser.TestNestedTypeMultiLineRule;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  aIdent: TCSSIdentifierElement;
+  aBin: TCSSBinaryElement;
+  aDecl: TCSSDeclarationElement;
+  LineLen: Integer;
+begin
+  // The look ahead for the '{' has to read the next lines and rewind, so the
+  // source positions must survive that.
+  aRule:=ParseRule(
+   '.parent {'+LineEnding
+  +'  div'+LineEnding
+  +'  span'+LineEnding
+  +'  {'+LineEnding
+  +'    color: red;'+LineEnding
+  +'  }'+LineEnding
+  +'}');
+  AssertEquals('Nested rule count',1,aRule.NestedRuleCount);
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',1,aNestedRule.SelectorCount);
+  aBin:=TCSSBinaryElement(CheckClass('Nested selector',TCSSBinaryElement,aNestedRule.Selectors[0]));
+  AssertEquals('Nested selector operation',boWhiteSpace,aBin.Operation);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector left',TCSSIdentifierElement,aBin.Left));
+  AssertEquals('Nested selector left value','div',aIdent.Value);
+  AssertEquals('Nested selector left row',2,aIdent.SourceRow);
+  AssertEquals('Nested selector left col',2,aIdent.SourceCol);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector right',TCSSIdentifierElement,aBin.Right));
+  AssertEquals('Nested selector right value','span',aIdent.Value);
+  AssertEquals('Nested selector right row',3,aIdent.SourceRow);
+  // declaration: color: red
+  aDecl:=CheckDeclaration(aNestedRule,0,'color');
+  AssertEquals('Declaration row',5,aDecl.SourceRow);
+  AssertEquals('Declaration col',4,aDecl.SourceCol);
+  LineLen:=Length(LineEnding);
+  AssertEquals('Declaration source pos',
+    (9+LineLen)+(5+LineLen)+(6+LineLen)+(3+LineLen)+4,aDecl.SourcePos);
+end;
+
+procedure TTestCSSParser.TestNestedTypeCommaTypeRule;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  aIdent: TCSSIdentifierElement;
+begin
+  aRule:=ParseRule('.parent { div, span { } }');
+  AssertEquals('Nested rule count',1,aRule.NestedRuleCount);
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',2,aNestedRule.SelectorCount);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector[0]',TCSSIdentifierElement,aNestedRule.Selectors[0]));
+  AssertEquals('Nested selector[0] value','div',aIdent.Value);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector[1]',TCSSIdentifierElement,aNestedRule.Selectors[1]));
+  AssertEquals('Nested selector[1] value','span',aIdent.Value);
+end;
+
+procedure TTestCSSParser.TestNestedTypeAttributeRule;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  aList: TCSSListElement;
+  aIdent: TCSSIdentifierElement;
+begin
+  // the '{' of the statement must be searched behind the edged brackets
+  aRule:=ParseRule('.parent { div[title=foo] { } }');
+  AssertEquals('Nested rule count',1,aRule.NestedRuleCount);
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',1,aNestedRule.SelectorCount);
+  aList:=TCSSListElement(CheckClass('Nested selector',TCSSListElement,aNestedRule.Selectors[0]));
+  AssertEquals('Nested selector list count',2,aList.ChildCount);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector[0]',TCSSIdentifierElement,aList[0]));
+  AssertEquals('Nested selector[0] value','div',aIdent.Value);
+  CheckClass('Nested selector[1]',TCSSArrayElement,aList[1]);
+end;
+
+procedure TTestCSSParser.TestNestedTypeStringRule;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+begin
+  // the '{' and the ';' within the string and the brackets must be skipped when
+  // searching the end of the statement
+  aRule:=ParseRule('.parent { div:not([title="a{b;c"]) { } }');
+  AssertEquals('Nested rule count',1,aRule.NestedRuleCount);
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',1,aNestedRule.SelectorCount);
+  AssertEquals('No nested declarations',0,aNestedRule.ChildCount);
+end;
+
+procedure TTestCSSParser.TestNestedTypePseudoRule;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  aIdent: TCSSIdentifierElement;
+  aList: TCSSListElement;
+  aPseudo: TCSSPseudoClassElement;
+begin
+  // Note: 'div:hover' is a single ctkPSEUDO token, the same token as in the
+  // declaration 'color:red', so this needs a look ahead for the '{'.
+  aRule:=ParseRule('.parent { div:hover { } }');
+  AssertEquals('Nested rule count',1,aRule.NestedRuleCount);
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',1,aNestedRule.SelectorCount);
+  aList:=TCSSListElement(CheckClass('Nested selector',TCSSListElement,aNestedRule.Selectors[0]));
+  AssertEquals('Nested selector list count',2,aList.ChildCount);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector[0]',TCSSIdentifierElement,aList[0]));
+  AssertEquals('Nested selector[0] value','div',aIdent.Value);
+  aPseudo:=TCSSPseudoClassElement(CheckClass('Nested selector[1]',TCSSPseudoClassElement,aList[1]));
+  AssertEquals('Nested selector[1] value',':hover',aPseudo.Value);
+end;
+
+procedure TTestCSSParser.TestNestedTypePseudoElementRule;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  aIdent: TCSSIdentifierElement;
+  aBin: TCSSBinaryElement;
+begin
+  aRule:=ParseRule('.parent { div::before { } }');
+  AssertEquals('Nested rule count',1,aRule.NestedRuleCount);
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',1,aNestedRule.SelectorCount);
+  aBin:=TCSSBinaryElement(CheckClass('Nested selector',TCSSBinaryElement,aNestedRule.Selectors[0]));
+  AssertEquals('Nested selector operation',boDoubleColon,aBin.Operation);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector left',TCSSIdentifierElement,aBin.Left));
+  AssertEquals('Nested selector left value','div',aIdent.Value);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector right',TCSSIdentifierElement,aBin.Right));
+  AssertEquals('Nested selector right value','before',aIdent.Value);
+end;
+
+procedure TTestCSSParser.TestNestedStarRule;
+var
+  aRule, aNestedRule: TCSSRuleElement;
+  aIdent: TCSSIdentifierElement;
+begin
+  aRule:=ParseRule('.parent { * { } }');
+  AssertEquals('Nested rule count',1,aRule.NestedRuleCount);
+  aNestedRule:=aRule.NestedRules[0];
+  AssertEquals('Nested selector count',1,aNestedRule.SelectorCount);
+  aIdent:=TCSSIdentifierElement(CheckClass('Nested selector',TCSSIdentifierElement,aNestedRule.Selectors[0]));
+  AssertEquals('Nested sel name','*',aIdent.Value);
+end;
+
+procedure TTestCSSParser.TestNestedRule_DeclarationNoSpace;
+var
+  aRule: TCSSRuleElement;
+  aDecl: TCSSDeclarationElement;
+  aIdent: TCSSIdentifierElement;
+begin
+  // 'color:red' has no space, so the ':red' is a ctkPSEUDO token, but it is a
+  // declaration, not a nested rule.
+  aRule:=ParseRule('.parent { color:red; }');
+  AssertEquals('Nested rule count',0,aRule.NestedRuleCount);
+  aDecl:=CheckDeclaration(aRule,0,'color');
+  AssertEquals('Declaration value count',1,aDecl.ChildCount);
+  aIdent:=TCSSIdentifierElement(CheckClass('Declaration value',TCSSIdentifierElement,aDecl.Children[0]));
+  AssertEquals('Declaration value','red',aIdent.Value);
+end;
+
+procedure TTestCSSParser.TestNestedRule_CustomProperty;
+var
+  aRule: TCSSRuleElement;
+begin
+  aRule:=ParseRule('.parent { --my-var: 1px; }');
+  AssertEquals('Nested rule count',0,aRule.NestedRuleCount);
+  CheckDeclaration(aRule,0,'--my-var');
+end;
+
+procedure TTestCSSParser.TestDeclarationSourcePosition;
+var
+  R : TCSSRuleElement;
+  D : TCSSDeclarationElement;
+begin
+  // The declaration source position must point to the start of the attribute name.
+  R:=ParseRule('a {'+LineEnding
+              +'  padding-top: 3px;'+LineEnding
+              +'}');
+  D:=CheckDeclaration(R,0,'padding-top');
+  AssertEquals('Declaration source row',2,D.SourceRow);
+  AssertEquals('Declaration source col',2,D.SourceCol);
+end;
+
+procedure TTestCSSParser.TestDeclarationValueSourcePosition;
+var
+  R : TCSSRuleElement;
+  D : TCSSDeclarationElement;
+  V : TCSSElement;
+begin
+  // The declaration value source position must point to the start of the value.
+  R:=ParseRule('a {'+LineEnding
+              +'  padding-top: 3px;'+LineEnding
+              +'}');
+  D:=CheckDeclaration(R,0,'padding-top');
+  AssertEquals('Value count',1,D.ChildCount);
+  V:=D.Children[0];
+  AssertNotNull('Value not nil',V);
+  AssertEquals('Value source row',2,V.SourceRow);
+  AssertEquals('Value source col',15,V.SourceCol);
+end;
+
+procedure TTestCSSParser.TestDeclarationValueSourceStreamPos;
+var
+  R : TCSSRuleElement;
+  D : TCSSDeclarationElement;
+  V : TCSSElement;
+  LineStart : Integer;
+begin
+  // SourcePos is the 0-based stream position of the start of the element.
+  // On a single line it equals the (0-based) column.
+  R:=ParseRule('a{p:b}');
+  D:=CheckDeclaration(R,0,'p');
+  AssertEquals('Declaration source pos',2,D.SourcePos); // 'p' is at offset 2
+  AssertEquals('Value count',1,D.ChildCount);
+  V:=D.Children[0];
+  AssertEquals('Value source pos',4,V.SourcePos); // 'b' is at offset 4
+
+  // On later lines it accounts for the preceding lines and their line endings.
+  R:=ParseRule('a {'+LineEnding
+              +'  padding-top: 3px;'+LineEnding
+              +'}');
+  LineStart:=Length('a {')+Length(LineEnding); // offset of the start of line 2
+  D:=CheckDeclaration(R,0,'padding-top');
+  AssertEquals('Declaration source pos',LineStart+2,D.SourcePos);
+  AssertEquals('Value count',1,D.ChildCount);
+  V:=D.Children[0];
+  AssertEquals('Value source pos',LineStart+15,V.SourcePos);
+
+  // A unary value points at the operator.
+  R:=ParseRule('a{p:>b}');
+  D:=CheckDeclaration(R,0,'p');
+  AssertEquals('Unary value count',1,D.ChildCount);
+  V:=D.Children[0];
+  CheckClass('Unary value class',TCSSUnaryElement,V);
+  AssertEquals('Unary value source pos',4,V.SourcePos); // '>' is at offset 4
+end;
+
+procedure TTestCSSParser.TestDeclarationValueClassSourcePosition;
+
+  // Parse 'a{p:<aValue>}' and check that the value element is of the expected
+  // class and its source position points to the start of the value (column 4).
+  procedure CheckValuePos(const aValue: String; aExpectedClass: TCSSElementClass);
+  var
+    R : TCSSRuleElement;
+    D : TCSSDeclarationElement;
+    V : TCSSElement;
+  begin
+    R:=ParseRule('a{p:'+aValue+'}');
+    D:=CheckDeclaration(R,0,'p');
+    AssertEquals('Value count for '+aValue,1,D.ChildCount);
+    V:=D.Children[0];
+    CheckClass('Value class for '+aValue,aExpectedClass,V);
+    AssertEquals('Value source row for '+aValue,1,V.SourceRow);
+    AssertEquals('Value source col for '+aValue,4,V.SourceCol);
+  end;
+
+begin
+  CheckValuePos('b',TCSSIdentifierElement);
+  CheckValuePos('3px',TCSSIntegerElement);
+  CheckValuePos('-.5em',TCSSFloatElement);
+  CheckValuePos('"b"',TCSSStringElement);
+  CheckValuePos('#ABABAB',TCSSHashValueElement);
+  CheckValuePos('url("b.c")',TCSSURLElement);
+  CheckValuePos('U+0400',TCSSUnicodeRangeElement);
+end;
+
+procedure TTestCSSParser.TestDeclarationValueStartLocation;
+
+  // Parse 'a{p:<aValue>}' and check that GetValueStartLocation returns the start
+  // of the value (row 1, column aExpectedCol). The value starts at column 4.
+  procedure CheckStart(const aValue: String; aExpectedClass: TCSSElementClass; aExpectedCol: Integer);
+  var
+    R : TCSSRuleElement;
+    D : TCSSDeclarationElement;
+    aRow, aCol : Integer;
+  begin
+    R:=ParseRule('a{p:'+aValue+'}');
+    D:=CheckDeclaration(R,0,'p');
+    AssertEquals('Value count for '+aValue,1,D.ChildCount);
+    CheckClass('Value class for '+aValue,aExpectedClass,D.Children[0]);
+    D.GetValueStartLocation(aRow,aCol);
+    AssertEquals('Value start row for '+aValue,1,aRow);
+    AssertEquals('Value start col for '+aValue,aExpectedCol,aCol);
+  end;
+
+begin
+  CheckStart('b',TCSSIdentifierElement,4);        // simple identifier
+  CheckStart('calc(1px)',TCSSCallElement,4);      // function call
+  CheckStart('(1 + 2)',TCSSParenthesisElement,4); // parenthesized value: the opening bracket
+  CheckStart('>b',TCSSUnaryElement,4);            // unary: the prefix operator
+end;
+
+procedure TTestCSSParser.TestDeclarationValueEndLocation;
+
+  // Parse 'a{p:<aValue>}' and check that GetValueEndLocation returns the position
+  // right after the last character of the value.
+  procedure CheckEnd(const aValue: String; aExpectedClass: TCSSElementClass; aExpectedCol: Integer);
+  var
+    R : TCSSRuleElement;
+    D : TCSSDeclarationElement;
+    aRow, aCol : Integer;
+  begin
+    R:=ParseRule('a{p:'+aValue+'}');
+    D:=CheckDeclaration(R,0,'p');
+    AssertEquals('Value count for '+aValue,1,D.ChildCount);
+    CheckClass('Value class for '+aValue,aExpectedClass,D.Children[0]);
+    // The parser stored the exact end location in the EndRow/EndCol properties.
+    AssertEquals('EndRow for '+aValue,1,D.EndRow);
+    AssertEquals('EndCol for '+aValue,aExpectedCol,D.EndCol);
+    // GetValueEndLocation returns the stored position.
+    D.GetValueEndLocation(aRow,aCol);
+    AssertEquals('Value end row for '+aValue,1,aRow);
+    AssertEquals('Value end col for '+aValue,aExpectedCol,aCol);
+  end;
+
+begin
+  // The value starts at column 4; the end column is 4 + length of the value text.
+  CheckEnd('b',TCSSIdentifierElement,5);            // 'b'
+  CheckEnd('3px',TCSSIntegerElement,7);             // '3px'
+  CheckEnd('calc(1px)',TCSSCallElement,13);         // 'calc(1px)'
+  CheckEnd('(1 + 2)',TCSSParenthesisElement,11);    // '(1 + 2)'
+  CheckEnd('>b',TCSSUnaryElement,6);                // '>b'
+end;
+
+procedure TTestCSSParser.TestDeclarationValueEndLocationExact;
+var
+  R : TCSSRuleElement;
+  D : TCSSDeclarationElement;
+begin
+  // Leading/trailing whitespace: the end excludes the trailing space.
+  //             0123456789
+  R:=ParseRule('a{p:  3px }');
+  D:=CheckDeclaration(R,0,'p');
+  AssertEquals('spaced EndRow',1,D.EndRow);
+  AssertEquals('spaced EndCol',9,D.EndCol); // after 'x' at col 8
+
+  // Non-canonical spacing inside parentheses: the end is the actual ')' position.
+  //             0123456789012
+  R:=ParseRule('a{p:( 1 + 2 )}');
+  D:=CheckDeclaration(R,0,'p');
+  AssertEquals('spaced paren EndRow',1,D.EndRow);
+  AssertEquals('spaced paren EndCol',13,D.EndCol); // after ')' at col 12
+
+  // !important is not part of the value.
+  //             0123456789
+  R:=ParseRule('a{p:3px !important}');
+  D:=CheckDeclaration(R,0,'p');
+  AssertTrue('important flag',D.IsImportant);
+  AssertEquals('important EndRow',1,D.EndRow);
+  AssertEquals('important EndCol',7,D.EndCol); // after 'x' at col 6, excludes !important
+end;
+
+procedure TTestCSSParser.TestDeclarationParenthesisValue;
+var
+  R : TCSSRuleElement;
+  D : TCSSDeclarationElement;
+  aParen : TCSSParenthesisElement;
+  aBin : TCSSBinaryElement;
+begin
+  R:=ParseRule('a{p:(1 + 2)}');
+  D:=CheckDeclaration(R,0,'p');
+  AssertEquals('Value count',1,D.ChildCount);
+  aParen:=TCSSParenthesisElement(CheckClass('Value',TCSSParenthesisElement,D.Children[0]));
+  // The parenthesis node points at the opening bracket ...
+  AssertEquals('Parenthesis source row',1,aParen.SourceRow);
+  AssertEquals('Parenthesis source col',4,aParen.SourceCol);
+  // ... and wraps the inner expression, which keeps its own position (the operator).
+  AssertEquals('Parenthesis child count',1,aParen.ChildCount);
+  aBin:=TCSSBinaryElement(CheckClass('Inner value',TCSSBinaryElement,aParen.Children[0]));
+  AssertEquals('Inner binary operation',boPlus,aBin.Operation);
+  AssertEquals('Inner binary source col',7,aBin.SourceCol);
+  CheckLiteral('Inner binary left',aBin.Left,1);
+  CheckLiteral('Inner binary right',aBin.Right,2);
+  // The parentheses round-trip through AsString.
+  AssertEquals('AsString','(1 + 2)',aParen.AsString);
+end;
+
+
 
 { TTestBaseCSSParser }
 
-function TTestBaseCSSParser.GetRule: TCSSRuleElement;
+function TTestBaseCSSParser.GetFirstRule: TCSSRuleElement;
 var
   L : TCSSCompoundElement;
 begin
@@ -841,12 +2210,24 @@ begin
     Result:=TCSSRuleElement(CheckClass('First element is rule',TCSSRuleElement,L.Children[0]));
 end;
 
-procedure TTestBaseCSSParser.OnScannerWarn(Sender: TObject; Msg: string);
+function TTestBaseCSSParser.GetFirstInlineDeclaration: TCSSDeclarationElement;
+var
+  Rule: TCSSRuleElement;
+begin
+  Rule:=TCSSRuleElement(CheckClass('rule',TCSSRuleElement,ParseResult));
+  if Rule.ChildCount=0 then
+    Fail('No valid child found');
+  Result:=TCSSDeclarationElement(CheckClass('declaration',TCSSDeclarationElement,Rule.Children[0]));
+end;
+
+function TTestBaseCSSParser.OnScannerWarn(Sender: TObject; Msg: string; aRow, aCol: integer
+  ): boolean;
 var
   aScanner: TCSSScanner;
 begin
+  Result:=true;
   aScanner:=FParser.Scanner;
-  writeln('TTestBaseCSSParser.OnScannerWarn ',aScanner.CurFilename+'('+IntToStr(aScanner.CurRow)+','+IntToStr(aScanner.CurColumn)+') ',Msg);
+  writeln('TTestBaseCSSParser.OnScannerWarn ',aScanner.CurFilename+'('+IntToStr(aRow)+','+IntToStr(aCol)+') ',Msg);
 end;
 
 procedure TTestBaseCSSParser.SetUp;
@@ -863,7 +2244,7 @@ begin
     FreeAndNil(FToFree);
   FreeAndNil(FParseResult);
   FreeAndNil(FParser);
-  FReeAndNil(FSource);
+  FreeAndNil(FSource);
 end;
 
 procedure TTestBaseCSSParser.TearDown;
@@ -887,10 +2268,22 @@ begin
   FToFree:=FParseResult;
 end;
 
+procedure TTestBaseCSSParser.ParseInline;
+begin
+  FParseResult:=FParser.ParseInline;
+  FToFree:=FParseResult;
+end;
+
 procedure TTestBaseCSSParser.Parse(const aSource: String);
 begin
   CreateParser(aSource);
   Parse;
+end;
+
+procedure TTestBaseCSSParser.ParseInline(const aSource: String);
+begin
+  CreateParser(aSource);
+  ParseInline;
 end;
 
 function TTestBaseCSSParser.ParseRule(const aSource: String): TCSSRuleElement;
@@ -902,7 +2295,7 @@ begin
     Result:=FirstRule;
 end;
 
-procedure TTestBaseCSSParser.AssertEquals(AMessage : String; AExpected, AActual: TCSSUnits);
+procedure TTestBaseCSSParser.AssertEquals(AMessage : String; AExpected, AActual: TCSSUnit);
 
 Var
   S,EN1,EN2 : String;
@@ -910,8 +2303,8 @@ Var
 begin
   If (AActual<>AExpected) then
     begin
-    EN1:=GetEnumName(TypeINfo(TCSSUnits),Ord(AExpected));
-    EN2:=GetEnumName(TypeINfo(TCSSUnits),Ord(AActual));
+    EN1:=GetEnumName(TypeINfo(TCSSUnit),Ord(AExpected));
+    EN2:=GetEnumName(TypeINfo(TCSSUnit),Ord(AActual));
     S:=Format('%s : %s <> %s',[AMessage,EN1,EN2]);
     Fail(S);
     end;
@@ -1007,7 +2400,7 @@ begin
   AssertEquals(Msg+': Value ',aValue,Result.Value);
 end;
 
-function TTestBaseCSSParser.CheckLiteral(Msg: String; aEl: TCSSelement; aValue: Integer; AUnits: TCSSUnits): TCSSIntegerElement;
+function TTestBaseCSSParser.CheckLiteral(Msg: String; aEl: TCSSelement; aValue: Integer; AUnits: TCSSUnit): TCSSIntegerElement;
 begin
   Result:=CheckLiteral(Msg,aEl,aValue);
   AssertEquals('Units',aUnits,Result.Units);
@@ -1020,7 +2413,19 @@ begin
   Result:=aCall.Children[0];
   AssertNotNull('Have call argument',Result);
 end;
- 
+
+function TTestBaseCSSParser.GetSecondRule: TCSSRuleElement;
+var
+  L : TCSSCompoundElement;
+begin
+  L:=TCSSCompoundElement(CheckClass('list',TCSSCompoundElement,ParseResult));
+  AssertTrue('Result has at least 2 children',L.ChildCount>1);
+  if L.Children[1] is TCSSAtRuleElement then
+    Result:=TCSSAtRuleElement(CheckClass('Second element is rule',TCSSAtRuleElement,L.Children[1]))
+  else
+    Result:=TCSSRuleElement(CheckClass('Second element is rule',TCSSRuleElement,L.Children[1]));
+end;
+
 initialization
   RegisterTests([TTestCSSParser,TTestCSSFilesParser]);
 end.

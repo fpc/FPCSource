@@ -59,9 +59,10 @@ type
     FConnected: Boolean;
     FCOnnection: TPQConnection;
     FDBName : String;
-    FActive : Boolean;
-    FUsed: Boolean;
+    FActive : Boolean; // within BEGIN - COMMIT/ROLLBACK
+    FUsed: Boolean; // is currently used in a transaction and cannot be obtained from handle pool
     function GetConnected: Boolean;
+    function GetHasOpenCursors: Boolean; // has open cursors
   protected
     FNativeConn: PPGConn;
     FCursorList  : TThreadList;
@@ -80,19 +81,22 @@ type
     Function CheckConnectionStatus(doRaise : Boolean = True) : Boolean;
     Function DescribePrepared(StmtName : String): PPGresult;
     Function Exec(aSQL : String; aClearResult : Boolean; aError : String = '') : PPGresult;
+    // Execute a single SQL statement and return the result rows in binary format
+    Function ExecBinary(aSQL : String; aError : String = '') : PPGresult;
     function ExecPrepared(stmtName: AnsiString; nParams:longint; paramValues:PPAnsichar; paramLengths:Plongint;paramFormats:Plongint; aClearResult : Boolean) : PPGresult;
     procedure CheckResultError(var res: PPGresult; Actions : TCheckResultActions; const ErrMsg: string);
     Property Connection : TPQConnection Read FCOnnection;
     Property NativeConn : PPGConn Read FNativeConn;
     Property Active : Boolean Read Factive;
     Property Used : Boolean Read FUsed Write FUsed;
+    Property HasOpenCursors : Boolean Read GetHasOpenCursors;
     Property Connected : Boolean Read GetConnected;
   end;
 
   // TField and TFieldDef only support a limited amount of fields.
   // TFieldBinding and TExtendedFieldType can be used to map PQ types
   // on standard fields and retain mapping info.
-  TExtendedFieldType = (eftNone,eftEnum,eftCitext);
+  TExtendedFieldType = (eftNone,eftEnum,eftCitext,eftArray);
 
   TFieldBinding = record
     FieldDef : TSQLDBFieldDef; // FieldDef this is associated with
@@ -100,6 +104,7 @@ type
     TypeOID : oid; // Filled with type OID if it is not standard.
     TypeName : String; // Filled with type name by GetExtendedFieldInfo
     ExtendedFieldType: TExtendedFieldType; //
+    ElementOID : oid; // Element type of an array type, filled by GetExtendedFieldInfo
   end;
   PFieldBinding = ^TFieldBinding;
   TFieldBindings = Array of TFieldBinding;
@@ -124,6 +129,10 @@ type
     StmtName     : RawByteString;
     Fhandle       : TPGHandle;
     res          : PPGresult;
+    // True when res is the description of the prepared statement
+    FDescribed   : Boolean;
+    // Parameter types resolved by the server for the prepared statement
+    FParamTypes  : array of Oid;
     CurTuple     : integer;
     FieldBinding : TFieldBindings;
     Function GetFieldBinding(F : TFieldDef): PFieldBinding;
@@ -158,11 +167,20 @@ type
     FCursorCount         : dword;
     FIntegerDateTimes    : boolean;
     FVerboseErrors       : Boolean;
+    FArraySize           : Integer;
     function PGexec(aConnection: PPGconn; query: String): PPGresult;
   protected
     // Protected so they can be used by descendents.
    function GetConnectionString(const aDBName : String) : string;
     function TranslateFldType(res : PPGresult; Tuple : integer; out Size : integer; Out ATypeOID : oid) : TFieldType;
+    // Field type and size for type aOID with type modifier aMod and fixed size aFSize (-1 for variable length).
+    function TranslateOIDType(aOID : oid; aMod, aFSize : integer; out Size : integer) : TFieldType;
+    // Stores the binary value aData of length aLength and type aTypeOID in aBuffer as a value of aDef.
+    function LoadBinaryValue(aDef : TFieldDef; aTypeOID : oid; aData : PAnsiChar; aLength : integer; aBuffer : pointer; out CreateBlob : boolean) : boolean;
+    // Stores the elements of the binary array value aData in aBuffer, the record value of array definition aDef.
+    procedure LoadArrayValue(aDef : TFieldDef; aData : PAnsiChar; aBuffer : pointer);
+    // PostgreSQL text form of the variant array aValue, without its trailing null elements.
+    function ArrayParamText(const aValue : Variant) : RawByteString;
     procedure ExecuteDirectPG(const Query : String);
     Procedure GetExtendedFieldInfo(cursor: TPQCursor; Bindings : TFieldBindings);
 
@@ -212,6 +230,8 @@ type
     property Params;
     property OnLogin;
     Property VerboseErrors : Boolean Read FVerboseErrors Write FVerboseErrors default true;
+    // Number of elements of the array field of an array column
+    Property ArraySize : Integer Read FArraySize Write FArraySize default 10;
   end;
 
   { TPQConnectionDef }
@@ -229,9 +249,9 @@ type
 implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
-uses System.Math, System.StrUtils, Data.FMTBcd;
+uses System.Math, System.StrUtils, System.Variants, Data.FMTBcd;
 {$ELSE FPC_DOTTEDUNITS}
-uses math, strutils, FmtBCD;
+uses math, strutils, variants, FmtBCD;
 {$ENDIF FPC_DOTTEDUNITS}
 
 ResourceString
@@ -242,6 +262,11 @@ ResourceString
   SErrExecuteFailed = 'Execution of query failed';
   SErrPrepareFailed = 'Preparation of query failed.';
   SErrUnPrepareFailed = 'Unpreparation of query failed.';
+  SErrTextResultFormat = 'Field "%s" is returned in text format, which is not supported for its data type';
+
+const
+  // Parameter types prepared as unknown, with the type resolved by the server
+  StringParamTypes = [ftString, ftFixedChar, ftWideString, ftMemo, ftFmtMemo, ftWideMemo];
 
 const Oid_Bool     = 16;
       Oid_Bytea    = 17;
@@ -269,6 +294,7 @@ const Oid_Bool     = 16;
       Oid_interval  = 1186;
       oid_numeric   = 1700;
       Oid_uuid      = 2950;
+      Oid_JSONB     = 3802;
 
 { TPQTransactionHandle }
 
@@ -323,6 +349,20 @@ begin
   Result:=FNativeConn<>Nil;
 end;
 
+function TPGHandle.GetHasOpenCursors: Boolean;
+
+Var
+  L : TList;
+
+begin
+  L:=FCursorList.LockList;
+  try
+    Result:=L.Count>0;
+  finally
+    FCursorList.UnlockList;
+  end;
+end;
+
 procedure TPGHandle.RegisterCursor(Cursor: TPQCursor);
 begin
   if Cursor.handle=Self then
@@ -350,15 +390,9 @@ begin
   {$ENDIF}
   Cursor.Handle:=Nil;
   FCursorList.Remove(Cursor);
-  L:=FCursorList.LockList;
-  try
-    Used:=L.Count>0;
-    {$IFDEF PQDEBUG}
-    Writeln('>>> ',FHandleID,' [',TThread.CurrentThread.ThreadID, ']  unregistering cursor ',PtrInt(Cursor),'. Handle still used: ',Used);
-    {$ENDIF}
-  finally
-    FCursorList.UnlockList;
-  end;
+  {$IFDEF PQDEBUG}
+  Writeln('>>> ',FHandleID,' [',TThread.CurrentThread.ThreadID, ']  unregistering cursor ',PtrInt(Cursor),'. Handle still used: ',Used);
+  {$ENDIF}
 end;
 
 procedure TPGHandle.UnprepareStatement(Cursor: TPQCursor; Force : Boolean);
@@ -450,9 +484,10 @@ constructor TPQConnection.Create(AOwner : TComponent);
 
 begin
   inherited;
-  FConnOptions := FConnOptions + [sqSupportParams, sqSupportEmptyDatabaseName, sqEscapeRepeat, sqEscapeSlash, sqImplicitTransaction,sqSupportReturning,sqSequences] - [sqCommitEndsPrepared];
+  FConnOptions := FConnOptions + [sqSupportParams, sqSupportEmptyDatabaseName, sqEscapeRepeat, sqEscapeSlash, sqImplicitTransaction,sqSupportReturning,sqSequences];
   FieldNameQuoteChars:=DoubleQuotes;
   VerboseErrors:=True;
+  FArraySize:=10;
   FHandlePool:=TThreadlist.Create;
 end;
 
@@ -520,6 +555,7 @@ Var
   I,J : Integer;
   Res : PPGResult;
   toid : oid;
+  te : Int64;
 
 begin
   s:='';
@@ -532,7 +568,7 @@ begin
       end;
   if (S='') then
     exit;
-  S:='select oid,typname,typtype,typcategory from pg_type where oid in ('+S+') order by oid';
+  S:='select oid,typname,typtype,typcategory,typelem from pg_type where oid in ('+S+') order by oid';
   Res:=Cursor.Handle.Exec(S,False,'Error getting typeinfo');
   try
     For I:=0 to PQntuples(Res)-1 do
@@ -541,15 +577,25 @@ begin
       tn:=pqgetvalue(Res,i,1);
       tt:=pqgetvalue(Res,i,2);
       tc:=pqgetvalue(Res,i,3);
+      te:=StrToInt64Def(pqgetvalue(Res,i,4),0);
       J:=length(Bindings)-1;
       while (J>= 0) do
         begin
         if (Bindings[j].TypeOID=toid) then
-          Case tt of
-           'e':
-            Bindings[j].ExtendedFieldType:=eftEnum;
-           'citext':
-            Bindings[j].ExtendedFieldType:=eftCitext;
+          begin
+          Bindings[j].TypeName:=tn;
+          if (tc='A') and (te<>0) then
+            begin
+            Bindings[j].ExtendedFieldType:=eftArray;
+            Bindings[j].ElementOID:=te;
+            end
+          else
+            Case tt of
+             'e':
+              Bindings[j].ExtendedFieldType:=eftEnum;
+             'citext':
+              Bindings[j].ExtendedFieldType:=eftCitext;
+            end;
           end;
         Dec(J);
         end;
@@ -596,6 +642,12 @@ var
 begin
   tr := (trans as TPQTransactionHandle).Handle as TPGHandle;
   TR.RollBack;
+  FHandlePool.LockList; // protect the Used change with critical section
+  try
+    tr.Used:=False; // handle can be reused after successful rollback
+  finally
+    FHandlePool.UnLockList;
+  end;
   result := true;
 end;
 
@@ -605,6 +657,12 @@ var
 begin
   tr := (trans as TPQTransactionHandle).Handle;
   tr.Commit;
+  FHandlePool.LockList; // protect the Used change with critical section
+  try
+    tr.Used:=False; // handle can be reused after successful commit
+  finally
+    FHandlePool.UnLockList;
+  end;
   Result:=True;
 end;
 
@@ -641,7 +699,7 @@ begin
     while (i<L.Count) do
       begin
       T:=TPGHandle(L[i]);
-      if Not (T.Connected and T.Used) then
+      if Not (T.Used or T.HasOpenCursors) then // existing handle must not be used and must not have open cursors
         break
       else
         T:=Nil;
@@ -815,6 +873,7 @@ procedure TPGHandle.Commit;
 
 begin
   Exec('COMMIT',True,SErrCommitFailed);
+  FActive:=False; // handle is not active after successful COMMIT
 end;
 
 procedure TPGHandle.Reset;
@@ -848,6 +907,7 @@ Var
 begin
   S:=StmtName;
   Result:=PQdescribePrepared(FNativeConn,pansichar(S));
+  CheckResultError(Result,[],SErrPrepareFailed);
 end;
 
 function TPGHandle.Exec(aSQL: String; aClearResult: Boolean; aError: String): PPGresult;
@@ -869,6 +929,23 @@ begin
   if aClearResult then
     include(acts,craClear);
   CheckResultError(Result,acts,aError);
+end;
+
+function TPGHandle.ExecBinary(aSQL: String; aError: String): PPGresult;
+
+Var
+  S : UTF8String;
+
+begin
+  if FNativeConn=Nil then
+    DatabaseError(IntToStr(FHandleID)+': No native PQ connection available');
+  CheckConnectionStatus();
+  S:=aSQL;
+  {$IFDEF PQDEBUG}
+  Writeln('>>> ',FHandleID,' [',TThread.CurrentThread.ThreadID, ']  exec binary: ',S);
+  {$ENDIF}
+  Result:=PQexecParams(FNativeConn,PAnsiChar(S),0,nil,nil,nil,nil,1);
+  CheckResultError(Result,[],aError);
 end;
 
 function TPGHandle.ExecPrepared(stmtName: AnsiString; nParams: longint;
@@ -1003,16 +1080,27 @@ end;
 function TPQConnection.TranslateFldType(res: PPGresult; Tuple: integer; out
   Size: integer; out ATypeOID: oid): TFieldType;
 
+var
+  aoid : oid;
+
+begin
+  ATypeOID:=0;
+  AOID:=PQftype(res,Tuple);
+  Result:=TranslateOIDType(AOID,PQfmod(res,Tuple),PQfsize(res,Tuple),Size);
+  if (Result=ftUnknown) and (AOID<>Oid_Unknown) then
+    ATypeOID:=AOID;
+end;
+
+
+function TPQConnection.TranslateOIDType(aOID: oid; aMod, aFSize: integer; out Size: integer): TFieldType;
+
 const
   VARHDRSZ=sizeof(longint);
 var
   li : longint;
-  aoid : oid;
 
 begin
   Size := 0;
-  ATypeOID:=0;
-  AOID:=PQftype(res,Tuple);
   case AOID of
     Oid_varchar,Oid_bpchar,
     Oid_name               : begin
@@ -1020,10 +1108,10 @@ begin
                                Result:=ftFixedChar
                              else
                                Result := ftString;
-                             size := PQfsize(Res, Tuple);
+                             size := aFSize;
                              if (size = -1) then
                                begin
-                               li := PQfmod(res,Tuple);
+                               li := aMod;
                                if li = -1 then
                                  size := dsMaxStringSize
                                else
@@ -1032,7 +1120,8 @@ begin
                              if size > MaxSmallint then size := MaxSmallint;
                              end;
 //    Oid_text               : Result := ftString;
-    Oid_text,Oid_JSON      : Result := ftMemo;
+    Oid_text,Oid_JSON,
+    Oid_JSONB              : Result := ftMemo;
     Oid_Bytea              : Result := ftBlob;
     Oid_oid                : Result := ftInteger;
     Oid_int8               : Result := ftLargeInt;
@@ -1049,7 +1138,7 @@ begin
     Oid_Bool               : Result := ftBoolean;
     Oid_Numeric            : begin
                              Result := ftBCD;
-                             li := PQfmod(res,Tuple);
+                             li := aMod;
                              if li = -1 then
                                size := 4 // No information about the size available, use the maximum value
                              else
@@ -1078,10 +1167,8 @@ begin
                              Result := ftString;
                              Size := 39;
                              end;
-    Oid_Unknown            : Result := ftUnknown;
   else
     Result:=ftUnknown;
-    ATypeOID:=AOID;
   end;
 end;
 
@@ -1103,11 +1190,11 @@ begin
 end;
 
 procedure TPQConnection.PrepareStatement(cursor: TSQLCursor;ATransaction : TSQLTransaction;buf : string; AParams : TParams);
-                          
+
 const TypeStrings : array[TFieldType] of string =
     (
       'Unknown',   // ftUnknown
-      'text',      // ftString
+      'unknown',   // ftString
       'smallint',  // ftSmallint
       'int',       // ftInteger
       'int',       // ftWord
@@ -1121,16 +1208,16 @@ const TypeStrings : array[TFieldType] of string =
       'Unknown',   // ftBytes
       'bytea',     // ftVarBytes
       'Unknown',   // ftAutoInc
-      'bytea',     // ftBlob 
-      'text',      // ftMemo
+      'bytea',     // ftBlob
+      'unknown',   // ftMemo
       'bytea',     // ftGraphic
-      'text',      // ftFmtMemo
+      'unknown',   // ftFmtMemo
       'Unknown',   // ftParadoxOle
       'Unknown',   // ftDBaseOle
       'Unknown',   // ftTypedBinary
       'Unknown',   // ftCursor
-      'char',      // ftFixedChar
-      'text',      // ftWideString
+      'unknown',   // ftFixedChar
+      'unknown',   // ftWideString
       'bigint',    // ftLargeint
       'Unknown',   // ftADT
       'Unknown',   // ftArray
@@ -1145,14 +1232,14 @@ const TypeStrings : array[TFieldType] of string =
       'Unknown',   // ftTimeStamp
       'numeric',   // ftFMTBcd
       'Unknown',   // ftFixedWideChar
-      'Unknown'   // ftWideMemo
+      'unknown'    // ftWideMemo
       {$IFNDEF VER3_2}
              ,
       'Unknown',   // ftOraTimeStamp
       'Unknown',   // ftOraInterval
-      'Unknown',   // ftLongWord
-      'Unknown',   // ftShortint
-      'Unknown',   // ftByte
+      'bigint',    // ftLongWord
+      'smallint',  // ftShortint
+      'smallint',  // ftByte
       'Unknown',   // ftExtended
       'real'       // ftSingle
 {$ENDIF}
@@ -1193,6 +1280,8 @@ begin
         else
           PQ:=Nil;
         TS:=TypeStrings[P.DataType];
+        if P.DataType=ftArray then
+          TS:='unknown';
         if (TS<>'Unknown') then
           begin
           If Assigned(PQ)
@@ -1221,16 +1310,15 @@ begin
     if LogEvent(detActualSQL) then
       Log(detActualSQL,S);
     PQCurs.Res:=Nil;
-    PQCurs.Res:=PQCurs.Handle.Exec(S,False,SErrPrepareFailed);
-    // if statement is INSERT, UPDATE, DELETE with RETURNING clause, then
-    // override the statement type derived by parsing the query.
-    if (PQCurs.FStatementType in [stInsert,stUpdate,stDelete]) and (pos('RETURNING', upcase(s)) > 0) then
-      begin
-      PQclear(PQCurs.res);
-      PQCurs.res:=PQCurs.Handle.DescribePrepared(PQCurs.StmtName);
-      if (PQresultStatus(PQCurs.res) = PGRES_COMMAND_OK) and (PQnfields(PQCurs.res) > 0) then
-        PQCurs.FStatementType := stSelect;
-      end;
+    PQCurs.Res:=PQCurs.Handle.Exec(S,True,SErrPrepareFailed);
+    PQCurs.Res:=PQCurs.Handle.DescribePrepared(PQCurs.StmtName);
+    PQCurs.FDescribed:=True;
+    SetLength(PQCurs.FParamTypes,PQnparams(PQCurs.Res));
+    for i:=0 to Length(PQCurs.FParamTypes)-1 do
+      PQCurs.FParamTypes[i]:=PQparamtype(PQCurs.Res,i);
+    // INSERT, UPDATE, DELETE with RETURNING clause return rows
+    if (PQCurs.FStatementType in [stInsert,stUpdate,stDelete]) and (PQnfields(PQCurs.res) > 0) then
+      PQCurs.FStatementType := stSelect;
     PQCurs.FPrepared := True;
     end
   else
@@ -1254,6 +1342,20 @@ begin
   if Assigned(C.Handle) then
     C.Handle.UnPrepareStatement(C,ForcedClose);
 end;
+
+
+// True when values of type aOID have the same bytes in text and in binary format
+function SameTextAndBinaryFormat(aOID : Oid) : Boolean;
+
+begin
+  case aOID of
+    Oid_varchar, Oid_bpchar, Oid_name, Oid_text, Oid_JSON, Oid_char:
+      Result:=True;
+  else
+    Result:=False;
+  end;
+end;
+
 
 procedure TPQConnection.Execute(cursor: TSQLCursor;atransaction:tSQLtransaction;AParams : TParams);
 
@@ -1285,6 +1387,7 @@ begin
   PQCurs.CurTuple:=-1;
   PQclear(PQCurs.res);
   PQCurs.Res:=Nil;
+  PQCurs.FDescribed:=False;
   if PQCurs.FStatementType in [stInsert,stUpdate,stDelete,stSelect] then
     begin
     if LogEvent(detParamValue) then
@@ -1320,18 +1423,18 @@ begin
               end;
             ftFmtBCD:
               s := BCDToStr(AParams[i].AsFMTBCD, FSQLFormatSettings);
+            ftArray:
+              s := ArrayParamText(AParams[i].Value);
             ftBlob, ftGraphic, ftVarBytes:
               begin
               Handled:=true;
               bd:= AParams[i].AsBlob;
               l:=length(BD);
+              GetMem(ar[i],l+1);
+              ar[i][l]:=#0;
               if l>0 then
-                begin
-                GetMem(ar[i],l+1);
-                ar[i][l]:=#0;
                 Move(BD[0],ar[i]^, L);
-                lengths[i]:=l;
-                end;
+              lengths[i]:=l;
               end
             else
               s := GetAsString(AParams[i]);
@@ -1346,7 +1449,10 @@ begin
             StrMove(PAnsiChar(ar[i]), PAnsiChar(s), L+1);
             lengths[i]:=L;
             end;
-          if (AParams[i].DataType in [ftBlob,ftMemo,ftGraphic,ftCurrency,ftVarBytes]) then
+          if (AParams[i].DataType in [ftBlob,ftGraphic,ftCurrency,ftVarBytes]) then
+            Formats[i]:=1
+          else if (AParams[i].DataType in StringParamTypes) and (i<Length(PQCurs.FParamTypes))
+                  and ((PQCurs.FParamTypes[i]=Oid_Bytea) or SameTextAndBinaryFormat(PQCurs.FParamTypes[i])) then
             Formats[i]:=1
           else
             Formats[i]:=0;
@@ -1378,9 +1484,88 @@ begin
       end
     else
       s := PQCurs.Statement;
-    PQCurs.Res:=PQCurs.Handle.Exec(S,False,SErrExecuteFailed);
+    if PQCurs.FStatementType=stExecProcedure then
+      PQCurs.Res:=PQCurs.Handle.ExecBinary(S,SErrExecuteFailed)
+    else
+      PQCurs.Res:=PQCurs.Handle.Exec(S,False,SErrExecuteFailed);
     end;
   PQCurs.FSelectable := assigned(PQCurs.res) and (PQresultStatus(PQCurs.res)=PGRES_TUPLES_OK);
+end;
+
+
+function TPQConnection.ArrayParamText(const aValue: Variant): RawByteString;
+
+var
+  i, j, lLast : integer;
+  lElement : Variant;
+  s : RawByteString;
+  lCodePage : TSystemCodePage;
+  lParam : TParam;
+
+  procedure Append(const aPart: RawByteString);
+  var
+    lLen: integer;
+  begin
+    lLen := Length(Result);
+    SetLength(Result, lLen+Length(aPart));
+    if Length(aPart) > 0 then
+      Move(aPart[1], Result[lLen+1], Length(aPart));
+  end;
+
+begin
+  if (CodePage = CP_ACP) or (CodePage = CP_NONE) then
+    lCodePage := DefaultSystemCodePage
+  else
+    lCodePage := CodePage;
+  Result := '';
+  SetCodePage(Result, lCodePage, False);
+  lParam := TParam.Create(nil);
+  try
+    Append('{');
+    lLast := VarArrayHighBound(aValue, 1);
+    while (lLast >= VarArrayLowBound(aValue, 1)) and (VarIsNull(aValue[lLast]) or VarIsEmpty(aValue[lLast])) do
+      Dec(lLast);
+    for i := VarArrayLowBound(aValue, 1) to lLast do
+      begin
+      if i > VarArrayLowBound(aValue, 1) then
+        Append(',');
+      lElement := aValue[i];
+      if VarIsNull(lElement) or VarIsEmpty(lElement) then
+        Append('NULL')
+      else
+        begin
+        if VarIsFmtBCD(lElement) then
+          s := BCDToStr(VarToBCD(lElement), FSQLFormatSettings)
+        else
+          case VarType(lElement) and varTypeMask of
+            varDate:
+              s := FormatDateTime('yyyy"-"mm"-"dd hh":"nn":"ss.zzz', VarToDateTime(lElement));
+            varBoolean:
+              if lElement then s := 't' else s := 'f';
+            varSingle, varDouble, varCurrency:
+              s := FloatToStr(Double(lElement), FSQLFormatSettings);
+            varString, varUString, varOleStr:
+              begin
+              lParam.Value := lElement;
+              s := GetAsString(lParam);
+              end;
+          else
+            s := VarToStr(lElement);
+          end;
+        Append('"');
+        for j := 1 to Length(s) do
+          begin
+          if s[j] in ['\', '"'] then
+            Append('\');
+          Append(s[j]);
+          end;
+        Append('"');
+        end;
+      end;
+    Append('}');
+  finally
+    lParam.Free;
+  end;
 end;
 
 
@@ -1396,6 +1581,8 @@ var
   FD : TSQLDBFieldDef;
   FB : PFieldBinding;
   FN: String;
+  ElemType : TFieldType;
+  ElemSize : integer;
 
 begin
   B:=False;
@@ -1408,6 +1595,8 @@ begin
       begin
       FN:=PQfname(Res, i);
       fieldtype := TranslateFldType(Res, i, asize, aoid );
+      if not FDescribed and (PQfformat(Res,i)=0) and (fieldtype<>ftUnknown) and not SameTextAndBinaryFormat(PQftype(Res,i)) then
+        DatabaseErrorFmt(SErrTextResultFormat,[FN],Self);
       FD := AddFieldDef(FieldDefs, i+1, FN, fieldtype, asize, -1, False, False, False) as TSQLDBFieldDef;
       With FD do
         begin
@@ -1440,6 +1629,26 @@ begin
           eftCitext:
             begin
             FD.DataType:=ftMemo;
+            end;
+          eftArray:
+            begin
+            ElemType:=TranslateOIDType(FB^.ElementOID,PQfmod(Q.Res,FB^.Index),-1,ElemSize);
+            if FB^.ElementOID=Oid_text then
+              begin
+              ElemType:=ftString;
+              ElemSize:=dsMaxStringSize;
+              end;
+            if ElemType in [ftUnknown,ftBlob,ftMemo] then
+              begin
+              if ErrorOnUnknownType then
+                DatabaseError('Unhandled field type :'+FB^.TypeName,Self);
+              end
+            else
+              begin
+              FD.DataType:=ftArray;
+              FD.Size:=FArraySize;
+              AddFieldDef(FD.ChildDefs,1,FD.Name,ElemType,ElemSize,-1,False,False,False);
+              end;
             end
         else
           if ErrorOnUnknownType then
@@ -1500,6 +1709,66 @@ end;
 
 function TPQConnection.LoadField(cursor : TSQLCursor;FieldDef : TfieldDef;buffer : pointer; out CreateBlob : boolean) : boolean;
 
+var
+  x : integer;
+
+begin
+  Createblob := False;
+  with cursor as TPQCursor do
+    begin
+    x := GetFieldBinding(FieldDef)^.Index;
+    if pqgetisnull(res,CurTuple,x)=1 then
+      result := false
+    else if FieldDef.DataType = ftArray then
+      begin
+      LoadArrayValue(FieldDef, pqgetvalue(res,CurTuple,x), buffer);
+      result := true;
+      end
+    else
+      result := LoadBinaryValue(FieldDef, PQftype(res,x), pqgetvalue(res,CurTuple,x), pqgetlength(res,CurTuple,x), buffer, CreateBlob);
+    end;
+end;
+
+
+procedure TPQConnection.LoadArrayValue(aDef: TFieldDef; aData: PAnsiChar; aBuffer: pointer);
+
+var
+  lDims, lCount, lLength, i : longint;
+  lElementOID : oid;
+  lElement : TFieldDef;
+  lDataSet : TCustomBufDataset;
+  lCreateBlob : boolean;
+
+begin
+  lDataSet := (aDef.Collection as TFieldDefs).Dataset as TCustomBufDataset;
+  lElement := aDef.ChildDefs[0];
+  lDims := BEtoN(plongint(aData)^);
+  lElementOID := oid(BEtoN(plongint(aData+8)^));
+  inc(aData, 12);
+  if lDims = 0 then
+    exit;
+  if lDims > 1 then
+    DatabaseErrorFmt(SErrArrayDimensions, [aDef.Name, lDims], Self);
+  lCount := BEtoN(plongint(aData)^);
+  inc(aData, 8);
+  if lCount > aDef.Size then
+    DatabaseErrorFmt(SErrArrayElementCount, [aDef.Name, lCount, aDef.Size], Self);
+  for i := 0 to lCount-1 do
+    begin
+    lLength := BEtoN(plongint(aData)^);
+    inc(aData, 4);
+    if lLength >= 0 then
+      begin
+      if LoadBinaryValue(lElement, lElementOID, aData, lLength, lDataSet.ArrayElementBuffer(aDef, aBuffer, i), lCreateBlob) then
+        lDataSet.SetArrayElementNull(aDef, aBuffer, i, False);
+      inc(aData, lLength);
+      end;
+    end;
+end;
+
+
+function TPQConnection.LoadBinaryValue(aDef : TFieldDef; aTypeOID : oid; aData : PAnsiChar; aLength : integer; aBuffer : pointer; out CreateBlob : boolean) : boolean;
+
 const NBASE=10000;
       DAYS_PER_MONTH=30;
 
@@ -1526,7 +1795,7 @@ type TNumericRecord = record
      end;
 
 var
-  x,i           : integer;
+  i             : integer;
   s             : string;
   li            : Longint;
   CurrBuff      : PAnsiChar;
@@ -1537,37 +1806,25 @@ var
   bcd           : TBCD;
   macaddr       : ^TMacAddrRec;
   inet          : ^TInetRec;
+  FieldDef      : TFieldDef;
+  Buffer        : pointer;
 
 begin
   Createblob := False;
-  with cursor as TPQCursor do
-    begin
-    x := GetFieldBinding(FieldDef)^.Index;
-
-    // Joost, 5 jan 2006: I disabled the following, since it's useful for
-    // debugging, but it also slows things down. In principle things can only go
-    // wrong when FieldDefs is changed while the dataset is opened. A user just
-    // shoudn't do that. ;) (The same is done in IBConnection)
-    //if PQfname(Res, x) <> FieldDef.Name then
-    //  DatabaseErrorFmt(SFieldNotFound,[FieldDef.Name],self);
-
-    if pqgetisnull(res,CurTuple,x)=1 then
-      result := false
-    else
-      begin
-      CurrBuff := pqgetvalue(res,CurTuple,x);
-
-      result := true;
+  FieldDef := aDef;
+  Buffer := aBuffer;
+  CurrBuff := aData;
+  result := true;
 
       case FieldDef.DataType of
         ftInteger, ftSmallint, ftLargeInt :
-          case PQfsize(res, x) of  // postgres returns big-endian numbers
+          case aLength of  // postgres returns big-endian numbers
             sizeof(int64) : pint64(buffer)^ := BEtoN(pint64(CurrBuff)^); // INT8
             sizeof(integer) : pinteger(buffer)^ := BEtoN(pinteger(CurrBuff)^); // INT4
             sizeof(smallint) : psmallint(buffer)^ := BEtoN(psmallint(CurrBuff)^); // INT2
           end; {case}
         ftFloat :
-          case PQfsize(res, x) of  // postgres returns big-endian numbers
+          case aLength of  // postgres returns big-endian numbers
             sizeof(int64) :  // FLOAT8
               pint64(buffer)^ := BEtoN(pint64(CurrBuff)^);
             sizeof(integer) :  // FLOAT4
@@ -1578,7 +1835,7 @@ begin
           end; {case}
         ftString, ftFixedChar :
           begin
-          case PQftype(res, x) of
+          case aTypeOID of
             Oid_MacAddr:
             begin
               macaddr := Pointer(CurrBuff);
@@ -1599,7 +1856,7 @@ begin
             end
             else
             begin
-              li := pqgetlength(res,curtuple,x);
+              li := aLength;
               if li > FieldDef.Size*FieldDef.CharSize then li := FieldDef.Size*FieldDef.CharSize;
               Move(CurrBuff^, Buffer^, li);
             end;
@@ -1620,7 +1877,7 @@ begin
             dbl^ := BEtoN(pint64(CurrBuff)^) / 1000000
           else
             pint64(dbl)^ := BEtoN(pint64(CurrBuff)^);
-          case PQftype(res, x) of
+          case aTypeOID of
             Oid_Timestamp, Oid_TimestampTZ:
               dbl^ := dbl^ + 3.1558464E+009; // postgres counts seconds elapsed since 1-1-2000
             Oid_Interval:
@@ -1685,8 +1942,6 @@ begin
         else
           result := false;
       end;
-      end;
-    end;
 end;
 
 {$IFNDEF VER3_2}
@@ -1764,7 +2019,7 @@ function TPQConnection.GetSchemaInfoSQL(SchemaType: TSchemaType;
 var s : string;
 
 begin
-  // select * from information_schema.tables with 
+  // select * from information_schema.tables with
   // where table_schema [not] in ('pg_catalog','information_schema') may be better.
   // But the following should work:
   case SchemaType of
@@ -1828,13 +2083,22 @@ procedure TPQConnection.LoadBlobIntoBuffer(FieldDef: TFieldDef;
 var
   x             : integer;
   li            : Longint;
+  v             : PAnsiChar;
 begin
   with cursor as TPQCursor do
     begin
     x := FieldBinding[FieldDef.FieldNo-1].Index;
     li := pqgetlength(res,curtuple,x);
+    v := pqgetvalue(res,CurTuple,x);
+    if PQftype(res, x)=Oid_JSONB then
+    begin
+      // postgres returns the version for the JSONB binary encoding in the first byte (currently it is 0x1) - we don't want to have it in the result
+      //  jump over the first byte
+      inc(v);
+      dec(li);
+    end;
     ReAllocMem(ABlobBuf^.BlobBuffer^.Buffer,li);
-    Move(pqgetvalue(res,CurTuple,x)^, ABlobBuf^.BlobBuffer^.Buffer^, li);
+    Move(v^, ABlobBuf^.BlobBuffer^.Buffer^, li);
     ABlobBuf^.BlobBuffer^.Size := li;
     end;
 end;

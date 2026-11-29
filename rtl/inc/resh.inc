@@ -1,4 +1,4 @@
-  
+
 type
   //Obsolete types, kept for backwards compatibility
   TResourceHandle = PtrUint;
@@ -15,18 +15,14 @@ type
   TFPResourceHGLOBAL = PtrUInt;
 {$ifndef Win16}
 {$ifdef FPC_OS_UNICODE}
-  {roozbeh : maybe it shoud be moved after ifndef mswindows,as there is one declared in wince,base.inc}
+  {roozbeh : maybe it should be moved after ifndef mswindows,as there is one declared in wince,base.inc}
   MAKEINTRESOURCE = pwidechar;
 {$else}
   MAKEINTRESOURCE = PAnsiChar;
-{$endif}  
+{$endif}
 {$endif not Win16}
-  
-{$ifndef MSWINDOWS }
-{ windows has this in the windows unit. It probably would better
-  fit into the classes/sysutils unit but because it is resource
-  related, I put it here (FK)
-}
+
+{$ifndef Win16}
 const
   RT_CURSOR = MAKEINTRESOURCE(1);
   RT_BITMAP = MAKEINTRESOURCE(2);
@@ -47,7 +43,7 @@ const
   RT_HTML = MAKEINTRESOURCE(23);
   RT_MANIFEST = MAKEINTRESOURCE(24);
 
-{$endif MSWINDOWS }
+{$endif not Win16}
 
 // Win32 API compatible Resource callbacks
 type

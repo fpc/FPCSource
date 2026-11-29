@@ -14,7 +14,9 @@ uses
 {$ELSE FPC}
   TestFramework,
 {$ENDIF FPC}
-  sysutils, typinfo, Rtti,
+  types,
+  sysutils, typinfo, Rtti, variants,
+  tests.rtti.attrtypes2,
   tests.rtti.invoketypes,
   Tests.Rtti.Util;
 
@@ -56,18 +58,31 @@ type
   { TTestInvoke }
 
   TTestInvoke = class(TTestInvokeBase)
+  private
   published
     procedure TestShortString;
     procedure TestAnsiString;
     procedure TestWideString;
     procedure TestUnicodeString;
     procedure TestVariant;
+    // By-value Variant argument changed by the called function
+    procedure TestVariantModify;
+    // Variant arguments mixed with ordinals, in registers and on the stack
+    procedure TestVariantMixed;
 
     procedure TestLongInt;
     procedure TestInt64;
     procedure TestIntfVariant;
 
     procedure TestTObject;
+    procedure TestCasts;
+    procedure TestClassConstructor;
+    procedure TestInheritedClassConstructor;
+    procedure TestClassProperty;
+    procedure TestIndexedProperty;
+    Procedure TestNewInstance1;
+    Procedure TestNewInstance2;
+
   end;
 
   { TTestInvokeIntfMethods }
@@ -287,7 +302,29 @@ type
     Procedure TestInvokeConstructor;
   end;
 
+  { TTestRecordMethodInvoke }
+
+  TTestRecordMethodInvoke = class(TTestInvokeBase)
+  private
+    Fctx: TRttiContext;
+    recType : TRttitype;
+    testRec, testRec2: TTestAttr2Record;
+    tv_rec : TValue;
+  Protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  Published
+    Procedure TestCreate;
+    procedure TestCreate2;
+    procedure TestCreate3;
+    procedure TestCreate4;
+    procedure TestOffset1;
+    procedure TestOffset2;
+    procedure TestStaticFunc;
+  end;
+
 implementation
+
 
 { ----------------------------------------------------------------------
   Auxiliary methods to test
@@ -622,6 +659,21 @@ function TestVariantPascal(aArg1 : variant): string; pascal;
 
 begin
   Result:=aArg1;
+end;
+
+// Changes its by-value argument and returns the new value
+function TestVariantModifyArg(aArg1 : variant): string;
+
+begin
+  aArg1:='Changed';
+  Result:=aArg1;
+end;
+
+// Concatenates ordinal and Variant arguments, the last ones passed on the stack on Win64
+function TestVariantMixedArgs(aArg1: LongInt; aArg2: variant; aArg3: LongInt; aArg4, aArg5: variant): string;
+
+begin
+  Result:=IntToStr(aArg1)+VarToStr(aArg2)+IntToStr(aArg3)+VarToStr(aArg4)+VarToStr(aArg5);
 end;
 
 // Int64 parameters
@@ -1474,6 +1526,36 @@ begin
   DoStaticInvokeTestVariant('Test pascal',@TestVariantPascal,ccCdecl,values,TypeInfo(AnsiString),S);
 end;
 
+procedure TTestInvoke.TestVariantModify;
+
+var
+  values: TValueArray;
+  aValue : variant;
+
+begin
+  aValue:='Original';
+  values:=[TValue.{$ifdef fpc}specialize{$endif} From<Variant>(aValue)];
+  DoStaticInvokeTestVariant('Test modify',@TestVariantModifyArg,ccReg,values,TypeInfo(AnsiString),'Changed');
+  CheckEquals('Original',String(values[0].AsVariant),'Argument value unchanged');
+  CheckEquals('Original',String(aValue),'Variable unchanged');
+end;
+
+procedure TTestInvoke.TestVariantMixed;
+
+var
+  values: TValueArray;
+
+begin
+  values:=[
+    TValue.{$ifdef fpc}specialize{$endif} From<LongInt>(1),
+    TValue.{$ifdef fpc}specialize{$endif} From<Variant>('A'),
+    TValue.{$ifdef fpc}specialize{$endif} From<LongInt>(2),
+    TValue.{$ifdef fpc}specialize{$endif} From<Variant>('B'),
+    TValue.{$ifdef fpc}specialize{$endif} From<Variant>(3)
+  ];
+  DoStaticInvokeTestVariant('Test mixed',@TestVariantMixedArgs,ccReg,values,TypeInfo(AnsiString),'1A2B3');
+end;
+
 procedure TTestInvoke.TestIntfVariant;
 
 var
@@ -1494,6 +1576,152 @@ begin
 end;
 
 
+procedure TTestInvoke.TestCasts;
+
+var
+  Context: TRttiContext;
+
+  procedure ExpectedInvocationException(const AMethodName: string;
+    const AInstance: TValue; const AArgs: array of TValue);
+  var
+    HasException: boolean;
+  begin
+    HasException := False;
+    try
+      Context.GetType(TTestInvokeCast).GetMethod(AMethodName).Invoke(AInstance, AArgs);
+    except
+  {$ifndef fpc}
+      on EInvalidCast do
+        HasException := True;
+  {$endif}
+      on EInvocationError do
+        HasException := True;
+    end;
+    if not HasException then
+      Fail('Expected exception on call method ' + AMethodName);
+  end;
+
+var
+  Instance: TValue;
+  M: TRttiMethod;
+  T1,T2,TempV: TValue;
+
+begin
+
+  Context := TRttiContext.Create;
+  try
+    Instance := TValue.specialize From<TTestInvokeCast>(TTestInvokeCast.Create);
+    M := Context.GetType(TTestInvokeCast).GetMethod('Test');
+    T1:=TValue.specialize From<Double>(10);
+    T2:=M.Invoke(Instance, [T1]);
+    CheckEquals(11, T2. specialize AsType<Double>, 'Test(Double(10) <> 11)');
+
+    ExpectedInvocationException('Test', TValue. specialize From<TObject>(TObject.Create), [TValue. Specialize From<Double>(10)]);
+    ExpectedInvocationException('Test2', Instance, [TValue.specialize From<Double>(10)]);
+
+    Context.GetType(TTestInvokeCast).GetMethod('Test3').Invoke(Instance, [TValue. specialize From<TEnum3>(en1_1)]);
+    ExpectedInvocationException('Test3', Instance, [TValue. specialize From<TEnum2>(en2_1)]);
+
+    Instance. specialize AsType<TTestInvokeCast>.Free;
+  finally
+    Context.Free;
+  end;
+end;
+
+procedure TTestInvoke.TestClassConstructor;
+
+var
+  context: TRttiContext;
+  aclassType: TRttiType;
+  testClass: TTestAttr2Class;
+
+begin
+  context := TRttiContext.Create(False);
+  aclassType := context.GetType(TTestAttr2Class);
+  testClass := aclassType.GetMethod('Create').Invoke(TValue.Empty, [459, 982]).AsObject as TTestAttr2Class;
+  AssertTrue('Created from nothing TTestClass is incorrect', (testClass.fa = 459) and (testClass.fa2 = 982));
+end;
+
+procedure TTestInvoke.TestInheritedClassConstructor;
+
+var
+  context: TRttiContext;
+  aclassType: TRttiType;
+  testClass: TTestAttr2Class;
+
+begin
+  context := TRttiContext.Create(False);
+  aclassType := context.GetType(TTestAttr2Class);
+  testClass := aclassType.GetMethod('Create').Invoke(TInherited2Class, [116, 904]).AsObject as TTestAttr2Class;
+  AssertTrue('TInheritedClass created via an ancestor constructor is incorrect',(testClass is TInherited2Class) and (testClass.fa = 116) and (testClass.fa2 = 904));
+end;
+
+procedure TTestInvoke.TestClassProperty;
+
+var
+  context: TRttiContext;
+  aclassType: TRttiType;
+
+begin
+  context := TRttiContext.Create(False);
+  aclassType := context.GetType(TTestAttr2Class);
+  aclassType.GetProperty('StaticProp').SetValue(nil, 4539);
+  AssertTrue('Class property is set or got incorrectly via methods',aclassType.GetProperty('StaticProp').GetValue(nil).AsInteger = 4539);
+end;
+
+procedure TTestInvoke.TestIndexedProperty;
+
+var
+  context: TRttiContext;
+  aclassType: TRttiType;
+  testClass: TTestAttr2Class;
+begin
+  context := TRttiContext.Create(False);
+  aclassType := context.GetType(TTestAttr2Class);
+  testClass:=TTestAttr2Class.Create(784,328);
+  aclassType.GetIndexedProperty('TestIProp').SetValue(testClass, [653, 796], testClass);
+  testClass := TTestAttr2Class(aclassType.GetIndexedProperty('TestIProp').GetValue(testClass, [384, 170]).AsObject);
+  AssertTrue('The getter of an indexed property for a class is incorrectly called', (testClass.fa = 384) and (testClass.fa2 = 170));
+end;
+
+procedure TTestInvoke.TestNewInstance1;
+
+var
+  obj: TTestBaseNewInstance;
+  lType: TRttiType;
+  lMethod : TRttiMethod;
+
+begin
+  TTestBaseNewInstance.BaseNewCount:=0;
+  TTestNewInstance.TestNewCount:=0;
+  lType:=TRttiContext.Create(False).GetType(TTestNewInstance);
+  AssertNotNull('Have type',lType);
+  lMethod:=lType.GetMethod('Create');
+  AssertNotNull('Have method',lMethod);
+  obj := TTestBaseNewInstance(lMethod.Invoke(TTestNewInstance, []).AsObject);
+  Obj.Free;
+  AssertEquals('Calls to TTestNewInstance.NewInstance',1,TTestNewInstance.TestNewCount);
+  AssertEquals('Calls to TTestBaseNewInstance.NewInstance',1,TTestBaseNewInstance.BaseNewCount);
+end;
+
+procedure TTestInvoke.TestNewInstance2;
+var
+  obj: TTestBaseNewInstance;
+  lType: TRttiType;
+  lMethod : TRttiMethod;
+
+begin
+  TTestBaseNewInstance.BaseNewCount:=0;
+  TTestNewInstance.TestNewCount:=0;
+  lType:=TRttiContext.Create(False).GetType(TTestNewInstance);
+  AssertNotNull('Have type',lType);
+  lMethod:=lType.GetMethod('Create');
+  AssertNotNull('Have method',lMethod);
+  obj := TTestBaseNewInstance(lMethod.Invoke(TTestBaseNewInstance, []).AsObject);
+  Obj.Free;
+  AssertEquals('Calls to TTestNewInstance.NewInstance',0,TTestNewInstance.TestNewCount);
+  AssertEquals('Calls to TTestBaseNewInstance.NewInstance',1,TTestBaseNewInstance.BaseNewCount);
+end;
 
 procedure TTestInvoke.TestTObject;
 
@@ -1557,6 +1785,9 @@ begin
   DoStaticInvokeTestClassCompare('TTestClass StdCall', @TestTTestClassStdCall, ccStdCall, values, TypeInfo(TTestClass), rescls);
   DoStaticInvokeTestClassCompare('TTestClass Pascal', @TestTTestClassPascal, ccPascal, values, TypeInfo(TTestClass), rescls);
 end;
+
+
+
 
 { ----------------------------------------------------------------------
   TTestInvokeMethodTests
@@ -2771,6 +3002,99 @@ begin
   CheckEquals('In test',P.DoTest,'Correct result when called as parent class');
 end;
 
+{ TTestRecordMethodInvoke }
+
+procedure TTestRecordMethodInvoke.SetUp;
+begin
+  inherited SetUp;
+  Fctx:=TRttiContext.Create(False);
+  recType:=FCtx.GetType(TypeInfo(TTestAttr2Record));
+  testRec:=Default(TTestAttr2Record);
+  testRec2:=Default(TTestAttr2Record);
+  tv_rec:=Default(TValue);
+end;
+
+procedure TTestRecordMethodInvoke.TearDown;
+begin
+  inherited TearDown;
+end;
+
+procedure TTestRecordMethodInvoke.TestCreate;
+
+begin
+
+  testRec.fa:=60;
+  testRec.fa2:=80;
+  testRec.fa3:=90;
+
+  TValue.Make(@testRec, TypeInfo(TTestAttr2Record), tv_rec);
+  testRec2 := TTestAttr2Record(recType.GetMethods('Create')[0].Invoke(tv_rec, [111, 222]).GetReferenceToRawData^);
+  AssertTrue( 'Original TTestRecord is broken', (testRec.fa = 60) and (testRec.fa2 = 80));
+  AssertTrue( 'New TTestRecord is incorrect', (testRec2.fa = 111) and (testRec2.fa2 = 222));
+end;
+
+procedure TTestRecordMethodInvoke.TestCreate2;
+begin
+  testRec.fa:=60;
+  testRec.fa2:=80;
+  testRec.fa3:=90;
+  recType.GetMethod('Create').Invoke(@testRec, [333, 444]);
+  AssertTrue('Updated TTestRecord is incorrect',(testRec.fa = 333) and (testRec.fa2 = 444) and (testRec.fa3 = 90));
+end;
+
+procedure TTestRecordMethodInvoke.TestCreate3;
+begin
+  testRec.fa:=111;
+  testRec.fa2:=222;
+  TValue.Make(@testRec, TypeInfo(TTestAttr2Record), tv_rec);
+  testRec := TTestAttr2Record(recType.GetMethods('Create')[1].Invoke(TValue.Empty, [tv_rec]).GetReferenceToRawData^);
+  AssertTrue('Created from nothing TTestRecord is incorrect', (testRec.fa = 111) and (testRec.fa2 = 222));
+end;
+
+procedure TTestRecordMethodInvoke.TestCreate4;
+
+begin
+  testRec.fa:=111;
+  testRec.fa2:=222;
+  TValue.Make(@testRec, TypeInfo(TTestAttr2Record), tv_rec);
+  testRec := TTestAttr2Record(recType.GetMethods('Create')[1].Invoke(@testRec, [tv_rec]).GetReferenceToRawData^);
+  // tv_rec was modified by reference by the first constructor
+  AssertTrue( 'Created from nothing TTestRecord is incorrect',(testRec.fa = 111) and (testRec.fa2 = 222));
+end;
+
+procedure TTestRecordMethodInvoke.TestOffset1;
+
+begin
+  testRec.fa:=111;
+  testRec.fa2:=222;
+  AssertTrue('Result of Offset in incorrect (by pointer)',recType.GetMethod('Offset').Invoke(@testRec, [12, 15]).AsInteger = 360);
+  AssertTrue('Offset of original TTestRecord is incorrect (by pointer)',(testRec.fa = 123) and (testRec.fa2 = 237));
+end;
+
+procedure TTestRecordMethodInvoke.TestOffset2;
+
+begin
+  testRec.fa:=111;
+  testRec.fa2:=222;
+  TValue.Make(@testRec, TypeInfo(TTestAttr2Record), tv_rec);
+  AssertTrue('Result of Offset in incorrect (by TValue)',recType.GetMethod('Offset').Invoke(tv_rec, [12, 15]).AsInteger = 360);
+end;
+
+procedure TTestRecordMethodInvoke.TestStaticFunc;
+
+var
+  pnt: TPoint;
+  rect: TRect;
+  tvp, tvr, exp: TValue;
+
+begin
+  pnt := TPoint.Create(45, 89);
+  rect := TRect.Create(19, 28, 37, 26);
+  TValue.Make(@pnt, TypeInfo(TPoint), tvp);
+  TValue.Make(@rect, TypeInfo(TRect), tvr);
+  AssertEquals('Static call with string return is incorrect','experiment_460_45_89_19_28_37_26',recType.GetMethod('StaticFunc').Invoke(TValue.Empty, [460, tvp, tvr]).AsString);
+end;
+
 begin
 {$ifdef fpc}
   RegisterTest(TTestInvoke);
@@ -2784,6 +3108,7 @@ begin
   RegisterTest(TTestInvokeTestProcRecs);
   RegisterTest(TTestInvokeUntyped);
   RegisterTest(TTestInvokeInstanceMethods);
+  RegisterTest(TTestRecordMethodInvoke);
 {$else fpc}
   RegisterTest(TTestInvoke.Suite);
   RegisterTest(TTestInvokeIntfMethods.Suite);

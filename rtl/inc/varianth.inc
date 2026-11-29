@@ -61,7 +61,7 @@ const
    varArray = $2000;
    varByRef = $4000;
 
-   varUInt32 = varLongWord; // Delphi compatibility 
+   varUInt32 = varLongWord; // Delphi compatibility
    varWord64 = varQWord;
    varUInt64 = varQWord; // Delphi alias
 
@@ -321,6 +321,7 @@ operator :=(const source : variant) dest : shortstring;{$ifdef SYSTEMINLINE}inli
 operator :=(const source : variant) dest : ansistring;{$ifdef SYSTEMINLINE}inline;{$endif}
 operator :=(const source : variant) dest : widestring;{$ifdef SYSTEMINLINE}inline;{$endif}
 operator :=(const source : variant) dest : UTF8String;{$ifdef SYSTEMINLINE}inline;{$endif}
+operator :=(const source : variant) dest : RawByteString;{$ifdef SYSTEMINLINE}inline;{$endif}
 // operator :=(const source : variant) dest : UCS4String;{$ifdef SYSTEMINLINE}inline;{$endif}
 {$ifndef FPC_WIDESTRING_EQUAL_UNICODESTRING}
 operator :=(const source : variant) dest : unicodestring;{$ifdef SYSTEMINLINE}inline;{$endif}

@@ -44,6 +44,7 @@ type
     procedure TestPropGetValueDynArray;
     procedure TestPropGetValueEnumeration;
     procedure TestPropGetValueChars;
+    procedure TestPropGetValueRecord;
 
     procedure TestPropSetValueString;
     procedure TestPropSetValueInteger;
@@ -55,26 +56,34 @@ type
     procedure TestPropSetValueDynArray;
     procedure TestPropSetValueEnumeration;
     procedure TestPropSetValueChars;
+    procedure TestPropSetValueRecord;
 
     procedure TestGetValueStringCastError;
     procedure TestGetIsReadable;
     procedure TestIsWritable;
 
     procedure TestGetAttribute;
+{$ifdef fpc}
+    procedure TestImplementedInterfaces;
+{$endif}
 
     procedure TestInterface;
 {$ifdef fpc}
     procedure TestInterfaceRaw;
+    procedure TestInterfaceMethodAttributes;
 {$endif}
 
     procedure TestArray;
     procedure TestDynArray;
+    procedure TestQualifiedName;
 
     procedure TestProcVar;
     procedure TestMethod;
 
     procedure TestRawThunk;
 
+    procedure TestInherited;
+    procedure TestDeclOrder;
   private
 {$ifndef fpc}
     procedure Ignore(const aMsg: String);
@@ -109,6 +118,7 @@ type
     Procedure TestProperties;
     Procedure TestDeclaredMethods;
     Procedure TestMethods;
+    Procedure TestMethodByAddress;
     Procedure TestMethodsInherited;
     Procedure TestPrivateFieldAttributes;
     Procedure TestProtectedFieldAttributes;
@@ -117,6 +127,8 @@ type
     Procedure TestProtectedPropertyAttributes;
     Procedure TestPublicPropertyAttributes;
     Procedure TestPublishedPropertyAttributes;
+    procedure TestGetStaticProperty;
+    procedure TestSetStaticProperty;
   end;
 
   { TTestRecordExtendedRTTI }
@@ -135,7 +147,13 @@ type
 implementation
 
 uses
-  Tests.Rtti.Util, {tests.rtti.exttypes, } tests.rtti.attrtypes, tests.rtti.types;
+  Tests.Rtti.Util,
+  {tests.rtti.exttypes, }
+  tests.rtti.attrtypes2,
+  tests.rtti.attrtypes,
+  tests.rtti.types,
+  tests.rtti.&inherited,
+  tests.rtti.declorder;
 
 
 
@@ -200,6 +218,11 @@ begin
   end;
 end;
 
+procedure TTestRTTI.TestInherited;
+begin
+  CheckEquals('1', TRttiInheritedObject1.DefaultsToString);
+  CheckEquals('12', TRttiInheritedObject2.DefaultsToString);
+end;
 
 procedure TTestRTTI.TestGetIsReadable;
 var
@@ -268,6 +291,89 @@ begin
     C.Free;
   end;
 end;
+
+{$ifdef fpc}
+type
+  IImplOne = interface
+    ['{F010E3E5-BDD6-4F55-8541-1A3B8CE7BF05}']
+    procedure One;
+  end;
+
+  { no GUID: only its type identifies it }
+  IImplBare = interface
+    procedure Bare;
+  end;
+
+  IImplSecond = interface
+    procedure Second;
+  end;
+
+  TImplBase = class(TInterfacedObject, IImplOne, IImplSecond)
+    procedure One;
+    procedure Second;
+  end;
+
+  TImplChild = class(TImplBase, IImplBare)
+    procedure Bare;
+  end;
+
+  { lists no interface itself }
+  TImplGrandChild = class(TImplChild)
+  end;
+
+procedure TImplBase.One;
+begin
+end;
+
+procedure TImplBase.Second;
+begin
+end;
+
+procedure TImplChild.Bare;
+begin
+end;
+
+procedure TTestRTTI.TestImplementedInterfaces;
+var
+  c: TRttiContext;
+  t: TRttiInstanceType;
+  intfs: specialize TArray<TRttiInterfaceType>;
+begin
+  c := TRttiContext.Create;
+  try
+    t := c.GetType(TImplChild) as TRttiInstanceType;
+    intfs := t.GetDeclaredImplementedInterfaces;
+    CheckEquals(1, Length(intfs), 'Count of the interfaces TImplChild lists itself');
+    Check(intfs[0].Handle = TypeInfo(IImplBare), 'TImplChild''s own interface is not IImplBare');
+
+    { the class's own first, then each ancestor's, each in the order of its table: the order of declaration }
+    intfs := t.GetImplementedInterfaces;
+    CheckEquals(4, Length(intfs), 'Count of the interfaces of TImplChild with its ancestors''');
+    Check(intfs[0].Handle = TypeInfo(IImplBare), 'First interface is not IImplBare');
+    Check(intfs[1].Handle = TypeInfo(IImplOne), 'Second interface is not IImplOne');
+    Check(intfs[2].Handle = TypeInfo(IImplSecond), 'Third interface is not IImplSecond');
+    Check(intfs[3].Handle = TypeInfo(IUnknown), 'Fourth interface is not IUnknown');
+
+    t := c.GetType(TImplBase) as TRttiInstanceType;
+    intfs := t.GetDeclaredImplementedInterfaces;
+    CheckEquals(2, Length(intfs), 'Count of the interfaces TImplBase lists itself');
+    Check(intfs[0].Handle = TypeInfo(IImplOne), 'TImplBase''s first own interface is not IImplOne');
+    Check(intfs[1].Handle = TypeInfo(IImplSecond), 'TImplBase''s second own interface is not IImplSecond');
+
+    t := c.GetType(TImplGrandChild) as TRttiInstanceType;
+    CheckEquals(0, Length(t.GetDeclaredImplementedInterfaces), 'TImplGrandChild lists an interface itself');
+    intfs := t.GetImplementedInterfaces;
+    CheckEquals(4, Length(intfs), 'Count of the interfaces of TImplGrandChild with its ancestors''');
+    Check(intfs[0].Handle = TypeInfo(IImplBare), 'TImplGrandChild''s first interface is not IImplBare');
+
+    t := c.GetType(TObject) as TRttiInstanceType;
+    CheckEquals(0, Length(t.GetDeclaredImplementedInterfaces), 'TObject lists an interface');
+    CheckEquals(0, Length(t.GetImplementedInterfaces), 'TObject has an interface');
+  finally
+    c.Free;
+  end;
+end;
+{$endif}
 
 
 procedure TTestRTTI.TestPropGetValueBoolean;
@@ -680,6 +786,41 @@ begin
   end;
 end;
 
+procedure TTestRTTI.TestPropGetValueRecord;
+
+var
+  ATestClass : TRecordRttiClass;
+  c: TRttiContext;
+  ARttiType: TRttiType;
+  AProperty: TRttiProperty;
+  AValue: TValue;
+  R : TRTTIRecord;
+  P : PRTTIRecord;
+
+begin
+  R.a:=23;
+  r.B:=54;
+  c := TRttiContext.Create(False);
+  try
+    ATestClass := TRecordRttiClass.Create;
+    ATestClass.RecordProp:=R;
+    try
+      ARttiType := c.GetType(TRecordRttiClass);
+      CheckNotNull(ARttiType,'Type');
+      AProperty := ARttiType.GetProperty('RecordProp');
+      CheckNotNull(aProperty,'Prop');
+      AValue := AProperty.GetValue(ATestClass);
+      P:=PRTTIRecord(AValue.GetReferenceToRawData);
+      AssertEquals('a',23,P^.A);
+      AssertEquals('b',54,P^.B);
+    finally
+      AtestClass.Free;
+    end;
+  finally
+    c.Free;
+  end;
+end;
+
 procedure TTestRTTI.TestPropSetValueString;
 var
   ATestClass : TTestValueClass;
@@ -1069,6 +1210,39 @@ begin
   end;
 end;
 
+procedure TTestRTTI.TestPropSetValueRecord;
+var
+  ATestClass : TRecordRttiClass;
+  c: TRttiContext;
+  ARttiType: TRttiType;
+  AProperty: TRttiProperty;
+  AValue: TValue;
+  R : TRTTIRecord;
+  P : PRTTIRecord;
+
+begin
+  R.a:=23;
+  r.B:=54;
+  c := TRttiContext.Create(False);
+  try
+    ATestClass := TRecordRttiClass.Create;
+    ATestClass.RecordProp:=R;
+    try
+      ARttiType := c.GetType(TRecordRttiClass);
+      CheckNotNull(ARttiType,'Type');
+      AProperty := ARttiType.GetProperty('RecordProp');
+      CheckNotNull(aProperty,'Prop');
+      AProperty.SetValue(ATestClass,TValue.specialize From<TRttiRecord>(R));
+      AssertEquals('a',23,aTestClass.RecordProp.A);
+      AssertEquals('b',54,aTestClass.RecordProp.B);
+    finally
+      AtestClass.Free;
+    end;
+  finally
+    c.Free;
+  end;
+end;
+
 procedure TTestRTTI.TestPropGetValueProcInteger;
 var
   ATestClass : TTestValueClass;
@@ -1417,6 +1591,121 @@ begin
     context.Free;
   end;
 end;
+
+procedure TTestRTTI.TestInterfaceMethodAttributes;
+
+  procedure CheckSame(const aFirst, aSecond: TCustomAttributeArray; const aWhat: String);
+  var
+    i: Integer;
+  begin
+    CheckEquals(Length(aFirst), Length(aSecond), 'Attribute count of ' + aWhat + ' differs on a second call');
+    for i := 0 to High(aFirst) do
+      Check(aFirst[i] = aSecond[i], 'A second call gives another attribute object for ' + aWhat);
+  end;
+
+var
+  context: TRttiContext;
+  t: TRttiType;
+  method: TRttiMethod;
+  params: specialize TArray<TRttiParameter>;
+  attrs: TCustomAttributeArray;
+  built, alive, i: Integer;
+  refused: Boolean;
+begin
+  context := TRttiContext.Create;
+  try
+    t := context.GetType(TypeInfo(IMyAnnotatedInterface));
+    Check(t is TRttiInterfaceType, 'Type is not an interface type');
+
+    method := t.GetMethod('First');
+    Check(Assigned(method), 'Method First not found');
+    attrs := method.GetAttributes;
+    CheckEquals(1, Length(attrs), 'Attribute count of First does not match');
+    Check(attrs[0] is TMyAttribute, 'Attribute of First is not a TMyAttribute');
+    CheckEquals('first', TMyAttribute(attrs[0]).value, 'Attribute value of First does not match');
+    CheckSame(attrs, method.GetAttributes, 'First');
+
+    params := method.GetParameters;
+    CheckEquals(2, Length(params), 'Parameter count of First does not match');
+    attrs := params[0].GetAttributes;
+    CheckEquals(1, Length(attrs), 'Attribute count of First''s aValue does not match');
+    Check(attrs[0] is TMyAttribute, 'Attribute of First''s aValue is not a TMyAttribute');
+    CheckEquals('value', TMyAttribute(attrs[0]).value, 'Attribute value of First''s aValue does not match');
+    CheckSame(attrs, params[0].GetAttributes, 'First''s aValue');
+    attrs := params[1].GetAttributes;
+    CheckEquals(1, Length(attrs), 'Attribute count of First''s aText does not match');
+    Check(attrs[0] is TMyCountedAttribute, 'Attribute of First''s aText is not a TMyCountedAttribute');
+    { a second call builds nothing and frees nothing }
+    built := TMyCountedAttribute.Built;
+    alive := TMyCountedAttribute.Alive;
+    CheckSame(attrs, params[1].GetAttributes, 'First''s aText');
+    CheckEquals(built, TMyCountedAttribute.Built, 'A second call built the attribute of First''s aText again');
+    CheckEquals(alive, TMyCountedAttribute.Alive, 'A second call freed the attribute of First''s aText');
+
+    method := t.GetMethod('Second');
+    Check(Assigned(method), 'Method Second not found');
+    attrs := method.GetAttributes;
+    CheckEquals(2, Length(attrs), 'Attribute count of Second does not match');
+    Check(attrs[0] is TMyAttribute, 'First attribute of Second is not a TMyAttribute');
+    CheckEquals('second', TMyAttribute(attrs[0]).value, 'Attribute value of Second does not match');
+    Check(attrs[1] is TMyCountedAttribute, 'Second attribute of Second is not a TMyCountedAttribute');
+    built := TMyCountedAttribute.Built;
+    alive := TMyCountedAttribute.Alive;
+    CheckSame(attrs, method.GetAttributes, 'Second');
+    CheckEquals(built, TMyCountedAttribute.Built, 'A second call built the attributes of Second again');
+    CheckEquals(alive, TMyCountedAttribute.Alive, 'A second call freed an attribute of Second');
+
+    method := t.GetMethod('Third');
+    Check(Assigned(method), 'Method Third not found');
+    CheckEquals(0, Length(method.GetAttributes), 'Attribute count of Third does not match');
+    params := method.GetParameters;
+    CheckEquals(1, Length(params), 'Parameter count of Third does not match');
+    CheckEquals(0, Length(params[0].GetAttributes), 'Attribute count of Third''s aPlain does not match');
+
+    { an attribute whose constructor raises: the call raises, the attributes built before it are
+      freed, and nothing is kept, so a second call raises as well }
+    method := t.GetMethod('Fourth');
+    Check(Assigned(method), 'Method Fourth not found');
+    for i := 1 to 2 do
+      begin
+        built := TMyCountedAttribute.Built;
+        alive := TMyCountedAttribute.Alive;
+        refused := False;
+        try
+          method.GetAttributes;
+        except
+          on E: EMyAttributeRefused do
+            refused := True;
+        end;
+        Check(refused, 'Fourth''s attributes did not raise, call ' + IntToStr(i));
+        CheckEquals(built + 1, TMyCountedAttribute.Built, 'Fourth''s first attribute was not built, call ' + IntToStr(i));
+        CheckEquals(alive, TMyCountedAttribute.Alive, 'Fourth''s first attribute was not freed, call ' + IntToStr(i));
+      end;
+
+    { the same for a parameter }
+    method := t.GetMethod('Fifth');
+    Check(Assigned(method), 'Method Fifth not found');
+    params := method.GetParameters;
+    CheckEquals(1, Length(params), 'Parameter count of Fifth does not match');
+    for i := 1 to 2 do
+      begin
+        built := TMyCountedAttribute.Built;
+        alive := TMyCountedAttribute.Alive;
+        refused := False;
+        try
+          params[0].GetAttributes;
+        except
+          on E: EMyAttributeRefused do
+            refused := True;
+        end;
+        Check(refused, 'The attributes of Fifth''s aValue did not raise, call ' + IntToStr(i));
+        CheckEquals(built + 1, TMyCountedAttribute.Built, 'The first attribute of Fifth''s aValue was not built, call ' + IntToStr(i));
+        CheckEquals(alive, TMyCountedAttribute.Alive, 'The first attribute of Fifth''s aValue was not freed, call ' + IntToStr(i));
+      end;
+  finally
+    context.Free;
+  end;
+end;
 {$endif}
 
 procedure TTestRTTI.TestArray;
@@ -1490,6 +1779,12 @@ begin
   end;
 end;
 
+procedure TTestRTTI.TestDeclOrder;
+begin
+  CheckEquals('12', TRttiDeclOrderObject1.DefaultsToString);
+  CheckEquals('1234', TRttiDeclOrderObject2.DefaultsToString);
+end;
+
 procedure TTestRTTI.TestDynArray;
 var
   context: TRttiContext;
@@ -1512,6 +1807,38 @@ begin
     Check(el = context.GetType(PTypeInfo(TypeInfo(LongInt))), 'Element type is not a LongInt');
 
     { ToDo: check OLE type }
+  finally
+    context.Free;
+  end;
+end;
+
+procedure TTestRTTI.TestQualifiedName;
+var
+  context: TRttiContext;
+
+  function QName(aInfo: Pointer): string;
+  begin
+    Result := context.GetType(PTypeInfo(aInfo)).QualifiedName;
+  end;
+
+begin
+  context := TRttiContext.Create;
+  try
+    CheckEquals('tests.rtti.types.TGetClassProperties', QName(TypeInfo(TGetClassProperties)), 'Qualified name of a class');
+    CheckEquals('tests.rtti.types.ITestInterface', QName(TypeInfo(ITestInterface)), 'Qualified name of a COM interface');
+{$ifdef fpc}
+    CheckEquals('tests.rtti.types.ICORBATest', QName(TypeInfo(ICORBATest)), 'Qualified name of a CORBA interface');
+{$endif}
+    CheckEquals('tests.rtti.types.TArrayOfLongintDyn', QName(TypeInfo(TArrayOfLongintDyn)), 'Qualified name of a dynamic array');
+    CheckEquals('tests.rtti.types.TTestEnum', QName(TypeInfo(TTestEnum)), 'Qualified name of an enumeration');
+    CheckEquals('tests.rtti.types', (context.GetType(PTypeInfo(TypeInfo(TTestEnum))) as TRttiEnumerationType).DeclaringUnitName,
+      'Declaring unit name of an enumeration');
+    CheckEquals('classes.tseekorigin', LowerCase(QName(TypeInfo(TSeekOrigin))), 'Qualified name of an enumeration of another unit');
+    CheckEquals('system.ttypekind', LowerCase(QName(TypeInfo(TTypeKind))), 'Qualified name of an alias has the unit of the aliased type');
+    CheckEquals('TManagedRec', QName(TypeInfo(TManagedRec)), 'Qualified name of a record is its name');
+    CheckEquals('TTestSet', QName(TypeInfo(TTestSet)), 'Qualified name of a set is its name');
+    CheckEquals('LongInt', QName(TypeInfo(LongInt)), 'Qualified name of an integer type is its name');
+    CheckEquals('Boolean', QName(TypeInfo(Boolean)), 'Qualified name of Boolean is its name');
   finally
     context.Free;
   end;
@@ -1738,7 +2065,7 @@ begin
   AssertEquals('Correct class type',TRttiInstanceType,Obj2.ClassType);
   A:=RttiData.GetFields;
   AssertEquals('Class field Count',11,Length(A));
-  For I:=0 to 9 do
+  For I:=1 to 10 do
     AssertSame('Field parent'+IntToStr(i)+' is parent class', Obj2,A[I].Parent);
   A:=RttiData.GetDeclaredFields;
   AssertEquals('Class declared field Count',1,Length(A));
@@ -1815,11 +2142,25 @@ begin
   A:=RttiData.GetMethods;
   aCount:=Length(A);
   AssertEquals('Full Count',13,aCount);
-  CheckMethod('Full',12, A[12],'PublicAdditionalMethod',mvPublic);
+  CheckMethod('Full',0, A[0],'PublicAdditionalMethod',mvPublic);
   A:=RttiData.GetDeclaredMethods;
   aCount:=Length(A);
   AssertEquals('Full declared Count',1,aCount);
   CheckMethod('Full declared',1, A[0],'PublicAdditionalMethod',mvPublic);
+end;
+
+procedure TTestClassExtendedRTTI.TestMethodByAddress;
+
+var
+  Obj : TRttiObject;
+  RttiData : TRttiInstanceType absolute obj;
+  M1,M2 : TRttiMethod;
+begin
+  Obj:=FCtx.GetType(TAdditionalMethodClassRTTI.ClassInfo);
+  M1:=RttiData.GetMethod('PublicAdditionalMethod');
+  AssertNotNull('have method',m1);
+  M2:=RttiData.GetMethod(@TAdditionalMethodClassRTTI.PublicAdditionalMethod);
+  AssertSame('Correct method ',M1,M2);
 end;
 
 procedure TTestClassExtendedRTTI.TestMethodsInherited;
@@ -1838,7 +2179,7 @@ begin
   A:=RttiData.GetMethods;
   aCount:=Length(A);
   AssertEquals('Full Count',13,aCount);
-  For I:=0 to 11 do
+  For I:=1 to 12 do
     AssertSame('Parent is RTTI of parent class',Obj2,A[I].Parent);
   A:=RttiData.GetDeclaredMethods;
   aCount:=Length(A);
@@ -2055,6 +2396,31 @@ begin
   AssertNotNull('Attribute class ',O);
   AssertEquals('Attribute class ',O.ClassType,My3Attribute);
   AssertEquals('Attribute value ',5,M3.Int);
+end;
+
+procedure TTestClassExtendedRTTI.TestGetStaticProperty;
+var
+  Obj : TRttiObject;
+  RttiData : TRttiInstanceType absolute obj;
+  Prop : TRttiProperty;
+begin
+  Obj:=FCtx.GetType(TypeInfo(TTestAttr2Class));
+  TTestAttr2Class.StaticProp:=4539;
+  Prop:=rttiData.GetProperty('StaticProp');
+  AssertEquals('Class property is set or got incorrectly via methods', 4539, Prop.GetValue(nil).AsInteger);
+end;
+
+procedure TTestClassExtendedRTTI.TestSetStaticProperty;
+var
+  Obj : TRttiObject;
+  RttiData : TRttiInstanceType absolute obj;
+  Prop : TRttiProperty;
+begin
+  Obj:=FCtx.GetType(TypeInfo(TTestAttr2Class));
+  Prop:=rttiData.GetProperty('StaticProp');
+  // Write
+  Prop.SetValue(nil, 4539);
+  AssertEquals('Property correctly set',4539,TTestAttr2Class.StaticProp);
 end;
 
 

@@ -13,7 +13,6 @@ dirs_wdosx=win32
 dirs_wince=wince
 dirs_win64=win64
 dirs_go32v2=go32v2
-dirs_go32v1=go32v1
 dirs_os2=os2
 dirs_emx=emx
 dirs_freebsd=freebsd
@@ -55,8 +54,11 @@ dirs_freertos=freertos
 dirs_zxspectrum=zxspectrum
 dirs_msxdos=msxdos
 dirs_sinclairql=sinclairql
-dirs_wasi=wasi
+dirs_wasip1=wasip1
+dirs_wasip1threads=wasip1threads
+dirs_wasip2=wasip2
 dirs_human68k=human68k
+dirs_ps1=ps1
 
 [install]
 fpcpackage=y

@@ -148,10 +148,10 @@ end;
 
 function IsLeapYear(Source : Word) : Boolean;
 begin
-  if (source Mod 400 = 0) or ((source Mod 4 = 0) and (source Mod 100 <> 0)) then
-    IsLeapYear:=True
-  else
-    IsLeapYear:=False;
+  If Source mod 100<>0 Then
+    IsLeapYear:=(Source mod 4)=0
+  Else
+    IsLeapYear:=(Source mod 16)=0;  { same as (Source mod 400)=0, but better }
 end;
 
 procedure AmigaDateStampToDateTime(var ds: TDateStamp; var dt: DateTime);
@@ -575,11 +575,11 @@ var
   NumDevices: Integer = 0;
 
 const
-  IllegalDevices: array[0..12] of string =(
+  IllegalDevices: array[0..12] of string[7] =(
                    'PED:',
                    'PRJ:',
                    'PIPE:',   // Pipes
-                   'XPIPE:',  // Extented Pipe
+                   'XPIPE:',  // Extended Pipe
                    'CON:',    // Console
                    'RAW:',    // RAW: Console
                    'KCON:',   // KingCON Console
@@ -587,7 +587,7 @@ const
                    'SER:',    // serial Ports
                    'SER0:',
                    'SER1:',
-                   'PAR:',    // Parallel Porty
+                   'PAR:',    // Parallel Port
                    'PRT:');   // Printer
 
 function IsIllegalDevice(DeviceName: string): Boolean;

@@ -15,7 +15,7 @@
 {$mode objfpc}
 {$h+}
 {$codepage utf8}
-unit testjsondata; 
+unit testjsondata;
 
 interface
 
@@ -43,9 +43,9 @@ type
     Procedure TestJSONStringToString;
     Procedure TestStringToJSONString;
   end;
-  
+
   { TTestJSON }
-  
+
   TTestJSON = Class(TTestCase)
   private
   Protected
@@ -63,7 +63,7 @@ type
     Procedure TestAsString(J : TJSONData; Expected : String; ExpectError : boolean = False);
     Procedure TestAsFloat(J : TJSONData; Expected : TJSONFloat; ExpectError : boolean = False);
   end;
-  
+
   { TTestNull }
 
   TTestNull = class(TTestJSON)
@@ -73,7 +73,7 @@ type
     Procedure TestMyClone;
     Procedure TestFormat;
   end;
-  
+
   { TTestBoolean }
 
   TTestBoolean = class(TTestJSON)
@@ -84,7 +84,7 @@ type
     Procedure TestMyClone;
     Procedure TestFormat;
   end;
-  
+
   { TTestInteger }
 
   TTestInteger = class(TTestJSON)
@@ -159,7 +159,7 @@ type
     Procedure TestMyClone;
     Procedure TestFormat;
   end;
-  
+
   { TTestArray }
 
   TTestArray = class(TTestJSON)
@@ -209,7 +209,7 @@ type
     Procedure TestFormat;
     Procedure TestFormatNil;
   end;
-  
+
   { TTestObject }
 
   TTestObject = class(TTestJSON)
@@ -387,6 +387,13 @@ type
 
 
 implementation
+
+{$ifopt Q+}
+  {$define CheckRange}
+{$endif}
+{$ifopt R+}
+  {$define CheckRange}
+{$endif}
 
 { TTestIterator }
 
@@ -1102,7 +1109,7 @@ Var
   B : Boolean;
   AssignOK : Boolean;
   Msg : String;
-  
+
 begin
   AssignOK:=False;
   Try
@@ -1232,7 +1239,7 @@ end;
 
 Procedure TTestJSON.TestAsString(J: TJSONData; Expected: String;
   ExpectError: boolean);
-  
+
 Var
   S : String;
   AssignOK : Boolean;
@@ -1266,7 +1273,7 @@ end;
 
 Procedure TTestJSON.TestAsFloat(J: TJSONData; Expected: TJSONFloat;
   ExpectError: boolean);
-  
+
 Var
   F : TJSONFloat;
   AssignOK : Boolean;
@@ -1776,7 +1783,17 @@ begin
     TestAsBoolean(J,(I<>0));
     TestAsInteger(J,I);
     TestAsInt64(J,I);
+{$ifdef CHECKRANGE}
+{$push}
+{$Q-}
+{$R-}
+    if (I<0) then
+      TestAsQword(J,I,true)
+    else
+{$pop}
+{$else}
     TestAsQword(J,I);
+{$endif}
     TestAsString(J,IntToStr(I));
     TestAsFloat(J,I);
   finally
@@ -1875,7 +1892,17 @@ begin
     TestAsBoolean(J,(I<>0));
     TestAsInteger(J,I);
     TestAsInt64(J,I);
+{$ifdef CHECKRANGE}
+{$push}
+{$Q-}
+{$R-}
+    if (I<0) then
+      TestAsQword(J,I,true)
+    else
+{$pop}
+{$else}
     TestAsQword(J,I);
+{$endif}
     TestAsString(J,IntToStr(I));
     TestAsFloat(J,I);
   finally
@@ -2060,7 +2087,7 @@ procedure TTestFloat.DoTest(F: TJSONFloat);
 Var
   J : TJSONFloatNumber;
   S : String;
-  
+
 begin
   Str(F,S);
   If S[1]=' ' then
@@ -2073,9 +2100,40 @@ begin
     TestJSON(J,S);
     TestIsNull(J,False);
     TestAsBoolean(J,(F<>0));
-    TestAsInteger(J,Round(F));
+{$ifdef CHECKRANGE}
+{$push}
+{$Q-}
+{$R-}
+    if ((Round(F)<low(Integer)) or (Round(F)>high(Integer))) then
+      TestAsInteger(J,Round(F),true)
+    else
+{$pop}
+{$else}
+      TestAsInteger(J,Round(F));
+{$endif}
     TestAsInt64(J,Round(F));
-    TestAsQword(J,Round(F));
+{$ifdef CHECKRANGE}
+{$push}
+{$Q-}
+{$R-}
+    if ((F<low(Int64)) or (F>high(Int64))) then
+      TestAsInt64(J,Round(F),true)
+    else
+{$pop}
+{$else}
+      TestAsInt64(J,Round(F));
+{$endif}
+{$ifdef CHECKRANGE}
+{$push}
+{$Q-}
+{$R-}
+    if ((Round(F)<0) or (F>high(Qword))) then
+      TestAsQword(J,Round(F),true)
+    else
+{$pop}
+{$else}
+      TestAsQword(J,Round(F));
+{$endif}
     TestAsString(J,S);
     TestAsFloat(J,F);
   finally
@@ -2164,6 +2222,7 @@ begin
   F:=TJSONFloatNumber.Create(1.23);
   try
     AssertEquals('FormatJSON equals asJSON',F.AsJSON,F.FormatJSON);
+    AssertEquals('Formatjson with float formatting','1.23',F.FormatJSON([foFormatFloat]));
   finally
     FreeAndNil(F);
   end;
@@ -2241,7 +2300,7 @@ procedure TTestArray.TestCreateStrings;
 Const
   S = 'A string';
   T = 'B string';
-  
+
 Var
   J : TJSONArray;
 
@@ -2310,7 +2369,7 @@ Const
 Var
   J : TJSONArray;
   r : String;
-  
+
 begin
   J:=TJSonArray.Create([S]);
   try
@@ -2435,7 +2494,7 @@ procedure TTestArray.TestCreateObject;
 Var
   J : TJSONArray;
   O : TObject;
-  
+
 begin
   J:=Nil;
   try
@@ -2457,7 +2516,7 @@ procedure TTestArray.TestCreateNilPointer;
 Var
   J : TJSONArray;
   P : Pointer;
-  
+
 begin
   J:=Nil;
   P:=Nil;
@@ -2474,7 +2533,7 @@ procedure TTestArray.TestCreatePointer;
 Var
   J : TJSONArray;
   P : Pointer;
-  
+
 begin
   J:=Nil;
   P:=@Self;
@@ -2627,7 +2686,7 @@ procedure TTestArray.TestAddString;
 Var
   J : TJSONArray;
   S : String;
-  
+
 begin
   S:='A string';
   J:=TJSonArray.Create;
@@ -2927,7 +2986,7 @@ procedure TTestArray.TestAddObject;
 Const
   A = 'a';
   B = 'b';
-  
+
 Var
   J : TJSONArray;
   J2 : TJSONObject;
@@ -3191,7 +3250,7 @@ procedure TTestObject.TestAddBoolean(B : Boolean);
 
 Const
   A = 'a';
-  
+
 begin
   B:=True;
   J.Add(A,B);
@@ -3317,7 +3376,7 @@ procedure TTestObject.TestDelete;
 Const
   A = 'a';
   B = 'b';
-  
+
 begin
   J.Add(A,0);
   J.Add(B,1);
@@ -3337,7 +3396,7 @@ Const
   A = 'a';
   B = 'b';
   C = 'c';
-  
+
 Var
   I : TJSONData;
 
@@ -3920,7 +3979,7 @@ procedure TTestObject.TestCreateJSONObject;
 
 Const
   A = 'A';
-  
+
 Var
   O : TJSONObject;
 

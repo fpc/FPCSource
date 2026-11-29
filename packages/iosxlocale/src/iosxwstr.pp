@@ -96,7 +96,7 @@ implementation
           CFRelease(str);
           runerror(231);
         end
-      { if partially succesful, recreate with the required len }
+      { if partially successful, recreate with the required len }
       else if convertedchars<strlen then
         begin
           setlength(dest,encodedlen);
@@ -375,7 +375,7 @@ implementation
     begin
       cfstr1:=CFStringCreateFromWideDataOptionallyViaUUTF8String(pwidechar(s1),length(s1),temp1);
       cfstr2:=CFStringCreateFromWideDataOptionallyViaUUTF8String(pwidechar(s2),length(s2),temp2);
-      result:=CompareCFStrings(cfstr1,cfstr2,coIgnoreCase in Options);
+      result:=CompareCFStrings(cfstr1,cfstr2,Options*[coIgnoreCase,coLingIgnoreCase]<>[]);
       CFRelease(cfstr1);
       CFRelease(cfstr2);
     end;
@@ -632,6 +632,8 @@ implementation
           CompareUnicodeStringProc:=@CompareWideString;
           { CodePage }
           GetStandardCodePageProc:=@GetStandardCodePage;
+          Ansi2UnicodeBufProc:=nil;
+          Unicode2AnsiBufProc:=nil;
         end;
       SetUnicodeStringManager(CFWideStringManager);
     end;

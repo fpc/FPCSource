@@ -53,7 +53,7 @@ uses
 {$endif}
 
       { This should define the array of instructions as string }
-        op2strtable=array[tasmop] of string[16];
+        op2strtable=array[tasmop] of string[17];
 
 {$ifdef i8086}
       ImmInt = SmallInt;
@@ -278,13 +278,16 @@ uses
                    F_A,F_AE,F_B,F_BE,
                    F_S,F_NS,F_O,F_NO,
                    { For IEEE-compliant floating-point compares,
-                     same as normal counterparts but additionally check PF }
-                   F_FE,F_FNE,F_FA,F_FAE,F_FB,F_FBE);
+                     same as normal counterparts but additionally check PF:
+                     F_FE, F_FA, F_FAE, F_FB and F_FBE are false for an
+                     unordered result (PF=1), F_FNE, F_FNB and F_FNBE
+                     (the inverses of F_FE, F_FB and F_FBE) are true }
+                   F_FE,F_FNE,F_FA,F_FAE,F_FB,F_FBE,F_FNB,F_FNBE);
 
     const
-      FPUFlags = [F_FE,F_FNE,F_FA,F_FAE,F_FB,F_FBE];
-      FPUFlags2Flags: array[F_FE..F_FBE] of TResFlags = (
-        F_E,F_NE,F_A,F_AE,F_B,F_BE
+      FPUFlags = [F_FE,F_FNE,F_FA,F_FAE,F_FB,F_FBE,F_FNB,F_FNBE];
+      FPUFlags2Flags: array[F_FE..F_FNBE] of TResFlags = (
+        F_E,F_NE,F_A,F_AE,F_B,F_BE,F_AE,F_A
       );
 
 {*****************************************************************************
@@ -310,7 +313,7 @@ const
   topsize2memsize: array[topsize] of integer =
     (0, 8,16,32,64,8,8,16,8,16,32,
      16,32,64,
-     16,32,64,0,0,
+     32,64,80,0,0,
      64,
      0,0,0,
      80,
@@ -322,7 +325,7 @@ const
 topsize2memsize: array[topsize] of integer =
   (0, 8,16,32,64,8,8,16,
    16,32,64,
-   16,32,64,0,0,
+   32,64,80,0,0,
    64,
    0,0,0,
    80,
@@ -489,7 +492,7 @@ implementation
 
     function reg_cgsize(const reg: tregister): tcgsize;
       const subreg2cgsize:array[Tsubregister] of Tcgsize =
-            (OS_NO,OS_8,OS_8,OS_16,OS_32,OS_64,OS_NO,OS_NO,OS_NO,OS_F32,OS_F64,OS_NO,OS_M128,OS_M256,OS_M512,OS_NO,OS_NO,OS_NO,OS_NO,OS_NO,OS_NO,OS_NO,OS_NO,OS_NO);
+            (OS_NO,OS_8,OS_8,OS_16,OS_32,OS_64,OS_NO,OS_NO,OS_NO,OS_F32,OS_F64,OS_NO,OS_M128,OS_M256,OS_M512,OS_NO,OS_NO,OS_NO,OS_NO,OS_NO,OS_NO,OS_NO,OS_NO,OS_NO,OS_NO);
       begin
         case getregtype(reg) of
           R_INTREGISTER :
@@ -525,7 +528,7 @@ implementation
     function subreg2opsize(sr : tsubregister):topsize;
       const
         _subreg2opsize : array[tsubregister] of topsize =
-          (S_NO,S_B,S_B,S_W,S_L,S_Q,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO);
+          (S_NO,S_B,S_B,S_W,S_L,S_Q,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO,S_NO);
       begin
         result:=_subreg2opsize[sr];
       end;
@@ -577,7 +580,15 @@ implementation
           A_LOOPZ,
           A_LCALL,
           A_LJMP,
-          A_Jcc :
+          A_Jcc,
+          A_RET,
+          A_RETF,
+          A_IRETD,
+          A_IRETW,
+{$ifdef x86_64}
+          A_IRETQ,
+{$endif x86_64}
+          A_IRET :
             is_calljmp:=true;
           else
             is_calljmp:=false;
@@ -606,7 +617,9 @@ implementation
           (F_NE,F_E,F_LE,F_GE,F_L,F_G,F_NC,F_C,
            F_BE,F_B,F_AE,F_A,
            F_NS,F_S,F_NO,F_O,
-           F_FNE,F_FE,F_FBE,F_FB,F_FAE,F_FA);
+           { an unordered result sets ZF and CF, so not(F_FA) and not(F_FAE)
+             are the plain F_BE and F_B }
+           F_FNE,F_FE,F_BE,F_B,F_FNB,F_FNBE,F_FB,F_FBE);
       begin
         f:=inv_flags[f];
       end;
@@ -616,7 +629,7 @@ implementation
       const
         flags_2_cond : array[TResFlags] of TAsmCond =
           (C_E,C_NE,C_G,C_L,C_GE,C_LE,C_C,C_NC,C_A,C_AE,C_B,C_BE,C_S,C_NS,C_O,C_NO,
-           C_None,C_None,C_None,C_None,C_None,C_None);
+           C_None,C_None,C_None,C_None,C_None,C_None,C_None,C_None);
       begin
         result := flags_2_cond[f];
         if (result=C_None) then
@@ -643,6 +656,7 @@ implementation
         { for the name the sub reg doesn't matter }
         hr:=r;
         if (getregtype(hr)=R_MMREGISTER) and
+           (getsubreg(hr)<>R_SUBMMT) and
            (getsubreg(hr)<>R_SUBMMY) and
            (getsubreg(hr)<>R_SUBMMZ) then
           setsubreg(hr,R_SUBMMX);

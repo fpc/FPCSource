@@ -12,7 +12,7 @@
 
  **********************************************************************}
 {$IFNDEF FPC_DOTTEDUNITS}
-unit fpdatasetform;
+unit FpDatasetForm;
 {$ENDIF FPC_DOTTEDUNITS}
 
 {$mode objfpc}{$H+}
@@ -21,10 +21,10 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.Classes, System.SysUtils, FpWeb.Html, Html.Defs, Html.Writer, Data.Db, Xml.HtmlElements;
+  System.Classes, System.SysUtils, FpWeb.Http.Base, FpWeb.Html, Html.Defs, Html.Writer, Data.Db, Xml.HtmlElements;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  Classes, SysUtils, fphtml, htmldefs, htmlwriter, db, htmlelements;
+  Classes, SysUtils, fphttp, fphtml, htmldefs, htmlwriter, db, htmlelements;
 {$ENDIF FPC_DOTTEDUNITS}
 
 type
@@ -42,9 +42,9 @@ type
   TProducerSetRecordEvent = procedure (Sender:THTMLDatasetFormProducer) of object;
   THTMLElementEvent = procedure (Sender:THTMLDatasetFormProducer; element : THTMLCustomElement) of object;
   TFieldCheckEvent = procedure (aField:TField; var check:boolean) of object;
-  
+
   TFieldItemEvent = procedure (Sender:TFormFieldItem; var aValue : string) of object;
-  
+
   TFormInputType = (fittext,fitpassword,fitcheckbox,fitradio,fitfile,fithidden,
                     fitproducer,fittextarea,fitrecordselection,fitlabel);
 
@@ -114,7 +114,7 @@ type
       // if not SeparateLabel then place a <BR> between label and edit/value
     property ValuePos : TTablePosition read FValuePos write SetValuePos;
       // place of the value in the table-grid
-    { only when editting: }
+    { only when editing: }
     property InputType : TFormInputType read FInputType write FInputType default fittext;
       // the type of form control to use
     property Producer : THTMLContentProducer read FProducer write FProducer;
@@ -217,7 +217,7 @@ type
     function WriteContent (aWriter : THTMLWriter) : THTMLCustomElement;
     function WriteHeader (aWriter : THTMLWriter) : THTMLCustomElement;
     property FormField : TFormFieldItem read FFormField write FFormField;
-      // field definition that origintated this cell
+      // field definition that originated this cell
     property IsLabel : boolean read FIsLabel write FIsLabel;
       // Label or Value ?
     property Caption : string read FCaption write FCaption;
@@ -280,6 +280,7 @@ type
   THTMLDatasetFormProducer = class (THTMLContentProducer)
   private
     FAfterSetRecord: TProducerSetRecordEvent;
+    FCSRFToken: String;
     FOnInitializeProducer : TProducerEvent;
     FOnFieldChecked : TFieldCheckEvent;
     FAfterTBodyCreate,
@@ -327,40 +328,42 @@ type
     destructor destroy; override;
     function WriteContent (aWriter : THTMLWriter) : THTMLCustomElement; override;
   published
+    // action of the form (link), if not given; don't use a form element
     property FormAction : string read FFormAction write FFormAction;
-      // action of the form (link), if not given; don't use a form element
+    // method of the form, Get or Post
     property FormMethod : TFormMethod read FFormMethod write FFormMethod;
-      // method of the form, Get or Post
+    // method of the form, Get or Post
     Property DataSource : TDataSource read FDataSource write FDataSource;
-      // the data to use
+    // method of the form, Get or Post
     property Controls : TFormFieldCollection read FControls write FControls;
-      // configuration of the fields and how to generate the html
+    // place label and value/edit in same table cell
     property SeparateLabel : boolean read FSeparateLabel write SetSeparateLabel;
-      // place label and value/edit in same table cell
+    // buttons to place in the form
     property buttonrow : TFormButtonCollection read Fbuttonrow write Fbuttonrow;
-      // buttons to place in the form
+    // number columns in the grid for 1 record
     property TableCols : integer read FTableCols write FTableCols default 2;
-      // number columns in the grid for 1 record
+    // number of rows in the grid for 1 record
     property TableRows : integer read FTableRows write FTableRows;
-      // number of rows in the grid for 1 record
+    // where to place the buttons horizontally
     property ButtonsHorizontal : TButtonHorPosition read FButtonsHor write FButtonsHor default bhpleft;
-      // where to place the buttons horizontally
+    // where to place the buttons vertically
     property ButtonsVertical : TButtonVerPositionSet read FButtonsVer write FButtonsVer default [bvpTop,bvpBottom];
-      // where to place the buttons vertically
+    // Called before the producer creates it's HTML code
     property OnInitializeProducer : TProducerEvent read FOnInitializeProducer write FOnInitializeProducer;
-      // Called before the producer creates it's HTML code
+    // Called after each creation of a cell in the table makeup in the form
     property AfterCellCreate : TFieldCellEvent read FAfterCellCreate write FAfterCellCreate;
-      // Called after each creation of a cell in the table makeup in the form
+    // Called after each creation of a button
     property AfterButtonCreate : TButtonEvent read FAfterButtonCreate write FAfterButtonCreate;
-      // Called after each creation of a button
+    // Called after the creation of the table
     property AfterTableCreate : THTMLElementEvent read FAfterTableCreate write FAfterTableCreate;
-      // Called after the creation of the table
+    // Called after finishing the tbody of each record
     property AfterTBodyCreate : THTMLElementEvent read FAfterTBodyCreate write FAfterTBodyCreate;
-      // Called after finishing the tbody of each record
+    // Called after the dataset is scrolled to the next record
     property AfterSetRecord : TProducerSetRecordEvent read FAfterSetRecord write FAfterSetRecord;
-      // Called after the dataset is scrolled to the next record
+    // return if the field is true or false if the false string differs from '0','false','-'
     property OnFieldChecked : TFieldCheckEvent read FOnFieldChecked write FOnFieldChecked;
-      // return if the field is true or false if the false string differs from '0','false','-'
+    // CSRF token to include.
+    property CSRFToken : String read FCSRFToken write FCSRFToken;
   end;
 
   { THTMLDatasetFormEditProducer }
@@ -390,7 +393,7 @@ type
     property IncludeHeader;
     property AfterSetRecord;
   end;
-  
+
 implementation
 
 { TTableDef }
@@ -850,6 +853,8 @@ begin
       method := MethodAttribute[self.FormMethod];
       action := FormAction;
       end;
+    if CSRFToken<>'' then
+      aWriter.FormHidden (cCSRFVariable, CSRFToken);
     t := aWriter.Starttable;
     end
   else
@@ -1095,7 +1100,7 @@ procedure THTMLDatasetFormShowProducer.ControlToTableDef (aControldef : TFormFie
         end;
       end;
   end;
-  
+
   procedure PlaceLabel;
   begin
     with TableDef.CopyTablePosition(aControlDef.LabelPos) do

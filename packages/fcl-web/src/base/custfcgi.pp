@@ -16,13 +16,13 @@
 {$mode objfpc}
 {$H+}
 
-{ Disable rangechecks. 
+{ Disable rangechecks.
   Buffers of unknown size are received and handled with a dummy array type }
 
 {$RANGECHECKS OFF}
 
 {$IFNDEF FPC_DOTTEDUNITS}
-unit custfcgi;
+unit CustFCGI;
 {$ENDIF FPC_DOTTEDUNITS}
 
 Interface
@@ -33,7 +33,7 @@ Interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.Classes,System.SysUtils, FpWeb.Http.Defs, 
+  System.Classes,System.SysUtils, FpWeb.Http.Defs,
 {$ifdef Unix}
   UnixApi.Base,
 {$else}
@@ -42,7 +42,7 @@ uses
   System.Net.Sockets, FpWeb.Handler, FpWeb.Cgi.Protocol, FpWeb.Http.Protocol, FpWeb.HostApp.Custom.Cgi, Api.Fastcgi;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  Classes,SysUtils, httpdefs, 
+  Classes,SysUtils, httpdefs,
 {$ifdef unix}
   BaseUnix,
 {$else}
@@ -142,6 +142,8 @@ Type
     procedure CloseConnection;
     function Read_FCGIRecord : PFCGI_Header;
     function DataAvailable : Boolean;
+    // Waits until aHandle can be read or accepted from; False when the handler is terminated first
+    function WaitUntilReadable(aHandle : THandle) : Boolean;
   protected
     function CreateRequest : TFCGIRequest; virtual;
     function CreateResponse(ARequest: TFCGIRequest) : TFCGIResponse; virtual;
@@ -207,7 +209,8 @@ ResourceString
   SErrReadingHeader = 'Failed to read FastCGI header. Read only %d bytes';
   SErrWritingSocket = 'Failed to write data to socket. Error: %d';
   SErrNoRequest     = 'Internal error: No request available when writing data';
-  
+  SErrHeadersTooLong = 'Internal error: total header length exceeds 64Kb';
+
 Implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
@@ -226,7 +229,7 @@ uses
 
 {$undef nosignal}
 
-{$if defined(FreeBSD) or defined(Linux)}
+{$if defined(FreeBSD) or defined(Linux) or defined(Haiku)}
   {$define nosignal}
 {$ifend}
 
@@ -245,7 +248,7 @@ Type
   end;
 {$ENDIF}
 
-Const 
+Const
    NoSignalAttr =  {$ifdef nosignal} MSG_NOSIGNAL{$else}0{$endif};
 
 {$IFDEF WINDOWS}
@@ -280,7 +283,8 @@ begin
 end;
 
 function TFCGIRequest.ProcessFCGIRecord(AFCGIRecord: PFCGI_Header): boolean;
-var cl,rcl : Integer;
+var
+  rcl : Integer;
   State: TContentStreamingState;
 begin
   Result := False;
@@ -351,6 +355,7 @@ procedure TFCGIRequest.GetNameValuePairsFromContentRecord(const ARecord: PFCGI_C
 
 var
   i : integer;
+  RecordLength : Integer;
 
   function GetVarLength : Integer;
   begin
@@ -358,20 +363,25 @@ var
       Result:=ARecord^.ContentData[i]
     else
       begin
-//      Result:=BEtoN(PLongint(@(ARecord^.ContentData[i]))^);
-      Result:=Int64(((ARecord^.ContentData[i] and $7f) shl 24)) + (ARecord^.ContentData[i+1] shl 16)
+      if (I+3>=RecordLength) then
+        Result:=0
+      else
+        begin
+        Result:=Int64(((ARecord^.ContentData[i] and $7f) shl 24)) + (ARecord^.ContentData[i+1] shl 16)
                    + (ARecord^.ContentData[i+2] shl 8) + (ARecord^.ContentData[i+3]);
-      inc(i,3);
+        inc(i,3);
+        end;
       end;
     inc(i);
   end;
 
   function GetBytes(ALength : integer) : TBytes;
   begin
+    Result:=[];
     if (ALength<0) then
       ALength:=0;
     SetLength(Result,ALength);
-    if (ALength>0) then
+    if (ALength>0) and ((i+aLength)<=RecordLength) then
       move(ARecord^.ContentData[i],Result[0],ALength);
     inc(i,ALength);
   end;
@@ -389,7 +399,6 @@ var
 
 var
   NameLength, ValueLength : Integer;
-  RecordLength : Integer;
   Name,Tmp : String;
   Value : TBytes;
   h : THeader;
@@ -402,6 +411,8 @@ begin
     begin
     NameLength:=GetVarLength;
     ValueLength:=GetVarLength;
+    if (NameLength + ValueLength + i > RecordLength) then
+      break;
     Name:=MakeString(GetBytes(NameLength));
     Value:=GetBytes(ValueLength);
     if Not DoMapCgiToHTTP(Name,H,V) then
@@ -413,8 +424,8 @@ begin
     else if (v<>hvUnknown) then
       begin
       Tmp:=MakeString(Value);
-      if (V=hvPathInfo) and (Copy(Tmp,1,2)='//') then //mod_proxy_fcgi gives double slashes at the beginning for some reason
-          Delete(Tmp,1,3);
+      if (V=hvPathInfo) and StartsStr('//',Tmp) then //mod_proxy_fcgi gives double slashes at the beginning for some reason
+          Delete(Tmp,1,1);
       if (V<>hvQuery) then
         Tmp:=HTTPDecode(Tmp);
       SetHTTPVariable(v,Tmp);
@@ -452,6 +463,20 @@ begin
     FLog(EventType,Msg);
 end;
 
+// True when aErrorCode of a socket write means that the client closed or reset the connection
+function IsConnectionClosedError(aErrorCode : Integer) : Boolean;
+
+begin
+{$if defined(unix)}
+  Result:=(aErrorCode=ESysEPIPE) or (aErrorCode=ESysECONNRESET) or (aErrorCode=ESysECONNABORTED);
+{$elseif defined(windows)}
+  Result:=(aErrorCode=WSAECONNRESET) or (aErrorCode=WSAECONNABORTED) or (aErrorCode=WSAESHUTDOWN);
+{$else}
+  Result:=False;
+{$endif}
+end;
+
+
 { TCGIResponse }
 
 procedure TFCGIResponse.Write_FCGIRecord(ARecord : PFCGI_Header);
@@ -461,7 +486,7 @@ var ErrorCode,
     BytesWritten  : Integer;
     P : PByte;
     r : TFCGIRequest;
-    
+
 begin
   if Not (Request is TFCGIRequest) then
     TFCgiHandler.DoError(SErrNorequest);
@@ -480,6 +505,9 @@ begin
         ERROR_BROKEN_PIPE, ERROR_NO_DATA : Exit; //No error here. Server cancel pipe
       end;
 {$endif}
+      // The client went away: no error, the request ends and the connection is closed
+      if IsConnectionClosedError(ErrorCode) then
+        Exit;
 
       TFCgiHandler.DoError(SErrWritingSocket,[ErrorCode]);
       end;
@@ -494,7 +522,7 @@ var
   pl : byte;
   str : AnsiString;
   ARespRecord : PFCGI_ContentRecord;
-  I : Integer;
+  I,len : Integer;
 
 begin
   For I:=Headers.Count-1 downto 0 do
@@ -510,7 +538,10 @@ begin
   {$ELSE}
   str := Headers.Text+sLineBreak;
   {$ENDIF}
-  cl := length(str);
+  Len:=length(str);
+  if len>High(Word) then
+    Raise EHTTP.Create(SErrHeadersTooLong);
+  cl := len and $FFFF;
   if ((cl mod 8)=0) or (poNoPadding in ProtocolOptions) then
     pl:=0
   else
@@ -676,9 +707,11 @@ begin
 {$endif}
     begin
     i:=fpshutdown(FHandle,SHUT_RDWR);
-//      Log(etError,Format('Shutting down socket: %d ',[i]));
+    if I<>0 then
+      Log(etError,Format('Shutting down socket: %d ',[i]));
     i:=CloseSocket(FHandle);
-//      Log(etError,Format('Closing socket %d',[i]));
+    if I<>0 then
+      Log(etError,Format('Closing socket %d',[i]));
     end;
   FHandle := THandle(-1);
 end;
@@ -817,7 +850,7 @@ begin
   IAddress.sin_family:=AF_INET;
   IAddress.sin_port:=htons(Port);
   if FAddress<>'' then
-    Iaddress.sin_addr := StrToHostAddr(FAddress)
+    Iaddress.sin_addr := StrToNetAddr(FAddress)
   else
     IAddress.sin_addr.s_addr:=0;
     {$IFDEF Unix}
@@ -889,6 +922,37 @@ begin
 end;
 {$endif}
 
+function TFCgiHandler.WaitUntilReadable(aHandle: THandle): Boolean;
+
+const
+  CheckInterval = 200; // milliseconds between two checks of Terminated
+
+var
+  FDS: TFDSet;
+  TimeV: TTimeVal;
+  R : Integer;
+
+begin
+  repeat
+    if Terminated then
+      Exit(False);
+    FDS := Default(TFDSet);
+    TimeV.tv_usec := (CheckInterval mod 1000) * 1000;
+    TimeV.tv_sec := CheckInterval div 1000;
+{$ifdef unix}
+    fpFD_Zero(FDS);
+    fpFD_Set(aHandle, FDS);
+    R:=fpSelect(aHandle + 1, @FDS, nil, nil, @TimeV);
+{$else}
+    FD_Zero(FDS);
+    FD_Set(aHandle, FDS);
+    R:=Select(0, @FDS, nil, nil, @TimeV);
+{$endif}
+  // On an error other than EINTR the caller's read or accept reports it
+  until (R>0) or ((R<0) and (SocketError<>EsockEINTR));
+  Result:=not Terminated;
+end;
+
 function TFCgiHandler.CreateRequest: TFCGIRequest;
 
 Var
@@ -943,7 +1007,7 @@ begin
       Result:={$IFDEF FPC_DOTTEDUNITS}System.Net.{$ENDIF}sockets.fpsend(AHandle, @ABuf, ACount, NoSignalAttr);
       if (Result<0) then
         ExtendedErrorCode:={$IFDEF FPC_DOTTEDUNITS}System.Net.{$ENDIF}sockets.socketerror;
-    until (Result>=0) {$ifdef unix} or (ExtendedErrorCode<>ESysEINTR);{$endif}
+    until (Result>=0) or (ExtendedErrorCode<>{$IFDEF FPC_DOTTEDUNITS}System.Net.{$ENDIF}sockets.EsockEINTR);
     end;
 end;
 
@@ -957,7 +1021,7 @@ begin
   ARequestID:=BEtoN(AFCGI_Record^.requestID);
   if AFCGI_Record^.reqtype = FCGI_BEGIN_REQUEST then
     begin
-    if ARequestID>FRequestsAvail then
+    if ARequestID>=FRequestsAvail then
       begin
       inc(FRequestsAvail,10);
       SetLength(FRequestsArray,FRequestsAvail);
@@ -973,11 +1037,8 @@ begin
     ATempRequest.FLog:=@Log;
     FRequestsArray[ARequestID].Request := ATempRequest;
     end;
-  if (ARequestID>FRequestsAvail) then
-    begin
-    // TODO : ARequestID can be invalid. What to do ?
-    // in each case not try to access the array with requests.
-    end
+  if (ARequestID>=FRequestsAvail) then
+    Raise ERangeError.CreateFmt('Request ID out of range [0..%d[',[ARequestID])
   else if FRequestsArray[ARequestID].Request.ProcessFCGIRecord(AFCGI_Record) then
     begin
     ARequest:=FRequestsArray[ARequestID].Request;
@@ -1002,14 +1063,24 @@ Var
 begin
 {$ifndef windows}
   repeat
+    if not WaitUntilReadable(Socket) then
+      Exit(-1);
     Result:=fpaccept(Socket,nil,nil);
-  until ((result<>-1) or (SocketError<>ESysEINTR)) and not Terminated;
+  until (result<>-1) or (SocketError<>ESysEINTR) or Terminated;
 {$else}
 {$ifndef windowspipe}
+  if not WaitUntilReadable(Socket) then
+    Exit(-1);
   Result:=fpaccept(Socket,Nil,nil);
 {$else windowspipe}
+  Result:=-1;
   if Not fIsWinPipe then
+    begin
+    // On the stdin pipe of IIS the select fails and the accept fails, then the pipe is used
+    if not WaitUntilReadable(Socket) then
+      Exit(-1);
     Result:=fpaccept(Socket,Nil,Nil);
+    end;
   If FIsWinPipe or ((Result<0) and ((socketerror=10038) or (socketerror = 10022))) then
     begin
     Result:=-1;
@@ -1046,6 +1117,8 @@ begin
     else
       Socket:=StdInputHandle;
   Repeat
+    if Terminated then
+      Exit;
     if FHandle=THandle(-1) then
       FHandle:=AcceptConnection;
     if FHandle=THandle(-1) then
@@ -1054,14 +1127,27 @@ begin
         begin
         Terminate;
         DoError(SNoInputHandle,[socketerror]);
-        end
+        end;
+      Exit;
       end;
     repeat
       If (poUseSelect in ProtocolOptions) then
         begin
-        While Not DataAvailable do
+        While Not DataAvailable and not Terminated do
           If (OnIdle<>Nil) then
             OnIdle(Self);
+        end
+      else
+        begin
+{$ifdef windowspipe}
+        if not FIsWinPipe then
+{$endif}
+          WaitUntilReadable(FHandle);
+        end;
+      if Terminated then
+        begin
+        CloseConnection;
+        Exit;
         end;
       AFCGI_Record:=Read_FCGIRecord;
       // If connection closed gracefully, we have nil.

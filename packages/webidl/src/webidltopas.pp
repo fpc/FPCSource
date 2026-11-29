@@ -78,6 +78,7 @@ Type
     Constructor Create(APasName: String; D: TIDLBaseObject);
     Destructor Destroy; override;
     Property PasName: String read FPasName write FPasName;
+    function ToString : RTLString; override;
   end;
   TPasDataClass = class of TPasData;
 
@@ -132,6 +133,7 @@ type
     FArrayPrefix: String;
     FArraySuffix: String;
     FAutoTypes: TStrings;
+    FBanned: TStrings;
     FBaseOptions: TBaseConversionOptions;
     FClassPrefix: String;
     FClassSuffix: String;
@@ -152,6 +154,7 @@ type
     FOutputFileName: String;
     FPasDataClass: TPasDataClass;
     FPasNameList: TFPObjectList; // list TPasData
+    FReferenceFileNames: TStrings;
     FSetterPrefix: String;
     FTypeAliases: TStrings; // user defined type maping name to name
     FVerbose: Boolean;
@@ -160,10 +163,12 @@ type
     function GetUsed(D: TIDLDefinition): Boolean;
     function InUsedList(D: TIDLDefinition): Boolean;
     procedure ResolveCallbackInterfaces;
+    procedure SetBanned(AValue: TStrings);
     procedure SetGlobalVars(const AValue: TStrings);
     procedure SetIncludeImplementationCode(AValue: TStrings);
     procedure SetIncludeInterfaceCode(AValue: TStrings);
     procedure SetOutputFileName(const AValue: String);
+    procedure SetReferenceFileNames(AValue: TStrings);
     procedure SetTypeAliases(AValue: TStrings);
   Protected
     function CheckExistingSequence(ST: TIDLSequenceTypeDefDefinition; out TN: TIDLString): Boolean;
@@ -172,14 +177,20 @@ type
     procedure TrimList(List: TStrings); virtual;
     procedure AddOptionsToHeader;
     Procedure Parse; virtual;
+    // Parses the WebIDL in aStream, read from the file aFileName, into the context.
+    procedure ParseStream(aStream: TStream; const aFileName: String); virtual;
+    // Returns a new stream with the contents of the reference file aFileName.
+    function OpenReferenceFile(const aFileName: String): TStream; virtual;
+    // Parses the reference files and flags their definitions as external.
+    procedure ParseReferenceFiles; virtual;
     Procedure WritePascal; virtual;
     function CreateParser(aContext: TWebIDLContext; S: TWebIDLScanner): TWebIDLParser; virtual;
     function CreateScanner(S: TStream): TWebIDLScanner; virtual;
     Function CreateContext: TWebIDLContext; virtual;
     // Auxiliary routines
     function CheckChromeOnly(D: TIDLDefinition): Boolean;
-    function MarkUsed(D: TIDLDefinition; ParentIsUsed: Boolean): Boolean;
-    procedure MarkUsedDefinitions(aList: TIDLDefinitionList; ParentIsUsed: Boolean);
+    function MarkUsed(D: TIDLDefinition; ParentIsUsed: Boolean; aContext: string): Boolean;
+    procedure MarkUsedDefinitions(aList: TIDLDefinitionList; ParentIsUsed: Boolean; const aContext: string);
     procedure PropagateChromeOnly(aList: TIDLDefinitionList);
     procedure AddFullMemberList(aParent: TIDLStructuredDefinition; AddToList: TIDLDefinitionList);
     function GetFullMemberList(aParent: TIDLStructuredDefinition): TIDLDefinitionList;
@@ -195,6 +206,9 @@ type
     procedure ResolveTypeDefs(aList: TIDLDefinitionList); virtual;
     procedure ResolveTypeDef(D: TIDLDefinition); virtual;
     procedure RemoveInterfaceForwards(aList: TIDLDefinitionList); virtual;
+    // Returns true when D is selected by the ChromeOnly and used-list options.
+    Function SelectedDef(D : TIDLDefinition) : Boolean;
+    // Returns true when code is generated for D: selected and not from a reference file.
     Function ConvertDef(D : TIDLDefinition) : Boolean;
     function FindGlobalDef(const aName: UTF8String): TIDLDefinition; virtual;
     function GetDefPos(Def: TIDLBaseObject; WithoutFile: boolean = false): string; virtual;
@@ -313,6 +327,8 @@ type
   Public
     Property InputFileName: String Read FInputFileName Write FInputFileName;
     Property InputStream: TStream Read FInputStream Write FInputStream;
+    // WebIDL files parsed before the input to resolve names; no code is generated for their definitions.
+    Property ReferenceFileNames: TStrings Read FReferenceFileNames Write SetReferenceFileNames;
     Property OutputFileName: String Read FOutputFileName Write SetOutputFileName;
     Property OutputStream: TStream Read FOutputStream Write FOutputStream;
     Property Verbose: Boolean Read FVerbose Write FVerbose;
@@ -327,6 +343,7 @@ type
     Property WebIDLVersion: TWebIDLVersion Read FWebIDLVersion Write FWebIDLVersion;
     Property TypeAliases: TStrings Read FTypeAliases Write SetTypeAliases;
     Property GlobalVars: TStrings Read FGlobalVars Write SetGlobalVars;
+    Property Banned: TStrings Read FBanned Write SetBanned;
     Property IncludeInterfaceCode: TStrings Read FIncludeInterfaceCode Write SetIncludeInterfaceCode;
     Property IncludeImplementationCode: TStrings Read FIncludeImplementationCode Write SetIncludeImplementationCode;
     Property DictionaryClassParent: String Read FDictionaryClassParent Write FDictionaryClassParent;
@@ -379,6 +396,17 @@ begin
   inherited Destroy;
 end;
 
+function TPasData.ToString: RTLString;
+
+var
+  S : String;
+
+begin
+  Result:=inherited ToString;
+  WriteStr(S,NativeType);
+  Result:=Result+Format(': NativeType: %s, Name: %s, location: [%s: %d:%d], used: %b',[S,PasName,SrcFile,Line,Column,Used]);
+end;
+
 { TBaseWebIDLToPas }
 
 function TBaseWebIDLToPas.CreateContext: TWebIDLContext;
@@ -399,16 +427,72 @@ begin
   Result.Version:=FWebIDLVersion;
 end;
 
-procedure TBaseWebIDLToPas.Parse;
+procedure TBaseWebIDLToPas.ParseStream(aStream: TStream; const aFileName: String);
 
 Var
-  ms: TMemoryStream;
   S: TWebIDLScanner;
   P: TWebIDLParser;
 
 begin
   P:=Nil;
-  S:=Nil;
+  S:=CreateScanner(aStream);
+  try
+    S.CurFile:=aFileName;
+    P:=CreateParser(Context,S);
+    P.Parse;
+  finally
+    P.Free;
+    S.Free;
+  end;
+end;
+
+
+function TBaseWebIDLToPas.OpenReferenceFile(const aFileName: String): TStream;
+
+begin
+  Result:=TMemoryStream.Create;
+  try
+    TMemoryStream(Result).LoadFromFile(aFileName);
+  except
+    Result.Free;
+    Raise;
+  end;
+end;
+
+
+procedure TBaseWebIDLToPas.ParseReferenceFiles;
+
+var
+  lFileName: String;
+  lStream: TStream;
+  D: TIDLDefinition;
+
+begin
+  For lFileName in ReferenceFileNames do
+    begin
+    if Trim(lFileName)='' then
+      continue;
+    if Verbose then
+      DoLog('Parsing reference file %s',[lFileName]);
+    lStream:=OpenReferenceFile(lFileName);
+    try
+      ParseStream(lStream,lFileName);
+    finally
+      lStream.Free;
+    end;
+    end;
+  For D in Context.Definitions do
+    D.IsExternal:=True;
+end;
+
+
+procedure TBaseWebIDLToPas.Parse;
+
+Var
+  ms: TMemoryStream;
+
+begin
+  ParseReferenceFiles;
   ms:=TMemoryStream.Create;
   try
     if InputStream<>nil then
@@ -416,13 +500,8 @@ begin
     else
       ms.LoadFromFile(InputFileName);
     ms.Position:=0;
-    S:=CreateScanner(ms);
-    S.CurFile:=InputFileName;
-    P:=CreateParser(Context,S);
-    P.Parse;
+    ParseStream(ms,InputFileName);
   finally
-    P.Free;
-    S.Free;
     ms.Free;
   end;
 end;
@@ -1223,11 +1302,15 @@ begin
   FIncludeInterfaceCode:=TStringList.Create;
   FIncludeImplementationCode:=TStringList.Create;
   FGlobalDefs:=TFPObjectHashTable.Create(False);
+  FBanned:=TStringList.Create;
+  FReferenceFileNames:=TStringList.Create;
 end;
 
 
 destructor TBaseWebIDLToPas.Destroy;
 begin
+  FreeAndNil(FReferenceFileNames);
+  FreeAndNil(FBanned);
   FreeAndNil(FUsedDefs);
   FreeAndNil(FGlobalDefs);
   FreeAndNil(FIncludeInterfaceCode);
@@ -2159,6 +2242,8 @@ begin
     L.Add('Verbose: '+BoolToStr(Verbose,true));
     L.Add('Converter: '+ClassName);
     L.Add('InputFileName: '+InputFileName);
+    if ReferenceFileNames.Count>0 then
+      L.Add('ReferenceFileNames: '+ReferenceFileNames.CommaText);
     L.Add('OutputFileName: '+OutputFileName);
     end;
   L.Add('Keyword prefix: '+KeywordPrefix);
@@ -2284,6 +2369,7 @@ begin
   Result:=PasDataClass.Create(Data.PasName,OwnerDef);
   Result.Resolved:=Data.Resolved;
   Result.NativeType:=Data.NativeType;
+  Result.Used:=Data.Used;
   FPasNameList.Add(Result);
 end;
 
@@ -2861,9 +2947,9 @@ var
   FD: TIDLFunctionDefinition;
 begin
   if D=nil then exit;
-  if not ConvertDef(D) then
+  if not SelectedDef(D) then
     exit;
-  // writeln('TBaseWebIDLToPas.ResolveTypeDef START ',D.Name,':',D.ClassName,' at ',GetDefPos(D),' D=',hexstr(ptruint(D),sizeof(ptruint)*2));
+  // writeln('TBaseWebIDLToPas.ResolveTypeDef START',D.Name,':',D.ClassName,' at ',GetDefPos(D),' D=',hexstr(ptruint(D),sizeof(ptruint)*2));
   if D Is TIDLInterfaceDefinition then
     ResolveTypeDefs(TIDLInterfaceDefinition(D).Members)
   else if D Is TIDLNamespaceDefinition then
@@ -2979,26 +3065,27 @@ begin
   end;
 end;
 
-function TBaseWebIDLToPas.ConvertDef(D: TIDLDefinition): Boolean;
+function TBaseWebIDLToPas.SelectedDef(D: TIDLDefinition): Boolean;
 
 
 var
-  AD : TIDLAttributeDefinition absolute D;
-  FD : TIDLFunctionDefinition;
-  A,RT : TIDLDefinition;
-  FAD : TIDLArgumentDefinition absolute A;
-  RN,N : String;
-  ANT : TPascalNativeType;
   isChrome : Boolean;
 
 begin
-  isChrome:=False;
-  Result:=(coChromeWindow in BaseOptions) or Not D.HasSimpleAttribute('ChromeOnly');
+  isChrome:=D.HasSimpleAttribute('ChromeOnly');
+  Result:=(coChromeWindow in BaseOptions) or Not IsChrome;
   if not Result then
     exit;
   if Result and (coOnlyUsed in BaseOptions) then
     if (D.Data is TPasData) and not TPasData(D.Data).Used then
       exit(False);
+end;
+
+
+function TBaseWebIDLToPas.ConvertDef(D: TIDLDefinition): Boolean;
+
+begin
+  Result:=SelectedDef(D) and not D.IsExternal;
 end;
 
 function TBaseWebIDLToPas.FindGlobalDef(const aName: UTF8String
@@ -3022,6 +3109,14 @@ begin
   if not WithoutFile then
     Result:=D.SrcFile+Result;
 end;
+
+procedure TBaseWebIDLToPas.SetReferenceFileNames(AValue: TStrings);
+
+begin
+  if FReferenceFileNames=AValue then Exit;
+  FReferenceFileNames.Assign(AValue);
+end;
+
 
 procedure TBaseWebIDLToPas.SetTypeAliases(AValue: TStrings);
 begin
@@ -3108,6 +3203,7 @@ begin
   if not (aDef.Member[Idx] is TIDLFunctionDefinition) then
     Raise EWebIDLParser.CreateFmt('Callback Interface %s member %s is not a function',[aDef.Name,aDef.Members[Idx].Name]);
   Result:=TIDLCallBackDefinition(FContext.Add(TIDLCallBackDefinition,aDef.Name,aDef.SrcFile,aDef.Line,aDef.Column));
+  Result.IsExternal:=aDef.IsExternal;
   Result.FunctionDef:=TIDLFunctionDefinition(aDef.Members.Extract(aDef.Member[Idx]));
   Result.FunctionDef.Name:=Result.Name;
   Result.FunctionDef.Parent:=Result;
@@ -3129,6 +3225,12 @@ begin
 
 end;
 
+procedure TBaseWebIDLToPas.SetBanned(AValue: TStrings);
+begin
+  if FBanned=AValue then Exit;
+  FBanned.Assign(AValue);
+end;
+
 function TBaseWebIDLToPas.GetUsed(D: TIDLDefinition) : Boolean;
 
 begin
@@ -3142,7 +3244,16 @@ begin
   Result:=FUsedDefs.Items[D.Name]<>Nil;
 end;
 
-function TBaseWebIDLToPas.MarkUsed(D: TIDLDefinition; ParentIsUsed : Boolean) : Boolean;
+function TBaseWebIDLToPas.MarkUsed(D: TIDLDefinition; ParentIsUsed : Boolean; aContext : string) : Boolean;
+
+  function AddToContext(const aTerm : String) : string;
+
+  begin
+    if aContext<>'' then
+      Result:=aContext+'->'+aTerm
+    else
+      Result:=aTerm;
+  end;
 
   // Return true if the definition 'used' status was change to true
   function DoMark : Boolean;
@@ -3159,6 +3270,11 @@ function TBaseWebIDLToPas.MarkUsed(D: TIDLDefinition; ParentIsUsed : Boolean) : 
       exit;
     if ParentIsUsed or InUsedList(D) then
       begin
+      if (FBanned.IndexOf(D.Name)<>-1) then
+        begin
+        DoLog('Banned definition %s found in context: %s',[D.Name,aContext]);
+        Raise Exception.CreateFmt('Banned definition %s found. Check log for more detail',[D.Name]);
+        end;
       // Writeln('Marking ',D.GetNamePath,' as used');
       TPasData(D.Data).Used:=True;
       Result:=True;
@@ -3172,7 +3288,7 @@ function TBaseWebIDLToPas.MarkUsed(D: TIDLDefinition; ParentIsUsed : Boolean) : 
 
   begin
     lDef:=FindGlobalDef(aTypeName);
-    Result:=(lDef<>nil) and MarkUsed(lDef,True);
+    Result:=(lDef<>nil) and MarkUsed(lDef,True,AddToContext(aTypeName));
   end;
 
 var
@@ -3192,25 +3308,25 @@ begin
   // Mark sub-classes as used
   if D Is TIDLInterfaceDefinition then
     begin
-    MarkUsedDefinitions(TIDLInterfaceDefinition(D).Members,True);
+    MarkUsedDefinitions(TIDLInterfaceDefinition(D).Members,True,AddToContext(D.Name+'Members'));
     P:=TIDLInterfaceDefinition(D).ParentInterface;
     While Assigned(P) do
       begin
-      MarkUsed(P,True);
+      MarkUsed(P,True,AddToContext(D.Name+'.Parent'));
       P:=P.ParentInterface;
       end;
     P:=TIDLInterfaceDefinition(D);
     For I:=0 to P.Partials.Count-1 do
-      MarkUsed(P.Partial[i],True);
+      MarkUsed(P.Partial[i],True,AddToContext(D.Name));
     end
   else if D Is TIDLNamespaceDefinition then
     begin
-    MarkUsedDefinitions(TIDLNamespaceDefinition(D).Members,True);
+    MarkUsedDefinitions(TIDLNamespaceDefinition(D).Members,True,AddToContext(D.Name+'.Members'));
     end
   else if D Is TIDLDictionaryDefinition then
     begin
-    MarkUsedDefinitions(TIDLDictionaryDefinition(D).Members,True);
-    MarkUsed(TIDLDictionaryDefinition(D).ParentDictionary,True);
+    MarkUsedDefinitions(TIDLDictionaryDefinition(D).Members,True,AddToContext(D.Name+'.Members'));
+    MarkUsed(TIDLDictionaryDefinition(D).ParentDictionary,True,AddToContext(D.Name+'.parent'));
     end
   else if D is TIDLIncludesDefinition then
     begin
@@ -3219,23 +3335,23 @@ begin
   else if D Is TIDLFunctionDefinition then
     begin
     FD:=TIDLFunctionDefinition(D);
-    MarkUsedDefinitions(FD.Arguments,True);
-    MarkUsed(FD.ReturnType,True);
+    MarkUsedDefinitions(FD.Arguments,True,AddToContext(D.Name+'.Arguments'));
+    MarkUsed(FD.ReturnType,True,AddToContext(D.Name+'.ReturnType'));
     end
   else if D Is TIDLUnionTypeDefDefinition then
-    MarkUsedDefinitions(TIDLUnionTypeDefDefinition(D).Union,True)
+    MarkUsedDefinitions(TIDLUnionTypeDefDefinition(D).Union,True,AddToContext(D.Name+'.Elements'))
   else if D is TIDLAttributeDefinition then
-    MarkUsed(TIDLAttributeDefinition(D).AttributeType,True)
+    MarkUsed(TIDLAttributeDefinition(D).AttributeType,True,AddToContext(D.Name+'.AttributeType'))
   else if D is TIDLArgumentDefinition then
-    MarkUsed(TIDLArgumentDefinition(D).ArgumentType,True)
+    MarkUsed(TIDLArgumentDefinition(D).ArgumentType,True,AddToContext(D.Name+'.ArgumentType'))
   else if D is TIDLSequenceTypeDefDefinition then
-    MarkUsed(TIDLSequenceTypeDefDefinition(D).ElementType,True)
+    MarkUsed(TIDLSequenceTypeDefDefinition(D).ElementType,True,AddToContext(D.Name+'.ElementType'))
   else if D is TIDLPromiseTypeDefDefinition then
-    MarkUsed(TIDLPromiseTypeDefDefinition(D).ReturnType,True)
+    MarkUsed(TIDLPromiseTypeDefDefinition(D).ReturnType,True,AddToContext(D.Name+'.ReturnType'))
   else if D is TIDLMapLikeDefinition then
     begin
-    MarkUsed(TIDLMapLikeDefinition(D).KeyType,True);
-    MarkUsed(TIDLMapLikeDefinition(D).ValueType,True);
+    MarkUsed(TIDLMapLikeDefinition(D).KeyType,True,AddToContext(D.Name+'.KeyType'));
+    MarkUsed(TIDLMapLikeDefinition(D).ValueType,True,AddToContext(D.Name+'.ValueType'));
     end
   else if D is TIDLTypeDefDefinition then
     begin
@@ -3249,34 +3365,43 @@ begin
   else if D is TIDLSerializerDefinition then
     begin
     SerializerD:=TIDLSerializerDefinition(D);
-    MarkUsed(SerializerD.SerializerFunction,True);
+    MarkUsed(SerializerD.SerializerFunction,True,AddToContext(D.Name+'.SerializerFunction'));
     end
   else if D is TIDLDictionaryMemberDefinition then
     begin
     DMD:=TIDLDictionaryMemberDefinition(D);
-    MarkUsed(DMD.MemberType,True);
+    MarkUsed(DMD.MemberType,True,AddToContext(D.Name+'.MemberType'));
     // MarkUsed(DMD.DefaultValue,True);
     end
   else if D is TIDLEnumDefinition then
     //
   else if D is TIDLCallBackDefinition then
-    MarkUsed(TIDLCallBackDefinition(D).FunctionDef,True)
+    MarkUsed(TIDLCallBackDefinition(D).FunctionDef,True,AddToContext(D.Name+'.FunctionDef'))
   else if D is TIDLSetlikeDefinition then
-    MarkUsed(TIDLSetlikeDefinition(D).ElementType,True)
+    MarkUsed(TIDLSetlikeDefinition(D).ElementType,True,AddToContext(D.Name+'.SetElement') )
   else if D is TIDLImplementsOrIncludesDefinition then
     //
   else if D is TIDLIterableDefinition then
     begin
     IT:=TIDLIterableDefinition(D);
-    MarkUsed(IT.ValueType,True);
-    MarkUsed(IT.KeyType,True);
+    MarkUsed(IT.ValueType,True,AddToContext(D.Name+'.ValueType'));
+    MarkUsed(IT.KeyType,True,AddToContext(D.Name+'.KeyType'));
     end
   else {if Verbose then}
     raise EConvertError.Create('[20220725172214] TBaseWebIDLToPas.ResolveTypeDef unknown '+D.Name+':'+D.ClassName+' at '+GetDefPos(D));
 
 end;
 
-procedure TBaseWebIDLToPas.MarkUsedDefinitions(aList : TIDLDefinitionList; ParentIsUsed : Boolean);
+procedure TBaseWebIDLToPas.MarkUsedDefinitions(aList : TIDLDefinitionList; ParentIsUsed : Boolean; const aContext : string);
+
+  function AddToContext(aAdd : string) : string;
+
+  begin
+    if aContext<>'' then
+      Result:=aContext+'['+aAdd+']'
+    else
+      Result:=aAdd
+  end;
 
 var
   D : TIDLDefinition;
@@ -3284,11 +3409,11 @@ var
 begin
   For D In aList do
     begin
-    MarkUsed(D,ParentIsUsed);
+    MarkUsed(D,ParentIsUsed,AddToContext(D.Name));
     end;
 end;
 
-Function TBaseWebIDLToPas.CheckChromeOnly(D : TIDLDefinition) : Boolean;
+function TBaseWebIDLToPas.CheckChromeOnly(D: TIDLDefinition): Boolean;
 
   Function IsChromeOnly(D : TIDLDefinition) : boolean; inline;
 
@@ -3508,7 +3633,7 @@ begin
   if (coOnlyUsed in BaseOptions) then
     begin
     DoLog('Marking used type definitions.');
-    MarkUsedDefinitions(FContext.Definitions,False);
+    MarkUsedDefinitions(FContext.Definitions,False,'');
     end;
   if Not (coChromeWindow in BaseOptions) then
     begin

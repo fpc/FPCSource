@@ -161,6 +161,22 @@ Uses
       end;
 
 
+    var
+      TLSInitialized : longint = 0;
+
+    { Set up the TLS key and the threadvar block, once. }
+    procedure BeInitTLS;
+      begin
+{$ifdef HASTHREADVAR}
+        if InterLockedExchange(TLSInitialized,1)=0 then
+          begin
+            pthread_key_create(@TLSKey,nil);
+            InitThreadVars(@CRelocateThreadvar);
+          end;
+{$endif HASTHREADVAR}
+      end;
+
+
     function BeBeginThread(sa : Pointer;stacksize : dword;
                          ThreadFunction : tthreadfunc;p : pointer;
                          creationFlags : dword; var ThreadId : THandle) : DWord;
@@ -171,18 +187,7 @@ Uses
 {$ifdef DEBUG_MT}
         writeln('Creating new thread');
 {$endif DEBUG_MT}
-        { Initialize multithreading if not done }
-        if not IsMultiThread then
-         begin
-{$ifdef HASTHREADVAR}
-          { We're still running in single thread mode, setup the TLS }
-           pthread_key_create(@TLSKey,nil);
-           InitThreadVars(@CRelocateThreadvar);
-{$endif HASTHREADVAR}
-          { lazy initialize thread support }
-           LazyInitThreading;
-           IsMultiThread:=true;
-         end;
+        InitMultiThreading;
         { the only way to pass data to the newly created thread
           in a MT safe way, is to use the heap }
         new(ti);
@@ -306,12 +311,12 @@ Uses
             { No recursive mutex support :/ }
             res := pthread_mutex_init(@CS,NIL);
         end
-      else 
+      else
         res:= pthread_mutex_init(@CS,NIL);
       pthread_mutexattr_destroy(@MAttr);
       if res <> 0 then
         runerror(6);
-    end;                           
+    end;
 
     procedure BeEnterCriticalSection(var CS);
       begin
@@ -377,7 +382,7 @@ Function BeInitThreads : Boolean;
 begin
 {$ifdef DEBUG_MT}
   Writeln('Entering InitThreads.');
-{$endif}  
+{$endif}
 {$ifndef dynpthreads}
   Result:=True;
 {$else}
@@ -406,10 +411,10 @@ type
          FManualReset: Boolean;
          FEventSection: TPthreadMutex;
 	end;
-     plocaleventstate = ^tbasiceventstate;  
+     plocaleventstate = ^tbasiceventstate;
 //     peventstate=pointer;
 
-Const 
+Const
 	wrSignaled = 0;
 	wrTimeout  = 1;
 	wrAbandoned= 2;
@@ -528,11 +533,12 @@ begin
     AllocateThreadVars     :=@BeAllocateThreadVars;
     ReleaseThreadVars      :=@BeReleaseThreadVars;
 {$endif}
-    BasicEventCreate       :=@intBasicEventCreate;       
+    BasicEventCreate       :=@intBasicEventCreate;
     BasicEventDestroy      :=@intBasicEventDestroy;
     BasicEventResetEvent   :=@intBasicEventResetEvent;
     BasicEventSetEvent     :=@intBasicEventSetEvent;
     BasiceventWaitFor      :=@intBasiceventWaitFor;
+    InitMultiThreading     :=@BeInitTLS;
     end;
   SetThreadManager(BeThreadManager);
   InitHeapMutexes;

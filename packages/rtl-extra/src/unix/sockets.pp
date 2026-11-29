@@ -29,15 +29,22 @@ Uses baseunix,UnixType;
 
 {$i osdefs.inc}       { Compile time defines }
 
-{$if 
-     defined(FreeBSD) or 
-     defined(Darwin) or 
-     defined(Haiku)
+{$if
+     defined(FreeBSD) or
+     defined(Darwin) or
+     defined(Haiku) or
+     defined(OpenBSD) or
+     defined(NetBSD) or
+     defined(DragonFly)
 }
 {$DEFINE SOCK_HAS_SINLEN}               // BSD definition of socketaddr
 {$endif}
 
-Type 
+{$if defined(linux) or defined(freebsd) or defined(dragonfly) or defined(openbsd) or defined(netbsd) or defined(solaris)}
+{$DEFINE SOCK_HAS_ACCEPT4}
+{$endif}
+
+Type
  TSockLen = {$IFDEF FPC_DOTTEDUNITS}UnixApi.Base{$ELSE}BaseUnix{$ENDIF}.TSocklen;
 
 {$i unxsockh.inc}
@@ -53,7 +60,7 @@ type
                   end;
 
 const
-  EsockEINTR            = EsysEINTR;   
+  EsockEINTR            = EsysEINTR;
   EsockEBADF            = EsysEBADF;
   EsockEFAULT           = EsysEFAULT;
   EsockEINVAL           = EsysEINVAL;
@@ -64,7 +71,7 @@ const
 {$endif beos}
   EsockENOBUFS          = ESysENoBufs;
   EsockENOTCONN         = ESysENotConn;
-{$ifndef beos}  
+{$ifndef beos}
   EsockENOTSOCK         = ESysENotSock;
 {$endif beos}
   EsockEPROTONOSUPPORT  = ESysEProtoNoSupport;
@@ -86,10 +93,10 @@ Function Accept(Sock:longint;var addr:ansistring;var SockIn,SockOut:File):Boolea
 Implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
-Uses 
+Uses
   {$ifndef FPC_USE_LIBC}UnixApi.SysCall{$else}System.InitC{$endif};
 {$ELSE}
-Uses 
+Uses
   {$ifndef FPC_USE_LIBC}SysCall{$else}initc{$endif};
 {$ENDIF}
 threadvar internal_socketerror : cint;

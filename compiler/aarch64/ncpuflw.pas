@@ -59,7 +59,8 @@ implementation
     cgbase,cgobj,cgutils,tgobj,
     cpubase,htypechk,
     pass_1,pass_2,
-    aasmbase,aasmtai,aasmdata,aasmcpu,procinfo,cpupi;
+    aasmbase,aasmtai,aasmdata,aasmcpu,
+    procinfo,cpupi,procdefutil;
 
   var
     endexceptlabel: tasmlabel;
@@ -186,7 +187,6 @@ constructor taarch64tryfinallynode.create_implicit(l, r: TNode);
         include(finalizepi.flags,pi_do_call);
         { the init/final code is messing with asm nodes, so inform the compiler about this }
         include(finalizepi.flags,pi_has_assembler_block);
-        finalizepi.allocate_push_parasize(32);
       end;
   end;
 
@@ -197,15 +197,20 @@ function taarch64tryfinallynode.simplify(forinline: boolean): tnode;
       exit;
     if (result=nil) then
       begin
-        { generate a copy of the code }
-        finalizepi.code:=right.getcopy;
-        foreachnodestatic(right,@copy_parasize,finalizepi);
-        { For implicit frames, no actual code is available at this time,
-          it is added later in assembler form. So store the nested procinfo
-          for later use. }
-        if implicitframe then
+        { actually, this is not really the right place to do a node transformation like this }
+        if not(assigned(finalizepi.code)) then
           begin
-            current_procinfo.finalize_procinfo:=finalizepi;
+            finalizepi.code:=right;
+            foreachnodestatic(right,@copy_parasize,finalizepi);
+            right:=ccallnode.create(nil,tprocsym(finalizepi.procdef.procsym),nil,nil,[],nil);
+            firstpass(right);
+            { For implicit frames, no actual code is available at this time,
+              it is added later in assembler form. So store the nested procinfo
+              for later use. }
+            if implicitframe then
+              begin
+                current_procinfo.finalize_procinfo:=finalizepi;
+              end;
           end;
       end;
   end;
@@ -321,12 +326,17 @@ procedure taarch64tryfinallynode.pass_generate_code;
         cg.a_label(current_asmdata.CurrAsmList,endtrylabel);
       end;
 
+    { i32913 - if the try..finally block is also inside a try..finally or
+      try..except block, make a note of any Exit calls so all necessary labels
+      are generated. [Kit] }
+    if ((flowcontrol*[fc_exit,fc_break,fc_continue])<>[]) and (fc_inflowcontrol in oldflowcontrol) then
+      oldflowcontrol:=oldflowcontrol+(flowcontrol*[fc_exit,fc_break,fc_continue]);
+
     flowcontrol:=[fc_inflowcontrol];
-    { store the tempflags so that we can generate a copy of the finally handler
-      later on }
+    { store the tempflags so that we can generate the finally handler later on }
     if not implicitframe then
       finalizepi.store_tempflags;
-    { generate the inline finalizer code }
+    { right is a call to finalizer procedure }
     secondpass(right);
 
     if codegenerror then
@@ -349,23 +359,30 @@ procedure taarch64tryfinallynode.pass_generate_code;
 
 function taarch64tryfinallynode.dogetcopy: tnode;
   var
-    p : taarch64tryfinallynode absolute result;
+    n : taarch64tryfinallynode;
   begin
-    result:=inherited dogetcopy;
+    n:=taarch64tryfinallynode(inherited dogetcopy);
     if (target_info.system=system_aarch64_win64) then
       begin
-        if df_generic in current_procinfo.procdef.defoptions then
-          InternalError(2020033104);
-
-        p.finalizepi:=tcgprocinfo(current_procinfo.create_for_outlining('$fin$',current_procinfo.procdef.struct,potype_exceptfilter,voidtype,p.right));
-        if pi_do_call in finalizepi.flags then
-          include(p.finalizepi.flags,pi_do_call);
-        { the init/final code is messing with asm nodes, so inform the compiler about this }
-        include(p.finalizepi.flags,pi_has_assembler_block);
-        if implicitframe then
-          p.finalizepi.allocate_push_parasize(32);
+        n.finalizepi:=tcgprocinfo(cprocinfo.create(finalizepi.parent));
+        n.finalizepi.force_nested;
+        n.finalizepi.procdef:=create_outline_procdef('$fin$',current_procinfo.procdef.struct,potype_exceptfilter,voidtype);
+        n.finalizepi.entrypos:=finalizepi.entrypos;
+        n.finalizepi.entryswitches:=finalizepi.entryswitches;
+        n.finalizepi.exitpos:=finalizepi.exitpos;
+        n.finalizepi.exitswitches:=finalizepi.exitswitches;
+        n.finalizepi.flags:=finalizepi.flags;
+        { node already transformed? }
+        if assigned(finalizepi.code) then
+          begin
+            n.finalizepi.code:=finalizepi.code.getcopy;
+            n.right:=ccallnode.create(nil,tprocsym(n.finalizepi.procdef.procsym),nil,nil,[],nil);
+            firstpass(n.right);
+          end;
       end;
+    result:=n;
   end;
+
 
 { taarch64tryexceptnode }
 
@@ -404,7 +421,7 @@ procedure taarch64tryexceptnode.pass_generate_code;
     breakexceptlabel:=nil;
 
     include(flowcontrol,fc_inflowcontrol);
-    { this can be called recursivly }
+    { this can be called recursively }
     oldBreakLabel:=nil;
     oldContinueLabel:=nil;
     oldendexceptlabel:=endexceptlabel;

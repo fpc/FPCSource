@@ -162,6 +162,9 @@ end;
 
 Function FileCreate (Const FileName : RawByteString; ShareMode:longint; Rights : longint) : Longint;
 begin
+  // No exclusive create in the OS calls: refuse an existing file, not atomic
+  if ((ShareMode and fmExclusive)<>0) and FileExists(FileName) then
+    Exit(-1);
   FileCreate:=FileCreate(FileName);
 end;
 
@@ -393,7 +396,7 @@ begin
   if result = 0 then
    begin
      Rslt.Time := Sr^.Time;
-     Rslt.Size := Sr^.Size;
+     Rslt.Size := Cardinal(Sr^.Size);
      Rslt.Attr := Sr^.Attr;
      Rslt.ExcludeAttr := 0;
      Name := Sr^.Name;
@@ -414,7 +417,7 @@ begin
      if result = 0 then
       begin
         Rslt.Time := Sr^.Time;
-        Rslt.Size := Sr^.Size;
+        Rslt.Size := Cardinal(Sr^.Size);
         Rslt.Attr := Sr^.Attr;
         Rslt.ExcludeAttr := 0;
         Name := Sr^.Name;
@@ -922,14 +925,14 @@ begin
    though - the smallest step is 10 ms even in the best case. *)
   R.AH := $2C;
   RealIntr($21, R);
-  T0 := R.CH * 3600000 + R.CL * 60000 + R.DH * 1000 + R.DL * 10;
+  T0 := LongInt(R.CH) * 3600000 + LongInt(R.CL) * 60000 + LongInt(R.DH) * 1000 + LongInt(R.DL) * 10;
   T2 := T0 + MilliSeconds;
   DayOver := T2 > (24 * 3600000);
   repeat
     Intr ($28, R);
 (*    R.AH := $2C; - should be preserved. *)
     RealIntr($21, R);
-    T1 := R.CH * 3600000 + R.CL * 60000 + R.DH * 1000 + R.DL * 10;
+    T1 := LongInt(R.CH) * 3600000 + LongInt(R.CL) * 60000 + LongInt(R.DH) * 1000 + LongInt(R.DL) * 10;
     if DayOver and (T1 < T0) then
      Inc (T1, 24 * 3600000);
   until T1 >= T2;

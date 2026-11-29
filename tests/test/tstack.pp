@@ -1,3 +1,8 @@
+{$ifdef linux}
+uses
+  baseunix;
+{$endif linux}
+
 {$ifdef CPUAVR}
 { avr does not support an exitproc }
 begin
@@ -16,10 +21,10 @@ const
   level : longint = 0;
 
 function inf_rec(x : longint) : longint;
-
 begin
   inc(level);
   inf_rec:=x+inf_rec(x-1);
+  inf_rec:=inf_rec+ptrint(sptr);
 end;
 
 
@@ -60,7 +65,18 @@ begin
   exitproc:=saveexit;
 end;
 
+{$ifdef linux}
+var
+  limits : TRLimit;
+{$endif linux}
+
 begin
+{$ifdef linux}
+  FpGetRLimit(RLIMIT_STACK, @limits);
+  writeln('Cur: ',limits.rlim_cur);
+  writeln('Max: ',limits.rlim_max);
+  writeln('StackLength: ',StackLength);
+{$endif linux}
   saveexit:=exitproc;
   exitproc:=@stack_check_exit;
   x:=inf_rec(5000);

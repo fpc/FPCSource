@@ -73,7 +73,7 @@ type
     nextThread: PThreadInfo; { threadinfos are a linked list, using this field }
     threadPtr: PProcess;     { our thread pointer, as returned by CreateNewProc(). invalid after exited field is true! }
     threadID: TThreadID;     { thread Unique ID }
-    stackLen: PtrUInt;       { stack size the thread was construced with }
+    stackLen: PtrUInt;       { stack size the thread was constructed with}
     exitCode: Pointer;       { exitcode after the process has exited     }
     f: TThreadFunc;          { ThreadFunc function pointer }
     p: Pointer;              { ThreadFunc argument }
@@ -222,7 +222,25 @@ begin
   ReleaseSemaphore(@AThreadListSemaphore);
 end;
 
-{ Get current thread's ThreadInfo structure }
+{ Function to check if a threadInfo is a threadInfo from our list }
+function IsValidThreadInfo(var l: PThreadInfo; threadInfo: PThreadInfo): Boolean;
+var
+  p: PThreadInfo;
+begin
+  IsValidThreadInfo:=false;
+  if (l = nil) or (threadInfo = nil) then
+    exit;
+
+  ObtainSemaphoreShared(@AThreadListSemaphore);
+  p:=l;
+  while (p <> nil) and (p <> threadinfo) do
+    p:=p^.nextThread;
+  IsValidThreadInfo:=p<>nil;
+  ReleaseSemaphore(@AThreadListSemaphore);
+end;
+
+
+{ Get current thread ThreadInfo structure }
 function GetCurrentThreadInfo: PThreadInfo;
 begin
   result:=PThreadInfo(PProcess(FindTask(nil))^.pr_Task.tc_UserData);
@@ -395,12 +413,16 @@ begin
 end;
 
 
+var
+  AThreadingInitialized: longint = 0;
+
+{ Set up the main thread info and the threadvar block, once. }
 procedure InitAThreading;
 var
   threadInfo: PThreadInfo;
   p: PProcess;
 begin
-  if (InterLockedExchange(longint(IsMultiThread),ord(true)) = 0) then
+  if (InterLockedExchange(AThreadingInitialized,1) = 0) then
     begin
       { We're still running in single thread mode, setup the TLS }
 {$ifdef DEBUG_MT}
@@ -527,9 +549,7 @@ begin
 {$ifdef DEBUG_MT}
   SysDebugLn('FPC AThreads: Creating new thread...');
 {$endif DEBUG_MT}
-  { Initialize multithreading if not done }
-  if not IsMultiThread then
-    InitAThreading;
+  InitMultiThreading;
   { the only way to pass data to the newly created thread
     in a MT safe way, is to use the heap }
   new(threadInfo);
@@ -755,8 +775,33 @@ end;
 
 
 procedure ASetThreadDebugNameA(threadHandle: TThreadID; const ThreadName: AnsiString);
+var
+  p: PThreadInfo;
+  MyProcess: PProcess;
 begin
-  {$Warning SetThreadDebugName needs to be implemented}
+{$ifdef DEBUG_MT}
+  SysDebugLn('FPC AThreads: Set threadname to ' + ThreadName + ' for Thread ' + IToStr(threadHandle));
+{$endif}
+  Forbid();
+  if threadHandle = -1 then
+  begin
+    MyProcess := PProcess(FindTask(nil));
+    P := PThreadInfo(MyProcess^.pr_Task.tc_userData);
+    if not IsValidThreadInfo(AThreadList,p) then
+      P := nil;
+  end
+  else
+  begin
+    p:=GetThreadInfo(AThreadList, threadHandle);
+    if p <> nil then
+      MyProcess := p^.threadPtr;
+  end;
+  if (p <> nil) and (MyProcess <> nil) and (ThreadName <> '') then
+  begin
+    p^.name := ThreadName;
+    MyProcess^.pr_Task.tc_Node.ln_Name := PAnsiChar(@p^.name[1]);
+  end;
+  Permit();
 end;
 
 
@@ -830,7 +875,7 @@ begin
   ReleaseSemaphore(@p^.Sem);
 end;
 
-procedure intRTLEventWaitForTimeout(AEvent: PRTLEvent;timeout : longint);
+function intRTLEventWaitForTimeout(AEvent: PRTLEvent;timeout : longint) : Boolean;
 var
   p : pintrtlevent;
 begin
@@ -844,6 +889,7 @@ begin
       dec(timeout);
       ObtainSemaphore(@p^.Sem);
     end;
+  Result:=p^.isset;
   p^.isset:=false;
   ReleaseSemaphore(@p^.Sem);
 end;
@@ -1193,7 +1239,7 @@ begin
           {$ENDIF}
           Break;
         end;
-        // if we reach here, nothing happend...
+        // if we reach here, nothing happened...
         // we release the semaphore and wait for other threads to do something
         ReleaseSemaphore(@AmiEvent^.Sem);
         DosDelay(1);
@@ -1223,7 +1269,7 @@ begin
   result:=true;
 
   // We assume that if you set the thread manager, the application is multithreading.
-  InitAThreading;
+  InitMultiThreading;
 
   ThreadID := TThreadID(GetCurrentThreadInfo);
 end;
@@ -1272,6 +1318,7 @@ begin
     rtlEventResetEvent     :=@intrtlEventResetEvent;
     rtleventWaitForTimeout :=@intrtleventWaitForTimeout;
     rtleventWaitFor        :=@intrtleventWaitFor;
+    InitMultiThreading     :=@InitAThreading;
   end;
   SetThreadManager(AThreadManager);
 end;

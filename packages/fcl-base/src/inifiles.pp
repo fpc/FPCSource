@@ -94,7 +94,8 @@ type
     procedure Changed; override;
   public
     destructor Destroy; override;
-    function IndexOf(const S: String): Integer; override;
+    function IndexOf(const S: String): Integer; overload; override;
+    function IndexOf(const S: String; aStart: Integer): Integer; overload; override;
     function IndexOfName(const Name: String): Integer; override;
   end;
 
@@ -190,11 +191,19 @@ type
     function ReadDate(const Section, Ident: string; Default: TDateTime): TDateTime; virtual;
     function ReadDateTime(const Section, Ident: string; Default: TDateTime): TDateTime; virtual;
     function ReadFloat(const Section, Ident: string; Default: Double): Double; virtual;
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+    // Reads an Extended value, returns Default when the value is missing or not a valid Extended
+    function ReadExFloat(const Section, Ident: string; Default: Extended): Extended; virtual;
+{$endif FPC_HAS_TYPE_EXTENDED}
     function ReadTime(const Section, Ident: string; Default: TDateTime): TDateTime; virtual;
     function ReadBinaryStream(const Section, Name: string; Value: TStream): Integer; virtual;
     procedure WriteDate(const Section, Ident: string; Value: TDateTime); virtual;
     procedure WriteDateTime(const Section, Ident: string; Value: TDateTime); virtual;
     procedure WriteFloat(const Section, Ident: string; Value: Double); virtual;
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+    // Writes an Extended value with the digits needed to read it back unchanged
+    procedure WriteExFloat(const Section, Ident: string; Value: Extended); virtual;
+{$endif FPC_HAS_TYPE_EXTENDED}
     procedure WriteTime(const Section, Ident: string; Value: TDateTime); virtual;
     procedure WriteBinaryStream(const Section, Name: string; Value: TStream); virtual;
     procedure ReadSection(const Section: string; Strings: TStrings); virtual; abstract;
@@ -300,6 +309,48 @@ begin
   Result:=(Length(aString)>0) and (Copy(AString, 1, 1) = Comment);
 end;
 
+// Returns aValue with the fewest digits that read back as the same Double
+function FloatToIniStr(aValue: Double; const aFormatSettings: TFormatSettings): string;
+
+var
+  lDigits: Integer;
+  lBack: Double;
+
+begin
+  for lDigits:=15 to 17 do
+    begin
+    Result:=FloatToStrF(aValue,ffGeneral,lDigits,0,aFormatSettings);
+    if TryStrToFloat(Result,lBack,aFormatSettings) and (lBack=aValue) then
+      Exit;
+    end;
+  // Str writes all significant digits
+  Str(aValue,Result);
+  Result:=StringReplace(Trim(Result),'.',aFormatSettings.DecimalSeparator,[]);
+end;
+
+
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+// Returns aValue with the fewest digits that read back as the same Extended
+function FloatToIniStr(aValue: Extended; const aFormatSettings: TFormatSettings): string;
+
+var
+  lDigits: Integer;
+  lBack: Extended;
+
+begin
+  for lDigits:=15 to 17 do
+    begin
+    Result:=FloatToStrF(aValue,ffGeneral,lDigits,0,aFormatSettings);
+    if TryStrToFloat(Result,lBack,aFormatSettings) and (lBack=aValue) then
+      Exit;
+    end;
+  // Str writes all significant digits
+  Str(aValue,Result);
+  Result:=StringReplace(Trim(Result),'.',aFormatSettings.DecimalSeparator,[]);
+end;
+{$endif FPC_HAS_TYPE_EXTENDED}
+
+
 { TStringHash }
 
 constructor TStringHash.Create(ACapacity : Cardinal = 256);
@@ -377,6 +428,27 @@ begin
     Result := Integer(FValueHash[I])-1
   else
     Result := -1;
+end;
+
+function THashedStringList.IndexOf(const S: String; aStart: Integer): Integer;
+var
+  I: Integer;
+begin
+  if aStart < 0 then
+  begin
+    aStart := Count + aStart;
+    if aStart < 0 then
+      aStart := 0;
+  end;
+  I := IndexOf(S);
+  if I < 0 then
+    Exit(-1);
+  if I < aStart then
+    Exit(inherited IndexOf(S, aStart));
+  // The hash returns one of the matches; look for an earlier one from aStart
+  Result := aStart;
+  while (Result < I) and (DoCompareText(Strings[Result], S) <> 0) do
+    Inc(Result);
 end;
 
 function THashedStringList.IndexOfName(const Name: String): Integer;
@@ -793,12 +865,39 @@ end;
 
 function TCustomIniFile.ReadFloat(const Section, Ident: string; Default: Double): Double;
 
+var
+  lValue: Double;
+  lOK: Boolean;
+
 begin
   if FormatSettingsActive then
-    Result:=StrToFloatDef(ReadString(Section, Ident, ''),Default, FormatSettings)
+    lOK:=TryStrToFloat(ReadString(Section, Ident, ''),lValue, FormatSettings)
   else
-    Result:=StrToFloatDef(ReadString(Section, Ident, ''),Default);
+    lOK:=TryStrToFloat(ReadString(Section, Ident, ''),lValue);
+  if lOK then
+    Result:=lValue
+  else
+    Result:=Default;
 end;
+
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+function TCustomIniFile.ReadExFloat(const Section, Ident: string; Default: Extended): Extended;
+
+var
+  lValue: Extended;
+  lOK: Boolean;
+
+begin
+  if FormatSettingsActive then
+    lOK:=TryStrToFloat(ReadString(Section, Ident, ''),lValue, FormatSettings)
+  else
+    lOK:=TryStrToFloat(ReadString(Section, Ident, ''),lValue);
+  if lOK then
+    Result:=lValue
+  else
+    Result:=Default;
+end;
+{$endif FPC_HAS_TYPE_EXTENDED}
 
 function TCustomIniFile.ReadTime(const Section, Ident: string; Default: TDateTime): TDateTime;
 
@@ -828,10 +927,20 @@ end;
 procedure TCustomIniFile.WriteFloat(const Section, Ident: string; Value: Double);
 begin
   if FormatSettingsActive then
-    WriteString(Section, Ident, FloatToStr(Value, FormatSettings))
+    WriteString(Section, Ident, FloatToIniStr(Value, FormatSettings))
   else
-    WriteString(Section, Ident, FloatToStr(Value));
+    WriteString(Section, Ident, FloatToIniStr(Value, DefaultFormatSettings));
 end;
+
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+procedure TCustomIniFile.WriteExFloat(const Section, Ident: string; Value: Extended);
+begin
+  if FormatSettingsActive then
+    WriteString(Section, Ident, FloatToIniStr(Value, FormatSettings))
+  else
+    WriteString(Section, Ident, FloatToIniStr(Value, DefaultFormatSettings));
+end;
+{$endif FPC_HAS_TYPE_EXTENDED}
 
 procedure TCustomIniFile.WriteTime(const Section, Ident: string; Value: TDateTime);
 begin
@@ -1026,7 +1135,7 @@ begin
       UpdateFile;
     except
       // Eat exception. Compatible to D7 behaviour, see comments to bug 19046
-    end;  
+    end;
   inherited destroy;
 end;
 
@@ -1176,16 +1285,16 @@ var
   oSection: TIniFileSection;
   oKey: TIniFileKey;
 begin
-  if (Section > '') and (Ident > '') then 
+  if (Section > '') and (Ident > '') then
     begin
     // update or add key
     oSection := FSectionList.SectionByName(Section,CaseSensitive);
-    if (oSection = nil) then 
+    if (oSection = nil) then
       begin
       oSection := TIniFileSection.Create(Section);
       FSectionList.Add(oSection);
       end;
-    with oSection.KeyList do 
+    with oSection.KeyList do
       begin
       oKey := KeyByName(Ident,CaseSensitive);
       if oKey <> nil then
@@ -1351,7 +1460,7 @@ var
   slLines: TStringList;
   i, j: integer;
   D : String;
-  
+
 begin
   slLines := TStringList.Create;
   try

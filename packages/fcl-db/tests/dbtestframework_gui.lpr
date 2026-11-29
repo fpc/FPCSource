@@ -12,6 +12,7 @@ program dbtestframework_gui;
 // options.
 
 uses
+  {$ifdef unix}clocale,{$endif}
   Interfaces, Forms,
   // GUI:
   StdCtrls {to extend GuiTestRunner},
@@ -35,12 +36,30 @@ uses
   TestDatasources,
   TestBufDatasetStreams,
   TestSQLDB,
+  TestSpecificTSQLite3Connection,
   TestSpecificTBufDataset,
+  TestNestedDataSet,
   TestSpecificTDBF,
   TestSpecificTMemDataset,
   tcsdfdata,
   tccsvdataset,
-  TestDBExport;
+  TestDBExport,
+  testdddiff,
+  testddutils,
+  testddmodel,
+  testddsqlgen,
+  testddscript,
+  testddjson,
+  jsonparser,
+  testddsqlite,
+  testddmigrate,
+  testddfb,
+  testddpq,
+  testddmssql,
+  testddoracle,
+  testddmysql,
+  testddtranslate,
+  testddcrossengine;
 
 {$R *.res}
 

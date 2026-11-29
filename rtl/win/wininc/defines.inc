@@ -186,6 +186,7 @@
      NMPWAIT_WAIT_FOREVER = -(1);
      NMPWAIT_USE_DEFAULT_WAIT = 0;
   { CascadeWindows, TileWindows  }
+     MDITILE_ZORDER = 4;
      MDITILE_SKIPDISABLED = 2;
      MDITILE_HORIZONTAL = 1;
      MDITILE_VERTICAL = 0;
@@ -225,7 +226,7 @@
      DISP_CHANGE_NOTUPDATED = -(3);
      DISP_CHANGE_BADPARAM = -5;
      DISP_CHANGE_BADDUALVIEW = -6;
- 
+
   { ChangeServiceConfig  }
      SERVICE_NO_CHANGE = -(1);
      SERVICE_WIN32_OWN_PROCESS = 16;
@@ -503,18 +504,24 @@
      FILE_ATTRIBUTE_RECALL_ON_OPEN       = $0040000;   // same as EA ?
      FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS = $0400000;
 
-     FILE_FLAG_WRITE_THROUGH = $80000000;
-     FILE_FLAG_OVERLAPPED = 1073741824;
-     FILE_FLAG_NO_BUFFERING = 536870912;
-     FILE_FLAG_RANDOM_ACCESS = 268435456;
-     FILE_FLAG_SEQUENTIAL_SCAN = 134217728;
-     FILE_FLAG_DELETE_ON_CLOSE = 67108864;
-     FILE_FLAG_BACKUP_SEMANTICS = 33554432;
-     FILE_FLAG_POSIX_SEMANTICS = 16777216;
+     FILE_FLAG_WRITE_THROUGH         = $80000000;
+     FILE_FLAG_OVERLAPPED            = $40000000;
+     FILE_FLAG_NO_BUFFERING          = $20000000;
+     FILE_FLAG_RANDOM_ACCESS         = $10000000;
+     FILE_FLAG_SEQUENTIAL_SCAN       = $08000000;
+     FILE_FLAG_DELETE_ON_CLOSE       = $04000000;
+     FILE_FLAG_BACKUP_SEMANTICS      = $02000000;
+     FILE_FLAG_POSIX_SEMANTICS       = $01000000;
+     FILE_FLAG_SESSION_AWARE         = $00800000;
+     FILE_FLAG_OPEN_REPARSE_POINT    = $00200000;
+     FILE_FLAG_OPEN_NO_RECALL        = $00100000;
+     FILE_FLAG_FIRST_PIPE_INSTANCE   = $00080000;
+     FILE_FLAG_OPEN_REQUIRING_OPLOCK = $00040000;    // createfile2 only
+     FILE_FLAG_IGNORE_IMPERSONATED_DEVICEMAP = $00020000; // createfile2 only
 
-     IO_REPARSE_TAG_RESERVED_ZERO  = 0;
-     IO_REPARSE_TAG_RESERVED_ONE   = 1;
-     IO_REPARSE_TAG_RESERVED_RANGE = IO_REPARSE_TAG_RESERVED_ONE;
+     IO_REPARSE_TAG_RESERVED_ZERO  =  0;
+     IO_REPARSE_TAG_RESERVED_ONE   =  1;
+     IO_REPARSE_TAG_RESERVED_RANGE =  IO_REPARSE_TAG_RESERVED_ONE;
 
      IO_REPARSE_TAG_MOUNT_POINT = $A0000003;
      IO_REPARSE_TAG_HSM         = $C0000004;
@@ -719,7 +726,7 @@
      PROFILE_USER                      = $10000000;
      PROFILE_KERNEL                    = $20000000;
      PROFILE_SERVER                    = $40000000;
-     CREATE_IGNORE_SYSTEM_DEFAULT      = $80000000;  
+     CREATE_IGNORE_SYSTEM_DEFAULT      = $80000000;
   { CreateService  }
      SERVICE_ALL_ACCESS = $f01ff;
      SERVICE_CHANGE_CONFIG = 2;
@@ -964,7 +971,7 @@
      DDD_RAW_TARGET_PATH = 1;
      DDD_REMOVE_DEFINITION = 2;
      DDD_EXACT_MATCH_ON_REMOVE = 4;
-  { DeviceCapbilities  }
+  { DeviceCapabilities  }
      DC_BINNAMES = 12;
      DC_BINS = 6;
      DC_COPIES = 18;
@@ -1184,7 +1191,7 @@
      PROCESS_SUSPEND_RESUME            = $0800;
      PROCESS_QUERY_LIMITED_INFORMATION = $1000;
      PROCESS_SET_LIMITED_INFORMATION   = $2000;
-    
+
      THREAD_ALL_ACCESS = $1FFFFF; // vista+, for old systems 0x3FF
      THREAD_DIRECT_IMPERSONATION = 512;
      THREAD_GET_CONTEXT = 8;
@@ -1271,7 +1278,7 @@
    LAYOUT_ORIENTATIONMASK             = (LAYOUT_RTL or LAYOUT_BTT or LAYOUT_VBH);
    LAYOUT_BITMAPORIENTATIONPRESERVED  = 8;
 
-  // DEVMODE dmDisplayFixedOutput 
+  // DEVMODE dmDisplayFixedOutput
      DMDFO_DEFAULT = 0;
      DMDFO_STRETCH = 1;
      DMDFO_CENTER  = 2;
@@ -1286,30 +1293,30 @@
   // Predefined Resource Types
   //
   const
-    RT_CURSOR       = MAKEINTRESOURCE(1);
-    RT_BITMAP       = MAKEINTRESOURCE(2);
-    RT_ICON         = MAKEINTRESOURCE(3);
-    RT_MENU         = MAKEINTRESOURCE(4);
-    RT_DIALOG       = MAKEINTRESOURCE(5);
-    RT_STRING       = MAKEINTRESOURCE(6);
-    RT_FONTDIR      = MAKEINTRESOURCE(7);
-    RT_FONT         = MAKEINTRESOURCE(8);
-    RT_ACCELERATOR  = MAKEINTRESOURCE(9);
-    RT_RCDATA       = MAKEINTRESOURCE(10);
-    RT_MESSAGETABLE = MAKEINTRESOURCE(11);
+    RT_CURSOR       = System.RT_CURSOR;
+    RT_BITMAP       = System.RT_BITMAP;
+    RT_ICON         = System.RT_ICON;
+    RT_MENU         = System.RT_MENU;
+    RT_DIALOG       = System.RT_DIALOG;
+    RT_STRING       = System.RT_STRING;
+    RT_FONTDIR      = System.RT_FONTDIR;
+    RT_FONT         = System.RT_FONT;
+    RT_ACCELERATOR  = System.RT_ACCELERATOR;
+    RT_RCDATA       = System.RT_RCDATA;
+    RT_MESSAGETABLE = System.RT_MESSAGETABLE;
 
     DIFFERENCE = 11;
 
-    RT_GROUP_CURSOR = MAKEINTRESOURCE(ULONG_PTR(RT_CURSOR) + DIFFERENCE);
-    RT_GROUP_ICON = MAKEINTRESOURCE(ULONG_PTR(RT_ICON) + DIFFERENCE);
-    RT_VERSION    = MAKEINTRESOURCE(16);
+    RT_GROUP_CURSOR = System.RT_GROUP_CURSOR;
+    RT_GROUP_ICON = System.RT_GROUP_ICON;
+    RT_VERSION    = System.RT_VERSION;
     RT_DLGINCLUDE = MAKEINTRESOURCE(17);
     RT_PLUGPLAY   = MAKEINTRESOURCE(19);
     RT_VXD        = MAKEINTRESOURCE(20);
-    RT_ANICURSOR  = MAKEINTRESOURCE(21);
-    RT_ANIICON    = MAKEINTRESOURCE(22);
-    RT_HTML       = MAKEINTRESOURCE(23);
-    RT_MANIFEST   = MAKEINTRESOURCE(24);
+    RT_ANICURSOR  = System.RT_ANICURSOR;
+    RT_ANIICON    = System.RT_ANIICON;
+    RT_HTML       = System.RT_HTML;
+    RT_MANIFEST   = System.RT_MANIFEST;
     DEVICE_NOTIFY_WINDOW_HANDLE          = $00000000;
     DEVICE_NOTIFY_SERVICE_HANDLE         = $00000001;
     DEVICE_NOTIFY_ALL_INTERFACE_CLASSES  = $00000004;
@@ -1948,9 +1955,9 @@
      SM_ARRANGE = 56;
      SM_CLEANBOOT = 67;
   { The right value for SM_CEMETRICS for NT 3.5 is 75.  For Windows 95
-     and NT 4.0, it is 76.  The meaning is undocumented, anyhow.  
+     and NT 4.0, it is 76.  The meaning is undocumented, anyhow.
     win2000=83,XP=90, vista/w7=93, but I suspect that is not properly
-    updated for win7 (which should be 96) in platform SDK 7. 
+    updated for win7 (which should be 96) in platform SDK 7.
     It seems to be the highest SM_ constant occupied.
  }
      SM_CMETRICS = 76;
@@ -2041,8 +2048,8 @@
      SM_MOUSEHORIZONTALWHEELPRESENT = 91; // Vista+
      SM_CXPADDEDBORDER       = 92; // Vista+
 
-     SM_DIGITIZER            = 94; // win7+ 
-     SM_MAXIMUMTOUCHES       = 95; // win7+   
+     SM_DIGITIZER            = 94; // win7+
+     SM_MAXIMUMTOUCHES       = 95; // win7+
 
 
      SM_REMOTESESSION        = $1000; // WinXP+
@@ -2328,6 +2335,13 @@
      LOAD_LIBRARY_SEARCH_SYSTEM32        = $0800;
      LOAD_LIBRARY_SEARCH_DEFAULT_DIRS    = $1000;
 
+  { EnumResourceTypesEx  }
+     RESOURCE_ENUM_LN           = $0001;
+     RESOURCE_ENUM_MUI          = $0002;
+     RESOURCE_ENUM_MUI_SYSTEM   = $0004;
+     RESOURCE_ENUM_VALIDATE     = $0008;
+     RESOURCE_ENUM_MODULE_EXACT = $0010;
+
   { LocalAlloc, LocalFlags  }
      LPTR = 64;
      LHND = 66;
@@ -2537,9 +2551,9 @@
      HKEY_DYN_DATA = HKEY(longint($80000006));
 
 Type
-    SE_OBJECT_TYPE = (   // enum in Delphi apparantly.
+    SE_OBJECT_TYPE = (   // enum in Delphi apparently.
         SE_UNKNOWN_OBJECT_TYPE	= 0,
-	SE_FILE_OBJECT,	
+	SE_FILE_OBJECT,
 	SE_SERVICE,
 	SE_PRINTER,
 	SE_REGISTRY_KEY,
@@ -2551,6 +2565,14 @@ Type
 	SE_PROVIDER_DEFINED_OBJECT,
 	SE_WMIGUID_OBJECT,
 	SE_REGISTRY_WOW64_32KEY);
+    FILE_FLUSH_MODE = (
+        FILE_FLUSH_DEFAULT = 0, // same as WIN32 FlushFileBuffers(); Flushes data, metadata, AND sends a SYNC command to the hardware
+        FILE_FLUSH_DATA,        // Flush data only
+        FILE_FLUSH_MIN_METADATA,// Flush data + SYNC (minimal metadata)
+        FILE_FLUSH_NO_SYNC      // Flush data + metadata
+       );
+
+
   { RegCreateKeyEx  }
 
   const
@@ -3024,6 +3046,7 @@ Type
      SW_SHOWNA = 8;
      SW_SHOWNOACTIVATE = 4;
      SW_SHOWNORMAL = 1;
+     WPF_ASYNCWINDOWPLACEMENT = 4;
      WPF_RESTORETOMAXIMIZED = 2;
      WPF_SETMINPOSITION = 1;
   { Sleep  }
@@ -4287,7 +4310,7 @@ Type
      LVIS_OVERLAYMASK = 3840;
      LVIS_STATEIMAGEMASK = 61440;
 
-     LPSTR_TEXTCALLBACKW = LPWSTR(-1);	
+     LPSTR_TEXTCALLBACKW = LPWSTR(-1);
      LPSTR_TEXTCALLBACKA = LPSTR(-1);
 
 {$ifdef UNICODE}
@@ -4853,7 +4876,7 @@ Type
 
      OFN_READONLY                  = $1;
      OFN_OVERWRITEPROMPT           = $2;
-     OFN_HIDEREADONLY              = $4;	
+     OFN_HIDEREADONLY              = $4;
      OFN_NOCHANGEDIR               = $8;
      OFN_SHOWHELP                  = $10;
      OFN_ENABLEHOOK               = $20;
@@ -4882,7 +4905,7 @@ Type
      OFN_SHAREFALLTHROUGH  = $2;
      OFN_SHARENOWARN  = $1;
      OFN_SHAREWARN = 0;
-	
+
      OFN_EX_NOPLACESBAR          = $00000001;
   { Open/Save notifications  }
      CDN_INITDONE  = $fffffda7;
@@ -4909,6 +4932,7 @@ Type
      CC_RGBINIT  = $1;
      CC_SHOWHELP  = $8;
      CC_SOLIDCOLOR  = $80;
+     CC_ANYCOLOR  = $100;
   { FINDREPLACE structure  }
      FR_DIALOGTERM  = $40;
      FR_DOWN  = $1;
@@ -5993,7 +6017,7 @@ Type
 
 {$ifdef cpui386}
   { x86  }
-  { The doc refered me to winnt.h, so I had to look...  }
+  { The doc referred me to winnt.h, so I had to look...  }
 
   const
      SIZE_OF_80387_REGISTERS = 80;
@@ -6345,13 +6369,13 @@ const
      IMAGE_SCN_SCALE_INDEX                 = $00000001;  // Tls index is scaled
 
 
-    GWLP_WNDPROC        		 = -4; 
-    GWLP_HINSTANCE      		 = -6; 
-    GWLP_HWNDPARENT     		 = -8; 
+    GWLP_WNDPROC        		 = -4;
+    GWLP_HINSTANCE      		 = -6;
+    GWLP_HWNDPARENT     		 = -8;
     GWLP_USERDATA       		 = -21;
     GWLP_ID             		 = -12;
 
-    GCLP_MENUNAME                        = -8;    
+    GCLP_MENUNAME                        = -8;
     GCLP_HBRBACKGROUND                   = -10;
     GCLP_HCURSOR                         = -12;
     GCLP_HICON                           = -14;
@@ -6378,7 +6402,7 @@ const
     IMAGE_ORDINAL_FLAG = IMAGE_ORDINAL_FLAG64;
 {$else}
     IMAGE_ORDINAL_FLAG = IMAGE_ORDINAL_FLAG32;
-{$endif}                                                          
+{$endif}
 
 // #if(WINVER >= 0x0500)
 {/*
@@ -6404,14 +6428,14 @@ const
 //#endif /* WINVER >= 0x0500 */
 
 
-// Menubar information 
+// Menubar information
 const
 // Constants for the tagMENUBARINFO.FocusedBits bit mask
       MBIFB_BAR_FOCUSED  = $00000001;
       MBIFB_FOCUSED      = $00000002;
 
 
-const 
+const
 //
 // Define possible return codes from the CopyFileEx callback routine
 //
@@ -6453,6 +6477,21 @@ const
 
 
     COPY_FILE_NO_OFFLOAD                          = $00040000;
+    COPY_FILE_IGNORE_EDP_BLOCK                    = $00400000;
+    COPY_FILE_IGNORE_SOURCE_ENCRYPTION            = $00800000;
+
+// Don't request WRITE_DAC for the destination file access.
+    COPY_FILE_DONT_REQUEST_DEST_WRITE_DAC         = $02000000;
+
+// If either source or target is an SMB share, compression
+// will be requested on all READs and WRITEs.
+    COPY_FILE_REQUEST_COMPRESSED_TRAFFIC          = $10000000;
+    COPY_FILE_OPEN_AND_COPY_REPARSE_POINT         = $00200000;
+    COPY_FILE_DIRECTORY                           = $00000080;
+    COPY_FILE_SKIP_ALTERNATE_STREAMS              = $00008000;
+    COPY_FILE_DISABLE_PRE_ALLOCATION              = $04000000;
+    COPY_FILE_ENABLE_LOW_FREE_SPACE_MODE          = $08000000; //  Additional flags for CopyFile2().
+    COPY_FILE_ENABLE_SPARSE_COPY                  = $20000000; //  CopyFile flag to retain sparse state during copying.
 
 //
 // Define ReplaceFile option flags
@@ -6598,11 +6637,11 @@ const
     NLS_IME_CONVERSION  = $00800000;    { DBCS for JPN: IME conversion. }
     NLS_IME_DISABLE  = $20000000;    { DBCS for JPN: IME enable/disable. }
 
-  
-    MOUSE_WHEELED  = $0004;    
-    MOUSE_HWHEELED  = $0008;    
 
-  
+    MOUSE_WHEELED  = $0004;
+    MOUSE_HWHEELED  = $0008;
+
+
     COMMON_LVB_LEADING_BYTE  = $0100;    { Leading Byte of DBCS }
     COMMON_LVB_TRAILING_BYTE  = $0200;    { Trailing Byte of DBCS }
     COMMON_LVB_GRID_HORIZONTAL  = $0400;    { DBCS: Grid attribute: top horizontal. }
@@ -6611,32 +6650,32 @@ const
     COMMON_LVB_REVERSE_VIDEO  = $4000;    { DBCS: Reverse fore/back ground attribute. }
     COMMON_LVB_UNDERSCORE  = $8000;    { DBCS: Underscore. }
     COMMON_LVB_SBCSDBCS  = $0300;    { SBCS or DBCS flag. }
-  
-    HISTORY_NO_DUP_FLAG  = $1;    
 
-  
-    CONSOLE_NO_SELECTION  = $0000;    
+    HISTORY_NO_DUP_FLAG  = $1;
+
+
+    CONSOLE_NO_SELECTION  = $0000;
     CONSOLE_SELECTION_IN_PROGRESS  = $0001;    { selection has begun }
     CONSOLE_SELECTION_NOT_EMPTY  = $0002;    { non-null select rectangle }
     CONSOLE_MOUSE_SELECTION  = $0004;    { selecting with mouse }
     CONSOLE_MOUSE_DOWN  = $0008;    { mouse is down }
-  
-    ENABLE_INSERT_MODE  = $0020;    
-    ENABLE_QUICK_EDIT_MODE  = $0040;    
-    ENABLE_EXTENDED_FLAGS  = $0080;    
-    ENABLE_AUTO_POSITION  = $0100;    
-    ENABLE_VIRTUAL_TERMINAL_INPUT  = $0200;    
-  
-    ENABLE_VIRTUAL_TERMINAL_PROCESSING  = $0004;    
-    DISABLE_NEWLINE_AUTO_RETURN  = $0008;    
-    ENABLE_LVB_GRID_WORLDWIDE  = $0010;    
-    
+
+    ENABLE_INSERT_MODE  = $0020;
+    ENABLE_QUICK_EDIT_MODE  = $0040;
+    ENABLE_EXTENDED_FLAGS  = $0080;
+    ENABLE_AUTO_POSITION  = $0100;
+    ENABLE_VIRTUAL_TERMINAL_INPUT  = $0200;
+
+    ENABLE_VIRTUAL_TERMINAL_PROCESSING  = $0004;
+    DISABLE_NEWLINE_AUTO_RETURN  = $0008;
+    ENABLE_LVB_GRID_WORLDWIDE  = $0010;
+
     CONSOLE_FULLSCREEN = 1;    { fullscreen console }
     CONSOLE_FULLSCREEN_HARDWARE = 2;    { console owns the hardware }
 
 
-    CONSOLE_FULLSCREEN_MODE = 1;    
-    CONSOLE_WINDOWED_MODE   = 2;    
+    CONSOLE_FULLSCREEN_MODE = 1;
+    CONSOLE_WINDOWED_MODE   = 2;
     PROCESS_NAME_NATIVE     = 1;
 
     GR_GDIOBJECTS       = 0;       { Count of GDI objects }
@@ -6649,6 +6688,16 @@ const
     ES_USER_PRESENT       = dword($00000004);
     ES_AWAYMODE_REQUIRED  = dword($00000040);
     ES_CONTINUOUS         = dword($80000000);
+
+// tlhelp32.h
+    TH32CS_SNAPHEAPLIST = $1;
+    TH32CS_SNAPPROCESS  = $2;
+    TH32CS_SNAPTHREAD   = $4;
+    TH32CS_SNAPMODULE   = $8;
+    TH32CS_SNAPMODULE32 = $10;
+    TH32CS_INHERIT      = $80000000;
+    TH32CS_SNAPALL      = TH32CS_SNAPHEAPLIST or TH32CS_SNAPMODULE or TH32CS_SNAPPROCESS or TH32CS_SNAPTHREAD;
+    MAX_MODULE_NAME32   = 255;
 
 {$endif read_interface}
 

@@ -50,7 +50,7 @@ yytext            : String;      (* matched text (should be considered r/o) *)
    implement access to the input and output files. Since \n (newline) for
    Lex means line end, the I/O routines have to translate MS-DOS line ends
    (carriage-return/line-feed) into newline characters and vice versa. Input
-   is buffered to allow rescanning text (via unput_char).
+   is buffered to allow rescanning text (via input_char).
 
    The input buffer holds the text of the line to be scanned. When the input
    buffer empties, a new line is obtained from the input stream. Characters
@@ -76,6 +76,9 @@ procedure unget_char ( c : Char );
 
 procedure put_char ( c : Char );
   (* write one character to the output file *)
+
+// Returns the characters left in the current input line, without reading them.
+function PeekLine : AnsiString;
 
 (* Utility routines: *)
 
@@ -174,15 +177,20 @@ procedure fatal ( msg : String );
 
 const nl = #10;  (* newline character *)
 
-const max_chars = 2048;
-
 var
 
-bufptr : Integer;
-buf    : array [1..max_chars] of Char;
+bufptr : longint;
+buf    : array of Char;   (* buf[1..bufptr] holds the characters to read, the next one last *)
+
+// Makes buf hold at least aCount characters.
+procedure GrowBuffer(aCount : longint);
+  begin
+    if aCount>=Length(buf) then
+      SetLength(buf,2*aCount+1);
+  end;
 
 function get_char : Char;
-  var i : Integer;
+  var i : longint;
   begin
     if (bufptr=0) and not eof(yyinput) then
       begin
@@ -190,6 +198,7 @@ function get_char : Char;
         readln(yyinput, yyline);
         inc(yylineno);
         yycolno := 1;
+        GrowBuffer(length(yyline)+1);
         buf[1] := nl;
         for i := 1 to length(yyline) do
           buf[i+1] := yyline[length(yyline)-i+1];
@@ -207,11 +216,24 @@ function get_char : Char;
 
 procedure unget_char ( c : Char );
   begin
-    if bufptr=max_chars then fatal('input buffer overflow');
+    GrowBuffer(bufptr+1);
     inc(bufptr);
     dec(yycolno);
     buf[bufptr] := c;
   end(*unget_char*);
+
+function PeekLine : AnsiString;
+
+  var
+    i : longint;
+    lLine : AnsiString;
+
+  begin
+    lLine:='';
+    for i:=bufptr downto 1 do
+      lLine:=lLine+buf[i];
+    PeekLine:=lLine;
+  end;
 
 procedure put_char ( c : Char );
   begin

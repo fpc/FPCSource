@@ -24,12 +24,15 @@ unit globtype;
 
 interface
 
+    uses
+      cdynset;
+
     const
        maxidlen = 127;
 
     type
        { TCmdStr is used to pass command line parameters to an external program to be
-         executed from the FPC application. In some circomstances, this can be more
+         executed from the FPC application. In some circumstances, this can be more
          than 255 characters. That's why using Ansi Strings}
        TCmdStr = AnsiString;
        TPathStr = AnsiString;
@@ -40,6 +43,11 @@ interface
        TSymStr = ShortString;
 {$endif symansistr}
        PSymStr = ^TSymStr;
+
+       TByteDynArray = array of byte;
+       TAnsiCharDynArray = array of ansichar;
+       TBooleanDynArray = array of boolean;
+       TWordDynArray = array of word;
 
        Int32 = Longint;
 
@@ -143,8 +151,8 @@ interface
            1 : (value:extended);
        end;
 
-       pconstset = ^tconstset;
-       tconstset = set of 0..255;
+       tconstset = tdynset;
+       pconstset = pdynset;
 
        { Switches which can be changed locally }
        tlocalswitch = (cs_localnone,
@@ -233,6 +241,7 @@ interface
          cs_link_pre_binutils_2_19,
          cs_link_vlink,
          cs_link_discard_start,cs_link_discard_zeroreg_sp,cs_link_discard_copydata,cs_link_discard_jmp_main,
+         cs_link_cvt,
          { disable LTO for the system unit (needed to work around linker bugs on macOS) }
          cs_lto_nosystem,
          cs_assemble_on_target,
@@ -242,7 +251,9 @@ interface
          { if applicable, the compiler generates an executable in uf2 format }
          cs_generate_uf2,
 	 { Use ld.lld linker }
-         cs_link_lld
+         cs_link_lld,
+         { skip a "#!" first line in the main source file }
+         cs_skip_shebang
        );
        tglobalswitches = set of tglobalswitch;
 
@@ -252,6 +263,9 @@ interface
           { without support for that tag (they refuse to parse the rest }
           { of the debug information)                                   }
           ds_dwarf_sets,
+          { enable DW_TAG_property to encode properties with getter     }
+          { and setter. This is borrowed from DWARF-6                   }
+          ds_dwarf_properties,
           { use absolute paths for include files in stabs. Pro: gdb     }
           { always knows full path to file. Con: doesn't work anymore   }
           { if the include file is moved (otherwise, things still work  }
@@ -285,7 +299,7 @@ interface
            constants in order to reduce the generated code size (Java routines
            are limited to 64kb of bytecode) }
          ts_compact_int_array_init,
-         { for the JVM target: intialize enum fields in constructors with the
+         { for the JVM target: initialize enum fields in constructors with the
            enum class instance corresponding to ordinal value 0 (not done by
            default because this initialization can only be performed after the
            inherited constructors have run, and if they call a virtual method
@@ -322,14 +336,18 @@ interface
          ts_wasm_no_exceptions,
          { Branchful exceptions support. A global threadvar is checked after each function call. }
          ts_wasm_bf_exceptions,
-         { JavaScript-based exception support }
-         ts_wasm_js_exceptions,
-         { native WebAssembly exceptions support:
+         { WebAssembly exnref exceptions support:
            https://github.com/WebAssembly/exception-handling/blob/master/proposals/exception-handling/Exceptions.md }
-         ts_wasm_native_exceptions,
+         ts_wasm_native_exnref_exceptions,
+         { WebAssembly legacy exceptions support:
+           https://github.com/WebAssembly/exception-handling/blob/master/proposals/exception-handling/legacy/Exceptions.md }
+         ts_wasm_native_legacy_exceptions,
          { support multithreading via the WebAssembly threading proposal:
            https://github.com/WebAssembly/threads/blob/master/proposals/threads/Overview.md }
-         ts_wasm_threads
+         ts_wasm_threads,
+         { use saturating (nontrapping) float to int conversion instructions:
+           https://github.com/WebAssembly/spec/blob/main/proposals/nontrapping-float-to-int-conversion/Overview.md }
+         ts_wasm_saturating_float_to_int
        );
        ttargetswitches = set of ttargetswitch;
 
@@ -342,7 +360,7 @@ interface
          f_ansistrings,f_widestrings,f_textio,f_consoleio,f_fileio,
          f_random,f_variants,f_objects,f_dynarrays,f_threading,f_commandargs,
          f_processes,f_stackcheck,f_dynlibs,f_softfpu,f_objectivec1,f_resources,
-         f_unicodestring
+         f_unicodestring,f_monitor
        );
        tfeatures = set of tfeature;
 
@@ -418,8 +436,8 @@ interface
          mf_symansistr,               { symbols are ansistrings (for ppudump) }
          mf_wasm_no_exceptions,       { unit was compiled in WebAssembly 'no exceptions' mode }
          mf_wasm_bf_exceptions,       { unit was compiled in WebAssembly 'branchful' exceptions mode }
-         mf_wasm_js_exceptions,       { unit was compiled in WebAssembly JavaScript-based exceptions mode }
-         mf_wasm_native_exceptions,   { unit was compiled in WebAssembly native exceptions mode }
+         mf_wasm_exnref_exceptions,   { unit was compiled in WebAssembly exceptions with exnref mode }
+         mf_wasm_native_exceptions,   { unit was compiled in WebAssembly native legacy exceptions mode }
          mf_wasm_threads,             { unit was compiled with WebAssembly multithreading support turned on }
          mf_system_unit               { unit was compiled as a System unit }
        );
@@ -428,11 +446,11 @@ interface
     type
        ttargetswitchinfo = record
           name: string[22];
-          { target switch can have an arbitratry value, not only on/off }
+          { target switch can have an arbitrary value, not only on/off }
           hasvalue: boolean;
           { target switch can be used only globally }
           isglobal: boolean;
-          define: string[30];
+          define: string[32];
        end;
 
     const
@@ -451,7 +469,8 @@ interface
        );
 
        DebugSwitchStr : array[tdebugswitch] of string[22] = ('',
-         'DWARFSETS','STABSABSINCLUDES','DWARFMETHODCLASSPREFIX','DWARFCPP','DWARFOMFLINNUM');
+         'DWARFSETS', 'DWARFPROPERTY','STABSABSINCLUDES','DWARFMETHODCLASSPREFIX',
+         'DWARFCPP','DWARFOMFLINNUM');
 
        TargetSwitchStr : array[ttargetswitch] of ttargetswitchinfo = (
          (name: '';                    hasvalue: false; isglobal: true ; define: ''),
@@ -467,15 +486,16 @@ interface
          (name: 'FARPROCSPUSHODDBP';   hasvalue: false; isglobal: false; define: 'FPC_FAR_PROCS_PUSH_ODD_BP'),
          (name: 'NOEXCEPTIONS';        hasvalue: false; isglobal: true ; define: 'FPC_WASM_NO_EXCEPTIONS'),
          (name: 'BFEXCEPTIONS';        hasvalue: false; isglobal: true ; define: 'FPC_WASM_BRANCHFUL_EXCEPTIONS'),
-         (name: 'JSEXCEPTIONS';        hasvalue: false; isglobal: true ; define: 'FPC_WASM_JS_EXCEPTIONS'),
-         (name: 'WASMEXCEPTIONS';      hasvalue: false; isglobal: true ; define: 'FPC_WASM_NATIVE_EXCEPTIONS'),
-         (name: 'WASMTHREADS';         hasvalue: false; isglobal: true ; define: 'FPC_WASM_THREADS')
+         (name: 'WASMEXCEPTIONS';      hasvalue: false; isglobal: true ; define: 'FPC_WASM_EXNREF_EXCEPTIONS'),
+         (name: 'LEGACYEXCEPTIONS';    hasvalue: false; isglobal: true ; define: 'FPC_WASM_LEGACY_EXCEPTIONS'),
+         (name: 'WASMTHREADS';         hasvalue: false; isglobal: true ; define: 'FPC_WASM_THREADS'),
+         (name: 'SATURATINGFLOATTOINT';hasvalue: false; isglobal: false; define: 'FPC_WASM_SATURATING_FLOAT_TO_INT')
        );
 
        { switches being applied to all CPUs at the given level }
        genericlevel1optimizerswitches = [cs_opt_level1,cs_opt_peephole];
        genericlevel2optimizerswitches = [cs_opt_level2,cs_opt_remove_empty_proc,cs_opt_unused_para];
-       genericlevel3optimizerswitches = [cs_opt_level3,cs_opt_constant_propagate,cs_opt_nodedfa
+       genericlevel3optimizerswitches = [cs_opt_level3,cs_opt_constant_propagate,cs_opt_nodedfa,cs_opt_loopstrength
                                          {$ifndef llvm},cs_opt_use_load_modify_store{$endif},
                                          cs_opt_loopunroll,cs_opt_forloop];
        genericlevel4optimizerswitches = [cs_opt_level4,cs_opt_reorder_fields,cs_opt_dead_values,cs_opt_fastmath];
@@ -490,7 +510,7 @@ interface
          'ANSISTRINGS','WIDESTRINGS','TEXTIO','CONSOLEIO','FILEIO',
          'RANDOM','VARIANTS','OBJECTS','DYNARRAYS','THREADING','COMMANDARGS',
          'PROCESSES','STACKCHECK','DYNLIBS','SOFTFPU','OBJECTIVEC1','RESOURCES',
-         'UNICODESTRINGS'
+         'UNICODESTRINGS','MONITOR'
        );
 
     type
@@ -509,7 +529,7 @@ interface
          m_tp_procvar,          { tp style procvars (no @ needed) }
          m_mac_procvar,         { macpas style procvars }
          m_repeat_forward,      { repeating forward declarations is needed }
-         m_pointer_2_procedure, { allows the assignement of pointers to
+         m_pointer_2_procedure, { allows the assignment of pointers to
                                   procedure variables                     }
          m_autoderef,           { does auto dereferencing of struct. vars }
          m_initfinal,           { initialization/finalization for units }
@@ -546,7 +566,12 @@ interface
          m_underscoreisseparator,{ _ can be used as separator to group digits in numbers }
          m_implicit_function_specialization,    { attempt to specialize generic function by inferring types from parameters }
          m_function_references, { enable Delphi-style function references }
-         m_anonymous_functions  { enable Delphi-style anonymous functions }
+         m_anonymous_functions,  { enable Delphi-style anonymous functions }
+         m_multiline_strings,    { multi-line strings denoted with '`' are enabled and valid }
+         m_statement_expressions, { if-, case-, try-except-expression }
+         m_reordered_operators,  { reordered operators, e.g. "a is not b", "a not in b" }
+         m_type_inquiry,         { compile time operator "type of <operand>" }
+         m_record_composition    { enables record composition }
        );
        tmodeswitches = set of tmodeswitch;
 
@@ -661,6 +686,17 @@ interface
        );
        tproccalloptions = set of tproccalloption;
 
+       tlineendingtype = ({Carriage return, aka #13}
+                          le_cr,
+                          {Carriage return + line feed, aka #13#10}
+                          le_crlf,
+                          {Line feed, aka #10}
+                          le_lf,
+                          {Use the platform default}
+                          le_platform,
+                          {Use whatever is in the file}
+                          le_source);
+
      const
        proccalloptionStr : array[tproccalloption] of string[16]=('',
            'CDecl',
@@ -742,7 +778,12 @@ interface
          'UNDERSCOREISSEPARATOR',
          'IMPLICITFUNCTIONSPECIALIZATION',
          'FUNCTIONREFERENCES',
-         'ANONYMOUSFUNCTIONS'
+         'ANONYMOUSFUNCTIONS',
+         'MULTILINESTRINGS',
+         'STATEMENTEXPRESSIONS',
+         'REORDEREDOPERATORS',
+         'TYPEINQUIRY',
+         'RECORDCOMPOSITION'
          );
 
 
@@ -811,7 +852,9 @@ interface
          { x86 only: subroutine uses ymm registers, requires vzeroupper call }
          pi_uses_ymm,
          { set if no frame pointer is needed, the rules when this applies is target specific }
-         pi_no_framepointer_needed
+         pi_no_framepointer_needed,
+         { procedure has been normalized so no expressions contain block nodes }
+         pi_normalized
        );
        tprocinfoflags=set of tprocinfoflag;
 
@@ -846,8 +889,8 @@ interface
       TIDString = TSymStr;
 {$endif}
 
-      tnormalset = set of byte; { 256 elements set }
-      pnormalset = ^tnormalset;
+      tnormalset = tdynset; { variable size bitset }
+      pnormalset = pdynset;
 
       pboolean   = ^boolean;
       pdouble    = ^double;
@@ -915,6 +958,9 @@ interface
     type
       pmessagestaterecord = ^tmessagestaterecord;
       tmessagestaterecord = record
+        {$IFDEF DEBUG_MESSAGESTATE}
+        owner: TObject; { tmodule }
+        {$ENDIF}
         next : pmessagestaterecord;
         value : longint;
         state : tmsgstate;

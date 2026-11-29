@@ -90,7 +90,7 @@ type
     procedure TestResetMIME2;
     procedure TestResetMIME3;
   end;
-  
+
 implementation
 
 uses
@@ -99,7 +99,7 @@ uses
 // utility routines
 type
   TChars = set of AnsiChar;
-  
+
 function SetToString(chars:TChars):ansistring;
 var
   pos: Integer;
@@ -213,7 +213,7 @@ begin
   AssertEquals('Correct size calculated by Size getter', Size, expectedSize);
 end;
 
-procedure TBase64DecodingStreamTestCase.TestDecode(mode: TBase64DecodingMode; s, expected: );
+procedure TBase64DecodingStreamTestCase.TestDecode(mode: TBase64DecodingMode; s, expected: AnsiString);
 var
   Buf: array[0..63] of AnsiChar;
   si: Integer;
@@ -326,6 +326,6 @@ procedure TBase64DecodingStreamTestCase.TestResetMIME3; begin TestReset(bdmMIME,
 initialization
 
   RegisterTest(TBase64DecodingStreamTestCase);
-  
+
 end.
 

@@ -4,10 +4,10 @@
 
 [target]
 programs=fpc ppufiles ppudump ppumove mka64ins mkarmins mkx86ins msg2inc mkx86inl mkz80ins
-rst=fpcsubst
 
 [clean]
 units=ppu crc
+programs=fpc ppufiles ppudump ppumove mka64ins mkarmins mkx86ins msg2inc mkx86inl mkz80ins gppc386 vppcx64
 
 [compiler]
 unitdir=..
@@ -63,16 +63,18 @@ ppudump$(EXEEXT): ppuutils/ppudump.pp ppu$(PPUEXT)
         $(COMPILER) ppuutils/ppudump.pp -Fu../llvm -Fu../generic -dGENERIC_CPU -Fi..
 
 ppufiles$(EXEEXT): ppufiles.pp ppu$(PPUEXT)
-        $(COMPILER) ppufiles.pp -Fu../generic -dGENERIC_CPU -Fi..
+        $(COMPILER) ppufiles.pp -Fu../llvm -Fu../generic -dGENERIC_CPU -Fi..
 
 ppumove$(EXEEXT): ppumove.pp ppu$(PPUEXT)
-        $(COMPILER) ppumove.pp -Fu../generic -dGENERIC_CPU -Fi..
+        $(COMPILER) ppumove.pp -Fu../llvm -Fu../generic -dGENERIC_CPU -Fi..
 
 endif
 
 msg2inc$(EXEEXT): $(COMPILER_UNITTARGETDIR) msg2inc.pp
 
 gppc386$(EXEEXT): $(COMPILER_UNITTARGETDIR) gppc386.pp
+
+vppcx64$(EXEEXT): $(COMPILER_UNITTARGETDIR) vppcx64.pp
 
 fpcsubst$(EXEEXT): fpcsubst.pp usubst.pp
 

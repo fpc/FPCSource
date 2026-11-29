@@ -13,7 +13,7 @@
 
  **********************************************************************}
 {$IFNDEF FPC_DOTTEDUNITS}
-unit sqldbrestcsv;
+unit SqlDbRestCSV;
 {$ENDIF FPC_DOTTEDUNITS}
 
 {$mode objfpc}{$H+}
@@ -189,7 +189,7 @@ begin
   Result:='text/csv';
 end;
 
-Class Function TCSVOutputStreamer.FileExtension : String; 
+Class Function TCSVOutputStreamer.FileExtension : String;
 begin
   Result:='.csv';
 end;

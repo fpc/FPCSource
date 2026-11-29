@@ -81,7 +81,7 @@ implementation
       aasmbase,aasmdata,
       cgbase,pass_2,
       cpubase,procinfo,
-      ncon,ncal,
+      nadd,ncon,ncal,nutils,
       tgobj,ncgutil,
       cgutils,cgobj,hlcgobj,
       defcmp
@@ -158,14 +158,18 @@ implementation
                 secondpass(tcallparanode(left).left);
                 location:=tcallparanode(left).left.location;
                 if location.loc in [LOC_CREFERENCE,LOC_REFERENCE] then
-                  location.reference.alignment:=1;
+                  location.reference.alignment:=1
+                else
+                  message(parser_w_unaligned_useless);
               end;
             in_aligned_x:
               begin
                 secondpass(tcallparanode(left).left);
                 location:=tcallparanode(left).left.location;
                 if location.loc in [LOC_CREFERENCE,LOC_REFERENCE] then
-                  location.reference.alignment:=resultdef.alignment;
+                  location.reference.alignment:=resultdef.alignment
+                else
+                  message(parser_w_aligned_useless);
               end;
             in_volatile_x:
               begin
@@ -632,7 +636,7 @@ implementation
 
           location_reset(location,LOC_VOID,OS_NO);
 
-{$ifndef cpu64bitalu}
+{$if not defined(cpu64bitalu) } // and not defined(cpuhighleveltarget)}
           if (def_cgsize(left.resultdef) in [OS_64,OS_S64]) and (left.location.loc in [LOC_REGISTER,LOC_CREGISTER,LOC_REFERENCE,LOC_CREFERENCE]) then
             cg64.a_op64_loc(current_asmdata.CurrAsmList,negnotop[inlinenumber],def_cgsize(left.resultdef),left.location)
           else
@@ -997,7 +1001,6 @@ implementation
       reverse: boolean;
       opsize: tcgsize;
     begin
-      reverse:=(inlinenumber = in_bsr_x);
       secondpass(left);
 
       opsize:=tcgsize2unsigned[left.location.size];
@@ -1006,7 +1009,7 @@ implementation
 
       location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
       location.register:=cg.getintregister(current_asmdata.CurrAsmList,location.size);
-      cg.a_bit_scan_reg_reg(current_asmdata.CurrAsmList,reverse,opsize,location.size,left.location.register,location.register);
+      cg.a_bit_scan_reg_reg(current_asmdata.CurrAsmList,inlinenumber=in_bsr_x,node_not_zero(left),opsize,location.size,left.location.register,location.register);
     end;
 
 

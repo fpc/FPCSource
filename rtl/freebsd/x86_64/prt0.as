@@ -11,7 +11,7 @@ abitag:
 	.long	4
 	.long	1
 	.string	"FreeBSD"
-	.long	1400097
+	.long	1500068
         .long   8
         .long   4
         .long   1
@@ -39,6 +39,7 @@ _start:
 	movq	%rsp, %rbp
 .LCFI1:
 	subq	$48, %rsp
+        andq     $0xfffffffffffffff0,%rsp
 .LCFI2:
 	movq	%rdi, -8(%rbp)
 	movq	%rsi, -16(%rbp)
@@ -166,4 +167,5 @@ operatingsystem_parameters:
 	.p2align 3
 .LEFDE1:
 	.ident	"GCC: (GNU) 3.3.3 [FreeBSD] 20031106"
+.section .note.GNU-stack,"",@progbits
 

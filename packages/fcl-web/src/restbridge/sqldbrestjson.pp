@@ -13,7 +13,7 @@
 
  **********************************************************************}
 {$IFNDEF FPC_DOTTEDUNITS}
-unit sqldbrestjson;
+unit SqlDbRestJSON;
 {$ENDIF FPC_DOTTEDUNITS}
 
 {$mode objfpc}{$H+}
@@ -253,7 +253,7 @@ begin
   Result:='application/json';
 end;
 
-Class Function TJSONOutputStreamer.FileExtension : String; 
+Class Function TJSONOutputStreamer.FileExtension : String;
 begin
   Result:='.json';
 end;

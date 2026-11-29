@@ -2,7 +2,7 @@
 
 var rtl = {
 
-  version: 30101,
+  version: 30301,
 
   quiet: false,
   debug_load_units: false,
@@ -155,9 +155,19 @@ var rtl = {
   },
   
   showException : function (re) {
+    var errStack="";
+    if (rtl.isObject(re) && re.hasOwnProperty('FJSError') && rtl.isObject(re.FJSError) && !(re.FJSError.stack==undefined)) // rtl Exception
+      errStack=re.FJSError.stack
+    else if (rtl.isObject(re) && re.hasOwnProperty('stack') && !(re.stack==undefined)) // native JS Error
+      errStack=re.stack
+    else
+      errStack=re; // unknown object
     var errMsg = rtl.hasString(re.$classname) ? re.$classname : '';
-    errMsg +=  ((errMsg) ? ': ' : '') + (re.hasOwnProperty('fMessage') ? re.fMessage : re);
-    alert('Uncaught Exception : '+errMsg);
+    errMsg += ((errMsg) ? ': ' : '') + (re.hasOwnProperty('fMessage') ? re.fMessage : '');
+    errMsg += ((errMsg) ? "\n" : '') + errStack;
+    errMsg = "Uncaught Exception:\n" + errMsg;
+    console.log(errMsg);
+    alert(errMsg);
   },
 
   handleUncaughtException: function (e) {
@@ -262,6 +272,7 @@ var rtl = {
     } else if(!fn) {
       return null;
     } else {
+      if (!scope && fn.$safe) return fn.$safe;
       cb = function(){
         try{
           return fn.apply(scope,arguments);
@@ -269,6 +280,7 @@ var rtl = {
           if (!rtl.handleUncaughtException(err)) throw err;
         }
       };
+      if (!scope) fn.$safe = cb;
     };
     cb.scope = scope;
     cb.fn = fn;
@@ -534,17 +546,23 @@ var rtl = {
         if (!t) t = mod['Exception'];
         if (!t) t = mod['exception'];
       }
+      if (t) rtl[typename]=t;
     }
-    if (t){
+    if (t) {
+      
       if (t.Create){
-        throw t.$create("Create");
-      } else if (t.create){
-        throw t.$create("create");
+        var e = t.$create("Create");
+      } else if (t.create) {
+        var e = t.$create("create");
+      }
+      if (e) {
+        e.FJSError = new Error;
+        throw e ;
       }
     }
-    if (typename === "EInvalidCast") throw "invalid type cast";
-    if (typename === "EAbstractError") throw "Abstract method called";
-    if (typename === "ERangeError") throw "range error";
+    if (typename === "EInvalidCast") throw new Error("invalid type cast");
+    if (typename === "EAbstractError") throw new Error("Abstract method called");
+    if (typename === "ERangeError") throw new Error("range error");
     throw typename;
   },
 
@@ -818,18 +836,6 @@ var rtl = {
     return intf;
   },
 
-  _ReleaseArray: function(a,dim){
-    if (!a) return null;
-    for (var i=0; i<a.length; i++){
-      if (dim<=1){
-        if (a[i]) a[i]._Release();
-      } else {
-        rtl._ReleaseArray(a[i],dim-1);
-      }
-    }
-    return null;
-  },
-
   trunc: function(a){
     return a<0 ? Math.ceil(a) : Math.floor(a);
   },
@@ -905,7 +911,34 @@ var rtl = {
   },
 
   arrayRef: function(a){
-    if (a!=null) rtl.hideProp(a,'$pas2jsrefcnt',1);
+    if (a!=null) rtl.hideProp(a,'$pas2jsrefcnt',2);
+    return a;
+  },
+
+  arrayManaged: function(refCnt,mode,a){
+    // mode: 0: don't touch elements, 1: null elements, 2: _AddRef elements
+    if(!a) a = [];
+    a.$pas2jsrefcnt = refCnt?refCnt:0;
+    a._AddRef = function(){
+      this.$pas2jsrefcnt++;
+    };
+    a._Release = function(){
+      this.$pas2jsrefcnt--;
+      if (this.$pas2jsrefcnt==0){
+        for (var i=0; i<this.length; i++){
+          rtl.setIntfP(this,i,null);
+        }
+      }
+    };
+    if (mode>0){
+      for (var i=0; i<a.length; i++){
+        if (mode === 2){
+          rtl._AddRef(a[i]);
+        } else {
+          a[i]=null;
+        }
+      }
+    }
     return a;
   },
 
@@ -921,37 +954,82 @@ var rtl = {
     }
     var dimmax = stack.length-1;
     var depth = 0;
-    var lastlen = 0;
+    var newlen = 0;
     var item = null;
     var a = null;
     var src = arr;
     var srclen = 0, oldlen = 0;
+    var type = 0;
+    var managed = false;
+    if (rtl.isArray(defaultvalue)){
+      // array of dyn array
+      type = 1;
+    } else if (rtl.isObject(defaultvalue)) {
+      if (rtl.isTRecord(defaultvalue)){
+        // array of record
+        type = 2;
+      } else {
+        // array of set
+        type = 3;
+      }
+    } else if (defaultvalue == 'R'){
+      // array of COM interface
+      type = 4;
+      managed = true;
+    }
+
     do{
       if (depth>0){
-        item=stack[depth-1];
-        src = (item.src && item.src.length>item.i)?item.src[item.i]:null;
+        item = stack[depth-1];
+        src = (item.src && item.src.length>item.i) ? item.src[item.i] : null;
       }
       if (!src){
-        a = [];
+        // init array
+        managed ? a=rtl.arrayManaged(1) : a=[];
         srclen = 0;
         oldlen = 0;
-      } else if (src.$pas2jsrefcnt>0 || depth>=s){
-        a = [];
+      } else if (src.$pas2jsrefcnt>1 || depth>=s){
+        // clone
+        if (managed){
+          a = rtl.arrayManaged(1);
+          src.$pas2jsrefcnt--;
+        } else {
+          a = [];
+        }
         srclen = src.length;
         oldlen = srclen;
       } else {
+        // keep old
         a = src;
         srclen = 0;
         oldlen = a.length;
       }
-      lastlen = stack[depth].dim;
-      a.length = lastlen;
+      newlen = stack[depth].dim;
+      if (managed){
+        if (a.length>=newlen){
+          // shrink -> release elements
+          for (var i=a.length-1; i>=newlen; i--){
+            rtl.setIntfP(a,i,null);
+          }
+          a.length = newlen;
+        } else {
+          // enlarge -> null elements
+          var l = a.length;
+          a.length = newlen;
+          for (var i=l; i<newlen; i++){
+            a[i]=null;
+          }
+          oldlen = newlen;
+        }
+      } else {
+        a.length = newlen;
+      }
       if (depth>0){
         item.a[item.i]=a;
         item.i++;
-        if ((lastlen===0) && (item.i<item.a.length)) continue;
+        if ((newlen===0) && (item.i<item.a.length)) continue;
       }
-      if (lastlen>0){
+      if (newlen>0){
         if (depth<dimmax){
           item = stack[depth];
           item.a = a;
@@ -960,24 +1038,27 @@ var rtl = {
           depth++;
           continue;
         } else {
-          if (srclen>lastlen) srclen=lastlen;
-          if (rtl.isArray(defaultvalue)){
+          if (srclen>newlen) srclen=newlen;
+          if (type == 0){
+            // array of simple value
+            for (var i=0; i<srclen; i++) a[i]=src[i];
+            for (var i=oldlen; i<newlen; i++) a[i]=defaultvalue;
+          } else if (type == 1){
             // array of dyn array
             for (var i=0; i<srclen; i++) a[i]=src[i];
-            for (var i=oldlen; i<lastlen; i++) a[i]=[];
-          } else if (rtl.isObject(defaultvalue)) {
-            if (rtl.isTRecord(defaultvalue)){
-              // array of record
-              for (var i=0; i<srclen; i++) a[i]=defaultvalue.$clone(src[i]);
-              for (var i=oldlen; i<lastlen; i++) a[i]=defaultvalue.$new();
-            } else {
-              // array of set
-              for (var i=0; i<srclen; i++) a[i]=rtl.refSet(src[i]);
-              for (var i=oldlen; i<lastlen; i++) a[i]={};
-            }
-          } else {
-            for (var i=0; i<srclen; i++) a[i]=src[i];
-            for (var i=oldlen; i<lastlen; i++) a[i]=defaultvalue;
+            for (var i=oldlen; i<newlen; i++) a[i]=[];
+          } else if (type == 2) {
+            // array of record
+            for (var i=0; i<srclen; i++) a[i]=defaultvalue.$clone(src[i]);
+            for (var i=oldlen; i<newlen; i++) a[i]=defaultvalue.$new();
+          } else if (type == 3) {
+            // array of set
+            for (var i=0; i<srclen; i++) a[i]=rtl.refSet(src[i]);
+            for (var i=oldlen; i<newlen; i++) a[i]={};
+          } else if (type == 4){
+            // array of interface
+            for (var i=0; i<srclen; i++) rtl.setIntfP(a,i,src[i]);
+            for (var i=oldlen; i<newlen; i++) a[i]=null;
           }
         }
       }
@@ -986,8 +1067,7 @@ var rtl = {
         depth--;
       };
       if (depth===0){
-        if (dimmax===0) return a;
-        return stack[0].a;
+        return dimmax===0 ? a : stack[0].a;
       }
     }while (true);
   },
@@ -1001,8 +1081,9 @@ var rtl = {
   },
 
   arrayClone: function(type,src,srcpos,endpos,dst,dstpos){
-    // type: 0 for references, "refset" for calling refSet(), a function for new type()
+    // type: 0 for references or simple values
     // src must not be null
+    // dst at dstpos must not contain managed old values
     // This function does not range check.
     if(type === 'refSet') {
       for (; srcpos<endpos; srcpos++) dst[dstpos++] = rtl.refSet(src[srcpos]); // ref set
@@ -1012,13 +1093,19 @@ var rtl = {
       for (; srcpos<endpos; srcpos++) dst[dstpos++] = type(src[srcpos]); // clone function
     } else if (rtl.isTRecord(type)){
       for (; srcpos<endpos; srcpos++) dst[dstpos++] = type.$clone(src[srcpos]); // clone record
-    }  else {
+    } else if (type === 'R'){
+      // clone managed instance
+      for (; srcpos<endpos; srcpos++){
+        dst[dstpos++]=rtl._AddRef(src[srcpos]);
+      }
+    } else {
       for (; srcpos<endpos; srcpos++) dst[dstpos++] = src[srcpos]; // reference
     };
   },
 
   arrayConcat: function(type){
     // type: see rtl.arrayClone
+    // returns refCnt=1
     var a = [];
     var l = 0;
     for (var i=1; i<arguments.length; i++){
@@ -1026,6 +1113,9 @@ var rtl = {
       if (src !== null) l+=src.length;
     };
     a.length = l;
+    if (type === 'R'){
+      rtl.arrayManaged(1,1,a);
+    }
     l=0;
     for (var i=1; i<arguments.length; i++){
       var src = arguments[i];
@@ -1042,8 +1132,8 @@ var rtl = {
       var src = arguments[i];
       if (src === null) continue;
       if (a===null){
-        a=rtl.arrayRef(src); // Note: concat(a) does not clone
-      } else if (a['$pas2jsrefcnt']){
+        a=rtl.arrayRef(src); // Note: concat(arr) does not clone
+      } else if (a.$pas2jsrefcnt>1){
         a=a.concat(src); // clone a and append src
       } else {
         for (var i=0; i<src.length; i++){
@@ -1056,8 +1146,8 @@ var rtl = {
 
   arrayPush: function(type,a){
     if(a===null){
-      a=[];
-    } else if (a['$pas2jsrefcnt']){
+      a=(type==='R') ? rtl.arrayManaged(1) : [];
+    } else if (a.$pas2jsrefcnt>1){
       a=rtl.arrayCopy(type,a,0,a.length);
     }
     rtl.arrayClone(type,arguments,2,arguments.length,a,a.length);
@@ -1067,7 +1157,7 @@ var rtl = {
   arrayPushN: function(a){
     if(a===null){
       a=[];
-    } else if (a['$pas2jsrefcnt']){
+    } else if (a.$pas2jsrefcnt>1){
       a=a.concat();
     }
     for (var i=1; i<arguments.length; i++){
@@ -1079,29 +1169,61 @@ var rtl = {
   arrayCopy: function(type, srcarray, index, count){
     // type: see rtl.arrayClone
     // if count is missing, use srcarray.length
-    if (srcarray === null) return [];
-    if (index < 0) index = 0;
+    if (srcarray === null) return (type === 'R') ? null : [];
     if (count === undefined) count=srcarray.length;
+    if (index < 0){
+      count+=index;
+      index = 0;
+    }
     var end = index+count;
     if (end>srcarray.length) end = srcarray.length;
-    if (index>=end) return [];
+    if (index>=end) return (type === 'R') ? null : [];
     if (type===0){
       return srcarray.slice(index,end);
     } else {
       var a = [];
       a.length = end-index;
+      if (type === 'R'){
+        rtl.arrayManaged(1,1,a);
+      }
       rtl.arrayClone(type,srcarray,index,end,a,0);
       return a;
     }
   },
 
-  arrayInsert: function(item, arr, index){
-    if (arr){
-      arr.splice(index,0,item);
-      return arr;
+  arrayInsert: function(item, a, index, type){
+    var m = (type === 'R');
+    if (m) rtl._AddRef(item);
+    if (a){
+      if (a.$pas2jsrefcnt>1){
+        if (m){
+          // clone
+          a.$pas2jsrefcnt--;
+          a=rtl.arrayManaged(1,2,a.concat());
+        } else {
+          a=a.concat();
+        }
+      }
+      a.splice(index,0,item);
+      return a;
     } else {
-      return [item];
+      a = [item];
+      if (m) a=rtl.arrayManaged(1,0,a);
+      return a;
     }
+  },
+
+  arrayDeleteR: function(a, index, count){
+    if (a===null || index<0 || index>=a.length || count<=0) return a;
+    if (index+count>a.length) count=a.length-index;
+    if (a.$pas2jsrefcnt>1){
+      // clone
+      a.$pas2jsrefcnt--;
+      a=rtl.arrayManaged(1,2,a.concat());
+    }
+    for (var i=0; i<count; i++) rtl.setIntfP(a,index+i,null);
+    a.splice(index,count);
+    return a;
   },
 
   setCharAt: function(s,index,c){
@@ -1340,7 +1462,7 @@ var rtl = {
     newBaseInt("longword",0,0xffffffff,5);
     newBaseInt("nativeint",-0x10000000000000,0xfffffffffffff,6);
     newBaseInt("nativeuint",0,0xfffffffffffff,7);
-    newBaseTI("char",2 /* tkChar */);
+    newBaseInt("char",0,65535,3 /* word */).kind=2 /* tkChar */;
     newBaseTI("string",3 /* tkString */);
     newBaseTI("tTypeInfoEnum",4 /* tkEnumeration */,rtl.tTypeInfoInteger);
     newBaseTI("tTypeInfoSet",5 /* tkSet */);
@@ -1373,7 +1495,7 @@ var rtl = {
 
     // tTypeInfoStruct - base object for tTypeInfoClass, tTypeInfoRecord, tTypeInfoInterface
     var tis = newBaseTI("tTypeInfoStruct",0);
-    tis.$addMember = function(name,ancestor,options){
+    tis.$addMember = function(name,ancestor,vis,options){
       if (rtl.debug_rtti){
         if (!rtl.hasString(name) || (name.charAt()==='$')) throw 'invalid member "'+name+'", this="'+this.name+'"';
         if (!rtl.is(ancestor,rtl.tTypeMember)) throw 'invalid ancestor "'+ancestor+':'+ancestor.name+'", "'+this.name+'.'+name+'"';
@@ -1383,13 +1505,14 @@ var rtl = {
       t.name = name;
       this.members[name] = t;
       this.names.push(name);
+      t.visibility = vis;
       if (rtl.isObject(options)){
         for (var key in options) if (options.hasOwnProperty(key)) t[key] = options[key];
       };
       return t;
     };
-    tis.addField = function(name,type,options){
-      var t = this.$addMember(name,rtl.tTypeMemberField,options);
+    tis.addField = function(name,type,vis,options){
+      var t = this.$addMember(name,rtl.tTypeMemberField,vis?vis:2,options);
       if (rtl.debug_rtti){
         if (!rtl.is(type,rtl.tTypeInfo)) throw 'invalid type "'+type+'", "'+this.name+'.'+name+'"';
       };
@@ -1409,15 +1532,16 @@ var rtl = {
         };
       };
     };
-    tis.addMethod = function(name,methodkind,params,result,flags,options){
-      var t = this.$addMember(name,rtl.tTypeMemberMethod,options);
+    tis.addMethod = function(name,methodkind,params,vis,result,flags,options){
+      // optional: vis, result, flags, options
+      var t = this.$addMember(name,rtl.tTypeMemberMethod,vis?vis:2,options);
       t.methodkind = methodkind;
       t.procsig = rtl.newTIProcSig(params,result,flags);
       this.methods.push(name);
       return t;
     };
-    tis.addProperty = function(name,flags,result,getter,setter,options){
-      var t = this.$addMember(name,rtl.tTypeMemberProperty,options);
+    tis.addProperty = function(name,flags,result,getter,setter,vis,options){
+      var t = this.$addMember(name,rtl.tTypeMemberProperty,vis?vis:4,options);
       t.flags = flags;
       t.typeinfo = result;
       t.getter = getter;
@@ -1489,7 +1613,7 @@ var rtl = {
     $ProcVar: function(name,o){ return this.$inherited(name,rtl.tTypeInfoProcVar,o); },
     $RefToProcVar: function(name,o){ return this.$inherited(name,rtl.tTypeInfoRefToProcVar,o); },
     $MethodVar: function(name,o){ return this.$inherited(name,rtl.tTypeInfoMethodVar,o); },
-    $Record: function(name,o){ return this.$Scope(name,rtl.tTypeInfoRecord,o); },
+    $Record: function(name,o,typ){ if(typ) o.$record = typ; return this.$Scope(name,rtl.tTypeInfoRecord,o); },
     $Class: function(name,o){ return this.$Scope(name,rtl.tTypeInfoClass,o); },
     $ClassRef: function(name,o){ return this.$inherited(name,rtl.tTypeInfoClassRef,o); },
     $Pointer: function(name,o){ return this.$inherited(name,rtl.tTypeInfoPointer,o); },

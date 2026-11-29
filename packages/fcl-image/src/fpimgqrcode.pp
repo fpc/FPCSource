@@ -157,7 +157,7 @@ function TImageQRCodeGenerator.SaveToFile(const AFileName: String): Boolean;
     Result := FindWriterFromExtension(ExtractFileExt(filename));
   end;
   {$ENDIF}
-  
+
 Var
   WriterClass : TFPCustomImageWriterClass;
   Writer : TFPCustomImageWriter;
@@ -181,14 +181,14 @@ begin
       Writer.Free;
     end;
   end else
-    FPImageException.CreateFmt(ErrorText[StrCantDetermineType], [AFileName]);
+    raise FPImageException.CreateFmt(ErrorText[StrCantDetermineType], [AFileName]);
 end;
 
 function TImageQRCodeGenerator.SaveToStream(const AStream: TStream;
   AWriter: TFPCustomImageWriter): Boolean;
 Var
   Img : TFPCustomImage;
-  D,S : Word;
+  D,S : Integer;
 
 
 begin

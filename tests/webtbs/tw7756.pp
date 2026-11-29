@@ -342,6 +342,25 @@ const results: array[1..324] of string =
 '4+9194',
 '4+9059');
 
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+  { FloatToDecimal of an Extended with a precision above 17 gives 19 significant digits }
+  extended_results: array[1..6,1..2] of string = (
+    ('257-11','257-1099999999999999966'),
+    ('257+11','257+1099999999999999966'),
+    ('257-54999999999999998','257-5499999999999999832'),
+    ('257+54999999999999998','257+5499999999999999832'),
+    ('1-31415926535897931','1-3141592653589793116'),
+    ('1+31415926535897931','1+3141592653589793116'));
+{$endif FPC_HAS_TYPE_EXTENDED}
+
+const
+  error_count : longint = 0;
+
+procedure add_error(cg : longint);
+  begin
+    inc(error_count);
+  end;
+
 function DecimalToStr(fr: TFloatRec): string;
 var
   s : string;
@@ -354,13 +373,28 @@ begin
         Result := s;
 end;
 
+function expected_result(index, precision : longint) : string;
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+var
+  k : longint;
+{$endif FPC_HAS_TYPE_EXTENDED}
+begin
+  expected_result:=results[index];
+{$ifdef FPC_HAS_TYPE_EXTENDED}
+  if precision>17 then
+    for k:=low(extended_results) to high(extended_results) do
+      if expected_result=extended_results[k,1] then
+        exit(extended_results[k,2]);
+{$endif FPC_HAS_TYPE_EXTENDED}
+end;
+
 var
   s: ansistring;
 BEGIN
   cg := 1; // grid row index
-  for cp := Low(Precs) to High(Precs) do  //itarete through precisions
-    for cd := Low(decs) to High(decs) do  //itarete through decimals
-      for ce := Low(e) to High(e) do  //itarete through extended values
+  for cp := Low(Precs) to High(Precs) do  //iterate through precisions
+    for cd := Low(decs) to High(decs) do  //iterate through decimals
+      for ce := Low(e) to High(e) do  //iterate through extended values
         begin
 //        write(IntToStr(precs[cp]):2,';',IntToStr(decs[cd]):2,';');
 //        str(e[ce]:250, s); s := Trim(s);
@@ -369,18 +403,19 @@ BEGIN
         FloatToDecimal(fr, v, precs[cp], decs[cd]);
 //        write(DecimalToStr(fr):25, ';');
 //        writeln(DecimalToStr(fr));
-        if DecimalToStr(fr) <> results[cg] then
+        if DecimalToStr(fr) <> expected_result(cg,precs[cp]) then
           begin
-            writeln(' -- expected ',results[cg]);
-            writeln(cg);
-            halt(1);
+            writeln('Index: ',cg);
+            writeln(' -- expected: "',expected_result(cg,precs[cp]),'"');
+            writeln(' -- got:      "',DecimalToStr(fr),'"');
+            add_error(cg);
           end;
         inc(cg);
         end;
   // integers
-  for cp := Low(Precs) to High(Precs) do  //itarete through precisions
-    for cd := Low(decs) to High(decs) do  //itarete through decimals
-      for ci := Low(i) to High(i) do  //itarete through integers
+  for cp := Low(Precs) to High(Precs) do  //iterate through precisions
+    for cd := Low(decs) to High(decs) do  //iterate through decimals
+      for ci := Low(i) to High(i) do  //iterate through integers
         begin
 //        write(IntToStr(precs[cp]):2, ';', IntToStr(decs[cd]):2, ';');
 //        s := IntToStr(i[ci]);
@@ -390,9 +425,19 @@ BEGIN
 //        write(DecimalToStr(fr):25, ';');
 //        writeln(DecimalToStr(fr));
         if DecimalToStr(fr) <> results[cg] then
-          halt(2);
+          begin
+            writeln('Index: ',cg);
+            writeln(' -- expected: "',results[cg],'"');
+            writeln(' -- got:      "',DecimalToStr(fr),'"');
+            add_error(cg);
+          end;
         inc(cg);
         end;
+  if error_count>0 then
+    begin
+      writeln('Test finished with ',error_count,' errors');
+      halt(1);
+    end;
 END.
 
 

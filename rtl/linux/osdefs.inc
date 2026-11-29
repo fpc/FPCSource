@@ -3,7 +3,7 @@
     Copyright (c) 2002 Marco van de Voort
     member of the Free Pascal development team.
 
-    Target dependent defines used when compileing the baseunix unit
+    Target dependent defines used when compiling the baseunix unit
 
     See the file COPYING.FPC, included in this distribution,
     for details about the copyright.
@@ -53,6 +53,10 @@
   {$define NO_SYSCALL_IPC}
 {$endif}
 
+{$ifndef cpu64}
+  {$define use_prlimit64}       // FpGetRLimit/FpSetRLimit use the prlimit64 syscall
+{$endif}
+
 {$ifdef CPUARM}
 {$define WAIT4}
 {$endif CPUARM}
@@ -61,9 +65,9 @@
 {$define WAIT4}
 {$endif CPUx86_64}
 
-{$ifdef CPUSPARC}
+{$ifdef CPUSPARCGEN}
 {$define WAIT4}
-{$endif CPUSPARC}
+{$endif CPUSPARCGEN}
 
 {$ifdef cpui386}
 {$define OLDMMAP}
@@ -129,3 +133,8 @@
   {$define use_prlimit64}
   {$undef usestime}
 {$endif cpuloongarch64}
+
+{ use the system calls with 32-bit user and group ids instead of the 16-bit ones }
+{$if (defined(cpui386) or defined(cpuarm) or defined(cpum68k) or defined(cpusparc32)) and not defined(android)}
+  {$define FPC_LINUX_ID32_SYSCALLS}
+{$endif}

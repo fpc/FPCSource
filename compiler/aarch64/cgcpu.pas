@@ -45,7 +45,8 @@ interface
         { simplifies "ref" so it can be used with "op". If "ref" can be used
           with a different load/Store operation that has the same meaning as the
           original one, "op" will be replaced with the alternative }
-        procedure make_simple_ref(list:TAsmList; var op: tasmop; size: tcgsize; oppostfix: toppostfix; var ref: treference; preferred_newbasereg: tregister);
+        procedure make_simple_ref(list: TAsmList; var op: tasmop; size: tcgsize; oppostfix: toppostfix; var ref: treference; preferred_newbasereg: tregister;
+         allowpageoffset: boolean);
         function getfpuregister(list: TAsmList; size: Tcgsize): Tregister; override;
         procedure handle_reg_imm12_reg(list: TAsmList; op: Tasmop; size: tcgsize; src: tregister; a: tcgint; dst: tregister; tmpreg: tregister; setflags, usedest: boolean);
         procedure init_register_allocators;override;
@@ -84,7 +85,7 @@ interface
 
         procedure a_opmm_reg_reg(list: TAsmList; Op: TOpCG; size: tcgsize; src, dst: tregister; shuffle: pmmshuffle); override;
 
-        procedure a_bit_scan_reg_reg(list: TAsmList; reverse: boolean; srcsize, dstsize: tcgsize; src, dst: TRegister); override;
+        procedure a_bit_scan_reg_reg(list: TAsmList; reverse,not_zero: boolean; srcsize, dstsize: tcgsize; src, dst: TRegister); override;
         { comparison operations }
         procedure a_cmp_const_reg_label(list: TAsmList; size: tcgsize; cmp_op: topcmp; a: tcgint; reg: tregister; l: tasmlabel);override;
         procedure a_cmp_reg_reg_label(list: TAsmList; size: tcgsize; cmp_op: topcmp; reg1, reg2: tregister; l: tasmlabel);override;
@@ -103,7 +104,9 @@ interface
         procedure g_save_registers(list: TAsmList);override;
         procedure g_concatcopy(list: TAsmList; const source, dest: treference; len: tcgint);override;
         procedure g_adjust_self_value(list: TAsmList; procdef: tprocdef; ioffset: tcgint);override;
-        procedure g_check_for_fpu_exception(list: TAsmList; force, clear: boolean);override;
+        procedure g_check_for_fpu_exception(list: TAsmList; force, clear, preserve_flags: boolean);override;
+        procedure g_local_unwind(list: TAsmList; l: TAsmLabel);override;
+        procedure adjust_exceptfilter_ref(var ref: treference; for_finalization: boolean);override;
         procedure g_profilecode(list: TAsmList);override;
        private
         function save_regs(list: TAsmList; rt: tregistertype; lowsr, highsr: tsuperregister; sub: tsubregister): longint;
@@ -133,10 +136,33 @@ implementation
     symtable,symsym,
     tgobj,
     ncgutil,
-    procinfo,cpupi;
+    procinfo,cpupi,psub;
 
 
-    procedure tcgaarch64.make_simple_ref(list:TAsmList; var op: tasmop; size: tcgsize; oppostfix: toppostfix; var ref: treference; preferred_newbasereg: tregister);
+    { can the symbol be accessed PC-relative (adrp + page offset) instead of
+      through the GOT? }
+    function is_direct_access_symbol(sym: tasmsymbol): boolean;
+      begin
+        { hidden (AB_PRIVATE_EXTERN) symbols cannot be preempted, so they
+          can be accessed directly as well, even in PIC code }
+        result:=((sym.typ in [AT_FUNCTION,AT_LABEL,AT_DATA]) and
+                 (sym.bind in [AB_LOCAL,AB_GLOBAL,AB_PRIVATE_EXTERN])) or
+                (target_info.system=system_aarch64_win64);
+      end;
+
+
+    { can normal loads/stores access unaligned memory? This is the case for
+      normal memory if SCTLR_ELx.A is cleared, which all supported operating
+      systems do for user space. Embedded code might run with the MMU off, then
+      all memory is device memory and unaligned accesses fault. Exclusive and
+      acquire/release accesses must always be aligned. }
+    function unaligned_access_supported: boolean;
+      begin
+        result:=target_info.system<>system_aarch64_embedded;
+      end;
+
+
+    procedure tcgaarch64.make_simple_ref(list:TAsmList; var op: tasmop; size: tcgsize; oppostfix: toppostfix; var ref: treference; preferred_newbasereg: tregister; allowpageoffset: boolean);
       var
         href: treference;
         so: tshifterop;
@@ -149,7 +175,7 @@ implementation
             ref.base:=ref.index;
             ref.index:=NR_NO;
           end;
-        { no abitrary scale factor support (the generic code doesn't set it,
+        { no arbitrary scale factor support (the generic code doesn't set it,
           AArch-specific code shouldn't either) }
         if not(ref.scalefactor in [0,1]) then
           internalerror(2014111002);
@@ -183,11 +209,7 @@ implementation
               preferred_newbasereg:=getaddressregister(list);
             { load the (GOT) page }
             reference_reset_symbol(href,ref.symbol,0,8,[]);
-            if ((ref.symbol.typ in [AT_FUNCTION,AT_LABEL,AT_DATA]) and
-                (ref.symbol.bind in [AB_LOCAL,AB_GLOBAL])) or
-               ((ref.symbol.typ=AT_DATA) and
-                (ref.symbol.bind=AB_LOCAL)) or
-               (target_info.system=system_aarch64_win64) then
+            if is_direct_access_symbol(ref.symbol) then
               href.refaddr:=addr_page
             else
               href.refaddr:=addr_gotpage;
@@ -195,17 +217,32 @@ implementation
             { load the GOT entry (= address of the variable) }
             reference_reset_base(href,preferred_newbasereg,0,ctempposinvalid,sizeof(pint),[]);
             href.symbol:=ref.symbol;
-            { code symbols defined in the current compilation unit do not
+            { symbols defined in the current compilation unit do not
               have to be accessed via the GOT }
-            if ((ref.symbol.typ in [AT_FUNCTION,AT_LABEL,AT_DATA]) and
-                (ref.symbol.bind in [AB_LOCAL,AB_GLOBAL])) or
-               ((ref.symbol.typ=AT_DATA) and
-                (ref.symbol.bind=AB_LOCAL)) or
-               (target_info.system=system_aarch64_win64) then
+            if is_direct_access_symbol(ref.symbol) then
               begin
-                href.base:=NR_NO;
-                href.refaddr:=addr_pageoffset;
-                list.concat(taicpu.op_reg_reg_ref(A_ADD,preferred_newbasereg,preferred_newbasereg,href));
+                { can we put the page offset into the reference? The linker
+                  requires that the page offset of a scaled load/store is a
+                  multiple of the access size, so the symbol must be
+                  sufficiently aligned }
+                if allowpageoffset and
+                   (op in [A_LDR,A_STR]) and
+                   (ref.addressmode=AM_OFFSET) and
+                   (ref.base=NR_NO) and
+                   (ref.index=NR_NO) and
+                   (ref.offset=0) and
+                   (ref.alignment>=(1 shl tcgsizep2size[size])) then
+                  begin
+                    ref.base:=preferred_newbasereg;
+                    ref.refaddr:=addr_pageoffset;
+                    exit;
+                  end
+                else
+                  begin
+                    href.base:=NR_NO;
+                    href.refaddr:=addr_pageoffset;
+                    list.concat(taicpu.op_reg_reg_ref(A_ADD,preferred_newbasereg,preferred_newbasereg,href));
+                  end;
               end
             else
               begin
@@ -372,7 +409,7 @@ implementation
                           begin
                             if preferred_newbasereg=NR_NO then
                               preferred_newbasereg:=getaddressregister(list);
-                            { can we split the offset beween an
+                            { can we split the offset between an
                               "add/sub (imm12 shl 12)" and the load (also an
                               imm12)?
                               -- the offset from the load will always be added,
@@ -401,7 +438,8 @@ implementation
                   { unsupported offset -> fold into base register (these
                     instructions support all addressmodes) }
                   if (ref.offset<-(1 shl (6+tcgsizep2size[size]))) or
-                     (ref.offset>(1 shl (6+tcgsizep2size[size]))-1) then
+                     (ref.offset>(1 shl (6+tcgsizep2size[size]))-1) or
+                     ((ref.offset mod (1 shl tcgsizep2size[size]))<>0) then
                     begin
                       case ref.addressmode of
                         AM_POSTINDEXED:
@@ -463,7 +501,7 @@ implementation
 
     function tcgaarch64.handle_load_store(list: TAsmList; op: tasmop; size: tcgsize; oppostfix: toppostfix; reg: tregister; ref: treference):treference;
       begin
-        make_simple_ref(list,op,size,oppostfix,ref,NR_NO);
+        make_simple_ref(list,op,size,oppostfix,ref,NR_NO,true);
         list.concat(setoppostfix(taicpu.op_reg_ref(op,reg,ref),oppostfix));
         result:=ref;
       end;
@@ -849,7 +887,7 @@ implementation
               reg:=makeregsize(reg,OS_64);
             fromsize:=tosize;
           end;
-        if not(target_info.system=system_aarch64_darwin) and (ref.alignment<>0) and
+        if not(unaligned_access_supported) and (ref.alignment<>0) and
            (ref.alignment<tcgsize2size[tosize]) then
           begin
             a_load_reg_ref_unaligned(list,fromsize,tosize,reg,ref);
@@ -898,7 +936,7 @@ implementation
         }
         if fromsize in [OS_8,OS_16,OS_32] then
           reg:=makeregsize(reg,OS_32);
-        if not(target_info.system=system_aarch64_darwin) and (ref.alignment<>0) and
+        if not(unaligned_access_supported) and (ref.alignment<>0) and
            (ref.alignment<tcgsize2size[fromsize]) then
           begin
             a_load_ref_reg_unaligned(list,fromsize,tosize,ref,reg);
@@ -1005,9 +1043,12 @@ implementation
                       a_load_ref_reg(list,OS_8,OS_32,href,tmpreg2);
                       list.concat(taicpu.op_reg_reg_const_const(A_BFI,tmpreg,tmpreg2,i*8,8));
                     end;
-                  if (tosize in [OS_S8,OS_S16]) then
-                    list.concat(taicpu.op_reg_reg(A_SXTH,tmpreg,tmpreg));
-                  a_load_reg_reg(list,fromsize,tosize,tmpreg,register);
+                  { tmpreg contains the value zero extended, but an OS_S16 value must be
+                    sign extended to 32 bit and a_load_reg_reg(OS_S16,OS_S16) does not do so }
+                  if (fromsize=OS_S16) and (tosize=OS_S16) then
+                    a_load_reg_reg(list,OS_S16,OS_S32,tmpreg,register)
+                  else
+                    a_load_reg_reg(list,fromsize,tosize,tmpreg,register);
                 end;
             end;
           else
@@ -1030,6 +1071,8 @@ implementation
             not(fromsize in [OS_32,OS_S32,OS_64,OS_S64])) or
            ((fromsize in [OS_S8,OS_S16,OS_S32]) and
             (tosize in [OS_64,OS_S64])) or
+           ((fromsize in [OS_S8,OS_S16]) and
+            (tosize in [OS_32,OS_S32])) or
            { needs to mask out the sign in the top 16 bits }
            ((fromsize=OS_S8) and
             (tosize=OS_16)) then
@@ -1050,11 +1093,18 @@ implementation
                 different instruction }
               OS_32,
               OS_S32:
-                { in theory, reg1 should be 64 bit here (since fromsize>tosize),
-                  but because of the way location_force_register() tries to
-                  avoid superfluous zero/sign extensions, it's not always the
-                  case -> also force reg1 to to 64 bit }
-                list.concat(taicpu.op_reg_reg_const_const(A_UBFIZ,makeregsize(reg2,OS_64),makeregsize(reg1,OS_64),0,32));
+                case fromsize of
+                  OS_S8:
+                    list.concat(taicpu.op_reg_reg(A_SXTB,reg2,makeregsize(reg1,OS_32)));
+                  OS_S16:
+                    list.concat(taicpu.op_reg_reg(A_SXTH,reg2,makeregsize(reg1,OS_32)));
+                  else
+                    { in theory, reg1 should be 64 bit here (since fromsize>tosize),
+                      but because of the way location_force_register() tries to
+                      avoid superfluous zero/sign extensions, it's not always the
+                      case -> also force reg1 to to 64 bit }
+                    list.concat(taicpu.op_reg_reg_const_const(A_UBFIZ,makeregsize(reg2,OS_64),makeregsize(reg1,OS_64),0,32));
+                end;
               OS_64,
               OS_S64:
                 case fromsize of
@@ -1104,7 +1154,7 @@ implementation
         href:=ref;
         { simplify as if we're going to perform a regular 64 bit load, using
           "r" as the new base register if possible/necessary }
-        make_simple_ref(list,op,OS_ADDR,PF_None,href,r);
+        make_simple_ref(list,op,OS_ADDR,PF_None,href,r,false);
         { load literal? }
         if assigned(href.symbol) then
           begin
@@ -1292,20 +1342,17 @@ implementation
       end;
 
 
-    procedure tcgaarch64.a_bit_scan_reg_reg(list: TAsmList; reverse: boolean; srcsize, dstsize: tcgsize; src, dst: TRegister);
+    procedure tcgaarch64.a_bit_scan_reg_reg(list: TAsmList; reverse,not_zero: boolean; srcsize, dstsize: tcgsize; src, dst: TRegister);
       var
         bitsize: longint;
       begin
         if srcsize in [OS_64,OS_S64] then
-          begin
-            bitsize:=64;
-          end
+          bitsize:=64
         else
-          begin
-            bitsize:=32;
-          end;
-        { source is 0 -> dst will have to become 255 }
-        list.concat(taicpu.op_reg_const(A_CMP,src,0));
+          bitsize:=32;
+        if not(not_zero) then
+          { source is 0 -> dst will have to become 255 }
+          list.concat(taicpu.op_reg_const(A_CMP,src,0));
         if reverse then
           begin
             list.Concat(taicpu.op_reg_reg(A_CLZ,makeregsize(dst,srcsize),src));
@@ -1319,10 +1366,13 @@ implementation
             list.Concat(taicpu.op_reg_reg(A_CLZ,dst,dst));
           end;
         { set dst to -1 if src was 0 }
-        list.Concat(taicpu.op_reg_reg_reg_cond(A_CSINV,dst,dst,makeregsize(NR_XZR,dstsize),C_NE));
-        { mask the -1 to 255 if src was 0 (anyone find a two-instruction
-          branch-free version? All of mine are 3...) }
-        list.Concat(taicpu.op_reg_reg(A_UXTB,makeregsize(dst,OS_32),makeregsize(dst,OS_32)));
+        if not(not_zero) then
+          begin
+            list.Concat(taicpu.op_reg_reg_reg_cond(A_CSINV,dst,dst,makeregsize(NR_XZR,dstsize),C_NE));
+            { mask the -1 to 255 if src was 0 (anyone find a two-instruction
+              branch-free version? All of mine are 3...) }
+            list.Concat(taicpu.op_reg_reg(A_UXTB,makeregsize(dst,OS_32),makeregsize(dst,OS_32)));
+          end;
       end;
 
 
@@ -1638,7 +1688,7 @@ implementation
 
 
 
-  {*************** compare instructructions ****************}
+  {*************** compare instructions ****************}
 
     procedure tcgaarch64.a_cmp_const_reg_label(list: TAsmList; size: tcgsize; cmp_op: topcmp; a: tcgint; reg: tregister; l: tasmlabel);
       var
@@ -1877,9 +1927,13 @@ implementation
            else
              begin
                handle_reg_imm12_reg(list,A_SUB,OS_ADDR,NR_SP,localsize,NR_SP,NR_IP0,false,true);
-               if target_info.system=system_aarch64_win64 then
-                 list.concat(cai_seh_directive.create_offset(ash_stackalloc,localsize));
              end;
+           { the allocation has to be described whichever way it was performed:
+             without this the .xdata is missing the frame size, and a function
+             that needs no other directive gets no .pdata entry at all, so
+             Windows treats it as a frameless leaf }
+           if target_info.system=system_aarch64_win64 then
+             list.concat(cai_seh_directive.create_offset(ash_stackalloc,localsize));
          end;
       end;
 
@@ -1889,6 +1943,7 @@ implementation
         hitem: tlinkedlistitem;
         seh_proc: tai_seh_directive;
         templist: TAsmList;
+        genloadframeforexcept,
         suppress_endprologue: boolean;
         ref: treference;
         totalstackframesize: longint;
@@ -1905,6 +1960,7 @@ implementation
           SEH directives in assembler body. In this case, .seh_endprologue
           is expected to be one of those directives, and not generated here. }
         suppress_endprologue:=(pi_has_unwind_info in current_procinfo.flags);
+        genloadframeforexcept:=false;
 
         if not nostackframe then
           begin
@@ -1934,12 +1990,28 @@ implementation
                   end
                 else
                   begin
-                    gen_load_frame_for_exceptfilter(list);
-                    localsize:=current_procinfo.maxpushedparasize;
+                    { do this after the prologue is done for aarch64-win64 as
+                      there is no SEH directive for setting FP to a register }
+                    if target_info.system<>system_aarch64_win64 then
+                      gen_load_frame_for_exceptfilter(list)
+                    else
+                      genloadframeforexcept:=true;
+                    { On AArch64-Win64, the exceptfilter handler's own temps
+                      are SP-relative (not mapped to parent frame). Allocate
+                      enough stack for all handler temps (calc_stackframe_size)
+                      and also for the handler's outgoing call parameters. }
+                    if target_info.system=system_aarch64_win64 then
+                      begin
+                        localsize:=current_procinfo.calc_stackframe_size;
+                        if Align(current_procinfo.maxpushedparasize,16)>localsize then
+                          localsize:=Align(current_procinfo.maxpushedparasize,16);
+                      end
+                    else
+                      localsize:=current_procinfo.maxpushedparasize;
                   end;
               end;
 
-            totalstackframesize:=localsize;
+            totalstackframesize:=0;
             { save modified integer registers }
             inc(totalstackframesize,
               save_regs(list,R_INTREGISTER,RS_X19,RS_X28,R_SUBWHOLE));
@@ -1955,7 +2027,13 @@ implementation
                 localsize:=align(localsize,16);
                 current_procinfo.final_localsize:=localsize;
                 g_stackpointer_alloc(list,localsize);
+                inc(totalstackframesize,localsize);
               end;
+
+            { Store total stack frame size for use by exceptfilter temp access.
+              This is the offset from FP to SP after prolog completes, including
+              saved registers and local variables. }
+            tcpuprocinfo(current_procinfo).total_stackframe_size:=totalstackframesize;
             { By default, we use the frame pointer to access parameters passed via
               the stack and the stack pointer to address local variables and temps
               because
@@ -1994,7 +2072,11 @@ implementation
           end;
 
         if not (pi_has_unwind_info in current_procinfo.flags) then
-          exit;
+          begin
+            if genloadframeforexcept then
+              gen_load_frame_for_exceptfilter(list);
+            exit;
+          end;
 
         { Generate unwind data for aarch64-win64 }
         seh_proc:=cai_seh_directive.create_name(ash_proc,current_procinfo.procdef.mangledname);
@@ -2015,6 +2097,9 @@ implementation
         else
           list.concatlist(templist);
         templist.free;
+
+        if genloadframeforexcept then
+          gen_load_frame_for_exceptfilter(list);
       end;
 
 
@@ -2149,14 +2234,32 @@ implementation
                   handle_reg_imm12_reg(list,A_ADD,OS_ADDR,NR_SP,current_procinfo.final_localsize,NR_SP,NR_IP0,false,true);
                 load_regs(list,R_MMREGISTER,RS_D8,RS_D15,R_SUBMMD);
                 load_regs(list,R_INTREGISTER,RS_X19,RS_X28,R_SUBWHOLE);
+                { on Windows also restore SP even if the add should be enough
+                  to have matching exit sequence to the entry sequence.
+                  Skip for exceptfilters where FP points to parent's frame, not local frame. }
+                if (target_info.system=system_aarch64_win64) and
+                   (current_procinfo.procdef.proctypeoption<>potype_exceptfilter) then
+                  a_load_reg_reg(list,OS_ADDR,OS_ADDR,NR_FP,NR_SP);
               end
             else if current_procinfo.final_localsize<>0 then
               begin
                 { restore stack pointer }
-                if pi_no_framepointer_needed in current_procinfo.flags then
+                { Note: for Windows we need to restore the stack using an ADD
+                        and to set FP back to SP }
+                if target_info.system=system_aarch64_win64 then
+                  begin
+                    handle_reg_imm12_reg(list,A_ADD,OS_ADDR,current_procinfo.framepointer,current_procinfo.final_localsize,
+                      current_procinfo.framepointer,NR_IP0,false,true);
+                    { Skip mov sp,fp for exceptfilters where FP points to parent's frame }
+                    if not (pi_no_framepointer_needed in current_procinfo.flags) and
+                       (current_procinfo.procdef.proctypeoption<>potype_exceptfilter) then
+                      a_load_reg_reg(list,OS_ADDR,OS_ADDR,NR_FP,NR_SP);
+                  end
+                else if pi_no_framepointer_needed in current_procinfo.flags then
                   handle_reg_imm12_reg(list,A_ADD,OS_ADDR,current_procinfo.framepointer,current_procinfo.final_localsize,
                     current_procinfo.framepointer,NR_IP0,false,true)
-                else
+                else if current_procinfo.procdef.proctypeoption<>potype_exceptfilter then
+                  { Skip for exceptfilters where FP points to parent's frame }
                   a_load_reg_reg(list,OS_ADDR,OS_ADDR,NR_FP,NR_SP);
               end;
 
@@ -2310,14 +2413,16 @@ implementation
                   basereplaced:=true;
                 end;
               if simple_ref_type(scaledop,opsize,postfix,ref)<>sr_simple then
-                make_simple_ref(list,scaledop,opsize,postfix,ref,NR_NO);
+                make_simple_ref(list,scaledop,opsize,postfix,ref,NR_NO,false);
               exit;
             end;
 {$endif dummy}
           if not forcepostindexing then
             begin
               ref.addressmode:=AM_OFFSET;
-              make_simple_ref(list,scaledop,opsize,postfix,ref,NR_NO);
+              { the offset of ref is changed after each copy operation, so
+                the page offset cannot be integrated into the reference }
+              make_simple_ref(list,scaledop,opsize,postfix,ref,NR_NO,false);
               { this may still cause problems if the final offset is no longer
                 a simple ref; it's a bit complicated to pass all information
                 through at all places and check that here, so play safe: we
@@ -2443,8 +2548,12 @@ implementation
           exit;
         sourcebasereplaced:=false;
         destbasereplaced:=false;
-        { maximum common alignment }
-        totalalign:=max(1,newalignment(source.alignment,dest.alignment));
+        { maximum common alignment; if unaligned accesses are supported, the
+          alignment does not matter }
+        if unaligned_access_supported then
+          totalalign:=8
+        else
+          totalalign:=max(1,newalignment(source.alignment,dest.alignment));
         { use a simple load/store? }
         if (len in [1,2,4,8]) and
            ((totalalign>=(len div 2)) or
@@ -2628,9 +2737,9 @@ implementation
       end;
 
 
-    procedure tcgaarch64.g_check_for_fpu_exception(list: TAsmList;force,clear : boolean);
+    procedure tcgaarch64.g_check_for_fpu_exception(list: TAsmList;force,clear,preserve_flags : boolean);
       var
-        r, tmpreg: TRegister;
+        r, rnzcv, tmpreg: TRegister;
         ai: taicpu;
         l1,l2: TAsmLabel;
       begin
@@ -2640,6 +2749,14 @@ implementation
           begin
             r:=getintregister(list,OS_INT);
             tmpreg:=getintregister(list,OS_INT);
+            if preserve_flags then
+              begin
+                rnzcv:=getintregister(list,OS_INT);
+                list.concat(taicpu.op_reg_reg(A_MRS,rnzcv,NR_NZCV));
+              end
+            else
+              { avoid warning }
+              rnzcv:=NR_WZR;
             list.concat(taicpu.op_reg_reg(A_MRS,r,NR_FPSR));
             list.concat(taicpu.op_reg_reg_const(A_AND,tmpreg,r,$1f));
             current_asmdata.getjumplabel(l1);
@@ -2656,6 +2773,8 @@ implementation
             cg.a_call_name(list,'FPC_THROWFPUEXCEPTION',false);
             dealloccpuregisters(list,R_INTREGISTER,paramanager.get_volatile_registers_int(pocall_default));
             a_label(list,l2);
+            if preserve_flags then
+              list.concat(taicpu.op_reg_reg(A_MSR,NR_NZCV,rnzcv));
             if clear then
               current_procinfo.FPUExceptionCheckNeeded:=false;
           end;
@@ -2671,6 +2790,110 @@ implementation
           end
         else
           internalerror(2020021901);
+      end;
+
+
+    procedure tcgaarch64.g_local_unwind(list: TAsmList; l: TAsmLabel);
+      var
+        para1,para2: tcgpara;
+        pd: tprocdef;
+        reg: tregister;
+        href: treference;
+      begin
+        if target_info.system<>system_aarch64_win64 then
+          begin
+            inherited g_local_unwind(list,l);
+            exit;
+          end;
+        pd:=search_system_proc('_fpc_local_unwind');
+        para1.init;
+        para2.init;
+        paramanager.getcgtempparaloc(list,pd,1,para1);
+        paramanager.getcgtempparaloc(list,pd,2,para2);
+        { On AArch64-Win64, pass FP+16 as TargetFrame for RtlUnwindEx.
+          Windows ARM64 computes EstablisherFrame as SP-at-function-entry.
+          Since the standard prolog saves FP/LR with "stp fp,lr,[sp,#-16]!",
+          SP-at-entry = FP + 16. RtlUnwindEx validates TargetFrame >= EstablisherFrame,
+          so passing FP alone fails (FP is 16 bytes below EstablisherFrame).
+          Passing FP+16 satisfies the validation and matches the frame correctly. }
+        reg:=getaddressregister(list);
+        a_op_const_reg_reg(list,OP_ADD,OS_ADDR,16,NR_FRAME_POINTER_REG,reg);
+        a_load_reg_cgpara(list,OS_ADDR,reg,para1);
+        { pass target label address }
+        para2.check_simple_location;
+        if para2.location^.loc in [LOC_CREGISTER,LOC_REGISTER] then
+          begin
+            paramanager.allocparaloc(list,para2.location);
+            reg:=para2.location^.register;
+          end
+        else
+          reg:=getaddressregister(list);
+        { ADR is simpler and doesn't require symbol table entries (±1MB range is sufficient for local labels) }
+        reference_reset_symbol(href,l,0,sizeof(pint),[]);
+        list.concat(taicpu.op_reg_ref(A_ADR,reg,href));
+        if not(para2.location^.loc in [LOC_CREGISTER,LOC_REGISTER]) then
+          a_load_reg_cgpara(list,OS_ADDR,reg,para2);
+        paramanager.freecgpara(list,para2);
+        paramanager.freecgpara(list,para1);
+        g_call(list,'_FPC_local_unwind');
+        para2.done;
+        para1.done;
+      end;
+
+
+    procedure tcgaarch64.adjust_exceptfilter_ref(var ref: treference; for_finalization: boolean);
+      var
+        stackframe_size: longint;
+      begin
+        { Convert SP-relative temps to FP-relative for exceptfilter on AArch64-Win64.
+          The exceptfilter ($fin$) has its own SP but receives parent's FP as x0
+          and sets its FP (x29) to that value. Temps were allocated with SP-relative
+          offsets in the parent function, so accessing them via SP in the exceptfilter
+          would fail. Convert to FP-relative using the parent's total stack frame size.
+          After parent's prolog: FP points to saved x29/x30, SP = FP - totalstackframesize.
+          A temp at [SP + X] is at [FP - totalstackframesize + X] = [FP + (X - totalstackframesize)].
+
+          This is called from two places:
+          1. ncgbas.pas (temprefnode) - during normal code gen for exceptfilter procs
+             for_finalization=false, current_procinfo IS the exceptfilter
+          2. hlcgobj.pas (finalizetempvariables) - during finalization for parent procs
+             for_finalization=true, current_procinfo is parent with exceptfilter finalize_procinfo }
+        if target_info.system<>system_aarch64_win64 then
+          exit;
+
+        if for_finalization then
+          begin
+            { Finalization context: current_procinfo is the parent,
+              finalize_procinfo is the exceptfilter we're generating finalization for }
+            if not assigned(current_procinfo.finalize_procinfo) then
+              exit;
+            if current_procinfo.finalize_procinfo.procdef.proctypeoption<>potype_exceptfilter then
+              exit;
+            if ref.base<>current_procinfo.framepointer then
+              exit;
+            if current_procinfo.framepointer=NR_FRAME_POINTER_REG then
+              exit;
+            stackframe_size:=tcpuprocinfo(current_procinfo).total_stackframe_size;
+          end
+        else
+          begin
+            { Normal code gen context: current_procinfo IS the exceptfilter.
+              Distinguish parent temps from handler temps using the boundary
+              saved in generate_code_exceptfilters. Parent temps (offset below
+              the boundary) must be converted to FP-relative to access the
+              parent's stack frame. Handler temps (offset at or above the
+              boundary) stay SP-relative in the handler's own stack frame. }
+            if current_procinfo.procdef.proctypeoption<>potype_exceptfilter then
+              exit;
+            if ref.base<>NR_STACK_POINTER_REG then
+              exit;
+            if ref.offset>=tcgprocinfo(current_procinfo.parent).exceptfilter_parent_tempend then
+              exit;
+            stackframe_size:=tcpuprocinfo(current_procinfo.parent).total_stackframe_size;
+          end;
+
+        ref.base:=NR_FRAME_POINTER_REG;
+        dec(ref.offset, stackframe_size);
       end;
 
 

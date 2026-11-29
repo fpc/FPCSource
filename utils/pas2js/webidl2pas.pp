@@ -130,9 +130,8 @@ end;
 function TWebIDLToPasApplication.ConfigWebIDLToPas : Boolean;
 
 var
-  A,ErrorMsg: String;
+  A: String;
   I : Integer;
-  ok: Boolean;
   L : TStrings;
 
 begin
@@ -160,6 +159,16 @@ begin
   else
     FWebIDLToPas.GlobalVars.CommaText:=A;
 
+  A:=GetOptionValue('b','banned');
+  if (Copy(A,1,1)='@') then
+    begin
+    Delete(A,1,1);
+    FWebIDLToPas.Banned.LoadFromFile(A);
+    end
+  else
+    FWebIDLToPas.Banned.CommaText:=A;
+
+
   if HasOption('l','list') then
     begin
     L:=TStringList.Create;
@@ -177,6 +186,18 @@ begin
       L.free;
     end;
     end;
+  if HasOption('reference') then
+    begin
+    A:=GetOptionValue('reference');
+    if (Copy(A,1,1)='@') then
+      begin
+      Delete(A,1,1);
+      FWebIDLToPas.ReferenceFileNames.LoadFromFile(A);
+      end
+    else
+      FWebIDLToPas.ReferenceFileNames.CommaText:=A;
+    end;
+
   InputFileName:=GetOptionValue('i','input');
   if (InputFileName='') then
   begin
@@ -231,7 +252,7 @@ end;
 procedure TWebIDLToPasApplication.DoRun;
 
 const
-  Short = 'ced::f:g:hi:m:n:o:pt:u:vw:x:rl:a';
+  Short = 'ced::f:g:hi:m:n:o:pt:u:vw:x:rl:ab';
   Long : Array of string = (
     'help',
     'constexternal',
@@ -251,7 +272,9 @@ const
     'extra:',
     'chrome',
     'list:',
-    'private'
+    'private',
+    'banned:',
+    'reference:'
     );
 
 
@@ -347,14 +370,18 @@ begin
   Writeln(StdErr,'-n  --include=Filename     Include file at end of interface.');
   Writeln(StdErr,'-o  --output=FileName      Output file. Defaults to unit name with .pas extension appended.');
   Writeln(StdErr,'-p  --optionsinheader      Add options to header of generated file.');
-  Writeln(StdErr,'-l  --used=types           A comma separated list of used IDL types. Only these types and necessary dependent types will be converted.');
-  Writeln(StdErr,'                           use @filename to load the globals from file.');
+  Writeln(StdErr,'-l  --list=types           A comma separated list of used IDL types. Only these types and necessary dependent types will be converted.');
+  Writeln(StdErr,'                           use @filename to load the list from file.');
+  Writeln(StdErr,'    --reference=files      A comma separated list of webidl files that the input refers to.');
+  Writeln(StdErr,'                           Their definitions are not converted: name their unit with -x.');
+  Writeln(StdErr,'                           use @filename to load the file names from file.');
   Writeln(StdErr,'-t  --typealiases=alias    A comma separated list of type aliases in Alias=Name form.');
   Writeln(StdErr,'                           use @filename to load the aliases from file.');
   Writeln(StdErr,'-u  --unitname=Name        name for unit. Defaults to input file without extension.');
   Writeln(StdErr,'-v  --verbose              Output some diagnostic information.');
   Writeln(StdErr,'-w  --webidlversion=V      Set web IDL version. Allowed values: v1 or v2.');
   Writeln(StdErr,'-x  --extra=units          Extra units to put in uses clause (comma separated list).');
+  Writeln(StdErr,'-b  --banned=list          List of classes that may not be added to the final file (exclude e.g. window classes for workers)');
   ExitCode:=Ord(Msg<>'');
   {AllowWriteln-}
 end;

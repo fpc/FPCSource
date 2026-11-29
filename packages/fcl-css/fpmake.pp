@@ -19,7 +19,7 @@ begin
     P.Directory:=ADirectory;
 {$endif ALLPACKAGES}
     P.Version:='3.3.1';
-    P.Options.Add('-S2h');
+    P.Options.Add('-S2hc');
     D:=P.Dependencies.Add('fcl-base');
 
     P.Author := 'Michael Van Canneyt';
@@ -28,7 +28,7 @@ begin
     P.Email := '';
     P.Description := 'CSS parsing and utility functions.';
     P.NeedLibC:= false;
-    P.OSes:=AllOSes-[embedded,msdos,win16,macosclassic,palmos,zxspectrum,msxdos,amstradcpc,sinclairql,human68k];
+    P.OSes:=AllOSes-[embedded,msdos,win16,macosclassic,palmos,zxspectrum,msxdos,amstradcpc,sinclairql,human68k,ps1,wasip2];
     if Defaults.CPU=jvm then
       P.OSes := P.OSes - [java,android];
 
@@ -46,10 +46,17 @@ begin
           AddUnit('fpcsstree');
           AddUnit('fpcssscanner');
         end;
-    T:=P.Targets.AddUnit('fpcssresolver.pas');
+    T:=P.Targets.AddUnit('fpcssresolver.pp');
       with T.Dependencies do
         AddUnit('fpcssparser');
     T:=P.Targets.AddUnit('fpcssutils.pp');
+      with T.Dependencies do
+        begin
+          AddUnit('fpcsstree');
+          AddUnit('fpcssscanner');
+          AddUnit('fpcssparser');
+        end;
+    T:=P.Targets.AddUnit('fpcssresparser.pp');
       with T.Dependencies do
         begin
           AddUnit('fpcsstree');

@@ -89,6 +89,7 @@ const
   SInvalidUnaryVarOp     = 'Invalid variant operation %s %s';
   SInvalidVarOpWithHResultWithPrefix = 'Invalid variant operation (%s%.8x)'+LineEnding+'%s';
   SNoError               = 'No error.';
+  SInstanceIsNotA        = ': %s is not a %s';
   SNoThreadSupport       = 'Threads not supported. Recompile program with thread driver.';
   SNoDynLibsSupport      = 'Dynamic libraries not supported. Recompile program with dynamic library driver.';
   SMissingWStringManager = 'Widestring manager not available. Recompile program with appropriate manager.';
@@ -111,6 +112,7 @@ const
   SUnkOSError            = 'An operating system call failed.';
   SUnknown               = 'Unknown run-time error code: ';
   SUnknownErrorCode      = 'Unknown error code: %d';
+  SUnknownLocaleName     = 'Unknown locale name: "%s"';
   SVarArrayBounds        = 'Variant array bounds error';
   SVarArrayCreate        = 'Variant array cannot be created';
   SVarArrayLocked        = 'Variant array locked';
@@ -142,6 +144,7 @@ const
   SCharacterIndexOutOfBounds    = 'character index out of bounds [%d]';
   SInvalidDestinationArray      = 'invalid destination array';
   SInvalidDestinationIndex      = 'invalid destination index [%d]';
+  SNoMappingForUnicodeCharacter = 'No mapping for the Unicode character exists in the target multi-byte code page';
 
   SNoArrayMatch                 = 'Can''t match any allowed value at pattern position %d, string position %d.';
   SNoCharMatch                  = 'Mismatch char "%s" <> "%s" at pattern position %d, string position %d.';

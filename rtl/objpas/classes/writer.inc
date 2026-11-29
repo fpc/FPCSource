@@ -100,6 +100,7 @@ begin
     Raise EWriteError.Create(SEmptyStreamIllegalWriter);
   FStream := Stream;
   FBufSize := BufSize;
+  FDelphiCompatible := DelphiCompatibleStreams;
   GetMem(FBuffer, BufSize);
 end;
 
@@ -122,7 +123,7 @@ end;
 procedure TBinaryObjectWriter.WriteSignature;
 
 begin
-  if Version=TBinaryObjectReader.TBOVersion.boVersion1 then
+  if (Version=TBinaryObjectReader.TBOVersion.boVersion1) and not DelphiCompatible then
     Write(FilerSignature1, SizeOf(FilerSignature1))
   else
     Write(FilerSignature, SizeOf(FilerSignature));
@@ -143,7 +144,7 @@ begin
       WriteInteger(ChildPos);
   end;
 
-  if Version=TBinaryObjectReader.TBOVersion.boVersion1 then
+  if (Version=TBinaryObjectReader.TBOVersion.boVersion1) and not DelphiCompatible then
     WriteString(Component.UnitName+TBinaryObjectReader.UnitnameSeparator+Component.ClassName)
   else
     WriteStr(Component.ClassName);
@@ -196,12 +197,32 @@ begin
   WriteValue(vaSingle);
   WriteDWord(longword(Value));
 end;
+
+procedure TBinaryObjectWriter.WriteDouble(const Value: Double);
+var
+  r: record
+    case byte of
+      1: (q: qword);
+      2: (d: double);
+  end;
+begin
+  r.d:=Value;
+  WriteValue(vaDouble);
+  WriteQWord(r.q);
+end;
 {$endif}
 
 procedure TBinaryObjectWriter.WriteCurrency(const Value: Currency);
+var
+  r: record
+    case byte of
+      1: (q: qword);
+      2: (c: currency);
+  end;
 begin
+  r.c:=Value;
   WriteValue(vaCurrency);
-  WriteQWord(qword(Value));
+  WriteQWord(r.q);
 end;
 
 
@@ -352,7 +373,7 @@ begin
     {$ENDIF}
   end;
 end;
-                      
+
 procedure TBinaryObjectWriter.WriteUnicodeString(const Value: UnicodeString);
 var len : longword;
 {$IFDEF ENDIAN_BIG}
@@ -461,6 +482,12 @@ var
   b: byte;
 begin
   b := byte(Value);
+  if DelphiCompatible then
+    case Value of
+      vaUString : b := byte(vaWString);
+      vaQWord : b := byte(vaInt64);
+      vaDouble : b := TBinaryObjectReader.DelphiDoubleValue;
+    end;
   Write(b, 1);
 end;
 
@@ -515,6 +542,17 @@ end;
 function TWriter.CreateDriver(Stream: TStream; BufSize: Integer): TAbstractObjectWriter;
 begin
   Result := TBinaryObjectWriter.Create(Stream, BufSize);
+end;
+
+function TWriter.GetDelphiCompatible: Boolean;
+begin
+  Result := (FDriver is TBinaryObjectWriter) and TBinaryObjectWriter(FDriver).DelphiCompatible;
+end;
+
+procedure TWriter.SetDelphiCompatible(aValue: Boolean);
+begin
+  if FDriver is TBinaryObjectWriter then
+    TBinaryObjectWriter(FDriver).DelphiCompatible := aValue;
 end;
 
 Type
@@ -705,9 +743,9 @@ Var
   SRoot, SRootA : TComponent;
   SList : TStringList;
   SPos, I , SAncestorPos: Integer;
-  
+
 begin
-  // Write children list. 
+  // Write children list.
   // While writing children, the ancestor environment must be saved
   // This is recursive...
   SRoot:=FRoot;
@@ -733,10 +771,10 @@ begin
       Component.GetChildren(@WriteComponent, FRoot);
     Finally
       If Assigned(Fancestors) then
-        For I:=0 to FAncestors.Count-1 do 
+        For I:=0 to FAncestors.Count-1 do
           FAncestors.Objects[i].Free;
       FreeAndNil(FAncestors);
-    end;    
+    end;
   finally
     FAncestors:=Slist;
     FRoot:=SRoot;
@@ -747,7 +785,7 @@ begin
 end;
 
 procedure TWriter.WriteComponentData(Instance: TComponent);
-var 
+var
   Flags: TFilerFlags;
 begin
   Flags := [];
@@ -789,6 +827,11 @@ end;
 procedure TWriter.WriteSingle(const Value: Single);
 begin
   Driver.WriteSingle(Value);
+end;
+
+procedure TWriter.WriteDouble(const Value: Double);
+begin
+  Driver.WriteDouble(Value);
 end;
 {$endif}
 
@@ -845,12 +888,12 @@ var PropCount,i : integer;
     PropList  : PPropList;
 begin
   PropCount:=GetPropList(Instance,PropList);
-  if PropCount>0 then 
+  if PropCount>0 then
     try
       for i := 0 to PropCount-1 do
         if IsStoredProp(Instance,PropList^[i]) then
           WriteProperty(Instance,PropList^[i]);
-    Finally    
+    Finally
       Freemem(PropList);
     end;
   Instance.DefineProperties(Self);
@@ -1076,7 +1119,7 @@ begin
             if (AncestorObj<> ObjValue) and
              (TComponent(AncestorObj).Owner = FRootAncestor) and
              (TComponent(ObjValue).Owner = Root) and
-             (UpperCase(TComponent(AncestorObj).Name) = UpperCase(TComponent(ObjValue).Name)) then
+             (SameText(TComponent(AncestorObj).Name,TComponent(ObjValue).Name)) then
             begin
               // different components, but with the same name
               // treat it like an override
@@ -1099,7 +1142,7 @@ begin
           begin
           { Subcomponents are streamed the same way as persistents }
           if ObjValue.InheritsFrom(TComponent)
-            and ((not (csSubComponent in TComponent(ObjValue).ComponentStyle)) 
+            and ((not (csSubComponent in TComponent(ObjValue).ComponentStyle))
                  or ((TComponent(ObjValue).Owner<>Instance) and (TComponent(ObjValue).Owner<>Nil))) then
             begin
             Component := TComponent(ObjValue);
@@ -1125,7 +1168,7 @@ begin
                 Name:=C.Name + Name;
                 C:= C.Owner;
                 end;
-              if (C=nil) and (Component.Owner=nil) then 
+              if (C=nil) and (Component.Owner=nil) then
                 if (Name<>'') then              //foreign root
                   Name:=Name+'.Owner';
               if Length(Name) > 0 then
@@ -1215,7 +1258,7 @@ begin
               if (AncestorObj<> Component) and
                (TComponent(AncestorObj).Owner = FRootAncestor) and
                (Component.Owner = Root) and
-               (UpperCase(TComponent(AncestorObj).Name) = UpperCase(Component.Name)) then
+               (SameText(TComponent(AncestorObj).Name,Component.Name)) then
               begin
                 // different components, but with the same name
                 // treat it like an override
@@ -1302,4 +1345,11 @@ procedure TAbstractObjectWriter.FlushBuffer;
 begin
   // Do nothing
 end;
+
+{$ifndef FPUNONE}
+procedure TAbstractObjectWriter.WriteDouble(const Value: Double);
+begin
+  WriteFloat(Value);
+end;
+{$endif}
 

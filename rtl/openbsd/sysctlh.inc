@@ -135,7 +135,7 @@ CONST
         KERN_RND                = 31;   { struct: rnd(Name:4) statistics }
         KERN_NOSUIDCOREDUMP     = 32;   { int: no setuid coredumps ever }
         KERN_FSYNC              = 33;   { int: file synchronization support }
-        KERN_SYSVMSG            = 34;   { int: SysV message queue suppoprt }
+        KERN_SYSVMSG            = 34;   { int: SysV message queue support }
         KERN_SYSVSEM            = 35;   { int: SysV semaphore support }
         KERN_SYSVSHM            = 36;   { int: SysV shared memory support }
         KERN_ARND               = 37;   { int: random integer from arc4rnd }
@@ -461,7 +461,12 @@ CONST
         AF_KEY          = 30;
         pseudo_AF_HDRCMPLT = 31;                { Used by BPF to not rewrite headers
                                            in interface output routine }
-        AF_MAX          = 32;
+        AF_BLUETOOTH    = 32;           { Bluetooth }
+        AF_MPLS         = 33;           { MPLS }
+        pseudo_AF_PFLOW = 34;           { pflow }
+        pseudo_AF_PIPEX = 35;           { PIPEX }
+        AF_FRAME        = 36;           { frame (Ethernet) sockets }
+        AF_MAX          = 37;
 
 {
  * Protocol families, same as address families for now.
@@ -498,6 +503,12 @@ CONST
         PF_ENCAP        = AF_ENCAP       ;
         PF_SIP          = AF_SIP         ;
         PF_KEY          = AF_KEY         ;
+        PF_BPF          = pseudo_AF_HDRCMPLT;
+        PF_BLUETOOTH    = AF_BLUETOOTH   ;
+        PF_MPLS         = AF_MPLS        ;
+        PF_PFLOW        = pseudo_AF_PFLOW;
+        PF_PIPEX        = pseudo_AF_PIPEX;
+        PF_FRAME        = AF_FRAME       ;
         PF_MAX          = AF_MAX         ;
 
 {
@@ -680,7 +691,7 @@ CONST
 }
         IP_OPTIONS              = 1;    { buf/ip_opts; set/get IP options }
         IP_HDRINCL              = 2;    { int; header is included with data }
-        IP_TOS                  = 3;    { int; IP type of service and preced. }
+        IP_TOS                  = 3;    { int; IP type of service and precede. }
         IP_TTL                  = 4;    { int; IP time to live }
         IP_RECVOPTS             = 5;    { bool; receive all IP opts w/dgram }
         IP_RECVRETOPTS          = 6;    { bool; receive IP opts for response }
@@ -694,7 +705,7 @@ CONST
 
 { 14-17 left empty for future compatibility with FreeBSD }
 
-        IP_PORTRANGE            = 19;   { int; range to choose for unspec port }
+        IP_PORTRANGE            = 19;   { int; range to choose for unspecified port }
         IP_AUTH_LEVEL           = 20;   { int; authentication used }
         IP_ESP_TRANS_LEVEL      = 21;   { int; transport encryption }
         IP_ESP_NETWORK_LEVEL    = 22;   { int; full-packet encryption }
@@ -875,7 +886,7 @@ CONST
         IPCTL_IPPORT_HILASTAUTO = 10;
         IPCTL_IPPORT_MAXQUEUE   = 11;
         IPCTL_ENCDEBUG          = 12;
-{$ifdef obssolete}
+{$ifdef obsolete}
         IPCTL_GIF_TTL           = 13;   { default TTL for gif encap packet }
 {$endif}
         IPCTL_IPSEC_EXPIRE_ACQUIRE = 14;   { How long to wait for key mgmt. }

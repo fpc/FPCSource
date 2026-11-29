@@ -31,6 +31,9 @@ interface
 
     function statement_block(starttoken : ttoken) : tnode;
 
+    { parses an if-, case- or try-expression, if modeswitch statementexpressions is enabled }
+    function statement_expr(var p1 : tnode) : boolean;
+
     { reads an assembler block }
     function assembler_block : tnode;
 
@@ -50,36 +53,379 @@ implementation
        paramgr,
        { pass 1 }
        pass_1,htypechk,
-       nutils,ngenutil,nbas,ncal,nmem,nset,ncnv,ncon,nld,nflw,
+       nutils,ngenutil,nbas,ncal,nmem,nset,ncnv,ncon,nld,nflw,ninl,
        { parser }
        scanner,
        pbase,ptype,pexpr,
        { codegen }
        procinfo,cgbase,
        { assembler reader }
-       rabase;
+       rabase,
+       { scanner }
+       switches;
 
 
     function statement : tnode;forward;
 
 
+    function is_anonymous_procdef(def : tdef) : boolean;
+      begin
+        result:=assigned(def) and
+                (def.typ=procdef) and
+                (po_anonymous in tprocdef(def).procoptions);
+      end;
+
+
+    { returns the common type of olddef and the type of branchtree,
+      oldtree is the node that determines the type }
+    function branch_type(olddef : tdef; branchtree : tnode; var oldtree : tnode) : tdef;
+
+      function commonancestor(c1,c2 : tobjectdef; var a : tdef) : boolean;
+        var
+          curr, check : tobjectdef;
+        begin
+          result:=false;
+          curr:=c1;
+          while assigned(curr) do
+            begin
+              check:=c2;
+              while assigned(check) do
+                begin
+                  if check=curr then
+                    begin
+                      result:=true;
+                      a:=curr;
+                      exit;
+                    end;
+                  check:=check.childof;
+                end;
+              curr:=curr.childof;
+            end;
+        end;
+
+      function is_constructor_branch(n : tnode) : boolean;
+        begin
+          result:=assigned(n) and
+            (n.nodetype=arrayconstructorn) and
+            is_array_constructor(n.resultdef);
+        end;
+
+      function is_empty_constructor_branch(n : tnode) : boolean;
+        begin
+          result:=is_constructor_branch(n) and
+            not assigned(tarrayconstructornode(n).left);
+        end;
+
+      { a bare [..] has an array constructor def, which cannot be the type
+        of the result temp -> use a set if possible, otherwise a dynamic array }
+      function constructor_def(n : tnode) : tdef;
+
+        { true if all constant elements fit into a set }
+        function constants_fit_set : boolean;
+          var
+            hp, ele : tnode;
+          begin
+            result:=true;
+            hp:=n;
+            while assigned(hp) do
+              begin
+                ele:=tarrayconstructornode(hp).left;
+                if assigned(ele) and (ele.nodetype=arrayconstructorrangen) then
+                  begin
+                    if (tarrayconstructorrangenode(ele).left.nodetype=ordconstn) and
+                        ((tordconstnode(tarrayconstructorrangenode(ele).left).value<0) or
+                         (tordconstnode(tarrayconstructorrangenode(ele).left).value>255)) then
+                      exit(false);
+                    ele:=tarrayconstructorrangenode(ele).right;
+                  end;
+                if assigned(ele) and
+                    (ele.nodetype=ordconstn) and
+                    ((tordconstnode(ele).value<0) or
+                     (tordconstnode(ele).value>255)) then
+                  exit(false);
+                hp:=tarrayconstructornode(hp).right;
+              end;
+          end;
+
+        { report the first element, whose type differs from the first element,
+          e.g. [1,'a'] }
+        procedure report_mixed_types;
+          var
+            hp : tnode;
+            firstdef : tdef;
+          begin
+            firstdef:=tarrayconstructornode(n).left.resultdef;
+            hp:=tarrayconstructornode(n).right;
+            while assigned(hp) do
+              begin
+                if compare_defs(firstdef,tarrayconstructornode(hp).left.resultdef,
+                    tarrayconstructornode(hp).left.nodetype)=te_incompatible then
+                  begin
+                    MessagePos1(tarrayconstructornode(hp).left.fileinfo,type_e_wrong_type_in_array_constructor,
+                      tarrayconstructornode(hp).left.resultdef.typename);
+                    exit;
+                  end;
+                hp:=tarrayconstructornode(hp).right;
+              end;
+            MessagePos1(n.fileinfo,type_e_wrong_type_in_array_constructor,firstdef.typename);
+          end;
+
+        var
+          hp : tnode;
+          eledef : tdef;
+          arrdef : tarraydef;
+        begin
+          result:=n.resultdef;
+          if ((tarraydef(n.resultdef).arrayoptions*[ado_IsVariant,ado_IsArrayOfConst])<>[]) and
+              assigned(tarrayconstructornode(n).left) then
+            begin
+              report_mixed_types;
+              exit(generrordef);
+            end;
+          if constants_fit_set and arrayconstructor_can_be_set(n) then
+            begin
+              hp:=arrayconstructor_to_set(n.getcopy,true);
+              result:=hp.resultdef;
+              hp.free;
+              exit;
+            end;
+          eledef:=tarraydef(n.resultdef).elementdef;
+          if (eledef=nil) or
+              (eledef.typ=undefineddef) or
+              is_void(eledef) then
+            exit;
+          { constants have the smallest fitting type, e.g. [1000] is smallint
+            -> widen to the default integer types }
+          if is_integer(eledef) and (eledef.typ=orddef) then
+            begin
+              if (torddef(eledef).low>=low(longint)) and
+                  (torddef(eledef).high<=high(longint)) then
+                eledef:=s32inttype
+              else if torddef(eledef).high<=high(int64) then
+                eledef:=s64inttype;
+            end;
+          arrdef:=carraydef.create(0,-1,sizesinttype);
+          include(arrdef.arrayoptions,ado_IsDynamicArray);
+          arrdef.elementdef:=eledef;
+          result:=arrdef;
+        end;
+
+      var
+        branchdef : tdef;
+        cmp : tequaltype;
+        bcons, ocons : boolean;
+      begin
+        if not assigned(branchtree) or
+            not assigned(branchtree.resultdef) or
+            (branchtree.resultdef.typ=errordef) then
+          exit(olddef);
+
+        branchdef:=branchtree.resultdef;
+        bcons:=is_constructor_branch(branchtree);
+        if not assigned(olddef) then
+          begin
+            oldtree:=branchtree;
+            if bcons then
+              exit(constructor_def(branchtree));
+            exit(branchdef);
+          end;
+
+        { bare [..] branches: a concrete type of another branch wins }
+        ocons:=is_constructor_branch(oldtree);
+        if bcons and not ocons then
+          exit(olddef);
+        if ocons and not bcons then
+          begin
+            oldtree:=branchtree;
+            exit(branchdef);
+          end;
+        if bcons and ocons then
+          begin
+            if is_empty_constructor_branch(branchtree) then
+              exit(olddef);
+            branchdef:=constructor_def(branchtree);
+            if is_empty_constructor_branch(oldtree) then
+              begin
+                oldtree:=branchtree;
+                exit(branchdef);
+              end;
+            if (olddef.typ=setdef) and is_dynamic_array(branchdef) then
+              begin
+                oldtree:=branchtree;
+                exit(branchdef);
+              end;
+            if is_dynamic_array(olddef) and (branchdef.typ=setdef) then
+              exit(olddef);
+            if is_dynamic_array(olddef) and is_dynamic_array(branchdef) then
+              begin
+                { use the bigger element type }
+                cmp:=compare_defs(tarraydef(olddef).elementdef,tarraydef(branchdef).elementdef,nothingn);
+                if (cmp<te_equal) and
+                    (cmp>compare_defs(tarraydef(branchdef).elementdef,tarraydef(olddef).elementdef,nothingn)) then
+                  begin
+                    oldtree:=branchtree;
+                    exit(branchdef);
+                  end;
+                exit(olddef);
+              end;
+            if (olddef.typ<>setdef) or (branchdef.typ<>setdef) then
+              exit(olddef);
+            { two sets: combine below }
+          end;
+
+        { anonymous functions get their type when the statement expression
+          is converted to a procvar or function reference, see ncnv }
+        if is_anonymous_procdef(olddef) then
+          exit(olddef);
+        if is_anonymous_procdef(branchdef) then
+          begin
+            oldtree:=branchtree;
+            exit(branchdef);
+          end;
+
+        { combining string/char types }
+        { char and empty string: a char cannot be converted to an empty char array }
+        if (is_anychar(olddef) and is_chararray(branchdef) and
+              (tarraydef(branchdef).elecount=0)) or
+            (is_anychar(branchdef) and is_chararray(olddef) and
+              (tarraydef(olddef).elecount=0)) then
+          begin
+            if is_widechar(olddef) or is_widechar(branchdef) then
+              result:=cwidestringtype
+            else
+              result:=cshortstringtype;
+          end
+        else if (is_anychar(olddef) or is_chararray(olddef)) and is_string(branchdef) then
+          result:=branchdef
+        else if is_widestring(branchdef) or is_widestring(olddef) or
+                ((is_ansistring(olddef) or is_chararray(olddef)) and is_widechar(branchdef)) then
+          result:=cwidestringtype
+        else if is_unicodestring(branchdef) or is_unicodestring(olddef) then
+          result:=cunicodestringtype
+        else if is_char(olddef) and is_widechar(branchdef) then
+          result:=cwidechartype
+        { constant strings: use longest }
+        else if is_chararray(olddef) and is_chararray(branchdef) then
+          begin
+            result:=olddef;
+            if tarraydef(olddef).elecount<tarraydef(branchdef).elecount then
+              result:=branchdef;
+            { only a string constant node can be converted to another char array,
+              e.g. not a nested statement expression -> use a string }
+            if (branchdef<>olddef) and
+                (((result=olddef) and not is_conststringnode(branchtree)) or
+                 ((result=branchdef) and not is_conststringnode(oldtree))) then
+              begin
+                if (tarraydef(olddef).elecount<=255) and
+                    (tarraydef(branchdef).elecount<=255) then
+                  result:=cshortstringtype
+                else
+                  result:=cansistringtype;
+              end;
+          end
+        { shortstrings: use longest }
+        else if is_shortstring(olddef) and is_shortstring(branchdef) then
+          begin
+            result:=olddef;
+            if tstringdef(olddef).len<tstringdef(branchdef).len then
+              result:=branchdef;
+          end
+        { combine with variant results in a variant }
+        else if (olddef.typ=variantdef) or (branchdef.typ=variantdef) then
+          result:=cvarianttype
+        else if (olddef.typ=objectdef) and (branchdef.typ=objectdef) and
+                commonancestor(tobjectdef(olddef),tobjectdef(branchdef),result) then
+          { result set by commonancestor }
+        else
+          begin
+            { combine to biggest }
+            result:=olddef;
+            cmp:=compare_defs(olddef,branchdef,oldtree.nodetype);
+            if (cmp<te_equal) and
+                (cmp>compare_defs(branchdef,olddef,branchtree.nodetype)) then
+              result:=branchdef;
+          end;
+
+        if result<>olddef then
+          oldtree:=branchtree;
+      end;
+
+
+    { creates a temp for the result of a statement expression block }
+    function create_stmt_expr_block(resdef : tdef; out statements : tstatementnode;
+        out resultvar : ttempcreatenode) : tnode;
+      begin
+        result:=internalstatements(statements);
+        resultvar:=ctempcreatenode.create(resdef,resdef.size,tt_persistent,
+                                          not is_anonymous_procdef(resdef));
+        addstatement(statements,resultvar);
+      end;
+
+
+    procedure finish_stmt_expr_block(statements : tstatementnode;
+        resultvar : ttempcreatenode; valuenode : tnode);
+      begin
+        addstatement(statements,valuenode);
+        addstatement(statements,ctempdeletenode.create_normal_temp(resultvar));
+        addstatement(statements,ctemprefnode.create(resultvar));
+      end;
+
+
+    function if_stmt_expr : tnode;
+      var
+        ex, if_a, else_a, typenode : tnode;
+        statements : tstatementnode;
+        resultvar : ttempcreatenode;
+        resdef : tdef;
+      begin
+        consume(_IF);
+        ex:=comp_expr([ef_accept_equal]);
+        consume(_THEN);
+        if_a:=expr(true);
+        consume(_ELSE);
+        else_a:=expr(true);
+
+        typenode:=nil;
+        resdef:=branch_type(nil,if_a,typenode);
+        resdef:=branch_type(resdef,else_a,typenode);
+        if not assigned(resdef) then
+          begin
+            { errors have already been reported }
+            ex.free;
+            if_a.free;
+            else_a.free;
+            result:=cerrornode.create;
+            exit;
+          end;
+        result:=create_stmt_expr_block(resdef,statements,resultvar);
+        if is_anonymous_procdef(resdef) then
+          finish_stmt_expr_block(statements,resultvar,cifnode.create(ex,if_a,else_a))
+        else
+          finish_stmt_expr_block(statements,resultvar,
+            cifnode.create(ex,
+              cassignmentnode.create(ctemprefnode.create(resultvar),if_a),
+              cassignmentnode.create(ctemprefnode.create(resultvar),else_a)));
+        exit;
+      end;
+
     function if_statement : tnode;
       var
-         ex,if_a,else_a : tnode;
+        ex, if_a, else_a : tnode;
       begin
-         consume(_IF);
-         ex:=comp_expr([ef_accept_equal]);
-         consume(_THEN);
-         if not(token in endtokens) then
-           if_a:=statement
-         else
-           if_a:=nil;
+        consume(_IF);
+        ex:=comp_expr([ef_accept_equal]);
+        consume(_THEN);
 
-         if try_to_consume(_ELSE) then
-            else_a:=statement
-         else
-           else_a:=nil;
-         result:=cifnode.create(ex,if_a,else_a);
+        if not(current_scanner.token in endtokens) then
+          if_a:=statement
+        else
+          if_a:=nil;
+
+        if try_to_consume(_ELSE) then
+          else_a:=statement
+        else
+          else_a:=nil;
+        result:=cifnode.create(ex,if_a,else_a);
       end;
 
     { creates a block (list) of statements, til the next END token }
@@ -91,7 +437,7 @@ implementation
       begin
          first:=nil;
          last:=nil;
-         while token<>_END do
+         while current_scanner.token<>_END do
            begin
               if first=nil then
                 begin
@@ -114,179 +460,299 @@ implementation
       end;
 
 
+    { parses "case <expr> of" }
+    function read_case_head(out casedef : tdef; out casedeferror, caseofstring : boolean) : tcasenode;
+      var
+        caseexpr : tnode;
+      begin
+        consume(_CASE);
+        caseexpr:=comp_expr([ef_accept_equal]);
+        { determines result type }
+        do_typecheckpass(caseexpr);
+        { variants must be accepted, but first they must be converted to integer }
+        if caseexpr.resultdef.typ=variantdef then
+          begin
+            caseexpr:=ctypeconvnode.create_internal(caseexpr,sinttype);
+            do_typecheckpass(caseexpr);
+          end;
+        set_varstate(caseexpr,vs_read,[vsf_must_be_valid]);
+        casedeferror:=false;
+        casedef:=caseexpr.resultdef;
+        { case of string must be rejected in delphi-,tp7-,mac-pas modes. }
+        caseofstring :=
+          ([m_delphi, m_mac, m_tp7] * current_settings.modeswitches = []) and
+          is_string(casedef);
+
+        if (not assigned(casedef)) or
+            ( not(is_ordinal(casedef)) and (not caseofstring) ) then
+        begin
+          CGMessage(type_e_ordinal_or_string_expr_expected);
+          { create a valid tree }
+          caseexpr.free;
+          caseexpr:=cordconstnode.create(0,u32inttype,false);
+          { set error flag so no rangechecks are done }
+          casedeferror:=true;
+         end;
+        { Create casenode }
+        result:=ccasenode.create(caseexpr);
+        consume(_OF);
+      end;
+
+
+    { parses the labels of one case block, including the colon }
+    procedure read_case_labels(casenode : tcasenode; casedef : tdef; blockid : longint;
+        casedeferror, caseofstring : boolean);
+      var
+        p : tnode;
+        hl1,hl2 : TConstExprInt;
+        sl1,sl2 : tstringconstnode;
+      begin
+        repeat
+          p:=expr(true);
+          if is_widechar(casedef) then
+            begin
+              if (p.nodetype=rangen) then
+                begin
+                  trangenode(p).left:=ctypeconvnode.create(trangenode(p).left,cwidechartype);
+                  trangenode(p).right:=ctypeconvnode.create(trangenode(p).right,cwidechartype);
+                  do_typecheckpass(trangenode(p).left);
+                  do_typecheckpass(trangenode(p).right);
+                end
+              else
+                begin
+                  p:=ctypeconvnode.create(p,cwidechartype);
+                  do_typecheckpass(p);
+                end;
+            end
+          else
+            begin
+              if is_char(casedef) and is_widechar(p.resultdef) then
+                begin
+                  if (p.nodetype=ordconstn) then
+                    begin
+                      p:=ctypeconvnode.create(p,cansichartype);
+                      do_typecheckpass(p);
+                    end
+                  else if (p.nodetype=rangen) then
+                    begin
+                      trangenode(p).left:=ctypeconvnode.create(trangenode(p).left,cansichartype);
+                      trangenode(p).right:=ctypeconvnode.create(trangenode(p).right,cansichartype);
+                      do_typecheckpass(trangenode(p).left);
+                      do_typecheckpass(trangenode(p).right);
+                    end;
+                end;
+            end;
+          hl1:=0;
+          hl2:=0;
+          sl1:=nil;
+          sl2:=nil;
+          if (p.nodetype=rangen) then
+            begin
+              { range }
+
+              { type check for string case statements }
+              if caseofstring and
+                is_conststring_or_constcharnode(trangenode(p).left) and
+                is_conststring_or_constcharnode(trangenode(p).right) then
+              begin
+                { we need stringconstnodes, even if expression contains single chars }
+                sl1 := get_string_value(trangenode(p).left, tstringdef(casedef));
+                sl2 := get_string_value(trangenode(p).right, tstringdef(casedef));
+                if sl1.fullcompare(sl2) > 0 then
+                  CGMessage(parser_e_case_lower_less_than_upper_bound);
+              end
+
+              { type checking for ordinal case statements }
+              else if (not caseofstring) and
+                is_subequal(casedef, trangenode(p).left.resultdef) and
+                is_subequal(casedef, trangenode(p).right.resultdef) then
+                begin
+                  hl1:=get_ordinal_value(trangenode(p).left);
+                  hl2:=get_ordinal_value(trangenode(p).right);
+                  if hl1>hl2 then
+                    CGMessage(parser_e_case_lower_less_than_upper_bound);
+                  if not casedeferror then
+                    begin
+                      adaptrange(casedef,hl1,false,false,cs_check_range in current_settings.localswitches);
+                      adaptrange(casedef,hl2,false,false,cs_check_range in current_settings.localswitches);
+                    end;
+                end
+              else
+                CGMessage(parser_e_case_mismatch);
+
+              if caseofstring then
+                casenode.addlabel(blockid,sl1,sl2)
+              else
+                casenode.addlabel(blockid,hl1,hl2);
+            end
+          else
+            begin
+              { single value }
+
+              { type check for string / ordinal case statements }
+              if (caseofstring and (not is_conststring_or_constcharnode(p))) or
+                ((not caseofstring) and (not is_subequal(casedef, p.resultdef))) then
+                CGMessage(parser_e_case_mismatch);
+
+              if caseofstring then
+                begin
+                  sl1:=get_string_value(p, tstringdef(casedef));
+                  casenode.addlabel(blockid,sl1,sl1);
+                end
+              else
+                begin
+                  hl1:=get_ordinal_value(p);
+                  if not casedeferror then
+                    adaptrange(casedef,hl1,false,false,cs_check_range in current_settings.localswitches);
+                  casenode.addlabel(blockid,hl1,hl1);
+                end;
+            end;
+
+          p.free;
+          p := nil;
+          sl1.free;
+          sl1 := nil;
+          sl2.free;
+          sl2 := nil;
+
+          if current_scanner.token=_COMMA then
+            consume(_COMMA)
+          else
+            break;
+        until false;
+        consume(_COLON);
+      end;
+
+
+    procedure consume_case_else;
+      begin
+        if ([m_iso,m_extpas]*current_settings.modeswitches)<>[] then
+          consume(_OTHERWISE)
+        else if not try_to_consume(_ELSE) then
+          consume(_OTHERWISE);
+      end;
+
+
     function case_statement : tnode;
       var
-         casedef : tdef;
-         caseexpr,p : tnode;
-         blockid : longint;
-         hl1,hl2 : TConstExprInt;
-         sl1,sl2 : tstringconstnode;
-         casedeferror, caseofstring : boolean;
-         casenode : tcasenode;
+        casedef : tdef;
+        blockid : longint;
+        casedeferror, caseofstring : boolean;
+        casenode : tcasenode;
       begin
-         consume(_CASE);
-         caseexpr:=comp_expr([ef_accept_equal]);
-         { determines result type }
-         do_typecheckpass(caseexpr);
-         { variants must be accepted, but first they must be converted to integer }
-         if caseexpr.resultdef.typ=variantdef then
-           begin
-             caseexpr:=ctypeconvnode.create_internal(caseexpr,sinttype);
-             do_typecheckpass(caseexpr);
-           end;
-         set_varstate(caseexpr,vs_read,[vsf_must_be_valid]);
-         casedeferror:=false;
-         casedef:=caseexpr.resultdef;
-         { case of string must be rejected in delphi-, }
-         { tp7/bp7-, mac-compatibility modes.          }
-         caseofstring :=
-           ([m_delphi, m_mac, m_tp7] * current_settings.modeswitches = []) and
-           is_string(casedef);
+        casenode:=read_case_head(casedef,casedeferror,caseofstring);
 
-         if (not assigned(casedef)) or
-            ( not(is_ordinal(casedef)) and (not caseofstring) ) then
+        { Parse all case blocks }
+        blockid:=0;
+        repeat
+          { maybe an instruction has more case labels }
+          read_case_labels(casenode,casedef,blockid,casedeferror,caseofstring);
+
+          { add instruction block }
+          casenode.addblock(blockid,statement);
+
+          { next block }
+          inc(blockid);
+
+          if not(current_scanner.token in [_ELSE,_OTHERWISE,_END]) then
+            consume(_SEMICOLON);
+        until (current_scanner.token in [_ELSE,_OTHERWISE,_END]);
+
+        if (current_scanner.token in [_ELSE,_OTHERWISE]) then
           begin
-            CGMessage(type_e_ordinal_or_string_expr_expected);
-            { create a correct tree }
-            caseexpr.free;
-            caseexpr:=cordconstnode.create(0,u32inttype,false);
-            { set error flag so no rangechecks are done }
-            casedeferror:=true;
+            consume_case_else;
+            casenode.addelseblock(statements_til_end);
+          end
+        else
+          consume(_END);
+
+        result:=casenode;
+      end;
+
+
+    function case_stmt_expr : tnode;
+      var
+        casedef : tdef;
+        blockid : longint;
+        casedeferror, caseofstring : boolean;
+        casenode : tcasenode;
+        resdef : tdef;
+        typenode : tnode;
+        i : longint;
+        statements : tstatementnode;
+        resultvar : ttempcreatenode;
+
+      function read_branch : tnode;
+        begin
+          result:=expr(true);
+          resdef:=branch_type(resdef,result,typenode);
+        end;
+
+      { true if the case labels cover all values of the case expression }
+      function is_exhaustive : boolean;
+        var
+          lv,hv,typcount : TConstExprInt;
+        begin
+          if casedeferror then
+            exit(true);
+          if caseofstring then
+            exit(false);
+          getrange(casedef,lv,hv);
+          { low/high value of c-style booleans are not suitable for calculating their "type count" }
+          if is_cbool(casedef) then
+            exit(false);
+
+          typcount:=hv-lv;
+          result:=not (casenode.labelcoverage<typcount);
+        end;
+
+      begin
+        resdef:=nil;
+        typenode:=nil;
+        casenode:=read_case_head(casedef,casedeferror,caseofstring);
+
+        { Parse all case branches }
+        blockid:=0;
+        repeat
+          read_case_labels(casenode,casedef,blockid,casedeferror,caseofstring);
+          casenode.addblock(blockid,read_branch);
+          inc(blockid);
+
+          if not(current_scanner.token in [_ELSE,_OTHERWISE,_END]) then
+            consume(_SEMICOLON);
+        until (current_scanner.token in [_ELSE,_OTHERWISE,_END]);
+
+        if (current_scanner.token in [_ELSE,_OTHERWISE]) then
+          begin
+            consume_case_else;
+            casenode.addelseblock(read_branch);
+            try_to_consume(_SEMICOLON);
+            consume(_END);
+          end
+        else
+          begin
+            consume(_END);
+            if not is_exhaustive then
+              Message(parser_e_stmt_expr_requires_else);
           end;
-         { Create casenode }
-         casenode:=ccasenode.create(caseexpr);
-         consume(_OF);
-         { Parse all case blocks }
-         blockid:=0;
-         repeat
-           { maybe an instruction has more case labels }
-           repeat
-             p:=expr(true);
-             if is_widechar(casedef) then
-               begin
-                  if (p.nodetype=rangen) then
-                    begin
-                       trangenode(p).left:=ctypeconvnode.create(trangenode(p).left,cwidechartype);
-                       trangenode(p).right:=ctypeconvnode.create(trangenode(p).right,cwidechartype);
-                       do_typecheckpass(trangenode(p).left);
-                       do_typecheckpass(trangenode(p).right);
-                    end
-                  else
-                    begin
-                       p:=ctypeconvnode.create(p,cwidechartype);
-                       do_typecheckpass(p);
-                    end;
-               end
-             else
-               begin
-                 if is_char(casedef) and is_widechar(p.resultdef) then
-                   begin
-                      if (p.nodetype=ordconstn) then
-                        begin
-                           p:=ctypeconvnode.create(p,cansichartype);
-                           do_typecheckpass(p);
-                        end
-                      else if (p.nodetype=rangen) then
-                        begin
-                           trangenode(p).left:=ctypeconvnode.create(trangenode(p).left,cansichartype);
-                           trangenode(p).right:=ctypeconvnode.create(trangenode(p).right,cansichartype);
-                           do_typecheckpass(trangenode(p).left);
-                           do_typecheckpass(trangenode(p).right);
-                        end;
-                   end;
-               end;
-             hl1:=0;
-             hl2:=0;
-             sl1:=nil;
-             sl2:=nil;
-             if (p.nodetype=rangen) then
-               begin
-                 { type check for string case statements }
-                 if caseofstring and
-                   is_conststring_or_constcharnode(trangenode(p).left) and
-                   is_conststring_or_constcharnode(trangenode(p).right) then
-                 begin
-                   { we need stringconstnodes, even if expression contains single chars }
-                   sl1 := get_string_value(trangenode(p).left, tstringdef(casedef));
-                   sl2 := get_string_value(trangenode(p).right, tstringdef(casedef));
-                   if sl1.fullcompare(sl2) > 0 then
-                     CGMessage(parser_e_case_lower_less_than_upper_bound);
-                 end
-                 { type checking for ordinal case statements }
-                 else if (not caseofstring) and
-                   is_subequal(casedef, trangenode(p).left.resultdef) and
-                   is_subequal(casedef, trangenode(p).right.resultdef) then
-                   begin
-                     hl1:=get_ordinal_value(trangenode(p).left);
-                     hl2:=get_ordinal_value(trangenode(p).right);
-                     if hl1>hl2 then
-                       CGMessage(parser_e_case_lower_less_than_upper_bound);
-                     if not casedeferror then
-                       begin
-                         adaptrange(casedef,hl1,false,false,cs_check_range in current_settings.localswitches);
-                         adaptrange(casedef,hl2,false,false,cs_check_range in current_settings.localswitches);
-                       end;
-                   end
-                 else
-                   CGMessage(parser_e_case_mismatch);
 
-                 if caseofstring then
-                   casenode.addlabel(blockid,sl1,sl2)
-                 else
-                   casenode.addlabel(blockid,hl1,hl2);
-               end
-             else
-               begin
-                 { type check for string case statements }
-                 if (caseofstring and (not is_conststring_or_constcharnode(p))) or
-                 { type checking for ordinal case statements }
-                   ((not caseofstring) and (not is_subequal(casedef, p.resultdef))) then
-                   CGMessage(parser_e_case_mismatch);
-
-                 if caseofstring then
-                   begin
-                     sl1:=get_string_value(p, tstringdef(casedef));
-                     casenode.addlabel(blockid,sl1,sl1);
-                   end
-                 else
-                   begin
-                     hl1:=get_ordinal_value(p);
-                     if not casedeferror then
-                       adaptrange(casedef,hl1,false,false,cs_check_range in current_settings.localswitches);
-                     casenode.addlabel(blockid,hl1,hl1);
-                   end;
-               end;
-             p.free;
-             sl1.free;
-             sl2.free;
-
-             if token=_COMMA then
-               consume(_COMMA)
-             else
-               break;
-           until false;
-           consume(_COLON);
-
-           { add instruction block }
-           casenode.addblock(blockid,statement);
-
-           { next block }
-           inc(blockid);
-
-           if not(token in [_ELSE,_OTHERWISE,_END]) then
-             consume(_SEMICOLON);
-         until (token in [_ELSE,_OTHERWISE,_END]);
-
-         if (token in [_ELSE,_OTHERWISE]) then
-           begin
-              if not try_to_consume(_ELSE) then
-                consume(_OTHERWISE);
-              casenode.addelseblock(statements_til_end);
-           end
-         else
-           consume(_END);
-
-         result:=casenode;
+        if not assigned(resdef) then
+          begin
+            { errors have already been reported }
+            casenode.free;
+            result:=cerrornode.create;
+            exit;
+          end;
+        result:=create_stmt_expr_block(resdef,statements,resultvar);
+        if not is_anonymous_procdef(resdef) then
+          begin
+            for i:=0 to casenode.blocks.count-1 do
+              pcaseblock(casenode.blocks[i])^.statement:=cassignmentnode.create(
+                ctemprefnode.create(resultvar),pcaseblock(casenode.blocks[i])^.statement);
+            if assigned(casenode.elseblock) then
+              casenode.elseblock:=cassignmentnode.create(ctemprefnode.create(resultvar),casenode.elseblock);
+          end;
+        finish_stmt_expr_block(statements,resultvar,casenode);
       end;
 
 
@@ -300,7 +766,7 @@ implementation
 
          first:=nil;
          last:=nil;
-         while token<>_UNTIL do
+         while current_scanner.token<>_UNTIL do
            begin
               if first=nil then
                 begin
@@ -546,6 +1012,7 @@ implementation
               result:=create_for_in_loop(hloopvar,hloopbody,expr);
 
               expr.free;
+              expr := nil;
             end;
 
 
@@ -779,7 +1246,7 @@ implementation
             else
               begin
                 consume(_DO);
-                if token<>_SEMICOLON then
+                if current_scanner.token<>_SEMICOLON then
                   p:=statement
                 else
                   p:=cnothingnode.create;
@@ -789,6 +1256,7 @@ implementation
             for i:=withsymtablelist.count-1 downto 0 do
               symtablestack.pop(TSymtable(withsymtablelist[i]));
             withsymtablelist.free;
+            withsymtablelist := nil;
 
             { Finalize complex withnode with destroy of temp }
             if assigned(newblock) then
@@ -804,8 +1272,9 @@ implementation
           end
          else
           begin
-            p.free;
             Message1(parser_e_false_with_expr,p.resultdef.GetTypeName);
+            p.free;
+            p := nil;
             { try to recover from error }
             if try_to_consume(_COMMA) then
              begin
@@ -816,7 +1285,7 @@ implementation
              begin
                consume(_DO);
                { ignore all }
-               if token<>_SEMICOLON then
+               if current_scanner.token<>_SEMICOLON then
                 statement;
              end;
             result:=cerrornode.create;
@@ -839,7 +1308,7 @@ implementation
          paddr:=nil;
          pframe:=nil;
          consume(_RAISE);
-         if not(token in endtokens) then
+         if not(current_scanner.token in endtokens) then
            begin
               { object }
               pobj:=comp_expr([ef_accept_equal]);
@@ -862,197 +1331,354 @@ implementation
       end;
 
 
-    function try_statement : tnode;
-
-      procedure check_type_valid(var def: tdef);
-        begin
-           if not (is_class(def) or is_javaclass(def) or
-              { skip showing error message the second time }
-              (def.typ=errordef)) then
-             begin
-               Message1(type_e_class_type_expected,def.typename);
-               def:=generrordef;
-             end;
-        end;
-
-      var
-         p_try_block,p_finally_block,first,last,
-         p_default,p_specific,hp : tnode;
-         ot : tDef;
-         sym : tlocalvarsym;
-         old_block_type : tblock_type;
-         excepTSymtable : TSymtable;
-         objname,objrealname : TIDString;
-         srsym : tsym;
-         srsymtable : TSymtable;
-         t:ttoken;
-         unit_found:boolean;
-         oldcurrent_exceptblock: integer;
-         filepostry : tfileposinfo;
+    procedure check_except_type_valid(var def: tdef);
       begin
-         p_default:=nil;
-         p_specific:=nil;
-         excepTSymtable:=nil;
-         last:=nil;
+        if not (is_class(def) or is_javaclass(def) or
+            { skip showing error message the second time }
+            (def.typ=errordef)) then
+          begin
+            Message1(type_e_class_type_expected,def.typename);
+            def:=generrordef;
+          end;
+      end;
 
-         { read statements to try }
-         consume(_TRY);
-         filepostry:=current_filepos;
-         first:=nil;
-         inc(exceptblockcounter);
-         oldcurrent_exceptblock := current_exceptblock;
-         current_exceptblock := exceptblockcounter;
-         old_block_type := block_type;
-         block_type := bt_body;
 
-         while (token<>_FINALLY) and (token<>_EXCEPT) do
+    { parses "on [name:] type do" and pushes the exception symtable }
+    procedure read_on_head(out ot : tdef; out excepTSymtable : TSymtable);
+      var
+        sym : tlocalvarsym;
+        objname,objrealname : TIDString;
+        srsym : tsym;
+        srsymtable : TSymtable;
+        t : ttoken;
+        unit_found : boolean;
+      begin
+        ot:=generrordef;
+        excepTSymtable:=nil;
+        consume(_ON);
+        if current_scanner.token=_ID then
+          begin
+            objname:=current_scanner.pattern;
+            objrealname:=current_scanner.orgpattern;
+            { can't use consume_sym here, because we need already
+              to check for the colon }
+            searchsym(objname,srsym,srsymtable);
+            consume(_ID);
+            { is a explicit name for the exception given ? }
+            if try_to_consume(_COLON) then
+              begin
+                single_type(ot,[]);
+                check_except_type_valid(ot);
+                sym:=clocalvarsym.create(objrealname,vs_value,ot,[]);
+              end
+            else
+              begin
+                { check if type is valid, must be done here because
+                  with "e: Exception" the e is not necessary }
+
+                { support unit.identifier }
+                t:=NOTOKEN;
+                unit_found:=try_consume_unitsym_no_specialize(srsym,srsymtable,t,[],objname);
+                if srsym=nil then
+                  begin
+                    identifier_not_found(objrealname);
+                    srsym:=generrorsym;
+                  end;
+                if unit_found then
+                  consume(t);
+                { check if type is valid, must be done here because
+                  with "e: Exception" the e is not necessary }
+                if (srsym.typ=typesym) then
+                  begin
+                    ot:=ttypesym(srsym).typedef;
+                    parse_nested_types(ot,false,false,nil);
+                    check_except_type_valid(ot);
+                  end
+                else
+                  begin
+                    Message(type_e_type_id_expected);
+                    ot:=generrordef;
+                  end;
+
+                { create dummy symbol so we don't need a special
+                  case in ncgflw, and so that we always know the
+                  type }
+                sym:=clocalvarsym.create('$exceptsym',vs_value,ot,[]);
+              end;
+            excepTSymtable:=tstt_excepTSymtable.create;
+            excepTSymtable.defowner:=current_procinfo.procdef;
+            excepTSymtable.insertsym(sym);
+            symtablestack.push(excepTSymtable);
+          end
+        else
+          consume(_ID);
+        consume(_DO);
+      end;
+
+
+    { appends the on node hp to the list p_specific and pops the exception symtable }
+    procedure add_on_node(hp : tnode; ot : tdef; excepTSymtable : TSymtable;
+        var p_specific, last : tnode);
+      begin
+         if ot.typ=errordef then
            begin
-              if first=nil then
-                begin
-                   last:=cstatementnode.create(statement,nil);
-                   first:=last;
-                end
-              else
-                begin
-                   tstatementnode(last).right:=cstatementnode.create(statement,nil);
-                   last:=tstatementnode(last).right;
-                end;
-              if not try_to_consume(_SEMICOLON) then
-                break;
-              consume_emptystats;
+              hp.free;
+              hp:=cerrornode.create;
            end;
-         p_try_block:=cblocknode.create(first);
-
-         if try_to_consume(_FINALLY) then
+         if p_specific=nil then
            begin
-              inc(exceptblockcounter);
-              current_exceptblock := exceptblockcounter;
-              p_finally_block:=statements_til_end;
-              try_statement:=ctryfinallynode.create(p_try_block,p_finally_block);
-              try_statement.fileinfo:=filepostry;
+              last:=hp;
+              p_specific:=last;
            end
          else
            begin
-              consume(_EXCEPT);
-              block_type:=bt_except;
-              inc(exceptblockcounter);
-              current_exceptblock := exceptblockcounter;
-              ot:=generrordef;
-              p_specific:=nil;
-              if (idtoken=_ON) then
-                { catch specific exceptions }
-                begin
-                   repeat
-                     consume(_ON);
-                     if token=_ID then
-                       begin
-                          objname:=pattern;
-                          objrealname:=orgpattern;
-                          { can't use consume_sym here, because we need already
-                            to check for the colon }
-                          searchsym(objname,srsym,srsymtable);
-                          consume(_ID);
-                          { is a explicit name for the exception given ? }
-                          if try_to_consume(_COLON) then
-                            begin
-                              single_type(ot,[]);
-                              check_type_valid(ot);
-                              sym:=clocalvarsym.create(objrealname,vs_value,ot,[]);
-                            end
-                          else
-                            begin
-                               { check if type is valid, must be done here because
-                                 with "e: Exception" the e is not necessary }
-
-                               { support unit.identifier }
-                               unit_found:=try_consume_unitsym_no_specialize(srsym,srsymtable,t,[],objname);
-                               if srsym=nil then
-                                 begin
-                                   identifier_not_found(objrealname);
-                                   srsym:=generrorsym;
-                                 end;
-                               if unit_found then
-                                 consume(t);
-                               { check if type is valid, must be done here because
-                                 with "e: Exception" the e is not necessary }
-                               if (srsym.typ=typesym) then
-                                 begin
-                                   ot:=ttypesym(srsym).typedef;
-                                   parse_nested_types(ot,false,false,nil);
-                                   check_type_valid(ot);
-                                 end
-                               else
-                                 begin
-                                   Message(type_e_type_id_expected);
-                                   ot:=generrordef;
-                                 end;
-
-                                 { create dummy symbol so we don't need a special
-                                 case in ncgflw, and so that we always know the
-                                 type }
-                               sym:=clocalvarsym.create('$exceptsym',vs_value,ot,[]);
-                            end;
-                          excepTSymtable:=tstt_excepTSymtable.create;
-                          excepTSymtable.defowner:=current_procinfo.procdef;
-                          excepTSymtable.insertsym(sym);
-                          symtablestack.push(excepTSymtable);
-                       end
-                     else
-                       consume(_ID);
-                     consume(_DO);
-                     hp:=connode.create(nil,statement);
-                     if ot.typ=errordef then
-                       begin
-                          hp.free;
-                          hp:=cerrornode.create;
-                       end;
-                     if p_specific=nil then
-                       begin
-                          last:=hp;
-                          p_specific:=last;
-                       end
-                     else
-                       begin
-                          tonnode(last).left:=hp;
-                          last:=tonnode(last).left;
-                       end;
-                     { set the informations }
-                     { only if the creation of the onnode was succesful, it's possible }
-                     { that last and hp are errornodes (JM)                            }
-                     if last.nodetype = onn then
-                       begin
-                         tonnode(last).excepttype:=tobjectdef(ot);
-                         tonnode(last).excepTSymtable:=excepTSymtable;
-                       end;
-                     { remove exception symtable }
-                     if assigned(excepTSymtable) then
-                       begin
-                         symtablestack.pop(excepTSymtable);
-                         if last.nodetype <> onn then
-                           excepTSymtable.free;
-                       end;
-                     if not try_to_consume(_SEMICOLON) then
-                        break;
-                     consume_emptystats;
-                   until (token in [_END,_ELSE]);
-                   if try_to_consume(_ELSE) then
-                     begin
-                       { catch the other exceptions }
-                       p_default:=statements_til_end;
-                     end
-                   else
-                     consume(_END);
-                end
-              else
-                begin
-                   { catch all exceptions }
-                   p_default:=statements_til_end;
-                end;
-
-              try_statement:=ctryexceptnode.create(p_try_block,p_specific,p_default);
+              tonnode(last).left:=hp;
+              last:=tonnode(last).left;
            end;
-         block_type:=old_block_type;
-         current_exceptblock := oldcurrent_exceptblock;
+         { set the informations }
+         { only if the creation of the onnode was successful, it's possible}
+         { that last and hp are errornodes (JM)                            }
+         if last.nodetype = onn then
+           begin
+             tonnode(last).excepttype:=tobjectdef(ot);
+             tonnode(last).excepTSymtable:=excepTSymtable;
+           end;
+         { remove exception symtable }
+         if assigned(excepTSymtable) then
+           begin
+             symtablestack.pop(excepTSymtable);
+             if last.nodetype <> onn then
+               begin
+                 excepTSymtable.free;
+                 excepTSymtable := nil;
+               end;
+           end;
+      end;
+
+
+    function try_statement : tnode;
+      var
+        p_try_block,p_finally_block,first,last,
+        p_default,p_specific,hp : tnode;
+        ot : tDef;
+        old_block_type : tblock_type;
+        excepTSymtable : TSymtable;
+        oldcurrent_exceptblock: integer;
+        filepostry : tfileposinfo;
+      begin
+        p_default:=nil;
+        p_specific:=nil;
+        last:=nil;
+
+        { read statements to try }
+        consume(_TRY);
+        filepostry:=current_filepos;
+        first:=nil;
+        inc(exceptblockcounter);
+        oldcurrent_exceptblock := current_exceptblock;
+        current_exceptblock := exceptblockcounter;
+        old_block_type := block_type;
+        block_type := bt_body;
+
+        while (current_scanner.token<>_FINALLY) and (current_scanner.token<>_EXCEPT) do
+          begin
+            if first=nil then
+              begin
+                last:=cstatementnode.create(statement,nil);
+                first:=last;
+              end
+            else
+              begin
+                tstatementnode(last).right:=cstatementnode.create(statement,nil);
+                last:=tstatementnode(last).right;
+              end;
+            if not try_to_consume(_SEMICOLON) then
+              break;
+            consume_emptystats;
+          end;
+        p_try_block:=cblocknode.create(first);
+
+        if try_to_consume(_FINALLY) then
+          begin
+            inc(exceptblockcounter);
+            current_exceptblock := exceptblockcounter;
+            p_finally_block:=statements_til_end;
+            result:=ctryfinallynode.create(p_try_block,p_finally_block);
+            result.fileinfo:=filepostry;
+          end
+        else
+          begin
+            consume(_EXCEPT);
+            block_type:=bt_except;
+            inc(exceptblockcounter);
+            current_exceptblock := exceptblockcounter;
+            if (current_scanner.idtoken=_ON) then
+              { on: catch specific exceptions }
+              begin
+                last:=nil;
+                repeat
+                  read_on_head(ot,excepTSymtable);
+                  hp:=connode.create(nil,statement);
+                  add_on_node(hp,ot,excepTSymtable,p_specific,last);
+                  if not try_to_consume(_SEMICOLON) then
+                    break;
+                  consume_emptystats;
+                until (current_scanner.token in [_END,_ELSE]);
+                if try_to_consume(_ELSE) then
+                  p_default:=statements_til_end
+                else
+                  consume(_END);
+              end
+            else
+              p_default:=statements_til_end;
+
+            result:=ctryexceptnode.create(p_try_block,p_specific,p_default);
+          end;
+        block_type:=old_block_type;
+        current_exceptblock := oldcurrent_exceptblock;
+      end;
+
+
+    function try_stmt_expr : tnode;
+      var
+        resdef : tdef;
+        typenode : tnode;
+
+      function read_branch : tnode;
+        begin
+          result:=expr(true);
+          resdef:=branch_type(resdef,result,typenode);
+        end;
+
+      { wraps the expressions of all on-branches into assignments to temp }
+      procedure update_onnode_assignment(temp : ttempcreatenode; onnode : tnode);
+        begin
+          while assigned(onnode) and (onnode.nodetype=onn) do
+            begin
+              tonnode(onnode).right:=cassignmentnode.create(ctemprefnode.create(temp),tonnode(onnode).right);
+              onnode:=tonnode(onnode).left;
+            end;
+        end;
+
+      var
+        p_try_block,p_finally_block,
+        p_default,p_specific,last,hp : tnode;
+        ot : tDef;
+        old_block_type : tblock_type;
+        excepTSymtable : TSymtable;
+        oldcurrent_exceptblock: integer;
+        trynode : ttryexceptnode;
+        statements : tstatementnode;
+        resultvar : ttempcreatenode;
+      begin
+        p_default:=nil;
+        p_specific:=nil;
+        last:=nil;
+        resdef:=nil;
+        typenode:=nil;
+
+        { read expression to try }
+        consume(_TRY);
+        inc(exceptblockcounter);
+        oldcurrent_exceptblock := current_exceptblock;
+        current_exceptblock := exceptblockcounter;
+        old_block_type := block_type;
+        block_type := bt_body;
+
+        p_try_block:=read_branch;
+
+        if try_to_consume(_FINALLY) then
+          begin
+            Message(parser_e_stmt_expr_no_finally);
+            { recover }
+            inc(exceptblockcounter);
+            current_exceptblock := exceptblockcounter;
+            p_finally_block:=statements_til_end;
+            p_try_block.free;
+            p_finally_block.free;
+            block_type:=old_block_type;
+            current_exceptblock := oldcurrent_exceptblock;
+            result:=cerrornode.create;
+            exit;
+          end;
+
+        consume(_EXCEPT);
+        block_type:=bt_except;
+        inc(exceptblockcounter);
+        current_exceptblock := exceptblockcounter;
+        if (current_scanner.idtoken=_ON) then
+          { on: catch specific exceptions }
+          begin
+            repeat
+              read_on_head(ot,excepTSymtable);
+              if ot.typ=errordef then
+                { the on node is replaced by an error node, don't use it for the result type }
+                hp:=connode.create(nil,expr(true))
+              else
+                hp:=connode.create(nil,read_branch);
+              add_on_node(hp,ot,excepTSymtable,p_specific,last);
+              if not try_to_consume(_SEMICOLON) then
+                break;
+              consume_emptystats;
+            until (current_scanner.token in [_END,_ELSE]);
+            if try_to_consume(_ELSE) then
+              begin
+                { else: catch the other exceptions }
+                p_default:=read_branch;
+                try_to_consume(_SEMICOLON);
+                consume(_END);
+              end
+            else
+              begin
+                consume(_END);
+                Message(parser_e_stmt_expr_requires_else);
+              end;
+          end
+        else
+          begin
+            { default: catch all exceptions }
+            p_default:=read_branch;
+            try_to_consume(_SEMICOLON);
+            consume(_END);
+          end;
+        block_type:=old_block_type;
+        current_exceptblock := oldcurrent_exceptblock;
+
+        trynode:=ttryexceptnode(ctryexceptnode.create(p_try_block,p_specific,p_default));
+        if not assigned(resdef) then
+          begin
+            { errors have already been reported }
+            trynode.free;
+            result:=cerrornode.create;
+            exit;
+          end;
+        result:=create_stmt_expr_block(resdef,statements,resultvar);
+        if not is_anonymous_procdef(resdef) then
+          begin
+            trynode.left:=cassignmentnode.create(ctemprefnode.create(resultvar),trynode.left);
+            update_onnode_assignment(resultvar,trynode.right);
+            if assigned(trynode.t1) then
+              trynode.t1:=cassignmentnode.create(ctemprefnode.create(resultvar),trynode.t1);
+          end;
+        finish_stmt_expr_block(statements,resultvar,trynode);
+      end;
+
+
+    function statement_expr(var p1 : tnode) : boolean;
+      begin
+        if not (m_statement_expressions in current_settings.modeswitches) then
+          exit(false);
+        result:=true;
+        case current_scanner.token of
+          _IF:
+            p1:=if_stmt_expr;
+          _CASE:
+            p1:=case_stmt_expr;
+          _TRY:
+            p1:=try_stmt_expr;
+          else
+            result:=false;
+        end;
       end;
 
 
@@ -1067,6 +1693,10 @@ implementation
          Inside_asm_statement:=true;
          asmstat:=nil;
          hl:=nil;
+
+         { apply all switch changes as the assembler readers doesn't do so }
+         flushpendingswitchesstate;
+
          if assigned(asmmodeinfos[current_settings.asmmode]) then
            begin
              asmreader:=asmmodeinfos[current_settings.asmmode]^.casmreader.create;
@@ -1081,6 +1711,7 @@ implementation
              asmstat:=casmnode.create(hl);
              asmstat.fileinfo:=entrypos;
              asmreader.free;
+             asmreader := nil;
            end
          else
            Message(parser_f_assembler_reader_not_supported);
@@ -1105,22 +1736,22 @@ implementation
          { END is read, got a list of changed registers? }
          if try_to_consume(_LECKKLAMMER) then
            begin
-             if token<>_RECKKLAMMER then
+             if current_scanner.token<>_RECKKLAMMER then
               begin
                 if po_assembler in current_procinfo.procdef.procoptions then
                   Message(parser_w_register_list_ignored);
                 repeat
                   { it's possible to specify the modified registers }
-                  if token=_CSTRING then
-                    reg:=std_regnum_search(lower(cstringpattern))
-                  else if token=_CCHAR then
-                    reg:=std_regnum_search(lower(pattern))
+                  if current_scanner.token=_CSTRING then
+                    reg:=std_regnum_search(lower(current_scanner.cstringpattern))
+                  else if current_scanner.token=_CCHAR then
+                    reg:=std_regnum_search(lower(current_scanner.pattern))
                   else
                     reg:=NR_NO;
                   { is_extra_reg is not exported on all architectures from cpubase }
 {$if defined(RISCV)}
-                  if (reg=NR_NO) and (token=_CSTRING) then
-                    reg:=is_extra_reg(upper(cstringpattern));
+                  if (reg=NR_NO) and (current_scanner.token=_CSTRING) then
+                    reg:=is_extra_reg(upper(current_scanner.cstringpattern));
 {$endif defined(RISCV)}
                   if reg<>NR_NO then
                     begin
@@ -1133,7 +1764,7 @@ implementation
                     end
                   else
                     Message(asmr_e_invalid_register);
-                  if token=_CCHAR then
+                  if current_scanner.token=_CCHAR then
                     consume(_CCHAR)
                   else
                     consume(_CSTRING);
@@ -1202,9 +1833,9 @@ implementation
           tokenbuf.reset;
           current_scanner.startrecordtokens(tokenbuf);
           nesting:=0;
-          while token<>_SLASH do
+          while current_scanner.token<>_SLASH do
             begin
-              case token of
+              case current_scanner.token of
                 _LKLAMMER:
                   inc(nesting);
                 _RKLAMMER:
@@ -1218,11 +1849,11 @@ implementation
                 else
                   ; {no action}
               end;
-              consume(token);
+              consume(current_scanner.token);
             end;
           current_scanner.stoprecordtokens;
           { Set the current token to ; to make the constant evaluator happy }
-          token:=_SEMICOLON;
+          current_scanner.token:=_SEMICOLON;
           { Parse recorded tokens }
           current_scanner.startreplaytokens(tokenbuf,false);
 
@@ -1241,9 +1872,9 @@ implementation
             else
               actype:=aitconst_128bit; { default size }
           sym:=nil;
-          if token=_ID then
+          if current_scanner.token=_ID then
             begin
-              if searchsym(pattern,sym,symtable) then
+              if searchsym(current_scanner.pattern,sym,symtable) then
                 begin
                   if sym.typ in [staticvarsym,localvarsym,paravarsym] then
                     begin
@@ -1252,7 +1883,7 @@ implementation
                       if (sym.typ=staticvarsym) and not (actype in [aitconst_128bit,aitconst_ptr]) then
                         Message1(type_e_integer_expr_expected,sym.name);
                       { Additional offset }
-                      if token in [_PLUS,_MINUS] then
+                      if current_scanner.token in [_PLUS,_MINUS] then
                         w:=eval_intconst
                       else
                         w:=0;
@@ -1304,6 +1935,7 @@ implementation
             consume(_RKLAMMER); {error}
         until nesting<0;
         tokenbuf.free;
+        tokenbuf := nil;
         { mark boundaries of assembler block, this is necessary for optimizer }
         hl.insert(tai_marker.create(mark_asmblockstart));
         hl.concat(tai_marker.create(mark_asmblockend));
@@ -1319,6 +1951,7 @@ implementation
     function statement : tnode;
       var
          p,
+         astatement,
          code       : tnode;
          filepos    : tfileposinfo;
          srsym      : tsym;
@@ -1327,39 +1960,43 @@ implementation
       begin
          filepos:=current_tokenpos;
          code:=nil;
-         case token of
+         case current_scanner.token of
            _GOTO :
              begin
                 if not(cs_support_goto in current_settings.moduleswitches) then
                   Message(sym_e_goto_and_label_not_supported);
                 consume(_GOTO);
-                if (token<>_INTCONST) and (token<>_ID) then
+                if (current_scanner.token<>_INTCONST) and (current_scanner.token<>_ID) then
                   begin
                     Message(sym_e_label_not_found);
                     code:=cerrornode.create;
                   end
                 else
                   begin
-                     if token=_ID then
-                       consume_sym(srsym,srsymtable)
+                     if current_scanner.token=_ID then
+                       begin
+                         srsym:=nil;
+                         srsymtable:=nil;
+                         consume_sym(srsym,srsymtable);
+                       end
                      else
                       begin
-                        if token<>_INTCONST then
+                        if current_scanner.token<>_INTCONST then
                           internalerror(201008021);
 
                         { strip leading 0's in iso mode }
                         if (([m_iso,m_extpas]*current_settings.modeswitches)<>[]) then
-                          while (length(pattern)>1) and (pattern[1]='0') do
-                            delete(pattern,1,1);
+                          while (length(current_scanner.pattern)>1) and (current_scanner.pattern[1]='0') do
+                            delete(current_scanner.pattern,1,1);
 
-                        searchsym(pattern,srsym,srsymtable);
+                        searchsym(current_scanner.pattern,srsym,srsymtable);
                         if srsym=nil then
                           begin
-                            identifier_not_found(pattern);
+                            identifier_not_found(current_scanner.pattern);
                             srsym:=generrorsym;
                             srsymtable:=nil;
                           end;
-                        consume(token);
+                        consume(current_scanner.token);
                       end;
 
                      if srsym.typ<>labelsym then
@@ -1436,20 +2073,25 @@ implementation
                code:=tp_inline_statement;
              end;
            _EOF :
-             Message(scan_f_end_of_file);
+             if current_scanner.had_multiline_string then
+               Message2(scan_f_unterminated_multiline_string,
+                        tostr(current_scanner.multiline_start_line),
+                        tostr(current_scanner.multiline_start_column))
+             else
+               Message(scan_f_end_of_file);
          else
            begin
              { don't typecheck yet, because that will also simplify, which may
                result in not detecting certain kinds of syntax errors --
                see mantis #15594 }
              p:=expr(false);
-             { save the pattern here for latter usage, the label could be "000",
-               even if we read an expression, the pattern is still valid if it's really
+             { save the current_scanner.pattern here for latter usage, the label could be "000",
+               even if we read an expression, the current_scanner.pattern is still valid if it's really
                a label (FK)
                if you want to mess here, take care of
                tests/webtbs/tw3546.pp
              }
-             s:=pattern;
+             s:=current_scanner.pattern;
 
              { When a colon follows a intconst then transform it into a label }
              if (p.nodetype=ordconstn) and
@@ -1461,6 +2103,7 @@ implementation
                 else
                   searchsym(s,srsym,srsymtable);
                 p.free;
+                p := nil;
 
                 if assigned(srsym) and
                    (srsym.typ=labelsym) then
@@ -1487,21 +2130,19 @@ implementation
 
              if p.nodetype=labeln then
                begin
-                 { the pointer to the following instruction }
-                 { isn't a very clean way                   }
-                 if token in endtokens then
-                   tlabelnode(p).left:=cnothingnode.create
-                 else
-                   tlabelnode(p).left:=statement();
-                 { be sure to have left also typecheckpass }
-                 typecheckpass(tlabelnode(p).left);
+                 if not(current_scanner.token in endtokens) then
+                   begin
+                     astatement:=statement();
+                     typecheckpass(astatement);
+                     p:=cblocknode.create(cstatementnode.create(p,cstatementnode.create(astatement,nil)));
+                     Include(TBlockNode(p).blocknodeflags, bnf_strippable);
+                   end;
                end
              else
-
-             { change a load of a procvar to a call. this is also
-               supported in fpc mode }
-             if p.nodetype in [vecn,derefn,typeconvn,subscriptn,loadn] then
-               maybe_call_procvar(p,false);
+               { change a load of a procvar to a call. this is also
+                 supported in fpc mode }
+               if p.nodetype in [vecn,derefn,typeconvn,subscriptn,loadn] then
+                 maybe_call_procvar(p,false);
 
              { blockn support because a read/write is changed into a blocknode
                with a separate statement for each read/write operation (JM)
@@ -1513,7 +2154,7 @@ implementation
              if not(p.nodetype in [nothingn,errorn,calln,ifn,assignn,breakn,inlinen,
                                    continuen,labeln,blockn,exitn,goton]) or
                 ((p.nodetype=inlinen) and
-                 not is_void(p.resultdef)) or
+                 not tinlinenode(p).may_ignore_result) or
                 ((p.nodetype=calln) and
                  (assigned(tcallnode(p).procdefinition)) and
                  (tcallnode(p).procdefinition.proctypeoption=potype_operator)) then
@@ -1571,7 +2212,7 @@ implementation
          filepos:=current_tokenpos;
          consume(starttoken);
 
-         while not((token=_END) or (token=_FINALIZATION)) do
+         while not((current_scanner.token=_END) or (current_scanner.token=_FINALIZATION)) do
            begin
               if first=nil then
                 begin
@@ -1583,12 +2224,12 @@ implementation
                    tstatementnode(last).right:=cstatementnode.create(statement,nil);
                    last:=tstatementnode(last).right;
                 end;
-              if ((token=_END) or (token=_FINALIZATION)) then
+              if ((current_scanner.token=_END) or (current_scanner.token=_FINALIZATION)) then
                 break
               else
                 begin
                    { if no semicolon, then error and go on }
-                   if token<>_SEMICOLON then
+                   if current_scanner.token<>_SEMICOLON then
                      begin
                         consume(_SEMICOLON);
                         consume_all_until(_SEMICOLON);
@@ -1600,8 +2241,8 @@ implementation
 
          { don't consume the finalization token, it is consumed when
            reading the finalization block, but allow it only after
-           an initalization ! }
-         if (starttoken<>_INITIALIZATION) or (token<>_FINALIZATION) then
+           an initialization ! }
+         if (starttoken<>_INITIALIZATION) or (current_scanner.token<>_FINALIZATION) then
            consume(_END);
 
          last:=cblocknode.create(first);
@@ -1636,7 +2277,7 @@ implementation
            current_procinfo.procdef.proccalloption:=pocall_register;
 
          { force the asm statement }
-         if token<>_ASM then
+         if current_scanner.token<>_ASM then
            consume(_ASM);
          include(current_procinfo.flags,pi_is_assembler);
          p:=_asm_statement;

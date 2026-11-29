@@ -21,14 +21,14 @@ unit DateUtils;
 
 interface
 
-
 {$ifndef FPUNONE}
+
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.SysUtils, System.Math;
+  System.SysUtils, System.Math, System.TimeSpan;
 {$ELSE}
 uses
-  SysUtils, Math;
+  SysUtils, Math, System.TimeSpan;
 {$ENDIF}
 
 { ---------------------------------------------------------------------
@@ -88,6 +88,7 @@ Const
   ApproxDaysPerMonth: Double = 30.4375;
   ApproxDaysPerYear: Double  = 365.25;
 
+  DateTimeEpsilon: Double = 1E-10;    // about 0.1 ms
 
 
 { ---------------------------------------------------------------------
@@ -283,7 +284,7 @@ Function HoursBetween(const ANow, AThen: TDateTime): Int64;
 Function MinutesBetween(const ANow, AThen: TDateTime): Int64;
 Function SecondsBetween(const ANow, AThen: TDateTime): Int64;
 Function MilliSecondsBetween(const ANow, AThen: TDateTime): Int64;
-Procedure PeriodBetween(const ANow, AThen: TDateTime; Out Years, months, days : Word); 
+Procedure PeriodBetween(const ANow, AThen: TDateTime; Out Years, months, days : Word);
 
 { ---------------------------------------------------------------------
     Timespan in xxx functions.
@@ -310,14 +311,24 @@ Function IncWeek(const AValue: TDateTime; const ANumberOfWeeks: Integer): TDateT
 Function IncWeek(const AValue: TDateTime): TDateTime; // ; const ANumberOfWeeks: Integer = 1)
 Function IncDay(const AValue: TDateTime; const ANumberOfDays: Integer): TDateTime;
 Function IncDay(const AValue: TDateTime): TDateTime; //; const ANumberOfDays: Integer = 1)
+// AValue plus a fractional number of days.
+Function IncDay(const AValue: TDateTime; const ANumberOfDays: Double): TDateTime;
 Function IncHour(const AValue: TDateTime; const ANumberOfHours: Int64): TDateTime;
 Function IncHour(const AValue: TDateTime): TDateTime; //; const ANumberOfHours: Int64 = 1
+// AValue plus a fractional number of hours.
+Function IncHour(const AValue: TDateTime; const ANumberOfHours: Double): TDateTime;
 Function IncMinute(const AValue: TDateTime; const ANumberOfMinutes: Int64): TDateTime;
 Function IncMinute(const AValue: TDateTime): TDateTime; // ; const ANumberOfMinutes: Int64 = 1
+// AValue plus a fractional number of minutes.
+Function IncMinute(const AValue: TDateTime; const ANumberOfMinutes: Double): TDateTime;
 Function IncSecond(const AValue: TDateTime; const ANumberOfSeconds: Int64): TDateTime;
 Function IncSecond(const AValue: TDateTime): TDateTime; // ; const ANumberOfSeconds: Int64 = 1
+// AValue plus a fractional number of seconds.
+Function IncSecond(const AValue: TDateTime; const ANumberOfSeconds: Double): TDateTime;
 Function IncMilliSecond(const AValue: TDateTime; const ANumberOfMilliSeconds: Int64): TDateTime;
 Function IncMilliSecond(const AValue: TDateTime): TDateTime; // ; const ANumberOfMilliSeconds: Int64 = 1
+// AValue plus a fractional number of milliseconds.
+Function IncMilliSecond(const AValue: TDateTime; const ANumberOfMilliSeconds: Double): TDateTime;
 
 { ---------------------------------------------------------------------
     Encode/Decode of complete timestamp
@@ -377,7 +388,7 @@ Function RecodeDateTime(const AValue: TDateTime; const AYear, AMonth, ADay, AHou
 Function TryRecodeDateTime(const AValue: TDateTime; const AYear, AMonth, ADay, AHour, AMinute, ASecond, AMilliSecond: Word; out AResult: TDateTime): Boolean;
 
 { ---------------------------------------------------------------------
-    Comparision of date/time
+    Comparison of date/time
   ---------------------------------------------------------------------}
 
 Function CompareDateTime(const A, B: TDateTime): TValueRelationship;
@@ -481,16 +492,19 @@ Function ISO8601ToDate(const DateString: string; ReturnUTC : Boolean = True): TD
 Function ISO8601ToDateDef(const DateString: string; ReturnUTC : Boolean; aDefault : TDateTime ): TDateTime; deprecated;
 Function ISO8601ToDateDef(const DateString: string; aDefault : TDateTime; ReturnUTC : Boolean = True ): TDateTime;
 Function TryISO8601ToDate(const DateString: string; out ADateTime: TDateTime; ReturnUTC : Boolean = True) : Boolean;
+// As TryISO8601ToDate; ATimeOffset is the time zone offset in the string in hours, e.g. 1.0 for +01:00, 0 without zone.
+Function TryISO8601ToDate(const DateString: string; out ADateTime: TDateTime; out ATimeOffset: Double; ReturnUTC : Boolean = True) : Boolean;
 
 
 type
   // Original code by Colin Johnsun, used with permission under FPC license.
   // See https://gitlab.com/freepascal.org/fpc/source/-/issues/40097
-  
+
+  { TDateTimeHelper }
+
   TDateTimeHelper = type helper for TDateTime
   private
     function GetDay: Word; inline;
-    function GetDate: TDateTime; inline;
     function GetDayOfWeek: Word; inline;
     function GetDayOfYear: Word; inline;
     function GetHour: Word; inline;
@@ -498,7 +512,6 @@ type
     function GetMinute: Word; inline;
     function GetMonth: Word; inline;
     function GetSecond: Word; inline;
-    function GetTime: TDateTime; inline;
     function GetYear: Word; inline;
     class function GetNow: TDateTime; static; inline;
     class function GetToday: TDateTime; static; inline;
@@ -514,34 +527,20 @@ type
     class function ParseLocal(Date: string; local: string = ''): TDateTime;
       static; inline;
   public
-    class function Create(const aYear, aMonth, aDay: Word): TDateTime; overload;
-      static; inline;
-    class function Create(const aYear, aMonth, aDay, aHour, aMinute, aSecond,
-      aMillisecond: Word): TDateTime; overload; static; inline;
-    class function Create(Date: string; aFormat: string = ''; aDateSeparator:
-      Char = #0; aTimeSeparator: Char = #0): TDateTime; overload; static; inline;
-    class function CreateLocal(Date: string; local: string = ''): TDateTime;
-      static; inline;
+    class function Create(const aYear, aMonth, aDay: Word): TDateTime; overload; static; inline;
+    class function Create(const aYear, aMonth, aDay, aHour, aMinute, aSecond, aMillisecond: Word): TDateTime; overload; static; inline;
+    class function Create(Date: string; aFormat: string = ''; aDateSeparator: Char = #0; aTimeSeparator: Char = #0): TDateTime; overload; static; inline;
+    class function CreateLocal(Date: string; local: string = ''): TDateTime; static; inline;
     class function CreateUnixTime(const Value: Int64): TDateTime; static; inline;
     class function CreateTotalSeconds(const Value: Int64): TDateTime; static; inline;
     class property Now: TDateTime read GetNow;
     class property Today: TDateTime read GetToday;
     class property Yesterday: TDateTime read GetYesterDay;
     class property Tomorrow: TDateTime read GetTomorrow;
-    property Date: TDateTime read GetDate;
-    property Time: TDateTime read GetTime;
-    property DayOfWeek: Word read GetDayOfWeek;
-    property DayOfYear: Word read GetDayOfYear;
-    property Year: Word read GetYear;
-    property Month: Word read GetMonth;
-    property Day: Word read GetDay;
-    property Hour: Word read GetHour;
-    property Minute: Word read GetMinute;
-    property Second: Word read GetSecond;
-    property Millisecond: Word read GetMillisecond;
-    property UnixTime: Int64 read GetUnixTime;
-    property TotalSeconds: Int64 read GetTotalSecounds;
+    function GetDate: TDateTime; inline;
+    function GetTime: TDateTime; inline;
     function ToString(const aFormatStr: string = ''): string; inline;
+    function Format(const aFormatStr: string) : string;
     function StartOfYear: TDateTime; inline;
     function EndOfYear: TDateTime; inline;
     function StartOfMonth: TDateTime; inline;
@@ -574,37 +573,102 @@ type
     function MinutesBetween(const aDateTime: TDateTime): Int64; inline;
     function SecondsBetween(const aDateTime: TDateTime): Int64; inline;
     function MilliSecondsBetween(const aDateTime: TDateTime): Int64; inline;
-    function WithinYears(const aDateTime: TDateTime; const aYears: Integer):
-      Boolean; inline;
-    function WithinMonths(const aDateTime: TDateTime; const aMonths: Integer):
-      Boolean; inline;
-    function WithinWeeks(const aDateTime: TDateTime; const aWeeks: Integer):
-      Boolean; inline;
-    function WithinDays(const aDateTime: TDateTime; const aDays: Integer):
-      Boolean; inline;
-    function WithinHours(const aDateTime: TDateTime; const aHours: Int64):
-      Boolean; inline;
-    function WithinMinutes(const aDateTime: TDateTime; const aMinutes: Int64):
-      Boolean; inline;
-    function WithinSeconds(const aDateTime: TDateTime; const aSeconds: Int64):
-      Boolean; inline;
-    function WithinMilliseconds(const aDateTime: TDateTime; const AMilliseconds:
-      Int64): Boolean; inline;
+    // Delphi compatible
+    Function WithinPastYears(const AThen: TDateTime; const AYears: Integer): Boolean; inline;
+    Function WithinPastMonths(const AThen: TDateTime; const AMonths: Integer): Boolean; inline;
+    Function WithinPastWeeks(const AThen: TDateTime; const AWeeks: Integer): Boolean; inline;
+    Function WithinPastDays(const AThen: TDateTime; const ADays: Integer): Boolean; inline;
+    Function WithinPastHours(const AThen: TDateTime; const AHours: Int64): Boolean; inline;
+    Function WithinPastMinutes(const AThen: TDateTime; const AMinutes: Int64): Boolean; inline;
+    Function WithinPastSeconds(const AThen: TDateTime; const ASeconds: Int64): Boolean; inline;
+    Function WithinPastMilliSeconds(const AThen: TDateTime; const AMilliSeconds: Int64): Boolean; inline;
+
+    function WithinYears(const aDateTime: TDateTime; const aYears: Integer): Boolean; inline;
+    function WithinMonths(const aDateTime: TDateTime; const aMonths: Integer): Boolean; inline;
+    function WithinWeeks(const aDateTime: TDateTime; const aWeeks: Integer): Boolean; inline;
+    function WithinDays(const aDateTime: TDateTime; const aDays: Integer): Boolean; inline;
+    function WithinHours(const aDateTime: TDateTime; const aHours: Int64): Boolean; inline;
+    function WithinMinutes(const aDateTime: TDateTime; const aMinutes: Int64): Boolean; inline;
+    function WithinSeconds(const aDateTime: TDateTime; const aSeconds: Int64): Boolean; inline;
+    function WithinMilliseconds(const aDateTime: TDateTime; const AMilliseconds: Int64): Boolean; inline;
+    property Date: TDateTime read GetDate;
+    property Time: TDateTime read GetTime;
+    property DayOfWeek: Word read GetDayOfWeek;
+    property DayOfYear: Word read GetDayOfYear;
+    property Year: Word read GetYear;
+    property Month: Word read GetMonth;
+    property Day: Word read GetDay;
+    property Hour: Word read GetHour;
+    property Minute: Word read GetMinute;
+    property Second: Word read GetSecond;
+    property Millisecond: Word read GetMillisecond;
+    property UnixTime: Int64 read GetUnixTime;
+    property TotalSeconds: Int64 read GetTotalSecounds;
   end;
 
+type
+  ELocalTimeInvalid = class(Exception);
+  EDateTimeException = class(Exception);
+
+  TLocalTimeType = (lttStandard, lttDaylight, lttAmbiguous, lttInvalid);
+
+  TTimeZone = class abstract
+  private
+    class var _Local: TTimeZone;
+    function GetUtcOffsetInSeconds(const aDateTime: TDateTime; const aForceDaylight: Boolean): Int64;
+    function GetCurrentAbbreviation: string;
+    function GetCurrentDisplayName: string;
+    function GetCurrentUtcOffset: TTimeSpan;
+  protected
+    function DoGetID: string; virtual; abstract;
+    function DoGetDisplayName(const aDateTime: TDateTime; const aForceDaylight: Boolean): string; virtual; abstract;
+    procedure DoGetOffsetsAndType(const aDateTime: TDateTime; out aOffset, aDstSave: Int64; out aType: TLocalTimeType); virtual; abstract;
+  public
+    class constructor Init;
+    class destructor Done;
+    function GetUtcOffset(const aDateTime: TDateTime; const aForceDaylight: Boolean = False): TTimeSpan;
+    function ToUniversalTime(const aDateTime: TDateTime; const aForceDaylight: Boolean = False): TDateTime;
+    function ToLocalTime(const aDateTime: TDateTime): TDateTime;
+    function GetDisplayName(const aDateTime: TDateTime; const aForceDaylight: Boolean = False): string;
+    function GetAbbreviation(const aDateTime: TDateTime; const aForceDaylight: Boolean = False): string;
+    function GetLocalTimeType(const aDateTime: TDateTime): TLocalTimeType; inline;
+    function HasDST(const AYear: TDateTime): Boolean; overload;
+    function HasDST: Boolean; overload;
+    function IsStandardTime(const aDateTime: TDateTime; const aForceDaylight: Boolean = False): Boolean;
+    function IsInvalidTime(const aDateTime: TDateTime): Boolean;
+    function IsAmbiguousTime(const aDateTime: TDateTime): Boolean;
+    function IsDaylightTime(const aDateTime: TDateTime; const aForceDaylight: Boolean = False): Boolean;
+    { Returns the time zone identification string: e.g. Europe/Brussels }
+    property ID: string read DoGetID;
+    property DisplayName: string read GetCurrentDisplayName;
+    property Abbreviation: string read GetCurrentAbbreviation;
+    property UtcOffset: TTimeSpan read GetCurrentUtcOffset;
+    class property Local: TTimeZone read _Local;
+  end;
 
 implementation
 
+{$ifdef windows}
+  {$ifndef win16}
+    {$define USE_WINDOWS_UNIT}
+  {$endif not win16}
+{$endif windows}
+
 {$IFDEF FPC_DOTTEDUNITS}
-uses System.SysConst;
+uses
+  {$IFDEF UNIX} UnixApi.Unix, {$ENDIF}
+  {$IFDEF USE_WINDOWS_UNIT} WinApi.Windows, {$ENDIF}
+  System.SysConst;
 {$ELSE FPC_DOTTEDUNITS}
-uses sysconst;
+uses
+  {$IFDEF UNIX} Unix, {$ENDIF}
+  {$IFDEF USE_WINDOWS_UNIT} Windows, {$ENDIF}
+  sysconst;
 {$ENDIF FPC_DOTTEDUNITS}
 
 const
-  TDateTimeEpsilon = 2.2204460493e-16;
   HalfMilliSecond = OneMillisecond /2 ;
-  
+  SErrLocalTimeInvalid = 'Invalid local time: %s';
 
 { ---------------------------------------------------------------------
     Auxiliary routines
@@ -658,7 +722,7 @@ Function IsValidDate(const AYear, AMonth, ADay: Word): Boolean;
 begin
   Result:=(AYear<>0) and (AYear<10000)
           and (AMonth in [1..12])
-          and (ADay<>0) and (ADay<=MonthDays[IsleapYear(AYear),AMonth]);
+          and (ADay<>0) and (ADay<=DaysInAMonth(AYear,AMonth));
 end;
 
 
@@ -747,13 +811,19 @@ Var
 
 begin
   Decodedate(AValue,Y,M,D);
-  Result:=MonthDays[IsLeapYear(Y),M];
+  Result:=DaysInAMonth(Y,M);
 end;
 
 
 Function DaysInAMonth(const AYear, AMonth: Word): Word;
 begin
-  Result:=MonthDays[IsLeapYear(AYear),AMonth];
+  If AMonth<>2 Then
+    Result:=30 Or (AMonth Xor (AMonth shr 3))
+  Else
+    If IsLeapYear(AYear) Then
+      Result:=29
+    Else
+      Result:=28;
 end;
 
 
@@ -774,7 +844,7 @@ begin
 end;
 
 
-Function Tomorrow: TDateTime; 
+Function Tomorrow: TDateTime;
 begin
   Result:=Date()+1;
 end;
@@ -1425,7 +1495,7 @@ begin
 end;
 
 
- 
+
 function DateTimeInRange(ADateTime: TDateTime; AStartDateTime, AEndDateTime: TDateTime; aInclusive: Boolean = True): Boolean;
 
 begin
@@ -1436,11 +1506,11 @@ begin
 end;
 
 
-function TimeInRange(ATime: TTime; AStartTime, AEndTime: TTime; AInclusive: Boolean = True): Boolean;
+function TimeInRange(ATime: System.TTime; AStartTime, AEndTime: System.TTime; AInclusive: Boolean = True): Boolean;
 
 var
- LTime, LStartTime, LEndTime: TTime;
- 
+ LTime, LStartTime, LEndTime: System.TTime;
+
 begin
   LTime:=TimeOf(ATime);
   LStartTime:=TimeOf(AStartTime);
@@ -1473,40 +1543,55 @@ end;
     Period functions.
   ---------------------------------------------------------------------}
 
-{
-  These functions are declared as approximate by Borland.
-  A bit strange, since it can be calculated exactly ?
+{ Converts a TDateTime variable to a linear number which can be used in
+  arithmetics, in particular for negative values.
 
-  -- No, because you need rounding or truncating (JM)
-}
+  TDateTime is not defined in the interval [-1.0..0.0[. Additionally, when
+  negative the time part must be treated using its absolute value (0.25 always
+  means "6 a.m."). And take care of rounding errors
 
-
-function DateTimeToNumber(ADateTime: TDateTime): Double;
+  Example:
+    Dec 29, 1899-12-29 6:00 corresponds to value -1.25, the "linear number" is -0.75 }
+    // Converts TDateTime to linear date number
+function DateTimeToNumber(ADateTime: TDateTime):double;
 begin
   if ADateTime >= 0  then
     Result := ADateTime
   else
-    Result := int(ADateTime) - frac(ADateTime);
+    Result := Trunc(ADateTime) - Frac(ADateTime);
 end;
 
-function NumberToDateTime(AValue: Double): TDateTime;
+function NumberToDateTime(AValue: double): TDateTime;
+var
+  f: Double;
+  d: Integer;
 begin
   if AValue >= 0 then
     Result := AValue
   else
-    Result := int(AValue) + frac(AValue);
+  begin
+    d := Trunc(AValue) - 1;
+    f := -Frac(AValue);
+    if (f < DateTimeEpsilon) then
+      f := -1.0
+    else if (1.0 - f < DateTimeEpsilon) then
+      f := 0.0
+    else
+      f := 1.0 - f;
+    Result := d - f;
+  end;
 end;
 
-Function DateTimeDiff(const ANow, AThen: TDateTime): TDateTime;
+Function DateTimeDiff(const ANow, AThen: TDateTime): Double;
 begin
-  Result := NumberToDateTime(DateTimeToNumber(ANow) - DateTimeToNumber(AThen));
+  Result := DateTimeToNumber(ANow) - DateTimeToNumber(AThen);
 end;
 
 Function YearsBetween(const ANow, AThen: TDateTime; AExact : Boolean = False): Integer;
 
 var
   yy, mm, dd: Word;
-  
+
 begin
   if AExact and (ANow >= -DateDelta) and (AThen >= -DateDelta) and
      (ANow <= MaxDateTime) and (AThen <= MaxDateTime) then
@@ -1548,7 +1633,7 @@ begin
     Result:=Trunc(Abs(DateTimeDiff(ANow,AThen))+HalfMilliSecond)
   else
     Result:=Trunc(Abs(DateTimeDiff(AThen,ANow))+HalfMilliSecond); // bug 37361
-end;            
+end;
 
 Function HoursBetween(const ANow, AThen: TDateTime): Int64;
 begin
@@ -1573,7 +1658,7 @@ begin
   Result:=Trunc((Abs(DateTimeDiff(ANow,AThen))+HalfMilliSecond)*MSecsPerDay);
 end;
 
-Procedure PeriodBetween(Const ANow, AThen: TDateTime; Out Years, months, days : Word); 
+Procedure PeriodBetween(Const ANow, AThen: TDateTime; Out Years, months, days : Word);
 
 var
   Y1, Y2, M1, M2, D1, D2: word;
@@ -1585,7 +1670,7 @@ begin
     DecodeDate(AThen,Y2,M2,D2);
     end
   else
-    begin  
+    begin
     DecodeDate(AThen,Y1,M1,D1);
     DecodeDate(ANow,Y2,M2,D2);
     end;
@@ -1603,7 +1688,7 @@ begin
       Dec(Months);
     Days:=(DaysInAMonth(Y1,M1)-D1)+D2;
     end;
-end;                    
+end;
 
 { ---------------------------------------------------------------------
     Timespan in xxx functions.
@@ -1661,44 +1746,6 @@ end;
     Increment/decrement functions.
   ---------------------------------------------------------------------}
 
-{ TDateTime is not defined in the interval [-1.0..0.0[. Additionally, when
-  negative the time part must be treated using its absolute value (0.25 always
-  means "6 a.m.") -> skip the gap and convert the time part when crossing the
-  gap -- and take care of rounding errors }
-Procedure MaybeSkipTimeWarp(OldDate: TDateTime; var NewDate: TDateTime);
-begin
-  if (OldDate>=0) and (NewDate<-TDateTimeEpsilon) then
-    NewDate:=int(NewDate-1.0+TDateTimeEpsilon)-frac(1.0+frac(NewDate))
-  else if (OldDate<=-1.0) and (NewDate>-1.0+TDateTimeEpsilon) then
-    NewDate:=int(NewDate+1.0-TDateTimeEpsilon)+frac(1.0-abs(frac(1.0+NewDate)));
-end;
-
-
-function IncNegativeTime(AValue, Addend: TDateTime): TDateTime;
-var
-  newtime: tdatetime;
-begin
-  newtime:=-frac(Avalue)+frac(Addend);
-  { handle rounding errors }
-  if SameValue(newtime,int(newtime)+1,TDateTimeEpsilon) then
-    newtime:=int(newtime)+1
-  else if SameValue(newtime,int(newtime),TDateTimeEpsilon) then
-    newtime:=int(newtime);
-  { time underflow -> previous day }
-  if newtime<-TDateTimeEpsilon then
-    begin
-      newtime:=1.0+newtime;
-      avalue:=int(avalue)-1;
-    end
-  { time overflow -> next day }
-  else if newtime>=1.0-TDateTimeEpsilon then
-    begin
-      newtime:=newtime-1.0;
-      avalue:=int(avalue)+1;
-    end;
-  Result:=int(AValue)+int(Addend)-newtime;
-end;
-
 Function IncYear(const AValue: TDateTime; const ANumberOfYears: Integer ): TDateTime;
 
 Var
@@ -1720,8 +1767,7 @@ end;
 
 Function IncWeek(const AValue: TDateTime; const ANumberOfWeeks: Integer): TDateTime;
 begin
-  Result:=AValue+ANumberOfWeeks*7;
-  MaybeSkipTimeWarp(AValue,Result);
+  Result := NumberToDateTime(DateTimeToNumber(AValue) + ANumberOfWeeks * 7);
 end;
 
 
@@ -1733,8 +1779,7 @@ end;
 
 Function IncDay(const AValue: TDateTime; const ANumberOfDays: Integer): TDateTime;
 begin
-  Result:=AValue+ANumberOfDays;
-  MaybeSkipTimeWarp(AValue,Result);
+  Result := NumberToDateTime(DateTimeToNumber(AValue) + ANumberOfDays);
 end;
 
 
@@ -1744,13 +1789,16 @@ begin
 end;
 
 
+Function IncDay(const AValue: TDateTime; const ANumberOfDays: Double): TDateTime;
+
+begin
+  Result := NumberToDateTime(DateTimeToNumber(AValue) + ANumberOfDays);
+end;
+
+
 Function IncHour(const AValue: TDateTime; const ANumberOfHours: Int64): TDateTime;
 begin
-  if AValue>=0 then
-    Result:=AValue+ANumberOfHours/HoursPerDay
-  else
-    Result:=IncNegativeTime(Avalue,ANumberOfHours/HoursPerDay);
-  MaybeSkipTimeWarp(AValue,Result);
+  Result := NumberToDateTime(DateTimeToNumber(AValue) + ANumberOfHours/24);
 end;
 
 
@@ -1760,13 +1808,16 @@ begin
 end;
 
 
+Function IncHour(const AValue: TDateTime; const ANumberOfHours: Double): TDateTime;
+
+begin
+  Result := NumberToDateTime(DateTimeToNumber(AValue) + ANumberOfHours/HoursPerDay);
+end;
+
+
 Function IncMinute(const AValue: TDateTime; const ANumberOfMinutes: Int64): TDateTime;
 begin
-  if AValue>=0 then
-    Result:=AValue+ANumberOfMinutes/MinsPerDay
-  else
-    Result:=IncNegativeTime(Avalue,ANumberOfMinutes/MinsPerDay);
-  MaybeSkipTimeWarp(AValue,Result);
+  Result := NumberToDateTime(DateTimeToNumber(AValue) + ANumberOfMinutes/MinsPerDay);
 end;
 
 
@@ -1776,13 +1827,16 @@ begin
 end;
 
 
+Function IncMinute(const AValue: TDateTime; const ANumberOfMinutes: Double): TDateTime;
+
+begin
+  Result := NumberToDateTime(DateTimeToNumber(AValue) + ANumberOfMinutes/MinsPerDay);
+end;
+
+
 Function IncSecond(const AValue: TDateTime; const ANumberOfSeconds: Int64): TDateTime;
 begin
-  if AValue>=0 then
-    Result:=AValue+ANumberOfSeconds/SecsPerDay
-  else
-    Result:=IncNegativeTime(Avalue,ANumberOfSeconds/SecsPerDay);
-  MaybeSkipTimeWarp(AValue,Result);
+  Result := NumberToDateTime(DateTimeToNumber(AValue) + ANumberOfSeconds/SecsPerDay);
 end;
 
 
@@ -1792,19 +1846,29 @@ begin
 end;
 
 
+Function IncSecond(const AValue: TDateTime; const ANumberOfSeconds: Double): TDateTime;
+
+begin
+  Result := NumberToDateTime(DateTimeToNumber(AValue) + ANumberOfSeconds/SecsPerDay);
+end;
+
+
 Function IncMilliSecond(const AValue: TDateTime; const ANumberOfMilliSeconds: Int64): TDateTime;
 begin
-  if Avalue>=0 then
-    Result:=AValue+ANumberOfMilliSeconds/MSecsPerDay
-  else
-    Result:=IncNegativeTime(Avalue,ANumberOfMilliSeconds/MSecsPerDay);
-  MaybeSkipTimeWarp(AValue,Result);
+  Result := NumberToDateTime(DateTimeToNumber(AValue) + ANumberOfMilliSeconds/MSecsPerDay);
 end;
 
 
 Function IncMilliSecond(const AValue: TDateTime): TDateTime; // ; const ANumberOfMilliSeconds: Int64 = 1
 begin
   Result:=IncMilliSecond(AValue,1);
+end;
+
+
+Function IncMilliSecond(const AValue: TDateTime; const ANumberOfMilliSeconds: Double): TDateTime;
+
+begin
+  Result := NumberToDateTime(DateTimeToNumber(AValue) + ANumberOfMilliSeconds/MSecsPerDay);
 end;
 
 
@@ -2152,7 +2216,7 @@ begin
 end;
 
 { ---------------------------------------------------------------------
-    Comparision of date/time
+    Comparison of date/time
   ---------------------------------------------------------------------}
 
 
@@ -2162,16 +2226,16 @@ begin
     Result:=EqualsValue
   else if trunc(a)=trunc(b) then
     begin
-    if abs(frac(a))>abs(frac(b)) then 
+    if abs(frac(a))>abs(frac(b)) then
       result:=GreaterThanValue
-    else 
+    else
       result:=LessThanValue;
-    end 
-  else 
+    end
+  else
     begin
-    if a>b then 
+    if a>b then
       result:=GreaterThanValue
-    else 
+    else
       result:=LessThanValue;
     end;
 end;
@@ -2516,8 +2580,12 @@ end;
   Inverse of formatdatetime, destined for the dateutils unit of FPC.
 
   Limitations/implementation details:
-  - An inverse of FormatDateTime is not 100% an inverse, simply because one can put e.g. time tokens twice in the format string,
-       and scandatetime wouldn't know which time to pick.
+  - A token that occurs more than once in the pattern takes the value of its last occurrence.
+  - ddd and dddd match a day name, which is not used for the result.
+  - Missing date parts: no year, month or day in the pattern gives a time only; otherwise a missing year is the
+       current year and a missing month or day is 1.
+  - am/pm, a/p and ampm apply to the hour wherever they occur in the pattern.
+  - c is the short date, optional whitespace and an optional long time.
   - Strings like hn can't be reversed safely. E.g. 1:2 (2 minutes after 1) delivers 12 which is parsed as 12:00 and then
        misses chars for the "n" part.
   - trailing characters are ignored.
@@ -2532,10 +2600,6 @@ end;
 }
 
 const whitespace  = [' ',#13,#10];
-      hrfactor    = 1/(24);
-      minfactor   = 1/(24*60);
-      secfactor   = 1/(24*60*60);
-      mssecfactor = 1/(24*60*60*1000);
 
 const AMPMformatting : array[0..2] of string =('am/pm','a/p','ampm');
 
@@ -2548,11 +2612,14 @@ end;
 function scandatetime(const pattern: string;const s:string;const fmt:TFormatSettings;startpos:integer=1) : tdatetime;
 
 const
-  EPS = 1E-15;
+  cNoAMPM = 0;
+  cAM = 1;
+  cPM = 2;
 
 var len ,ind  : integer;
     yy,mm,dd  : integer;
-    timeval   : TDateTime;
+    hh,nn,ss,zz : integer;
+    ampm      : integer;
     activequote: Char;
 
 procedure intscandate(ptrn:PChar;plen:integer;poffs:integer);
@@ -2669,17 +2736,17 @@ begin
                 i:=scanpatlen;
                 if i>2 then
                   raiseexception(format(Shhmmerror,[poffs+pind+1]));
-                timeval:=timeval+scanfixedint(2)* minfactor;
+                nn:=scanfixedint(2);
               end
             else
             case lch of
-               'H':  timeval:=timeval+scanfixedint(2)* hrfactor;
+               'H':  hh:=scanfixedint(2);
                'D':  begin
                        i:=scanpatlen;
                        case i of
                           1,2 : dd:=scanfixedint(2);
-                          3   : dd:=scanmatch(fmt.shortDayNames,@s[ind],i);
-                          4   : dd:=scanmatch(fmt.longDayNames,@s[ind],i);
+                          3   : scanmatch(fmt.shortDayNames,@s[ind],i);
+                          4   : scanmatch(fmt.longDayNames,@s[ind],i);
                           5   :
                             begin
                               matchpattern(fmt.shortdateformat);
@@ -2692,9 +2759,9 @@ begin
                             end;
                          end;
                      end;
-               'N':  timeval:=timeval+scanfixedint(2)* minfactor;
-               'S':  timeval:=timeval+scanfixedint(2)* secfactor;
-               'Z':  timeval:=timeval+scanfixedint(3)* mssecfactor;
+               'N':  nn:=scanfixedint(2);
+               'S':  ss:=scanfixedint(2);
+               'Z':  zz:=scanfixedint(3);
                'Y':  begin
                        i:=scanpatlen;
                        case i of
@@ -2736,14 +2803,10 @@ begin
                         i:=findimatch(AMPMformatting,@ptrn[pind]);
                         case i of
                             0: begin
-                                 if timeval >= 13*hrfactor - EPS then
-                                   raiseexception(SAMPMError);
                                  i:=findimatch(['AM','PM'],@s[ind]);
                                  case i of
-                                   0: if timeval >= 12*hrfactor then
-                                        timeval := timeval - 12*hrfactor;
-                                   1: if (timeval + EPS >= hrfactor) and (timeval + EPS <= 12*hrfactor) then
-                                        timeval:=timeval+12*hrfactor;
+                                   0: ampm:=cAM;
+                                   1: ampm:=cPM;
                                  else
                                    arraymatcherror
                                    end;
@@ -2751,13 +2814,11 @@ begin
                                  inc(ind,2);
                                end;
                             1: begin
-                                 if timeval >= 13*hrfactor - EPS then
-                                   raiseexception(SAMPMError);
+                                  if ind>len then
+                                    arraymatcherror;
                                   case upcase(s[ind]) of
-                                   'A' : if timeval >= 12*hrfactor then
-                                           timeval := timeval - 12*hrfactor;
-                                   'P' : if (timeval + EPS >= hrfactor) and (timeval + EPS <= 12*hrfactor) then
-                                           timeval := timeval + 12*hrfactor;
+                                   'A' : ampm:=cAM;
+                                   'P' : ampm:=cPM;
                                  else
                                    arraymatcherror
                                    end;
@@ -2765,18 +2826,14 @@ begin
                                  inc(ind);
                                end;
                              2: begin
-                                  if timeval >= 13*hrfactor - EPS then
-                                    raiseexception(SAMPMError);
                                   i:=findimatch([fmt.timeamstring,fmt.timepmstring],@s[ind]);
                                   case i of
                                    0: begin
-                                        if timeval >= 12*hrfactor then
-                                          timeval := timeval - 12*hrfactor;
+                                        ampm:=cAM;
                                         inc(ind,length(fmt.timeamstring));
                                       end;
                                    1: begin
-                                        if (timeval + EPS >= hrfactor) and (timeval + EPS <= 12*hrfactor) then
-                                          timeval:=timeval + 12*hrfactor;
+                                        ampm:=cPM;
                                         inc(ind,length(fmt.timepmstring));
                                       end;
                                  else
@@ -2798,8 +2855,12 @@ begin
                            inc(pind);
                          end;
                'C' : begin
-                       intscandate(@fmt.shortdateformat[1],length(fmt.ShortDateFormat),pind+poffs);
-                       intscandate(@fmt.longtimeformat[1],length(fmt.longtimeformat),pind+poffs);
+                       matchpattern(fmt.shortdateformat);
+                       while (ind<=len) and (s[ind] in whitespace) do
+                         inc(ind);
+                       // optional time part
+                       if ind<=len then
+                         matchpattern(fmt.longtimeformat);
                        inc(pind);
                      end;
                '?' : begin
@@ -2835,14 +2896,32 @@ var plen:integer;
 
 begin
   activequote:=#0;
-  yy:=0; mm:=0; dd:=0;
-  timeval:=0.0;
+  yy:=-1; mm:=-1; dd:=-1;
+  hh:=0; nn:=0; ss:=0; zz:=0;
+  ampm:=cNoAMPM;
   len:=length(s); ind:=startpos;
   plen:=length(pattern);
   intscandate(@pattern[1],plen,0);
-  result:=timeval;
-  if (yy>0) and (mm>0) and (dd>0) then
-     result:=result+encodedate(yy,mm,dd);
+  if ampm<>cNoAMPM then
+    begin
+    if hh>=13 then
+      raiseexception(SAMPMError);
+    if (ampm=cAM) and (hh=12) then
+      hh:=0
+    else if (ampm=cPM) and (hh>=1) and (hh<=11) then
+      hh:=hh+12;
+    end;
+  result:=(((hh*60+nn)*60+ss)*1000+zz)/MSecsPerDay;
+  if (yy<>-1) or (mm<>-1) or (dd<>-1) then
+    begin
+    if yy=-1 then
+      yy:=YearOf(Date);
+    if mm=-1 then
+      mm:=1;
+    if dd=-1 then
+      dd:=1;
+    result:=result+encodedate(yy,mm,dd);
+    end;
 end;
 
 
@@ -2866,7 +2945,7 @@ function UniversalTimeToLocal(UT: TDateTime; TZOffset : Integer): TDateTime;
 begin
   Result:={$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.UniversalTimeToLocal(UT,TZOffset);
 end;
- 
+
 Function LocalTimeToUniversal(LT: TDateTime): TDateTime;
 
 begin
@@ -3118,12 +3197,22 @@ end;
 
 Function TryISO8601ToDate(const DateString: string; out ADateTime: TDateTime;ReturnUTC : Boolean = True) : Boolean;
 
+Var
+  lTimeOffset: Double;
+
+begin
+  Result:=TryISO8601ToDate(DateString,ADateTime,lTimeOffset,ReturnUTC);
+end;
+
+
+Function TryISO8601ToDate(const DateString: string; out ADateTime: TDateTime; out ATimeOffset: Double; ReturnUTC : Boolean = True) : Boolean;
 
 Var
   S,TZ : String;
   L,Offset,TZOffset : Integer;
 
 begin
+  ATimeOffset:=0;
   S:=DateString;
   L:=Length(S);
   if L=0 then
@@ -3155,6 +3244,8 @@ begin
   Result:=TryIsoStrToDateTime(S,aDateTime) and TryISOTZStrToTZOffset(TZ,TZOffset);
   if not Result then
     exit;
+  // TZOffset has the opposite sign of the offset in the string
+  ATimeOffset:=-TZOffset/MinsPerHour;
   aDateTime:=IncMinute(aDateTime,TZOffSet);
   // offset for UTC or not
   if ReturnUTC then
@@ -3405,6 +3496,46 @@ begin
   Result := {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}DateUtils.MilliSecondsBetween(Self, aDateTime);
 end;
 
+function TDateTimeHelper.WithinPastYears(const AThen: TDateTime; const AYears: Integer): Boolean;
+begin
+  Result:=WithinYears(aThen,aYears);
+end;
+
+function TDateTimeHelper.WithinPastMonths(const AThen: TDateTime; const AMonths: Integer): Boolean;
+begin
+  Result:=WithinMonths(aThen,aMonths);
+end;
+
+function TDateTimeHelper.WithinPastWeeks(const AThen: TDateTime; const AWeeks: Integer): Boolean;
+begin
+  Result:=WithinWeeks(aThen,aWeeks);
+end;
+
+function TDateTimeHelper.WithinPastDays(const AThen: TDateTime; const ADays: Integer): Boolean;
+begin
+  Result:=WithinDays(aThen,aDays);
+end;
+
+function TDateTimeHelper.WithinPastHours(const AThen: TDateTime; const AHours: Int64): Boolean;
+begin
+  Result:=WithinHours(aThen,aHours);
+end;
+
+function TDateTimeHelper.WithinPastMinutes(const AThen: TDateTime; const AMinutes: Int64): Boolean;
+begin
+  Result:=WithinMinutes(aThen,aMinutes);
+end;
+
+function TDateTimeHelper.WithinPastSeconds(const AThen: TDateTime; const ASeconds: Int64): Boolean;
+begin
+  Result:=WithinSeconds(aThen,aSeconds);
+end;
+
+function TDateTimeHelper.WithinPastMilliSeconds(const AThen: TDateTime; const AMilliSeconds: Int64): Boolean;
+begin
+  Result:=WithinMilliSeconds(aThen,aMilliSeconds);
+end;
+
 function TDateTimeHelper.MinutesBetween(const aDateTime: TDateTime): Int64;
 begin
   Result := {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}DateUtils.MinutesBetween(Self, aDateTime);
@@ -3438,6 +3569,12 @@ end;
 function TDateTimeHelper.StartOfYear: TDateTime;
 begin
   Result := StartOfTheYear(Self);
+end;
+
+function TDateTimeHelper.Format(const aFormatStr: string) : string;
+
+begin
+  Result:=FormatDateTime(aFormatStr, Self);
 end;
 
 function TDateTimeHelper.ToString(const aFormatStr: string): string;
@@ -3556,19 +3693,380 @@ begin
   Result := StrToDateTime(Date, fs);
 end;
 
-class function TDateTimeHelper.Create(Date, aFormat: string; aDateSeparator,
-  aTimeSeparator: Char): TDateTime;
+class function TDateTimeHelper.Create(Date: string; aFormat: string; aDateSeparator: Char; aTimeSeparator: Char): TDateTime;
 begin
   Result := Parse(Date, aFormat, aDateSeparator, aTimeSeparator);
 end;
 
-class function TDateTimeHelper.CreateLocal(Date, local: string): TDateTime;
+class function TDateTimeHelper.CreateLocal(Date: string; local: string): TDateTime;
 begin
   Result:= ParseLocal(Date,local);
 end;
 
+type
+  TLocalTimeZone = class(TTimeZone)
+  protected
+    procedure DoGetOffsetsAndType(const aDateTime: TDateTime; out aOffset, aDstSave: Int64; out aType: TLocalTimeType); override;
+    function DoGetDisplayName(const aDateTime: TDateTime; const aForceDaylight: Boolean): string; override;
+    function DoGetID(): string; override;
+  end;
 
-{$else}
-implementation
-{$endif FPUNONE}
+{ TTimeZone }
+
+function TTimeZone.ToLocalTime(const aDateTime: TDateTime): TDateTime;
+
+var
+  ltt: TLocalTimeType;
+  lOffset,lDst,lTotal: Int64;
+  I : Integer;
+
+begin
+  { UTC -> Local: the result is aDateTime+lTotal once lTotal is a UTC offset that local time can have }
+  DoGetOffsetsAndType(aDateTime,lOffset,lDst,ltt);
+  if ltt=lttDaylight then
+    lTotal:=lOffset+lDst
+  else
+    lTotal:=lOffset;
+  for I:=1 to 4 do
+    begin
+    Result:=IncSecond(aDateTime,lTotal);
+    DoGetOffsetsAndType(Result,lOffset,lDst,ltt);
+    case ltt of
+      lttStandard:
+        if lTotal=lOffset then
+          Exit
+        else
+          lTotal:=lOffset;
+      lttDaylight:
+        if lTotal=lOffset+lDst then
+          Exit
+        else
+          lTotal:=lOffset+lDst;
+      lttAmbiguous:
+        if (lTotal=lOffset) or (lTotal=lOffset+lDst) then
+          Exit
+        else
+          lTotal:=lOffset;
+      lttInvalid:
+        // The local time lies in a gap: the instant is on the side of the other offset
+        if lTotal=lOffset+lDst then
+          lTotal:=lOffset
+        else
+          lTotal:=lOffset+lDst;
+    end;
+    end;
+  Result:=IncSecond(aDateTime,lTotal);
+end;
+
+function TTimeZone.ToUniversalTime(const aDateTime: TDateTime; const aForceDaylight: Boolean): TDateTime;
+var
+  lOffset: Int64;
+begin
+  LOffset:=GetUtcOffsetInSeconds(ADateTime,aForceDaylight);
+  Result:=IncSecond(ADateTime,-lOffset);
+end;
+
+class constructor TTimeZone.Init;
+
+begin
+  _Local:=TLocalTimeZone.Create;
+end;
+
+class destructor TTimeZone.Done;
+
+begin
+  FreeAndNil(_local);
+end;
+
+function TTimeZone.GetCurrentAbbreviation: string;
+
+begin
+  Result:=GetAbbreviation(Now);
+end;
+
+function TTimeZone.GetCurrentDisplayName: string;
+
+begin
+  Result:=GetDisplayName(Now);
+end;
+
+function TTimeZone.GetLocalTimeType(const ADateTime: TDateTime): TLocalTimeType;
+var
+  LOffset, LDSTSave: Int64;
+begin
+  DoGetOffsetsAndType(ADateTime, LOffset, LDSTSave, Result);
+end;
+
+
+function TTimeZone.GetDisplayName(const aDateTime: TDateTime; const aForceDaylight: Boolean): string;
+begin
+  if IsInvalidTime(aDateTime) then
+    raise ELocalTimeInvalid.CreateFmt(SErrLocalTimeInvalid,[DateTimeToStr(aDateTime)]);
+  Result:=DoGetDisplayName(aDateTime,aForceDaylight);
+end;
+
+function TTimeZone.GetAbbreviation(const aDateTime: TDateTime; const aForceDaylight: Boolean): string;
+
+const
+  SignChars : Array[Boolean] of Char = ('-','+');
+
+var
+  lHrs, LMins: Integer;
+  lOffset: Int64;
+  lSign: Char;
+
+begin
+  lOffset:=GetUtcOffsetInSeconds(aDateTime,aForceDaylight);
+  if lOffset=0 then
+    Exit('GMT');
+  // no divmod for int64
+  lHrs:=Abs(lOffset) div SecsPerHour;
+  lMins:=(Abs(lOffset) mod SecsPerHour) div SecsPerMin;
+  lSign:=SignChars[lOffset>0];
+  Result:='GMT'+lSign+Format('%.2d',[lHrs]);
+  Result:=Result+':'+Format('%.2d',[lMins]);
+end;
+
+function TTimeZone.GetUtcOffset(const aDateTime: TDateTime; const aForceDaylight: Boolean): TTimeSpan;
+begin
+  Result:=TTimeSpan.FromSeconds(GetUtcOffsetInSeconds(aDateTime,aForceDaylight));
+end;
+
+function TTimeZone.GetUtcOffsetInSeconds(const aDateTime: TDateTime; const aForceDaylight: Boolean): Int64;
+var
+  lOffset, lDst: Int64;
+  ltt: TLocalTimeType;
+begin
+  DoGetOffsetsAndType(aDateTime,lOffset,lDst,ltt);
+  Result:=lOffset;
+  Case ltt of
+  lttDaylight:
+    Result:=Result+lDst;
+  lttAmbiguous:
+    if aForceDaylight then
+      Result:=Result+lDst;
+  lttInvalid:
+    raise ELocalTimeInvalid.CreateFmt(SErrLocalTimeInvalid,[DateTimeToStr(aDateTime)]);
+  else
+    // nothing to do
+  end;
+end;
+
+function TTimeZone.IsAmbiguousTime(const aDateTime: TDateTime): Boolean;
+begin
+  Result:=(lttAmbiguous=GetLocalTimeType(aDateTime));
+end;
+
+function TTimeZone.IsDaylightTime(const aDateTime: TDateTime; const aForceDaylight: Boolean): Boolean;
+
+var
+  ltt : TLocalTimeType;
+
+begin
+  ltt:=GetLocalTimeType(aDateTime);
+  Result:=(ltt=lttDaylight) or ((ltt=lttAmbiguous) and aForceDaylight);
+end;
+
+function TTimeZone.IsStandardTime(const aDateTime: TDateTime; const aForceDaylight: Boolean): Boolean;
+var
+  ltt: TLocalTimeType;
+begin
+  ltt:=GetLocalTimeType(ADateTime);
+  Result:=(ltt=lttStandard) or ((ltt=lttAmbiguous) and not aForceDaylight);
+end;
+
+function TTimeZone.IsInvalidTime(const aDateTime: TDateTime): Boolean;
+begin
+  Result:=(lttInvalid=GetLocalTimeType(ADateTime));
+end;
+
+function TTimeZone.HasDST(const aYear: TDateTime): Boolean;
+
+var
+  ltt: TLocalTimeType;
+  lOffset,lDst: Int64;
+
+begin
+  DoGetOffsetsAndType(aYear,lOffset,lDst,ltt);
+  Result:=lDst<>0;
+end;
+
+function TTimeZone.HasDST: Boolean;
+begin
+  Result:=HasDST(Now);
+end;
+
+function TTimeZone.GetCurrentUtcOffset: TTimeSpan;
+begin
+  Result:=GetUtcOffset(Now);
+end;
+
+function TLocalTimeZone.DoGetID(): string;
+
+{$IFDEF USE_WINDOWS_UNIT}
+var
+  lInfo: TTimeZoneInformation;
+  Name : UnicodeString;
+{$ENDIF}
+{$IFDEF UNIX}
+var
+  lInfo : TTZInfoEx;
+{$ENDIF}
+{$IF NOT (DEFINED(USE_WINDOWS_UNIT) OR DEFINED(UNIX))}
+var
+  lTZEnv : String;
+  I : integer;
+{$ENDIF}
+begin
+  Result:='';
+  {$IFDEF UNIX}
+  lInfo:=GetTZInfoEx;
+  Result:=lInfo.Name[false];
+  {$ENDIF}
+  {$IFDEF USE_WINDOWS_UNIT}
+  lInfo:=Default(TTimeZoneInformation);
+  GetTimeZoneInformation(lInfo);
+  Name:=StrPas(@lInfo.StandardName);
+  {$IF SIZEOF(CHAR)=1}
+  Result:=UTF8Encode(Name);
+  {$ELSE}
+  Result:=Name;
+  {$ENDIF}
+  {$ENDIF}
+  {$IF NOT (DEFINED(WINDOWS) OR DEFINED(UNIX))}
+  lTZEnv:=GetEnvironmentVariable('TZ');
+  I:=1;
+  While (I<=Length(LTZEnv)) and (UpCase(LTZEnv[i]) in ['A'..'Z']) do
+    Result:=Result+LTZEnv[i];
+  {$ENDIF}
+end;
+
+
+function TLocalTimeZone.DoGetDisplayName(const aDateTime: TDateTime; const aForceDaylight: Boolean): string;
+
+begin
+  Result:=ID;// For the moment, it is not clear what this should do.
+end;
+
+// UTC offset in seconds (east positive) and DST flag in effect at the UTC instant aUTC; False if unknown
+function LocalOffsetAtUTC(const aUTC: TDateTime; out aOffset: Int64; out aDST: Boolean): Boolean;
+
+var
+  lMinutes : Integer;
+
+begin
+  Result:=GetLocalTimeOffset(aUTC,True,lMinutes,aDST);
+  aOffset:=-Int64(lMinutes)*SecsPerMin;
+end;
+
+
+// Standard offset and DST saving in the year of aLocal, given the offset aTotal and flag aDST in effect at aLocal
+procedure LocalYearOffsets(const aLocal: TDateTime; aTotal: Int64; aDST: Boolean; out aStandard, aDstSave: Int64);
+
+var
+  lYear : Word;
+  lJan,lJul : Int64;
+  lDSTJan,lDSTJul : Boolean;
+
+begin
+  lYear:=YearOf(aLocal);
+  if not LocalOffsetAtUTC(EncodeDateTime(lYear,1,15,12,0,0,0),lJan,lDSTJan) then
+    lDSTJan:=False;
+  if not LocalOffsetAtUTC(EncodeDateTime(lYear,7,15,12,0,0,0),lJul,lDSTJul) then
+    lDSTJul:=False;
+  if aDST then
+    begin
+    aStandard:=aTotal;
+    if not lDSTJan then
+      aStandard:=lJan
+    else if not lDSTJul then
+      aStandard:=lJul;
+    aDstSave:=aTotal-aStandard;
+    end
+  else
+    begin
+    aStandard:=aTotal;
+    aDstSave:=0;
+    if lDSTJan then
+      aDstSave:=lJan-aTotal
+    else if lDSTJul then
+      aDstSave:=lJul-aTotal;
+    end;
+end;
+
+
+procedure TLocalTimeZone.DoGetOffsetsAndType(const aDateTime: TDateTime;
+  out aOffset, aDstSave: Int64; out aType: TLocalTimeType);
+
+const
+  DSTTypes : Array[Boolean] of TLocalTimeType = (lttStandard,lttDaylight);
+
+var
+  lMinutes : Integer;
+  lBefore,lAfter,lOffset : Int64;
+  lDST,lDSTBefore,lDSTAfter,lValidBefore,lValidAfter : Boolean;
+
+begin
+  // Offsets in effect a day before and a day after: at most one transition lies between them
+  if not (LocalOffsetAtUTC(IncDay(aDateTime,-1),lBefore,lDSTBefore)
+          and LocalOffsetAtUTC(IncDay(aDateTime,1),lAfter,lDSTAfter)) then
+    begin
+    GetLocalTimeOffset(aDateTime,False,lMinutes,lDST);
+    aOffset:=-Int64(lMinutes)*SecsPerMin;
+    aDstSave:=0;
+    aType:=DSTTypes[lDST];
+    Exit;
+    end;
+  if lBefore=lAfter then
+    begin
+    LocalOffsetAtUTC(IncSecond(aDateTime,-lBefore),lOffset,lDST);
+    aType:=DSTTypes[lDST];
+    LocalYearOffsets(aDateTime,lOffset,lDST,aOffset,aDstSave);
+    Exit;
+    end;
+  // aDateTime is valid with an offset if converting it to UTC with that offset gives back the same offset
+  LocalOffsetAtUTC(IncSecond(aDateTime,-lBefore),lOffset,lDST);
+  lValidBefore:=(lOffset=lBefore);
+  LocalOffsetAtUTC(IncSecond(aDateTime,-lAfter),lOffset,lDST);
+  lValidAfter:=(lOffset=lAfter);
+  if lValidBefore and lValidAfter then
+    aType:=lttAmbiguous
+  else if lValidBefore then
+    aType:=DSTTypes[lDSTBefore]
+  else if lValidAfter then
+    aType:=DSTTypes[lDSTAfter]
+  else
+    aType:=lttInvalid;
+  if lDSTBefore=lDSTAfter then
+    begin
+    // A change of the standard offset, not a DST transition
+    aDstSave:=0;
+    if aType=lttAmbiguous then
+      begin
+      aOffset:=lAfter;
+      aDstSave:=lBefore-lAfter;
+      end
+    else if aType=lttInvalid then
+      begin
+      aOffset:=lBefore;
+      aDstSave:=lAfter-lBefore;
+      end
+    else if lValidBefore then
+      aOffset:=lBefore
+    else
+      aOffset:=lAfter;
+    end
+  else if lDSTBefore then
+    begin
+    aOffset:=lAfter;
+    aDstSave:=lBefore-lAfter;
+    end
+  else
+    begin
+    aOffset:=lBefore;
+    aDstSave:=lAfter-lBefore;
+    end;
+end;
+
+{$endif fpunone}
 end.

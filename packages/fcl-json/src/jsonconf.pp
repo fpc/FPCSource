@@ -24,7 +24,7 @@
 {$ENDIF}
 
 {$IFNDEF FPC_DOTTEDUNITS}
-unit jsonConf;
+unit JsonConf;
 {$ENDIF FPC_DOTTEDUNITS}
 
 interface
@@ -44,12 +44,12 @@ type
   EJSONConfigError = class(Exception);
 
 (* ********************************************************************
-   "APath" is the path and name of a value: A JSON configuration file 
-   is hierachical. "/" is the path delimiter, the part after the last 
-   "/" is the name of the value. The path components will be mapped 
-   to nested JSON objects, with the name equal to the part. In practice 
+   "APath" is the path and name of a value: A JSON configuration file
+   is hierarchical. "/" is the path delimiter, the part after the last
+   "/" is the name of the value. The path components will be mapped
+   to nested JSON objects, with the name equal to the part. In practice
    this means that "/my/path/value" will be written as:
-   { 
+   {
      "my" : {
        "path" : {
          "value" : Value
@@ -76,7 +76,6 @@ type
     FJSON: TJSONObject;
     FModified: Boolean;
     Procedure LoadFromFile(Const AFileName : String);
-    Procedure LoadFromStream(S : TStream); virtual;
     procedure Loaded; override;
     function FindNodeForValue(const APath: UnicodeString; aExpectedType: TJSONDataClass; out AParent: TJSONObject; out ElName: UnicodeString): TJSONData;
     function FindPath(Const APath: UnicodeString; AllowCreate : Boolean) : TJSONObject;
@@ -87,9 +86,11 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
+    Procedure LoadFromStream(S : TStream); virtual;
+    Procedure LoadFromString(const S : AnsiString); virtual;
     Procedure Reload;
     procedure Clear;
-    procedure Flush;    // Writes the JSON file
+    procedure Flush; virtual;    // Writes the JSON file if filename is set
     procedure OpenKey(const aPath: UnicodeString; AllowCreate : Boolean);
     procedure CloseKey;
     procedure ResetKey;
@@ -175,9 +176,9 @@ procedure TJSONConfig.Flush;
 Var
   F : TFileStream;
   S : TJSONStringType;
-  
+
 begin
-  if Modified then
+  if Modified and (FileName<>'') then
     begin
     F:=TFileStream.Create(FileName,fmCreate);
     Try
@@ -186,7 +187,10 @@ begin
       else
         S:=FJSON.AsJSON;
       if S>'' then
-        F.WriteBuffer(S[1],Length(S));  
+        begin
+        F.WriteBuffer(S[1],Length(S));
+        F.Flush;
+        end;
     Finally
       F.Free;
     end;
@@ -212,7 +216,7 @@ Var
   S,El : UnicodeString;
   P,I : Integer;
   T : TJSonObject;
-  
+
 begin
 //  Writeln('Looking for : ', APath);
   S:=APath;
@@ -277,7 +281,7 @@ function TJSONConfig.FindElement(const APath: UnicodeString; CreateParent: Boole
 Var
   O : TJSONObject;
   ElName : UnicodeString;
-  
+
 begin
   Result:=FindElement(APath,CreateParent,O,ElName,AllowObject);
 end;
@@ -314,7 +318,7 @@ function TJSONConfig.GetValue(const APath: UnicodeString; const ADefault: Unicod
 
 var
   El : TJSONData;
-  
+
 begin
   El:=FindElement(StripSlash(APath),False);
   If Assigned(El) then
@@ -332,7 +336,7 @@ end;
 function TJSONConfig.GetValue(const APath: UnicodeString; ADefault: Integer): Integer;
 var
   El : TJSONData;
-  
+
 begin
   El:=FindElement(StripSlash(APath),False);
   If Not Assigned(el) then
@@ -373,7 +377,7 @@ function TJSONConfig.GetValue(const APath: UnicodeString; ADefault: Boolean): Bo
 
 var
   El : TJSONData;
-  
+
 begin
   El:=FindElement(StripSlash(APath),False);
   If Not Assigned(el) then
@@ -458,7 +462,7 @@ var
   El : TJSONData;
   ElName : UnicodeString;
   O : TJSONObject;
-  
+
 begin
   El:=FindNodeForValue(aPath,TJSONString,O,elName);
   If Not Assigned(el) then
@@ -638,7 +642,7 @@ Var
   L : integer;
   Node : TJSONObject;
   ElName : UnicodeString;
-  
+
 begin
   P:=StripSlash(APath);
   L:=Length(P);
@@ -652,7 +656,7 @@ begin
         Node.Delete(L);
       end;
     end;
-  FModified:=True;  
+  FModified:=True;
 end;
 
 procedure TJSONConfig.DeleteValue(const APath: UnicodeString);
@@ -691,11 +695,11 @@ end;
 
 function TJSONConfig.FindPath(const APath: UnicodeString; AllowCreate: Boolean
   ): TJSONObject;
-  
+
 Var
   P : UnicodeString;
   L : Integer;
-  
+
 begin
   P:=APath;
   L:=Length(P);
@@ -788,6 +792,19 @@ begin
   end;
 end;
 
+procedure TJSONConfig.LoadFromString(const S: AnsiString);
+Var
+  SS : TStringStream;
+begin
+  FFileName:='';
+  SS:=TStringStream.Create(S,TEncoding.UTF8,false);
+  try
+    LoadFromStream(SS);
+  finally
+    SS.Free;
+  end;
+end;
+
 
 procedure TJSONConfig.CloseKey;
 begin
@@ -799,7 +816,7 @@ procedure TJSONConfig.OpenKey(const aPath: UnicodeString; AllowCreate: Boolean);
 Var
   P : UnicodeString;
   L : Integer;
-  
+
 begin
   P:=APath;
   L:=Length(P);
@@ -825,7 +842,7 @@ procedure TJSONConfig.EnumSubKeys(const APath: UnicodeString; List: TStrings);
 Var
   AKey : TJSONObject;
   I : Integer;
-  
+
 begin
   AKey:=FindPath(APath,False);
   If Assigned(AKey) then

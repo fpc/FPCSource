@@ -49,7 +49,9 @@ interface
         procedure fields_write_rtti_data(tcb: ttai_typedconstbuilder; def: tabstractrecorddef; rt: trttitype);
         procedure methods_write_rtti(st:tsymtable;rt:trttitype;visibilities:tvisibilities;allow_hidden:boolean);
         procedure write_rtti_extrasyms(def:Tdef;rt:Trttitype;mainrtti:Tasmsymbol);
-        procedure published_write_rtti(st:tsymtable;rt:trttitype);
+        procedure prop_params_write_rtti(sym:tpropertysym;rt:trttitype);
+        procedure published_write_rtti(def : tobjectdef;rt:trttitype);
+        procedure record_extended_write_rtti(def:trecorddef;rt:trttitype);
         procedure properties_write_rtti_data(tcb:ttai_typedconstbuilder;propnamelist:TFPHashObjectList;st:tsymtable;extended_rtti:boolean;visibilities:tvisibilities);
         procedure write_extended_method_table(tcb:ttai_typedconstbuilder;def:tabstractrecorddef;packrecords:longint);
         procedure write_extended_field_table(tcb:ttai_typedconstbuilder;def:tabstractrecorddef;packrecords:longint);
@@ -69,6 +71,7 @@ interface
         procedure write_callconv(tcb:ttai_typedconstbuilder;def:tabstractprocdef);
         procedure write_paralocs(tcb:ttai_typedconstbuilder;para:pcgpara);
         procedure write_param_flag(tcb:ttai_typedconstbuilder;parasym:tparavarsym);
+        procedure write_param(tcb:ttai_typedconstbuilder;para:tparavarsym);
         procedure write_mop_offset_table(tcb:ttai_typedconstbuilder;def:tabstractrecorddef;mop:tmanagementoperator);
         procedure maybe_add_comment(tcb:ttai_typedconstbuilder;const comment : string); inline;
       public
@@ -107,11 +110,18 @@ implementation
          (ds_rtti_table_written,ds_init_table_written,
          { Objective-C related, does not pass here }
          symconst.ds_none,symconst.ds_none,
+         symconst.ds_none,symconst.ds_none,
+         symconst.ds_none,symconst.ds_none,
+         symconst.ds_none,symconst.ds_none,
          symconst.ds_none,symconst.ds_none);
        rttitypenames : array[trttitype] of string =
          ('full','init',
           'objcmeta','objcmetaro',
-          'objcclass','objcclassro');
+          'objcclass','objcclassro',
+          'objcprotocollist','objcprotocolmethodstypelist',
+          'objcinstancemethods','objectclassmethods',
+          'objcprotinstancemethodsopt','objcprotoclassmethodsopt'
+          );
 
     type
        TPropNameListItem = class(TFPHashObject)
@@ -260,8 +270,11 @@ implementation
               sym:=tprocsym(st.symlist[i]);
               inc(totalcount,sym.procdeflist.count);
               for j:=0 to sym.procdeflist.count-1 do
-                if tprocdef(sym.procdeflist[j]).visibility in visibilities then
+                begin
+                def:=tprocdef(sym.procdeflist[j]);
+                if (def.visibility in visibilities) and not (def.is_generic) then
                   inc(rtticount);
+                end;
             end;
 
         { write the count section for non-extended methods }
@@ -285,7 +298,7 @@ implementation
                   begin
                     def:=tprocdef(sym.procdeflist[j]);
 
-                    if not (def.visibility in visibilities) then
+                    if (def.is_generic) or not (def.visibility in visibilities) then
                       continue;
 
                     def.init_paraloc_info(callerside);
@@ -327,35 +340,16 @@ implementation
                         tcb.emit_procdef_const(def);
                         maybe_add_comment(tcb,#9'Attribute table');
                         write_attribute_data(tcb,def.rtti_attribute_list);
+                      end
+                    else
+                      begin
+                        { an interface's method }
+                        maybe_add_comment(tcb,#9'Attribute table');
+                        write_attribute_data(tcb,def.rtti_attribute_list);
                       end;
 
                     for k:=0 to def.paras.count-1 do
-                      begin
-                        para:=tparavarsym(def.paras[k]);
-
-                        maybe_add_comment(tcb,'RTTI: begin param '+para.prettyname);
-                        tcb.begin_anonymous_record('',defaultpacking,min(reqalign,SizeOf(PInt)),
-                          targetinfos[target_info.system]^.alignment.recordalignmin);
-
-                        maybe_add_comment(tcb,#9'type');
-                        if is_open_array(para.vardef) or is_array_of_const(para.vardef) then
-                          write_rtti_reference(tcb,tarraydef(para.vardef).elementdef,fullrtti)
-                        else if para.vardef=cformaltype then
-                          write_rtti_reference(tcb,nil,fullrtti)
-                        else
-                          write_rtti_reference(tcb,para.vardef,fullrtti);
-                        maybe_add_comment(tcb,#9'flags');
-                        write_param_flag(tcb,para);
-
-                        maybe_add_comment(tcb,#9'name');
-                        tcb.emit_pooled_shortstring_const_ref(para.realname);
-
-                        maybe_add_comment(tcb,#9'locs');
-                        write_paralocs(tcb,@para.paraloc[callerside]);
-
-                        tcb.end_anonymous_record;
-                        maybe_add_comment(tcb,'RTTI: end param '+para.prettyname);
-                      end;
+                        write_param(tcb,tparavarsym(def.paras[k]));
 
                     if not is_void(def.returndef) then
                       begin
@@ -506,6 +500,7 @@ implementation
             );
 
             loctcb.free;
+            loctcb := nil;
 
             entry^.data:=loclab;
           end
@@ -557,6 +552,36 @@ implementation
           paraspec:=reverse_word(paraspec);
         { write flags for current parameter }
         tcb.emit_ord_const(paraspec,u16inttype);
+      end;
+
+    procedure TRTTIWriter.write_param(tcb: ttai_typedconstbuilder;
+      para: tparavarsym);
+      begin
+        maybe_add_comment(tcb,'RTTI: begin param '+para.prettyname);
+        tcb.begin_anonymous_record('',defaultpacking,min(reqalign,SizeOf(PInt)),
+          targetinfos[target_info.system]^.alignment.recordalignmin);
+
+        maybe_add_comment(tcb,#9'type');
+        if is_open_array(para.vardef) or is_array_of_const(para.vardef) then
+          write_rtti_reference(tcb,tarraydef(para.vardef).elementdef,fullrtti)
+        else if para.vardef=cformaltype then
+          write_rtti_reference(tcb,nil,fullrtti)
+        else
+          write_rtti_reference(tcb,para.vardef,fullrtti);
+        maybe_add_comment(tcb,#9'flags');
+        write_param_flag(tcb,para);
+
+        maybe_add_comment(tcb,#9'name');
+        tcb.emit_pooled_shortstring_const_ref(para.realname);
+
+        maybe_add_comment(tcb,#9'locs');
+        write_paralocs(tcb,@para.paraloc[callerside]);
+
+        maybe_add_comment(tcb,#9'attribute table');
+        write_attribute_data(tcb,para.rtti_attribute_list);
+
+        tcb.end_anonymous_record;
+        maybe_add_comment(tcb,'RTTI: end param '+para.prettyname);
       end;
 
 
@@ -632,6 +657,7 @@ implementation
             tcb.emit_tai(tai_const.Create_sym(tbllbl),voidpointertype);
           end;
         list.free;
+        list := nil;
       end;
 
 
@@ -646,7 +672,7 @@ implementation
            def:=tarraydef(def).elementdef;
          { name }
          if assigned(def.typesym) then
-           tcb.emit_shortstring_const(ttypesym(def.typesym).realname)
+           tcb.emit_shortstring_const(ttypesym(def.typesym).prettyname)
          else
            tcb.emit_shortstring_const('');
       end;
@@ -661,8 +687,47 @@ implementation
       end;
 
 
+    { Returns true if this is a path to a fieldvar which is either directly part of the record
+      or is only accessible through this specific symref (all steps on the way are hidden) and
+      only if the field itself is an accessible non static, non objc class/protocol field }
+    function symref_to_field_hidden_path(sym:tsym):boolean; inline;
+      begin
+        while (sym.typ=symrefsym) and
+              (tsymrefsym(sym).fieldvs.visibility=vis_hidden) and
+              (tsymrefsym(sym).fieldvs.vardef.typ=recorddef)do
+          sym:=tsymrefsym(sym).ref;
+        result:=is_normal_fieldvarsym(sym) and
+                (sym.visibility<>vis_hidden) and
+                not is_objc_class_or_protocol(tfieldvarsym(sym).vardef);
+      end;
+
+
+    function reftarget(sym:tsym):tfieldvarsym; inline;
+      begin
+        while sym.typ=symrefsym do
+          sym:=tsymrefsym(sym).ref;
+        if (sym.typ<>fieldvarsym) then
+          internalerror(2024100402);
+        result:=tfieldvarsym(sym);
+      end;
+
+
     { writes a 32-bit count followed by array of field infos for given symtable }
     procedure TRTTIWriter.fields_write_rtti_data(tcb: ttai_typedconstbuilder; def: tabstractrecorddef; rt: trttitype);
+
+      function symoffset(sym:tsym):asizeint; inline;
+        begin
+          result:=0;
+          while sym.typ=symrefsym do
+            begin
+              result:=result+tsymrefsym(sym).fieldvs.fieldoffset;
+              sym:=tsymrefsym(sym).ref;
+            end;
+          if (sym.typ<>fieldvarsym) or is_objc_class_or_protocol(tfieldvarsym(sym).vardef) then
+            internalerror(2024100401);
+          result:=result+tfieldvarsym(sym).fieldoffset;
+        end;
+
       var
         i   : longint;
         sym : tsym;
@@ -689,18 +754,22 @@ implementation
         for i:=0 to st.SymList.Count-1 do
           begin
             sym:=tsym(st.SymList[i]);
-            if is_normal_fieldvarsym(sym) and
-               (
-                (rt=fullrtti) or
-                tfieldvarsym(sym).vardef.needs_inittable
-               ) and
-               not is_objc_class_or_protocol(tfieldvarsym(sym).vardef) then
+            if (
+                 is_normal_fieldvarsym(sym) and
+                 (
+                  ((rt=fullrtti) and (sym.visibility<>vis_hidden)) or
+                  ((rt=initrtti) and tfieldvarsym(sym).vardef.needs_inittable)
+                 ) and
+                 not is_objc_class_or_protocol(tfieldvarsym(sym).vardef)
+               ) or ((rt=fullrtti) and symref_to_field_hidden_path(sym))
+                then
               begin
-                fields.add(tfieldvarsym(sym));
+                fields.add(sym);
                 inc(fieldcnt);
               end;
           end;
         { insert field count before data }
+        maybe_add_comment(tcb,'Field count');
         tcb.emit_ord_const(fieldcnt,u32inttype);
         { parent object? }
         if parentrtti then
@@ -713,11 +782,12 @@ implementation
           begin
             sym:=tsym(fields[i]);
             maybe_add_comment(tcb,'RTTI begin field '+tostr(i)+': '+sym.prettyname);
-            write_rtti_reference(tcb,tfieldvarsym(sym).vardef,rt);
-            tcb.emit_ord_const(tfieldvarsym(sym).fieldoffset,sizeuinttype);
+            write_rtti_reference(tcb,reftarget(sym).vardef,rt);
+            tcb.emit_ord_const(symoffset(sym),sizeuinttype);
             maybe_add_comment(tcb,'RTTI end field '+tostr(i)+': '+sym.prettyname);
           end;
         fields.free;
+        fields := nil;
       end;
 
 
@@ -734,7 +804,11 @@ implementation
                 (rt=fullrtti) or
                 tfieldvarsym(sym).vardef.needs_inittable
                ) then
-              write_rtti(tfieldvarsym(sym).vardef,rt);
+              write_rtti(tfieldvarsym(sym).vardef,rt)
+            else if (rt=fullrtti) and
+               (sym.typ=symrefsym) and
+               symref_to_field_hidden_path(sym) then
+              write_rtti(reftarget(sym).vardef,rt);
           end;
       end;
 
@@ -783,6 +857,8 @@ implementation
         methodcount,
         i, j: longint;
         sym: tprocsym;
+        pdef : tprocdef;
+
       begin
         { count methods }
         methodcount:=0;
@@ -791,13 +867,17 @@ implementation
             begin
               sym:=tprocsym(def.symtable.symlist[i]);
               for j:=0 to sym.procdeflist.count-1 do
-                if def.is_visible_for_rtti(ro_methods,tprocdef(sym.procdeflist[j]).visibility) then
+                begin
+                pdef:=tprocdef(sym.procdeflist[j]);
+                if (not pdef.is_generic) and def.is_visible_for_rtti(ro_methods,pdef.visibility) then
                   inc(methodcount);
+                end;
             end;
 
         tcb.begin_anonymous_record('',packrecords,min(reqalign,SizeOf(PInt)),
           targetinfos[target_info.system]^.alignment.recordalignmin);
         { emit method count }
+        maybe_add_comment(tcb,'RTTI Method table: method count');
         tcb.emit_ord_const(methodcount,u16inttype);
         { emit method entries (array) }
         if methodcount>0 then
@@ -836,6 +916,7 @@ implementation
           end;
         }
         tcb.begin_anonymous_record(internaltypeprefixName[itp_extended_rtti_table]+tostr(list.count),packrecords,min(reqalign,SizeOf(PInt)),targetinfos[target_info.system]^.alignment.recordalignmin);
+        maybe_add_comment(tcb,'RTTI: Extended Field count');
         tcb.emit_ord_const(list.count,u16inttype);
         for i := 0 to list.count-1 do
           begin
@@ -853,7 +934,10 @@ implementation
             { FieldOffset }
             tcb.emit_tai(Tai_const.Create_sizeint(fldsym.fieldoffset),sizeuinttype);
             { FieldType: PPTypeInfo }
-            tcb.emit_tai(Tai_const.Create_sym(RTTIWriter.get_rtti_label(fldsym.vardef,fullrtti,true)),voidpointertype);
+            if is_objc_class_or_protocol(fldsym.vardef) then
+              tcb.emit_tai(Tai_const.Create_sym(RTTIWriter.get_rtti_label(voidpointertype,fullrtti,true)),voidpointertype)
+            else
+              tcb.emit_tai(Tai_const.Create_sym(RTTIWriter.get_rtti_label(fldsym.vardef,fullrtti,true)),voidpointertype);
             { FieldVisibility }
             tcb.emit_ord_const(visibility_to_rtti_flags(fldsym.visibility),u8inttype);
             { Name }
@@ -868,6 +952,7 @@ implementation
           end;
         tcb.end_anonymous_record;
         list.free;
+        list := nil;
       end;
 
 
@@ -877,25 +962,88 @@ implementation
       end;
 
 
-    procedure TRTTIWriter.published_write_rtti(st:tsymtable;rt:trttitype);
+    procedure TRTTIWriter.prop_params_write_rtti(sym:tpropertysym;rt:trttitype);
       var
-        i   : longint;
+        i : longint;
+        para : tparavarsym;
+      begin
+        if not assigned(sym.parast) then
+          exit;
+        for i:=0 to sym.parast.SymList.Count-1 do
+          begin
+            para:=tparavarsym(sym.parast.SymList[i]);
+            if is_open_array(para.vardef) or is_array_of_const(para.vardef) then
+              write_rtti(tarraydef(para.vardef).elementdef,rt)
+            else if para.vardef<>cformaltype then
+              write_rtti(para.vardef,rt);
+          end;
+      end;
+
+
+    procedure TRTTIWriter.published_write_rtti(def : tobjectdef;rt:trttitype);
+      var
+        i : longint;
+        st : tsymtable;
         sym : tsym;
       begin
+        st:=def.symtable;
         for i:=0 to st.SymList.Count-1 do
           begin
             sym:=tsym(st.SymList[i]);
-            if (sym.visibility=vis_published) then
+            if (sym.visibility=vis_published) or def.is_visible_for_rtti(ro_properties, sym.visibility)  then
               begin
                 case tsym(sym).typ of
                   propertysym:
-                    write_rtti(tpropertysym(sym).propdef,rt);
+                    begin
+                      write_rtti(tpropertysym(sym).propdef,rt);
+                      { the extended data of an indexed property refers to the
+                        types of its index parameters }
+                      if (def.objecttype in [odt_class,odt_helper]) and
+                         def.is_visible_for_rtti(ro_properties,sym.visibility) then
+                        prop_params_write_rtti(tpropertysym(sym),rt);
+                    end;
                   fieldvarsym:
                     write_rtti(tfieldvarsym(sym).vardef,rt);
                   else
                     ;
                 end;
               end;
+          end;
+      end;
+
+
+    procedure TRTTIWriter.record_extended_write_rtti(def:trecorddef;rt:trttitype);
+      var
+        i,j : longint;
+        sym : tsym;
+        pdef : tprocdef;
+      begin
+        { the types the extended method and property tables of a record refer to }
+        for i:=0 to def.symtable.SymList.Count-1 do
+          begin
+            sym:=tsym(def.symtable.SymList[i]);
+            case sym.typ of
+              propertysym:
+                if def.is_visible_for_rtti(ro_properties,sym.visibility) then
+                  begin
+                    write_rtti(tpropertysym(sym).propdef,rt);
+                    prop_params_write_rtti(tpropertysym(sym),rt);
+                  end;
+              procsym:
+                for j:=0 to tprocsym(sym).procdeflist.Count-1 do
+                  begin
+                    pdef:=tprocdef(tprocsym(sym).procdeflist[j]);
+                    if not pdef.is_generic and
+                       def.is_visible_for_rtti(ro_methods,pdef.visibility) then
+                      begin
+                        if not is_void(pdef.returndef) then
+                          write_rtti(pdef.returndef,rt);
+                        params_write_rtti(pdef,rt,true);
+                      end;
+                  end;
+              else
+                ;
+            end;
           end;
       end;
 
@@ -940,6 +1088,7 @@ implementation
         tbltcb : ttai_typedconstbuilder;
         tbllab : tasmlabel;
         tbldef : tdef;
+        visbyte : byte;
 
         procedure writeaccessproc(tcb: ttai_typedconstbuilder; pap:tpropaccesslisttypes; shiftvalue : byte; unsetvalue: byte);
         var
@@ -1047,9 +1196,41 @@ implementation
               begin
                 sym:=tsym(st.SymList[i]);
                 if (tsym(sym).typ=propertysym) and
-                   (sym.visibility in visibilities) then
+                   (sym.visibility in visibilities) and
+                   (extended_rtti or (
+                     (tpropertysym(sym).parast=Nil) and
+                     not (sp_static in sym.symoptions)
+                   )) then
                   inc(result);
               end;
+          end;
+
+        procedure write_prop_params(tcb:ttai_typedconstbuilder;paramst:tsymtable);
+          var
+            paramtcb : ttai_typedconstbuilder;
+            paramlbl : tasmlabel;
+            paramdef : tdef;
+            i : longint;
+          begin
+              tcb.start_internal_data_builder(current_asmdata.AsmLists[al_rtti],sec_rodata,'',paramtcb,paramlbl);
+
+              paramtcb.begin_anonymous_record('',defaultpacking,min(reqalign,SizeOf(PInt)),
+                targetinfos[target_info.system]^.alignment.recordalignmin);
+
+              { paramcount }
+              paramtcb.emit_ord_const(paramst.symlist.count,u32inttype);
+              for i:=0 to paramst.symlist.count-1 do
+                begin
+                  if tsym(paramst.symlist[i]).typ<>paravarsym then
+                    Internalerror(2024103101);
+                  write_param(paramtcb,tparavarsym(paramst.symlist[i]));
+                end;
+
+
+              paramdef:=paramtcb.end_anonymous_record;
+              tcb.finish_internal_data_builder(paramtcb,paramlbl,paramdef,sizeof(pint));
+
+              tcb.emit_tai(tai_const.Create_sym(paramlbl),voidpointertype);
           end;
 
         function write_propinfo_data(tcb: ttai_typedconstbuilder; sym: tpropertysym): tdef;
@@ -1064,7 +1245,10 @@ implementation
             { TPropInfo is a packed record (even on targets that require
               alignment), but it starts aligned }
             if addcomments then
-              tcb.emit_comment('RTTI: begin propinfo record '+sym.realname);
+              if assigned(st.name) then
+                tcb.emit_comment('RTTI: begin propinfo record '+sym.realname+' (class/rec: '+st.name^+')')
+              else
+                tcb.emit_comment('RTTI: begin propinfo record '+sym.realname+'(anon)');
             tcb.begin_anonymous_record(
               propdefname,
               1,min(reqalign,SizeOf(PInt)),
@@ -1074,7 +1258,7 @@ implementation
             else
               proctypesinfo:=0;
             if addcomments then
-              tcb.emit_comment(#9'type info');
+              tcb.emit_comment(#9'type info '+sym.Name+' (Type: '+sym.propdef.GetTypeName+')');
             write_rtti_reference(tcb,sym.propdef,fullrtti);
             if addcomments then
               tcb.emit_comment(#9'read access');
@@ -1108,6 +1292,16 @@ implementation
             if addcomments then
               tcb.emit_comment(#9'proc types');
             tcb.emit_ord_const(proctypesinfo,u8inttype);
+            if addcomments then
+              tcb.emit_comment(#9'is static prop');
+            tcb.emit_ord_const(ord(sp_static in sym.symoptions),pasbool1type);
+            { index parameters }
+            if addcomments then
+              tcb.emit_comment(#9'indexed params');
+            if extended_rtti and assigned(tpropertysym(sym).parast) then
+              write_prop_params(tcb,sym.parast)
+            else
+              tcb.emit_tai(tai_const.create_nil_dataptr,voidpointertype);
             { write reference to attribute table }
             if addcomments then
               tcb.emit_comment(#9'attributes');
@@ -1124,12 +1318,17 @@ implementation
       begin
         tcb.begin_anonymous_record('',defaultpacking,min(reqalign,SizeOf(PInt)),
           targetinfos[target_info.system]^.alignment.recordalignmin);
+        if extended_rtti then
+          maybe_add_comment(tcb,'RTTI: Extended property data: Property count')
+        else
+          maybe_add_comment(tcb,'RTTI: Legacy property data: Property count');
         tcb.emit_ord_const(properties_count(st),u16inttype);
         for i:=0 to st.SymList.Count-1 do
           begin
             sym:=tsym(st.SymList[i]);
             if (sym.typ=propertysym) and
-               (sym.visibility in visibilities) then
+               (sym.visibility in visibilities) and
+               (extended_rtti or (tpropertysym(sym).parast=Nil)) then
               begin
                 if extended_rtti then
                   begin
@@ -1145,7 +1344,8 @@ implementation
                       targetinfos[target_info.system]^.alignment.recordalignmin);
                     { write visiblity flags for extended RTTI }
                     maybe_add_comment(tcb,#9'visibility flags');
-                    tcb.emit_ord_const(byte(visibility_to_rtti_flags(sym.visibility)),u8inttype);
+                    visbyte:=byte(visibility_to_rtti_flags(sym.visibility));
+                    tcb.emit_ord_const(visByte,u8inttype);
                     { create separate constant builder }
                     current_asmdata.getglobaldatalabel(tbllab);
                     tbltcb:=ctai_typedconstbuilder.create([tcalo_is_lab,tcalo_make_dead_strippable]);
@@ -1155,6 +1355,7 @@ implementation
                       tbltcb.get_final_asmlist(tbllab,tbldef,sec_rodata,tbllab.name,const_align(sizeof(pint)))
                     );
                     tbltcb.free;
+                    tbltcb := nil;
                     { write the pointer to the prop info }
                     maybe_add_comment(tcb,#9'property info reference');
                     tcb.emit_tai(Tai_const.Create_sym(tbllab),voidpointertype);
@@ -1162,7 +1363,7 @@ implementation
                     tcb.end_anonymous_record;
                     maybe_add_comment(tcb,'RTTI: end property '+sym.prettyname);
                   end
-                else
+                else if not (sp_static in sym.symoptions) then
                   write_propinfo_data(tcb,tpropertysym(sym));
               end;
           end;
@@ -1470,6 +1671,8 @@ implementation
              targetinfos[target_info.system]^.alignment.recordalignmin);
            tcb.emit_ord_const(def.size,sizesinttype);
            write_rtti_reference(tcb,def.elementdef,rt);
+           { element corresponding to bit 0 of the set }
+           tcb.emit_ord_const(def.setbase,sizesinttype);
            tcb.end_anonymous_record;
            tcb.end_anonymous_record;
            tcb.end_anonymous_record;
@@ -1520,7 +1723,10 @@ implementation
                { total element count }
                tcb.emit_tai(Tai_const.Create_sizeint(asizeint(totalcount)),sizeuinttype);
                { last dimension element type }
-               tcb.emit_tai(Tai_const.Create_sym(get_rtti_label(curdef.elementdef,rt,true)),voidpointertype);
+               if is_objc_class_or_protocol(curdef.elementdef) then
+                 tcb.emit_tai(Tai_const.Create_sym(get_rtti_label(voidpointertype,rt,true)),voidpointertype)
+               else
+                 tcb.emit_tai(Tai_const.Create_sym(get_rtti_label(curdef.elementdef,rt,true)),voidpointertype);
                { dimension count }
                tcb.emit_ord_const(dimcount,u8inttype);
                finaldef:=def;
@@ -1646,6 +1852,7 @@ implementation
               tcb.get_final_asmlist(rttilab,rttidef,sec_rodata,rttilab.name,
               sizeof(PInt)));
             tcb.free;
+            tcb := nil;
           end;
 
 
@@ -1659,6 +1866,7 @@ implementation
             collect_propnamelist(propnamelist,def,visibilities);
             properties_write_rtti_data(tcb,propnamelist,def.symtable,true,visibilities);
             propnamelist.free;
+            propnamelist := nil;
           end;
 
         var
@@ -1679,7 +1887,7 @@ implementation
              defaultpacking,reqalign,
              targetinfos[target_info.system]^.alignment.recordalignmin);
            { store special terminator for init table for more optimal rtl operations
-             strictly related to RecordRTTI procedure in rtti.inc (directly 
+             strictly related to RecordRTTI procedure in rtti.inc (directly
              related to RTTIRecordRttiInfoToInitInfo function) }
            if rt=initrtti then
              tcb.emit_tai(Tai_const.Create_nil_dataptr,voidpointertype)
@@ -1894,6 +2102,7 @@ implementation
             collect_propnamelist(propnamelist,def,visibilities);
             properties_write_rtti_data(tcb,propnamelist,def.symtable,true,visibilities);
             propnamelist.free;
+            propnamelist := nil;
           end;
 
           procedure objectdef_rtti_class_full(def:tobjectdef);
@@ -1950,6 +2159,7 @@ implementation
             tcb.end_anonymous_record;
 
             propnamelist.free;
+            propnamelist := nil;
           end;
 
           procedure objectdef_rtti_interface_full(def:tobjectdef);
@@ -2015,6 +2225,7 @@ implementation
             tcb.end_anonymous_record;
 
             propnamelist.free;
+            propnamelist := nil;
           end;
 
         begin
@@ -2160,6 +2371,7 @@ implementation
             );
 
             argtcb.free;
+            argtcb := nil;
 
             { write argument size and the reference to the argument entry }
             tbltcb.emit_ord_const(argdef.size,u16inttype);
@@ -2221,6 +2433,7 @@ implementation
       );
 
       tbltcb.free;
+      tbltcb := nil;
 
       { write the reference to the attribute table }
       tcb.emit_tai(Tai_const.Create_sym(tbllab),voidpointertype);
@@ -2367,6 +2580,7 @@ implementation
               rttilab,tabledef,sec_rodata,
               rttilab.name,sizeof(PInt)));
             tcb.free;
+            tcb := nil;
 
             current_module.add_public_asmsym(rttilab);
         end;
@@ -2413,6 +2627,7 @@ implementation
             rttilab,tabledef,sec_rodata,
             rttilab.name,sizeof(PInt)));
           tcb.free;
+          tcb := nil;
 
           current_module.add_public_asmsym(rttilab);
         end;
@@ -2452,6 +2667,7 @@ implementation
           syms.sort(@enumsym_compare_value);
           enumdef_rtti_ord2stringindex(rttidef,syms);
           syms.free;
+          syms := nil;
         end;
 
 
@@ -2482,7 +2698,7 @@ implementation
             end;
           recorddef :
             begin
-              { guarantee initrtti for any record for RTTI purposes 
+              { guarantee initrtti for any record for RTTI purposes
                 also for fpc_initialize, fpc_finalize }
               if (rt=fullrtti) then
                 begin
@@ -2490,19 +2706,26 @@ implementation
                   write_rtti(def, initrtti);
                 end;
               fields_write_rtti(trecorddef(def).symtable,rt);
+              { a bitpacked record's type information has no extended tables }
+              if (rt=fullrtti) and not trecorddef(def).is_packed then
+                record_extended_write_rtti(trecorddef(def),rt);
             end;
           objectdef :
             begin
               if assigned(tobjectdef(def).childof) then
                 write_rtti(tobjectdef(def).childof,rt);
+              { a helper's type information refers to the type it extends }
+              if (rt=fullrtti) and is_objectpascal_helper(def) and
+                 assigned(tobjectdef(def).extendeddef) then
+                write_rtti(tobjectdef(def).extendeddef,rt);
               if (rt=initrtti) or (tobjectdef(def).objecttype=odt_object) then
                 fields_write_rtti(tobjectdef(def).symtable,rt)
               else
-                published_write_rtti(tobjectdef(def).symtable,rt);
+                published_write_rtti(tobjectdef(def),rt);
 
               if (rt=fullrtti) then
                 begin
-                  { guarantee initrtti for any object for RTTI purposes 
+                  { guarantee initrtti for any object for RTTI purposes
                     also for fpc_initialize, fpc_finalize }
                   if (tobjectdef(def).objecttype=odt_object) then
                     begin
@@ -2519,7 +2742,12 @@ implementation
             if not is_objc_class_or_protocol(tabstractpointerdef(def).pointeddef) then
               write_rtti(tabstractpointerdef(def).pointeddef,rt);
           procvardef:
-            params_write_rtti(tabstractprocdef(def),rt,false);
+            begin
+              { the type information refers to the result type as well }
+              if not is_void(tprocvardef(def).returndef) then
+                write_rtti(tprocvardef(def).returndef,rt);
+              params_write_rtti(tabstractprocdef(def),rt,false);
+            end;
           else
             ;
         end;
@@ -2564,6 +2792,15 @@ implementation
         rttidef: tdef;
         s: TIDString;
       begin
+        { a distinct alias of a class or interface uses its original's type
+          information (tobjectdef.rtti_mangledname) }
+        while (def.typ=objectdef) and tobjectdef(def).is_unique_objpasdef do
+          def:=tobjectdef(def).childof;
+
+        { Objective-C has its own RTTI system }
+        if is_objc_class_or_protocol(def) then
+          exit;
+
         { only write rtti of definitions from the current module }
         if not findunitsymtable(def.owner).iscurrentunit then
           exit;
@@ -2581,7 +2818,7 @@ implementation
         tcb:=ctai_typedconstbuilder.create([tcalo_make_dead_strippable,tcalo_data_force_indirect]);
         s:=internaltypeprefixName[itp_rttidef]+tstoreddef(def).rtti_mangledname(rt);
 
-        maybe_add_comment(tcb,'RTTI: begin '+def.GetTypeName+' ('+rttitypenames[rt]+')');
+        maybe_add_comment(tcb,'RTTI: begin Type '+def.GetTypeName+' ('+rttitypenames[rt]+')');
         tcb.begin_anonymous_record(
           s,
           defaultpacking,reqalign,
@@ -2589,11 +2826,12 @@ implementation
         );
         write_rtti_data(tcb,def,rt);
         rttidef:=tcb.end_anonymous_record;
-        maybe_add_comment(tcb,'RTTI: end '+def.GetTypeName+' ('+rttitypenames[rt]+')');
+        maybe_add_comment(tcb,'RTTI: end Type '+def.GetTypeName+' ('+rttitypenames[rt]+')');
         rttilab:=current_asmdata.DefineAsmSymbol(tstoreddef(def).rtti_mangledname(rt),AB_GLOBAL,AT_DATA_NOINDIRECT,rttidef);
         current_asmdata.AsmLists[al_rtti].concatList(
           tcb.get_final_asmlist(rttilab,rttidef,sec_rodata,rttilab.name,min(target_info.alignment.maxCrecordalign,SizeOf(QWord))));
         tcb.free;
+        tcb := nil;
 
         current_module.add_public_asmsym(rttilab);
 

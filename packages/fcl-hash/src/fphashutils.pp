@@ -1,7 +1,7 @@
 { This file is part of the Free Component Library.
 
   Hash unit utilities.
-  
+
   See the file COPYING.FPC, included in this distribution,
   for details about the copyright.
 
@@ -36,9 +36,12 @@ Type
 
 Procedure BytesFromVar(out aBytes : TBytes; aLocation : Pointer; aSize : Integer);
 Function BytesFromVar(aLocation : Pointer; aSize : Integer) : TBytes;
+// Copy at most aSize bytes of aBytes to aLocation; the rest of the aSize bytes at aLocation is set to zero.
 Procedure BytesToVar(const aBytes : TBytes; out aLocation; aSize : Integer);
-Procedure BytesToVar(const aBytes : TBytes; Out aLocation : Pointer);
+// Copy all bytes of aBytes to the memory at aLocation, which must have room for Length(aBytes) bytes.
+Procedure BytesToVar(const aBytes : TBytes; aLocation : Pointer);
 
+// Bytes from a hex string, upper or lower case. EHashUtil for an odd length or a non-hex character.
 Procedure HexStrToBytes(Const aHexStr : UnicodeString; out aBytes : TBytes); overload;
 Procedure HexStrToBytes(Const aHexStr : AnsiString; out aBytes : TBytes); overload;
 Function HexStrToBytes(Const aHexStr : String) : TBytes; overload;
@@ -56,17 +59,60 @@ Procedure BytesEncodeBase64(Source: Tbytes; out Dest: AnsiString; const IsURL, M
 Function BytesEncodeBase64(Source: Tbytes; const IsURL, MultiLines, Padding: Boolean) : AnsiString;
 Function BytesToStr(const aBytes: TBytes): string; overload;
 
+// Fill Count bytes at Buffer from GetRandomBytes, or from a generator seeded by it when it fails.
+// False with a zeroed buffer when no random bytes are available; True without filling for Count <= 0.
 Function CryptoGetRandomBytes(Buffer: PByte; const Count: Integer; ZeroBytesAllowed: boolean = true): Boolean;
 Function ExtractBetween(const ASource,aStart,aEnd : String) : String;
+// True when the aSize bytes at A and B are equal. The time taken does not depend on the contents.
+Function ConstantTimeEqual(A, B: PByte; aSize: Integer): Boolean;
 
 Type
   TGetRandomBytes = function(aBytes : PByte; aCount: Integer): Boolean;
 
+// Fill aCount bytes at aBytes from the operating system's cryptographic random source.
+// Uses BCryptGenRandom on Windows, getrandom on Linux, arc4random_buf on Darwin,
+// random_get on WASI and /dev/urandom on other Unix systems. Returns False if no such source is available.
+Function OSGetRandomBytes(aBytes : PByte; aCount: Integer): Boolean;
+
+// True if OSGetRandomBytes is supported on this target.
+Function OSRandomBytesAvailable : Boolean;
+
+// Fill aCount bytes at aBytes from the RTL Random. Not cryptographically secure.
+Function InsecureRandomBytes(aBytes : PByte; aCount: Integer): Boolean;
+
+// True when GetRandomBytes is set and is not InsecureRandomBytes.
+Function CryptoRandomBytesAvailable : Boolean;
+
 var
+  // Random byte source used by this package (RSA, ECC, one-time passwords).
+  // Defaults to OSGetRandomBytes. On targets without a system source it defaults to InsecureRandomBytes:
+  // keys, padding and secrets are then predictable. Check CryptoRandomBytesAvailable, or install a secure source here.
   GetRandomBytes : TGetRandomBytes;
 
 
 implementation
+
+{$IF DEFINED(MSWINDOWS) or DEFINED(LINUX)}
+uses
+{$IFDEF FPC_DOTTEDUNITS}
+  {$IFDEF MSWINDOWS}WinApi.BCrypt{$ELSE}LinuxApi, UnixApi.Base{$ENDIF};
+{$ELSE FPC_DOTTEDUNITS}
+  {$IFDEF MSWINDOWS}bcrypt{$ELSE}linux, baseunix{$ENDIF};
+{$ENDIF FPC_DOTTEDUNITS}
+{$ENDIF}
+
+{$IFDEF WASI}
+uses
+{$IFDEF FPC_DOTTEDUNITS}
+  WASIApi.WASIApi;
+{$ELSE FPC_DOTTEDUNITS}
+  wasiapi;
+{$ENDIF FPC_DOTTEDUNITS}
+{$ENDIF}
+
+{$IFDEF DARWIN}
+procedure arc4random_buf(aBuf: Pointer; aCount: SizeUInt); cdecl; external 'c' name 'arc4random_buf';
+{$ENDIF}
 
 Const
   HexDigits: Array[0..15] of AnsiChar = ('0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F');
@@ -88,16 +134,26 @@ end;
 
 procedure BytesToVar(const aBytes: TBytes; out aLocation; aSize: Integer);
 
+var
+  lCount: Integer;
+
 begin
-  if aSize>Length(aBytes) then
-    aSize:=Length(aBytes);
-  Move(aBytes[0],aLocation,aSize);
+  if aSize<=0 then
+    Exit;
+  lCount:=Length(aBytes);
+  if lCount>aSize then
+    lCount:=aSize;
+  if lCount>0 then
+    Move(aBytes[0],aLocation,lCount);
+  if aSize>lCount then
+    FillChar(PByte(@aLocation)[lCount],aSize-lCount,0);
 end;
 
-procedure BytesToVar(const aBytes: TBytes; out aLocation: Pointer);
+procedure BytesToVar(const aBytes: TBytes; aLocation: Pointer);
 
 begin
-  BytesToVar(aBytes,aLocation,Length(aBytes));
+  if Length(aBytes)>0 then
+    Move(aBytes[0],aLocation^,Length(aBytes));
 end;
 
 function HexStrToBytes(const aHexStr: String): TBytes;
@@ -122,63 +178,36 @@ end;
 
 Procedure HexStrToBytes(Const aHexStr : AnsiString; out aBytes : TBytes); overload;
 
-const
-  Convert: array['0'..'f'] of SmallInt =
-    ( 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,-1,-1,-1,-1,-1,-1,
-     -1,10,11,12,13,14,15,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-     -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-     -1,10,11,12,13,14,15);
+  // Value of hex digit at position aPos, EHashUtil for any other character.
+  function DigitValue(aPos: Integer): Byte;
+  begin
+    case aHexStr[aPos] of
+      '0'..'9': Result:=Ord(aHexStr[aPos])-Ord('0');
+      'A'..'F': Result:=Ord(aHexStr[aPos])-Ord('A')+10;
+      'a'..'f': Result:=Ord(aHexStr[aPos])-Ord('a')+10;
+    else
+      raise EHashUtil.CreateFmt('Invalid hex digit "%s" at position %d',[aHexStr[aPos],aPos]);
+    end;
+  end;
 
 Var
-  Len : LongInt;
-  P: PAnsiChar;
-  PResult: PByte;
+  I : Integer;
 
 begin
-  Len:=Length(aHexStr);
   aBytes:=[];
-  SetLength(aBytes, (Len+1) div 2);
-  if Len=0 then Exit;
-  P := PAnsiChar(aHexStr);
-  PResult := PByte(aBytes);
-  while Len > 0 do
-  begin
-    PResult^ := (Convert[P[0]] shl 4) + Convert[P[1]];
-    Inc(PResult);
-    Inc(P, 2);
-    Dec(Len, 2);
-  end;
+  if Odd(Length(aHexStr)) then
+    raise EHashUtil.CreateFmt('Hex string has an odd length: %d',[Length(aHexStr)]);
+  SetLength(aBytes, Length(aHexStr) div 2);
+  for I:=0 to Length(aBytes)-1 do
+    aBytes[I]:=(DigitValue(2*I+1) shl 4) or DigitValue(2*I+2);
 end;
 
 
 procedure HexStrToBytes(const aHexStr: UnicodeString; out aBytes: TBytes);
 
-const
-  Convert: array['0'..'f'] of SmallInt =
-    ( 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,-1,-1,-1,-1,-1,-1,
-     -1,10,11,12,13,14,15,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-     -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-     -1,10,11,12,13,14,15);
-
-Var
-  Len : LongInt;
-  P: PChar;
-  PResult: PByte;
-
 begin
-  Len:=Length(aHexStr);
-  aBytes:=[];
-  SetLength(aBytes, (Len+1) div 2);
-  if Len=0 then Exit;
-  P := PChar(aHexStr);
-  PResult := PByte(aBytes);
-  while Len > 0 do
-  begin
-    PResult^ := (Convert[P[0]] shl 4) + Convert[P[1]];
-    Inc(PResult);
-    Inc(P, 2);
-    Dec(Len, 2);
-  end;
+  // Hex digits are ASCII
+  HexStrToBytes(AnsiString(aHexStr),aBytes);
 end;
 
 function BytesToHexStr(const aSource: AnsiString): Ansistring;
@@ -395,8 +424,6 @@ begin
 end;
 
 type
-  TUInt32 = Cardinal;
-  PUInt32Array = ^TUInt32;
   TLecuyer = record
     rs1, rs2, rs3: UInt32;
     SeedCount: UInt32;
@@ -408,7 +435,7 @@ type
 
 procedure TLecuyer.Seed;
 var
-  VLI: Array[0..2] of byte;
+  VLI: Array[0..2] of UInt32;
   I : Integer;
 
 begin
@@ -421,6 +448,7 @@ begin
     rs2 := VLI[1];
     rs3 := VLI[2];
   Until ((rs1>1) and (rs2>7) and (rs3>15)) or (I>100);
+  FillChar(VLI,SizeOf(VLI),0);
   if I>100 then
     Raise EHashUtil.Create('Cannot seed Lecuyer: no suitable random bytes');
   SeedCount := 1;
@@ -455,20 +483,62 @@ var
   I, Remainder, Rounds: Integer;
   Lecuyer: TLecuyer;
   R: UInt32;
+  B: Byte;
 begin
+  if Count<=0 then
+    Exit(True);
+  // Use the random source directly when it works; the Lecuyer generator is the fallback.
+  if (Pointer(GetRandomBytes)<>Nil) and GetRandomBytes(Buffer,Count) then
+    begin
+    Result:=True;
+    if not ZeroBytesAllowed then
+      for I:=0 to Count-1 do
+        while Buffer[I]=0 do
+          begin
+          if not GetRandomBytes(@B,1) then
+            Exit(False);
+          Buffer[I]:=B;
+          end;
+    Exit;
+    end;
   Result := True;
   Lecuyer.ZeroBytesAllowed:=ZeroBytesAllowed;
-  Lecuyer.Seed;
-  Rounds := Count div SizeOf(UInt32);
-  for I := 0 to Rounds-1 do
-    PUInt32Array(Buffer)[I] := Lecuyer.Next;
-  Remainder := Count mod SizeOf(UInt32);
-  if Remainder > 0 then
-  begin
-    R := Lecuyer.Next;
-    Move(R, Buffer[Rounds*SizeOf(UInt32)], Remainder);
-    R:=R-R;// Silence compiler warning
+  try
+    Lecuyer.Seed;
+    Rounds := Count div SizeOf(UInt32);
+    for I := 0 to Rounds-1 do
+    begin
+      R := Lecuyer.Next;
+      Move(R, Buffer[I*SizeOf(UInt32)], SizeOf(UInt32));
+    end;
+    Remainder := Count mod SizeOf(UInt32);
+    if Remainder > 0 then
+    begin
+      R := Lecuyer.Next;
+      Move(R, Buffer[Rounds*SizeOf(UInt32)], Remainder);
+      R:=R-R;// Silence compiler warning
+    end;
+  except
+    // Seeding failed
+    on EHashUtil do
+    begin
+      FillChar(Buffer^, Count, 0);
+      Result := False;
+    end;
   end;
+end;
+
+function ConstantTimeEqual(A, B: PByte; aSize: Integer): Boolean;
+
+var
+  I: Integer;
+  Diff: Byte;
+
+begin
+  Diff:=0;
+  for I:=0 to aSize-1 do
+    Diff:=Diff or (A[I] xor B[I]);
+  Result:=Diff=0;
 end;
 
 function ExtractBetween(const ASource, aStart, aEnd: String): String;
@@ -486,7 +556,7 @@ begin
   Result:=Copy(aSource,P1,P2-P1);
 end;
 
-function IntGetRandomNumber(aBytes : PByte; aCount: Integer): Boolean;
+function InsecureRandomBytes(aBytes : PByte; aCount: Integer): Boolean;
 
 Var
   i: Integer;
@@ -503,7 +573,101 @@ begin
   Result:=True;
 end;
 
+{$IF DEFINED(UNIX) and not DEFINED(DARWIN)}
+// Fill aCount bytes at aBytes from /dev/urandom.
+function DevURandomBytes(aBytes : PByte; aCount: Integer): Boolean;
+
+var
+  lHandle: THandle;
+  lRead: Integer;
+
 begin
-  GetRandomBytes:=@IntGetRandomNumber;
+  Result:=False;
+  lHandle:=FileOpen('/dev/urandom',fmOpenRead or fmShareDenyNone);
+  if lHandle=THandle(-1) then
+    Exit;
+  try
+    while aCount>0 do
+      begin
+      lRead:=FileRead(lHandle,aBytes^,aCount);
+      if lRead<=0 then
+        Exit;
+      Inc(aBytes,lRead);
+      Dec(aCount,lRead);
+      end;
+    Result:=True;
+  finally
+    FileClose(lHandle);
+  end;
+end;
+{$ENDIF}
+
+
+function OSGetRandomBytes(aBytes : PByte; aCount: Integer): Boolean;
+
+{$IFDEF LINUX}
+var
+  lRead: ssize_t;
+{$ENDIF}
+
+begin
+  if aCount<=0 then
+    Exit(aCount=0);
+{$IF DEFINED(MSWINDOWS)}
+  Result:=BCryptGenRandom(Nil,aBytes,aCount,BCRYPT_USE_SYSTEM_PREFERRED_RNG)=0;
+{$ELSEIF DEFINED(DARWIN)}
+  arc4random_buf(aBytes,aCount);
+  Result:=True;
+{$ELSEIF DEFINED(LINUX)}
+  Result:=True;
+  while aCount>0 do
+    begin
+    lRead:=getrandom(aBytes,aCount,0);
+    if lRead<0 then
+      begin
+      if fpgeterrno=ESysEINTR then
+        Continue;
+      // Kernels before 3.17 have no getrandom.
+      Exit(DevURandomBytes(aBytes,aCount));
+      end;
+    Inc(aBytes,lRead);
+    Dec(aCount,lRead);
+    end;
+{$ELSEIF DEFINED(UNIX)}
+  Result:=DevURandomBytes(aBytes,aCount);
+{$ELSEIF DEFINED(WASI)}
+  Result:=__wasi_random_get(PUInt8(aBytes),aCount)=__WASI_ERRNO_SUCCESS;
+{$ELSE}
+  Result:=False;
+{$ENDIF}
+end;
+
+
+function OSRandomBytesAvailable: Boolean;
+
+begin
+{$IF DEFINED(MSWINDOWS) or DEFINED(UNIX) or DEFINED(WASI)}
+  Result:=True;
+{$ELSE}
+  Result:=False;
+{$ENDIF}
+end;
+
+
+function CryptoRandomBytesAvailable: Boolean;
+
+begin
+  Result:=Assigned(GetRandomBytes) and (Pointer(GetRandomBytes)<>Pointer(@InsecureRandomBytes));
+end;
+
+
+initialization
+  if OSRandomBytesAvailable then
+    GetRandomBytes:=@OSGetRandomBytes
+  else
+    begin
+    Randomize;
+    GetRandomBytes:=@InsecureRandomBytes;
+    end;
 end.
 

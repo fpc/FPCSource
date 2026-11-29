@@ -27,7 +27,7 @@ const
   MySQLConnTypes = [mysql40,mysql41,mysql50,mysql51,mysql55,mysql56,mysql57,mysql80];
   SQLConnTypesNames : Array [TSQLConnType] of String[19] =
         ('MYSQL40','MYSQL41','MYSQL50','MYSQL51','MYSQL55','MYSQL56','MYSQL57','MYSQL80','POSTGRESQL','INTERBASE','ODBC','ORACLE','SQLITE3','MSSQL','SYBASE');
-             
+
   STestNotApplicable = 'This test does not apply to this sqldb connection type';
 
 
@@ -40,11 +40,16 @@ type
     FQuery         : TSQLQuery;
     FUniDirectional: boolean;
     procedure CreateFConnection;
+    procedure CheckFirebirdCharSet;
     Function CreateQuery : TSQLQuery;
   protected
     procedure ClearDatasets; override;
     procedure SetTestUniDirectional(const AValue: boolean); override;
     function GetTestUniDirectional: boolean; override;
+  public
+    // False for the DB-Library connections (MSSQL, Sybase)
+    function SupportsConcurrentResultSets: boolean; override;
+  protected
     procedure CreateNDatasets; override;
     procedure CreateFieldDataset; override;
     // If logging is enabled, this procedure will receive the event
@@ -75,6 +80,8 @@ var SQLConnType : TSQLConnType;
     FieldtypeDefinitions : Array [TFieldType] of String[20];
 
 function IdentifierCase(const s: string): string;
+// Column type for a 32-bit integer column: the ftInteger definition on Oracle, INT elsewhere
+function IntColumnType: string;
 
 implementation
 
@@ -85,6 +92,10 @@ type
     s: string;
     t: TSQLServerType;
   end;
+
+var
+  // Set when the Firebird character set check has run.
+  FirebirdCharSetChecked: Boolean = False;
 
 const
   FieldtypeDefinitionsConst : Array [TFieldType] of String[20] =
@@ -165,6 +176,14 @@ begin
     else
                   Result := s; // mixed case
   end;
+end;
+
+function IntColumnType: string;
+begin
+  if SQLServerType=ssOracle then
+    Result := FieldtypeDefinitions[ftInteger]
+  else
+    Result := 'INT';
 end;
 
 { TSQLDBConnector }
@@ -270,6 +289,12 @@ begin
       FieldtypeDefinitions[ftWideString] := 'NVARCHAR(10)';
       FieldtypeDefinitions[ftFixedWideChar] := 'NCHAR(10)';
       //FieldtypeDefinitions[ftWideMemo] := 'NTEXT'; // Sybase has UNITEXT?
+      if SQLServerType=ssMSSQL then
+        begin
+        // DATETIME starts at 1753; TIMESTAMP is a binary row version
+        FieldtypeDefinitions[ftDateTime] := 'DATETIME2';
+        FieldtypeDefinitions[ftTimeStamp] := 'DATETIME2';
+        end;
 
       // Proper blob support:
       FConnection.ExecuteDirect('SET TEXTSIZE 2147483647');
@@ -307,7 +332,7 @@ begin
       end;
       FTransaction.Commit;
       end;
-    ssMySQL:   
+    ssMySQL:
       begin
       FieldtypeDefinitions[ftWord] := 'SMALLINT UNSIGNED';
       // MySQL recognizes BOOLEAN, but as synonym for TINYINT, not true sql boolean datatype
@@ -328,9 +353,12 @@ begin
     ssOracle:
       begin
       FieldtypeDefinitions[ftBoolean]  := '';
-      // At least Oracle 10, 11 do not support a BIGINT field:
-      FieldtypeDefinitions[ftLargeInt] := 'NUMBER(19,0)';
-      FieldtypeDefinitions[ftTime]     := 'TIMESTAMP';
+      // INTEGER and SMALLINT are NUMBER(38) in Oracle
+      FieldtypeDefinitions[ftSmallint] := 'NUMBER(5)';
+      FieldtypeDefinitions[ftInteger]  := 'NUMBER(10)';
+      FieldtypeDefinitions[ftLargeInt] := 'NUMBER(19)';
+      // Oracle has no TIME data type
+      FieldtypeDefinitions[ftTime]     := '';
       FieldtypeDefinitions[ftMemo]     := 'CLOB';
       FieldtypeDefinitions[ftWideString] := 'NVARCHAR2(10)';
       FieldtypeDefinitions[ftFixedWideChar] := 'NCHAR(10)';
@@ -347,7 +375,6 @@ begin
     ssSQLite:
       begin
       // SQLite stores all values with decimal point as 8 byte (double) IEEE floating point numbers
-      // (it causes that some tests (for BCD, FmtBCD fields) fails for exact numeric values, which can't be lossless expressed as 8 byte floating point values)
       FieldtypeDefinitions[ftWord] := 'WORD';
       FieldtypeDefinitions[ftCurrency] := 'CURRENCY';
       FieldtypeDefinitions[ftBytes] := 'BINARY(5)';
@@ -356,8 +383,14 @@ begin
       FieldtypeDefinitions[ftWideString] := 'NVARCHAR(10)';
       FieldtypeDefinitions[ftFixedWideChar] := 'NCHAR(10)';
       FieldtypeDefinitions[ftWideMemo] := 'NCLOB';
+      // SQLite strings are always UTF-8
+      if Trim(dbcharset) = '' then
+        dbcharset := 'utf-8';
       end;
   end;
+
+  if SQLServerType in [ssFirebird, ssInterbase] then
+    CheckFirebirdCharSet;
 
   if SQLConnType in [mysql40,mysql41] then
     begin
@@ -398,22 +431,44 @@ begin
       end;
     end;
 
-  if SQLServerType in [ssMSSQL, ssSybase] then
+  if SQLServerType in [ssSybase] then
     // Some DB's do not support datetime values before 1753-01-01
     for i := 18 to testValuesCount-1 do
       testValues[ftDateTime,i] := testValues[ftDateTime,0];
-
-  // DecimalSeparator must correspond to monetary locale (lc_monetary) set on PostgreSQL server
-  // Here we assume, that locale on client side is same as locale on server
-  if SQLServerType in [ssPostgreSQL] then
-    for i := 0 to testValuesCount-1 do
-      testValues[ftCurrency,i] := QuotedStr(CurrToStr(testCurrencyValues[i]));
 
   // SQLite does not support fixed length Char datatype
   if SQLServerType in [ssSQLite] then
     for i := 0 to testValuesCount-1 do
       testValues[ftFixedChar,i] := PadRight(testValues[ftFixedChar,i], 10);
 end;
+
+// Writes a warning to StdErr, once per run, if no connection character set is used for a database with a default character set.
+procedure TSQLDBConnector.CheckFirebirdCharSet;
+
+var
+  lQuery: TSQLQuery;
+  lDBCharSet: string;
+
+begin
+  if FirebirdCharSetChecked then
+    exit;
+  FirebirdCharSetChecked := True;
+  lQuery := CreateQuery;
+  try
+    lQuery.SQL.Text := 'select rdb$character_set_name from rdb$database';
+    lQuery.Open;
+    lDBCharSet := UpperCase(Trim(lQuery.Fields[0].AsString));
+    lQuery.Close;
+  finally
+    lQuery.Free;
+  end;
+  FTransaction.Commit;
+  if ((Trim(dbcharset) = '') or SameText(Trim(dbcharset), 'NONE'))
+     and (lDBCharSet <> '') and (lDBCharSet <> 'NONE') then
+    Writeln(StdErr, Format('Warning: no connection character set for database %s with default character set %s. Set charset=%s in database.ini.',
+                           [dbname, lDBCharSet, lDBCharSet]));
+end;
+
 
 Function TSQLDBConnector.CreateQuery: TSQLQuery;
 
@@ -440,6 +495,11 @@ begin
   result := FUniDirectional;
 end;
 
+function TSQLDBConnector.SupportsConcurrentResultSets: boolean;
+begin
+  Result := not (SQLServerType in [ssMSSQL, ssSybase]);
+end;
+
 procedure TSQLDBConnector.CreateNDatasets;
 var CountID : Integer;
 begin
@@ -447,7 +507,7 @@ begin
     Ftransaction.StartTransaction;
     TryDropIfExist('FPDEV');
     Fconnection.ExecuteDirect('create table FPDEV (' +
-                              '  ID INT NOT NULL,  ' +
+                              '  ID ' + IntColumnType + ' NOT NULL,  ' +
                               '  NAME VARCHAR(50), ' +
                               '  PRIMARY KEY (ID)  ' +
                               ')');
@@ -490,7 +550,7 @@ begin
     Ftransaction.StartTransaction;
     TryDropIfExist('FPDEV_FIELD');
 
-    Sql := 'create table FPDEV_FIELD (ID INT NOT NULL,';
+    Sql := 'create table FPDEV_FIELD (ID ' + IntColumnType + ' NOT NULL,';
     for FType := low(TFieldType)to high(TFieldType) do
       if FieldtypeDefinitions[FType]<>'' then
         sql := sql + 'F' + Fieldtypenames[FType] + ' ' +
@@ -725,7 +785,7 @@ begin
       ssOracle,
       ssPostgreSQL,
       ssSybase,
-      ssMSSQL : FConnection.ExecuteDirect('DROP SEQUENCE '+ASequenceName+' START WITH 1 INCREMENT BY 1');
+      ssMSSQL : FConnection.ExecuteDirect('DROP SEQUENCE '+ASequenceName);
       ssSQLite : FConnection.ExecuteDirect('delete from sqlite_sequence where (name='''+ASequenceName+''')');
     else
       NoSeq:=True;

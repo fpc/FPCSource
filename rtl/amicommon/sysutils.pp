@@ -288,6 +288,9 @@ end;
 
 function FileCreate(const FileName: RawByteString; ShareMode: integer; Rights : integer): THandle;
 begin
+  // No exclusive create in the OS calls: refuse an existing file, not atomic
+  if ((ShareMode and fmExclusive)<>0) and FileExists(FileName) then
+    Exit(feInvalidHandle);
   {$WARNING FIX ME! To do: FileCreate Access Modes}
   FileCreate:=FileCreate(FileName);
 end;
@@ -582,7 +585,7 @@ const
                    'PED:',
                    'PRJ:',
                    'PIPE:',   // Pipes
-                   'XPIPE:',  // Extented Pipe
+                   'XPIPE:',  // Extended Pipe
                    'CON:',    // Console
                    'RAW:',    // RAW: Console
                    'KCON:',   // KingCON Console
@@ -590,7 +593,7 @@ const
                    'SER:',    // serial Ports
                    'SER0:',
                    'SER1:',
-                   'PAR:',    // Parallel Porty
+                   'PAR:',    // Parallel Port
                    'PRT:');   // Printer
 
 function IsIllegalDevice(DeviceName: string): Boolean;

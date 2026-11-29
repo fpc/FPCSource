@@ -25,7 +25,7 @@
   A thread is created using BeginThread, which in turn calls
   pthread_create. So the threads here are always posix threads.
   Posix doesn't define anything for suspending threads as this is
-  inherintly unsafe. Just don't suspend threads at points they cannot
+  inherently unsafe. Just don't suspend threads at points they cannot
   control. Therefore, I didn't implement .Suspend() if its called from
   outside the threads execution flow (except on Linux _without_ NPTL).
 
@@ -52,9 +52,10 @@
 var
   ThreadsInited: boolean = false;
 const
-  // stupid, considering its not even implemented...
   Priorities: array [TThreadPriority] of Integer =
-   (-20,-19,-10,0,9,18,19);
+   (-15,-10,-5,0,5,10,15);
+  { flag in TThread.FWaitState, set when a FreeOnTerminate thread has finished }
+  WaitStateDone = $40000000;
 
 
 procedure DoneThreads;
@@ -129,10 +130,18 @@ begin
   Result := LThread.FReturnValue;
   WRITE_DEBUG('Result is ',Result);
   LFreeOnTerminate := LThread.FreeOnTerminate;
-  LThread.DoTerminate;
+  if not ThreadDoTerminate(LThread) then
+    begin
+      { destroyed by its OnTerminate handler, nobody joins this thread }
+      EndThread(Result);
+      exit;
+    end;
   LThread.FFinished := True;
   if LFreeOnTerminate then
     begin
+      { threads in WaitFor join this thread and free the object }
+      if InterlockedExchangeAdd(LThread.FWaitState,WaitStateDone)<>0 then
+        exit;
       WRITE_DEBUG('Thread ',ptruint(lthread),' should be freed');
       LThread.Free;
       WRITE_DEBUG('Thread freed');
@@ -157,7 +166,7 @@ begin
   FSuspendedInternal := not CreateSuspended;
   WRITE_DEBUG('creating thread, self = ',ptruint(self));
   FHandle:= BeginThread(@ThreadFunc, Pointer(Self), FThreadID, StackSize);
-  if FHandle = TThreadID(0) then
+  if FHandle = TThreadHandle(0) then
     raise EThread.create('Failed to create new thread');
   WRITE_DEBUG('TThread.Create done, fhandle = ', ptruint(fhandle));
 end;
@@ -168,13 +177,15 @@ begin
   if not assigned(FSuspendEvent) then
     { exception in constructor }
     exit;
-  if (FHandle = TThreadID(0)) then
+  if (FHandle = TThreadHandle(0)) then
   { another exception in constructor }
     begin
       RtlEventDestroy(FSuspendEvent);
       exit;
     end;
-  if (FThreadID = GetCurrentThreadID) then
+  if FInOnTerminate then
+    ReleaseTerminateInfo
+  else if (FThreadID = GetCurrentThreadID) then
     begin
       if not(FFreeOnTerminate) and not FFinished then
         raise EThreadDestroyCalled.Create('A thread cannot destroy itself except by setting FreeOnTerminate and leaving!');
@@ -240,7 +251,7 @@ begin
     begin
       if FSuspended and
          { don't compare with ord(true) or ord(longbool(true)), }
-         { becaue a longbool's "true" value is anyting <> false }
+         { because a longbool's "true" value is anything <> false}
          (InterLockedExchange(longint(FSuspended),longint(false)) <> longint(longbool(false))) then
         begin
           WRITE_DEBUG('resuming ',ptruint(self));
@@ -253,26 +264,42 @@ end;
 function TThread.WaitFor: Integer;
 begin
   WRITE_DEBUG('waiting for thread ',ptruint(FHandle));
-  If (MainThreadID=GetCurrentThreadID) then 
+  { a FreeOnTerminate thread that finished without waiters has freed itself }
+  if InterlockedIncrement(FWaitState)=WaitStateDone+1 then
+    exit(0);
+  If (MainThreadID=GetCurrentThreadID) then
     {
-     FFinished is set after DoTerminate, which does a synchronize of OnTerminate, 
-     so make sure synchronize works (or indeed any other synchronize that may be 
+     FFinished is set after DoTerminate, which does a synchronize of OnTerminate,
+     so make sure synchronize works (or indeed any other synchronize that may be
      in progress)
     }
-    While not FFinished do  
+    While not FFinished do
       CheckSynchronize(100);
   WaitFor := WaitForThreadTerminate(FHandle, 0);
   { should actually check for errors in WaitForThreadTerminate, but no }
   { error api is defined for that function                             }
   FThreadReaped:=true;
+  { the last waiter frees a FreeOnTerminate thread that finished during the wait }
+  if (InterlockedDecrement(FWaitState)=WaitStateDone) and FFreeOnTerminate then
+    Free;
   WRITE_DEBUG('thread terminated');
 end;
 
 procedure TThread.CallOnTerminate;
+var
+  lInfo: PTerminateInfo;
 begin
   // no need to check if FOnTerminate <> nil, because
   // thats already done in DoTerminate
-  FOnTerminate(self);
+  lInfo:=FTerminateInfo;
+  FInOnTerminate:=Assigned(lInfo);
+  try
+    FOnTerminate(self);
+  finally
+    { Self is invalid if the handler destroyed it }
+    if not (Assigned(lInfo) and lInfo^.Freed) then
+      FInOnTerminate:=False;
+  end;
 end;
 
 procedure TThread.DoTerminate;
@@ -288,8 +315,9 @@ var
 begin
   P := ThreadGetPriority(FHandle);
   Result := tpNormal;
+  { nearest priority level }
   for I := Low(TThreadPriority) to High(TThreadPriority) do
-    if Priorities[I] = P then
+    if Abs(Priorities[I] - P) < Abs(Priorities[Result] - P) then
       Result := I;
 end;
 

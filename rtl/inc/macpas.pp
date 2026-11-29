@@ -112,10 +112,10 @@ implementation
 {$IFDEF FPC_DOTTEDUNITS}
 uses
   System.BaseMath;
-{$ELSE}  
+{$ELSE}
 uses
   basemath;
-{$ENDIF}  
+{$ENDIF}
 
 {$r-}
 {$q-}

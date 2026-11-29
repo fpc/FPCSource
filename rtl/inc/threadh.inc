@@ -2,7 +2,7 @@
     This file is part of the Free Pascal Run time library.
     Copyright (c) 2000 by the Free Pascal development team
 
-    This file contains the OS indenpendend declartions for multi
+    This file contains the OS independent declarations for multi
     threading support in FPC
 
     See the File COPYING.FPC, included in this distribution,
@@ -36,14 +36,14 @@ type
   trtlmethod  = procedure of object;
 
   // Function prototypes for TThreadManager Record.
-  TBeginThreadHandler = Function (sa : Pointer;stacksize : PtrUInt; ThreadFunction : tthreadfunc;p : pointer;creationFlags : dword; var ThreadId : TThreadID) : TThreadID;
+  TBeginThreadHandler = Function (sa : Pointer;stacksize : PtrUInt; ThreadFunction : tthreadfunc;p : pointer;creationFlags : dword; var ThreadId : TThreadID) : TThreadHandle;
   TEndThreadHandler = Procedure (ExitCode : DWord);
   // Used for Suspend/Resume/Kill
-  TThreadHandler = Function (threadHandle : TThreadID) : dword;
+  TThreadHandler = Function (threadHandle : TThreadHandle) : dword;
   TThreadSwitchHandler = Procedure;
-  TWaitForThreadTerminateHandler = Function (threadHandle : TThreadID; TimeoutMs : longint) : dword;  {0=no timeout}
-  TThreadSetPriorityHandler = Function (threadHandle : TThreadID; Prio: longint): boolean;            {-15..+15, 0=normal}
-  TThreadGetPriorityHandler = Function (threadHandle : TThreadID): longint;
+  TWaitForThreadTerminateHandler = Function (threadHandle : TThreadHandle; TimeoutMs : longint) : dword;  {0=no timeout}
+  TThreadSetPriorityHandler = Function (threadHandle : TThreadHandle; Prio: longint): boolean;            {-15..+15, 0=normal}
+  TThreadGetPriorityHandler = Function (threadHandle : TThreadHandle): longint;
   TGetCurrentThreadIdHandler = Function : TThreadID;
   TThreadSetThreadDebugNameHandlerA = procedure(threadHandle: TThreadID; const ThreadName: AnsiString);
 {$ifdef FPC_HAS_FEATURE_UNICODESTRINGS}
@@ -59,13 +59,14 @@ type
   TBasicEventWaitForHandler = function (timeout:cardinal;state:peventstate;FUseComWait : Boolean=False):longint;
   TBasicEventCreateHandler  = function (EventAttributes :Pointer;  AManualReset,InitialState : Boolean;const Name:ansistring):pEventState;
   TRTLEventHandler          = procedure(AEvent:PRTLEvent);
-  TRTLEventHandlerTimeout   = procedure(AEvent:PRTLEvent;timeout : longint);
+  TRTLEventHandlerTimeout   = function(AEvent:PRTLEvent;timeout : longint) : Boolean;
   TRTLCreateEventHandler    = function:PRTLEvent;
   // semaphores stuff
   TSempahoreInitHandler     = function: Pointer;
   TSemaphoreDestroyHandler  = procedure (const sem: Pointer);
   TSemaphorePostHandler     = procedure (const sem: Pointer);
   TSemaphoreWaitHandler     = procedure (const sem: Pointer);
+  TInitMultiThreadingHandler = procedure;
 
   // TThreadManager interface.
   TThreadManager = Record
@@ -106,6 +107,8 @@ type
     RTLEventResetEvent     : TRTLEventHandler;
     RTLEventWaitFor        : TRTLEventHandler;
     RTLEventWaitForTimeout : TRTLEventHandlerTimeout;
+    // Sets up thread-local storage for multithreaded mode; nil if not needed.
+    InitMultiThreading     : TInitMultiThreadingHandler;
   end;
 
 {*****************************************************************************
@@ -130,31 +133,43 @@ procedure DoneThread;
                          Multithread Handling
 *****************************************************************************}
 
+{ Start a thread. creationFlags may contain CREATE_SUSPENDED: the thread starts when
+  ResumeThread is called on the returned handle. The thread manager implements this
+  where the OS or cthreads supports it, the system unit elsewhere. }
 function BeginThread(sa : Pointer;stacksize : SizeUInt;
   ThreadFunction : tthreadfunc;p : pointer;creationFlags : dword;
-  var ThreadId : TThreadID) : TThreadID;
+  var ThreadId : TThreadID) : TThreadHandle;
 
-{ add some simplfied forms which make lifer easier and porting }
+{ add some simplified forms which make lifer easier and porting}
 { to other OSes too ...                                        }
-function BeginThread(ThreadFunction : tthreadfunc) : TThreadID;
-function BeginThread(ThreadFunction : tthreadfunc;p : pointer) : TThreadID;
-function BeginThread(ThreadFunction : tthreadfunc;p : pointer; var ThreadId : TThreadID) : TThreadID;
+function BeginThread(ThreadFunction : tthreadfunc) : TThreadHandle;
+function BeginThread(ThreadFunction : tthreadfunc;p : pointer) : TThreadHandle;
+function BeginThread(ThreadFunction : tthreadfunc;p : pointer; var ThreadId : TThreadID) : TThreadHandle;
 function BeginThread(ThreadFunction : tthreadfunc;p : pointer;
-                     var ThreadId : TThreadID; const stacksize: SizeUInt) : TThreadID;
+                     var ThreadId : TThreadID; const stacksize: SizeUInt) : TThreadHandle;
+// Start a thread, optionally suspended until ResumeThread is called on the returned handle.
+function BeginThread(ThreadFunction : tthreadfunc;p : pointer; var ThreadId : TThreadID;
+                     Suspended : Boolean; const stacksize: SizeUInt = DefaultStackSize) : TThreadHandle;
+
+// Switch the RTL to multithreaded mode; returns whether it already was. Call from a thread started by the RTL.
+function InitMultiThreading : Boolean;
 
 procedure EndThread(ExitCode : DWord);
 procedure EndThread;
 
 {some thread support functions}
 procedure FlushThread;
-function  SuspendThread (threadHandle : TThreadID) : dword;
-function  ResumeThread  (threadHandle : TThreadID) : dword;
-function  CloseThread   (threadHandle : TThreadID) : dword;
+function  SuspendThread (threadHandle : TThreadHandle) : dword;
+function  ResumeThread  (threadHandle : TThreadHandle) : dword;
+function  CloseThread   (threadHandle : TThreadHandle) : dword;
 procedure ThreadSwitch;                                                                {give time to other threads}
-function  KillThread (threadHandle : TThreadID) : dword;
-function  WaitForThreadTerminate (threadHandle : TThreadID; TimeoutMs : longint) : dword;  {0=no timeout}
-function  ThreadSetPriority (threadHandle : TThreadID; Prio: longint): boolean;            {-15..+15, 0=normal}
-function  ThreadGetPriority (threadHandle : TThreadID): longint;
+function  KillThread (threadHandle : TThreadHandle) : dword;
+{ Returns the exit code of the thread, or dword(-1) on timeout or error.
+  TimeoutMs: 0 or -1 waits without timeout. }
+function  WaitForThreadTerminate (threadHandle : TThreadHandle; TimeoutMs : longint) : dword;
+{ Prio: -15 (idle) .. +15 (time critical), 0=normal. Returns false if the OS refuses. }
+function  ThreadSetPriority (threadHandle : TThreadHandle; Prio: longint): boolean;
+function  ThreadGetPriority (threadHandle : TThreadHandle): longint;
 function  GetCurrentThreadId : TThreadID;
 procedure SetThreadDebugName(threadHandle: TThreadID; const ThreadName: AnsiString);
 {$ifdef FPC_HAS_FEATURE_UNICODESTRINGS}
@@ -181,7 +196,8 @@ procedure RTLEventDestroy(state:pRTLEvent);
 procedure RTLEventSetEvent(state:pRTLEvent);
 procedure RTLEventResetEvent(state:pRTLEvent);
 procedure RTLEventWaitFor(state:pRTLEvent);
-procedure RTLEventWaitFor(state:pRTLEvent;timeout : longint);
+{ Returns True when the event was signalled, False when the timeout expired. }
+function  RTLEventWaitFor(state:pRTLEvent;timeout : longint) : Boolean;
 
 { lazy thread initialization support }
 procedure RegisterLazyInitThreadingProc(const proc: TProcedure);

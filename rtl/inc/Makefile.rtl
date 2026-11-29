@@ -26,6 +26,7 @@ CHARSETUNIT=System.CharSet
 CLASSESUNIT=System.Classes
 CMEMUNIT=System.CMem
 COMMONUNIT=PalmApi.Common
+COMPAREOPTSUNIT=System.CompareOpts
 CONSOLEUNIT=System.Console
 CONSOLEIOUNIT=EmbeddedApi.ConsoleIO
 CORTEXM0UNIT=ARMApi.cortexm0
@@ -95,15 +96,23 @@ EMU387UNIT=DOSApi.EMU387
 EMXUNIT=DOSApi.EMX
 ERRORSUNIT=UnixApi.Errors
 ESP32UNIT=System.Esp32
+ESP32C2UNIT=System.Esp32c2
 ESP32C3UNIT=System.Esp32c3
+ESP32C6UNIT=System.Esp32c6
+ESP32C2IDF_50000UNIT=System.Esp32c2idf_50000
+ESP32C2IDF_50200UNIT=System.Esp32c2idf_50200
 ESP32C3IDF_40400UNIT=System.Esp32c3idf_40400
 ESP32C3IDF_50000UNIT=System.Esp32c3idf_50000
+ESP32C3IDF_50200UNIT=System.Esp32c3idf_50200
+ESP32C6IDF_50200UNIT=System.Esp32c6idf_50200
 ESP8266UNIT=System.Esp8266
 ESP8266RTOS_30300UNIT=System.Esp8266rtos_30300
 ESP8266RTOS_30400UNIT=System.Esp8266rtos_30400
 ESPIDF_40100UNIT=System.Espidf_40100
 ESPIDF_40200UNIT=System.Espidf_40200
 ESPIDF_40400UNIT=System.Espidf_40400
+ESPIDF_50000UNIT=System.Espidf_50000
+ESPIDF_50200UNIT=System.Espidf_50200
 EXEUNIT=OS2Api.exe
 EXEINFOUNIT=System.ExeInfo
 EXTPASUNIT=extpas
@@ -175,7 +184,6 @@ OBJCUNIT=objc
 OBJCBASEUNIT=objcbase
 OBJPASUNIT=objpas
 OS2DEFUNIT=OS2Api.os2def
-PAGEMEMUNIT=System.PageMem
 PILOTUNIT=PalmApi.Pilot
 PMBIDIUNIT=OS2Api.pmbidi
 PMBITMAPUNIT=OS2Api.pmbitmap
@@ -245,6 +253,7 @@ UIUNIT=PalmApi.Ui
 UIQUNIT=SymbianApi.Uiq
 UIQCLASSESUNIT=SymbianApi.Uiqclasses
 UNICODEDATAUNIT=System.CodePages.unicodedata
+UNIX98PTYUNIT=UnixApi.Unix98.PTY
 UNIXUNIT=UnixApi.Unix
 UNIXCPUNIT=UnixApi.CP
 UNIXTYPEUNIT=UnixApi.Types
@@ -255,6 +264,7 @@ WASIAPIUNIT=WASIApi.WASIApi
 WASIUTILUNIT=WASIApi.WASIUtil
 WATCOMUNIT=WatcomApi.WatCom
 WEBASSEMBLYUNIT=Wasm.Api
+WASMSEMUNIT=Wasm.Semaphore
 WIN31UNIT=WinApi.Win31
 WINDIRSUNIT=WinApi.WinDirs
 WINDOWSUNIT=WinApi.Windows
@@ -285,6 +295,7 @@ CHARSETUNIT=charset
 CLASSESUNIT=classes
 CMEMUNIT=cmem
 COMMONUNIT=common
+COMPAREOPTSUNIT=compareopts
 CONSOLEUNIT=console
 CONSOLEIOUNIT=consoleio
 CORTEXM0UNIT=cortexm0
@@ -354,15 +365,24 @@ EMU387UNIT=emu387
 EMXUNIT=emx
 ERRORSUNIT=errors
 ESP32UNIT=esp32
+ESP32S2UNIT=esp32s2
+ESP32S3UNIT=esp32s3
+ESP32C2UNIT=esp32c2
 ESP32C3UNIT=esp32c3
+ESP32C6UNIT=esp32c6
+ESP32C2IDF_50000UNIT=esp32c2idf_50000
+ESP32C2IDF_50200UNIT=esp32c2idf_50200
 ESP32C3IDF_40400UNIT=esp32c3idf_40400
 ESP32C3IDF_50000UNIT=esp32c3idf_50000
+ESP32C6IDF_50200UNIT=esp32c6idf_50200
 ESP8266UNIT=esp8266
 ESP8266RTOS_30300UNIT=esp8266rtos_30300
 ESP8266RTOS_30400UNIT=esp8266rtos_30400
 ESPIDF_40100UNIT=espidf_40100
 ESPIDF_40200UNIT=espidf_40200
 ESPIDF_40400UNIT=espidf_40400
+ESPIDF_50000UNIT=espidf_50000
+ESPIDF_50200UNIT=espidf_50200
 EXEUNIT=exe
 EXEINFOUNIT=exeinfo
 EXTPASUNIT=extpas
@@ -434,7 +454,6 @@ OBJCUNIT=objc
 OBJCBASEUNIT=objcbase
 OBJPASUNIT=objpas
 OS2DEFUNIT=os2def
-PAGEMEMUNIT=pagemem
 PILOTUNIT=pilot
 PMBIDIUNIT=pmbidi
 PMBITMAPUNIT=pmbitmap
@@ -504,6 +523,7 @@ UIUNIT=ui
 UIQUNIT=uiq
 UIQCLASSESUNIT=uiqclasses
 UNICODEDATAUNIT=unicodedata
+UNIX98PTYUNIT=unix98pty
 UNIXUNIT=unix
 UNIXCPUNIT=unixcp
 UNIXTYPEUNIT=unixtype
@@ -514,6 +534,7 @@ WASIAPIUNIT=wasiapi
 WASIUTILUNIT=wasiutil
 WATCOMUNIT=watcom
 WEBASSEMBLYUNIT=webassembly
+WASMSEMUNIT=wasmsem
 WIN31UNIT=win31
 WINDIRSUNIT=windirs
 WINDOWSUNIT=windows
@@ -909,6 +930,9 @@ UnixApi.CP$(PPUEXT) : $(NSINC)/UnixApi.CP.pp $(UNIXCP_DEPS)
 #
 # Linux
 #
+ifndef LINUXINC
+LINUXINC=$(OSDIR)
+endif
 ifeq ($(filter -dFPC_USE_LIBC,$(FPCOPT)),)
   LINUX_DEPS_OS+=$(SYSCALLUNIT)$(PPUEXT)
 else
@@ -917,7 +941,7 @@ ifneq ($(filter $(CPU_TARGET),i386 x86_64),)
 endif
 endif
 
-LINUX_DEPS=$(OSDIR)/linux.pp \
+LINUX_DEPS=$(LINUXINC)/linux.pp \
            $(BASEUNIXUNIT)$(PPUEXT) $(UNIXTYPEUNIT)$(PPUEXT) $(SYSTEMUNIT)$(PPUEXT) \
            $(LINUX_DEPS_OS) $(LINUX_DEPS_CPU)
 
@@ -929,7 +953,8 @@ LinuxApi$(PPUEXT): $(NSOSDIR)/LinuxApi.pp $(LINUX_DEPS)
 #
 # linuxvcs
 #
-LINUXVCS_DEPS=$(OSDIR)/linuxvcs.pp $(BASEUNIXUNIT)$(PPUEXT) $(STRINGSUNIT)$(PPUEXT) $(SYSTEMUNIT)$(PPUEXT) \
+
+LINUXVCS_DEPS=$(LINUXINC)/linuxvcs.pp $(BASEUNIXUNIT)$(PPUEXT) $(STRINGSUNIT)$(PPUEXT) $(SYSTEMUNIT)$(PPUEXT) \
               $(LINUXVCS_DEPS_OS) $(LINUXVCS_DEPS_CPU)
 
 linuxvcs$(PPUEXT): $(LINUXVCS_DEPS)
@@ -1029,6 +1054,14 @@ System.SysUtils$(PPUEXT) : $(NSINC)/System.SysUtils.pp $(SYSUTILS_DEPS)
 #
 # Classes
 #
+# Add intrinsics unit dependency for all CPUs
+# which use internal CPU dependent compiler inline number
+# as we plan to externalize all such inlined CPU functions
+# into intrinsics unit
+ifneq ($(findstring $(ARCH),aarch64 arm powerpc powerpc64 riscv64 riscv32),)
+CLASSES_DEPS_CPU:=$(CLASSES_DEPS_CPU) $(INTRINSICSUNIT)$(PPUEXT)
+endif
+
 CLASSES_DEPS=$(CLASSESDIR)/classes.pp $(TTHREADINCDIR)/tthread.inc $(wildcard $(OBJPASDIR)/classes/*.inc) \
 	     $(SYSTEMUNIT)$(PPUEXT) $(OBJPASUNIT)$(PPUEXT) $(SORTBASEUNIT)$(PPUEXT) \
              $(SYSUTILSUNIT)$(PPUEXT) $(TYPINFOUNIT)$(PPUEXT) $(RTLCONSTSUNIT)$(PPUEXT) \
@@ -1193,6 +1226,21 @@ mmx$(PPUEXT) : $(MMX_DEPS)
 System.CPU.MMX$(PPUEXT) : $(NSINC)/System.CPU.MMX.pp $(MMX_DEPS)
 	$(COMPILER) $(MMX_OPT) $<
 
+
+#
+# Intrinsics
+#
+
+INTRINSICS_DEPS=$(PROCINC)/intrinsics.pp \
+         $(SYSTEMUNIT)$(PPUEXT) \
+         $(INTRINSICS_DEPS_OS) $(INTRINSICS_DEPS_CPU)
+
+intrinsics$(PPUEXT) : $(INTRINSICS_DEPS)
+	$(COMPILER) $(INTRINSICS_OPT) $<
+
+System.Intrinsics$(PPUEXT) : $(NSINC)/System.Intrinsics.pp $(INTRINSICS_DEPS)
+	$(COMPILER) $(INTRINSICS_OPT) $<
+
 #
 # X86
 #
@@ -1320,6 +1368,18 @@ System.CodePages.All$(PPUEXT):  $(NSINC)/System.CodePages.All.pas $(CPALL_DEPS)
         $(COMPILER) $(CPALL_OPT) -Fu$(INC) -Fi$(RTL)/charmaps $<
 
 #
+# compareopts
+#
+
+COMPAREOPTS_DEPS=$(OBJPASDIR)/compareopts.pp $(SYSTEMUNIT)$(PPUEXT) $(OBJPASUNIT)$(PPUEXT)
+
+compareopts$(PPUEXT): $(COMPAREOPTS_DEPS)
+	$(COMPILER) $(COMPAREOPTS_OPT) $<
+
+System.CompareOpts$(PPUEXT): $(NSINC)/System.CompareOpts.pp $(COMPAREOPTS_DEPS)
+	$(COMPILER) -Fi$(OBJPASDIR) $(COMPAREOPTS_OPT) $<
+
+#
 # fpwidestring
 #
 
@@ -1335,12 +1395,15 @@ else
 ifeq ($(OS_TARGET),android)
   RTLDEFSINCDIR = $(LINUXINC)
 else
+ifeq ($(RTLDEFSINCDIR),) 
   RTLDEFSINCDIR = $(OSDIR)
+endif
 endif
 endif
 
 FPWIDESTRING_DEPS=$(OBJPASDIR)/fpwidestring.pp $(RTLDEFSINCDIR)/rtldefs.inc \
 		  $(SYSTEMUNIT)$(PPUEXT) $(OBJPASUNIT)$(PPUEXT) $(UNICODEDATAUNIT)$(PPUEXT) \
+		  $(COMPAREOPTSUNIT)$(PPUEXT) \
                   $(CHARACTERUNIT)$(PPUEXT) $(CPALLUNIT)$(PPUEXT) \
                   $(FPWIDESTRING_DEPS_OS) $(FPWIDESTRING_DEPS_CPU)
 
@@ -1397,9 +1460,15 @@ System.CMem$(PPUEXT) : $(NSINC)/System.CMem.pp $(CMEM_DEPS)
 #
 # Baseunix
 #
+ifndef PTYPESINCDIR
+  PTYPESINCDIR=$(OSDIR)
+endif
+ifndef ERRNOINCDIR
+  ERRNOINCDIR=$(OSDIR)
+endif
 
 BASEUNIX_DEPS=$(BASEUNIXDIR)/baseunix.pp  $(UNIXINC)/ctypes.inc  \
-              $(UNIXINC)/bunxh.inc $(UNIXINC)/gensigset.inc $(OSDIR)/ptypes.inc $(OSDIR)/errno.inc \
+              $(UNIXINC)/bunxh.inc $(UNIXINC)/gensigset.inc $(PTYPESINCDIR)/ptypes.inc $(ERRNOINCDIR)/errno.inc \
               $(UNIXTYPEUNIT)$(PPUEXT) $(SYSTEMUNIT)$(PPUEXT) \
               $(BASEUNIX_DEPS_OS) $(BASEUNIX_DEPS_CPU)
 
@@ -1411,13 +1480,16 @@ UnixApi.Base$(PPUEXT): $(NSINC)/UnixApi.Base.pp $(BASEUNIX_DEPS)
 
 #
 # Unix
-#
+# 
+ifndef UNXINC
+  UNXINC=$(OSDIR)
+endif
 
 UNIX_DEPS=$(UNIXINC)/unix.pp \
          $(STRINGSUNIT)$(PPUEXT) $(SYSTEMUNIT)$(PPUEXT) $(BASEUNIXUNIT)$(PPUEXT) \
          $(UNIXUTILUNIT)$(PPUEXT) \
          $(INC)/textrec.inc $(INC)/filerec.inc  $(UNIXINC)/timezone.inc \
-         $(OSDIR)/unxconst.inc $(OSDIR)/unxfunc.inc \
+         $(UNXINC)/unxconst.inc $(UNXINC)/unxfunc.inc \
          $(UNIX_DEPS_OS) $(UNIX_DEPS_CPU)
 
 unix$(PPUEXT): $(UNIX_DEPS)
@@ -1457,10 +1529,6 @@ UnixApi.Utils$(PPUEXT) : $(NSINC)/UnixApi.Utils.pp $(UNIXUTIL_DEPS)
 #
 # UnixType
 #
-ifndef PTYPESINCDIR
-  PTYPESINCDIR=$(OSDIR)
-endif
-
 UNIXTYPE_DEPS=$(UNIXINC)/unixtype.pp \
               $(SYSTEMUNIT)$(PPUEXT) $(PTYPESINCDIR)/ptypes.inc $(UNIXINC)/ctypes.inc \
               $(UNIXTYPE_DEPS_OS) $(UNIXTYPE_DEPS_CPU)
@@ -1470,6 +1538,19 @@ unixtype$(PPUEXT) : $(UNIXTYPE_DEPS)
 
 UnixApi.Types$(PPUEXT) : $(NSINC)/UnixApi.Types.pp $(UNIXTYPE_DEPS)
 	$(COMPILER) $(UNIXTYPE_OPT) $<
+
+#
+# Unix98PTY
+#
+
+UNIX98PTY_DEPS=$(UNIXINC)/unix98pty.pp \
+               $(CTYPESUNIT)$(PPUEXT)
+
+unix98pty$(PPUEXT) : $(UNIX98PTY_DEPS)
+	$(COMPILER) $(UNIX98PTY_OPT) $(UNIXINC)/unix98pty.pp
+
+UnixApi.Unix98.PTY$(PPUEXT) : $(NSINC)/UnixApi.Unix98.PTY.pp $(UNIX98PTY_DEPS)
+	$(COMPILER) $(UNIX98PTY_OPT) $<
 
 #
 # dl unit
@@ -1533,12 +1614,13 @@ System.NoThreads$(PPUEXT) :  $(NSINC)/System.NoThreads.pp $(NOTHREADS_DEPS)
 ifndef CWSTRINGDIR
   CWSTRINGDIR=$(UNIXINC)
   CWSSTRING_INC=$(RTLDEFSINCDIR)/rtldefs.inc
+  CWSTRING_NONSPACE_INC=$(UNIXINC)/cwnonspc.inc
 endif
 
-CWSTRING_DEPS=$(CWSTRINGDIR)/cwstring.pp $(CWSTRING_INC) \
+CWSTRING_DEPS=$(CWSTRINGDIR)/cwstring.pp $(CWSTRING_INC) $(CWSTRING_NONSPACE_INC) \
               $(SYSTEMUNIT)$(PPUEXT) $(OBJPASUNIT)$(PPUEXT) $(UNIXTYPEUNIT)$(PPUEXT) $(BASEUNIXUNIT)$(PPUEXT) \
               $(UNIXUNIT)$(PPUEXT) $(UNIXTYPEUNIT)$(PPUEXT) $(CTYPESUNIT)$(PPUEXT) \
-              $(DYNLIBSUNIT)$(PPUEXT) $(UNIXCPUNIT)$(PPUEXT) \
+              $(DYNLIBSUNIT)$(PPUEXT) $(UNIXCPUNIT)$(PPUEXT) $(COMPAREOPTSUNIT)$(PPUEXT) \
               $(CWSTRING_DEPS_OS) $(CWSTRING_DEPS_CPU)
 
 cwstring$(PPUEXT) : $(CWSTRING_DEPS)

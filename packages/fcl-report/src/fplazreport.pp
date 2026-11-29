@@ -2,7 +2,7 @@
     This file is part of the Free Component Library.
     Copyright (c) 2017 Michael Van Canneyt, member of the Free Pascal development team
 
-    TFPReport descendent that stores it's design in a JSON structure. 
+    TFPReport descendent that stores it's design in a JSON structure.
     Can be used in an IDE
 
     See the file COPYING.FPC, included in this distribution,
@@ -23,7 +23,7 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.Classes, System.SysUtils, FpReport.Report, Xml.Dom, FpImage.Canvas, FpPdf.Ttf, 
+  System.Classes, System.SysUtils, FpReport.Report, Xml.Dom, FpImage.Canvas, FpPdf.Ttf,
   FpReport.Data.Db, FpReport.BarCode;
 {$ELSE FPC_DOTTEDUNITS}
 uses
@@ -441,6 +441,7 @@ Var
   aBand: TFPReportCustomBand;
   aColor,aSize,aFlag : Integer;
   aFont: TFPFontCacheItem;
+  lEffects: TFPReportFontEffects;
 
 begin
   aDataNode := ObjNode.FindNode('Size');
@@ -481,6 +482,12 @@ begin
   Result.Font.Size:=aSize;
   aColor := StrToIntDef(GetProperty(aDataNode,'Color'),0);
   Result.Font.Color:= RGBToReportColor(Red(aColor),Green(aColor),Blue(aColor));
+  lEffects:=[];
+  if pos('fsUnderline',GetProperty(aDataNode,'Style'))>0 then
+    Include(lEffects,feUnderline);
+  if pos('fsStrikeOut',GetProperty(aDataNode,'Style'))>0 then
+    Include(lEffects,feStrikeThrough);
+  Result.Font.Effects:=lEffects;
 end;
 
 Function TFPLazReport.ConvertLine(ObjNode : TDOMNode; APage : TFPReportCustomPage) : TFPReportShape;

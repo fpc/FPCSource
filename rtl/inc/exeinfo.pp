@@ -17,7 +17,7 @@
   dependent on objpas unit.
 }
 
-{ Disable checks of pointers explictly,
+{ Disable checks of pointers explicitly,
   as we are dealing here with special pointer that
   might be seen as invalid by heaptrc unit CheckPointer function }
 
@@ -53,10 +53,6 @@ type
     // Offset of the binary image forming permanent offset to all retrieved values
     ImgOffset: TExeOffset;
     filename  : shortstring;
-    // Allocate static buffer for reading data
-    buf       : array[0..4095] of byte;
-    bufsize,
-    bufcnt    : longint;
   end;
 
 function OpenExeFile(var e:TExeFile;const fn:shortstring):boolean;
@@ -64,6 +60,13 @@ function FindExeSection(var e:TExeFile;const secname:shortstring;var secofs,secl
 function CloseExeFile(var e:TExeFile):boolean;
 function ReadDebugLink(var e:TExeFile;var dbgfn:ansistring):boolean; overload;
 function ReadDebugLink(var e:TExeFile;var dbgfn:shortstring):boolean; overload;
+// Reads the GNU build-id note of e as lowercase hexadecimal digits.
+function ReadBuildId(var e:TExeFile;var aBuildId:ansistring):boolean;
+
+var
+  // Directories searched by ReadDebugLink for <dir>/.build-id/xx/rest.debug and <dir><exedir><debuglink>,
+  // separated by ':' on Unix and ';' elsewhere.
+  DebugInfoSearchPath : ansistring = {$ifdef unix}'/usr/lib/debug'{$else}''{$endif};
 
 {$ifdef CPUI8086}
 procedure GetModuleByAddr(addr: farpointer; var baseaddr: farpointer; var filename: ansistring);
@@ -90,7 +93,7 @@ uses
   strings{$ifdef windows},windows{$endif windows};
 {$ENDIF FPC_DOTTEDUNITS}
 
-function ReadDebugLink(var e:TExeFile;var dbgfn:shortstring):boolean; 
+function ReadDebugLink(var e:TExeFile;var dbgfn:shortstring):boolean;
 
 var
   fn : ansistring;
@@ -138,7 +141,16 @@ end;
           TST[0]:= #0;
           if baseaddr <> nil then
             begin
+{$ifdef wince}
+              { AllocationBase is not a module handle on WinCE }
+              if GetModuleFileName(THandle(Tmm.AllocationBase), TST, Length(TST))=0 then
+                begin
+                  filename:=ParamStr(0);
+                  exit;
+                end;
+{$else wince}
               GetModuleFileName(THandle(Tmm.AllocationBase), TST, Length(TST));
+{$endif wince}
 {$ifdef FPC_OS_UNICODE}
               filename:= String(PWideChar(@TST));
 {$else}
@@ -948,28 +960,34 @@ const
   AT_HDR_COUNT = 5;{ AT_PHNUM }
   AT_HDR_SIZE = 4; { AT_PHENT }
   AT_HDR_Addr = 3; { AT_PHDR }
+  AT_HDR_PageSize = 6; {AT_PAGESZ }
   AT_EXE_FN = 31;  {AT_EXECFN }
-
+  max_elf_attempt = 256; { limit the number of pages checked for ELF prefix }
 var
   pc : PPAnsiChar;
   pat_hdr : P_AT_HDR;
-  i, phdr_count : ptrint;
+  i, phdr_count, elf_attempt : ptrint;
   phdr_size : ptruint;
   phdr :  ^telfproghdr;
-  found_addr : ptruint;
+  found_addr, pagesize : ptruint;
+  pelf : pchar;
+  is_elf_start : boolean;
   SavedExitProc : pointer;
 begin
   filename:=ParamStr(0);
   SavedExitProc:=ExitProc;
   ExitProc:=@LocalError;
+  pc:=envp;
+  elf_attempt:=0;
+  phdr_count:=-1;
+  phdr_size:=0;
+  phdr:=nil;
+  pagesize:=ptruint(-1);
+  found_addr:=ptruint(-1);
+  pelf:=pchar(-1);
+  { Try, avoided in order to remove exception installation }
   if SetJmp(LocalJmpBuf)=0 then
   begin
-  { Try, avoided in order to remove exception installation }
-    pc:=envp;
-    phdr_count:=-1;
-    phdr_size:=0;
-    phdr:=nil;
-    found_addr:=ptruint(-1);
     while (assigned(pc^)) do
       inc (pointer(pc), sizeof(ptruint));
     inc(pointer(pc), sizeof(ptruint));
@@ -984,48 +1002,73 @@ begin
           phdr_size:=pat_hdr^.value;
         if pat_hdr^.typ = AT_HDR_Addr then
           phdr := pointer(pat_hdr^.value);
+        if pat_hdr^.typ = AT_HDR_PageSize then
+          pagesize := ptruint(pat_hdr^.value);
         if pat_hdr^.typ = AT_EXE_FN then
           filename:=strpas(pansichar(pat_hdr^.value));
         inc (pointer(pat_hdr),sizeof(AT_HDR));
       end;
-    if (phdr_count>0) and (phdr_size = sizeof (telfproghdr))
-       and  assigned(phdr) then
+    if (phdr_count>0) and (phdr_size = sizeof (telfproghdr)) and  assigned(phdr) then
       begin
         for i:=0 to phdr_count -1 do
           begin
-            if (phdr^.p_type = 1 {PT_LOAD}) and (ptruint(phdr^.p_vaddr) < found_addr) then
-              found_addr:=phdr^.p_vaddr;
+            if (phdr^.p_type = 1 {PT_LOAD}) and (ptruint(phdr^.p_vaddr) < ptruint(addr))
+               and ((found_addr=ptruint(-1)) or (found_addr<ptruint(phdr^.p_vaddr))) then
+              begin
+                found_addr:=phdr^.p_vaddr;
+                if pagesize=ptruint(-1) then
+                  pagesize:=phdr^.p_align;
+                if phdr^.p_offset < found_addr then
+                  dec(found_addr,phdr^.p_offset);
+              end;
             inc(pointer(phdr), phdr_size);
           end;
-      {$ifdef DEBUG_LINEINFO}
-      end
+      end;
+
+    if (found_addr=ptruint(-1)) or ((found_addr < ptruint(phdr)) and (ptruint(phdr)<ptruint(addr))) then
+      found_addr:=ptruint(phdr);
+    { Set pagesize to a default small value }
+    if (pagesize=ptruint(-1)) then
+      pagesize:=$100;
+    pelf := pchar(found_addr and ptruint(not (pagesize-1)));
+    is_elf_start:=false;
+    repeat
+      if (pelf[0]=#127) and (pelf[1]='E') and
+         (pelf[2]='L') and (pelf[3]='F') then
+        is_elf_start:=true
+      else
+        pelf:=pchar(ptruint(pelf) - pagesize);
+      inc(elf_attempt);
+    until is_elf_start or (elf_attempt > max_elf_attempt);
+    if is_elf_start then
+      found_addr:=ptruint(pelf);
+    if found_addr<>ptruint(-1) then
+      begin
+        {$ifdef DEBUG_LINEINFO}
+        Writeln(stderr,'Found memory base addr = $',hexstr(found_addr,2 * sizeof(ptruint)));
+        {$endif}
+        BaseAddr:=pointer(found_addr);
+     end
+    {$ifdef DEBUG_LINEINFO}
     else
       begin
+        writeln(stderr,'Error parsing stack');
         if (phdr_count=-1) then
            writeln(stderr,'AUX entry AT_PHNUM not found');
         if (phdr_size=0) then
            writeln(stderr,'AUX entry AT_PHENT not found');
         if (phdr=nil) then
            writeln(stderr,'AUX entry AT_PHDR not found');
-      {$endif DEBUG_LINEINFO}
       end;
-
-     if found_addr<>ptruint(-1) then
-       begin
-          {$ifdef DEBUG_LINEINFO}
-          Writeln(stderr,'Found addr = $',hexstr(found_addr,2 * sizeof(ptruint)));
-          {$endif}
-          BaseAddr:=pointer(found_addr);
-       end
-  {$ifdef DEBUG_LINEINFO}
-     else
-    writeln(stderr,'Error parsing stack');
-  {$endif DEBUG_LINEINFO}
+    {$endif DEBUG_LINEINFO}
   end
   else
   begin
   {$ifdef DEBUG_LINEINFO}
-    writeln(stderr,'Exception parsing stack');
+    writeln(stderr,'Exception generated while trying to find program base addr');
+    writeln(stderr,'elf_attempt=',elf_attempt);
+    writeln(stderr,'Found memory base addr = $',hexstr(found_addr,2 * sizeof(ptruint)));
+    writeln(stderr,'pelf addr = $',hexstr(ptruint(pelf),2 * sizeof(ptruint)));
   {$endif DEBUG_LINEINFO}
   end;
   ExitProc:=SavedExitProc;
@@ -1101,6 +1144,8 @@ end;
 
 
 function FindSectionElf(var e:TExeFile;const asecname:shortstring;var secofs,seclen:longint):boolean;
+const
+  SHF_COMPRESSED = $800;
 var
   elfsec     : telfsechdr;
   secname    : string;
@@ -1121,9 +1166,13 @@ begin
      secname:=strpas(secnamebuf);
      if asecname=secname then
        begin
-         secofs:=e.ImgOffset+elfsec.sh_offset;
-         seclen:=elfsec.sh_size;
-         FindSectionElf:=true;
+         { compressed sections are reported as absent }
+         if (elfsec.sh_flags and SHF_COMPRESSED)=0 then
+           begin
+             secofs:=e.ImgOffset+elfsec.sh_offset;
+             seclen:=elfsec.sh_size;
+             FindSectionElf:=true;
+           end;
          exit;
        end;
    end;
@@ -1544,7 +1593,6 @@ var
 begin
   OpenExeFile:=false;
   fillchar(e,sizeof(e),0);
-  e.bufsize:=sizeof(e.buf);
   e.filename:=fn;
   if fn='' then   // we don't want to read stdin
     exit;
@@ -1589,12 +1637,31 @@ begin
 end;
 
 
+{$ifdef CPUI8086}
+  {$if defined(MSDOS) or defined(WIN16)}
+    {$if defined(FPC_MM_TINY) or defined(FPC_MM_SMALL) or defined(FPC_MM_MEDIUM)}
+      {$define NEED_SMALL_BUFFER_SIZE}
+    {$endif}
+  {$else}
+    {$define NEED_SMALL_BUFFER_SIZE}
+  {$endif}
+{$endif}
 
-function CheckDbgFile(var e:TExeFile;const fn:shortstring;dbgcrc:cardinal):boolean;
+{$ifdef NEED_SMALL_BUFFER_SIZE}
+const
+  CheckDbgFile_buf_size = 128;
+{$else}
+const
+  CheckDbgFile_buf_size = 4096;
+{$endif}
+
+function CheckDbgFile(var e:TExeFile;const fn:ansistring;dbgcrc:cardinal):boolean;
 var
   c      : cardinal;
   ofm    : word;
   g      : file;
+  buf    : array[0..CheckDbgFile_buf_size-1] of byte;
+  bufcnt : longint;
 begin
   CheckDbgFile:=false;
   assign(g,fn);
@@ -1609,14 +1676,102 @@ begin
   { We reuse the buffer from e here to prevent too much stack allocation }
   c:=0;
   repeat
-    blockread(g,e.buf,e.bufsize,e.bufcnt);
-    c:=UpdateCrc32(c,e.buf,e.bufcnt);
-  until e.bufcnt<e.bufsize;
+    blockread(g,buf,sizeof(buf),bufcnt);
+    c:=UpdateCrc32(c,buf,bufcnt);
+  until bufcnt<sizeof(buf);
   close(g);
   CheckDbgFile:=(dbgcrc=c);
 end;
 
+
+function ReadBuildId(var e:TExeFile;var aBuildId:ansistring):boolean;
+
+const
+  NT_GNU_BUILD_ID = 3;
+  HexDigits : array[0..15] of AnsiChar = '0123456789abcdef';
+var
+  lNote : array[0..255] of byte;
+  lOfs,
+  lLen,
+  lPos,
+  lNameSz,
+  lDescSz,
+  i : longint;
+  lHdr : array[0..2] of cardinal;
+begin
+  ReadBuildId:=false;
+  aBuildId:='';
+  if not FindExeSection(e,'.note.gnu.build-id',lOfs,lLen) then
+    exit;
+  if lLen>sizeof(lNote) then
+    lLen:=sizeof(lNote);
+  seek(e.f,lOfs);
+  blockread(e.f,lNote,lLen);
+  lPos:=0;
+  while lPos+sizeof(lHdr)<=lLen do
+    begin
+      move(lNote[lPos],lHdr,sizeof(lHdr));
+      inc(lPos,sizeof(lHdr));
+      if (lHdr[0]>sizeof(lNote)) or (lHdr[1]>sizeof(lNote)) then
+        exit;
+      lNameSz:=lHdr[0];
+      lDescSz:=lHdr[1];
+      if (lHdr[2]=NT_GNU_BUILD_ID) and (lNameSz=4) and (lDescSz>=2) and (lPos+4+lDescSz<=lLen)
+         and (lNote[lPos]=ord('G')) and (lNote[lPos+1]=ord('N')) and (lNote[lPos+2]=ord('U')) and (lNote[lPos+3]=0) then
+        begin
+          inc(lPos,4);
+          setlength(aBuildId,2*lDescSz);
+          for i:=0 to lDescSz-1 do
+            begin
+              aBuildId[2*i+1]:=HexDigits[lNote[lPos+i] shr 4];
+              aBuildId[2*i+2]:=HexDigits[lNote[lPos+i] and 15];
+            end;
+          ReadBuildId:=true;
+          exit;
+        end;
+      inc(lPos,align(lNameSz,4)+align(lDescSz,4));
+    end;
+end;
+
+
 {$ifndef darwin}
+// True if aFileName is an executable file with the GNU build-id aBuildId.
+function CheckBuildIdFile(const aFileName,aBuildId:ansistring):boolean;
+
+var
+  lDbg : TExeFile;
+  lId  : ansistring;
+begin
+  CheckBuildIdFile:=false;
+  if length(aFileName)>255 then
+    exit;
+  if OpenExeFile(lDbg,aFileName) then
+    CheckBuildIdFile:=ReadBuildId(lDbg,lId) and (lId=aBuildId);
+  CloseExeFile(lDbg);
+end;
+
+
+// Sets aDir to the next non-empty directory of DebugInfoSearchPath from position aPos, without trailing separator.
+function NextDebugInfoDir(var aPos:longint;var aDir:ansistring):boolean;
+
+var
+  lStart : longint;
+begin
+  NextDebugInfoDir:=false;
+  while not NextDebugInfoDir and (aPos<=length(DebugInfoSearchPath)) do
+    begin
+      lStart:=aPos;
+      while (aPos<=length(DebugInfoSearchPath)) and (DebugInfoSearchPath[aPos]<>{$ifdef unix}':'{$else}';'{$endif}) do
+        inc(aPos);
+      aDir:=copy(DebugInfoSearchPath,lStart,aPos-lStart);
+      inc(aPos);
+      while (length(aDir)>0) and (aDir[length(aDir)] in AllowDirectorySeparators) do
+        setlength(aDir,length(aDir)-1);
+      NextDebugInfoDir:=aDir<>'';
+    end;
+end;
+
+
 function ReadDebugLink(var e:TExeFile;var dbgfn:ansistring):boolean;
 var
   dbglink : array[0..255] of AnsiChar;
@@ -1624,8 +1779,40 @@ var
   dbglinklen,
   dbglinkofs : longint;
   dbgcrc     : cardinal;
+  lLinkName,
+  lExeDir,
+  lBuildId,
+  lDir       : ansistring;
+  lPos       : longint;
+
+  // Sets dbgfn to aFileName if it is the debug file with the expected CRC.
+  function TryDbgFile(const aFileName:ansistring):boolean;
+
+  begin
+    TryDbgFile:=CheckDbgFile(e,aFileName,dbgcrc);
+    if TryDbgFile then
+      dbgfn:=aFileName;
+  end;
+
+
 begin
   ReadDebugLink:=false;
+  { <dir>/.build-id/xx/rest.debug for each directory in DebugInfoSearchPath }
+  if ReadBuildId(e,lBuildId) then
+    begin
+      lPos:=1;
+      while NextDebugInfoDir(lPos,lDir) do
+        begin
+          lDir:=lDir+DirectorySeparator+'.build-id'+DirectorySeparator+copy(lBuildId,1,2)+DirectorySeparator
+                +copy(lBuildId,3,length(lBuildId)-2)+'.debug';
+          if CheckBuildIdFile(lDir,lBuildId) then
+            begin
+              dbgfn:=lDir;
+              ReadDebugLink:=true;
+              exit;
+            end;
+        end;
+    end;
   if not FindExeSection(e,'.gnu_debuglink',dbglinkofs,dbglinklen) then
     exit;
   if dbglinklen>sizeof(dbglink)-1 then
@@ -1633,32 +1820,36 @@ begin
   fillchar(dbglink,sizeof(dbglink),0);
   seek(e.f,dbglinkofs);
   blockread(e.f,dbglink,dbglinklen);
-  dbgfn:=strpas(dbglink);
-  if length(dbgfn)=0 then
+  lLinkName:=strpas(dbglink);
+  dbgfn:=lLinkName;
+  if length(lLinkName)=0 then
     exit;
-  i:=align(length(dbgfn)+1,4);
+  i:=align(length(lLinkName)+1,4);
   if (i+4)>dbglinklen then
     exit;
   move(dbglink[i],dbgcrc,4);
-  { current dir }
-  if CheckDbgFile(e,dbgfn,dbgcrc) then
+  i:=length(e.filename);
+  while (i>0) and not(e.filename[i] in AllowDirectorySeparators) do
+    dec(i);
+  lExeDir:=copy(e.filename,1,i);
+  { current dir, executable dir and its .debug subdirectory }
+  if TryDbgFile(lLinkName)
+     or ((lExeDir<>'') and TryDbgFile(lExeDir+lLinkName))
+     or TryDbgFile(lExeDir+'.debug'+DirectorySeparator+lLinkName) then
     begin
       ReadDebugLink:=true;
       exit;
     end;
-  { executable dir }
-  i:=length(e.filename);
-  while (i>0) and not(e.filename[i] in AllowDirectorySeparators) do
-    dec(i);
-  if i>0 then
-    begin
-      dbgfn:=copy(e.filename,1,i)+dbgfn;
-      if CheckDbgFile(e,dbgfn,dbgcrc) then
-        begin
-          ReadDebugLink:=true;
-          exit;
-        end;
-    end;
+  { <dir><exedir><name> for each directory in DebugInfoSearchPath, with an absolute exedir }
+  if (lExeDir='') or not (lExeDir[1] in AllowDirectorySeparators) then
+    exit;
+  lPos:=1;
+  while NextDebugInfoDir(lPos,lDir) do
+    if TryDbgFile(lDir+lExeDir+lLinkName) then
+      begin
+        ReadDebugLink:=true;
+        exit;
+      end;
 end;
 {$else}
 function ReadDebugLink(var e:TExeFile;var dbgfn:ansistring):boolean;
@@ -1691,7 +1882,7 @@ begin
               begin
 {$IFDEF DEBUG_LINEINFO}
                 writeln(stderr,'OpenExeFile for ',e.filename+'.dSYM/Contents/Resources/DWARF/'+copy(e.filename,filenamestartpos,length(e.filename)),' did not succeed.');
-{$endif DEBUG_LINEINFO}                
+{$endif DEBUG_LINEINFO}
                 UnmapMachO(mappedexe, mappedexesize);
                 exit;
               end;

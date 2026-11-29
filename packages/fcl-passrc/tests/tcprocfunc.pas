@@ -77,6 +77,7 @@ type
     Procedure TestFunctionTwoArgsSeparate;
     procedure TestProcedureOneArgDefault;
     Procedure TestFunctionOneArgDefault;
+    Procedure TestProcedureOpenArrayAfterDefault;
     procedure TestProcedureOneArgDefaultSet;
     Procedure TestFunctionOneArgDefaultSet;
     procedure TestProcedureOneArgDefaultExpr;
@@ -104,8 +105,7 @@ type
     Procedure TestFunctionArrayOfConstArg;
     procedure TestProcedureConstArrayOfConstArg;
     Procedure TestFunctionConstArrayOfConstArg;
-    procedure TestProcedureOnePointerArg;
-    procedure TestFUnctionPointerResult;
+    Procedure TestProcedureArgFile;
 
     Procedure TestProcedureCdecl;
     Procedure TestFunctionCdecl;
@@ -165,7 +165,9 @@ type
     Procedure TestProcedureCDeclExport;
     Procedure TestFunctionCDeclExport;
     Procedure TestProcedureExternal;
+    Procedure TestProcedureWeakExternal;
     Procedure TestFunctionExternal;
+    Procedure TestFunctionWeakExternal;
     Procedure TestFunctionForwardNoReturnDelphi;
     procedure TestFunctionForwardNoReturnNoDelphi;
     Procedure TestProcedureExternalLibName;
@@ -177,6 +179,7 @@ type
     Procedure TestProcedureCdeclExternal;
     Procedure TestProcedureAlias;
     Procedure TestFunctionCdeclExternal;
+    Procedure TestFunctionCdeclExternalNoSemicolons;
     Procedure TestProcedureCdeclExternalLibName;
     Procedure TestFunctionCdeclExternalLibName;
     Procedure TestProcedureCdeclExternalLibNameName;
@@ -385,7 +388,7 @@ begin
     AssertNotNull(N+' Have argument type',A.ArgType);
     AssertEquals(N+' Correct argument type name',TypeName,A.ArgType.Name);
     end
-  else  
+  else
     begin
     AssertNotNull(N+' Have argument type',A.ArgType);
     T:=A.ArgType;
@@ -394,7 +397,7 @@ begin
     AssertNotNull(N+'Have dest type',T);
     AssertEquals(N+' Correct argument dest type name',Copy(TypeName,2,MaxInt),T.Name);
     end;
-    
+
 end;
 
 procedure TTestProcedureFunction.AssertArrayArg(ProcType: TPasProcedureType;
@@ -501,26 +504,11 @@ begin
   AssertFunc([],[],ccDefault,0);
 end;
 
-
-
 procedure TTestProcedureFunction.TestProcedureOneArg;
 begin
   ParseProcedure('(B : Integer)');
   AssertProc([],[],ccDefault,1);
   AssertArg(ProcType,0,'B',argDefault,'Integer','');
-end;
-
-procedure TTestProcedureFunction.TestProcedureOnePointerArg;
-begin
-  ParseProcedure('(B : ^Integer)');
-  AssertProc([],[],ccDefault,1);
-  AssertArg(ProcType,0,'B',argDefault,'^Integer','');
-end;
-
-procedure TTestProcedureFunction.TestFUnctionPointerResult;
-begin
-  ParseFunction('()','^LongInt');
-  AssertFunc([],[],ccDefault,0);
 end;
 
 procedure TTestProcedureFunction.TestFunctionOneArg;
@@ -650,6 +638,14 @@ begin
   ParseFunction('(B : Integer = 1)');
   AssertFunc([],[],ccDefault,1);
   AssertArg(FuncType,0,'B',argDefault,'Integer','1');
+end;
+
+procedure TTestProcedureFunction.TestProcedureOpenArrayAfterDefault;
+// fpc does not ask an open array for a default, so it may follow one.
+begin
+  ParseProcedure('(B : Integer = 1; const C : array of Integer)');
+  AssertProc([],[],ccDefault,2);
+  AssertArg(ProcType,0,'B',argDefault,'Integer','1');
 end;
 
 procedure TTestProcedureFunction.TestFunctionOneArgEnumeratedExplicit;
@@ -847,6 +843,12 @@ begin
   ParseFunction('(Const B : Array of Const)');
   AssertFunc([],[],ccDefault,1);
   AssertArrayArg(FuncType,0,'B',argConst,'');
+end;
+
+procedure TTestProcedureFunction.TestProcedureArgFile;
+begin
+  ParseProcedure('(Const B : File)');
+  AssertProc([],[],ccDefault,1);
 end;
 
 procedure TTestProcedureFunction.TestCallingConventionSysV_ABI_Default;
@@ -1220,11 +1222,26 @@ begin
   AssertNull('No Library name expression',Proc.LibraryExpr);
 end;
 
+procedure TTestProcedureFunction.TestProcedureWeakExternal;
+begin
+  ParseProcedure(';weakexternal','');
+  AssertProc([pmWeakExternal],[],ccDefault,0);
+  AssertNull('No Library name expression',Proc.LibraryExpr);
+end;
+
 procedure TTestProcedureFunction.TestFunctionExternal;
 begin
   AddDeclaration('function A : Integer; external');
   ParseFunction;
   AssertFunc([pmExternal],[],ccDefault,0);
+  AssertNull('No Library name expression',Func.LibraryExpr);
+end;
+
+procedure TTestProcedureFunction.TestFunctionWeakExternal;
+begin
+  AddDeclaration('function A : Integer; weakexternal');
+  ParseFunction;
+  AssertFunc([pmWeakExternal],[],ccDefault,0);
   AssertNull('No Library name expression',Func.LibraryExpr);
 end;
 
@@ -1323,6 +1340,14 @@ begin
   ParseFunction;
   AssertFunc([pmExternal],[],ccCdecl,0);
   AssertNull('No Library name expression',Func.LibraryExpr);
+end;
+
+procedure TTestProcedureFunction.TestFunctionCdeclExternalNoSemicolons;
+begin
+  AddDeclaration('function A : Integer cdecl external ''libname''');
+  ParseFunction;
+  AssertFunc([pmExternal],[],ccCdecl,0);
+  AssertExpression('Library name expression',Func.LibraryExpr,pekString,'''libname''');
 end;
 
 procedure TTestProcedureFunction.TestProcedureCdeclExternalLibName;

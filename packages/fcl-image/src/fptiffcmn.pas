@@ -69,6 +69,14 @@ const
   TiffTileWidth = TiffExtraPrefix+'TileWidth';
   TiffTileLength = TiffExtraPrefix+'TileLength';
   TiffCompression = TiffExtraPrefix+'Compression'; // number
+  TiffSampleFormat = TiffExtraPrefix+'SampleFormat'; // number: 1=uint, 2=int, 3=float
+  { 
+  To write a 32-bit float RGB TIFF, set these image extras before calling the writer:
+  Img.Extra[TiffSampleFormat] := '3';  // TiffSampleFormatIEEEFloat
+  Img.Extra[TiffRedBits] := '32';
+  Img.Extra[TiffGreenBits] := '32';
+  Img.Extra[TiffBlueBits] := '32';  
+  }
 
   TiffCompressionNone = 1; { No Compression, but pack data into bytes as tightly as possible,
        leaving no unused bits (except at the end of a row). The component
@@ -107,6 +115,12 @@ const
   // Planar configuration - TIFF 6.0 spec p. 38
   TiffPlanarConfigurationChunky = 1; //Chunky format
   TiffPlanarConfigurationPlanar = 2; //Planar format
+
+  // SampleFormat - TIFF 6.0 spec, tag 339
+  TiffSampleFormatUnsignedInteger = 1;
+  TiffSampleFormatSignedInteger = 2;
+  TiffSampleFormatIEEEFloat = 3;
+  TiffSampleFormatUndefined = 4;
 
   GEOTIFF_MODELPIXELSCALE = 33550;
   GEOTIFF_MODELTIEPOINT = 33922;
@@ -170,10 +184,13 @@ type
     PageNumber: word; // the page number starting at 0, the total number of pages is PageCount
     PageCount: word; // see PageNumber
     PageName: AnsiString;
+    ICCProfile: TBytes; // tag 34675
+    XMP: TBytes; // tag 700
     PhotoMetricInterpretation: DWord;
     PlanarConfiguration: DWord;
     ResolutionUnit: DWord;
     RowsPerStrip: DWord;
+    SampleFormat: DWord;
     SamplesPerPixel: DWord;
     Software: AnsiString;
     StripByteCounts: SizeUInt;// tiff position of entry
@@ -186,6 +203,8 @@ type
     XResolution: TTiffRational;
     YResolution: TTiffRational;
     YCbCr_LumaRed, YCbCr_LumaGreen, YCbCr_LumaBlue :Single;
+    MinSampleValue: Double; // tag 280, or the reader default
+    MaxSampleValue: Double; // tag 281, or the reader default
     // image
     Img: TFPCustomImage;
     FreeImg: boolean;
@@ -318,6 +337,8 @@ procedure TTiffIFD.Clear;
 begin
   IFDStart:=0;
   IFDNext:=0;
+  ICCProfile:=nil;
+  XMP:=nil;
   PhotoMetricInterpretation:=High(PhotoMetricInterpretation);
   PlanarConfiguration:=TiffPlanarConfigurationChunky;
   Compression:=TiffCompressionNone;
@@ -335,6 +356,7 @@ begin
   RowsPerStrip:=0;
   StripOffsets:=0;
   StripByteCounts:=0;
+  SampleFormat:=TiffSampleFormatUnsignedInteger;
   SamplesPerPixel:=0;
   Artist:='';
   HostComputer:='';
@@ -366,6 +388,8 @@ begin
   GrayBits:=0;
   AlphaBits:=0;
   BytesPerPixel:=0;
+  MinSampleValue:=0.0;
+  MaxSampleValue:=1.0;
 
   if FreeImg then begin
     FreeImg:=false;
@@ -377,6 +401,8 @@ procedure TTiffIFD.Assign(IFD: TTiffIFD);
 begin
   IFDStart:=IFD.IFDStart;
   IFDNext:=IFD.IFDNext;
+  ICCProfile:=Copy(IFD.ICCProfile);
+  XMP:=Copy(IFD.XMP);
 
   PhotoMetricInterpretation:=IFD.PhotoMetricInterpretation;
   PlanarConfiguration:=IFD.PlanarConfiguration;
@@ -395,6 +421,7 @@ begin
   RowsPerStrip:=IFD.RowsPerStrip;
   StripOffsets:=IFD.StripOffsets;
   StripByteCounts:=IFD.StripByteCounts;
+  SampleFormat:=IFD.SampleFormat;
   SamplesPerPixel:=IFD.SamplesPerPixel;
   Artist:=IFD.Artist;
   HostComputer:=IFD.HostComputer;
@@ -425,6 +452,8 @@ begin
   BlueBits:=IFD.BlueBits;
   GrayBits:=IFD.GrayBits;
   AlphaBits:=IFD.AlphaBits;
+  MinSampleValue:=IFD.MinSampleValue;
+  MaxSampleValue:=IFD.MaxSampleValue;
   if (Img<>nil) and (IFD.Img<>nil) then
     Img.Assign(IFD.Img);
 end;
@@ -432,6 +461,8 @@ end;
 procedure TTiffIFD.ReadFPImgExtras(Src: TFPCustomImage);
 begin
   Clear;
+  ICCProfile:=Src.Metadata[MetaICC];
+  XMP:=Src.Metadata[MetaXMP];
   PhotoMetricInterpretation:=2;
   if Src.Extra[TiffPhotoMetric]<>'' then
     PhotoMetricInterpretation:=
@@ -462,6 +493,7 @@ begin
   TileWidth:=StrToIntDef(Src.Extra[TiffTileWidth],0);
   TileLength:=StrToIntDef(Src.Extra[TiffTileLength],0);
   Compression:=StrToIntDef(Src.Extra[TiffCompression],TiffCompressionNone);
+  SampleFormat:=StrToIntDef(Src.Extra[TiffSampleFormat],TiffSampleFormatUnsignedInteger);
 end;
 
 function TTiffIFD.ImageLength: DWord;
@@ -471,7 +503,7 @@ end;
 
 constructor TTiffIFD.Create;
 begin
-  PlanarConfiguration:=TiffPlanarConfigurationChunky;
+  Clear;
 
   //Use the Standard 601 Constants
   YCbCr_LumaRed:=0;

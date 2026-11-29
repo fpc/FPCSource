@@ -21,9 +21,9 @@ const
    INVALID_HANDLE_VALUE = THandle(-1);
 
    IGNORE = 0;               { Ignore signal }
-{$IF NOT DECLARED(INFINITE)}   
+{$IF NOT DECLARED(INFINITE)}
    INFINITE = longint($FFFFFFFF);     { Infinite timeout }
-{$ENDIF}   
+{$ENDIF}
 
    { flags for CreateFile }
    GENERIC_READ=$80000000;
@@ -188,7 +188,7 @@ type
     wMilliseconds: Word;
   end;
 
-  TTlsDirectory=packed record
+  TTlsDirectory = record
     data_start, data_end : pointer;
     index_pointer, callbacks_pointer : pointer;
     zero_fill_size : dword;
@@ -302,13 +302,35 @@ var
   { memory functions }
 const
   HEAP_ZERO_MEMORY = $8;
+  MEM_RESERVE = $00002000;
+  MEM_COMMIT  = $00001000;
+  MEM_RELEASE = $00008000;
+  MEM_IMAGE   = $01000000;
+  PAGE_READWRITE = $4;
+
+type
+  MEMORY_BASIC_INFORMATION = record
+    BaseAddress, AllocationBase: pointer;
+    AllocationProtect: dword;
+    RegionSize: SizeUint;
+    State, Protect, &Type: dword;
+  end;
 
   function GetProcessHeap : THandle;
     {$ifdef wince}cdecl{$else}stdcall{$endif};external KernelDLL name 'GetProcessHeap';
   function HeapAlloc(hHeap : THandle; dwFlags : DWord; dwBytes : SIZE_T) : pointer;
     {$ifdef wince}cdecl{$else}stdcall{$endif};external KernelDLL name 'HeapAlloc';
-  function HeapFree(hHeap : THandle; dwFlags : dword; lpMem: pointer) : boolean;
+  function HeapFree(hHeap : THandle; dwFlags : dword; lpMem: pointer) : LongBool;
     {$ifdef wince}cdecl{$else}stdcall{$endif};external KernelDLL name 'HeapFree';
+  function HeapReAlloc(hHeap : THandle; dwFlags : dword; lpMem: pointer; dwBytes : SizeUint) : pointer;
+    {$ifdef wince}cdecl{$else}stdcall{$endif};external KernelDLL name 'HeapReAlloc';
+
+  function VirtualAlloc(lpAddress: pointer; dwSize: SizeUint; flAllocationType, flProtect: DWORD): pointer;
+    {$ifdef wince}cdecl{$else}stdcall{$endif};external KernelDLL name 'VirtualAlloc';
+  function VirtualFree(lpAddress: pointer; dwSize: SizeUint; dwFreeType: DWORD): LongBool;
+    {$ifdef wince}cdecl{$else}stdcall{$endif};external KernelDLL name 'VirtualFree';
+  function VirtualQuery(lpAddress: pointer; out lpBuffer: MEMORY_BASIC_INFORMATION; dwLength: SizeUint): SizeUint;
+    {$ifdef wince}cdecl{$else}stdcall{$endif};external KernelDLL name 'VirtualQuery';
 
    { file functions }
    function WriteFile(fh:thandle;buf:pointer;len:longint;var loaded:longint;

@@ -26,7 +26,7 @@ unit nset;
 interface
 
     uses
-       cclasses,constexp,
+       sysutils,cclasses,constexp,
        node,globtype,globals,
        aasmbase,ncon,nflw,symtype;
 
@@ -159,6 +159,7 @@ interface
 implementation
 
     uses
+      cdynset,
       verbose,cutils,
       symconst,symdef,symsym,symtable,defutil,defcmp,
       htypechk,pass_1,
@@ -220,9 +221,9 @@ implementation
       var
         t : tnode;
 
-        function createsetconst(psd : tsetdef) : pconstset;
+        function createsetconst(psd : tsetdef) : pdynset;
         var
-          pcs : pconstset;
+          pcs : pdynset;
           i : longint;
         begin
           new(pcs);
@@ -231,13 +232,13 @@ implementation
               begin
                 for i := 0 to tenumdef(psd.elementdef).symtable.SymList.Count - 1 do
                   begin
-                    include(pcs^,tenumsym(tenumdef(psd.elementdef).symtable.SymList[i]).value);
+                    DynSetInclude(pcs^,tenumsym(tenumdef(psd.elementdef).symtable.SymList[i]).value);
                   end;
               end;
             orddef :
               begin
                 for i:=int64(torddef(psd.elementdef).low) to int64(torddef(psd.elementdef).high) do
-                  include(pcs^,i);
+                  DynSetInclude(pcs^,i);
               end;
             else
               internalerror(2019050516);
@@ -249,23 +250,26 @@ implementation
          result:=nil;
 
          resultdef:=pasbool1type;
+         typecheckpass(left);
+         set_varstate(left,vs_read,[vsf_must_be_valid]);
+         if codegenerror then
+           exit;
+
          typecheckpass(right);
          set_varstate(right,vs_read,[vsf_must_be_valid]);
          if codegenerror then
           exit;
 
-         { Convert array constructor first to set }
+         { Convert array constructor to set, only elements in the range of left matter }
          if is_array_constructor(right.resultdef) then
           begin
-            arrayconstructor_to_set(right);
+            if is_ordinal(left.resultdef) then
+              arrayconstructor_to_set(right,left.resultdef)
+            else
+              arrayconstructor_to_set(right);
             if codegenerror then
              exit;
           end;
-
-         typecheckpass(left);
-         set_varstate(left,vs_read,[vsf_must_be_valid]);
-         if codegenerror then
-           exit;
 
          if not assigned(left.resultdef) then
            internalerror(20021126);
@@ -333,7 +337,7 @@ implementation
          { empty set then return false }
          if not assigned(tsetdef(right.resultdef).elementdef) or
             ((right.nodetype = setconstn) and
-             (tnormalset(tsetconstnode(right).value_set^) = [])) then
+             DynSetIsEmpty(tsetconstnode(right).value_set)) then
           begin
             t:=cordconstnode.create(0,pasbool1type,false);
             typecheckpass(t);
@@ -362,10 +366,10 @@ implementation
                  { value > high(longint) if we don't take the signedness    }
                  { into account                                             }
                  if Tordconstnode(left).value.signed then
-                   t:=cordconstnode.create(byte(tordconstnode(left).value.svalue in Tsetconstnode(right).value_set^),
+                   t:=cordconstnode.create(byte(DynSetIn(Tsetconstnode(right).value_set, tordconstnode(left).value.svalue)),
                      pasbool1type,true)
                  else
-                   t:=cordconstnode.create(byte(tordconstnode(left).value.uvalue in Tsetconstnode(right).value_set^),
+                   t:=cordconstnode.create(byte(DynSetIn(Tsetconstnode(right).value_set, tordconstnode(left).value.uvalue)),
                      pasbool1type,true);
                  typecheckpass(t);
                  result:=t;
@@ -433,10 +437,9 @@ implementation
     constructor trangenode.create(l,r : tnode);
       var
         value: string;
-
       begin
-         { if right is char and left is string then }
-         { right should be treated as one-symbol string }
+         { if right is char and left is string then
+           right should be treated as one-symbol string }
          if is_conststringnode(l) and is_constcharnode(r) then
            begin
              value := char(tordconstnode(r).value.uvalue) + ''#0;
@@ -458,7 +461,8 @@ implementation
          if codegenerror then
            exit;
          { both types must be compatible }
-         if compare_defs(left.resultdef,right.resultdef,left.nodetype)=te_incompatible then
+         if not (nf_generic_para in left.flags) and not (nf_generic_para in right.flags) and
+           (compare_defs(left.resultdef,right.resultdef,left.nodetype)=te_incompatible) then
            IncompatibleTypes(left.resultdef,right.resultdef);
          { check if only when its a constant set and
            ignore range nodes which are generic parameter derived }
@@ -539,8 +543,8 @@ implementation
            deletecaselabels(p^.less);
          if (p^.label_type = ltConstString) then
            begin
-             p^._low_str.Free;
-             p^._high_str.Free;
+             FreeAndNil(p^._low_str);
+             FreeAndNil(p^._high_str);
            end;
          dispose(p);
       end;
@@ -645,14 +649,16 @@ implementation
         hp : pcaseblock;
       begin
          elseblock.free;
+         elseblock := nil;
          deletecaselabels(flabels);
          for i:=0 to blocks.count-1 do
            begin
-             pcaseblock(blocks[i])^.statement.free;
+             FreeAndNil(pcaseblock(blocks[i])^.statement);
              hp:=pcaseblock(blocks[i]);
              dispose(hp);
            end;
          blocks.free;
+         blocks := nil;
          inherited destroy;
       end;
 
@@ -811,6 +817,7 @@ implementation
             end;
           { will free its elements too because of create(true) }
           blocklist.free;
+          blocklist := nil;
           typecheckpass(result);
         end;
 
@@ -836,7 +843,7 @@ implementation
              elseblock:=nil;
            end;
 
-         { evalutes the case expression }
+         { evaluates the case expression }
          firstpass(left);
          set_varstate(left,vs_read,[vsf_must_be_valid]);
          if codegenerror then
@@ -1305,7 +1312,11 @@ implementation
       begin
         { Check label type coverage for enumerations and small types }
         getrange(left.resultdef,lv,hv);
-        typcount:=hv-lv;
+        { low/high value of c-style booleans are not suitable for calculating their "type count" }
+        if is_cbool(left.resultdef) then
+          typcount:=1
+        else
+          typcount:=hv-lv;
         if not assigned(elseblock) then
           begin
             { unless cs_check_all_case_coverage is set, only check for enums, booleans and
@@ -1412,8 +1423,8 @@ implementation
               result := insertlabel(p^.greater)
           else
             begin
-              hcaselabel^._low_str.free;
-              hcaselabel^._high_str.free;
+              FreeAndNil(hcaselabel^._low_str);
+              FreeAndNil(hcaselabel^._high_str);
               dispose(hcaselabel);
               Message(parser_e_double_caselabel);
               result:=nil;

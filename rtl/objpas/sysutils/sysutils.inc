@@ -47,7 +47,7 @@
 {$IFDEF FPC_HAS_FEATURE_UNICODESTRINGS}
   { strange Delphi thing }
   {$i sysmarshal.inc}
-{$ENDIF}  
+{$ENDIF}
 
   {$ifndef OS_FILEISREADONLY}
   Function FileIsReadOnly(const FileName: RawByteString): Boolean;
@@ -157,6 +157,10 @@ end;
   { OS utility code }
   {$i osutil.inc}
 
+    {$IFDEF CPULLVM}
+    // LLVM does not like the constref construction.
+    // So when LLVM is used, we keep the untyped version.
+    // This allows users of other platforms to enjoy the type safety of FreeAndNil.
     procedure FreeAndNil(var obj);
       var
         temp: tobject;
@@ -165,6 +169,18 @@ end;
         pointer(obj):=nil;
         temp.free;
       end;
+    {$ELSE}
+    procedure FreeAndNil(constref obj: TObject);
+      type
+        PObject = ^TObject;
+      var
+        temp: tobject;
+      begin
+        temp:=obj;
+        PObject(@obj)^:=nil;
+        temp.free;
+      end;
+    {$ENDIF}
 
     procedure FreeMemAndNil(var p);
 
@@ -248,29 +264,118 @@ end;
        fhelpcontext:=AHelpContext;
     end;
 
+    destructor Exception.Destroy;
+
+    begin
+      FreeAndNil(FInnerException);
+      SetStackInfo(nil);
+      inherited Destroy;
+    end;
+
+
     Function Exception.ToString : RTLString;
     begin
       Result:=ClassName+': '+Message;
+      if Assigned(FInnerException) then
+        Result:=Result+sLineBreak+FInnerException.ToString;
     end;
+
+
+    procedure Exception.SetInnerException;
+
+    var
+      lCurrent : PExceptObject;
+
+    begin
+      if not FAcquireInnerException then
+        exit;
+      FAcquireInnerException:=False;
+      lCurrent:=RaiseList;
+      if Assigned(lCurrent) and (lCurrent^.FObject<>Self) and (lCurrent^.FObject is Exception) then
+        FInnerException:=Exception(AcquireExceptionObject);
+    end;
+
+
+    procedure Exception.SetStackInfo(aStackInfo: Pointer);
+
+    begin
+      if FStackInfo=aStackInfo then
+        exit;
+      if Assigned(FStackInfo) and Assigned(CleanUpStackInfoProc) then
+        CleanUpStackInfoProc(FStackInfo);
+      FStackInfo:=aStackInfo;
+    end;
+
+
+    function Exception.GetStackTrace: string;
+
+    begin
+      if Assigned(GetStackInfoStringProc) then
+        Result:=GetStackInfoStringProc(FStackInfo)
+      else
+        Result:='';
+    end;
+
+
+    procedure Exception.RaisingException(aInfo: PExceptObject);
+
+    begin
+      SetInnerException;
+      if Assigned(GetExceptionStackInfoProc) then
+        SetStackInfo(GetExceptionStackInfoProc(aInfo));
+    end;
+
+
+    { Raise aException at aAddr, aFrame with the exception being handled as inner exception. }
+    procedure RaiseOuter(aException: Exception; aAddr: CodePointer; aFrame: Pointer);
+
+    begin
+      if Assigned(aException) then
+        begin
+        aException.FAcquireInnerException:=True;
+        aException.SetInnerException;
+        end;
+      raise aException at aAddr, aFrame;
+    end;
+
+
+    class procedure Exception.RaiseOuterException(aException: Exception);
+
+    begin
+      RaiseOuter(aException,get_caller_addr(get_frame),get_caller_frame(get_frame));
+    end;
+
+
+    class procedure Exception.ThrowOuterException(aException: Exception);
+
+    begin
+      RaiseOuter(aException,get_caller_addr(get_frame),get_caller_frame(get_frame));
+    end;
+
+Var OutOfMemory : EOutOfMemory;
+    InValidPointer : EInvalidPointer;
 
     procedure EHeapMemoryError.FreeInstance;
     begin
-       if AllowFree then
-        inherited FreeInstance;
+       if (pointer(self)<>pointer(OutOfMemory)) and (pointer(self)<>pointer(InvalidPointer)) then
+         inherited FreeInstance;
+    end;
+
+
+    procedure EHeapMemoryError.RaisingException(aInfo: PExceptObject);
+
+    begin
+      SetInnerException;
     end;
 
 
     function Exception.GetBaseException : Exception;
-      var
-        _ExceptObjectStack : PExceptObject;
-      begin
-        _ExceptObjectStack:=RaiseList;
-        While Assigned(_ExceptObjectStack) do
-          begin
-            result:=Exception(_ExceptObjectStack^.FObject);
-            _ExceptObjectStack:=_ExceptObjectStack^.Next;
-          end;
-      end;
+
+    begin
+      Result:=Self;
+      while Assigned(Result.FInnerException) do
+        Result:=Result.FInnerException;
+    end;
 
 
     Constructor EVariantError.CreateCode (Code : longint);
@@ -305,7 +410,23 @@ end;
        ErrCode:=Code;
     end;
 
-  
+
+constructor EInOutError.Create(const aMsg: string; aErrorCode: Integer); overload;
+
+begin
+  Inherited Create(aMsg);
+  ErrorCode:=aErrorCode;
+end;
+
+
+constructor EInOutError.CreateFmt(const aFmt: string; const aArgs: array of const; aErrorCode: Integer); overload;
+
+begin
+  Inherited CreateFmt(aFmt,aArgs);
+  ErrorCode:=aErrorCode;
+end;
+
+
 constructor EInOutArgumentException.Create(const aMsg, aPath: string); overload;
 
 begin
@@ -429,15 +550,12 @@ begin
   result:=nil;
 end;
 
-Var OutOfMemory : EOutOfMemory;
-    InValidPointer : EInvalidPointer;
-
-
 Procedure RunErrorToExcept (ErrNo : Longint; Address : CodePointer; Frame : Pointer);
 var
   E: Exception;
   HS: PResStringRec;
   Entry: PExceptMapEntry;
+  CastFrom,CastTo : ShortString;
 begin
   Case Errno of
    1,203 : E:=OutOfMemory;
@@ -445,7 +563,14 @@ begin
   else
     Entry:=FindExceptMapEntry(ErrNo);
     if Assigned(Entry) then
-      E:=Entry^.cls.CreateRes(Entry^.msg)
+    begin
+      E:=Entry^.cls.CreateRes(Entry^.msg);
+      if (ErrNo=219) then
+        begin
+        TObject.GetLastCastErrorInfo(CastFrom,CastTo);
+        E.Message:=E.Message+Format(SInstanceIsNotA,[CastFrom,CastTo]);
+        end;
+    end
     else
     begin
      HS:=nil;
@@ -531,6 +656,36 @@ end;
 
 {$pop} //{$S-} for Error handling functions
 
+procedure RangeIndexError(aIndex, aMaxIndex: SizeInt; aListObj: TObject);
+
+begin
+  raise ERangeError.Create(ListIndexErrorMsg(aIndex,aMaxIndex,aListObj));
+end;
+
+var
+  OldRaiseProc : TExceptProc;
+
+{ Call RaisingException of an Exception being raised, then the previous RaiseProc. }
+Procedure DoRaisingException(aObject: TObject; aAddr: CodePointer; aFrameCount: Longint; aFrames: PCodePointer);
+
+var
+  lInfo : TExceptObject;
+
+begin
+  if aObject is Exception then
+    begin
+    FillChar(lInfo,SizeOf(lInfo),0);
+    lInfo.FObject:=aObject;
+    lInfo.Addr:=aAddr;
+    lInfo.Framecount:=aFrameCount;
+    lInfo.Frames:=aFrames;
+    Exception(aObject).RaisingException(@lInfo);
+    end;
+  if Assigned(OldRaiseProc) then
+    OldRaiseProc(aObject,aAddr,aFrameCount,aFrames);
+end;
+
+
 Procedure InitExceptions;
 {
   Must install uncaught exception handler (ExceptProc)
@@ -540,11 +695,11 @@ Procedure InitExceptions;
 begin
   ExceptionClass := Exception;
   ExceptProc:=@CatchUnhandledException;
+  OldRaiseProc:=RaiseProc;
+  RaiseProc:=@DoRaisingException;
   // Create objects that may have problems when there is no memory.
   OutOfMemory:=EOutOfMemory.Create(SOutOfMemory);
-  OutOfMemory.AllowFree:=false;
   InvalidPointer:=EInvalidPointer.Create(SInvalidPointer);
-  InvalidPointer.AllowFree:=false;
   AssertErrorProc:=@AssertErrorHandler;
   ErrorProc:=@RunErrorToExcept;
   OnShowException:=Nil;
@@ -553,10 +708,10 @@ end;
 
 Procedure DoneExceptions;
 begin
-  OutOfMemory.AllowFree:=true;
-  OutOfMemory.Free;
-  InValidPointer.AllowFree:=true;
-  InValidPointer.Free;
+  if RaiseProc=@DoRaisingException then
+    RaiseProc:=OldRaiseProc;
+  FreeAndNil(OutOfMemory); { These will automatically work as they first set pointer to nil, then free the object. See EHeapMemoryError.FreeInstance. }
+  FreeAndNil(InValidPointer);
 end;
 
 
@@ -601,24 +756,93 @@ end;
 function ExceptionErrorMessage(ExceptObject: TObject; ExceptAddr: Pointer;
                                Buffer: PAnsiChar; Size: Integer): Integer;
 
+// fills Buffer without heap allocations
+
 Var
-  S : AnsiString;
   Len : Integer;
 
+  { Appends aCount characters of aSrc, non-ASCII characters of a unicode string become '?' }
+  procedure AppendChars(aSrc: PChar; aCount: SizeInt);
+
+  var
+    i : Integer;
+
+  begin
+    if aCount>Size-Len then
+      aCount:=Size-Len;
+    for i:=0 to Integer(aCount)-1 do
+      begin
+{$if SizeOf(Char)=1}
+      Buffer[Len]:=aSrc[i];
+{$else}
+      if Ord(aSrc[i])<128 then
+        Buffer[Len]:=AnsiChar(Ord(aSrc[i]))
+      else
+        Buffer[Len]:='?';
+{$endif}
+      Inc(Len);
+      end;
+  end;
+
+
+  { Appends aStr }
+  procedure AppendShort(const aStr: ShortString);
+
+  var
+    lCount : Integer;
+
+  begin
+    lCount:=Length(aStr);
+    if lCount>Size-Len then
+      lCount:=Size-Len;
+    if lCount>0 then
+      begin
+      Move(aStr[1],Buffer[Len],lCount);
+      Inc(Len,lCount);
+      end;
+  end;
+
+
+Var
+  lFmt : PChar;
+  lFmtLen, i : Integer;
+
 begin
-  S:=Format(SExceptionErrorMessage,[ExceptAddr,ExceptObject.ClassName]);
+  Len:=0;
+  { SExceptionErrorMessage with %p replaced by the address and %s by the class name }
+  lFmt:=PChar(SExceptionErrorMessage);
+  lFmtLen:=Length(SExceptionErrorMessage);
+  i:=0;
+  while i<lFmtLen do
+    if lFmt[i]<>'%' then
+      begin
+      AppendChars(@lFmt[i],1);
+      Inc(i);
+      end
+    else
+      begin
+      Inc(i);
+      { skip index, width and precision }
+      while (i<lFmtLen) and (lFmt[i] in ['0'..'9',':','-','.','*']) do
+        Inc(i);
+      if i<lFmtLen then
+        begin
+        case lFmt[i] of
+          'p','P' : AppendShort(HexStr(PtrUInt(ExceptAddr),SizeOf(PtrUInt)*2));
+          's','S' : AppendShort(ExceptObject.ClassName);
+        else
+          AppendChars(@lFmt[i],1);
+        end;
+        Inc(i);
+        end;
+      end;
   If ExceptObject is Exception then
-    S:=Format('%s:'#10'%s',[S,Exception(ExceptObject).Message]);
-  Len:=Length(S);
-  If S[Len]<>'.' then
     begin
-    S:=S+'.';
-    Inc(len);
+    AppendChars(':'#10,2);
+    AppendChars(PChar(Exception(ExceptObject).Message),Length(Exception(ExceptObject).Message));
     end;
-  If Len>Size then
-    Len:=Size;
-  if Len > 0 then
-    Move(S[1],Buffer^,Len);
+  If (Len>0) and (Buffer[Len-1]<>'.') then
+    AppendChars('.',1);
   Result:=Len;
 end;
 
@@ -682,7 +906,7 @@ begin
   if Assigned(aObj) then
     aClassName:=aObj.ClassName
   else
-    aClassName:='<nil>';  
+    aClassName:='<nil>';
   Raise EListError.CreateFmt(SErrListIndexExt,[aIndex,aClassName,aMax])
 end;
 
@@ -748,7 +972,7 @@ end;
     Diskh functions, OS independent.
   ---------------------------------------------------------------------}
 
-Function GetCurrentDir: {$ifdef FPC_UNICODE_RTL}UnicodeString{$else}AnsiString{$endif};
+Function GetCurrentDir: {$ifdef UNICODERTL}UnicodeString{$else}AnsiString{$endif};
 begin
   GetDir(0,Result);
 end;
@@ -893,7 +1117,6 @@ end;
 
 
 // generic ifthen..
-{$IFNDEF VER3_0}
 generic function IfThen<T>(val:boolean;const iftrue:T; const iffalse:T) :T; inline; overload;
 begin
   if val then
@@ -907,7 +1130,33 @@ begin
   Result := target;
   target := newvalue;
 end;
-{$ENDIF}
+
+generic function Extract<T>(var from: T) :T;
+type
+  RawT = array[0 .. sizeof(T) - 1] of byte;
+begin
+  Finalize(Result);
+  RawT(Result):=RawT(from);
+  Initialize(from);
+end;
+
+generic procedure Swap<T>(var lhs,rhs: T);
+type
+  RawT = array[0 .. sizeof(T) - 1] of byte;
+var
+  tmp:RawT;
+begin
+  tmp:=RawT(lhs);
+  RawT(lhs):=RawT(rhs);
+  RawT(rhs):=tmp;
+end;
+
+generic function EnsureOrder<T>(var A,B: T): Boolean;
+begin
+  Result:=A>B;
+  if Result then
+    specialize Swap<T>(A,B);
+end;
 
 Function ArrayOfConstToStrArray(const Args: array of const) : TUTF8StringDynArray;
 

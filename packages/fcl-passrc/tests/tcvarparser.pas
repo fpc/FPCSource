@@ -28,6 +28,7 @@ Type
     Procedure TearDown; override;
   Published
     Procedure TestSimpleVar;
+    Procedure TestVarIdentifierExprRange;
     Procedure TestSimpleThreadVar;
     Procedure TestSimpleVarAbsoluteName;
     Procedure TestSimpleVarHelperName;
@@ -59,6 +60,7 @@ Type
     procedure TestVarExternalLibNoName;
     Procedure TestVarCVar;
     Procedure TestVarCVarExternal;
+    Procedure TestVarCVarWeakExternal;
     Procedure TestVarCVarExport;
     Procedure TestVarPublic;
     Procedure TestVarPublicName;
@@ -141,11 +143,18 @@ begin
   AssertVariableType('b');
 end;
 
+procedure TTestVarParser.TestVarIdentifierExprRange;
+begin
+  ParseVar('cLo - 1 .. cHi div 2','');
+  AssertVariableType(TPasRangeType);
+end;
+
 procedure TTestVarParser.TestSimpleThreadVar;
 begin
   IsThreadVar:=True;
   ParseVar('b','');
   AssertVariableType('b');
+  AssertTrue('Thread variable',(vmThread in Thevar.VarModifiers));
 end;
 
 procedure TTestVarParser.TestSimpleVarAbsoluteName;
@@ -408,6 +417,12 @@ end;
 procedure TTestVarParser.TestVarCVarExternal;
 begin
   ParseVar('integer; cvar;external','');
+  AssertEquals('Variable modifiers',[vmcvar,vmexternal],TheVar.VarModifiers);
+end;
+
+procedure TTestVarParser.TestVarCVarWeakExternal;
+begin
+  ParseVar('integer; cvar;weakexternal','');
   AssertEquals('Variable modifiers',[vmcvar,vmexternal],TheVar.VarModifiers);
 end;
 

@@ -25,7 +25,6 @@ unit TypInfo;
 {$MODE objfpc}
 {$MODESWITCH AdvancedRecords}
 {$inline on}
-{$macro on}
 {$h+}
 
 {$IFDEF FPC_DOTTEDUNITS}
@@ -93,8 +92,7 @@ unit TypInfo;
                       mkClassProcedure,mkClassFunction,mkClassConstructor,
                       mkClassDestructor,mkOperatorOverload);
        TParamFlag     = (pfVar,pfConst,pfArray,pfAddress,pfReference,pfOut,pfConstRef
-                         {$ifndef VER3_0},pfHidden,pfHigh,pfSelf,pfVmt,pfResult{$endif VER3_0}
-                         );
+                         ,pfHidden,pfHigh,pfSelf,pfVmt,pfResult);
        TParamFlags    = set of TParamFlag;
        TIntfFlag      = (ifHasGuid,ifDispInterface,ifDispatch,ifHasStrGUID);
        TIntfFlags     = set of TIntfFlag;
@@ -178,7 +176,7 @@ unit TypInfo;
         { Stack offset if Reference, ShiftVal if not }
         Offset: SizeInt;
         { if Reference then the register is the index register otherwise the
-          register in wihch (part of) the parameter resides }
+          register in which (part of) the parameter resides }
         property Reference: Boolean read GetReference;
         property RegType: TRegisterType read GetRegType;
         { if Reference, otherwise 0 }
@@ -186,6 +184,7 @@ unit TypInfo;
       end;
 
       PParameterLocations = ^TParameterLocations;
+      PPParameterLocations = ^PParameterLocations;
       TParameterLocations =
 {$ifndef FPC_REQUIRES_PROPER_ALIGNMENT}
       packed
@@ -264,17 +263,9 @@ unit TypInfo;
 
       PPropData = ^TPropData;
 
-{ Note: these are only for backwards compatibility. New type references should
-        only use PPTypeInfo directly! }
-{$ifdef ver3_0}
-{$define TypeInfoPtr := PTypeInfo}
-{$else}
-{$define TypeInfoPtr := PPTypeInfo}
-{$endif}
-
 {$PACKRECORDS C}
 
-{$if not defined(VER3_0) and not defined(VER3_2)}
+{$if not defined(VER3_2)}
 {$define PROVIDE_ATTR_TABLE}
 {$endif}
 
@@ -323,9 +314,9 @@ unit TypInfo;
       public
         Size: SizeInt;
         ElCount: SizeInt;
-        ElTypeRef: TypeInfoPtr;
+        ElTypeRef: PPTypeInfo;
         DimCount: Byte;
-        DimsRef: array[0..255] of TypeInfoPtr;
+        DimsRef: array[0..255] of PPTypeInfo;
       end;
 
       PManagedField = ^TManagedField;
@@ -339,7 +330,7 @@ unit TypInfo;
       public
         property TypeRef: PTypeInfo read GetTypeRef;
       public
-        TypeRefRef: TypeInfoPtr;
+        TypeRefRef: PPTypeInfo;
         FldOffset: SizeInt;
       end;
 
@@ -360,7 +351,7 @@ unit TypInfo;
         property Flags: Byte read GetFlags;
       public
         ParamFlags: TParamFlags;
-        ParamTypeRef: TypeInfoPtr;
+        ParamTypeRef: PPTypeInfo;
         Name: ShortString;
       end;
 
@@ -377,7 +368,7 @@ unit TypInfo;
       public
         Flags: Byte;
         CC: TCallConv;
-        ResultTypeRef: TypeInfoPtr;
+        ResultTypeRef: PPTypeInfo;
         ParamCount: Byte;
         {Params: array[0..ParamCount - 1] of TProcedureParam;}
         function GetParam(ParamIndex: Integer): PProcedureParam;
@@ -398,6 +389,9 @@ unit TypInfo;
         Flags: TParamFlags;
         NamePtr: PShortString;
         ParaLocs: PParameterLocations;
+        {$ifndef VER3_2}
+        AttributeTable: PAttributeTable;
+        {$endif}
         property Name: ShortString read GetName;
         property Tail: Pointer read GetTail;
         property Next: PVmtMethodParam read GetNext;
@@ -412,8 +406,9 @@ unit TypInfo;
       {$endif FPC_REQUIRES_PROPER_ALIGNMENT}
       record
       private
+        function GetParamsStart: PByte; inline;
         function GetParam(Index: Word): PVmtMethodParam;
-        function GetResultLocs: PParameterLocations; inline;
+        function GetResultLocs: PPParameterLocations; inline;
         function GetTail: Pointer; inline;
         function GetNext: PIntfMethodEntry; inline;
         function GetName: ShortString; inline;
@@ -427,11 +422,14 @@ unit TypInfo;
         InvokeHelper : TInvokeHelper;
         {$ENDIF}
         NamePtr: PShortString;
+        {$ifndef VER3_2}
+        AttributeTable: PAttributeTable;
+        {$endif}
         { Params: array[0..ParamCount - 1] of TVmtMethodParam }
         { ResultLocs: PParameterLocations (if ResultType != Nil) }
         property Name: ShortString read GetName;
         property Param[Index: Word]: PVmtMethodParam read GetParam;
-        property ResultLocs: PParameterLocations read GetResultLocs;
+        property ResultLocs: PPParameterLocations read GetResultLocs;
         property Tail: Pointer read GetTail;
         property Next: PIntfMethodEntry read GetNext;
       end;
@@ -488,7 +486,7 @@ unit TypInfo;
         function GetParamsStart: PByte; inline;
         function GetMethodVisibility: TVisibilityClass;
         function GetParam(Index: Word): PVmtMethodParam;
-        function GetResultLocs: PParameterLocations; inline;
+        function GetResultLocs: PPParameterLocations; inline;
         function GetStrictVisibility: Boolean;
         function GetTail: Pointer; inline;
         function GetNext: PVmtMethodExEntry; inline;
@@ -511,7 +509,7 @@ unit TypInfo;
         {$ENDIF}
         property Name: ShortString read GetName;
         property Param[Index: Word]: PVmtMethodParam read GetParam;
-        property ResultLocs: PParameterLocations read GetResultLocs;
+        property ResultLocs: PPParameterLocations read GetResultLocs;
         property Tail: Pointer read GetTail;
         property Next: PVmtMethodExEntry read GetNext;
         property MethodVisibility: TVisibilityClass read GetMethodVisibility;
@@ -623,10 +621,8 @@ unit TypInfo;
           tkRecord: (
             Terminator: Pointer;
             Size: Longint;
-{$ifndef VER3_0}
             InitOffsetOp: PRecOpOffsetTable;
             ManagementOp: Pointer;
-{$endif}
             ManagedFieldCount: Longint;
           { ManagedFields: array[0..ManagedFieldCount - 1] of TInitManagedField ; }
           );
@@ -649,7 +645,7 @@ unit TypInfo;
         function GetParamsStart: PByte; inline;
         function GetMethodVisibility: TVisibilityClass;
         function GetParam(Index: Word): PRecMethodParam;
-        function GetResultLocs: PParameterLocations; inline;
+        function GetResultLocs: PPParameterLocations; inline;
         function GetStrictVisibility: Boolean;
         function GetTail: Pointer; inline;
         function GetNext: PRecMethodExEntry; inline;
@@ -673,7 +669,7 @@ unit TypInfo;
         { ResultLocs: PParameterLocations (if ResultType != Nil) }
         property Name: ShortString read GetName;
         property Param[Index: Word]: PRecMethodParam read GetParam;
-        property ResultLocs: PParameterLocations read GetResultLocs;
+        property ResultLocs: PPParameterLocations read GetResultLocs;
         property Tail: Pointer read GetTail;
         property Next: PRecMethodExEntry read GetNext;
         property MethodVisibility: TVisibilityClass read GetMethodVisibility;
@@ -853,9 +849,7 @@ unit TypInfo;
         case TTypeKind of
       tkRecord:
         (
-  {$ifndef VER3_0}
           RecInitInfo: Pointer; { points to TTypeInfo followed by init table }
-  {$endif VER3_0}
           RecSize: Longint;
           case Boolean of
             False: (ManagedFldCount: Longint deprecated 'Use RecInitData^.ManagedFieldCount or TotalFieldCount depending on your use case');
@@ -887,9 +881,7 @@ unit TypInfo;
         function GetBaseType: PTypeInfo; inline;
         function GetCompType: PTypeInfo; inline;
         function GetParentInfo: PTypeInfo; inline;
-{$ifndef VER3_0}        
         function GetRecInitData: PRecInitData; inline;
-{$endif}
         function GetHelperParent: PTypeInfo; inline;
         function GetExtendedInfo: PTypeInfo; inline;
         function GetIntfParent: PTypeInfo; inline;
@@ -907,9 +899,7 @@ unit TypInfo;
         { tkClass }
         property ParentInfo: PTypeInfo read GetParentInfo;
         { tkRecord }
-{$ifndef VER3_0}        
         property RecInitData: PRecInitData read GetRecInitData;
-{$endif}
         { tkHelper }
         property HelperParent: PTypeInfo read GetHelperParent;
         property ExtendedInfo: PTypeInfo read GetExtendedInfo;
@@ -934,10 +924,7 @@ unit TypInfo;
               ();
             tkAString:
               (CodePage: Word);
-{$ifndef VER3_0}
-            tkInt64,tkQWord,
-{$endif VER3_0}
-            tkInteger,tkChar,tkEnumeration,tkBool,tkWChar,tkSet:
+            tkInt64,tkQWord,tkInteger,tkChar,tkEnumeration,tkBool,tkWChar,tkSet:
               (OrdType : TOrdType;
                case TTypeKind of
                   tkInteger,tkChar,tkEnumeration,tkBool,tkWChar : (
@@ -945,24 +932,24 @@ unit TypInfo;
                     case TTypeKind of
                       tkEnumeration:
                         (
-                        BaseTypeRef : TypeInfoPtr;
+                        BaseTypeRef : PPTypeInfo;
                         NameList : ShortString;
                         {EnumUnitName: ShortString;})
                     );
-{$ifndef VER3_0}
                   {tkBool with OrdType=otSQWord }
                   tkInt64:
                     (MinInt64Value, MaxInt64Value: Int64);
                   {tkBool with OrdType=otUQWord }
                   tkQWord:
                     (MinQWordValue, MaxQWordValue: QWord);
-{$endif VER3_0}
                   tkSet:
                     (
-{$ifndef VER3_0}
                      SetSize : SizeInt;
-{$endif VER3_0}
-                     CompTypeRef : TypeInfoPtr
+                     CompTypeRef : PPTypeInfo;
+{$ifndef VER3_2}
+                     { element corresponding to bit 0 of the set }
+                     SetBase : SizeInt;
+{$endif VER3_2}
                     )
               );
 {$ifndef FPUNONE}
@@ -973,7 +960,7 @@ unit TypInfo;
               (MaxLength : Byte);
             tkClass:
               (ClassType : TClass;
-               ParentInfoRef : TypeInfoPtr;
+               ParentInfoRef : PPTypeInfo;
                PropCount : SmallInt;
                UnitName : ShortString;
                // here the properties follow as array of TPropInfo:
@@ -988,9 +975,7 @@ unit TypInfo;
               );
             tkRecord:
               (
-{$ifndef VER3_0}
                 RecInitInfo: Pointer; { points to TTypeInfo followed by init table }
-{$endif VER3_0}
                 RecSize: Longint;
                 case Boolean of
                   False: (ManagedFldCount: Longint deprecated 'Use RecInitData^.ManagedFieldCount or TotalFieldCount depending on your use case');
@@ -998,8 +983,8 @@ unit TypInfo;
                 {ManagedFields: array[1..TotalFieldCount] of TManagedField}
               );
             tkHelper:
-              (HelperParentRef : TypeInfoPtr;
-               ExtendedInfoRef : TypeInfoPtr;
+              (HelperParentRef : PPTypeInfo;
+               ExtendedInfoRef : PPTypeInfo;
                HelperProps : SmallInt;
                HelperUnit : ShortString
                // here the properties follow as array of TPropInfo
@@ -1025,15 +1010,9 @@ unit TypInfo;
               );
             tkProcVar:
               (ProcSig: TProcedureSignature);
-{$ifdef VER3_0}
-            tkInt64:
-              (MinInt64Value, MaxInt64Value: Int64);
-            tkQWord:
-              (MinQWordValue, MaxQWordValue: QWord);
-{$endif VER3_0}
             tkInterface:
               (
-               IntfParentRef: TypeInfoPtr;
+               IntfParentRef: PPTypeInfo;
                IntfFlags : TIntfFlagsBase;
                GUID: TGUID;
                ThunkClass : PPTypeInfo;
@@ -1043,7 +1022,7 @@ unit TypInfo;
               );
             tkInterfaceRaw:
               (
-               RawIntfParentRef: TypeInfoPtr;
+               RawIntfParentRef: PPTypeInfo;
                RawIntfFlags : TIntfFlagsBase;
                IID: TGUID;
                RawThunkClass : PPTypeInfo;
@@ -1056,15 +1035,15 @@ unit TypInfo;
             tkDynArray:
               (
               elSize     : PtrUInt;
-              elType2Ref : TypeInfoPtr;
+              elType2Ref : PPTypeInfo;
               varType    : Longint;
-              elTypeRef  : TypeInfoPtr;
+              elTypeRef  : PPTypeInfo;
               DynUnitName: ShortStringBase
               );
             tkClassRef:
-              (InstanceTypeRef: TypeInfoPtr);
+              (InstanceTypeRef: PPTypeInfo);
             tkPointer:
-              (RefTypeRef: TypeInfoPtr);
+              (RefTypeRef: PPTypeInfo);
       end;
 
       PPropInfo = ^TPropInfo;
@@ -1104,10 +1083,10 @@ unit TypInfo;
 
       PPropInfoEx = ^TPropInfoEx;
 
-      TPropDataEx = 
+      TPropDataEx =
       {$ifndef FPC_REQUIRES_PROPER_ALIGNMENT}
-      packed 
-      {$ENDIF FPC_REQUIRES_PROPER_ALIGNMENT}  
+      packed
+      {$ENDIF FPC_REQUIRES_PROPER_ALIGNMENT}
       record
       private
         function GetPropEx(Index: Word): PPropInfoEx;
@@ -1125,6 +1104,16 @@ unit TypInfo;
       PPropListEx = ^TPropListEx;
       TPropListEx = array[0..{$ifdef cpu16}(32768 div sizeof(PPropInfoEx))-2{$else}65535{$endif}] of PPropInfoEx;
 
+      TPropParams =
+      {$ifndef FPC_REQUIRES_PROPER_ALIGNMENT}
+      packed
+      {$ENDIF FPC_REQUIRES_PROPER_ALIGNMENT}
+      record
+        Count: LongInt;
+        Params: array[0..0] of TVmtMethodParam;
+      end;
+      PPropParams = ^TPropParams;
+
 {$PACKRECORDS 1}
       TPropInfo = packed record
       private
@@ -1132,7 +1121,7 @@ unit TypInfo;
         function GetTail: Pointer; inline;
         function GetNext: PPropInfo; inline;
       public
-        PropTypeRef : TypeInfoPtr;
+        PropTypeRef : PPTypeInfo;
         GetProc : CodePointer;
         SetProc : CodePointer;
         StoredProc : CodePointer;
@@ -1146,6 +1135,9 @@ unit TypInfo;
         //     4..5 StoredProc
         //     6 : true, constant index property
         PropProcs : Byte;
+
+        IsStatic : Boolean;
+        PropParams : PPropParams;
 
         {$ifdef PROVIDE_ATTR_TABLE}
         AttributeTable : PAttributeTable;
@@ -1170,6 +1162,7 @@ unit TypInfo;
 
 // general property handling
 Function GetTypeData(TypeInfo : PTypeInfo) : PTypeData;
+Function GetTypeName(aTypeInfo : PTypeInfo) : String;
 Function AlignTypeData(p : Pointer) : Pointer; inline;
 Function AlignTParamFlags(p : Pointer) : Pointer; inline;
 Function AlignPTypeInfo(p : Pointer) : Pointer; inline;
@@ -1181,6 +1174,7 @@ Function GetPropInfo(Instance: TObject; const PropName: string): PPropInfo;
 Function GetPropInfo(Instance: TObject; const PropName: string; AKinds: TTypeKinds): PPropInfo;
 Function GetPropInfo(AClass: TClass; const PropName: string): PPropInfo;
 Function GetPropInfo(AClass: TClass; const PropName: string; AKinds: TTypeKinds): PPropInfo;
+Function GetPropName(aPropInfo : PPropInfo) : string;
 
 Function FindPropInfo(Instance: TObject; const PropName: string): PPropInfo;
 Function FindPropInfo(Instance: TObject; const PropName: string; AKinds: TTypeKinds): PPropInfo;
@@ -1391,7 +1385,7 @@ Const
   OnSetVariantprop : TSetVariantProp = Nil;
 
 { for inlining }
-function DerefTypeInfoPtr(Info: TypeInfoPtr): PTypeInfo; inline;
+function DerefTypeInfoPtr(Info: PPTypeInfo): PTypeInfo; inline;
 
 Implementation
 
@@ -1422,16 +1416,12 @@ function aligntoptr(p : pointer) : pointer;inline;
    end;
 
 
-function DerefTypeInfoPtr(Info: TypeInfoPtr): PTypeInfo; inline;
+function DerefTypeInfoPtr(Info: PPTypeInfo): PTypeInfo; inline;
 begin
-{$ifdef ver3_0}
-  Result := Info;
-{$else}
   if not Assigned(Info) then
     Result := Nil
   else
     Result := Info^;
-{$endif}
 end;
 
 function GetAttributeTable(TypeInfo: PTypeInfo): PAttributeTable;
@@ -1504,7 +1494,7 @@ begin
  else if TypeInfo^.Kind=tkInteger then
    Result:=IntToStr(Value)
  else
-   Result:='';  
+   Result:='';
 end;
 
 
@@ -1583,20 +1573,47 @@ begin
   Result := SetToString(TypeInfo, @Value, Brackets);
 end;
 
+type
+  { layout of a set in memory, the same on little and big endian targets }
+  TSetBits = bitpacked array[0..high(SizeInt)-1] of 0..1;
+  PSetBits = ^TSetBits;
+
+{ returns the element corresponding to bit 0 of a set }
+function GetSetBase(PTD: PTypeData): SizeInt; inline;
+begin
+{$ifdef VER3_2}
+  { not in the RTTI generated by 3.2.x, but there sets always start at 0 }
+  Result:=0;
+{$else VER3_2}
+  Result:=PTD^.SetBase;
+{$endif VER3_2}
+end;
+
+{ includes the element El in the set Value, which has the type data PTD }
+procedure IncludeSetElement(PTD: PTypeData; Value: Pointer; El: SizeInt);
+begin
+  Dec(El,GetSetBase(PTD));
+  if (El<0) or (El>=PTD^.SetSize*8) then
+    raise EPropertyError.CreateFmt(SErrSetElementOutOfRange, [El+GetSetBase(PTD)]);
+  PSetBits(Value)^[El]:=1;
+end;
+
 function SetToString(TypeInfo: PTypeInfo; Value: Pointer; Brackets: Boolean): String;
 var
-  A: TBytes;
-  B: Byte;
+  I, Base: SizeInt;
+  PTD: PTypeData;
   PTI : PTypeInfo;
 begin
-  PTI:=GetTypeData(TypeInfo)^.CompType;
-  A:=SetToArray(TypeInfo, Value);
+  PTD:=GetTypeData(TypeInfo);
+  PTI:=PTD^.CompType;
+  Base:=GetSetBase(PTD);
   Result := '';
-  for B in A do
-    If Result='' then
-      Result:=GetEnumName(PTI,B)
-    else
-      Result:=Result+','+GetEnumName(PTI,B);
+  for I:=0 to PTD^.SetSize*8-1 do
+    if PSetBits(Value)^[I]<>0 then
+      If Result='' then
+        Result:=GetEnumName(PTI,Base+I)
+      else
+        Result:=Result+','+GetEnumName(PTI,Base+I);
   if Brackets then
     Result:='['+Result+']';
 end;
@@ -1613,56 +1630,23 @@ begin
 end;
 
 function SetToArray(TypeInfo: PTypeInfo; Value: Pointer) : TBytes;
-type
-  tsetarr = bitpacked array[0..SizeOf(LongInt)*8-1] of 0..1;
 Var
-  I,El,Els,Rem,V,Max : Integer;
+  I, Base, V : SizeInt;
   PTD : PTypeData;
-  ValueArr : PLongInt;
 begin
   PTD := GetTypeData(TypeInfo);
-  ValueArr := PLongInt(Value);
+  Base := GetSetBase(PTD);
   Result:=[];
-{$ifdef ver3_0}
-  case PTD^.OrdType of
-    otSByte, otUByte: begin
-      Els := 0;
-      Rem := 1;
-    end;
-    otSWord, otUWord: begin
-      Els := 0;
-      Rem := 2;
-    end;
-    otSLong, otULong: begin
-      Els := 1;
-      Rem := 0;
-    end;
-  end;
-{$else}
-  Els := PTD^.SetSize div SizeOf(LongInt);
-  Rem := PTD^.SetSize mod SizeOf(LongInt);
-{$endif}
-
-{$ifdef ver3_0}
-  El := 0;
-{$else}
-  for El := 0 to (PTD^.SetSize - 1) div SizeOf(LongInt) do
-{$endif}
-    begin
-      if El = Els then
-        Max := Rem
-      else
-        Max := SizeOf(LongInt);
-      For I:=0 to Max*8-1 do
-        begin
-          if (tsetarr(ValueArr[El])[i]<>0) then
-            begin
-              V := I + SizeOf(LongInt) * 8 * El;
-              SetLength(Result, Length(Result)+1);
-              Result[High(Result)]:=V;
-            end;
-        end;
-    end;
+  for I:=0 to PTD^.SetSize*8-1 do
+    if PSetBits(Value)^[I]<>0 then
+      begin
+        V := Base + I;
+        { the result can only hold elements up to 255 }
+        if V>High(Byte) then
+          raise EPropertyError.CreateFmt(SErrSetElementOutOfRange, [V]);
+        SetLength(Result, Length(Result)+1);
+        Result[High(Result)]:=V;
+      end;
 end;
 
 function SetToArray(PropInfo: PPropInfo; Value: Pointer) : TBytes;
@@ -1719,13 +1703,13 @@ end;
 procedure StringToSet(TypeInfo: PTypeInfo; const Value: String; Result: Pointer);
 Var
   S,T : String;
-  I, ElOfs, BitOfs : Integer;
+  I, Code : Integer;
   PTD: PTypeData;
   PTI : PTypeInfo;
-  A: TBytes;
 begin
   PTD:=GetTypeData(TypeInfo);
   PTI:=PTD^.Comptype;
+  FillChar(Result^, PTD^.SetSize, 0);
   S:=Value;
   I:=1;
   If Length(S)>0 then
@@ -1734,20 +1718,27 @@ begin
         Inc(I);
       Delete(S,1,i-1);
     end;
-  A:=[];
   While (S<>'') do
     begin
       T:=GetNextElement(S);
       if T<>'' then
         begin
-          I:=GetEnumValue(PTI,T);
+          { integer elements are written as numbers by SetToString }
+          if PTI^.Kind=tkInteger then
+            begin
+              Val(T,I,Code);
+              if Code<>0 then
+                I:=-1
+              else if (I<GetTypeData(PTI)^.MinValue) or (I>GetTypeData(PTI)^.MaxValue) then
+                raise EPropertyError.CreateFmt(SErrSetElementOutOfRange, [I]);
+            end
+          else
+            I:=GetEnumValue(PTI,T);
           if (I<0) then
             raise EPropertyError.CreateFmt(SErrUnknownEnumValue, [T]);
-          SetLength(A, Length(A)+1);
-          A[High(A)]:=I;
+          IncludeSetElement(PTD,Result,I);
         end;
     end;
-  ArrayToSet(TypeInfo,A,Result);
 end;
 
 procedure StringToSet(PropInfo: PPropInfo; const Value: String; Result: Pointer);
@@ -1775,35 +1766,24 @@ end;
 
 procedure ArrayToSet(TypeInfo: PTypeInfo; const Value: array of Byte; Result: Pointer);
 Var
-  ElOfs, BitOfs : Integer;
   PTD: PTypeData;
-  ResArr: PLongWord;
   B: Byte;
 
 begin
   PTD:=GetTypeData(TypeInfo);
-{$ifndef ver3_0}
   FillChar(Result^, PTD^.SetSize, 0);
-{$else}
-  PInteger(Result)^ := 0;
-{$endif}
-  ResArr := PLongWord(Result);
   for B in Value do
-    begin
-      ElOfs := B shr 5;
-      BitOfs := B and $1F;
-{$ifdef FPC_BIG_ENDIAN}
-      { on Big Endian systems enum values start from the MSB, thus we need
-        to reverse the shift }
-      BitOfs := 31 - BitOfs;
-{$endif}
-      ResArr[ElOfs] := ResArr[ElOfs] or (LongInt(1) shl BitOfs);
-    end;
+    IncludeSetElement(PTD,Result,B);
 end;
 
 procedure ArrayToSet(PropInfo: PPropInfo; const Value: array of Byte; Result: Pointer);
 begin
   ArrayToSet(PropInfo^.PropType, Value, Result);
+end;
+
+function GetTypeName(aTypeInfo: PTypeInfo): String;
+begin
+  Result:=aTypeInfo^.Name;
 end;
 
 Function AlignTypeData(p : Pointer) : Pointer;
@@ -1816,11 +1796,7 @@ Function AlignTypeData(p : Pointer) : Pointer;
 {$packrecords default}
 begin
 {$ifdef FPC_REQUIRES_PROPER_ALIGNMENT}
-{$ifdef VER3_0}
-  Result:=Pointer(align(p,SizeOf(Pointer)));
-{$else VER3_0}
   Result:=Pointer(align(p,PtrInt(@TAlignCheck(nil^).q)))
-{$endif VER3_0}
 {$else FPC_REQUIRES_PROPER_ALIGNMENT}
   Result:=p;
 {$endif FPC_REQUIRES_PROPER_ALIGNMENT}
@@ -1959,7 +1935,7 @@ begin
     begin
       // skip the name
       hp:=GetTypeData(Typeinfo);
-      // the class info rtti the property rtti follows immediatly
+      // the class info rtti the property rtti follows immediately
       pd := GetPropData(TypeInfo,hp);
       Result:=PPropInfo(@pd^.PropList);
       for i:=1 to pd^.PropCount do
@@ -1990,6 +1966,11 @@ end;
 Function GetPropInfo(AClass: TClass; const PropName: string; AKinds: TTypeKinds) : PPropInfo;
 begin
   Result:=GetPropInfo(PTypeInfo(AClass.ClassInfo),PropName,AKinds);
+end;
+
+function GetPropName(aPropInfo: PPropInfo): string;
+begin
+  Result:=aPropInfo^.Name;
 end;
 
 
@@ -2120,7 +2101,7 @@ begin
         begin
         // When passing nil, we just need the count
         if Assigned(PropList) then
-          PropList^[Result]:=TD^.Prop[i];
+          PropList^[Result]:=TP;
         Inc(Result);
         end;
       end;
@@ -2136,7 +2117,7 @@ Function GetRecordPropInfosEx(TypeInfo: PTypeInfo; PropList: PPropListEx; Visibi
 
 Var
   TD : PPropDataEx;
-  TP : PPropListEx;
+  TP : PPropInfoEx;
   Offset,I,Count : Longint;
 
 begin
@@ -2144,17 +2125,17 @@ begin
   // Clear list
   TD:=PRecordData(GetTypeData(TypeInfo))^.ExRTTITable;
   Count:=TD^.PropCount;
-  // Now point TP to first propinfo record.
-  Inc(Pointer(TP),SizeOF(Word));
-  tp:=aligntoptr(tp);
   For I:=0 to Count-1 do
-    if ([]=Visibilities) or (PropList^[Result]^.Visibility in Visibilities) then
+  begin
+    TP:=TD^.Prop[I];
+    if ([]=Visibilities) or (TP^.Visibility in Visibilities) then
       begin
       // When passing nil, we just need the count
       if Assigned(PropList) then
-        PropList^[Result]:=TD^.Prop[i];
+        PropList^[Result]:=TP;
       Inc(Result);
       end;
+  end;
 end;
 
 
@@ -2924,10 +2905,16 @@ begin
     tkClass:
       DataSize:=8;
 {$endif cpu64}
-    tkChar, tkBool:
+    tkChar:
       DataSize:=1;
     tkWChar:
       DataSize:=2;
+    tkBool:
+      case GetTypeData(TypeInfo)^.OrdType of
+        otSByte,otUByte: DataSize := 1;
+        otSWord,otUWord: DataSize := 2;
+        otSQWord,otUQWord: DataSize := 8;
+      end;
     tkSet,
     tkEnumeration,
     tkInteger:
@@ -3041,6 +3028,8 @@ begin
             Value:=Value and $ff;
             DataSize := 1;
           end;
+        otSQWord,otUQWord:
+          DataSize := 8;
        end;
     end;
   case (PropInfo^.PropProcs shr 2) and 3 of
@@ -3129,8 +3118,19 @@ end;
   ---------------------------------------------------------------------}
 
 Function GetInt64Prop(Instance: TObject; PropInfo: PPropInfo): Int64;
+var
+  TypeInfo: PTypeInfo;
+  OrdType: TOrdType;
 begin
   Result:=GetOrdProp(Instance,PropInfo);
+  // GetOrdProp returns a signed value for ULong -> it must be made unsigned (Delphi compatibility)
+  TypeInfo := PropInfo^.PropType;
+  if TypeInfo^.Kind=tkInteger then
+  begin
+    OrdType:=GetTypeData(TypeInfo)^.OrdType;
+    if OrdType=otULong then
+      Result:=UInt32(Result);
+  end;
 end;
 
 
@@ -3308,7 +3308,7 @@ begin
 end;
 
 { ---------------------------------------------------------------------
-    Interface wrapprers
+    Interface wrappers
   ---------------------------------------------------------------------}
 
 
@@ -3394,7 +3394,7 @@ begin
 end;
 
 { ---------------------------------------------------------------------
-    RAW (Corba) Interface wrapprers
+    RAW (Corba) Interface wrappers
   ---------------------------------------------------------------------}
 
 
@@ -4554,7 +4554,11 @@ end;
 
 function TVmtMethodParam.GetTail: Pointer;
 begin
+  {$ifdef VER3_2}
   Result := PByte(@ParaLocs) + SizeOf(ParaLocs);
+  {$else}
+  Result := PByte(@AttributeTable) + SizeOf(AttributeTable);
+  {$endif}
 end;
 
 function TVmtMethodParam.GetNext: PVmtMethodParam;
@@ -4569,25 +4573,34 @@ end;
 
 { TIntfMethodEntry }
 
+function TIntfMethodEntry.GetParamsStart: PByte;
+begin
+{$ifdef VER3_2}
+  Result := PByte(@NamePtr) + SizeOf(NamePtr);
+{$else}
+  Result := PByte(@AttributeTable) + SizeOf(AttributeTable);
+{$endif}
+end;
+
 function TIntfMethodEntry.GetParam(Index: Word): PVmtMethodParam;
 begin
   if Index >= ParamCount then
     Result := Nil
   else
-    Result := PVmtMethodParam(PByte(aligntoptr(PByte(@NamePtr) + SizeOf(NamePtr))) + Index * PtrUInt(aligntoptr(Pointer(SizeOf(TVmtMethodParam)))));
+    Result := PVmtMethodParam(PByte(aligntoptr(GetParamsStart)) + Index * PtrUInt(aligntoptr(Pointer(SizeOf(TVmtMethodParam)))));
 end;
 
-function TIntfMethodEntry.GetResultLocs: PParameterLocations;
+function TIntfMethodEntry.GetResultLocs: PPParameterLocations;
 begin
   if not Assigned(ResultType) then
     Result := Nil
   else
-    Result := PParameterLocations(PByte(aligntoptr(PByte(@NamePtr) + SizeOf(NamePtr))) + ParamCount * PtrUInt(aligntoptr(Pointer(SizeOf(TVmtMethodParam)))));
+    Result := PPParameterLocations(PByte(aligntoptr(GetParamsStart)) + ParamCount * PtrUInt(aligntoptr(Pointer(SizeOf(TVmtMethodParam)))));
 end;
 
 function TIntfMethodEntry.GetTail: Pointer;
 begin
-  Result := PByte(@NamePtr) + SizeOf(NamePtr);
+  Result := GetParamsStart;
   if ParamCount > 0 then
     Result := PByte(aligntoptr(Result)) + ParamCount * PtrUInt(aligntoptr(Pointer(SizeOf(TVmtMethodParam))));
   if Assigned(ResultType) then
@@ -4641,12 +4654,14 @@ begin
     Result := PVmtMethodParam(@params) + Index;
 end;
 
-function TVMTMethodExEntry.GetResultLocs: PParameterLocations;
+function TVMTMethodExEntry.GetResultLocs: PPParameterLocations;
 begin
   if not Assigned(ResultType) then
     Result := Nil
+  else if ParamCount = 0 then
+    Result := PPParameterLocations(AlignToPtr(GetParamsStart))
   else
-    Result := PParameterLocations(AlignToPtr(Param[ParamCount-1]^.Tail))
+    Result := PPParameterLocations(AlignToPtr(Param[ParamCount-1]^.Tail));
 end;
 
 function TVmtMethodExEntry.GetStrictVisibility: Boolean;
@@ -4705,12 +4720,12 @@ begin
     Result := PRecMethodParam(GetParamsStart + Index * PtrUInt(aligntoptr(Pointer(SizeOf(TRecMethodParam)))));
 end;
 
-function TRecMethodExEntry.GetResultLocs: PParameterLocations;
+function TRecMethodExEntry.GetResultLocs: PPParameterLocations;
 begin
   if not Assigned(ResultType) then
     Result := Nil
   else
-    Result := PParameterLocations(GetParamsStart + ParamCount * PtrUInt(aligntoptr(Pointer(SizeOf(TRecMethodParam)))));
+    Result := PPParameterLocations(GetParamsStart + ParamCount * PtrUInt(aligntoptr(Pointer(SizeOf(TRecMethodParam)))));
 end;
 
 function TRecMethodExEntry.GetStrictVisibility: Boolean;
@@ -4920,12 +4935,10 @@ begin
   Result := DerefTypeInfoPtr(ParentInfoRef);
 end;
 
-{$ifndef VER3_0}
 function TTypeData.GetRecInitData: PRecInitData;
 begin
   Result := PRecInitData(aligntoptr(PTypeData(RecInitInfo+2+PByte(RecInitInfo+1)^)));
 end;
-{$endif}
 
 function TTypeData.GetHelperParent: PTypeInfo;
 begin

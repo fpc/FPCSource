@@ -575,7 +575,7 @@ const
   SETCHARSET             = 772;
   {$EXTERNALSYM SETCHARSET}
 
-  STRETCHBLT_ESCAPE       = 2048; // suffix _ESCAPE by translator because of 
+  STRETCHBLT_ESCAPE       = 2048; // suffix _ESCAPE by translator because of
                                   // name-clash with StretchBlt function
   {$EXTERNALSYM STRETCHBLT}
   METAFILE_DRIVER         = 2049;
@@ -1835,6 +1835,25 @@ type
   NPEXTLOGPEN = ^EXTLOGPEN;
   {$EXTERNALSYM NPEXTLOGPEN}
   TExtLogPen = EXTLOGPEN;
+  
+  PExtLogPen32 = ^TExtLogPen32;
+  tagEXTLOGPEN32 = record
+    elpPenStyle: DWORD;
+    elpWidth: DWORD;
+    elpBrushStyle: UINT;
+    elpColor: COLORREF;
+    elpHatch: ULONG;
+    elpNumEntries: DWORD;
+    elpStyleEntry: array [0..0] of DWORD;
+  end;
+  {$EXTERNALSYM tagEXTLOGPEN32}
+  EXTLOGPEN32 = tagEXTLOGPEN32;
+  {$EXTERNALSYM EXTLOGPEN32}
+  LPEXTLOGPEN32 = ^EXTLOGPEN32;
+  {$EXTERNALSYM LPEXTLOGPEN32}
+  NPEXTLOGPEN32 = ^EXTLOGPEN32;
+  {$EXTERNALSYM NPEXTLOGPEN32}
+  TExtLogPen32 = EXTLOGPEN32;
 
   PPaletteEntry = ^TPaletteEntry;
   tagPALETTEENTRY = record
@@ -2942,7 +2961,7 @@ const
   {$EXTERNALSYM CC_PIE}
   CC_CHORD      = 4; // Can do chord arcs
   {$EXTERNALSYM CC_CHORD}
-  CC_ELLIPSES   = 8; // Can do ellipese
+  CC_ELLIPSES   = 8; // Can do ellipsis
   {$EXTERNALSYM CC_ELLIPSES}
   CC_WIDE       = 16; // Can do wide lines
   {$EXTERNALSYM CC_WIDE}
@@ -3032,7 +3051,7 @@ const
   {$EXTERNALSYM TC_SA_CONTIN}
   TC_EA_DOUBLE    = $00000200; // Can do EmboldenAbility   DOUBLE
   {$EXTERNALSYM TC_EA_DOUBLE}
-  TC_IA_ABLE      = $00000400; // Can do ItalisizeAbility  ABLE
+  TC_IA_ABLE      = $00000400; // Can do ItalicizeAbility  ABLE
   {$EXTERNALSYM TC_IA_ABLE}
   TC_UA_ABLE      = $00000800; // Can do UnderlineAbility  ABLE
   {$EXTERNALSYM TC_UA_ABLE}
@@ -3730,7 +3749,7 @@ const
 
 //#if(WINVER >= 0x0501)
 
-// DEVMODE dmDisplayOrientation specifiations
+// DEVMODE dmDisplayOrientation specifications
 
   DMDO_DEFAULT   = 0;
   {$EXTERNALSYM DMDO_DEFAULT}
@@ -3741,7 +3760,7 @@ const
   DMDO_270       = 3;
   {$EXTERNALSYM DMDO_270}
 
-// DEVMODE dmDisplayFixedOutput specifiations
+// DEVMODE dmDisplayFixedOutput specifications
 
   DMDFO_DEFAULT  = 0;
   {$EXTERNALSYM DMDFO_DEFAULT}
@@ -5118,7 +5137,7 @@ const
 
 // The actual size of the DESIGNVECTOR and ENUMLOGFONTEXDV structures
 // is determined by dvNumAxes,
-// MM_MAX_NUMAXES only detemines the maximal size allowed
+// MM_MAX_NUMAXES only determines the maximal size allowed
 
 const
   MM_MAX_AXES_NAMELEN = 16;
@@ -5215,7 +5234,7 @@ type
 
 // The actual size of the AXESLIST and ENUMTEXTMETRIC structure is
 // determined by axlNumAxes,
-// MM_MAX_NUMAXES only detemines the maximal size allowed
+// MM_MAX_NUMAXES only determines the maximal size allowed
 
   PEnumLogFontExDVA = ^TEnumLogFontExDVA;
   tagENUMLOGFONTEXDVA = record
@@ -5521,7 +5540,7 @@ type
   TBlendFunction = _BLENDFUNCTION;
 
 //
-// currentlly defined blend function
+// currently defined blend function
 //
 
 const
@@ -7228,7 +7247,7 @@ type
     // bits to form a packed DIB.
     offBits: DWORD; // Offset to the brush bitmap bits if any
     cbBits: DWORD; // Size of the brush bitmap bits if any
-    elp: EXTLOGPEN; // The extended pen with the style array.
+    elp: EXTLOGPEN32; // The extended pen with the style array.
   end;
   {$EXTERNALSYM tagEMREXTCREATEPEN}
   EMREXTCREATEPEN = tagEMREXTCREATEPEN;
@@ -7838,7 +7857,7 @@ end;
 function MAKEPOINTS(l: DWORD): POINTS;
 begin
   Result.x := LOWORD(l);
-  Result.y := HIWORD(l);  
+  Result.y := HIWORD(l);
 end;
 
 function RGB(r, g, b: BYTE): COLORREF;

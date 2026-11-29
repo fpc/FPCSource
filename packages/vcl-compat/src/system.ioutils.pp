@@ -76,11 +76,10 @@ type
 
 type
   TDirectory = class
-
   protected
-    class function GetFilesAndDirectories(const aPath, aSearchPattern: string;const aSearchOption: TSearchOption; const SearchAttributes: TFileAttributes; const aPredicate: TFilterPredicateLocal): TStringDynArray;  overload; static;
-    class function GetFilesAndDirectories(const aPath, aSearchPattern: string;const aSearchOption: TSearchOption; const SearchAttributes: TFileAttributes; const aPredicate: TFilterPredicateObject): TStringDynArray;  overload; static;
-    class function GetFilesAndDirectories(const aPath, aSearchPattern: string;const aSearchOption: TSearchOption; const SearchAttributes: TFileAttributes; const aPredicate: TFilterPredicate): TStringDynArray;  overload; static;
+    class function GetFilesAndDirectories(const aPath, aSearchPattern: string;
+      const aSearchOption: TSearchOption; const SearchAttributes: TFileAttributes;
+      const aPredicate: TFilterPredicateLocal): TStringDynArray;  static;
   public
     class procedure Copy(const SourceDirName, DestDirName: string); static;
     class procedure CreateDirectory(const aPath: string); static;
@@ -170,6 +169,9 @@ type
     // Return position of first char after \\?\(UNC). Optionally return prefixtype.
     class function SkipExtendedPrefix(const aPath: string; out Prefix: TPathPrefixType): SizeInt; static;
     class function SkipExtendedPrefix(const aPath: String): SizeInt; static;
+  {$ifdef mswindows}
+    class function SkipRoot(const aPath: string): SizeInt; static;
+  {$endif}
   public
     class constructor Create;
     class function IsValidPathChar(const AChar: Char): Boolean; static;
@@ -226,6 +228,7 @@ type
     class function GetRingtonesPath: string; static;
     class function GetSharedRingtonesPath: string; static;
     class function GetTemplatesPath: string;
+    class function Exists(const aPath: string; aFollowLink: Boolean = True): Boolean; static;
     class function GetAttributes(const aPath: string; aFollowLink: Boolean = True): TFileAttributes; static;
     class procedure SetAttributes(const aPath: string; const aAttributes: TFileAttributes); static;
     class function HasExtension(const aPath: string): Boolean; static;
@@ -337,6 +340,8 @@ ResourceString
   SErrFileNotFound  = 'File "%s" does not exist';
   SErrInvalidCharsInPath = 'Filename "%s" contains invalid characters.' ;
   SErrEmptyPath = 'Error: aPath is empty.'  ;
+  SErrDirNotFound = 'Directory "%s" does not exist';
+  SErrDeleteDir = 'Could not delete directory "%s": %s';
 
   {$IfDef Unix}
   errStatFailed = 'Fstat for %a failed. Err.No.: %d';
@@ -505,6 +510,38 @@ begin
   end;
 end;
 
+{$ifdef mswindows}
+class function TPath.SkipRoot(const aPath: string): SizeInt;
+var
+  P, Start: PChar;
+  Skip: SizeInt;
+begin
+  P := PChar(aPath); // Guarantee terminating #0 to avoid explicit length checks.
+  if P[0] in AllowDirectorySeparators then
+    if P[1] in AllowDirectorySeparators then
+    begin
+      Start := P;
+      Inc(P, 2);
+      // UNC: \\server\share, \\?\UNC\server\share, \\.\UNC\server\share. Devices: \\.\devicе, \\?\device.
+      if (P[0] in ['.', '?']) and (P[1] in AllowDirectorySeparators) and
+        (P[2] in ['u', 'U']) and (P[3] in ['n', 'N']) and (P[4] in ['c', 'C']) and (P[5] in AllowDirectorySeparators) then
+        Inc(P, 6);
+      // Skip two slash-delimited components. For UNC — server (P points to) and share, for devices — point/question mark (P points to) and device name.
+      for Skip := 0 to 1 do
+        repeat
+          if P^ = #0 then break;
+          Inc(P); // Includes the slash.
+        until P[-1] in AllowDirectorySeparators; // Breaks on slash.
+      Result := SizeUint(Pointer(P) - Pointer(Start)) div sizeof(Char);
+    end else
+      Result := 1 // One slash.
+  else if (P[0] in ['a' .. 'z', 'A' .. 'Z']) and (P[1] = ':') then
+    Result := 2 + ord(P[2] in AllowDirectorySeparators) // Drive plus maybe slash.
+  else
+    Result := 0;
+end;
+{$endif}
+
 class function TPath.HasValidPathChars(const aPath: string;
   const UseWildcards: Boolean): Boolean;
 var
@@ -585,17 +622,25 @@ begin
 {$IFDEF MSWINDOWS}
   if aPath.ToUpper.StartsWith(PathDelim + PathDelim + '?' + PathDelim + 'UNC' + PathDelim) then
     Result:=TPathPrefixType.pptExtendedUNC
-  else if aPath.StartsWith(PathDelim + PathDelim + '?' + PathDelim) then
+  else if aPath.StartsWith(PathDelim + PathDelim + '?' + PathDelim)
+          or aPath.StartsWith(PathDelim + PathDelim + '.' + PathDelim) then
     Result:=TPathPrefixType.pptExtended
 {$ENDIF}
 end;
 
 class function TPath.IsDriveRooted(const aPath: string): Boolean;
+
+{$IfDef MSWINDOWS}
+var
+  lStart: SizeInt;
+{$EndIf}
+
 begin
   {$IfDef MSWINDOWS}
-    Result:=(Length(aPath) > 1) and
-              (aPath[1] in ['a'..'z', 'A'..'Z']) and
-              (aPath[2] = ':');
+    lStart:=SkipExtendedPrefix(aPath);
+    Result:=(Length(aPath) > lStart) and
+              (aPath[lStart] in ['a'..'z', 'A'..'Z']) and
+              (aPath[lStart+1] = ':');
   {$Else}
     Result:=False;
   {$EndIf}
@@ -603,12 +648,7 @@ end;
 
 class function TPath.IsExtendedPrefixed(const aPath: string): Boolean;
 begin
-{$IfDef MSWINDOWS}
-  Result:=aPath.StartsWith(PathSeparator + PathSeparator + '?' + PathDelim);
-{$Else}
-  Result:=False;
-{$EndIf}
-
+  Result:=GetExtendedPrefix(aPath)<>TPathPrefixType.pptNoPrefix;
 end;
 
 class function TPath.IsRelativePath(const aPath: string): Boolean;
@@ -631,11 +671,11 @@ class function TPath.IsUNCRooted(const aPath: string): Boolean;
 begin
   {$IfDef MSWINDOWS}
   Result:=False;
-  if (Length(aPath)>=3) and (Copy(aPath,1,2)='//') then
-    If (aPath[3]='?') then
+  if (Length(aPath)>=3) and (aPath[1]=PathDelim) and (aPath[2]=PathDelim) then
+    If IsExtendedPrefixed(aPath) then
       Result:=GetExtendedPrefix(aPath) = TPathPrefixType.pptExtendedUNC
     else
-      Result:=IsValidPathChar(aPath[3]);
+      Result:=(aPath[3]<>PathDelim) and IsValidPathChar(aPath[3]);
   {$Else}
     Result:=False;
   {$EndIf}
@@ -784,7 +824,7 @@ Var
                 if (i<=LenPat) then
                   begin
                     repeat
-                      {find a letter (not only first !) which maches pattern[i]}
+                      {find a letter (not only first !) which matches pattern[i]}
                       if UTF8 then
                         begin
                           while (j<=LenName) and
@@ -921,25 +961,30 @@ end;
 
 class function TPath.Combine(const Paths: array of string; const ValidateParams: Boolean = True): string;
 var
-  i: Integer;
+{$ifdef mswindows} nRoot : SizeInt; {$endif}
   Path: String;
 begin
-  if ValidateParams then
-    for i := Low(Paths) to High(Paths) do
-      if not TPath.HasValidPathChars(Paths[i], False) then
-        Raise EInOutArgumentException.CreateFmt(SErrInvalidCharsInPath,[Paths[i]],Path[i]);
   Result := '';
-  for i := High(Paths) downto Low(Paths) do
+  for Path in Paths do
   begin
-    Path := Paths[i];
-    if (Path <> '') then
+    if Path = '' then
+      continue;
+    if ValidateParams and not TPath.HasValidPathChars(Path, False) then
+      Raise EInOutArgumentException.CreateFmt(SErrInvalidCharsInPath,[Path],Path);
+  {$ifdef mswindows}
+    // Path starts with one \: root-relative.
+    if (Path[1] in AllowDirectorySeparators) and ((Length(Path) < 2) or not (Path[2] in AllowDirectorySeparators)) then
     begin
-      if (Result <> '') then
-        Path := AppendPathDelim(Path);
-      Result := Path + Result;
-      if not TPath.IsRelativePath(Result) then
-        Exit;
-    end;
+      nRoot := SkipRoot(Result);
+      if (nRoot > 0) and (Result[nRoot] in AllowDirectorySeparators) then
+        dec(nRoot); // Skip trailing \ if present, as Path already starts with a separator.
+      Result := Copy(Result, 1, nRoot) + Path;
+    end else
+  {$endif}
+    if TPath.IsRelativePath(Path) then
+      Result := AppendPathDelim(Result) + Path
+    else
+      Result := Path;
   end;
 end;
 
@@ -1042,45 +1087,42 @@ class function TPath.IntGetPathRoot(const aPath: string): string;
 
 var
   lPath: string;
-  NeedSeparator: Boolean;
-  aPos, ResLen, len: Integer;
-  PPT: TPathPrefixType;
+  lStart, lServerEnd, lShareEnd, lResLen, lLen: SizeInt;
+  lPrefix: TPathPrefixType;
 
 begin
   lPath:=SetDirSeparators(aPath);
-  len:=Length(lPath);
-  NeedSeparator:=False;
-  aPos:=SkipExtendedPrefix(lPath, PPT);
-  ResLen:=0;
-  if IsDriveRooted(lPath) then  // Drive letter
+  lLen:=Length(lPath);
+  lStart:=SkipExtendedPrefix(lPath, lPrefix);
+  if IsDriveRooted(lPath) then
     begin
-    ResLen:=aPos+1;
-    NeedSeparator:=(Len > 2) and (lPath[aPos]=PathDelim);
-    if NeedSeparator and (PPT in [TPathPrefixType.pptExtended, TPathPrefixType.pptExtendedUNC]) then
-      NeedSeparator:=False;
+    // Prefix and drive, and the separator after the drive if there is one.
+    lResLen:=lStart+1;
+    if (lResLen<lLen) and (lPath[lResLen+1]=PathDelim) then
+      Inc(lResLen);
     end
-  else if IsUNCRooted(aPath) then // UNC aPath
+  else if IsUNCRooted(aPath) then
     begin
-      aPos:=Pos(PathDelim,lPath,3);
-      if aPos > 0 then
-        begin
-        ResLen:=apos;
-        aPos:=Pos(PathDelim,aPath,aPos+1);
-        if aPos>0 then
-          ResLen:=aPos-1
-        end
-      else
-        ResLen:=Len;
+    // Prefix, server and share; a separator after the server only when the share is empty.
+    if lPrefix=TPathPrefixType.pptNoPrefix then
+      lStart:=3;
+    lResLen:=lLen;
+    lServerEnd:=Pos(PathDelim,lPath,lStart);
+    if lServerEnd>0 then
+      begin
+      lShareEnd:=Pos(PathDelim,lPath,lServerEnd+1);
+      if lShareEnd>0 then
+        lResLen:=lShareEnd-1;
+      end;
     end
-  else if aPos<=Len then
+  else
     begin
-    ResLen:= Ord(lPath[aPos]=PathDelim);
-    if aPos<Len then
-      ResLen:=ResLen+Ord(lPath[aPos+1]=PathDelim);
+    // At most two leading separators.
+    lResLen:=0;
+    while (lResLen<2) and (lResLen<lLen) and (lPath[lResLen+1]=PathDelim) do
+      Inc(lResLen);
     end;
-  Result:=Copy(lPath,1,ResLen);
-  if NeedSeparator then
-    Result:=Result+PathDelim;
+  Result:=Copy(lPath,1,lResLen);
 end;
 {$ELSEIF DEFINED(HASAMIGA)}
 class function TPath.IntGetPathRoot(const aPath: string): string;
@@ -1406,7 +1448,7 @@ class function TPath.GetDownloadsPath: string;
 begin
   Result:='';
   {$IfDef MSWINDOWS}
-    Result:=GetWindowsSpecialDir(CSIDL_LOCAL_APPDATA, False);
+    Result:=GetWindowsSpecialDir(FOLDERID_Downloads, False);
   {$ELSE}
     {$IFDEF UNIX}
       Result:=GetSpecialDir(TSpecialDir.sdDownloads);
@@ -1474,6 +1516,11 @@ begin
 
 end;
 
+class function TPath.Exists(const aPath: string; aFollowLink: Boolean): Boolean;
+begin
+  Result:=TDirectory.Exists(aPath, aFollowLink) or TFile.Exists(aPath, aFollowLink);
+end;
+
 class function TPath.GetAttributes(const aPath: string; aFollowLink: Boolean
   ): TFileAttributes;
 begin
@@ -1493,7 +1540,10 @@ end;
 
 class function TPath.IsPathRooted(const aPath: string): Boolean;
 begin
-  Result:=aPath.StartsWith(PathSeparator) or TPath.IsDriveRooted(aPath);
+  Result:=aPath.StartsWith(PathDelim) or TPath.IsDriveRooted(aPath);
+  {$IfDef MSWINDOWS}
+  Result:=Result or aPath.StartsWith('/');
+  {$EndIf}
 end;
 
 { TFile }
@@ -1927,7 +1977,7 @@ begin
     Result:=TFileStream.Create(aPath, {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}Classes.fmCreate or sMode);
   TFileMode.fmOpen:
     begin
-    if Exists(aPath) then
+    if not Exists(aPath) then
       Raise EInOutError.CreateFmt(SErrFileNotFound,[aPath]);
     Result:=TFileStream.Create(aPath,fMode);
     end;
@@ -1967,11 +2017,11 @@ class function TFile.OpenText(const aPath: string): TStreamReader;
 
 var
   F : TFileStream;
-  
+
 begin
   Result:=Nil;
   F:=TFilestream.Create(aPath,fmOpenRead or fmShareDenyWrite);
-  try  
+  try
     Result := TStreamReader.Create(F,BUFFER_SIZE,True);
   except
     F.Free;
@@ -2141,6 +2191,8 @@ class function TDirectory.GetFilesAndDirectories(const aPath,
   aSearchPattern: string; const aSearchOption: TSearchOption;
   const SearchAttributes: TFileAttributes;
   const aPredicate: TFilterPredicateLocal): TStringDynArray;
+const
+   lfaDirectory = {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.faDirectory;
 
   function FilterPredicate(const aPath: string; const SearchRec: TSearchRec): Boolean;
   begin
@@ -2155,40 +2207,23 @@ begin
   IntPath     :=IncludeTrailingPathDelimiter(aPath);
   Result      :=[];
   if (FindFirst(IntPath + aSearchPattern, TFile.FileAttributesToInteger(SearchAttributes), SearchRec) = 0) then
-    repeat
-      if (aSearchOption = TSearchOption.soAllDirectories) and ((SearchRec.Attr and {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.faDirectory) <> 0)
-         and (SearchRec.Name <> '.') and (SearchRec.Name <> '..') then
-        Result:=Result + GetFilesAndDirectories(IntPath + SearchRec.Name, aSearchPattern, aSearchOption, SearchAttributes, aPredicate)
-      else if FilterPredicate(aPath, SearchRec) then
-        Result:=Result + [IntPath + SearchRec.Name];
-    until FindNext(SearchRec) <> 0;
-  {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.FindClose(SearchRec);
-end;
-
-class function TDirectory.GetFilesAndDirectories(const aPath,
-  aSearchPattern: string; const aSearchOption: TSearchOption;
-  const SearchAttributes: TFileAttributes;
-  const aPredicate: TFilterPredicateObject): TStringDynArray;
-
-  function DoFilterPredicate(const aPath: string; const SearchRec: TSearchRec): Boolean;
-  begin
-    Result:=aPredicate(aPath, SearchRec);
-  end;
-
-begin
-  Result:=GetFilesAndDirectories(aPath, aSearchPattern, aSearchOption, SearchAttributes,@DoFilterPredicate);
-end;
-
-class function TDirectory.GetFilesAndDirectories(const aPath,
-  aSearchPattern: string; const aSearchOption: TSearchOption;
-const SearchAttributes: TFileAttributes; const aPredicate: TFilterPredicate
-  ): TStringDynArray;
-  function DoFilterPredicate(const aPath: string; const SearchRec: TSearchRec): Boolean;
-  begin
-    Result:=aPredicate(aPath, SearchRec);
-  end;
-begin
-  Result:=GetFilesAndDirectories(aPath, aSearchPattern, aSearchOption, SearchAttributes, @DoFilterPredicate);
+    try
+      repeat
+        if FilterPredicate(aPath, SearchRec) then
+          Result:=Result + [IntPath + SearchRec.Name];
+      until FindNext(SearchRec) <> 0;
+    finally
+      {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.FindClose(SearchRec);
+    end;
+  if (aSearchOption=TSearchOption.soAllDirectories) and (FindFirst(IntPath + AllFilesMask, lfaDirectory, SearchRec) = 0) then
+    try
+      repeat
+        if SearchRec.IsDirectory and not SearchRec.IsCurrentOrParentDir then
+           Result:=Result + GetFilesAndDirectories(IntPath + SearchRec.Name, aSearchPattern, aSearchOption, SearchAttributes, aPredicate)
+      until FindNext(SearchRec) <> 0;
+   Finally
+     {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.FindClose(SearchRec);
+   end;
 end;
 
 class procedure TDirectory.Copy(const SourceDirName, DestDirName: string);
@@ -2203,8 +2238,8 @@ end;
 
 function DeleteDirectory(const DirectoryName: string; OnlyChildren: boolean): boolean;
 const
-  //Don't follow symlinks on *nix, just delete them
-  DeleteMask = faAnyFile {$ifdef unix} or {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}sysutils.faSymLink{%H-} {$endif unix};
+  //Don't follow symlinks just delete them (note: Windows has symlinks too (and junctions): issue #42561
+  DeleteMask = faAnyFile or {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.faSymLink{%H-};
 var
   FileInfo: TSearchRec;
   CurSrcDir: String;
@@ -2213,31 +2248,69 @@ begin
   Result:=false;
   CurSrcDir:=ExpandFileName(DirectoryName);
   CurSrcDir:=IncludeTrailingPathDelimiter(CurSrcDir);
-  if FindFirst(CurSrcDir+AllFilesMask,DeleteMask,FileInfo)=0 then
+  if {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.FindFirst(CurSrcDir+AllFilesMask,DeleteMask,FileInfo)=0 then begin
     Try
       repeat
         // check if special file
         if (FileInfo.Name='.') or (FileInfo.Name='..') or (FileInfo.Name='') then
           continue;
         CurFilename:=CurSrcDir+FileInfo.Name;
-        if ((FileInfo.Attr and {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}sysutils.faDirectory)>0)
-           {$ifdef unix} and ((FileInfo.Attr and {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}sysutils.faSymLink{%H-})=0) {$endif unix} then begin
-          if not DeleteDirectory(CurFilename,false) then exit;
+        if ((FileInfo.Attr and {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}sysutils.faDirectory)>0) then begin
+          if ((FileInfo.Attr and {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}sysutils.faSymLink{%H-})=0) then begin
+            //regular directory
+            if not DeleteDirectory(CurFilename,false) then exit;
+          end else begin
+            //symlink to directory
+            {$ifdef unix}
+            if not {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.DeleteFile(CurFilename) then exit;
+            {$else}
+            if not {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.RemoveDir(CurFilename) then exit;
+            {$endif}
+          end;
         end else begin
+            //file or symlink to a file
           if not {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.DeleteFile(CurFilename) then exit;
         end;
       until {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.FindNext(FileInfo)<>0;
     finally
       {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.FindClose(FileInfo);
     end;
+  end;
   if (not OnlyChildren) and (not RemoveDir(CurSrcDir)) then exit;
   Result:=true;
 end;
 
 
+// Raises EInOutError for an empty path or invalid characters, EDirectoryNotFoundException for a missing directory
+procedure CheckDeletePath(const aPath: string);
+begin
+  if aPath='' then
+    raise EInOutError.Create(SErrEmptyPath);
+  if not TPath.HasValidPathChars(aPath, False) then
+    raise EInOutError.CreateFmt(SErrInvalidCharsInPath, [aPath]);
+  if not DirectoryExists(aPath) then
+    raise EDirectoryNotFoundException.CreateFmt(SErrDirNotFound, [aPath]);
+end;
+
+
+// Raises EInOutError with the last OS error for a directory that could not be deleted
+procedure RaiseDeleteError(const aPath: string);
+var
+  lCode: Integer;
+  lError: EInOutError;
+begin
+  lCode:=GetLastOSError;
+  lError:=EInOutError.CreateFmt(SErrDeleteDir, [aPath, SysErrorMessage(lCode)]);
+  lError.ErrorCode:=lCode;
+  raise lError;
+end;
+
+
 class procedure TDirectory.Delete(const aPath: string);
 begin
-  RemoveDir(aPath);
+  CheckDeletePath(aPath);
+  if not RemoveDir(aPath) then
+    RaiseDeleteError(aPath);
 end;
 
 
@@ -2245,7 +2318,11 @@ end;
 class procedure TDirectory.Delete(const aPath: string; const Recursive: Boolean);
 begin
   if Recursive then
-    DeleteDirectory(aPath, False)
+    begin
+    CheckDeletePath(aPath);
+    if not DeleteDirectory(aPath, False) then
+      RaiseDeleteError(aPath);
+    end
   else
     TDirectory.Delete(aPath);
 end;
@@ -2354,21 +2431,38 @@ class function TDirectory.GetDirectories(const aPath, aSearchPattern: string;
   const aSearchOption: TSearchOption; const aPredicate: TFilterPredicateLocal
   ): TStringDynArray;
 begin
-  Result:=GetFilesAndDirectories(aPath, aSearchPattern, aSearchOption, [TFileAttribute.faDirectory], aPredicate);
+  Result:=GetFilesAndDirectories(aPath, aSearchPattern,
+    aSearchOption, TFile.IntegerToFileAttributes(faAnyFile),
+    function(const aPath: string; const SearchRec: TSearchRec): Boolean
+    begin
+      Result :=
+        (SearchRec.Attr and {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.faDirectory <> 0) and
+        (SearchRec.Name <> '.') and (SearchRec.Name <> '..');
+      if Result and Assigned(aPredicate) then
+        Result := aPredicate(aPath, SearchRec);
+    end);
 end;
 
 class function TDirectory.GetDirectories(const aPath, aSearchPattern: string;
   const aSearchOption: TSearchOption; const aPredicate: TFilterPredicateObject
   ): TStringDynArray;
 begin
-  Result:=GetFilesAndDirectories(aPath, aSearchPattern, aSearchOption, [TFileAttribute.faDirectory], aPredicate);
+  Result:=GetDirectories(aPath, aSearchPattern, aSearchOption,
+    function(const aPath: string; const SearchRec: TSearchRec): Boolean
+    begin
+      Result := aPredicate(aPath, SearchRec);
+    end);
 end;
 
 class function TDirectory.GetDirectories(const aPath, aSearchPattern: string;
   const aSearchOption: TSearchOption; const aPredicate: TFilterPredicate
   ): TStringDynArray;
 begin
-  Result:=GetFilesAndDirectories(aPath, aSearchPattern, aSearchOption, [TFileAttribute.faDirectory], aPredicate);
+  Result:=GetDirectories(aPath, aSearchPattern, aSearchOption,
+    function(const aPath: string; const SearchRec: TSearchRec): Boolean
+    begin
+      Result := aPredicate(aPath, SearchRec);
+    end);
 end;
 
 class function TDirectory.GetDirectories(const aPath: string;
@@ -2450,22 +2544,35 @@ class function TDirectory.GetFiles(const aPath, aSearchPattern: string;
   ): TStringDynArray;
 begin
   Result:=GetFilesAndDirectories(aPath, aSearchPattern, aSearchOption,
-                                   TFile.IntegerToFileAttributes(faAnyFile) - [TFileAttribute.faDirectory],
-                                   aPredicate);
+    TFile.IntegerToFileAttributes(faAnyFile) - [TFileAttribute.faDirectory],
+    function(const aPath: string; const SearchRec: TSearchRec): Boolean
+    begin
+      Result := SearchRec.Attr and {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.faDirectory = 0;
+      if Result and Assigned(aPredicate) then
+        Result := aPredicate(aPath, SearchRec);
+    end);
 end;
 
 class function TDirectory.GetFiles(const aPath, aSearchPattern: string;
   const aSearchOption: TSearchOption; const aPredicate: TFilterPredicateObject
   ): TStringDynArray;
 begin
-  Result:=GetFiles(aPath, aSearchPattern, aSearchOption, aPredicate);
+  Result:=GetFiles(aPath, aSearchPattern, aSearchOption,
+    function(const aPath: string; const SearchRec: TSearchRec): Boolean
+    begin
+      Result := aPredicate(aPath, SearchRec);
+    end);
 end;
 
 class function TDirectory.GetFiles(const aPath, aSearchPattern: string;
   const aSearchOption: TSearchOption; const aPredicate: TFilterPredicate
   ): TStringDynArray;
 begin
-  Result:=GetFiles(aPath, aSearchPattern, aSearchOption, aPredicate);
+  Result:=GetFiles(aPath, aSearchPattern, aSearchOption,
+    function(const aPath: string; const SearchRec: TSearchRec): Boolean
+    begin
+      Result := aPredicate(aPath, SearchRec);
+    end);
 end;
 
 class function TDirectory.GetFiles(const aPath: string;
@@ -2531,13 +2638,23 @@ class function TDirectory.GetFileSystemEntries(const aPath,
   aSearchPattern: string; const aPredicate: TFilterPredicateObject
   ): TStringDynArray;
 begin
-  Result:=GetFilesAndDirectories(aPath, aSearchPattern, TSearchOption.soTopDirectoryOnly, TFile.IntegerToFileAttributes(faAnyFile), aPredicate);
+  Result:=GetFilesAndDirectories(aPath, aSearchPattern,
+    TSearchOption.soTopDirectoryOnly, TFile.IntegerToFileAttributes(faAnyFile),
+    function(const aPath: string; const SearchRec: TSearchRec): Boolean
+    begin
+      Result := aPredicate(aPath, SearchRec);
+    end);
 end;
 
 class function TDirectory.GetFileSystemEntries(const aPath,
   aSearchPattern: string; const aPredicate: TFilterPredicate): TStringDynArray;
 begin
-  Result:=GetFilesAndDirectories(aPath, aSearchPattern,  TSearchOption.soTopDirectoryOnly, TFile.IntegerToFileAttributes(faAnyFile), aPredicate);
+  Result:=GetFilesAndDirectories(aPath, aSearchPattern,
+    TSearchOption.soTopDirectoryOnly, TFile.IntegerToFileAttributes(faAnyFile),
+    function(const aPath: string; const SearchRec: TSearchRec): Boolean
+    begin
+      Result := aPredicate(aPath, SearchRec);
+    end);
 end;
 
 class function TDirectory.GetFileSystemEntries(const aPath: string;
@@ -2551,14 +2668,22 @@ class function TDirectory.GetFileSystemEntries(const aPath: string;
   const aSearchOption: TSearchOption; const aPredicate: TFilterPredicateObject
   ): TStringDynArray;
 begin
-  Result:=GetFilesAndDirectories(aPath, '*', aSearchOption, TFile.IntegerToFileAttributes(faAnyFile),aPredicate);
+  Result:=GetFilesAndDirectories(aPath, '*', aSearchOption, TFile.IntegerToFileAttributes(faAnyFile),
+    function(const aPath: string; const SearchRec: TSearchRec): Boolean
+    begin
+      Result := aPredicate(aPath, SearchRec);
+    end);
 end;
 
 class function TDirectory.GetFileSystemEntries(const aPath: string;
   const aSearchOption: TSearchOption; const aPredicate: TFilterPredicate
   ): TStringDynArray;
 begin
-  Result:=GetFilesAndDirectories(aPath, '*', aSearchOption, TFile.IntegerToFileAttributes(faAnyFile),aPredicate);
+  Result:=GetFilesAndDirectories(aPath, '*', aSearchOption, TFile.IntegerToFileAttributes(faAnyFile),
+    function(const aPath: string; const SearchRec: TSearchRec): Boolean
+    begin
+      Result := aPredicate(aPath, SearchRec);
+    end);
 end;
 
 class procedure TDirectory.ForAllEntries(const aPath, aPattern: string; const aBefore, aAfter: TFilterPredicateLocal; aRecursive: Boolean);
@@ -2595,10 +2720,10 @@ var
   sr: TSearchRec;
 begin
   Result:=True;
-  if (FindFirst(aPath, faAnyFile, sr) = 0) then
+  if (FindFirst(aPath + AllFilesMask, faAnyFile, sr) = 0) then
     repeat
       Result:=(sr.Name = '.') or (sr.Name = '..');
-    until Result and (FindNext(sr) = 0);
+    until not Result or (FindNext(sr) <> 0);
   {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.FindClose(sr);
 end;
 

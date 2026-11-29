@@ -10,7 +10,7 @@
 {                                                          }
 {****************[ THIS CODE IS FREEWARE ]*****************}
 {                                                          }
-{     This sourcecode is released for the purpose to       }
+{     This source code is released for the purpose to      }
 {   promote the pascal language on all platforms. You may  }
 {   redistribute it and/or modify with the following       }
 {   DISCLAIMER.                                            }
@@ -52,12 +52,6 @@ UNIT UMsgBox;
 UNIT MsgBox;
 {$endif FV_UNICODE}
 {$ENDIF FPC_DOTTEDUNITS}
-
-{2.0 compatibility}
-{$ifdef VER2_0}
-  {$macro on}
-  {$define resourcestring := const}
-{$endif}
 
 {<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>}
                                   INTERFACE
@@ -113,7 +107,7 @@ USES objects,                                 { Standard GFV units }
 {---------------------------------------------------------------------------}
 CONST
    mfWarning      = $0000;                            { Display a Warning box }
-   mfError        = $0001;                            { Dispaly a Error box }
+   mfError        = $0001;                            { Display a Error box }
    mfInformation  = $0002;                            { Display an Information Box }
    mfConfirmation = $0003;                            { Display a Confirmation Box }
 
@@ -221,7 +215,12 @@ var
   ButtonName: array[0..3] of string[40];
 {$endif FV_UNICODE}
 
-resourcestring  sConfirm='Confirm';
+{$ifdef USE_RESOURCESTRING}
+  resourcestring
+{$else}
+  const
+{$endif}
+                sConfirm='Confirm';
                 sError='Error';
                 sInformation='Information';
                 sWarning='Warning';
@@ -325,11 +324,11 @@ BEGIN
      Insert(New(PLabel, Init(R, ALabel, Control)));   { Insert label }
      R.Assign(Size.X - 24, Size.Y - 4, Size.X - 14,
        Size.Y - 2);                                   { Assign screen area }
-     Insert(New(PButton, Init(R, 'O~K~', cmOk,
+     Insert(New(PButton, Init(R, slOK, cmOk,
        bfDefault)));                                  { Insert okay button }
      Inc(R.A.X, 12);                                  { New start x position }
      Inc(R.B.X, 12);                                  { New end x position }
-     Insert(New(PButton, Init(R, 'Cancel', cmCancel,
+     Insert(New(PButton, Init(R, slCancel, cmCancel,
        bfNormal)));                                   { Insert cancel button }
      Inc(R.A.X, 12);                                  { New start x position }
      Inc(R.B.X, 12);                                  { New end x position }

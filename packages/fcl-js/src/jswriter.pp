@@ -1,16 +1,16 @@
 { *********************************************************************
     This file is part of the Free Component Library (FCL)
     Copyright (c) 2016 Michael Van Canneyt.
-       
+
     Javascript minifier
-            
+
     See the file COPYING.FPC, included in this distribution,
     for details about the copyright.
-                   
+
     This program is distributed in the hope that it will be useful,
     but WITHOUT ANY WARRANTY; without even the implied warranty of
     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-                                
+
   **********************************************************************}
 {$IFNDEF FPC_DOTTEDUNITS}
 unit jswriter;
@@ -182,6 +182,7 @@ Type
     FOptions: TWriteOptions;
     FSkipCurlyBrackets : Boolean;
     FSkipRoundBrackets : Boolean;
+    FSkipCommaBrackets : Boolean; // e.g. "var a=0,b=1" does not need brackets
     FWriter: TTextWriter;
     function GetUseUTF8: Boolean;
     procedure SetOptions(AValue: TWriteOptions);
@@ -284,14 +285,13 @@ begin
   // conversion magic
   SetCodePage(RawByteString(Result), CP_ACP, False);
 end;
+{$endif}
 
 {$ifndef FPC_DOTTEDUNITS}
 function LeftStr(const s: UnicodeString; Count: SizeInt): UnicodeString; overload;
 begin
   Result:=copy(s,1,Count);
 end;
-{$endif}
-
 {$endif}
 
 function QuoteJSString(const S: TJSString; Quote: TJSChar): TJSString;
@@ -525,17 +525,17 @@ end;
 procedure TJSWriter.Write(const U: UnicodeString);
 
 Var
-  S : UTF8String;
+  s : TJSWriterString;
 
 begin
   //system.writeln('TJSWriter.Write unicodestring=',U);
   WriteIndent;
   if UseUTF8 then
     begin
-    S:=UTF16ToUTF8(U);
-    if S='' then exit;
-    FLinePos:=FLinePos+Writer.Write(S);
-    FLastChar:=AnsiChar(S[length(S)]);
+    s:=UTF16ToUTF8(U);
+    if s='' then exit;
+    FLinePos:=FLinePos+Writer.Write(s);
+    FLastChar:=AnsiChar(s[length(s)]);
     end
   else if U<>'' then
     begin
@@ -604,7 +604,7 @@ function TJSWriter.EscapeString(const S: TJSString; Quote: TJSEscapeQuote
 Var
   I,J,L : Integer;
   R: TJSString;
-  c: WideChar;
+  c: Word;
 begin
   //system.writeln('TJSWriter.EscapeString "',S,'"');
   I:=1;
@@ -613,27 +613,30 @@ begin
   L:=Length(S);
   While I<=L do
     begin
-    c:=S[I];
-    if (c in [#0..#31,'"','''','\'])
-        or (c>=#$ff00) or ((c>=#$D800) and (c<=#$DFFF)) then
+    c:=ord(S[I]);
+    if (c in [0..31,ord('"'),ord(''''),ord('\')])
+        or (c>=$ff00)
+        or ((c>=$D800) and (c<=$DFFF))
+        or (c=$1680) or ((c>=$2000) and (c<=$200A)) or (c=$2028) or (c=$205F) or (c=$3000) // whitespaces
+    then
       begin
       R:=R+Copy(S,J,I-J);
       Case c of
-        '\' : R:=R+'\\';
-        '"' : if Quote=jseqSingle then R:=R+'"' else R:=R+'\"';
-        '''': if Quote=jseqDouble then R:=R+'''' else R:=R+'\''';
-        #0..#7,#11,#14..#31: R:=R+'\x'+TJSString(hexStr(ord(c),2));
-        #8  : R:=R+'\b';
-        #9  : R:=R+'\t';
-        #10 : R:=R+'\n';
-        #12 : R:=R+'\f';
-        #13 : R:=R+'\r';
-        #$D800..#$DBFF:
+        ord('\') : R:=R+'\\';
+        ord('"') : if Quote=jseqSingle then R:=R+'"' else R:=R+'\"';
+        ord(''''): if Quote=jseqDouble then R:=R+'''' else R:=R+'\''';
+        0..7,11,14..31: R:=R+'\x'+TJSString(hexStr(ord(c),2));
+        8  : R:=R+'\b';
+        9  : R:=R+'\t';
+        10 : R:=R+'\n';
+        12 : R:=R+'\f';
+        13 : R:=R+'\r';
+        $D800..$DBFF:
           begin
           if (I<L) then
             begin
-            c:=S[I+1];
-            if (c>=#$DC00) and (c<=#$DFFF) then
+            c:=ord(S[I+1]);
+            if (c>=$DC00) and (c<=$DFFF) then
               begin
               // surrogate, two WideChar codepoint
               R:=R+Copy(S,I,2);
@@ -647,14 +650,15 @@ begin
             end
           else
             // high surrogate without low surrogate at end of string, cannot be encoded as UTF-8 -> encode as hex
-            R:=R+'\u'+TJSString(HexStr(ord(c),4));
+            R:=R+'\u'+TJSString(HexStr(c,4));
           end;
-        #$DC00..#$DFFF:
+        $DC00..$DFFF:
           begin
             // low surrogate without high surrogate, cannot be encoded as UTF-8 -> encode as hex
-            R:=R+'\u'+TJSString(HexStr(ord(c),4));
+            R:=R+'\u'+TJSString(HexStr(c,4));
           end;
-        #$FF00..#$FFFF: R:=R+'\u'+TJSString(HexStr(ord(c),4));
+      else
+        R:=R+'\u'+TJSString(HexStr(c,4));
       end;
       J:=I+1;
       end;
@@ -1439,12 +1443,14 @@ procedure TJSWriter.WriteBinary(El: TJSBinary);
 var
   ElC: TClass;
   S : String;
+  IsCommaExpr, IsCommaList: Boolean;
 
   procedure WriteRight(Bin: TJSBinary);
   begin
     FSkipRoundBrackets:=(Bin.B.ClassType=ElC)
           and ((ElC=TJSLogicalOrExpression)
             or (ElC=TJSLogicalAndExpression));
+    FSkipCommaBrackets:=IsCommaList and (Bin.B is TJSCommaExpression);
     Write(S);
     WriteJS(Bin.B);
     Writer.CurElement:=Bin;
@@ -1460,23 +1466,31 @@ begin
   {$IFDEF VerboseJSWriter}
   System.writeln('TJSWriter.WriteBinary SkipRoundBrackets=',FSkipRoundBrackets);
   {$ENDIF}
-  WithBrackets:=not FSkipRoundBrackets;
+  ElC:=El.ClassType;
+  IsCommaExpr:=ElC=TJSCommaExpression;
+  IsCommaList:=IsCommaExpr and FSkipCommaBrackets;
+  FSkipCommaBrackets:=false;
+  if IsCommaExpr then
+    // a comma expression inside another expression needs brackets, e.g. "a = (b, c)",
+    // except a var declaration list, e.g. "var a = 1, b = 2, c = 3"
+    WithBrackets:=not IsCommaList
+  else
+    WithBrackets:=not FSkipRoundBrackets;
   if WithBrackets then
     Write('(');
   FSkipRoundBrackets:=false;
-  ElC:=El.ClassType;
   Left:=El.A;
   AllowCompact:=False;
 
   S:='';
-  if (El is TJSBinaryExpression) then
+  if ElC.InheritsFrom(TJSBinaryExpression) then
     begin
     S:=TJSBinaryExpression(El).OperatorString;
     AllowCompact:=TJSBinaryExpression(El).AllowCompact;
     end;
   If Not (AllowCompact and (woCompact in Options)) then
     begin
-    if El is TJSCommaExpression then
+    if IsCommaExpr then
       S:=S+' '
     else
       S:=' '+S+' ';
@@ -1517,7 +1531,8 @@ begin
       end;
     end
   else
-    begin;
+    begin
+    FSkipCommaBrackets:=IsCommaList and (Left is TJSCommaExpression);
     WriteJS(Left);
     Writer.CurElement:=El;
     end;
@@ -2058,8 +2073,9 @@ Const
   Keywords : Array[TJSVarType] of string = ('var','let','const');
 
 begin
-  Write(Keywords[el.varType]+' ');
+  Write(Keywords[El.varType]+' ');
   FSkipRoundBrackets:=true;
+  FSkipCommaBrackets:=El.VarDecl is TJSCommaExpression; // e.g. "var a = 1, b = 2"
   WriteJS(El.VarDecl);
 end;
 
@@ -2249,7 +2265,7 @@ begin
       continue;
       end;
     else
-      // ignore low/high surrogate, CurColumn is AnsiChar index, not codepoint
+      // ignore low/high surrogate, CurColumn is WideChar index, not codepoint
       inc(FCurColumn);
     end;
     inc(p);
@@ -2289,7 +2305,7 @@ end;
 function TTextWriter.WriteLn(const S: TJSWriterString): Integer;
 begin
   Result:=Write(S);
-{$IFDEF PAS2JS}  
+{$IFDEF PAS2JS}
   Result:=Result+Write(LineBreak);
 {$ELSE}
 {$IF SIZEOF(Char)=1}

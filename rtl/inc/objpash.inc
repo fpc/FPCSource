@@ -32,11 +32,26 @@
     type
       TextFile = Text;
 
-      PGuid = ^TGuid;
+       // "Maximum" available stringtype : Shortstring, AnsiString or UnicodeString
+      {$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
+      
+      {$IFNDEF UNICODERTL}
+      RTLString = ansistring;
+      {$ELSE UNICODERTL}
+      RTLString = unicodestring;
+      {$ENDIF UNICODERTL}
+ 
+      {$else FPC_HAS_FEATURE_ANSISTRINGS}
 
-      { TGuid }
+      RTLString = shortstring; 
+ 
+      {$endif FPC_HAS_FEATURE_ANSISTRINGS}
 
-      TGuid = packed record
+      PGUID = ^TGUID;
+
+      { TGUID }
+
+      TGUID = packed record
       Public
         class operator =(const aLeft, aRight: TGUID): Boolean;
         class operator <>(const aLeft, aRight: TGUID): Boolean; inline;
@@ -44,7 +59,10 @@
         class function Create(const aData; aBigEndian: Boolean = False): TGUID; overload; static;
         class function Create(const aData: array of Byte; aStartIndex: Cardinal; aBigEndian: Boolean = False): TGUID; overload; static;
         class function Create(const aData : PByte; aBigEndian: Boolean = False): TGUID; overload; static;
+        class function FromString(const S : ShortString; Out GUID : TGUID) : Boolean; static;
         function IsEmpty: Boolean;
+        function AsString : ShortString;
+
       Public
          case integer of
             1 : (
@@ -140,7 +158,7 @@
        TVmt = record
          vInstanceSize: SizeInt;
          vInstanceSize2: SizeInt;
-         vParentRef: {$ifdef VER3_0}PVmt{$else}PPVmt{$endif};
+         vParentRef: PPVmt;
          vClassName: PShortString;
          vDynamicTable: Pointer;
          vMethodTable: Pointer;
@@ -184,11 +202,18 @@
        private
          function GetIID: pguid; inline;
          function GetIIDStr: pshortstring; inline;
+{$ifndef VER3_2}
+         function GetITypeInfo: Pointer; inline;
+{$endif VER3_2}
        public
          property IID: pguid read GetIID;
          property IIDStr: pshortstring read GetIIDStr;
+{$ifndef VER3_2}
+         { the type information of the interface: a PTypeInfo of unit TypInfo }
+         property ITypeInfo: Pointer read GetITypeInfo;
+{$endif VER3_2}
        public
-         IIDRef      : {$IFNDEF VER3_0}^{$ENDIF}pguid; { if assigned(IID) then Com else Corba}
+         IIDRef      : ^pguid; { if assigned(IID) then Com else Corba}
          VTable      : Pointer;
          case integer of
            1 : (
@@ -196,8 +221,11 @@
                );
            2 : (
                 IOffsetAsCodePtr: CodePointer;
-                IIDStrRef   : {$IFNDEF VER3_0}^{$ENDIF}pshortstring; { never nil. Com: upper(GuidToString(IID^)) }
+                IIDStrRef   : ^pshortstring; { never nil. Com: upper(GuidToString(IID^)) }
                 IType       : tinterfaceentrytype;
+{$ifndef VER3_2}
+                ITypeInfoRef: PPointer; { never nil }
+{$endif VER3_2}
                );
        end;
 
@@ -219,37 +247,38 @@
          class operator <=(const aLeft, aRight: TMethod): Boolean; inline;
        end;
 
-       // "Maximum" available stringtype : Shortstring, AnsiString or WideString
-       {$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
 
-       {$IFNDEF UNICODERTL}
-       RTLString = ansistring;
-       {$ELSE UNICODERTL}
-       RTLString = unicodestring;
-       {$ENDIF UNICODERTL}
 
-       {$else FPC_HAS_FEATURE_ANSISTRINGS}
-
-       RTLString = shortstring;
-
-       {$endif FPC_HAS_FEATURE_ANSISTRINGS}
-       
        // Dispatch needs a DWord as the first 4 bytes in its untyped parameter.
        // Note that this is different from Delphi, which uses only a word.
        TDispatchMessage = record
          MsgID: DWord;
-       end;  
+       end;
 
        TObject = class
-       {$IFDEF SYSTEM_HAS_FEATURE_MONITOR}
+       {$IFDEF FPC_HAS_FEATURE_MONITOR}
        strict private
           _MonitorData : Pointer;
        private
           function SetMonitorData(aData,aCheckOld : Pointer) : Pointer; inline;
           function GetMonitorData: Pointer; inline;
        {$ENDIF}
+       strict private
+          class procedure InitZeroedInstance(instance : pointer);
        protected
           function GetDisposed : Boolean; inline;
+          Property Disposed : Boolean Read GetDisposed;
+      {$IFDEF ENABLE_OBJECTHOOK}
+       public
+          Type
+             TObjectHook = procedure(aObject : TObject);
+          class var
+             AllocateObjectHook : TObjectHook;
+             DestroyObjectHook : TObjectHook;
+       {$ENDIF}
+       public
+          const SystemHasExtendedRTTI = {$IFDEF ENABLE_DELPHI_RTTI}True{$ELSE}False{$ENDIF};
+
        public
           { please don't change the order of virtual methods, because
             their vmt offsets are used by some assembler code which uses
@@ -269,7 +298,13 @@
           class function ClassType : tclass;{$ifdef SYSTEMINLINE}inline;{$endif}
           class function ClassInfo : pointer;
           class function ClassName : shortstring;
-          class function ClassNameIs(const name : RTLString) : boolean;
+          {$IF SIZEOF(CHAR)=2}
+          class function ClassNameIs(const name : AnsiString) : boolean; overload; {$ifdef SYSTEMINLINE}inline;{$endif}
+          {$ENDIF}
+          {$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
+	  class function ClassNameIs(const name : RTLString) : boolean; overload;  {$ifdef SYSTEMINLINE}inline;{$endif}
+          {$endif FPC_HAS_FEATURE_ANSISTRINGS}
+          class function ClassNameIs(const name : ShortString) : boolean;
           class function ClassParent : tclass;{$ifdef SYSTEMINLINE}inline;{$endif}
           class function InstanceSize : SizeInt;// {$ifdef SYSTEMINLINE}inline;{$endif}
           class function InheritsFrom(aclass : tclass) : boolean;
@@ -277,6 +312,8 @@
 
           class function MethodAddress(const name : shortstring) : codepointer;
           class function MethodName(address : codepointer) : shortstring;
+          class procedure GetLastCastErrorInfo(out aFrom,aTo : shortstring); static;
+
           function FieldAddress(const name : shortstring) : pointer;
 
           { new since Delphi 4 }
@@ -304,7 +341,7 @@
           class function QualifiedClassName: RTLString;
           Procedure DisposeOf; inline;
           Procedure CheckDisposed; inline;
-          Property Disposed : Boolean Read GetDisposed;
+
           function Equals(Obj: TObject) : boolean;virtual;
           function GetHashCode: PtrInt;virtual;
           function ToString: RTLString; virtual;
@@ -352,8 +389,7 @@
 
        TInterfacedObject = class(TObject,IUnknown)
        protected
-          FRefCount : longint;
-          FDestroyCount : longint;
+          FRefCount : longint; { -1 = destroying. }
           { implement methods of IUnknown }
           function QueryInterface({$IFDEF FPC_HAS_CONSTREF}constref{$ELSE}const{$ENDIF} iid : tguid;out obj) : longint;{$IFNDEF WINDOWS}cdecl{$ELSE}stdcall{$ENDIF};
           function _AddRef : longint;{$IFNDEF WINDOWS}cdecl{$ELSE}stdcall{$ENDIF};
@@ -393,7 +429,7 @@
            function _Release : longint;{$IFNDEF WINDOWS}cdecl{$ELSE}stdcall{$ENDIF};
        end;
 
-       
+
        TInterfaceThunk = Class(TInterfacedObject)
        Public
          Type
@@ -405,15 +441,18 @@
            end;
            PArgData = ^TargData;
          TThunkCallBack = Procedure(aInstance: Pointer; aMethod,aCount : Longint; aData : PArgData) of object;
-       Private  
+         TQueryInterfaceCallback = procedure(iid : tguid;out Result : longint;out aIntf) of object;
+       Private
+         FOnQueryInterface : TQueryInterfaceCallback;
          FCallback : TThunkCallback;
-       Protected  
+       Protected
          function QueryInterface({$IFDEF FPC_HAS_CONSTREF}constref{$ELSE}const{$ENDIF} iid : tguid;out obj) : longint;{$IFNDEF WINDOWS}cdecl{$ELSE}stdcall{$ENDIF};
          Procedure Thunk(aMethod: Longint; aCount : Longint; aData : PArgData); virtual;
-       Public  
+       Public
          constructor create(aCallBack : TThunkCallback);
          function InterfaceVMTOffset : word; virtual;
-       end;  
+         property OnQueryInterface : TQueryInterfaceCallback read FOnQueryInterface Write FOnQueryInterface;
+       end;
        TInterfaceThunkClass = class of TInterfaceThunk;
 
        { some pointer definitions }
@@ -499,6 +538,10 @@
          refcount   : Longint;
          Framecount : Longint;
          Frames     : PCodePointer;
+         { setjmp exceptions: parent of the exception frame the exception unwinds to;
+           win64 SEH: stack position of the unwind in progress, nil once it reached
+           its target }
+         UnwindFrame : Pointer;
 {$ifdef FPC_USE_WIN32_SEH}
          SEHFrame   : Pointer;
          ExceptRec  : Pointer;
@@ -553,16 +596,8 @@
                                   Attribute support
      *****************************************************************************}
   Type
-  {$PUSH}
-  { disable the warning that the constructor should be public }
-  {$WARN 3018 OFF}
   TCustomAttribute = class(TObject)
-  private
-    { if the user wants to use a parameterless constructor they need to
-      explicitely declare it in their type }
-    constructor Create;
   end;
-  {$POP}
 
   TUnimplementedAttribute = class(TCustomAttribute)
   public
@@ -589,7 +624,7 @@
   {*****************************************************************************
                                 TMonitor support
    *****************************************************************************}
-  {$IFDEF SYSTEM_HAS_FEATURE_MONITOR}
+  {$IFDEF FPC_HAS_FEATURE_MONITOR}
   Type
 
   PPMonitor = ^PMonitor;
@@ -654,7 +689,7 @@
   // Will set Do(S|G)etMonitorObjectData fields on aNew, and returns the old manager
   function SetMonitorManager (var aNew : TMonitorManager) : TMonitorManager;
   function GetMonitorManager : TMonitorManager;
-  {$ENDIF}
+  {$ENDIF FPC_HAS_FEATURE_MONITOR}
 
 {$endif FPC_HAS_FEATURE_CLASSES}
 
@@ -762,15 +797,15 @@ Type
   end;
   TPtrWrapperArray = Array of TPtrWrapper;
 
-  { Generic array type. 
-    Slightly Less useful in FPC, since dyn array compatibility is at the element level. 
+  { Generic array type.
+    Slightly Less useful in FPC, since dyn array compatibility is at the element level.
     But still useful for generic methods and of course Delphi compatibility}
   generic TArray<T> = array of T;
 
 
   TMarshal = class sealed
   public
-    Type 
+    Type
       TUnicodeCharArray = Array of UnicodeChar;
       Tint8Array = Array of int8;
       Tint16Array = Array of int16;
@@ -780,7 +815,7 @@ Type
       TUint16Array = Array of Uint16;
       TUint32Array = Array of Uint32;
       TUint64Array = Array of Uint64;
-      
+
   Public
     constructor Create;
 

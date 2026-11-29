@@ -81,12 +81,13 @@ Unit rawasmtext;
       { aasm }
       cpuinfo,aasmtai,aasmdata,aasmcpu,
       { symtable }
-      symconst,symbase,symtype,symsym,symtable,symdef,symutil,
+      symconst,symbase,symtype,symsym,symtable,symdef,symutil,symcpu,
       { parser }
       scanner,pbase,
       procinfo,
       rabase,rautils,
       cgbase,cgutils,cgobj,
+      hlcgobj,hlcgcpu,
       { wasm }
       itcpuwasm
       ;
@@ -166,7 +167,7 @@ Unit rawasmtext;
         tmpS: string;
         tmpI, tmpCode: Integer;
       begin
-        c:=scanner.c;
+        c:=current_scanner.c;
         { save old token and reset new token }
         prevasmtoken:=actasmtoken;
         actasmtoken:=AS_NONE;
@@ -716,6 +717,10 @@ Unit rawasmtext;
 
 
     function twasmreader.HandlePlainInstruction: TWasmInstruction;
+      var
+        srsym: tsym;
+        srsymtable: TSymtable;
+        globsym: TWasmGlobalAsmSymbol;
       begin
         result:=nil;
         case actasmtoken of
@@ -782,7 +787,9 @@ Unit rawasmtext;
                 a_i32_extend16_s,
                 a_i64_extend8_s,
                 a_i64_extend16_s,
-                a_i64_extend32_s:
+                a_i64_extend32_s,
+
+                a_atomic_fence:
                   ;
                 { instructions with an integer const operand }
                 a_i32_const,
@@ -854,7 +861,82 @@ Unit rawasmtext;
                 a_i32_store16,
                 a_i64_store8,
                 a_i64_store16,
-                a_i64_store32:
+                a_i64_store32,
+
+                a_memory_atomic_notify,
+                a_memory_atomic_wait32,
+                a_memory_atomic_wait64,
+
+                a_i32_atomic_load,
+                a_i64_atomic_load,
+                a_i32_atomic_load8_u,
+                a_i32_atomic_load16_u,
+                a_i64_atomic_load8_u,
+                a_i64_atomic_load16_u,
+                a_i64_atomic_load32_u,
+                a_i32_atomic_store,
+                a_i64_atomic_store,
+                a_i32_atomic_store8,
+                a_i32_atomic_store16,
+                a_i64_atomic_store8,
+                a_i64_atomic_store16,
+                a_i64_atomic_store32,
+
+                a_i32_atomic_rmw_add,
+                a_i64_atomic_rmw_add,
+                a_i32_atomic_rmw8_add_u,
+                a_i32_atomic_rmw16_add_u,
+                a_i64_atomic_rmw8_add_u,
+                a_i64_atomic_rmw16_add_u,
+                a_i64_atomic_rmw32_add_u,
+
+                a_i32_atomic_rmw_sub,
+                a_i64_atomic_rmw_sub,
+                a_i32_atomic_rmw8_sub_u,
+                a_i32_atomic_rmw16_sub_u,
+                a_i64_atomic_rmw8_sub_u,
+                a_i64_atomic_rmw16_sub_u,
+                a_i64_atomic_rmw32_sub_u,
+
+                a_i32_atomic_rmw_and,
+                a_i64_atomic_rmw_and,
+                a_i32_atomic_rmw8_and_u,
+                a_i32_atomic_rmw16_and_u,
+                a_i64_atomic_rmw8_and_u,
+                a_i64_atomic_rmw16_and_u,
+                a_i64_atomic_rmw32_and_u,
+
+                a_i32_atomic_rmw_or,
+                a_i64_atomic_rmw_or,
+                a_i32_atomic_rmw8_or_u,
+                a_i32_atomic_rmw16_or_u,
+                a_i64_atomic_rmw8_or_u,
+                a_i64_atomic_rmw16_or_u,
+                a_i64_atomic_rmw32_or_u,
+
+                a_i32_atomic_rmw_xor,
+                a_i64_atomic_rmw_xor,
+                a_i32_atomic_rmw8_xor_u,
+                a_i32_atomic_rmw16_xor_u,
+                a_i64_atomic_rmw8_xor_u,
+                a_i64_atomic_rmw16_xor_u,
+                a_i64_atomic_rmw32_xor_u,
+
+                a_i32_atomic_rmw_xchg,
+                a_i64_atomic_rmw_xchg,
+                a_i32_atomic_rmw8_xchg_u,
+                a_i32_atomic_rmw16_xchg_u,
+                a_i64_atomic_rmw8_xchg_u,
+                a_i64_atomic_rmw16_xchg_u,
+                a_i64_atomic_rmw32_xchg_u,
+
+                a_i32_atomic_rmw_cmpxchg,
+                a_i64_atomic_rmw_cmpxchg,
+                a_i32_atomic_rmw8_cmpxchg_u,
+                a_i32_atomic_rmw16_cmpxchg_u,
+                a_i64_atomic_rmw8_cmpxchg_u,
+                a_i64_atomic_rmw16_cmpxchg_u,
+                a_i64_atomic_rmw32_cmpxchg_u:
                   begin
                     { TODO: parse the optional memarg operand }
                     result.ops:=1;
@@ -894,13 +976,79 @@ Unit rawasmtext;
                         result.operands[1].opr.val:=actinttoken;
                         Consume(AS_INTNUM);
                       end;
-                    {TODO:AS_ID}
+                    AS_ID:
+                      begin
+                        case actasmpattern of
+                          '$'+STACK_POINTER_SYM:
+                            begin
+                              result.ops:=1;
+                              result.operands[1].opr.typ:=OPR_SYMBOL;
+                              result.operands[1].opr.symbol:=thlcgwasm(hlcg).RefStackPointerSym;
+                              Consume(AS_ID);
+                            end;
+                          '$'+TLS_SIZE_SYM,
+                          '$'+TLS_ALIGN_SYM,
+                          '$'+TLS_BASE_SYM:
+                            begin
+                              globsym:=TWasmGlobalAsmSymbol(
+                                current_asmdata.RefAsmSymbolByClass(
+                                  TWasmGlobalAsmSymbol,
+                                  Copy(actasmpattern,2,Length(actasmpattern)-1),
+                                  AT_WASM_GLOBAL));
+                              globsym.WasmGlobalType:=wbt_i32;
+                              result.ops:=1;
+                              result.operands[1].opr.typ:=OPR_SYMBOL;
+                              result.operands[1].opr.symbol:=globsym;
+                              Consume(AS_ID);
+                            end;
+                          else
+                            internalerror(2024072002);
+                        end;
+                      end;
                     else
                       begin
                         { error: expected integer }
                         result.Free;
                         result:=nil;
                         Consume(AS_INTNUM);
+                      end;
+                  end;
+
+                a_call:
+                  case actasmtoken of
+                    AS_ID:
+                      begin
+                        AsmSearchSym(upper(Copy(actasmpattern,2,Length(actasmpattern)-1)),srsym,srsymtable);
+                        if assigned(srsym) then
+                          begin
+                            case srsym.typ of
+                              procsym:
+                                begin
+                                  if Tprocsym(srsym).ProcdefList.Count>1 then
+                                    Message(asmr_w_calling_overload_func);
+
+                                  result.ops:=2;
+                                  result.operands[1].opr.typ:=OPR_SYMBOL;
+                                  result.operands[1].opr.symbol:=current_asmdata.RefAsmSymbol(tprocdef(tprocsym(srsym).ProcdefList[0]).mangledname,AT_FUNCTION);
+
+                                  result.operands[2].opr.typ:=OPR_FUNCTYPE;
+                                  result.operands[2].opr.functype:=tcpuprocdef(tprocsym(srsym).ProcdefList[0]).create_functype;
+
+                                  Consume(AS_ID);
+                                end;
+                              else
+                                Message(asmr_e_wrong_sym_type);
+                            end;
+                          end
+                        else
+                          Message1(sym_e_unknown_id,actasmpattern);
+                      end;
+                    else
+                      begin
+                        { error: expected identifier }
+                        result.Free;
+                        result:=nil;
+                        Consume(AS_ID);
                       end;
                   end;
 
@@ -957,7 +1105,6 @@ Unit rawasmtext;
         gettoken;
         { main loop }
         repeat
-          Writeln(actasmtoken);
           case actasmtoken of
             AS_END:
               break; { end assembly block }

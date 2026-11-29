@@ -329,7 +329,7 @@ TYPE
  TTms= tms;
  pTms= ^tms;
 
- TFDSetEl  = Cardinal; 
+ TFDSetEl  = Cardinal;
  TFDSet    = ARRAY[0..(FD_MAXFDSET div 32)-1] of TFDSetEl;
  pFDSet    = ^TFDSet;
 
@@ -504,6 +504,22 @@ type
 // #define      ru_last         ru_nivcsw
 // #define      ru_first        ru_ixrss
 
+  { setitimer/getitimer; ptypes.inc of some BSDs already declares ITimerVal }
+{$if not declared(ITimerVal)}
+  itimerval = record
+    it_interval : timeval;      { period, 0 for a one-shot timer }
+    it_value    : timeval;      { time until the next expiration, 0 disarms }
+  end;
+{$endif}
+  TItimerVal = ITimerVal;
+  PItimerVal = ^ITimerVal;
+
+const
+  ITIMER_REAL    = 0;           { real time, SIGALRM }
+  ITIMER_VIRTUAL = 1;           { process user time, SIGVTALRM }
+  ITIMER_PROF    = 2;           { process user and system time, SIGPROF }
+{$define FPC_HAS_ITIMER}
+
 
 Const
   S_IFMT  = &170000;
@@ -554,7 +570,7 @@ Type
         TRLimit  = record
                      rlim_cur,               { current (soft) limit }
           	     rlim_max : TRLim;     { maximum value for rlim_cur }
-		    end;	
+		    end;
         PRLimit  = ^TRLimit;
 
   iovec = record
@@ -562,10 +578,10 @@ Type
 	    iov_len  : size_t;
 	   end;
   tiovec=iovec;
-  piovec=^tiovec;		
+  piovec=^tiovec;
 
 CONST
- { Constansts for MMAP }
+ { Constants for MMAP }
 {$ifdef FPC_IS_SYSTEM}
   MAP_PRIVATE   =2;
 {$endif}

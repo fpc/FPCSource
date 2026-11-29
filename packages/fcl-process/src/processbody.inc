@@ -144,6 +144,7 @@ Type
     FXTermProgram: String;
     FPipeBufferSize : cardinal;
     FDescriptors: Array [TProcessHandleType] of TIODescriptor;
+    FSkipCommandLineQuotes : Boolean;
     function GetDescriptor(AIndex: Integer): TIODescriptor;
     Function  GetExitStatus : Integer;
     Function  GetExitCode : Integer;
@@ -201,7 +202,7 @@ Type
     Property WindowRect : Trect Read GetWindowRect Write SetWindowRect;
     Property Handle : THandle Read FProcessHandle;
     Property ProcessHandle : THandle Read FProcessHandle;
-    Property ThreadHandle : THandle Read FProcessHandle;
+    Property ThreadHandle : THandle Read FThreadHandle;
     Property ProcessID : Integer Read FProcessID;
     Property ThreadID : Integer Read FThreadID;
     Property Input  : TOutputPipeStream Read GetInputStream;
@@ -231,6 +232,8 @@ Type
     Property StartupOptions : TStartupOptions Read FStartupOptions Write FStartupOptions;
     Property Running : Boolean Read GetRunning;
     Property ShowWindow : TShowWindowOptions Read FShowWindow Write SetShowWindow;
+    // This option is only used on windows. When set to True, the quoting of executable and parameters is skipped when constructing the command-line.
+    Property SkipCommandLineQuotes : Boolean Read FSkipCommandLineQuotes Write FSkipCommandLineQuotes;
     Property WindowColumns : Cardinal Read dwXCountChars Write SetWindowColumns;
     Property WindowHeight : Cardinal Read dwYSize Write SetWindowHeight;
     Property WindowLeft : Cardinal Read dwX Write SetWindowLeft;
@@ -402,6 +405,7 @@ begin
   FParameters:=TProcessStringList.Create;
   FRunCommandSleepTime:=100;
   FOnRunCommandEvent:=@IntOnIdleSleep;
+  FSkipCommandLineQuotes:=False;
   For HT in TProcessHandleType do
     FDescriptors[HT]:=CreateIODescriptor(Self,HT)
 end;
@@ -521,7 +525,7 @@ Procedure TProcess.SetWindowHeight (Value : Cardinal);
 
 begin
   if Value<>0 then
-    include(FStartupOptions,suoUsePosition);
+    include(FStartupOptions,suoUseSize);
   dwYSize:=Value;
 end;
 
@@ -529,7 +533,7 @@ Procedure TProcess.SetWindowLeft (Value : Cardinal);
 
 begin
   if Value<>0 then
-    Include(FStartupOptions,suoUseSize);
+    Include(FStartupOptions,suoUsePosition);
   dwx:=Value;
 end;
 
@@ -745,7 +749,7 @@ begin
         gotoutputstderr:=false;
         if assigned(stderr) then
             gotoutputstderr:=ReadInputStream(StdErr,StdErrBytesRead,StdErrLength,StdErrString,1);
- 
+
         if (porunidle in options) and not gotoutput and not gotoutputstderr and Assigned(FOnRunCommandEvent) Then
           FOnRunCommandEvent(self,Nil,RunCommandIdle,'');
       end;
@@ -1038,7 +1042,7 @@ var
 begin
   HIn:=THandle(INVALID_HANDLE_VALUE);
   HOut:=HIn;
-  If not CreatePipeHandles(Hin,HOut) then
+  If not CreatePipeHandles(Hin,HOut,FPipeBufferSize) then
     Raise EProcess.Create(SErrCannotCreatePipes);
   case ProcessHandleType of
     phtInput:
@@ -1099,7 +1103,8 @@ end;
 
 function TIODescriptor.ResolveStream: THandleStream;
 begin
-  if (FStream=Nil) and (FHandleValid) and (FTheirHandleIOType=iotPipe) then
+  if (FStream=Nil) and (FHandleValid) and (FTheirHandleIOType=iotPipe)
+     and (FOurHandle<>THandle(INVALID_HANDLE_VALUE)) then
     begin
     // Writeln(ProcessHandleType,' creating stream for stream ',IOType,': ',OurHandle);
     Case FHandleType of
@@ -1121,6 +1126,8 @@ var
 begin
   if Not FHandleValid then
      exit;
+  { The stream owns our handle and closes it when freed. }
+  FreeAndNil(FStream);
   H:=OurHandle;
   // Writeln(StdErr, GetProcessID ,' : ',ProcessHandleType,' closing our handle ',IOType,': ',FOurHandle);
   FOurHandle:=THandle(INVALID_HANDLE_VALUE) ;

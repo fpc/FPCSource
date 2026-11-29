@@ -15,10 +15,10 @@
  **********************************************************************}
 
 { Multithreading for netware, armin 16 Mar 2002
-  - threads are basicly tested and working
+  - threads are basically tested and working
   - TRTLCriticalSections are working but NEVER call Enter or
     LeaveCriticalSection with uninitialized CriticalSections.
-    Critial Sections are based on local semaphores and the
+    Critical Sections are based on local semaphores and the
     Server will abend if the semaphore handles are invalid. There
     are basic tests in the rtl but this will not work in every case.
     Not closed semaphores will be closed by the rtl on program
@@ -121,6 +121,17 @@ type
 
 
 
+var
+  TLSInitialized : longint = 0;
+
+{ Set up the threadvar block, once. }
+procedure SysInitTLS;
+  begin
+    if InterLockedExchange(TLSInitialized,1)=0 then
+      InitThreadVars(@SysRelocateThreadvar);
+  end;
+
+
 function ThreadMain(param : pointer) : dword; cdecl;
 
   var
@@ -153,13 +164,7 @@ function SysBeginThread(sa : Pointer;stacksize : SizeUInt;
 {$ifdef DEBUG_MT}
      ConsolePrintf(#13'Creating new thread'#13#10);
 {$endif DEBUG_MT}
-     if not IsMultiThread then
-     begin
-       InitThreadVars(@SysRelocateThreadvar);
-      { lazy initialize thread support }
-       LazyInitThreading;
-       IsMultithread:=true;
-     end;
+     InitMultiThreading;
      { the only way to pass data to the newly created thread }
      { in a MT safe way, is to use the heap                  }
      new(ti);
@@ -450,9 +455,10 @@ begin
 {$WARNING TODO! intRTLEventWaitFor}
 end;
 
-procedure intRTLEventWaitForTimeout(AEvent: PRTLEvent;timeout : longint);
+function intRTLEventWaitForTimeout(AEvent: PRTLEvent;timeout : longint) : Boolean;
 begin
   {$WARNING TODO! intRTLEventWaitForTimeout}
+  Result:=False;
 end;
 
 
@@ -499,6 +505,7 @@ begin
     RTLEventResetEvent     :=@intRTLEventResetEvent;
     RTLEventWaitFor        :=@intRTLEventWaitFor;
     RTLEventWaitForTimeout :=@intRTLEventWaitForTimeout;
+    InitMultiThreading     :=@SysInitTLS;
     end;
   SetThreadManager(NWThreadManager);
   NWSysSetThreadFunctions (@SysCloseAllRemainingSemaphores,

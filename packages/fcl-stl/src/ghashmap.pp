@@ -20,7 +20,7 @@
 
   interface
 {$IFDEF FPC_DOTTEDUNITS}
-  uses System.Stl.Vector, System.Stl.Util, System.Stl.Arrayutils;
+  uses System.Stl.Vector, System.Stl.Util, System.Stl.ArrayUtils;
 {$ELSE FPC_DOTTEDUNITS}
   uses gvector, gutil, garrayutils;
 {$ENDIF FPC_DOTTEDUNITS}
@@ -363,6 +363,9 @@ end;
 function THashmap.getenumerator: TIterator;
 begin
   result:=iterator;
+  result.Fh := 0;
+  // Dirty trick. Seems to work with range and overflow checks
+  result.Fp := High(SizeUInt); 
 end;
 
 function THashmapIterator.GetKey: TKey;

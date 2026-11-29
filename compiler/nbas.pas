@@ -314,7 +314,7 @@ interface
         { a node which removes a temp }
         ttempdeletenode = class(ttempbasenode)
           constructor create(const temp: ttempcreatenode); virtual;
-          { this will convert the persistant temp to a normal temp
+          { this will convert the persistent temp to a normal temp
             for returning to the other nodes }
           constructor create_normal_temp(const temp: ttempcreatenode);
           constructor ppuload(t:tnodetype;ppufile:tcompilerppufile);override;
@@ -355,6 +355,10 @@ interface
        function  laststatement(block:tblocknode):tstatementnode;
        procedure addstatement(var laststatement:tstatementnode;n:tnode);
 
+       { true if p is a statement expression with anonymous functions as values,
+         which still needs to be converted to a procvar or function reference }
+       function is_deferred_stmt_expr(p : tnode) : boolean;
+
        { if the complexity of n is "high", creates a reference temp to n's
          location and replace n with a ttemprefnode referring to that location }
        function maybereplacewithtempref(var n: tnode; var block: tblocknode; var stat: tstatementnode; size: ASizeInt; readonly: boolean): ttempcreatenode;
@@ -390,6 +394,30 @@ implementation
 {*****************************************************************************
                                      Helpers
 *****************************************************************************}
+
+    function is_deferred_stmt_expr(p : tnode) : boolean;
+      var
+        stmt : tstatementnode;
+      begin
+        result:=false;
+        if (p.nodetype<>blockn) or
+            not assigned(p.resultdef) or
+            (p.resultdef.typ<>procdef) or
+            not (po_anonymous in tprocdef(p.resultdef).procoptions) then
+          exit;
+
+        { skip the nothing node created by internalstatements }
+        stmt:=tstatementnode(tblocknode(p).left);
+        while assigned(stmt) and
+            assigned(stmt.left) and
+            (stmt.left.nodetype=nothingn) do
+          stmt:=tstatementnode(stmt.right);
+
+        result:=assigned(stmt) and
+                assigned(stmt.left) and
+                (stmt.left.nodetype=tempcreaten);
+      end;
+
 
     function internalstatements(out laststatement:tstatementnode):tblocknode;
       begin
@@ -590,21 +618,6 @@ implementation
       end;
 
 
-    function is_exit_statement(var n: tnode; arg: pointer): foreachnoderesult;
-      begin
-        if (n.nodetype<>exitn) then
-          result:=fen_false
-        else
-          result:=fen_norecurse_true;
-      end;
-
-
-    function no_exit_statement_in_block(n: tnode): boolean;
-      begin
-        result:=not foreachnodestatic(n,@is_exit_statement,nil);
-      end;
-
-
     function tstatementnode.simplify(forinline: boolean) : tnode;
       begin
         result:=nil;
@@ -651,7 +664,7 @@ implementation
         }
         if (left.nodetype = blockn) and
            ((left.flags*[nf_block_with_exit,nf_usercode_entry]=[]) or
-            ((left.flags*[nf_block_with_exit,nf_usercode_entry]=[nf_block_with_exit]) and no_exit_statement_in_block(left))) and
+            ((left.flags*[nf_block_with_exit,nf_usercode_entry]=[nf_block_with_exit]) and not has_node_of_type(left, [exitn]))) and
            assigned(tblocknode(left).left) and
            not assigned(tstatementnode(tblocknode(left).left).right) then
           begin
@@ -763,6 +776,9 @@ implementation
 
 
     function tblocknode.simplify(forinline : boolean): tnode;
+      const
+        NodeStripTerminators = [labeln, asmn, tempcreaten, tempdeleten];
+
       var
         n, p, first, last: tstatementnode;
 {$ifdef break_inlining}
@@ -819,7 +835,7 @@ implementation
                           p := TStatementNode(n.Next);
                           while Assigned(p) do
                             begin
-                              if (TStatementNode(p).left.nodetype in [labeln, asmn, tempcreaten, tempdeleten, blockn]) then
+                              if has_node_of_type(TStatementNode(p).left, NodeStripTerminators) then
                                 Break;
 
                               last := p;
@@ -851,7 +867,7 @@ implementation
                         case p.left.nodetype of
                           blockn:
                             if (bnf_strippable in TBlockNode(p.left).blocknodeflags) and
-                              ((p.left.flags * [nf_block_with_exit] = []) or no_exit_statement_in_block(p.left)) then
+                              ((p.left.flags * [nf_block_with_exit] = []) or not has_node_of_type(p.left, [exitn])) then
                               begin
                                 { Attempt to merge this block into the main statement
                                   set }
@@ -875,6 +891,7 @@ implementation
                                 Flags := Flags + (p.left.flags * [nf_usercode_entry]);
 
                                 p.Free;
+                                p := nil;
                                 Continue;
                               end;
                           else
@@ -939,14 +956,23 @@ implementation
 
     function tblocknode.pass_1 : tnode;
       var
-         hp : tstatementnode;
+         php,hp,chp : tstatementnode;
          FirstNode: Boolean;
          //count : longint;
       begin
          result:=nil;
          expectloc:=LOC_VOID;
+         if is_deferred_stmt_expr(self) then
+           begin
+             { statement expression with anonymous functions, which was
+               not converted to a procvar or function reference }
+             CGMessage(parser_e_stmt_expr_anon_needs_type);
+             exit;
+           end;
          //count:=0;
          hp:=tstatementnode(left);
+         php:=nil;
+         chp:=nil;
          FirstNode := True;
          while assigned(hp) do
            begin
@@ -956,6 +982,7 @@ implementation
                      problems, so we have to be a little bit hacky if we want
                      to remove nothing nodes }
                    codegenerror:=false;
+                   chp:=tstatementnode(hp);
                    firstpass(tnode(hp));
                    { If the first node gets deleted, left must be updated,
                      otherwise it will be a dangling pointer }
@@ -967,13 +994,20 @@ implementation
                          set FirstNode to false }
                        FirstNode := False;
                        left := hp;
+                     end
+                   else if (chp<>hp) then
+                     begin
+                       { If FirstPass modified HP,
+                         we must update php.right }
+                       if assigned(php) then
+                         php.right:=hp;
                      end;
-
                    if assigned(hp.left) then
                      hp.expectloc:=hp.left.expectloc;
                 end;
               expectloc:=hp.expectloc;
               //inc(count);
+              php:=hp;
               hp:=tstatementnode(hp.right);
            end;
       end;
@@ -1044,7 +1078,10 @@ implementation
     destructor tasmnode.destroy;
       begin
         if assigned(p_asm) then
-          p_asm.free;
+          begin
+            p_asm.free;
+            p_asm := nil;
+          end;
         inherited destroy;
       end;
 
@@ -1701,6 +1738,11 @@ implementation
           internalerror(200108233);
         result := nil;
         resultdef := tempinfo^.typedef;
+        { a temp that stands in for a currency value holds it already scaled
+          by 10000, the same as a currency variable does
+          (see tloadnode.pass_typecheck) }
+        if is_currency(resultdef) then
+          Include(flags, nf_is_currency);
       end;
 
 
@@ -1838,8 +1880,8 @@ implementation
 
     destructor ttempdeletenode.destroy;
       begin
-        tempinfo^.withnode.free;
-        tempinfo^.tempinitcode.free;
+        tempinfo^.withnode.free; // no nil needed
+        tempinfo^.tempinitcode.free; // no nil needed
         dispose(tempinfo);
         inherited destroy;
       end;

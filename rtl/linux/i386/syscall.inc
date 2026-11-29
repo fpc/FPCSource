@@ -58,7 +58,9 @@ begin
   while ep^ <> nil do
     Inc(ep);
 
-  Inc(ep);
+  { skip the nil slots between the environment and auxv }
+  while ep^ = nil do
+    Inc(ep);
 
   auxv := PElf32AuxiliaryVector(ep);
 
@@ -67,7 +69,7 @@ begin
       if auxv^.a_type = AT_SYSINFO then begin
         psysinfo := auxv^.a_un.a_val;
         if psysinfo <> 0 then
-          sysenter_supported := 1; // descision factor in asm syscall routines
+          sysenter_supported := 1; // decision factor in asm syscall routines
         Break;
       end;
       Inc(auxv);
@@ -269,7 +271,7 @@ asm
         movl  %edx,%ebx		// param1
 	pop   %ecx		// param2
         movl  param3,%edx	// param3
-        call  _psysinfo 
+        call  _psysinfo
   {$else FPC_PIC}
         movl  %edx,%ebx		// param1
 	pop   %ecx		// param2
@@ -333,7 +335,7 @@ asm
 	pop   %ecx		// param2
         movl  param3,%edx	// param3
         movl  param4,%esi	// param4
-        call  _psysinfo 
+        call  _psysinfo
   {$else FPC_PIC}
         movl  %edx,%ebx		// param1
 	pop   %ecx		// param2
@@ -403,7 +405,7 @@ asm
         movl  param3,%edx	// param3
         movl  param4,%esi	// param4
 	movl  param5,%edi	// param5
-        call  _psysinfo 
+        call  _psysinfo
   {$else FPC_PIC}
         movl  %edx,%ebx		// param1
 	pop   %ecx		// param2
@@ -479,7 +481,7 @@ asm
         movl  param3,%edx	// param3
         movl  param4,%esi	// param4
 	movl  param5,%edi	// param5
-        // push address of psysinfo, since ebp will be rewritten below 
+        // push address of psysinfo, since ebp will be rewritten below
         // and ebp based access to local vars will be unavailable after that
         push  _psysinfo
 	movl  param6,%ebp	// param6

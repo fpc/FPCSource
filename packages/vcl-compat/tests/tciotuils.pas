@@ -5,11 +5,13 @@ unit tciotuils;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testutils, testregistry, system.ioutils;
+  Types, Classes, SysUtils, fpcunit, testregistry, system.ioutils;
 
 type
 
   { TTestTPath }
+
+  { TTestIO }
 
   TTestIO = class(TTestCase)
   Private
@@ -17,6 +19,7 @@ type
     FBaseDir : String;
   protected
     Procedure CreateTestDirs;
+    procedure CreateTestFiles(aCount: Integer=3; InTestPath: Boolean=True);
     Procedure CleanDirs(aDir : String);
     procedure SetUp; override;
     procedure TearDown; override;
@@ -84,8 +87,32 @@ type
     Procedure TestVolumeSeparatorChar;
   end;
 
+  { TTestTDirectory }
+
+  TTestTDirectory = Class(TTestIO)
+  protected
+    // Checks that TDirectory.Delete(aPath,aRecursive) raises an exception of class aClass
+    procedure AssertDeleteRaises(const aMsg, aPath: string; aRecursive: Boolean; aClass: ExceptClass);
+  Published
+    Procedure TestGetDirectories;
+    Procedure TestDeleteEmptyDir;
+    Procedure TestDeleteNotEmpty;
+    Procedure TestDeleteRecursive;
+    Procedure TestDeleteNotExisting;
+    Procedure TestDeleteEmptyPath;
+    Procedure TestDeleteInvalidChars;
+    Procedure TestDeleteFile;
+  end;
+
+
+
+
 implementation
 
+{$IFDEF WINDOWS}
+uses
+  WinDirs;
+{$ENDIF}
 
 procedure TTestTPath.TestIsValidPathChar;
 
@@ -287,7 +314,7 @@ begin
   TestIt(False,'/a/b/c.txt');
   TestIt(False,'a/b/c.txt');
   TestIt(True,'//a/b/c.txt');
-  TestIt(True,'//?/a/b/c.txt');
+  TestIt(False,'//?/a/b/c.txt');
   TestIt(True,'//?/UNC/a/b/c.txt');
 
 
@@ -309,10 +336,10 @@ procedure TTestTPath.TestIsUNCRooted;
   end;
 
 begin
-  TestIt(False,'//a/b/c.txt');
+  TestIt(True,'//a/b/c.txt');
   TestIt(False,'/a/b/c.txt');
-  TestIt(False,'//a/');
-  TestIt(True,'//?/a/b/c.txt');
+  TestIt(True,'//a/');
+  TestIt(False,'//?/a/b/c.txt');
   TestIt(True,'//?/UNC/a/b/c.txt');
 end;
 
@@ -412,6 +439,7 @@ procedure TTestTPath.TestCombineMulti;
     I : Integer;
 
   begin
+    P:=[];
     FailMsg:='';
     try
       SetLength(P,Length(Paths));
@@ -432,8 +460,6 @@ procedure TTestTPath.TestCombineMulti;
       Fail(FailMsg);
   end;
 
-  var
-    S: String;
 
 begin
   //EInOutError
@@ -544,7 +570,11 @@ procedure TTestTPath.TestGetFullPath;
   end;
 
 begin
+  {$IFDEF WINDOWS}
+  TestIt(ExtractFileDrive(GetCurrentDir)+'/a/b.txt','/a/b.txt');
+  {$ELSE}
   TestIt('/a/b.txt','/a/b.txt');
+  {$ENDIF}
   TestIt(CWD+'b.txt','b.txt');
   TestIt(CWD+'a/b.txt','a/b.txt');
 
@@ -577,7 +607,7 @@ Const
 Var
   CA : TCharArray;
   C : Char;
-  I,P : Integer;
+  P : Integer;
 
 begin
   CA:=TPath.GetInvalidFileNameChars;
@@ -608,7 +638,7 @@ Const
 Var
   CA : TCharArray;
   C : Char;
-  I,P : Integer;
+  P : Integer;
 
 begin
   CA:=TPath.GetInvalidPathChars;
@@ -641,7 +671,7 @@ begin
   TestIt('/','/a/b/c.txt');
   {$IFDEF WINDOWS}
   TestIt('a:/','a:/b/c.txt');
-  TestIt('//a/','//a/b/c.txt');
+  TestIt('//a/b','//a/b/c.txt');
   {$ENDIF}
 end;
 
@@ -748,7 +778,7 @@ begin
   AssertEquals(UnixSpecialDir('Documents'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_PERSONAL),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_PERSONAL,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -766,7 +796,7 @@ begin
   AssertEquals(UnixSpecialDir('PublicShare'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_COMMON_DOCUMENTS),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_COMMON_DOCUMENTS,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -803,7 +833,7 @@ begin
   AssertEquals(GetUserDir+'.cache',FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_LOCAL_APPDATA),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_LOCAL_APPDATA,False),FN);
 {$ELSE}
   AssertEquals(GetTempDir,FN);
 {$ENDIF}
@@ -821,7 +851,7 @@ begin
   AssertEquals(UnixSpecialDir('PublicShare'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_COMMON_APPDATA),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_COMMON_APPDATA,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -839,7 +869,7 @@ begin
   AssertEquals(UnixSpecialDir('Pictures'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_MYPICTURES),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_MYPICTURES,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -857,7 +887,7 @@ begin
   AssertEquals(UnixSpecialDir('PublicShare'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_COMMON_PICTURES),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_COMMON_PICTURES,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -875,7 +905,7 @@ begin
   AssertEquals(UnixSpecialDir('Pictures'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_MYPICTURES),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_MYPICTURES,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -892,7 +922,7 @@ begin
   AssertEquals(UnixSpecialDir('PublicShare'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_COMMON_PICTURES),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_COMMON_PICTURES,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -911,7 +941,7 @@ begin
   AssertEquals(UnixSpecialDir('Music'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_MYMUSIC),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_MYMUSIC,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -929,7 +959,7 @@ begin
   AssertEquals(UnixSpecialDir('PublicShare'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_COMMON_MUSIC),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_COMMON_MUSIC,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -946,7 +976,7 @@ begin
   AssertEquals(UnixSpecialDir('Videos'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_MYVIDEO),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_MYVIDEO,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -965,7 +995,7 @@ begin
   AssertEquals(UnixSpecialDir('PublicShare'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_COMMON_VIDEO),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_COMMON_VIDEO,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -983,7 +1013,7 @@ begin
   AssertEquals(UnixSpecialDir('Music'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_MYMUSIC),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_MYMUSIC,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -1000,7 +1030,7 @@ begin
   AssertEquals(UnixSpecialDir('PublicShare'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_COMMON_MUSIC),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_COMMON_MUSIC,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -1018,7 +1048,7 @@ begin
   AssertEquals(UnixSpecialDir('Download'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_MYMUSIC),FN);
+  AssertEquals(GetWindowsSpecialDir(FOLDERID_Downloads,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -1036,7 +1066,7 @@ begin
   AssertEquals(UnixSpecialDir('PublicShare'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_COMMON_APPDATA),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_COMMON_APPDATA,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -1053,7 +1083,7 @@ begin
   AssertEquals(UnixSpecialDir('Music'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_MYMUSIC),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_MYMUSIC,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -1070,7 +1100,7 @@ begin
   AssertEquals(UnixSpecialDir('PublicShare'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_COMMON_MUSIC),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_COMMON_MUSIC,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -1087,7 +1117,7 @@ begin
   AssertEquals(UnixSpecialDir('Templates'),FN);
 {$ELSE}
 {$IFDEF WINDOWS}
-  AssertEquals(GetSpecialDir(CSIDL_PERSONAL),FN);
+  AssertEquals(GetWindowsSpecialDir(CSIDL_PERSONAL,False),FN);
 {$ELSE}
   AssertEquals(GetUserDir,FN);
 {$ENDIF}
@@ -1097,8 +1127,8 @@ end;
 
 procedure TTestTPath.TestGetSetAttributes;
 
-Const
 {$IFDEF UNIX}
+Const
   FAS = [TFileAttribute.faOwnerRead, TFileAttribute.faOwnerWrite, TFileAttribute.faOwnerExecute,
          TFileAttribute.faGroupRead, TFileAttribute.faGroupWrite, TFileAttribute.faGroupExecute,
          TFileAttribute.faOthersRead, TFileAttribute.faOthersWrite, TFileAttribute.faOthersExecute,
@@ -1165,8 +1195,8 @@ begin
   TestIt(False,'abc.def');
   TestIt(False,'ad/abc.def');
   TestIt(False,'../abc.def');
-  TestIt(False,'/abc.def');
-  TestIt(False,'/a/abc.def');
+  TestIt(True,'/abc.def');
+  TestIt(True,'/a/abc.def');
 {$IFDEF WINDOWS}
   TestIt(True,'a:/abc.def');
   TestIt(True,'//share/o/abc.def');
@@ -1217,6 +1247,112 @@ begin
 {$endif}
 end;
 
+{ TTestTDirectory }
+
+procedure TTestTDirectory.TestGetDirectories;
+
+var
+  Dirs : TStringDynArray;
+
+  Function Find(D : String) : Integer;
+
+  begin
+    Result:=Length(Dirs)-1;
+    While (Result>=0) and (ExtractFileName(Dirs[Result])<>D) do
+      Dec(Result);
+  end;
+
+
+begin
+  CreateTestFiles(1,True);
+  Dirs:=TDirectory.GetDirectories(FBaseDir+'testpath/');
+  AssertEquals('Count',3,Length(dirs));
+  AssertTrue('Dir 1',Find('dir1')<>-1);
+  AssertTrue('Dir 2',Find('dir2')<>-1);
+  AssertTrue('Dir 2',Find('dir3')<>-1);
+end;
+
+procedure TTestTDirectory.AssertDeleteRaises(const aMsg, aPath: string; aRecursive: Boolean; aClass: ExceptClass);
+
+var
+  lClass: TClass;
+
+begin
+  lClass:=nil;
+  try
+    TDirectory.Delete(aPath,aRecursive);
+  except
+    on E: Exception do
+      lClass:=E.ClassType;
+  end;
+  AssertTrue(aMsg+': exception raised',lClass<>nil);
+  AssertEquals(aMsg+': exception class',aClass.ClassName,lClass.ClassName);
+end;
+
+procedure TTestTDirectory.TestDeleteEmptyDir;
+begin
+  CreateTestDirs;
+  TDirectory.Delete(FBaseDir+'testpath/dir1');
+  AssertFalse('dir1 deleted',DirectoryExists(FBaseDir+'testpath/dir1'));
+  TDirectory.Delete(FBaseDir+'testpath/dir2',False);
+  AssertFalse('dir2 deleted',DirectoryExists(FBaseDir+'testpath/dir2'));
+  TDirectory.Delete(FBaseDir+'testpath/dir3',True);
+  AssertFalse('dir3 deleted',DirectoryExists(FBaseDir+'testpath/dir3'));
+end;
+
+procedure TTestTDirectory.TestDeleteNotEmpty;
+begin
+  CreateTestFiles(1,True);
+  AssertDeleteRaises('Non-recursive delete of non-empty directory',FBaseDir+'testpath',False,EInOutError);
+  AssertTrue('Directory still exists',DirectoryExists(FBaseDir+'testpath'));
+end;
+
+procedure TTestTDirectory.TestDeleteRecursive;
+begin
+  CreateTestFiles(2,True);
+  TDirectory.Delete(FBaseDir+'testpath',True);
+  AssertFalse('Directory deleted',DirectoryExists(FBaseDir+'testpath'));
+end;
+
+procedure TTestTDirectory.TestDeleteNotExisting;
+begin
+  AssertDeleteRaises('Non-recursive',FBaseDir+'nonexisting',False,EDirectoryNotFoundException);
+  AssertDeleteRaises('Recursive',FBaseDir+'nonexisting',True,EDirectoryNotFoundException);
+end;
+
+procedure TTestTDirectory.TestDeleteEmptyPath;
+
+var
+  lDir: string;
+
+begin
+  CreateTestDirs;
+  lDir:=ExpandFileName(FBaseDir+'testpath/dir1');
+  FileClose(FileCreate(IncludeTrailingPathDelimiter(lDir)+'cwd.marker'));
+  AssertTrue('Change to '+lDir,SetCurrentDir(lDir));
+  AssertTrue('Current directory is '+lDir,FileExists('cwd.marker'));
+  AssertDeleteRaises('Non-recursive','',False,EInOutError);
+  AssertDeleteRaises('Recursive','',True,EInOutError);
+end;
+
+procedure TTestTDirectory.TestDeleteInvalidChars;
+begin
+  CreateTestDirs;
+  AssertDeleteRaises('Non-recursive',FBaseDir+'testpath/dir*',False,EInOutError);
+  AssertDeleteRaises('Recursive',FBaseDir+'testpath/dir*',True,EInOutError);
+  AssertTrue('dir1 still exists',DirectoryExists(FBaseDir+'testpath/dir1'));
+end;
+
+procedure TTestTDirectory.TestDeleteFile;
+begin
+  CreateTestFiles(1,True);
+  AssertDeleteRaises('Non-recursive',FBaseDir+'testpath/testfile1.txt',False,EDirectoryNotFoundException);
+  AssertDeleteRaises('Recursive',FBaseDir+'testpath/testfile1.txt',True,EDirectoryNotFoundException);
+  AssertTrue('File still exists',FileExists(FBaseDir+'testpath/testfile1.txt'));
+end;
+
+{ TTestIO }
+
 procedure TTestIO.CreateTestDirs;
 
   procedure DoCreateDir(const aDir : string);
@@ -1233,6 +1369,36 @@ begin
   DoCreateDir('testpath/dir3');
 end;
 
+procedure TTestIO.CreateTestFiles(aCount : Integer = 3; InTestPath : Boolean = True);
+
+  procedure DoCreateFile(const aName : string);
+  var
+    FN : String;
+    FD : THandle;
+
+  begin
+    FN:=IncludeTrailingPathDelimiter(FBaseDir);
+    if InTestPath then
+      FN:=IncludeTrailingPathDelimiter(FN+'testpath');
+    FN:=FN+aName;
+    if not FileExists(FN) then
+      begin
+      FD:=FileCreate(FN);
+      FileWrite(FD,FN[1],Length(FN));
+      FileClose(FD);
+      end;
+  end;
+
+var
+  I : integer;
+
+begin
+  if InTestPath then
+    CreateTestDirs;
+  For I:=1 to aCount do
+    DoCreateFile(Format('testfile%d.txt',[I]));
+end;
+
 procedure TTestIO.CleanDirs(aDir: String);
 
 Var
@@ -1247,33 +1413,45 @@ begin
         lFull:=lDir+Info.Name;
         if Info.IsDirectory then
           begin
-          if not Info.IsCurrentOrParentDir then
+          if not (Info.IsCurrentOrParentDir) then
+            begin
             CleanDirs(lFull);
-          if not RemoveDir(lFull) then
-            Fail('Failed to remove directory %s',[lFull])
+            if not RemoveDir(lFull) then
+              Fail('Failed to remove directory %s',[lFull])
+            end;
           end
-        else if not DeleteFIle(lFull) then
+        else if not DeleteFile(lFull) then
           Fail('Failed to remove file %s',[lFull])
-      until FIndNext(Info)>0;
+      until FindNext(Info)<>0;
     finally
       FindClose(Info);
     end;
 end;
 
 procedure TTestIO.SetUp;
+
+var
+  lTemp: string;
+
 begin
   FCWD:=IncludeTrailingPathDelimiter(GetCurrentDir);
-  FBaseDir:=GetTempDir(False)+'testio/';
+  FBaseDir:='';
+  lTemp:=GetTempDir(False);
+  AssertTrue('Temporary directory is not empty',lTemp<>'');
+  AssertEquals('Temporary directory is absolute',ExpandFileName(lTemp),lTemp);
+  AssertTrue('Temporary directory '+lTemp+' exists',DirectoryExists(lTemp));
+  FBaseDir:=IncludeTrailingPathDelimiter(lTemp)+'testio/';
 end;
 
 procedure TTestIO.TearDown;
 begin
-  CleanDirs(FBaseDir);
-  ChDir(FCWD);
+  SetCurrentDir(FCWD);
+  if FBaseDir<>'' then
+    CleanDirs(FBaseDir);
 end;
 
 initialization
 
-  RegisterTest(TTestTPath);
+  RegisterTests([TTestTPath,TTestTDirectory]);
 end.
 

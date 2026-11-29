@@ -30,7 +30,9 @@ uses
 {$ENDIF FPC_DOTTEDUNITS}
 
 Type
-  TSSLType = (stAny,stSSLv2,stSSLv3,stTLSv1,stTLSv1_1,stTLSv1_2);
+  // Protocol of a TLS connection: stAny is the highest version both sides support, from TLS 1.2 on with OpenSSL;
+  // the other values select one version
+  TSSLType = (stAny,stSSLv2,stSSLv3,stTLSv1,stTLSv1_1,stTLSv1_2,stTLSv1_3);
 
   { TSSLData }
 
@@ -47,10 +49,9 @@ Type
 
 Const
   SSLDataCount = 4; // 0 based.
-  StrDataCount = 2; // 0 based.
+  StrDataCount = 3; // 0 based.
 
 Type
-  { TSSLSocketHandler }
 
   { TCertificateData }
 
@@ -72,6 +73,8 @@ Type
     property KeyPassword: string Index 0 read GetString write SetString;
     property CipherList: string Index 1 read GetString write SetString;
     Property HostName : String Index 2 read GetString write SetString;
+    // Provider-neutral ALPN protocol list, comma-separated (e.g. 'h2,http/1.1'); default ''.
+    property ALPNProtocols : String Index 3 read GetString write SetString;
     property Certificate : TSSLData Index 0 Read GetSSLData Write SetSSLData;
     property TrustedCertificate : TSSLData Index 1 Read GetSSLData Write SetSSLData;
     property PrivateKey : TSSLData Index 2 Read GetSSLData Write SetSSLData;
@@ -81,11 +84,14 @@ Type
     Property TrustedCertsDir : String Read FTrustedCertsDir Write FTrustedCertsDir;
   end;
 
-    { TX509Certificate }
+  { TCertAndKey }
+
   TCertAndKey = Record
     Certificate : TBytes;
     PrivateKey : TBytes;
   end;
+
+  { TX509Certificate }
 
   TX509Certificate = Class (TObject)
   private
@@ -108,19 +114,20 @@ Type
     Function CreateCertificateAndKey : TCertAndKey; virtual; abstract;
     Procedure CreateCertificateAndKey(Var aCertificate,aKey : TBytes);
     Property Country : String Read FCountry Write FCountry;
+    // Host name or IP address for the subjectAltName; also the subject CN when CommonName is empty
     Property HostName : string Read FHostName Write FHostName;
+    // Subject CN; HostName (or localhost) when empty
     Property CommonName : string Read FCommonName Write FCommonName;
     Property Organization : String Read FOrganization Write FOrganization;
     Property KeySize : Integer Read GetKeySize Write FKeySize;
-    // Valid from. Default today -1;
+    // Start of validity in local time. Default today -1;
     Property ValidFrom : TDateTime Read GetValidFrom Write FValidFrom;
-    // Valid To. Default today + 31;
+    // End of validity in local time. Default today + 31;
     Property ValidTo : TDateTime Read GetValidTo Write FValidTo;
-    // Version Default 1.
+    // X.509 version: 1 or 3. Default 3; extensions such as subjectAltName need version 3.
     Property Version : Integer Read GetVersion Write FVersion;
     // Serial. If zero, then a serial is generated.
     Property Serial : Integer Read FSerial Write FSerial;
-
   end;
 
 implementation
@@ -205,7 +212,8 @@ begin
     For I:=0 to StrDataCount do
       FStrData[i]:=CD.FStrData[i];
     For I:=0 to SSLDataCount do
-      FCertData[i].Assign(CD.FCertData[i])
+      FCertData[i].Assign(CD.FCertData[i]);
+    FTrustedCertsDir:=CD.FTrustedCertsDir;
     end
   else
     inherited Assign(Source);
@@ -241,8 +249,8 @@ end;
 function TX509Certificate.GetVersion: Integer;
 begin
   Result:=FVersion;
-  if FVersion=0 then
-    FVersion:=1;
+  if Result=0 then
+    Result:=3;
 end;
 
 function TX509Certificate.GetRealSerial: Integer;

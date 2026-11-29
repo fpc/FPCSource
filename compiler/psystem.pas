@@ -114,7 +114,12 @@ implementation
         systemunit.insertsym(csyssym.create('GetTypeKind',in_gettypekind_x));
         systemunit.insertsym(csyssym.create('IsManagedType',in_ismanagedtype_x));
         systemunit.insertsym(csyssym.create('IsConstValue',in_isconstvalue_x));
+        systemunit.insertsym(csyssym.create('NameOf',in_nameof_x));
         systemunit.insertsym(csyssym.create('fpc_eh_return_data_regno', in_const_eh_return_data_regno));
+        systemunit.insertsym(csyssym.create('AtomicIncrement',in_atomic_inc));
+        systemunit.insertsym(csyssym.create('AtomicDecrement',in_atomic_dec));
+        systemunit.insertsym(csyssym.create('AtomicExchange',in_atomic_xchg));
+        systemunit.insertsym(csyssym.create('AtomicCmpExchange',in_atomic_cmp_xchg));
         systemunit.insertsym(cconstsym.create_ord('False',constord,0,pasbool1type));
         systemunit.insertsym(cconstsym.create_ord('True',constord,1,pasbool1type));
       end;
@@ -425,13 +430,13 @@ implementation
         wordfarpointertype:=tcpupointerdefclass(cpointerdef).createx86(u16inttype,x86pt_far);
         longintfarpointertype:=tcpupointerdefclass(cpointerdef).createx86(s32inttype,x86pt_far);
   {$endif i8086}
-        x86_m64type:=carraydef.create(0,1,s32inttype);
-        x86_m128type:=carraydef.create(0,3,s32inttype);
-        x86_m128dtype:=carraydef.create(0,1,s32inttype);
-        x86_m128itype:=carraydef.create(0,3,s32inttype);
-        x86_m256type:=carraydef.create(0,7,s32inttype);
-        x86_m256dtype:=carraydef.create(0,3,s32inttype);
-        x86_m256itype:=carraydef.create(0,7,s32inttype);
+        x86_m64type:=carraydef.create_vector(0,1,s32inttype);
+        x86_m128type:=carraydef.create_vector(0,3,s32inttype);
+        x86_m128dtype:=carraydef.create_vector(0,1,s32inttype);
+        x86_m128itype:=carraydef.create_vector(0,3,s32inttype);
+        x86_m256type:=carraydef.create_vector(0,7,s32inttype);
+        x86_m256dtype:=carraydef.create_vector(0,3,s32inttype);
+        x86_m256itype:=carraydef.create_vector(0,7,s32inttype);
 
         tarraydef(x86_m64type).elementdef:=s32floattype;
         tarraydef(x86_m128type).elementdef:=s32floattype;

@@ -27,7 +27,7 @@ begin
     P.Email := '';
     P.Description := 'Base library of Free Component Libraries (FCL), FPC''s OOP library.';
     P.NeedLibC:= false;
-    P.OSes:=AllOSes-[embedded,msdos,win16,macosclassic,palmos,zxspectrum,msxdos,amstradcpc,sinclairql,human68k];
+    P.OSes:=AllOSes-[embedded,msdos,win16,macosclassic,palmos,zxspectrum,msxdos,amstradcpc,sinclairql,human68k,ps1,wasip2];
     if Defaults.CPU=jvm then
       P.OSes := P.OSes - [java,android];
 
@@ -116,7 +116,17 @@ begin
         begin
           AddUnit('wformat');
         end;
+    T:=P.Targets.AddUnit('wmarkdown.pp');
+      with T.Dependencies do
+        begin
+          AddUnit('wformat');
+        end;
     T:=P.Targets.AddUnit('wtex.pp');
+      with T.Dependencies do
+        begin
+          AddUnit('wformat');
+        end;
+    T:=P.Targets.AddUnit('wtext.pp');
       with T.Dependencies do
         begin
           AddUnit('wformat');
@@ -144,15 +154,21 @@ begin
     P.InstallFiles.Add('src/win/fclel.res',AllWindowsOSes,'$(unitinstalldir)');
     T:=P.Targets.addUnit('basenenc.pp');
 
+    T:=P.Targets.addUnit('dirwatch.pp');
+
+    T:=P.Targets.addUnit('fppromise.pp',AllOSes-[go32v2,nativent,atari]);
+    T.Dependencies.AddUnit('syncobjs');
+
     // Examples
     P.ExamplePath.Add('examples');
+    P.Sources.AddExample('examples/fpdoc.dtd','.');
       T:=P.Targets.AddExampleProgram('asiotest.pp');
       T:=P.Targets.AddExampleProgram('b64dec.pp');
       T:=P.Targets.AddExampleProgram('b64enc.pp');
       T:=P.Targets.AddExampleProgram('b64.pp');
       T:=P.Targets.AddExampleProgram('b64test2.pp');
       T:=P.Targets.AddExampleProgram('b64test.pp');
-      T:=P.Targets.AddExampleProgram('base64decodingtestcase.pas');
+      T:=P.Targets.AddExampleUnit('base64decodingtestcase.pas');
       T:=P.Targets.AddExampleProgram('cachetest.pp');
       T:=P.Targets.AddExampleProgram('cfgtest.pp');
       T:=P.Targets.AddExampleProgram('debugtest.pp');
@@ -160,7 +176,6 @@ begin
       T:=P.Targets.AddExampleProgram('dparser.pp');
       T:=P.Targets.AddExampleProgram('dsockcli.pp');
       T:=P.Targets.AddExampleProgram('dsocksvr.pp');
-      T:=P.Targets.AddExampleProgram('fpdoc.dtd');
       T:=P.Targets.AddExampleProgram('fstream.pp');
       T:=P.Targets.AddExampleProgram('htdump.pp');
       T:=P.Targets.AddExampleProgram('isockcli.pp');
@@ -180,7 +195,6 @@ begin
       T:=P.Targets.AddExampleProgram('testapp.pp');
       T:=P.Targets.AddExampleProgram('testbf.pp');
       T:=P.Targets.AddExampleProgram('testbs.pp');
-      T:=P.Targets.AddExampleProgram('testcgi.pp');
       T:=P.Targets.AddExampleProgram('testcont.pp');
       T:=P.Targets.AddExampleProgram('testez.pp');
       T:=P.Targets.AddExampleProgram('testhres.pp');
@@ -197,7 +211,6 @@ begin
       T:=P.Targets.AddExampleProgram('testtimer.pp');
       T:=P.Targets.AddExampleProgram('testunzip.pp');
       T:=P.Targets.AddExampleProgram('testur.pp');
-      T:=P.Targets.AddExampleProgram('testweb.pp');
       T:=P.Targets.AddExampleProgram('testz2.pp');
       T:=P.Targets.AddExampleProgram('testzip.pp');
       T:=P.Targets.AddExampleProgram('testz.pp');
@@ -215,7 +228,6 @@ begin
       // overview.rtf
       // simple.xml
       // parser.dat
-      // testcgi.html
 
 
     P.NamespaceMap:='namespaces.lst';

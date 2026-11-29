@@ -79,7 +79,7 @@ const
                            reuses AF_INET address family}
   AF_XDP        = 44;    { XDP sockets                  }
   AF_MAX        = 45;    { For now..                    }
-  
+
   SOCK_MAXADDRLEN = 255;             { longest possible addresses }
 
 {
@@ -139,7 +139,18 @@ const
 { Maximum queue length specifiable by listen.  }
   SOMAXCONN = 4096;
 
+{ Flags for the socket type in fpsocket and for fpaccept4 }
+  SOCK_CLOEXEC  = O_CLOEXEC;
+  SOCK_NONBLOCK = O_NONBLOCK;
+
 { For setsockoptions(2) }
+{$if defined(cpumips)}
+{$i sockopt-mips.inc}
+{$elseif defined(cpusparcgen)}
+{$i sockopt-sparc.inc}
+{$elseif defined(cpupowerpc)}
+{$i sockopt-powerpc.inc}
+{$else}
          SOL_SOCKET  =   1;
          SO_DEBUG    =   1;
          SO_REUSEADDR=   2;
@@ -179,6 +190,38 @@ const
          SO_TIMESTAMP    = 29;
          SCM_TIMESTAMP   = SO_TIMESTAMP;
          SO_ACCEPTCONN   = 30;
+         SO_SNDBUFFORCE           = 32;
+         SO_RCVBUFFORCE           = 33;
+         SO_PROTOCOL              = 38;
+         SO_DOMAIN                = 39;
+         SO_PEERSEC               = 31;
+         SO_PASSSEC               = 34;
+         SO_TIMESTAMPNS           = 35;
+         SCM_TIMESTAMPNS          = SO_TIMESTAMPNS;
+         SO_MARK                  = 36;
+         SO_TIMESTAMPING          = 37;
+         SCM_TIMESTAMPING         = SO_TIMESTAMPING;
+         SO_RXQ_OVFL              = 40;
+         SO_WIFI_STATUS           = 41;
+         SO_PEEK_OFF              = 42;
+         SO_BUSY_POLL             = 46;
+         SO_MAX_PACING_RATE       = 47;
+         SO_ATTACH_BPF            = 50;
+         SO_ATTACH_REUSEPORT_EBPF = 52;
+         SO_COOKIE                = 57;
+         SO_PEERGROUPS            = 59;
+         SO_ZEROCOPY              = 60;
+         SO_TXTIME                = 61;
+         SO_BINDTOIFINDEX         = 62;
+         SO_DETACH_REUSEPORT_BPF  = 68;
+         SO_PREFER_BUSY_POLL      = 69;
+         SO_NETNS_COOKIE          = 71;
+         SO_BUF_LOCK              = 72;
+         SO_RESERVE_MEM           = 73;
+         SO_RCVMARK               = 75;
+         SO_PASSPIDFD             = 76;
+         SO_PEERPIDFD             = 77;
+{$endif}
 
 // Following from kernel 2.6.14-1.1637_FC4
 
@@ -337,6 +380,17 @@ const
         IPV6_PKTOPTIONS       = 6;
         IPV6_CHECKSUM         = 7;
         IPV6_HOPLIMIT         = 52;
+        IPV6_RECVPKTINFO      = 49;
+        IPV6_RECVHOPLIMIT     = 51;
+        IPV6_RECVHOPOPTS      = 53;
+        IPV6_RTHDRDSTOPTS     = 55;
+        IPV6_RECVRTHDR        = 56;
+        IPV6_RECVDSTOPTS      = 58;
+        IPV6_RECVPATHMTU      = 60;
+        IPV6_PATHMTU          = 61;
+        IPV6_DONTFRAG         = 62;
+        IPV6_RECVTCLASS       = 66;
+        IPV6_TCLASS           = 67;
 
         SCM_SRCRT             = IPV6_RXSRCRT;
 
@@ -374,7 +428,7 @@ const
         IPV6_RTHDR_STRICT      = 1;    { Hop must be a neighbour.  }
 
         IPV6_RTHDR_TYPE_0      = 0;    { IPv6 Routing header type 0.  }
-        
+
   { Flags for send, recv etc. }
   MSG_OOB                = $00000001;              { Process out-of-band data}
   MSG_PEEK               = $00000002;              { Peek at incoming messages }
@@ -408,7 +462,7 @@ const
                                                      descriptor received through SCM_RIGHTS }
   MSG_CMSG_COMPAT        = $0; {$80000000}         { This message would need 32 bit fixups, so use 0 instead }
 
-  
+
      TCP_NODELAY = 1;
   { Limit MSS  }
      TCP_MAXSEG = 2;
@@ -436,7 +490,7 @@ const
      TCP_CONGESTION = 13;
   { TCP MD5 Signature (RFC2385)  }
      TCP_MD5SIG = 14;
-  
+
      UDP_CORK = 1;
   { Set the socket to accept encapsulated packets  }
      UDP_ENCAP = 100;

@@ -22,7 +22,7 @@ begin
     P.License := 'LGPL with modification, ';
     P.HomepageURL := 'http://ptcpas.sourceforge.net/';
     P.Description := 'A free, portable framebuffer library.';
-    p.OSes:=[linux,win32,win64,go32v2,macosx,openbsd,freebsd];
+    p.OSes:=[linux,win32,win64,go32v2,macosx,openbsd,freebsd,netbsd];
 
     P.SourcePath.Add('src');
     P.SourcePath.Add('src/ptcwrapper');
@@ -238,9 +238,12 @@ begin
     P.Targets.AddExampleProgram('con_info.pp');
     P.Targets.AddExampleProgram('area.pp');
     P.Targets.AddExampleProgram('tunnel3d.pp');
+    P.Targets.AddExampleProgram('mouse.pp');
     P.Targets.AddExampleProgram('ptcgl.pp', AllUnixOSes + [win32, win64]);
     P.Targets.AddExampleProgram('ptcgl2.pp', AllUnixOSes + [win32, win64]);
-    P.Sources.AddExampleFiles('examples/*',P.Directory,false,'.');
+    P.Sources.AddExampleFiles('examples/Makefile*',P.Directory,false,'.');
+    P.Sources.AddExampleFiles('examples/*.raw',P.Directory,false,'.');
+    P.Sources.AddExampleFiles('examples/*.tga',P.Directory,false,'.');
 
 
     P.NamespaceMap:='namespaces.lst';

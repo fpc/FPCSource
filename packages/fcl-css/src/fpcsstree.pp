@@ -18,23 +18,226 @@ unit fpCSSTree;
 {$ENDIF FPC_DOTTEDUNITS}
 
 {$mode ObjFPC}{$H+}
-{$codepage utf8}
 
 interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses System.Contnrs, System.RtlConsts, System.SysUtils, System.Classes, System.Math;
 {$ELSE FPC_DOTTEDUNITS}
-uses Contnrs, RtlConsts, SysUtils, Classes, Math;
+uses Contnrs, RTLConsts, SysUtils, Classes, Math;
 {$ENDIF FPC_DOTTEDUNITS}
 
+
+const
+  CSSFormatSettings: TFormatSettings = (
+    CurrencyFormat: 1;
+    NegCurrFormat: 5;
+    ThousandSeparator: ',';
+    DecimalSeparator: '.';
+    CurrencyDecimals: 2;
+    DateSeparator: '-';
+    TimeSeparator: ':';
+    ListSeparator: ',';
+    CurrencyString: '$';
+    ShortDateFormat: 'd/m/y';
+    LongDateFormat: 'dd" "mmmm" "yyyy';
+    TimeAMString: 'AM';
+    TimePMString: 'PM';
+    ShortTimeFormat: 'hh:nn';
+    LongTimeFormat: 'hh:nn:ss';
+    ShortMonthNames: ('Jan','Feb','Mar','Apr','May','Jun',
+                      'Jul','Aug','Sep','Oct','Nov','Dec');
+    LongMonthNames: ('January','February','March','April','May','June',
+                     'July','August','September','October','November','December');
+    ShortDayNames: ('Sun','Mon','Tue','Wed','Thu','Fri','Sat');
+    LongDayNames:  ('Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday');
+    TwoDigitYearCenturyWindow: 50;
+  );
 
 Type
   ECSSException = class(Exception);
 
-  TCSSString = UTF8String;
-  TCSSStringDynArray = array of TCSSString;
-  TCSSUnits = (cuNONE, cuPX,cuPERCENT,cuREM,cuEM,cuPT,cuFR,cuVW,cuVH,cuDEG);
+  {$IF FPC_FULLVERSION>30300}
+  TCSSChar = Char;
+  TCSSString = String; // can be AnsiString or UnicodeString
+  {$ELSE}
+  TCSSChar = Char;
+  TCSSString = String;
+  {$ENDIF}
+  PCSSChar = ^TCSSChar;
+  TCSSStringArray = array of TCSSString;
+
+  TCSSUnit = (
+    cuNone, // no unit
+    // absolute lengths
+    cu_px,   // pixels
+    cu_cm,   // centimeters
+    cu_mm,   // millimeters
+    cu_Q,    // quarter-millimeters
+    cu_in,   // inches
+    cu_pt,   // points (1pt = 1/72 of 1in)
+    cu_pc,   // picas (1pc = 12 pt)
+    // percentage
+    cuPercent, // percentage, context sensitive
+    // relative to element's font
+    cu_em,   // relative to the height of char "M" of element's font
+    cu_ex,   // relative to the height of char "x" of element's font
+    cu_cap,  // cap height, relative to nominal height of capital letters
+    cu_ch,   // relative to the width of the "0" (zero)
+    cu_ic,   // advance measure of the "水" glyph (CJK water ideograph, U+6C34)
+    cu_lh,   // line-height
+    // relative to root's font
+    cu_rem,  // root-em, as EM, except the font of the root element
+    cu_rex,  // root-ex
+    cu_rcap, // root-cap height
+    cu_rchh,  // root-ch
+    cu_ric,  // root-ic
+    cu_rlh,  // root-line-height
+    // relative to default viewport size
+    cu_vw,   // relative to 1% of the width of the viewport
+    cu_vh,   // relative to 1% of the height of the viewport
+    cu_vmax, // relative to 1% of viewport's larger dimension
+    cu_vmin, // relative to 1% of viewport's smaller dimension
+    cu_vb,   // relative to 1% of viewport's block axis
+    cu_vi,   // relative to 1% of viewport's inline axis
+    // relative to small viewport (when e.g. viewport is shrunk to show browser interface)
+    cu_svw,  // small-vw
+    cu_svh,  // small-vh
+    cu_svmax,// small-vmax
+    cu_svmin,// small-vmin
+    cu_svb,  // small-vb
+    cu_svi,  // small-vi
+    // relative to large viewport (when e.g. browser hides interface and viewport is expanded)
+    cu_lvw,  // large-vw
+    cu_lvh,  // large-vh
+    cu_lvmax,// large-vmax
+    cu_lvmin,// large-vmin
+    cu_lvb,  // large-vb
+    cu_lvi,  // large-vi
+    // relative to dynamic viewport size aka current size
+    cu_dvw,  // dynamic-vw
+    cu_dvh,  // dynamic-vh
+    cu_dvmax,// dynamic-vmax
+    cu_dvmin,// dynamic-vmin
+    cu_dvb,  // dynamic-vb
+    cu_dvi,  // dynamic-vi
+    
+    // container queries
+    cu_cqw,  // relative to 1% of container's width
+    cu_cqh,  // relative to 1% of container's height
+    cu_cqb,  // relative to 1% of container's block axis dimension
+    cu_cqi,  // relative to 1% of container's inline axis dimension
+    cu_cqmin,// relative to 1% of container's smaller dimension
+    cu_cqmax,// relative to 1% of container's larger dimension
+    // angles
+    cu_deg,  // degrees, full circle is 360deg
+    cu_grad, // gradians, full circle is 400grad
+    cu_rad,  // radians, full circle is (2*pi)rad
+    cu_turn, // turns, full circle is 1turn
+    // time
+    cu_s,    // seconds
+    cu_ms,   // milliseconds
+    cu_Hz,   // Frequency, cycles per second
+    cu_kHz,  // Frequency, thousands of cycles per second
+    // special
+    cu_fr,   // fraction of flex space
+    cu_dpcm, // dots per cm.
+    cu_dpi,  // dots per inch
+    cu_dppx, // dots per pixel unit
+    cu_x     // same as cu_dppx
+    );
+  TCSSUnits = set of TCSSUnit;
+const
+  cuAllAbsoluteLengths = [cu_px,cu_cm,cu_mm,cu_Q,cu_in,cu_pt,cu_pc];
+  cuAllViewportLengths = [cu_vw,cu_vh,cu_vmax,cu_vmin,cu_vb,cu_vi,
+                          cu_svw,cu_svh,cu_svmax,cu_svmin,cu_svb,cu_svi,
+                          cu_lvw,cu_lvh,cu_lvmax,cu_lvmin,cu_lvb,cu_lvi,
+                          cu_dvw,cu_dvh,cu_dvmax,cu_dvmin,cu_dvb,cu_dvi];
+  cuAllRelativeFontSize = [cu_em,cu_ex,cu_cap,cu_ch,cu_ic,cu_lh,
+                           cu_rem,cu_rex,cu_rcap,cu_rchh,cu_ric,cu_rlh];
+  cuAllLengths = cuAllAbsoluteLengths+cuAllViewportLengths+cuAllRelativeFontSize;
+  cuAllLengthsAndPercent = cuAllLengths+[cuPercent];
+  cuAllAngles = [cu_deg,cu_grad,cu_rad,cu_turn];
+  cuAllTimes = [cu_s,cu_ms];
+  cuAllFrequencies = [cu_Hz,cu_kHz];
+
+  CSSUnitNames: array[TCSSUnit] of TCSSString = (
+    '',     // no unit
+    // absolute lengths
+    'px',   // pixels
+    'cm',   // centimeters
+    'mm',   // millimeters
+    'Q',    // quarter-millimeters, Big Q!
+    'in',   // inches
+    'pt',   // points
+    'pc',   // picas
+    // %
+    '%',    // percentage
+    // relative to element's font
+    'em',   // elements font-size
+    'ex',   // elements height of "x"
+    'cap',  // cap-height
+    'ch',   // character "0"
+    'ic',   // CJK water ideograph
+    'lh',   // line-height
+    // relative to root's font
+    'rem',  // root-em
+    'rex',  // root-ex
+    'rcap', // root-cap-height
+    'rch',  // root-character "0"
+    'ric',  // root-ic
+    'rlh',  // root-line-height
+    // relative to viewport
+    'vw',   // viewport-width
+    'vh',   // viewport-height
+    'vmax', // viewport larger dimension
+    'vmin', // viewport smaller dimension
+    'vb',   // viewport block axis size
+    'vi',   // viewport inline axis size
+    'svw',  // small-vw
+    'svh',  // small-vh
+    'svmax',// small-vmax
+    'svmin',// small-vmin
+    'svb',  // small-vb
+    'svi',  // small-vi
+    'lvw',  // large-vw
+    'lvh',  // large-vh
+    'lvmax',// large-vmax
+    'lvmin',// large-vmin
+    'lvb',  // large-vb
+    'lvi',  // large-vi
+    'dvw',  // dynamic-vw
+    'dvh',  // dynamic-vh
+    'dvmax',// dynamic-vmax
+    'dvmin',// dynamic-vmin
+    'dvb',  // dynamic-vb
+    'dvi',  // dynamic-vi
+    // container queries
+    'cqw',  // container's width
+    'cqh',  // container's height
+    'cqb',  // container's block axis dimension
+    'cqi',  // container's inline axis dimension
+    'cqmin',// container's smaller dimension
+    'cqmax',// container's larger dimension
+    // angles
+    'deg',  // degrees
+    'grad', // gradians
+    'rad',  // radians
+    'turn', // turns
+    // time
+    's',    // seconds
+    'ms',   // milliseconds
+    'Hz',   // Frequency, cycles per second
+    'kHz',  // Frequency, thousands of cycles per second
+    // special
+    'fr',   // fraction of flex space
+    'dpcm', // dots per cm.
+    'dpi',  // dots per inch
+    'dppx', // dots per pixel unit
+    'x'     // same as cu_dppx
+    );
+
+type
   TCSSType = (
     csstUnknown,
     csstInteger, csstString, csstFloat,
@@ -51,7 +254,8 @@ Type
     csstArray, // []
     csstURL, // url()
     csstUnicodeRange,
-    csstList);
+    csstList,
+    csstParenthesis); // ( )
 
   TCSSElement = class;
 
@@ -81,6 +285,7 @@ Type
     FFileName: TCSSString;
     FParent: TCSSElement;
     FRow: Integer;
+    FSourcePos: Integer;
     function GetAsUnFormattedString: TCSSString;
     function GetAsFormattedString: TCSSString;
   Protected
@@ -91,6 +296,7 @@ Type
   Public
     Constructor Create(const aFileName : TCSSString; aRow,aCol : Integer); virtual;
     destructor Destroy; override;
+    Procedure SetLocation(aRow, aCol : Integer; const aFileName : TCSSString);
     Class function CSSType : TCSSType; virtual;
     function Equals(Obj: TObject): boolean; override;
     Procedure Iterate(aVisitor : TCSSTreeVisitor);
@@ -98,6 +304,7 @@ Type
     Property CustomData : TObject Read FData Write FData;
     Property SourceRow : Integer Read FRow;
     Property SourceCol : Integer Read FCol;
+    Property SourcePos : Integer Read FSourcePos Write FSourcePos; // 0-based stream position
     Property SourceFileName : TCSSString Read FFileName;
     Property AsFormattedString : TCSSString Read GetAsFormattedString;
     Property AsString : TCSSString Read GetAsUnformattedString;
@@ -145,7 +352,7 @@ Type
   TCSSIntegerElement = class(TCSSElement)
   private
     FIsEscaped: Boolean;
-    FUnits: TCSSUnits;
+    FUnits: TCSSUnit;
     FValue: Integer;
   protected
     function GetAsString(aFormat : Boolean; const aIndent : TCSSString): TCSSString; override;
@@ -154,7 +361,7 @@ Type
     function Equals(Obj: TObject): boolean; override;
     Property Value : Integer Read FValue Write FValue;
     Property IsEscaped : Boolean Read FIsEscaped Write FIsEscaped;
-    Property Units : TCSSUnits Read FUnits Write FUnits;
+    Property Units : TCSSUnit Read FUnits Write FUnits;
   end;
   TCSSIntegerElementClass = class of TCSSIntegerElement;
 
@@ -162,7 +369,7 @@ Type
 
   TCSSFloatElement = class(TCSSElement)
   private
-    FUnits: TCSSUnits;
+    FUnits: TCSSUnit;
     FValue: Double;
   protected
     function GetAsString(aFormat : Boolean; const aIndent : TCSSString): TCSSString;override;
@@ -170,7 +377,7 @@ Type
     Class function CSSType : TCSSType; override;
     function Equals(Obj: TObject): boolean; override;
     Property Value : Double Read FValue Write FValue;
-    Property Units : TCSSUnits Read FUnits Write FUnits;
+    Property Units : TCSSUnit Read FUnits Write FUnits;
   end;
   TCSSFloatElementClass = class of TCSSFloatElement;
 
@@ -244,15 +451,17 @@ Type
   end;
   TCSSUnicodeRangeElementClass = class of TCSSUnicodeRangeElement;
 
-  { TCSSURLElement }
+  { TCSSURLElement - a quoted string literal }
 
   TCSSURLElement = Class(TCSSBaseStringElement)
+  Protected
+    function GetAsString(aFormat : Boolean; const aIndent : TCSSString): TCSSString; override;
   public
     Class function CSSType : TCSSType; override;
   end;
   TCSSURLElementClass = class of TCSSURLElement;
 
-  { TCSSStringElement }
+  { TCSSStringElement - a quoted string literal }
 
   TCSSStringElement = Class(TCSSBaseStringElement)
   private
@@ -269,6 +478,19 @@ Type
   end;
   TCSSStringElementClass = class of TCSSStringElement;
 
+  { TCSSHashValueElement }
+
+  TCSSHashValueElement = Class(TCSSElement)
+  private
+    FValue: TCSSString;
+  Protected
+    function GetAsString(aFormat : Boolean; const aIndent : TCSSString): TCSSString; override;
+  Public
+    function Equals(Obj: TObject): boolean; override;
+    Property Value : TCSSString Read FValue Write FValue; // without leading #
+  end;
+  TCSSHashValueElementClass = class of TCSSHashValueElement;
+
   { TCSSIdentifierElement }
 
   TCSSIdentifierElement = Class(TCSSBaseStringElement)
@@ -282,7 +504,7 @@ Type
   end;
   TCSSIdentifierElementClass = class of TCSSIdentifierElement;
 
-  { TCSSHashIdentifierElement }
+  { TCSSHashIdentifierElement - in selector }
 
   TCSSHashIdentifierElement = Class(TCSSIdentifierElement)
   Protected
@@ -292,7 +514,7 @@ Type
   end;
   TCSSHashIdentifierElementClass = class of TCSSHashIdentifierElement;
 
-  { TCSSClassNameElement }
+  { TCSSClassNameElement - in selector }
 
   TCSSClassNameElement = Class(TCSSIdentifierElement)
   Protected
@@ -302,7 +524,7 @@ Type
   end;
   TCSSClassNameElementClass = class of TCSSClassNameElement;
 
-  { TCSSPseudoClassElement }
+  { TCSSPseudoClassElement - in selector }
 
   TCSSPseudoClassElement = Class(TCSSIdentifierElement)
   Protected
@@ -371,6 +593,8 @@ Type
     FIsImportant: Boolean;
     FKeys : TCSSElementList;
     FColon: Boolean;
+    FEndRow: Integer;
+    FEndCol: Integer;
     function GetKeyCount: Integer;
     function GetKeys(aIndex : Integer): TCSSElement;
   Protected
@@ -381,10 +605,27 @@ Type
     Destructor Destroy; override;
     Procedure AddKey(aKey : TCSSElement); virtual;
     function Equals(Obj: TObject): boolean; override;
+    // Returns the source position of the start of the declaration value (first child).
+    // If the declaration has no value, the position of the declaration itself is returned.
+    Procedure GetValueStartLocation(out aRow, aCol : Integer);
+    // Returns the source position right after the last character of the declaration value.
+    // If the declaration has no value, the position of the declaration itself is returned.
+    Procedure GetValueEndLocation(out aRow, aCol : Integer);
+    // Scans aSource from the value start (see GetValueStartLocation) and returns the
+    // source position right after the value's last significant character. String
+    // literals ('...' / "...") and /* */ comments are skipped, so a ';', '{' or '}'
+    // inside them does not end the value. The value ends before the terminating ';' or
+    // the rule's closing '}' (or at end of source); trailing whitespace and comments are
+    // not part of the value. Returns False (and the value start) if the start location is
+    // not found in aSource.
+    function GetValueEndLocationInSource(const aSource : TCSSString; out aRow, aCol : Integer) : Boolean;
     Property Keys [aIndex : Integer] : TCSSElement Read GetKeys;
     Property KeyCount : Integer Read GetKeyCount;
     Property IsImportant : Boolean Read FIsImportant Write FIsImportant;
     Property Colon : Boolean Read FColon Write FColon;
+    // Source position right after the last character of the value (set by the parser).
+    Property EndRow : Integer Read FEndRow Write FEndRow;
+    Property EndCol : Integer Read FEndCol Write FEndCol;
   end;
   TCSSDeclarationElementClass = class of TCSSDeclarationElement;
 
@@ -397,6 +638,16 @@ Type
     Function ExtractElement(aIndex : Integer) : TCSSElement;
   end;
   TCSSListElementClass = class of TCSSListElement;
+
+  { TCSSParenthesisElement - a parenthesized value: ( child ) }
+
+  TCSSParenthesisElement = class(TCSSChildrenElement)
+  Protected
+    function GetAsString(aFormat : Boolean; const aIndent : TCSSString): TCSSString;override;
+  Public
+    Class function CSSType : TCSSType; override;
+  end;
+  TCSSParenthesisElementClass = class of TCSSParenthesisElement;
 
   { TCSSCompoundElement }
 
@@ -413,8 +664,11 @@ Type
   TCSSRuleElement = class(TCSSChildrenElement)
   Private
     FSelectors : TCSSElementList;
+    FNestedRules : TCSSElementList;
     function GetSelector(aIndex : Integer): TCSSElement;
     function GetSelectorCount: Integer;
+    function GetNestedRule(aIndex: Integer): TCSSRuleElement;
+    function GetNestedRuleCount: Integer;
   Protected
     function DoGetAsString(const aPrefix : TCSSString; aFormat : Boolean; const aIndent : TCSSString): TCSSString; virtual;
     function GetAsString(aFormat : Boolean; const aIndent : TCSSString): TCSSString;override;
@@ -423,9 +677,12 @@ Type
     Class function CSSType : TCSSType; override;
     Destructor Destroy; override;
     Procedure AddSelector(aSelector : TCSSElement);
+    Procedure AddNestedRule(aRule: TCSSRuleElement);
     function Equals(Obj: TObject): boolean; override;
     Property Selectors [aIndex : Integer] : TCSSElement Read GetSelector;
     Property SelectorCount : Integer Read GetSelectorCount;
+    Property NestedRules[aIndex: Integer]: TCSSRuleElement Read GetNestedRule;
+    Property NestedRuleCount: Integer Read GetNestedRuleCount;
   end;
   TCSSRuleElementClass = class of TCSSRuleElement;
   TCSSRuleElementArray = array of TCSSRuleElement;
@@ -438,7 +695,7 @@ Type
   Public
     function GetAsString(aFormat : Boolean; const aIndent : TCSSString): TCSSString;override;
     function Equals(Obj: TObject): boolean; override;
-    Property AtKeyWord : TCSSString Read FAtKeyWord Write FAtKeyWord;
+    Property AtKeyWord : TCSSString Read FAtKeyWord Write FAtKeyWord; // e.g. "@media"
   end;
   TCSSAtRuleElementClass = class of TCSSAtRuleElement;
 
@@ -448,14 +705,14 @@ Function StringToCSSString(const S : TCSSString) : TCSSString;
 // Escapes non-identifier characters C to \C
 Function StringToIdentifier(const S : TCSSString) : TCSSString;
 
+function FloatToCSSStr(const f: double): string;
+
 Function GetCSSObj(El: TCSSElement): TCSSString;
 Function GetCSSPath(El: TCSSElement): TCSSString;
 
 Function CSSElementListEquals(ListA, ListB: TCSSElementList): boolean;
 
 Const
-  CSSUnitNames : Array[TCSSUnits] of TCSSString =
-        ('','px','%','rem','em','pt','fr','vw','vh','deg');
   UnaryOperators : Array[TCSSUnaryOperation] of TCSSString =
         ('::','-','+','/','>','~');
   BinaryOperators : Array[TCSSBinaryOperation] of TCSSString =
@@ -481,10 +738,8 @@ end;
 function StringToCSSString(const S: TCSSString): TCSSString;
 
 Var
-  iIn,iOut,I,L : Integer;
+  iIn,iOut,L : Integer;
   O : TCSSString;
-  u : TCSSString;
-  W : Unicodestring;
   C : AnsiChar;
 
   Procedure AddO;
@@ -502,40 +757,27 @@ Var
 begin
   Result:='';
   L:=Length(S);
-  SetLength(Result,4*L);
+  SetLength(Result,4*L+2);
+  Result[1]:='"';
+  iOut:=1;
   iIn:=1;
-  iOut:=0;
   While iIn<=L do
     begin
     C:=S[iIn];
-    If C in [#0..' ','"'] then
+    If C in [#0..#31,'"'] then
       begin
       O:='\'+HexStr(Ord(C),2);
       AddO;
       end
-    else if Ord(C)<128 then
+    else
       begin
       inc(iOut);
       Result[iOut]:=C;
-      end
-    else
-      begin
-      I:=U8length(C);
-      if (I>0) then
-        begin
-        U:=Copy(S,iIn,I);
-        W:=Utf8Decode(U);
-        for I:=1 to Length(W) do
-          begin
-          O:='\'+HexStr(Ord(W[I]),4);
-          AddO;
-          end;
-        inc(iIn,I);
-        continue;
-        end;
       end;
     Inc(iIn);
     end;
+  inc(iOut);
+  Result[iOut]:='"';
   SetLength(Result,iOut);
 end;
 
@@ -564,6 +806,11 @@ begin
     Inc(iIn);
     end;
   SetLength(Result,iOut);
+end;
+
+function FloatToCSSStr(const f: double): string;
+begin
+  Result:=FloatToStr(f,CSSFormatSettings);
 end;
 
 function GetCSSObj(El: TCSSElement): TCSSString;
@@ -624,6 +871,26 @@ begin
   Result:=FChildren.Extract(aIndex);
 end;
 
+{ TCSSParenthesisElement }
+
+function TCSSParenthesisElement.GetAsString(aFormat: Boolean;
+  const aIndent: TCSSString): TCSSString;
+
+Var
+  I : integer;
+
+begin
+  Result:='(';
+  For I:=0 to ChildCount-1 do
+    Result:=Result+Children[I].GetAsString(aFormat,aIndent);
+  Result:=Result+')';
+end;
+
+class function TCSSParenthesisElement.CSSType: TCSSType;
+begin
+  Result:=csstParenthesis;
+end;
+
 { TCSSAtRuleElement }
 
 function TCSSAtRuleElement.GetAsString(aFormat: Boolean;
@@ -673,6 +940,32 @@ end;
 
 { TCSSURLElement }
 
+function TCSSURLElement.GetAsString(aFormat: Boolean;
+  const aIndent: TCSSString): TCSSString;
+
+var
+  I : Integer;
+  Quoted : Boolean;
+
+begin
+  // Value is the address alone, so the url() around it is written back
+  // here. An address holding what cannot stand unquoted inside one is
+  // written as a string, the way TCSSStringElement writes its own.
+  Quoted:=False;
+  for I:=1 to Length(Value) do
+    if Value[I] in [' ','"','''','(',')',#9,#10,#12,#13] then
+      begin
+      Quoted:=True;
+      Break;
+      end;
+  if Quoted then
+    Result:='url('+StringToCSSString(Value)+')'
+  else
+    Result:='url('+Value+')';
+  if aFormat then
+    Result:=aIndent+Result;
+end;
+
 class function TCSSURLElement.CSSType: TCSSType;
 begin
   Result:=csstURL;
@@ -719,6 +1012,233 @@ begin
   if Not Assigned(FKeys) then
     Raise EListError.CreateFmt(SListIndexError,[aIndex]);
   Result:=FKeys[aIndex];
+end;
+
+type
+  { TCSSStartLocationVisitor - finds the topmost-leftmost source location in a subtree }
+  TCSSStartLocationVisitor = class(TCSSTreeVisitor)
+  public
+    HasLoc : Boolean;
+    Row, Col : Integer;
+    procedure Visit(obj: TCSSElement); override;
+  end;
+
+procedure TCSSStartLocationVisitor.Visit(obj: TCSSElement);
+begin
+  if obj.SourceRow<=0 then exit; // skip elements without a source location
+  if (not HasLoc)
+      or (obj.SourceRow<Row)
+      or ((obj.SourceRow=Row) and (obj.SourceCol<Col)) then
+    begin
+    HasLoc:=True;
+    Row:=obj.SourceRow;
+    Col:=obj.SourceCol;
+    end;
+end;
+
+procedure TCSSDeclarationElement.GetValueStartLocation(out aRow, aCol: Integer);
+var
+  aValue : TCSSElement;
+  V : TCSSStartLocationVisitor;
+begin
+  if ChildCount=0 then
+    begin
+    // No value: fall back to the declaration position (start of the attribute name).
+    aRow:=SourceRow;
+    aCol:=SourceCol;
+    exit;
+    end;
+  aValue:=Children[0];
+  // The value can be a composite element (e.g. a binary operation) whose own
+  // position is not its leftmost token, so find the leftmost location in the subtree.
+  V:=TCSSStartLocationVisitor.Create;
+  try
+    aValue.Iterate(V);
+    if V.HasLoc then
+      begin
+      aRow:=V.Row;
+      aCol:=V.Col;
+      end
+    else
+      begin
+      aRow:=aValue.SourceRow;
+      aCol:=aValue.SourceCol;
+      end;
+  finally
+    V.Free;
+  end;
+end;
+
+// Returns the source position right after the last character of aValue.
+// Composite values end at the end of their last sub-element, plus a closing
+// bracket for parenthesis/call/array. Leaf values end after their source text.
+procedure ElementEndLocation(aValue : TCSSElement; out aRow, aCol : Integer);
+var
+  Sub : TCSSElement;
+  aChildren : TCSSChildrenElement;
+begin
+  aRow:=aValue.SourceRow;
+  aCol:=aValue.SourceCol;
+  if aValue is TCSSBaseUnaryElement then
+    begin
+    // unary and binary operations end at the end of their right operand
+    Sub:=TCSSBaseUnaryElement(aValue).Right;
+    if Assigned(Sub) then
+      ElementEndLocation(Sub,aRow,aCol)
+    else
+      aCol:=aCol+Length(aValue.AsString);
+    end
+  else if aValue is TCSSChildrenElement then
+    begin
+    aChildren:=TCSSChildrenElement(aValue);
+    if aChildren.ChildCount>0 then
+      begin
+      ElementEndLocation(aChildren.Children[aChildren.ChildCount-1],aRow,aCol);
+      if (aValue is TCSSParenthesisElement)
+          or (aValue is TCSSCallElement)
+          or (aValue is TCSSArrayElement) then
+        Inc(aCol); // closing ')' or ']'
+      end
+    else
+      aCol:=aCol+Length(aValue.AsString);
+    end
+  else
+    // leaf element: ends after its source text
+    aCol:=aCol+Length(aValue.AsString);
+end;
+
+procedure TCSSDeclarationElement.GetValueEndLocation(out aRow, aCol: Integer);
+begin
+  if FEndRow>0 then
+    begin
+    // Exact position stored by the parser.
+    aRow:=FEndRow;
+    aCol:=FEndCol;
+    end
+  else if ChildCount=0 then
+    begin
+    // No value: fall back to the declaration position (start of the attribute name).
+    aRow:=SourceRow;
+    aCol:=SourceCol;
+    end
+  else
+    // Tree not built by the parser: reconstruct the end from the value subtree.
+    ElementEndLocation(Children[ChildCount-1],aRow,aCol);
+end;
+
+function TCSSDeclarationElement.GetValueEndLocationInSource(const aSource: TCSSString;
+  out aRow, aCol: Integer): Boolean;
+var
+  Len, i: Integer;
+  Row, Col: Integer;       // scanner position (1-based row, 0-based col) of aSource[i]
+  StartRow, StartCol: Integer;
+  LastRow, LastCol: Integer; // position right after the last significant char seen
+  q: TCSSChar;
+
+  procedure Advance;
+  // consume aSource[i], advancing Row/Col like the scanner: a LF, CR or CRLF ends the
+  // line (Row+1, Col:=0) and is not a column of any line.
+  begin
+    if aSource[i]=#13 then
+      begin
+      inc(i);
+      if (i<=Len) and (aSource[i]=#10) then inc(i);
+      inc(Row);
+      Col:=0;
+      end
+    else if aSource[i]=#10 then
+      begin
+      inc(i);
+      inc(Row);
+      Col:=0;
+      end
+    else
+      begin
+      inc(i);
+      inc(Col);
+      end;
+  end;
+
+begin
+  GetValueStartLocation(StartRow,StartCol);
+  aRow:=StartRow;
+  aCol:=StartCol;
+  Result:=false;
+
+  Len:=length(aSource);
+  Row:=1;
+  Col:=0;
+  i:=1;
+  // walk to the value start
+  while (i<=Len) and not ((Row=StartRow) and (Col=StartCol)) do
+    Advance;
+  if (Row<>StartRow) or (Col<>StartCol) then
+    exit; // start location not in aSource
+
+  Result:=true;
+  LastRow:=Row; // an empty value ends where it starts
+  LastCol:=Col;
+  while i<=Len do
+  begin
+    // comment: skip /* ... */ (not part of the value)
+    if (aSource[i]='/') and (i<Len) and (aSource[i+1]='*') then
+    begin
+      Advance;
+      Advance; // past '/*'
+      while i<=Len do
+        if (aSource[i]='*') and (i<Len) and (aSource[i+1]='/') then
+        begin
+          Advance;
+          Advance; // past '*/'
+          break;
+        end
+        else
+          Advance;
+      continue;
+    end;
+    // a top-level terminator ends the value
+    if aSource[i] in [';','{','}'] then
+      break;
+    // string literal: its content (incl. any ; { }) is part of the value
+    if aSource[i] in ['''','"'] then
+    begin
+      q:=aSource[i];
+      Advance; // opening quote
+      while i<=Len do
+      begin
+        if aSource[i]='\' then
+        begin
+          Advance; // the backslash
+          if i<=Len then Advance; // the escaped char
+          continue;
+        end;
+        if aSource[i]=q then
+        begin
+          Advance; // closing quote
+          break;
+        end;
+        if aSource[i] in [#10,#13] then
+          break; // a newline ends an unterminated string
+        Advance;
+      end;
+      LastRow:=Row;
+      LastCol:=Col;
+      continue;
+    end;
+    // whitespace: consume but do not extend the value
+    if aSource[i] in [#9,#10,#13,' '] then
+    begin
+      Advance;
+      continue;
+    end;
+    // an ordinary significant character
+    Advance;
+    LastRow:=Row;
+    LastCol:=Col;
+  end;
+
+  aRow:=LastRow;
+  aCol:=LastCol;
 end;
 
 function TCSSDeclarationElement.GetAsString(aFormat: Boolean;
@@ -869,7 +1389,8 @@ begin
       end;
     Result:=Result+Selectors[I].GetAsString(aFormat,aIndent);
     end;
-  if (ChildCount=0) and (aPrefix<>'') then
+  if (ChildCount=0) and (NestedRuleCount=0) and (aPrefix<>'') then
+    // an at-rule without a block, e.g. '@import url("me.css");'
     Result:=aIndent+aPrefix+Result+';'
   else
     begin
@@ -895,6 +1416,17 @@ begin
         end;
       Result:=Result+Children[I].GetAsString(aFormat,lIndent)+';';
       end;
+    For I:=0 to NestedRuleCount-1 do
+      begin
+      if (ChildCount>0) or (I>0) then
+        begin
+        if aFormat then
+          Result:=Result+sLineBreak
+        else
+          Result:=Result+' ';
+        end;
+      Result:=Result+NestedRules[I].GetAsString(aFormat,lIndent);
+      end;
     if aFormat then
       Result:=Result+sLineBreak+aIndent
     else
@@ -906,11 +1438,26 @@ begin
     end;
 end;
 
+function TCSSRuleElement.GetNestedRule(aIndex: Integer): TCSSRuleElement;
+begin
+  Result:=FNestedRules[aIndex] as TCSSRuleElement;
+end;
+
+function TCSSRuleElement.GetNestedRuleCount: Integer;
+begin
+  if Assigned(FNestedRules) then
+    Result:=FNestedRules.Count
+  else
+    Result:=0;
+end;
+
 procedure TCSSRuleElement.IterateChildren(aVisitor: TCSSTreeVisitor);
 begin
   if Assigned(FSelectors) then
     FSelectors.Iterate(aVisitor);
   inherited IterateChildren(aVisitor);
+  if Assigned(FNestedRules) then
+    FNestedRules.Iterate(aVisitor);
 end;
 
 class function TCSSRuleElement.CSSType: TCSSType;
@@ -921,6 +1468,7 @@ end;
 destructor TCSSRuleElement.Destroy;
 begin
   FreeAndNil(FSelectors);
+  FreeAndNil(FNestedRules);
   Inherited Destroy;
 end;
 
@@ -933,6 +1481,15 @@ begin
   FSelectors.Add(aSelector);
 end;
 
+procedure TCSSRuleElement.AddNestedRule(aRule: TCSSRuleElement);
+begin
+  if not Assigned(aRule) then
+    exit;
+  if not Assigned(FNestedRules) then
+    FNestedRules:=TCSSElementList.Create(Self);
+  FNestedRules.Add(aRule);
+end;
+
 function TCSSRuleElement.Equals(Obj: TObject): boolean;
 var
   Src: TCSSRuleElement absolute Obj;
@@ -940,6 +1497,7 @@ begin
   if Obj is TCSSRuleElement then
     begin
     if not CSSElementListEquals(FSelectors,Src.FSelectors) then exit(false);
+    if not CSSElementListEquals(FNestedRules,Src.FNestedRules) then exit(false);
     end;
   Result:=inherited Equals(Obj);
 end;
@@ -1075,9 +1633,7 @@ end;
 function TCSSFloatElement.GetAsString(aFormat: Boolean;
   const aIndent: TCSSString): TCSSString;
 begin
-  Str(Value:5:2,Result);
-  Result:=TrimLeft(Result); // Space for positive numbers
-  Result:=Result+CSSUnitNames[Units];
+  Result:=FloatToCSSStr(Value)+CSSUnitNames[Units];
   if aFormat then
     Result:=aIndent+Result;
 end;
@@ -1142,6 +1698,22 @@ begin
     begin
     if not CSSElementListEquals(FChildren,Src.FChildren) then exit(false);
     end;
+  Result:=inherited Equals(Obj);
+end;
+
+{ TCSSHashValueElement }
+
+function TCSSHashValueElement.GetAsString(aFormat: Boolean; const aIndent: TCSSString): TCSSString;
+begin
+  if aFormat then ;
+  if aIndent='' then ;
+  Result:='#'+Value;
+end;
+
+function TCSSHashValueElement.Equals(Obj: TObject): boolean;
+begin
+  if Obj is TCSSHashValueElement then
+    if TCSSHashValueElement(Obj).Value<>Value then exit(false);
   Result:=inherited Equals(Obj);
 end;
 
@@ -1549,6 +2121,13 @@ begin
   FFileName:=aFileName;
   FRow:=aRow;
   FCol:=aCol;
+end;
+
+procedure TCSSElement.SetLocation(aRow, aCol: Integer; const aFileName: TCSSString);
+begin
+  FRow:=aRow;
+  FCol:=aCol;
+  FFileName:=aFileName;
 end;
 
 destructor TCSSElement.Destroy;

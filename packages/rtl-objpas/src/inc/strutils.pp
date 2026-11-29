@@ -76,6 +76,10 @@ function ContainsStr(const AText, ASubText: string): Boolean; inline;
 function MatchStr(const AText: Ansistring; const AValues: array of Ansistring): Boolean; inline;
 function IndexStr(const AText: Ansistring; const AValues: array of Ansistring): Integer; inline;
 
+// Constant-time string compare.
+function SecureCompare(const A, B: RawByteString): Boolean;
+function SecureCompare(const A, B: UnicodeString): Boolean;
+
 { ---------------------------------------------------------------------
     Miscellaneous
   ---------------------------------------------------------------------}
@@ -116,7 +120,7 @@ Function MidStr(const AText: WideString; const AStart, ACount: SizeInt): WideStr
 const
   { Default word delimiters are any character except the core alphanumerics. }
   WordDelimiters: set of AnsiChar = [#0..#255] - ['a'..'z','A'..'Z','1'..'9','0'];
-  
+
 resourcestring
   SErrAmountStrings        = 'Amount of search and replace strings don''t match';
 
@@ -283,10 +287,10 @@ function TrimSet(const S: String;const CSet:TSysCharSet): String;
 type
   SizeIntArray = array of SizeInt;
 
-Function FindMatchesBoyerMooreCaseSensitive(const S,OldPattern: PAnsiChar; const SSize, OldPatternSize: SizeInt; out aMatches: SizeIntArray; const aMatchAll: Boolean) : Boolean; 
-Function FindMatchesBoyerMooreCaseSensitive(const S,OldPattern: String; out aMatches: SizeIntArray; const aMatchAll: Boolean) : Boolean; 
+Function FindMatchesBoyerMooreCaseSensitive(const S,OldPattern: PAnsiChar; const SSize, OldPatternSize: SizeInt; out aMatches: SizeIntArray; const aMatchAll: Boolean) : Boolean;
+Function FindMatchesBoyerMooreCaseSensitive(const S,OldPattern: String; out aMatches: SizeIntArray; const aMatchAll: Boolean) : Boolean;
 
-Function FindMatchesBoyerMooreCaseInSensitive(const S, OldPattern: PAnsiChar; const SSize, OldPatternSize: SizeInt; out aMatches: SizeIntArray; const aMatchAll: Boolean) : Boolean; 
+Function FindMatchesBoyerMooreCaseInSensitive(const S, OldPattern: PAnsiChar; const SSize, OldPatternSize: SizeInt; out aMatches: SizeIntArray; const aMatchAll: Boolean) : Boolean;
 Function FindMatchesBoyerMooreCaseInSensitive(const S, OldPattern: String; out aMatches: SizeIntArray; const aMatchAll: Boolean) : Boolean;
 
 Type
@@ -296,6 +300,9 @@ Type
                             );
 
 Function StringReplace(const S, OldPattern, NewPattern: string; Flags: TReplaceFlags; out aCount : Integer; Algorithm : TStringReplaceAlgorithm = sraDefault): string; overload;
+{$if sizeof(SizeInt)>sizeof(Integer)}
+Function StringReplace(const S, OldPattern, NewPattern: string; Flags: TReplaceFlags; out aCount : SizeInt; Algorithm : TStringReplaceAlgorithm = sraDefault): string; overload;
+{$endif}
 Function StringReplace(const S, OldPattern, NewPattern: string; Flags: TReplaceFlags; Algorithm : TStringReplaceAlgorithm = sraDefault): string; overload;
 { We need these for backwards compatibility:
   The compiler will stop searching and convert to ansistring if the widestring version of stringreplace is used.
@@ -325,7 +332,7 @@ uses sysconst; // HexDigits
 type
   // Shared between case-sensitive and case-insensitive versions.
   BoyerMoore = record
-    DeltaJumpTable1: array[AnsiChar] of SizeInt;
+    DeltaJumpTable1: array[Byte] of SizeInt; //Indexed by the low byte of a character
     DeltaJumpTable2: SizeIntArray;
     MatchesCount: SizeInt; //Stores the amount of replaces that will take place
     MatchesAllocatedLimit: SizeInt; //Currently allocated space for matches.
@@ -334,13 +341,16 @@ type
   class var
     LCaseArray: array[AnsiChar] of AnsiChar; //Array of lowercased alphabet
     LCaseArrayPrepared: boolean;
+    LCaseArrayW: Pointer; //Array[WideChar] of lowercased WideChar, nil until prepared
 
     procedure Init(var aMatches: SizeIntArray); inline;
     procedure MakeDeltaJumpTables(aPattern: PAnsiChar; aPatternSize: SizeInt);
+    procedure MakeDeltaJumpTables(aPattern: PWideChar; aPatternSize: SizeInt);
     procedure AddMatch(aPosition: SizeInt);
     class function Max(a, b: SizeInt): SizeInt; static; inline;
     class procedure IncrementEverything(var aMatches: array of SizeInt); static; // Make positions 1-based.
     class procedure PrepareLCaseArray; static;
+    class function PrepareLCaseArrayW: PWideChar; static;
   end;
 
 procedure BoyerMoore.Init(var aMatches: SizeIntArray);
@@ -362,7 +372,41 @@ begin
      (DeltaJumpTable1, Length(DeltaJumpTable1), SizeUint(aPatternSize));
    //Last AnsiChar do not enter in the equation
    for i := 0 to aPatternSize - 1 - 1 do
-     DeltaJumpTable1[aPattern[i]]:=aPatternSize -1 - i;
+     DeltaJumpTable1[Ord(aPattern[i])]:=aPatternSize -1 - i;
+
+   SetLength(DeltaJumpTable2, aPatternSize);
+   LastPrefixIndex:=aPatternSize-1;
+   Position:=aPatternSize-1;
+   while Position>=0 do begin
+     if CompareByte(aPattern^, aPattern[Position+1], (aPatternSize-Position-1)*SizeOf(aPattern[0]))=0 then
+       LastPrefixIndex := Position+1;
+     DeltaJumpTable2[Position] := LastPrefixIndex + (aPatternSize-1 - Position);
+     Dec(Position);
+   end;
+   Position:=0;
+   while Position<aPatternSize-1 do begin
+     SuffixLength:=0;
+     while (SuffixLength<Position) and (aPattern[Position-SuffixLength] = aPattern[aPatternSize-1-SuffixLength]) do
+       inc(SuffixLength);
+     if aPattern[Position-SuffixLength] <> aPattern[aPatternSize-1-SuffixLength] then
+       DeltaJumpTable2[aPatternSize - 1 - SuffixLength] := aPatternSize - 1 - Position + SuffixLength;
+     Inc(Position);
+   end;
+end;
+
+procedure BoyerMoore.MakeDeltaJumpTables(aPattern: PWideChar; aPatternSize: SizeInt);
+var
+   i, Position, LastPrefixIndex, SuffixLength: SizeInt;
+begin
+{$if sizeof(SizeInt)=sizeof(word)} FillWord
+{$elseif sizeof(SizeInt)=sizeof(dword)} FillDWord
+{$elseif sizeof(SizeInt)=sizeof(qword)} FillQWord
+{$else} {$error unknown SizeInt size}
+{$endif}
+     (DeltaJumpTable1, Length(DeltaJumpTable1), SizeUint(aPatternSize));
+   //Characters with the same low byte share an entry, holding the smallest jump
+   for i := 0 to aPatternSize - 1 - 1 do
+     DeltaJumpTable1[Ord(aPattern[i]) and $FF]:=aPatternSize -1 - i;
 
    SetLength(DeltaJumpTable2, aPatternSize);
    LastPrefixIndex:=aPatternSize-1;
@@ -417,10 +461,53 @@ begin
   LCaseArrayPrepared:=true;
 end;
 
+class function BoyerMoore.PrepareLCaseArrayW: PWideChar;
+var
+  lTable: PWideChar;
+  lAll, lLower: UnicodeString;
+  c: WideChar;
+begin
+  Result:=PWideChar(LCaseArrayW);
+  if Result<>nil then
+    begin
+{$ifdef FPC_HAS_FEATURE_THREADING}
+    ReadBarrier; // Read LCaseArrayW contents only after LCaseArrayW.
+{$endif FPC_HAS_FEATURE_THREADING}
+    Exit;
+    end;
+  lTable:=GetMem(65536*SizeOf(WideChar));
+  SetLength(lAll,65536);
+  for c in WideChar do
+    lAll[Ord(c)+1]:=c;
+  lLower:=UnicodeLowerCase(lAll);
+  if Length(lLower)=65536 then
+    Move(lLower[1],lTable^,65536*SizeOf(WideChar))
+  else
+    for c in WideChar do
+      begin
+      lLower:=UnicodeLowerCase(UnicodeString(c));
+      if Length(lLower)=1 then
+        lTable[Ord(c)]:=lLower[1]
+      else
+        lTable[Ord(c)]:=c;
+      end;
+{$ifdef FPC_HAS_FEATURE_THREADING}
+  WriteBarrier; // Write LCaseArrayW only after its contents.
+  Result:=InterlockedCompareExchangePointer(LCaseArrayW,lTable,nil);
+  if Result=nil then
+    Result:=lTable
+  else
+    FreeMem(lTable);
+{$else FPC_HAS_FEATURE_THREADING}
+  LCaseArrayW:=lTable;
+  result:=lTable;
+{$endif not def FPC_HAS_FEATURE_THREADING}
+end;
+
 (*
   FindMatchesBoyerMooreCaseSensitive
 
-  Finds one or many ocurrences of an ansistring in another ansistring.
+  Finds one or many occurrences of an ansistring in another ansistring.
   It is case sensitive.
 
   * Parameters:
@@ -432,7 +519,7 @@ end;
   aMatchAll: Finds all matches, not just the first one. (Read only).
 
   * Returns:
-    True if at least one occurence was found.
+    True if at least one occurrence was found.
 
   The function is based in the Boyer-Moore algorithm.
 *)
@@ -463,7 +550,7 @@ begin
       if not aMatchAll then break;
       inc(i,bm.DeltaJumpTable2[0]+1);
     end else
-      i:=i + bm.Max(bm.DeltaJumpTable1[s[i]],bm.DeltaJumpTable2[j]);
+      i:=i + bm.Max(bm.DeltaJumpTable1[Ord(s[i])],bm.DeltaJumpTable2[j]);
   end;
   SetLength(aMatches,bm.MatchesCount);
   Result:=bm.MatchesCount>0;
@@ -514,13 +601,83 @@ begin
       if not aMatchAll then break;
       inc(i,bm.DeltaJumpTable2[0]+1);
     end else
-      i:=i + bm.Max(bm.DeltaJumpTable1[bm.LCaseArray[s[i]]],bm.DeltaJumpTable2[j]);
+      i:=i + bm.Max(bm.DeltaJumpTable1[Ord(bm.LCaseArray[s[i]])],bm.DeltaJumpTable2[j]);
   end;
   SetLength(aMatches,bm.MatchesCount);
   Result:=bm.MatchesCount>0;
 end;
 
-function StringReplaceFast(const S, OldPattern, NewPattern: string;  Flags: TReplaceFlags; out aCount : Integer): string;
+// Finds the zero based positions of OldPattern in S, case sensitive, WideChar version
+function FindMatchesBoyerMooreCaseSensitiveW(const S, OldPattern: PWideChar;
+  const SSize, OldPatternSize: SizeInt; out aMatches: SizeIntArray;
+  const aMatchAll: Boolean) : Boolean;
+var
+  i,j: SizeInt;
+  bm: BoyerMoore;
+begin
+  aMatches:=nil;
+  if OldPatternSize=0 then
+    Exit(False);
+  bm.Init(aMatches);
+  bm.MakeDeltaJumpTables(OldPattern,OldPatternSize);
+
+  i:=OldPatternSize-1;
+  while i < SSize do begin
+    j:=OldPatternSize-1;
+    while (j>=0) and (S[i] = OldPattern[j]) do begin
+      dec(i);
+      dec(j);
+    end;
+    if (j<0) then begin
+      bm.AddMatch(i+1);
+      if not aMatchAll then break;
+      inc(i,bm.DeltaJumpTable2[0]+1);
+    end else
+      i:=i + bm.Max(bm.DeltaJumpTable1[Ord(s[i]) and $FF],bm.DeltaJumpTable2[j]);
+  end;
+  SetLength(aMatches,bm.MatchesCount);
+  Result:=bm.MatchesCount>0;
+end;
+
+// Finds the zero based positions of OldPattern in S, case insensitive, WideChar version
+function FindMatchesBoyerMooreCaseInSensitiveW(const S, OldPattern: PWideChar; const SSize, OldPatternSize: SizeInt; out
+  aMatches: SizeIntArray; const aMatchAll: Boolean): Boolean;
+var
+  i,j: SizeInt;
+  lLCase: PWideChar;
+  lPattern: UnicodeString;
+  bm: BoyerMoore;
+begin
+  aMatches:=nil;
+  if OldPatternSize=0 then
+    Exit(False);
+  lLCase:=bm.PrepareLCaseArrayW;
+  SetLength(lPattern,OldPatternSize);
+  for i := 0 to OldPatternSize-1 do
+    lPattern[i+1]:=lLCase[Ord(OldPattern[i])];
+
+  bm.Init(aMatches);
+  bm.MakeDeltaJumpTables(PWideChar(lPattern),OldPatternSize);
+
+  i:=OldPatternSize-1;
+  while i < SSize do begin
+    j:=OldPatternSize-1;
+    while (j>=0) and (lLCase[Ord(S[i])] = lPattern[j+1]) do begin
+      dec(i);
+      dec(j);
+    end;
+    if (j<0) then begin
+      bm.AddMatch(i+1);
+      if not aMatchAll then break;
+      inc(i,bm.DeltaJumpTable2[0]+1);
+    end else
+      i:=i + bm.Max(bm.DeltaJumpTable1[Ord(lLCase[Ord(s[i])]) and $FF],bm.DeltaJumpTable2[j]);
+  end;
+  SetLength(aMatches,bm.MatchesCount);
+  Result:=bm.MatchesCount>0;
+end;
+
+function StringReplaceFast(const S, OldPattern, NewPattern: string;  Flags: TReplaceFlags; out aCount : SizeInt): string;
 const
   MATCHESCOUNTRESIZER=100; //Arbitrary value. Memory used = MATCHESCOUNTRESIZER * sizeof(SizeInt)
 var
@@ -541,7 +698,7 @@ var
   MatchTarget: SizeInt;
   AdvanceIndex: SizeInt;
 
-  //Miscelanous variables
+  //Miscellaneous variables
   OldPatternSize: SizeInt;
   NewPatternSize: SizeInt;
 
@@ -613,7 +770,7 @@ begin
     end;
   end else begin
     //Different algorithm for case sensitive and insensitive
-    //This is sensitive, so just 1 binary comprare
+    //This is sensitive, so just 1 binary compare
     MatchIndex:=Length(OldPattern);
     MatchLimit:=Length(S);
     NewPatternSize:=Length(NewPattern);
@@ -657,27 +814,27 @@ begin
     //Copy information up to next match
     AdvanceIndex:=Matches[MatchInternal]-MatchIndex;
     if AdvanceIndex>0 then begin
-      move(S[MatchIndex],Result[MatchTarget],AdvanceIndex);
+      move(S[MatchIndex],Result[MatchTarget],AdvanceIndex*SizeOf(Char));
       inc(MatchTarget,AdvanceIndex);
       inc(MatchIndex,AdvanceIndex);
     end;
     //Copy the new replace information string
     if NewPatternSize>0 then begin
-      move(NewPattern[1],Result[MatchTarget],NewPatternSize);
+      move(NewPattern[1],Result[MatchTarget],NewPatternSize*SizeOf(Char));
       inc(MatchTarget,NewPatternSize);
     end;
     inc(MatchIndex,OldPatternSize);
   end;
   if MatchTarget<=Length(Result) then begin
     //Add remain data at the end of source.
-    move(S[MatchIndex],Result[MatchTarget],Length(Result)-MatchTarget+1);
+    move(S[MatchIndex],Result[MatchTarget],(Length(Result)-MatchTarget+1)*SizeOf(Char));
   end;
 end;
 
 (*
   StringReplaceBoyerMoore
 
-  Replaces one or many ocurrences of an ansistring in another ansistring by a new one.
+  Replaces one or many occurrences of an ansistring in another ansistring by a new one.
   It can perform the compare ignoring case (ansi).
 
   * Parameters (Read only):
@@ -693,7 +850,7 @@ end;
 
   It is memory conservative, just sizeof(SizeInt) per match in blocks off 100 matches
   plus Length(OldPattern)*2 in the case of ignoring case.
-  Memory copies are the minimun necessary.
+  Memory copies are the minimum necessary.
   Algorithm based in the Boyer-Moore string search algorithm.
 
   It is faster when the "S" string is very long and the OldPattern is also
@@ -704,7 +861,7 @@ end;
 
 *)
 
-function StringReplaceBoyerMoore(const S, OldPattern, NewPattern: string;Flags: TReplaceFlags; out aCount : Integer): string;
+function StringReplaceBoyerMoore(const S, OldPattern, NewPattern: string;Flags: TReplaceFlags; out aCount : SizeInt): string;
 var
   Matches: SizeIntArray;
   OldPatternSize: SizeInt;
@@ -723,16 +880,30 @@ begin
     exit;
   end;
 
+{$if sizeof(Char)=1}
   if rfIgnoreCase in Flags then begin
-    FindMatchesBoyerMooreCaseINSensitive(@s[1],@OldPattern[1],Length(S),Length(OldPattern),Matches, rfReplaceAll in Flags);
+    FindMatchesBoyerMooreCaseINSensitive(PAnsiChar(s),PAnsiChar(OldPattern),Length(S),Length(OldPattern),Matches, rfReplaceAll in Flags);
   end else begin
-    FindMatchesBoyerMooreCaseSensitive(@s[1],@OldPattern[1],Length(S),Length(OldPattern),Matches, rfReplaceAll in Flags);
+    FindMatchesBoyerMooreCaseSensitive(PAnsiChar(s),PAnsiChar(OldPattern),Length(S),Length(OldPattern),Matches, rfReplaceAll in Flags);
   end;
+{$else}
+  if rfIgnoreCase in Flags then begin
+    FindMatchesBoyerMooreCaseINSensitiveW(PWideChar(s),PWideChar(OldPattern),Length(S),Length(OldPattern),Matches, rfReplaceAll in Flags);
+  end else begin
+    FindMatchesBoyerMooreCaseSensitiveW(PWideChar(s),PWideChar(OldPattern),Length(S),Length(OldPattern),Matches, rfReplaceAll in Flags);
+  end;
+{$endif}
 
-  MatchesCount:=Length(Matches);
+  //Drop matches that overlap the previous match
+  MatchesCount:=0;
+  for MatchInternal := 0 to High(Matches) do
+    if (MatchesCount=0) or (Matches[MatchInternal]>=Matches[MatchesCount-1]+OldPatternSize) then begin
+      Matches[MatchesCount]:=Matches[MatchInternal];
+      inc(MatchesCount);
+    end;
   aCount:=MatchesCount;
 
-  //Create room enougth for the result string
+  //Create room enough for the result string
   SetLength(Result,Length(S)-OldPatternSize*MatchesCount+NewPatternSize*MatchesCount);
   MatchIndex:=1;
   MatchTarget:=1;
@@ -741,20 +912,20 @@ begin
     //Copy information up to next match
     AdvanceIndex:=Matches[MatchInternal]+1-MatchIndex;
     if AdvanceIndex>0 then begin
-      move(S[MatchIndex],Result[MatchTarget],AdvanceIndex);
+      move(S[MatchIndex],Result[MatchTarget],AdvanceIndex*SizeOf(Char));
       inc(MatchTarget,AdvanceIndex);
       inc(MatchIndex,AdvanceIndex);
     end;
     //Copy the new replace information string
     if NewPatternSize>0 then begin
-      move(NewPattern[1],Result[MatchTarget],NewPatternSize);
+      move(NewPattern[1],Result[MatchTarget],NewPatternSize*SizeOf(Char));
       inc(MatchTarget,NewPatternSize);
     end;
     inc(MatchIndex,OldPatternSize);
   end;
   if MatchTarget<=Length(Result) then begin
     //Add remain data at the end of source.
-    move(S[MatchIndex],Result[MatchTarget],Length(Result)-MatchTarget+1);
+    move(S[MatchIndex],Result[MatchTarget],(Length(Result)-MatchTarget+1)*SizeOf(Char));
   end;
 end;
 
@@ -767,8 +938,8 @@ begin
   Result:=StringReplace(S, OldPattern, NewPattern, Flags,C,Algorithm);
 end;
 
-Function StringReplace(const S, OldPattern, NewPattern: string; Flags: TReplaceFlags; out aCount : Integer; Algorithm : TStringReplaceAlgorithm = sraDefault): string; overload;
-
+{$if sizeof(SizeInt)>sizeof(Integer)}
+Function StringReplace(const S, OldPattern, NewPattern: string; Flags: TReplaceFlags; out aCount : SizeInt; Algorithm : TStringReplaceAlgorithm = sraDefault): string; overload;
 
 begin
   Case Algorithm of
@@ -777,6 +948,42 @@ begin
     sraBoyerMoore : Result:=StringReplaceBoyerMoore(S,OldPattern,NewPattern,Flags,aCount);
   end;
 end;
+
+
+Function StringReplace(const S, OldPattern, NewPattern: string; Flags: TReplaceFlags; out aCount : Integer; Algorithm : TStringReplaceAlgorithm = sraDefault): string; overload;
+
+Var
+  C : SizeInt;
+
+begin
+  Result:=StringReplace(S,OldPattern,NewPattern,Flags,C,Algorithm);
+  if C>High(Integer) then
+    aCount:=High(Integer)
+  else
+    aCount:=C;
+end;
+{$else}
+Function StringReplace(const S, OldPattern, NewPattern: string; Flags: TReplaceFlags; out aCount : Integer; Algorithm : TStringReplaceAlgorithm = sraDefault): string; overload;
+
+Var
+  C : SizeInt;
+
+begin
+  Case Algorithm of
+    sraDefault    : Result:={$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.StringReplace(S,OldPattern,NewPattern,Flags,aCount);
+    sraManySmall  :
+      begin
+      Result:=StringReplaceFast(S,OldPattern,NewPattern,Flags,C);
+      aCount:=C;
+      end;
+    sraBoyerMoore :
+      begin
+      Result:=StringReplaceBoyerMoore(S,OldPattern,NewPattern,Flags,C);
+      aCount:=C;
+      end;
+  end;
+end;
+{$endif}
 
 {$IF SIZEOF(CHAR)=1}
 
@@ -796,14 +1003,22 @@ end;
 function FindMatchesBoyerMooreCaseSensitive(const S, OldPattern: String; out aMatches: SizeIntArray; const aMatchAll: Boolean
   ): Boolean;
 begin
+{$if sizeof(Char)=1}
   Result:=FindMatchesBoyerMooreCaseSensitive(PAnsiChar(S),PAnsiChar(OldPattern),Length(S),Length(OldPattern),aMatches,aMatchAll);
+{$else}
+  Result:=FindMatchesBoyerMooreCaseSensitiveW(PWideChar(S),PWideChar(OldPattern),Length(S),Length(OldPattern),aMatches,aMatchAll);
+{$endif}
   BoyerMoore.IncrementEverything(AMatches);
 end;
 
 function FindMatchesBoyerMooreCaseInSensitive(const S, OldPattern: String; out aMatches: SizeIntArray; const aMatchAll: Boolean
   ): Boolean;
 begin
+{$if sizeof(Char)=1}
   Result:=FindMatchesBoyerMooreCaseInSensitive(PAnsiChar(S),PAnsiChar(OldPattern),Length(S),Length(OldPattern),aMatches,aMatchAll);
+{$else}
+  Result:=FindMatchesBoyerMooreCaseInSensitiveW(PWideChar(S),PWideChar(OldPattern),Length(S),Length(OldPattern),aMatches,aMatchAll);
+{$endif}
   BoyerMoore.IncrementEverything(AMatches);
 end;
 
@@ -837,11 +1052,11 @@ end;
 
 
 {
-  We turn off implicit exceptions, since these routines are tested, and it 
-  saves 20% codesize (and some speed) and don't throw exceptions, except maybe 
+  We turn off implicit exceptions, since these routines are tested, and it
+  saves 20% codesize (and some speed) and don't throw exceptions, except maybe
   heap related. If they don't, that is consider a bug.
 
-  In the future, be wary with routines that use strtoint, floating point 
+  In the future, be wary with routines that use strtoint, floating point
   and/or format() derivatives. And check every divisor for 0.
 }
 
@@ -1057,7 +1272,7 @@ end;
 
 operator in(const AText: AnsiString; const AValues: array of AnsiString): Boolean;
 begin
-  Result := AnsiIndexStr(AText,AValues) <>-1;   
+  Result := AnsiIndexStr(AText,AValues) <>-1;
 end;
 
 
@@ -1125,7 +1340,7 @@ var i,j,k : SizeUInt;
 begin
   j:=length(ASubText);
   i:=length(AText);
-  if AStart>i then 
+  if AStart>i then
     aStart:=i+1;
   k:=i+1-AStart;
   if ALength> k then
@@ -1180,132 +1395,123 @@ function NaturalCompareText(const Str1, Str2: string; const ADecSeparator, AThou
 
  in a intuitive order.
  }
-var
-  Num1, Num2: double;
-  pStr1, pStr2: PAnsiChar;
-  Len1, Len2: SizeInt;
-  TextLen1, TextLen2: SizeInt;
-  TextStr1: string = '';
-  TextStr2: string = '';
-  i: SizeInt;
-  j: SizeInt;
-  
-  function Sign(const AValue: sizeint): integer;inline;
 
-  begin
-    If Avalue<0 then
-      Result:=-1
-    else If Avalue>0 then
-      Result:=1
-    else
-      Result:=0;
+// All indices are zero-based to be used with PChar(Pointer(...))[Sp] form,
+// which allows to omit Sp < Length check, instead reading terminating #0 at Sp = Length.
+
+type
+  TRunningNumberCompare = record
+    S: string;
+    Sp: SizeInt;
   end;
 
-  function IsNumber(ch: AnsiChar): boolean;
+  function ScanText(const S: string; Sp: SizeInt): SizeInt;
   begin
-    Result := ch in ['0'..'9'];
+    Result := Sp;
+    repeat
+      while not (PChar(Pointer(S))[Result] in ['0' .. '9', #0]) do
+        Inc(Result);
+      // End?
+      if Result >= Length(S) then
+        exit;
+      // Undo spaces if there is a number.
+      if PChar(Pointer(S))[Result] in ['0' .. '9'] then
+      begin
+        while (Result > Sp) and (PChar(Pointer(S))[Result - 1] in [' ']) do
+          Dec(Result);
+        exit;
+      end;
+      // Embedded #0.
+      Inc(Result);
+    until false;
   end;
 
-  function GetInteger(var pch: PAnsiChar; var Len: sizeint): double;
+  function InitNumber(out C: TRunningNumberCompare; const S: string; Sp: SizeInt): boolean;
   begin
+    C.S := S;
+    C.Sp := Sp;
+    while PChar(Pointer(S))[C.Sp] in [' '] do
+      Inc(C.Sp);
+    while (PChar(Pointer(S))[C.Sp] in ['0']) and (PChar(Pointer(S))[C.Sp + 1] in ['0' .. '9']) do
+      Inc(C.Sp);
+    Result := PChar(Pointer(S))[C.Sp] in ['0' .. '9'];
+  end;
+
+  function NextDigit(var C: TRunningNumberCompare): Integer;
+  var
+    Ch: Char;
+  begin
+    Ch := PChar(Pointer(C.S))[C.Sp];
+    if Ch in ['0' .. '9'] then
+    begin
+      Result := Ord(Ch) - Ord('0');
+      Inc(C.Sp);
+    end else
+      Result := -1;
+  end;
+
+  function ScanAndCompareTexts(const S1: string; var S1p: SizeInt; const S2: string; var S2p: SizeInt): Integer;
+  var
+    S1e, S2e: SizeInt;
+  begin
+    S1e := ScanText(S1, S1p);
+    S2e := ScanText(S2, S2p);
+    Result := (S1e - S1p) - (S2e - S2p);
+    if Result = 0 then { Shortcut same strings (file0000, file0001). }
+      Result := CompareByte(S1[1 + S1p], S2[1 + S2p], (S1e - S1p) * SizeOf(Char));
+    if Result <> 0 then
+      Result := {$if sizeof(char) = 1} AnsiCompareText {$else} UnicodeCompareText {$endif}
+        (Copy(S1, 1 + S1p, S1e - S1p), Copy(S2, 1 + S2p, S2e - S2p));
+    S1p := S1e;
+    S2p := S2e;
+  end;
+
+  function ScanAndCompareNumbers(const S1: string; var S1p: SizeInt; const S2: string; var S2p: SizeInt): Integer;
+  var
+    C1, C2: TRunningNumberCompare;
+    Digit1, Digit2: Integer;
+  begin
+    if not InitNumber(C1, S1, S1p) or not InitNumber(C2, S2, S2p) then
+      Exit(0);
     Result := 0;
-    while (pch^ <> #0) and IsNumber(pch^) do
-    begin
-      Result := Result * 10 + Ord(pch^) - Ord('0');
-      Inc(Len);
-      Inc(pch);
-    end;
+
+    repeat
+      Digit1 := NextDigit(C1);
+      Digit2 := NextDigit(C2);
+      if (Digit1 < 0) <> (Digit2 < 0) then
+        Exit(2 * Ord(Digit2 < 0) - 1); // C1 > C2 if C2 ended first, and vice versa.
+      if Digit1 < 0 then
+        Break;
+      // 'Result' remembers the result of comparison between most significant different digits, used if it turns out that amounts of digits are equal.
+      if Result = 0 then
+        Result := Ord(Digit1 > Digit2) - Ord(Digit1 < Digit2);
+    until false;
+
+    // Compare lengths if numbers are equal (but not characters, so '01' and ' 1' are equal).
+    if Result = 0 then
+      Result := Ord(C1.Sp - S1p > C2.Sp - S2p) - Ord(C1.Sp - S1p < C2.Sp - S2p);
+    S1p := C1.Sp;
+    S2p := C2.Sp;
   end;
 
-  procedure GetChars;
-  begin
-    TextLen1 := 0;
-    while not ((pStr1 + TextLen1)^ in ['0'..'9']) and ((pStr1 + TextLen1)^ <> #0) do
-      Inc(TextLen1);
-    SetLength(TextStr1, TextLen1);
-    i := 1;
-    j := 0;
-    while i <= TextLen1 do
-    begin
-      TextStr1[i] := (pStr1 + j)^;
-      Inc(i);
-      Inc(j);
-    end;
-
-    TextLen2 := 0;
-    while not ((pStr2 + TextLen2)^ in ['0'..'9']) and ((pStr2 + TextLen2)^ <> #0) do
-      Inc(TextLen2);
-    SetLength(TextStr2, TextLen2);
-    i := 1;
-    j := 0;
-    while i <= TextLen2 do
-    begin
-      TextStr2[i] := (pStr2 + j)^;
-      Inc(i);
-      Inc(j);
-    end;
-  end;
+var
+  S1p, S1n, S2p, S2n: SizeInt;
 
 begin
-  if (Str1 <> '') and (Str2 <> '') then
+  S1p := 0;
+  S2p := 0;
+  S1n := Length(Str1);
+  S2n := Length(Str2);
+  while (S1p < S1n) and (S2p < S2n) do
   begin
-    pStr1 := PAnsiChar(Str1);
-    pStr2 := PAnsiChar(Str2);
-    Result := 0;
-    while not ((pStr1^ = #0) or (pStr2^ = #0)) do
-    begin
-      TextLen1 := 1;
-      TextLen2 := 1;
-      Len1 := 0;
-      Len2 := 0;
-      while (pStr1^ = ' ') do
-      begin
-        Inc(pStr1);
-        Inc(Len1);
-      end;
-      while (pStr2^ = ' ') do
-      begin
-        Inc(pStr2);
-        Inc(Len2);
-      end;
-      if IsNumber(pStr1^) and IsNumber(pStr2^) then
-      begin
-         Num1 := GetInteger(pStr1, Len1);
-         Num2 := GetInteger(pStr2, Len2);
-        if Num1 < Num2 then
-          Result := -1
-        else if Num1 > Num2 then
-          Result := 1
-        else
-        begin
-          Result := Sign(Len1 - Len2);
-        end;
-        Dec(pStr1);
-        Dec(pStr2);
-      end
-      else
-      begin
-        GetChars;
-        if TextStr1 <> TextStr2 then
-          Result := WideCompareText(UTF8Decode(TextStr1), UTF8Decode(TextStr2))
-        else
-          Result := 0;
-      end;
-      if Result <> 0 then
-        Break;
-      Inc(pStr1, TextLen1);
-      Inc(pStr2, TextLen2);
-    end;
+    Result := ScanAndCompareTexts(Str1, S1p, Str2, S2p);
+    if Result <> 0 then
+      Exit;
+    Result := ScanAndCompareNumbers(Str1, S1p, Str2, S2p);
+    if Result <> 0 then
+      Exit;
   end;
-  Num1 := Length(Str1);
-  Num2 := Length(Str2);
-  if (Result = 0) and (Num1 <> Num2) then
-  begin
-    if Num1 < Num2 then
-      Result := -1
-    else
-      Result := 1;
-  end;
+  Result := Ord(S1p < S1n) - Ord(S2p < S2n);
 end;
 
 function SplitString(const S, Delimiters: string): TRTLStringDynArray;
@@ -1313,7 +1519,7 @@ function SplitString(const S, Delimiters: string): TRTLStringDynArray;
 Var
   a : Array of Char;
   I : Integer;
-  
+
 begin
   SetLength(A,Length(Delimiters));
   For I:=1 to Length(Delimiters) do
@@ -1551,7 +1757,7 @@ end;
 function PosEx(c: AnsiChar; const S: Ansistring; Offset: SizeInt): SizeInt;
 begin
   Result := Pos(c, S, Offset);
-end; 
+end;
 
 function PosEx(const SubStr, S: Ansistring): SizeInt;
 begin
@@ -1641,7 +1847,6 @@ begin
     nextPattern := PSizeInt(nextPatternStatic)
   else
     nextPattern := GetMem(Length(OldPattern) * sizeof(SizeInt));
-  FillChar(nextPattern^, Length(OldPattern) * sizeof(SizeInt), byte(-1));
 
   if rfIgnoreCase in Flags then
     begin
@@ -1683,7 +1888,7 @@ begin
         end;
       end;
     end;
-  if nextPattern <> PSizeInt(nextPattern) then
+  if nextPattern <> PSizeInt(nextPatternStatic) then
     FreeMem(nextPattern);
   if litStart = PAnsiChar(Pointer(S)) then
     exit(S); // Unchanged string.
@@ -1901,23 +2106,23 @@ begin
   Result:=DelChars(S,' ');
 end;
 
-function IndexCharSized(p: PChar; nchars: SizeInt; charv: SizeUint): SizeInt; inline;
+function IndexCharType(p: PChar; nchars: SizeInt; ch: Char): SizeInt; inline;
 begin
   result :=
 {$if sizeof(char) = sizeof(byte)} IndexByte
 {$elseif sizeof(char) = sizeof(word)} IndexWord
 {$else} {$error unknown char size}
 {$endif}
-    (p^, nchars, charv);
+    (p^, nchars, ord(ch));
 end;
 
-procedure FillCharSized(p: PChar; nchars: SizeInt; charv: SizeUint); inline;
+procedure FillCharType(p: PChar; nchars: SizeInt; ch: Char); inline;
 begin
 {$if sizeof(char) = sizeof(byte)} FillChar
 {$elseif sizeof(char) = sizeof(word)} FillWord
 {$else} {$error unknown char size}
 {$endif}
-    (p^, nchars, charv);
+    (p^, nchars, ord(ch));
 end;
 
 function DelChars(const S: string; Chr: Char): string;
@@ -1929,7 +2134,7 @@ var
 begin
   Sp := PChar(Pointer(S));
   Se := Sp + Length(S);
-  ToCopy := IndexCharSized(Sp, SizeUint(Pointer(Se) - Pointer(Sp)) div sizeof(Char), ord(Chr));
+  ToCopy := IndexCharType(Sp, SizeUint(Pointer(Se) - Pointer(Sp)) div sizeof(Char), Chr);
   if ToCopy < 0 then
     exit(S); // Unchanged string.
   SetLength(result, SizeUint(Pointer(Se) - Pointer(Sp)) div sizeof(Char));
@@ -1943,7 +2148,7 @@ begin
     until (Sp >= Se) or (Sp^ <> Chr);
     if Sp >= Se then
       break;
-    ToCopy := IndexCharSized(Sp, SizeUint(Pointer(Se) - Pointer(Sp)) div sizeof(Char), ord(Chr));
+    ToCopy := IndexCharType(Sp, SizeUint(Pointer(Se) - Pointer(Sp)) div sizeof(Char), Chr);
     if ToCopy < 0 then
       ToCopy := SizeUint(Pointer(Se) - Pointer(Sp)) div sizeof(Char);
   until false;
@@ -1954,8 +2159,8 @@ function DelChars(const S: string; Chars: TSysCharSet): string;
 
 var
   Ss, Sp, Se, Rp: PChar;
-  aDelta : Integer;
-  
+  aDelta : SizeInt;
+
 begin
   Ss := PChar(Pointer(S));
   Sp := Ss;
@@ -1989,7 +2194,7 @@ var
   SpacePos: SizeInt;
 begin
   repeat
-    SpacePos := IndexCharSized(Sp, SizeUint(Pointer(Se) - Pointer(Sp)) div sizeof(Char), ord(' '));
+    SpacePos := IndexCharType(Sp, SizeUint(Pointer(Se) - Pointer(Sp)) div sizeof(Char), ' ');
     if SpacePos < 0 then
       Exit(Se);
     Inc(Sp, SpacePos+1);
@@ -2066,7 +2271,7 @@ begin
   if l>=N then
     Exit(S);
   SetLength(Result,N);
-  FillCharSized(Pointer(Result),N-l,ord(C));
+  FillCharType(Pointer(Result),N-l,Char(C));
   Move(Pointer(S)^,PChar(Pointer(Result))[N-l],l*sizeof(Char));
 end;
 
@@ -2081,7 +2286,7 @@ begin
     Exit(S);
   SetLength(Result,N);
   Move(Pointer(S)^,Pointer(Result)^,l*sizeof(Char));
-  FillCharSized(PChar(Pointer(Result))+l,N-l,ord(C));
+  FillCharType(PChar(Pointer(Result))+l,N-l,Char(C));
 end;
 
 
@@ -2122,9 +2327,9 @@ begin
       s:='';
     end
   else
-    begin	
+    begin
       Result:=Copy(S,1,p-1);
-      delete(s,1,p);		
+      delete(s,1,p);
     end;
 end;
 
@@ -2315,28 +2520,26 @@ end;
 function IsWordPresent(const W, S: string; const WordDelims: TSysCharSet): Boolean;
 
 var
-  P,PE,WordStart : PChar;
-  Wbytes : SizeInt;
+  P,PE : PChar;
+  Wn,Sn,Wi,Wic : SizeInt;
 
 begin
-  Wbytes:=Length(W)*sizeof(char);
-  P:=PChar(pointer(S));
-  PE:=P+Length(S);
-  while (P<PE) and (P^ in WordDelims) do
-    Inc(P);
-  while (P<PE) do
-    begin
-      WordStart:=P;
-      repeat
-        Inc(P);
-      until (P>=PE) or (P^ in WordDelims);
-      if (pointer(P)-pointer(WordStart)=Wbytes) and (CompareByte(Pointer(W)^,WordStart^,Wbytes)=0) then
-        exit(true);
-      repeat
-        Inc(P); // Can increment to PE + 1.
-      until (P>=PE) or not (P^ in WordDelims);
-    end;
-  result:=false;
+  Wn:=Length(W);
+  Sn:=Length(S);
+  if (Sn=0) or (Wn=0) or (Wn>Sn) then
+    exit(false);
+  P:=PChar(pointer(S))-1; { Loop starts with an extra increment. }
+  PE:=P+2+Sn-Wn;
+  Wic:=0;
+  repeat
+    if Wic=0 then
+      Wic:=Wn;
+    dec(Wic);
+    P:=P+1;
+    Wi:=IndexCharType(P+Wic,SizeUint(Pointer(PE)-Pointer(P)) div SizeOf(Char),PChar(Pointer(W))[Wic]);
+    P:=P+Wi;
+  until (Wi<0) or ((P=PChar(Pointer(S))) or (P[-1] in WordDelims)) and ((P+1=PE) or (P[Wn] in WordDelims)) and (CompareByte(P^,Pointer(W)^,Wn*SizeOf(Char))=0);
+  result:=Wi>=0;
 end;
 
 
@@ -2366,8 +2569,8 @@ begin
     exit(S);
   SetLength(Result,Len);
   Nfirstspaces:=SizeUint(Len) div 2-SizeUint(Ns) div 2;
-  FillCharSized(Pointer(Result),Nfirstspaces,ord(' '));
-  FillCharSized(PChar(Pointer(Result))+Ns+Nfirstspaces,Len-Ns-Nfirstspaces,ord(' '));
+  FillCharType(Pointer(Result),Nfirstspaces,' ');
+  FillCharType(PChar(Pointer(Result))+Ns+Nfirstspaces,Len-Ns-Nfirstspaces,' ');
   Move(Pointer(S)^,PChar(Pointer(Result))[Nfirstspaces],Ns*sizeof(char));
 end;
 
@@ -2475,8 +2678,8 @@ end;
 { TryRomanToInt: try to convert a roman numeral to an integer
   Parameters:
   S: Roman numeral (like: 'MCMXXII')
-  N: Integer value of S (only meaningfull if the function succeeds)
-  Stricness: controls how strict the parsing of S is
+  N: Integer value of S (only meaningful if the function succeeds)
+  Strictness: controls how strict the parsing of S is
     - rcsStrict:
       * Follow common subtraction rules
          - only 1 preceding subtraction character allowed: IX = 9, but IIX <> 8
@@ -2506,7 +2709,7 @@ end;
       * negative numbers are supported
       * an empty string as input will return True and N will be 0
       * invalid input will return false
-      // for backwards comatibility: it supports rather ludicrous input like '-IIIMIII' -> -(2+(1000-1)+3)=-1004
+      // for backwards compatibility: it supports rather ludicrous input like '-IIIMIII' -> -(2+(1000-1)+3)=-1004
 }
 
 function TryRomanToInt(S: String; out N: LongInt; Strictness: TRomanConversionStrictness = rcsRelaxed): Boolean;
@@ -2774,7 +2977,7 @@ begin
        end;
       p^:=chr(48+(cardinal(value) and 1));
       value:=cardinal(value) shr 1;
-      dec(p); 
+      dec(p);
       dec(k);
    end;
 end;
@@ -2788,11 +2991,11 @@ begin
   p:=PChar(pointer(@result[digits]));
   p2:=PChar(pointer(@result[1]));
   // typecasts because we want to keep intto* delphi compat and take an integer
-  while (p>=p2) and (cardinal(value)>0) do     
+  while (p>=p2) and (cardinal(value)>0) do
     begin
        p^:=chr(48+(cardinal(value) and 1));
        value:=cardinal(value) shr 1;
-       dec(p); 
+       dec(p);
     end;
   digits:=p-p2+1;
   if digits>0 then
@@ -2809,11 +3012,11 @@ begin
   p2:=PChar(pointer(@result[1]));
   // typecasts because we want to keep intto* delphi compat and take a signed val
   // and avoid warnings
-  while (p>=p2) and (qword(value)>0) do     
+  while (p>=p2) and (qword(value)>0) do
     begin
        p^:=chr(48+(cardinal(value) and 1));
        value:=qword(value) shr 1;
-       dec(p); 
+       dec(p);
     end;
   digits:=p-p2+1;
   if digits>0 then
@@ -2989,7 +3192,7 @@ begin
      c:=substr[1];
      repeat
        if (c=pc^) and
-          (CompareChar(Substr[1],pc^,llen)=0) then
+          (CompareByte(Substr[1],pc^,llen)=0) then
         begin
           rPosex:=pc-pc2+1;
           exit;
@@ -3085,6 +3288,10 @@ procedure BinToHex(const BinBuffer: TBytes; BinBufOffset: Integer; var HexBuffer
 var
   i : longint;
 begin
+  if (Length(HexBuffer)-HexBufOffset) div 2 < Count then
+    Count:=(Length(HexBuffer)-HexBufOffset) div 2;
+  if (Length(BinBuffer)-BinBufOffset) < Count then
+    Count:=Length(BinBuffer)-BinBufOffset;
   for i:=0 to Count-1 do
   begin
     HexBuffer[HexBufOffset+2*i+0]:=Byte(HexDigits[(BinBuffer[BinBufOffset + i] shr 4)]);
@@ -3106,7 +3313,7 @@ procedure BinToHex(const BinValue; HexValue: PAnsiChar; BinBufSize: Integer);
 begin
   BinToHex(PAnsiChar(BinValue), HexValue, BinBufSize);
  end;
- 
+
 procedure BinToHex(const BinValue; HexValue: PWideChar; BinBufSize: Integer);
 begin
   BinToHex(PAnsiChar(BinValue), HexValue, BinBufSize);
@@ -3122,7 +3329,12 @@ begin
   PText:=HexText+HexTextOffset;
   PBinBuf:=PAnsiChar(BinBuffer)+BinBufOffset;
   i:=Count;
-  Result:=HexToBin(PText, PBinBuf, i);
+  if (Length(BinBuffer)-BinBufOffset)<i then
+    i:=Length(BinBuffer)-BinBufOffset;
+  if i<=0 then
+    Result:=0
+  else
+    Result:=HexToBin(PText, PBinBuf, i);
 end;
 
 function HexToBin(const HexText: TBytes; HexTextOffset: Integer; var BinBuffer: TBytes; BinBufOffset: Integer; Count: Integer): Integer;
@@ -3134,7 +3346,14 @@ begin
   PText:=PAnsiChar(HexText)+HexTextOffset;
   PBinBuf:=PAnsiChar(BinBuffer)+BinBufOffset;
   i:=Count;
-  Result:=HexToBin(PText, PBinBuf, i);
+  if (Length(HexText)-HexTextOffset) div 2 < i then
+    i:=(Length(HexText)-HexTextOffset) div 2;
+  if (Length(BinBuffer)-BinBufOffset) < i then
+    i:=Length(BinBuffer)-BinBufOffset;
+  if i<=0 then
+    Result:=0
+  else
+    Result:=HexToBin(PText, PBinBuf, i);
 end;
 
 function HexToBin(HexText: PWideChar; BinBuffer: Pointer; BinBufSize: Integer): Integer;
@@ -3144,7 +3363,7 @@ end;
 
 function HexToBin(const HexText: PWideChar; var BinBuffer; BinBufSize: Integer): Integer;
 begin
-  Result:=HexToBin(HexText, PAnsiChar(BinBuffer), BinBufSize);
+  Result:=HexToBin(HexText, PAnsiChar(@BinBuffer), BinBufSize);
 end;
 
 function HexToBin(HexText: PAnsiChar; BinBuffer: PAnsiChar; BinBufSize: Integer): Integer;
@@ -3232,7 +3451,7 @@ end;
 
 function HexToBin(HexText: PAnsiChar; var BinBuffer; BinBufSize: Integer): Integer;
 begin
-  Result:=HexToBin(HexText, PAnsiChar(BinBuffer), BinBufSize);
+  Result:=HexToBin(HexText, PAnsiChar(@BinBuffer), BinBufSize);
 end;
 
 function HexToBin(const HexText: PAnsiChar; BinBuffer: Pointer; BinBufSize: Integer): Integer;
@@ -3288,7 +3507,7 @@ procedure Removeleadingchars(VAR S: AnsiString; const CSet: TSysCharset);
 VAR I,J : Longint;
 
 Begin
- I:=Length(S); 
+ I:=Length(S);
  J:=1;
  While (J<=I) And (S[J] IN CSet) DO
   INC(J);
@@ -3316,7 +3535,7 @@ function TrimLeftSet(const S: String;const CSet:TSysCharSet): String;
 
 begin
   result:=s;
-  removeleadingchars(result,cset); 
+  removeleadingchars(result,cset);
 end;
 
 procedure RemoveTrailingChars(VAR S: AnsiString; const CSet: TSysCharset);
@@ -3348,7 +3567,7 @@ function TrimRightSet(const S: String; const CSet: TSysCharSet): String;
 
 begin
   result:=s;
-  RemoveTrailingchars(result,cset); 
+  RemoveTrailingchars(result,cset);
 end;
 
 procedure RemovePadChars(VAR S: AnsiString; const CSet: TSysCharset);
@@ -3386,7 +3605,7 @@ function TrimSet(const S: String;const CSet:TSysCharSet): String;
 
 begin
   result:=s;
-  RemovePadChars(result,cset); 
+  RemovePadChars(result,cset);
 end;
 
 
@@ -3533,5 +3752,36 @@ begin
   SetLength(Result,Len);
 end;
 
+function SecureCompare(const A, B: RawByteString): Boolean;
 
+var
+  I, Diff, LenA, LenB, N: SizeInt;
+
+begin
+  LenA := Length(A);
+  LenB := Length(B);
+  Diff := LenA xor LenB;
+  if LenA < LenB then N := LenA else N := LenB;
+  for I := 1 to N do
+    Diff := Diff or (Ord(A[I]) xor Ord(B[I]));
+  Result := Diff = 0;
+end;
+
+function SecureCompare(const A, B: UnicodeString): Boolean;
+
+var
+  I, Diff, LenA, LenB, N: SizeInt;
+
+begin
+  LenA := Length(A);
+  LenB := Length(B);
+  Diff := LenA xor LenB;
+  if LenA < LenB then N := LenA else N := LenB;
+  for I := 1 to N do
+    Diff := Diff or (Ord(A[I]) xor Ord(B[I]));
+  Result := Diff = 0;
+end;
+
+finalization
+  FreeMem(BoyerMoore.LCaseArrayW);
 end.

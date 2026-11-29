@@ -31,7 +31,7 @@ uses
   {$ENDIF}
   System.Types,
   {$endif}
-  System.SysUtils, System.Classes;
+  System.SysUtils, System.Classes, System.Types;
 {$ELSE FPC_DOTTEDUNITS}
 uses
   {$ifdef pas2js}
@@ -39,9 +39,8 @@ uses
   {$IFDEF NODEJS}
   Node.FS,
   {$ENDIF}
-  Types,
   {$endif}
-  SysUtils, Classes;
+  SysUtils, Classes, Types;
 {$ENDIF FPC_DOTTEDUNITS}
 
 // message numbers
@@ -86,6 +85,7 @@ const
   nWarnIgnoringLinkLib = 1036;
   nErrInvalidIndent = 1037;
   nErrMultilineNonWhiteSpaceBeforeClosing = 1038;
+  nErrInvalidMultiLineTrimLeft = 1039;
 
 // resourcestring patterns of messages
 resourcestring
@@ -129,6 +129,7 @@ resourcestring
   SWarnIgnoringLinkLib = 'Ignoring LINKLIB directive %s -> %s (Options: %s)';
   SErrInvalidIndent = ' Inconsistent indent characters';
   SErrMultilineNonWhiteSpaceBeforeClosing = 'There should be no white-space characters before closing quotes of the text block';
+  SErrInvalidMultiLineTrimLeft = 'Invalid MultiLineStringTrimLeft value: "%s", use ALL/AUTO/NONE or 0..65535';
 
 type
   {$IFDEF PAS2JS}
@@ -305,7 +306,7 @@ type
     msTPProcVar,           { tp style procvars (no @ needed) }
     msMacProcVar,          { macpas style procvars }
     msRepeatForward,       { repeating forward declarations is needed }
-    msPointer2Procedure,   { allows the assignement of pointers to
+    msPointer2Procedure,   { allows the assignment of pointers to
                              procedure variables                     }
     msAutoDeref,           { does auto dereferencing of struct. vars }
     msInitFinal,           { initialization/finalization for units }
@@ -348,7 +349,10 @@ type
     msOmitRTTI,            { pas2js: treat class section 'published' as 'public' and typeinfo does not work on symbols declared with this switch }
     msMultiLineStrings,     { pas2js: Multiline strings }
     msDelphiMultiLineStrings, { Delpi-compatible multiline strings }
-    msInlineVars              { Allow inline var declarations }
+    msInlineVars,             { Allow inline var declarations }
+    msStatementExpressions,   { allow if-expressions }
+    msTypeInquiry,            { allow "type of" operator }
+    msRecordComposition       { allow "contains" in records }
     );
   TModeSwitches = Set of TModeSwitch;
 
@@ -388,7 +392,9 @@ type
     bsScopedEnums,
     bsObjectChecks,   // check methods 'Self' and object type casts
     bsPointerMath,    // pointer arithmetic
-    bsGoto       // support label and goto, set by {$goto on|off}
+    bsGoto,      // support label and goto, set by {$goto on|off}
+    bsVarPropSetter, // allow property setters with a var value parameter ({$varpropsetter on})
+    bsBitPacking  // {$bitpacking on}: `packed` records/arrays are bit-packed
     );
   TBoolSwitches = set of TBoolSwitch;
 const
@@ -422,17 +428,22 @@ const
     );
 
   bsAll = [low(TBoolSwitch)..high(TBoolSwitch)];
-  bsFPCMode: TBoolSwitches = [bsPointerMath,bsWriteableConst];
-  bsObjFPCMode: TBoolSwitches = [bsPointerMath,bsWriteableConst];
-  bsDelphiMode: TBoolSwitches = [bsWriteableConst,bsGoto];
-  bsDelphiUnicodeMode: TBoolSwitches = [bsWriteableConst,bsGoto];
-  bsMacPasMode: TBoolSwitches = [bsPointerMath,bsWriteableConst];
+  // bsExtendedSyntax ($X) is ON by default in all modes (so a function result
+  // may be discarded as a statement); {$X-} turns it off.
+  bsFPCMode: TBoolSwitches = [bsPointerMath,bsWriteableConst,bsExtendedSyntax];
+  bsObjFPCMode: TBoolSwitches = [bsPointerMath,bsWriteableConst,bsExtendedSyntax];
+  bsDelphiMode: TBoolSwitches = [bsWriteableConst,bsGoto,bsExtendedSyntax];
+  bsDelphiUnicodeMode: TBoolSwitches = [bsWriteableConst,bsGoto,bsExtendedSyntax];
+  bsMacPasMode: TBoolSwitches = [bsPointerMath,bsWriteableConst,bsExtendedSyntax];
 
 type
   TValueSwitch = (
     vsInterfaces,
     vsDispatchField,
-    vsDispatchStrField
+    vsDispatchStrField,
+    vsMinEnumSize, // {$MINENUMSIZE n} / {$PACKENUM n}: minimum enum storage size
+    vsPackSet,     // {$PACKSET n}: set storage granularity (bytes)
+    vsPackRecords  // {$PACKRECORDS n}: record field alignment (bytes)
     );
   TValueSwitches = set of TValueSwitch;
   TValueSwitchArray = array[TValueSwitch] of TPasScannerString;
@@ -441,7 +452,10 @@ const
   DefaultValueSwitches: array[TValueSwitch] of TPasScannerString = (
      'com', // vsInterfaces
      'Msg', // vsDispatchField
-     'MsgStr' // vsDispatchStrField
+     'MsgStr', // vsDispatchStrField
+     '4', // vsMinEnumSize (FPC mode default; Delphi/TP use 1, MacPas 2)
+     '0', // vsPackSet (0 = natural)
+     '0' // vsPackRecords (0 = natural alignment)
      );
   DefaultMaxIncludeStackDepth = 20;
 
@@ -464,10 +478,19 @@ type
   Private
     FName: TPasTreeString;
     FValue: TPasTreeString;
+    FFileName: String;
+    FRow: Integer;
+    FColumn: Integer;
   Public
     Constructor Create(Const AName,AValue : TPasTreeString);
     Property Name  : TPasTreeString Read FName;
     Property Value : TPasTreeString Read FValue Write FValue;
+    // File containing the definition; empty if the macro was not defined in a source file
+    Property FileName : String Read FFileName Write FFileName;
+    // Row of the first character of the value in FileName
+    Property Row : Integer Read FRow Write FRow;
+    // Column of the first character of the value in FileName
+    Property Column : Integer Read FColumn Write FColumn;
   end;
 
   { TLineReader }
@@ -727,11 +750,15 @@ type
     po_ExtConstWithoutExpr,  // allow typed const without expression in external class and with external modifier
     po_StopOnUnitInterface,  // parse only a unit name and stop at interface keyword
     po_IgnoreUnknownResource,// Ignore resources for which no handler is registered.
-    po_AsyncProcs,            // allow async procedure modifier
-    po_DisableResources,      // Disable resources altogether
+    po_AsyncProcs,           // allow async procedure modifier
+    po_DisableResources,     // Disable resources altogether
     po_AsmPascalComments,    // Allow pascal comments/directives in asm blocks
-    po_AllowMem,              // Allow use of meml, mem, memw arrays
-    po_WarnResourceNotFound // Do not raise error if resource not found.
+    po_AllowMem,             // Allow use of meml, mem, memw arrays
+    po_WarnResourceNotFound, // Do not raise error if resource not found.
+    po_CheckDirectiveRTTI,   // parse $RTTI directive and error on invalid
+    po_AllowPointerToSpecialize, // allow ^specialize Type<Params> inline-specialized pointer types
+    po_StrictClassHelperMode, // "class helper" requires msClass (real-FPC: reject it in fpc/tp mode)
+    po_IntfMethodModifiers   // allow and ignore virtual/dynamic/abstract/override/reintroduce on an interface method (real-FPC)
     );
   TPOptions = set of TPOption;
 
@@ -760,6 +787,11 @@ type
   TResourceHandler = Procedure (Sender : TObject; const aFileName : String; aOptions : TStrings) of object;
 
   TPasScannerTokenPos = {$ifdef UsePChar}PAnsiChar{$else}integer{$endif};
+  TPasDirectiveState = record
+    BoolSwitches: TBoolSwitches;
+    ModeSwitches: TModeSwitches;
+    ValueSwitches: TValueSwitchArray;
+  end;
 
   TPascalScanner = class
   private
@@ -767,6 +799,10 @@ type
       TResourceHandlerRecord = record
         Ext : TPasScannerString;
         Handler : TResourceHandler;
+      end;
+      TDirectiveHandlerRecord = record
+        Directive : TPasScannerString;
+        Handler : TPScannerDirectiveEvent;
       end;
       TWarnMsgNumberState = record
         Number: integer;
@@ -783,6 +819,8 @@ type
     FCurrentBoolSwitches: TBoolSwitches;
     FCurrentModeSwitches: TModeSwitches;
     FCurrentValueSwitches: TValueSwitchArray;
+    // {$push}/{$pop} saved directive state (bool/mode/value switches)
+    FDirectiveStateStack: array of TPasDirectiveState;
     FCurtokenEscaped: Boolean;
     FCurTokenPos: TPasSourcePos;
     FLastMsg: String;
@@ -800,6 +838,8 @@ type
     FCurLine: TPasScannerString;
     FMaxIncludeStackDepth: integer;
     FModuleRow: Integer;
+    FCommentRow: Integer;
+    FCommentColumn: Integer;
     FMacros: TStrings; // Objects are TMacroDef
     FDefines: TStrings;
     FMultilineStringsEOLStyle: TEOLStyle;
@@ -829,7 +869,8 @@ type
     FIncludeStack: TFPList;
     FFiles: TStrings;
     FWarnMsgStates: TWarnMsgNumberStateArr;
-    FResourceHandlers : Array of TResourceHandlerRecord;
+    FResourceHandlers: Array of TResourceHandlerRecord;
+    FDirectiveHandles: Array of TDirectiveHandlerRecord;
 
     // Preprocessor $IFxxx skipping data
     PPSkipMode: TPascalScannerPPSkipMode;
@@ -858,18 +899,21 @@ type
     // extension without initial dot (.)
     Function IndexOfResourceHandler(Const aExt : TPasScannerString) : Integer;
     Function FindResourceHandler(Const aExt : TPasScannerString) : TResourceHandler;
+    function IndexOfDirectiveHandle(const aDirective: TPasScannerString; ForInsert: boolean = false): Integer;
     function ReadIdentifier(const AParam: TPasScannerString): TPasScannerString;
     function FetchLine: boolean;
     procedure AddFile(aFilename: TPasScannerString); virtual;
     function GetMacroName(const Param: TPasScannerString): TPasScannerString;
     procedure SetCurMsg(MsgType: TMessageType; MsgNumber: integer; Const Fmt : TPasScannerString; Args : Array of const);
     procedure SetCurMsg(MsgType: TMessageType; MsgNumber: integer; Const Msg : TPasScannerString);
-    Procedure DoLog(MsgType: TMessageType; MsgNumber: integer; Const Msg : TPasScannerString; SkipSourceInfo : Boolean = False);overload;
-    Procedure DoLog(MsgType: TMessageType; MsgNumber: integer; Const Fmt : TPasScannerString; Args : Array of const;SkipSourceInfo : Boolean = False);overload;
-    procedure ErrorAt(MsgNumber: integer; const Msg: TPasScannerString; aRow,ACol : Integer);overload;
-    procedure Error(MsgNumber: integer; const Msg: TPasScannerString);overload;
-    procedure Error(MsgNumber: integer; const Fmt: TPasScannerString; Args: array of const);overload;
+    Procedure DoLog(MsgType: TMessageType; MsgNumber: integer; Const Msg : TPasScannerString; SkipSourceInfo : Boolean = False); overload;
+    Procedure DoLog(MsgType: TMessageType; MsgNumber: integer; Const Fmt : TPasScannerString; Args : Array of const;SkipSourceInfo : Boolean = False); overload;
+    procedure ErrorAt(MsgNumber: integer; const Msg: TPasScannerString; aRow,ACol : Integer); overload;
+    procedure Error(MsgNumber: integer; const Msg: TPasScannerString); overload;
+    procedure Error(MsgNumber: integer; const Fmt: TPasScannerString; Args: array of const); overload;
     procedure PushSkipMode;
+    procedure HandleDirectivePush;
+    procedure HandleDirectivePop;
     function GetMultiLineStringLineEnd(aReader: TLineReader): TPasScannerString;
     function MakeLibAlias(const LibFileName: TPasScannerString): TPasScannerString; virtual;
 
@@ -892,7 +936,10 @@ type
     procedure HandleELSE(const AParam: TPasScannerString);
     procedure HandleENDIF(const AParam: TPasScannerString);
     procedure HandleDefine(Param: TPasScannerString); virtual;
+    // Record the position of the value of the current {$define aName:=value} directive in macro aName
+    procedure SetMacroDefinitionPos(const aName: TPasScannerString);
     procedure HandleDispatchField(Param: TPasScannerString; vs: TValueSwitch); virtual;
+    procedure HandlePackValue(vs: TValueSwitch; const Param: TPasScannerString); virtual;
     procedure HandleError(Param: TPasScannerString); virtual;
     procedure HandleMessageDirective(Param: TPasScannerString); virtual;
     procedure HandleIncludeFile(Param: TPasScannerString); virtual;
@@ -914,7 +961,7 @@ type
     procedure PushStackItem; virtual;
     procedure PopStackItem; virtual;
     function DoFetchTextToken: TToken; // including quotes
-    function DoFetchMultilineTextToken: TToken; // back ticks are converted to apostrophs, unindented
+    function DoFetchMultilineTextToken: TToken; // back ticks are converted to apostrophes, unindented
     function DoFetchDelphiMultiLineTextToken(QuoteLen: Integer): TToken;
     function DoFetchToken: TToken;
     procedure ClearFiles;
@@ -932,12 +979,16 @@ type
     constructor Create(AFileResolver: TBaseFileResolver);
     destructor Destroy; override;
     // extension without initial dot  (.), case insensitive
-    Procedure RegisterResourceHandler(aExtension : String; aHandler : TResourceHandler); overload;
-    Procedure RegisterResourceHandler(aExtensions : Array of String; aHandler : TResourceHandler); overload;
+    procedure RegisterResourceHandler(aExtension : String; const aHandler : TResourceHandler); overload;
+    procedure RegisterResourceHandler(const aExtensions : Array of String; const aHandler : TResourceHandler); overload;
+    procedure RegisterDirectiveHandler(const aDirective: String; const aHandler : TPScannerDirectiveEvent); overload;
+    procedure RegisterDirectiveHandler(const aDirectives : TStringDynArray; const aHandler : TPScannerDirectiveEvent); overload;
     procedure OpenFile(AFilename: TPasScannerString);
     procedure FinishedModule; virtual; // called by parser after end.
     function FormatPath(const aFilename: String): String; virtual;
-    Procedure DisablePackageTokens;
+    function FormatSrcPos(const p: TPasSourcePos): String;
+    function FormatCurrentSrcPos: String;
+    procedure DisablePackageTokens;
     procedure SetNonToken(aToken : TToken);
     procedure UnsetNonToken(aToken : TToken);
     procedure SetTokenOption(aOption : TTokenoption);
@@ -1198,7 +1249,10 @@ const
     'OMITRTTI',
     'MULTILINESTRINGS',
     'DELPHIMULTILINESTRINGS',
-    'INLINEVARS'
+    'INLINEVARS',
+    'STATEMENTEXPRESSIONS',
+    'TYPEINQUIRY',
+    'RECORDCOMPOSITION'
     );
 
   LetterSwitchNames: array['A'..'Z'] of TPasScannerString=(
@@ -1262,13 +1316,18 @@ const
     'ScopedEnums',
     'ObjectChecks',
     'PointerMath',
-    'Goto'
+    'Goto',
+    'VarPropSetter',
+    'BitPacking'
     );
 
   ValueSwitchNames: array[TValueSwitch] of TPasScannerString = (
     'Interfaces', // vsInterfaces
     'DispatchField', // vsDispatchField
-    'DispatchStrField' // vsDispatchStrField
+    'DispatchStrField', // vsDispatchStrField
+    'MinEnumSize', // vsMinEnumSize
+    'PackSet', // vsPackSet
+    'PackRecords' // vsPackRecords
     );
 
 const
@@ -1287,7 +1346,7 @@ const
      msProperty,msDefaultInline,msExcept,msAdvancedRecords,msTypeHelpers,
      msPrefixedAttributes,msArrayOperators,msImplicitFunctionSpec,
      msFunctionReferences,msAnonymousFunctions,msDelphiMultiLineStrings,
-     msInlineVars
+     msInlineVars,msStatementExpressions
      ];
 
   DelphiUnicodeModeSwitches = delphimodeswitches + [msSystemCodePage,msDefaultUnicodestring];
@@ -1299,7 +1358,7 @@ const
 
   OBJFPCModeSwitches =  [msObjfpc,msClass,msObjpas,msResult,msStringPchar,msNestedComment,
     msRepeatForward,msCVarSupport,msInitFinal,msOut,msDefaultPara,msHintDirective,
-    msProperty,msDefaultInline,msExcept];
+    msProperty,msDefaultInline,msExcept,msDelphiMultiLineStrings,msTypeInquiry];
 
   TPModeSwitches = [msTP7,msTPProcVar,msDuplicateNames];
 
@@ -1314,7 +1373,7 @@ const
 
   ExtPasModeSwitches = [msExtpas,msTPProcVar,msDuplicateNames,msNestedProcVars,
     msNonLocalGoto,msISOLikeUnaryMinus,msISOLikeIO,msISOLikeProgramsPara,
-    msISOLikeMod];
+    msISOLikeMod,msTypeInquiry];
 
 function StrToModeSwitch(aName: TPasScannerString): TModeSwitch;
 function ModeSwitchesToStr(Switches: TModeSwitches): TPasScannerString;
@@ -1325,7 +1384,7 @@ function FilenameIsWinAbsolute(const TheFilename: String): boolean;
 function FilenameIsUnixAbsolute(const TheFilename: String): boolean;
 function IsNamedToken(Const AToken : TPasScannerString; Out T : TToken) : Boolean;
 Function ExtractFilenameOnly(Const AFileName : String) : String;
-function ExtractFileUnitName(aFilename: String): String;
+function ExtractFileUnitName(const aFilename: String): String;
 
 procedure CreateMsgArgs(var MsgArgs: TMessageArgs; Args: array of const);
 function SafeFormat(const Fmt: String; Args: array of const): String;
@@ -1337,6 +1396,12 @@ procedure ReadNextPascalToken(var Position: PChar; out TokenStart: PChar;
 
 implementation
 
+uses
+  {$IFDEF FPC_DOTTEDUNITS}
+  System.StrUtils;
+  {$ELSE}
+  strutils;
+  {$ENDIF}
 const
   IdentChars = ['0'..'9', 'A'..'Z', 'a'..'z','_'];
   Digits = ['0'..'9'];
@@ -1354,21 +1419,16 @@ begin
   Result:=ChangeFileExt(ExtractFileName(aFileName),'');
 end;
 
-function ExtractFileUnitName(aFilename: String): String;
+function ExtractFileUnitName(const aFilename: String): String;
 var
   p: Integer;
 begin
   Result:=ExtractFileName(aFilename);
-  if Result='' then exit;
-  for p:=length(Result) downto 1 do
-    case Result[p] of
-    '/','\': exit;
-    '.':
-      begin
-      Delete(Result,p,length(Result));
-      exit;
-      end;
-    end;
+  if Result='' then
+    exit;
+  p:=rpos('.',Result);
+  if p>0 then
+    SetLength(Result, p-1);
 end;
 
 Procedure SortTokenInfo;
@@ -1409,21 +1469,53 @@ begin
     end;
 end;
 
-function IndexOfToken(Const AToken : TPasScannerString) : Integer;
+function CompareLowerCased(Const AWord,ALower : TPasScannerString) : Integer;
+// AWord against a word that is already lower case, folding A..Z of AWord as the
+// comparison goes. This saves making a lower cased copy of AWord, which is one
+// heap allocation for every identifier the scanner reads. The order is the one
+// SortTokenInfo sorted the table in: character for character, and the shorter
+// word first when one is the start of the other.
 
 var
-  B,T,M : Integer;
-  N : TPasScannerString;
+  I,L,CA,CB : Integer;
+
+begin
+  L:=Length(AWord);
+  if Length(ALower)<L then
+    L:=Length(ALower);
+  for I:=1 to L do
+    begin
+    CA:=Ord(AWord[I]);
+    if (CA>=Ord('A')) and (CA<=Ord('Z')) then
+      Inc(CA,Ord('a')-Ord('A'));
+    CB:=Ord(ALower[I]);
+    if CA<>CB then
+      begin
+      if CA<CB then
+        Exit(-1)
+      else
+        Exit(1);
+      end;
+    end;
+  Result:=Length(AWord)-Length(ALower);
+end;
+
+
+function IndexOfToken(Const AToken : TPasScannerString) : Integer;
+// The place of AToken in SortedTokens, whatever case it is written in, or -1.
+
+var
+  B,T,M,C : Integer;
 begin
   B:=0;
   T:=Length(SortedTokens)-1;
   while (B<=T) do
     begin
     M:=(B+T) div 2;
-    N:=LowerCaseTokens[SortedTokens[M]];
-    if (AToken<N) then
+    C:=CompareLowerCased(AToken,LowerCaseTokens[SortedTokens[M]]);
+    if C<0 then
       T:=M-1
-    else if (AToken=N) then
+    else if C=0 then
       Exit(M)
     else
       B:=M+1;
@@ -1439,7 +1531,7 @@ Var
 begin
   if (Length(SortedTokens)=0) then
     SortTokenInfo;
-  I:=IndexOfToken(LowerCase(AToken));
+  I:=IndexOfToken(AToken);
   Result:=I<>-1;
   If Result then
     T:=SortedTokens[I];
@@ -2138,6 +2230,12 @@ begin
     FToken:=tkDivision;
     inc(FTokenEnd);
     end;
+  ',':
+    begin
+    // comma separates generic parameter placeholders in declared(TFoo<,>)
+    FToken:=tkComma;
+    inc(FTokenEnd);
+    end;
   '''':
     begin
     FToken:=tkString;
@@ -2334,6 +2432,40 @@ begin
           if FToken=tkIdentifier then
             begin
             Param:=GetTokenString;
+            NextToken;
+            // Support generic parameter count syntax: declared(TFoo<>),
+            // declared(TFoo<,>), declared(TFoo<,,>), etc.
+            if FToken=tkNotEqual then
+              begin
+              // <> = 1 type param
+              Param:=Param+'<>';
+              NextToken;
+              end
+            else if FToken=tkLessThan then
+              begin
+              // <,> = 2 params, <,,> = 3 params, etc.
+              Param:=Param+'<';
+              NextToken;
+              while FToken=tkComma do
+                begin
+                Param:=Param+',';
+                NextToken;
+                end;
+              if FToken=tkGreaterThan then
+                begin
+                Param:=Param+'>';
+                NextToken;
+                end;
+              end;
+            end
+          else if FToken=tkString then
+            begin
+            // string-literal argument, e.g. fileexists('foo.pp'). Take the raw
+            // token text and strip the surrounding quotes (GetStringLiteralValue
+            // is unsuitable here — it scans to end-of-expression).
+            Param:=GetTokenString;
+            if (Length(Param)>=2) and (Param[1]='''') and (Param[Length(Param)]='''') then
+              Param:=Copy(Param,2,Length(Param)-2);
             NextToken;
             end;
           if FToken<>tkBraceClose then
@@ -3080,9 +3212,13 @@ function TFileResolver.FindIncludeFileName(const AName: String): String;
 
   begin
     Result:='';
-    // search in BaseDirectory (not in mode Delphi)
-    if (BaseDirectory<>'')
-        and ((ModuleDirectory='') or not (Mode in [msDelphi,msDelphiUnicode])) then
+    // search in BaseDirectory. BaseDirectory tracks the directory of the file
+    // that contains the {$I} directive (updated on each include descent), which
+    // is exactly where Delphi resolves an include relative to — so search it in
+    // Delphi mode as well, otherwise a nested include's sibling (a.inc pulling in
+    // b.inc from the same dir) is not found once ModuleDirectory (the root unit's
+    // dir) differs from it.
+    if (BaseDirectory<>'') then
       begin
       Result:=SearchLowUpCase(BaseDirectory+FN);
       if Result<>'' then exit;
@@ -3392,7 +3528,8 @@ begin
   inherited Destroy;
 end;
 
-procedure TPascalScanner.RegisterResourceHandler(aExtension: String; aHandler: TResourceHandler);
+procedure TPascalScanner.RegisterResourceHandler(aExtension: String;
+  const aHandler: TResourceHandler);
 
 Var
   Idx: Integer;
@@ -3412,7 +3549,8 @@ begin
   FResourceHandlers[Idx].handler:=aHandler;
 end;
 
-procedure TPascalScanner.RegisterResourceHandler(aExtensions: array of String; aHandler: TResourceHandler);
+procedure TPascalScanner.RegisterResourceHandler(const aExtensions: array of String;
+  const aHandler: TResourceHandler);
 
 Var
   S : TPasScannerString;
@@ -3420,6 +3558,38 @@ Var
 begin
   For S in aExtensions do
     RegisterResourceHandler(S,aHandler);
+end;
+
+procedure TPascalScanner.RegisterDirectiveHandler(const aDirective: String;
+  const aHandler: TPScannerDirectiveEvent);
+var
+  i: Integer;
+  Item: TDirectiveHandlerRecord;
+begin
+  if aDirective='' then exit;
+  i:=IndexOfDirectiveHandle(aDirective,true);
+  if (i<length(FDirectiveHandles))
+      and (CompareText(aDirective,FDirectiveHandles[i].Directive)=0) then
+    begin
+    // replace
+    FDirectiveHandles[i].Directive:=aDirective;
+    FDirectiveHandles[i].Handler:=aHandler;
+    end
+  else
+    begin
+    Item.Directive:=aDirective;
+    Item.Handler:=aHandler;
+    Insert(Item,FDirectiveHandles,i);
+    end;
+end;
+
+procedure TPascalScanner.RegisterDirectiveHandler(const aDirectives: TStringDynArray;
+  const aHandler: TPScannerDirectiveEvent);
+var
+  S: String;
+begin
+  for S in aDirectives do
+    RegisterDirectiveHandler(S,aHandler);
 end;
 
 procedure TPascalScanner.ClearFiles;
@@ -3493,6 +3663,19 @@ begin
     Result:=OnFormatPath(aFilename)
   else
     Result:=aFilename;
+end;
+
+function TPascalScanner.FormatSrcPos(const p: TPasSourcePos): String;
+begin
+  Result:=FormatPath(p.FileName)+'('+IntToStr(p.Row);
+  if p.Column>0 then
+    Result:=Result+','+IntToStr(p.Column);
+  Result:=Result+')';
+end;
+
+function TPascalScanner.FormatCurrentSrcPos: String;
+begin
+  Result:=FormatSrcPos(CurSourcePos);
 end;
 
 procedure TPascalScanner.DisablePackageTokens;
@@ -3896,6 +4079,22 @@ begin
           repeat
             Inc(FTokenPos);
           until {$ifdef UsePChar}not (FTokenPos[0] in HexDigits){$else}(FTokenPos>l) or not (s[FTokenPos] in HexDigits){$endif};
+        end
+        else if {$ifdef UsePChar}FTokenPos[0]='&'{$else}(FTokenPos<l) and (s[FTokenPos]='&'){$endif} then
+        begin
+          // #&octal char code
+          Inc(FTokenPos);
+          repeat
+            Inc(FTokenPos);
+          until {$ifdef UsePChar}not (FTokenPos[0] in ['0'..'7']){$else}(FTokenPos>l) or not (s[FTokenPos] in ['0'..'7']){$endif};
+        end
+        else if {$ifdef UsePChar}FTokenPos[0]='%'{$else}(FTokenPos<l) and (s[FTokenPos]='%'){$endif} then
+        begin
+          // #%binary char code
+          Inc(FTokenPos);
+          repeat
+            Inc(FTokenPos);
+          until {$ifdef UsePChar}not (FTokenPos[0] in ['0','1']){$else}(FTokenPos>l) or not (s[FTokenPos] in ['0','1']){$endif};
         end else
           repeat
             Inc(FTokenPos);
@@ -3935,21 +4134,100 @@ begin
           else
             Result := tkString;
         end;
+      '`':
+        if (msMultiLineStrings in CurrentModeSwitches) then
+        begin
+          // Backtick string as continuation: #$41` text `#$42
+          // Flush raw segment before the backtick
+          SectionLength := FTokenPos - StartP;
+          {$ifdef UsePChar}
+          if SectionLength > 0 then
+          begin
+            SetLength(FCurTokenString, Length(FCurTokenString) + SectionLength);
+            Move(StartP^, FCurTokenString[Length(FCurTokenString) - SectionLength + 1], SectionLength);
+          end;
+          {$else}
+          if SectionLength > 0 then
+            FCurTokenString := FCurTokenString + copy(s, StartP, SectionLength);
+          {$endif}
+          // Convert backtick content to apostrophe-delimited form
+          FCurTokenString := FCurTokenString + '''';
+          Inc(FTokenPos); // skip opening backtick
+          {$ifndef UsePChar}
+          while FTokenPos <= l do
+          begin
+            case s[FTokenPos] of
+              '`':
+                if (FTokenPos < l) and (s[FTokenPos+1] = '`') then
+                begin
+                  // escaped backtick ``
+                  FCurTokenString := FCurTokenString + '`';
+                  Inc(FTokenPos, 2);
+                end
+                else
+                begin
+                  // closing backtick
+                  Inc(FTokenPos);
+                  break;
+                end;
+              '''':
+                begin
+                  // escape apostrophe inside backtick content
+                  FCurTokenString := FCurTokenString + '''''';
+                  Inc(FTokenPos);
+                end;
+            else
+              FCurTokenString := FCurTokenString + s[FTokenPos];
+              Inc(FTokenPos);
+            end;
+          end;
+          {$else}
+          while FTokenPos[0] <> #0 do
+          begin
+            case FTokenPos[0] of
+              '`':
+                if FTokenPos[1] = '`' then
+                begin
+                  FCurTokenString := FCurTokenString + '`';
+                  Inc(FTokenPos, 2);
+                end
+                else
+                begin
+                  Inc(FTokenPos);
+                  break;
+                end;
+              '''':
+                begin
+                  FCurTokenString := FCurTokenString + '''''';
+                  Inc(FTokenPos);
+                end;
+            else
+              FCurTokenString := FCurTokenString + FTokenPos[0];
+              Inc(FTokenPos);
+            end;
+          end;
+          {$endif}
+          FCurTokenString := FCurTokenString + '''';
+          // Reset StartP so subsequent segments are captured correctly
+          StartP := FTokenPos;
+          Result := tkString;
+        end
+        else
+          Break;
     else
       Break;
     end;
   until false;
   SectionLength := FTokenPos - StartP;
   {$ifdef UsePChar}
-  SetLength(FCurTokenString, SectionLength);
   if SectionLength > 0 then
-    Move(StartP^, FCurTokenString[1], SectionLength);
-  //Writeln('String: ',UTF8String(FCurTokenString),length(FCurTokenString));
-  //For I:=2 to Length(FCurTokenString)-1 do
-  //  Write(hexStr(Ord(FCurtokenString[I]),2));
-  //Writeln;
+  begin
+    SetLength(FCurTokenString, Length(FCurTokenString) + SectionLength);
+    Move(StartP^, FCurTokenString[Length(FCurTokenString) - SectionLength + 1], SectionLength);
+  end;
   {$else}
-  FCurTokenString:=FCurTokenString+copy(FCurLine,StartP,SectionLength);
+  if SectionLength > 0 then
+    FCurTokenString := FCurTokenString + copy(FCurLine, StartP, SectionLength);
   {$endif}
 end;
 
@@ -3967,69 +4245,61 @@ var
   {$endif}
   Apostroph, CurLF : TPasScannerString;
 
-  {$IFDEF UsePChar}
-  procedure Add(StartP: PAnsiChar; Cnt: integer);
-  begin
-    if Cnt=0 then exit;
-    if OldLength+Cnt>length(FCurTokenString) then
-      SetLength(FCurTokenString,length(FCurTokenString)*2+128);
-    Move(StartP^,FCurTokenString[OldLength+1],Cnt);
-    inc(OldLength,Cnt);
-  end;
-  {$ELSE}
   procedure Add(const S: TPasScannerString);
   begin
+    if S='' then exit;
     FCurTokenString:=FCurTokenString+S;
+    {$IFDEF UsePChar}
+    OldLength:=length(FCurTokenString);
+    {$ENDIF}
   end;
-  {$ENDIF}
 
   Procedure AddToCurString(addLF : Boolean);
   var
     i : Integer;
+    {$ifdef UsePChar}
+    TokenOffset, Cnt: Integer;
+    {$endif}
 
   begin
-    i:=MultilineStringsTrimLeft;
-    if I=-1 then
-      // auto unindent -> use line indent of first line
-      I:=StartPos+1;
-    if I>0 then
+    // Start of line, take indent into account
+    if ({$ifdef UsePChar}TokenStart=PAnsichar(FCurLine){$ELSE}Tokenstart=1{$ENDIF}) then
       begin
-      // fixed unindent -> remove up to I leading spaces
-      While ({$ifdef UsePChar} TokenStart^{$ELSE}FCurLine[TokenStart]{$ENDIF} in [' ',#9]) and (TokenStart<=FTokenPos) and (I>0) do
+      i:=MultilineStringsTrimLeft;
+      if I=-1 then
+        // auto unindent -> use line indent of first line
+        I:=StartPos+1;
+      if I>0 then
         begin
-        Inc(TokenStart);
-        Dec(I);
+        // fixed unindent -> remove up to I leading spaces
+        While ({$ifdef UsePChar} TokenStart^{$ELSE}FCurLine[TokenStart]{$ENDIF} in [' ',#9]) and (TokenStart<=FTokenPos) and (I>0) do
+          begin
+          Inc(TokenStart);
+          Dec(I);
+          end;
+        end
+      else if I=-2 then
+        begin
+        // no indent -> remove all leading spaces
+        While ({$ifdef UsePChar} TokenStart^{$ELSE}FCurLine[TokenStart]{$ENDIF} in [' ',#9]) and (TokenStart<=FTokenPos) do
+          Inc(TokenStart);
         end;
-      end
-    else if I=-2 then
-      begin
-      // no indent -> remove all leading spaces
-      While ({$ifdef UsePChar} TokenStart^{$ELSE}FCurLine[TokenStart]{$ENDIF} in [' ',#9]) and (TokenStart<=FTokenPos) do
-        Inc(TokenStart);
       end;
-
     {$ifdef UsePChar}
-    Add(TokenStart,FTokenPos - TokenStart);
+    TokenOffset := TokenStart - PAnsiChar(FCurLine) + 1;
+    Cnt := FTokenPos - TokenStart;
+    if Cnt > 0 then
+      Add(copy(FCurLine, TokenOffset, Cnt));
     {$else}
     Add(copy(FCurLine,TokenStart,FTokenPos - TokenStart));
     {$ENDIF}
     if addLF then
-      begin
-      {$IFDEF UsePChar}
-      Add(@CurLF[1],length(CurLF));
-      {$ELSE}
       Add(CurLF);
-      {$endif}
-      end;
   end;
 
   procedure AddApostroph;
   begin
-    {$IFDEF UsePChar}
-    Add(@Apostroph[1],length(Apostroph));
-    {$ELSE}
     Add(Apostroph);
-    {$ENDIF}
   end;
 
 begin
@@ -4058,7 +4328,7 @@ begin
         if {$ifdef UsePChar}FTokenPos[0] in Letters{$else}(FTokenPos<l) and (s[FTokenPos] in Letters){$endif} then
           Inc(FTokenPos);
         {$IFDEF UsePChar}
-        Add(TokenStart,FTokenPos-TokenStart);
+        Add(copy(FCurLine, TokenStart - PAnsiChar(FCurLine) + 1, FTokenPos-TokenStart));
         {$ELSE}
         Add(copy(FCurLine,TokenStart,FTokenPos-TokenStart));
         {$ENDIF}
@@ -4077,12 +4347,28 @@ begin
           repeat
             Inc(FTokenPos);
           until {$ifdef UsePChar}not (FTokenPos[0] in HexDigits){$else}(FTokenPos>l) or not (s[FTokenPos] in HexDigits){$endif};
+        end
+        else if {$ifdef UsePChar}FTokenPos[0]='&'{$else}(FTokenPos<l) and (s[FTokenPos]='&'){$endif} then
+        begin
+          // #&octal char code
+          Inc(FTokenPos);
+          repeat
+            Inc(FTokenPos);
+          until {$ifdef UsePChar}not (FTokenPos[0] in ['0'..'7']){$else}(FTokenPos>l) or not (s[FTokenPos] in ['0'..'7']){$endif};
+        end
+        else if {$ifdef UsePChar}FTokenPos[0]='%'{$else}(FTokenPos<l) and (s[FTokenPos]='%'){$endif} then
+        begin
+          // #%binary char code
+          Inc(FTokenPos);
+          repeat
+            Inc(FTokenPos);
+          until {$ifdef UsePChar}not (FTokenPos[0] in ['0','1']){$else}(FTokenPos>l) or not (s[FTokenPos] in ['0','1']){$endif};
         end else
           repeat
             Inc(FTokenPos);
           until {$ifdef UsePChar}not (FTokenPos[0] in Digits){$else}(FTokenPos>l) or not (s[FTokenPos] in Digits){$endif};
         {$IFDEF UsePChar}
-        Add(TokenStart,FTokenPos-TokenStart);
+        Add(copy(FCurLine, TokenStart - PAnsiChar(FCurLine) + 1, FTokenPos-TokenStart));
         {$ELSE}
         Add(copy(FCurLine,TokenStart,FTokenPos-TokenStart));
         {$ENDIF}
@@ -4140,18 +4426,22 @@ begin
                   end;
               '''':
                 begin
-                // convert apostroph to two apostrophs
+                // convert apostroph to two apostrophes
                 Inc(FTokenPos);
                 AddToCurString(false);
                 AddApostroph;
                 TokenStart := FTokenPos;
+                // Re-enter loop without extra Inc(FTokenPos) so that
+                // the character after the apostrophe (possibly closing
+                // backtick or end-of-line) is processed correctly.
+                continue;
                 end;
               end;
               Inc(FTokenPos);
               end;
           end;
           Inc(FTokenPos);
-          Result := tkString;
+          Result := tkStringMultiLine;
         end;
     else
       {$IFDEF UsePChar}
@@ -4237,6 +4527,11 @@ begin
       {$ENDIF}
       SingleQuote:
         begin
+          // The closing delimiter is a contiguous run of exactly QuoteLen quotes.
+          // Reset per run so quote-runs shorter than QuoteLen (e.g. '''multiline'''
+          // inside a 5-quote block) are treated as literal content, not accumulated
+          // across runs into a false closing delimiter.
+          QuoteCount:=0;
           repeat
             inc(FTokenPos);
             inc(QuoteCount);
@@ -4293,7 +4588,9 @@ begin
     end;
 
   // build final string
+  {$IFNDEF PAS2JS}
   SetLength(FCurTokenString,Cnt);
+  {$ENDIF}
   Cnt:=0;
   For I:=0 to CurLineCount-1 do
     begin
@@ -4301,14 +4598,22 @@ begin
     l:=length(s);
     if l>0 then
       begin
+      {$IFDEF PAS2JS}
+      FCurTokenString:=FCurTokenString+S;
+      {$ELSE}
       System.Move(s[1],FCurTokenString[Cnt+1],l);
       inc(Cnt,l);
+      {$ENDIF}
       end;
     if I<CurLineCount-1 then
       begin
+      {$IFDEF PAS2JS}
+      FCurTokenString:=FCurTokenString+CurLF;
+      {$ELSE}
       l:=length(CurLF);
       System.Move(CurLF[1],FCurTokenString[Cnt+1],l);
       inc(Cnt,l);
+      {$ENDIF}
       end;
     end;
   Result:=tkStringMultiLine;
@@ -4589,9 +4894,19 @@ begin
   OldCol:=CurColumn;
   PushStackItem;
   M:=FMacros.Objects[AIndex] as TMacroDef;
-  ML:=TMacroReader.Create(FCurFileName,M.Value);
-  ML.CurRow:=OldRow;
-  ML.CurCol:=OldCol-length(M.Name);
+  if M.FileName<>'' then
+    begin
+    ML:=TMacroReader.Create(M.FileName,M.Value);
+    ML.CurRow:=M.Row;
+    ML.CurCol:=M.Column;
+    FCurFilename:=M.FileName;
+    end
+  else
+    begin
+    ML:=TMacroReader.Create(FCurFileName,M.Value);
+    ML.CurRow:=OldRow;
+    ML.CurCol:=OldCol-length(M.Name);
+    end;
   FCurSourceFile:=ML;
   Result:=DoFetchToken;
 //  Writeln(Result,Curtoken);
@@ -4704,8 +5019,44 @@ begin
     MName:=UpperCase(Trim(Copy(MValue,1,Index-1)));
     Delete(MValue,1,Index+1);
     AddMacro(MName,Trim(MValue));
+    SetMacroDefinitionPos(MName);
     end;
 end;
+
+procedure TPascalScanner.SetMacroDefinitionPos(const aName: TPasScannerString);
+
+var
+  lIndex, lPos, lRow, lCol, i: Integer;
+  lText: TPasScannerString;
+  lMacro: TMacroDef;
+
+begin
+  lIndex:=FMacros.IndexOf(aName);
+  if (lIndex<0) or (FCommentRow<=0) then
+    exit;
+  lText:=CurTokenString;
+  lPos:=Pos(':=',lText);
+  if lPos=0 then
+    exit;
+  Inc(lPos,2);
+  while (lPos<=Length(lText)) and (lText[lPos] in [' ',#9,#10,#13]) do
+    Inc(lPos);
+  lRow:=FCommentRow;
+  lCol:=FCommentColumn;
+  for i:=1 to lPos-1 do
+    if lText[i]=#10 then
+      begin
+      Inc(lRow);
+      lCol:=1;
+      end
+    else
+      Inc(lCol);
+  lMacro:=TMacroDef(FMacros.Objects[lIndex]);
+  lMacro.FileName:=FCurFilename;
+  lMacro.Row:=lRow;
+  lMacro.Column:=lCol;
+end;
+
 
 procedure TPascalScanner.HandleDispatchField(Param: TPasScannerString; vs: TValueSwitch);
 var
@@ -4725,6 +5076,23 @@ begin
     exit;
     end;
   CurrentValueSwitch[vs]:=NewValue;
+end;
+
+procedure TPascalScanner.HandlePackValue(vs: TValueSwitch; const Param: TPasScannerString);
+// {$MINENUMSIZE/$PACKENUM/$PACKSET/$PACKRECORDS n}: n is 1/2/4/8, or
+// "default"/"normal" (4 for an enum, else 0 = natural).
+var
+  S: TPasScannerString;
+begin
+  if not (vs in AllowedValueSwitches) then
+    Error(nWarnIllegalCompilerDirectiveX,sWarnIllegalCompilerDirectiveX,[ValueSwitchNames[vs]]);
+  S:=Trim(Param);
+  if SameText(S,'DEFAULT') or SameText(S,'NORMAL') or SameText(S,'FIXED') then
+    if vs=vsMinEnumSize then
+      S:='4'
+    else
+      S:='0';
+  CurrentValueSwitch[vs]:=S;
 end;
 
 procedure TPascalScanner.HandleError(Param: TPasScannerString);
@@ -4775,8 +5143,19 @@ begin
   Result:=tkComment;
   if (Param<>'') and (Param[1]='%') then
     begin
-    FCurTokenString:=''''+Param+'''';
-    FCurToken:=tkString;
+    // {$I %LINENUM%} / {$I %LINE%} expand to the current line number as a NUMERIC
+    // literal (usable in integer contexts, e.g. Halt({$I %LINENUM%})); all other
+    // %macros% expand to string constants.
+    if SameText(Param,'%LINENUM%') or SameText(Param,'%LINE%') then
+      begin
+      FCurTokenString:=IntToStr(CurRow);
+      FCurToken:=tkNumber;
+      end
+    else
+      begin
+      FCurTokenString:=''''+Param+'''';
+      FCurToken:=tkString;
+      end;
     Result:=FCurToken;
     end
   else
@@ -4812,6 +5191,22 @@ procedure TPascalScanner.HandleMode(const Param: TPasScannerString);
         UnsetNonToken(tkotherwise)
       else
         SetNonToken(tkotherwise);
+      // Enum and set storage defaults of the mode, as fpc sets them.
+      case LangMode of
+      msDelphi,msDelphiUnicode,msTP7:
+        begin
+        CurrentValueSwitch[vsMinEnumSize]:='1';
+        CurrentValueSwitch[vsPackSet]:='1';
+        end;
+      msMac:
+        begin
+        CurrentValueSwitch[vsMinEnumSize]:='2';
+        CurrentValueSwitch[vsPackSet]:='0';
+        end;
+      else
+        CurrentValueSwitch[vsMinEnumSize]:='4';
+        CurrentValueSwitch[vsPackSet]:='0';
+      end;
       end;
     Handled:=false;
     FileResolver.Mode:=LangMode;
@@ -4958,6 +5353,32 @@ begin
   PPSkipModeStack[PPSkipStackIndex] := PPSkipMode;
   PPIsSkippingStack[PPSkipStackIndex] := PPIsSkipping;
   Inc(PPSkipStackIndex);
+end;
+
+procedure TPascalScanner.HandleDirectivePush;
+// {$push}/{$pushopt}: save the current directive (switch) state.
+var
+  N: Integer;
+begin
+  N := Length(FDirectiveStateStack);
+  SetLength(FDirectiveStateStack, N + 1);
+  FDirectiveStateStack[N].BoolSwitches := FCurrentBoolSwitches;
+  FDirectiveStateStack[N].ModeSwitches := FCurrentModeSwitches;
+  FDirectiveStateStack[N].ValueSwitches := FCurrentValueSwitches;
+end;
+
+procedure TPascalScanner.HandleDirectivePop;
+// {$pop}/{$popopt}: restore the last saved directive (switch) state.
+var
+  N: Integer;
+begin
+  N := Length(FDirectiveStateStack);
+  if N = 0 then Exit; // unbalanced {$pop}; ignore rather than crash
+  Dec(N);
+  CurrentBoolSwitches := FDirectiveStateStack[N].BoolSwitches;
+  CurrentModeSwitches := FDirectiveStateStack[N].ModeSwitches;
+  FCurrentValueSwitches := FDirectiveStateStack[N].ValueSwitches;
+  SetLength(FDirectiveStateStack, N);
 end;
 
 procedure TPascalScanner.HandleIFDEF(const AParam: TPasScannerString);
@@ -5114,7 +5535,7 @@ end;
 function TPascalScanner.HandleDirective(const ADirectiveText: TPasScannerString): TToken;
 
 Var
-  Directive,Param : TPasScannerString;
+  Directive,Param,Switches : TPasScannerString;
   P : Integer;
   IsFlowControl,Handled: Boolean;
 
@@ -5129,18 +5550,55 @@ Var
       Handled:=false;
   end;
 
+  // True if S is a comma-separated list of letter switches, such as Q-,R+
+  function IsLetterSwitchList(const S: TPasScannerString): Boolean;
+  var
+    i: Integer;
+  begin
+    Result:=(Length(S)>=5) and ((Length(S)+1) mod 3=0);
+    i:=1;
+    while Result and (i<=Length(S)) do
+      begin
+      Result:=(S[i] in ['a'..'z','A'..'Z']) and (S[i+1] in ['+','-'])
+        and ((i+2>Length(S)) or (S[i+2]=','));
+      Inc(i,3);
+      end;
+  end;
+
 begin
   Result:=tkComment;
-  P:=Pos(' ',ADirectiveText);
-  If P=0 then
-    begin
-    P:=Pos(#9,ADirectiveText);
-    If P=0 then
-      P:=Length(ADirectiveText)+1;
-    end;
+  Switches:='';
+  if Pos(',',ADirectiveText)>0 then
+    for P:=2 to Length(ADirectiveText) do
+      if not (ADirectiveText[P] in [' ',#9,#10,#13]) then
+        Switches:=Switches+ADirectiveText[P];
+  // The directive NAME ends at the first whitespace, and a LINE ENDING counts:
+  // an {$if} whose expression starts on the next line is legal, and taking only
+  // space/tab left the line ending glued to the name so nothing matched below
+  // (rtl-extra's sockets.pp, 45 corpus units).
+  P:=1;
+  while (P<=Length(ADirectiveText))
+      and not (ADirectiveText[P] in [' ',#9,#10,#13]) do
+    Inc(P);
   Directive:=Copy(ADirectiveText,2,P-2); // 1 is $
   Param:=ADirectiveText;
   Delete(Param,1,P);
+  // Drop any further leading whitespace so the parameter starts at the value:
+  // ReadIdentifier gives up on the first non-identifier character, so a name on
+  // the next line ({$ifdef<eol>  NAME}) or after two spaces read as empty.
+  while (Param<>'') and (Param[1] in [' ',#9,#10,#13]) do
+    Delete(Param,1,1);
+  // A switch may be written `{$macro+}` / `{$macro-}` with no space, which
+  // FPC treats exactly like `{$macro on}` / `{$macro off}`. 
+  if (Param='') and (Length(Directive)>2)
+      and (Directive[Length(Directive)] in ['+','-']) then
+    begin
+    if Directive[Length(Directive)]='+' then
+      Param:='on'
+    else
+      Param:='off';
+    Directive:=Copy(Directive,1,Length(Directive)-1);
+    end;
   {$IFDEF VerbosePasDirectiveEval}
   Writeln('TPascalScanner.HandleDirective.Directive: "',Directive,'", Param : "',Param,'"');
   {$ENDIF}
@@ -5153,13 +5611,13 @@ begin
      HandleIFNDEF(Param);
   'IFOPT':
      HandleIFOPT(Param);
-  'IFC',   
+  'IFC',
   'IF':
      HandleIF(Param,UpperCase(Directive)='IFC');
   'ELIFC',
   'ELSEIF':
      HandleELSEIF(Param,UpperCase(Directive)='ELIFC');
-  'ELSEC',   
+  'ELSEC',
   'ELSE':
      HandleELSE(Param);
   'ENDC',
@@ -5171,7 +5629,17 @@ begin
     if PPIsSkipping then exit;
     IsFlowControl:=False;
     Handled:=false;
-    if (length(Directive)=2)
+    if IsLetterSwitchList(Switches) then
+      begin
+      Handled:=true;
+      P:=1;
+      while P<Length(Switches) do
+        begin
+        Result:=HandleLetterDirective(Switches[P],Switches[P+1]='+');
+        Inc(P,3);
+        end;
+      end
+    else if (length(Directive)=2)
         and (Directive[1] in ['a'..'z','A'..'Z'])
         and (Directive[2] in ['-','+']) then
       begin
@@ -5186,6 +5654,17 @@ begin
       Case UpperCase(Directive) of
       'ASSERTIONS':
         DoBoolDirective(bsAssertions);
+      'BITPACKING':
+        DoBoolDirective(bsBitPacking);
+      'COPERATORS':
+        // Enable/disable C-style assignment operators (+= -= *= /=). This is a
+        // parser Option, not a bool switch, so toggle FOptions directly.
+        if CompareText(Param,'on')=0 then
+          FOptions:=FOptions+[po_CAssignments]
+        else if CompareText(Param,'off')=0 then
+          FOptions:=FOptions-[po_CAssignments]
+        else
+          Error(nErrXExpectedButYFound,SErrXExpectedButYFound,['on',Param]);
       'DEFINE',
       'DEFINEC',
       'SETC':
@@ -5196,6 +5675,18 @@ begin
         HandleDispatchField(Param,vsDispatchField);
       'DISPATCHSTRFIELD':
         HandleDispatchField(Param,vsDispatchStrField);
+      'MINENUMSIZE', 'PACKENUM':
+        HandlePackValue(vsMinEnumSize,Param);
+      'Z1', 'Z2', 'Z4':
+        HandlePackValue(vsMinEnumSize,Directive[2]);
+      'PACKSET':
+        HandlePackValue(vsPackSet,Param);
+      'PACKRECORDS':
+        HandlePackValue(vsPackRecords,Param);
+      'PUSH', 'PUSHOPT':
+        HandleDirectivePush;
+      'POP', 'POPOPT':
+        HandleDirectivePop;
       'ERROR':
         HandleError(Param);
       'HINT':
@@ -5252,6 +5743,8 @@ begin
         DoBoolDirective(bsTypedAddress);
       'TYPEINFO':
         DoBoolDirective(bsTypeInfo);
+      'VARPROPSETTER':
+        DoBoolDirective(bsVarPropSetter);
       'UNDEF':
         HandleUnDefine(Param);
       'WARN':
@@ -5264,9 +5757,7 @@ begin
         DoBoolDirective(bsWriteableConst);
       'ALIGN',
       'CALLING',
-      'INLINE',
-      'PACKRECORDS',
-      'PACKENUM' : ;
+      'INLINE' : ;
       else
         Handled:=false;
       end;
@@ -5320,11 +5811,11 @@ procedure TPascalScanner.HandleBoolDirective(bs: TBoolSwitch;
   const Param: TPasScannerString);
 var
   NewValue: Boolean;
-  
+
 begin
-  if CompareText(Param,'on')=0 then
+  if (CompareText(Param,'on')=0) or (Param='+') then
     NewValue:=true
-  else if CompareText(Param,'off')=0 then
+  else if (CompareText(Param,'off')=0) or (Param='-') then
     NewValue:=false
   else
     begin
@@ -5349,9 +5840,17 @@ end;
 
 procedure TPascalScanner.DoHandleDirective(Sender: TObject; Directive,
   Param: TPasScannerString; var Handled: boolean);
+var
+  i: Integer;
 begin
+  i:=IndexOfDirectiveHandle(Directive);
+  if i>=0 then
+    FDirectiveHandles[i].Handler(Sender,Directive,Param,Handled);
   if Assigned(OnDirective) then
+    begin
     OnDirective(Sender,Directive,Param,Handled);
+    if Handled then exit;
+    end;
 end;
 
 procedure TPascalScanner.HandleMultilineStringTrimLeft(const AParam: TPasScannerString);
@@ -5368,7 +5867,9 @@ begin
     'NONE' : I:=0;
   else
     If not TryStrToInt(S,I) then
-      I:=0;
+      Error(nErrInvalidMultiLineTrimLeft,SErrInvalidMultiLineTrimLeft,[aParam])
+    else if (I<0) or (I>65535) then
+      Error(nErrInvalidMultiLineTrimLeft,SErrInvalidMultiLineTrimLeft,[aParam]);
   end;
   MultilineStringsTrimLeft:=I;
 end;
@@ -5446,6 +5947,8 @@ begin
   // Old-style multi-line comment
   Inc(FTokenPos);
   TokenStart := FTokenPos;
+  FCommentRow := FCurRow;
+  FCommentColumn := CurColumn;
   FCurTokenString := '';
   {$ifdef UsePChar}
   OldLength := 0;
@@ -5539,6 +6042,8 @@ var
 begin
   Inc(FTokenPos);
   TokenStart := FTokenPos;
+  FCommentRow := FCurRow;
+  FCommentColumn := CurColumn;
   FCurTokenString := '';
   {$ifdef UsePChar}
   LE:=LineEnding;
@@ -5548,6 +6053,7 @@ begin
   l:=length(FCurLine);
   {$endif}
   NestingLevel := 0;
+
   repeat
     if {$ifdef UsePChar}FTokenPos[0] = #0{$else}FTokenPos>l{$endif} then
       begin
@@ -5565,7 +6071,7 @@ begin
           FCurTokenString[OldLength] := LE[i];
         end;
       {$else}
-      FCurTokenString:=FCurTokenString+copy(FCurLine,TokenStart,SectionLength)+LineEnding; // Corrected JC
+      FCurTokenString:=FCurTokenString+copy(S,TokenStart,SectionLength)+LineEnding; // Corrected JC
       {$endif}
       if not FetchLocalLine then
       begin
@@ -5612,6 +6118,7 @@ function TPascalScanner.DoFetchToken: TToken;
 var
   TokenStart: {$ifdef UsePChar}PAnsiChar{$else}integer{$endif};
   i: TToken;
+  NamedTok: TToken;
   QuoteLen, SectionLength, Index: Integer;
   {$ifdef UsePChar}
   //
@@ -5740,7 +6247,11 @@ begin
     '#':
       Result:=DoFetchTextToken;
     '''':
-      if (msDelphiMultiLineStrings in CurrentModeSwitches) and IsDelphiMultiLine(Quotelen) then
+      // Triple-quote multiline strings: enabled by {$modeswitch DelphiMultiLineStrings}
+      // and also by {$modeswitch multilinestrings}.
+      if ((msDelphiMultiLineStrings in CurrentModeSwitches)
+          or (msMultiLineStrings in CurrentModeSwitches))
+          and IsDelphiMultiLine(Quotelen) then
         Result:=DoFetchDelphiMultiLineTextToken(Quotelen)
       else
         Result:=DoFetchTextToken;
@@ -5875,7 +6386,7 @@ begin
           Inc(FTokenPos);
           Result:=tkDotDotDot;
           end
-        else  
+        else
           Result := tkDotDot;
         end
       else
@@ -5896,7 +6407,8 @@ begin
         SectionLength := FTokenPos - TokenStart;
         FetchCurTokenString;
         // Handle macro which is //
-        if FCurSourceFile is TMacroReader then
+        // Only when the macro text ends here: a macro whose value is "//"
+        if (FCurSourceFile is TMacroReader) and FCurSourceFile.IsEOF then
           begin
           // exhaust till eof of macro stream
           Repeat
@@ -5923,8 +6435,16 @@ begin
       repeat
         Inc(FTokenPos);
       until {$ifdef UsePChar}not (FTokenPos[0] in Digits){$else}(FTokenPos>l) or not (s[FTokenPos] in Digits){$endif};
-      if {$ifdef UsePChar}(FTokenPos[0]='.') and (FTokenPos[1]<>'.') and (FTokenPos[1]<>')'){$else}
-          (FTokenPos<=l) and (s[FTokenPos]='.') and ((FTokenPos=l) or ((s[FTokenPos+1]<>'.') and (s[FTokenPos+1]<>')'))){$endif}then
+      // A '.' starts a fraction only when followed by a digit, or by an
+      // exponent ('e'/'E' + digit/sign as in 1.E2). Otherwise the '.' is a
+      // member-access dot (e.g. 100000.GetSomething on an Integer helper) or a
+      // range '..'; leave it as a separate token.
+      if {$ifdef UsePChar}(FTokenPos[0]='.')
+            and ((FTokenPos[1] in Digits)
+              or ((FTokenPos[1] in ['e','E']) and (FTokenPos[2] in (Digits+['+','-'])))){$else}
+          (FTokenPos<l) and (s[FTokenPos]='.')
+            and ((s[FTokenPos+1] in Digits)
+              or ((s[FTokenPos+1] in ['e','E']) and (FTokenPos+1<l) and (s[FTokenPos+2] in (Digits+['+','-'])))){$endif}then
         begin
         inc(FTokenPos);
         while {$ifdef UsePChar}FTokenPos[0] in Digits{$else}(FTokenPos<=l) and (s[FTokenPos] in Digits){$endif} do
@@ -6070,14 +6590,12 @@ begin
       SectionLength := FTokenPos - TokenStart;
       FetchCurTokenString;
       Result:=tkIdentifier;
-      for i:=tkAbsolute to tkXor do
-        begin
-        if (CompareText(CurTokenString, TokenInfos[i])=0) then
-          begin
-          Result:=I;
-          break;
-          end;
-        end;
+      // Binary search over the sorted table instead of comparing against every
+      // keyword in turn: an identifier that is not a keyword used to walk the
+      // whole list, and CurTokenString is a function, so it was built again for
+      // each comparison - together 7% of scanning a large table unit.
+      if IsNamedToken(CurTokenString,NamedTok) then
+        Result:=NamedTok;
       if (Result<>tkIdentifier) and (Result in FNonTokens) then
         Result:=tkIdentifier;
       FCurToken := Result;
@@ -6525,6 +7043,32 @@ begin
     Result:=FResourceHandlers[Idx].handler;
 end;
 
+function TPascalScanner.IndexOfDirectiveHandle(const aDirective: TPasScannerString;
+  ForInsert: boolean): Integer;
+var
+  l, r, m, cmp: Integer;
+begin
+  l:=0;
+  r:=length(FDirectiveHandles)-1;
+  m:=0;
+  while l<=r do begin
+    m:=(l+r) div 2;
+    cmp:=CompareText(aDirective,FDirectiveHandles[m].Directive);
+    if cmp>0 then
+      l:=m+1
+    else if cmp<0 then
+      r:=m-1
+    else
+      exit(m);
+  end;
+  if not ForInsert then exit(-1);
+  Result:=m;
+  if length(FDirectiveHandles)=0 then
+    exit;
+  if cmp>0 then
+    inc(Result);
+end;
+
 function TPascalScanner.ReadIdentifier(const AParam: TPasScannerString): TPasScannerString;
 var
   p, l: Integer;
@@ -6544,7 +7088,8 @@ begin
       FCurLine := '';
       FTokenPos := {$ifdef UsePChar}nil{$else}-1{$endif};
       inc(FCurRow); // set CurRow to last line+1
-      inc(FModuleRow);
+      if not (FCurSourceFile is TMacroReader) then
+        inc(FModuleRow);
       FCurColumnOffset:=1;
       end;
     Result := false;
@@ -6563,7 +7108,8 @@ begin
       inc(FTokenPos, 3);
     {$endif}
     Inc(FCurRow);
-    inc(FModuleRow);
+    if not (FCurSourceFile is TMacroReader) then
+      inc(FModuleRow);
     FCurColumnOffset:=1;
     if (FCurSourceFile is TMacroReader) and (FCurRow=1) then
     begin
@@ -6658,8 +7204,12 @@ end;
 function TPascalScanner.IfOpt(Letter: AnsiChar): boolean;
 begin
   Letter:=upcase(Letter);
-  Result:=(Letter in ['A'..'Z']) and (LetterSwitchNames[Letter]<>'')
-    and IsDefined(LetterSwitchNames[Letter]);
+  if not (Letter in ['A'..'Z']) then
+    exit(false);
+  if LetterToBoolSwitch[Letter]<>bsNone then
+    Result:=LetterToBoolSwitch[Letter] in FCurrentBoolSwitches
+  else
+    Result:=(LetterSwitchNames[Letter]<>'') and IsDefined(LetterSwitchNames[Letter]);
 end;
 
 function TPascalScanner.AddMacro(const aName, aValue: TPasScannerString; Quiet: boolean
@@ -6674,6 +7224,7 @@ begin
     begin
     if TMacroDef(FMacros.Objects[Index]).Value=aValue then exit(false);
     TMacroDef(FMacros.Objects[Index]).Value:=aValue;
+    TMacroDef(FMacros.Objects[Index]).FileName:='';
     end;
   Result:=true;
   if (not Quiet) and LogEvent(sleConditionals) then

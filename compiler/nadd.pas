@@ -44,6 +44,7 @@ interface
        private
           resultrealdefderef: tderef;
           function pass_typecheck_internal:tnode;
+          function do_currency_corrections: tnode;
        public
           resultrealdef : tdef;
           addnodeflags : TAddNodeFlags;
@@ -58,6 +59,7 @@ interface
           function simplify(forinline: boolean) : tnode;override;
           function dogetcopy : tnode;override;
           function docompare(p: tnode): boolean; override;
+          procedure printnodedata(var t:text);override;
     {$ifdef state_tracking}
           function track_state_pass(exec_known:boolean):boolean;override;
     {$endif}
@@ -93,7 +95,7 @@ interface
           function use_mul_helper: boolean; virtual;
 {$endif cpuneedsmulhelper}
 
-          { shall be overriden if the target cpu supports
+          { shall be overridden if the target cpu supports
             an fma instruction
           }
           function use_fma : boolean; virtual;
@@ -142,6 +144,7 @@ implementation
 {$ELSE}
       fksysutl,
 {$ENDIF}
+      cdynset,
       globtype,systems,constexp,compinnr,
       cutils,verbose,globals,widestr,
       tokens,
@@ -155,6 +158,8 @@ implementation
       cpuinfo,
       ppu;
 
+const
+    swap_relation: array [ltn..unequaln] of Tnodetype=(gtn, gten, ltn, lten, equaln, unequaln);
 
 {*****************************************************************************
                                 TADDNODE
@@ -239,7 +244,7 @@ implementation
         v           : tconstexprint;
       begin
         result:=false;
-        { check for comparision with known result because the ranges of the operands don't overlap }
+        { check for comparison with known result because the ranges of the operands don't overlap }
         if (is_constintnode(right) and (left.resultdef.typ=orddef) and
             { don't ignore type checks }
             is_subequal(right.resultdef,left.resultdef)) or
@@ -480,37 +485,73 @@ implementation
           result:=true;
         end;
 
-      function IsLengthZero(n1,n2 : tnode) : Boolean;
-        begin
-          result:=is_inlinefunction(n1,in_length_x) and is_constintvalue(n2,0) and not(is_shortstring(tinlinenode(n1).left.resultdef));
-        end;
 
-
-      function TransformLengthZero(n1,n2 : tnode) : tnode;
+      function TryHandleLengthZero(L,R : tnode; op : tnodetype; var resn : tnode) : boolean;
         var
-          len : Tconstexprint;
-          lentype : tdef;
+          swapn : tnode;
         begin
-          if is_dynamic_array(tinlinenode(n1).left.resultdef) then
-            len:=-1
-          else
-            len:=0;
-          if is_widestring(tinlinenode(n1).left.resultdef) and (tf_winlikewidestring in target_info.flags) then
-            lentype:=u32inttype
-          else
-            lentype:=sizesinttype;
-          result:=caddnode.create_internal(orn,
-            caddnode.create_internal(equaln,ctypeconvnode.create_internal(tinlinenode(n1).left.getcopy,voidpointertype),
-                cpointerconstnode.create(0,voidpointertype)),
-              caddnode.create_internal(equaln,
-                ctypeconvnode.create_internal(
-                  cderefnode.create(
-                    caddnode.create_internal(subn,ctypeconvnode.create_internal(tinlinenode(n1).left.getcopy,voidpointertype),
-                      cordconstnode.create(lentype.size,lentype,false))
-                  ),lentype
-                ),
-              cordconstnode.create(len,lentype,false))
-            );
+          result:=false;
+          { Attempt to handle Length(S) = 0, <> 0, > 0, < 0, >= 0, <= 0. }
+          if not (op in [equaln,unequaln,ltn,lten,gtn,gten]) then
+            exit;
+          if not is_inlinefunction(L,in_length_x) then
+            if is_inlinefunction(R,in_length_x) then
+              begin
+                op:=swap_relation[op];
+                swapn:=L;
+                L:=R;
+                R:=swapn;
+              end
+            else
+              exit;
+          if not is_constintvalue(R,0) or is_shortstring(tinlinenode(L).left.resultdef) then
+            exit;
+
+          { Length = 0, <> 0, > 0, <= 0 are reduced to Length = 0. }
+          if op in [equaln,unequaln,gtn,lten] then
+            begin
+              { “pointer(L.left) = nil”. Steal L.left instead of getcopy, zero a bit later. }
+              resn:=caddnode.create_internal(equaln,ctypeconvnode.create_internal(tinlinenode(L).left,voidpointertype),
+                 cpointerconstnode.create(0,voidpointertype));
+
+              { COM widestrings have 32-bit lengths, and can explicitly have 0 while being non-nil. }
+              if is_widestring(tinlinenode(L).left.resultdef) and (tf_winlikewidestring in target_info.flags) then
+                begin
+                  { Expand to “(pointer(L.left) = nil) or (PUint32(L.left)[-1] = 0)”. }
+                  resn:=caddnode.create_internal(orn,
+                      resn,
+                      caddnode.create_internal(equaln,
+                        ctypeconvnode.create_internal(
+                          cderefnode.create(
+                            caddnode.create_internal(subn,ctypeconvnode.create_internal(tinlinenode(L).left.getcopy,voidpointertype),
+                              cordconstnode.create(sizeof(uint32),ptruinttype,false))
+                          ),u32inttype
+                        ),
+                        cordconstnode.create(0,u32inttype,false))
+                    );
+                  include(taddnode(resn).addnodeflags,anf_short_bool);
+                end;
+              tinlinenode(L).left:=nil; { Was stolen inside resn, and no longer of interest. }
+
+              { resn now checks for Length = 0. For Length <> 0, invert. }
+              if op in [unequaln,gtn] then
+                resn:=cnotnode.create(resn);
+              exit(true);
+            end;
+
+          { Warn on Length < 0 and Length >= 0. }
+          if not (tnf_pass1_done in L.transientflags) then { ...Only once. }
+            if op=gten then
+              Message(type_w_comparison_always_true)
+            else
+              Message(type_w_comparison_always_false);
+
+          { Length < 0 is always false, Length >= 0 is always true. }
+          if not might_have_sideeffects(tinlinenode(L).left) then { Could somehow remove the check but keep the F() even in Length(F()) >= 0... }
+            begin
+              resn:=cordconstnode.create(ord(op=gten),resultdef,true);
+              exit(true);
+            end;
         end;
 
 
@@ -625,6 +666,59 @@ implementation
         end;
 
 
+      function TryVariableShiftPair(lin, rin: tnode; bitsize: asizeint): boolean;
+        begin
+          Result:=(rin.nodetype=subn) and
+            is_constintnode(taddnode(rin).left) and
+            (tordconstnode(taddnode(rin).left).value=bitsize) and
+            not might_have_sideeffects(lin) and
+            taddnode(rin).right.isequal(lin);
+        end;
+
+
+      function CheckRotateOptimization(standard_op, reverse_op: TInlineNumber): tnode;
+        var
+          bitsize: asizeint;
+        begin
+          Result:=nil;
+          if is_integer(tshlshrnode(left).left.resultdef) and
+            { Avoid using custom integers due to the risk of unusual sizes and
+              undesired effects in, say, bitpacked records. [Kit] }
+            (torddef(tshlshrnode(left).left.resultdef).ordtype<>customint) and
+            not might_have_sideeffects(tshlshrnode(left).left) and
+            tshlshrnode(left).left.isequal(tshlshrnode(right).left) then
+            begin
+              bitsize:=tshlshrnode(left).left.resultdef.size*8;
+
+              { Check for constants first }
+              if (
+                  is_constintnode(tshlshrnode(left).right) and
+                  (tordconstnode(tshlshrnode(left).right).value>0) and
+                  is_constintnode(tshlshrnode(right).right) and
+                  (tordconstnode(tshlshrnode(right).right).value>0) and
+                  (tordconstnode(tshlshrnode(right).right).value=bitsize-tordconstnode(tshlshrnode(left).right).value)
+                ) or
+                  { Try (X op1 Y) or (X op2 (S-Y)) for variable rotation}
+                  TryVariableShiftPair(tshlshrnode(left).right, tshlshrnode(right).right, bitsize) then
+                begin
+                  result:=cinlinenode.create(standard_op,false,
+                    ccallparanode.create(tshlshrnode(left).PruneKeepRight(),
+                    ccallparanode.create(tshlshrnode(left).PruneKeepLeft(),nil)));
+                  Exit;
+                end;
+
+              { Try (X op1 (S-Y)) or (X op2 Y) for variable rotation }
+              if TryVariableShiftPair(tshlshrnode(right).right, tshlshrnode(left).right, bitsize) then
+                begin
+                  result:=cinlinenode.create(reverse_op,false,
+                    ccallparanode.create(tshlshrnode(right).PruneKeepRight(),
+                    ccallparanode.create(tshlshrnode(right).PruneKeepLeft(),nil)));
+                  Exit;
+                end;
+            end;
+        end;
+
+
       var
         hp: taddnode;
         t,vl,lefttarget,righttarget: tnode;
@@ -633,19 +727,23 @@ implementation
         rd,ld   , inttype: tdef;
         rv,lv,v : tconstexprint;
         rvd,lvd : bestreal;
-        ws1,ws2 : pcompilerwidestring;
+        ws1,ws2 : tcompilerwidestring;
         concatstrings : boolean;
+        operandsconverted : boolean;
         c1,c2   : array[0..1] of char;
-        s1,s2   : pchar;
+        s1,s2,stmp   : pchar;
         l1,l2   : longint;
-        resultset : Tconstset;
+        resultset : TDynSet;
         res,
         b       : boolean;
         cr, cl  : Tconstexprint;
         v2p, c2p, c1p, v1p: pnode;
         p1,p2: TConstPtrUInt;
       begin
-        result:=nil;
+        result:=do_currency_corrections;
+        if Assigned(result) then
+          Exit;
+
         l1:=0;
         l2:=0;
         s1:=nil;
@@ -712,6 +810,15 @@ implementation
              lv:=get_int_value(left);
              rv:=get_int_value(right);
 
+             { Fix the currency scaling if, out of left and right, the
+               nf_is_currency flag is set, but not for both }
+             if (nf_is_currency in left.flags) and
+               not (nf_is_currency in right.flags) then
+               rv:=rv*10000
+             else if (nf_is_currency in right.flags) and
+               not (nf_is_currency in left.flags) then
+               lv:=lv*10000;
+
              { type checking already took care of multiplying      }
              { integer constants with pointeddef.size if necessary }
              case nodetype of
@@ -725,12 +832,17 @@ implementation
                        t:=genintconstnode(0)
                      end
                    else if is_constpointernode(left) or is_constpointernode(right) then
-                     t := cpointerconstnode.create(qword(v),resultdef)
+                     t:=cpointerconstnode.create(qword(v),resultdef)
                    else
-                     if is_integer(ld) then
-                       t := create_simplified_ord_const(v,resultdef,forinline,cs_check_overflow in localswitches)
-                     else
-                       t := cordconstnode.create(v,resultdef,(ld.typ<>enumdef));
+                     begin
+                       if is_integer(ld) then
+                         t:=create_simplified_ord_const(v,resultdef,forinline,cs_check_overflow in localswitches)
+                       else
+                         t:=cordconstnode.create(v,resultdef,(ld.typ<>enumdef));
+                     end;
+
+                   if is_currency(resultdef) then
+                     Include(t.flags,nf_is_currency);
                  end;
                subn :
                  begin
@@ -745,17 +857,24 @@ implementation
                      { pointer-pointer results in an integer }
                      if (rt=pointerconstn) then
                        begin
-                         if not(anf_has_pointerdiv in addnodeflags) then
+                         if (cs_typed_addresses in current_settings.localswitches) and
+                            (tpointerdef(rd).pointeddef.size>1) and
+                            not(anf_has_pointerdiv in addnodeflags) then
                            internalerror(2008030101);
                          t:=cpointerconstnode.create(qword(v),resultdef)
                        end
                      else
                        t:=cpointerconstnode.create(qword(v),resultdef)
                    else
-                     if is_integer(ld) then
-                       t:=create_simplified_ord_const(v,resultdef,forinline,cs_check_overflow in localswitches)
-                     else
-                       t:=cordconstnode.create(v,resultdef,(ld.typ<>enumdef));
+                     begin
+                       if is_integer(ld) then
+                         t:=create_simplified_ord_const(v,resultdef,forinline,cs_check_overflow in localswitches)
+                       else
+                         t:=cordconstnode.create(v,resultdef,(ld.typ<>enumdef));
+                     end;
+
+                   if is_currency(resultdef) then
+                     Include(t.flags,nf_is_currency);
                  end;
                muln :
                  begin
@@ -767,23 +886,54 @@ implementation
                        t:=genintconstnode(0)
                      end
                    else
-                     t := create_simplified_ord_const(v,resultdef,forinline,cs_check_overflow in localswitches)
+                     begin
+                       { If both are currency, we have to remove one of the
+                         scalars}
+                       if is_currency(resultdef) then
+                         begin
+                           v:=v div 10000;
+
+                           if not (nf_is_currency in flags) then
+                             { We have to remove both scalars in this case }
+                             v:=v div 10000;
+                         end;
+
+                       t:=create_simplified_ord_const(v,resultdef,forinline,cs_check_overflow in localswitches);
+
+                       if is_currency(resultdef) then
+                         Include(t.flags,nf_is_currency);
+                     end;
                  end;
                xorn :
-                 if is_integer(ld) then
-                   t := create_simplified_ord_const(lv xor rv,resultdef,forinline,false)
-                 else
-                   t:=cordconstnode.create(lv xor rv,resultdef,true);
+                 begin
+                   if is_integer(ld) then
+                     t:=create_simplified_ord_const(lv xor rv,resultdef,forinline,false)
+                   else
+                     t:=cordconstnode.create(lv xor rv,resultdef,true);
+
+                   if is_currency(resultdef) then
+                     Include(t.flags,nf_is_currency);
+                 end;
                orn :
-                 if is_integer(ld) then
-                   t:=create_simplified_ord_const(lv or rv,resultdef,forinline,false)
-                 else
-                   t:=cordconstnode.create(lv or rv,resultdef,true);
+                 begin
+                   if is_integer(ld) then
+                     t:=create_simplified_ord_const(lv or rv,resultdef,forinline,false)
+                   else
+                     t:=cordconstnode.create(lv or rv,resultdef,true);
+
+                   if is_currency(resultdef) then
+                     Include(t.flags,nf_is_currency);
+                 end;
                andn :
-                 if is_integer(ld) then
-                   t:=create_simplified_ord_const(lv and rv,resultdef,forinline,false)
-                 else
-                   t:=cordconstnode.create(lv and rv,resultdef,true);
+                 begin
+                   if is_integer(ld) then
+                     t:=create_simplified_ord_const(lv and rv,resultdef,forinline,false)
+                   else
+                     t:=cordconstnode.create(lv and rv,resultdef,true);
+
+                   if is_currency(resultdef) then
+                     Include(t.flags,nf_is_currency);
+                 end;
                ltn :
                  t:=cordconstnode.create(ord(lv<rv),pasbool1type,true);
                lten :
@@ -801,6 +951,16 @@ implementation
                    { int/int becomes a real }
                    rvd:=rv;
                    lvd:=lv;
+
+                   { With currency, we may have to apply a scalar.  If both
+                     are currency, the scalars cancel out and are not required }
+                   if (nf_is_currency in left.flags) and
+                     not (nf_is_currency in right.flags) then
+                     lvd:=lvd/BestReal(10000.0)
+                   else if (nf_is_currency in right.flags) and
+                     not (nf_is_currency in left.flags) then
+                     rvd:=rvd/BestReal(10000.0);
+
                    t:=crealconstnode.create(lvd/rvd,resultrealdef);
                  end;
                else
@@ -819,7 +979,7 @@ implementation
               have a side effect }
             if (is_constintnode(left) and might_have_sideeffects(right)) or
               (is_constintnode(right) and might_have_sideeffects(left)) then
-              t.free
+              t.free // no nil needed
             else
               result:=t;
             exit;
@@ -864,7 +1024,7 @@ implementation
             }
             else if (left.nodetype=nodetype) and
               { there might be a mul operation e.g. longint*longint => int64 in this case
-                we cannot do this optimziation, see e.g. tests/webtbs/tw36587.pp on arm }
+                we cannot do this optimization, see e.g. tests/webtbs/tw36587.pp on arm }
               (compare_defs(resultdef,ld,nothingn)=te_exact) then
               begin
                 if is_constintnode(taddnode(left).left) then
@@ -924,6 +1084,10 @@ implementation
                   result := ctypeconvnode.create_internal(cunaryminusnode.create(right.getcopy),right.resultdef);
               end
 
+            { change "nil - val" to "-val" }
+            else if (left.nodetype=niln) and is_pointer(right.resultdef) then
+              result := ctypeconvnode.create_internal(cunaryminusnode.create(ctypeconvnode.create_internal(right.getcopy,resultdef)),resultdef)
+
             { convert n - n mod const into n div const*const }
             else if (right.nodetype=modn) and is_constintnode(tmoddivnode(right).right) and
               (left.isequal(tmoddivnode(right).left)) and not(might_have_sideeffects(left)) { and
@@ -950,11 +1114,54 @@ implementation
              rvd:=trealconstnode(right).value_real;
              case nodetype of
                 addn :
-                  t:=crealconstnode.create(lvd+rvd,resultrealdef);
+                  begin
+                    t:=crealconstnode.create(lvd+rvd,resultrealdef);
+                    if nf_is_currency in flags then
+                      include(t.flags,nf_is_currency);
+                  end;
                 subn :
-                  t:=crealconstnode.create(lvd-rvd,resultrealdef);
+                  begin
+                    t:=crealconstnode.create(lvd-rvd,resultrealdef);
+                    if nf_is_currency in flags then
+                      include(t.flags,nf_is_currency);
+                  end;
                 muln :
-                  t:=crealconstnode.create(lvd*rvd,resultrealdef);
+                  begin
+                    if (nf_is_currency in flags) then
+                      begin
+                        if (nf_is_currency in left.flags) and
+                          (nf_is_currency in right.flags) then
+                          begin
+                            { Need to remove one of the scalars }
+                            rvd:=rvd/BestReal(10000.0);
+                            if not (nf_is_currency in flags) then
+                              { Make that both }
+                              lvd:=lvd/BestReal(10000.0);
+                          end
+                        else if not (nf_is_currency in left.flags) and
+                          not (nf_is_currency in right.flags) then
+                          begin
+                            { We actually lack a scalar - try to scale
+                              the smallest to minimise precision errors }
+                            if (abs(rvd) > abs(lvd)) then
+                              lvd:=lvd*BestReal(10000.0)
+                            else
+                              rvd:=rvd*BestReal(10000.0);
+                          end;
+                      end
+                    else
+                      begin
+                        { Clear any scalars }
+                        if (nf_is_currency in left.flags) then
+                          lvd:=lvd/BestReal(10000.0);
+                        if (nf_is_currency in right.flags) then
+                          rvd:=rvd/BestReal(10000.0);
+                      end;
+
+                    t:=crealconstnode.create(lvd*rvd,resultrealdef);
+                    if nf_is_currency in flags then
+                      include(t.flags,nf_is_currency);
+                  end;
                 starstarn:
                   begin
                     if lvd<0 then
@@ -968,7 +1175,24 @@ implementation
                       t:=crealconstnode.create(exp(ln(lvd)*rvd),resultrealdef);
                   end;
                 slashn :
-                  t:=crealconstnode.create(lvd/rvd,resultrealdef);
+                  begin
+                    if (nf_is_currency in flags) and
+                      (nf_is_currency in left.flags) and
+                      (nf_is_currency in right.flags) then
+                      begin
+                        { Need to put one of the scalars back }
+                        t:=crealconstnode.create((lvd/rvd)*BestReal(10000.0),resultrealdef);
+                        Include(t.flags,nf_is_currency);
+                      end
+                    else
+                      begin
+                        t:=crealconstnode.create(lvd/rvd,resultrealdef);
+
+                        if (nf_is_currency in left.flags) and
+                          not (nf_is_currency in right.flags) then
+                          include(t.flags,nf_is_currency);
+                      end;
+                  end;
                 ltn :
                   t:=cordconstnode.create(ord(lvd<rvd),pasbool1type,true);
                 lten :
@@ -985,8 +1209,6 @@ implementation
                   internalerror(2008022102);
              end;
              result:=t;
-             if nf_is_currency in flags then
-               include(result.flags,nf_is_currency);
              exit;
           end;
 
@@ -1114,9 +1336,7 @@ implementation
                       end;
                   end
                 { optimize a/a and a-a }
-                else if (((cs_opt_level2 in current_settings.optimizerswitches) and (nodetype=subn)) or
-                    (([cs_opt_fastmath,cs_opt_level2]*current_settings.optimizerswitches=[cs_opt_fastmath,cs_opt_level2]) and (nodetype=slashn))
-                  ) and
+                else if ((nodetype in [subn,slashn]) and ([cs_opt_fastmath,cs_opt_level2]*current_settings.optimizerswitches=[cs_opt_fastmath,cs_opt_level2])) and
                   left.isequal(right) and not(might_have_sideeffects(left,[mhs_exceptions])) then
                   begin
                     case nodetype of
@@ -1145,15 +1365,18 @@ implementation
                (tfloatdef(rd).floattype=s64comp)
               )
           ) and
-          (((cs_opt_fastmath in current_settings.optimizerswitches) and (rt=ordconstn)) or
-           ((cs_opt_fastmath in current_settings.optimizerswitches) and (rt=realconstn) and
-            (bestrealrec(trealconstnode(right).value_real).SpecialType in [fsPositive,fsNegative])
+          (((rt=ordconstn) and
+            ((cs_opt_fastmath in current_settings.optimizerswitches) or
+             (PopCnt(tordconstnode(right).value.uvalue)=1)) { Power of two }
            ) or
            ((rt=realconstn) and
             (bestrealrec(trealconstnode(right).value_real).SpecialType in [fsPositive,fsNegative]) and
-            { mantissa returns the mantissa/fraction without the hidden 1, so power of two means only the hidden
-              bit is set => mantissa must be 0 }
-            (bestrealrec(trealconstnode(right).value_real).Mantissa=0)
+            (
+             (cs_opt_fastmath in current_settings.optimizerswitches) or
+             { mantissa returns the mantissa/fraction without the hidden 1, so power of two means only the hidden
+               bit is set => mantissa must be 0 }
+             (bestrealrec(trealconstnode(right).value_real).Mantissa=0)
+            )
            )
           ) then
           case rt of
@@ -1173,6 +1396,8 @@ implementation
               begin
                 nodetype:=muln;
                 trealconstnode(right).value_real:=1.0/trealconstnode(right).value_real;
+                if nf_is_currency in right.flags then
+                  Exclude(right.flags,nf_is_currency);
                 exit;
               end;
             else
@@ -1192,8 +1417,8 @@ implementation
           begin
              initwidestring(ws1);
              initwidestring(ws2);
-             copywidestring(pcompilerwidestring(tstringconstnode(left).value_str),ws1);
-             copywidestring(pcompilerwidestring(tstringconstnode(right).value_str),ws2);
+             copywidestring(tstringconstnode(left).valuews,ws1);
+             copywidestring(tstringconstnode(right).valuews,ws2);
              case nodetype of
                 addn :
                   begin
@@ -1221,8 +1446,9 @@ implementation
              exit;
           end;
 
-        { concating strings ? }
+        { concatenating strings ? }
         concatstrings:=false;
+        operandsconverted:=false;
 
         if (lt=ordconstn) and (rt=ordconstn) and
            is_char(ld) and is_char(rd) then
@@ -1239,8 +1465,8 @@ implementation
           end
         else if (lt=stringconstn) and (rt=ordconstn) and is_char(rd) then
           begin
-             s1:=tstringconstnode(left).value_str;
              l1:=tstringconstnode(left).len;
+             s1:=tstringconstnode(left).asconstpchar;
              c2[0]:=char(int64(tordconstnode(right).value));
              c2[1]:=#0;
              s2:=@c2[0];
@@ -1253,15 +1479,26 @@ implementation
              c1[1]:=#0;
              l1:=1;
              s1:=@c1[0];
-             s2:=tstringconstnode(right).value_str;
+             s2:=tstringconstnode(right).asconstpchar;
              l2:=tstringconstnode(right).len;
              concatstrings:=true;
           end
         else if (lt=stringconstn) and (rt=stringconstn) then
           begin
-             s1:=tstringconstnode(left).value_str;
+             { each operand is converted from its own code page to the
+               result's before the bytes are joined }
+             if (nodetype=addn) and
+                is_ansistring(resultdef) and
+                (tstringdef(resultdef).encoding<>globals.CP_NONE) and
+                (is_ansistring(ld) or is_ansistring(rd)) then
+               begin
+                 tstringconstnode(left).changestringtype(resultdef);
+                 tstringconstnode(right).changestringtype(resultdef);
+                 operandsconverted:=true;
+               end;
+             s1:=tstringconstnode(left).asconstpchar;
              l1:=tstringconstnode(left).len;
-             s2:=tstringconstnode(right).value_str;
+             s2:=tstringconstnode(right).asconstpchar;
              l2:=tstringconstnode(right).len;
              concatstrings:=true;
           end;
@@ -1270,9 +1507,16 @@ implementation
              case nodetype of
                 addn :
                   begin
-                    t:=cstringconstnode.createpchar(concatansistrings(s1,s2,l1,l2),l1+l2,nil);
+                    stmp:=concatansistrings(s1,s2,l1,l2);
+                    if operandsconverted then
+                      t:=cstringconstnode.createpchar(stmp,l1+l2,resultdef)
+                    else
+                      t:=cstringconstnode.createpchar(stmp,l1+l2,nil);
+                    Freemem(stmp);
                     typecheckpass(t);
-                    if not is_ansistring(resultdef) or
+                    if operandsconverted then
+                      { in the result's code page already }
+                    else if not is_ansistring(resultdef) or
                        (tstringdef(resultdef).encoding<>globals.CP_NONE) then
                       tstringconstnode(t).changestringtype(resultdef)
                     else
@@ -1306,42 +1550,42 @@ implementation
              case nodetype of
                addn :
                  begin
-                   resultset:=tsetconstnode(right).value_set^ + tsetconstnode(left).value_set^;
+                   resultset:=DynSetUnionF(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
                    t:=csetconstnode.create(@resultset,resultdef);
                  end;
                 muln :
                   begin
-                    resultset:=tsetconstnode(right).value_set^ * tsetconstnode(left).value_set^;
+                    resultset:=DynSetIntersectF(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
                     t:=csetconstnode.create(@resultset,resultdef);
                   end;
                subn :
                   begin
-                    resultset:=tsetconstnode(left).value_set^ - tsetconstnode(right).value_set^;
+                    resultset:=DynSetDiffF(tsetconstnode(left).value_set, tsetconstnode(right).value_set);
                             t:=csetconstnode.create(@resultset,resultdef);
                   end;
                symdifn :
                   begin
-                    resultset:=tsetconstnode(right).value_set^ >< tsetconstnode(left).value_set^;
+                    resultset:=DynSetSymDifF(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
                         t:=csetconstnode.create(@resultset,resultdef);
                   end;
                unequaln :
                   begin
-                    b:=tsetconstnode(right).value_set^ <> tsetconstnode(left).value_set^;
+                    b:=not DynSetEqual(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                equaln :
                   begin
-                    b:=tsetconstnode(right).value_set^ = tsetconstnode(left).value_set^;
+                    b:=DynSetEqual(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                lten :
                   begin
-                    b:=tsetconstnode(left).value_set^ <= tsetconstnode(right).value_set^;
+                    b:=DynSetSubset(tsetconstnode(left).value_set, tsetconstnode(right).value_set);
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                gten :
                   begin
-                    b:=tsetconstnode(left).value_set^ >= tsetconstnode(right).value_set^;
+                    b:=DynSetSubset(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                 else
@@ -1401,6 +1645,19 @@ implementation
               end;
           end;
 
+        { optimize @<proc>=/<>@<proc>,
+          such code might appear in generic specializations }
+        if (nodetype in [equaln,unequaln]) and
+          (left.nodetype=typeconvn) and (is_voidpointer(left.resultdef)) and (ttypeconvnode(left).left.nodetype=typeconvn) and
+          (ttypeconvnode(ttypeconvnode(left).left).convtype=tc_proc_2_procvar) and
+          (ttypeconvnode(ttypeconvnode(left).left).left.nodetype=loadn) and
+          (ttypeconvnode(ttypeconvnode(left).left).left.resultdef.typ=procdef) and
+          left.isequal(right) then
+          begin
+            result:=cordconstnode.create(ord(nodetype=equaln),resultdef,false);
+            exit;
+          end;
+
         { check if
            typeinfo(<type1>)=/<>typeinfo(<type2>)
           can be evaluated at compile time
@@ -1414,9 +1671,9 @@ implementation
           begin
             case nodetype of
               equaln:
-                result:=cordconstnode.create(ord(tinlinenode(lefttarget).left.resultdef=tinlinenode(righttarget).left.resultdef),bool8type,false);
+                result:=cordconstnode.create(ord(tinlinenode(lefttarget).left.resultdef=tinlinenode(righttarget).left.resultdef),resultdef,false);
               unequaln:
-                result:=cordconstnode.create(ord(tinlinenode(lefttarget).left.resultdef<>tinlinenode(righttarget).left.resultdef),bool8type,false);
+                result:=cordconstnode.create(ord(tinlinenode(lefttarget).left.resultdef<>tinlinenode(righttarget).left.resultdef),resultdef,false);
               else
                 Internalerror(2020092901);
             end;
@@ -1455,6 +1712,49 @@ implementation
           begin
             if nodetype in [addn,muln,subn] then
               begin
+                { try to fold
+                         addn/subn
+                           /  \
+                     addn/subn const1
+                        /  \
+                      val const2
+
+                  for integers into val+(+/-const2+/-const1): without
+                  overflow checking, the calculations wrap around, so the
+                  result is the same. Such expressions are e.g. generated by
+                  the for loop optimizer: it turns "for i:=0 to n-1" into a
+                  loop counting down from (n-1)-0+1.
+                }
+                if (nodetype in [addn,subn]) and
+                  (lt in [addn,subn]) and
+                  is_constintnode(right) and
+                  is_constintnode(taddnode(left).right) and
+                  (compare_defs(resultdef,ld,nothingn)=te_exact) and
+                  (compare_defs(ld,taddnode(left).left.resultdef,nothingn)=te_exact) and
+                  not(cs_check_overflow in localswitches) and
+                  not(cs_check_overflow in left.localswitches) then
+                  begin
+                    if lt=addn then
+                      v:=tordconstnode(taddnode(left).right).value
+                    else
+                      v:=-tordconstnode(taddnode(left).right).value;
+                    if nodetype=addn then
+                      v:=v+tordconstnode(right).value
+                    else
+                      v:=v-tordconstnode(right).value;
+                    if v=0 then
+                      begin
+                        result:=taddnode(left).left.getcopy;
+                        exit;
+                      end
+                    else if (resultdef.typ=orddef) and (v>=torddef(resultdef).low) and
+                      (v<=torddef(resultdef).high) then
+                      begin
+                        result:=caddnode.create(addn,taddnode(left).left.getcopy,cordconstnode.create(v,resultdef,false));
+                        exit;
+                      end;
+                  end;
+
                 { convert a+const1-const2 into a+const1+(-const2) so it is folded later on }
                 if (left.nodetype=addn) and
                   (nodetype=subn) and
@@ -1497,7 +1797,7 @@ implementation
                     { SwapRightWithLeftLeft moves the nodes around in way that we need to insert a minus
                       on left.right: a-b-c becomes b-c-a so we
                       need
-                      1) insert a minus bevor b
+                      1) insert a minus before b
                       2) make the current node an add node, see below
                     }
                     if nodetype=subn then
@@ -1677,7 +1977,7 @@ implementation
                         ;
                     end;
                   end
-                { short to full boolean evalution possible and useful? }
+                { short to full boolean evaluation possible and useful? }
                 else if not(might_have_sideeffects(right,[mhs_exceptions])) and doshortbooleval(self) then
                   begin
                     case nodetype of
@@ -1733,8 +2033,8 @@ implementation
                     end;
                   end
 {$ifndef jvm}
-                else if (nodetype=equaln) and MatchAndTransformNodesCommutative(left,right,@IsLengthZero,@TransformLengthZero,Result) then
-                   exit
+                else if TryHandleLengthZero(left,right,nodetype,Result) then
+                  exit
 {$endif jvm}
                    ;
               end;
@@ -1810,68 +2110,31 @@ implementation
               end;
 {$ifdef cpurox}
             { optimize (i shl x) or (i shr (bitsizeof(i)-x)) into rol(x,i) (and different flavours with shl/shr swapped etc.) }
-            if (nodetype=orn)
+            if (nodetype in [addn,orn]) { add also works here }
 {$ifdef m68k}
                and (CPUM68K_HAS_ROLROR in cpu_capabilities[current_settings.cputype])
 {$endif m68k}
+{$ifdef riscv}
+               and ([CPURV_HAS_ZBB,CPURV_HAS_ZBKB]*cpu_capabilities[current_settings.cputype]<>[])
+{$endif riscv}
 {$ifndef cpu64bitalu}
                and (ld.typ=orddef) and
                not(torddef(ld).ordtype in [s64bit,u64bit,scurrency])
 {$endif cpu64bitalu}
               then
               begin
-                if (left.nodetype=shrn) and (right.nodetype=shln) and
-                   is_constintnode(tshlshrnode(left).right) and
-                   is_constintnode(tshlshrnode(right).right) and
-                   (tordconstnode(tshlshrnode(right).right).value>0) and
-                   (tordconstnode(tshlshrnode(left).right).value>0) and
-                   tshlshrnode(left).left.isequal(tshlshrnode(right).left) and
-                   not(might_have_sideeffects(tshlshrnode(left).left)) then
-                   begin
-                     if (tordconstnode(tshlshrnode(left).right).value=
-                       tshlshrnode(left).left.resultdef.size*8-tordconstnode(tshlshrnode(right).right).value) then
-                       begin
-                         result:=cinlinenode.create(in_ror_x_y,false,
-                           ccallparanode.create(tshlshrnode(left).PruneKeepRight(),
-                           ccallparanode.create(tshlshrnode(left).PruneKeepLeft(),nil)));
-                         exit;
-                       end
-                     else if (tordconstnode(tshlshrnode(right).right).value=
-                       tshlshrnode(left).left.resultdef.size*8-tordconstnode(tshlshrnode(left).right).value) then
-                       begin
-                         result:=cinlinenode.create(in_rol_x_y,false,
-                           ccallparanode.create(tshlshrnode(right).PruneKeepRight(),
-                           ccallparanode.create(tshlshrnode(left).PruneKeepLeft(),nil)));
-                         exit;
-                       end;
-                   end;
-                if (left.nodetype=shln) and (right.nodetype=shrn) and
-                   is_constintnode(tshlshrnode(left).right) and
-                   is_constintnode(tshlshrnode(right).right) and
-                   (tordconstnode(tshlshrnode(right).right).value>0) and
-                   (tordconstnode(tshlshrnode(left).right).value>0) and
-                   tshlshrnode(left).left.isequal(tshlshrnode(right).left) and
-                   not(might_have_sideeffects(tshlshrnode(left).left)) then
-                   begin
-                     if (tordconstnode(tshlshrnode(left).right).value=
-                       tshlshrnode(left).left.resultdef.size*8-tordconstnode(tshlshrnode(right).right).value)
-                        then
-                       begin
-                         result:=cinlinenode.create(in_rol_x_y,false,
-                           ccallparanode.create(tshlshrnode(left).PruneKeepRight(),
-                           ccallparanode.create(tshlshrnode(left).PruneKeepLeft(),nil)));
-                         exit;
-                       end
-                     else if (tordconstnode(tshlshrnode(right).right).value=
-                       tshlshrnode(left).left.resultdef.size*8-tordconstnode(tshlshrnode(left).right).value)
-                        then
-                       begin
-                         result:=cinlinenode.create(in_ror_x_y,false,
-                           ccallparanode.create(tshlshrnode(right).PruneKeepRight(),
-                           ccallparanode.create(tshlshrnode(left).PruneKeepLeft(),nil)));
-                         exit;
-                       end;
-                   end;
+                if (left.nodetype=shln) and (right.nodetype=shrn) then
+                  begin
+                    result:=CheckRotateOptimization(in_rol_x_y,in_ror_x_y);
+                    if Assigned(result) then
+                      Exit;
+                  end
+                else if (left.nodetype=shrn) and (right.nodetype=shln) then
+                  begin
+                    result:=CheckRotateOptimization(in_ror_x_y,in_rol_x_y);
+                    if Assigned(result) then
+                      Exit;
+                  end
               end;
 {$endif cpurox}
             { optimize
@@ -1971,6 +2234,27 @@ implementation
       end;
 
 
+    procedure taddnode.printnodedata(var t: text);
+      var
+        i: TAddNodeFlag;
+        first: Boolean;
+      begin
+        write(t,printnodeindention,'addnodeflags = [');
+        first:=true;
+        for i:=low(TAddNodeFlag) to high(TAddNodeFlag) do
+          if i in addnodeflags then
+            begin
+              if not(first) then
+                write(t,',')
+              else
+                first:=false;
+              write(t, i);
+            end;
+        writeln(t,']');
+        inherited printnodedata(t);
+      end;
+
+
     function taddnode.pass_typecheck:tnode;
       begin
         { This function is small to keep the stack small for recursive of
@@ -1985,6 +2269,7 @@ implementation
       var
         hp          : tnode;
         rd,ld,nd    : tdef;
+        lctx,rctx   : tdef;
         hsym        : tfieldvarsym;
         llow,lhigh,
         rlow,rhigh  : tconstexprint;
@@ -1997,6 +2282,18 @@ implementation
         factval     : Tnode;
         change      : boolean;
 {$endif}
+
+        { returns the set type limiting the range of the variable elements of an
+          array constructor whose other operand is other, nil if there is none }
+        function set_operand_context(other: tnode): tdef;
+          begin
+            result:=nil;
+            { the result of +, - and * has the type of the set operand, while for
+              comparisons elements outside the other operand's range matter }
+            if (nodetype in [addn,subn,muln]) and
+               (other.resultdef.typ=setdef) then
+              result:=other.resultdef;
+          end;
 
         function maybe_cast_ordconst(var n: tnode; adef: tdef): boolean;
           begin
@@ -2117,14 +2414,17 @@ implementation
                  ) and
                  not isbinaryoverloaded(hp,[ocf_check_only]) then
                begin
+                 { determine the contexts before any operand is converted }
+                 lctx:=set_operand_context(right);
+                 rctx:=set_operand_context(left);
                  if is_array_constructor(left.resultdef) then
                    begin
-                     arrayconstructor_to_set(left);
+                     arrayconstructor_to_set(left,lctx);
                      typecheckpass(left);
                    end;
                  if is_array_constructor(right.resultdef) then
                    begin
-                     arrayconstructor_to_set(right);
+                     arrayconstructor_to_set(right,rctx);
                      typecheckpass(right);
                    end;
                end;
@@ -2216,8 +2516,42 @@ implementation
                 (nodetype <> slashn)) then
              begin
                resultrealdef:=s64currencytype;
-               inserttypeconv(right,resultrealdef);
-               inserttypeconv(left,resultrealdef);
+               if (nodetype = muln) then
+                 begin
+                   { See if we can minimise any unnecessary scaling that might
+                     cause precision problems }
+                   if (nf_is_currency in right.flags) then
+                     begin
+                       if (nf_is_currency in left.flags) then
+                         begin
+                           inserttypeconv(right,resultrealdef);
+                           inserttypeconv(left,resultrealdef);
+                         end
+                       else
+                         begin
+                           inserttypeconv(right,resultrealdef);
+                           inserttypeconv_internal(left,resultrealdef)
+                         end;
+                     end
+                   else
+                     begin
+                       if (nf_is_currency in left.flags) then
+                         begin
+                           inserttypeconv_internal(right,resultrealdef);
+                           inserttypeconv(left,resultrealdef);
+                         end
+                       else
+                         begin
+                           inserttypeconv(right,resultrealdef);
+                           inserttypeconv(left,resultrealdef);
+                         end;
+                     end;
+                 end
+               else
+                 begin
+                   inserttypeconv(right,resultrealdef);
+                   inserttypeconv(left,resultrealdef);
+                 end;
              end
            else
             begin
@@ -2490,10 +2824,32 @@ implementation
              { is there a currency type ? }
              else if ((torddef(rd).ordtype=scurrency) or (torddef(ld).ordtype=scurrency)) then
                begin
-                  if (torddef(ld).ordtype<>scurrency) then
-                   inserttypeconv(left,s64currencytype);
-                  if (torddef(rd).ordtype<>scurrency) then
-                   inserttypeconv(right,s64currencytype);
+                 if (nodetype=muln) and
+                   { Is only one currency? }
+                   (
+                     (torddef(ld).ordtype=scurrency) xor (torddef(rd).ordtype=scurrency)
+                   ) then
+                   begin
+                     { Don't actually set the nf_is_currency flag, as it doesn't
+                       need scaling }
+                     if (torddef(ld).ordtype<>scurrency) then
+                       begin
+                         left:=ctypeconvnode.create_internal(left,s64currencytype);
+                         typecheckpass(left);
+                       end
+                     else
+                       begin
+                         right:=ctypeconvnode.create_internal(right,s64currencytype);
+                         typecheckpass(right);
+                       end;
+                   end
+                 else
+                   begin
+                     if (torddef(ld).ordtype<>scurrency) then
+                       inserttypeconv(left,s64currencytype);
+                     if (torddef(rd).ordtype<>scurrency) then
+                       inserttypeconv(right,s64currencytype);
+                   end;
                end
              { leave some constant integer expressions alone in case the
                resultdef of the integer types doesn't influence the outcome,
@@ -2705,13 +3061,13 @@ implementation
                   begin
                     if assigned(tsetdef(ld).elementdef) then
                       begin
-                        llow:=tsetdef(ld).setbase;
+                        llow:=tsetdef(ld).setlow;
                         lhigh:=tsetdef(ld).setmax;
                       end;
                     if (rd.typ=setdef) then
                       if assigned(tsetdef(rd).elementdef) then
                         begin
-                          rlow:=tsetdef(rd).setbase;
+                          rlow:=tsetdef(rd).setlow;
                           rhigh:=tsetdef(rd).setmax;
                         end
                       else
@@ -2736,7 +3092,7 @@ implementation
                   end;
               end;
           end
-         { pointer comparision and subtraction }
+         { pointer comparison and subtraction }
          else if (
                   (rd.typ=pointerdef) and (ld.typ=pointerdef)
                  ) or
@@ -2765,48 +3121,15 @@ implementation
             case nodetype of
                equaln,unequaln :
                  begin
-                    if is_voidpointer(right.resultdef) and (left.nodetype<>niln) then
+                    if is_voidpointer(right.resultdef) then
                       inserttypeconv(right,left.resultdef)
-                    else if is_voidpointer(left.resultdef) and (right.nodetype<>niln) then
+                    else if is_voidpointer(left.resultdef) then
                       inserttypeconv(left,right.resultdef)
                     else if not(equal_defs(ld,rd)) then
                       IncompatibleTypes(ld,rd);
-                    { now that the type checking is done, convert both to charpointer, }
-                    { because methodpointers are 8 bytes even though only the first 4  }
-                    { bytes must be compared. This can happen here if we are in        }
-                    { TP/Delphi mode, because there @methodpointer = voidpointer (but  }
-                    { a voidpointer of 8 bytes). A conversion to voidpointer would be  }
-                    { optimized away, since the result already was a voidpointer, so   }
-                    { use a charpointer instead (JM)                                   }
 {$if defined(jvm)}
                     inserttypeconv_internal(left,java_jlobject);
                     inserttypeconv_internal(right,java_jlobject);
-{$elseif defined(i8086)}
-                    if is_hugepointer(left.resultdef) then
-                      inserttypeconv_internal(left,charhugepointertype)
-                    else if is_farpointer(left.resultdef) then
-                      inserttypeconv_internal(left,charfarpointertype)
-                    else
-                      inserttypeconv_internal(left,charnearpointertype);
-                    if is_hugepointer(right.resultdef) then
-                      inserttypeconv_internal(right,charhugepointertype)
-                    else if is_farpointer(right.resultdef) then
-                      inserttypeconv_internal(right,charfarpointertype)
-                    else
-                      inserttypeconv_internal(right,charnearpointertype);
-{$elseif defined(wasm)}
-                    if is_wasm_reference_type(left.resultdef) then
-                      inserttypeconv(right,left.resultdef)
-                    else if is_wasm_reference_type(right.resultdef) then
-                      inserttypeconv(left,right.resultdef)
-                    else
-                      begin
-                        inserttypeconv_internal(left,charpointertype);
-                        inserttypeconv_internal(right,charpointertype);
-                      end;
-{$else}
-                    inserttypeconv_internal(left,charpointertype);
-                    inserttypeconv_internal(right,charpointertype);
 {$endif jvm}
                  end;
                ltn,lten,gtn,gten:
@@ -2818,7 +3141,22 @@ implementation
                         inserttypeconv(right,left.resultdef)
                        else if is_voidpointer(left.resultdef) then
                         inserttypeconv(left,right.resultdef)
-                       else if not(equal_defs(ld,rd)) then
+                       else if not (
+                           { in Delphi two different pointer types can be compared
+                             if either $POINTERMATH is currently enabled or if
+                             both pointer defs were declared with $POINTERMATH
+                             enabled }
+                           (m_delphi in current_settings.modeswitches) and
+                           (ld.typ=pointerdef) and
+                           (rd.typ=pointerdef) and
+                           (
+                             (cs_pointermath in current_settings.localswitches) or
+                             (
+                               tpointerdef(ld).has_pointer_math and
+                               tpointerdef(rd).has_pointer_math
+                             )
+                           )
+                         ) and not(equal_defs(ld,rd)) then
                         IncompatibleTypes(ld,rd);
                      end
                     else
@@ -2876,13 +3214,16 @@ implementation
           begin
             if (nodetype in [addn,equaln,unequaln,lten,gten,ltn,gtn]) then
               begin
-                { Is there a unicodestring? }
+                { Is there a unicodestring? A string constant counts only while
+                  it has no string type of its own, as a typecast gives it }
                 if is_unicodestring(rd) or is_unicodestring(ld) or
                    ((m_default_unicodestring in current_settings.modeswitches) and
                     (cs_refcountedstrings in current_settings.localswitches) and
                     (
-                     is_pwidechar(rd) or is_widechararray(rd) or is_open_widechararray(rd) or (lt = stringconstn) or
-                     is_pwidechar(ld) or is_widechararray(ld) or is_open_widechararray(ld) or (rt = stringconstn)
+                     is_pwidechar(rd) or is_widechararray(rd) or is_open_widechararray(rd) or
+                     ((lt = stringconstn) and (tstringconstnode(left).cst_type = cst_conststring)) or
+                     is_pwidechar(ld) or is_widechararray(ld) or is_open_widechararray(ld) or
+                     ((rt = stringconstn) and (tstringconstnode(right).cst_type = cst_conststring))
                     )
                    ) then
                   strtype:=st_unicodestring
@@ -2927,11 +3268,9 @@ implementation
                   st_unicodestring :
                     begin
                       if not(is_unicodestring(rd)) then
-                        if not ((ld.size=0) and (nodetype in [equaln,unequaln])) then
-                          inserttypeconv(right,cunicodestringtype);
+                        inserttypeconv(right,cunicodestringtype);
                       if not(is_unicodestring(ld)) then
-                        if not ((rd.size=0) and (nodetype in [equaln,unequaln])) then
-                          inserttypeconv(left,cunicodestringtype);
+                        inserttypeconv(left,cunicodestringtype);
                     end;
                   st_ansistring :
                     begin
@@ -3305,107 +3644,320 @@ implementation
              end;
           end;
 
-         { when the result is currency we need some extra code for
-           multiplication and division. this should not be done when
-           the muln or slashn node is created internally }
-         if not(nf_is_currency in flags) and
-            is_currency(resultdef) then
+         result:=do_currency_corrections;
+
+         if not(codegenerror) and
+            not assigned(result) then
+           begin
+             if not (nf_internal in flags) and
+               (nf_is_currency in left.flags) and
+               (nf_is_currency in right.flags) and
+               (nodetype in [addn,subn,muln]) then
+               Include(flags,nf_is_currency);
+
+             result:=simplify(false);
+           end;
+      end;
+
+
+    function taddnode.do_currency_corrections: tnode;
+      var
+        hp: tnode;
+        procname: string[31];
+      begin
+        result:=nil;
+        hp:=nil;
+        { when the result is currency we need some extra code to make sure
+           the comparisons are scaled properly. this should not be done when
+           a muln or slashn node is created internally }
+        if not(nf_internal in flags) and
+          { Can't go by the node's resultdef in the case of comparisons }
+          (
+            is_currency(left.resultdef) or
+            is_currency(right.resultdef)
+          ) then
           begin
             case nodetype of
               slashn :
-                begin
-                  { slashn will only work with floats }
-                  hp:=caddnode.create(muln,getcopy,crealconstnode.create(10000.0,s64currencytype));
-                  include(hp.flags,nf_is_currency);
-                  result:=hp;
-                end;
-              muln :
-                begin
-                  hp:=nil;
-                  if s64currencytype.typ=floatdef then
-                    begin
-                      { if left is a currency integer constant, we can get rid of the factor 10000 }
-                      { int64(...) causes a cast on currency, so it is the currency value multiplied by 10000 }
-                      if (left.nodetype=realconstn) and (is_currency(left.resultdef)) and (not(nf_is_currency in left.flags)) and ((trunc(trealconstnode(left).value_real) mod 10000)=0) then
-                        begin
-                          { trealconstnode expects that value_real and value_currency contain valid values }
-{$ifdef FPC_CURRENCY_IS_INT64}
-                          trealconstnode(left).value_currency:=pint64(@(trealconstnode(left).value_currency))^ div 10000;
-{$else}
-                          trealconstnode(left).value_currency:=trealconstnode(left).value_currency / 10000;
-{$endif}
-                          trealconstnode(left).value_real:=trealconstnode(left).value_real/10000;
-                        end
-                      { or if right is an integer constant, we can get rid of its factor 10000 }
-                      else if (right.nodetype=realconstn) and (is_currency(right.resultdef)) and (not(nf_is_currency in right.flags)) and ((trunc(trealconstnode(right).value_real) mod 10000)=0) then
-                        begin
-                          { trealconstnode expects that value and value_currency contain valid values }
-{$ifdef FPC_CURRENCY_IS_INT64}
-                          trealconstnode(right).value_currency:=pint64(@(trealconstnode(right).value_currency))^ div 10000;
-{$else}
-                          trealconstnode(right).value_currency:=trealconstnode(right).value_currency / 10000;
-{$endif}
-                          trealconstnode(right).value_real:=trealconstnode(right).value_real/10000;
-                        end
-                      else
-                        begin
-                          hp:=caddnode.create(slashn,getcopy,crealconstnode.create(10000.0,s64currencytype));
-                          include(hp.flags,nf_is_currency);
-                        end;
-                    end
-                  else
-                    begin
-                      { if left is a currency integer constant, we can get rid of the factor 10000 }
-                      if (left.nodetype=ordconstn) and (is_currency(left.resultdef)) and ((tordconstnode(left).value mod 10000)=0) then
-                        tordconstnode(left).value:=tordconstnode(left).value div 10000
-                      { or if right is an integer constant, we can get rid of its factor 10000 }
-                      else if (right.nodetype=ordconstn) and (is_currency(right.resultdef)) and ((tordconstnode(right).value mod 10000)=0) then
-                        tordconstnode(right).value:=tordconstnode(right).value div 10000
-                      else if (right.nodetype=muln) and is_currency(right.resultdef) and
-                        { do not test swapped here as the internal conversions are only create as "var."*"10000" }
-                        is_currency(taddnode(right).right.resultdef)  and (taddnode(right).right.nodetype=ordconstn) and (tordconstnode(taddnode(right).right).value=10000) and
-                        is_currency(taddnode(right).left.resultdef) and (taddnode(right).left.nodetype=typeconvn) then
-                        begin
-                          hp:=taddnode(right).left.getcopy;
-                          include(hp.flags,nf_is_currency);
-                          right.free;
-                          right:=hp;
-                          hp:=nil;
-                        end
-                      else if (left.nodetype=muln) and is_currency(left.resultdef) and
-                        { do not test swapped here as the internal conversions are only create as "var."*"10000" }
-                        is_currency(taddnode(left).right.resultdef)  and (taddnode(left).right.nodetype=ordconstn) and (tordconstnode(taddnode(left).right).value=10000) and
-                        is_currency(taddnode(left).left.resultdef) and (taddnode(left).left.nodetype=typeconvn) then
-                        begin
-                          hp:=taddnode(left).left.getcopy;
-                          include(hp.flags,nf_is_currency);
-                          left.free;
-                          left:=hp;
-                          hp:=nil;
-                        end
-                      else
-                        begin
-                          hp:=cmoddivnode.create(divn,getcopy,cordconstnode.create(10000,s64currencytype,false));
-                          include(hp.flags,nf_is_currency);
-                        end
-                    end;
+                if (
+                    (nf_is_currency in flags) and
+                    { Equivalence... both true or both false }
+                    not ((nf_is_currency in left.flags) xor (nf_is_currency in right.flags))
+                  ) then
+                  begin
+                    { slashn will only work with floats }
+                    Exclude(flags,nf_is_currency);
+                    Include(flags,nf_internal); { Prevent recursion }
+                    hp:=caddnode.create_internal(muln,getcopy,crealconstnode.create_currency_scalar(s64currencytype));
+                    include(hp.flags,nf_is_currency);
+                    result:=hp;
+                  end
+                else if not (nf_is_currency in flags) then
+                  begin
+                    if (
+                      not (nf_is_currency in left.flags) and
+                      (nf_is_currency in right.flags)
+                    ) then
+                      begin
+                        { Put a multiplier on the left side }
+                        left:=caddnode.create_internal(muln,left,crealconstnode.create_currency_scalar(s64currencytype));
+                        include(left.flags,nf_is_currency);
+                        typecheckpass(left);
+                      end
+                    else if (
+                        (nf_is_currency in left.flags) and
+                        not (nf_is_currency in right.flags)
+                      ) then
+                      { All the scalars are correct, so mark it so }
+                      Include(flags,nf_is_currency);
+                  end;
 
-                  result:=hp
-                end;
+              muln :
+                if (nf_is_currency in flags) then
+                  begin
+                    { the product of two real constants is folded by simplify, which removes the extra
+                      scalar itself: dividing one of them by the scalar here would be folded into a
+                      scaled constant again and the re-evaluation would never end }
+                    if (left.nodetype=realconstn) and (right.nodetype=realconstn) then
+                      { nothing to do }
+                    else if (nf_is_currency in left.flags) and (nf_is_currency in right.flags) then
+                      begin
+                        if s64currencytype.typ=floatdef then
+                          begin
+                            { Probably a Currency constant with a fractional component }
+                            if (right.nodetype=realconstn) and (nf_internal in right.flags) then
+                              begin
+                                left:=caddnode.create_internal(slashn,left,crealconstnode.create_currency_scalar(s64currencytype));
+                                do_typecheckpass(left);
+                              end
+                            else
+                              begin
+                                right:=caddnode.create_internal(slashn,right,crealconstnode.create_currency_scalar(s64currencytype));
+                                do_typecheckpass(right);
+                              end;
+                          end
+                        else
+                          begin
+                            { Probably a Currency constant with a fractional component }
+                            if (right.nodetype=realconstn) and (nf_internal in right.flags) then
+                              begin
+                                left:=cmoddivnode.create(divn,left,cordconstnode.create_currency_scalar(s64currencytype));
+                                Include(left.flags,nf_internal);
+                                do_typecheckpass(left);
+                              end
+                            else
+                              begin
+                                right:=cmoddivnode.create(divn,right,cordconstnode.create_currency_scalar(s64currencytype));
+                                Include(right.flags,nf_internal);
+                                do_typecheckpass(right);
+                              end;
+                          end;
+
+                        { We need to force a re-evaluation }
+                        result:=getcopy;
+                      end
+                    else if not (nf_is_currency in left.flags) and not (nf_is_currency in right.flags) then
+                      begin
+                        result:=getcopy;
+                        { Prevent recursion }
+                        Include(result.flags,nf_internal);
+
+                        if s64currencytype.typ=floatdef then
+                          hp:=caddnode.create_internal(muln,result,crealconstnode.create_currency_scalar(s64currencytype))
+                        else
+                          hp:=caddnode.create_internal(muln,result,cordconstnode.create_currency_scalar(s64currencytype));
+                        { Because the multiplication doubles up on the currency scalar, dividing
+                          removes only one and hence the result is still scaled }
+                        Include(hp.flags,nf_is_currency);
+                        result:=hp;
+                      end;
+                  end
+                else
+                  begin
+                    if s64currencytype.typ=floatdef then
+                      begin
+                        { if left is a currency integer constant, we can get rid of the factor 10000 }
+                        { int64(...) causes a cast on currency, so it is the currency value multiplied by 10000 }
+                        if (left.nodetype=realconstn) and (is_currency(left.resultdef)) and (nf_is_currency in left.flags) and ((trunc(trealconstnode(left).value_real) mod 10000)=0) then
+                          begin
+                            { trealconstnode expects that value_real and value_currency contain valid values }
+{$ifdef FPC_CURRENCY_IS_INT64}
+                            trealconstnode(left).value_currency:=pint64(@(trealconstnode(left).value_currency))^ div 10000;
+{$else}
+                            trealconstnode(left).value_currency:=trealconstnode(left).value_currency/BestReal(10000.0);
+{$endif}
+                            trealconstnode(left).value_real:=trealconstnode(left).value_real/BestReal(10000.0);
+                            Exclude(left.flags,nf_is_currency);
+                            Include(flags,nf_is_currency);
+
+                            { We need to force a re-evaluation }
+                            hp:=getcopy;
+                          end
+                        { or if right is an integer constant, we can get rid of its factor 10000 }
+                        else if (right.nodetype=realconstn) and (is_currency(right.resultdef)) and (nf_is_currency in right.flags) and ((trunc(trealconstnode(right).value_real) mod 10000)=0) then
+                          begin
+                            { trealconstnode expects that value and value_currency contain valid values }
+{$ifdef FPC_CURRENCY_IS_INT64}
+                            trealconstnode(right).value_currency:=pint64(@(trealconstnode(right).value_currency))^ div 10000;
+{$else}
+                            trealconstnode(right).value_currency:=trealconstnode(right).value_currency/BestReal(10000.0);
+{$endif}
+                            trealconstnode(right).value_real:=trealconstnode(right).value_real/BestReal(10000.0);
+                            Exclude(right.flags,nf_is_currency);
+                            Include(flags,nf_is_currency);
+
+                            { We need to force a re-evaluation }
+                            hp:=getcopy;
+                          end
+                        else if (nf_is_currency in left.flags) xor (nf_is_currency in right.flags) then
+                          begin
+                            { If one is scaled and one isn't, then the result is scaled }
+                            Include(flags,nf_is_currency);
+                          end
+                        else if (nf_is_currency in left.flags) and (nf_is_currency in right.flags) and
+                          (left.nodetype=realconstn) and (right.nodetype=realconstn) then
+                          begin
+                            { simplify folds the product and removes one of the scalars, see above }
+                            Include(flags,nf_is_currency);
+                          end
+                        else if (nf_is_currency in left.flags) and (nf_is_currency in right.flags) then
+                          begin
+                            Include(flags,nf_is_currency);
+                            right:=caddnode.create_internal(slashn,right,crealconstnode.create_currency_scalar(s64currencytype));
+                            { Because the multiplication doubles up on the currency scalar, dividing
+                              removes only one and hence the result is still scaled }
+                            do_typecheckpass(right);
+
+                            { We need to force a re-evaluation }
+                            hp:=getcopy;
+                          end;
+                      end
+                    else
+                      begin
+                        { if left is a currency integer constant, we can get rid of the factor 10000 }
+                        if (left.nodetype=ordconstn) and (is_currency(left.resultdef)) and (nf_is_currency in left.flags) and ((tordconstnode(left).value mod 10000)=0) then
+                          begin
+                            tordconstnode(left).value:=tordconstnode(left).value div 10000;
+                            Exclude(left.flags,nf_is_currency);
+                            Include(flags,nf_is_currency);
+
+                            { We need to force a re-evaluation }
+                            hp:=getcopy;
+                          end
+                        { or if right is an integer constant, we can get rid of its factor 10000 }
+                        else if (right.nodetype=ordconstn) and (is_currency(right.resultdef)) and (nf_is_currency in right.flags) and ((tordconstnode(right).value mod 10000)=0) then
+                          begin
+                            tordconstnode(right).value:=tordconstnode(right).value div 10000;
+                            Exclude(right.flags,nf_is_currency);
+                            Include(flags,nf_is_currency);
+
+                            { We need to force a re-evaluation }
+                            hp:=getcopy;
+                          end
+
+                        else if (right.nodetype=muln) and is_currency(right.resultdef) and (nf_is_currency in right.flags) and
+                          { do not test swapped here as the internal conversions are only create as "var."*"10000" }
+                          is_currency(taddnode(right).right.resultdef) and (taddnode(right).right.nodetype=ordconstn) and (tordconstnode(taddnode(right).right).value=10000) and
+                          is_currency(taddnode(right).left.resultdef) and not (nf_is_currency in taddnode(right).left.flags) and (taddnode(right).left.nodetype=typeconvn) then
+                          begin
+                            hp:=taddnode(right).left.getcopy;
+                            right.free;
+                            right:=hp;
+
+                            { We need to force a re-evaluation }
+                            hp:=getcopy;
+                          end
+                        else if (left.nodetype=muln) and is_currency(left.resultdef) and
+                          { do not test swapped here as the internal conversions are only create as "var."*"10000" }
+                          is_currency(taddnode(left).right.resultdef) and (taddnode(left).right.nodetype=ordconstn) and (tordconstnode(taddnode(left).right).value=10000) and
+                          is_currency(taddnode(left).left.resultdef) and not (nf_is_currency in taddnode(left).left.flags) and (taddnode(left).left.nodetype=typeconvn) then
+                          begin
+                            hp:=taddnode(left).left.getcopy;
+                            left.free;
+                            left:=hp;
+
+                            { We need to force a re-evaluation }
+                            hp:=getcopy;
+                          end
+                        else if (nf_is_currency in left.flags) xor (nf_is_currency in right.flags) then
+                          begin
+                            { If one is scaled and one isn't, then the result is scaled }
+                            Include(flags,nf_is_currency);
+                          end
+                        else if (nf_is_currency in left.flags) and (nf_is_currency in right.flags) then
+                          begin
+                            { The Int64-based Currency implementation (used e.g. on
+                              Win64, where x87 extended types are not supported) can
+                              NOT be safely done as a plain 64-bit "multiply, then
+                              divide by 10000": both operands here are already scaled
+                              by 10000, so their raw product can overflow a 64-bit
+                              integer even for operands that are themselves well
+                              within Currency's legal range (e.g. 9500000.0004 *
+                              10000). Route through a helper that computes the
+                              product and the rescaling division using a full
+                              128-bit intermediate result, instead of building
+                              generic muln+divn nodes that truncate to 64 bits
+                              in between.
+                            }
+                            procname := 'fpc_mul_currency';
+                            if cs_check_overflow in current_settings.localswitches then
+                              procname := procname + '_checkoverflow';
+                            hp:=ccallnode.createintern(procname,ccallparanode.create(right,ccallparanode.create(left,nil)));
+                            Include(hp.flags,nf_is_currency);
+                            left:=nil;
+                            right:=nil;
+                          end;
+                      end;
+
+                    result:=hp;
+                  end;
+              addn,
+              subn,
+              ltn,
+              lten,
+              gtn,
+              gten,
+              equaln,
+              unequaln:
+                { Correct absence of nf_is_currency flag in addn and subn }
+                if not
+                  (
+                    (nf_is_currency in left.flags) and
+                    (nf_is_currency in right.flags)
+                  ) then
+                  begin
+                    { Sort out problems with only one side being scaled }
+                    if not (nf_is_currency in right.flags) then
+                      begin
+                        if s64currencytype.typ = floatdef then
+                          right:=caddnode.create_internal(muln,right,crealconstnode.create_currency_scalar(s64currencytype))
+                        else
+                          right:=caddnode.create_internal(muln,right,cordconstnode.create_currency_scalar(s64currencytype));
+                        Include(right.flags,nf_is_currency);
+                        typecheckpass(right);
+                        firstpass(right);
+                        Include(right.flags,nf_is_currency);
+                      end;
+                    if not (nf_is_currency in left.flags) then
+                      begin
+                        if s64currencytype.typ = floatdef then
+                          left:=caddnode.create_internal(muln,left,crealconstnode.create_currency_scalar(s64currencytype))
+                        else
+                          left:=caddnode.create_internal(muln,left,cordconstnode.create_currency_scalar(s64currencytype));
+                        Include(left.flags,nf_is_currency);
+                        typecheckpass(left);
+                        firstpass(left);
+                        Include(left.flags,nf_is_currency);
+                      end;
+                  end;
               else
                 ;
             end;
           end;
-
-         if not(codegenerror) and
-            not assigned(result) then
-           result:=simplify(false);
       end;
 
 
     function taddnode.first_addstring: tnode;
-      const
-        swap_relation: array [ltn..unequaln] of Tnodetype=(gtn, gten, ltn, lten, equaln, unequaln);
       var
         p: tnode;
         newstatement : tstatementnode;
@@ -3880,13 +4432,13 @@ implementation
                   valid_for_var(aktassignmentnode.left,false) then
                 begin
                   para:=ccallparanode.create(
-                          ctypeconvnode.create_internal(right,voidcodepointertype),
+                          ctypeconvnode.create_internal(right,voidpointertype),
                         ccallparanode.create(
-                          ctypeconvnode.create_internal(left,voidcodepointertype),
+                          ctypeconvnode.create_internal(left,voidpointertype),
                         ccallparanode.create(
                           caddrnode.create_internal(crttinode.create(tstoreddef(resultdef),initrtti,rdt_normal)),
                         ccallparanode.create(
-                          ctypeconvnode.create_internal(aktassignmentnode.left.getcopy,voidcodepointertype),nil)
+                          ctypeconvnode.create_internal(aktassignmentnode.left.getcopy,voidpointertype),nil)
                         )));
                   result:=ccallnode.createintern(
                             'fpc_dynarray_concat',
@@ -3911,13 +4463,13 @@ implementation
                       ccallparanode.create(genintconstnode(0),
                         ccallparanode.create(ctemprefnode.create(tempnode),nil))));
                   para:=ccallparanode.create(
-                          ctypeconvnode.create_internal(right,voidcodepointertype),
+                          ctypeconvnode.create_internal(right,voidpointertype),
                         ccallparanode.create(
-                          ctypeconvnode.create_internal(left,voidcodepointertype),
+                          ctypeconvnode.create_internal(left,voidpointertype),
                         ccallparanode.create(
                           caddrnode.create_internal(crttinode.create(tstoreddef(resultdef),initrtti,rdt_normal)),
                         ccallparanode.create(
-                          ctypeconvnode.create_internal(ctemprefnode.create(tempnode),voidcodepointertype),nil)
+                          ctypeconvnode.create_internal(ctemprefnode.create(tempnode),voidpointertype),nil)
                         )));
                   addstatement(
                     newstatement,
@@ -3934,8 +4486,7 @@ implementation
               right := nil;
             end;
           unequaln,equaln:
-            { nothing to do }
-            ;
+            expectloc:=LOC_FLAGS;
           else
             Internalerror(2018030301);
           end;
@@ -4490,8 +5041,8 @@ implementation
                  if not(might_have_sideeffects(varsetnode)) then
                    begin
                      result:=nil;
-                     for i:=low(tconstset) to high(tconstset) do
-                       if i in constsetnode.value_set^ then
+                     for i:=0 to length(constsetnode.value_set)*8-1 do
+                       if DynSetIn(constsetnode.value_set, i) then
                          begin
                            tempn:=cinnode.create(cordconstnode.create(i,tsetdef(constsetnode.resultdef).elementdef,false),varsetnode.getcopy);
                            if assigned(result) then
@@ -4544,9 +5095,10 @@ implementation
          { if both are orddefs then check sub types }
          else if (ld.typ=orddef) and (rd.typ=orddef) then
            begin
-             { optimize multiplacation by a power of 2 }
+             { optimize multiplication by a power of 2 }
              if not(cs_check_overflow in current_settings.localswitches) and
                 (nodetype = muln) and
+                not is_currency(resultdef) and
                 (((left.nodetype = ordconstn) and
                   ispowerof2(tordconstnode(left).value,i)) or
                  ((right.nodetype = ordconstn) and
@@ -4629,6 +5181,17 @@ implementation
                    expectloc:=LOC_REGISTER
                  else
                    expectloc:=LOC_JUMP;
+              end
+{$elseif defined(wasm)}
+            { WebAssembly does not support overflow checking for 64-bit multiplication }
+            else if (torddef(ld).ordtype in [s64bit,u64bit,scurrency]) and
+                    (cs_check_overflow in current_settings.localswitches) and
+                    (nodetype = muln) then
+              begin
+                result := first_add64bitint;
+                if assigned(result) then
+                  exit;
+                expectloc:=LOC_REGISTER
               end
 {$endif not(cpu64bitalu) and not(cpuhighleveltarget)}
              { generic 32bit conversion }
@@ -4788,7 +5351,7 @@ implementation
                 exit;
             end
 
-         { pointer comperation and subtraction }
+         { pointer comparison and subtraction }
          else if (ld.typ=pointerdef) then
             begin
               if nodetype in [addn,subn,muln,andn,orn,xorn] then
@@ -4895,7 +5458,7 @@ implementation
     if factval<>nil then
         begin
         track_state_pass:=true;
-            left.destroy;
+            left.free;
             left:=factval.getcopy;
         end;
     if right.track_state_pass(exec_known) then
@@ -4908,7 +5471,7 @@ implementation
     if factval<>nil then
         begin
         track_state_pass:=true;
-            right.destroy;
+            right.free;
             right:=factval.getcopy;
         end;
     end;

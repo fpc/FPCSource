@@ -8,7 +8,7 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.Classes, System.SysUtils, System.Net.Sockets, System.Net.Ssockets, System.Net.Sslsockets, 
+  System.Classes, System.SysUtils, System.Net.Sockets, System.Net.Ssockets, System.Net.Sslsockets,
   System.DateUtils, System.CTypes, System.Net.Sslbase, Api.GnuTls;
 {$ELSE FPC_DOTTEDUNITS}
 uses
@@ -50,6 +50,13 @@ Type
     function InitSslKeys: boolean;virtual;
     function GetLastSSLErrorCode: Integer; override;
     function GetLastSSLErrorString: String; override;
+    // Install CertificateData.ALPNProtocols on FSession before the handshake.
+    // Inert (no-op) when the list is empty, so non-ALPN users are unchanged.
+    function InstallALPNProtocols: Boolean; virtual;
+    // Negotiated TLS version/cipher/key-exchange names ('' when unavailable).
+    procedure GetNegotiatedTLSNames(out aVersion, aCipher, aKX: string);
+    // True when the live session meets the RFC 9113 §9.2 TLS floor for h2.
+    function NegotiatedH2TLSFloorMet: Boolean; virtual;
   Public
     Constructor create; override;
     destructor destroy; override;
@@ -57,6 +64,8 @@ Type
     function Connect : Boolean; override;
     function Close : Boolean; override;
     function Accept : Boolean; override;
+    // Negotiated ALPN protocol after a completed handshake; '' when none.
+    function GetSelectedALPNProtocol: string; override;
     function Shutdown(BiDirectional : Boolean): boolean; override;
     function Send(Const Buffer; Count: Integer): Integer; override;
     function Recv(Const Buffer; Count: Integer): Integer; override;
@@ -70,19 +79,40 @@ Type
 
   TGNUTLSX509Certificate = class(TX509Certificate)
   private
-    FMyFormat : tgnutls_x509_crt_fmt_t;
     procedure Check(Aret: cint); inline;
-    procedure Check(Aexp: Boolean; Aret: cint); inline;
-    function GenCACert(const Aca_priv_key: TBytes; const Acommon_name, Aserial: AnsiString; Adays: Word): TBytes;
-    function GenPrivKey: TBytes;
-    function GenSrvCert(const Aca_priv_key, Aca_pem, Asrv_priv_key: TBytes; const Acommon_name, Aorganization, Aserial: AnsiString;
-      Adays: Word): TBytes;
+  protected
+    // Sets Serial, or a random positive 128-bit serial when Serial is 0
+    procedure SetSerial(aCrt: Tgnutls_x509_crt_t); virtual;
+    // Sets the subject (and issuer) name: C, CN and O
+    procedure SetNameData(aCrt: Tgnutls_x509_crt_t); virtual;
+    // Adds basicConstraints, keyUsage, extendedKeyUsage serverAuth and subjectAltName for HostName
+    procedure SetExtensions(aCrt: Tgnutls_x509_crt_t); virtual;
   public
-    constructor create;
+    // Self-signed certificate and RSA key in PEM format, from the generator settings
     function CreateCertificateAndKey: TCertAndKey; override;
   end;
 
+// RFC 9113 §9.2 TLS-floor predicates. Pure decisions over GnuTLS name strings
+// (version 'TLS1.2'/'TLS1.3', cipher 'AES-128-GCM', key-exchange 'ECDHE-RSA'),
+// so they are testable with literals, independent of any session.
+
+// True when the comma-separated ALPN list offers the 'h2' token (exact token
+// match, case/space-insensitive; 'h2c' and 'h2-foo' never match).
+Function ALPNListOffersH2(const aALPNList: string): Boolean;
+// §9.2: TLS >= 1.2. aVersionName is gnutls_protocol_get_name output.
+Function H2TLSVersionAdequate(const aVersionName: string): Boolean;
+// §9.2.2: TLS 1.3 is always adequate; TLS 1.2 requires an AEAD cipher
+// (GCM/CHACHA20/CCM) with an ephemeral key exchange (ECDHE/DHE).
+Function H2CipherAdequate(const aVersionName, aCipherName, aKXName: string): Boolean;
+// Combined §9.2 floor used by the Accept wiring.
+Function H2TLSFloorMet(const aVersionName, aCipherName, aKXName: string): Boolean;
+
 implementation
+
+Const
+  SErrH2InadequateSecurity = 'h2 refused: TLS parameters below RFC 9113 §9.2 floor (version=%s cipher=%s kx=%s)';
+  // gnutls_alpn_flags_t: prefer our (server) protocol order over the client's.
+  GNUTLS_ALPN_SERVER_PRECEDENCE = 1 shl 1;
 
 { TSocketHandler }
 
@@ -91,6 +121,90 @@ Procedure MaybeInitGNUTLS;
 begin
   if not GnuTLSloaded then
      LoadGnuTLS();
+end;
+
+{ --- RFC 9113 §9.2 TLS-floor predicates: pure, session-free --- }
+
+// Parse a GnuTLS 'TLS1.x' version name into major/minor. False for anything
+// that is not a TLS version (SSL3, DTLS, unknown), which the floor rejects.
+Function ParseTLSVersionName(const aVersionName: string; out aMajor, aMinor: Integer): Boolean;
+var
+  v, rest: string;
+  dotPos, code: Integer;
+begin
+  Result := False;
+  aMajor := 0;
+  aMinor := 0;
+  v := UpperCase(Trim(aVersionName));
+  if Copy(v, 1, 3) <> 'TLS' then
+    Exit;                              // SSL3 / DTLS / unknown -> not adequate
+  rest := Copy(v, 4, Length(v));       // '1.2', '1.3', '1.0', ...
+  dotPos := Pos('.', rest);
+  if dotPos > 0 then
+    begin
+    Val(Copy(rest, 1, dotPos - 1), aMajor, code);
+    if code <> 0 then Exit;
+    Val(Copy(rest, dotPos + 1, Length(rest)), aMinor, code);
+    if code <> 0 then Exit;
+    end
+  else
+    begin
+    Val(rest, aMajor, code);
+    if code <> 0 then Exit;
+    end;
+  Result := True;
+end;
+
+Function ALPNListOffersH2(const aALPNList: string): Boolean;
+var
+  i, start, len: Integer;
+begin
+  Result := False;
+  // Hand-rolled comma split (no extra unit dependency): each token is matched
+  // whole, so 'h2c'/'h2-foo' are distinct from the 'h2' token.
+  len := Length(aALPNList);
+  start := 1;
+  for i := 1 to len + 1 do
+    if (i > len) or (aALPNList[i] = ',') then
+      begin
+      if LowerCase(Trim(Copy(aALPNList, start, i - start))) = 'h2' then
+        Exit(True);
+      start := i + 1;
+      end;
+end;
+
+Function H2TLSVersionAdequate(const aVersionName: string): Boolean;
+var
+  major, minor: Integer;
+begin
+  Result := ParseTLSVersionName(aVersionName, major, minor)
+            and ((major > 1) or ((major = 1) and (minor >= 2)));
+end;
+
+Function H2CipherAdequate(const aVersionName, aCipherName, aKXName: string): Boolean;
+var
+  major, minor: Integer;
+  c, k: string;
+  isAEAD, isPFS: Boolean;
+begin
+  // TLS 1.3: every standardized suite is AEAD + forward-secret and GnuTLS reports
+  // no key exchange, so accept any cipher.
+  if ParseTLSVersionName(aVersionName, major, minor)
+     and ((major > 1) or ((major = 1) and (minor >= 3))) then
+    Exit(True);
+  // TLS 1.2: require an AEAD cipher with an ephemeral (forward-secret) key
+  // exchange -- the practical equivalent of the §9.2.2 Appendix-A blocklist.
+  c := UpperCase(aCipherName);
+  k := UpperCase(aKXName);
+  isAEAD := (Pos('GCM', c) > 0) or (Pos('CHACHA20', c) > 0) or (Pos('CCM', c) > 0);
+  isPFS  := (Pos('ECDHE', k) > 0) or (Pos('DHE', k) > 0);
+  Result := isAEAD and isPFS;
+end;
+
+Function H2TLSFloorMet(const aVersionName, aCipherName, aKXName: string): Boolean;
+begin
+  Result := H2TLSVersionAdequate(aVersionName)
+            and H2CipherAdequate(aVersionName, aCipherName, aKXName);
 end;
 
 { TGNUTLSX509Certificate }
@@ -102,165 +216,228 @@ begin
     raise EGnuTLS.Create(gnutls_strerror(Aret));
 end;
 
-procedure TGNUTLSX509Certificate.Check(Aexp: Boolean; Aret: cint); inline;
-begin
-  if Aexp then
-    raise EGnuTLS.Create(gnutls_strerror(Aret));
-end;
-
-function TGNUTLSX509Certificate.GenPrivKey : TBytes;
+// True when aHost is an IPv4 address in dotted decimal notation
+function IsIPv4Address(const aHost: AnsiString): Boolean;
 
 var
-  akey: Tgnutls_x509_privkey_t;
-  aSize: cuint;
+  I, lDots, lDigits: Integer;
+
+begin
+  Result:=aHost<>'';
+  lDots:=0;
+  lDigits:=0;
+  for I:=1 to Length(aHost) do
+    if aHost[I]='.' then
+      begin
+      Result:=Result and (lDigits>0);
+      Inc(lDots);
+      lDigits:=0;
+      end
+    else if aHost[I] in ['0'..'9'] then
+      Inc(lDigits)
+    else
+      Result:=False;
+  Result:=Result and (lDots=3) and (lDigits>0);
+end;
+
+
+// PEM text of aCrt
+function ExportCertificate(aCrt: Tgnutls_x509_crt_t): TBytes;
+
+var
+  lSize: csize_t;
+  lRes: cint;
 
 begin
   Result:=Default(TBytes);
-  try
-    Check(gnutls_x509_privkey_init(@akey));
-    aSize := gnutls_sec_param_to_pk_bits(GNUTLS_PK_RSA, GNUTLS_SEC_PARAM_HIGH);
-    SetLength(Result,asize);
-    Check(gnutls_x509_privkey_generate(akey, GNUTLS_PK_RSA, aSize, 0));
-    Check(gnutls_x509_privkey_export(akey,FMyFormat,Pointer(Result), @aSize));
-    SetLength(Result,asize);
-  except
-    gnutls_x509_privkey_deinit(akey);
-    raise;
-  end;
+  lSize:=0;
+  lRes:=gnutls_x509_crt_export(aCrt,GNUTLS_X509_FMT_PEM,nil,@lSize);
+  if lRes<>GNUTLS_E_SHORT_MEMORY_BUFFER then
+    raise EGnuTLS.Create(gnutls_strerror(lRes));
+  SetLength(Result,lSize);
+  lRes:=gnutls_x509_crt_export(aCrt,GNUTLS_X509_FMT_PEM,Pointer(Result),@lSize);
+  if lRes<>GNUTLS_E_SUCCESS then
+    raise EGnuTLS.Create(gnutls_strerror(lRes));
+  while (lSize>0) and (Result[lSize-1]=0) do
+    Dec(lSize);
+  SetLength(Result,lSize);
 end;
 
 
-Function TGNUTLSX509Certificate.GenCACert(const Aca_priv_key: TBytes; const Acommon_name, Aserial: AnsiString; Adays: Word) : TBytes;
+// PEM text of aKey
+function ExportPrivateKey(aKey: Tgnutls_x509_privkey_t): TBytes;
 
 var
-  Vkey: Tgnutls_x509_privkey_t;
-  Vcrt: Tgnutls_x509_crt_t = nil;
-  Vdata: Tgnutls_datum_t;
-  Vkeyid: TBytes;
-  Vkeyidsize: csize_t;
-  Vactivation: ttime_t;
-  Vca_pem_size: csize_t;
-  Vret: cint;
+  lSize: csize_t;
+  lRes: cint;
 
 begin
-  Vkeyid:=Default(TBytes);
   Result:=Default(TBytes);
-  try
-    Check(gnutls_x509_privkey_init(@Vkey));
-    Vdata.data := Pointer(Aca_priv_key);
-    Vdata.size := Length(Aca_priv_key);
-    Check(gnutls_x509_privkey_import(Vkey, @Vdata, FMyFormat));
-    Check(gnutls_x509_crt_init(@Vcrt));
-    Check(gnutls_x509_crt_set_key(Vcrt, Vkey));
-    Check(gnutls_x509_crt_set_dn_by_oid(Vcrt, GNUTLS_OID_X520_COMMON_NAME,0, @Acommon_name[1], Length(Acommon_name)));
-    Check(gnutls_x509_crt_set_version(Vcrt, 3));
-    Check(gnutls_x509_crt_set_serial(Vcrt, @Aserial[1], Length(Aserial)));
-    Vactivation := DateTimeToUnix(Now,False);
-    Check(gnutls_x509_crt_set_activation_time(Vcrt, Vactivation));
-    Check(gnutls_x509_crt_set_expiration_time(Vcrt, Vactivation + (Adays * 86400)));
-    Check(gnutls_x509_crt_set_ca_status(Vcrt, Ord(True)));
-    Check(gnutls_x509_crt_set_key_usage(Vcrt, GNUTLS_KEY_KEY_CERT_SIGN));
-    Vkeyidsize := 0;
-    Vret := gnutls_x509_crt_get_key_id(Vcrt, GNUTLS_KEYID_USE_SHA1, nil, @Vkeyidsize);
-    Check((Vret <> GNUTLS_E_SHORT_MEMORY_BUFFER) or (Vkeyidsize < 1), Vret);
-    SetLength(Vkeyid, Pred(Vkeyidsize));
-    Check(gnutls_x509_crt_get_key_id(Vcrt, GNUTLS_KEYID_USE_SHA1, Pointer(Vkeyid), @Vkeyidsize));
-    Check(gnutls_x509_crt_set_subject_key_id(Vcrt, Pointer(Vkeyid), Vkeyidsize));
-    Check(gnutls_x509_crt_sign2(Vcrt, Vcrt, Vkey, GNUTLS_DIG_SHA256, 0));
-    SetLength(Result, DefCertSize);
-    Check(gnutls_x509_crt_export(Vcrt, FMyFormat, Pointer(Result), @Vca_pem_size));
-    SetLength(Result, Pred(Vca_pem_size));
-  except
-    gnutls_x509_privkey_deinit(Vkey);
-    gnutls_x509_crt_deinit(Vcrt);
-    raise;
-  end;
+  lSize:=0;
+  lRes:=gnutls_x509_privkey_export(aKey,GNUTLS_X509_FMT_PEM,nil,@lSize);
+  if lRes<>GNUTLS_E_SHORT_MEMORY_BUFFER then
+    raise EGnuTLS.Create(gnutls_strerror(lRes));
+  SetLength(Result,lSize);
+  lRes:=gnutls_x509_privkey_export(aKey,GNUTLS_X509_FMT_PEM,Pointer(Result),@lSize);
+  if lRes<>GNUTLS_E_SUCCESS then
+    raise EGnuTLS.Create(gnutls_strerror(lRes));
+  while (lSize>0) and (Result[lSize-1]=0) do
+    Dec(lSize);
+  SetLength(Result,lSize);
 end;
 
-Function TGNUTLSX509Certificate.GenSrvCert(const Aca_priv_key, Aca_pem, Asrv_priv_key: TBytes;  const Acommon_name, Aorganization,  Aserial: AnsiString; Adays: Word) : TBytes;
+
+procedure TGNUTLSX509Certificate.SetSerial(aCrt: Tgnutls_x509_crt_t);
 
 var
-  Vsrv_key: Tgnutls_x509_privkey_t = nil;
-  Vca_key: Tgnutls_x509_privkey_t = nil;
-  Vca_crt: Tgnutls_x509_crt_t = nil;
-  Vsrv_crt: Tgnutls_x509_crt_t = nil;
-  Vdata: Tgnutls_datum_t;
-  Vkeyid: TBytes;
-  Vkeyidsize: csize_t;
-  Vactivation: ttime_t;
-  Vsrv_pem_size: csize_t;
-  Vret: cint;
+  lBuf: array[0..15] of Byte;
+  lLen: Integer;
+  lValue: Cardinal;
 
 begin
-  Vkeyid:=Default(TBytes);
-  Result:=Default(TBytes);
-  try
-    Check(gnutls_x509_privkey_init(@Vca_key));
-    Vdata.data := Pointer(Aca_priv_key);
-    Vdata.size := Length(Aca_priv_key);
-    Check(gnutls_x509_privkey_import(Vca_key, @Vdata, FMyFormat));
-    Check(gnutls_x509_privkey_init(@Vsrv_key));
-    Vdata.data := Pointer(Asrv_priv_key);
-    Vdata.size := Length(Asrv_priv_key);
-    Check(gnutls_x509_privkey_import(Vsrv_key, @Vdata, FMyFormat));
-    Check(gnutls_x509_crt_init(@Vca_crt));
-    Vdata.data := Pointer(Aca_pem);
-    Vdata.size := Length(Aca_pem);
-    Check(gnutls_x509_crt_import(Vca_crt, @Vdata, FMyFormat));
-    Check(gnutls_x509_crt_init(@Vsrv_crt));
-    Check(gnutls_x509_crt_set_key(Vsrv_crt, Vsrv_key));
-    Check(gnutls_x509_crt_set_dn_by_oid(Vsrv_crt, GNUTLS_OID_X520_COMMON_NAME, 0, @Acommon_name[1], Length(Acommon_name)));
-    if (AOrganization<>'') then
-      Check(gnutls_x509_crt_set_dn_by_oid(Vsrv_crt, GNUTLS_OID_X520_ORGANIZATION_NAME, 0, @Aorganization[1], Length(Aorganization)));
-    Check(gnutls_x509_crt_set_version(Vsrv_crt, 3));
-    Check(gnutls_x509_crt_set_serial(Vsrv_crt, @Aserial[1],Length(Aserial)));
-    Vactivation := DateTimeToUnix(Now,False);
-    Check(gnutls_x509_crt_set_activation_time(Vsrv_crt, Vactivation));
-    Check(gnutls_x509_crt_set_expiration_time(Vsrv_crt, Vactivation + (Adays * 86400)));
-    Check(gnutls_x509_crt_set_ca_status(Vsrv_crt, Ord(False)));
-    Check(gnutls_x509_crt_set_key_purpose_oid(Vsrv_crt,  @GNUTLS_KP_TLS_WWW_SERVER[1], Ord(False)));
-    Vkeyidsize := 0;
-    Vret := gnutls_x509_crt_get_subject_key_id(Vca_crt, nil, @Vkeyidsize, nil);
-    Check((Vret <> GNUTLS_E_SHORT_MEMORY_BUFFER) or  (Vkeyidsize < 1), Vret);
-    SetLength(Vkeyid, Pred(Vkeyidsize));
-    Check(gnutls_x509_crt_get_subject_key_id(Vca_crt, Pointer(Vkeyid), @Vkeyidsize, nil));
-    Check(gnutls_x509_crt_set_subject_key_id(Vsrv_crt, Pointer(Vkeyid), Vkeyidsize));
-    Vkeyidsize := 0;
-    gnutls_x509_crt_get_key_id(Vsrv_crt, GNUTLS_KEYID_USE_SHA1, nil, @Vkeyidsize);
-    Check((Vret <> GNUTLS_E_SHORT_MEMORY_BUFFER) or (Vkeyidsize < 1), Vret);
-    SetLength(Vkeyid, Pred(Vkeyidsize));
-    Check(gnutls_x509_crt_get_key_id(Vsrv_crt, GNUTLS_KEYID_USE_SHA1, Pointer(Vkeyid), @Vkeyidsize));
-    Check(gnutls_x509_crt_set_authority_key_id(Vsrv_crt,  Pointer(Vkeyid), Vkeyidsize));
-    Check(gnutls_x509_crt_sign2(Vsrv_crt, Vca_crt, Vca_key,  GNUTLS_DIG_SHA256, 0));
-    Vsrv_pem_size := DefCertSize;
-    SetLength(Result, Pred(Vsrv_pem_size));
-    Check(gnutls_x509_crt_export(Vsrv_crt, FMyFormat,Pointer(Result), @Vsrv_pem_size));
-    SetLength(Result, Vsrv_pem_size);
-  except
-    gnutls_x509_privkey_deinit(Vsrv_key);
-    gnutls_x509_privkey_deinit(Vca_key);
-    gnutls_x509_crt_deinit(Vca_crt);
-    gnutls_x509_crt_deinit(Vsrv_crt);
-    raise;
+  if Serial>0 then
+    begin
+    lValue:=Serial;
+    lLen:=0;
+    while lValue>0 do
+      begin
+      Move(lBuf[0],lBuf[1],lLen);
+      lBuf[0]:=lValue and $FF;
+      lValue:=lValue shr 8;
+      Inc(lLen);
+      end;
+    // A leading byte with the high bit set would make the serial negative
+    if lBuf[0]>=$80 then
+      begin
+      Move(lBuf[0],lBuf[1],lLen);
+      lBuf[0]:=0;
+      Inc(lLen);
+      end;
+    end
+  else
+    begin
+    lLen:=SizeOf(lBuf);
+    Check(gnutls_rnd(GNUTLS_RND_NONCE,@lBuf[0],lLen));
+    lBuf[0]:=(lBuf[0] and $7F) or $40;
+    end;
+  Check(gnutls_x509_crt_set_serial(aCrt,@lBuf[0],lLen));
+end;
+
+
+procedure TGNUTLSX509Certificate.SetNameData(aCrt: Tgnutls_x509_crt_t);
+
+  procedure SetEntry(const aOid: AnsiString; const aValue: AnsiString);
+
+  begin
+    if aValue<>'' then
+      Check(gnutls_x509_crt_set_dn_by_oid(aCrt,PAnsiChar(aOid),0,PAnsiChar(aValue),Length(aValue)));
   end;
+
+var
+  lValue: AnsiString;
+
+begin
+  lValue:=Country;
+  if lValue='' then
+    lValue:='BE';
+  SetEntry(GNUTLS_OID_X520_COUNTRY_NAME,lValue);
+  lValue:=CommonName;
+  if lValue='' then
+    lValue:=HostName;
+  if lValue='' then
+    lValue:='localhost';
+  SetEntry(GNUTLS_OID_X520_COMMON_NAME,lValue);
+  SetEntry(GNUTLS_OID_X520_ORGANIZATION_NAME,Organization);
 end;
 
-constructor TGNUTLSX509Certificate.create;
+
+procedure TGNUTLSX509Certificate.SetExtensions(aCrt: Tgnutls_x509_crt_t);
+
+  procedure AddDNS(const aName: AnsiString);
+
+  begin
+    Check(gnutls_x509_crt_set_subject_alt_name(aCrt,GNUTLS_SAN_DNSNAME,PAnsiChar(aName),Length(aName),GNUTLS_FSAN_APPEND));
+  end;
+
+  procedure AddIP(const aAddress: AnsiString);
+
+  var
+    lIP4: in_addr;
+    lIP6: in6_addr;
+
+  begin
+    if Pos(':',aAddress)>0 then
+      begin
+      lIP6:=StrToNetAddr6(aAddress);
+      Check(gnutls_x509_crt_set_subject_alt_name(aCrt,GNUTLS_SAN_IPADDRESS,@lIP6,SizeOf(lIP6),GNUTLS_FSAN_APPEND));
+      end
+    else
+      begin
+      lIP4:=StrToNetAddr(aAddress);
+      Check(gnutls_x509_crt_set_subject_alt_name(aCrt,GNUTLS_SAN_IPADDRESS,@lIP4,SizeOf(lIP4),GNUTLS_FSAN_APPEND));
+      end;
+  end;
+
+var
+  lHost: AnsiString;
+
 begin
-  FMyFormat:=GNUTLS_X509_FMT_PEM;
+  Check(gnutls_x509_crt_set_ca_status(aCrt,0));
+  Check(gnutls_x509_crt_set_key_usage(aCrt,GNUTLS_KEY_DIGITAL_SIGNATURE or GNUTLS_KEY_KEY_ENCIPHERMENT));
+  Check(gnutls_x509_crt_set_key_purpose_oid(aCrt,PAnsiChar(GNUTLS_KP_TLS_WWW_SERVER),0));
+  lHost:=HostName;
+  if (lHost='') or SameText(lHost,'localhost') then
+    begin
+    AddDNS('localhost');
+    AddIP('127.0.0.1');
+    AddIP('::1');
+    end
+  else if IsIPv4Address(lHost) or (Pos(':',lHost)>0) then
+    AddIP(lHost)
+  else
+    AddDNS(lHost);
 end;
+
 
 function TGNUTLSX509Certificate.CreateCertificateAndKey: TCertAndKey;
 
-Var
-  PK,cacert : TBytes;
+var
+  lKey: Tgnutls_x509_privkey_t;
+  lCrt: Tgnutls_x509_crt_t;
+  lKeyId: array[0..63] of Byte;
+  lKeyIdSize: csize_t;
 
 begin
   Result:=Default(TCertAndKey);
-  PK:=GenPrivKey;
-  CaCErt:=GenCACert(PK,Self.HostName,IntToStr(Serial),30);
-  Result.PrivateKey:=PK;
-  Result.Certificate:=GenSrvCert(PK,CaCert,PK,Self.HostName,'',IntToStr(Serial),30);
+  MaybeInitGNUTLS;
+  lKey:=nil;
+  lCrt:=nil;
+  try
+    Check(gnutls_x509_privkey_init(@lKey));
+    Check(gnutls_x509_privkey_generate(lKey,GNUTLS_PK_RSA,KeySize,0));
+    Check(gnutls_x509_crt_init(@lCrt));
+    Check(gnutls_x509_crt_set_key(lCrt,lKey));
+    Check(gnutls_x509_crt_set_version(lCrt,Version));
+    SetSerial(lCrt);
+    SetNameData(lCrt);
+    Check(gnutls_x509_crt_set_activation_time(lCrt,DateTimeToUnix(ValidFrom,False)));
+    Check(gnutls_x509_crt_set_expiration_time(lCrt,DateTimeToUnix(ValidTo,False)));
+    if Version>=3 then
+      begin
+      SetExtensions(lCrt);
+      lKeyIdSize:=SizeOf(lKeyId);
+      Check(gnutls_x509_crt_get_key_id(lCrt,GNUTLS_KEYID_USE_SHA1,@lKeyId[0],@lKeyIdSize));
+      Check(gnutls_x509_crt_set_subject_key_id(lCrt,@lKeyId[0],lKeyIdSize));
+      end;
+    Check(gnutls_x509_crt_sign2(lCrt,lCrt,lKey,GNUTLS_DIG_SHA256,0));
+    Result.Certificate:=ExportCertificate(lCrt);
+    Result.PrivateKey:=ExportPrivateKey(lKey);
+  finally
+    if lCrt<>nil then
+      gnutls_x509_crt_deinit(lCrt);
+    if lKey<>nil then
+      gnutls_x509_privkey_deinit(lKey);
+  end;
 end;
 
 function TGNUTLSSocketHandler.CreateCertGenerator: TX509Certificate;
@@ -285,14 +462,15 @@ begin
      exit;
   if (Socket is TInetSocket) then
     begin
-    FCurrentHostName:=(Socket as TInetSocket).Host;
+    FCurrentHostName:=(Socket as TInetSocket).NetworkAddress.Address;
     if SendHostAsSNI then
       begin
       Result:=CheckOK(gnutls_server_name_set(FSession, GNUTLS_NAME_DNS,PAnsiChar(FCurrentHostName), length(FCurrentHostName)));
       if not Result then
         exit;
       end;
-    gnutls_session_set_verify_cert(Fsession,PAnsiChar(FCurrentHostName),0);
+    if VerifyPeerCert then
+      gnutls_session_set_verify_cert(Fsession,PAnsiChar(FCurrentHostName),0);
     end;
   if Not Result then
     exit;
@@ -305,7 +483,10 @@ end;
 
 function TGNUTLSSocketHandler.Close: Boolean;
 begin
-  Result:=CheckOK(gnutls_bye(FSession,GNUTLS_SHUT_WR));
+  if Assigned(FSession) then
+    Result:=CheckOK(gnutls_bye(FSession,GNUTLS_SHUT_WR))
+  else
+    Result:=True;
 end;
 
 Function TGNUTLSSocketHandler.FetchErrorInfo : Boolean;
@@ -349,6 +530,9 @@ begin
     begin
     // We need it in a field variable, it seems GNUTLS expects it to last?
     FCurrentCypherlist:='NORMAL';
+    // RFC 9113 §9.2: when h2 is offered, forbid TLS < 1.2 at negotiation time.
+    if ALPNListOffersH2(CertificateData.ALPNProtocols) then
+      FCurrentCypherlist:=FCurrentCypherlist+':-VERS-TLS1.1:-VERS-TLS1.0:-VERS-SSL3.0';
     end;
   Result:=FCurrentCypherlist;
 end;
@@ -364,7 +548,7 @@ Var
   A : AnsiString;
 
 begin
-  Flags:=InitFlags[AsServer];
+  Flags:=InitFlags[AsServer] or GNUTLS_NO_SIGNAL;
   Result:=CheckOK(gnutls_init(@FSession,Flags));
   if not Result then
     exit;
@@ -380,13 +564,23 @@ begin
       end;
   Result:=InitSslKeys;
   if not Result then
+    begin
     DoneSession;
+    Exit;
+    end;
 {
 S:=CertificateData.CipherList;
 FCTX.SetVerify(VO[VerifypeerCert],Nil);
 FCTX.SetDefaultPasswdCb(@HandleSSLPwd);
 FCTX.SetDefaultPasswdCbUserdata(self);
 }
+  // ALPN offer/select; must be installed before the handshake. Inert when empty.
+  Result:=InstallALPNProtocols;
+  if not Result then
+    begin
+    DoneSession;
+    Exit;
+    end;
   gnutls_transport_set_int2(FSession,Socket.Handle,Socket.Handle);
   gnutls_handshake_set_timeout(FSession,GNUTLS_DEFAULT_HANDSHAKE_TIMEOUT);
 end;
@@ -554,12 +748,129 @@ begin
   Result:=Ret>=0;
 end;
 
+function TGNUTLSSocketHandler.InstallALPNProtocols: Boolean;
+
+var
+  Spec : AnsiString;
+  Toks : array of AnsiString;
+  Datums : array of Tgnutls_datum_t;
+  I,Start,Cnt : Integer;
+
+  procedure AddToken(const aToken: AnsiString);
+  var
+    T : AnsiString;
+  begin
+    T:=Trim(aToken);
+    if T='' then
+      Exit;
+    SetLength(Toks,Cnt+1);
+    Toks[Cnt]:=T;
+    Inc(Cnt);
+  end;
+
+begin
+  Result:=True;
+  Spec:=CertificateData.ALPNProtocols;
+  if Spec='' then
+    Exit;                              // no ALPN: leave the session unchanged
+  if not Assigned(gnutls_alpn_set_protocols) then
+    Exit(False);                       // ALPN requested but unsupported by libgnutls
+  Toks:=Nil;
+  Cnt:=0;
+  Start:=1;
+  for I:=1 to Length(Spec) do
+    if Spec[I]=',' then
+      begin
+      AddToken(Copy(Spec,Start,I-Start));
+      Start:=I+1;
+      end;
+  AddToken(Copy(Spec,Start,Length(Spec)-Start+1));   // trailing token
+  if Cnt=0 then
+    Exit;                              // only empty tokens
+  // One datum per protocol; GnuTLS copies the names, so the locals may go out of
+  // scope after the call. Server precedence so our offer order wins.
+  SetLength(Datums,Cnt);
+  for I:=0 to Cnt-1 do
+    begin
+    Datums[I].data:=PByte(PAnsiChar(Toks[I]));
+    Datums[I].size:=Length(Toks[I]);
+    end;
+  Result:=CheckOK(gnutls_alpn_set_protocols(FSession,@Datums[0],Cnt,GNUTLS_ALPN_SERVER_PRECEDENCE));
+end;
+
+function TGNUTLSSocketHandler.GetSelectedALPNProtocol: string;
+
+var
+  D : Tgnutls_datum_t;
+
+begin
+  Result:='';
+  if (FSession=Nil) or not Assigned(gnutls_alpn_get_selected_protocol) then
+    Exit;
+  D.data:=Nil;
+  D.size:=0;
+  // Datum points into session-owned memory: copy it, never free it.
+  if (gnutls_alpn_get_selected_protocol(FSession,@D)=GNUTLS_E_SUCCESS)
+     and (D.size>0) and (D.data<>Nil) then
+    SetString(Result,PAnsiChar(D.data),D.size);
+end;
+
+procedure TGNUTLSSocketHandler.GetNegotiatedTLSNames(out aVersion, aCipher, aKX: string);
+
+  function NameOf(P : PAnsiChar) : string;
+  begin
+    if P<>Nil then
+      Result:=StrPas(P)
+    else
+      Result:='';
+  end;
+
+begin
+  aVersion:='';
+  aCipher:='';
+  aKX:='';
+  if FSession=Nil then
+    Exit;
+  if Assigned(gnutls_protocol_get_name) and Assigned(gnutls_protocol_get_version) then
+    aVersion:=NameOf(gnutls_protocol_get_name(gnutls_protocol_get_version(FSession)));
+  if Assigned(gnutls_cipher_get_name) and Assigned(gnutls_cipher_get) then
+    aCipher:=NameOf(gnutls_cipher_get_name(gnutls_cipher_get(FSession)));
+  if Assigned(gnutls_kx_get_name) and Assigned(gnutls_kx_get) then
+    aKX:=NameOf(gnutls_kx_get_name(gnutls_kx_get(FSession)));
+end;
+
+function TGNUTLSSocketHandler.NegotiatedH2TLSFloorMet: Boolean;
+
+var
+  Ver,Ciph,KX : string;
+
+begin
+  GetNegotiatedTLSNames(Ver,Ciph,KX);
+  Result:=H2TLSFloorMet(Ver,Ciph,KX);
+end;
+
 function TGNUTLSSocketHandler.Accept: Boolean;
+
+var
+  Ver,Ciph,KX : string;
 
 begin
   Result:=InitSession(True);
   if Result then
     Result:=DoHandShake;
+  // RFC 9113 §9.2: a negotiated h2 connection MUST meet the TLS floor; otherwise
+  // refuse it. Only inspected when h2 was actually negotiated, so plain TLS and
+  // HTTP/1.1-over-TLS connections are never affected.
+  if Result and (GetSelectedALPNProtocol='h2') then
+    begin
+    GetNegotiatedTLSNames(Ver,Ciph,KX);
+    if not H2TLSFloorMet(Ver,Ciph,KX) then
+      begin
+      SetGNUTLSLastErrorString(Format(SErrH2InadequateSecurity,[Ver,Ciph,KX]));
+      DoneSession;
+      Result:=False;
+      end;
+    end;
   SetSSLActive(Result);
 end;
 
@@ -611,7 +922,10 @@ end;
 
 function TGNUTLSSocketHandler.BytesAvailable: Integer;
 begin
-  Result:=gnutls_record_check_pending(FSession);
+  if Assigned(FSession) then
+    Result:=gnutls_record_check_pending(FSession)
+  else
+    Result:=0;
 end;
 
 Function TGNUTLSSocketHandler.GNUTLSLastError: integer;

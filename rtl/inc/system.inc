@@ -50,6 +50,8 @@ const
   STACK_MARGIN_MAX = 64;    { Stack size margin for stack checking }
 {$elseif defined(CPULOONGARCH64)}
   STACK_MARGIN_MAX = 65536;    { Stack size margin for stack checking }
+{$elseif defined(CPUX86_64)}
+  STACK_MARGIN_MAX = 32768;    { Stack size margin for stack checking }
 {$else}
   STACK_MARGIN_MAX = 16384;    { Stack size margin for stack checking }
 {$endif}
@@ -105,7 +107,7 @@ end;
 
 {$if not defined(FPC_SYSTEM_FPU_CUSTOM_CONTROL_WORD) and not defined(FPUNONE) and not defined(FPC_SYSTEM_FPUCW_IMMUTABLE)}
 var
-  { Control word of the fpu that determes which exceptions will be thrown and
+  { Control word of the fpu that determines which exceptions will be thrown and
     potentially other flags (precision, exception-happened flags, ... Used to
     initialise the FPU when starting a new thread (in SysResetFPU).
 
@@ -534,15 +536,15 @@ function aligntoqword(p : pointer) : pointer;inline;
 
 function AlignTypeData(p : pointer) : pointer; inline;
   begin
-{$if defined(CPUM68K) and not defined(VER3_0)}
+{$if defined(CPUM68K)}
     result := aligntoqword(p);
-{$else CPUM68K and not VER3_0}
+{$else CPUM68K}
     result := aligntoptr(p);
-{$endif CPUM68K and not VER3_0}
+{$endif CPUM68K}
   end;
 
 
-{$if not defined(VER3_0) and not defined(VER3_2)}
+{$if not defined(VER3_2)}
 type
   TRttiDataCommon =
 {$ifdef FPC_REQUIRES_PROPER_ALIGNMENT}
@@ -551,7 +553,7 @@ type
   record
     Attrs: Pointer;
   end;
-{$endif not VER3_0 and not VER3_2}
+{$endif not VER3_2}
 
 
 {****************************************************************************
@@ -578,8 +580,6 @@ type
   {$i ustrings.inc}
 {$endif FPC_HAS_FEATURE_WIDESTRINGS}
 
-{$i aliases.inc}
-
 {****************************************************************************
                   Run-Time Type Information (RTTI) declarations
 ****************************************************************************}
@@ -587,6 +587,8 @@ type
 {$ifdef FPC_HAS_FEATURE_RTTI}
 {$i rttidecl.inc}
 {$endif FPC_HAS_FEATURE_RTTI}
+
+{$i aliases.inc}
 
 {*****************************************************************************
                         Dynamic Array support
@@ -735,53 +737,55 @@ var
   // so I doubt an additional check like "if (RandSeed <> OldRandSeed) or not RngInitialized" is justified.
 
 function random(l:longint): longint;
+var
+  t: uint32;
+  m: uint64;
 begin
-  { otherwise we can return values = l (JM) }
-  if (l < 0) then
-    inc(l);
-  random := longint((int64(xsr128_32_u32rand)*l) shr 32);
+  result:=l;
+  if l<0 then
+    result:=-result-1; { from now on, uint32(result) is a bound. }
+
+  { https://lemire.me/blog/2019/06/06/nearly-divisionless-random-integer-generation-on-various-systems/ }
+  m:=uint64(xsr128_32_u32rand)*uint32(result);
+  if Lo(m)<uint32(result) then
+    begin
+      t:=uint32(-result) mod uint32(result);
+      while Lo(m)<t do
+        m:=uint64(xsr128_32_u32rand)*uint32(result);
+    end;
+  result:=Hi(m);
+
+  if l<-1 then
+    result:=-result-1;
 end;
 
 function random(l:int64): int64;
 var
- a, b, c, d: cardinal;
- q, bd, ad, bc, ac: qword;
- carry: qword;
+  t, ul, mLo: uint64;
+  a: uint32;
 begin
-  if (l>=Low(int32)) and (l<=High(int32)) then
-    begin
-      { random(longint(l)), inlined. This makes random(NativeType) on 64-bit platforms match 32-bit when possible. }
-      if (l < 0) then
-        inc(l);
-      exit(longint(int64(xsr128_32_u32rand)*l shr 32));
-    end;
+  if l=int32(l) then
+    { This makes random(NativeType) on 64-bit platforms match 32-bit when possible. }
+    exit(random(longint(l)));
 
-  if (l < 0) then
-    begin
-      inc(l);
-      q:=qword(-l)
-    end
-  else
-    q:=qword(l);
+  ul:=l;
+  if l<0 then
+    ul:=-ul-1;
 
   a:=xsr128_32_u32rand;
-  b:=xsr128_32_u32rand;
+  mLo:=UMul64x64_128(uint64(a) shl 32 or xsr128_32_u32rand,ul,uint64(result));
+  if mLo<ul then
+    begin
+      t:=uint64(-ul) mod ul;
+      while mLo<t do
+        begin
+          a:=xsr128_32_u32rand;
+          mLo:=UMul64x64_128(uint64(a) shl 32 or xsr128_32_u32rand,ul,uint64(result));
+        end;
+    end;
 
-  c:=q shr 32;
-  d:=cardinal(q);
-
-  bd:=qword(b)*d;
-  ad:=qword(a)*d;
-  bc:=qword(b)*c;
-  ac:=qword(a)*c;
-
-  // We only need the carry bit
-  carry:=((bd shr 32)+cardinal(ad)+cardinal(bc)) shr 32;
-
-  // Calculate the final result
-  result:=int64(carry+(ad shr 32)+(bc shr 32)+ac);
-  if l<0 then
-    result:=-result;
+  if l<-1 then
+    result:=-result-1;
 end;
 
 {$ifndef FPUNONE}
@@ -921,8 +925,11 @@ End;
 {$ifndef FPC_SYSTEM_HAS_STACKTOP}
 function StackTop: pointer;
 begin
+  { No upper stack bound in a library }
+  if IsLibrary then
+    result:=pointer(ptruint(high(ptruint)))
   { Avoid wrap to zero on 32-bit }
-  if ptruint(StackBottom) > high(ptruint) - StackLength then
+  else if ptruint(StackBottom) > high(ptruint) - StackLength then
     result:=pointer(ptruint(high(ptruint)))
   else
     result:=StackBottom + StackLength;
@@ -1021,7 +1028,7 @@ begin
 end;
 
 
-procedure fpc_invalidpointer; [public,alias:'FPC_INVALIDPOINTER'];
+procedure fpc_invalidpointer; [public,alias:'FPC_INVALIDPOINTER']; compilerproc;
 begin
   HandleErrorAddrFrameInd(216,get_pc_addr,get_frame);
 end;
@@ -1128,12 +1135,13 @@ type
   TInitFinalRec=record
     InitProc,
     FinalProc : TProcedure;
+    {$IFDEF FPC_INITFINAL_HASUNITNAME}
+    unitname : ^shortstring;
+    {$ENDIF}
   end;
   TInitFinalTable = record
     TableCount,
-    InitCount  : {$if defined(VER3_0)}sizeint
-                 {$else}ALUUInt{$endif}
-                 ;
+    InitCount  : ALUUInt;
     Procs      : array[1..maxunits] of TInitFinalRec;
   end;
   PInitFinalTable = ^TInitFinalTable;
@@ -1163,6 +1171,13 @@ begin
       begin
         if assigned(Procs[i].InitProc) then
          Procs[i].InitProc();
+        {$ifdef FPC_INITFINAL_HASUNITNAME}
+        {$ifdef ENABLE_UNIT_INIT_TRACKING}
+        if assigned(UnitInitTrackingProc) then
+          UnitInitTrackingProc(i,Procs[i].unitname^);
+        {$endif ENABLE_UNIT_INIT_TRACKING}
+        {$endif FPC_INITFINAL_HASUNITNAME}
+
         InitCount:=i;
       end;
    end;
@@ -1230,12 +1245,10 @@ end;
 
 Procedure system_exit;forward;{$ifdef FPC_SYSTEM_EXIT_NO_RETURN}noreturn;{$endif}
 
-{$ifdef FPC_HAS_FEATURE_HEAP}
-{$ifndef HAS_MEMORYMANAGER}
+{$if defined(FPC_HAS_FEATURE_HEAP) and not defined(HAS_MEMORYMANAGER)}
 //not needed if independant memory manager
 Procedure FinalizeHeap;forward;
-{$endif HAS_MEMORYMANAGER}
-{$endif FPC_HAS_FEATURE_HEAP}
+{$endif FPC_HAS_FEATURE_HEAP and not HAS_MEMORYMANAGER}
 
 {$ifdef FPC_HAS_FEATURE_CONSOLEIO}
 procedure SysFlushStdIO;
@@ -1331,13 +1344,9 @@ Begin
     sysfreemem(cmdline);
 {$endif}
 
-{$ifdef FPC_HAS_FEATURE_HEAP}
-{$ifndef HAS_MEMORYMANAGER}
-{$ifndef FPC_NO_DEFAULT_HEAP}
+{$if defined(FPC_HAS_FEATURE_HEAP) and not defined(HAS_MEMORYMANAGER)}
   FinalizeHeap;
-{$endif not FPC_NO_DEFAULT_HEAP}
-{$endif not HAS_MEMORYMANAGER}
-{$endif FPC_HAS_FEATURE_HEAP}
+{$endif FPC_HAS_FEATURE_HEAP and not HAS_MEMORYMANAGER}
 End;
 
 
@@ -1371,9 +1380,54 @@ end;
 
 
 {$ifndef FPC_SYSTEM_HAS_BACKTRACESTR}
+{$ifdef FPC_HAS_FEATURE_DYNLIBS}
+// Returns aValue as hexadecimal digits without leading zeroes
+function BackTraceHexStr(aValue: CodePtrUInt): ShortString; {$ifdef SYSTEMINLINE}inline;{$endif}
+var
+  lDigits : CodePtrUInt;
+begin
+  // The number of hexadecimal digits in X is 1 + BSR(X or 1) div 4.
+  // The generic formula is 1 + floor(log(X, radix)); “or 1” handles the case X = 0.
+  {$if not defined(VER3_2) and not defined(WIN16)}
+  // Bsr() overload is only available as of 3.3.1
+  lDigits:=Bsr(aValue or 1);
+  {$elseif sizeof(aValue) >= sizeof(qword)} 
+  lDigits:=BsrQWord(aValue or 1);
+  {$else} 
+  lDigits:=BsrDWord(aValue or 1);
+  {$endif} 
+  lDigits:=1 + lDigits div 4;
+  BackTraceHexStr:=HexStr(aValue,lDigits);
+end;
+
+
+// Returns '  symbol+$offset  (module+$offset)' for Addr from the dynamic library manager, or an empty string
+function BackTraceSymbolStr(Addr: CodePointer): ShortString;
+var
+  lInfo: TSymbolAddressInfo;
+  i: SizeInt;
+begin
+  BackTraceSymbolStr:='';
+  if not GetSymbolByAddress(Addr,lInfo) then
+    exit;
+  if lInfo.SymbolName<>'' then
+    BackTraceSymbolStr:='  '+lInfo.SymbolName+'+$'+BackTraceHexStr(CodePtrUInt(Addr)-CodePtrUInt(lInfo.SymbolAddr));
+  i:=Length(lInfo.ModuleName);
+  while (i>0) and not (lInfo.ModuleName[i] in ['/','\']) do
+    dec(i);
+  if Length(lInfo.ModuleName)>i then
+    BackTraceSymbolStr:=BackTraceSymbolStr+'  ('+Copy(lInfo.ModuleName,i+1,Length(lInfo.ModuleName))+
+      '+$'+BackTraceHexStr(lInfo.ModuleOffset)+')';
+end;
+{$endif FPC_HAS_FEATURE_DYNLIBS}
+
+
 function SysBackTraceStr (Addr: CodePointer): ShortString;
 begin
   SysBackTraceStr:='  $'+hexstr(addr);
+{$ifdef FPC_HAS_FEATURE_DYNLIBS}
+  SysBackTraceStr:=SysBackTraceStr+BackTraceSymbolStr(Addr);
+{$endif FPC_HAS_FEATURE_DYNLIBS}
 end;
 {$endif FPC_SYSTEM_HAS_BACKTRACESTR}
 
@@ -1483,6 +1537,7 @@ begin
 end;
 
 
+{$ifdef FPC_HAS_FEATURE_TEXTIO}
 Procedure dump_stack(var f : text;fp : Pointer; addr : CodePointer);
 var
   i : ObjpasInt;
@@ -1557,7 +1612,7 @@ begin
     WriteLn(f,BackTraceStrFunc(Frames[FrameNumber]));
 end;
 {$endif FPC_HAS_FEATURE_EXCEPTIONS}
-
+{$endif FPC_HAS_FEATURE_TEXTIO}
 
 {$ifdef FPC_HAS_FEATURE_HEAP}
 Type
@@ -1566,9 +1621,15 @@ Type
     Next     : PExitProcInfo;
     SaveExit : CodePointer;
     Proc     : TProcedure;
+    Pooled   : Boolean;
+    InUse    : Boolean;
   End;
 const
   ExitProcList: PExitProcInfo = nil;
+  ExitProcPoolSize = 8;
+var
+  { records used by AddExitProc before it allocates on the heap }
+  ExitProcPool: array[0..ExitProcPoolSize-1] of TExitProcInfo;
 
 Procedure DoExitProc;
 var
@@ -1579,7 +1640,10 @@ Begin
   ExitProcList:=P^.Next;
   ExitProc:=P^.SaveExit;
   Proc:=P^.Proc;
-  DisPose(P);
+  if P^.Pooled then
+    P^.InUse:=False
+  else
+    DisPose(P);
   Proc();
 End;
 
@@ -1587,8 +1651,23 @@ End;
 Procedure AddExitProc(Proc: TProcedure);
 var
   P : PExitProcInfo;
+  I : Longint;
 Begin
-  New(P);
+  P:=nil;
+  for I:=Low(ExitProcPool) to High(ExitProcPool) do
+    if not ExitProcPool[I].InUse then
+      begin
+      P:=@ExitProcPool[I];
+      break;
+      end;
+  if Assigned(P) then
+    P^.Pooled:=True
+  else
+    begin
+    New(P);
+    P^.Pooled:=False;
+    end;
+  P^.InUse:=True;
   P^.Next:=ExitProcList;
   P^.SaveExit:=ExitProc;
   P^.Proc:=Proc;
@@ -1774,7 +1853,11 @@ end;
 
 {$i sysheap.inc}
 
+{$IFDEF LEGACYHEAP}
+{$i oldheap.inc}
+{$ELSE}
 {$i heap.inc}
+{$ENDIF LEGACYHEAP}
 
 {*****************************************************************************
                           Thread support
@@ -1918,7 +2001,7 @@ end;
 {$endif FPC_HAS_FEATURE_FILEIO}
 
 { OS dependent low level file functions }
-{$ifdef FPC_HAS_FEATURE_FILEIO}
+{$if defined(FPC_HAS_FEATURE_FILEIO) or defined(FPC_HAS_FEATURE_TEXTIO)}
 {$i sysfile.inc}
 
 {$ifndef FPCRTL_FILESYSTEM_SINGLE_BYTE_API}
@@ -1959,6 +2042,9 @@ end;
 {$endif not FPCRTL_FILESYSTEM_SINGLE_BYTE_API}
 
 
+{$ifdef FPC_HAS_FEATURE_WIDESTRINGS}
+{$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
+
 {$ifndef FPCRTL_FILESYSTEM_TWO_BYTE_API}
 {$ifndef FPC_ANSI_TEXTFILEREC}
 procedure do_open(var f; p: pwidechar; flags: longint; pchangeable: boolean);
@@ -1996,6 +2082,9 @@ end;
 {$endif not FPC_ANSI_TEXTFILEREC}
 {$endif not FPCRTL_FILESYSTEM_TWO_BYTE_API}
 
+{$endif FPC_HAS_FEATURE_ANSISTRINGS}
+{$endif FPC_HAS_FEATURE_WIDESTRINGS}
+
 {$endif FPC_HAS_FEATURE_FILEIO}
 
 { helper for targets supporting no ansistrings, it is used
@@ -2019,7 +2108,7 @@ function min(v1,v2 : SizeInt) : SizeInt;
 
 { Typed file }
 {$i typefile.inc}
-{$endif FPC_HAS_FEATURE_FILEIO}
+{$endif defined(FPC_HAS_FEATURE_FILEIO) or defined(FPC_HAS_FEATURE_TEXTIO)}
 
 
 {*****************************************************************************
@@ -2227,239 +2316,3 @@ begin
 end;
 {$ENDIF FPC_HAS_SETCTRLBREAKHANDLER}
 
-{$ifdef cpu16}
-function AtomicIncrement (var Target: smallint) : smallint; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=InterlockedIncrement(Target);
-end;
-
-
-function AtomicDecrement (var Target: smallint) : smallint; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=InterlockedDecrement(Target);
-end;
-
-
-function AtomicCmpExchange(var Target: smallint; NewValue, Comperand: smallint): smallint; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=InterlockedCompareExchange(Target,NewValue,Comperand);
-end;
-
-
-function AtomicExchange (var Target: smallint;Source : smallint) : smallint; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=InterlockedExchange(Target,Source);
-end;
-
-function AtomicIncrement (var Target: word) : word; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=InterlockedIncrement(Target);
-end;
-
-
-function AtomicDecrement (var Target: word) : word; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=InterlockedDecrement(Target);
-end;
-
-
-function AtomicCmpExchange(var Target: word; NewValue, Comperand: word): word; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=InterlockedCompareExchange(Target, NewValue, Comperand);
-end;
-
-
-function AtomicExchange (var Target: word;Source : word) : word; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=InterlockedExchange(Target,Source);
-end;
-{$endif cpu16}
-
-function AtomicIncrement (var Target: longint) : longint; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=InterlockedIncrement(Target);
-end;
-
-
-function AtomicDecrement (var Target: longint) : longint; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=InterlockedDecrement(Target);
-end;
-
-
-function AtomicCmpExchange(var Target: longint; NewValue, Comperand: longint): longint; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=InterlockedCompareExchange(Target,NewValue, Comperand);
-end;
-
-
-function AtomicExchange (var Target: longint;Source : longint) : longint; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=InterlockedExchange(Target,Source);
-end;
-
-
-{$ifdef cpu64}
-function AtomicIncrement (var Target: int64) : int64; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=InterlockedIncrement64(Target);
-end;
-
-
-function AtomicDecrement (var Target: int64) : int64; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=InterlockedDecrement64(Target);
-end;
-
-
-function AtomicCmpExchange(var Target: int64; NewValue, Comperand: int64): int64; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=InterlockedCompareExchange64(Target,NewValue, Comperand);
-end;
-
-
-function AtomicExchange (var Target: int64;Source : int64) : int64; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-
-  Result:=InterlockedExchange64(Target,Source);
-end;
-{$endif cpu64}
-
-
-{ Pointer overloads }
-
-{$ifndef FPC_SYSTEM_DISABLE_INTERLOCK_POINTER_OVERLOAD}
-
-function AtomicIncrement (var Target: pointer) : pointer; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-{$IFDEF CPU64}
-  Result:=Pointer(InterlockedIncrement64(int64(Target)));
-{$ELSE}  
-{$IFDEF CPU16}
-  Result:=Pointer(InterlockedIncrement(smallint(Target)));
-{$ELSE}  
-  Result:=Pointer(InterlockedIncrement(Longint(Target)));
-{$ENDIF}  
-{$ENDIF}  
-end;
-
-
-function AtomicDecrement (var Target: pointer) : pointer; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-{$IFDEF CPU64}
-  Result:=Pointer(InterlockedDecrement64(Int64(Target)));
-{$ELSE}  
-{$IFDEF CPU16}
-  Result:=Pointer(InterlockedDecrement(smallint(Target)));
-{$ELSE}  
-   Result:=Pointer(InterlockedDecrement(Longint(Target)));
-{$ENDIF}
-{$ENDIF}
-end;
-
-
-function AtomicCmpExchange(var Target: pointer; NewValue, Comperand: pointer): pointer; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-{$IFDEF CPU64}
-  Result:=Pointer(InterlockedCompareExchange64(Int64(Target),Int64(NewValue), Int64(Comperand)));
-{$ELSE}  
-{$IFDEF CPU16}
-  Result:=Pointer(InterlockedCompareExchange(smallint(Target),smallint(NewValue),smallint(Comperand)));
-{$ELSE}  
-  Result:=Pointer(InterlockedCompareExchange(LongInt(Target),LongInt(NewValue), LongInt(Comperand)));
-{$ENDIF}  
-{$ENDIF}  
-end;
-
-
-function AtomicExchange(var Target: pointer;Source : pointer) : pointer; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-{$IFDEF CPU64}
-  Result:=Pointer(InterlockedExchange64(Int64(Target),Int64(Source)));
-{$ELSE}  
-{$IFDEF CPU16}
-  Result:=Pointer(InterlockedExchange(smallint(Target),smallint(Source)));
-{$ELSE}  
-  Result:=Pointer(InterlockedExchange(LongInt(Target),LongInt(Source)));
-{$ENDIF}
-{$ENDIF}
-end;
-
-{$endif FPC_SYSTEM_DISABLE_INTERLOCK_POINTER_OVERLOAD}
-
-function AtomicIncrement (var Target: Cardinal) : Cardinal; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=Cardinal(InterlockedIncrement(Longint(Target)));
-end;
-
-
-function AtomicDecrement (var Target: Cardinal) : Cardinal; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=Cardinal(InterlockedIncrement(Longint(Target)));
-end;
-
-
-function AtomicCmpExchange(var Target: Cardinal; NewValue, Comperand: Cardinal): Cardinal; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=Cardinal(InterlockedCompareExchange(Longint(Target),Longint(NewValue), Longint(Comperand)));
-end;
-
-
-function AtomicExchange (var Target: Cardinal;Source : Cardinal) : Cardinal; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=Cardinal(InterlockedExchange(Longint(Target),Longint(Source)));
-end;
-
-
-{$ifdef cpu64}
-function AtomicIncrement (var Target: qword) : qword; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=QWord(InterlockedIncrement64(Int64(Target)));
-end;
-
-
-function AtomicDecrement (var Target: qword) : qword; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=QWord(InterlockedDecrement64(int64(Target)));
-end;
-
-
-function AtomicCmpExchange(var Target: qword; NewValue, Comperand: qword): qword; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=QWord(InterlockedCompareExchange64(Int64(Target),Int64(NewValue), Int64(Comperand)));
-end;
-
-
-function AtomicExchange (var Target: qword;Source : qword) : qword; {$ifdef SYSTEMINLINE}inline;{$endif}
-
-begin
-  Result:=QWord(InterlockedExchange64(Int64(Target),Int64(Source)));
-end;
-{$endif}

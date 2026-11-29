@@ -67,11 +67,11 @@ Interface
  right and middle button}
 Function GetLastButtonRelease (button : LongInt; var x,y:LongInt): LongInt;
 
-{sets mouse's x range, with Min and Max resp. the higest and the lowest
+{sets mouse's x range, with Min and Max resp. the highest and the lowest
  column (in pixels) in between which the mouse cursor can move}
   Procedure SetMouseXRange (Min,Max:LongInt);
 
-{sets mouse's y range, with Min and Max resp. the higest and the lowest
+{sets mouse's y range, with Min and Max resp. the highest and the lowest
  row (in pixels) in between which the mouse cursor can move}
   Procedure SetMouseYRange (Min,Max:LongInt);
 
@@ -88,6 +88,15 @@ Function GetLastButtonRelease (button : LongInt; var x,y:LongInt): LongInt;
  and that the Ascii code you enter is the character that you will get on
  screen; there's no XOR'ing}
   Procedure SetMouseAscii(Ascii:Byte);
+
+Type
+  // Graphics mode cursor: the screen is ANDed with ScreenMask, then XORed with CursorMask; one Word per row
+  TMouseGraphCursorMask = packed record
+    ScreenMask, CursorMask: array[0..15] of Word;
+  end;
+
+// Set the mouse cursor shape in graphics mode, with hot spot aHotX, aHotY relative to the upper left corner.
+  Procedure SetMouseGraphCursor(aHotX, aHotY: LongInt; const aMask: TMouseGraphCursorMask);
 
 {set mouse speed in mickey's/pixel; default: horizontal: 8; vertical: 16}
   Procedure SetMouseSpeed(Horizontal ,Vertical:LongInt);
@@ -368,6 +377,32 @@ Begin
         pop     bp
   End;
 End;
+
+Procedure SetMouseGraphCursor(aHotX, aHotY: LongInt; const aMask: TMouseGraphCursorMask);
+
+var
+  lHotX, lHotY, lSeg, lOfs: Word;
+
+Begin
+  If (Not MouseFound) Then Exit;
+  lHotX := Word(aHotX);
+  lHotY := Word(aHotY);
+  lSeg := Seg(aMask);
+  lOfs := Ofs(aMask);
+  asm
+        push    es
+        mov     ax, 9
+        mov     bx, lHotX
+        mov     cx, lHotY
+        mov     dx, lOfs
+        mov     es, lSeg
+        push    bp
+        int     $33
+        pop     bp
+        pop     es
+  end;
+End;
+
 
 Procedure SetMouseHideWindow(x1,y1,x2,y2:LongInt);
 Begin

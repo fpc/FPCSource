@@ -1374,7 +1374,7 @@
     TWMQueryUIState  = TWMNoParams;
 
     TWMPaste         = TWMNoParams;
-    TWMCut 	     = TWMNoParams;	
+    TWMCut 	     = TWMNoParams;
     TWMCopy	     = TWMNoParams;
 
     TWMUIState = record
@@ -1969,6 +1969,15 @@
       Active: BOOL;
       WParamFiller : TDwordFiller;
       ThreadId: LPARAM;
+      Result: LRESULT;
+    end;
+
+    TWMNCActivate = record
+      Msg: UINT;
+      MsgFiller : TDwordFiller;
+      Active: BOOL;
+      WParamFiller : TDwordFiller;
+      Unused: LPARAM;
       Result: LRESULT;
     end;
 {$endif messagesunit}

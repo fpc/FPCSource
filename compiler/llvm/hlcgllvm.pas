@@ -33,12 +33,13 @@ uses
   cpubase, hlcgobj, cgbase, cgutils, parabase, tgobj;
 
   type
-
-    { thlcgllvm }
+    thlcgllvmhelpers = class(thlcgobjhelpers)
+      class procedure gen_proc_symbol(list: TAsmList); override;
+      class procedure gen_proc_symbol_internal(list:TAsmList);
+      class procedure record_generated_code_for_procdef(pd: tprocdef; code, data: TAsmList); override;
+     end;
 
     thlcgllvm = class(thlcgobj)
-      constructor create;
-
       procedure a_load_reg_cgpara(list: TAsmList; size: tdef; r: tregister; const cgpara: TCGPara); override;
       procedure a_load_ref_cgpara(list: TAsmList; size: tdef; const r: treference; const cgpara: TCGPara); override;
       procedure a_load_undefined_cgpara(list: TAsmList; size: tdef; const cgpara: TCGPara); override;
@@ -107,7 +108,7 @@ uses
       procedure gen_fpconstrained_intrinsic(list: TAsmList; const intrinsic: TIDString; fromsize, tosize: tdef; fromreg, toreg: tregister; roundingmode: boolean);
      public
 
-      procedure gen_proc_symbol(list: TAsmList); override;
+
       procedure handle_external_proc(list: TAsmList; pd: tprocdef; const importname: TSymStr); override;
       procedure g_proc_entry(list : TAsmList;localsize : longint;nostackframe:boolean); override;
       procedure g_proc_exit(list : TAsmList;parasize:longint;nostackframe:boolean); override;
@@ -145,7 +146,7 @@ uses
 {$endif cpuflags}
 
       { unimplemented or unnecessary routines }
-      procedure a_bit_scan_reg_reg(list: TAsmList; reverse: boolean; srcsize, dstsize: tdef; src, dst: tregister); override;
+      procedure a_bit_scan_reg_reg(list: TAsmList; reverse,not_zero: boolean; srcsize, dstsize: tdef; src, dst: tregister); override;
       procedure g_stackpointer_alloc(list: TAsmList; size: longint); override;
       procedure g_intf_wrapper(list: TAsmList; procdef: tprocdef; const labelname: string; ioffset: longint); override;
       procedure g_adjust_self_value(list: TAsmList; procdef: tprocdef; ioffset: aint); override;
@@ -182,7 +183,7 @@ implementation
     cgcpu,hlcgcpu;
 
   var
-    create_hlcodegen_cpu: TProcedure = nil;
+    create_hlcodegen_cpu: tcreate_hlcgcodegen = nil;
 
   const
     topcg2llvmop: array[topcg] of tllvmop =
@@ -194,11 +195,95 @@ implementation
        la_none, la_none);
 
 
-  constructor thlcgllvm.create;
-    begin
-      inherited
+    class procedure thlcgllvmhelpers.gen_proc_symbol_internal(list: TAsmList);
+      var
+        item: TCmdStrListItem;
+        mangledname: TSymStr;
+        asmsym: tasmsymbol;
+      begin
+        if po_external in current_procinfo.procdef.procoptions then
+          exit;
+        item:=TCmdStrListItem(current_procinfo.procdef.aliasnames.first);
+        mangledname:=current_procinfo.procdef.mangledname;
+        { predefine the real function name as local/global, so the aliases can
+          refer to the symbol and get the binding correct }
+        if (cs_profile in current_settings.moduleswitches) or
+           (po_global in current_procinfo.procdef.procoptions) then
+          asmsym:=current_asmdata.DefineAsmSymbol(mangledname,AB_GLOBAL,AT_FUNCTION,current_procinfo.procdef)
+        else
+          asmsym:=current_asmdata.DefineAsmSymbol(mangledname,AB_LOCAL,AT_FUNCTION,current_procinfo.procdef);
+        while assigned(item) do
+          begin
+            if mangledname<>item.Str then
+              list.concat(taillvmalias.create(asmsym,item.str,current_procinfo.procdef,asmsym.bind));
+            item:=TCmdStrListItem(item.next);
+          end;
+        list.concat(taillvmdecl.createdef(asmsym,current_procinfo.procdef.procsym,current_procinfo.procdef,nil,sec_code,current_procinfo.procdef.alignment));
+        current_procinfo.procdef.procstarttai:=tai(list.last);
     end;
 
+
+    class procedure thlcgllvmhelpers.gen_proc_symbol(list: TAsmList);
+      begin
+        if not(po_assembler in current_procinfo.procdef.procoptions) then
+          gen_proc_symbol_internal(list);
+      end;
+
+
+    class procedure thlcgllvmhelpers.record_generated_code_for_procdef(pd: tprocdef; code, data: TAsmList);
+      var
+        asmai, ai, endsymai, next: tai;
+        newcodelist: TAsmList;
+      begin
+        if po_assembler in pd.procoptions then
+          begin
+            if not data.Empty then
+              internalerror(2023111110);
+            { make the assembler body the argument to an inline assembly statement }
+            newcodelist:=TAsmlist.create;
+            newcodelist.concatlist(code);
+            { but hoist the ait_symbol_end for the proc definition
+              into the LLVM asmlist }
+            ai:=tai(newcodelist.first);
+            endsymai:=nil;
+            gen_proc_symbol_internal(code);
+            while assigned(ai) do
+              begin
+                { get next now in case ai gets moved to a different list }
+                next:=tai(ai.next);
+                case ai.typ of
+                  ait_symbol_end :
+                    begin
+                      if tai_symbol_end(ai).sym.typ=AT_FUNCTION then
+                        begin
+                          newcodelist.Remove(ai);
+                          endsymai:=ai;
+                        end
+                      else
+                        internalerror(2023111111);
+                      break;
+                    end;
+                  else
+                    ;
+                end;
+                ai:=next;
+              end;
+
+            if not assigned(ai) then
+              internalerror(2023111112);
+
+            asmai:=taillvm.asm_paras(newcodelist,tfplist.create);
+
+            code.Concat(asmai);
+            code.Concat(taillvm.op_none(la_unreachable));
+            code.Concat(endsymai);
+          end;
+        inherited;
+      end;
+
+
+{ ********************************* }
+{ ********************************* }
 
   procedure thlcgllvm.a_load_reg_cgpara(list: TAsmList; size: tdef; r: tregister; const cgpara: TCGPara);
     begin
@@ -1176,6 +1261,9 @@ implementation
          not docheck then
         begin
           inherited a_op_reg_reg_reg_checkoverflow(list,op,size,src1,src2,dst,false,ovloc);
+          location_reset(ovloc,LOC_REGISTER,OS_8);
+          ovloc.register:=getintregister(list,llvmbool1type);
+          a_load_const_reg(list,llvmbool1type,0,ovloc.register);
           exit;
         end;
       { extend values to twice their original width (one bit extra is enough,
@@ -1487,34 +1575,6 @@ implementation
         roundpara.done;
       exceptpara.done;
       respara.resetiftemp;
-    end;
-
-
-  procedure thlcgllvm.gen_proc_symbol(list: TAsmList);
-    var
-      item: TCmdStrListItem;
-      mangledname: TSymStr;
-      asmsym: tasmsymbol;
-    begin
-      if po_external in current_procinfo.procdef.procoptions then
-        exit;
-      item:=TCmdStrListItem(current_procinfo.procdef.aliasnames.first);
-      mangledname:=current_procinfo.procdef.mangledname;
-      { predefine the real function name as local/global, so the aliases can
-        refer to the symbol and get the binding correct }
-      if (cs_profile in current_settings.moduleswitches) or
-         (po_global in current_procinfo.procdef.procoptions) then
-        asmsym:=current_asmdata.DefineAsmSymbol(mangledname,AB_GLOBAL,AT_FUNCTION,current_procinfo.procdef)
-      else
-        asmsym:=current_asmdata.DefineAsmSymbol(mangledname,AB_LOCAL,AT_FUNCTION,current_procinfo.procdef);
-      while assigned(item) do
-        begin
-          if mangledname<>item.Str then
-            list.concat(taillvmalias.create(asmsym,item.str,current_procinfo.procdef,asmsym.bind));
-          item:=TCmdStrListItem(item.next);
-        end;
-      list.concat(taillvmdecl.createdef(asmsym,current_procinfo.procdef.procsym,current_procinfo.procdef,nil,sec_code,current_procinfo.procdef.alignment));
-      current_procinfo.procdef.procstarttai:=tai(list.last);
     end;
 
 
@@ -1849,7 +1909,7 @@ implementation
       result.def:=llvmgetcgparadef(result,true,callerside);
       if assigned(result.location^.next) then
         begin
-          { unify the result into a sinlge location; unlike for parameters,
+          { unify the result into a single location; unlike for parameters,
             we are not responsible for splitting up results into multiple
             locations }
           { set the first location to the type of the function result }
@@ -1932,7 +1992,7 @@ implementation
          reusepara then
         exit;
       { get the equivalent llvm def used to pass the parameter (e.g. a record
-        with two int64 fields for passing a record consisiting of 8 bytes on
+        with two int64 fields for passing a record consisting of 8 bytes on
         x86-64) }
       llvmparadef:=llvmgetcgparadef(para,true,calleeside);
       userecord:=
@@ -2019,7 +2079,7 @@ implementation
     end;
 
 
-  procedure thlcgllvm.a_bit_scan_reg_reg(list: TAsmList; reverse: boolean; srcsize, dstsize: tdef; src, dst: tregister);
+  procedure thlcgllvm.a_bit_scan_reg_reg(list: TAsmList; reverse,not_zero: boolean; srcsize, dstsize: tdef; src, dst: tregister);
     begin
       internalerror(2012090201);
     end;
@@ -2172,7 +2232,7 @@ implementation
               retpara.location^.llvmvalueloc:=false;
               retpara.location^.llvmloc.loc:=LOC_REGISTER;
               retpara.location^.llvmloc.reg:=rettemp.base;
-              { for the rest (normally not used, but cleaner to set it correclty) }
+              { for the rest (normally not used, but cleaner to set it correctly) }
               retpara.location^.loc:=LOC_REFERENCE;
               retpara.location^.reference.index:=rettemp.base;
               retpara.location^.reference.offset:=0;
@@ -2279,19 +2339,19 @@ implementation
     end;
 
 
-  procedure create_hlcodegen_llvm;
+  procedure create_hlcodegen_llvm(hlcgobjhelpers: thlcgobjhelpersclass);
     begin
       if not assigned(current_procinfo) or
          not(po_assembler in current_procinfo.procdef.procoptions) then
         begin
           tgobjclass:=ttgllvm;
-          hlcg:=thlcgllvm.create;
+          hlcg:=thlcgllvm.create(thlcgllvmhelpers);
           cgllvm.create_codegen
         end
       else
         begin
           tgobjclass:=orgtgclass;
-          create_hlcodegen_cpu;
+          create_hlcodegen_cpu(thlcgllvmhelpers);
           { todo: handle/remove chlcgobj }
         end;
     end;

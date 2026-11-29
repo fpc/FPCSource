@@ -35,12 +35,19 @@ Type
   PWideRec = ^TWideRec;
   TWideRec = Packed Record
     Len   : DWord;
-    First : WideChar;
   end;
 
 Const
   WideRecLen = SizeOf(TWideRec);
-  WideFirstOff = SizeOf(TWideRec)-sizeof(WideChar);
+  WideFirstOff = SizeOf(TWideRec);
+  { the most characters a Widestring can have: their byte length fits the
+    length field, a DWord, and with the length field and the terminator they
+    fit a SizeUInt -- the first bounds a 64-bit target, the second a 32-bit one }
+{$ifdef CPU64}
+  WideMaxLen = High(DWord) div sizeof(WideChar);
+{$else CPU64}
+  WideMaxLen = (High(SizeUInt)-(WideRecLen+sizeof(WideChar))) div sizeof(WideChar);
+{$endif CPU64}
 
 {
   Default WideChar <-> AnsiChar conversion is to only convert the
@@ -91,12 +98,13 @@ begin
   else
 {$endif MSWINDOWS}
     begin
-      GetMem(P,Len*sizeof(WideChar)+WideRecLen);
+      { and room for the terminating #0, which follows the characters }
+      GetMem(P,Len*sizeof(WideChar)+(WideRecLen+sizeof(WideChar)));
       If P<>Nil then
         begin
          PWideRec(P)^.Len:=Len*2;     { Initial length }
-         PWideRec(P)^.First:=#0;      { Terminating #0 }
          inc(p,WideFirstOff);         { Points to widestring now }
+         PWideChar(P)^:=#0;           { Terminating #0 }
         end
       else
         WideStringError;
@@ -110,19 +118,24 @@ Procedure fpc_WideStr_Decr_Ref (Var S : Pointer);[Public,Alias:'FPC_WIDESTR_DECR
   Decreases the ReferenceCount of a non constant widestring;
   If the reference count is zero, deallocate the widestring;
 }
+Var
+  p: pointer;
 Begin
-  If S=Nil then
+  p:=S;
+  If p=Nil then
     exit;
+  { cleared first, as an ansistring is: freeing can run a hook of the memory
+    manager, which must not see the variable hold what is being freed }
+  S:=Nil;
 {$ifdef MSWINDOWS}
   if winwidestringalloc then
-    SysFreeString(S)
+    SysFreeString(p)
   else
 {$endif MSWINDOWS}
     begin
-      Dec (S,WideFirstOff);
-      Freemem(S);
+      Dec (p,WideFirstOff);
+      Freemem(p);
     end;
-  S:=Nil;
 end;
 
 { alias for internal use }
@@ -176,26 +189,17 @@ begin
 end;
 
 
-Function fpc_WideStr_To_AnsiStr (const S2 : WideString{$ifdef FPC_HAS_CPSTRING};cp : TSystemCodePage{$endif FPC_HAS_CPSTRING}): AnsiString; compilerproc;
+Function fpc_WideStr_To_AnsiStr (const S2 : WideString;cp : TSystemCodePage): AnsiString; compilerproc;
 {
   Converts a WideString to an AnsiString
 }
 Var
   Size : SizeInt;
-{$ifndef FPC_HAS_CPSTRING}
-  cp : TSystemCodePage;
-{$endif FPC_HAS_CPSTRING}
 begin
-{$ifndef FPC_HAS_CPSTRING}
-  cp:=DefaultSystemCodePage;
-{$endif FPC_HAS_CPSTRING}
   result:='';
   Size:=Length(S2);
   if Size>0 then
-  begin
-    cp:=TranslatePlaceholderCP(cp);
-    widestringmanager.Wide2AnsiMoveProc(PWideChar(Pointer(S2)),result,cp,Size);
-  end;
+    widestringmanager.Wide2AnsiMoveProc(PWideChar(Pointer(S2)),result,TranslatePlaceholderCP(cp),Size);
 end;
 
 
@@ -500,12 +504,15 @@ Var
 begin
    if (l>0) then
     begin
+      { before any size is computed from it }
+      if l>WideMaxLen then
+        WideStringError;
       if Pointer(S)=nil then
        begin
          { Need a complete new widestring...}
          Pointer(s):=NewWideString(l);
        end
-      { windows doesn't support reallocing widestrings, this code
+      { windows doesn't support reallocating widestrings, this code
         is anyways subject to be removed because widestrings shouldn't be
         ref. counted anymore (FK) }
       else
@@ -516,10 +523,17 @@ begin
               True
               then
         begin
-          Dec(Pointer(S),WideFirstOff);
-          if SizeUInt(L*sizeof(WideChar)+WideRecLen)>MemSize(Pointer(S)) then
-              reallocmem(pointer(S), L*sizeof(WideChar)+WideRecLen);
-          Inc(Pointer(S), WideFirstOff);
+          { through a local, as an ansistring is: the variable holds the
+            string, not its allocation, while that is reallocated }
+          Temp:=Pointer(S)-WideFirstOff;
+          if SizeUInt(L*sizeof(WideChar)+(WideRecLen+sizeof(WideChar)))>MemSize(Temp) then
+            begin
+              { nil when the memory manager cannot grow the block: an error,
+                as a failed allocation in NewWideString is }
+              if reallocmem(Temp, L*sizeof(WideChar)+(WideRecLen+sizeof(WideChar)))=nil then
+                WideStringError;
+              Pointer(S):=Temp+WideFirstOff;
+            end;
         end
       else
         begin
@@ -694,7 +708,7 @@ end;
 
 
 
-Procedure {$ifdef VER3_0}Delete{$else}fpc_widestr_delete{$endif}(Var S : WideString; Index,Size: SizeInt);
+Procedure fpc_widestr_delete(Var S : WideString; Index,Size: SizeInt);
 Var
   LS : SizeInt;
 begin
@@ -714,7 +728,7 @@ begin
 end;
 
 
-Procedure {$ifdef VER3_0}Insert{$else}fpc_widestr_insert{$endif}(Const Source : WideString; Var S : WideString; Index : SizeInt);
+Procedure fpc_widestr_insert(Const Source : WideString; Var S : WideString; Index : SizeInt);
 var
   Temp : WideString;
   LS : SizeInt;
@@ -743,7 +757,7 @@ begin
 end;
 
 
-Procedure {$ifdef FPC_HAS_CPSTRING}fpc_setstring_widestr_pwidechar{$else}SetString{$endif}(Out S : WideString; Buf : PWideChar; Len : SizeInt); {$ifdef FPC_HAS_CPSTRING} compilerproc; {$endif FPC_HAS_CPSTRING}
+Procedure fpc_setstring_widestr_pwidechar(Out S : WideString; Buf : PWideChar; Len : SizeInt); compilerproc;
 begin
   SetLength(S,Len);
   If (Buf<>Nil) and (Len>0) then
@@ -751,7 +765,7 @@ begin
 end;
 
 
-Procedure {$ifdef FPC_HAS_CPSTRING}fpc_setstring_widestr_pansichar{$else}SetString{$endif}(Out S : WideString; Buf : PAnsiChar; Len : SizeInt); {$ifdef FPC_HAS_CPSTRING} compilerproc; {$endif FPC_HAS_CPSTRING}
+Procedure fpc_setstring_widestr_pansichar(Out S : WideString; Buf : PAnsiChar; Len : SizeInt); compilerproc;
 begin
   If (Buf<>Nil) and (Len>0) then
     widestringmanager.Ansi2WideMoveProc(Buf,DefaultSystemCodePage,S,Len)
@@ -774,6 +788,38 @@ begin
       Val(SS,fpc_Val_Real_WideStr,code);
     end;
 end;
+
+
+{$ifndef CPU16}
+Function fpc_Val_Single_WideStr(Const S : WideString; out Code : ValSInt): Single; [public, alias:'FPC_VAL_SINGLE_WIDESTR']; compilerproc;
+Var
+  SS: ShortString;
+begin
+  fpc_Val_Single_WideStr := 0;
+  if length(S)>255 then
+    code:=256
+  else
+    begin
+      SS:=ShortString(S);
+      fpc_Val_Single_WideStr:=val_single(SS,code);
+    end;
+end;
+
+
+Function fpc_Val_Double_WideStr(Const S : WideString; out Code : ValSInt): Double; [public, alias:'FPC_VAL_DOUBLE_WIDESTR']; compilerproc;
+Var
+  SS: ShortString;
+begin
+  fpc_Val_Double_WideStr := 0;
+  if length(S)>255 then
+    code:=256
+  else
+    begin
+      SS:=ShortString(S);
+      fpc_Val_Double_WideStr:=val_double(SS,code);
+    end;
+end;
+{$endif CPU16}
 {$endif}
 
 function fpc_val_enum_widestr(str2ordindex:pointer;const s:widestring;out code:valsint):longint;compilerproc;
@@ -815,7 +861,7 @@ begin
   else
     begin
       SS:=ShortString(S);
-      Val(SS,fpc_Val_UInt_WideStr,code);
+      fpc_Val_UInt_WideStr := int_Val_UInt_ShortStr({$ifndef VER3_2}DestSize,{$endif VER3_2}SS,Code);
     end;
 end;
 

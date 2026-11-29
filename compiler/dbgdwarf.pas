@@ -22,7 +22,7 @@
 {
   This units contains support for DWARF debug info generation.
 
-  Currently a lot of code looks like being mergable with dbgstabs. This might
+  Currently a lot of code looks like being mergeable with dbgstabs. This might
   change however when improved dwarf info is generated, so the stuff shouldn't be
   merged yet. (FK)
 
@@ -53,6 +53,8 @@ interface
       puint = cardinal;
       pint = longint;
       {$endif avr}
+
+      TTaiArr = array of tai;
 
       TDwarfFile = record
         Index: integer;
@@ -142,12 +144,17 @@ interface
         // when insertmoduleinfo is called.
         generated_lineinfo: boolean;
 
+        cur_struct_def: tabstractrecorddef;
         vardatadef: trecorddef;
+        appending_variant: boolean;
+
 
         procedure set_use_64bit_headers(state: boolean);
         property use_64bit_headers: Boolean read _use_64bit_headers write set_use_64bit_headers;
 
+        function get_sym_dwarf_labs(sym:tsym; ownerdef: tdef; force_write: boolean): PDwarfHashSetItem;
         function get_def_dwarf_labs(def:tdef): PDwarfHashSetItem;
+        function def_dwarf_member_lab(def:tdef; ownerdef: tdef; force_write: boolean) : tasmsymbol;
 
         function is_fbreg(reg:tregister):boolean;
 
@@ -163,6 +170,7 @@ interface
         procedure append_labelentry_dataptr_abs(attr : tdwarf_attribute;sym : tasmsymbol);
         procedure append_labelentry_dataptr_rel(attr : tdwarf_attribute;sym,endsym : tasmsymbol);
         procedure append_labelentry_dataptr_common(attr : tdwarf_attribute);
+        procedure append_tai_tai_entry(attr: tdwarf_attribute; form: tdwarf_form; tai: array of tai);
         procedure append_pointerclass(list:TAsmList;def:tpointerdef);
         procedure append_proc_frame_base(list:TAsmList;def:tprocdef);
 {$ifdef i8086}
@@ -184,6 +192,7 @@ interface
         procedure appendprocdef(list:TAsmList;def:tprocdef);override;
 
         function  get_symlist_sym_offset(symlist: ppropaccesslistitem; out sym: tabstractvarsym; out offset: pint): boolean;
+        function  get_symlist_sym_locexpr(src_sym: tsym; symlist: ppropaccesslistitem; out sym: tabstractvarsym; var ownerdef: tdef; out locexpr: TTaiArr): boolean;
         procedure appendsym_var(list:TAsmList;sym:tabstractnormalvarsym);
         procedure appendsym_var_with_name_type_offset(list:TAsmList; sym:tabstractnormalvarsym; const name: string; def: tdef; offset: pint; const flags: tdwarfvarsymflags);
         { used for fields and properties mapped to fields }
@@ -199,7 +208,10 @@ interface
         procedure appendsym_type(list:TAsmList;sym:ttypesym);override;
         procedure appendsym_label(list:TAsmList;sym:tlabelsym);override;
         procedure appendsym_absolute(list:TAsmList;sym:tabsolutevarsym);override;
+        function  appendsym_property_d6(list:TAsmList;sym:tpropertysym; ownerdef: tdef): boolean;
         procedure appendsym_property(list:TAsmList;sym:tpropertysym);override;
+
+        procedure appendtai(list:TAsmList; tai: array of tai);
 
         function symdebugname(sym:tsym): String; virtual;
         function symname(sym: tsym; manglename: boolean): String; virtual;
@@ -210,6 +222,8 @@ interface
         procedure finish_children;
         procedure finish_entry;
         procedure finish_lineinfo;
+
+        procedure insert_cu_header_after_version;virtual;
       public
         constructor Create;override;
         destructor Destroy;override;
@@ -258,8 +272,18 @@ interface
         function  dwarf_version: Word; override;
       end;
 
+      { TDebugInfoDwarf4 }
 
       TDebugInfoDwarf4 = class(TDebugInfoDwarf3)
+      public
+        function  dwarf_version: Word; override;
+      end;
+
+      { TDebugInfoDwarf5 }
+
+      TDebugInfoDwarf5 = class(TDebugInfoDwarf4)
+      protected
+        procedure insert_cu_header_after_version; override;
       public
         function  dwarf_version: Word; override;
       end;
@@ -268,18 +292,30 @@ interface
 implementation
 
     uses
-      sysutils,cutils,cfileutl,constexp,
+      cdynset,sysutils,cutils,cfileutl,constexp,
       version,globals,verbose,systems,
       cpubase,cpuinfo,paramgr,
       fmodule,
       defutil,symtable,symcpu,ppu
+{$ifdef wasm}
+      ,aasmcpu
+{$endif wasm}
 {$ifdef OMFOBJSUPPORT}
       ,dbgcodeview
 {$endif OMFOBJSUPPORT}
       ;
 
     const
+{$ifdef WASM}
+      { WasmTime's debugger requires that:
+        (LINE_BASE<=0) and (SignedInt8(LINE_BASE + LINE_RANGE) > 0),
+        so we use different values for WebAssembly }
+      LINE_BASE   = 0;
+      LINE_RANGE  = 127;
+{$else WASM}
       LINE_BASE   = 1;
+      LINE_RANGE  = 255;
+{$endif WASM}
       OPCODE_BASE = 13;
 
     const
@@ -434,6 +470,21 @@ implementation
         Dispose(SI);
       end;
 
+    function IsOrgDefOf(real_def: tabstractrecorddef; maybe_org: tdef): boolean;
+      begin
+        Result := false;
+        if not(maybe_org is tabstractrecorddef) then
+          exit;
+        while (real_def.orgdef <> nil) and (real_def.orgdef is tabstractrecorddef) do
+          begin
+            real_def := tabstractrecorddef(real_def.orgdef);
+            if real_def = maybe_org then
+              begin
+                Result := True;
+                exit;
+              end;
+          end;
+      end;
 
 {****************************************************************************
                               TDwarfLabHashSet
@@ -459,6 +510,7 @@ implementation
     destructor TDirIndexItem.Destroy;
       begin
         FFiles.Free;
+        FFiles := nil;
         inherited Destroy;
       end;
 
@@ -639,6 +691,57 @@ implementation
            end;
       end;
 
+      function TDebugInfoDwarf.get_sym_dwarf_labs(sym: tsym; ownerdef: tdef; force_write: boolean): PDwarfHashSetItem;
+        type
+          TKey = record
+            s: tsym;
+            d: tdef;
+          end;
+        var
+          k: TKey;
+        begin
+        k.s := sym;
+        k.d := ownerdef;
+        result:=PDwarfHashSetItem(dwarflabels.FindOrAdd(@k,sizeof(k)));
+
+        if not assigned(result^.HashSetItem.Data) then
+          begin
+            result^.HashSetItem.Data:=self;
+
+            if not( (sym is tfieldvarsym) and (sym.owner.symtabletype in [objectsymtable,recordsymtable]) ) then
+              Internalerror(2026050100);
+
+            if not(tf_dwarf_only_local_labels in target_info.flags) and
+               not(sym.visibility in [vis_private, vis_strictprivate]) and
+               assigned(ownerdef.typesym) then
+              begin
+                if not(ownerdef.owner.iscurrentunit) and
+                   (ds_dwarf_dbg_info_written in ownerdef.defstates) and
+                   not force_write then
+                  begin
+                    // refer to info in other unit
+                    result^.lab:=current_asmdata.RefAsmSymbol(make_mangledname('DBG',sym.owner,symname(sym, true),ownerdef.typesym.Name),AT_METADATA);
+                  end
+                else
+                  begin
+                    if (ownerdef.owner.iscurrentunit) then begin
+                      // create dwarf info in this unit
+                      result^.lab:=current_asmdata.DefineAsmSymbol(make_mangledname('DBG',sym.owner,symname(sym, true),ownerdef.typesym.Name),AB_GLOBAL,AT_METADATA,voidpointertype);
+                    end
+                    else
+                    begin
+                      // write a local copy of dwarf for symbol from other unit (other unit without dwarf info)
+                      current_asmdata.getaddrlabel(TAsmLabel(pointer(result^.lab)));
+                    end;
+                  end;
+              end
+            else
+              begin
+                current_asmdata.getaddrlabel(TAsmLabel(pointer(result^.lab)));
+              end;
+          end;
+        end;
+
 
     function TDebugInfoDwarf.get_def_dwarf_labs(def:tdef): PDwarfHashSetItem;
       var
@@ -710,6 +813,78 @@ implementation
           end;
       end;
 
+    function TDebugInfoDwarf.def_dwarf_member_lab(def: tdef; ownerdef: tdef; force_write: boolean): tasmsymbol;
+      type
+        TKey = record
+          s: tdef;
+          d: tdef;
+        end;
+      var
+        k: TKey;
+        data: PDwarfHashSetItem;
+        symn: String;
+      begin
+        { labels for object/record member. Members are written for each unique alias.
+          "type R2 = type R2;"
+
+          ownerdef is the actual aliased type. This is required because
+          def.owner.defowner always points to the "orgdef" (un-aliased original type)
+
+          Methods are written for each alias(copy), so the ownerdef is used to see if
+          the info for this method has been written or not.
+
+          When the owner writes the method (and needs the label to place in code,
+          rather than the ref-label) then it may already have
+          ds_dwarf_dbg_info_written and sets force_write to indicate this.
+          When the method is referenced (e.g. by a property) the state of the owner
+          is used.
+        }
+        k.s := def;
+        k.d := ownerdef;
+        data:=PDwarfHashSetItem(dwarflabels.FindOrAdd(@k,sizeof(k)));
+
+        if not assigned(data^.HashSetItem.Data) then
+          begin
+            { Mark as initialised }
+            data^.HashSetItem.Data:=self;
+
+            if not (def is tprocdef) then
+              Internalerror(2026110100);
+
+            if not(tf_dwarf_only_local_labels in target_info.flags) and
+               not(tprocdef(def).procsym.visibility in [vis_private, vis_strictprivate]) then
+              begin
+                symn:=symname(tprocdef(def).procsym, true);
+                symn:=symn+tprocdef(def).mangledprocparanames(0);
+
+                if not(ownerdef.owner.iscurrentunit) and
+                   (ds_dwarf_dbg_info_written in ownerdef.defstates) and
+                   not force_write then
+                  begin
+                    // refer to info in other unit
+                    data^.lab:=current_asmdata.RefAsmSymbol(make_mangledname('DBG',tprocdef(def).procsym.owner,symn,ownerdef.typesym.Name),AT_METADATA);
+                  end
+                else
+                  begin
+                    if (ownerdef.owner.iscurrentunit) then begin
+                      // create dwarf info in this unit
+                      data^.lab:=current_asmdata.DefineAsmSymbol(make_mangledname('DBG',tprocdef(def).procsym.owner,symn,ownerdef.typesym.Name),AB_GLOBAL,AT_METADATA,voidpointertype);
+                    end
+                    else
+                    begin
+                      // write a local copy of dwarf for symbol from other unit (other unit without dwarf info)
+                      current_asmdata.getaddrlabel(TAsmLabel(pointer(data^.lab)));
+                    end;
+                  end;
+              end
+            else
+              begin
+                current_asmdata.getaddrlabel(TAsmLabel(pointer(data^.lab)));
+              end;
+          end;
+        result := data^.lab;
+      end;
+
     function TDebugInfoDwarf.is_fbreg(reg: tregister): boolean;
       begin
 {$if defined(i8086)}
@@ -772,12 +947,35 @@ implementation
 
 
     procedure TDebugInfoDwarf.enum_membersyms_callback(p:TObject; arg: pointer);
+      var
+        labsym: TAsmSymbol;
+        ownerdef: tdef;
       begin
+        ownerdef := tdef(arg);
+        if (not appending_variant) and
+           (tsym(p).typ in [fieldvarsym]) and
+           (tsym(p).owner.symtabletype in [objectsymtable,recordsymtable]) and
+           (not (sp_static in tsym(p).symoptions) or (tsym(p).visibility=vis_hidden))
+           then
+          begin
+            labsym:=get_sym_dwarf_labs(tsym(p), ownerdef, True)^.lab;
+
+            case labsym.bind of
+              AB_GLOBAL:
+                current_asmdata.asmlists[al_dwarf_info].concat(tai_symbol.create_global(labsym,0));
+              AB_LOCAL:
+                current_asmdata.asmlists[al_dwarf_info].concat(tai_symbol.create(labsym,0));
+              else
+                internalerror(2013082001);
+            end;
+          end;
+
         case tsym(p).typ of
           fieldvarsym:
             appendsym_fieldvar(TAsmList(arg),tfieldvarsym(p));
           propertysym:
-            appendsym_property(TAsmList(arg),tpropertysym(p));
+            if not appendsym_property_d6(TAsmList(arg),tpropertysym(p), ownerdef) then
+              appendsym_property(TAsmList(arg),tpropertysym(p));
           constsym:
             appendsym_const_member(TAsmList(arg),tconstsym(p),true);
           else
@@ -1004,7 +1202,8 @@ implementation
     procedure TDebugInfoDwarf.append_labelentry_ref(attr : tdwarf_attribute;sym : tasmsymbol);
       begin
         AddConstToAbbrev(ord(attr));
-        if not(tf_dwarf_only_local_labels in target_info.flags) then
+        if not(tf_dwarf_only_local_labels in target_info.flags) and
+           (sym.bind <> AB_LOCAL) then
           append_labelentry_addr_ref(sym)
         else
           begin
@@ -1050,7 +1249,7 @@ implementation
 
     procedure TDebugInfoDwarf.append_proc_frame_base(list: TAsmList;
       def: tprocdef);
-{$ifdef i8086}
+{$if defined(i8086)}
       var
         dreg: longint;
         blocksize: longint;
@@ -1072,14 +1271,36 @@ implementation
         append_block1(DW_AT_frame_base,blocksize);
         current_asmdata.asmlists[al_dwarf_info].concatlist(templist);
         templist.free;
+        templist := nil;
       end;
-{$else i8086}
+{$elseif defined(wasm)}
+      var
+        blocksize: longint;
+        templist: TAsmList;
+      begin
+        with tcpuprocdef(def).frame_pointer_ref do
+          if (base=NR_LOCAL_STACK_POINTER_REG) and
+             (index=NR_NO) then
+            begin
+              templist:=TAsmList.create;
+              templist.concat(tai_const.create_8bit(ord(DW_OP_WASM_location)));
+              templist.concat(tai_const.create_8bit(0)); { wasm local }
+              templist.concat(tai_const.create_uleb128bit(offset));
+              templist.concat(tai_const.create_8bit(ord(DW_OP_stack_value)));
+              blocksize:=3+Lengthuleb128(offset);
+              append_block1(DW_AT_frame_base,blocksize);
+              current_asmdata.asmlists[al_dwarf_info].concatlist(templist);
+              templist.free;
+              templist := nil;
+            end;
+      end;
+{$else}
       begin
         { problem: base reg isn't known here
           DW_AT_frame_base,DW_FORM_block1,1
         }
       end;
-{$endif i8086}
+{$endif}
 
 
 {$ifdef i8086}
@@ -1112,6 +1333,7 @@ implementation
         append_block1(DW_AT_segment,blocksize);
         current_asmdata.asmlists[al_dwarf_info].concatlist(templist);
         templist.free;
+        templist := nil;
       end;
 {$endif i8086}
 
@@ -1472,6 +1694,7 @@ implementation
       var
         hp : tenumsym;
         i  : integer;
+        entryform : Tdwarf_form;
       begin
         if assigned(def.typesym) then
           append_entry(DW_TAG_enumeration_type,true,[
@@ -1483,8 +1706,47 @@ implementation
             DW_AT_byte_size,DW_FORM_data1,def.size
             ]);
         if assigned(def.basedef) then
-          append_labelentry_ref(DW_AT_type,def_dwarf_lab(def.basedef));
+          append_labelentry_ref(DW_AT_type,def_dwarf_lab(def.basedef))
+        else if dwarf_version>=3 then
+          case def.size of
+            1:
+               if def.min<0 then
+                 append_labelentry_ref(DW_AT_type,def_dwarf_lab(s8inttype))
+               else
+                 append_labelentry_ref(DW_AT_type,def_dwarf_lab(u8inttype));
+            2:
+               if def.min<0 then
+                 append_labelentry_ref(DW_AT_type,def_dwarf_lab(s16inttype))
+               else
+                 append_labelentry_ref(DW_AT_type,def_dwarf_lab(u16inttype));
+            4:
+               if def.min<0 then
+                 append_labelentry_ref(DW_AT_type,def_dwarf_lab(s32inttype))
+               else
+                 append_labelentry_ref(DW_AT_type,def_dwarf_lab(u32inttype));
+            8:
+               if def.min<0 then
+                 append_labelentry_ref(DW_AT_type,def_dwarf_lab(s64inttype))
+               else
+                 append_labelentry_ref(DW_AT_type,def_dwarf_lab(u64inttype));
+            else
+              Internalerror(2025041701);
+          end;
+
         finish_entry;
+
+        case def.size of
+          1:
+             entryform:=DW_FORM_data1;
+          2:
+             entryform:=DW_FORM_data2;
+          4:
+             entryform:=DW_FORM_data4;
+          8:
+             entryform:=DW_FORM_data8;
+        else
+          Internalerror(2025041601);
+        end;
 
         { write enum symbols }
         for i := 0 to def.symtable.SymList.Count - 1 do
@@ -1497,7 +1759,7 @@ implementation
               break;
             append_entry(DW_TAG_enumerator,false,[
               DW_AT_name,DW_FORM_string,symname(hp, false)+#0,
-              DW_AT_const_value,DW_FORM_data4,hp.value
+              DW_AT_const_value,entryform,hp.value
             ]);
             finish_entry;
           end;
@@ -1583,6 +1845,9 @@ implementation
 
     procedure TDebugInfoDwarf.appenddef_record(list:TAsmList;def:trecorddef);
       begin
+        if assigned(def.objrealname) then
+          appenddef_record_named(list,def,def.objrealname^)
+        else
         if assigned(def.objname) then
           appenddef_record_named(list,def,def.objname^)
         else
@@ -1591,6 +1856,8 @@ implementation
 
 
     procedure TDebugInfoDwarf.appenddef_record_named(list:TAsmList;def:trecorddef;const name: shortstring);
+      var
+        d: tabstractrecorddef;
       begin
         if (name<>'') then
           append_entry(DW_TAG_structure_type,true,[
@@ -1602,12 +1869,17 @@ implementation
             DW_AT_byte_size,DW_FORM_udata,def.size
             ]);
         finish_entry;
-        def.symtable.symList.ForEachCall(@enum_membersyms_callback,nil);
+        def.symtable.symList.ForEachCall(@enum_membersyms_callback,def);
         { don't know whether external record declaration is allow but if it so then
           do the same as we do for other object types - skip procdef info generation
           for external defs (Paul Ishenin) }
         if not(oo_is_external in def.objectoptions) then
-          write_symtable_procdefs(current_asmdata.asmlists[al_dwarf_info],def.symtable);
+          begin
+            d := cur_struct_def;
+            cur_struct_def := tabstractrecorddef(def);
+            write_symtable_procdefs(current_asmdata.asmlists[al_dwarf_info],def.symtable);
+            cur_struct_def := d;
+          end;
         finish_children;
       end;
 
@@ -1957,15 +2229,18 @@ implementation
         st             : tsymtable;
         vmtoffset      : pint;
         in_currentunit : boolean;
+        is_method      : boolean;
+        labsym: tasmsymbol;
       begin
         { only write debug info for procedures defined in the current module,
           except in case of methods (gcc-compatible)
         }
         in_currentunit:=def.in_currentunit;
+        is_method := def.owner.symtabletype in [objectsymtable,recordsymtable];
 
         if not in_currentunit and
-          not (def.owner.symtabletype in [objectsymtable,recordsymtable]) then
-          exit;
+          not is_method then
+         exit;
 
         { happens for init procdef of units without init section }
         if in_currentunit and
@@ -1977,12 +2252,13 @@ implementation
 
         { Procdefs are not handled by the regular def writing code, so
           dbg_state is not set/checked for them. Do it here.  }
-        if (def.dbg_state in [dbg_state_writing,dbg_state_written]) then
+        if (def.dbg_state in [dbg_state_writing,dbg_state_written]) and
+           not is_method then
           exit;
         defnumberlist.Add(def);
 
         { Write methods and only in the scope of their parent objectdefs.  }
-        if (def.owner.symtabletype in [objectsymtable,recordsymtable]) then
+        if is_method then
           begin
             { this code can also work for nested procdefs, but is not yet
               activated for those because there is no clear advantage yet to
@@ -1993,9 +2269,31 @@ implementation
             while assigned(st.defowner) and
                   (tdef(st.defowner).typ = procdef) do
               st:=tprocdef(st.defowner).owner;
-            if assigned(st) and
-               (tdef(st.defowner).dbg_state<>dbg_state_writing) then
-              exit;
+
+            if (cur_struct_def = nil) or not IsOrgDefOf(cur_struct_def, tdef(def.owner.defowner)) then
+              begin
+                if assigned(st) and
+                   (tdef(st.defowner).dbg_state<>dbg_state_writing) then
+                  exit;
+              end;
+
+            if not(def.procsym.visibility=vis_hidden) and
+               (def.proctypeoption in [potype_procedure, potype_function]) then
+              begin
+                if (cur_struct_def <> nil) then
+                  labsym:=def_dwarf_member_lab(def, cur_struct_def, True)
+                else
+                  labsym:=def_dwarf_lab(def);
+                case labsym.bind of
+                  AB_GLOBAL:
+                    current_asmdata.asmlists[al_dwarf_info].concat(tai_symbol.create_global(labsym,0));
+                  AB_LOCAL:
+                    current_asmdata.asmlists[al_dwarf_info].concat(tai_symbol.create(labsym,0));
+                  else
+                    internalerror(2013082001);
+                end;
+              end;
+
          end;
 
         def.dbg_state:=dbg_state_writing;
@@ -2008,13 +2306,16 @@ implementation
           append_entry(DW_TAG_subprogram,true,
             [DW_AT_name,DW_FORM_string,def.mangledname+#0]);
 
-        if (ds_dwarf_cpp in current_settings.debugswitches) and (def.owner.symtabletype in [objectsymtable,recordsymtable]) then
+        if (ds_dwarf_cpp in current_settings.debugswitches) and (is_method) then
           begin
             { If C++ emulation is enabled, add DW_AT_linkage_name attribute for methods.
               LLDB uses it to display fully qualified method names.
               Add a simple C++ mangled name without params to achieve at least "Class::Method()"
               instead of just "Method" in LLDB. }
-            s:=tabstractrecorddef(def.owner.defowner).objrealname^;
+            if cur_struct_def <> nil then
+              s:=cur_struct_def.objrealname^
+            else
+              s:=tabstractrecorddef(def.owner.defowner).objrealname^;
             procentry:=Format('_ZN%d%s', [Length(s), s]);
             s:=symname(def.procsym, false);
             procentry:=Format('%s%d%sEv'#0, [procentry, Length(s), s]);
@@ -2063,7 +2364,7 @@ implementation
           end;
 
         { accessibility: public/private/protected }
-        if (def.owner.symtabletype in [objectsymtable,recordsymtable]) then
+        if is_method then
           append_visibility(def.visibility);
 
         { Return type.  }
@@ -2149,10 +2450,165 @@ implementation
           end;
 
         finish_children;
+        if def.dbg_state=dbg_state_writing then
+          def.dbg_state:=dbg_state_written;
       end;
 
 
-    function TDebugInfoDwarf.get_symlist_sym_offset(symlist: ppropaccesslistitem; out sym: tabstractvarsym; out offset: pint): boolean;
+    function ResolveInheritedOrgDef(real_def, org_def: tdef): tdef;
+      begin
+        Result := org_def;
+        if not (real_def is tabstractrecorddef) then
+          exit;
+        while real_def <> nil do
+          begin
+            if (real_def=org_def) or IsOrgDefOf(tabstractrecorddef(real_def), org_def) then
+              begin
+                Result := real_def;
+                exit;
+              end;
+            if not (real_def is tobjectdef) then
+              exit;
+            real_def := tobjectdef(real_def).childof;
+          end;
+      end;
+
+      function TDebugInfoDwarf.get_symlist_sym_locexpr(src_sym: tsym; symlist: ppropaccesslistitem;
+          out sym: tabstractvarsym; var ownerdef: tdef; out locexpr: TTaiArr): boolean;
+      var
+        elesize : pint;
+        currdef : tdef;
+        currpacked, in_array: boolean;
+        bitoffset: longint;
+      begin
+        result:=false;
+        locexpr:=nil;
+        sym:=nil;
+        if not assigned(symlist) then
+          exit;
+        currdef:=nil;
+        bitoffset := 0;
+        in_array := false;
+        currpacked := (src_sym.Owner is tabstractrecordsymtable) and
+           (tabstractrecordsymtable(src_sym.owner).usefieldalignment=bit_alignment);
+
+        repeat
+          case symlist^.sltype of
+            sl_load:
+              begin
+                if assigned(sym) then
+                  internalerror(2009031203);
+                if not(symlist^.sym.typ in [fieldvarsym]) then
+                  { can't handle... }
+                  exit;
+                sym:=tabstractvarsym(symlist^.sym);
+                currdef:=tabstractvarsym(sym).vardef;
+                ownerdef:=ResolveInheritedOrgDef(ownerdef, tdef(sym.Owner.defowner));
+                in_array := false;
+              end;
+            sl_subscript:
+              begin
+                if not assigned(currdef) then
+                  internalerror(2009031301);
+                if (symlist^.sym.typ<>fieldvarsym) then
+                  internalerror(2009031202);
+                if sym <> nil then  // if this is in an array we only have currdef
+                  begin
+                  if currpacked then
+                    bitoffset := bitoffset + tfieldvarsym(sym).fieldoffset
+                  else
+                    bitoffset := bitoffset + tfieldvarsym(sym).fieldoffset * 8;
+                  end;
+                currpacked := is_packed_record_or_object(currdef);
+                sym:=tfieldvarsym(symlist^.sym);
+                ownerdef:=ResolveInheritedOrgDef(currdef, tdef(sym.Owner.defowner));
+                currdef:=sym.vardef;
+                in_array := false;
+              end;
+            sl_absolutetype,
+            sl_typeconv:
+              begin
+                currdef:=symlist^.def;
+                { ignore, these don't change the address }
+              end;
+            sl_vec:
+              begin
+                if not assigned(currdef) then
+                  internalerror(2009031201);
+                if not in_array then
+                  begin
+                  if bitoffset mod 8 <> 0 then // the outer array always starts on a full boundary
+                    internalerror(2026042900);
+                  { add offset to array }
+                  if currpacked then
+                    bitoffset := bitoffset + tfieldvarsym(sym).fieldoffset
+                  else
+                    bitoffset := bitoffset + tfieldvarsym(sym).fieldoffset * 8;
+                  currpacked := false;
+                  sym := nil;
+                  end;
+                case currdef.typ of
+                  arraydef:
+                    begin
+                      in_array := true;
+                      if not is_packed_array(currdef) then
+                        elesize:=tarraydef(currdef).elesize * 8
+                      else
+                        begin
+                          elesize:=tarraydef(currdef).elepackedbitsize;
+                        end;
+                      inc(bitoffset,(symlist^.value.svalue-tarraydef(currdef).lowrange)*elesize);
+                      currdef:=tarraydef(currdef).elementdef;
+                      currpacked := is_packed_record_or_object(currdef);
+                    end;
+                  stringdef:
+                    begin
+                      sym := nil;
+                      exit;
+                    end;
+                  else
+                    internalerror(2022070501);
+                end;
+              end;
+            else
+              internalerror(2009031403);
+          end;
+          symlist:=symlist^.next;
+        until not assigned(symlist);
+
+        if in_array then
+          begin
+          sym:=nil;
+          exit;
+          end;
+
+        if not assigned(sym) then
+          internalerror(2009031205);
+
+        if bitoffset <> 0 then
+          begin
+            if bitoffset mod 8 <> 0 then
+              begin
+                SetLength(locexpr, 1);
+                locexpr[0] := tai_const.create_8bit(ord(DW_OP_push_object_address));
+                locexpr[1] := tai_const.create_8bit(ord(DW_OP_const1u));
+                locexpr[2] := tai_const.create_uleb128bit(bitoffset);
+                locexpr[3] := tai_const.create_8bit(ord(DW_OP_bit_offset));
+              end
+          else
+            begin
+              SetLength(locexpr, 3);
+              locexpr[0] := tai_const.create_8bit(ord(DW_OP_push_object_address));
+              locexpr[1] := tai_const.create_8bit(ord(DW_OP_plus_uconst));
+              locexpr[2] := tai_const.create_uleb128bit(bitoffset div 8);
+            end;
+        end;
+
+        result:=true;
+      end;
+
+      function TDebugInfoDwarf.get_symlist_sym_offset(symlist: ppropaccesslistitem; out
+          sym: tabstractvarsym; out offset: pint): boolean;
       var
         elesize : pint;
         currdef : tdef;
@@ -2279,6 +2735,7 @@ implementation
         tag : tdwarf_tag;
         has_high_reg : boolean;
         dreg,dreghigh : shortint;
+        real_def : tdef;
 {$ifdef i8086}
         has_segment_sym_name : boolean=false;
         segment_sym_name : TSymStr='';
@@ -2299,6 +2756,7 @@ implementation
         if (sym.owner.symtabletype=localsymtable) and (sym.refs=0) then
           exit;
 
+        real_def := def;
         templist:=TAsmList.create;
 
         case sym.localloc.loc of
@@ -2360,8 +2818,19 @@ implementation
               case sym.typ of
                 staticvarsym:
                   begin
-                    if vo_is_thread_var in sym.varoptions then
+                    if (vo_is_thread_var in sym.varoptions) and
+                       (not (target_info.system in systems_wasm) or
+                            (ts_wasm_threads in current_settings.targetswitches)) then
                       begin
+{$ifdef wasm}
+                        templist.concat(tai_const.create_8bit(ord(DW_OP_WASM_location)));
+                        templist.concat(tai_const.create_8bit(3)); { wasm global }
+                        templist.concat(tai_const.Create_type_name(aitconst_ptr_unaligned,TLS_BASE_SYM,TWasmGlobalAsmSymbol,AT_WASM_GLOBAL,0));
+                        templist.concat(tai_const.create_8bit(ord(DW_OP_addr)));
+                        templist.concat(tai_const.Create_type_name(aitconst_ptr_unaligned,sym.mangledname,0));
+                        templist.concat(tai_const.create_8bit(ord(DW_OP_plus)));
+                        blocksize:=4+2*sizeof(puint);
+{$else wasm}
                         if tf_section_threadvars in target_info.flags then
                           begin
                             case sizeof(puint) of
@@ -2397,6 +2866,7 @@ implementation
                               offset+sizeof(pint)));
                             blocksize:=1+sizeof(puint);
                           end;
+{$endif wasm}
                       end
                     else
                       begin
@@ -2483,7 +2953,12 @@ implementation
         if (sym.typ=paravarsym) and
            not(dvf_force_local_var in flags) and
            not(vo_is_funcret in sym.varoptions) then
-          tag:=DW_TAG_formal_parameter
+          begin
+            tag:=DW_TAG_formal_parameter;
+            if (cur_struct_def <> nil) and (vo_is_self in tparavarsym(sym).varoptions) and
+               IsOrgDefOf(cur_struct_def, def) then
+              real_def := cur_struct_def;
+          end
         else
           tag:=DW_TAG_variable;
 
@@ -2553,7 +3028,7 @@ implementation
           that).  }
         if (vo_is_self in sym.varoptions) then
           append_attribute(DW_AT_artificial,DW_FORM_flag,[true]);
-        append_labelentry_ref(DW_AT_type,def_dwarf_lab(def));
+        append_labelentry_ref(DW_AT_type,def_dwarf_lab(real_def));
 {$ifdef i8086}
         if has_segment_sym_name then
           append_seg_name(segment_sym_name)
@@ -2562,6 +3037,7 @@ implementation
 {$endif i8086}
 
         templist.free;
+        templist := nil;
 
         finish_entry;
       end;
@@ -2674,6 +3150,9 @@ implementation
         if (sym.owner.symtabletype=parasymtable) then
           exit;
 
+        if ismember and (sym.owner.symtabletype=objectsymtable) then
+          exit;
+
         if ismember then
           append_entry(DW_TAG_member,false,[
             DW_AT_name,DW_FORM_string,symname(sym, false)+#0,
@@ -2737,8 +3216,7 @@ implementation
                   inc(i);
                 end;
             end;
-          constguid,
-          constset:
+          constguid:
             begin
               AddConstToAbbrev(ord(DW_FORM_block1));
               current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_8bit(usedef.size));
@@ -2747,6 +3225,24 @@ implementation
               while (i<size) do
                 begin
                   b:=pbyte(sym.value.valueptr+i)^;
+                  if (target_info.endian<>source_info.endian) then
+                    b:=reverse_byte(b);
+		  current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_8bit(b));
+                  inc(i);
+                end;
+            end;
+          constset:
+            begin
+              AddConstToAbbrev(ord(DW_FORM_block1));
+              current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_8bit(usedef.size));
+              i:=0;
+              size:=sym.constdef.size;
+              while (i<size) do
+                begin
+                  if i<length(tdynset(sym.value.valueptr)) then
+                    b:=tdynset(sym.value.valueptr)[i]
+                  else
+                    b:=0;
                   if (target_info.endian<>source_info.endian) then
                     b:=reverse_byte(b);
 		  current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_8bit(b));
@@ -2840,6 +3336,181 @@ implementation
       end;
 
 
+    function TDebugInfoDwarf.appendsym_property_d6(list:TAsmList;sym: tpropertysym; ownerdef: tdef): boolean;
+      var
+        read_sym, write_sym: tsym;
+        read_owner, write_owner: tdef;
+        labsym: tasmsymbol;
+        read_locexpr, write_locexpr: ttaiArr;
+        proc_def: tprocdef;
+        has_index, owner_written: boolean;
+        c,i: integer;
+      begin
+        Result := False;
+        if not (ds_dwarf_properties in current_settings.debugswitches) then
+          exit;
+
+        if not((ownerdef is trecorddef) or
+           ((ownerdef is tobjectdef) and
+            (tobjectdef(ownerdef).objecttype in [odt_class, odt_object {, odt_interfacecom, odt_interfacecorba}]))
+           ) then
+          exit;
+        if (oo_is_external in tabstractrecorddef(ownerdef).objectoptions) then
+          exit;
+
+        read_sym := nil;
+        write_sym := nil;
+        read_locexpr := nil;
+        write_locexpr := nil;
+        read_owner := ownerdef;
+        write_owner := ownerdef;
+
+        if assigned(sym.propaccesslist[palt_read]) then
+          begin
+            if not assigned(sym.propaccesslist[palt_read].procdef) then
+              get_symlist_sym_locexpr(sym,sym.propaccesslist[palt_read].firstsym,tabstractvarsym(read_sym),read_owner,read_locexpr)
+            else
+              if (sym.propaccesslist[palt_read].firstsym^.sltype = sl_call) and
+                 (sym.propaccesslist[palt_read].firstsym^.sym <> nil) and
+                 (sym.propaccesslist[palt_read].firstsym^.sym.typ = procsym)
+              then
+                read_sym := sym.propaccesslist[palt_read].firstsym^.sym;
+
+            if (read_sym <> nil) and (
+               (not (read_sym.owner.symtabletype in [objectsymtable,recordsymtable])) or
+               (not (read_sym.typ in [fieldvarsym,procsym])) or
+               // check that read_sym is eligible to be added
+               (sp_static in read_sym.symoptions) or
+               (read_sym.visibility=vis_hidden)
+               ) then
+              { there is a getter but we can't write it. return false. Don't check for setter }
+              exit;
+          end;
+
+        if assigned(sym.propaccesslist[palt_write]) then
+          begin
+            if not assigned(sym.propaccesslist[palt_write].procdef) then
+              get_symlist_sym_locexpr(sym,sym.propaccesslist[palt_write].firstsym,tabstractvarsym(write_sym),write_owner,write_locexpr)
+            else
+              if (sym.propaccesslist[palt_write].firstsym^.sltype = sl_call) and
+                 (sym.propaccesslist[palt_write].firstsym^.sym <> nil) and
+                 (sym.propaccesslist[palt_write].firstsym^.sym.typ = procsym)
+              then
+                write_sym := sym.propaccesslist[palt_write].firstsym^.sym;
+
+            if (write_sym <> nil) and (
+               (not (write_sym.owner.symtabletype in [objectsymtable,recordsymtable])) or
+               (not (write_sym.typ in [fieldvarsym,procsym])) or
+               // check that write_sym is eligible to be added
+               (sp_static in write_sym.symoptions) or
+               (write_sym.visibility=vis_hidden)
+               ) then
+              write_sym := nil;
+          end;
+
+        if (read_sym = nil) and (write_sym = nil) then
+          exit;
+        Result:= True;
+
+        { write property }
+        append_entry(DW_TAG_property,true,
+          [DW_AT_name,DW_FORM_string,symname(sym, false)+#0]);
+        append_visibility(sym.visibility);
+        append_labelentry_ref(DW_AT_type,def_dwarf_lab(sym.propdef));
+        finish_entry;
+
+        { getter }
+        if read_sym <> nil then
+          begin
+            proc_def := tprocdef(sym.propaccesslist[palt_read].procdef);
+            has_index := (read_sym.typ = procsym) and (sym.indexdef <> nil);
+            labsym:=nil;
+            if read_sym.typ = procsym then
+              begin
+                read_owner := ResolveInheritedOrgDef(ownerdef, tdef(proc_def.owner.defowner));
+                owner_written := ds_dwarf_dbg_info_written in read_owner.defstates;
+                labsym:=def_dwarf_member_lab(proc_def, read_owner, not owner_written);
+              end
+            else
+            if (read_owner=read_sym.owner.defowner) or IsOrgDefOf(tabstractrecorddef(read_owner), tdef(read_sym.owner.defowner)) then
+              begin
+                owner_written := ds_dwarf_dbg_info_written in read_owner.defstates;
+                labsym:=get_sym_dwarf_labs(read_sym,read_owner,not owner_written)^.lab
+              end
+            else
+              Internalerror(2026111300);
+            if not owner_written then
+              get_def_dwarf_labs(read_owner);
+            append_entry(DW_TAG_property_getter,has_index,[]);
+            append_labelentry_ref(DW_AT_property_forward,labsym);
+            if Length(read_locexpr) > 0 then
+              append_tai_tai_entry(DW_AT_location,DW_FORM_block,read_locexpr);
+            finish_entry;
+
+            if has_index then
+              begin
+                c := proc_def.paras.count-1;
+                for i:=0 to c do
+                  begin
+                    if i < c then
+                      append_entry(DW_TAG_formal_parameter,false,[])
+                    else
+                      append_entry(DW_TAG_formal_parameter,false,[
+                        DW_AT_default_value, DW_FORM_data4, sym.index]);
+                    finish_entry;
+                  end;
+                finish_children;
+              end;
+          end;
+
+        { setter }
+        if write_sym <> nil then
+          begin
+            proc_def := tprocdef(sym.propaccesslist[palt_write].procdef);
+            has_index := (write_sym.typ = procsym) and (sym.indexdef <> nil);
+            labsym:=nil;
+            if write_sym.typ = procsym then
+              begin
+                write_owner := ResolveInheritedOrgDef(ownerdef, tdef(proc_def.owner.defowner));
+                owner_written := ds_dwarf_dbg_info_written in write_owner.defstates;
+                labsym:=def_dwarf_member_lab(proc_def, write_owner, not owner_written);
+              end
+            else
+            if (write_owner=write_sym.owner.defowner) or IsOrgDefOf(tabstractrecorddef(write_owner), tdef(read_sym.owner.defowner)) then
+              begin
+                owner_written := ds_dwarf_dbg_info_written in write_owner.defstates;
+                labsym:=get_sym_dwarf_labs(write_sym,write_owner,not owner_written)^.lab
+              end
+            else
+              Internalerror(2026111300);
+            if not owner_written then
+              get_def_dwarf_labs(write_owner);
+            append_entry(DW_TAG_property_setter,has_index,[]);
+            append_labelentry_ref(DW_AT_property_forward,labsym);
+            if Length(write_locexpr) > 0 then
+              append_tai_tai_entry(DW_AT_location,DW_FORM_block,write_locexpr);
+            finish_entry;
+
+            if has_index then
+              begin
+                c := proc_def.paras.count-1;
+                for i:=0 to c do
+                  begin
+                    if i <> c-1 then
+                      append_entry(DW_TAG_formal_parameter,false,[])
+                    else
+                      append_entry(DW_TAG_formal_parameter,false,[
+                        DW_AT_default_value, DW_FORM_data4, sym.index]);
+                    finish_entry;
+                  end;
+                finish_children;
+              end;
+          end;
+
+        finish_children;
+      end;
+
+
     procedure TDebugInfoDwarf.appendsym_property(list:TAsmList;sym: tpropertysym);
       var
         symlist: ppropaccesslistitem;
@@ -2864,6 +3535,43 @@ implementation
           end
         else
           appendsym_fieldvar_with_name_offset(list,tfieldvarsym(tosym),symname(sym, false),sym.propdef,offset)
+    end;
+
+
+    procedure TDebugInfoDwarf.appendtai(list: TAsmList; tai: array of tai);
+      var
+        i: Integer;
+      begin
+        for i := 0 to Length(tai) - 1 do
+          list.Concat(tai[i]);
+      end;
+
+    procedure TDebugInfoDwarf.append_tai_tai_entry(attr: tdwarf_attribute; form: tdwarf_form; tai: array of tai);
+      var
+        labsym, labsym2: TAsmLabel;
+      begin
+        { attribute }
+        AddConstToAbbrev(cardinal(attr));
+
+        { form }
+        AddConstToAbbrev(cardinal(form));
+
+        current_asmdata.getaddrlabel(labsym);
+        case form of
+          DW_FORM_block:
+            begin
+              current_asmdata.getaddrlabel(labsym2);
+              current_asmdata.asmlists[al_dwarf_info].concat(tai_const.Create_rel_sym_offset(aitconst_uleb128bit, labsym2, labsym, 0));
+              current_asmdata.asmlists[al_dwarf_info].concat(tai_symbol.create(labsym2,0));
+            end;
+          DW_FORM_block1: current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_type_sym_offset(aitconst_8bit, labsym, -1));
+          DW_FORM_block2: current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_type_sym_offset(aitconst_16bit_unaligned, labsym, -2));
+          DW_FORM_block4: current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_type_sym_offset(aitconst_32bit_unaligned, labsym, -4));
+          else internalerror(2028042600);
+        end;
+
+        appendtai(current_asmdata.asmlists[al_dwarf_info], tai);
+        current_asmdata.asmlists[al_dwarf_info].concat(tai_symbol.create(labsym,0));
       end;
 
 
@@ -2930,6 +3638,7 @@ implementation
                   appendsym_var_with_name_type_offset(list,tabstractnormalvarsym(tosym),symname(sym, false),tabstractvarsym(sym).vardef,offset,flags);
                 end;
               templist.free;
+              templist := nil;
               exit;
             end;
         end;
@@ -2949,6 +3658,7 @@ implementation
         append_labelentry_ref(DW_AT_type,def_dwarf_lab(sym.vardef));
 
         templist.free;
+        templist := nil;
 
         finish_entry;
       end;
@@ -2965,7 +3675,7 @@ implementation
         templist: TAsmList;
         linelist: TAsmList;
         lbl   : tasmlabel;
-        n,m   : Integer;
+        n,m,found_dot_dir: Integer;
         ditem : TDirIndexItem;
         fitem : TFileIndexItem;
         flist : TFPList;
@@ -3018,6 +3728,7 @@ implementation
         templist.concat(tai_symbol.createname(target_asm.labelprefix+'debug_line0',AT_METADATA,0,voidpointertype));
         current_asmdata.asmlists[al_start].insertlist(templist);
         templist.free;
+        templist := nil;
 
         { finalize line info if the unit doesn't contain any function/ }
         { procedure/init/final code                                    }
@@ -3038,6 +3749,14 @@ implementation
 
         { version }
         linelist.concat(tai_const.create_16bit_unaligned(dwarf_version));
+
+        if dwarf_version >= 5 then
+          begin
+            { address size }
+            linelist.concat(tai_const.create_8bit(sizeof(pint)));
+            { segment size }
+            linelist.concat(tai_const.create_8bit(0));
+          end;
 
         { header length }
         current_asmdata.getlabel(lbl,alt_dbgfile);
@@ -3060,7 +3779,7 @@ implementation
 
         { line_range }
         { only line increase, no adress }
-        linelist.concat(tai_const.create_8bit(255));
+        linelist.concat(tai_const.create_8bit(LINE_RANGE));
 
         { opcode_base }
         linelist.concat(tai_const.create_8bit(OPCODE_BASE));
@@ -3093,14 +3812,30 @@ implementation
         linelist.concat(tai_const.create_8bit(1));
 
         { Create single list of filenames sorted in IndexNr }
+        found_dot_dir := 0;
         flist:=TFPList.Create;
         for n := 0 to dirlist.Count - 1 do
           begin
             ditem := TDirIndexItem(dirlist[n]);
+            if ditem.Name = '.' then
+              found_dot_dir := 1;
             for m := 0 to ditem.Files.Count - 1 do
               flist.Add(ditem.Files[m]);
           end;
         flist.Sort(@FileListSortCompare);
+
+        if dwarf_version >= 5 then
+          begin
+            { directory_entry_format count }
+            linelist.concat(tai_const.create_8bit(1));
+            { directory_entry_format }
+            linelist.concat(tai_const.create_uleb128bit(ord(DW_LNCT_path)));
+            linelist.concat(tai_const.create_uleb128bit(ord(DW_FORM_string)));
+            { directory_entry count }
+            linelist.concat(tai_const.create_8bit(dirlist.Count - found_dot_dir + 1));
+            { directory_entry 0 / DWARF-5 needs current dir FIRST }
+            linelist.concat(tai_string.create(BSToSlash(FixPath(GetCurrentDir,false))+#0));
+          end;
 
         { include_directories }
         linelist.concat(tai_comment.Create(strpnew('include_directories')));
@@ -3113,8 +3848,35 @@ implementation
 
             linelist.concat(tai_string.create(ditem.Name+#0));
           end;
-        linelist.concat(tai_const.create_8bit(0));
+        if dwarf_version < 5 then
+          linelist.concat(tai_const.create_8bit(0));
 
+        { file_names count }
+        if dwarf_version >= 5 then
+          begin
+            { file_entry_format count }
+            linelist.concat(tai_const.create_8bit(4));
+            { file_entry_format }
+            linelist.concat(tai_const.create_uleb128bit(ord(DW_LNCT_path)));
+            linelist.concat(tai_const.create_uleb128bit(ord(DW_FORM_string)));
+            linelist.concat(tai_const.create_uleb128bit(ord(DW_LNCT_directory_index)));
+            linelist.concat(tai_const.create_uleb128bit(ord(DW_FORM_udata)));
+            linelist.concat(tai_const.create_uleb128bit(ord(DW_LNCT_timestamp)));
+            linelist.concat(tai_const.create_uleb128bit(ord(DW_FORM_udata)));
+            linelist.concat(tai_const.create_uleb128bit(ord(DW_LNCT_size)));
+            linelist.concat(tai_const.create_uleb128bit(ord(DW_FORM_udata)));
+
+            { file count }
+            linelist.concat(tai_const.create_8bit(flist.Count+1));
+            { file name }
+            linelist.concat(tai_string.create(current_module.sourcefiles.get_file(1).name+#0));
+            { directory index }
+            linelist.concat(tai_const.create_uleb128bit(0));
+            { last modification }
+            linelist.concat(tai_const.create_uleb128bit(0));
+            { file length }
+            linelist.concat(tai_const.create_uleb128bit(0));
+          end;
         { file_names }
         linelist.concat(tai_comment.Create(strpnew('file_names')));
         for n := 0 to flist.Count - 1 do
@@ -3129,7 +3891,8 @@ implementation
             { file length }
             linelist.concat(tai_const.create_uleb128bit(0));
           end;
-        linelist.concat(tai_const.create_8bit(0));
+        if dwarf_version < 5 then
+          linelist.concat(tai_const.create_8bit(0));
 
         { end of debug line header }
         linelist.concat(tai_symbol.createname(target_asm.labelprefix+'ehdebug_line0',AT_METADATA,0,voidpointertype));
@@ -3142,6 +3905,7 @@ implementation
         linelist.concat(tai_symbol.createname(target_asm.labelprefix+'edebug_line0',AT_METADATA,0,voidpointertype));
 
         flist.free;
+        flist := nil;
       end;
 
 
@@ -3243,17 +4007,7 @@ implementation
         current_asmdata.asmlists[al_dwarf_info].concat(tai_label.create(lenstartlabel));
         { version }
         current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_16bit_unaligned(dwarf_version));
-        { abbrev table (=relative from section start)}
-        if not(tf_dwarf_relative_addresses in target_info.flags) then
-          current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_type_sym(offsetabstype,
-            current_asmdata.DefineAsmSymbol(target_asm.labelprefix+'debug_abbrev0',AB_LOCAL,AT_METADATA,voidpointertype)))
-        else
-          current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_rel_sym(offsetreltype,
-            current_asmdata.DefineAsmSymbol(target_asm.labelprefix+'debug_abbrevsection0',AB_LOCAL,AT_METADATA,voidpointertype),
-            current_asmdata.DefineAsmSymbol(target_asm.labelprefix+'debug_abbrev0',AB_LOCAL,AT_METADATA,voidpointertype)));
-
-        { address size }
-        current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_8bit(sizeof(pint)));
+        insert_cu_header_after_version;
 
         if (ds_dwarf_cpp in current_settings.debugswitches) then
           lang:=DW_LANG_C_plus_plus
@@ -3366,9 +4120,9 @@ implementation
             current_asmdata.asmlists[al_dwarf_aranges].concat(tai_const.Create_32bit_unaligned(0));
 {$else i8086}
             { offset }
-            current_asmdata.asmlists[al_dwarf_aranges].concat(tai_const.Create_aint(0));
+            current_asmdata.asmlists[al_dwarf_aranges].concat(tai_const.Create_nil_codeptr);
             { length }
-            current_asmdata.asmlists[al_dwarf_aranges].concat(tai_const.Create_aint(0));
+            current_asmdata.asmlists[al_dwarf_aranges].concat(tai_const.Create_nil_codeptr);
 {$endif i8086}
             current_asmdata.asmlists[al_dwarf_aranges].concat(tai_symbol.createname(target_asm.labelprefix+'earanges0',AT_METADATA,0,voidpointertype));
           end;
@@ -3489,6 +4243,7 @@ implementation
         nolineinfolevel : Integer;
         prevlabel,
         currlabel     : tasmlabel;
+        haslineinfo: Boolean = false;
       begin
 {$ifdef OMFOBJSUPPORT}
         if ds_dwarf_omf_linnum in current_settings.debugswitches then
@@ -3581,6 +4336,7 @@ implementation
                 { line changed ? }
                 if (lastfileinfo.line<>currfileinfo.line) and ((currfileinfo.line<>0) or (nolineinfolevel>0)) then
                   begin
+                    haslineinfo:=true;
                     { set address }
                     current_asmdata.getlabel(currlabel, alt_dbgline);
                     list.insertbefore(tai_label.create(currlabel), hp);
@@ -3640,7 +4396,8 @@ implementation
 
                     { set line }
                     diffline := currfileinfo.line - prevline;
-                    if (diffline >= LINE_BASE) and (OPCODE_BASE + diffline - LINE_BASE <= 255) then
+                    if (diffline >= LINE_BASE) and (diffline <= (LINE_BASE + LINE_RANGE - 1)) and
+                       (OPCODE_BASE + diffline - LINE_BASE <= 255) then
                       begin
                         { use special opcode, this also adds a row }
                         asmline.concat(tai_const.create_8bit(OPCODE_BASE + diffline - LINE_BASE));
@@ -3677,10 +4434,15 @@ implementation
           end;
 
         { end sequence }
-        asmline.concat(tai_const.Create_8bit(DW_LNS_extended_op));
-        asmline.concat(tai_const.Create_8bit(1));
-        asmline.concat(tai_const.Create_8bit(DW_LNE_end_sequence));
-        asmline.concat(tai_comment.Create(strpnew('###################')));
+        if haslineinfo or
+           { WasmTime doesn't like it when we emit an end sequence without any previous lines }
+           not (target_info.system in systems_wasm) then
+          begin
+            asmline.concat(tai_const.Create_8bit(DW_LNS_extended_op));
+            asmline.concat(tai_const.Create_8bit(1));
+            asmline.concat(tai_const.Create_8bit(DW_LNE_end_sequence));
+            asmline.concat(tai_comment.Create(strpnew('###################')));
+          end;
       end;
 
 
@@ -3713,6 +4475,21 @@ implementation
         asmline.concat(tai_const.Create_8bit(DW_LNE_end_sequence));
         asmline.concat(tai_comment.Create(strpnew('###################')));
       end;
+
+    procedure TDebugInfoDwarf.insert_cu_header_after_version;
+    begin
+      { abbrev table (=relative from section start)}
+      if not(tf_dwarf_relative_addresses in target_info.flags) then
+        current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_type_sym(offsetabstype,
+          current_asmdata.DefineAsmSymbol(target_asm.labelprefix+'debug_abbrev0',AB_LOCAL,AT_METADATA,voidpointertype)))
+      else
+        current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_rel_sym(offsetreltype,
+          current_asmdata.DefineAsmSymbol(target_asm.labelprefix+'debug_abbrevsection0',AB_LOCAL,AT_METADATA,voidpointertype),
+          current_asmdata.DefineAsmSymbol(target_asm.labelprefix+'debug_abbrev0',AB_LOCAL,AT_METADATA,voidpointertype)));
+
+      { address size }
+      current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_8bit(sizeof(pint)));
+    end;
 
 {****************************************************************************
                               TDebugInfoDwarf2
@@ -3748,6 +4525,8 @@ implementation
       end;
 
     procedure TDebugInfoDwarf2.append_object_struct(def: tobjectdef; const createlabel: boolean; const objectname: PShortString);
+      var
+        d: tabstractrecorddef;
       begin
         if createlabel then
           begin
@@ -3806,14 +4585,19 @@ implementation
             finish_entry;
           end;
 
-        def.symtable.symList.ForEachCall(@enum_membersyms_callback,nil);
+        def.symtable.symList.ForEachCall(@enum_membersyms_callback,def);
         { Write the methods in the scope of the class/object, except for Objective-C.  }
         if is_objc_class_or_protocol(def) then
           finish_children;
         { don't write procdefs of externally defined classes, gcc doesn't
           either (info is probably gotten from ObjC runtime)  }
         if not(oo_is_external in def.objectoptions) then
-          write_symtable_procdefs(current_asmdata.asmlists[al_dwarf_info],def.symtable);
+          begin
+            d := cur_struct_def;
+            cur_struct_def := tabstractrecorddef(def);
+            write_symtable_procdefs(current_asmdata.asmlists[al_dwarf_info],def.symtable);
+            cur_struct_def := d;
+          end;
         if not is_objc_class_or_protocol(def) then
           finish_children;
       end;
@@ -3825,7 +4609,10 @@ implementation
         case def.objecttype of
           odt_cppclass,
           odt_object:
-            append_object_struct(def,false,def.objname);
+            if assigned(def.objrealname) then
+              append_object_struct(def,false,def.objrealname)
+            else
+              append_object_struct(def,false,def.objname);
           odt_interfacecom,
           odt_interfacecorba,
           odt_dispinterface,
@@ -3837,7 +4624,10 @@ implementation
               append_labelentry_ref(DW_AT_type,def_dwarf_class_struct_lab(def));
               finish_entry;
 
-              append_object_struct(def,true,def.objname);
+              if assigned(def.objrealname) then
+                append_object_struct(def,true,def.objrealname)
+              else
+                append_object_struct(def,true,def.objname);
             end;
           odt_objcclass:
             { Objective-C class: same as regular class, except for
@@ -3937,8 +4727,10 @@ implementation
     procedure TDebugInfoDwarf2.appenddef_variant(list:TAsmList;def: tvariantdef);
       begin
         { variants aren't known to dwarf2 but writting tvardata should be enough }
+        appending_variant:=true;
         if assigned(vardatadef) then
           appenddef_record_named(list,trecorddef(vardatadef),'Variant');
+        appending_variant := False;
       end;
 
     function TDebugInfoDwarf2.dwarf_version: Word;
@@ -4020,7 +4812,7 @@ implementation
         var
           upperopcodes: longint;
         begin
-          { deref=true -> ansi/unicde/widestring; deref = false -> short/longstring }
+          { deref=true -> ansi/unicode/widestring; deref = false -> short/longstring }
           if assigned(def.typesym) then
             append_entry(DW_TAG_array_type,true,[
               DW_AT_name,DW_FORM_string,name+#0,
@@ -4189,14 +4981,14 @@ implementation
 
     procedure TDebugInfoDwarf3.appenddef_object(list:TAsmList;def: tobjectdef);
 
-      procedure dostruct(tag: tdwarf_tag);
+      procedure dostruct(tag: tdwarf_tag; has_children: boolean=true);
         begin
           if assigned(def.objname) then
-            append_entry(tag,true,[
+            append_entry(tag,has_children,[
               DW_AT_name,DW_FORM_string,def.objrealname^+#0
               ])
           else
-            append_entry(DW_TAG_structure_type,true,[]);
+            append_entry(DW_TAG_structure_type,has_children,[]);
           append_attribute(DW_AT_byte_size,DW_FORM_udata,[tobjectsymtable(def.symtable).datasize]);
           { an old style object and a cpp class are accessed directly, so we do not need DW_AT_allocated and DW_AT_data_location tags,
             see issue #36017 }
@@ -4268,14 +5060,26 @@ implementation
           odt_cppclass,
           odt_object:
             begin
-              append_object_struct(def,false,def.objname);
+              if assigned(def.objrealname) then
+                append_object_struct(def,false,def.objrealname)
+              else
+                append_object_struct(def,false,def.objname);
               exit;
             end;
           odt_interfacecom,
           odt_interfacecorba,
           odt_dispinterface:
             begin
-              dostruct(DW_TAG_interface_type);
+              if (not assigned(def.childof)) and
+                 ((not assigned(def.ImplementedInterfaces)) or (def.ImplementedInterfaces.count = 0)) and
+                (def.symtable.symList.count = 0)
+              then
+                begin
+                dostruct(DW_TAG_interface_type, False);
+                exit;
+                end
+              else
+                dostruct(DW_TAG_interface_type);
               doparent(true);
             end;
           odt_helper,
@@ -4302,7 +5106,7 @@ implementation
             end;
 
         { add members }
-        def.symtable.symList.ForEachCall(@enum_membersyms_callback,nil);
+        def.symtable.symList.ForEachCall(@enum_membersyms_callback,def);
         finish_children;
       end;
 
@@ -4393,20 +5197,26 @@ implementation
           begin
             if (features*VARIANTS[idx].features)=VARIANTS[idx].features then
               begin
-                append_entry(DW_TAG_variant,true,[
-                  DW_AT_discr_value,DW_FORM_udata,VARIANTS[idx].value
-                  ]);
-                finish_entry;
-
                 if VARIANTS[idx].name <> '' then
                   begin
+                    append_entry(DW_TAG_variant,true,[
+                      DW_AT_discr_value,DW_FORM_udata,VARIANTS[idx].value
+                      ]);
+                    finish_entry;
                     fs := tfieldvarsym(vardatadef.symtable.Find(VARIANTS[idx].name));
                     if (fs = nil) or (fs.typ <> fieldvarsym) then
                       internalerror(2006092702+idx);
                     appendsym_fieldvar(list,fs);
+                    finish_children; { variant }
+                  end
+                else
+                  begin
+                    append_entry(DW_TAG_variant,false,[
+                      DW_AT_discr_value,DW_FORM_udata,VARIANTS[idx].value
+                      ]);
+                    finish_entry;
                   end;
 
-                finish_children; { variant }
               end;
           end;
 
@@ -4434,6 +5244,29 @@ implementation
       Result:=4;
     end;
 
+    procedure TDebugInfoDwarf5.insert_cu_header_after_version;
+    begin
+      { DWARF-5 has a different order of fields in the header }
+      { unit type }
+      current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_8bit(ord(DW_UT_compile))); // DW_UT_compile = 0x01
+      { address size }
+      current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_8bit(sizeof(pint)));
+
+      { abbrev table (=relative from section start)}
+      if not(tf_dwarf_relative_addresses in target_info.flags) then
+        current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_type_sym(offsetabstype,
+          current_asmdata.DefineAsmSymbol(target_asm.labelprefix+'debug_abbrev0',AB_LOCAL,AT_METADATA,voidpointertype)))
+      else
+        current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_rel_sym(offsetreltype,
+          current_asmdata.DefineAsmSymbol(target_asm.labelprefix+'debug_abbrevsection0',AB_LOCAL,AT_METADATA,voidpointertype),
+          current_asmdata.DefineAsmSymbol(target_asm.labelprefix+'debug_abbrev0',AB_LOCAL,AT_METADATA,voidpointertype)));
+    end;
+
+    function TDebugInfoDwarf5.dwarf_version: Word;
+    begin
+      Result:=5;
+    end;
+
 
 {****************************************************************************
 ****************************************************************************}
@@ -4456,10 +5289,17 @@ implementation
            idtxt  : 'DWARF4';
          );
 
+      dbg_dwarf5_info : tdbginfo =
+         (
+           id     : dbg_dwarf5;
+           idtxt  : 'DWARF5';
+         );
+
 
 initialization
   RegisterDebugInfo(dbg_dwarf2_info,TDebugInfoDwarf2);
   RegisterDebugInfo(dbg_dwarf3_info,TDebugInfoDwarf3);
   RegisterDebugInfo(dbg_dwarf4_info,TDebugInfoDwarf4);
+  RegisterDebugInfo(dbg_dwarf5_info,TDebugInfoDwarf5);
 
 end.

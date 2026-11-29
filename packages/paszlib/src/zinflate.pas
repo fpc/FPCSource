@@ -1,6 +1,7 @@
 {$IFNDEF FPC_DOTTEDUNITS}
 unit  ZInflate;
 {$ENDIF FPC_DOTTEDUNITS}
+{$modeswitch exceptions}
 
 {  inflate.c -- zlib interface to inflate modules
    Copyright (C) 1995-1998 Mark Adler
@@ -140,7 +141,7 @@ function inflate(var z : z_stream;
 
      If a preset dictionary is needed at this point (see inflateSetDictionary
   below), inflate sets strm-adler to the adler32 checksum of the
-  dictionary chosen by the compressor and returns Z_NEED_DICT; otherwise 
+  dictionary chosen by the compressor and returns Z_NEED_DICT; otherwise
   it sets strm->adler to the adler32 checksum of all output produced
   so far (that is, total_out bytes) and returns Z_OK, Z_STREAM_END or
   an error code as described below. At the end of the stream, inflate()
@@ -266,6 +267,8 @@ begin
   { SetLength(strm.msg, 255); }
   z.msg := '';
 
+  { a call whose allocation fails leaves the stream without a state }
+  z.state := nil;
   new(z.state);
   if z.state=nil then
   begin
@@ -293,10 +296,15 @@ begin
   z.state^.wbits := cardinal(w);
 
   { create inflate_blocks state }
-  if z.state^.nowrap then
-    z.state^.blocks := inflate_blocks_new(z, nil, cardinal(1) shl w)
-  else
-    z.state^.blocks := inflate_blocks_new(z, @adler32, cardinal(1) shl w);
+  try
+    if z.state^.nowrap then
+      z.state^.blocks := inflate_blocks_new(z, nil, cardinal(1) shl w)
+    else
+      z.state^.blocks := inflate_blocks_new(z, @adler32, cardinal(1) shl w);
+  except
+    inflateEnd(z);
+    raise;
+  end;
   if z.state^.blocks=nil then
   begin
     inflateEnd(z);
@@ -341,7 +349,9 @@ var
   r : integer;
   b : cardinal;
 begin
-  if (z.state=nil) or (z.next_in=nil) then
+  if (z.state=nil) or
+     (z.next_out=nil) or
+     ((z.next_in=nil) and (z.avail_in<>0)) then
   begin
     inflate := Z_STREAM_ERROR;
     exit;

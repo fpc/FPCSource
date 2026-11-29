@@ -29,7 +29,7 @@ begin
     P.Email := '';
     P.Description := 'XML and DOM parts of Free Component Libraries (FCL), FPC''s OOP library.';
     P.NeedLibC:= false;
-    P.OSes:=AllOSes-[embedded,msdos,win16,macosclassic,palmos,zxspectrum,msxdos,amstradcpc,sinclairql,human68k];
+    P.OSes:=AllOSes-[embedded,msdos,win16,macosclassic,palmos,zxspectrum,msxdos,amstradcpc,sinclairql,human68k,ps1,wasip2];
     if Defaults.CPU=jvm then
       P.OSes := P.OSes - [java,android];
 
@@ -138,11 +138,18 @@ begin
         begin
           AddUnit('dom');
         end;
-    T:=P.Targets.AddUnit('xpath.pp');
+    T:=P.Targets.AddUnit('xpathscanner.pp');
       with T.Dependencies do
         begin
           AddInclude('xpathkw.inc');
+          AddUnit('xmlutils');
+        end;
+    T.ResourceStrings:=True;
+    T:=P.Targets.AddUnit('xpath.pp');
+      with T.Dependencies do
+        begin
           AddUnit('dom');
+          AddUnit('xpathscanner');
         end;
     T.ResourceStrings:=True;
     T:=P.Targets.AddUnit('sax_xml.pp');

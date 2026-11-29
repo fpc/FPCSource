@@ -135,7 +135,7 @@ type
 type
   LONGLONG = {$IFDEF USE_DELPHI_TYPES} {$IFDEF FPC_DOTTEDUNITS}WinApi.{$ENDIF}Windows.LONGLONG {$ELSE} Int64 {$ENDIF};
   {$EXTERNALSYM LONGLONG}
-  ULONGLONG = Int64;
+  ULONGLONG = {$IFDEF FPC} QWord {$ELSE} Int64 {$ENDIF};
   {$EXTERNALSYM ULONGLONG}
 
 const
@@ -637,7 +637,7 @@ type
   end;
   {$EXTERNALSYM _LUID}
   LUID = _LUID;
-  {$EXTERNALSYM LUID}  
+  {$EXTERNALSYM LUID}
   TLuid = LUID;
 
   DWORDLONG = ULONGLONG;
@@ -851,7 +851,7 @@ type
 //
 
   PLIST_ENTRY32 = ^LIST_ENTRY32;
-  {$EXTERNALSYM PLIST_ENTRY32}  
+  {$EXTERNALSYM PLIST_ENTRY32}
   {$EXTERNALSYM PLIST_ENTRY32}
   LIST_ENTRY32 = record
     Flink: DWORD;
@@ -1355,7 +1355,7 @@ type
   HWINEVENTHOOK = HANDLE;
   {$EXTERNALSYM HWINEVENTHOOK}
   HUMPD = HANDLE;
-  {$EXTERNALSYM HUMPD}  
+  {$EXTERNALSYM HUMPD}
 
   HFILE = {$IFDEF USE_DELPHI_TYPES} {$IFDEF FPC_DOTTEDUNITS}WinApi.{$ENDIF}Windows.HFILE {$ELSE} Longword {$ENDIF};
   {$EXTERNALSYM HFILE}
@@ -1549,7 +1549,7 @@ const
 
 //
 // HALF_PTR is half the size of a pointer it intended for use with
-// within strcuture which contain a pointer and two small fields.
+// within structure which contain a pointer and two small fields.
 // UHALF_PTR is the unsigned variation.
 //
 
@@ -1611,16 +1611,18 @@ type
 // The following types are guaranteed to be unsigned and 64 bits wide.
 //
 
-  ULONG64 = Int64;
+  ULONG64 = {$IFDEF FPC} QWord {$ELSE} Int64 {$ENDIF};
   {$EXTERNALSYM ULONG64}
   PULONG64 = ^ULONG64;
   {$EXTERNALSYM PULONG64}
-  DWORD64 = Int64;
+  DWORD64 = {$IFDEF FPC} QWord {$ELSE} Int64 {$ENDIF};
   {$EXTERNALSYM DWORD64}
   PDWORD64 = ^DWORD64;
   {$EXTERNALSYM PDWORD64}
+{$IFNDEF FPC}
   UINT64 = Int64;
   {$EXTERNALSYM UINT64}
+{$ENDIF}
   PUINT64 = ^UINT64;
   {$EXTERNALSYM PUINT64}
 

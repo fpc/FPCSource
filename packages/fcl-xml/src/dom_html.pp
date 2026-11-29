@@ -650,6 +650,9 @@ type
     function GetImages: THTMLCollection;
     function GetLinks: THTMLCollection;
     function GetReferrer: DOMString;
+  protected
+    // aName with the letters A..Z in lowercase
+    function NormalizeAttrName(const aName: DOMString): DOMString; override;
   public
     property Title: DOMString read GetTitle write SetTitle;
     property Referrer: DOMString read GetReferrer;
@@ -668,10 +671,14 @@ type
     procedure Write(const AText: DOMString);
     procedure WriteLn(const AText: DOMString);
     function GetElementsByName(const ElementName: DOMString): TDOMNodeList;
+    function GetElementsByClassName(const ElementName: DOMString): TDOMNodeList;
     function HashForName(const aName: DOMString): PHashItem;
 
     // Helper functions (not in DOM standard):
+    // Create an element for tagName, stored in lowercase
     function CreateElement(const tagName: DOMString; UseSpecificClass : Boolean = True): THTMLElement;
+    // Create an attribute named name, stored in lowercase
+    function CreateAttribute(const name: DOMString): TDOMAttr;
     function CreateSubElement: THTMLElement;
     function CreateSupElement: THTMLElement;
     function CreateSpanElement: THTMLElement;
@@ -757,6 +764,20 @@ type
 
 
 implementation
+
+// s with the letters A..Z in lowercase
+function HTMLLowerCase(const s: DOMString): DOMString;
+
+var
+  i: Integer;
+
+begin
+  Result:=s;
+  for i:=1 to Length(Result) do
+    if (Result[i]>='A') and (Result[i]<='Z') then
+      Result[i]:=WideChar(Ord(Result[i])+32);
+end;
+
 
 { THTMLCollection }
 
@@ -1190,6 +1211,30 @@ begin
     Result := frFalse;
 end;
 
+type
+  TByClassNameNodeList = class(TDOMNodeList)
+  protected
+    FFilter: DOMString;
+    function NodeFilter(aNode: TDOMNode): TFilterResult; override;
+  public
+    constructor Create(aNode: TDOMNode; const aFilter: DOMString);
+  end;
+
+constructor TByClassNameNodeList.Create(aNode: TDOMNode;
+  const aFilter: DOMString);
+begin
+  inherited Create(aNode);
+  FFilter := aFilter;
+end;
+
+function TByClassNameNodeList.NodeFilter(aNode: TDOMNode): TFilterResult;
+begin
+  if (aNode.NodeType = ELEMENT_NODE) and (TDOMElement(aNode)['class'] = FFilter) then
+    Result := frTrue
+  else
+    Result := frFalse;
+end;
+
 function THTMLDocument.GetAnchors: THTMLCollection;
 begin
   Result := THTMLCollection.Create(Self, @DocAnchorFilter);
@@ -1253,6 +1298,11 @@ end;
 function THTMLDocument.GetElementsByName(const ElementName: DOMString): TDOMNodeList;
 begin
   Result := TByNameNodeList.Create(Self, ElementName);
+end;
+
+function THTMLDocument.GetElementsByClassName(const ElementName: DOMString): TDOMNodeList;
+begin
+  Result := TByClassNameNodeList.Create(Self, ElementName);
 end;
 
 function THTMLDocument.CreateElement(const tagName: DOMString; UseSpecificClass : Boolean = True): THTMLElement;
@@ -1319,7 +1369,17 @@ begin
     'IFRAME'             : elClass:= THTMLIFrameElement;
     end;
   Result := THTMLElement(elClass.Create(Self));
-  Result.FNSI.QName:=HashForName(tagName);
+  Result.FNSI.QName:=HashForName(HTMLLowerCase(tagName));
+end;
+
+function THTMLDocument.NormalizeAttrName(const aName: DOMString): DOMString;
+begin
+  Result := HTMLLowerCase(aName);
+end;
+
+function THTMLDocument.CreateAttribute(const name: DOMString): TDOMAttr;
+begin
+  Result := inherited CreateAttribute(HTMLLowerCase(name));
 end;
 
 function THTMLDocument.HashForName(const aName: DOMString): PHashItem;

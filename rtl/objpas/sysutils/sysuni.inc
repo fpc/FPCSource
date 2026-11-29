@@ -35,14 +35,14 @@ function Trim(const S: unicodestring): unicodestring;
   begin
     result := Trim(S, TTrimMode.Both);
   end;
-	
+
 
 { TrimLeft returns a copy of S with all blank characters on the left stripped off  }
 function TrimLeft(const S: unicodestring): unicodestring;
   begin
     Result := Trim(S, TTrimMode.Left);
   end;
-	
+
 
 { TrimRight returns a copy of S with all blank characters on the right stripped off  }
 function TrimRight(const S: unicodestring): unicodestring;
@@ -121,15 +121,15 @@ function UnicodeSameStr(const s1, s2 : UnicodeString) : Boolean;{$ifdef SYSUTILS
 
 function UnicodeCompareText(const s1, s2 : UnicodeString) : PtrInt;{$ifdef SYSUTILSINLINE}inline;{$endif}
   begin
-    result:=widestringmanager.CompareUnicodeStringProc(s1,s2,[coIgnoreCase]);
+    result:=widestringmanager.CompareUnicodeStringProc(s1,s2,[coIgnoreCase,coLingIgnoreCase]);
   end;
-  
-  
+
+
 function UnicodeSameText(const s1, s2 : UnicodeString) : Boolean;{$ifdef SYSUTILSINLINE}inline;{$endif}
   begin
-    result:=widestringmanager.CompareUnicodeStringProc(s1,s2,[coIgnoreCase])=0;
+    result:=widestringmanager.CompareUnicodeStringProc(s1,s2,[coIgnoreCase,coLingIgnoreCase])=0;
   end;
-  
+
 
 { we've no templates, but with includes we can simulate this :) }
 {$macro on}
@@ -168,7 +168,7 @@ end;
 Function UnicodeFormatBuf (Var Buffer; BufLen : Cardinal;
                      Const Fmt ; fmtLen : Cardinal;
                      Const Args : Array of const; Const FormatSettings: TFormatSettings) : Cardinal;
-Var 
+Var
   S,F : UnicodeString;
 
 begin
@@ -544,7 +544,7 @@ begin
     Move(Value[0],Result[1],Len*SizeOf(UnicodeChar));
 end;
 
-function ByteLength(const S: UnicodeString): Integer;
+function ByteLength(const S: UnicodeString): SizeInt;
 begin
   Result:=Length(S)*SizeOf(UnicodeChar);
 end;
@@ -574,8 +574,24 @@ begin
   Result:=UnicodeStringReplace(S,OldPattern,NewPattern,Flags,C);
 end;
 
+{$if sizeof(SizeInt)>sizeof(Integer)}
+function UnicodeStringReplace(const S, OldPattern, NewPattern: UnicodeString;  Flags: TReplaceFlags; Out aCount : SizeInt): UnicodeString;
+{$i syssr.inc}
+
+
+function UnicodeStringReplace(const S, OldPattern, NewPattern: UnicodeString;  Flags: TReplaceFlags; Out aCount : Integer): UnicodeString;
+
+Var
+  C : SizeInt;
+
+begin
+  Result:=UnicodeStringReplace(S,OldPattern,NewPattern,Flags,C);
+  aCount:=ReplaceCountToInteger(C);
+end;
+{$else}
 function UnicodeStringReplace(const S, OldPattern, NewPattern: UnicodeString;  Flags: TReplaceFlags; Out aCount : Integer): UnicodeString;
 {$i syssr.inc}
+{$endif}
 
 {$undef INUNICODESTRINGREPLACE}
 {$undef SRString}
@@ -594,3 +610,11 @@ function StringReplace(const S, OldPattern, NewPattern: UnicodeString;  Flags: T
 begin
   Result:=UnicodeStringReplace(S,OldPattern,NewPattern,Flags,aCount);
 end;
+
+{$if sizeof(SizeInt)>sizeof(Integer)}
+function StringReplace(const S, OldPattern, NewPattern: UnicodeString;  Flags: TReplaceFlags; Out aCount : SizeInt): UnicodeString;
+
+begin
+  Result:=UnicodeStringReplace(S,OldPattern,NewPattern,Flags,aCount);
+end;
+{$endif}

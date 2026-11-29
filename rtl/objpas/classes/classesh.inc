@@ -13,6 +13,7 @@
 
  **********************************************************************}
 
+{$ifndef FPC_NO_CLASSESINLINE}{$define CLASSESINLINE}{$endif}
 {$ifdef CLASSESINLINE}{$inline on}{$endif}
 {$MACRO ON}
 {$IFDEF FPC_DOTTEDUNITS}
@@ -25,7 +26,7 @@
 type
    { extra types to compile with FPC }
    HRSRC =  TFPResourceHandle deprecated;
-   
+
    TComponentName = type string;
    THandle = System.THandle;
 
@@ -34,7 +35,7 @@ type
    TSmallPoint=TYU.TSmallPoint;
 
 {$ifndef FPC_HAS_FEATURE_DYNLIBS}
-   HMODULE = ptrint; 
+   HMODULE = ptrint;
 {$else}
    HModule = System.HModule;
 {$endif}
@@ -161,7 +162,7 @@ type
 Const
   // Delphi compatibility
   ssCommand = ssMeta;
-  
+
   SGUIDObserved = '{663C603C-3F3C-4CC5-823C-AC8079F979E5}';
   SGUIDObserver = '{BC7376EA-199C-4C2A-8684-F4805F0691CA}';
 
@@ -496,8 +497,8 @@ Type
     FPosition: Integer;
   public
     constructor Create(AList: TFPList);
-    function GetCurrent: Pointer;
-    function MoveNext: Boolean;
+    function GetCurrent: Pointer; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
+    function MoveNext: Boolean; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
     property Current: Pointer read GetCurrent;
   end;
 
@@ -534,7 +535,8 @@ Type
     function Expand: TFPList; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
     function Extract(Item: Pointer): Pointer;
     function First: Pointer;
-    function GetEnumerator: TFPListEnumerator;
+    function GetEnumerator: TFPListEnumerator; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
+    function Contains(Item: Pointer): boolean;
     function IndexOf(Item: Pointer): Integer;
     function IndexOfItem(Item: Pointer; Direction: TDirection): Integer;
     procedure Insert(Index: Integer; Item: Pointer); {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
@@ -617,7 +619,8 @@ Type
     function Expand: TList;
     function Extract(item: Pointer): Pointer;
     function First: Pointer; inline;
-    function GetEnumerator: TListEnumerator;
+    function GetEnumerator: TListEnumerator; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
+    function Contains(Item: Pointer): boolean;
     function IndexOf(Item: Pointer): Integer; inline;
     procedure Insert(Index: Integer; Item: Pointer);
     function Last: Pointer; inline;
@@ -640,8 +643,8 @@ Type
   TThreadList = class
   private
     FList: TList;
-    FDuplicates: TDuplicates;
     FLock: TRTLCriticalSection;
+    FDuplicates: TDuplicates;
   public
     constructor Create;
     destructor Destroy; override;
@@ -656,9 +659,11 @@ Type
 {TBits Class}
 
 type
-   TBitsBase = PtrInt;
+   TBitsBase = PtrUint;
    PBitsBase = ^TBitsBase;
-   TBitsBaseUnsigned = PtrUint;
+   TBitsBaseSigned = PtrInt;
+   TBitsOpTruth = 0 .. 15 {%1111};
+   TBitsOpCallback = function(A, B: TBitsBase): TBitsBase;
 
 const
    MaxBitFlags = High(SizeInt) - (bitsizeof(TBitsBase) - 1);
@@ -670,8 +675,8 @@ type
       FSize : SizeInt;  { total TBitsBases currently allocated }
       FBSize: SizeInt;  {total bits currently allocated}
       findIndex : SizeInt;
-      findXorMask : int8; { 0 (all zeros) or -1 (all ones), sign-extended to TBitsBase on read.
-                            0 is for searching ones, -1 is for searching zeros. }
+      findXorMask : TBitsBase; { 0 (all zeros) or High(TBitsBase) (all ones).
+                                 0 is for searching ones, High(TBitsBase) is for searching zeros. }
 
       function ScanFor1(start : SizeInt; xorMask : TBitsBase) : SizeInt;
       function ScanFor1Rev(start : SizeInt; xorMask : TBitsBase) : SizeInt;
@@ -682,7 +687,7 @@ type
    Protected
       procedure CheckBitIndex (Bit : SizeInt;CurrentSize : Boolean);
    public
-      constructor Create(TheSize : longint = 0); virtual;
+      constructor Create(aSize : SizeInt = 0); virtual;
       destructor Destroy; override;
       function  GetFSize : SizeInt;
       procedure SetOn(Bit : SizeInt);
@@ -697,15 +702,122 @@ type
       procedure Grow(NBit : SizeInt);
       function  Equals(Obj : TObject): Boolean; override; overload;
       function  Equals(BitSet : TBits) : Boolean; overload;
+
       procedure SetIndex(Index : SizeInt);
       function  FindFirstBit(State : boolean) : SizeInt;
       function  FindNextBit : SizeInt;
       function  FindPrevBit : SizeInt;
 
+      { Searches that store no state inside TBits. }
+      function Find(State: boolean; StartIndex: SizeInt): SizeInt;
+      function FindRev(State: boolean; StartIndex: SizeInt): SizeInt;
+      function Find0(StartIndex: SizeInt): SizeInt;
+      function Find0Rev(StartIndex: SizeInt): SizeInt;
+      function Find1(StartIndex: SizeInt): SizeInt;
+      function Find1Rev(StartIndex: SizeInt): SizeInt;
+
       { functions and properties to match TBits class }
       function OpenBit: SizeInt;
       property Bits[Bit: SizeInt]: Boolean read get write SetBit; default;
       property Size: SizeInt read FBSize write setSize;
+
+      { Bit moves. }
+      class procedure MoveRange(SrcBf: TBits; SrcPos: SizeInt; DstBf: TBits; DstPos, Count: SizeInt); static;
+      procedure MoveRange(SrcPos, DstPos, Count: SizeInt); inline;
+   private
+      procedure ValidateRange(Pos, Count: SizeInt);
+      procedure FitRange(Pos, Count: SizeInt);
+      procedure ThrowBadRange(Pos, Count: SizeInt);
+      class procedure MoveUnalignedSrcToAlignedDest(Src, Dst: PBitsBase; Count, Src1Bits: SizeInt); static;
+      class procedure MoveUnalignedSrcToAlignedDestRightToLeft(SrcR, DstR: PBitsBase; Count, Src0Bits: SizeInt); static;
+      class function ReadSmall(Src: PBitsBase; Pos, Count: SizeInt): TBitsBase; static;
+      class procedure Write1(Dst: PBitsBase; Pos, Count: SizeInt; Value: TBitsBase); static;
+
+   public
+      { Interpreting bits as numbers. }
+      function GetUint(Pos, Count: SizeInt): Cardinal;
+      procedure SetUint(Pos, Count: SizeInt; Value: Cardinal);
+
+      { Bitwise operations on subranges. }
+      procedure NotRange(Pos, Count: SizeInt);
+      procedure AndRange(Pos: SizeInt; B: TBits; BPos, Count: SizeInt); inline;
+      procedure OrRange(Pos: SizeInt; B: TBits; BPos, Count: SizeInt); inline;
+      procedure XorRange(Pos: SizeInt; B: TBits; BPos, Count: SizeInt); inline;
+      procedure AndNotRange(Pos: SizeInt; B: TBits; BPos, Count: SizeInt); inline;
+
+      { Generic two-input boolean operation. OpTruth is %XYZW of truth table:
+        A B | R
+        0 0 | W
+        0 1 | Z
+        1 0 | Y
+        1 1 | X }
+      procedure OpRange(Pos: SizeInt; BBf: TBits; BPos, Count: SizeInt; OpTruth: TBitsOpTruth);
+   private
+      class procedure OpAlignedAB(A, B: PBitsBase; Count: SizeInt; Op: TBitsOpCallback); static;
+      class procedure OpAlignedAUnalignedB(A, B: PBitsBase; Count, B1Bits: SizeInt; Op: TBitsOpCallback); static;
+      class procedure OpAlignedABRightToLeft(AR, BR: PBitsBase; Count: SizeInt; Op: TBitsOpCallback); static;
+      class procedure OpAlignedAUnalignedBRightToLeft(AR, BR: PBitsBase; Count, B0Bits: SizeInt; Op: TBitsOpCallback); static;
+
+      class function _0001_Nor(A, B: TBitsBase): TBitsBase; static;
+      class function _0010_AInhibitsB(A, B: TBitsBase): TBitsBase; static;
+      class function _0100_BInhibitsA(A, B: TBitsBase): TBitsBase; static;
+      class function _0110_Xor(A, B: TBitsBase): TBitsBase; static;
+      class function _0111_Nand(A, B: TBitsBase): TBitsBase; static;
+      class function _1000_And(A, B: TBitsBase): TBitsBase; static;
+      class function _1001_Equiv(A, B: TBitsBase): TBitsBase; static;
+      class function _1011_AImpliesB(A, B: TBitsBase): TBitsBase; static;
+      class function _1101_BImpliesA(A, B: TBitsBase): TBitsBase; static;
+      class function _1110_Or(A, B: TBitsBase): TBitsBase; static;
+
+   public
+      { Fill subrange with 0s or 1s. }
+      procedure ClearRange(Pos, Count: SizeInt);
+      procedure SetRange(Pos, Count: SizeInt);
+
+      { Count 1s in subrange. }
+      function PopCount(Pos, Count: SizeInt; Lim: SizeInt = High(SizeInt)): SizeInt;
+      { Count 1s in AndRange. }
+      function IntersectionPopCount(Pos: SizeInt; BBf: TBits; BPos, Count: SizeInt; Lim: SizeInt = High(SizeInt)): SizeInt;
+      { Shortcut for "IntersectionPopCount > 0". }
+      function HasIntersection(Pos: SizeInt; B: TBits; BPos, Count: SizeInt): boolean; inline;
+   private
+      class function IntersectionPopCountAlignedAB(A, B: PBitsBase; Count, Lim: SizeInt): SizeInt; static;
+      class function IntersectionPopCountAlignedAUnalignedB(A, B: PBitsBase; Count, B1Bits, Lim: SizeInt): SizeInt; static;
+
+   public
+      { Convert to portable bitfield with byte base type. }
+      function DumpBinary(Pos, Count: SizeInt; Bin: PByte; BinAvail: SizeInt): SizeInt;
+   private
+{$ifndef endian_little}
+      class procedure DumpBinaryAligned(B: PBitsBase; Count: SizeInt; Bin: PByte); static;
+{$endif}
+      class procedure DumpBinaryUnaligned(B: PBitsBase; B1Bits, Count: SizeInt; Bin: PByte); static;
+      class procedure ThrowInsufficientBuffer(Required, Avail: SizeInt); static;
+
+   public
+      { Load from portable bitfield with byte base type. }
+      function LoadBinary(Pos, Count: SizeInt; Bin: PByte; BinAvail: SizeInt): SizeInt;
+   private
+{$ifndef endian_little}
+      class procedure LoadBinaryAligned(B: PBitsBase; Count: SizeInt; Bin: PByte); static;
+{$endif}
+      class procedure LoadBinaryUnaligned(B: PBitsBase; Count: SizeInt; Bin: PByte; Bin1Bits: SizeInt); static;
+      class function ReadSmallBinary(Bin: PByte; Pos, Count: SizeInt): TBitsBase; static;
+
+   public
+      { Convert to text. }
+      function DumpText(Pos, Count: SizeInt; const S0, S1: string; Buf: PChar; BufAvail: SizeInt): SizeInt;
+      function DumpText(Pos, Count: SizeInt; const S0, S1: string): string;
+   private
+      function DumpTextCC(Pos, Count: SizeInt; C0, C1: Char; Buf: PChar; BufAvail: SizeInt): SizeInt;
+
+   public
+      { Load from text. }
+      function LoadText(Pos, Count: SizeInt; const S0, S1: string; Buf: PChar; BufAvail: SizeInt): SizeInt;
+      procedure LoadText(Pos, Count: SizeInt; const S0, S1, Src: string);
+   private
+      function LoadTextCC(Pos, Count: SizeInt; C0, C1: Char; Buf: PChar; BufAvail: SizeInt): SizeInt;
+      class procedure ThrowLoadTextError(BufAvail: SizeInt; const S0, S1: string); static;
    end;
 
 { TPersistent abstract class }
@@ -770,7 +882,6 @@ type
   private
     FCollection: TCollection;
     FID: Integer;
-    FUpdateCount: Integer;
     function GetIndex: Integer;
   protected
     procedure SetCollection(Value: TCollection);virtual;
@@ -779,7 +890,6 @@ type
     function GetDisplayName: string; virtual;
     procedure SetIndex(Value: Integer); virtual;
     procedure SetDisplayName(const Value: string); virtual;
-    property UpdateCount: Integer read FUpdateCount;
   public
     constructor Create(ACollection: TCollection); virtual;
     destructor Destroy; override;
@@ -796,8 +906,8 @@ type
     FPosition: Integer;
   public
     constructor Create(ACollection: TCollection);
-    function GetCurrent: TCollectionItem;
-    function MoveNext: Boolean;
+    function GetCurrent: TCollectionItem; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
+    function MoveNext: Boolean; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
     property Current: TCollectionItem read GetCurrent;
   end;
 
@@ -842,7 +952,7 @@ type
     procedure Clear;
     procedure EndUpdate; virtual;
     procedure Delete(Index: Integer);
-    function GetEnumerator: TCollectionEnumerator;
+    function GetEnumerator: TCollectionEnumerator; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
     function GetNamePath: string; override;
     function Insert(Index: Integer): TCollectionItem;
     function FindItemID(ID: Integer): TCollectionItem;
@@ -883,8 +993,8 @@ type
     FPosition: Integer;
   public
     constructor Create(AStrings: TStrings);
-    function GetCurrent: String;
-    function MoveNext: Boolean;
+    function GetCurrent: String; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
+    function MoveNext: Boolean; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
     property Current: String read GetCurrent;
   end;
 
@@ -968,6 +1078,8 @@ type
     property UpdateCount: Integer read FUpdateCount;
     Function DoCompareText(const s1,s2 : string) : PtrInt; virtual;
     Function GetDelimitedText: string;
+    // The strings joined with aDelimiter, quoted with aQuoteChar where needed, as in DelimitedText.
+    Function DoGetDelimitedText(aDelimiter, aQuoteChar: Char; aStrictDelimiter: Boolean): string;
     Procedure SetDelimitedText(Const AValue: string);
     Function GetValueFromIndex(Index: Integer): string;
     Procedure SetValueFromIndex(Index: Integer; const Value: string);
@@ -1017,17 +1129,20 @@ type
     procedure ForEach(aCallback: TStringsForeachMethod);
     procedure ForEach(aCallback: TStringsForeachMethodEx);
     procedure ForEach(aCallback: TStringsForeachMethodExObj);
-    function GetEnumerator: TStringsEnumerator;
+    function GetEnumerator: TStringsEnumerator; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
     procedure GetNameValue(Index : Integer; Out AName,AValue : String);
     function GetText: PChar; virtual;
-    function IndexOf(const S: string): Integer; virtual;
-    function IndexOf(const S: string; aStart : Integer): Integer; virtual;
+    function Contains(const S: string): Boolean;
+    function ContainsObject(const AObject: TObject): Boolean; inline;
+    function IndexOf(const S: string): Integer; overload; virtual;
+    function IndexOf(const S: string; aStart : Integer): Integer; overload; virtual;
+    function ContainsName(const Name: string): Boolean; virtual;
     function IndexOfName(const Name: string): Integer; virtual;
     function IndexOfObject(AObject: TObject): Integer; virtual;
     procedure Insert(Index: Integer; const S: string); virtual; abstract;
-    procedure InsertObject(Index: Integer; const S: string; AObject: TObject);
-    function LastIndexOf(const S: string; aStart : Integer): Integer; virtual;
-    function LastIndexOf(const S: string): Integer;
+    procedure InsertObject(Index: Integer; const S: string; AObject: TObject); virtual;
+    function LastIndexOf(const S: string; aStart : Integer): Integer; overload; virtual;
+    function LastIndexOf(const S: string): Integer; overload;
     procedure LoadFromFile(const FileName: string); overload; virtual;
     procedure LoadFromFile(const FileName: string; IgnoreEncoding : Boolean);
     procedure LoadFromFile(const FileName: string; AEncoding: TEncoding); overload; virtual;
@@ -1048,8 +1163,10 @@ type
     procedure SaveToStream(Stream: TStream; IgnoreEncoding : Boolean); overload;
     procedure SaveToStream(Stream: TStream; AEncoding: TEncoding); overload; virtual;
     function Shift : String;
-    Procedure Slice(fromIndex: integer; aList : TStrings);
-    Function Slice(fromIndex: integer) : TStrings;
+    Procedure Slice(fromIndex: integer; aList : TStrings); overload;
+    Procedure Slice(fromIndex, toIndex: integer; aList : TStrings); overload;
+    Function Slice(fromIndex: integer) : TStrings; overload;
+    Function Slice(fromIndex, toIndex: integer) : TStrings; overload;
     procedure SetText(TheText: PChar); virtual;
     property AlwaysQuote: Boolean read FAlwaysQuote write FAlwaysQuote;
     property Capacity: Integer read GetCapacity write SetCapacity;
@@ -1134,16 +1251,19 @@ type
     procedure InsertItem(Index: Integer; const S: string); virtual;
     procedure InsertItem(Index: Integer; const S: string; O: TObject); virtual;
     Function DoCompareText(const s1,s2 : string) : PtrInt; override;
+    function DoAddObject(const S: string; AObject: TObject) : Integer; inline;
   public
     Constructor Create;
     Constructor Create(anOwnsObjects : Boolean);
     destructor Destroy; override;
     function Add(const S: string): Integer; override;
+    function AddObject(const S: string; AObject: TObject): Integer; override;
     procedure Clear; override;
     procedure Delete(Index: Integer); override;
     procedure Exchange(Index1, Index2: Integer); override;
     function Find(const S: string; Out Index: Integer): Boolean; virtual;
-    function IndexOf(const S: string): Integer; override;
+    function IndexOf(const S: string): Integer; overload; override;
+    function IndexOf(const S: string; aStart: Integer): Integer; overload; override;
     procedure Insert(Index: Integer; const S: string); override;
     procedure Sort; virtual;
     procedure Sort(SortingAlgorithm: PSortingAlgorithm); virtual;
@@ -1200,7 +1320,8 @@ type
     procedure Delete(Index: Integer); override;
     procedure Exchange(Index1, Index2: Integer); override;
     function Find(const S: string; var Index: Integer): Boolean; virtual;
-    function IndexOf(const S: string): Integer; override;
+    function IndexOf(const S: string): Integer; overload; override;
+    function IndexOf(const S: string; aStart: Integer): Integer; overload; override;
     procedure Insert(Index: Integer; const S: string); override;
     procedure Sort; virtual;
     procedure Sort(SortingAlgorithm: PSortingAlgorithm); virtual;
@@ -1512,6 +1633,10 @@ type
     procedure SetCapacity(NewCapacity: PtrInt);
   protected
     function Realloc(var NewCapacity: PtrInt): Pointer; virtual;
+{$ifdef CPU64}
+    { protected, so that a call from outside sees only the public form, as before }
+    procedure SetSize(NewSize: LongInt); override;
+{$endif CPU64}
     property Capacity: PtrInt read FCapacity write SetCapacity;
   public
     destructor Destroy; override;
@@ -1560,7 +1685,7 @@ type
     procedure WriteUnicodeString(const AString: UnicodeString);
     function ReadAnsiString(Count: Longint): AnsiString; overload;
     procedure WriteAnsiString(const AString: AnsiString); override;
-    function ReadString(Count: Longint): string; 
+    function ReadString(Count: Longint): string;
     procedure WriteString(const AString: string);
     property DataString: RTLString read GetDataString;
     Property AnsiDataString : AnsiString Read GetAnsiDataString;
@@ -1775,6 +1900,8 @@ type
     {$ScopedEnums off}
     const
       UnitnameSeparator = '/';
+      // Stream ordinal of vaDouble in Delphi streams.
+      DelphiDoubleValue = 21;
   protected
     FStream: TStream;
     FBuffer: Pointer;
@@ -1783,7 +1910,9 @@ type
     FBufEnd: Integer;
     FVersion: TBOVersion;
     FCurrentValue : TValueType;
+    FDelphiCompatible : Boolean;
     Function CurrentValue : TValueType; override;
+    function ByteToValueType(aValue: Byte): TValueType;
     function ReadWord : word; {$ifdef CLASSESINLINE}inline;{$endif CLASSESINLINE}
     function ReadDWord : longword; {$ifdef CLASSESINLINE}inline;{$endif CLASSESINLINE}
     function ReadQWord : qword; {$ifdef CLASSESINLINE}inline;{$endif CLASSESINLINE}
@@ -1829,6 +1958,8 @@ type
     procedure SkipComponent(SkipComponentInfos: Boolean); override;
     procedure SkipValue; override;
     property Version: TBOVersion read FVersion;
+    // Read value type 21 as vaDouble, as written by Delphi, instead of vaUString.
+    property DelphiCompatible: Boolean read FDelphiCompatible write FDelphiCompatible;
   end;
 
 
@@ -1886,6 +2017,8 @@ type
     FRawMode : Boolean;
     FCanHandleExcepts: Boolean;
     FOnReadStringProperty:TReadWriteStringPropertyEvent;
+    function GetDelphiCompatible: Boolean;
+    procedure SetDelphiCompatible(aValue: Boolean);
     procedure DoFixupReferences;
     function FindComponentClass(const AName, anUnitName, AClassName: rawbytestring): TComponentClass;
     procedure Lock;
@@ -1948,7 +2081,7 @@ type
     function ReadComponentDeltaRes(Instance: TComponent; const DeltaCandidates: array of Ansistring; const Proc: TGetStreamProc): TComponent;
     function ReadVariant: Variant;
     procedure ReadSignature;
-    // Readstr assumes that valuetype has aleady been read and will raise an error if it was not a string type
+    // Readstr assumes that valuetype has already been read and will raise an error if it was not a string type
     function ReadStr : RawByteString;
     function ReadString: RawBytestring;
     function ReadWideString: WideString;
@@ -1970,6 +2103,8 @@ type
     property OnFindComponentClassEx: TFindComponentClassExEvent read FOnFindComponentClassEx write FOnFindComponentClassEx;
     property OnReadStringProperty: TReadWriteStringPropertyEvent read FOnReadStringProperty write FOnReadStringProperty;
     Property RawMode : Boolean Read FRawMode Write FRawMode;
+    // DelphiCompatible of the driver, if it is a TBinaryObjectReader.
+    property DelphiCompatible: Boolean read GetDelphiCompatible write SetDelphiCompatible;
   end;
 
 
@@ -2001,6 +2136,8 @@ type
 {$ifndef FPUNONE}
     procedure WriteFloat(const Value: Extended); virtual; abstract;
     procedure WriteSingle(const Value: Single); virtual; abstract;
+    // Write a vaDouble value; the default implementation calls WriteFloat.
+    procedure WriteDouble(const Value: Double); virtual;
     procedure WriteDate(const Value: TDateTime); virtual; abstract;
 {$endif}
     procedure WriteCurrency(const Value: Currency); virtual; abstract;
@@ -2025,6 +2162,7 @@ type
     FBufPos: Integer;
     FBufEnd: Integer;
     FVersion: TBinaryObjectReader.TBOVersion;
+    FDelphiCompatible: Boolean;
     procedure WriteWord(w : word); {$ifdef CLASSESINLINE}inline;{$endif CLASSESINLINE}
     procedure WriteDWord(lw : longword); {$ifdef CLASSESINLINE}inline;{$endif CLASSESINLINE}
     procedure WriteQWord(qw : qword); {$ifdef CLASSESINLINE}inline;{$endif CLASSESINLINE}
@@ -2052,6 +2190,7 @@ type
 {$ifndef FPUNONE}
     procedure WriteFloat(const Value: Extended); override;
     procedure WriteSingle(const Value: Single); override;
+    procedure WriteDouble(const Value: Double); override;
     procedure WriteDate(const Value: TDateTime); override;
 {$endif}
     procedure WriteCurrency(const Value: Currency); override;
@@ -2067,6 +2206,8 @@ type
     procedure WriteVariant(const VarValue: Variant);override;
 
     property Version: TBinaryObjectReader.TBOVersion read FVersion write FVersion;
+    // Write only value types known to Delphi: vaWString for vaUString, vaInt64 for vaQWord, 21 for vaDouble, version 0 signature.
+    property DelphiCompatible: Boolean read FDelphiCompatible write FDelphiCompatible;
   end;
 
   TTextObjectWriter = class(TAbstractObjectWriter)
@@ -2092,6 +2233,8 @@ type
     FOnFindAncestor: TFindAncestorEvent;
     FOnWriteMethodProperty: TWriteMethodPropertyEvent;
     FOnWriteStringProperty:TReadWriteStringPropertyEvent;
+    function GetDelphiCompatible: Boolean;
+    procedure SetDelphiCompatible(aValue: Boolean);
     procedure AddToAncestorList(Component: TComponent);
     procedure WriteComponentData(Instance: TComponent);
     Procedure DetermineAncestor(Component: TComponent);
@@ -2126,6 +2269,8 @@ type
 {$ifndef FPUNONE}
     procedure WriteFloat(const Value: Extended);
     procedure WriteSingle(const Value: Single);
+    // Write Value as vaDouble.
+    procedure WriteDouble(const Value: Double);
     procedure WriteDate(const Value: TDateTime);
 {$endif}
     procedure WriteCurrency(const Value: Currency);
@@ -2148,6 +2293,8 @@ type
 
     property Driver: TAbstractObjectWriter read FDriver;
     property PropertyPath: string read FPropPath;
+    // DelphiCompatible of the driver, if it is a TBinaryObjectWriter.
+    property DelphiCompatible: Boolean read GetDelphiCompatible write SetDelphiCompatible;
   end;
 
 
@@ -2156,17 +2303,17 @@ type
   TParser = class(TObject)
   private
     fStream : TStream;
-    fBuf : PChar;
+    fBuf : PAnsiChar;
     fBufLen : integer;
     fPos : integer;
     fDeltaPos : integer;
-    fFloatType : Char;
+    fFloatType : AnsiChar;
     fSourceLine : integer;
-    fToken : Char;
+    fToken : AnsiChar;
     fEofReached : boolean;
     fLastTokenStr : string;
     fLastTokenWStr : widestring;
-    function GetTokenName(aTok : Char) : string;
+    function GetTokenName(aTok : AnsiChar) : string;
     procedure LoadBuffer;
     procedure CheckLoadBuffer; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
     procedure ProcessChar; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
@@ -2193,13 +2340,13 @@ type
   public
     constructor Create(Stream: TStream);
     destructor Destroy; override;
-    procedure CheckToken(T: Char);
+    procedure CheckToken(T: AnsiChar);
     procedure CheckTokenSymbol(const S: string);
     procedure Error(const Ident: string);
     procedure ErrorFmt(const Ident: string; const Args: array of const);
     procedure ErrorStr(const Message: string);
     procedure HexToBinary(Stream: TStream);
-    function NextToken: Char;
+    function NextToken: AnsiChar;
     function SourcePos: Longint;
     function TokenComponentIdent: string;
 {$ifndef FPUNONE}
@@ -2209,9 +2356,9 @@ type
     function TokenString: string;
     function TokenWideString: WideString;
     function TokenSymbolIs(const S: string): Boolean;
-    property FloatType: Char read fFloatType;
+    property FloatType: AnsiChar read fFloatType;
     property SourceLine: Integer read fSourceLine;
-    property Token: Char read fToken;
+    property Token: AnsiChar read fToken;
   end;
 
 { TThread }
@@ -2251,10 +2398,18 @@ type
       ThreadProc: TThreadProcedure;
 {$endif}
       Thread: TThread;
-      ThreadID: TThreadID;
       Exception: TObject;
       SyncEvent: PRtlEvent;
       Next: PThreadQueueEntry;
+      ExecuteAfter : TDateTime;
+    end;
+    PTerminateInfo = ^TTerminateInfo;
+    // state of the thread function while DoTerminate runs
+    TTerminateInfo = record
+      // set when the OnTerminate handler destroyed the thread object
+      Freed: Boolean;
+      // synchronize entry of the destroyed thread object, disposed by the thread function
+      SyncEntry: PThreadQueueEntry;
     end;
   public type
     TSystemTimes = record
@@ -2266,7 +2421,7 @@ type
   private
     class var FProcessorCount: LongWord;
   private
-    FHandle: TThreadID;
+    FHandle: TThreadHandle;
     FTerminated: Boolean;
     FFreeOnTerminate: Boolean;
     FFinished: Boolean;
@@ -2276,11 +2431,15 @@ type
     FFatalException: TObject;
     FExternalThread, FThreadQueueLockCounted: Boolean;
     FSynchronizeEntry: PThreadQueueEntry;
+    // the thread function's TTerminateInfo while DoTerminate runs
+    FTerminateInfo: PTerminateInfo;
+    // True while CallOnTerminate runs the OnTerminate handler of a running thread
+    FInOnTerminate: Boolean;
     class function GetCurrentThread: TThread; static;
     class function GetIsSingleProcessor: Boolean; static; inline;
-    class procedure InternalQueue(aThread: TThread; aMethod: TThreadMethod; aQueueIfMain: Boolean); static;
+    class procedure InternalQueue(aThread: TThread; aMethod: TThreadMethod; aQueueIfMain: Boolean; aExecuteAfter: TDateTime); static;
 {$ifdef FPC_HAS_REFERENCE_PROCEDURE}
-    class procedure InternalQueue(aThread: TThread; aProcedure: TThreadProcedure; aQueueIfMain: Boolean); static;
+    class procedure InternalQueue(aThread: TThread; aProcedure: TThreadProcedure; aQueueIfMain: Boolean; aExecuteAfter: TDateTime); static;
 {$endif}
     procedure CallOnTerminate;
     function GetPriority: TThreadPriority;
@@ -2289,6 +2448,7 @@ type
     function GetSuspended: Boolean;
     procedure InitSynchronizeEvent;
     procedure DoneSynchronizeEvent;
+    procedure ReleaseTerminateInfo;
     { these two need to be implemented per platform }
     procedure SysCreate(CreateSuspended: Boolean;
                              const StackSize: SizeUInt);
@@ -2320,6 +2480,8 @@ type
     FInitialSuspended: boolean;
     FSuspendedInternal: longbool;
     FThreadReaped: boolean;
+    // number of threads in WaitFor, plus WaitStateDone once a FreeOnTerminate thread finished
+    FWaitState: longint;
 {$endif}
 {$ifdef netwlibc}
   private
@@ -2358,9 +2520,9 @@ type
     {$ifdef FPC_HAS_REFERENCE_PROCEDURE}
     class procedure Queue(aThread: TThread; AProcedure : TThreadProcedure); static;
     {$endif}
-    class procedure ForceQueue(aThread: TThread; aMethod: TThreadMethod); inline; static;
+    class procedure ForceQueue(aThread: TThread; aMethod: TThreadMethod; aDelay : Integer = 0); inline; static;
     {$ifdef FPC_HAS_REFERENCE_PROCEDURE}
-    class procedure ForceQueue(aThread: TThread; aMethod: TThreadProcedure); inline; static;
+    class procedure ForceQueue(aThread: TThread; aMethod: TThreadProcedure; aDelay : Integer = 0); inline; static;
     {$endif}
     class procedure RemoveQueuedEvents(aThread: TThread; aMethod: TThreadMethod); static;
     class procedure RemoveQueuedEvents(aMethod: TThreadMethod); static;
@@ -2392,7 +2554,7 @@ type
     class property ProcessorCount: LongWord read FProcessorCount;
     class property IsSingleProcessor: Boolean read GetIsSingleProcessor;
     property FreeOnTerminate: Boolean read FFreeOnTerminate write FFreeOnTerminate;
-    property Handle: TThreadID read FHandle;
+    property Handle: TThreadHandle read FHandle;
     property ExternalThread: Boolean read FExternalThread;
     property Priority: TThreadPriority read GetPriority write SetPriority;
     property Suspended: Boolean read GetSuspended write SetSuspended;
@@ -2400,7 +2562,7 @@ type
     property ThreadID: TThreadID read FThreadID;
     property OnTerminate: TNotifyEvent read FOnTerminate write FOnTerminate;
     property FatalException: TObject read FFatalException;
-  end; 
+  end;
 
 
 { TComponent class }
@@ -2442,13 +2604,13 @@ type
     FPosition: Integer;
   public
     constructor Create(AComponent: TComponent);
-    function GetCurrent: TComponent;
-    function MoveNext: Boolean;
+    function GetCurrent: TComponent; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
+    function MoveNext: Boolean; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
     property Current: TComponent read GetCurrent;
   end;
 
   TBasicAction = class;
-  
+
 
   { TComponent }
 
@@ -2545,7 +2707,7 @@ type
     procedure FreeNotification(AComponent: TComponent);
     procedure RemoveFreeNotification(AComponent: TComponent);
     procedure FreeOnRelease;
-    function GetEnumerator: TComponentEnumerator;
+    function GetEnumerator: TComponentEnumerator; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
     function GetNamePath: string; override;
     function GetParentComponent: TComponent; dynamic;
     function HasParent: Boolean; dynamic;
@@ -2568,7 +2730,7 @@ type
     property Owner: TComponent read FOwner;
     property VCLComObject: Pointer read FVCLComObject write FVCLComObject;
     Property Observers : TObservers Read GetObservers;
-    property OnGetDeltaStreams: TGetDeltaStreamsEvent read FOnGetDeltaStreams write FOnGetDeltaStreams;    
+    property OnGetDeltaStreams: TGetDeltaStreamsEvent read FOnGetDeltaStreams write FOnGetDeltaStreams;
   published
     property Name: TComponentName read FName write SetName stored False;
     property Tag: PtrInt read FTag write FTag default 0;
@@ -2671,12 +2833,19 @@ type
     FPosition: Integer;
   public
     constructor Create(AList: TInterfaceList);
-    function GetCurrent: IUnknown;
-    function MoveNext: Boolean;
+    function GetCurrent: IUnknown; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
+    function MoveNext: Boolean; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
     property Current: IUnknown read GetCurrent;
   end;
 
-  TInterfaceList = class(TInterfacedObject,IInterfaceList)
+  IInterfaceListEx = interface(IInterfaceList)
+    ['{FDB39D70-65B9-4995-9436-6084ACA05DB3}']
+    function GetEnumerator: TInterfaceListEnumerator;
+  end;
+
+  { TInterfaceList }
+
+  TInterfaceList = class(TInterfacedObject,IInterfaceList,IInterfaceListEx)
   private
     FList : TThreadList;
   protected
@@ -2694,7 +2863,7 @@ type
     procedure Delete(index : Integer);
     procedure Exchange(index1,index2 : Integer);
     function First : IUnknown;
-    function GetEnumerator: TInterfaceListEnumerator;
+    function GetEnumerator: TInterfaceListEnumerator; {$ifdef CLASSESINLINE} inline; {$endif CLASSESINLINE}
     function IndexOf(const item : IUnknown) : Integer;
     function Add(item : IUnknown) : Integer;
     procedure Insert(i : Integer;item : IUnknown);
@@ -2756,17 +2925,17 @@ type
   TDataModuleClass = Class of TDataModule;
 
   TPlatformIds = UInt32;
-  
+
   ComponentPlatformsAttribute = class(TCustomAttribute)
   private
     FPlatforms: TPlatformIds;
   public
     constructor Create(const aPlatforms: TPlatformIds);
     property Platforms: TPlatformIds read FPlatforms write FPlatforms;
-  end;  
+  end;
 
 
-  
+
 const
   { Platform identifiers }
     pidWin32          = $00000001;
@@ -2795,16 +2964,16 @@ const
     pidAllPlatforms = pidWin32 or pidWin64 or
                     pidOSX32 or pidOSX64 or pidOSXArm64 or
                     pidiOSDevice32 or pidiOSDevice64 or
-                    pidiOSSimulator32 or pidiOSSimulator64 or 
+                    pidiOSSimulator32 or pidiOSSimulator64 or
                     pidAndroidArm32 or pidAndroidArm64 or
                     pidLinux64;
-                    
+
     pfidWindows     = pidWin32 or pidWin64;
     pfidOSX         = pidOSX32 or pidOSX64 or pidOSXArm64;
     pfidiOS         = pidiOSDevice32 or pidiOSDevice64 or
                       pidiOSSimulator32 or pidiOSSimulator64;
     pfidAndroid     = pidAndroidArm32 or pidAndroidArm64;
-    pfidLinux       = pidLinux64;  
+    pfidLinux       = pidLinux64;
 
 var
   // IDE hooks for TDatamodule support.
@@ -2840,6 +3009,8 @@ var
     AxRegType: TActiveXRegType) = nil;
   CurrentGroup: Integer = -1;}
   CreateVCLComObjectProc: procedure(Component: TComponent) = nil;
+  // Initial value of DelphiCompatible for new binary object readers and writers.
+  DelphiCompatibleStreams: Boolean = False;
 
 { Point and rectangle constructors }
 
@@ -2886,7 +3057,7 @@ Type
 var
   GlobalNameSpace: IReadWriteSync;
   IsUniqueGlobalComponentNameProc: TIsUniqueGlobalComponentName;
-  
+
 { Object filing routines }
 
 type
@@ -2899,7 +3070,7 @@ type
   TIntToIdent = function(Int: Longint; var Ident: string): Boolean;
   TFindGlobalComponent = function(const Name: string): TComponent;
   TInitComponentHandler = function(Instance: TComponent; RootAncestor : TClass): boolean;
-  
+
 var
   MainThreadID: TThreadID;
 

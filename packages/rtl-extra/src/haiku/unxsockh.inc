@@ -122,7 +122,7 @@ Const
 
 
 { Maximum queue length specifiable by listen.  }
-  SOMAXCONN     = 32;
+  SOMAXCONN     = 4096;
 
         SOL_SOCKET 	     = -1;
 
@@ -136,7 +136,7 @@ Const
         SO_REUSEPORT     = $00000080;        { allow local address & port reuse }
         SO_USELOOPBACK   = $00000100;        { bypass hardware when possible }
         SO_LINGER        = $00000200;        { linger on close if data present }
-        
+
 (* Values not yet defined under Haiku (see sys/socket.h)
         SO_TIMESTAMP     = $0400;        { timestamp received dgram traffic }
 *)
@@ -145,10 +145,10 @@ Const
  * Additional options, not kept in so_options.
  }
         SO_SNDBUF        = $40000001;    { send buffer size }
-        SO_SNDLOWAT      = $40000003;    { send low-water mark }
-        SO_SNDTIMEO      = $40000005;    { send timeout }
-        SO_RCVBUF        = $40000002;    { receive buffer size }
-        SO_RCVLOWAT      = $40000004;    { receive low-water mark }
+        SO_SNDLOWAT      = $40000002;    { send low-water mark }
+        SO_SNDTIMEO      = $40000003;    { send timeout }
+        SO_RCVBUF        = $40000004;    { receive buffer size }
+        SO_RCVLOWAT      = $40000005;    { receive low-water mark }
         SO_RCVTIMEO      = $40000006;    { receive timeout }
         SO_ERROR         = $40000007;    { get error status and clear }
         SO_TYPE          = $40000008;    { get socket type }
@@ -255,7 +255,7 @@ Const
 	IPPROTO_IGRP		= 88; 		{ Cisco/GXS IGRP }
 	IPPROTO_OSPFIGP		= 89; 		{ OSPFIGP }
 	IPPROTO_SRPC		= 90; 		{ Strite RPC protocol }
-	IPPROTO_LARP		= 91; 		{ Locus Address Resoloution }
+	IPPROTO_LARP		= 91; 		{ Locus Address Resolution }
 	IPPROTO_MTP		= 92; 		{ Multicast Transport }
 	IPPROTO_AX25		= 93; 		{ AX.25 Frames }
 	IPPROTO_IPEIP		= 94; 		{ IP encapsulated in IP }
@@ -283,7 +283,7 @@ Const
  }
 	IP_OPTIONS		= 1 ;   { buf/ip_opts; set/get IP options }
 	IP_HDRINCL		= 2 ;   { int; header is included with data }
-	IP_TOS			= 3 ;   { int; IP type of service and preced. }
+	IP_TOS			= 3 ;   { int; IP type of service and precede. }
 	IP_TTL			= 4 ;   { int; IP time to live }
 	IP_RECVOPTS		= 5 ;   { bool; receive all IP opts w/dgram }
 	IP_RECVRETOPTS		= 6 ;   { bool; receive IP opts for response }
@@ -295,7 +295,7 @@ Const
 	IP_MULTICAST_LOOP	= 11;   { u_char; set/get IP multicast loopback }
 	IP_ADD_MEMBERSHIP	= 12;   { ip_mreq; add an IP group membership }
 	IP_DROP_MEMBERSHIP	= 13;   { ip_mreq; drop an IP group membership }
-	
+
 	IP_BLOCK_SOURCE				= 14;	{ ip_mreq_source }
 	IP_UNBLOCK_SOURCE			= 15;	{ ip_mreq_source }
 	IP_ADD_SOURCE_MEMBERSHIP	= 16;	{ ip_mreq_source }
@@ -306,14 +306,14 @@ Const
 	MCAST_LEAVE_GROUP			= 21;	{ group_req }
 	MCAST_JOIN_SOURCE_GROUP		= 22;	{ group_source_req }
 	MCAST_LEAVE_SOURCE_GROUP	= 23;	{ group_source_req }
-	
+
 (* Values not yet defined under Haiku (see netinet/in.h)
 	IP_MULTICAST_VIF	= 14;   { set/get IP mcast virt. iface }
 	IP_RSVP_ON		= 15;   { enable RSVP in kernel }
 	IP_RSVP_OFF		= 16;   { disable RSVP in kernel }
 	IP_RSVP_VIF_ON		= 17;   { set RSVP per-vif socket }
 	IP_RSVP_VIF_OFF		= 18;   { unset RSVP per-vif socket }
-	IP_PORTRANGE		= 19;   { int; range to choose for unspec port }
+	IP_PORTRANGE		= 19;   { int; range to choose for unspecified port }
 	IP_RECVIF		= 20;   { bool; receive reception if w/dgram }
 
 { for IPSEC }
@@ -321,7 +321,7 @@ Const
 	IP_FAITH		= 22;   { bool; accept FAITH'ed connections }
 
 	IP_ONESBCAST		= 23;   { bool: send all-ones broadcast }
-                                
+
 	IP_FW_TABLE_ADD		= 40;   { add entry }
 	IP_FW_TABLE_DEL		= 41;   { delete entry }
 	IP_FW_TABLE_FLUSH	= 42;   { flush table }
@@ -343,27 +343,29 @@ Const
 	IP_RECVTTL		= 65;   { bool; receive IP TTL w/dgram }
 
 	IPV6_SOCKOPT_RESERVED1	= 3 ; { reserved for future use }
-	IPV6_UNICAST_HOPS	= 4 ; { int; IP6 hops }
 *)
 
 	IPV6_MULTICAST_IF	= 24; { u_int; setget IP6 multicast if  }
 	IPV6_MULTICAST_HOPS	= 25; { int; setget IP6 multicast hops }
 	IPV6_MULTICAST_LOOP	= 26; { u_int; setget IP6 multicast loopback }
+	IPV6_UNICAST_HOPS	= 27; { int; IP6 hops }
+	IPV6_JOIN_GROUP		= 28; { ip6_mreq; join a group membership }
+	IPV6_LEAVE_GROUP	= 29; { ip6_mreq; leave a group membership }
+	IPV6_V6ONLY		= 30; { int; make AF_INET6 sockets v6 only }
+	IPV6_PKTINFO		= 31; { in6_pktinfo; send if, src addr }
+	IPV6_RECVPKTINFO	= 32; { bool; receive in6_pktinfo }
+	IPV6_HOPLIMIT		= 33; { int; send hop limit }
+	IPV6_RECVHOPLIMIT	= 34; { bool; receive hop limit }
+	IPV6_HOPOPTS		= 35; { ip6_hbh; send hop-by-hop option }
+	IPV6_DSTOPTS		= 36; { ip6_dest; send dst option before rthdr }
+	IPV6_RTHDR		= 37; { ip6_rthdr; send routing header }
 
 (* Values not yet defined under Haiku (see netinet/in.h)
-	IPV6_JOIN_GROUP		= 12; { ip6_mreq; join a group membership }
-	IPV6_LEAVE_GROUP	= 13; { ip6_mreq; leave a group membership }
-	IPV6_PORTRANGE		= 14; { int; range to choose for unspec port }
-
-	IPV6_PKTINFO            = 46; { in6_pktinfo; send if, src addr }	
- 	IPV6_HOPLIMIT           = 47; { int; send hop limit }
+	IPV6_PORTRANGE		= 14; { int; range to choose for unspecified port }
  	IPV6_NEXTHOP            = 48; { sockaddr; next hop addr }
- 	IPV6_HOPOPTS            = 49; { ip6_hbh; send hop-by-hop option }
- 	IPV6_DSTOPTS            = 50; { ip6_dest; send dst option befor rthdr }
- 	IPV6_RTHDR              = 51; { ip6_rthdr; send routing header }
  	IPV6_PKTOPTIONS         = 52; { buf/cmsghdr; set/get IPv6 options }
-*)  
-  
+*)
+
   { Flags for send, recv etc. }
   MSG_OOB       = $0001;              { process out-of-band data}
   MSG_PEEK      = $0002;              { peek at incoming messages }
@@ -376,20 +378,22 @@ Const
   MSG_BCAST     = $0100;              { this message rec'd as broadcast }
   MSG_MCAST     = $0200;              { this message rec'd as multicast }
   MSG_EOF       = $0400;              { data completes connection }
-  
+  MSG_NOSIGNAL  = $0800;              { Do not generate SIGPIPE }
+  MSG_CMSG_CLOEXEC = $1000;           { close-on-exec for file descriptors received with SCM_RIGHTS }
+  MSG_CMSG_CLOFORK = $2000;           { close-on-fork for file descriptors received with SCM_RIGHTS }
+
 (* Values not yet defined under Haiku (see sys/socket.h)
   MSG_NBIO      = $4000;
   MSG_COMPAT    = $8000;
   MSG_SOCALLBCK = $10000;
-  MSG_NOSIGNAL  = $20000;              { Do not generate SIGPIPE }
 *)
 
   { SOL_SOCKET control message types }
   SCM_RIGHTS     = $01;
-  
+
   INVALID_SOCKET = -1;
   SOCKET_ERROR = -1;
-  
+
      TCP_NODELAY = $01;
   { don't delay sending smaller packets  }
      TCP_MAXSEG = $02;

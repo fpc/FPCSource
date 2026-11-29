@@ -3,7 +3,7 @@
     Copyright (c) 2005 by Thomas Schatzl,
     member of the Free Pascal development team.
 
-    Linux powerpc syscall wrapper implementation 
+    Linux powerpc syscall wrapper implementation
 
     See the file COPYING.FPC, included in this distribution,
     for details about the copyright.
@@ -20,10 +20,12 @@
 {$ENDIF SYS_LINUX}
 
 
+{$ifndef FPC_COMPILING_SYSCALL_UNIT}
 { This variable is needed in syscall.inc assembler code }
 var
   fpc_threadvar_relocate_proc : TRelocateThreadVarHandler; public name 'FPC_THREADVAR_RELOCATE';
 {$define THREADVAR_RELOCATED_ALREADY_DEFINED}
+{$endif ndef FPC_COMPILING_SYSCALL_UNIT}
 
 {*****************************************************************************
                      --- Main:The System Call Self ---

@@ -82,7 +82,7 @@ type
     function Compare(const ALeft, ARight: T): Integer; override;
     constructor Create(AComparison: TComparisonFunc<T>);
   end;
-  
+
   TDelegatedComparer<T> = class(TComparer<T>)
   private
     FCompareFunc: TComparison<T>;
@@ -894,8 +894,8 @@ type
     FHashFactory: THashFactoryClass;
   public
     constructor Create(AHashFactoryClass: THashFactoryClass);
-    function Equals(const ALeft, ARight: T): Boolean;
-    function GetHashCode(const AValue: T): UInt32;
+    function Equals(const ALeft, ARight: T): Boolean; reintroduce;
+    function GetHashCode(const AValue: T): UInt32; reintroduce;
   end;
 
   TBinaryExtendedEqualityComparer<T> = class(TBinaryEqualityComparer<T>, IExtendedEqualityComparer<T>)
@@ -1088,22 +1088,63 @@ function BinaryCompare(const ALeft, ARight: Pointer; ASize: PtrUInt): Integer; i
 function _LookupVtableInfo(AGInterface: TDefaultGenericInterface; ATypeInfo: PTypeInfo; ASize: SizeInt): Pointer; inline;
 function _LookupVtableInfoEx(AGInterface: TDefaultGenericInterface; ATypeInfo: PTypeInfo; ASize: SizeInt;
   AFactory: THashFactoryClass): Pointer;
+function _LookupRecordComparer(AGInterface: TDefaultGenericInterface; ATypeInfo: PTypeInfo; ASize: SizeInt;
+  AFactory: THashFactoryClass): Pointer;
+
+type
+  { Supplies the default comparer of a record type, or nil to keep comparing the record's bytes. The answer
+    is a raw interface of the kind AGInterface names (IComparer<T>, IEqualityComparer<T> or
+    IExtendedEqualityComparer<T>, the last with the hash list its callers expect), as _LookupVtableInfo
+    returns one for other types: a borrowed reference, which the Lookup keeps alive and the Default function
+    takes its own reference to. AFactory is the hash factory a Default overload was given, nil for the
+    others. }
+  TRecordComparerLookup = function(AGInterface: TDefaultGenericInterface; ATypeInfo: PTypeInfo; ASize: SizeInt;
+    AFactory: THashFactoryClass): Pointer;
+
+  { A library that supplies the default comparers of record types, with a get and two setters as the
+    widestring manager has. Consulted by TComparer<T>.Default, TEqualityComparer<T>.Default and
+    TExtendedEqualityComparer<T>.Default when T is a record, before they fall back to comparing its bytes; a
+    comparer a collection already holds is not affected by a later change, so a library sets it before the
+    code that takes the default comparers of the types it answers runs. Setting it is not synchronized and
+    is not done while other threads ask for a comparer; a Lookup can be called from several threads at once.
+    One that sets it keeps the manager it replaced (SetRecordComparerManager's Old) and passes every request
+    it does not answer, for another type or another kind of interface, on to that one's Lookup, so that
+    libraries can be combined; to stop answering it sets that one back, managers going in the reverse order
+    of their setting. The code and data of a Lookup, and of every comparer it supplied, stay valid while they
+    can be reached: setting Old back does not end a Lookup already running or the life of a comparer handed
+    out. The manager belongs to this unit as compiled: Generics.Defaults and System.Generics.Defaults each
+    have one. }
+  TRecordComparerManager = record
+    Lookup: TRecordComparerLookup;
+  end;
+
+procedure GetRecordComparerManager(out Manager: TRecordComparerManager);
+procedure SetRecordComparerManager(const New: TRecordComparerManager); overload;
+procedure SetRecordComparerManager(const New: TRecordComparerManager; out Old: TRecordComparerManager); overload;
 
 Type
 
   TCollectionItemComparer = IComparer<TCollectionItem>;
   TCollectionHelper = Class helper for TCollection
     Procedure sort(const AComparer: TCollectionItemComparer); overload;
-  end;  
+  end;
 
 implementation
 
 { TComparer<T> }
 
 class function TComparer<T>.Default: IComparer<T>;
+var
+  Supplied: Pointer;
 begin
   if TComparerService.TypeNeedsBinaryMethods<T> then begin
-    Result := TBinaryComparer<T>.Create
+    Supplied := nil;
+    if GetTypeKind(T) = tkRecord then
+      Supplied := _LookupRecordComparer(giComparer, TypeInfo(T), SizeOf(T), nil);
+    if Assigned(Supplied) then
+      Result := Supplied
+    else
+      Result := TBinaryComparer<T>.Create
   end else
     Result := _LookupVtableInfo(giComparer, TypeInfo(T), SizeOf(T));
 end;
@@ -1435,9 +1476,55 @@ begin
   Result := CompareStr(ALeft, ARight);
 end;
 
+// Used with permission from Arnaud Bouchez, see issue #40034
+function ByteCompareRawByteString(const A, B: RawByteString): integer;
+var
+  p1, p2: PByteArray;
+  l1, l2: PtrInt; // FPC will use very efficiently the CPU registers
+begin
+  // we can't use StrComp() since a RawByteString may contain #0
+  p1 := pointer(A);
+  p2 := pointer(B);
+  if p1 <> p2 then
+    if p1 <> nil then
+      if p2 <> nil then
+      begin
+        result := p1[0] - p2[0]; // compare first char for quicksort
+        if result <> 0 then
+          exit;
+        l1 := Length(A);
+        l2 := Length(B);
+        result := l1;
+        if l1 > l2 then
+          l1 := l2;
+        dec(result, l2);
+        p1 := @p1[l1];
+        p2 := @p2[l1];
+        dec(l1); // we already compared the first char
+        if l1 = 0 then
+          exit;
+        l1 := -l1;
+        repeat
+          if p1[l1] <> p2[l1] then
+            break;
+          inc(l1);
+          if l1 = 0 then
+            exit;
+        until false;
+        result := p1[l1] - p2[l1];
+      end
+      else
+        result := 1  // p2=''
+    else
+      result := -1   // p1=''
+  else
+    result := 0;     // p1=p2
+end;
+
+
 class function TCompare.AnsiString(const ALeft, ARight: AnsiString): Integer;
 begin
-  Result := AnsiCompareStr(ALeft, ARight);
+  Result := ByteCompareRawByteString(ALeft, ARight);
 end;
 
 class function TCompare.WideString(const ALeft, ARight: WideString): Integer;
@@ -2703,18 +2790,34 @@ end;
 { TEqualityComparer<T> }
 
 class function TEqualityComparer<T>.Default: IEqualityComparer<T>;
+var
+  Supplied: Pointer;
 begin
-  if TComparerService.TypeNeedsBinaryMethods<T> then
-    Result := TBinaryEqualityComparer<T>.Create(Nil)
-  else
+  if TComparerService.TypeNeedsBinaryMethods<T> then begin
+    Supplied := nil;
+    if GetTypeKind(T) = tkRecord then
+      Supplied := _LookupRecordComparer(giEqualityComparer, TypeInfo(T), SizeOf(T), nil);
+    if Assigned(Supplied) then
+      Result := Supplied
+    else
+      Result := TBinaryEqualityComparer<T>.Create(Nil)
+  end else
     Result := _LookupVtableInfo(giEqualityComparer, TypeInfo(T), SizeOf(T));
 end;
 
 class function TEqualityComparer<T>.Default(AHashFactoryClass: THashFactoryClass): IEqualityComparer<T>;
+var
+  Supplied: Pointer;
 begin
-  if TComparerService.TypeNeedsBinaryMethods<T> then
-    Result := TBinaryEqualityComparer<T>.Create(AHashFactoryClass)
-  else if AHashFactoryClass.InheritsFrom(TExtendedHashFactory) then
+  if TComparerService.TypeNeedsBinaryMethods<T> then begin
+    Supplied := nil;
+    if GetTypeKind(T) = tkRecord then
+      Supplied := _LookupRecordComparer(giEqualityComparer, TypeInfo(T), SizeOf(T), AHashFactoryClass);
+    if Assigned(Supplied) then
+      Result := Supplied
+    else
+      Result := TBinaryEqualityComparer<T>.Create(AHashFactoryClass)
+  end else if AHashFactoryClass.InheritsFrom(TExtendedHashFactory) then
     Result := _LookupVtableInfoEx(giExtendedEqualityComparer, TypeInfo(T), SizeOf(T), AHashFactoryClass)
   else if AHashFactoryClass.InheritsFrom(THashFactory) then
     Result := _LookupVtableInfoEx(giEqualityComparer, TypeInfo(T), SizeOf(T), AHashFactoryClass);
@@ -2855,20 +2958,36 @@ end;
 { TExtendedEqualityComparer<T> }
 
 class function TExtendedEqualityComparer<T>.Default: IExtendedEqualityComparer<T>;
+var
+  Supplied: Pointer;
 begin
-  if TComparerService.TypeNeedsBinaryMethods<T> then
-    Result := TBinaryExtendedEqualityComparer<T>.Create(Nil)
-  else
+  if TComparerService.TypeNeedsBinaryMethods<T> then begin
+    Supplied := nil;
+    if GetTypeKind(T) = tkRecord then
+      Supplied := _LookupRecordComparer(giExtendedEqualityComparer, TypeInfo(T), SizeOf(T), nil);
+    if Assigned(Supplied) then
+      Result := Supplied
+    else
+      Result := TBinaryExtendedEqualityComparer<T>.Create(Nil)
+  end else
     Result := _LookupVtableInfo(giExtendedEqualityComparer, TypeInfo(T), SizeOf(T));
 end;
 
 class function TExtendedEqualityComparer<T>.Default(
   AExtenedHashFactoryClass: TExtendedHashFactoryClass
   ): IExtendedEqualityComparer<T>;
+var
+  Supplied: Pointer;
 begin
-  if TComparerService.TypeNeedsBinaryMethods<T> then
-    Result := TBinaryExtendedEqualityComparer<T>.Create(Nil)
-  else
+  if TComparerService.TypeNeedsBinaryMethods<T> then begin
+    Supplied := nil;
+    if GetTypeKind(T) = tkRecord then
+      Supplied := _LookupRecordComparer(giExtendedEqualityComparer, TypeInfo(T), SizeOf(T), AExtenedHashFactoryClass);
+    if Assigned(Supplied) then
+      Result := Supplied
+    else
+      Result := TBinaryExtendedEqualityComparer<T>.Create(Nil)
+  end else
     Result := _LookupVtableInfoEx(giExtendedEqualityComparer, TypeInfo(T), SizeOf(T), AExtenedHashFactoryClass);
 end;
 
@@ -3357,7 +3476,7 @@ end;
 
 class constructor TOrdinalComparer<T, THashFactory>.Create;
 begin
-  if THashFactory.InheritsFrom(TExtendedHashService) then
+  if THashFactory.InheritsFrom(TExtendedHashFactory) then
   begin
     FExtendedEqualityComparer := TExtendedEqualityComparer<T>.Default(TExtendedHashFactoryClass(THashFactory));
     FEqualityComparer := IEqualityComparer<T>(FExtendedEqualityComparer);
@@ -3456,6 +3575,35 @@ begin
   Result := _LookupVtableInfoEx(AGInterface, ATypeInfo, ASize, nil);
 end;
 
+var
+  RecordComparerManager: TRecordComparerManager;
+
+procedure GetRecordComparerManager(out Manager: TRecordComparerManager);
+begin
+  Manager := RecordComparerManager;
+end;
+
+procedure SetRecordComparerManager(const New: TRecordComparerManager);
+begin
+  RecordComparerManager := New;
+end;
+
+procedure SetRecordComparerManager(const New: TRecordComparerManager; out Old: TRecordComparerManager);
+begin
+  Old := RecordComparerManager;
+  RecordComparerManager := New;
+end;
+
+function _LookupRecordComparer(AGInterface: TDefaultGenericInterface; ATypeInfo: PTypeInfo; ASize: SizeInt;
+  AFactory: THashFactoryClass): Pointer;
+begin
+  Result := nil;
+  if not Assigned(ATypeInfo) or (ATypeInfo^.Kind <> tkRecord) then
+    Exit;
+  if Assigned(RecordComparerManager.Lookup) then
+    Result := RecordComparerManager.Lookup(AGInterface, ATypeInfo, ASize, AFactory);
+end;
+
 function _LookupVtableInfoEx(AGInterface: TDefaultGenericInterface; ATypeInfo: PTypeInfo; ASize: SizeInt;
   AFactory: THashFactoryClass): Pointer;
 begin
@@ -3494,7 +3642,7 @@ end;
 Function GenericCollSort(Item1,Item2 : TCollectionItem; aContext : Pointer) : Integer;
 
 begin
-  Result:=TCollectionItemComparer(aContext).Compare(Item1,Item2);   
+  Result:=TCollectionItemComparer(aContext).Compare(Item1,Item2);
 end;
 
 Procedure TCollectionHelper.sort(const AComparer: TCollectionItemComparer);
@@ -3505,8 +3653,8 @@ begin
     Sort(GenericCollSort,Pointer(aComparer));
   finally
     aComparer._Release;
-  end;  
-end;  
+  end;
+end;
 
 end.
 

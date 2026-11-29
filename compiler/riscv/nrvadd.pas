@@ -33,7 +33,7 @@ unit nrvadd;
     type
       trvaddnode = class(tcgaddnode)
         function pass_1: tnode; override;
-      protected                            
+      protected
         procedure Cmp(signed,is_smallset: boolean);
 
         function use_mul_helper: boolean; override;
@@ -44,7 +44,7 @@ unit nrvadd;
 
         procedure second_addordinal; override;
 
-        procedure pass_left_and_right;  
+        procedure pass_left_and_right;
 
         function use_fma: boolean; override;
 
@@ -59,11 +59,10 @@ implementation
       globtype,systems,
       cutils,verbose,globals,
       symconst,symdef,paramgr,
-      aasmbase,aasmtai,aasmdata,aasmcpu,defutil,htypechk,
+      aasmbase,aasmdata,aasmcpu,defutil,
       cgbase,cpuinfo,pass_1,pass_2,
-      cpupara,cgcpu,cgutils,procinfo,
-      ncon,nset,
-      ncgutil,tgobj,rgobj,rgcpu,cgobj,hlcgobj;
+      cpupara,cgutils,procinfo,
+      ncgutil,cgobj,hlcgobj;
 
 {$undef AVOID_OVERFLOW}
 {$ifopt Q+}
@@ -100,7 +99,7 @@ implementation
                 hlcg.location_force_reg(current_asmdata.CurrAsmList,left.location,left.resultdef,left.resultdef,false);
 
               if (right.location.loc=LOC_CONSTANT) and
-                 { right.location.value might be $8000000000000000, 
+                 { right.location.value might be $8000000000000000,
                    and its minus value generates an overflow here }
                  {$ifdef AVOID_OVERFLOW} ((right.location.value = low_value) or {$endif}
                  (not is_imm12(-right.location.value)) {$ifdef AVOID_OVERFLOW}){$endif} then
@@ -118,7 +117,7 @@ implementation
                 hlcg.location_force_reg(current_asmdata.CurrAsmList,left.location,left.resultdef,left.resultdef,false);
 
               if (right.location.loc=LOC_CONSTANT) and
-                 { right.location.value might be $8000000000000000, 
+                 { right.location.value might be $8000000000000000,
                    and its minus value generates an overflow here }
                  {$ifdef AVOID_OVERFLOW} ((right.location.value = low_value) or {$endif}
                  (not is_imm12(-right.location.value)) {$ifdef AVOID_OVERFLOW}){$endif} then
@@ -213,7 +212,7 @@ implementation
 
     function trvaddnode.use_mul_helper: boolean;
       begin
-        if (nodetype=muln) and not(CPURV_HAS_MUL in cpu_capabilities[current_settings.cputype]) then
+        if (nodetype=muln) and ([CPURV_HAS_MUL,CPURV_HAS_ZMMUL]*cpu_capabilities[current_settings.cputype]=[]) then
           result:=true
         else
           Result:=inherited use_mul_helper;
@@ -245,7 +244,7 @@ implementation
                   not(is_signed(right.resultdef));
 
         Cmp(not unsigned,false);
-      end;                  
+      end;
 
 
     procedure trvaddnode.second_addordinal;
@@ -279,7 +278,7 @@ implementation
       begin
         if (nodetype=muln) and
            (left.resultdef.typ=orddef) and (left.resultdef.typ=orddef) and
-           (CPURV_HAS_MUL in cpu_capabilities[current_settings.cputype])
+           ([CPURV_HAS_MUL,CPURV_HAS_ZMMUL]*cpu_capabilities[current_settings.cputype]<>[])
 {$ifdef cpu32bitalu}
            and (not (is_64bit(left.resultdef) or
                      is_64bit(right.resultdef)))
@@ -294,7 +293,7 @@ implementation
             expectloc:=LOC_REGISTER;
           end
         else if (nodetype=muln) and
-           (not (CPURV_HAS_MUL in cpu_capabilities[current_settings.cputype])) and
+           ([CPURV_HAS_MUL,CPURV_HAS_ZMMUL]*cpu_capabilities[current_settings.cputype]=[]) and
            (is_64bit(left.resultdef) or
             is_64bit(right.resultdef)) then
           begin
@@ -303,7 +302,7 @@ implementation
         else
           Result:=inherited pass_1;
 
-        { if the result is not nil, a new node has been generated and the current node will be discarted }
+        { if the result is not nil, a new node has been generated and the current node will be discarded }
         if Result=nil then
           begin
             if left.resultdef.typ=floatdef then
@@ -339,7 +338,10 @@ implementation
 
     function trvaddnode.use_fma: boolean;
       begin
-        Result:=current_settings.fputype in [fpu_fd];
+        Result:=(is_single(left.resultdef) and is_single(right.resultdef) and
+          (CPURV_HAS_F in cpu_capabilities[current_settings.cputype])) or
+          (is_double(left.resultdef) and is_double(right.resultdef) and
+          (CPURV_HAS_D in cpu_capabilities[current_settings.cputype]));
       end;
 
 
@@ -347,8 +349,12 @@ implementation
       var
         op    : TAsmOp;
         cmpop,
-        singleprec , inv: boolean;
+        singleprec , inv, doubleprec, quadprec: boolean;
+        l1, l2: TAsmLabel;
+        tmpreg1, tmpreg2: TRegister;
       begin
+        l1:=nil;
+        l2:=nil;
         pass_left_and_right;
         if (nf_swapped in flags) then
           swapleftright;
@@ -357,7 +363,9 @@ implementation
         hlcg.location_force_fpureg(current_asmdata.CurrAsmList,right.location,right.resultdef,true);
 
         cmpop:=false;
-        singleprec:=tfloatdef(left.resultdef).floattype=s32real;
+        singleprec:=is_single(left.resultdef);
+        doubleprec:=is_double(left.resultdef);
+        quadprec:=is_quad(left.resultdef);
         inv:=false;
         case nodetype of
           addn :
@@ -435,23 +443,51 @@ implementation
             internalerror(200403182);
         end;
 
-        // put both operands in a register
+        { put both operands in a register }
         hlcg.location_force_fpureg(current_asmdata.CurrAsmList,right.location,right.resultdef,true);
         hlcg.location_force_fpureg(current_asmdata.CurrAsmList,left.location,left.resultdef,true);
 
-        // initialize de result
+        { initialize the result and check floats for Nan}
         if not cmpop then
           begin
             location_reset(location,LOC_FPUREGISTER,def_cgsize(resultdef));
-            location.register := cg.getfpuregister(current_asmdata.CurrAsmList,location.size);
+            location.register:=cg.getfpuregister(current_asmdata.CurrAsmList,location.size);
           end
         else
-         begin
-           location_reset(location,LOC_REGISTER,OS_8);
-           location.register:=cg.getintregister(current_asmdata.CurrAsmList,OS_INT);
-         end;
+          begin
+            location_reset(location,LOC_REGISTER,OS_8);
+            location.register:=cg.getintregister(current_asmdata.CurrAsmList,OS_INT);
 
-        // emit the actual operation
+            if not(cs_opt_fastmath in current_settings.optimizerswitches) then
+              begin
+                tmpreg1:=cg.getintregister(current_asmdata.CurrAsmList,OS_INT);
+                tmpreg2:=cg.getintregister(current_asmdata.CurrAsmList,OS_INT);
+                if singleprec then
+                  begin
+                    current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_FEQ_S,tmpreg1,right.location.register,right.location.register));
+                    current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_FEQ_S,tmpreg2,left.location.register,left.location.register));
+                  end
+                else if doubleprec then
+                  begin
+                    current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_FEQ_D,tmpreg1,right.location.register,right.location.register));
+                    current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_FEQ_D,tmpreg2,left.location.register,left.location.register));
+                  end
+                else if quadprec then
+                  begin
+                    current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_FEQ_Q,tmpreg1,right.location.register,right.location.register));
+                    current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_FEQ_Q,tmpreg2,left.location.register,left.location.register));
+                  end
+                else
+                  Internalerror(2025121401);
+
+                current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_AND,location.register,tmpreg1,tmpreg2));
+
+                current_asmdata.getjumplabel(l1);
+                current_asmdata.CurrAsmList.concat(taicpu.op_reg_sym(A_BEQZ,location.register,l1));
+              end;
+          end;
+
+        { emit the actual operation }
         if not cmpop then
           begin
             current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(op,location.register,left.location.register,right.location.register));
@@ -460,7 +496,10 @@ implementation
         else
           begin
             current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(op,location.register,left.location.register,right.location.register));
-            cg.maybe_check_for_fpu_exception(current_asmdata.CurrAsmList);
+            cg.maybe_check_for_fpu_compare_exception(current_asmdata.CurrAsmList);
+
+            if not(cs_opt_fastmath in current_settings.optimizerswitches) then
+              cg.a_label(current_asmdata.CurrAsmList,l1);
 
             if inv then
               current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_const(A_XORI,location.register,location.register,1));

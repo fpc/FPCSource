@@ -200,7 +200,11 @@ end;
 
 Function FileCreate (Const FileName : UnicodeString; ShareMode:longint; Rights:longint) : THandle;
 begin
-  FileCreate:=FileCreate(FileName);
+  if (ShareMode and fmExclusive)<>0 then
+    Result := CreateFile(PWideChar(FileName), GENERIC_READ or GENERIC_WRITE,
+                         0, nil, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0)
+  else
+    FileCreate:=FileCreate(FileName);
 end;
 
 
@@ -402,7 +406,7 @@ begin
   If GetFileTime(Handle,nil,nil,@ft) and
      WinToDosTime(FT, tmpdtime) then
      begin
-       Result:=tmpdtime;       
+       Result:=tmpdtime;
        exit;
      end;
   Result:=-1;
@@ -421,12 +425,8 @@ end;
 
 
 Function FileGetAttr (Const FileName : UnicodeString) : Longint;
-var
-  fn: PWideChar;
 begin
-  fn:=StringToPWideChar(FileName);
-  Result:=GetFileAttributes(fn);
-  FreeMem(fn);
+  Result:=GetFileAttributes(PWideChar(FileName));
 end;
 
 
@@ -499,7 +499,7 @@ begin
    end;
 end;
 
-function GetLocalTimeOffset(const DateTime: TDateTime; const InputIsUTC: Boolean; out Offset: Integer): Boolean;
+function GetLocalTimeOffset(const DateTime: TDateTime; const InputIsUTC: Boolean; out Offset: Integer; out isDst : boolean): Boolean;
 
 begin
   Result := False; // not supported
@@ -647,7 +647,7 @@ begin
          @MsgBuffer,    { This function allocs the memory (in this case you pass a PPwidechar)}
          0,
          nil);
-         
+
   if MsgBuffer <> nil then begin
     while (len > 0) and (MsgBuffer[len - 1] <= #32) do
       Dec(len);
@@ -720,7 +720,7 @@ begin
 end;
 
 function ExecuteProcess(Const Path: UnicodeString; Const ComLine: Array of UnicodeString;Flags:TExecuteFlags=[]):integer;
- 
+
 var
   CommandLine: UnicodeString;
   I: integer;
@@ -847,9 +847,9 @@ end;
 
 function WinCECompareWideString(const s1, s2 : WideString; Options : TCompareOptions) : PtrInt;
 begin
-  if coIgnoreCase in Options then
+  if Options*[coIgnoreCase,coLingIgnoreCase]<>[] then
     Result:=DoCompareString(PWideChar(s1), PWideChar(s2), Length(s1), Length(s2), NORM_IGNORECASE)
-  else  
+  else
     Result:=DoCompareString(PWideChar(s1), PWideChar(s2), Length(s1), Length(s2), 0);
 end;
 
@@ -862,9 +862,9 @@ end;
 
 function WinCECompareUnicodeString(const s1, s2 : UnicodeString; Options : TCompareOptions) : PtrInt;
 begin
-   if coIgnoreCase in Options then
+   if Options*[coIgnoreCase,coLingIgnoreCase]<>[] then
      Result:=DoCompareString(PWideChar(s1), PWideChar(s2), Length(s1), Length(s2), NORM_IGNORECASE)
-   else  
+   else
      Result:=DoCompareString(PWideChar(s1), PWideChar(s2), Length(s1), Length(s2), 0);
 end;
 
@@ -1008,7 +1008,7 @@ begin
 end;
 
 
-{ there is a similiar procedure in the system unit which inits the fields which
+{ there is a similar procedure in the system unit which inits the fields which
   are relevant already for the system unit }
 procedure InitWinCEWidestrings;
   begin

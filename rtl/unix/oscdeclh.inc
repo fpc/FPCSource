@@ -31,7 +31,7 @@ Type TGrpArr = Array [0..0] of TGid;            { C style array workarounds}
      pFilDes = ^TFilDes;
 
 const
-{$if (defined(linux) and defined(cpu32) and not defined(fs32bit)) or defined(aix)}
+{$if ((defined(linux) or defined(solaris)) and defined(cpu32) and not defined(fs32bit)) or defined(aix)}
     suffix64bit = '64';
     darwinsuffix64bit = '';
 {$elseif defined(darwin_new_iostructs) and (defined(cpui386) or defined(cpux86_64))}
@@ -62,6 +62,12 @@ const
     function  FpTimes	(var buffer : tms): TClock; cdecl; external clib name 'times';
 
     Function  FpAlarm      (seconds : cuint) : cuint; cdecl;external clib name 'alarm';
+{$ifdef FPC_HAS_ITIMER}
+    // Sets interval timer which (ITIMER_*) to value, returning the previous setting in ovalue when not nil
+    Function  FpSetITimer  (which : cint; value : PItimerVal; ovalue : PItimerVal): cint; cdecl; external clib name 'setitimer';
+    // Returns the current setting of interval timer which (ITIMER_*)
+    Function  FpGetITimer  (which : cint; value : PItimerVal): cint; cdecl; external clib name 'getitimer';
+{$endif FPC_HAS_ITIMER}
     Function  FpPause   : cInt; cdecl; external clib name 'pause';
     Function  FpSleep      (seconds : cuint): cuint; external clib name 'sleep';
 
@@ -137,7 +143,7 @@ const
   {$else}
     Function  FPSelect  (N:cint;readfds,writefds,exceptfds:pfdSet;TimeOut:PTimeVal):cint; cdecl; external 'net' name 'select';
     Function  FpPoll    (fds: ppollfd; nfds: cuint; timeout: clong): cint; cdecl; external clib name 'poll';
-  {$endif}  
+  {$endif}
 {$else}
     Function  FPSelect  (N:cint;readfds,writefds,exceptfds:pfdSet;TimeOut:PTimeVal):cint; cdecl; external clib name 'select';
     Function  FpPoll    (fds: ppollfd; nfds: cuint; timeout: clong): cint; cdecl; external clib name 'poll';
@@ -145,8 +151,8 @@ const
     { The libc version has "..." as third parameter -> wrap for }
     { interface compatibility with syscalls                     }
     function  FpIOCtl   (Handle:cint;Ndx: TIOCtlRequest;Data: Pointer):cint; {$ifdef FPC_IS_SYSTEM}forward;{$endif}
-{$ifdef solaris}   
-{$linklib md5} 
+{$ifdef solaris}
+{$linklib md5}
 {$linklib aio}
     Function  FPnanosleep  (const rqtp: ptimespec; rmtp: ptimespec): cint; cdecl; external 'rt' name 'nanosleep';
 {$else solaris}

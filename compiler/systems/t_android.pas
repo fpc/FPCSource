@@ -144,7 +144,7 @@ const
         if tlinkerandroid(Linker).FJNIOnLoadName = '' then
           exit;
         // If JNI_OnLoad is exported, export a system proxy function instead
-        create_hlcodegen;
+        create_hlcodegen(nil);
         new_section(current_asmdata.asmlists[al_procedures],sec_code,'',0);
         hlcg.g_external_wrapper(current_asmdata.asmlists[al_procedures],nil,SJNI_OnLoad,'FPC_JNI_ON_LOAD_PROXY',true);
         destroy_hlcodegen;
@@ -237,7 +237,7 @@ begin
        end;
 
       { force local symbol resolution (i.e., inside the shared }
-      { library itself) for all non-exorted symbols, otherwise }
+      { library itself) for all non-exported symbols, otherwise}
       { several RTL symbols of FPC-compiled shared libraries   }
       { will be bound to those of a single shared library or   }
       { to the main program                                    }
@@ -464,7 +464,7 @@ begin
         end;
     end;
 
-  { Remove ReponseFile }
+  { Remove ResponseFile }
   if (success) and not(cs_link_nolink in current_settings.globalswitches) then
     DeleteFile(outputexedir+Info.ResName);
 

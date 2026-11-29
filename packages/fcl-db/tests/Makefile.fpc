@@ -9,6 +9,9 @@ main=fcl
 examples=dbtestframework testsqlfiles 
 units=toolsunit dbftoolsunit memdstoolsunit sqldbtoolsunit sdfdstoolsunit
 
+[compiler]
+unitdir=../src/datadict
+
 [install]
 fpcpackage=y
 

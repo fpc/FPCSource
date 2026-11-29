@@ -301,7 +301,7 @@ unit cgcpu;
         inc(list.section_count);
         templist:=TAsmList.Create;
 
-        { We need to record postive offsets from RSP; if registers are saved
+        { We need to record positive offsets from RSP; if registers are saved
           at negative offsets from RBP we need to account for it. }
         if (not use_push) then
           frame_offset:=current_procinfo.final_localsize
@@ -373,6 +373,7 @@ unit cgcpu;
       begin
         { we do not need an exit stack frame when we never return
                 * the final ret is left so the peephole optimizer can easily do call/ret -> jmp or call conversions
+                  (except where unwind information needs it, see below)
                 * the entry stack frame must be normally generated because the subroutine could be still left by
                   an exception and then the unwinding code might need to restore the registers stored by the entry code
         }
@@ -427,7 +428,18 @@ unit cgcpu;
 
             if pi_uses_ymm in current_procinfo.flags then
               list.Concat(taicpu.op_none(A_VZEROUPPER));
-          end;
+          end
+        else if (pi_has_unwind_info in current_procinfo.flags) then
+          { the return address of the last call must not be the final ret
+            either: an exception that passes through this routine is unwound
+            from there, and the Win64 unwinder takes a return address on a ret
+            for the epilogue, and reads the caller's return address from the
+            top of the stack instead of through the unwind information. This
+            also keeps the peephole optimizer from removing that ret, which
+            would put the return address past the end of the routine. Not
+            only when pi_do_call says the routine calls: a call written in
+            assembler does not set it }
+          list.concat(Taicpu.op_none(A_NOP));
 
         if current_procinfo.framepointer<>NR_STACK_POINTER_REG then
           list.concat(tai_regalloc.dealloc(NR_STACK_POINTER_REG,nil));
@@ -495,9 +507,15 @@ unit cgcpu;
           internalerror(2009112505);
         case fromsize of
           OS_32,OS_S32:
-            opc:=A_MOVD;
+            if UseAVX then
+              opc:=A_VMOVD
+            else
+              opc:=A_MOVD;
           OS_64,OS_S64:
-            opc:=A_MOVQ;
+            if UseAVX then
+              opc:=A_VMOVQ
+            else
+              opc:=A_MOVQ;
           else
             internalerror(2009112506);
         end;
@@ -519,9 +537,15 @@ unit cgcpu;
           internalerror(2009112507);
         case tosize of
           OS_32,OS_S32:
-            opc:=A_MOVD;
+            if UseAVX then
+              opc:=A_VMOVD
+            else
+              opc:=A_MOVD;
           OS_64,OS_S64:
-            opc:=A_MOVQ;
+            if UseAVX then
+              opc:=A_VMOVQ
+            else
+              opc:=A_MOVQ;
           else
             internalerror(2009112408);
         end;

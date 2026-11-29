@@ -8,23 +8,15 @@ uses {$ifdef unix}cthreads,{$endif} fpmkunit;
 procedure add_rtl_unicode(const ADirectory: string);
 
 Const
-  // All Unices have full set of KVM+Crt in unix/ except QNX which is not
-  // in workable state atm.
-  // UnixLikes = AllUnixOSes -[QNX];
-
-  CollationOSes = [aix,android,darwin,emx,freebsd,go32v2,linux,netbsd,openbsd,os2,solaris,win32,win64,dragonfly,haiku,freertos,watcom,wasi];
-  CPUnits       = [aix,amiga,aros,android,beos,darwin,iphonesim,ios,emx,gba,nds,freebsd,go32v2,haiku,linux,morphos,netbsd,netware,netwlibc,openbsd,os2,solaris,watcom,wii,win32,win64,wince,dragonfly,freertos,wasi];
+  CollationOSes = [aix,android,macosclassic,darwin,emx,freebsd,go32v2,linux,netbsd,openbsd,os2,solaris,win32,win64,dragonfly,haiku,freertos,watcom,wasip1,wasip1threads];
+  CPUnits       = [aix,amiga,aros,android,beos,macosclassic,darwin,iphonesim,ios,emx,gba,nds,freebsd,go32v2,haiku,linux,morphos,netbsd,netware,netwlibc,openbsd,os2,solaris,watcom,wii,win32,win64,wince,dragonfly,freertos,wasip1,wasip1threads];
   utf8bidiOSes  = [netware,netwlibc];
   freebidiOSes  = [netware,netwlibc];
-  GraphemeBreakPropertyOSes = AllOSes-[embedded,zxspectrum,msxdos,amstradcpc];
-  EastAsianWidthOSes        = AllOSes-[embedded,zxspectrum,msxdos,amstradcpc];
+  UnicodeBaseOnlyOSes   = [atari,human68k,msdos,sinclairql,win16];
+  UnicodeAllOSes =   CollationOSes + utf8bidiOSes + freebidiOSes + CPUnits + UnicodeBaseOnlyOSes;
 
-// Character not movable because fpwidestring depends on it.
-//  CharacterOSes = [android,darwin,freebsd,linux,netbsd,openbsd,solaris,win32,win64,dragonfly];
-
-  UnicodeAllOSes =   CollationOSes + utf8bidiOSes + freebidiOSes + CPUnits + GraphemeBreakPropertyOSes + EastAsianWidthOSes;
-
-// Amiga has a crt in its RTL dir, but it is commented in the makefile
+  GraphemeBreakPropertyOSes = UnicodeAllOSes;
+  EastAsianWidthOSes        = UnicodeAllOSes;
 
 Var
   P : TPackage;
@@ -48,10 +40,14 @@ begin
     P.Description := 'Rtl-unicode, misc Unicode units';
     P.NeedLibC:= false;
 
+    P.Dependencies.Add('rtl-objpas');
+
     P.SourcePath.Add('src/inc');
     P.SourcePath.Add('src/collations');
     P.IncludePath.Add('src/inc');
     P.IncludePath.Add('src/collations');
+
+    T:=P.Targets.AddUnit('utf8utils.pp');
 
     T:=P.Targets.AddUnit('unicodeducet.pas',CollationOSes);
     with T.Dependencies do
@@ -148,8 +144,15 @@ begin
         AddInclude('eastasianwidth_code.inc');
       end;
 
+    T:=P.Targets.AddUnit('unicodedisplaywidth.pp',GraphemeBreakPropertyOSes*EastAsianWidthOSes);
+    with T.Dependencies do
+      begin
+        AddUnit('graphemebreakproperty');
+        AddUnit('eastasianwidth');
+      end;
+
     P.NamespaceMap:='namespaces.lst';
-    
+
   end
 end;
 

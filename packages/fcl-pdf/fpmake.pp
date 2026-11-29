@@ -24,7 +24,7 @@ begin
     P.Email := '';
     P.Description := 'PDF generating and TTF file info library';
     P.NeedLibC:= false;
-    P.OSes:=P.OSes-[embedded,win16,wince,msdos,nativent,macosclassic,palmos,zxspectrum,msxdos,amstradcpc,sinclairql,human68k];
+    P.OSes:=P.OSes-[embedded,win16,wince,msdos,nativent,macosclassic,palmos,zxspectrum,msxdos,amstradcpc,sinclairql,human68k,ps1,wasip2];
     if Defaults.CPU=jvm then
       P.OSes := P.OSes - [java,android];
 
@@ -59,10 +59,17 @@ begin
       Dependencies.AddUnit('fpttfsubsetter');
       Dependencies.AddInclude('src/fontmetrics_stdpdf.inc');
       end;
+    T:=P.Targets.AddUnit('src/fppdfcanvas.pp');
+    With T do
+      begin
+      Dependencies.AddUnit('fppdf');
+      Dependencies.AddUnit('fpttf');
+      Dependencies.AddUnit('fpparsettf');
+      end;
     T:=P.Targets.AddUnit('src/fppdfconsts.pp');
     T:=P.Targets.AddUnit('src/fppdfpredict.pp');
     T:=P.Targets.AddUnit('src/fppdfsource.pp');
-    
+
     T:=P.Targets.AddUnit('src/fppdfobjects.pp');
     T.Dependencies.AddUnit('fppdfconsts');
 
@@ -73,14 +80,14 @@ begin
     T.ResourceStrings:=true;
     T.Dependencies.AddUnit('fppdfobjects');
     T.Dependencies.AddUnit('fppdfsource');
-    
+
     T:=P.Targets.AddUnit('src/fppdfparser.pp');
     T.ResourceStrings:=true;
     T.Dependencies.AddUnit('fppdfobjects');
     T.Dependencies.AddUnit('fppdfsource');
     T.Dependencies.AddUnit('fppdfconsts');
     T.Dependencies.AddUnit('fppdfpredict');
-     
+
     // md5.ref
 
     P.NamespaceMap:='namespaces.lst';

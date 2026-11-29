@@ -57,6 +57,14 @@ type
 
     procedure TestCalculatedField;
     procedure TestCanModifySpecialFields;
+    // FullName of plain fields and of fields with parent fields (bug 8200)
+    procedure TestFieldFullName;
+    // FieldDefList and FieldList of an open dataset (bug 8208)
+    procedure TestFlatLists;
+    // FieldList follows added fields, renamed fields and parent fields (bug 8208)
+    procedure TestFieldListChanges;
+    // Tests TField.AutoGenerateValue default, setter and streaming
+    procedure TestFieldAutoGenerateValue;
 
     // dataset
     procedure TestDoubleClose;
@@ -81,9 +89,16 @@ type
 {$ifdef fpc}
   TTestBufDatasetDBBasics = class(TDBBasicsTestCase)
   private
+    FInternalCalcCount : Integer;
     procedure FTestXMLDatasetDefinition(ADataset : TDataset);
     procedure TestAddIndexFieldType(AFieldType : TFieldType; ActiveDS : boolean);
+    procedure DoInternalCalcFields(DataSet: TDataSet);
+    procedure DoOddIDFilter(DataSet: TDataSet; var Accept: Boolean);
   published
+    // RecNo and setting RecNo on a filtered query while records are still being fetched
+    procedure TestRecNoFilteredPartialFetch;
+    // Persistent fkInternalCalc field on a server query: computed on fetch, stored, not sent to the server.
+    procedure TestInternalCalcField;
     procedure TestFileNameProperty;
     procedure TestClientDatasetAsMemDataset;
     procedure TestSaveAsXML;
@@ -157,8 +172,15 @@ type
     procedure TestLookup;
 
     procedure TestOnFilter;
+    // RecordCount with Filter, OnFilterRecord, after append, delete and filter changes (bug 12238)
+    procedure TestRecordCountFiltered;
+    // RecNo and setting RecNo on a filtered dataset, after append, delete and index changes
+    procedure TestRecNoFiltered;
     procedure TestIntFilter; //Integer range filter
     procedure TestNegativeIntFilter; //Negative integer filter; bug 25168
+{$ifdef fpc}
+    procedure TestLargeIntFilter;
+{$endif fpc}
     procedure TestStringFilter; //String filter expressions
 
     procedure TestNullAtOpen;
@@ -179,6 +201,8 @@ type
     // fields
     procedure TestFieldOldValueObsolete;
     procedure TestFieldOldValue;
+    // OldValue of the record selected with ActiveRecord (bug 34694)
+    procedure TestFieldOldValueActiveRecord;
     procedure TestChangeBlobFieldBeforePost; //bug 15376
   end;
 
@@ -715,8 +739,8 @@ var
   dataset1: TDataSet;
   i,r: integer;
 begin
-  // TBufDataset should notify TDataset (TDataset.CurrentRecord) when changes internaly current record
-  // TBufDataset.GetRecNo was synchronizing its internal position with TDataset.ActiveRecord, but TDataset.CurrentRecord remains unchaged
+  // TBufDataset should notify TDataset (TDataset.CurrentRecord) when changes internally current record
+  // TBufDataset.GetRecNo was synchronizing its internal position with TDataset.ActiveRecord, but TDataset.CurrentRecord remains unchanged
   // Bug #31532
   dataset1 := DBConnector.GetNDataset(16);
   datasource1 := TDataSource.Create(nil);
@@ -731,7 +755,7 @@ begin
   CheckEquals(5, dataset1.RecNo);
   for i:=13 to 15 do begin
     datalink1.BufferCount := datalink1.BufferCount+1;
-    r := dataset1.RecNo; // syncronizes source dataset to ActiveRecord
+    r := dataset1.RecNo; // synchronizes source dataset to ActiveRecord
     AssertTrue(r>=0);
     datalink1.ActiveRecord := datalink1.BufferCount-1;
     CheckEquals(i, dataset1.FieldByName('ID').AsInteger);
@@ -803,7 +827,7 @@ begin
     BM4:=GetBookmark; // id=14
     next;
     BM5:=GetBookmark; // id=14, EOF
-    
+
     GotoBookmark(BM2);
     CheckEquals(3,FieldByName('id').AsInteger);
 
@@ -830,7 +854,7 @@ begin
 
     GotoBookmark(BM2);
     CheckEquals(3,FieldByName('id').AsInteger,'After #2 deleted');
-    
+
     delete;delete;    // id=3,4
 
     GotoBookmark(BM3);
@@ -847,7 +871,7 @@ begin
     insert;
     fieldbyname('id').AsInteger:=23;
     post;
-    
+
     GotoBookmark(BM3);
     CheckEquals(6,FieldByName('id').AsInteger);
 
@@ -1099,6 +1123,58 @@ begin
     end;
 end;
 
+procedure TTestCursorDBBasics.TestFieldOldValueActiveRecord;
+
+var
+  lDataset: TDataSet;
+  lDataLink: TDataLink;
+  lDataSource: TDataSource;
+  lSavedRecord, i: Integer;
+
+begin
+  lDataset:=DBConnector.GetNDataset(10);
+  if not (lDataset is TCustomBufDataset) then
+    Ignore('This test only applies to TCustomBufDataset and descendents.');
+  lDataLink:=TDataLink.Create;
+  lDataSource:=TDataSource.Create(nil);
+  try
+    lDataSource.DataSet:=lDataset;
+    lDataLink.DataSource:=lDataSource;
+    lDataLink.BufferCount:=5;
+    lDataset.Open;
+    lDataset.MoveBy(2);
+    CheckEquals(5, lDataLink.RecordCount, 'Records in the data link buffers');
+    lSavedRecord:=lDataLink.ActiveRecord;
+    for i:=0 to lDataLink.RecordCount-1 do
+      begin
+      lDataLink.ActiveRecord:=i;
+      CheckEquals(i+1, lDataset.FieldByName('ID').AsInteger, 'Value of buffer '+IntToStr(i));
+      CheckEquals(i+1, Integer(lDataset.FieldByName('ID').OldValue), 'OldValue of unmodified buffer '+IntToStr(i));
+      end;
+    lDataLink.ActiveRecord:=lSavedRecord;
+    CheckEquals(3, lDataset.FieldByName('ID').AsInteger, 'Value of the current record');
+    lDataset.Edit;
+    lDataset.FieldByName('ID').AsInteger:=-3;
+    for i:=0 to lDataLink.RecordCount-1 do
+      begin
+      lDataLink.ActiveRecord:=i;
+      CheckEquals(i+1, Integer(lDataset.FieldByName('ID').OldValue), 'OldValue of buffer '+IntToStr(i)+' while editing');
+      end;
+    lDataLink.ActiveRecord:=lSavedRecord;
+    lDataset.Post;
+    for i:=0 to lDataLink.RecordCount-1 do
+      begin
+      lDataLink.ActiveRecord:=i;
+      CheckEquals(i+1, Integer(lDataset.FieldByName('ID').OldValue), 'OldValue of buffer '+IntToStr(i)+' after Post');
+      end;
+    lDataLink.ActiveRecord:=lSavedRecord;
+    CheckEquals(-3, lDataset.FieldByName('ID').AsInteger, 'Value of the posted record');
+  finally
+    lDataLink.Free;
+    lDataSource.Free;
+  end;
+end;
+
 procedure TTestCursorDBBasics.TestChangeBlobFieldBeforePost;
 // Edit memo fields should read back new contents even before post
 // Bug 15376
@@ -1163,7 +1239,7 @@ begin
       post;
       CheckEquals('ValuesTestName',FieldByName('name').AsString);
       CheckEquals(243,FieldByName('id').AsInteger);
-    
+
       PassException:=false;
       try
         edit;
@@ -1197,7 +1273,7 @@ begin
     AVar:=FieldValues['name;id;'];
     CheckEquals(1,AVar[1]);
     CheckEquals('TestName1',AVar[0]);
-    
+
     PassException:=false;
     try
       AVar:=FieldValues['name;id;fake'];
@@ -1397,6 +1473,142 @@ begin
     end;
 end;
 
+procedure TTestCursorDBBasics.TestRecordCountFiltered;
+
+var
+  lDS : TDataSet;
+  lCount : Integer;
+
+begin
+  lDS := DBConnector.GetNDataset(True,10);
+  if not (lDS is TCustomBufDataset) then
+    Ignore('This test only applies to TCustomBufDataset and descendents.');
+  with lDS do
+    begin
+    Open;
+    CheckEquals(10, RecordCount, 'RecordCount without filter');
+    Filter := 'ID>5';
+    Filtered := True;
+    CheckEquals(5, RecordCount, 'RecordCount with Filter ID>5');
+    lCount := 0;
+    First;
+    while not EOF do
+      begin
+      Inc(lCount);
+      Next;
+      end;
+    CheckEquals(5, lCount, 'Records visited with Filter ID>5');
+    Filter := '';
+    OnFilterRecord := TestOnFilterProc;
+    CheckEquals(5, RecordCount, 'RecordCount with OnFilterRecord accepting odd IDs');
+    Append;
+    FieldByName('ID').AsInteger := 11;
+    FieldByName('NAME').AsString := 'TestName11';
+    Post;
+    CheckEquals(6, RecordCount, 'RecordCount after appending an accepted record');
+    Append;
+    FieldByName('ID').AsInteger := 12;
+    FieldByName('NAME').AsString := 'TestName12';
+    Post;
+    CheckEquals(6, RecordCount, 'RecordCount after appending a rejected record');
+    First;
+    CheckEquals(1, FieldByName('ID').AsInteger, 'First accepted record');
+    Delete;
+    CheckEquals(5, RecordCount, 'RecordCount after deleting an accepted record');
+    Filter := 'ID>5';
+    CheckEquals(3, RecordCount, 'RecordCount with Filter ID>5 and OnFilterRecord');
+    Filtered := False;
+    CheckEquals(11, RecordCount, 'RecordCount after Filtered:=False');
+    Filtered := True;
+    OnFilterRecord := nil;
+    CheckEquals(7, RecordCount, 'RecordCount with Filter ID>5 after removing OnFilterRecord');
+    Close;
+    end;
+end;
+
+procedure TTestCursorDBBasics.TestRecNoFiltered;
+
+var
+  lDS : TDataSet;
+  i : Integer;
+
+  // True when setting RecNo to aRecNo raises EDatabaseError
+  function SetRecNoRaises(aRecNo: Integer): Boolean;
+  begin
+    Result := False;
+    try
+      lDS.RecNo := aRecNo;
+    except
+      on EDatabaseError do
+        Result := True;
+    end;
+  end;
+
+begin
+  lDS := DBConnector.GetNDataset(True,10);
+  if not (lDS is TCustomBufDataset) then
+    Ignore('This test only applies to TCustomBufDataset and descendents.');
+  with lDS do
+    begin
+    OnFilterRecord := TestOnFilterProc;
+    Filtered := True;
+    Open;
+    for i := 1 to 5 do
+      begin
+      CheckEquals(i, RecNo, 'RecNo scrolling forward');
+      CheckEquals(2*i-1, FieldByName('ID').AsInteger, 'ID scrolling forward');
+      Next;
+      end;
+    CheckTrue(EOF, 'EOF after 5 accepted records');
+    Last;
+    for i := 5 downto 1 do
+      begin
+      CheckEquals(i, RecNo, 'RecNo scrolling backward');
+      Prior;
+      end;
+    RecNo := 3;
+    CheckEquals(5, FieldByName('ID').AsInteger, 'ID after RecNo:=3');
+    CheckEquals(3, RecNo, 'RecNo after RecNo:=3');
+    CheckTrue(SetRecNoRaises(0), 'RecNo:=0 raises');
+    CheckTrue(SetRecNoRaises(RecordCount+1), 'RecNo:=RecordCount+1 raises');
+    Append;
+    FieldByName('ID').AsInteger := 11;
+    FieldByName('NAME').AsString := 'TestName11';
+    Post;
+    CheckEquals(6, RecNo, 'RecNo of an appended accepted record');
+    Append;
+    FieldByName('ID').AsInteger := 12;
+    FieldByName('NAME').AsString := 'TestName12';
+    Post;
+    CheckEquals(6, RecordCount, 'RecordCount after appending a rejected record');
+    Last;
+    CheckEquals(6, RecNo, 'RecNo of the last accepted record');
+    First;
+    Delete;
+    CheckEquals(3, FieldByName('ID').AsInteger, 'ID after deleting the first record');
+    CheckEquals(1, RecNo, 'RecNo after deleting the first record');
+    CheckEquals(5, RecordCount, 'RecordCount after deleting the first record');
+    TCustomBufDataset(lDS).IndexFieldNames := 'ID DESC';
+    First;
+    CheckEquals(11, FieldByName('ID').AsInteger, 'First ID with descending index');
+    CheckEquals(1, RecNo, 'RecNo of the first record with descending index');
+    RecNo := 2;
+    CheckEquals(9, FieldByName('ID').AsInteger, 'ID after RecNo:=2 with descending index');
+    Last;
+    CheckEquals(5, RecNo, 'RecNo of the last record with descending index');
+    TCustomBufDataset(lDS).IndexFieldNames := '';
+    First;
+    CheckEquals(3, FieldByName('ID').AsInteger, 'First ID with the default index');
+    Filtered := False;
+    First;
+    CheckEquals(2, FieldByName('ID').AsInteger, 'First ID without filter');
+    RecNo := 3;
+    CheckEquals(4, FieldByName('ID').AsInteger, 'ID after RecNo:=3 without filter');
+    CheckEquals(3, RecNo, 'RecNo without filter');
+    Close;
+    end;
+end;
+
 procedure TTestCursorDBBasics.TestIntFilter;
 // Tests an integer range filter expression
 var
@@ -1466,6 +1678,59 @@ begin
     Close;
     end;
 end;
+
+{$ifdef fpc}
+procedure TTestCursorDBBasics.TestLargeIntFilter;
+
+const
+  cValues: array[0..3] of Int64 = (0, High(Int64), 3556856671915480078, -32767);
+
+var
+  lDataset: TBufDataset;
+  i: Integer;
+
+begin
+  lDataset:=TBufDataset.Create(nil);
+  try
+    lDataset.FieldDefs.Add('prjid',ftLargeint);
+    lDataset.CreateDataset;
+    lDataset.Open;
+    for i:=Low(cValues) to High(cValues) do
+      lDataset.AppendRecord([cValues[i]]);
+    lDataset.Filter:='prjid=-32767 or prjid=3556856671915480078';
+    lDataset.Filtered:=True;
+    lDataset.First;
+    CheckEquals(3556856671915480078,lDataset.FieldByName('prjid').AsLargeInt,'First record of the Int64 literal filter');
+    lDataset.Next;
+    CheckEquals(-32767,lDataset.FieldByName('prjid').AsLargeInt,'Second record of the Int64 literal filter');
+    lDataset.Next;
+    CheckTrue(lDataset.EOF,'Int64 literal filter gives two records');
+
+    lDataset.Filter:='prjid=9223372036854775807';
+    lDataset.First;
+    CheckEquals(High(Int64),lDataset.FieldByName('prjid').AsLargeInt,'Filter on High(Int64)');
+    lDataset.Next;
+    CheckTrue(lDataset.EOF,'Filter on High(Int64) gives one record');
+
+    lDataset.Filter:='prjid>2147483647';
+    lDataset.First;
+    CheckEquals(High(Int64),lDataset.FieldByName('prjid').AsLargeInt,'First record above High(Integer)');
+    lDataset.Next;
+    CheckEquals(3556856671915480078,lDataset.FieldByName('prjid').AsLargeInt,'Second record above High(Integer)');
+    lDataset.Next;
+    CheckTrue(lDataset.EOF,'Filter above High(Integer) gives two records');
+
+    lDataset.Filter:='prjid<0';
+    lDataset.First;
+    CheckEquals(-32767,lDataset.FieldByName('prjid').AsLargeInt,'Integer literal filter on a largeint field');
+    lDataset.Next;
+    CheckTrue(lDataset.EOF,'Integer literal filter on a largeint field gives one record');
+    lDataset.Close;
+  finally
+    lDataset.Free;
+  end;
+end;
+{$endif fpc}
 
 procedure TTestCursorDBBasics.TestStringFilter;
 // Tests string expression filters
@@ -1797,6 +2062,118 @@ begin
     end;
 end;
 
+procedure TTestBufDatasetDBBasics.DoInternalCalcFields(DataSet: TDataSet);
+
+begin
+  if DataSet.State = dsInternalCalc then
+    begin
+    Inc(FInternalCalcCount);
+    DataSet.FieldByName('DOUBLEID').AsInteger := DataSet.FieldByName('ID').AsInteger * 2;
+    end;
+end;
+
+
+procedure TTestBufDatasetDBBasics.DoOddIDFilter(DataSet: TDataSet; var Accept: Boolean);
+
+begin
+  Accept := Odd(DataSet.FieldByName('ID').AsInteger);
+end;
+
+
+procedure TTestBufDatasetDBBasics.TestRecNoFilteredPartialFetch;
+
+var
+  lDS : TCustomBufDataset;
+  i : Integer;
+
+begin
+  lDS := DBConnector.GetNDataset(35) as TCustomBufDataset;
+  lDS.PacketRecords := 2;
+  lDS.OnFilterRecord := DoOddIDFilter;
+  lDS.Filtered := True;
+  lDS.Open;
+  for i := 1 to 18 do
+    begin
+    CheckEquals(i, lDS.RecNo, 'RecNo while fetching');
+    CheckEquals(2*i-1, lDS.FieldByName('ID').AsInteger, 'ID while fetching');
+    lDS.Next;
+    end;
+  CheckTrue(lDS.EOF, 'EOF after 18 accepted records');
+  lDS.Close;
+  lDS.Open;
+  lDS.Next;
+  lDS.Next;
+  CheckEquals(3, lDS.RecNo, 'RecNo after two Next calls');
+  lDS.RecNo := 15;
+  CheckEquals(29, lDS.FieldByName('ID').AsInteger, 'ID after RecNo:=15 beyond the fetched records');
+  CheckEquals(15, lDS.RecNo, 'RecNo after RecNo:=15');
+  lDS.Prior;
+  CheckEquals(14, lDS.RecNo, 'RecNo after Prior');
+  lDS.Next;
+  lDS.Next;
+  lDS.Next;
+  lDS.Next;
+  CheckEquals(18, lDS.RecNo, 'RecNo of the last accepted record');
+  CheckEquals(18, lDS.RecordCount, 'RecordCount after fetching');
+  lDS.Close;
+  lDS.Open;
+  CheckEquals(1, lDS.RecNo, 'RecNo after reopening');
+  CheckEquals(18, lDS.RecordCount, 'RecordCount after reopening');
+  lDS.Last;
+  CheckEquals(18, lDS.RecNo, 'RecNo of the last record after RecordCount');
+  lDS.Close;
+end;
+
+
+procedure TTestBufDatasetDBBasics.TestInternalCalcField;
+
+var
+  lDS : TCustomBufDataset;
+  lFld : TField;
+  i, lCount : Integer;
+
+begin
+  lDS := DBConnector.GetNDataset(True,5) as TCustomBufDataset;
+  lDS.FieldDefs.Update;
+  lFld := TIntegerField.Create(lDS);
+  lFld.FieldName := lDS.FieldDefs.Find('ID').Name;
+  lFld.DataSet := lDS;
+  lFld := TStringField.Create(lDS);
+  lFld.FieldName := lDS.FieldDefs.Find('NAME').Name;
+  lFld.DataSet := lDS;
+  lFld := TIntegerField.Create(lDS);
+  lFld.FieldName := 'DOUBLEID';
+  lFld.FieldKind := fkInternalCalc;
+  lFld.DataSet := lDS;
+  if lDS is TSQLQuery then
+    TSQLQuery(lDS).UpdateMode := upWhereAll;
+  FInternalCalcCount := 0;
+  lDS.OnCalcFields := DoInternalCalcFields;
+  lDS.Open;
+  CheckTrue(lDS.FieldDefs.Find('DOUBLEID').InternalCalcField, 'Field definition DOUBLEID is an internal calc field');
+  for i := 1 to 5 do
+    begin
+    CheckEquals(i*2, lDS.FieldByName('DOUBLEID').AsInteger, 'Internal calc value of fetched record '+IntToStr(i));
+    lDS.Next;
+    end;
+  CheckTrue(lDS.EOF, 'EOF after 5 records');
+  lCount := FInternalCalcCount;
+  lDS.First;
+  lDS.Last;
+  lDS.First;
+  CheckEquals(lCount, FInternalCalcCount, 'Scrolling does not recalculate internal calc fields');
+  lDS.Edit;
+  lDS.FieldByName('NAME').AsString := 'Changed';
+  lDS.Post;
+  CheckEquals(2, lDS.FieldByName('DOUBLEID').AsInteger, 'Internal calc value after post');
+  lDS.ApplyUpdates;
+  lDS.Close;
+  lDS.Open;
+  CheckEquals('Changed', lDS.FieldByName('NAME').AsString, 'Applied update of NAME');
+  CheckEquals(2, lDS.FieldByName('DOUBLEID').AsInteger, 'Internal calc value after reopen');
+  lDS.Close;
+end;
+
 procedure TTestBufDatasetDBBasics.TestMergeChangeLog;
 var
   ds: TCustomBufDataset;
@@ -1949,7 +2326,7 @@ begin
   ds := DBConnector.GetFieldDataset as TCustomBufDataset;
   with ds do
     begin
-    
+
     if not ActiveDS then
       begin
       AddIndex('testindex','F'+FieldTypeNames[AfieldType],[]);
@@ -2087,7 +2464,7 @@ begin
       end;
     finally
       flist.free;
-    end;  
+    end;
     end;
 end;
 
@@ -2135,7 +2512,7 @@ begin
         end;
     finally
       flist.free;
-    end;  
+    end;
     end;
 end;
 
@@ -2182,7 +2559,7 @@ begin
         end;
     finally
       FList.Free;
-    end;  
+    end;
     end;
 end;
 
@@ -2203,7 +2580,7 @@ begin
     open;
     IndexName:=''; // This should set the default index (default_order)
     first;
-    
+
     i := 0;
 
     while not eof do
@@ -2323,7 +2700,7 @@ begin
     CheckEquals('',IndexFieldNames);
     finally
       flist.free;
-    end;  
+    end;
 
     end;
 end;
@@ -2367,7 +2744,7 @@ begin
 
     CheckEquals(OldID,FieldByName('id').AsInteger);
     CheckEquals(OldStringValue,FieldByName('F'+FieldTypeNames[AfieldType]).AsString);
-    
+
     next;
     CheckEquals(OldID+1,FieldByName('ID').AsInteger);
     prior;
@@ -2477,7 +2854,7 @@ begin
     // append data at end
     for i:=20 downto 0 do
       AppendRecord([i, inttostr(i)]);
-    // insert data at begining
+    // insert data at beginning
     IndexName:='';
     First;
     for i:=21 to 22 do
@@ -3071,6 +3448,8 @@ var ds    : TDataset;
     lds   : TDataset;
     fld   : TField;
 begin
+  if DBConnector.TestUniDirectional and not DBConnector.SupportsConcurrentResultSets then
+    Ignore('The unidirectional lookup dataset keeps unread rows, and this connection cannot run another query meanwhile');
   lds := DBConnector.GetNDataset(10);
   ds := DBConnector.GetNDataset(5);
   with ds do
@@ -3131,6 +3510,209 @@ begin
     close;
     end;
 end;
+
+procedure TTestDBBasics.TestFieldFullName;
+
+var
+  lParent, lChild: TObjectField;
+  lArray: TArrayField;
+  lLeaf: TIntegerField;
+  lRaised: Boolean;
+  lOwner: TComponent;
+
+begin
+  with DBConnector.GetNDataset(1) do
+    begin
+    Open;
+    CheckEquals(Fields[0].FieldName, Fields[0].FullName, 'FullName of a dataset field');
+    Close;
+    end;
+  lParent:=TObjectField.Create(nil);
+  lChild:=TObjectField.Create(nil);
+  lLeaf:=TIntegerField.Create(nil);
+  try
+    lParent.FieldName:='ADDRESS';
+    lChild.FieldName:='STREET';
+    lLeaf.FieldName:='NUMBER';
+    CheckEquals('NUMBER', lLeaf.FullName, 'FullName without parent field');
+    lChild.ParentField:=lParent;
+    lLeaf.ParentField:=lChild;
+    CheckSame(lChild, lLeaf.ParentField, 'ParentField after assignment');
+    CheckEquals(1, lParent.FieldCount, 'Child fields of the parent field');
+    CheckSame(lChild, lParent.Fields[0], 'Child field in the Fields of the parent field');
+    CheckEquals('ADDRESS.STREET.NUMBER', lLeaf.FullName, 'FullName with two parent fields');
+    lRaised:=False;
+    try
+      lParent.ParentField:=lChild;
+    except
+      on EDatabaseError do
+        lRaised:=True;
+    end;
+    CheckTrue(lRaised, 'Circular parent field raises EDatabaseError');
+    CheckNull(lParent.ParentField, 'ParentField after circular assignment');
+    lChild.ParentField:=nil;
+    CheckEquals(0, lParent.FieldCount, 'Child fields of the parent field after clearing ParentField');
+    CheckEquals('STREET.NUMBER', lLeaf.FullName, 'FullName after removing the top parent field');
+    FreeAndNil(lParent);
+    lLeaf.ParentField:=nil;
+    CheckEquals('NUMBER', lLeaf.FullName, 'FullName after clearing ParentField');
+  finally
+    lLeaf.Free;
+    lChild.Free;
+    lParent.Free;
+  end;
+  lOwner:=TComponent.Create(nil);
+  try
+    lParent:=TADTField.Create(nil);
+    lParent.FieldName:='REC';
+    lArray:=TArrayField.Create(lOwner);
+    lArray.FieldName:='ARR';
+    lArray.ParentField:=lParent;
+    lLeaf:=TIntegerField.Create(lOwner);
+    lLeaf.FieldName:='ARR[0]';
+    lLeaf.ParentField:=lArray;
+    CheckEquals('REC.ARR[0]', lLeaf.FullName, 'FullName of an array element in an object field');
+    lArray.ParentField:=nil;
+    CheckEquals('ARR[0]', lLeaf.FullName, 'FullName of an array element');
+    lArray.ParentField:=lParent;
+    CheckEquals(2, lOwner.ComponentCount, 'Components before freeing the parent field');
+    lParent.Free;
+    CheckEquals(0, lOwner.ComponentCount, 'Freeing a parent field frees its child fields');
+  finally
+    lOwner.Free;
+  end;
+end;
+
+procedure TTestDBBasics.TestFlatLists;
+
+var
+  i: Integer;
+  lRaised: Boolean;
+
+begin
+  with DBConnector.GetNDataset(1) do
+    begin
+    Open;
+    CheckEquals(FieldDefs.Count, FieldDefList.Count, 'FieldDefList.Count');
+    for i:=0 to FieldDefs.Count-1 do
+      begin
+      CheckSame(FieldDefs[i], FieldDefList[i], 'FieldDefList entry '+IntToStr(i));
+      CheckEquals(FieldDefs[i].Name, FieldDefList.Strings[i], 'FieldDefList name '+IntToStr(i));
+      end;
+    CheckSame(FieldDefs.Find('ID'), FieldDefList.FieldByName('id'), 'FieldDefList.FieldByName ignores case');
+    CheckNull(FieldDefList.Find('NOSUCHFIELD'), 'FieldDefList.Find of a missing name');
+    CheckEquals(Fields.Count, FieldList.Count, 'FieldList.Count');
+    for i:=0 to Fields.Count-1 do
+      CheckSame(Fields[i], FieldList[i], 'FieldList entry '+IntToStr(i));
+    CheckSame(FieldByName('ID'), FieldList.FieldByName('ID'), 'FieldList.FieldByName');
+    CheckNull(FieldList.Find('NOSUCHFIELD'), 'FieldList.Find of a missing name');
+    lRaised:=False;
+    try
+      FieldList.FieldByName('NOSUCHFIELD');
+    except
+      on EDatabaseError do
+        lRaised:=True;
+    end;
+    CheckTrue(lRaised, 'FieldList.FieldByName of a missing name raises EDatabaseError');
+    Close;
+    i:=FieldDefList.Count;
+    FieldDefs.Add('EXTRA', ftInteger);
+    CheckEquals(i+1, FieldDefList.Count, 'FieldDefList.Count after adding a field definition');
+    CheckSame(FieldDefs.Find('EXTRA'), FieldDefList.Find('EXTRA'), 'Added field definition');
+    FieldDefs.Find('EXTRA').Name:='EXTRA2';
+    CheckSame(FieldDefs.Find('EXTRA2'), FieldDefList.Find('EXTRA2'), 'Renamed field definition');
+    FieldDefs.Find('EXTRA2').Free;
+    CheckEquals(i, FieldDefList.Count, 'FieldDefList.Count after freeing a field definition');
+    CheckNull(FieldDefList.Find('EXTRA2'), 'Freed field definition');
+    end;
+end;
+
+procedure TTestDBBasics.TestFieldListChanges;
+
+var
+  lDS: TDataSet;
+  lParent: TObjectField;
+  lLeaf: TIntegerField;
+  lCount: Integer;
+
+begin
+  lDS:=DBConnector.GetNDataset(1);
+  lParent:=nil;
+  lLeaf:=nil;
+  try
+    lCount:=lDS.FieldList.Count;
+    lParent:=TObjectField.Create(nil);
+    lParent.FieldName:='ADDRESS';
+    lParent.DataSet:=lDS;
+    lLeaf:=TIntegerField.Create(nil);
+    lLeaf.FieldName:='NUMBER';
+    lLeaf.DataSet:=lDS;
+    CheckEquals(lCount+2, lDS.FieldList.Count, 'FieldList.Count after adding two fields');
+    CheckSame(lLeaf, lDS.FieldList.FieldByName('NUMBER'), 'Added field');
+    lLeaf.FieldName:='HOUSENUMBER';
+    CheckNull(lDS.FieldList.Find('NUMBER'), 'Old name after renaming');
+    CheckSame(lLeaf, lDS.FieldList.Find('HOUSENUMBER'), 'New name after renaming');
+    lLeaf.ParentField:=lParent;
+    CheckSame(lLeaf, lDS.FieldList.Find('ADDRESS.HOUSENUMBER'), 'Full name after setting ParentField');
+    CheckNull(lDS.FieldList.Find('HOUSENUMBER'), 'Name without parent after setting ParentField');
+    FreeAndNil(lLeaf);
+    CheckEquals(lCount+1, lDS.FieldList.Count, 'FieldList.Count after freeing a field');
+    CheckNull(lDS.FieldList.Find('ADDRESS.HOUSENUMBER'), 'Freed field');
+  finally
+    lLeaf.Free;
+    lParent.Free;
+  end;
+end;
+
+procedure TTestDBBasics.TestFieldAutoGenerateValue;
+
+  function StreamedText(aField: TField): string;
+  var
+    lBinary, lText: TMemoryStream;
+  begin
+    lBinary:=TMemoryStream.Create;
+    lText:=TMemoryStream.Create;
+    try
+      lBinary.WriteComponent(aField);
+      lBinary.Position:=0;
+      ObjectBinaryToText(lBinary,lText);
+      SetLength(Result,lText.Size);
+      if lText.Size>0 then
+        Move(lText.Memory^,Result[1],lText.Size);
+    finally
+      lText.Free;
+      lBinary.Free;
+    end;
+  end;
+
+var
+  lField, lRead: TIntegerField;
+  lStream: TMemoryStream;
+
+begin
+  lField:=TIntegerField.Create(nil);
+  lRead:=TIntegerField.Create(nil);
+  lStream:=TMemoryStream.Create;
+  try
+    lField.FieldName:='ID';
+    CheckTrue(lField.AutoGenerateValue=arNone, 'Default AutoGenerateValue is arNone');
+    CheckEquals(0, Pos('AutoGenerateValue', StreamedText(lField)), 'arNone is not streamed');
+    lField.AutoGenerateValue:=arAutoInc;
+    CheckTrue(lField.AutoGenerateValue=arAutoInc, 'AutoGenerateValue after setting arAutoInc');
+    CheckTrue(Pos('AutoGenerateValue = arAutoInc', StreamedText(lField))>0, 'arAutoInc is streamed');
+    lField.AutoGenerateValue:=arDefault;
+    lStream.WriteComponent(lField);
+    lStream.Position:=0;
+    lStream.ReadComponent(lRead);
+    CheckTrue(lRead.AutoGenerateValue=arDefault, 'arDefault read back from stream');
+    CheckEquals('ID', lRead.FieldName, 'FieldName read back from stream');
+  finally
+    lStream.Free;
+    lRead.Free;
+    lField.Free;
+  end;
+end;
+
 
 procedure TTestDBBasics.TestFieldDefsUpdate;
 begin

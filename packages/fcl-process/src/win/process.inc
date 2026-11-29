@@ -42,10 +42,12 @@ end;
 
 Function TProcess.PeekExitStatus : Boolean;
 begin
-  Result:=GetExitCodeProcess(ProcessHandle,FExitCode) and (FExitCode<>Still_Active);
-  // wait up to 10ms extra till process really done to get rest of input bug #39821
-  if not Result Then
-    WaitForSingleObject(FProcessHandle,10);
+  // a signalled handle means the process has terminated, whatever its exit code
+  Result:=WaitForSingleObject(FProcessHandle,0)=WAIT_OBJECT_0;
+  if Result then
+    GetExitCodeProcess(FProcessHandle,FExitCode)
+  else
+    FExitCode:=Still_Active;
 end;
 
 Function GetStartupFlags (P : TProcess; AllDescriptorsDefault: Boolean): Cardinal;
@@ -188,7 +190,7 @@ Var
   AllDescriptorsDefault :=
     (FDescriptors[phtInput].IOType = iotDefault) and
     (FDescriptors[phtOutput].IOType = iotDefault) and
-    (FDescriptors[phtError].IOType = iotDefault) and 
+    (FDescriptors[phtError].IOType = iotDefault) and
     not (poStdErrToOutput in Options);
   FDescriptors[phtInput].PrepareHandles;
   FDescriptors[phtOutput].PrepareHandles;
@@ -208,9 +210,18 @@ Var
     WCommandLine:=FCommandLine
   else if (FExecutable<>'') then
     begin
-    Cmd:=MaybeQuoteIfNotQuoted(Executable);
+    if FSkipCommandLineQuotes then
+      Cmd:=Executable
+    else
+      Cmd:=MaybeQuoteIfNotQuoted(Executable);
     For I:=0 to Parameters.Count-1 do
-      Cmd:=Cmd+' '+MaybeQuoteIfNotQuoted(Parameters[i]);
+      begin
+      Cmd:=Cmd+' ';
+      if FSkipCommandLineQuotes then
+        Cmd:=Cmd+Parameters[i]
+      else
+        Cmd:=Cmd+MaybeQuoteIfNotQuoted(Parameters[i]);
+      end;
     WCommandLine:=Cmd;
     end;
   If FCurrentDirectory<>'' then
@@ -245,7 +256,7 @@ Var
         Raise EProcess.CreateFmt(SErrCannotExecute,[FCommandLine,GetLastError]);
       FProcessHandle:=FProcessInformation.hProcess;
       FThreadHandle:=FProcessInformation.hThread;
-      FThreadId:=FProcessInformation.dwThreadId;  
+      FThreadId:=FProcessInformation.dwThreadId;
       FProcessID:=FProcessINformation.dwProcessID;
     Finally
       FDescriptors[phtInput].CloseTheirHandle;
@@ -304,8 +315,13 @@ Function TProcess.Terminate(AExitCode : Integer) : Boolean;
 
 begin
   Result:=False;
-  If ExitStatus=Still_active then
+  If Running then
+    begin
     Result:=TerminateProcess(Handle,AexitCode);
+    // wait until the process has ended
+    if Result then
+      WaitForSingleObject(Handle,5000);
+    end;
 end;
 
 Procedure TProcess.SetShowWindow (Value : TShowWindowOptions);
@@ -336,8 +352,6 @@ begin
       begin
         Result:=CreateFileW(PWideChar(WideString(aFileName)), GENERIC_WRITE,
           FILE_SHARE_READ, @sec, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
-        if not(Result=INVALID_HANDLE_VALUE) then
-          FileSeek(Result, 0, 2);
       end;
   end;
   if (Result=INVALID_HANDLE_VALUE) then
@@ -351,7 +365,7 @@ function TIODescriptor.SysPrepareCreatedHandleForProcess(aHandle: THandle): THan
 var
   oldHandle: THandle;
   Res : Boolean;
-  
+
 begin
   if (IOType in [iotDefault,iotFile]) or ((IOType=iotHandle) and FCustomHandleIsInheritable) then
     begin
@@ -359,7 +373,7 @@ begin
     exit;
     end;
   oldHandle := ahandle;
-  ahandle:=THandle(INVALID_HANDLE_VALUE); 
+  ahandle:=THandle(INVALID_HANDLE_VALUE);
   Res := DuplicateHandle
   ( GetCurrentProcess(),
     oldHandle,
@@ -382,11 +396,11 @@ begin
     Raise EProcess.CreateFmt('Could not make handle %d inheritable',[aHandle]);
     end;
   Result:=aHandle;
-end;    
+end;
 
 function TIODescriptor.SysNullFileName: string;
 begin
-  result:='NULL';
+  result:='NUL';
 end;
 
 function TIODescriptor.SysIsTypeSupported(AValue: TIOType): Boolean;

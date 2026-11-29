@@ -29,12 +29,11 @@ interface
     cclasses,
     fmodule,
     node,nbas,
-    ngenutil,
+    nrvutil,
     symtype,symconst,symsym,symdef;
 
-
   type
-    trv32nodeutils = class(tnodeutils)
+    trv32nodeutils = class(trvnodeutils)
     protected
       class procedure insert_init_final_table(main: tmodule; entries:tfplist); override;
     end;
@@ -51,7 +50,8 @@ implementation
       systems,
       CPUInfo,
       ppu,
-      pass_1;
+      pass_1,
+      ngenutil;
 
 
   class procedure trv32nodeutils.insert_init_final_table(main: tmodule; entries:tfplist);
@@ -60,13 +60,13 @@ implementation
       var
         ref: treference;
       begin
-        // addi sp,sp,-4
-        list.Concat(taicpu.op_reg_reg_const(A_ADDI,NR_STACK_POINTER_REG,NR_STACK_POINTER_REG,-4));
+        // addi sp,sp,-16
+        list.Concat(taicpu.op_reg_reg_const(A_ADDI,NR_STACK_POINTER_REG,NR_STACK_POINTER_REG,-16));
 
-        // sw ra,0(sp)
+        // sw ra,12(sp)
         reference_reset(ref,4,[]);
         ref.base:=NR_STACK_POINTER_REG;
-        ref.offset:=0;
+        ref.offset:=12;
         list.Concat(taicpu.op_reg_ref(A_SW,NR_RETURN_ADDRESS_REG,ref));
       end;
 
@@ -74,14 +74,14 @@ implementation
       var
         ref: treference;
       begin
-        // lw ra,0(sp)
+        // lw ra,12(sp)
         reference_reset(ref,4,[]);
         ref.base:=NR_STACK_POINTER_REG;
-        ref.offset:=0;
+        ref.offset:=12;
         list.Concat(taicpu.op_reg_ref(A_LW,NR_RETURN_ADDRESS_REG,ref));
 
-        // addi sp,sp,4
-        list.Concat(taicpu.op_reg_reg_const(A_ADDI,NR_STACK_POINTER_REG,NR_STACK_POINTER_REG,4));
+        // addi sp,sp,16
+        list.Concat(taicpu.op_reg_reg_const(A_ADDI,NR_STACK_POINTER_REG,NR_STACK_POINTER_REG,16));
 
         // ret
         list.Concat(taicpu.op_none(A_RET));

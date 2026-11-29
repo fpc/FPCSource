@@ -160,6 +160,7 @@ begin
          end;
        end;
     end;
+//  project.SaveToHHP(changefileext(name,'.hhpsaved'));
   OutStream := TFileStream.Create(Project.OutputFileName, fmCreate);
   Project.WriteChm(OutStream);
   if Project.ScanHtmlContents then
@@ -233,7 +234,7 @@ begin
       if not fileexists(name) then
         begin
           Writeln('Can''t find project file ',name);
-          halt;
+          halt(1);
         end;
       ProcessFile(Name);
     end

@@ -9,7 +9,7 @@
 {                                                          }
 {****************[ THIS CODE IS FREEWARE ]*****************}
 {                                                          }
-{     This sourcecode is released for the purpose to       }
+{     This source code is released for the purpose to      }
 {   promote the pascal language on all platforms. You may  }
 {   redistribute it and/or modify with the following       }
 {   DISCLAIMER.                                            }
@@ -106,7 +106,7 @@ USES
 {---------------------------------------------------------------------------}
 CONST
    vsOk     = 0;                                      { Validator ok }
-   vsSyntax = 1;                                      { Validator sytax err }
+   vsSyntax = 1;                                      { Validator syntax err }
 
 {---------------------------------------------------------------------------}
 {                           VALIDATOR OPTION MASKS                          }
@@ -186,7 +186,6 @@ TYPE
          ValidChars: CharSet;                         { Valid AnsiChar set }
       CONSTRUCTOR Init (AValidChars: CharSet);
       CONSTRUCTOR Load (Var S: TStream);
-      FUNCTION IsValid (CONST S: Sw_String): Boolean; Virtual;
       FUNCTION IsValidInput (Var S: Sw_String;
         SuppressFill: Boolean): Boolean; Virtual;
       PROCEDURE Error; Virtual;
@@ -331,6 +330,18 @@ USES UMsgBox;                                         { GFV standard unit }
 USES MsgBox;                                          { GFV standard unit }
 {$endif FV_UNICODE}
 {$ENDIF FPC_DOTTEDUNITS}
+
+{$ifdef USE_RESOURCESTRING}
+  resourcestring
+{$else}
+  const
+{$endif}
+                sPXErrMsgPicture = 'Input does not conform to picture:';
+                sPXErrMsgNoName = 'No name';
+                sPXErrMsgFilter = 'Invalid character in input';
+                sPXErrMsgRange = 'Value not in the range %d to %d';
+                sPXErrMsgLookUp = 'Input not in valid-list';
+
 
 {***************************************************************************}
 {                              PRIVATE ROUTINES                             }
@@ -583,7 +594,7 @@ VAR I, J: Byte; Rslt: TPicResult; Reprocess: Boolean;
      VAR Itr, K, L: Byte; Rslt: TPicResult; NewTermCh: Byte;
      BEGIN
        Itr := 0;                                      { Zero iteration }
-       Iteration := prError;                          { Preset error result }
+       Rslt := prError;                               { Preset error result }
        Inc(I);                                        { Skip '*' character }
        While Pic Sw_PString_DeRef[I] in ['0'..'9'] Do Begin           { Entry is a number }
          Itr := Itr * 10 + Byte(Pic Sw_PString_DeRef[I]) - Byte('0'); { Convert to number }
@@ -815,11 +826,12 @@ END;
 {  Error -> Platforms DOS/DPMI/WIN/NT/OS2 - Updated 18May98 LdB             }
 {---------------------------------------------------------------------------}
 PROCEDURE TPXPictureValidator.Error;
-CONST PXErrMsg = 'Input does not conform to picture:';
 VAR S: Sw_String;
 BEGIN
-   If Pic <> Sw_PString_Empty Then S := Pic Sw_PString_DeRef Else S := 'No name';{ Transfer filename }
-   MessageBox(PxErrMsg + #13' %s', @S,  mfError OR
+   If Pic <> Sw_PString_Empty Then
+     S := Pic Sw_PString_DeRef
+   Else S := sPxErrMsgNoName;                         { Transfer filename }
+   MessageBox(sPxErrMsgPicture + #13' %s', @S,  mfError OR
      mfOKButton);                                     { Message box }
 END;
 
@@ -859,25 +871,13 @@ BEGIN
 END;
 
 {--TFilterValidator---------------------------------------------------------}
-{  IsValid -> Platforms DOS/DPMI/WIN/NT/OS2 - Updated 18May98 LdB           }
-{---------------------------------------------------------------------------}
-FUNCTION TFilterValidator.IsValid (Const S: Sw_String): Boolean;
-VAR I: SmallInt;
-BEGIN
-   I := 1;                                            { Start at position 1 }
-   While S[I] In ValidChars Do Inc(I);                { Check each AnsiChar }
-   If (I > Length(S)) Then IsValid := True Else       { All characters valid }
-     IsValid := False;                                { Invalid characters }
-END;
-
-{--TFilterValidator---------------------------------------------------------}
 {  IsValidInput -> Platforms DOS/DPMI/WIN/NT/OS2 - Updated 18May98 LdB      }
 {---------------------------------------------------------------------------}
 FUNCTION TFilterValidator.IsValidInput (Var S: Sw_String; SuppressFill: Boolean): Boolean;
 VAR I: SmallInt;
 BEGIN
    I := 1;                                            { Start at position 1 }
-   While S[I] In ValidChars Do Inc(I);                { Check each AnsiChar }
+   While(Length(S)>=I)and(S[I]In ValidChars)Do Inc(I);{ Check each AnsiChar }
    If (I > Length(S)) Then IsValidInput := True       { All characters valid }
      Else IsValidInput := False;                      { Invalid characters }
 END;
@@ -886,9 +886,8 @@ END;
 {  Error -> Platforms DOS/DPMI/WIN/NT/OS2 - Updated 18May98 LdB             }
 {---------------------------------------------------------------------------}
 PROCEDURE TFilterValidator.Error;
-CONST PXErrMsg = 'Invalid character in input';
 BEGIN
-   MessageBox(PXErrMsg, Nil, mfError OR mfOKButton);  { Show error message }
+   MessageBox(sPXErrMsgFilter, Nil, mfError OR mfOKButton);  { Show error message }
 END;
 
 {--TFilterValidator---------------------------------------------------------}
@@ -946,7 +945,7 @@ END;
 FUNCTION TRangeValidator.Transfer (Var S: Sw_String; Buffer: Pointer; Flag: TVTransfer): Word;
 VAR Value: LongInt; Code: Sw_Integer;
 BEGIN
-   If (Options AND voTransfer <> 0) Then Begin        { Tranfer mask set }
+   If (Options AND voTransfer <> 0) Then Begin        { Transfer mask set }
      Transfer := SizeOf(Value);                       { Transfer a longint }
      Case Flag Of
        vtGetData: Begin
@@ -962,12 +961,11 @@ END;
 {  Error -> Platforms DOS/DPMI/WIN/NT/OS2 - Updated 18May98 LdB             }
 {---------------------------------------------------------------------------}
 PROCEDURE TRangeValidator.Error;
-CONST PXErrMsg = 'Value not in the range';
 VAR Params: Array[0..1] Of PtrInt;
 BEGIN
    Params[0] := Min;                                  { Transfer min value }
    Params[1] := Max;                                  { Transfer max value }
-   MessageBox(PXErrMsg+' %d to %d', @Params,
+   MessageBox(sPXErrMsgRange, @Params,
      mfError OR mfOKButton);                          { Display message }
 END;
 
@@ -1020,7 +1018,7 @@ END;
 CONSTRUCTOR TStringLookUpValidator.Load (Var S: TStream);
 BEGIN
    Inherited Load(S);                                 { Call ancestor }
-   Strings := PStringCollection(S.Get);               { Fecth string list }
+   Strings := PStringCollection(S.Get);               { Fetch string list }
 END;
 
 {--TStringLookUpValidator---------------------------------------------------}
@@ -1028,7 +1026,7 @@ END;
 {---------------------------------------------------------------------------}
 DESTRUCTOR TStringLookUpValidator.Done;
 BEGIN
-   NewStringList(Nil);                                { Dispsoe string list }
+   NewStringList(Nil);                                { Dispose string list }
    Inherited Done;                                    { Call ancestor }
 END;
 
@@ -1047,9 +1045,8 @@ END;
 {  Error -> Platforms DOS/DPMI/WIN/NT/OS2 - Updated 18May98 LdB             }
 {---------------------------------------------------------------------------}
 PROCEDURE TStringLookUpValidator.Error;
-CONST PXErrMsg = 'Input not in valid-list';
 BEGIN
-   MessageBox(PXErrMsg, Nil, mfError OR mfOKButton);  { Display message }
+   MessageBox(sPXErrMsgLookUp, Nil, mfError OR mfOKButton);  { Display message }
 END;
 
 {--TStringLookUpValidator---------------------------------------------------}

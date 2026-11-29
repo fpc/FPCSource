@@ -128,14 +128,14 @@ interface
          shoffset: aword;
          shstrndx: longword;
          symtabndx: longword;
-         shstrtab: PChar;
-         strtab: PChar;
+         shstrtab: TAnsiCharDynarray;
+         strtab: TAnsiCharDynarray;
          shstrtablen: longword;
          strtablen: longword;
          symtaboffset: aword;
          syms: longword;
          localsyms: longword;
-         symversions: PWord;
+         symversions: TWordDynArray;
          dynobj: boolean;
          CObjSymbol: TObjSymbolClass;
          verdefs: TFPHashObjectList;
@@ -515,8 +515,13 @@ implementation
     function TElfObjData.sectionname(atype:TAsmSectiontype;const aname:string;aorder:TAsmSectionOrder):string;
       const
         secnames : array[TAsmSectiontype] of string[length('__DATA, __datacoal_nt,coalesced')] = ('','',
-          { TODO: sec_rodata is still writable }
-          '.text','.data','.data','.rodata','.bss','.threadvar',
+          '.text','.data',
+{$if defined(support_rodata)}
+          '.rodata',
+{$else defined(support_rodata)}
+          '.data',
+{$endif defined(support_rodata)}
+          '.rodata','.bss','.threadvar',
           '.pdata',
           '.text', { darwin stubs }
           '__DATA,__nl_symbol_ptr',
@@ -568,13 +573,14 @@ implementation
           '.stack',
           '.heap',
           '.gcc_except_table',
-          '.ARM.attributes'
+          '.ARM.attributes',
+          '.note'
         );
       var
         sep : string[3];
         secname : string;
       begin
-        { section type user gives the user full controll on the section name }
+        { section type user gives the user full control on the section name }
         if atype=sec_user then
           result:=aname
         else
@@ -623,7 +629,7 @@ implementation
 
 
     procedure TElfObjData.writereloc(data:aint;len:aword;p:TObjSymbol;reltype:TObjRelocationType);
-      type 
+      type
         multi = record
           case integer of
           0 : (ba : array[0..sizeof(aint)-1] of byte);
@@ -740,6 +746,7 @@ implementation
     destructor TElfDynamicObjData.destroy;
       begin
         FVersionDefs.free;
+        FVersionDefs := nil;
         inherited Destroy;
       end;
 
@@ -1076,7 +1083,7 @@ implementation
            createsymtab(data);
            { Create the relocation sections, this needs valid secidx and symidx }
            ObjSectionList.ForEachCall(@section_create_relocsec,data);
-           { recalc nsections to incude the reloc sections }
+           { recalc nsections to include the reloc sections }
            nsections:=1;
            ObjSectionList.ForEachCall(@section_count_sections,@nsections);
            { create .shstrtab }
@@ -1166,12 +1173,9 @@ implementation
           FreeMem(FSymTbl);
         if Assigned(FSecTbl) then
           FreeMem(FSecTbl);
-        if Assigned(strtab) then
-          FreeMem(strtab);
-        if Assigned(shstrtab) then
-          FreeMem(shstrtab);
-        if Assigned(symversions) then
-          FreeMem(symversions);
+        strtab:=nil;
+        shstrtab:=nil;
+        symversions:=nil;
         inherited Destroy;
       end;
 
@@ -1593,9 +1597,9 @@ implementation
         if shdrs[shstrndx].sh_type<>SHT_STRTAB then
           InternalError(2012060202);
         shstrtablen:=shdrs[shstrndx].sh_size;
-        GetMem(shstrtab,shstrtablen);
+        SetLength(shstrtab,shstrtablen);
         FReader.seek(shdrs[shstrndx].sh_offset);
-        FReader.read(shstrtab^,shstrtablen);
+        FReader.read(shstrtab[0],shstrtablen);
         FLoaded[shstrndx]:=True;
 
         { Locate the symtable, it is typically at the end so loop backwards.
@@ -1616,9 +1620,9 @@ implementation
             if shdrs[strndx].sh_type<>SHT_STRTAB then
               InternalError(2012062703);
             strtablen:=shdrs[strndx].sh_size;
-            GetMem(strtab,strtablen);
+            setLength(strtab,strtablen);
             FReader.seek(shdrs[strndx].sh_offset);
-            FReader.read(strtab^,strtablen);
+            FReader.read(strtab[0],strtablen);
 
             symtaboffset:=shdrs[i].sh_offset;
             syms:=shdrs[i].sh_size div sizeof(TElfSymbol);
@@ -1662,9 +1666,9 @@ implementation
                         InternalError(2012102004);
                       if shdrs[i].sh_size<>syms*sizeof(word) then
                         InternalError(2012102005);
-                      GetMem(symversions,shdrs[i].sh_size);
+                      SetLength(symversions,shdrs[i].sh_size);
                       FReader.seek(shdrs[i].sh_offset);
-                      FReader.read(symversions^,shdrs[i].sh_size);
+                      FReader.read(symversions[0],shdrs[i].sh_size);
                       if source_info.endian<>target_info.endian then
                         for j:=0 to syms-1 do
                           symversions[j]:=SwapEndian(symversions[j]);
@@ -1834,10 +1838,15 @@ implementation
     destructor TElfExeOutput.Destroy;
       begin
         dyncopysyms.Free;
+        dyncopysyms := nil;
         neededlist.Free;
+        neededlist := nil;
         segmentlist.Free;
+        segmentlist := nil;
         dynsymlist.Free;
+        dynsymlist := nil;
         dynreloclist.Free;
+        dynreloclist := nil;
         if assigned(dynsymnames) then
           FreeMem(dynsymnames);
         stringdispose(FInterpreter);
@@ -2336,7 +2345,9 @@ implementation
         if (newsections.count<>0) then
           ReplaceExeSectionList(allsections);
         newsections.Free;
+        newsections := nil;
         allsections.Free;
+        allsections := nil;
       end;
 
 
@@ -2908,9 +2919,9 @@ implementation
         ver: TElfVersionDef;
         vn: TElfverneed;
         vna: TElfvernaux;
-        symversions: pword;
+        symversions: TWordDynArray;
       begin
-        symversions:=AllocMem((dynsymlist.count+1)*sizeof(word));
+        SetLength(symversions,(dynsymlist.count+1));
         { Assign version indices }
         idx:=VER_NDX_GLOBAL+1;
         for i:=0 to dynsymlist.count-1 do
@@ -2991,9 +3002,9 @@ implementation
             if source_info.endian<>target_info.endian then
               for i:=0 to dynsymlist.count+1 do
                 symversions[i]:=swapendian(symversions[i]);
-            symversec.write(symversions^,(dynsymlist.count+1)*sizeof(word));
+            symversec.write(symversions[0],(dynsymlist.count+1)*sizeof(word));
           end;
-        FreeMem(symversions);
+        symversions:=nil;
       end;
 
 
@@ -3294,6 +3305,7 @@ implementation
     destructor TElfSegment.Destroy;
       begin
         FSectionList.Free;
+        FSectionList := nil;
         inherited Destroy;
       end;
 

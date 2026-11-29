@@ -29,7 +29,7 @@ unit optcse;
   interface
 
     uses
-      node;
+      sysutils,node;
 
     {
       the function  creates non optimal code so far:
@@ -47,10 +47,11 @@ unit optcse;
   implementation
 
     uses
-      globtype,globals,
+      globtype,cdynset,globals,
+      systems,
       cutils,cclasses,
       nutils,compinnr,
-      nbas,nld,ninl,ncal,nadd,nmem,ncnv,
+      nbas,ncon,nld,ninl,ncal,nadd,nmem,ncnv,
       pass_1,
       procinfo,
       paramgr,
@@ -100,9 +101,123 @@ unit optcse;
         equalto : tfplist;
         refs : tfplist;
         avail : TDFASet;
+        { hash based lookup of the entries of nodelist: all entries with the same
+          hash value modulo the bucket count are chained in ascending order, so
+          the first match found is the first occurrence of an expression }
+        hashes : array of longword;
+        nextinbucket : array of longint;
+        bucketfirst,
+        bucketlast : array of longint;
+        bucketmask : longword;
+        { memoizes the hash value of each node of the current cse domain }
+        hashmemo : THashSet;
       end;
 
       plists = ^tlists;
+
+
+    { returns true if the operands of n might be swapped without changing the value of n,
+      this is only valid inside a cse domain, i.e. if the operands have no side effects }
+    function is_commutative_for_cse(n : tnode) : boolean;
+      begin
+        result:=false;
+        case n.nodetype of
+          equaln,unequaln:
+            result:=true;
+          { string or dyn. array concatenation is not commutative, so check the result type }
+          addn,muln,symdifn,xorn:
+            result:=n.resultdef.typ in [orddef,floatdef,setdef];
+          andn,orn:
+            { do not swap the operands of short boolean evaluated expressions: even if the
+              operands have no side effects, the right one might fault if the left one
+              is not evaluated first, consider (p<>nil) and (p^.x>0) }
+            result:=(n.resultdef.typ in [orddef,setdef]) and
+              not(is_boolean(n.resultdef) and doshortbooleval(n));
+          else
+            ;
+        end;
+      end;
+
+
+    { tbinopnode.docompare takes care of swapped operands if tnf_swapable is set, so
+      set it for all commutative nodes of a cse domain before searching for common
+      sub-expressions and remove it afterwards }
+    function markswapable(var n:tnode; arg: pointer) : foreachnoderesult;
+      begin
+        result:=fen_true;
+        if is_commutative_for_cse(n) then
+          include(n.transientflags,tnf_swapable);
+      end;
+
+{$push}
+{$R-}
+{$Q-}
+    function csehashmix(h,v : longword) : longword;inline;
+      begin
+        { FNV-1a like mixing }
+        result:=longword((h xor v)*16777619);
+      end;
+
+
+    function csehashptr(p : pointer) : longword;inline;
+      begin
+        { the lower bits of heap pointers are typically zero }
+        result:=longword(PtrUInt(p) shr 4);
+      end;
+
+
+    { calculates a structural hash value of n: if n.isequal(m) is true, csehash(n)=csehash(m)
+      must hold, so only properties compared by the docompare methods might be used }
+    function csehash(n : tnode;memo : THashSet) : longword;
+      var
+        item : PHashSetItem;
+        hl,hr : longword;
+      begin
+        if not(assigned(n)) then
+          begin
+            result:=0;
+            exit;
+          end;
+        item:=memo.Find(@n,sizeof(n));
+        if assigned(item) then
+          begin
+            result:=longword(PtrUInt(item^.Data));
+            exit;
+          end;
+        result:=csehashmix(2166136261,ord(n.nodetype));
+        case n.nodetype of
+          loadn:
+            result:=csehashmix(result,csehashptr(tloadnode(n).symtableentry));
+          subscriptn:
+            result:=csehashmix(result,csehashptr(tsubscriptnode(n).vs));
+          temprefn:
+            result:=csehashmix(result,csehashptr(ttemprefnode(n).tempinfo));
+          ordconstn:
+            result:=csehashmix(result,longword(tordconstnode(n).value.uvalue));
+          inlinen:
+            result:=csehashmix(result,ord(tinlinenode(n).inlinenumber));
+          typeconvn:
+            result:=csehashmix(result,ord(ttypeconvnode(n).convtype));
+          else
+            ;
+        end;
+        if n.inheritsfrom(tbinarynode) then
+          begin
+            hl:=csehash(tbinarynode(n).left,memo);
+            hr:=csehash(tbinarynode(n).right,memo);
+            { for swapable nodes, the hash value must not depend on the order of the operands }
+            if tnf_swapable in n.transientflags then
+              result:=csehashmix(result,dword((hl+hr) xor (hl*hr)))
+            else
+              result:=csehashmix(csehashmix(result,hl),hr);
+            if n.inheritsfrom(ttertiarynode) then
+              result:=csehashmix(result,csehash(ttertiarynode(n).third,memo));
+          end
+        else if n.inheritsfrom(tunarynode) then
+          result:=csehashmix(result,csehash(tunarynode(n).left,memo));
+        memo.FindOrAdd(@n,sizeof(n))^.Data:=TObject(PtrUInt(result));
+      end;
+{$pop}
 
     { collectnodes needs the address of itself to call foreachnodestatic,
       so we need a wrapper because @<func> inside <func doesn't work }
@@ -123,35 +238,65 @@ unit optcse;
           and  C
           / \
          A   B
-        all expressions of B are available during evaluation of C. However considerung the whole expression,
+        all expressions of B are available during evaluation of C. However considering the whole expression,
         values of B and C might not be available due to short boolean evaluation.
 
-        So recurseintobooleanchain detectes such chained and/or expressions and makes sub-expressions of B
-        available during the evaluation of C
+        So recurseintobooleanchain detects such chained and/or expressions and removes sub-expressions of B
+        that are referenced in C
 
-        firstleftend is later used to remove all sub expressions of B and C by storing the expression count
-        in the cse table after handling A
+        firstleftend is later used to remove all sub-expressions of B and C by storing the expression count
+        in the CSE table after handling A
       }
       var
         firstleftend : longint;
+        maybeskipped : TDFASet; { Only valid for the current "collectnodes" invocation }
+
       procedure recurseintobooleanchain(t : tnodetype;n : tnode);
+        var
+          i, rightstart : longint;
         begin
           if (tbinarynode(n).left.nodetype=t) and is_boolean(tbinarynode(n).left.resultdef) then
             recurseintobooleanchain(t,tbinarynode(n).left)
           else
             foreachnodestatic(pm_postprocess,tbinarynode(n).left,@collectnodes2,arg);
-          firstleftend:=min(plists(arg)^.nodelist.count,firstleftend);
-          foreachnodestatic(pm_postprocess,tbinarynode(n).right,@collectnodes2,arg);
+
+          rightstart:=plists(arg)^.nodelist.count;
+          firstleftend:=min(rightstart,firstleftend);
+
+          if doshortbooleval(n) then
+            begin
+              foreachnodestatic(pm_postprocess,tbinarynode(n).right,@collectnodes2,arg);
+
+              { short boolean evaluation might skip the right side of n in nested nodes }
+              for i:=rightstart to plists(arg)^.nodelist.count-1 do
+                DynSetInclude(maybeskipped,i);
+            end
+          else
+            begin
+              { if n does not use short boolean evaluation, its right side is always
+                evaluated, even when an and/or node deeper in the chain used short
+                boolean evaluation and skipped its own right side. Expressions
+                collected from such skipped right sides must therefore not be
+                available while collecting the right side of n }
+              for i:=firstleftend to rightstart-1 do
+                if DynSetIn(maybeskipped,i) then
+                  DynSetExclude(plists(arg)^.avail,i);
+
+              { We can only collect the right nodes after excluding the left
+                side so newer entries don't reference them }
+              foreachnodestatic(pm_postprocess,tbinarynode(n).right,@collectnodes2,arg);
+            end;
         end;
 
       var
-        i : longint;
+        i,newindex : longint;
+        hash,bucket : longword;
         tempdef : tdef;
       begin
         result:=fen_false;
         { don't add the tree below an untyped const parameter: there is
           no information available that this kind of tree actually needs
-          to be addresable, this could be improved }
+          to be addressable, this could be improved }
         { the nodes below a type conversion node created for an absolute
           reference cannot be handled separately, because the absolute reference
           may have special requirements (no regability, must be in memory, ...)
@@ -251,37 +396,64 @@ unit optcse;
             plists(arg)^.refs.Add(nil);
             plists(arg)^.equalto.Add(pointer(-1));
 
-            DFASetInclude(plists(arg)^.avail,plists(arg)^.nodelist.count-1);
+            newindex:=plists(arg)^.nodelist.count-1;
+            DynSetInclude(plists(arg)^.avail,newindex);
 
-            for i:=0 to plists(arg)^.nodelist.count-2 do
+            if newindex>high(plists(arg)^.hashes) then
               begin
-                if tnode(plists(arg)^.nodelist[i]).isequal(n) and DFASetIn(plists(arg)^.avail,i) then
+                SetLength(plists(arg)^.hashes,length(plists(arg)^.hashes)*2+16);
+                SetLength(plists(arg)^.nextinbucket,length(plists(arg)^.hashes));
+              end;
+            hash:=csehash(n,plists(arg)^.hashmemo);
+            bucket:=hash and plists(arg)^.bucketmask;
+
+            { search the first available occurrence of n }
+            i:=plists(arg)^.bucketfirst[bucket];
+            while i<>-1 do
+              begin
+                if (plists(arg)^.hashes[i]=hash) and DynSetIn(plists(arg)^.avail,i) and
+                  tnode(plists(arg)^.nodelist[i]).isequal(n) then
                   begin
-                    { use always the first occurence }
+                    { use always the first occurrence }
                     if plists(arg)^.equalto[i]<>pointer(-1) then
-                      plists(arg)^.equalto[plists(arg)^.nodelist.count-1]:=plists(arg)^.equalto[i]
+                      plists(arg)^.equalto[newindex]:=plists(arg)^.equalto[i]
                     else
-                      plists(arg)^.equalto[plists(arg)^.nodelist.count-1]:=pointer(ptrint(i));
+                      plists(arg)^.equalto[newindex]:=pointer(ptrint(i));
                     plists(arg)^.refs[i]:=pointer(plists(arg)^.refs[i])+1;
                     { tree has been found, no need to search further,
-                      sub-trees have been added by the first occurence of
+                      sub-trees have been added by the first occurrence of
                       the tree already }
                     result:=fen_norecurse_false;
                     break;
                   end;
+                i:=plists(arg)^.nextinbucket[i];
               end;
+
+            { append the new entry to its bucket }
+            plists(arg)^.hashes[newindex]:=hash;
+            plists(arg)^.nextinbucket[newindex]:=-1;
+            if plists(arg)^.bucketlast[bucket]=-1 then
+              plists(arg)^.bucketfirst[bucket]:=newindex
+            else
+              plists(arg)^.nextinbucket[plists(arg)^.bucketlast[bucket]]:=newindex;
+            plists(arg)^.bucketlast[bucket]:=newindex;
           end;
 
         { boolean and/or require a special handling: after evaluating the and/or node,
           the expressions of the right side might not be available due to short boolean
           evaluation, so after handling the right side, mark those expressions
           as unavailable }
-        if (n.nodetype in [orn,andn]) and is_boolean(taddnode(n).left.resultdef) then
+        if doshortbooleval(n) and is_boolean(taddnode(n).left.resultdef) then
           begin
+            SetLength(maybeskipped,0);
             firstleftend:=high(longint);
             recurseintobooleanchain(n.nodetype,n);
+
+            { Exclude tge nodes from the chain if there's a chance they'll be skipped }
             for i:=firstleftend to plists(arg)^.nodelist.count-1 do
-              DFASetExclude(plists(arg)^.avail,i);
+              if DynSetIn(maybeskipped,i) then
+                DynSetExclude(plists(arg)^.avail,i);
+
             result:=fen_norecurse_false;
           end;
 {$ifdef cpuhighleveltarget}
@@ -312,6 +484,8 @@ unit optcse;
         hp : ttempcreatenode;
         addrstored : boolean;
         hp2 : tnode;
+        domainsize,
+        bucketcount : longword;
       begin
         result:=fen_false;
         nodes:=nil;
@@ -356,9 +530,9 @@ unit optcse;
                    (is_set(n.resultdef))
                    ) then
                   while (n.nodetype=tbinarynode(n).left.nodetype) and
-                    { if node (1) is fully boolean evaluated and node (2) not, we cannot do the swap as this might result in B being evaluated always,
-                      the other way round is no problem, C is still evaluated only if needed }
-                    (not(is_boolean(n.resultdef)) or not(n.nodetype in [andn,orn]) or doshortbooleval(n) or not(doshortbooleval(tbinarynode(n).left))) and
+                    { if not both or none of the nodes is short/full boolean evaluated, we cannot do this optimization as it might change
+                      semantics, there are border cases where this might not apply, but so far it is not worth the effort to check }
+                    (not(is_boolean(n.resultdef)) or not(n.nodetype in [andn,orn]) or (doshortbooleval(n)=doshortbooleval(tbinarynode(n).left))) and
                         { the resulttypes of the operands we'll swap must be equal,
                           required in case of a 32x32->64 multiplication, then we
                           cannot swap out one of the 32 bit operands for a 64 bit one
@@ -374,10 +548,13 @@ unit optcse;
                           foreachnodestatic(pm_postprocess,tbinarynode(tbinarynode(n).left).right,@searchsubdomain,@csedomain);
                           if csedomain then
                             begin
-                              { move the full boolean evaluation of (2) to (1), if it was there (so it again applies to A and
+                              {
+                                move the full boolean evaluation of (2) to (1), if it was there (so it again applies to A and
                                 what follows) }
+                              { this cannot happen anymore, see above, so the condition is not needed anymore
+
                               if not(doshortbooleval(tbinarynode(n).left)) and
-                                 doshortbooleval(n) then
+                                 doshortbooleval(n) then }
                                 begin
                                   n.localswitches:=n.localswitches+(tbinarynode(n).left.localswitches*[cs_full_boolean_eval]);
                                   exclude(tbinarynode(n).left.localswitches,cs_full_boolean_eval);
@@ -422,7 +599,27 @@ unit optcse;
                 lists.locationlist:=tfplist.create;
                 lists.equalto:=tfplist.create;
                 lists.refs:=tfplist.create;
+
+                { the swapable flags influence the hash values, so set them first }
+                foreachnodestatic(pm_postprocess,n,@markswapable,nil);
+
+                domainsize:=node_count(n);
+                bucketcount:=16;
+                while bucketcount<domainsize do
+                  bucketcount:=bucketcount*2;
+                SetLength(lists.bucketfirst,bucketcount);
+                SetLength(lists.bucketlast,bucketcount);
+                for i:=0 to bucketcount-1 do
+                  begin
+                    lists.bucketfirst[i]:=-1;
+                    lists.bucketlast[i]:=-1;
+                  end;
+                lists.bucketmask:=bucketcount-1;
+                lists.hashmemo:=THashSet.Create(domainsize,true,false);
+
                 foreachnodestatic(pm_postprocess,n,@collectnodes,@lists);
+
+                FreeAndNil(lists.hashmemo);
 
                 templist:=tfplist.create;
                 templist.count:=lists.nodelist.count;
@@ -519,16 +716,17 @@ unit optcse;
                 { clean up unused trees }
                 for i:=0 to lists.nodelist.count-1 do
                   if lists.equalto[i]<>pointer(-1) then
-                    tnode(lists.nodelist[i]).free;
+                    tnode(lists.nodelist[i]).free; // no nil needed
 {$ifdef csedebug}
                 writeln('nodes: ',lists.nodelist.count);
                 writeln('==========================================');
 {$endif csedebug}
-                lists.nodelist.free;
-                lists.locationlist.free;
-                lists.equalto.free;
-                lists.refs.free;
+                FreeAndNil(lists.nodelist);
+                FreeAndNil(lists.locationlist);
+                FreeAndNil(lists.equalto);
+                FreeAndNil(lists.refs);
                 templist.free;
+                templist := nil;
 
                 if assigned(statements) then
                   begin
@@ -553,6 +751,8 @@ unit optcse;
                     printnode(output,nodes);
 {$endif csedebug}
                   end;
+
+                node_reset_flags(n,[],[tnf_swapable]);
               end
           end;
       end;
@@ -569,7 +769,7 @@ unit optcse;
         writeln('====================================================================================');
         writeln('CSE optimization pass started');
         writeln('====================================================================================');
-        printnode(rootnode);
+        printnode(output,rootnode);
         writeln('====================================================================================');
         writeln;
 {$endif csedebug}
@@ -584,7 +784,7 @@ unit optcse;
         writeln('====================================================================================');
         writeln('CSE optimization result');
         writeln('====================================================================================');
-        printnode(rootnode);
+        printnode(output,rootnode);
         writeln('====================================================================================');
         writeln;
 {$endif csedebug}
@@ -642,7 +842,13 @@ unit optcse;
                   end;
               end;
             if found then
-              inc(consts^[i].weight)
+              begin
+                inc(consts^[i].weight);
+
+                { non-sectioned threadvars really hurt so do more aggressive cse on them }
+                if not(tf_section_threadvars in target_info.flags) and (n.nodetype=loadn) and (tloadnode(n).symtableentry.typ=staticvarsym) and (vo_is_thread_var in tstaticvarsym(tloadnode(n).symtableentry).varoptions) then
+                  inc(consts^[i].weight);
+              end
             else
               begin
                 SetLength(consts^,length(consts^)+1);
@@ -733,7 +939,7 @@ unit optcse;
         writeln('====================================================================================');
         writeln('Const optimization pass started');
         writeln('====================================================================================');
-        printnode(rootnode);
+        printnode(output,rootnode);
         writeln('====================================================================================');
         writeln;
   {$endif csedebug}
@@ -793,6 +999,7 @@ unit optcse;
                        constentries[i].valuenode.resultdef.size,tt_persistent,true);
                      addstatement(creates,constentries[i].temp);
                      addstatement(creates,cassignmentnode.create_internal(ctemprefnode.create(constentries[i].temp),constentries[i].valuenode));
+                     addstatement(deletes,ctempdeletenode.create(constentries[i].temp));
                      current_filepos:=old_current_filepos;
                      foreachnodestatic(pm_postprocess,rootnode,@replaceconsts,@constentries[i]);
                      inc(fpu_regs_assigned);
@@ -818,6 +1025,7 @@ unit optcse;
                      addstatement(creates,constentries[i].temp);
                      addstatement(creates,cassignmentnode.create_internal(ctemprefnode.create(constentries[i].temp),
                        caddrnode.create_internal(constentries[i].valuenode)));
+                     addstatement(deletes,ctempdeletenode.create(constentries[i].temp));
                      current_filepos:=old_current_filepos;
                      foreachnodestatic(pm_postprocess,rootnode,@replaceconsts,@constentries[i]);
                      inc(int_regs_assigned);
@@ -836,7 +1044,7 @@ unit optcse;
         writeln('====================================================================================');
         writeln('Const optimization result');
         writeln('====================================================================================');
-        printnode(rootnode);
+        printnode(output,rootnode);
         writeln('====================================================================================');
         writeln;
   {$endif csedebug}

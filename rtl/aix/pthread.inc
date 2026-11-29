@@ -29,7 +29,7 @@
     _PTHREAD_MUTEX_NORMAL        = 5;
     _PTHREAD_MUTEX_ERRORCHECK    = 3;
     _PTHREAD_MUTEX_RECURSIVE     = 4;
-    
+
   type
     sched_param = record
       __sched_priority: cint;
@@ -85,6 +85,7 @@
 function  pthread_getspecific      (t : pthread_key_t):pointer; cdecl; external 'c';
 function  pthread_setspecific      (t : pthread_key_t;p:pointer):cint; cdecl; external 'c';
 function  pthread_key_create       (p : ppthread_key_t;f: __destr_func_t):cint; cdecl;external 'c';
+function  pthread_key_delete       (k : pthread_key_t):cint; cdecl;external 'c';
 function  pthread_attr_init           (p : ppthread_key_t):cint; cdecl; external 'c';
 function  pthread_attr_destroy(_para1:Ppthread_attr_t):cint;cdecl;external 'c';
 function  pthread_attr_setinheritsched(p : ppthread_attr_t;i:cint):cint; cdecl; external 'c';

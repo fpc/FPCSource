@@ -52,7 +52,7 @@ implementation
       aasmbase,aasmcpu,aasmtai,aasmdata,
       defutil,
       cgbase,cgobj,hlcgobj,pass_2,procinfo,
-      ncon,
+      ncon,nutils,
       cpubase,
       ncgutil,cgcpu,cgutils;
 
@@ -63,7 +63,7 @@ implementation
     function taarch64moddivnode.pass_1: tnode;
       begin
         result:=inherited pass_1;
-        if not assigned(result) then
+        if not assigned(result) and not(node_not_zero(right)) then
           include(current_procinfo.flags,pi_do_call);
       end;
 
@@ -211,22 +211,12 @@ implementation
               isabspowerof2(tordconstnode(right).value,power)) then
               begin
 
-                { Store divisor for later (and executed at the same time as the multiplication) }
-                if (nodetype=modn) then
+                if (nodetype=modn) and
+                  ((tordconstnode(right).value = 1) or (tordconstnode(right).value = int64(-1))) then
                   begin
-                    if (tordconstnode(right).value = 1) or (tordconstnode(right).value = int64(-1)) then
-                      begin
-                        { Just evaluates to zero }
-                        current_asmdata.CurrAsmList.concat(taicpu.op_reg_const(A_MOVZ,resultreg, 0));
-                        Exit;
-                      end
-                    { "not cs_opt_size" saves from checking the value of the divisor again
-                      (if cs_opt_size is not set, then the divisor is a power of 2) }
-                    else if not (cs_opt_size in current_settings.optimizerswitches) then
-                      begin
-                        divider:=cg.getintregister(current_asmdata.CurrAsmList,opsize);
-                        cg.a_load_const_reg(current_asmdata.CurrAsmList,opsize,tordconstnode(right).value.svalue,divider);
-                      end
+                    { Just evaluates to zero }
+                    current_asmdata.CurrAsmList.concat(taicpu.op_reg_const(A_MOVZ,resultreg, 0));
+                    Exit;
                   end;
 
                 genOrdConstNodeDiv;
@@ -236,12 +226,19 @@ implementation
                   from the numerator }
                 if (nodetype=modn) then
                   begin
-                    if ispowerof2(tordconstnode(right).value,power) then
+                    { genOrdConstNodeDiv does not load the divider into a register
+                      if its absolute value is a power of 2 }
+                    if isabspowerof2(tordconstnode(right).value,power) then
                       begin
+                        shifterop_reset(shifterop);
                         shifterop.shiftmode := SM_LSL;
                         shifterop.shiftimm := power;
 
-                        current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg_shifterop(A_SUB,resultreg,numerator,resultreg,shifterop));
+                        { x mod -2^n = x - (x div -2^n)*(-2^n) = x + (x div -2^n) shl n }
+                        if tordconstnode(right).value < 0 then
+                          current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg_shifterop(A_ADD,resultreg,numerator,resultreg,shifterop))
+                        else
+                          current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg_shifterop(A_SUB,resultreg,numerator,resultreg,shifterop));
                       end
                     else
                       current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg_reg(A_MSUB,resultreg,
@@ -278,7 +275,8 @@ implementation
                           begin
                             largerresreg := newreg(getregtype(resultreg), getsupreg(resultreg), R_SUBWHOLE);
                             largernumreg := newreg(getregtype(numerator), getsupreg(numerator), R_SUBWHOLE);
-                            current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_MUL,largerresreg,largerresreg,largernumreg));
+                            { the full 64 bit product of the two signed 32 bit values is needed }
+                            current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_SMULL,largerresreg,resultreg,numerator));
                             expandword := True; { Merge the shift operation with something below }
                           end;
 
@@ -388,10 +386,15 @@ implementation
 
                         current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg_cond(A_CSEL,tmpreg,tmpreg,zeroreg, C_CS));
 
-                        shifterop.shiftmode := SM_LSR;
-                        shifterop.shiftimm := shift;
+                        if shift>=tcgsize2size[opsize]*8 then
+                          current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg(A_MOV,resultreg,tmpreg))
+                        else
+                          begin
+                            shifterop.shiftmode := SM_LSR;
+                            shifterop.shiftimm := shift;
 
-                        current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg_shifterop(A_ORR,resultreg,tmpreg,resultreg,shifterop));
+                            current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg_shifterop(A_ORR,resultreg,tmpreg,resultreg,shifterop));
+                          end;
                       end
                     else if expandword then
                       { Include the right-shift by 32 to get the high-order DWord }
@@ -420,11 +423,14 @@ implementation
 
             current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(op,resultreg,numerator,divider));
 
-            current_asmdata.CurrAsmList.concat(taicpu.op_reg_const(A_CMP,divider,0));
-            current_asmdata.getjumplabel(hl);
-            current_asmdata.CurrAsmList.concat(taicpu.op_cond_sym(A_B,C_NE,hl));
-            cg.a_call_name(current_asmdata.CurrAsmList,'FPC_DIVBYZERO',false);
-            cg.a_label(current_asmdata.CurrAsmList,hl);
+            if not(node_not_zero(right)) then
+              begin
+                current_asmdata.CurrAsmList.concat(taicpu.op_reg_const(A_CMP,divider,0));
+                current_asmdata.getjumplabel(hl);
+                current_asmdata.CurrAsmList.concat(taicpu.op_cond_sym(A_B,C_NE,hl));
+                cg.a_call_name(current_asmdata.CurrAsmList,'FPC_DIVBYZERO',false);
+                cg.a_label(current_asmdata.CurrAsmList,hl);
+              end;
           end;
 
         genOverflowCheck;

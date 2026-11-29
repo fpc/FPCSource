@@ -20,6 +20,10 @@ interface
 
 {$i crth.inc}
 
+var
+  ScreenHeight: Longint = 25;
+  ScreenWidth : Longint = 80;
+
 procedure SetSafeCPSwitching(Switching:Boolean);
 procedure SetUseACP(ACP:Boolean);
 procedure Window32(X1,Y1,X2,Y2: DWord);
@@ -53,7 +57,9 @@ var
                                   will only be set on Initialization and
                                   Finalization *)
     OriginalConsoleOutputCP : Word;
- 
+    FullConsoleWindow : Boolean; (* True until Window is called: the CRT
+                                    window follows the console viewport. *)
+
 
 {****************************************************************************
                            Low level Routines
@@ -206,6 +212,7 @@ Begin
   if (X1 > X2) or (X2 > GetScreenWidth) or
     (Y1 > Y2) or (Y2 > GetScreenHeight) then
     exit;
+  FullConsoleWindow := False;
   WindMinY := Y1;
   WindMaxY := Y2;
   WindMinX := X1;
@@ -711,8 +718,64 @@ end;
                           Read and Write routines
 *****************************************************************************}
 
+const
+  CrtUTF8 = 65001;
+
 var
   CurrX, CurrY : DWord;
+  { Bytes of an incomplete UTF-8 or DBCS character at the end of the previous CrtWrite buffer }
+  PendingBytes : string[3];
+
+// Scrolls the output up one line and adjusts CurrY; in the full console window the top line moves into the scrollback
+procedure ScrollOutputUp;
+
+var
+  lHandle: THandle;
+  lInfo: TConsoleScreenBufferInfo;
+  lRect, lClip: TSmallRect;
+  lDest: TCoord;
+  lFill: TCharInfo;
+begin
+  lHandle:=GetStdHandle(STD_OUTPUT_HANDLE);
+  FillChar(lInfo,SizeOf(lInfo),0);
+  if not FullConsoleWindow or (WindMinX<>1)
+     or not GetConsoleScreenBufferInfo(lHandle,lInfo)
+     or (WindMaxX<>DWord(lInfo.dwSize.X)) then
+    begin
+      RemoveLine(1);
+      Dec(CurrY);
+      Exit;
+    end;
+  if WindMaxY<DWord(lInfo.dwSize.Y) then
+    begin
+      { move the viewport one line down the buffer }
+      lRect:=lInfo.srWindow;
+      lRect.Top:=WindMinY;
+      lRect.Bottom:=WindMaxY;
+      if SetConsoleWindowInfo(lHandle,True,lRect) then
+        begin
+          Inc(WindMinY);
+          Inc(WindMaxY);
+          WindMin:=((WindMinY-1) Shl 8)+(WindMinX-1);
+          WindMax:=((WindMaxY-1) Shl 8)+(WindMaxX-1);
+          Exit;
+        end;
+    end;
+  { scroll the buffer from row 0 down to the bottom of the window }
+  lRect.Left:=0;
+  lRect.Top:=1;
+  lRect.Right:=lInfo.dwSize.X-1;
+  lRect.Bottom:=WindMaxY-1;
+  lClip:=lRect;
+  lClip.Top:=0;
+  lDest.X:=0;
+  lDest.Y:=0;
+  lFill.UnicodeChar:=#32;
+  lFill.Attributes:=TextAttr;
+  ScrollConsoleScreenBuffer(lHandle,lRect,lClip,lDest,lFill);
+  Dec(CurrY);
+end;
+
 
 procedure WriteChar(c : AnsiChar);
 var
@@ -731,7 +794,7 @@ begin
       if CurrX > WindMinX then Dec(CurrX);
     end; { ^H }
     #07 : begin
-      //MessagBeep(0);
+      //MessageBeep(0);
     end; { ^G }
     else begin
       WritePos.X := currX - 1;
@@ -751,43 +814,144 @@ begin
     CurrX := WindMinX;
     Inc(CurrY);
   end; { if }
-  While CurrY > WindMaxY do begin
-    RemoveLine(1);
-    Dec(CurrY);
-  end; { while }
+  While CurrY > WindMaxY do
+    ScrollOutputUp;
 end;
 
 
-procedure WriteStr(const s: shortstring);
-var
-  WritePos: Coord; { Upper-left cell to write from }
-  numWritten : DWord;
-  WinAttr : word;
-  i: integer;
-begin
-  WritePos.X:=currX-2;
-  WritePos.Y:=currY-1;
+// True if code point aCode takes 2 console cells (East Asian wide and fullwidth characters)
+function IsWideChar(aCode: Cardinal): Boolean;
 
-  WinAttr:=TextAttr;
-  for i:=1 to Length(s) do
+begin
+  case aCode of
+    $1100..$115F, $2E80..$303E, $3041..$33FF, $3400..$4DBF, $4E00..$9FFF,
+    $A000..$A4CF, $AC00..$D7A3, $F900..$FAFF, $FE30..$FE4F, $FF00..$FF60,
+    $FFE0..$FFE6, $1F300..$1F64F, $1F900..$1F9FF, $20000..$3FFFD:
+      IsWideChar:=True;
+  else
+    IsWideChar:=False;
+  end;
+end;
+
+
+// Moves the cursor to the start of the next line, scrolling when needed
+procedure NextLine;
+
+begin
+  CurrX:=WindMinX;
+  Inc(CurrY);
+  While CurrY>WindMaxY do
+    ScrollOutputUp;
+end;
+
+
+// Writes aCount UTF-16 code units at the cursor, taking aCells cells, and gives them TextAttr
+procedure WriteCells(aChars: PWideChar; aCount, aCells: DWord);
+
+var
+  lPos: Coord;
+  lWritten: DWord;
+  lHandle: THandle;
+
+begin
+  lHandle:=GetStdHandle(STD_OUTPUT_HANDLE);
+  lPos.X:=CurrX-1;
+  lPos.Y:=CurrY-1;
+  WriteConsoleOutputCharacterW(lHandle,aChars,aCount,lPos,lWritten);
+  FillConsoleOutputAttribute(lHandle,TextAttr,aCells,lPos,lWritten);
+  Inc(CurrX,aCells);
+  if CurrX>WindMaxX then
+    NextLine;
+end;
+
+
+// Writes the UTF-16 text aChars[0..aCount-1] at the cursor; a wide character takes 2 cells and is not split over 2 lines
+procedure WriteWide(aChars: PWideChar; aCount: Integer);
+
+var
+  i, lStart, lUnits: Integer;
+  lCode: Cardinal;
+
+begin
+  i:=0;
+  while i<aCount do
     begin
-      Inc(WritePos.X);
-      WriteConsoleOutputCharacter(GetStdhandle(STD_OUTPUT_HANDLE), @s[i], 1, writePos, numWritten);
-      WriteConsoleOutputAttribute(GetStdhandle(STD_OUTPUT_HANDLE),@WinAttr, 1, writePos, numWritten);
-      Inc(CurrX);
-      if CurrX>WindMaxX then
+    lStart:=i;
+    while (i<aCount) and (CurrX+DWord(i-lStart)<=WindMaxX)
+          and not ((aChars[i]>=#$D800) and (aChars[i]<=#$DFFF)) and not IsWideChar(Ord(aChars[i])) do
+      Inc(i);
+    if i>lStart then
+      WriteCells(@aChars[lStart],i-lStart,i-lStart)
+    else
+      begin
+      lUnits:=1;
+      lCode:=Ord(aChars[i]);
+      if (aChars[i]>=#$D800) and (aChars[i]<=#$DBFF) and (i+1<aCount)
+         and (aChars[i+1]>=#$DC00) and (aChars[i+1]<=#$DFFF) then
         begin
-          CurrX:=WindMinX;
-          Inc(CurrY);
-          While CurrY>WindMaxY do
-            begin
-              RemoveLine(1);
-              Dec(CurrY);
-            end;
-          WritePos.X:=currX-2;
-          WritePos.Y:=currY-1;
+        lUnits:=2;
+        lCode:=$10000+((lCode-$D800) shl 10)+(Ord(aChars[i+1])-$DC00);
         end;
+      if IsWideChar(lCode) then
+        begin
+        if CurrX+1>WindMaxX then
+          NextLine;
+        WriteCells(@aChars[i],lUnits,2);
+        end
+      else
+        WriteCells(@aChars[i],lUnits,1);
+      Inc(i,lUnits);
+      end;
     end;
+end;
+
+
+// Writes s, encoded in aCodePage, at the cursor
+procedure WriteStr(const s: shortstring; aCodePage: UINT);
+
+var
+  lChars: array[0..255] of WideChar;
+  lCount, i: Integer;
+
+begin
+  if s='' then
+    Exit;
+  lCount:=MultiByteToWideChar(aCodePage,0,@s[1],Length(s),@lChars[0],Length(lChars));
+  if lCount=0 then
+    begin
+    lCount:=Length(s);
+    for i:=1 to lCount do
+      lChars[i-1]:=WideChar(Byte(s[i]));
+    end;
+  WriteWide(@lChars[0],lCount);
+end;
+
+
+// Number of bytes at the end of s that belong to an incomplete UTF-8 sequence
+function IncompleteUTF8Tail(const s: shortstring): Integer;
+
+var
+  i, lNeed: Integer;
+  b: Byte;
+
+begin
+  IncompleteUTF8Tail:=0;
+  i:=Length(s);
+  while (i>0) and (Length(s)-i<3) and ((Byte(s[i]) and $C0)=$80) do
+    Dec(i);
+  if i=0 then
+    Exit;
+  b:=Byte(s[i]);
+  if (b and $E0)=$C0 then
+    lNeed:=2
+  else if (b and $F0)=$E0 then
+    lNeed:=3
+  else if (b and $F8)=$F0 then
+    lNeed:=4
+  else
+    lNeed:=1;
+  if Length(s)-i+1<lNeed then
+    IncompleteUTF8Tail:=Length(s)-i+1;
 end;
 
 
@@ -796,6 +960,10 @@ var
   i : longint;
   s : shortstring;
   OldConsoleOutputCP : Word;
+  lCodePage : UINT;
+  lTrail, lUTF8 : boolean;
+  b : Byte;
+  lTail : Integer;
 begin
   if SafeCPSwitching and UseACP then    //Switch codepage on every Write.
     begin
@@ -804,28 +972,52 @@ begin
     end;
 
   GetScreenCursor(CurrX, CurrY);
-  s:='';
+  { the bytes are in the console code page, or in UTF-8 when the text file says so }
+  if f.CodePage=CrtUTF8 then
+    lCodePage:=CrtUTF8
+  else
+    lCodePage:=GetConsoleOutputCP;
+  lUTF8:=lCodePage=CrtUTF8;
+  s:=PendingBytes;
+  lTrail:=(s<>'') and not lUTF8;
+  PendingBytes:='';
   for i:=0 to f.bufpos-1 do
     if f.buffer[i] in [#7,#8,#10,#13] then // special chars directly.
       begin
         if s<>'' then
           begin
-            WriteStr(s);
- 	    s:='';
+            WriteStr(s,lCodePage);
+            s:='';
           end;
+        lTrail:=false;
         WriteChar(f.buffer[i]);
       end
     else
       begin
-        if length(s)=255 then
+        b:=Byte(f.buffer[i]);
+        { flush only at a character boundary }
+        if (length(s)>=250) and not lTrail and not (lUTF8 and ((b and $C0)=$80)) then
           begin
-            WriteStr(s);
+            WriteStr(s,lCodePage);
             s:='';
           end;
         s:=s+f.buffer[i];
+        if not lUTF8 then
+          lTrail:=not lTrail and IsDBCSLeadByteEx(lCodePage,b);
       end;
+  if lUTF8 then
+    lTail:=IncompleteUTF8Tail(s)
+  else if lTrail then
+    lTail:=1
+  else
+    lTail:=0;
+  if lTail>0 then
+    begin
+      PendingBytes:=Copy(s,length(s)-lTail+1,lTail);
+      SetLength(s,length(s)-lTail);
+    end;
   if s<>'' then
-    WriteStr(s);
+    WriteStr(s,lCodePage);
   SetScreenCursor(CurrX, CurrY);
 
   if SafeCPSwitching and UseACP then     //restore codepage on every write if set previously
@@ -936,7 +1128,7 @@ begin
 
   if SafeCPSwitching and UseACP then    //Restore codepage on every Read if set previously
     SetConsoleOutputCP(OldConsoleOutputCP);
-	
+
   f.bufpos:=0;
   SetScreenCursor(CurrX, CurrY);
 End;
@@ -1063,6 +1255,9 @@ Initialization
   WindMaxX := (ConsoleInfo.srWindow.Right) + 1;
   WindMaxY := (ConsoleInfo.srWindow.Bottom) + 1;
   WindMax:=((WindMaxY-1) Shl 8)+(WindMaxX-1);
+  FullConsoleWindow := True;
+  ScreenWidth := ConsoleInfo.dwSize.X;
+  ScreenHeight := ConsoleInfo.dwSize.Y;
 
   DoingNumChars := false;
   DoingNumCode := 0;

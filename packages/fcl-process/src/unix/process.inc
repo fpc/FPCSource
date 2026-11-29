@@ -11,7 +11,7 @@
     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 
  **********************************************************************}
- 
+
 {$DEFINE OS_HASEXITCODE}
 
 {$IFDEF FPC_DOTTEDUNITS}
@@ -208,13 +208,13 @@ Const
 Const
   TerminalApp = 'Terminal';
 {$endif}
-  
+
 Var
   Cmd : String;
   S  : TStringList;
   G : String;
   PA,PC : String;
-  
+
 begin
   PA:=P.ApplicationName;
   PC:=P.CommandLine;
@@ -349,6 +349,7 @@ Var
   Argv     : PPAnsiChar;
   FoundName,
   PName    : String;
+  SysCurrentDir: String;
 
 begin
   FDescriptors[phtInput].PrepareHandles;
@@ -381,11 +382,18 @@ begin
             raise EProcess.CreateFmt(SErrNoSuchProgram,[PName]);
         end;
 
+        // convert FCurrentDirectory codepage before fpFork, otherwise risk of deadlock with
+        // other thread also converting strings
+        if (FCurrentDirectory<>'') then
+          SysCurrentDir:=ToSingleByteFileSystemEncodedFileName(FCurrentDirectory)
+        else
+          SysCurrentDir:='';
+
 {$if (defined(DARWIN) or defined(SUNOS))}
         { can't use vfork in case the child has to be
           suspended immediately, because with vfork the
           child borrows the execution thread of the parent
-          unit it either exits or execs -> potential 
+          unit it either exits or execs -> potential
           deadlock depending on how quickly the SIGSTOP
           signal is delivered
 
@@ -416,10 +424,10 @@ begin
         else
           begin
             { We're in the child }
-            if (FCurrentDirectory<>'') then
+            if (SysCurrentDir<>'') then
                begin
 {$push}{$i-}
-                 ChDir(FCurrentDirectory);
+                 ChDir(SysCurrentDir);
                  { exit if the requested working directory does not exist (can
                    use DirectoryExists, that would not be atomic; cannot change
                    before forking because that would also change the CWD of the
@@ -480,11 +488,19 @@ begin
 end;
 
 Function TProcess.WaitOnExit : Boolean;
+var
+  res: cint;
 begin
   if FRunning then
-    fexitcode:=waitprocess(handle);
-  Result:=(fexitcode>=0);
-  FRunning:=False;
+    begin
+    repeat
+      res:=fpWaitPid(Handle,pcint(@FExitCode),0);
+    until (res<>-1) or (fpgeterrno<>ESysEINTR);
+    if res<>Handle then
+      FExitCode:=cardinal(-1);
+    FRunning:=False;
+    end;
+  Result:=wifexited(FExitCode);
 end;
 
 { maybe some unixes might need a simpler solution }

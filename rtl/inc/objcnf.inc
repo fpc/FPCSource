@@ -23,7 +23,7 @@ uses
   ,unixtype
 {$endif}
   ;
-{$ELSE}  
+{$ELSE}
 uses
   System.CTypes
 {$ifdef unix}
@@ -31,7 +31,7 @@ uses
 {$endif}
   ;
 
-{$ENDIF}  
+{$ENDIF}
 
 {$packrecords c}
 
@@ -62,7 +62,7 @@ type
   }
 
   { ObjCBOOL is one byte and uses 0/1, just like Pascal }
-{$if (defined(darwin) and defined(cpuaarch64)) or defined(VER3_0)}
+{$if defined(darwin) and defined(cpuaarch64)}
   ObjCBOOL = boolean;
 {$else}
   ObjCBOOL = boolean8;
@@ -93,7 +93,7 @@ type
   //   IMP *vtable;
   //   struct class_ro_t *ro;
   // }
-  
+
   // Full definition required by the compiler, do not make opaque!
 *)
   objc_object = record
@@ -104,7 +104,7 @@ type
     ro: pointer;
   end;
 
-  
+
   // Full definition required by the compiler, do not make opaque!
   objc_super = record
     receiver: id;
@@ -124,8 +124,10 @@ type
   //   const struct _prop_list_t * properties;
   //   const uint32_t size;  // sizeof(struct _protocol_t)
   //   const uint32_t flags;  // = 0
-  // }
-  
+  //   const char** extendedMethodTypes;
+  //   const char* demangledName;
+  //   const _prop_list_t* classProperties;  // }
+
   // Full definition required by the compiler, do not make opaque!
 *)
   objc_protocol = record
@@ -139,6 +141,9 @@ type
     properties: pointer;
     size: cuint32;
     flags: cuint32;
+    extendedMethodTypes: PPansiChar;
+    demangledName: PAnsiChar;
+    classProperties: pointer;
   end;
   pobjc_protocol = ^objc_protocol;
   ppobjc_protocol = ^pobjc_protocol;
@@ -150,7 +155,7 @@ type
 ///   AnsiChar *type;
 ///   uint32_t alignment;
 ///   uint32_t size;
-  
+
   // Full definition required by the compiler, do not make opaque!
 *)
   objc_ivar = record

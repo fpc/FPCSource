@@ -101,7 +101,7 @@ Type
     property TimeStampUTC: TDateTime read GetTimeStampUTC;
   end;
 
-{$IFDEF FPC_UNICODE_RTL}
+{$IFDEF UNICODERTL}
   TSearchRec = TUnicodeSearchRec;
 {$ELSE}
   TSearchRec = TRawbyteSearchRec;
@@ -139,7 +139,7 @@ Type
     property TimeStamp: TDateTime read GetTimeStamp;
   end;
 
-{$IFDEF FPC_UNICODE_RTL}
+{$IFDEF UNICODERTL}
   TSymLinkRec = TUnicodeSymLinkRec;
 {$ELSE}
   TSymLinkRec = TRawbyteSymLinkRec;
@@ -187,12 +187,14 @@ Const
   faEncrypted  = $00004000 platform;
   faVirtual    = $00010000 platform;
   faAnyFile    = $000001FF;
-             
+
 
   { File open modes }
   fmOpenRead       = $0000;
   fmOpenWrite      = $0001;
   fmOpenReadWrite  = $0002;
+  // With FileCreate: create the file only if it does not exist yet, as one atomic operation; fails otherwise
+  fmExclusive      = $0004;
   { Share modes}
   fmShareCompat    = $0000;
   fmShareExclusive = $0010;
@@ -273,7 +275,7 @@ Function FileRead (Handle : THandle; out Buffer; Count : longint) : Longint;
 Function FileWrite (Handle : THandle; const Buffer; Count : Longint) : Longint;
 Function FileSeek (Handle : THandle; FOffset, Origin: Longint) : Longint;
 Function FileSeek (Handle : THandle; FOffset: Int64; Origin: Longint) : Int64;
-function FileFlush(Handle: THandle): Boolean; 
+function FileFlush(Handle: THandle): Boolean;
 Procedure FileClose (Handle : THandle);
 Function FileTruncate (Handle : THandle;Size: Int64) : boolean;
 Function FindNext (Var Rslt : TRawByteSearchRec) : Longint;

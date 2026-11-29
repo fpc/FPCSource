@@ -29,7 +29,7 @@ interface
       symtype,symdef,symbase,
       node,ncal,compinnr,
       tokens,globtype,globals,constexp,
-      pgentype;
+      pgentype,pstatmnt;
 
     type
       texprflag = (
@@ -43,11 +43,17 @@ interface
     { reads a whole expression }
     function expr(dotypecheck:boolean) : tnode;
 
-    { reads an expression without assignements and .. }
+    { reads an expression without assignments and .. }
     function comp_expr(flags:texprflags):tnode;
 
     { reads a single factor }
     function factor(getaddr:boolean;flags:texprflags) : tnode;
+
+    { parse "type of <operand>" and returns the type.
+      The operand is only parsed and type checked, its node tree is discarded,
+      so the operand is never executed.
+      typetokenconsumed=true means the "type" token was already consumed. }
+    function parse_type_inquiry(typetokenconsumed:boolean):tdef;
 
     procedure string_dec(var def: tdef; allowtypedef: boolean);
 
@@ -84,12 +90,57 @@ implementation
        ;
 
     function sub_expr(pred_level:Toperator_precedence;flags:texprflags;factornode:tnode):tnode;forward;
+    procedure parse_unambiguous_inline_specialization(var p1:tnode;flags:texprflags);forward;
 
-    const
+    var
        { true, if the inherited call is anonymous }
        anon_inherited : boolean = false;
        { last def found, only used by anon. inherited calls to insert proper type casts }
        srdef : tdef = nil;
+       { true while parsing the argument of NameOf }
+       nameof_active : boolean = false;
+       { last symbol found while parsing the argument of NameOf }
+       nameof_sym : tsym = nil;
+       { position of the token following nameof_sym }
+       nameof_nextpos : tfileposinfo;
+
+    procedure nameof_record_sym(sym:tsym);
+      begin
+        if not nameof_active or not assigned(sym) then
+          exit;
+        nameof_sym:=sym;
+        nameof_nextpos:=current_filepos;
+      end;
+
+    { returns the declared name of sym without generic parameters }
+    function nameof_symname(sym:tsym):string;
+      var
+        i : longint;
+      begin
+        if (sym.typ in [absolutevarsym,localvarsym,paravarsym]) and
+           (vo_is_funcret in tabstractvarsym(sym).varoptions) then
+          begin
+            { the function result symbols are stored uppercase }
+            if vo_is_result in tabstractvarsym(sym).varoptions then
+              exit('Result');
+            if assigned(sym.owner.defowner) and
+               (tdef(sym.owner.defowner).typ=procdef) then
+              exit(tprocdef(sym.owner.defowner).procsym.realname);
+          end;
+        { use the declared unit name, e.g. the implicit system unit is stored uppercase }
+        if (sym.typ=unitsym) and
+           assigned(tunitsym(sym).module) and
+           assigned(tmodule(tunitsym(sym).module).realmodulename) then
+          exit(tmodule(tunitsym(sym).module).realmodulename^);
+        result:=sym.realname;
+        for i:=1 to length(result) do
+          if result[i] in ['$','<'] then
+            begin
+              if i>1 then
+                setlength(result,i-1);
+              break;
+            end;
+      end;
 
     procedure string_dec(var def:tdef; allowtypedef: boolean);
     { reads a string type with optional length }
@@ -100,7 +151,7 @@ implementation
       begin
          def:=cshortstringtype;
          consume(_STRING);
-         if token=_LECKKLAMMER then
+         if current_scanner.token=_LECKKLAMMER then
            begin
              if not(allowtypedef) then
                Message(parser_e_no_local_para_def);
@@ -138,6 +189,7 @@ implementation
                 consume(_RECKKLAMMER);
               end;
              p.free;
+             p := nil;
            end
           else
             begin
@@ -163,7 +215,7 @@ implementation
          prev_in_args,
          old_named_args_allowed : boolean;
       begin
-         if token=end_of_paras then
+         if current_scanner.token=end_of_paras then
            begin
               parse_paras:=nil;
               exit;
@@ -178,7 +230,7 @@ implementation
          repeat
            if __namedpara then
              begin
-               if token=_COMMA then
+               if current_scanner.token=_COMMA then
                  begin
                    { empty parameter }
                    p2:=ccallparanode.create(cnothingnode.create,p2);
@@ -206,7 +258,7 @@ implementation
                p2:=ccallparanode.create(p1,p2);
              end;
            { it's for the str(l:5,s); }
-           if __colon and (token=_COLON) then
+           if __colon and (current_scanner.token=_COLON) then
              begin
                consume(_COLON);
                p1:=comp_expr([ef_accept_equal]);
@@ -269,6 +321,10 @@ implementation
         prev_in_args : boolean;
         def : tdef;
         exit_procinfo: tprocinfo;
+        old_nameof_active,
+        nameof_ok : boolean;
+        old_nameof_sym : tsym;
+        old_nameof_nextpos : tfileposinfo;
       begin
         prev_in_args:=in_args;
         case l of
@@ -324,12 +380,12 @@ implementation
                   else
                     begin
                       { non local exit ? }
-                      if current_procinfo.procdef.procsym.name<>pattern then
+                      if current_procinfo.procdef.procsym.name<>current_scanner.pattern then
                         begin
                           exit_procinfo:=current_procinfo.parent;
                           while assigned(exit_procinfo) do
                             begin
-                              if exit_procinfo.procdef.procsym.name=pattern then
+                              if exit_procinfo.procdef.procsym.name=current_scanner.pattern then
                                 break;
                               exit_procinfo:=exit_procinfo.parent;
                             end;
@@ -386,7 +442,7 @@ implementation
                 statement_syssym:=cbreaknode.create
               else
                 begin
-                  Message1(sym_e_id_not_found, orgpattern);
+                  Message1(sym_e_id_not_found, current_scanner.orgpattern);
                   statement_syssym:=cerrornode.create;
                 end;
             end;
@@ -397,7 +453,7 @@ implementation
                 statement_syssym:=ccontinuenode.create
               else
                 begin
-                  Message1(sym_e_id_not_found, orgpattern);
+                  Message1(sym_e_id_not_found, current_scanner.orgpattern);
                   statement_syssym:=cerrornode.create;
                 end;
             end;
@@ -423,7 +479,8 @@ implementation
               else
                begin
                  Message(parser_e_class_id_expected);
-                 p1.destroy;
+                 p1.free;
+                 p1 := nil;
                  statement_syssym:=cerrornode.create;
                end;
             end;
@@ -481,7 +538,8 @@ implementation
                  if df_has_generic_fields in p1.resultdef.defoptions then
                     include(statement_syssym.flags,nf_generic_para);
                  { p1 not needed !}
-                 p1.destroy;
+                 p1.free;
+                 p1 := nil;
                end;
             end;
 
@@ -514,7 +572,7 @@ implementation
                   end;
     {              else
                     begin
-                       p1.destroy;
+                       p1.free;
                        p1:=cerrornode.create;
                        Message(parser_e_illegal_parameter_list);
                     end;}
@@ -524,7 +582,7 @@ implementation
                 end
               else
                 begin
-                  Message1(sym_e_id_not_found, orgpattern);
+                  Message1(sym_e_id_not_found, current_scanner.orgpattern);
                   statement_syssym:=cerrornode.create;
                 end;
             end;
@@ -605,6 +663,7 @@ implementation
               else
                begin
                  p1.free;
+                 p1 := nil;
                  p2:=cerrornode.create;
                end;
               consume(_RKLAMMER);
@@ -617,7 +676,7 @@ implementation
               got_addrn:=true;
               p1:=factor(true,[]);
               { inside parentheses a full expression is allowed, see also tests\webtbs\tb27517.pp }
-              if token<>_RKLAMMER then
+              if current_scanner.token<>_RKLAMMER then
                 p1:=sub_expr(opcompare,[ef_accept_equal],p1);
               p1:=caddrnode.create(p1);
               got_addrn:=false;
@@ -632,7 +691,7 @@ implementation
               got_addrn:=true;
               p1:=factor(true,[]);
               { inside parentheses a full expression is allowed, see also tests\webtbs\tb27517.pp }
-              if token<>_RKLAMMER then
+              if current_scanner.token<>_RKLAMMER then
                 p1:=sub_expr(opcompare,[ef_accept_equal],p1);
               p1:=geninlinenode(in_faraddr_x,false,p1);
               got_addrn:=false;
@@ -649,7 +708,7 @@ implementation
               got_addrn:=true;
               p1:=factor(true,[]);
               { inside parentheses a full expression is allowed, see also tests\webtbs\tb27517.pp }
-              if token<>_RKLAMMER then
+              if current_scanner.token<>_RKLAMMER then
                 p1:=sub_expr(opcompare,[ef_accept_equal],p1);
               p1:=caddrnode.create(p1);
               include(taddrnode(p1).addrnodeflags,anf_ofs);
@@ -666,7 +725,7 @@ implementation
               got_addrn:=true;
               p1:=factor(true,[]);
               { inside parentheses a full expression is allowed, see also tests\webtbs\tb27517.pp }
-              if token<>_RKLAMMER then
+              if current_scanner.token<>_RKLAMMER then
                 p1:=sub_expr(opcompare,[ef_accept_equal],p1);
               p1:=geninlinenode(in_seg_x,false,p1);
               got_addrn:=false;
@@ -718,9 +777,9 @@ implementation
                   message(parser_e_illegal_slice);
                   consume(_LKLAMMER);
                   in_args:=true;
-                  comp_expr([ef_accept_equal]).free;
+                  comp_expr([ef_accept_equal]).free; // no nil needed
                   if try_to_consume(_COMMA) then
-                    comp_expr([ef_accept_equal]).free;
+                    comp_expr([ef_accept_equal]).free; // no nil needed
                   statement_syssym:=cerrornode.create;
                   consume(_RKLAMMER);
                 end
@@ -794,7 +853,7 @@ implementation
                 end
               else
                 begin
-                  Message1(sym_e_id_not_found, orgpattern);
+                  Message1(sym_e_id_not_found, current_scanner.orgpattern);
                   statement_syssym:=cerrornode.create;
                 end;
             end;
@@ -902,7 +961,8 @@ implementation
                    good, so ignore it.}
                   in_args:=true;
                   p1:=comp_expr([ef_accept_equal]);
-                  p1.destroy;
+                  p1.free;
+                  p1 := nil;
                   consume(_RKLAMMER);
                 end;
               statement_syssym:=geninlinenode(l,false,nil);
@@ -925,6 +985,56 @@ implementation
                     statement_syssym:=geninlinenode(in_default_x,false,ctypenode.create(def));
                   end;
               { consume the right bracket here for a nicer error position }
+              consume(_RKLAMMER);
+            end;
+
+          in_nameof_x:
+            begin
+              consume(_LKLAMMER);
+              in_args:=true;
+              { save the state: e.g. NameOf(TGen<byte>) may parse NameOf while specializing }
+              old_nameof_active:=nameof_active;
+              old_nameof_sym:=nameof_sym;
+              old_nameof_nextpos:=nameof_nextpos;
+              nameof_active:=true;
+              nameof_sym:=nil;
+              { only an identifier or a dotted identifier chain is allowed }
+              nameof_ok:=current_scanner.token=_ID;
+              if current_scanner.token=_RKLAMMER then
+                { NameOf() }
+                p1:=cnothingnode.create
+              else
+                { getaddr: do not turn a procedure into a call }
+                p1:=factor(true,[]);
+              if current_scanner.token<>_RKLAMMER then
+                begin
+                  { e.g. inline specialization TBird<Boolean> }
+                  p1:=sub_expr(opcompare,[ef_accept_equal],p1);
+                  if p1.nodetype in [addn,subn,muln,slashn,divn,modn,symdifn,starstarn,
+                      equaln,unequaln,ltn,lten,gtn,gten,inn,isn,asn,orn,andn,xorn,
+                      shln,shrn,notn,assignn] then
+                    nameof_ok:=false;
+                end;
+              { the last found identifier must be directly followed by ")" }
+              nameof_ok:=nameof_ok and
+                assigned(nameof_sym) and
+                (nameof_sym.typ<>errorsym) and
+                (nameof_nextpos.line=current_filepos.line) and
+                (nameof_nextpos.column=current_filepos.column) and
+                (nameof_nextpos.fileindex=current_filepos.fileindex) and
+                (nameof_nextpos.moduleindex=current_filepos.moduleindex);
+              if nameof_ok then
+                statement_syssym:=cstringconstnode.createstr(nameof_symname(nameof_sym))
+              else
+                begin
+                  if p1.nodetype<>errorn then
+                    Message(parser_e_illegal_expression);
+                  statement_syssym:=cerrornode.create;
+                end;
+              p1.free;
+              nameof_active:=old_nameof_active;
+              nameof_sym:=old_nameof_sym;
+              nameof_nextpos:=old_nameof_nextpos;
               consume(_RKLAMMER);
             end;
 
@@ -951,11 +1061,68 @@ implementation
               consume(_RKLAMMER);
               statement_syssym:=p2;
             end;
+
+          in_atomic_inc,
+          in_atomic_dec:
+            begin
+              consume(_LKLAMMER);
+              in_args:=true;
+              p1:=comp_expr([ef_accept_equal]);
+              if try_to_consume(_COMMA) then
+                begin
+                  p2:=ccallparanode.create(comp_expr([ef_accept_equal]),nil);
+                end
+              else
+                p2:=nil;
+              statement_syssym:=geninlinenode(l,false,ccallparanode.create(p1,p2));
+              consume(_RKLAMMER);
+            end;
+
+          in_atomic_xchg:
+            begin
+              consume(_LKLAMMER);
+              in_args:=true;
+              p1:=comp_expr([ef_accept_equal]);
+              consume(_COMMA);
+              p2:=comp_expr([ef_accept_equal]);
+              statement_syssym:=geninlinenode(l,false,ccallparanode.create(p1,ccallparanode.create(p2,nil)));
+              consume(_RKLAMMER);
+            end;
+
+          in_atomic_cmp_xchg:
+            begin
+              consume(_LKLAMMER);
+              in_args:=true;
+              paras:=ccallparanode.create(comp_expr([ef_accept_equal]),nil);
+              consume(_COMMA);
+              tcallparanode(paras).right:=ccallparanode.create(comp_expr([ef_accept_equal]),nil);
+              consume(_COMMA);
+              tcallparanode(tcallparanode(paras).right).right:=ccallparanode.create(comp_expr([ef_accept_equal]),nil);
+              if try_to_consume(_COMMA) then
+                begin
+                  tcallparanode(tcallparanode(tcallparanode(paras).right).right).right:=ccallparanode.create(comp_expr([ef_accept_equal]),nil);
+                end;
+              statement_syssym:=geninlinenode(l,false,paras);
+              consume(_RKLAMMER);
+            end;
+
           else
             internalerror(15);
 
         end;
         in_args:=prev_in_args;
+      end;
+
+
+    function load_self_or_inquiry_base(def:tdef):tnode;
+      begin
+        { in a "type of" operand inside a record/object/class declaration
+          there is no self; only the type is needed, so use the type as base }
+        if current_module.in_type_inquiry and
+           not assigned(get_local_or_para_sym('self')) then
+          result:=ctypenode.create(def)
+        else
+          result:=load_self_node;
       end;
 
 
@@ -986,10 +1153,10 @@ implementation
                        else
                          p1:=cloadvmtaddrnode.create(ctypenode.create(pd.struct))
                      else
-                       p1:=load_self_node;
+                       p1:=load_self_or_inquiry_base(tdef(st.defowner));
                    end
                  else
-                   p1:=load_self_node;
+                   p1:=load_self_or_inquiry_base(tdef(st.defowner));
                  { don't try to call the invokable again }
                  if is_invokable(tdef(st.defowner)) then
                    include(p1.flags,nf_load_procvar);
@@ -1039,7 +1206,7 @@ implementation
             else
              if ((m_tp_procvar in current_settings.modeswitches) or
                  (m_mac_procvar in current_settings.modeswitches)) and
-                not(token in [_CARET,_POINT,_LKLAMMER]) then
+                not(current_scanner.token in [_CARET,_POINT,_LKLAMMER]) then
               begin
                 if assigned(getfuncrefdef) then
                   aprocdef:=Tprocsym(sym).Find_procdef_byfuncrefdef(getfuncrefdef)
@@ -1054,15 +1221,22 @@ implementation
            in the case of opening parenthesis is possible to get pointer to
            function result (lack of checking for token was the reason of
            tw10933.pp test failure) }
-         if getaddr and (token<>_LKLAMMER) then
+         if getaddr and (current_scanner.token<>_LKLAMMER) then
            begin
              { for now we don't support pointers to generic functions, but since
                this is only temporary we use a non translated message }
              if assigned(spezcontext) then
                begin
-                 comment(v_error, 'Pointers to generics functions not implemented');
-                 p1:=cerrornode.create;
+                 if nameof_active then
+                   { NameOf(GenericFunc<T>) only needs the name }
+                   p1:=cnothingnode.create
+                 else
+                   begin
+                     comment(v_error, 'Pointers to generics functions not implemented');
+                     p1:=cerrornode.create;
+                   end;
                  spezcontext.free;
+                 spezcontext := nil;
                  exit;
                end;
 
@@ -1116,7 +1290,7 @@ implementation
                         this is a "objectprocvar:=@classname.method" expression }
                       tloadnode(p2).symtable:=tobjectdef(p1.resultdef).symtable
                     else
-                      p1.free;
+                      p1.free; // no nil needed
                   end;
               end;
              p1:=p2;
@@ -1169,7 +1343,7 @@ implementation
                end
              else
                p1:=ccallnode.create(para,tprocsym(sym),st,p1,callflags,spezcontext);
-             { in case of calling an anonynmous function we already know the concrete
+             { in case of calling an anonymous function we already know the concrete
                procdef that is going to be called }
              if (tprocsym(sym).ProcdefList.count=1) and (po_anonymous in tprocdef(tprocsym(sym).procdeflist[0]).procoptions) then
                tcallnode(p1).procdefinition:=tprocdef(tprocsym(sym).procdeflist[0]);
@@ -1195,7 +1369,7 @@ implementation
                  (hp.nodetype=typeconvn) do
             begin
               hp:=ttypeconvnode(hp).left;
-              { save orignal address of the old tree so we can replace the node }
+              { save original address of the old tree so we can replace the node }
               hpp:=@hp;
             end;
            if (hp.nodetype=calln) and
@@ -1209,6 +1383,7 @@ implementation
                  if (po_methodpointer in pv.procoptions) then
                    tloadnode(hp2).set_mp(tcallnode(hp).methodpointer.getcopy);
                  hp.free;
+                 hp := nil;
                  { replace the old callnode with the new loadnode }
                  hpp^:=hp2;
                end;
@@ -1236,7 +1411,7 @@ implementation
                  (hp.nodetype=typeconvn) do
             begin
               hp:=ttypeconvnode(hp).left;
-              { save orignal address of the old tree so we can replace the node }
+              { save original address of the old tree so we can replace the node }
               hpp:=@hp;
             end;
            if (hp.nodetype=calln) and
@@ -1248,6 +1423,7 @@ implementation
                begin
                  hp2:=cloadnode.create_procvar(tprocsym(tcallnode(hp).symtableprocentry),currprocdef,tcallnode(hp).symtableproc);
                  hp.free;
+                 hp := nil;
                  { replace the old callnode with the new loadnode }
                  hpp^:=hp2;
                end;
@@ -1266,6 +1442,13 @@ implementation
          propaccesslist : tpropaccesslist;
          sym: tsym;
       begin
+         { NameOf(property) needs neither parameters nor read access }
+         if nameof_active and (current_scanner.token=_RKLAMMER) then
+           begin
+             p1.free;
+             p1:=cnothingnode.create;
+             exit;
+           end;
          { property parameters? read them only if the property really }
          { has parameters                                             }
          paras:=nil;
@@ -1285,7 +1468,7 @@ implementation
            end;
          { we need only a write property if a := follows }
          { if not(afterassignment) and not(in_args) then }
-         if token=_ASSIGNMENT then
+         if current_scanner.token=_ASSIGNMENT then
            begin
               if propsym.getpropaccesslist(palt_write,propaccesslist) then
                 begin
@@ -1395,7 +1578,7 @@ implementation
            end;
         { release paras if not used }
         if assigned(paras) then
-         paras.free;
+          paras.free; // no nil needed
       end;
 
 
@@ -1409,17 +1592,19 @@ implementation
       begin
          if sym=nil then
            begin
-              { pattern is still valid unless
+              { current_scanner.pattern is still valid unless
               there is another ID just after the ID of sym }
-              Message1(sym_e_id_no_member,orgpattern);
+              Message1(sym_e_id_no_member,current_scanner.orgpattern);
               p1.free;
               p1:=cerrornode.create;
               { try to clean up }
               spezcontext.free;
+              spezcontext := nil;
               again:=false;
            end
          else
            begin
+              nameof_record_sym(sym);
               if assigned(p1) then
                begin
                  if not assigned(p1.resultdef) then
@@ -1450,7 +1635,7 @@ implementation
                  procsym:
                    begin
                       do_proc_call(sym,sym.owner,structh,
-                                   (getaddr and not(token in [_CARET,_POINT])),
+                                   (getaddr and not(current_scanner.token in [_CARET,_POINT])),
                                    again,p1,callflags,spezcontext);
                       { we need to know which procedure is called }
                       do_typecheckpass(p1);
@@ -1559,6 +1744,12 @@ implementation
                           p1:=csubscriptnode.create(sym,p1);
                         end;
                    end;
+                 symrefsym:
+                   begin
+                     do_member_read(structh,getaddr,tsymrefsym(sym).fieldvs,p1,again,callflags,spezcontext);
+                     structh:=tabstractrecorddef(tsymrefsym(sym).fieldvs.vardef);
+                     do_member_read(structh,getaddr,tsymrefsym(sym).ref,p1,again,callflags,spezcontext);
+                   end;
                  propertysym:
                    begin
                       if isclassref and not (sp_static in sym.symoptions) then
@@ -1613,13 +1804,12 @@ implementation
     function handle_specialize_inline_specialization(var srsym:tsym;enforce_unit:boolean;out srsymtable:tsymtable;out spezcontext:tspecializationcontext):boolean;
       var
         spezdef : tdef;
-        symname : tsymstr;
       begin
         result:=false;
         spezcontext:=nil;
         srsymtable:=nil;
         if not assigned(srsym) then
-          message1(sym_e_id_no_member,orgpattern)
+          message1(sym_e_id_no_member,current_scanner.orgpattern)
         else
           if not (srsym.typ in [typesym,procsym]) then
             message(type_e_type_id_expected)
@@ -1631,11 +1821,7 @@ implementation
                 spezdef:=tdef(tprocsym(srsym).procdeflist[0])
               else
                 spezdef:=nil;
-              if (not assigned(spezdef) or (spezdef.typ=errordef)) and (sp_generic_dummy in srsym.symoptions) then
-                symname:=srsym.RealName
-              else
-                symname:='';
-              spezdef:=generate_specialization_phase1(spezcontext,spezdef,enforce_unit,symname,srsym.owner);
+              spezdef:=generate_specialization_phase1(spezcontext,spezdef,enforce_unit,srsym.realname,srsym.owner);
               case spezdef.typ of
                 errordef:
                   begin
@@ -1656,6 +1842,7 @@ implementation
                       begin
                         srsym:=tprocdef(spezdef).procsym;
                         srsymtable:=srsym.owner;
+                        nameof_record_sym(srsym);
                         result:=true;
                       end;
                   end;
@@ -1672,6 +1859,7 @@ implementation
                         srsym:=spezdef.typesym;
                         srsymtable:=srsym.owner;
                         check_hints(srsym,srsym.symoptions,srsym.deprecatedmsg);
+                        nameof_record_sym(srsym);
                         result:=true;
                       end;
                   end;
@@ -1695,7 +1883,7 @@ implementation
          if sym=nil then
            sym:=hdef.typesym;
          { allow Ordinal(Value) for type declarations since it
-           can be an enummeration declaration or a set lke:
+           can be an enumeration declaration or a set lke:
            (OrdinalType(const1)..OrdinalType(const2) }
          if (not typeonly or is_ordinal(hdef)) and
             try_to_consume(_LKLAMMER) then
@@ -1707,10 +1895,15 @@ implementation
               Message(parser_e_no_category_as_types)
               { recovery by not creating a conversion node }
             else
-              result:=ctypeconvnode.create_explicit(result,hdef);
+              begin
+                result:=ctypeconvnode.create_explicit(result,hdef);
+                if is_currency(hdef) then
+                  { Make sure currency types are correctly scaled }
+                  Include(result.flags,nf_is_currency);
+              end;
           end
          { not LKLAMMER }
-         else if (token=_POINT) and
+         else if (current_scanner.token=_POINT) and
             (is_object(hdef) or is_record(hdef)) then
            begin
              consume(_POINT);
@@ -1724,18 +1917,18 @@ implementation
                  ttypenode(result).typesym:=sym;
                  if not (m_delphi in current_settings.modeswitches) and
                      (block_type in inline_specialization_block_types) and
-                     (token=_ID) and
-                     (idtoken=_SPECIALIZE) then
+                     (current_scanner.token=_ID) and
+                     (current_scanner.idtoken=_SPECIALIZE) then
                    begin
                      consume(_ID);
-                     if token<>_ID then
+                     if current_scanner.token<>_ID then
                        message(type_e_type_id_expected);
                      isspecialize:=true;
                    end
                  else
                    isspecialize:=false;
                  { search also in inherited methods }
-                 searchsym_in_class(tobjectdef(hdef),tobjectdef(current_structdef),pattern,srsym,srsymtable,[ssf_search_helper]);
+                 searchsym_in_class(tobjectdef(hdef),tobjectdef(current_structdef),current_scanner.pattern,srsym,srsymtable,[ssf_search_helper]);
                  if isspecialize then
                    begin
                      consume(_ID);
@@ -1753,8 +1946,10 @@ implementation
                    end;
                  if result.nodetype<>errorn then
                    do_member_read(tabstractrecorddef(hdef),false,srsym,result,again,[],spezcontext)
-                 else
+                 else begin
                    spezcontext.free;
+                   spezcontext := nil;
+                 end;
                end
              else
               begin
@@ -1765,11 +1960,11 @@ implementation
                 ttypenode(result).typesym:=sym;
                 if not (m_delphi in current_settings.modeswitches) and
                     (block_type in inline_specialization_block_types) and
-                    (token=_ID) and
-                    (idtoken=_SPECIALIZE) then
+                    (current_scanner.token=_ID) and
+                    (current_scanner.idtoken=_SPECIALIZE) then
                   begin
                     consume(_ID);
-                    if token<>_ID then
+                    if current_scanner.token<>_ID then
                       message(type_e_type_id_expected);
                     isspecialize:=true;
                   end
@@ -1777,8 +1972,11 @@ implementation
                   isspecialize:=false;
                 erroroutresult:=true;
                 { TP allows also @TMenu.Load if Load is only }
-                { defined in an anchestor class              }
-                srsym:=search_struct_member(tabstractrecorddef(hdef),pattern);
+                { defined in an ancestor class               }
+                srsym:=search_struct_member(tabstractrecorddef(hdef),current_scanner.pattern);
+                { search_struct_member does not register the use of the symbol }
+                if assigned(srsym) then
+                  addsymref(srsym);
                 if isspecialize and assigned(srsym) then
                   begin
                     consume(_ID);
@@ -1792,14 +1990,14 @@ implementation
                         savedfilepos:=current_filepos;
                         consume(_ID);
                         if not (sp_generic_dummy in srsym.symoptions) or
-                            not (token in [_LT,_LSHARPBRACKET]) then
+                            not (current_scanner.token in [_LT,_LSHARPBRACKET]) then
                           check_hints(srsym,srsym.symoptions,srsym.deprecatedmsg,savedfilepos)
                         else
                           result:=cspecializenode.create(result,getaddr,srsym,false);
                         erroroutresult:=false;
                       end
                     else
-                      Message1(sym_e_id_no_member,orgpattern);
+                      Message1(sym_e_id_no_member,current_scanner.orgpattern);
                   end;
                 if erroroutresult then
                   begin
@@ -1826,7 +2024,7 @@ implementation
                  e.g. for expressions such as JLClass(intftype) }
                is_java_class_or_interface(hdef) then
              begin
-               if getaddr and (token=_POINT) and
+               if getaddr and (current_scanner.token=_POINT) and
                   not is_javainterface(hdef) then
                 begin
                   consume(_POINT);
@@ -1835,10 +2033,12 @@ implementation
                   result:=ctypenode.create(hdef);
                   ttypenode(result).typesym:=sym;
                   { TP allows also @TMenu.Load if Load is only }
-                  { defined in an anchestor class              }
-                  srsym:=search_struct_member(tobjectdef(hdef),pattern);
+                  { defined in an ancestor class               }
+                  srsym:=search_struct_member(tobjectdef(hdef),current_scanner.pattern);
                   if assigned(srsym) then
                    begin
+                     { search_struct_member does not register the use of the symbol }
+                     addsymref(srsym);
                      check_hints(srsym,srsym.symoptions,srsym.deprecatedmsg);
                      consume(_ID);
                      { in case of @Object.Method1.Method2, we have to call
@@ -1848,13 +2048,13 @@ implementation
                        mantis #24844) }
                      if not(block_type in [bt_type,bt_const_type,bt_var_type]) and
                         (srsym.typ=procsym) and
-                        (token in [_CARET,_POINT]) then
+                        (current_scanner.token in [_CARET,_POINT]) then
                        result:=cloadvmtaddrnode.create(result);
                      do_member_read(tabstractrecorddef(hdef),getaddr,srsym,result,again,[],nil);
                    end
                   else
                    begin
-                     Message1(sym_e_id_no_member,orgpattern);
+                     Message1(sym_e_id_no_member,current_scanner.orgpattern);
                      consume(_ID);
                    end;
                 end
@@ -1881,7 +2081,7 @@ implementation
                                Factor
 ****************************************************************************}
 
-
+{$push} {$R-}{$Q-} { Need to protect against integer overflows }
     function real_const_node_from_pattern(const s:string):tnode;
       var
         d : bestreal;
@@ -1908,10 +2108,11 @@ implementation
           result:=crealconstnode.create(d,s64floattype)
         else
           result:=crealconstnode.create(d,pbestrealtype^);
-        val(pattern,cur,code);
+        val(current_scanner.pattern,cur,code);
         if code=0 then
           trealconstnode(result).value_currency:=cur;
       end;
+{$pop}
 
 {---------------------------------------------
                PostFixOperators
@@ -1934,7 +2135,7 @@ implementation
                  until not try_to_consume(_COMMA);
                  consume(_RECKKLAMMER);
                end
-             else if try_to_consume(_LKLAMMER) then
+             else if try_to_consume(_LKLAMMER) and not try_to_consume(_RKLAMMER) then
                begin
                  repeat
                    comp_expr([ef_accept_equal]);
@@ -1988,11 +2189,12 @@ implementation
            end;
          countindices:=elements.count;
          elements.free;
+         elements := nil;
 
          consume(_RECKKLAMMER);
 
          { we need only a write access if a := follows }
-         if token=_ASSIGNMENT then
+         if current_scanner.token=_ASSIGNMENT then
            begin
              consume(_ASSIGNMENT);
              p4:=comp_expr([ef_accept_equal]);
@@ -2093,7 +2295,7 @@ implementation
                    nil))))
 
             ));
-          { add assignment statememnts }
+          { add assignment statements }
           addstatement(newstatement,ctempdeletenode.create(temp2));
           if assigned(assnode) then
             addstatement(newstatement,assnode);
@@ -2115,7 +2317,7 @@ implementation
           extdef : tdef;
         begin
           result:=false;
-          if (token=_ID) and (block_type in [bt_body,bt_general,bt_except,bt_const]) then
+          if (current_scanner.token=_ID) and (block_type in [bt_body,bt_general,bt_except,bt_const]) then
             begin
               if not assigned(def) then
                 if node.nodetype=addrn then
@@ -2124,7 +2326,7 @@ implementation
                   def:=voidpointertype
                 else
                   def:=node.resultdef;
-              result:=search_objectpascal_helper(def,nil,pattern,srsym,srsymtable);
+              result:=search_objectpascal_helper(def,nil,current_scanner.pattern,srsym,srsymtable);
               if result then
                 begin
                   if not (srsymtable.symtabletype=objectsymtable) or
@@ -2193,7 +2395,7 @@ implementation
            exit;
          end;
         { handle token }
-        case token of
+        case current_scanner.token of
           _CARET:
              begin
                consume(_CARET);
@@ -2235,7 +2437,7 @@ implementation
                     again:=false;
                     Message(parser_e_invalid_qualifier);
                     recoverconsume_postfixops;
-                    p1.destroy;
+                    p1.free;
                     p1:=cerrornode.create;
                  end
                else
@@ -2264,7 +2466,7 @@ implementation
                    protsym:=search_default_property(tabstractrecorddef(p1.resultdef));
                    if not(assigned(protsym)) then
                      begin
-                        p1.destroy;
+                        p1.free;
                         p1:=cerrornode.create;
                         again:=false;
                         message(parser_e_no_default_property_available);
@@ -2375,7 +2577,7 @@ implementation
                          begin
                            if p1.resultdef.typ<>undefineddef then
                              Message(parser_e_invalid_qualifier);
-                           p1.destroy;
+                           p1.free;
                            p1:=cerrornode.create;
                            comp_expr([ef_accept_equal]);
                            again:=false;
@@ -2393,7 +2595,7 @@ implementation
              begin
                consume(_POINT);
                allowspecialize:=not (m_delphi in current_settings.modeswitches) and (block_type in inline_specialization_block_types);
-               if allowspecialize and (token=_ID) and (idtoken=_SPECIALIZE) then
+               if allowspecialize and (current_scanner.token=_ID) and (current_scanner.idtoken=_SPECIALIZE) then
                  begin
                    //consume(_ID);
                    isspecialize:=true;
@@ -2420,16 +2622,16 @@ implementation
                    not is_enum(p1.resultdef) then
                  begin
                    { type helpers are checked first }
-                   if (token=_ID) and try_type_helper(p1,nil) then
+                   if (current_scanner.token=_ID) and try_type_helper(p1,nil) then
                      goto skippointdefcheck;
                    { only an "e" or "E" can follow an intconst with a ".", the
                      other case (another intconst) is handled by the scanner }
-                   if (token=_ID) and (pattern[1]='E') then
+                   if (current_scanner.token=_ID) and (current_scanner.pattern[1]='E') then
                      begin
                        haderror:=false;
-                       if length(pattern)>1 then
+                       if length(current_scanner.pattern)>1 then
                          begin
-                           expstr:=copy(pattern,2,length(pattern)-1);
+                           expstr:=copy(current_scanner.pattern,2,length(current_scanner.pattern)-1);
                            val(expstr,intval,code);
                            if code<>0 then
                              begin
@@ -2439,39 +2641,39 @@ implementation
                          end
                        else
                          expstr:='';
-                       consume(token);
+                       consume(current_scanner.token);
                        if tordconstnode(p1).value.signed then
                          str(tordconstnode(p1).value.svalue,valstr)
                        else
                          str(tordconstnode(p1).value.uvalue,valstr);
                        valstr:=valstr+'.0E';
                        if expstr='' then
-                         case token of
+                         case current_scanner.token of
                            _MINUS:
                              begin
-                               consume(token);
-                               if token=_INTCONST then
+                               consume(current_scanner.token);
+                               if current_scanner.token=_INTCONST then
                                  begin
-                                   valstr:=valstr+'-'+pattern;
-                                   consume(token);
+                                   valstr:=valstr+'-'+current_scanner.pattern;
+                                   consume(current_scanner.token);
                                  end
                                else
                                  haderror:=true;
                              end;
                            _PLUS:
                              begin
-                               consume(token);
-                               if token=_INTCONST then
+                               consume(current_scanner.token);
+                               if current_scanner.token=_INTCONST then
                                  begin
-                                   valstr:=valstr+pattern;
-                                   consume(token);
+                                   valstr:=valstr+current_scanner.pattern;
+                                   consume(current_scanner.token);
                                  end
                                else
                                  haderror:=true;
                              end;
                            _INTCONST:
                              begin
-                               valstr:=valstr+pattern;
+                               valstr:=valstr+current_scanner.pattern;
                                consume(_INTCONST);
                              end;
                            else
@@ -2502,7 +2704,7 @@ implementation
                      end;
                  end;
 
-               if (p1.nodetype=stringconstn) and (token=_ID) then
+               if (p1.nodetype=stringconstn) and (current_scanner.token=_ID) then
                  begin
                    strdef:=nil;
                    { the def of a string const is an array }
@@ -2536,7 +2738,7 @@ implementation
                case p1.resultdef.typ of
                  recorddef:
                    begin
-                     if isspecialize or (token=_ID) then
+                     if isspecialize or (current_scanner.token=_ID) then
                        begin
                          erroroutp1:=true;
                          srsym:=nil;
@@ -2545,11 +2747,11 @@ implementation
                            begin
                              { consume the specialize }
                              consume(_ID);
-                             if token<>_ID then
+                             if current_scanner.token<>_ID then
                                consume(_ID)
                              else
                                begin
-                                 searchsym_in_record(structh,pattern,srsym,srsymtable);
+                                 searchsym_in_record(structh,current_scanner.pattern,srsym,srsymtable);
                                  consume(_ID);
                                  if handle_specialize_inline_specialization(srsym,false,srsymtable,spezcontext) then
                                    erroroutp1:=false;
@@ -2557,13 +2759,13 @@ implementation
                            end
                          else
                            begin
-                             searchsym_in_record(structh,pattern,srsym,srsymtable);
+                             searchsym_in_record(structh,current_scanner.pattern,srsym,srsymtable);
                              if assigned(srsym) then
                                begin
                                  old_current_filepos:=current_filepos;
                                  consume(_ID);
                                  if not (sp_generic_dummy in srsym.symoptions) or
-                                     not (token in [_LT,_LSHARPBRACKET]) then
+                                     not (current_scanner.token in [_LT,_LSHARPBRACKET]) then
                                    check_hints(srsym,srsym.symoptions,srsym.deprecatedmsg,old_current_filepos)
                                  else
                                    p1:=cspecializenode.create(p1,getaddr,srsym,false);
@@ -2571,7 +2773,10 @@ implementation
                                end
                              else
                                begin
-                                 Message1(sym_e_id_no_member,orgpattern);
+                                 if oo_composites_generic in tabstractrecorddef(p1.resultdef).objectoptions then
+                                   erroroutp1:=true
+                                 else
+                                   Message1(sym_e_id_no_member,current_scanner.orgpattern);
                                  { try to clean up }
                                  consume(_ID);
                                end;
@@ -2590,47 +2795,54 @@ implementation
                    end;
                  enumdef:
                    begin
-                     if token=_ID then
+                     if current_scanner.token=_ID then
                        begin
-                         srsym:=tsym(tenumdef(p1.resultdef).symtable.Find(pattern));
+                         srsym:=tsym(tenumdef(p1.resultdef).symtable.Find(current_scanner.pattern));
                          if assigned(srsym) and (srsym.typ=enumsym) and (p1.nodetype=typen) then
                            begin
-                             p1.destroy;
+                             p1.free;
                              check_hints(srsym,srsym.symoptions,srsym.deprecatedmsg);
                              p1:=genenumnode(tenumsym(srsym));
                              consume(_ID);
+                             nameof_record_sym(srsym);
                            end
                          else
                            if not try_type_helper(p1,nil) then
                              begin
-                               p1.destroy;
-                               Message1(sym_e_id_no_member,orgpattern);
+                               p1.free;
+                               Message1(sym_e_id_no_member,current_scanner.orgpattern);
                                p1:=cerrornode.create;
                                consume(_ID);
                              end;
-                       end;
+                       end
+                     else
+                       begin
+                         p1.free;
+                         p1:=cerrornode.create;
+                         consume(_ID);
+                       end
                    end;
                  arraydef:
                    begin
                      if is_dynamic_array(p1.resultdef) then
                        begin
-                         if token=_ID then
+                         if current_scanner.token=_ID then
                            begin
                              if not try_type_helper(p1,nil) then
                                begin
                                  if p1.nodetype=typen then
                                    begin
-                                     if pattern='CREATE' then
+                                     if current_scanner.pattern='CREATE' then
                                        begin
                                          consume(_ID);
                                          p2:=parse_array_constructor(tarraydef(p1.resultdef));
-                                         p1.destroy;
+                                         p1.free;
                                          p1:=p2;
                                        end
                                      else
                                        begin
-                                         Message2(scan_f_syn_expected,'CREATE',pattern);
-                                         p1.destroy;
+                                         Message2(scan_f_syn_expected,'CREATE',current_scanner.pattern);
+                                         p1.free;
                                          p1:=cerrornode.create;
                                          consume(_ID);
                                        end;
@@ -2638,7 +2850,7 @@ implementation
                                  else
                                    begin
                                      Message(parser_e_invalid_qualifier);
-                                     p1.destroy;
+                                     p1.free;
                                      p1:=cerrornode.create;
                                      consume(_ID);
                                    end;
@@ -2647,16 +2859,16 @@ implementation
                          else
                            begin
                              Message(parser_e_invalid_qualifier);
-                             p1.destroy;
+                             p1.free;
                              p1:=cerrornode.create;
                              consume(_ID);
                            end;
                        end
                      else
-                       if (token<>_ID) or not try_type_helper(p1,nil) then
+                       if (current_scanner.token<>_ID) or not try_type_helper(p1,nil) then
                          begin
                            Message(parser_e_invalid_qualifier);
-                           p1.destroy;
+                           p1.free;
                            p1:=cerrornode.create;
                            consume(_ID);
                          end;
@@ -2668,11 +2880,11 @@ implementation
                         lhs := v.ident(parameters) -> method call
                         v.ident[parameters] := rhs -> property put
                         v.ident(parameters) := rhs -> also property put }
-                      if token=_ID then
+                      if current_scanner.token=_ID then
                         begin
                           if not try_type_helper(p1,nil) then
                             begin
-                              dispatchstring:=orgpattern;
+                              dispatchstring:=current_scanner.orgpattern;
                               consume(_ID);
                               calltype:=dct_method;
                               if try_to_consume(_LKLAMMER) then
@@ -2689,7 +2901,7 @@ implementation
                               else
                                 p2:=nil;
                               { property setter? }
-                              if (token=_ASSIGNMENT) and not(afterassignment) then
+                              if (current_scanner.token=_ASSIGNMENT) and not(afterassignment) then
                                 begin
                                   consume(_ASSIGNMENT);
                                   { read the expression }
@@ -2701,7 +2913,7 @@ implementation
                               else
                               { this is only an approximation
                                 setting useresult if not necessary is only a waste of time, no more, no less (FK) }
-                              if afterassignment or in_args or (token<>_SEMICOLON) then
+                              if afterassignment or in_args or (current_scanner.token<>_SEMICOLON) then
                                 p1:=translate_disp_call(p1,p2,calltype,dispatchstring,0,cvarianttype)
                               else
                                 p1:=translate_disp_call(p1,p2,calltype,dispatchstring,0,voidtype);
@@ -2713,7 +2925,7 @@ implementation
                   classrefdef:
                     begin
                       erroroutp1:=true;
-                      if token=_ID then
+                      if current_scanner.token=_ID then
                         begin
                           srsym:=nil;
                           structh:=tobjectdef(tclassrefdef(p1.resultdef).pointeddef);
@@ -2721,11 +2933,11 @@ implementation
                             begin
                               { consume the specialize }
                               consume(_ID);
-                              if token<>_ID then
+                              if current_scanner.token<>_ID then
                                 consume(_ID)
                               else
                                 begin
-                                  searchsym_in_class(tobjectdef(structh),tobjectdef(structh),pattern,srsym,srsymtable,[ssf_search_helper]);
+                                  searchsym_in_class(tobjectdef(structh),tobjectdef(structh),current_scanner.pattern,srsym,srsymtable,[ssf_search_helper]);
                                   consume(_ID);
                                   if handle_specialize_inline_specialization(srsym,false,srsymtable,spezcontext) then
                                     erroroutp1:=false;
@@ -2733,13 +2945,13 @@ implementation
                             end
                           else
                             begin
-                              searchsym_in_class(tobjectdef(structh),tobjectdef(structh),pattern,srsym,srsymtable,[ssf_search_helper]);
+                              searchsym_in_class(tobjectdef(structh),tobjectdef(structh),current_scanner.pattern,srsym,srsymtable,[ssf_search_helper]);
                               if assigned(srsym) then
                                 begin
                                   old_current_filepos:=current_filepos;
                                   consume(_ID);
                                   if not (sp_generic_dummy in srsym.symoptions) or
-                                      not (token in [_LT,_LSHARPBRACKET]) then
+                                      not (current_scanner.token in [_LT,_LSHARPBRACKET]) then
                                     check_hints(srsym,srsym.symoptions,srsym.deprecatedmsg,old_current_filepos)
                                   else
                                     p1:=cspecializenode.create(p1,getaddr,srsym,false);
@@ -2747,7 +2959,7 @@ implementation
                                 end
                               else
                                 begin
-                                  Message1(sym_e_id_no_member,orgpattern);
+                                  Message1(sym_e_id_no_member,current_scanner.orgpattern);
                                   { try to clean up }
                                   consume(_ID);
                                 end;
@@ -2766,7 +2978,7 @@ implementation
                     end;
                   objectdef:
                     begin
-                      if isspecialize or (token=_ID) then
+                      if isspecialize or (current_scanner.token=_ID) then
                         begin
                           erroroutp1:=true;
                           srsym:=nil;
@@ -2775,11 +2987,11 @@ implementation
                             begin
                               { consume the "specialize" }
                               consume(_ID);
-                              if token<>_ID then
+                              if current_scanner.token<>_ID then
                                 consume(_ID)
                               else
                                 begin
-                                  searchsym_in_class(tobjectdef(structh),tobjectdef(structh),pattern,srsym,srsymtable,[ssf_search_helper]);
+                                  searchsym_in_class(tobjectdef(structh),tobjectdef(structh),current_scanner.pattern,srsym,srsymtable,[ssf_search_helper]);
                                   consume(_ID);
                                   if handle_specialize_inline_specialization(srsym,false,srsymtable,spezcontext) then
                                     erroroutp1:=false;
@@ -2787,13 +2999,13 @@ implementation
                             end
                           else
                             begin
-                              searchsym_in_class(tobjectdef(structh),tobjectdef(structh),pattern,srsym,srsymtable,[ssf_search_helper]);
+                              searchsym_in_class(tobjectdef(structh),tobjectdef(structh),current_scanner.pattern,srsym,srsymtable,[ssf_search_helper]);
                               if assigned(srsym) then
                                 begin
                                    old_current_filepos:=current_filepos;
                                    consume(_ID);
                                    if not (sp_generic_dummy in srsym.symoptions) or
-                                       not (token in [_LT,_LSHARPBRACKET]) then
+                                       not (current_scanner.token in [_LT,_LSHARPBRACKET]) then
                                      check_hints(srsym,srsym.symoptions,srsym.deprecatedmsg,old_current_filepos)
                                    else
                                      p1:=cspecializenode.create(p1,getaddr,srsym,false);
@@ -2801,7 +3013,7 @@ implementation
                                 end
                               else
                                 begin
-                                   Message1(sym_e_id_no_member,orgpattern);
+                                   Message1(sym_e_id_no_member,current_scanner.orgpattern);
                                    { try to clean up }
                                    consume(_ID);
                                 end;
@@ -2825,11 +3037,11 @@ implementation
                           { objc's id type can be used to call any
                             Objective-C method of any Objective-C class
                             type that's currently in scope }
-                          if search_objc_method(pattern,srsym,srsymtable) then
+                          if search_objc_method(current_scanner.pattern,srsym,srsymtable) then
                             begin
                               consume(_ID);
                               do_proc_call(srsym,srsymtable,nil,
-                                (getaddr and not(token in [_CARET,_POINT])),
+                                (getaddr and not(current_scanner.token in [_CARET,_POINT])),
                                 again,p1,[cnf_objc_id_call],nil);
                               { we need to know which procedure is called }
                               do_typecheckpass(p1);
@@ -2860,7 +3072,7 @@ implementation
                           if found then
                             begin
                               tderefnode(p1).left:=nil;
-                              p1.destroy;
+                              p1.free;
                               p1:=p2;
                             end;
                         end
@@ -2870,7 +3082,7 @@ implementation
                         begin
                           if p1.resultdef.typ<>undefineddef then
                             Message(parser_e_invalid_qualifier);
-                          p1.destroy;
+                          p1.free;
                           p1:=cerrornode.create;
                           { Error }
                           consume(_ID);
@@ -2885,7 +3097,7 @@ implementation
             begin
               { is this a procedure variable ? }
               if is_invokable(p1.resultdef) and
-                  (token=_LKLAMMER) then
+                  (current_scanner.token=_LKLAMMER) then
                 begin
                   if not searchsym_in_class(tobjectdef(p1.resultdef),tobjectdef(p1.resultdef),method_name_funcref_invoke_find,srsym,srsymtable,[]) then
                     internalerror(2021040202);
@@ -2923,7 +3135,7 @@ implementation
                           consume(_RKLAMMER);
                           p1:=ccallnode.create_procvar(p2,p1);
                           { proc():= is never possible }
-                          if token=_ASSIGNMENT then
+                          if current_scanner.token=_ASSIGNMENT then
                             begin
                               Message(parser_e_illegal_expression);
                               p1.free;
@@ -3003,6 +3215,10 @@ implementation
                   propaccesslist_to_node(result,nil,tabsolutevarsym(srsym).ref);
                   result:=ctypeconvnode.create(result,tabsolutevarsym(srsym).vardef);
                   include(result.flags,nf_absolute);
+                  if tabsolutevarsym(srsym).vardef=s64currencytype then
+                    { If a Currency type is connected to another type, we have
+                      to make sure a scalar is never applied }
+                    include(result.flags,nf_is_currency);
                 end
               else
                 result:=cloadnode.create(srsym,srsymtable);
@@ -3011,7 +3227,8 @@ implementation
           staticvarsym,
           localvarsym,
           paravarsym,
-          fieldvarsym :
+          fieldvarsym,
+          symrefsym :
             begin
               { check if we are reading a field of an object/class/   }
               { record. is_member_read() will deal with withsymtables }
@@ -3041,10 +3258,10 @@ implementation
                             if assigned(pd) and pd.no_self_node then
                               result:=cloadvmtaddrnode.create(ctypenode.create(pd.struct))
                             else
-                              result:=load_self_node;
+                              result:=load_self_or_inquiry_base(hdef);
                           end
                         else
-                          result:=load_self_node;
+                          result:=load_self_or_inquiry_base(hdef);
                       end;
                   { now, if the field itself is part of an objectsymtab }
                   { (it can be even if it was found in a withsymtable,  }
@@ -3077,13 +3294,14 @@ implementation
                begin
                  if (m_delphi in current_settings.modeswitches) and
                      (sp_generic_dummy in srsym.symoptions) and
-                     (token in [_LT,_LSHARPBRACKET]) then
+                     (current_scanner.token in [_LT,_LSHARPBRACKET]) then
                    begin
                      if block_type in [bt_type,bt_const_type,bt_var_type] then
                        begin
                          if not handle_specialize_inline_specialization(srsym,unit_found,srsymtable,spezcontext) or (srsym.typ=procsym) then
                            begin
                              spezcontext.free;
+                             spezcontext := nil;
                              result:=cerrornode.create;
                              if try_to_consume(_LKLAMMER) then
                               begin
@@ -3138,7 +3356,7 @@ implementation
               result:=nil;
               if (m_delphi in current_settings.modeswitches) and
                   (sp_generic_dummy in srsym.symoptions) and
-                  (token in [_LT,_LSHARPBRACKET]) then
+                  (current_scanner.token in [_LT,_LSHARPBRACKET]) then
                 begin
                   result:=cspecializenode.create(nil,getaddr,srsym,unit_found)
                 end
@@ -3168,12 +3386,12 @@ implementation
                     callflags:=[]
                   else
                     callflags:=[cnf_unit_specified];
-                  { TP7 uglyness: @proc^ is parsed as (@proc)^,
+                  { TP7 ugliness: @proc^ is parsed as (@proc)^,
                     but @notproc^ is parsed as @(notproc^) }
                   if m_tp_procvar in current_settings.modeswitches then
-                    tmpgetaddr:=getaddr and not(token in [_POINT,_LECKKLAMMER])
+                    tmpgetaddr:=getaddr and not(current_scanner.token in [_POINT,_LECKKLAMMER])
                   else
-                    tmpgetaddr:=getaddr and not(token in [_CARET,_POINT,_LECKKLAMMER]);
+                    tmpgetaddr:=getaddr and not(current_scanner.token in [_CARET,_POINT,_LECKKLAMMER]);
                   do_proc_call(srsym,srsymtable,nil,tmpgetaddr,
                                again,result,callflags,spezcontext);
                   spezcontext:=nil;
@@ -3198,7 +3416,7 @@ implementation
                           result:=cloadvmtaddrnode.create(result);
                       end
                     else
-                      result:=load_self_node;
+                      result:=load_self_or_inquiry_base(hdef);
                   { not srsymtable.symtabletype since that can be }
                   { withsymtable as well                          }
                   if (srsym.owner.symtabletype in [ObjectSymtable,recordsymtable]) then
@@ -3246,6 +3464,20 @@ implementation
               result.resultdef:=cundefineddef.create(true);
               { clean up previously created dummy symbol }
               srsym.free;
+              srsym := nil;
+            end;
+
+          unitsym,
+          namespacesym :
+            begin
+              if nameof_active then
+                { NameOf(unitname) }
+                result:=cnothingnode.create
+              else
+                begin
+                  result:=cerrornode.create;
+                  Message(parser_e_illegal_expression);
+                end;
             end;
 
           errorsym :
@@ -3264,6 +3496,94 @@ implementation
               Message(parser_e_illegal_expression);
             end;
         end; { end case }
+      end;
+
+
+    { finds a variable, field or parameter whose type is not yet parsed,
+      i.e. which still has the placeholder generrordef }
+    function find_incomplete_varsym(var n: tnode; arg: pointer): foreachnoderesult;
+      var
+        sym : tsym;
+      begin
+        result:=fen_false;
+        sym:=nil;
+        case n.nodetype of
+          loadn:
+            sym:=tloadnode(n).symtableentry;
+          subscriptn:
+            sym:=tsubscriptnode(n).vs;
+          else
+            ;
+        end;
+        if assigned(sym) and
+           (sym is tabstractvarsym) and
+           (tabstractvarsym(sym).vardef=generrordef) then
+          begin
+            if not assigned(tsym(arg^)) then
+              tsym(arg^):=sym;
+            result:=fen_norecurse_true;
+          end;
+      end;
+
+
+    function parse_type_inquiry(typetokenconsumed:boolean):tdef;
+      var
+        n : tnode;
+        oldlocalswitches : tlocalswitches;
+        old_block_type : tblock_type;
+        old_in_type_inquiry : boolean;
+        ecnt : longint;
+        operandpos : tfileposinfo;
+        incompletesym : tsym;
+      begin
+        result:=generrordef;
+        if not typetokenconsumed then
+          consume(_TYPE);
+        consume(_OF);
+        ecnt:=errorcount;
+        operandpos:=current_tokenpos;
+        old_block_type:=block_type;
+        oldlocalswitches:=current_settings.localswitches;
+        old_in_type_inquiry:=current_module.in_type_inquiry;
+        current_module.in_type_inquiry:=true;
+        { Disable range and overflow checks. }
+        current_settings.localswitches:=current_settings.localswitches-[cs_check_range,cs_check_overflow];
+        { parse the operand like a normal expression, independent of the
+          declaration section the operator is used in }
+        block_type:=bt_body;
+        n:=factor(false,[]);
+        do_typecheckpass(n);
+        current_module.in_type_inquiry:=old_in_type_inquiry;
+        block_type:=old_block_type;
+        current_settings.localswitches:=oldlocalswitches;
+        if not assigned(n) then
+          exit;
+        { a type identifier is not a valid operand }
+        if (n.nodetype=typen) or
+           ((n.nodetype=loadvmtaddrn) and
+            assigned(tloadvmtaddrnode(n).left) and
+            (tloadvmtaddrnode(n).left.nodetype=typen)) then
+          Message(parser_e_no_type_not_allowed_here)
+        else if assigned(n.resultdef) then
+          result:=n.resultdef;
+        { a symbol used inside its own declaration, e.g. "var a: array of type of a;",
+          has not yet a type and silently yields generrordef }
+        if (result=generrordef) and
+           (errorcount=ecnt) then
+          begin
+            incompletesym:=nil;
+            foreachnodestatic(n,@find_incomplete_varsym,@incompletesym);
+            if assigned(incompletesym) then
+              MessagePos1(operandpos,type_e_type_is_not_completly_defined,'type of '+incompletesym.realname)
+            else
+              MessagePos1(operandpos,type_e_type_is_not_completly_defined,'type of');
+          end;
+        { in a generic the operand can be an undefineddef without typesym (e.g. "type of PT^") }
+        if (result.typ=undefineddef) and
+           not assigned(result.typesym) then
+          result:=cundefinedtype;
+        { only the type is needed, discard the node }
+        n.free;
       end;
 
 
@@ -3321,7 +3641,7 @@ implementation
            allowspecialize:=not (m_delphi in current_settings.modeswitches) and
                             not (ef_had_specialize in flags) and
                             (block_type in inline_specialization_block_types);
-           if allowspecialize and (token=_ID) and (idtoken=_SPECIALIZE) then
+           if allowspecialize and (current_scanner.token=_ID) and (current_scanner.idtoken=_SPECIALIZE) then
              begin
                consume(_ID);
                isspecialize:=true;
@@ -3330,7 +3650,7 @@ implementation
              isspecialize:=ef_had_specialize in flags;
 
            { first check for identifier }
-           if token<>_ID then
+           if current_scanner.token<>_ID then
              begin
                srsym:=generrorsym;
                srsymtable:=nil;
@@ -3339,8 +3659,8 @@ implementation
              end
            else
              begin
-               storedpattern:=pattern;
-               orgstoredpattern:=orgpattern;
+               storedpattern:=current_scanner.pattern;
+               orgstoredpattern:=current_scanner.orgpattern;
                { store the position of the token before consuming it }
                tokenpos:=current_filepos;
                consumeid:=true;
@@ -3351,7 +3671,7 @@ implementation
                      internalerror(2019063001);
                    consume(_ID);
                    consumeid:=false;
-                   if token<>_POINT then
+                   if current_scanner.token<>_POINT then
                      searchsym_type(storedpattern+custom_attribute_suffix,srsym,srsymtable);
                  end;
                if not assigned(srsym) then
@@ -3371,7 +3691,9 @@ implementation
                      include(cufflags,cuf_allow_specialize);
                    if ef_check_attr_suffix in flags then
                      include(cufflags,cuf_check_attr_suffix);
-                   unit_found:=try_consume_unitsym(srsym,srsymtable,t,cufflags,isspecialize,pattern);
+                   if nameof_active then
+                     include(cufflags,cuf_allow_unit_only);
+                   unit_found:=try_consume_unitsym(srsym,srsymtable,t,cufflags,isspecialize,current_scanner.pattern);
                    if unit_found then
                      consumeid:=true;
                  end
@@ -3380,10 +3702,11 @@ implementation
                    unit_found:=false;
                    t:=_ID;
                  end;
-               if consumeid then
+               { NOTOKEN: NameOf(unitname), the unit name is already consumed }
+               if consumeid and (t<>NOTOKEN) then
                  begin
-                   storedpattern:=pattern;
-                   orgstoredpattern:=orgpattern;
+                   storedpattern:=current_scanner.pattern;
+                   orgstoredpattern:=current_scanner.orgpattern;
                    { store the position of the token before consuming it }
                    tokenpos:=current_filepos;
                    consume(t);
@@ -3394,7 +3717,7 @@ implementation
                if not(unit_found) and
                    not isspecialize and
                   named_args_allowed and
-                  (token=_ASSIGNMENT) then
+                  (current_scanner.token=_ASSIGNMENT) then
                   begin
                     found_arg_name:=true;
                     p1:=cstringconstnode.createstr(orgstoredpattern);
@@ -3446,7 +3769,7 @@ implementation
                            else
                              if hdef.typ=procdef then
                                begin
-                                 if block_type<>bt_body then
+                                 if not(block_type in inline_specialization_block_types) then
                                    message(parser_e_illegal_expression);
                                  srsym:=tprocdef(hdef).procsym;
                                  if assigned(spezcontext.symtable) then
@@ -3467,7 +3790,7 @@ implementation
                    (
                      (
                        (m_delphi in current_settings.modeswitches) and
-                       not (token in [_LT, _LSHARPBRACKET]) and
+                       not (current_scanner.token in [_LT, _LSHARPBRACKET]) and
                        (
                          (
                            (srsym.typ=typesym) and
@@ -3515,7 +3838,7 @@ implementation
                        )
                      ) and
                      not (sp_generic_para in srsym.symoptions) and
-                     (token in [_LT, _LSHARPBRACKET])
+                     (current_scanner.token in [_LT, _LSHARPBRACKET])
                    ) then
                  check_hints(srsym,srsym.symoptions,srsym.deprecatedmsg,tokenpos);
 
@@ -3526,7 +3849,7 @@ implementation
                    assigned(ttypesym(srsym).typedef) and
                    (ttypesym(srsym).typedef.typ=undefineddef) and
                    not (sp_generic_para in srsym.symoptions) and
-                   not (token in [_LT, _LSHARPBRACKET]) and
+                   not (current_scanner.token in [_LT, _LSHARPBRACKET]) and
                    not (
                      { in non-Delphi modes the generic class' name without a
                        "specialization" or "<T>" may be used to identify the
@@ -3570,7 +3893,7 @@ implementation
               { result(x) is not allowed }
               not(vo_is_result in tabstractvarsym(srsym).varoptions) and
               (
-               (token=_LKLAMMER) or
+               (current_scanner.token=_LKLAMMER) or
                (
                 (([m_tp7,m_delphi,m_mac,m_iso,m_extpas] * current_settings.modeswitches) <> []) and
                 (afterassignment or in_args)
@@ -3590,6 +3913,7 @@ implementation
             end;
 
             begin
+              nameof_record_sym(srsym);
               p1:=factor_handle_sym(srsym,srsymtable,again,getaddr,unit_found,flags,spezcontext);
 
               if assigned(spezcontext) then
@@ -3615,7 +3939,7 @@ implementation
            lastp:=nil;
          { be sure that a least one arrayconstructn is used, also for an
            empty [] }
-           if token=_RECKKLAMMER then
+           if current_scanner.token=_RECKKLAMMER then
              buildp:=carrayconstructornode.create(nil,buildp)
            else
             repeat
@@ -3694,11 +4018,11 @@ implementation
         again:=false;
         pd:=nil;
         isspecialize:=false;
-        if token=_ID then
+        if current_scanner.token=_ID then
          begin
            again:=true;
            { Handle references to self }
-           if (idtoken=_SELF) and can_load_self_node then
+           if (current_scanner.idtoken=_SELF) and can_load_self_node then
              begin
                p1:=load_self_node;
                consume(_ID);
@@ -3721,8 +4045,8 @@ implementation
              dopostfix:=false
            else
              if (m_delphi in current_settings.modeswitches) and
-                 (block_type=bt_body) and
-                 (token in [_LT,_LSHARPBRACKET]) then
+                 (block_type in inline_specialization_block_types) and
+                 (current_scanner.token in [_LT,_LSHARPBRACKET]) then
                begin
                  idstr:='';
                  case p1.nodetype of
@@ -3742,9 +4066,9 @@ implementation
                    sub_expr if necessary }
                  dopostfix:=not could_be_generic(idstr);
                end;
-           { TP7 uglyness: @proc^ is parsed as (@proc)^, but @notproc^ is parsed
+           { TP7 ugliness: @proc^ is parsed as (@proc)^, but @notproc^ is parsed
              as @(notproc^) }
-           if (m_tp_procvar in current_settings.modeswitches) and (token=_CARET) and
+           if (m_tp_procvar in current_settings.modeswitches) and (current_scanner.token=_CARET) and
               getaddr and (p1.nodetype=loadn) and (tloadnode(p1).symtableentry.typ=procsym) then
              dopostfix:=false;
            { maybe an additional parameter instead of misusing hadspezialize? }
@@ -3754,12 +4078,12 @@ implementation
         else
          begin
            updatefpos:=true;
-           case token of
+           case current_scanner.token of
              _RETURN :
                 begin
                   consume(_RETURN);
                   p1:=nil;
-                  if not(token in [_SEMICOLON,_ELSE,_END]) then
+                  if not(current_scanner.token in [_SEMICOLON,_ELSE,_END]) then
                     begin
                       p1:=comp_expr([ef_accept_equal]);
                       if not assigned(current_procinfo) or
@@ -3807,7 +4131,7 @@ implementation
                     spezcontext:=nil;
                     { if inherited; only then we need the method with
                       the same name }
-                    if token <> _ID then
+                    if current_scanner.token <> _ID then
                      begin
                        hs:=current_procinfo.procdef.procsym.name;
                        hsorg:=current_procinfo.procdef.procsym.realname;
@@ -3832,18 +4156,18 @@ implementation
                      begin
                        if not (m_delphi in current_settings.modeswitches) and
                            (block_type in inline_specialization_block_types) and
-                           (token=_ID) and
-                           (idtoken=_SPECIALIZE) then
+                           (current_scanner.token=_ID) and
+                           (current_scanner.idtoken=_SPECIALIZE) then
                          begin
                            consume(_ID);
-                           if token<>_ID then
+                           if current_scanner.token<>_ID then
                              message(parser_e_methode_id_expected);
                            isspecialize:=true;
                          end
                        else
                          isspecialize:=false;
-                       hs:=pattern;
-                       hsorg:=orgpattern;
+                       hs:=current_scanner.pattern;
+                       hsorg:=current_scanner.orgpattern;
                        consume(_ID);
                        anon_inherited:=false;
                        { helpers have their own ways of dealing with inherited }
@@ -3860,7 +4184,7 @@ implementation
                     if assigned(srsym) then
                      begin
                        mightbegeneric:=(m_delphi in current_settings.modeswitches) and
-                                         (token in [_LT,_LSHARPBRACKET]) and
+                                         (current_scanner.token in [_LT,_LSHARPBRACKET]) and
                                          (sp_generic_dummy in srsym.symoptions);
                        { load the procdef from the inherited class and
                          not from self }
@@ -3941,7 +4265,10 @@ implementation
                            do_member_read(hclassdef,getaddr,srsym,p1,again,callflags,spezcontext);
                          end;
                        if p1.nodetype=errorn then
+                       begin
                          spezcontext.free;
+                         spezcontext := nil;
+                       end;
                      end
                     else
                      begin
@@ -3992,7 +4319,7 @@ implementation
              _INTCONST :
                begin
                  {Try first wether the value fits in an int64.}
-                 val(pattern,ic,code);
+                 val(current_scanner.pattern,ic,code);
                  if code=0 then
                    begin
                       consume(_INTCONST);
@@ -4002,7 +4329,7 @@ implementation
                  else
                    begin
                      { try qword next }
-                     val(pattern,qc,code);
+                     val(current_scanner.pattern,qc,code);
                      if code=0 then
                        begin
                           consume(_INTCONST);
@@ -4013,7 +4340,7 @@ implementation
                  if code<>0 then
                    begin
                      { finally float }
-                     val(pattern,d,code);
+                     val(current_scanner.pattern,d,code);
                      if code<>0 then
                        begin
                           Message(parser_e_invalid_integer);
@@ -4030,7 +4357,7 @@ implementation
                  else
                    { the necessary range checking has already been done by val }
                    tordconstnode(p1).rangecheck:=false;
-                 if token=_POINT then
+                 if current_scanner.token=_POINT then
                    begin
                      again:=true;
                      postfixoperators(p1,again,getaddr);
@@ -4039,9 +4366,9 @@ implementation
 
              _REALNUMBER :
                begin
-                 p1:=real_const_node_from_pattern(pattern);
+                 p1:=real_const_node_from_pattern(current_scanner.pattern);
                  consume(_REALNUMBER);
-                 if token=_POINT then
+                 if current_scanner.token=_POINT then
                    begin
                      again:=true;
                      postfixoperators(p1,again,getaddr);
@@ -4066,7 +4393,7 @@ implementation
                  else
                    begin
                      p1:=ctypenode.create(hdef);
-                     if token=_POINT then
+                     if current_scanner.token=_POINT then
                        begin
                          again:=true;
                          { handle type helpers here }
@@ -4097,9 +4424,9 @@ implementation
 
              _CSTRING :
                begin
-                 p1:=cstringconstnode.createpchar(ansistring2pchar(cstringpattern),length(cstringpattern),nil);
+                 p1:=cstringconstnode.createpchar(pchar(current_scanner.cstringpattern),length(current_scanner.cstringpattern),nil);
                  consume(_CSTRING);
-                 if token in postfixoperator_tokens then
+                 if current_scanner.token in postfixoperator_tokens then
                    begin
                      again:=true;
                      postfixoperators(p1,again,getaddr);
@@ -4108,9 +4435,9 @@ implementation
 
              _CCHAR :
                begin
-                 p1:=cordconstnode.create(ord(pattern[1]),cansichartype,true);
+                 p1:=cordconstnode.create(ord(current_scanner.pattern[1]),cansichartype,true);
                  consume(_CCHAR);
-                 if token=_POINT then
+                 if current_scanner.token=_POINT then
                    begin
                      again:=true;
                      postfixoperators(p1,again,getaddr);
@@ -4119,12 +4446,12 @@ implementation
 
              _CWSTRING:
                begin
-                 if getlengthwidestring(patternw)=1 then
-                   p1:=cordconstnode.create(ord(getcharwidestring(patternw,0)),cwidechartype,true)
+                 if getlengthwidestring(current_scanner.patternw)=1 then
+                   p1:=cordconstnode.create(ord(getcharwidestring(current_scanner.patternw,0)),cwidechartype,true)
                  else
-                   p1:=cstringconstnode.createunistr(patternw);
+                   p1:=cstringconstnode.createunistr(current_scanner.patternw);
                  consume(_CWSTRING);
-                 if token in postfixoperator_tokens then
+                 if current_scanner.token in postfixoperator_tokens then
                    begin
                      again:=true;
                      postfixoperators(p1,again,getaddr);
@@ -4133,9 +4460,9 @@ implementation
 
              _CWCHAR:
                begin
-                 p1:=cordconstnode.create(ord(getcharwidestring(patternw,0)),cwidechartype,true);
+                 p1:=cordconstnode.create(ord(getcharwidestring(current_scanner.patternw,0)),cwidechartype,true);
                  consume(_CWCHAR);
-                 if token=_POINT then
+                 if current_scanner.token=_POINT then
                    begin
                      again:=true;
                      postfixoperators(p1,again,getaddr);
@@ -4151,19 +4478,19 @@ implementation
                   begin
                     p1:=factor(true,[]);
                     { inside parentheses a full expression is allowed, see also tests\webtbs\tb27517.pp }
-                    if token<>_RKLAMMER then
+                    if current_scanner.token<>_RKLAMMER then
                       p1:=sub_expr(opcompare,[ef_accept_equal],p1);
                     consume(_RKLAMMER);
                   end
                  else
                   p1:=factor(true,[]);
-                 if (token in postfixoperator_tokens) and
-                   { TP7 uglyness: @proc^ is parsed as (@proc)^, but @notproc^
+                 if (current_scanner.token in postfixoperator_tokens) and
+                   { TP7 ugliness: @proc^ is parsed as (@proc)^, but @notproc^
                      is parsed as @(notproc^) }
                     not
                     (
                      (m_tp_procvar in current_settings.modeswitches) and
-                     (token=_CARET) and (p1.nodetype=loadn) and (tloadnode(p1).symtableentry.typ=procsym)
+                     (current_scanner.token=_CARET) and (p1.nodetype=loadn) and (tloadnode(p1).symtableentry.typ=procsym)
                     )
                    then
                   begin
@@ -4181,7 +4508,7 @@ implementation
                  if assigned(getprocvardef) and
                     (taddrnode(p1).left.nodetype = loadn) then
                    taddrnode(p1).getprocvardef:=getprocvardef;
-                 if (token in postfixoperator_tokens) then
+                 if (current_scanner.token in postfixoperator_tokens) then
                   begin
                     again:=true;
                     postfixoperators(p1,again,getaddr);
@@ -4195,7 +4522,7 @@ implementation
                  consume(_RKLAMMER);
                  { it's not a good solution
                    but (a+b)^ makes some problems  }
-                 if token in postfixoperator_tokens then
+                 if current_scanner.token in postfixoperator_tokens then
                   begin
                     again:=true;
                     postfixoperators(p1,again,getaddr);
@@ -4219,11 +4546,11 @@ implementation
              _MINUS :
                begin
                  consume(_MINUS);
-                 if (token = _INTCONST) and not(m_isolike_unary_minus in current_settings.modeswitches) then
+                 if (current_scanner.token = _INTCONST) and not(m_isolike_unary_minus in current_settings.modeswitches) then
                     begin
                       { ugly hack, but necessary to be able to parse }
                       { -9223372036854775808 as int64 (JM)           }
-                      pattern := '-'+pattern;
+                      current_scanner.pattern := '-'+current_scanner.pattern;
                       p1:=sub_expr(oppower,[],nil);
                       {  -1 ** 4 should be - (1 ** 4) and not
                          (-1) ** 4
@@ -4268,11 +4595,30 @@ implementation
                  consume(_NIL);
                  p1:=cnilnode.create;
                  { It's really ugly code nil^, but delphi allows it }
-                 if token in [_CARET,_POINT] then
+                 if current_scanner.token in [_CARET,_POINT] then
                   begin
                     again:=true;
                     postfixoperators(p1,again,getaddr);
                   end;
+               end;
+             _TYPE:
+               begin
+                 { "type of <operand>" }
+                 if not (m_type_inquiry in current_settings.modeswitches) then
+                   begin
+                     Message(parser_e_illegal_expression);
+                     consume(_TYPE);
+                     p1:=cerrornode.create;
+                   end
+                 else
+                   begin
+                     hdef:=parse_type_inquiry(false);
+                     again:=false;
+                     { handle type cast "type of <operand>(<expr>)" and
+                       member access like a normal type }
+                     p1:=handle_factor_typenode(hdef,getaddr,again,hdef.typesym,ef_type_only in flags);
+                     postfixoperators(p1,again,getaddr);
+                   end;
                end;
              _OBJCPROTOCOL:
                begin
@@ -4296,6 +4642,7 @@ implementation
                  if (block_type=bt_body) and
                      (m_anonymous_functions in current_settings.modeswitches) then
                    begin
+                     filepos:=current_filepos;
                      oldprocvardef:=getprocvardef;
                      oldfuncrefdef:=getfuncrefdef;
                      getprocvardef:=nil;
@@ -4305,24 +4652,31 @@ implementation
                      getfuncrefdef:=oldfuncrefdef;
                      { assume that we try to get the address except if certain
                        tokens follow that indicate a call }
-                     do_proc_call(pd.procsym,pd.owner,nil,not (token in [_POINT,_CARET,_LECKKLAMMER]),
+                     do_proc_call(pd.procsym,pd.owner,nil,not (current_scanner.token in [_POINT,_CARET,_LECKKLAMMER]),
                                   again,p1,[],nil);
+                     { don't allow @<anon func>, but keep the parsing for recovery }
+                     if (p1.nodetype<>errorn) and getaddr then
+                       begin
+                         p1.free;
+                         p1:=cerrornode.create;
+                         MessagePos(filepos,parser_e_illegal_expression);
+                       end;
                    end
                  else
                    begin
                      Message(parser_e_illegal_expression);
                      p1:=cerrornode.create;
                      { recover }
-                     consume(token);
+                     consume(current_scanner.token);
                    end;
                end
 
-             else
+             else if not statement_expr(p1) then
                begin
                  Message(parser_e_illegal_expression);
                  p1:=cerrornode.create;
                  { recover }
-                 consume(token);
+                 consume(current_scanner.token);
                end;
            end;
         end;
@@ -4336,6 +4690,8 @@ implementation
            p1:=cerrornode.create;
            updatefpos:=true;
          end;
+
+        parse_unambiguous_inline_specialization(p1,flags);
 
         { get the resultdef for the node if nothing stops us }
         if (not assigned(p1.resultdef)) and dopostfix then
@@ -4369,281 +4725,415 @@ implementation
           def:=generrordef;
       end;
 
+    function specialized_member_as_operand(n:tspecializenode):tnode;
+    { returns the left operand of a "<" comparison for the specialize node n of
+      a member: the member of the structure it was qualified with }
+      var
+        structdef : tabstractrecorddef;
+        callflags : tcallnodeflags;
+        again : boolean;
+      begin
+        { a member that exists only as a generic }
+        if (sp_generic_dummy in n.sym.symoptions) and
+           (((n.sym.typ=procsym) and (tprocsym(n.sym).procdeflist.count=0)) or
+            ((n.sym.typ=typesym) and (ttypesym(n.sym).typedef.typ=undefineddef))) then
+          begin
+            identifier_not_found(n.sym.realname);
+            result:=cerrornode.create;
+            exit;
+          end;
+        result:=n.left;
+        n.left:=nil;
+        typecheckpass(result);
+        structdef:=tabstractrecorddef(n.inheriteddef);
+        if not assigned(structdef) then
+          case result.resultdef.typ of
+            objectdef,
+            recorddef:
+              structdef:=tabstractrecorddef(result.resultdef);
+            classrefdef:
+              structdef:=tabstractrecorddef(tclassrefdef(result.resultdef).pointeddef);
+            errordef:
+              exit;
+            else
+              internalerror(2026110901);
+          end;
+        if assigned(n.inheriteddef) then
+          begin
+            callflags:=[cnf_inherited];
+            include(current_procinfo.flags,pi_has_inherited);
+          end
+        else
+          callflags:=[];
+        again:=false;
+        do_member_read(structdef,n.getaddr,n.sym,result,again,callflags,nil);
+      end;
+
 {****************************************************************************
                              Sub_Expr
 ****************************************************************************}
-    function sub_expr(pred_level:Toperator_precedence;flags:texprflags;factornode:tnode):tnode;
-    {Reads a subexpression while the operators are of the current precedence
-     level, or any higher level. Replaces the old term, simpl_expr and
-     simpl2_expr.}
 
-      function istypenode(n:tnode):boolean;inline;
-      { Checks whether the given node is a type node or a VMT node containing a
-        typenode. This is used in the code for inline specializations in the
-        _LT branch below }
-        begin
-          result:=assigned(n) and
+    function istypenode(n:tnode):boolean;inline;
+    { Checks whether the given node is a type node or a VMT node containing a
+      typenode. This is used in the code for inline specializations in the
+      _LT branch below }
+      begin
+        result:=assigned(n) and
+                  (
+                    (n.nodetype=typen) or
                     (
-                      (n.nodetype=typen) or
-                      (
-                        (n.nodetype=loadvmtaddrn) and
-                        (tloadvmtaddrnode(n).left.nodetype=typen)
-                      )
-                    );
-        end;
+                      (n.nodetype=loadvmtaddrn) and
+                      (tloadvmtaddrnode(n).left.nodetype=typen)
+                    )
+                  );
+      end;
 
-      function gettypedef(n:tnode):tdef;inline;
-      { This returns the typedef that belongs to the given typenode or
-        loadvmtaddrnode. n must not be Nil! }
-        begin
-          if n.nodetype=typen then
-            result:=ttypenode(n).typedef
+    function gettypedef(n:tnode):tdef;inline;
+    { This returns the typedef that belongs to the given typenode or
+      loadvmtaddrnode. n must not be Nil! }
+      begin
+        if n.nodetype=typen then
+          result:=ttypenode(n).typedef
+        else
+          result:=ttypenode(tloadvmtaddrnode(n).left).typedef;
+      end;
+
+    function gettypedef(sym:tsym):tdef;inline;
+      begin
+        result:=nil;
+        case sym.typ of
+          typesym:
+            result:=ttypesym(sym).typedef;
+          procsym:
+            if not (sp_generic_dummy in sym.symoptions) or (tprocsym(sym).procdeflist.count>0) then
+              result:=tdef(tprocsym(sym).procdeflist[0]);
           else
-            result:=ttypenode(tloadvmtaddrnode(n).left).typedef;
+            internalerror(2015092701);
         end;
+      end;
 
-      function gettypedef(sym:tsym):tdef;inline;
-        begin
-          result:=nil;
-          case sym.typ of
-            typesym:
-              result:=ttypesym(sym).typedef;
-            procsym:
-              if not (sp_generic_dummy in sym.symoptions) or (tprocsym(sym).procdeflist.count>0) then
-                result:=tdef(tprocsym(sym).procdeflist[0]);
-            else
-              internalerror(2015092701);
-          end;
-        end;
-
-      function getgenericsym(n:tnode;out srsym:tsym):boolean;
-        var
-          srsymtable : tsymtable;
-        begin
-          srsym:=nil;
-          case n.nodetype of
-            typen:
-              srsym:=ttypenode(n).typedef.typesym;
-            loadvmtaddrn:
-              srsym:=ttypenode(tloadvmtaddrnode(n).left).typedef.typesym;
-            loadn:
-              if not searchsym_with_symoption(tloadnode(n).symtableentry.Name,srsym,srsymtable,sp_generic_dummy) then
-                srsym:=nil;
-            calln:
-              srsym:=tcallnode(n).symtableprocentry;
-            specializen:
-              srsym:=tspecializenode(n).sym;
-            { TODO : handle const nodes }
-            else
-              ;
-          end;
-          result:=assigned(srsym);
-        end;
-
-      function generate_inline_specialization(gendef:tdef;n:tnode;filepos:tfileposinfo;parseddef:tdef;gensym:tsym;p2:tnode):tnode;
-        var
-          again,
-          getaddr,
-          unitspecific : boolean;
-          pload : tnode;
-          spezcontext : tspecializationcontext;
-          structdef,
-          inheriteddef : tabstractrecorddef;
-          callflags : tcallnodeflags;
-        begin
-          if n.nodetype=specializen then
-            begin
-              getaddr:=tspecializenode(n).getaddr;
-              pload:=tspecializenode(n).left;
-              inheriteddef:=tabstractrecorddef(tspecializenode(n).inheriteddef);
-              unitspecific:=tspecializenode(n).unit_specific;
-              tspecializenode(n).left:=nil;
-            end
+    function getgenericsym(n:tnode;out srsym:tsym):boolean;
+      var
+        srsymtable : tsymtable;
+      begin
+        srsym:=nil;
+        case n.nodetype of
+          typen:
+            srsym:=ttypenode(n).typedef.typesym;
+          loadvmtaddrn:
+            srsym:=ttypenode(tloadvmtaddrnode(n).left).typedef.typesym;
+          loadn:
+            if not searchsym_with_symoption(tloadnode(n).symtableentry.Name,srsym,srsymtable,sp_generic_dummy) then
+              srsym:=nil;
+          calln:
+            srsym:=tcallnode(n).symtableprocentry;
+          specializen:
+            srsym:=tspecializenode(n).sym;
+          { TODO : handle const nodes }
           else
+            ;
+        end;
+        result:=assigned(srsym);
+      end;
+
+    function generate_inline_specialization(gendef:tdef;n:tnode;filepos:tfileposinfo;parseddef:tdef;gensym:tsym;p2:tnode):tnode;
+      var
+        again,
+        getaddr,
+        unitspecific : boolean;
+        pload : tnode;
+        spezcontext : tspecializationcontext;
+        orggensym : tsym;
+        structdef,
+        inheriteddef : tabstractrecorddef;
+        callflags : tcallnodeflags;
+      begin
+        if not assigned(gensym) then
+          internalerror(2025103101);
+
+        if n.nodetype=specializen then
+          begin
+            getaddr:=tspecializenode(n).getaddr;
+            pload:=tspecializenode(n).left;
+            inheriteddef:=tabstractrecorddef(tspecializenode(n).inheriteddef);
+            unitspecific:=tspecializenode(n).unit_specific;
+            tspecializenode(n).left:=nil;
+          end
+        else
+          begin
+            getaddr:=false;
+            pload:=nil;
+            inheriteddef:=nil;
+            unitspecific:=false;
+          end;
+
+        if assigned(parseddef) and assigned(gensym) and assigned(p2) then
+          gendef:=generate_specialization_phase1(spezcontext,gendef,unitspecific,parseddef,gensym.realname,gensym.owner,p2.fileinfo)
+        else
+          gendef:=generate_specialization_phase1(spezcontext,gendef,unitspecific,gensym.realname,gensym.owner);
+        orggensym:=gensym;
+        case gendef.typ of
+          errordef:
             begin
-              getaddr:=false;
-              pload:=nil;
-              inheriteddef:=nil;
-              unitspecific:=false;
+              spezcontext.free;
+              spezcontext:=nil;
+              gensym:=generrorsym;
             end;
-
-          if assigned(parseddef) and assigned(gensym) and assigned(p2) then
-            gendef:=generate_specialization_phase1(spezcontext,gendef,unitspecific,parseddef,gensym.realname,gensym.owner,p2.fileinfo)
-          else
-            gendef:=generate_specialization_phase1(spezcontext,gendef,unitspecific);
-          case gendef.typ of
-            errordef:
-              begin
-                spezcontext.free;
-                spezcontext:=nil;
-                gensym:=generrorsym;
-              end;
-            objectdef,
-            recorddef,
-            procvardef,
-            arraydef:
-              begin
-                gendef:=generate_specialization_phase2(spezcontext,tstoreddef(gendef),false,'');
-                spezcontext.free;
-                spezcontext:=nil;
-                if gendef.typ=errordef then
-                  gensym:=generrorsym
-                else
-                  gensym:=gendef.typesym;
-              end;
-            procdef:
-              begin
-                if not (block_type in [bt_body,bt_except]) then
-                  begin
-                    message(parser_e_illegal_expression);
-                    gensym:=generrorsym;
-                  end
-                else
-                  begin
-                    gensym:=tprocdef(gendef).procsym;
-                  end;
-              end;
-            else
-              internalerror(2015092702);
-          end;
-
-          { in case of a class or a record the specialized generic
-            is always a classrefdef }
-          again:=false;
-
-          if assigned(pload) then
+          objectdef,
+          recorddef,
+          procvardef,
+          arraydef:
             begin
-              result:=pload;
-              typecheckpass(result);
-              structdef:=inheriteddef;
-              if not assigned(structdef) then
-                case result.resultdef.typ of
-                  objectdef,
-                  recorddef:
-                    begin
-                      structdef:=tabstractrecorddef(result.resultdef);
-                    end;
-                  classrefdef:
-                    begin
-                      structdef:=tabstractrecorddef(tclassrefdef(result.resultdef).pointeddef);
-                    end;
-                  else
-                    internalerror(2015092703);
-                end;
-              if not (structdef.typ in [recorddef,objectdef]) then
-                internalerror(2018092101);
-              if assigned(inheriteddef) then
+              gendef:=generate_specialization_phase2(spezcontext,tstoreddef(gendef),false,'');
+              spezcontext.free;
+              spezcontext:=nil;
+              if gendef.typ=errordef then
+                gensym:=generrorsym
+              else
+                gensym:=gendef.typesym;
+            end;
+          procdef:
+            begin
+              if not (block_type in [bt_body,bt_except]) then
                 begin
-                  callflags:=[cnf_inherited];
-                  include(current_procinfo.flags,pi_has_inherited);
+                  message(parser_e_illegal_expression);
+                  gensym:=generrorsym;
                 end
               else
-                callflags:=[];
-              do_member_read(structdef,getaddr,gensym,result,again,callflags,spezcontext);
-              spezcontext:=nil;
-            end
-          else
-            begin
-              if gensym.typ=procsym then
                 begin
-                  result:=nil;
-                  { check if it's a method/class method }
-                  if is_member_read(gensym,gensym.owner,result,parseddef) then
-                    begin
-                      { if we are accessing a owner procsym from the nested }
-                      { class we need to call it as a class member }
-                      if (gensym.owner.symtabletype in [ObjectSymtable,recordsymtable]) and
-                          assigned(current_structdef) and (current_structdef<>parseddef) and is_owned_by(current_structdef,parseddef) then
-                        result:=cloadvmtaddrnode.create(ctypenode.create(parseddef));
-                      { not srsymtable.symtabletype since that can be }
-                      { withsymtable as well                          }
-                      if (gensym.owner.symtabletype in [ObjectSymtable,recordsymtable]) then
-                        begin
-                          do_member_read(tabstractrecorddef(parseddef),getaddr,gensym,result,again,[],spezcontext);
-                          spezcontext:=nil;
-                        end
-                      else
-                        { no procsyms in records (yet) }
-                        internalerror(2015092704);
-                    end
-                  else
-                    begin
-                      { regular procedure/function call }
-                      do_proc_call(gensym,gensym.owner,nil,
-                                   (getaddr and not(token in [_CARET,_POINT,_LECKKLAMMER])),
-                                   again,result,[],spezcontext);
-                      spezcontext:=nil;
-                    end;
+                  gensym:=tprocdef(gendef).procsym;
+                end;
+            end;
+          else
+            internalerror(2015092702);
+        end;
+        { the generic parameters are parsed and the specialization is done,
+          NameOf uses the generic name }
+        nameof_record_sym(orggensym);
+
+        { in case of a class or a record the specialized generic
+          is always a classrefdef }
+        again:=false;
+
+        if assigned(pload) then
+          begin
+            result:=pload;
+            typecheckpass(result);
+            structdef:=inheriteddef;
+            if not assigned(structdef) then
+              case result.resultdef.typ of
+                objectdef,
+                recorddef:
+                  begin
+                    structdef:=tabstractrecorddef(result.resultdef);
+                  end;
+                classrefdef:
+                  begin
+                    structdef:=tabstractrecorddef(tclassrefdef(result.resultdef).pointeddef);
+                  end;
+                else
+                  internalerror(2015092703);
+              end;
+            if not (structdef.typ in [recorddef,objectdef]) then
+              internalerror(2018092101);
+            if assigned(inheriteddef) then
+              begin
+                callflags:=[cnf_inherited];
+                include(current_procinfo.flags,pi_has_inherited);
+              end
+            else
+              callflags:=[];
+            do_member_read(structdef,getaddr,gensym,result,again,callflags,spezcontext);
+            spezcontext:=nil;
+          end
+        else
+          begin
+            if gensym.typ=procsym then
+              begin
+                result:=nil;
+                { check if it's a method/class method }
+                if is_member_read(gensym,gensym.owner,result,parseddef) then
+                  begin
+                    { if we are accessing a owner procsym from the nested }
+                    { class we need to call it as a class member }
+                    if (gensym.owner.symtabletype in [ObjectSymtable,recordsymtable]) and
+                        assigned(current_structdef) and (current_structdef<>parseddef) and is_owned_by(current_structdef,parseddef) then
+                      result:=cloadvmtaddrnode.create(ctypenode.create(parseddef));
+                    { not srsymtable.symtabletype since that can be }
+                    { withsymtable as well                          }
+                    if (gensym.owner.symtabletype in [ObjectSymtable,recordsymtable]) then
+                      begin
+                        do_member_read(tabstractrecorddef(parseddef),getaddr,gensym,result,again,[],spezcontext);
+                        spezcontext:=nil;
+                      end
+                    else
+                      { no procsyms in records (yet) }
+                      internalerror(2015092704);
                   end
                 else
-                  { handle potential typecasts, etc }
-                  result:=handle_factor_typenode(gendef,false,again,nil,false);
-            end;
+                  begin
+                    { regular procedure/function call }
+                    do_proc_call(gensym,gensym.owner,nil,
+                                 (getaddr and not(current_scanner.token in [_CARET,_POINT,_LECKKLAMMER])),
+                                 again,result,[],spezcontext);
+                    spezcontext:=nil;
+                  end;
+                end
+              else
+                { handle potential typecasts, etc }
+                result:=handle_factor_typenode(gendef,nameof_active,again,nil,false);
+          end;
 
-          { parse postfix operators }
-          if postfixoperators(result,again,false) then
-            if assigned(result) then
-              result.fileinfo:=filepos
+        { parse postfix operators, NameOf does not need an instance }
+        if postfixoperators(result,again,nameof_active) then
+          if assigned(result) then
+            result.fileinfo:=filepos
+          else
+            result:=cerrornode.create;
+
+        spezcontext.free;
+        spezcontext := nil;
+      end;
+
+    function maybe_handle_specialization(var p1,p2:tnode;filepos:tfileposinfo):boolean;
+      var
+        gensym : tsym;
+        parseddef,
+        gendef : tdef;
+        ptmp : tnode;
+      begin
+        result:=false;
+        { we need to decide whether we have an inline specialization
+          (type nodes to the left and right of "<", mode Delphi and
+          ">" or "," following) or a normal "<" comparison }
+        { TODO : p1 could be a non type if e.g. a variable with the
+                 same name is defined in the same unit where the
+                 generic is defined (though "same unit" is not
+                 necessarily needed) }
+        if getgenericsym(p1,gensym) and
+           { Attention: when nested specializations are supported
+                        p2 could be a loadn if a "<" follows }
+           istypenode(p2) and
+            (m_delphi in current_settings.modeswitches) and
+            { TODO : add _LT, _LSHARPBRACKET for nested specializations }
+            (is_type_args_close or (current_scanner.token=_COMMA)) then
+          begin
+            { this is an inline specialization }
+
+            { retrieve the defs of two nodes }
+            if p1.nodetype=specializen then
+              gendef:=gettypedef(tspecializenode(p1).sym)
             else
-              result:=cerrornode.create;
+              gendef:=nil;
+            parseddef:=gettypedef(p2);
 
-          spezcontext.free;
-        end;
+            { check the hints for parseddef }
+            check_hints(parseddef.typesym,parseddef.typesym.symoptions,parseddef.typesym.deprecatedmsg,p1.fileinfo);
 
-      function maybe_handle_specialization(var p1,p2:tnode;filepos:tfileposinfo):boolean;
+            ptmp:=generate_inline_specialization(gendef,p1,filepos,parseddef,gensym,p2);
+
+            { we don't need these nodes anymore }
+            p1.free;
+            p2.free;
+            p2 := nil;
+
+            p1:=ptmp;
+
+            result:=true;
+          end;
+      end;
+
+    function inline_specialization_is_unambiguous(n:tspecializenode):boolean;
+    { a "<" following the generic n can only start its type arguments if no
+      non-generic symbol of the same name could be the left operand of a
+      comparison; a type cannot be one, except an object type: a class type's
+      name is a value, a class reference }
+      var
+        srsym : tsym;
+
+      { true if a visible symbol of the same name other than a generic-only
+        dummy exists, e.g. a routine of an earlier unit }
+      function other_sym_visible:boolean;
         var
-          gensym : tsym;
-          parseddef,
-          gendef : tdef;
-          ptmp : tnode;
+          stackitem : psymtablestackitem;
+          othersym : tsym;
         begin
           result:=false;
-          { we need to decide whether we have an inline specialization
-            (type nodes to the left and right of "<", mode Delphi and
-            ">" or "," following) or a normal "<" comparison }
-          { TODO : p1 could be a non type if e.g. a variable with the
-                   same name is defined in the same unit where the
-                   generic is defined (though "same unit" is not
-                   necessarily needed) }
-          if getgenericsym(p1,gensym) and
-             { Attention: when nested specializations are supported
-                          p2 could be a loadn if a "<" follows }
-             istypenode(p2) and
-              (m_delphi in current_settings.modeswitches) and
-              { TODO : add _LT, _LSHARPBRACKET for nested specializations }
-              (token in [_GT,_RSHARPBRACKET,_COMMA]) then
+          stackitem:=symtablestack.stack;
+          while assigned(stackitem) do
             begin
-              { this is an inline specialization }
-
-              { retrieve the defs of two nodes }
-              if p1.nodetype=specializen then
-                gendef:=gettypedef(tspecializenode(p1).sym)
-              else
-                gendef:=nil;
-              parseddef:=gettypedef(p2);
-
-              { check the hints for parseddef }
-              check_hints(parseddef.typesym,parseddef.typesym.symoptions,parseddef.typesym.deprecatedmsg,p1.fileinfo);
-
-              ptmp:=generate_inline_specialization(gendef,p1,filepos,parseddef,gensym,p2);
-
-              { we don't need these nodes anymore }
-              p1.free;
-              p2.free;
-
-              p1:=ptmp;
-
-              result:=true;
+              othersym:=tsym(stackitem^.symtable.find(n.sym.name));
+              if assigned(othersym) and
+                 (othersym<>n.sym) and
+                 not ((sp_generic_dummy in othersym.symoptions) and
+                      (((othersym.typ=procsym) and (tprocsym(othersym).procdeflist.count=0)) or
+                       ((othersym.typ=typesym) and (ttypesym(othersym).typedef.typ=undefineddef)))) then
+                exit(true);
+              stackitem:=stackitem^.next;
             end;
         end;
 
+      begin
+        case n.sym.typ of
+          procsym:
+            result:=(tprocsym(n.sym).procdeflist.count=0) and
+                    (assigned(n.left) or not other_sym_visible);
+          typesym:
+            begin
+              srsym:=resolve_generic_dummysym(n.sym.name);
+              result:=not assigned(srsym) or
+                      ((srsym.typ=typesym) and (ttypesym(srsym).typedef.typ<>objectdef));
+            end;
+          else
+            result:=false;
+        end;
+      end;
+
+    procedure parse_unambiguous_inline_specialization(var p1:tnode;flags:texprflags);
+    { specializes the generic in p1 if it is followed by a "<" that cannot be a
+      comparison, so that the specialization with its postfix operators is one
+      operand whatever operator precedes or follows it; a "<" that can be a
+      comparison is decided in sub_expr }
+      var
+        p2 : tnode;
+        filepos : tfileposinfo;
+      begin
+        if (p1.nodetype<>specializen) or
+            not (m_delphi in current_settings.modeswitches) or
+            (current_scanner.token<>_LT) or
+            (ef_type_only in flags) or
+            not inline_specialization_is_unambiguous(tspecializenode(p1)) then
+          exit;
+        filepos:=current_tokenpos;
+        consume(_LT);
+        { a type argument is a factor; an expression would take the ">>" that
+          closes two lists as a shift }
+        p2:=factor(false,[]);
+        if not maybe_handle_specialization(p1,p2,filepos) then
+          begin
+            { no type arguments, and the generic cannot be compared }
+            if assigned(resolve_generic_dummysym(tspecializenode(p1).sym.name)) then
+              Message(parser_e_illegal_expression)
+            else
+              identifier_not_found(tspecializenode(p1).sym.realname);
+            p1.free;
+            p2.free;
+            p1:=cerrornode.create;
+          end;
+      end;
+
+    function sub_expr(pred_level:Toperator_precedence;flags:texprflags;factornode:tnode):tnode;
+    {Reads a subexpression while the operators are of the current precedence
+     level, or any higher level. Replaces the old term, simple_expr and
+     simpl2_expr.}
       label
         SubExprStart;
       var
         p1,p2,ptmp : tnode;
         oldt    : Ttoken;
+        negate  : boolean;
         filepos : tfileposinfo;
-        gendef,parseddef : tdef;
+        gendef : tdef;
         gensym : tsym;
         genlist : tfpobjectlist;
         dummyagain : boolean;
@@ -4660,13 +5150,34 @@ implementation
         else
           p1:=sub_expr(succ(pred_level),flags+[ef_accept_equal],factornode);
         repeat
-          if (token in [NOTOKEN..last_operator]) and
-             (token in operator_levels[pred_level]) and
-             ((token<>_EQ) or (ef_accept_equal in flags)) then
+          { "not" is only a prefix operator, so a "not" directly behind an
+            operand can only be the start of "not in" }
+          if ((pred_level=opcompare) and
+              (current_scanner.token=_OP_NOT) and
+              (m_reordered_operators in current_settings.modeswitches)) or
+             ((current_scanner.token in [NOTOKEN..last_operator]) and
+              (current_scanner.token in operator_levels[pred_level]) and
+              ((current_scanner.token<>_EQ) or (ef_accept_equal in flags))) then
            begin
-             oldt:=token;
              filepos:=current_tokenpos;
-             consume(token);
+             if current_scanner.token=_OP_NOT then
+               begin
+                 { "a not in b" is a short form for "not (a in b)" }
+                 consume(_OP_NOT);
+                 consume(_OP_IN);
+                 oldt:=_OP_IN;
+                 negate:=true;
+               end
+             else
+               begin
+                 oldt:=current_scanner.token;
+                 consume(current_scanner.token);
+                 { "a is not b" is a short form for "not (a is b)", i.e. the "not"
+                   belongs to the "is" and not to the right operand }
+                 negate:=(oldt=_OP_IS) and
+                   (m_reordered_operators in current_settings.modeswitches) and
+                   try_to_consume(_OP_NOT);
+               end;
              if pred_level=highest_precedence then
                p2:=factor(false,[])
              else
@@ -4704,7 +5215,14 @@ implementation
 
                        { potential generic types that are followed by a "<": }
 
-                       if p1.nodetype=specializen then
+                       if (p1.nodetype=specializen) and assigned(tspecializenode(p1).left) then
+                         begin
+                           { a member: not a symbol of the same name elsewhere }
+                           ptmp:=specialized_member_as_operand(tspecializenode(p1));
+                           p1.free;
+                           p1:=ptmp;
+                         end
+                       else if p1.nodetype=specializen then
                          begin
                            genlist:=tfpobjectlist(current_module.genericdummysyms.find(tspecializenode(p1).sym.name));
                            if assigned(genlist) and (genlist.count>0) then
@@ -4764,7 +5282,7 @@ implementation
                        { Note: the second part of the expression will be needed
                                for nested specializations }
                        if istypenode(p2) {and
-                           not (token in [_LT, _LSHARPBRACKET])} then
+                           not (current_scanner.token in [_LT, _LSHARPBRACKET])} then
                          begin
                            gendef:=gettypedef(p2);
                            if gendef.typ in [objectdef,recorddef,arraydef,procvardef] then
@@ -4787,7 +5305,7 @@ implementation
                _OP_IS :
                  begin
                    if (m_delphi in current_settings.modeswitches) and
-                       (token in [_LT, _LSHARPBRACKET]) and
+                       (current_scanner.token in [_LT, _LSHARPBRACKET]) and
                        getgenericsym(p2,gensym) then
                      begin
                        { for now we're handling this as a generic declaration;
@@ -4801,7 +5319,7 @@ implementation
                          else
                            internalerror(2015072401);
 
-                       ptmp:=generate_inline_specialization(gendef,p2,filepos,nil,nil,nil);
+                       ptmp:=generate_inline_specialization(gendef,p2,filepos,nil,gensym,nil);
 
                        { we don't need the old p2 anymore }
                        p2.Free;
@@ -4817,13 +5335,27 @@ implementation
                      _OP_AS:
                        p1:=casnode.create(p1,p2);
                      _OP_IS:
-                       p1:=cisnode.create(p1,p2);
+                       begin
+                         p1:=cisnode.create(p1,p2);
+                         if negate then
+                           begin
+                             p1.fileinfo:=filepos;
+                             p1:=cnotnode.create(p1);
+                           end;
+                       end;
                      else
                        internalerror(2019050528);
                    end;
                  end;
                _OP_IN :
-                 p1:=cinnode.create(p1,p2);
+                 begin
+                   p1:=cinnode.create(p1,p2);
+                   if negate then
+                     begin
+                       p1.fileinfo:=filepos;
+                       p1:=cnotnode.create(p1);
+                     end;
+                 end;
                _OP_OR,
                _PIPE {macpas only} :
                  begin
@@ -4867,11 +5399,11 @@ implementation
            break;
         until false;
         if (p1.nodetype=specializen) and
-            (token=_LSHARPBRACKET) and
+            (current_scanner.token=_LSHARPBRACKET) and
             (m_delphi in current_settings.modeswitches) then
           begin
             filepos:=current_tokenpos;
-            consume(token);
+            consume(current_scanner.token);
             p2:=factor(false,[]);
             if maybe_handle_specialization(p1,p2,filepos) then
               begin
@@ -4923,10 +5455,10 @@ implementation
             dotypecheck then
           do_typecheckpass(p1);
          filepos:=current_tokenpos;
-         if token in [_ASSIGNMENT,_PLUSASN,_MINUSASN,_STARASN,_SLASHASN] then
+         if current_scanner.token in [_ASSIGNMENT,_PLUSASN,_MINUSASN,_STARASN,_SLASHASN] then
            afterassignment:=true;
          updatefpos:=true;
-         case token of
+         case current_scanner.token of
            _POINTPOINT :
              begin
                 consume(_POINTPOINT);
@@ -5000,7 +5532,7 @@ implementation
       end;
 
     function get_intconst:TConstExprInt;
-    {Reads an expression, tries to evalute it and check if it is an integer
+    {Reads an expression, tries to evaluate it and check if it is an integer
      constant. Then the constant is returned.}
     var
       p:tnode;
@@ -5016,6 +5548,7 @@ implementation
           result:=tordconstnode(p).value;
        end;
       p.free;
+      p := nil;
     end;
 
 
@@ -5025,8 +5558,7 @@ implementation
     var
       p:tnode;
       snode : tstringconstnode absolute p;
-      s : string;
-      pw : pcompilerwidestring;
+      pw : tcompilerwidestring;
       pc : pansichar;
       len : Integer;
 
@@ -5036,13 +5568,13 @@ implementation
       if p.nodetype<>stringconstn then
         begin
           if (p.nodetype=ordconstn) and is_char(p.resultdef) then
-            get_stringconst:=char(int64(tordconstnode(p).value))
+            get_stringconst:=char(tordconstnode(p).value.svalue)
           else
             Message(parser_e_illegal_expression);
         end
       else if (tstringconstnode(p).cst_type in [cst_unicodestring,cst_widestring]) then
          begin
-           pw:=pcompilerwideString(tstringconstnode(p).value_str);
+           pw:=snode.valuews;
            len:=getlengthwidestring(pw);
            pc:=getmem(Len+1);
            pc[len]:=#0;
@@ -5051,8 +5583,9 @@ implementation
            freemem(pc);
          end
       else
-        get_stringconst:=strpas(snode.value_str);
+        get_stringconst:=snode.asrawbytestring;
       p.free;
+      p := nil;
     end;
 
 end.

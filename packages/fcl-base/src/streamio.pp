@@ -106,14 +106,14 @@ begin
         InOutFunc:=@StreamWrite;
         FlushFunc:=@StreamWrite;
         if Mode=fmAppend then
-          begin 
-            Mode:=fmOutput; // see comments in text.inc  
+          begin
+            Mode:=fmOutput; // see comments in text.inc
             Try
               GetStream(F).Seek(0,soFromEnd);
             except
               InOutRes:=156;
             end;
-          end;  
+          end;
         end;
     end;
     end;
@@ -127,19 +127,12 @@ end;
 
 Procedure AssignStream(var F: Textfile; Stream : TStream);
 
-Var
-  E : EInoutError;
-
 begin
   if (Stream=Nil) then
-    begin
-    E:=EInOutError.Create(SErrNilStream);
-    E.ErrorCode:=6;
-    Raise E;
-    end;
+    Raise EInOutError.Create(SErrNilStream,6);
   with TTextRec(F) do
     begin
-    
+
     OpenFunc:=@StreamOpen;
     CloseFunc:=@StreamClose;
     Case DefaultTextLineBreakStyle Of

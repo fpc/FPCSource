@@ -145,26 +145,37 @@ endif
 ifndef FAILLIST
 export FAILLIST:=$(TEST_OUTPUTDIR)/faillist
 endif
+export TEST_FAILLIST:=$(TEST_OUTPUTDIR)/faillist
 
 ifndef LONGLOG
 export LONGLOG:=$(TEST_OUTPUTDIR)/longlog
 endif
+export TEST_LONGLOG:=$(TEST_OUTPUTDIR)/longlog
 
 ifndef LOG
 export LOG:=$(TEST_OUTPUTDIR)/log
 endif
+export TEST_LOG:=$(TEST_OUTPUTDIR)/log
+
+ifndef TEST_SEPLOG
+ifdef MAKEINC_SEPARATE
+export TEST_SEPLOG:=$(TEST_OUTPUTDIR)/seplog
+endif
+endif
 
 # locations of all logfiles
-LOGFILES=$(TEST_OUTPUTDIR)/log $(TEST_OUTPUTDIR)/longlog $(TEST_OUTPUTDIR)/faillist
+LOGFILES=$(TEST_LOG) $(TEST_LONGLOG) $(TEST_FAILLIST) $(TEST_SEPLOG)
 LOGEXT=.testlog .tbslog .tbflog .webtbslog .webtbflog
 
 # Subdirs available in the test subdir
-TESTUNITDIRS=system dos crt objects strings sysutils math sharemem strutils matrix lineinfo ucomplex fpwidestring cpu fmtbcd windows classes character dateutil fpcunit softfpu variants sortbase sortalgs linux unixutil types nullable contnrs convutils
+TESTUNITDIRS=system dos crt objects strings sysutils math sharemem strutils matrix lineinfo ucomplex fpwidestring cpu fmtbcd windows classes character dateutil fpcunit softfpu variants sortbase sortalgs linux unixutil types nullable contnrs convutils fgl
 TESTDIRECTDIRS=
 TESTSUBDIRS=cg cg/variants cg/cdecl cpu8/avr cpu16 cpu16/i8086 library opt wasm $(addprefix units/,$(TESTUNITDIRS))
-TESTPACKAGESDIRS=win-base webtbs hash fcl-registry fcl-process zlib fcl-db fcl-xml cocoaint bzip2 fcl-net
+
+TESTPACKAGESDIRS=bzip2 cocoaint fcl-base fcl-db fcl-image fcl-registry fcl-xml hash rtl-extra rtl-objpas rtl-unicode univint webtbs win-base zlib
+
 TESTPACKAGESUBDIRS=$(addprefix packages/,$(TESTPACKAGESDIRS))
-TESTPACKAGESDIRECTDIRS=rtl-objpas rtl-generics hash regexpr fcl-registry fcl-passrc fcl-json fcl-image pastojs fcl-process
+TESTPACKAGESDIRECTDIRS=rtl-objpas rtl-generics hash regexpr fcl-registry fcl-passrc fcl-json fcl-image pastojs fcl-process libtar
 TESTPACKAGESDIRECTSUBDIRS=$(addprefix ../packages/,$(addsuffix /tests,$(TESTPACKAGESDIRECTDIRS)))
 
 ifdef QUICKTEST
@@ -335,14 +346,22 @@ endif
 ifdef TEST_DELTEMP
 override DOTESTOPT+=-Z
 endif
+ifdef TEST_TIMEOUT_VALUE
+override DOTESTOPT+=-O$(TEST_TIMEOUT_VALUE)
+else
 ifdef TEST_TIMEOUT
 override DOTESTOPT+=-O
+endif
 endif
 ifdef TEST_VERBOSE
 override DOTESTOPT+=-V
 endif
 ifdef TEST_PARALLEL
 override DOTESTOPT+=-L
+else
+ifneq ($(findstring -j,-$(MAKEFLAGS)),)
+override DOTESTOPT+=-L
+endif
 endif
 # Also display benchmarks
 ifdef TEST_BENCH
@@ -527,6 +546,11 @@ $(CREATELST): utils/createlst.pp
 	$(Q)$(MAKE)  $(COMPILER_UNITTARGETDIR)
 	$(FPC) -FE. utils/createlst.pp $(OPT)
 
+ifdef MAKEINC_SEPARATE
+  GPARMAKE_OPT=-f
+else
+  GPARMAKE_OPT=
+endif
 # Can't have testprep as prerequisite, because that is a phony target and
 # phony targets are always remade. Since the makefile will be reparsed
 # after making the MakeChunks file (because it has to be included) and all
@@ -547,15 +571,15 @@ $(MAKEINC): $(GPARMAKE) $(CREATELST)
 # even if CHUNKSIZE is equal to 1.
 	$(Q)$(MAKE) $(TEST_OUTPUTDIR)
 	$(Q)$(CREATELST) filelisttest.lst $(TESTDIRS)
-	$(Q)$(GPARMAKE) $(MAKEINC) test 1 $(CHUNKSIZE) @filelisttest.lst
+	$(Q)$(GPARMAKE) $(GPARMAKE_OPT) $(MAKEINC) test 1 $(CHUNKSIZE) @filelisttest.lst
 	$(Q)$(CREATELST) filelisttbs.lst tbs
-	$(Q)$(GPARMAKE) -a $(MAKEINC) tbs 10000 $(CHUNKSIZE) @filelisttbs.lst
+	$(Q)$(GPARMAKE) -a $(GPARMAKE_OPT) $(MAKEINC) tbs 10000 $(CHUNKSIZE) @filelisttbs.lst
         $(Q)$(CREATELST) filelisttbf.lst tbf
-	$(Q)$(GPARMAKE) -a $(MAKEINC) tbf 15000 $(CHUNKSIZE) @filelisttbf.lst
+	$(Q)$(GPARMAKE) -a $(GPARMAKE_OPT) $(MAKEINC) tbf 15000 $(CHUNKSIZE) @filelisttbf.lst
         $(Q)$(CREATELST) filelistwebtbs.lst webtbs
-	$(Q)$(GPARMAKE) -a $(MAKEINC) webtbs 20000 $(CHUNKSIZE) @filelistwebtbs.lst
+	$(Q)$(GPARMAKE) -a $(GPARMAKE_OPT) $(MAKEINC) webtbs 20000 $(CHUNKSIZE) @filelistwebtbs.lst
         $(Q)$(CREATELST) filelistwebtbf.lst webtbf
-	$(Q)$(GPARMAKE) -a $(MAKEINC) webtbf 30000 $(CHUNKSIZE) @filelistwebtbf.lst
+	$(Q)$(GPARMAKE) -a $(GPARMAKE_OPT) $(MAKEINC) webtbf 30000 $(CHUNKSIZE) @filelistwebtbf.lst
 
 
 # only include the targets to compile/run the tests when we want to
@@ -563,7 +587,7 @@ $(MAKEINC): $(GPARMAKE) $(CREATELST)
 ifeq (,$(findstring clean,$(firstword $(MAKECMDGOALS))))
 ifneq (,$(findstring all,$(MAKECMDGOALS)))
 ifneq (,$(wildcard $(MAKEINC)))
-# incude the rules we just generated
+# include the rules we just generated
 include $(TEST_OUTPUTDIR)/MakeChunks-$(TEST_TARGETSUFFIX).inc
 endif
 endif
@@ -685,7 +709,7 @@ else
 TARFROM=--files-from=tar.lst
 endif
 
-# Pass option -ll to perpup if we use longlog file
+# Pass option -ll to prepup if we use longlog file
 # instead of add all *.log and *.elg files to DB_TARGZ
 ifneq ($(TEST_USE_LONGLOG),)
 PREPUP_OPT=-ll
@@ -696,7 +720,11 @@ endif
 ifndef inWinDOS
 $(TEST_OUTPUTDIR)/tar.lst:
 ifdef inOS2
+ifeq ($(TEST_USE_LONGLOG),)
         cd $(subst /,\,$(TEST_OUTPUTDIR)) && gnufind . -name "*.log" -o -name "*.elg" > tar.lst
+else
+        $(ECHOREDIR) longlog > $(TEST_OUTPUTDIR)/tar.lst
+endif
         $(ECHOREDIR) log>> $(TEST_OUTPUTDIR)/tar.lst
         $(ECHOREDIR) dbdigest.cfg>> $(TEST_OUTPUTDIR)/tar.lst
 else
@@ -725,15 +753,15 @@ $(TEST_OUTPUTDIR)/$(DB_TARGZ): $(TEST_OUTPUTDIR)/dbdigest.cfg
 ifdef inDOS
         $(ECHOREDIR) @echo off > dotgz$(SRCBATCHEXT)
         $(ECHOREDIR) cd $(subst /,\,$(TEST_OUTPUTDIR)) >> dotgz$(SRCBATCHEXT)
-        $(ECHOREDIR) $(subst /,\,../../$(PREPUP)) $(DB_TARGZ) >> dotgz$(SRCBATCHEXT)
+        $(ECHOREDIR) $(subst /,\,../../$(PREPUP)) $(PREPUP_OPT) $(DB_TARGZ) >> dotgz$(SRCBATCHEXT)
         $(ECHOREDIR) if errorlevel 1 $(DEL) $(DB_TARGZ) >> dotgz$(SRCBATCHEXT)
         $(ECHOREDIR) cd $(subst /,\,../../) >> dotgz$(SRCBATCHEXT)
         $(RUNBATCH) dotgz$(SRCBATCHEXT)
 else
 ifdef inOS2
-        cd "$(subst /,\,$(TEST_OUTPUTDIR))" && "..\..\$(PREPUP)" $(DB_TARGZ)
+        cd "$(subst /,\,$(TEST_OUTPUTDIR))" && "$(subst /,\,../../$(PREPUP))" $(PREPUP_OPT) $(DB_TARGZ)
 else
-        cd "$(TEST_OUTPUTDIR)" && "../../$(PREPUP)" $(DB_TARGZ)
+        cd "$(TEST_OUTPUTDIR)" && "../../$(PREPUP)" $(PREPUP_OPT) $(DB_TARGZ)
 endif
 endif
 endif

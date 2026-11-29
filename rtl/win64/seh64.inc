@@ -18,6 +18,8 @@ const
   EXCEPTION_UNWIND          = EXCEPTION_UNWINDING or EXCEPTION_EXIT_UNWIND or
                               EXCEPTION_TARGET_UNWIND or EXCEPTION_COLLIDED_UNWIND;
 
+  CONTEXT_UNWOUND_TO_CALL   = $20000000;
+
   UNWIND_HISTORY_TABLE_SIZE = 12;
 
   UNW_FLAG_NHANDLER         = 0;
@@ -158,7 +160,7 @@ type
   { This is a simplified definition, only array part of unions }
   PKNONVOLATILE_CONTEXT_POINTERS=^KNONVOLATILE_CONTEXT_POINTERS;
   KNONVOLATILE_CONTEXT_POINTERS=record
-    IntegerContext: array[0..12] of PQWord;
+    IntegerContext: array[0..11] of PQWord;
     FloatingContext: array[0..7] of PM128A;
   end;
 {$endif NOT (X86_64 or AARCH64)}
@@ -346,9 +348,12 @@ begin
       Context.Rip:=PQWord(Context.Rsp)^;
       Inc(Context.Rsp, sizeof(Pointer));
 {$elseif defined(CPUAARCH64)}
-      { ToDo }
-      //Context.Pc:=Context.Lr;
-      ContextSetIP(Context,0);
+      { For leaf function on Windows ARM64, return address is at LR(X30). Add
+        CONTEXT_UNWOUND_TO_CALL flag to avoid unwind ambiguity for tailcall on
+        ARM64, because padding after tailcall is not guaranteed.
+        Source: https://chromium.googlesource.com/chromium/src/base/+/master/profiler/win32_stack_frame_unwinder.cc#116 }
+      Context.Pc:=Context.Lr;
+      Context.ContextFlags := Context.ContextFlags or CONTEXT_UNWOUND_TO_CALL;
 {$else}
       ContextSetIP(Context,0);
 {$endif}
@@ -399,6 +404,8 @@ begin
   args[0]:=PtrUint(AnAddr);
   args[1]:=PtrUint(Obj);
   args[2]:=GetBacktrace(ctx,AFrame,PPointer(args[3]));
+  if Assigned(RaiseProc) then
+    RaiseProc(Obj,AnAddr,Longint(args[2]),PCodePointer(args[3]));
   RaiseException(FPC_EXCEPTION_CODE,EXCEPTION_NONCONTINUABLE,4,@args[0]);
 end;
 
@@ -426,6 +433,26 @@ begin
   RaiseException(FPC_EXCEPTION_CODE,EXCEPTION_NONCONTINUABLE,4,@args[0]);
 end;
 
+{ ends an except block. The exception it handled is destroyed while its entry
+  is still on the stack, emptied as fpc_reraise leaves it: an exception out of
+  the destructor is raised inside the except block, where __FPC_specific_handler
+  takes the top entry off the stack -- this one, and not the entry of an
+  exception handled further out }
+procedure fpc_doneexception;[public,alias:'FPC_DONEEXCEPTION'] compilerproc;
+var
+  hp : PExceptObject;
+  obj : TObject;
+begin
+  hp:=ExceptObjectStack;
+  if hp^.refcount=0 then
+    obj:=hp^.FObject
+  else
+    obj:=nil;
+  hp^.FObject:=nil;
+  obj.Free;
+  Internal_PopObjectStack;
+end;
+
 
 {$ifdef DEBUG_SEH}
 procedure PrintScope(idx: integer; scope: PScopeRec);
@@ -438,8 +465,80 @@ begin
 end;
 {$endif DEBUG_SEH}
 
+{ destroys an exception object that the handler releases while an exception is
+  dispatched: an exception out of its destructor, and out of that one's, goes
+  no further -- raised there, it would be dispatched inside the dispatch, and
+  the handler would release the exception of the except block it is raised in
+  once more. While a destructor runs, an emptied entry is on top of the stack,
+  so RaiseList shows no exception there. }
+procedure FreeReleasedException(obj: TObject);
+var
+  o: TObject;
+  lEmpty: TExceptObject;
+  lPrev: PExceptObject;
+begin
+  while assigned(obj) do
+  begin
+    o:=obj;
+    obj:=nil;
+    FillChar(lEmpty,SizeOf(lEmpty),0);
+    lEmpty.Next:=ExceptObjectStack;
+    ExceptObjectStack:=@lEmpty;
+    try
+      o.Free;
+    except
+      obj:=TObject(AcquireExceptionObject);
+    end;
+    if ExceptObjectStack=@lEmpty then
+      ExceptObjectStack:=lEmpty.Next
+    else
+    begin
+      lPrev:=ExceptObjectStack;
+      while assigned(lPrev) and (lPrev^.Next<>@lEmpty) do
+        lPrev:=lPrev^.Next;
+      if assigned(lPrev) then
+        lPrev^.Next:=lEmpty.Next;
+    end;
+  end;
+end;
+
+
+{ Remove the entries below the top of the exception object stack whose unwind
+  was in progress deeper on the stack than aFrame, freeing their frames and the
+  exception objects that were not acquired. }
+procedure ReleaseAbandonedExceptions(aFrame: Pointer);
+var
+  lTop, lPrev, lEntry: PExceptObject;
+  lObj: TObject;
+begin
+  lTop:=ExceptObjectStack;
+  lPrev:=lTop;
+  lEntry:=lTop^.Next;
+  while lEntry<>nil do
+  begin
+    if (lEntry^.UnwindFrame=nil) or (PtrUInt(lEntry^.UnwindFrame)>PtrUInt(aFrame)) then
+      lPrev:=lEntry
+    else
+    begin
+      lPrev^.Next:=lEntry^.Next;
+      if (lEntry^.refcount=0) and (lEntry^.FObject<>lTop^.FObject) then
+        lObj:=lEntry^.FObject
+      else
+        lObj:=nil;
+      if assigned(lEntry^.Frames) then
+        freemem(lEntry^.Frames);
+      dispose(lEntry);
+      FreeReleasedException(lObj);
+    end;
+    lEntry:=lPrev^.Next;
+  end;
+end;
+
+
+{ Push the exception of rec on the exception object stack for the handler
+  established at aFrame. }
 function PushException(var rec: TExceptionRecord; var context: TContext;
-  out obj: TObject; AcceptNull: Boolean): Boolean;
+  out obj: TObject; AcceptNull: Boolean; aFrame: Pointer): Boolean;
 var
   adr: Pointer;
   Exc: PExceptObject;
@@ -473,9 +572,11 @@ begin
   Exc^.Frames:=Frames;
   Exc^.FrameCount:=FrameCount;
   Exc^.Refcount:=0;
+  Exc^.UnwindFrame:=nil;
   { link to RaiseList }
   Exc^.Next:=ExceptObjectStack;
   ExceptObjectStack:=Exc;
+  ReleaseAbandonedExceptions(aFrame);
   Result:=True;
 end;
 
@@ -503,7 +604,7 @@ begin
       exit;
     end;
 {$endif CPUX86_64}
-    PushException(rec,context,obj,True);
+    PushException(rec,context,obj,True,frame);
     RtlUnwindEx(frame, @L1, @rec, nil, dispatch.ContextRecord, dispatch.HistoryTable);
   end
   else if (rec.ExceptionFlags and EXCEPTION_TARGET_UNWIND)<>0 then
@@ -531,6 +632,7 @@ begin
       if Assigned(ExceptProc) then
       begin
         ExceptProc(Exc^.FObject,Exc^.Addr,Exc^.FrameCount,Exc^.Frames);
+        FreeUnhandledException(True);
         Halt(217);
       end;
 L1:
@@ -583,7 +685,7 @@ begin
         and dispose the existing exception object if so. }
       if (ControlRva>=scope^.RvaEnd) and (ControlRva<scope^.RvaHandler) and
         ((scope^.Typ=SCOPE_CATCHALL) or (scope^.Typ>SCOPE_IMPLICIT)) then
-        Internal_PopObjectStack.Free
+        FreeReleasedException(Internal_PopObjectStack)
       else if (ControlRva>=scope^.RvaStart) and (ControlRva<scope^.RvaEnd) and
         (scope^.Typ<>SCOPE_FINALLY)then
       begin
@@ -611,8 +713,9 @@ begin
         if IsConsole then
           writeln(stderr,'match at scope #',scopeIdx,', unwind target=',hexstr(TargetAddr));
 {$endif DEBUG_SEH}
-        if not PushException(rec,context,obj,Scope^.Typ=SCOPE_IMPLICIT) then
+        if not PushException(rec,context,obj,Scope^.Typ=SCOPE_IMPLICIT,frame) then
           Exit;
+        ExceptObjectStack^.UnwindFrame:=@TargetAddr;
 
         { Does not return, control is transferred to TargetAddr,
           obj is placed into RAX. }
@@ -640,7 +743,7 @@ begin
         if (TargetRva>=scope^.RvaStart) and (TargetRva<scope^.RvaEnd) and
           ((rec.ExceptionFlags and EXCEPTION_TARGET_UNWIND)<>0) then
         begin
-          Exit;
+          Break;
         end;
 
         dispatch.ScopeIndex:=ScopeIdx+1;
@@ -652,6 +755,9 @@ begin
       end;
       Inc(ScopeIdx);
     end;
+    { the unwind has reached its target }
+    if ((rec.ExceptionFlags and EXCEPTION_TARGET_UNWIND)<>0) and assigned(ExceptObjectStack) then
+      ExceptObjectStack^.UnwindFrame:=nil;
   end;
 end;
 {$endif SYSTEM_USE_WIN_SEH}

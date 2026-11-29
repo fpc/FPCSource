@@ -39,6 +39,11 @@ Function CheckPrefix(prefixop,op:tasmop): Boolean;
 Function CheckOverride(overrideop,op:tasmop): Boolean;
 Procedure FWaitWarning;
 
+{ AVX-512 operand extensions in GNU as syntax (opmask, zeroing, broadcast, sae, rounding),
+  s is the text between the curly brackets; returns false if s is no valid extension }
+function x86_operand_extension(const s: string; out vopext: smallint; out vbcst: byte): boolean;
+function is_x86_operand_extension(const s: string): boolean;
+
 type
   Tx86Operand=class(TOperand)
     opsize  : topsize;
@@ -120,6 +125,67 @@ Begin
       is_prefix:=true;
       exit;
     end;
+end;
+
+
+function x86_operand_extension(const s: string; out vopext: smallint; out vbcst: byte): boolean;
+var
+  hs : string;
+begin
+  result:=true;
+  vopext:=0;
+  vbcst:=0;
+  hs:=lower(s);
+  if (length(hs)=3) and (hs[1]='%') and (hs[2]='k') and (hs[3] in ['0'..'7']) then
+    vopext:=OTVE_VECTOR_WRITEMASK or (ord(hs[3])-ord('0'))
+  else if hs='z' then
+    vopext:=OTVE_VECTOR_ZERO
+  else if hs='1to2' then
+    begin
+      vopext:=OTVE_VECTOR_BCST or OTVE_VECTOR_BCST2;
+      vbcst:=2;
+    end
+  else if hs='1to4' then
+    begin
+      vopext:=OTVE_VECTOR_BCST or OTVE_VECTOR_BCST4;
+      vbcst:=4;
+    end
+  else if hs='1to8' then
+    begin
+      vopext:=OTVE_VECTOR_BCST or OTVE_VECTOR_BCST8;
+      vbcst:=8;
+    end
+  else if hs='1to16' then
+    begin
+      vopext:=OTVE_VECTOR_BCST or OTVE_VECTOR_BCST16;
+      vbcst:=16;
+    end
+  else if hs='1to32' then
+    begin
+      vopext:=OTVE_VECTOR_BCST or OTVE_VECTOR_BCST32;
+      vbcst:=32;
+    end
+  else if hs='sae' then
+    vopext:=OTVE_VECTOR_SAE
+  else if hs='rn-sae' then
+    vopext:=OTVE_VECTOR_RNSAE
+  else if hs='rd-sae' then
+    vopext:=OTVE_VECTOR_RDSAE
+  else if hs='ru-sae' then
+    vopext:=OTVE_VECTOR_RUSAE
+  else if hs='rz-sae' then
+    vopext:=OTVE_VECTOR_RZSAE
+  else
+    result:=false;
+end;
+
+
+function is_x86_operand_extension(const s: string): boolean;
+var
+  vopext: smallint;
+  vbcst: byte;
+begin
+  result:=x86_operand_extension(s,vopext,vbcst);
 end;
 
 
@@ -476,6 +542,19 @@ var
 
 
 begin
+  { a broadcast is only possible if the instruction has a form with a broadcast
+    memory operand; report it and continue without the broadcast to avoid
+    follow-up errors }
+  for i := 1 to ops do
+    if (operands[i].Opr.Typ in [OPR_REFERENCE, OPR_LOCAL]) and
+       (tx86operand(operands[i]).vbcst <> 0) and
+       (MemRefInfo(opcode).MemRefSizeBCST = msbUnknown) then
+    begin
+      Message1(asmr_e_broadcast_not_supported, std_op2str[opcode]);
+      tx86operand(operands[i]).vbcst := 0;
+      tx86operand(operands[i]).vopext := tx86operand(operands[i]).vopext and not(OTVE_VECTOR_BCST or OTVE_VECTOR_BCST_MASK);
+    end;
+
   ExistsMemRefNoSize := false;
   ExistsMemRef       := false;
   ExistsConstNoSize  := false;
@@ -534,6 +613,7 @@ begin
           if ExistsBCST then
           begin
             case MemRefInfo(opcode).MemRefSizeBCST of
+              msbBCST16: memrefsize := 16;
               msbBCST32: memrefsize := 32;
               msbBCST64: memrefsize := 64;
               else
@@ -907,6 +987,10 @@ begin
                   if ExistsBCST then
                   begin
                     case MemRefInfo(opcode).MemRefSizeBCST of
+                      msbBCST16: begin
+                                   tx86operand(operands[i]).opsize := S_W;
+                                   tx86operand(operands[i]).size   := OS_16;
+                                 end;
                       msbBCST32: begin
                                    tx86operand(operands[i]).opsize := S_L;
                                    tx86operand(operands[i]).size   := OS_32;
@@ -1383,7 +1467,7 @@ begin
                      else
                       begin
                         { if no register then take the opsize (which is available with ATT),
-                          if not availble then give an error }
+                          if not available then give an error }
                         if opsize<>S_NO then
                           tx86operand(operands[i]).opsize:=opsize
                         else
@@ -1484,6 +1568,8 @@ begin
                Message2(asmr_e_mismatch_broadcasting_elements, '1to' + bcst1, '1to' + bcst2);
           16: if not(bt1to16 in MemRefInfo(opcode).BCSTTypes) then
                Message2(asmr_e_mismatch_broadcasting_elements, '1to' + bcst1, '1to' + bcst2);
+          32: if not(bt1to32 in MemRefInfo(opcode).BCSTTypes) then
+               Message2(asmr_e_mismatch_broadcasting_elements, '1to' + bcst1, '1to' + bcst2);
         end;
       end
       else if MemRefInfo(opcode).BCSTXMMMultiplicator * multiplicator <> vbcst then
@@ -1549,7 +1635,7 @@ procedure Tx86Instruction.SetInstructionOpsize;
               end;
             end;
 
-            result := true;  
+            result := true;
 	  end
           else if MemRefSize in MemRefMultiples - [msiVMemMultiple] then
           begin
@@ -1725,7 +1811,7 @@ begin
   else
     exit;
   end;
-  { Handle the BW,BL,WL separatly }
+  { Handle the BW,BL,WL separately }
   sizeerr:=false;
   { special push/pop selector case }
   if ((opcode=A_PUSH) or
@@ -2265,6 +2351,7 @@ begin
                 OTVE_VECTOR_BCST4: s := s + ' {1to4}';
                 OTVE_VECTOR_BCST8: s := s + ' {1to8}';
                OTVE_VECTOR_BCST16: s := s + ' {1to16}';
+               OTVE_VECTOR_BCST32: s := s + ' {1to32}';
              end;
 
             if vopext and OTVE_VECTOR_ER = OTVE_VECTOR_ER then

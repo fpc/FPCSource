@@ -86,7 +86,7 @@ interface
           id          : tasm;
           idtxt       : string[17];
           asmbin      : string[16];
-          asmcmd      : string[138];
+          asmcmd      : string[154];
           supported_targets : set of tsystem;
           flags        : set of tasmflags;
           labelprefix : string[3];
@@ -161,7 +161,7 @@ interface
                                                 // The original result (if it exists) is passed as an extra parameter
             tf_no_backquote_support,
             { do not generate an object file when smartlinking is turned on,
-              this is usefull for architectures which require a small code footprint }
+              this is useful for architectures which require a small code footprint }
             tf_no_objectfiles_when_smartlinking,
             { indicates that the default value of the ts_cld target switch is 'on' for this target }
             tf_cld,
@@ -174,22 +174,23 @@ interface
             tf_use_psabieh,
             { use high level cfi directives to generate call frame information }
             tf_use_hlcfi,
-            { supports symbol order file (to ensure symbols in vectorised sections are kept in the correct order) }
+            { supports symbol order file (to ensure symbols in vectored sections are kept in the correct order) }
             tf_supports_symbolorderfile,
             { supports hidden/private extern symbols: visible across object files, but local/private in exe/library }
             tf_supports_hidden_symbols,
             { units are initialized by direct calls and not table driven,
               in particular for a small amount of units, this results in smaller
               executables }
-            tf_init_final_units_by_calls
+            tf_init_final_units_by_calls,
+            { indicates that the default value of the ts_wasm_threads target switch is 'on' for this target }
+            tf_wasm_threads
        );
-
        psysteminfo = ^tsysteminfo;
        { using packed causes bus errors on processors which require alignment }
        tsysteminfo = record
           system       : tsystem;
-          name         : string[39];
-          shortname    : string[12];
+          name         : string[88];
+          shortname    : string[14];
           flags        : set of tsystemflags;
           cpu          : tsystemcpu;
           unit_env     : string[16];
@@ -265,6 +266,7 @@ interface
                        system_riscv32_linux,system_riscv64_linux,system_xtensa_linux,system_loongarch64_linux];
        systems_dragonfly = [system_x86_64_dragonfly];
        systems_freebsd = [system_aarch64_freebsd,
+                          system_powerpc64_freebsd,
                           system_i386_freebsd,
                           system_x86_64_freebsd];
        systems_netbsd  = [system_i386_netbsd,
@@ -296,7 +298,8 @@ interface
        systems_darwin = systems_ios + systems_iphonesim + systems_macosx;
 
        { all WebAssembly systems }
-       systems_wasm = [system_wasm32_embedded,system_wasm32_wasi];
+       systems_wasm = [system_wasm32_embedded,system_wasm32_wasip1,system_wasm32_wasip1threads,
+                       system_wasm32_wasip2];
 
        {all solaris systems }
        systems_solaris = [system_sparc_solaris, system_i386_solaris,
@@ -354,7 +357,7 @@ interface
          some newer instructions (like CMOVcc or PREFECTXXX) lead to troubles,
          related to OS or emulator lack of support. }
        systems_i386_default_486 = [system_i386_go32v2, system_i386_watcom,
-                                   system_i386_emx, system_i386_wdosx, 
+                                   system_i386_emx, system_i386_wdosx,
                                    system_i386_beos, system_i386_netware,
                                    system_i386_netwlibc, system_i386_symbian];
 
@@ -398,7 +401,8 @@ interface
                                    system_riscv32_linux,system_riscv64_linux,
                                    system_aarch64_win64,
                                    system_z80_zxspectrum,system_z80_msxdos,
-                                   system_wasm32_wasi,system_loongarch64_linux
+                                   system_wasm32_wasip1,system_wasm32_wasip1threads,system_wasm32_wasip2,
+                                   system_loongarch64_linux,system_mipsel_ps1
                                   ]+systems_darwin+systems_amigalike;
 
        { all systems that use the PE+ header in the PE/COFF file
@@ -424,6 +428,9 @@ interface
          system_jvm_java32,
          system_jvm_android32
        ];
+
+       { all systems based on the PlayStation 1 }
+       systems_ps1 = [system_mipsel_ps1];
 
        { all systems where typed constants have to be translated into node
          trees that initialise the data instead of into data sections }
@@ -466,6 +473,9 @@ interface
 
        systems_support_uf2 = [system_arm_embedded,system_avr_embedded,system_mipsel_embedded,system_xtensa_embedded];
 
+       { x86_64 systems that use the Win64 ABI instead of the SysV one }
+       systems_win64_abi = [system_x86_64_win64];
+
        { all internal COFF writers }
        asms_int_coff = [as_arm_pecoffwince,as_x86_64_pecoff,as_i386_pecoffwince,
                         as_i386_pecoffwdosx,as_i386_pecoff,as_i386_coff];
@@ -495,20 +505,27 @@ interface
          (name: 'EABIHF' ; supported:{$if defined(arm)}true{$else}false{$endif}),
          (name: 'OLDWIN32GNU'; supported:{$ifdef I386}true{$else}false{$endif}),
          (name: 'AARCH64IOS'; supported:{$ifdef aarch64}true{$else}false{$endif}),
-         (name: 'RISCVHF'; supported:{$if defined(riscv32) or defined(riscv64)}true{$else}false{$endif}),
-         (name: 'RISCV32ILP'; supported:{$if defined(riscv32)}true{$else}false{$endif}),
-         (name: 'RISCV32ILPF'; supported:{$if defined(riscv32)}true{$else}false{$endif}),
-         (name: 'RISCV32ILPD'; supported:{$if defined(riscv32)}true{$else}false{$endif}),
-         (name: 'RISCV64LP'; supported:{$if defined(riscv64)}true{$else}false{$endif}),
-         (name: 'RISCV64LPF'; supported:{$if defined(riscv64)}true{$else}false{$endif}),
-         (name: 'RISCV64LPD'; supported:{$if defined(riscv64)}true{$else}false{$endif}),
+         (name: 'ILP32'; supported:{$if defined(riscv32)}true{$else}false{$endif}),
+         (name: 'ILP32F'; supported:{$if defined(riscv32)}true{$else}false{$endif}),
+         (name: 'ILP32D'; supported:{$if defined(riscv32)}true{$else}false{$endif}),
+         (name: 'ILP32E'; supported:{$if defined(riscv32)}true{$else}false{$endif}),
+         (name: 'LP64'; supported:{$if defined(riscv64)}true{$else}false{$endif}),
+         (name: 'LP64F'; supported:{$if defined(riscv64)}true{$else}false{$endif}),
+         (name: 'LP64D'; supported:{$if defined(riscv64)}true{$else}false{$endif}),
+         (name: 'LP64Q'; supported:{$if defined(riscv64)}true{$else}false{$endif}),
          (name: 'LINUX386_SYSV'; supported:{$if defined(i386)}true{$else}false{$endif}),
          (name: 'WINDOWED'; supported:{$if defined(xtensa)}true{$else}false{$endif}),
          (name: 'CALL0'; supported:{$if defined(xtensa)}true{$else}false{$endif}),
          (name: 'O32'; supported:{$if defined(mips)}true{$else}false{$endif}),
          (name: 'N32'; supported:{$if defined(mips)}true{$else}false{$endif}),
          (name: 'O64'; supported:{$if defined(mips)}true{$else}false{$endif}),
-         (name: 'N64'; supported:{$if defined(mips)}true{$else}false{$endif})
+         (name: 'N64'; supported:{$if defined(mips)}true{$else}false{$endif}),
+         (name: 'LP64S'; supported:{$if defined(loongarch64)}true{$else}false{$endif}),
+         (name: 'LP64F'; supported:{$if defined(loongarch64)}true{$else}false{$endif}),
+         (name: 'LP64D'; supported:{$if defined(loongarch64)}true{$else}false{$endif}),
+         (name: 'LP32S'; supported:{$if defined(loongarch32)}true{$else}false{$endif}),
+         (name: 'LP32F'; supported:{$if defined(loongarch32)}true{$else}false{$endif}),
+         (name: 'LP32D'; supported:{$if defined(loongarch32)}true{$else}false{$endif})
        );
 
        cgbackend2str: array[tcgbackend] of ansistring = (
@@ -553,8 +570,8 @@ interface
        target_res  : tresinfo;
        target_dbg  : tdbginfo;
        target_cpu_string,
-       target_os_string   : string[12]; { for rtl/<X>/,fcl/<X>/, etc. }
-       target_full_string : string[24];
+       target_os_string   : string[14]; { for rtl/<X>/,fcl/<X>/, etc. }
+       target_full_string : string[28];
 
     function set_target(t:tsystem):boolean;
     function set_target_asm(t:tasm):boolean;
@@ -592,21 +609,6 @@ implementation
 {$ifdef FreeBSD}
 function GetOSRelDate:Longint;
 
-{ FPSysCtl first argument was of type pchar
-  up to commit 35566 from 2017/03/11 
-  and corrected to pcint in that commit.
-  But the following code needs to work with
-  both old 3.0.X definition and new definition using pcint type.
-  Problem solved using a special type called
-  FPSysCtlFirstArgType. }
-{$if defined(VER3_0_0) or defined(VER3_0_2)}  
-type
-  FPSysCtlFirstArgType = PChar;
-{$else}
-type
-  FPSysCtlFirstArgType = pcint;
-{$endif}  
-
 var
         mib  : array[0..1] of cint;
         rval : cint;
@@ -623,7 +625,7 @@ Begin
         mib[1] := KERN_OSRELDATE;
         len    := 4;
         oerrno:= fpgeterrno;
-        if (FPsysctl(FPSysCtlFirstArgType(@mib), 2, pchar(@v), @len, NIL, 0) = -1) Then
+        if (FPsysctl(pcint(@mib), 2, pchar(@v), @len, NIL, 0) = -1) Then
              Begin
                 if (fpgeterrno = ESysENOMEM) Then
                         fpseterrno(oerrno);
@@ -937,6 +939,10 @@ begin
     default_target(system_i386_linux);
     {$define default_target_set}
    {$endif}
+   {$ifdef MSWindows}
+    default_target(system_i386_win32);
+    {$define default_target_set}
+   {$endif}
    {$ifdef freebsd}
     default_target(system_i386_freebsd);
     {$define default_target_set}
@@ -1064,6 +1070,10 @@ begin
      default_target(system_powerpc64_aix);
      {$define default_target_set}
     {$endif}
+    {$ifdef freebsd}
+     default_target(system_powerpc64_freebsd);
+     {$define default_target_set}
+    {$endif}
   {$endif cpupowerpc64}
   {$ifndef default_target_set}
     default_target(system_powerpc64_linux);
@@ -1189,7 +1199,7 @@ begin
 {$endif aarch64}
 
 {$ifdef wasm32}
-  default_target(system_wasm32_wasi);
+  default_target(system_wasm32_wasip1);
 {$endif wasm32}
 
 {$ifdef z80}

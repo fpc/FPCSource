@@ -14,7 +14,7 @@
  **********************************************************************
 
  Working:
-   Sample bitdepth: 1, 4, 8, 12, 16
+   Sample bitdepth: 1, 4, 8, 12, 16, 32-float, 64-float
    Color format: black and white, grayscale, RGB, colormap
    Alpha channel: none, premultiplied, separated
    Compression: packbits, LZW, deflate
@@ -68,6 +68,10 @@ type
   TFPReaderTiff = class(TFPCustomImageReader)
   private
     FCheckIFDOrder: TTiffCheckIFDOrder;
+    FDefaultMinSampleValue: Double;
+    FDefaultMaxSampleValue: Double;
+    FMinSampleValue: Double;
+    FMaxSampleValue: Double;
     FFirstIFDStart: SizeUInt;
     FOnCreateImage: TTiffCreateCompatibleImgEvent;
     {$ifdef FPC_Debug_Image}
@@ -78,6 +82,7 @@ type
     fStartPos: SizeUInt;
     s: TStream;
     FBigTiff: Boolean;
+    FNextFrame: Integer;
 
   protected
     function GetImages(Index: integer): TTiffIFD;
@@ -120,7 +125,11 @@ type
     function ReadEntryString: AnsiString;
     procedure InternalRead(Str: TStream; AnImage: TFPCustomImage); override;
     function InternalCheck(Str: TStream): boolean; override;
+    class function InternalSize(Stream: TStream): TPoint; override;
     procedure DoCreateImage(ImgFileDir: TTiffIFD); virtual;
+    function InternalBeginFrames(Str: TStream): TFPFramesInfo; override;
+    function InternalReadFrame(Str: TStream; Img: TFPCustomImage; var aInfo: TFPFrameInfo): Boolean; override;
+    procedure InternalEndFrames(Str: TStream); override;
   public
     constructor Create; override;
     destructor Destroy; override;
@@ -133,6 +142,8 @@ type
     property OnCreateImage: TTiffCreateCompatibleImgEvent read FOnCreateImage
                                                           write FOnCreateImage;
     property CheckIFDOrder: TTiffCheckIFDOrder read FCheckIFDOrder write FCheckIFDOrder; //check order of IFD entries or not
+    property DefaultMinSampleValue: Double read FDefaultMinSampleValue write FDefaultMinSampleValue;
+    property DefaultMaxSampleValue: Double read FDefaultMaxSampleValue write FDefaultMaxSampleValue;
     function FirstImg: TTiffIFD;
     function GetBiggestImage: TTiffIFD;
     function ImageCount: integer;
@@ -204,7 +215,7 @@ begin
   Msg:=Msg+' at position '+IntToStr(s.Position);
   if fStartPos>0 then
     Msg:=Msg+' (TiffPosition='+IntToStr(fStartPos)+')';
-  raise Exception.Create(Msg);
+  raise FPImageException.Create(Msg);
 end;
 
 function TFPReaderTiff.GetImages(Index: integer): TTiffIFD;
@@ -257,7 +268,7 @@ begin
 
   RegularSampleCnt := SampleCnt - ExtraSampleCnt;
 
-  for i:=0 to ExtraSampleCnt-1 do begin
+  for i:=0 to Integer(ExtraSampleCnt)-1 do begin
     if ExtraSamples[i] in [1, 2] then begin
       AlphaChannel := RegularSampleCnt+i;
       PremultipliedAlpha:= ExtraSamples[i]=1;
@@ -267,13 +278,18 @@ begin
 
   ReAllocMem(ExtraSamples, 0);  //end of extra samples
 
-  for i:=0 to SampleCnt-1 do begin
-    if SampleBits[i]>16 then
-      TiffError('Samples bigger than 16 bit not supported');
-    if not (SampleBits[i] in [1, 4, 8, 12, 16]) then
-      TiffError('Only samples of 1, 4, 8, 12 and 16 bit are supported');
-    if (i <> 0) and ((SampleBits[i] = 1) xor (SampleBits[0] = 1)) then
-      TiffError('Cannot mix 1 bit samples with other sample sizes');
+  for i:=0 to Integer(SampleCnt)-1 do begin
+    if IFD.SampleFormat = TiffSampleFormatIEEEFloat then begin
+      if not (SampleBits[i] in [32, 64]) then
+        TiffError('Float samples must be 32 or 64 bit, but found '+IntToStr(SampleBits[i]));
+    end else begin
+      if SampleBits[i]>16 then
+        TiffError('Samples bigger than 16 bit not supported');
+      if not (SampleBits[i] in [1, 4, 8, 12, 16]) then
+        TiffError('Only samples of 1, 4, 8, 12 and 16 bit are supported');
+      if (i <> 0) and ((SampleBits[i] = 1) xor (SampleBits[0] = 1)) then
+        TiffError('Cannot mix 1 bit samples with other sample sizes');
+    end;
     inc(SampleBitsPerPixel, SampleBits[i]);
   end;
 
@@ -425,12 +441,16 @@ begin
   end;
   if IFD.PageName<>'' then
     CurImg.Extra[TiffPageName]:=IFD.PageName;
+  CurImg.Metadata[MetaICC]:=IFD.ICCProfile;
+  CurImg.Metadata[MetaXMP]:=IFD.XMP;
   if IFD.ImageIsThumbNail then
     CurImg.Extra[TiffIsThumbnail]:='1';
   if IFD.ImageIsMask then
     CurImg.Extra[TiffIsMask]:='1';
   if IFD.Compression<>TiffCompressionNone then
     CurImg.Extra[TiffCompression]:=IntToStr(IFD.Compression);
+  if IFD.SampleFormat<>TiffSampleFormatUnsignedInteger then
+    CurImg.Extra[TiffSampleFormat]:=IntToStr(IFD.SampleFormat);
 
   {$ifdef FPC_Debug_Image}
   if Debug then
@@ -444,6 +464,10 @@ procedure TFPReaderTiff.ReadImgValue(BitCount: Word;
 var
   BitNumber: byte;
   Byte1, Byte2: byte;
+  FloatValue: Double;
+  RawSingle: DWord;
+  RawDouble: QWord;
+  MinVal, MaxVal, Range: Double;
 begin
   case BitCount of
   1:
@@ -510,6 +534,44 @@ begin
       Value:=FixEndian(PCUInt16(Run)^);
       inc(Run,2);
       if Predictor = 2 then Value := (LastValue+Value) and $ffff;
+      LastValue:=Value;
+    end;
+  32:
+    begin
+      // 32-bit IEEE float
+      RawSingle:=FixEndian(PDWord(Run)^);
+      FloatValue:=PSingle(@RawSingle)^;
+      inc(Run,4);
+      MinVal:=FMinSampleValue;
+      MaxVal:=FMaxSampleValue;
+      Range:=MaxVal-MinVal;
+      if Range<>0 then
+        FloatValue:=(FloatValue-MinVal)/Range
+      else
+        FloatValue:=0;
+      if FloatValue<0 then FloatValue:=0;
+      if FloatValue>1 then FloatValue:=1;
+      Value:=Round(FloatValue*$FFFF);
+      LastValue:=Value;
+    end;
+  64:
+    begin
+      // 64-bit IEEE float
+      RawDouble:=PQWord(Run)^;
+      if FReverseEndian then
+        RawDouble:=SwapEndian(RawDouble);
+      FloatValue:=PDouble(@RawDouble)^;
+      inc(Run,8);
+      MinVal:=FMinSampleValue;
+      MaxVal:=FMaxSampleValue;
+      Range:=MaxVal-MinVal;
+      if Range<>0 then
+        FloatValue:=(FloatValue-MinVal)/Range
+      else
+        FloatValue:=0;
+      if FloatValue<0 then FloatValue:=0;
+      if FloatValue>1 then FloatValue:=1;
+      Value:=Round(FloatValue*$FFFF);
       LastValue:=Value;
     end;
   end;
@@ -617,7 +679,10 @@ var
 begin
   Result:=false;
 
-  s.Read(TIFHeader, sizeof(TTiffHeader));
+  if s.Read(TIFHeader, sizeof(TTiffHeader))<>sizeof(TTiffHeader) then
+    if QuickTest
+    then exit
+    else TiffError('TIFF header too short');
 
   if TIFHeader.ByteOrder=TIFF_ByteOrderBIG
   then BigEndian:=true
@@ -634,8 +699,8 @@ begin
   {$endif}
 
   FBigTiff:=false;
-  case TIFHeader.Version of
-  42 : IFDStart:=TIFHeader.IFDStart;
+  case FixEndian(TIFHeader.Version) of
+  42 : IFDStart:=FixEndian(TIFHeader.IFDStart);
   43 : {$ifdef CPU64}
        begin
          IFDStart:=ReadQWord;
@@ -668,6 +733,8 @@ begin
   Result:=0;
   SetStreamPos(Start);
   IFD.IFDStart:=Start;
+  IFD.MinSampleValue:=FDefaultMinSampleValue;
+  IFD.MaxSampleValue:=FDefaultMaxSampleValue;
 
   if FBigTiff
   then Count:=ReadQWord
@@ -723,6 +790,25 @@ var
   function GetPos: SizeUInt;
   begin
      Result:=SizeUInt(s.Position-fStartPos-2)
+  end;
+
+  // Returns the bytes of the values of the entry.
+  function ReadEntryBytes: TBytes;
+  var
+    lType: Word;
+    lCount: SizeUInt;
+    lBuffer: Pointer;
+    lBytes: PtrUInt;
+  begin
+    Result:=nil;
+    ReadValues(GetPos,lType,lCount,lBuffer,lBytes);
+    try
+      SetLength(Result,lBytes);
+      if lBytes>0 then
+        Move(lBuffer^,Result[0],lBytes);
+    finally
+      FreeMem(lBuffer);
+    end;
   end;
 
 begin
@@ -1048,18 +1134,32 @@ begin
     end;
   280:
     begin
-      // MinSampleValue
+      // MinSampleValue (one per sample, use first)
+      ReadShortValues(GetPos,WordBuffer,Count);
+      try
+        if Count>=1 then
+          IFD.MinSampleValue:=WordBuffer[0];
+      finally
+        ReAllocMem(WordBuffer,0);
+      end;
       {$ifdef FPC_Debug_Image}
       if Debug then
-        writeln('TFPReaderTiff.ReadDirectoryEntry Tag 280: skipping MinSampleValue');
+        writeln('TFPReaderTiff.ReadDirectoryEntry Tag 280: MinSampleValue=',IFD.MinSampleValue:0:6);
       {$endif}
     end;
   281:
     begin
-      // MaxSampleValue
+      // MaxSampleValue (one per sample, use first)
+      ReadShortValues(GetPos,WordBuffer,Count);
+      try
+        if Count>=1 then
+          IFD.MaxSampleValue:=WordBuffer[0];
+      finally
+        ReAllocMem(WordBuffer,0);
+      end;
       {$ifdef FPC_Debug_Image}
       if Debug then
-        writeln('TFPReaderTiff.ReadDirectoryEntry Tag 281: skipping MaxSampleValue');
+        writeln('TFPReaderTiff.ReadDirectoryEntry Tag 281: MaxSampleValue=',IFD.MaxSampleValue:0:6);
       {$endif}
     end;
   282:
@@ -1334,6 +1434,21 @@ begin
       end;
       {$endif}
     end;
+  339:
+    begin
+      // SampleFormat (one per sample, use first)
+      ReadShortValues(GetPos,WordBuffer,Count);
+      try
+        if Count>=1 then
+          IFD.SampleFormat:=WordBuffer[0];
+      finally
+        ReAllocMem(WordBuffer,0);
+      end;
+      {$ifdef FPC_Debug_Image}
+      if Debug then
+        writeln('TFPReaderTiff.ReadDirectoryEntry Tag 339: SampleFormat=',IFD.SampleFormat);
+      {$endif}
+    end;
   347:
     begin
       // ToDo: JPEGTables
@@ -1434,7 +1549,7 @@ begin
     end;
   529:
     begin
-      //MaxM: is correct to Read 3 Rational in sequense??? TEST
+      //MaxM: is correct to Read 3 Rational in sequence??? TEST
       Value:=ReadEntryRational;
       if Value.Denominator>0
       then IFD.YCbCr_LumaRed :=Value.Numerator/Value.Denominator
@@ -1459,13 +1574,8 @@ begin
       {$endif}
     end;
   700:
-    begin
-      // ToDo: XMP
-      {$ifdef FPC_Debug_Image}
-      if Debug then
-        writeln('TFPReaderTiff.ReadDirectoryEntry Tag 700: skipping XMP');
-      {$endif}
-    end;
+    // XMP
+    IFD.XMP:=ReadEntryBytes;
   33432:
     begin
       // Copyright
@@ -1476,13 +1586,8 @@ begin
       {$endif}
     end;
   34675:
-    begin
-      // ToDo: ICC Profile
-      {$ifdef FPC_Debug_Image}
-      if Debug then
-        writeln('TFPReaderTiff.ReadDirectoryEntry Tag 34675: skipping ICC profile');
-      {$endif}
-    end;
+    // ICC Profile
+    IFD.ICCProfile:=ReadEntryBytes;
   else
     begin
       EntryType:=ReadWord;
@@ -1736,10 +1841,10 @@ begin
     ReadValues(StreamPos,EntryType,Count,p,ByteCount);
     if Count=0 then exit;
     Case EntryType of
-    3: begin // short
+    3: begin // short - expand to DWord for uniform access by callers
          GetMem(Buffer,SizeOf(DWord)*Count);
          for i:=0 to Count-1 do
-           PWord(Buffer)[i]:=FixEndian(PWord(p)[i]);
+           PDWord(Buffer)[i]:=FixEndian(PWord(p)[i]);
        end;
     4:begin // long
         Buffer:=p;
@@ -1973,7 +2078,7 @@ var
   CurByteCnt: PtrInt;
   Run: PByte;
   BitPos: Byte;
-  x, y, cx, cy, dx1,dy1, dx2,dy2, sx: integer;
+  x, y, cx, cy, c, r: integer;
   SampleBitsPerPixel: DWord;
   CurFPImg: TFPCustomImage;
   aContinue: Boolean;
@@ -1997,6 +2102,8 @@ var
 begin
   if (IFD.ImageWidth=0) or (IFD.ImageHeight=0) then
     exit;
+  FMinSampleValue:=IFD.MinSampleValue;
+  FMaxSampleValue:=IFD.MaxSampleValue;
 
   if IFD.PhotoMetricInterpretation=High(IFD.PhotoMetricInterpretation) then
     TiffError('missing PhotometricInterpretation');
@@ -2020,7 +2127,7 @@ begin
       TiffError('missing StripByteCounts');
   end;
 
-  if IFD.PlanarConfiguration > 1 then
+  if (IFD.PlanarConfiguration > 1) and (IFD.SamplesPerPixel > 1) then
      TiffError('Planar configuration not handled');
 
   {$ifdef FPC_Debug_Image}
@@ -2097,7 +2204,8 @@ begin
       if CurByteCnt<=0 then continue;
       ReAllocMem(Chunk,CurByteCnt);
       SetStreamPos(CurOffset);
-      s.Read(Chunk^,CurByteCnt);
+      if s.Read(Chunk^,CurByteCnt) <> CurByteCnt then
+        TiffError('Unexpected end of stream');
 
       // decompress
       if ChunkType=tctTile then
@@ -2147,47 +2255,27 @@ begin
       Progress(psRunning, 0, false, Rect(0,0,IFD.ImageWidth,ChunkTop), '', aContinue);
       if not aContinue then break;
 
-      // Orientation
-      if IFD.Orientation in [1..4] then begin
-        x:=ChunkLeft; y:=ChunkTop;
-        dy1 := 0; dx2 := 0;
-        case IFD.Orientation of
-        1: begin dx1:=1; dy2:=1; end;// 0,0 is left, top
-        2: begin x:=IFD.ImageWidth-x-1; dx1:=-1; dy2:=1; end;// 0,0 is right, top
-        3: begin x:=IFD.ImageWidth-x-1; dx1:=-1; y:=IFD.ImageHeight-y-1; dy2:=-1; end;// 0,0 is right, bottom
-        4: begin dx1:=1; y:=IFD.ImageHeight-y-1; dy2:=-1; end;// 0,0 is left, bottom
-        end;
-      end else begin
-        // rotated
-        x:=ChunkTop; y:=ChunkLeft;
-        dx1 := 0; dy2 := 0;
-        case IFD.Orientation of
-        5: begin dy1:=1; dx2:=1; end;// 0,0 is top, left (rotated)
-        6: begin dy1:=1; x:=IFD.ImageWidth-x-1; dx2:=-1; end;// 0,0 is top, right (rotated)
-        7: begin y:=IFD.ImageHeight-y-1; dy1:=-1; x:=IFD.ImageHeight-x-1; dx2:=-1; end;// 0,0 is bottom, right (rotated)
-        8: begin y:=IFD.ImageHeight-y-1; dy1:=-1; dx2:=1; end;// 0,0 is bottom, left (rotated)
-        end;
-      end;
-
-      //writeln('TFPReaderTiff.LoadImageFromStream Chunk ',ChunkIndex,' ChunkLeft=',ChunkLeft,' ChunkTop=',ChunkTop,' IFD.ImageWidth=',IFD.ImageWidth,' IFD.ImageHeight=',IFD.ImageHeight,' ChunkWidth=',ChunkWidth,' ChunkHeight=',ChunkHeight,' PaddingRight=',PaddingRight);
-      sx:=x;
+      // the stored pixel at column c, row r of the chunk goes to the image pixel x, y given by Orientation
       for cy:=0 to ChunkHeight-1 do begin
-        //writeln('TFPReaderTiff.LoadImageFromStream y=',y);
         Run:=Chunk+ChunkBytesPerLine*cy;
         BitPos := 0;
         InitColor;
-        x:=sx;
-
+        r:=ChunkTop+cy;
         for cx:=0 to ChunkWidth-1 do begin
+          c:=ChunkLeft+cx;
+          case IFD.Orientation of
+          2: begin x:=IFD.ImageWidth-c-1; y:=r; end;
+          3: begin x:=IFD.ImageWidth-c-1; y:=IFD.ImageHeight-r-1; end;
+          4: begin x:=c; y:=IFD.ImageHeight-r-1; end;
+          5: begin x:=r; y:=c; end;
+          6: begin x:=IFD.ImageHeight-r-1; y:=c; end;
+          7: begin x:=IFD.ImageHeight-r-1; y:=IFD.ImageWidth-c-1; end;
+          8: begin x:=r; y:=IFD.ImageWidth-c-1; end;
+          else
+            begin x:=c; y:=r; end;
+          end;
           CurFPImg.Colors[x,y]:= ReadNextColor(Run,BitPos);
-          // next column
-          inc(x,dx1);
-          inc(y,dy1);
         end;
-
-        // next line
-        inc(x,dx2);
-        inc(y,dy2);
       end;
       // next chunk
     end;
@@ -2237,6 +2325,8 @@ begin
   ErrorMsg:='';
   NewBuffer:=nil;
   try
+    if ExpectedCount > 256*1024*1024 then
+      TiffError('Decompressed data too large');
     NewCount:=ExpectedCount;
     if not DecompressDeflate(Buffer,Count,NewBuffer,NewCount,@ErrorMsg) then
       TiffError(ErrorMsg);
@@ -2261,18 +2351,23 @@ begin
   aContinue:=true;
   Progress(psStarting, 0, False, Rect(0,0,0,0), '', aContinue);
   if not aContinue then exit;
-  LoadHeaderFromStream(Str);
-  LoadIFDsFromStream;
+  try
+    LoadHeaderFromStream(Str);
+    LoadIFDsFromStream;
 
-  // find the biggest image
-  BestIFD := GetBiggestImage;
-  Progress(psRunning, 25, False, Rect(0,0,0,0), '', aContinue);
-  if not aContinue then exit;
+    // find the biggest image
+    BestIFD := GetBiggestImage;
+    Progress(psRunning, 25, False, Rect(0,0,0,0), '', aContinue);
+    if not aContinue then exit;
 
-  // read image
-  if Assigned(BestIFD) then begin
-    BestIFD.Img := AnImage;
-    LoadImageFromStream(BestIFD);
+    // read image
+    if Assigned(BestIFD) then begin
+      BestIFD.Img := AnImage;
+      LoadImageFromStream(BestIFD);
+    end;
+  except
+    on E: EReadError do
+      raise FPImageException.Create('TIFF data truncated: '+E.Message);
   end;
 
   // end
@@ -2293,15 +2388,246 @@ begin
   end;
 end;
 
+class function TFPReaderTIFF.InternalSize(Stream: TStream): TPoint;
+var
+  lFirstIFDStart: SizeUInt;
+  lStartPos: SizeUInt;
+  lReverseEndian: Boolean;
+  lBigTiff: Boolean = false;
+
+  function Read_Byte: Byte;
+  begin
+    Result := Stream.ReadByte;
+  end;
+
+  function Read_Word: Word;
+  begin
+    if lReverseEndian then
+      Result := SwapEndian(Stream.ReadWord)
+    else
+      Result := Stream.ReadWord;
+  end;
+
+  function Read_DWord: DWord;
+  begin
+    if lReverseEndian then
+      Result := SwapEndian(Stream.ReadDWord)
+    else
+      Result := Stream.ReadDWord;
+  end;
+
+  function Read_QWord: SizeUInt;
+  begin
+    {$ifdef CPU64}
+     if lReverseEndian then
+       Result := SwapEndian(Stream.ReadQWord)
+     else
+       Result := Stream.ReadQWord;
+    {$else}
+     if lReverseEndian then
+       Result := SwapEndian(Stream.ReadDWord)
+     else
+       Result := Stream.ReadDWord;
+    {$endif}
+  end;
+
+  function Read_EntryOffset: SizeUInt;
+  begin
+    if lBigTiff then
+      Result := Read_QWord
+    else
+      Result := Read_DWord;
+  end;
+
+  function Read_EntryUnsigned(out Value: DWord): Boolean;
+  var
+    EntryCount: SizeUInt;
+    EntryType: Word;
+  begin
+    Result := False;
+    Value := 0;
+    EntryType := Read_Word;
+    EntryCount := Read_EntryOffset;
+    if EntryCount<>1 then
+      exit;  // EntryCount = 1 expected
+
+    case EntryType of
+      1: begin
+          // byte: 8bit unsigned
+          Value := Read_Byte;
+        end;
+      3: begin
+          // short: 16bit unsigned
+          Value := Read_Word;
+        end;
+      4: begin
+          // long: 32bit unsigned long
+          Value := Read_DWord;
+        end;
+      else
+        exit;
+    end;
+
+    Result := true;
+  end;
+
+  function Read_TiffHeader(out IFDStart: SizeUInt): boolean;
+  var
+    BigEndian: Boolean;
+    TIFHeader: TTiffHeader;
+  begin
+    Result := false;
+
+    TifHeader := Default(TTiffHeader);
+    Stream.Read(TIFHeader, SizeOf(TTiffHeader));
+
+    if TIFHeader.ByteOrder = TIFF_ByteOrderBIG then
+      BigEndian := true
+    else
+    if TIFHeader.ByteOrder=TIFF_ByteOrderNOBIG then
+      BigEndian := false
+    else
+      exit;
+
+    lReverseEndian := {$ifdef FPC_BIG_ENDIAN}not{$endif} BigEndian;
+    lBigTiff := false;
+
+    if lReverseEndian then
+    begin
+      TifHeader.Version := SwapEndian(TifHeader.Version);
+      TifHeader.IFDStart := SwapEndian(TifHeader.IFDStart);
+    end;
+
+    // Offset to first IFD
+    case TIFHeader.Version of
+      42 : IFDStart := TIFHeader.IFDStart;
+      43 : {$ifdef CPU64}
+           begin
+             IFDStart:=Read_QWord;
+             lBigTiff:=true;
+           end;
+           {$else}
+             exit;  // Big Tiff supported only on 64 bit architecture
+           {$endif}
+      else exit;
+    end;
+    Result := true;
+  end;
+
+  function Load_HeaderFromStream: Boolean;
+  begin
+    lFirstIFDStart := 0;
+    lStartPos := Stream.Position;
+    Result := Read_TiffHeader(lFirstIFDStart);
+  end;
+
+  function Read_SizeFromIFD(IFDStart: SizeUInt): TPoint;
+  var
+    Count: SizeUInt;
+    i: Integer;
+    entryTag: Word = 0;
+    p: Int64;
+    value: DWord;
+  begin
+    Result := Point(-1, -1);
+
+    Stream.Position := Int64(IFDStart) + lStartPos;
+
+    if lBigTiff then
+      Count := Read_QWord
+    else
+      Count := Read_Word;
+
+    p := Stream.Position;
+    for i:=1 to Count do begin
+      entryTag := Read_Word;
+      case entryTag of
+        256: if Read_EntryUnsigned(value) then Result.X := value else exit;
+        257: if Read_EntryUnsigned(value) then Result.Y := value else exit;
+      end;
+      if (Result.X > -1) and (Result.Y > -1) then
+        exit;
+      if lBigTiff then
+        inc(p, 20)
+      else
+        inc(p, 12);
+      Stream.Position := p;
+    end;
+  end;
+
+begin
+  if Load_HeaderFromStream then
+    Result := Read_SizeFromIFD(lFirstIFDStart)
+  else
+    Result := Point(-1, -1);
+end;
+
 procedure TFPReaderTiff.DoCreateImage(ImgFileDir: TTiffIFD);
 begin
   if Assigned(OnCreateImage) then
     OnCreateImage(Self,ImgFileDir);
 end;
 
+function TFPReaderTiff.InternalBeginFrames(Str: TStream): TFPFramesInfo;
+begin
+  Clear;
+  FNextFrame:=0;
+  try
+    LoadHeaderFromStream(Str);
+    LoadIFDsFromStream;
+  except
+    on E: EReadError do
+      raise FPImageException.Create('TIFF data truncated: '+E.Message);
+  end;
+  Result:=DefaultFramesInfo;
+  Result.FrameCount:=ImageCount;
+  if ImageCount>0 then
+    if Images[0].Orientation in [5..8] then
+    begin
+      Result.Width:=Images[0].ImageHeight;
+      Result.Height:=Images[0].ImageWidth;
+    end
+    else
+    begin
+      Result.Width:=Images[0].ImageWidth;
+      Result.Height:=Images[0].ImageHeight;
+    end;
+end;
+
+function TFPReaderTiff.InternalReadFrame(Str: TStream; Img: TFPCustomImage;
+  var aInfo: TFPFrameInfo): Boolean;
+var
+  IFD: TTiffIFD;
+begin
+  Result:=FNextFrame<ImageCount;
+  if not Result then exit;
+  IFD:=Images[FNextFrame];
+  Inc(FNextFrame);
+  IFD.Img:=Img;
+  try
+    LoadImageFromStream(IFD);
+  except
+    on E: EReadError do
+      raise FPImageException.Create('TIFF data truncated: '+E.Message);
+  end;
+  if IFD.ImageIsThumbNail or IFD.ImageIsMask then
+    aInfo.Kind:=fkVariant
+  else
+    aInfo.Kind:=fkPage;
+  aInfo.Name:=IFD.PageName;
+end;
+
+procedure TFPReaderTiff.InternalEndFrames(Str: TStream);
+begin
+  ReleaseStream;
+end;
+
 constructor TFPReaderTiff.Create;
 begin
+  inherited Create;
   ImageList:=TFPList.Create;
+  FDefaultMinSampleValue:=0.0;
+  FDefaultMaxSampleValue:=1.0;
 end;
 
 destructor TFPReaderTiff.Destroy;
@@ -2355,6 +2681,8 @@ begin
     -127..-1: begin inc(NewCount,1-n); inc(p,2);   end; // copy the next byte 1-n times
     else inc(p); // noop
     end;
+    if p>EndP then
+      raise FPImageException.Create('PackBits data truncated');
   end;
 
   // decompress
@@ -2369,7 +2697,6 @@ begin
       begin
         // copy the next n+1 bytes
         i:=n+1;
-        inc(NewCount,i);
         inc(p);
         System.Move(p^,d^,i);
         inc(p,i);
@@ -2379,7 +2706,6 @@ begin
       begin
         // copy the next byte 1-n times
         i:=1-n;
-        inc(NewCount,i);
         inc(p);
         n:=p^;
         for j:=0 to i-1 do
@@ -2419,7 +2745,7 @@ var
 
   procedure Error(const Msg: string);
   begin
-    raise Exception.Create(Msg);
+    raise FPImageException.Create(Msg);
   end;
 
   function GetNextCode: Word;

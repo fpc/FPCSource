@@ -663,7 +663,7 @@
      TCHARSETINFO = CHARSETINFO;
      PCHARSETINFO = ^CHARSETINFO;
 
-     {CHOOSECOLOR = record confilcts with function ChooseColor }
+     {CHOOSECOLOR = record conflicts with function ChooseColor }
      TCHOOSECOLOR = record
           lStructSize : DWORD;
           hwndOwner : HWND;
@@ -935,7 +935,7 @@
      tagINITCOMMONCONTROLSEX = record
           dwSize:DWORD;             // size of this structure
           dwICC:DWORD;              // flags indicating which classes to be initialized
-        end;  
+        end;
      TINITCOMMONCONTROLSEX=tagINITCOMMONCONTROLSEX;
      LPINITCOMMONCONTROLSEX=^tagINITCOMMONCONTROLSEX;
 
@@ -1132,7 +1132,7 @@
 // Context Frame
 //
 //  This frame has a several purposes: 1) it is used as an argument to
-//  NtContinue, 2) is is used to constuct a call frame for APC delivery,
+//  NtContinue, 2) is is used to construct a call frame for APC delivery,
 //  and 3) it is used in the user level thread creation routines.
 //
 //  The layout of the record conforms to a standard call frame.
@@ -1196,7 +1196,7 @@
 //  N.B. This frame must be exactly a multiple of 16 bytes in length.
 //
 //  This frame has a several purposes: 1) it is used as an argument to
-//  NtContinue, 2) it is used to constuct a call frame for APC delivery,
+//  NtContinue, 2) it is used to construct a call frame for APC delivery,
 //  3) it is used to construct a call frame for exception dispatching
 //  in user mode, and 4) it is used in the user level thread creation
 //  routines.
@@ -1730,7 +1730,7 @@
 
           BrT0    : ULONGLONG;         // branch registers (b6-b7) - temporary (volatile)
           BrT1    : ULONGLONG;
-          // iA32 related Interger registers
+          // iA32 related Integer registers
           SegCSD  : ULONGLONG;         // iA32 CSDescriptor (Ar25)
           SegSSD  : ULONGLONG;         // iA32 SSDescriptor (Ar26)
 
@@ -2928,10 +2928,19 @@
      TLOGBRUSH = LOGBRUSH;
      PLOGBRUSH = ^LOGBRUSH;
 
+     LOGBRUSH32 = record
+       lbStyle: UINT;
+       lbColor: COLORREF;
+       lbHatch: ULONG;
+     end;
+     tagLOGBRUSH32 = LOGBRUSH32;
+     TLOGBRUSH32 = LOGBRUSH32;
+     PLOGBRUSH32 = ^LOGBRUSH32;
+
      EMRCREATEBRUSHINDIRECT = record
           emr : EMR;
           ihBrush : DWORD;
-          lb : LOGBRUSH;
+          lb : LOGBRUSH32;
        end;
      tagEMRCREATEBRUSHINDIRECT = EMRCREATEBRUSHINDIRECT;
      TEMRCREATEBRUSHINDIRECT = EMRCREATEBRUSHINDIRECT;
@@ -3131,6 +3140,19 @@
      TEXTLOGPEN = EXTLOGPEN;
      PEXTLOGPEN = ^EXTLOGPEN;
 
+     EXTLOGPEN32 = record
+       elpPenStyle: DWORD;
+       elpWidth: DWORD;
+       elpBrushStyle: UINT;
+       elpColor: COLORREF;
+       elpHatch: ULONG;
+       elpNumEntries: DWORD;
+       elpStyleEntry: array [0..0] of DWORD;
+     end;
+     tagEXTLOGPEN32 = EXTLOGPEN32;
+     TEXTLOGPEN32 = EXTLOGPEN32;
+     PEXTLOGPEN32 = ^EXTLOGPEN32;
+
      EMREXTCREATEPEN = record
           emr : EMR;
           ihPen : DWORD;
@@ -3138,7 +3160,7 @@
           cbBmi : DWORD;
           offBits : DWORD;
           cbBits : DWORD;
-          elp : EXTLOGPEN;
+          elp : EXTLOGPEN32;
        end;
      tagEMREXTCREATEPEN = EMREXTCREATEPEN;
      TEMREXTCREATEPEN = EMREXTCREATEPEN;
@@ -4326,8 +4348,8 @@
           rgbFg  : COLORREF;
           fStyle  : UINT;
           dwRop : DWORD;
-       end;  
-       
+       end;
+
      _IMAGELISTDRAWPARAMS=IMAGELISTDRAWPARAMS;
      PIMAGELISTDRAWPARAMS=^IMAGELISTDRAWPARAMS;
 
@@ -7705,6 +7727,7 @@ type
          2: (hi:HARDWAREINPUT);
      end;
     INPUT = tagINPUT;
+    TINPUT = tagINPUT;
     PINPUT = ^tagINPUT;
     LPINPUT = ^tagINPUT;
 

@@ -33,14 +33,15 @@ Type
   TCSSToken =  (
     ctkUNKNOWN,
     ctkEOF,
+    ctkINVALID,
     ctkWHITESPACE,
     ctkCOMMENT,
     ctkSEMICOLON,
-    ctkLPARENTHESIS,
+    ctkLPARENTHESIS, // round bracket
     ctkRPARENTHESIS,
-    ctkLBRACE,
+    ctkLBRACE, // curly bracket
     ctkRBRACE,
-    ctkLBRACKET,
+    ctkLBRACKET, // edged bracket
     ctkRBRACKET,
     ctkCOMMA,
     ctkEQUALS,
@@ -79,12 +80,9 @@ Type
     ctkPIPE,
     ctkPIPEEQUAL,
     ctkDOLLAR,
-    ctkDOLLAREQUAL,
-    ctkINVALID
+    ctkDOLLAREQUAL
    );
   TCSSTokens = Set of TCSSToken;
-
-  TCSSString = UTF8String;
 
 resourcestring
   SErrInvalidCharacter = 'Invalid character ''%s''';
@@ -96,31 +94,42 @@ resourcestring
 Type
   ECSSScanner = Class(ECSSException);
 
-  TLineReader = class
+  TCSSLineReader = class
+  protected
+    // 0-based byte offset of the next character to be read (i.e. the start of
+    // the line returned by the next ReadLine call).
+    function GetPosition: Integer; virtual; abstract;
   public
     function IsEOF: Boolean; virtual; abstract;
     function ReadLine: TCSSString; virtual; abstract;
+    property Position: Integer read GetPosition;
   end;
 
-  { TStreamLineReader }
+  { TCSSStreamLineReader }
 
-  TStreamLineReader = class(TLineReader)
+  TCSSStreamLineReader = class(TCSSLineReader)
   private
     FStream : TStream;
     Buffer : Array[0..1024] of Byte;
     FBufPos,
     FBufLen : Integer;
+    FBufStart : Integer; // 0-based stream offset of Buffer[0]
     procedure FillBuffer;
+  protected
+    function GetPosition: Integer; override;
   public
     Constructor Create(AStream : TStream);
     function IsEOF: Boolean; override;
     function ReadLine: TCSSString; override;
   end;
 
-  TFileLineReader = class(TLineReader)
+  TCSSFileLineReader = class(TCSSLineReader)
   private
     FTextFile: Text;
     FileOpened: Boolean;
+    FPosition: Integer; // 0-based offset of the start of the next line
+  protected
+    function GetPosition: Integer; override;
   public
     constructor Create(const AFilename: TCSSString);
     destructor Destroy; override;
@@ -130,24 +139,61 @@ Type
 
   { TCSSScanner }
 
-  TCSSScannerOption = (csoExtendedIdentifiers,csoReturnComments,csoReturnWhiteSpace);
+  TCSSScannerOption = (csoExtendedIdentifiers,csoReturnComments,csoReturnWhiteSpace,csoDisablePseudo);
   TCSSScannerOptions = set of TCSSScannerOption;
-  TCSSScannerWarnEvent = procedure(Sender: TObject; Msg: string) of object;
+  TCSSScannerWarnEvent = function(Sender: TObject; Msg: TCSSString; aRow, aCol: integer
+    ): boolean of object; // returns true to continue, false to raise an exception
+
+  // A line as delivered by the line reader, together with its stream offset.
+  TCSSScannerLine = record
+    Line: TCSSString;
+    LineStart: Integer; // 0-based stream offset of the start of Line
+  end;
+  TCSSScannerLines = array of TCSSScannerLine;
+
+  // Result of TCSSScanner.SearchStatementEndInCurLine
+  TCSSStatementEnd = (
+    cseUnknown, // the rest of the current line does not tell
+    cseLBrace,  // found a '{', i.e. the statement is a rule
+    cseEnd      // found a ';' or '}', i.e. the statement is a declaration
+    );
+
+  // Complete scanner position, see TCSSScanner.SaveState.
+  TCSSScannerState = record
+    Line: TCSSString;
+    TokenOfs: Integer; // offset of TokenStr within Line, -1 if TokenStr=nil
+    Row, LineStart: Integer;
+    Token: TCSSToken;
+    TokenString: TCSSString;
+    TokenRow, TokenCol, TokenPos: Integer;
+    PrevToken: TCSSToken;
+    Options: TCSSScannerOptions;
+  end;
 
   TCSSScanner = class
   private
-    FDisablePseudo: Boolean;
+    FPreviousToken: TCSSToken;
     FOnWarn: TCSSScannerWarnEvent;
     FOptions: TCSSScannerOptions;
-    FSourceFile: TLineReader;
+    FSourceFile: TCSSLineReader;
     FSourceFilename: TCSSString;
     FCurRow: Integer;
+    FCurLineStart: Integer; // 0-based stream offset of the start of FCurLine
+    FCurTokenRow: Integer;
+    FCurTokenColumn: Integer;
+    FCurTokenPos: Integer;
     FCurToken: TCSSToken;
     FCurTokenString: TCSSString;
     FCurLine: TCSSString;
-    TokenStr: PAnsiChar;
+    TokenStr: PCSSChar;
     FSourceStream : TStream;
     FOwnSourceFile : Boolean;
+    // The line reader cannot seek. To allow RestoreState to rewind across line
+    // boundaries the lines read since SaveState are recorded and served again.
+    FRecordLines: Boolean;
+    FRecordedLines: TCSSScannerLines; // lines fetched since SaveState
+    FPendingLines: TCSSScannerLines;  // lines to serve before reading the source
+    FPendingLinePos: Integer;
     function DoHash: TCSSToken;
     function DoIdentifierLike : TCSSToken;
     function DoInvalidChars : TCSSToken;
@@ -156,43 +202,56 @@ Type
     function DoNumericLiteral: TCSSToken;
     function DoSingleLineComment: TCSSToken;
     function DoStringLiteral: TCSSToken;
+    function DoStringEscape: TCSSToken;
     function DoWhiteSpace: TCSSToken;
     function EatBadURL: TCSSToken;
     Function DoUnicodeRange : TCSSTOKEN;
     function FetchLine: Boolean;
     function GetCurColumn: Integer;
-    function GetReturnComments: Boolean;
-    function GetReturnWhiteSpace: Boolean;
+    function GetOption(anOption: TCSSScannerOption): Boolean;
     function ReadUnicodeEscape: WideChar;
-    procedure SetReturnComments(AValue: Boolean);
-    procedure SetReturnWhiteSpace(AValue: Boolean);
-    class function UnknownCharToStr(C: AnsiChar): TCSSString;
+    procedure SetOption(anOption: TCSSScannerOption; const AValue: Boolean);
+    class function UnknownCharToStr(C: TCSSChar): TCSSString;
   protected
     procedure DoError(const Msg: TCSSString; Args: array of const); overload;
     procedure DoError(const Msg: TCSSString); overload;
     function DoFetchToken: TCSSToken; virtual;
   public
-    constructor Create(ALineReader: TLineReader);
+    constructor Create(ALineReader: TCSSLineReader);
     constructor Create(AStream : TStream);
     destructor Destroy; override;
     procedure OpenFile(const AFilename: TCSSString);
     Function FetchToken: TCSSToken;
     function IsUTF8BOM: boolean;
-    Property ReturnComments : Boolean Read GetReturnComments Write SetReturnComments;
-    Property ReturnWhiteSpace : Boolean Read GetReturnWhiteSpace Write SetReturnWhiteSpace;
+    function SearchStatementEndInCurLine: TCSSStatementEnd;
+    // Speculative scanning: SaveState remembers the current position and starts
+    // recording lines, RestoreState rewinds to it, DropState commits.
+    function SaveState: TCSSScannerState;
+    procedure RestoreState(const aState: TCSSScannerState);
+    procedure DropState;
+    Property ReturnComments : Boolean Index csoReturnComments Read GetOption Write SetOption;
+    Property ReturnWhiteSpace : Boolean Index csoReturnWhiteSpace Read GetOption Write SetOption;
     Property Options : TCSSScannerOptions Read FOptions Write FOptions;
-    property SourceFile: TLineReader read FSourceFile;
+    property SourceFile: TCSSLineReader read FSourceFile;
     property CurFilename: TCSSString read FSourceFilename;
     property CurLine: TCSSString read FCurLine;
     property CurRow: Integer read FCurRow;
     property CurColumn: Integer read GetCurColumn;
+    property CurTokenRow: Integer read FCurTokenRow; // row of the start of the current token
+    property CurTokenColumn: Integer read FCurTokenColumn; // column of the start of the current token
+    property CurTokenPos: Integer read FCurTokenPos; // 0-based stream position of the start of the current token
     property CurToken: TCSSToken read FCurToken;
     property CurTokenString: TCSSString read FCurTokenString;
-    property DisablePseudo : Boolean Read FDisablePseudo Write FDisablePseudo;
-    property OnWarn: TCSSScannerWarnEvent read FOnWarn write FOnWarn;
+    property PreviousToken: TCSSToken read FPreviousToken;
+    property DisablePseudo : Boolean Index csoDisablePseudo Read GetOption Write SetOption;
+    property OnWarn: TCSSScannerWarnEvent read FOnWarn write FOnWarn; // if not set raise ECSSScanner
   end;
 
-function SafeFormat(const Fmt: string; const Args: array of const): string;
+function SafeFormat(const Fmt: TCSSString; const Args: array of const): TCSSString;
+// The text of the bytes of a stylesheet, which are read as UTF-8.
+function CSSStringOfBytes(const aBytes: RawByteString): TCSSString;
+// The bytes of the text of a stylesheet, written as UTF-8.
+function CSSBytesOfString(const aText: TCSSString): RawByteString;
 
 implementation
 
@@ -200,11 +259,11 @@ Const
   Alpha = ['A'..'Z','a'..'z'];
   Num   = ['0'..'9'];
   AlNum = Alpha+Num;
-  AlNumIden = Alpha+Num+['-'];
+  AlNumIden = AlNum+['-'];
   WhiteSpace = [' ',#9];
 
 type
-  TMessageArgs = array of string;
+  TMessageArgs = array of TCSSString;
 
 procedure CreateMsgArgs(var MsgArgs: TMessageArgs; const Args: array of const);
 var
@@ -281,7 +340,30 @@ begin
     {$endif}
 end;
 
-function SafeFormat(const Fmt: string; const Args: array of const): string;
+function CSSStringOfBytes(const aBytes: RawByteString): TCSSString;
+
+begin
+{$IF SIZEOF(CHAR)=1}
+  Result:=aBytes;
+{$ELSE}
+  Result:=UTF8Decode(aBytes);
+{$ENDIF}
+end;
+
+
+function CSSBytesOfString(const aText: TCSSString): RawByteString;
+
+begin
+{$IF SIZEOF(CHAR)=1}
+  Result:=aText;
+{$ELSE}
+  Result:=UTF8Encode(aText);
+{$ENDIF}
+end;
+
+
+function SafeFormat(const Fmt: TCSSString;
+  const Args: array of const): TCSSString;
 var
   MsgArgs: TMessageArgs;
   i: Integer;
@@ -302,7 +384,7 @@ begin
   end;
 end;
 
-constructor TFileLineReader.Create(const AFilename: TCSSString);
+constructor TCSSFileLineReader.Create(const AFilename: TCSSString);
 begin
   inherited Create;
   Assign(FTextFile, AFilename);
@@ -310,24 +392,32 @@ begin
   FileOpened := true;
 end;
 
-destructor TFileLineReader.Destroy;
+destructor TCSSFileLineReader.Destroy;
 begin
   if FileOpened then
     Close(FTextFile);
   inherited Destroy;
 end;
 
-function TFileLineReader.IsEOF: Boolean;
+function TCSSFileLineReader.IsEOF: Boolean;
 begin
   Result := EOF(FTextFile);
 end;
 
-function TFileLineReader.ReadLine: TCSSString;
+function TCSSFileLineReader.GetPosition: Integer;
 begin
-  ReadLn(FTextFile, Result);
+  Result:=FPosition;
 end;
 
-constructor TCSSScanner.Create(ALineReader: TLineReader);
+function TCSSFileLineReader.ReadLine: TCSSString;
+begin
+  ReadLn(FTextFile, Result);
+  // ReadLn strips the line ending, so the exact ending length is unknown here.
+  // Assume the platform line ending; byte-exact positions require the stream reader.
+  Inc(FPosition,Length(Result)+Length(LineEnding));
+end;
+
+constructor TCSSScanner.Create(ALineReader: TCSSLineReader);
 begin
   inherited Create;
   FSourceFile := ALineReader;
@@ -335,38 +425,230 @@ end;
 
 constructor TCSSScanner.Create(AStream: TStream);
 begin
-  FSourceStream:=ASTream;
+  FSourceStream:=AStream;
   FOwnSourceFile:=True;
-  Create(TStreamLineReader.Create(AStream));
+  Create(TCSSStreamLineReader.Create(AStream));
 end;
 
 destructor TCSSScanner.Destroy;
 begin
   If FOwnSourceFile then
-    FSourceFile.Free;
+    FreeAndNil(FSourceFile);
   inherited Destroy;
 end;
 
 procedure TCSSScanner.OpenFile(const AFilename: TCSSString);
 begin
-  FSourceFile := TFileLineReader.Create(AFilename);
+  FSourceFile := TCSSFileLineReader.Create(AFilename);
   FSourceFilename := AFilename;
 end;
 
 function TCSSScanner.FetchLine: Boolean;
+var
+  l: Integer;
 begin
-  if FSourceFile.IsEOF then
+  if FPendingLinePos<Length(FPendingLines) then
+    begin
+    // a line read during a speculative scan, served again after RestoreState
+    FCurLineStart := FPendingLines[FPendingLinePos].LineStart;
+    FCurLine := FPendingLines[FPendingLinePos].Line;
+    Inc(FPendingLinePos);
+    if FPendingLinePos=Length(FPendingLines) then
+      begin
+      FPendingLines := nil;
+      FPendingLinePos := 0;
+      end;
+    end
+  else if FSourceFile.IsEOF then
   begin
     FCurLine := '';
     TokenStr := nil;
     Result := false;
+    exit;
   end else
   begin
+    // Capture the stream offset before reading, so it points at the line start.
+    FCurLineStart := FSourceFile.Position;
     FCurLine := FSourceFile.ReadLine;
-    TokenStr := PAnsiChar(CurLine);
-    Result := true;
-    Inc(FCurRow);
   end;
+  if FRecordLines then
+    begin
+    l := Length(FRecordedLines);
+    SetLength(FRecordedLines,l+1);
+    FRecordedLines[l].Line := FCurLine;
+    FRecordedLines[l].LineStart := FCurLineStart;
+    end;
+  TokenStr := PCSSChar(CurLine);
+  Result := true;
+  Inc(FCurRow);
+end;
+
+function TCSSScanner.SearchStatementEndInCurLine: TCSSStatementEnd;
+// Read the rest of the current line, without fetching any token, and search for
+// the end of the statement which starts with the current token:
+// a '{' means the statement is a rule, a ';' or '}' means it is a declaration.
+// '{' within round or edged brackets are skipped.
+// The result is cseUnknown if the line ends first, or if a comment or a string
+// might continue on the next line.
+var
+  p: PCSSChar;
+  Depth: Integer;
+  Delim: TCSSChar;
+  First: Boolean;
+begin
+  Result:=cseUnknown;
+  p:=TokenStr;
+  if p=nil then exit;
+  Depth:=0;
+  First:=true;
+  repeat
+    case p[0] of
+    #0:
+      exit; // end of line
+    ' ',#9:
+      ; // whitespace, the statement continues
+    '''','"':
+      begin
+      // a string, note that it cannot span lines
+      Delim:=p[0];
+      Inc(p);
+      while p[0]<>Delim do
+        begin
+        if p[0]=#0 then exit; // unterminated, let the scanner complain
+        if p[0]='\' then
+          begin
+          Inc(p);
+          if p[0]=#0 then exit;
+          end;
+        Inc(p);
+        end;
+      First:=false;
+      end;
+    '/':
+      case p[1] of
+      '/':
+        exit; // a comment till the end of the line
+      '*':
+        begin
+        // a comment, which can span lines
+        Inc(p,2);
+        while not ((p[0]='*') and (p[1]='/')) do
+          begin
+          if p[0]=#0 then exit; // it continues on the next line
+          Inc(p);
+          end;
+        Inc(p); // the '/' is skipped below
+        end
+      else
+        First:=false;
+      end;
+    '\':
+      begin
+      // an escaped character
+      Inc(p);
+      if p[0]=#0 then exit;
+      First:=false;
+      end;
+    ':':
+      begin
+      if First and ((csoDisablePseudo in FOptions)
+          or not ((p[1]=':') or (p[1] in AlNumIden))) then
+        // a plain ':' right behind the first token, e.g. 'color: red',
+        // in other words: not a pseudo class or element like 'div:hover'
+        exit(cseEnd);
+      First:=false;
+      end;
+    '(','[':
+      begin
+      Inc(Depth);
+      First:=false;
+      end;
+    ')',']':
+      begin
+      if Depth=0 then exit(cseEnd);
+      Dec(Depth);
+      First:=false;
+      end;
+    '{':
+      begin
+      if Depth=0 then exit(cseLBrace);
+      First:=false;
+      end;
+    ';','}':
+      begin
+      if Depth=0 then exit(cseEnd);
+      First:=false;
+      end;
+    else
+      First:=false;
+    end;
+    Inc(p);
+  until false;
+end;
+
+function TCSSScanner.SaveState: TCSSScannerState;
+begin
+  Result.Line := FCurLine;
+  if TokenStr=nil then
+    Result.TokenOfs := -1
+  else if Length(FCurLine)=0 then
+    Result.TokenOfs := 0 // see GetCurColumn: PCSSChar of an empty string
+  else
+    Result.TokenOfs := TokenStr - PCSSChar(FCurLine);
+  Result.Row := FCurRow;
+  Result.LineStart := FCurLineStart;
+  Result.Token := FCurToken;
+  Result.TokenString := FCurTokenString;
+  Result.TokenRow := FCurTokenRow;
+  Result.TokenCol := FCurTokenColumn;
+  Result.TokenPos := FCurTokenPos;
+  Result.PrevToken := FPreviousToken;
+  Result.Options := FOptions;
+  FRecordedLines := nil;
+  FRecordLines := true;
+end;
+
+procedure TCSSScanner.RestoreState(const aState: TCSSScannerState);
+var
+  i, Cnt: Integer;
+  NewPending: TCSSScannerLines;
+begin
+  FRecordLines := false;
+  // The lines fetched since SaveState must be served again, followed by the
+  // lines which were still pending at that time.
+  NewPending := nil;
+  Cnt := Length(FPendingLines)-FPendingLinePos;
+  SetLength(NewPending,Length(FRecordedLines)+Cnt);
+  for i := 0 to Length(FRecordedLines)-1 do
+    NewPending[i] := FRecordedLines[i];
+  for i := 0 to Cnt-1 do
+    NewPending[Length(FRecordedLines)+i] := FPendingLines[FPendingLinePos+i];
+  FPendingLines := NewPending;
+  FPendingLinePos := 0;
+  FRecordedLines := nil;
+
+  FCurLine := aState.Line;
+  if aState.TokenOfs<0 then
+    TokenStr := nil
+  else if Length(FCurLine)=0 then
+    TokenStr := PCSSChar(FCurLine)
+  else
+    TokenStr := PCSSChar(FCurLine)+aState.TokenOfs;
+  FCurRow := aState.Row;
+  FCurLineStart := aState.LineStart;
+  FCurToken := aState.Token;
+  FCurTokenString := aState.TokenString;
+  FCurTokenRow := aState.TokenRow;
+  FCurTokenColumn := aState.TokenCol;
+  FCurTokenPos := aState.TokenPos;
+  FPreviousToken := aState.PrevToken;
+  FOptions := aState.Options;
+end;
+
+procedure TCSSScanner.DropState;
+begin
+  FRecordLines := false;
+  FRecordedLines := nil;
 end;
 
 function TCSSScanner.DoWhiteSpace : TCSSToken;
@@ -387,7 +669,7 @@ end;
 function TCSSScanner.DoSingleLineComment : TCSSToken;
 
 Var
-  TokenStart : PAnsiChar;
+  TokenStart : PCSSChar;
   Len : Integer;
 
 begin
@@ -398,16 +680,16 @@ begin
   Len:=TokenStr-TokenStart;
   SetLength(FCurTokenString, Len);
   if (Len>0) then
-    Move(TokenStart^,FCurTokenString[1],Len);
+    Move(TokenStart^,FCurTokenString[1],Len*SizeOf(TCSSChar));
   Result := ctkComment;
 end;
 
 function TCSSScanner.DoMultiLineComment : TCSSToken;
 
 Var
-  TokenStart : PAnsiChar;
+  TokenStart : PCSSChar;
   Len,OLen : Integer;
-  PrevToken : AnsiChar;
+  PrevToken : TCSSChar;
 
 begin
   Inc(TokenStr);
@@ -422,7 +704,7 @@ begin
       Len:=TokenStr-TokenStart+1;
       SetLength(FCurTokenString,OLen+Len);
       if Len>1 then
-        Move(TokenStart^,FCurTokenString[OLen+1],Len-1);
+        Move(TokenStart^,FCurTokenString[OLen+1],(Len-1)*SizeOf(TCSSChar));
       Inc(OLen,Len);
       FCurTokenString[OLen]:=#10;
       if not FetchLine then
@@ -443,7 +725,7 @@ begin
   Len:=TokenStr-TokenStart-1; // -1 for *
   SetLength(FCurTokenString, Olen+Len);
   if (Len>0) then
-    Move(TokenStart^, FCurTokenString[Olen + 1], Len);
+    Move(TokenStart^, FCurTokenString[Olen + 1], Len*SizeOf(TCSSChar));
   Inc(TokenStr);
   Result := ctkComment;
 end;
@@ -485,28 +767,20 @@ begin
   Result:=WideChar(StrToInt('$'+S));
 end;
 
-procedure TCSSScanner.SetReturnComments(AValue: Boolean);
+procedure TCSSScanner.SetOption(anOption: TCSSScannerOption; const AValue: Boolean
+  );
 begin
   if AValue then
-    Include(FOptions,csoReturnComments)
+    Include(FOptions,anOption)
   else
-    Exclude(FOptions,csoReturnComments)
+    Exclude(FOptions,anOption);
 end;
-
-procedure TCSSScanner.SetReturnWhiteSpace(AValue: Boolean);
-begin
-  if AValue then
-    Include(FOptions,csoReturnWhiteSpace)
-  else
-    Exclude(FOptions,csoReturnWhiteSpace)
-end;
-
 
 function TCSSScanner.DoStringLiteral: TCSSToken;
 
 Var
-  Delim : AnsiChar;
-  TokenStart : PAnsiChar;
+  Delim : TCSSChar;
+  TokenStart : PCSSChar;
   Len,OLen: Integer;
   S : TCSSString;
 
@@ -532,104 +806,166 @@ begin
               begin
               S:=UTF8Encode(ReadUniCodeEscape);
               end;
-        #0  : DoError(SErrOpenString);
+        #0  :
+          begin
+          DoError(SErrOpenString);
+          exit(ctkINVALID);
+          end
       else
         DoError(SErrInvalidCharacter, [TokenStr[0]]);
+        S:='';
       end;
       SetLength(FCurTokenString, OLen + Len+1+Length(S));
       if Len > 0 then
-        Move(TokenStart^, FCurTokenString[OLen + 1], Len);
-      Move(S[1],FCurTokenString[OLen + Len+1],Length(S));
-      Inc(OLen, Len+Length(S));
-      // Next AnsiChar
-      // Inc(TokenStr);
+        begin
+        Move(TokenStart^, FCurTokenString[OLen + 1], Len*SizeOf(TCSSChar));
+        Inc(OLen, Len);
+        end;
+      if S>'' then
+        begin
+        Move(S[1],FCurTokenString[OLen + 1],Length(S)*SizeOf(TCSSChar));
+        Inc(OLen, Length(S));
+        end;
       TokenStart := TokenStr+1;
       end;
     if TokenStr[0] = #0 then
+      begin
       DoError(SErrOpenString);
+      exit(ctkINVALID);
+      end;
     Inc(TokenStr);
     end;
   if TokenStr[0] = #0 then
+    begin
     DoError(SErrOpenString);
+    exit(ctkINVALID);
+    end;
   Len := TokenStr - TokenStart;
   SetLength(FCurTokenString, OLen + Len);
   if Len > 0 then
-    Move(TokenStart^, FCurTokenString[OLen+1], Len);
+    Move(TokenStart^, FCurTokenString[OLen+1], Len*SizeOf(TCSSChar));
   Inc(TokenStr);
   Result := ctkSTRING;
 end;
 
-function TCSSScanner.DoNumericLiteral :TCSSToken;
-
-Var
-  TokenStart : PAnsiChar;
-  Len : Integer;
-  isEscape : Boolean;
-
+function TCSSScanner.DoStringEscape: TCSSToken;
+var
+  TokenStart: PCSSChar;
+  Len: Integer;
 begin
-  Result := ctkINTEGER;
-  isEscape:=TokenStr[0]='\';
-  if IsEscape then
-    Inc(TokenStr);
+  Inc(TokenStr); // skip \
   TokenStart := TokenStr;
-  while true do
-    begin
-    Inc(TokenStr);
-    case TokenStr[0] of
-      '.':
-        if IsEscape then
-          Break
-        else
-          begin
-            Result := ctkFLOAT;
-            if TokenStr[1] in ['0'..'9'] then
-            begin
-              Inc(TokenStr);
-              repeat
-                Inc(TokenStr);
-              until not (TokenStr[0] in ['0'..'9']);
-            end;
-            break;
-          end;
-      '0'..'9': ;
-      else
-        break;
-    end;
-  end;
+  while TokenStr[0] in Num do
+    inc(TokenStr);
   Len:=TokenStr-TokenStart;
   Setlength(FCurTokenString, Len);
   if (Len>0) then
-  Move(TokenStart^,FCurTokenString[1],Len);
-  if IsEscape then
+    Move(TokenStart^,FCurTokenString[1],Len*SizeOf(TCSSChar));
+  Result:=ctkString;
+  FCurTokenString:=TCSSChar(StrToInt(FCurTokenString));
+end;
+
+function TCSSScanner.DoNumericLiteral: TCSSToken;
+// number: 1, 0.2, .3, 4.01, 0.0, +0.0, -0.0, .50, 2e3, -6.7E-2
+const
+  NumEnd = [#0..#31,' ',';','{','}',
+    ',',
+    ')', // e.g. calc(3*4)
+    '*','/', // e.g. 3*4, note that + and - require whitespace
+    'a'..'z','A'..'Z' // e.g. 3px
+    ];
+
+  procedure Skip;
+  begin
+    while not (TokenStr^ in NumEnd) do inc(TokenStr);
+    Result:=ctkUNKNOWN;
+  end;
+
+Var
+  TokenStart : PCSSChar;
+  Len : Integer;
+  HasNumber: Boolean;
+
+begin
+  Result := ctkINTEGER;
+  TokenStart := TokenStr;
+  case TokenStr^ of
+  '-': inc(TokenStr);
+  '+': if csoReturnWhiteSpace in Options then inc(TokenStr);
+  end;
+  HasNumber:=false;
+  if TokenStr^ in Num then
     begin
-    Result:=ctkString;
-    FCurTokenString:=AnsiChar(StrToInt(FCurTokenString));
+    // read significand
+    HasNumber:=true;
+    repeat
+      inc(TokenStr);
+    until not (TokenStr^ in Num);
     end;
+  if TokenStr^='.' then
+    begin
+    // read fraction
+    inc(TokenStr);
+    if TokenStr^ in Num then
+      begin
+      Result := ctkFLOAT;
+      HasNumber:=true;
+      repeat
+        inc(TokenStr);
+      until not (TokenStr^ in Num)
+      end;
+    end;
+  if not HasNumber then
+    begin
+    Skip;
+    exit;
+    end;
+  if (TokenStr^ in ['e','E']) and not (TokenStr[1] in Alpha) then
+    begin
+    // read exponent
+    Result := ctkFLOAT;
+    inc(TokenStr);
+    if TokenStr^ in ['-','+'] then
+      inc(TokenStr);
+    if not (TokenStr^ in Num) then
+      begin
+      Skip;
+      exit;
+      end;
+    repeat
+      inc(TokenStr);
+    until not (TokenStr^ in Num)
+    end;
+
+  Len:=TokenStr-TokenStart;
+  Setlength(FCurTokenString, Len);
+  if (Len>0) then
+    Move(TokenStart^,FCurTokenString[1],Len*SizeOf(TCSSChar));
 end;
 
 function TCSSScanner.DoHash :TCSSToken;
 
 Var
-  TokenStart : PAnsiChar;
+  TokenStart : PCSSChar;
   Len : Integer;
 
 begin
   Result := ctkHASH;
   TokenStart := TokenStr;
   Inc(TokenStr);
-  while (TokenStr[0]<>'#') and (TokenStr[0] in AlNumIden) do
+  while (TokenStr[0]<>'#') and (TokenStr[0] in AlNumIden+['_',#128..#255]) do
     inc(TokenStr);
   Len:=TokenStr-TokenStart;
   Setlength(FCurTokenString, Len);
   if (Len>0) then
-  Move(TokenStart^,FCurTokenString[1],Len);
+  Move(TokenStart^,FCurTokenString[1],Len*SizeOf(TCSSChar));
 end;
 
 
 function TCSSScanner.EatBadURL: TCSSToken;
 
 var
-  TokenStart : PAnsiChar;
+  TokenStart : PCSSChar;
   C : AnsiChar;
   len,oldlen : integer;
 
@@ -649,7 +985,7 @@ begin
     oldLen:=Length(FCurTokenString);
     Setlength(FCurTokenString, OldLen+Len);
     if (Len>0) then
-      Move(TokenStart^,FCurTokenString[OldLen+1],Len);
+      Move(TokenStart^,FCurTokenString[OldLen+1],Len*SizeOf(TCSSChar));
     if TokenStr[0]=#0 then
       if not FetchLine then
         Exit(ctkEOF);
@@ -658,9 +994,9 @@ end;
 
 function TCSSScanner.DoUnicodeRange: TCSSTOKEN;
 Var
-  TokenStart:PAnsiChar;
+  TokenStart: PCSSChar;
   Len : Integer;
-  Tokens : Set of AnsiChar;
+  Tokens : Set of TCSSChar;
 
 begin
   Tokens:= ['A'..'F', 'a'..'f', '0'..'9', '-'];
@@ -676,11 +1012,11 @@ begin
   Len:=(TokenStr-TokenStart);
   SetLength(FCurTokenString,Len);
   if Len > 0 then
-    Move(TokenStart^,FCurTokenString[1],Len);
+    Move(TokenStart^,FCurTokenString[1],Len*SizeOf(TCSSChar));
 
 end;
 
-class function TCSSScanner.UnknownCharToStr(C: AnsiChar): TCSSString;
+class function TCSSScanner.UnknownCharToStr(C: TCSSChar): TCSSString;
 
 begin
   if C=#0 then
@@ -694,7 +1030,7 @@ end;
 function TCSSScanner.DoIdentifierLike : TCSSToken;
 
 Var
-  TokenStart:PAnsiChar;
+  TokenStart: PCSSChar;
   Len,oLen : Integer;
   IsEscape,IsAt, IsPseudo, IsFunc : Boolean;
 
@@ -732,7 +1068,7 @@ begin
     oLen:=Length(FCurTokenString);
     SetLength(FCurTokenString,Olen+Len);
     if Len > 0 then
-      Move(TokenStart^,FCurTokenString[Olen+1],Len);
+      Move(TokenStart^,FCurTokenString[Olen+1],Len*SizeOf(TCSSChar));
     if IsEscape then
       Inc(TokenStr);
     TokenStart := TokenStr;
@@ -744,14 +1080,33 @@ begin
     Result:=ctkATKEYWORD
   else if CurTokenString='!important' then
     Result:=ctkIMPORTANT
-  else if (CurtokenString='url(') then
+  else if CurTokenString='!' then
     begin
-    Result:=ctkURL;
+    if (TokenStr^=' ')
+    and CompareMem(TokenStr+1,PCSSChar('important'),9*SizeOf(TCSSChar))
+    and (TokenStr[10] in [' ',';']) then
+      begin
+      inc(TokenStr,10);
+      FCurTokenString:='!important';
+      Result:=ctkIMPORTANT;
+      end;
+    end
+  else if (CurTokenString='url(') then
+    begin
     If TokenStr[0] in ['"',''''] then
-      DoStringLiteral
+      begin
+      Result:=DoStringLiteral;
+      if Result<>ctkSTRING then
+        exit;
+      Result:=ctkURL;
+      end
     else
       begin
-      result:=EatBadURL;
+      // The token of a url is the address alone, which is what the
+      // quoted form above leaves behind. What stands in FCurTokenString
+      // here is the "url(" that opened it.
+      FCurTokenString:='';
+      Result:=EatBadURL;
       end;
     If (result<>ctkEOF) and (TokenStr[0] in [')']) then
       Inc(TokenStr);
@@ -769,19 +1124,19 @@ end;
 
 function TCSSScanner.DoInvalidChars: TCSSToken;
 var
-  TokenStart: PAnsiChar;
+  TokenStart: PCSSChar;
   Len: SizeUInt;
 begin
-  Result:=ctkINVALID;
+  Result:=ctkUNKNOWN;
   TokenStart := TokenStr;
   repeat
-    writeln('TCSSScanner.DoInvalidChars ',hexstr(ord(TokenStr^),2));
+    //writeln('TCSSScanner.DoInvalidChars ',hexstr(ord(TokenStr^),2));
     Inc(TokenStr);
   until (TokenStr[0] in [#0,#9,#10,#13,#32..#127]);
   Len:=TokenStr-TokenStart;
   SetLength(FCurTokenString,Len);
   if Len > 0 then
-    Move(TokenStart^,FCurTokenString[1],Len);
+    Move(TokenStart^,FCurTokenString[1],Len*SizeOf(TCSSChar));
 end;
 
 function TCSSScanner.FetchToken: TCSSToken;
@@ -792,7 +1147,7 @@ var
 begin
   Repeat
     Result:=DoFetchToken;
-    if (Result=ctkINVALID) and IsUTF8BOM then
+    if (Result=ctkUNKNOWN) and IsUTF8BOM then
       CanStop:=false
     else
       CanStop:=(Not (Result in [ctkComment,ctkWhiteSpace]))
@@ -805,10 +1160,15 @@ end;
 
 function TCSSScanner.IsUTF8BOM: boolean;
 begin
+{$IF SIZEOF(CHAR)=1}
   Result:=(length(FCurTokenString)=3)
       and (FCurTokenString[1]=#$EF)
       and (FCurTokenString[2]=#$BB)
       and (FCurTokenString[3]=#$BF);
+{$ELSE}
+  // The reader gives the three bytes as one character.
+  Result:=(length(FCurTokenString)=1) and (FCurTokenString[1]=#$FEFF);
+{$ENDIF}
 end;
 
 function TCSSScanner.DoFetchToken: TCSSToken;
@@ -831,6 +1191,7 @@ function TCSSScanner.DoFetchToken: TCSSToken;
   end;
 
 begin
+  FPreviousToken:=FCurToken;
   if TokenStr = nil then
     begin
     if not FetchLine then
@@ -840,38 +1201,43 @@ begin
       exit;
       end;
     end;
-  //CurPos:=TokenStr;
+  FCurTokenRow:=FCurRow;
+  if (TokenStr=Nil) or (Length(CurLine)=0) then
+    FCurTokenColumn:=0
+  else
+    FCurTokenColumn:=TokenStr - PCSSChar(CurLine);
+  FCurTokenPos:=FCurLineStart+FCurTokenColumn;
   FCurTokenString := '';
   case TokenStr[0] of
-    #0:         // Empty line
+    #0:         // EOL
       begin
       FetchLine;
       Result := ctkWhitespace;
       end;
     '''','"':
-       Result:=DoStringLiteral;
+      Result:=DoStringLiteral;
     '/' :
-       Result:=CommentDiv;
+      Result:=CommentDiv;
     #9, ' ':
-       Result := DoWhiteSpace;
+      Result:=DoWhiteSpace;
     '#':
-       Result:=DoHash;
+      Result:=DoHash;
     '\':
-       begin
-       if TokenStr[1] in ['0'..'9'] then
-         Result:=DoNumericLiteral
-       else
-         begin
-         if (TokenStr[1] in WhiteSpace) or (TokenStr[1]=#0) then
-           DoError(SErrUnknownCharacter ,[UnknownCharToStr(TokenStr[1])])
-         else
-           Result:=DoIdentifierLike
-         end;
-       end;
+      begin
+      if TokenStr[1] in ['0'..'9'] then
+        Result:=DoStringEscape
+      else
+        begin
+        if (TokenStr[1] in WhiteSpace) or (TokenStr[1]=#0) then
+          DoError(SErrUnknownCharacter ,[UnknownCharToStr(TokenStr[1])])
+        else
+          Result:=DoIdentifierLike
+        end;
+      end;
     '0'..'9':
-       Result:=DoNumericLiteral;
+      Result:=DoNumericLiteral;
     '&': CharToken(ctkAnd);
-    '{': CharToken( ctkLBRACE);
+    '{': CharToken(ctkLBRACE);
     '}': CharToken(ctkRBRACE);
     '*': if TokenStr[1]='=' then
            TwoCharsToken(ctkSTAREQUAL)
@@ -904,15 +1270,10 @@ begin
     '@': Result:=DoIdentifierLike;
     ':':
       begin
-      if DisablePseudo then
+      if csoDisablePseudo in Options then
         CharToken(ctkCOLON)
       else if (TokenStr[1]=':') then
-        begin
-        if (TokenStr[2] in AlNumIden) then
-          Result:=DoIdentifierLike
-        else
-          Result:=ctkDoubleCOLON
-        end
+        TwoCharsToken(ctkDoubleCOLON)
       else if (TokenStr[1] in AlNumIden) then
         Result:=DoIdentifierLike
       else
@@ -920,8 +1281,10 @@ begin
       end;
     '.':
       begin
-      if (TokenStr[1] in AlNum) then
-        Result:=Self.DoIdentifierLike
+      if TokenStr[1] in Num then
+        Result:=DoNumericLiteral  // e.g. .1 = 0.1
+      else if TokenStr[1] in Alpha then
+        Result:=DoIdentifierLike
       else
         CharToken(ctkDOT);
       end;
@@ -945,16 +1308,17 @@ begin
       '0'..'9':
         Result:=DoNumericLiteral;
       '.':
-        if TokenStr[2] in ['0'..'9'] then
+        if TokenStr[2] in Num then
           Result:=DoNumericLiteral
         else
           CharToken(ctkMINUS);
-      #9,' ',#0:
+      #9,#10,#13,' ',#0:
         CharToken(ctkMINUS);
       else
         Result:=DoIdentifierLike;
       end;
-    '+': CharToken(ctkPLUS);
+    '+':
+      CharToken(ctkPLUS);
     '%': CharToken(ctkPERCENTAGE);
     '_','!',
     'a'..'z',
@@ -966,12 +1330,8 @@ begin
          Result:=DoIdentifierLike;
        end;
   else
-    writeln('TCSSScanner.DoFetchToken ',Ord(TokenStr[0]));
-    If Ord(TokenStr[0])>127 then
-      Result:=DoInvalidChars
-    else
-      DoError(SErrUnknownCharacter ,['"'+TokenStr[0]+'"']);
-
+    //writeln('TCSSScanner.DoFetchToken ',Ord(TokenStr[0]));
+    Result:=DoInvalidChars;
   end; // Case
 end;
 
@@ -986,6 +1346,11 @@ Var
   S : TCSSString;
 
 begin
+  if Assigned(OnWarn) then
+    begin
+    if OnWarn(Self,Msg,CurRow,CurColumn) then
+      exit;
+    end;
   S:=Format('Error at (%d,%d): ',[CurRow,CurColumn])+Msg;
   Raise ECSSScanner.Create(S);
 end;
@@ -995,29 +1360,30 @@ begin
   if (TokenStr=Nil) or (Length(CurLine)=0) then
     Result:=0
   else
-    Result := TokenStr - PAnsiChar(CurLine);
+    Result := TokenStr - PCSSChar(CurLine);
 end;
 
-function TCSSScanner.GetReturnComments: Boolean;
+function TCSSScanner.GetOption(anOption: TCSSScannerOption): Boolean;
 begin
-  Result:=(csoReturnComments in FOptions);
+  Result:=anOption in Options;
 end;
 
-function TCSSScanner.GetReturnWhiteSpace: Boolean;
-begin
-  Result:=(csoReturnWhiteSpace in FOptions);
-end;
+{ TCSSStreamLineReader }
 
-{ TStreamLineReader }
-
-constructor TStreamLineReader.Create(AStream: TStream);
+constructor TCSSStreamLineReader.Create(AStream: TStream);
 begin
   FStream:=AStream;
   FBufPos:=0;
   FBufLen:=0;
+  FBufStart:=0;
 end;
 
-function TStreamLineReader.IsEOF: Boolean;
+function TCSSStreamLineReader.GetPosition: Integer;
+begin
+  Result:=FBufStart+FBufPos;
+end;
+
+function TCSSStreamLineReader.IsEOF: Boolean;
 begin
   Result:=(FBufPos>=FBufLen);
   If Result then
@@ -1027,22 +1393,25 @@ begin
     end;
 end;
 
-procedure TStreamLineReader.FillBuffer;
+procedure TCSSStreamLineReader.FillBuffer;
 
 begin
+  Inc(FBufStart,FBufLen); // account for the bytes of the buffer we are replacing
   FBufLen:=FStream.Read(Buffer,SizeOf(Buffer)-1);
   Buffer[FBufLen]:=0;
   FBufPos:=0;
 end;
 
-function TStreamLineReader.ReadLine: TCSSString;
+function TCSSStreamLineReader.ReadLine: TCSSString;
 
 Var
   FPos,OLen,Len: Integer;
   PRun : PByte;
+  // The bytes of the line, before they are read as UTF-8.
+  Bytes : RawByteString;
 
 begin
-  Result:='';
+  Bytes:='';
   FPos:=FBufPos;
   Repeat
     PRun:=@Buffer[FBufPos];
@@ -1056,9 +1425,9 @@ begin
       Len:=FBufPos-FPos;
       If (Len>0) then
         begin
-        Olen:=Length(Result);
-        SetLength(Result,OLen+Len);
-        Move(Buffer[FPos],Result[OLen+1],Len);
+        Olen:=Length(Bytes);
+        SetLength(Bytes,OLen+Len);
+        Move(Buffer[FPos],Bytes[OLen+1],Len);
         end;
       FillBuffer;
       FPos:=FBufPos;
@@ -1067,10 +1436,11 @@ begin
   Len:=FBufPos-FPos;
   If (Len>0) then
     begin
-    Olen:=Length(Result);
-    SetLength(Result,OLen+Len);
-    Move(Buffer[FPos],Result[OLen+1],Len)
+    Olen:=Length(Bytes);
+    SetLength(Bytes,OLen+Len);
+    Move(Buffer[FPos],Bytes[OLen+1],Len)
     end;
+  Result:=CSSStringOfBytes(Bytes);
   If (PRun^ in [10,13]) and (FBufPos<FBufLen) then
     begin
     Inc(FBufPos);

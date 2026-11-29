@@ -73,7 +73,7 @@ uses
 uses
   BaseUnix, Sockets,initc;
 {$ENDIF FPC_DOTTEDUNITS}
-  
+
 const
   LIB_C = clib; // use initc's idea of what libc is called. In the future overrides might be necessary here.
                 // (older BSD convention is to have a separate libresolve that contains these functions)
@@ -115,6 +115,35 @@ const
     EAI_BADHINTS   = 12;
     EAI_PROTOCOL   = 13;
     EAI_MAX        = 14;
+
+  {$ELSEIF DEFINED(DARWIN)}
+
+    AI_PASSIVE      = $00000001; (* get address to use bind() *)
+    AI_CANONNAME    = $00000002; (* fill ai_canonname *)
+    AI_NUMERICHOST  = $00000004; (* prevent host name resolution *)
+    AI_ALL          = $00000100; (* IPv6 and IPv4-mapped (with AI_V4MAPPED) *)
+    AI_V4MAPPED_CFG = $00000200; (* accept IPv4-mapped if kernel supports *)
+    AI_ADDRCONFIG   = $00000400; (* only if any address is assigned *)
+    AI_V4MAPPED     = $00000800; (* accept IPv4-mapped IPv6 address *)
+    AI_NUMERICSERV  = $00001000; (* prevent service name resolution *)
+    AI_UNUSABLE     = $10000000; (* return addresses even if unusable *)
+    AI_DEFAULT      = (AI_V4MAPPED_CFG OR AI_ADDRCONFIG);
+
+    EAI_ADDRFAMILY = 1;  (* address family for hostname not supported *)
+    EAI_AGAIN      = 2;  (* temporary failure in name resolution *)
+    EAI_BADFLAGS   = 3;  (* invalid value for ai_flags *)
+    EAI_FAIL       = 4;  (* non-recoverable failure in name resolution *)
+    EAI_FAMILY     = 5;  (* ai_family not supported *)
+    EAI_MEMORY     = 6;  (* memory allocation failure *)
+    EAI_NODATA     = 7;  (* no address associated with hostname *)
+    EAI_NONAME     = 8;  (* hostname nor servname provided, or not known *)
+    EAI_SERVICE    = 9;  (* servname not supported for ai_socktype *)
+    EAI_SOCKTYPE   = 10; (* ai_socktype not supported *)
+    EAI_SYSTEM     = 11; (* system error returned in errno *)
+    EAI_BADHINTS   = 12; (* invalid value for hints *)
+    EAI_PROTOCOL   = 13; (* resolved protocol is unknown *)
+    EAI_OVERFLOW   = 14; (* argument buffer overflow *)
+    EAI_MAX        = 15;
 
   {$ELSE}
 
@@ -171,6 +200,16 @@ const
     NI_DGRAM        = $00000010;
     NI_NUMERICSCOPE = $00000020;
 
+  {$ELSEIF DEFINED(DARWIN)}
+
+    NI_NOFQDN       = $00000001;
+    NI_NUMERICHOST  = $00000002;
+    NI_NAMEREQD     = $00000004;
+    NI_NUMERICSERV  = $00000008;
+    NI_DGRAM        = $00000010;
+    NI_WITHSCOPEID  = $00000020;
+    NI_NUMERICSCOPE = $00000100;
+
   {$ELSE}
 
     NI_NUMERICHOST = 1;
@@ -187,7 +226,7 @@ const
 
 const
    SCOPE_DELIMITER = '%';
-   
+
 //#define	h_addr	h_addr_list[0]	/* address, for backward compatibility */
 
 type
@@ -237,15 +276,15 @@ type
   PProtoEnt = ^TProtoEnt;
   PPProtoEnt = ^PProtoEnt;
 
-{$if defined(LINUX) or defined(OPENBSD) or defined(DARWIN)}
+{$if defined(LINUX) or defined(OPENBSD)}
 {$define FIRST_ADDR_THEN_CANONNAME}
 {$endif}
-{$if defined(FREEBSD) or defined(NETBSD) or defined(DRAGONFLY) or defined(SOLARIS) or defined(ANDROID)}
+{$if defined(FREEBSD) or defined(NETBSD) or defined(DRAGONFLY) or defined(SOLARIS) or defined(ANDROID) or defined(DARWIN)}
 {$define FIRST_CANONNAME_THEN_ADDR}
 {$endif}
 {$if not defined(FIRST_CANONNAME_THEN_ADDR) and not defined(FIRST_ADDR_THEN_CANONNAME)}
 {$error fatal 'Please consult the netdb.h file for your system to determine the order of ai_addr and ai_canonname'}
-{$endif} 
+{$endif}
 
   PAddrInfo = ^addrinfo;
   addrinfo = record
@@ -266,7 +305,7 @@ type
   end;
   TAddrInfo = addrinfo;
   PPAddrInfo = ^PAddrInfo;
-   
+
 
 procedure endhostent; cdecl; external LIB_C name 'endhostent';
 procedure endnetent; cdecl; external LIB_C name 'endnetent';

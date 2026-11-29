@@ -39,14 +39,14 @@ Type
   TUnicodeRec = Record
     CodePage    : TSystemCodePage;
     ElementSize : Word;
-{$if not defined(VER3_0) and not defined(VER3_2)}
-  {$ifdef CPU64}	
+{$if not defined(VER3_2)}
+  {$ifdef CPU64}
     Ref         : Longint;
   {$else}
     Ref         : SizeInt;
   {$endif}
 {$else}
-  {$ifdef CPU64}	
+  {$ifdef CPU64}
     { align fields  }
 	Dummy       : DWord;
   {$endif CPU64}
@@ -181,33 +181,6 @@ end;
                     Internal functions, not in interface.
 ****************************************************************************}
 
-procedure UnicodeStringError;
-  begin
-    HandleErrorAddrFrameInd(204,get_pc_addr,get_frame);
-  end;
-
-
-{$ifndef FPC_HAS_NEW_UNICODESTRING}
-{$define FPC_HAS_NEW_UNICODESTRING}
-Function NewUnicodeString(Len : SizeInt) : Pointer;
-{
-  Allocate a new UnicodeString on the heap.
-  initialize it to zero length and reference count 1.
-}
-begin
-  Result:=GetMem(Len*sizeof(UnicodeChar)+(UnicodeFirstOff+sizeof(UnicodeChar)));
-  If Result=Nil then
-    UnicodeStringError;
-  PUnicodeRec(Result)^.Len:=Len;  { Initial length }
-  PUnicodeRec(Result)^.Ref:=1;    { Initial Refcount }
-  PUnicodeRec(Result)^.CodePage:=DefaultUnicodeCodePage;
-  PUnicodeRec(Result)^.ElementSize:=SizeOf(UnicodeChar);
-  inc(Result,UnicodeFirstOff);    { Points to string now }
-  PUnicodeChar(Result)^:=#0;      { Terminating #0 }
-end;
-{$endif FPC_HAS_NEW_UNICODESTRING}
-
-
 {$ifndef FPC_HAS_UNICODESTR_DECR_REF}
 {$define FPC_HAS_UNICODESTR_DECR_REF}
 Procedure fpc_UnicodeStr_Decr_Ref (Var S : Pointer);[Public,Alias:'FPC_UNICODESTR_DECR_REF']; compilerproc;
@@ -216,20 +189,16 @@ Procedure fpc_UnicodeStr_Decr_Ref (Var S : Pointer);[Public,Alias:'FPC_UNICODEST
   If the reference count is zero, deallocate the string;
 }
 Var
-  p: PUnicodeRec;
+  p: pointer;
 Begin
-  { Zero string }
-  if S=Nil then
+  p:=S;
+  If p=Nil then
     exit;
-  { check for constant strings ...}
-  p:=PUnicodeRec(S-UnicodeFirstOff);
-  S:=nil;
-  if p^.Ref<0 then
-    exit;
-
-  { declocked does a MT safe dec and returns true, if the counter is 0 }
-  if declocked(p^.Ref) then
-    FreeMem(p);
+  s:=nil;
+  If (PUnicodeRec(p-UnicodeFirstOff)^.ref=1) or { Shortcut declocked on ref = 1. }
+     (PUnicodeRec(p-UnicodeFirstOff)^.ref>0) { ref = -1 is constant string. }
+     and declocked(PUnicodeRec(p-UnicodeFirstOff)^.ref) then
+    FreeMem(p-UnicodeFirstOff);
 end;
 
 { alias for internal use }
@@ -269,7 +238,7 @@ begin
     begin
       If Size>high(res) then
         Size:=high(res);
-      widestringmanager.Unicode2AnsiMoveProc(PUnicodeChar(S2),temp,DefaultSystemCodePage,Size);
+      widestringmanager.Unicode2AnsiMoveProc(PUnicodeChar(Pointer(S2)),temp,DefaultSystemCodePage,Size);
       res:=temp;
     end;
 end;
@@ -295,26 +264,17 @@ end;
 
 {$ifndef FPC_HAS_UNICODESTR_TO_ANSISTR}
 {$define FPC_HAS_UNICODESTR_TO_ANSISTR}
-Function fpc_UnicodeStr_To_AnsiStr (const S2 : UnicodeString{$ifdef FPC_HAS_CPSTRING};cp : TSystemCodePage{$endif FPC_HAS_CPSTRING}): AnsiString; compilerproc;
+Function fpc_UnicodeStr_To_AnsiStr (const S2 : UnicodeString;cp : TSystemCodePage): AnsiString; compilerproc;
 {
   Converts a UnicodeString to an AnsiString
 }
 Var
   Size : SizeInt;
-{$ifndef FPC_HAS_CPSTRING}
-  cp : TSystemCodePage;
-{$endif FPC_HAS_CPSTRING}
 begin
-{$ifndef FPC_HAS_CPSTRING}
-  cp:=DefaultSystemCodePage;
-{$endif FPC_HAS_CPSTRING}
   result:='';
   Size:=Length(S2);
   if Size>0 then
-  begin
-    cp:=TranslatePlaceholderCP(cp);
-    widestringmanager.Unicode2AnsiMoveProc(PUnicodeChar(Pointer(S2)),result,cp,Size);
-  end;
+    widestringmanager.Unicode2AnsiMoveProc(PUnicodeChar(Pointer(S2)),result,TranslatePlaceholderCP(cp),Size);
 end;
 {$endif FPC_HAS_UNICODESTR_TO_ANSISTR}
 
@@ -379,25 +339,16 @@ end;
 
 {$ifndef FPC_HAS_PWIDECHAR_TO_ANSISTR}
 {$define FPC_HAS_PWIDECHAR_TO_ANSISTR}
-Function fpc_PWideChar_To_AnsiStr(const p : pwidechar{$ifdef FPC_HAS_CPSTRING};cp : TSystemCodePage{$endif FPC_HAS_CPSTRING}): ansistring; compilerproc;
+Function fpc_PWideChar_To_AnsiStr(const p : pwidechar;cp : TSystemCodePage): ansistring; compilerproc;
 var
   Size : SizeInt;
-{$ifndef FPC_HAS_CPSTRING}
-  cp : TSystemCodePage;
-{$endif FPC_HAS_CPSTRING}
 begin
-{$ifndef FPC_HAS_CPSTRING}
-  cp:=DefaultSystemCodePage;
-{$endif FPC_HAS_CPSTRING}
   result:='';
   if p=nil then
     exit;
   Size := IndexWord(p^, -1, 0);
   if Size>0 then
-  begin
-    cp:=TranslatePlaceholderCP(cp);
-    widestringmanager.Wide2AnsiMoveProc(P,result,cp,Size);
-  end;
+    widestringmanager.Wide2AnsiMoveProc(P,result,TranslatePlaceholderCP(cp),Size);
 end;
 {$endif FPC_HAS_PWIDECHAR_TO_ANSISTR}
 
@@ -480,7 +431,10 @@ begin
     end
   else
     begin
-      NewDestP:=NewUnicodeString(S1Len+S2Len);
+      NewDestP:=GetMem((S1Len+S2Len)*sizeof(UnicodeChar)+(UnicodeFirstOff+sizeof(UnicodeChar)))+UnicodeFirstOff;
+      PUnicodeRec(NewDestP-UnicodeFirstOff)^.CodePage:=DefaultUnicodeCodePage;
+      PUnicodeRec(NewDestP-UnicodeFirstOff)^.ElementSize:=sizeof(UnicodeChar);
+      PUnicodeRec(NewDestP-UnicodeFirstOff)^.Ref:=1;
       Move(Pointer(S1)^,NewDestP^,S1Len*sizeof(UnicodeChar));
       Move(Pointer(S2)^,PUnicodeChar(NewDestP)[S1Len],S2Len*sizeof(UnicodeChar));
       fpc_unicodestr_decr_ref(Pointer(DestS));
@@ -533,26 +487,29 @@ begin
     begin
       { Create new string. }
       OldDestP:=nil; { This case is distinguished as "not assigned(olddestp)". Also prevents "if p=olddestp" in the loop below shared with the ReallocMem branch. }
-      NewDestP:=NewUnicodeString(NewLen);
+      NewDestP:=GetMem(NewLen*sizeof(UnicodeChar)+(UnicodeFirstOff+sizeof(UnicodeChar)))+UnicodeFirstOff;
+      PUnicodeRec(NewDestP-UnicodeFirstOff)^.CodePage:=DefaultUnicodeCodePage;
+      PUnicodeRec(NewDestP-UnicodeFirstOff)^.ElementSize:=sizeof(UnicodeChar);
+      PUnicodeRec(NewDestP-UnicodeFirstOff)^.Ref:=1;
     end;
   { Copy strings from last to the first, so that possible occurences of DestS could read from the beginning of the reallocated DestS. }
   pc:=NewDestP+NewLen*sizeof(UnicodeChar);
+  PUnicodeChar(pc)^:=#0; { Conveniently write null terminator. }
   for i:=high(sarr) downto lowstart do
     begin
       p:=Pointer(sarr[i]);
       if not Assigned(p) then
         continue;
       if p=OldDestP then
-        { DestS occured among pieces in the ReallocMem case! Use the new pointer. Its header still conveniently contains old DestS length. }
+        { DestS occurred among pieces in the ReallocMem case! Use the new pointer. Its header still conveniently contains old DestS length. }
         p:=NewDestP;
       Size:=PUnicodeRec(p-UnicodeFirstOff)^.Len*sizeof(UnicodeChar);
       dec(pc,size);
       Move(p^,pc^,Size);
     end;
+  PUnicodeRec(NewDestP-UnicodeFirstOff)^.Len:=NewLen; { Careful, loop above relies on the old Len in the NewDestP header. }
   if not assigned(OldDestP) then
     fpc_UnicodeStr_Decr_Ref(Pointer(DestS));
-  PUnicodeChar(NewDestP)[NewLen]:=#0;
-  PUnicodeRec(NewDestP-UnicodeFirstOff)^.Len:=NewLen; { Careful, loop above relies on the old Len in the NewDestP header. }
   Pointer(DestS):=NewDestP;
 end;
 {$endif FPC_HAS_UNICODESTR_CONCAT_MULTI}
@@ -630,20 +587,12 @@ end;
 
 {$ifndef FPC_HAS_UCHAR_TO_ANSISTR}
 {$define FPC_HAS_UCHAR_TO_ANSISTR}
-Function fpc_UChar_To_AnsiStr(const c : UnicodeChar{$ifdef FPC_HAS_CPSTRING};cp : TSystemCodePage{$endif FPC_HAS_CPSTRING}): AnsiString; compilerproc;
+Function fpc_UChar_To_AnsiStr(const c : UnicodeChar;cp : TSystemCodePage): AnsiString; compilerproc;
 {
   Converts a UnicodeChar to a AnsiString;
 }
-{$ifndef FPC_HAS_CPSTRING}
-var
-  cp : TSystemCodePage;
-{$endif FPC_HAS_CPSTRING}
 begin
-{$ifndef FPC_HAS_CPSTRING}
-  cp:=DefaultSystemCodePage;
-{$endif FPC_HAS_CPSTRING}
-  cp:=TranslatePlaceholderCP(cp);
-  widestringmanager.Unicode2AnsiMoveProc(@c, fpc_UChar_To_AnsiStr, cp, 1);
+  widestringmanager.Unicode2AnsiMoveProc(@c, fpc_UChar_To_AnsiStr, TranslatePlaceholderCP(cp), 1);
 end;
 {$endif FPC_HAS_UCHAR_TO_ANSISTR}
 
@@ -743,16 +692,10 @@ end;
 
 {$ifndef FPC_HAS_WIDECHARARRAY_TO_ANSISTR}
 {$define FPC_HAS_WIDECHARARRAY_TO_ANSISTR}
-Function fpc_WideCharArray_To_AnsiStr(const arr: array of widechar; {$ifdef FPC_HAS_CPSTRING}cp : TSystemCodePage;{$endif FPC_HAS_CPSTRING} zerobased: boolean = true): AnsiString; compilerproc;
+Function fpc_WideCharArray_To_AnsiStr(const arr: array of widechar; cp : TSystemCodePage; zerobased: boolean = true): AnsiString; compilerproc;
 var
   i  : SizeInt;
-{$ifndef FPC_HAS_CPSTRING}
-  cp : TSystemCodePage;
-{$endif FPC_HAS_CPSTRING}
 begin
-{$ifndef FPC_HAS_CPSTRING}
-  cp:=DefaultSystemCodePage;
-{$endif FPC_HAS_CPSTRING}
   if (zerobased) then
     begin
       i:=IndexWord(arr,high(arr)+1,0);
@@ -762,10 +705,7 @@ begin
   else
     i := high(arr)+1;
   if i > 0 then
-  begin
-    cp:=TranslatePlaceholderCP(cp);
-    widestringmanager.Wide2AnsiMoveProc (pwidechar(@arr),RawByteString(fpc_WideCharArray_To_AnsiStr),cp,i);
-  end
+    widestringmanager.Wide2AnsiMoveProc (pwidechar(@arr),RawByteString(fpc_WideCharArray_To_AnsiStr),TranslatePlaceholderCP(cp),i)
   else
     fpc_WideCharArray_To_AnsiStr:='';
 end;
@@ -802,7 +742,7 @@ begin
   len := length(src);
   { make sure we don't dereference src if it can be nil (JM) }
   if len > 0 then
-    widestringmanager.unicode2ansimoveproc(punicodechar(@src[1]),temp,DefaultSystemCodePage,len);
+    widestringmanager.unicode2ansimoveproc(punicodechar(pointer(src)),temp,DefaultSystemCodePage,len);
   len := length(temp);
   if len > length(res) then
     len := length(res);
@@ -959,43 +899,46 @@ Procedure fpc_UnicodeStr_SetLength(Var S : UnicodeString; l : SizeInt);[Public,A
   Makes sure S is unique, and contains enough room.
 }
 Var
-  Temp : Pointer;
-  lens, lena : SizeUInt;
+  sp,oldsp,realsp : Pointer;
+  lens, lena : SizeInt;
 begin
-   if (l>0) then
+  if l<=0 then { length=0, deallocate the string }
     begin
-      if Pointer(S)=nil then
+      fpc_unicodestr_decr_ref (Pointer(S));
+      exit;
+    end;
+  sp:=Pointer(S);
+  if (sp<>nil) and (PUnicodeRec(sp-UnicodeFirstOff)^.Ref=1) then
+    begin
+      lens:=MemSize(sp-UnicodeFirstOff);
+      lena:=L*sizeof(UnicodeChar)+(UnicodeFirstOff+sizeof(UnicodeChar));
+      if (lena>lens) or (lena+16<=SizeInt(SizeUint(lens) div 2)) then
         begin
-          { Need a complete new string...}
-          Pointer(s):=NewUnicodeString(l);
-        end
-      else
-        if (PUnicodeRec(Pointer(S)-UnicodeFirstOff)^.Ref = 1) then
-          begin
-            Temp:=Pointer(s)-UnicodeFirstOff;
-            lens:=MemSize(Temp);
-            lena:=SizeUInt(L*sizeof(UnicodeChar)+(UnicodeFirstOff+sizeof(UnicodeChar)));
-            if (lena>lens) or ((lens>32) and (lena<=SizeInt(SizeUint(lens) div 2))) then
-              Pointer(S):=reallocmem(Temp, lena)+UnicodeFirstOff;
-          end
-      else
+          realsp:=sp-UnicodeFirstOff;
+          sp:=reallocmem(realsp,lena)+UnicodeFirstOff;
+        end;
+    end
+  else
+    begin
+      { Reallocation is needed... }
+      oldsp:=sp;
+      sp:=GetMem(l*sizeof(UnicodeChar)+(UnicodeFirstOff+sizeof(UnicodeChar)))+UnicodeFirstOff;
+      PUnicodeRec(sp-UnicodeFirstOff)^.CodePage:=DefaultUnicodeCodePage;
+      PUnicodeRec(sp-UnicodeFirstOff)^.ElementSize:=sizeof(UnicodeChar);
+      PUnicodeRec(sp-UnicodeFirstOff)^.Ref:=1;
+      if oldsp<>nil then
         begin
-          { Reallocation is needed... }
-          Temp:=NewUnicodeString(l);
-          { also move terminating null }
-          lens:=PUnicodeRec(Pointer(S)-UnicodeFirstOff)^.Len+1;
+          lens:=PUnicodeRec(oldsp-UnicodeFirstOff)^.Len;
           if l<lens then
             lens:=l;
-          Move(Pointer(S)^,Temp^,lens * Sizeof(UnicodeChar));
+          Move(oldsp^,sp^,lens * Sizeof(UnicodeChar));
           fpc_unicodestr_decr_ref(Pointer(S));
-          Pointer(S):=Temp;
         end;
-      { Force nil termination in case it gets shorter }
-      PWord(Pointer(S)+l*sizeof(UnicodeChar))^:=0;
-      PUnicodeRec(Pointer(S)-UnicodeFirstOff)^.Len:=l;
-    end
-  else  { length=0, deallocate the string }
-    fpc_unicodestr_decr_ref (Pointer(S));
+    end;
+  { Null-terminate. }
+  PWord(sp)[l]:=0;
+  PUnicodeRec(sp-UnicodeFirstOff)^.Len:=l;
+  Pointer(S):=sp;
 end;
 {$endif FPC_HAS_UNICODESTR_SETLENGTH}
 
@@ -1047,23 +990,84 @@ function UnicodeFromLocaleChars(CodePage, Flags: Cardinal; LocaleStr: PAnsiChar;
   LocaleStrLen: SizeInt; UnicodeStr: PWideChar; UnicodeStrLen: SizeInt): SizeInt; overload;
 
 var
-  temp: widestring;
-  Len: SizeInt;
+  temp: UnicodeString;
 begin
-  widestringmanager.Ansi2WideMoveProc(LocaleStr,CodePage,temp,LocaleStrLen);
-  Len:=Length(temp);
-  // Only move when we have room.
-  if (UnicodeStrLen>0) then
-    begin  
-    if UnicodeStrLen<=Len then
-      Len:=UnicodeStrLen-1;
-    move(temp[1],UnicodeStr^,Len*SizeOf(WideChar));
-    UnicodeStr[Len]:=#0;
+  Result:=0;
+  if (LocaleStr=nil) or (LocaleStrLen=0) or (UnicodeStrLen<0) or
+     ((UnicodeStrLen>0) and (UnicodeStr=nil)) then
+    exit;
+  if LocaleStrLen<0 then
+    LocaleStrLen:=IndexByte(LocaleStr^,-1,0)+1;
+  CodePage:=TranslatePlaceholderCP(CodePage);
+  if assigned(widestringmanager.Ansi2UnicodeBufProc) then
+    begin
+    Result:=widestringmanager.Ansi2UnicodeBufProc(LocaleStr,LocaleStrLen,CodePage,Flags,UnicodeStr,UnicodeStrLen);
+    if Result>=0 then
+      exit;
     end;
-  // Return length  
-  result:=len;
+  widestringmanager.Ansi2UnicodeMoveProc(LocaleStr,CodePage,temp,LocaleStrLen);
+  Result:=Length(temp);
+  if UnicodeStrLen=0 then
+    exit;
+  if Result>UnicodeStrLen then
+    exit(0);
+  Move(PUnicodeChar(temp)^,UnicodeStr^,Result*SizeOf(UnicodeChar));
 end;
 {$endif ndef FPC_HAS_UNICODEFROMLOCALECHARS}
+
+{$ifndef FPC_HAS_LOCALECHARSFROMUNICODE}
+{$define FPC_HAS_LOCALECHARSFROMUNICODE}
+function LocaleCharsFromUnicode(CodePage, Flags: Cardinal; UnicodeStr: PWideChar;
+  UnicodeStrLen: SizeInt; LocaleStr: PAnsiChar; LocaleStrLen: SizeInt;
+  DefaultChar: PAnsiChar; UsedDefaultChar: PLongBool): SizeInt; overload;
+
+var
+  temp: RawByteString;
+  back: UnicodeString;
+begin
+  Result:=0;
+  if (UnicodeStr=nil) or (UnicodeStrLen=0) or (LocaleStrLen<0) or
+     ((LocaleStrLen>0) and (LocaleStr=nil)) then
+    exit;
+  if UnicodeStrLen<0 then
+    UnicodeStrLen:=IndexWord(UnicodeStr^,-1,0)+1;
+  CodePage:=TranslatePlaceholderCP(CodePage);
+  if assigned(widestringmanager.Unicode2AnsiBufProc) then
+    begin
+    Result:=widestringmanager.Unicode2AnsiBufProc(UnicodeStr,UnicodeStrLen,CodePage,Flags,LocaleStr,LocaleStrLen,DefaultChar,UsedDefaultChar);
+    if Result>=0 then
+      exit;
+    end;
+  widestringmanager.Unicode2AnsiMoveProc(UnicodeStr,temp,CodePage,UnicodeStrLen);
+  Result:=Length(temp);
+  if assigned(UsedDefaultChar) then
+    begin
+    { a character that did not survive the round trip was replaced }
+    widestringmanager.Ansi2UnicodeMoveProc(PAnsiChar(temp),CodePage,back,Result);
+    UsedDefaultChar^:=(Length(back)<>UnicodeStrLen) or
+                      (CompareWord(PUnicodeChar(back)^,UnicodeStr^,UnicodeStrLen)<>0);
+    end;
+  if LocaleStrLen=0 then
+    exit;
+  if Result>LocaleStrLen then
+    exit(0);
+  Move(PAnsiChar(temp)^,LocaleStr^,Result);
+end;
+{$endif ndef FPC_HAS_LOCALECHARSFROMUNICODE}
+
+function LocaleCharsFromUnicode(const LocaleName: AnsiString; Flags: Cardinal;
+  UnicodeStr: PWideChar; UnicodeStrLen: SizeInt; LocaleStr: PAnsiChar;
+  LocaleStrLen: SizeInt; DefaultChar: PAnsiChar; UsedDefaultChar: PLongBool): SizeInt; overload;
+
+var
+  CP : TSystemCodePage;
+
+begin
+  if not LocaleNameToCodePage(LocaleName,CP) then
+    Result:=0
+  else
+    Result:=LocaleCharsFromUnicode(CP,Flags,UnicodeStr,UnicodeStrLen,LocaleStr,LocaleStrLen,DefaultChar,UsedDefaultChar);
+end;
 
 function UnicodeFromLocaleChars(const LocaleName: AnsiString; Flags: Cardinal;
   LocaleStr: PAnsiChar; LocaleStrLen: SizeInt; UnicodeStr: PWideChar;
@@ -1159,18 +1163,18 @@ Function fpc_unicodestr_Unique(Var S : Pointer): Pointer; [Public,Alias : 'FPC_U
 }
 Var
   SNew : Pointer;
-  L    : SizeInt;
+  FullSize : SizeInt;
 begin
-  pointer(result) := pointer(s);
+  result:=S;
   If (result<>nil) and (PUnicodeRec(result-UnicodeFirstOff)^.Ref<>1) then
    begin
-     L:=PUnicodeRec(Pointer(S)-UnicodeFirstOff)^.len;
-     SNew:=NewUnicodeString (L);
-     Move (PUnicodeChar(S)^,SNew^,(L+1)*sizeof(UnicodeChar));
-     PUnicodeRec(SNew-UnicodeFirstOff)^.len:=L;
-     fpc_unicodestr_decr_ref (Pointer(S));  { Thread safe }
-     pointer(S):=SNew;
-     pointer(result):=SNew;
+     FullSize:=PUnicodeRec(result-UnicodeFirstOff)^.Len*sizeof(UnicodeChar)+(UnicodeFirstOff+sizeof(UnicodeChar));
+     SNew:=GetMem(FullSize)+UnicodeFirstOff;
+     Move ((result-UnicodeFirstOff)^,(SNew-UnicodeFirstOff)^,FullSize); { Copy everything including header and #0, only refcount needs to be adjusted. }
+     PUnicodeRec(SNew-UnicodeFirstOff)^.Ref:=1;
+     fpc_unicodestr_decr_ref (S);  { Thread safe }
+     S:=SNew;
+     result:=SNew;
    end;
 end;
 {$endif FPC_HAS_UNICODESTR_UNIQUE}
@@ -1181,24 +1185,33 @@ end;
 Function Fpc_UnicodeStr_Copy (Const S : UnicodeString; Index,Size : SizeInt) : UnicodeString;compilerproc;
 var
   Lim : SizeInt;
-  ResultAddress : Pointer;
+  ResultAddress,PhysResultAddress : Pointer;
 begin
-  ResultAddress:=Nil;
+  if Index < 1 then
+    Index := 1;
   dec(index);
-  if Index < 0 then
-    Index := 0;
   Lim:=Length(S)-Index; { Cannot overflow as both Length(S) and Index are non-negative. }
   if Size>Lim then
    Size:=Lim;
-  If Size>0 then
+  if (Size>0) and Assigned(Pointer(Result)) and (PUnicodeRec(Pointer(Result)-UnicodeFirstOff)^.Ref=1) then
    begin
-     ResultAddress:=NewUnicodeString(Size);
-     Move (PUnicodeChar(S)[Index],ResultAddress^,Size*sizeof(UnicodeChar));
-     PUnicodeRec(ResultAddress-UnicodeFirstOff)^.Len:=Size;
-     PUnicodeChar(ResultAddress+Size*sizeof(UnicodeChar))^:=#0;
+     PhysResultAddress:=Pointer(Result)-UnicodeFirstOff;
+     ResultAddress:=ReallocMem(PhysResultAddress,Size*sizeof(UnicodeChar)+(UnicodeFirstOff+sizeof(UnicodeChar)))+UnicodeFirstOff;
+   end
+  else
+   begin
+     fpc_unicodestr_decr_ref(Pointer(Result));
+     if Size<=0 then
+       exit;
+     ResultAddress:=GetMem(Size*sizeof(UnicodeChar)+(UnicodeFirstOff+sizeof(UnicodeChar)))+UnicodeFirstOff;
    end;
-  fpc_unicodestr_decr_ref(Pointer(fpc_unicodestr_copy));
-  Pointer(fpc_unicodestr_Copy):=ResultAddress;
+  Pointer(Result):=ResultAddress;
+  PUnicodeRec(ResultAddress-UnicodeFirstOff)^.CodePage:=DefaultUnicodeCodePage;
+  PUnicodeRec(ResultAddress-UnicodeFirstOff)^.ElementSize:=sizeof(UnicodeChar);
+  PUnicodeRec(ResultAddress-UnicodeFirstOff)^.Ref:=1;
+  PUnicodeRec(ResultAddress-UnicodeFirstOff)^.Len:=Size;
+  Move(PUnicodeChar(Pointer(S))[Index],ResultAddress^,Size*sizeof(UnicodeChar));
+  PUnicodeChar(ResultAddress)[Size]:=#0;
 end;
 {$endif FPC_HAS_UNICODESTR_COPY}
 
@@ -1301,7 +1314,7 @@ end;
 
 {$ifndef FPC_HAS_DELETE_UNICODESTR}
 {$define FPC_HAS_DELETE_UNICODESTR}
-Procedure {$ifdef VER3_0}Delete{$else}fpc_unicodestr_delete{$endif}(Var S : UnicodeString; Index,Size: SizeInt);
+Procedure fpc_unicodestr_delete(Var S : UnicodeString; Index,Size: SizeInt);
 Var
   LS : SizeInt;
 begin
@@ -1325,26 +1338,33 @@ end;
 
 {$ifndef FPC_HAS_INSERT_UNICODESTR}
 {$define FPC_HAS_INSERT_UNICODESTR}
-Procedure {$ifdef VER3_0}Insert{$else}fpc_unicodestr_insert{$endif}(Const Source : UnicodeString; Var S : UnicodeString; Index : SizeInt);
+Procedure fpc_unicodestr_insert(Const Source : UnicodeString; Var S : UnicodeString; Index : SizeInt);
 var
-  Temp : UnicodeString;
-  LS : SizeInt;
+  LS,LSource : SizeInt;
+  selfinsert : boolean;
+  srcp : PUnicodeChar;
 begin
-  If Length(Source)=0 then
+  If Source='' then
    exit;
-  if index <= 0 then
+  if S='' then
+    begin
+      S:=Source;
+      exit;
+    end;
+  LSource:=PUnicodeRec(Pointer(Source)-UnicodeFirstOff)^.Len;
+  LS:=PUnicodeRec(Pointer(S)-UnicodeFirstOff)^.Len;
+  if index < 1 then
    index := 1;
-  Ls:=Length(S);
-  if index > LS then
-   index := LS+1;
   Dec(Index);
-  SetLength(Temp,Length(Source)+LS);
-  If Index>0 then
-    move (PUnicodeChar(S)^,PUnicodeChar(Temp)^,Index*sizeof(UnicodeChar));
-  Move (PUnicodeChar(Source)^,PUnicodeChar(Temp)[Index],Length(Source)*sizeof(UnicodeChar));
-  If (LS-Index)>0 then
-    Move(PUnicodeChar(S)[Index],PUnicodeChar(temp)[Length(Source)+index],(LS-Index)*sizeof(UnicodeChar));
-  S:=Temp;
+  if index > LS then
+   index := LS;
+  selfinsert:=Pointer(Source)=Pointer(S);
+  SetLength(S,LSource+LS);
+  Move(PUnicodeChar(Pointer(S))[Index],PUnicodeChar(Pointer(S))[Index+LSource],(LS-Index)*sizeof(UnicodeChar));
+  srcp:=Pointer(Source);
+  if selfinsert then
+    srcp:=Pointer(S);
+  Move(srcp^,PUnicodeChar(Pointer(S))[Index],LSource*SizeOf(UnicodeChar));
 end;
 {$endif FPC_HAS_INSERT_UNICODESTR}
 
@@ -1387,7 +1407,7 @@ end;
 
 {$ifndef FPC_HAS_SETSTRING_UNICODESTR_PUNICODECHAR}
 {$define FPC_HAS_SETSTRING_UNICODESTR_PUNICODECHAR}
-Procedure {$ifdef FPC_HAS_CPSTRING}fpc_setstring_unicodestr_pwidechar{$else}SetString{$endif}(Out S : UnicodeString; Buf : PUnicodeChar; Len : SizeInt); {$ifdef FPC_HAS_CPSTRING} compilerproc; {$endif FPC_HAS_CPSTRING}
+Procedure fpc_setstring_unicodestr_pwidechar(Out S : UnicodeString; Buf : PUnicodeChar; Len : SizeInt); compilerproc;
 begin
   SetLength(S,Len);
   If (Buf<>Nil) and (Len>0) then
@@ -1398,7 +1418,7 @@ end;
 
 {$ifndef FPC_HAS_SETSTRING_UNICODESTR_PCHAR}
 {$define FPC_HAS_SETSTRING_UNICODESTR_PCHAR}
-Procedure {$ifdef FPC_HAS_CPSTRING}fpc_setstring_unicodestr_pansichar{$else}SetString{$endif}(Out S : UnicodeString; Buf : PAnsiChar; Len : SizeInt); {$ifdef FPC_HAS_CPSTRING} compilerproc; {$endif FPC_HAS_CPSTRING}
+Procedure fpc_setstring_unicodestr_pansichar(Out S : UnicodeString; Buf : PAnsiChar; Len : SizeInt); compilerproc;
 begin
   If (Buf<>Nil) and (Len>0) then
     widestringmanager.Ansi2UnicodeMoveProc(Buf,DefaultSystemCodePage,S,Len)
@@ -1422,6 +1442,38 @@ begin
       Val(SS,fpc_Val_Real_UnicodeStr,code);
     end;
 end;
+
+
+{$ifndef CPU16}
+Function fpc_Val_Single_UnicodeStr(Const S : UnicodeString; out Code : ValSInt): Single; [public, alias:'FPC_VAL_SINGLE_UNICODESTR']; compilerproc;
+Var
+  SS: ShortString;
+begin
+  fpc_Val_Single_UnicodeStr:=0;
+  if length(S)>255 then
+    code:=256
+  else
+    begin
+      SS:=ShortString(S);
+      fpc_Val_Single_UnicodeStr:=val_single(SS,code);
+    end;
+end;
+
+
+Function fpc_Val_Double_UnicodeStr(Const S : UnicodeString; out Code : ValSInt): Double; [public, alias:'FPC_VAL_DOUBLE_UNICODESTR']; compilerproc;
+Var
+  SS: ShortString;
+begin
+  fpc_Val_Double_UnicodeStr:=0;
+  if length(S)>255 then
+    code:=256
+  else
+    begin
+      SS:=ShortString(S);
+      fpc_Val_Double_UnicodeStr:=val_double(SS,code);
+    end;
+end;
+{$endif CPU16}
 {$endif}
 
 
@@ -1468,7 +1520,7 @@ begin
   else
     begin
       SS:=ShortString(S);
-      Val(SS,fpc_Val_UInt_UnicodeStr,code);
+      fpc_Val_UInt_UnicodeStr := int_Val_UInt_ShortStr({$ifndef VER3_2}DestSize,{$endif VER3_2}SS,Code);
     end;
 end;
 
@@ -1717,7 +1769,7 @@ begin
 end;
 {$else EXCLUDE_COMPLEX_PROCS}
   var
-    i,j : SizeUInt;
+    i,j,maxj : SizeUInt;
     lw : longword;
   begin
     result:=0;
@@ -1727,7 +1779,11 @@ end;
     j:=0;
     if assigned(Dest) then
       begin
-        while (i<SourceChars) and (j<MaxDestBytes) do
+        if MaxDestBytes=0 then
+          exit;
+        { last byte is reserved for the terminating #0 }
+        maxj:=MaxDestBytes-1;
+        while (i<SourceChars) and (j<maxj) do
           begin
             lw:=ord(Source[i]);
             case lw of
@@ -1738,7 +1794,7 @@ end;
                 end;
               $80..$7ff:
                 begin
-                  if j+1>=MaxDestBytes then
+                  if j+1>=maxj then
                     break;
                   Dest[j]:=AnsiChar($c0 or (lw shr 6));
                   Dest[j+1]:=AnsiChar($80 or (lw and $3f));
@@ -1746,7 +1802,7 @@ end;
                 end;
               $800..$d7ff,$e000..$ffff:
                 begin
-                  if j+2>=MaxDestBytes then
+                  if j+2>=maxj then
                     break;
                   Dest[j]:=AnsiChar($e0 or (lw shr 12));
                   Dest[j+1]:=AnsiChar($80 or ((lw shr 6) and $3f));
@@ -1756,7 +1812,7 @@ end;
               $d800..$dbff:
                 {High Surrogates}
                 begin
-                  if j+3>=MaxDestBytes then
+                  if j+3>=maxj then
                     break;
                   if (i+1<sourcechars) and
                      (word(Source[i+1]) >= $dc00) and
@@ -1775,9 +1831,6 @@ end;
               end;
             inc(i);
           end;
-
-        if j>SizeUInt(MaxDestBytes-1) then
-          j:=MaxDestBytes-1;
 
         Dest[j]:=#0;
       end
@@ -1833,239 +1886,131 @@ begin
   runerror(217);
 end;
 {$else EXCLUDE_COMPLEX_PROCS}
-  const
-    UNICODE_INVALID=63;
   var
-    InputUTF8: SizeUInt;
-    IBYTE: BYTE;
-    OutputUnicode: SizeUInt;
-    PRECHAR: SizeUInt;
-    TempBYTE: BYTE;
-    CharLen: SizeUint;
-    LookAhead: SizeUInt;
-    UC: SizeUInt;
+    SourcePos,DestPos,MaxDestPos: SizeUint;
+    UC: int32;
   begin
-    if not assigned(Source) then
+    if not Assigned(Source) then
+      exit(0);
+    SourcePos:=0;
+    DestPos:=0;
+
+    if Assigned(Dest) then
       begin
-        result:=0;
-        exit;
-      end;
-    result:=SizeUInt(-1);
-    InputUTF8:=0;
-    OutputUnicode:=0;
-    PreChar:=0;
-    if Assigned(Dest) Then
-      begin
-        while (OutputUnicode<MaxDestChars) and (InputUTF8<SourceBytes) do
-          begin
-            IBYTE:=byte(Source[InputUTF8]);
-            if (IBYTE and $80) = 0 then
-              begin
-              // One character US-ASCII, convert it to unicode
-              // Commented code to convert LF to CRLF has been removed
-              Dest[OutputUnicode]:=WideChar(IBYTE);
-              inc(OutputUnicode);
-              PreChar:=IBYTE;
-              inc(InputUTF8);
-              end
-            else
-              begin
-                TempByte:=IBYTE;
-                CharLen:=0;
-                while (TempBYTE and $80)<>0 do
-                  begin
-                    TempBYTE:=(TempBYTE shl 1) and $FE;
-                    inc(CharLen);
-                  end;
-                //Test for the "CharLen" conforms UTF-8 string
-                //This means the 10xxxxxx pattern.
-                if SizeUInt(InputUTF8+CharLen-1)>SourceBytes then
-                  begin
-                    //Insuficient chars in string to decode
-                    //UTF-8 array. Fallback to single AnsiChar.
-                    CharLen:= 1;
-                  end;
-                for LookAhead := 1 to CharLen-1 do
-                  begin
-                    if ((byte(Source[InputUTF8+LookAhead]) and $80)<>$80) or
-                       ((byte(Source[InputUTF8+LookAhead]) and $40)<>$00) then
-                      begin
-                        //Invalid UTF-8 sequence, fallback.
-                        CharLen:= LookAhead;
-                        break;
-                      end;
-                  end;
-                UC:=$FFFF;
-                case CharLen of
-                  1:  begin
-                        //Not valid UTF-8 sequence
-                        UC:=UNICODE_INVALID;
-                      end;
-                  2:  begin
-                        //Two bytes UTF, convert it
-                        UC:=(byte(Source[InputUTF8]) and $1F) shl 6;
-                        UC:=UC or (byte(Source[InputUTF8+1]) and $3F);
-                        if UC <= $7F then
-                          begin
-                            //Invalid UTF sequence.
-                            UC:=UNICODE_INVALID;
-                          end;
-                      end;
-                  3:  begin
-                        //Three bytes, convert it to unicode
-                        UC:= (byte(Source[InputUTF8]) and $0F) shl 12;
-                        UC:= UC or ((byte(Source[InputUTF8+1]) and $3F) shl 6);
-                        UC:= UC or ((byte(Source[InputUTF8+2]) and $3F));
-                        if (UC <= $7FF) or (UC >= $FFFE) or ((UC >= $D800) and (UC <= $DFFF)) then
-                          begin
-                            //Invalid UTF-8 sequence
-                            UC:= UNICODE_INVALID;
-                          End;
-                      end;
-                  4:  begin
-                        //Four bytes, convert it to two unicode characters
-                        UC:= (byte(Source[InputUTF8]) and $07) shl 18;
-                        UC:= UC or ((byte(Source[InputUTF8+1]) and $3F) shl 12);
-                        UC:= UC or ((byte(Source[InputUTF8+2]) and $3F) shl 6);
-                        UC:= UC or ((byte(Source[InputUTF8+3]) and $3F));
-                        if (UC < $10000) or (UC > $10FFFF) then
-                          begin
-                            UC:= UNICODE_INVALID;
-                          end
-                        else
-                          begin
-                            { only store pair if room }
-                            dec(UC,$10000);
-                            if (OutputUnicode<MaxDestChars-1) then
-                              begin
-                                Dest[OutputUnicode]:=WideChar(UC shr 10 + $D800);
-                                inc(OutputUnicode);
-                                UC:=(UC and $3ff) + $DC00;
-                              end
-                            else
-                              begin
-                                InputUTF8:= InputUTF8 + CharLen;
-                                { don't store anything }
-                                CharLen:=0;
-                              end;
-                          end;
-                      end;
-                  5,6,7:  begin
-                            //Invalid UTF8 to unicode conversion,
-                            //mask it as invalid UNICODE too.
-                            UC:=UNICODE_INVALID;
-                          end;
+        if MaxDestChars=0 then
+          exit(0);
+        { last unicodechar is reserved for the terminating #0 }
+        MaxDestPos:=MaxDestChars-1;
+        if SourcePos<SourceBytes then { “repeat until false” + “if C then continue else break” is used instead of “while C” + “continue” for better codegen. }
+          repeat
+            { See generic.inc:Utf8CodePointLen for explanations. Not continuing = invalid or incomplete character. }
+            if DestPos>=MaxDestPos then { Speculate 1 unicodechar. }
+              break;
+            inc(DestPos);
+            UC:=ord(Source[SourcePos]);
+            case uint32(UC) of
+              0..$7F:
+                begin
+                  Dest[DestPos-1]:=unicodechar(UC);
+                  inc(SourcePos);
+                  if SourcePos<SourceBytes then continue else break;
                 end;
-                if CharLen > 0 then
+              $C2..$DF:
+                if (SourcePos+1<SourceBytes) and (ord(Source[SourcePos+1]) and $C0=$80) then
                   begin
-                    if (UC=UNICODE_INVALID) and Not IgnoreInvalid then
-                      HandleError(231); // Will be converted to EConversionError in sysutils
-                    PreChar:=UC;
-                    Dest[OutputUnicode]:=WideChar(UC);
-                    inc(OutputUnicode);
+                    Dest[DestPos-1]:=unicodechar(UC and $1F shl 6 or ord(Source[SourcePos+1]) and $3F);
+                    inc(SourcePos,2);
+                    if SourcePos<SourceBytes then continue else break;
                   end;
-                InputUTF8:= InputUTF8 + CharLen;
-              end;
-          end;
-        Result:=OutputUnicode+1;
+              $E0..$EF:
+                if (SourcePos+2<SourceBytes) and (ord(Source[SourcePos+1]) and $C0=$80) and (ord(Source[SourcePos+2]) and $C0=$80) then
+                  begin
+                    UC:=UC and $F shl 12 or ord(Source[SourcePos+1]) and $3F shl 6 or ord(Source[SourcePos+2]) and $3F;
+                    if (UC>=$800) and (UC<=$FFFD) and not ((UC>=$D800) and (UC<=$DFFF)) then
+                      begin
+                        Dest[DestPos-1]:=unicodechar(UC);
+                        inc(SourcePos,3);
+                        if SourcePos<SourceBytes then continue else break;
+                      end;
+                  end;
+              $F0..$F4:
+                if (SourcePos+3<SourceBytes) and (ord(Source[SourcePos+1]) and $C0=$80) and (ord(Source[SourcePos+2]) and $C0=$80) and (ord(Source[SourcePos+3]) and $C0=$80) then
+                  begin
+                    UC:=UC and $7 shl 18 or ord(Source[SourcePos+1]) and $3F shl 12 or ord(Source[SourcePos+2]) and $3F shl 6 or ord(Source[SourcePos+3]) and $3F-$10000;
+                    if Cardinal(UC)<=$10FFFF-$10000 then
+                      begin
+                        dec(DestPos);
+                        if DestPos+1>=MaxDestPos then { 2 unicodechars. }
+                          break;
+                        Dest[DestPos]:=unicodechar($D800+UC shr 10);
+                        Dest[DestPos+1]:=unicodechar($DC00+UC and $3ff);
+                        inc(SourcePos,4);
+                        inc(DestPos,2);
+                        if SourcePos<SourceBytes then continue else break;
+                      end;
+                  end;
+            end;
+            { Invalid or incomplete character. }
+            if not IgnoreInvalid then
+              HandleError(231); // Will be converted to EConversionError in sysutils
+            inc(SourcePos); { Skip first byte. }
+            if ord(Source[SourcePos-1]) and $C0<>$80 then { If first byte is not a continuation byte... }
+              while (SourcePos<SourceBytes) and (ord(Source[SourcePos]) and $C0=$80) do { ..Then skip continuation bytes. }
+                inc(SourcePos);
+            Dest[DestPos-1]:='?';
+            if SourcePos>=SourceBytes then break; { Do not add a condition to the loop, or “continue”s will jump to it instead of the beginning! }
+          until false;
+        Dest[DestPos]:=#0;
       end
     else
-      begin
-        while (InputUTF8<SourceBytes) do
-          begin
-            IBYTE:=byte(Source[InputUTF8]);
-            if (IBYTE and $80) = 0 then
+      { Same as above but without writing Dest. }
+      if SourcePos<SourceBytes then
+        repeat
+          UC:=ord(Source[SourcePos]);
+          inc(DestPos); { Speculate 1 unicodechar. }
+          case uint32(UC) of
+            0..$7F:
               begin
-              // One character US-ASCII, convert it to unicode
-              // Commented code to convert LF to CRLF has been removed
-              inc(OutputUnicode);
-              PreChar:=IBYTE;
-              inc(InputUTF8);
-              end
-            else
-              begin
-                TempByte:=IBYTE;
-                CharLen:=0;
-                while (TempBYTE and $80)<>0 do
-                  begin
-                    TempBYTE:=(TempBYTE shl 1) and $FE;
-                    inc(CharLen);
-                  end;
-                //Test for the "CharLen" conforms UTF-8 string
-                //This means the 10xxxxxx pattern.
-                if SizeUInt(InputUTF8+CharLen-1)>SourceBytes then
-                  begin
-                    //Insuficient chars in string to decode
-                    //UTF-8 array. Fallback to single AnsiChar.
-                    CharLen:= 1;
-                  end;
-                for LookAhead := 1 to CharLen-1 do
-                  begin
-                    if ((byte(Source[InputUTF8+LookAhead]) and $80)<>$80) or
-                       ((byte(Source[InputUTF8+LookAhead]) and $40)<>$00) then
-                      begin
-                        //Invalid UTF-8 sequence, fallback.
-                        CharLen:= LookAhead;
-                        break;
-                      end;
-                  end;
-                UC:=$FFFF;
-                case CharLen of
-                  1:  begin
-                        //Not valid UTF-8 sequence
-                        UC:=UNICODE_INVALID;
-                      end;
-                  2:  begin
-                        //Two bytes UTF, convert it
-                        UC:=(byte(Source[InputUTF8]) and $1F) shl 6;
-                        UC:=UC or (byte(Source[InputUTF8+1]) and $3F);
-                        if UC <= $7F then
-                          begin
-                            //Invalid UTF sequence.
-                            UC:=UNICODE_INVALID;
-                          end;
-                      end;
-                  3:  begin
-                        //Three bytes, convert it to unicode
-                        UC:= (byte(Source[InputUTF8]) and $0F) shl 12;
-                        UC:= UC or ((byte(Source[InputUTF8+1]) and $3F) shl 6);
-                        UC:= UC or ((byte(Source[InputUTF8+2]) and $3F));
-                        If (UC <= $7FF) or (UC >= $FFFE) or ((UC >= $D800) and (UC <= $DFFF)) then
-                          begin
-                            //Invalid UTF-8 sequence
-                            UC:= UNICODE_INVALID;
-                          end;
-                      end;
-                  4:  begin
-                        //Four bytes, convert it to two unicode characters
-                        UC:= (byte(Source[InputUTF8]) and $07) shl 18;
-                        UC:= UC or ((byte(Source[InputUTF8+1]) and $3F) shl 12);
-                        UC:= UC or ((byte(Source[InputUTF8+2]) and $3F) shl 6);
-                        UC:= UC or ((byte(Source[InputUTF8+3]) and $3F));
-                        if (UC < $10000) or (UC > $10FFFF) then
-                          UC:= UNICODE_INVALID
-                        else
-                          { extra character character }
-                          inc(OutputUnicode);
-                      end;
-                  5,6,7:  begin
-                            //Invalid UTF8 to unicode conversion,
-                            //mask it as invalid UNICODE too.
-                            UC:=UNICODE_INVALID;
-                          end;
-                end;
-                if CharLen > 0 then
-                  begin
-                    if (UC=UNICODE_INVALID) and Not IgnoreInvalid then
-                      HandleError(231); // Will be converted to EConversionError in sysutils
-                    PreChar:=UC;
-                    inc(OutputUnicode);
-                  end;
-                InputUTF8:= InputUTF8 + CharLen;
+                inc(SourcePos);
+                if SourcePos<SourceBytes then continue else break;
               end;
+            $C2..$DF:
+              if (SourcePos+1<SourceBytes) and (ord(Source[SourcePos+1]) and $C0=$80) then
+                begin
+                  inc(SourcePos,2);
+                  if SourcePos<SourceBytes then continue else break;
+                end;
+            $E0..$EF:
+              if (SourcePos+2<SourceBytes) and (ord(Source[SourcePos+1]) and $C0=$80) and (ord(Source[SourcePos+2]) and $C0=$80) then
+                begin
+                  UC:=UC and $F shl 12 or ord(Source[SourcePos+1]) and $3F shl 6 or ord(Source[SourcePos+2]) and $3F;
+                  if (UC>=$800) and (UC<=$FFFD) and not ((UC>=$D800) and (UC<=$DFFF)) then
+                    begin
+                      inc(SourcePos,3);
+                      if SourcePos<SourceBytes then continue else break;
+                    end;
+                end;
+            $F0..$F4:
+              if (SourcePos+3<SourceBytes) and (ord(Source[SourcePos+1]) and $C0=$80) and (ord(Source[SourcePos+2]) and $C0=$80) and (ord(Source[SourcePos+3]) and $C0=$80) then
+                begin
+                  UC:=UC and $7 shl 18 or ord(Source[SourcePos+1]) and $3F shl 12 or ord(Source[SourcePos+2]) and $3F shl 6 or ord(Source[SourcePos+3]) and $3F-$10000;
+                  if Cardinal(UC)<=$10FFFF-$10000 then
+                    begin
+                      inc(SourcePos,4);
+                      inc(DestPos); { To 2 unicodechars in total. }
+                      if SourcePos<SourceBytes then continue else break;
+                    end;
+                end;
           end;
-        Result:=OutputUnicode+1;
-      end;
+          if not IgnoreInvalid then
+            HandleError(231);
+          inc(SourcePos);
+          if ord(Source[SourcePos-1]) and $C0<>$80 then
+            while (SourcePos<SourceBytes) and (ord(Source[SourcePos]) and $C0=$80) do
+              inc(SourcePos);
+          if SourcePos>=SourceBytes then break;
+        until false;
+    Result:=DestPos+1 {null terminator, in both branches};
   end;
 {$endif EXCLUDE_COMPLEX_PROCS}
 
@@ -2080,19 +2025,14 @@ function UTF8Encode(const s : RawByteString) : RawByteString; inline;
 {$define FPC_HAS_UTF8ENCODE_UNICODESTRING}
 function UTF8Encode(const s : UnicodeString) : RawByteString;
   var
-    i : SizeInt;
-    hs : UTF8String;
+    ns : SizeInt;
   begin
     result:='';
     if Length(s)=0 then
       exit;
-    SetLength(hs,length(s)*3);
-    i:=UnicodeToUtf8(pansichar(hs),length(hs)+1,PUnicodeChar(s),length(s));
-    if i>0 then
-      begin
-        SetLength(hs,i-1);
-        result:=hs;
-      end;
+    ns:=Length(s);
+    SetLength(utf8string(result),ns*3);
+    SetLength(utf8string(result),UnicodeToUtf8(pointer(result),ns*3+1,pointer(s),ns)-1); { SetLength(-1) is equivalent to SetLength(0). }
   end;
 {$endif FPC_HAS_UTF8ENCODE_UNICODESTRING}
 
@@ -2101,19 +2041,14 @@ function UTF8Encode(const s : UnicodeString) : RawByteString;
 {$define FPC_HAS_UTF8DECODE_UNICODESTRING}
 function UTF8Decode(const s : RawByteString): UnicodeString;
   var
-    i : SizeInt;
-    hs : UnicodeString;
+    ns : SizeInt;
   begin
     result:='';
     if Length(s)=0 then
       exit;
-    SetLength(hs,length(s));
-    i:=Utf8ToUnicode(PUnicodeChar(hs),length(hs)+1,pansichar(s),length(s));
-    if i>0 then
-      begin
-        SetLength(hs,i-1);
-        result:=hs;
-      end;
+    ns:=Length(s);
+    SetLength(result,ns);
+    SetLength(result,Utf8ToUnicode(pointer(result),ns+1,pointer(s),ns)-1);
   end;
 {$endif FPC_HAS_UTF8DECODE_UNICODESTRING}
 
@@ -2205,7 +2140,9 @@ begin
   for i:=0 to length(s)-2 do  { -2 because s contains explicit terminating #0 }
     begin
       nc:=s[i];
-      if (nc<=$ffff) then
+      if (nc>=$d800) and (nc<=$dfff) then  { surrogate code point }
+        dest^:='?'
+      else if (nc<=$ffff) then
         dest^:=widechar(nc)
       else if (dword(nc)<=$10ffff) then
         begin
@@ -2291,11 +2228,9 @@ function StringRefCount(const S: UnicodeString): SizeInt; overload;
 
 function StringCodePage(const S: UnicodeString): TSystemCodePage; overload;
   begin
-{$ifdef FPC_HAS_CPSTRING}
     if assigned(Pointer(S)) then
       Result:=PUnicodeRec(pointer(S)-UnicodeFirstOff)^.CodePage
     else
-{$endif FPC_HAS_CPSTRING}
       Result:=DefaultUnicodeCodePage;
   end;
 
@@ -2455,16 +2390,16 @@ begin
   Result:=(localename='UTF-8') or (localename='UTF8');
   if Result then
     CodePage:=CP_UTF8
-  else 
+  else
     begin
     Result:=(localename='UTF-7') or (localename='UTF7');
-    if Result then  
+    if Result then
       CodePage:=CP_UTF7
-    else 
+    else
       begin
       Result:=Assigned(LocaleNameToCodePageCallBack);
       If Result then
         LocaleNameToCodePageCallBack(LocaleName,CodePage,Result);
       end;
-    end;  
+    end;
 end;

@@ -80,6 +80,9 @@ procedure RedirEnableAll;
 { unused in UNIX }
 const
   UseComSpec : boolean = true;
+{ timeout in milliseconds }
+const
+  timeout_ms : longint = 60000;
 
 Implementation
 
@@ -798,13 +801,12 @@ function ChangeRedirError(Const Redir : String; AppendToFile : Boolean) : Boolea
 {$ifdef EXECUTEREDIR_USES_PROCESS}
 function ExecuteRedir (Const ProgName, ComLine : String; RedirStdIn, RedirStdOut, RedirStdErr: String): boolean;
 
-const
-  max_count = 60000;
-
 var
   P : TProcess;
 
 begin
+  Result:=false;
+  IOstatus:=0;
   P := TProcess.Create(nil);
   try
     P.CommandLine:=Progname + ' ' + ComLine;
@@ -812,24 +814,34 @@ begin
     P.OutputDescriptor.FileName:=RedirStdOut;
     if RedirStdErr='stdout' then
       P.Options:=P.options+[poStdErrToOutput]
-    else  
+    else
       P.ErrorDescriptor.FileName:=RedirStdErr;
-    P.Execute;
-    Result:=P.WaitOnExit(max_count);
-    if Result then  
+    try
+      P.Execute;
+      Result:=P.WaitOnExit(timeout_ms);
+    except
+      on e : exception do
+        begin
+          IOStatus:=2;
+          writeln(stderr,'ExecuteRedir generated an exception: ',E.Message);
+        end;
+      end;
+    if Result then
       ExecuteResult:=P.ExitCode
+    else if (IOStatus<>0) then
+      ExecuteResult:=IOStatus*1000
     else
       begin
       Writeln(stderr,'Terminate requested for ',Progname,' ',ComLine);
       { Issue it also to output, so it gets added to log file
                   if ExecuteRedir is in use }
-      Writeln('Terminate requested for ',Progname,' ',ComLine);      
-      Repeat 
+      Writeln('Terminate requested for ',Progname,' ',ComLine);
+      Repeat
         P.Terminate(255);
         Sleep(10);
-      Until not P.Running;  
+      Until not P.Running;
       ExecuteResult:=1000+P.ExitCode;
-      end;  
+      end;
     Result:=ExecuteResult=0;
   finally
     P.Free;
@@ -955,7 +967,7 @@ begin
         Delete(S,1,i)
       else
         S:='';
-  
+
        if FileExist(Dir+FileName) then
         Begin
            FileName:=Dir+FileName;
@@ -1094,7 +1106,7 @@ end;
 {............................................................................}
 {$ifdef UNIX}
 function TransformfpSystemToShell(s:cint):cint;
-// transforms standarized (fp)System(3) result to the conventions of the old Unix.shell function.
+// transforms standardized (fp)System(3) result to the conventions of the old Unix.shell function.
 begin
  if s=-1 then exit(-1);
  if wifexited(s) then
@@ -1113,8 +1125,6 @@ end;
 ****************************************************************************}
 
 {$ifdef USES_UNIT_PROCESS}
-const
-  max_count = 60000; { should be 60 seconds }
 
 function ExecuteProcess(const Path: string; const ComLine: string; Flags:TExecuteFlags=[]): integer;
 var
@@ -1135,19 +1145,19 @@ begin
     P.Execute;
 {$if FPC_FULLVERSION < 30100}
 {$ifdef Windows}
-    WaitForSingleObject(P.ProcessHandle,max_count);
-    counter:=max_count;
+    WaitForSingleObject(P.ProcessHandle,timeout_ms);
+    counter:=timeout_ms;
 {$else not Windows}
     counter:=0;
 {$endif not Windows}
 {$else}
-    P.WaitOnExit(max_count);
-    counter:=max_count;
+    P.WaitOnExit(timeout_ms);
+    counter:=timeout_ms;
 {$endif}
 
     while P.Running do
       begin
-        if counter>max_count then
+        if counter>timeout_ms then
           begin
             P.Terminate(255);
             if TerminateSentCount=0 then

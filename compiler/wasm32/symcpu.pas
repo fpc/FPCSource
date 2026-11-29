@@ -26,6 +26,7 @@ unit symcpu;
 interface
 
 uses
+  sysutils,
   globtype,
   cpubase,
   aasmdata,
@@ -207,8 +208,12 @@ type
   end;
   tcpusyssymclass = class of tcpusyssym;
 
+  tcpusymrefsym = class(tsymrefsym)
+  end;
+  tcpusymrefsymclass = class of tcpusymrefsym;
 
-const
+
+var
   pbestrealtype : ^tdef = @s64floattype;
 
   {# Returns true if p is a WebAssembly funcref reference type }
@@ -360,7 +365,7 @@ implementation
 
   destructor tcpuprocdef.destroy;
     begin
-      exprasmlist.free;
+      FreeAndNil(exprasmlist);
       inherited destroy;
     end;
 
@@ -517,5 +522,6 @@ initialization
   cconstsym:=tcpuconstsym;
   cenumsym:=tcpuenumsym;
   csyssym:=tcpusyssym;
+  csymrefsym:=tcpusymrefsym;
 end.
 

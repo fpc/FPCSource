@@ -46,7 +46,7 @@
 {
   Please note that the rounding mode setting via FPCR in most emulators is broken.
   The list includes most versions and incarnations of UAE, MorphOS' Trance emulator,
-  and others. The following code was verified to work on real hardware. (KB) 
+  and others. The following code was verified to work on real hardware. (KB)
 }
 
 const
@@ -153,7 +153,7 @@ begin
   result:=pmDouble;
 end;
 
-procedure ClearExceptions(RaisePending: Boolean);
+procedure ClearAllExceptions(RaisePending: Boolean);
 begin
   SetFPCR(GetFPCR and not FPU68K_EXCEPT_MASK);
   SetFPSR(0);
@@ -193,7 +193,7 @@ begin
   result:=pmDouble;
 end;
 
-procedure ClearExceptions(RaisePending: Boolean);
+procedure ClearAllExceptions(RaisePending: Boolean);
 begin
   softfloat_exception_flags:=[];
 end;

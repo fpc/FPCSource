@@ -18,7 +18,7 @@ const
   pcrelibname = 'libpcre2-32.so.0';
 {$ELSE}
   {$IFDEF windows}
-    pcrelibname = 'libpcre32-0.dll'; // As used in Mingw64
+    pcrelibname = 'libpcre2-32-0.dll'; // As used in Mingw64
   {$ELSE}
     {$ERROR: platform not supported by pcre}
   {$ENDIF}
@@ -102,20 +102,20 @@ Type
 
   Ppcre2_real_general_context_32 = ^tpcre2_real_general_context_32;
   PTpcre2_general_context_32 = Ppcre2_real_general_context_32;
-  
+
   Tpcre2_real_compile_context_32 = record
   end;
   Tpcre2_compile_context_32 = Tpcre2_real_compile_context_32;
   Tpcre2_compile_context = Tpcre2_compile_context_32;
-  
+
   Ppcre2_real_compile_context_32 = ^Tpcre2_real_compile_context_32;
   PTpcre2_compile_context_32 = Ppcre2_real_compile_context_32;
-  
+
   Tpcre2_real_match_context_32 = record
   end;
   Tpcre2_match_context_32 = Tpcre2_real_match_context_32;
   Tpcre2_match_context = Tpcre2_match_context_32;
-  
+
   Ppcre2_real_match_context_32 = ^Tpcre2_real_match_context_32;
   PTpcre2_match_context_32 = Ppcre2_real_match_context_32;
 
@@ -141,7 +141,7 @@ Type
   end;
   Tpcre2_match_data_32 = Tpcre2_real_match_data_32;
   Tpcre2_match_data = Tpcre2_match_data_32;
-  
+
   Ppcre2_real_match_data_32 = ^Tpcre2_real_match_data_32;
   PTpcre2_match_data_32 = Ppcre2_real_match_data_32;
 
@@ -204,7 +204,7 @@ Type
   tpcre2_set_callout_32_callback = function (_para1:Ppcre2_callout_block_32; _para2:pointer):Tcint; cdecl;
   tpcre2_callout_enumerate_32_callback = function (_para1: PTpcre2_callout_enumerate_block_32; _para2:pointer):Tcint; cdecl;
   tpcre2_set_substitute_callout_32_callback =   function (_para1:Ppcre2_substitute_callout_block_32; _para2:pointer):Tcint; cdecl;
-     
+
 var
   pcre2_config : function(_para1:Tuint32_t; _para2:pointer):Tcint;cdecl;
   pcre2_general_context_copy : function(_para1:PTpcre2_general_context_32): PTpcre2_general_context_32;cdecl;
@@ -281,9 +281,11 @@ var
   pcre2_maketables_free : procedure(_para1:PTpcre2_general_context_32; _para2:PTuint8_t);cdecl;
 
 function libpcre28loaded : Boolean;
-procedure Loadlibpcre28;
+// Load the default pcre2 library; when it cannot be loaded, raise an exception if aRaiseError is True.
+procedure Loadlibpcre28(aRaiseError: Boolean = True);
 procedure Freelibpcre28;
-procedure Loadlibpcre28(const lib : string);
+// Load pcre2 library lib; when it cannot be loaded, raise an exception if aRaiseError is True.
+procedure Loadlibpcre28(const lib : string; aRaiseError: Boolean = True);
 
 implementation
 
@@ -386,13 +388,13 @@ end;
 
 
 
-procedure Loadlibpcre28;
+procedure Loadlibpcre28(aRaiseError: Boolean = True);
 begin
-  Loadlibpcre28(pcrelibname);
+  Loadlibpcre28(pcrelibname,aRaiseError);
 end;
 
 
-procedure Loadlibpcre28(const lib : string);
+procedure Loadlibpcre28(const lib : string; aRaiseError: Boolean = True);
 
   Function GetAddr(const aName : string) : Pointer;
 
@@ -407,7 +409,11 @@ begin
   Freelibpcre28;
   hlib:=LoadLibrary(lib);
   if (hlib=NilHandle) then
-    raise Exception.Create(format('Could not load library: %s',[lib]));
+    begin
+    if aRaiseError then
+      raise Exception.Create(format('Could not load library: %s',[lib]));
+    Exit;
+    end;
 
   pointer(pcre2_config):=GetAddr('pcre2_config_32');
   pointer(pcre2_general_context_copy):=GetAddr('pcre2_general_context_copy_32');
@@ -486,7 +492,7 @@ end;
 
 
 initialization
- Loadlibpcre28;
+  Loadlibpcre28(False);
 
 finalization
   Freelibpcre28;

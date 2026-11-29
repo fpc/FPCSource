@@ -127,6 +127,9 @@ const
 {$IFDEF FPC_FEXPAND_UNC}
 var
     RootNotNeeded: boolean;
+ {$IFDEF FPC_FEXPAND_DRIVES}
+    lUNCRootEnd: longint;
+ {$ENDIF FPC_FEXPAND_DRIVES}
 {$ELSE FPC_FEXPAND_UNC}
 const
     RootNotNeeded = false;
@@ -313,6 +316,24 @@ begin
               (S [2] = DriveSeparator) and (DriveSeparator <> DirectorySeparator) then
                 S [1] := Chr (Ord (S [1]) and not ($20));
 
+{$IF defined(FPC_FEXPAND_UNC) and defined(FPC_FEXPAND_DRIVES)}
+            {Position of the separator after \\server\share in a UNC base path, 0 otherwise}
+            lUNCRootEnd := 0;
+            if (Length (S) > 2) and (S [1] = DirectorySeparator)
+                         and (S [2] = DirectorySeparator) and LFNSupport then
+                begin
+                    lUNCRootEnd := 3;
+                    while (lUNCRootEnd <= Length (S)) and
+                                    (S [lUNCRootEnd] <> DirectorySeparator) do
+                        Inc (lUNCRootEnd);
+                    if lUNCRootEnd < Length (S) then
+                        repeat
+                            Inc (lUNCRootEnd);
+                        until (lUNCRootEnd > Length (S)) or
+                                     (S [lUNCRootEnd] = DirectorySeparator);
+                end;
+{$ENDIF FPC_FEXPAND_UNC and FPC_FEXPAND_DRIVES}
+
 {$IFDEF FPC_FEXPAND_VOLUMES}
  {$IFDEF FPC_FEXPAND_DRIVESEP_IS_ROOT}
             PathStart := Pos (DriveSeparator, S);
@@ -337,6 +358,7 @@ begin
                     if (Length (Pa) > 1) and (Pa [2] = DirectorySeparator)
                                                             and LFNSupport then
                         begin
+                            lUNCRootEnd := 0;
                             PathStart := 3;
                             {Find the start of the string of directories}
                             while (PathStart <= Length (Pa)) and
@@ -389,18 +411,28 @@ begin
                             PathStart := Succ (I);
    {$ENDIF FPC_FEXPAND_DIRSEP_IS_UPDIR}
   {$ELSE FPC_FEXPAND_VOLUMES}
-                            TmpS := S[1] + DriveSeparator;
+   {$IFDEF FPC_FEXPAND_UNC}
+                            if lUNCRootEnd > 0 then
+                              begin
+                                Pa := Copy (S, 1, Pred (lUNCRootEnd)) + Pa;
+                                PathStart := lUNCRootEnd;
+                              end
+                            else
+   {$ENDIF FPC_FEXPAND_UNC}
+                              begin
+                                TmpS := S[1] + DriveSeparator;
   {$IF defined(FPC_FEXPAND_SYSUTILS) and not defined(SYSUTILSUNICODE)}
-                            SetCodePage(TmpS, DefaultFileSystemCodePage, false);
+                                SetCodePage(TmpS, DefaultFileSystemCodePage, false);
   {$ENDIF FPC_FEXPAND_SYSUTILS and not SYSUTILSUNICODE}
-                            Pa := TmpS + Pa;
+                                Pa := TmpS + Pa;
+                              end;
   {$ENDIF FPC_FEXPAND_VOLUMES}
                         end;
                 end
             else
  {$ENDIF FPC_FEXPAND_DRIVES}
 
-                (* We already have a slash if root is the curent directory. *)
+                (* We already have a slash if root is the current directory. *)
                 if Length (S) = PathStart then
                     Pa := S + Pa
 {$ELSE FPC_FEXPAND_DIRSEP_IS_CURDIR}
@@ -451,6 +483,11 @@ begin
                             Pa := S + DirectorySeparator + Pa
 {$ENDIF FPC_FEXPAND_SYSUTILS}
                           end;
+{$IF defined(FPC_FEXPAND_UNC) and defined(FPC_FEXPAND_DRIVES)}
+            {'..' does not climb above \\server\share of the base path}
+            if lUNCRootEnd > 0 then
+                PathStart := lUNCRootEnd;
+{$ENDIF FPC_FEXPAND_UNC and FPC_FEXPAND_DRIVES}
         end;
 
     {Get string of directories to only process relative references on this one}
@@ -639,7 +676,7 @@ end;
 
 (* Description of individual conditional defines supported for FExpand
    (disregard the used directory separators in examples, constant
-   System.DirectorySeparator is used in the real implemenation, of course):
+   System.DirectorySeparator is used in the real implementation, of course):
 
    FPC_FEXPAND_UNC - UNC ("Universal Naming Convention") paths are
    supported (usually used for networking, used in DOS (with
@@ -676,7 +713,7 @@ end;
    should be used as beginning of the "real" path for a particular
    drive or volume instead of the DirectorySeparator. This would be
    used in case that there is only one character (DriveSeparator)
-   delimitting the drive letter or volume name from the remaining
+   delimiting the drive letter or volume name from the remaining
    path _and_ the DriveSeparator marks the root of an absolute path
    in that case. Example - 'Volume:This/Is/Absolute/Path'.
 

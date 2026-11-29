@@ -21,7 +21,7 @@
   A thread is created using BeginThread, which in turn calls
   pthread_create. So the threads here are always posix threads.
   Posix doesn't define anything for suspending threads as this is
-  inherintly unsafe. Just don't suspend threads at points they cannot
+  inherently unsafe. Just don't suspend threads at points they cannot
   control. Therefore, I didn't implement .Suspend() if its called from
   outside the threads execution flow (except on Linux _without_ NPTL).
 
@@ -206,6 +206,7 @@ end;
 function ThreadFunc(parameter: Pointer): LongInt;
 var
   LThread: TThread;
+  LFreeOnTerminate: Boolean;
   c: AnsiChar;
 begin
   WRITE_DEBUG('ThreadFunc is here...'#13#10);
@@ -247,9 +248,10 @@ begin
   WRITE_DEBUG('thread done running'#13#10);
   Result := LThread.FReturnValue;
   WRITE_DEBUG('Result is %d'#13#10,Result);
-  LThread.FFinished := True;
+  LFreeOnTerminate := LThread.FreeOnTerminate;
   LThread.DoTerminate;
-  if LThread.FreeOnTerminate then begin
+  LThread.FFinished := True;
+  if LFreeOnTerminate then begin
     WRITE_DEBUG('Thread should be freed'#13#10);
     LThread.Free;
     WRITE_DEBUG('Thread freed'#13#10);

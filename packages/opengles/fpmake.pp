@@ -9,7 +9,7 @@ Var
   T : TTarget;
 
 begin
-  With Installer do 
+  With Installer do
     begin
 {$endif ALLPACKAGES}
 
@@ -22,16 +22,31 @@ begin
     P.Author := 'Free Pascal Development team';
     P.License := 'LGPL with modification';
     P.HomepageURL := 'www.freepascal.org';
-    P.OSes := [darwin,iphonesim,ios,linux,win32,win64,wince];
+    P.OSes := [darwin,iphonesim,ios,linux,win32,win64,wince,android];
+    if Defaults.CPU=jvm then
+      P.OSes := P.OSes - [java,android];
 
-    P.Dependencies.Add('x11',AllUnixOSes-[darwin,iphonesim,ios]);
+    P.Dependencies.Add('x11',AllUnixOSes-[darwin,iphonesim,ios,android]);
     P.SourcePath.Add('src');
+    P.IncludePath.Add('src');
 
     T:=P.Targets.AddUnit('gles11.pp',[darwin,iphonesim,ios]);
-    T:=P.Targets.AddUnit('gles20.pas',[linux,win32,win64,wince,darwin]);
+    T:=P.Targets.AddUnit('egl.pp',[linux,win32,win64,wince,android]);
+      with T.Dependencies do
+        begin
+        AddInclude('eglh.inc');
+        AddInclude('egl.inc');
+        end;
+    T:=P.Targets.AddUnit('gles20.pas',[linux,win32,win64,wince,darwin,android]);
+      with T.Dependencies do
+        begin
+        AddInclude('eglh.inc',[linux,win32,win64,wince,android]);
+        AddInclude('egl.inc',[linux,win32,win64,wince,android]);
+        end;
 
-    P.Targets.AddExampleProgram('examples/es2example1.pas');
-    P.Sources.AddExampleFiles('examples/*',P.Directory,false,'.');
+    P.Targets.AddExampleProgram('examples/es2example1.pas',P.OSes-[android]);
+    P.Sources.AddExampleFiles('examples/glutdemoes.pp',P.Directory,false,'.');
+    P.Sources.AddExampleFiles('examples/Makefile*',P.Directory,false,'.');
 
 
 

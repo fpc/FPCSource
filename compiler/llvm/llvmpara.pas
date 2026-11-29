@@ -37,7 +37,7 @@ unit llvmpara;
         aggregate parameters into multiple simple parameters in case they have
         to be passed in special registers (such as floating point or SSE), and
         also for indicating whether e.g. 8 bit parameters need to be sign or
-        zero exntended. This corresponds to pretty much what we do when creating
+        zero extended. This corresponds to pretty much what we do when creating
         parameter locations, so we reuse the original parameter manager and then
         process its output.
 
@@ -270,9 +270,7 @@ unit llvmpara;
       until not assigned(paraloc);
       paraloc:=result.location;
       if assigned(paraloc^.next) and
-         (result.def.typ in [orddef,enumdef,floatdef]) and
-         ((side=callerside) or
-          not(po_assembler in p.procoptions)) then
+         (result.def.typ in [orddef,enumdef,floatdef]) then
         begin
           if not(paraloc^.loc in [LOC_REGISTER,LOC_FPUREGISTER,LOC_MMREGISTER]) then
             internalerror(2019011901);
@@ -293,8 +291,7 @@ unit llvmpara;
         (a list of parameters and their types), but they correspond more
         closely to parameter locations than to parameters -> add names to the
         locations }
-      if (side=calleeside) and
-         not(po_assembler in p.procoptions) then
+      if (side=calleeside) then
         begin
           add_llvm_callee_paraloc_names(p);
           reduceparalocs(p,side,p.paras);

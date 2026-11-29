@@ -58,7 +58,10 @@ interface
       tparse_proc_flag=(
         ppf_classmethod,
         ppf_generic,
-        ppf_anonymous
+        ppf_anonymous,
+        { a member's declaration in its structure: only it keeps the attributes
+          of its parameters, whatever else parses a header can be discarded }
+        ppf_member_declaration
       );
       tparse_proc_flags=set of tparse_proc_flag;
 
@@ -67,7 +70,8 @@ interface
     function  proc_get_importname(pd:tprocdef):string;
     procedure proc_set_mangledname(pd:tprocdef);
 
-    procedure parse_parameter_dec(pd:tabstractprocdef);
+    { attributes on the parameters are parsed always, and kept with keep_attributes }
+    procedure parse_parameter_dec(pd:tabstractprocdef;keep_attributes:boolean=false);
     procedure parse_proc_directives(pd:tabstractprocdef;var pdflags:tpdflags);
     procedure parse_proctype_directives(pd_or_invkdef:tdef);
     procedure parse_object_proc_directives(pd:tprocdef);
@@ -197,7 +201,7 @@ implementation
       end;
 
 
-    procedure parse_parameter_dec(pd:tabstractprocdef);
+    procedure parse_parameter_dec(pd:tabstractprocdef;keep_attributes:boolean);
       {
         handle_procvar needs the same changes
       }
@@ -221,8 +225,24 @@ implementation
         paranr : integer;
         explicit_paraloc,
         need_array,
-        is_univ: boolean;
+        is_univ,
+        refattr: boolean;
+        para_attrs : trtti_attribute_list;
         stoptions : TSingleTypeOptions;
+
+        { Parses the attribute lists before or after const, var or out; the system unit's RefAttribute among them sets refattr }
+        procedure parse_para_attributes;
+          var
+            saved_block_type : tblock_type;
+          begin
+            if not (m_prefixed_attributes in current_settings.modeswitches) then
+              exit;
+            saved_block_type:=block_type;
+            block_type:=bt_type;
+            while current_scanner.token=_LECKKLAMMER do
+              parse_rttiattributes(para_attrs,@refattr);
+            block_type:=saved_block_type;
+          end;
 
         procedure handle_default_para_value;
           var
@@ -286,8 +306,11 @@ implementation
         paranr:=0;
         block_type:=bt_var;
         is_univ:=false;
+        para_attrs:=nil;
         repeat
           parseprocvar:=pv_none;
+          refattr:=false;
+          parse_para_attributes;
           if try_to_consume(_VAR) then
             varspez:=vs_var
           else
@@ -323,27 +346,41 @@ implementation
               end
           else
               varspez:=vs_value;
+          if parseprocvar=pv_none then
+            parse_para_attributes;
+          { a const or value parameter with [Ref] is passed as constref; a value
+            parameter so passed cannot be assigned to, where Delphi's assignment
+            would change the caller's variable }
+          if refattr and (varspez in [vs_value,vs_const]) then
+            varspez:=vs_constref;
           defaultvalue:=nil;
           hdef:=nil;
           { read identifiers and insert with error type }
           sc.clear;
           repeat
             inc(paranr);
-            vs:=cparavarsym.create(orgpattern,paranr*10,varspez,generrordef,[]);
+            vs:=cparavarsym.create(current_scanner.orgpattern,paranr*10,varspez,generrordef,[]);
             currparast.insertsym(vs);
             if assigned(vs.owner) then
-             sc.add(vs)
+             begin
+               sc.add(vs);
+               { the attributes belong to the first name after them }
+               if keep_attributes then
+                 trtti_attribute_list.bind(para_attrs,vs.rtti_attribute_list);
+             end
             else
-             vs.free;
+             vs.free; // no nil needed
             consume(_ID);
           until not try_to_consume(_COMMA);
+          para_attrs.free;
+          para_attrs:=nil;
           locationstr:='';
           { macpas anonymous procvar }
           if parseprocvar<>pv_none then
            begin
              { inline procvar definitions are always nested procvars }
              pv:=cprocvardef.create(normal_function_level+1,true);
-             if token=_LKLAMMER then
+             if current_scanner.token=_LKLAMMER then
                parse_parameter_dec(pv);
              if parseprocvar=pv_func then
               begin
@@ -365,19 +402,19 @@ implementation
            end
           else
           { read type declaration, force reading for value paras }
-           if (token=_COLON) or (varspez=vs_value) then
+           if (current_scanner.token=_COLON) or (varspez=vs_value) then
            begin
              consume(_COLON);
              { check for an open array }
              need_array:=false;
              { bitpacked open array are not yet supported }
-             if (token=_PACKED) and
+             if (current_scanner.token=_PACKED) and
                 not(cs_bitpacking in current_settings.localswitches) then
                begin
                  consume(_PACKED);
                  need_array:=true;
                end;
-             if (token=_ARRAY) or
+             if (current_scanner.token=_ARRAY) or
                 need_array then
               begin
                 consume(_ARRAY);
@@ -385,7 +422,7 @@ implementation
                 { define range and type of range }
                 hdef:=carraydef.create_openarray;
                 { array of const ? }
-                if (token=_CONST) and (m_objpas in current_settings.modeswitches) then
+                if (current_scanner.token=_CONST) and (m_objpas in current_settings.modeswitches) then
                  begin
                    consume(_CONST);
                    srsym:=search_system_type('TVARREC');
@@ -448,10 +485,10 @@ implementation
                   end;
                 if (target_info.system in [system_powerpc_morphos,system_m68k_amiga]) then
                   begin
-                    if (idtoken=_LOCATION) then
+                    if (current_scanner.idtoken=_LOCATION) then
                       begin
                         consume(_LOCATION);
-                        locationstr:=cstringpattern;
+                        locationstr:=current_scanner.cstringpattern;
                         consume(_CSTRING);
                       end
                     else
@@ -522,12 +559,14 @@ implementation
 {$endif wasm}
             end;
         until not try_to_consume(_SEMICOLON);
+        para_attrs.free;
 
         if explicit_paraloc then
           include(pd.procoptions,po_explicitparaloc);
 
         { remove parasymtable from stack }
         sc.free;
+        sc := nil;
         { reset object options }
         block_type:=old_block_type;
         consume(_RKLAMMER);
@@ -568,7 +607,7 @@ implementation
          begin
            if (lasttoken in [first_overloaded..last_overloaded]) then
             begin
-              optoken:=token;
+              optoken:=current_scanner.token;
             end
            else
             begin
@@ -635,8 +674,8 @@ implementation
             i : longint;
             sym : ttypesym;
           begin
-            lasttoken:=token;
-            lastidtoken:=idtoken;
+            lasttoken:=current_scanner.token;
+            lastidtoken:=current_scanner.idtoken;
             if assigned(genericparams) then
               for i:=0 to genericparams.count-1 do
                 begin
@@ -647,33 +686,34 @@ implementation
                       sym.typedef:=nil;
                     end;
                   sym.free;
+                  sym := nil;
                 end;
             genericparams.free;
             genericparams:=nil;
             hadspecialize:=false;
             if potype=potype_operator then
               optoken:=NOTOKEN;
-            if (potype=potype_operator) and (token<>_ID) then
+            if (potype=potype_operator) and (current_scanner.token<>_ID) then
               begin
                 parse_operator_name;
-                consume(token);
+                consume(current_scanner.token);
               end
             else
               begin
-                sp:=pattern;
-                orgsp:=orgpattern;
+                sp:=current_scanner.pattern;
+                orgsp:=current_scanner.orgpattern;
                 spnongen:=sp;
                 orgspnongen:=orgsp;
                 if firstpart and
                     not (m_delphi in current_settings.modeswitches) and
-                    (idtoken=_SPECIALIZE) then
+                    (current_scanner.idtoken=_SPECIALIZE) then
                   hadspecialize:=true;
                 consume(_ID);
                 if ((ppf_generic in flags) or (m_delphi in current_settings.modeswitches)) and
-                    (token in [_LT,_LSHARPBRACKET]) then
+                    (current_scanner.token in [_LT,_LSHARPBRACKET]) then
                   begin
-                    consume(token);
-                    if token in [_GT,_RSHARPBRACKET] then
+                    consume(current_scanner.token);
+                    if current_scanner.token in [_GT,_RSHARPBRACKET] then
                       message(type_e_type_id_expected)
                     else
                       begin
@@ -752,7 +792,7 @@ implementation
                 module:=find_module_from_symtable(ttypesym(typesrsym).typedef.owner);
                 if not assigned(module) then
                   internalerror(2016112803);
-                specializename:=specializename+'_$'+hexstr(module.moduleid,8)+'$$'+ttypesym(typesrsym).typedef.unique_id_str;
+                specializename:=specializename+'_$'+module.modulename^+'$$'+ttypesym(typesrsym).typedef.unique_id_str;
                 if i>0 then
                   prettyname:=prettyname+',';
                 prettyname:=prettyname+ttypesym(typesrsym).prettyname;
@@ -893,14 +933,14 @@ implementation
                assigned(tobjectdef(astruct).ImplementedInterfaces) and
                (tobjectdef(astruct).ImplementedInterfaces.count>0) and
                (
-                 (token=_POINT) or
+                 (current_scanner.token=_POINT) or
                  (
                    hadspecialize and
-                   (token=_ID)
+                   (current_scanner.token=_ID)
                  )
                ) then
              begin
-               if hadspecialize and (token=_ID) then
+               if hadspecialize and (current_scanner.token=_ID) then
                  specialize_generic_interface;
                consume(_POINT);
                if hadspecialize or not handle_generic_interface then
@@ -921,21 +961,22 @@ implementation
                    exit;
                  end
                else
-                 { in case of a generic or specialized interface we need to use the
-                   name of the def instead of the symbol, so that always the correct
-                   name is used }
-                 if [df_generic,df_specialization]*ttypesym(srsym).typedef.defoptions<>[] then
-                   sp:=tobjectdef(ttypesym(srsym).typedef).objname^;
+                 { key the mapping by the name of the implemented interface's def,
+                   which is what TVMTBuilder.intf_get_procdefs looks it up by, not
+                   by the symbol: the interface can be named through a type alias
+                   (IInterface is one of IUnknown), and a generic or specialized
+                   one by a name other than its def's }
+                 sp:=ImplIntf.IntfDef.symtable.name^;
                { must be a directly implemented interface }
                if Assigned(ImplIntf.ImplementsGetter) then
                  Message2(parser_e_implements_no_mapping,ImplIntf.IntfDef.typename,astruct.objrealname^);
                consume(_ID);
                { Create unique name <interface>.<method> }
-               hs:=sp+'.'+pattern;
+               hs:=sp+'.'+current_scanner.pattern;
                consume(_EQ);
                if assigned(ImplIntf) and
-                  (token=_ID) then
-                 ImplIntf.AddMapping(hs,pattern);
+                  (current_scanner.token=_ID) then
+                 ImplIntf.AddMapping(hs,current_scanner.pattern);
                consume(_ID);
                result:=true;
                exit;
@@ -980,7 +1021,7 @@ implementation
                     (ttypesym(srsym).typedef.typ in [objectdef,recorddef]) then
                   begin
                     astruct:=tabstractrecorddef(ttypesym(srsym).typedef);
-                    if (token<>_POINT) then
+                    if (current_scanner.token<>_POINT) then
                       if (potype in [potype_class_constructor,potype_class_destructor]) then
                         sp:=lower(sp)
                       else
@@ -1181,7 +1222,7 @@ implementation
           begin
             if potype=potype_constructor then
               begin
-                Message(parser_e_constructurs_cannot_take_type_parameters);
+                Message(parser_e_constructors_cannot_take_type_parameters);
                 genericparams.free;
                 genericparams:=nil;
               end
@@ -1235,7 +1276,7 @@ implementation
                 if not (sp_generic_dummy in dummysym.symoptions) then
                   begin
                     include(dummysym.symoptions,sp_generic_dummy);
-                    add_generic_dummysym(dummysym);
+                    add_generic_dummysym(dummysym,'');
                   end;
                 if dummysym.typ=procsym then
                   tprocsym(dummysym).add_generic_overload(aprocsym);
@@ -1328,7 +1369,7 @@ implementation
           pd.synthetickind:=tsk_invoke_helper;
 
         { parse parameters }
-        if token=_LKLAMMER then
+        if current_scanner.token=_LKLAMMER then
           begin
             old_current_structdef:=nil;
             old_current_genericdef:=current_genericdef;
@@ -1353,7 +1394,7 @@ implementation
             { Add parameter symtable }
             if pd.parast.symtabletype<>staticsymtable then
               symtablestack.push(pd.parast);
-            parse_parameter_dec(pd);
+            parse_parameter_dec(pd,ppf_member_declaration in flags);
             if pd.parast.symtabletype<>staticsymtable then
               symtablestack.pop(pd.parast);
             current_genericdef:=old_current_genericdef;
@@ -1468,14 +1509,14 @@ implementation
                   { allow a different result name for anonymous functions (especially
                     for modes without Result modeswitch), but for consistency with
                     operators we allow this in other modes as well }
-                  if token<>_ID then
+                  if current_scanner.token<>_ID then
                     begin
                        if not(m_result in current_settings.modeswitches) then
                          consume(_ID);
                     end
                   else
                     begin
-                      pd.resultname:=stringdup(orgpattern);
+                      pd.resultname:=stringdup(current_scanner.orgpattern);
                       consume(_ID);
                     end;
                 end;
@@ -1484,12 +1525,12 @@ implementation
                  read_returndef(pd);
                  if (target_info.system in [system_m68k_amiga]) then
                   begin
-                   if (idtoken=_LOCATION) then
+                   if (current_scanner.idtoken=_LOCATION) then
                     begin
                      if po_explicitparaloc in pd.procoptions then
                       begin
                        consume(_LOCATION);
-                       locationstr:=cstringpattern;
+                       locationstr:=current_scanner.cstringpattern;
                        consume(_CSTRING);
                       end
                      else
@@ -1567,14 +1608,14 @@ implementation
                   { any class operator is also static }
                   include(pd.procoptions,po_staticmethod);
                 end;
-              if token<>_ID then
+              if current_scanner.token<>_ID then
                 begin
                    if not(m_result in current_settings.modeswitches) then
                      consume(_ID);
                 end
               else
                 begin
-                  pd.resultname:=stringdup(orgpattern);
+                  pd.resultname:=stringdup(current_scanner.orgpattern);
                   consume(_ID);
                 end;
               { operators without result (management operators) }
@@ -1634,12 +1675,24 @@ implementation
                    if not assigned(pd.struct) or assigned(astruct) then
                      begin
                        if (optoken in [_ASSIGNMENT,_OP_EXPLICIT]) and
+                          (pd.parast.SymList.Count>0) and
                           equal_defs(pd.returndef,tparavarsym(pd.parast.SymList[0]).vardef) and
                           (pd.returndef.typ<>undefineddef) and (tparavarsym(pd.parast.SymList[0]).vardef.typ<>undefineddef) then
-                         message(parser_e_no_such_assignment)
+                         begin
+                           message(parser_e_no_such_assignment);
+                           { marked all the same: the implementation of a
+                             class operator is marked, and would otherwise
+                             be reported as matching no declaration too }
+                           markoperatorcheckparas(pd);
+                         end
                        else if not isoperatoracceptable(pd,optoken) then
                          Message(parser_e_overload_impossible);
-                     end;
+                     end
+                   else
+                     { the implementation of an operator declared in a
+                       structure: its hidden parameters must be marked as
+                       those of the declaration were, or it matches none }
+                     markoperatorcheckparas(pd);
                  end;
             end;
           else
@@ -1656,7 +1709,7 @@ implementation
         { support procedure proc stdcall export; }
         if not(check_proc_directive(false)) then
           begin
-            if (token=_COLON) and not(Assigned(pd) and is_void(pd.returndef)) then
+            if (current_scanner.token=_COLON) and not(Assigned(pd) and is_void(pd.returndef)) then
               begin
                 message(parser_e_field_not_allowed_here);
                 consume_all_until(_SEMICOLON);
@@ -1681,7 +1734,7 @@ implementation
 
         procedure finish_intf_mapping;
           begin
-            if token=_COLON then
+            if current_scanner.token=_COLON then
               begin
                 message(parser_e_field_not_allowed_here);
                 consume_all_until(_SEMICOLON);
@@ -1692,7 +1745,7 @@ implementation
       begin
         pd:=nil;
         recover:=false;
-        case token of
+        case current_scanner.token of
           _FUNCTION :
             begin
               consume(_FUNCTION);
@@ -1732,9 +1785,9 @@ implementation
             begin
               consume(_CONSTRUCTOR);
               if ppf_classmethod in flags then
-                recover:=not parse_proc_head(astruct,potype_class_constructor,[],nil,nil,pd)
+                recover:=not parse_proc_head(astruct,potype_class_constructor,flags*[ppf_member_declaration],nil,nil,pd)
               else
-                recover:=not parse_proc_head(astruct,potype_constructor,[],nil,nil,pd);
+                recover:=not parse_proc_head(astruct,potype_constructor,flags*[ppf_member_declaration],nil,nil,pd);
               if not recover then
                 parse_proc_dec_finish(pd,flags,astruct);
             end;
@@ -1743,15 +1796,15 @@ implementation
             begin
               consume(_DESTRUCTOR);
               if ppf_classmethod in flags then
-                recover:=not parse_proc_head(astruct,potype_class_destructor,[],nil,nil,pd)
+                recover:=not parse_proc_head(astruct,potype_class_destructor,flags*[ppf_member_declaration],nil,nil,pd)
               else
-                recover:=not parse_proc_head(astruct,potype_destructor,[],nil,nil,pd);
+                recover:=not parse_proc_head(astruct,potype_destructor,flags*[ppf_member_declaration],nil,nil,pd);
               if not recover then
                 parse_proc_dec_finish(pd,flags,astruct);
             end;
         else
-          if (token=_OPERATOR) or
-             ((ppf_classmethod in flags) and (idtoken=_OPERATOR)) then
+          if (current_scanner.token=_OPERATOR) or
+             ((ppf_classmethod in flags) and (current_scanner.idtoken=_OPERATOR)) then
             begin
               { we need to set the block type to bt_body, so that operator names
                 like ">", "=>" or "<>" are parsed correctly instead of e.g.
@@ -1759,7 +1812,7 @@ implementation
               old_block_type:=block_type;
               block_type:=bt_body;
               consume(_OPERATOR);
-              parse_proc_head(astruct,potype_operator,[],nil,nil,pd);
+              parse_proc_head(astruct,potype_operator,flags*[ppf_member_declaration],nil,nil,pd);
               block_type:=old_block_type;
               if assigned(pd) then
                 parse_proc_dec_finish(pd,flags,astruct)
@@ -1776,7 +1829,7 @@ implementation
 
         if recover and not(check_proc_directive(false)) then
           begin
-            if (token=_COLON) and not(Assigned(pd) and is_void(pd.returndef)) then
+            if (current_scanner.token=_COLON) and not(Assigned(pd) and is_void(pd.returndef)) then
               begin
                 message(parser_e_field_not_allowed_here);
                 consume_all_until(_SEMICOLON);
@@ -1802,7 +1855,7 @@ implementation
       begin
         oldparse_only:=parse_only;
         parse_only:=true;
-        flags:=[];
+        flags:=[ppf_member_declaration];
         if is_classdef then
           include(flags,ppf_classmethod);
         if hadgeneric then
@@ -1916,14 +1969,14 @@ procedure pd_asmname(pd:tabstractprocdef);
 begin
   if pd.typ<>procdef then
     internalerror(200304267);
-  if token=_CCHAR then
+  if current_scanner.token=_CCHAR then
     begin
-      tprocdef(pd).aliasnames.insert(target_info.Cprefix+pattern);
+      tprocdef(pd).aliasnames.insert(target_info.Cprefix+current_scanner.pattern);
       consume(_CCHAR)
     end
   else
     begin
-      tprocdef(pd).aliasnames.insert(target_info.Cprefix+cstringpattern);
+      tprocdef(pd).aliasnames.insert(target_info.Cprefix+current_scanner.cstringpattern);
       consume(_CSTRING);
     end;
   { we don't need anything else }
@@ -2010,9 +2063,9 @@ procedure pd_enumerator(pd:tabstractprocdef);
 begin
   if pd.typ<>procdef then
     internalerror(200910250);
-  if (token = _ID) then
+  if (current_scanner.token = _ID) then
   begin
-    if pattern='MOVENEXT' then
+    if current_scanner.pattern='MOVENEXT' then
     begin
       if oo_has_enumerator_movenext in tprocdef(pd).struct.objectoptions then
         message(parser_e_only_one_enumerator_movenext);
@@ -2027,8 +2080,8 @@ begin
         Message(parser_e_enumerator_movenext_is_not_valid)
     end
     else
-      Message1(parser_e_invalid_enumerator_identifier, pattern);
-    consume(token);
+      Message1(parser_e_invalid_enumerator_identifier, current_scanner.pattern);
+    consume(current_scanner.token);
   end
   else
     Message(parser_e_enumerator_identifier_required);
@@ -2091,6 +2144,7 @@ begin
   else
     message(parser_e_dispid_must_be_ord_const);
   pt.free;
+  pt := nil;
 end;
 
 
@@ -2179,7 +2233,7 @@ begin
       include(pd.procoptions,po_msgstr);
       if (tstringconstnode(pt).len>255) then
         Message(parser_e_message_string_too_long);
-      tprocdef(pd).messageinf.str:=stringdup(tstringconstnode(pt).value_str);
+      tprocdef(pd).messageinf.str:=stringdup(tstringconstnode(pt).asconstpchar);
     end
   else
    if is_constintnode(pt) and
@@ -2201,6 +2255,7 @@ begin
      not objcvalidselectorname(@tprocdef(pd).messageinf.str^[1],length(tprocdef(pd).messageinf.str^)) then
     Message1(type_e_invalid_objc_selector_name,tprocdef(pd).messageinf.str^);
   pt.free;
+  pt := nil;
 end;
 
 
@@ -2240,12 +2295,12 @@ procedure pd_syscall(pd:tabstractprocdef);
           system_i386_aros,
           system_x86_64_aros:
               begin
-                syscall:=get_syscall_by_token(idtoken);
+                syscall:=get_syscall_by_token(current_scanner.idtoken);
                 if assigned(syscall) then
                   begin
                     if target_info.system in syscall^.validon then
                       begin
-                        consume(idtoken);
+                        consume(current_scanner.idtoken);
                         include(pd.procoptions,syscall^.procoption);
                       end
                   end
@@ -2413,6 +2468,7 @@ begin
     and only for external classes/interfaces }
   is_java_external:=
     (pd.typ=procdef) and
+    assigned(pd.owner) and
     is_java_class_or_interface(tdef(pd.owner.defowner)) and
     (oo_is_external in tobjectdef(pd.owner.defowner).objectoptions);
   with tprocdef(pd) do
@@ -2426,7 +2482,7 @@ begin
         so we check if an semicolon follows, else a string constant have to
         follow (FK) }
       if not is_java_external and
-         not(token=_SEMICOLON) and not(idtoken=_NAME) then
+         not(current_scanner.token=_SEMICOLON) and not(current_scanner.idtoken=_NAME) then
         begin
           { Always add library prefix and suffix to create an uniform name }
           hs:=get_stringconst;
@@ -2439,7 +2495,7 @@ begin
             Replace(hs,'.','/');
           import_dll:=stringdup(hs);
           include(procoptions,po_has_importdll);
-          if (idtoken=_NAME) then
+          if (current_scanner.idtoken=_NAME) then
            begin
              consume(_NAME);
              import_name:=stringdup(get_stringconst);
@@ -2447,7 +2503,7 @@ begin
              if import_name^='' then
                message(parser_e_empty_import_name);
            end;
-          if (idtoken=_INDEX) then
+          if (current_scanner.idtoken=_INDEX) then
            begin
              {After the word index follows the index number in the DLL.}
              consume(_INDEX);
@@ -2457,16 +2513,16 @@ begin
              else
                import_nr:=longint(v.svalue);
            end;
-          if (idtoken=_SUSPENDING) then
+          if (current_scanner.idtoken=_SUSPENDING) then
            begin
              if (target_info.system in systems_wasm) then
               begin
                 consume(_SUSPENDING);
                 include(procoptions,po_wasm_suspending);
                 synthetickind:=tsk_wasm_suspending_first;
-                if idtoken=_FIRST then
+                if current_scanner.idtoken=_FIRST then
                   consume(_FIRST)
-                else if idtoken=_LAST then
+                else if current_scanner.idtoken=_LAST then
                   begin
                     consume(_LAST);
                     synthetickind:=tsk_wasm_suspending_last;
@@ -2476,9 +2532,9 @@ begin
               begin
                 message(parser_e_suspending_externals_not_supported_on_current_platform);
                 consume(_SUSPENDING);
-                if idtoken=_FIRST then
+                if current_scanner.idtoken=_FIRST then
                   consume(_FIRST)
-                else if idtoken=_LAST then
+                else if current_scanner.idtoken=_LAST then
                   consume(_LAST);
               end;
            end;
@@ -2491,7 +2547,7 @@ begin
         end
       else
         begin
-          if (idtoken=_NAME) or
+          if (current_scanner.idtoken=_NAME) or
              is_java_external then
            begin
              consume(_NAME);
@@ -2562,6 +2618,7 @@ type
 const
   {Should contain the number of procedure directives we support.}
   num_proc_directives=55;
+var
   proc_direcdata:array[1..num_proc_directives] of proc_dir_rec=
    (
     (
@@ -3087,12 +3144,12 @@ const
       begin
         result:=false;
         for i:=1 to num_proc_directives do
-         if proc_direcdata[i].idtok=idtoken then
+         if proc_direcdata[i].idtok=current_scanner.idtoken then
           begin
             if ((not isprocvar) or
                (pd_procvar in proc_direcdata[i].pd_flags)) and
                { don't eat a public directive in classes }
-               not((idtoken=_PUBLIC) and (symtablestack.top.symtabletype=ObjectSymtable)) then
+               not((current_scanner.idtoken=_PUBLIC) and (symtablestack.top.symtabletype=ObjectSymtable)) then
               result:=true;
             exit;
           end;
@@ -3120,12 +3177,12 @@ const
         tokenloc : TFilePosInfo;
       begin
         parse_proc_direc:=false;
-        name:=tokeninfo^[idtoken].str;
+        name:=tokeninfo^[current_scanner.idtoken].str;
 
-      { Hint directive? Then exit immediatly }
+      { Hint directive? Then exit immediately }
         if (m_hintdirective in current_settings.modeswitches) then
          begin
-           case idtoken of
+           case current_scanner.idtoken of
              _LIBRARY,
              _PLATFORM,
              _UNIMPLEMENTED,
@@ -3135,7 +3192,7 @@ const
                  begin
                    maybe_parse_hint_directives(tprocdef(pd));
                    { could the new token still be a directive? }
-                   if token<>_ID then
+                   if current_scanner.token<>_ID then
                      exit;
                  end
                else
@@ -3147,12 +3204,12 @@ const
 
         { C directive is MacPas only, because it breaks too much existing code
           on other platforms (PFV) }
-        if (idtoken=_C) and
+        if (current_scanner.idtoken=_C) and
            not(m_mac in current_settings.modeswitches) then
           exit;
 
       { retrieve data for directive if found }
-      p:=find_proc_directive_index(idtoken);
+      p:=find_proc_directive_index(current_scanner.idtoken);
 
       { Check if the procedure directive is known }
         if p=-1 then
@@ -3160,8 +3217,8 @@ const
             { parsing a procvar type the name can be any
               next variable !! }
             if ((pdflags * [pd_procvar,pd_object,pd_record,pd_objcclass,pd_objcprot])=[]) and
-               not(idtoken in [_PROPERTY,_GENERIC]) then
-              Message1(parser_w_unknown_proc_directive_ignored,pattern);
+               not(current_scanner.idtoken in [_PROPERTY,_GENERIC]) then
+              Message1(parser_w_unknown_proc_directive_ignored,current_scanner.pattern);
             exit;
          end;
 
@@ -3193,7 +3250,7 @@ const
         tokenloc := current_tokenpos;
 
         { consume directive, and turn flag on }
-        consume(token);
+        consume(current_scanner.token);
         parse_proc_direc:=true;
 
         { Conflicts between directives? }
@@ -3290,6 +3347,10 @@ const
         if (pd_procvar in pdflags) and
            not(pd_procvar in proc_direcdata[p].pd_flags) then
           begin
+            { reset mismatching calling convention to avoid further errors, see e.g. tests/webtbf/tw41041.pp }
+            if proc_direcdata[p].pocall<>pocall_none then
+              pd.proccalloption:=pocall_default;
+
             MessagePos1(tokenloc, parser_e_proc_dir_not_allowed_in_procvar,name);
             exit;
           end;
@@ -3465,9 +3526,9 @@ const
 
         { Class constructors and destructor are static class methods in real. }
         { There are many places in the compiler where either class or static  }
-        { method flag changes the behavior. It is simplier to add them to     }
+        { method flag changes the behavior. It is simpler to add them to      }
         { the class constructors/destructors options than to fix all the      }
-        { occurencies. (Paul)                                                 }
+        { occurrences. (Paul)                                                 }
         if pd.proctypeoption in [potype_class_constructor,potype_class_destructor] then
           begin
             include(pd.procoptions,po_classmethod);
@@ -3485,10 +3546,10 @@ const
         else
           stoprecording:=false;
 
-        while (token=_ID) or
+        while (current_scanner.token=_ID) or
             (
               not (m_prefixed_attributes in current_settings.modeswitches) and
-              (token=_LECKKLAMMER)
+              (current_scanner.token=_LECKKLAMMER)
             ) do
          begin
            if not (m_prefixed_attributes in current_settings.modeswitches) and
@@ -3511,7 +3572,7 @@ const
            if res then
             begin
               if (block_type=bt_const_type) and
-                 (token=_EQ) then
+                 (current_scanner.token=_EQ) then
                break;
               { support procedure proc;stdcall export; }
               if not(check_proc_directive((pd.typ=procvardef))) then
@@ -3520,15 +3581,15 @@ const
                     "var p : procedure stdcall = nil;" }
                   if (
                       (pd_procvar in pdflags) and
-                       (token in [_END,_RKLAMMER,_EQ])
+                       (current_scanner.token in [_END,_RKLAMMER,_EQ])
                     ) or (
                       (po_anonymous in pd.procoptions) and
-                      (token in [_BEGIN,_VAR,_CONST,_TYPE,_LABEL,_FUNCTION,_PROCEDURE,_OPERATOR])
+                      (current_scanner.token in [_BEGIN,_VAR,_CONST,_TYPE,_LABEL,_FUNCTION,_PROCEDURE,_OPERATOR])
                     ) then
                     break
                   else
                     begin
-                      if (token=_COLON) then
+                      if (current_scanner.token=_COLON) then
                         begin
                           Message(parser_e_field_not_allowed_here);
                           consume_all_until(_SEMICOLON);

@@ -2306,30 +2306,11 @@ unit cgcpu;
             end;
 
             current_asmdata.getjumplabel(hl_skip);
-            { we can't just forward invf to a_jmp_flags for FA,FAE,FB and FBE, because
-              in the case of NaNs:
-               not(F_FA )<>F_FBE
-               not(F_FAE)<>F_FB
-               not(F_FB )<>F_FAE
-               not(F_FBE)<>F_FA
-            }
-            case f of
-              F_FA:
-                invf:=FPUFlags2Flags[invf];
-              F_FAE,F_FB:
-                { F_FAE and F_FB are handled above, using ADC/RCL/SBB }
-                internalerror(2015102101);
-              F_FBE:
-                begin
-                  ai:=Taicpu.op_sym(A_Jcc,S_NO,hl_skip);
-                  ai.SetCondition(C_P);
-                  ai.is_jmp:=true;
-                  list.concat(ai);
-                  invf:=FPUFlags2Flags[invf];
-                end;
-              else
-                ;
-            end;
+            { inverse_flags takes care of NaNs: not(F_FA)=F_BE,
+              not(F_FBE)=F_FNBE etc. }
+            if f in [F_FAE,F_FB] then
+              { F_FAE and F_FB are handled above, using ADC/RCL/SBB }
+              internalerror(2015102101);
             a_jmp_flags(list,invf,hl_skip);
 
             { 16-bit INC is shorter than 8-bit }
@@ -2394,7 +2375,7 @@ unit cgcpu;
         var
           ref : treference;
         begin
-          if sp_moved then 
+          if sp_moved then
             exit;
           if not(pi_has_open_array_parameter in current_procinfo.flags) then
             exit;
@@ -2480,7 +2461,7 @@ unit cgcpu;
            { complex return values are removed from stack in C code PM }
            { but not on win32 }
            { and not for safecall with hidden exceptions, because the result }
-           { wich contains the exception is passed in EAX }
+           { which contains the exception is passed in EAX }
            if (target_info.system <> system_i386_win32) and
               not ((current_procinfo.procdef.proccalloption = pocall_safecall) and
                (tf_safecall_exceptions in target_info.flags)) and
@@ -2514,7 +2495,7 @@ unit cgcpu;
         a_load_loc_reg(list,OS_INT,lenloc,NR_DI);
         list.concat(Taicpu.op_reg(A_INC,S_W,NR_DI));
         { Now DI contains (high+1). }
-	
+
         include(current_procinfo.flags, pi_has_open_array_parameter);
 
         { special case handling for elesize=2:

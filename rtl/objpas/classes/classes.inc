@@ -31,7 +31,7 @@ var
  Include all message strings
 
  Add a language with IFDEF LANG_NAME
- just befor the final ELSE. This way English will always be the default.
+ just before the final ELSE. This way English will always be the default.
 }
 
 {$IFDEF LANG_GERMAN}
@@ -49,7 +49,7 @@ var
 {$i bits.inc}
 
 { All streams implementations: }
-{ Tstreams THandleStream TFileStream TResourcseStreams TStringStream }
+{ Tstreams THandleStream TFileStream TResourcesStreams TStringStream }
 { TCustomMemoryStream TMemoryStream }
 {$i streams.inc}
 
@@ -70,10 +70,10 @@ var
 
 { TThread implementation }
 
-{ system independend threading code }
+{ system independent threading code }
 
 var
-  { event executed by SychronizeInternal to wake main thread if it sleeps in
+  { event executed by SynchronizeInternal to wake main thread if it sleeps in
     CheckSynchronize }
   SynchronizeTimeoutEvent: PRtlEvent;
   { the head of the queue containing the entries to be Synchronized - Nil if the
@@ -219,6 +219,32 @@ begin
 end;
 
 
+{ Runs aThread.DoTerminate, returns False if the OnTerminate handler destroyed aThread }
+function ThreadDoTerminate(aThread: TThread): Boolean;
+
+var
+  lInfo: TThread.TTerminateInfo;
+begin
+  lInfo.Freed:=False;
+  lInfo.SyncEntry:=nil;
+  aThread.FTerminateInfo:=@lInfo;
+  try
+    aThread.DoTerminate;
+  finally
+    Result:=not lInfo.Freed;
+    if Result then
+      aThread.FTerminateInfo:=nil
+    else if Assigned(lInfo.SyncEntry) then
+      begin
+{$ifdef FPC_HAS_FEATURE_THREADING}
+      RtlEventDestroy(lInfo.SyncEntry^.SyncEvent);
+{$endif}
+      Dispose(lInfo.SyncEntry);
+      end;
+  end;
+end;
+
+
 function ThreadProc(ThreadObjPtr: Pointer): PtrInt;
   var
     FreeThread: Boolean;
@@ -234,7 +260,7 @@ function ThreadProc(ThreadObjPtr: Pointer): PtrInt;
     //  will call the AfterConstruction method in all cases)
 //    Thread.Suspend;
     try
-      { The thread may be already terminated at this point, e.g. if it was intially
+      { The thread may be already terminated at this point, e.g. if it was initially
         suspended, or if it wasn't ever scheduled for execution for whatever reason.
         So bypass user code if terminated. }
       if not Thread.Terminated then begin
@@ -246,10 +272,12 @@ function ThreadProc(ThreadObjPtr: Pointer): PtrInt;
     end;
     FreeThread := Thread.FFreeOnTerminate;
     Result := Thread.FReturnValue;
-    Thread.FFinished := True;
-    Thread.DoTerminate;
-    if FreeThread then
-      Thread.Free;
+    if ThreadDoTerminate(Thread) then
+      begin
+      Thread.FFinished := True;
+      if FreeThread then
+        Thread.Free;
+      end;
 {$ifdef FPC_HAS_FEATURE_THREADING}
     EndThread(Result);
 {$endif}
@@ -283,7 +311,7 @@ begin
   if not FExternalThread then begin
     SysDestroy;
 {$ifdef FPC_HAS_FEATURE_THREADING}
-    if FHandle <> TThreadID(0) then
+    if FHandle <> TThreadHandle(0) then
       CloseThread(FHandle);
 {$endif}
   end;
@@ -413,7 +441,6 @@ procedure TThread.InitSynchronizeEvent;
     New(FSynchronizeEntry);
     FillChar(FSynchronizeEntry^, SizeOf(TThreadQueueEntry), 0);
     FSynchronizeEntry^.Thread := Self;
-    FSynchronizeEntry^.ThreadID := ThreadID;
 {$ifdef FPC_HAS_FEATURE_THREADING}
     FSynchronizeEntry^.SyncEvent := RtlEventCreate;
 {$else}
@@ -433,6 +460,16 @@ procedure TThread.DoneSynchronizeEvent;
     Dispose(FSynchronizeEntry);
     FSynchronizeEntry := Nil;
   end;
+
+
+{ Tells the thread function that Self is destroyed by its OnTerminate handler }
+procedure TThread.ReleaseTerminateInfo;
+
+begin
+  FTerminateInfo^.SyncEntry:=FSynchronizeEntry;
+  FSynchronizeEntry:=nil;
+  FTerminateInfo^.Freed:=True;
+end;
 
 
 
@@ -461,10 +498,8 @@ class procedure TThread.Synchronize(AThread: TThread; AMethod: TThreadMethod);
       New(syncentry);
       FillChar(syncentry^, SizeOf(TThreadQueueEntry), 0);
 {$ifdef FPC_HAS_FEATURE_THREADING}
-      syncentry^.ThreadID := GetCurrentThreadID;
       syncentry^.SyncEvent := RtlEventCreate;
 {$else}
-      syncentry^.ThreadID := 0{GetCurrentThreadID};
       syncentry^.SyncEvent := nil{RtlEventCreate};
 {$endif}
     end;
@@ -515,10 +550,8 @@ class procedure TThread.Synchronize(AThread: TThread; AProcedure: TThreadProcedu
       New(syncentry);
       FillChar(syncentry^, SizeOf(TThreadQueueEntry), 0);
 {$ifdef FPC_HAS_FEATURE_THREADING}
-      syncentry^.ThreadID := GetCurrentThreadID;
       syncentry^.SyncEvent := RtlEventCreate;
 {$else}
-      syncentry^.ThreadID := 0{GetCurrentThreadID};
       syncentry^.SyncEvent := nil{RtlEventCreate};
 {$endif}
     end;
@@ -564,8 +597,12 @@ procedure TThread.Synchronize(AProcedure: TThreadProcedure);
 {$endif}
 
 Function PopThreadQueueHead : TThread.PThreadQueueEntry;
+var
+  lPrev : TThread.PThreadQueueEntry;
+  lNow : TDateTime;
 
 begin
+  lPrev:=Nil;
   Result:=ThreadQueueHead;
   if (Result<>Nil) then
     begin
@@ -574,10 +611,22 @@ begin
     try
 {$endif}
       Result:=ThreadQueueHead;
+      lNow:=Now;
+      While Assigned(Result) and (Result^.ExecuteAfter<>0) and (Result^.ExecuteAfter>lNow) do
+        begin
+        lPrev:=Result;
+        Result:=Result^.Next;
+        end;
       if Result<>Nil then
-        ThreadQueueHead:=ThreadQueueHead^.Next;
-      if Not Assigned(ThreadQueueHead) then
-        ThreadQueueTail := Nil;
+        begin
+        if Assigned(lPrev) then
+          lPrev^.Next:=Result^.Next
+        else
+          ThreadQueueHead:=Result^.Next;
+        // if Result^.Next is Nil, it means we popped the last
+        if Not Assigned(Result^.Next) then
+           ThreadQueueTail := lPrev;
+        end;
 {$ifdef FPC_HAS_FEATURE_THREADING}
     finally
       System.LeaveCriticalSection(ThreadQueueLock);
@@ -586,12 +635,43 @@ begin
     end;
 end;
 
+{ Returns the number of queued entries that can be executed now }
+Function CountDueThreadQueueEntries : SizeInt;
+var
+  lEntry : TThread.PThreadQueueEntry;
+  lNow : TDateTime;
+
+begin
+  Result:=0;
+  if ThreadQueueHead=Nil then
+    Exit;
+{$ifdef FPC_HAS_FEATURE_THREADING}
+  System.EnterCriticalSection(ThreadQueueLock);
+  try
+{$endif}
+    lNow:=Now;
+    lEntry:=ThreadQueueHead;
+    While Assigned(lEntry) do
+      begin
+      if (lEntry^.ExecuteAfter=0) or (lEntry^.ExecuteAfter<=lNow) then
+        Inc(Result);
+      lEntry:=lEntry^.Next;
+      end;
+{$ifdef FPC_HAS_FEATURE_THREADING}
+  finally
+    System.LeaveCriticalSection(ThreadQueueLock);
+  end;
+{$endif}
+end;
+
+
 function CheckSynchronize(timeout : longint=0) : boolean;
 
 { assumes being called from GUI thread }
 var
   ExceptObj: TObject;
   tmpentry: TThread.PThreadQueueEntry;
+  lCount: SizeInt;
 
 begin
   result:=false;
@@ -606,9 +686,14 @@ begin
     RtlEventWaitFor(SynchronizeTimeoutEvent,timeout)
   else
     RtlEventResetEvent(SynchronizeTimeoutEvent);
-  tmpentry := PopThreadQueueHead;
-  while Assigned(tmpentry) do
+  { entries queued while the loop runs are left for the next call }
+  lCount := CountDueThreadQueueEntries;
+  while lCount>0 do
     begin
+    tmpentry := PopThreadQueueHead;
+    if not Assigned(tmpentry) then
+      break;
+    Dec(lCount);
     { at least one method is handled, so return true }
     result := true;
     { step 2: execute the method }
@@ -633,9 +718,11 @@ begin
       if Assigned(exceptobj) then
         raise exceptobj;
       end;
-    tmpentry := PopThreadQueueHead;
-    end
-{$endif};
+    end;
+  { wake up the next wait for the entries that are left }
+  if CountDueThreadQueueEntries>0 then
+    RtlEventSetEvent(SynchronizeTimeoutEvent);
+{$endif}
 end;
 
 
@@ -671,48 +758,40 @@ end;
 
 class procedure TThread.Queue(aThread: TThread; aMethod: TThreadMethod); static;
 begin
-  InternalQueue(aThread, aMethod, False);
+  InternalQueue(aThread, aMethod, False, 0);
 end;
 
 {$ifdef FPC_HAS_REFERENCE_PROCEDURE}
 class procedure TThread.Queue(aThread: TThread; AProcedure: TThreadProcedure);
 begin
-  InternalQueue(aThread, aProcedure, False);
+  InternalQueue(aThread, aProcedure, False, 0);
 end;
 {$endif}
 
-class procedure TThread.InternalQueue(aThread: TThread; aMethod: TThreadMethod; aQueueIfMain: Boolean); static;
+class procedure TThread.InternalQueue(aThread: TThread; aMethod: TThreadMethod; aQueueIfMain: Boolean; aExecuteAfter: TDateTime); static;
 var
   queueentry: PThreadQueueEntry;
 begin
   New(queueentry);
   FillChar(queueentry^, SizeOf(TThreadQueueEntry), 0);
   queueentry^.Thread := aThread;
-{$ifdef FPC_HAS_FEATURE_THREADING}
-  queueentry^.ThreadID := GetCurrentThreadID;
-{$else}
-  queueentry^.ThreadID := 0{GetCurrentThreadID};
-{$endif}
   queueentry^.Method := aMethod;
+  queueentry^.ExecuteAfter:=aExecuteAfter;
 
   { the queueentry is freed by CheckSynchronize (or by RemoveQueuedEvents) }
   ThreadQueueAppend(queueentry, aQueueIfMain);
 end;
 
 {$ifdef FPC_HAS_REFERENCE_PROCEDURE}
-class procedure TThread.InternalQueue(aThread: TThread; aProcedure: TThreadProcedure; aQueueIfMain: Boolean); static;
+class procedure TThread.InternalQueue(aThread: TThread; aProcedure: TThreadProcedure; aQueueIfMain: Boolean; aExecuteAfter: TDateTime); static;
 var
   queueentry: PThreadQueueEntry;
 begin
   New(queueentry);
   FillChar(queueentry^, SizeOf(TThreadQueueEntry), 0);
   queueentry^.Thread := aThread;
-{$ifdef FPC_HAS_FEATURE_THREADING}
-  queueentry^.ThreadID := GetCurrentThreadID;
-{$else}
-  queueentry^.ThreadID := 0{GetCurrentThreadID};
-{$endif}
   queueentry^.ThreadProc := aProcedure;
+  queueentry^.ExecuteAfter:=aExecuteAfter;
 
   { the queueentry is freed by CheckSynchronize (or by RemoveQueuedEvents) }
   ThreadQueueAppend(queueentry, aQueueIfMain);
@@ -725,15 +804,28 @@ begin
 end;
 
 
-class procedure TThread.ForceQueue(aThread: TThread; aMethod: TThreadMethod); static;
+class procedure TThread.ForceQueue(aThread: TThread; aMethod: TThreadMethod; aDelay : Integer = 0); static;
+var
+  lEnd : TDateTime;
 begin
-  InternalQueue(aThread, aMethod, True);
+  if aDelay<>0 then
+    lEnd:=Now+aDelay*(1/MSecsPerDay)
+  else
+    lEnd:=0;
+  InternalQueue(aThread, aMethod, True, lEnd);
 end;
 
 {$ifdef FPC_HAS_REFERENCE_PROCEDURE}
-class procedure TThread.ForceQueue(aThread: TThread; aMethod: TThreadProcedure); static;
+class procedure TThread.ForceQueue(aThread: TThread; aMethod: TThreadProcedure; aDelay : Integer = 0); static;
+
+var
+  lEnd : TDateTime;
 begin
-  InternalQueue(aThread, aMethod, True);
+  if aDelay<>0 then
+    lEnd:=Now+aDelay*(1/MSecsPerDay)
+  else
+    lEnd:=0;
+  InternalQueue(aThread, aMethod, True, lEnd);
 end;
 {$endif}
 
@@ -756,7 +848,7 @@ begin
         { only entries not added by Synchronize }
         not Assigned(entry^.SyncEvent)
         { check for the thread }
-        and (not Assigned(aThread) or (entry^.Thread = aThread) or (entry^.ThreadID = aThread.ThreadID))
+        and (not Assigned(aThread) or (entry^.Thread = aThread))
         { check for the method }
         and (not Assigned(aMethod) or
           (
@@ -893,7 +985,21 @@ begin
     as volatile, so the access won't be optimized away by the compiler. (KB) }
   for i:=1 to aIterations do
     begin
-      Inc(SpinWaitDummy); // SpinWaitDummy *MUST* be global
+    {$ifndef FPC_USE_INTRINSICS}
+    Inc(SpinWaitDummy); // SpinWaitDummy *MUST* be global
+    {$else}
+    {$IF defined(CPUX86_64) or Defined(CPUI386)}
+    fpc_x86_pause;
+    {$ELSEIF defined(CPUARM)}
+    fpc_arm_yield;
+    {$ELSEIF defined(CPUAARCH64)}
+    fpc_aarch64_yield;
+    {$ELSEIF defined(CPUPOWERPC64) or defined(CPUPOWERPC)}
+    fpc_ppc_yield;
+    {$ELSEIF defined(RISCV) and defined(CPURV_HAS_ZIHINTPAUSE)}
+    fpc_riscv_pause;
+    {$ifend}
+    {$endif FPC_USE_INTRINSICS}
     end;
 end;
 
@@ -912,10 +1018,10 @@ class function TThread.GetCPUUsage(var Previous: TSystemTimes): Integer;
 var
   Act : TSystemTimes;
   Load,Idle: QWord;
-  
+
 begin
   Result:=0;
-  if not GetSystemTimes(Act) then 
+  if not GetSystemTimes(Act) then
     exit;
   Load:=(Act.UserTime-Previous.UserTime) +
         (Act.KernelTime-Previous.KernelTime) +
@@ -1468,7 +1574,7 @@ function IsUniqueGlobalComponentName(const aName: string): Boolean;
 begin
   if Assigned(IsUniqueGlobalComponentNameProc) then
     Result:=IsUniqueGlobalComponentNameProc(aName)
-  else 
+  else
     Result:=Not Assigned(FindGlobalComponent(aName));
 end;
 
@@ -1510,7 +1616,7 @@ function CreateComponentfromRes(const res : string;Inst : THandle;var Component 
   var
     ResStream : TResourceStream;
     ResID : TFPResourceHandle;
-    
+
   begin
 
     if Inst=0 then
@@ -1551,7 +1657,7 @@ function DefaultInitHandler(Instance: TComponent; RootAncestor: TClass): Boolean
     try
 {$endif}
       result:=doinit(Instance.ClassType);
-      if Result then 
+      if Result then
         Instance.ReadDeltaState;
 {$ifdef FPC_HAS_FEATURE_THREADING}
     finally
@@ -1565,7 +1671,6 @@ function InitInheritedComponent(Instance: TComponent; RootAncestor: TClass): Boo
 Var
   I : Integer;
 begin
-  I:=0;
   if not Assigned(InitHandlerList) then begin
     Result := True;
     Exit;
@@ -1656,7 +1761,7 @@ var
   HInst: THandle;
   RootName, Delta, ResName: string;
   S: TStream;
-  
+
 begin
   S:=nil;
   if (Instance=Nil) or (Proc=Nil) then
@@ -1807,7 +1912,7 @@ function CollectionsEqual(C1, C2: TCollection; Owner1, Owner2: TComponent): Bool
       try
         stream_collection(s1,c1,owner1);
         stream_collection(s2,c2,owner2);
-        result:=(s1.size=s2.size) and (CompareChar(s1.memory^,s2.memory^,s1.size)=0);
+        result:=(s1.size=s2.size) and (CompareByte(s1.memory^,s2.memory^,s1.size)=0);
       finally
         s2.free;
       end;
@@ -1924,17 +2029,24 @@ var
    OutStr(res);
   end;
 
-  procedure OutString(s: RawByteString);
-  begin
-    OutChars(Pointer(S),PAnsiChar(S)+Length(S),@CharToOrd,Encoding=oteLFM);
-  end;
-
-  procedure OutWString(W: WideString);
+  procedure OutUString(W: UnicodeString);
   begin
     OutChars(Pointer(W),pwidechar(W)+Length(W),@WideCharToOrd);
   end;
 
-  procedure OutUString(W: UnicodeString);
+  procedure OutString(s: RawByteString);
+  begin
+    if Encoding=oteLFM then
+      OutChars(Pointer(S),PAnsiChar(S)+Length(S),@CharToOrd,True)
+    else
+      begin
+      { dfm: #NNN denotes a code point of the value in the default system code page }
+      SetCodePage(s,DefaultSystemCodePage,False);
+      OutUString(UnicodeString(s));
+      end;
+  end;
+
+  procedure OutWString(W: WideString);
   begin
     OutChars(Pointer(W),pwidechar(W)+Length(W),@WideCharToOrd);
   end;
@@ -2213,8 +2325,8 @@ var
             end;
             OutLn('>');
           end;
+        vaCurrency: OutLn(IntToStr(Int64(ReadQWord)) + 'c');
         {vaSingle: begin OutLn('!!Single!!'); exit end;
-        vaCurrency: begin OutLn('!!Currency!!'); exit end;
         vaDate: begin OutLn('!!Date!!'); exit end;}
         vaUTF8String: begin
             OutUtf8Str(ReadLStr);
@@ -2428,7 +2540,7 @@ var
       WriteSString(s);
     end else begin
       Output.WriteByte(Ord(vaLString));
-      WriteSString(s);
+      WriteLString(s);
     end;
   end;
 
@@ -2492,6 +2604,7 @@ var
   var
 {$ifndef FPUNONE}
     flt: Extended;
+    curr: Int64;
 {$endif}
     s: RawByteString;
     stream: TMemoryStream;
@@ -2505,9 +2618,21 @@ var
 {$ifndef FPUNONE}
       toFloat:
         begin
-          Output.WriteByte(Ord(vaExtended));
-          flt := Parser.TokenFloat;
-          WriteExtended(flt);
+          if Parser.FloatType in ['c','C'] then
+          begin
+            // Currency is written as its scaled 64-bit integer value
+            s := Parser.TokenString;
+            if not TryStrToInt64(Copy(s, 1, Length(s) - 1), curr) then
+              curr := Round(Parser.TokenFloat);
+            Output.WriteByte(Ord(vaCurrency));
+            WriteQWord(qword(curr));
+          end
+          else
+          begin
+            Output.WriteByte(Ord(vaExtended));
+            flt := Parser.TokenFloat;
+            WriteExtended(flt);
+          end;
           parser.NextToken;
         end;
 {$endif}
@@ -2787,7 +2912,7 @@ var
   aPos: Int64;
   Sig: Packed Array[0..3] of byte;
   IntSig : Longint absolute sig;
-  
+
 begin
   Result:=sofUnknown;
   aPos:=Stream.Position;
@@ -2845,7 +2970,7 @@ begin
   IntConstList := TThreadList.Create;
   ClassList := TThreadList.Create;
   ClassAliasList := nil;
-  { on unix this maps to a simple rw synchornizer }
+  { on unix this maps to a simple rw synchronizer }
   GlobalNameSpace := TMultiReadExclusiveWriteSynchronizer.Create;
   RegisterInitComponentHandler(TComponent,@DefaultInitHandler);
 end;

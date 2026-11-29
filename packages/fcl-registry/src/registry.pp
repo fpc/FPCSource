@@ -261,7 +261,7 @@ type
     property FileName: String read fFileName;
     property PreferStringValues: Boolean read fPreferStringValues
                 write fPreferStringValues;
-  end{$ifdef XMLREG}deprecated 'Use TRegistry instead. Will be removed in 4.0'{$endif} platform; 
+  end{$ifdef XMLREG}deprecated 'Use TRegistry instead. Will be removed in 4.0'{$endif} platform;
 
 { ---------------------------------------------------------------------
     TRegIniFile
@@ -298,16 +298,18 @@ type
     function ValueExists(const Section, Ident: string): Boolean; override;
     function SectionExists(const Section: string): Boolean; override;
     property RegIniFile: TRegIniFile read FRegIniFile;
-  end{$ifdef XMLREG}deprecated 'Use TRegistry instead. Will be removed in 4.0'{$endif} platform; 
+  end{$ifdef XMLREG}deprecated 'Use TRegistry instead. Will be removed in 4.0'{$endif} platform;
 
 ResourceString
   SInvalidRegType   = 'Invalid registry data type: "%s"';
   SRegCreateFailed  = 'Failed to create key: "%s"';
   SRegSetDataFailed = 'Failed to set data for value "%s"';
   SRegGetDataFailed = 'Failed to get data for value "%s"';
+  SRegCreateDirFailed = 'Failed to create registry directory: "%s"';
 
 var
   GlobalXMLFile : Boolean = False;
+  VendorXMLFile : Boolean = False;
 
 implementation
 
@@ -336,6 +338,14 @@ begin
   Result := TrimRight(Result);
 end;
 {$endif}
+
+// Raise ERegistryException for value aName having an unexpected data type
+procedure RaiseInvalidRegType(const aName: UnicodeString);
+
+begin
+  raise ERegistryException.CreateFmt(SInvalidRegType, [aName]) at get_caller_addr(get_frame), get_caller_frame(get_frame);
+end;
+
 
 constructor TRegistry.Create;
 
@@ -525,7 +535,7 @@ Var
 begin
   GetData(Name, @Result, SizeOf(Integer), RegDataType);
   If RegDataType<>rdInteger Then
-    Raise ERegistryException.CreateFmt(SInvalidRegType, [Name]);
+    RaiseInvalidRegType(Name);
 end;
 
 function TRegistry.ReadInteger(const Name: AnsiString): Integer;
@@ -541,7 +551,7 @@ Var
 begin
   GetData(Name, @Result, SizeOf(Int64), RegDataType);
   If RegDataType<>rdInt64 Then
-    Raise ERegistryException.CreateFmt(SInvalidRegType, [Name]);
+    RaiseInvalidRegType(Name);
 end;
 
 function TRegistry.ReadInt64(const Name: AnsiString): Int64;
@@ -620,7 +630,7 @@ begin
   if info.datasize>0 then
   begin
     if Not (Info.RegData in [rdString,rdExpandString]) then
-      Raise ERegistryException.CreateFmt(SInvalidRegType, [Name]);
+      RaiseInvalidRegType(Name);
     if Odd(Info.DataSize) then
       SetLength(u,round((Info.DataSize+1)/SizeOf(UnicodeChar)))
     else
@@ -750,7 +760,7 @@ begin
   if info.datasize>0 then
     begin
      If Not (Info.RegData in [rdMultiString]) then
-       Raise ERegistryException.CreateFmt(SInvalidRegType, [Name]);
+       RaiseInvalidRegType(Name);
      SetLength(Data,Info.DataSize);
      ReadDataSize := GetData(Name,PWideChar(Data),Info.DataSize,Info.RegData) div SizeOf(WideChar);
      //writeln('TRegistry.ReadStringArray: ReadDataSize=',ReadDataSize);

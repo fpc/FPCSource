@@ -18,10 +18,10 @@
 Type
 	  TVarTypeToElementInfo = Record
  				   Validbase   : Boolean;	// COM basetype?
-				   ValidElement: Boolean;       // allowable in varrarray ?	
+				   ValidElement: Boolean;       // allowable in varrarray ?
 				   Size	       : Longint;	// elementsize
 				   Flags       : Word;		// see below
-				  end;				
+				  end;
 
 { Variant functions }
 function VariantChangeTypeEx(var VargDest: TVarData; const VargSrc: TVarData; LCID: Integer; Flags: Word; VarType: Word): HRESULT; stdcall;
@@ -71,9 +71,10 @@ function VariantToInt64(const VargSrc : TVarData ) : Int64;
 function VariantToQWord(const VargSrc : TVarData ) : Qword;
 function VariantToWideString(const VargSrc : TVarData) : WideString;
 function VariantToAnsiString(const VargSrc : TVarData) : AnsiString;
+function VariantToUnicodeString(const VargSrc : TVarData) : UnicodeString;
 function VariantToShortString(const VargSrc : TVarData) : ShortString;
 
-{$ifdef MSWINDOWS}
+{$ifdef USE_WINDOWS_OLE_FUNCTIONS}
 function VarDateFromStr(const strIn: POleStr; alcid: DWORD; dwFlags: Longint; out dateOut: Double): HRESULT; stdcall; overload;
 function VarDateFromStr(const strIn: POleStr; alcid: DWORD; dwFlags: Longint; out dateOut: TDateTime): HRESULT; stdcall; overload;
 {$endif}
@@ -89,6 +90,15 @@ procedure DumpVariant(const aName: string; const VArgSrc : TVarData);
 procedure DumpVariant(var F : Text; const VArgSrc : TVarData);
 procedure DumpVariant(var F : Text; const aName: string; const VArgSrc : TVarData);
 
+type
+  TVarDispValueProc = procedure(var aDest: TVarData; const aSource: TVarData);
+
+// Reads the default (DISPID_VALUE) property of the IDispatch in aSource into aDest.
+procedure DispatchGetDefaultValue(var aDest: TVarData; const aSource: TVarData);
+
+var
+  // Fetches the default value of a varDispatch source for the VariantTo* routines; nil disables it.
+  VarDispValueProc: TVarDispValueProc = @DispatchGetDefaultValue;
 
 
 {$IFDEF DEBUG_VARUTILS}
@@ -126,7 +136,7 @@ const
    {varvariant  }     (Validbase :  true     ;ValidElement:  true    ;Size:    16       ;Flags :  ARR_NONE),
    {varunknown  }     (Validbase :  true     ;ValidElement:  true    ;Size:     4       ;Flags :  ARR_VARIANT),
    {vardecimal  }     (Validbase :  false    ;ValidElement:  true    ;Size:    14       ;Flags :  ARR_UNKNOWN),
-   {varunused1}	      (ValidBase :  false    ;ValidElement:  false    ;Size:    4       ;Flags :  ARR_NONE), 	
+   {varunused1}	      (ValidBase :  false    ;ValidElement:  false    ;Size:    4       ;Flags :  ARR_NONE),
    {varshortint }     (Validbase :  true     ;ValidElement:  true    ;Size:     1       ;Flags :  ARR_NONE),
    {varbyte     }     (Validbase :  true     ;ValidElement:  true    ;Size:     1       ;Flags :  ARR_NONE),
    {varword     }     (Validbase :  true     ;ValidElement:  true    ;Size:     2       ;Flags :  ARR_NONE),

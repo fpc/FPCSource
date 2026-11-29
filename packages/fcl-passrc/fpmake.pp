@@ -26,11 +26,12 @@ begin
     P.Email := '';
     P.Description := 'Pascal parsing parts of Free Component Libraries (FCL), FPC''s OOP library.';
     P.NeedLibC:= false;
-    P.OSes:=AllOSes-[embedded,msdos,win16,macosclassic,palmos,zxspectrum,msxdos,amstradcpc,sinclairql,human68k];
+    P.OSes:=AllOSes-[embedded,msdos,win16,macosclassic,palmos,zxspectrum,msxdos,amstradcpc,sinclairql,human68k,ps1,wasip2];
     if Defaults.CPU=jvm then
       P.OSes := P.OSes - [java,android];
 
     P.SourcePath.Add('src');
+    P.IncludePath.Add('src');
 
     T:=P.Targets.AddUnit('pastree.pp');
     T.ResourceStrings := True;
@@ -49,6 +50,43 @@ begin
           AddUnit('pastree');
           AddUnit('pscanner');
           AddUnit('pparser');
+          AddInclude('pasres_scopes.inc');
+          AddInclude('pasres_lookup.inc');
+          AddInclude('pasres_finish.inc');
+          AddInclude('pasres_statements.inc');
+          AddInclude('pasres_expressions.inc');
+          AddInclude('pasres_add.inc');
+          AddInclude('pasres_operators.inc');
+          AddInclude('pasres_eval.inc');
+          AddInclude('pasres_generics.inc');
+          AddInclude('pasres_builtins.inc');
+          AddInclude('pasres_core.inc');
+          AddInclude('pasres_callcompat.inc');
+          AddInclude('pasres_typecompat.inc');
+          AddInclude('pasres_queries.inc');
+        end;
+    T:=P.Targets.AddUnit('pasnativeresolve.pp');
+      with T.Dependencies do
+        begin
+          AddUnit('pastree');
+          AddUnit('pscanner');
+          AddUnit('pparser');
+          AddUnit('pasresolver');
+        end;
+    T:=P.Targets.AddUnit('pascfg.pp');
+      with T.Dependencies do
+        begin
+          AddUnit('pastree');
+        end;
+    T:=P.Targets.AddUnit('pasdataflow.pp');
+      with T.Dependencies do
+        begin
+          AddUnit('pastree');
+          AddUnit('pscanner');
+          AddUnit('pparser');
+          AddUnit('pasresolver');
+          AddUnit('pasresolveeval');
+          AddUnit('pascfg');
         end;
     T:=P.Targets.AddUnit('pastounittest.pp');
       with T.Dependencies do

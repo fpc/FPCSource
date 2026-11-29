@@ -5,6 +5,7 @@ unit utcprocess;
 interface
 
 uses
+  {$IFDEF WINDOWS}Windows,{$ENDIF}
   Classes, SysUtils, fpcunit, testutils, testregistry, pipes, process;
 
 type
@@ -25,6 +26,7 @@ type
     function GetTestFile(const aName: string): String;
     function ReadProcessOutput(aProc: TProcess; ReadStdErr : Boolean = False): string;
     procedure WaitForFile(const aFileName: String);
+    procedure WaitForProcess(aProc: TProcess);
   protected
     procedure CheckHelper(const aHelper : string);
     procedure SetUp; override;
@@ -40,6 +42,14 @@ type
     Procedure TestWaitFor;
     Procedure TestOptionWaitOnExit;
     Procedure TestTerminate;
+    Procedure TestExitCodeOptionWaitOnExit;
+    Procedure TestExitCodeWaitOnExit;
+    Procedure TestExitCodeWaitOnExitTimeout;
+    Procedure TestExitCodeRunningLoop;
+{$IFDEF WINDOWS}
+    Procedure TestExitCodeStillActive;
+    Procedure TestExitCodeStillActiveWaitOnExit;
+{$ENDIF}
     Procedure TestPipes;
     Procedure TestWritePipes;
     Procedure TestStdErr;
@@ -56,11 +66,17 @@ type
     Procedure TestPipeOutToFile;
     Procedure TestPipeInOutToFile;
     Procedure TestPipeRestart;
+    Procedure TestCloseInputEOF;
+    Procedure TestCloseInputStream;
+    Procedure TestCloseOutputStream;
+    Procedure TestCloseStderrStream;
   end;
 
 implementation
 
-uses dateutils;
+uses
+  {$IFDEF UNIX}BaseUnix,{$ENDIF}
+  dateutils;
 
 const
   dotouch = 'tdotouch';
@@ -118,6 +134,16 @@ begin
   Sleep(20);
 end;
 
+Procedure TTestProcess.WaitForProcess(aProc : TProcess);
+
+begin
+  { Wait for the process to finish, so all its output has been written
+
+    might need additional ifdefs for certain targets 
+  }
+  AssertTrue('Process did not terminate in time: '+aProc.Executable,aProc.WaitOnExit(10000));
+end;
+
 procedure TTestProcess.TestHookUp;
 
   procedure AssertNoFile(const FN :string);
@@ -142,6 +168,7 @@ begin
   AssertNull('no input stream',Proc.Input);
   AssertNull('no output stream',Proc.Output);
   AssertNull('no error stream',Proc.Stderr);
+  WaitForProcess(Proc);
   WaitForFile(fntouch);
   AssertFileContent(fntouch,fntouch);
 end;
@@ -155,6 +182,7 @@ begin
   Proc.Executable:=GetHelper(dotouch);
   Proc.Parameters.Add(FN);
   Proc.Execute;
+  WaitForProcess(Proc);
   WaitForFile(FN);
   AssertFileContent(FN,FN);
 end;
@@ -166,7 +194,7 @@ begin
   Proc.Parameters.Add('23');
   Proc.Execute;
   Proc.WaitOnExit;
-  AssertEquals('Exit code',23,Proc.ExitStatus);
+  AssertEquals('Exit code',23,Proc.ExitCode);
 end;
 
 procedure TTestProcess.TestWaitFor;
@@ -231,6 +259,88 @@ begin
 {$ENDIF}
 end;
 
+procedure TTestProcess.TestExitCodeOptionWaitOnExit;
+
+begin
+  Proc.Executable:=GetHelper(doexit);
+  Proc.Parameters.Add('42');
+  Proc.Options:=Proc.Options+[poWaitOnExit];
+  Proc.Execute;
+  AssertEquals('Exit code after poWaitOnExit',42,Proc.ExitCode);
+end;
+
+procedure TTestProcess.TestExitCodeWaitOnExit;
+
+begin
+  Proc.Executable:=GetHelper(doexit);
+  Proc.Parameters.Add('42');
+  Proc.Execute;
+  AssertTrue('WaitOnExit result',Proc.WaitOnExit);
+  AssertEquals('Exit code after WaitOnExit',42,Proc.ExitCode);
+end;
+
+procedure TTestProcess.TestExitCodeWaitOnExitTimeout;
+
+begin
+  Proc.Executable:=GetHelper(doexit);
+  Proc.Parameters.Add('42');
+  Proc.Execute;
+  WaitForProcess(Proc);
+  AssertEquals('Exit code after WaitOnExit(Timeout)',42,Proc.ExitCode);
+end;
+
+procedure TTestProcess.TestExitCodeRunningLoop;
+
+var
+  lCount : Integer;
+
+begin
+  Proc.Executable:=GetHelper(doexit);
+  Proc.Parameters.Add('42');
+  Proc.Execute;
+  lCount:=0;
+  while Proc.Running and (lCount<1000) do
+    begin
+    Sleep(10);
+    Inc(lCount);
+    end;
+  AssertFalse('Process did not terminate in time',Proc.Running);
+  AssertTrue('WaitOnExit result after Running loop',Proc.WaitOnExit);
+  AssertEquals('Exit code after Running loop',42,Proc.ExitCode);
+end;
+
+{$IFDEF WINDOWS}
+procedure TTestProcess.TestExitCodeStillActive;
+
+var
+  lCount : Integer;
+
+begin
+  Proc.Executable:=GetHelper(doexit);
+  Proc.Parameters.Add('259');
+  Proc.Execute;
+  lCount:=0;
+  while Proc.Running and (lCount<1000) do
+    begin
+    Sleep(10);
+    Inc(lCount);
+    end;
+  AssertFalse('Process exiting with code 259 (STILL_ACTIVE) is no longer running',Proc.Running);
+  AssertEquals('Exit code 259 after Running loop',259,Proc.ExitCode);
+end;
+
+procedure TTestProcess.TestExitCodeStillActiveWaitOnExit;
+
+begin
+  Proc.Executable:=GetHelper(doexit);
+  Proc.Parameters.Add('259');
+  Proc.Execute;
+  AssertTrue('WaitOnExit result for exit code 259',Proc.WaitOnExit(10000));
+  AssertFalse('Running is False after WaitOnExit for exit code 259',Proc.Running);
+  AssertEquals('Exit code 259 after WaitOnExit',259,Proc.ExitCode);
+end;
+{$ENDIF}
+
 procedure TTestProcess.AssertGenOutLines(const S : String; aCount : integer);
 
 var
@@ -257,7 +367,6 @@ var
   I : Integer;
 
 begin
-  sleep(100);
   // Writeln('Testing file >>',aFileName,'<<');
   L:=TStringList.Create;
   try
@@ -289,21 +398,41 @@ end;
 
 function TTestProcess.ReadProcessOutput(aProc: TProcess; ReadStdErr: Boolean): string;
 
+const
+  ReadTimeoutMS = 5000;
+  IdleTimeoutMS = 200;
+
 var
   aRead,aLen: Integer;
   S : String;
   St : TInputPipeStream;
+  lStart : QWord;
+  lIdle : Integer;
+
 begin
   aRead:=0;
   aLen:=0;
   S:='';
-  Sleep(100);
   if ReadStdErr then
     st:=aProc.StdErr
   else
     st:=aProc.Output;
   AssertNotNull('Have stream to read output from',St);
-  AssertTrue('Read input',aProc.ReadInputStream(St,aRead,aLen,S,100));
+  { Read until the process has stopped or is idle after its first output, or the timeout expires. }
+  lStart:=GetTickCount64;
+  lIdle:=0;
+  repeat
+    if aProc.ReadInputStream(St,aRead,aLen,S,100) then
+      lIdle:=0
+    else
+      begin
+      if (aRead>0) and ((not aProc.Running) or (lIdle>=IdleTimeoutMS)) then
+        Break;
+      Sleep(10);
+      Inc(lIdle,10);
+      end;
+  until GetTickCount64-lStart>ReadTimeoutMS;
+  AssertTrue('Read input',aRead>0);
   SetLength(S,aRead);
 //  Writeln('>>>',S,'<<<');
   Result:=S;
@@ -392,6 +521,7 @@ begin
   Proc.Executable:=GetHelper(genout);
   Proc.OutputDescriptor.FileName:=GetTestFile(fntestoutput);
   Proc.Execute;
+  WaitForProcess(Proc);
   AssertGenOutLinesFile(GetTestFile(fntestoutput),3);
 end;
 
@@ -401,6 +531,7 @@ begin
   Proc.Parameters.Add('-3');
   Proc.ErrorDescriptor.FileName:=GetTestFile(fntestoutput);
   Proc.Execute;
+  WaitForProcess(Proc);
   AssertGenOutLinesFile(GetTestFile(fntestoutput),3);
 end;
 
@@ -411,6 +542,7 @@ begin
   Proc.Parameters.Add('-3');
   Proc.OutputDescriptor.FileName:=GetTestFile(fntestoutput);
   Proc.Execute;
+  WaitForProcess(Proc);
   AssertGenOutLinesFile(GetTestFile(fntestoutput),3);
 end;
 
@@ -424,7 +556,7 @@ begin
   Proc.InputDescriptor.IOType:=iotNull;
   Proc.OutputDescriptor.FileName:=GetTestFile(fntestoutput);
   Proc.Execute;
-  Sleep(100);
+  WaitForProcess(Proc);
   B:=Sysutils.GetFileContents(GetTestFile(fntestoutput));
   AssertEquals('Empty file',0,Length(B));
 end;
@@ -439,6 +571,7 @@ begin
   Proc.OutputDescriptor.FileName:=GetTestFile(fntestoutput);
   Proc.OutputDescriptor.FileWriteMode:=fwmAppend;
   Proc.Execute;
+  WaitForProcess(Proc);
   AssertGenOutLinesFile(GetTestFile(fntestoutput),6);
 
 end;
@@ -452,6 +585,7 @@ begin
   Proc.OutputDescriptor.FileName:=GetTestFile(fntestoutput);
   Proc.OutputDescriptor.FileWriteMode:=fwmTruncate;
   Proc.Execute;
+  WaitForProcess(Proc);
   AssertGenOutLinesFile(GetTestFile(fntestoutput),3);
 end;
 
@@ -471,7 +605,7 @@ begin
   Proc.OutputDescriptor.FileName:=GetTestFile(fntestoutput);
   Proc.OutputDescriptor.FileWriteMode:=fwmAtStart;
   Proc.Execute;
-  sleep(100);
+  WaitForProcess(Proc);
   // Writeln('Testing file >>',aFileName,'<<');
   L:=TStringList.Create;
   try
@@ -524,6 +658,8 @@ begin
   AssertTrue('Proc2 input is pipe',Proc2.InputDescriptor.IOType=iotPipe);
   Proc2.Execute;
   Proc.execute;
+  WaitForProcess(Proc);
+  WaitForProcess(Proc2);
   AssertGenOutLinesFile(GetTestFile(fntestoutput),3);
 end;
 
@@ -545,6 +681,8 @@ begin
   AssertTrue('Proc2 input is pipe',Proc2.InputDescriptor.IOType=iotPipe);
   Proc2.Execute;
   Proc.execute;
+  WaitForProcess(Proc);
+  WaitForProcess(Proc2);
   AssertGenOutLinesFile(GetTestFile(fntestoutput),3);
 end;
 
@@ -552,6 +690,104 @@ procedure TTestProcess.TestPipeRestart;
 begin
 
 end;
+
+// Return True if aHandle is an open file handle
+function HandleIsOpen(aHandle: THandle): Boolean;
+
+{$IFDEF UNIX}
+var
+  lStat: Stat;
+{$ENDIF}
+
+begin
+{$IF DEFINED(UNIX)}
+  Result:=fpFStat(aHandle,lStat)=0;
+{$ELSEIF DEFINED(WINDOWS)}
+  SetLastError(0);
+  Result:=(GetFileType(aHandle)<>FILE_TYPE_UNKNOWN) or (GetLastError=NO_ERROR);
+{$ELSE}
+  Result:=False;
+{$ENDIF}
+end;
+
+
+procedure TTestProcess.TestCloseInputEOF;
+
+var
+  lIn, lOut: String;
+
+begin
+  Proc.Executable:=GetHelper(docat);
+  Proc.Options:=[poUsePipes];
+  Proc.Execute;
+  lIn:='this is some text'+sLineBreak+'And some more text'+sLineBreak;
+  Proc.Input.Write(lIn[1],Length(lIn));
+  Proc.CloseInput;
+  WaitForProcess(Proc);
+  lOut:=ReadProcessOutput(Proc);
+  AssertEquals('Out equals in',lIn,lOut);
+end;
+
+
+procedure TTestProcess.TestCloseInputStream;
+
+var
+  lHandle: THandle;
+
+begin
+  Proc.Executable:=GetHelper(docat);
+  Proc.Options:=[poUsePipes];
+  Proc.Execute;
+  AssertNotNull('Input stream before CloseInput',Proc.Input);
+  lHandle:=Proc.Input.Handle;
+  AssertTrue('Input handle is open before CloseInput',HandleIsOpen(lHandle));
+  Proc.CloseInput;
+  AssertFalse('Input handle is closed by CloseInput',HandleIsOpen(lHandle));
+  AssertNull('No input stream after CloseInput',Proc.Input);
+  Proc.CloseInput;
+  WaitForProcess(Proc);
+end;
+
+
+procedure TTestProcess.TestCloseOutputStream;
+
+var
+  lHandle: THandle;
+
+begin
+  Proc.Executable:=GetHelper(docat);
+  Proc.Options:=[poUsePipes];
+  Proc.Execute;
+  AssertNotNull('Output stream before CloseOutput',Proc.Output);
+  lHandle:=Proc.Output.Handle;
+  AssertTrue('Output handle is open before CloseOutput',HandleIsOpen(lHandle));
+  Proc.CloseOutput;
+  AssertFalse('Output handle is closed by CloseOutput',HandleIsOpen(lHandle));
+  AssertNull('No output stream after CloseOutput',Proc.Output);
+  Proc.CloseInput;
+  WaitForProcess(Proc);
+end;
+
+
+procedure TTestProcess.TestCloseStderrStream;
+
+var
+  lHandle: THandle;
+
+begin
+  Proc.Executable:=GetHelper(docat);
+  Proc.Options:=[poUsePipes];
+  Proc.Execute;
+  AssertNotNull('Stderr stream before CloseStderr',Proc.Stderr);
+  lHandle:=Proc.Stderr.Handle;
+  AssertTrue('Stderr handle is open before CloseStderr',HandleIsOpen(lHandle));
+  Proc.CloseStderr;
+  AssertFalse('Stderr handle is closed by CloseStderr',HandleIsOpen(lHandle));
+  AssertNull('No stderr stream after CloseStderr',Proc.Stderr);
+  Proc.CloseInput;
+  WaitForProcess(Proc);
+end;
+
 
 function TTestProcess.GetTestFile(const aName: string) : String;
 
@@ -597,6 +833,8 @@ end;
 procedure TTestProcess.TearDown;
 begin
   FreeAndNil(FProc);
+  FreeAndNil(FProc2);
+  FreeAndNil(FProc3);
 end;
 
 initialization

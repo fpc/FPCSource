@@ -54,7 +54,7 @@ Const
   LOCK_UN = 8;
   LOCK_NB = 4;
 
-// The portable MAP_* and PROT_ constants are exported from unit Unix for compability.
+// The portable MAP_* and PROT_ constants are exported from unit Unix for compatibility.
   PROT_READ  = BU.PROT_READ;             { page can be read }
   PROT_WRITE = BU.PROT_WRITE;             { page can be written }
   PROT_EXEC  = BU.PROT_EXEC;             { page can be executed }
@@ -130,7 +130,7 @@ function FpExecVPE(Const PathName:RawByteString;args,env:PPAnsiChar):cint;
 
 Function fpSystem(const Command:RawByteString):cint;
 
-Function WaitProcess (Pid:cint):cint; 
+Function WaitProcess (Pid:cint):cint;
 
 Function WIFSTOPPED (Status: Integer): Boolean;
 Function W_EXITCODE (ReturnCode, Signal: Integer): Integer;
@@ -260,7 +260,7 @@ begin
   GetTZInfo:=CurrentTZinfo[InterlockedExchangeAdd(CurrentTZindex, 0)];
 {$IFNDEF DONT_READ_TIMEZONE}
   curtime:=fptime;
-  if not((GetTZInfo.validsince+GetTZInfo.seconds<=curtime) and (curtime<GetTZInfo.validuntil+GetTZInfo.seconds)) then
+  if not((GetTZInfo.validsince<=curtime) and (curtime<GetTZInfo.validuntil)) then
     begin
     RefreshTZInfo;
     GetTZInfo:=CurrentTZinfo[InterlockedExchangeAdd(CurrentTZindex, 0)];
@@ -737,7 +737,7 @@ begin
  {$if not(defined(beos))}
   p^.dd_size:=0;
   p^.dd_loc:=0;
- {$endif} 
+ {$endif}
 end;
 
 function TellDir(p:pdir):TOff;
@@ -748,9 +748,9 @@ begin
      telldir:=-1;
      exit;
    end;
- {$ifndef beos}   
+ {$ifndef beos}
   telldir:=fplseek(p^.dd_fd,0,seek_cur)
- {$endif}     
+ {$endif}
   { We could try to use the nextoff field here, but on my 1.2.13
     kernel, this gives nothing... This may have to do with
     the readdir implementation of libc... I also didn't find any trace of
@@ -776,7 +776,11 @@ begin
   end;
 end;
 
+// Writes the whole buffer of an output pipe or fills the buffer of an input pipe; sets InOutRes on failure
 Function IOPipe(var F:text):cint;
+var
+  lPtr : PAnsiChar;
+  lLen, lRes : cint;
 begin
   IOPipe:=0;
   case textrec(f).mode of
@@ -784,12 +788,33 @@ begin
       begin
         { first check if we need something to write, else we may
           get a SigPipe when Close() is called (PFV) }
-        if textrec(f).bufpos>0 then
-          IOPipe:=fpwrite(textrec(f).handle,PAnsiChar(textrec(f).bufptr),textrec(f).bufpos);
+        lPtr:=PAnsiChar(textrec(f).bufptr);
+        lLen:=textrec(f).bufpos;
+        while lLen>0 do
+          begin
+          repeat
+            lRes:=fpwrite(textrec(f).handle,lPtr,lLen);
+          until (lRes<>-1) or ((fpgeterrno<>ESysEINTR) and (fpgeterrno<>ESysEAgain));
+          if lRes<=0 then
+            break;
+          inc(IOPipe,lRes);
+          inc(lPtr,lRes);
+          dec(lLen,lRes);
+          end;
+        if lLen>0 then
+          InOutRes:=101;
       end;
     fminput : Begin
-                textrec(f).bufend:=fpread(textrec(f).handle,PAnsiChar(textrec(f).bufptr),textrec(f).bufsize);
-                IOPipe:=textrec(f).bufend;
+                repeat
+                  lRes:=fpread(textrec(f).handle,PAnsiChar(textrec(f).bufptr),textrec(f).bufsize);
+                until (lRes<>-1) or ((fpgeterrno<>ESysEINTR) and (fpgeterrno<>ESysEAgain));
+                if lRes<0 then
+                  begin
+                  InOutRes:=100;
+                  lRes:=0;
+                  end;
+                textrec(f).bufend:=lRes;
+                IOPipe:=lRes;
               End;
   end;
   textrec(f).bufpos:=0;
@@ -845,7 +870,7 @@ Function AssignPipe(var pipe_in,pipe_out:file):cint;
 {
   Sets up a pair of file variables, which act as a pipe. The first one can
   be read from, the second one can be written to.
-  If the operation was unsuccesful,
+  If the operation was unsuccessful,
 }
 var
   f_in,f_out : cint;
@@ -1367,7 +1392,7 @@ begin
    s:=''
   else
    SetLength(s,strlen(@s[1]));
-  getdomainname:=s;  
+  getdomainname:=s;
 end;
 {$endif}
 
@@ -1390,7 +1415,7 @@ end;
 
 Function FSearch(const path:RawByteString;dirlist:RawByteString;CurrentDirStrategy:TFSearchOption):RawByteString;
 {
-  Searches for a file 'path' in the list of direcories in 'dirlist'.
+  Searches for a file 'path' in the list of directories in 'dirlist'.
   returns an empty string if not found. Wildcards are NOT allowed.
   If dirlist is empty, it is set to '.'
 

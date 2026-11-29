@@ -12,7 +12,7 @@
 
  **********************************************************************}
 {$IFNDEF FPC_DOTTEDUNITS}
-unit websession deprecated;
+unit WebSession deprecated;
 {$ENDIF FPC_DOTTEDUNITS}
 
 {$mode objfpc}{$H+}
@@ -26,7 +26,7 @@ uses
 uses
   Classes, SysUtils, fphttp, iniwebsession, httpdefs;
 {$ENDIF FPC_DOTTEDUNITS}
-  
+
 Type
 {$IFDEF FPC_DOTTEDUNITS}
   TIniWebSession = FpWeb.Session.Ini.TIniWebSession;

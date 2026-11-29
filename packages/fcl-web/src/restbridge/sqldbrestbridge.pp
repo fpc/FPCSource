@@ -13,7 +13,7 @@
 
  **********************************************************************}
 {$IFNDEF FPC_DOTTEDUNITS}
-unit sqldbrestbridge;
+unit SqlDbRestBridge;
 {$ENDIF FPC_DOTTEDUNITS}
 
 {$mode objfpc}{$H+}
@@ -22,7 +22,7 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.Classes, System.SysUtils, Data.Db, Data.Sqldb, FpWeb.Http.Defs, FpWeb.Route, FpJson.Data, FpWeb.RestBridge.Schema, FpWeb.RestBridge.IO, 
+  System.Classes, System.SysUtils, Data.Db, Data.Sqldb, FpWeb.Http.Defs, FpWeb.Route, FpJson.Data, FpWeb.RestBridge.Schema, FpWeb.RestBridge.IO,
   FpWeb.RestBridge.Data, FpWeb.RestBridge.Auth, Data.SqlDb.Pool;
 {$ELSE FPC_DOTTEDUNITS}
 uses
@@ -41,7 +41,8 @@ Type
                            rdoLegacyPut,               // Makes PUT simulate PATCH : Not all values are required, missing values will be gotten from previous record.
                            rdoAllowNoRecordUpdates,    // Check rows affected, rowsaffected = 0 is OK.
                            rdoAllowMultiRecordUpdates, // Check rows affected, rowsaffected > 1 is OK.
-                           rdoSingleEmptyOK            // When asking a single resource and it does not exist, an empty dataset is returned
+                           rdoSingleEmptyOK,           // When asking a single resource and it does not exist, an empty dataset is returned
+                           rdoOpenAPI                  // Serve OpenAPI document.
                            );
 
   TRestDispatcherOptions = set of TRestDispatcherOption;
@@ -154,6 +155,7 @@ Type
 
 
   { TSQLDBRestDispatcher }
+  TSQLDBRestDispatcher = Class;
 
   TResourceAuthorizedEvent = Procedure (Sender : TObject; aRequest : TRequest; Const aResource : UTF8String; var AllowResource : Boolean) of object;
   TGetConnectionNameEvent = Procedure(Sender : TObject; aRequest : TRequest; Const AResource : String; var AConnectionName : UTF8String) of object;
@@ -162,11 +164,14 @@ Type
   TRestOperationEvent = Procedure(Sender : TObject; aConn: TSQLConnection; aResource : TSQLDBRestResource) of object;
   TRestGetFormatEvent = Procedure(Sender : TObject; aRest : TRequest; var aFormat : String) of object;
   TRestLogEvent = Procedure(Sender : TObject; aType : TRestDispatcherLogOption; Const aMessage : UTF8String) of object;
+  TOpenAPIRouteCallBack = Procedure(aDispatcher : TSQLDBRestDispatcher; aRequest : TRequest; aResponse : TResponse);
 
   TSQLDBRestDispatcher = Class(TComponent)
   Private
     Class Var FIOClass : TRestIOClass;
     Class Var FDBHandlerClass : TSQLDBRestDBHandlerClass;
+    class var OpenAPIRequestHandler : TOpenAPIRouteCallBack;
+
   private
     FAdminUserIDs: TStrings;
     FAfterPatch: TRestOperationEvent;
@@ -212,6 +217,7 @@ Type
     FListRoute: THTTPRoute;
     FItemRoute: THTTPRoute;
     FParamRoute: THTTPRoute;
+    FOpenAPIRoute: THTTPRoute;
     FConnectionsRoute: THTTPRoute;
     FConnectionItemRoute: THTTPRoute;
     FMetadataRoute: THTTPRoute;
@@ -308,7 +314,11 @@ Type
     // General HTTP handling
     procedure DoRegisterRoutes; virtual;
     procedure DoHandleEvent(IsBefore : Boolean;IO: TRestIO); virtual;
+    // Value for Access-Control-Allow-Origin: the request origin when CORSAllowedOrigins lists it, '' when it does not.
+    // With an empty CORSAllowedOrigins: the mirrored origin with rdoEmptyCORSDomainToOrigin, * otherwise.
     function ResolvedCORSAllowedOrigins(aRequest: TRequest): String; virtual;
+    // Set Vary, Access-Control-Allow-Origin and Access-Control-Allow-Credentials; return False when the origin is not allowed.
+    function SetCORSOriginHeaders(IO: TRestIO): Boolean; virtual;
     procedure HandleCORSRequest(aConnection: TSQLDBConnectionDef; IO: TRestIO); virtual;
     procedure HandleResourceRequest(aConnection : TSQLDBConnectionDef; IO: TRestIO); virtual;
     procedure HandleCorsResponseHeaders(IO: TRestIO); virtual;
@@ -317,6 +327,8 @@ Type
   Public
     Class Procedure SetIOClass (aClass: TRestIOClass);
     Class Procedure SetDBHandlerClass (aClass: TSQLDBRestDBHandlerClass);
+    class procedure SetOpenAPIRequestHandler(aHandler : TOpenAPIRouteCallBack);
+
     Constructor Create(AOWner : TComponent); override;
     Destructor Destroy; override;
     procedure RegisterRoutes;
@@ -324,6 +336,7 @@ Type
     procedure HandleMetadataParameterRequest(aRequest : TRequest; aResponse : TResponse);
     procedure HandleMetadataRequest(aRequest : TRequest; aResponse : TResponse);
     procedure HandleConnRequest(aRequest : TRequest; aResponse : TResponse);
+    procedure HandleOpenAPIRequest(aRequest : TRequest; aResponse : TResponse);
     procedure HandleRequest(aRequest : TRequest; aResponse : TResponse);
     Procedure VerifyPathInfo(aRequest : TRequest);
     Function ExposeDatabase(Const aType,aHostName,aDatabaseName,aUserName,aPassword : String; aTables : Array of String; aMinFieldOpts : TRestFieldOptions = []) : TSQLDBRestConnection;
@@ -362,7 +375,7 @@ Type
     Property Authenticator : TRestAuthenticator Read FAuthenticator Write SetAuthenticator;
     // If >0, Enforce a limit on output results.
     Property EnforceLimit : Integer Read FEnforceLimit Write FEnforceLimit;
-    // Domains that are allowed to use this REST service
+    // Comma- or space-separated origins (scheme://host[:port]) or host names allowed to use this service; * allows any origin
     Property CORSAllowedOrigins: String Read FCORSAllowedOrigins  Write FCORSAllowedOrigins;
     // Access-Control-Max-Age header value. Set to zero not to send the header
     Property CORSMaxAge : Integer Read FCORSMaxAge Write FCORSMaxAge;
@@ -426,7 +439,7 @@ Const
 implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
-uses System.TypInfo, Fcl.UriParser, FPJSON.Rtti, System.DateUtils, Data.BufDataset, FpWeb.RestBridge.Json, FpWeb.RestBridge.Consts;
+uses System.TypInfo, Fcl.UriParser, FpJson.Rtti, System.DateUtils, Data.BufDataset, FpWeb.RestBridge.Json, FpWeb.RestBridge.Consts;
 {$ELSE FPC_DOTTEDUNITS}
 uses typinfo, uriparser, fpjsonrtti, DateUtils, bufdataset, sqldbrestjson, sqldbrestconst;
 {$ENDIF FPC_DOTTEDUNITS}
@@ -697,6 +710,20 @@ begin
   HandleRequest(aRequest,aResponse);
 end;
 
+procedure TSQLDBRestDispatcher.HandleOpenAPIRequest(aRequest: TRequest; aResponse: TResponse);
+
+begin
+  if Not Assigned(OpenAPIRequestHandler) then
+    begin
+    aResponse.Code:=404;
+    aResponse.CodeText:='NOT FOUND';
+    end
+  else
+    OpenAPIRequestHandler(Self,aRequest,aResponse);
+  if not aResponse.ContentSent then
+    aResponse.SendContent;
+end;
+
 procedure TSQLDBRestDispatcher.HandleMetadataRequest(aRequest: TRequest;aResponse: TResponse);
 
 Var
@@ -752,10 +779,17 @@ begin
       end;
     Res:=Res+':connection/';
     end;
+  if (rdoOpenAPI in DispatchOptions) then
+    begin
+    C:=Strings.GetRestString(rpOpenAPI);
+    FOpenAPIRoute:=HTTPRouter.RegisterRoute(res+C,@HandleOpenAPIRequest);
+    end;
+
   Res:=Res+':resource';
   FListRoute:=HTTPRouter.RegisterRoute(res,@HandleRequest);
   FParamRoute:=HTTPRouter.RegisterRoute(Res+'/:ResourceName/'+P,@HandleMetadataParameterRequest);
   FItemRoute:=HTTPRouter.RegisterRoute(Res+'/:id',@HandleRequest);
+
 end;
 
 function TSQLDBRestDispatcher.GetInputFormat(IO : TRestIO) : String;
@@ -914,6 +948,11 @@ begin
   FDBHandlerClass:=aClass;
   if FDBHandlerClass=Nil then
     FDBHandlerClass:=TSQLDBRestDBHandler;
+end;
+
+class procedure TSQLDBRestDispatcher.SetOpenAPIRequestHandler(aHandler: TOpenAPIRouteCallBack);
+begin
+  OpenAPIRequestHandler:=aHandler;
 end;
 
 constructor TSQLDBRestDispatcher.Create(AOWner: TComponent);
@@ -1631,9 +1670,9 @@ end;
 
 function TSQLDBRestDispatcher.CreateMetadataParameterDataset(IO: TRestIO;
   const aResourceName: String; AOwner: TComponent): TDataset;
-  
+
 Var
-  BD :  TRestBufDataset;  
+  BD :  TRestBufDataset;
   R : TSQLDBRestResource;
 
 begin
@@ -1886,30 +1925,47 @@ end;
 function TSQLDBRestDispatcher.ResolvedCORSAllowedOrigins(aRequest : TRequest): String;
 
 Var
-  URl : String;
-  uri : TURI;
+  lOrigin, lURL : String;
+  lURI : TURI;
 
 begin
-  Result:=FCORSAllowedOrigins;
+  lOrigin:=Trim(aRequest.GetCustomHeader('Origin'));
+  if Trim(FCORSAllowedOrigins)<>'' then
+    Exit(MatchCORSOrigin(FCORSAllowedOrigins,lOrigin));
+  if not (rdoEmptyCORSDomainToOrigin in DispatchOptions) then
+    Exit('*');
+  Result:=lOrigin;
   if Result='' then
     begin
-    // Sent with CORS request
-    Result:=aRequest.GetCustomHeader('Origin');
-    if (Result='') and (rdoEmptyCORSDomainToOrigin in DispatchOptions) then
+    lURL:=aRequest.Referer;
+    if (lURL<>'') then
       begin
-      // Fallback
-      URL:=aRequest.Referer;
-      if (URL<>'') then
-        begin
-        uri:=ParseURI(URL,'http',0);
-        Result:=Format('%s://%s',[URI.Protocol,URI.Host]);
-        if (URI.Port<>0) then
-          Result:=Result+':'+IntToStr(URI.Port);
-        end;
+      lURI:=ParseURI(lURL,'http',0);
+      Result:=Format('%s://%s',[lURI.Protocol,lURI.Host]);
+      if (lURI.Port<>0) then
+        Result:=Result+':'+IntToStr(lURI.Port);
       end;
     end;
   if Result='' then
     Result:='*';
+end;
+
+
+function TSQLDBRestDispatcher.SetCORSOriginHeaders(IO: TRestIO): Boolean;
+
+Var
+  lOrigin : String;
+
+begin
+  lOrigin:=ResolvedCORSAllowedOrigins(IO.Request);
+  if lOrigin<>'*' then
+    AddVaryHeader(IO.Response,'Origin');
+  Result:=lOrigin<>'';
+  if not Result then
+    Exit;
+  IO.Response.SetCustomHeader('Access-Control-Allow-Origin',lOrigin);
+  if CORSAllowCredentials then
+    IO.Response.SetCustomHeader('Access-Control-Allow-Credentials','true');
 end;
 
 procedure TSQLDBRestDispatcher.HandleCORSRequest(aConnection : TSQLDBConnectionDef; IO : TRestIO);
@@ -1931,13 +1987,14 @@ begin
     end
   else
     begin
-    IO.Response.SetCustomHeader('Access-Control-Allow-Origin',ResolvedCORSAllowedOrigins(IO.Request));
-    S:=IO.Resource.GetHTTPAllow;
-    IO.Response.SetCustomHeader('Access-Control-Allow-Methods',S);
-    IO.Response.SetCustomHeader('Access-Control-Allow-Headers','x-requested-with, content-type, authorization');
-    if CorsMaxAge>0 then
-      IO.Response.SetCustomHeader('Access-Control-Max-Age',IntToStr(CorsMaxAge));
-    IO.Response.SetCustomHeader('Access-Control-Allow-Credentials',BoolToStr(CORSAllowCredentials,'true','false'));
+    if SetCORSOriginHeaders(IO) then
+      begin
+      S:=IO.Resource.GetHTTPAllow;
+      IO.Response.SetCustomHeader('Access-Control-Allow-Methods',S);
+      IO.Response.SetCustomHeader('Access-Control-Allow-Headers','x-requested-with, content-type, authorization');
+      if CorsMaxAge>0 then
+        IO.Response.SetCustomHeader('Access-Control-Max-Age',IntToStr(CorsMaxAge));
+      end;
     IO.Response.Code:=FStatus.GetStatusCode(rsCORSOK);
     IO.Response.CodeText:='OK';
     end;
@@ -1948,10 +2005,7 @@ procedure TSQLDBRestDispatcher.HandleCorsResponseHeaders(IO : TRestIO);
 
 begin
   if (rdoHandleCORS in DispatchOptions) then
-    begin
-    IO.Response.SetCustomHeader('Access-Control-Allow-Origin',ResolvedCORSAllowedOrigins(IO.Request));
-    IO.Response.SetCustomHeader('Access-Control-Allow-Credentials',BoolToStr(CORSAllowCredentials,'true','false'));
-    end;
+    SetCORSOriginHeaders(IO);
 end;
 
 procedure TSQLDBRestDispatcher.HandleOtherResponseHeaders(IO : TRestIO);
@@ -2215,6 +2269,7 @@ begin
   Un(FMetadataItemRoute);
   Un(FMetadataParameterRoute);
   Un(FMetadataRoute);
+  Un(FOpenAPIRoute);
 end;
 
 procedure TSQLDBRestDispatcher.HandleMetadataParameterRequest(

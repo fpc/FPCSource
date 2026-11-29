@@ -153,7 +153,7 @@ end;
 
 procedure TFpDocChmWriter.FileAdded ( AStream: TStream;
   const AEntry: TFileEntryRec ) ;
-var FTsave : boolean;  
+var FTsave : boolean;
 begin
   // Exclude Full text index for files starting from the dot
   if Pos('.', AEntry.Name) <> 1 then
@@ -186,7 +186,7 @@ begin
   begin
     DoLog('Note: --index-page not assigned. Using default "index.html"');
   end;
-  
+
   if CSSFile <> '' then
   begin
     if not FileExists(CSSFile) Then
@@ -199,7 +199,7 @@ begin
   end;
 
   FChm.DefaultPage := FDefaultPage;
-  
+
   if FOtherFiles <> '' then
   begin
     FChm.FilesToCompress.LoadFromFile(FOtherFiles);
@@ -212,18 +212,18 @@ end;
 function TCHMHTMLWriter.RetrieveOtherFiles(const DataName: String; out
   PathInChm: String; out FileName: String; var Stream: TStream): Boolean;
 begin
-  Result:=True;
+  Result:=False;
   if Stream <> nil then
     Stream.Free;
   Stream := TMemoryStream.Create;
   TMemoryStream(Stream).LoadFromFile(DataName);
   FileName := ExtractFileName(DataName);
-  
+
   if ExtractFileDir(DataName) <> '' then
     PathInChm := ExtractRelativepath(GetCurrentDir, ExtractFileDir(DataName))
   else
     PathInChm := '/';
-  FixHTMLpath(PathInChm);
+  PathInChm:=FixHTMLpath(IncludeLeadingPathDelimiter(IncludeTrailingPathDelimiter(PathInChm)));
   Stream.Position := 0;
 end;
 
@@ -242,7 +242,7 @@ begin
       FChm.AppendTOC(TmpStream);
       TmpStream.Size := 0;
     end;
-    
+
   if FAutoIndex then
     GenerateIndex
   else
@@ -393,13 +393,13 @@ begin
     if RoutinesByUnitItem.Children.Item[i].Children.Count = 0 then
       RoutinesByUnitItem.Children.Delete(i);
   end;
-  
+
   for i := TOC.Items.Count-1 downto 0 do
   begin
     if TOC.Items.Item[i].Children.Count = 0 then
       TOC.Items.Delete(i);
   end;
-  
+
   // Sort
   for i := 0 to TOC.Items.Count-1 do
   begin
@@ -423,7 +423,7 @@ end;
 type
   TClassMemberType = (cmtProcedure, cmtFunction, cmtConstructor, cmtDestructor,
       cmtInterface, cmtProperty, cmtVariable, cmtOperator, cmtConstant, cmtUnknown);
-  
+
 function ElementType(Element: TPasElement): TClassMemberType;
 var
   C: TClass;
@@ -492,13 +492,13 @@ begin
     //  classes
     for j := 0 to AModule.InterfaceSection.Classes.Count-1 do
     begin
-      ParentElement := TPasClassType(AModule.InterfaceSection.Classes[j]);
+      ParentElement := TPasMembersType(AModule.InterfaceSection.Classes[j]);
       ParentItem := Index.Items.NewItem;
       ParentItem.Text := ParentELement.Name;
       ParentItem.addLocal(FixHTMLpath(Allocator.GetFilename(ParentElement, 0)));
-      for k := 0 to TPasClassType(ParentElement).Members.Count-1 do
+      for k := 0 to TPasMembersType(ParentElement).Members.Count-1 do
       begin
-        TmpElement := TPasElement(TPasClassType(ParentElement).Members.Items[k]);
+        TmpElement := TPasElement(TPasMembersType(ParentElement).Members.Items[k]);
         if Engine.HidePrivate and(TmpElement.Visibility = visPrivate) then
           continue;
         if Engine.HideProtected and(TmpElement.Visibility = visProtected) then
@@ -598,6 +598,13 @@ begin
       SName:= ParentElement.Name + ' variable';
       MultiAlphaItem(Index.Items, SName, ParentElement, AModule.Name);
     end;
+    // unit properties
+    for j := 0 to AModule.InterfaceSection.Properties.Count-1 do
+    begin
+      ParentElement := TPasElement(AModule.InterfaceSection.Properties[j]);
+      SName:= ParentElement.Name + ' property';
+      MultiAlphaItem(Index.Items, SName, ParentElement, AModule.Name);
+    end;
     // declarations
     {
     for j := 0 to AModule.InterfaceSection.Declarations.Count-1 do
@@ -648,8 +655,8 @@ begin
 
   FileName := Engine.Output;
   if FileName = '' then
-    Raise Exception.Create('Error: no --output option used.'); 
-  
+    Raise Exception.Create('Error: no --output option used.');
+
   if ExtractFileExt(FileName) <> FileNameExtension then
     FileName := ChangeFileExt(FileName, FileNameExtension);
 

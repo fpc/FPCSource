@@ -53,7 +53,7 @@ type
     class function StartNew: TStopwatch; static;
     class property Frequency: Int64 read _Frequency;
     class property IsHighResolution: Boolean read _IsHighResolution;
-  public  
+  public
     procedure Reset;
     procedure Start;
     procedure Stop;
@@ -68,7 +68,7 @@ implementation
 uses
 {$IFDEF FPC_DOTTEDUNITS}
   {$IFDEF WINDOWS}
-  Winapi.Windows,
+  WinApi.Windows,
   {$ELSE}
   {$IFDEF LINUX}
   UnixApi.Types,
@@ -178,7 +178,7 @@ var
 
 begin
   clock_gettime(CLOCK_MONOTONIC, @res);
-  Result:=((StopWatchResolution*res.tv_sec)+res.tv_nsec) div 100;
+  Result:=((Int64(100*StopWatchResolution)*res.tv_sec)+res.tv_nsec) div 100;
 end;
 
 

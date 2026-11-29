@@ -10,7 +10,7 @@
 {                                                          }
 {****************[ THIS CODE IS FREEWARE ]*****************}
 {                                                          }
-{     This sourcecode is released for the purpose to       }
+{     This source code is released for the purpose to      }
 {   promote the pascal language on all platforms. You may  }
 {   redistribute it and/or modify with the following       }
 {   DISCLAIMER.                                            }
@@ -32,12 +32,6 @@ UNIT UApp;
 UNIT App;
 {$endif FV_UNICODE}
 {$ENDIF FPC_DOTTEDUNITS}
-
-{2.0 compatibility}
-{$ifdef VER2_0}
-  {$macro on}
-  {$define resourcestring := const}
-{$endif}
 
 {<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>}
                                   INTERFACE
@@ -154,19 +148,19 @@ CONST
          #$81#$70#$78#$74#$20#$28#$24#$17#$1F#$1A#$31#$31#$1E#$71#$1F +
      #$37#$3F#$3A#$13#$13#$3E#$21#$3F#$70#$7F#$7A#$13#$13#$70#$7F#$7E +
      #$70#$7F#$7A#$13#$13#$70#$70#$7F#$7E#$20#$2B#$2F#$78#$2E#$70#$30 +
-     #$3F#$3E#$1F#$2F#$1A#$20#$72#$31#$31#$30#$2F#$3E#$31#$13#$38#$00;
+     #$3F#$3E#$1F#$2F#$1A#$20#$72#$31#$31#$30#$2F#$3E#$31#$13#$38#$31;
 
    CBlackWhite =
          #$70#$70#$78#$7F#$07#$07#$0F#$07#$0F#$07#$70#$70#$07#$70#$0F +
      #$07#$0F#$07#$70#$70#$07#$70#$0F#$70#$7F#$7F#$70#$07#$70#$07#$0F +
      #$70#$7F#$7F#$70#$07#$70#$70#$7F#$7F#$07#$0F#$0F#$78#$0F#$78#$07 +
-     #$0F#$0F#$0F#$70#$0F#$07#$70#$70#$70#$07#$70#$0F#$07#$07#$78#$00;
+     #$0F#$0F#$0F#$70#$0F#$07#$70#$70#$70#$07#$70#$0F#$07#$07#$78#$07;
 
    CMonochrome =
          #$70#$07#$07#$0F#$70#$70#$70#$07#$0F#$07#$70#$70#$07#$70#$00 +
      #$07#$0F#$07#$70#$70#$07#$70#$00#$70#$70#$70#$07#$07#$70#$07#$00 +
      #$70#$70#$70#$07#$07#$70#$70#$70#$0F#$07#$07#$0F#$70#$0F#$70#$07 +
-     #$0F#$0F#$07#$70#$07#$07#$70#$07#$07#$07#$70#$0F#$07#$07#$70#$00;
+     #$0F#$0F#$07#$70#$07#$07#$70#$07#$07#$07#$70#$0F#$07#$07#$70#$07;
 
    { Turbo Vision 2.0 Color Palettes }
 
@@ -174,31 +168,31 @@ CONST
          #$71#$70#$78#$74#$20#$28#$24#$17#$1F#$1A#$31#$31#$1E#$71#$1F +
      #$37#$3F#$3A#$13#$13#$3E#$21#$3F#$70#$7F#$7A#$13#$13#$70#$7F#$7E +
      #$70#$7F#$7A#$13#$13#$70#$70#$7F#$7E#$20#$2B#$2F#$78#$2E#$70#$30 +
-     #$3F#$3E#$1F#$2F#$1A#$20#$72#$31#$31#$30#$2F#$3E#$31#$13#$38#$00 +
+     #$3F#$3E#$1F#$2F#$1A#$20#$72#$31#$31#$30#$2F#$3E#$31#$13#$38#$31 +
      #$17#$1F#$1A#$71#$71#$1E#$17#$1F#$1E#$20#$2B#$2F#$78#$2E#$10#$30 +
-     #$3F#$3E#$70#$2F#$7A#$20#$12#$31#$31#$30#$2F#$3E#$31#$13#$38#$00 +
+     #$3F#$3E#$70#$2F#$7A#$20#$12#$31#$31#$30#$2F#$3E#$31#$13#$38#$31 +
      #$37#$3F#$3A#$13#$13#$3E#$30#$3F#$3E#$20#$2B#$2F#$78#$2E#$30#$70 +
-     #$7F#$7E#$1F#$2F#$1A#$20#$32#$31#$71#$70#$2F#$7E#$71#$13#$38#$00;
+     #$7F#$7E#$1F#$2F#$1A#$20#$32#$31#$71#$70#$2F#$7E#$71#$13#$38#$71;
 
    CAppBlackWhite =
          #$70#$70#$78#$7F#$07#$07#$0F#$07#$0F#$07#$70#$70#$07#$70#$0F +
      #$07#$0F#$07#$70#$70#$07#$70#$0F#$70#$7F#$7F#$70#$07#$70#$07#$0F +
      #$70#$7F#$7F#$70#$07#$70#$70#$7F#$7F#$07#$0F#$0F#$78#$0F#$78#$07 +
-     #$0F#$0F#$0F#$70#$0F#$07#$70#$70#$70#$07#$70#$0F#$07#$07#$78#$00 +
+     #$0F#$0F#$0F#$70#$0F#$07#$70#$70#$70#$07#$70#$0F#$07#$07#$78#$07 +
      #$07#$0F#$0F#$07#$70#$07#$07#$0F#$0F#$70#$78#$7F#$08#$7F#$08#$70 +
-     #$7F#$7F#$7F#$0F#$70#$70#$07#$70#$70#$70#$07#$7F#$70#$07#$78#$00 +
+     #$7F#$7F#$7F#$0F#$70#$70#$07#$70#$70#$70#$07#$7F#$70#$07#$78#$70 +
      #$70#$7F#$7F#$70#$07#$70#$70#$7F#$7F#$07#$0F#$0F#$78#$0F#$78#$07 +
-     #$0F#$0F#$0F#$70#$0F#$07#$70#$70#$70#$07#$70#$0F#$07#$07#$78#$00;
+     #$0F#$0F#$0F#$70#$0F#$07#$70#$70#$70#$07#$70#$0F#$07#$07#$78#$07;
 
    CAppMonochrome =
          #$70#$07#$07#$0F#$70#$70#$70#$07#$0F#$07#$70#$70#$07#$70#$00 +
      #$07#$0F#$07#$70#$70#$07#$70#$00#$70#$70#$70#$07#$07#$70#$07#$00 +
      #$70#$70#$70#$07#$07#$70#$70#$70#$0F#$07#$07#$0F#$70#$0F#$70#$07 +
-     #$0F#$0F#$07#$70#$07#$07#$70#$07#$07#$07#$70#$0F#$07#$07#$70#$00 +
+     #$0F#$0F#$07#$70#$07#$07#$70#$07#$07#$07#$70#$0F#$07#$07#$70#$07 +
      #$70#$70#$70#$07#$07#$70#$70#$70#$0F#$07#$07#$0F#$70#$0F#$70#$07 +
-     #$0F#$0F#$07#$70#$07#$07#$70#$07#$07#$07#$70#$0F#$07#$07#$70#$00 +
+     #$0F#$0F#$07#$70#$07#$07#$70#$07#$07#$07#$70#$0F#$07#$07#$70#$07 +
      #$70#$70#$70#$07#$07#$70#$70#$70#$0F#$07#$07#$0F#$70#$0F#$70#$07 +
-     #$0F#$0F#$07#$70#$07#$07#$70#$07#$07#$07#$70#$0F#$07#$07#$70#$00;
+     #$0F#$0F#$07#$70#$07#$07#$70#$07#$07#$07#$70#$0F#$07#$07#$70#$07;
 
 {---------------------------------------------------------------------------}
 {                     STANDRARD HELP CONTEXT CONSTANTS                      }
@@ -306,6 +300,7 @@ TYPE
       PROCEDURE GetTileRect (Var R: TRect); Virtual;
       PROCEDURE HandleEvent (Var Event: TEvent); Virtual;
       procedure WriteShellMsg; virtual;
+      procedure ResizeApplication(x, y : sw_integer); Virtual;
    END;
    PApplication = ^TApplication;                      { Application ptr }
 
@@ -402,22 +397,72 @@ CONST
 {<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>}
 
 {$IFDEF FPC_DOTTEDUNITS}
-uses    System.Console.Mouse{,System.Resources.Resource};
+uses
+{$ifdef GO32V2}
+  DOSApi.dpmiexcp,
+{$endif}
+  System.Console.Mouse;
 {$ELSE FPC_DOTTEDUNITS}
-uses    Mouse{,Resource};
+uses
+{$ifdef GO32V2}
+  Dpmiexcp,
+{$endif}
+  Mouse;
 {$ENDIF FPC_DOTTEDUNITS}
 
-resourcestring  sVideoFailed='Video initialization failed.';
+{$ifdef USE_RESOURCESTRING}
+  resourcestring
+{$else}
+  const
+{$endif}
+                sVideoFailed='Video initialization failed.';
                 sTypeExitOnReturn='Type EXIT to return...';
 
+                slNew = '~N~ew';
+                slOpen = '~O~pen...';
+                slSave = '~S~ave';
+                slSaveAs = 'S~a~ve as...';
+                slSaveAll = 'Save a~l~l';
+                slChangeDir = '~C~hange dir...';
+                slOSShell = 'OS shell';
+                slExit = 'E~x~it';
+
+                slUndo = '~U~ndo';
+                slCut = 'Cu~t~';
+                slCopy = '~C~opy';
+                slPaste = '~P~aste';
+                slClear = 'C~l~ear';
+
+                slTile = '~T~ile';
+                slCascade = 'C~a~scade';
+                slCloseAll = 'Cl~o~se all';
+                slSizeMove = '~S~ize/Move';
+                slZoom = '~Z~oom';
+                slNext = '~N~ext';
+                slPrevious = '~P~revious';
+                slClose = '~C~lose';
 
 {***************************************************************************}
 {                        PRIVATE DEFINED CONSTANTS                          }
 {***************************************************************************}
+{$ifdef OS_WINDOWS}
+Const
+   fvConsoleMode =(ENABLE_MOUSE_INPUT or
+                   ENABLE_WINDOW_INPUT or
+                   ENABLE_EXTENDED_FLAGS)
+           and not (ENABLE_PROCESSED_INPUT or
+                    ENABLE_LINE_INPUT or
+                    ENABLE_ECHO_INPUT or
+                    ENABLE_INSERT_MODE or
+                    ENABLE_QUICK_EDIT_MODE);
+{$endif OS_WINDOWS}
 
 {***************************************************************************}
- {                      PRIVATE INITIALIZED VARIABLES                        }
+{                      PRIVATE UNINITIALIZED VARIABLES                      }
 {***************************************************************************}
+{$ifdef go32v2}
+var Ctrl_c_state : boolean;
+{$endif}
 
 {---------------------------------------------------------------------------}
 {                      INITIALIZED PRIVATE VARIABLES                        }
@@ -730,9 +775,9 @@ BEGIN
    Application := PApplication(@Self);                { Set application ptr }
    InitScreen;                                        { Initialize screen }
    State := sfVisible + sfSelected + sfFocused +
-      sfModal + sfExposed;                            { Deafult states }
+      sfModal + sfExposed;                            { Default states }
    Options := 0;                                      { No options set }
-   Size.X := ScreenWidth;                             { Set x size value }
+   Size.X := Min(ScreenWidth,MaxViewWidth);           { Set x size value }
    Size.Y := ScreenHeight;                            { Set y size value }
    InitStatusLine;                                    { Create status line }
    InitMenuBar;                                       { Create a bar menu }
@@ -791,14 +836,14 @@ BEGIN
    ValidView := Nil;                                  { Preset failure }
    If (P <> Nil) Then Begin
 (*
-     If LowMemory Then Begin                          { Check memroy }
+     If LowMemory Then Begin                          { Check memory }
        Dispose(P, Done);                              { Dispose view }
        OutOfMemory;                                   { Call out of memory }
        Exit;                                          { Now exit }
      End;
 *)
      If NOT P^.Valid(cmValid) Then Begin              { Check view valid }
-       Dispose(P, Done);                              { Dipose view }
+       Dispose(P, Done);                              { Dispose view }
        Exit;                                          { Now exit }
      End;
      ValidView := P;                                  { Return view }
@@ -865,10 +910,10 @@ END;
 PROCEDURE TProgram.InitScreen;
 
 {Initscreen is passive only, i.e. it detects the video size and capabilities
- after initalization. Active video initalization is the task of Tapplication.}
+ after initialization. Active video initialization is the task of Tapplication.}
 
 BEGIN
-  { the orginal code can't be used here because of the limited
+  { the original code can't be used here because of the limited
     video unit capabilities, the mono modus can't be handled
   }
 {$ifdef FV_UNICODE}
@@ -1041,7 +1086,7 @@ BEGIN
            If (Event.What = evNothing) Then
              begin
 {$IFNDEF HASAMIGA}
-               { due to isses with the event handling in FV itself,
+               { due to issues with the event handling in FV itself,
                  we skip this here, and let the IDE to handle it
                  directly on Amiga-like systems. The FV itself cannot
                  handle the System Events anyway. (KB) }
@@ -1050,6 +1095,12 @@ BEGIN
 {$else FV_UNICODE}
                {$IFDEF FPC_DOTTEDUNITS}FreeVision.{$ENDIF}Drivers.GetSystemEvent(Event);         { Load system event }
 {$endif FV_UNICODE}
+               if Event.What <> evNothing then
+                   { System events handle right away.
+                     Needed to respond correctly to cmResizeApp.
+                     If you need Event before hand then call GetSystemEvent(Event) instead. }
+                   HandleEvent (Event);
+
                If (Event.What = evNothing) Then
 {$ENDIF}
                  Idle;     { Idle if no event }
@@ -1120,7 +1171,13 @@ BEGIN
    InitMsgBox;
    { init mouse and cursor }
    {$IFDEF FPC_DOTTEDUNITS}System.Console.{$ENDIF}Video.SetCursorType(crHidden);
-   {$IFDEF FPC_DOTTEDUNITS}System.Console.{$ENDIF}Mouse.SetMouseXY(1,1);
+   SetMouseXY(0,0);    { mouse is zero based, set to left upper corner }
+   {$ifdef OS_WINDOWS}
+   SetConsoleMode(GetStdHandle(cardinal(Std_Input_Handle)),fvConsoleMode);
+   {$endif OS_WINDOWS}
+{$ifdef go32v2}
+   Ctrl_c_state:=djgpp_set_ctrl_c(false);
+{$endif go32v2}
 END;
 
 {--TApplication-------------------------------------------------------------}
@@ -1142,6 +1199,12 @@ BEGIN
 {   DoneMemory;}                                       { Close memory }
    donekeyboard;
 {   DoneResource;}
+   {$ifdef OS_WINDOWS}
+   SetConsoleMode(GetStdHandle(cardinal(Std_Input_Handle)),StartupConsoleMode);
+   {$endif OS_WINDOWS}
+{$ifdef go32v2}
+   djgpp_set_ctrl_c(Ctrl_c_state);
+{$endif go32v2}
 END;
 
 {--TApplication-------------------------------------------------------------}
@@ -1169,11 +1232,18 @@ END;
 {---------------------------------------------------------------------------}
 PROCEDURE TApplication.DosShell;
 
+var PrevHeight,PrevWidth : Sw_Word;
 {$ifdef unix}
 var s:string;
 {$endif}
 
-BEGIN                                                 { Compatability only }
+BEGIN                                                 { Compatibility only }
+{$ifdef go32v2}
+   djgpp_set_ctrl_c(Ctrl_c_state);
+{$endif go32v2}
+  {$ifdef OS_WINDOWS}
+  SetConsoleMode(GetStdHandle(cardinal(Std_Input_Handle)),StartupConsoleMode);
+  {$endif OS_WINDOWS}
   DoneSysError;
   DoneEvents;
 {$ifdef FV_UNICODE}
@@ -1196,6 +1266,8 @@ BEGIN                                                 { Compatability only }
   SwapVectors;
 {$endif}
 {  InitDosMem;}
+  PrevHeight:=ScreenHeight;
+  PrevWidth:=ScreenWidth;
 {$ifdef FV_UNICODE}
   {$IFDEF FPC_DOTTEDUNITS}FreeVision.{$ENDIF}udrivers.initkeyboard;
   {$IFDEF FPC_DOTTEDUNITS}FreeVision.{$ENDIF}udrivers.initvideo;
@@ -1207,7 +1279,18 @@ BEGIN                                                 { Compatability only }
   InitScreen;
   InitEvents;
   InitSysError;
-  Redraw;
+  {$ifdef OS_WINDOWS}
+  SetConsoleMode(GetStdHandle(cardinal(Std_Input_Handle)),fvConsoleMode);
+  {$endif OS_WINDOWS}
+{$ifdef go32v2}
+  Ctrl_c_state:=djgpp_set_ctrl_c(false);
+{$endif go32v2}
+  if (PrevHeight<>ScreenHeight) or (PrevWidth<>ScreenWidth) then
+    { acknowledge new screen dimensions }
+    { prevents to draw out of boundaries of new video buffer }
+    ResizeApplication(ScreenWidth,ScreenHeight)
+  else
+    Redraw;
 END;
 
 {--TApplication-------------------------------------------------------------}
@@ -1230,6 +1313,7 @@ BEGIN
        cmTile: Tile;                                  { Tile request }
        cmCascade: Cascade;                            { Cascade request }
        cmDosShell: DosShell;                          { DOS shell request }
+       cmResizeApp: ResizeApplication(Event.Id, Event.InfoWord); { Resize App }
        Else Exit;                                     { Unhandled exit }
      End;
      ClearEvent(Event);                               { Clear the event }
@@ -1242,6 +1326,23 @@ begin
   writeln(sTypeExitOnReturn);
 end;
 
+procedure TApplication.ResizeApplication(x, y : sw_integer);
+var
+  OldR : TRect;
+  Mode : TVideoMode;
+begin
+  GetBounds(OldR);
+  { adapt to new size }
+  if (OldR.B.Y-OldR.A.Y<>y) or
+     (OldR.B.X-OldR.A.X<>x) then
+    begin
+      Mode.color:=ScreenMode.Color;
+      Mode.col:=x;
+      Mode.row:=y;
+      SetScreenVideoMode(Mode);
+      Redraw;
+    end;
+end;
 
 {***************************************************************************}
 {                            INTERFACE ROUTINES                             }
@@ -1273,15 +1374,15 @@ END;
 FUNCTION StdFileMenuItems (Next: PMenuItem): PMenuItem;
 BEGIN
    StdFileMenuItems :=
-     NewItem('~N~ew', '', kbNoKey, cmNew, hcNew,
-     NewItem('~O~pen...', 'F3', kbF3, cmOpen, hcOpen,
-     NewItem('~S~ave', 'F2', kbF2, cmSave, hcSave,
-     NewItem('S~a~ve as...', '', kbNoKey, cmSaveAs, hcSaveAs,
-     NewItem('Save a~l~l', '', kbNoKey, cmSaveAll, hcSaveAll,
+     NewItem(slNew, '', kbNoKey, cmNew, hcNew,
+     NewItem(slOpen, 'F3', kbF3, cmOpen, hcOpen,
+     NewItem(slSave, 'F2', kbF2, cmSave, hcSave,
+     NewItem(slSaveAs, '', kbNoKey, cmSaveAs, hcSaveAs,
+     NewItem(slSaveAll, '', kbNoKey, cmSaveAll, hcSaveAll,
      NewLine(
-     NewItem('~C~hange dir...', '', kbNoKey, cmChangeDir, hcChangeDir,
-     NewItem('OS shell', '', kbNoKey, cmDosShell, hcDosShell,
-     NewItem('E~x~it', 'Alt+X', kbAltX, cmQuit, hcExit,
+     NewItem(slChangeDir, '', kbNoKey, cmChangeDir, hcChangeDir,
+     NewItem(slOSShell, '', kbNoKey, cmDosShell, hcDosShell,
+     NewItem(slExit, 'Alt+X', kbAltX, cmQuit, hcExit,
      Next)))))))));
 END;
 
@@ -1291,12 +1392,12 @@ END;
 FUNCTION StdEditMenuItems (Next: PMenuItem): PMenuItem;
 BEGIN
    StdEditMenuItems :=
-     NewItem('~U~ndo', '', kbAltBack, cmUndo, hcUndo,
+     NewItem(slUndo, '', kbAltBack, cmUndo, hcUndo,
      NewLine(
-     NewItem('Cu~t~', 'Shift+Del', kbShiftDel, cmCut, hcCut,
-     NewItem('~C~opy', 'Ctrl+Ins', kbCtrlIns, cmCopy, hcCopy,
-     NewItem('~P~aste', 'Shift+Ins', kbShiftIns, cmPaste, hcPaste,
-     NewItem('C~l~ear', 'Ctrl+Del', kbCtrlDel, cmClear, hcClear,
+     NewItem(slCut, 'Shift+Del', kbShiftDel, cmCut, hcCut,
+     NewItem(slCopy, 'Ctrl+Ins', kbCtrlIns, cmCopy, hcCopy,
+     NewItem(slPaste, 'Shift+Ins', kbShiftIns, cmPaste, hcPaste,
+     NewItem(slClear, 'Ctrl+Del', kbCtrlDel, cmClear, hcClear,
      Next))))));
 END;
 
@@ -1306,15 +1407,15 @@ END;
 FUNCTION StdWindowMenuItems (Next: PMenuItem): PMenuItem;
 BEGIN
    StdWindowMenuItems :=
-     NewItem('~T~ile', '', kbNoKey, cmTile, hcTile,
-     NewItem('C~a~scade', '', kbNoKey, cmCascade, hcCascade,
-     NewItem('Cl~o~se all', '', kbNoKey, cmCloseAll, hcCloseAll,
+     NewItem(slTile, '', kbNoKey, cmTile, hcTile,
+     NewItem(slCascade, '', kbNoKey, cmCascade, hcCascade,
+     NewItem(slCloseAll, '', kbNoKey, cmCloseAll, hcCloseAll,
      NewLine(
-     NewItem('~S~ize/Move','Ctrl+F5', kbCtrlF5, cmResize, hcResize,
-     NewItem('~Z~oom', 'F5', kbF5, cmZoom, hcZoom,
-     NewItem('~N~ext', 'F6', kbF6, cmNext, hcNext,
-     NewItem('~P~revious', 'Shift+F6', kbShiftF6, cmPrev, hcPrev,
-     NewItem('~C~lose', 'Alt+F3', kbAltF3, cmClose, hcClose,
+     NewItem(slSizeMove,'Ctrl+F5', kbCtrlF5, cmResize, hcResize,
+     NewItem(slZoom, 'F5', kbF5, cmZoom, hcZoom,
+     NewItem(slNext, 'F6', kbF6, cmNext, hcNext,
+     NewItem(slPrevious, 'Shift+F6', kbShiftF6, cmPrev, hcPrev,
+     NewItem(slClose, 'Alt+F3', kbAltF3, cmClose, hcClose,
      Next)))))))));
 END;
 

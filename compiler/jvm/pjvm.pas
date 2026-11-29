@@ -32,7 +32,7 @@ interface
 
     { records are emulated via Java classes. They require a default constructor
       to initialise temps, a deep copy helper for assignments, and clone()
-      to initialse dynamic arrays }
+      to initialize dynamic arrays }
     procedure add_java_default_record_methods_intf(def: trecorddef);
 
     procedure jvm_maybe_create_enum_class(const name: TIDString; def: tdef);
@@ -48,7 +48,7 @@ interface
 implementation
 
   uses
-    cutils,cclasses,
+    cdynset,cutils,cclasses,
     verbose,globals,systems,
     fmodule,
     parabase,aasmdata,
@@ -652,7 +652,7 @@ implementation
                   conststr:='[';
                   first:=true;
                   for i:=0 to 255 do
-                    if i in pnormalset(csym.value.valueptr)^ then
+                    if DynSetIn(tdynset(csym.value.valueptr), i) then
                       begin
                         if not first then
                           conststr:=conststr+',';

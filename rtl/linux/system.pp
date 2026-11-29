@@ -25,10 +25,6 @@ Unit System;
                                     interface
 {*****************************************************************************}
 
-{$IFNDEF FPC_DISABLE_MONITOR}
-{$DEFINE SYSTEM_HAS_FEATURE_MONITOR}
-{$ENDIF}
-
 {$define FPC_IS_SYSTEM}
 {$define HAS_CMDLINE}
 {$define USE_NOTHREADMANAGER}
@@ -39,15 +35,6 @@ Unit System;
 {$i osdefs.inc}
 
 {$I sysunixh.inc}
-
-{$if defined(VER3_0) and defined(CPUX86_64)}
-{$define FPC_BOOTSTRAP_INDIRECT_ENTRY}
-const
-  { this constant only exists during bootstrapping of the RTL with FPC 3.0.x,
-    so that the whole condition doesn't need to be repeated in si_intf }
-  indirect_bootstrap = true;
-{$endif defined(VER3_0) and defined(CPUX86_64)}
-
 
 function get_cmdline:PAnsiChar; deprecated 'use paramstr' ;
 property cmdline:PAnsiChar read get_cmdline;
@@ -254,7 +241,7 @@ procedure InitTLS; [public,alias:'FPC_INITTLS'];
     inc(auxp);
     phdr:=nil;
     phnum:=0;
-    { now we are at the auxillary vector }
+    { now we are at the auxiliary vector }
     while assigned(auxp^) do
       begin
         case plongint(auxp)^ of
@@ -420,9 +407,16 @@ begin
 End;
 
 
+// Return the number of parameters, in a library up to the first nil entry of argv
 Function ParamCount: Longint;
+var
+  lIndex : Longint;
 Begin
-  Paramcount:=argc-1
+  Paramcount:=argc-1;
+  if IsLibrary then
+    for lIndex:=1 to argc-1 do
+      if argv[lIndex]=nil then
+        exit(lIndex-1);
 End;
 
 
@@ -458,7 +452,7 @@ end;
 
 function paramstr(l: longint) : shortstring;
  begin
-   { stricly conforming POSIX applications  }
+   { strictly conforming POSIX applications }
    { have the executing filename as argv[0] }
    if l=0 then
      begin
@@ -466,7 +460,7 @@ function paramstr(l: longint) : shortstring;
          SysInitExecPath;
        paramstr := execpathstr;
      end
-   else if (l > 0) and (l < argc) then
+   else if (l > 0) and (l < argc) and (argv[l]<>nil) then
      paramstr:=strpas(argv[l])
    else
      paramstr:='';

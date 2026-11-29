@@ -31,10 +31,10 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
   uses
-    System.SysUtils,System.SysConst,System.RtlConsts,System.TypInfo;
+    System.SysUtils,System.SysConst,System.RtlConsts,System.TypInfo,System.Types;
 {$ELSE FPC_DOTTEDUNITS}
   uses
-    sysutils,sysconst,rtlconsts,typinfo;
+    sysutils,sysconst,rtlconsts,typinfo,types;
 {$ENDIF FPC_DOTTEDUNITS}
 
 type
@@ -90,8 +90,8 @@ function VarIsNumeric(const V: Variant): Boolean; inline;
 function VarIsStr(const V: Variant): Boolean;
 function VarIsBool(const V: Variant): Boolean; inline;
 
-function VarToStr(const V: Variant): AnsiString;
-function VarToStrDef(const V: Variant; const ADefault: AnsiString): AnsiString;
+function VarToStr(const V: Variant): RTLString;
+function VarToStrDef(const V: Variant; const ADefault: RTLString): RTLString;
 function VarToWideStr(const V: Variant): WideString;
 function VarToWideStrDef(const V: Variant; const ADefault: WideString): WideString;
 function VarToUnicodeStr(const V: Variant): UnicodeString;
@@ -357,6 +357,8 @@ Procedure SetVariantProp(Instance: TObject; const PropName: AnsiString; const Va
 Procedure SetVariantProp(Instance: TObject; PropInfo : PPropInfo; const Value: Variant);
 
 
+operator :=(ANullPtr: TNullPtr): Variant; inline;
+
 {$IFDEF DEBUG_VARIANTS}
 var
   __DEBUG_VARIANTS: Boolean = False;
@@ -373,6 +375,14 @@ uses
   Math,
   VarUtils;
 {$ENDIF FPC_DOTTEDUNITS}
+
+{$IFDEF MSWINDOWS}
+  {$IFNDEF WIN16}
+    { i8086-win16 system define MSWINDOWS macro but does not support OLE strings }
+    procedure SysFreeString(bstr:pointer); stdcall; external 'oleaut32.dll' name 'SysFreeString';
+    {$DEFINE USE_MSWINDOWS_OLE}
+  {$ENDIF not WIN16}
+{$ENDIF MSWINDOWS}
 
 var
   customvarianttypes    : array of TCustomVariantType;
@@ -606,6 +616,80 @@ begin
 end;
 
 
+{ The value of aSource for a conversion to the integer type aVarType, whose range is aMin..aMax (aMax >= 0):
+  as in Delphi, a value outside the range raises EVariantOverflowError, and a Boolean is taken as its bit
+  pattern without a check (True gives 255 for a Byte). An IDispatch is read by its default value first, as
+  VarUtils' conversions read it. }
+function VariantToIntInRange(const aSource : TVarData; aMin, aMax : Int64; aVarType : TVarType) : Int64;
+var
+  p : PVarData;
+  q : QWord;
+  l : LongInt;
+  code : Word;
+  lValue : TVarData;
+begin
+  p := @aSource;
+  while ((p^.vType and not varByRef) = varVariant) and Assigned(p^.vPointer) do
+    p := p^.vPointer;
+  if ((p^.vType and not varByRef) = varDispatch) and Assigned(VarDispValueProc) then
+    begin
+      FillChar(lValue, SizeOf(lValue), 0);
+      try
+        VarDispValueProc(lValue, p^);
+        if (lValue.vType and varTypeMask) = varDispatch then
+          raise EVariantError.CreateCode(VAR_TYPEMISMATCH);
+        Result := VariantToIntInRange(lValue, aMin, aMax, aVarType);
+      finally
+        DoVarClear(lValue);
+      end;
+      exit;
+    end;
+  case p^.vType and not varByRef of
+    varBoolean:
+      begin
+        Result := VariantToInt64(aSource);
+        if aMin = 0 then
+          Result := Result and aMax;
+        exit;
+      end;
+    varQWord:
+      begin
+        q := VariantToQWord(aSource);
+        if q > QWord(aMax) then
+          VarOverflowError(aSource.vType, aVarType);
+        Result := Int64(q);
+      end;
+    varOleStr, varString, varUString:
+      { every destination but a dword reads a string as a longint, as Delphi's do, so that a
+        hexadecimal string is a 32-bit pattern }
+      if aMax <= High(LongInt) then
+        begin
+          case p^.vType and not varByRef of
+            varOleStr:
+              Val(VariantToWideString(aSource), l, code);
+            varUString:
+              Val(VariantToUnicodeString(aSource), l, code);
+          else
+            Val(VariantToAnsiString(aSource), l, code);
+          end;
+          if code <> 0 then
+            begin
+              { not a number, which keeps its type mismatch, or one a longint cannot hold }
+              VariantToInt64(aSource);
+              VarOverflowError(aSource.vType, aVarType);
+            end;
+          Result := l;
+        end
+      else
+        Result := VariantToInt64(aSource);
+  else
+    Result := VariantToInt64(aSource);
+  end;
+  if (Result < aMin) or (Result > aMax) then
+    VarOverflowError(aSource.vType, aVarType);
+end;
+
+
 function Sysvartoint (const v : Variant) : Longint;
 var Handler: TCustomVariantType;
     dest: TVarData;
@@ -618,11 +702,15 @@ begin
   else if FindCustomVariantType(TVarData(v).vType, Handler) then
     begin
       VariantInit(dest);
-      Handler.CastTo(dest, TVarData(v), varInteger);
-      Result := dest.vinteger;
+      try
+        Handler.CastTo(dest, TVarData(v), varInteger);
+        Result := LongInt(VariantToIntInRange(dest, Low(LongInt), High(LongInt), varInteger));
+      finally
+        DoVarClear(dest);
+      end;
     end
   else
-    Result := VariantToLongInt(TVarData(V));
+    Result := LongInt(VariantToIntInRange(TVarData(V), Low(LongInt), High(LongInt), varInteger));
 end;
 
 function Sysvartoint64 (const v : Variant) : Int64;
@@ -637,8 +725,12 @@ begin
   else if FindCustomVariantType(TVarData(v).vType, Handler) then
     begin
       VariantInit(dest);
-      Handler.CastTo(dest, TVarData(v), varInt64);
-      Result := dest.vint64;
+      try
+        Handler.CastTo(dest, TVarData(v), varInt64);
+        Result := VariantToInt64(dest);
+      finally
+        DoVarClear(dest);
+      end;
     end
   else
     Result := VariantToInt64(TVarData(V));
@@ -657,8 +749,12 @@ begin
   else if FindCustomVariantType(TVarData(v).vType, Handler) then
     begin
       VariantInit(dest);
-      Handler.CastTo(dest, TVarData(v), varQWord);
-      Result := dest.vqword;
+      try
+        Handler.CastTo(dest, TVarData(v), varQWord);
+        Result := VariantToQWord(dest);
+      finally
+        DoVarClear(dest);
+      end;
     end
   else
     Result := VariantToQWord (TVarData(V));
@@ -677,8 +773,12 @@ begin
   else if FindCustomVariantType(TVarData(v).vType, Handler) then
     begin
       VariantInit(dest);
-      Handler.CastTo(dest, TVarData(v), varBoolean);
-      Result := dest.vboolean;
+      try
+        Handler.CastTo(dest, TVarData(v), varBoolean);
+        Result := VariantToBoolean(dest);
+      finally
+        DoVarClear(dest);
+      end;
     end
   else
     Result := VariantToBoolean(TVarData(V));
@@ -699,13 +799,33 @@ begin
   else if FindCustomVariantType(TVarData(v).vType, Handler) then
   begin
     VariantInit(dest);
-    Handler.CastTo(dest, TVarData(v), varDouble);
-    Result := dest.vDouble;
+    try
+      Handler.CastTo(dest, TVarData(v), varDouble);
+      Result := VariantToDouble(dest);
+    finally
+      DoVarClear(dest);
+    end;
   end
   else
     Result := VariantToDouble(TVarData(V));
 end;
 {$endif}
+
+
+{ VarUtils cannot raise EVariantOverflowError, so it reports a value out of
+  Currency's range with this error code }
+function VarDataToCurrency(const aSource : TVarData) : Currency;
+begin
+  try
+    Result := VariantToCurrency(aSource);
+  except
+    on E: EVariantError do
+      if E.ErrCode = VAR_OVERFLOW then
+        VarOverflowError(aSource.vType, varCurrency)
+      else
+        raise;
+  end;
+end;
 
 
 function sysvartocurr (const v : Variant) : Currency;
@@ -720,11 +840,15 @@ begin
   else if FindCustomVariantType(TVarData(v).vType, Handler) then
     begin
       VariantInit(dest);
-      Handler.CastTo(dest, TVarData(v), varCurrency);
-      Result := dest.vcurrency;
+      try
+        Handler.CastTo(dest, TVarData(v), varCurrency);
+        Result := VarDataToCurrency(dest);
+      finally
+        DoVarClear(dest);
+      end;
     end
   else
-    Result := VariantToCurrency(TVarData(V));
+    Result := VarDataToCurrency(TVarData(V));
 end;
 
 function CustomVarToLStr(const v: TVarData; out s: AnsiString): Boolean;
@@ -736,10 +860,12 @@ begin
   if result then
   begin
     VariantInit(temp);
-    handler.CastTo(temp, v, varString);
-    { out-semantic ensures that s is finalized,
-      so just copy the pointer and don't finalize the temp }
-    Pointer(s) := temp.vString;
+    try
+      handler.CastTo(temp, v, varString);
+      s := VariantToAnsiString(temp);
+    finally
+      DoVarClear(temp);
+    end;
   end;
 end;
 
@@ -777,8 +903,12 @@ begin
    else if FindCustomVariantType(TVarData(v).vType, Handler) then
     begin
       VariantInit(dest);
-      Handler.CastTo(dest, TVarData(v), varOleStr);
-      s:= dest.volestr;
+      try
+        Handler.CastTo(dest, TVarData(v), varOleStr);
+        s := VariantToWideString(dest);
+      finally
+        DoVarClear(dest);
+      end;
     end
   else
     S := VariantToWideString(TVarData(V));
@@ -857,8 +987,12 @@ begin
   else if FindCustomVariantType(TVarData(v).vType, Handler) then
      begin
        VariantInit(dest);
-       Handler.CastTo(dest, TVarData(v), vardate);
-       Result := dest.vdate;
+       try
+         Handler.CastTo(dest, TVarData(v), vardate);
+         Result := VariantToDate(dest);
+       finally
+         DoVarClear(dest);
+       end;
      end
    else
     Result:=VariantToDate(TVarData(v));
@@ -1389,7 +1523,7 @@ begin
         Result := DoVarCmpWStr(vl, vr, OpCode);
 {$ifndef FPUNONE}
     ctDate:     Result := DoVarCmpFloat(VariantToDate(vl), VariantToDate(vr), OpCode);
-    ctCurrency: Result := DoVarCmpCurr(VariantToCurrency(vl), VariantToCurrency(vr));
+    ctCurrency: Result := DoVarCmpCurr(VarDataToCurrency(vl), VarDataToCurrency(vr));
 {$endif}
     ctString:
       if (vl.vType = varString) and (vr.vType = varString) then
@@ -1544,7 +1678,7 @@ end;
 
 procedure DoVarOpInt64to32(var vl : TVarData; const vr : TVarData; const OpCode : TVarOp);
 begin
-  { can't do this well without an efficent way to check for overflows,
+  { can't do this well without an efficient way to check for overflows,
     let the Int64 version handle it and check the Result if we can downgrade it
     to integer }
   DoVarOpInt64(vl, vr, OpCode);
@@ -1675,29 +1809,29 @@ var
 begin
   case OpCode of
     opAdd:
-      c := VariantToCurrency(vl) + VariantToCurrency(vr);
+      c := VarDataToCurrency(vl) + VarDataToCurrency(vr);
     opSubtract:
-      c := VariantToCurrency(vl) - VariantToCurrency(vr);
+      c := VarDataToCurrency(vl) - VarDataToCurrency(vr);
     opMultiply:
       if lct = ctCurrency then
         if rct = ctCurrency then {both Currency}
-          c := VariantToCurrency(vl) * VariantToCurrency(vr)
+          c := VarDataToCurrency(vl) * VarDataToCurrency(vr)
         else {Left Currency}
-          c := VariantToCurrency(vl) * VariantToDouble(vr)
+          c := VarDataToCurrency(vl) * VariantToDouble(vr)
       else
         if rct = ctCurrency then {rigth Currency}
-          c := VariantToDouble(vl) * VariantToCurrency(vr)
+          c := VariantToDouble(vl) * VarDataToCurrency(vr)
         else {non Currency, error}
           VarInvalidOp(vl.vType, vr.vType, OpCode);
     opDivide:
       if lct = ctCurrency then
         if rct = ctCurrency then {both Currency}
-          c := VariantToCurrency(vl) / VariantToCurrency(vr)
+          c := VarDataToCurrency(vl) / VarDataToCurrency(vr)
         else {Left Currency}
-          c := VariantToCurrency(vl) / VariantToDouble(vr)
+          c := VarDataToCurrency(vl) / VariantToDouble(vr)
       else
         if rct = ctCurrency then begin {rigth Currency}
-          d := VariantToCurrency(vl) / VariantToCurrency(vr);
+          d := VarDataToCurrency(vl) / VarDataToCurrency(vr);
           DoVarClearIfComplex(vl);
           vl.vType := varDouble;
           vl.vDouble := d;
@@ -1707,12 +1841,12 @@ begin
     opPower:
       if lct = ctCurrency then
         if rct = ctCurrency then {both Currency}
-          c := VariantToCurrency(vl) ** VariantToCurrency(vr)
+          c := VarDataToCurrency(vl) ** VarDataToCurrency(vr)
         else {Left Currency}
-          c := VariantToCurrency(vl) ** VariantToDouble(vr)
+          c := VarDataToCurrency(vl) ** VariantToDouble(vr)
       else
         if rct = ctCurrency then {rigth Currency}
-          c := VariantToDouble(vl) ** VariantToCurrency(vr)
+          c := VariantToDouble(vl) ** VarDataToCurrency(vr)
         else {non Currency, error}
           VarInvalidOp(vl.vType, vr.vType, OpCode);
   else
@@ -1727,15 +1861,76 @@ begin
 {$endif}
 end;
 
+procedure SysVarOp(var Left : Variant; const Right : Variant; OpCode : TVarOp); forward;
+
+{ Applies OpCode to a custom variant after promoting the other operand }
 procedure DoVarOpComplex(var vl : TVarData; const vr : TVarData; const OpCode : TVarOp);
-var Handler: TCustomVariantType;
+var
+  Handler: TCustomVariantType;
+  lType: TVarType;
+  lTemp: TVarData;
 begin
-  if FindCustomVariantType(vl.vType, Handler) then
-    Handler.BinaryOp(vl, vr, OpCode)
-  else if FindCustomVariantType(vr.vType, Handler) then
-    Handler.BinaryOp(vl, vr, OpCode)
+  if (vl.vType = varNull) or (vr.vType = varNull) then
+    DoVarOpNull(vl, vr, OpCode)
+  else if FindCustomVariantType(vl.vType, Handler) and Handler.RightPromotion(vr, OpCode, lType) then
+    begin
+      if vr.vType = lType then
+        Handler.BinaryOp(vl, vr, OpCode)
+      else
+        begin
+          FillChar(lTemp, SizeOf(lTemp), 0);
+          try
+            DoVarCast(lTemp, vr, lType);
+            Handler.BinaryOp(vl, lTemp, OpCode);
+          finally
+            DoVarClear(lTemp);
+          end;
+        end;
+    end
+  else if FindCustomVariantType(vr.vType, Handler) and Handler.LeftPromotion(vl, OpCode, lType) then
+    begin
+      if vl.vType = lType then
+        Handler.BinaryOp(vl, vr, OpCode)
+      else
+        begin
+          FillChar(lTemp, SizeOf(lTemp), 0);
+          DoVarCast(lTemp, vl, lType);
+          DoVarClear(vl);
+          vl := lTemp;
+          if lType = Handler.VarType then
+            Handler.BinaryOp(vl, vr, OpCode)
+          else
+            SysVarOp(Variant(vl), Variant(vr), OpCode);
+        end;
+    end
   else
-   VarInvalidOp(vl.vType, vr.vType, OpCode);
+    VarInvalidOp(vl.vType, vr.vType, OpCode);
+end;
+
+{ An Empty operand of /, div or mod counts as 0, as in Delphi, so dividing by
+  it is a division by zero; Empty divided by Empty raises at once }
+procedure DoVarOpEmptyDivide(var vl : TVarData; const vr : TVarData; const OpCode : TVarOp);
+var
+  zero : TVarData;
+begin
+  if VarTypeDeRef(vr) = varEmpty then
+    begin
+      if VarTypeDeRef(vl) = varEmpty then
+        if OpCode = opDivide then
+          raise EZeroDivide.Create(SZeroDivide)
+        else
+          raise EDivByZero.Create(SDivByZero);
+      zero.vType := varInteger;
+      zero.vInteger := 0;
+      SysVarOp(Variant(vl), Variant(zero), OpCode);
+    end
+  else
+    begin
+      DoVarClear(vl);
+      vl.vType := varInteger;
+      vl.vInteger := 0;
+      SysVarOp(Variant(vl), Variant(vr), OpCode);
+    end;
 end;
 
 procedure SysVarOp(var Left : Variant; const Right : Variant; OpCode : TVarOp);
@@ -1767,10 +1962,8 @@ begin
   case FindOpCommonType[lct, rct] of
     ctEmpty:
       case OpCode of
-        opDivide:
-          Error(reZeroDivide);
-        opIntDivide, opModulus:
-          Error(reDivByZero);
+        opDivide, opIntDivide, opModulus:
+          DoVarOpEmptyDivide(TVarData(Left),TVarData(Right),OpCode);
       else
         DoVarClear(TVarData(Left));
       end;
@@ -1794,7 +1987,7 @@ begin
 {$endif}
     ctBoolean:
       case OpCode of
-        opAdd..opMultiply, opPower:
+        opAdd..opDivide, opPower:
           DoVarOpFloat(TVarData(Left),TVarData(Right),OpCode);
         opIntDivide..opShiftRight:
           DoVarOpLongInt(TVarData(Left),TVarData(Right),OpCode);
@@ -1874,6 +2067,10 @@ procedure sysvarneg(var v: Variant);
 const
   BoolMap: array [Boolean] of SmallInt = (0, -1);
 begin
+  { a nil reference is refused before anything is read through it }
+  if ((TVarData(v).vType and not varTypeMask) = varByRef) and
+     not Assigned(TVarData(v).vPointer) then
+    VarBadTypeError;
   with TVarData(v) do case vType of
     varEmpty: begin
       vSmallInt := 0;
@@ -2086,6 +2283,10 @@ end;
 
 procedure sysvarnot(var v: Variant);
 begin
+  { a nil reference is refused before anything is read through it }
+  if ((TVarData(v).vType and not varTypeMask) = varByRef) and
+     not Assigned(TVarData(v).vPointer) then
+    VarBadTypeError;
   with TVarData(v) do case vType of
     varEmpty:    v := -1;
     varNull:;
@@ -2317,6 +2518,10 @@ begin
       Dest.vType := varOleStr;
       Dest.vOleStr := nil;
       WideString(Pointer(Dest.vOleStr)) := WideString(Pointer(vOleStr));
+    end else if vType = varUString then begin
+      Dest.vType := varUString;
+      Dest.vustring := Nil;
+      UnicodeString(Dest.vustring) := UnicodeString(vustring);
     end else if vType = varAny then begin
       Dest := Source;
       RefAnyProc(Dest);
@@ -2371,6 +2576,17 @@ begin
   SysVarFromLStr(Variant(aDest), VariantToAnsiString(aSource));
 end;
 
+procedure DoVarCastUStr(var aDest : TVarData; const aSource : TVarData);
+var
+  Value: UnicodeString;
+begin
+  Value := VariantToUnicodeString(aSource);
+  DoVarClearIfComplex(aDest);
+  aDest.vType := varUString;
+  aDest.vustring := nil;
+  UnicodeString(aDest.vustring) := Value;
+end;
+
 procedure DoVarCastDispatch(var aDest : TVarData; const aSource : TVarData);
 var
   Disp: IDispatch;
@@ -2419,6 +2635,11 @@ begin
     DoVarCastFallback(aDest, aSource, aVarType);
 end;
 
+procedure DoVarCastInt(var aDest : TVarData; const aSource : TVarData; aVarType : TVarType; aMin, aMax : Int64; aRange : LongInt);
+begin
+  SysVarFromInt(Variant(aDest), LongInt(VariantToIntInRange(aSource, aMin, aMax, aVarType)), aRange);
+end;
+
 procedure DoVarCast(var aDest : TVarData; const aSource : TVarData; aVarType : LongInt);
 var
   Handler: TCustomVariantType;
@@ -2437,32 +2658,30 @@ begin
           DoVarClearIfComplex(aDest);
           aDest.vType := aVarType;
         end;
-        varSmallInt: SysVarFromInt(Variant(aDest), VariantToSmallInt(aSource), -2);
-        varInteger:  SysVarFromInt(Variant(aDest), VariantToLongInt(aSource), -4);
+        varSmallInt: DoVarCastInt(aDest, aSource, varSmallInt, Low(SmallInt), High(SmallInt), -2);
+        varInteger:  DoVarCastInt(aDest, aSource, varInteger, Low(LongInt), High(LongInt), -4);
 {$ifndef FPUNONE}
         varSingle:   SysVarFromSingle(Variant(aDest), VariantToSingle(aSource));
         varDouble:   SysVarFromDouble(Variant(aDest), VariantToDouble(aSource));
-        varCurrency: SysVarFromCurr(Variant(aDest), VariantToCurrency(aSource));
+        varCurrency: SysVarFromCurr(Variant(aDest), VarDataToCurrency(aSource));
         varDate:     SysVarFromTDateTime(Variant(aDest), VariantToDate(aSource));
 {$endif}
         varOleStr:   DoVarCastWStr(aDest, aSource);
+        varUString:  DoVarCastUStr(aDest, aSource);
         varBoolean:  SysVarFromBool(Variant(aDest), VariantToBoolean(aSource));
-        varShortInt: SysVarFromInt(Variant(aDest), VariantToShortInt(aSource), -1);
-        varByte:     SysVarFromInt(Variant(aDest), VariantToByte(aSource), 1);
-        varWord:     SysVarFromInt(Variant(aDest), VariantToLongInt(aSource), 2);
-        varLongWord: SysVarFromInt(Variant(aDest), Integer(VariantToCardinal(aSource)), 4);
+        varShortInt: DoVarCastInt(aDest, aSource, varShortInt, Low(ShortInt), High(ShortInt), -1);
+        varByte:     DoVarCastInt(aDest, aSource, varByte, Low(Byte), High(Byte), 1);
+        varWord:     DoVarCastInt(aDest, aSource, varWord, Low(Word), High(Word), 2);
+        varLongWord: DoVarCastInt(aDest, aSource, varLongWord, Low(LongWord), High(LongWord), 4);
         varInt64:    SysVarFromInt64(Variant(aDest), VariantToInt64(aSource));
         varQWord:    SysVarFromWord64(Variant(aDest), VariantToQWord(aSource));
 
         varDispatch: DoVarCastDispatch(aDest, aSource);
         varUnknown:  DoVarCastInterface(aDest, aSource);
-      else
-        case aVarType of
-          varString: DoVarCastLStr(aDest, aSource);
-          varAny:    VarCastError(vType, varAny);
+        varString:   DoVarCastLStr(aDest, aSource);
+        varAny:      VarCastError(vType, varAny);
         else
           DoVarCastComplex(aDest, aSource, aVarType);
-        end;
       end;
     end;
 
@@ -3061,14 +3280,14 @@ begin
 end;
 
 
-function VarToStr(const V: Variant): AnsiString;
+function VarToStr(const V: Variant): RTLString;
 
 begin
   Result:=VarToStrDef(V,'');
 end;
 
 
-function VarToStrDef(const V: Variant; const ADefault: AnsiString): AnsiString;
+function VarToStrDef(const V: Variant; const ADefault: RTLString): RTLString;
 
 begin
   If TVarData(V).vType<>varNull then
@@ -3151,6 +3370,37 @@ begin
 end;
 
 
+function DoVarArraySameValue(const A, B: Variant): Boolean;
+  var
+    i: Integer;
+    Dims: Integer;
+    Bounds: array[0..63] of TVarArrayBound;
+    Iterator: TVariantArrayIterator;
+    vA, vB: Variant;
+  begin
+    if (VarArrayDimCount(A) <> VarArrayDimCount(B)) then Exit(false);
+    Dims := VarArrayDimCount(A);
+    for i := 1 to Dims do begin
+      if (VarArrayLowBound(A, i) <> VarArrayLowBound(B, i)) then Exit(false);
+      if (VarArrayHighBound(A, i) <> VarArrayHighBound(B, i)) then Exit(false);
+      Bounds[Pred(i)].lowbound := VarArrayLowBound(A, i);
+      Bounds[Pred(i)].elementcount := VarArrayHighBound(A, i) - VarArrayLowBound(A, i) + 1;
+    end;
+    Iterator.Init(Dims, @Bounds);
+    try
+      if not(Iterator.AtEnd) then
+        repeat
+          vA := sysvararrayget(A, Dims, PLongint(Iterator.Coords));
+          vB := sysvararrayget(B, Dims, PLongint(Iterator.Coords));
+          if not VarSameValue(vA, vB) then Exit(false);
+        until not Iterator.Next;
+    finally
+      Iterator.Done;
+    end;
+    Exit(true);
+  end;
+
+
 function VarSameValue(const A, B: Variant): Boolean;
   var
     v1,v2 : TVarData;
@@ -3161,6 +3411,8 @@ function VarSameValue(const A, B: Variant): Boolean;
       Result:=v1.vType=v2.vType
     else if v2.vType in [varEmpty,varNull] then
       Result:=False
+    else if VarIsArray(A) and VarIsArray(B) then
+      Result:=DoVarArraySameValue(a, b)
     else
       Result:=A=B;
   end;
@@ -3358,7 +3610,13 @@ function VarArrayDimCount(const A: Variant) : LongInt;
       hv:=TVarData(hv.vPointer^);
 
     if (hv.vType and varArray)<>0 then
-      Result:=hv.vArray^.DimCount
+      begin
+        { get Pointer to the array }
+        if (hv.vType and varByRef)<>0 then
+          Result:=pvararray(hv.vPointer^)^.DimCount
+        else
+          Result:=hv.vArray^.DimCount;
+      end
     else
       Result:=0;
   end;
@@ -3439,7 +3697,7 @@ function VarTypeIsValidElementType(const aVarType: TVarType): Boolean;
       varSingle,varDouble,varDate,
 {$endif}
       varCurrency,varOleStr,varDispatch,varError,varBoolean,
-      varVariant,varUnknown,varShortInt,varByte,varWord,varLongWord,varInt64]) or
+      varVariant,varUnknown,varShortInt,varByte,varWord,varLongWord,varInt64, varQWord]) or
     FindCustomVariantType(aVarType,customvarianttype);
   end;
 
@@ -3796,14 +4054,16 @@ end;
 function TCustomVariantType.LeftPromotion(const V: TVarData; const Operation: TVarOp; out RequiredVarType: TVarType): Boolean;
 
 begin
-  NotSupported('TCustomVariantType.LeftPromotion');
+  RequiredVarType:=VarType;
+  Result:=True;
 end;
 
 
 function TCustomVariantType.RightPromotion(const V: TVarData; const Operation: TVarOp;  out RequiredVarType: TVarType): Boolean;
 
 begin
-  NotSupported('TCustomVariantType.RightPromotion');
+  RequiredVarType:=VarType;
+  Result:=True;
 end;
 
 
@@ -4101,7 +4361,11 @@ var
   arg_data: PVarData;
   dummy_data: TVarData;
   arg_advanced: boolean;
-
+{$IFDEF USE_MSWINDOWS_OLE}
+  i : integer;
+  nextstring: integer;
+  StringMap : array[0..255] of record passtr : pansistring; paswstr : punicodestring; comstr : pwidechar; end;
+{$ENDIF}
 const
   argtype_mask = $7F;
   argref_mask = $80;
@@ -4109,6 +4373,10 @@ begin
   arg_count := CallDesc^.ArgCount;
   method_name := ansistring(PAnsiChar(@CallDesc^.ArgTypes[arg_count]));
   setLength(args, arg_count);
+  {$IFDEF USE_MSWINDOWS_OLE}
+  nextstring:=0;
+  try
+  {$ENDIF}
   if arg_count > 0 then
   begin
     arg_ptr := Params;
@@ -4125,8 +4393,34 @@ begin
       end;
       if arg_byref then
       begin
+      {$IFDEF USE_MSWINDOWS_OLE}
+        case arg_type of
+          varStrArg:  begin
+                       StringMap[NextString].ComStr:=StringToOleStr(PAnsiString(ppointer(arg_ptr)^)^);
+                       StringMap[NextString].PasStr:=PAnsiString(ppointer(arg_ptr)^);
+                       StringMap[NextString].PasWStr:=nil;
+                       arg_data^.vType := varOleStr or varByRef;
+                       arg_data^.vPointer:=@StringMap[NextString].ComStr;
+                       inc(NextString);
+                      end;
+          varUStrArg:  begin
+                       StringMap[NextString].ComStr:=StringToOleStr(PUnicodeString(ppointer(arg_ptr)^)^);
+                       StringMap[NextString].PasStr:=nil;
+                       StringMap[NextString].PasWStr:=PUnicodeString(ppointer(arg_ptr)^);
+                       arg_data^.vType := varOleStr or varByRef;
+                       arg_data^.vPointer:=@StringMap[NextString].ComStr;
+                       inc(NextString);
+                      end;
+          else
+             begin
+               arg_data^.vType := arg_data^.vType or varByRef;
+               arg_data^.vPointer := PPointer(arg_ptr)^;
+             end;
+          end;
+      {$ELSE}
         arg_data^.vType := arg_data^.vType or varByRef;
         arg_data^.vPointer := PPointer(arg_ptr)^;
+      {$ENDIF}
         Inc(arg_ptr,sizeof(Pointer));
       end
       else
@@ -4165,6 +4459,24 @@ begin
               arg_data^.vByte := PLongint(arg_ptr)^;
             varWord:
               arg_data^.vWord := PLongint(arg_ptr)^;
+{$IFDEF USE_MSWINDOWS_OLE}
+            varStrArg:  begin
+                         StringMap[NextString].ComStr:=StringToOleStr(PAnsiString(arg_ptr)^);
+                         StringMap[NextString].PasStr:=nil;
+                         StringMap[NextString].PasWStr:=Nil;
+                         arg_data^.vType := varOleStr;
+                         arg_data^.volestr:=StringMap[NextString].ComStr;
+                         inc(NextString);
+                        end;
+            varUStrArg:  begin
+                         StringMap[NextString].ComStr:=StringToOleStr(PunicodeString(arg_ptr)^);
+                         StringMap[NextString].PasStr:=nil;
+                         StringMap[NextString].PasWStr:=Nil;
+                         arg_data^.vType := varOleStr;
+                         arg_data^.volestr:=StringMap[NextString].ComStr;
+                         inc(NextString);
+                        end;
+{$ENDIF}
             else
               arg_data^.vAny := PPointer(arg_ptr)^; // 32 or 64bit
           end;
@@ -4225,6 +4537,19 @@ begin
   else
     RaiseDispError;
   end;
+  {$IFDEF USE_MSWINDOWS_OLE}
+    { translate strings back }
+    for i:=0 to NextString-1 do begin
+      if assigned(StringMap[i].passtr) then
+        OleStrToStrVar(StringMap[i].comstr,StringMap[i].passtr^)
+      else if assigned(StringMap[i].paswstr) then
+        OleStrToStrVar(StringMap[i].comstr,StringMap[i].paswstr^);
+    end;
+ finally
+    for i:=0 to NextString-1 do
+      SysFreeString(StringMap[i].ComStr);
+    end;
+  {$ENDIF}
 end;
 
 function TInvokeableVariantType.DoFunction(var Dest: TVarData; const V: TVarData; const Name: AnsiString; const Arguments: TVarDataArray): Boolean;
@@ -4637,10 +4962,11 @@ Procedure SetPropValue(Instance: TObject; PropInfo: PPropInfo;  const Value: Var
 
 var
  TypeData: PTypeData;
- O: Integer;
+ Handler: TCustomVariantType;
  I64: Int64;
  Qw: QWord;
  S: AnsiString;
+ U: UnicodeString;
  B: Boolean;
  dynarr: Pointer;
 
@@ -4653,6 +4979,7 @@ begin
        { to support the strings 'true' and 'false' }
        if (VarType(Value)=varOleStr) or
           (VarType(Value)=varString) or
+          (VarType(Value)=varUString) or
           (VarType(Value)=varBoolean) then
          begin
            B:=Value;
@@ -4661,14 +4988,40 @@ begin
        else
          begin
            I64:=Value;
-           if (I64<TypeData^.MinValue) or (I64>TypeData^.MaxValue) then
-             raise ERangeError.Create(SRangeError);
+           { Boolean..Boolean64 are unsigned with range 0..1, ByteBool..QWordBool are signed and store -1 for True }
+           if TypeData^.OrdType in [otUByte,otUWord,otULong,otUQWord] then
+             begin
+             if (I64<0) or (I64>1) then
+               raise ERangeError.Create(SRangeError);
+             end
+           else if I64<>0 then
+             I64:=-1;
            SetOrdProp(Instance, PropInfo, I64);
          end;
        end;
      tkInteger, tkChar, tkWChar:
        begin
-       I64:=Value;
+       if (PropInfo^.PropType^.Kind<>tkInteger) and
+          ((VarType(Value)=varOleStr) or
+           (VarType(Value)=varString) or
+           (VarType(Value)=varUString)) then
+         begin
+         I64:=0;
+         if PropInfo^.PropType^.Kind=tkChar then
+           begin
+           S:=Value;
+           if S<>'' then
+             I64:=Ord(S[1]);
+           end
+         else
+           begin
+           U:=Value;
+           if U<>'' then
+             I64:=Ord(U[1]);
+           end;
+         end
+       else
+         I64:=Value;
        if (TypeData^.OrdType=otULong) then
          if (I64<LongWord(TypeData^.MinValue)) or (I64>LongWord(TypeData^.MaxValue)) then
            raise ERangeError.Create(SRangeError)
@@ -4702,8 +5055,13 @@ begin
          end
        else
          begin
-         O:=Value;
-         SetOrdProp(Instance, PropInfo, O);
+         { a number here is the set's bit mask, not a signed value, so it is read
+           at full width; a custom variant type is still asked for a longint }
+         if FindCustomVariantType(TVarData(Value).vType,Handler) then
+           I64:=LongInt(Value)
+         else
+           I64:=Value;
+         SetOrdProp(Instance, PropInfo, I64);
          end;
        end;
 {$ifndef FPUNONE}
@@ -4735,13 +5093,22 @@ begin
      tkDynArray:
        begin
          dynarr:=Nil;
-         DynArrayFromVariant(dynarr, Value, PropInfo^.PropType);
-         SetDynArrayProp(Instance, PropInfo, dynarr);
+         try
+           DynArrayFromVariant(dynarr, Value, PropInfo^.PropType);
+           SetDynArrayProp(Instance, PropInfo, dynarr);
+         finally
+           DynArrayClear(dynarr, PropInfo);
+         end;
        end;
    else
      raise EPropertyConvertError.CreateFmt('SetPropValue: Invalid Property Type %s',
                                     [PropInfo^.PropType^.Name]);
    end;
+end;
+
+operator :=(ANullPtr: TNullPtr): Variant;
+begin
+  Result := Null;
 end;
 
 var

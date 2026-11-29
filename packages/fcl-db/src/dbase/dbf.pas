@@ -6,7 +6,7 @@ unit dbf;
     Copyright (c) 1999-2022 by Pascal Ganaye,Micha Nelissen and other members of the
     Free Pascal development team
 
-    DBF  main unit 
+    DBF  main unit
 
     See the file COPYING.FPC, included in this distribution,
     for details about the copyright.
@@ -189,6 +189,10 @@ type
     FUserIndexStream: TStream;
     FUserStream: TStream;  // user stream to open
     FUserMemoStream: TStream; // user-provided/expected stream backing memo file storage
+    // Streams the TDbfFile created for memory storage; freed by the destructor
+    FOwnedStream: TStream;
+    FOwnedIndexStream: TStream;
+    FOwnedMemoStream: TStream;
     FTableName: string;    // table path and file name
     FRelativePath: string;
     FAbsolutePath: string;
@@ -197,7 +201,7 @@ type
     FFilterBuffer: TRecordBuffer;
     FTempBuffer: TRecordBuffer;
     FEditingRecNo: Integer;
-{$ifdef SUPPORT_VARIANTS}    
+{$ifdef SUPPORT_VARIANTS}
     FLocateRecNo: Integer;
 {$endif}
     FBackLink: String;
@@ -258,6 +262,8 @@ type
     procedure SetShowDeleted(Value: Boolean);
     procedure GetFieldDefsFromDbfFieldDefs;
     procedure InitDbfFile(FileOpenMode: TPagedFileMode);
+    procedure TakeCreatedStreams;
+    procedure ReleaseDbfFile;
     function  ParseIndexName(const AIndexName: string): string;
     procedure ParseFilter(const AFilter: string);
     function  GetDbfFieldDefs: TDbfFieldDefs;
@@ -267,7 +273,7 @@ type
 
   protected
     function GetDefaultBufferCount : Cardinal; override;
-    procedure SetDefaultBufferCount(aValue : Cardinal); virtual; 
+    procedure SetDefaultBufferCount(aValue : Cardinal); virtual;
     { abstract methods }
     function  AllocRecordBuffer: TRecordBuffer; override; {virtual abstract}
     procedure ClearCalcFields(Buffer: TRecordBuffer); override;
@@ -307,7 +313,7 @@ type
     function  GetRecordCount: Integer; override; {virtual}
     function  GetRecNo: Integer; override; {virtual}
     function  GetCanModify: Boolean; override; {virtual}
-    procedure SetRecNo(Value: Integer); override; {virual}
+    procedure SetRecNo(Value: Integer); override; {virtual}
     procedure SetFiltered(Value: Boolean); override; {virtual;}
     procedure SetFilterText(const Value: String); override; {virtual;}
 {$ifdef SUPPORT_DEFCHANGED}
@@ -502,10 +508,10 @@ type
     property AfterCancel;
     property BeforeDelete;
     property AfterDelete;
-{$ifdef SUPPORT_REFRESHEVENTS}    
+{$ifdef SUPPORT_REFRESHEVENTS}
     property BeforeRefresh;
     property AfterRefresh;
-{$endif}    
+{$endif}
     property BeforeScroll;
     property AfterScroll;
     property OnCalcFields;
@@ -534,7 +540,7 @@ uses
 {$else}
 {$ifdef KYLIX}
   Api.Libc,
-{$endif}  
+{$endif}
   System.Types,
   Data.Dbf.Wtil,
 {$endif}
@@ -555,7 +561,7 @@ uses
 {$else}
 {$ifdef KYLIX}
   Libc,
-{$endif}  
+{$endif}
   Types,
   dbf_wtil,
 {$endif}
@@ -700,13 +706,13 @@ begin
   end;
 end;
 
-function TDbf.GetDefaultBufferCount : Cardinal; 
+function TDbf.GetDefaultBufferCount : Cardinal;
 
 begin
   Result:=fMyBufferSize;
 end;
 
-procedure TDbf.SetDefaultBufferCount(aValue : Cardinal); 
+procedure TDbf.SetDefaultBufferCount(aValue : Cardinal);
 
 begin
   CheckInactive;
@@ -759,14 +765,16 @@ var
   I: Integer;
 begin
   inherited Destroy;
-
+  FreeAndNil(FOwnedStream);
+  FreeAndNil(FOwnedIndexStream);
+  FreeAndNil(FOwnedMemoStream);
   if FIndexDefs <> nil then
   begin
     for I := FIndexDefs.Count - 1 downto 0 do
       TDbfIndexDef(FIndexDefs.Items[I]).Free;
-    FIndexDefs.Free;
+    FreeAndNil(FIndexDefs);
   end;
-  FMasterLink.Free;
+  FreeAndNil(FMasterLink);
 end;
 
 function TDbf.AllocRecordBuffer: TRecordBuffer; {override virtual abstract from TDataset}
@@ -995,8 +1003,11 @@ begin
       begin
         FFilterBuffer := Buffer;
         SaveState := SetTempState(dsFilter);
-        DoFilterRecord(acceptable);
-        RestoreState(SaveState);
+        try
+          DoFilterRecord(acceptable);
+        finally
+          RestoreState(SaveState);
+        end;
       end;
     end;
 
@@ -1077,8 +1088,7 @@ begin
   if FParser <> nil then
     FreeAndNil(FParser);
   FreeAndNil(FCursor);
-  if FDbfFile <> nil then
-    FreeAndNil(FDbfFile);
+  ReleaseDbfFile;
 end;
 
 procedure TDbf.InternalCancel;
@@ -1229,6 +1239,38 @@ begin
   InternalInitFieldDefs;
 end;
 
+// Records the streams FDbfFile created for memory storage as owned and as the user streams
+procedure TDbf.TakeCreatedStreams;
+begin
+  if (FDbfFile = nil) or (FStorage <> stoMemory) then
+    Exit;
+  if (FDbfFile.Stream <> FUserStream) and (FDbfFile.Stream <> FOwnedStream) then
+  begin
+    FreeAndNil(FOwnedStream);
+    FOwnedStream := FDbfFile.Stream;
+  end;
+  if (FDbfFile.IndexStream <> FUserIndexStream) and (FDbfFile.IndexStream <> FOwnedIndexStream) then
+  begin
+    FreeAndNil(FOwnedIndexStream);
+    FOwnedIndexStream := FDbfFile.IndexStream;
+  end;
+  if (FDbfFile.MemoStream <> FUserMemoStream) and (FDbfFile.MemoStream <> FOwnedMemoStream) then
+  begin
+    FreeAndNil(FOwnedMemoStream);
+    FOwnedMemoStream := FDbfFile.MemoStream;
+  end;
+  FUserStream := FDbfFile.Stream;
+  FUserIndexStream := FDbfFile.IndexStream;
+  FUserMemoStream := FDbfFile.MemoStream;
+end;
+
+// Takes over the streams FDbfFile created, then frees FDbfFile
+procedure TDbf.ReleaseDbfFile;
+begin
+  TakeCreatedStreams;
+  FreeAndNil(FDbfFile);
+end;
+
 procedure TDbf.InitDbfFile(FileOpenMode: TPagedFileMode);
 const
   FileModeToMemMode: array[TPagedFileMode] of TPagedFileMode =
@@ -1247,6 +1289,7 @@ begin
     FDbfFile.Mode := FileOpenMode;
   end;
   FDbfFile.AutoCreate := false;
+  FDbfFile.UseAutoInc := FUseAutoInc;
   FDbfFile.DateTimeHandling := FDateTimeHandling;
   FDbfFile.OnLocaleError := FOnLocaleError;
   FDbfFile.OnIndexMissing := FOnIndexMissing;
@@ -1269,7 +1312,7 @@ begin
     GetFieldDefsFromDbfFieldDefs;
   finally
     if MustReleaseDbfFile then
-      FreeAndNil(FDbfFile);
+      ReleaseDbfFile;
   end;
 end;
 
@@ -1320,11 +1363,11 @@ var
   I: Integer;
 begin
   // close current file
-  FreeAndNil(FDbfFile);
+  ReleaseDbfFile;
 
   // does file not exist? -> create
-  if ((FStorage = stoFile) and 
-        not FileExists(FAbsolutePath + FTableName) and 
+  if ((FStorage = stoFile) and
+        not FileExists(FAbsolutePath + FTableName) and
         (FOpenMode in [omAutoCreate, omTemporary])) or
      ((FStorage = stoMemory) and (FUserStream = nil)) then
   begin
@@ -1342,10 +1385,10 @@ begin
   FDbfFile.Open;
 
   // fail open?
-{$ifndef FPC}  
+{$ifndef FPC}
   if FDbfFile.ForceClose then
     Abort;
-{$endif}    
+{$endif}
 
   // determine dbf version
   case FDbfFile.DbfVersion of
@@ -1649,14 +1692,6 @@ begin
       else
         FDbfFile.FinishCreate(ADbfFieldDefs, 512);
 
-      // if creating memory table, use user-designated stream
-      if FStorage = stoMemory then
-      begin
-        FUserStream := FDbfFile.Stream;
-        FUserIndexStream := FDBfFile.IndexStream;
-        FUserMemoStream := FDbfFile.MemoStream;
-      end;
-
       // create all indexes
       for I := 0 to FIndexDefs.Count-1 do
       begin
@@ -1677,7 +1712,7 @@ begin
     // free temporary fielddefs
     if tempFieldDefs and Assigned(ADbfFieldDefs) then
       ADbfFieldDefs.Free;
-    FreeAndNil(FDbfFile);
+    ReleaseDbfFile;
   end;
 end;
 
@@ -1709,7 +1744,7 @@ begin
     FDbfFile.RestructureTable(ADbfFieldDefs, Pack);
   finally
     // close file
-    FreeAndNil(FDbfFile);
+    ReleaseDbfFile;
   end;
 end;
 
@@ -1746,7 +1781,7 @@ begin
     if not DataSet.Active then
       DataSet.Open;
     DataSet.FieldDefs.Update;
-    // first get a list of physical field defintions
+    // first get a list of physical field definitions
     // we need it for numeric precision in case source is tdbf
     if DataSet is TDbf then
     begin
@@ -1755,7 +1790,7 @@ begin
     end else begin
 {$ifdef SUPPORT_FIELDDEF_TPERSISTENT}
       lPhysFieldDefs.Assign(DataSet.FieldDefs);
-{$endif}      
+{$endif}
       IndexDefs.Clear;
     end;
     // convert list of tfields into a list of tdbffielddefs
@@ -1773,7 +1808,7 @@ begin
         Required := lSrcField.Required;
 
         // Set up size/precision for all physical fields:
-        if (1 <= lSrcField.FieldNo) 
+        if (1 <= lSrcField.FieldNo)
             and (lSrcField.FieldNo <= lPhysFieldDefs.Count) then
         begin
           Size := lPhysFieldDefs.Items[lSrcField.FieldNo-1].Size;
@@ -1789,7 +1824,7 @@ begin
     FDbfFile.BufferAhead := true;
     if DataSet is TDbf then
       TDbf(DataSet).DbfFile.BufferAhead := true;
-{$endif}      
+{$endif}
     while not DataSet.EOF do
     begin
       Append;
@@ -1820,7 +1855,7 @@ begin
 {$ifdef USE_CACHE}
     if (DataSet is TDbf) and (TDbf(DataSet).DbfFile <> nil) then
       TDbf(DataSet).DbfFile.BufferAhead := false;
-{$endif}      
+{$endif}
     FInCopyFrom := false;
     lFieldDefs.Free;
     lPhysFieldDefs.Free;
@@ -1958,7 +1993,7 @@ var
     end
     else
       // Not a string; could be date, integer etc.
-      // Follow e.g. FPC bufdataset by searching for equal  
+      // Follow e.g. FPC bufdataset by searching for equal
       Result := Field.Value = varCompare;
   end;
 
@@ -1989,12 +2024,12 @@ begin
         lPhysRecNo := FCursor.PhysicalRecNo;
         if (lPhysRecNo = 0) or not FDbfFile.IsRecordPresent(lPhysRecNo) then
           break;
-        
+
         FDbfFile.ReadRecord(lPhysRecNo, @PDbfRecord(FFilterBuffer)^.DeletedFlag);
         Result := FShowDeleted or (PDbfRecord(FFilterBuffer)^.DeletedFlag <> '*');
         if Result and Filtered then
           DoFilterRecord(Result);
-        
+
         iIndex := 0;
         while Result and (iIndex < lstKeys.Count) Do
         begin
@@ -2334,7 +2369,7 @@ begin
 
   // check if FCursor open
   if FCursor = nil then
-    exit; 
+    exit;
 
   // store current position
   prevRecNo := FCursor.SequentialRecNo;
@@ -2508,7 +2543,7 @@ end;
 procedure TDbf.SetLanguageID(NewID: Byte);
 begin
   CheckInactive;
-  
+
   FLanguageID := NewID;
 end;
 
@@ -2718,7 +2753,7 @@ begin
       for I := 0 to Pred(FDbfFile.IndexFiles.Count) do
         Strings.Add(TPagedFile(FDbfFile.IndexFiles.Items[I]).FileName);
   end else
-    Strings.Add(IncludeTrailingPathDelimiter(FilePathFull) + TableName);   
+    Strings.Add(IncludeTrailingPathDelimiter(FilePathFull) + TableName);
 end;
 
 {$ifdef SUPPORT_DEFAULT_PARAMS}
@@ -2799,7 +2834,8 @@ begin
   if FUseAutoInc = ThisUseAutoInc then Exit;
 
   FUseAutoInc := ThisUseAutoInc;
-  DbfFile.UseAutoInc := FUseAutoInc;
+  if Assigned(FDbfFile) then
+    FDbfFile.UseAutoInc := FUseAutoInc;
 end;
 
 function TDbf.GetDbfFieldDefs: TDbfFieldDefs;
@@ -2856,7 +2892,7 @@ begin
 
   // disable current range if any
   FIndexFile.CancelRange;
-  // reretrieve previous and next records
+  // re-retrieve previous and next records
   Refresh;
 end;
 
@@ -2954,7 +2990,7 @@ begin
     Result := nil;
     exit;
   end;
-  
+
   Result := TIndexCursor(FCursor).IndexFile.PrepareKey(Buffer, BufferType);
 end;
 
@@ -3045,7 +3081,7 @@ begin
   // are not entirely classified in PAnsiChar<>trecordbuffer terms.
   // so we typecast for now.
   fieldsVal := TRecordBuffer(TIndexCursor(FCursor).IndexFile.PrepareKey((fieldsVal), FMasterLink.Parser.ResultType));
-  SetRangeBuffer(pansichar(fieldsVal), pansichar(fieldsVal)); 
+  SetRangeBuffer(pansichar(fieldsVal), pansichar(fieldsVal));
 end;
 
 procedure TDbf.MasterChanged(Sender: TObject);

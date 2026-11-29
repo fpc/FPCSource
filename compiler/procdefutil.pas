@@ -136,9 +136,7 @@ implementation
       pvdef : tprocvardef absolute def;
       intfdef : tobjectdef;
       invokedef : tprocdef;
-      psym : tprocsym;
       sym : tsym;
-      st : tsymtable;
       i : longint;
       name : tidstring;
     begin
@@ -302,7 +300,9 @@ implementation
         internalerror(2022010710);
 
       name:='funcrefintf_'+suffix;
-      if pd.owner.symtabletype=globalsymtable then
+      { the interface of a procdef from another module goes into the current module }
+      if (pd.owner.symtabletype=globalsymtable) or
+         (pd.owner.moduleid<>current_module.moduleid) then
         symowner:=current_module.localsymtable
       else
         symowner:=pd.owner;
@@ -337,6 +337,7 @@ implementation
       include(invokedef.procoptions,po_virtualmethod);
       exclude(invokedef.procoptions,po_staticmethod);
       exclude(invokedef.procoptions,po_classmethod);
+      exclude(invokedef.procoptions,po_overridingmethod);
       invokedef.forwarddef:=false;
 
       symtablestack:=oldsymtablestack;
@@ -358,6 +359,14 @@ implementation
 
   {.$define DEBUG_CAPTURER}
 
+  function acceptable_typ(sym:tabstractvarsym;typ :tsymtyp) : boolean;
+    begin
+      acceptable_typ:=false;
+      if (sym.typ=typ) then
+        acceptable_typ:=true
+      else if (sym.typ=absolutevarsym) and (tabsolutevarsym(sym).reftyp=typ) then
+        acceptable_typ:=true;
+    end;
 
   function get_capturer(pd:tprocdef):tabstractvarsym;
 
@@ -366,7 +375,7 @@ implementation
         result:=tabstractvarsym(st.find(capturer_var_name));
         if not assigned(result) then
           internalerror(2022010703);
-        if result.typ<>typ then
+       if not acceptable_typ(result,typ) then
           internalerror(2022010704);
         if not is_class(result.vardef) then
           internalerror(2022010705);
@@ -401,7 +410,7 @@ implementation
         result:=tabstractvarsym(st.find(capturer_var_name+keepalive_suffix));
         if not assigned(result) then
           internalerror(2022051703);
-        if result.typ<>typ then
+        if not acceptable_typ(result,typ) then
           internalerror(2022051704);
         if not is_interfacecom(result.vardef) then
           internalerror(2022051705);
@@ -436,7 +445,6 @@ implementation
       def : tobjectdef;
       typesym : tsym;
       keepalive : tabstractvarsym;
-      intfimpl : TImplementedInterface;
       st : tsymtable;
     begin
       if pd.has_capturer then
@@ -656,8 +664,13 @@ implementation
                 begin
                   {$ifdef DEBUG_CAPTURER}writeln('Adding field OuterSelf to ',subcapturer.typesym.name);{$endif}
                   if subcapturer.owner.symtablelevel>normal_function_level then
-                    { the outer self is the capturer of the outer procdef }
-                    sym:=get_or_create_capturer(curpd)
+                    begin
+                      { the outer self is the capturer of the outer procdef }
+                      sym:=get_or_create_capturer(curpd);
+                      { ensure that the outer capturer isn't put into a register anymore }
+                      tabstractvarsym(sym).different_scope:=true;
+                      tabstractvarsym(sym).varregable:=vr_none;
+                    end
                   else
                     begin
                       { the outer self is the self of the method }
@@ -687,6 +700,7 @@ implementation
             end;
         end;
       symstodo.free;
+      symstodo := nil;
     end;
 
 
@@ -721,12 +735,18 @@ implementation
       if n.nodetype<>loadn then
         exit;
       sym:=tsym(tloadnode(n).symtableentry);
+      if not (sym.typ in [localvarsym,paravarsym]) then
+        exit;
       if not (sym.owner.symtabletype in [parasymtable,localsymtable]) then
         exit;
-      if sym.owner.symtablelevel>normal_function_level then begin
-        pd.add_captured_sym(sym,tloadnode(n).resultdef,n.fileinfo);
-        result:=fen_true;
-      end;
+      { Self is captured by the caller }
+      if vo_is_self in tabstractnormalvarsym(sym).varoptions then
+        exit;
+      if can_be_captured(sym,nil) then
+        pd.add_captured_sym(sym,tloadnode(n).resultdef,n.fileinfo)
+      else
+        MessagePos1(n.fileinfo,sym_e_symbol_no_capture,sym.realname);
+      result:=fen_true;
     end;
 
 
@@ -872,9 +892,12 @@ implementation
       implintf : TImplementedInterface;
       i : longint;
       stmt : tstatementnode;
-      n1 : tnode;
+      n1,
+      mpnode,
+      scannode : tnode;
       fieldsym : tfieldvarsym;
       selfinfo : tselfinfo;
+      suffix : tsymstr;
     begin
       if not (n.resultdef.typ in [procdef,procvardef]) then
         internalerror(2022022101);
@@ -883,6 +906,7 @@ implementation
       capturen:=nil;
       pinested:=nil;
       oldpd:=nil;
+      mpnode:=nil;
 
       { determine a unique name for the variable, field for function of the
         node we're trying to load }
@@ -891,7 +915,34 @@ implementation
       if not foreachnodestatic(pm_preprocess,n,@find_outermost_loaded_sym,@sym) then
         internalerror(2022022102);
 
-      result:=funcref_intf_for_proc(tabstractprocdef(n.resultdef),fileinfo_to_suffix(sym.fileinfo));
+      { a procedure variable's value, and a method together with what it is
+        called for, belong to the conversion itself: two conversions of one
+        method in a routine can be for different instances, and two expansions
+        of a macro have the same position, hence the routine and the number of
+        conversions its capturer already holds; a nested routine is moved into
+        the capturer once, whatever converts it }
+      if not ((sym.typ=procsym) and (sym.owner.symtabletype=localsymtable)) and
+          (
+            (n.resultdef.typ=procvardef) or
+            (
+              (n.nodetype=loadn) and
+              assigned(tloadnode(n).left)
+            )
+          ) then
+        begin
+          suffix:=fileinfo_to_suffix(n.fileinfo)+'_'+fileinfo_to_suffix(owner.procdef.fileinfo);
+          if not (df_generic in owner.procdef.defoptions) then
+            begin
+              capturer:=get_or_create_capturer(owner.procdef);
+              if not assigned(capturer) then
+                internalerror(2026111101);
+              suffix:=suffix+'_'+tostr(tobjectdef(tabstractvarsym(capturer).vardef).ImplementedInterfaces.count);
+            end;
+        end
+      else
+        suffix:=fileinfo_to_suffix(sym.fileinfo);
+
+      result:=funcref_intf_for_proc(tabstractprocdef(n.resultdef),suffix);
 
       if (sym.typ=procsym) and (sym.owner.symtabletype=localsymtable) then
         begin
@@ -962,7 +1013,7 @@ implementation
         end;
       implintf:=capturedef.register_implemented_interface(result,true);
 
-      invokename:=method_name_funcref_invoke_decl+'__FPCINTERNAL__'+fileinfo_to_suffix(sym.fileinfo);
+      invokename:=method_name_funcref_invoke_decl+'__FPCINTERNAL__'+suffix;
 
       ps:=cprocsym.create(invokename);
       pd:=tprocdef(tabstractprocdef(n.resultdef).getcopyas(procdef,pc_normal_no_hidden,'',false));
@@ -997,6 +1048,7 @@ implementation
           { fix function return symbol }
           pd.funcretsym:=pinested.procdef.funcretsym;
           pinested.procdef.funcretsym:=nil;
+          pinested.procdef.reset_after_conv;
           insert_funcret_para(pinested.procdef);
           insert_funcret_local(pinested.procdef);
           { the nested function needs access to the parent's framepointer to
@@ -1061,7 +1113,7 @@ implementation
         begin
           { store the procvar in a field so that it won't be changed if the
             procvar itself is changed }
-          fieldsym:=cfieldvarsym.create('$'+fileinfo_to_suffix(n.fileinfo),vs_value,n.resultdef,[]);
+          fieldsym:=cfieldvarsym.create('$'+suffix,vs_value,n.resultdef,[]);
           fieldsym.fileinfo:=n.fileinfo;
           capturedef.symtable.insertsym(fieldsym);
           tabstractrecordsymtable(capturedef.symtable).addfield(fieldsym,vis_public);
@@ -1081,6 +1133,9 @@ implementation
           if tloadnode(n).symtableentry.typ<>procsym then
             internalerror(2022032402);
           n1:=ccallnode.create(create_paras(pd),tprocsym(tloadnode(n).symtableentry),tloadnode(n).symtable,tloadnode(n).left,[],nil);
+          { what the method is called for is now part of the new method's
+            code; it is searched below for what that code has to capture }
+          mpnode:=tloadnode(n).left;
           tloadnode(n).left:=nil;
         end;
       if assigned(pd.returndef) and not is_void(pd.returndef) then
@@ -1116,11 +1171,17 @@ implementation
           { the original nested function now needs to capture only the capturer }
           pinested.procdef.add_captured_sym(capturer,capturedef,n.fileinfo);
         end
-      { does this need to capture Self? }
-      else if not foreachnodestatic(pm_postprocess,n,@find_self_sym,@selfinfo) then
+      else
         begin
-          { is this a method of the current class? }
-          if (n.resultdef.typ=procdef) and
+          if assigned(mpnode) then
+            scannode:=mpnode
+          else
+            scannode:=n;
+          { does this need to capture Self? }
+          if not foreachnodestatic(pm_postprocess,scannode,@find_self_sym,@selfinfo) and
+              not assigned(mpnode) and
+              { is this a method of the current class? }
+              (n.resultdef.typ=procdef) and
               assigned(tprocdef(n.resultdef).struct) and
               not (po_staticmethod in tprocdef(n.resultdef).procoptions) and
               assigned(current_procinfo.procdef.struct) and
@@ -1129,10 +1190,11 @@ implementation
               selfinfo.selfsym:=tsym(current_procinfo.procdef.parast.find('self'));
               if not assigned(selfinfo.selfsym) then
                 internalerror(2022110601);
-            end
-          else
-            { does this need some other local variable or parameter? }
-            foreachnodestatic(pm_postprocess,n,@collect_syms_to_capture,@pd)
+            end;
+          { does what the method is called for need a local variable or a
+            parameter of the routine the conversion is in? }
+          if assigned(mpnode) then
+            foreachnodestatic(pm_postprocess,mpnode,@collect_syms_to_capture,pd);
         end;
 
       if assigned(selfinfo.selfsym) and not assigned(fieldsym) then
@@ -1163,9 +1225,6 @@ implementation
       info : pcapturedsyminfo;
       pi : tprocinfo;
       mapping : tsym_mapping;
-      invokedef,
-      parentdef,
-      curpd : tprocdef;
     begin
       capturer:=nil;
       result:=funcref_intf_for_proc(pd,fileinfo_to_suffix(pd.fileinfo));
@@ -1383,10 +1442,12 @@ implementation
           if not assigned(outercapturer) then
             internalerror(2022011605);
           selfnode:=cloadnode.create(outercapturer,outercapturer.owner);
+          make_not_regable(selfnode,[ra_different_scope]);
           outeralive:=get_capturer_alive(tprocdef(ctx.procdef.owner.defowner));
           if not assigned(outeralive) then
             internalerror(2022051706);
           alivenode:=cloadnode.create(outeralive,outeralive.owner);
+          make_not_regable(alivenode,[ra_different_scope]);
         end;
       addstatement(stmt,cassignmentnode.create(
                           csubscriptnode.create(
@@ -1470,8 +1531,7 @@ implementation
       i : longint;
       old_filepos : tfileposinfo;
       loadprocvar : boolean;
-      paras,
-      mp : tnode;
+      paras: tnode;
       cnf : tcallnodeflags;
       paraold,
       paranew : tcallparanode;
@@ -1564,16 +1624,14 @@ implementation
       end;
 
     var
-      i,j : longint;
+      i: longint;
       capturer : tobjectdef;
       tocapture,
       capturedsyms : tfplist;
       convertarg : tconvert_arg;
       mapping : pconvert_mapping;
-      invokepd : tprocdef;
       selfsym,
       sym : tsym;
-      info: pcapturedsyminfo;
     begin
       {$ifdef DEBUG_CAPTURER}writeln('Converting captured symbols of ',pd.procsym.name);{$endif}
 
@@ -1712,10 +1770,12 @@ implementation
             end;
 
           tocapture.free;
+          tocapture := nil;
         end;
 
       { not required anymore }
       capturedsyms.free;
+      capturedsyms := nil;
 
       if convertarg.mappings.count>0 then
         foreachnodestatic(pm_postprocess,tree,@convert_captured_sym,@convertarg);
@@ -1723,11 +1783,11 @@ implementation
       for i:=0 to convertarg.mappings.count-1 do
         begin
           mapping:=pconvert_mapping(convertarg.mappings[i]);
-          mapping^.selfnode.free;
+          mapping^.selfnode.free; // no nil needed
           dispose(mapping);
         end;
 
-      convertarg.mappings.free;
+      convertarg.mappings.free; // no nil needed
     end;
 
 

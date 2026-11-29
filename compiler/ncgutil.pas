@@ -67,7 +67,7 @@ interface
       set to LOC_CREGISTER/LOC_CFPUREGISTER/... }
     procedure gen_alloc_regloc(list:TAsmList;var loc: tlocation;def: tdef);
 
-    procedure register_maybe_adjust_setbase(list: TAsmList; opdef: tdef; var l: tlocation; setbase: aint);
+    procedure register_maybe_adjust_setbase(list: TAsmList; opdef: tdef; var l: tlocation; setbase: asizeint);
 
 
     procedure alloc_proc_symbol(pd: tprocdef);
@@ -189,7 +189,7 @@ implementation
         fcl, fcr: longint;
         ncl, ncr: longint;
       begin
-         { calculate boolean AND and OR from left to right if it's short boolean evaluted }
+         { calculate boolean AND and OR from left to right if it's short boolean evaluated }
          if (p.nodetype in [orn,andn]) and is_boolean(p.left.resultdef) and is_boolean(p.right.resultdef) and doshortbooleval(p) then
            begin
              if nf_swapped in p.flags then
@@ -216,7 +216,7 @@ implementation
                 (((fcr=fcl) or
                   (fcr=0)) and
                  (ncr>ncl)) and
-                { if one tree contains nodes being conditionally executated, we cannot swap the trees
+                { if one tree contains nodes being conditionally executed, we cannot swap the trees
                   as the other tree might depend on all nodes being executed, this applies for example
                   for temp. create nodes with init part, they must be executed else things break, see
                   issue #34653
@@ -380,7 +380,7 @@ implementation
 *****************************************************************************}
 
 
-    procedure register_maybe_adjust_setbase(list: TAsmList; opdef: tdef; var l: tlocation; setbase: aint);
+    procedure register_maybe_adjust_setbase(list: TAsmList; opdef: tdef; var l: tlocation; setbase: asizeint);
       var
         tmpreg: tregister;
       begin
@@ -630,7 +630,7 @@ implementation
               { The size of the stack parameter must be not less than
                 the size of the register because the spilling code for
                 most CPU targets spills whole registers.
-                
+
                 Spilling of sub registers is supported for x86.
               }
               if (paraloc<>nil) and (regsize>tcgsize2size[paraloc^.Size]) then
@@ -1340,6 +1340,7 @@ implementation
     procedure gen_load_frame_for_exceptfilter(list : TAsmList);
       var
         para: tparavarsym;
+        framesrc: tregister;
       begin
         para:=tparavarsym(current_procinfo.procdef.paras[0]);
         if not (vo_is_parentfp in para.varoptions) then
@@ -1347,8 +1348,10 @@ implementation
         if (para.paraloc[calleeside].location^.loc<>LOC_REGISTER) or
           (para.paraloc[calleeside].location^.next<>nil) then
           InternalError(201201143);
-        cg.a_load_reg_reg(list,OS_ADDR,OS_ADDR,para.paraloc[calleeside].location^.register,
-          NR_FRAME_POINTER_REG);
+        framesrc:=para.paraloc[calleeside].location^.register;
+        cg.a_reg_alloc(list,framesrc);
+        cg.a_reg_dealloc(list,framesrc);
+        cg.a_load_reg_reg(list,OS_ADDR,OS_ADDR,framesrc,NR_FRAME_POINTER_REG);
       end;
 
 end.

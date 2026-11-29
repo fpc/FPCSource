@@ -47,6 +47,10 @@
 {$define has_sem_timedwait}
 {$endif}
 
+{$if defined(linux) or defined(freebsd) or defined(darwin)}
+{$define has_schedparam}
+{$endif}
+
 {$IFNDEF FPC_DOTTEDUNITS}
 unit cthreads;
 {$ENDIF FPC_DOTTEDUNITS}
@@ -82,7 +86,10 @@ Uses
   UnixApi.Types,
   System.InitC
 {$ifdef dynpthreads}
-  ,UnixApi.Dl
+  ,System.DynLibs
+{$endif}
+{$ifdef linux}
+  ,UnixApi.SysCall
 {$endif}
   ;
 {$ELSE FPC_DOTTEDUNITS}
@@ -95,7 +102,10 @@ Uses
   unixtype,
   initc
 {$ifdef dynpthreads}
-  ,dl
+  ,dynlibs
+{$endif}
+{$ifdef linux}
+  ,syscall
 {$endif}
   ;
 {$ENDIF FPC_DOTTEDUNITS}
@@ -118,6 +128,9 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
         condvar: pthread_cond_t;
         mutex: pthread_mutex_t;
         isset: boolean;
+{$if defined(Linux) and not defined(Android)}
+        clockid: clockid_t;  { clock of condvar }
+{$ifend}
        end;
 
       TTryWaitResult = (tw_error, tw_semwasunlocked, tw_semwaslocked);
@@ -140,7 +153,7 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
         {$define threadvarblocksize_set}
         threadvarblocksize:=align(threadvarblocksize,16);
         {$endif cpusparc}
-        
+
         {$ifdef cpusparc64}
         {$define threadvarblocksize_set}
         threadvarblocksize:=align(threadvarblocksize,16);
@@ -300,21 +313,229 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
 
 
 {*****************************************************************************
+                            Kernel thread ids
+*****************************************************************************}
+
+{$ifdef linux}
+    type
+      PThreadTidEntry = ^TThreadTidEntry;
+      TThreadTidEntry = record
+        Thread: pthread_t;
+        { 0 until the thread has started }
+        Tid: cint;
+        { nice value to apply when the thread starts }
+        PendingNice: cint;
+        HasPendingNice: boolean;
+        Next: PThreadTidEntry;
+      end;
+
+    var
+      ThreadTidList: PThreadTidEntry;
+      ThreadTidLock: pthread_mutex_t;
+
+    // Returns the kernel thread id of the calling thread
+    function CurrentKernelTid: cint;
+
+    begin
+      CurrentKernelTid:=do_syscall(syscall_nr_gettid);
+    end;
+
+
+    // Sets the nice value of the kernel thread aTid
+    function SetTidNice(aTid, aNice: cint): boolean;
+
+    begin
+      SetTidNice:=do_syscall(syscall_nr_setpriority,PRIO_PROCESS,aTid,TSysParam(aNice))=0;
+    end;
+
+
+    // Returns the nice value of the kernel thread aTid in aNice
+    function GetTidNice(aTid: cint; out aNice: cint): boolean;
+
+    var
+      lRes: TSysResult;
+
+    begin
+      lRes:=do_syscall(syscall_nr_getpriority,PRIO_PROCESS,aTid);
+      GetTidNice:=lRes>0;
+      aNice:=20-lRes;
+    end;
+
+
+    // Returns the entry of aThread, or nil; ThreadTidLock must be held
+    function FindTidEntry(aThread: pthread_t): PThreadTidEntry;
+
+    begin
+      FindTidEntry:=ThreadTidList;
+      while assigned(FindTidEntry) and (FindTidEntry^.Thread<>aThread) do
+        FindTidEntry:=FindTidEntry^.Next;
+    end;
+
+
+    // Records the kernel thread id of the calling thread in its entry, if it has one, and applies a pending nice value
+    procedure StartTidEntry;
+
+    var
+      lEntry: PThreadTidEntry;
+
+    begin
+      pthread_mutex_lock(@ThreadTidLock);
+      lEntry:=FindTidEntry(pthread_self());
+      if assigned(lEntry) then
+        begin
+          lEntry^.Tid:=CurrentKernelTid;
+          if lEntry^.HasPendingNice then
+            SetTidNice(lEntry^.Tid,lEntry^.PendingNice);
+          lEntry^.HasPendingNice:=false;
+        end;
+      pthread_mutex_unlock(@ThreadTidLock);
+    end;
+
+
+    // Removes and frees the entries of aThread
+    procedure RemoveTidEntries(aThread: pthread_t);
+
+    var
+      lPrev, lEntry, lNext: PThreadTidEntry;
+
+    begin
+      if ThreadTidList=nil then
+        exit;
+      pthread_mutex_lock(@ThreadTidLock);
+      lPrev:=nil;
+      lEntry:=ThreadTidList;
+      while assigned(lEntry) do
+        begin
+          lNext:=lEntry^.Next;
+          if lEntry^.Thread=aThread then
+            begin
+              if assigned(lPrev) then
+                lPrev^.Next:=lNext
+              else
+                ThreadTidList:=lNext;
+              dispose(lEntry);
+            end
+          else
+            lPrev:=lEntry;
+          lEntry:=lNext;
+        end;
+      pthread_mutex_unlock(@ThreadTidLock);
+    end;
+
+
+    // Frees the entries of threads that are still running at program exit
+    procedure DoneTidEntries;
+
+    var
+      lPrev, lEntry, lNext: PThreadTidEntry;
+
+    begin
+      if ThreadTidList=nil then
+        exit;
+      pthread_mutex_lock(@ThreadTidLock);
+      lPrev:=nil;
+      lEntry:=ThreadTidList;
+      while assigned(lEntry) do
+        begin
+          lNext:=lEntry^.Next;
+          { a thread that has not started yet still uses its entry in StartTidEntry }
+          if lEntry^.Tid<>0 then
+            begin
+              if assigned(lPrev) then
+                lPrev^.Next:=lNext
+              else
+                ThreadTidList:=lNext;
+              dispose(lEntry);
+            end
+          else
+            lPrev:=lEntry;
+          lEntry:=lNext;
+        end;
+      pthread_mutex_unlock(@ThreadTidLock);
+    end;
+{$endif linux}
+
+
+{*****************************************************************************
                             Thread starting
 *****************************************************************************}
 
     type
+      { State of a thread started with CREATE_SUSPENDED }
+      TSuspendedState = (ssWaiting, ssResumed, ssCancelled);
+      PSuspendedStart = ^TSuspendedStart;
+      TSuspendedStart = record
+        Thread : pthread_t;
+        State : TSuspendedState;
+        Cond : pthread_cond_t;
+        Next : PSuspendedStart;
+      end;
+
       pthreadinfo = ^tthreadinfo;
       tthreadinfo = record
         f : tthreadfunc;
         p : pointer;
         stklen : cardinal;
+        { nil unless the thread was started with CREATE_SUSPENDED }
+        start : PSuspendedStart;
       end;
+
+    var
+      SuspendedStarts : PSuspendedStart;
+      SuspendedLock : pthread_mutex_t;
+      SuspendedLockReady : boolean;
+
+
+    // Blocks until aStart is resumed or cancelled; True if resumed. Uses no heap or threadvars.
+    function WaitForResume(aStart: PSuspendedStart): boolean;
+
+    begin
+      pthread_mutex_lock(@SuspendedLock);
+      while aStart^.State=ssWaiting do
+        pthread_cond_wait(@aStart^.Cond,@SuspendedLock);
+      WaitForResume:=aStart^.State=ssResumed;
+      pthread_mutex_unlock(@SuspendedLock);
+      pthread_cond_destroy(@aStart^.Cond);
+    end;
+
+
+    // Removes the suspended start of aThread and wakes it with aState; False if aThread is not waiting
+    function ReleaseSuspendedStart(aThread: pthread_t; aState: TSuspendedState): boolean;
+
+    var
+      lPrev, lStart: PSuspendedStart;
+
+    begin
+      ReleaseSuspendedStart:=false;
+      if SuspendedStarts=nil then
+        exit;
+      pthread_mutex_lock(@SuspendedLock);
+      lPrev:=nil;
+      lStart:=SuspendedStarts;
+      while assigned(lStart) and (lStart^.Thread<>aThread) do
+        begin
+          lPrev:=lStart;
+          lStart:=lStart^.Next;
+        end;
+      if assigned(lStart) then
+        begin
+          if assigned(lPrev) then
+            lPrev^.Next:=lStart^.Next
+          else
+            SuspendedStarts:=lStart^.Next;
+          lStart^.State:=aState;
+          pthread_cond_signal(@lStart^.Cond);
+          ReleaseSuspendedStart:=true;
+        end;
+      pthread_mutex_unlock(@SuspendedLock);
+    end;
+
 
     function ThreadMain(param : pointer) : pointer;cdecl;
       var
         ti : tthreadinfo;
         nset: tsigset;
+        lResumed : boolean;
 {$if defined(linux) and not defined(FPC_USE_LIBC)}
         nlibcset: tlibc_sigset;
 {$endif linux/no FPC_USE_LIBC}
@@ -328,6 +549,10 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
         s: string[100]; // not an ansistring
 {$endif DEBUG_MT}
       begin
+        { A suspended thread runs no RTL code before ResumeThread }
+        lResumed:=true;
+        if assigned(pthreadinfo(param)^.start) then
+          lResumed:=WaitForResume(pthreadinfo(param)^.start);
 {$ifdef DEBUG_MT}
         s := 'New thread started, initing threadvars'#10;
         fpwrite(0,s[1],length(s));
@@ -359,16 +584,27 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
         fpwrite(0,s[1],length(s));
 {$endif DEBUG_MT}
         ti:=pthreadinfo(param)^;
+{$ifdef linux}
+        StartTidEntry;
+{$endif linux}
 
         { Initialize thread }
         InitThread(ti.stklen);
 
         dispose(pthreadinfo(param));
+        if assigned(ti.start) then
+          dispose(ti.start);
         { Start thread function }
 {$ifdef DEBUG_MT}
         writeln('Jumping to thread function');
 {$endif DEBUG_MT}
-        ThreadMain:=pointer(ti.f(ti.p));
+        if lResumed then
+          ThreadMain:=pointer(ti.f(ti.p))
+        else
+          ThreadMain:=nil;
+{$ifdef linux}
+        RemoveTidEntries(pthread_self());
+{$endif linux}
         DoneThread;
         pthread_exit(ThreadMain);
       end;
@@ -378,7 +614,7 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
     TLSInitialized : longbool = FALSE;
 
   Procedure InitCTLS;
-  
+
   begin
     if (InterLockedExchange(longint(TLSInitialized),ord(true)) = 0) then
       begin
@@ -398,43 +634,62 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
       end
   end;
 
+
+  // Deletes the key whose destructor finalizes threads not started by the RTL
+  Procedure DoneCTLS;
+
+  begin
+    if TLSInitialized then
+      pthread_key_delete(CleanupKey);
+  end;
+
   function CBeginThread(sa : Pointer;stacksize : PtrUInt;
                        ThreadFunction : tthreadfunc;p : pointer;
                        creationFlags : dword; var ThreadId : TThreadId) : TThreadID;
     var
       ti : pthreadinfo;
       thread_attr : pthread_attr_t;
+      lStart : PSuspendedStart;
+{$ifdef linux}
+      lEntry : PThreadTidEntry;
+{$endif linux}
     begin
 {$ifdef DEBUG_MT}
       writeln('Creating new thread');
 {$endif DEBUG_MT}
-      { Initialize multithreading if not done }
-      if not TLSInitialized then
-        InitCTLS;
-      if not IsMultiThread then
-        begin
-          { We're still running in single thread mode, lazy initialize thread support }
-           LazyInitThreading;
-           IsMultiThread:=true;
-        end;
+      InitMultiThreading;
 
+      lStart:=nil;
+      if (creationFlags and CREATE_SUSPENDED)<>0 then
+        begin
+          new(lStart);
+          lStart^.State:=ssWaiting;
+          lStart^.Next:=nil;
+          if pthread_cond_init(@lStart^.Cond,nil)<>0 then
+            begin
+              dispose(lStart);
+              threadid:=TThreadID(0);
+              exit(TThreadID(0));
+            end;
+        end;
       { the only way to pass data to the newly created thread
         in a MT safe way, is to use the heap }
       new(ti);
       ti^.f:=ThreadFunction;
       ti^.p:=p;
       ti^.stklen:=stacksize;
+      ti^.start:=lStart;
+{$ifdef linux}
+      new(lEntry);
+      FillChar(lEntry^,SizeOf(TThreadTidEntry),0);
+{$endif linux}
       { call pthread_create }
 {$ifdef DEBUG_MT}
       writeln('Starting new thread');
 {$endif DEBUG_MT}
       pthread_attr_init(@thread_attr);
       {$if not defined(HAIKU)and not defined(BEOS) and not defined(ANDROID)}
-      {$if defined (solaris) or defined (netbsd) }
       pthread_attr_setinheritsched(@thread_attr, PTHREAD_INHERIT_SCHED);
-      {$else not solaris}
-      pthread_attr_setinheritsched(@thread_attr, PTHREAD_EXPLICIT_SCHED);
-      {$endif not solaris}
       {$ifend}
 
       // will fail under linux -- apparently unimplemented
@@ -444,6 +699,10 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
       // the newly created thread!
       //pthread_attr_setdetachstate(@thread_attr, PTHREAD_CREATE_DETACHED);
 
+{$ifdef linux}
+      { the new thread waits for the lock before it records its kernel id }
+      pthread_mutex_lock(@ThreadTidLock);
+{$endif linux}
       // set the stack size
       if (pthread_attr_setstacksize(@thread_attr, stacksize)<>0) or
          // and create the thread
@@ -452,7 +711,33 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
         begin
           dispose(ti);
           threadid := TThreadID(0);
+{$ifdef linux}
+          dispose(lEntry);
+        end
+      else
+        begin
+          lEntry^.Thread:=pthread_t(threadid);
+          lEntry^.Next:=ThreadTidList;
+          ThreadTidList:=lEntry;
+{$endif linux}
         end;
+{$ifdef linux}
+      pthread_mutex_unlock(@ThreadTidLock);
+{$endif linux}
+      if assigned(lStart) then
+        if threadid=TThreadID(0) then
+          begin
+            pthread_cond_destroy(@lStart^.Cond);
+            dispose(lStart);
+          end
+        else
+          begin
+            pthread_mutex_lock(@SuspendedLock);
+            lStart^.Thread:=pthread_t(threadid);
+            lStart^.Next:=SuspendedStarts;
+            SuspendedStarts:=lStart;
+            pthread_mutex_unlock(@SuspendedLock);
+          end;
       CBeginThread:=threadid;
       pthread_attr_destroy(@thread_attr);
 {$ifdef DEBUG_MT}
@@ -463,6 +748,9 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
 
   procedure CEndThread(ExitCode : DWord);
     begin
+{$ifdef linux}
+      RemoveTidEntries(pthread_self());
+{$endif linux}
       DoneThread;
       pthread_detach(pthread_t(pthread_self()));
       pthread_exit(pointer(ptrint(ExitCode)));
@@ -485,9 +773,13 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
     end;
 
 
+  // Starts a thread created with CREATE_SUSPENDED; returns 1 then, dword(-1) otherwise
   function  CResumeThread  (threadHandle : TThreadID) : dword;
     begin
-      result:=dword(-1);
+      if ReleaseSuspendedStart(pthread_t(threadHandle),ssResumed) then
+        result:=1
+      else
+        result:=dword(-1);
     end;
 
 
@@ -505,7 +797,13 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
 
   function  CKillThread (threadHandle : TThreadID) : dword;
     begin
+{$ifdef linux}
+      RemoveTidEntries(pthread_t(threadHandle));
+{$endif linux}
       pthread_detach(pthread_t(threadHandle));
+      { a thread that was never resumed ends without running its thread function }
+      if ReleaseSuspendedStart(pthread_t(threadHandle),ssCancelled) then
+        exit(0);
 {$ifndef android}
       CKillThread := pthread_cancel(pthread_t(threadHandle));
 {$else}
@@ -513,6 +811,7 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
 {$endif}
     end;
 
+  { A thread that was never resumed stays suspended }
   function CCloseThread (threadHandle : TThreadID) : dword;
     begin
       result:=0;
@@ -521,22 +820,195 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
   function  CWaitForThreadTerminate (threadHandle : TThreadID; TimeoutMs : longint) : dword;  {0=no timeout}
     var
       LResultP: Pointer;
+      LRes: cint;
+{$if defined(linux) and defined(dynpthreads)}
+      LTimeout: ttimespec;
+      LNow: timeval;
+{$endif}
     begin
-      pthread_join(pthread_t(threadHandle), @LResultP);
-      CWaitForThreadTerminate := dword(LResultP);
+      LResultP:=nil;
+{$if defined(linux) and defined(dynpthreads)}
+      if (TimeoutMs>0) and Assigned(pthread_timedjoin_np) then
+        begin
+          fpgettimeofday(@LNow,nil);
+          LTimeout.tv_sec:=LNow.tv_sec+(TimeoutMs div 1000);
+          LTimeout.tv_nsec:=(TimeoutMs mod 1000)*1000000+LNow.tv_usec*1000;
+          if LTimeout.tv_nsec>=1000000000 then
+            begin
+              inc(LTimeout.tv_sec);
+              dec(LTimeout.tv_nsec,1000000000);
+            end;
+          LRes:=pthread_timedjoin_np(pthread_t(threadHandle),@LResultP,@LTimeout);
+        end
+      else
+{$endif}
+        LRes:=pthread_join(pthread_t(threadHandle),@LResultP);
+      if LRes=0 then
+        CWaitForThreadTerminate:=dword(ptruint(LResultP))
+      else
+        CWaitForThreadTerminate:=dword(-1);
     end;
 
-    function  CThreadSetPriority (threadHandle : TThreadID; Prio: longint): boolean; {-15..+15, 0=normal}
+
+{$ifdef has_schedparam}
+  function sched_get_priority_min(aPolicy: cint): cint; cdecl; external 'c' name 'sched_get_priority_min';
+  function sched_get_priority_max(aPolicy: cint): cint; cdecl; external 'c' name 'sched_get_priority_max';
+
+  const
+    MinThreadPrio = -15;
+    MaxThreadPrio = 15;
+{$ifdef linux}
+    SCHED_OTHER = 0;
+    SCHED_BATCH = 3;
+    SCHED_IDLE = 5;
+{$endif linux}
+
+
+  // Divides aValue by aDivisor (>0), rounding halves away from zero
+  function RoundDiv(aValue, aDivisor: cint): cint;
+
     begin
-      {$Warning ThreadSetPriority needs to be implemented}
+      if aValue<0 then
+        RoundDiv:=-((aDivisor div 2-aValue) div aDivisor)
+      else
+        RoundDiv:=(aValue+aDivisor div 2) div aDivisor;
+    end;
+
+
+{$ifdef linux}
+  // Converts a thread priority to a nice value
+  function PrioToNice(aPrio: cint): cint;
+
+    begin
+      PrioToNice:=-RoundDiv(aPrio*4,3);
+      if PrioToNice>19 then
+        PrioToNice:=19;
+    end;
+
+
+  // Converts a nice value to a thread priority
+  function NiceToPrio(aNice: cint): cint;
+
+    begin
+      NiceToPrio:=-RoundDiv(aNice*3,4);
+      if NiceToPrio<MinThreadPrio then
+        NiceToPrio:=MinThreadPrio
+      else if NiceToPrio>MaxThreadPrio then
+        NiceToPrio:=MaxThreadPrio;
+    end;
+
+
+  // Sets the priority of aThread with policy aPolicy as SCHED_IDLE or as nice value
+  function SetNicePriority(aThread: pthread_t; aPolicy, aPrio: cint): boolean;
+
+    var
+      lParam: sched_param;
+      lEntry: PThreadTidEntry;
+
+    begin
+      FillChar(lParam,SizeOf(lParam),0);
+      if aPrio=MinThreadPrio then
+        exit((aPolicy=SCHED_IDLE) or (pthread_setschedparam(aThread,SCHED_IDLE,@lParam)=0));
+      if (aPolicy=SCHED_IDLE) and (pthread_setschedparam(aThread,SCHED_OTHER,@lParam)<>0) then
+        exit(false);
+      if aThread=pthread_self() then
+        exit(SetTidNice(CurrentKernelTid,PrioToNice(aPrio)));
+      SetNicePriority:=false;
+      pthread_mutex_lock(@ThreadTidLock);
+      lEntry:=FindTidEntry(aThread);
+      if assigned(lEntry) then
+        if lEntry^.Tid=0 then
+          begin
+            lEntry^.PendingNice:=PrioToNice(aPrio);
+            lEntry^.HasPendingNice:=true;
+            SetNicePriority:=true;
+          end
+        else
+          SetNicePriority:=SetTidNice(lEntry^.Tid,PrioToNice(aPrio));
+      pthread_mutex_unlock(@ThreadTidLock);
+    end;
+
+
+  // Returns the priority of aThread derived from its nice value
+  function GetNicePriority(aThread: pthread_t): cint;
+
+    var
+      lEntry: PThreadTidEntry;
+      lNice: cint;
+
+    begin
+      GetNicePriority:=0;
+      if aThread=pthread_self() then
+        begin
+          if GetTidNice(CurrentKernelTid,lNice) then
+            GetNicePriority:=NiceToPrio(lNice);
+          exit;
+        end;
+      pthread_mutex_lock(@ThreadTidLock);
+      lEntry:=FindTidEntry(aThread);
+      if assigned(lEntry) then
+        if lEntry^.HasPendingNice then
+          GetNicePriority:=NiceToPrio(lEntry^.PendingNice)
+        else if (lEntry^.Tid<>0) and GetTidNice(lEntry^.Tid,lNice) then
+          GetNicePriority:=NiceToPrio(lNice);
+      pthread_mutex_unlock(@ThreadTidLock);
+    end;
+{$endif linux}
+{$endif has_schedparam}
+
+
+  function  CThreadSetPriority (threadHandle : TThreadID; Prio: longint): boolean; {-15..+15, 0=normal}
+{$ifdef has_schedparam}
+    var
+      lPolicy, lMin, lMax: longint;
+      lParam: sched_param;
+{$endif has_schedparam}
+    begin
       result:=false;
+{$ifdef has_schedparam}
+      if Prio<MinThreadPrio then
+        Prio:=MinThreadPrio
+      else if Prio>MaxThreadPrio then
+        Prio:=MaxThreadPrio;
+      if pthread_getschedparam(pthread_t(threadHandle),@lPolicy,@lParam)<>0 then
+        exit;
+{$ifdef linux}
+      if (lPolicy=SCHED_OTHER) or (lPolicy=SCHED_BATCH) or (lPolicy=SCHED_IDLE) then
+        exit(SetNicePriority(pthread_t(threadHandle),lPolicy,Prio));
+{$endif linux}
+      lMin:=sched_get_priority_min(lPolicy);
+      lMax:=sched_get_priority_max(lPolicy);
+      if (lMin=-1) or (lMax<=lMin) then
+        exit;
+      lParam.__sched_priority:=lMin+RoundDiv((Prio-MinThreadPrio)*(lMax-lMin),MaxThreadPrio-MinThreadPrio);
+      result:=pthread_setschedparam(pthread_t(threadHandle),lPolicy,@lParam)=0;
+{$endif has_schedparam}
     end;
 
 
   function  CThreadGetPriority (threadHandle : TThreadID): Integer;
+{$ifdef has_schedparam}
+    var
+      lPolicy, lMin, lMax: longint;
+      lParam: sched_param;
+{$endif has_schedparam}
     begin
-      {$Warning ThreadGetPriority needs to be implemented}
       result:=0;
+{$ifdef has_schedparam}
+      if pthread_getschedparam(pthread_t(threadHandle),@lPolicy,@lParam)<>0 then
+        exit;
+{$ifdef linux}
+      if lPolicy=SCHED_IDLE then
+        exit(MinThreadPrio);
+      if (lPolicy=SCHED_OTHER) or (lPolicy=SCHED_BATCH) then
+        exit(GetNicePriority(pthread_t(threadHandle)));
+{$endif linux}
+      lMin:=sched_get_priority_min(lPolicy);
+      lMax:=sched_get_priority_max(lPolicy);
+      if (lMin=-1) or (lMax<=lMin) then
+        exit;
+      result:=MinThreadPrio+RoundDiv((lParam.__sched_priority-lMin)*(MaxThreadPrio-MinThreadPrio),lMax-lMin);
+{$endif has_schedparam}
     end;
 
 
@@ -676,10 +1148,10 @@ type
      TPthreadMutex = pthread_mutex_t;
      Tbasiceventstate=record
          FCondVar: TPthreadCondition;
-{$if defined(Linux) and not defined(Android)}         
+{$if defined(Linux) and not defined(Android)}
          FAttr: pthread_condattr_t;
          FClockID: longint;
-{$ifend}        
+{$ifend}
          FEventSection: TPthreadMutex;
          FWaiters: longint;
          FIsSet,
@@ -698,33 +1170,33 @@ Const
 function IntBasicEventCreate(EventAttributes : Pointer; AManualReset,InitialState : Boolean;const Name : ansistring):pEventState;
 var
   MAttr : pthread_mutexattr_t;
-  res   : cint;  
-{$if defined(Linux) and not defined(Android)}  
+  res   : cint;
+{$if defined(Linux) and not defined(Android)}
   timespec: ttimespec;
-{$ifend}  
+{$ifend}
 begin
   new(plocaleventstate(result));
   plocaleventstate(result)^.FManualReset:=AManualReset;
   plocaleventstate(result)^.FWaiters:=0;
   plocaleventstate(result)^.FDestroying:=False;
   plocaleventstate(result)^.FIsSet:=InitialState;
-{$if defined(Linux) and not defined(Android)}  
+{$if defined(Linux) and not defined(Android)}
   res := pthread_condattr_init(@plocaleventstate(result)^.FAttr);
   if (res <> 0) then
   begin
     FreeMem(result);
-    fpc_threaderror;  
+    fpc_threaderror;
   end;
-  
+
   if clock_gettime(CLOCK_MONOTONIC_RAW, @timespec) = 0 then
   begin
     res := pthread_condattr_setclock(@plocaleventstate(result)^.FAttr, CLOCK_MONOTONIC_RAW);
   end
   else
   begin
-    res := -1; // No support for CLOCK_MONOTONIC_RAW   
+    res := -1; // No support for CLOCK_MONOTONIC_RAW
   end;
-  
+
   if (res = 0) then
   begin
     plocaleventstate(result)^.FClockID := CLOCK_MONOTONIC_RAW;
@@ -740,14 +1212,14 @@ begin
     begin
       pthread_condattr_destroy(@plocaleventstate(result)^.FAttr);
       FreeMem(result);
-      fpc_threaderror;  
-    end;    
-  end;  
+      fpc_threaderror;
+    end;
+  end;
 
   res := pthread_cond_init(@plocaleventstate(result)^.FCondVar, @plocaleventstate(result)^.FAttr);
   if (res <> 0) then
   begin
-    pthread_condattr_destroy(@plocaleventstate(result)^.FAttr);  
+    pthread_condattr_destroy(@plocaleventstate(result)^.FAttr);
     FreeMem(result);
     fpc_threaderror;
   end;
@@ -757,8 +1229,8 @@ begin
   begin
     FreeMem(result);
     fpc_threaderror;
-  end; 
-{$ifend} 
+  end;
+{$ifend}
 
   res:=pthread_mutexattr_init(@MAttr);
   if res=0 then
@@ -776,9 +1248,9 @@ begin
   if res <> 0 then
     begin
       pthread_cond_destroy(@plocaleventstate(result)^.FCondVar);
-{$if defined(Linux) and not defined(Android)}  
-      pthread_condattr_destroy(@plocaleventstate(result)^.FAttr);	
-{$ifend}      
+{$if defined(Linux) and not defined(Android)}
+      pthread_condattr_destroy(@plocaleventstate(result)^.FAttr);
+{$ifend}
       FreeMem(result);
       fpc_threaderror;
     end;
@@ -800,9 +1272,9 @@ begin
 
   { and clean up }
   pthread_cond_destroy(@plocaleventstate(state)^.Fcondvar);
-{$if defined(Linux) and not defined(Android)}  
-  pthread_condattr_destroy(@plocaleventstate(state)^.FAttr);	
-{$ifend}  
+{$if defined(Linux) and not defined(Android)}
+  pthread_condattr_destroy(@plocaleventstate(state)^.FAttr);
+{$ifend}
   pthread_mutex_destroy(@plocaleventstate(state)^.FEventSection);
   dispose(plocaleventstate(state));
 end;
@@ -843,7 +1315,7 @@ begin
       result := wrAbandoned;
       exit;
     end;
-  { not a regular inc() because it may happen simulatneously with the }
+  { not a regular inc() because it may happen simultaneously with the }
   { interlockeddecrement() at the end                                 }
   interlockedincrement(plocaleventstate(state)^.FWaiters);
 
@@ -877,10 +1349,10 @@ begin
         end;
       errres := 0;
       while (not plocaleventstate(state)^.FDestroying) and
-            (not plocaleventstate(state)^.FIsSet) and 
+            (not plocaleventstate(state)^.FIsSet) and
             (errres<>ESysETIMEDOUT) do
         errres := pthread_cond_timedwait(@plocaleventstate(state)^.Fcondvar,
-                                         @plocaleventstate(state)^.feventsection, 
+                                         @plocaleventstate(state)^.feventsection,
                                          @timespec);
     end;
 
@@ -916,12 +1388,33 @@ end;
 function intRTLEventCreate: PRTLEvent;
 
 var p:pintrtlevent;
+{$if defined(Linux) and not defined(Android)}
+    attr: pthread_condattr_t;
+    res: cint;
+{$ifend}
 
 begin
   new(p);
   if not assigned(p) then
     fpc_threaderror;
+{$if defined(Linux) and not defined(Android)}
+  { use CLOCK_MONOTONIC for the time out of intRTLEventWaitForTimeout, so it
+    is neither affected by changes of the system time nor by the year 2038
+    problem of a 32 bit time_t }
+  p^.clockid:=CLOCK_REALTIME;
+  if pthread_condattr_init(@attr)=0 then
+    begin
+      if pthread_condattr_setclock(@attr,CLOCK_MONOTONIC)=0 then
+        p^.clockid:=CLOCK_MONOTONIC;
+      res:=pthread_cond_init(@p^.condvar,@attr);
+      pthread_condattr_destroy(@attr);
+    end
+  else
+    res:=pthread_cond_init(@p^.condvar,nil);
+  if res<>0 then
+{$else}
   if pthread_cond_init(@p^.condvar, nil)<>0 then
+{$ifend}
     begin
       dispose(p);
       fpc_threaderror;
@@ -981,18 +1474,33 @@ begin
   pthread_mutex_unlock(@p^.mutex);
 end;
 
-procedure intRTLEventWaitForTimeout(AEvent: PRTLEvent;timeout : longint);
+function intRTLEventWaitForTimeout(AEvent: PRTLEvent;timeout : longint) : Boolean;
   var
     p : pintrtlevent;
     errres : cint;
     timespec : ttimespec;
+{$if not(defined(Linux) and not defined(Android))}
     tnow : timeval;
+{$ifend}
 
   begin
     p:=pintrtlevent(aevent);
+{$if defined(Linux) and not defined(Android)}
+    { the clock of the condition variable, see intRTLEventCreate }
+    if clock_gettime(p^.clockid,@timespec)<>0 then
+      begin
+        { should not happen: time out immediately }
+        timespec.tv_sec:=0;
+        timespec.tv_nsec:=0;
+        timeout:=0;
+      end;
+    timespec.tv_sec:=timespec.tv_sec+(timeout div 1000);
+    timespec.tv_nsec:=timespec.tv_nsec+(timeout mod 1000)*1000000;
+{$else}
     fpgettimeofday(@tnow,nil);
     timespec.tv_sec:=tnow.tv_sec+(timeout div 1000);
     timespec.tv_nsec:=(timeout mod 1000)*1000000 + tnow.tv_usec*1000;
+{$ifend}
     if timespec.tv_nsec >= 1000000000 then
     begin
       inc(timespec.tv_sec);
@@ -1000,11 +1508,14 @@ procedure intRTLEventWaitForTimeout(AEvent: PRTLEvent;timeout : longint);
     end;
     errres:=0;
     pthread_mutex_lock(@p^.mutex);
+    { 0 is returned for a wake up, ETIMEDOUT for the time out; stop on other
+      errors too (e.g. EINVAL for an invalid time), else this would loop forever }
     while (not p^.isset) and
-          (errres <> ESysETIMEDOUT) do
+          (errres = 0) do
       begin
         errres:=pthread_cond_timedwait(@p^.condvar, @p^.mutex, @timespec);
       end;
+    Result:=p^.isset;
     p^.isset:=false;
     pthread_mutex_unlock(@p^.mutex);
   end;
@@ -1026,6 +1537,8 @@ begin
   Result:=LoadPthreads;
 {$endif}
   ThreadID := TThreadID (pthread_self());
+  if Result and not SuspendedLockReady then
+    SuspendedLockReady:=pthread_mutex_init(@SuspendedLock,nil)=0;
 {$ifdef DEBUG_MT}
   Writeln('InitThreads : ',Result);
 {$endif DEBUG_MT}
@@ -1039,7 +1552,10 @@ begin
 {$ifndef dynpthreads}
   Result:=True;
 {$else}
-  Result:=UnloadPthreads;
+  // The library may already have been closed by an earlier call.
+  Result:=(PthreadDLL=NilHandle) or UnloadPthreads;
+  if Result then
+    PthreadDLL:=NilHandle;
 {$endif}
 end;
 
@@ -1086,6 +1602,7 @@ begin
     rtlEventResetEvent     :=@intrtlEventResetEvent;
     rtleventWaitForTimeout :=@intrtleventWaitForTimeout;
     rtleventWaitFor        :=@intrtleventWaitFor;
+    InitMultiThreading     :=@InitCTLS;
   end;
   SetThreadManager(CThreadManager);
 end;
@@ -1100,4 +1617,11 @@ initialization
     end;
   SetCThreadManager;
 finalization
+{$ifdef linux}
+  DoneTidEntries;
+{$endif linux}
+  if IsLibrary then
+    DoneCTLS;
+  // Release the dynamically loaded pthread library.
+  CDoneThreads;
 end.

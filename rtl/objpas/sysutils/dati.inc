@@ -57,6 +57,8 @@ function DateTimeToTimeStamp(DateTime: TDateTime): TTimeStamp;
 Var
   D : Double;
 begin
+  if not ((DateTime>=MinDateTime) and (DateTime<=MaxDateTime)) then
+    Raise EConvertError.CreateFmt(SInvalidDateTimeFloat,[DateTime]);
   D:=DateTime * Single(MSecsPerDay);
   if D<0 then
     D:=D-0.5
@@ -79,7 +81,7 @@ function MSecsToTimeStamp(MSecs: comp): TTimeStamp;
 
 var
   D1 : Int64;
-  
+
 begin
   D1:=Trunc(msecs);
   Result:=MSecsToTimeStamp(D1);
@@ -176,7 +178,7 @@ begin
     begin
     if Date>0 then
       Date:=Date+1/(msecsperday*2)
-    else  
+    else
       Date:=Date-1/(msecsperday*2);
     if Date>MaxDateTime then
       Date:=MaxDateTime;
@@ -335,7 +337,10 @@ end;
 
 function IsLeapYear(Year: Word): boolean;
 begin
-  Result := (Year mod 4 = 0) and ((Year mod 100 <> 0) or (Year mod 400 = 0));
+  If Year mod 100<>0 Then
+    Result:=(Year mod 4)=0
+  Else
+    Result:=(Year mod 16)=0;   { optimized version of (Year mod 400)=0 }
 end;
 
 {  DateToStr returns a string representation of Date using ShortDateFormat   }
@@ -455,7 +460,7 @@ begin
      if s[i] in ['0'..'9'] then
       s1 := s1 + s[i];
 
-     { space can be part of the shortdateformat, and is defaultly in slovak
+     { space can be part of the shortdateformat, and is by default in slovak
        windows, therefor it shouldn't be taken as separator (unless so specified)
        and ignored }
      if (Separator <> ' ') and (s[i] = ' ') then
@@ -490,7 +495,7 @@ begin
     begin
     FixErrorMsg(SInvalidDateFormat,s);
     Exit;
-    end; 
+    end;
   // Fill in values.
   getLocalTime(LocalTime);
   ly := LocalTime.Year;
@@ -629,10 +634,15 @@ var
         move(Src[0],Result[1],len*sizeOf(Char));
     end;
 
+    // An ASCII digit. Compared directly: testing a WideChar against the AnsiChar set ['0'..'9'] first
+    // converts it to the system code page, which can turn a character outside ASCII into a digit.
+    function IsDigit(aChar : Char) : Boolean; inline;
+    begin
+      Result := (aChar >= '0') and (aChar <= '9');
+    end;
+
    function SplitElements(out TimeValues: TTimeValues; out AmPm: Integer): Boolean;
    //Strict version. It does not allow #32 as Separator, it will treat it as whitespace always
-   const
-     Digits = ['0'..'9'];
    var
       Cur, Offset, ElemLen, Err, TimeIndex, FirstSignificantDigit: Integer;
       Value: Word;
@@ -651,23 +661,23 @@ var
      Offset := Cur;
      //First non-blank cannot be Separator or DecimalSeparator
      if (Cur > Len - 1) or (S[Cur] = Separator) or (S[Cur] = defs.Decimalseparator) then Exit;
-     DigitPending := (S[Cur] in Digits);
+     DigitPending := IsDigit(S[Cur]);
      While (Cur < Len) do
      begin
        //writeln;
        //writeln('Main While loop:  Cur = ',Cur,' S[Cur] = "',S[Cur],'" Len = ',Len);
        CurChar := S[Cur];
-       if CurChar in Digits then
+       if IsDigit(CurChar) then
        begin//Digits
          //HH, MM, SS, or Msec?
          //writeln('Digit');
          //Digits are only allowed after starting Am/PM or at beginning of string or after Separator
          //and TimeIndex must be <= tiMSec
-         //Uncomment "or (#32 = Separator)" and it will allllow #32 as separator
+         //Uncomment "or (#32 = Separator)" and it will allow #32 as separator
          if (not (DigitPending {or (#32 = Separator)})) or (TimeIndex > tiMSec) then Exit;
          OffSet := Cur;
          if (CurChar <> '0') then FirstSignificantDigit := OffSet else FirstSignificantDigit := -1;
-         while (Cur < Len -1) and (S[Cur + 1] in Digits) do
+         while (Cur < Len -1) and IsDigit(S[Cur + 1]) do
          begin
            //Mark first Digit that is not '0'
            if (FirstSignificantDigit = -1) and (S[Cur] <> '0') then FirstSignificantDigit := Cur;
@@ -716,7 +726,7 @@ var
          if (AmPm <> AMPM_None) or DigitPending then Exit;
          OffSet := Cur;
          while (Cur < Len -1) and (not (S[Cur + 1] in [Separator, #32, defs.DecimalSeparator]))
-           and not (S[Cur + 1] in Digits) do Inc(Cur);
+           and not IsDigit(S[Cur + 1]) do Inc(Cur);
          ElemLen := 1 + Cur - OffSet;
          //writeln('  S[Offset] = ',S[Offset], ' S[Cur] = ',S[Cur],' ElemLen = ',ElemLen,' -> ', StrPas(S + Offset, ElemLen));
          //writeln('  Cur = ',Cur);
@@ -855,33 +865,33 @@ begin
   TimeStr := '';
   DateTimeStr := Trim(DateTimeStr);
   if Length(DateTimeStr) = 0 then exit;
-  if (FS.DateSeparator = #32) and (FS.TimeSeparator = #32) and (Pos(#32, DateTimeStr) > 0) then 
+  if (FS.DateSeparator = #32) and (FS.TimeSeparator = #32) and (Pos(#32, DateTimeStr) > 0) then
     begin
     DateStr:=DateTimeStr;
     {
-      Assume a date: dd [mm [yy]]. 
-      Really fancy would be counting the number of whitespace occurrences and decide 
+      Assume a date: dd [mm [yy]].
+      Really fancy would be counting the number of whitespace occurrences and decide
       and split accordingly
     }
-    Exit(1); 
+    Exit(1);
     end;
   p:=1;
   //find separator
   if Pos(Space,FS.DateSeparator)=0 then
-    begin  
-    while (p<Length(DateTimeStr)) and (not (DateTimeStr[p+1] in WhiteSpace)) do 
+    begin
+    while (p<Length(DateTimeStr)) and (not (DateTimeStr[p+1] in WhiteSpace)) do
       Inc(p);
     end
   else
     begin
     p:=Pos(FS.TimeSeparator, DateTimeStr);
-    if (p<>0) then 
+    if (p<>0) then
       repeat
         Dec(p);
       until (p=0) or (DateTimeStr[p] in WhiteSpace);
     end;
   //Always fill DateStr, it eases the algorithm later
-  if (p=0) then 
+  if (p=0) then
     p:=Length(DateTimeStr);
   DateStr:=Copy(DateTimeStr,1,p);
   TimeStr:=Trim(Copy(DateTimeStr,p+1,MaxInt));
@@ -900,7 +910,7 @@ begin
       DateStr := '';
       end;
     end;
-end; 
+end;
 
 
 function StrToDateTime(const s: String; const FormatSettings : TFormatSettings): TDateTime;
@@ -909,7 +919,7 @@ var
   PartsFound: Integer;
 begin
   PartsFound := SplitDateTimeStr(S, FormatSettings, DateStr, TimeStr);
-  case PartsFound of  
+  case PartsFound of
     0: Result:=StrToDate('');
     1: if (Length(DateStr) > 0) then
          Result := StrToDate(DateStr, FormatSettings.ShortDateFormat,FormatSettings.DateSeparator)
@@ -949,13 +959,13 @@ end;
 
 {   DateTimeToString formats DateTime to the given format in FormatStr   }
 
-procedure DateTimeToString(out Result: string; const FormatStr: string; 
+procedure DateTimeToString(out Result: string; const FormatStr: string;
   const DateTime: TDateTime; Options : TFormatDateTimeOptions = []);
 begin
   DateTimeToString(Result, FormatStr, DateTime, DefaultFormatSettings, Options);
 end;
 
-procedure DateTimeToString(out Result: string; const FormatStr: string; const DateTime: TDateTime; 
+procedure DateTimeToString(out Result: string; const FormatStr: string; const DateTime: TDateTime;
   const FormatSettings: TFormatSettings; Options : TFormatDateTimeOptions = []);
 var
   ResultLen: integer;
@@ -1251,7 +1261,7 @@ var
                      Count := P - FormatCurrent;
                      StoreString(ConvertEraYearString(Count,Year,Month,Day));
                    end;
-                 prevlasttoken := lastformattoken;  
+                 prevlasttoken := lastformattoken;
                  lastformattoken:=token;
                end;
              'G':
@@ -1613,7 +1623,7 @@ begin
   Result:=0;
 end;
 
-function GetLocalTimeOffset(const DateTime: TDateTime; const InputIsUTC: Boolean; out Offset: Integer): Boolean;
+function GetLocalTimeOffset(const DateTime: TDateTime; const InputIsUTC: Boolean; out Offset: Integer; out isDST : Boolean): Boolean;
 begin
   Result:=False;
 end;
@@ -1624,9 +1634,21 @@ begin
 end;
 {$ENDIF}
 
-function GetLocalTimeOffset(const DateTime: TDateTime; const InputIsUTC: Boolean): Integer;
+function GetLocalTimeOffset(const DateTime: TDateTime; const InputIsUTC: Boolean; out Offset: Integer): Boolean;
+
+var
+  dst : Boolean;
+
 begin
-  if not GetLocalTimeOffset(DateTime, InputIsUTC, Result) then
+  Result:=GetLocalTimeOffset(DateTime,InputIsUTC,Offset,dst);
+end;
+
+
+function GetLocalTimeOffset(const DateTime: TDateTime; const InputIsUTC: Boolean): Integer;
+var
+  dst : Boolean;
+begin
+  if not GetLocalTimeOffset(DateTime, InputIsUTC, Result,dst) then
     Result:=GetLocalTimeOffset();
 end;
 

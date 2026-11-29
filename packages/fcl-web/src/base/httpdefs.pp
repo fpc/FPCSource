@@ -23,6 +23,7 @@
     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 }
 {$mode objfpc}
+{$modeswitch advancedrecords}
 {$H+}
 { $DEFINE CGIDEBUG}
 {$IFNDEF FPC_DOTTEDUNITS}
@@ -39,6 +40,10 @@ uses typinfo, Classes, Sysutils, httpprotocol, uriparser;
 
 const
   DefaultTimeOut = 15;
+  DefaultMaxBodySize = MaxInt;
+  DefaultMaxUploadFiles = 256;
+  DefaultMaxUploadFileSize = MaxInt;
+  DefaultMaxMimeParts = 10000;
   SFPWebSession  = 'FPWebSession'; // Cookie name for session.
 
 
@@ -166,27 +171,36 @@ type
   TCookie = class(TCollectionItem)
   private
     FHttpOnly: Boolean;
+    FMaxAge: Integer;
     FName: string;
+    FPartitioned: boolean;
     FSameSite: TSameSite;
     FValue: string;
     FPath: string;
     FDomain: string;
     FExpires: TDateTime;
     FSecure: Boolean;
+    procedure SetDomain(AValue: string);
+    procedure SetName(AValue: string);
+    procedure SetPath(AValue: string);
+    procedure SetValue(AValue: string);
   protected
+    class procedure CheckValue(const aProperty, aValue: String);
     Function GetAsString: string;
   public
     constructor Create(ACollection: TCollection); override;
     procedure Assign(Source: TPersistent); override;
     procedure Expire;
-    property Name: string read FName write FName;
-    property Value: string read FValue write FValue;
-    property Domain: string read FDomain write FDomain;
-    property Path: string read FPath write FPath;
+    property Name: string read FName write SetName;
+    property Value: string read FValue write SetValue;
+    property Domain: string read FDomain write SetDomain;
+    property Path: string read FPath write SetPath;
     property Expires: TDateTime read FExpires write FExpires;
+    property MaxAge : Integer Read FMaxAge Write FMaxAge;
     property Secure: Boolean read FSecure write FSecure;
     property HttpOnly: Boolean read FHttpOnly write FHttpOnly;
     property SameSite: TSameSite Read FSameSite Write FSameSite;
+    property Partitioned : boolean Read FPartitioned Write FPartitioned;
     Property AsString : String Read GetAsString;
   end;
 
@@ -199,6 +213,7 @@ type
     procedure SetCookie(Index: Integer; Value: TCookie);
   public
     function  Add: TCookie;
+    function AddFromString(S: String): TCookie;
     Function CookieByName(const AName : String) : TCookie;
     Function FindCookie(const AName : String): TCookie;
     Function IndexOfCookie(const AName : String) : Integer;
@@ -246,6 +261,9 @@ type
     Function GetTempUploadFileName(Const AName, AFileName : String; ASize : Int64): String;
     Procedure DeleteTempUploadedFiles; virtual;
   public
+    class var MaxUploadFiles : Word;
+    class var MaxUploadFileSize : Int64;
+  public
     Function First : TUploadedFile;
     Function Last : TUploadedFile;
     Function IndexOfFile(const AName : String) : Integer;
@@ -260,6 +278,7 @@ type
 
   TMimeItem = Class(TCollectionItem)
   private
+    FUploadAdded : Boolean;
     function GetData: String;
     procedure SetData(AValue: String);
   protected
@@ -270,12 +289,16 @@ type
     function CreateFile(Files: TUploadedFiles): TUploadedFile; virtual;
     Function ProcessHeader(Const AHeader,AValue : String) : Boolean; virtual;
     procedure SaveToFile(const AFileName: String); virtual;
+    // Write the data of the item to aStream
+    procedure SaveToStream(aStream: TStream); virtual;
     function GetIsFile: Boolean; virtual;
     // These must be implemented in descendents;
     function GetDataSize: Int64; virtual; abstract;
     function GetHeader(AIndex: Integer): String; virtual; abstract;
     Procedure SetHeader(AIndex: Integer; Const AValue: String); virtual; abstract;
   Public
+    // Deletes the local file of the item when it was not added to the uploaded files
+    Destructor Destroy; override;
     Procedure ProcessStreaming(const State: TContentStreamingState; const Buf; const Size: Integer); virtual; abstract;
     Procedure Process(Stream : TStream); virtual; abstract;
     Property RawData : TBytes Read FRawData Write FRawData;
@@ -297,6 +320,8 @@ type
     FFiles: TUploadedFiles;
     FPreamble: string;
     function GetP(AIndex : Integer): TMimeItem;
+    // Adds a part; raises a 413 EHTTP when MaxParts is reached
+    Function AddPart : TMimeItem;
   Protected
     Procedure CreateUploadFiles(Files : TUploadedFiles; Vars : TStrings); virtual;
     procedure FormSplit(var Cnt: RawByteString; const boundary: RawByteString); virtual;
@@ -306,6 +331,9 @@ type
     // ProcessStreamingMultiPart
     class function SupportsStreamingProcessing: Boolean; virtual;
     procedure SetBoundary(const AValue: string); virtual;
+  Public
+    // Maximum number of parts in a multipart body, 0 for no limit
+    class var MaxParts : Integer;
   Public
     Function First : TMimeItem;
     Function Last : TMimeItem;
@@ -325,6 +353,8 @@ type
     FCurrentItem: TMimeItem;
     FMimeEndFound: Boolean;
     FAtStart: Boolean;
+    FPreambleData: RawByteString;
+    FPreambleCount: SizeInt;
   protected
     procedure SetBoundary(const AValue: String); override;
     procedure ProcessStreamingMultiPart(const State: TContentStreamingState; const Buf; const Size: Integer); override;
@@ -344,14 +374,15 @@ type
     FQueryFields: TStrings;
     FCustomHeaders : TStringList;
     FContentDirty : Boolean;
+    class function CleanHeader(AValue: string): string;
     function GetCustomHeaders: TStringList;
     function GetSetField(AIndex: Integer): String;
     function GetSetFieldName(AIndex: Integer): String;
     procedure SetContentBytes(AValue: TBytes);
     procedure SetCookieFields(const AValue: TStrings);
     Function GetFieldCount : Integer;
-    Function GetContentLength : Integer;
-    Procedure SetContentLength(Value : Integer);
+    Function GetContentLength : Int64;
+    Procedure SetContentLength(Value : Int64);
     Function GetFieldOrigin(AIndex : Integer; Out H : THeader; Out V : THTTPVAriableType) : Boolean;
     Function GetServerPort : Word;
     Procedure SetServerPort(AValue : Word);
@@ -408,7 +439,7 @@ type
     property Connection: String Index Ord(hhConnection) Read GetHeaderValue Write SetHeaderValue;
     property ContentEncoding: String Index Ord(hhContentEncoding) Read GetHeaderValue Write SetHeaderValue;
     property ContentLanguage: String Index Ord(hhContentLanguage) Read GetHeaderValue Write SetHeaderValue;
-    property ContentLength: Integer Read GetContentLength Write SetContentLength; // Index 9
+    property ContentLength: Int64 Read GetContentLength Write SetContentLength; // Index 9
     property ContentType: String Index Ord(hhContentType) Read GetHeaderValue Write SetHeaderValue;
     property Date: String Index Ord(hhDate) Read GetHeaderValue Write SetHeaderValue;
     property Expires: String Index Ord(hhExpires) Read GetHeaderValue Write SetHeaderValue;
@@ -483,6 +514,8 @@ type
     FStreamingContent: TBytes;
     FStreamingContentRead: Integer;
     FOnStreamEncodingEvent: TOnStreamEncodingEvent;
+    FKeepUploadedFiles: Boolean;
+    FIsEarlyData: Boolean;
     function GetLocalPathPrefix: string;
     function GetFirstHeaderLine: String;
     function GetRP(const AParam : String): String;
@@ -513,20 +546,23 @@ type
     Procedure InitGetVars; virtual;
     Procedure InitContent(const AContent : String); deprecated 'use contentbytes';
 
-    procedure ProcessStreamingContent(const State: TContentStreamingState; const Buf; const Size: Integer); virtual;
+    procedure ProcessStreamingContent(const State: TContentStreamingState; const Buf; const Size: SizeInt); virtual;
     function DerriveStreamingContentType(): TStreamingContentType;
-    procedure ProcessStreamingURLEncoded(const State: TContentStreamingState; const Buf; const Size: Integer); virtual;
-    procedure ProcessStreamingMultiPart(const State: TContentStreamingState; const Buf; const Size: Integer); virtual;
+    procedure ProcessStreamingURLEncoded(const State: TContentStreamingState; const Buf; const Size: SizeInt); virtual;
+    procedure ProcessStreamingMultiPart(const State: TContentStreamingState; const Buf; const Size: SizeInt); virtual;
     // ProcessStreamingSetContent collects all data and stores it into Content
-    procedure ProcessStreamingSetContent(const State: TContentStreamingState; const Buf; const Size: Integer); virtual;
-    procedure HandleStreamingUnknownEncoding(const State: TContentStreamingState; const Buf; const Size: Integer);
+    procedure ProcessStreamingSetContent(const State: TContentStreamingState; const Buf; const Size: SizeInt); virtual;
+    procedure HandleStreamingUnknownEncoding(const State: TContentStreamingState; const Buf; const Size: SizeInt);
     Property ContentRead : Boolean Read FContentRead Write FContentRead;
   Public
     Type
       TConnectionIDAllocator = Procedure(out aID : String) of object;
     class var IDAllocator : TConnectionIDAllocator;
+    class var MaxBodySize : SizeInt;
   public
     Class Var DefaultRequestUploadDir : String;
+    // Initial value of KeepUploadedFiles
+    Class Var DefaultKeepUploadedFiles : Boolean;
     constructor Create; override;
     destructor destroy; override;
     Function GetNextPathInfo : String;
@@ -541,6 +577,10 @@ type
     Property QueryString : String Index Ord(hvQuery) read GetHTTPVariable Write SetHTTPVariable;
     Property HeaderLine : String read GetFirstHeaderLine;
     Property Files : TUploadedFiles Read FFiles;
+    // When False, the destructor deletes the local files of the uploaded files
+    Property KeepUploadedFiles : Boolean Read FKeepUploadedFiles Write FKeepUploadedFiles;
+    // True when the request arrived as TLS early data (0-RTT)
+    Property IsEarlyData : Boolean Read FIsEarlyData Write FIsEarlyData;
     Property HandleGetOnPost : Boolean Read FHandleGetOnPost Write FHandleGetOnPost;
     Property OnUnknownEncoding : TOnUnknownEncodingEvent Read FOnUnknownEncoding Write FOnUnknownEncoding;
     Property OnStreamEncodingEvent: TOnStreamEncodingEvent read FOnStreamEncodingEvent write FOnStreamEncodingEvent;
@@ -555,6 +595,18 @@ type
   end;
 
 
+  { THTTPServerEvent }
+
+  THTTPServerEvent = record
+    Id : string;
+    Data : Array of string;
+    Event : string;
+    Comment : string;
+    Retry : integer;
+    // Return formattted event message. Includes terminating newlines.
+    Function ToString : AnsiString;
+  end;
+
   { TResponse }
 
   TResponse = class(THttpHeader)
@@ -568,6 +620,7 @@ type
     FContentSent: Boolean;
     FRequest : TRequest;
     FCookies : TCookies;
+    FEventsStarted : Boolean;
     function GetContent: RawByteString;
     procedure SetContent(const AValue: RawByteString);
     procedure SetContents(AValue: TStrings);
@@ -579,12 +632,17 @@ type
     Procedure DoSendHeaders(Headers : TStrings); virtual; abstract;
     Procedure DoSendContent; virtual; abstract;
     Procedure CollectHeaders(Headers : TStrings); virtual;
+    procedure CheckServerEvents; virtual;
+    property EventsStarted : Boolean Read FEventsStarted;
   public
     constructor Create(ARequest : TRequest); overload;
     destructor destroy; override;
     Procedure SendContent;
     Procedure SendHeaders;
     Procedure SendResponse; // Delphi compatibility
+    procedure StartServerEvents; virtual;
+    Procedure SendServerEvent(const aEvent : THTTPServerEvent); virtual;
+    Procedure EndServerEvents; virtual;
     Procedure SendRedirect(const TargetURL:String);
     Function ToString: RTLstring; override;
     // Set Code and CodeText. Send content if aSend=True
@@ -610,7 +668,7 @@ type
     property Cookies: TCookies read FCookies;
     Property FreeContentStream : Boolean Read FFreeContentStream Write FFreeContentStream;
   end;
-  
+
   { TSessionVariable }
 
 
@@ -621,6 +679,8 @@ type
   TCustomSession = Class(TComponent)
   Private
     FOnSessionStateChange: TNotifyEvent;
+    FSameSitePolicy: TSameSite;
+    FSecureSession: Boolean;
     FSessionCookie: String;
     FSessionCookiePath: String;
     FStates: TSessionStates;
@@ -632,6 +692,8 @@ type
     // Can be overridden to provide custom behaviour.
     procedure SetSessionCookie(const AValue: String); virtual;
     procedure SetSessionCookiePath(const AValue: String); virtual;
+    // Check if the session ID is a valid ID: It must have the proper form, but does not need to exist.
+    function IsValidSessionID(const S: String): Boolean; virtual;
     // When called, generates a new GUID. Override to retrieve GUID from cookie/URL/...
     Function GetSessionID : String; virtual;
     // These must be overridden to actually store/retrieve variables.
@@ -647,6 +709,8 @@ type
     Procedure UpdateResponse(AResponse : TResponse); virtual; Abstract;
     // Remove variable from list of variables.
     Procedure RemoveVariable(const VariableName : String); virtual; abstract;
+    // Regenerate session ID (to rotate session, for example after login
+    procedure RegenerateSessionID(aResponse : TResponse); virtual;
     // Terminate session
     Procedure Terminate; virtual; abstract;
     // checks if session variable exists
@@ -665,6 +729,10 @@ type
     Property SessionState : TSessionStates Read FStates;
     // Called when state changes
     Property OnSessionStateChange : TNotifyEvent Read FOnSessionStateChange Write FOnSessionStateChange;
+    // Secure session ? If set, then the cookie will be marked 'secure', only usable in https.
+    Property SecureSession : Boolean Read FSecureSession Write FSecureSession default false;
+    // Same Site Policy: TSameSite
+    Property SameSitePolicy : TSameSite Read FSameSitePolicy Write FSameSitePolicy default ssLax;
   end;
 
   TRequestEvent = Procedure (Sender: TObject; ARequest : TRequest) of object;
@@ -686,8 +754,7 @@ type
   HTTPError = EHTTP;
   { CORS Support }
 
-  TCORSOption = (coAllowCredentials,   // Set Access-Control-Allow-Credentials header
-                 coEmptyDomainToOrigin // If allowedOrigins is empty, try to determine origin from request and echo that
+  TCORSOption = (coAllowCredentials   // Set Access-Control-Allow-Credentials header
                  );
   TCORSOptions = Set of TCORSOption;
 
@@ -711,8 +778,9 @@ type
     procedure SetAllowedMethods(const AValue: String);
   Public
     Constructor Create; virtual;
+    // Value for Access-Control-Allow-Origin: *, the request origin when AllowedOrigins lists it, or '' when it does not.
     function ResolvedCORSAllowedOrigins(aRequest: TRequest): String; virtual;
-    // Handle CORS headers. Returns TRUE if the full headers were added.
+    // Handle CORS headers. Returns TRUE if the full headers were added and response was sent.
     Function HandleRequest(aRequest: TRequest; aResponse: TResponse; aOptions : THandleCORSOptions = [hcDetect]) : Boolean; virtual;
     Procedure Assign(Source : TPersistent); override;
   Published
@@ -722,9 +790,9 @@ type
     Property Options : TCORSOptions Read FOptions Write FOptions;
     // Allowed methods
     Property AllowedMethods : String Read FAllowedMethods Write SetAllowedMethods;
-    // Domains that are allowed to use this RPC service
+    // Comma- or space-separated origins (scheme://host[:port]) or host names allowed to use this service; * allows any origin
     Property AllowedOrigins: String Read FAllowedOrigins  Write FAllowedOrigins;
-    // Domains that are allowed to use this RPC service
+    // Value of the Access-Control-Allow-Headers header
     Property AllowedHeaders: String Read FAllowedHeaders Write FAllowedHeaders;
     // Access-Control-Max-Age header value. Set to zero not to send the header
     Property MaxAge : Integer Read FMaxAge Write FMaxAge;
@@ -734,6 +802,14 @@ type
 Function HTTPDecode(const AStr: String): String;
 Function HTTPEncode(const AStr: String): String;
 Function IncludeHTTPPathDelimiter(const AStr: String): String;
+// Raise an exception with HTTP code 413
+Procedure PayloadTooLarge(const aMessage : string);
+{ Match origin aOrigin against aAllowed, a comma- or space-separated list.
+  Returns * when an entry is *, aOrigin when an entry equals it (case-insensitive)
+  or when an entry without a scheme equals its host or host:port, and '' otherwise. }
+Function MatchCORSOrigin(const aAllowed, aOrigin: String): String;
+// Add aName to the Vary header of aResponse unless it is listed there already.
+Procedure AddVaryHeader(aResponse: TResponse; const aName: String);
 
 Var
   // Default classes used when instantiating the collections.
@@ -769,9 +845,16 @@ Resourcestring
   SErrContentAlreadySent        = 'HTTP Response content was already sent';
   SErrHeadersAlreadySent        = 'HTTP headers were already sent';
   SErrInternalUploadedFileError = 'Internal uploaded file configuration error';
+  SErrTooManyMimeParts          = 'Too many parts in multipart content';
   SErrNoSuchUploadedFile        = 'No such uploaded file : "%s"';
   SErrUnknownCookie             = 'Unknown cookie: "%s"';
   SErrNoRequestMethod           = 'No REQUEST_METHOD passed from server.';
+  SErrServerEventsNotSupported  = 'Server events not supported';
+  SErrCannotStartServerEventsWrongStatus = 'Cannot start server event stream: Status is not 200';
+  SErrCannotStartServerEventsHaveContents = 'Cannot start server event stream: Content already set';
+  SErrCannotStartServerEventsWrongContentType = 'Cannot start server event stream: Content-Type is not text/event-stream';
+  SErrCannotStartServerEventsWrongContentLength = 'Cannot start server event stream: Content-Length is nonzero';
+  SErrCannotStartServerEventsWrongConnection = 'Cannot start server event stream: Connection header is not close';
 
 const
    hexTable = '0123456789ABCDEF';
@@ -816,6 +899,98 @@ begin
   Result:={$IFDEF FPC_DOTTEDUNITS}FpWeb.Http.Protocol{$ELSE}httpProtocol{$ENDIF}.IncludeHTTPPathDelimiter(AStr);
 end;
 
+Procedure PayloadTooLarge(const aMessage : string);
+var
+  Err : EHTTP;
+begin
+  Err:=EHTTP.Create(aMessage);
+  Err.StatusCode:=413;
+  Err.StatusText:='PAYLOAD TOO LARGE';
+  Raise Err;
+end;
+
+// A file name in aDir: aPrefix, 32 random hexadecimal digits and '.tmp'
+Function RandomTempFileName(const aDir, aPrefix: String): String;
+
+var
+  lGUID : TGUID;
+  lHex : String;
+
+begin
+  CreateGUID(lGUID);
+  lHex:=GUIDToString(lGUID);
+  lHex:=StringReplace(Copy(lHex,2,Length(lHex)-2),'-','',[rfReplaceAll]);
+  Result:=IncludeTrailingPathDelimiter(aDir)+aPrefix+lHex+'.tmp';
+end;
+
+
+// Creates a new file for an upload, named by aFiles (in GetTempDir if aFiles is Nil); tries another name when it exists
+Function CreateTempUploadFile(aFiles: TUploadedFiles; const aName, aFileName: String; aSize: Int64;
+  out aLocalFileName: String): TFileStream;
+
+const
+  MaxAttempts = 10;
+
+var
+  lAttempt : Integer;
+
+begin
+  Result:=Nil;
+  lAttempt:=0;
+  repeat
+    Inc(lAttempt);
+    if Assigned(aFiles) then
+      aLocalFileName:=aFiles.GetTempUploadFileName(aName,aFileName,aSize)
+    else
+      aLocalFileName:=RandomTempFileName(GetTempDir,'CGI');
+    try
+      Result:=TFileStream.Create(aLocalFileName,fmCreate or fmExclusive,&600);
+    except
+      on EFCreateError do
+        if lAttempt>=MaxAttempts then
+          Raise;
+    end;
+  until Assigned(Result);
+end;
+
+
+// The next word of a MIME header line S, starting at aPos; aPos is moved past the word
+Function GetMimeHeaderWord(const S: RawByteString; var aPos: SizeInt): RawByteString;
+
+var
+  lLen, lCount : SizeInt;
+  lQuoted : Boolean;
+  C : AnsiChar;
+
+begin
+  Result:='';
+  lLen:=Length(S);
+  if aPos>lLen then
+    Exit;
+  SetLength(Result,lLen-aPos+1);
+  lCount:=0;
+  lQuoted:=False;
+  while aPos<=lLen do
+    begin
+    C:=S[aPos];
+    Inc(aPos);
+    if (C='"') then
+      lQuoted:=Not lQuoted
+    else
+      begin
+      if not (C in [' ','=',';',':']) or lQuoted then
+        begin
+        Inc(lCount);
+        Result[lCount]:=C;
+        end;
+      if (C in [';',':','=']) and (not lQuoted) then
+        Break;
+      end;
+    end;
+  SetLength(Result,lCount);
+end;
+
+
 { -------------------------------------------------------------------
   THTTPMimeItem, default used by TRequest to process Multipart-encoded data.
   -------------------------------------------------------------------}
@@ -830,6 +1005,7 @@ Type
     FBuffer: string;
     FStream: TStream;
     FDataSize: Int64;
+    FRawCount: SizeInt;
   protected
     Procedure SetHeader(AIndex: Integer; Const AValue: String); override;
     function GetDataSize: Int64; override;
@@ -861,114 +1037,124 @@ end;
 procedure TStreamingMimeItems.ProcessStreamingMultiPart(const State: TContentStreamingState; const Buf; const Size: Integer);
 
 Const
-   DashDash : AnsiString = '--';
-   CRLFDashDash : AnsiString = #13#10'--';
+  DashDash : RawByteString = '--';
+  CRLF : RawByteString = #13#10;
 
 var
-  bl: SizeInt;
-  p: SizeInt;
-  BufEnd: SizeInt;
-  LeadingLineEndMissing: Boolean;
-  Bound,EndBound : RawByteString;
-  Sep : AnsiString;
+  lDelim : RawByteString;
+  lDelimLen, lLen, lAvail, P : SizeInt;
+
+  // Address of the byte at FBufferCount
+  function Current : PAnsiChar;
+  begin
+    Result:=PAnsiChar(FBuffer)+FBufferCount-1;
+  end;
+
+  // Passes aCount bytes from FBufferCount on to the current part, or to the preamble before the first part
+  procedure Flush(aCount : SizeInt; aState : TContentStreamingState);
+  begin
+    if Assigned(FCurrentItem) then
+      FCurrentItem.ProcessStreaming(aState,Current^,aCount)
+    else if FAtStart and (aCount>0) then
+      begin
+      if FPreambleCount+aCount>Length(FPreambleData) then
+        SetLength(FPreambleData,2*(FPreambleCount+aCount));
+      System.Move(Current^,FPreambleData[FPreambleCount+1],aCount);
+      Inc(FPreambleCount,aCount);
+      end;
+    Inc(FBufferCount,aCount);
+  end;
 
 begin
-  // The length of the boundary, including the leading CR/LF, '--' and trailing '--' or
-  // CR/LF.
   {$IF SIZEOF(CHAR)=2}
-    Bound:=UTF8Encode(Boundary);
-    EndBound:=UTF8Encode('--'+Boundary);
+  lDelim:=CRLF+DashDash+UTF8Encode(Boundary);
   {$ELSE}
-    Bound:=Boundary;
-    EndBound:='--'+Boundary;
+  lDelim:=CRLF+DashDash+Boundary;
   {$ENDIF}
-  bl := Length(Bound)+6;
-  LeadingLineEndMissing:=False;
+  lDelimLen:=Length(lDelim);
   if State=cssStart then
     begin
-    FMimeEndFound := False;
-    FAtStart := True;
+    FMimeEndFound:=False;
+    FAtStart:=True;
+    FCurrentItem:=Nil;
+    FPreambleData:='';
+    FPreambleCount:=0;
+    // The first delimiter may be at the very start of the content, without CR/LF
+    FBuffer:=CRLF;
+    FBufferCount:=1;
     end;
-
-  // Allocate enough memory to hold the buffer-size, and the lenght of the
-  // boundary (bl). To be able to find a boundary-string at which is divided between
-  // two calls to this function, the last bl-amount of characters at the end of
-  // the buffer, are stored to be handled in the next call to this function.
-  SetLength(FBuffer, Size+bl);
-  if Size > 0 then
-    System.Move(Buf, FBuffer[FBufferCount+1], Size);
-
-  BufEnd := FBufferCount+1+Size;
-
-  FBufferCount := 1;
-  repeat
-  if FAtStart and CompareMem(@FBuffer[1], PAnsiChar(EndBound), Length(Bound)+2) then
+  if FMimeEndFound then
+    Exit;
+  if Size>0 then
     begin
-    // Sometimes a mime-message (mistakenly) does not start with CR/LF.
-    p := 1;
-    LeadingLineEndMissing := True;
-    end
-  else
-    p := Pos(CRLFDashDash+Bound, FBuffer, FBufferCount);
-  if (P > 0) and (P < Size) then
+    lLen:=Length(FBuffer);
+    SetLength(FBuffer,lLen+Size);
+    System.Move(Buf,FBuffer[lLen+1],Size);
+    end;
+  while not FMimeEndFound do
     begin
+    P:=Pos(lDelim,FBuffer,FBufferCount);
+    if P=0 then
+      begin
+      // Keep what may be the start of a delimiter
+      lAvail:=Length(FBuffer)-FBufferCount+1;
+      if State<>cssEnd then
+        Dec(lAvail,lDelimLen-1);
+      if lAvail>0 then
+        Flush(lAvail,cssData);
+      Break;
+      end;
+    if (P+lDelimLen+1>Length(FBuffer)) and (State<>cssEnd) then
+      begin
+      // The two bytes after the delimiter are not there yet
+      Flush(P-FBufferCount,cssData);
+      Break;
+      end;
     if Assigned(FCurrentItem) then
       begin
-      FCurrentItem.ProcessStreaming(cssEnd, FBuffer[FBufferCount], P-FBufferCount);
-      FCurrentItem := Nil;
+      Flush(P-FBufferCount,cssEnd);
+      FCurrentItem:=Nil;
       end
     else
       begin
-      if FAtStart and (P > 1) then
+      Flush(P-FBufferCount,cssData);
+      if FAtStart then
         begin
-        // Add the preamble to the content
+        // Without the CR/LF added at the start
         {$IF SIZEOF(CHAR)=2}
-        FPreamble := UTF8Decode(Copy(FBuffer, FBufferCount, P-1));
+        FPreamble:=UTF8Decode(Copy(FPreambleData,3,FPreambleCount-2));
         {$ELSE}
-        FPreamble := Copy(FBuffer, FBufferCount, P-1);
+        FPreamble:=Copy(FPreambleData,3,FPreambleCount-2);
         {$ENDIF}
+        FPreambleData:='';
+        FAtStart:=False;
         end;
       end;
-    FAtStart := False;
-    Inc(P, bl);
-    if LeadingLineEndMissing then
-      begin
-      Dec(P, 2);
-      LeadingLineEndMissing := False;
-      end;
-    FBufferCount := P;
-    Sep:=Copy(FBuffer,p-2,2);
-    if (Sep=DashDash) then
-      FMimeEndFound := True;
-    end;
-  if not Assigned(FCurrentItem) and not FMimeEndFound then
-    begin
-    FCurrentItem := Add as TMimeItem;
-    FCurrentItem.ProcessStreaming(cssStart, FBuffer[p], 0)
-    end
-  until (P < 1) or FMimeEndFound;
-
-  if Assigned(FCurrentItem) then
-    begin
-    if state<>cssEnd then
-      begin
-      // Call FCurrentItem.ProcessStreaming with the current buffer, excluding
-      // the last bl bytes. Keep those at the start of FBuffer, to be handled
-      // in the next call to this function.
-      FCurrentItem.ProcessStreaming(cssData, FBuffer[FBufferCount], BufEnd-FBufferCount-bl);
-      System.Move(FBuffer[BufEnd-bl], FBuffer[1], bl);
-      FBufferCount := bl;
-      end
+    FBufferCount:=P+lDelimLen;
+    if Copy(FBuffer,FBufferCount,2)=DashDash then
+      FMimeEndFound:=True
     else
       begin
-      // This function won't be called again. Call FCurrentItem.ProcessStreaming
-      // with the complete remaining buffer.
-      FCurrentItem.ProcessStreaming(cssEnd, FBuffer[FBufferCount], BufEnd-FBufferCount+bl);
-      FBufferCount := 0;
+      Inc(FBufferCount,2);
+      FCurrentItem:=AddPart;
+      FCurrentItem.ProcessStreaming(cssStart,Current^,0);
       end;
+    end;
+  if (State=cssEnd) and Assigned(FCurrentItem) then
+    begin
+    FCurrentItem.ProcessStreaming(cssEnd,Current^,0);
+    FCurrentItem:=Nil;
+    end;
+  if FMimeEndFound or (State=cssEnd) then
+    begin
+    FBuffer:='';
+    FBufferCount:=1;
     end
-  else
-    FBufferCount := 0;
+  else if FBufferCount>1 then
+    begin
+    System.Delete(FBuffer,1,FBufferCount-1);
+    FBufferCount:=1;
+    end;
 end;
 
 class function TStreamingMimeItems.SupportsStreamingProcessing: Boolean;
@@ -982,6 +1168,90 @@ begin
     Raise Exception.Create('It is not possible to adapt the binary when the evaluation of streaming data has already been started.');
   inherited SetBoundary(AValue);
 end;
+
+function MatchCORSOrigin(const aAllowed, aOrigin: String): String;
+
+const
+  cSeparators = [',',' ',#9];
+
+var
+  lOrigin, lHostPort, lHost, lEntry: String;
+  lStart, lPos, lLen: Integer;
+
+begin
+  Result:='';
+  lOrigin:=Trim(aOrigin);
+  lHostPort:='';
+  lHost:='';
+  lPos:=Pos('://',lOrigin);
+  if lPos>0 then
+    begin
+    lHostPort:=Copy(lOrigin,lPos+3,MaxInt);
+    lPos:=Pos('/',lHostPort);
+    if lPos>0 then
+      SetLength(lHostPort,lPos-1);
+    if (lHostPort<>'') and (lHostPort[1]='[') then
+      lHost:=Copy(lHostPort,1,Pos(']',lHostPort))
+    else
+      begin
+      lPos:=Pos(':',lHostPort);
+      if lPos>0 then
+        lHost:=Copy(lHostPort,1,lPos-1)
+      else
+        lHost:=lHostPort;
+      end;
+    end;
+  lLen:=Length(aAllowed);
+  lPos:=1;
+  while lPos<=lLen do
+    begin
+    while (lPos<=lLen) and (aAllowed[lPos] in cSeparators) do
+      Inc(lPos);
+    lStart:=lPos;
+    while (lPos<=lLen) and not (aAllowed[lPos] in cSeparators) do
+      Inc(lPos);
+    lEntry:=Copy(aAllowed,lStart,lPos-lStart);
+    if (Length(lEntry)>1) and (lEntry[Length(lEntry)]='/') then
+      SetLength(lEntry,Length(lEntry)-1);
+    if lEntry='*' then
+      Exit('*');
+    if (lEntry='') or (lOrigin='') then
+      Continue;
+    if SameText(lEntry,lOrigin) then
+      Result:=lOrigin
+    else if (Pos('://',lEntry)=0) and (lHost<>'')
+            and (SameText(lEntry,lHost) or SameText(lEntry,lHostPort)) then
+      Result:=lOrigin;
+    end;
+end;
+
+
+procedure AddVaryHeader(aResponse: TResponse; const aName: String);
+
+var
+  lVary, lItem: String;
+  lStart, lPos, lLen: Integer;
+
+begin
+  lVary:=aResponse.GetHeader(hhVary);
+  lLen:=Length(lVary);
+  lPos:=1;
+  while lPos<=lLen do
+    begin
+    lStart:=lPos;
+    while (lPos<=lLen) and (lVary[lPos]<>',') do
+      Inc(lPos);
+    lItem:=Trim(Copy(lVary,lStart,lPos-lStart));
+    if (lItem='*') or SameText(lItem,aName) then
+      Exit;
+    Inc(lPos);
+    end;
+  if Trim(lVary)='' then
+    aResponse.SetHeader(hhVary,aName)
+  else
+    aResponse.SetHeader(hhVary,lVary+', '+aName);
+end;
+
 
 { TCORSSupport }
 
@@ -998,7 +1268,8 @@ end;
 
 constructor TCORSSupport.Create;
 begin
-  FOptions:=[coAllowCredentials,coEmptyDomainToOrigin];
+  // Do not allow credentials by default. It is a security leak.
+  FOptions:=[];
   AllowedHeaders:=DefaultAllowedHeaders;
   AllowedOrigins:=DefaultAllowedOrigins;
   AllowedMethods:=DefaultAllowedMethods;
@@ -1025,59 +1296,46 @@ end;
 
 function TCORSSupport.ResolvedCORSAllowedOrigins(aRequest : TRequest): String;
 
-Var
-  URl : String;
-  uri : TURI;
-
 begin
-  Result:=FAllowedOrigins;
-  if Result='' then
-    begin
-    // Sent with CORS request
-    Result:=aRequest.GetCustomHeader('Origin');
-    if (Result='') and (coEmptyDomainToOrigin in Options) then
-      begin
-      // Fallback
-      URL:=aRequest.Referer;
-      if (URL<>'') then
-        begin
-        uri:=ParseURI(URL,'http',0);
-        Result:=Format('%s://%s',[URI.Protocol,URI.Host]);
-        if (URI.Port<>0) then
-          Result:=Result+':'+IntToStr(URI.Port);
-        end;
-      end;
-    end;
-  if Result='' then
-    Result:='*';
+  if Trim(FAllowedOrigins)='' then
+    Exit('*');
+  Result:=MatchCORSOrigin(FAllowedOrigins,Trim(aRequest.GetCustomHeader('Origin')));
 end;
+
 
 function TCORSSupport.HandleRequest(aRequest: TRequest; aResponse: TResponse; aOptions: THandleCORSOptions): Boolean;
 
 Var
   Full : Boolean;
+  lOrigin : String;
 
 begin
   Result:=False;
   if Not Enabled then
     exit;
   Full:=(hcFull in aOptions) or ((hcDetect in aOptions) and SameText(aRequest.Method,'OPTIONS'));
+  lOrigin:=ResolvedCORSAllowedOrigins(aRequest);
   With aResponse do
     begin
-    SetCustomHeader('Access-Control-Allow-Origin',ResolvedCORSAllowedOrigins(aRequest));
-    if (coAllowCredentials in Options) then
-      SetCustomHeader('Access-Control-Allow-Credentials','true');
-    if Full then
+    if lOrigin<>'*' then
+      AddVaryHeader(aResponse,'Origin');
+    if lOrigin<>'' then
       begin
-      SetCustomHeader('Access-Control-Allow-Methods',AllowedMethods);
-      SetCustomHeader('Access-Control-Allow-Headers',AllowedHeaders);
-      if MaxAge>0 then
-        SetCustomHeader('Access-Control-Max-Age',IntToStr(MaxAge));
-      if (hcSend in aOptions) then
+      SetCustomHeader('Access-Control-Allow-Origin',lOrigin);
+      if (coAllowCredentials in Options) then
+        SetCustomHeader('Access-Control-Allow-Credentials','true');
+      if Full then
         begin
-        SetStatus(200,True);
-        Result:=True;
+        SetCustomHeader('Access-Control-Allow-Methods',AllowedMethods);
+        SetCustomHeader('Access-Control-Allow-Headers',AllowedHeaders);
+        if MaxAge>0 then
+          SetCustomHeader('Access-Control-Max-Age',IntToStr(MaxAge));
         end;
+      end;
+    if Full and (hcSend in aOptions) then
+      begin
+      SetStatus(200,True);
+      Result:=True;
       end;
     end;
 end;
@@ -1117,79 +1375,45 @@ procedure THTTPMimeItem.Process(Stream: TStream);
 const
   CRLF : RawByteString = #13#10;
 
-  Function GetLine(Var S : RawByteString) : RawByteString;
-
-  Var
-    P : Integer;
-
-  begin
-    P:=Pos(CRLF,S);
-    If (P<>0) then
-      begin
-      Result:=Copy(S,1,P-1);
-      Delete(S,1,P+1);
-      end;
-  end;
-
-  Function GetWord(Var S : RawByteString) : RawByteString;
-
-  Var
-    I,len : Integer;
-    Quoted : Boolean;
-    C : Char;
-
-  begin
-    len:=length(S);
-    quoted:=false;
-    Result:='';
-    for i:=1 to len do
-      Begin
-      c:=S[i];
-      if (c='"') then
-        Quoted:=Not Quoted
-      else
-        begin
-        if not (c in [' ','=',';',':']) or Quoted then
-          Result:=Result+C;
-        if (c in [';',':','=']) and (not quoted) then
-          begin
-          Delete(S,1,I);
-          Exit;
-          end;
-        end;
-      end;
-     S:='';
-  end;
-
 Var
   Line : RawByteString;
-  len : integer;
+  len : SizeInt;
   D,S : RawBytestring;
   B : TBytes;
+  lPos, lEnd, lWordPos : SizeInt;
 
 begin
+  D:='';
+  B:=[];
   {$ifdef CGIDEBUG}SendMethodEnter('THTTPMimeItem.Process');{$ENDIF}
   SetLength(D,Stream.Size);
-  Stream.ReadBuffer(D[1],Stream.Size);
-  Line:=GetLine(D);
-  While (Line<>'') do
-    begin
+  if Length(D)>0 then
+    Stream.ReadBuffer(D[1],Length(D));
+  lPos:=1;
+  Repeat
+    lEnd:=Pos(CRLF,D,lPos);
+    if lEnd=0 then
+      Break;
+    Line:=Copy(D,lPos,lEnd-lPos);
+    lPos:=lEnd+2;
+    if Line='' then
+      Break;
     {$ifdef CGIDEBUG}SendDebug('Process data line: '+line);{$ENDIF}
-    S:=GetWord(Line);
+    lWordPos:=1;
+    S:=GetMimeHeaderWord(Line,lWordPos);
     While (S<>'') do
       begin
-      ProcessHeader(lowercase(S),GetWord(Line));
-      S:=GetWord(Line);
+      ProcessHeader(lowercase(S),GetMimeHeaderWord(Line,lWordPos));
+      S:=GetMimeHeaderWord(Line,lWordPos);
       end;
-    Line:=GetLine(D);
-    end;
-  // Now D contains the rest of the data, plus a CR/LF. Strip the CR/LF
-  Len:=Length(D);
+  until False;
+  // The data from lPos on ends with a CR/LF. Strip the CR/LF
+  Len:=Length(D)-lPos+1;
   If (len>2) then
     begin
     FDataSize := Len-2;
     SetLength(B,FDataSize);
-    Move(D[1],B[0],FDataSize);
+    Move(D[lPos],B[0],FDataSize);
     RawData:=B;
     end
   else
@@ -1199,55 +1423,9 @@ end;
 
 procedure THTTPMimeItem.ProcessStreaming(const State: TContentStreamingState; const Buf; const Size: Integer);
 
-  Function GetLine(Var S : String) : String;
-
-  Var
-    P : Integer;
-
-  begin
-    P:=Pos(#13#10,S);
-    If (P<>0) then
-      begin
-      Result:=Copy(S,1,P-1);
-      Delete(S,1,P+1);
-      end;
-  end;
-
-  Function GetWord(Var S : String) : String;
-
-  Var
-    I,len : Integer;
-    Quoted : Boolean;
-    C : Char;
-
-  begin
-    len:=length(S);
-    quoted:=false;
-    Result:='';
-    for i:=1 to len do
-      Begin
-      c:=S[i];
-      if (c='"') then
-        Quoted:=Not Quoted
-      else
-        begin
-        if not (c in [' ','=',';',':']) or Quoted then
-          Result:=Result+C;
-        if (c in [';',':','=']) and (not quoted) then
-          begin
-          Delete(S,1,I);
-          Exit;
-          end;
-        end;
-      end;
-     S:='';
-  end;
-
   procedure AddData(const Buf; Size: SizeInt);
   var
-    S: string;
     i: SizeInt;
-    Files: TUploadedFiles;
   begin
     if Size > 0 then
       begin
@@ -1256,12 +1434,7 @@ procedure THTTPMimeItem.ProcessStreaming(const State: TContentStreamingState; co
         // Stream directly to file
         if not Assigned(FStream) then
           begin
-          Files := (Collection as TMimeItems).Files;
-          if Assigned(Files) then
-            FLocalFilename := Files.GetTempUploadFileName(Name, FileName, -1)
-          else
-            FLocalFilename := GetTempFileName('', '');
-          FStream := TFileStream.Create(FLocalFilename, fmCreate);
+          FStream := CreateTempUploadFile((Collection as TMimeItems).Files, Name, FileName, -1, FLocalFilename);
           FDataSize := 0;
           end;
 
@@ -1270,17 +1443,17 @@ procedure THTTPMimeItem.ProcessStreaming(const State: TContentStreamingState; co
         end
       else
         begin
-        S := Data;
-        i := Length(S);
-        SetLength(S, i+Size);
-        Move(Buf, S[i+1], Size);
-        Data := S;
+        i := FRawCount+Size;
+        if i>Length(FRawData) then
+          SetLength(FRawData, 2*i);
+        Move(Buf, FRawData[FRawCount], Size);
+        FRawCount := i;
         end;
       end;
   end;
 
 var
-  i: SizeInt;
+  i, lPos, lEnd, lWordPos: SizeInt;
   Line, S: string;
 begin
   if not FHeadersProcessed then
@@ -1292,26 +1465,36 @@ begin
       Move(Buf, FBuffer[i+1], Size);
       if Copy(FBuffer, 1, 2) = #13#10 then
         i := 3
+      else if i>3 then
+        i := Pos(#13#10#13#10, FBuffer, i-2)+4
       else
         i := Pos(#13#10#13#10, FBuffer)+4;
       if i <> 4 then
         begin
         // The full headers are in the buffer now.
-        Line:=GetLine(FBuffer);
-        While (Line<>'') do
-          begin
+        lPos:=1;
+        Repeat
+          lEnd:=Pos(#13#10,FBuffer,lPos);
+          if lEnd=0 then
+            Break;
+          Line:=Copy(FBuffer,lPos,lEnd-lPos);
+          lPos:=lEnd+2;
+          if Line='' then
+            Break;
           {$ifdef CGIDEBUG}SendDebug('Process data line: '+line);{$ENDIF}
-          S:=GetWord(Line);
+          lWordPos:=1;
+          S:=GetMimeHeaderWord(Line,lWordPos);
           While (S<>'') do
             begin
-            ProcessHeader(lowercase(S),GetWord(Line));
-            S:=GetWord(Line);
+            ProcessHeader(lowercase(S),GetMimeHeaderWord(Line,lWordPos));
+            S:=GetMimeHeaderWord(Line,lWordPos);
             end;
-          Line:=GetLine(FBuffer);
-          end;
+        until False;
         FHeadersProcessed := True;
 
-        AddData(FBuffer[1], Length(FBuffer));
+        if lPos<=Length(FBuffer) then
+          AddData(FBuffer[lPos], Length(FBuffer)-lPos+1);
+        FBuffer:='';
         end;
       end;
     end
@@ -1321,7 +1504,9 @@ begin
   if State=cssEnd then
     begin
     if GetIsFile then
-      FreeAndNil(FStream);
+      FreeAndNil(FStream)
+    else
+      SetLength(FRawData, FRawCount);
     end;
 end;
 
@@ -1351,12 +1536,12 @@ begin
   Inc(Result,Ord(FVariables[hvCookie]<>''));
 end;
 
-function THTTPHeader.GetContentLength: Integer;
+function THTTPHeader.GetContentLength: Int64;
 begin
-  Result:=StrToIntDef(GetHeader(hhContentLength),0);
+  Result:=StrToInt64Def(GetHeader(hhContentLength),0);
 end;
 
-procedure THTTPHeader.SetContentLength(Value: Integer);
+procedure THTTPHeader.SetContentLength(Value: Int64);
 begin
   SetHeader(hhContentLength,IntToStr(Value));
 end;
@@ -1434,7 +1619,7 @@ procedure THTTPHeader.SetServerPort(AValue: Word);
 begin
   SetHTTPVariable(hvServerPort,IntToStr(AValue));
 end;
-    
+
 function THTTPHeader.GetSetFieldValue(Index: Integer): String;
 
 Var
@@ -1763,7 +1948,7 @@ procedure THTTPHeader.ParseCookies;
 Var
   P : Integer;
   S,C : String;
-  
+
 begin
 {$ifdef cgidebug}  SendMethodEnter('Parsecookies');{$endif}
   FCookieFields.Clear;
@@ -1821,10 +2006,28 @@ begin
   Result:=FFields[AHeader];
 end;
 
+class function THTTPHeader.CleanHeader(AValue : string) : string;
+// Clean up header value: no CR/LF or NULL.
+
+var
+  P : PChar;
+  I : Integer;
+begin
+  Result:=aValue;
+  UniqueString(Result);
+  P:=PChar(Result);
+  For I:=1 to Length(Result) do
+    begin
+    if P^ in [#0,#10,#13] then
+      P^:=' ';
+    inc(P);
+    end;
+end;
+
 procedure THTTPHeader.SetHeader(AHeader: THeader; const AValue: String);
 begin
 //  Touch(GetEnumName(TypeInfo(THEader),ORd(AHeader))+'='+AValue);
-  FFields[AHeader]:=AValue;
+  FFields[AHeader]:=CleanHeader(AValue);
 end;
 
 
@@ -1848,6 +2051,8 @@ begin
     hvSetCookie : Result:=HeaderSetCookie;
     hvCookie : Result:=HeaderCookie;
     hvXRequestedWith : Result:=HeaderXRequestedWith;
+  else
+    Result:='';
   end;
 end;
 
@@ -1873,11 +2078,14 @@ begin
 end;
 
 procedure THTTPHeader.SetCustomHeader(const Name, Value: String);
+var
+  lValue : String;
 begin
+  lValue:=CleanHeader(Value);
   if GetCustomHeader(Name) = '' then
-    CustomHeaders.Add(Name + '=' + Value)
+    CustomHeaders.Add(Name + '=' + lValue)
   else
-    CustomHeaders.Values[Name] := Value;
+    CustomHeaders.Values[Name] := lValue;
 end;
 
 function THTTPHeader.LoadFromStream(Stream: TStream; IncludeCommand: Boolean
@@ -1921,8 +2129,10 @@ begin
         VN:=Copy(S,1,P-1);
         Delete(S,1,P);
         P:=GetFieldNameIndex(VN);
-        If (P<>-1) then
-          SetFieldValue(P,S);
+        If (P<>0) then                     // Changed -1 in 0
+          SetFieldValue(P,trim(S))         // Added TRIM
+        else                               // Added else
+          SetCustomHeader(VN, trim(S));
         end;
       Inc(Result);
       end;
@@ -1958,6 +2168,7 @@ begin
   Result:=TMimeItem(Items[Aindex]);
 end;
 
+
 procedure TMimeItems.CreateUploadFiles(Files: TUploadedFiles; Vars : TStrings);
 
 Var
@@ -1968,10 +2179,16 @@ Var
 begin
   For I:=Count-1 downto 0 do
     begin
+    if (Files.Count>=TUploadedFiles.MaxUploadFiles) then
+      PayloadTooLarge('Too many files uploaded');
     P:=GetP(i);
     If (P.Name='') then
       P.Name:='DummyFileItem'+IntToStr(i);
-      //Raise Exception.CreateFmt('Invalid multipart encoding: %s',[FI.Data]);
+    if (TUploadedFiles.MaxUploadFileSize>0) and (P.DataSize>TUploadedFiles.MaxUploadFileSize) then
+      PayLoadTooLarge('File size exceeds maximum file size');
+    // Only use filename part, avoids sending malicious filenames.
+    P.FileName:=ExtractFileName(SetDirSeparators(P.FileName));
+    //Raise Exception.CreateFmt('Invalid multipart encoding: %s',[FI.Data]);
 {$ifdef CGIDEBUG}
     With P Do
       begin
@@ -2029,14 +2246,28 @@ Var
 begin
   F:=TFileStream.Create(AFileName,fmCreate);
   Try
-{$IFDEF VER3_2}  
-    F.WriteBuffer(FRawData[0],DataSize);
-{$ELSE}
-    F.WriteBuffer(FRawData,0,DataSize);
-{$ENDIF}    
+    SaveToStream(F);
   finally
     F.Free;
   end;
+end;
+
+procedure TMimeItem.SaveToStream(aStream: TStream);
+
+begin
+{$IFDEF VER3_2}
+  aStream.WriteBuffer(FRawData[0],DataSize);
+{$ELSE}
+  aStream.WriteBuffer(FRawData,0,DataSize);
+{$ENDIF}
+end;
+
+destructor TMimeItem.Destroy;
+
+begin
+  if (FLocalFilename<>'') and not FUploadAdded then
+    DeleteFile(FLocalFilename);
+  inherited Destroy;
 end;
 
 function TMimeItem.CreateUploadedFile(Files: TUploadedFiles): TUploadedFile;
@@ -2044,6 +2275,7 @@ function TMimeItem.CreateUploadedFile(Files: TUploadedFiles): TUploadedFile;
 Var
   J : Int64;
   LFN : String;
+  F : TFileStream;
 
 begin
   J:=DataSize;
@@ -2052,9 +2284,13 @@ begin
     LFN:='' //No tmp file will be created for empty files
   else
     begin
-    LFN:=Files.GetTempUploadFileName(Name,FileName,J);
-    SaveToFile(LFN);
+    F:=CreateTempUploadFile(Files,Name,FileName,J,LFN);
     FLocalFilename := LFN;
+    try
+      SaveToStream(F);
+    finally
+      F.Free;
+    end;
     end;
   Result := CreateFile(Files);
 end;
@@ -2065,6 +2301,7 @@ begin
   if (FLocalFileName<>'') then
    begin
    Result:=Files.Add as TUploadedFile;
+   FUploadAdded:=True;
    with Result do
      begin
      FieldName:=Self.Name;
@@ -2099,7 +2336,7 @@ end;
 function TMimeItem.CreateUploadedFileStreaming(Files: TUploadedFiles): TUploadedFile;
 begin
   if FLocalFilename='' then
-    // Even though this class supports streaming procesing of data, does not
+    // Even though this class supports streaming processing of data, does not
     // mean it is being used that way. In those cases the non-streaming file-
     // creation has to take place: (For example, CGI does not use the
     // streaming capabilities (may 2021))
@@ -2125,41 +2362,50 @@ Const
 // Splits the form into items
 var
   Sep : rawbytestring;
-  Clen,slen, p:longint;
+  SLen, lStart, lLast, lNext, lPartLen : SizeInt;
   FI : TMimeItem;
   S : TBytesStream;
   B : TBytes;
 
 
 begin
+  B:=[];
   {$ifdef CGIDEBUG}SendMethodEnter('TMimeItems.FormSplit');{$ENDIF}
   FBoundary := boundary;
   Sep:=DashDash+boundary+CRLF;
   Slen:=length(Sep);
-  CLen:=Pos(DashDash+Boundary+DashDash,Cnt);
-  // Cut last marker
-  Cnt:=Copy(Cnt,1,Clen-1);
-  // Cut first marker
-  system.Delete(Cnt,1,Slen);
-  Clen:=Length(Cnt);
-  While Clen>0 do
+  // The parts are between the first marker and the last marker
+  lStart:=Pos(Sep,Cnt)+SLen;
+  lLast:=Pos(DashDash+Boundary+DashDash,Cnt)-1;
+  While lStart<=lLast do
     begin
-    P:=pos(Sep,Cnt)-1;
-    If (P=-1) then
-      P:=CLen;
-    SetLength(B,P);
-    System.Move(Cnt[1],B[0],P);
+    lNext:=Pos(Sep,Cnt,lStart);
+    if (lNext=0) or (lNext+SLen-1>lLast) then
+      lPartLen:=lLast-lStart+1
+    else
+      lPartLen:=lNext-lStart;
+    SetLength(B,lPartLen);
+    if lPartLen>0 then
+      System.Move(Cnt[lStart],B[0],lPartLen);
     S:=TBytesStream.Create(B);
     try
-      FI:=Add as TMimeItem;
+      FI:=AddPart;
       FI.Process(S)
     finally
       S.Free;
     end;
-    system.delete(Cnt,1,P+SLen);
-    CLen:=Length(Cnt);
+    lStart:=lStart+lPartLen+SLen;
     end;
+  Cnt:='';
   {$ifdef CGIDEBUG}SendMethodExit('TMimeItems.FormSplit');{$ENDIF}
+end;
+
+function TMimeItems.AddPart: TMimeItem;
+
+begin
+  if (MaxParts>0) and (Count>=MaxParts) then
+    PayloadTooLarge(SErrTooManyMimeParts);
+  Result:=Add as TMimeItem;
 end;
 
 Function TMimeItems.First: TMimeItem;
@@ -2196,13 +2442,14 @@ end;
 { -------------------------------------------------------------------
   TRequest
   -------------------------------------------------------------------}
-  
+
 constructor TRequest.Create;
 begin
   inherited create;
   FHandleGetOnPost:=True;
   FFiles:=CreateUploadedFiles;
   FFiles.FRequest:=Self;
+  FKeepUploadedFiles:=DefaultKeepUploadedFiles;
   FLocalPathPrefix:='-';
   AllocateRequestID;
 end;
@@ -2243,6 +2490,8 @@ end;
 destructor TRequest.destroy;
 begin
   FreeAndNil(FRouteParams);
+  if Assigned(FFiles) and not FKeepUploadedFiles then
+    DeleteTempUploadedFiles;
   FreeAndNil(FFiles);
   FreeAndNil(FMimeItems);
   inherited destroy;
@@ -2253,7 +2502,7 @@ function TRequest.GetNextPathInfo: String;
 Var
   P : String;
   i : Integer;
-  
+
 begin
   P:=PathInfo;
 {$ifdef CGIDEBUG}SendDebug(Format('Pathinfo: "%s" "%s"',[P,FReturnedPathInfo]));{$ENDIF}
@@ -2292,7 +2541,8 @@ begin
   begin
     FHttpVersion := Copy(URI, i + 1, Length(URI));
     URI := Copy(URI, 1, i - 1);
-    FHttpVersion := Copy(HttpVersion, Pos('/', HttpVersion) + 1, Length(HttpVersion));
+    FHttpVersion := Copy(FHttpVersion, Pos('/', FHttpVersion) + 1, Length(FHttpVersion)); // Changed HttpVersion in HttpVersion
+    HTTPVersion:= FHttpVersion;
   end;
 
   // Extract query string
@@ -2421,7 +2671,7 @@ var
 
   begin
     if aPos > aLenStr then Exit(false);
-    Result := true;    
+    Result := true;
     BoT:=aPos;
     EoT:=aPos;
     for i:=aPos to aLenStr do
@@ -2486,12 +2736,13 @@ begin
   D:=RequestUploadDir;
   if (D='') then
     D:=GetTempDir; // Note that this may require a TEMP environment variable to be set by the webserver.
-  Result:=GetTempFileName(D, 'CGI');
+  Result:=RandomTempFileName(D, 'CGI');
 end;
 
 procedure TRequest.DeleteTempUploadedFiles;
 begin
-  FFiles.DeleteTempUploadedFiles;
+  if Assigned(FFiles) then
+    FFiles.DeleteTempUploadedFiles;
 end;
 
 procedure TRequest.InitHeaderRequestVars;
@@ -2539,12 +2790,6 @@ begin
   InitHeaderRequestVars;
   InitContentRequestVars;
 end;
-
-Type
-  TCapacityStream = Class(TMemoryStream)
-  Public
-    Property Capacity;
-  end;
 
 procedure TRequest.InitPostVars;
 
@@ -2611,6 +2856,7 @@ Var
   ST: TStringList;
 
 begin
+  S:='';
 {$ifdef CGIDEBUG} SendMethodEnter('ProcessMultiPart');{$endif CGIDEBUG}
   ST := TStringList.Create;
   try
@@ -2650,8 +2896,13 @@ begin
 {$ifdef CGIDEBUG} SendMethodEnter('ProcessURLEncoded');{$endif CGIDEBUG}
 end;
 
-procedure TRequest.ProcessStreamingContent(const State: TContentStreamingState; const Buf; const Size: Integer);
+procedure TRequest.ProcessStreamingContent(const State: TContentStreamingState; const Buf; const Size: SizeInt);
+var
+  Err : EHTTP;
 begin
+  // The check has normally been performed before we get here, but this is a catch-all mechanism.
+  if (MaxBodySize>0) and (Size>MaxBodySize) then
+    PayloadTooLarge('Payload size exceeds maximum size');
   if state = cssStart then
     FStreamingContentType := DerriveStreamingContentType;
   case FStreamingContentType of
@@ -2676,7 +2927,7 @@ begin
     Result := sctUnknown
 end;
 
-procedure TRequest.ProcessStreamingMultiPart(const State: TContentStreamingState; const Buf; const Size: Integer);
+procedure TRequest.ProcessStreamingMultiPart(const State: TContentStreamingState; const Buf; const Size: SizeInt);
 Var
   ST: TStrings;
   S: RawByteString;
@@ -2718,7 +2969,7 @@ begin
     end;
 end;
 
-procedure TRequest.ProcessStreamingURLEncoded(const State: TContentStreamingState; const Buf; const Size: Integer);
+procedure TRequest.ProcessStreamingURLEncoded(const State: TContentStreamingState; const Buf; const Size: SizeInt);
 begin
   // This implementation simply collects the contents, and then parses this
   // content.
@@ -2733,7 +2984,7 @@ begin
     end;
 end;
 
-procedure TRequest.HandleStreamingUnknownEncoding(const State: TContentStreamingState; const Buf; const Size: Integer);
+procedure TRequest.HandleStreamingUnknownEncoding(const State: TContentStreamingState; const Buf; const Size: SizeInt);
 var
   S: TStream;
 begin
@@ -2752,7 +3003,7 @@ begin
     end;
 end;
 
-procedure TRequest.ProcessStreamingSetContent(const State: TContentStreamingState; const Buf; const Size: Integer);
+procedure TRequest.ProcessStreamingSetContent(const State: TContentStreamingState; const Buf; const Size: SizeInt);
 var
   CL: LongInt;
 begin
@@ -2770,7 +3021,7 @@ begin
   if Length(FStreamingContent) < FStreamingContentRead then
     SetLength(FStreamingContent, FStreamingContentRead);
   if Size > 0 then
-    Move(Buf, FStreamingContent[CL+1], Size);
+    Move(Buf, FStreamingContent[CL], Size);
   if State=cssEnd then
     begin
     SetLength(FStreamingContent, FStreamingContentRead);
@@ -2783,6 +3034,34 @@ procedure TRequest.HandleStreamEncoding(const State: TContentStreamingState; con
 begin
   if Assigned(FOnStreamEncodingEvent) then
     FOnStreamEncodingEvent(Self, State, Buf, Size);
+end;
+
+{ THTTPServerEvent }
+
+function THTTPServerEvent.ToString: AnsiString;
+
+  procedure AddToResult(const aName : string; aValue : string; aForce : boolean = false);
+  begin
+    if (aValue='') and not aForce then exit;
+    if Pos(#10,aValue)<>0 then
+      raise EInOutArgumentException.Create('Cannot send strings with embedded newline');
+    if Result<>'' then
+      Result:=Result+#10;
+    Result:=Result+aName+': '+aValue;
+  end;
+
+var
+  lData : string;
+begin
+  Result:='';
+  AddToResult('id',ID);
+  AddToResult('event',Event);
+  for lData in Data do
+    AddToResult('data',lData,True);
+  if Retry<>0 then
+    AddToResult('retry',IntToStr(Retry));
+  AddToResult('',Comment);
+  Result:=Result+#10#10;
 end;
 
 { ---------------------------------------------------------------------
@@ -2805,7 +3084,7 @@ begin
   If Assigned(FRequest) then
     Result:=FRequest.GetTempUploadFileName(AName,AFileName,ASize)
   else
-    Result:=GetTempFileName;
+    Result:=RandomTempFileName(GetTempDir,'CGI');
 end;
 
 function TUploadedFiles.IndexOfFile(const AName: String): Integer;
@@ -2829,7 +3108,7 @@ Function TUploadedFiles.FindFile(const AName: String): TUploadedFile;
 
 Var
   I : Integer;
-  
+
 begin
   I:=IndexOfFile(AName);
   If (I=-1) then
@@ -2966,10 +3245,25 @@ begin
   SendContent;
 end;
 
+procedure TResponse.StartServerEvents;
+begin
+  Raise ENotSupportedException.Create(SErrServerEventsNotSupported);
+end;
+
+procedure TResponse.SendServerEvent(const aEvent: THTTPServerEvent);
+begin
+  Raise ENotSupportedException.Create(SErrServerEventsNotSupported);
+end;
+
+procedure TResponse.EndServerEvents;
+begin
+  Raise ENotSupportedException.Create(SErrServerEventsNotSupported);
+end;
+
 
 procedure TResponse.SendRedirect(const TargetURL: String);
 begin
-  Location := TargetURL;
+  Location := CleanHeader(TargetURL);
   if FHttpVersion = '1.1' then
     begin
     Code := 307;// HTTP/1.1 307 HTTP_TEMPORARY_REDIRECT -> 'Temporary Redirect'
@@ -2982,7 +3276,7 @@ begin
     end;
 end;
 
-function TResponse.ToString: rtlstring;
+function TResponse.ToString: RTLstring;
 begin
   if assigned(Request) then
     Result:=Request.ToString
@@ -3074,6 +3368,20 @@ begin
   ContentLength:=L;
 end;
 
+// Check that aName is a non-empty RFC 9110 token.
+function IsValidHeaderName(const aName: String): Boolean;
+
+var
+  C : Char;
+
+begin
+  Result:=aName<>'';
+  for C in aName do
+    if not (C in ['!','#','$','%','&','''','*','+','-','.','^','_','`','|','~','0'..'9','A'..'Z','a'..'z']) then
+      Exit(False);
+end;
+
+
 procedure TResponse.CollectHeaders(Headers: TStrings);
 
 Var
@@ -3082,7 +3390,7 @@ Var
   N,V : String;
 
 begin
-  Headers.add(Format('Status: %d %s',[Code,CodeText]));
+  Headers.add(Format('Status: %d %s',[Code,CleanHeader(CodeText)]));
 {$ifdef cgidebug}
   SendMethodEnter('Collectheaders');
   If Not Assigned(FCookies) then
@@ -3094,16 +3402,52 @@ begin
     Headers.Add(HeaderSetCookie+': '+FCookies[i].AsString);
   For H in THeader do
     if (hdResponse in HTTPHeaderDirections[H]) and HeaderIsSet(H) then
-      Headers.Add(HTTPHeaderNames[H]+': '+GetHeader(H));
+      Headers.Add(HTTPHeaderNames[H]+': '+CleanHeader(GetHeader(H)));
   if Assigned(FCustomHeaders) then
     For I:=0 to FCustomHeaders.Count - 1 do
       begin
       FCustomHeaders.GetNameValue(I,N,V);
-      if (V<>'') then
-        Headers.Add(N+': '+V);
+      if (V<>'') and IsValidHeaderName(N) then
+        Headers.Add(N+': '+CleanHeader(V));
       end;
   Headers.Add('');
 {$ifdef cgidebug} SendMethodExit('Collectheaders');{$endif}
+end;
+
+procedure TResponse.CheckServerEvents;
+const
+  CT =  'text/event-stream';
+begin
+  if (Contents.Count>0) or Assigned(ContentStream) then
+    raise EHTTP.Create(SErrCannotStartServerEventsHaveContents);
+  if Code<>200 then
+    begin
+    if HeadersSent then
+      Raise EHTTP.Create(SErrCannotStartServerEventsWrongStatus);
+    Code:=200;
+    CodeText:='OK';
+    end;
+  if (ContentType<>CT) then
+    begin
+    if HeadersSent then
+      Raise EHTTP.Create(SErrCannotStartServerEventsWrongContentType);
+    ContentType:=CT;
+    end;
+  if (ContentLength<>0) then
+    begin
+    if HeadersSent then
+      Raise EHTTP.Create(SErrCannotStartServerEventsWrongContentLength);
+    ContentLength:=0;
+    end;
+  if (Connection<>'') and (Connection<>'close') then
+    begin
+    if HeadersSent then
+      Raise EHTTP.Create(SErrCannotStartServerEventsWrongConnection);
+    Connection:='close';
+    end;
+  if not HeadersSent then
+    SendHeaders;
+  FEventsStarted:=True;
 end;
 
 
@@ -3111,10 +3455,47 @@ end;
   TCookie
   ---------------------------------------------------------------------}
 
+procedure TCookie.SetDomain(AValue: string);
+begin
+  if FDomain=AValue then Exit;
+  CheckValue('Domain',aValue);
+  FDomain:=AValue;
+end;
+
+procedure TCookie.SetName(AValue: string);
+begin
+  if FName=AValue then Exit;
+  CheckValue('Name',aValue);
+  FName:=AValue;
+end;
+
+procedure TCookie.SetPath(AValue: string);
+begin
+  if FPath=AValue then Exit;
+  CheckValue('Path',aValue);
+  FPath:=AValue;
+end;
+
+procedure TCookie.SetValue(AValue: string);
+begin
+  if FValue=AValue then Exit;
+  FValue:=AValue;
+end;
+
+class procedure TCookie.CheckValue(const aProperty,aValue: String);
+
+var
+  i : Integer;
+begin
+  for I:=1 to Length(aValue) do
+    if aValue[i] in [#10,#13,';'] then
+      Raise EHTTP.CreateFmt('Invalid character in cookie %s at pos %d: %s',[aProperty,i,aValue[i]]);
+end;
+
 function TCookie.GetAsString: string;
 
   Procedure AddToResult(const S : String);
-  
+
   begin
     Result:=Result+';'+S;
   end;
@@ -3173,6 +3554,9 @@ begin
       Self.FExpires:=Expires;
       Self.FHttpOnly:=HttpOnly;
       Self.FSecure:=Secure;
+      Self.FPartitioned:=Partitioned;
+      Self.FMaxAge:=MaxAge;
+      Self.FSameSite:=SameSite;
       end
   else
     inherited Assign(Source);
@@ -3202,6 +3586,69 @@ end;
 function TCookies.Add: TCookie;
 begin
   Result:=TCookie(Inherited Add);
+end;
+
+function TCookies.AddFromString(S: String): TCookie;
+var
+  P, Q: Integer;
+  CookieLine, AttributeLine, AttributeName, AttributeValue: String;
+begin
+  Result := Add;
+
+  // Remove 'Set-Cookie:'
+  P := Pos(':',S);
+  System.Delete(S, 1, P);
+
+  // Get cookie name by getting either the position of attribute start/separator (;) or the end of string
+  P := Pos(';',S);
+  if P = 0 then
+    P := Length(S) + 1;
+  CookieLine := Trim(Copy(S, 1, P - 1));
+  System.Delete(S, 1, P);
+
+  // Split the cookie name and value
+  Q := Pos('=', CookieLine);
+  if Q = 0 then
+    Q := Length(CookieLine) + 1;
+  Result.Name := Trim(Copy(CookieLine, 1, Q - 1));
+  if Q > 0 then
+    Result.Value := Trim(Copy(CookieLine, Q + 1, Length(CookieLine) - Q));
+
+  // Get cookie attributes, if any
+  while P > 0 do begin
+    Q := Pos(';',S);
+    if Q = 0 then begin
+      P := 0;
+      Q := Length(S) + 1;
+    end;
+    AttributeLine := Trim(Copy(S, 1, Q - 1));
+    System.Delete(S, 1, Q);
+
+    // Split the attribute name and value, assign to each corresponding field
+    Q := Pos('=', AttributeLine);
+    if Q = 0 then
+      Q := Length(AttributeLine) + 1;
+    AttributeName := LowerCase(Trim(Copy(AttributeLine, 1, Q - 1)));
+    AttributeValue := '';
+    if Q > 0 then
+      AttributeValue := Trim(Copy(AttributeLine, Q + 1, Length(AttributeLine) - Q));
+
+    case AttributeName of
+      'domain'  : Result.Domain   := AttributeValue;
+      'path'    : Result.Path     := AttributeValue;
+      'expires' : Result.Expires  := ParseHTTPDateTime(AttributeValue);
+      // These have no value, their presence is enough
+      'partitioned' : Result.Partitioned := True;
+      'secure'  : Result.Secure   := True;
+      'httponly': Result.HttpOnly := True; // no value
+      'samesite': case LowerCase(AttributeValue) of
+        ''      : Result.SameSite := ssEmpty;
+        'none'  : Result.SameSite := ssNone;
+        'strict': Result.SameSite := ssStrict;
+        'lax'   : Result.SameSite := ssLax;
+      end;
+    end;
+  end;
 end;
 
 function TCookies.CookieByName(const AName: String): TCookie;
@@ -3275,6 +3722,17 @@ begin
   FSessionCookiePath:=AValue;
 end;
 
+function TCustomSession.IsValidSessionID(const S: String): Boolean;
+var
+  C: Char;
+begin
+  Result := (Length(S) = 36);
+  if Result then
+    for C in S do
+      if not (C in ['0'..'9','a'..'f','A'..'F','-']) then
+        Exit(False);
+end;
+
 function TCustomSession.GetSessionID: String;
 
 Var
@@ -3291,11 +3749,20 @@ begin
   FTimeOut:=DefaultTimeOut;
   inherited Create(AOwner);
   FStates:=[];
+  SameSitePolicy:=ssLax;
 end;
 
 procedure TCustomSession.InitResponse(AResponse: TResponse);
 begin
   // do nothing
+end;
+
+procedure TCustomSession.RegenerateSessionID(aResponse: TResponse);
+var
+  S : String;
+begin
+  S:=GetSessionID;
+  UpdateResponse(aResponse);
 end;
 
 procedure TCustomSession.InitSession(ARequest: TRequest; OnNewSession,
@@ -3306,4 +3773,8 @@ end;
 
 initialization
   MimeItemClass:=THTTPStreamingMimeItem;
+  TRequest.MaxBodySize:=DefaultMaxBodySize;
+  TUploadedFiles.MaxUploadFiles:=DefaultMaxUploadFiles;
+  TUploadedFiles.MaxUploadFileSize:=DefaultMaxUploadFileSize;
+  TMimeItems.MaxParts:=DefaultMaxMimeParts;
 end.

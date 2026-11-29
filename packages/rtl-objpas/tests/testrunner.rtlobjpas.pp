@@ -32,30 +32,43 @@ uses
   cthreads,
   cwstring,
 {$endif}
+{$ifdef wasi}
+  unicodeducet, fpwidestring,
+{$endif}
 {$ifdef useffi}
   ffi.manager,
 {$endif}
   consoletestrunner,
-  tests.rtti.util,
 {$ifdef testinvoke}
   tests.rtti.invoke,
 {$endif}
 {$ifdef testimpl}
   tests.rtti.impl,
+  tests.rtti.intercept,
 {$endif}
   tests.rtti,
+  tests.rtti.pools,
+  tests.rtti.util,
   tests.rtti.value,
   tests.rtti.types,
+  tests.rtti.attrtypes,
+  tests.rtti.impltypes,
+  tests.rtti.invoketypes,
+  tests.rtti.&inherited,
+  tests.rtti.declorder,
   utmathvectorbase,
   utcmatrix,
   utcpoint,
   utcvector,
   utcquaternion,
 {$IFDEF HAS_MONITOR}
-  utcfpmonitor, tests.rtti.attrtypes
+  utcfpmonitor, tests.rtti.attrtypes2,
 {$ENDIF}
-
-;
+   utcStrUtils,
+  utcVariants,
+  utcfpmasks,
+  utcDateUtils
+  ;
 
 
 var

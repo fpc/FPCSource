@@ -31,7 +31,7 @@ type
    TFloatRec = Record
       Exponent: Integer;
       Negative: Boolean;
-      Digits: Array[0..18] Of AnsiChar;
+      Digits: Array[0..20] Of AnsiChar;
    End;
 
 const
@@ -136,7 +136,7 @@ function StrToInt(const s: string): Longint;
 function StrToDWord(const s: string): DWord;
 function StrToUInt(const s: string): Cardinal;
 function StrToInt64(const s: string): int64;
-function StrToQWord(const s: string): QWord; 
+function StrToQWord(const s: string): QWord;
 function StrToUInt64(const s: string): UInt64; inline;
 function TryStrToInt(const s: string; Out i : Longint) : boolean;
 function TryStrToDWord(const s: string; Out D : DWord) : boolean;
@@ -152,6 +152,19 @@ function StrToQWordDef(const S: string; Default: QWord): QWord;
 function StrToUInt64Def(const S: string; Default: UInt64): UInt64; inline;
 function LoadStr(Ident: integer): string;{$ifdef SYSUTILSINLINE}inline;{$ENDIF}
 // function FmtLoadStr(Ident: integer; const Args: array of const): string;
+
+type
+  { Returns the number of UTF-16 code units at the start of aText that fit in aMaxWidth
+    display columns (all of aText when aMaxWidth<0), and the columns they use in aWidth. }
+  TStringDisplayWidthFunc = function(const aText: UnicodeString; aMaxWidth: SizeInt; out aWidth: SizeInt): SizeInt;
+
+// TStringDisplayWidthFunc counting one column per code point.
+function CodePointDisplayWidth(const aText: UnicodeString; aMaxWidth: SizeInt; out aWidth: SizeInt): SizeInt;
+
+var
+  // Measures width and precision of the %t conversion of Format; nil uses CodePointDisplayWidth.
+  StringDisplayWidthFunc : TStringDisplayWidthFunc = @CodePointDisplayWidth;
+
 Function Format (Const Fmt : AnsiString; const Args : Array of const) : AnsiString;
 Function Format (Const Fmt : Ansistring; const Args: array of const; const FormatSettings: TFormatSettings): Ansistring;
 Function FormatBuf (Var Buffer; BufLen : Cardinal; Const Fmt; fmtLen : Cardinal; Const Args : Array of const) : Cardinal;
@@ -234,7 +247,7 @@ function TryStrToCurr(const S: string;Out Value : Currency; Const FormatSettings
 function StrToCurrDef(const S: string; Default : Currency): Currency;
 function StrToCurrDef(const S: string; Default : Currency; Const FormatSettings: TFormatSettings): Currency;
 
-Function FloatToTextFmt(Buffer: PChar; Value: Extended; format: PChar; FormatSettings : TFormatSettings): Integer;
+Function FloatToTextFmt(Buffer: PChar; Value: Extended; format: PChar; const FormatSettings : TFormatSettings): Integer;
 Function FloatToTextFmt(Buffer: PChar; Value: Extended; format: PChar): Integer;
 Procedure FloatToDecimal(Out Result: TFloatRec; const Value; ValueType: TFloatValue; Precision, Decimals : integer);
 Procedure FloatToDecimal(Out Result: TFloatRec; Value: Extended; Precision, Decimals : integer);
@@ -256,10 +269,13 @@ function TryStrToBool(const S: string; out Value: Boolean; Const FormatSettings:
 
 function LastDelimiter(const Delimiters, S: string): SizeInt;
 function StringReplace(const S, OldPattern, NewPattern: Ansistring;  Flags: TReplaceFlags; Out aCount : Integer): ansistring;
+{$if sizeof(SizeInt)>sizeof(Integer)}
+function StringReplace(const S, OldPattern, NewPattern: Ansistring;  Flags: TReplaceFlags; Out aCount : SizeInt): ansistring;
+{$endif}
 function StringReplace(const S, OldPattern, NewPattern: Ansistring;  Flags: TReplaceFlags): ansistring;
 Function IsDelimiter(const Delimiters, S: string; Index: SizeInt): Boolean;
 
-function SScanf(const s: string; const fmt : string;const Pointers : array of Pointer) : Integer;
+function SScanf(const s: string; const fmt : string;const Pointers : array of Pointer) : SizeInt;
 
 {// MBCS Functions. No MBCS yet, so mostly these are calls to the regular counterparts.}
 Type
@@ -287,9 +303,13 @@ Type
   TSysCharSet = Set of AnsiChar;
   PSysCharSet = ^TSysCharSet;
 
-Function FindCmdLineSwitch(const Switch: string; const Chars: TSysCharSet;IgnoreCase: Boolean): Boolean;
+  TCmdLineSwitchType = (clstValueNextParam, clstValueAppended);
+  TCmdLineSwitchTypes = Set of TCmdLineSwitchType;
+
+Function FindCmdLineSwitch(const Switch: string; const Chars: TSysCharSet; IgnoreCase: Boolean): Boolean;
 Function FindCmdLineSwitch(const Switch: string; IgnoreCase: Boolean): Boolean;
 Function FindCmdLineSwitch(const Switch: string): Boolean;
+function FindCmdLineSwitch(const Switch: string; var Value: string; IgnoreCase: Boolean = True; const SwitchTypes: TCmdLineSwitchTypes = [clstValueNextParam, clstValueAppended]): Boolean;
 
 function WrapText(const Line, BreakStr: string; const BreakChars: TSysCharSet;  MaxCol: Integer): string;
 function WrapText(const Line: string; MaxCol: Integer): string;

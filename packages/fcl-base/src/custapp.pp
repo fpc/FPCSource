@@ -44,14 +44,17 @@ Type
     FHelpFile,
     FTitle : String;
     FOptionChar : Char;
-    FCaseSensitiveOptions : Boolean;
+    FCaseSensitiveShortOptions : Boolean;
+    FCaseSensitiveLongOptions : Boolean;
     FStopOnException : Boolean;
     FExceptionExitCode : Integer;
     FRunAborted:Boolean;
+    function GetCaseSensitiveOptions: Boolean;
     function GetEnvironmentVar(const VarName : String): String;
     function GetExeName: string;
     Function GetLocation : String;
     function GetSingleInstance: TBaseSingleInstance;
+    procedure SetCaseSensitiveOptions(AValue: Boolean);
     procedure SetSingleInstanceClass(
       const ASingleInstanceClass: TBaseSingleInstanceClass);
     function GetTitle: string;
@@ -106,7 +109,11 @@ Type
     Property ParamCount : Integer Read GetParamCount;
     Property EnvironmentVariable[envName : String] : String Read GetEnvironmentVar;
     Property OptionChar : Char Read FoptionChar Write FOptionChar;
-    Property CaseSensitiveOptions : Boolean Read FCaseSensitiveOptions Write FCaseSensitiveOptions;
+    Property CaseSensitiveOptions : Boolean Read GetCaseSensitiveOptions Write SetCaseSensitiveOptions;
+    Property CaseSensitiveShortOptions : Boolean Read FCaseSensitiveShortOptions
+                                                Write FCaseSensitiveShortOptions;
+    Property CaseSensitiveLongOptions : Boolean Read FCaseSensitiveLongOptions
+                                               Write FCaseSensitiveLongOptions;
     Property StopOnException : Boolean Read FStopOnException Write FStopOnException;
     Property ExceptionExitCode : Longint Read FExceptionExitCode Write FExceptionExitCode;
     Property EventLogFilter : TEventLogTypes Read FEventLogFilter Write FEventLogFilter;
@@ -186,22 +193,22 @@ begin
 end;
 {$endif darwin}
 
-Procedure SysGetEnvironmentList(List : TStrings;NamesOnly : Boolean);
+Procedure SysGetEnvironmentList(List : TStrings; NamesOnly : Boolean);
 
 var
-   s : string;
-   i,j,count : longint;
+   S : String;
+   I,J,Count : Integer;
 
 begin
-  count:=GetEnvironmentVariableCount;
-  for j:=1 to count  do
+  Count:=GetEnvironmentVariableCount;
+  for J:=1 to Count do
     begin
-    s:=GetEnvironmentString(j);
+    S:=GetEnvironmentString(J);
     If NamesOnly then
       begin
-      I:=pos('=',s);
+      I:=Pos('=',S);
       If (I>1) then
-        S:=Copy(S,1,I-1);
+        SetLength(S,I-1);
       end;
     List.Add(S);
     end;
@@ -210,6 +217,11 @@ end;
 function TCustomApplication.GetEnvironmentVar(const VarName : String): String;
 begin
   Result:=GetEnvironmentVariable(VarName);
+end;
+
+function TCustomApplication.GetCaseSensitiveOptions: Boolean;
+begin
+  Result:=FCaseSensitiveLongOptions; // Ignore FCaseSensitiveShortOptions here.
 end;
 
 procedure TCustomApplication.GetEnvironmentList(List: TStrings;
@@ -255,6 +267,12 @@ begin
     FSingleInstance := FSingleInstanceClass.Create(Self);
     end;
   Result := FSingleInstance;
+end;
+
+procedure TCustomApplication.SetCaseSensitiveOptions(AValue: Boolean);
+begin
+  FCaseSensitiveShortOptions:=AValue;
+  FCaseSensitiveLongOptions:=AValue;
 end;
 
 procedure TCustomApplication.SetTitle(const AValue: string);
@@ -309,7 +327,7 @@ constructor TCustomApplication.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   FOptionChar:='-';
-  FCaseSensitiveOptions:=True;
+  CaseSensitiveOptions:=True;
   FStopOnException:=False;
   FSingleInstanceClass := DefaultSingleInstanceClass;
 end;
@@ -488,68 +506,78 @@ begin
   Until (I=-1);
 end;
 
-function TCustomApplication.HasOption(const S: String): Boolean;
-
-Var
-  B : Boolean;
-
-begin
-  Result:=FindOptionIndex(S,B)<>-1;
-end;
-
 function TCustomApplication.FindOptionIndex(const S: String;
   var Longopt: Boolean; StartAt : Integer = -1): Integer;
 
 Var
-  SO,O : String;
+  SShort,SLong,O : String;
   I,P : Integer;
+  IsLong : Boolean;
 
 begin
-  If Not CaseSensitiveOptions then
-    SO:=UpperCase(S)
-  else
-    SO:=S;
   Result:=-1;
+  Longopt:=False;
+  if CaseSensitiveShortOptions then
+    SShort:=S
+  else
+    SShort:=UpperCase(S);
+  if CaseSensitiveLongOptions then
+    SLong:=S
+  else
+    SLong:=UpperCase(S);
   I:=StartAt;
   if (I=-1) then
     I:=ParamCount;
-  While (Result=-1) and (I>0) do
+  While (I>0) do
     begin
     O:=Params[i];
     // - must be seen as an option value
     If (Length(O)>1) and (O[1]=FOptionChar) then
       begin
       Delete(O,1,1);
-      LongOpt:=(O[1]=FOptionChar);
-      If LongOpt then
+      IsLong:=(O[1]=FOptionChar);
+      If IsLong then
         begin
         Delete(O,1,1);
         P:=Pos('=',O);
         If (P<>0) then
           SetLength(O,P-1);
+        If Not CaseSensitiveLongOptions then
+          O:=UpperCase(O);
+        If O=SLong then
+          begin
+          Longopt:=True;
+          Exit(I);
+          end;
+        end
+      else
+        begin
+        If Not CaseSensitiveShortOptions then
+          O:=UpperCase(O);
+        If O=SShort then
+          Exit(I);
         end;
-      If Not CaseSensitiveOptions then
-        O:=UpperCase(O);
-      If (O=SO) then
-        Result:=i;
       end;
     Dec(i);
     end;
 end;
 
-function TCustomApplication.HasOption(const C: Char; const S: String): Boolean;
-
+function TCustomApplication.HasOption(const S: String): Boolean;
 Var
   B : Boolean;
+begin
+  Result:=FindOptionIndex(S,B)<>-1;
+end;
 
+function TCustomApplication.HasOption(const C: Char; const S: String): Boolean;
+Var
+  B : Boolean;
 begin
   Result:=(FindOptionIndex(C,B)<>-1) or (FindOptionIndex(S,B)<>-1);
 end;
 
-
 function TCustomApplication.CheckOptions(const ShortOptions: String;
   const Longopts: TStrings; AllErrors: Boolean): String;
-
 begin
   Result:=CheckOptions(ShortOptions,LongOpts,Nil,Nil,AllErrors);
 end;
@@ -566,7 +594,7 @@ function TCustomApplication.CheckOptions(const ShortOptions: String;
 Var
   I,J,L,P : Integer;
   O,OV,SO : String;
-  UsedArg,HaveArg : Boolean;
+  UsedArg,HaveArg,OptionsTerminated : Boolean;
 
   Function FindLongOpt(S : String) : boolean;
 
@@ -577,7 +605,7 @@ Var
     Result:=Assigned(LongOpts);
     if Not Result then
       exit;
-    If CaseSensitiveOptions then
+    If CaseSensitiveLongOptions then
       begin
       I:=LongOpts.Count-1;
       While (I>=0) and (LongOpts[i]<>S) do
@@ -602,16 +630,23 @@ Var
   end;
 
 begin
-  If CaseSensitiveOptions then
+  If CaseSensitiveShortOptions then
     SO:=Shortoptions
   else
     SO:=LowerCase(Shortoptions);
   Result:='';
   I:=1;
+  OptionsTerminated:=False;
   While (I<=ParamCount) and ((Result='') or AllErrors) do
     begin
-    O:=Paramstr(I);
-    If (Length(O)=0) or (O[1]<>FOptionChar) then
+    O:=Params[I];
+    if (O=FOptionChar+FOptionChar) then
+      begin
+      OptionsTerminated:=True;
+      Inc(i);
+      Continue;
+      end;
+    If OptionsTerminated or (Length(O)=0) or (O[1]<>FOptionChar) then
       begin
       If Assigned(NonOpts) then
         NonOpts.Add(O);
@@ -658,9 +693,9 @@ begin
           end
         else // Short Option.
           begin
-          HaveArg:=(I<ParamCount) and (Length(ParamStr(I+1))>0) and (ParamStr(I+1)[1]<>FOptionChar);
+          HaveArg:=(I<ParamCount) and (Length(Params[I+1])>0) and (Params[I+1][1]<>FOptionChar);
           UsedArg:=False;
-          If Not CaseSensitiveOptions then
+          If Not CaseSensitiveShortOptions then
             O:=LowerCase(O);
           L:=Length(O);
           J:=2;
@@ -687,7 +722,7 @@ begin
           If HaveArg then
             begin
             Inc(I); // Skip argument.
-            OV:=Paramstr(I);
+            OV:=Params[I];
             end;
           end;
         If HaveArg and ((Result='') or AllErrors) then

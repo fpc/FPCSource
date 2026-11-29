@@ -18,7 +18,7 @@ unit ghashset;
 
 interface
 {$IFDEF FPC_DOTTEDUNITS}
-uses System.Stl.Vector, System.Stl.Util, System.Stl.Arrayutils;
+uses System.Stl.Vector, System.Stl.Util, System.Stl.ArrayUtils;
 {$ELSE FPC_DOTTEDUNITS}
 uses gvector, gutil, garrayutils;
 {$ENDIF FPC_DOTTEDUNITS}
@@ -48,15 +48,15 @@ type
  end;
 
   generic THashSet<T, Thash>=class
-    private 
-    type 
+    private
+    type
       TContainer = specialize TVector<T>;
       TTable = specialize TVector<TContainer>;
-    var 
+    var
       FData:TTable;
-      FDataSize:SizeUInt; 
+      FDataSize:SizeUInt;
       procedure EnlargeTable;
-    public 
+    public
     type
       TIterator = specialize THashSetIterator<T, TTable>;
       constructor create;
@@ -87,9 +87,9 @@ end;
 
 function THashSet.IsEmpty: boolean;
 begin
-  if Size()=0 then 
+  if Size()=0 then
     IsEmpty:=true
-  else 
+  else
     IsEmpty:=false;
 end;
 
@@ -110,7 +110,7 @@ begin
 end;
 
 procedure THashSet.EnlargeTable;
-var i,j,h,oldDataSize:SizeUInt; 
+var i,j,h,oldDataSize:SizeUInt;
     value:T;
 begin
   oldDataSize:=FData.size;

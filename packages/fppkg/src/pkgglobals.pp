@@ -325,7 +325,7 @@ Procedure DeleteDir(const ADir:string);
 var
   Info : TSearchRec;
 begin
-  // Prevent accidently deleting all files in current or root dir
+  // Prevent accidentally deleting all files in current or root dir
   if (ADir='') or (ADir=PathDelim) then
     exit;
   if FindFirst(ADir+PathDelim+AllFiles,faAnyFile, Info)=0 then
@@ -404,8 +404,9 @@ begin
     S.Commandline:=ACompiler+' '+AOptions;
     S.ShowWindow:=swoHIDE;
     S.Options:=[poUsePipes];
-    S.execute;
+    S.Execute;
     Count:=s.output.read(buf,BufSize);
+    S.WaitOnExit;
   finally
     S.Free;
   end;

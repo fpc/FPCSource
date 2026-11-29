@@ -8,7 +8,7 @@ program dbtestframework;
 
 uses
 {$ifdef unix}
-  cwstring,
+  cwstring, clocale,
 {$endif}
   SysUtils,
   fpcunit,  testreport, testregistry,
@@ -24,7 +24,7 @@ uses
    Sqlite3DSToolsUnit,
    TestSpecificTSqlite3Dataset,
  {$ENDIF}
-// Units wich contain the tests
+// Units which contain the tests
   tcsdfdata,
   TestBasics,
   TestDBBasics,
@@ -32,12 +32,30 @@ uses
   TestDatasources,
   TestBufDatasetStreams,
   TestSQLDB,
+  TestSpecificTSQLite3Connection,
   TestSpecificTBufDataset,
+  TestNestedDataSet,
   TestSpecificTDBF,
   TestSpecificTMemDataset,
-  TestDBExport, 
+  TestDBExport,
   tccsvdataset,
   testsqlscript,
+  testdddiff,
+  testddutils,
+  testddmodel,
+  testddsqlgen,
+  testddscript,
+  testddjson,
+  testddmigrate,
+  testddpq,
+  jsonparser,
+  testddsqlite,
+  testddfb,
+  testddmssql,
+  testddoracle,
+  testddmysql,
+  testddtranslate,
+  testddcrossengine,
   consoletestrunner;
 
 Procedure LegacyOutput;
@@ -67,10 +85,10 @@ begin
     FDigestResultsWriter.Free;
   end;
 end;
-  
+
 Var
-  Application : TTestRunner;  
-  
+  Application : TTestRunner;
+
 begin
   InitialiseDBConnector;
   Try
@@ -80,7 +98,7 @@ begin
         if HasOption('g','legacy') then
           LegacyOutput
         else
-          begin  
+          begin
           DefaultFormat:=fplain;
           DefaultRunAllTests:=True;
           Initialize;
@@ -89,7 +107,7 @@ begin
       finally
         Free;
       end;
-  Finally    
+  Finally
     FreeDBConnector;
-  end;  
+  end;
 end.

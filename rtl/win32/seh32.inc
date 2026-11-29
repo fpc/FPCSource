@@ -90,6 +90,8 @@ begin
   args[1]:=PtrUint(Obj);
   args[2]:=GetBacktrace(ctx,AFrame,PPointer(args[3]));
   args[4]:=PtrUInt(AFrame);
+  if Assigned(RaiseProc) then
+    RaiseProc(Obj,AnAddr,Longint(args[2]),PCodePointer(args[3]));
   RaiseException(FPC_EXCEPTION_CODE,EXCEPTION_NONCONTINUABLE,5,@args[0]);
 end;
 
@@ -142,6 +144,112 @@ begin
 end;
 
 
+{ Link aExc on top of the exception object stack for the handler established at
+  aFrame, unwinding to aUnwindFrame (nil when no unwind is in progress). }
+procedure LinkExceptEntry(var aExc: TExceptObject; aFrame, aRec, aUnwindFrame: Pointer);
+begin
+  aExc.Refcount:=0;
+  aExc.SEHFrame:=aFrame;
+  aExc.ExceptRec:=aRec;
+  aExc.UnwindFrame:=aUnwindFrame;
+  aExc.Next:=ExceptObjectStack;
+  ExceptObjectStack:=@aExc;
+end;
+
+
+{ Remove the entry of the handler established at aFrame from the exception object
+  stack and free its frames. Returns the entry, or nil when there is none. }
+function UnlinkExceptEntry(aFrame: Pointer): PExceptObject;
+var
+  lPrev: PExceptObject;
+begin
+  lPrev:=nil;
+  result:=ExceptObjectStack;
+  while assigned(result) and (result^.SEHFrame<>aFrame) do
+  begin
+    lPrev:=result;
+    result:=result^.Next;
+  end;
+  if result=nil then
+    exit;
+  if lPrev=nil then
+    ExceptObjectStack:=result^.Next
+  else
+    lPrev^.Next:=result^.Next;
+  if assigned(result^.Frames) then
+    freemem(result^.Frames);
+end;
+
+
+{ destroys an exception object that the handler releases while an exception is
+  dispatched: an exception out of its destructor, and out of that one's, goes
+  no further -- raised there, it would be caught by the except block the
+  dispatched exception is about to enter, and that one's entry would be left
+  on the stack. While a destructor runs, an emptied entry is on top of the
+  stack, so RaiseList shows no exception there. }
+procedure FreeReleasedException(obj: TObject);
+var
+  o: TObject;
+  lEmpty: TExceptObject;
+  lPrev: PExceptObject;
+begin
+  while assigned(obj) do
+  begin
+    o:=obj;
+    obj:=nil;
+    FillChar(lEmpty,SizeOf(lEmpty),0);
+    lEmpty.Next:=ExceptObjectStack;
+    ExceptObjectStack:=@lEmpty;
+    try
+      o.Free;
+    except
+      obj:=TObject(AcquireExceptionObject);
+    end;
+    if ExceptObjectStack=@lEmpty then
+      ExceptObjectStack:=lEmpty.Next
+    else
+    begin
+      lPrev:=ExceptObjectStack;
+      while assigned(lPrev) and (lPrev^.Next<>@lEmpty) do
+        lPrev:=lPrev^.Next;
+      if assigned(lPrev) then
+        lPrev^.Next:=lEmpty.Next;
+    end;
+  end;
+end;
+
+
+{ Remove the entries below the top of the exception object stack whose unwind
+  targets a frame at or above aFrame, freeing their frames and the exception
+  objects that were not acquired. }
+procedure ReleaseAbandonedExceptions(aFrame: Pointer);
+var
+  lTop, lPrev, lEntry: PExceptObject;
+  lObj: TObject;
+begin
+  lTop:=ExceptObjectStack;
+  lPrev:=lTop;
+  lEntry:=lTop^.Next;
+  while lEntry<>nil do
+  begin
+    if (lEntry^.UnwindFrame=nil) or (PtrUInt(lEntry^.UnwindFrame)>PtrUInt(aFrame)) then
+      lPrev:=lEntry
+    else
+    begin
+      lPrev^.Next:=lEntry^.Next;
+      if (lEntry^.refcount=0) and (lEntry^.FObject<>lTop^.FObject) then
+        lObj:=lEntry^.FObject
+      else
+        lObj:=nil;
+      if assigned(lEntry^.Frames) then
+        freemem(lEntry^.Frames);
+      FreeReleasedException(lObj);
+    end;
+    lEntry:=lPrev^.Next;
+  end;
+end;
+
+
 function __FPC_finally_handler(
   var rec: TExceptionRecord;
   var frame: TSEHFrame;
@@ -166,6 +274,7 @@ function __FPC_default_handler(
 var
   Exc: TExceptObject;
   code: longint;
+  errbase: pointer;
 begin
   if (rec.ExceptionFlags and EXCEPTION_UNWIND)=0 then
   begin
@@ -184,6 +293,19 @@ begin
       exit;
     end;
 
+    if rec.ExceptionCode=FPC_EXCEPTION_CODE then
+    begin
+      Exc.FObject:=TObject(rec.ExceptionInformation[1]);
+      Exc.Addr:=rec.ExceptionInformation[0];
+      Exc.Frames:=PCodePointer(rec.ExceptionInformation[3]);
+      Exc.FrameCount:=ptruint(rec.ExceptionInformation[2]);
+      { the frame fpc_RaiseException passes as its fifth parameter; the
+        operating system's exceptions do not have one }
+      errbase:=pointer(rec.ExceptionInformation[4]);
+      code:=217;
+      LinkExceptEntry(Exc,@frame,@rec,@frame);
+    end;
+
     RtlUnwind(@frame,nil,@rec,nil);
     asm
       { RtlUnwind destroys nonvolatile registers, this assembler block prevents
@@ -196,6 +318,7 @@ begin
       if code<0 then
         SysResetFPU;
       code:=abs(code);
+      errbase:=pointer(context.Ebp);
       Exc.Addr:=rec.ExceptionAddress;
       Exc.FObject:=nil;
       if Assigned(ExceptObjProc) then
@@ -210,32 +333,21 @@ begin
         Halt(code);
       end;
       Exc.FrameCount:=GetBacktrace(context,nil,Exc.Frames);
+      LinkExceptEntry(Exc,@frame,@rec,nil);
     end
     else
-    begin
-      Exc.FObject:=TObject(rec.ExceptionInformation[1]);
-      Exc.Addr:=rec.ExceptionInformation[0];
-      Exc.Frames:=PCodePointer(rec.ExceptionInformation[3]);
-      Exc.FrameCount:=ptruint(rec.ExceptionInformation[2]);
-      code:=217;
-    end;
-
-    Exc.Refcount:=0;
-    Exc.SEHFrame:=@frame;
-    Exc.ExceptRec:=@rec;
-    { link to ExceptObjectStack }
-    Exc.Next:=ExceptObjectStack;
-    ExceptObjectStack:=@Exc;
+      Exc.UnwindFrame:=nil;
 
     if Assigned(ExceptProc) then
     begin
       ExceptProc(Exc.FObject,Exc.Addr,Exc.FrameCount,Exc.Frames);
+      FreeUnhandledException(False);
       Halt(217);
     end
     else
     begin
       errorcode:=word(code);
-      errorbase:=pointer(rec.ExceptionInformation[4]);
+      errorbase:=errbase;
       erroraddr:=pointer(Exc.Addr);
       Halt(code);
     end;
@@ -254,8 +366,8 @@ var
 begin
   if (rec.ExceptionFlags and EXCEPTION_UNWIND)<>0 then
   begin
-    hp:=PopObjectStack;
-    if hp^.refcount=0 then
+    hp:=UnlinkExceptEntry(@frame);
+    if assigned(hp) and (hp^.refcount=0) then
       hp^.FObject.Free;
   end;
   result:=ExceptionContinueSearch;
@@ -275,6 +387,8 @@ procedure CommonHandler(
 var
   Exc: TExceptObject;
   code: Longint;
+  _oldebx,_oldedi,_oldesi,
+  _ebx,_edi,_esi: dword;
 begin
   if rec.ExceptionCode<>FPC_EXCEPTION_CODE then
   begin
@@ -296,22 +410,34 @@ begin
     Exc.Framecount:=Longint(PtrUInt(rec.ExceptionInformation[2]));
     Exc.Frames:=rec.ExceptionInformation[3];
   end;
+  LinkExceptEntry(Exc,@frame,@rec,@frame);
 
+  asm
+    movl %ebx,_oldebx
+    movl %esi,_oldesi
+    movl %edi,_oldedi
+  end;
   RtlUnwind(@frame,nil,@rec,nil);
+  asm
+    movl %ebx,_ebx
+    movl %esi,_esi
+    movl %edi,_edi
+    movl _oldebx,%ebx
+    movl _oldesi,%esi
+    movl _oldedi,%edi
+  end;
 
-  Exc.Refcount:=0;
-  Exc.SEHFrame:=@frame;
-  Exc.ExceptRec:=@rec;
-  { link to ExceptObjectStack }
-  Exc.Next:=ExceptObjectStack;
-  ExceptObjectStack:=@Exc;
-
+  Exc.UnwindFrame:=nil;
+  ReleaseAbandonedExceptions(@frame);
   frame.Addr:=@NestedHandler;
   if setjmp(Exc.ReraiseBuf)=0 then
   asm
       movl   Exc.FObject,%eax
       movl   frame,%edx
       movl   TargetAddr,%ecx              // load ebp-based var before changing ebp
+      movl   _ebx,%ebx
+      movl   _esi,%esi
+      movl   _edi,%edi
       movl   TSEHFrame._EBP(%edx),%ebp
       jmpl   *%ecx
   end;

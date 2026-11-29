@@ -108,6 +108,18 @@ type
     private
       fmessage : string;
       fhelpcontext : longint;
+      FInnerException : Exception;
+      FStackInfo : Pointer;
+      FAcquireInnerException : Boolean;
+    protected
+      // Make the exception being handled the inner exception, when raised with RaiseOuterException.
+      procedure SetInnerException;
+      // Replace the stack information, cleaning up the previous one.
+      procedure SetStackInfo(aStackInfo: Pointer);
+      // Return the stack information as text, using GetStackInfoStringProc.
+      function GetStackTrace: string;
+      // Called by the RTL when the exception is raised; aInfo is valid only during the call.
+      procedure RaisingException(aInfo: PExceptObject); virtual;
     public
       constructor Create(const msg : string);
       constructor CreateFmt(const msg : string; const args : array of const);
@@ -119,12 +131,35 @@ type
       constructor CreateResHelp(ResString: PResStringRec; AHelpContext: Longint);
       constructor CreateResFmtHelp(ResString: PResStringRec; const Args: array of const;
         AHelpContext: Longint);
+      // Free the inner exception and the stack information.
+      destructor Destroy; override;
       Function ToString : RTLString; override;
 
+      // Return the innermost exception of the InnerException chain.
       function GetBaseException : Exception;virtual;
+      // Raise aException with the exception being handled as its inner exception. Call only in an except block.
+      class procedure RaiseOuterException(aException: Exception); static;
+      // Same as RaiseOuterException.
+      class procedure ThrowOuterException(aException: Exception); static;
 
+      // Innermost exception of the InnerException chain.
+      property BaseException : Exception read GetBaseException;
       property HelpContext : longint read fhelpcontext write fhelpcontext;
+      // Exception that was being handled when this one was raised with RaiseOuterException; owned by this exception.
+      property InnerException : Exception read FInnerException;
       property Message : string read fmessage write fmessage;
+      // Stack information as text, empty if GetStackInfoStringProc is not set.
+      property StackTrace : string read GetStackTrace;
+      // Stack information returned by GetExceptionStackInfoProc when the exception was raised.
+      property StackInfo : Pointer read FStackInfo;
+    public
+      class var
+        // Return stack information for an exception being raised, or nil.
+        GetExceptionStackInfoProc : function(aInfo: PExceptObject): Pointer;
+        // Return stack information as text.
+        GetStackInfoStringProc : function(aStackInfo: Pointer): string;
+        // Free stack information.
+        CleanUpStackInfoProc : procedure(aStackInfo: Pointer);
    end;
 
    ExceptClass = class of Exception;
@@ -158,13 +193,18 @@ type
    EInOutError = class(Exception)
      public
        ErrorCode : Integer;
+       // Create with a message and set ErrorCode
+       constructor Create(const aMsg: string; aErrorCode: Integer); overload;
+       // Create with a formatted message and set ErrorCode
+       constructor CreateFmt(const aFmt: string; const aArgs: array of const; aErrorCode: Integer); overload;
    end;
 
    EHeapMemoryError = class(Exception)
-     protected
-       AllowFree : boolean;
-     public
-       procedure FreeInstance;override;
+   protected
+     // Set the inner exception only; no stack information is collected.
+     procedure RaisingException(aInfo: PExceptObject); override;
+   public
+     procedure FreeInstance;override;
    end;
 
    EHeapException = EHeapMemoryError;
@@ -217,10 +257,10 @@ type
    ENoDynLibsSupport = class(Exception);
 
    EProgrammerNotFound = class(Exception);
-   
+
    EMonitor = class(Exception);
    EMonitorLockException = class(EMonitor);
-   ENoMonitorSupportException = class(EMonitor);   
+   ENoMonitorSupportException = class(EMonitor);
 
    EObjectDisposed = class(Exception);
 
@@ -264,7 +304,8 @@ type
    procedure ListIndexError(aIndex,aMax: Integer; aObj: TObject);
    function ListIndexErrorMsg(aIndex, aMaxIndex: SizeInt; const aListObjName: string): string; overload;
    function ListIndexErrorMsg(aIndex, aMaxIndex: SizeInt; aListObj: TObject): string; overload;
-    
+   procedure RangeIndexError(aIndex, aMaxIndex: SizeInt; aListObj: TObject);
+
 Type
    TBeepHandler = Procedure;
 
@@ -287,10 +328,12 @@ type
   procedure AddTerminateProc(TermProc: TTerminateProc);
   function CallTerminateProcs: Boolean;
 
-{$IFNDEF VER3_0}
 generic function IfThen<T>(val:boolean;const iftrue:T; const iffalse:T) :T; inline; overload;
 generic function Exchange<T>(var target:T; const newvalue:T) :T; inline;
-{$ENDIF}
+generic function Extract<T>(var from: T) :T;inline;overload;
+generic procedure Swap<T>(var lhs,rhs: T);inline;overload;
+// Swaps A and B when A>B; returns True if they were swapped
+generic function EnsureOrder<T>(var A,B: T): Boolean;inline;
 
 Var
    OnShowException : Procedure (Msg : ShortString);
@@ -350,7 +393,12 @@ Type
   { Type Helpers}
   {$i syshelph.inc}
 
+  {$IFDEF CPULLVM}
+  // LLVM does not allow the constref use.
   procedure FreeAndNil(var obj);
+  {$else}
+  procedure FreeAndNil(constref obj : TObject);
+  {$ENDIF}
   procedure FreeMemAndNil(var p);
 
   { interface handling }
@@ -359,7 +407,7 @@ Type
 {$IFDEF FPC_HAS_FEATURE_UNICODESTRINGS}
   { strange Delphi thing }
   {$i sysmarshalh.inc}
-{$ENDIF}  
+{$ENDIF}
 
   function SafeLoadLibrary(const FileName: AnsiString;
     ErrorMode: DWord = {$ifdef windows}SEM_NOOPENFILEERRORBOX{$else windows}0{$endif windows}): HMODULE;
@@ -409,7 +457,7 @@ Type
     TArchitecture = (arIntelX86, arIntelX64, arARM32, arARM64, arIntelX16, arXTensa, arAVR, arM68k, arPowerPC, arPower64,
                      arMips, arMipsel, arMips64, arMips64el, arJVM, arWasm32, arSparc, arSparc64, arRiscV32, arRiscV64, arZ80,
                      arLoongArch64, arOther);
-    
+
     TPlatform = (pfWindows, pfMacOS, pfiOS, pfAndroid, pfWinRT, pfLinux,
                  pfGo32v2, pfOS2, pfFreeBSD, pfBeos, pfNetBSD, pfAmiga,
                  pfAtari, pfSolaris, pfQNX, pfNetware, pfOpenBSD, pfWDosX,
@@ -419,7 +467,7 @@ Type
                  pfNativeNT, pfMSDos, pfWII, pfAROS, pfDragonFly, pfWin16,
                  pfFreeRTOS, pfZXSpectrum, pfMSXDOS, pfAmstradCPC,
                  pfSinclairQL, pfWasi, pfOther);
-    TDelphiPlatform = TPlatform.pfWindows..TPlatform.pfLinux;             
+    TDelphiPlatform = TPlatform.pfWindows..TPlatform.pfLinux;
   public const
     AllArchitectures = [Low(TArchitecture) .. High(TArchitecture)];
     AllPlatforms = [Low(TPlatform) .. High(TPlatform)];
@@ -467,6 +515,6 @@ Type
   Function GetCompiledPlatform : TOSVersion.TPlatform;
 
 {$IFNDEF HAS_INVALIDHANDLE}
-const 
+const
   INVALID_HANDLE_VALUE = DWORD(-1);
 {$ENDIF}
