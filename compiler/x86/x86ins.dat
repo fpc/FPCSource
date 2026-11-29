@@ -13867,7 +13867,7 @@ zmmreg,zmmreg,zmmrm            \350\351\376\1\x80\75\120             AVX512,TFV
 ymmreg,ymmreg,ymmrm            \350\364\352\376\1\x80\75\120         AVX512,TFV
 zmmreg,zmmreg,zmmrm            \350\351\352\376\1\x80\75\120         AVX512,TFV
 
-[VBITREV,vbitrevb]
+[VBITREVB]
 (Ch_Wop2, Ch_Rop1)
 xmmreg_mz,xmmrm                \350\376\1\x81\110                    AVX512,TFV
 ymmreg_mz,ymmrm                \350\364\376\1\x81\110                AVX512,TFV

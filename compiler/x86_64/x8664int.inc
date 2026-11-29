@@ -1965,5 +1965,5 @@
 'vdpphps',
 'vbmacor16x16x16',
 'vbmacxor16x16x16',
-'vbitrev'
+'vbitrevb'
 );

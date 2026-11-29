@@ -49057,21 +49057,21 @@
     flags   : [if_avx512,if_tfv]
   ),
   (
-    opcode  : A_VBITREV;
+    opcode  : A_VBITREVB;
     ops     : 2;
     optypes : (ot_xmmreg_mz,ot_xmmrm,ot_none,ot_none);
     code    : #232#254#1#129#72;
     flags   : [if_avx512,if_tfv]
   ),
   (
-    opcode  : A_VBITREV;
+    opcode  : A_VBITREVB;
     ops     : 2;
     optypes : (ot_ymmreg_mz,ot_ymmrm,ot_none,ot_none);
     code    : #232#244#254#1#129#72;
     flags   : [if_avx512,if_tfv]
   ),
   (
-    opcode  : A_VBITREV;
+    opcode  : A_VBITREVB;
     ops     : 2;
     optypes : (ot_zmmreg_mz,ot_zmmrm,ot_none,ot_none);
     code    : #232#233#254#1#129#72;
