@@ -767,8 +767,8 @@ begin
   CompilerStatus:=false;
 end;
 
-Function  CompilerGetNamedFileTime(const filename : ansistring) : Longint;
-var t: longint;
+Function  CompilerGetNamedFileTime(const filename : ansistring) : int64;
+var t: int64;
     W: PSourceWindow;
 begin
   W:=EditorWindowFile(FExpand(filename));
