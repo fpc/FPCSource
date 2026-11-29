@@ -3169,8 +3169,20 @@ implementation
                      (not is_managed_type(left.resultdef) or
                      { different kinds of refcounted types may need calls
                        to different kinds of refcounting helpers }
-                      (resultdef=left.resultdef)) then
-                   begin
+                      (resultdef=left.resultdef)) and
+                     { changing the type of a range checked integer conversion
+                       would make it check the range of the new type, e.g.
+                       smallint(tsubrange(longintvar)) on 16 bit targets would
+                       check only the range of smallint, so keep this conversion }
+                     not((left.nodetype=typeconvn) and
+                       (cs_check_range in left.localswitches) and
+                       { play safe }
+                       (left.resultdef.typ=orddef) and
+                       (resultdef.typ=orddef) and
+                       ((torddef(left.resultdef).low<>torddef(resultdef).low) or
+                       (torddef(left.resultdef).high<>torddef(resultdef).high))
+                     ) then
+                    begin
 {$ifdef llvm}
                      { we still may have to insert a type conversion at the
                        llvm level }
