@@ -13060,7 +13060,9 @@ unit aoptx86;
                       InstrList[LocalIndex].oper[0]^.reg := ThisReg;
 
                     InstrList[LocalIndex].oper[InstrList[LocalIndex].ops - 1]^.reg := ThisReg;
-                    InstrList[LocalIndex].opsize := TargetSize;
+                    { truncates a constant operand if the size is reduced
+                      (e.g. andl $0x1f0 -> andb $0xf0, #42036 part 1) }
+                    ChangeArithmeticOpSize(InstrList[LocalIndex], TargetSize);
                   end;
 
                 Result := True;
@@ -13369,7 +13371,8 @@ unit aoptx86;
 
                           DebugMsg(SPeepholeOptimization + 'CMP instruction resized thanks to register size optimisation (see MOV/Z assignment above)', hp1);
                           taicpu(hp1).oper[1]^.reg := ThisReg;
-                          taicpu(hp1).opsize := TargetSize;
+                          { truncates a negative TEST mask }
+                          ChangeArithmeticOpSize(taicpu(hp1), TargetSize);
 
                           { Convert the input MOVZX to a MOV if necessary }
                           AdjustInitialLoadAndSize;
@@ -13389,7 +13392,8 @@ unit aoptx86;
                                     InstrList[Index].oper[0]^.reg := ThisReg;
 
                                   InstrList[Index].oper[InstrList[Index].ops - 1]^.reg := ThisReg;
-                                  InstrList[Index].opsize := MinSize;
+                                  { truncates a constant operand (#42036 part 1) }
+                                  ChangeArithmeticOpSize(InstrList[Index], MinSize);
                                 end;
                             end;
 
