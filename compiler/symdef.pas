@@ -4825,7 +4825,7 @@ implementation
 
         if (cachedelecount = 0) then
           begin
-            if ado_isconststring in arrayoptions then
+            if highrange<lowrange then
               size := 0
             else
               size := -1;
