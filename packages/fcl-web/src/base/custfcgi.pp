@@ -890,37 +890,45 @@ begin
     end;
 end;
 
+{ Waits up to aTimeOut milliseconds until aHandle can be read, with poll on Unix and select elsewhere.
+  Result as select: >0 readable, 0 timeout, <0 error. }
+function WaitReadable(aHandle: THandle; aTimeOut: Integer): Integer;
+
+var
 {$ifdef unix}
-function TFCgiHandler.DataAvailable: Boolean;
-
-var
-  FDS: TFDSet;
-  TimeV: TTimeVal;
-
-begin
-  FDS := Default(TFDSet);
-  fpFD_Zero(FDS);
-  fpFD_Set(FHandle, FDS);
-  TimeV.tv_usec := (Timeout mod 1000) * 1000;
-  TimeV.tv_sec := Timeout div 1000;
-  Result := fpSelect(FHandle + 1, @FDS, @FDS, @FDS, @TimeV) > 0;
-end;
+  lPoll: TPollFd;
 {$else}
+  lFDS: TFDSet;
+  lTimeV: TTimeVal;
+{$endif}
+begin
+{$ifdef unix}
+  lPoll.fd:=aHandle;
+  lPoll.events:=POLLIN;
+  lPoll.revents:=0;
+  Result:=fpPoll(@lPoll,1,aTimeOut);
+{$else}
+  lFDS:=Default(TFDSet);
+  FD_Zero(lFDS);
+  FD_Set(aHandle,lFDS);
+  lTimeV.tv_usec:=(aTimeOut mod 1000)*1000;
+  lTimeV.tv_sec:=aTimeOut div 1000;
+  Result:=Select(0,@lFDS,nil,nil,@lTimeV);
+{$endif}
+end;
+
+
 function TFCgiHandler.DataAvailable: Boolean;
 
-var
-  FDS: TFDSet;
-  TimeV: TTimeVal;
-
 begin
-  FDS := Default(TFDSet);
-  FD_Zero(FDS);
-  FD_Set(FHandle, FDS);
-  TimeV.tv_usec := (Timeout mod 1000) * 1000;
-  TimeV.tv_sec := Timeout div 1000;
-  Result := Select(FHandle + 1, @FDS, @FDS, @FDS, @TimeV) <> 0;
-end;
+{$ifdef unix}
+  Result:=WaitReadable(FHandle,Timeout)>0;
+{$else}
+  // An error counts as available
+  Result:=WaitReadable(FHandle,Timeout)<>0;
 {$endif}
+end;
+
 
 function TFCgiHandler.WaitUntilReadable(aHandle: THandle): Boolean;
 
@@ -928,26 +936,13 @@ const
   CheckInterval = 200; // milliseconds between two checks of Terminated
 
 var
-  FDS: TFDSet;
-  TimeV: TTimeVal;
   R : Integer;
 
 begin
   repeat
     if Terminated then
       Exit(False);
-    FDS := Default(TFDSet);
-    TimeV.tv_usec := (CheckInterval mod 1000) * 1000;
-    TimeV.tv_sec := CheckInterval div 1000;
-{$ifdef unix}
-    fpFD_Zero(FDS);
-    fpFD_Set(aHandle, FDS);
-    R:=fpSelect(aHandle + 1, @FDS, nil, nil, @TimeV);
-{$else}
-    FD_Zero(FDS);
-    FD_Set(aHandle, FDS);
-    R:=Select(0, @FDS, nil, nil, @TimeV);
-{$endif}
+    R:=WaitReadable(aHandle,CheckInterval);
   // On an error other than EINTR the caller's read or accept reports it
   until (R>0) or ((R<0) and (SocketError<>EsockEINTR));
   Result:=not Terminated;

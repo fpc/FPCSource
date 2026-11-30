@@ -1,4 +1,5 @@
-{ Tests TFCgiHandler writing to a connection that the client has reset, and terminating TFCgiHandler.Run. }
+{ Tests TFCgiHandler writing to a connection that the client has reset, terminating TFCgiHandler.Run,
+  and serving on descriptors above 1024. }
 unit tcfcgiwrite;
 
 {$mode objfpc}{$H+}
@@ -48,6 +49,10 @@ type
     procedure TestTerminateBeforeConnection;
     procedure TestTerminateAfterRequest;
     procedure TestTerminateOnKeptConnection;
+    procedure TestTerminateOnKeptConnectionWithSelect;
+{$IFDEF UNIX}
+    procedure TestServesHighDescriptor;
+{$ENDIF}
   end;
 
 implementation
@@ -591,6 +596,76 @@ begin
   end;
   lThread.Free;
 end;
+
+
+procedure TTestFCgiWrite.TestTerminateOnKeptConnectionWithSelect;
+
+var
+  lThread: TRunThread;
+  lClient: TSocket;
+
+begin
+  FHandler.ProtocolOptions:=FHandler.ProtocolOptions+[poUseSelect];
+  lThread:=TRunThread.Create(FHandler);
+  lClient:=Connect;
+  try
+    SendRequest(lClient,'/small',True);
+    AssertTrue('Request answered',Pos('small ok',ReadResponse(lClient))>0);
+    CheckTerminates(lThread);
+  finally
+    CloseSocket(lClient);
+  end;
+  lThread.Free;
+end;
+
+
+{$IFDEF UNIX}
+procedure TTestFCgiWrite.TestServesHighDescriptor;
+
+const
+  cMinHandle = 1100;
+var
+  lLimit: TRLimit;
+  lFiller: array of LongInt;
+  lHandle: LongInt;
+  lThread: TRunThread;
+  lClient: TSocket;
+  I: Integer;
+
+begin
+  AssertEquals('Open file limit read',0,FpGetRLimit(RLIMIT_NOFILE,@lLimit));
+  if lLimit.rlim_cur<cMinHandle+100 then
+    begin
+    if lLimit.rlim_max<cMinHandle+100 then
+      Ignore('The open file limit does not allow descriptors above '+IntToStr(cMinHandle));
+    lLimit.rlim_cur:=cMinHandle+100;
+    AssertEquals('Open file limit raised',0,FpSetRLimit(RLIMIT_NOFILE,@lLimit));
+    end;
+  lFiller:=nil;
+  try
+    repeat
+      lHandle:=FpOpen('/dev/null',O_RDONLY);
+      AssertTrue('Descriptor opened',lHandle>=0);
+      SetLength(lFiller,Length(lFiller)+1);
+      lFiller[High(lFiller)]:=lHandle;
+    until lHandle>=cMinHandle;
+    lThread:=TRunThread.Create(FHandler);
+    lClient:=Connect;
+    try
+      AssertTrue('The client socket is above 1024',lClient>=cMinHandle);
+      SendRequest(lClient,'/small');
+      AssertTrue('A request on a descriptor above 1024 is answered',Pos('small ok',ReadResponse(lClient))>0);
+    finally
+      CloseSocket(lClient);
+    end;
+    CheckTerminates(lThread);
+    lThread.Free;
+  finally
+    for I:=0 to High(lFiller) do
+      FpClose(lFiller[I]);
+  end;
+end;
+{$ENDIF}
 
 
 initialization
