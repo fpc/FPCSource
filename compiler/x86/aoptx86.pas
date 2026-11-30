@@ -16598,6 +16598,11 @@ unit aoptx86;
               end;
 
             if (taicpu(hp1).opsize = taicpu(p).opsize) and
+              { both must be zero or both must be sign extensions, else e.g.
+                "movzbl %al,%eax; movsbl (ref),%edx; orl %edx,%eax" would become
+                "orb (ref),%al; movzbl %al,%eax" and lose the upper bits of
+                the sign extension (#42036, part 5) }
+              (taicpu(hp1).opcode = taicpu(p).opcode) and
               not RegInInstruction(taicpu(p).oper[1]^.reg, hp1) and
               GetNextInstruction(hp1, hp2) and
               MatchInstruction(hp2, [A_AND, A_OR, A_XOR, A_TEST], []) and
