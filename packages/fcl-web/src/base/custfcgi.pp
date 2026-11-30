@@ -151,6 +151,8 @@ Type
     Function DoFastCGIWrite(AHandle : THandle; Const ABuf; ACount : Integer; Out ExtendedErrorCode : Integer) : Integer; virtual;
     function  ProcessRecord(AFCGI_Record: PFCGI_Header; out ARequest: TRequest;  out AResponse: TResponse): boolean; virtual;
     procedure SetupSocket(var IAddress: TInetSockAddr;  var AddressLength: tsocklen); virtual;
+    // Frees the requests received in part on a connection that was closed
+    procedure DiscardRequests; virtual;
     function  WaitForRequest(out ARequest : TRequest; out AResponse : TResponse) : boolean; override;
     procedure EndRequest(ARequest : TRequest;AResponse : TResponse); override;
   Public
@@ -207,6 +209,7 @@ ResourceString
   SListenFailed     = 'Failed to listen to port %d. Socket Error: %d';
   SErrReadingSocket = 'Failed to read data from socket. Error: %d';
   SErrReadingHeader = 'Failed to read FastCGI header. Read only %d bytes';
+  SErrReadingRequest = 'Reading a request failed, the connection is closed: %s';
   SErrWritingSocket = 'Failed to write data to socket. Error: %d';
   SErrNoRequest     = 'Internal error: No request available when writing data';
   SErrHeadersTooLong = 'Internal error: total header length exceeds 64Kb';
@@ -652,6 +655,7 @@ begin
     TShutDownThread(FShutDownThread).OnTerminate:=Nil;
     end;
 {$ENDIF}
+  DiscardRequests;
   SetLength(FRequestsArray,0);
   if (Socket<>0) then
     begin
@@ -716,6 +720,20 @@ begin
   FHandle := THandle(-1);
 end;
 
+procedure TFCgiHandler.DiscardRequests;
+
+var
+  I : Integer;
+
+begin
+  For I:=0 to Length(FRequestsArray)-1 do
+    With FRequestsArray[I] do
+      begin
+      FreeAndNil(Response);
+      FreeAndNil(Request);
+      end;
+end;
+
 procedure TFCgiHandler.EndRequest(ARequest: TRequest; AResponse: TResponse);
 
 
@@ -765,11 +783,14 @@ function TFCgiHandler.Read_FCGIRecord : PFCGI_Header;
   end;
 {$ENDIF DUMPRECORD}
 
+  // Reads up to ByteAmount bytes; fewer when the peer closed or reset the connection
   function ReadBytes(ReadBuf: Pointer; ByteAmount : Word) : Integer;
 
   Var
     P : PByte;
     Count : Integer;
+    lError : Integer;
+    lClosed : Boolean;
 
   begin
     Result := 0;
@@ -784,7 +805,26 @@ function TFCgiHandler.Read_FCGIRecord : PFCGI_Header;
         Inc(Result,Count);
         end
       else if (Count<0) then
-        DoError(SErrReadingSocket,[Count]);
+        begin
+{$ifdef windowspipe}
+        if FIsWinPipe then
+          begin
+          lError:=GetLastOSError;
+          lClosed:=(lError=ERROR_BROKEN_PIPE) or (lError=ERROR_NO_DATA);
+          end
+        else
+{$endif}
+          begin
+          lError:=SocketError;
+          if lError=EsockEINTR then
+            Continue;
+          lClosed:=IsConnectionClosedError(lError);
+          end;
+        if lClosed then
+          Count:=0
+        else
+          DoError(SErrReadingSocket,[lError]);
+        end;
     until (ByteAmount=0) or (Count=0);
   end;
 
@@ -801,12 +841,9 @@ begin
   ResRecord:=Nil;
   ReadBuf:=@Header;
   BytesRead:=ReadBytes(ReadBuf,Sizeof(Header));
-  If (BytesRead=0) then
-    Exit // Connection closed gracefully.
-    // TODO : if connection closed gracefully, the request should no longer be handled.
-    // Need to discard request/response
-  else If (BytesRead<>Sizeof(Header)) then
-    DoError(SErrReadingHeader,[BytesRead]);
+  // Nil when the connection ended: before a record, or inside its header, content or padding
+  If (BytesRead<>Sizeof(Header)) then
+    Exit;
   ContentLength:=BetoN(Header.contentLength);
   PaddingLength:=Header.paddingLength;
   Getmem(ResRecord,BytesRead+ContentLength+PaddingLength);
@@ -814,19 +851,17 @@ begin
     PFCGI_Header(ResRecord)^:=Header;
     ReadBuf:=ResRecord+BytesRead;
     BytesRead:=ReadBytes(ReadBuf,ContentLength);
-    If (BytesRead=0) and (ContentLength>0) then
+    If (BytesRead<>ContentLength) then
       begin
       FreeMem(resRecord);
-      Exit // Connection closed gracefully.
-      // TODO : properly handle connection close
+      Exit;
       end;
     ReadBuf:=ReadBuf+BytesRead;
     BytesRead:=ReadBytes(ReadBuf,PaddingLength);
-    If (BytesRead=0) and (PaddingLength>0) then
+    If (BytesRead<>PaddingLength) then
       begin
       FreeMem(resRecord);
-      Exit // Connection closed gracefully.
-      // TODO : properly handle connection close
+      Exit;
       end;
     Result := ResRecord;
   except
@@ -1142,12 +1177,24 @@ begin
       if Terminated then
         begin
         CloseConnection;
+        DiscardRequests;
         Exit;
         end;
-      AFCGI_Record:=Read_FCGIRecord;
-      // If connection closed gracefully, we have nil.
+      try
+        AFCGI_Record:=Read_FCGIRecord;
+      except
+        on E : Exception do
+          begin
+          Log(etError,Format(SErrReadingRequest,[E.Message]));
+          AFCGI_Record:=Nil;
+          end;
+      end;
+      // Nil when the connection was closed or reset, or a read failed
       if Not Assigned(AFCGI_Record) then
-        CloseConnection
+        begin
+        CloseConnection;
+        DiscardRequests;
+        end
       else
         try
         Result:=ProcessRecord(AFCGI_Record,ARequest,AResponse);

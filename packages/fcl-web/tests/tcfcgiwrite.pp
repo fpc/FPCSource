@@ -35,6 +35,11 @@ type
     procedure HandleSmall(aRequest: TRequest; aResponse: TResponse);
     function Connect: TSocket;
     procedure SendRequest(aSocket: TSocket; const aPath: String; aKeepConnection: Boolean = False);
+    // Sends FCGI_BEGIN_REQUEST and the first half of a params record
+    procedure SendPartialRequest(aSocket: TSocket);
+    // Runs the handler, sends a partial request (aAfterRequest: an answered one), resets (aReset) or closes the
+    // connection, and checks that a request on a new connection is answered
+    procedure CheckServesAfter(aReset, aAfterRequest: Boolean; const aWhat: String);
     function ReadResponse(aSocket: TSocket): String;
     function WaitForThread(aThread: TThread; aSeconds: Integer): Boolean;
     // Terminates the handler and checks that aThread, running the handler, ends
@@ -50,6 +55,9 @@ type
     procedure TestTerminateAfterRequest;
     procedure TestTerminateOnKeptConnection;
     procedure TestTerminateOnKeptConnectionWithSelect;
+    procedure TestResetInsideRequest;
+    procedure TestResetKeptConnectionBetweenRequests;
+    procedure TestCloseInsideRecord;
 {$IFDEF UNIX}
     procedure TestServesHighDescriptor;
 {$ENDIF}
@@ -375,6 +383,54 @@ begin
 end;
 
 
+procedure TTestFCgiWrite.SendPartialRequest(aSocket: TSocket);
+
+var
+  lData, lParams: RawByteString;
+
+begin
+  lParams:=FCGIRecord(4,FCGIParam('REQUEST_METHOD','GET')+FCGIParam('PATH_INFO','/small')+FCGIParam('QUERY_STRING',''));
+  lData:=FCGIRecord(1,AnsiChar(0)+AnsiChar(1)+AnsiChar(1)+StringOfChar(AnsiChar(0),5))
+    +Copy(lParams,1,Length(lParams) div 2);
+  AssertEquals('Partial request sent',Length(lData),fpSend(aSocket,@lData[1],Length(lData),0));
+end;
+
+
+procedure TTestFCgiWrite.CheckServesAfter(aReset, aAfterRequest: Boolean; const aWhat: String);
+
+var
+  lThread: TRunThread;
+  lClient: TSocket;
+
+begin
+  lThread:=TRunThread.Create(FHandler);
+  lClient:=Connect;
+  if aAfterRequest then
+    begin
+    SendRequest(lClient,'/small',True);
+    AssertTrue(aWhat+': first request answered',Pos('small ok',ReadResponse(lClient))>0);
+    end
+  else
+    SendPartialRequest(lClient);
+  Sleep(200);
+  if aReset then
+    ResetSocket(lClient)
+  else
+    CloseSocket(lClient);
+  Sleep(200);
+  AssertFalse(aWhat+': Run goes on ('+lThread.Error+')',lThread.Finished);
+  lClient:=Connect;
+  try
+    SendRequest(lClient,'/small');
+    AssertTrue(aWhat+': the next request on a new connection is answered',Pos('small ok',ReadResponse(lClient))>0);
+  finally
+    CloseSocket(lClient);
+  end;
+  CheckTerminates(lThread);
+  lThread.Free;
+end;
+
+
 function TTestFCgiWrite.ReadResponse(aSocket: TSocket): String;
 
 var
@@ -595,6 +651,27 @@ begin
     CloseSocket(lClient);
   end;
   lThread.Free;
+end;
+
+
+procedure TTestFCgiWrite.TestResetInsideRequest;
+
+begin
+  CheckServesAfter(True,False,'reset inside a request');
+end;
+
+
+procedure TTestFCgiWrite.TestResetKeptConnectionBetweenRequests;
+
+begin
+  CheckServesAfter(True,True,'reset of a kept connection');
+end;
+
+
+procedure TTestFCgiWrite.TestCloseInsideRecord;
+
+begin
+  CheckServesAfter(False,False,'close inside a record');
 end;
 
 
