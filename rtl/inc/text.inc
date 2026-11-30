@@ -2159,6 +2159,16 @@ Procedure fpc_Read_Text_AnsiStr_Intern(var f : Text;out s : RawByteString;cp : T
 
 
 {$ifdef FPC_HAS_FEATURE_WIDESTRINGS}
+{ Code page in which Readln into a UnicodeString or WideString takes the bytes of t: the file's own,
+  the system code page for CP_NONE }
+function TextReadCodePage(const t: TextRec): TSystemCodePage;
+begin
+  TextReadCodePage:=t.CodePage;
+  if TextReadCodePage=CP_NONE then
+    TextReadCodePage:=DefaultSystemCodePage;
+end;
+
+
 Procedure fpc_Read_Text_UnicodeStr(var f : Text;out us : UnicodeString); iocheck; compilerproc;
 var
   s: RawByteString;
@@ -2169,8 +2179,7 @@ Begin
     BufUTF8ToUTF16(PAnsiChar(s),Length(s),us);
     exit;
     end;
-  // all standard input is assumed to be ansi-encoded
-  fpc_Read_Text_AnsiStr_Intern(f,s,DefaultSystemCodePage);
+  fpc_Read_Text_AnsiStr_Intern(f,s,TextReadCodePage(TextRec(f)));
   // Convert to unicodestring
   widestringmanager.Ansi2UnicodeMoveProc(PAnsiChar(s),StringCodePage(s),us,Length(s));
 End;
@@ -2189,8 +2198,7 @@ Begin
     ws:=us;
     exit;
     end;
-  // all standard input is assumed to be ansi-encoded
-  fpc_Read_Text_AnsiStr_Intern(f,s,DefaultSystemCodePage);
+  fpc_Read_Text_AnsiStr_Intern(f,s,TextReadCodePage(TextRec(f)));
   // Convert to widestring
   widestringmanager.Ansi2WideMoveProc(PAnsiChar(s),StringCodePage(s),ws,Length(s));
 End;
