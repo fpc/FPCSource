@@ -1460,7 +1460,10 @@ implementation
                  begin
                    if (torddef(tt2).ordtype=uwidechar) then
                      begin
-                     if (m_default_unicodestring in current_settings.modeswitches) then
+                     { a set of WideChar needs 65536 elements }
+                     if max_set_element>=high(word) then
+                       def:=csetdef.create(tt2,torddef(tt2).low.svalue,torddef(tt2).high.svalue,true)
+                     else if (m_default_unicodestring in current_settings.modeswitches) then
                        begin
                          Message(parser_w_widechar_set_reduced);
                          def:=csetdef.create(cansichartype,torddef(cansichartype).low.svalue,torddef(cansichartype).high.svalue,true);

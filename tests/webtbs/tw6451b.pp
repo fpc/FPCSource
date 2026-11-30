@@ -1,5 +1,7 @@
 { %fail }
 {$codepage utf8}
+{ outside TP and Delphi mode, this is a set of WideChar, see tw9922b.pp }
+{$mode delphi}
 
 var
   a: char;

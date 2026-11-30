@@ -454,6 +454,46 @@ implementation
         minelem,
         maxelem     : asizeint;
         hdefwidened : boolean;
+        { the set is a set of WideChar: (Ansi)Char elements are converted to WideChar }
+        widecharset : boolean;
+
+        { a set of WideChar is created if sets can have 65536 elements and an
+          element is a WideChar or the context is a WideChar (e.g. the left side of in) }
+        function use_widechar_set : boolean;
+          var
+            hp : tarrayconstructornode;
+            ctxelemdef : tdef;
+          begin
+            result:=false;
+            if max_set_element<high(word) then
+              exit;
+            ctxelemdef:=contextdef;
+            if assigned(ctxelemdef) and
+               (ctxelemdef.typ=setdef) then
+              ctxelemdef:=tsetdef(ctxelemdef).elementdef;
+            if assigned(ctxelemdef) and
+               is_widechar(ctxelemdef) then
+              exit(true);
+            hp:=tarrayconstructornode(p);
+            while assigned(hp) and assigned(hp.left) do
+              begin
+                if hp.left.nodetype=arrayconstructorrangen then
+                  begin
+                    typecheckpass(tarrayconstructorrangenode(hp.left).left);
+                    typecheckpass(tarrayconstructorrangenode(hp.left).right);
+                    if is_widechar(tarrayconstructorrangenode(hp.left).left.resultdef) or
+                       is_widechar(tarrayconstructorrangenode(hp.left).right.resultdef) then
+                      exit(true);
+                  end
+                else
+                  begin
+                    typecheckpass(hp.left);
+                    if is_widechar(hp.left.resultdef) then
+                      exit(true);
+                  end;
+                hp:=tarrayconstructornode(hp.right);
+              end;
+          end;
 
         { determines varelementdef, minelem and maxelem: variable integer elements are
           range checked against/truncated to a type whose range the set covers,
@@ -533,7 +573,10 @@ implementation
               begin
                 if torddef(def).ordtype=uwidechar then
                   begin
-                    constsethi:=255;
+                    if widecharset then
+                      constsethi:=torddef(def).high
+                    else
+                      constsethi:=255;
                     constsetlo:=0;
                     if hdef=nil then
                       hdef:=def;
@@ -633,6 +676,7 @@ implementation
         hdefwidened:=false;
         varelementdef:=nil;
         init_varelementdef;
+        widecharset:=use_widechar_set;
         { make sure to set constsetlo correctly for empty sets }
         if assigned(tarrayconstructornode(p).left) then
           constsetlo:=high(asizeint)
@@ -677,8 +721,16 @@ implementation
                 enumdef,
                 orddef:
                   begin
-                    { widechars are not yet supported }
-                    if is_widechar(p2.resultdef) then
+                    if widecharset then
+                      begin
+                        { a constant char is converted using the source code page }
+                        if is_char(p2.resultdef) then
+                          inserttypeconv(p2,cwidechartype);
+                        if assigned(p3) and is_char(p3.resultdef) then
+                          inserttypeconv(p3,cwidechartype);
+                      end
+                    { widechars need a set of 65536 elements }
+                    else if is_widechar(p2.resultdef) then
                       begin
                         if block_type<>bt_const then
                           inserttypeconv(p2,cansichartype);
@@ -689,7 +741,7 @@ implementation
                     getrange(p2.resultdef,lr,hr);
                     if assigned(p3) then
                      begin
-                       if is_widechar(p3.resultdef) then
+                       if not widecharset and is_widechar(p3.resultdef) then
                          begin
                            if block_type<>bt_const then
                              inserttypeconv(p3,cansichartype);
@@ -767,7 +819,11 @@ implementation
                           else
                             inserttypeconv(p2,constelementdef);
 
-                          if not(is_integer(p2.resultdef)) then
+                          { the range of a constant WideChar element is
+                            determined by do_set, don't use the whole range
+                            of WideChar }
+                          if not(is_integer(p2.resultdef)) and
+                             not(widecharset and is_widechar(p2.resultdef)) then
                             update_constsethi(p2.resultdef,true);
 
                           do_set(tordconstnode(p2).value.svalue);
@@ -864,7 +920,9 @@ implementation
                   orddef,
                   enumdef:
                     begin
-                      if is_widechar(p1.resultdef) then
+                      { a set of WideChar needs 65536 elements }
+                      if is_widechar(p1.resultdef) and
+                         (max_set_element<high(word)) then
                         begin
                           if p1.nodetype<>ordconstn then
                             exit
@@ -874,7 +932,9 @@ implementation
 
                       if assigned(p2) then
                         begin
-                          if is_widechar(p2.resultdef) then
+                          { a set of WideChar needs 65536 elements }
+                          if is_widechar(p2.resultdef) and
+                             (max_set_element<high(word)) then
                             begin
                               if p2.nodetype<>ordconstn then
                                 exit
