@@ -13732,6 +13732,12 @@ unit aoptx86;
               A_MOVZX:
                 begin
                   if UpperUnsignedOverflow or (taicpu(hp1).oper[0]^.typ <> top_reg) or
+                    { the high byte registers (%ah etc.) don't hold the lower bits
+                      of the value }
+                    (
+                      SuperRegistersEqual(taicpu(hp1).oper[0]^.reg, ThisReg) and
+                      (getsubreg(taicpu(hp1).oper[0]^.reg) = R_SUBH)
+                    ) or
                     { the output MOVZX must read the value that was tracked, else
                       it is just an unrelated instruction that overwrites ThisReg }
                     (
