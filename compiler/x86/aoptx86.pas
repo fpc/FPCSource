@@ -17060,6 +17060,9 @@ unit aoptx86;
                     else if ((taicpu(p).oper[0]^.val=$ff) or (taicpu(p).oper[0]^.val=$ffff) or (taicpu(p).oper[0]^.val=$ffffffff)) and
                       MatchOpType(taicpu(hp1),top_const,top_reg) and
                       (taicpu(p).oper[0]^.val>=taicpu(hp1).oper[0]^.val) and
+                      { the register is zero-extended, so a negative value never compares
+                        equal to it, but its truncation might (#42036, part 2) }
+                      (taicpu(hp1).oper[0]^.val>=0) and
 {$ifndef x86_64}
                       (
                         (taicpu(p).oper[0]^.val <> $ff) or 
@@ -17078,7 +17081,11 @@ unit aoptx86;
                       begin
                         TransferUsedRegs(TmpUsedRegs);
                         UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
-                        if not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, hp1, TmpUsedRegs) then
+                        if not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, hp1, TmpUsedRegs) and
+                          { the sign flag of the smaller comparison is different if the
+                            highest bit of the smaller size is set, so the flags may only
+                            be read with an equality or unsigned condition (#42036, part 2) }
+                          FlagsReadOnlyUnsigned(p, hp1) then
                           begin
                             DebugMsg(SPeepholeOptimization + 'AND/CMP -> CMP', p);
                             case taicpu(p).oper[0]^.val of
