@@ -68,7 +68,7 @@ end;
 
 { Fills the buffer of t with the UTF-8 form of the next UTF-16 data of the file;
   invalid or incomplete units at the end of the file become U+FFFD }
-procedure ReadUTF16Buf(var t: TextRec);
+procedure _impl_ReadUTF16Buf(var t: TextRec);
 const
   cRawSize = 512;
 var
@@ -166,7 +166,7 @@ end;
 
 { Writes the UTF-8 data in the buffer of t to the file as UTF-16; invalid bytes become U+FFFD.
   An incomplete character at the end stays in the buffer, unless aFinal is set. }
-procedure WriteUTF16Buf(var t: TextRec; aFinal: Boolean);
+procedure _impl_WriteUTF16Buf(var t: TextRec; aFinal: Boolean);
 const
   cOutSize = 1024;
 var
@@ -275,7 +275,7 @@ Procedure FileCloseFunc(Var t:TextRec);
 Begin
 {$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
   if IsUTF16Text(t) and (t.Mode=fmOutput) and (t.BufPos>0) then
-    WriteUTF16Buf(t,True);
+    t.WriteUTF16Buf(t,True);
 {$endif FPC_HAS_FEATURE_ANSISTRINGS}
   Do_Close(t.Handle);
   t.Handle:=UnusedHandle;
@@ -286,7 +286,7 @@ Begin
 {$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
   if IsUTF16Text(t) then
     begin
-    ReadUTF16Buf(t);
+    t.ReadUTF16Buf(t);
     exit;
     end;
 {$endif FPC_HAS_FEATURE_ANSISTRINGS}
@@ -305,7 +305,7 @@ Begin
 {$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
   if IsUTF16Text(t) then
     begin
-    WriteUTF16Buf(t,False);
+    t.WriteUTF16Buf(t,False);
     exit;
     end;
 {$endif FPC_HAS_FEATURE_ANSISTRINGS}
@@ -502,9 +502,9 @@ Begin
   TextRec(t).bufpos:=0;
   TextRec(t).bufend:=0;
   TextRec(t)._private:=0;
-  TextRec(t).UTF16Rest[0]:=0;
 
 {$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
+  TextRec(t).UTF16Rest[0]:=0;
   { if no codepage is yet assigned then assign default ansi codepage }
   TextRec(t).CodePage:=TranslatePlaceholderCP(TextRec(t).CodePage);
 {$else FPC_HAS_FEATURE_ANSISTRINGS}
@@ -895,6 +895,8 @@ procedure SetTextCodePage(var T: Text; CodePage: TSystemCodePage);
 begin
 {$if defined(FPC_HAS_FEATURE_ANSISTRINGS)}
   TextRec(T).CodePage:=TranslatePlaceholderCP(CodePage);
+  TextRec(T).ReadUTF16Buf:=@_impl_ReadUTF16Buf;
+  TextRec(T).WriteUTF16Buf:=@_impl_WriteUTF16Buf;
   TextRec(T).UTF16Rest[0]:=0;
 {$endif}
 end;
