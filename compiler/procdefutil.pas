@@ -912,7 +912,11 @@ implementation
         node we're trying to load }
 
       sym:=nil;
-      if not foreachnodestatic(pm_preprocess,n,@find_outermost_loaded_sym,@sym) then
+      if not foreachnodestatic(pm_preprocess,n,@find_outermost_loaded_sym,@sym) and
+          { a procedure variable's value need not be loaded from a symbol of
+            its type (a field, an element, a function's result, a typecast):
+            it is named by the conversion below }
+          (n.resultdef.typ<>procvardef) then
         internalerror(2022022102);
 
       { a procedure variable's value, and a method together with what it is
@@ -921,7 +925,7 @@ implementation
         of a macro have the same position, hence the routine and the number of
         conversions its capturer already holds; a nested routine is moved into
         the capturer once, whatever converts it }
-      if not ((sym.typ=procsym) and (sym.owner.symtabletype=localsymtable)) and
+      if not (assigned(sym) and (sym.typ=procsym) and (sym.owner.symtabletype=localsymtable)) and
           (
             (n.resultdef.typ=procvardef) or
             (
@@ -944,7 +948,7 @@ implementation
 
       result:=funcref_intf_for_proc(tabstractprocdef(n.resultdef),suffix);
 
-      if (sym.typ=procsym) and (sym.owner.symtabletype=localsymtable) then
+      if assigned(sym) and (sym.typ=procsym) and (sym.owner.symtabletype=localsymtable) then
         begin
           { this is assigning a nested function, so retrieve the correct procdef
             so that we can then retrieve the procinfo for it }
