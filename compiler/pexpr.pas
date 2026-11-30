@@ -1374,7 +1374,9 @@ implementation
             end;
            if (hp.nodetype=calln) and
               { a procvar can't have parameters! }
-              not assigned(tcallnode(hp).left) then
+              not assigned(tcallnode(hp).left) and
+              { a call through a procvar names no routine to take }
+              not assigned(tcallnode(hp).right) then
             begin
               currprocdef:=tcallnode(hp).symtableprocentry.Find_procdef_byprocvardef(pv);
               if assigned(currprocdef) then
@@ -1416,7 +1418,9 @@ implementation
             end;
            if (hp.nodetype=calln) and
               { a procvar can't have parameters! }
-              not assigned(tcallnode(hp).left) then
+              not assigned(tcallnode(hp).left) and
+              { a call through a procvar names no routine to take }
+              not assigned(tcallnode(hp).right) then
             begin
               currprocdef:=tcallnode(hp).symtableprocentry.Find_procdef_byfuncrefdef(fr);
               if assigned(currprocdef) then
