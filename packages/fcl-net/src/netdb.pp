@@ -390,6 +390,19 @@ uses
    sysutils;
 {$ENDIF FPC_DOTTEDUNITS}
 
+{ True when aSocket becomes readable, or reports an error, within aTimeOut milliseconds }
+Function WaitReadable(aSocket : cint; aTimeOut : cint) : Boolean;
+
+var
+  lPoll : TPollFd;
+begin
+  lPoll.fd:=aSocket;
+  lPoll.events:=POLLIN;
+  lPoll.revents:=0;
+  WaitReadable:=fpPoll(@lPoll,1,aTimeOut)>0;
+end;
+
+
 Function AnsiToString(S : AnsiString) : String; inline;
 
 begin
@@ -1665,7 +1678,6 @@ Var
   RTO : Longint;
   lID : Word;
   lNow, lDeadline : QWord;
-  ReadFDS : TFDSet;
 
 begin
   Result:=False;
@@ -1701,9 +1713,7 @@ begin
     if lNow>=lDeadline then
       break;
     RTO:=lDeadline-lNow;
-    fpFD_ZERO(ReadFDS);
-    fpFD_Set(Sock,ReadFDS);
-    if fpSelect(Sock+1,@ReadFDS,Nil,Nil,RTO)<=0 then
+    if not WaitReadable(Sock,RTO) then
       break;
     FillChar(Ans,SizeOf(Ans),0);
     L:=fprecv(Sock,@Ans,SizeOf(Ans),0);
@@ -1758,7 +1768,6 @@ Var
   Sock : cint;
   L: ssize_t;
   RTO : Longint;
-  ReadFDS : TFDSet;
   count: Integer;
   sendsize: ssize_t;
   respsize: Word;
@@ -1810,11 +1819,9 @@ begin
   fpshutdown(Sock, SHUT_WR);
 
   RTO := 5000;
-  fpFD_ZERO(ReadFDS);
-  fpFD_Set(sock,ReadFDS);
 
-  // select to wait for data
-  if fpSelect(sock+1, @ReadFDS, Nil, Nil,  RTO)<=0 then
+  // wait for data
+  if not WaitReadable(sock, RTO) then
   begin
     // timed out, nothing received.
     fpclose(sock);
