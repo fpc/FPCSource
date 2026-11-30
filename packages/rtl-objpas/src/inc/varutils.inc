@@ -161,6 +161,9 @@ begin
       VarInt64    : VargDest.VInt64:=PInt64(VPointer)^;
       VarLongWord : VargDest.VLongWord:=PCardinal(VPointer)^;
       VarQWord    : VargDest.VQWord:=PQWord(VPointer)^;
+      { the decimal referred to is sixteen bytes: the fourteen after its
+        first word are copied, and the type takes that first word }
+      varDecimal  : Move(PVarData(VPointer)^.VBytes, VargDest.VBytes, SizeOf(VargDest.VBytes));
       varVariant  : Variant(VargDest):=Variant(PVarData(VPointer)^);
       varOleStr   : CopyAsWideString(VargDest.VOleStr,PVarData(VPointer)^.VoleStr);
       varUString  : UnicodeString(VargDest.vustring):=PUnicodeString(VPointer)^;
