@@ -1064,11 +1064,7 @@ end;
 function inotify_init1(flags:cint):cint;
 
 begin
-{$if defined(generic_linux_syscalls)}
   inotify_init1:=do_SysCall(syscall_nr_inotify_init1,tsysparam(flags));
-{$else}
-  inotify_init1:=do_SysCall(syscall_nr_inotify_init,tsysparam(flags));
-{$endif}
 end;
 
 function inotify_add_watch(fd:cint; name:PAnsiChar; mask:cuint32):cint;
