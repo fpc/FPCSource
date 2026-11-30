@@ -12798,12 +12798,25 @@ unit aoptx86;
                           end;
                       end;
                   end
-                else if (TargetSize = S_B) and (MaxSize = S_W) and (taicpu(hp1).opsize = S_WL) then
+                else if (TargetSize = S_B) and (taicpu(hp1).opsize in [S_WL{$ifdef x86_64}, S_WQ{$endif x86_64}]) then
                   begin
-                    { Need to change the size of the output }
-                    DebugMsg(SPeepholeOptimization + 'movzwl2movzbl 2', hp1);
+                    { Need to change the size of the output: only the lower byte of
+                      ThisReg is defined if the chain was reduced to byte size (the
+                      input MOVZX might be removed or become a MOV), so the
+                      output MOVZX must not read the upper byte }
                     taicpu(hp1).oper[0]^.reg := ThisReg;
-                    taicpu(hp1).opsize := S_BL;
+{$ifdef x86_64}
+                    if taicpu(hp1).opsize = S_WQ then
+                      begin
+                        DebugMsg(SPeepholeOptimization + 'movzwq2movzbq 2', hp1);
+                        taicpu(hp1).opsize := S_BQ;
+                      end
+                    else
+{$endif x86_64}
+                      begin
+                        DebugMsg(SPeepholeOptimization + 'movzwl2movzbl 2', hp1);
+                        taicpu(hp1).opsize := S_BL;
+                      end;
                   end;
               end;
           end;
