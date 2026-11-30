@@ -16355,7 +16355,16 @@ unit aoptx86;
                     (taicpu(p).oper[0]^.typ = top_reg) and
                     SuperRegistersEqual(taicpu(p).oper[0]^.reg, taicpu(p).oper[1]^.reg) and
                     (taicpu(hp1).oper[0]^.typ = top_const) and
-                    ((taicpu(hp1).oper[0]^.val and Limit) = taicpu(hp1).oper[0]^.val)
+                    ((taicpu(hp1).oper[0]^.val and Limit) = taicpu(hp1).oper[0]^.val) and
+                    (
+                      (taicpu(p).opcode = A_MOVZX) or
+                      { The upper bits of a sign extension come from the highest bit
+                        of the smaller size, which the operation changes if this bit
+                        of the constant is set, e.g. "movsbl %al,%eax; orl $128,%eax"
+                        must not become "orb $128,%al; movsbl %al,%eax"
+                        (#42036, part 3) }
+                      (taicpu(hp1).oper[0]^.val <= (Limit shr 1))
+                    )
                   ) then
                   begin
 {$if defined(i386) or defined(i8086)}
