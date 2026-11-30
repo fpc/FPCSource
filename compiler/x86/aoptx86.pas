@@ -13712,7 +13712,13 @@ unit aoptx86;
               A_MOVSX{$ifdef x86_64}, A_MOVSXD{$endif x86_64}:
                 begin
                   { If there are no instructions in between, then we might be able to make a saving }
-                  if UpperSignedOverflow or (taicpu(hp1).oper[0]^.typ <> top_reg) or (taicpu(hp1).oper[0]^.reg <> ThisReg) then
+                  if UpperSignedOverflow or (taicpu(hp1).oper[0]^.typ <> top_reg) or (taicpu(hp1).oper[0]^.reg <> ThisReg) or
+                    { The sign extension can only be replaced by a zero extension
+                      (or removed) if the value is not negative as a signed value of
+                      MaxSize, e.g. not after "shll $6; subl $1" (#42036, part 7) }
+                    UpperUnsignedOverflow or
+                    (TestValMin > SignedUpperLimit) or
+                    (TestValMax > SignedUpperLimit) then
                     Break;
 
                   { We have something like:
