@@ -58,5 +58,7 @@ type
 {$ifdef FPC_HAS_FEATURE_UNICODESTRINGS}
     FullName  : Pointer;
 {$endif FPC_HAS_FEATURE_UNICODESTRINGS}
+    { Incomplete UTF-16 character read from a CP_UTF16 or CP_UTF16BE file: byte count in [0], bytes in [1..3] }
+    UTF16Rest : array[0..3] of byte;
   End;
 
