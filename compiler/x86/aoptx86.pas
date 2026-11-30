@@ -12618,6 +12618,12 @@ unit aoptx86;
         BitwiseOnly, OrXorUsed, LinearOnly, LowerLimitExceeded,
         ShiftDownOverflow, UpperSignedOverflow, UpperUnsignedOverflow, LowerUnsignedOverflow: Boolean;
 
+        { True if the chain contains a SHR or SAR whose result depends on bits
+          above MinSize: a SHR on a value that might not fit into MinSize, or a
+          SAR on a value that might not fit into the signed range of MinSize.
+          Then the chain must not be narrowed below MaxSize (#42036, part 9) }
+        RightShiftNeedsMaxSize: Boolean;
+
         function CheckOverflowConditions: Boolean;
           begin
             Result := True;
@@ -12708,7 +12714,7 @@ unit aoptx86;
                         ;
                     end;
                   end
-                else if not hp1_removed and not RegInUse then
+                else if not hp1_removed and not RegInUse and not RightShiftNeedsMaxSize then
                   begin
                     { If we have something like:
                         movzbl (oper),%regd
@@ -12716,7 +12722,13 @@ unit aoptx86;
                         movzbl %regb, %regd
 
                       We can reduce the register size to the input of the final
-                      movzbl instruction.  Overflows won't have any effect.
+                      movzbl instruction.  Overflows won't have any effect, as
+                      long as no right shift moves bits above it down (#42036,
+                      part 9):
+                        movzbl (oper),%regd
+                        shl    $4,    %regd
+                        shr    $2,    %regd
+                        movzbl %regb, %regd
                     }
                     if (taicpu(p).opsize in [S_BW, S_BL]) and
                       (taicpu(hp1).opsize in [S_BW, S_BL{$ifdef x86_64}, S_BQ{$endif x86_64}]) then
@@ -12855,13 +12867,18 @@ unit aoptx86;
                     InternalError(2020112302);
                 end;
 
+                { A right shift in the chain might need the upper bits }
+                if RightShiftNeedsMaxSize and (TargetSize = S_W) and (MaxSize = S_L) then
+                  Exit;
+
               end
             else
               begin
 
-                if LowerUnsignedOverflow and not UpperUnsignedOverflow then
+                if (LowerUnsignedOverflow or RightShiftNeedsMaxSize) and not UpperUnsignedOverflow then
                   begin
-                    { Exceeded lower bound but not upper bound }
+                    { Exceeded lower bound but not upper bound, or a right
+                      shift needs the bits above the lower bound }
                     TargetSize := MaxSize;
                   end
                 else if not LowerUnsignedOverflow then
@@ -12934,6 +12951,12 @@ unit aoptx86;
                       ) and
                       RegLoadedWithNewValue(ThisReg, hp2)
                     );
+
+                { Forcing the register size to a 16-bit destination narrows
+                  the chain, which a right shift might not allow }
+                if RightShiftNeedsMaxSize and (MaxSize = S_L) and
+                  (taicpu(hp1).opsize in [S_W, S_BW]) then
+                  RegInUse := True;
 
                 if not RegInUse then
                   begin
@@ -13220,6 +13243,7 @@ unit aoptx86;
         UpperSignedOverflow := False;
         UpperUnsignedOverflow := False;
         LowerUnsignedOverflow := False;
+        RightShiftNeedsMaxSize := False;
 
         hp1 := p;
 
@@ -13302,8 +13326,9 @@ unit aoptx86;
                     begin
                       { Make sure the comparison or any previous instructions
                         hasn't pushed the test values outside of the range of
+                        MinSize, and that no right shift needs the bits above
                         MinSize }
-                      if LowerUnsignedOverflow and not UpperUnsignedOverflow then
+                      if (LowerUnsignedOverflow or RightShiftNeedsMaxSize) and not UpperUnsignedOverflow then
                         begin
                           { Exceeded lower bound but not upper bound }
                           Exit;
@@ -13557,6 +13582,22 @@ unit aoptx86;
                     { The first instruction was MOVZX, so the value won't be negative }
                     A_SAR:
                       begin
+                        { A right shift moves the bits above MinSize down, so
+                          if the value might exceed MinSize here (or the sign
+                          bit of MinSize for SAR), the shift gives a different
+                          result once the chain is narrowed to MinSize, e.g.
+                          shl followed by shr }
+                        if LowerUnsignedOverflow or
+                          (
+                            (taicpu(hp1).opcode = A_SAR) and
+                            (
+                              (TestValMin > SignedLowerLimit) or
+                              (TestValMax > SignedLowerLimit) or
+                              (TestValSignedMax > SignedLowerLimit)
+                            )
+                          ) then
+                          RightShiftNeedsMaxSize := True;
+
                         if InstrMax <> -1 then
                           BitwiseOnly := False
                         else
