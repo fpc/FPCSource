@@ -13731,7 +13731,13 @@ unit aoptx86;
 
               A_MOVZX:
                 begin
-                  if UpperUnsignedOverflow or (taicpu(hp1).oper[0]^.typ <> top_reg) then
+                  if UpperUnsignedOverflow or (taicpu(hp1).oper[0]^.typ <> top_reg) or
+                    { the output MOVZX must read the value that was tracked, else
+                      it is just an unrelated instruction that overwrites ThisReg }
+                    (
+                      (InstrMax <> -1) and
+                      not SuperRegistersEqual(taicpu(hp1).oper[0]^.reg, ThisReg)
+                    ) then
                     Break;
 
                   if (InstrMax = -1) then
