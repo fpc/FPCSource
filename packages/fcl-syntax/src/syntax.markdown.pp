@@ -73,7 +73,7 @@ begin
   while lPos + Length(aRun) <= aBefore do
     begin
     if (FText[lPos] = aRun[1])
-       and ((Length(aRun) = 1) or (CompareByte(FText[lPos + 1], aRun[2], Length(aRun) - 1) = 0)) then
+       and ((Length(aRun) = 1) or (CompareByte(FText[lPos + 1], aRun[2], (Length(aRun) - 1) * SizeOf(Char)) = 0)) then
       Exit(lPos);
     Inc(lPos);
     end;

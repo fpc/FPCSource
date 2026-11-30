@@ -501,16 +501,21 @@ begin
       lHash := lHash * 31 + Ord(lText[I]);
     lSlot := (lHash xor (lHash shr 11)) and (SharedTextSlots - 1);
     if (Length(FSharedTexts[lSlot]) = aLength)
-       and (CompareByte(Pointer(FSharedTexts[lSlot])^, lText^, aLength) = 0)
-       and (StringCodePage(FSharedTexts[lSlot]) = StringCodePage(aSource)) then
+       and (CompareByte(Pointer(FSharedTexts[lSlot])^, lText^, aLength * SizeOf(Char)) = 0)
+{$IF SizeOf(Char) = 1}
+       and (StringCodePage(FSharedTexts[lSlot]) = StringCodePage(aSource))
+{$ENDIF}
+       then
       begin
       aText := FSharedTexts[lSlot];
       Exit;
       end;
     end;
   SetString(aText, lText, aLength);
+{$IF SizeOf(Char) = 1}
   if StringCodePage(aText) <> StringCodePage(aSource) then
     SetCodePage(RawByteString(aText), StringCodePage(aSource), False);
+{$ENDIF}
   if lSlot >= 0 then
     FSharedTexts[lSlot] := aText;
 end;

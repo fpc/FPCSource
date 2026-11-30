@@ -362,7 +362,7 @@ begin
   Result := (Length(aValue) > 0) and (lPos >= 1) and (Length(aValue) <= FLimit - lPos + 1)
             and (FText[lPos] = aValue[1])
             and ((Length(aValue) = 1)
-                 or (CompareByte(PChar(Pointer(FText))[lPos], PChar(Pointer(aValue))[1], Length(aValue) - 1) = 0));
+                 or (CompareByte(PChar(Pointer(FText))[lPos], PChar(Pointer(aValue))[1], (Length(aValue) - 1) * SizeOf(Char)) = 0));
 end;
 
 
@@ -537,7 +537,7 @@ begin
   if Length(aKey) <> aLength then
     Exit(False);
   if FCaseSensitive then
-    Exit(CompareByte(aKey[1], aValue^, aLength) = 0);
+    Exit(CompareByte(aKey[1], aValue^, aLength * SizeOf(Char)) = 0);
   for I := 0 to aLength - 1 do
     begin
     lChar := aValue[I];
