@@ -507,6 +507,7 @@ type
     Procedure TestArray_StaticBool;
     Procedure TestArray_StaticChar;
     Procedure TestArray_StaticMultiDim;
+    Procedure TestArray_StaticMultiDimPartialIndex;
     Procedure TestArray_StaticInFunction;
     Procedure TestArray_StaticMultiDimEqualNotImplemented;
     Procedure TestArrayOfRecord;
@@ -11614,6 +11615,44 @@ begin
     '};',
     '']),
     LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestArray_StaticMultiDimPartialIndex;
+begin
+  StartProgram(false);
+  Add([
+  '{$R+}',
+  'var',
+  '  a: array[0..1,1..2] of longint;',
+  '  i: longint;',
+  'begin',
+  '  a[1][2]:=3;',
+  '  i:=a[1][2];',
+  '  i:=a[0,1];',
+  '  i:=length(a[1]);',
+  '  i:=a[i][i];',
+  '  a[i][i]:=i;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_StaticMultiDimPartialIndex',
+    LinesToStr([ // statements
+    'this.a$a$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.a = rtl.arraySetLength(null, 0, 2, 2);',
+    'this.i = 0;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.a[1][1] = 3;',
+    '$mod.i = rtl.rc($mod.a[1][1], -2147483648, 2147483647);',
+    '$mod.i = rtl.rc($mod.a[0][0], -2147483648, 2147483647);',
+    '$mod.i = 2;',
+    '$mod.i = rtl.rc(rtl.rcArrR(rtl.rcArrR($mod.a, $mod.i), $mod.i - 1), -2147483648, 2147483647);',
+    'rtl.rcArrW(rtl.rcArrR($mod.a, $mod.i), $mod.i - 1, $mod.i);',
     '']));
 end;
 

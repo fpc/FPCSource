@@ -11978,8 +11978,8 @@ var
           ArgList.Add(Arg);
           Arg:=nil;
           inc(ArgNo);
-          if ArgNo>length(El.Params) then
-            RaiseInconsistency(20170206180553,El);
+          if ArgNo=length(El.Params) then
+            break;
           end;
         if ArgNo=length(El.Params) then
           break;
