@@ -5185,7 +5185,16 @@ unit aoptx86;
                               }
                               p_SourceReg := taicpu(p).oper[0]^.reg; { Saves on a handful of pointer dereferences }
                               RegName1 := debug_regname(taicpu(hp2).oper[0]^.reg);
-                              if MatchOperand(taicpu(hp2).oper[1]^, p_SourceReg) then
+                              if MatchOperand(taicpu(hp2).oper[1]^, p_SourceReg)
+{$ifdef x86_64}
+                                { movl %treg,%reg clears the upper 32 bits of
+                                  %reg, so it can only be removed if they are
+                                  zero already; else it becomes movl %reg,%reg
+                                  below }
+                                and ((taicpu(hp2).opsize <> S_L) or
+                                  UpperRegBitsZeroBefore(p, p_SourceReg))
+{$endif x86_64}
+                                then
                                 begin
                                   { %reg = y - remove hp2 completely (doing it here instead of relying on
                                     the "mov %reg,%reg" optimisation might cut down on a pass iteration) }
