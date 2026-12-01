@@ -13022,15 +13022,9 @@ unit aoptx86;
 
                     hp1_removed := True;
 
-                    { Instruction will become "mov %reg,%reg" }
-                    if not p_removed and (taicpu(p).opcode = A_MOV) and
-                      MatchOperand(taicpu(p).oper[0]^, ThisReg) then
-                      begin
-                        DebugMsg(SPeepholeOptimization + 'Movzx2Nop 6', p);
-                        RemoveCurrentP(p);
-                        p_removed := True;
-                      end
-                    else
+                    { if p becomes movzx %reg,%reg, AdjustInitialLoadAndSize
+                      removes it (Movzx2Nop 1) }
+                    if not p_removed then
                       taicpu(p).oper[1]^.reg := ThisReg;
 
                     Result := True;
