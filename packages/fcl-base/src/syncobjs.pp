@@ -53,7 +53,6 @@ uses
   {$IFDEF CPUWASM32}
   Wasm.Semaphore,
   {$ENDIF}
-  System.DateUtils,
   System.Classes,
   System.SysUtils;
 
@@ -67,7 +66,6 @@ uses
   {$IFDEF CPUWASM32}
   WasmSem,
   {$ENDIF}
-  DateUtils,
   Classes, // TThread
   sysutils;
 {$ENDIF FPC_DOTTEDUNITS}
@@ -2238,7 +2236,7 @@ end;
 
 class function TSpinWait.SpinUntil(const aCondition: TSpinFunction; const aTimeout: TTimeSpan): Boolean; overload; static;
 var
-  lStartTime: TDateTime;
+  lStartTime: QWord;
   lWaitTime,lElapsedTime: Int64;
   lWait: TSpinWait;
 begin
@@ -2247,12 +2245,12 @@ begin
     Exit(True);
   lWaitTime:=Round(aTimeout.TotalMilliseconds);
   lWait.Reset;
-  lStartTime:=Now;
+  lStartTime:={$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.GetTickCount64;
   repeat
     lWait.SpinCycle;
     if aCondition() then
       Exit(True);
-    lElapsedTime:=MilliSecondsBetween(Now,lStartTime);
+    lElapsedTime:=Int64({$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.GetTickCount64-lStartTime);
   until (lElapsedTime >= lWaitTime);
 end;
 
