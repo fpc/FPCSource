@@ -1,5 +1,6 @@
 { %target=linux }
 { %cpu=i386,x86_64 }
+{ %opt=-OoNOFASTMATH }
 { A floating point fault is reported by the exception it raises, whatever masked flags earlier operations left set:
   an inexact or underflowing Extended operation leaves the precision or underflow flag set in the x87 status word,
   and a later division by zero, overflow or invalid operation, in a Double (SSE) or an Extended (x87), must still
