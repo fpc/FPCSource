@@ -4008,8 +4008,8 @@ function VarArrayCreate(const Bounds: array of SizeInt; aVarType: TVarType): Var
     if not(VarTypeIsValidArrayType(aVarType)) or odd(length(Bounds)) then
       VarArrayCreateError;
     lengthb:=length(Bounds) div 2;
+    GetMem(hp,lengthb*SizeOf(TVarArrayBound));
     try
-      GetMem(hp,lengthb*SizeOf(TVarArrayBound));
       for i:=0 to lengthb-1 do
         begin
           hp^[i].LowBound:=Bounds[i*2];
