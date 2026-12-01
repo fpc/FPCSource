@@ -67,9 +67,12 @@ interface
          fstrsec: TObjSection;
          symidx: longint;
          tlsbase: aword;
+         { .symtab_shndx, where a section index from SHN_LORESERVE on is kept }
+         shndxsec: TElfObjSection;
          constructor create(aObjData:TObjData;aKind:TElfSymtabKind);reintroduce;
+         function sectionindex(asecindex:longword;out axindex:longword):word;
          procedure writeSymbol(objsym:TObjSymbol;nameidx:longword=0);
-         procedure writeInternalSymbol(avalue:aword;astridx:longword;ainfo:byte;ashndx:word);
+         procedure writeInternalSymbol(avalue:aword;astridx:longword;ainfo:byte;ashndx:word;axindex:longword=0);
        end;
 
        TElfObjData = class(TObjData)
@@ -820,7 +823,37 @@ implementation
         kind:=aKind;
       end;
 
-    procedure TElfSymtab.writeInternalSymbol(avalue:aword;astridx:longword;ainfo:byte;ashndx:word);
+    function TElfSymtab.sectionindex(asecindex:longword;out axindex:longword):word;
+      begin
+        { a section index from SHN_LORESERVE on does not fit st_shndx: the
+          symbol says SHN_XINDEX and its entry in .symtab_shndx holds the index }
+        if asecindex<SHN_LORESERVE then
+          begin
+            axindex:=0;
+            result:=asecindex;
+          end
+        else
+          begin
+            if not assigned(shndxsec) then
+              InternalError(2026120101);
+            axindex:=asecindex;
+            result:=SHN_XINDEX;
+          end;
+      end;
+
+    procedure WriteSymtabEntry(symtab:TElfSymtab;var elfsym:TElfSymbol;axindex:longword);
+      begin
+        MaybeSwapElfSymbol(elfsym);
+        symtab.write(elfsym,sizeof(elfsym));
+        if assigned(symtab.shndxsec) then
+          begin
+            if source_info.endian<>target_info.endian then
+              axindex:=SwapEndian(axindex);
+            symtab.shndxsec.write(axindex,sizeof(axindex));
+          end;
+      end;
+
+    procedure TElfSymtab.writeInternalSymbol(avalue:aword;astridx:longword;ainfo:byte;ashndx:word;axindex:longword);
       var
         elfsym:TElfSymbol;
       begin
@@ -831,15 +864,16 @@ implementation
         elfsym.st_shndx:=ashndx;
         inc(symidx);
         inc(shinfo);
-        MaybeSwapElfSymbol(elfsym);
-        write(elfsym,sizeof(elfsym));
+        WriteSymtabEntry(self,elfsym,axindex);
       end;
 
     procedure TElfSymtab.writeSymbol(objsym:TObjSymbol;nameidx:longword);
       var
         elfsym:TElfSymbol;
+        xindex:longword;
       begin
         fillchar(elfsym,sizeof(elfsym),0);
+        xindex:=0;
         if nameidx=0 then
           elfsym.st_name:=fstrsec.writestr(objsym.name)
         else
@@ -916,15 +950,14 @@ implementation
             else
               begin
                 if assigned(objsym.objsection) then
-                  elfsym.st_shndx:=objsym.objsection.index
+                  elfsym.st_shndx:=sectionindex(objsym.objsection.index,xindex)
                 else
                   elfsym.st_shndx:=SHN_UNDEF;
                 objsym.symidx:=symidx;
               end;
           end;
         inc(symidx);
-        MaybeSwapElfSymbol(elfsym);
-        write(elfsym,sizeof(TElfSymbol));
+        WriteSymtabEntry(self,elfsym,xindex);
       end;
 
 {****************************************************************************
@@ -988,13 +1021,17 @@ implementation
 
 
     procedure TElfObjectOutput.section_write_symbol(p:TObject;arg:pointer);
+      var
+        shndx: word;
+        xindex: longword;
       begin
         { Must not write symbols for internal sections like .symtab }
         { TODO: maybe use inclusive list of section types instead }
-        if (TElfObjSection(p).shtype in [SHT_SYMTAB,SHT_STRTAB,SHT_REL,SHT_RELA]) then
+        if (TElfObjSection(p).shtype in [SHT_SYMTAB,SHT_STRTAB,SHT_REL,SHT_RELA,SHT_SYMTAB_SHNDX]) then
           exit;
         TObjSection(p).secsymidx:=symtabsect.symidx;
-        symtabsect.writeInternalSymbol(0,0,STT_SECTION,TObjSection(p).index);
+        shndx:=symtabsect.sectionindex(TObjSection(p).index,xindex);
+        symtabsect.writeInternalSymbol(0,0,STT_SECTION,shndx,xindex);
       end;
 
 
@@ -1025,6 +1062,8 @@ implementation
              end;
            { update the .symtab section header }
            symtabsect.shlink:=symtabsect.fstrsec.index;
+           if assigned(symtabsect.shndxsec) then
+             symtabsect.shndxsec.shlink:=symtabsect.index;
          end;
       end;
 
@@ -1080,8 +1119,8 @@ implementation
 
     procedure TElfObjectOutput.section_count_sections(p:TObject;arg:pointer);
       begin
-        TElfObjSection(p).index:=pword(arg)^;
-        inc(pword(arg)^);
+        TElfObjSection(p).index:=plongword(arg)^;
+        inc(plongword(arg)^);
       end;
 
 
@@ -1101,9 +1140,10 @@ implementation
     function TElfObjectOutput.writedata(data:TObjData):boolean;
       var
         header : telfheader;
+        nullsechdr : telfsechdr;
         shoffset,
         datapos   : aword;
-        nsections : word;
+        nsections : longword;
       begin
         result:=false;
         with data do
@@ -1119,6 +1159,14 @@ implementation
            { symbol for filename }
            symtabsect.fstrsec.writestr(ExtractFileName(current_module.mainsource));
            symtabsect.writeInternalSymbol(0,1,STT_FILE,SHN_ABS);
+           { a section a symbol refers to can get an index from SHN_LORESERVE on:
+             .symtab_shndx holds those, one entry per symbol, the null symbol and
+             the file symbol written above included }
+           if ObjSectionList.Count>=SHN_LORESERVE then
+             begin
+               symtabsect.shndxsec:=TElfObjSection.create_ext(data,'.symtab_shndx',SHT_SYMTAB_SHNDX,0,sizeof(longword),sizeof(longword));
+               symtabsect.shndxsec.writezeros(symtabsect.symidx*sizeof(longword));
+             end;
            { calc amount of sections we have }
            nsections:=1;
            { also create the index in the section header table }
@@ -1164,9 +1212,16 @@ implementation
            header.e_machine:=ElfTarget.machine_code;
            header.e_version:=1;
            header.e_shoff:=shoffset;
-           header.e_shstrndx:=shstrtabsect.index;
-
-           header.e_shnum:=nsections;
+           { from SHN_LORESERVE on, the section count and the index of
+             .shstrtab are kept in the null section header }
+           if shstrtabsect.index>=SHN_LORESERVE then
+             header.e_shstrndx:=SHN_XINDEX
+           else
+             header.e_shstrndx:=shstrtabsect.index;
+           if nsections>=SHN_LORESERVE then
+             header.e_shnum:=0
+           else
+             header.e_shnum:=nsections;
            header.e_ehsize:=sizeof(telfheader);
            header.e_shentsize:=sizeof(telfsechdr);
            if assigned(ElfTarget.encodeflags) then
@@ -1180,7 +1235,13 @@ implementation
            { Align header }
            Writer.Writezeros(Align(Writer.Size,Sizeof(AInt))-Writer.Size);
            { section headers, start with an empty header for sh_undef }
-           writer.writezeros(sizeof(telfsechdr));
+           fillchar(nullsechdr,sizeof(nullsechdr),0);
+           if nsections>=SHN_LORESERVE then
+             nullsechdr.sh_size:=nsections;
+           if shstrtabsect.index>=SHN_LORESERVE then
+             nullsechdr.sh_link:=shstrtabsect.index;
+           MaybeSwapSecHeader(nullsechdr);
+           writer.write(nullsechdr,sizeof(nullsechdr));
            ObjSectionList.ForEachCall(@section_write_sechdr,nil);
          end;
         result:=true;
