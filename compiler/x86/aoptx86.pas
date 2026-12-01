@@ -12861,6 +12861,24 @@ unit aoptx86;
               end;
           end;
 
+        { True if the value of the chain fits into the source operand of the
+          output MOVZX (or MOV), so it does not truncate the value }
+        function FinalLoadSourceFits: Boolean;
+          begin
+            case taicpu(hp1).opsize of
+              S_B, S_BW, S_BL{$ifdef x86_64}, S_BQ{$endif x86_64}:
+                Result := not LowerUnsignedOverflow and
+                  (
+                    (MinSize = S_B) or
+                    ((TryShiftDown = S_B) and not ShiftDownOverflow)
+                  );
+              S_W, S_WL{$ifdef x86_64}, S_WQ{$endif x86_64}:
+                Result := (MaxSize = S_W) or not LowerUnsignedOverflow;
+              else
+                Result := True;
+            end;
+          end;
+
         function CompressInstructions: Boolean;
           var
             LocalIndex: Integer;
@@ -12985,6 +13003,17 @@ unit aoptx86;
                 if RightShiftNeedsMaxSize and (MaxSize = S_L) and
                   (taicpu(hp1).opsize in [S_W, S_BW]) then
                   RegInUse := True;
+
+                { The output MOVZX can only be removed if it does not truncate
+                  the value, e.g. not in
+                    movzbl (mem),%eax
+                    addl   $200,%eax
+                    movzbl %al,%edx }
+                if not RegInUse and not FinalLoadSourceFits then
+                  begin
+                    DebugMsg(SPeepholeOptimization + 'Movzx2Nop 3 not done, the output movzx truncates the value', hp1);
+                    RegInUse := True;
+                  end;
 
                 if not RegInUse then
                   begin
