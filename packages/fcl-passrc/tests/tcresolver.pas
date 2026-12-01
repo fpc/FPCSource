@@ -1099,6 +1099,7 @@ type
     Procedure TestArray_Static_Const;
     Procedure TestArray_Record_Const;
     Procedure TestArray_MultiDim_Const;
+    Procedure TestArray_MultiDim_ConstOneElement;
     Procedure TestArray_PartialMultiDimIndex;
     Procedure TestArray_SliceStaticAsOpenArrayArg;
     Procedure TestArray_SliceDynArrayAsOpenArrayArg;
@@ -20025,6 +20026,46 @@ begin
   '']);
   ParseProgram;
   CheckParamsExpr_pkSet_Markers;
+end;
+
+procedure TTestResolver.TestArray_MultiDim_ConstOneElement;
+var
+  Decls: TFPList;
+  i, Cnt: Integer;
+  C: TPasConst;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TBird = array[0..1,0..0] of longint;',
+  '  TArr1 = array[0..0] of longint;',
+  'const',
+  '  c: array[0..1,0..0] of longint = ((1),(2));',
+  '  b: TBird = ((31),(32));',
+  '  d: array[0..1,0..0,0..1] of longint = (((1,2)),((3,4)));',
+  '  e: array[0..1] of TArr1 = ((1),(2));',
+  '  f: array of TArr1 = ((1),(2));',
+  '  x: longint = (1);',
+  'begin',
+  '  if c[1,0]+b[1,0]+d[1,0,1]+e[1,0]+f[1,0]+x=0 then ;',
+  '']);
+  ParseProgram;
+  Decls:=PasProgram.ProgramSection.Declarations;
+  Cnt:=0;
+  for i:=0 to Decls.Count-1 do
+    begin
+    if not (TObject(Decls[i]) is TPasConst) then continue;
+    C:=TPasConst(Decls[i]);
+    if C.Name='x' then
+      AssertEquals('Expr of x','TPrimitiveExpr',C.Expr.ClassName)
+    else
+      begin
+      inc(Cnt);
+      AssertEquals('Expr of '+C.Name,'TArrayValues',C.Expr.ClassName);
+      AssertEquals('Expr[0] of '+C.Name,'TArrayValues',TArrayValues(C.Expr).Values[0].ClassName);
+      end;
+    end;
+  AssertEquals('array consts',5,Cnt);
 end;
 
 procedure TTestResolver.TestArray_AssignNilToStaticArrayFail1;

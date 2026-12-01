@@ -507,6 +507,7 @@ type
     Procedure TestArray_StaticBool;
     Procedure TestArray_StaticChar;
     Procedure TestArray_StaticMultiDim;
+    Procedure TestArray_StaticMultiDimConstOneElement;
     Procedure TestArray_StaticMultiDimPartialIndex;
     Procedure TestArray_StaticInFunction;
     Procedure TestArray_StaticMultiDimEqualNotImplemented;
@@ -11613,6 +11614,52 @@ begin
     '  Arr2 = TArrayArrayInt$1$clone(Arr2);',
     '  Arr3 = Arr3$a$clone(Arr3);',
     '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestArray_StaticMultiDimConstOneElement;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArr1 = array[0..0] of longint;',
+  'const',
+  '  c: array[0..1,0..0] of longint = ((1),(2));',
+  '  d: array[0..1,0..0,0..1] of longint = (((1,2)),((3,4)));',
+  '  e: array[0..1] of TArr1 = ((1),(2));',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_StaticMultiDimConstOneElement',
+    LinesToStr([ // statements
+    'this.c$a$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.c = [[1], [2]];',
+    'this.d$a$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) {',
+    '    var d = b[c] = [];',
+    '    d.length = 1;',
+    '    var e = a[c];',
+    '    for (var f = 0; f < 1; f++) d[f] = e[f].slice(0);',
+    '  };',
+    '  return b;',
+    '};',
+    'this.d = [[[1, 2]], [[3, 4]]];',
+    'this.e$a$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.e = [[1], [2]];',
     '']),
     LinesToStr([ // $mod.$main
     '']));
