@@ -1810,14 +1810,15 @@ begin
     power:=i;
   power:=4 - power;
   { Exponent? A #0 ends the text, as it ends the number for the integer readers }
-  if (Code <= len) and (s[Code] <> #0) then
+  if Code <= len then
     if s[Code] in ['E', 'e'] then
       begin
         Inc(Code);
-        if (Code > len) or (s[Code] = #0) then
+        if Code > len then
           exit;
         i:=1;
         case s[Code] of
+          #0: exit;
           '+':
             Inc(Code);
           '-':
@@ -1828,20 +1829,22 @@ begin
         end;
         { read exponent }
         j:=0;
-        while (Code <= len) and (s[Code] <> #0) do
+        while Code <= len do
           if s[Code] in ['0'..'9'] then
             begin
               if j > 4951 then
                 exit;
               j:=j*10 + (Ord(s[code])-Ord('0'));
               Inc(Code);
-            end
-          else
-            exit;
+            end else
+              if s[Code] = #0 then
+                break
+              else
+                exit;
         power:=power + j*i;
-      end
-    else
-      exit;
+      end else
+        if s[Code] <> #0 then
+          exit;
 
   if power > 0 then
     begin
