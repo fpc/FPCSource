@@ -456,7 +456,7 @@ Const
      SizeOf(PWideString),  // varolestr
      SizeOf(IInterface),   // vardispatch
      SizeOf(TError),       // varerror
-     SizeOf(Boolean),      // varboolean
+     SizeOf(WordBool),     // varboolean
      SizeOf(TVarData),     // varvariant
      SizeOf(IUnknown),     // varunknown
      0, // Decimal         // vardecimal
