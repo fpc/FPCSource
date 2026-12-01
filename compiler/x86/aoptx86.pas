@@ -160,6 +160,11 @@ unit aoptx86;
         function UpperRegBitsZeroBefore(p: tai; Reg: TRegister): Boolean;
 {$endif x86_64}
 
+        { Returns true if p, a mov with two equal operands, can be removed;
+          on x86_64, movl %reg1d,%reg1d clears the upper 32 bits of the 64-bit
+          register, so it can only be removed if they are zero already }
+        function MovSameRegIsNop(p: taicpu): Boolean;
+
         { Returns true if the given logic instruction can be converted into a BTx instruction (BT not included) }
         class function IsBTXAcceptable(p : tai) : boolean; static;
 
@@ -1454,6 +1459,16 @@ unit aoptx86;
           end;
       end;
 {$endif x86_64}
+
+
+    function TX86AsmOptimizer.MovSameRegIsNop(p: taicpu): Boolean;
+      begin
+        Result := True;
+{$ifdef x86_64}
+        if (p.opsize = S_L) and (p.oper[1]^.typ = top_reg) then
+          Result := UpperRegBitsZeroBefore(p, p.oper[1]^.reg);
+{$endif x86_64}
+      end;
 
 
     function TX86AsmOptimizer.FlagsReadOnlyUnsigned(p, cmpinstr: tai): Boolean;
@@ -3271,7 +3286,8 @@ unit aoptx86;
                         "mov %reg,%reg" that doesn't get removed in Pass 2
                         otherwise, so deal with it here (also do something
                         similar with lea (%reg),%reg}
-                      if (taicpu(hp2).opcode = A_MOV) and MatchOperand(taicpu(hp2).oper[0]^, taicpu(hp2).oper[1]^.reg) then
+                      if (taicpu(hp2).opcode = A_MOV) and MatchOperand(taicpu(hp2).oper[0]^, taicpu(hp2).oper[1]^.reg) and
+                        MovSameRegIsNop(taicpu(hp2)) then
                         begin
                           DebugMsg(SPeepholeOptimization + 'Mov2Nop 1a done', hp2);
 
@@ -3467,6 +3483,9 @@ unit aoptx86;
         if MatchOperand(taicpu(p).oper[0]^,taicpu(p).oper[1]^)
         then
           begin
+            { a zero extension to 64 bit is kept, nothing else is done with it }
+            if not MovSameRegIsNop(taicpu(p)) then
+              Exit;
             DebugMsg(SPeepholeOptimization + 'Mov2Nop 1 done',p);
             { take care of the register (de)allocs following p }
             RemoveCurrentP(p);
