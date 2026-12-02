@@ -1283,7 +1283,8 @@ unit aoptx86;
           A_VMOVSS,
           A_VMOVSD:
             begin
-              Result := (taicpu(p1).ops=3) and (taicpu(p1).oper[2]^.typ=top_reg) and RegInOp(reg,taicpu(p1).oper[2]^);
+              { the last operand is the destination in both flavours }
+              Result := (taicpu(p1).oper[taicpu(p1).ops-1]^.typ=top_reg) and RegInOp(reg,taicpu(p1).oper[taicpu(p1).ops-1]^);
               exit;
             end;
           A_MUL, A_DIV, A_IDIV:
@@ -2596,6 +2597,8 @@ unit aoptx86;
                       ) then
                       begin
                         DebugMsg(SPeepholeOptimization + '(V)MOVA*(V)MOVA*2(V)MOVA* 2',p);
+                        { reg1 might have been deallocated between p and hp1 }
+                        AllocRegBetween(taicpu(p).oper[0]^.reg, p, hp1, UsedRegs);
                         RemoveInstruction(hp1);
                         result:=true;
                         exit;
@@ -2613,19 +2616,22 @@ unit aoptx86;
                       vmovs* reg2,<op>
                       dealloc reg2
                       =>
-                      vmovs* reg1,<op> }
+                      ...
+                      vmovs* reg1,<op>
+
+                      The vmovs* must stay where it is: the instructions in between might access <op> }
                     TransferUsedRegs(TmpUsedRegs);
                     UpdateUsedRegsBetween(TmpUsedRegs, p, hp1);
-                    if not(RegUsedAfterInstruction(taicpu(p).oper[1]^.reg,hp1,TmpUsedRegs)) then
+                    if (taicpu(hp1).ops=2) and
+                      not(RegModifiedBetween(taicpu(p).oper[0]^.reg,p,hp1)) and
+                      not(RegUsedAfterInstruction(taicpu(p).oper[1]^.reg,hp1,TmpUsedRegs)) then
                       begin
                         DebugMsg(SPeepholeOptimization + '(V)MOVA*(V)MOVS*2(V)MOVS* 1',p);
-                        taicpu(p).opcode:=taicpu(hp1).opcode;
-                        taicpu(p).loadoper(1,taicpu(hp1).oper[1]^);
+                        taicpu(hp1).loadoper(0,taicpu(p).oper[0]^);
+                        AllocRegBetween(taicpu(p).oper[0]^.reg, p, hp1, UsedRegs);
 
-                        TransferUsedRegs(TmpUsedRegs);
-                        AllocRegBetween(taicpu(p).oper[0]^.reg, p, hp1, TmpUsedRegs);
-
-                        RemoveInstruction(hp1);
+                        { hp1 is not necessarily the immediate next instruction }
+                        RemoveCurrentP(p);
                         result:=true;
                         exit;
                       end
@@ -2695,20 +2701,29 @@ unit aoptx86;
                   { we mix single and double operations here because we assume that the compiler
                     generates vmovapd only after double operations and vmovaps only after single operations }
                   MatchOperand(taicpu(p).oper[1]^,taicpu(hp1).oper[2]^.reg) and
+                  { only the destination operand is replaced }
+                  not(RegInOp(taicpu(p).oper[1]^.reg,taicpu(hp1).oper[0]^)) and
+                  not(RegInOp(taicpu(p).oper[1]^.reg,taicpu(hp1).oper[1]^)) and
                   GetNextInstructionUsingReg(hp1, hp2, taicpu(hp1).oper[2]^.reg) and
                   MatchInstruction(hp2,[A_VMOVAPD,A_VMOVAPS,A_MOVAPD,A_MOVAPS],[S_NO]) and
-                  MatchOperand(taicpu(p).oper[0]^,taicpu(hp2).oper[1]^) then
+                  MatchOperand(taicpu(hp2).oper[0]^,taicpu(p).oper[1]^) and
+                  MatchOperand(taicpu(p).oper[0]^,taicpu(hp2).oper[1]^) and
+                  { the source of p is written by hp1 instead of hp2 afterwards }
+                  not(RegModifiedBetween(taicpu(p).oper[0]^.reg,p,hp1)) and
+                  not(RegUsedBetween(taicpu(p).oper[0]^.reg,hp1,hp2)) then
                   begin
                     TransferUsedRegs(TmpUsedRegs);
                     UpdateUsedRegsBetween(TmpUsedRegs, p, hp2);
                     if not(RegUsedAfterInstruction(taicpu(p).oper[1]^.reg,hp2,TmpUsedRegs)) then
                       begin
                         taicpu(hp1).loadoper(2,taicpu(p).oper[0]^);
+                        AllocRegBetween(taicpu(p).oper[0]^.reg,p,hp2,UsedRegs);
                         if (cs_opt_level3 in current_settings.optimizerswitches) then
                           RemoveCurrentP(p)
                         else
                           RemoveCurrentP(p, hp1); // hp1 is guaranteed to be the immediate next instruction in this case.
                         RemoveInstruction(hp2);
+                        result:=true;
                       end;
                   end
                 else if (hp1.typ = ait_instruction) and
@@ -2719,11 +2734,15 @@ unit aoptx86;
                     ((taicpu(hp1).opcode=A_ADDSD) or (taicpu(hp1).opcode=A_SUBSD) or
                      (taicpu(hp1).opcode=A_MULSD) or (taicpu(hp1).opcode=A_DIVSD)))
                   ) and
+                  MatchOperand(taicpu(hp1).oper[1]^,taicpu(p).oper[1]^) and
                   GetNextInstructionUsingReg(hp1, hp2, taicpu(hp1).oper[1]^.reg) and
                   MatchInstruction(hp2,taicpu(p).opcode,[]) and
                   OpsEqual(taicpu(hp2).oper[1]^, taicpu(p).oper[0]^) and
                   MatchOpType(taicpu(hp2),top_reg,top_reg) and
-                  MatchOperand(taicpu(hp2).oper[0]^,taicpu(p).oper[1]^) then
+                  MatchOperand(taicpu(hp2).oper[0]^,taicpu(p).oper[1]^) and
+                  { reg is written by hp1 instead of hp2 afterwards }
+                  not(RegModifiedBetween(taicpu(p).oper[0]^.reg,p,hp1)) and
+                  not(RegUsedBetween(taicpu(p).oper[0]^.reg,hp1,hp2)) then
                   { change
                              movapX    reg,reg2
                              addsX/subsX/... reg3, reg2
@@ -2740,6 +2759,8 @@ unit aoptx86;
                               debug_op2str(taicpu(p).opcode)+' '+
                               debug_op2str(taicpu(hp1).opcode)+' '+
                               debug_op2str(taicpu(hp2).opcode)+') done',p);
+                        { reg might have been deallocated between p and hp2 }
+                        AllocRegBetween(taicpu(p).oper[0]^.reg,p,hp2,UsedRegs);
                         { we cannot eliminate the first move if
                           the operations uses the same register for source and dest }
                         if not(OpsEqual(taicpu(hp1).oper[1]^,taicpu(hp1).oper[0]^)) then
@@ -2758,7 +2779,8 @@ unit aoptx86;
                    ((taicpu(p).opcode=A_VMOVAPS) and
                     ((taicpu(hp1).opcode=A_VCOMISS))
                    )
-                  ) and not(OpsEqual(taicpu(hp1).oper[1]^,taicpu(hp1).oper[0]^)) then
+                  ) and not(OpsEqual(taicpu(hp1).oper[1]^,taicpu(hp1).oper[0]^)) and
+                  not(RegModifiedBetween(taicpu(p).oper[0]^.reg,p,hp1)) then
                   { change
                              movapX    reg,reg1
                              vcomisX   reg1,reg1
@@ -2777,6 +2799,8 @@ unit aoptx86;
                           taicpu(hp1).loadoper(0, taicpu(p).oper[0]^);
                         if OpsEqual(taicpu(p).oper[1]^,taicpu(hp1).oper[1]^) then
                           taicpu(hp1).loadoper(1, taicpu(p).oper[0]^);
+                        { reg might have been deallocated between p and hp1 }
+                        AllocRegBetween(taicpu(p).oper[0]^.reg,p,hp1,UsedRegs);
                         RemoveCurrentP(p);
                         result:=true;
                         exit;
@@ -2814,6 +2838,7 @@ unit aoptx86;
               begin
                 taicpu(p).loadoper(2,taicpu(hp1).oper[1]^);
                 DebugMsg(SPeepholeOptimization + 'VOpVmov2VOp done',p);
+                AllocRegBetween(taicpu(hp1).oper[1]^.reg,p,hp1,UsedRegs);
                 RemoveInstruction(hp1);
                 result:=true;
               end;
@@ -6169,7 +6194,10 @@ unit aoptx86;
                     { movXX reg1, mem1     or     movXX mem1, reg1
                       movXX mem2, reg1            movXX reg2, mem1}
                     begin
-                      if OpsEqual(taicpu(hp1).oper[0]^,taicpu(p).oper[1]^) then
+                      if OpsEqual(taicpu(hp1).oper[0]^,taicpu(p).oper[1]^) and
+                        { if both are registers, p and hp1 are not necessarily adjacent }
+                        (not(MatchOpType(taicpu(p),top_reg,top_reg)) or
+                         not(RegModifiedBetween(taicpu(p).oper[0]^.reg,p,hp1))) then
                         begin
                           { Removes the second statement from
                             movXX reg1, mem1/reg2
@@ -6317,6 +6345,7 @@ unit aoptx86;
                 taicpu(p).loadoper(0,taicpu(hp1).oper[0]^);
                 taicpu(p).loadoper(1,taicpu(hp1).oper[1]^);
                 DebugMsg(SPeepholeOptimization + 'OpMov2Op done',p);
+                AllocRegBetween(taicpu(hp1).oper[1]^.reg,p,hp1,UsedRegs);
                 RemoveInstruction(hp1);
                 result:=true;
               end;
@@ -10204,6 +10233,7 @@ unit aoptx86;
                 taicpu(p).loadoper(0,taicpu(hp1).oper[1]^);
                 taicpu(p).loadoper(1,taicpu(hp1).oper[1]^);
                 DebugMsg(SPeepholeOptimization + 'PXorMovapd2PXor done',p);
+                AllocRegBetween(taicpu(hp1).oper[1]^.reg,p,hp1,UsedRegs);
                 RemoveInstruction(hp1);
                 result:=true;
               end;
