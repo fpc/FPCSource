@@ -134,6 +134,12 @@ begin
 {$include fcl-hash/fpmake.pp}
 end;
 
+procedure add_fcl_http3(const ADirectory: string);
+begin
+  with Installer do
+{$include fcl-http3/fpmake.pp}
+end;
+
 procedure add_fcl_image(const ADirectory: string);
 begin
   with Installer do
