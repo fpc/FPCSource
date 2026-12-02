@@ -100,6 +100,12 @@ begin
 {$include fcl-base/fpmake.pp}
 end;
 
+procedure add_fcl_coverage(const ADirectory: string);
+begin
+  with Installer do
+{$include fcl-coverage/fpmake.pp}
+end;
+
 procedure add_fcl_css(const ADirectory: string);
 begin
   with Installer do

@@ -15,6 +15,7 @@
   add_fastcgi(ADirectory+IncludeTrailingPathDelimiter('fastcgi'));
   add_fcl_async(ADirectory+IncludeTrailingPathDelimiter('fcl-async'));
   add_fcl_base(ADirectory+IncludeTrailingPathDelimiter('fcl-base'));
+  add_fcl_coverage(ADirectory+IncludeTrailingPathDelimiter('fcl-coverage'));
   add_fcl_css(ADirectory+IncludeTrailingPathDelimiter('fcl-css'));
   add_fcl_db(ADirectory+IncludeTrailingPathDelimiter('fcl-db'));
   add_fcl_ebnf(ADirectory+IncludeTrailingPathDelimiter('fcl-ebnf'));
