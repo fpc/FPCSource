@@ -10783,15 +10783,12 @@ unit aoptx86;
                       Dec(TargetRef.offset, 16); { Only 16, not 32, as it wasn't incremented unlike SourceRef }
                       if not RefsMightOverlap(SourceRef, TargetRef, 32) and
                         GetNextInstruction(hp2, hp3) and
-                        MatchInstruction(hp3, A_MOV, [taicpu(p).opsize]) and
+                        MatchInstruction(hp3, A_VMOVDQA, A_VMOVDQU, [S_XMM]) and
                         MatchOpType(taicpu(hp3), top_reg, top_ref) and
                         (taicpu(hp2).oper[1]^.reg = taicpu(hp3).oper[0]^.reg) and
                         RefsEqual(TargetRef, taicpu(hp3).oper[1]^.ref^) and
                         not RegUsedAfterInstruction(taicpu(hp2).oper[1]^.reg, hp3, TmpUsedRegs) then
                         begin
-                          { Update the register tracking to the new size }
-                          AllocRegBetween(CurrentReg, hp2, hp3, UsedRegs);
-
                           { hp2 and hp3 are the starting offsets, so mod = 0 this time }
 
                           { Switch to unaligned if the memory isn't on a 32-byte boundary }
@@ -10817,7 +10814,10 @@ unit aoptx86;
 
                           { If pi_uses_ymm is set, VZEROUPPER is present to do this for us }
                           if (pi_uses_ymm in current_procinfo.flags) then
-                            RemoveInstruction(hp1)
+                            begin
+                              RemoveInstruction(hp1);
+                              hp1 := hp3;
+                            end
                           else
                             begin
                               { Upper 128 bits will be set to zero; change to
@@ -10835,6 +10835,13 @@ unit aoptx86;
                             end;
 
                           RemoveCurrentP(p, hp2);
+
+                          { Update the register tracking to the new size.  This must be done after
+                            the removal of p, so UsedRegs is the state before hp2: CurrentReg might
+                            have been deallocated between hp1 and hp2.  hp1 is the last instruction
+                            using CurrentReg }
+                          AllocRegBetween(CurrentReg, p, hp1, UsedRegs);
+
                           Result := True;
                           Exit;
                         end;
