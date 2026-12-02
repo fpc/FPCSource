@@ -14091,8 +14091,10 @@ begin
   AssignContext:=nil;
   LHS:=nil;
   try
-    if ExprResolved.IdentEl is TPasArgument then
+    if (ExprResolved.IdentEl is TPasArgument)
+        and not ((Expr is TParamsExpr) and (TParamsExpr(Expr).Kind=pekArrayParams)) then
       begin
+      // Note: an element of a var arg, e.g. inc(a[1]), is handled below
       ExprArg:=TPasArgument(ExprResolved.IdentEl);
       if ExprArg.Access in [argVar,argOut] then
         begin
@@ -15045,7 +15047,8 @@ begin
     CodeExpr:=Params[2];
     AContext.Resolver.ComputeElement(CodeExpr,ExprResolved,[rcNoImplicitProc]);
     ArgJS:=nil;
-    if ExprResolved.IdentEl is TPasArgument then
+    if (ExprResolved.IdentEl is TPasArgument)
+        and not ((CodeExpr is TParamsExpr) and (TParamsExpr(CodeExpr).Kind=pekArrayParams)) then
       begin
       ExprArg:=TPasArgument(ExprResolved.IdentEl);
       if ExprArg.Access in [argVar,argOut] then

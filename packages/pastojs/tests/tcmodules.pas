@@ -465,6 +465,7 @@ type
     // statements
     Procedure TestNestBegin;
     Procedure TestIncDec;
+    Procedure TestIncDec_VarArgArrayElement;
     Procedure TestLoHiFpcMode;
     Procedure TestLoHiDelphiMode;
     Procedure TestAssignments;
@@ -3832,6 +3833,52 @@ begin
     '$mod.Bar-=1;',
     '$mod.Bar-=3;'
     ]));
+end;
+
+procedure TTestModule.TestIncDec_VarArgArrayElement;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TEnum = (Red, Green);',
+  '  TArr = array of longint;',
+  '  TStatic = array[1..3] of longint;',
+  'procedure DoIt(var a: TArr; var s: TStatic; out o: TArr);',
+  'var',
+  '  e: TEnum;',
+  'begin',
+  '  inc(a[1]);',
+  '  dec(a[2],3);',
+  '  inc(s[1]);',
+  '  dec(s[2],4);',
+  '  inc(o[1]);',
+  '  val(''Red'',e,a[1]);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestIncDec_VarArgArrayElement',
+    LinesToStr([ // statements
+    'this.TEnum = {',
+    '  "0":"Red",',
+    '  Red:0,',
+    '  "1":"Green",',
+    '  Green:1',
+    '  };',
+    'this.DoIt = function (a, s, o) {',
+    '  var e = 0;',
+    '  a.get()[1]+=1;',
+    '  a.get()[2]-=3;',
+    '  s.get()[0]+=1;',
+    '  s.get()[1]-=4;',
+    '  o.get()[1]+=1;',
+    '  e = rtl.valEnum("Red", $mod.TEnum, function (v) {',
+    '    a.get()[1] = v;',
+    '  });',
+    '};',
+    '']),
+    LinesToStr([ // this.$main
+    '']));
 end;
 
 procedure TTestModule.TestLoHiFpcMode;
