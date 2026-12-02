@@ -2578,8 +2578,9 @@ unit aoptx86;
                         DebugMsg(SPeepholeOptimization + '(V)MOVA*(V)MOVA*2(V)MOVA* 1',p);
                         taicpu(p).loadoper(1,taicpu(hp1).oper[1]^);
 
-                        TransferUsedRegs(TmpUsedRegs);
-                        AllocRegBetween(taicpu(hp1).oper[1]^.reg, p, hp1, TmpUsedRegs);
+                        { use UsedRegs and not a copy of it: the allocation of reg3 is moved
+                          before p which UsedRegs has already passed }
+                        AllocRegBetween(taicpu(hp1).oper[1]^.reg, p, hp1, UsedRegs);
 
                         RemoveInstruction(hp1);
                         result:=true;
@@ -10886,6 +10887,7 @@ unit aoptx86;
       hp2, hp3, first_assignment: tai;
       IncCount, OperIdx: Integer;
       OrigLabel: TAsmLabel;
+      UpdateMainRegs: Boolean;
     begin
       Count := 0;
       Result := False;
@@ -11088,6 +11090,13 @@ unit aoptx86;
 
                         asml.InsertBefore(hp3, p);
 
+                        { The optimizer continues at first_assignment, so allocations inserted before
+                          it are never seen by UsedRegs and must be added explicitly; allocations
+                          before later instructions are processed as usual.  If called recursively,
+                          p is another jump than the current instruction, so UsedRegs must not be
+                          changed }
+                        UpdateMainRegs := (LoopCount = 0) and (hp3 = first_assignment);
+
                         { Make sure the compiler knows about any final registers written here }
                         for OperIdx := 0 to taicpu(hp3).ops - 1 do
                           with taicpu(hp3).oper[OperIdx]^ do
@@ -11109,7 +11118,7 @@ unit aoptx86;
                                       then
                                       begin
                                         AllocRegBetween(ref^.base, hp3, p, TmpUsedRegs);
-                                        if not Assigned(first_assignment) then
+                                        if UpdateMainRegs then
                                           IncludeRegInUsedRegs(ref^.base, UsedRegs);
                                       end;
                                     if (ref^.index <> NR_NO) and
@@ -11126,14 +11135,14 @@ unit aoptx86;
                                       (ref^.index <> ref^.base) then
                                       begin
                                         AllocRegBetween(ref^.index, hp3, p, TmpUsedRegs);
-                                        if not Assigned(first_assignment) then
+                                        if UpdateMainRegs then
                                           IncludeRegInUsedRegs(ref^.index, UsedRegs);
                                       end;
                                   end;
                                 top_reg:
                                   begin
                                     AllocRegBetween(reg, hp3, p, TmpUsedRegs);
-                                    if not Assigned(first_assignment) then
+                                    if UpdateMainRegs then
                                       IncludeRegInUsedRegs(reg, UsedRegs);
                                   end;
                                 else
