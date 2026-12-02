@@ -1934,7 +1934,18 @@ begin
   else if C=TRecordValues then
     begin
     for i:=0 to length(TRecordValues(El).Fields)-1 do
+      begin
+      // the record value is used as a whole -> the initialized field is
+      // written and read
+      Left:=TRecordValues(El).Fields[i].NameExp;
+      if (Left<>nil) and (Left.CustomData is TResolvedReference) then
+        begin
+        Decl:=TResolvedReference(Left.CustomData).Declaration;
+        MarkImplScopeRef(Left,Decl,ResolvedToPSRefAccess[rraReadAndAssign]);
+        UseElement(Decl,rraReadAndAssign,false);
+        end;
       UseExpr(TRecordValues(El).Fields[i].ValueExp);
+      end;
     end
   else if C=TInheritedExpr then
     UseInheritedExpr(TInheritedExpr(El))
