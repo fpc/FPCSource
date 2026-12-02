@@ -1837,6 +1837,7 @@ begin
         end;
       if (Decl is TPasVariable)
           and (El.Parent is TBinaryExpr)
+          and (TBinaryExpr(El.Parent).OpCode=eopSubIdent)
           and (TBinaryExpr(El.Parent).Right=El) then
         begin
         if ((Decl.Parent is TPasRecordType)

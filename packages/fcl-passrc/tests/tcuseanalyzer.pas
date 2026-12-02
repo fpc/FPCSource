@@ -78,6 +78,7 @@ type
     procedure TestM_TryExceptExpr;
     procedure TestM_ResourceString;
     procedure TestM_Record;
+    procedure TestM_RecordMethodFieldOperand;
     procedure TestM_RecordComposition;
     procedure TestM_RecordGeneric;
     procedure TestM_PointerTyped_Record;
@@ -1042,6 +1043,28 @@ begin
   'end;',
   'begin',
   '  DoIt;']);
+  AnalyzeProgram;
+end;
+
+procedure TTestUseAnalyzer.TestM_RecordMethodFieldOperand;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch advancedrecords}',
+  'type',
+  '  {#trec_used}TRec = record',
+  '    {#f_used}f: boolean;',
+  '    {#g_used}g: boolean;',
+  '    function {#both_used}Both: boolean;',
+  '  end;',
+  'function TRec.Both: boolean;',
+  'begin',
+  '  Result := not f and g;',
+  'end;',
+  'var',
+  '  {#r_used}r: TRec;',
+  'begin',
+  '  r.Both;']);
   AnalyzeProgram;
 end;
 
