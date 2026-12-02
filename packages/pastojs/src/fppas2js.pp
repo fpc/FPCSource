@@ -5663,7 +5663,7 @@ begin
         else if (RHS.BaseType=btProc) and (RHS.IdentEl=nil) then
           begin
           // JSValue:=anonymousproc
-          Result:=cExact;
+          Result:=cJSValueConversion;
           end;
         end
       else if RHS.BaseType=btContext then

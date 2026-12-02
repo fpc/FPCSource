@@ -901,6 +901,7 @@ type
     Procedure TestJSValue_OverloadString;
     Procedure TestJSValue_OverloadChar;
     Procedure TestJSValue_OverloadPointer;
+    Procedure TestJSValue_OverloadAnonymousProc;
     Procedure TestJSValue_ForIn;
 
     // RTTI
@@ -33012,6 +33013,32 @@ begin
     '']),
     LinesToStr([ // $mod.$main
     '$mod.DoIt($mod.o);',
+    '']));
+end;
+
+procedure TTestModule.TestJSValue_OverloadAnonymousProc;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TProc = reference to procedure(w: word);',
+  'procedure DoIt(v: jsvalue); overload; begin end;',
+  'procedure DoIt(p: TProc); overload; begin end;',
+  'begin',
+  '  DoIt(procedure(w: word) begin end);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestJSValue_OverloadAnonymousProc',
+    LinesToStr([ // statements
+    'this.DoIt = function (v) {',
+    '};',
+    'this.DoIt$1 = function (p) {',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.DoIt$1(function (w) {',
+    '});',
     '']));
 end;
 
