@@ -678,7 +678,51 @@ Type
     Property CompProp : TIntegerComponent Read FComp Write FComp;
   end;
 
+  // Two enumerated properties, a date/time and an owned persistent.
+  TMapComponent = Class(TComponent)
+  private
+    FFirst: TDice;
+    FNested: TTestPersistent1;
+    FSecond: TDice;
+    FWhen: TDateTime;
+    procedure SetNested(const aValue: TTestPersistent1);
+  Public
+    Constructor Create(AOwner : TComponent); override;
+    Destructor Destroy; override;
+  Published
+    Property First : TDice Read FFirst Write FFirst;
+    Property Second : TDice Read FSecond Write FSecond;
+    Property When : TDateTime Read FWhen Write FWhen;
+    Property Nested : TTestPersistent1 Read FNested Write SetNested;
+  end;
+
 Implementation
+
+{ TMapComponent }
+
+constructor TMapComponent.Create(AOwner: TComponent);
+
+begin
+  inherited Create(AOwner);
+  FNested:=TTestPersistent1.Create;
+end;
+
+
+destructor TMapComponent.Destroy;
+
+begin
+  FreeAndNil(FNested);
+  inherited Destroy;
+end;
+
+
+procedure TMapComponent.SetNested(const aValue: TTestPersistent1);
+
+begin
+  FNested.Assign(aValue);
+end;
+
+
 
 { TDynArraySetterComponent }
 

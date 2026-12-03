@@ -19,12 +19,12 @@ program testjson;
 
 uses
   {$ifdef unix}
-  cwstring,
+  cthreads, cwstring,
   {$endif}
   {$ifdef wasi}
   unicodeducet, fpwidestring,
   {$endif}
-  Classes, testjsondata, testjsonparser, testjsonrtti, consoletestrunner, testjsonreader;
+  Classes, testjsondata, testjsonparser, testjsonrtti, testjsonrttimap, consoletestrunner, testjsonreader;
 
 type
   { TLazTestRunner }
