@@ -28,12 +28,16 @@ interface
 
     uses
        aasmbase,
-       symtype,
+       symtype,symdef,
        ncon;
 
     type
        tcgrealconstnode = class(trealconstnode)
           procedure pass_generate_code;override;
+       protected
+          { returns the label of the constant value_real stored as fdef,
+            the data is emitted if this hasn't been done yet }
+          function getrealconstlabel(fdef: tfloatdef): tasmlabel;
        end;
 
        tcgordconstnode = class(tordconstnode)
@@ -74,7 +78,7 @@ implementation
       globtype,widestr,systems,
       verbose,globals,cutils,
       aasmcnst,
-      symconst,symdef,aasmtai,aasmdata,defutil,
+      symconst,aasmtai,aasmdata,defutil,
       cpuinfo,cpubase,
       cgbase,cgutils,
       hlcgobj,cclasses
@@ -86,6 +90,15 @@ implementation
 *****************************************************************************}
 
     procedure tcgrealconstnode.pass_generate_code;
+      begin
+        location_reset_ref(location,LOC_CREFERENCE,def_cgsize(resultdef),const_align(resultdef.alignment),[]);
+        if not assigned(lab_real) then
+          lab_real:=getrealconstlabel(tfloatdef(resultdef));
+        location.reference.symbol:=lab_real;
+      end;
+
+
+    function tcgrealconstnode.getrealconstlabel(fdef: tfloatdef): tasmlabel;
       { I suppose the parser/pass_1 must make sure the generated real  }
       { constants are actually supported by the target processor? (JM) }
       const
@@ -112,78 +125,71 @@ implementation
 {$endif ARM}
 
       begin
-        location_reset_ref(location,LOC_CREFERENCE,def_cgsize(resultdef),const_align(resultdef.alignment),[]);
-        lastlabel:=nil;
-        realait:=floattype2ait[tfloatdef(resultdef).floattype];
+        realait:=floattype2ait[fdef.floattype];
 {$ifdef ARM}
         hiloswapped:=is_double_hilo_swapped;
 {$endif ARM}
-        { const already used ? }
-        if not assigned(lab_real) then
+        { there may be gap between record fields, zero it out }
+        fillchar(key,sizeof(key),0);
+        key.value:=value_real;
+        key.typ:=fdef.floattype;
+{$ifdef ARM}
+        key.swapped:=hiloswapped;
+{$endif ARM}
+        entry := current_asmdata.ConstPools[sp_floats].FindOrAdd(@key, sizeof(key));
+
+        result := TAsmLabel(entry^.Data);
+
+        { :-(, we must generate a new entry }
+        if not(assigned(result)) then
           begin
-            { there may be gap between record fields, zero it out }
-            fillchar(key,sizeof(key),0);
-            key.value:=value_real;
-            key.typ:=tfloatdef(resultdef).floattype;
+             current_asmdata.getdatalabel(lastlabel);
+             entry^.Data:=lastlabel;
+             result:=lastlabel;
+             maybe_new_object_file(current_asmdata.asmlists[al_typedconsts]);
+             new_section(current_asmdata.asmlists[al_typedconsts],sec_rodata_norel,lastlabel.name,const_align(fdef.alignment));
+             current_asmdata.asmlists[al_typedconsts].concat(Tai_label.Create(lastlabel));
+             case realait of
+               aitrealconst_s32bit :
+                 begin
+                   current_asmdata.asmlists[al_typedconsts].concat(tai_realconst.create_s32real(ts32real(value_real)));
+                 end;
+
+               aitrealconst_s64bit :
+                 begin
 {$ifdef ARM}
-            key.swapped:=hiloswapped;
+                   if hiloswapped then
+                     current_asmdata.asmlists[al_typedconsts].concat(tai_realconst.create_s64real_hiloswapped(ts64real(value_real)))
+                   else
 {$endif ARM}
-            entry := current_asmdata.ConstPools[sp_floats].FindOrAdd(@key, sizeof(key));
+                     current_asmdata.asmlists[al_typedconsts].concat(tai_realconst.create_s64real(ts64real(value_real)));
+                end;
 
-            lab_real := TAsmLabel(entry^.Data);  // is it needed anymore?
-
-             { :-(, we must generate a new entry }
-             if not(assigned(lab_real)) then
-               begin
-                  current_asmdata.getdatalabel(lastlabel);
-                  entry^.Data:=lastlabel;
-                  lab_real:=lastlabel;
-                  maybe_new_object_file(current_asmdata.asmlists[al_typedconsts]);
-                  new_section(current_asmdata.asmlists[al_typedconsts],sec_rodata_norel,lastlabel.name,const_align(resultdef.alignment));
-                  current_asmdata.asmlists[al_typedconsts].concat(Tai_label.Create(lastlabel));
-                  case realait of
-                    aitrealconst_s32bit :
-                      begin
-                        current_asmdata.asmlists[al_typedconsts].concat(tai_realconst.create_s32real(ts32real(value_real)));
-                      end;
-
-                    aitrealconst_s64bit :
-                      begin
-{$ifdef ARM}
-                        if hiloswapped then
-                          current_asmdata.asmlists[al_typedconsts].concat(tai_realconst.create_s64real_hiloswapped(ts64real(value_real)))
-                        else
-{$endif ARM}
-                          current_asmdata.asmlists[al_typedconsts].concat(tai_realconst.create_s64real(ts64real(value_real)));
-                     end;
-
-                    aitrealconst_s80bit :
-                      begin
-                        current_asmdata.asmlists[al_typedconsts].concat(tai_realconst.create_s80real(value_real,tfloatdef(resultdef).size));
-                      end;
+               aitrealconst_s80bit :
+                 begin
+                   current_asmdata.asmlists[al_typedconsts].concat(tai_realconst.create_s80real(value_real,fdef.size));
+                 end;
 {$ifdef cpufloat128}
-                    aitrealconst_s128bit :
-                      begin
-                        current_asmdata.asmlists[al_typedconsts].concat(tai_realconst.create_s128real(value_real));
-                      end;
+               aitrealconst_s128bit :
+                 begin
+                   current_asmdata.asmlists[al_typedconsts].concat(tai_realconst.create_s128real(value_real));
+                 end;
 {$endif cpufloat128}
 
-                    { the round is necessary for native compilers where comp isn't a float }
-                    aitrealconst_s64comp :
-                      if (value_real>9223372036854775807.0) or (value_real<-9223372036854775808.0) then
-                        message(parser_e_range_check_error)
-                      else
-                        current_asmdata.asmlists[al_typedconsts].concat(tai_realconst.create_s64compreal(round(value_real)));
+               { the round is necessary for native compilers where comp isn't a float }
+               aitrealconst_s64comp :
+                 if (value_real>9223372036854775807.0) or (value_real<-9223372036854775808.0) then
+                   message(parser_e_range_check_error)
+                 else
+                   current_asmdata.asmlists[al_typedconsts].concat(tai_realconst.create_s64compreal(round(value_real)));
 {$ifndef cpufloat128}
-                    else
-                      internalerror(10120);
+               else
+                 internalerror(10120);
 {$endif not cpufloat128}
-                  end;
-                  if (tf_needs_symbol_size in target_info.flags) then
-                    current_asmdata.asmlists[al_typedconsts].concat(Tai_symbol_end.Create(lastlabel));
-               end;
+             end;
+             if (tf_needs_symbol_size in target_info.flags) then
+               current_asmdata.asmlists[al_typedconsts].concat(Tai_symbol_end.Create(lastlabel));
           end;
-        location.reference.symbol:=lab_real;
       end;
 
 {*****************************************************************************
