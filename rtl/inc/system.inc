@@ -1361,6 +1361,18 @@ procedure internal_do_exit; external name 'FPC_DO_EXIT';
 
 Procedure fpc_lib_exit;[Public,Alias:'FPC_LIB_EXIT'];
 begin
+{$if defined(darwin) and defined(cpuaarch64) and defined(FPC_HAS_INDIRECT_ENTRY_INFORMATION)}
+  { a library on Darwin/AArch64 calls this from its __cxa_atexit registration
+    (rtl/darwin/sysinit.pas), and also from its __mod_term_func entry where
+    the dynamic linker runs it, or from the registration an LLVM code
+    generator makes of that entry, in any order, also after a halt in the
+    library. It returns at once while the unit table is not set up or its
+    cursor is 0, as after a completed pass, or when the finalizer of the
+    table's first slot (the last one run) did not return }
+  if not assigned(EntryInformation.InitFinalTable) or
+     (PInitFinalTable(EntryInformation.InitFinalTable)^.InitCount=0) then
+    exit;
+{$endif}
   InternalExit;
 end;
 
