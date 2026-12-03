@@ -317,6 +317,18 @@ begin
     Result := @ffi_type_pointer;
 end;
 
+// True if a set is passed by reference and returned through a hidden parameter
+function SetIsIndirect(aTypeInfo: PTypeInfo): Boolean;
+
+begin
+{$IF DEFINED(CPUAARCH64) or DEFINED(CPUSPARC64) or DEFINED(CPUXTENSA)}
+  Result := False;
+{$ELSE}
+  Result := Assigned(aTypeInfo) and (aTypeInfo^.Kind = tkSet) and not (GetTypeData(aTypeInfo)^.SetSize in [1, 2, 4]);
+{$ENDIF}
+end;
+
+
 function ArgIsIndirect(aTypeInfo: PTypeInfo; aFlags: TParamFlags; aIsResult: Boolean): Boolean;
   function IsManaged(aTypeInfo: PTypeInfo): boolean;
   begin
@@ -355,6 +367,7 @@ begin
   else
     Kind := aTypeInfo^.Kind;
   if (Kind = tkSString) or
+      SetIsIndirect(aTypeInfo) or
       (aIsResult and (Kind in ResultTypeNeedsIndirection)) or
       (aFlags * [pfArray, pfOut, pfVar, pfConstRef] <> []) or
       ((pfConst in aFlags) and (Kind in [tkRecord, tkObject]) and (GetTypeData(aTypeInfo)^.RecSize > SizeOf(Pointer)) and IsManaged(aTypeInfo)) or
@@ -458,6 +471,8 @@ begin
     tkInterface,
     tkDynArray:
       Result := True;
+    tkSet:
+      Result := SetIsIndirect(aTypeInfo);
   end;
 end;
 
