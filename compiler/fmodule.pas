@@ -332,7 +332,8 @@ interface
         procedure disconnect_depending_modules; virtual;
         function is_reload_needed(du: tdependent_unit): boolean; virtual; // true if reload needed after self changed
         procedure forget_helpers_of(resetunit: tmodule); virtual; // the class helpers of resetunit, that is going to be reset (its defs are freed), are removed from extendeddefs
-        procedure build_derefs_for_reload; virtual; // called before self is flagged for reload, while the defs it refers to are still valid
+        { called before the module is flagged for reload, the defs of the used units still exist }
+        procedure prepare_reload; virtual;
         class var finish_module: tfinish_module_event;
         procedure addimportedsym(sym:TSymEntry; check_if_exists: boolean = true);
         procedure derefimportedsymbols;
@@ -355,6 +356,7 @@ interface
         procedure add_extern_asmsym(const name:TSymStr;bind:TAsmsymbind;typ:Tasmsymtype);
         procedure remove_waitforunit_cycles;
         procedure remove_all_waitsforthisunit;
+        procedure stop_waiting_for_units;
         procedure remove_from_waitingforunits(amodule : tmodule);
         property ImportLibraryList : TFPHashObjectList read FImportLibraryList;
         function ToString: RTLString; override;
@@ -1248,7 +1250,7 @@ implementation
             {$IFDEF DEBUG_PPU_CYCLES}
             writeln('PPUALGO tmodule.flagdependent ',modulename^,' state=',statestr,', is used by ',BoolToStr(dm.in_interface,'interface','implementation'),' of ',m.modulename^,' ',m.statestr);
             {$ENDIF}
-            m.build_derefs_for_reload;
+            m.prepare_reload;
             m.do_reload:=true;
             Message1(unit_u_flag_for_reload,m.modulename^);
             { We have to flag the units that depend on this unit even
@@ -1265,6 +1267,11 @@ implementation
           dm:=tdependent_unit(dm.next);
         end;
       end;
+
+    procedure tmodule.prepare_reload;
+      begin
+      end;
+
 
     function tmodule.find_used_unit_compiling: tmodule;
 
@@ -1375,10 +1382,6 @@ implementation
       end;
 
     procedure tmodule.forget_helpers_of(resetunit: tmodule);
-      begin
-      end;
-
-    procedure tmodule.build_derefs_for_reload;
       begin
       end;
 
@@ -1842,6 +1845,17 @@ implementation
             waitingmodule.remove_from_waitingforunits(self);
           end;
         waitingunits.Clear;
+      end;
+
+    procedure tmodule.stop_waiting_for_units;
+      var
+        i: Integer;
+      begin
+        if not assigned(waitingforunit) then
+          exit;
+        for i:=0 to waitingforunit.count-1 do
+          tmodule(waitingforunit[i]).waitingunits.remove(self);
+        waitingforunit.clear;
       end;
 
     procedure tmodule.remove_from_waitingforunits(amodule: tmodule);

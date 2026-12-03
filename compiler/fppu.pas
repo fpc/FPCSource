@@ -69,6 +69,7 @@ interface
           function statestr: string; override;
           procedure checkstate; override;
           procedure reset(for_recompile: boolean);override;
+          procedure prepare_reload; override;
           procedure re_resolve;
           function  openppufile:boolean;
           function  openppustream(strm:TCStream):boolean;
@@ -84,7 +85,6 @@ interface
           function ppuloadcancontinue(out firstwaiting: tmodule): boolean;
           function is_reload_needed(pu: tdependent_unit): boolean; override;
           procedure forget_helpers_of(resetunit: tmodule); override;
-          procedure build_derefs_for_reload; override;
           procedure readd_unit_helpers;
           procedure restore_state;
           procedure store_state;
@@ -117,6 +117,7 @@ interface
           function ppu_check_used_crcs: boolean;
           procedure printcomments;
           procedure queuecomment(const s:TMsgStr;v,w:longint);
+          procedure buildderefimplementation;
           procedure buildderefunitimportsyms;
           procedure derefunitimportsyms;
           procedure freederefunitimportsyms;
@@ -230,10 +231,45 @@ var
         inherited reset(for_recompile);
       end;
 
+    procedure tppumodule.prepare_reload;
+      var
+        old_module: tmodule;
+      begin
+        { after an error no ppu is written, and the trees of the inline
+          procedures can contain error defs, which have no deref }
+        if errorcount>0 then
+          exit;
+        case state of
+          ms_compiling_waitfinish:
+            { the node trees of the initialization and finalization code and the
+              pending specializations refer to the defs of the used units as well,
+              but they cannot be re-resolved }
+            mark_recompile_needed(rr_buildcycle);
+          ms_compiled_waitcrc:
+            { normally, the deref data of the implementation is built when the ppu
+              is written, this is too late to re-resolve the implementation }
+            if not tstoredsymtable(globalsymtable).is_derefimpl_built then
+              begin
+                old_module:=current_module;
+                set_current_module(self);
+                buildderefimplementation;
+                set_current_module(old_module);
+              end;
+          else
+            ;
+        end;
+      end;
+
+
     procedure tppumodule.re_resolve;
 
       begin
         Message1(unit_u_reresolving_unit,modulename^);
+        { the implementation has been compiled, so it must be re-resolved as well }
+        if (errorcount=0) and
+           (state in [ms_compiling_waitfinish,ms_compiled_waitcrc]) and
+           not tstoredsymtable(globalsymtable).is_derefimpl_built then
+          internalerror(2026120301);
         if tstoredsymtable(globalsymtable).is_deref_built then
           tstoredsymtable(globalsymtable).deref(false);
         if tstoredsymtable(globalsymtable).is_derefimpl_built then
@@ -824,6 +860,27 @@ var
                 break;
               end;
           end;
+      end;
+
+
+    { build the deref data which is not already generated when calculating the interface crc }
+    procedure tppumodule.buildderefimplementation;
+      begin
+        { the unit may have been re-resolved, in which case the current
+          position in derefdata is not necessarily at the end }
+        derefdata.seek(derefdata.size);
+        tstoredsymtable(globalsymtable).buildderefimpl;
+        tunitwpoinfo(wpoinfo).buildderef;
+        tunitwpoinfo(wpoinfo).buildderefimpl;
+
+        if assigned(globalmacrosymtable) and (globalmacrosymtable.SymList.count > 0) then
+          begin
+            tstoredsymtable(globalmacrosymtable).buildderef;
+            tstoredsymtable(globalmacrosymtable).buildderefimpl;
+          end;
+
+        if mf_local_symtable in moduleflags then
+          tstoredsymtable(localsymtable).buildderef_registered;
       end;
 
 
@@ -1801,23 +1858,8 @@ var
            begin
              tstoredsymtable(globalsymtable).buildderef;
              derefdataintflen:=derefdata.size;
-           end
-         else
-           { the unit may have been re-resolved, in which case the current
-             position in derefdata is not necessarily at the end }
-            derefdata.seek(derefdata.size);
-         tstoredsymtable(globalsymtable).buildderefimpl;
-         tunitwpoinfo(wpoinfo).buildderef;
-         tunitwpoinfo(wpoinfo).buildderefimpl;
-
-         if assigned(globalmacrosymtable) and (globalmacrosymtable.SymList.count > 0) then
-            begin
-              tstoredsymtable(globalmacrosymtable).buildderef;
-              tstoredsymtable(globalmacrosymtable).buildderefimpl;
-            end;
-
-         if mf_local_symtable in moduleflags then
-           tstoredsymtable(localsymtable).buildderef_registered;
+           end;
+         buildderefimplementation;
          buildderefunitimportsyms;
          writederefmap;
          writederefdata;
@@ -2448,44 +2490,6 @@ var
         helperunits.clear;
       end;
 
-    procedure tppumodule.build_derefs_for_reload;
-      var
-        old_module: tmodule;
-        i: longint;
-      begin
-        { A module compiled from sources builds the derefs of its interface when
-          the interface is complete, but those of its implementation and of the
-          registered defs/syms of its local symtable (e.g. the specializations
-          of generics of used units) only in writeppu. When a used unit is
-          recompiled while this module waits to be finished, the old defs of
-          the used unit are freed and re_resolve can not update the pointers to
-          them, because there are no derefs for them: writeppu then builds
-          derefs of freed objects. So build them now, while the old defs are
-          still valid (as writeppu does, building them again is harmless).
-          After an error no ppu is written any more, and the trees of the
-          inline procedures can then contain error defs, which have no deref. }
-        if fromppu or (errorcount>0) or
-           not (state in [ms_compiling_waitfinish,ms_compiled_waitcrc]) then
-          exit;
-        old_module:=current_module;
-        set_current_module(self);
-        derefdata.seek(derefdata.size);
-        { the specializations whose methods are still to be generated are used
-          after the reload, but not all of them are registered (yet) and only
-          registered defs of the static symtable get derefs }
-        for i:=0 to pendingspecializations.count-1 do
-          tdef(pendingspecializations[i]).register_def;
-        tstoredsymtable(globalsymtable).buildderefimpl;
-        if assigned(wpoinfo) then
-          begin
-            tunitwpoinfo(wpoinfo).buildderef;
-            tunitwpoinfo(wpoinfo).buildderefimpl;
-          end;
-        if assigned(localsymtable) then
-          tstoredsymtable(localsymtable).buildderef_registered;
-        set_current_module(old_module);
-      end;
-
     function tppumodule.is_reload_needed(pu: tdependent_unit): boolean;
       begin
         if pu.u.state=ms_load then
@@ -2562,6 +2566,7 @@ var
           ppu_discarded:=true;
         { Flag modules to reload }
         flagdependent(self);
+        stop_waiting_for_units;
         { Reset stack, parser, scanner, etc }
         if not fromppu then
           end_of_parsing;

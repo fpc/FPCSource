@@ -1068,6 +1068,7 @@ begin
   Result:=restore_state(m);
   if m.recompile_reason=rr_unknown then
     m.recompile_reason:=rr_buildcycle;
+  discard_finishstate(m);
   tppumodule(m).recompile_from_sources;
   addmodule(m);
   tglobalstate.clear_state;

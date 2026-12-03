@@ -35,6 +35,8 @@ uses fmodule;
     function proc_program_declarations(curr : tmodule; islibrary : boolean) : boolean;
     function finish_compile_unit(module:tmodule): boolean;
     function finish_unit(module:tmodule): boolean;
+    { a parsed module is compiled again instead of being finished }
+    procedure discard_finishstate(curr: tmodule);
 
 implementation
 
@@ -1528,6 +1530,20 @@ type
         curr.finishstate:=nil;
       end;
 
+    procedure discard_finishstate(curr: tmodule);
+      var
+        finishstate : tfinishstate;
+      begin
+        if not assigned(curr.finishstate) then
+          exit;
+        finishstate:=pfinishstate(curr.finishstate)^;
+        module_is_done(curr);
+        if assigned(finishstate.init_procinfo) then
+          release_main_proc(curr,finishstate.init_procinfo);
+        if assigned(finishstate.finalize_procinfo) then
+          release_main_proc(curr,finishstate.finalize_procinfo);
+      end;
+
     function finish_compile_unit(module: tmodule): boolean;
 
       function is_assembler_generated:boolean;
@@ -1567,6 +1583,8 @@ type
          if not assigned(module.finishstate) then
            internalerror(2012091801);
          finishstate:=pfinishstate(module.finishstate)^;
+         { the procinfos are released below }
+         module_is_done(module);
 
          finalize_procinfo:=finishstate.finalize_procinfo;
          init_procinfo:=finishstate.init_procinfo;
@@ -1705,7 +1723,6 @@ type
           begin
             Message1(unit_f_errors_in_unit,tostr(Errorcount));
             status.skip_error:=true;
-            module_is_done(module);
             module.state:=ms_moduleerror;
 {$ifdef DEBUG_NODE_XML}
             XMLFinalizeNodeFile('unit');
@@ -1862,7 +1879,6 @@ type
                 Message1(unit_f_errors_in_unit,tostr(Errorcount));
                 status.skip_error:=true;
               end;
-            module_is_done(module);
             module.state := ms_moduleerror;
 {$ifdef DEBUG_NODE_XML}
             XMLFinalizeNodeFile('unit');
@@ -1911,7 +1927,6 @@ type
 
         Message1(unit_u_finished_compiling,module.modulename^);
 
-        module_is_done(module);
         module.end_of_parsing;
 
 {$ifdef DEBUG_NODE_XML}

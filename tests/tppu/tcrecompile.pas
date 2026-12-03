@@ -71,6 +71,8 @@ type
     procedure TestCycle_ReloadSpecialization; // prg->ant+bird, ant.impl->bird, bird specializes a generic of ant, change bird
     procedure TestCycle_ReloadClassRef; // prg->ant+bird, ant.impl->bird, bird calls a class method of ant, change inline body in bird
     procedure TestCycle_PpuWaitsCrc; // prg->ant+bird+cat, ant.impl->cat, cat->bird->ant, ant specializes a generic of cat, change ant
+    procedure TestReloadWaitGeneric1; // reload of a parsed unit waiting for the impl of a generic
+    procedure TestReloadWaitGeneric2; // unit waits for the generic of a ppu waiting for the unit's crc
 
     // -Ur Generate release unit files (never automatically recompile ppu)
     procedure TestUr_ignoreinclude1; // ant->bird, change bird.inc
@@ -802,6 +804,56 @@ begin
   CheckCompiled(['isprg.pas','isbase.pas','iscontrol.pas']);
 end;
 
+procedure TTestRecompile.TestReloadWaitGeneric1;
+// ant.impl->bird, bird.impl->ant, ant specializes a generic of bird. ant has been parsed
+// and waits for the implementation of bird.ppu, while the crc change of ant recompiles bird.
+var
+  Dir: String;
+begin
+  Dir:='reloadwaitgen1';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'reloadwaitgen1_prg.pas';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'reloadwaitgen1_ant.pas',
+    Dir+PathDelim+'src2'+PathDelim+'reloadwaitgen1_ant.pas');
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+  CheckCompiled(['reloadwaitgen1_prg.pas','reloadwaitgen1_ant.pas','reloadwaitgen1_bird.pas']);
+
+  Step:='Second compile';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
+  Compile;
+  CheckCompiled(['reloadwaitgen1_prg.pas','reloadwaitgen1_ant.pas','reloadwaitgen1_bird.pas']);
+end;
+
+procedure TTestRecompile.TestReloadWaitGeneric2;
+// bird->cat, cat.impl->ant, ant.impl->bird, bird specializes a generic of cat. bird waits for
+// the implementation of cat.ppu, which waits indirectly (by ant) for the crc of bird.
+var
+  Dir: String;
+begin
+  Dir:='reloadwaitgen2';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'reloadwaitgen2_prg.pas';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'reloadwaitgen2_bird.pas',
+    Dir+PathDelim+'src2'+PathDelim+'reloadwaitgen2_bird.pas');
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+  CheckCompiled(['reloadwaitgen2_prg.pas','reloadwaitgen2_ant.pas','reloadwaitgen2_bird.pas','reloadwaitgen2_cat.pas']);
+
+  Step:='Second compile';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
+  Compile;
+  CheckCompiled(['reloadwaitgen2_prg.pas','reloadwaitgen2_ant.pas','reloadwaitgen2_bird.pas','reloadwaitgen2_cat.pas']);
+end;
+
 procedure TTestRecompile.TestCycle3_ChangeC;
 // prog->ant->bird->cat, cat.impl->ant, change cat same crc
 var
@@ -1388,8 +1440,9 @@ begin
   Step:='Second compile';
   UnitPath:=Dir+';'+Dir+PathDelim+'src2';
   Compile;
-  // ant changed, the others of the cycle are recompiled as well
-  CheckCompiled(['cycle_ppuwait_crc1_prg.pas','cycle_ppuwait_crc1_ant.pas','cycle_ppuwait_crc1_bird.pas','cycle_ppuwait_crc1_cat.pas']);
+  // ant changed, cat is recompiled to break the cycle, the interface of ant did not change, so bird can be kept
+  CheckCompiled(['cycle_ppuwait_crc1_prg.pas','cycle_ppuwait_crc1_ant.pas','cycle_ppuwait_crc1_cat.pas'],
+    ['cycle_ppuwait_crc1_bird.pas']);
 
   Step:='Third compile';
   Compile;
