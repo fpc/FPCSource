@@ -83,10 +83,29 @@ Type
   TJSONMapSetting = (jmsStreamOptions, jmsDestreamOptions, jmsDateTimeFormat);
   TJSONMapSettingSet = set of TJSONMapSetting;
 
-  // Value of property aEntry of aObject. Nil omits the property.
+  // Kinds of members a class map can contain.
+  TJSONMemberKind = (jmkProperties, jmkFields);
+  TJSONMemberKinds = set of TJSONMemberKind;
+
+  // Members a class map built from extended RTTI contains. Maps of published properties ignore it.
+  TJSONMemberSelection = record
+    Kinds : TJSONMemberKinds;
+    Visibilities : TVisibilityClasses;
+  end;
+
+  // Value of property aEntry of aObject. Nil omits the property. aObject is Nil for a record member.
   TJSONStreamPropertyHandler = Function (aStreamer : TJSONStreamer; aObject : TObject; aEntry : TJSONPropertyMap) : TJSONData of object;
-  // Store aData in property aEntry of aObject.
+  // Store aData in property aEntry of aObject. aObject is Nil for a record member.
   TJSONDestreamPropertyHandler = Procedure (aDestreamer : TJSONDeStreamer; aObject : TObject; aEntry : TJSONPropertyMap; aData : TJSONData) of object;
+
+  // Called for every streamed member. If aResult is Nil on return, the member is omitted.
+  TJSONStreamMemberEvent = Procedure (Sender : TObject; aObject : TObject; aEntry : TJSONPropertyMap; var aResult : TJSONData) of object;
+  // Called before a member is restored. If aHandled is True on return, the member is considered restored.
+  TJSONRestoreMemberEvent = Procedure (Sender : TObject; aObject : TObject; aEntry : TJSONPropertyMap; aValue : TJSONData; var aHandled : Boolean) of object;
+  // Called when restoring a member fails. If aContinue is False on return, the exception is raised again.
+  TJSONMemberErrorEvent = Procedure (Sender : TObject; aObject : TObject; aEntry : TJSONPropertyMap; aValue : TJSONData; aError : Exception; var aContinue : Boolean) of object;
+  // Called when an object must be created for a member. aValue is the new instance, or Nil.
+  TJSONGetMemberObjectEvent = Procedure (Sender : TObject; aObject : TObject; aEntry : TJSONPropertyMap; aData : TJSONObject; const aName : TJSONStringType; var aValue : TObject) of object;
 
   { TJSONPropertyConverter }
 
@@ -98,6 +117,12 @@ Type
     Class Procedure DestreamValue(aDestreamer : TJSONDeStreamer; aObject : TObject; aEntry : TJSONPropertyMap; aData : TJSONData); virtual;
   end;
   TJSONPropertyConverterClass = Class of TJSONPropertyConverter;
+
+Const
+  // Default member selection: public and published properties.
+  JSONDefaultMemberSelection : TJSONMemberSelection = (Kinds : [jmkProperties]; Visibilities : [vcPublic,vcPublished]);
+
+Type
 
   { TJSONListManipulator }
 
@@ -226,6 +251,7 @@ Type
     FConverter: TJSONPropertyConverterClass;
     FDateTimeKind: TJSONDateTimeKind;
     FDirection: TJSONMapDirection;
+    FFieldOffset: SizeInt;
     FHasJSONName: Boolean;
     FItemClass: TClass;
     FJSONName: TJSONStringType;
@@ -237,7 +263,10 @@ Type
     FReadAltName: TJSONStringType;
     FReadName: TJSONStringType;
     FReadNameUnique: Boolean;
+    FPropertyAccess: Boolean;
     FStreamName: TJSONStringType;
+    FTypeInfo: PTypeInfo;
+    function GetIsField: Boolean;
     function GetJSONName: TJSONStringType;
     function GetKind: TTypeKind;
     procedure SetConverter(aValue: TJSONPropertyConverterClass);
@@ -250,17 +279,26 @@ Type
     procedure CheckWritable; override;
     procedure SettingChanged(aSetting : TJSONMapSetting); override;
     procedure Prepare;
-    procedure AssignEntry(aSource : TJSONPropertyMap);
+    // Copy the settings of aSource, an entry for the same member.
+    procedure AssignEntry(aSource : TJSONPropertyMap); virtual;
   Public
     // Creates the entry for property aPropInfo, with the settings of aClassMap.
     Constructor Create(aClassMap : TJSONClassMap; aPropInfo : PPropInfo);
+    // Creates the entry for member aName of type aTypeInfo: property aPropInfo, or the field at offset aOffset when aPropInfo is Nil.
+    Constructor CreateMember(aClassMap : TJSONClassMap; const aName : TJSONStringType; aTypeInfo : PTypeInfo; aPropInfo : PPropInfo; aOffset : SizeInt);
     // Class map this entry belongs to
     Property ClassMap : TJSONClassMap Read FClassMap;
-    // Property information
+    // Property information, Nil for a field
     Property PropInfo : PPropInfo Read FPropInfo;
-    // Name of the property
+    // Type of the member
+    Property TypeInfo : PTypeInfo Read FTypeInfo;
+    // Offset of the field in the instance, -1 for a property
+    Property FieldOffset : SizeInt Read FFieldOffset;
+    // True if the member is a field
+    Property IsField : Boolean Read GetIsField;
+    // Name of the member
     Property PropertyName : TJSONStringType Read FPropertyName;
-    // Type kind of the property
+    // Type kind of the member
     Property Kind : TTypeKind Read GetKind;
     // Date/time kind of the property, dtkNone for other types
     Property DateTimeKind : TJSONDateTimeKind Read FDateTimeKind;
@@ -298,24 +336,47 @@ Type
     FInstanceClass: TClass;
     FLowerNames: TJSONNameSlotArray;
     FNames: TJSONNameSlotArray;
+    FSelection: TJSONMemberSelection;
+    FTypeInfo: PTypeInfo;
     function GetCount: Integer;
     function GetEntry(aIndex : Integer): TJSONPropertyMap;
+    function GetKey: Pointer;
+    function GetTypeName: String;
   Protected
     procedure CheckWritable; override;
     procedure SettingChanged(aSetting : TJSONMapSetting); override;
+    // Add the entries of the members. The default adds the published properties of InstanceClass.
+    procedure AddMembers; virtual;
+    // Append aEntry to the entries
+    procedure AddEntry(aEntry : TJSONPropertyMap);
+    // Sort the entries alphabetically on member name
+    procedure SortEntries;
   Public
     // Creates entries for the published properties of aClass, in alphabetical order.
     Constructor Create(aClass : TClass; aStreamOptions : TJSONStreamOptions; aDestreamOptions : TJSONDestreamOptions; const aDateTimeFormat : TJSONStringType);
+    // Creates the map of class aClass, or of record type aTypeInfo when aClass is Nil, with the members of aSelection.
+    Constructor CreateMap(aClass : TClass; aTypeInfo : PTypeInfo; aStreamOptions : TJSONStreamOptions; aDestreamOptions : TJSONDestreamOptions;
+      const aDateTimeFormat : TJSONStringType; const aSelection : TJSONMemberSelection); virtual;
     // Frees the entries
     Destructor Destroy; override;
+    // True if this map class can map record types
+    Class Function CanMapRecords : Boolean; virtual;
     // Unfrozen copy of this map
     Function Clone : TJSONClassMap;
     // Make the map read-only and prepare the names for lookup
     Procedure Freeze;
     // Entry for property aPropertyName (case insensitive), Nil if there is none
     Function Find(const aPropertyName : TJSONStringType) : TJSONPropertyMap;
-    // Class whose properties are mapped
+    // Class whose properties are mapped, Nil for a record type
     Property InstanceClass : TClass Read FInstanceClass;
+    // Type information of the class or record type
+    Property TypeInfo : PTypeInfo Read FTypeInfo;
+    // Lookup key: InstanceClass for a class, TypeInfo for a record type
+    Property Key : Pointer Read GetKey;
+    // Name of the class or record type
+    Property TypeName : String Read GetTypeName;
+    // Members selected when the map was created
+    Property Selection : TJSONMemberSelection Read FSelection;
     // Number of entries
     Property Count : Integer Read GetCount;
     // Entries, in alphabetical order of the property names
@@ -325,6 +386,7 @@ Type
     // True if the map was created by TJSONMapping for a class that was not registered
     Property AutoCreated : Boolean Read FAutoCreated;
   end;
+  TJSONClassMapClass = Class of TJSONClassMap;
 
   { TJSONClassMapTable }
 
@@ -337,10 +399,11 @@ Type
   Public
     // Creates a table with room for aCount maps.
     Constructor Create(aCount : Integer);
-    // Map for aClass, Nil if there is none
-    Function Find(aClass : TClass) : TJSONClassMap;
-    // Map for aClass with exactly the given class settings, Nil if there is none
-    Function FindSettings(aClass : TClass; aStreamOptions : TJSONStreamOptions; aDestreamOptions : TJSONDestreamOptions; const aDateTimeFormat : TJSONStringType) : TJSONClassMap;
+    // Map with key aKey (a class, or the type information of a record type), Nil if there is none
+    Function Find(aKey : Pointer) : TJSONClassMap;
+    // Map with key aKey of class aMapClass with exactly the given settings, Nil if there is none
+    Function FindSettings(aKey : Pointer; aMapClass : TJSONClassMapClass; aStreamOptions : TJSONStreamOptions; aDestreamOptions : TJSONDestreamOptions;
+      const aDateTimeFormat : TJSONStringType; const aSelection : TJSONMemberSelection) : TJSONClassMap;
     // Add aMap; its class must not be in the table yet
     Procedure Add(aMap : TJSONClassMap);
     // Free all maps in the table
@@ -363,35 +426,51 @@ Type
 {$IF DECLARED(InitCriticalSection)}
     FLock: TRTLCriticalSection;
 {$ENDIF}
+    FMapClass: TJSONClassMapClass;
     FRetired: TFPList;
+    FSelection: TJSONMemberSelection;
     FStreamOptions: TJSONStreamOptions;
     FTable: TJSONClassMapTable;
     procedure Lock; inline;
     procedure Unlock; inline;
-    procedure Rebuild(aRemove : TClass; aMode : TRebuildMode; aAdd : TJSONClassMap);
+    procedure Rebuild(aRemove : Pointer; aMode : TRebuildMode; aAdd : TJSONClassMap);
     procedure PublishListTable(aTable : TObject);
     function IndexOfListDef(aListClass : TClass) : Integer;
+    function GetMapByKey(aKey : Pointer; aClass : TClass; aTypeInfo : PTypeInfo) : TJSONClassMap;
     procedure SetDateTimeFormat(const aValue: TJSONStringType);
     procedure SetDestreamOptions(aValue: TJSONDestreamOptions);
+    procedure SetMapClass(aValue: TJSONClassMapClass);
+    procedure SetSelection(const aValue: TJSONMemberSelection);
     procedure SetStreamOptions(aValue: TJSONStreamOptions);
   Protected
-    // Shared map of aClass with the given settings, created and published on first use
-    Function GetSettingsMap(aClass : TClass; aStreamOptions : TJSONStreamOptions; aDestreamOptions : TJSONDestreamOptions; const aDateTimeFormat : TJSONStringType) : TJSONClassMap;
+    // Shared map of class aClass, or record type aTypeInfo when aClass is Nil, created with aMapClass and the given settings on first use
+    Function GetSettingsMap(aMapClass : TJSONClassMapClass; aClass : TClass; aTypeInfo : PTypeInfo; aStreamOptions : TJSONStreamOptions;
+      aDestreamOptions : TJSONDestreamOptions; const aDateTimeFormat : TJSONStringType; const aSelection : TJSONMemberSelection) : TJSONClassMap;
   Public
     // Creates an empty mapping
     Constructor Create;
     // Frees all maps, including replaced ones
     Destructor Destroy; override;
+    // Lookup key of type aTypeInfo: the class for a class type, aTypeInfo itself for a record type
+    Class Function TypeKey(aTypeInfo : PTypeInfo) : Pointer;
     // New, unfrozen map for aClass with the default settings
     Function CreateClassMap(aClass : TClass) : TJSONClassMap;
+    // New, unfrozen map for the class or record type aTypeInfo with the default settings
+    Function CreateTypeMap(aTypeInfo : PTypeInfo) : TJSONClassMap;
     // Freeze aMap and publish it, replacing the map of its class. The mapping owns aMap afterwards.
     Procedure RegisterClassMap(aMap : TJSONClassMap);
     // Remove the map of aClass
     Procedure UnregisterClass(aClass : TClass);
+    // Remove the map of the class or record type aTypeInfo
+    Procedure UnregisterType(aTypeInfo : PTypeInfo);
     // Registered map of aClass, Nil if there is none. Does not lock.
     Function FindClassMap(aClass : TClass) : TJSONClassMap;
+    // Registered map of the class or record type aTypeInfo, Nil if there is none. Does not lock.
+    Function FindTypeMap(aTypeInfo : PTypeInfo) : TJSONClassMap;
     // Map of aClass, registered with the default settings if there is none
     Function GetClassMap(aClass : TClass) : TJSONClassMap;
+    // Map of the class or record type aTypeInfo, registered with the default settings if there is none
+    Function GetTypeMap(aTypeInfo : PTypeInfo) : TJSONClassMap;
     // Remove all maps. List registrations are kept.
     Procedure Clear;
     // Use aManipulator for lists of class aListClass and its descendants, replacing an earlier registration.
@@ -407,36 +486,67 @@ Type
     Property DestreamOptions : TJSONDestreamOptions Read FDestreamOptions Write SetDestreamOptions;
     // Default date/time format for new maps. Setting it removes the automatically created maps.
     Property DateTimeFormat : TJSONStringType Read FDateTimeFormat Write SetDateTimeFormat;
+    // Class of automatically created maps. Setting it removes the automatically created maps.
+    Property MapClass : TJSONClassMapClass Read FMapClass Write SetMapClass;
+    // Members of automatically created maps. Setting it removes the automatically created maps.
+    Property Selection : TJSONMemberSelection Read FSelection Write SetSelection;
   end;
 
   { TJSONFiler }
 
   TJSONFiler = Class(TComponent)
   Private
+    FActiveInstance: Pointer;
     FActiveSettings: TJSONMapSettings;
     FDepth: Integer;
     FLocalMaps: TJSONClassMapTable;
     FLocalMapsStale: Boolean;
+    FMemberSelection: TJSONMemberSelection;
     FUseGlobalMapping: Boolean;
     procedure ClearLocalMaps;
+    function GetActiveEntry: TJSONPropertyMap;
+    function GetLocalMap(aKey : Pointer; aClass : TClass; aTypeInfo : PTypeInfo) : TJSONClassMap;
+    procedure SetMemberSelection(const aValue: TJSONMemberSelection);
   Protected
     Procedure Error(Const Msg : String);
     Procedure Error(Const FMT : String;  Args : Array of const);
     // Discard the local class maps once no object is being handled.
     procedure InvalidateLocalMaps;
-    // Unfrozen local map for aClass, built from the instance settings.
-    function CreateLocalClassMap(aClass : TClass) : TJSONClassMap; virtual; abstract;
-    // Process-wide map for aClass with the instance settings, Nil if the instance needs a map of its own.
-    function GetSharedClassMap(aClass : TClass) : TJSONClassMap; virtual; abstract;
+    // Class of the local and shared maps of this instance
+    function ClassMapClass : TJSONClassMapClass; virtual;
+    // Unfrozen local map for aClass, built from the instance settings. The default calls CreateLocalMap.
+    function CreateLocalClassMap(aClass : TClass) : TJSONClassMap; virtual;
+    // Unfrozen local map for class aClass, or record type aTypeInfo when aClass is Nil, built from the instance settings.
+    function CreateLocalMap(aClass : TClass; aTypeInfo : PTypeInfo) : TJSONClassMap; virtual; abstract;
+    // Process-wide map for aClass with the instance settings, Nil if the instance needs a map of its own. The default calls GetSharedMap.
+    function GetSharedClassMap(aClass : TClass) : TJSONClassMap; virtual;
+    // Process-wide map for class aClass, or record type aTypeInfo when aClass is Nil, with the instance settings; Nil if the instance needs a map of its own.
+    function GetSharedMap(aClass : TClass; aTypeInfo : PTypeInfo) : TJSONClassMap; virtual; abstract;
     // Class map for aClass: global or local depending on UseGlobalMapping.
     function GetClassMap(aClass : TClass) : TJSONClassMap;
+    // Map for record type aTypeInfo: global or local depending on UseGlobalMapping.
+    function GetRecordMap(aTypeInfo : PTypeInfo) : TJSONClassMap;
+    // True if member aEntry is accessed with the typinfo property routines
+    function UsePropertyAccess(aEntry : TJSONPropertyMap) : Boolean; inline;
+    // Address of member aEntry for reading in aInstance, Nil if it is read through a method
+    function MemberAddress(aInstance : Pointer; aEntry : TJSONPropertyMap) : Pointer;
+    // Address of member aEntry for writing in aInstance, Nil if it is written through a method
+    function MemberWriteAddress(aInstance : Pointer; aEntry : TJSONPropertyMap) : Pointer;
     procedure EnterObject;
     procedure LeaveObject;
     // Settings of the class or property being handled, Nil outside an object
     Property ActiveSettings : TJSONMapSettings Read FActiveSettings Write FActiveSettings;
+    // Members of the local and shared maps of this instance
+    Property MemberSelection : TJSONMemberSelection Read FMemberSelection Write SetMemberSelection;
   Public
+    // Creates a filer with the default member selection
+    Constructor Create(aOwner : TComponent); override;
     // Frees the private class maps
     Destructor Destroy; override;
+    // Object or record being handled, Nil outside an object
+    Property ActiveInstance : Pointer Read FActiveInstance;
+    // Map entry of the member being handled, Nil if no member is being handled
+    Property ActiveEntry : TJSONPropertyMap Read GetActiveEntry;
   Published
     // Use the class maps of JSONMapping instead of maps built from the instance settings.
     Property UseGlobalMapping : Boolean Read FUseGlobalMapping Write FUseGlobalMapping default False;
@@ -450,6 +560,7 @@ Type
     FBeforeStreamObject: TJSONStreamEvent;
     FChildProperty: String;
     FDateTimeFormat: String;
+    FOnStreamMember: TJSONStreamMemberEvent;
     FOnStreamProperty: TJSONPropertyEvent;
     FOptions: TJSONStreamOptions;
     function GetChildProperty: String;
@@ -460,11 +571,20 @@ Type
     procedure SetDateTimeFormat(const aValue: String);
     procedure SetOptions(aValue: TJSONStreamOptions);
     function ExportPropertyNameOverridden: Boolean;
+    function StreamPropertyValue(Const AObject : TObject; PropertyInfo : PPropInfo) : TJSONData;
+    procedure StreamMembers(aObject : TObject; aInstance : Pointer; aMap : TJSONClassMap; aJSON : TJSONObject);
+    function StreamArrayLevel(var aElement : PByte; const aLengths : Array of SizeInt; aLevel : Integer; aElType : PTypeInfo; aElSize : SizeInt) : TJSONArray;
   protected
-    function CreateLocalClassMap(aClass : TClass) : TJSONClassMap; override;
-    function GetSharedClassMap(aClass : TClass) : TJSONClassMap; override;
+    function CreateLocalMap(aClass : TClass; aTypeInfo : PTypeInfo) : TJSONClassMap; override;
+    function GetSharedMap(aClass : TClass; aTypeInfo : PTypeInfo) : TJSONClassMap; override;
     // Value of mapped property aEntry of AObject: handler, converter or RTTI.
     function StreamMappedProperty(Const AObject : TObject; aEntry : TJSONPropertyMap) : TJSONData; virtual;
+    // Value of member aEntry of aInstance, using RTTI.
+    function StreamMemberValue(aInstance : Pointer; aEntry : TJSONPropertyMap) : TJSONData; virtual;
+    // Stream the static array aArray of type aTypeInfo as nested arrays, one level per dimension.
+    function StreamStaticArray(aArray : Pointer; aTypeInfo : PTypeInfo) : TJSONArray; virtual;
+    // Stream a value of a type kind the streamer does not handle. The default raises an error.
+    function StreamOtherValue(aElement : Pointer; aTypeInfo : PTypeInfo) : TJSONData; virtual;
     function StreamClassProperty(Const AObject: TObject): TJSONData; virtual;
     Function StreamProperty(Const AObject : TObject; Const PropertyName : String) : TJSONData;
     Function StreamProperty(Const AObject : TObject; PropertyInfo : PPropInfo) : TJSONData;
@@ -510,6 +630,8 @@ Type
     function StreamTStrings(Const AStrings: TStrings): TJSONData;
     // Stream a variant as JSON.
     function StreamVariant(const Data: Variant): TJSONData; virtual;
+    // Stream the record aRecord of type aTypeInfo, using its record map.
+    function RecordToJSON(const aRecord; aTypeInfo : PTypeInfo) : TJSONObject;
     //
     // Some utility functions.
     //
@@ -530,8 +652,10 @@ Type
     Property BeforeStreamObject : TJSONStreamEvent Read FBeforeStreamObject Write FBeforeStreamObject;
     // Called After streaming an object with ObjectToJSON
     Property AfterStreamObject : TJSONStreamEvent Read FAfterStreamObject Write FAfterStreamObject;
-    // Called whenever a property was streamed. If Res is nil on return, no property is added.
+    // Called whenever a property was streamed. If Res is nil on return, no property is added. Not called for fields.
     Property OnStreamProperty : TJSONPropertyEvent Read FOnStreamProperty Write FOnStreamProperty;
+    // Called whenever a mapped member was streamed, after OnStreamProperty. If aResult is nil on return, no member is added.
+    Property OnStreamMember : TJSONStreamMemberEvent Read FOnStreamMember Write FOnStreamMember;
     // Property name to use when streaming child components. Default is "Children"
     Property ChildProperty : String Read GetChildProperty Write FChildProperty Stored IsChildStored;
   end;
@@ -547,8 +671,11 @@ Type
     FAfterReadObject: TJSONStreamEvent;
     FBeforeReadObject: TJSONStreamEvent;
     FDateTimeFormat: String;
+    FOnGetMemberObject: TJSONGetMemberObjectEvent;
     FOnGetObject: TJSONGetObjectEvent;
+    FOnMemberError: TJSONMemberErrorEvent;
     FOnPropError: TJSONpropertyErrorEvent;
+    FOnRestoreMember: TJSONRestoreMemberEvent;
     FOnRestoreProp: TJSONRestorePropertyEvent;
     FOnUnknownProperty: TJSONUnknownPropertyEvent;
     FOptions: TJSONDestreamOptions;
@@ -560,15 +687,41 @@ Type
     procedure SetDateTimeFormat(const aValue: String);
     procedure SetOptions(aValue: TJSONDestreamOptions);
     function MapPropertyOverridden: Boolean;
+    function FindMemberData(const JSON: TJSONObject; aEntry : TJSONPropertyMap) : TJSONData;
     procedure RestoreByProperty(const JSON: TJSONObject; AObject: TObject; aMap: TJSONClassMap);
     procedure RestoreByMember(const JSON: TJSONObject; AObject: TObject; aMap: TJSONClassMap);
+    procedure DestreamArrayLevel(aInstance : TObject; var aElement : PByte; const aLengths : Array of SizeInt; aLevel : Integer;
+      aElType : PTypeInfo; aElSize : SizeInt; aData : TJSONData; const aName : String);
   protected
-    function CreateLocalClassMap(aClass : TClass) : TJSONClassMap; override;
-    function GetSharedClassMap(aClass : TClass) : TJSONClassMap; override;
+    function CreateLocalMap(aClass : TClass; aTypeInfo : PTypeInfo) : TJSONClassMap; override;
+    function GetSharedMap(aClass : TClass; aTypeInfo : PTypeInfo) : TJSONClassMap; override;
     // True if destreaming continues after aError in property aPropInfo.
     function ContinueAfterError(aObject : TObject; aPropInfo : PPropInfo; aData : TJSONData; aError : Exception) : Boolean;
+    // True if destreaming continues after aError in member aEntry: OnPropertyError for properties, then OnMemberError.
+    function ContinueAfterMemberError(aObject : TObject; aEntry : TJSONPropertyMap; aData : TJSONData; aError : Exception) : Boolean;
     // Store aData in mapped property aEntry of AObject: handler, converter or RTTI.
     procedure RestoreMappedProperty(AObject : TObject; aEntry : TJSONPropertyMap; aData : TJSONData); virtual;
+    // Store aData in member aEntry of aInstance using RTTI, applying the null options.
+    procedure RestoreMemberValue(aInstance : Pointer; aEntry : TJSONPropertyMap; aData : TJSONData); virtual;
+    // Clear member aEntry of aInstance.
+    procedure ClearMemberValue(aInstance : Pointer; aEntry : TJSONPropertyMap); virtual;
+    // Store aData in the field or field-backed property aEntry at aAddress, aOwner is the object containing it or Nil.
+    procedure RestoreMemberAt(aOwner : TObject; aAddress : Pointer; aEntry : TJSONPropertyMap; aData : TJSONData);
+    // Clear the value of type aTypeInfo at aElement; objects are cleared as for a member of aOwner.
+    procedure ClearElement(aOwner : TObject; aElement : Pointer; aTypeInfo : PTypeInfo);
+    // Empty aObject if it is a string list, collection or registered list. False if it is not: the reference must be cleared instead.
+    function ClearObjectValue(aObject : TObject) : Boolean;
+    // Free aObject, a member object of aOwner, unless it is a component with another owner.
+    procedure FreeMemberObject(aOwner : TObject; aObject : TObject);
+    // Store aData in the object member of aOwner with class aClass: property aPropInfo, or the reference at aAddress when it is not Nil.
+    // Fills the current object in place when possible, otherwise creates and stores an object.
+    procedure DestreamObjectValue(aOwner : TObject; aPropInfo : PPropInfo; aAddress : Pointer; aClass : TClass; aData : TJSONData);
+    // Store the nested JSON arrays aData in the static array aArray of type aTypeInfo.
+    procedure DestreamStaticArray(aInstance : TObject; aArray : Pointer; aTypeInfo : PTypeInfo; aData : TJSONData); virtual;
+    // Store aData as a value of a type kind the destreamer does not handle. The default raises an error.
+    procedure DestreamOtherValue(aInstance : TObject; aElement : Pointer; aTypeInfo : PTypeInfo; aData : TJSONData); virtual;
+    // Class named aName for a class reference of type aTypeInfo. The default uses GetClass and raises an error if it is not found.
+    function FindClassByName(const aName : String; aTypeInfo : PTypeInfo) : TClass; virtual;
     // Options in effect for the object or property being destreamed
     Property ActiveOptions : TJSONDestreamOptions Read GetActiveOptions;
     // Date/time format in effect for the object or property being destreamed
@@ -615,6 +768,8 @@ Type
     // Their class is the ItemClass of the property map, of the list registration or of the manipulator.
     // Null elements add Nil.
     Procedure JSONToList(Const JSON : TJSONData; aList : TObject; aDef : TJSONListDef; aPropInfo : PPropInfo = Nil; aOwner : TObject = Nil);
+    // Fill the record aRecord of type aTypeInfo from JSON, using its record map.
+    Procedure JSONToRecord(Const JSON : TJSONObject; var aRecord; aTypeInfo : PTypeInfo);
     // Convert JSON data to a variant. Supports simple data types and arrays.
     Function JSONToVariant(Data: TJSONData): Variant;
     Function JSONToVariant(Data: TJSONStringType): Variant;
@@ -622,13 +777,19 @@ Type
     Property BeforeReadObject : TJSONStreamEvent Read FBeforeReadObject Write FBeforeReadObject;
     // Triggered at the end of each call to JSONToObject (not if exception happens)
     Property AfterReadObject : TJSONStreamEvent Read FAfterReadObject Write FAfterReadObject;
-    // Called when a property will be restored. If 'Handled' is True on return, property is considered restored.
+    // Called when a property will be restored. If 'Handled' is True on return, property is considered restored. Not called for fields.
     Property OnRestoreProperty : TJSONRestorePropertyEvent Read FOnRestoreProp Write FOnRestoreProp;
-    // Called when an error occurs when restoring a property. If Continue is False on return, exception is re-raised.
+    // Called when an error occurs when restoring a property. If Continue is False on return, exception is re-raised. Not called for fields.
     Property OnPropertyError : TJSONpropertyErrorEvent Read FOnPropError Write FOnPropError;
     // Called when a object-typed property must be restored, and the property is Nil. Must return an instance for the property.
-    // Published Properties of the instance will be further restored with available data.
+    // Published Properties of the instance will be further restored with available data. Not called for fields.
     Property OngetObject : TJSONGetObjectEvent Read FOnGetObject Write FOnGetObject;
+    // Called when a mapped member will be restored, after OnRestoreProperty. If aHandled is True on return, the member is considered restored.
+    Property OnRestoreMember : TJSONRestoreMemberEvent Read FOnRestoreMember Write FOnRestoreMember;
+    // Called when restoring a mapped member fails, after OnPropertyError. If aContinue is False on return, the exception is raised again.
+    Property OnMemberError : TJSONMemberErrorEvent Read FOnMemberError Write FOnMemberError;
+    // Called when an object must be created for a mapped member, after OnGetObject.
+    Property OnGetMemberObject : TJSONGetMemberObjectEvent Read FOnGetMemberObject Write FOnGetMemberObject;
     // Called for a JSON member without matching property. If Handled is False on return and jdoErrorOnUnknownProperty is set, an error is raised.
     Property OnUnknownProperty : TJSONUnknownPropertyEvent Read FOnUnknownProperty Write FOnUnknownProperty;
     // JSON is by definition case sensitive. Should properties be looked up case-insensitive ?
@@ -682,6 +843,12 @@ ResourceString
   SErrNeedListClass = 'A list class is needed to register a list manipulator';
   SErrNeedManipulator = 'A manipulator is needed to register list class "%s"';
   SErrNoItemClass = 'Cannot determine the item class for list "%s"';
+  SErrDuplicateMemberName = 'The map of "%s" has more than one member with JSON name "%s"';
+  SErrNoRecordMap = 'No member map for record type "%s": register one, or use a map class that supports records';
+  SErrArrayLength = 'JSON array for "%s" has %d elements, expected %d';
+  SErrUnknownClassName = 'Unknown class "%s" for class reference type "%s"';
+  SErrClassNotDescendant = 'Class "%s" is not valid for class reference type "%s"';
+  SErrUnsupportedRecordData = 'Unsupported JSON type for record "%s": "%s"';
 
 { TStreamChildrenHelper }
 
@@ -794,6 +961,125 @@ begin
     Result:=GetEnumName(aCompType,aValue)
   else
     Result:=IntToStr(aValue);
+end;
+
+
+// Store the first character of aData in the WideChar or UnicodeChar property aPropInfo of aObject.
+procedure SetWideCharProp(aObject : TObject; aPropInfo : PPropInfo; aData : TJSONData);
+
+Var
+  lStr : UnicodeString;
+
+begin
+  lStr:=aData.AsUnicodeString;
+  if lStr<>'' then
+    SetOrdProp(aObject,aPropInfo,Ord(lStr[1]));
+end;
+
+
+// Size in bytes of a value of type aTypeInfo.
+function ElementSize(aTypeInfo : PTypeInfo) : SizeInt;
+
+Var
+  lTD : PTypeData;
+
+begin
+  lTD:=GetTypeData(aTypeInfo);
+  Case aTypeInfo^.Kind of
+    tkInteger,
+    tkEnumeration,
+    tkBool:
+      case lTD^.OrdType of
+        otSByte,otUByte : Result:=1;
+        otSWord,otUWord : Result:=2;
+        otSLong,otULong : Result:=4;
+      else
+        Result:=8;
+      end;
+    tkChar : Result:=SizeOf(AnsiChar);
+    tkWChar,
+    tkUChar : Result:=SizeOf(WideChar);
+    tkInt64,
+    tkQWord : Result:=8;
+    tkFloat :
+      case lTD^.FloatType of
+        ftSingle : Result:=SizeOf(Single);
+        ftDouble : Result:=SizeOf(Double);
+        ftExtended : Result:=SizeOf(Extended);
+        ftComp : Result:=SizeOf(Comp);
+        ftCurr : Result:=SizeOf(Currency);
+      end;
+    tkSet : Result:=lTD^.SetSize;
+    tkSString : Result:=lTD^.MaxLength+1;
+    tkVariant : Result:=SizeOf(Variant);
+    tkMethod : Result:=SizeOf(TMethod);
+    tkRecord : Result:=lTD^.RecSize;
+    tkArray : Result:=lTD^.ArrayData.Size;
+  else
+    Result:=SizeOf(Pointer);
+  end;
+end;
+
+
+// True if aLeft and aRight select the same members.
+function SameSelection(const aLeft, aRight : TJSONMemberSelection) : Boolean;
+
+begin
+  Result:=(aLeft.Kinds=aRight.Kinds) and (aLeft.Visibilities=aRight.Visibilities);
+end;
+
+
+Type
+  TJSONSizeArray = Array of SizeInt;
+
+// Number of elements per dimension of static array type aTypeInfo.
+// A single dimension with all elements if the index types do not give the dimensions.
+function ArrayLengths(aTypeInfo : PTypeInfo) : TJSONSizeArray;
+
+Var
+  I : Integer;
+  lTD : PTypeData;
+  lDim : PTypeInfo;
+  lDimData : PTypeData;
+  lTotal : Int64;
+
+begin
+  lTD:=GetTypeData(aTypeInfo);
+  Result:=[];
+  SetLength(Result,lTD^.ArrayData.DimCount);
+  lTotal:=1;
+  For I:=0 to lTD^.ArrayData.DimCount-1 do
+    begin
+    lDim:=lTD^.ArrayData.Dims[I];
+    if lDim=Nil then
+      Result[I]:=0
+    else
+      begin
+      lDimData:=GetTypeData(lDim);
+      Result[I]:=lDimData^.MaxValue-lDimData^.MinValue+1;
+      end;
+    lTotal:=lTotal*Result[I];
+    end;
+  if (Length(Result)=0) or (lTotal<>lTD^.ArrayData.ElCount) then
+    begin
+    SetLength(Result,1);
+    Result[0]:=lTD^.ArrayData.ElCount;
+    end;
+end;
+
+
+// Size of one element of static array type aTypeInfo.
+function ArrayElementSize(aTypeInfo : PTypeInfo) : SizeInt;
+
+Var
+  lTD : PTypeData;
+
+begin
+  lTD:=GetTypeData(aTypeInfo);
+  if lTD^.ArrayData.ElCount=0 then
+    Result:=0
+  else
+    Result:=lTD^.ArrayData.Size div lTD^.ArrayData.ElCount;
 end;
 
 
@@ -1246,13 +1532,33 @@ end;
 constructor TJSONPropertyMap.Create(aClassMap: TJSONClassMap; aPropInfo: PPropInfo);
 
 begin
+  CreateMember(aClassMap,aPropInfo^.Name,aPropInfo^.PropType,aPropInfo,-1);
+end;
+
+
+constructor TJSONPropertyMap.CreateMember(aClassMap: TJSONClassMap; const aName: TJSONStringType; aTypeInfo: PTypeInfo;
+  aPropInfo: PPropInfo; aOffset: SizeInt);
+
+begin
   FClassMap:=aClassMap;
   FPropInfo:=aPropInfo;
-  FPropertyName:=aPropInfo^.Name;
-  FDateTimeKind:=TypeDateTimeKind(aPropInfo^.PropType);
+  FTypeInfo:=aTypeInfo;
+  if aPropInfo=Nil then
+    FFieldOffset:=aOffset
+  else
+    FFieldOffset:=-1;
+  FPropertyName:=aName;
+  FDateTimeKind:=TypeDateTimeKind(aTypeInfo);
   FStreamOptions:=aClassMap.StreamOptions;
   FDestreamOptions:=aClassMap.DestreamOptions;
   FDateTimeFormat:=aClassMap.DateTimeFormat;
+end;
+
+
+function TJSONPropertyMap.GetIsField: Boolean;
+
+begin
+  Result:=FPropInfo=Nil;
 end;
 
 
@@ -1272,7 +1578,7 @@ end;
 function TJSONPropertyMap.GetKind: TTypeKind;
 
 begin
-  Result:=FPropInfo^.PropType^.Kind;
+  Result:=FTypeInfo^.Kind;
 end;
 
 
@@ -1351,6 +1657,9 @@ begin
   if not FHasJSONName and (jdoStripUnderscorePrefix in DestreamOptions)
      and (Length(FPropertyName)>1) and (FPropertyName[1]='_') then
     FReadAltName:=Copy(FPropertyName,2,Length(FPropertyName)-1);
+  FPropertyAccess:=Assigned(FPropInfo) and Assigned(FClassMap.InstanceClass)
+                   and not (Kind in [tkRecord,tkArray,tkClassRef])
+                   and not ((Kind=tkSet) and (GetTypeData(FTypeInfo)^.SetSize>SizeOf(LongInt)));
 end;
 
 
@@ -1377,29 +1686,110 @@ end;
 constructor TJSONClassMap.Create(aClass: TClass; aStreamOptions: TJSONStreamOptions; aDestreamOptions: TJSONDestreamOptions;
   const aDateTimeFormat: TJSONStringType);
 
+begin
+  CreateMap(aClass,PTypeInfo(aClass.ClassInfo),aStreamOptions,aDestreamOptions,aDateTimeFormat,JSONDefaultMemberSelection);
+end;
+
+
+constructor TJSONClassMap.CreateMap(aClass: TClass; aTypeInfo: PTypeInfo; aStreamOptions: TJSONStreamOptions;
+  aDestreamOptions: TJSONDestreamOptions; const aDateTimeFormat: TJSONStringType; const aSelection: TJSONMemberSelection);
+
+begin
+  if (aClass=Nil) and not CanMapRecords then
+    Raise EJSONRTTI.CreateFmt(SErrNoRecordMap,[aTypeInfo^.Name]);
+  FInstanceClass:=aClass;
+  FTypeInfo:=aTypeInfo;
+  FStreamOptions:=aStreamOptions;
+  FDestreamOptions:=aDestreamOptions;
+  FDateTimeFormat:=aDateTimeFormat;
+  FSelection:=aSelection;
+  AddMembers;
+end;
+
+
+class function TJSONClassMap.CanMapRecords: Boolean;
+
+begin
+  Result:=False;
+end;
+
+
+procedure TJSONClassMap.AddMembers;
+
 Var
   lList : PPropList;
   lCount,I : Integer;
 
 begin
-  FInstanceClass:=aClass;
-  FStreamOptions:=aStreamOptions;
-  FDestreamOptions:=aDestreamOptions;
-  FDateTimeFormat:=aDateTimeFormat;
-  if aClass.ClassInfo=Nil then
+  if (FInstanceClass=Nil) or (FInstanceClass.ClassInfo=Nil) then
     Exit;
-  lCount:=GetPropList(PTypeInfo(aClass.ClassInfo),tkProperties,Nil,False);
+  lCount:=GetPropList(PTypeInfo(FInstanceClass.ClassInfo),tkProperties,Nil,False);
   if lCount=0 then
     Exit;
   GetMem(lList,lCount*SizeOf(Pointer));
   try
-    GetPropList(PTypeInfo(aClass.ClassInfo),tkProperties,lList,True);
+    GetPropList(PTypeInfo(FInstanceClass.ClassInfo),tkProperties,lList,True);
     SetLength(FEntries,lCount);
     For I:=0 to lCount-1 do
       FEntries[I]:=TJSONPropertyMap.Create(Self,lList^[I]);
   finally
     FreeMem(lList);
   end;
+end;
+
+
+procedure TJSONClassMap.AddEntry(aEntry: TJSONPropertyMap);
+
+Var
+  lCount : Integer;
+
+begin
+  lCount:=Length(FEntries);
+  SetLength(FEntries,lCount+1);
+  FEntries[lCount]:=aEntry;
+end;
+
+
+procedure TJSONClassMap.SortEntries;
+
+Var
+  I,J : Integer;
+  lEntry : TJSONPropertyMap;
+
+begin
+  For I:=1 to Length(FEntries)-1 do
+    begin
+    lEntry:=FEntries[I];
+    J:=I-1;
+    While (J>=0) and (CompareText(FEntries[J].FPropertyName,lEntry.FPropertyName)>0) do
+      begin
+      FEntries[J+1]:=FEntries[J];
+      Dec(J);
+      end;
+    FEntries[J+1]:=lEntry;
+    end;
+end;
+
+
+function TJSONClassMap.GetKey: Pointer;
+
+begin
+  if Assigned(FInstanceClass) then
+    Result:=FInstanceClass
+  else
+    Result:=FTypeInfo;
+end;
+
+
+function TJSONClassMap.GetTypeName: String;
+
+begin
+  if Assigned(FInstanceClass) then
+    Result:=FInstanceClass.ClassName
+  else if Assigned(FTypeInfo) then
+    Result:=FTypeInfo^.Name
+  else
+    Result:='';
 end;
 
 
@@ -1433,7 +1823,7 @@ procedure TJSONClassMap.CheckWritable;
 
 begin
   if FFrozen then
-    Raise EJSONRTTI.CreateFmt(SErrClassMapFrozen,[FInstanceClass.ClassName]);
+    Raise EJSONRTTI.CreateFmt(SErrClassMapFrozen,[TypeName]);
 end;
 
 
@@ -1463,7 +1853,7 @@ Var
   I : Integer;
 
 begin
-  Result:=TJSONClassMap.Create(FInstanceClass,FStreamOptions,FDestreamOptions,FDateTimeFormat);
+  Result:=TJSONClassMapClass(ClassType).CreateMap(FInstanceClass,FTypeInfo,FStreamOptions,FDestreamOptions,FDateTimeFormat,FSelection);
   Result.FData:=FData;
   For I:=0 to Length(FEntries)-1 do
     Result.FEntries[I].AssignEntry(FEntries[I]);
@@ -1473,7 +1863,7 @@ end;
 procedure TJSONClassMap.Freeze;
 
 Var
-  I,lCount,lLowerCount : Integer;
+  I,J,lCount,lLowerCount : Integer;
   lEntry : TJSONPropertyMap;
   lUnique : Boolean;
 
@@ -1483,9 +1873,14 @@ begin
   lCount:=0;
   lLowerCount:=0;
   For I:=0 to Length(FEntries)-1 do
+    FEntries[I].Prepare;
+  For I:=1 to Length(FEntries)-1 do
+    For J:=0 to I-1 do
+      if FEntries[I].FReadName=FEntries[J].FReadName then
+        Raise EJSONRTTI.CreateFmt(SErrDuplicateMemberName,[TypeName,FEntries[I].FReadName]);
+  For I:=0 to Length(FEntries)-1 do
     begin
     lEntry:=FEntries[I];
-    lEntry.Prepare;
     Inc(lCount);
     if lEntry.FReadAltName<>'' then
       Inc(lCount);
@@ -1553,7 +1948,7 @@ Var
 
 begin
   lMask:=Length(FSlots)-1;
-  I:=(PtrUInt(aMap.InstanceClass) shr 4) and lMask;
+  I:=(PtrUInt(aMap.Key) shr 4) and lMask;
   While FSlots[I]<>Nil do
     I:=(I+1) and lMask;
   FSlots[I]:=aMap;
@@ -1576,16 +1971,16 @@ begin
 end;
 
 
-function TJSONClassMapTable.Find(aClass: TClass): TJSONClassMap;
+function TJSONClassMapTable.Find(aKey: Pointer): TJSONClassMap;
 
 Var
   lMask,I : Integer;
 
 begin
   lMask:=Length(FSlots)-1;
-  I:=(PtrUInt(aClass) shr 4) and lMask;
+  I:=(PtrUInt(aKey) shr 4) and lMask;
   Result:=FSlots[I];
-  While (Result<>Nil) and (Result.FInstanceClass<>aClass) do
+  While (Result<>Nil) and (Result.Key<>aKey) do
     begin
     I:=(I+1) and lMask;
     Result:=FSlots[I];
@@ -1593,20 +1988,21 @@ begin
 end;
 
 
-function TJSONClassMapTable.FindSettings(aClass: TClass; aStreamOptions: TJSONStreamOptions;
-  aDestreamOptions: TJSONDestreamOptions; const aDateTimeFormat: TJSONStringType): TJSONClassMap;
+function TJSONClassMapTable.FindSettings(aKey: Pointer; aMapClass: TJSONClassMapClass; aStreamOptions: TJSONStreamOptions;
+  aDestreamOptions: TJSONDestreamOptions; const aDateTimeFormat: TJSONStringType; const aSelection: TJSONMemberSelection): TJSONClassMap;
 
 Var
   lMask,I : Integer;
 
 begin
   lMask:=Length(FSlots)-1;
-  I:=(PtrUInt(aClass) shr 4) and lMask;
+  I:=(PtrUInt(aKey) shr 4) and lMask;
   Result:=FSlots[I];
   While (Result<>Nil) do
     begin
-    if (Result.FInstanceClass=aClass) and (Result.FStreamOptions=aStreamOptions)
-       and (Result.FDestreamOptions=aDestreamOptions) and (Result.FDateTimeFormat=aDateTimeFormat) then
+    if (Result.Key=aKey) and (Result.ClassType=aMapClass) and (Result.FStreamOptions=aStreamOptions)
+       and (Result.FDestreamOptions=aDestreamOptions) and (Result.FDateTimeFormat=aDateTimeFormat)
+       and SameSelection(Result.FSelection,aSelection) then
       Exit;
     I:=(I+1) and lMask;
     Result:=FSlots[I];
@@ -1648,6 +2044,8 @@ begin
   FTable:=TJSONClassMapTable.Create(0);
   FListDefs:=TFPList.Create;
   FListTable:=TJSONListTable.Create(0);
+  FMapClass:=TJSONClassMap;
+  FSelection:=JSONDefaultMemberSelection;
 end;
 
 
@@ -1691,7 +2089,7 @@ begin
 end;
 
 
-procedure TJSONMapping.Rebuild(aRemove: TClass; aMode: TRebuildMode; aAdd: TJSONClassMap);
+procedure TJSONMapping.Rebuild(aRemove: Pointer; aMode: TRebuildMode; aAdd: TJSONClassMap);
 
 Var
   lOld,lNew : TJSONClassMapTable;
@@ -1706,7 +2104,7 @@ begin
     lMap:=lOld.FSlots[I];
     if lMap=Nil then
       Continue;
-    if (aMode=rmDropAll) or (lMap.InstanceClass=aRemove)
+    if (aMode=rmDropAll) or ((aRemove<>Nil) and (lMap.Key=aRemove))
        or ((aMode=rmDropAuto) and lMap.AutoCreated) then
       FRetired.Add(lMap)
     else
@@ -1759,10 +2157,58 @@ begin
 end;
 
 
+procedure TJSONMapping.SetMapClass(aValue: TJSONClassMapClass);
+
+begin
+  if aValue=Nil then
+    aValue:=TJSONClassMap;
+  Lock;
+  try
+    FMapClass:=aValue;
+    Rebuild(Nil,rmDropAuto,Nil);
+  finally
+    Unlock;
+  end;
+end;
+
+
+procedure TJSONMapping.SetSelection(const aValue: TJSONMemberSelection);
+
+begin
+  Lock;
+  try
+    FSelection:=aValue;
+    Rebuild(Nil,rmDropAuto,Nil);
+  finally
+    Unlock;
+  end;
+end;
+
+
+class function TJSONMapping.TypeKey(aTypeInfo: PTypeInfo): Pointer;
+
+begin
+  if aTypeInfo^.Kind=tkClass then
+    Result:=GetTypeData(aTypeInfo)^.ClassType
+  else
+    Result:=aTypeInfo;
+end;
+
+
 function TJSONMapping.CreateClassMap(aClass: TClass): TJSONClassMap;
 
 begin
-  Result:=TJSONClassMap.Create(aClass,FStreamOptions,FDestreamOptions,FDateTimeFormat);
+  Result:=FMapClass.CreateMap(aClass,PTypeInfo(aClass.ClassInfo),FStreamOptions,FDestreamOptions,FDateTimeFormat,FSelection);
+end;
+
+
+function TJSONMapping.CreateTypeMap(aTypeInfo: PTypeInfo): TJSONClassMap;
+
+begin
+  if aTypeInfo^.Kind=tkClass then
+    Result:=CreateClassMap(GetTypeData(aTypeInfo)^.ClassType)
+  else
+    Result:=FMapClass.CreateMap(Nil,aTypeInfo,FStreamOptions,FDestreamOptions,FDateTimeFormat,FSelection);
 end;
 
 
@@ -1771,11 +2217,11 @@ procedure TJSONMapping.RegisterClassMap(aMap: TJSONClassMap);
 begin
   Lock;
   try
-    if FTable.Find(aMap.InstanceClass)=aMap then
-      Raise EJSONRTTI.CreateFmt(SErrClassMapRegistered,[aMap.InstanceClass.ClassName]);
-    aMap.FAutoCreated:=False;
+    if FTable.Find(aMap.Key)=aMap then
+      Raise EJSONRTTI.CreateFmt(SErrClassMapRegistered,[aMap.TypeName]);
     aMap.Freeze;
-    Rebuild(aMap.InstanceClass,rmKeep,aMap);
+    aMap.FAutoCreated:=False;
+    Rebuild(aMap.Key,rmKeep,aMap);
   finally
     Unlock;
   end;
@@ -1795,6 +2241,23 @@ begin
 end;
 
 
+procedure TJSONMapping.UnregisterType(aTypeInfo: PTypeInfo);
+
+Var
+  lKey : Pointer;
+
+begin
+  lKey:=TypeKey(aTypeInfo);
+  Lock;
+  try
+    if FTable.Find(lKey)<>Nil then
+      Rebuild(lKey,rmKeep,Nil);
+  finally
+    Unlock;
+  end;
+end;
+
+
 function TJSONMapping.FindClassMap(aClass: TClass): TJSONClassMap;
 
 Var
@@ -1807,20 +2270,45 @@ begin
 end;
 
 
-function TJSONMapping.GetClassMap(aClass: TClass): TJSONClassMap;
+function TJSONMapping.FindTypeMap(aTypeInfo: PTypeInfo): TJSONClassMap;
+
+Var
+  lTable : TJSONClassMapTable;
 
 begin
-  Result:=FindClassMap(aClass);
+  lTable:=FTable;
+  ReadDependencyBarrier;
+  Result:=lTable.Find(TypeKey(aTypeInfo));
+end;
+
+
+function TJSONMapping.GetMapByKey(aKey: Pointer; aClass: TClass; aTypeInfo: PTypeInfo): TJSONClassMap;
+
+Var
+  lTable : TJSONClassMapTable;
+
+begin
+  lTable:=FTable;
+  ReadDependencyBarrier;
+  Result:=lTable.Find(aKey);
   if Result<>Nil then
     Exit;
   Lock;
   try
-    Result:=FTable.Find(aClass);
+    Result:=FTable.Find(aKey);
     if Result=Nil then
       begin
-      Result:=CreateClassMap(aClass);
-      Result.FAutoCreated:=True;
-      Result.Freeze;
+      if Assigned(aClass) then
+        Result:=CreateClassMap(aClass)
+      else
+        Result:=CreateTypeMap(aTypeInfo);
+      try
+        Result.FAutoCreated:=True;
+        Result.Freeze;
+      except
+        Result.Free;
+        Raise;
+      end;
       Rebuild(Nil,rmKeep,Result);
       end;
   finally
@@ -1829,25 +2317,53 @@ begin
 end;
 
 
-function TJSONMapping.GetSettingsMap(aClass: TClass; aStreamOptions: TJSONStreamOptions;
-  aDestreamOptions: TJSONDestreamOptions; const aDateTimeFormat: TJSONStringType): TJSONClassMap;
+function TJSONMapping.GetClassMap(aClass: TClass): TJSONClassMap;
+
+begin
+  Result:=GetMapByKey(aClass,aClass,Nil);
+end;
+
+
+function TJSONMapping.GetTypeMap(aTypeInfo: PTypeInfo): TJSONClassMap;
+
+begin
+  if aTypeInfo^.Kind=tkClass then
+    Result:=GetClassMap(GetTypeData(aTypeInfo)^.ClassType)
+  else
+    Result:=GetMapByKey(aTypeInfo,Nil,aTypeInfo);
+end;
+
+
+function TJSONMapping.GetSettingsMap(aMapClass: TJSONClassMapClass; aClass: TClass; aTypeInfo: PTypeInfo;
+  aStreamOptions: TJSONStreamOptions; aDestreamOptions: TJSONDestreamOptions; const aDateTimeFormat: TJSONStringType;
+  const aSelection: TJSONMemberSelection): TJSONClassMap;
 
 Var
   lTable : TJSONClassMapTable;
+  lKey : Pointer;
 
 begin
+  if Assigned(aClass) then
+    lKey:=aClass
+  else
+    lKey:=aTypeInfo;
   lTable:=FTable;
   ReadDependencyBarrier;
-  Result:=lTable.FindSettings(aClass,aStreamOptions,aDestreamOptions,aDateTimeFormat);
+  Result:=lTable.FindSettings(lKey,aMapClass,aStreamOptions,aDestreamOptions,aDateTimeFormat,aSelection);
   if Result<>Nil then
     Exit;
   Lock;
   try
-    Result:=FTable.FindSettings(aClass,aStreamOptions,aDestreamOptions,aDateTimeFormat);
+    Result:=FTable.FindSettings(lKey,aMapClass,aStreamOptions,aDestreamOptions,aDateTimeFormat,aSelection);
     if Result=Nil then
       begin
-      Result:=TJSONClassMap.Create(aClass,aStreamOptions,aDestreamOptions,aDateTimeFormat);
-      Result.Freeze;
+      Result:=aMapClass.CreateMap(aClass,aTypeInfo,aStreamOptions,aDestreamOptions,aDateTimeFormat,aSelection);
+      try
+        Result.Freeze;
+      except
+        Result.Free;
+        Raise;
+      end;
       Rebuild(Nil,rmKeep,Result);
       end;
   finally
@@ -2078,35 +2594,49 @@ end;
 
 procedure TJSONDeStreamer.DeStreamClassProperty(AObject : TObject;PropInfo : PPropInfo; PropData : TJSONData);
 
+begin
+  DestreamObjectValue(AObject,PropInfo,Nil,GetTypeData(PropInfo^.PropType)^.ClassType,PropData);
+end;
+
+
+procedure TJSONDeStreamer.DestreamObjectValue(aOwner: TObject; aPropInfo: PPropInfo; aAddress: Pointer; aClass: TClass;
+  aData: TJSONData);
+
 Var
-  O : TObject;
+  lObj : TObject;
   lListDef : TJSONListDef;
 
 begin
-  O:=GetObjectProp(AObject,PropInfo);
+  if Assigned(aAddress) then
+    lObj:=TObject(PPointer(aAddress)^)
+  else
+    lObj:=GetObjectProp(aOwner,aPropInfo);
   lListDef:=Nil;
-  if Assigned(O) and not ((O is TStrings) or (O is TCollection)) then
-    lListDef:=JSONMapping.FindListDef(O.ClassType);
-  If O is TStrings then
-    JSONToStrings(PropData,O as TStrings)
-  else if (O is TCollection) then
-    JSONToCollection(PropData,O as TCollection)
+  if Assigned(lObj) and not ((lObj is TStrings) or (lObj is TCollection)) then
+    lListDef:=JSONMapping.FindListDef(lObj.ClassType);
+  If lObj is TStrings then
+    JSONToStrings(aData,TStrings(lObj))
+  else if (lObj is TCollection) then
+    JSONToCollection(aData,TCollection(lObj))
   else if Assigned(lListDef) then
-    JSONToList(PropData,O,lListDef,PropInfo,AObject)
+    JSONToList(aData,lObj,lListDef,aPropInfo,aOwner)
   else
     begin
-    If (O=Nil) then
+    If (lObj=Nil) then
       begin
-      If (PropData.JSONType=jtString) then
-        O:=GetObject(AObject,PropData.AsString,Nil,PropInfo)
-      else if (PropData.JSONType=jtObject) then
-        O:=GetObject(AObject,'',PropData as TJSONObject,PropInfo)
+      If (aData.JSONType=jtString) then
+        lObj:=CreateObject(aOwner,aPropInfo,aClass,aData.AsString,Nil)
+      else if (aData.JSONType=jtObject) then
+        lObj:=CreateObject(aOwner,aPropInfo,aClass,'',TJSONObject(aData))
       else
-        Error(SErrUnsupportedObjectData,[JsonTypeName(PropData.JSONType){GetEnumName(TypeInfo(TJSONType),Ord(PropData.JSONType))}]);
-      SetObjectProp(AObject,PropInfo,O);
+        Error(SErrUnsupportedObjectData,[JsonTypeName(aData.JSONType)]);
+      if Assigned(aAddress) then
+        PPointer(aAddress)^:=lObj
+      else
+        SetObjectProp(aOwner,aPropInfo,lObj);
       end;
-    If (O<>Nil) and (PropData.JSONType=jtObject) then
-      JSONToObject(PropData as TJSONObject,O);
+    If (lObj<>Nil) and (aData.JSONType=jtObject) then
+      JSONToObject(TJSONObject(aData),lObj);
     end;
 end;
 
@@ -2168,17 +2698,17 @@ begin
 end;
 
 
-function TJSONDeStreamer.CreateLocalClassMap(aClass: TClass): TJSONClassMap;
+function TJSONDeStreamer.CreateLocalMap(aClass: TClass; aTypeInfo: PTypeInfo): TJSONClassMap;
 
 begin
-  Result:=TJSONClassMap.Create(aClass,[],FOptions,FDateTimeFormat);
+  Result:=ClassMapClass.CreateMap(aClass,aTypeInfo,[],FOptions,FDateTimeFormat,MemberSelection);
 end;
 
 
-function TJSONDeStreamer.GetSharedClassMap(aClass: TClass): TJSONClassMap;
+function TJSONDeStreamer.GetSharedMap(aClass: TClass; aTypeInfo: PTypeInfo): TJSONClassMap;
 
 begin
-  Result:=GSharedMaps.GetSettingsMap(aClass,[],FOptions,FDateTimeFormat);
+  Result:=GSharedMaps.GetSettingsMap(ClassMapClass,aClass,aTypeInfo,[],FOptions,FDateTimeFormat,MemberSelection);
 end;
 
 
@@ -2206,31 +2736,219 @@ begin
 end;
 
 
+function TJSONDeStreamer.ContinueAfterMemberError(aObject: TObject; aEntry: TJSONPropertyMap; aData: TJSONData;
+  aError: Exception): Boolean;
+
+Var
+  lAsked : Boolean;
+
+begin
+  Result:=False;
+  lAsked:=False;
+  if Assigned(aObject) and Assigned(aEntry.PropInfo) and Assigned(FOnPropError) then
+    begin
+    lAsked:=True;
+    FOnPropError(Self,aObject,aEntry.PropInfo,aData,aError,Result);
+    if Result then
+      Exit;
+    end;
+  if Assigned(FOnMemberError) then
+    begin
+    lAsked:=True;
+    FOnMemberError(Self,aObject,aEntry,aData,aError,Result);
+    end;
+  if not lAsked then
+    Result:=jdoIgnorePropertyErrors in ActiveOptions;
+end;
+
+
 procedure TJSONDeStreamer.RestoreMappedProperty(AObject: TObject; aEntry: TJSONPropertyMap; aData: TJSONData);
 
 Var
   lHandled : Boolean;
 
 begin
-  if not (Assigned(aEntry.OnDestream) or Assigned(aEntry.Converter)) then
-    begin
-    RestoreProperty(AObject,aEntry.PropInfo,aData);
-    Exit;
-    end;
   try
     lHandled:=False;
-    if Assigned(FOnRestoreProp) then
+    if Assigned(AObject) and Assigned(aEntry.PropInfo) and Assigned(FOnRestoreProp) then
       FOnRestoreProp(Self,AObject,aEntry.PropInfo,aData,lHandled);
-    if not lHandled then
-      if Assigned(aEntry.OnDestream) then
-        aEntry.OnDestream(Self,AObject,aEntry,aData)
-      else
-        aEntry.Converter.DestreamValue(Self,AObject,aEntry,aData);
+    if not lHandled and Assigned(FOnRestoreMember) then
+      FOnRestoreMember(Self,AObject,aEntry,aData,lHandled);
+    if lHandled then
+      Exit;
+    if Assigned(aEntry.OnDestream) then
+      aEntry.OnDestream(Self,AObject,aEntry,aData)
+    else if Assigned(aEntry.Converter) then
+      aEntry.Converter.DestreamValue(Self,AObject,aEntry,aData)
+    else
+      RestoreMemberValue(ActiveInstance,aEntry,aData);
   except
     On E : Exception do
-      if not ContinueAfterError(AObject,aEntry.PropInfo,aData,E) then
+      if not ContinueAfterMemberError(AObject,aEntry,aData,E) then
         Raise;
   end;
+end;
+
+
+procedure TJSONDeStreamer.RestoreMemberValue(aInstance: Pointer; aEntry: TJSONPropertyMap; aData: TJSONData);
+
+Var
+  lAddress : Pointer;
+
+begin
+  if aData.JSONType=jtNull then
+    if jdoNullClearsProperty in ActiveOptions then
+      begin
+      ClearMemberValue(aInstance,aEntry);
+      Exit;
+      end
+    else if jdoIgnoreNulls in ActiveOptions then
+      Exit;
+  if UsePropertyAccess(aEntry) then
+    DoRestoreProperty(TObject(aInstance),aEntry.PropInfo,aData)
+  else
+    begin
+    lAddress:=MemberWriteAddress(aInstance,aEntry);
+    if lAddress=Nil then
+      Error(SErrUnsupportedPropertyKind,[aEntry.PropertyName]);
+    if Assigned(aEntry.ClassMap.InstanceClass) then
+      RestoreMemberAt(TObject(aInstance),lAddress,aEntry,aData)
+    else
+      RestoreMemberAt(Nil,lAddress,aEntry,aData);
+    end;
+end;
+
+
+procedure TJSONDeStreamer.RestoreMemberAt(aOwner: TObject; aAddress: Pointer; aEntry: TJSONPropertyMap; aData: TJSONData);
+
+Var
+  lTI : PTypeInfo;
+  lArray : Pointer;
+
+begin
+  lTI:=aEntry.TypeInfo;
+  Case lTI^.Kind of
+    tkClass:
+      if aData.JSONType<>jtNull then
+        DestreamObjectValue(aOwner,Nil,aAddress,GetTypeData(lTI)^.ClassType,aData);
+    tkDynArray:
+      begin
+      lArray:=Nil;
+      try
+        try
+          DestreamDynArray(aOwner,Nil,lArray,lTI,aData);
+        except
+          FreeArrayObjects(lArray,lTI);
+          Raise;
+        end;
+        if jdoFreeReplacedObjects in ActiveOptions then
+          FreeArrayObjects(PPointer(aAddress)^,lTI);
+        DynArrayAssign(PPointer(aAddress)^,lArray,lTI);
+      finally
+        DynArrayClear(lArray,lTI);
+      end;
+      end;
+  else
+    DestreamElement(aOwner,Nil,aAddress,lTI,aData);
+  end;
+end;
+
+
+procedure TJSONDeStreamer.ClearMemberValue(aInstance: Pointer; aEntry: TJSONPropertyMap);
+
+Var
+  lAddress : Pointer;
+
+begin
+  if UsePropertyAccess(aEntry) then
+    DoClearProperty(TObject(aInstance),aEntry.PropInfo)
+  else
+    begin
+    lAddress:=MemberWriteAddress(aInstance,aEntry);
+    if lAddress=Nil then
+      Error(SErrUnsupportedPropertyKind,[aEntry.PropertyName]);
+    if Assigned(aEntry.ClassMap.InstanceClass) then
+      ClearElement(TObject(aInstance),lAddress,aEntry.TypeInfo)
+    else
+      ClearElement(Nil,lAddress,aEntry.TypeInfo);
+    end;
+end;
+
+
+procedure TJSONDeStreamer.ClearElement(aOwner: TObject; aElement: Pointer; aTypeInfo: PTypeInfo);
+
+Var
+  lObj : TObject;
+
+begin
+  Case aTypeInfo^.Kind of
+    tkClass:
+      begin
+      lObj:=TObject(PPointer(aElement)^);
+      if not ClearObjectValue(lObj) then
+        begin
+        PPointer(aElement)^:=Nil;
+        FreeMemberObject(aOwner,lObj);
+        end;
+      end;
+    tkDynArray:
+      begin
+      if jdoFreeReplacedObjects in ActiveOptions then
+        FreeArrayObjects(PPointer(aElement)^,aTypeInfo);
+      DynArrayClear(PPointer(aElement)^,aTypeInfo);
+      end;
+    tkVariant:
+      PVariant(aElement)^:=Null;
+  else
+    FinalizeArray(aElement,aTypeInfo,1);
+    FillChar(aElement^,ElementSize(aTypeInfo),0);
+  end;
+end;
+
+
+function TJSONDeStreamer.ClearObjectValue(aObject: TObject): Boolean;
+
+Var
+  lListDef : TJSONListDef;
+
+begin
+  Result:=True;
+  lListDef:=Nil;
+  if Assigned(aObject) and not ((aObject is TStrings) or (aObject is TCollection)) then
+    lListDef:=JSONMapping.FindListDef(aObject.ClassType);
+  if aObject is TStrings then
+    TStrings(aObject).Clear
+  else if aObject is TCollection then
+    TCollection(aObject).Clear
+  else if Assigned(lListDef) then
+    ClearList(aObject,lListDef)
+  else
+    Result:=False;
+end;
+
+
+procedure TJSONDeStreamer.FreeMemberObject(aOwner: TObject; aObject: TObject);
+
+begin
+  // Components not owned by aOwner are left alive.
+  if not ((aObject is TComponent) and (TComponent(aObject).Owner<>aOwner)) then
+    aObject.Free;
+end;
+
+
+function TJSONDeStreamer.FindMemberData(const JSON: TJSONObject; aEntry: TJSONPropertyMap): TJSONData;
+
+Var
+  J : Integer;
+
+begin
+  J:=JSON.IndexOfName(aEntry.FReadName,jdoCaseInsensitive in ActiveOptions);
+  if (J<0) and (aEntry.FReadAltName<>'') then
+    J:=JSON.IndexOfName(aEntry.FReadAltName,jdoCaseInsensitive in ActiveOptions);
+  if J>=0 then
+    Result:=JSON.Items[J]
+  else
+    Result:=Nil;
 end;
 
 
@@ -2252,7 +2970,10 @@ begin
     begin
     lEntry:=aMap.FEntries[I];
     ActiveSettings:=lEntry;
-    JD:=DoMapProperty(AObject,lEntry.PropInfo,JSON);
+    if Assigned(lEntry.PropInfo) then
+      JD:=DoMapProperty(AObject,lEntry.PropInfo,JSON)
+    else
+      JD:=FindMemberData(JSON,lEntry);
     If Assigned(JD) then
       begin
       if lCheckUnknown then
@@ -2412,7 +3133,6 @@ Var
   PI : PPropInfo;
   TI : PTypeInfo;
   lObj : TObject;
-  lListDef : TJSONListDef;
 
 begin
   PI:=PropInfo;
@@ -2449,21 +3169,10 @@ begin
     tkClass:
       begin
       lObj:=GetObjectProp(AObject,PI);
-      lListDef:=Nil;
-      if Assigned(lObj) and not ((lObj is TStrings) or (lObj is TCollection)) then
-        lListDef:=JSONMapping.FindListDef(lObj.ClassType);
-      if lObj is TStrings then
-        TStrings(lObj).Clear
-      else if lObj is TCollection then
-        TCollection(lObj).Clear
-      else if Assigned(lListDef) then
-        ClearList(lObj,lListDef)
-      else if Assigned(PI^.SetProc) then
+      if not ClearObjectValue(lObj) and Assigned(PI^.SetProc) then
         begin
         SetObjectProp(AObject,PI,Nil);
-        // Components not owned by AObject are left alive.
-        if not ((lObj is TComponent) and (TComponent(lObj).Owner<>AObject)) then
-          lObj.Free;
+        FreeMemberObject(AObject,lObj);
         end;
       end;
     tkUString :
@@ -2497,7 +3206,7 @@ begin
     tkUnknown :
       Error(SErrUnknownPropertyKind,[PI^.Name]);
     tkInteger :
-      SetOrdProp(AObject,PI,PropData.AsInteger);
+      SetOrdProp(AObject,PI,PropData.AsInt64);
     tkInt64 :
       SetOrdProp(AObject,PI,PropData.AsInt64);
     tkEnumeration :
@@ -2538,7 +3247,8 @@ begin
       If (JS<>'') then
         SetOrdProp(AObject,PI,Ord(JS[1]));
       end;
-    tkSString,
+    tkSString:
+      SetStrProp(AObject,PI,Copy(PropData.AsString,1,GetTypeData(TI)^.MaxLength));
     tkLString,
     tkAString:
       SetStrProp(AObject,PI,PropData.AsString);
@@ -2548,12 +3258,9 @@ begin
       SetVariantProp(AObject,PI,JSONToVariant(PropData));
     tkClass:
       DeStreamClassProperty(AObject,PI,PropData);
-    tkWChar :
-      begin
-      JS:=PropData.asString;
-      If (JS<>'') then
-        SetOrdProp(AObject,PI,Ord(JS[1]));
-      end;
+    tkWChar,
+    tkUChar :
+      SetWideCharProp(AObject,PI,PropData);
     tkBool :
       SetOrdProp(AObject,PI,Ord(PropData.AsBoolean));
     tkQWord :
@@ -2568,12 +3275,6 @@ begin
       Error(SErrUnsupportedPropertyKind,[PI^.Name]);
     tkUString :
       SetUnicodeStrProp(AObject,PI,PropData.AsUnicodeString);
-    tkUChar:
-      begin
-      JS:=PropData.asString;
-      If (JS<>'') then
-        SetOrdProp(AObject,PI,Ord(JS[1]));
-      end;
   end;
 end;
 
@@ -2609,6 +3310,7 @@ procedure TJSONDeStreamer.JSONToObject(const JSON: TJSONObject; AObject: TObject
 Var
   lMap : TJSONClassMap;
   lSaved : TJSONMapSettings;
+  lSavedInstance : Pointer;
   lListDef : TJSONListDef;
 
 begin
@@ -2629,7 +3331,9 @@ begin
       begin
       lMap:=GetClassMap(AObject.ClassType);
       lSaved:=ActiveSettings;
+      lSavedInstance:=FActiveInstance;
       ActiveSettings:=lMap;
+      FActiveInstance:=AObject;
       try
         if MapPropertyOverridden then
           RestoreByProperty(JSON,AObject,lMap)
@@ -2637,9 +3341,37 @@ begin
           RestoreByMember(JSON,AObject,lMap);
       finally
         ActiveSettings:=lSaved;
+        FActiveInstance:=lSavedInstance;
       end;
       end;
     DoAfterReadObject(JSON, AObject);
+  finally
+    LeaveObject;
+  end;
+end;
+
+
+procedure TJSONDeStreamer.JSONToRecord(const JSON: TJSONObject; var aRecord; aTypeInfo: PTypeInfo);
+
+Var
+  lMap : TJSONClassMap;
+  lSaved : TJSONMapSettings;
+  lSavedInstance : Pointer;
+
+begin
+  EnterObject;
+  try
+    lMap:=GetRecordMap(aTypeInfo);
+    lSaved:=ActiveSettings;
+    lSavedInstance:=FActiveInstance;
+    ActiveSettings:=lMap;
+    FActiveInstance:=@aRecord;
+    try
+      RestoreByMember(JSON,Nil,lMap);
+    finally
+      ActiveSettings:=lSaved;
+      FActiveInstance:=lSavedInstance;
+    end;
   finally
     LeaveObject;
   end;
@@ -2714,10 +3446,16 @@ end;
 function TJSONDeStreamer.CreateObject(aInstance: TObject; aPropInfo: PPropInfo; aClass: TClass;
   const aName: TJSONStringType; aData: TJSONObject): TObject;
 
+Var
+  lEntry : TJSONPropertyMap;
+
 begin
   Result:=Nil;
-  If Assigned(FOnGetObject) then
+  lEntry:=ActiveEntry;
+  If Assigned(FOnGetObject) and not (Assigned(lEntry) and lEntry.IsField) then
     FOnGetObject(Self,aInstance,aPropInfo,aData,aName,Result);
+  If (Result=Nil) and Assigned(lEntry) and Assigned(FOnGetMemberObject) then
+    FOnGetMemberObject(Self,aInstance,lEntry,aData,aName,Result);
   If (Result=Nil) and (aInstance is TComponent) and Assigned(aClass) and aClass.InheritsFrom(TComponent) then
     Result:=TComponentClass(aClass).Create(TComponent(aInstance));
 end;
@@ -2898,7 +3636,8 @@ begin
     tkAString:
       begin
       lRaw:=aData.AsString;
-      SetCodePage(lRaw,lTD^.CodePage,True);
+      if lTD^.CodePage<>CP_NONE then
+        SetCodePage(lRaw,lTD^.CodePage,True);
       PRawByteString(aElement)^:=lRaw;
       end;
     tkUString:
@@ -2925,9 +3664,77 @@ begin
       end;
     tkDynArray:
       DestreamDynArray(aInstance,aPropInfo,PPointer(aElement)^,aTypeInfo,aData);
+    tkArray:
+      DestreamStaticArray(aInstance,aElement,aTypeInfo,aData);
+    tkClassRef:
+      if aData.JSONType=jtString then
+        PPointer(aElement)^:=FindClassByName(aData.AsString,aTypeInfo)
+      else
+        Error(SErrUnsupportedObjectData,[JSONTypeName(aData.JSONType)]);
+    tkRecord:
+      if aData.JSONType=jtObject then
+        JSONToRecord(TJSONObject(aData),PByte(aElement)^,aTypeInfo)
+      else
+        Error(SErrUnsupportedRecordData,[aTypeInfo^.Name,JSONTypeName(aData.JSONType)]);
   else
-    Error(SErrUnsupportedArrayElementType,[aTypeInfo^.Name,GetEnumName(TypeInfo(TTypeKind),Ord(aTypeInfo^.Kind))]);
+    DestreamOtherValue(aInstance,aElement,aTypeInfo,aData);
   end;
+end;
+
+
+procedure TJSONDeStreamer.DestreamOtherValue(aInstance: TObject; aElement: Pointer; aTypeInfo: PTypeInfo; aData: TJSONData);
+
+begin
+  Error(SErrUnsupportedArrayElementType,[aTypeInfo^.Name,GetEnumName(TypeInfo(TTypeKind),Ord(aTypeInfo^.Kind))]);
+end;
+
+
+procedure TJSONDeStreamer.DestreamArrayLevel(aInstance: TObject; var aElement: PByte; const aLengths: array of SizeInt;
+  aLevel: Integer; aElType: PTypeInfo; aElSize: SizeInt; aData: TJSONData; const aName: String);
+
+Var
+  I : Integer;
+
+begin
+  if aData.JSONType<>jtArray then
+    Error(SErrUnsupportedArrayData,[aName,JSONTypeName(aData.JSONType)]);
+  if aData.Count<>aLengths[aLevel] then
+    Error(SErrArrayLength,[aName,aData.Count,aLengths[aLevel]]);
+  For I:=0 to aData.Count-1 do
+    if aLevel<Length(aLengths)-1 then
+      DestreamArrayLevel(aInstance,aElement,aLengths,aLevel+1,aElType,aElSize,aData.Items[I],aName)
+    else
+      begin
+      DestreamElement(aInstance,Nil,aElement,aElType,aData.Items[I]);
+      Inc(aElement,aElSize);
+      end;
+end;
+
+
+procedure TJSONDeStreamer.DestreamStaticArray(aInstance: TObject; aArray: Pointer; aTypeInfo: PTypeInfo; aData: TJSONData);
+
+Var
+  lElement : PByte;
+
+begin
+  lElement:=aArray;
+  DestreamArrayLevel(aInstance,lElement,ArrayLengths(aTypeInfo),0,GetTypeData(aTypeInfo)^.ArrayData.ElType,
+                     ArrayElementSize(aTypeInfo),aData,aTypeInfo^.Name);
+end;
+
+
+function TJSONDeStreamer.FindClassByName(const aName: String; aTypeInfo: PTypeInfo): TClass;
+
+Var
+  lBase : TClass;
+
+begin
+  Result:=GetClass(aName);
+  if Result=Nil then
+    Error(SErrUnknownClassName,[aName,aTypeInfo^.Name]);
+  lBase:=GetTypeData(GetTypeData(aTypeInfo)^.InstanceType)^.ClassType;
+  if not Result.InheritsFrom(lBase) then
+    Error(SErrClassNotDescendant,[aName,aTypeInfo^.Name]);
 end;
 
 
@@ -2941,7 +3748,12 @@ begin
   if Assigned(FOnUnknownProperty) then
     FOnUnknownProperty(Self,aObject,aName,aValue,lHandled);
   if not lHandled and (jdoErrorOnUnknownProperty in ActiveOptions) then
-    Error(SErrUnknownProperty,[aObject.ClassName,aName]);
+    if Assigned(aObject) then
+      Error(SErrUnknownProperty,[aObject.ClassName,aName])
+    else if ActiveSettings is TJSONClassMap then
+      Error(SErrUnknownProperty,[TJSONClassMap(ActiveSettings).TypeName,aName])
+    else
+      Error(SErrUnknownProperty,['',aName]);
 end;
 
 
@@ -3129,11 +3941,99 @@ begin
 end;
 
 
+constructor TJSONFiler.Create(aOwner: TComponent);
+
+begin
+  inherited Create(aOwner);
+  FMemberSelection:=JSONDefaultMemberSelection;
+end;
+
+
 destructor TJSONFiler.Destroy;
 
 begin
   ClearLocalMaps;
   inherited Destroy;
+end;
+
+
+function TJSONFiler.GetActiveEntry: TJSONPropertyMap;
+
+begin
+  if FActiveSettings is TJSONPropertyMap then
+    Result:=TJSONPropertyMap(FActiveSettings)
+  else
+    Result:=Nil;
+end;
+
+
+procedure TJSONFiler.SetMemberSelection(const aValue: TJSONMemberSelection);
+
+begin
+  if SameSelection(FMemberSelection,aValue) then
+    Exit;
+  FMemberSelection:=aValue;
+  InvalidateLocalMaps;
+end;
+
+
+function TJSONFiler.ClassMapClass: TJSONClassMapClass;
+
+begin
+  Result:=TJSONClassMap;
+end;
+
+
+function TJSONFiler.CreateLocalClassMap(aClass: TClass): TJSONClassMap;
+
+begin
+  Result:=CreateLocalMap(aClass,PTypeInfo(aClass.ClassInfo));
+end;
+
+
+function TJSONFiler.GetSharedClassMap(aClass: TClass): TJSONClassMap;
+
+begin
+  Result:=GetSharedMap(aClass,PTypeInfo(aClass.ClassInfo));
+end;
+
+
+function TJSONFiler.UsePropertyAccess(aEntry: TJSONPropertyMap): Boolean;
+
+begin
+  Result:=aEntry.FPropertyAccess;
+end;
+
+
+function TJSONFiler.MemberAddress(aInstance: Pointer; aEntry: TJSONPropertyMap): Pointer;
+
+Var
+  lInfo : PPropInfo;
+
+begin
+  lInfo:=aEntry.PropInfo;
+  if lInfo=Nil then
+    Result:=PByte(aInstance)+aEntry.FieldOffset
+  else if (lInfo^.PropProcs and 3)=ptField then
+    Result:=PByte(aInstance)+PtrUInt(lInfo^.GetProc)
+  else
+    Result:=Nil;
+end;
+
+
+function TJSONFiler.MemberWriteAddress(aInstance: Pointer; aEntry: TJSONPropertyMap): Pointer;
+
+Var
+  lInfo : PPropInfo;
+
+begin
+  lInfo:=aEntry.PropInfo;
+  if lInfo=Nil then
+    Result:=PByte(aInstance)+aEntry.FieldOffset
+  else if ((lInfo^.PropProcs shr 2) and 3)=ptField then
+    Result:=PByte(aInstance)+PtrUInt(lInfo^.SetProc)
+  else
+    Result:=Nil;
 end;
 
 
@@ -3159,23 +4059,48 @@ begin
 end;
 
 
+function TJSONFiler.GetLocalMap(aKey: Pointer; aClass: TClass; aTypeInfo: PTypeInfo): TJSONClassMap;
+
+begin
+  if FLocalMaps=Nil then
+    FLocalMaps:=TJSONClassMapTable.Create(8);
+  Result:=FLocalMaps.Find(aKey);
+  if Result=Nil then
+    begin
+    if Assigned(aClass) then
+      Result:=CreateLocalClassMap(aClass)
+    else
+      Result:=CreateLocalMap(Nil,aTypeInfo);
+    try
+      Result.Freeze;
+    except
+      Result.Free;
+      Raise;
+    end;
+    FLocalMaps.Add(Result);
+    end;
+end;
+
+
 function TJSONFiler.GetClassMap(aClass: TClass): TJSONClassMap;
 
 begin
   if FUseGlobalMapping then
     Exit(JSONMapping.GetClassMap(aClass));
   Result:=GetSharedClassMap(aClass);
-  if Result<>Nil then
-    Exit;
-  if FLocalMaps=Nil then
-    FLocalMaps:=TJSONClassMapTable.Create(8);
-  Result:=FLocalMaps.Find(aClass);
   if Result=Nil then
-    begin
-    Result:=CreateLocalClassMap(aClass);
-    Result.Freeze;
-    FLocalMaps.Add(Result);
-    end;
+    Result:=GetLocalMap(aClass,aClass,Nil);
+end;
+
+
+function TJSONFiler.GetRecordMap(aTypeInfo: PTypeInfo): TJSONClassMap;
+
+begin
+  if FUseGlobalMapping then
+    Exit(JSONMapping.GetTypeMap(aTypeInfo));
+  Result:=GetSharedMap(Nil,aTypeInfo);
+  if Result=Nil then
+    Result:=GetLocalMap(aTypeInfo,Nil,aTypeInfo);
 end;
 
 
@@ -3275,19 +4200,25 @@ begin
 end;
 
 
-function TJSONStreamer.CreateLocalClassMap(aClass: TClass): TJSONClassMap;
+function TJSONStreamer.CreateLocalMap(aClass: TClass; aTypeInfo: PTypeInfo): TJSONClassMap;
 
 Var
   I : Integer;
   lEntry : TJSONPropertyMap;
 
 begin
-  Result:=TJSONClassMap.Create(aClass,FOptions,[],FDateTimeFormat);
-  For I:=0 to Result.Count-1 do
-    begin
-    lEntry:=Result.Entries[I];
-    lEntry.JSONName:=ExportPropertyName(lEntry.PropertyName);
-    end;
+  Result:=ClassMapClass.CreateMap(aClass,aTypeInfo,FOptions,[],FDateTimeFormat,MemberSelection);
+  try
+    For I:=0 to Result.Count-1 do
+      begin
+      lEntry:=Result.Entries[I];
+      if not lEntry.FHasJSONName then
+        lEntry.JSONName:=ExportPropertyName(lEntry.PropertyName);
+      end;
+  except
+    Result.Free;
+    Raise;
+  end;
 end;
 
 
@@ -3302,13 +4233,13 @@ begin
 end;
 
 
-function TJSONStreamer.GetSharedClassMap(aClass: TClass): TJSONClassMap;
+function TJSONStreamer.GetSharedMap(aClass: TClass; aTypeInfo: PTypeInfo): TJSONClassMap;
 
 begin
   if ExportPropertyNameOverridden then
     Result:=Nil
   else
-    Result:=GSharedMaps.GetSettingsMap(aClass,FOptions,[],FDateTimeFormat);
+    Result:=GSharedMaps.GetSettingsMap(ClassMapClass,aClass,aTypeInfo,FOptions,[],FDateTimeFormat,MemberSelection);
 end;
 
 
@@ -3320,20 +4251,90 @@ begin
   else if Assigned(aEntry.Converter) then
     Result:=aEntry.Converter.StreamValue(Self,AObject,aEntry)
   else
-    Exit(StreamProperty(AObject,aEntry.PropInfo));
-  If Assigned(FOnStreamProperty) then
+    Result:=StreamMemberValue(ActiveInstance,aEntry);
+  If Assigned(FOnStreamProperty) and Assigned(AObject) and Assigned(aEntry.PropInfo) then
     FOnStreamProperty(Self,AObject,aEntry.PropInfo,Result);
+  If Assigned(FOnStreamMember) then
+    FOnStreamMember(Self,AObject,aEntry,Result);
 end;
+
+
+function TJSONStreamer.StreamMemberValue(aInstance: Pointer; aEntry: TJSONPropertyMap): TJSONData;
+
+Var
+  lAddress : Pointer;
+
+begin
+  if UsePropertyAccess(aEntry) then
+    Exit(StreamPropertyValue(TObject(aInstance),aEntry.PropInfo));
+  lAddress:=MemberAddress(aInstance,aEntry);
+  if lAddress=Nil then
+    Error(SErrUnsupportedPropertyKind,[aEntry.PropertyName]);
+  Result:=StreamElement(lAddress,aEntry.TypeInfo);
+end;
+
+
+procedure TJSONStreamer.StreamMembers(aObject: TObject; aInstance: Pointer; aMap: TJSONClassMap; aJSON: TJSONObject);
+
+Var
+  lEntry : TJSONPropertyMap;
+  lSaved : TJSONMapSettings;
+  lSavedInstance : Pointer;
+  PD : TJSONData;
+  I : Integer;
+
+begin
+  lSaved:=ActiveSettings;
+  lSavedInstance:=FActiveInstance;
+  ActiveSettings:=aMap;
+  FActiveInstance:=aInstance;
+  try
+    For I:=0 to aMap.Count-1 do
+      begin
+      lEntry:=aMap.FEntries[I];
+      if lEntry.Direction in [jmdSkip,jmdDestreamOnly] then
+        Continue;
+      ActiveSettings:=lEntry;
+      PD:=StreamMappedProperty(aObject,lEntry);
+      ActiveSettings:=aMap;
+      If (PD<>Nil) then
+        aJSON.Add(lEntry.StreamName,PD);
+      end;
+    If (jsoStreamChildren in ActiveOptions) and (aObject is TComponent) then
+      aJSON.Add(ChildProperty,StreamChildren(TComponent(aObject)));
+  finally
+    ActiveSettings:=lSaved;
+    FActiveInstance:=lSavedInstance;
+  end;
+end;
+
+
+function TJSONStreamer.RecordToJSON(const aRecord; aTypeInfo: PTypeInfo): TJSONObject;
+
+Var
+  lMap : TJSONClassMap;
+
+begin
+  Result:=TJSONObject.Create;
+  EnterObject;
+  try
+    try
+      lMap:=GetRecordMap(aTypeInfo);
+      StreamMembers(Nil,@aRecord,lMap,Result);
+    except
+      FreeAndNil(Result);
+      Raise;
+    end;
+  finally
+    LeaveObject;
+  end;
+end;
+
 
 function TJSONStreamer.ObjectToJSON(Const AObject: TObject): TJSONObject;
 
 Var
-  lMap : TJSONClassMap;
-  lEntry : TJSONPropertyMap;
-  lSaved : TJSONMapSettings;
   lListDef : TJSONListDef;
-  PD : TJSONData;
-  I : Integer;
 
 begin
   Result:=Nil;
@@ -3359,26 +4360,7 @@ begin
         Result.Add('Objects', StreamTList(TList(AObject)))
       else
         begin
-        lMap:=GetClassMap(AObject.ClassType);
-        lSaved:=ActiveSettings;
-        ActiveSettings:=lMap;
-        try
-          For I:=0 to lMap.Count-1 do
-            begin
-            lEntry:=lMap.FEntries[I];
-            if lEntry.Direction in [jmdSkip,jmdDestreamOnly] then
-              Continue;
-            ActiveSettings:=lEntry;
-            PD:=StreamMappedProperty(AObject,lEntry);
-            ActiveSettings:=lMap;
-            If (PD<>Nil) then
-              Result.Add(lEntry.StreamName,PD);
-            end;
-          If (jsoStreamChildren in ActiveOptions) and (AObject is TComponent) then
-            Result.Add(ChildProperty,StreamChildren(TComponent(AObject)));
-        finally
-          ActiveSettings:=lSaved;
-        end;
+        StreamMembers(AObject,AObject,GetClassMap(AObject.ClassType),Result);
         If Assigned(FAfterStreamObject) then
           FAfterStreamObject(Self,AObject,Result);
         end;
@@ -3679,9 +4661,19 @@ end;
 
 function TJSONStreamer.StreamProperty(Const AObject: TObject; PropertyInfo: PPropInfo): TJSONData;
 
+begin
+  Result:=StreamPropertyValue(AObject,PropertyInfo);
+  If Assigned(FOnStreamProperty) then
+    FOnStreamProperty(Self,AObject,PropertyInfo,Result);
+end;
+
+
+function TJSONStreamer.StreamPropertyValue(Const AObject: TObject; PropertyInfo: PPropInfo): TJSONData;
+
 Var
   PI : PPropInfo;
   PT : PTypeInfo;
+  lValue : Int64;
 
 begin
   Result:=Nil;
@@ -3691,7 +4683,15 @@ begin
     tkUnknown :
       Error(SErrUnknownPropertyKind,[PI^.Name]);
     tkInteger :
-      Result:=TJSONIntegerNumber.Create(GetOrdProp(AObject,PI));
+      begin
+      lValue:=GetOrdProp(AObject,PI);
+      if GetTypeData(PT)^.OrdType=otULong then
+        lValue:=LongWord(lValue);
+      if (lValue>=Low(Integer)) and (lValue<=High(Integer)) then
+        Result:=TJSONIntegerNumber.Create(lValue)
+      else
+        Result:=TJSONInt64Number.Create(lValue);
+      end;
     tkEnumeration :
       Result:=StreamEnumValue(PT,GetOrdProp(AObject,PI));
     tkFloat :
@@ -3734,8 +4734,6 @@ begin
     tkUChar:
       Result:=TJSONString.Create(UnicodeChar(GetOrdProp(AObject,PI)));
   end;
-  If Assigned(FOnStreamProperty) then
-    FOnStreamProperty(Self,AObject,PI,Result);
 end;
 
 function TJSONStreamer.FormatDateProp(Const DateTime: TDateTime): TJSONString;
@@ -3910,9 +4908,65 @@ begin
       Result:=StreamClassProperty(TObject(PPointer(aElement)^));
     tkDynArray:
       Result:=StreamDynArray(PPointer(aElement)^,aTypeInfo);
+    tkArray:
+      Result:=StreamStaticArray(aElement,aTypeInfo);
+    tkClassRef:
+      if PPointer(aElement)^=Nil then
+        Result:=TJSONNull.Create
+      else
+        Result:=TJSONString.Create(TClass(PPointer(aElement)^).ClassName);
+    tkRecord:
+      Result:=RecordToJSON(PByte(aElement)^,aTypeInfo);
   else
-    Error(SErrUnsupportedArrayElementType,[aTypeInfo^.Name,GetEnumName(TypeInfo(TTypeKind),Ord(aTypeInfo^.Kind))]);
+    Result:=StreamOtherValue(aElement,aTypeInfo);
   end;
+end;
+
+
+function TJSONStreamer.StreamOtherValue(aElement: Pointer; aTypeInfo: PTypeInfo): TJSONData;
+
+begin
+  Result:=Nil;
+  Error(SErrUnsupportedArrayElementType,[aTypeInfo^.Name,GetEnumName(TypeInfo(TTypeKind),Ord(aTypeInfo^.Kind))]);
+end;
+
+
+function TJSONStreamer.StreamArrayLevel(var aElement: PByte; const aLengths: array of SizeInt; aLevel: Integer;
+  aElType: PTypeInfo; aElSize: SizeInt): TJSONArray;
+
+Var
+  I : SizeInt;
+
+begin
+  Result:=TJSONArray.Create;
+  try
+    I:=0;
+    While I<aLengths[aLevel] do
+      begin
+      if aLevel<Length(aLengths)-1 then
+        Result.Add(StreamArrayLevel(aElement,aLengths,aLevel+1,aElType,aElSize))
+      else
+        begin
+        Result.Add(StreamElement(aElement,aElType));
+        Inc(aElement,aElSize);
+        end;
+      Inc(I);
+      end;
+  except
+    FreeAndNil(Result);
+    Raise;
+  end;
+end;
+
+
+function TJSONStreamer.StreamStaticArray(aArray: Pointer; aTypeInfo: PTypeInfo): TJSONArray;
+
+Var
+  lElement : PByte;
+
+begin
+  lElement:=aArray;
+  Result:=StreamArrayLevel(lElement,ArrayLengths(aTypeInfo),0,GetTypeData(aTypeInfo)^.ArrayData.ElType,ArrayElementSize(aTypeInfo));
 end;
 
 
