@@ -82,6 +82,12 @@ type
     procedure TestIndexedProperty;
     Procedure TestNewInstance1;
     Procedure TestNewInstance2;
+    // Getter and setter of a 32-byte set property
+    procedure TestLargeSetProperty;
+    // Getter and setter of a 6-byte set property
+    procedure TestSixByteSetProperty;
+    // 32-byte set passed by value, also between other arguments
+    procedure TestLargeSetValueParam;
 
   end;
 
@@ -1683,6 +1689,86 @@ begin
   testClass := TTestAttr2Class(aclassType.GetIndexedProperty('TestIProp').GetValue(testClass, [384, 170]).AsObject);
   AssertTrue('The getter of an indexed property for a class is incorrectly called', (testClass.fa = 384) and (testClass.fa2 = 170));
 end;
+
+procedure TTestInvoke.TestLargeSetProperty;
+
+var
+  context: TRttiContext;
+  prop: TRttiProperty;
+  obj, obj2: TTestSetMethods;
+  value: TValue;
+
+begin
+  context := TRttiContext.Create(False);
+  obj := TTestSetMethods.Create;
+  obj2 := TTestSetMethods.Create;
+  try
+    obj.Large := [0, 5, 40, 63];
+    prop := context.GetType(TTestSetMethods).GetProperty('Large');
+    value := prop.GetValue(obj);
+    AssertEquals('Size of large set value', SizeOf(TTestInvokeLargeSet), value.DataSize);
+    AssertTrue('Large set read through getter', TTestInvokeLargeSet(value.GetReferenceToRawData^) = [0, 5, 40, 63]);
+    prop.SetValue(obj2, value);
+    AssertTrue('Large set written through setter', obj2.Large = [0, 5, 40, 63]);
+  finally
+    obj.Free;
+    obj2.Free;
+  end;
+end;
+
+
+procedure TTestInvoke.TestSixByteSetProperty;
+
+var
+  context: TRttiContext;
+  prop: TRttiProperty;
+  obj, obj2: TTestSetMethods;
+  value: TValue;
+
+begin
+  AssertEquals('Size of 6-byte set', 6, SizeOf(TTestInvokeSixByteSet));
+  context := TRttiContext.Create(False);
+  obj := TTestSetMethods.Create;
+  obj2 := TTestSetMethods.Create;
+  try
+    obj.Six := [1, 20, 47];
+    prop := context.GetType(TTestSetMethods).GetProperty('Six');
+    value := prop.GetValue(obj);
+    AssertTrue('6-byte set read through getter', TTestInvokeSixByteSet(value.GetReferenceToRawData^) = [1, 20, 47]);
+    prop.SetValue(obj2, value);
+    AssertTrue('6-byte set written through setter', obj2.Six = [1, 20, 47]);
+  finally
+    obj.Free;
+    obj2.Free;
+  end;
+end;
+
+
+procedure TTestInvoke.TestLargeSetValueParam;
+
+var
+  context: TRttiContext;
+  lType: TRttiType;
+  obj: TTestSetMethods;
+  s: TTestInvokeLargeSet;
+  value, res: TValue;
+
+begin
+  context := TRttiContext.Create(False);
+  lType := context.GetType(TTestSetMethods);
+  obj := TTestSetMethods.Create;
+  try
+    s := [3, 33, 62];
+    TValue.Make(@s, TypeInfo(TTestInvokeLargeSet), value);
+    lType.GetMethod('SetLargeValue').Invoke(obj, [value]);
+    AssertTrue('Large set passed by value', obj.Large = [3, 33, 62]);
+    res := lType.GetMethod('CountLarge').Invoke(obj, [TValue.specialize From<LongInt>(7), value, TValue.specialize From<LongInt>(9)]);
+    AssertEquals('Arguments around a large set', 7 * 1000 + 9 + 3, res.AsInteger);
+  finally
+    obj.Free;
+  end;
+end;
+
 
 procedure TTestInvoke.TestNewInstance1;
 

@@ -4188,6 +4188,11 @@ begin
     tkRecord   : result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, Result.TypeData^.RecSize, ATypeInfo, IsManaged(ATypeInfo), lMove);
     tkVariant  : result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, SizeOf(Variant), ATypeInfo, True, lMove);
     tkInterface: result.FData.FValueData := TValueDataIntImpl.CreateRef(ABuffer, ATypeInfo, True, lMove);
+    tkSet      : begin
+                   td := GetTypeData(ATypeInfo);
+                   if td^.SetSize > 8 then
+                     result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, td^.SetSize, ATypeInfo, False);
+                 end;
   else
     // Silence compiler warning
   end;
@@ -4234,8 +4239,6 @@ begin
                          { maybe we should also allow storage as otUQWord? }
                          5..8:
                            Result.FData.FAsUInt64 := PQWord(ABuffer)^;
-                         else
-                           Result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, td^.SetSize, ATypeInfo, False);
                        end;
                      end;
                      otUWord:

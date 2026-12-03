@@ -292,6 +292,32 @@ type
     class function NewInstance: TObject; override;
   end;
 
+  TTestLargeSetRange = 0..63;
+  TTestSixByteSetRange = 0..47;
+  TTestInvokeLargeSet = set of TTestLargeSetRange;
+  {$PACKSET 1}
+  TTestInvokeSixByteSet = set of TTestSixByteSetRange;
+  {$PACKSET DEFAULT}
+
+{$RTTI EXPLICIT METHODS[vcPrivate,vcProtected,vcPublic,vcPublished] PROPERTIES[vcPublic,vcPublished]}
+
+  { TTestSetMethods }
+
+  TTestSetMethods = class
+  private
+    FLarge: TTestInvokeLargeSet;
+    FSix: TTestInvokeSixByteSet;
+    function GetLarge: TTestInvokeLargeSet;
+    procedure SetLarge(const aValue: TTestInvokeLargeSet);
+    function GetSix: TTestInvokeSixByteSet;
+    procedure SetSix(const aValue: TTestInvokeSixByteSet);
+  public
+    procedure SetLargeValue(aValue: TTestInvokeLargeSet);
+    function CountLarge(aFirst: LongInt; aValue: TTestInvokeLargeSet; aLast: LongInt): LongInt;
+    property Large: TTestInvokeLargeSet read GetLarge write SetLarge;
+    property Six: TTestInvokeSixByteSet read GetSix write SetSix;
+  end;
+
 
 type
   TEnum1 = (en1_1, en1_2);
@@ -1219,6 +1245,40 @@ class function TTestNewInstance.NewInstance: TObject;
 begin
   Result := inherited NewInstance;
   Inc(TestNewCount);
+end;
+
+function TTestSetMethods.GetLarge: TTestInvokeLargeSet;
+begin
+  Result := FLarge;
+end;
+
+procedure TTestSetMethods.SetLarge(const aValue: TTestInvokeLargeSet);
+begin
+  FLarge := aValue;
+end;
+
+function TTestSetMethods.GetSix: TTestInvokeSixByteSet;
+begin
+  Result := FSix;
+end;
+
+procedure TTestSetMethods.SetSix(const aValue: TTestInvokeSixByteSet);
+begin
+  FSix := aValue;
+end;
+
+procedure TTestSetMethods.SetLargeValue(aValue: TTestInvokeLargeSet);
+begin
+  FLarge := aValue;
+end;
+
+function TTestSetMethods.CountLarge(aFirst: LongInt; aValue: TTestInvokeLargeSet; aLast: LongInt): LongInt;
+var
+  i: TTestLargeSetRange;
+begin
+  Result := aFirst * 1000 + aLast;
+  for i in aValue do
+    Inc(Result);
 end;
 
 end.
