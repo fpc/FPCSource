@@ -517,24 +517,55 @@ end;
 
 {$ifndef FPC_HAS_CHAR_TO_UCHAR}
 {$define FPC_HAS_CHAR_TO_UCHAR}
-Function fpc_Char_To_UChar(const c : AnsiChar): UnicodeChar; compilerproc;
+{$ifdef WINDOWS}
+  {$define Ansi2UnicodeBufProc_IS_FAST_ENOUGH}
+{$endif WINDOWS}
 
-  { the managed temporary is kept in a nested routine, so that converting
-    an ASCII character has nothing to finalize }
-  function CharToUCharByMove(const ch : AnsiChar): UnicodeChar;
-  var
-    w: unicodestring;
-  begin
-    widestringmanager.Ansi2UnicodeMoveProc(@ch,DefaultSystemCodePage,w,1);
-    CharToUCharByMove:=w[1];
+{$ifndef Ansi2UnicodeBufProc_IS_FAST_ENOUGH}
+var
+  CharToUCharCache: record
+    chars: array[ansichar] of unicodechar; { We can investigate the maximum possible value of a resulting codepoint and turn this into a bitpacked array. }
+    cp: TSystemCodePage;
   end;
 
+{ the managed temporary is kept in a nested routine, so that converting
+  an ASCII character has nothing to finalize }
+function CharToUCharByMove(const ch : AnsiChar): UnicodeChar;
+var
+  w: unicodestring;
 begin
-  { the system code page is taken to be ASCII compatible }
-  if ord(c)<=127 then
-    fpc_Char_To_UChar:=UnicodeChar(ord(c))
+  widestringmanager.Ansi2UnicodeMoveProc(@ch,DefaultSystemCodePage,w,1);
+  CharToUCharByMove:=unicodechar($FFFD); { REPLACEMENT CHARACTER }
+  if length(w)>0 then
+    CharToUCharByMove:=w[1];
+end;
+{$endif not Ansi2UnicodeBufProc_IS_FAST_ENOUGH}
+
+Function fpc_Char_To_UChar(const c : AnsiChar): UnicodeChar; compilerproc;
+begin
+{$ifdef Ansi2UnicodeBufProc_IS_FAST_ENOUGH}
+  if widestringmanager.Ansi2UnicodeBufProc(@c,1,DefaultSystemCodePage,0,@result,1)<=0 then
+    result:=unicodechar($FFFD); { REPLACEMENT CHARACTER }
+{$else Ansi2UnicodeBufProc_IS_FAST_ENOUGH}
+  if DefaultSystemCodePage=CharToUCharCache.cp then
+    begin
+      result:=CharToUCharCache.chars[c];
+      if result<>#0 then
+        exit;
+      if c=#0 then { Separate because the previous branch is very likely and this one is very unlikely. }
+        exit;
+    end
   else
-    fpc_Char_To_UChar:=CharToUCharByMove(c);
+    begin
+      CharToUCharCache.cp:=DefaultSystemCodePage;
+      FillChar(CharToUCharCache.chars,sizeof(CharToUCharCache.chars),0);
+    end;
+  if not Assigned(widestringmanager.Ansi2UnicodeBufProc)
+    or (widestringmanager.Ansi2UnicodeBufProc(@c,1,DefaultSystemCodePage,0,@result,1)<=0)
+  then
+    result:=CharToUCharByMove(c);
+  CharToUCharCache.chars[c]:=result;
+{$endif Ansi2UnicodeBufProc_IS_FAST_ENOUGH}
 end;
 {$endif FPC_HAS_CHAR_TO_UCHAR}
 
