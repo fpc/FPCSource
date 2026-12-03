@@ -2508,7 +2508,13 @@ const pemagic : array[0..3] of byte = (
                     end
                   else
                     strname:=Read_str(sym.strpos);
-                  secidx:=sym.section;
+                  { section numbers up to $FEFF are unsigned, so that a plain
+                    COFF file can have more than 32767 sections; the values
+                    above are signed: -1 absolute, -2 debug, the rest reserved }
+                  if word(sym.section)<=$FEFF then
+                    secidx:=word(sym.section)
+                  else
+                    secidx:=sym.section;
                   symvalue:=sym.value;
                   auxcount:=sym.aux;
                   symcls:=sym.typ;
