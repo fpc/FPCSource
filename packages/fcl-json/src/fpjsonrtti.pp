@@ -360,10 +360,14 @@ Type
     FDestreamOptions: TJSONDestreamOptions;
     FListDefs: TFPList;
     FListTable: TObject;
+{$IF DECLARED(InitCriticalSection)}
     FLock: TRTLCriticalSection;
+{$ENDIF}
     FRetired: TFPList;
     FStreamOptions: TJSONStreamOptions;
     FTable: TJSONClassMapTable;
+    procedure Lock; inline;
+    procedure Unlock; inline;
     procedure Rebuild(aRemove : TClass; aMode : TRebuildMode; aAdd : TJSONClassMap);
     procedure PublishListTable(aTable : TObject);
     function IndexOfListDef(aListClass : TClass) : Integer;
@@ -1637,7 +1641,9 @@ end;
 constructor TJSONMapping.Create;
 
 begin
+{$IF DECLARED(InitCriticalSection)}
   InitCriticalSection(FLock);
+{$ENDIF}
   FRetired:=TFPList.Create;
   FTable:=TJSONClassMapTable.Create(0);
   FListDefs:=TFPList.Create;
@@ -1660,8 +1666,28 @@ begin
   For I:=0 to FRetired.Count-1 do
     TObject(FRetired[I]).Free;
   FRetired.Free;
+{$IF DECLARED(InitCriticalSection)}
   DoneCriticalSection(FLock);
+{$ENDIF}
   inherited Destroy;
+end;
+
+
+procedure TJSONMapping.Lock;
+
+begin
+{$IF DECLARED(InitCriticalSection)}
+  EnterCriticalSection(FLock);
+{$ENDIF}
+end;
+
+
+procedure TJSONMapping.Unlock;
+
+begin
+{$IF DECLARED(InitCriticalSection)}
+  LeaveCriticalSection(FLock);
+{$ENDIF}
 end;
 
 
@@ -1697,12 +1723,12 @@ end;
 procedure TJSONMapping.SetDateTimeFormat(const aValue: TJSONStringType);
 
 begin
-  EnterCriticalSection(FLock);
+  Lock;
   try
     FDateTimeFormat:=aValue;
     Rebuild(Nil,rmDropAuto,Nil);
   finally
-    LeaveCriticalSection(FLock);
+    Unlock;
   end;
 end;
 
@@ -1710,12 +1736,12 @@ end;
 procedure TJSONMapping.SetDestreamOptions(aValue: TJSONDestreamOptions);
 
 begin
-  EnterCriticalSection(FLock);
+  Lock;
   try
     FDestreamOptions:=aValue;
     Rebuild(Nil,rmDropAuto,Nil);
   finally
-    LeaveCriticalSection(FLock);
+    Unlock;
   end;
 end;
 
@@ -1723,12 +1749,12 @@ end;
 procedure TJSONMapping.SetStreamOptions(aValue: TJSONStreamOptions);
 
 begin
-  EnterCriticalSection(FLock);
+  Lock;
   try
     FStreamOptions:=aValue;
     Rebuild(Nil,rmDropAuto,Nil);
   finally
-    LeaveCriticalSection(FLock);
+    Unlock;
   end;
 end;
 
@@ -1743,7 +1769,7 @@ end;
 procedure TJSONMapping.RegisterClassMap(aMap: TJSONClassMap);
 
 begin
-  EnterCriticalSection(FLock);
+  Lock;
   try
     if FTable.Find(aMap.InstanceClass)=aMap then
       Raise EJSONRTTI.CreateFmt(SErrClassMapRegistered,[aMap.InstanceClass.ClassName]);
@@ -1751,7 +1777,7 @@ begin
     aMap.Freeze;
     Rebuild(aMap.InstanceClass,rmKeep,aMap);
   finally
-    LeaveCriticalSection(FLock);
+    Unlock;
   end;
 end;
 
@@ -1759,12 +1785,12 @@ end;
 procedure TJSONMapping.UnregisterClass(aClass: TClass);
 
 begin
-  EnterCriticalSection(FLock);
+  Lock;
   try
     if FTable.Find(aClass)<>Nil then
       Rebuild(aClass,rmKeep,Nil);
   finally
-    LeaveCriticalSection(FLock);
+    Unlock;
   end;
 end;
 
@@ -1787,7 +1813,7 @@ begin
   Result:=FindClassMap(aClass);
   if Result<>Nil then
     Exit;
-  EnterCriticalSection(FLock);
+  Lock;
   try
     Result:=FTable.Find(aClass);
     if Result=Nil then
@@ -1798,7 +1824,7 @@ begin
       Rebuild(Nil,rmKeep,Result);
       end;
   finally
-    LeaveCriticalSection(FLock);
+    Unlock;
   end;
 end;
 
@@ -1815,7 +1841,7 @@ begin
   Result:=lTable.FindSettings(aClass,aStreamOptions,aDestreamOptions,aDateTimeFormat);
   if Result<>Nil then
     Exit;
-  EnterCriticalSection(FLock);
+  Lock;
   try
     Result:=FTable.FindSettings(aClass,aStreamOptions,aDestreamOptions,aDateTimeFormat);
     if Result=Nil then
@@ -1825,7 +1851,7 @@ begin
       Rebuild(Nil,rmKeep,Result);
       end;
   finally
-    LeaveCriticalSection(FLock);
+    Unlock;
   end;
 end;
 
@@ -1833,11 +1859,11 @@ end;
 procedure TJSONMapping.Clear;
 
 begin
-  EnterCriticalSection(FLock);
+  Lock;
   try
     Rebuild(Nil,rmDropAll,Nil);
   finally
-    LeaveCriticalSection(FLock);
+    Unlock;
   end;
 end;
 
@@ -1874,7 +1900,7 @@ begin
   if aManipulator=Nil then
     Raise EJSONRTTI.CreateFmt(SErrNeedManipulator,[aListClass.ClassName]);
   Result:=TJSONListDef.Create(aListClass,aManipulator,aItemClass);
-  EnterCriticalSection(FLock);
+  Lock;
   try
     lIndex:=IndexOfListDef(aListClass);
     if lIndex>=0 then
@@ -1885,7 +1911,7 @@ begin
     FListDefs.Add(Result);
     PublishListTable(TJSONListTable.Create(0));
   finally
-    LeaveCriticalSection(FLock);
+    Unlock;
   end;
 end;
 
@@ -1896,7 +1922,7 @@ Var
   lIndex : Integer;
 
 begin
-  EnterCriticalSection(FLock);
+  Lock;
   try
     lIndex:=IndexOfListDef(aListClass);
     if lIndex<0 then
@@ -1905,7 +1931,7 @@ begin
     FListDefs.Delete(lIndex);
     PublishListTable(TJSONListTable.Create(0));
   finally
-    LeaveCriticalSection(FLock);
+    Unlock;
   end;
 end;
 
@@ -1922,7 +1948,7 @@ begin
   ReadDependencyBarrier;
   if lTable.Find(aClass,Result) then
     Exit;
-  EnterCriticalSection(FLock);
+  Lock;
   try
     lTable:=TJSONListTable(FListTable);
     if lTable.Find(aClass,Result) then
@@ -1940,7 +1966,7 @@ begin
     lNew.Add(aClass,Result);
     PublishListTable(lNew);
   finally
-    LeaveCriticalSection(FLock);
+    Unlock;
   end;
 end;
 
