@@ -21,11 +21,11 @@ interface
 {$IFDEF FPC_DOTTEDUNITS}
 uses
   System.SysUtils, System.Classes, System.SyncObjs, Fcl.UriParser, FpWeb.Http.Protocol, FpWeb.Http.Client,
-  FpQuic.Connection, FpQuic.Endpoint, FpQuic.OpenSSL, Http3.Consts,
+  FpQuic.Connection, FpQuic.Endpoint, FpQuic.TLS, Http3.Consts,
   Http3.Frames, Http3.Qpack, Http3.Control;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  SysUtils, Classes, SyncObjs, uriparser, httpprotocol, fphttpclient, FpQuic.Connection, FpQuic.Endpoint, FpQuic.OpenSSL,
+  SysUtils, Classes, SyncObjs, uriparser, httpprotocol, fphttpclient, FpQuic.Connection, FpQuic.Endpoint, FpQuic.TLS,
   Http3.Consts, Http3.Frames, Http3.Qpack, Http3.Control;
 {$ENDIF FPC_DOTTEDUNITS}
 

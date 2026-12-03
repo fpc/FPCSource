@@ -3,6 +3,7 @@
     Copyright (c) 2003 by the Free Pascal development team
 
     OpenSSL 3.5+ backend for QUIC: packet protection ciphers and the QUIC TLS handshake API.
+    Using the unit registers the backend.
 
     See the file COPYING.FPC, included in this distribution,
     for details about the copyright.
@@ -30,7 +31,10 @@ uses
 
 type
   // Error raised when OpenSSL fails or lacks the required functionality.
-  EQuicOpenSSL = class(Exception);
+  EQuicOpenSSL = class(EQuicTLS);
+
+  // TLS settings of a QUIC endpoint.
+  TQuicTLSConfig = FpQuic.TLS.TQuicTLSConfig;
 
   // AEAD cipher implemented with an OpenSSL EVP cipher context.
   TQuicOpenSSLAead = class(TQuicAead)
@@ -74,50 +78,22 @@ type
     function CreateHeaderProtection(aSuite: TQuicCipherSuite; const aKey: TBytes): TQuicHeaderProtection;
   end;
 
-  // TLS settings of a QUIC endpoint.
-  TQuicTLSConfig = record
-    // Application protocols: offered by a client, accepted by a server in order of preference.
-    Alpn: array of AnsiString;
-    // Client: server name sent with SNI and checked against the certificate when VerifyPeer is set.
-    ServerName: AnsiString;
-    // Server: PEM certificate chain file and private key file.
-    CertificateFile: String;
-    PrivateKeyFile: String;
-    // Client: verify the server certificate and ServerName against CAFile and CAPath (or the default store when
-    // both are empty). False by default: the server certificate is then not checked.
-    VerifyPeer: Boolean;
-    CAFile: String;
-    CAPath: String;
-    // TLS 1.3 cipher suites in OpenSSL syntax; empty for the OpenSSL default.
-    CipherSuites: AnsiString;
-    // File receiving the TLS secrets in NSS key log format; empty for none.
-    KeyLogFile: String;
-    // Server: PEM certificate chain and private key held in memory, used instead of the files when not empty.
-    CertificateData: TBytes;
-    PrivateKeyData: TBytes;
-    // Accept (server) or send (client) 0-RTT data on resumed sessions. An attacker can replay 0-RTT data to
-    // another server process or after a restart; accept it only for requests that are safe to repeat.
-    EnableEarlyData: Boolean;
-  end;
-
   // OpenSSL SSL_CTX shared by all TLS sessions of one endpoint role.
-  TQuicOpenSSLContext = class
+  TQuicOpenSSLContext = class(TQuicTLSContext)
   private
     FCtx: PSSL_CTX;
-    FIsServer: Boolean;
-    FConfig: TQuicTLSConfig;
     FAlpnWire: TBytes;
     function LoadCertificate: Boolean;
   public
-    // Creates the context; raises EQuicOpenSSL when certificates cannot be loaded.
-    constructor Create(aIsServer: Boolean; const aConfig: TQuicTLSConfig);
+    // Creates the context; raises EQuicTLS when the settings are invalid or certificates cannot be loaded.
+    constructor Create(aIsServer: Boolean; const aConfig: TQuicTLSConfig); override;
     destructor Destroy; override;
-    // True for a server context.
-    property IsServer: Boolean read FIsServer;
+    // Creates a TQuicOpenSSLTLS session.
+    function CreateSession: TQuicTLSSession; override;
   end;
 
   // TLS 1.3 session using the OpenSSL 3.5 QUIC TLS callbacks.
-  TQuicOpenSSLTLS = class(TObject, IQuicTLS)
+  TQuicOpenSSLTLS = class(TQuicTLSSession)
   private
     FContext: TQuicOpenSSLContext;
     FSSL: PSSL;
@@ -136,17 +112,34 @@ type
     constructor Create(aContext: TQuicOpenSSLContext);
     destructor Destroy; override;
     // Starts the handshake; raises the first exception raised by an event handler or the key log.
-    procedure Start(const aEvents: IQuicTLSEvents; const aTransportParams: TBytes);
+    procedure Start(const aEvents: IQuicTLSEvents; const aTransportParams: TBytes); override;
     // Passes received CRYPTO data to OpenSSL; raises the first exception raised by an event handler or the key log.
-    procedure ProvideData(aLevel: TQuicEncryptionLevel; const aData: TBytes);
+    procedure ProvideData(aLevel: TQuicEncryptionLevel; const aData: TBytes); override;
     // True once the handshake is complete.
-    function IsComplete: Boolean;
+    function IsComplete: Boolean; override;
     // Negotiated application protocol.
-    function NegotiatedAlpn: AnsiString;
+    function NegotiatedAlpn: AnsiString; override;
     // Resumes the session of a ticket received with TLSSessionTicket; True when 0-RTT is possible.
-    function Resume(const aTicket: TBytes; out aPeerParams: TBytes): Boolean;
+    function Resume(const aTicket: TBytes; out aPeerParams: TBytes): Boolean; override;
     // True when the server accepted 0-RTT data.
-    function EarlyDataAccepted: Boolean;
+    function EarlyDataAccepted: Boolean; override;
+  end;
+
+  // The OpenSSL TLS backend, registered under the name OpenSSL.
+  TQuicOpenSSLBackend = class(TQuicTLSBackend)
+  private
+    FFactory: TQuicOpenSSLCipherFactory;
+  protected
+    // Creates a TQuicOpenSSLContext.
+    function DoCreateContext(aIsServer: Boolean; const aConfig: TQuicTLSConfig): TQuicTLSContext; override;
+  public
+    destructor Destroy; override;
+    // Returns OpenSSL.
+    function Name: String; override;
+    // Calls QuicInitOpenSSL with the default library names unless it succeeded before.
+    function Load: Boolean; override;
+    // Shared TQuicOpenSSLCipherFactory.
+    function CipherFactory: IQuicCipherFactory; override;
   end;
 
 // Loads OpenSSL from the given library files (empty names: default search) and checks for the QUIC TLS API.
@@ -366,6 +359,7 @@ var
   SSL_get_early_data_status: TSSLFunc;
   SSL_is_init_finished: TSSLFunc;
   QuicTlsDispatch: array[0..6] of TOsslDispatch;
+  GLoaded: Boolean;
 
 // Resolves the libssl functions missing from the openssl unit; False without the QUIC TLS API.
 function LoadQuicFunctions: Boolean;
@@ -406,6 +400,7 @@ function QuicInitOpenSSL(const aSSLLibrary: String; const aCryptoLibrary: String
 
 begin
   Result:=InitSSLInterface(aSSLLibrary,aCryptoLibrary) and LoadQuicFunctions;
+  GLoaded:=Result;
 end;
 
 
@@ -627,27 +622,11 @@ procedure CbKeyLog(s: PSSL; aLine: PAnsiChar); cdecl;
 
 var
   lTLS: TQuicOpenSSLTLS;
-  lFileName: String;
-  lFile: TFileStream;
-  lText: AnsiString;
 
 begin
   lTLS:=TQuicOpenSSLTLS(SSL_get_ex_data(s,0));
-  lFileName:=lTLS.FContext.FConfig.KeyLogFile;
   try
-    if FileExists(lFileName) then
-      begin
-      lFile:=TFileStream.Create(lFileName,fmOpenWrite or fmShareDenyNone);
-      lFile.Seek(0,soEnd);
-      end
-    else
-      lFile:=TFileStream.Create(lFileName,fmCreate);
-    try
-      lText:=AnsiString(aLine)+#10;
-      lFile.WriteBuffer(lText[1],Length(lText));
-    finally
-      lFile.Free;
-    end;
+    QuicAppendKeyLog(lTLS.FContext.Config.KeyLogFile,AnsiString(aLine));
   except
     lTLS.Fail;
   end;
@@ -663,8 +642,7 @@ var
   lWriter: TQuicWriter;
 
 begin
-  FIsServer:=aIsServer;
-  FConfig:=aConfig;
+  inherited Create(aIsServer,aConfig);
   lWriter.Init;
   for lProto in aConfig.Alpn do
     begin
@@ -697,8 +675,6 @@ begin
     SslCtxSetAlpnProtos(FCtx,PByte(FAlpnWire),Length(FAlpnWire));
     if aConfig.VerifyPeer then
       begin
-      if aConfig.ServerName='' then
-        raise EQuicOpenSSL.Create('VerifyPeer needs a ServerName');
       SslCtxSetVerify(FCtx,SSL_VERIFY_PEER,nil);
       if (aConfig.CAFile<>'') or (aConfig.CAPath<>'') then
         CheckSSL(SslCtxLoadVerifyLocations(FCtx,aConfig.CAFile,aConfig.CAPath),'Cannot load the CA certificates')
@@ -717,11 +693,11 @@ var
   lKey: PEVP_PKEY;
 
 begin
-  if Length(FConfig.CertificateData)=0 then
-    Result:=SslCtxUseCertificateChainFile(FCtx,FConfig.CertificateFile)=1
+  if Length(Config.CertificateData)=0 then
+    Result:=SslCtxUseCertificateChainFile(FCtx,Config.CertificateFile)=1
   else
     begin
-    lBio:=BIO_new_mem_buf(PByte(FConfig.CertificateData),Length(FConfig.CertificateData));
+    lBio:=BIO_new_mem_buf(PByte(Config.CertificateData),Length(Config.CertificateData));
     try
       lCert:=PEMReadBioX509(lBio,nil,nil,nil);
       Result:=(lCert<>nil) and (SslCtxUseCertificate(FCtx,lCert)=1);
@@ -736,10 +712,10 @@ begin
       BioFreeAll(lBio);
     end;
     end;
-  if Length(FConfig.PrivateKeyData)=0 then
-    Exit(Result and (SSL_CTX_use_PrivateKey_file(FCtx,PAnsiChar(AnsiString(FConfig.PrivateKeyFile)),
+  if Length(Config.PrivateKeyData)=0 then
+    Exit(Result and (SSL_CTX_use_PrivateKey_file(FCtx,PAnsiChar(AnsiString(Config.PrivateKeyFile)),
       SSL_FILETYPE_PEM)=1));
-  lBio:=BIO_new_mem_buf(PByte(FConfig.PrivateKeyData),Length(FConfig.PrivateKeyData));
+  lBio:=BIO_new_mem_buf(PByte(Config.PrivateKeyData),Length(Config.PrivateKeyData));
   try
     lKey:=PEM_read_bio_PrivateKey(lBio,nil,nil,nil);
     Result:=Result and (lKey<>nil) and (SslCtxUsePrivateKey(FCtx,lKey)=1);
@@ -758,6 +734,53 @@ begin
 end;
 
 
+function TQuicOpenSSLContext.CreateSession: TQuicTLSSession;
+
+begin
+  Result:=TQuicOpenSSLTLS.Create(Self);
+end;
+
+
+{ TQuicOpenSSLBackend }
+
+destructor TQuicOpenSSLBackend.Destroy;
+
+begin
+  FFactory.Free;
+  inherited Destroy;
+end;
+
+
+function TQuicOpenSSLBackend.Name: String;
+
+begin
+  Result:='OpenSSL';
+end;
+
+
+function TQuicOpenSSLBackend.Load: Boolean;
+
+begin
+  Result:=GLoaded or QuicInitOpenSSL;
+end;
+
+
+function TQuicOpenSSLBackend.CipherFactory: IQuicCipherFactory;
+
+begin
+  if FFactory=nil then
+    FFactory:=TQuicOpenSSLCipherFactory.Create;
+  Result:=FFactory;
+end;
+
+
+function TQuicOpenSSLBackend.DoCreateContext(aIsServer: Boolean; const aConfig: TQuicTLSConfig): TQuicTLSContext;
+
+begin
+  Result:=TQuicOpenSSLContext.Create(aIsServer,aConfig);
+end;
+
+
 { TQuicOpenSSLTLS }
 
 constructor TQuicOpenSSLTLS.Create(aContext: TQuicOpenSSLContext);
@@ -770,7 +793,7 @@ begin
   if aContext.IsServer then
     begin
     SSL_set_accept_state(FSSL);
-    if aContext.FConfig.EnableEarlyData then
+    if aContext.Config.EnableEarlyData then
       SSL_set_quic_tls_early_data_enabled(FSSL,1);
     end
   else
@@ -826,10 +849,10 @@ begin
   SSL_set_quic_tls_transport_params(FSSL,PByte(FParams),Length(FParams));
   if not FContext.IsServer then
     begin
-    if FContext.FConfig.ServerName<>'' then
-      SslSetTlsextHostName(FSSL,PAnsiChar(FContext.FConfig.ServerName));
-    if FContext.FConfig.VerifyPeer then
-      CheckSSL(SslSet1Host(FSSL,FContext.FConfig.ServerName),'Invalid server name');
+    if FContext.Config.ServerName<>'' then
+      SslSetTlsextHostName(FSSL,PAnsiChar(FContext.Config.ServerName));
+    if FContext.Config.VerifyPeer then
+      CheckSSL(SslSet1Host(FSSL,FContext.Config.ServerName),'Invalid server name');
     Advance;
     end;
 end;
@@ -889,7 +912,7 @@ begin
     Exit(False);
   SSL_set_session(FSSL,lSession);
   SSL_SESSION_free(lSession);
-  Result:=FContext.FConfig.EnableEarlyData and (SSL_set_quic_tls_early_data_enabled(FSSL,1)=1);
+  Result:=FContext.Config.EnableEarlyData and (SSL_set_quic_tls_early_data_enabled(FSSL,1)=1);
   if Result then
     aPeerParams:=lParams;
 end;
@@ -915,6 +938,7 @@ initialization
   QuicTlsDispatch[4].Func:=@CbGotTransportParams;
   QuicTlsDispatch[5].FunctionId:=OSSL_FUNC_SSL_QUIC_TLS_ALERT;
   QuicTlsDispatch[5].Func:=@CbAlert;
+  QuicRegisterTLSBackend(TQuicOpenSSLBackend.Create);
 
 
 end.

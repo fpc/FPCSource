@@ -12,7 +12,7 @@ interface
 
 uses
   SysUtils, Classes, FpQuic.Consts, FpQuic.Buffers, FpQuic.Packets, FpQuic.TransportParams, FpQuic.TLS,
-  FpQuic.OpenSSL, FpQuic.Connection, utquichelpers;
+  FpQuic.Connection, utquichelpers;
 
 type
   TTestNetwork = class;
@@ -23,8 +23,8 @@ type
   // One side of the test network with its TLS session and event log.
   TTestPeer = class(TObject, IQuicConnectionEvents)
   public
-    Context: TQuicOpenSSLContext;
-    TLSObject: TQuicOpenSSLTLS;
+    Context: TQuicTLSContext;
+    TLSObject: TQuicTLSSession;
     Connection: TQuicConnection;
     HandshakeEvents: Integer;
     DataEvents: Integer;
@@ -62,7 +62,10 @@ type
     // Session ticket the client resumes, empty for a full handshake.
     ClientTicket: TBytes;
     // Server context used instead of a new one when set; not freed by the network.
-    SharedServerContext: TQuicOpenSSLContext;
+    SharedServerContext: TQuicTLSContext;
+    // TLS backends of the client and the server; OpenSSL by default.
+    ClientBackend: TQuicTLSBackend;
+    ServerBackend: TQuicTLSBackend;
     // Configuration of the server connection, available after Start.
     function ServerConfigForTest: TQuicConnectionConfig;
     // Creates the network with default TLS settings and transport parameters.
@@ -160,7 +163,8 @@ end;
 constructor TTestNetwork.Create;
 
 begin
-  NeedOpenSSL;
+  ClientBackend:=OpenSSLBackend;
+  ServerBackend:=ClientBackend;
   Now:=1000000;
   ClientTLS:=Default(TQuicTLSConfig);
   ClientTLS.Alpn:=['hq-interop'];
@@ -191,27 +195,27 @@ var
   lConfig: TQuicConnectionConfig;
 
 begin
-  Client.Context:=TQuicOpenSSLContext.Create(False,ClientTLS);
-  Client.TLSObject:=TQuicOpenSSLTLS.Create(Client.Context);
+  Client.Context:=ClientBackend.CreateContext(False,ClientTLS);
+  Client.TLSObject:=Client.Context.CreateSession;
   lConfig:=Default(TQuicConnectionConfig);
   lConfig.IsServer:=False;
   lConfig.TLS:=Client.TLSObject;
-  lConfig.CipherFactory:=TestCipherFactory;
+  lConfig.CipherFactory:=ClientBackend.CipherFactory;
   lConfig.Params:=ClientParams;
   lConfig.Events:=Client;
   lConfig.Ticket:=ClientTicket;
   Client.Connection:=TQuicConnection.CreateClient(lConfig,Now);
   if SharedServerContext<>nil then
-    Server.TLSObject:=TQuicOpenSSLTLS.Create(SharedServerContext)
+    Server.TLSObject:=SharedServerContext.CreateSession
   else
     begin
-    Server.Context:=TQuicOpenSSLContext.Create(True,ServerTLS);
-    Server.TLSObject:=TQuicOpenSSLTLS.Create(Server.Context);
+    Server.Context:=ServerBackend.CreateContext(True,ServerTLS);
+    Server.TLSObject:=Server.Context.CreateSession;
     end;
   FServerConfig:=Default(TQuicConnectionConfig);
   FServerConfig.IsServer:=True;
   FServerConfig.TLS:=Server.TLSObject;
-  FServerConfig.CipherFactory:=TestCipherFactory;
+  FServerConfig.CipherFactory:=ServerBackend.CipherFactory;
   FServerConfig.Params:=ServerParams;
   FServerConfig.Events:=Server;
 end;

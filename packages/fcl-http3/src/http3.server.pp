@@ -22,11 +22,11 @@ interface
 {$IFDEF FPC_DOTTEDUNITS}
 uses
   System.SysUtils, System.Classes, System.SyncObjs, System.Net.Sslbase, FpWeb.Http.Defs, FpWeb.Http.Server, FpWeb.Route,
-  FpQuic.TransportParams, FpQuic.OpenSSL, FpQuic.Endpoint, Http3.Consts,
+  FpQuic.TransportParams, FpQuic.TLS, FpQuic.Endpoint, Http3.Consts,
   Http3.Connection;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  SysUtils, Classes, SyncObjs, sslbase, httpdefs, fphttpserver, httproute, FpQuic.TransportParams, FpQuic.OpenSSL,
+  SysUtils, Classes, SyncObjs, sslbase, httpdefs, fphttpserver, httproute, FpQuic.TransportParams, FpQuic.TLS,
   FpQuic.Endpoint, Http3.Consts, Http3.Connection;
 {$ENDIF FPC_DOTTEDUNITS}
 

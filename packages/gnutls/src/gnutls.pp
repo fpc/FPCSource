@@ -464,6 +464,10 @@ Const
   // gnutls_session_flags_t
   GNUTLS_SFLAGS_EARLY_DATA = 1 shl 10;
 
+  // gnutls_alpn_flags_t
+  GNUTLS_ALPN_MANDATORY = 1;
+  GNUTLS_ALPN_SERVER_PRECEDENCE = 1 shl 1;
+
 
   // GNU TLS Error codes
   GNUTLS_E_SUCCESS = 0;
@@ -856,8 +860,8 @@ Type
   PWord     = ^Word;
   PDWord    = ^DWord;
   PDouble   = ^Double;
-  Tsize_t = cint;
-  Tssize_t = cint;
+  Tsize_t = csize_t;
+  Tssize_t = ptrint;
   Ttime_t = int64; // Used as such in gnutls
   PPdword = ^PDWord;
 
@@ -1214,6 +1218,7 @@ Type
       alert_level:Tgnutls_alert_level_t; alert_desc:Tgnutls_alert_description_t):longint;cdecl;
   Tgnutls_anti_replay_t = pointer;
   Pgnutls_anti_replay_t = ^Tgnutls_anti_replay_t;
+  Tgnutls_keylog_func = function (session:Tgnutls_session_t; _label:PAnsiChar; secret:Pgnutls_datum_t):longint;cdecl;
   Tgnutls_tdb_store_func = function (db_name:PAnsiChar; host:PAnsiChar; service:PAnsiChar; expiration:Ttime_t; pubkey:Pgnutls_datum_t):longint;cdecl;
   Tgnutls_tdb_store_commitment_func = function (db_name:PAnsiChar; host:PAnsiChar; service:PAnsiChar; expiration:Ttime_t; hash_algo:Tgnutls_digest_algorithm_t;  hash:Pgnutls_datum_t):longint;cdecl;
   Tgnutls_tdb_verify_func = function (db_name:PAnsiChar; host:PAnsiChar; service:PAnsiChar; pubkey:Pgnutls_datum_t):longint;cdecl;
@@ -1951,6 +1956,8 @@ var
   gnutls_handshake_write : function(session:Tgnutls_session_t; level:Tgnutls_record_encryption_level_t; data:pointer; data_size:Tsize_t):longint;cdecl;
   gnutls_handshake_set_secret_function : procedure(session:Tgnutls_session_t; func:Tgnutls_handshake_secret_func);cdecl;
   gnutls_alert_set_read_function : procedure(session:Tgnutls_session_t; func:Tgnutls_alert_read_func);cdecl;
+  // Since 3.6.13
+  gnutls_session_set_keylog_function : procedure(session:Tgnutls_session_t; func:Tgnutls_keylog_func);cdecl;
   gnutls_supplemental_register : function(name:PAnsiChar; _type:Tgnutls_supplemental_data_format_type_t; supp_recv_func:Tgnutls_supp_recv_func; supp_send_func:Tgnutls_supp_send_func):longint;cdecl;
   gnutls_supplemental_recv : procedure(session:Tgnutls_session_t; do_recv_supplemental:dword);cdecl;
   gnutls_supplemental_send : procedure(session:Tgnutls_session_t; do_send_supplemental:dword);cdecl;
@@ -3296,6 +3303,7 @@ begin
   gnutls_handshake_write:=nil;
   gnutls_handshake_set_secret_function:=nil;
   gnutls_alert_set_read_function:=nil;
+  gnutls_session_set_keylog_function:=nil;
 
 end;
 
@@ -4161,6 +4169,7 @@ begin
   pointer(gnutls_handshake_write):=GPAOptional('gnutls_handshake_write');
   pointer(gnutls_handshake_set_secret_function):=GPAOptional('gnutls_handshake_set_secret_function');
   pointer(gnutls_alert_set_read_function):=GPAOptional('gnutls_alert_set_read_function');
+  pointer(gnutls_session_set_keylog_function):=GPAOptional('gnutls_session_set_keylog_function');
   LoadedLibName:=aLib;
 end;
 

@@ -1,7 +1,7 @@
 {
   This file is part of the Free Component Library.
-  Test runner for fcl-quic; QUIC_OPENSSL_DIR selects the directory holding libssl/libcrypto 3.5+.
-  See the file COPYING.FPC, included in this distribution, for details about the copyright.
+  Test runner for fcl-quic; QUIC_OPENSSL_DIR selects the directory holding libssl/libcrypto 3.5+, QUIC_GNUTLS_LIB the
+  GnuTLS 3.7+ library. See the file COPYING.FPC, included in this distribution, for details about the copyright.
 }
 program testquic;
 
@@ -10,7 +10,8 @@ program testquic;
 uses
   {$ifdef unix}cthreads, cwstring,{$endif}
   consoletestrunner, utquicbuffers, utquicframes, utquicpackets, utquictransportparams, utquiccrypto,
-  utquicopenssltls, utquicstreams, utquicrecovery, utquicconnection, utquicearlydata, utquicudp, utquicendpoint;
+  utquictls, utquicstreams, utquicrecovery, utquicconnection, utquicearlydata, utquicudp, utquicendpoint,
+  utquicbackends;
 
 var
   Application: TTestRunner;

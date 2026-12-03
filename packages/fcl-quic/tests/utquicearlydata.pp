@@ -11,12 +11,12 @@ interface
 
 uses
   SysUtils, Classes, fpcunit, testregistry, FpQuic.Consts, FpQuic.Buffers, FpQuic.Frames, FpQuic.Packets,
-  FpQuic.TransportParams, FpQuic.Crypto, FpQuic.OpenSSL, FpQuic.Connection, utquichelpers, utquicnetwork;
+  FpQuic.TransportParams, FpQuic.Crypto, FpQuic.TLS, FpQuic.Connection, utquichelpers, utquicnetwork;
 
 type
   TTestQuicEarlyData = class(TTestCase)
   private
-    FContext: TQuicOpenSSLContext;
+    FContext: TQuicTLSContext;
     FNet: TTestNetwork;
     FZeroRttPackets: Integer;
     function CountFilter(aNetwork: TTestNetwork; aFromClient: Boolean; var aData: TBytes): Boolean;
@@ -59,7 +59,7 @@ begin
   lServer.CertificateFile:=TestDataDir+'server.crt';
   lServer.PrivateKeyFile:=TestDataDir+'server.key';
   lServer.EnableEarlyData:=True;
-  FContext:=TQuicOpenSSLContext.Create(True,lServer);
+  FContext:=OpenSSLBackend.CreateContext(True,lServer);
   FZeroRttPackets:=0;
 end;
 
