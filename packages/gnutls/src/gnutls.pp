@@ -654,6 +654,8 @@ Const
   GNUTLS_E_PK_GENERATION_ERROR = -(403);
   GNUTLS_E_IDNA_ERROR = -(404);
   GNUTLS_E_NEED_FALLBACK = -(405);
+  GNUTLS_E_DB_ENTRY_EXISTS = -(428);
+  GNUTLS_E_EARLY_DATA_REJECTED = -(429);
   GNUTLS_E_UNIMPLEMENTED_FEATURE = -(1250);
   GNUTLS_E_APPLICATION_ERROR_MAX = -(65000);
   GNUTLS_E_APPLICATION_ERROR_MIN = -(65500);
@@ -1218,6 +1220,7 @@ Type
       alert_level:Tgnutls_alert_level_t; alert_desc:Tgnutls_alert_description_t):longint;cdecl;
   Tgnutls_anti_replay_t = pointer;
   Pgnutls_anti_replay_t = ^Tgnutls_anti_replay_t;
+  Tgnutls_db_add_func = function (ptr:pointer; exp_time:Ttime_t; key:Pgnutls_datum_t; data:Pgnutls_datum_t):longint;cdecl;
   Tgnutls_keylog_func = function (session:Tgnutls_session_t; _label:PAnsiChar; secret:Pgnutls_datum_t):longint;cdecl;
   Tgnutls_tdb_store_func = function (db_name:PAnsiChar; host:PAnsiChar; service:PAnsiChar; expiration:Ttime_t; pubkey:Pgnutls_datum_t):longint;cdecl;
   Tgnutls_tdb_store_commitment_func = function (db_name:PAnsiChar; host:PAnsiChar; service:PAnsiChar; expiration:Ttime_t; hash_algo:Tgnutls_digest_algorithm_t;  hash:Pgnutls_datum_t):longint;cdecl;
@@ -1951,6 +1954,11 @@ var
   gnutls_anti_replay_deinit : procedure(anti_replay:Tgnutls_anti_replay_t);cdecl;
   gnutls_anti_replay_set_window : procedure(anti_replay:Tgnutls_anti_replay_t; window:dword);cdecl;
   gnutls_anti_replay_enable : procedure(session:Tgnutls_session_t; anti_replay:Tgnutls_anti_replay_t);cdecl;
+  gnutls_anti_replay_set_add_function : procedure(anti_replay:Tgnutls_anti_replay_t; add_func:Tgnutls_db_add_func);cdecl;
+  gnutls_anti_replay_set_ptr : procedure(anti_replay:Tgnutls_anti_replay_t; ptr:pointer);cdecl;
+  // Since 3.7.2
+  gnutls_early_cipher_get : function(session:Tgnutls_session_t):Tgnutls_cipher_algorithm_t;cdecl;
+  gnutls_early_prf_hash_get : function(session:Tgnutls_session_t):Tgnutls_digest_algorithm_t;cdecl;
   // QUIC handshake interface, since 3.7.0
   gnutls_handshake_set_read_function : procedure(session:Tgnutls_session_t; func:Tgnutls_handshake_read_func);cdecl;
   gnutls_handshake_write : function(session:Tgnutls_session_t; level:Tgnutls_record_encryption_level_t; data:pointer; data_size:Tsize_t):longint;cdecl;
@@ -3299,6 +3307,10 @@ begin
   gnutls_anti_replay_deinit:=nil;
   gnutls_anti_replay_set_window:=nil;
   gnutls_anti_replay_enable:=nil;
+  gnutls_anti_replay_set_add_function:=nil;
+  gnutls_anti_replay_set_ptr:=nil;
+  gnutls_early_cipher_get:=nil;
+  gnutls_early_prf_hash_get:=nil;
   gnutls_handshake_set_read_function:=nil;
   gnutls_handshake_write:=nil;
   gnutls_handshake_set_secret_function:=nil;
@@ -4165,6 +4177,10 @@ begin
   pointer(gnutls_anti_replay_deinit):=GPAOptional('gnutls_anti_replay_deinit');
   pointer(gnutls_anti_replay_set_window):=GPAOptional('gnutls_anti_replay_set_window');
   pointer(gnutls_anti_replay_enable):=GPAOptional('gnutls_anti_replay_enable');
+  pointer(gnutls_anti_replay_set_add_function):=GPAOptional('gnutls_anti_replay_set_add_function');
+  pointer(gnutls_anti_replay_set_ptr):=GPAOptional('gnutls_anti_replay_set_ptr');
+  pointer(gnutls_early_cipher_get):=GPAOptional('gnutls_early_cipher_get');
+  pointer(gnutls_early_prf_hash_get):=GPAOptional('gnutls_early_prf_hash_get');
   pointer(gnutls_handshake_set_read_function):=GPAOptional('gnutls_handshake_set_read_function');
   pointer(gnutls_handshake_write):=GPAOptional('gnutls_handshake_write');
   pointer(gnutls_handshake_set_secret_function):=GPAOptional('gnutls_handshake_set_secret_function');

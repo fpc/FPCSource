@@ -47,6 +47,7 @@ type
     procedure TestGnuTLSClientEndpoint;
     procedure TestGnuTLSServerEndpoint;
     procedure TestGnuTLSLargeTransfer;
+    procedure TestGnuTLSEarlyDataEndpoint;
   end;
 
 implementation
@@ -340,6 +341,76 @@ procedure TTestQuicBackends.TestGnuTLSLargeTransfer;
 
 begin
   Echo(GnuTLSBackend,GnuTLSBackend,1024*1024);
+end;
+
+
+procedure TTestQuicBackends.TestGnuTLSEarlyDataEndpoint;
+
+var
+  lServerTLS, lClientTLS: TQuicTLSConfig;
+  lServer: TQuicServer;
+  lClient: TQuicClient;
+  lCache: TQuicSessionCache;
+  lConnection, lServerConnection: TQuicEndpointConnection;
+  lStream, lServerStream: TQuicStreamAdapter;
+  lKey, lText: String;
+  lEnd: QWord;
+
+begin
+  lServerTLS:=ServerTLS;
+  lServerTLS.EnableEarlyData:=True;
+  lClientTLS:=ClientTLS;
+  lClientTLS.EnableEarlyData:=True;
+  lServer:=TQuicServer.Create(lServerTLS,QuicDefaultEndpointParams,GnuTLSBackend);
+  lCache:=TQuicSessionCache.Create;
+  lClient:=nil;
+  try
+    lServer.Listen('127.0.0.1',0);
+    lKey:='localhost|127.0.0.1|'+IntToStr(lServer.Port);
+    lClient:=TQuicClient.Create(lClientTLS,QuicDefaultEndpointParams,GnuTLSBackend);
+    lClient.SessionCache:=lCache;
+    AssertNotNull('First connection',lClient.Connect('127.0.0.1',lServer.Port,5000));
+    lServer.Accept(5000).Free;
+    lEnd:=GetTickCount64+5000;
+    while (Length(lCache.Load(lKey))=0) and (GetTickCount64<lEnd) do
+      Sleep(10);
+    AssertTrue('Ticket stored',Length(lCache.Load(lKey))>0);
+    FreeAndNil(lClient);
+    lClient:=TQuicClient.Create(lClientTLS,QuicDefaultEndpointParams,GnuTLSBackend);
+    lClient.SessionCache:=lCache;
+    lConnection:=lClient.Connect('127.0.0.1',lServer.Port,5000,True);
+    AssertNotNull('Early connection',lConnection);
+    lStream:=lConnection.OpenStream;
+    AssertNotNull('Stream opened before the handshake',lStream);
+    try
+      lText:='early hello';
+      lStream.WriteBuffer(lText[1],Length(lText));
+      lStream.Finish;
+      lServerConnection:=lServer.Accept(5000);
+      AssertNotNull('Accepted',lServerConnection);
+      try
+        lServerStream:=lServerConnection.AcceptStream(5000);
+        AssertNotNull('Server stream',lServerStream);
+        try
+          AssertTrue('Stream is early data',lServerStream.IsEarlyData);
+          lServerStream.WriteBuffer(lText[1],Length(lText));
+          lServerStream.Finish;
+        finally
+          lServerStream.Free;
+        end;
+        AssertTrue('Handshake',lConnection.WaitHandshake(5000));
+        AssertTrue('Client sees 0-RTT accepted',lConnection.EarlyDataAccepted);
+      finally
+        lServerConnection.Free;
+      end;
+    finally
+      lStream.Free;
+    end;
+  finally
+    lClient.Free;
+    lServer.Free;
+    lCache.Free;
+  end;
 end;
 
 

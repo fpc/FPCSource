@@ -57,7 +57,8 @@ If you need HTTP/3, use the package `fcl-http3`. It is built on top of `fcl-quic
 - A TLS library with QUIC support, one of:
   - **OpenSSL 3.5 or later.** Older OpenSSL versions do not have the QUIC functions that this package needs.
     Many Linux systems still have OpenSSL 3.0, so you may need to install a newer version yourself.
-  - **GnuTLS 3.7 or later.** The GnuTLS backend does not support 0-RTT yet.
+  - **GnuTLS 3.7 or later.** 0-RTT needs GnuTLS 3.7.2 or later. With GnuTLS, a server detects a client that
+    sends the same 0-RTT data twice only within one server process.
 - The packages `fcl-base`, `fcl-hash`, `fcl-net`, `openssl`, `gnutls` and `rtl-objpas`.
 
 ## Units

@@ -12,7 +12,7 @@ interface
 
 uses
   SysUtils, Classes, fpcunit, testregistry, FpQuic.Consts, FpQuic.Buffers, FpQuic.TransportParams, FpQuic.TLS,
-  utquichelpers;
+  FpQuic.GnuTLS, utquichelpers;
 
 type
   TTLSPeer = class;
@@ -71,6 +71,10 @@ type
     procedure ExpectConfigError(const aConfig: TQuicTLSConfig; const aMessage: String);
     procedure TearDown; override;
   published
+    procedure TestResumptionWithEarlyData;
+    procedure TestEarlyDataRejectedForLowerLimits;
+    procedure TestEarlySecretException;
+    procedure TestReplayedEarlyData;
     procedure TestResumptionWithoutEarlyData;
     procedure TestInvalidTickets;
     procedure TestCertificateData;
@@ -92,15 +96,11 @@ type
     procedure TestUnsupportedCipherSuite;
   end;
 
-  // OpenSSL client and server, with 0-RTT.
+  // OpenSSL client and server.
   TTestQuicOpenSSLTLS = class(TTestQuicTLS)
   protected
     function ClientBackend: TQuicTLSBackend; override;
     function ServerBackend: TQuicTLSBackend; override;
-  published
-    procedure TestResumptionWithEarlyData;
-    procedure TestEarlyDataRejectedForLowerLimits;
-    procedure TestEarlySecretException;
   end;
 
   // GnuTLS client and server.
@@ -109,7 +109,8 @@ type
     function ClientBackend: TQuicTLSBackend; override;
     function ServerBackend: TQuicTLSBackend; override;
   published
-    procedure TestNoEarlyData;
+    procedure TestExpiredEarlyTicket;
+    procedure TestReplayKeys;
     procedure TestMissingTransportParams;
     procedure TestInvalidPostHandshakeData;
   end;
@@ -330,7 +331,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestResumptionWithEarlyData;
+procedure TTestQuicTLS.TestResumptionWithEarlyData;
 
 var
   lServer, lClient: TQuicTLSConfig;
@@ -362,7 +363,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestEarlyDataRejectedForLowerLimits;
+procedure TTestQuicTLS.TestEarlyDataRejectedForLowerLimits;
 
 var
   lServer, lClient: TQuicTLSConfig;
@@ -424,7 +425,7 @@ var
 begin
   FClient:=TTLSPeer.Create(ClientBackend,False,ClientConfig);
   AssertFalse('Truncated ticket',FClient.TLS.Resume(QuicHexToBytes('0501'),lParams));
-  AssertFalse('Invalid session',FClient.TLS.Resume(QuicHexToBytes('0301020300'),lParams));
+  AssertFalse('Invalid session',FClient.TLS.Resume(QuicHexToBytes('030102030000'),lParams));
 end;
 
 
@@ -692,7 +693,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestEarlySecretException;
+procedure TTestQuicTLS.TestEarlySecretException;
 
 var
   lServer, lClient: TQuicTLSConfig;
@@ -719,6 +720,46 @@ begin
         AssertEquals('Message','Event early failed',E.Message);
     end;
   finally
+    TearDown;
+    lContext.Free;
+  end;
+end;
+
+
+procedure TTestQuicTLS.TestReplayedEarlyData;
+
+var
+  lServer, lClient: TQuicTLSConfig;
+  lContext: TQuicTLSContext;
+  lTicket, lParams, lHello: TBytes;
+  lReplay: TTLSPeer;
+  lIndex: Integer;
+
+begin
+  lServer:=ServerConfig;
+  lServer.EnableEarlyData:=True;
+  lClient:=ClientConfig;
+  lClient.EnableEarlyData:=True;
+  lContext:=ServerBackend.CreateContext(True,lServer);
+  lReplay:=nil;
+  try
+    lTicket:=FirstTicket(lContext,lClient);
+    FClient:=TTLSPeer.Create(ClientBackend,False,lClient);
+    FServer:=TTLSPeer.CreateShared(lContext);
+    lReplay:=TTLSPeer.CreateShared(lContext);
+    AssertTrue('0-RTT possible',FClient.TLS.Resume(lTicket,lParams));
+    FClient.TLS.Start(FClient,QuicHexToBytes('0402bbbb'));
+    lHello:=nil;
+    for lIndex:=0 to High(FClient.Pending) do
+      lHello:=Concat(lHello,FClient.Pending[lIndex].Data);
+    FServer.TLS.Start(FServer,ServerParamBytes(1000));
+    FServer.TLS.ProvideData(qelInitial,lHello);
+    AssertTrue('First server accepts 0-RTT',Length(FServer.EarlyReadSecret)>0);
+    lReplay.TLS.Start(lReplay,ServerParamBytes(1000));
+    lReplay.TLS.ProvideData(qelInitial,lHello);
+    AssertEquals('Replayed 0-RTT refused',0,Length(lReplay.EarlyReadSecret));
+  finally
+    lReplay.Free;
     TearDown;
     lContext.Free;
   end;
@@ -827,11 +868,13 @@ begin
 end;
 
 
-procedure TTestQuicGnuTLSTLS.TestNoEarlyData;
+procedure TTestQuicGnuTLSTLS.TestExpiredEarlyTicket;
 
 var
   lServer, lClient: TQuicTLSConfig;
   lContext: TQuicTLSContext;
+  lReader: TQuicReader;
+  lWriter: TQuicWriter;
   lTicket, lParams: TBytes;
 
 begin
@@ -842,17 +885,39 @@ begin
   lContext:=ServerBackend.CreateContext(True,lServer);
   try
     lTicket:=FirstTicket(lContext,lClient);
+    lReader.InitBytes(lTicket);
+    lWriter.Init;
+    lWriter.WriteVarBytes(lReader.ReadVarBytes);
+    lWriter.WriteVarBytes(lReader.ReadVarBytes);
+    lWriter.WriteVarInt(1);
     FClient:=TTLSPeer.Create(ClientBackend,False,lClient);
     FServer:=TTLSPeer.CreateShared(lContext);
-    AssertFalse('GnuTLS does not offer 0-RTT',FClient.TLS.Resume(lTicket,lParams));
+    AssertFalse('No 0-RTT after the end of the 0-RTT period',FClient.TLS.Resume(lWriter.ToBytes,lParams));
     AssertEquals('No remembered parameters',0,Length(lParams));
     Exchange(QuicHexToBytes('0402bbbb'),ServerParamBytes(1000));
     AssertTrue('Resumed handshake complete',FClient.TLS.IsComplete);
-    AssertFalse('No early data on the client',FClient.TLS.EarlyDataAccepted);
     AssertFalse('No early data on the server',FServer.TLS.EarlyDataAccepted);
     AssertEquals('No early secret',0,Length(FClient.EarlyWriteSecret));
   finally
     TearDown;
+    lContext.Free;
+  end;
+end;
+
+
+procedure TTestQuicGnuTLSTLS.TestReplayKeys;
+
+var
+  lContext: TQuicGnuTLSContext;
+
+begin
+  lContext:=ServerBackend.CreateContext(True,ServerConfig) as TQuicGnuTLSContext;
+  try
+    AssertTrue('New key',lContext.AddReplayKey('a',1));
+    AssertTrue('Expired key forgotten',lContext.AddReplayKey('a',1));
+    AssertTrue('Other key',lContext.AddReplayKey('b',High(Int32)));
+    AssertFalse('Known key',lContext.AddReplayKey('b',High(Int32)));
+  finally
     lContext.Free;
   end;
 end;

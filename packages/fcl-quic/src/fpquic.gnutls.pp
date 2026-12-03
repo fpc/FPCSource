@@ -22,10 +22,11 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.SysUtils, System.Classes, Api.GnuTls, FpQuic.Consts, FpQuic.Buffers, FpQuic.Crypto, FpQuic.TLS;
+  System.SysUtils, System.Classes, System.SyncObjs, Api.GnuTls, FpQuic.Consts, FpQuic.Buffers, FpQuic.Crypto,
+  FpQuic.TLS;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  SysUtils, Classes, gnutls, FpQuic.Consts, FpQuic.Buffers, FpQuic.Crypto, FpQuic.TLS;
+  SysUtils, Classes, SyncObjs, gnutls, FpQuic.Consts, FpQuic.Buffers, FpQuic.Crypto, FpQuic.TLS;
 {$ENDIF FPC_DOTTEDUNITS}
 
 type
@@ -70,7 +71,8 @@ type
     function CreateHeaderProtection(aSuite: TQuicCipherSuite; const aKey: TBytes): TQuicHeaderProtection;
   end;
 
-  // GnuTLS credentials, priorities and session ticket key shared by all sessions of one endpoint role.
+  // GnuTLS credentials, priorities, session ticket key and 0-RTT anti-replay state shared by all sessions of one
+  // endpoint role.
   TQuicGnuTLSContext = class(TQuicTLSContext)
   private
     FCredentials: Tgnutls_certificate_credentials_t;
@@ -78,6 +80,13 @@ type
     FAlpnNames: array of AnsiString;
     FAlpn: array of Tgnutls_datum_t;
     FTicketKey: Tgnutls_datum_t;
+    FAntiReplay: Tgnutls_anti_replay_t;
+    FLock: TCriticalSection;
+    FReplayKeys: array of record
+      Key: AnsiString;
+      Expires: Int64;
+    end;
+    FEarlyParams: TBytes;
     procedure LoadCertificate;
     procedure LoadTrust;
   public
@@ -86,10 +95,14 @@ type
     destructor Destroy; override;
     // Creates a TQuicGnuTLSTLS session.
     function CreateSession: TQuicTLSSession; override;
+    // Records aKey until aExpires (Unix time) and forgets expired keys; False when aKey is recorded already.
+    function AddReplayKey(const aKey: AnsiString; aExpires: Int64): Boolean;
+    // True when the 0-RTT limits of the server transport parameters aParams equal those of the first parameters
+    // passed to this function.
+    function EarlyParamsMatch(const aParams: TBytes): Boolean;
   end;
 
-  // TLS 1.3 session using the GnuTLS QUIC handshake functions. 0-RTT is not supported: Resume resumes the session
-  // without early data.
+  // TLS 1.3 session using the GnuTLS QUIC handshake functions; 0-RTT needs GnuTLS 3.7.2 or later.
   TQuicGnuTLSTLS = class(TQuicTLSSession)
   private
     FContext: TQuicGnuTLSContext;
@@ -101,6 +114,8 @@ type
     FHavePeerParams: Boolean;
     FComplete: Boolean;
     FError: TObject;
+    FEarlyUntil: Int64;
+    procedure Setup(aEarly: Boolean);
     procedure Handshake;
     procedure RaiseError;
     procedure Abort(aError: Longint);
@@ -117,9 +132,9 @@ type
     function IsComplete: Boolean; override;
     // Negotiated application protocol.
     function NegotiatedAlpn: AnsiString; override;
-    // Resumes the session of a ticket received with TLSSessionTicket; always False, as 0-RTT is not supported.
+    // Resumes the session of a ticket received with TLSSessionTicket; True when 0-RTT data may be sent.
     function Resume(const aTicket: TBytes; out aPeerParams: TBytes): Boolean; override;
-    // Always False.
+    // True once the handshake completed with 0-RTT data accepted.
     function EarlyDataAccepted: Boolean; override;
   end;
 
@@ -145,9 +160,20 @@ function QuicInitGnuTLS(const aLibrary: String = ''): Boolean;
 
 implementation
 
+{$IFDEF FPC_DOTTEDUNITS}
+uses
+  System.DateUtils, FpQuic.TransportParams;
+{$ELSE FPC_DOTTEDUNITS}
+uses
+  DateUtils, FpQuic.TransportParams;
+{$ENDIF FPC_DOTTEDUNITS}
+
 const
-  GNUTLS_HOOK_POST = 1;
+  GNUTLS_HOOK_BOTH = -1;
+  GNUTLS_HOOK_PRE = 0;
+  TicketAgeMargin = 60;
   QUIC_TRANSPORT_PARAMETERS_EXT = $39;
+  EARLY_DATA_EXT = 42;
   MISSING_EXTENSION_ALERT = 109;
   AeadCiphers: array[TQuicCipherSuite] of Tgnutls_cipher_algorithm_t =
     (GNUTLS_CIPHER_AES_128_GCM,GNUTLS_CIPHER_AES_256_GCM,GNUTLS_CIPHER_CHACHA20_POLY1305);
@@ -191,20 +217,61 @@ begin
 end;
 
 
-// Maps the cipher of a negotiated TLS 1.3 session to a QUIC cipher suite; raises EQuicGnuTLS for other ciphers.
-function SuiteOf(aSession: Tgnutls_session_t): TQuicCipherSuite;
+// True when the loaded GnuTLS library has the functions needed for 0-RTT (GnuTLS 3.7.2 and later).
+function GnuTLSHasEarlyData: Boolean;
+
+begin
+  Result:=Assigned(gnutls_early_cipher_get) and Assigned(gnutls_anti_replay_set_add_function);
+end;
+
+
+// Current time in seconds since 1970, UTC.
+function UnixNow: Int64;
+
+begin
+  Result:=DateTimeToUnix(Now,False);
+end;
+
+
+// Maps a TLS 1.3 AEAD cipher to a QUIC cipher suite; raises EQuicGnuTLS for other ciphers.
+function SuiteOf(aCipher: Tgnutls_cipher_algorithm_t): TQuicCipherSuite;
 
 var
-  lCipher: Tgnutls_cipher_algorithm_t;
   lSuite: TQuicCipherSuite;
 
 begin
-  lCipher:=gnutls_cipher_get(aSession);
   for lSuite:=Low(TQuicCipherSuite) to High(TQuicCipherSuite) do
-    if AeadCiphers[lSuite]=lCipher then
+    if AeadCiphers[lSuite]=aCipher then
       Exit(lSuite);
-  raise EQuicGnuTLS.Create('Cipher suite '+String(AnsiString(gnutls_cipher_get_name(lCipher)))+
+  raise EQuicGnuTLS.Create('Cipher suite '+String(AnsiString(gnutls_cipher_get_name(aCipher)))+
     ' is not supported by QUIC');
+end;
+
+
+// Unix time until which the NewSessionTicket message body aMessage allows QUIC 0-RTT, or 0 when it does not.
+function TicketEarlyUntil(aMessage: Pgnutls_datum_t): Int64;
+
+var
+  lReader: TQuicReader;
+  lLifetime: Cardinal;
+  lType: Word;
+  lExtension: TBytes;
+
+begin
+  Result:=0;
+  lReader.Init(aMessage^.data,aMessage^.size);
+  lLifetime:=lReader.ReadUInt32;
+  lReader.Skip(4);
+  lReader.Skip(lReader.ReadByte);
+  lReader.Skip(lReader.ReadUInt16);
+  lReader.Skip(2);
+  while not lReader.EOF do
+    begin
+    lType:=lReader.ReadUInt16;
+    lExtension:=lReader.ReadBytes(lReader.ReadUInt16);
+    if (lType=EARLY_DATA_EXT) and (QuicBytesToHex(lExtension)='ffffffff') then
+      Result:=UnixNow+lLifetime-TicketAgeMargin;
+    end;
 end;
 
 
@@ -403,11 +470,22 @@ var
 begin
   lTLS:=SessionOf(aSession);
   try
-    lSuite:=SuiteOf(aSession);
-    if aWrite<>nil then
-      lTLS.FEvents.TLSSecret(QuicLevels[aLevel],True,lSuite,QuicBytesOf(aWrite,aSize));
-    if aRead<>nil then
-      lTLS.FEvents.TLSSecret(QuicLevels[aLevel],False,lSuite,QuicBytesOf(aRead,aSize));
+    if aLevel=GNUTLS_ENCRYPTION_LEVEL_EARLY then
+      begin
+      lSuite:=SuiteOf(gnutls_early_cipher_get(aSession));
+      if aWrite<>nil then
+        lTLS.FEvents.TLSEarlySecret(True,lSuite,QuicBytesOf(aWrite,aSize))
+      else
+        lTLS.FEvents.TLSEarlySecret(False,lSuite,QuicBytesOf(aRead,aSize));
+      end
+    else
+      begin
+      lSuite:=SuiteOf(gnutls_cipher_get(aSession));
+      if aWrite<>nil then
+        lTLS.FEvents.TLSSecret(QuicLevels[aLevel],True,lSuite,QuicBytesOf(aWrite,aSize));
+      if aRead<>nil then
+        lTLS.FEvents.TLSSecret(QuicLevels[aLevel],False,lSuite,QuicBytesOf(aRead,aSize));
+      end;
     Result:=0;
   except
     Result:=lTLS.Fail;
@@ -464,7 +542,8 @@ begin
 end;
 
 
-// GnuTLS client hook after a NewSessionTicket: passes the session with the server's transport parameters as a ticket.
+// GnuTLS client hook around a NewSessionTicket. Before: keeps the end of its 0-RTT period. After: passes the session,
+// the server's transport parameters and the end of the 0-RTT period as a ticket.
 function CbNewTicket(aSession: Tgnutls_session_t; aType: DWord; aPost: DWord; aIncoming: DWord;
   aMessage: Pgnutls_datum_t): Longint; cdecl;
 
@@ -478,15 +557,19 @@ begin
   Result:=0;
   lData:=Default(Tgnutls_datum_t);
   try
-    try
-      CheckGnuTLS(gnutls_session_get_data2(aSession,@lData),'Cannot export the session');
-      lWriter.Init;
-      lWriter.WriteVarBytes(QuicBytesOf(lData.data,lData.size));
-      lWriter.WriteVarBytes(lTLS.FPeerParams);
-      lTLS.FEvents.TLSSessionTicket(lWriter.ToBytes);
-    finally
-      gnutls_free(lData.data);
-    end;
+    if aPost=GNUTLS_HOOK_PRE then
+      lTLS.FEarlyUntil:=TicketEarlyUntil(aMessage)
+    else
+      try
+        CheckGnuTLS(gnutls_session_get_data2(aSession,@lData),'Cannot export the session');
+        lWriter.Init;
+        lWriter.WriteVarBytes(QuicBytesOf(lData.data,lData.size));
+        lWriter.WriteVarBytes(lTLS.FPeerParams);
+        lWriter.WriteVarInt(lTLS.FEarlyUntil);
+        lTLS.FEvents.TLSSessionTicket(lWriter.ToBytes);
+      finally
+        gnutls_free(lData.data);
+      end;
   except
     Result:=lTLS.Fail;
   end;
@@ -514,6 +597,21 @@ begin
 end;
 
 
+// GnuTLS anti-replay callback: records the key of a ClientHello with 0-RTT data; fails when it was recorded before.
+function CbAntiReplayAdd(aPtr: Pointer; aExpires: Ttime_t; aKey, aData: Pgnutls_datum_t): Longint; cdecl;
+
+var
+  lKey: AnsiString;
+
+begin
+  SetString(lKey,PAnsiChar(aKey^.data),aKey^.size);
+  if TQuicGnuTLSContext(aPtr).AddReplayKey(lKey,aExpires) then
+    Result:=0
+  else
+    Result:=GNUTLS_E_DB_ENTRY_EXISTS;
+end;
+
+
 { TQuicGnuTLSContext }
 
 constructor TQuicGnuTLSContext.Create(aIsServer: Boolean; const aConfig: TQuicTLSConfig);
@@ -524,6 +622,7 @@ var
 
 begin
   inherited Create(aIsServer,aConfig);
+  FLock:=TCriticalSection.Create;
   lPriority:='NORMAL:-VERS-ALL:+VERS-TLS1.3:-CIPHER-ALL:'+CipherPriorities(aConfig.CipherSuites)+
     ':%DISABLE_TLS13_COMPAT_MODE';
   CheckGnuTLS(gnutls_priority_init(@FPriority,PAnsiChar(lPriority),nil),'Invalid priorities');
@@ -539,6 +638,12 @@ begin
     begin
     LoadCertificate;
     CheckGnuTLS(gnutls_session_ticket_key_generate(@FTicketKey),'Cannot create the session ticket key');
+    if aConfig.EnableEarlyData and GnuTLSHasEarlyData then
+      begin
+      CheckGnuTLS(gnutls_anti_replay_init(@FAntiReplay),'Cannot create the anti-replay state');
+      gnutls_anti_replay_set_add_function(FAntiReplay,@CbAntiReplayAdd);
+      gnutls_anti_replay_set_ptr(FAntiReplay,Self);
+      end;
     end
   else if aConfig.VerifyPeer then
     LoadTrust;
@@ -583,6 +688,8 @@ end;
 destructor TQuicGnuTLSContext.Destroy;
 
 begin
+  if FAntiReplay<>nil then
+    gnutls_anti_replay_deinit(FAntiReplay);
   if FTicketKey.data<>nil then
     begin
     gnutls_memset(FTicketKey.data,0,FTicketKey.size);
@@ -592,6 +699,7 @@ begin
     gnutls_certificate_free_credentials(FCredentials);
   if FPriority<>nil then
     gnutls_priority_deinit(FPriority);
+  FLock.Free;
   inherited Destroy;
 end;
 
@@ -603,26 +711,81 @@ begin
 end;
 
 
+function TQuicGnuTLSContext.AddReplayKey(const aKey: AnsiString; aExpires: Int64): Boolean;
+
+var
+  lIndex: Integer;
+  lNow: Int64;
+
+begin
+  lNow:=UnixNow;
+  FLock.Enter;
+  try
+    for lIndex:=High(FReplayKeys) downto 0 do
+      if FReplayKeys[lIndex].Expires<lNow then
+        Delete(FReplayKeys,lIndex,1)
+      else if FReplayKeys[lIndex].Key=aKey then
+        Exit(False);
+    SetLength(FReplayKeys,Length(FReplayKeys)+1);
+    FReplayKeys[High(FReplayKeys)].Key:=aKey;
+    FReplayKeys[High(FReplayKeys)].Expires:=aExpires;
+    Result:=True;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+
+function TQuicGnuTLSContext.EarlyParamsMatch(const aParams: TBytes): Boolean;
+
+var
+  lFirst, lCurrent: TQuicTransportParams;
+
+begin
+  FLock.Enter;
+  try
+    if FEarlyParams=nil then
+      FEarlyParams:=aParams;
+    lFirst:=QuicDecodeTransportParams(FEarlyParams,True);
+    lCurrent:=QuicDecodeTransportParams(aParams,True);
+    Result:=QuicEarlyParamsCompatible(lFirst,lCurrent) and QuicEarlyParamsCompatible(lCurrent,lFirst);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+
 { TQuicGnuTLSTLS }
 
 constructor TQuicGnuTLSTLS.Create(aContext: TQuicGnuTLSContext);
+
+begin
+  FContext:=aContext;
+end;
+
+
+// Creates the GnuTLS session unless it exists; aEarly enables 0-RTT.
+procedure TQuicGnuTLSTLS.Setup(aEarly: Boolean);
 
 var
   lFlags: DWord;
 
 begin
-  FContext:=aContext;
-  if aContext.IsServer then
+  if FSession<>nil then
+    Exit;
+  if FContext.IsServer then
     lFlags:=GNUTLS_SERVER
   else
     lFlags:=GNUTLS_CLIENT;
+  if aEarly then
+    lFlags:=lFlags or GNUTLS_ENABLE_EARLY_DATA or GNUTLS_NO_END_OF_EARLY_DATA;
   CheckGnuTLS(gnutls_init(@FSession,lFlags),'Cannot create a session');
   gnutls_session_set_ptr(FSession,Self);
-  CheckGnuTLS(gnutls_priority_set(FSession,aContext.FPriority),'Cannot set the priorities');
-  CheckGnuTLS(gnutls_credentials_set(FSession,GNUTLS_CRD_CERTIFICATE,aContext.FCredentials),
+  CheckGnuTLS(gnutls_priority_set(FSession,FContext.FPriority),'Cannot set the priorities');
+  CheckGnuTLS(gnutls_credentials_set(FSession,GNUTLS_CRD_CERTIFICATE,FContext.FCredentials),
     'Cannot set the credentials');
-  if Length(aContext.FAlpn)>0 then
-    CheckGnuTLS(gnutls_alpn_set_protocols(FSession,@aContext.FAlpn[0],Length(aContext.FAlpn),
+  if Length(FContext.FAlpn)>0 then
+    CheckGnuTLS(gnutls_alpn_set_protocols(FSession,@FContext.FAlpn[0],Length(FContext.FAlpn),
       GNUTLS_ALPN_MANDATORY or GNUTLS_ALPN_SERVER_PRECEDENCE),'Cannot set the application protocols');
   gnutls_handshake_set_read_function(FSession,@CbHandshakeRead);
   gnutls_handshake_set_secret_function(FSession,@CbSecret);
@@ -631,18 +794,25 @@ begin
     GNUTLS_EXT_TLS,@CbParamsRecv,@CbParamsSend,nil,nil,nil,
     GNUTLS_EXT_FLAG_TLS or GNUTLS_EXT_FLAG_CLIENT_HELLO or GNUTLS_EXT_FLAG_EE),
     'Cannot register the transport parameters extension');
-  if aContext.Config.KeyLogFile<>'' then
+  if FContext.Config.KeyLogFile<>'' then
     gnutls_session_set_keylog_function(FSession,@CbKeyLog);
-  if aContext.IsServer then
-    CheckGnuTLS(gnutls_session_ticket_enable_server(FSession,@aContext.FTicketKey),'Cannot enable session tickets')
+  if FContext.IsServer then
+    begin
+    CheckGnuTLS(gnutls_session_ticket_enable_server(FSession,@FContext.FTicketKey),'Cannot enable session tickets');
+    if aEarly then
+      begin
+      CheckGnuTLS(gnutls_record_set_max_early_data_size(FSession,$FFFFFFFF),'Cannot enable 0-RTT');
+      gnutls_anti_replay_enable(FSession,FContext.FAntiReplay);
+      end;
+    end
   else
     begin
-    gnutls_handshake_set_hook_function(FSession,GNUTLS_HANDSHAKE_NEW_SESSION_TICKET,GNUTLS_HOOK_POST,@CbNewTicket);
-    FServerName:=aContext.Config.ServerName;
+    gnutls_handshake_set_hook_function(FSession,GNUTLS_HANDSHAKE_NEW_SESSION_TICKET,GNUTLS_HOOK_BOTH,@CbNewTicket);
+    FServerName:=FContext.Config.ServerName;
     if FServerName<>'' then
       CheckGnuTLS(gnutls_server_name_set(FSession,GNUTLS_NAME_DNS,PAnsiChar(FServerName),Length(FServerName)),
         'Invalid server name');
-    if aContext.Config.VerifyPeer then
+    if FContext.Config.VerifyPeer then
       gnutls_session_set_verify_cert(FSession,PAnsiChar(FServerName),0);
     end;
 end;
@@ -717,8 +887,13 @@ procedure TQuicGnuTLSTLS.Start(const aEvents: IQuicTLSEvents; const aTransportPa
 begin
   FEvents:=aEvents;
   FParams:=aTransportParams;
-  if not FContext.IsServer then
+  if FContext.IsServer then
+    Setup((FContext.FAntiReplay<>nil) and FContext.EarlyParamsMatch(aTransportParams))
+  else
+    begin
+    Setup(False);
     Handshake;
+    end;
 end;
 
 
@@ -760,26 +935,33 @@ function TQuicGnuTLSTLS.Resume(const aTicket: TBytes; out aPeerParams: TBytes): 
 
 var
   lReader: TQuicReader;
-  lData: TBytes;
+  lData, lParams: TBytes;
+  lEarlyUntil: QWord;
 
 begin
   aPeerParams:=nil;
-  Result:=False;
   try
     lReader.InitBytes(aTicket);
     lData:=lReader.ReadVarBytes;
+    lParams:=lReader.ReadVarBytes;
+    lEarlyUntil:=lReader.ReadVarInt;
   except
     on EQuicError do
-      Exit;
+      Exit(False);
   end;
-  gnutls_session_set_data(FSession,PByte(lData),Length(lData));
+  Result:=FContext.Config.EnableEarlyData and GnuTLSHasEarlyData and (Int64(lEarlyUntil)>UnixNow);
+  Setup(Result);
+  if gnutls_session_set_data(FSession,PByte(lData),Length(lData))<0 then
+    Exit(False);
+  if Result then
+    aPeerParams:=lParams;
 end;
 
 
 function TQuicGnuTLSTLS.EarlyDataAccepted: Boolean;
 
 begin
-  Result:=False;
+  Result:=(FSession<>nil) and ((gnutls_session_get_flags(FSession) and GNUTLS_SFLAGS_EARLY_DATA)<>0);
 end;
 
 
