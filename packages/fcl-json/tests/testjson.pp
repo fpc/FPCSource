@@ -24,7 +24,7 @@ uses
   {$ifdef wasi}
   unicodeducet, fpwidestring,
   {$endif}
-  Classes, testjsondata, testjsonparser, testjsonrtti, testjsonrttimap, consoletestrunner, testjsonreader;
+  Classes, testjsondata, testjsonparser, testjsonrtti, testjsonrttimap, testjsonrttilist, consoletestrunner, testjsonreader;
 
 type
   { TLazTestRunner }

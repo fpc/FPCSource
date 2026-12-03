@@ -99,6 +99,100 @@ Type
   end;
   TJSONPropertyConverterClass = Class of TJSONPropertyConverter;
 
+  { TJSONListManipulator }
+
+  TJSONListManipulator = Class
+  Public
+    // Number of items in aList
+    Function Count(aList : TObject) : Integer; virtual; abstract;
+    // Item aIndex of aList
+    Function GetItem(aList : TObject; aIndex : Integer) : TObject; virtual; abstract;
+    // Append aItem to aList
+    Procedure AddItem(aList, aItem : TObject); virtual; abstract;
+    // Remove all items from aList
+    Procedure Clear(aList : TObject); virtual; abstract;
+    // Class of the items of aList, Nil if unknown
+    Function ItemClass(aList : TObject) : TClass; virtual;
+    // New item of class aClass for aList, Nil if this manipulator cannot create it
+    Function CreateItem(aList : TObject; aClass : TClass) : TObject; virtual;
+    // True if Clear frees the items of aList
+    Function OwnsItems(aList : TObject) : Boolean; virtual;
+  end;
+
+  { TJSONObjectListManipulator }
+
+  TJSONObjectListManipulator = Class(TJSONListManipulator)
+  Public
+    // Number of items in the TObjectList aList
+    Function Count(aList : TObject) : Integer; override;
+    // Item aIndex of the TObjectList aList
+    Function GetItem(aList : TObject; aIndex : Integer) : TObject; override;
+    // Append aItem to the TObjectList aList
+    Procedure AddItem(aList, aItem : TObject); override;
+    // Remove all items from the TObjectList aList
+    Procedure Clear(aList : TObject); override;
+    // OwnsObjects of the TObjectList aList
+    Function OwnsItems(aList : TObject) : Boolean; override;
+  end;
+
+  { TJSONFPObjectListManipulator }
+
+  TJSONFPObjectListManipulator = Class(TJSONListManipulator)
+  Public
+    // Number of items in the TFPObjectList aList
+    Function Count(aList : TObject) : Integer; override;
+    // Item aIndex of the TFPObjectList aList
+    Function GetItem(aList : TObject; aIndex : Integer) : TObject; override;
+    // Append aItem to the TFPObjectList aList
+    Procedure AddItem(aList, aItem : TObject); override;
+    // Remove all items from the TFPObjectList aList
+    Procedure Clear(aList : TObject); override;
+    // OwnsObjects of the TFPObjectList aList
+    Function OwnsItems(aList : TObject) : Boolean; override;
+  end;
+
+  { TJSONGObjectListManipulator }
+
+  // Manipulator for any list class TList with Add, Count, Items[] and Clear, holding TItem instances.
+  // OwnsItems returns True: override it for lists that do not free their items.
+  generic TJSONGObjectListManipulator<TList; TItem : class> = Class(TJSONListManipulator)
+  Public
+    // Number of items in aList
+    Function Count(aList : TObject) : Integer; override;
+    // Item aIndex of aList
+    Function GetItem(aList : TObject; aIndex : Integer) : TObject; override;
+    // Append aItem to aList
+    Procedure AddItem(aList, aItem : TObject); override;
+    // Remove all items from aList
+    Procedure Clear(aList : TObject); override;
+    // TItem
+    Function ItemClass(aList : TObject) : TClass; override;
+    // TItem.Create when aClass is Nil or TItem
+    Function CreateItem(aList : TObject; aClass : TClass) : TObject; override;
+    // True
+    Function OwnsItems(aList : TObject) : Boolean; override;
+  end;
+
+  { TJSONListDef }
+
+  TJSONListDef = Class
+  Private
+    FItemClass: TClass;
+    FListClass: TClass;
+    FManipulator: TJSONListManipulator;
+  Public
+    // Creates a definition; it owns aManipulator.
+    Constructor Create(aListClass : TClass; aManipulator : TJSONListManipulator; aItemClass : TClass);
+    // Frees the manipulator
+    Destructor Destroy; override;
+    // Registered list class
+    Property ListClass : TClass Read FListClass;
+    // Manipulator for lists of ListClass and its descendants
+    Property Manipulator : TJSONListManipulator Read FManipulator;
+    // Class of new items when destreaming, Nil if not registered
+    Property ItemClass : TClass Read FItemClass;
+  end;
+
   { TJSONMapSettings }
 
   TJSONMapSettings = Class
@@ -133,6 +227,7 @@ Type
     FDateTimeKind: TJSONDateTimeKind;
     FDirection: TJSONMapDirection;
     FHasJSONName: Boolean;
+    FItemClass: TClass;
     FJSONName: TJSONStringType;
     FOnDestream: TJSONDestreamPropertyHandler;
     FOnStream: TJSONStreamPropertyHandler;
@@ -147,6 +242,7 @@ Type
     function GetKind: TTypeKind;
     procedure SetConverter(aValue: TJSONPropertyConverterClass);
     procedure SetDirection(aValue: TJSONMapDirection);
+    procedure SetItemClass(aValue: TClass);
     procedure SetJSONName(const aValue: TJSONStringType);
     procedure SetOnDestream(aValue: TJSONDestreamPropertyHandler);
     procedure SetOnStream(aValue: TJSONStreamPropertyHandler);
@@ -178,6 +274,8 @@ Type
     Property OnStream : TJSONStreamPropertyHandler Read FOnStream Write SetOnStream;
     // Handler storing the JSON value
     Property OnDestream : TJSONDestreamPropertyHandler Read FOnDestream Write SetOnDestream;
+    // Class of the items created when destreaming a list property, Nil to use the list registration
+    Property ItemClass : TClass Read FItemClass Write SetItemClass;
     // Name written when streaming; set when the class map is frozen
     Property StreamName : TJSONStringType Read FStreamName;
   end;
@@ -260,11 +358,15 @@ Type
   Private
     FDateTimeFormat: TJSONStringType;
     FDestreamOptions: TJSONDestreamOptions;
+    FListDefs: TFPList;
+    FListTable: TObject;
     FLock: TRTLCriticalSection;
     FRetired: TFPList;
     FStreamOptions: TJSONStreamOptions;
     FTable: TJSONClassMapTable;
     procedure Rebuild(aRemove : TClass; aMode : TRebuildMode; aAdd : TJSONClassMap);
+    procedure PublishListTable(aTable : TObject);
+    function IndexOfListDef(aListClass : TClass) : Integer;
     procedure SetDateTimeFormat(const aValue: TJSONStringType);
     procedure SetDestreamOptions(aValue: TJSONDestreamOptions);
     procedure SetStreamOptions(aValue: TJSONStreamOptions);
@@ -286,8 +388,15 @@ Type
     Function FindClassMap(aClass : TClass) : TJSONClassMap;
     // Map of aClass, registered with the default settings if there is none
     Function GetClassMap(aClass : TClass) : TJSONClassMap;
-    // Remove all maps
+    // Remove all maps. List registrations are kept.
     Procedure Clear;
+    // Use aManipulator for lists of class aListClass and its descendants, replacing an earlier registration.
+    // The mapping owns aManipulator. aItemClass is the class of new items when destreaming.
+    Function RegisterListClass(aListClass : TClass; aManipulator : TJSONListManipulator; aItemClass : TClass = Nil) : TJSONListDef;
+    // Remove the registration of aListClass
+    Procedure UnregisterListClass(aListClass : TClass);
+    // Definition for aClass or its nearest registered ancestor, Nil if aClass is no registered list
+    Function FindListDef(aClass : TClass) : TJSONListDef;
     // Default stream options for new maps. Setting it removes the automatically created maps.
     Property StreamOptions : TJSONStreamOptions Read FStreamOptions Write SetStreamOptions;
     // Default destream options for new maps. Setting it removes the automatically created maps.
@@ -385,6 +494,8 @@ Type
     function StreamCollection(Const ACollection: TCollection): TJSONArray;
     // Stream an objectlist - always returns an array
     function StreamObjectList(Const AnObjectList: TObjectList): TJSONArray;
+    // Stream the items of aList with aManipulator - always returns an array. Nil items become null.
+    function StreamList(Const aList: TObject; aManipulator : TJSONListManipulator): TJSONArray;
     // Stream a List - always returns an array
     function StreamTList(Const AList: TList): TJSONArray;
     // Stream a TStrings instance as an array
@@ -467,6 +578,8 @@ Type
     function JSONToEnumValue(aTypeInfo : PTypeInfo; aData : TJSONData; const aName : String) : Integer;
     function JSONToSetElements(aTypeInfo : PTypeInfo; aData : TJSONArray; const aName : String) : TBytes;
     procedure FreeArrayObjects(aArray : Pointer; aTypeInfo : PTypeInfo);
+    // Empty aList; its items are freed first when jdoFreeReplacedObjects is set and the list does not own them.
+    procedure ClearList(aList : TObject; aDef : TJSONListDef);
     // Replace aArray of type aTypeInfo with the values in aData (array or null).
     procedure DestreamDynArray(aInstance : TObject; aPropInfo : PPropInfo; var aArray : Pointer; aTypeInfo : PTypeInfo; aData : TJSONData); virtual;
     // Store aData as a value of type aTypeInfo at aElement.
@@ -491,8 +604,13 @@ Type
     // Convert JSON array/object/string to TStrings
     Procedure JSONToStrings(Const JSON : TJSONStringType; AStrings : TSTrings);
     Procedure JSONToStrings(Const JSON : TJSONData; AStrings : TSTrings);
-    // Convert JSON array or { "Objects": [] } to a TObjectList. Elements are created with OnGetObject.
+    // Convert JSON array or { "Objects": [] } to a TObjectList. See JSONToList for the creation of items.
     Procedure JSONToObjectList(Const JSON : TJSONData; aList : TObjectList; aPropInfo : PPropInfo = Nil);
+    // Convert JSON array or { "Objects": [] } to the registered list aList.
+    // Items are created by OnGetObject, as TComponent owned by aOwner, or by the list manipulator.
+    // Their class is the ItemClass of the property map, of the list registration or of the manipulator.
+    // Null elements add Nil.
+    Procedure JSONToList(Const JSON : TJSONData; aList : TObject; aDef : TJSONListDef; aPropInfo : PPropInfo = Nil; aOwner : TObject = Nil);
     // Convert JSON data to a variant. Supports simple data types and arrays.
     Function JSONToVariant(Data: TJSONData): Variant;
     Function JSONToVariant(Data: TJSONStringType): Variant;
@@ -557,6 +675,9 @@ ResourceString
   SErrUnsupportedObjectListItemType = 'Array element %d is not a valid type for an object list item: "%s"';
   SErrClassMapFrozen = 'The class map of "%s" is frozen and cannot be changed';
   SErrClassMapRegistered = 'The class map of "%s" is already registered';
+  SErrNeedListClass = 'A list class is needed to register a list manipulator';
+  SErrNeedManipulator = 'A manipulator is needed to register list class "%s"';
+  SErrNoItemClass = 'Cannot determine the item class for list "%s"';
 
 { TStreamChildrenHelper }
 
@@ -805,6 +926,264 @@ begin
 end;
 
 
+Type
+
+  { TJSONListTable }
+
+  // Immutable lookup of list classes: aClass with the definition found for it, Nil if it is no list.
+  TJSONListSlot = record
+    Key : TClass;
+    Def : TJSONListDef;
+  end;
+
+  TJSONListTable = Class
+  Private
+    FCount : Integer;
+    FSlots : Array of TJSONListSlot;
+  Public
+    // Creates a table with room for aCount entries
+    Constructor Create(aCount : Integer);
+    // True if aClass is in the table; aDef is its definition
+    Function Find(aClass : TClass; out aDef : TJSONListDef) : Boolean;
+    // Add aClass with definition aDef; aClass must not be in the table yet
+    Procedure Add(aClass : TClass; aDef : TJSONListDef);
+    // Copy with room for one more entry
+    Function Copy : TJSONListTable;
+    // Number of entries
+    Property Count : Integer Read FCount;
+  end;
+
+
+{ TJSONListTable }
+
+constructor TJSONListTable.Create(aCount: Integer);
+
+begin
+  SetLength(FSlots,TableSize(aCount));
+end;
+
+
+function TJSONListTable.Find(aClass: TClass; out aDef: TJSONListDef): Boolean;
+
+Var
+  lMask,I : Integer;
+
+begin
+  lMask:=Length(FSlots)-1;
+  I:=(PtrUInt(aClass) shr 4) and lMask;
+  While (FSlots[I].Key<>Nil) do
+    begin
+    if FSlots[I].Key=aClass then
+      begin
+      aDef:=FSlots[I].Def;
+      Exit(True);
+      end;
+    I:=(I+1) and lMask;
+    end;
+  aDef:=Nil;
+  Result:=False;
+end;
+
+
+procedure TJSONListTable.Add(aClass: TClass; aDef: TJSONListDef);
+
+Var
+  lMask,I : Integer;
+
+begin
+  lMask:=Length(FSlots)-1;
+  I:=(PtrUInt(aClass) shr 4) and lMask;
+  While (FSlots[I].Key<>Nil) do
+    I:=(I+1) and lMask;
+  FSlots[I].Key:=aClass;
+  FSlots[I].Def:=aDef;
+  Inc(FCount);
+end;
+
+
+function TJSONListTable.Copy: TJSONListTable;
+
+Var
+  I : Integer;
+
+begin
+  Result:=TJSONListTable.Create(FCount+1);
+  For I:=0 to Length(FSlots)-1 do
+    if FSlots[I].Key<>Nil then
+      Result.Add(FSlots[I].Key,FSlots[I].Def);
+end;
+
+
+{ TJSONListManipulator }
+
+function TJSONListManipulator.ItemClass(aList: TObject): TClass;
+
+begin
+  Result:=Nil;
+end;
+
+
+function TJSONListManipulator.CreateItem(aList: TObject; aClass: TClass): TObject;
+
+begin
+  Result:=Nil;
+end;
+
+
+function TJSONListManipulator.OwnsItems(aList: TObject): Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+{ TJSONObjectListManipulator }
+
+function TJSONObjectListManipulator.Count(aList: TObject): Integer;
+
+begin
+  Result:=TObjectList(aList).Count;
+end;
+
+
+function TJSONObjectListManipulator.GetItem(aList: TObject; aIndex: Integer): TObject;
+
+begin
+  Result:=TObjectList(aList).Items[aIndex];
+end;
+
+
+procedure TJSONObjectListManipulator.AddItem(aList, aItem: TObject);
+
+begin
+  TObjectList(aList).Add(aItem);
+end;
+
+
+procedure TJSONObjectListManipulator.Clear(aList: TObject);
+
+begin
+  TObjectList(aList).Clear;
+end;
+
+
+function TJSONObjectListManipulator.OwnsItems(aList: TObject): Boolean;
+
+begin
+  Result:=TObjectList(aList).OwnsObjects;
+end;
+
+
+{ TJSONFPObjectListManipulator }
+
+function TJSONFPObjectListManipulator.Count(aList: TObject): Integer;
+
+begin
+  Result:=TFPObjectList(aList).Count;
+end;
+
+
+function TJSONFPObjectListManipulator.GetItem(aList: TObject; aIndex: Integer): TObject;
+
+begin
+  Result:=TFPObjectList(aList).Items[aIndex];
+end;
+
+
+procedure TJSONFPObjectListManipulator.AddItem(aList, aItem: TObject);
+
+begin
+  TFPObjectList(aList).Add(aItem);
+end;
+
+
+procedure TJSONFPObjectListManipulator.Clear(aList: TObject);
+
+begin
+  TFPObjectList(aList).Clear;
+end;
+
+
+function TJSONFPObjectListManipulator.OwnsItems(aList: TObject): Boolean;
+
+begin
+  Result:=TFPObjectList(aList).OwnsObjects;
+end;
+
+
+{ TJSONGObjectListManipulator }
+
+function TJSONGObjectListManipulator.Count(aList: TObject): Integer;
+
+begin
+  Result:=TList(aList).Count;
+end;
+
+
+function TJSONGObjectListManipulator.GetItem(aList: TObject; aIndex: Integer): TObject;
+
+begin
+  Result:=TList(aList).Items[aIndex];
+end;
+
+
+procedure TJSONGObjectListManipulator.AddItem(aList, aItem: TObject);
+
+begin
+  TList(aList).Add(TItem(aItem));
+end;
+
+
+procedure TJSONGObjectListManipulator.Clear(aList: TObject);
+
+begin
+  TList(aList).Clear;
+end;
+
+
+function TJSONGObjectListManipulator.ItemClass(aList: TObject): TClass;
+
+begin
+  Result:=TItem;
+end;
+
+
+function TJSONGObjectListManipulator.CreateItem(aList: TObject; aClass: TClass): TObject;
+
+begin
+  if (aClass=Nil) or (aClass=TClass(TItem)) then
+    Result:=TItem.Create
+  else
+    Result:=Nil;
+end;
+
+
+function TJSONGObjectListManipulator.OwnsItems(aList: TObject): Boolean;
+
+begin
+  Result:=True;
+end;
+
+
+{ TJSONListDef }
+
+constructor TJSONListDef.Create(aListClass: TClass; aManipulator: TJSONListManipulator; aItemClass: TClass);
+
+begin
+  FListClass:=aListClass;
+  FManipulator:=aManipulator;
+  FItemClass:=aItemClass;
+end;
+
+
+destructor TJSONListDef.Destroy;
+
+begin
+  FreeAndNil(FManipulator);
+  inherited Destroy;
+end;
+
+
 { TJSONPropertyConverter }
 
 class function TJSONPropertyConverter.StreamValue(aStreamer: TJSONStreamer; aObject: TObject; aEntry: TJSONPropertyMap): TJSONData;
@@ -909,6 +1288,14 @@ begin
 end;
 
 
+procedure TJSONPropertyMap.SetItemClass(aValue: TClass);
+
+begin
+  CheckWritable;
+  FItemClass:=aValue;
+end;
+
+
 procedure TJSONPropertyMap.SetJSONName(const aValue: TJSONStringType);
 
 begin
@@ -977,6 +1364,7 @@ begin
   FConverter:=aSource.FConverter;
   FOnStream:=aSource.FOnStream;
   FOnDestream:=aSource.FOnDestream;
+  FItemClass:=aSource.FItemClass;
 end;
 
 
@@ -1252,6 +1640,8 @@ begin
   InitCriticalSection(FLock);
   FRetired:=TFPList.Create;
   FTable:=TJSONClassMapTable.Create(0);
+  FListDefs:=TFPList.Create;
+  FListTable:=TJSONListTable.Create(0);
 end;
 
 
@@ -1263,6 +1653,10 @@ Var
 begin
   FTable.FreeMaps;
   FTable.Free;
+  For I:=0 to FListDefs.Count-1 do
+    TObject(FListDefs[I]).Free;
+  FListDefs.Free;
+  FListTable.Free;
   For I:=0 to FRetired.Count-1 do
     TObject(FRetired[I]).Free;
   FRetired.Free;
@@ -1448,6 +1842,109 @@ begin
 end;
 
 
+procedure TJSONMapping.PublishListTable(aTable: TObject);
+
+begin
+  FRetired.Add(FListTable);
+  WriteBarrier;
+  FListTable:=aTable;
+end;
+
+
+function TJSONMapping.IndexOfListDef(aListClass: TClass): Integer;
+
+begin
+  Result:=FListDefs.Count-1;
+  While (Result>=0) and (TJSONListDef(FListDefs[Result]).ListClass<>aListClass) do
+    Dec(Result);
+end;
+
+
+function TJSONMapping.RegisterListClass(aListClass: TClass; aManipulator: TJSONListManipulator; aItemClass: TClass): TJSONListDef;
+
+Var
+  lIndex : Integer;
+
+begin
+  if aListClass=Nil then
+    begin
+    aManipulator.Free;
+    Raise EJSONRTTI.Create(SErrNeedListClass);
+    end;
+  if aManipulator=Nil then
+    Raise EJSONRTTI.CreateFmt(SErrNeedManipulator,[aListClass.ClassName]);
+  Result:=TJSONListDef.Create(aListClass,aManipulator,aItemClass);
+  EnterCriticalSection(FLock);
+  try
+    lIndex:=IndexOfListDef(aListClass);
+    if lIndex>=0 then
+      begin
+      FRetired.Add(FListDefs[lIndex]);
+      FListDefs.Delete(lIndex);
+      end;
+    FListDefs.Add(Result);
+    PublishListTable(TJSONListTable.Create(0));
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+
+procedure TJSONMapping.UnregisterListClass(aListClass: TClass);
+
+Var
+  lIndex : Integer;
+
+begin
+  EnterCriticalSection(FLock);
+  try
+    lIndex:=IndexOfListDef(aListClass);
+    if lIndex<0 then
+      Exit;
+    FRetired.Add(FListDefs[lIndex]);
+    FListDefs.Delete(lIndex);
+    PublishListTable(TJSONListTable.Create(0));
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+
+function TJSONMapping.FindListDef(aClass: TClass): TJSONListDef;
+
+Var
+  lTable,lNew : TJSONListTable;
+  lClass : TClass;
+  lIndex : Integer;
+
+begin
+  lTable:=TJSONListTable(FListTable);
+  ReadDependencyBarrier;
+  if lTable.Find(aClass,Result) then
+    Exit;
+  EnterCriticalSection(FLock);
+  try
+    lTable:=TJSONListTable(FListTable);
+    if lTable.Find(aClass,Result) then
+      Exit;
+    lClass:=aClass;
+    lIndex:=-1;
+    While (lClass<>Nil) and (lIndex<0) do
+      begin
+      lIndex:=IndexOfListDef(lClass);
+      lClass:=lClass.ClassParent;
+      end;
+    if lIndex>=0 then
+      Result:=TJSONListDef(FListDefs[lIndex]);
+    lNew:=lTable.Copy;
+    lNew.Add(aClass,Result);
+    PublishListTable(lNew);
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+
 { TJSONDeStreamer }
 
 function TJSONDeStreamer.ObjectFromString(const JSON: TJSONStringType): TJSONData;
@@ -1476,6 +1973,7 @@ procedure TJSONDeStreamer.JSONToObject(const JSON: TJSONStringType;
 
 Var
   D : TJSONData;
+  lListDef : TJSONListDef;
 
 begin
   D:=ObjectFromString(JSON);
@@ -1488,12 +1986,13 @@ begin
       JSONToObject(D as TJSONObject,AObject)
     else if D.JSONType=jtArray then
       begin
+      lListDef:=JSONMapping.FindListDef(AObject.ClassType);
       If AObject is TStrings then
         JSONToStrings(D,AObject as TSTrings)
       else if AObject is TCollection then
         JSONTOCollection(D,AObject as TCollection)
-      else if AObject is TObjectList then
-        JSONToObjectList(D,TObjectList(AObject))
+      else if Assigned(lListDef) then
+        JSONToList(D,AObject,lListDef)
       else
         Error(SErrUnsupportedArrayType,[AObject.ClassName])
       end
@@ -1555,15 +2054,19 @@ procedure TJSONDeStreamer.DeStreamClassProperty(AObject : TObject;PropInfo : PPr
 
 Var
   O : TObject;
+  lListDef : TJSONListDef;
 
 begin
   O:=GetObjectProp(AObject,PropInfo);
+  lListDef:=Nil;
+  if Assigned(O) and not ((O is TStrings) or (O is TCollection)) then
+    lListDef:=JSONMapping.FindListDef(O.ClassType);
   If O is TStrings then
     JSONToStrings(PropData,O as TStrings)
   else if (O is TCollection) then
     JSONToCollection(PropData,O as TCollection)
-  else if (O is TObjectList) then
-    JSONToObjectList(PropData,TObjectList(O),PropInfo)
+  else if Assigned(lListDef) then
+    JSONToList(PropData,O,lListDef,PropInfo,AObject)
   else
     begin
     If (O=Nil) then
@@ -1883,6 +2386,7 @@ Var
   PI : PPropInfo;
   TI : PTypeInfo;
   lObj : TObject;
+  lListDef : TJSONListDef;
 
 begin
   PI:=PropInfo;
@@ -1919,12 +2423,15 @@ begin
     tkClass:
       begin
       lObj:=GetObjectProp(AObject,PI);
+      lListDef:=Nil;
+      if Assigned(lObj) and not ((lObj is TStrings) or (lObj is TCollection)) then
+        lListDef:=JSONMapping.FindListDef(lObj.ClassType);
       if lObj is TStrings then
         TStrings(lObj).Clear
       else if lObj is TCollection then
         TCollection(lObj).Clear
-      else if lObj is TObjectList then
-        TObjectList(lObj).Clear
+      else if Assigned(lListDef) then
+        ClearList(lObj,lListDef)
       else if Assigned(PI^.SetProc) then
         begin
         SetObjectProp(AObject,PI,Nil);
@@ -2076,17 +2583,22 @@ procedure TJSONDeStreamer.JSONToObject(const JSON: TJSONObject; AObject: TObject
 Var
   lMap : TJSONClassMap;
   lSaved : TJSONMapSettings;
+  lListDef : TJSONListDef;
 
 begin
   EnterObject;
   try
     DoBeforeReadObject(JSON, AObject);
+    if (AObject is TStrings) or (AObject is TCollection) then
+      lListDef:=Nil
+    else
+      lListDef:=JSONMapping.FindListDef(AObject.ClassType);
     If (AObject is TStrings) then
       JSONToStrings(JSON,AObject as TStrings)
     else If (AObject is TCollection) then
       JSONToCollection(JSON, AObject as TCollection)
-    else If (AObject is TObjectList) then
-      JSONToObjectList(JSON, TObjectList(AObject))
+    else If Assigned(lListDef) then
+      JSONToList(JSON,AObject,lListDef)
     else
       begin
       lMap:=GetClassMap(AObject.ClassType);
@@ -2410,9 +2922,49 @@ end;
 procedure TJSONDeStreamer.JSONToObjectList(const JSON: TJSONData; aList: TObjectList; aPropInfo: PPropInfo);
 
 Var
+  lListDef : TJSONListDef;
+  lOwnDef : TJSONListDef;
+
+begin
+  lListDef:=JSONMapping.FindListDef(aList.ClassType);
+  if Assigned(lListDef) then
+    JSONToList(JSON,aList,lListDef,aPropInfo)
+  else
+    begin
+    lOwnDef:=TJSONListDef.Create(TObjectList,TJSONObjectListManipulator.Create,Nil);
+    try
+      JSONToList(JSON,aList,lOwnDef,aPropInfo);
+    finally
+      lOwnDef.Free;
+    end;
+    end;
+end;
+
+
+procedure TJSONDeStreamer.ClearList(aList: TObject; aDef: TJSONListDef);
+
+Var
+  I : Integer;
+  lManipulator : TJSONListManipulator;
+
+begin
+  lManipulator:=aDef.Manipulator;
+  if (jdoFreeReplacedObjects in ActiveOptions) and not lManipulator.OwnsItems(aList) then
+    For I:=0 to lManipulator.Count(aList)-1 do
+      lManipulator.GetItem(aList,I).Free;
+  lManipulator.Clear(aList);
+end;
+
+
+procedure TJSONDeStreamer.JSONToList(const JSON: TJSONData; aList: TObject; aDef: TJSONListDef; aPropInfo: PPropInfo;
+  aOwner: TObject);
+
+Var
   I : Integer;
   lArray : TJSONArray;
   lObj : TObject;
+  lClass : TClass;
+  lManipulator : TJSONListManipulator;
 
 begin
   lArray:=Nil;
@@ -2428,15 +2980,41 @@ begin
   else
     Error(SErrUnsupportedObjectListType,[JSONTypeName(JSON.JSONType)]);
   end;
-  aList.Clear;
+  lManipulator:=aDef.Manipulator;
+  lClass:=Nil;
+  if (ActiveSettings is TJSONPropertyMap) and (TJSONPropertyMap(ActiveSettings).PropInfo=aPropInfo) then
+    lClass:=TJSONPropertyMap(ActiveSettings).ItemClass;
+  if lClass=Nil then
+    lClass:=aDef.ItemClass;
+  if lClass=Nil then
+    lClass:=lManipulator.ItemClass(aList);
+  ClearList(aList,aDef);
   For I:=0 to lArray.Count-1 do
     begin
-    if lArray.Types[I]<>jtObject then
+    Case lArray.Types[I] of
+      jtNull:
+        begin
+        lManipulator.AddItem(aList,Nil);
+        Continue;
+        end;
+      jtObject: ;
+    else
       Error(SErrUnsupportedObjectListItemType,[I,JSONTypeName(lArray.Types[I])]);
-    lObj:=CreateObject(aList,aPropInfo,Nil,'',lArray.Objects[I]);
+    end;
+    lObj:=CreateObject(aList,aPropInfo,lClass,'',lArray.Objects[I]);
+    if (lObj=Nil) and Assigned(lClass) and lClass.InheritsFrom(TComponent) then
+      if aOwner is TComponent then
+        lObj:=TComponentClass(lClass).Create(TComponent(aOwner))
+      else
+        lObj:=TComponentClass(lClass).Create(Nil);
     if lObj=Nil then
-      Error(SErrCannotCreateObject,[aList.ClassName]);
-    aList.Add(lObj);
+      lObj:=lManipulator.CreateItem(aList,lClass);
+    if lObj=Nil then
+      if lClass=Nil then
+        Error(SErrNoItemClass,[aList.ClassName])
+      else
+        Error(SErrCannotCreateObject,[aList.ClassName]);
+    lManipulator.AddItem(aList,lObj);
     JSONToObject(lArray.Objects[I],lObj);
     end;
 end;
@@ -2727,6 +3305,7 @@ Var
   lMap : TJSONClassMap;
   lEntry : TJSONPropertyMap;
   lSaved : TJSONMapSettings;
+  lListDef : TJSONListDef;
   PD : TJSONData;
   I : Integer;
 
@@ -2740,12 +3319,16 @@ begin
     try
       If Assigned(FBeforeStreamObject) then
         FBeforeStreamObject(Self,AObject,Result);
+      if (AObject is TStrings) or (AObject is TCollection) then
+        lListDef:=Nil
+      else
+        lListDef:=JSONMapping.FindListDef(AObject.ClassType);
       If AObject is TStrings then
         Result.Add('Strings',StreamTStrings(Tstrings(AObject)))
       else If AObject is TCollection then
         Result.Add('Items',StreamCollection(TCollection(AObject)))
-      else If AObject is TObjectList then
-        Result.Add('Objects',StreamObjectList(TObjectList(AObject)))
+      else if Assigned(lListDef) then
+        Result.Add('Objects',StreamList(AObject,lListDef.Manipulator))
       else if (jsoStreamTlist in ActiveOptions) and (AObject is TList) then
         Result.Add('Objects', StreamTList(TList(AObject)))
       else
@@ -3014,8 +3597,34 @@ begin
   end;
 end;
 
+function TJSONStreamer.StreamList(const aList: TObject; aManipulator: TJSONListManipulator): TJSONArray;
+
+Var
+  I : Integer;
+  lItem : TObject;
+
+begin
+  Result:=TJSONArray.Create;
+  try
+    For I:=0 to aManipulator.Count(aList)-1 do
+      begin
+      lItem:=aManipulator.GetItem(aList,I);
+      if lItem=Nil then
+        Result.Add(TJSONNull.Create)
+      else
+        Result.Add(ObjectToJSON(lItem));
+      end;
+  except
+    FreeAndNil(Result);
+    Raise;
+  end;
+end;
+
+
 function TJSONStreamer.StreamClassProperty(const AObject: TObject): TJSONData;
 
+Var
+  lListDef : TJSONListDef;
 
 begin
   Result:=Nil;
@@ -3032,10 +3641,14 @@ begin
     Result:=StreamTStrings(TStrings(AObject))
   else if (AObject is TCollection) then
     Result:=StreamCollection(TCollection(Aobject))
-  else If AObject is TObjectList then
-    Result:=StreamObjectList(TObjectList(AObject))
-  else // Normally, this is only TPersistent.
-    Result:=ObjectToJSON(AObject);
+  else
+    begin
+    lListDef:=JSONMapping.FindListDef(AObject.ClassType);
+    if Assigned(lListDef) then
+      Result:=StreamList(AObject,lListDef.Manipulator)
+    else // Normally, this is only TPersistent.
+      Result:=ObjectToJSON(AObject);
+    end;
 end;
 
 function TJSONStreamer.StreamProperty(Const AObject: TObject; PropertyInfo: PPropInfo): TJSONData;
@@ -3289,6 +3902,8 @@ end;
 
 initialization
   GJSONMapping:=TJSONMapping.Create;
+  GJSONMapping.RegisterListClass(TObjectList,TJSONObjectListManipulator.Create);
+  GJSONMapping.RegisterListClass(TFPObjectList,TJSONFPObjectListManipulator.Create);
   GSharedMaps:=TJSONMapping.Create;
 finalization
   FreeAndNil(GSharedMaps);
