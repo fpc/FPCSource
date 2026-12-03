@@ -1,8 +1,7 @@
-{ An AnsiChar converted to a UnicodeChar (fpc_Char_To_UChar): under a code page
-  of the ASCII compatible list, bytes 0..127 are widened without an allocation
-  or a call of the widestring manager; otherwise, and above 127, the manager's
-  move procedure converts the byte with the system code page and a length of 1.
-  AddAsciiCompatibleCodePage and RemoveAsciiCompatibleCodePage change the list. }
+{ An AnsiChar converted to a UnicodeChar (fpc_Char_To_UChar)
+  using Ansi2UnicodeBufProc.
+  Actually, the test works only by chance because fpc_Char_To_UChar caches the result;
+  changing DefaultSystemCodePage makes it reset the cache. }
 program tcharuchar1;
 
 {$mode objfpc}{$h+}
@@ -20,10 +19,8 @@ const
     20127, 20866, 21866, 28591, 28592, 28593, 28594, 28595, 28596, 28597, 28598,
     28599, CP_UTF8);
   cOtherBuiltinCodePages: array[0..1] of TSystemCodePage = (28603, 28605);
-  cUnlistedCodePages: array[0..4] of TSystemCodePage = (864, 20105, 37, 65000, 50220);
   cMarker = UnicodeChar($2603);
   cArabicPercent = UnicodeChar($066A);
-  cOverrideBase = 40000;
 
 var
   gOldMM: TMemoryManager;
@@ -98,28 +95,32 @@ begin
 end;
 
 { every byte to cMarker }
-procedure MarkerMove(source: PAnsiChar; cp: TSystemCodePage; var dest: UnicodeString; len: SizeInt);
+function MarkerMove(Source: PAnsiChar; SourceLen: SizeInt; CodePage: TSystemCodePage; Flags: Cardinal;
+  Dest: PUnicodeChar; DestLen: SizeInt): SizeInt;
 var
   i: SizeInt;
 begin
-  RecordMove(source,cp,len);
-  SetLength(dest,len);
-  for i:=1 to len do
+  RecordMove(source,CodePage,SourceLen);
+  result:=SourceLen;
+  if result<DestLen then result:=DestLen;
+  for i:=0 to result-1 do
     dest[i]:=cMarker;
 end;
 
 { every byte widened, except $25 to the Arabic percent sign, as in code page 864 }
-procedure Cp864Move(source: PAnsiChar; cp: TSystemCodePage; var dest: UnicodeString; len: SizeInt);
+function Cp864Move(Source: PAnsiChar; SourceLen: SizeInt; CodePage: TSystemCodePage; Flags: Cardinal;
+  Dest: PUnicodeChar; DestLen: SizeInt): SizeInt;
 var
   i: SizeInt;
 begin
-  RecordMove(source,cp,len);
-  SetLength(dest,len);
-  for i:=1 to len do
-    if source[i-1]='%' then
+  RecordMove(source,CodePage,SourceLen);
+  result:=SourceLen;
+  if result<DestLen then result:=DestLen;
+  for i:=0 to result-1 do
+    if source[i]='%' then
       dest[i]:=cArabicPercent
     else
-      dest[i]:=UnicodeChar(ord(source[i-1]));
+      dest[i]:=UnicodeChar(ord(source[i]));
 end;
 
 procedure Fail(const aMsg: string; aCode: longint);
@@ -139,17 +140,6 @@ begin
       IntToStr(gMoves)+' calls, with byte $'+hexstr(ord(gMoveSource),2)+', code page '+IntToStr(gMoveCodePage)+
       ', length '+IntToStr(gMoveLen)+'; wanted U+'+hexstr(ord(aWanted),4)+', 1 call with that byte, code page '+
       IntToStr(DefaultSystemCodePage)+', length 1',aCode);
-end;
-
-procedure CheckWidened(c: AnsiChar; aCode: longint);
-var
-  u: UnicodeChar;
-begin
-  gMoves:=0;
-  u:=UnicodeChar(c);
-  if (u<>UnicodeChar(ord(c))) or (gMoves<>0) then
-    Fail('code page '+IntToStr(DefaultSystemCodePage)+' byte $'+hexstr(ord(c),2)+': U+'+hexstr(ord(u),4)+', '+
-      IntToStr(gMoves)+' calls of the move procedure; wanted U+'+hexstr(ord(c),4)+', 0 calls',aCode);
 end;
 
 { under the manager the program started with, bytes 0..127 convert as the manager converts them }
@@ -178,13 +168,6 @@ begin
     end;
 end;
 
-procedure CheckListed(aCodePage: TSystemCodePage; aListed: boolean; aCode: longint);
-begin
-  if IsAsciiCompatibleCodePage(aCodePage)<>aListed then
-    Fail('IsAsciiCompatibleCodePage('+IntToStr(aCodePage)+') is '+BoolToStr(not aListed,true)+
-      ', wanted '+BoolToStr(aListed,true),aCode);
-end;
-
 var
   i, b, n: longint;
   saved: TSystemCodePage;
@@ -196,13 +179,6 @@ begin
   n:=StringAllocs;
   if n<1 then
     Fail('the counter saw '+IntToStr(n)+' allocations for a new string',1);
-
-  for i:=low(cBuiltinCodePages) to high(cBuiltinCodePages) do
-    CheckListed(cBuiltinCodePages[i],true,2);
-  for i:=low(cOtherBuiltinCodePages) to high(cOtherBuiltinCodePages) do
-    CheckListed(cOtherBuiltinCodePages[i],true,2);
-  for i:=low(cUnlistedCodePages) to high(cUnlistedCodePages) do
-    CheckListed(cUnlistedCodePages[i],false,2);
 
   for i:=low(cBuiltinCodePages) to high(cBuiltinCodePages) do
     CheckAgainstManager(cBuiltinCodePages[i],3);
@@ -229,73 +205,23 @@ begin
   GetUnicodeStringManager(manager);
   marked:=manager;
   try
-    marked.Ansi2UnicodeMoveProc:=@MarkerMove;
+    marked.Ansi2UnicodeBufProc:=@MarkerMove;
     SetUnicodeStringManager(marked);
     DefaultSystemCodePage:=1251;
-    for b:=0 to 127 do
-      CheckWidened(AnsiChar(b),5);
+    CheckMoved('A',cMarker,5);
     CheckMoved(#$80,cMarker,5);
     CheckMoved(#$C0,cMarker,5);
     CheckMoved(#$FF,cMarker,5);
 
-    if not RemoveAsciiCompatibleCodePage(1251) then
-      Fail('RemoveAsciiCompatibleCodePage(1251) returned False',6);
-    CheckListed(1251,false,6);
-    CheckMoved('A',cMarker,6);
-    CheckMoved(#0,cMarker,6);
-    CheckListed(1252,true,6);
-    if not AddAsciiCompatibleCodePage(1251) then
-      Fail('AddAsciiCompatibleCodePage(1251) returned False',6);
-    CheckListed(1251,true,6);
-    CheckWidened('A',6);
-
-    marked.Ansi2UnicodeMoveProc:=@Cp864Move;
+    marked.Ansi2UnicodeBufProc:=@Cp864Move;
     SetUnicodeStringManager(marked);
     DefaultSystemCodePage:=864;
     CheckMoved('%',cArabicPercent,7);
     CheckMoved('A',UnicodeChar('A'),7);
     CheckMoved(#$7F,UnicodeChar($7F),7);
-    if not AddAsciiCompatibleCodePage(864) then
-      Fail('AddAsciiCompatibleCodePage(864) returned False',8);
-    CheckListed(864,true,8);
-    CheckWidened('%',8);
-    if not RemoveAsciiCompatibleCodePage(864) then
-      Fail('RemoveAsciiCompatibleCodePage(864) returned False',8);
-    CheckListed(864,false,8);
-    CheckMoved('%',cArabicPercent,8);
   finally
     SetUnicodeStringManager(manager);
   end;
-
-  i:=0;
-  while AddAsciiCompatibleCodePage(cOverrideBase+i) do
-    begin
-      inc(i);
-      if i>1000 then
-        Fail('AddAsciiCompatibleCodePage accepted more than 1000 code pages',9);
-    end;
-  if i<16 then
-    Fail('AddAsciiCompatibleCodePage accepted '+IntToStr(i)+' code pages, wanted at least 16',9);
-  CheckListed(cOverrideBase,true,9);
-  CheckListed(cOverrideBase+i-1,true,9);
-  CheckListed(cOverrideBase+i,false,9);
-  if not AddAsciiCompatibleCodePage(cOverrideBase) then
-    Fail('AddAsciiCompatibleCodePage of a code page already added returned False with a full table',9);
-  if not AddAsciiCompatibleCodePage(1252) then
-    Fail('AddAsciiCompatibleCodePage of a built-in code page returned False with a full table',9);
-  if RemoveAsciiCompatibleCodePage(1252) then
-    Fail('RemoveAsciiCompatibleCodePage(1252) returned True with a full table',9);
-  CheckListed(1252,true,9);
-  for b:=0 to i-1 do
-    if not RemoveAsciiCompatibleCodePage(cOverrideBase+b) then
-      Fail('RemoveAsciiCompatibleCodePage('+IntToStr(cOverrideBase+b)+') returned False',10);
-  CheckListed(cOverrideBase,false,10);
-  if not RemoveAsciiCompatibleCodePage(1252) then
-    Fail('RemoveAsciiCompatibleCodePage(1252) returned False with an empty table',10);
-  CheckListed(1252,false,10);
-  if not AddAsciiCompatibleCodePage(1252) then
-    Fail('AddAsciiCompatibleCodePage(1252) returned False',10);
-  CheckListed(1252,true,10);
 
   DefaultSystemCodePage:=saved;
   writeln('ok');
