@@ -199,13 +199,6 @@ Procedure GetUnicodeStringManager (Out Manager : TUnicodeStringManager);
 Procedure SetUnicodeStringManager (Const New : TUnicodeStringManager);
 Procedure SetUnicodeStringManager (Const New : TUnicodeStringManager; Out Old: TUnicodeStringManager);
 
-// Lets AnsiChar to UnicodeChar conversions under aCodePage widen bytes 0..127 without the widestring manager; False if the override table is full.
-function AddAsciiCompatibleCodePage(aCodePage: TSystemCodePage): boolean;
-// Sends bytes 0..127 under aCodePage through the widestring manager; False if the override table is full.
-function RemoveAsciiCompatibleCodePage(aCodePage: TSystemCodePage): boolean;
-// True if bytes 0..127 under aCodePage are widened without the widestring manager.
-function IsAsciiCompatibleCodePage(aCodePage: TSystemCodePage): boolean;
-
 function StringElementSize(const S : UnicodeString): Word; overload;
 function StringRefCount(const S : UnicodeString): SizeInt; overload;
 function StringCodePage(const S : UnicodeString): TSystemCodePage; overload;

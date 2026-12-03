@@ -517,100 +517,6 @@ end;
 
 {$ifndef FPC_HAS_CHAR_TO_UCHAR}
 {$define FPC_HAS_CHAR_TO_UCHAR}
-type
-  TAsciiCompatibleOverride = record
-    CodePage: TSystemCodePage;
-    Compatible: boolean;
-  end;
-
-const
-  MaxAsciiCompatibleOverrides = 32;
-
-var
-  { code pages whose compatibility differs from IsBuiltinAsciiCompatibleCodePage }
-  AsciiCompatibleOverrides: array[0..MaxAsciiCompatibleOverrides-1] of TAsciiCompatibleOverride;
-  AsciiCompatibleOverrideCount: longint;
-  { 1 + the code page IsAsciiCompatibleCodePage last found compatible, 0 if none }
-  AsciiCompatibleCache: longword;
-
-{ True for the code pages whose bytes 0..127 are U+0000..U+007F in every widestring manager of the RTL. }
-function IsBuiltinAsciiCompatibleCodePage(aCodePage: TSystemCodePage): boolean;
-
-begin
-  case aCodePage of
-    437, 737, 775, 850, 852, 855, 857, 858, 860..863, 865, 866, 869, 874,
-    932, 936, 949, 950, 1250..1258, 20127, 20866, 21866, 28591..28599, 28603, 28605, CP_UTF8:
-      IsBuiltinAsciiCompatibleCodePage:=true;
-  else
-    IsBuiltinAsciiCompatibleCodePage:=false;
-  end;
-end;
-
-
-{ Records aCompatible for aCodePage in the override table; False if the table is full. }
-function SetAsciiCompatibleCodePage(aCodePage: TSystemCodePage; aCompatible: boolean): boolean;
-
-var
-  i, lFound: longint;
-begin
-  AsciiCompatibleCache:=0;
-  SetAsciiCompatibleCodePage:=true;
-  lFound:=-1;
-  for i:=0 to AsciiCompatibleOverrideCount-1 do
-    if AsciiCompatibleOverrides[i].CodePage=aCodePage then
-      lFound:=i;
-  if aCompatible=IsBuiltinAsciiCompatibleCodePage(aCodePage) then
-    begin
-      if lFound>=0 then
-        begin
-          for i:=lFound to AsciiCompatibleOverrideCount-2 do
-            AsciiCompatibleOverrides[i]:=AsciiCompatibleOverrides[i+1];
-          dec(AsciiCompatibleOverrideCount);
-        end;
-    end
-  else if lFound>=0 then
-    AsciiCompatibleOverrides[lFound].Compatible:=aCompatible
-  else if AsciiCompatibleOverrideCount<MaxAsciiCompatibleOverrides then
-    begin
-      AsciiCompatibleOverrides[AsciiCompatibleOverrideCount].CodePage:=aCodePage;
-      AsciiCompatibleOverrides[AsciiCompatibleOverrideCount].Compatible:=aCompatible;
-      inc(AsciiCompatibleOverrideCount);
-    end
-  else
-    SetAsciiCompatibleCodePage:=false;
-end;
-
-
-function AddAsciiCompatibleCodePage(aCodePage: TSystemCodePage): boolean;
-
-begin
-  AddAsciiCompatibleCodePage:=SetAsciiCompatibleCodePage(aCodePage,true);
-end;
-
-
-function RemoveAsciiCompatibleCodePage(aCodePage: TSystemCodePage): boolean;
-
-begin
-  RemoveAsciiCompatibleCodePage:=SetAsciiCompatibleCodePage(aCodePage,false);
-end;
-
-
-function IsAsciiCompatibleCodePage(aCodePage: TSystemCodePage): boolean;
-
-var
-  i: longint;
-begin
-  if AsciiCompatibleCache=longword(aCodePage)+1 then
-    exit(true);
-  IsAsciiCompatibleCodePage:=IsBuiltinAsciiCompatibleCodePage(aCodePage);
-  for i:=0 to AsciiCompatibleOverrideCount-1 do
-    if AsciiCompatibleOverrides[i].CodePage=aCodePage then
-      IsAsciiCompatibleCodePage:=AsciiCompatibleOverrides[i].Compatible;
-  if IsAsciiCompatibleCodePage then
-    AsciiCompatibleCache:=longword(aCodePage)+1;
-end;
-
-
 Function fpc_Char_To_UChar(const c : AnsiChar): UnicodeChar; compilerproc;
 
   { the managed temporary is kept in a nested routine, so that converting
@@ -624,8 +530,8 @@ Function fpc_Char_To_UChar(const c : AnsiChar): UnicodeChar; compilerproc;
   end;
 
 begin
-  if (ord(c)<=127) and
-     ((AsciiCompatibleCache=longword(DefaultSystemCodePage)+1) or IsAsciiCompatibleCodePage(DefaultSystemCodePage)) then
+  { the system code page is taken to be ASCII compatible }
+  if ord(c)<=127 then
     fpc_Char_To_UChar:=UnicodeChar(ord(c))
   else
     fpc_Char_To_UChar:=CharToUCharByMove(c);
