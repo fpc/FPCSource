@@ -21,7 +21,7 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.SysUtils, System.Hash.Utils, System.Hash.Tlskdf, FpQuic.Consts, FpQuic.Buffers;
+  System.SysUtils, System.Hash.Utils, System.Hash.Tls.Kdf, FpQuic.Consts, FpQuic.Buffers;
 {$ELSE FPC_DOTTEDUNITS}
 uses
   SysUtils, fphashutils, fptlskdf, FpQuic.Consts, FpQuic.Buffers;

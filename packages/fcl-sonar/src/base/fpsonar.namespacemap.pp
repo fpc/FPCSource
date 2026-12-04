@@ -857,7 +857,7 @@ const
     (Plain: 'fpthreadpool'; Dotted: 'Fcl.ThreadPool'),
     (Plain: 'fptiffcmn'; Dotted: 'FpImage.Common.TIFF'),
     (Plain: 'fptimer'; Dotted: 'Fcl.Timer'),
-    (Plain: 'fptlsbigint'; Dotted: 'System.Hash.Tlsbigint'),
+    (Plain: 'fptlsbigint'; Dotted: 'System.Hash.Tls.BigInt'),
     (Plain: 'fpttf'; Dotted: 'FpPdf.Ttf'),
     (Plain: 'fpttfencodings'; Dotted: 'FpPdf.Ttf.Encodings'),
     (Plain: 'fpttfsubsetter'; Dotted: 'FpPdf.Ttf.Subsetter'),

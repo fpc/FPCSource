@@ -1,9 +1,11 @@
 src/onetimepass.pp=namespaced/System.Hash.Onetimepass.pp
 {s*:src/}=namespaced/
 {i+:src/}
-src/fptlsbigint.pas=namespaced/System.Hash.Tlsbigint.pas
-src/fptlskdf.pp=namespaced/System.Hash.Tlskdf.pp
+src/fptlsbigint.pas=namespaced/System.Hash.Tls.BigInt.pas
+src/fptlskdf.pp=namespaced/System.Hash.Tls.Kdf.pp
 src/fpx25519.pp=namespaced/System.Hash.X25519.pp
+src/fpaes.pp=namespaced/System.Hash.Aes.pp
+src/fpaesgcm.pp=namespaced/System.Hash.Aes.Gcm.pp
 src/fpsha512.pp=namespaced/System.Hash.Sha512.pp
 src/fpecc.pp=namespaced/System.Hash.Ecc.pp
 src/fpsha256.pp=namespaced/System.Hash.Sha256.pp

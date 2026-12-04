@@ -53,6 +53,12 @@ begin
     T.Dependencies.AddUnit('fphashutils');
     T.Dependencies.AddUnit('fpecc');
     T.Dependencies.AddUnit('fpsha256');
+    T:=P.Targets.AddUnit('src/fpaes.pp');
+    T.ResourceStrings:=true;
+    T:=P.Targets.AddUnit('src/fpaesgcm.pp');
+    T.ResourceStrings:=true;
+    T.Dependencies.AddUnit('fpaes');
+    T.Dependencies.AddUnit('fphashutils');
     T:=P.Targets.AddUnit('src/fpx25519.pp');
     T.Dependencies.AddUnit('fphashutils');
     T:=P.Targets.AddUnit('src/fptlskdf.pp');
