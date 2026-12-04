@@ -5423,10 +5423,10 @@ implementation
              ((tloadnode(n).symtableentry.typ = paravarsym) and
               (tparavarsym(tloadnode(n).symtableentry).varspez in [vs_var,vs_out,vs_constref])) or
              { local variables and parameters can be changed by nested functions;
-               varstate is not evaluated yet, it needs to be fixed first, the  }
+               varstate is not evaluated yet, it needs to be fixed first }
              ((tloadnode(n).symtableentry.typ in [localvarsym,paravarsym]) and
-              tabstractvarsym(tloadnode(n).symtableentry).different_scope and
-              (not(tabstractvarsym(tloadnode(n).symtableentry).varstate in [vs_initialised,vs_declared,vs_read])) { or
+              tabstractvarsym(tloadnode(n).symtableentry).different_scope { and
+              (not(tabstractvarsym(tloadnode(n).symtableentry).varstate in [vs_initialised,vs_declared,vs_read]) or
 
                // considering is_managed_type makes no sense
                is_managed_type(n.resultdef))})
