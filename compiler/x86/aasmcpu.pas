@@ -704,6 +704,13 @@ interface
     function MemRefInfo(aAsmop: TAsmOp): TInsTabMemRefSizeInfoRec;
     function MightHaveExtension(AsmOp : TAsmOp) : Boolean;
 
+    { returns the size of the memory operand memopidx of opcode, if all forms
+      of opcode with length(regs) operands, which accept the registers in regs, have
+      a memory operand of the same size, else S_NO; regs contains the registers in the
+      order of the instruction table (Intel order), NR_NO for operands which are no
+      registers; forms with a broadcast memory operand are not taken into account }
+    function UniqueMemRefSize(opcode : TAsmOp; const regs : array of tregister; memopidx : longint) : topsize;
+
     { returns true if Ch determines that operand opidx is read
       (including read-write and modify access) }
     function InsChangeReadsOp(const Ch: TInsChanges; opidx: longint): boolean;
@@ -1823,6 +1830,31 @@ implementation
       end;
 
 
+    { checks if an operand of type currot fits an operand of type insot of the
+      instruction table }
+    function OperandTypeMatches(insot,currot : int64) : boolean; inline;
+      begin
+        result:=false;
+        { Check the operand flags }
+        if (insot and (not currot) and OT_NON_SIZE)<>0 then
+          exit;
+
+        // IGNORE VECTOR-MEMORY-SIZE
+        if insot and OT_TYPE_MASK = OT_MEMORY then
+         insot := insot and not(int64(OT_BITS128 or OT_BITS256 or OT_BITS512));
+
+        { Check if the passed operand size matches with one of
+          the supported operand sizes }
+        if ((insot and OT_SIZE_MASK)<>0) and
+           ((insot and currot and OT_SIZE_MASK)<>(currot and OT_SIZE_MASK)) then
+          exit;
+        { "far" matches only with "far" }
+        if (insot and OT_FAR)<>(currot and OT_FAR) then
+          exit;
+        result:=true;
+      end;
+
+
       function taicpu.Matches(p:PInsEntry):boolean;
       { * IF_SM stands for Size Match: any operand whose size is not
        * explicitly specified by the template is `really' intended to be
@@ -1873,29 +1905,11 @@ implementation
         EvexRegs:=false;
         for i:=0 to p^.ops-1 do
          begin
-           insot:=p^.optypes[i];
-           currot:=oper[i]^.ot;
-
            if (oper[i]^.typ=top_reg) and
               (getregtype(oper[i]^.reg) = R_MMREGISTER) then
             if getsupreg(oper[i]^.reg) and $10 = $10 then
               EvexRegs:=true;
-           { Check the operand flags }
-           if (insot and (not currot) and OT_NON_SIZE)<>0 then
-             exit;
-
-           // IGNORE VECTOR-MEMORY-SIZE
-           if insot and OT_TYPE_MASK = OT_MEMORY then
-            insot := insot and not(int64(OT_BITS128 or OT_BITS256 or OT_BITS512));
-
-
-           { Check if the passed operand size matches with one of
-             the supported operand sizes }
-           if ((insot and OT_SIZE_MASK)<>0) and
-              ((insot and currot and OT_SIZE_MASK)<>(currot and OT_SIZE_MASK)) then
-             exit;
-           { "far" matches only with "far" }
-           if (insot and OT_FAR)<>(currot and OT_FAR) then
+           if not OperandTypeMatches(p^.optypes[i],oper[i]^.ot) then
              exit;
          end;
 
@@ -5908,6 +5922,59 @@ implementation
              end;
            inc(insentry);
          end;
+      end;
+
+
+    function UniqueMemRefSize(opcode : TAsmOp; const regs : array of tregister; memopidx : longint) : topsize;
+      var
+        i,k : longint;
+        insentry : PInsEntry;
+        size : int64;
+        fits : boolean;
+      begin
+        result:=S_NO;
+        size:=0;
+        i:=instabcache^[opcode];
+        if (i=-1) or (memopidx<0) or (memopidx>high(regs)) then
+          exit;
+        insentry:=@instab[i];
+        while (insentry^.opcode=opcode) do
+          begin
+            if (insentry^.ops=length(regs)) and
+               { memory or r/m operand, but no register-only operand }
+               ((insentry^.optypes[memopidx] and OT_REGNORM)=OT_REGMEM) and
+               ((insentry^.optypes[memopidx] and OT_VECTORBCST)=0) then
+              begin
+                fits:=true;
+                for k:=0 to high(regs) do
+                  if (k<>memopidx) and (regs[k]<>NR_NO) and
+                     not(OperandTypeMatches(insentry^.optypes[k],reg_ot_table[findreg_by_number(regs[k])])) then
+                    begin
+                      fits:=false;
+                      break;
+                    end;
+                if fits then
+                  begin
+                    { a form without memory size or different sizes: no unique size }
+                    if ((insentry^.optypes[memopidx] and OT_SIZE_MASK)=0) or
+                       ((size<>0) and (size<>(insentry^.optypes[memopidx] and OT_SIZE_MASK))) then
+                      exit;
+                    size:=insentry^.optypes[memopidx] and OT_SIZE_MASK;
+                  end;
+              end;
+            inc(insentry);
+          end;
+        case size of
+          OT_BITS8: result:=S_B;
+          OT_BITS16: result:=S_W;
+          OT_BITS32: result:=S_L;
+          OT_BITS64: result:=S_Q;
+          OT_BITS128: result:=S_XMM;
+          OT_BITS256: result:=S_YMM;
+          OT_BITS512: result:=S_ZMM;
+          else
+            result:=S_NO;
+        end;
       end;
 
 

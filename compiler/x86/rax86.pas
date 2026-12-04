@@ -1536,12 +1536,18 @@ begin
                      else if not(NoMemorySizeRequired(opcode) or
                        (opcode=A_JMP) or (opcode=A_JCC) or (opcode=A_CALL) or (opcode=A_LCALL) or (opcode=A_LJMP)) then
                        begin
-                         if (m_delphi in current_settings.modeswitches) then
-                           Message(asmr_w_unable_to_determine_reference_size_using_dword)
-                         else
-                           Message(asmr_e_unable_to_determine_reference_size);
-                         { recovery }
-                         tx86operand(operands[i]).opsize:=S_L;
+                         { use the size of the memory operand if all forms of the instruction
+                           have the same one (e.g. vldmxcsr, sete, lldt) }
+                         tx86operand(operands[i]).opsize:=UniqueMemRefSize(opcode,[NR_NO],0);
+                         if tx86operand(operands[i]).opsize=S_NO then
+                           begin
+                             if (m_delphi in current_settings.modeswitches) then
+                               Message(asmr_w_unable_to_determine_reference_size_using_dword)
+                             else
+                               Message(asmr_e_unable_to_determine_reference_size);
+                             { recovery }
+                             tx86operand(operands[i]).opsize:=S_L;
+                           end;
                        end;
                    end;
                 end;
