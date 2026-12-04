@@ -84,7 +84,7 @@ implementation
 resourcestring
   SErrHmacFailed = 'HMAC computation failed';
   SErrExpandLength = 'Invalid HKDF output length: %d';
-  SErrLabelLength = 'Invalid HKDF label length: %d';
+  SErrLabelLength = 'Invalid HKDF label length: %d (1 to %d bytes)';
   SErrContextLength = 'Invalid HKDF context length: %d';
 
 const
@@ -277,7 +277,7 @@ begin
     raise ETLSKdf.CreateFmt(SErrExpandLength,[aLength]);
   lLabelLen:=Length(aLabel);
   if (lLabelLen=0) or (Length(LabelPrefix)+lLabelLen>255) then
-    raise ETLSKdf.CreateFmt(SErrLabelLength,[lLabelLen]);
+    raise ETLSKdf.CreateFmt(SErrLabelLength,[lLabelLen,255-Length(LabelPrefix)]);
   if Length(aContext)>255 then
     raise ETLSKdf.CreateFmt(SErrContextLength,[Length(aContext)]);
   lInfo:=nil;

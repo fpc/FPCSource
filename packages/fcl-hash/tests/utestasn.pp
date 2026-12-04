@@ -35,6 +35,8 @@ type
     procedure TestBitStringNestingLimit;
     procedure TestDebugBitStringWithoutContent;
     procedure TestEncodeUInt;
+    procedure TestEncodeInt;
+    procedure TestOIDTruncated;
     procedure TestOIDRoundTrip;
     procedure TestOIDInvalid;
   end;
@@ -265,6 +267,61 @@ begin
   AssertEquals('65536','010000',Encode(65536));
   AssertEquals('$12345678','12345678',Encode($12345678));
   AssertEquals('-1 as unsigned 32 bit','FFFFFFFF',Encode(-1));
+  AssertEquals('$80000001 as unsigned 32 bit','80000001',Encode(Integer($80000001)));
+  AssertEquals('Low(Integer) as unsigned 32 bit','80000000',Encode(Low(Integer)));
+end;
+
+
+procedure TTestASN.TestEncodeInt;
+
+  // Hex of ASNEncodeInt(aValue)
+  function Encode(aValue: Int64): String;
+  var
+    lBytes: TBytes;
+  begin
+    lBytes:=[];
+    ASNEncodeInt(aValue,lBytes);
+    Result:=UpperCase(BytesToHexStr(lBytes));
+  end;
+
+begin
+  AssertEquals('0','00',Encode(0));
+  AssertEquals('127','7F',Encode(127));
+  AssertEquals('128 gets a leading zero','0080',Encode(128));
+  AssertEquals('-1','FF',Encode(-1));
+  AssertEquals('-128','80',Encode(-128));
+  AssertEquals('-129','FF7F',Encode(-129));
+  AssertEquals('High(Int64)','7FFFFFFFFFFFFFFF',Encode(High(Int64)));
+  AssertEquals('Low(Int64)','8000000000000000',Encode(Low(Int64)));
+end;
+
+
+procedure TTestASN.TestOIDTruncated;
+
+  // True when IdToMib raises EHashUtil for the encoded OID aHex
+  function Raises(const aHex: String): Boolean;
+  var
+    lMib: AnsiString;
+  begin
+    Result:=False;
+    try
+      IdToMib(HexStrToString(aHex),lMib);
+    except
+      on EHashUtil do
+        Result:=True;
+    end;
+  end;
+
+var
+  lStart: Integer;
+begin
+  AssertFalse('Complete OID decodes',Raises('2A864886F70D'));
+  AssertTrue('Last arc with the continuation bit set',Raises('2A864886'));
+  AssertTrue('Arc above High(DWord)',Raises('2A9080808000'));
+  lStart:=1;
+  AssertEquals('ASNDecodeOID past the end',-1,ASNDecodeOID(lStart,HexStrToString('86')));
+  lStart:=3;
+  AssertEquals('ASNDecodeOID with Start after the string',-1,ASNDecodeOID(lStart,HexStrToString('2A86')));
 end;
 
 

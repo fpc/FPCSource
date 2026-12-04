@@ -241,12 +241,13 @@ begin
   FillChar(lHash,SizeOf(lHash),1);
   lSaved:=GetRandomBytes;
   try
-    for I:=0 to 1 do
+    for I:=0 to 2 do
       begin
-      if I=0 then
-        GetRandomBytes:=@FailingRandomBytes
-      else
-        GetRandomBytes:=nil;
+      case I of
+        0: GetRandomBytes:=@FailingRandomBytes;
+        1: GetRandomBytes:=nil;
+        2: GetRandomBytes:=@InsecureRandomBytes;
+      end;
       AssertFalse('No key without random bytes ('+IntToStr(I)+')',EccMakeKey(lPublicKey,lPrivateKey));
       AssertFalse('No signature without random bytes ('+IntToStr(I)+')',EcdsaSign(lPrivateKey,lHash,lSignature));
       AssertFalse('No shared secret without random bytes ('+IntToStr(I)+')',EcdhSharedSecret(lOtherPublicKey,lPrivateKey,lSecret));

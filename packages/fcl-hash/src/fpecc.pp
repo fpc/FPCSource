@@ -1297,12 +1297,12 @@ begin
   Result := vli_cmp(rx, l_r) = 0; // Accept only if v == r
 end;
 
-// Fill VLI from GetRandomBytes. False when GetRandomBytes is not set or fails.
+// Fill VLI from TrySecureRandomBytes. False when no secure random source is available or it fails.
 function IntEccGetRandomNumber(out VLI: TVLI): Boolean;
 
 begin
   FillChar(VLI,SizeOf(VLI),0);
-  Result:=(Pointer(@GetRandomBytes)<>Nil) and GetRandomBytes(@VLI,SizeOf(VLI));
+  Result:=TrySecureRandomBytes(@VLI,SizeOf(VLI));
 end;
 
 Function EccPublicKeyFromHexa(const Hexa: String) : TEccPublicKey;

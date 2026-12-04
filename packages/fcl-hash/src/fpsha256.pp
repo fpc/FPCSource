@@ -602,6 +602,8 @@ begin
       Break;
   end;
   SetLength(Output,DesiredLen);
+  FillChar(PRK,SizeOf(PRK),0);
+  FillChar(T,SizeOf(T),0);
 end;
 
 //------------------------------------------------------------------------------
@@ -860,6 +862,8 @@ begin
       Break;
   end;
   SetLength(Output,DesiredLen);
+  FillChar(PRK,SizeOf(PRK),0);
+  FillChar(T,SizeOf(T),0);
 end;
 
 
