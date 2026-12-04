@@ -611,6 +611,9 @@ type
     FPropInfo: PPropInfo;
     FAttributesResolved: boolean;
     FAttributes: TCustomAttributeArray;
+    FSetterFlags: TParamFlags;
+    FSetterFlagsResolved: boolean;
+    function GetSetterFlags: TParamFlags;
     function GetPropertyType: TRttiType;
     function GetIsWritable: boolean; override;
     function GetIsReadable: boolean; override;
@@ -2055,9 +2058,9 @@ begin
     FuncCallMgr[cc] := NoFunctionCallManager;
 end;
 
-function Invoke(aCodeAddress: CodePointer; const aArgs: TValueArray;
-  aCallConv: TCallConv; aResultType: PTypeInfo; aIsStatic: Boolean;
-  aIsConstructor: Boolean): TValue;
+// Invoke with aLastFlags as parameter flags of the last argument
+function InvokeWithLastFlags(aCodeAddress: CodePointer; const aArgs: TValueArray; aLastFlags: TParamFlags;
+  aCallConv: TCallConv; aResultType: PTypeInfo; aIsStatic: Boolean): TValue;
 var
   funcargs: TFunctionCallParameterArray;
   i: LongInt;
@@ -2066,8 +2069,6 @@ begin
   { sanity check }
   if not Assigned(FuncCallMgr[aCallConv].Invoke) then
     raise ENotImplemented.Create(SErrInvokeNotImplemented);
-
-  { IsConstructor in FPC should not affect the result of the call }
 
   flags := [];
   if aIsStatic then
@@ -2084,6 +2085,8 @@ begin
     funcargs[i - Low(aArgs) + Low(funcargs)].Info.ParamFlags := [];
     funcargs[i - Low(aArgs) + Low(funcargs)].Info.ParaLocs := Nil;
   end;
+  if Length(funcargs) > 0 then
+    funcargs[High(funcargs)].Info.ParamFlags := aLastFlags;
 
   if Assigned(aResultType) then
     TValue.Make(Nil, aResultType, Result)
@@ -2091,6 +2094,15 @@ begin
     Result := TValue.Empty;
 
   FuncCallMgr[aCallConv].Invoke(aCodeAddress, funcargs, aCallConv, aResultType, Result.GetReferenceToRawData, flags);
+end;
+
+
+function Invoke(aCodeAddress: CodePointer; const aArgs: TValueArray;
+  aCallConv: TCallConv; aResultType: PTypeInfo; aIsStatic: Boolean;
+  aIsConstructor: Boolean): TValue;
+begin
+  { IsConstructor in FPC should not affect the result of the call }
+  Result := InvokeWithLastFlags(aCodeAddress, aArgs, [], aCallConv, aResultType, aIsStatic);
 end;
 
 { internal realization }
@@ -7864,6 +7876,40 @@ begin
   result := FPropInfo^.IsStatic;
 end;
 
+// Flags of the setter's value parameter from its method RTTI; [pfConst] if it has none
+function TRttiProperty.GetSetterFlags: TParamFlags;
+
+var
+  lSetter: CodePointer;
+  lMethod: TRttiMethod;
+  lParams: TRttiParameterArray;
+  lFlags: TParamFlags;
+
+begin
+  if FSetterFlagsResolved then
+    Exit(FSetterFlags);
+  lFlags := [pfConst];
+  if (Parent is TRttiInstanceType) and (((FPropInfo^.PropProcs shr 2) and 3) in [ptStatic, ptVirtual]) then
+    begin
+    if ((FPropInfo^.PropProcs shr 2) and 3) = ptStatic then
+      lSetter := FPropInfo^.SetProc
+    else
+      lSetter := PCodePointer(Pointer(Parent.AsInstance.MetaClassType) + PtrUInt(FPropInfo^.SetProc))^;
+    for lMethod in Parent.GetMethods do
+      if lMethod.CodeAddress = lSetter then
+        begin
+        lParams := lMethod.GetParameters;
+        if Length(lParams) > 0 then
+          lFlags := lParams[High(lParams)].Flags;
+        Break;
+        end;
+    end;
+  FSetterFlags := lFlags;
+  FSetterFlagsResolved := True;
+  Result := lFlags;
+end;
+
+
 function TRttiProperty.GetPropertyType: TRttiType;
 begin
   Result := ContextOf(Self).GetType(FPropInfo^.PropType);
@@ -8223,7 +8269,7 @@ begin
           Args := [AValue.Cast(FPropInfo^.PropType)]
         else
           Args := [FPropInfo^.Index, AValue.Cast(FPropInfo^.PropType)];
-        {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}Rtti.Invoke(setter, Args, ccReg, nil, FPropInfo^.IsStatic, False);
+        InvokeWithLastFlags(setter, Args, GetSetterFlags, ccReg, nil, FPropInfo^.IsStatic);
       end;
   else
     raise EPropertyError.CreateFmt(SErrCannotWriteToClassProperty, [FPropInfo^.Name]);
@@ -8288,7 +8334,7 @@ begin
             Args := [Instance, AValue.Cast(FPropInfo^.PropType)]
           else
             Args := [Instance, FPropInfo^.Index, AValue.Cast(FPropInfo^.PropType)];
-          {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}Rtti.Invoke(setter, Args, ccReg, nil, False, False);
+          InvokeWithLastFlags(setter, Args, GetSetterFlags, ccReg, nil, False);
         end;
     else
       raise EPropertyError.CreateFmt(SErrCannotWriteToProperty, [FPropInfo^.Name]);

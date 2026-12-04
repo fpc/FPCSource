@@ -318,6 +318,54 @@ type
     property Six: TTestInvokeSixByteSet read GetSix write SetSix;
   end;
 
+  TTestAggPlain = record X, Y: LongInt; end;
+  TTestAggBig = record A, B, C, D, E: Int64; end;
+  TTestAggManaged = record X, Y: LongInt; Name: String; end;
+  TTestAggBigManaged = record A, B, C: Int64; Name: String; end;
+  TTestAggArray4 = array[1..4] of LongInt;
+  TTestAggArray8 = array[1..8] of LongInt;
+  TTestAggStrArray = array[1..2] of String;
+
+  { TTestAggregateMethods }
+
+  TTestAggregateMethods = class
+  public
+    FPlain: TTestAggPlain;
+    FBig: TTestAggBig;
+    FManaged: TTestAggManaged;
+    FBigManaged: TTestAggBigManaged;
+    FArray4: TTestAggArray4;
+    FArray8: TTestAggArray8;
+    FStrArray: TTestAggStrArray;
+  private
+    function GetPlain: TTestAggPlain;
+    procedure SetPlain(const aValue: TTestAggPlain);
+    function GetBig: TTestAggBig;
+    procedure SetBig(const aValue: TTestAggBig);
+    function GetManaged: TTestAggManaged;
+    procedure SetManaged(const aValue: TTestAggManaged);
+    function GetBigManaged: TTestAggBigManaged;
+    procedure SetBigManaged(const aValue: TTestAggBigManaged);
+    function GetArray4: TTestAggArray4;
+    procedure SetArray4(const aValue: TTestAggArray4);
+    function GetArray8: TTestAggArray8;
+    procedure SetArray8(const aValue: TTestAggArray8);
+    function GetStrArray: TTestAggStrArray;
+    procedure SetStrArray(const aValue: TTestAggStrArray);
+  public
+    procedure SetBigValue(aValue: TTestAggBig);
+    procedure SetManagedValue(aValue: TTestAggManaged);
+    procedure SetArray4Value(aValue: TTestAggArray4);
+    property Plain: TTestAggPlain read GetPlain write SetPlain;
+    property Big: TTestAggBig read GetBig write SetBig;
+    property BigByValue: TTestAggBig read GetBig write SetBigValue;
+    property Managed: TTestAggManaged read GetManaged write SetManaged;
+    property BigManaged: TTestAggBigManaged read GetBigManaged write SetBigManaged;
+    property Array4: TTestAggArray4 read GetArray4 write SetArray4;
+    property Array8: TTestAggArray8 read GetArray8 write SetArray8;
+    property StrArray: TTestAggStrArray read GetStrArray write SetStrArray;
+  end;
+
 
 type
   TEnum1 = (en1_1, en1_2);
@@ -1270,6 +1318,91 @@ end;
 procedure TTestSetMethods.SetLargeValue(aValue: TTestInvokeLargeSet);
 begin
   FLarge := aValue;
+end;
+
+function TTestAggregateMethods.GetPlain: TTestAggPlain;
+begin
+  Result := FPlain;
+end;
+
+procedure TTestAggregateMethods.SetPlain(const aValue: TTestAggPlain);
+begin
+  FPlain := aValue;
+end;
+
+function TTestAggregateMethods.GetBig: TTestAggBig;
+begin
+  Result := FBig;
+end;
+
+procedure TTestAggregateMethods.SetBig(const aValue: TTestAggBig);
+begin
+  FBig := aValue;
+end;
+
+function TTestAggregateMethods.GetManaged: TTestAggManaged;
+begin
+  Result := FManaged;
+end;
+
+procedure TTestAggregateMethods.SetManaged(const aValue: TTestAggManaged);
+begin
+  FManaged := aValue;
+end;
+
+function TTestAggregateMethods.GetBigManaged: TTestAggBigManaged;
+begin
+  Result := FBigManaged;
+end;
+
+procedure TTestAggregateMethods.SetBigManaged(const aValue: TTestAggBigManaged);
+begin
+  FBigManaged := aValue;
+end;
+
+function TTestAggregateMethods.GetArray4: TTestAggArray4;
+begin
+  Result := FArray4;
+end;
+
+procedure TTestAggregateMethods.SetArray4(const aValue: TTestAggArray4);
+begin
+  FArray4 := aValue;
+end;
+
+function TTestAggregateMethods.GetArray8: TTestAggArray8;
+begin
+  Result := FArray8;
+end;
+
+procedure TTestAggregateMethods.SetArray8(const aValue: TTestAggArray8);
+begin
+  FArray8 := aValue;
+end;
+
+function TTestAggregateMethods.GetStrArray: TTestAggStrArray;
+begin
+  Result := FStrArray;
+end;
+
+procedure TTestAggregateMethods.SetStrArray(const aValue: TTestAggStrArray);
+begin
+  FStrArray := aValue;
+end;
+
+procedure TTestAggregateMethods.SetBigValue(aValue: TTestAggBig);
+begin
+  FBig := aValue;
+end;
+
+procedure TTestAggregateMethods.SetManagedValue(aValue: TTestAggManaged);
+begin
+  FManaged := aValue;
+end;
+
+procedure TTestAggregateMethods.SetArray4Value(aValue: TTestAggArray4);
+begin
+  FArray4 := aValue;
 end;
 
 function TTestSetMethods.CountLarge(aFirst: LongInt; aValue: TTestInvokeLargeSet; aLast: LongInt): LongInt;
