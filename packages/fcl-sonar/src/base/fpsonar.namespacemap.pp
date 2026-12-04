@@ -30,7 +30,7 @@ type
   TNamespacePairArray = array of TNamespacePair;
 
 const
-  cNamespaceMap: array[0..2341] of TNamespacePair = (
+  cNamespaceMap: array[0..2345] of TNamespacePair = (
     (Plain: 'a52'; Dotted: 'Api.A52'),
     (Plain: 'abactions'; Dotted: 'MacOsApi.ABActions'),
     (Plain: 'abaddressbook'; Dotted: 'MacOsApi.ABAddressBook'),
@@ -655,6 +655,8 @@ const
     (Plain: 'fontsync'; Dotted: 'MacOsApi.FontSync'),
     (Plain: 'foundation'; Dotted: 'Api.Cocoa.Foundation'),
     (Plain: 'fp'; Dotted: 'MacOsApi.Fp'),
+    (Plain: 'fpaes'; Dotted: 'System.Hash.Aes'),
+    (Plain: 'fpaesgcm'; Dotted: 'System.Hash.Aes.Gcm'),
     (Plain: 'fpansi'; Dotted: 'System.Console.Ansi'),
     (Plain: 'fpapache'; Dotted: 'FpWeb.HostApp.Apache'),
     (Plain: 'fpapache24'; Dotted: 'FpWeb.HostApp.Apache24'),
@@ -858,6 +860,7 @@ const
     (Plain: 'fptiffcmn'; Dotted: 'FpImage.Common.TIFF'),
     (Plain: 'fptimer'; Dotted: 'Fcl.Timer'),
     (Plain: 'fptlsbigint'; Dotted: 'System.Hash.Tls.BigInt'),
+    (Plain: 'fptlskdf'; Dotted: 'System.Hash.Tls.Kdf'),
     (Plain: 'fpttf'; Dotted: 'FpPdf.Ttf'),
     (Plain: 'fpttfencodings'; Dotted: 'FpPdf.Ttf.Encodings'),
     (Plain: 'fpttfsubsetter'; Dotted: 'FpPdf.Ttf.Subsetter'),
@@ -890,6 +893,7 @@ const
     (Plain: 'fpwritetiff'; Dotted: 'FpImage.Writer.TIFF'),
     (Plain: 'fpwritewebp'; Dotted: 'FpImage.Writer.WebP'),
     (Plain: 'fpwritexpm'; Dotted: 'FpImage.Writer.XPM'),
+    (Plain: 'fpx25519'; Dotted: 'System.Hash.X25519'),
     (Plain: 'fpxmlrep'; Dotted: 'FpPkg.XmlRep'),
     (Plain: 'fpxmlxsdexport'; Dotted: 'Data.Export.XmlXsd'),
     (Plain: 'freadlin'; Dotted: 'Api.Freadlin'),
