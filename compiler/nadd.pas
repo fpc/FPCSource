@@ -74,6 +74,7 @@ interface
           function first_adddynarray : tnode; virtual;
           { only implements "muln" nodes, the rest always has to be done in }
           { the code generator for performance reasons (JM)                 }
+          function first_add128bitint_mul: tnode; virtual;
           function first_add128bitint: tnode; virtual;
           function first_add64bitint: tnode; virtual;
           function first_addpointer: tnode; virtual;
@@ -4842,7 +4843,7 @@ const
       end;
 
 
-    function taddnode.first_add128bitint: tnode;
+    function taddnode.first_add128bitint_mul: tnode;
       var
         procname: string[31];
         power: longint;
@@ -4850,7 +4851,7 @@ const
         result := nil;
         { create helper calls mul }
         if nodetype <> muln then
-          exit;
+          internalerror(2026120401);
 
         { make sure that if there is a constant, that it's on the right }
         if left.nodetype = ordconstn then
@@ -4918,6 +4919,17 @@ const
 
             result := ccallnode.createintern(procname,right);
             right := nil;
+          end;
+      end;
+
+
+    function taddnode.first_add128bitint: tnode;
+      begin
+        result:=nil;
+        if nodetype = muln then
+          begin
+            result:=first_add128bitint_mul;
+            exit;
           end;
       end;
 
