@@ -4924,6 +4924,13 @@ const
 
 
     function taddnode.first_add128bitint: tnode;
+{$ifdef cpuneedsint128helpers}
+      var
+        procname: string[31];
+        { do we need to reverse the result ? }
+        notnode : boolean;
+        fdef : tdef;
+{$endif cpuneedsint128helpers}
       begin
         result:=nil;
         if nodetype = muln then
@@ -4931,6 +4938,72 @@ const
             result:=first_add128bitint_mul;
             exit;
           end;
+{$ifdef cpuneedsint128helpers}
+        notnode:=false;
+        fdef:=nil;
+        case torddef(left.resultdef).ordtype of
+          u128bit:
+            begin
+              fdef:=search_system_type('UINT128').typedef;
+              procname:='uint128';
+            end;
+          s128bit:
+            begin
+              fdef:=search_system_type('INT128').typedef;
+              procname:='int128';
+            end;
+          else
+            internalerror(2026120402);
+        end;
+
+        case nodetype of
+          addn:
+            procname:=procname+'_add';
+          muln:
+            // muln should have already been handled by taddnode.first_add128bitint_mul
+            internalerror(2026120403);
+          subn:
+            procname:=procname+'_sub';
+          //slashn:
+          //  procname:=procname+'_div';
+          ltn:
+            procname:=procname+'_lt';
+          lten:
+            procname:=procname+'_le';
+          gtn:
+            begin
+              procname:=procname+'_lt';
+              swapleftright;
+            end;
+          gten:
+            begin
+              procname:=procname+'_le';
+              swapleftright;
+            end;
+          equaln:
+            procname:=procname+'_eq';
+          unequaln:
+            begin
+              procname:=procname+'_eq';
+              notnode:=true;
+            end;
+          else
+            CGMessage3(type_e_operator_not_supported_for_types,node2opstr(nodetype),left.resultdef.typename,right.resultdef.typename);
+        end;
+        if nodetype in [ltn,lten,gtn,gten,equaln,unequaln] then
+          resultdef:=pasbool1type;
+        result:=ctypeconvnode.create_internal(ccallnode.createintern(procname,ccallparanode.create(
+            ctypeconvnode.create_internal(right,fdef),
+            ccallparanode.create(
+              ctypeconvnode.create_internal(left,fdef),nil))),resultdef);
+
+        left:=nil;
+        right:=nil;
+
+        { do we need to reverse the result }
+        if notnode then
+          result:=cnotnode.create(result);
+{$endif cpuneedsint128helpers}
       end;
 
 
