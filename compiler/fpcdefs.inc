@@ -129,6 +129,7 @@
   {$define cpucapabilities}
   {$define fpucapabilities}
   {$define cpucg64shiftsupport}
+  {$define cpuneedsint128helpers}
 {$endif i386}
 
 {$ifdef x86_64}
