@@ -16,11 +16,20 @@
  **********************************************************************}
 
 
+{ entered as if called from the faulting instruction; it relies on its stack frame (so
+  it must not be nostackframe) to keep that return address for unwinding while it
+  aligns the stack, which a fault can leave at any offset, for HandleErrorAddrFrame }
+Procedure SignalToAlignedHandleErrorAddrFrame (Errno : longint;addr : CodePointer; frame : Pointer); assembler;
+asm
+  andl $-16,%esp
+  call HandleErrorAddrFrame
+end;
+
 { use a trampoline which pushes the return address for proper unwinding }
 Procedure SignalToHandleErrorAddrFrame (Errno : longint;addr : CodePointer; frame : Pointer); nostackframe; assembler;
 asm
   pushl addr
-  jmp HandleErrorAddrFrame
+  jmp SignalToAlignedHandleErrorAddrFrame
 end;
 
 procedure SignalToRunerror(sig : longint; SigInfo: PSigInfo; UContext: Pucontext);public name '_FPC_DEFAULTSIGHANDLER';cdecl;
