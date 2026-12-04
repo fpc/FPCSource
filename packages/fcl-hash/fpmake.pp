@@ -52,6 +52,10 @@ begin
     T.Dependencies.AddUnit('fphashutils');
     T.Dependencies.AddUnit('fpecc');
     T.Dependencies.AddUnit('fpsha256');
+    T:=P.Targets.AddUnit('src/fptlskdf.pp');
+    T.ResourceStrings:=true;
+    T.Dependencies.AddUnit('fpsha256');
+    T.Dependencies.AddUnit('fpsha512');
     T:=P.Targets.AddUnit('src/fptlsbigint.pas');
     T:=P.Targets.AddUnit('src/fprsa.pas');
     T:=P.Targets.AddUnit('src/onetimepass.pp');
