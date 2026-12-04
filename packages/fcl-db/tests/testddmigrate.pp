@@ -856,12 +856,20 @@ begin
   FCurrent.Sequences.AddSequence('SEQ_OLD');
   FCurrent.Roles.AddRole('R_OLD');
   FCurrent.Grants.AddGrant(otTable,'DETAIL','R_READER');
+  FCurrent.Views.AddView('V_OLD').Source:='SELECT 1';
+  FCurrent.Procedures.AddProcedure('P_OLD').Body:='BEGIN END';
+  FCurrent.Triggers.AddTrigger('TR_OLD').Body:='BEGIN END';
+  FCurrent.Exceptions.AddException('E_OLD').Message:='Old';
   FGenerator.Options:=[dmoKeepObjects];
   Generate;
   AssertEquals('Nothing dropped: '+SQLText,0,FSQL.Count);
   AssertSkipped(otSequenceDef,'SEQ_OLD',srNotAllowed,'dmoKeepObjects');
   AssertSkipped(otRoleDef,'R_OLD',srNotAllowed);
   AssertSkipped(otGrantDef,'DETAIL:R_READER',srNotAllowed);
+  AssertSkipped(otViewDef,'V_OLD',srNotAllowed,'dmoKeepObjects');
+  AssertSkipped(otProcedureDef,'P_OLD',srNotAllowed,'dmoKeepObjects');
+  AssertSkipped(otTriggerDef,'TR_OLD',srNotAllowed,'dmoKeepObjects');
+  AssertSkipped(otExceptionDef,'E_OLD',srNotAllowed,'dmoKeepObjects');
 end;
 
 

@@ -37,6 +37,7 @@ begin
     P.Version:='3.3.1';
     T:=P.Targets.AddUnit('src/fpecc.pp');
     T:=P.Targets.AddUnit('src/fphashutils.pp');
+    T.ResourceStrings:=true;
     T.Dependencies.AddUnit('fpecc');
     T:=P.Targets.AddUnit('src/fpsha256.pp');
     T.Dependencies.AddUnit('fphashutils');
@@ -52,6 +53,8 @@ begin
     T.Dependencies.AddUnit('fphashutils');
     T.Dependencies.AddUnit('fpecc');
     T.Dependencies.AddUnit('fpsha256');
+    T:=P.Targets.AddUnit('src/fpx25519.pp');
+    T.Dependencies.AddUnit('fphashutils');
     T:=P.Targets.AddUnit('src/fptlskdf.pp');
     T.ResourceStrings:=true;
     T.Dependencies.AddUnit('fpsha256');

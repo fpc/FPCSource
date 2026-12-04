@@ -83,6 +83,11 @@ Function InsecureRandomBytes(aBytes : PByte; aCount: Integer): Boolean;
 // True when GetRandomBytes is set and is not InsecureRandomBytes.
 Function CryptoRandomBytesAvailable : Boolean;
 
+// Fill aCount bytes at aBytes from GetRandomBytes. EHashUtil when CryptoRandomBytesAvailable is False or the source fails.
+Procedure SecureRandomBytes(aBytes : PByte; aCount: Integer); overload;
+// aCount bytes from GetRandomBytes. EHashUtil when CryptoRandomBytesAvailable is False or the source fails.
+Function SecureRandomBytes(aCount: Integer) : TBytes; overload;
+
 var
   // Random byte source used by this package (RSA, ECC, one-time passwords).
   // Defaults to OSGetRandomBytes. On targets without a system source it defaults to InsecureRandomBytes:
@@ -113,6 +118,11 @@ uses
 {$IFDEF DARWIN}
 procedure arc4random_buf(aBuf: Pointer; aCount: SizeUInt); cdecl; external 'c' name 'arc4random_buf';
 {$ENDIF}
+
+resourcestring
+  SErrRandomCount = 'Invalid random byte count: %d';
+  SErrNoSecureRandom = 'No cryptographically secure random source is available';
+  SErrSecureRandomFailed = 'The cryptographically secure random source failed';
 
 Const
   HexDigits: Array[0..15] of AnsiChar = ('0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F');
@@ -658,6 +668,34 @@ function CryptoRandomBytesAvailable: Boolean;
 
 begin
   Result:=Assigned(GetRandomBytes) and (Pointer(GetRandomBytes)<>Pointer(@InsecureRandomBytes));
+end;
+
+
+procedure SecureRandomBytes(aBytes : PByte; aCount: Integer);
+
+begin
+  if aCount<0 then
+    Raise EHashUtil.CreateFmt(SErrRandomCount,[aCount]);
+  if aCount=0 then
+    Exit;
+  if not CryptoRandomBytesAvailable then
+    Raise EHashUtil.Create(SErrNoSecureRandom);
+  if not GetRandomBytes(aBytes,aCount) then
+    begin
+    FillChar(aBytes^,aCount,0);
+    Raise EHashUtil.Create(SErrSecureRandomFailed);
+    end;
+end;
+
+
+function SecureRandomBytes(aCount: Integer) : TBytes;
+
+begin
+  Result:=[];
+  if aCount<0 then
+    Raise EHashUtil.CreateFmt(SErrRandomCount,[aCount]);
+  SetLength(Result,aCount);
+  SecureRandomBytes(PByte(Result),aCount);
 end;
 
 

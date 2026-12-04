@@ -25,6 +25,11 @@ type
     Procedure TestCryptoNoZeroBytes;
     Procedure TestCryptoDiffers;
     Procedure TestCryptoRandomBytesAvailable;
+    Procedure TestSecureFills;
+    Procedure TestSecureZeroCount;
+    Procedure TestSecureNegativeCount;
+    Procedure TestSecureRefusesInsecure;
+    Procedure TestSecureSourceFails;
   end;
 
 implementation
@@ -208,6 +213,115 @@ begin
   finally
     GetRandomBytes:=lSaved;
   end;
+end;
+
+
+procedure TTestRandomBytes.TestSecureFills;
+
+var
+  lFirst, lSecond: TBytes;
+
+begin
+  CheckOSAvailable;
+  lFirst:=SecureRandomBytes(cSize);
+  lSecond:=SecureRandomBytes(cSize);
+  AssertEquals('requested length', cSize, Length(lFirst));
+  AssertTrue('the buffer is not left all zero', CountZero(lFirst)<cSize);
+  AssertFalse('two calls give different bytes', CompareMem(@lFirst[0], @lSecond[0], cSize));
+end;
+
+
+procedure TTestRandomBytes.TestSecureZeroCount;
+
+var
+  lByte: Byte;
+  lSaved: TGetRandomBytes;
+
+begin
+  AssertEquals('a count of 0 gives an empty array', 0, Length(SecureRandomBytes(0)));
+  lByte:=7;
+  lSaved:=GetRandomBytes;
+  try
+    GetRandomBytes:=nil;
+    SecureRandomBytes(@lByte, 0);
+  finally
+    GetRandomBytes:=lSaved;
+  end;
+  AssertEquals('a count of 0 writes nothing, even without a source', 7, lByte);
+end;
+
+
+procedure TTestRandomBytes.TestSecureNegativeCount;
+
+begin
+  try
+    SecureRandomBytes(-1);
+    Fail('a negative count raises EHashUtil');
+  except
+    on E: EHashUtil do ;
+  end;
+end;
+
+
+procedure TTestRandomBytes.TestSecureRefusesInsecure;
+
+var
+  lSaved: TGetRandomBytes;
+
+begin
+  lSaved:=GetRandomBytes;
+  try
+    GetRandomBytes:=@InsecureRandomBytes;
+    try
+      SecureRandomBytes(cSize);
+      Fail('InsecureRandomBytes as source raises EHashUtil');
+    except
+      on E: EHashUtil do ;
+    end;
+    GetRandomBytes:=nil;
+    try
+      SecureRandomBytes(cSize);
+      Fail('no source raises EHashUtil');
+    except
+      on E: EHashUtil do ;
+    end;
+  finally
+    GetRandomBytes:=lSaved;
+  end;
+end;
+
+
+// Random source that writes bytes and then reports failure
+function BrokenRandomBytes(aBytes : PByte; aCount: Integer): Boolean;
+
+begin
+  FillChar(aBytes^,aCount,$AA);
+  Result:=False;
+end;
+
+
+procedure TTestRandomBytes.TestSecureSourceFails;
+
+var
+  lSaved: TGetRandomBytes;
+  lBuf: TBytes;
+
+begin
+  lBuf:=[];
+  SetLength(lBuf, cSize);
+  lSaved:=GetRandomBytes;
+  try
+    GetRandomBytes:=@BrokenRandomBytes;
+    try
+      SecureRandomBytes(PByte(lBuf), cSize);
+      Fail('a failing source raises EHashUtil');
+    except
+      on E: EHashUtil do ;
+    end;
+  finally
+    GetRandomBytes:=lSaved;
+  end;
+  AssertEquals('the buffer is zeroed after a failure', cSize, CountZero(lBuf));
 end;
 
 

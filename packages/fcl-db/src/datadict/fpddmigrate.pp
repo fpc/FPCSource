@@ -1319,7 +1319,10 @@ begin
     dtMissing :
       FCreateRoutines.Add(aDiff.SourceObject);
     dtSurplus :
-      FDropRoutines.Add(aDiff.TargetObject);
+      if dmoKeepObjects in FOptions then
+        Skip(aDiff,srNotAllowed,DiffDescription(aDiff)+': '+SKeepObjects)
+      else
+        FDropRoutines.Add(aDiff.TargetObject);
     dtDifferent :
       if not OtherChanged(aDiff,['Comment']) then
         EmitObjectComment(aDiff,aDiff.SourceObject,True)
@@ -1391,7 +1394,9 @@ begin
     end;
   if aDiff.ObjectType=otExceptionDef then
     begin
-    if aDiff.DifferenceType in [dtSurplus,dtDifferent] then
+    if (aDiff.DifferenceType=dtSurplus) and (dmoKeepObjects in FOptions) then
+      Skip(aDiff,srNotAllowed,DiffDescription(aDiff)+': '+SKeepObjects)
+    else if aDiff.DifferenceType in [dtSurplus,dtDifferent] then
       FDropRoutines.Add(aDiff.TargetObject);
     if aDiff.DifferenceType in [dtMissing,dtDifferent] then
       FCreateRoutines.Add(aDiff.SourceObject);
