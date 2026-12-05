@@ -534,6 +534,17 @@
       end;
 {$endif FPC_SYSTEM_HAS_INT128_SUB}
 
+{$ifndef FPC_SYSTEM_HAS_UINT128_SUB}
+    function fpc_uint128_sub(const a,b: uint128): int128;[public,alias: 'FPC_UINT128_SUB']; compilerproc;
+      var
+        notb: UInt128;
+      begin
+        tuint128rec(notb).low:=not tuint128rec(b).low;
+        tuint128rec(notb).high:=not tuint128rec(b).high;
+        result:=Int128(a+notb+1);
+      end;
+{$endif FPC_SYSTEM_HAS_UINT128_SUB}
+
 {$ifndef FPC_SYSTEM_HAS_INT128_EQ}
     function fpc_int128_eq(const a,b: int128): boolean;[public,alias: 'FPC_INT128_EQ'];  compilerproc;
       begin
