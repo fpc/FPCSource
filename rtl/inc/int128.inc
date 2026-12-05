@@ -487,7 +487,7 @@
 
 {$ifdef FPC_INCLUDE_SOFTWARE_INT128_HELPERS}
 
-{$ifndef FPC_SYSTEM_HAS_INT128_ADD}
+{$if not defined(FPC_SYSTEM_HAS_INT128_ADD) or not defined(FPC_SYSTEM_HAS_UINT128_ADD)}
 {$push} {$q-,r-}
     procedure qword_add(const i1, i2: QWord; carry_in: Boolean; out o: QWord; out carry_out: Boolean);
       begin
@@ -501,7 +501,7 @@
           end;
       end;
 {$pop}
-{$endif FPC_SYSTEM_HAS_INT128_ADD}
+{$endif ndef FPC_SYSTEM_HAS_INT128_ADD or ndef FPC_SYSTEM_HAS_UINT128_ADD}
 
 {$ifndef FPC_SYSTEM_HAS_INT128_ADD}
     function fpc_int128_add(const a,b: int128): int128;[public,alias: 'FPC_INT128_ADD']; compilerproc;
@@ -512,6 +512,16 @@
         qword_add(tuint128rec(a).high,tuint128rec(b).high,c,tuint128rec(result).high,c);
       end;
 {$endif FPC_SYSTEM_HAS_INT128_ADD}
+
+{$ifndef FPC_SYSTEM_HAS_UINT128_ADD}
+    function fpc_uint128_add(const a,b: uint128): uint128;[public,alias: 'FPC_UINT128_ADD']; compilerproc;
+      var
+        c: Boolean;
+      begin
+        qword_add(tuint128rec(a).low,tuint128rec(b).low,false,tuint128rec(result).low,c);
+        qword_add(tuint128rec(a).high,tuint128rec(b).high,c,tuint128rec(result).high,c);
+      end;
+{$endif FPC_SYSTEM_HAS_UINT128_ADD}
 
 {$ifndef FPC_SYSTEM_HAS_INT128_EQ}
     function fpc_int128_eq(const a,b: int128): boolean;[public,alias: 'FPC_INT128_EQ'];  compilerproc;
