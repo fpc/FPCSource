@@ -704,6 +704,7 @@ function fpc_mul_int64_to_int128(f1,f2 : int64) : int128; compilerproc;
 {$ifdef FPC_INCLUDE_SOFTWARE_INT128_HELPERS}
 function fpc_int128_add(const a,b: int128): int128; compilerproc;
 function fpc_uint128_add(const a,b: uint128): uint128; compilerproc;
+function fpc_int128_sub(const a,b: int128): int128; compilerproc;
 function fpc_int128_eq(const a,b: int128): boolean; compilerproc;
 function fpc_uint128_eq(const a,b: uint128): boolean; compilerproc;
 function fpc_int128_lt(const a,b: int128): boolean; compilerproc;
