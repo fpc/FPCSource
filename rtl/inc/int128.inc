@@ -561,6 +561,38 @@
       end;
 {$endif FPC_SYSTEM_HAS_UINT128_AND}
 
+{$ifndef FPC_SYSTEM_HAS_INT128_OR}
+    function fpc_int128_or(const a,b: int128): int128;[public,alias: 'FPC_INT128_OR']; compilerproc;
+      begin
+        tuint128rec(result).low:=tuint128rec(a).low or tuint128rec(b).low;
+        tuint128rec(result).high:=tuint128rec(a).high or tuint128rec(b).high;
+      end;
+{$endif FPC_SYSTEM_HAS_INT128_OR}
+
+{$ifndef FPC_SYSTEM_HAS_UINT128_OR}
+    function fpc_uint128_or(const a,b: uint128): uint128;[public,alias: 'FPC_UINT128_OR']; compilerproc;
+      begin
+        tuint128rec(result).low:=tuint128rec(a).low or tuint128rec(b).low;
+        tuint128rec(result).high:=tuint128rec(a).high or tuint128rec(b).high;
+      end;
+{$endif FPC_SYSTEM_HAS_UINT128_OR}
+
+{$ifndef FPC_SYSTEM_HAS_INT128_XOR}
+    function fpc_int128_xor(const a,b: int128): int128;[public,alias: 'FPC_INT128_XOR']; compilerproc;
+      begin
+        tuint128rec(result).low:=tuint128rec(a).low xor tuint128rec(b).low;
+        tuint128rec(result).high:=tuint128rec(a).high xor tuint128rec(b).high;
+      end;
+{$endif FPC_SYSTEM_HAS_INT128_XOR}
+
+{$ifndef FPC_SYSTEM_HAS_UINT128_XOR}
+    function fpc_uint128_xor(const a,b: uint128): uint128;[public,alias: 'FPC_UINT128_XOR']; compilerproc;
+      begin
+        tuint128rec(result).low:=tuint128rec(a).low xor tuint128rec(b).low;
+        tuint128rec(result).high:=tuint128rec(a).high xor tuint128rec(b).high;
+      end;
+{$endif FPC_SYSTEM_HAS_UINT128_XOR}
+
 {$ifndef FPC_SYSTEM_HAS_INT128_EQ}
     function fpc_int128_eq(const a,b: int128): boolean;[public,alias: 'FPC_INT128_EQ'];  compilerproc;
       begin
