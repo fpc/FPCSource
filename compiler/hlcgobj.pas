@@ -1983,7 +1983,7 @@ implementation
               LOC_CONSTANT:
                 begin
                   tmpreg:=getintregister(list,locsize);
-                  a_load_const_reg(list,locsize,loc.value,tmpreg);
+                  a_load_const_reg(list,locsize,loc.valuehlcg,tmpreg);
                 end;
               else
                 internalerror(2013112909);
