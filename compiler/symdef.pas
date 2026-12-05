@@ -2677,7 +2677,12 @@ implementation
 {$endif cpuhighleveltarget}
      begin
         case typ of
-          orddef,
+          orddef:
+{$ifdef cpu64bitalu}
+            is_intregable:=true;
+{$else}
+            is_intregable:=size<=8;
+{$endif cpu64bitalu}
           pointerdef,
           enumdef,
           classrefdef:
