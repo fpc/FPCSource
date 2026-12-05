@@ -76,7 +76,7 @@ interface
       procedure a_load_loc_ref(list : TAsmList;fromsize, tosize: tdef; const loc: tlocation; const ref : treference);override;
       procedure a_loadaddr_ref_reg(list : TAsmList;fromsize, tosize : tdef;const ref : treference;r : tregister);override;
 
-      procedure a_op_const_reg(list : TAsmList; Op: TOpCG; size: tdef; a: tcgint; reg: TRegister); override;
+      procedure a_op_const_reg(list : TAsmList; Op: TOpCG; size: tdef; a: thlcgint; reg: TRegister); override;
 
       procedure g_copyvaluepara_openarray(list: TAsmList; const ref: treference; const lenloc: tlocation; arrdef: tarraydef; destreg: tregister); override;
       procedure g_releasevaluepara_openarray(list: TAsmList; arrdef: tarraydef; const l: tlocation); override;
@@ -415,7 +415,7 @@ implementation
     end;
 
 
-  procedure thlcgcpu.a_op_const_reg(list: TAsmList; Op: TOpCG; size: tdef; a: tcgint; reg: TRegister);
+  procedure thlcgcpu.a_op_const_reg(list: TAsmList; Op: TOpCG; size: tdef; a: thlcgint; reg: TRegister);
     begin
       { implicit pointer types on i8086 follow the default data pointer size for
         the current memory model }
@@ -425,7 +425,7 @@ implementation
       if is_hugepointer(size) then
         internalerror(2015111204)
       else if is_farpointer(size) then
-        cg.a_op_const_reg(list,Op,OS_16,a,reg)
+        cg.a_op_const_reg(list,Op,OS_16,hlcgint_lo(a),reg)
       else
         inherited a_op_const_reg(list,Op,size,a,reg);
     end;
