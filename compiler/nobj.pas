@@ -181,7 +181,7 @@ implementation
     function TVMTBuilder.is_new_vmt_entry(pd:tprocdef; out overridesclasshelper: boolean):boolean;
       const
         po_comp = [po_classmethod,po_virtualmethod,po_staticmethod,po_interrupt,po_iocheck,po_msgint,
-                   po_exports,po_varargs,po_explicitparaloc,po_nostackframe];
+                   po_exports,po_varargs,po_explicitparaloc];
       var
         i : longint;
         hasequalpara,
