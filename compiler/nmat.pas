@@ -1380,7 +1380,19 @@ implementation
               expectloc:=LOC_MMXREGISTER
 {$endif SUPPORT_MMX}
              else if (left.resultdef.typ=orddef) then
-               expectloc:=LOC_REGISTER;
+               begin
+{$ifdef cpuneedsint128helpers}
+                 if torddef(left.resultdef).ordtype in [s128bit,u128bit] then
+                   begin
+                     procname:='fpc_int128_neg';
+                     result:=ccallnode.createintern(procname,ccallparanode.create(left,nil));
+                     left:=nil;
+                     exit;
+                   end
+                 else
+{$endif cpuneedsint128helpers}
+                   expectloc:=LOC_REGISTER;
+               end;
           end;
       end;
 
