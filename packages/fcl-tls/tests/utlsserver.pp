@@ -67,6 +67,7 @@ type
     procedure TestTruncatedClientHello;
     procedure TestRecordOverflow;
     procedure TestUnknownContentType;
+    procedure TestPlainHTTPRequest;
     procedure TestEncryptedRecordFirst;
     procedure TestInvalidCCS;
     procedure TestBadClientFinished;
@@ -628,6 +629,14 @@ procedure TTestTLSServer.TestUnknownContentType;
 begin
   FServer.Feed(HexStrToBytes('63030300020000'));
   ExpectAlert(TLSAlertUnexpectedMessage,'Content type 99');
+end;
+
+
+procedure TTestTLSServer.TestPlainHTTPRequest;
+
+begin
+  FServer.Feed(PByte(PAnsiChar('GET /')),5);
+  ExpectAlert(TLSAlertUnexpectedMessage,'HTTP request rejected from the record header');
 end;
 
 

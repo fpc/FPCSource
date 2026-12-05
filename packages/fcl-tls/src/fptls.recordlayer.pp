@@ -107,7 +107,7 @@ type
   end;
 
 // Remove the next complete record from aInput; False when it is incomplete.
-// ETLSError (record_overflow) when the record length exceeds TLSMaxCiphertext.
+// ETLSError (unexpected_message) for an unknown content type, (record_overflow) for a length above TLSMaxCiphertext.
 function TLSNextRecord(aInput: TTLSByteQueue; out aHeader: TTLSRecordHeader; out aBody: TBytes): Boolean;
 // Append an unprotected record for aLen bytes (at most TLSMaxPlaintext) of content type aType to aOut.
 procedure TLSWritePlainRecord(aType: Byte; aData: PByte; aLen: Integer; aOut: TTLSByteQueue);
@@ -121,6 +121,7 @@ resourcestring
   SErrRecordTooLong = 'Record content of %d bytes exceeds %d bytes';
   SErrHandshakeTooLong = 'Handshake message of %d bytes exceeds %d bytes';
   SErrNoSecret = 'Record protection without key';
+  SErrContentType = 'Unknown record content type %d';
 
 
 function TLSNextRecord(aInput: TTLSByteQueue; out aHeader: TTLSRecordHeader; out aBody: TBytes): Boolean;
@@ -136,6 +137,8 @@ begin
   if aInput.Count<TLSRecordHeaderSize then
     Exit;
   lData:=aInput.Peek;
+  if (lData[0]<TLSContentChangeCipherSpec) or (lData[0]>TLSContentApplicationData) then
+    raise ETLSError.CreateAlertFmt(TLSAlertUnexpectedMessage,SErrContentType,[lData[0]]);
   lLen:=(Integer(lData[3]) shl 8) or lData[4];
   if lLen>TLSMaxCiphertext then
     raise ETLSError.CreateAlertFmt(TLSAlertRecordOverflow,SErrRecordOverflow,[lLen,TLSMaxCiphertext]);

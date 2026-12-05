@@ -6,9 +6,10 @@ program testtls;
 
 uses
 {$ifdef unix}
-  cwstring,
+  cthreads, cwstring,
 {$endif}
-  consoletestrunner, utlsrecordlayer, utlsrfc8448, utlsserver;
+  consoletestrunner, utlsrecordlayer, utlsrfc8448, utlsserver, utlscredentials
+  {$ifdef unix}, utlssockets{$endif};
 
 var
   Application: TTestRunner;

@@ -32,6 +32,8 @@ begin
     P.Dependencies.Add('fcl-base');
     P.Dependencies.Add('hash');
     P.Dependencies.Add('fcl-hash');
+    P.Dependencies.Add('rtl-extra',AllUnixOSes+AllWindowsOSes+AllAmigaLikeOSes+[OS2,EMX]);
+    P.Dependencies.Add('fcl-net',AllUnixOSes+AllWindowsOSes+AllAmigaLikeOSes+[OS2,EMX]);
 
     P.Version:='3.3.1';
     T:=P.Targets.AddUnit('src/fptls.consts.pp');
@@ -52,6 +54,23 @@ begin
     T.Dependencies.AddUnit('fptls.types');
     T.Dependencies.AddUnit('fptls.buffers');
     T.Dependencies.AddUnit('fptls.recordlayer');
+    T:=P.Targets.AddUnit('src/fptls.der.pp');
+    T.ResourceStrings:=true;
+    T:=P.Targets.AddUnit('src/fptls.credentials.pp');
+    T.ResourceStrings:=true;
+    T.Dependencies.AddUnit('fptls.consts');
+    T.Dependencies.AddUnit('fptls.types');
+    T.Dependencies.AddUnit('fptls.der');
+    T.Dependencies.AddUnit('fptls.server');
+    T:=P.Targets.AddUnit('src/fptls.x509.pp',AllUnixOSes+AllWindowsOSes+AllAmigaLikeOSes+[OS2,EMX]);
+    T.ResourceStrings:=true;
+    T.Dependencies.AddUnit('fptls.der');
+    T:=P.Targets.AddUnit('src/fptls.sockets.pp',AllUnixOSes+AllWindowsOSes+AllAmigaLikeOSes+[OS2,EMX]);
+    T.ResourceStrings:=true;
+    T.Dependencies.AddUnit('fptls.types');
+    T.Dependencies.AddUnit('fptls.server');
+    T.Dependencies.AddUnit('fptls.credentials');
+    T.Dependencies.AddUnit('fptls.x509');
 
 {$ifndef ALLPACKAGES}
     Run;
