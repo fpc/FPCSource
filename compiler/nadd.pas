@@ -4966,6 +4966,12 @@ const
             procname:=procname+'_sub';
           //slashn:
           //  procname:=procname+'_div';
+          andn:
+            procname:=procname+'_and';
+          orn:
+            procname:=procname+'_or';
+          xorn:
+            procname:=procname+'_xor';
           ltn:
             procname:=procname+'_lt';
           lten:
