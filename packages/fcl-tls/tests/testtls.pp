@@ -8,7 +8,7 @@ uses
 {$ifdef unix}
   cthreads, cwstring,
 {$endif}
-  consoletestrunner, utlsrecordlayer, utlsrfc8448, utlsserver, utlscredentials
+  consoletestrunner, utlsrecordlayer, utlsrfc8448, utlsserver, utlscredentials, utlsfuzz
   {$ifdef unix}, utlssockets{$endif};
 
 var

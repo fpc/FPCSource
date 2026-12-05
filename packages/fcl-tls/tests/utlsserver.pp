@@ -57,8 +57,11 @@ type
     procedure TestWriteBeforeConnected;
     procedure TestNoSharedCipherSuite;
     procedure TestNoSharedGroup;
+    procedure TestKeyShareNotInGroups;
+    procedure TestHelloRetryChanged;
     procedure TestNoSharedSignatureScheme;
     procedure TestNoSupportedVersions;
+    procedure TestSSL3LegacyVersion;
     procedure TestMissingSignatureAlgorithms;
     procedure TestMissingKeyShare;
     procedure TestDuplicateExtension;
@@ -66,12 +69,14 @@ type
     procedure TestInvalidP256KeyShare;
     procedure TestTruncatedClientHello;
     procedure TestRecordOverflow;
+    procedure TestPlaintextRecordOverflow;
     procedure TestUnknownContentType;
     procedure TestPlainHTTPRequest;
     procedure TestEncryptedRecordFirst;
     procedure TestInvalidCCS;
     procedure TestBadClientFinished;
     procedure TestPostHandshakeMessage;
+    procedure TestEmptyAlert;
     procedure TestDataAfterClientHello;
     procedure TestInputAfterFailure;
   end;
@@ -525,6 +530,32 @@ begin
 end;
 
 
+procedure TTestTLSServer.TestKeyShareNotInGroups;
+
+begin
+  FClient.Groups:=[TLSGroupSecp256r1];
+  FClient.KeyShareGroups:=[TLSGroupX25519];
+  FClient.Start;
+  FServer.Feed(FClient.TakeOutput);
+  ExpectAlert(TLSAlertIllegalParameter,'Key share for a group missing from supported_groups');
+end;
+
+
+procedure TTestTLSServer.TestHelloRetryChanged;
+
+begin
+  FClient.Groups:=[$0018,TLSGroupSecp256r1];
+  FClient.KeyShareGroups:=[$0018];
+  FClient.Start;
+  FServer.Feed(FClient.TakeOutput);
+  FClient.ServerName:='changed.example';
+  FClient.Feed(FServer.TakeOutput);
+  AssertTrue('HelloRetryRequest sent',FClient.HelloRetry);
+  FServer.Feed(FClient.TakeOutput);
+  ExpectAlert(TLSAlertIllegalParameter,'server_name added in the second ClientHello');
+end;
+
+
 procedure TTestTLSServer.TestNoSharedSignatureScheme;
 
 begin
@@ -542,6 +573,22 @@ begin
   FClient.Start;
   FServer.Feed(FClient.TakeOutput);
   ExpectAlert(TLSAlertProtocolVersion,'TLS 1.2 client');
+end;
+
+
+procedure TTestTLSServer.TestSSL3LegacyVersion;
+
+var
+  lHello: TBytes;
+
+begin
+  FClient.Start;
+  lHello:=FClient.TakeOutput;
+  // legacy_version follows the record header and the handshake header.
+  lHello[TLSRecordHeaderSize+4]:=3;
+  lHello[TLSRecordHeaderSize+5]:=0;
+  FServer.Feed(lHello);
+  ExpectAlert(TLSAlertProtocolVersion,'legacy_version SSL 3.0 with supported_versions TLS 1.3');
 end;
 
 
@@ -624,6 +671,14 @@ begin
 end;
 
 
+procedure TTestTLSServer.TestPlaintextRecordOverflow;
+
+begin
+  FServer.Feed(HexStrToBytes('1603034001'));
+  ExpectAlert(TLSAlertRecordOverflow,'Unprotected record longer than 2^14');
+end;
+
+
 procedure TTestTLSServer.TestUnknownContentType;
 
 begin
@@ -680,6 +735,16 @@ begin
   TLSExchange(FClient,FServer);
   ExpectAlert(TLSAlertUnexpectedMessage,'NewSessionTicket from the client');
   AssertEquals('Client received the encrypted alert',TLSAlertUnexpectedMessage,FClient.ServerAlert);
+end;
+
+
+procedure TTestTLSServer.TestEmptyAlert;
+
+begin
+  Connect;
+  FClient.SendProtected(TLSContentAlert,nil);
+  TLSExchange(FClient,FServer);
+  ExpectAlert(TLSAlertUnexpectedMessage,'Protected alert record without content');
 end;
 
 

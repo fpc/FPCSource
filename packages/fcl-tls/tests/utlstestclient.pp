@@ -51,6 +51,9 @@ type
     function Sign(aScheme: Word; const aData: TBytes): TBytes; override;
   end;
 
+  // Replacement for an outgoing handshake message.
+  TTestMessageFilter = function(const aMessage: TBytes): TBytes of object;
+
   // Client side of a TLS 1.3 handshake without certificate validation.
   TTestTLSClient = class
   private
@@ -64,6 +67,7 @@ type
     FSuite: TTLSCipherSuite;
     FHash: TTLSHashAlgorithm;
     FClientHello: TBytes;
+    FRandom: TBytes;
     FX25519Private: TX25519Key;
     FEccPrivate: TEccPrivateKey;
     FEccPublic: TEccPublicKey;
@@ -113,6 +117,8 @@ type
     ExtraExtensions: TBytes;
     // Value sent instead of the first key share.
     KeyShareOverride: TBytes;
+    // Returns the handshake bytes sent instead of the client Finished message passed to it.
+    FinishedFilter: TTestMessageFilter;
     // Client offering all suites, both groups and an x25519 key share.
     constructor Create;
     // Release the client.
@@ -463,7 +469,7 @@ function TTestTLSClient.BuildClientHello(const aShareGroups: TTLSWordArray): TBy
 
 var
   W: TTLSWriter;
-  lRandom, lShare: TBytes;
+  lShare: TBytes;
   lExts, lExt, lList, lItem: SizeInt;
   I: Integer;
 
@@ -482,8 +488,9 @@ var
 begin
   W.Init;
   W.AddU16(TLSVersion12);
-  lRandom:=SecureRandomBytes(32);
-  W.AddBytes(lRandom);
+  if Length(FRandom)=0 then
+    FRandom:=SecureRandomBytes(32);
+  W.AddBytes(FRandom);
   lItem:=W.BeginVector(1);
   W.AddBytes(SessionID);
   W.EndVector(lItem,1);
@@ -781,7 +788,7 @@ end;
 procedure TTestTLSClient.ProcessFinished(const aMessage: TBytes);
 
 var
-  lExpected, lHash, lZeros, lDerived, lMaster, lClientApp, lServerApp: TBytes;
+  lExpected, lHash, lZeros, lDerived, lMaster, lClientApp, lServerApp, lFinished: TBytes;
 
 begin
   lExpected:=TTLS.FinishedVerifyData(FHash,FServerHandshakeSecret,FTranscript.Value);
@@ -796,8 +803,10 @@ begin
   lServerApp:=TTLS.DeriveSecret(FHash,lMaster,'s ap traffic',lHash);
   SendCompatibilityCCS;
   FWrite.SetSecret(FSuite,FClientHandshakeSecret);
-  SendHandshake(HandshakeMessage(TLSHandshakeFinished,
-    TTLS.FinishedVerifyData(FHash,FClientHandshakeSecret,lHash)));
+  lFinished:=HandshakeMessage(TLSHandshakeFinished,TTLS.FinishedVerifyData(FHash,FClientHandshakeSecret,lHash));
+  if Assigned(FinishedFilter) then
+    lFinished:=FinishedFilter(lFinished);
+  SendHandshake(lFinished);
   FWrite.SetSecret(FSuite,lClientApp);
   FRead.SetSecret(FSuite,lServerApp);
   FConnected:=FServerFinishedOK;

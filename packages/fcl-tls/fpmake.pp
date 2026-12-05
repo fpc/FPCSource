@@ -72,6 +72,8 @@ begin
     T.Dependencies.AddUnit('fptls.credentials');
     T.Dependencies.AddUnit('fptls.x509');
 
+    T:=P.Targets.AddExampleProgram('examples/tlsserver.pp',AllUnixOSes+AllWindowsOSes+AllAmigaLikeOSes+[OS2,EMX]);
+
 {$ifndef ALLPACKAGES}
     Run;
     end;

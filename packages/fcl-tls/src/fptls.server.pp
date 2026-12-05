@@ -72,8 +72,16 @@ type
     Key: TBytes;
   end;
 
+  // Extension of a ClientHello as received.
+  TTLSHelloExtension = record
+    ExtType: Word;
+    Data: TBytes;
+  end;
+
   // Fields and extensions of a ClientHello.
   TTLSClientHello = record
+    Extensions: array of TTLSHelloExtension;
+    LegacyVersion: Word;
     Random: TBytes;
     SessionID: TBytes;
     CipherSuites: TTLSWordArray;
@@ -118,6 +126,7 @@ type
     FScheme: Word;
     FClientRandom: TBytes;
     FSessionID: TBytes;
+    FFirstHello: TTLSClientHello;
     FClientHandshakeSecret: TBytes;
     FClientAppSecret: TBytes;
     FExpectedFinished: TBytes;
@@ -227,6 +236,7 @@ resourcestring
   SErrBadRecordMac = 'Record authentication failed';
   SErrBadCCS = 'Invalid change_cipher_spec record';
   SErrEmptyFragment = 'Empty handshake record';
+  SErrEmptyAlert = 'Empty alert record';
   SErrInterleaved = 'Record interleaved with a fragmented handshake message';
   SErrKeyChangeBoundary = 'Handshake data after a key change';
   SErrAppDataEarly = 'Application data before the handshake finished';
@@ -238,8 +248,10 @@ resourcestring
   SErrDuplicateExtension = 'Duplicate extension %d';
   SErrPskNotLast = 'pre_shared_key is not the last extension';
   SErrDuplicateKeyShare = 'Duplicate key share for group %d';
+  SErrKeyShareGroup = 'Key share for group %d not in supported_groups';
   SErrEmptyValue = 'Empty value in %s';
   SErrNoTLS13 = 'Client does not support TLS 1.3';
+  SErrLegacyVersion = 'ClientHello legacy_version %.4x';
   SErrCompression = 'Compression methods other than null offered';
   SErrMissingExtension = 'Missing extension %s';
   SErrNoCipherSuite = 'No shared cipher suite';
@@ -251,6 +263,7 @@ resourcestring
   SErrRetrySessionID = 'Session ID changed in the second ClientHello';
   SErrRetrySuite = 'Selected cipher suite missing from the second ClientHello';
   SErrRetryKeyShare = 'No key share for the requested group in the second ClientHello';
+  SErrRetryChanged = 'Second ClientHello differs from the first beyond the allowed changes';
   SErrKeyShareSize = 'Invalid key share of %d bytes';
   SErrKeyShareValue = 'Invalid key share value';
   SErrKeyGeneration = 'Key pair generation failed';
@@ -307,6 +320,65 @@ begin
 end;
 
 
+// True when aA and aB hold the same bytes.
+function SameBytes(const aA, aB: TBytes): Boolean;
+
+begin
+  Result:=(Length(aA)=Length(aB)) and ((Length(aA)=0) or CompareMem(@aA[0],@aB[0],Length(aA)));
+end;
+
+
+// Extensions of aHello other than those a second ClientHello may change (RFC 8446 section 4.1.2).
+function FixedExtensions(const aHello: TTLSClientHello): TTLSClientHello;
+
+var
+  I, lCount: Integer;
+
+begin
+  Result:=Default(TTLSClientHello);
+  for I:=0 to Length(aHello.Extensions)-1 do
+    if not (aHello.Extensions[I].ExtType in [TLSExtKeyShare,TLSExtEarlyData,TLSExtCookie,TLSExtPadding,
+       TLSExtPreSharedKey]) then
+      begin
+      lCount:=Length(Result.Extensions);
+      SetLength(Result.Extensions,lCount+1);
+      Result.Extensions[lCount]:=aHello.Extensions[I];
+      end;
+end;
+
+
+// True when aSecond repeats aFirst, in any extension order, except for the changes allowed after a HelloRetryRequest.
+function SameRetryHello(const aFirst, aSecond: TTLSClientHello): Boolean;
+
+var
+  lFirst, lSecond: TTLSClientHello;
+  I, J: Integer;
+
+begin
+  Result:=(aFirst.LegacyVersion=aSecond.LegacyVersion) and SameBytes(aFirst.Random,aSecond.Random)
+    and (aFirst.NullCompressionOnly=aSecond.NullCompressionOnly)
+    and (Length(aFirst.CipherSuites)=Length(aSecond.CipherSuites));
+  if not Result then
+    Exit;
+  for I:=0 to Length(aFirst.CipherSuites)-1 do
+    if aFirst.CipherSuites[I]<>aSecond.CipherSuites[I] then
+      Exit(False);
+  lFirst:=FixedExtensions(aFirst);
+  lSecond:=FixedExtensions(aSecond);
+  if Length(lFirst.Extensions)<>Length(lSecond.Extensions) then
+    Exit(False);
+  // Extension order is not compared.
+  for I:=0 to Length(lFirst.Extensions)-1 do
+    begin
+    J:=0;
+    while (J<Length(lSecond.Extensions)) and (lSecond.Extensions[J].ExtType<>lFirst.Extensions[I].ExtType) do
+      Inc(J);
+    if (J=Length(lSecond.Extensions)) or not SameBytes(lFirst.Extensions[I].Data,lSecond.Extensions[J].Data) then
+      Exit(False);
+    end;
+end;
+
+
 // Words of a non-empty, even-length list with a length prefix of aLenSize bytes.
 function ReadWordList(var aReader: TTLSReader; aLenSize: Integer; const aName: String): TTLSWordArray;
 
@@ -328,7 +400,7 @@ end;
 function TLSParseClientHello(const aMessage: TBytes): TTLSClientHello;
 
 var
-  lReader, lVector, lExtensions, lData, lList, lName: TTLSReader;
+  lReader, lVector, lExtensions, lData, lList, lName, lRaw: TTLSReader;
   lSeen: TTLSWordArray;
   lType: Word;
   lNameType: Byte;
@@ -340,7 +412,7 @@ var
 begin
   Result:=Default(TTLSClientHello);
   lReader.Init(PByte(aMessage)+4,Length(aMessage)-4);
-  lReader.ReadU16;
+  Result.LegacyVersion:=lReader.ReadU16;
   Result.Random:=lReader.ReadBytes(TLSRandomSize);
   lVector:=lReader.ReadVector(1);
   if lVector.Remaining>32 then
@@ -368,6 +440,10 @@ begin
     lCount:=Length(lSeen);
     SetLength(lSeen,lCount+1);
     lSeen[lCount]:=lType;
+    lRaw:=lData;
+    SetLength(Result.Extensions,lCount+1);
+    Result.Extensions[lCount].ExtType:=lType;
+    Result.Extensions[lCount].Data:=lRaw.ReadBytes(lRaw.Remaining);
     case lType of
       TLSExtSupportedVersions:
         begin
@@ -605,6 +681,8 @@ begin
       begin
       if not FHandshake.IsEmpty then
         raise ETLSError.CreateAlert(TLSAlertUnexpectedMessage,SErrInterleaved);
+      if Length(aContent)=0 then
+        raise ETLSError.CreateAlert(TLSAlertUnexpectedMessage,SErrEmptyAlert);
       ProcessAlert(aContent);
       end;
     TLSContentApplicationData:
@@ -748,10 +826,12 @@ procedure TTLSServerConnection.ProcessClientHello(const aMessage: TBytes);
 
 var
   lHello: TTLSClientHello;
-  lShare: Integer;
+  lShare, I: Integer;
 
 begin
   lHello:=TLSParseClientHello(aMessage);
+  if lHello.LegacyVersion<=TLSVersionSSL30 then
+    raise ETLSError.CreateAlertFmt(TLSAlertProtocolVersion,SErrLegacyVersion,[lHello.LegacyVersion]);
   if not lHello.SupportsTLS13 then
     raise ETLSError.CreateAlert(TLSAlertProtocolVersion,SErrNoTLS13);
   if not lHello.NullCompressionOnly then
@@ -762,6 +842,9 @@ begin
     raise ETLSError.CreateAlertFmt(TLSAlertMissingExtension,SErrMissingExtension,['supported_groups']);
   if not lHello.HasKeyShares then
     raise ETLSError.CreateAlertFmt(TLSAlertMissingExtension,SErrMissingExtension,['key_share']);
+  for I:=0 to Length(lHello.KeyShares)-1 do
+    if not ContainsWord(lHello.Groups,lHello.KeyShares[I].Group) then
+      raise ETLSError.CreateAlertFmt(TLSAlertIllegalParameter,SErrKeyShareGroup,[lHello.KeyShares[I].Group]);
   if FStage=tssWaitClientHello then
     begin
     FClientRandom:=lHello.Random;
@@ -770,6 +853,7 @@ begin
     FTranscript.Init(FHash);
     if lShare<0 then
       begin
+      FFirstHello:=lHello;
       SendHelloRetryRequest(aMessage);
       FSkipEarlyData:=lHello.HasEarlyData;
       FEarlyDataBudget:=EarlyDataBudget;
@@ -788,6 +872,8 @@ begin
       raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrRetrySessionID);
     if not ContainsWord(lHello.CipherSuites,TLSCipherSuiteCode(FSuite)) then
       raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrRetrySuite);
+    if not SameRetryHello(FFirstHello,lHello) then
+      raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrRetryChanged);
     lShare:=FindKeyShare(lHello,TLSGroupCode(FGroup));
     if lShare<0 then
       raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrRetryKeyShare);

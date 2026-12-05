@@ -569,7 +569,7 @@ begin
   try
     lData:=HexStrToBytes('01010001');
     GAssembler.Append(PByte(lData),4);
-    ExpectError(TLSAlertIllegalParameter,'Message over 64 KiB',@NextTooLong);
+    ExpectError(TLSAlertDecodeError,'Message over 64 KiB',@NextTooLong);
   finally
     FreeAndNil(GAssembler);
   end;

@@ -43,6 +43,7 @@ const
   TLSExtSupportedGroups = 10;
   TLSExtSignatureAlgorithms = 13;
   TLSExtALPN = 16;
+  TLSExtPadding = 21;
   TLSExtRecordSizeLimit = 28;
   TLSExtPreSharedKey = 41;
   TLSExtEarlyData = 42;
@@ -53,6 +54,7 @@ const
   TLSExtKeyShare = 51;
 
   // Protocol versions
+  TLSVersionSSL30 = $0300;
   TLSVersion12 = $0303;
   TLSVersion13 = $0304;
 

@@ -107,7 +107,8 @@ type
   end;
 
 // Remove the next complete record from aInput; False when it is incomplete.
-// ETLSError (unexpected_message) for an unknown content type, (record_overflow) for a length above TLSMaxCiphertext.
+// ETLSError (unexpected_message) for an unknown content type, (record_overflow) for a length above TLSMaxCiphertext,
+// or above TLSMaxPlaintext for a record type other than application_data.
 function TLSNextRecord(aInput: TTLSByteQueue; out aHeader: TTLSRecordHeader; out aBody: TBytes): Boolean;
 // Append an unprotected record for aLen bytes (at most TLSMaxPlaintext) of content type aType to aOut.
 procedure TLSWritePlainRecord(aType: Byte; aData: PByte; aLen: Integer; aOut: TTLSByteQueue);
@@ -142,6 +143,9 @@ begin
   lLen:=(Integer(lData[3]) shl 8) or lData[4];
   if lLen>TLSMaxCiphertext then
     raise ETLSError.CreateAlertFmt(TLSAlertRecordOverflow,SErrRecordOverflow,[lLen,TLSMaxCiphertext]);
+  // Only application_data records are protected.
+  if (lData[0]<>TLSContentApplicationData) and (lLen>TLSMaxPlaintext) then
+    raise ETLSError.CreateAlertFmt(TLSAlertRecordOverflow,SErrRecordOverflow,[lLen,TLSMaxPlaintext]);
   if aInput.Count<TLSRecordHeaderSize+lLen then
     Exit;
   Move(lData^,aHeader[0],TLSRecordHeaderSize);
@@ -409,7 +413,7 @@ begin
   lData:=FBuffer.Peek;
   lLen:=(Integer(lData[1]) shl 16) or (Integer(lData[2]) shl 8) or lData[3];
   if lLen>TLSMaxHandshakeMessage then
-    raise ETLSError.CreateAlertFmt(TLSAlertIllegalParameter,SErrHandshakeTooLong,[lLen,TLSMaxHandshakeMessage]);
+    raise ETLSError.CreateAlertFmt(TLSAlertDecodeError,SErrHandshakeTooLong,[lLen,TLSMaxHandshakeMessage]);
   if FBuffer.Count<4+lLen then
     Exit;
   SetLength(aMessage,4+lLen);
