@@ -176,6 +176,8 @@ type
     Procedure TestPseudoElement_TrailingSelectorInIs;
     Procedure TestPseudoElement_TrailingSelectorInNot;
     Procedure TestPseudoElement_DescendantIsValid;
+    Procedure TestPseudoElement_PseudoClassAfter;
+    Procedure TestPseudoElement_PseudoClassAfterUnary;
     Procedure TestNestedRule_DeclarationNoSpace;
     Procedure TestNestedRule_CustomProperty;
     Procedure TestDeclarationSourcePosition;
@@ -1997,6 +1999,8 @@ begin
   CheckDropped('a::b(1).c');
   CheckDropped('a::b.c span');
   CheckDropped('span a::b.c');
+  CheckDropped('a::b:hover.c');
+  CheckDropped('a::b:hover#c');
 end;
 
 procedure TTestCSSParser.TestPseudoElement_TrailingSelectorInSelectorList;
@@ -2064,6 +2068,47 @@ begin
   aLeft:=TCSSBinaryElement(CheckClass('left',TCSSBinaryElement,aBin.Left));
   AssertEquals('left operation',boDoubleColon,aLeft.Operation);
   CheckClass('right',TCSSClassNameElement,aBin.Right);
+end;
+
+procedure TTestCSSParser.TestPseudoElement_PseudoClassAfter;
+// pseudo classes after a pseudo element belong to the same compound selector
+var
+  aRule: TCSSRuleElement;
+  aList: TCSSListElement;
+  aBin: TCSSBinaryElement;
+  aPseudo: TCSSPseudoClassElement;
+  aIdent: TCSSIdentifierElement;
+begin
+  aRule:=ParseRule('.scroll-box::-webkit-scrollbar-button:vertical:decrement { }');
+  AssertEquals('selector count',1,aRule.SelectorCount);
+  aList:=TCSSListElement(CheckClass('selector',TCSSListElement,aRule.Selectors[0]));
+  AssertEquals('list count',3,aList.ChildCount);
+  aBin:=TCSSBinaryElement(CheckClass('list[0]',TCSSBinaryElement,aList[0]));
+  AssertEquals('list[0] operation',boDoubleColon,aBin.Operation);
+  CheckClass('list[0] left',TCSSClassNameElement,aBin.Left);
+  aIdent:=TCSSIdentifierElement(CheckClass('list[0] right',TCSSIdentifierElement,aBin.Right));
+  AssertEquals('list[0] right value','-webkit-scrollbar-button',aIdent.Value);
+  aPseudo:=TCSSPseudoClassElement(CheckClass('list[1]',TCSSPseudoClassElement,aList[1]));
+  AssertEquals('list[1] value',':vertical',aPseudo.Value);
+  aPseudo:=TCSSPseudoClassElement(CheckClass('list[2]',TCSSPseudoClassElement,aList[2]));
+  AssertEquals('list[2] value',':decrement',aPseudo.Value);
+end;
+
+procedure TTestCSSParser.TestPseudoElement_PseudoClassAfterUnary;
+var
+  aRule: TCSSRuleElement;
+  aList: TCSSListElement;
+  aUn: TCSSUnaryElement;
+  aPseudo: TCSSPseudoClassElement;
+begin
+  aRule:=ParseRule('::before:hover { }');
+  AssertEquals('selector count',1,aRule.SelectorCount);
+  aList:=TCSSListElement(CheckClass('selector',TCSSListElement,aRule.Selectors[0]));
+  AssertEquals('list count',2,aList.ChildCount);
+  aUn:=TCSSUnaryElement(CheckClass('list[0]',TCSSUnaryElement,aList[0]));
+  AssertTrue('list[0] operation',aUn.Operation=uoDoubleColon);
+  aPseudo:=TCSSPseudoClassElement(CheckClass('list[1]',TCSSPseudoClassElement,aList[1]));
+  AssertEquals('list[1] value',':hover',aPseudo.Value);
 end;
 
 procedure TTestCSSParser.TestNestedRule_DeclarationNoSpace;

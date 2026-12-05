@@ -2160,6 +2160,26 @@ begin
         if not ParseBinaryPseudoElement(El) then break;
         end;
 
+      // pseudo classes after a pseudo element, e.g. 'a::before:hover'
+      if HasPseudoElement and (CurrentToken in [ctkPSEUDO,ctkPSEUDOFUNCTION]) then
+        begin
+        if not (El is TCSSListElement) then
+          begin
+          List:=TCSSListElement(CreateElement(CSSListElementClass));
+          List.AddChild(El);
+          El:=List;
+          end
+        else
+          List:=TCSSListElement(El);
+        while CurrentToken in [ctkPSEUDO,ctkPSEUDOFUNCTION,ctkDOUBLECOLON] do
+          begin
+          Sub:=ParseSub;
+          if Sub=nil then break;
+          List.AddChild(Sub);
+          end;
+        List:=nil;
+        end;
+
       if HasPseudoElement and (CurrentToken in NotAfterPseudoElementTokens) then
         begin
         // a pseudo element must be the last of a compound selector -> invalid selector

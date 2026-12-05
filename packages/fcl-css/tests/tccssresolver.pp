@@ -607,6 +607,7 @@ type
     procedure TestRes_PseudoElement;
     procedure TestRes_PseudoElement_Unary;
     procedure TestRes_PseudoElement_PostfixSelectNothing;
+    procedure TestRes_PseudoElement_PseudoClassAfter;
     procedure TestRes_PseudoElement_PostfixDropsRule;
     procedure TestRes_PseudoElement_PostfixInIsForgiving;
     procedure TestRes_PseudoElement_SpecificityIsTypeLevel;
@@ -4480,6 +4481,44 @@ begin
 
   AssertEquals('Div1.Color','blue',Div1.Color);
   AssertEquals('Div1::first-line.Color','red',FirstLine.Color);
+end;
+
+procedure TTestCSSResolver.TestRes_PseudoElement_PseudoClassAfter;
+// a pseudo class after a pseudo element tests the pseudo element, not the
+// originating element
+var
+  Div1, Div2: TDemoDiv;
+  FirstLine1, FirstLine2: TDemoFirstLine;
+begin
+  Doc.Root:=TDemoNode.Create(nil);
+
+  Div1:=AddDiv('Div1',Doc.Root);
+  Div2:=AddDiv('Div2',Doc.Root);
+  Div2.Hover:=true;
+
+  Doc.Style:=LinesToStr([
+  'div::first-line {',
+  '  color:blue;',
+  '}',
+  'div::first-line:hover {',
+  '  color:red;',
+  '}',
+  '::first-line:hover {',
+  '  border-color:red;',
+  '}']);
+  ApplyStyle;
+  FirstLine1:=TDemoFirstLine.Create(Div1);
+  FirstLine1.Hover:=true;
+  FirstLine1.ApplyCSS(Doc.CSSResolver);
+  FirstLine2:=TDemoFirstLine.Create(Div2);
+  FirstLine2.ApplyCSS(Doc.CSSResolver);
+
+  AssertEquals('Div1.Color','',Div1.Color);
+  AssertEquals('Div2.Color','',Div2.Color);
+  AssertEquals('Div1::first-line:hover.Color','red',FirstLine1.Color);
+  AssertEquals('Div1::first-line:hover.BorderColor','red',FirstLine1.BorderColor);
+  AssertEquals('Div2::first-line.Color','blue',FirstLine2.Color);
+  AssertEquals('Div2::first-line.BorderColor','',FirstLine2.BorderColor);
 end;
 
 procedure TTestCSSResolver.TestRes_PseudoElement_PostfixSelectNothing;
