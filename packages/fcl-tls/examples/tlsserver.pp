@@ -1,7 +1,7 @@
 {
-  This file is part of the Free Component Library.
-  Single-threaded HTTPS responder on the TLS engine: answers each request with the negotiated parameters.
-  Usage: tlsserver <certificate.pem> <key.pem> [port]; SSLKEYLOGFILE names an NSS key log file.
+  Free Component Library: single-threaded HTTPS responder on the TLS engine. Answers each request with the
+  negotiated parameters, or with --echo sends application data back until the client closes.
+  Usage: tlsserver [--echo] [--strict-retry-order] <cert.pem> <key.pem> [port]; SSLKEYLOGFILE: key log.
 }
 program tlsserver;
 
@@ -86,8 +86,8 @@ begin
 end;
 
 
-// Run one connection on aSocket until the response is sent or the connection fails.
-procedure Serve(aSocket: TSocket; aConfig: TTLSServerConfig; aLogger: TKeyLogger);
+// Run one connection on aSocket until the response is sent or the connection fails; aEcho echoes the data.
+procedure Serve(aSocket: TSocket; aConfig: TTLSServerConfig; aLogger: TKeyLogger; aEcho: Boolean);
 
 var
   lConn: TTLSServerConnection;
@@ -111,9 +111,17 @@ begin
         begin
         SetLength(lChunk,lCount);
         lConn.ReadApplicationData(@lChunk[1],lCount);
-        lRequest:=lRequest+lChunk;
+        if aEcho then
+          lConn.WriteApplicationData(@lChunk[1],lCount)
+        else
+          lRequest:=lRequest+lChunk;
         end;
-      if (lConn.State=tcsConnected) and (Pos(#13#10#13#10,lRequest)>0) then
+      if aEcho then
+        begin
+        if lConn.PeerClosed then
+          lConn.Close;
+        end
+      else if (lConn.State=tcsConnected) and (Pos(#13#10#13#10,lRequest)>0) then
         begin
         lResponse:=BuildResponse(lConn);
         lConn.WriteApplicationData(@lResponse[1],Length(lResponse));
@@ -139,20 +147,35 @@ var
   lListen, lClient: TSocket;
   lAddr: TInetSockAddr;
   lLen: TSockLen;
-  lOption: Integer;
+  lOption, lFirst: Integer;
+  lEcho, lStrictOrder: Boolean;
 
 begin
-  if ParamCount<2 then
+  lEcho:=False;
+  lStrictOrder:=False;
+  lFirst:=1;
+  while (lFirst<=ParamCount) and (Copy(ParamStr(lFirst),1,2)='--') do
     begin
-    WriteLn('Usage: tlsserver <certificate.pem> <key.pem> [port]');
+    if ParamStr(lFirst)='--echo' then
+      lEcho:=True
+    else if ParamStr(lFirst)='--strict-retry-order' then
+      lStrictOrder:=True
+    else
+      lFirst:=ParamCount;
+    Inc(lFirst);
+    end;
+  if ParamCount<lFirst+1 then
+    begin
+    WriteLn('Usage: tlsserver [--echo] [--strict-retry-order] <certificate.pem> <key.pem> [port]');
     Halt(1);
     end;
   lCredentials:=TTLSKeyCredentials.Create;
-  lCredentials.LoadCertificatesFromFile(ParamStr(1));
-  lCredentials.LoadPrivateKeyFromFile(ParamStr(2));
+  lCredentials.LoadCertificatesFromFile(ParamStr(lFirst));
+  lCredentials.LoadPrivateKeyFromFile(ParamStr(lFirst+1));
   lCredentials.Validate;
   lConfig:=TTLSServerConfig.Create;
   lConfig.Credentials:=lCredentials;
+  lConfig.StrictRetryOrder:=lStrictOrder;
   lConfig.ALPNProtocols:=['http/1.1'];
   lLogger:=nil;
   if GetEnvironmentVariable('SSLKEYLOGFILE')<>'' then
@@ -162,7 +185,7 @@ begin
   fpSetSockOpt(lListen,SOL_SOCKET,SO_REUSEADDR,@lOption,SizeOf(lOption));
   lAddr:=Default(TInetSockAddr);
   lAddr.sin_family:=AF_INET;
-  lAddr.sin_port:=htons(StrToIntDef(ParamStr(3),4433));
+  lAddr.sin_port:=htons(StrToIntDef(ParamStr(lFirst+2),4433));
   if (fpBind(lListen,@lAddr,SizeOf(lAddr))<>0) or (fpListen(lListen,16)<>0) then
     begin
     WriteLn('Cannot listen on port ',ntohs(lAddr.sin_port));
@@ -175,7 +198,7 @@ begin
     if lClient<0 then
       Break;
     try
-      Serve(lClient,lConfig,lLogger);
+      Serve(lClient,lConfig,lLogger,lEcho);
     except
       on E: Exception do
         WriteLn(StdErr,'Error: ',E.Message);

@@ -527,6 +527,7 @@ var
 
 begin
   FInput:='';
+  FConfig.StrictRetryOrder:=Rand(2)=0;
   lServer:=TTLSServerConnection.Create(FConfig);
   lClient:=NewClient;
   try

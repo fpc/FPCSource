@@ -59,6 +59,9 @@ type
     procedure TestNoSharedGroup;
     procedure TestKeyShareNotInGroups;
     procedure TestHelloRetryChanged;
+    procedure TestHelloRetryReordered;
+    procedure TestHelloRetryReorderedStrict;
+    procedure TestEmptyKeyShare;
     procedure TestNoSharedSignatureScheme;
     procedure TestNoSupportedVersions;
     procedure TestSSL3LegacyVersion;
@@ -553,6 +556,50 @@ begin
   AssertTrue('HelloRetryRequest sent',FClient.HelloRetry);
   FServer.Feed(FClient.TakeOutput);
   ExpectAlert(TLSAlertIllegalParameter,'server_name added in the second ClientHello');
+end;
+
+
+procedure TTestTLSServer.TestHelloRetryReordered;
+
+begin
+  FClient.Groups:=[$0018,TLSGroupSecp256r1];
+  FClient.KeyShareGroups:=[$0018];
+  FClient.ExtraExtensions:=Concat(Extension($5A5A,TBytes.Create(1)),Extension($6B6B,TBytes.Create(2)));
+  FClient.Start;
+  FServer.Feed(FClient.TakeOutput);
+  FClient.ExtraExtensions:=Concat(Extension($6B6B,TBytes.Create(2)),Extension($5A5A,TBytes.Create(1)));
+  FClient.Feed(FServer.TakeOutput);
+  AssertTrue('HelloRetryRequest sent',FClient.HelloRetry);
+  TLSExchange(FClient,FServer);
+  AssertTrue('Reordered second ClientHello accepted',FServer.State=tcsConnected);
+end;
+
+
+procedure TTestTLSServer.TestHelloRetryReorderedStrict;
+
+begin
+  FConfig.StrictRetryOrder:=True;
+  FClient.Groups:=[$0018,TLSGroupSecp256r1];
+  FClient.KeyShareGroups:=[$0018];
+  FClient.ExtraExtensions:=Concat(Extension($5A5A,TBytes.Create(1)),Extension($6B6B,TBytes.Create(2)));
+  FClient.Start;
+  FServer.Feed(FClient.TakeOutput);
+  FClient.ExtraExtensions:=Concat(Extension($6B6B,TBytes.Create(2)),Extension($5A5A,TBytes.Create(1)));
+  FClient.Feed(FServer.TakeOutput);
+  AssertTrue('HelloRetryRequest sent',FClient.HelloRetry);
+  FServer.Feed(FClient.TakeOutput);
+  ExpectAlert(TLSAlertIllegalParameter,'Extensions reordered in the second ClientHello');
+end;
+
+
+procedure TTestTLSServer.TestEmptyKeyShare;
+
+begin
+  FClient.SkipExtensions:=[TLSExtKeyShare];
+  FClient.ExtraExtensions:=Extension(TLSExtKeyShare,TBytes.Create(0,4,0,$1D,0,0));
+  FClient.Start;
+  FServer.Feed(FClient.TakeOutput);
+  ExpectAlert(TLSAlertIllegalParameter,'Empty x25519 key share');
 end;
 
 

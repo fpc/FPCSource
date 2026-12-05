@@ -53,6 +53,7 @@ type
     FCipherSuites: TTLSCipherSuites;
     FGroups: TTLSGroups;
     FALPNProtocols: TStringArray;
+    FStrictRetryOrder: Boolean;
   public
     // Configuration with all cipher suites and groups, ChaCha20-Poly1305 and x25519 preferred.
     constructor Create;
@@ -64,6 +65,8 @@ type
     property Groups: TTLSGroups read FGroups write FGroups;
     // Application protocols in order of preference; empty to ignore ALPN.
     property ALPNProtocols: TStringArray read FALPNProtocols write FALPNProtocols;
+    // Reject a second ClientHello whose extensions are in a different order from the first; False by default.
+    property StrictRetryOrder: Boolean read FStrictRetryOrder write FStrictRetryOrder;
   end;
 
   // Key share of a ClientHello.
@@ -347,8 +350,9 @@ begin
 end;
 
 
-// True when aSecond repeats aFirst, in any extension order, except for the changes allowed after a HelloRetryRequest.
-function SameRetryHello(const aFirst, aSecond: TTLSClientHello): Boolean;
+// True when aSecond repeats aFirst except for the changes allowed after a HelloRetryRequest;
+// aSameOrder also requires the extensions in the same order.
+function SameRetryHello(const aFirst, aSecond: TTLSClientHello; aSameOrder: Boolean): Boolean;
 
 var
   lFirst, lSecond: TTLSClientHello;
@@ -367,13 +371,18 @@ begin
   lSecond:=FixedExtensions(aSecond);
   if Length(lFirst.Extensions)<>Length(lSecond.Extensions) then
     Exit(False);
-  // Extension order is not compared.
   for I:=0 to Length(lFirst.Extensions)-1 do
     begin
-    J:=0;
-    while (J<Length(lSecond.Extensions)) and (lSecond.Extensions[J].ExtType<>lFirst.Extensions[I].ExtType) do
-      Inc(J);
-    if (J=Length(lSecond.Extensions)) or not SameBytes(lFirst.Extensions[I].Data,lSecond.Extensions[J].Data) then
+    if aSameOrder then
+      J:=I
+    else
+      begin
+      J:=0;
+      while (J<Length(lSecond.Extensions)) and (lSecond.Extensions[J].ExtType<>lFirst.Extensions[I].ExtType) do
+        Inc(J);
+      end;
+    if (J=Length(lSecond.Extensions)) or (lSecond.Extensions[J].ExtType<>lFirst.Extensions[I].ExtType)
+       or not SameBytes(lFirst.Extensions[I].Data,lSecond.Extensions[J].Data) then
       Exit(False);
     end;
 end;
@@ -472,7 +481,7 @@ begin
           lEntry.Group:=lList.ReadU16;
           lVector:=lList.ReadVector(2);
           if lVector.Remaining=0 then
-            raise ETLSError.CreateAlertFmt(TLSAlertDecodeError,SErrEmptyValue,['key_share']);
+            raise ETLSError.CreateAlertFmt(TLSAlertIllegalParameter,SErrEmptyValue,['key_share']);
           lEntry.Key:=lVector.ReadBytes(lVector.Remaining);
           if FindKeyShare(Result,lEntry.Group)>=0 then
             raise ETLSError.CreateAlertFmt(TLSAlertIllegalParameter,SErrDuplicateKeyShare,[lEntry.Group]);
@@ -872,7 +881,7 @@ begin
       raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrRetrySessionID);
     if not ContainsWord(lHello.CipherSuites,TLSCipherSuiteCode(FSuite)) then
       raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrRetrySuite);
-    if not SameRetryHello(FFirstHello,lHello) then
+    if not SameRetryHello(FFirstHello,lHello,FConfig.StrictRetryOrder) then
       raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrRetryChanged);
     lShare:=FindKeyShare(lHello,TLSGroupCode(FGroup));
     if lShare<0 then
