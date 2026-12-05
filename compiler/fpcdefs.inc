@@ -103,6 +103,7 @@
   {$define VOLATILE_ES}
   {$define SUPPORT_GET_FRAME}
   {$define cpucg64shiftsupport}
+  {$define cpuneedsint128helpers}
   {$define OMFOBJSUPPORT}
   {$ifdef go32v2}
     { go32v2 uses cwsdpmi extender which is incompatible with watcom extender
