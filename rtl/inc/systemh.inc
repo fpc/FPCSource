@@ -157,6 +157,9 @@ Type
 {$ifdef CPUI8086}
   {$define CPU16}
 
+  {$define FPC_INCLUDE_SOFTWARE_SHIFT_INT128}
+  {$define FPC_INCLUDE_SOFTWARE_INT128_HELPERS}
+
   {$define DEFAULT_EXTENDED}
 
   {$define SUPPORT_SINGLE}
