@@ -1723,7 +1723,7 @@ implementation
 {$ifdef cpu64bitalu}
                 if l.size in [OS_128,OS_S128] then
 {$else cpu64bitalu}
-                if l.size in [OS_64,OS_S64] then
+                if l.size in [OS_128,OS_S128,OS_64,OS_S64] then
 {$endif cpu64bitalu}
                   begin
                     tmploc:=l;
