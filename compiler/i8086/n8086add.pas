@@ -106,9 +106,9 @@ interface
                 begin
                   v:=lv+rv;
                   if lt=pointerconstn then
-                    t := cpointerconstnode.create((qword(lv) and $FFFF0000) or word(qword(v)),resultdef)
+                    t := cpointerconstnode.create((lv.ToQWord and $FFFF0000) or word(v.ToQWord),resultdef)
                   else if rt=pointerconstn then
-                    t := cpointerconstnode.create((qword(rv) and $FFFF0000) or word(qword(v)),resultdef)
+                    t := cpointerconstnode.create((rv.ToQWord and $FFFF0000) or word(v.ToQWord),resultdef)
                   else
                     internalerror(2014040604);
                 end;
@@ -126,18 +126,18 @@ interface
                         //t := cpointerconstnode.create(qword(v),resultdef);
                       end
                     else
-                      t := cpointerconstnode.create((qword(lv) and $FFFF0000) or word(qword(v)),resultdef)
+                      t := cpointerconstnode.create((lv.ToQWord and $FFFF0000) or word(v.ToQWord),resultdef)
                   else
                     internalerror(2014040606);
                 end;
               ltn:
-                t:=cordconstnode.create(ord(word(qword(lv))<word(qword(rv))),pasbool1type,true);
+                t:=cordconstnode.create(ord(word(lv.ToQWord)<word(rv.ToQWord)),pasbool1type,true);
               lten:
-                t:=cordconstnode.create(ord(word(qword(lv))<=word(qword(rv))),pasbool1type,true);
+                t:=cordconstnode.create(ord(word(lv.ToQWord)<=word(rv.ToQWord)),pasbool1type,true);
               gtn:
-                t:=cordconstnode.create(ord(word(qword(lv))>word(qword(rv))),pasbool1type,true);
+                t:=cordconstnode.create(ord(word(lv.ToQWord)>word(rv.ToQWord)),pasbool1type,true);
               gten:
-                t:=cordconstnode.create(ord(word(qword(lv))>=word(qword(rv))),pasbool1type,true);
+                t:=cordconstnode.create(ord(word(lv.ToQWord)>=word(rv.ToQWord)),pasbool1type,true);
               equaln:
                 t:=cordconstnode.create(ord(lv=rv),pasbool1type,true);
               unequaln:
@@ -471,7 +471,7 @@ interface
                     { int_reg + farptr_const }
                     tmpreg:=hlcg.getintregister(current_asmdata.CurrAsmList,resultdef);
                     hlcg.a_load_const_reg(current_asmdata.CurrAsmList,resultdef,
-                      right.location.value,tmpreg);
+                      right.location.valuehlcg,tmpreg);
                     cg.a_op_reg_reg_reg(current_asmdata.CurrAsmList,OP_ADD,OS_16,
                       left.location.register,tmpreg,location.register);
                     cg.a_load_reg_reg(current_asmdata.CurrAsmList,OS_16,OS_16,
@@ -509,7 +509,7 @@ interface
                 { farptr_const - int_reg }
                 tmpreg:=hlcg.getintregister(current_asmdata.CurrAsmList,resultdef);
                 hlcg.a_load_const_reg(current_asmdata.CurrAsmList,resultdef,
-                  left.location.value,tmpreg);
+                  left.location.valuehlcg,tmpreg);
                 cg.a_op_reg_reg_reg(current_asmdata.CurrAsmList,OP_SUB,OS_16,
                   right.location.register,tmpreg,location.register);
                 cg.a_load_reg_reg(current_asmdata.CurrAsmList,OS_16,OS_16,
