@@ -156,6 +156,7 @@ Type
     function  WaitForRequest(out ARequest : TRequest; out AResponse : TResponse) : boolean; override;
     procedure EndRequest(ARequest : TRequest;AResponse : TResponse); override;
   Public
+    procedure Run; override;
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     property Port: integer read FPort write FPort;
@@ -981,6 +982,17 @@ begin
   // On an error other than EINTR the caller's read or accept reports it
   until (R>0) or ((R<0) and (SocketError<>EsockEINTR));
   Result:=not Terminated;
+end;
+
+procedure TFCgiHandler.Run;
+begin
+  try
+    inherited Run;
+  finally
+    // Terminate during a request on a kept connection ends Run with the connection open
+    if Terminated and (FHandle<>THandle(-1)) then
+      CloseConnection;
+  end;
 end;
 
 function TFCgiHandler.CreateRequest: TFCGIRequest;
