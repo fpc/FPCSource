@@ -597,7 +597,10 @@ implementation
               tocgsize:=loc.size
             else
               tocgsize:=def_cgsize(tosize);
-            cg.a_load_loc_ref(list,tocgsize,loc,ref);
+            if tocgsize in [OS_128,OS_S128] then
+              inherited
+            else
+              cg.a_load_loc_ref(list,tocgsize,loc,ref);
           end;
       end;
     end;
