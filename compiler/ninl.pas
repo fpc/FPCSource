@@ -105,6 +105,7 @@ interface
           { override these for Seg() support }
           function typecheck_seg: tnode; virtual;
           function first_seg: tnode; virtual;
+          function first_rox: tnode; virtual;
           function first_sar: tnode; virtual;
           function first_fma : tnode; virtual;
           function first_minmax: tnode; virtual;
@@ -4821,7 +4822,7 @@ implementation
          in_rol_x_y,
          in_ror_x,
          in_ror_x_y:
-           expectloc:=LOC_REGISTER;
+           result:=first_rox;
          in_bsf_x,
          in_bsr_x:
            result:=first_bitscan;
@@ -5660,6 +5661,13 @@ implementation
        begin
          internalerror(200104046);
          result:=nil;
+       end;
+
+
+     function tinlinenode.first_rox: tnode;
+       begin
+         result:=nil;
+         expectloc:=LOC_REGISTER;
        end;
 
 
