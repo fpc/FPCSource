@@ -49,6 +49,7 @@ type
     procedure TestShortInput;
     procedure TestInPlace;
     procedure TestEmptyNonce;
+    procedure TestSizeLimit;
   end;
 
 implementation
@@ -431,6 +432,46 @@ begin
   except
     on E: EAESGCM do ;
   end;
+end;
+
+
+procedure TTestAESGCM.TestSizeLimit;
+
+{$IFDEF CPU64}
+var
+  lGCM: TAESGCM;
+  lNonce: TBytes;
+  lBuffer: array[0..15] of Byte;
+
+  // True when Seal with the given lengths raises EAESGCM
+  function SealRaises(aNonceLen, aADLen, aDataLen: SizeInt): Boolean;
+  begin
+    Result:=False;
+    try
+      lGCM.Seal(PByte(lNonce),aNonceLen,@lBuffer,aADLen,@lBuffer,aDataLen,@lBuffer);
+    except
+      on EAESGCM do
+        Result:=True;
+    end;
+  end;
+{$ENDIF}
+
+begin
+{$IFDEF CPU64}
+  lGCM.Init(HexStrToBytes(GCMKey));
+  lNonce:=HexStrToBytes(GCMNonce);
+  AssertTrue('Plaintext over AESGCMMaxData raises EAESGCM',SealRaises(Length(lNonce),0,AESGCMMaxData+1));
+  AssertTrue('Additional data over AESGCMMaxAD raises EAESGCM',SealRaises(Length(lNonce),AESGCMMaxAD+1,0));
+  AssertTrue('Nonce over AESGCMMaxAD raises EAESGCM',SealRaises(AESGCMMaxAD+1,0,0));
+  try
+    lGCM.Open(PByte(lNonce),Length(lNonce),nil,0,@lBuffer,AESGCMMaxData+AESGCMTagSize+1,@lBuffer);
+    Fail('Ciphertext over AESGCMMaxData raises EAESGCM');
+  except
+    on EAESGCM do ;
+  end;
+{$ELSE}
+  AssertTrue('Limit beyond the range of SizeInt',High(SizeInt)<AESGCMMaxData);
+{$ENDIF}
 end;
 
 

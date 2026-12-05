@@ -34,6 +34,8 @@ const
   ChaCha20BlockSize = 64;
   Poly1305KeySize = 32;
   Poly1305TagSize = 16;
+  // Largest plaintext of one ChaCha20-Poly1305 message: 2^32-1 key stream blocks (RFC 8439 section 2.8).
+  ChaCha20Poly1305MaxData = Int64(274877906880);
 
 type
   EChaCha20Poly1305 = class(Exception);
@@ -51,8 +53,9 @@ type
     class procedure Block(const aKey: TChaCha20Key; aCounter: DWord; const aNonce: TChaCha20Nonce;
       out aBlock: TChaCha20Block); static;
     // XOR aLen bytes of aIn with the key stream starting at block aCounter into aOut. aOut may be aIn.
+    // EChaCha20Poly1305 when aLen is negative or needs a block counter beyond 2^32-1.
     class procedure Crypt(const aKey: TChaCha20Key; aCounter: DWord; const aNonce: TChaCha20Nonce;
-      aIn, aOut: PByte; aLen: Integer); static;
+      aIn, aOut: PByte; aLen: SizeInt); static;
   end;
 
   { TPoly1305 }
@@ -63,17 +66,17 @@ type
     FH: array[0..4] of DWord;
     FPad: array[0..3] of DWord;
     FBuffer: array[0..15] of Byte;
-    FBufferLen: Integer;
-    procedure Blocks(aData: PByte; aLen: Integer; aHighBit: DWord);
+    FBufferLen: Longint;
+    procedure Blocks(aData: PByte; aLen: SizeInt; aHighBit: DWord);
   public
     // Start a MAC with the one-time key aKey.
     procedure Init(const aKey: TPoly1305Key);
     // Add aLen bytes at aData.
-    procedure Update(aData: PByte; aLen: Integer);
+    procedure Update(aData: PByte; aLen: SizeInt);
     // Tag of the data added since Init; wipes the state.
     procedure Final(out aTag: TPoly1305Tag);
     // Tag of aLen bytes at aData with the one-time key aKey.
-    class procedure Mac(const aKey: TPoly1305Key; aData: PByte; aLen: Integer; out aTag: TPoly1305Tag); static;
+    class procedure Mac(const aKey: TPoly1305Key; aData: PByte; aLen: SizeInt; out aTag: TPoly1305Tag); static;
   end;
 
   { TChaCha20Poly1305 }
@@ -82,21 +85,22 @@ type
   private
     FKey: TChaCha20Key;
     FHasKey: Boolean;
-    procedure CheckArguments(aNonceLen, aADLen, aDataLen: Integer);
-    procedure ComputeTag(const aNonce: TChaCha20Nonce; aAD: PByte; aADLen: Integer; aCipher: PByte;
-      aCipherLen: Integer; out aTag: TPoly1305Tag);
+    procedure CheckArguments(aNonceLen, aADLen, aDataLen: SizeInt; aMaxDataLen: Int64);
+    procedure ComputeTag(const aNonce: TChaCha20Nonce; aAD: PByte; aADLen: SizeInt; aCipher: PByte;
+      aCipherLen: SizeInt; out aTag: TPoly1305Tag);
   public
     // Set the key of aKeyLen bytes at aKey. EChaCha20Poly1305 when aKeyLen is not ChaCha20KeySize.
-    procedure Init(aKey: PByte; aKeyLen: Integer); overload;
+    procedure Init(aKey: PByte; aKeyLen: SizeInt); overload;
     // Set the key aKey. EChaCha20Poly1305 when it is not ChaCha20KeySize bytes.
     procedure Init(const aKey: TBytes); overload;
     // Encrypt aDataLen bytes of aData into aOut, followed by the Poly1305TagSize-byte tag.
-    // aOut has room for aDataLen+Poly1305TagSize bytes and may be aData. aNonceLen must be ChaCha20NonceSize.
-    procedure Seal(aNonce: PByte; aNonceLen: Integer; aAD: PByte; aADLen: Integer; aData: PByte; aDataLen: Integer;
+    // aOut has room for aDataLen+Poly1305TagSize bytes and may be aData. aNonceLen must be ChaCha20NonceSize,
+    // aDataLen at most ChaCha20Poly1305MaxData.
+    procedure Seal(aNonce: PByte; aNonceLen: SizeInt; aAD: PByte; aADLen: SizeInt; aData: PByte; aDataLen: SizeInt;
       aOut: PByte); overload;
     // Decrypt aDataLen bytes (ciphertext followed by the tag) into aOut, which has room for aDataLen-Poly1305TagSize
     // bytes and may be aData. False, with aOut zeroed, when aDataLen is below Poly1305TagSize or the tag does not match.
-    function Open(aNonce: PByte; aNonceLen: Integer; aAD: PByte; aADLen: Integer; aData: PByte; aDataLen: Integer;
+    function Open(aNonce: PByte; aNonceLen: SizeInt; aAD: PByte; aADLen: SizeInt; aData: PByte; aDataLen: SizeInt;
       aOut: PByte): Boolean; overload;
     // Ciphertext of aData followed by the tag.
     function Seal(const aNonce, aAD, aData: TBytes): TBytes; overload;
@@ -202,19 +206,22 @@ end;
 
 
 class procedure TChaCha20.Crypt(const aKey: TChaCha20Key; aCounter: DWord; const aNonce: TChaCha20Nonce;
-  aIn, aOut: PByte; aLen: Integer);
+  aIn, aOut: PByte; aLen: SizeInt);
 
 var
-  I, lCount: Integer;
+  I, lCount: Longint;
   lStream: TChaCha20Block;
 
 begin
+  if (aLen<0) or (Int64(aLen)>(Int64(High(DWord))-aCounter+1)*ChaCha20BlockSize) then
+    Raise EChaCha20Poly1305.CreateFmt(SErrDataLength,[aLen]);
   while aLen>0 do
     begin
     Block(aKey,aCounter,aNonce,lStream);
-    lCount:=aLen;
-    if lCount>ChaCha20BlockSize then
-      lCount:=ChaCha20BlockSize;
+    if aLen>ChaCha20BlockSize then
+      lCount:=ChaCha20BlockSize
+    else
+      lCount:=aLen;
     for I:=0 to lCount-1 do
       aOut[I]:=aIn[I] xor lStream[I];
     Inc(aIn,lCount);
@@ -247,7 +254,7 @@ begin
 end;
 
 
-procedure TPoly1305.Blocks(aData: PByte; aLen: Integer; aHighBit: DWord);
+procedure TPoly1305.Blocks(aData: PByte; aLen: SizeInt; aHighBit: DWord);
 
 var
   lR0, lR1, lR2, lR3, lR4, lS1, lS2, lS3, lS4: DWord;
@@ -310,10 +317,11 @@ begin
 end;
 
 
-procedure TPoly1305.Update(aData: PByte; aLen: Integer);
+procedure TPoly1305.Update(aData: PByte; aLen: SizeInt);
 
 var
-  lCount, lFull: Integer;
+  lCount: Longint;
+  lFull: SizeInt;
 
 begin
   if FBufferLen>0 then
@@ -418,7 +426,7 @@ end;
 {$pop}
 
 
-class procedure TPoly1305.Mac(const aKey: TPoly1305Key; aData: PByte; aLen: Integer; out aTag: TPoly1305Tag);
+class procedure TPoly1305.Mac(const aKey: TPoly1305Key; aData: PByte; aLen: SizeInt; out aTag: TPoly1305Tag);
 
 var
   lPoly: TPoly1305;
@@ -430,7 +438,7 @@ begin
 end;
 
 
-procedure TChaCha20Poly1305.CheckArguments(aNonceLen, aADLen, aDataLen: Integer);
+procedure TChaCha20Poly1305.CheckArguments(aNonceLen, aADLen, aDataLen: SizeInt; aMaxDataLen: Int64);
 
 begin
   if not FHasKey then
@@ -439,13 +447,13 @@ begin
     Raise EChaCha20Poly1305.CreateFmt(SErrNonceLength,[aNonceLen]);
   if aADLen<0 then
     Raise EChaCha20Poly1305.CreateFmt(SErrDataLength,[aADLen]);
-  if aDataLen<0 then
+  if (aDataLen<0) or (Int64(aDataLen)>aMaxDataLen) then
     Raise EChaCha20Poly1305.CreateFmt(SErrDataLength,[aDataLen]);
 end;
 
 
-procedure TChaCha20Poly1305.ComputeTag(const aNonce: TChaCha20Nonce; aAD: PByte; aADLen: Integer; aCipher: PByte;
-  aCipherLen: Integer; out aTag: TPoly1305Tag);
+procedure TChaCha20Poly1305.ComputeTag(const aNonce: TChaCha20Nonce; aAD: PByte; aADLen: SizeInt; aCipher: PByte;
+  aCipherLen: SizeInt; out aTag: TPoly1305Tag);
 
 const
   Zeros: array[0..15] of Byte = (0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0);
@@ -466,7 +474,9 @@ begin
   lPoly.Update(@Zeros,(16-(aCipherLen and 15)) and 15);
   FillChar(lLengths,SizeOf(lLengths),0);
   StoreLE32(DWord(aADLen),@lLengths[0]);
+  StoreLE32(DWord(QWord(aADLen) shr 32),@lLengths[4]);
   StoreLE32(DWord(aCipherLen),@lLengths[8]);
+  StoreLE32(DWord(QWord(aCipherLen) shr 32),@lLengths[12]);
   lPoly.Update(@lLengths,SizeOf(lLengths));
   lPoly.Final(aTag);
   FillChar(lBlock,SizeOf(lBlock),0);
@@ -474,7 +484,7 @@ begin
 end;
 
 
-procedure TChaCha20Poly1305.Init(aKey: PByte; aKeyLen: Integer);
+procedure TChaCha20Poly1305.Init(aKey: PByte; aKeyLen: SizeInt);
 
 begin
   if aKeyLen<>ChaCha20KeySize then
@@ -494,15 +504,15 @@ begin
 end;
 
 
-procedure TChaCha20Poly1305.Seal(aNonce: PByte; aNonceLen: Integer; aAD: PByte; aADLen: Integer; aData: PByte;
-  aDataLen: Integer; aOut: PByte);
+procedure TChaCha20Poly1305.Seal(aNonce: PByte; aNonceLen: SizeInt; aAD: PByte; aADLen: SizeInt; aData: PByte;
+  aDataLen: SizeInt; aOut: PByte);
 
 var
   lNonce: TChaCha20Nonce;
   lTag: TPoly1305Tag;
 
 begin
-  CheckArguments(aNonceLen,aADLen,aDataLen);
+  CheckArguments(aNonceLen,aADLen,aDataLen,ChaCha20Poly1305MaxData);
   Move(aNonce^,lNonce,ChaCha20NonceSize);
   TChaCha20.Crypt(FKey,1,lNonce,aData,aOut,aDataLen);
   ComputeTag(lNonce,aAD,aADLen,aOut,aDataLen,lTag);
@@ -510,16 +520,16 @@ begin
 end;
 
 
-function TChaCha20Poly1305.Open(aNonce: PByte; aNonceLen: Integer; aAD: PByte; aADLen: Integer; aData: PByte;
-  aDataLen: Integer; aOut: PByte): Boolean;
+function TChaCha20Poly1305.Open(aNonce: PByte; aNonceLen: SizeInt; aAD: PByte; aADLen: SizeInt; aData: PByte;
+  aDataLen: SizeInt; aOut: PByte): Boolean;
 
 var
   lNonce: TChaCha20Nonce;
   lTag: TPoly1305Tag;
-  lCipherLen: Integer;
+  lCipherLen: SizeInt;
 
 begin
-  CheckArguments(aNonceLen,aADLen,aDataLen);
+  CheckArguments(aNonceLen,aADLen,aDataLen,ChaCha20Poly1305MaxData+Poly1305TagSize);
   if aDataLen<Poly1305TagSize then
     Exit(False);
   lCipherLen:=aDataLen-Poly1305TagSize;

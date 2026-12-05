@@ -30,6 +30,10 @@ uses
 
 const
   AESGCMTagSize = 16;
+  // Largest plaintext of one message: 2^32-2 counter blocks (NIST SP 800-38D section 5.2.1.1).
+  AESGCMMaxData = Int64(68719476704);
+  // Largest nonce and additional data: 2^64-1 bits.
+  AESGCMMaxAD = Int64(2305843009213693951);
 
 type
   EAESGCM = class(Exception);
@@ -41,25 +45,26 @@ type
     FAES: TAES;
     FHashKeyHi, FHashKeyLo: QWord;
     procedure HashMul(var aHi, aLo: QWord);
-    procedure HashUpdate(var aHi, aLo: QWord; aData: PByte; aLen: Integer);
-    procedure HashLengths(var aHi, aLo: QWord; aLen1, aLen2: Integer);
-    procedure CounterBlock0(aNonce: PByte; aNonceLen: Integer; out aJ0: TAESBlock);
-    procedure CounterCrypt(const aJ0: TAESBlock; aIn, aOut: PByte; aLen: Integer);
-    procedure ComputeTag(const aJ0: TAESBlock; aAD: PByte; aADLen: Integer; aCipher: PByte; aCipherLen: Integer;
+    procedure HashUpdate(var aHi, aLo: QWord; aData: PByte; aLen: SizeInt);
+    procedure HashLengths(var aHi, aLo: QWord; aLen1, aLen2: SizeInt);
+    procedure CounterBlock0(aNonce: PByte; aNonceLen: SizeInt; out aJ0: TAESBlock);
+    procedure CounterCrypt(const aJ0: TAESBlock; aIn, aOut: PByte; aLen: SizeInt);
+    procedure ComputeTag(const aJ0: TAESBlock; aAD: PByte; aADLen: SizeInt; aCipher: PByte; aCipherLen: SizeInt;
       out aTag: TAESBlock);
-    procedure CheckLengths(aNonceLen, aADLen, aDataLen: Integer);
+    procedure CheckLengths(aNonceLen, aADLen, aDataLen: SizeInt; aMaxDataLen: Int64);
   public
     // Set the AES key of aKeyLen bytes at aKey (16, 24 or 32). EAES for another length.
-    procedure Init(aKey: PByte; aKeyLen: Integer); overload;
+    procedure Init(aKey: PByte; aKeyLen: SizeInt); overload;
     // Set the AES key aKey (16, 24 or 32 bytes). EAES for another length.
     procedure Init(const aKey: TBytes); overload;
     // Encrypt aDataLen bytes of aData into aOut, followed by the AESGCMTagSize-byte tag.
     // aOut has room for aDataLen+AESGCMTagSize bytes and may be aData. aNonceLen is at least 1; 12 is the usual size.
-    procedure Seal(aNonce: PByte; aNonceLen: Integer; aAD: PByte; aADLen: Integer; aData: PByte; aDataLen: Integer;
+    // aDataLen is at most AESGCMMaxData, aNonceLen and aADLen at most AESGCMMaxAD.
+    procedure Seal(aNonce: PByte; aNonceLen: SizeInt; aAD: PByte; aADLen: SizeInt; aData: PByte; aDataLen: SizeInt;
       aOut: PByte); overload;
     // Decrypt aDataLen bytes (ciphertext followed by the tag) into aOut, which has room for aDataLen-AESGCMTagSize bytes
     // and may be aData. False, with aOut zeroed, when aDataLen is below AESGCMTagSize or the tag does not match.
-    function Open(aNonce: PByte; aNonceLen: Integer; aAD: PByte; aADLen: Integer; aData: PByte; aDataLen: Integer;
+    function Open(aNonce: PByte; aNonceLen: SizeInt; aAD: PByte; aADLen: SizeInt; aData: PByte; aDataLen: SizeInt;
       aOut: PByte): Boolean; overload;
     // Ciphertext of aData followed by the tag.
     function Seal(const aNonce, aAD, aData: TBytes): TBytes; overload;
@@ -252,7 +257,7 @@ end;
 {$ENDIF}
 
 
-procedure TAESGCM.HashUpdate(var aHi, aLo: QWord; aData: PByte; aLen: Integer);
+procedure TAESGCM.HashUpdate(var aHi, aLo: QWord; aData: PByte; aLen: SizeInt);
 
 var
   lBlock: TAESBlock;
@@ -278,7 +283,7 @@ begin
 end;
 
 
-procedure TAESGCM.HashLengths(var aHi, aLo: QWord; aLen1, aLen2: Integer);
+procedure TAESGCM.HashLengths(var aHi, aLo: QWord; aLen1, aLen2: SizeInt);
 
 begin
   aHi:=aHi xor (QWord(aLen1)*8);
@@ -287,7 +292,7 @@ begin
 end;
 
 
-procedure TAESGCM.CounterBlock0(aNonce: PByte; aNonceLen: Integer; out aJ0: TAESBlock);
+procedure TAESGCM.CounterBlock0(aNonce: PByte; aNonceLen: SizeInt; out aJ0: TAESBlock);
 
 var
   lHi, lLo: QWord;
@@ -314,10 +319,11 @@ end;
 
 
 {$push}{$R-}{$Q-}
-procedure TAESGCM.CounterCrypt(const aJ0: TAESBlock; aIn, aOut: PByte; aLen: Integer);
+procedure TAESGCM.CounterCrypt(const aJ0: TAESBlock; aIn, aOut: PByte; aLen: SizeInt);
 
 var
-  B, I, lBlocks, lBytes: Integer;
+  B, I: Integer;
+  lBlocks, lBytes: Longint;
   lCounter: DWord;
   lStream: array[0..StreamBlocks*AESBlockSize-1] of Byte;
 
@@ -325,9 +331,10 @@ begin
   lCounter:=(DWord(aJ0[12]) shl 24) or (DWord(aJ0[13]) shl 16) or (DWord(aJ0[14]) shl 8) or aJ0[15];
   while aLen>0 do
     begin
-    lBlocks:=(aLen+AESBlockSize-1) div AESBlockSize;
-    if lBlocks>StreamBlocks then
-      lBlocks:=StreamBlocks;
+    if aLen>=StreamBlocks*AESBlockSize then
+      lBlocks:=StreamBlocks
+    else
+      lBlocks:=(aLen+AESBlockSize-1) div AESBlockSize;
     for B:=0 to lBlocks-1 do
       begin
       Inc(lCounter);
@@ -352,7 +359,7 @@ end;
 {$pop}
 
 
-procedure TAESGCM.ComputeTag(const aJ0: TAESBlock; aAD: PByte; aADLen: Integer; aCipher: PByte; aCipherLen: Integer;
+procedure TAESGCM.ComputeTag(const aJ0: TAESBlock; aAD: PByte; aADLen: SizeInt; aCipher: PByte; aCipherLen: SizeInt;
   out aTag: TAESBlock);
 
 var
@@ -375,19 +382,19 @@ begin
 end;
 
 
-procedure TAESGCM.CheckLengths(aNonceLen, aADLen, aDataLen: Integer);
+procedure TAESGCM.CheckLengths(aNonceLen, aADLen, aDataLen: SizeInt; aMaxDataLen: Int64);
 
 begin
-  if aNonceLen<1 then
+  if (aNonceLen<1) or (Int64(aNonceLen)>AESGCMMaxAD) then
     Raise EAESGCM.CreateFmt(SErrNonceLength,[aNonceLen]);
-  if aADLen<0 then
+  if (aADLen<0) or (Int64(aADLen)>AESGCMMaxAD) then
     Raise EAESGCM.CreateFmt(SErrDataLength,[aADLen]);
-  if aDataLen<0 then
+  if (aDataLen<0) or (Int64(aDataLen)>aMaxDataLen) then
     Raise EAESGCM.CreateFmt(SErrDataLength,[aDataLen]);
 end;
 
 
-procedure TAESGCM.Init(aKey: PByte; aKeyLen: Integer);
+procedure TAESGCM.Init(aKey: PByte; aKeyLen: SizeInt);
 
 var
   lZero: TAESBlock;
@@ -409,14 +416,14 @@ begin
 end;
 
 
-procedure TAESGCM.Seal(aNonce: PByte; aNonceLen: Integer; aAD: PByte; aADLen: Integer; aData: PByte;
-  aDataLen: Integer; aOut: PByte);
+procedure TAESGCM.Seal(aNonce: PByte; aNonceLen: SizeInt; aAD: PByte; aADLen: SizeInt; aData: PByte;
+  aDataLen: SizeInt; aOut: PByte);
 
 var
   lJ0, lTag: TAESBlock;
 
 begin
-  CheckLengths(aNonceLen,aADLen,aDataLen);
+  CheckLengths(aNonceLen,aADLen,aDataLen,AESGCMMaxData);
   CounterBlock0(aNonce,aNonceLen,lJ0);
   CounterCrypt(lJ0,aData,aOut,aDataLen);
   ComputeTag(lJ0,aAD,aADLen,aOut,aDataLen,lTag);
@@ -425,15 +432,15 @@ begin
 end;
 
 
-function TAESGCM.Open(aNonce: PByte; aNonceLen: Integer; aAD: PByte; aADLen: Integer; aData: PByte;
-  aDataLen: Integer; aOut: PByte): Boolean;
+function TAESGCM.Open(aNonce: PByte; aNonceLen: SizeInt; aAD: PByte; aADLen: SizeInt; aData: PByte;
+  aDataLen: SizeInt; aOut: PByte): Boolean;
 
 var
   lJ0, lTag: TAESBlock;
-  lCipherLen: Integer;
+  lCipherLen: SizeInt;
 
 begin
-  CheckLengths(aNonceLen,aADLen,aDataLen);
+  CheckLengths(aNonceLen,aADLen,aDataLen,AESGCMMaxData+AESGCMTagSize);
   if aDataLen<AESGCMTagSize then
     Exit(False);
   lCipherLen:=aDataLen-AESGCMTagSize;

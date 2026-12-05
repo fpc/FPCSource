@@ -46,11 +46,11 @@ type
     FRoundKeys: array[0..14] of TAESBitPlanes;
   public
     // Expand the aKeyLen bytes at aKey (16, 24 or 32) into the round keys. EAES for another length.
-    procedure Init(aKey: PByte; aKeyLen: Integer); overload;
+    procedure Init(aKey: PByte; aKeyLen: SizeInt); overload;
     // Expand aKey (16, 24 or 32 bytes) into the round keys. EAES for another length.
     procedure Init(const aKey: TBytes); overload;
     // Encrypt aCount blocks of AESBlockSize bytes from aIn into aOut. aOut may be aIn.
-    procedure EncryptBlocks(aIn, aOut: PByte; aCount: Integer);
+    procedure EncryptBlocks(aIn, aOut: PByte; aCount: SizeInt);
     // Encrypt the single block aIn into aOut.
     procedure EncryptBlock(const aIn: TAESBlock; out aOut: TAESBlock);
     // Wipe the round keys.
@@ -372,7 +372,7 @@ begin
 end;
 
 
-procedure TAES.Init(aKey: PByte; aKeyLen: Integer);
+procedure TAES.Init(aKey: PByte; aKeyLen: SizeInt);
 
 var
   B, I, J, lNk: Integer;
@@ -430,7 +430,7 @@ begin
 end;
 
 
-procedure TAES.EncryptBlocks(aIn, aOut: PByte; aCount: Integer);
+procedure TAES.EncryptBlocks(aIn, aOut: PByte; aCount: SizeInt);
 
 var
   R, lCount: Integer;
@@ -444,9 +444,10 @@ begin
     Raise EAES.Create(SErrNotInitialized);
   while aCount>0 do
     begin
-    lCount:=aCount;
-    if lCount>ParallelBlocks then
-      lCount:=ParallelBlocks;
+    if aCount>ParallelBlocks then
+      lCount:=ParallelBlocks
+    else
+      lCount:=aCount;
     FillChar(lState,SizeOf(lState),0);
     Move(aIn^,lState,lCount*AESBlockSize);
     ToPlanes(lState,lQ);

@@ -25,6 +25,8 @@ type
     procedure TestShortInput;
     procedure TestInPlace;
     procedure TestInvalidArguments;
+    procedure TestCounterLimit;
+    procedure TestSizeLimit;
   end;
 
 implementation
@@ -343,6 +345,69 @@ begin
   AssertFalse('12-byte nonce accepted',SealRaises(HexStrToBytes(AEADNonce)));
   lAEAD.Clear;
   AssertTrue('Sealing after Clear raises EChaCha20Poly1305',SealRaises(HexStrToBytes(AEADNonce)));
+end;
+
+
+procedure TTestChaCha20Poly1305.TestCounterLimit;
+
+var
+  lData: TChaCha20Block;
+  lNonce: TChaCha20Nonce;
+
+  // True when Crypt of aLen bytes from block aCounter raises EChaCha20Poly1305
+  function CryptRaises(aCounter: DWord; aLen: SizeInt): Boolean;
+  begin
+    Result:=False;
+    try
+      TChaCha20.Crypt(CountingKey,aCounter,lNonce,@lData,@lData,aLen);
+    except
+      on EChaCha20Poly1305 do
+        Result:=True;
+    end;
+  end;
+
+begin
+  FillChar(lData,SizeOf(lData),0);
+  FillChar(lNonce,SizeOf(lNonce),0);
+  AssertFalse('Last block of the counter range accepted',CryptRaises(High(DWord),ChaCha20BlockSize));
+  AssertTrue('Block after counter 2^32-1 raises EChaCha20Poly1305',CryptRaises(High(DWord),ChaCha20BlockSize+1));
+  AssertTrue('Negative length raises EChaCha20Poly1305',CryptRaises(1,-1));
+end;
+
+
+procedure TTestChaCha20Poly1305.TestSizeLimit;
+
+{$IFDEF CPU64}
+var
+  lAEAD: TChaCha20Poly1305;
+  lNonce: TBytes;
+  lBuffer: array[0..15] of Byte;
+  lRaised: Boolean;
+{$ENDIF}
+
+begin
+{$IFDEF CPU64}
+  lAEAD.Init(HexStrToBytes(AEADKey));
+  lNonce:=HexStrToBytes(AEADNonce);
+  lRaised:=False;
+  try
+    lAEAD.Seal(PByte(lNonce),Length(lNonce),nil,0,@lBuffer,ChaCha20Poly1305MaxData+1,@lBuffer);
+  except
+    on EChaCha20Poly1305 do
+      lRaised:=True;
+  end;
+  AssertTrue('Plaintext over ChaCha20Poly1305MaxData raises EChaCha20Poly1305',lRaised);
+  lRaised:=False;
+  try
+    lAEAD.Open(PByte(lNonce),Length(lNonce),nil,0,@lBuffer,ChaCha20Poly1305MaxData+Poly1305TagSize+1,@lBuffer);
+  except
+    on EChaCha20Poly1305 do
+      lRaised:=True;
+  end;
+  AssertTrue('Ciphertext over ChaCha20Poly1305MaxData raises EChaCha20Poly1305',lRaised);
+{$ELSE}
+  AssertTrue('Limit beyond the range of SizeInt',High(SizeInt)<ChaCha20Poly1305MaxData);
+{$ENDIF}
 end;
 
 
