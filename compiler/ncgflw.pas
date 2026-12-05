@@ -130,29 +130,30 @@ implementation
 
     procedure tcgwhilerepeatnode.sync_regvars(checkusedregvars: boolean);
       begin
-         if (cs_opt_regvar in current_settings.optimizerswitches) and
-            not(pi_has_label in current_procinfo.flags) then
+         { this must be done as well if register variables are disabled or if the procedure
+           contains labels: temps, e.g. the ones for the parameters and the result of an
+           inlined function, might be in registers nevertheless and an assignment after the
+           loop might have changed the register (see thlcgobj.maybe_change_load_node_reg),
+           so nothing else keeps the register used inside the loop alive till the end of it }
+         if checkusedregvars then
            begin
-             if checkusedregvars then
-               begin
-                 usedregvars.intregvars.init;
-                 usedregvars.addrregvars.init;
-                 usedregvars.fpuregvars.init;
-                 usedregvars.mmregvars.init;
+             usedregvars.intregvars.init;
+             usedregvars.addrregvars.init;
+             usedregvars.fpuregvars.init;
+             usedregvars.mmregvars.init;
 
-                 { we have to synchronise both the regvars used in the loop }
-                 { and the ones in the while/until condition                }
-                 get_used_regvars(self,usedregvars);
-                 gen_sync_regvars(current_asmdata.CurrAsmList,usedregvars);
-               end
-             else
-               begin
-                 gen_sync_regvars(current_asmdata.CurrAsmList,usedregvars);
-                 usedregvars.intregvars.done;
-                 usedregvars.addrregvars.done;
-                 usedregvars.fpuregvars.done;
-                 usedregvars.mmregvars.done;
-               end;
+             { we have to synchronise both the regvars used in the loop }
+             { and the ones in the while/until condition                }
+             get_used_regvars(self,usedregvars);
+             gen_sync_regvars(current_asmdata.CurrAsmList,usedregvars);
+           end
+         else
+           begin
+             gen_sync_regvars(current_asmdata.CurrAsmList,usedregvars);
+             usedregvars.intregvars.done;
+             usedregvars.addrregvars.done;
+             usedregvars.fpuregvars.done;
+             usedregvars.mmregvars.done;
            end;
       end;
 

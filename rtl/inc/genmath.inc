@@ -199,7 +199,7 @@ end;
          begin
            if aExp>=$43e then
              begin
-               if (a.high<>longint($C3E00000)) or (a.low<>0) then
+               if (a.high<>$C3E00000) or (a.low<>0) then
                  begin
                    fpe_helper(zero/zero);
                    if (longint(a.high)>=0) or ((aExp=$7FF) and

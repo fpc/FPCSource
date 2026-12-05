@@ -74,6 +74,18 @@ procedure ASNParsePemSection(const PEM: String; List: TStrings; const BeginTag, 
 
 implementation
 
+resourcestring
+  SErrNotECPrivateKey = 'Not an SEC1 P-256 EC private key with a public key';
+  SErrECPrivateKeyLength = 'Wrong EC private key length, got %d, expected %d';
+  SErrECKeyMismatch = 'EC public key does not belong to the private key';
+  SErrECPublicKey = 'Invalid EC public key';
+  SErrPemLine = 'PEM line %d is not base64';
+
+const
+  // Context-specific constructed tags [0] and [1]
+  ASN1ContextTag0 = $A0;
+  ASN1ContextTag1 = $A1;
+
 procedure PemLoadPublicKey64FromList(List: TStrings; out PrivateKey: TEccPrivateKey; out PublicKey: TEccPublicKey; out PublicKeyX64, PublicKeyY64, ThumbPrint: AnsiString);
 
 Var
@@ -86,8 +98,8 @@ begin
   TSHA256.DigestBase64(GetRawStringBytes(S),True,ThumbPrint);
 end;
 
-// True when List, from ASNParse, has the shape of an SEC1 EC private key with a public key:
-// INTEGER version, OCTET STRING private key, [0] curve OID, [1] BIT STRING public key.
+// True when List, from ASNParse, is an SEC1 P-256 private key with a public key: SEQUENCE, INTEGER 1,
+// OCTET STRING private key, [0] with the prime256v1 OID, [1] with the BIT STRING public key.
 function PemIsECPrivateKeyList(List: TStrings): Boolean;
 
   function ItemType(aIndex: Integer): Integer;
@@ -98,33 +110,41 @@ function PemIsECPrivateKeyList(List: TStrings): Boolean;
   end;
 
 begin
-  Result := (List.Count >= 7)
-            and (ItemType(1) = ASN1_INT)
+  Result := (List.Count = 7)
+            and (ItemType(0) = ASN1_SEQ)
+            and (ItemType(1) = ASN1_INT) and (List[1] = '1')
             and (ItemType(2) = ASN1_OCTSTR)
-            and (ItemType(4) = ASN1_OBJID)
+            and (ItemType(3) = ASN1ContextTag0)
+            and (ItemType(4) = ASN1_OBJID) and (List[4] = ASN_secp256r1)
+            and (ItemType(5) = ASN1ContextTag1)
             and (ItemType(6) = ASN1_BITSTR);
 end;
 
 procedure PemLoadPublicKey64FromList(List: TStrings; out PrivateKey: TEccPrivateKey; out PublicKey: TEccPublicKey; out PublicKeyX64, PublicKeyY64: AnsiString);
 
 var
-  SPrivateKeyHexa: AnsiString;
   SPrivateKey : TBytes;
   Uncompressed: array[0..2*ECC_BYTES] of Byte;
+  Derived: TEccPublicKey;
 
 begin
   if not PemIsECPrivateKeyList(List) then
-    Raise EHashUtil.Create('Not an EC private key');
-  SPrivateKeyHexa := List.Strings[2];
-  HexStrToBytes(SPrivateKeyHexa, SPrivateKey);
-  if Length(SPrivateKey)>=SizeOf(PrivateKey) then
-    BytesToVar(SPrivateKey,Privatekey,SizeOf(Privatekey))
-  else
-    Raise EHashUtil.CreateFmt('Wrong private key length, got %d, expected %d',[Length(SPrivateKey),SizeOf(TPrivateKey)]);
+    Raise EHashUtil.Create(SErrNotECPrivateKey);
+  HexStrToBytes(List.Strings[2], SPrivateKey);
+  if Length(SPrivateKey)<>SizeOf(PrivateKey) then
+    Raise EHashUtil.CreateFmt(SErrECPrivateKeyLength,[Length(SPrivateKey),SizeOf(TPrivateKey)]);
+  BytesToVar(SPrivateKey,Privatekey,SizeOf(Privatekey));
+  FillChar(SPrivateKey[0],Length(SPrivateKey),0);
   // Compressed (02/03 x) or uncompressed (04 x y) public key; raises EHashUtil for a point not on the curve
   EccPublicKeyFromHexa(PublicKey, List.Strings[6]);
+  EccPublicKeyFromPrivateKey(Derived, PrivateKey);
+  if not ConstantTimeEqual(@Derived, @PublicKey, SizeOf(PublicKey)) then
+    begin
+    FillChar(PrivateKey,SizeOf(PrivateKey),0);
+    Raise EHashUtil.Create(SErrECKeyMismatch);
+    end;
   if not EccExportX963(PublicKey, @Uncompressed, SizeOf(Uncompressed)) then
-    Raise EHashUtil.Create('Invalid EC public key');
+    Raise EHashUtil.Create(SErrECPublicKey);
   PublicKeyX64:=base64URL.Encode(BytesFromVar(@Uncompressed[1],ECC_BYTES),False);
   PublicKeyY64:=base64URL.Encode(BytesFromVar(@Uncompressed[1+ECC_BYTES],ECC_BYTES),False);
 end;
@@ -184,7 +204,6 @@ function PemIsECDSA(const aStream : TStream; List: TStrings): Boolean;
 
 var
   Buffer: TBytes;
-  CurveOID: String;
 
 begin
   Result := False;
@@ -192,10 +211,7 @@ begin
   SetLength(Buffer,aStream.Size);
   aStream.ReadBuffer(Buffer,aStream.Size);
   ASNParsePemSection(Buffer, List, _BEGIN_EC_PRIVATE_KEY, _END_EC_PRIVATE_KEY);
-  if not PemIsECPrivateKeyList(List) then
-    Exit;
-  CurveOID := List.Strings[4];
-  Result := (CurveOID=ASN_secp256r1);
+  Result := PemIsECPrivateKeyList(List);
 end;
 
 function PemLoadECDSA(const aStream: TStream; out PrivateKey: TEccPrivateKey;
@@ -399,7 +415,7 @@ begin
     begin
       Line:=sl[i];
       if not PemLineIsBase64(Line) then
-        raise EHashUtil.Create('20220428220523');
+        raise EHashUtil.CreateFmt(SErrPemLine,[i+1]);
       TxtBase64:=TxtBase64+Line;
     end;
     Result:={$ifdef FPC_DOTTEDUNITS}Fcl.{$ENDIF}basenenc.Base64.Decode(TxtBase64,True);

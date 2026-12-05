@@ -21,10 +21,10 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.SysUtils, System.Hash.Sha256, System.Hash.Sha512, System.Hash.Utils, FpQuic.Consts, FpQuic.Buffers;
+  System.SysUtils, System.Hash.Utils, System.Hash.Tls.Kdf, FpQuic.Consts, FpQuic.Buffers;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  SysUtils, fpsha256, fpsha512, fphashutils, FpQuic.Consts, FpQuic.Buffers;
+  SysUtils, fphashutils, fptlskdf, FpQuic.Consts, FpQuic.Buffers;
 {$ENDIF FPC_DOTTEDUNITS}
 
 type
@@ -138,82 +138,29 @@ const
   RetryKey = 'be0c690b9f66575a1d766b54e368c84e';
   RetryNonce = '461599d35d632bf2239825bb';
 
-// HMAC of aData with the hash of aSuite, using aPrefix and aSuffix around aData.
-function Hmac(aSuite: TQuicCipherSuite; const aKey: TBytes; aPrefix: PByte; aPrefixLen: Integer;
-  const aData: TBytes; aSuffix: Byte): TBytes;
-
-var
-  lDigest256: TSHA256Digest;
-  lDigest384: TSHA384Digest;
+// TLS hash function of aSuite.
+function SuiteHash(aSuite: TQuicCipherSuite): TTLSHashAlgorithm;
 
 begin
   if aSuite=qcsAes256Gcm then
-    begin
-    lDigest384:=Default(TSHA384Digest);
-    TSHA384.HMAC(PByte(aKey),Length(aKey),aPrefix,aPrefixLen,PByte(aData),Length(aData),@aSuffix,1,lDigest384);
-    Result:=QuicBytesOf(@lDigest384[0],SizeOf(lDigest384));
-    end
+    Result:=thaSHA384
   else
-    begin
-    lDigest256:=Default(TSHA256Digest);
-    TSHA256.HMAC(PByte(aKey),Length(aKey),aPrefix,aPrefixLen,PByte(aData),Length(aData),@aSuffix,1,lDigest256);
-    Result:=QuicBytesOf(@lDigest256[0],SizeOf(lDigest256));
-    end;
+    Result:=thaSHA256;
 end;
 
 
 function QuicHkdfExtract(aSuite: TQuicCipherSuite; const aSalt, aIKM: TBytes): TBytes;
 
-var
-  lDigest256: TSHA256Digest;
-  lDigest384: TSHA384Digest;
-
 begin
-  if aSuite=qcsAes256Gcm then
-    begin
-    lDigest384:=Default(TSHA384Digest);
-    TSHA384.HMAC(PByte(aSalt),Length(aSalt),PByte(aIKM),Length(aIKM),lDigest384);
-    Result:=QuicBytesOf(@lDigest384[0],SizeOf(lDigest384));
-    end
-  else
-    begin
-    lDigest256:=Default(TSHA256Digest);
-    TSHA256.HMAC(PByte(aSalt),Length(aSalt),PByte(aIKM),Length(aIKM),lDigest256);
-    Result:=QuicBytesOf(@lDigest256[0],SizeOf(lDigest256));
-    end;
+  Result:=TTLS.HkdfExtract(SuiteHash(aSuite),aSalt,aIKM);
 end;
 
 
 function QuicHkdfExpandLabel(aSuite: TQuicCipherSuite; const aSecret: TBytes; const aLabel: AnsiString;
   const aContext: TBytes; aLength: Integer): TBytes;
 
-const
-  LabelPrefix: array[0..5] of AnsiChar = 'tls13 ';
-
-var
-  lInfo: TQuicWriter;
-  lInfoBytes, lBlock: TBytes;
-  lCounter: Byte;
-
 begin
-  lInfo.Init;
-  lInfo.WriteUInt16(aLength);
-  lInfo.WriteByte(SizeOf(LabelPrefix)+Length(aLabel));
-  lInfo.WriteBuffer(@LabelPrefix[0],SizeOf(LabelPrefix));
-  lInfo.WriteBuffer(PByte(aLabel),Length(aLabel));
-  lInfo.WriteByte(Length(aContext));
-  lInfo.WriteBytes(aContext);
-  lInfoBytes:=lInfo.ToBytes;
-  Result:=nil;
-  lBlock:=nil;
-  lCounter:=1;
-  while Length(Result)<aLength do
-    begin
-    lBlock:=Hmac(aSuite,aSecret,PByte(lBlock),Length(lBlock),lInfoBytes,lCounter);
-    Result:=Concat(Result,lBlock);
-    Inc(lCounter);
-    end;
-  SetLength(Result,aLength);
+  Result:=TTLS.HkdfExpandLabel(SuiteHash(aSuite),aSecret,aLabel,aContext,aLength);
 end;
 
 

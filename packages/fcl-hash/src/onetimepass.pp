@@ -55,7 +55,7 @@ function TOTPValidate(const aSecret: AnsiString; const Token: LongInt; const Win
 // Validate Token for Unix time aUnixTime (seconds since 1970-01-01 UTC) instead of the current time.
 function TOTPValidate(const aSecret: AnsiString; const Token: LongInt; const WindowSize: LongInt; const aUnixTime: Int64; var Counter: LongInt): Boolean;
 // Return a new Base32 encoded shared secret of aLength random bytes (at least TOTP_MinSecretLength).
-// aRandom supplies the bytes; when it is Nil, fphashutils.GetRandomBytes is used.
+// aRandom supplies the bytes; when it is Nil, fphashutils.TrySecureRandomBytes is used.
 // Raises EOTPError when aLength is too small or no random bytes can be obtained.
 Function TOTPSharedSecret(aRandom : TRandomBytes = Nil; aLength : Integer = TOTP_SecretLength) : AnsiString;
 
@@ -135,7 +135,7 @@ begin
   SetLength(RandomKey,aLength);
   if aRandom <> Nil then
     aRandom(RandomKey)
-  else if (Pointer(GetRandomBytes)=Nil) or not GetRandomBytes(PByte(RandomKey),aLength) then
+  else if not TrySecureRandomBytes(PByte(RandomKey),aLength) then
     Raise EOTPError.Create(SErrNoRandomBytes);
   Result:=Base32.Encode(RandomKey);
 end;

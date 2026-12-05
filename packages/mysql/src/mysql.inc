@@ -45,7 +45,13 @@ uses
   {$DEFINE extdecl:=cdecl}
   const
     mysqllib = 'libmysqlclient.'+sharedsuffix;
-  {$IF DEFINED(mysql80)}
+  {$IF DEFINED(mysql267) or DEFINED(mysql90) or DEFINED(mysql84)}
+    mysqlvlib = mysqllib+'.24';
+  {$ELSEIF DEFINED(mysql83)}
+    mysqlvlib = mysqllib+'.23';
+  {$ELSEIF DEFINED(mysql81)}
+    mysqlvlib = mysqllib+'.22';
+  {$ELSEIF DEFINED(mysql80)}
     mysqlvlib = mysqllib+'.21';
   {$ELSEIF DEFINED(mysql57)}
     mysqlvlib = mysqllib+'.20';
@@ -68,6 +74,26 @@ uses
     mysqlvlib = 'libmysql.dll';
 {$ENDIF}
 
+
+{$IFDEF mysql267}
+  {$DEFINE mysql90}
+{$ENDIF mysql267}
+
+{$IFDEF mysql90}
+  {$DEFINE mysql84}
+{$ENDIF mysql90}
+
+{$IFDEF mysql84}
+  {$DEFINE mysql81}
+{$ENDIF mysql84}
+
+{$IFDEF mysql83}
+  {$DEFINE mysql81}
+{$ENDIF mysql83}
+
+{$IFDEF mysql81}
+  {$DEFINE mysql80}
+{$ENDIF mysql81}
 
 {$IFDEF mysql80}
   {$DEFINE mysql57}
@@ -545,6 +571,9 @@ uses
          MYSQL_TYPE_TIMESTAMP2, MYSQL_TYPE_DATETIME2, MYSQL_TYPE_TIME2,
    {$IFDEF mysql80}
          MYSQL_TYPE_TYPED_ARRAY, // Used for replication only
+  {$IFDEF mysql90}
+         MYSQL_TYPE_VECTOR := 242, // MySQL 9.0 and newer
+  {$ENDIF}
          MYSQL_TYPE_INVALID := 243,
          MYSQL_TYPE_BOOL := 244, // Currently just a placeholder
          MYSQL_TYPE_JSON := 245,
@@ -856,7 +885,10 @@ uses
 {$IFDEF mysql41}
             catalog : PAnsiChar;          // Catalog for table
 {$ENDIF}
+{$IFNDEF mysql83}
+            // was removed from MYSQL_FIELD in MySQL 8.3.0
             def : PAnsiChar;              // Default value (set by mysql_list_fields)
+{$ENDIF}
             length : culong;          // Width of column (create length)
             max_length : culong;      // Max width for selected set
 {$IFDEF mysql41}
@@ -866,7 +898,10 @@ uses
             org_table_length : cuint;
             db_length : cuint;
             catalog_length : cuint;
+{$IFNDEF mysql83}
+            // was removed from MYSQL_FIELD in MySQL 8.3.0
             def_length : cuint;
+{$ENDIF}
 {$ENDIF}
             flags : cuint;            // Div flags
             decimals : cuint;         // Number of decimals in field
@@ -1032,7 +1067,19 @@ uses
          MYSQL_OPT_TLS_CIPHERSUITES,
          MYSQL_OPT_COMPRESSION_ALGORITHMS,
          MYSQL_OPT_ZSTD_COMPRESSION_LEVEL,
-         MYSQL_OPT_LOAD_DATA_LOCAL_DIR
+         MYSQL_OPT_LOAD_DATA_LOCAL_DIR,
+         MYSQL_OPT_USER_PASSWORD,
+         MYSQL_OPT_SSL_SESSION_DATA
+         {$IFDEF mysql81}
+         // MySQL 8.1 and newer
+         ,MYSQL_OPT_TLS_SNI_SERVERNAME
+         {$ENDIF}
+         {$IFDEF mysql267}
+         // MySQL 26.7 and newer
+         ,MYSQL_OPT_TLS_KEX,
+         MYSQL_OPT_FORCE_PQC,
+         MYSQL_OPT_USE_PQC_SIGN
+         {$ENDIF}
          {$ELSE}
          MYSQL_OPT_USE_REMOTE_CONNECTION,
          MYSQL_OPT_USE_EMBEDDED_CONNECTION,

@@ -144,6 +144,7 @@ Const
   V_Warning      = $8;
   V_Note         = $10;
   V_Hint         = $20;
+  V_Optimization = $40; { remarks about applied optimizations }
   V_LineInfoMask = $fff;
   { From here by default no line info }
   V_Info         = $1000;

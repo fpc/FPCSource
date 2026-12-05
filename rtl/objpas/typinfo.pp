@@ -4371,7 +4371,7 @@ end;
 
 function TRecordData.GetMethodTable: PRecordMethodTable;
 begin
-    Result:=PRecordMethodTable(GetExtendedFields^.Tail);
+    Result:=PRecordMethodTable(AlignPTypeInfo(GetExtendedFields^.Tail));
 end;
 
 { TVmtExtendedFieldTable }

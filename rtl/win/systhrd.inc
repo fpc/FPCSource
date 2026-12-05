@@ -413,12 +413,12 @@ function WinTryEnterCriticalSection(var cs : TRTLCriticalSection):longint;
 {$ifdef DEBUG_MT}
         writeln('Jumping to thread function of thread ',Win32GetCurrentThreadId);
 {$endif DEBUG_MT}
-{$if defined(FPC_USE_WIN64_SEH) or defined(FPC_USE_WIN32_SEH)}
+{$if defined(SYSTEM_USE_WIN_SEH) or defined(FPC_USE_WIN32_SEH)}
         { use special 'top-level' exception handler around the thread function }
         ThreadMain:=main_wrapper(ti.p,pointer(ti.f));
-{$else FPC_USE_WIN64_SEH}
+{$else SYSTEM_USE_WIN_SEH}
         ThreadMain:=ti.f(ti.p);
-{$endif FPC_USE_WIN64_SEH or FPC_USE_WIN32_SEH}
+{$endif SYSTEM_USE_WIN_SEH or FPC_USE_WIN32_SEH}
       end;
 
 
@@ -762,51 +762,51 @@ end;
 
 
 Procedure InitSystemThreads;public name '_FPC_InitSystemThreads';
-var
-  WinThreadManager : TThreadManager;
+const
+  WinThreadManager : TThreadManager =
+  (
+    InitManager            : Nil;
+    DoneManager            : Nil;
+    BeginThread            : @SysBeginThread;
+    EndThread              : @SysEndThread;
+    SuspendThread          : @SysSuspendThread;
+    ResumeThread           : @SysResumeThread;
+    KillThread             : @SysKillThread;
+    CloseThread            : @SysCloseThread;
+    ThreadSwitch           : @SysThreadSwitch;
+    WaitForThreadTerminate : @SysWaitForThreadTerminate;
+    ThreadSetPriority      : @SysThreadSetPriority;
+    ThreadGetPriority      : @SysThreadGetPriority;
+    GetCurrentThreadId     : @SysGetCurrentThreadId;
+    SetThreadDebugNameA    : @SysSetThreadDebugNameA;
+    SetThreadDebugNameU    : @SysSetThreadDebugNameU;
+    InitCriticalSection    : @SysInitCriticalSection;
+    DoneCriticalSection    : @SysDoneCriticalSection;
+    EnterCriticalSection   : @SysEnterCriticalSection;
+    TryEnterCriticalSection: @SysTryEnterCriticalSection;
+    LeaveCriticalSection   : @SysLeaveCriticalSection;
+    InitThreadVar          : @SysInitThreadVar;
+    RelocateThreadVar      : @SysRelocateThreadVar;
+    AllocateThreadVars     : @SysAllocateThreadVars;
+    ReleaseThreadVars      : @SysReleaseThreadVars;
+    BasicEventCreate       : @intBasicEventCreate;
+    BasicEventDestroy      : @intBasicEventDestroy;
+    BasicEventResetEvent   : @intBasicEventResetEvent;
+    BasicEventSetEvent     : @intBasicEventSetEvent;
+    BasiceventWaitFor      : @intBasiceventWaitFor;
+    RTLEventCreate         : @intRTLEventCreate;
+    RTLEventDestroy        : @intRTLEventDestroy;
+    RTLEventSetEvent       : @intRTLEventSetEvent;
+    RTLEventResetEvent     : @intRTLEventResetEvent;
+    RTLEventWaitFor        : @intRTLEventWaitFor;
+    RTLEventWaitForTimeout : @intRTLEventWaitForTimeout;
+    InitMultiThreading     : @SysInitTLS;
+  );
 {$ifndef WINCE}
+var
   KernelHandle : THandle;
 {$endif}
 begin
-  With WinThreadManager do
-    begin
-    InitManager            :=Nil;
-    DoneManager            :=Nil;
-    BeginThread            :=@SysBeginThread;
-    EndThread              :=@SysEndThread;
-    SuspendThread          :=@SysSuspendThread;
-    ResumeThread           :=@SysResumeThread;
-    KillThread             :=@SysKillThread;
-    ThreadSwitch           :=@SysThreadSwitch;
-    CloseThread            :=@SysCloseThread;
-    WaitForThreadTerminate :=@SysWaitForThreadTerminate;
-    ThreadSetPriority      :=@SysThreadSetPriority;
-    ThreadGetPriority      :=@SysThreadGetPriority;
-    GetCurrentThreadId     :=@SysGetCurrentThreadId;
-    SetThreadDebugNameA    :=@SysSetThreadDebugNameA;
-    SetThreadDebugNameU    :=@SysSetThreadDebugNameU;
-    InitCriticalSection    :=@SysInitCriticalSection;
-    DoneCriticalSection    :=@SysDoneCriticalSection;
-    EnterCriticalSection   :=@SysEnterCriticalSection;
-    TryEnterCriticalSection:=@SysTryEnterCriticalSection;
-    LeaveCriticalSection   :=@SysLeaveCriticalSection;
-    InitThreadVar          :=@SysInitThreadVar;
-    RelocateThreadVar      :=@SysRelocateThreadVar;
-    AllocateThreadVars     :=@SysAllocateThreadVars;
-    ReleaseThreadVars      :=@SysReleaseThreadVars;
-    BasicEventCreate       :=@intBasicEventCreate;
-    BasicEventDestroy      :=@intBasicEventDestroy;
-    BasicEventResetEvent   :=@intBasicEventResetEvent;
-    BasicEventSetEvent     :=@intBasicEventSetEvent;
-    BasiceventWaitFor      :=@intBasiceventWaitFor;
-    RTLEventCreate         :=@intRTLEventCreate;
-    RTLEventDestroy        :=@intRTLEventDestroy;
-    RTLEventSetEvent       :=@intRTLEventSetEvent;
-    RTLEventResetEvent     :=@intRTLEventResetEvent;
-    RTLEventWaitFor        :=@intRTLEventWaitFor;
-    RTLEventWaitForTimeout :=@intRTLEventWaitForTimeout;
-    InitMultiThreading     :=@SysInitTLS;
-    end;
   SetThreadManager(WinThreadManager);
   ThreadID := GetCurrentThreadID;
 {$ifndef FPC_USE_TLS_DIRECTORY}
@@ -815,14 +815,8 @@ begin
     SysInitTLS;
 
 {$ifndef WINCE}
-  KernelHandle:=GetModuleHandle(KernelDLL);
-{$endif}
-
-{$ifndef WINCE}
-  if KernelHandle<>0 then
-  begin
-    WinSetThreadDescription:=TSetThreadDescription(WinGetProcAddress(KernelHandle, 'SetThreadDescription'));
-  end;
+  KernelHandle:=GetModuleHandle(KernelDLL); { Shouldn’t fail because GetModuleHandle is a function from KernelDLL. }
+  WinSetThreadDescription:=TSetThreadDescription(WinGetProcAddress(KernelHandle, 'SetThreadDescription'));
 {$endif WINCE}
 end;
 

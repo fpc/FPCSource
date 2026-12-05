@@ -18,15 +18,17 @@ type
     procedure TestHexStrToString;
     procedure TestBytesToVarPointer;
     procedure TestHexStrToBytesInvalid;
-    procedure TestFallbackGeneratorSeed;
     procedure TestCryptoGetRandomBytesFailure;
-    procedure TestFallbackGeneratorUnaligned;
+    procedure TestCryptoGetRandomBytesNoFallback;
+    procedure TestCryptoGetRandomBytesInsecureSource;
     procedure TestConstantTimeEqual;
     procedure TestDigestIsEqual;
     procedure TestBytesToVarSize;
     procedure TestStreamSeveralReads;
     procedure TestBigIntImportEmpty;
     procedure TestBigIntExportSize;
+    procedure TestBigIntDivideAddBack;
+    procedure TestStringToBI;
     procedure TestFinalClearsState;
     procedure TestHMACNilData;
   end;
@@ -112,13 +114,11 @@ end;
 
 
 var
-  // State of SeedOnlyRandomBytes
+  // Number of calls of FailFirstRandomBytes and NoRandomBytes
   SeedCalls: Integer;
-  SeedSize: Integer;
-  SeedLastByte: Byte;
 
-// Random source that fails the first request and fills later ones with 1, 2, 3, ... and SeedLastByte at the end
-function SeedOnlyRandomBytes(aBytes: PByte; aCount: Integer): Boolean;
+// Random source that fails the first request and fills later ones with 1, 2, 3, ...
+function FailFirstRandomBytes(aBytes: PByte; aCount: Integer): Boolean;
 var
   I: Integer;
 begin
@@ -126,10 +126,8 @@ begin
   Result:=SeedCalls>1;
   if not Result then
     Exit;
-  SeedSize:=aCount;
   for I:=0 to aCount-1 do
     aBytes[I]:=I+1;
-  aBytes[aCount-1]:=SeedLastByte;
 end;
 
 
@@ -174,59 +172,42 @@ begin
 end;
 
 
-procedure TTestHashUtils.TestFallbackGeneratorUnaligned;
+procedure TTestHashUtils.TestCryptoGetRandomBytesNoFallback;
 var
   lSaved: TGetRandomBytes;
-  lAligned, lBuf: TBytes;
-  I: Integer;
+  lBuf: TBytes;
 begin
   lSaved:=GetRandomBytes;
   try
-    GetRandomBytes:=@SeedOnlyRandomBytes;
-    lAligned:=[];
-    SetLength(lAligned,11);
+    GetRandomBytes:=@FailFirstRandomBytes;
     SeedCalls:=0;
-    SeedLastByte:=$40;
-    AssertTrue('Aligned buffer filled',CryptoGetRandomBytes(PByte(lAligned),Length(lAligned)));
     lBuf:=[];
-    SetLength(lBuf,13);
+    SetLength(lBuf,64);
     FillChar(lBuf[0],Length(lBuf),$EE);
-    SeedCalls:=0;
-    AssertTrue('Unaligned buffer filled',CryptoGetRandomBytes(@lBuf[1],11));
+    AssertFalse('A failing source is not replaced by another generator',CryptoGetRandomBytes(PByte(lBuf),Length(lBuf)));
+    AssertEquals('The source is asked once',1,SeedCalls);
+    AssertEquals('Buffer zeroed',0,lBuf[0] or lBuf[63]);
+    AssertTrue('The next request succeeds',CryptoGetRandomBytes(PByte(lBuf),Length(lBuf)));
+    AssertEquals('Bytes from the source',64,lBuf[63]);
   finally
     GetRandomBytes:=lSaved;
   end;
-  for I:=0 to 10 do
-    AssertEquals('Byte '+IntToStr(I)+' as with an aligned buffer',lAligned[I],lBuf[I+1]);
-  AssertEquals('Byte before the buffer unchanged',$EE,lBuf[0]);
-  AssertEquals('Byte after the buffer unchanged',$EE,lBuf[12]);
 end;
 
 
-procedure TTestHashUtils.TestFallbackGeneratorSeed;
-
-  // 64 bytes from CryptoGetRandomBytes when the fallback generator gets a seed ending in aLastByte
-  function FallbackBytes(aLastByte: Byte): TBytes;
-  begin
-    Result:=[];
-    SetLength(Result,64);
-    SeedCalls:=0;
-    SeedSize:=0;
-    SeedLastByte:=aLastByte;
-    AssertTrue('Fallback generator used',CryptoGetRandomBytes(PByte(Result),Length(Result)));
-  end;
-
+procedure TTestHashUtils.TestCryptoGetRandomBytesInsecureSource;
 var
   lSaved: TGetRandomBytes;
-  lFirst, lSecond: TBytes;
+  lBuf: TBytes;
 begin
   lSaved:=GetRandomBytes;
   try
-    GetRandomBytes:=@SeedOnlyRandomBytes;
-    lFirst:=FallbackBytes(1);
-    AssertEquals('Seed size',12,SeedSize);
-    lSecond:=FallbackBytes(2);
-    AssertFalse('The last seed byte changes the output',CompareMem(@lFirst[0],@lSecond[0],Length(lFirst)));
+    GetRandomBytes:=@InsecureRandomBytes;
+    lBuf:=[];
+    SetLength(lBuf,16);
+    AssertFalse('InsecureRandomBytes is refused',CryptoGetRandomBytes(PByte(lBuf),Length(lBuf)));
+    AssertFalse('TrySecureRandomBytes refuses InsecureRandomBytes',TrySecureRandomBytes(PByte(lBuf),Length(lBuf)));
+    AssertTrue('TrySecureRandomBytes with count 0',TrySecureRandomBytes(nil,0));
   finally
     GetRandomBytes:=lSaved;
   end;
@@ -376,6 +357,80 @@ begin
         lRaised:=True;
     end;
     AssertTrue('A number that does not fit raises EHashUtil',lRaised);
+  finally
+    BITerminate(lContext);
+  end;
+end;
+
+
+procedure TTestHashUtils.TestBigIntDivideAddBack;
+const
+  // Divisions that take the add-back step; quotient and remainder computed with Python
+  Cases: array[0..2,0..3] of String = (
+    ('8000000000000001000000000000000000000000','80000000FFFFFFFE00000000','FFFFFFFE00000009','7FFFFFF30000001200000000'),
+    ('8000000000000001000000000000000000000000','80000000FFFFFFFF00000000','FFFFFFFE00000007','7FFFFFF70000000700000000'),
+    ('8000000000000001000000000000000000000000','010000000000000001','80000000000000007FFFFFFF','FFFFFFFF80000001'));
+
+var
+  lContext: TBigIntContext;
+
+  // Upper case hex of BI without leading zero bytes; releases BI
+  function Hex(BI: PBigInt): String;
+  var
+    lOut: TBytes;
+  begin
+    lOut:=[];
+    SetLength(lOut,(BIBitCount(BI)+7) div 8);
+    BIExport(lContext,BI,PByte(lOut),Length(lOut));
+    Result:=UpperCase(BytesToHexStr(lOut));
+  end;
+
+var
+  I, J, lSize: Integer;
+  lV: PBigInt;
+begin
+  for I:=0 to High(Cases) do
+    begin
+    BIInitialize(lContext);
+    try
+      lV:=BIImport(lContext,HexStrToBytes(Cases[I,1]));
+      lSize:=lV^.Size;
+      AssertEquals('Case '+IntToStr(I)+': quotient',Cases[I,2],
+                   Hex(BIDivide(lContext,BIImport(lContext,HexStrToBytes(Cases[I,0])),BICopy(lV),False)));
+      AssertEquals('Case '+IntToStr(I)+': divisor size unchanged',lSize,lV^.Size);
+      AssertEquals('Case '+IntToStr(I)+': divisor value unchanged',Cases[I,1],Hex(lV));
+      BISetMod(lContext,BIImport(lContext,HexStrToBytes(Cases[I,1])),BIGINT_M_OFFSET);
+      lContext.ModOffset:=BIGINT_M_OFFSET;
+      for J:=1 to 2 do
+        AssertEquals('Case '+IntToStr(I)+': remainder with the modulus, round '+IntToStr(J),Cases[I,3],
+                     Hex(BIMod(lContext,BIImport(lContext,HexStrToBytes(Cases[I,0])))));
+      AssertEquals('Case '+IntToStr(I)+': modulus size unchanged',lSize,lContext.BIMod[BIGINT_M_OFFSET]^.Size);
+      BIFreeMod(lContext,BIGINT_M_OFFSET);
+    finally
+      BITerminate(lContext);
+    end;
+    end;
+end;
+
+
+procedure TTestHashUtils.TestStringToBI;
+var
+  lContext: TBigIntContext;
+  lBI: PBigInt;
+  lFree: Integer;
+begin
+  BIInitialize(lContext);
+  try
+    lBI:=StringToBI(lContext,'1aF0');
+    AssertTrue('Valid hex',lBI<>nil);
+    AssertEquals('Value',$1AF0,lBI^.Components[0]);
+    BIRelease(lContext,lBI);
+    lFree:=lContext.FreeCount;
+    AssertTrue('Character below 0 rejected',StringToBI(lContext,'1/')=nil);
+    AssertTrue('Character above f rejected',StringToBI(lContext,'1g')=nil);
+    AssertTrue('Character between 9 and A rejected',StringToBI(lContext,'1:')=nil);
+    AssertTrue('Character above the ASCII range rejected',StringToBI(lContext,'1'#200)=nil);
+    AssertEquals('Rejected bigints are released',lFree,lContext.FreeCount);
   finally
     BITerminate(lContext);
   end;

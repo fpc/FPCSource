@@ -1,5 +1,11 @@
+{ %CPU=x86_64,powerpc64,sparc64,mips64,mips64el,aarch64,riscv64,loongarch64 }
+{ %OPT=-O2 -vo }
+{ %SCANMESSAGES=14000,14001 }
 { tests the folding of (x op c1) op c2 for integers and the removal of
-  redundant integer type conversions it might leave over }
+  redundant integer type conversions it might leave over; the markers check
+  where the optimizations are applied (14000: folding, 14001: removal of a
+  conversion); this is the variant for 64 bit CPUs, see tb0774a.pp for the
+  other ones }
 {$mode objfpc}
 {$Q-}
 {$R-}
@@ -17,53 +23,53 @@ procedure check(b: boolean; code: longint);
 
 function fold1(x: longint): longint;
   begin
-    result:=(x-1)+1;
+    result:=(x-1)+1;  { @msg=14000,14001 }
   end;
 
 function fold2(x: longint): longint;
   begin
-    result:=(x+5)-7;
+    result:=(x+5)-7;  { @msg=14000 }
   end;
 
 function fold3(x: longint): longint;
   begin
-    result:=(x-3)-4;
+    result:=(x-3)-4;  { @msg=14000 }
   end;
 
 function fold4(x: qword): qword;
   begin
-    result:=(x-1)+3;
+    result:=(x-1)+3;  { @msg=14000 }
   end;
 
 function fold5(x: qword): qword;
   begin
-    result:=(x+1)-3;
+    result:=(x+1)-3;  { not folded: the combined constant is negative }
   end;
 
 function fold6(x: int64): int64;
   begin
-    result:=(x-high(int64))-2;
+    result:=(x-high(int64))-2;  { @msg=14000 }
   end;
 
 function fold7(x: byte): longint;
   begin
-    result:=(x+200)-100;
+    result:=(x+200)-100;  { @msg=14000 }
   end;
 
 function fold8(x: longint): cardinal;
   begin
-    result:=cardinal(int64(x));
+    result:=cardinal(int64(x));  { not removed: different types }
   end;
 
 function fold9(x: longint): longint;
   begin
-    result:=longint(int64(x));
+    result:=longint(int64(x));  { @msg=14001 }
   end;
 
 {$Q+}
 function foldovf(x: int64): int64;
   begin
-    result:=(x-1)+1;
+    result:=(x-1)+1;  { not folded: overflow checking }
   end;
 {$Q-}
 

@@ -138,3 +138,20 @@
 {$if (defined(cpui386) or defined(cpuarm) or defined(cpum68k) or defined(cpusparc32)) and not defined(android)}
   {$define FPC_LINUX_ID32_SYSCALLS}
 {$endif}
+
+{ Year 2038 support for 32 bit targets, off by default:
+
+  FPC_LINUX_SYSCALL_TIME64: use the *_time64 system calls (Linux 5.1 or later)
+    instead of the old ones with a 32 bit time_t. The public types are not
+    changed, values which do not fit into them are reported by EOVERFLOW.
+    The RTL does not fall back to the old system calls, so Linux 5.1 is required.
+
+  On 64 bit targets time_t is always 64 bit, so the switch has no effect. }
+{$ifdef cpu64}
+  {$undef FPC_LINUX_SYSCALL_TIME64}
+{$endif cpu64}
+
+{ with FPC_USE_LIBC, the RTL does not do system calls itself }
+{$ifdef FPC_USE_LIBC}
+  {$undef FPC_LINUX_SYSCALL_TIME64}
+{$endif FPC_USE_LIBC}

@@ -54,7 +54,7 @@
 #
 # General
 #
-# 01033 is the last used one
+# 01034 is the last used one
 #
 # BeginOfTeX
 % \section{General compiler messages}
@@ -164,6 +164,8 @@ general_t_objectpath_local=01033_T_$1: Using local object path: $2
 % When the \var{-vt} switch is used, this line tells you where the compiler
 % looks for object files you link in (files used in \var{\{\$L xxx\}} statements).
 % You can set this path with the \var{\{\$OBJECTPATH xxx\}} directive.
+general_i_optimization=01034_I_Optimization:
+% Prefix for optimization remarks.
 % \end{description}
 #
 # Scanner
@@ -3953,6 +3955,27 @@ package_u_ppl_filename=13029_U_PPL filename $1
 % \end{description}
 # EndOfTeX
 
+#
+# Optimization remarks
+#
+# 14001 is the last used one
+#
+# BeginOfTeX
+% \section{Optimization remarks}
+% This section lists the remarks the compiler prints about optimizations it
+% applied when the \var{-vo} switch is used. They do not indicate a problem,
+% they help to find out whether and where an optimization is applied.
+% \begin{description}
+opt_r_folded_int_add_sub_consts=14000_R_Folded the constants of nested integer additions/subtractions
+% An expression like \var{(x+c1)-c2} with integer constants \var{c1} and \var{c2}
+% was simplified into \var{x+c} or \var{x}. This is only done if overflow checking
+% is off.
+opt_r_removed_int_conv=14001_R_Removed integer type conversion to $1 and back to $2
+% A conversion of an integer to a larger or equally sized integer type and back
+% to the original type, e.g. \var{longint(int64(l))}, was removed.
+% \end{description}
+# EndOfTeX
+
 
 #
 # Logo (option -l)
@@ -4514,7 +4537,7 @@ W*2Twasip2_The WebAssembly System Interface Preview 2 (WASI 0.2) (experimental)
 **2*_l : Show line numbers
 **2*_m<x>,<y> : Do not show messages numbered <x> and <y>
 **2*_n : Show notes
-#**2*_o : Not used yet
+**2*_o : Show optimization remarks
 **2*_p : Write tree.log with parse tree
 **2*_q : Show message numbers
 **2*_r : Rhide/GCC compatibility mode

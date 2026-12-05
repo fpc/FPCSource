@@ -35,9 +35,11 @@ Type
     Procedure TestRSA_BlindedSignatureDeterministic;
     Procedure TestPemParseValidUntil;
     Procedure TestECC_LoadPublicKeyForms;
+    Procedure TestECC_RejectMalformedKeys;
     Procedure TestRSA_PublicKeyHexa;
     Procedure TestRSA_MissingKeyComponent;
     Procedure TestRSA_InputNotBelowModulus;
+    Procedure TestRSA_PrivateKeyDERForms;
   end;
 
 implementation
@@ -300,6 +302,17 @@ begin
   AssertFalse('Byte after the hash',Verify(Concat(DigestInfo,HashBytes,TBytes([0]))));
   AssertFalse('OID of a hash with another length',Verify(Concat(EncodeDigestInfoSHA(RSADigestInfoSHA384,32),HashBytes)));
   AssertFalse('Unknown OID',Verify(Concat(EncodeDigestInfoSHA(11,32),HashBytes)));
+  AssertFalse('SHA3-256 DigestInfo rejected for RS256',Verify(Concat(EncodeDigestInfoSHA(RSADigestInfoSHA3_256,32),HashBytes)));
+  AssertFalse('SHA-512/256 DigestInfo rejected for RS256',Verify(Concat(EncodeDigestInfoSHA(RSADigestInfoSHA512_256,32),HashBytes)));
+  AssertTrue('SHA3-256 DigestInfo accepted when SHA3-256 is asked for',
+             RsaVerify(HexStrToString(SmallKeyN),HexStrToString(SmallKeyE),Hash,
+                       SignWithSmallKey(Concat(EncodeDigestInfoSHA(RSADigestInfoSHA3_256,32),HashBytes)),RSADigestInfoSHA3_256));
+  AssertFalse('SHA-256 DigestInfo rejected when SHA3-256 is asked for',
+             RsaVerify(HexStrToString(SmallKeyN),HexStrToString(SmallKeyE),Hash,
+                       SignWithSmallKey(Concat(DigestInfo,HashBytes)),RSADigestInfoSHA3_256));
+  AssertFalse('Hash length does not match the algorithm',
+             RsaVerify(HexStrToString(SmallKeyN),HexStrToString(SmallKeyE),Hash,
+                       SignWithSmallKey(Concat(DigestInfo,HashBytes)),RSADigestInfoSHA384));
   AssertFalse('Hash too short',Verify(Copy(Concat(DigestInfo,HashBytes),0,50)));
   Data:=Concat(DigestInfo,HashBytes);
   Data[Length(Data)-1]:=Data[Length(Data)-1] xor 1;
@@ -646,6 +659,72 @@ begin
   AssertFalse('Key without public key not loaded',Load(KeyNoPublic).Ok);
 end;
 
+procedure TTestPEM.TestECC_RejectMalformedKeys;
+const
+  // DER of KeyUncompressed in TestECC_LoadPublicKeyForms, made with OpenSSL
+  OpenSSLDER = '307702010104209E8EFD936ECF377A7AAE4D523A318A57BB7F1DA0A0E7949E7C931F48A8F4C525A00A06082A8648CE3D030107'
+              +'A14403420004603A669E56193BC235451817B06A1754266B79BB9F6EBCC834860B01474D1E73FC0628D71C56D45B71DA0E55E4F9'
+              +'5F9F31D7E5ED614B94FCCE2C52FE240E9773';
+  PrivateHex = '9E8EFD936ECF377A7AAE4D523A318A57BB7F1DA0A0E7949E7C931F48A8F4C525';
+  PublicHex = '04603A669E56193BC235451817B06A1754266B79BB9F6EBCC834860B01474D1E73'
+             +'FC0628D71C56D45B71DA0E55E4F95F9F31D7E5ED614B94FCCE2C52FE240E9773';
+  OIDP256 = '06082A8648CE3D030107';
+  OIDSecp256k1 = '06052B8104000A';
+
+  // Hex of tag aTag with content aContentHex
+  function TLV(aTag: Byte; const aContentHex: String): String;
+  begin
+    Result:=HexStr(aTag,2)+HexStr(Length(aContentHex) div 2,2)+aContentHex;
+  end;
+
+  // Hex DER of an SEC1 key built from the given parts
+  function Key(aVersion: Byte; const aPrivateHex: String; aTag0: Byte; const aOIDHex: String; aTag1: Byte;
+    const aExtraHex: String): String;
+  begin
+    Result:=TLV($30,TLV($02,HexStr(aVersion,2))+TLV($04,aPrivateHex)+TLV(aTag0,aOIDHex)
+                    +TLV(aTag1,TLV($03,'00'+PublicHex))+aExtraHex);
+  end;
+
+  // True when the key aHex loads without EHashUtil
+  function Loads(const aHex: String): Boolean;
+  var
+    List: TStringList;
+    PrivateKey: TEccPrivateKey;
+    PublicKey: TEccPublicKey;
+    X64, Y64: AnsiString;
+  begin
+    Result:=True;
+    List:=TStringList.Create;
+    try
+      ASNParse(HexStrToBytes(aHex),List);
+      try
+        PemLoadPublicKey64FromList(List,PrivateKey,PublicKey,X64,Y64);
+      except
+        on EHashUtil do
+          Result:=False;
+      end;
+    finally
+      List.Free;
+    end;
+  end;
+
+var
+  Mismatch: String;
+begin
+  AssertEquals('Key builder reproduces the OpenSSL key',OpenSSLDER,Key(1,PrivateHex,$A0,OIDP256,$A1,''));
+  AssertTrue('OpenSSL key loads',Loads(OpenSSLDER));
+  AssertFalse('Version 2 rejected',Loads(Key(2,PrivateHex,$A0,OIDP256,$A1,'')));
+  AssertFalse('[2] instead of [0] rejected',Loads(Key(1,PrivateHex,$A2,OIDP256,$A1,'')));
+  AssertFalse('[3] instead of [1] rejected',Loads(Key(1,PrivateHex,$A0,OIDP256,$A3,'')));
+  AssertFalse('secp256k1 curve rejected',Loads(Key(1,PrivateHex,$A0,OIDSecp256k1,$A1,'')));
+  AssertFalse('33-byte private key rejected',Loads(Key(1,'00'+PrivateHex,$A0,OIDP256,$A1,'')));
+  AssertFalse('31-byte private key rejected',Loads(Key(1,Copy(PrivateHex,3,62),$A0,OIDP256,$A1,'')));
+  Mismatch:=PrivateHex;
+  Mismatch[64]:='4';
+  AssertFalse('Private key of another public key rejected',Loads(Key(1,Mismatch,$A0,OIDP256,$A1,'')));
+  AssertFalse('Extra item in the sequence rejected',Loads(Key(1,PrivateHex,$A0,OIDP256,$A1,'0500')));
+end;
+
 procedure TTestPEM.TestRSA_PublicKeyHexa;
 var
   Modulus, Exponent, Hexa: AnsiString;
@@ -801,6 +880,40 @@ begin
     RSAFree(PrivateRSA);
     RSAFree(PublicRSA);
   end;
+end;
+
+procedure TTestPEM.TestRSA_PrivateKeyDERForms;
+const
+  // INTEGER items n, e, d, p, q, dP of the 512-bit test key, then dQ, qInv; checked against OpenSSL
+  IntsA = '024100'+SmallKeyN+'0203'+SmallKeyE+'024100'+SmallKeyD+'0220'+SmallKeyP+'0221'+SmallKeyQ+'0220'+SmallKeyDP;
+  IntsB = '022100'+SmallKeyDQ+'0220'+SmallKeyQI;
+  PKCS1 = '3082013A020100'+IntsA+IntsB;
+  PKCS8Prefix = '30820154020100300D06092A864886F70D0101';
+  PKCS8Suffix = '05000482013E'+PKCS1;
+
+  // Class name of the exception raised by loading the DER key aHex, empty when it loads
+  function LoadError(const aHex: String; out aKey: TX509RSAPrivateKey): String;
+  begin
+    Result:='';
+    try
+      X509RsaPrivateKeyInitFromDER(aKey,HexStrToBytes(aHex));
+    except
+      on E: Exception do
+        Result:=E.ClassName;
+    end;
+  end;
+
+var
+  Key: TX509RSAPrivateKey;
+begin
+  AssertEquals('PKCS#1 key loads','',LoadError(PKCS1,Key));
+  AssertEquals('PKCS#1 modulus',SmallKeyN,BytesToHexStr(Key.Modulus));
+  AssertEquals('PKCS#8 RSA key loads','',LoadError(PKCS8Prefix+'01'+PKCS8Suffix,Key));
+  AssertEquals('PKCS#8 modulus',SmallKeyN,BytesToHexStr(Key.Modulus));
+  AssertEquals('PKCS#8 key with the RSASSA-PSS OID rejected','EHashUtil',LoadError(PKCS8Prefix+'0A'+PKCS8Suffix,Key));
+  AssertEquals('PKCS#1 version 1 rejected','EHashUtil',LoadError('3082013A020101'+IntsA+IntsB,Key));
+  AssertEquals('Multi-prime key rejected','EHashUtil',LoadError('30820147020101'+IntsA+IntsB+'300B3009020107020103020105',Key));
+  AssertEquals('Key with 8 items rejected','EHashUtil',LoadError('3081F5020100'+IntsA,Key));
 end;
 
 procedure TTestPEM.TestPemLineIsTag;

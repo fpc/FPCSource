@@ -1744,12 +1744,14 @@ const
                       v:=v-tordconstnode(right).value;
                     if v=0 then
                       begin
+                        MessagePos(fileinfo,opt_r_folded_int_add_sub_consts);
                         result:=taddnode(left).left.getcopy;
                         exit;
                       end
                     else if (resultdef.typ=orddef) and (v>=torddef(resultdef).low) and
                       (v<=torddef(resultdef).high) then
                       begin
+                        MessagePos(fileinfo,opt_r_folded_int_add_sub_consts);
                         result:=caddnode.create(addn,taddnode(left).left.getcopy,cordconstnode.create(v,resultdef,false));
                         exit;
                       end;

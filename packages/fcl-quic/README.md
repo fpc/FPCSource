@@ -54,16 +54,22 @@ If you need HTTP/3, use the package `fcl-http3`. It is built on top of `fcl-quic
 ## What do you need?
 
 - The package uses the unit `fpsockets`, which older versions do not have.
-- **OpenSSL 3.5 or later.** Older OpenSSL versions do not have the QUIC functions that this package needs.
-  Many Linux systems still have OpenSSL 3.0, so you may need to install a newer version yourself.
-- The packages `fcl-base`, `fcl-hash`, `fcl-net`, `openssl` and `rtl-objpas`. 
+- A TLS library with QUIC support, one of:
+  - **OpenSSL 3.5 or later.** Older OpenSSL versions do not have the QUIC functions that this package needs.
+    Many Linux systems still have OpenSSL 3.0, so you may need to install a newer version yourself.
+  - **GnuTLS 3.7 or later.** 0-RTT needs GnuTLS 3.7.2 or later. With GnuTLS, a server detects a client that
+    sends the same 0-RTT data twice only within one server process.
+- The packages `fcl-base`, `fcl-hash`, `fcl-net`, `openssl`, `gnutls` and `rtl-objpas`.
 
 ## Units
 
 You normally need only two units:
 
-- `FpQuic.OpenSSL`: loads OpenSSL and holds the TLS settings (`TQuicTLSConfig`).
+- `FpQuic.OpenSSL` or `FpQuic.GnuTLS`: the TLS library to use. Using the unit is enough to select it,
+  just like `opensslsockets` and `gnutlssockets` for TCP sockets.
 - `FpQuic.Endpoint`: the client, the server, connections and streams.
+
+The TLS settings (`TQuicTLSConfig`) are the same for both libraries.
 
 The unit names already contain a dot. They are the same in a normal build and in a namespaced (dotted) build of Free Pascal.
 
@@ -93,6 +99,10 @@ If OpenSSL 3.5 is not the default OpenSSL of your system, give the full file nam
 ```pascal
 QuicInitOpenSSL('/opt/openssl-3.5/lib/libssl.so.3', '/opt/openssl-3.5/lib/libcrypto.so.3');
 ```
+
+To use GnuTLS instead, put `FpQuic.GnuTLS` in the `uses` clause and call `QuicInitGnuTLS` (an empty name
+uses the GnuTLS library of the system). Without either call, the library is loaded with its default name when the
+first client or server is created.
 
 On Unix, put `cthreads` first in the `uses` clause. The package uses threads.
 

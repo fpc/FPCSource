@@ -224,6 +224,7 @@ const
   Mask: record a, b: qword end = (a:$0405060700010203;b:$0c0d0e0f08090a0b);
 {$endif}
 
+{$push}{$R-}{$Q-}
 procedure sha256PascalCompress(var Context:TContextBuffer;var HashBuffer:THashBuffer; aK:pointer; Mask:pointer);
 // Actual hashing function
 Type
@@ -270,6 +271,7 @@ begin
   Inc(Context[6], G);
   Inc(Context[7], H);
 end;
+{$pop}
 
 procedure TSHA256Base.Compress;
 begin
@@ -291,7 +293,8 @@ procedure TSHA256Base.Final;
 begin
   // 1. append bit '1' after Buffer
   HashBuffer[Self.Index] := $80;
-  FillChar(HashBuffer[Self.Index+1], SizeOf(HashBuffer)-Self.Index-1, 0);
+  if Self.Index < SizeOf(HashBuffer)-1 then
+    FillChar(HashBuffer[Self.Index+1], SizeOf(HashBuffer)-Self.Index-1, 0);
   // 2. Compress if more than 448 bits, (no room for 64 bit length)
   if Self.Index >= 56 then
   begin
@@ -596,12 +599,14 @@ begin
       Result := HMAC(@PRK, SizeOf(PRK), @T, SizeOf(T), PByte(Info), Length(Info), @Round, SizeOf(Round), T);
     if not Result then
       Exit;
-    Inc(Round);
     Output:=Concat(OutPut,BytesFromVar(@T,SizeOf(T)));
     if Length(Output) >= DesiredLen then
       Break;
+    Inc(Round);
   end;
   SetLength(Output,DesiredLen);
+  FillChar(PRK,SizeOf(PRK),0);
+  FillChar(T,SizeOf(T),0);
 end;
 
 //------------------------------------------------------------------------------
@@ -854,12 +859,14 @@ begin
       Result := HMAC(@PRK, SizeOf(PRK), @T, SizeOf(T), PByte(Info), Length(Info), @Round, SizeOf(Round), T);
     if not Result then
       Exit;
-    Inc(Round);
     Output:=Concat(OutPut,BytesFromVar(@T,SizeOf(T)));
     if Length(Output) >= DesiredLen then
       Break;
+    Inc(Round);
   end;
   SetLength(Output,DesiredLen);
+  FillChar(PRK,SizeOf(PRK),0);
+  FillChar(T,SizeOf(T),0);
 end;
 
 

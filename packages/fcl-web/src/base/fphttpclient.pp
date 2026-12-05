@@ -556,6 +556,8 @@ resourcestring
   SErrUnexpectedResponse = 'Unexpected response status code: %d';
   SErrChunkTooBig = 'Chunk too big: Got %d, maximum allowed size: %d';
   SErrChunkLineEndMissing = 'Chunk line end missing';
+  SErrChunkedContentIncomplete = 'Connection closed before the end of the chunked content';
+  SErrContentIncomplete = 'Connection closed after %d of %d content bytes';
   SErrMaxRedirectsReached = 'Maximum allowed redirects reached : %d';
   SErrNoEventStream = 'No Event Stream returned by server';
   SerrResponseContentTooBig = 'Response content size exceeds max. allowed size (%d)';
@@ -1458,6 +1460,14 @@ function TFPCustomHTTPClient.ReadResponse(Stream: TStream; const AllowedResponse
       DoDataRead;
   end;
 
+    // Raises EHTTPClientSocketRead for an end of stream before the terminating chunk, unless terminated
+    procedure EndOfStream;
+
+    begin
+      if not Terminated then
+        Raise EHTTPClientSocketRead.Create(SErrChunkedContentIncomplete);
+    end;
+
     Function ReadData(Data: PByte; Cnt: integer): integer;
 
     var
@@ -1469,7 +1479,10 @@ function TFPCustomHTTPClient.ReadResponse(Stream: TStream; const AllowedResponse
         l:=length(FBuffer)-BufPos+1;
         if l=0 then
           if not FetchData(l) then
-            exit; // end of stream
+            begin
+            EndOfStream;
+            exit;
+            end;
         if l>Cnt then
           l:=Cnt;
         System.Move(FBuffer[BufPos],Data^,l);
@@ -1521,7 +1534,10 @@ function TFPCustomHTTPClient.ReadResponse(Stream: TStream; const AllowedResponse
         l:=length(FBuffer)-BufPos+1;
         if l=0 then
           if not FetchData(l) then
-            exit; // end of stream
+            begin
+            EndOfStream;
+            exit;
+            end;
         if l>ChunkSize then
           l:=ChunkSize;
         if l>0 then
@@ -1548,7 +1564,7 @@ function TFPCustomHTTPClient.ReadResponse(Stream: TStream; const AllowedResponse
   end;
 
 Var
-  L : Int64;
+  L, lDeclared : Int64;
   LB,R : Integer;
 
 begin
@@ -1583,11 +1599,12 @@ begin
       raise EHTTPClient.CreateFmt(SerrResponseContentTooBig, [FResponseLimit]);
     If (LB>0) then
       Stream.WriteBuffer(FBuffer[1],LB);
-    // Now read the rest, if any.
+    // Now read the rest, if any. 1xx, 204 and 304 responses have no content, whatever Content-Length says.
     SetLength(FBuffer,ReadBuflen);
-    If (L>LB) then
+    If (L>LB) and not NoContentAllowed(ResponseStatusCode) then
       begin
       // We cannot use copyfrom, it uses ReadBuffer, and this is dangerous with sockets
+      lDeclared:=L;
       L:=L-LB;
       Repeat
         LB:=ReadBufLen;
@@ -1596,6 +1613,8 @@ begin
         R:=Transfer(LB);
         L:=L-R;
       until (L=0) or (R=0) or Terminated;
+      if (L>0) and not Terminated then
+        Raise EHTTPClientSocketRead.CreateFmt(SErrContentIncomplete,[lDeclared-L,lDeclared]);
       end
     else if (L<0) and (Not NoContentAllowed(ResponseStatusCode)) then
       begin

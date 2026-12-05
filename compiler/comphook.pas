@@ -41,6 +41,7 @@ var
   warningstr    : string[8] = 'Warning:';
   notestr       : string[5] = 'Note:';
   hintstr       : string[5] = 'Hint:';
+  optimizationstr : string[20] = 'Optimization:';
 const
   warningerrorstr    : string[29] = 'Warning: (treated as error)';
   noteerrorstr       : string[27] = 'Note: (treated as error)';
@@ -270,6 +271,7 @@ Function def_comment(Level:Longint;const s:ansistring):boolean;
 const
   rh_errorstr   = 'error:';
   rh_warningstr = 'warning:';
+  rh_notestr    = 'note:';
 
   procedure WriteMsgTypeColored(var t : text;const s : AnsiString);
     begin
@@ -306,6 +308,8 @@ begin
           MsgTypeStr:=noteerrorstr
         else
           MsgTypeStr:=notestr;
+      if (status.verbosity and Level)=V_Optimization then
+        MsgTypeStr:=optimizationstr;
       if (status.verbosity and Level)=V_Warning then
         if status.errorwarning then
           MsgTypeStr:=warningerrorstr
@@ -334,6 +338,8 @@ begin
         MsgTypeStr:=rh_warningstr;
       if (status.verbosity and Level)=V_Note then
         MsgTypeStr:=rh_warningstr;
+      if (status.verbosity and Level)=V_Optimization then
+        MsgTypeStr:=rh_notestr;
       if (status.verbosity and Level)=V_Warning then
         MsgTypeStr:=rh_warningstr;
       if (status.verbosity and Level)=V_Error then

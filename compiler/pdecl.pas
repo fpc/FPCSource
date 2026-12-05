@@ -1023,6 +1023,9 @@ implementation
               { ensure that the type is registered when no specialization is
                 currently done }
               if (current_scanner.replay_stack_depth=0) and
+                  { generrordef belongs to the system unit, registering it
+                    gives an additional error }
+                  (hdef.typ<>errordef) and
                   (
                     (hdef.typ<>procvardef) or
                     not (po_is_function_ref in tabstractprocdef(hdef).procoptions)

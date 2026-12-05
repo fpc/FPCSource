@@ -491,11 +491,12 @@ type
   tiovec=iovec;
   piovec=^tiovec;
 
+  { CPU_SETSIZE = 1024 bits = 128 bytes, like in glibc }
   cpu_set_t = record
 {$ifdef CPU64}
     __bits : array[0..15] of culong;
 {$else CPU64}
-    __bits : array[0..0] of culong;
+    __bits : array[0..31] of culong;
 {$endif CPU64}
   end;
 
@@ -552,6 +553,14 @@ const
   tkernel_timespecs = array[0..1] of kernel_timespec;
 
   TTimespecArr = tkernel_timespecs;
+
+  { struct __kernel_itimerspec, used by the timer_*time64 system calls }
+  kernel_itimerspec = record
+    it_interval : kernel_timespec;
+    it_value    : kernel_timespec;
+  end;
+  tkernel_itimerspec = kernel_itimerspec;
+  pkernel_itimerspec = ^kernel_itimerspec;
 {$else FPC_USE_LIBC}
   TTimespecArr = array[0..1] of ttimespec;
 {$endif FPC_USE_LIBC}

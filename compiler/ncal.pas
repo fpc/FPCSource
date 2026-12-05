@@ -5415,15 +5415,26 @@ implementation
             { can be nil in case of internally generated labels like $raiseaddr }
             assigned(tloadnode(n).symtable) and
             { globals and fields of (possibly global) objects could always be changed in the callee }
-            ((tloadnode(n).symtable.symtabletype in [globalsymtable,ObjectSymtable]) or
-            { statics can only be modified by functions in the same unit }
-             ((tloadnode(n).symtable.symtabletype = staticsymtable) and
-              (tloadnode(n).symtable = TSymtable(arg))) or
+            ((tloadnode(n).symtable.symtabletype in [globalsymtable,staticsymtable,ObjectSymtable]) or
              { if the addr of the symbol is taken somewhere, it can be also non-local }
              ((tloadnode(n).symtableentry.typ in [localvarsym,paravarsym,staticvarsym]) and
-	      (tabstractvarsym(tloadnode(n).symtableentry).addr_taken))
+	      (tabstractvarsym(tloadnode(n).symtableentry).addr_taken)) or
+             { parameters passed by reference might refer to anything }
+             ((tloadnode(n).symtableentry.typ = paravarsym) and
+              (tparavarsym(tloadnode(n).symtableentry).varspez in [vs_var,vs_out,vs_constref])) or
+             { local variables and parameters can be changed by nested functions;
+               varstate is not evaluated yet, it needs to be fixed first }
+             ((tloadnode(n).symtableentry.typ in [localvarsym,paravarsym]) and
+              tabstractvarsym(tloadnode(n).symtableentry).different_scope { and
+              (not(tabstractvarsym(tloadnode(n).symtableentry).varstate in [vs_initialised,vs_declared,vs_read]) or
+
+               // considering is_managed_type makes no sense
+               is_managed_type(n.resultdef))})
             )
            ) or
+           { temps can be the local variables of an already inlined routine }
+           ((n.nodetype = temprefn) and
+            (ti_addr_taken in ttemprefnode(n).tempflags)) or
            ((n.nodetype = subscriptn) and
             (tsubscriptnode(n).vs.owner.symtabletype = ObjectSymtable)) then
           result := fen_norecurse_true;
@@ -5444,8 +5455,12 @@ implementation
         { We don't need temps for parameters that are already temps, except if
           the passed temp could be put in a regvar while the parameter inside
           the routine cannot be (e.g., because its address is taken in the
-          routine), or if the temp is a const and the parameter gets modified }
+          routine), or if the temp is a const and the parameter gets modified.
+
+          This does not apply to value parameters: the temp might be a variable
+          of an already inlined routine, so it can be still used after the call }
         if (para.left.nodetype=temprefn) and
+           (para.parasym.varspez<>vs_value) and
            (not(ti_may_be_in_reg in ttemprefnode(para.left).tempflags) or
             not(tparavarsym(para.parasym).varregable in [vr_none,vr_addr])) and
            (not(ti_const in ttemprefnode(para.left).tempflags) or
@@ -5475,8 +5490,9 @@ implementation
           parameters that are passed by value.
 
           However, if we pass a global variable, an object field, a variable
-          whose address has been taken, or an expression containing a pointer
-          dereference as parameter, this value could be modified in other ways
+          whose address has been taken, a parameter passed by reference, a
+          variable modified by a nested function, or an expression containing a
+          pointer dereference as parameter, this value could be modified in other ways
           as well (even inside the callee) and in such cases we still create a
           temp to be on the safe side.
 
@@ -5490,7 +5506,7 @@ implementation
              (para.parasym.varstate in [vs_initialised,vs_declared,vs_read])) or
             ((para.parasym.varspez=vs_const) and
              not pushconstaddr)) and
-           foreachnodestatic(para.left,@nonlocalvars,pointer(symtableproc)) then
+           foreachnodestatic(para.left,@nonlocalvars,nil) then
           exit(true);
 
         { Value parameters of which we know they are modified by definition

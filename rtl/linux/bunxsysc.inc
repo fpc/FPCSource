@@ -15,6 +15,8 @@
 
  **********************************************************************}
 
+{$i time64.inc}
+
 Function fpKill(Pid:pid_t;Sig:cint):cint;
 {
   Send signal 'sig' to a process, or a group of processes.
@@ -51,13 +53,24 @@ begin
 end;
 
 function fpsigtimedwait(const sigset:TSigSet;info:Psiginfo;timeout:Ptimespec):cint;
-
+{$ifdef FPC_LINUX_SYSCALL_TIME64}
+var
+  kts : kernel_timespec;
+{$endif FPC_LINUX_SYSCALL_TIME64}
 begin
+{$if defined(FPC_LINUX_SYSCALL_TIME64)}
+  FpSigTimedWait:=do_syscall(syscall_nr_rt_sigtimedwait_time64,
+                             Tsysparam(@sigset),
+                             Tsysparam(info),
+                             Tsysparam(time64_ts_to_kts(timeout,kts)),
+                             Tsysparam(KERNEL_SIGSET_SIZE));
+{$else}
   FpSigTimedWait:=do_syscall(syscall_nr_rt_sigtimedwait,
                              Tsysparam(@sigset),
                              Tsysparam(info),
                              Tsysparam(timeout),
                              Tsysparam(KERNEL_SIGSET_SIZE));
+{$endif}
 end;
 
 
@@ -385,7 +398,28 @@ begin
 {$endif}
 end;
 
-{$if defined(generic_linux_syscalls)}
+{$if defined(FPC_LINUX_SYSCALL_TIME64)}
+
+Function fpUtime(path:PAnsiChar;times:putimbuf):cint;
+var
+  ktsa: tkernel_timespecs;
+  pktsa: pointer;
+begin
+  { times=nil sets both times to the current time }
+  pktsa:=nil;
+  if assigned(times) then
+    begin
+      ktsa[0].tv_sec := times^.actime;
+      ktsa[0].tv_nsec := 0;
+      ktsa[1].tv_sec := times^.modtime;
+      ktsa[1].tv_nsec := 0;
+      pktsa:=@ktsa;
+    end;
+  fputime:=do_syscall(syscall_nr_utimensat_time64,AT_FDCWD,TSysParam(path),
+                      TSysParam(pktsa),0);
+end;
+
+{$elseif defined(generic_linux_syscalls)}
 
 Function fpUtime(path:PAnsiChar;times:putimbuf):cint;
 var
@@ -423,7 +457,9 @@ end;
 {$endif}
 
 { on 32 bit systems, we should use the 64 bit time calls }
-{$if (sizeof(time_t)<=4)}
+{$if defined(FPC_LINUX_SYSCALL_TIME64)}
+  { only the time64 system call, without fall back }
+{$elseif (sizeof(time_t)<=4)}
   { mipsel-android doesn't have them as it is not part of newer android versions anymode }
   {$if not(defined(ANDROID) and defined(CPUMIPSEL))}
     {$define USE_TIME64}
@@ -431,10 +467,14 @@ end;
 {$endif (sizeof(clong)<=4)}
 
 Function  FpFUtimens   (handle: cint;constref times: TTimespecArr):cint;
+{$ifdef USE_TIME64}
 var
   tsa: Array[0..1] of timespec;
+{$endif USE_TIME64}
 begin
-{$ifdef USE_TIME64}
+{$if defined(FPC_LINUX_SYSCALL_TIME64)}
+  FpFUtimens:=do_syscall(syscall_nr_utimensat_time64,handle,TSysParam(nil),TSysParam(@times),0);
+{$elseif defined(USE_TIME64)}
   FpFUtimens:=do_syscall(syscall_nr_utimensat_time64,handle,TSysParam(nil),TSysParam(@times),0);
   if (FpFUtimens>=0) or (fpgeterrno<>ESysENOSYS) then
     exit;
@@ -503,7 +543,29 @@ Function fpSelect(N:cint;readfds,writefds,exceptfds:pfdSet;TimeOut:PTimeVal):cin
   Select checks whether the file descriptor sets in readfs/writefs/exceptfs
   have changed.
 }
-{$if (defined(generic_linux_syscalls) and not defined(NO_SYSCALL_PSELECT6)) or defined(CPUXTENSA)}
+{$if defined(FPC_LINUX_SYSCALL_TIME64)}
+
+var kts : kernel_timespec;
+    pkts : pkernel_timespec;
+begin
+  pkts:=nil;
+  if assigned(timeout) then
+    begin
+      pkts:=@kts;
+      { select accepts tv_usec>=1000000, pselect6 does not accept tv_nsec>=10^9 }
+      kts.tv_sec := timeout^.tv_sec + timeout^.tv_usec div 1000000;
+      kts.tv_nsec := (timeout^.tv_usec mod 1000000) * 1000;
+    end;
+  fpSelect:=do_syscall(syscall_nr_pselect6_time64,n,
+                       tsysparam(readfds),tsysparam(writefds),
+                       tsysparam(exceptfds),tsysparam(pkts),0);
+  { like select, return the remaining time; it is never larger than the
+    requested time, so it always fits }
+  if assigned(timeout) then
+    time64_kts_to_timeval(kts,timeout);
+end;
+
+{$elseif (defined(generic_linux_syscalls) and not defined(NO_SYSCALL_PSELECT6)) or defined(CPUXTENSA)}
 
 var ts : timespec;
     pts : PTimeSpec;

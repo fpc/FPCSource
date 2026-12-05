@@ -25,7 +25,7 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.SysUtils, System.Classes, System.Hash.Sha1, System.Hash.Sha512, System.Hash.Sha256, System.Hash.Tlsbigint, System.Hash.Utils, System.Hash.Asn, Fcl.BaseNEnc;
+  System.SysUtils, System.Classes, System.Hash.Sha1, System.Hash.Sha512, System.Hash.Sha256, System.Hash.Tls.BigInt, System.Hash.Utils, System.Hash.Asn, Fcl.BaseNEnc;
 {$ELSE FPC_DOTTEDUNITS}
 uses
   sysutils, Classes, sha1, fpsha512, fpsha256, fpTLSBigInt, fphashutils, fpasn, basenenc;
@@ -91,7 +91,9 @@ type
     function AsDER: TBytes;
   end;
 
+// Empty RSA record with an initialised bigint context.
 procedure RSACreate(out RSA: TRSA);
+// Release the key and context of RSA. Allowed after RSACreate when a key initialisation raised an exception.
 procedure RSAFree(var RSA: TRSA);
 
 // Hex key format: the exponent as exactly 3 bytes, followed by the modulus.
@@ -132,6 +134,10 @@ function RSAEncryptSign(var RSA: TRSA; const Input: PByte; Len: Integer; Output:
   Moduli of any size are supported; above 4096 bits the work buffer is on the heap. }
 function RSADecryptVerify(var RSA: TRSA; const Input: PByte; Output: PByte; Len: Integer; Verify: Boolean): Integer;
 
+// True when Signature is a PKCS#1 v1.5 signature over the DigestInfo of algorithm aDigestType (one of the
+// RSADigestInfo constants) for Hash, with or without NULL parameters. Modulus and Exponent are big-endian.
+function RsaVerify(const Modulus, Exponent, Hash, Signature: AnsiString; aDigestType: Byte): Boolean;
+// RsaVerify with a SHA-256 DigestInfo and the public key in the format of RsaPublicKeyToHexa.
 function RS256VerifyFromPublicKeyHexa(const PublicKeyHexa, SignatureBaseHash, Signature: String): Boolean;
 function TestRS256Verify: Boolean;
 
@@ -210,6 +216,24 @@ function MGF1SHA1(const InputStr: string; Len: integer): string;
 function MGF1SHA256(const InputStr: string; Len: integer): string;
 
 implementation
+
+resourcestring
+  SErrPrivateKeyItems = 'RSA private key: expected 6 (PKCS#8) or 10 (PKCS#1) ASN.1 items, got %d';
+  SErrPKCS8Algorithm = 'PKCS#8 private key is not an RSA key: algorithm %s';
+  SErrPKCS1Version = 'RSA private key version %s is not supported';
+  SErrPrivateKeySequence = 'RSA private key does not start with a SEQUENCE';
+  SErrPrivateKeyVersion = 'RSA private key version is not an INTEGER';
+  SErrPublicKeyHexaShort = 'Hex RSA public key shorter than 4 bytes';
+  SErrPublicKeyItems = 'RSA public key has too few ASN.1 items';
+  SErrPublicKeySequence = 'RSA public key: SEQUENCE expected';
+  SErrPublicKeyAlgorithm = 'RSA public key: algorithm identifier expected';
+  SErrPublicKeyNotRSA = 'Public key is not an RSA key';
+  SErrPublicKeyBitString = 'RSA public key: BIT STRING expected';
+  SErrZeroPadding = 'Zero byte in PKCS#1 v1.5 type 2 padding';
+  SErrModulusLeadingZeros = 'RSA modulus has leading zero bytes';
+  SErrPSSEncode = 'RSASSA-PSS encoding failed (%d)';
+  SErrNoRandomBytes = 'No secure random bytes available for the RSA private key operation';
+  SErrI2OSPOverflow = 'Integer does not fit in the requested number of bytes';
 
 const
   // Moduli up to this size (4096 bits) use a stack buffer, larger ones a heap buffer
@@ -296,7 +320,7 @@ var
 begin
   HexStrToBytes(PublicKeyHexa,aBytes);
   if length(aBytes)<4 then
-    raise EHashUtil.Create('20220426235757');
+    raise EHashUtil.Create(SErrPublicKeyHexaShort);
   SetLength(Exponent{%H-},3);
   Move(aBytes[0],Exponent[1],3);
   SetLength(Modulus{%H-},length(aBytes)-3);
@@ -359,24 +383,24 @@ begin
     {$ENDIF}
 
     if List.Count<6 then
-      raise EHashUtil.Create('20220428180055');
+      raise EHashUtil.Create(SErrPublicKeyItems);
 
     // check sequence
     ASNParse_GetItem(List,0,ASNType,ASNSize);
     if ASNType<>ASN1_SEQ then
-      raise EHashUtil.Create('20220428180058');
+      raise EHashUtil.Create(SErrPublicKeySequence);
 
     // check sequence
     ASNParse_GetItem(List,1,ASNType,ASNSize);
     if ASNType<>ASN1_SEQ then
-      raise EHashUtil.Create('20220428183025');
+      raise EHashUtil.Create(SErrPublicKeyAlgorithm);
 
     // check algorithm OID
     ASNParse_GetItem(List,2,ASNType,ASNSize);
     if ASNType<>ASN1_OBJID then
-      raise EHashUtil.Create('20220428180512');
+      raise EHashUtil.Create(SErrPublicKeyAlgorithm);
     if List[2]<>RSAPublicKeyOID then
-      raise EHashUtil.Create('20220428181542');
+      raise EHashUtil.Create(SErrPublicKeyNotRSA);
 
     // check optional null
     i:=3;
@@ -387,16 +411,16 @@ begin
     // check algorithm params
     ASNParse_GetItem(List,i,ASNType,ASNSize);
     if ASNType<>ASN1_BITSTR then
-      raise EHashUtil.Create('20220428181913');
+      raise EHashUtil.Create(SErrPublicKeyBitString);
     inc(i);
 
     if i+2>List.Count then
-      raise EHashUtil.Create('20220428180055');
+      raise EHashUtil.Create(SErrPublicKeyItems);
 
     // check sequence
     ASNParse_GetItem(List,i,ASNType,ASNSize);
     if ASNType<>ASN1_SEQ then
-      raise EHashUtil.Create('20220428181933');
+      raise EHashUtil.Create(SErrPublicKeySequence);
 
     // public key
     RSA.Modulus:=ASNParse_GetIntBytes(List,i+1,20220428182235);
@@ -475,6 +499,8 @@ begin
   ASNParse_GetItem(List,3,ASNType,ASNSize);
   if ASNType<>ASN1_OBJID  then
     raise EHashUtil.Create(SInvalid+'ObjID');
+  if List[3]<>RSAPublicKeyOID then
+    raise EHashUtil.CreateFmt(SErrPKCS8Algorithm,[List[3]]);
   ASNParse_GetItem(List,4,ASNType,ASNSize);
   if ASNType<>ASN1_NULL then
     raise EHashUtil.Create(SInvalid+'Attribute');
@@ -495,8 +521,8 @@ begin
   List:=TStringList.Create;
   try
     ASNParse(PrivateKeyDER,List);
-    if Not List.Count in [6,10] then
-      raise EHashUtil.Create('20220428161533');
+    if not (List.Count in [6,10]) then
+      raise EHashUtil.CreateFmt(SErrPrivateKeyItems,[List.Count]);
     if List.Count = 6 then
       begin
       B:=ExtractRSAFromPKCS8(List);
@@ -507,13 +533,15 @@ begin
       // check sequence
       ASNParse_GetItem(List,0,ASNType,ASNSize);
       if ASNType<>ASN1_SEQ then
-        raise EHashUtil.Create('20220428161631');
+        raise EHashUtil.Create(SErrPrivateKeySequence);
 
       // version
       ASNParse_GetItem(List,1,ASNType,ASNSize);
       if ASNType<>ASN1_INT then
-        raise EHashUtil.Create('20220428161716');
-      RSA.Version:=StrToIntDef(List[1],0);
+        raise EHashUtil.Create(SErrPrivateKeyVersion);
+      if List[1]<>'0' then
+        raise EHashUtil.CreateFmt(SErrPKCS1Version,[List[1]]);
+      RSA.Version:=0;
 
       RSA.Modulus:=ASNParse_GetIntBytes(List,2,20220428173827);
       RSA.PublicExponent:=ASNParse_GetIntBytes(List,3,20220428173840);
@@ -558,7 +586,7 @@ begin
   RandomBytes:=[];
   SetLength(RandomBytes,RSA.ModulusLen-1); // R < n
   repeat
-    if (Pointer(GetRandomBytes)=Nil) or not GetRandomBytes(PByte(RandomBytes),Length(RandomBytes)) then
+    if not TrySecureRandomBytes(PByte(RandomBytes),Length(RandomBytes)) then
       begin
       BIRelease(RSA.Context,Input);
       Exit;
@@ -635,7 +663,7 @@ begin
       {$IFDEF CRYPTO_DEBUG}
       for i:=0 to Padding-1 do
         if Imported[2+i]=0 then
-          raise EHashUtil.Create('20220429000653');
+          raise EHashUtil.Create(SErrZeroPadding);
       {$ENDIF}
     end;
 
@@ -705,6 +733,7 @@ begin
   T:=T shr 31;
   Result:=not T+1;
 end;
+{$pop}
 
 
 // Index of the first message byte in the PKCS#1 v1.5 type 2 block aBlock[0..aSize-1]: 00 02, at least 8 non-zero
@@ -731,7 +760,6 @@ begin
   else
     Result:=lSeparator+1;
 end;
-{$pop}
 
 
 function RSADecryptVerify(var RSA: TRSA; const Input: PByte; Output: PByte;
@@ -756,38 +784,33 @@ begin
   {$IFDEF CRYPTO_DEBUG}
   writeln('RSA', 'RSADecryptVerify Len: ', Len, ' Size: ', Size, ' Padding: ', Padding);
   {$ENDIF}
-  Encrypted := BIImport(RSA.Context, Input, Size);
-  // The input must be below n
-  if BICompare(Encrypted, RSA.M) >= 0 then
-  begin
-    BIRelease(RSA.Context, Encrypted);
-    Exit;
-  end;
-  if Verify then
-  begin
-    // Verify with Public Key
-    RSA.Context.ModOffset := BIGINT_M_OFFSET;
-    Decrypted := BIModPower(RSA.Context, Encrypted, RSA.E); // this releases Encrypted
-  end else
-  begin
-    // Decrypt with Private Key
-    Decrypted := RSAPrivateOperation(RSA,Encrypted); // this releases Encrypted
-    if Decrypted = nil then
-      Exit;
-  end;
   Exported := @Block[0];
   if Size > RSA_MODULUS_BYTES_MAX then
   begin
     Exported := GetMem(Size);
     if Exported = nil then
-    begin
-      {$IFDEF CRYPTO_DEBUG}
-      writeln('RSADecryptVerify GetMem failed');
-      {$ENDIF}
       Exit;
-    end;
   end;
   try
+    Encrypted := BIImport(RSA.Context, Input, Size);
+    // The input must be below n
+    if BICompare(Encrypted, RSA.M) >= 0 then
+    begin
+      BIRelease(RSA.Context, Encrypted);
+      Exit;
+    end;
+    if Verify then
+    begin
+      // Verify with Public Key
+      RSA.Context.ModOffset := BIGINT_M_OFFSET;
+      Decrypted := BIModPower(RSA.Context, Encrypted, RSA.E); // this releases Encrypted
+    end else
+    begin
+      // Decrypt with Private Key
+      Decrypted := RSAPrivateOperation(RSA,Encrypted); // this releases Encrypted
+      if Decrypted = nil then
+        Exit;
+    end;
     BIExport(RSA.Context, Decrypted, Exported, Size); // this releases Decrypted
     if Verify then
     begin
@@ -859,6 +882,7 @@ begin
       //writeln('Output: ', Output);
     {$ENDIF}
   finally
+    FillChar(Exported^, Size, 0);
     if Size > RSA_MODULUS_BYTES_MAX then
       FreeMem(Exported);
   end;
@@ -889,35 +913,30 @@ begin
 end;
 
 
-// True when aData[0..aSize-1] is a SHA-2 or SHA-3 DigestInfo for aHash, with or without NULL parameters.
-function IsDigestInfoForHash(aData: PByte; aSize: Integer; const aHash: AnsiString): Boolean;
+// True when aData[0..aSize-1] is the DigestInfo of algorithm aDigestType for aHash, with or without NULL parameters.
+function IsDigestInfoForHash(aData: PByte; aSize: Integer; const aHash: AnsiString; aDigestType: Byte): Boolean;
 
 var
-  lType, lLen: Byte;
+  lLen: Byte;
   lPrefix: TBytes;
 
 begin
   Result:=False;
-  if (Length(aHash)=0) or (Length(aHash)>64) then
+  if (Length(aHash)=0) or (DigestInfoHashLen(aDigestType)<>Length(aHash)) then
     Exit;
   lLen:=Length(aHash);
-  for lType:=RSADigestInfoSHA256 to RSADigestInfoSHA3_512 do
-    if DigestInfoHashLen(lType)=lLen then
-      begin
-      lPrefix:=EncodeDigestInfoSHA(lType,lLen);
-      if IsEncodedDigest(aData,aSize,lPrefix,aHash) then
-        Exit(True);
-      lPrefix:=[ASN1_SEQ, 15 + lLen,
-                  ASN1_SEQ, 11,
-                    ASN1_OBJID, 9, 2*40 + 16, $86, $48, 1, 101, 3, 4, 2, lType,
-                  ASN1_OCTSTR, lLen];
-      if IsEncodedDigest(aData,aSize,lPrefix,aHash) then
-        Exit(True);
-      end;
+  lPrefix:=EncodeDigestInfoSHA(aDigestType,lLen);
+  if IsEncodedDigest(aData,aSize,lPrefix,aHash) then
+    Exit(True);
+  lPrefix:=[ASN1_SEQ, 15 + lLen,
+              ASN1_SEQ, 11,
+                ASN1_OBJID, 9, 2*40 + 16, $86, $48, 1, 101, 3, 4, 2, aDigestType,
+              ASN1_OCTSTR, lLen];
+  Result:=IsEncodedDigest(aData,aSize,lPrefix,aHash);
 end;
 
 
-function RsaVerify(const Modulus, Exponent, Hash, Signature: AnsiString): Boolean;
+function RsaVerify(const Modulus, Exponent, Hash, Signature: AnsiString; aDigestType: Byte): Boolean;
 var
   Data: array[0..4095] of byte;
   RSA: TRSA;
@@ -940,7 +959,7 @@ begin
     Size := RSADecryptVerify(RSA, PByte(Signature), @Data[0], length(Signature), True); // Decrypt the signature
     if Size = -1 then
       Exit;
-    Result := IsDigestInfoForHash(@Data[0], Size, Hash);
+    Result := IsDigestInfoForHash(@Data[0], Size, Hash, aDigestType);
     {$IFDEF TLS_DEBUG}
     if Result then
       writeln('RsaVerify - Success')
@@ -958,7 +977,7 @@ var
   Modulus, Exponent: AnsiString;
 begin
   RsaPublicKeyFromHexa(PublicKeyHexa, Modulus, Exponent);
-  Result := RsaVerify(Modulus, Exponent, SignatureBaseHash, Signature);
+  Result := RsaVerify(Modulus, Exponent, SignatureBaseHash, Signature, RSADigestInfoSHA256);
 end;
 
 function TestRS256Verify: Boolean;
@@ -981,7 +1000,7 @@ begin
   Modulus:=HexStrToString(_Modulus);
   Hash:=HexStrToString(_Hash);
   Signature:=HexStrToString(_Signature);
-  Result := RsaVerify(Modulus, Exponent, Hash, Signature);
+  Result := RsaVerify(Modulus, Exponent, Hash, Signature, RSADigestInfoSHA256);
 end;
 
 function EncodeDigestInfoSHA(SHAType, len: byte): TBytes;
@@ -1016,20 +1035,20 @@ begin
   Result:=-1;
 
   if ((RSA.ModulusBits+7) div 8)<>RSA.ModulusLen then
-    raise EHashUtil.Create('20220502000942 RSA n has leading zeroes');
+    raise EHashUtil.Create(SErrModulusLeadingZeros);
 
   ModBits:=RSA.ModulusBits-1;
   EncodedLen:=(ModBits+7) div 8; // can be one less than RSA.ModulusLen
   SetLength(EncodedMsg{%H-},EncodedLen);
   r:=EMSA_PSS_Encode(Input,Len, HashFunc, @EncodedMsg[0], ModBits, SaltLen);
   if r<>0 then
-    raise EHashUtil.Create(IntToStr(r));
+    raise EHashUtil.CreateFmt(SErrPSSEncode,[r]);
 
   EncodedBI:=BIImport(RSA.Context,EncodedMsg);
   // Sign with Private Key
   Encrypted:=RSAPrivateOperation(RSA,EncodedBI); // this releases EncodedBI
   if Encrypted=nil then
-    raise EHashUtil.Create('20261127090000');
+    raise EHashUtil.Create(SErrNoRandomBytes);
 
   BIExport(RSA.Context,Encrypted,Output,RSA.ModulusLen); // this releases Encrypted
 
@@ -1283,7 +1302,7 @@ begin
   HashFunc^.Func(@Msg2[0],length(Msg2),@Hash2[0]);
 
   // "14. If H = H', output consistent. Otherwise, output inconsistent."
-  if not CompareMem(HashP,@Hash2[0],HashLen) then
+  if not ConstantTimeEqual(HashP,@Hash2[0],HashLen) then
     exit(20220502212747);
 end;
 
@@ -1303,7 +1322,7 @@ begin
     c:=c shr 8;
   end;
   if c>0 then
-    raise EHashUtil.Create('20220501190124');
+    raise EHashUtil.Create(SErrI2OSPOverflow);
 end;
 
 function MGF1(const InputStr: string; HashFunc: PRSAHashFuncInfo; Len: integer): string;

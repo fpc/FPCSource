@@ -1185,7 +1185,7 @@ type
 
     mgrInstalled, needCloseOutfp, errorInHeap: boolean;
   {$ifdef FPC_HAS_FEATURE_THREADING}
-    lockAlive: boolean; // required because of cthreads
+    lockAlive: boolean; // lck exists: created after the unit initializations, never destroyed
   {$endif FPC_HAS_FEATURE_THREADING}
     insideReport, insideCheckOrDumpHeap, nExtraInfos: uint32;
     prevMgr: TMemoryManager;
@@ -1198,7 +1198,7 @@ type
     outfp, mainThreadStderr: pText;
     ownOutfp: text;
   {$ifdef FPC_HAS_FEATURE_THREADING}
-    oldInitProc, oldExitProc: pointer;
+    oldInitProc: pointer;
   {$endif FPC_HAS_FEATURE_THREADING}
   end;
 
@@ -3029,6 +3029,7 @@ type
 {$endif LoadEnvironment}
 
 {$ifdef FPC_HAS_FEATURE_THREADING}
+  // Create the tracer lock; it stays alive while unit finalizations run with threads still active
   procedure InitializeAfterUnits;
   begin
     if Assigned(ht.oldInitProc) then TProcedure(ht.oldInitProc)();
@@ -3036,16 +3037,6 @@ type
     begin
       InitCriticalSection(ht.lck);
       ht.lockAlive := true;
-    end;
-  end;
-
-  procedure FinalizeBeforeUnits;
-  begin
-    ExitProc := ht.oldExitProc;
-    if ht.lockAlive then
-    begin
-      ht.lockAlive := false;
-      DoneCriticalSection(ht.lck);
     end;
   end;
 {$endif FPC_HAS_FEATURE_THREADING}
@@ -3059,8 +3050,6 @@ initialization
 {$ifdef FPC_HAS_FEATURE_THREADING}
   ht.oldInitProc := InitProc;
   InitProc := @InitializeAfterUnits;
-  ht.oldExitProc := ExitProc;
-  ExitProc := @FinalizeBeforeUnits;
 {$endif FPC_HAS_FEATURE_THREADING}
 {$if declared(LoadEnvironment)}
   LoadEnvironment;

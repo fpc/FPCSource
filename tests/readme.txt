@@ -133,7 +133,8 @@ SCANMESSAGES.......A comma separated list of message IDs (see -vq) which are
                    Messages for other files than the test source (units,
                    include files) are ignored. Printing a message several
                    times for the same line is fine. The messages must be
-                   enabled by the needed verbosity in OPT, e.g. -vn for notes.
+                   enabled by the needed verbosity in OPT, e.g. -vn for notes
+                   or -vo for optimization remarks.
                    Example:
                      { %OPT=-vn }
                      { %SCANMESSAGES=5025 }

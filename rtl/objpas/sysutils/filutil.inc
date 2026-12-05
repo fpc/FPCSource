@@ -571,13 +571,23 @@ procedure InternalFindClose(var Handle: {$ifdef FINDHANDLE_IS_POINTER}Pointer{$e
 
 
 {$ifndef SYSUTILS_HAS_ANSISTR_FILEUTIL_IMPL}
+{$ifdef SYSUTILS_HAS_FINDNAME_CONVERSION_IMPL}
+Procedure InternalFindNameToRawByteString (Const Name : UnicodeString; var Dest : RawByteString); forward;
+{$else SYSUTILS_HAS_FINDNAME_CONVERSION_IMPL}
+Procedure InternalFindNameToRawByteString (Const Name : UnicodeString; var Dest : RawByteString);
+begin
+  widestringmanager.Unicode2AnsiMoveProc(PUnicodeChar(Name),Dest,DefaultRTLFileSystemCodePage,length(Name));
+end;
+{$endif SYSUTILS_HAS_FINDNAME_CONVERSION_IMPL}
+
+
 Function FindFirst (Const Path : RawByteString; Attr : Longint; out Rslt : TRawByteSearchRec) : Longint;
 var
   Name: UnicodeString;
 begin
   Result:=InternalFindFirst(UnicodeString(Path),Attr,TAbstractSearchRec(Rslt),Name);
   if Result=0 then
-    widestringmanager.Unicode2AnsiMoveProc(PUnicodeChar(Name),Rslt.Name,DefaultRTLFileSystemCodePage,length(Name));
+    InternalFindNameToRawByteString(Name,Rslt.Name);
 end;
 
 
@@ -587,7 +597,7 @@ var
 begin
   Result:=InternalFindNext(TAbstractSearchRec(Rslt),Name);
   if Result=0 then
-    widestringmanager.Unicode2AnsiMoveProc(PUnicodeChar(Name),Rslt.Name,DefaultRTLFileSystemCodePage,length(Name));
+    InternalFindNameToRawByteString(Name,Rslt.Name);
 end;
 
 {$else not SYSUTILS_HAS_ANSISTR_FILEUTIL_IMPL}

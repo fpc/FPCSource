@@ -8,7 +8,7 @@ uses
 {$ifdef unix}
   cwstring,
 {$endif}
-  consoletestrunner, utestsha256, utestonetimepass, utestrandombytes, utestsha512, utestpem, utestecc, utestasn, utesthashutils, fpECC, fphashutils, fpsha256;
+  consoletestrunner, utestsha256, utestonetimepass, utestrandombytes, utestsha512, utestpem, utestecc, utestasn, utesthashutils, utesttlskdf, utestx25519, utestaes, utestchacha20poly1305, fpECC, fphashutils, fpsha256;
 
 var
   Application: TTestRunner;

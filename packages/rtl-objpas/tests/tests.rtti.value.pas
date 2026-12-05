@@ -39,6 +39,8 @@ Type
     // Moved here from Tests.rtti
     procedure TestIsType;
     procedure TestMakeNil;
+    // Nil buffer for a set larger than 8 bytes
+    procedure TestMakeNilLargeSet;
     procedure TestMakeObject;
     procedure TestMakeSingle;
     procedure TestMakeDouble;
@@ -889,6 +891,24 @@ begin
   Check(not v.{$ifdef fpc}specialize{$endif} IsType<LongInt>);
   Check(not v.{$ifdef fpc}specialize{$endif} IsType<String>);
 end;
+
+procedure TTestValueSimple.TestMakeNilLargeSet;
+var
+  value: TValue;
+  s: TTestLargeSet;
+begin
+  TValue.Make(Nil, TypeInfo(TTestLargeSet), value);
+  CheckEquals(SizeOf(TTestLargeSet), value.DataSize, 'Size of TTestLargeSet differs');
+  CheckTrue(value.GetReferenceToRawData <> Nil, 'Large set has storage');
+  s := [1, 63];
+  value.ExtractRawData(@s);
+  CheckTrue(s = [], 'Large set made from Nil is empty');
+  s := [2, 40, 63];
+  TValue.Make(@s, TypeInfo(TTestLargeSet), value);
+  CheckTrue(PByte(value.GetReferenceToRawData) <> PByte(@s), 'Large set value is a copy');
+  CheckTrue(TTestLargeSet(value.GetReferenceToRawData^) = [2, 40, 63], 'Large set value is copied');
+end;
+
 
 procedure TTestValueSimple.TestMakeNil;
 var

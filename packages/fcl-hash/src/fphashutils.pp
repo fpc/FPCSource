@@ -59,8 +59,8 @@ Procedure BytesEncodeBase64(Source: Tbytes; out Dest: AnsiString; const IsURL, M
 Function BytesEncodeBase64(Source: Tbytes; const IsURL, MultiLines, Padding: Boolean) : AnsiString;
 Function BytesToStr(const aBytes: TBytes): string; overload;
 
-// Fill Count bytes at Buffer from GetRandomBytes, or from a generator seeded by it when it fails.
-// False with a zeroed buffer when no random bytes are available; True without filling for Count <= 0.
+// Fill Count bytes at Buffer with TrySecureRandomBytes; when ZeroBytesAllowed is False, zero bytes are drawn again.
+// False with a zeroed buffer when no secure random bytes are available; True without filling for Count <= 0.
 Function CryptoGetRandomBytes(Buffer: PByte; const Count: Integer; ZeroBytesAllowed: boolean = true): Boolean;
 Function ExtractBetween(const ASource,aStart,aEnd : String) : String;
 // True when the aSize bytes at A and B are equal. The time taken does not depend on the contents.
@@ -83,10 +83,18 @@ Function InsecureRandomBytes(aBytes : PByte; aCount: Integer): Boolean;
 // True when GetRandomBytes is set and is not InsecureRandomBytes.
 Function CryptoRandomBytesAvailable : Boolean;
 
+// Fill aCount bytes at aBytes from GetRandomBytes. False, with the bytes zeroed, when CryptoRandomBytesAvailable
+// is False or the source fails; True without filling for aCount <= 0.
+Function TrySecureRandomBytes(aBytes : PByte; aCount: Integer) : Boolean;
+// Fill aCount bytes at aBytes from GetRandomBytes. EHashUtil when CryptoRandomBytesAvailable is False or the source fails.
+Procedure SecureRandomBytes(aBytes : PByte; aCount: Integer); overload;
+// aCount bytes from GetRandomBytes. EHashUtil when CryptoRandomBytesAvailable is False or the source fails.
+Function SecureRandomBytes(aCount: Integer) : TBytes; overload;
+
 var
-  // Random byte source used by this package (RSA, ECC, one-time passwords).
-  // Defaults to OSGetRandomBytes. On targets without a system source it defaults to InsecureRandomBytes:
-  // keys, padding and secrets are then predictable. Check CryptoRandomBytesAvailable, or install a secure source here.
+  // Random byte source used by this package (RSA, ECC, one-time passwords), through TrySecureRandomBytes.
+  // Defaults to OSGetRandomBytes. On targets without a system source it defaults to InsecureRandomBytes,
+  // which the package refuses: key generation, signing and padding then fail. Install a secure source here.
   GetRandomBytes : TGetRandomBytes;
 
 
@@ -113,6 +121,11 @@ uses
 {$IFDEF DARWIN}
 procedure arc4random_buf(aBuf: Pointer; aCount: SizeUInt); cdecl; external 'c' name 'arc4random_buf';
 {$ENDIF}
+
+resourcestring
+  SErrRandomCount = 'Invalid random byte count: %d';
+  SErrNoSecureRandom = 'No cryptographically secure random source is available';
+  SErrSecureRandomFailed = 'The cryptographically secure random source failed';
 
 Const
   HexDigits: Array[0..15] of AnsiChar = ('0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F');
@@ -423,110 +436,30 @@ begin
   Move(aBytes[0],Result[1],length(aBytes));
 end;
 
-type
-  TLecuyer = record
-    rs1, rs2, rs3: UInt32;
-    SeedCount: UInt32;
-    ZeroBytesAllowed: boolean;
-    procedure Seed;
-    function Next: UInt32;
-  end;
-
-
-procedure TLecuyer.Seed;
-var
-  VLI: Array[0..2] of UInt32;
-  I : Integer;
-
-begin
-  I:=0;
-  Repeat
-    Inc(I);
-    if (Pointer(GetRandomBytes)=Nil) or not GetRandomBytes(@VLI,Sizeof(VLI)) then
-       Raise EHashUtil.Create('Cannot seed Lecuyer: no random bytes');
-    rs1 := VLI[0];
-    rs2 := VLI[1];
-    rs3 := VLI[2];
-  Until ((rs1>1) and (rs2>7) and (rs3>15)) or (I>100);
-  FillChar(VLI,SizeOf(VLI),0);
-  if I>100 then
-    Raise EHashUtil.Create('Cannot seed Lecuyer: no suitable random bytes');
-  SeedCount := 1;
-end;
-
-function TLecuyer.Next: UInt32;
-begin
-  repeat
-    if SeedCount and $FFFF = 0 then // reseed after 256KB of output
-      Seed
-    else
-      Inc(SeedCount);
-    Result := rs1;
-    rs1 := ((Result and -2) shl 12) xor (((Result shl 13) xor Result) shr 19);
-    Result := rs2;
-    rs2 := ((Result and -8) shl 4) xor (((Result shl 2) xor Result) shr 25);
-    Result := rs3;
-    rs3 := ((Result and -16) shl 17) xor (((Result shl 3) xor Result) shr 11);
-    Result := rs1 xor rs2 xor Result;
-    if ZeroBytesAllowed then exit;
-    if ((Result and $ff)<>0)
-        and ((Result and $ff00)<>0)
-        and ((Result and $ff0000)<>0)
-        and ((Result and $ff000000)<>0) then
-      exit;
-  until false;
-end;
-
 function CryptoGetRandomBytes(Buffer: PByte; const Count: Integer;
   ZeroBytesAllowed: boolean): Boolean;
+
 var
-  I, Remainder, Rounds: Integer;
-  Lecuyer: TLecuyer;
-  R: UInt32;
+  I: Integer;
   B: Byte;
+
 begin
   if Count<=0 then
     Exit(True);
-  // Use the random source directly when it works; the Lecuyer generator is the fallback.
-  if (Pointer(GetRandomBytes)<>Nil) and GetRandomBytes(Buffer,Count) then
-    begin
-    Result:=True;
-    if not ZeroBytesAllowed then
-      for I:=0 to Count-1 do
-        while Buffer[I]=0 do
+  Result:=TrySecureRandomBytes(Buffer,Count);
+  if Result and not ZeroBytesAllowed then
+    for I:=0 to Count-1 do
+      while Buffer[I]=0 do
+        begin
+        if not TrySecureRandomBytes(@B,1) then
           begin
-          if not GetRandomBytes(@B,1) then
-            Exit(False);
-          Buffer[I]:=B;
+          FillChar(Buffer^,Count,0);
+          Exit(False);
           end;
-    Exit;
-    end;
-  Result := True;
-  Lecuyer.ZeroBytesAllowed:=ZeroBytesAllowed;
-  try
-    Lecuyer.Seed;
-    Rounds := Count div SizeOf(UInt32);
-    for I := 0 to Rounds-1 do
-    begin
-      R := Lecuyer.Next;
-      Move(R, Buffer[I*SizeOf(UInt32)], SizeOf(UInt32));
-    end;
-    Remainder := Count mod SizeOf(UInt32);
-    if Remainder > 0 then
-    begin
-      R := Lecuyer.Next;
-      Move(R, Buffer[Rounds*SizeOf(UInt32)], Remainder);
-      R:=R-R;// Silence compiler warning
-    end;
-  except
-    // Seeding failed
-    on EHashUtil do
-    begin
-      FillChar(Buffer^, Count, 0);
-      Result := False;
-    end;
-  end;
+        Buffer[I]:=B;
+        end;
 end;
+
 
 function ConstantTimeEqual(A, B: PByte; aSize: Integer): Boolean;
 
@@ -658,6 +591,42 @@ function CryptoRandomBytesAvailable: Boolean;
 
 begin
   Result:=Assigned(GetRandomBytes) and (Pointer(GetRandomBytes)<>Pointer(@InsecureRandomBytes));
+end;
+
+
+function TrySecureRandomBytes(aBytes : PByte; aCount: Integer) : Boolean;
+
+begin
+  if aCount<=0 then
+    Exit(True);
+  Result:=CryptoRandomBytesAvailable and GetRandomBytes(aBytes,aCount);
+  if not Result then
+    FillChar(aBytes^,aCount,0);
+end;
+
+
+procedure SecureRandomBytes(aBytes : PByte; aCount: Integer);
+
+begin
+  if aCount<0 then
+    Raise EHashUtil.CreateFmt(SErrRandomCount,[aCount]);
+  if aCount=0 then
+    Exit;
+  if not CryptoRandomBytesAvailable then
+    Raise EHashUtil.Create(SErrNoSecureRandom);
+  if not TrySecureRandomBytes(aBytes,aCount) then
+    Raise EHashUtil.Create(SErrSecureRandomFailed);
+end;
+
+
+function SecureRandomBytes(aCount: Integer) : TBytes;
+
+begin
+  Result:=[];
+  if aCount<0 then
+    Raise EHashUtil.CreateFmt(SErrRandomCount,[aCount]);
+  SetLength(Result,aCount);
+  SecureRandomBytes(PByte(Result),aCount);
 end;
 
 

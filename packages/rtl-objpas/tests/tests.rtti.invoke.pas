@@ -82,6 +82,20 @@ type
     procedure TestIndexedProperty;
     Procedure TestNewInstance1;
     Procedure TestNewInstance2;
+    // Getter and setter of a 32-byte set property
+    procedure TestLargeSetProperty;
+    // Getter and setter of a 6-byte set property
+    procedure TestSixByteSetProperty;
+    // 32-byte set passed by value, also between other arguments
+    procedure TestLargeSetValueParam;
+    // Record properties of 8, 16 (managed), 32 (managed) and 40 bytes through getter and setter
+    procedure TestRecordProperties;
+    // Static array properties of 16 and 32 bytes and of strings through getter and setter
+    procedure TestStaticArrayProperties;
+    // Setter with a by-value 40-byte record parameter
+    procedure TestRecordByValueSetter;
+    // Records and static arrays passed by value to an invoked method
+    procedure TestAggregateValueParams;
 
   end;
 
@@ -1683,6 +1697,239 @@ begin
   testClass := TTestAttr2Class(aclassType.GetIndexedProperty('TestIProp').GetValue(testClass, [384, 170]).AsObject);
   AssertTrue('The getter of an indexed property for a class is incorrectly called', (testClass.fa = 384) and (testClass.fa2 = 170));
 end;
+
+procedure TTestInvoke.TestLargeSetProperty;
+
+var
+  context: TRttiContext;
+  prop: TRttiProperty;
+  obj, obj2: TTestSetMethods;
+  value: TValue;
+
+begin
+  context := TRttiContext.Create(False);
+  obj := TTestSetMethods.Create;
+  obj2 := TTestSetMethods.Create;
+  try
+    obj.Large := [0, 5, 40, 63];
+    prop := context.GetType(TTestSetMethods).GetProperty('Large');
+    value := prop.GetValue(obj);
+    AssertEquals('Size of large set value', SizeOf(TTestInvokeLargeSet), value.DataSize);
+    AssertTrue('Large set read through getter', TTestInvokeLargeSet(value.GetReferenceToRawData^) = [0, 5, 40, 63]);
+    prop.SetValue(obj2, value);
+    AssertTrue('Large set written through setter', obj2.Large = [0, 5, 40, 63]);
+  finally
+    obj.Free;
+    obj2.Free;
+  end;
+end;
+
+
+procedure TTestInvoke.TestSixByteSetProperty;
+
+var
+  context: TRttiContext;
+  prop: TRttiProperty;
+  obj, obj2: TTestSetMethods;
+  value: TValue;
+
+begin
+  AssertEquals('Size of 6-byte set', 6, SizeOf(TTestInvokeSixByteSet));
+  context := TRttiContext.Create(False);
+  obj := TTestSetMethods.Create;
+  obj2 := TTestSetMethods.Create;
+  try
+    obj.Six := [1, 20, 47];
+    prop := context.GetType(TTestSetMethods).GetProperty('Six');
+    value := prop.GetValue(obj);
+    AssertTrue('6-byte set read through getter', TTestInvokeSixByteSet(value.GetReferenceToRawData^) = [1, 20, 47]);
+    prop.SetValue(obj2, value);
+    AssertTrue('6-byte set written through setter', obj2.Six = [1, 20, 47]);
+  finally
+    obj.Free;
+    obj2.Free;
+  end;
+end;
+
+
+procedure TTestInvoke.TestLargeSetValueParam;
+
+var
+  context: TRttiContext;
+  lType: TRttiType;
+  obj: TTestSetMethods;
+  s: TTestInvokeLargeSet;
+  value, res: TValue;
+
+begin
+  context := TRttiContext.Create(False);
+  lType := context.GetType(TTestSetMethods);
+  obj := TTestSetMethods.Create;
+  try
+    s := [3, 33, 62];
+    TValue.Make(@s, TypeInfo(TTestInvokeLargeSet), value);
+    lType.GetMethod('SetLargeValue').Invoke(obj, [value]);
+    AssertTrue('Large set passed by value', obj.Large = [3, 33, 62]);
+    res := lType.GetMethod('CountLarge').Invoke(obj, [TValue.specialize From<LongInt>(7), value, TValue.specialize From<LongInt>(9)]);
+    AssertEquals('Arguments around a large set', 7 * 1000 + 9 + 3, res.AsInteger);
+  finally
+    obj.Free;
+  end;
+end;
+
+
+procedure TTestInvoke.TestRecordProperties;
+
+var
+  context: TRttiContext;
+  lType: TRttiType;
+  obj, obj2: TTestAggregateMethods;
+
+  procedure CopyProp(const aName: String);
+  var
+    prop: TRttiProperty;
+  begin
+    prop := lType.GetProperty(aName);
+    AssertNotNull('Property ' + aName, prop);
+    prop.SetValue(obj2, prop.GetValue(obj));
+  end;
+
+begin
+  context := TRttiContext.Create(False);
+  lType := context.GetType(TTestAggregateMethods);
+  obj := TTestAggregateMethods.Create;
+  obj2 := TTestAggregateMethods.Create;
+  try
+    obj.FPlain.X := 5;
+    obj.FPlain.Y := 6;
+    obj.FBig.A := 7;
+    obj.FBig.E := 9;
+    obj.FManaged.X := 3;
+    obj.FManaged.Y := 4;
+    obj.FManaged.Name := 'point';
+    obj.FBigManaged.A := 10;
+    obj.FBigManaged.C := 12;
+    obj.FBigManaged.Name := 'big';
+    CopyProp('Plain');
+    AssertTrue('8-byte record', (obj2.Plain.X = 5) and (obj2.Plain.Y = 6));
+    CopyProp('Big');
+    AssertTrue('40-byte record', (obj2.Big.A = 7) and (obj2.Big.E = 9));
+    CopyProp('Managed');
+    AssertTrue('16-byte managed record', (obj2.Managed.X = 3) and (obj2.Managed.Y = 4) and (obj2.Managed.Name = 'point'));
+    CopyProp('BigManaged');
+    AssertTrue('32-byte managed record', (obj2.BigManaged.A = 10) and (obj2.BigManaged.C = 12) and (obj2.BigManaged.Name = 'big'));
+  finally
+    obj.Free;
+    obj2.Free;
+  end;
+end;
+
+
+procedure TTestInvoke.TestStaticArrayProperties;
+
+var
+  context: TRttiContext;
+  lType: TRttiType;
+  obj, obj2: TTestAggregateMethods;
+
+  procedure CopyProp(const aName: String);
+  var
+    prop: TRttiProperty;
+  begin
+    prop := lType.GetProperty(aName);
+    AssertNotNull('Property ' + aName, prop);
+    prop.SetValue(obj2, prop.GetValue(obj));
+  end;
+
+begin
+  context := TRttiContext.Create(False);
+  lType := context.GetType(TTestAggregateMethods);
+  obj := TTestAggregateMethods.Create;
+  obj2 := TTestAggregateMethods.Create;
+  try
+    obj.FArray4[1] := 11;
+    obj.FArray4[4] := 44;
+    obj.FArray8[1] := 1;
+    obj.FArray8[8] := 8;
+    obj.FStrArray[1] := 'one';
+    obj.FStrArray[2] := 'two';
+    CopyProp('Array4');
+    AssertTrue('16-byte static array', (obj2.Array4[1] = 11) and (obj2.Array4[4] = 44));
+    CopyProp('Array8');
+    AssertTrue('32-byte static array', (obj2.Array8[1] = 1) and (obj2.Array8[8] = 8));
+    CopyProp('StrArray');
+    AssertTrue('Static array of strings', (obj2.StrArray[1] = 'one') and (obj2.StrArray[2] = 'two'));
+  finally
+    obj.Free;
+    obj2.Free;
+  end;
+end;
+
+
+procedure TTestInvoke.TestRecordByValueSetter;
+
+var
+  context: TRttiContext;
+  prop: TRttiProperty;
+  obj, obj2: TTestAggregateMethods;
+
+begin
+  context := TRttiContext.Create(False);
+  obj := TTestAggregateMethods.Create;
+  obj2 := TTestAggregateMethods.Create;
+  try
+    obj.FBig.A := 21;
+    obj.FBig.E := 25;
+    prop := context.GetType(TTestAggregateMethods).GetProperty('BigByValue');
+    prop.SetValue(obj2, prop.GetValue(obj));
+    AssertTrue('40-byte record through by-value setter', (obj2.Big.A = 21) and (obj2.Big.E = 25));
+  finally
+    obj.Free;
+    obj2.Free;
+  end;
+end;
+
+
+procedure TTestInvoke.TestAggregateValueParams;
+
+var
+  context: TRttiContext;
+  lType: TRttiType;
+  obj: TTestAggregateMethods;
+  big: TTestAggBig;
+  managed: TTestAggManaged;
+  arr: TTestAggArray4;
+  value: TValue;
+
+begin
+  context := TRttiContext.Create(False);
+  lType := context.GetType(TTestAggregateMethods);
+  obj := TTestAggregateMethods.Create;
+  try
+    big := Default(TTestAggBig);
+    big.A := 31;
+    big.E := 35;
+    TValue.Make(@big, TypeInfo(TTestAggBig), value);
+    lType.GetMethod('SetBigValue').Invoke(obj, [value]);
+    AssertTrue('40-byte record by value', (obj.Big.A = 31) and (obj.Big.E = 35));
+    managed.X := 13;
+    managed.Y := 14;
+    managed.Name := 'val';
+    TValue.Make(@managed, TypeInfo(TTestAggManaged), value);
+    lType.GetMethod('SetManagedValue').Invoke(obj, [value]);
+    AssertTrue('16-byte managed record by value', (obj.Managed.X = 13) and (obj.Managed.Name = 'val'));
+    arr[1] := 41;
+    arr[2] := 0;
+    arr[3] := 0;
+    arr[4] := 44;
+    TValue.Make(@arr, TypeInfo(TTestAggArray4), value);
+    lType.GetMethod('SetArray4Value').Invoke(obj, [value]);
+    AssertTrue('Static array by value', (obj.Array4[1] = 41) and (obj.Array4[4] = 44));
+  finally
+    obj.Free;
+  end;
+end;
+
 
 procedure TTestInvoke.TestNewInstance1;
 

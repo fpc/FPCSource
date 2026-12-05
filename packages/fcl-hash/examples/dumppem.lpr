@@ -13,6 +13,8 @@
 }
 program dumppem;
 
+{$mode objfpc}{$H+}
+
 uses sysutils, types, custapp, classes, fpasn, basenenc;
 
 Type

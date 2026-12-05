@@ -1809,7 +1809,7 @@ begin
   if power <> 0 then
     power:=i;
   power:=4 - power;
-  { Exponent? }
+  { Exponent? A #0 ends the text, as it ends the number for the integer readers }
   if Code <= len then
     if s[Code] in ['E', 'e'] then
       begin
@@ -1818,6 +1818,7 @@ begin
           exit;
         i:=1;
         case s[Code] of
+          #0: exit;
           '+':
             Inc(Code);
           '-':
@@ -1835,13 +1836,15 @@ begin
                 exit;
               j:=j*10 + (Ord(s[code])-Ord('0'));
               Inc(Code);
-            end
-          else
-            exit;
+            end else
+              if s[Code] = #0 then
+                break
+              else
+                exit;
         power:=power + j*i;
-      end
-    else
-      exit;
+      end else
+        if s[Code] <> #0 then
+          exit;
 
   if power > 0 then
     begin
@@ -1869,6 +1872,39 @@ begin
   Code:=0;
 end;
 {$endif EXCLUDE_COMPLEX_PROCS}
+
+{$ifdef FPC_HAS_FEATURE_WIDESTRINGS}
+{ The text of a Val() of a UnicodeString or a WideString, for the ShortString
+  readers above: copied one character for one, and a character outside ASCII
+  becomes '?', which no reader accepts. A conversion through a code page could
+  instead turn such a character into a digit, a sign or a space (Windows' best
+  fit maps U+FF11 to '1'). The text must not be longer than 255 characters. }
+procedure int_Val_UnicodeStr_ToShortStr(const s: UnicodeString; out ss: ShortString);
+var
+  i: SizeInt;
+begin
+  ss[0]:=chr(length(s));
+  for i:=1 to length(s) do
+    if ord(s[i])<128 then
+      ss[i]:=chr(ord(s[i]))
+    else
+      ss[i]:='?';
+end;
+
+{$ifndef FPC_WIDESTRING_EQUAL_UNICODESTRING}
+procedure int_Val_WideStr_ToShortStr(const s: WideString; out ss: ShortString);
+var
+  i: SizeInt;
+begin
+  ss[0]:=chr(length(s));
+  for i:=1 to length(s) do
+    if ord(s[i])<128 then
+      ss[i]:=chr(ord(s[i]))
+    else
+      ss[i]:='?';
+end;
+{$endif FPC_WIDESTRING_EQUAL_UNICODESTRING}
+{$endif FPC_HAS_FEATURE_WIDESTRINGS}
 
 
 {$ifndef FPC_HAS_SETSTRING_SHORTSTR}

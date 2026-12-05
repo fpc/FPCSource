@@ -366,6 +366,7 @@ type
   TRttiObject = class abstract
   Private
     FUsePublishedOnly : Boolean;
+    FParent : TRttiObject;
   protected
     function GetHandle: Pointer; virtual; abstract;
   public
@@ -375,6 +376,8 @@ type
     generic function HasAttribute<T>: Boolean;
     function GetAttributes: TCustomAttributeArray; virtual; abstract;
     property Handle: Pointer read GetHandle;
+    // The object this one belongs to: the type of a member; the method, invokable type or indexed property of a parameter; nil for a type
+    property Parent: TRttiObject read FParent;
   end;
 
   { TRttiNamedObject }
@@ -573,18 +576,19 @@ type
 
   TRttiMember = class(TRttiNamedObject)
   private
-    FParent: TRttiType;
     FVisibility : TMemberVisibility;
     FStrictVisibility : Boolean;
     function GetVisibility: TMemberVisibility; virtual;
     function GetStrictVisibility: Boolean; virtual;
-  protected  
+    function GetParent: TRttiType;
+  protected
     constructor Create(AParent: TRttiType; AHandle: Pointer); virtual;
   public
     constructor Create(AParent: TRttiType);
     property Visibility: TMemberVisibility read GetVisibility;
     Property StrictVisibility: Boolean Read GetStrictVisibility;
-    property Parent: TRttiType read FParent;
+    // The type that declares this member
+    property Parent: TRttiType read GetParent;
   end;
 
   TRttiDataMember = class abstract(TRttiMember)
@@ -607,6 +611,9 @@ type
     FPropInfo: PPropInfo;
     FAttributesResolved: boolean;
     FAttributes: TCustomAttributeArray;
+    FSetterFlags: TParamFlags;
+    FSetterFlagsResolved: boolean;
+    function GetSetterFlags: TParamFlags;
     function GetPropertyType: TRttiType;
     function GetIsWritable: boolean; override;
     function GetIsReadable: boolean; override;
@@ -1269,7 +1276,7 @@ begin
     varSmallint:
       DataType:=System.TypeInfo(SmallInt);
     varInteger:
-      DataType:=System.TypeInfo(Integer);
+      DataType:=System.TypeInfo(LongInt);
     varSingle:
       DataType:=System.TypeInfo(Single);
     varCurrency:
@@ -1400,7 +1407,8 @@ type
     function GetFlags: TParamFlags; override;
     function GetParamType: TRttiType; override;
   public
-    constructor Create(AVmtMethodParam: PVmtMethodParam);
+    // Creates the parameter aVmtMethodParam of method or indexed property aParent
+    constructor Create(aParent: TRttiObject; AVmtMethodParam: PVmtMethodParam);
     destructor Destroy; override;
     function GetAttributes: TCustomAttributeArray; override;
   end;
@@ -1419,7 +1427,8 @@ type
     function GetFlags: TParamFlags; override;
     function GetParamType: TRttiType; override;
   public
-    constructor Create(aHandle: Pointer; const aName: String; aFlags: TParamFlags; aType: PTypeInfo);
+    // Creates a parameter of the method or procedure type aParent
+    constructor Create(aParent: TRttiObject; aHandle: Pointer; const aName: String; aFlags: TParamFlags; aType: PTypeInfo);
     function GetAttributes: TCustomAttributeArray; override;
   end;
 
@@ -2049,9 +2058,9 @@ begin
     FuncCallMgr[cc] := NoFunctionCallManager;
 end;
 
-function Invoke(aCodeAddress: CodePointer; const aArgs: TValueArray;
-  aCallConv: TCallConv; aResultType: PTypeInfo; aIsStatic: Boolean;
-  aIsConstructor: Boolean): TValue;
+// Invoke with aLastFlags as parameter flags of the last argument
+function InvokeWithLastFlags(aCodeAddress: CodePointer; const aArgs: TValueArray; aLastFlags: TParamFlags;
+  aCallConv: TCallConv; aResultType: PTypeInfo; aIsStatic: Boolean): TValue;
 var
   funcargs: TFunctionCallParameterArray;
   i: LongInt;
@@ -2060,8 +2069,6 @@ begin
   { sanity check }
   if not Assigned(FuncCallMgr[aCallConv].Invoke) then
     raise ENotImplemented.Create(SErrInvokeNotImplemented);
-
-  { IsConstructor in FPC should not affect the result of the call }
 
   flags := [];
   if aIsStatic then
@@ -2078,6 +2085,8 @@ begin
     funcargs[i - Low(aArgs) + Low(funcargs)].Info.ParamFlags := [];
     funcargs[i - Low(aArgs) + Low(funcargs)].Info.ParaLocs := Nil;
   end;
+  if Length(funcargs) > 0 then
+    funcargs[High(funcargs)].Info.ParamFlags := aLastFlags;
 
   if Assigned(aResultType) then
     TValue.Make(Nil, aResultType, Result)
@@ -2085,6 +2094,15 @@ begin
     Result := TValue.Empty;
 
   FuncCallMgr[aCallConv].Invoke(aCodeAddress, funcargs, aCallConv, aResultType, Result.GetReferenceToRawData, flags);
+end;
+
+
+function Invoke(aCodeAddress: CodePointer; const aArgs: TValueArray;
+  aCallConv: TCallConv; aResultType: PTypeInfo; aIsStatic: Boolean;
+  aIsConstructor: Boolean): TValue;
+begin
+  { IsConstructor in FPC should not affect the result of the call }
+  Result := InvokeWithLastFlags(aCodeAddress, aArgs, [], aCallConv, aResultType, aIsStatic);
 end;
 
 { internal realization }
@@ -2374,7 +2392,7 @@ begin
           prtti := obj as TRttiVmtMethodParameter
         else
           begin
-          prtti := TRttiVmtMethodParameter.Create(param);
+          prtti := TRttiVmtMethodParameter.Create(Self, param);
           context.AddObject(prtti);
           end;
         paramsAll[total]:=prtti;
@@ -3220,7 +3238,7 @@ end;
 procedure TValue.CastIntegerToInteger(out aRes: Boolean; out ADest: TValue; aDestType: PTypeInfo);
 
 var
-  Tmp : Integer;
+  Tmp : LongInt;
 
 begin
   with FData do
@@ -3229,7 +3247,7 @@ begin
       otSWord: Tmp:=FAsSWord;
       otSLong: Tmp:=FAsSLong;
     else
-      Tmp:=Integer(FAsULong);
+      Tmp:=LongInt(FAsULong);
     end;
   TValue.Make(@Tmp,aDestType,aDest);
   aRes:=True;
@@ -4182,6 +4200,11 @@ begin
     tkRecord   : result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, Result.TypeData^.RecSize, ATypeInfo, IsManaged(ATypeInfo), lMove);
     tkVariant  : result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, SizeOf(Variant), ATypeInfo, True, lMove);
     tkInterface: result.FData.FValueData := TValueDataIntImpl.CreateRef(ABuffer, ATypeInfo, True, lMove);
+    tkSet      : begin
+                   td := GetTypeData(ATypeInfo);
+                   if td^.SetSize > 8 then
+                     result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, td^.SetSize, ATypeInfo, False);
+                 end;
   else
     // Silence compiler warning
   end;
@@ -4228,8 +4251,6 @@ begin
                          { maybe we should also allow storage as otUQWord? }
                          5..8:
                            Result.FData.FAsUInt64 := PQWord(ABuffer)^;
-                         else
-                           Result.FData.FValueData := TValueDataIntImpl.CreateCopy(ABuffer, td^.SetSize, ATypeInfo, False);
                        end;
                      end;
                      otUWord:
@@ -4411,7 +4432,7 @@ begin
   case aType of
     varEmpty,
     VarNull : TValue.Make(@aValue,System.TypeInfo(Variant),Result);
-    varInteger : Result:=Integer(aValue);
+    varInteger : Result:=LongInt(aValue);
     varSmallInt : Result:=SmallInt(aValue);
     varBoolean : Result:=Boolean(aValue);
     varOleStr: Result:=WideString(aValue);
@@ -4872,7 +4893,7 @@ function TValue.AsError: HRESULT;
 
 begin
   if (Kind = tkInteger) and (TypeInfo=System.TypeInfo(HRESULT)) then
-    result := HResult(AsInteger)
+    result := HResult(FData.FAsSLong)
   else
     raise EInvalidCast.Create(SErrInvalidTypecast);
 end;
@@ -5676,9 +5697,10 @@ begin
     Result := ContextOf(Self).GetType(FVmtMethodParam^.ParamType^);
 end;
 
-constructor TRttiVmtMethodParameter.Create(AVmtMethodParam: PVmtMethodParam);
+constructor TRttiVmtMethodParameter.Create(aParent: TRttiObject; AVmtMethodParam: PVmtMethodParam);
 begin
   inherited Create;
+  FParent := aParent;
   FVmtMethodParam := AVmtMethodParam;
 end;
 
@@ -5757,8 +5779,9 @@ begin
   Result := ContextOf(Self).GetType(FType);
 end;
 
-constructor TRttiMethodTypeParameter.Create(aHandle: Pointer; const aName: String; aFlags: TParamFlags; aType: PTypeInfo);
+constructor TRttiMethodTypeParameter.Create(aParent: TRttiObject; aHandle: Pointer; const aName: String; aFlags: TParamFlags; aType: PTypeInfo);
 begin
+  FParent := aParent;
   fHandle := aHandle;
   fName := aName;
   fFlags := aFlags;
@@ -5950,7 +5973,7 @@ begin
         if Assigned(obj) then
           paramsAll[total] := obj as TRttiVmtMethodParameter
         else begin
-          paramsAll[total] := TRttiVmtMethodParameter.Create(param);
+          paramsAll[total] := TRttiVmtMethodParameter.Create(Self, param);
           context.AddObject(paramsAll[total]);
         end;
 
@@ -6490,7 +6513,7 @@ begin
           prtti := obj as TRttiVmtMethodParameter
         else
           begin
-          prtti := TRttiVmtMethodParameter.Create(param);
+          prtti := TRttiVmtMethodParameter.Create(Self, param);
           context.AddObject(prtti);
           end;
         if not (pfHidden in param^.Flags) then
@@ -6890,7 +6913,7 @@ begin
             paramtype := paramtypes[i]^
           else
             paramtype := Nil;
-          paramsAll[i] := TRttiMethodTypeParameter.Create(infos[i].Handle, infos[i].Name, infos[i].Flags, paramtype);
+          paramsAll[i] := TRttiMethodTypeParameter.Create(Self, infos[i].Handle, infos[i].Name, infos[i].Flags, paramtype);
           context.AddObject(paramsAll[i]);
         end;
 
@@ -6997,7 +7020,7 @@ begin
         if Assigned(obj) then
           paramsAll[i] := obj as TRttiMethodTypeParameter
         else begin
-          paramsAll[i] := TRttiMethodTypeParameter.Create(param, param^.Name, param^.ParamFlags, param^.ParamType);
+          paramsAll[i] := TRttiMethodTypeParameter.Create(Self, param, param^.Name, param^.ParamFlags, param^.ParamType);
           context.AddObject(paramsAll[i]);
         end;
 
@@ -7075,12 +7098,12 @@ end;
 
 function TRttiInterfaceType.IntfMethodCount: Word;
 var
-  parent: TRttiInterfaceType;
+  lParent: TRttiInterfaceType;
   table: PIntfMethodTable;
 begin
-  parent := GetIntfBaseType;
-  if Assigned(parent) then
-    Result := parent.IntfMethodCount
+  lParent := GetIntfBaseType;
+  if Assigned(lParent) then
+    Result := lParent.IntfMethodCount
   else
     Result := 0;
 
@@ -7106,7 +7129,7 @@ var
   method: PIntfMethodEntry;
   context: TRttiContext;
   obj: TRttiObject;
-  parent: TRttiInterfaceType;
+  lParent: TRttiInterfaceType;
   parentmethodcount: Word;
   methods: specialize TArray<TRttiMethod>;
 begin
@@ -7130,9 +7153,9 @@ begin
   try
 {$endif}
     if not Assigned(fDeclaredMethods) then begin
-      parent := GetIntfBaseType;
-      if Assigned(parent) then
-        parentmethodcount := parent.IntfMethodCount
+      lParent := GetIntfBaseType;
+      if Assigned(lParent) then
+        parentmethodcount := lParent.IntfMethodCount
       else
         parentmethodcount := 0;
 
@@ -7820,6 +7843,11 @@ begin
   FVisibility:=mvPublished;
 end;
 
+function TRttiMember.GetParent: TRttiType;
+begin
+  Result := TRttiType(FParent);
+end;
+
 constructor TRttiMember.Create(AParent: TRttiType; AHandle: Pointer);
 begin
   Create(AParent);
@@ -7847,6 +7875,40 @@ function TRttiProperty.GetIsClassProperty: boolean;
 begin
   result := FPropInfo^.IsStatic;
 end;
+
+// Flags of the setter's value parameter from its method RTTI; [pfConst] if it has none
+function TRttiProperty.GetSetterFlags: TParamFlags;
+
+var
+  lSetter: CodePointer;
+  lMethod: TRttiMethod;
+  lParams: TRttiParameterArray;
+  lFlags: TParamFlags;
+
+begin
+  if FSetterFlagsResolved then
+    Exit(FSetterFlags);
+  lFlags := [pfConst];
+  if (Parent is TRttiInstanceType) and (((FPropInfo^.PropProcs shr 2) and 3) in [ptStatic, ptVirtual]) then
+    begin
+    if ((FPropInfo^.PropProcs shr 2) and 3) = ptStatic then
+      lSetter := FPropInfo^.SetProc
+    else
+      lSetter := PCodePointer(Pointer(Parent.AsInstance.MetaClassType) + PtrUInt(FPropInfo^.SetProc))^;
+    for lMethod in Parent.GetMethods do
+      if lMethod.CodeAddress = lSetter then
+        begin
+        lParams := lMethod.GetParameters;
+        if Length(lParams) > 0 then
+          lFlags := lParams[High(lParams)].Flags;
+        Break;
+        end;
+    end;
+  FSetterFlags := lFlags;
+  FSetterFlagsResolved := True;
+  Result := lFlags;
+end;
+
 
 function TRttiProperty.GetPropertyType: TRttiType;
 begin
@@ -8207,7 +8269,7 @@ begin
           Args := [AValue.Cast(FPropInfo^.PropType)]
         else
           Args := [FPropInfo^.Index, AValue.Cast(FPropInfo^.PropType)];
-        {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}Rtti.Invoke(setter, Args, ccReg, nil, FPropInfo^.IsStatic, False);
+        InvokeWithLastFlags(setter, Args, GetSetterFlags, ccReg, nil, FPropInfo^.IsStatic);
       end;
   else
     raise EPropertyError.CreateFmt(SErrCannotWriteToClassProperty, [FPropInfo^.Name]);
@@ -8272,7 +8334,7 @@ begin
             Args := [Instance, AValue.Cast(FPropInfo^.PropType)]
           else
             Args := [Instance, FPropInfo^.Index, AValue.Cast(FPropInfo^.PropType)];
-          {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}Rtti.Invoke(setter, Args, ccReg, nil, False, False);
+          InvokeWithLastFlags(setter, Args, GetSetterFlags, ccReg, nil, False);
         end;
     else
       raise EPropertyError.CreateFmt(SErrCannotWriteToProperty, [FPropInfo^.Name]);
@@ -8503,7 +8565,7 @@ function TRttiType.GetFields: TRttiFieldArray;
 
 var
   parentfields, selffields: TRttiFieldArray;
-  parent: TRttiType;
+  lParent: TRttiType;
 
 begin
   if Assigned(fFields) then
@@ -8511,9 +8573,9 @@ begin
 
   selffields := GetDeclaredFields;
 
-  parent := GetBaseType;
-  if Assigned(parent) then begin
-    parentfields := parent.GetFields;
+  lParent := GetBaseType;
+  if Assigned(lParent) then begin
+    parentfields := lParent.GetFields;
   end;
 
   fFields := Concat(selffields, parentfields);
@@ -8562,20 +8624,20 @@ end;
 function TRttiType.GetProperties: TRttiPropertyArray;
 var
   parentproperties, selfproperties: TRttiPropertyArray;
-  parent: TRttiType;
+  lParent: TRttiType;
 begin
   if Assigned(fProperties) then
     Exit(fProperties);
 
   selfproperties := GetDeclaredProperties;
 
-  parent := GetBaseType;
-  if Assigned(parent) then
-    parentproperties := parent.GetProperties
+  lParent := GetBaseType;
+  if Assigned(lParent) then
+    parentproperties := lParent.GetProperties
   else
     parentproperties := nil;
 
-  if (not Assigned(parent)) or (Length(parentproperties) = 0) then
+  if (not Assigned(lParent)) or (Length(parentproperties) = 0) then
     fProperties := selfproperties
   else if Length(selfproperties) = 0 then
     fProperties := parentproperties
@@ -8587,20 +8649,20 @@ end;
 function TRttiType.GetPropertiesInDeclOrder: TRttiPropertyArray;
 var
   parentproperties, selfproperties: TRttiPropertyArray;
-  parent: TRttiType;
+  lParent: TRttiType;
 begin
   if Assigned(fPropertiesInDeclOrder) then
     Exit(fPropertiesInDeclOrder);
 
   selfproperties := GetDeclaredProperties;
 
-  parent := GetBaseType;
-  if Assigned(parent) then
-    parentproperties := parent.GetPropertiesInDeclOrder
+  lParent := GetBaseType;
+  if Assigned(lParent) then
+    parentproperties := lParent.GetPropertiesInDeclOrder
   else
     parentproperties := nil;
 
-  if (not Assigned(parent)) or (Length(parentproperties) = 0) then
+  if (not Assigned(lParent)) or (Length(parentproperties) = 0) then
     fPropertiesInDeclOrder := selfproperties
   else if Length(selfproperties) = 0 then
     fPropertiesInDeclOrder := parentproperties
@@ -8612,20 +8674,20 @@ end;
 function TRttiType.GetIndexedProperties: TRttiIndexedPropertyArray;
 var
   parentproperties, selfproperties: TRttiIndexedPropertyArray;
-  parent: TRttiType;
+  lParent: TRttiType;
 begin
   if Assigned(fIndexedProperties) then
     Exit(fIndexedProperties);
 
   selfproperties := GetDeclaredIndexedProperties;
 
-  parent := GetBaseType;
-  if Assigned(parent) then
-    parentproperties := parent.GetIndexedProperties
+  lParent := GetBaseType;
+  if Assigned(lParent) then
+    parentproperties := lParent.GetIndexedProperties
   else
     parentproperties := nil;
 
-  if (not Assigned(parent)) or (Length(parentproperties) = 0) then
+  if (not Assigned(lParent)) or (Length(parentproperties) = 0) then
     fIndexedProperties := selfproperties
   else if Length(selfproperties) = 0 then
     fIndexedProperties := parentproperties
@@ -8667,7 +8729,7 @@ end;
 function TRttiType.GetMethods: TRttiMethodArray;
 var
   parentmethods, selfmethods: TRttiMethodArray;
-  parent: TRttiType;
+  lParent: TRttiType;
 begin
   { Unlocked fast path: fMethods is only ever published as a fully-built
     array (under the pool lock below). }
@@ -8684,9 +8746,9 @@ begin
     if not Assigned(fMethods) then begin
       selfmethods := GetDeclaredMethods;
 
-      parent := GetBaseType;
-      if Assigned(parent) then begin
-        parentmethods := parent.GetMethods;
+      lParent := GetBaseType;
+      if Assigned(lParent) then begin
+        parentmethods := lParent.GetMethods;
       end;
 
       fMethods := Concat(selfmethods, parentmethods);
@@ -9281,7 +9343,11 @@ begin
   for m in methods do
     begin
     idx:=m.VirtualIndex;
-    if (idx<0) or (idx>=slotCount) or m.IsConstructor or m.IsStatic then
+    { a destructor has a hidden parameter the method implementation's callback does
+      not expose, and a class method is called for a class, not an instance: neither
+      is intercepted }
+    if (idx<0) or (idx>=slotCount) or m.IsConstructor or m.IsDestructor or
+       m.IsClassMethod or m.IsStatic then
       Continue;
     if filled[idx] then
       Continue;
@@ -9496,7 +9562,7 @@ begin
           prtti := obj as TRttiVmtMethodParameter
         else
           begin
-          prtti := TRttiVmtMethodParameter.Create(param);
+          prtti := TRttiVmtMethodParameter.Create(Self, param);
           context.AddObject(prtti);
           end;
         paramsAll[total]:=prtti;

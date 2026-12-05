@@ -85,7 +85,7 @@ Type
     procedure ParseStartLine(Request: TFPHTTPConnectionRequest;
       AStartLine: String);
   private
-    FBusy: Boolean;
+    FBusy: LongInt;
     FConnectionID: String;
     FEmptyDetected: Boolean;
     FLastRequestTime: QWord;
@@ -136,6 +136,11 @@ Type
     Procedure SetupSocket; virtual;
     // Mark connection as busy with request
     Procedure SetBusy;
+    // Marks the connection busy; False when it already was
+    Function TryClaim : Boolean;
+    // Marks the connection as no longer busy
+    Procedure ReleaseClaim;
+    function GetBusy: Boolean;
     // Actually handle request
     procedure DoHandleRequest; virtual;
     // Called when KeepConnection is idle.
@@ -144,10 +149,12 @@ Type
     Function ReadRequestHeaders : TFPHTTPConnectionRequest;
     // Check if we have keep-alive and no errors occurred
     Function AllowNewRequest : Boolean;
+    // True when a request is waiting: bytes read past the last request (pipelining), or data on the socket within aTimeout ms
+    Function DataPending(aTimeout : Integer) : Boolean;
     // Check if there is a new request pending, i.e. there is data.
     Function RequestPending : Boolean;
     // True if we're handling a request. Needed to be able to schedule properly.
-    Property Busy : Boolean Read FBusy;
+    Property Busy : Boolean Read GetBusy;
     // If empty detected, we should not proceed
     Property EmptyDetected : Boolean Read FEmptyDetected;
     // The server supports HTTP 1.1 connection: keep-alive
@@ -231,6 +238,8 @@ Type
     Constructor Create(aServer : TFPCustomHttpServer); virtual;
     Destructor Destroy; override;
     Procedure CloseSockets; virtual; abstract;
+    // Frees the connections that no thread handles any more, called by the server's destructor after CloseSockets
+    Procedure DropIdleConnections; virtual;
     Procedure CheckRequests; virtual; abstract;
     Function WaitForRequests(MaxAttempts : Integer = 10) : Boolean; virtual;
     Function GetActiveConnectionCount : Integer; virtual; abstract;
@@ -253,6 +262,10 @@ Type
     Procedure CloseConnectionSocket(aConnection :TFPHTTPConnection; var {%H-}aContinue : boolean);
     Procedure Foreach(aIterator : TConnectionIterator);
     Procedure RemoveConnection(aConnection :TFPHTTPConnection); override;
+    // Waits up to aTimeoutMS until the server's accept loop has ended
+    Procedure WaitForAcceptLoop(aTimeoutMS : Integer);
+    // Removes and frees the connections that are not busy
+    Procedure FreeIdleConnections;
   Public
     Constructor Create(aServer : TFPCustomHTTPServer); override;
     Destructor Destroy; override;
@@ -303,6 +316,8 @@ Type
   Public
     procedure CheckRequests; override;
     Procedure HandleConnection(aConnection : TFPHTTPConnection); override;
+    // Frees the remaining connections once the accept loop has ended
+    Procedure DropIdleConnections; override;
   end;
 
   { TFPPooledConnectionHandler }
@@ -321,6 +336,8 @@ Type
          FOnDone: TNotifyEvent;
        Protected
          procedure DoExecute; override;
+         // Releases the claim on the connection of a task that never runs
+         procedure DoCancel; override;
        Public
          Constructor Create(aConnection : TFPHTTPConnection; aOnConnectionDone : TNotifyEvent);
          Property Connection : TFPHTTPConnection Read FConnection;
@@ -331,6 +348,8 @@ Type
     procedure CheckRequest(aConnection: TFPHTTPConnection; var {%H-}aContinue: Boolean); virtual;
   Public
     Procedure CloseSockets; override;
+    // Frees the remaining connections once the accept loop and the pool threads have ended
+    Procedure DropIdleConnections; override;
     procedure CheckRequests; override;
     Constructor Create(aServer : TFPCustomHttpServer); override;
     Destructor Destroy; override;
@@ -754,6 +773,12 @@ begin
   FConnection:=aConnection;
 end;
 
+procedure TFPPooledConnectionHandler.THandleRequestTask.DoCancel;
+begin
+  FConnection.ReleaseClaim;
+  inherited DoCancel;
+end;
+
 procedure TFPPooledConnectionHandler.THandleRequestTask.DoExecute;
 begin
   Try
@@ -793,7 +818,8 @@ procedure TFPPooledConnectionHandler.ScheduleRequest(aConnection: TFPHTTPConnect
 
 begin
   // So we don't schedule it again while it is waiting to be handled.
-  aConnection.SetBusy;
+  if not aConnection.TryClaim then
+    exit;
   FPool.AddTask(THandleRequestTask.Create(aConnection,@ConnectionDone));
 end;
 
@@ -809,7 +835,7 @@ begin
     exit;
   end;
   // Use non-blocking check (timeout=0) to avoid blocking the accept thread
-  if (Not aConnection.IsUpgraded) and aConnection.Socket.CanRead(0) then
+  if (Not aConnection.IsUpgraded) and aConnection.DataPending(0) then
     ScheduleRequest(aConnection);
 end;
 
@@ -817,6 +843,25 @@ procedure TFPPooledConnectionHandler.CloseSockets;
 begin
   FPool.CancelQueuedTasks;
   inherited CloseSockets;
+end;
+
+procedure TFPPooledConnectionHandler.DropIdleConnections;
+
+const
+  MaxWaitMS = 10000;
+
+var
+  lStart: QWord;
+
+begin
+  WaitForAcceptLoop(MaxWaitMS);
+  if FPool is TFPSimpleThreadPool then
+    begin
+    lStart:=GetTickCount64;
+    while (TFPSimpleThreadPool(FPool).BusyThreadCount>0) and (GetTickCount64-lStart<MaxWaitMS) do
+      Sleep(10);
+    end;
+  FreeIdleConnections;
 end;
 
 procedure TFPPooledConnectionHandler.ConnectionDone(Sender: TObject);
@@ -827,7 +872,9 @@ var
 begin
   aConn:=Sender as TFPHTTPConnection;
   if Not aConn.AllowNewRequest then
-    RemoveConnection(aConn);
+    RemoveConnection(aConn)
+  else if Server.Active and not aConn.IsUpgraded and aConn.DataPending(0) then
+    ScheduleRequest(aConn);
 end;
 
 procedure TFPPooledConnectionHandler.HandleConnection(aConnection: TFPHTTPConnection);
@@ -892,6 +939,45 @@ procedure TFPHTTPServerConnectionListHandler.RemoveConnection(aConnection: TFPHT
 begin
   Flist.Remove(aConnection);
   aConnection.Free;
+end;
+
+procedure TFPHTTPServerConnectionListHandler.WaitForAcceptLoop(aTimeoutMS: Integer);
+
+var
+  lStart: QWord;
+
+begin
+  lStart:=GetTickCount64;
+  while Server.Active and (GetTickCount64-lStart<QWord(aTimeoutMS)) do
+    Sleep(10);
+end;
+
+procedure TFPHTTPServerConnectionListHandler.FreeIdleConnections;
+
+var
+  L : TList;
+  I : Integer;
+  lIdle : Array of TFPHTTPConnection;
+  lCount : Integer;
+
+begin
+  lIdle:=Nil;
+  lCount:=0;
+  L:=FList.LockList;
+  try
+    SetLength(lIdle,L.Count);
+    For I:=L.Count-1 downto 0 do
+      if TFPHTTPConnection(L[i]).TryClaim then
+        begin
+        lIdle[lCount]:=TFPHTTPConnection(L[i]);
+        Inc(lCount);
+        L.Delete(I);
+        end;
+  finally
+    FList.UnlockList;
+  end;
+  For I:=0 to lCount-1 do
+    lIdle[I].Free;
 end;
 
 constructor TFPHTTPServerConnectionListHandler.Create(aServer: TFPCustomHTTPServer);
@@ -971,13 +1057,20 @@ begin
   { Handle a request only when data is actually waiting: 
     this is what keeps idle and preconnect sockets from blocking the single thread. 
     Reading/handling is synchronous. }
-  if aConnection.Socket.CanRead(0) then
+  if aConnection.DataPending(0) then
     begin
     aConnection.HandleRequest;
     // Close now unless the connection was kept alive for a further request.
     if aConnection.IsUpgraded or aConnection.EmptyDetected or not aConnection.AllowNewRequest then
       RemoveConnection(aConnection);
     end;
+end;
+
+
+procedure TFPPolledConnectionHandler.DropIdleConnections;
+begin
+  WaitForAcceptLoop(10000);
+  FreeIdleConnections;
 end;
 
 
@@ -1062,6 +1155,11 @@ destructor TFPHTTPServerConnectionHandler.Destroy;
 begin
   FServer:=Nil;
   inherited Destroy;
+end;
+
+procedure TFPHTTPServerConnectionHandler.DropIdleConnections;
+begin
+  // Connections end on their own threads
 end;
 
 Function TFPHTTPServerConnectionHandler.WaitForRequests(MaxAttempts: Integer = 10) : Boolean;
@@ -1669,10 +1767,10 @@ begin
   FServer.OnConnect:=@DOConnect;
   FServer.OnAcceptSocketError:=@DoAcceptError;
   FServer.OnIdle:=@DoAcceptIdle;
-  { tmPolled relies on the accept-idle tick to poll connections for pending data.
+  { tmPolled and tmThreadPool rely on the accept-idle tick to poll connections for pending data.
     Without a timeout, accept() would block indefinitely and connections would never
     be polled, so fall back to a sensible default poll interval. }
-  if (ThreadMode=tmPolled) and (AcceptIdleTimeout=0) then
+  if (ThreadMode in [tmPolled,tmThreadPool]) and (AcceptIdleTimeout=0) then
     FServer.AcceptIdleTimeOut:=DefaultPolledAcceptIdleTimeout
   else
     FServer.AcceptIdleTimeOut:=AcceptIdleTimeout;
@@ -1776,6 +1874,7 @@ begin
     // first wait for open requests to finish and get closed automatically
     // Force close
     FConnectionHandler.CloseSockets;
+    FConnectionHandler.DropIdleConnections;
     // all requests must be destroyed - wait infinitely
     FConnectionHandler.WaitForRequests(High(Integer));
   end;
@@ -2057,7 +2156,28 @@ end;
 
 procedure TFPHTTPConnection.SetBusy;
 begin
-  FBusy:=True;
+  FBusy:=1;
+end;
+
+
+function TFPHTTPConnection.TryClaim: Boolean;
+
+begin
+  Result:=InterlockedCompareExchange(FBusy,1,0)=0;
+end;
+
+
+procedure TFPHTTPConnection.ReleaseClaim;
+
+begin
+  InterlockedExchange(FBusy,0);
+end;
+
+
+function TFPHTTPConnection.GetBusy: Boolean;
+
+begin
+  Result:=FBusy<>0;
 end;
 
 procedure TFPHTTPConnection.InterPretHeader(ARequest: TFPHTTPConnectionRequest;
@@ -2376,10 +2496,14 @@ end;
 
 function TFPHTTPConnection.ReadRequestHeaders: TFPHTTPConnectionRequest;
 
+Const
+  MaxLeadingEmptyLines = 4;
+
 Var
   StartLine,S : String;
   Err : EHTTP;
   Count : integer;
+  lHadData : Boolean;
 
 begin
   Result:=Nil;
@@ -2387,7 +2511,13 @@ begin
   // first-byte read time-out as an idle connection rather than a slowloris stall.
   FRequestDataReceived:=False;
   FRequestDeadline:=0;
-  StartLine:=ReadString;
+  // Empty lines before the request line are skipped (RFC 9112 2.2)
+  Count:=0;
+  repeat
+    lHadData:=FBuffer<>'';
+    StartLine:=ReadString;
+    Inc(Count);
+  until (StartLine<>'') or not (lHadData or FRequestDataReceived) or (Count>MaxLeadingEmptyLines);
   if StartLine='' then
     exit;
   Result:=Server.CreateRequest;
@@ -2425,9 +2555,14 @@ begin
   Result:=Result and KeepConnections and KeepAlive and (Socket.LastError=0) ;
 end;
 
+function TFPHTTPConnection.DataPending(aTimeout: Integer): Boolean;
+begin
+  Result:=(FBuffer<>'') or Socket.CanRead(aTimeout);
+end;
+
 function TFPHTTPConnection.RequestPending: Boolean;
 begin
-  Result:=(Not IsUpgraded) and Socket.CanRead(KeepConnectionIdleTimeout);
+  Result:=(Not IsUpgraded) and DataPending(KeepConnectionIdleTimeout);
 end;
 
 constructor TFPHTTPConnection.Create(AServer: TFPCustomHTTPServer;
@@ -2592,7 +2727,7 @@ end;
 procedure TFPHTTPConnection.HandleRequest;
 
 begin
-  FBusy:=True;
+  FBusy:=1;
   Try
     if not FIsSocketSetup then
       SetupSocket;
@@ -2605,8 +2740,8 @@ begin
       SendErrorResponse(E);
       end;
   end;
-  FBusy:=False;
   FLastRequestTime:=GetTickCount64;
+  ReleaseClaim;
 end;
 
 

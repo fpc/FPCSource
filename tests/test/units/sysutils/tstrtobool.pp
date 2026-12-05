@@ -48,6 +48,16 @@ begin
   if b then
     halt(1);
 
+  { a #0 ends the number }
+  if not TryStrToBool('1'#0'x',b) then
+    halt(2);
+  if not b then
+    halt(2);
+  if not TryStrToBool('0'#0'x',b) then
+    halt(3);
+  if b then
+    halt(3);
+
   if TryStrToBool('',b) then
     halt(1);
 

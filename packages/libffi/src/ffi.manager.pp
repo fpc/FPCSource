@@ -36,15 +36,24 @@ type
 procedure FreeFFIType(t: pffi_type);
 var
   elements: Tpffi_typeArray;
-  i: LongInt;
+  i, j: LongInt;
+  seen: Boolean;
 begin
-  if t^._type <> _FFI_TYPE_STRUCT then
+  if not Assigned(t) or (t^._type <> _FFI_TYPE_STRUCT) then
     Exit;
   elements := Tpffi_typeArray(t^.elements);
-  for i := Low(elements) to High(elements) do
-    FreeFFIType(elements[i]);
-  { with this the array will be freed }
-  elements := Nil;
+  Tpffi_typeArray(t^.elements) := Nil;
+  for i := Low(elements) to High(elements) do begin
+    { array fields add the same element type several times }
+    seen := False;
+    for j := Low(elements) to i - 1 do
+      if elements[j] = elements[i] then begin
+        seen := True;
+        Break;
+      end;
+    if not seen then
+      FreeFFIType(elements[i]);
+  end;
   Dispose(t);
 end;
 
@@ -94,7 +103,7 @@ begin
     { uhm... }
     Exit(Nil);
   New(Result);
-  FillChar(Result^, SizeOf(Result), 0);
+  FillChar(Result^, SizeOf(Result^), 0);
   Result^._type := _FFI_TYPE_STRUCT;
   Result^.elements := Nil;
   expoffset := 0;
@@ -181,6 +190,7 @@ begin
   if aSize = 0 then
     Exit(Nil);
   New(Result);
+  FillChar(Result^, SizeOf(Result^), 0);
   Result^._type := _FFI_TYPE_STRUCT;
   Result^.elements := Nil;
   curindex := 0;
@@ -317,6 +327,60 @@ begin
     Result := @ffi_type_pointer;
 end;
 
+// True if a set is passed by reference and returned through a hidden parameter
+function SetIsIndirect(aTypeInfo: PTypeInfo): Boolean;
+
+begin
+{$IF DEFINED(CPUAARCH64) or DEFINED(CPUSPARC64) or DEFINED(CPUXTENSA)}
+  Result := False;
+{$ELSE}
+  Result := Assigned(aTypeInfo) and (aTypeInfo^.Kind = tkSet) and not (GetTypeData(aTypeInfo)^.SetSize in [1, 2, 4]);
+{$ENDIF}
+end;
+
+
+// True if a record or static array result is returned through a hidden parameter after Self
+function AggregateRetInParam(aTypeInfo: PTypeInfo): Boolean;
+
+begin
+  Result := False;
+  if not Assigned(aTypeInfo) or not (aTypeInfo^.Kind in [tkRecord, tkArray]) then
+    Exit;
+  if IsManaged(aTypeInfo) then
+    Exit(True);
+{$IF DEFINED(CPUX86_64)}
+  if aTypeInfo^.Kind = tkArray then
+    Result := True
+  else
+    Result := GetTypeData(aTypeInfo)^.RecSize > 16;
+{$ENDIF}
+end;
+
+
+// True if a static array argument is passed by reference
+function ArrayArgIsIndirect(aTypeInfo: PTypeInfo; aFlags: TParamFlags): Boolean;
+
+begin
+{$IF DEFINED(CPUAARCH64)}
+  Result := (pfConst in aFlags) or (GetTypeData(aTypeInfo)^.ArrayData.Size > 16);
+{$ELSE}
+  Result := True;
+{$ENDIF}
+end;
+
+
+// True if a const record argument is passed by reference
+function ConstRecordIsIndirect(aTypeInfo: PTypeInfo; aManaged: Boolean): Boolean;
+
+begin
+{$IF DEFINED(CPUX86_64)}
+  Result := (aTypeInfo^.Kind = tkObject) or (GetTypeData(aTypeInfo)^.RecSize > 16);
+{$ELSE}
+  Result := aManaged and (GetTypeData(aTypeInfo)^.RecSize > SizeOf(Pointer));
+{$ENDIF}
+end;
+
+
 function ArgIsIndirect(aTypeInfo: PTypeInfo; aFlags: TParamFlags; aIsResult: Boolean): Boolean;
   function IsManaged(aTypeInfo: PTypeInfo): boolean;
   begin
@@ -355,9 +419,11 @@ begin
   else
     Kind := aTypeInfo^.Kind;
   if (Kind = tkSString) or
+      SetIsIndirect(aTypeInfo) or
       (aIsResult and (Kind in ResultTypeNeedsIndirection)) or
       (aFlags * [pfArray, pfOut, pfVar, pfConstRef] <> []) or
-      ((pfConst in aFlags) and (Kind in [tkRecord, tkObject]) and (GetTypeData(aTypeInfo)^.RecSize > SizeOf(Pointer)) and IsManaged(aTypeInfo)) or
+      ((pfConst in aFlags) and (Kind in [tkRecord, tkObject]) and ConstRecordIsIndirect(aTypeInfo, IsManaged(aTypeInfo))) or
+      ((Kind = tkArray) and ArrayArgIsIndirect(aTypeInfo, aFlags)) or
       ((Kind = tkUnknown) and (pfConst in aFlags))
       // This is true for all CPUs except sparc64/xtensa and i386/X86_64 on windows.
       // The latter 2 are handled by the i386-specific invoke, so need not concern us here.
@@ -458,6 +524,11 @@ begin
     tkInterface,
     tkDynArray:
       Result := True;
+    tkSet:
+      Result := SetIsIndirect(aTypeInfo);
+    tkRecord,
+    tkArray:
+      Result := AggregateRetInParam(aTypeInfo);
   end;
 end;
 
@@ -584,8 +655,8 @@ begin
   end;
 
   if retparam then begin
-    aData.Types[aData.ResultIndex] := TypeInfoToFFIType(aResultType, []);
-    aData.Indirect[aData.ResultIndex] := ArgIsIndirect(aResultType, [], True);
+    aData.Types[aData.ResultIndex] := @ffi_type_pointer;
+    aData.Indirect[aData.ResultIndex] := True;
     if usevalues then
       if aData.Indirect[aData.ResultIndex] then
         aData.Values[aData.ResultIndex] := @aResultValue
@@ -638,6 +709,18 @@ begin
     raise EInvocationError.Create(SErrInvokeFailed);
 end;
 
+// Frees the struct types created by CreateCIF
+procedure FreeFFIData(var aData: TFFIData);
+var
+  i: SizeInt;
+begin
+  for i := 0 to High(aData.Types) do
+    FreeFFIType(aData.Types[i]);
+  aData.Types := Nil;
+  FreeFFIType(aData.ResultType);
+  aData.ResultType := Nil;
+end;
+
 procedure FFIInvoke(aCodeAddress: Pointer; const aArgs: TFunctionCallParameterArray; aCallConv: TCallConv;
             aResultType: PTypeInfo; aResultValue: Pointer; aFlags: TFunctionCallFlags);
 var
@@ -656,14 +739,18 @@ begin
     argvalues[i] := aArgs[i].ValueRef;
   end;
   CreateCIF(arginfos, argvalues, aCallConv, aResultType, aResultValue, aFlags, ffidata);
+  try
 {$ifopt R+}
-  if Length(aArgs)=0 then
-    ffi_call(@ffidata.CIF, ffi_fn(aCodeAddress), ffidata.ResultValue, nil)
-  else
-    ffi_call(@ffidata.CIF, ffi_fn(aCodeAddress), ffidata.ResultValue, @ffidata.Values[0]);
+    if Length(aArgs)=0 then
+      ffi_call(@ffidata.CIF, ffi_fn(aCodeAddress), ffidata.ResultValue, nil)
+    else
+      ffi_call(@ffidata.CIF, ffi_fn(aCodeAddress), ffidata.ResultValue, @ffidata.Values[0]);
 {$else}
-  ffi_call(@ffidata.CIF, ffi_fn(aCodeAddress), ffidata.ResultValue, @ffidata.Values[0]);
+    ffi_call(@ffidata.CIF, ffi_fn(aCodeAddress), ffidata.ResultValue, @ffidata.Values[0]);
 {$endif}
+  finally
+    FreeFFIData(ffidata);
+  end;
   arginfos := Nil;
   argvalues := Nil;
 
@@ -826,6 +913,7 @@ destructor TFFIFunctionCallback.Destroy;
 begin
   if Assigned(fData) then
     ffi_closure_free(fData);
+  FreeFFIData(fFFIData);
 end;
 
 constructor TFFIFunctionCallbackProc.Create(aHandler: TFunctionCallProc; aContext: Pointer; aCallConv: TCallConv; constref aArgs: array of TFunctionCallParameterInfo; aResultType: PTypeInfo; aFlags: TFunctionCallFlags);

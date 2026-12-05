@@ -24,6 +24,7 @@ type
     Procedure TestGenDiffers;
     Procedure TestGenIndependentOfRandSeed;
     Procedure TestGenCallback;
+    Procedure TestGenInsecureSource;
     Procedure TestValidateRFC6238;
     Procedure TestHOTPRFC4226;
     Procedure TestHOTP64BitCounter;
@@ -161,6 +162,30 @@ begin
   CountingBytes(lExpected);
   AssertEquals('the secret is made from the callback bytes', Base32.Encode(lExpected),
     TOTPSharedSecret(@CountingBytes));
+end;
+
+
+procedure TTestOnetimePass.TestGenInsecureSource;
+
+var
+  lSaved : TGetRandomBytes;
+  lRaised : Boolean;
+
+begin
+  lSaved:=GetRandomBytes;
+  lRaised:=False;
+  try
+    GetRandomBytes:=@InsecureRandomBytes;
+    try
+      TOTPSharedSecret();
+    except
+      on EOTPError do
+        lRaised:=True;
+    end;
+  finally
+    GetRandomBytes:=lSaved;
+  end;
+  AssertTrue('InsecureRandomBytes as source raises EOTPError', lRaised);
 end;
 
 

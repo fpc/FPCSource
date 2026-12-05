@@ -27,10 +27,12 @@ end;
 const
   FPU_All = $7f;
 
+{ only the flags of exceptions the control word does not mask: any earlier operation can
+  leave a masked flag set, which says nothing about the fault being handled }
 function GetFPUState(const SigContext : TSigContext) : word;
   begin
     if assigned(SigContext.fpstate) then
-      GetfpuState:=SigContext.fpstate^.swd
+      GetfpuState:=SigContext.fpstate^.swd and not(SigContext.fpstate^.cwd) and $3f
     else
       GetFPUState:=0;
   {$ifdef SYSTEM_DEBUG}
@@ -40,10 +42,11 @@ function GetFPUState(const SigContext : TSigContext) : word;
   {$endif SYSTEM_DEBUG}
   end;
 
+{ likewise, only the flags whose mask bit (seven bits higher) is clear }
 function GetMMState(const SigContext : TSigContext) : dword;
   begin
     if assigned(SigContext.fpstate) then
-      Result:=SigContext.fpstate^.mxcsr
+      Result:=SigContext.fpstate^.mxcsr and not(SigContext.fpstate^.mxcsr shr 7) and MM_ExceptionMask
     else
       Result:=0;
   {$ifdef SYSTEM_DEBUG}

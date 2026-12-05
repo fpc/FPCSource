@@ -69,7 +69,6 @@ type
 
 function RawReadKey:AnsiChar;
 function RawReadString : ShortString;
-function KeyPressed : Boolean;
 procedure AddSequence(const St : ShortString; AChar,AScan :byte);inline;
 function FindSequence(const St : ShortString;var AChar, Ascan : byte) : boolean;
 function FindSequence(const St : ShortString;var ATreeEl:TTreeElement) : boolean;
@@ -535,23 +534,23 @@ End;
 { This one doesn't care about keypresses already processed by readkey  }
 { and waiting in the KeyBuffer, only about waiting keypresses at the   }
 { TTYLevel (including ones that are waiting in the TTYRecvChar buffer) }
-function sysKeyPressed: boolean;
+function ttyKeyPressed: boolean;
 var
   fdsin : tfdSet;
 begin
   if (inhead<>intail) then
-   sysKeyPressed:=true
+   ttyKeyPressed:=true
   else
    begin
      fpFD_ZERO(fdsin);
      fpFD_SET(StdInputHandle,fdsin);
-     sysKeypressed:=(fpSelect(StdInputHandle+1,@fdsin,nil,nil,0)>0);
+     ttyKeypressed:=(fpSelect(StdInputHandle+1,@fdsin,nil,nil,0)>0);
    end;
 end;
 
-function KeyPressed:Boolean;
+function sysKeyPressed:Boolean;
 begin
-  Keypressed := (KeySend<>KeyPut) or sysKeyPressed;
+  sysKeypressed := (KeySend<>KeyPut) or ttyKeyPressed;
 End;
 
 
@@ -666,7 +665,7 @@ const
      if y < 128 then
        notMultiByte:=true;
      {probability is high for multi byte format and we have extra character in line to read}
-     if not notMultiByte and sysKeyPressed then
+     if not notMultiByte and ttyKeyPressed then
      begin
        if inhead=intail then
          fpSelect(StdInputHandle+1,@fdsin,nil,nil,10);
@@ -676,7 +675,7 @@ const
          {we are sure, it is a multi byte mouse report format}
          x:=x1; {new mouse X}
          y:=byte(ch); {new mouse Y}
-         if (y <> 0 ) and sysKeyPressed and (y >= 194) then
+         if (y <> 0 ) and ttyKeyPressed and (y >= 194) then
          begin
            if inhead=intail then
              fpSelect(StdInputHandle+1,@fdsin,nil,nil,10);
@@ -1892,7 +1891,7 @@ begin
      exit;
    end;}
   {Wait for Key}
-  if not sysKeyPressed then
+  if not ttyKeyPressed then
    begin
      fpFD_ZERO (fdsin);
      fpFD_SET (StdInputHandle,fdsin);
@@ -1914,7 +1913,7 @@ begin
   Repeat
      if inhead=intail then
        fpSelect(StdInputHandle+1,@fdsin,nil,nil,10);
-     if SysKeyPressed then
+     if ttyKeyPressed then
        ch:=ttyRecvChar
      else
        ch:=#0;
@@ -2734,7 +2733,7 @@ begin
      exit;
    end;
 {Wait for Key}
-  if not sysKeyPressed then
+  if not ttyKeyPressed then
    begin
      fpFD_ZERO (fdsin);
      fpFD_SET (StdInputHandle,fdsin);
@@ -2772,7 +2771,7 @@ begin
       FoundNPT:=nil;
       if NPT^.CanBeTerminal then FoundNPT:=NPT;
 
-      while {assigned(NPT) and} syskeypressed do
+      while {assigned(NPT) and} ttykeypressed do
         begin
           if inhead=intail then
             fpSelect(StdInputHandle+1,@fdsin,nil,nil,10);
@@ -2925,7 +2924,7 @@ begin
   timewait.tv_nsec := 100000000; {few nano seconds to wait}
   ree:=fpNanoSleep(@timewait,@finalparsec);
   st:='';
-  if syskeypressed then st:=RawReadString; {empty key buffer (key release might be pending)}
+  if ttykeypressed then st:=RawReadString; {empty key buffer (key release might be pending)}
   WaitAndReadString:=st;
 end;
 
@@ -3335,7 +3334,7 @@ var
 begin
   if PendingEnhancedKeyEvent<>NilEnhancedKeyEvent then
     SysPollEnhancedKeyEvent:=PendingEnhancedKeyEvent
-  else if keypressed then
+  else if sysKeypressed then
     begin
       KeyEvent:=SysGetEnhancedKeyEvent;
       PendingEnhancedKeyEvent:=KeyEvent;
@@ -3375,6 +3374,7 @@ const
     TranslateKeyEventUnicode : Nil;
     GetEnhancedKeyEvent : @SysGetEnhancedKeyEvent;
     PollEnhancedKeyEvent : @SysPollEnhancedKeyEvent;
+    KeyPressed : @SysKeyPressed;
   );
 
 begin

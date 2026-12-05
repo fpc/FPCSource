@@ -1381,26 +1381,6 @@ end;
 
 {$ifndef FPC_SYSTEM_HAS_BACKTRACESTR}
 {$ifdef FPC_HAS_FEATURE_DYNLIBS}
-// Returns aValue as hexadecimal digits without leading zeroes
-function BackTraceHexStr(aValue: CodePtrUInt): ShortString; {$ifdef SYSTEMINLINE}inline;{$endif}
-var
-  lDigits : CodePtrUInt;
-begin
-  // The number of hexadecimal digits in X is 1 + BSR(X or 1) div 4.
-  // The generic formula is 1 + floor(log(X, radix)); “or 1” handles the case X = 0.
-  {$if not defined(VER3_2) and not defined(WIN16)}
-  // Bsr() overload is only available as of 3.3.1
-  lDigits:=Bsr(aValue or 1);
-  {$elseif sizeof(aValue) >= sizeof(qword)} 
-  lDigits:=BsrQWord(aValue or 1);
-  {$else} 
-  lDigits:=BsrDWord(aValue or 1);
-  {$endif} 
-  lDigits:=1 + lDigits div 4;
-  BackTraceHexStr:=HexStr(aValue,lDigits);
-end;
-
-
 // Returns '  symbol+$offset  (module+$offset)' for Addr from the dynamic library manager, or an empty string
 function BackTraceSymbolStr(Addr: CodePointer): ShortString;
 var
@@ -1411,13 +1391,13 @@ begin
   if not GetSymbolByAddress(Addr,lInfo) then
     exit;
   if lInfo.SymbolName<>'' then
-    BackTraceSymbolStr:='  '+lInfo.SymbolName+'+$'+BackTraceHexStr(CodePtrUInt(Addr)-CodePtrUInt(lInfo.SymbolAddr));
+    BackTraceSymbolStr:='  '+lInfo.SymbolName+'+$'+HexStr(CodePtrUInt(Addr)-CodePtrUInt(lInfo.SymbolAddr),0);
   i:=Length(lInfo.ModuleName);
   while (i>0) and not (lInfo.ModuleName[i] in ['/','\']) do
     dec(i);
   if Length(lInfo.ModuleName)>i then
     BackTraceSymbolStr:=BackTraceSymbolStr+'  ('+Copy(lInfo.ModuleName,i+1,Length(lInfo.ModuleName))+
-      '+$'+BackTraceHexStr(lInfo.ModuleOffset)+')';
+      '+$'+HexStr(lInfo.ModuleOffset,0)+')';
 end;
 {$endif FPC_HAS_FEATURE_DYNLIBS}
 

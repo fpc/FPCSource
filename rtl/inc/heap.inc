@@ -449,6 +449,8 @@ type
       prev, next: pThreadState; { For gs.threads. }
     {$endif SUPPORT_INIT_HEAP_PROCESS_WIDE and HAS_SYSOSFREE}
 
+      poisoned: boolean; { Catch allocations after FinalizeHeap (sometimes). }
+
     {$ifdef DEBUG_HEAP_INC}
       procedure Dump(var f: text);
     {$endif}
@@ -459,6 +461,7 @@ type
       function FreeFixed(p: pointer; h: SizeInt {$ifdef FPC_HAS_FEATURE_THREADING}; mayBeCrossThread: boolean {$endif}): SizeUint; {$ifndef DEBUG_HEAP_INC} inline; {$endif}
       procedure FreeEmptyArenas;
       procedure ReplaceFreeOS1(&with: pVarOSChunk); inline;
+      procedure Poison; inline;
       function AllocateOSChunk(minSize: SizeUint): pVarOSChunk;
 
       function AllocVar(size: SizeUint; isArenaMask: SizeUint): pointer;
@@ -1217,6 +1220,12 @@ type
     freeOS1 := &with;
   end;
 
+  procedure HeapInc.ThreadState.Poison;
+  begin
+    FillChar(partialArenas, sizeof(partialArenas), 0);
+    poisoned := true;
+  end;
+
   function HeapInc.ThreadState.AllocateOSChunk(minSize: SizeUint): pVarOSChunk;
   var
     query, maxSize {$ifdef HAS_SYSOSFREE}, prevQuery, statv {$endif}: SizeUint;
@@ -1306,6 +1315,10 @@ type
         FreeEmptyArenas;
         continue;
       end;
+
+      { Allocations after FinalizeHeap end up here. This is good timing (aka the last chance) to check this case. }
+      if poisoned then
+        RunError(204);
 
     {$ifdef FPC_HAS_FEATURE_THREADING}
       { Try reusing an orphaned chunk. }
@@ -1772,9 +1785,8 @@ type
       CollectOutgoingToFreeBatch(batch);
 
       EnterCriticalSection(gs.lock);
+      iTh := 0;
       if gs.orphanedThreadCounter = startingOrphanedThreadCounter then { No thread died during CollectOutgoingToFreeBatch, so nonzero threadStates must be valid. }
-      begin
-        iTh := 0;
         while iTh < batch.nThreads do
         begin
           { Push (first[iTh], last[iTh]) into threadStates[iTh]^.incomingToFree. }
@@ -1785,16 +1797,13 @@ type
           until {$ifdef VER3_2} InterlockedCompareExchange {$else} AtomicCmpExchange {$endif} (batch.threadStates[iTh]^.incomingToFree, batch.first[iTh], nx) = nx;
           inc(iTh);
         end;
-        { If there was also a supposedly orphaned chunk, recheck it wasn’t adopted by anyone in the meantime.
-          Alternatively, gs.orphanedThreadCounter could be changed to gs.orphanedOrAdoptedThreadCounter to guarantee there were no sudden adoptions, too... }
-        if Assigned(batch.orphanedVOs) and not Assigned(batch.orphanedVOs^.threadState) then
-          AdoptVarOwner(pointer(batch.orphanedVOs) + (VarOSChunkDataOffset + VarHeaderSize));
-        batch.nThreads := 0; { Disables the reverting loop below. }
-      end;
+      { If there was also a supposedly orphaned chunk, recheck it wasn’t adopted by anyone in the meantime.
+        Even the above loop could somehow recheck every thread instead of giving up on any death rumors... }
+      if Assigned(batch.orphanedVOs) and not Assigned(batch.orphanedVOs^.threadState) then
+        AdoptVarOwner(pointer(batch.orphanedVOs) + (VarOSChunkDataOffset + VarHeaderSize));
       LeaveCriticalSection(gs.lock);
 
-      { Revert by pushing back to outgoingToFree. }
-      iTh := 0;
+      { Revert by pushing back to outgoingToFree. If the above loop was performed, iTh = batch.nThreads, disabling this. }
       while iTh < batch.nThreads do
       begin
         batch.last[iTh]^.next := outgoingToFree;
@@ -1816,7 +1825,6 @@ type
     h, curItem1: PtrInt;
     hash: PtrUint absolute h; { Forcibly share registers: the compiler is not smart enough and has the wrong idea about lifetimes inside the loop. }
     newTs: pThreadState absolute h;
-    lastp: ^pFreeChunk absolute h;
   begin
     { Designed to be a leaf function for efficiency; that’s why even AdoptVarOwner is kept out of here. }
     b.threadsHashtable.zero[0] := 0; { RTL is compiled with -O2 by default which doesn’t include LOOPUNROLL. }
@@ -1826,24 +1834,22 @@ type
     b.orphanedVOs := nil;
     b.nThreads := 0;
 
-    curChunk := outgoingToFree;
+    curItem1 := 1; { Make b.last[curItem - 1] := <garbage> a safe no-op on the first iteration. }
+    curChunk := pointer(@outgoingToFree) - PtrUint(@pFreeChunk(nil)^.next); { Point to a fictive place whose curChunk^.next gives outgoingToFree on the first iteration. (In practice, points directly to @outgoingToFree.) }
     runTs := pointer(1); { Trigger vc^.threadState <> runTs on the first iteration. }
-    repeat { outgoingToFree is never empty on entry. }
+    repeat
+      { Extend curItem1 and go to the next chunk. Shared among all “continue”s. Arranged no-op on the first iteration. }
+      b.last[curItem1 - 1] := curChunk;
+      curChunk := curChunk^.next;
+      if not Assigned(curChunk) then break;
+
       vc := curChunk;
       h := int16(HeapInc.pCommonHeader(vc - CommonHeaderSize)^.h);
       if IsFixedHeader(uint16(h)) then
         vc := vc - (FixedArenaDataOffset + CommonHeaderSize - 2 * FixedChunkOffsetDivisor) + h * FixedChunkOffsetDivisor;
       inc(vc, pVarHeader(vc - VarHeaderSize)^.ofsToOs);
       newTs := pVarOSChunk(vc)^.threadState;
-      if newTs = runTs then { Fast path: while the thread state is the same, extend curItem1 and continue the loop (unless no more chunks). }
-      begin
-        lastp := @b.last[curItem1 - 1];
-        lastp^^.next := curChunk;
-        lastp^ := curChunk;
-        curChunk := curChunk^.next;
-        if Assigned(curChunk) then continue; { Avoids excessive jumps, at the cost of loop readability. }
-        break;
-      end;
+      if newTs = runTs then continue; { Fast path: while the thread state is the same, just extend curItem1. }
       runTs := newTs;
 
       { Thread changed. Search it in the hashtable. }
@@ -1858,12 +1864,8 @@ type
       until (curItem1 = 0) or (b.threadStates[curItem1 - 1] = runTs);
       if curItem1 > 0 then { Found new runTs. }
       begin
-        lastp := @b.last[curItem1 - 1]; { Duplicates the newTs = runTs branch above. −_−" }
-        lastp^^.next := curChunk;
-        lastp^ := curChunk;
-        curChunk := curChunk^.next;
-        if Assigned(curChunk) then continue;
-        break;
+        b.last[curItem1 - 1]^.next := curChunk;
+        continue;
       end;
 
       { Not found... add a new thread to the hashtable, unless runTs = nil or the capacity limit has been reached. }
@@ -1875,12 +1877,9 @@ type
           This is potential O(threads²), though. }
         b.threadStates[curItem1 - 1] := runTs;
         b.first[curItem1 - 1] := curChunk;
-        b.last[curItem1 - 1] := curChunk;
         b.nThreads := curItem1;
         b.threadsHashtable.h1[hash] := curItem1;
-        curChunk := curChunk^.next;
-        if Assigned(curChunk) then continue;
-        break;
+        continue;
       end;
 
       { Orphaned chunk. Note it in batch.orphanedVOs and stop, as after adopting it some of the following chunks might automatically become ours, too. }
@@ -1927,7 +1926,7 @@ type
       LeaveCriticalSection(gs.lock);
 
     ReplaceFreeOS1(nil); { Does not require gs.lock. }
-    FillChar(partialArenas, sizeof(partialArenas), 0); { Empty so we don’t accidentally re-use while doing teardown of thread. }
+    Poison;
   end;
 
   procedure HeapInc.ThreadState.AdoptArena(arena: pFixedArena);
@@ -2713,8 +2712,30 @@ begin
 {$else FPC_HAS_FEATURE_THREADING}
   HeapInc.thisTs.FreeEmptyArenas;
   HeapInc.thisTs.ReplaceFreeOS1(nil);
+  HeapInc.thisTs.Poison;
 {$endif FPC_HAS_FEATURE_THREADING}
 end;
 
 {$endif ndef HAS_MEMORYMANAGER}
+
+procedure HeapMinimize; { Here because is not present as a field of MemoryManager and depends on HeapInc. }
+{$ifndef HAS_MEMORYMANAGER}
+var
+  ts: HeapInc.pThreadState;
+begin
+  ts := @HeapInc.thisTs;
+{$ifdef FPC_HAS_FEATURE_THREADING}
+  if Assigned(ts^.outgoingToFree) then
+    ts^.FlushOutgoingToFree;
+  if Assigned(ts^.incomingToFree) then
+    ts^.FlushIncomingToFree;
+{$endif FPC_HAS_FEATURE_THREADING}
+  ts^.FreeEmptyArenas;
+  ts^.ReplaceFreeOS1(nil);
+end;
+{$else HAS_MEMORYMANAGER}
+begin
+end;
+{$endif HAS_MEMORYMANAGER}
+
 {$endif FPC_HAS_FEATURE_HEAP}
