@@ -4193,11 +4193,7 @@ implementation
 {$ifdef cpuneedsint128helpers}
             if (resultdef.size=16) and (left.resultdef.size<=8) then
               begin
-                if is_signed(resultdef) then
-                  procname:='int128'
-                else
-                  procname:='uint128';
-                procname:='fpc_'+procname+'_from_';
+                procname:='fpc_';
                 case torddef(left.resultdef).ordtype of
                   u8bit:
                     procname:=procname+'byte';
@@ -4222,6 +4218,11 @@ implementation
                   else
                     internalerror(2026120501);
                 end;
+                procname:=procname+'_to_';
+                if is_signed(resultdef) then
+                  procname:=procname+'int128'
+                else
+                  procname:=procname+'uint128';
                 result := ccallnode.createintern(procname,ccallparanode.create(left,nil));
                 left := nil;
               end
