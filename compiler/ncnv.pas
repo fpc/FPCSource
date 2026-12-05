@@ -4181,12 +4181,52 @@ implementation
 
 
     function ttypeconvnode.first_int_to_int : tnode;
-
+{$ifdef cpuneedsint128helpers}
+      var
+        procname: string[31];
+{$endif cpuneedsint128helpers}
       begin
         first_int_to_int:=nil;
         expectloc:=left.expectloc;
         if not is_void(left.resultdef) then
           begin
+{$ifdef cpuneedsint128helpers}
+            if (resultdef.size=16) and (left.resultdef.size<=8) then
+              begin
+                if is_signed(resultdef) then
+                  procname:='int128'
+                else
+                  procname:='uint128';
+                procname:='fpc_'+procname+'_from_';
+                case torddef(left.resultdef).ordtype of
+                  u8bit:
+                    procname:=procname+'byte';
+                  u16bit:
+                    procname:=procname+'word';
+                  u32bit:
+                    procname:=procname+'dword';
+                  u64bit:
+                    procname:=procname+'qword';
+                  u128bit:
+                    procname:=procname+'uint128';
+                  s8bit:
+                    procname:=procname+'shortint';
+                  s16bit:
+                    procname:=procname+'smallint';
+                  s32bit:
+                    procname:=procname+'longint';
+                  s64bit:
+                    procname:=procname+'int64';
+                  s128bit:
+                    procname:=procname+'int128';
+                  else
+                    internalerror(2026120501);
+                end;
+                result := ccallnode.createintern(procname,ccallparanode.create(left,nil));
+                left := nil;
+              end
+            else
+{$endif cpuneedsint128helpers}
             if (left.expectloc<>LOC_REGISTER) and
                 ((resultdef.size>left.resultdef.size) or
                  (left.expectloc in [LOC_SUBSETREF,LOC_CSUBSETREF,LOC_SUBSETREG,LOC_CSUBSETREG])) then
