@@ -1258,7 +1258,7 @@ implementation
         LOC_CREGISTER :
           a_load_reg_cgpara(list,size,l.register,cgpara);
         LOC_CONSTANT :
-          a_load_const_cgpara(list,size,l.value128,cgpara);
+          a_load_const_cgpara(list,size,l.valuehlcg,cgpara);
         LOC_CREFERENCE,
         LOC_REFERENCE :
           a_load_ref_cgpara(list,size,l.reference,cgpara);
