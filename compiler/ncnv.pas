@@ -4132,6 +4132,7 @@ implementation
                     (left.resultdef.size>=resultdef.size) and
                     equal_defs(ttypeconvnode(left).left.resultdef,resultdef) then
                     begin
+                      MessagePos2(fileinfo,opt_r_removed_int_conv,left.resultdef.typename,resultdef.typename);
                       result:=ttypeconvnode(left).left;
                       ttypeconvnode(left).left:=nil;
                       exit;
