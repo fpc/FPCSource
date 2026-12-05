@@ -385,6 +385,7 @@
   {$define cpunodefaultint}
   {$define cpuneedsdivhelper}
   {$define cpuneedsmulhelper}
+  {$define cpuneedsint128helpers}
   {$define cpucapabilities}
 {$endif z80}
 
