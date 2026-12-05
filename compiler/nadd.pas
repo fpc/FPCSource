@@ -4945,12 +4945,12 @@ const
           u128bit:
             begin
               fdef:=search_system_type('UINT128').typedef;
-              procname:='uint128';
+              procname:='fpc_uint128';
             end;
           s128bit:
             begin
               fdef:=search_system_type('INT128').typedef;
-              procname:='int128';
+              procname:='fpc_int128';
             end;
           else
             internalerror(2026120402);
