@@ -626,7 +626,7 @@
       begin
         if tuint128rec(a).high<tuint128rec(b).high then
           fpc_uint128_lt:=true
-        else if tuint128rec(a).high)>tuint128rec(b).high then
+        else if tuint128rec(a).high>tuint128rec(b).high then
           fpc_uint128_lt:=false
         else
           fpc_uint128_lt:=tuint128rec(a).low<tuint128rec(b).low;
