@@ -507,6 +507,18 @@
       end;
 {$endif FPC_SYSTEM_HAS_INT128_LT}
 
+{$ifndef FPC_SYSTEM_HAS_INT128_LE}
+    function fpc_int128_le(const a,b: int128): boolean;[public,alias: 'FPC_INT128_LT'];  compilerproc;
+      begin
+        if Int64(tuint128rec(a).high)<Int64(tuint128rec(b).high) then
+          fpc_int128_le:=true
+        else if Int64(tuint128rec(a).high)>Int64(tuint128rec(b).high) then
+          fpc_int128_le:=false
+        else
+          fpc_int128_le:=tuint128rec(a).low<=tuint128rec(b).low;
+      end;
+{$endif FPC_SYSTEM_HAS_INT128_LE}
+
 {$ifndef FPC_SYSTEM_HAS_INT128_NEG}
     function fpc_int128_neg(const a: int128): int128;[public,alias: 'FPC_INT128_NEG'];  compilerproc;
       begin
