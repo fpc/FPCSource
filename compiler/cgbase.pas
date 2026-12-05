@@ -813,12 +813,9 @@ implementation
           OS_NO,OS_8,OS_16,OS_NO,OS_32,OS_NO,OS_NO,OS_NO,OS_64
         );
       begin
-{$ifdef cpu64bitalu}
         if a=16 then
           result:=OS_128
-        else
-{$endif cpu64bitalu}
-        if a>8 then
+        else if a>8 then
           result:=OS_NO
         else
           result:=size2cgsize[a];
