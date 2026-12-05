@@ -1130,7 +1130,8 @@ implementation
          expectloc:=LOC_REGISTER;
          { 128 bit ints have their own shift handling }
          if is_128bit(left.resultdef) then
-           result := first_shlshr128bitint;
+           result := first_shlshr128bitint
+         else
 {$ifndef cpuhighleveltarget}
 {$ifndef cpu64bitalu}
          { 64 bit ints have their own shift handling }
