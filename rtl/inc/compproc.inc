@@ -707,6 +707,7 @@ function fpc_uint128_eq(const a,b: uint128): boolean; compilerproc;
 function fpc_int128_lt(const a,b: int128): boolean; compilerproc;
 function fpc_uint128_lt(const a,b: uint128): boolean; compilerproc;
 function fpc_int128_le(const a,b: int128): boolean; compilerproc;
+function fpc_uint128_le(const a,b: uint128): boolean; compilerproc;
 function fpc_int128_neg(const a: int128): int128; compilerproc;
 {$endif FPC_INCLUDE_SOFTWARE_INT128_HELPERS}
 {$endif FPC_HAS_TYPES_INT128_AND_UINT128}
