@@ -928,6 +928,7 @@ fptlskdf=*System.Hash.Tls.Kdf
 fpx25519=*System.Hash.X25519
 fpaes=*System.Hash.Aes
 fpaesgcm=*System.Hash.Aes.Gcm
+fpchacha20poly1305=*System.Hash.ChaCha20Poly1305
 fpsha512=*System.Hash.Sha512
 fpecc=*System.Hash.Ecc
 fpsha256=*System.Hash.Sha256

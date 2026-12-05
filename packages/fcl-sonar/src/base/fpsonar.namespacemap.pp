@@ -30,7 +30,7 @@ type
   TNamespacePairArray = array of TNamespacePair;
 
 const
-  cNamespaceMap: array[0..2345] of TNamespacePair = (
+  cNamespaceMap: array[0..2346] of TNamespacePair = (
     (Plain: 'a52'; Dotted: 'Api.A52'),
     (Plain: 'abactions'; Dotted: 'MacOsApi.ABActions'),
     (Plain: 'abaddressbook'; Dotted: 'MacOsApi.ABAddressBook'),
@@ -672,6 +672,7 @@ const
     (Plain: 'fpcgsqlconst'; Dotted: 'Data.CodeGen.SqlConst'),
     (Plain: 'fpcgtiopf'; Dotted: 'Data.CodeGen.TiOpf'),
     (Plain: 'fpcgtypesafedataset'; Dotted: 'Data.CodeGen.TypeSafeDataset'),
+    (Plain: 'fpchacha20poly1305'; Dotted: 'System.Hash.ChaCha20Poly1305'),
     (Plain: 'fpcolhash'; Dotted: 'FpImage.ColorHash'),
     (Plain: 'fpcolorspace'; Dotted: 'FpImage.ColorSpace'),
     (Plain: 'fpcrestypes'; Dotted: 'System.Resources.Types'),

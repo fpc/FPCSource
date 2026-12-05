@@ -6,6 +6,7 @@ src/fptlskdf.pp=namespaced/System.Hash.Tls.Kdf.pp
 src/fpx25519.pp=namespaced/System.Hash.X25519.pp
 src/fpaes.pp=namespaced/System.Hash.Aes.pp
 src/fpaesgcm.pp=namespaced/System.Hash.Aes.Gcm.pp
+src/fpchacha20poly1305.pp=namespaced/System.Hash.ChaCha20Poly1305.pp
 src/fpsha512.pp=namespaced/System.Hash.Sha512.pp
 src/fpecc.pp=namespaced/System.Hash.Ecc.pp
 src/fpsha256.pp=namespaced/System.Hash.Sha256.pp

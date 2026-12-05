@@ -640,6 +640,7 @@ fpcgi=FpWeb.HostApp.Cgi
 fpcgsqlconst=Data.CodeGen.SqlConst
 fpcgtiopf=Data.CodeGen.TiOpf
 fpcgtypesafedataset=Data.CodeGen.TypeSafeDataset
+fpchacha20poly1305=System.Hash.ChaCha20Poly1305
 fpcolhash=FpImage.ColorHash
 fpcolorspace=FpImage.ColorSpace
 fpcrestypes=System.Resources.Types

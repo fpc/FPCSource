@@ -62,6 +62,9 @@ begin
     T.ResourceStrings:=true;
     T.Dependencies.AddUnit('fpaes');
     T.Dependencies.AddUnit('fphashutils');
+    T:=P.Targets.AddUnit('src/fpchacha20poly1305.pp');
+    T.ResourceStrings:=true;
+    T.Dependencies.AddUnit('fphashutils');
     T:=P.Targets.AddUnit('src/fpx25519.pp');
     T.Dependencies.AddUnit('fphashutils');
     T:=P.Targets.AddUnit('src/fptlskdf.pp');
