@@ -487,6 +487,14 @@
 
 {$ifdef FPC_INCLUDE_SOFTWARE_INT128_HELPERS}
 
+{$ifndef FPC_SYSTEM_HAS_INT128_EQ}
+    function fpc_int128_eq(const a,b: int128): boolean;[public,alias: 'FPC_INT128_EQ'];  compilerproc;
+      begin
+        fpc_int128_eq:=(tuint128rec(a).high=tuint128rec(b).high) and
+                       (tuint128rec(a).low=tuint128rec(b).low);
+      end;
+{$endif FPC_SYSTEM_HAS_INT128_EQ}
+
 {$ifndef FPC_SYSTEM_HAS_INT128_LT}
     function fpc_int128_lt(const a,b: int128): boolean;[public,alias: 'FPC_INT128_LT']; compilerproc; compilerproc;
       begin
