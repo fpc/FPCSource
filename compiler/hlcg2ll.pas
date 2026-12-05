@@ -468,8 +468,30 @@ implementation
     end;
 
   procedure thlcg2ll.a_load_const_ref(list: TAsmList; tosize: tdef; a: thlcgint; const ref: treference);
+{$ifndef cpu64bitalu}
+    var
+      tmpref: treference;
+{$endif cpu64bitalu}
     begin
-       cg.a_load_const_ref(list,def_cgsize(tosize),hlcgint_lo(a),ref);
+      if def_cgsize(tosize) in [OS_128,OS_S128] then
+        begin
+{$ifdef cpu64bitalu}
+          cg128.a_load128_const_ref(list,hlcgint_lo(a),hlcgint_hi(a),ref);
+{$else cpu64bitalu}
+          if target_info.endian=endian_big then
+            cg64.a_load64_const_ref(list,hlcgint_hi(a),ref)
+          else
+            cg64.a_load64_const_ref(list,hlcgint_lo(a),ref);
+          tmpref := ref;
+          inc(tmpref.offset,8);
+          if target_info.endian=endian_big then
+            cg64.a_load64_const_ref(list,hlcgint_lo(a),tmpref)
+          else
+            cg64.a_load64_const_ref(list,hlcgint_hi(a),tmpref);
+{$endif}
+        end
+      else
+        cg.a_load_const_ref(list,def_cgsize(tosize),hlcgint_lo(a),ref);
     end;
 
   procedure thlcg2ll.a_load_const_loc(list: TAsmList; tosize: tdef; a: thlcgint; const loc: tlocation);
