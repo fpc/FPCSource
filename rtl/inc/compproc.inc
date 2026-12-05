@@ -719,6 +719,14 @@ function fpc_uint128_lt(const a,b: uint128): boolean; compilerproc;
 function fpc_int128_le(const a,b: int128): boolean; compilerproc;
 function fpc_uint128_le(const a,b: uint128): boolean; compilerproc;
 function fpc_int128_neg(const a: int128): int128; compilerproc;
+function fpc_byte_to_uint128(const a: byte): uint128; compilerproc;
+function fpc_word_to_uint128(const a: word): uint128; compilerproc;
+function fpc_dword_to_uint128(const a: dword): uint128; compilerproc;
+function fpc_qword_to_uint128(const a: qword): uint128; compilerproc;
+function fpc_shortint_to_int128(const a: shortint): int128; compilerproc;
+function fpc_smallint_to_int128(const a: smallint): int128; compilerproc;
+function fpc_longint_to_int128(const a: longint): int128; compilerproc;
+function fpc_int64_to_int128(const a: int64): int128; compilerproc;
 {$endif FPC_INCLUDE_SOFTWARE_INT128_HELPERS}
 {$endif FPC_HAS_TYPES_INT128_AND_UINT128}
 

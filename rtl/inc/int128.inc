@@ -668,4 +668,77 @@
       end;
 {$endif FPC_SYSTEM_HAS_INT128_NEG}
 
+{$ifndef FPC_SYSTEM_HAS_BYTE_TO_UINT128}
+    function fpc_byte_to_uint128(const a: byte): uint128;[public,alias: 'FPC_BYTE_TO_UINT128']; compilerproc;
+      begin
+        tuint128rec(result).low:=a;
+        tuint128rec(result).high:=0;
+      end;
+{$endif FPC_SYSTEM_HAS_BYTE_TO_UINT128}
+
+{$ifndef FPC_SYSTEM_HAS_WORD_TO_UINT128}
+    function fpc_word_to_uint128(const a: word): uint128;[public,alias: 'FPC_WORD_TO_UINT128']; compilerproc;
+      begin
+        tuint128rec(result).low:=a;
+        tuint128rec(result).high:=0;
+      end;
+{$endif FPC_SYSTEM_HAS_WORD_TO_UINT128}
+
+{$ifndef FPC_SYSTEM_HAS_DWORD_TO_UINT128}
+    function fpc_dword_to_uint128(const a: dword): uint128;[public,alias: 'FPC_DWORD_TO_UINT128']; compilerproc;
+      begin
+        tuint128rec(result).low:=a;
+        tuint128rec(result).high:=0;
+      end;
+{$endif FPC_SYSTEM_HAS_DWORD_TO_UINT128}
+
+{$ifndef FPC_SYSTEM_HAS_QWORD_TO_UINT128}
+    function fpc_qword_to_uint128(const a: qword): uint128;[public,alias: 'FPC_QWORD_TO_UINT128']; compilerproc;
+      begin
+        tuint128rec(result).low:=a;
+        tuint128rec(result).high:=0;
+      end;
+{$endif FPC_SYSTEM_HAS_QWORD_TO_UINT128}
+
+{$ifndef FPC_SYSTEM_HAS_SHORTINT_TO_INT128}
+    function fpc_shortint_to_int128(const a: shortint): int128;[public,alias: 'FPC_SHORTINT_TO_INT128'];  compilerproc;
+      begin
+        tuint128rec(result).low:=qword(int64(a));
+        if a>=0 then
+          tuint128rec(result).high:=0
+        else
+          tuint128rec(result).high:=High(QWord);
+      end;
+{$endif FPC_SYSTEM_HAS_SHORTINT_TO_INT128}
+
+{$ifndef FPC_SYSTEM_HAS_SMALLINT_TO_INT128}
+    function fpc_smallint_to_int128(const a: smallint): int128;[public,alias: 'FPC_SMALLINT_TO_INT128'];  compilerproc;
+      begin
+        tuint128rec(result).low:=qword(int64(a));
+        if a>=0 then
+          tuint128rec(result).high:=0
+        else
+          tuint128rec(result).high:=High(QWord);
+      end;
+{$endif FPC_SYSTEM_HAS_SMALLINT_TO_INT128}
+
+{$ifndef FPC_SYSTEM_HAS_LONGINT_TO_INT128}
+    function fpc_longint_to_int128(const a: longint): int128;[public,alias: 'FPC_LONGINT_TO_INT128'];  compilerproc;
+      begin
+        tuint128rec(result).low:=qword(int64(a));
+        if a>=0 then
+          tuint128rec(result).high:=0
+        else
+          tuint128rec(result).high:=High(QWord);
+      end;
+{$endif FPC_SYSTEM_HAS_LONGINT_TO_INT128}
+
+{$ifndef FPC_SYSTEM_HAS_INT64_TO_INT128}
+    function fpc_int64_to_int128(const a: int64): int128;[public,alias: 'FPC_INT64_TO_INT128'];  compilerproc;
+      begin
+        tuint128rec(result).low:=qword(a);
+        tuint128rec(result).high:=SarInt64(a,63);
+      end;
+{$endif FPC_SYSTEM_HAS_INT64_TO_INT128}
+
 {$endif FPC_INCLUDE_SOFTWARE_INT128_HELPERS}
