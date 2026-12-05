@@ -17,7 +17,6 @@ unit fpaesgcm;
 
 {$mode objfpc}{$H+}
 {$modeswitch advancedrecords}
-{$R-}{$Q-}
 
 interface
 
@@ -118,6 +117,7 @@ end;
 
 
 {$IFDEF CPU64}
+{$push}{$R-}{$Q-}
 // Lower 64 bits of the product of aX and aY as polynomials over GF(2), using integer multiplications with 3-bit gaps
 function ClMulLow(aX, aY: QWord): QWord;
 
@@ -144,6 +144,7 @@ begin
     or (((lX0*lY2) xor (lX1*lY1) xor (lX2*lY0) xor (lX3*lY3)) and M2)
     or (((lX0*lY3) xor (lX1*lY2) xor (lX2*lY1) xor (lX3*lY0)) and M3);
 end;
+{$pop}
 
 
 // aX with the order of its 64 bits reversed
@@ -211,6 +212,7 @@ const
   GHashReduction = QWord($E100000000000000);
 
 
+{$push}{$R-}{$Q-}
 // Add the product of the 64 bits of aX (most significant first) and aV to aZ, shifting aV along
 procedure MulWord(aX: QWord; var aZHi, aZLo, aVHi, aVLo: QWord);
 
@@ -229,6 +231,7 @@ begin
     aVHi:=(aVHi shr 1) xor (GHashReduction and lLow);
     end;
 end;
+{$pop}
 
 
 procedure TAESGCM.HashMul(var aHi, aLo: QWord);
@@ -310,6 +313,7 @@ begin
 end;
 
 
+{$push}{$R-}{$Q-}
 procedure TAESGCM.CounterCrypt(const aJ0: TAESBlock; aIn, aOut: PByte; aLen: Integer);
 
 var
@@ -345,6 +349,7 @@ begin
     end;
   FillChar(lStream,SizeOf(lStream),0);
 end;
+{$pop}
 
 
 procedure TAESGCM.ComputeTag(const aJ0: TAESBlock; aAD: PByte; aADLen: Integer; aCipher: PByte; aCipherLen: Integer;

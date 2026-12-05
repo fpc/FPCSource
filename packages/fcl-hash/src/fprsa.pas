@@ -733,6 +733,7 @@ begin
   T:=T shr 31;
   Result:=not T+1;
 end;
+{$pop}
 
 
 // Index of the first message byte in the PKCS#1 v1.5 type 2 block aBlock[0..aSize-1]: 00 02, at least 8 non-zero
@@ -759,7 +760,6 @@ begin
   else
     Result:=lSeparator+1;
 end;
-{$pop}
 
 
 function RSADecryptVerify(var RSA: TRSA; const Input: PByte; Output: PByte;

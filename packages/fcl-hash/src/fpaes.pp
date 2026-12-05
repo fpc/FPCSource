@@ -17,7 +17,6 @@ unit fpaes;
 
 {$mode objfpc}{$H+}
 {$modeswitch advancedrecords}
-{$R-}{$Q-}
 
 interface
 

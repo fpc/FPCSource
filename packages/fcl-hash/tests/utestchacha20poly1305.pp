@@ -161,11 +161,11 @@ var
 
 begin
   for I:=0 to Poly1305KeySize-1 do
-    lKey[I]:=I*13+1;
+    lKey[I]:=Byte(I*13+1);
   lMsg:=[];
   SetLength(lMsg,200);
   for I:=0 to Length(lMsg)-1 do
-    lMsg[I]:=I*7;
+    lMsg[I]:=Byte(I*7);
   TPoly1305.Mac(lKey,PByte(lMsg),Length(lMsg),lWhole);
   for lStep:=1 to 33 do
     begin

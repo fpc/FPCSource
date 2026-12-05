@@ -258,7 +258,8 @@ begin
       lCount:=lHashLen;
     Move(lBlock[0],Result[lPos],lCount);
     Inc(lPos,lCount);
-    Inc(lCounter);
+    if lPos<aLength then
+      Inc(lCounter);
     end;
   if Length(lBlock)>0 then
     FillChar(lBlock[0],Length(lBlock),0);

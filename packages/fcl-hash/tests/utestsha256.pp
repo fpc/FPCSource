@@ -26,6 +26,7 @@ type
     procedure TestOver4GiB;
     procedure TestHKDF;
     procedure TestHKDFSHA224;
+    procedure TestAllBlockLengths;
   end;
 
   { TTestECDSASHA256 }
@@ -440,6 +441,28 @@ begin
   for I:=Low(lSignature) to High(lSignature) do
     lZero:=lZero and (lSignature[I]=0);
   AssertTrue('Signature cleared after a failed self-check',lZero);
+end;
+
+
+procedure TTestSHA256.TestAllBlockLengths;
+
+var
+  lData, lDigests, lDigest: TBytes;
+  I, N: Integer;
+
+begin
+  lData:=[];
+  lDigests:=[];
+  for N:=0 to 300 do
+    begin
+    SetLength(lData,N);
+    for I:=0 to N-1 do
+      lData[I]:=Byte(I mod 251);
+    TSHA256.DigestBytes(lData,lDigest);
+    lDigests:=Concat(lDigests,lDigest);
+    end;
+  TSHA256.DigestBytes(lDigests,lDigest);
+  AssertEquals('Digest of the digests of lengths 0 to 300','b90e35153500e9a471591550ee25a954527c6b4448afff95f7949a2ca93300ce',LowerCase(BytesToHexStr(lDigest)));
 end;
 
 

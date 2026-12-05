@@ -17,7 +17,6 @@ unit fpchacha20poly1305;
 
 {$mode objfpc}{$H+}
 {$modeswitch advancedrecords}
-{$R-}{$Q-}
 
 interface
 
@@ -149,6 +148,7 @@ begin
 end;
 
 
+{$push}{$R-}{$Q-}
 // ChaCha20 quarter round on the words aA, aB, aC, aD of aState
 procedure QuarterRound(var aState: TChaCha20State; aA, aB, aC, aD: Integer); inline;
 
@@ -198,6 +198,7 @@ begin
   FillChar(lInput,SizeOf(lInput),0);
   FillChar(lState,SizeOf(lState),0);
 end;
+{$pop}
 
 
 class procedure TChaCha20.Crypt(const aKey: TChaCha20Key; aCounter: DWord; const aNonce: TChaCha20Nonce;
@@ -211,7 +212,6 @@ begin
   while aLen>0 do
     begin
     Block(aKey,aCounter,aNonce,lStream);
-    Inc(aCounter);
     lCount:=aLen;
     if lCount>ChaCha20BlockSize then
       lCount:=ChaCha20BlockSize;
@@ -220,6 +220,8 @@ begin
     Inc(aIn,lCount);
     Inc(aOut,lCount);
     Dec(aLen,lCount);
+    if aLen>0 then
+      Inc(aCounter);
     end;
   FillChar(lStream,SizeOf(lStream),0);
 end;
@@ -343,6 +345,7 @@ begin
 end;
 
 
+{$push}{$R-}{$Q-}
 procedure TPoly1305.Final(out aTag: TPoly1305Tag);
 
 var
@@ -412,6 +415,7 @@ begin
   StoreLE32(DWord(lF),@aTag[12]);
   FillChar(Self,SizeOf(Self),0);
 end;
+{$pop}
 
 
 class procedure TPoly1305.Mac(const aKey: TPoly1305Key; aData: PByte; aLen: Integer; out aTag: TPoly1305Tag);

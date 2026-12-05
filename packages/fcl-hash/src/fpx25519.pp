@@ -17,7 +17,6 @@ unit fpx25519;
 
 {$mode objfpc}{$H+}
 {$modeswitch advancedrecords}
-{$R-}{$Q-}
 
 interface
 

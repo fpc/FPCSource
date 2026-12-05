@@ -26,6 +26,7 @@ type
     procedure TestHMACStream;
     procedure TestOver4GiB;
     procedure TestHKDF;
+    procedure TestAllBlockLengths;
   end;
 
   { TTestSHA384 }
@@ -333,6 +334,28 @@ begin
   end;
 end;
 
+
+
+procedure TTestSHA512.TestAllBlockLengths;
+
+var
+  lData, lDigests, lDigest: TBytes;
+  I, N: Integer;
+
+begin
+  lData:=[];
+  lDigests:=[];
+  for N:=0 to 300 do
+    begin
+    SetLength(lData,N);
+    for I:=0 to N-1 do
+      lData[I]:=Byte(I mod 251);
+    TSHA512.DigestBytes(lData,lDigest);
+    lDigests:=Concat(lDigests,lDigest);
+    end;
+  TSHA512.DigestBytes(lDigests,lDigest);
+  AssertEquals('Digest of the digests of lengths 0 to 300','da20b3b598f77f25e2e2d1941e345bfe16543f32378fbc8447fbb64f038964cea0808c9d450e5e83ac095f5656c102b2ff15a8e0501c7553a7afe1e0256b5e09',LowerCase(BytesToHexStr(lDigest)));
+end;
 
 
 initialization
