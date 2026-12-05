@@ -1410,7 +1410,7 @@ implementation
         LOC_REGISTER,LOC_CREGISTER:
           a_load_reg_subsetreg(list,fromsize,tosubsetsize,loc.register,sreg);
         LOC_CONSTANT:
-          a_load_const_subsetreg(list,tosubsetsize,loc.value,sreg);
+          a_load_const_subsetreg(list,tosubsetsize,loc.valuehlcg,sreg);
         LOC_SUBSETREG,LOC_CSUBSETREG:
           a_load_subsetreg_subsetreg(list,fromsize,tosubsetsize,loc.sreg,sreg);
         LOC_SUBSETREF,LOC_CSUBSETREF:
