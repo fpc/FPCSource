@@ -137,6 +137,8 @@ Type
 {$ifdef CPUI386}
   {$define CPU32}
 
+  {$define FPC_INCLUDE_SOFTWARE_INT128_HELPERS}
+
   {$define DEFAULT_EXTENDED}
 
   {$define SUPPORT_SINGLE}

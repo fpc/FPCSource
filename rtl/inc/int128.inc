@@ -484,3 +484,19 @@
 {$endif EXCLUDE_COMPLEX_PROCS}
 
 {$endif FPC_SYSTEM_HAS_MUL_INT64_TO_INT128}
+
+{$ifdef FPC_INCLUDE_SOFTWARE_INT128_HELPERS}
+
+{$ifndef FPC_SYSTEM_HAS_INT128_LT}
+    function fpc_int128_lt(const a,b: int128): boolean;[public,alias: 'FPC_INT128_LT']; compilerproc; compilerproc;
+      begin
+        if Int64(tuint128rec(a).high)<Int64(tuint128rec(b).high) then
+          fpc_int128_lt:=true
+        else if Int64(tuint128rec(a).high)>Int64(tuint128rec(b).high) then
+          fpc_int128_lt:=false
+        else
+          fpc_int128_lt:=tuint128rec(a).low<tuint128rec(b).low;
+      end;
+{$endif FPC_SYSTEM_HAS_INT128_LT}
+
+{$endif FPC_INCLUDE_SOFTWARE_INT128_HELPERS}
