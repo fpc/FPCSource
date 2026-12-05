@@ -624,7 +624,7 @@
 {$ifndef FPC_SYSTEM_HAS_UINT128_LT}
     function fpc_uint128_lt(const a,b: uint128): boolean;[public,alias: 'FPC_UINT128_LT'];  compilerproc;
       begin
-        if tuint128rec(a).high)<tuint128rec(b).high then
+        if tuint128rec(a).high<tuint128rec(b).high then
           fpc_uint128_lt:=true
         else if tuint128rec(a).high)>tuint128rec(b).high then
           fpc_uint128_lt:=false
