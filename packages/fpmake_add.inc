@@ -44,6 +44,7 @@
   add_fcl_sound(ADirectory+IncludeTrailingPathDelimiter('fcl-sound'));
   add_fcl_stl(ADirectory+IncludeTrailingPathDelimiter('fcl-stl'));
   add_fcl_syntax(ADirectory+IncludeTrailingPathDelimiter('fcl-syntax'));
+  add_fcl_tls(ADirectory+IncludeTrailingPathDelimiter('fcl-tls'));
   add_fcl_web(ADirectory+IncludeTrailingPathDelimiter('fcl-web'));
   add_fcl_wit(ADirectory+IncludeTrailingPathDelimiter('fcl-wit'));
   add_fcl_xml(ADirectory+IncludeTrailingPathDelimiter('fcl-xml'));

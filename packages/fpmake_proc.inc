@@ -262,6 +262,12 @@ begin
 {$include fcl-syntax/fpmake.pp}
 end;
 
+procedure add_fcl_tls(const ADirectory: string);
+begin
+  with Installer do
+{$include fcl-tls/fpmake.pp}
+end;
+
 {$include fcl-web/fpmake.pp}
 
 procedure add_fcl_wit(const ADirectory: string);
