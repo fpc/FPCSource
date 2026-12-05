@@ -2136,7 +2136,7 @@ const
 {$endif riscv}
 {$ifndef cpu64bitalu}
                and (ld.typ=orddef) and
-               not(torddef(ld).ordtype in [s64bit,u64bit,scurrency])
+               not(torddef(ld).ordtype in [s128bit,u128bit,s64bit,u64bit,scurrency])
 {$endif cpu64bitalu}
               then
               begin
