@@ -660,8 +660,8 @@
 {$ifndef FPC_SYSTEM_HAS_INT128_NEG}
     function fpc_int128_neg(const a: int128): int128;[public,alias: 'FPC_INT128_NEG'];  compilerproc;
       begin
-        tuint128rec(result).high:=not tuint128rec(a.high);
-        tuint128rec(result).low:=not tuint128rec(a.low);
+        tuint128rec(result).high:=not tuint128rec(a).high;
+        tuint128rec(result).low:=not tuint128rec(a).low;
         inc(tuint128rec(result).low);
         if tuint128rec(result).low=0 then
           inc(tuint128rec(result).high));
