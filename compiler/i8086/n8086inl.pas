@@ -45,6 +45,7 @@ interface
 implementation
 
   uses
+    uinteger128,
     ninl,
     systems,
     globtype,globals,
@@ -367,7 +368,7 @@ implementation
              if addconstant then
                begin
                  hlcg.a_op_const_loc(current_asmdata.CurrAsmList,addsubop[inlinenumber],s16inttype,
-                   smallint(addvalue.svalue),
+                   addvalue.AsSmallInt,
                    tmploc);
                end
              else
