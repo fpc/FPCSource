@@ -4455,6 +4455,16 @@ implementation
                 else
                   ;
               end;
+              if left.nodetype=callparan then
+                begin
+                  { this handles lo(int128) or hi(int128) on smaller CPUs that use ret_in_param }
+                  tcallparanode(left).right.free;
+                  tcallparanode(left).right:=nil;
+                  hp:=tcallparanode(left).left;
+                  tcallparanode(left).left:=nil;
+                  left.free;
+                  left:=hp;
+                end;
               if shiftconst <> 0 then
                 result := ctypeconvnode.create_internal(cshlshrnode.create(shrn,left,
                     cordconstnode.create(shiftconst,sinttype,false)),resultdef)
