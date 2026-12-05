@@ -63,15 +63,15 @@ interface
           function pass_1 : tnode;override;
           function pass_typecheck:tnode;override;
           function simplify(forinline : boolean) : tnode;override;
-{$ifndef cpuhighleveltarget}
-{$ifdef cpu64bitalu}
+
           { override the following if you want to implement }
           { parts explicitely in the code generator (CEC)
             Should return nil, if everything will be handled
             in the code generator
           }
           function first_shlshr128bitint: tnode; virtual;
-{$else cpu64bitalu}
+{$ifndef cpuhighleveltarget}
+{$ifndef cpu64bitalu}
           { override the following if you want to implement }
           { parts explicitely in the code generator (CEC)
             Should return nil, if everything will be handled
@@ -1062,8 +1062,6 @@ implementation
       end;
 
 
-{$ifndef cpuhighleveltarget}
-{$ifdef cpu64bitalu}
     function tshlshrnode.first_shlshr128bitint: tnode;
       var
         procname: string[31];
@@ -1089,7 +1087,9 @@ implementation
         right := nil;
         firstpass(result);
       end;
-{$else cpu64bitalu}
+
+{$ifndef cpuhighleveltarget}
+{$ifndef cpu64bitalu}
     function tshlshrnode.first_shlshr64bitint: tnode;
       var
         procname: string[31];
@@ -1128,12 +1128,11 @@ implementation
            exit;
 
          expectloc:=LOC_REGISTER;
-{$ifndef cpuhighleveltarget}
-{$ifdef cpu64bitalu}
          { 128 bit ints have their own shift handling }
          if is_128bit(left.resultdef) then
            result := first_shlshr128bitint;
-{$else cpu64bitalu}
+{$ifndef cpuhighleveltarget}
+{$ifndef cpu64bitalu}
          { 64 bit ints have their own shift handling }
          if is_64bit(left.resultdef) then
            result := first_shlshr64bitint;
