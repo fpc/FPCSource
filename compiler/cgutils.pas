@@ -155,6 +155,7 @@ unit cgutils;
                 2 : (value64 : Int64);
     {$endif FPC_BIG_ENDIAN}
                 3 : (value128 : Int128);
+                4 : (valuehlcg : thlcgint);
               );
             LOC_CREFERENCE,
             LOC_REFERENCE : (reference : treference);
