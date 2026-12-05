@@ -199,22 +199,15 @@ end;
          begin
            if aExp>=$43e then
              begin
-               { -2^63 is exactly representable and is the one valid result
-                 at this exponent. Check its sign, exponent and significand
-                 before raising the invalid operation for out-of-range values. }
-               if longint(a.high)<0 then
-                 if aExp=$43e then
-                   if aSig=$0010000000000000 then
+               if (a.high<>$C3E00000) or (a.low<>0) then
+                 begin
+                   fpe_helper(zero/zero);
+                   if (longint(a.high)>=0) or ((aExp=$7FF) and
+                      (aSig<>$0010000000000000 )) then
                      begin
-                       result:=$8000000000000000;
+                       result:=$7FFFFFFFFFFFFFFF;
                        exit;
                      end;
-               fpe_helper(zero/zero);
-               if (longint(a.high)>=0) or ((aExp=$7FF) and
-                  (aSig<>$0010000000000000 )) then
-                 begin
-                   result:=$7FFFFFFFFFFFFFFF;
-                   exit;
                  end;
                result:=$8000000000000000;
                exit;
