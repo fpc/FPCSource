@@ -501,7 +501,10 @@ implementation
         LOC_SUBSETREF,LOC_CSUBSETREF:
           inherited
         else
-          cg.a_load_const_loc(list,hlcgint_lo(a),loc);
+          if def_cgsize(tosize) in [OS_128,OS_S128] then
+            inherited
+          else
+            cg.a_load_const_loc(list,hlcgint_lo(a),loc);
       end;
     end;
 
