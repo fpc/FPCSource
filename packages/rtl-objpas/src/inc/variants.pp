@@ -2438,9 +2438,12 @@ begin
 end;
 
 procedure DoVarNegComplex(var v: TVarData);
+var Handler: TCustomVariantType;
 begin
-  { custom variants? }
-  VarInvalidOp(v.vType, opNegate);
+  if FindCustomVariantType(v.vType, Handler)  then
+    Handler.UnaryOp(v, OpNegate)
+  else
+    VarInvalidOp(v.vType, opNegate);
 end;
 
 procedure sysvarneg(var v: Variant);
@@ -2656,9 +2659,12 @@ begin
 end;
 
 procedure DoVarNotComplex(var v: TVarData);
+var Handler: TCustomVariantType;
 begin
-  { custom variant support ?}
-  VarInvalidOp(v.vType, opNot);
+   if FindCustomVariantType(v.vType, Handler)  then
+     Handler.UnaryOp(v, OpNot)
+   else
+     VarInvalidOp(v.vType, opnot);
 end;
 
 procedure sysvarnot(var v: Variant);
