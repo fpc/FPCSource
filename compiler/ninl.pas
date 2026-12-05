@@ -3464,7 +3464,7 @@ implementation
                      ((m_tp7 in current_settings.modeswitches) or
                       (m_delphi in current_settings.modeswitches)) then
                     CGMessage(type_w_maybe_wrong_hi_lo);
-                  set_varstate(left,vs_read,[vsf_must_be_valid]);
+                  CheckParameters(1);
                   if not is_integer(left.resultdef) then
                     CGMessage1(type_e_integer_expr_expected,left.resultdef.typename);
                   case inlinenumber of
