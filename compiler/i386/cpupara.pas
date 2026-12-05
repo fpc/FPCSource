@@ -93,6 +93,12 @@ unit cpupara;
       begin
         if handle_common_ret_in_param(def,pd,result) then
           exit;
+        { return int128 in param }
+        if (def.typ=orddef) and (def.size>8) then
+          begin
+            result:=true;
+            exit;
+          end;
         case target_info.system of
           system_i386_win32 :
             begin
