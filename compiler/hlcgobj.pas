@@ -3978,7 +3978,7 @@ implementation
 
       { push parameter 3 }
       if highloc.loc=LOC_CONSTANT then
-        a_load_const_cgpara(list,sizesinttype,highloc.value+1,cgpara3)
+        a_load_const_cgpara(list,sizesinttype,highloc.valuehlcg+1,cgpara3)
       else
         begin
           if highloc.loc in [LOC_REGISTER,LOC_CREGISTER] then
