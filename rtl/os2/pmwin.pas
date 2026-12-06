@@ -19,7 +19,7 @@
  ****************************************************************************}
 
 {$IFNDEF FPC_DOTTEDUNITS}
-unit pmwin2;
+unit pmwin;
 {$ENDIF FPC_DOTTEDUNITS}
 
 {$mode objfpc}
@@ -3486,7 +3486,7 @@ const
 Function WinSetErrorInfo(ErrID: ErrorID; Flags: Cardinal; Params: Array of const): ErrorID; external 'pmwin' index 263;
 
 function WinQueryVisibleRegion (hwnd, hrgn: cardinal): cardinal; cdecl;
-function WinSetVisibleRegionNotify (hwnd: cardinal; fEnable: longbool); cdecl;
+function WinSetVisibleRegionNotify (hwnd: cardinal; fEnable: longbool): longbool; cdecl;
 
   implementation
 
@@ -3807,7 +3807,7 @@ uses
     function WinRealizePalette(hwnd,hps : cardinal;pcclr : PCardinal) : longint; cdecl;external 'pmwin' index 941;
     function WinQuerySystemAtomTable: cardinal; cdecl; external 'pmwin' index 830;
     function WinQueryVisibleRegion (hwnd, hrgn: cardinal): cardinal; cdecl; external 'pmwin' index 1000;
-    function WinSetVisibleRegionNotify (hwnd: cardinal; fEnable: longbool); cdecl; external 'pmwin' index 1001;
+    function WinSetVisibleRegionNotify (hwnd: cardinal; fEnable: longbool): longbool; cdecl; external 'pmwin' index 1001;
 
     function CardinalFromMP (MP: pointer): cardinal; cdecl;
      begin
