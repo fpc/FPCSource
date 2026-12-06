@@ -4181,7 +4181,7 @@ implementation
                    set_varstate(left,vs_read,[vsf_must_be_valid]);
                    if not is_integer(left.resultdef) then
                      CGMessage1(type_e_integer_expr_expected,left.resultdef.typename);
-                   resultdef:=left.resultdef;
+                   resultdef:=u8inttype;
                  end;
 
               in_objc_selector_x:

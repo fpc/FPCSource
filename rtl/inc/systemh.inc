@@ -1317,9 +1317,9 @@ function Bsr(Const AValue : QWord): {$ifdef CPU16}byte{$else}cardinal{$endif};{$
 {$endif FPC_HAS_INTERNAL_BSR_QWORD}
 
 function PopCnt(Const AValue: Byte): Byte;[internproc:fpc_in_popcnt_x];
-function PopCnt(Const AValue: Word): Word;[internproc:fpc_in_popcnt_x];
-function PopCnt(Const AValue : DWord): DWord;[internproc:fpc_in_popcnt_x];
-function PopCnt(Const AValue : QWord): QWord;[internproc:fpc_in_popcnt_x];
+function PopCnt(Const AValue: Word): {$ifdef VER3_2}Word{$else}Byte{$endif};[internproc:fpc_in_popcnt_x];
+function PopCnt(Const AValue : DWord): {$ifdef VER3_2}DWord{$else}Byte{$endif};[internproc:fpc_in_popcnt_x];
+function PopCnt(Const AValue : QWord): {$ifdef VER3_2}QWord{$else}Byte{$endif};[internproc:fpc_in_popcnt_x];
 
 {$ifndef FPUNONE}
 { float math routines }
