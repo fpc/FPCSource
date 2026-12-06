@@ -96,14 +96,14 @@ begin
       tmpreg := cg.GetIntRegister(current_asmdata.CurrAsmList, OS_INT);
       cg.a_op_const_reg_reg(current_asmdata.CurrAsmList, OP_SAR, OS_INT, 31, numerator, tmpreg);
       { if signed, tmpreg=right value-1, otherwise 0 }
-      cg.a_op_const_reg(current_asmdata.CurrAsmList, OP_AND, OS_INT, tordconstnode(right).Value.svalue - 1, tmpreg);
+      cg.a_op_const_reg(current_asmdata.CurrAsmList, OP_AND, OS_INT, tordconstnode(right).Value.AsInt64 - 1, tmpreg);
       { add left value }
       cg.a_op_reg_reg(current_asmdata.CurrAsmList, OP_ADD, OS_INT, numerator, tmpreg);
       cg.a_op_const_reg_reg(current_asmdata.CurrAsmList, OP_SAR, OS_INT, aword(power), tmpreg, location.register);
     end
     else
       cg.g_div_const_reg_reg(current_asmdata.CurrAsmList,def_cgsize(resultdef),
-        tordconstnode(right).value.svalue,numerator,location.register);
+        tordconstnode(right).value.AsInt64,numerator,location.register);
   end
   else
   begin
@@ -193,7 +193,7 @@ begin
   hreg64hi := left.location.register64.reghi;
   hreg64lo := left.location.register64.reglo;
 
-  shiftval := tordconstnode(right).Value.svalue and 63;
+  shiftval := tordconstnode(right).Value.AsInt64 and 63;
   op := ops[nodetype=shln];
   if shiftval > 31 then
   begin
