@@ -30,7 +30,7 @@ uses
   { do include symconst and globtype now before splitting 2.5 PM 2011-06-15 }
   cutils,
   SysUtils,
-  uinteger128,
+  cinteger128,
   constexp,
   symconst,
   ppu,

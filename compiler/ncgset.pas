@@ -92,7 +92,7 @@ interface
 implementation
 
     uses
-      uinteger128,
+      cinteger128,
       verbose,
       cutils,
       symconst,symdef,symsym,defutil,

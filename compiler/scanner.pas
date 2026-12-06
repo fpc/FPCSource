@@ -26,7 +26,7 @@ unit scanner;
 interface
 
     uses
-       uinteger128,
+       cinteger128,
        cclasses,
        cdynset,globtype,globals,constexp,version,tokens,
        symtype,symdef,symsym,

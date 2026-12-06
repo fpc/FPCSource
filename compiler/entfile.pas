@@ -26,7 +26,7 @@ unit entfile;
 interface
 
   uses
-    uinteger128,systems,globtype,constexp,cstreams;
+    cinteger128,systems,globtype,constexp,cstreams;
 
 const
 { buffer sizes }

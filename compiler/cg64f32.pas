@@ -97,7 +97,7 @@ unit cg64f32;
   implementation
 
     uses
-       uinteger128,
+       cinteger128,
        globtype,systems,constexp,
        verbose,cutils,
        symbase,symconst,symdef,symtable,defutil,paramgr,

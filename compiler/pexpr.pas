@@ -73,7 +73,7 @@ implementation
 
     uses
        { common }
-       uinteger128,
+       cinteger128,
        cutils,cclasses,
        { global }
        verbose,

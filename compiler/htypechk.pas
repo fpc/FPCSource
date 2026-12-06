@@ -26,7 +26,7 @@ unit htypechk;
 interface
 
     uses
-      uinteger128,
+      cinteger128,
       sysutils,cclasses,cmsgs,tokens,
       node,globtype,compinnr,
       symconst,symtype,symdef,symsym,symbase,

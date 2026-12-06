@@ -337,7 +337,7 @@ interface
 implementation
 
    uses
-      uinteger128,
+      cinteger128,
       cdynset,
       globtype,systems,constexp,compinnr,
       cutils,verbose,globals,widestr,ppu,

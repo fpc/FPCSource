@@ -102,7 +102,7 @@ interface
 implementation
 
   uses
-    uinteger128,
+    cinteger128,
     cutils,cclasses,
     globals,systems,verbose,
     defutil,

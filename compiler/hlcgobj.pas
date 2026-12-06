@@ -740,7 +740,7 @@ unit hlcgobj;
 implementation
 
     uses
-       uinteger128,
+       cinteger128,
        globals,systems,
        fmodule,
        verbose,defutil,paramgr,

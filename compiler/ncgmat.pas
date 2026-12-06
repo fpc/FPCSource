@@ -143,7 +143,7 @@ interface
 implementation
 
     uses
-      uinteger128,
+      cinteger128,
       globtype,systems,
       cutils,verbose,globals,
       symtable,symconst,symdef,aasmbase,aasmdata,aasmcpu,defutil,

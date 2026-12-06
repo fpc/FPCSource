@@ -28,7 +28,7 @@ unit constexp;
 interface
 
 uses
-  uinteger128;
+  cinteger128;
 
 {Avoid dependency on cpuinfo because the cpu directory isn't
  searched during utils building.}

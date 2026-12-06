@@ -45,7 +45,7 @@ interface
 implementation
 
   uses
-    uinteger128,
+    cinteger128,
     ninl,
     systems,
     globtype,globals,

@@ -70,7 +70,7 @@ interface
   implementation
 
     uses
-      uinteger128,
+      cinteger128,
       cutils,verbose,globtype,globals,
       aasmbase,aasmdata,symconst,symdef,symtable,
       nutils,ncon,

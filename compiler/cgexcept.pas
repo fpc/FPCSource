@@ -90,7 +90,7 @@ unit cgexcept;
   implementation
 
     uses
-      uinteger128,
+      cinteger128,
       globals,
       systems,
       fmodule,

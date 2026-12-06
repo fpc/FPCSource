@@ -441,7 +441,7 @@ interface
 implementation
 
     uses
-       uinteger128,
+       cinteger128,
        verbose,cutils,
        symtable, // search_system_type
        symsym,

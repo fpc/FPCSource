@@ -25,7 +25,7 @@ unit ppuout;
 
 interface
 
-uses SysUtils, cclasses, Classes, uinteger128;
+uses SysUtils, cclasses, Classes, cinteger128;
 
 type
   TPpuDefType = (dtNone, dtUnit, dtObject, dtRecord, dtProc, dtField, dtProp, dtParam, dtVar,

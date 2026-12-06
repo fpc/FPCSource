@@ -119,7 +119,7 @@ interface
 implementation
 
     uses
-      uinteger128,
+      cinteger128,
       systems,
       verbose,globals,cutils,compinnr,
       globtype,constexp,

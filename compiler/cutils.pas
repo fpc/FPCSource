@@ -30,7 +30,7 @@ unit cutils;
 interface
 
   uses
-    uinteger128,
+    cinteger128,
     constexp;
 
   type

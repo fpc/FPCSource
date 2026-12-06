@@ -25,7 +25,7 @@ unit ppujson;
 interface
 
 uses
-  SysUtils, Classes, ppuout, uinteger128;
+  SysUtils, Classes, ppuout, cinteger128;
 
 type
   { TPpuJsonOutput }

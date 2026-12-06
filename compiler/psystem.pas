@@ -40,7 +40,7 @@ interface
 implementation
 
     uses
-      uinteger128,
+      cinteger128,
       globals,globtype,verbose,constexp,cpuinfo,compinnr,
       systems,
       symconst,symtype,symsym,symdef,symcpu,symtable,

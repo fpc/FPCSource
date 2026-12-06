@@ -27,7 +27,7 @@ unit cgutils;
   interface
 
     uses
-      uinteger128,
+      cinteger128,
       globtype,
       cclasses,
       aasmbase,

@@ -25,7 +25,7 @@ unit globtype;
 interface
 
     uses
-      uinteger128,
+      cinteger128,
       cdynset;
 
     const

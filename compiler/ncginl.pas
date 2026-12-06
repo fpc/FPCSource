@@ -75,7 +75,7 @@ interface
 implementation
 
     uses
-      uinteger128,
+      cinteger128,
       globtype,constexp,
       verbose,globals,compinnr,
       symconst,symdef,defutil,

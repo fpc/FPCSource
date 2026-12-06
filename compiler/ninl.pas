@@ -144,7 +144,7 @@ interface
 implementation
 
     uses
-      uinteger128,
+      cinteger128,
       verbose,globals,systems,constexp,
       globtype,cutils,cclasses,fmodule,
       symconst,symdef,symsym,symcpu,symtable,paramgr,defcmp,defutil,symbase,

@@ -39,7 +39,7 @@ unit optloop;
   implementation
 
     uses
-      uinteger128,
+      cinteger128,
       cclasses,cutils,compinnr,cdynset,
       globtype,globals,constexp,
 {$ifdef i386}

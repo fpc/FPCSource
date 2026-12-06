@@ -325,7 +325,7 @@ interface
 implementation
 
     uses
-      uinteger128,
+      cinteger128,
       systems,
       verbose,globals,fmodule,ppu,
       aasmbase,aasmdata,

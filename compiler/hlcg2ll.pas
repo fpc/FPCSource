@@ -333,7 +333,7 @@ unit hlcg2ll;
 implementation
 
     uses
-       uinteger128,
+       cinteger128,
        globals,systems,
        verbose,defutil,symsym,
        procinfo,paramgr,
