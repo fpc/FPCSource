@@ -3485,6 +3485,9 @@ const
 //ERRORID APIENTRY WinSetErrorInfo(ERRORID, ULONG, ...);
 Function WinSetErrorInfo(ErrID: ErrorID; Flags: Cardinal; Params: Array of const): ErrorID; external 'pmwin' index 263;
 
+function WinQueryVisibleRegion (hwnd, hrgn: cardinal): cardinal; cdecl;
+function WinSetVisibleRegionNotify (hwnd: cardinal; fEnable: longbool); cdecl;
+
   implementation
 
 uses
@@ -3803,6 +3806,8 @@ uses
     function WinRealizePalette(hwnd,hps : cardinal;var cclr : cardinal) : longint; cdecl;external 'pmwin' index 941;
     function WinRealizePalette(hwnd,hps : cardinal;pcclr : PCardinal) : longint; cdecl;external 'pmwin' index 941;
     function WinQuerySystemAtomTable: cardinal; cdecl; external 'pmwin' index 830;
+    function WinQueryVisibleRegion (hwnd, hrgn: cardinal): cardinal; cdecl; external 'pmwin' index 1000;
+    function WinSetVisibleRegionNotify (hwnd: cardinal; fEnable: longbool); cdecl; external 'pmwin' index 1001;
 
     function CardinalFromMP (MP: pointer): cardinal; cdecl;
      begin
