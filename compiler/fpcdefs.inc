@@ -319,6 +319,7 @@
     {$define cpu32bit}
     {$define cpu32bitalu}
     {$define cpu32bitaddr}
+    {$define cpuneedsint128helpers}
   {$else}
     {$define cpu64bit}
     {$define cpu64bitalu}
