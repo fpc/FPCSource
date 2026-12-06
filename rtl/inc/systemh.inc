@@ -1316,10 +1316,10 @@ function Bsr(Const AValue : QWord): cardinal;[internproc:fpc_in_bsr_x];
 function Bsr(Const AValue : QWord): {$ifdef CPU16}byte{$else}cardinal{$endif};{$ifdef SYSTEMINLINE}inline;{$endif}
 {$endif FPC_HAS_INTERNAL_BSR_QWORD}
 
-function PopCnt(Const AValue: Byte): Byte;[internproc:fpc_in_popcnt_x];
-function PopCnt(Const AValue: Word): {$ifdef VER3_2}Word{$else}Byte{$endif};[internproc:fpc_in_popcnt_x];
-function PopCnt(Const AValue : DWord): {$ifdef VER3_2}DWord{$else}Byte{$endif};[internproc:fpc_in_popcnt_x];
-function PopCnt(Const AValue : QWord): {$ifdef VER3_2}QWord{$else}Byte{$endif};[internproc:fpc_in_popcnt_x];
+function PopCnt(Const AValue: Byte): {$ifdef VER3_2}Byte{$else}{$ifdef CPUINT8}Byte{$else}Word{$endif}{$endif};[internproc:fpc_in_popcnt_x];
+function PopCnt(Const AValue: Word): {$ifdef VER3_2}Word{$else}{$ifdef CPUINT8}Byte{$else}Word{$endif}{$endif};[internproc:fpc_in_popcnt_x];
+function PopCnt(Const AValue : DWord): {$ifdef VER3_2}DWord{$else}{$ifdef CPUINT64}DWord{$else}AluUInt{$endif}{$endif};[internproc:fpc_in_popcnt_x];
+function PopCnt(Const AValue : QWord): {$ifdef VER3_2}QWord{$else}AluUint{$endif};[internproc:fpc_in_popcnt_x];
 
 {$ifndef FPUNONE}
 { float math routines }

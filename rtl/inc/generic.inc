@@ -3220,13 +3220,13 @@ function Bsr(Const AValue : QWord): {$ifdef CPU16}byte{$else}cardinal{$endif};
 const
   PopCntData : array[0..15] of byte = (0,1,1,2,1,2,2,3,1,2,2,3,2,3,3,4);
 
-function fpc_PopCnt_byte(AValue : Byte): Byte;[Public,Alias:'FPC_POPCNT_BYTE'];compilerproc;
+function fpc_PopCnt_byte(AValue : Byte): {$ifdef VER3_2}Byte{$else}{$ifdef CPUINT8}Byte{$else}Word{$endif}{$endif};[Public,Alias:'FPC_POPCNT_BYTE'];compilerproc;
   begin
     Result:=PopCntData[AValue and $f]+PopCntData[(AValue shr 4) and $f];
   end;
 
 
-function fpc_PopCnt_word(AValue : Word): {$ifdef VER3_2}Word{$else}Byte{$endif};[Public,Alias:'FPC_POPCNT_WORD'];compilerproc;
+function fpc_PopCnt_word(AValue : Word): {$ifdef VER3_2}Word{$else}{$ifdef CPUINT8}Byte{$else}Word{$endif}{$endif};[Public,Alias:'FPC_POPCNT_WORD'];compilerproc;
   var
     i : SizeInt;
   begin
@@ -3239,7 +3239,7 @@ function fpc_PopCnt_word(AValue : Word): {$ifdef VER3_2}Word{$else}Byte{$endif};
   end;
 
 
-function fpc_PopCnt_dword(AValue : DWord): {$ifdef VER3_2}DWord{$else}Byte{$endif};[Public,Alias:'FPC_POPCNT_DWORD'];compilerproc;
+function fpc_PopCnt_dword(AValue : DWord): {$ifdef VER3_2}DWord{$else}{$ifdef CPUINT64}DWord{$else}AluUInt{$endif}{$endif};[Public,Alias:'FPC_POPCNT_DWORD'];compilerproc;
   var
     i : SizeInt;
   begin
@@ -3252,7 +3252,7 @@ function fpc_PopCnt_dword(AValue : DWord): {$ifdef VER3_2}DWord{$else}Byte{$endi
   end;
 
 {$ifndef FPC_SYSTEM_HAS_POPCNT_QWORD}
-function fpc_PopCnt_qword(AValue : QWord): {$ifdef VER3_2}QWord{$else}Byte{$endif};[Public,Alias:'FPC_POPCNT_QWORD'];compilerproc;
+function fpc_PopCnt_qword(AValue : QWord): {$ifdef VER3_2}QWord{$else}AluUint{$endif};[Public,Alias:'FPC_POPCNT_QWORD'];compilerproc;
   begin
     Result:=PopCnt(lo(AValue))+PopCnt(hi(AValue))
   end;

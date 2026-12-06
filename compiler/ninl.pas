@@ -4181,7 +4181,25 @@ implementation
                    set_varstate(left,vs_read,[vsf_must_be_valid]);
                    if not is_integer(left.resultdef) then
                      CGMessage1(type_e_integer_expr_expected,left.resultdef.typename);
-                   resultdef:=u8inttype;
+                   case torddef(left.resultdef).ordtype of
+                     u8bit,s8bit,
+                     u16bit,s16bit:
+{$ifdef cpu8bitalu}
+                       resultdef:=u8inttype;
+{$else cpu8bitalu}
+                       resultdef:=u16inttype;
+{$endif cpu8bitalu}
+                     u32bit,s32bit:
+{$ifdef cpu64bitalu}
+                       resultdef:=u32inttype;
+{$else cpu64bitalu}
+                       resultdef:=aluuinttype;
+{$endif cpu64bitalu}
+                     u64bit,s64bit:
+                       resultdef:=aluuinttype;
+                     else
+                       internalerror(2026120601);
+                   end;
                  end;
 
               in_objc_selector_x:

@@ -667,10 +667,10 @@ procedure fpc_rol_assign_int64(var AValue : int64;const Dist : Byte);compilerpro
 procedure fpc_rol_assign_qword(var AValue : QWord;const Dist : Byte);compilerproc;
 {$endif FPC_HAS_INTERNAL_ROX_ASSIGN_QWORD}
 
-function fpc_popcnt_byte(AValue : Byte): Byte;compilerproc;
-function fpc_popcnt_word(AValue : Word): {$ifdef VER3_2}Word{$else}Byte{$endif};compilerproc;
-function fpc_popcnt_dword(AValue : DWord): {$ifdef VER3_2}DWord{$else}Byte{$endif};compilerproc;
-function fpc_popcnt_qword(AValue : QWord): {$ifdef VER3_2}QWord{$else}Byte{$endif};compilerproc;
+function fpc_popcnt_byte(AValue : Byte): {$ifdef VER3_2}Byte{$else}{$ifdef CPUINT8}Byte{$else}Word{$endif}{$endif};compilerproc;
+function fpc_popcnt_word(AValue : Word): {$ifdef VER3_2}Word{$else}{$ifdef CPUINT8}Byte{$else}Word{$endif}{$endif};compilerproc;
+function fpc_popcnt_dword(AValue : DWord): {$ifdef VER3_2}DWord{$else}{$ifdef CPUINT64}DWord{$else}AluUInt{$endif}{$endif};compilerproc;
+function fpc_popcnt_qword(AValue : QWord): {$ifdef VER3_2}QWord{$else}AluUint{$endif};compilerproc;
 
 {$if not defined(VER3_2) and not defined(CPUJVM)}
 function fpc_atomic_inc_8(var Target: shortint): shortint;compilerproc;
