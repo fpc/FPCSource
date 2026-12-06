@@ -67,7 +67,7 @@ function PemLineIsBase64(const Line: string): boolean; // true if Line contains 
 function PemFindTags(List: TStrings; const BeginTag, EndTag: string; out StartIndex, EndIndex: integer): boolean;
 function PemExtractBetween(const PEM, BeginTag, EndTag: String): String;
 function PemToDER(const PEM, BeginTag, EndTag: String): TBytes; overload;
-procedure PemToDER(PEM: TBytes; const BeginTag, EndTag: String; out DER: TBytes); overload;
+procedure PemToDER(const PEM: TBytes; const BeginTag, EndTag: String; out DER: TBytes); overload;
 
 procedure ASNParsePemSection(const PEM: TBytes; List: TStrings; const BeginTag, EndTag: String);
 procedure ASNParsePemSection(const PEM: String; List: TStrings; const BeginTag, EndTag: String);
@@ -429,7 +429,7 @@ begin
   end;
 end;
 
-procedure PemToDER(PEM: TBytes; const BeginTag, EndTag: String; out DER: TBytes);
+procedure PemToDER(const PEM: TBytes; const BeginTag, EndTag: String; out DER: TBytes);
 begin
   DER:=PemToDER(GetRawStringFromBytes(PEM),BeginTag,EndTag);
 end;
