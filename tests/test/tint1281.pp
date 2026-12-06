@@ -1,8 +1,5 @@
 program tint1281;
 
-uses
-  uinteger128;
-
 procedure Error;
 begin
   Writeln('Error!');
@@ -43,7 +40,7 @@ procedure TestUInt128ToString(const v: UInt128; const expect_s: string);
 var
   s: string;
 begin
-  s := IntToStr(v);
+  str(v,s);
   if s <> expect_s then
     Error;
 end;
@@ -68,7 +65,7 @@ procedure TestInt128ToString(const v: Int128; const expect_s: string);
 var
   s: string;
 begin
-  s := IntToStr(v);
+  str(v,s);
   if s <> expect_s then
     Error;
 end;
@@ -94,7 +91,7 @@ var
   v: UInt128;
   c: ValSInt;
 begin
-  val_uint128(s, v, c);
+  val(s, v, c);
   if c<>0 then
     Error;
   if v<>expect_v then
@@ -122,7 +119,7 @@ var
   v: Int128;
   c: ValSInt;
 begin
-  val_int128(s, v, c);
+  val(s, v, c);
   if c<>0 then
     Error;
   if v<>expect_v then
