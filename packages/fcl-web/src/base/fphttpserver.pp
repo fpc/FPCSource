@@ -1024,7 +1024,12 @@ end;
 procedure TFPThreadedConnectionHandler.HandleConnection(aConnection: TFPHTTPConnection);
 begin
   Inherited; // Adds to list
-  TFPHTTPConnectionThread.CreateConnection(aConnection,@ConnectionDone);
+  try
+    TFPHTTPConnectionThread.CreateConnection(aConnection,@ConnectionDone);
+  except
+    RemoveConnection(aConnection);
+    Raise;
+  end;
 end;
 
 

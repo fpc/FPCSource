@@ -39,6 +39,10 @@ type
     procedure TestOIDTruncated;
     procedure TestOIDRoundTrip;
     procedure TestOIDInvalid;
+    procedure TestOIDArcLimits;
+    procedure TestOIDNonMinimal;
+    procedure TestEncodeLenRange;
+    procedure TestParseLongInteger;
   end;
 
 implementation
@@ -262,13 +266,14 @@ procedure TTestASN.TestEncodeUInt;
 
 begin
   AssertEquals('0','00',Encode(0));
-  AssertEquals('255','FF',Encode(255));
+  AssertEquals('255 gets a leading zero','00FF',Encode(255));
   AssertEquals('300','012C',Encode(300));
   AssertEquals('65536','010000',Encode(65536));
   AssertEquals('$12345678','12345678',Encode($12345678));
-  AssertEquals('-1 as unsigned 32 bit','FFFFFFFF',Encode(-1));
-  AssertEquals('$80000001 as unsigned 32 bit','80000001',Encode(Integer($80000001)));
-  AssertEquals('Low(Integer) as unsigned 32 bit','80000000',Encode(Low(Integer)));
+  AssertEquals('128 gets a leading zero','0080',Encode(128));
+  AssertEquals('-1 as unsigned 32 bit','00FFFFFFFF',Encode(-1));
+  AssertEquals('$80000001 as unsigned 32 bit','0080000001',Encode(Integer($80000001)));
+  AssertEquals('Low(Integer) as unsigned 32 bit','0080000000',Encode(Low(Integer)));
 end;
 
 
@@ -322,6 +327,8 @@ begin
   AssertEquals('ASNDecodeOID past the end',-1,ASNDecodeOID(lStart,HexStrToString('86')));
   lStart:=3;
   AssertEquals('ASNDecodeOID with Start after the string',-1,ASNDecodeOID(lStart,HexStrToString('2A86')));
+  lStart:=0;
+  AssertEquals('ASNDecodeOID with Start 0',-1,ASNDecodeOID(lStart,HexStrToString('2A86')));
 end;
 
 
@@ -376,6 +383,144 @@ begin
   AssertFalse('1.39 is valid',Raises('1.39'));
   AssertFalse('2.40 is valid',Raises('2.40'));
   AssertFalse('1.2.840.113549 is valid',Raises('1.2.840.113549'));
+end;
+
+
+procedure TTestASN.TestOIDArcLimits;
+
+  // MibToId then IdToMib of aMib
+  function RoundTrip(const aMib: AnsiString): AnsiString;
+  var
+    lEncoded: AnsiString;
+  begin
+    lEncoded:='';
+    MibToId(aMib,lEncoded);
+    Result:='';
+    IdToMib(lEncoded,Result);
+  end;
+
+  // True when MibToId raises EHashUtil for aMib
+  function Raises(const aMib: AnsiString): Boolean;
+  var
+    lEncoded: AnsiString;
+  begin
+    Result:=False;
+    lEncoded:='';
+    try
+      MibToId(aMib,lEncoded);
+    except
+      on EHashUtil do
+        Result:=True;
+    end;
+  end;
+
+begin
+  AssertEquals('Arc 2^31','1.2.2147483648',RoundTrip('1.2.2147483648'));
+  AssertEquals('Arc High(DWord)','1.2.4294967295',RoundTrip('1.2.4294967295'));
+  AssertEquals('Largest second arc under 2','2.4294967215',RoundTrip('2.4294967215'));
+  AssertTrue('Arc above High(DWord) raises',Raises('1.2.4294967296'));
+  AssertTrue('First encoded number above High(DWord) raises',Raises('2.4294967216'));
+end;
+
+
+procedure TTestASN.TestOIDNonMinimal;
+
+  // True when IdToMib raises EHashUtil for the encoded OID aHex
+  function Raises(const aHex: String): Boolean;
+  var
+    lMib: AnsiString;
+  begin
+    Result:=False;
+    try
+      IdToMib(HexStrToString(aHex),lMib);
+    except
+      on EHashUtil do
+        Result:=True;
+    end;
+  end;
+
+var
+  lStart: SizeInt;
+  lBuffer: TBytes;
+  lP: PByte;
+begin
+  AssertTrue('Leading $80 in an arc raises',Raises('2A808601'));
+  AssertTrue('Leading $80 in the first arc raises',Raises('802A'));
+  AssertFalse('$80 after the first byte of an arc is allowed',Raises('2A8100'));
+  lStart:=1;
+  AssertEquals('String ASNDecodeOID rejects a leading $80',-1,ASNDecodeOID(lStart,HexStrToString('8001')));
+  lBuffer:=HexStrToBytes('8001');
+  lP:=PByte(lBuffer);
+  AssertEquals('Buffer ASNDecodeOID rejects a leading $80',-1,ASNDecodeOID(lP,lP+Length(lBuffer)));
+end;
+
+
+procedure TTestASN.TestEncodeLenRange;
+
+  // True when ASNEncodeLen raises EHashUtil for aLen
+  function Raises(aLen: Int64): Boolean;
+  var
+    lBytes: TBytes;
+  begin
+    Result:=False;
+    lBytes:=[];
+    try
+      ASNEncodeLen(aLen,lBytes);
+    except
+      on EHashUtil do
+        Result:=True;
+    end;
+  end;
+
+  // Hex of ASNEncodeLen(aLen)
+  function Encode(aLen: Int64): String;
+  var
+    lBytes: TBytes;
+  begin
+    lBytes:=[];
+    ASNEncodeLen(aLen,lBytes);
+    Result:=UpperCase(BytesToHexStr(lBytes));
+  end;
+
+  // True when ASNGetEncodedLen raises EHashUtil for aLen
+  function SizeRaises(aLen: Int64): Boolean;
+  begin
+    Result:=False;
+    try
+      ASNGetEncodedLen(aLen);
+    except
+      on EHashUtil do
+        Result:=True;
+    end;
+  end;
+
+begin
+  AssertEquals('Short form','7F',Encode(127));
+  AssertEquals('Long form','820100',Encode(256));
+  AssertEquals('High(Int32)','847FFFFFFF',Encode(High(Int32)));
+  AssertEquals('Encoded size of High(Int32)',5,ASNGetEncodedLen(High(Int32)));
+  AssertTrue('Negative length raises',Raises(-1));
+  AssertTrue('Length 2^31 raises',Raises(Int64(High(Int32))+1));
+  AssertTrue('Length 3000000000 raises',Raises(3000000000));
+  AssertTrue('Encoded size of a negative length raises',SizeRaises(-1));
+  AssertTrue('Encoded size of 2^31 raises',SizeRaises(Int64(High(Int32))+1));
+end;
+
+
+procedure TTestASN.TestParseLongInteger;
+var
+  lType, lSize: Integer;
+begin
+  // SEQUENCE { INTEGER 7FFFFFFFFFFF, INTEGER 00FFFFFFFF, INTEGER 7FFFFFFF }
+  ASNParse(HexStrToBytes('3015'+'02067FFFFFFFFFFF'+'020500FFFFFFFF'+'02047FFFFFFF'),FList);
+  AssertEquals('Item count',4,FList.Count);
+  ASNParse_GetItem(FList,1,lType,lSize);
+  AssertEquals('6-byte INTEGER type',ASN1_INT,lType);
+  AssertEquals('6-byte INTEGER as hex','7FFFFFFFFFFF',UpperCase(FList[1]));
+  AssertEquals('6-byte INTEGER bytes','7FFFFFFFFFFF',UpperCase(BytesToHexStr(ASNParse_GetIntBytes(FList,1,1))));
+  AssertEquals('5-byte INTEGER bytes','FFFFFFFF',UpperCase(BytesToHexStr(ASNParse_GetIntBytes(FList,2,2))));
+  AssertEquals('4-byte INTEGER stays decimal','2147483647',FList[3]);
+  AssertEquals('4-byte INTEGER bytes','7FFFFFFF',UpperCase(BytesToHexStr(ASNParse_GetIntBytes(FList,3,3))));
 end;
 
 

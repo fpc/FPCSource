@@ -4211,7 +4211,9 @@ implementation
         end;
       hreg:=getintregister(list,maxdef);
       a_load_loc_reg(list,fromdef,maxdef,l,hreg);
-      a_op_const_reg(list,OP_SUB,maxdef,tcgint(lto.ToInt64),hreg);
+      { the bounds and their difference can lie above high(int64); only
+        their bit patterns matter here }
+      a_op_const_reg(list,OP_SUB,maxdef,tcgint(lto.AsInt64),hreg);
       current_asmdata.getjumplabel(neglabel);
       {
       if from_signed then
@@ -4219,10 +4221,7 @@ implementation
       else
       }
       cg.a_reg_alloc(list, NR_DEFAULTFLAGS);
-      if (hto-lto).ToQWord>qword(aintmax) then
-        a_cmp_const_reg_label(list,maxdef,OC_BE,aintmax,hreg,neglabel)
-      else
-        a_cmp_const_reg_label(list,maxdef,OC_BE,tcgint((hto-lto).ToInt64),hreg,neglabel);
+      a_cmp_const_reg_label(list,maxdef,OC_BE,tcgint((hto-lto).AsInt64),hreg,neglabel);
       cg.a_reg_dealloc(list, NR_DEFAULTFLAGS);
       g_call_system_proc(list,'fpc_rangeerror',[],nil).resetiftemp;
       a_label(list,neglabel);

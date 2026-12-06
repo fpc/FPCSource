@@ -1256,50 +1256,86 @@ end;
 {$ifndef FPC_SYSTEM_HAS_ROUND}
     function fpc_round_real(d : ValReal) : int64;compilerproc;
      var
-      tmp: double;
-      j0: longint;
-      hx: longword;
-      sx: longint;
-    const
-      H2_52: array[0..1] of double = (
-        4.50359962737049600000e+15,
-       -4.50359962737049600000e+15
-      );
+      highWord, lowWord: longword;
+      rawExponent, exponent, shiftCount: longint;
+      negative, hasFraction, incrementMagnitude: boolean;
+      significand, integerMagnitude, fractionalPart, halfway: qword;
+      roundingMode: TFPURoundingMode;
     Begin
-      { This basically calculates trunc((d+2**52)-2**52) }
-      hx:=float64high(d);
-      j0:=((hx shr 20) and $7ff) - $3ff;
-      sx:=hx shr 31;
-      hx:=(hx and $fffff) or $100000;
+      highWord:=float64high(d);
+      lowWord:=float64low(d);
+      negative:=(highWord and $80000000)<>0;
+      rawExponent:=(highWord shr 20) and $7ff;
+      exponent:=rawExponent-$3ff;
+      significand:=(qword(highWord and $000fffff) shl 32) or lowWord;
+      if rawExponent<>0 then
+        significand:=significand or (qword(1) shl 52);
 
-      if j0>=52 then         { No fraction bits, already integer }
+      { Delegate NaN, infinity and out-of-range values to Trunc so the RTL's
+        configured floating-point exception behavior remains in effect. }
+      if rawExponent=$7ff then
+        exit(trunc(d));
+
+      if exponent>=63 then
         begin
-          if j0>=63 then     { Overflow, let trunc() raise an exception }
-            exit(trunc(d))   { and/or return +/-MaxInt64 if it's masked }
-          else
-            result:=((int64(hx) shl 32) or dword(float64low(d))) shl (j0-52);
+          { -2^63 is exactly representable and is a valid Int64 result. }
+          if negative and (exponent=63) and
+             (significand=(qword(1) shl 52)) then
+            exit(low(int64));
+          exit(trunc(d));
+        end;
+
+      roundingMode:=softfloat_rounding_mode;
+      hasFraction:=false;
+      incrementMagnitude:=false;
+
+      if exponent<0 then
+        begin
+          integerMagnitude:=0;
+          hasFraction:=significand<>0;
+          if (roundingMode=rmNearest) and (exponent=-1) and
+             (significand>(qword(1) shl 52)) then
+            incrementMagnitude:=true;
+        end
+      else if exponent<52 then
+        begin
+          shiftCount:=52-exponent;
+          integerMagnitude:=significand shr shiftCount;
+          fractionalPart:=significand and ((qword(1) shl shiftCount)-1);
+          hasFraction:=fractionalPart<>0;
+          if (roundingMode=rmNearest) and hasFraction then
+            begin
+              halfway:=qword(1) shl (shiftCount-1);
+              incrementMagnitude:=(fractionalPart>halfway) or
+                ((fractionalPart=halfway) and ((integerMagnitude and 1)<>0));
+            end;
         end
       else
+        integerMagnitude:=significand shl (exponent-52);
+
+      case roundingMode of
+        rmUp:
+          if (not negative) and hasFraction then
+            incrementMagnitude:=true;
+        rmDown:
+          if negative and hasFraction then
+            incrementMagnitude:=true;
+      end;
+
+      if incrementMagnitude then
+        inc(integerMagnitude);
+
+      if integerMagnitude>qword(high(int64)) then
         begin
-          { Rounding happens here. It is important that the expression is not
-            optimized by selecting a larger type to store 'tmp'. }
-          tmp:=H2_52[sx]+d;
-          d:=tmp-H2_52[sx];
-          hx:=float64high(d);
-          j0:=((hx shr 20) and $7ff)-$3ff;
-          hx:=(hx and $fffff) or $100000;
-          if j0<=20 then
-            begin
-              if j0<0 then
-                exit(0)
-              else           { more than 32 fraction bits, low dword discarded }
-                result:=hx shr (20-j0);
-            end
-          else
-            result:=(int64(hx) shl (j0-20)) or (float64low(d) shr (52-j0));
+          if negative and (integerMagnitude=(qword(1) shl 63)) then
+            exit(low(int64));
+          exit(trunc(d));
         end;
-      if sx<>0 then
-        result:=-result;
+
+      if negative then
+        result:=-int64(integerMagnitude)
+      else
+        result:=int64(integerMagnitude);
     end;
 {$endif FPC_SYSTEM_HAS_ROUND}
 

@@ -132,6 +132,7 @@ resourcestring
   SErrNoReferences = 'Bigint without references used';
   SErrOnFreeList = 'Bigint from the free list used';
   SErrFreeListReferenced = 'Bigint on the free list still has references';
+  SErrNumberTooLarge = 'Number does not fit in %d bytes';
   SErrPermanentShared = 'Only a bigint with one reference can be made permanent';
   SErrNotPermanent = 'Bigint is not permanent';
   SErrActiveCount = 'More bigints released than allocated';
@@ -646,7 +647,7 @@ begin
           Data[K] := B;
           Dec(K);
         end else if B <> 0 then
-          raise EHashUtil.CreateFmt('Number does not fit in %d bytes', [Size]);
+          raise EHashUtil.CreateFmt(SErrNumberTooLarge, [Size]);
       end;
     end;
   finally
@@ -1261,7 +1262,7 @@ begin
   J := 0;
   Offset := 0;
   Size := Value.Length;
-  BIR := BIAllocate(Context, (Size+BIGINT_COMP_NUM_NIBBLES-1) div BIGINT_COMP_NUM_NIBBLES);
+  BIR := BIAllocate(Context, Max(1, (Size+BIGINT_COMP_NUM_NIBBLES-1) div BIGINT_COMP_NUM_NIBBLES));
   FillChar(BIR^.Components^, BIR^.Size*BIGINT_COMP_BYTE_SIZE, 0);
   for I := Size downto 1 do
   begin

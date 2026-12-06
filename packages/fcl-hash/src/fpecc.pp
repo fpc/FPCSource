@@ -64,6 +64,8 @@ type
 
 // Util function to work with ASN.1
 procedure EccPublicKeyFromPrivateKey(out PublicKey: TEccPublicKey; const PrivateKey: TEccPrivateKey);
+// True when PrivateKey is a scalar in [1, n-1].
+function EccPrivateKeyValid(const aPrivateKey: TEccPrivateKey): Boolean;
 // Compressed PublicKey from an uncompressed point: InputLen = 1+2*ECC_BYTES, byte $04 then x and y.
 // False for another length or prefix, or a point not on the curve.
 function EccImportX963(Input: PByteBuffer; InputLen: Integer; out PublicKey: TEccPublicKey): Boolean;
@@ -89,6 +91,10 @@ uses System.SysUtils, System.Hash.Utils;
 {$ELSE FPC_DOTTEDUNITS}
 uses sysutils, fphashutils;
 {$ENDIF FPC_DOTTEDUNITS}
+
+resourcestring
+  SErrHexaPublicKeyLength = 'EccPublicKeyFromHexa - Invalid length: %d';
+  SErrHexaPointNotOnCurve = 'EccPublicKeyFromHexa - Point is not on the curve';
 
 type
   UInt128 = record
@@ -990,6 +996,18 @@ begin
 end;
 
 // Uniform random K in [1, n-1]: values out of range are drawn again. False when no random number is available.
+function EccPrivateKeyValid(const aPrivateKey: TEccPrivateKey): Boolean;
+
+var
+  lK: TVLI;
+
+begin
+  EccBytes2Native(lK, @aPrivateKey);
+  Result := not vli_isZero(lK) and (vli_cmp(Curve_N_32, lK) = 1);
+  vli_clear(lK);
+end;
+
+
 function EccRandomScalar(out K: TVLI): Boolean;
 var
   Tries: Integer;
@@ -1131,31 +1149,42 @@ var
 begin
   Result := False;
   Tries := 0;
-  repeat
-    Inc(Tries);
-    if (Tries > MAX_TRIES) or not EccRandomScalar(k) then
-      Exit;
-    // Temp = k * G
-    EccPointMult(P, Curve_G_32, k, nil);
-    // r = x1 (mod n)
-    if vli_cmp(Curve_N_32, P.x) <> 1 then
-      vli_sub(P.x, P.x, Curve_N_32);
-    if vli_isZero(P.x) then
-      Continue;
-    if not EccRandomScalar(Blind) then
-      Exit;
-    EccBytes2Native(Temp, @PrivateKey);
-    vli_modMult(S, P.x, Temp, Curve_N_32); // s = r*d
-    EccBytes2Native(Temp, @Hash);
-    vli_modAdd(S, Temp, S, Curve_N_32); // s = e + r*d
-    vli_modMult(k, k, Blind, Curve_N_32); // k = k*b
-    vli_modInv(k, k, Curve_N_32); // k = 1 / (k*b)
-    vli_modMult(k, k, Blind, Curve_N_32); // k = 1 / k
-    vli_modMult(S, S, k, Curve_N_32); // s = (e + r*d) / k
-  until not vli_isZero(S);
-  EccNative2Bytes(@Signature, P.x);
-  EccNative2Bytes(@Signature[ECC_BYTES], S);
-  Result := True;
+  vli_clear(K);
+  vli_clear(Blind);
+  vli_clear(Temp);
+  vli_clear(S);
+  try
+    repeat
+      Inc(Tries);
+      if (Tries > MAX_TRIES) or not EccRandomScalar(k) then
+        Exit;
+      // Temp = k * G
+      EccPointMult(P, Curve_G_32, k, nil);
+      // r = x1 (mod n)
+      if vli_cmp(Curve_N_32, P.x) <> 1 then
+        vli_sub(P.x, P.x, Curve_N_32);
+      if vli_isZero(P.x) then
+        Continue;
+      if not EccRandomScalar(Blind) then
+        Exit;
+      EccBytes2Native(Temp, @PrivateKey);
+      vli_modMult(S, P.x, Temp, Curve_N_32); // s = r*d
+      EccBytes2Native(Temp, @Hash);
+      vli_modAdd(S, Temp, S, Curve_N_32); // s = e + r*d
+      vli_modMult(k, k, Blind, Curve_N_32); // k = k*b
+      vli_modInv(k, k, Curve_N_32); // k = 1 / (k*b)
+      vli_modMult(k, k, Blind, Curve_N_32); // k = 1 / k
+      vli_modMult(S, S, k, Curve_N_32); // s = (e + r*d) / k
+    until not vli_isZero(S);
+    EccNative2Bytes(@Signature, P.x);
+    EccNative2Bytes(@Signature[ECC_BYTES], S);
+    Result := True;
+  finally
+    vli_clear(K);
+    vli_clear(Blind);
+    vli_clear(Temp);
+    vli_clear(S);
+  end;
 end;
 
 type
@@ -1329,23 +1358,23 @@ begin
     // _XString(S, @PublicKey, SizeOf(PublicKey));
     Buf:=HexStrToBytes(Hexa);
     if Length(Buf)<SizeOf(PublicKey) then
-      raise EHashUtil.CreateFmt('EccPublicKeyFromHexa - Invalid length: %d', [Length(buf)]);
+      raise EHashUtil.CreateFmt(SErrHexaPublicKeyLength, [Length(buf)]);
     Move(Buf[0],PublicKey,Sizeof(PublicKey)); // Compressed public key
     if not EccPointDecompress(Point,@PublicKey) then
-      raise EHashUtil.Create('EccPublicKeyFromHexa - Point is not on the curve');
+      raise EHashUtil.Create(SErrHexaPointNotOnCurve);
   end else
   begin // uncompressed public key as stored in PEM ASN.1
     if hLength = 2+2*(2*ECC_BYTES) then
       SHexa:=Copy(Hexa, 3, ECC_BYTES*2) // skip the leading $04 for uncompressed publickey
     else if hLength <> 2*(2*ECC_BYTES) then
-      raise EHashUtil.CreateFmt('EccPublicKeyFromHexa - Invalid length: %d', [hLength])
+      raise EHashUtil.CreateFmt(SErrHexaPublicKeyLength, [hLength])
     else
       SHexa:=Hexa;
     Buf:=HexStrToBytes(Copy(Hexa,hLength-4*ECC_BYTES+1,4*ECC_BYTES));
     EccBytes2Native(Point.x,@Buf[0]);
     EccBytes2Native(Point.y,@Buf[ECC_BYTES]);
     if not EccPointIsOnCurve(Point) then
-      raise EHashUtil.Create('EccPublicKeyFromHexa - Point is not on the curve');
+      raise EHashUtil.Create(SErrHexaPointNotOnCurve);
     Buf:=HexStrToBytes(SHexa);
     B:=StrToInt('$'+Copy(Hexa,hLength-1,2));
     PublicKey[0] := 2 + (B and $01);

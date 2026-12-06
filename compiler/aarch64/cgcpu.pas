@@ -513,6 +513,19 @@ implementation
         so: tshifterop;
         hadtmpreg: boolean;
       begin
+        { for A_CMP with a negative constant, use A_CMN with -a when -a fits
+          imm12 (or imm12 lsl 12); any value in 1..$fff000 is strictly within
+          both 32- and 64-bit signed range, so A_CMN sets the exact same NZCV
+          flags as A_CMP with a }
+        if (op=A_CMP) and
+           (a<0) and
+           (a>=-(tcgint($fff) shl 12)) and
+           ((-a<=((1 shl 12)-1)) or
+            (((-a) and not(((tcgint(1) shl 12)-1) shl 12))=0)) then
+          begin
+            op:=A_CMN;
+            a:=-a;
+          end;
         { imm12 }
         if (a>=0) and
            (a<=((1 shl 12)-1)) then
@@ -1691,17 +1704,8 @@ implementation
   {*************** compare instructions ****************}
 
     procedure tcgaarch64.a_cmp_const_reg_label(list: TAsmList; size: tcgsize; cmp_op: topcmp; a: tcgint; reg: tregister; l: tasmlabel);
-      var
-        op: tasmop;
       begin
-        if a>=0 then
-          op:=A_CMP
-        else
-          op:=A_CMN;
-        { avoid range/overflow error in case a=low(tcgint) }
-{$push}{$r-}{$q-}
-        handle_reg_imm12_reg(list,op,size,reg,abs(a),NR_XZR,NR_NO,false,false);
-{$pop}
+        handle_reg_imm12_reg(list,A_CMP,size,reg,a,NR_XZR,NR_NO,false,false);
         a_jmp_cond(list,cmp_op,l);
       end;
 

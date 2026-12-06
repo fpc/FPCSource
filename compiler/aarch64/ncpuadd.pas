@@ -253,15 +253,7 @@ interface
         force_reg_left_right(true,true);
 
         if right.location.loc=LOC_CONSTANT then
-          begin
-            if right.location.value>=0 then
-              Tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,A_CMP,left.location.size,left.location.register,right.location.value,NR_XZR,NR_NO,false,false)
-            else
-              { avoid overflow if value=low(int64) }
-{$push}{$r-}{$q-}
-              Tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,A_CMN,left.location.size,left.location.register,-right.location.value,NR_XZR,NR_NO,false,false)
-{$pop}
-          end
+          Tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,A_CMP,left.location.size,left.location.register,right.location.value,NR_XZR,NR_NO,false,false)
         else
           current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg(A_CMP,left.location.register,right.location.register));
 
@@ -273,7 +265,6 @@ interface
     procedure taarch64addnode.second_cmpsmallset;
       var
         tmpreg : tregister;
-        op: tasmop;
       begin
         pass_left_right;
 
@@ -281,27 +272,18 @@ interface
 
         force_reg_left_right(true,true);
 
-        if right.location.loc=LOC_CONSTANT then
-          begin
-            { when doing a cmp/cmn on 32 bit, we care whether the *lower 32 bit*
-              is a positive/negative value -> sign extend }
-            if not(right.location.size in [OS_64,OS_S64]) then
-              right.location.value:=longint(right.location.value);
-            if right.location.value>=0 then
-              op:=A_CMP
-            else
-              op:=A_CMN;
-          end
-        else
-          { for DFA }
-          op:=A_NONE;
+        if (right.location.loc=LOC_CONSTANT) and
+           not(right.location.size in [OS_64,OS_S64]) then
+          { when doing a cmp/cmn on 32 bit, we care whether the *lower 32 bit*
+            is a positive/negative value -> sign extend }
+          right.location.value:=longint(right.location.value);
 
         case nodetype of
           equaln,
           unequaln:
             begin
               if right.location.loc=LOC_CONSTANT then
-                tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,op,def_cgsize(resultdef),left.location.register,abs(right.location.value),NR_XZR,NR_NO,false,false)
+                tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,A_CMP,def_cgsize(resultdef),left.location.register,right.location.value,NR_XZR,NR_NO,false,false)
               else
                 current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg(A_CMP,left.location.register,right.location.register));
               location.resflags:=getresflags(true);
@@ -321,7 +303,7 @@ interface
               if right.location.loc=LOC_CONSTANT then
                 begin
                   hlcg.a_op_const_reg_reg(current_asmdata.CurrAsmList,OP_AND,resultdef,right.location.value,left.location.register,tmpreg);
-                  tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,op,def_cgsize(resultdef),tmpreg,abs(right.location.value),NR_XZR,NR_NO,false,false)
+                  tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,A_CMP,def_cgsize(resultdef),tmpreg,right.location.value,NR_XZR,NR_NO,false,false)
                 end
               else
                 begin
@@ -428,14 +410,7 @@ interface
                   not(is_signed(right.resultdef));
 
         if right.location.loc = LOC_CONSTANT then
-          begin
-            if right.location.value>=0 then
-              Tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,A_CMP,left.location.size,left.location.register,right.location.value,NR_XZR,NR_NO,false,false)
-            else
-{$push}{$r-}{$q-}
-              Tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,A_CMN,left.location.size,left.location.register,-right.location.value,NR_XZR,NR_NO,false,false)
-{$pop}
-          end
+          Tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,A_CMP,left.location.size,left.location.register,right.location.value,NR_XZR,NR_NO,false,false)
         else
           current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg(A_CMP,left.location.register,right.location.register));
 

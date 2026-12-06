@@ -20,8 +20,19 @@ implementation
 
 procedure PascalMain; external name '_PASCALMAIN';
 procedure SysEntry(constref info: TEntryInformation); external name 'FPC_SysEntry';
+{$ifdef CPUAARCH64}
+type
+  TLibExitCallback = procedure(arg: pointer); cdecl;
+
+procedure LibExit; external name 'FPC_LIB_EXIT';
+function cxa_atexit(func: TLibExitCallback; arg, dso: pointer): longint; cdecl; external 'c' name '__cxa_atexit';
+{$endif}
 
 var
+{$ifdef CPUAARCH64}
+  { the Mach-O header of the image this unit is linked into }
+  DsoHandle : record end; external name '___dso_handle';
+{$endif}
   InitFinalTable : record end; external name 'INITFINAL';
   ThreadvarTablesTable : record end; external name 'FPC_THREADVARTABLES';
   {$ifndef FPC_WIDESTRING_EQUAL_UNICODESTRING}
@@ -68,8 +79,28 @@ begin
   SysEntry(SysInitEntryInformation);
 end;
 
+{$ifdef CPUAARCH64}
+procedure LibExitCallback(arg: pointer); cdecl;
+begin
+  LibExit;
+end;
+{$endif}
+
 procedure FPC_LIBMAIN; cdecl; [public];
 begin
+{$ifdef CPUAARCH64}
+  { the dynamic linker of macOS 27.2.1 ran the __mod_term_func entry of no
+    arm64 image tested, so the library's finalization is also registered with
+    the C library, which, if the registration succeeds, calls it when the
+    library is unloaded or the process ends; registered before the units'
+    initialization, so that, where this registration finalizes the library,
+    the C library calls the exit handlers they register before it (newest
+    first). Where the entry runs as well, or an LLVM code generator registers
+    it through the C library itself (normally the newer registration, which
+    then finalizes first), after a completed pass the later call finds no unit
+    left and does nothing (fpc_lib_exit) }
+  cxa_atexit(@LibExitCallback,nil,@DsoHandle);
+{$endif}
   SysEntry(SysInitEntryInformation);
 end;
 

@@ -126,6 +126,8 @@ resourcestring
   SErrRandomCount = 'Invalid random byte count: %d';
   SErrNoSecureRandom = 'No cryptographically secure random source is available';
   SErrSecureRandomFailed = 'The cryptographically secure random source failed';
+  SErrHexDigit = 'Invalid hex digit "%s" at position %d';
+  SErrHexOddLength = 'Hex string has an odd length: %d';
 
 Const
   HexDigits: Array[0..15] of AnsiChar = ('0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F');
@@ -201,7 +203,7 @@ Procedure HexStrToBytes(Const aHexStr : AnsiString; out aBytes : TBytes); overlo
       'A'..'F': Result:=Ord(aHexStr[aPos])-Ord('A')+10;
       'a'..'f': Result:=Ord(aHexStr[aPos])-Ord('a')+10;
     else
-      raise EHashUtil.CreateFmt('Invalid hex digit "%s" at position %d',[aHexStr[aPos],aPos]);
+      raise EHashUtil.CreateFmt(SErrHexDigit,[aHexStr[aPos],aPos]);
     end;
   end;
 
@@ -212,7 +214,7 @@ Var
 begin
   aBytes:=[];
   if Odd(Length(aHexStr)) then
-    raise EHashUtil.CreateFmt('Hex string has an odd length: %d',[Length(aHexStr)]);
+    raise EHashUtil.CreateFmt(SErrHexOddLength,[Length(aHexStr)]);
   SetLength(aBytes, Length(aHexStr) div 2);
   lOut:=PByte(aBytes);
   lPos:=1;
@@ -227,9 +229,26 @@ end;
 
 procedure HexStrToBytes(const aHexStr: UnicodeString; out aBytes: TBytes);
 
+var
+  lChar, lEnd: PWideChar;
+  lAnsi: AnsiString;
+  lOut: PAnsiChar;
+
 begin
-  // Hex digits are ASCII
-  HexStrToBytes(AnsiString(aHexStr),aBytes);
+  lAnsi:='';
+  SetLength(lAnsi,Length(aHexStr));
+  lChar:=PWideChar(aHexStr);
+  lEnd:=lChar+Length(aHexStr);
+  lOut:=PAnsiChar(lAnsi);
+  while lChar<lEnd do
+    begin
+    if Ord(lChar^)>127 then
+      raise EHashUtil.CreateFmt(SErrHexDigit,['U+'+IntToHex(Ord(lChar^),4),lChar-PWideChar(aHexStr)+1]);
+    lOut^:=AnsiChar(Ord(lChar^));
+    Inc(lChar);
+    Inc(lOut);
+    end;
+  HexStrToBytes(lAnsi,aBytes);
 end;
 
 function BytesToHexStr(const aSource: AnsiString): Ansistring;
@@ -538,9 +557,17 @@ var
 
 begin
   Result:=False;
+{$IFDEF LINUX}
+  repeat
+    lHandle:=fpOpen('/dev/urandom',O_RDONLY or O_CLOEXEC);
+  until (lHandle<>-1) or (fpgeterrno<>ESysEINTR);
+  if lHandle=-1 then
+    Exit;
+{$ELSE}
   lHandle:=FileOpen('/dev/urandom',fmOpenRead or fmShareDenyNone);
   if lHandle=THandle(-1) then
     Exit;
+{$ENDIF}
   try
     while aCount>0 do
       begin
@@ -596,9 +623,9 @@ begin
   while aCount>0 do
     begin
     lRead:=getrandom(aBytes,aCount,0);
-    if lRead<0 then
+    if lRead<=0 then
       begin
-      if fpgeterrno=ESysEINTR then
+      if (lRead<0) and (fpgeterrno=ESysEINTR) then
         Continue;
       // Kernels before 3.17 have no getrandom.
       Exit(DevURandomBytes(aBytes,aCount));

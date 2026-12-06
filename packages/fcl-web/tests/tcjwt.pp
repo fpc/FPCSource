@@ -54,6 +54,7 @@ type
     procedure TestAlgorithmNameCaseSensitive;
     procedure TestAlgorithmListHS256;
     procedure TestAlgorithmListRS256;
+    procedure TestRS256ShortSignature;
     procedure TestAlgorithmListNone;
     procedure TestAlgorithmListErrors;
     procedure TestDeprecatedRefusesPEMKeyAsSecret;
@@ -266,6 +267,23 @@ begin
   FJWT.JOSE.alg:='none';
   aNone:=FJWT.AsEncodedString;
   AssertFalse('Unsigned token, RS256 allowed',Accepted(aNone,aPublicKey,['RS256']));
+end;
+
+procedure TTestJWT.TestRS256ShortSignature;
+
+Var
+  aJWT, aBody, aSignature : String;
+  aPublicKey : TJWTKey;
+  lDot : Integer;
+
+begin
+  MakeRS256(aJWT,aPublicKey);
+  lDot:=LastDelimiter('.',aJWT);
+  aBody:=Copy(aJWT,1,lDot);
+  aSignature:=Copy(aJWT,lDot+1,Length(aJWT)-lDot);
+  AssertTrue('Complete RS256 signature accepted',Accepted(aBody+aSignature,aPublicKey,['RS256']));
+  AssertFalse('1-byte RS256 signature rejected',Accepted(aBody+'AA',aPublicKey,['RS256']));
+  AssertFalse('RS256 signature with 3 bytes missing rejected',Accepted(aBody+Copy(aSignature,1,Length(aSignature)-4),aPublicKey,['RS256']));
 end;
 
 procedure TTestJWT.TestAlgorithmListNone;
