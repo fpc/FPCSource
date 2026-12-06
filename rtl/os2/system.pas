@@ -1401,32 +1401,8 @@ begin
 
   ExitProc := nil;
 
-{$IFDEF OS2EXCEPTIONS}
-  Install_Exception_Handler;
-{$ENDIF OS2EXCEPTIONS}
-
   (* Initialize the amount of file handles *)
   FileHandleCount := GetFileHandleCount;
-
-  {Initialize the heap.}
-  (* Logic is following:
-     The heap is initially restricted to low address space (< 512 MB).
-     If underlying OS/2 version allows using more than 512 MB per process
-     (OS/2 WarpServer for e-Business, eComStation, possibly OS/2 Warp 4.0
-     with FP13 and above as well), use of this high memory is allowed for
-     future memory allocations at the end of System unit initialization.
-     The consequences are that the compiled application can allocate more
-     memory, but it must make sure to use direct DosAllocMem calls if it
-     needs a memory block for some system API not supporting high memory.
-     This is probably no problem for direct calls to these APIs, but
-     there might be situations when a memory block needs to be passed
-     to a 3rd party DLL which in turn calls such an API call. In case
-     of problems usage of high memory can be turned off by setting
-     UseHighMem to false - the program should change the setting at its
-     very beginning (e.g. in initialization section of the first unit
-     listed in the "uses" section) to avoid having preallocated memory
-     from the high memory region before changing value of this variable. *)
-  InitHeap;
 
   Sys_DosOpenL := @DummyDosOpenL;
   Sys_DosSetFilePtrL := @DummyDosSetFilePtrL;
@@ -1473,6 +1449,35 @@ begin
   else
    OSErrorWatch (RC);
 
+  { Setup heap and threading, these may be already initialized from TLS callback in the future }
+  if not Assigned(CurrentTM.BeginThread) then
+  begin
+  {Initialize the heap.}
+  (* Logic is following:
+     The heap is initially restricted to low address space (< 512 MB).
+     If underlying OS/2 version allows using more than 512 MB per process
+     (OS/2 WarpServer for e-Business, eComStation, possibly OS/2 Warp 4.0
+     with FP13 and above as well), use of this high memory is allowed for
+     future memory allocations at the end of System unit initialization.
+     The consequences are that the compiled application can allocate more
+     memory, but it must make sure to use direct DosAllocMem calls if it
+     needs a memory block for some system API not supporting high memory.
+     This is probably no problem for direct calls to these APIs, but
+     there might be situations when a memory block needs to be passed
+     to a 3rd party DLL which in turn calls such an API call. In case
+     of problems usage of high memory can be turned off by setting
+     UseHighMem to false - the program should change the setting at its
+     very beginning (e.g. in initialization section of the first unit
+     listed in the "uses" section) to avoid having preallocated memory
+     from the high memory region before changing value of this variable. *)
+    InitHeap;
+    InitSystemThreads;
+  end;
+
+{$IFDEF OS2EXCEPTIONS}
+  Install_Exception_Handler;
+{$ENDIF OS2EXCEPTIONS}
+
   { ... and exceptions }
   SysInitExceptions;
   fpc_cpucodeinit;
@@ -1514,7 +1519,6 @@ begin
   DefaultCreator := '';
   DefaultFileType := '';
 
-  InitSystemThreads;
   InitSystemDynLibs;
 
 {$IFDEF EXTDUMPGROW}
