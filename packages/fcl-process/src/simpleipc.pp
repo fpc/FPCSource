@@ -627,12 +627,12 @@ begin
 end;
 
 procedure TSimpleIPC.CheckServerID(aValue: string);
-var
-  OK : Boolean;
 begin
-  OK:=(Pos('\',aValue)=0) and (Pos('/',aValue)=0) and (Pos(':',aValue)=0);
-  if not OK then
+// Windows uses the ID as a window name; Unix checks the resolved pipe name against the temp directory.
+{$IF not defined(UNIX) and not defined(WINDOWS)}
+  if (Pos('\',aValue)>0) or (Pos('/',aValue)>0) or (Pos(':',aValue)>0) then
     Raise EIPCError.Create('Characters / \ and : not allowed in server ID');
+{$ENDIF}
 end;
 
 {$ENDREGION}

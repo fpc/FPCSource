@@ -91,6 +91,16 @@ begin
       AddUnit('jsonparser');
       end;
 
+    // Same operating systems as rtti.pp in rtl-objpas
+    T:=P.Targets.AddUnit('fpjsonextrtti.pp',[atari,emx,gba,go32v2,msdos,nativent,nds,netware,netwlibc,os2,sinclairql,human68k,symbian,watcom,wii,win16,win32,win64,wince,freertos]
+                                            +AllUnixOSes-[QNX]+AllAmigaLikeOSes+AllWebAssemblyOSes);
+    T.ResourceStrings:=true;
+    with T.Dependencies do
+      begin
+      AddUnit('fpjson');
+      AddUnit('fpjsonrtti');
+      end;
+
     T:=P.Targets.AddUnit('fpjsontopas.pp');
     T.ResourceStrings:=true;
     with T.Dependencies do

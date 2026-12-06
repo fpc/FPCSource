@@ -49,6 +49,8 @@ interface
     { ref_found, when given, is set if the list holds the system unit's RefAttribute (Delphi's Ref),
       which is not added to rtti_attrs_def }
     procedure parse_rttiattributes(var rtti_attrs_def:trtti_attribute_list;ref_found:pboolean=nil);
+    { gives a specialization the attributes written on its generic's declaration }
+    procedure specialize_rtti_attributes(genericdef,specialization:tstoreddef);
     function parse_forward_declaration(sym:tsym;gentypename,genorgtypename:tidstring;genericdef:tdef;generictypelist:tfphashobjectlist;out newtype:ttypesym):tdef;
 
 implementation
@@ -597,6 +599,25 @@ implementation
       end;
 
 
+    procedure specialize_rtti_attributes(genericdef,specialization:tstoreddef);
+      var
+        attr : trtti_attribute;
+      begin
+        if not assigned(genericdef.rtti_attribute_list) or
+           (genericdef.rtti_attribute_list.get_attribute_count=0) or
+           assigned(specialization.rtti_attribute_list) then
+          exit;
+        { this also looks TCustomAttribute up, which a module that parses no attribute of its own
+          has not done yet, and the routines that make the attributes return it }
+        attr:=trtti_attribute(genericdef.rtti_attribute_list.rtti_attributes[0]);
+        if not is_system_custom_attribute_descendant(ttypesym(attr.typesym).typedef) then
+          internalerror(2026111602);
+        { the copies are bound to this module, which writes the specialization's type information
+          and so generates the routines that make the attributes }
+        trtti_attribute_list.copyandbind(genericdef.rtti_attribute_list,specialization.rtti_attribute_list);
+      end;
+
+
     function parse_forward_declaration(sym:tsym;gentypename,genorgtypename:tidstring;genericdef:tdef;generictypelist:tfphashobjectlist;out newtype:ttypesym):tdef;
       var
         wasforward : boolean;
@@ -1002,6 +1023,9 @@ implementation
               { ensure that the type is registered when no specialization is
                 currently done }
               if (current_scanner.replay_stack_depth=0) and
+                  { generrordef belongs to the system unit, registering it
+                    gives an additional error }
+                  (hdef.typ<>errordef) and
                   (
                     (hdef.typ<>procvardef) or
                     not (po_is_function_ref in tabstractprocdef(hdef).procoptions)

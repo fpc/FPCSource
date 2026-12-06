@@ -30,7 +30,7 @@ type
   TNamespacePairArray = array of TNamespacePair;
 
 const
-  cNamespaceMap: array[0..2336] of TNamespacePair = (
+  cNamespaceMap: array[0..2346] of TNamespacePair = (
     (Plain: 'a52'; Dotted: 'Api.A52'),
     (Plain: 'abactions'; Dotted: 'MacOsApi.ABActions'),
     (Plain: 'abaddressbook'; Dotted: 'MacOsApi.ABAddressBook'),
@@ -655,6 +655,8 @@ const
     (Plain: 'fontsync'; Dotted: 'MacOsApi.FontSync'),
     (Plain: 'foundation'; Dotted: 'Api.Cocoa.Foundation'),
     (Plain: 'fp'; Dotted: 'MacOsApi.Fp'),
+    (Plain: 'fpaes'; Dotted: 'System.Hash.Aes'),
+    (Plain: 'fpaesgcm'; Dotted: 'System.Hash.Aes.Gcm'),
     (Plain: 'fpansi'; Dotted: 'System.Console.Ansi'),
     (Plain: 'fpapache'; Dotted: 'FpWeb.HostApp.Apache'),
     (Plain: 'fpapache24'; Dotted: 'FpWeb.HostApp.Apache24'),
@@ -670,6 +672,7 @@ const
     (Plain: 'fpcgsqlconst'; Dotted: 'Data.CodeGen.SqlConst'),
     (Plain: 'fpcgtiopf'; Dotted: 'Data.CodeGen.TiOpf'),
     (Plain: 'fpcgtypesafedataset'; Dotted: 'Data.CodeGen.TypeSafeDataset'),
+    (Plain: 'fpchacha20poly1305'; Dotted: 'System.Hash.ChaCha20Poly1305'),
     (Plain: 'fpcolhash'; Dotted: 'FpImage.ColorHash'),
     (Plain: 'fpcolorspace'; Dotted: 'FpImage.ColorSpace'),
     (Plain: 'fpcrestypes'; Dotted: 'System.Resources.Types'),
@@ -857,7 +860,8 @@ const
     (Plain: 'fpthreadpool'; Dotted: 'Fcl.ThreadPool'),
     (Plain: 'fptiffcmn'; Dotted: 'FpImage.Common.TIFF'),
     (Plain: 'fptimer'; Dotted: 'Fcl.Timer'),
-    (Plain: 'fptlsbigint'; Dotted: 'System.Hash.Tlsbigint'),
+    (Plain: 'fptlsbigint'; Dotted: 'System.Hash.Tls.BigInt'),
+    (Plain: 'fptlskdf'; Dotted: 'System.Hash.Tls.Kdf'),
     (Plain: 'fpttf'; Dotted: 'FpPdf.Ttf'),
     (Plain: 'fpttfencodings'; Dotted: 'FpPdf.Ttf.Encodings'),
     (Plain: 'fpttfsubsetter'; Dotted: 'FpPdf.Ttf.Subsetter'),
@@ -890,6 +894,7 @@ const
     (Plain: 'fpwritetiff'; Dotted: 'FpImage.Writer.TIFF'),
     (Plain: 'fpwritewebp'; Dotted: 'FpImage.Writer.WebP'),
     (Plain: 'fpwritexpm'; Dotted: 'FpImage.Writer.XPM'),
+    (Plain: 'fpx25519'; Dotted: 'System.Hash.X25519'),
     (Plain: 'fpxmlrep'; Dotted: 'FpPkg.XmlRep'),
     (Plain: 'fpxmlxsdexport'; Dotted: 'Data.Export.XmlXsd'),
     (Plain: 'freadlin'; Dotted: 'Api.Freadlin'),
@@ -1621,6 +1626,7 @@ const
     (Plain: 'multiprocessinginfo'; Dotted: 'MacOsApi.MultiProcessingInfo'),
     (Plain: 'musicdevice'; Dotted: 'MacOsApi.MusicDevice'),
     (Plain: 'my4_sys'; Dotted: 'Api.My4_sys'),
+    (Plain: 'mysql267dyn'; Dotted: 'Api.Mysql267dyn'),
     (Plain: 'mysql3'; Dotted: 'Api.Mysql3'),
     (Plain: 'mysql3_com'; Dotted: 'Api.Mysql3_com'),
     (Plain: 'mysql3_comdyn'; Dotted: 'Api.Mysql3_comdyn'),
@@ -1653,6 +1659,10 @@ const
     (Plain: 'mysql57dyn'; Dotted: 'Api.Mysql57dyn'),
     (Plain: 'mysql80conn'; Dotted: 'Data.SqlDb.Mysql80'),
     (Plain: 'mysql80dyn'; Dotted: 'Api.Mysql80dyn'),
+    (Plain: 'mysql81dyn'; Dotted: 'Api.Mysql81dyn'),
+    (Plain: 'mysql83dyn'; Dotted: 'Api.Mysql83dyn'),
+    (Plain: 'mysql84dyn'; Dotted: 'Api.Mysql84dyn'),
+    (Plain: 'mysql90dyn'; Dotted: 'Api.Mysql90dyn'),
     (Plain: 'mysticview'; Dotted: 'Amiga.Other.Mysticview'),
     (Plain: 'navigation'; Dotted: 'MacOsApi.Navigation'),
     (Plain: 'nb30'; Dotted: 'WinApi.Nb30'),

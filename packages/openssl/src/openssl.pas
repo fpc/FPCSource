@@ -1191,6 +1191,7 @@ var
   function SslPending(ssl: PSSL):cInt;
   function SslGetVersion(ssl: PSSL):AnsiString;
   function SslGetPeerCertificate(ssl: PSSL):PX509;
+  // Sets the verification mode of ctx and the callback arg2 (nil for the default verification)
   procedure SslCtxSetVerify(ctx: PSSL_CTX; mode: cInt; arg2: TSSLCTXVerifyCallback);
   { ALPN (RFC 7301) — Assigned-guarded public wrappers (older libssl may lack these) }
   function  SslCtxSetAlpnProtos(ctx: PSSL_CTX; protos: PByte; protos_len: cuint): cint;
@@ -1225,6 +1226,7 @@ var
   function X509CheckIpAsc(x: PX509; const address: AnsiString; flags: cuInt): cInt;
   function X509GetSubjectName(a: PX509):PX509_NAME;
   function X509GetIssuerName(a: PX509):PX509_NAME;
+  // Hash of name x as used for the file names in a CA directory; 0 on error
   function X509NameHash(x: PX509_NAME):cuLong;
 //  function SslX509Digest(data: PX509; _type: PEVP_MD; md: PAnsiChar; len: PcInt):cInt;
   function X509Digest(data: PX509; _type: PEVP_MD; md: AnsiString; var len: cInt):cInt;
@@ -1271,6 +1273,7 @@ var
   function i2aAsn1Integer(bp: PBIO; a: PASN1_INTEGER): cInt;
   function i2dX509bio(b: PBIO; x: PX509): cInt;
   function i2dPrivateKeyBio(b: PBIO; pkey: PEVP_PKEY): cInt;
+  // Certificate read in DER format from b; nil on error. Pass nil for x to get a new certificate object.
   function d2iX509bio(b:PBIO; x:PX509):  PX509;
   function PEMReadBioX509(b:PBIO; x:PSslPtr; callback:PFunction; cb_arg: SslPtr): PX509;
   procedure SkX509PopFree(st: SslPtr);
@@ -1393,6 +1396,10 @@ var
   function EVP_PKEY_keygen_init(ctx: PEVP_PKEY_CTX): cint;
   function EVP_PKEY_CTX_ctrl(ctx: PEVP_PKEY_CTX; keytype, optype, cmd, p1: cint; p2: Pointer): cint;
   function EVP_PKEY_keygen(ctx: PEVP_PKEY_CTX; var ppkey: PEVP_PKEY): cint;
+  // Loads provider name (OpenSSL 3), keeping the default providers when retain_fallbacks is 1; nil on failure
+  function OSSL_PROVIDER_try_load(libctx: POSSL_LIB_CTX; const name: PAnsiChar; retain_fallbacks: cint): Pointer;
+  // Unloads a provider loaded with OSSL_PROVIDER_try_load; 1 on success
+  function OSSL_PROVIDER_unload(prov: Pointer): cint;
   function EVP_PKEY_CTX_new_from_name(libctx: POSSL_LIB_CTX; const name: PAnsiChar; const propquery: PAnsiChar): PEVP_PKEY_CTX;
   function EVP_PKEY_CTX_new_from_pkey(libctx: POSSL_LIB_CTX; const pkey: PEVP_PKEY; const propquery: PAnsiChar): PEVP_PKEY_CTX;
   function EVP_VerifyFinal(ctx: pEVP_MD_CTX; sigbuf: pointer;
@@ -1620,7 +1627,15 @@ const
   function X509_add_ext(x:PX509; ex:PX509_EXTENSION; loc:cint):cint;
   procedure X509_EXTENSION_free(ex:PX509_EXTENSION);
 
+var
+  // Lowest accepted library version, as OPENSSL_VERSION_NUMBER (default 1.1.1); 0 accepts any version
+  MinOpenSSLVersion: culong = $10101000;
+  // Why the last library pair tried by InitSSLInterface was rejected; empty when a library was loaded
+  OpenSSLLoadError: AnsiString;
+
 function IsSSLloaded: Boolean;
+// Loads the libraries and entry points. A library pair is only used when the core TLS functions exist and its
+// version is at least MinOpenSSLVersion; otherwise the next candidate name is tried.
 function InitSSLInterface(Const aSSLName, acryptoName : AnsiString) : Boolean; overload;
 function InitSSLInterface: Boolean; overload;
 function DestroySSLInterface: Boolean;
@@ -1774,7 +1789,7 @@ type
   TSslPending = function(ssl: PSSL):cInt; cdecl;
   TSslGetVersion = function(ssl: PSSL):PAnsiChar; cdecl;
   TSslGetPeerCertificate = function(ssl: PSSL):PX509; cdecl;
-  TSslCtxSetVerify = procedure(ctx: PSSL_CTX; mode: cInt; arg2: SslPtr); cdecl;
+  TSslCtxSetVerify = procedure(ctx: PSSL_CTX; mode: cInt; arg2: TSSLCTXVerifyCallback); cdecl;
   { ALPN (RFC 7301) — Assigned-guarded; older libssl may lack these }
   TSslCtxSetAlpnProtos   = function(ctx: PSSL_CTX; protos: PByte; protos_len: cuint): cint; cdecl;
   TSslCtxSetAlpnSelectCb = procedure(ctx: PSSL_CTX; cb: Pointer; arg: Pointer); cdecl;
@@ -1804,6 +1819,7 @@ type
   TX509GetSubjectName = function(a: PX509):PX509_NAME; cdecl;
   TX509GetIssuerName = function(a: PX509):PX509_NAME; cdecl;
   TX509NameHash = function(x: PX509_NAME):cuLong; cdecl;
+  TX509NameHashEx = function(x: PX509_NAME; libctx: Pointer; propq: PAnsiChar; ok: PcInt):cuLong; cdecl;
   TX509Digest = function(data: PX509; _type: PEVP_MD; md: PAnsiChar; len: PcInt):cInt; cdecl;
   TX509print = function(b: PBIO; a: PX509): cInt; cdecl;
   TX509SetVersion = function(x: PX509; version: cInt): cInt; cdecl;
@@ -1849,7 +1865,7 @@ type
   TAsn1IntegerGet = function(a: PASN1_INTEGER): clong; cdecl;
   Ti2aAsn1Integer = function(bp: PBIO; a: PASN1_INTEGER): cInt; cdecl;
   Ti2dX509bio = function(b: PBIO; x: PX509): cInt; cdecl;
-  Td2iX509bio = function(b:PBIO;  x:PX509):   PX509; cdecl;
+  Td2iX509bio = function(b:PBIO;  x:PPX509):   PX509; cdecl;
   TPEMReadBioX509 = function(b:PBIO; x:PSslPtr; callback:PFunction; cb_arg:SslPtr): PX509; cdecl;
   TSkX509PopFree = procedure(st: PSslPtr; func: TX509Free); cdecl;
   Ti2dPrivateKeyBio= function(b: PBIO; pkey: PEVP_PKEY): cInt; cdecl;
@@ -1955,6 +1971,8 @@ type
   TEVP_PKEY_keygen_init = function(ctx: PEVP_PKEY_CTX): cint; cdecl;
   TEVP_PKEY_CTX_ctrl = function(ctx: PEVP_PKEY_CTX; keytype, optype, cmd, p1: cint; p2: Pointer): cint; cdecl;
   TEVP_PKEY_keygen = function(ctx: PEVP_PKEY_CTX; ppkey: PPEVP_PKEY): cint; cdecl;
+  TOSSL_PROVIDER_try_load = function(libctx: POSSL_LIB_CTX; const name: PAnsiChar; retain_fallbacks: cint): Pointer; cdecl;
+  TOSSL_PROVIDER_unload = function(prov: Pointer): cint; cdecl;
   TEVP_PKEY_CTX_new_from_name = function(libctx: POSSL_LIB_CTX; const name: PAnsiChar; const propquery: PAnsiChar): PEVP_PKEY_CTX; cdecl;
   TEVP_PKEY_CTX_new_from_pkey = function(libctx: POSSL_LIB_CTX; const pkey: PEVP_PKEY; const propquery: PAnsiChar): PEVP_PKEY_CTX; cdecl;
   TEVP_VerifyFinal = function(ctx: pEVP_MD_CTX; sigbuf: pointer;
@@ -2106,6 +2124,7 @@ var
   _X509GetSubjectName: TX509GetSubjectName = nil;
   _X509GetIssuerName: TX509GetIssuerName = nil;
   _X509NameHash: TX509NameHash = nil;
+  _X509NameHashEx: TX509NameHashEx = nil;
   _X509Digest: TX509Digest = nil;
   _X509print: TX509print = nil;
   _X509SetVersion: TX509SetVersion = nil;
@@ -2271,6 +2290,8 @@ var
   _EVP_PKEY_keygen_init: TEVP_PKEY_keygen_init = nil;
   _EVP_PKEY_CTX_ctrl: TEVP_PKEY_CTX_ctrl = nil;
   _EVP_PKEY_keygen: TEVP_PKEY_keygen = nil;
+  _OSSL_PROVIDER_try_load: TOSSL_PROVIDER_try_load = nil;
+  _OSSL_PROVIDER_unload: TOSSL_PROVIDER_unload = nil;
   _EVP_PKEY_CTX_new_from_name: TEVP_PKEY_CTX_new_from_name = nil;
   _EVP_PKEY_CTX_new_from_pkey: TEVP_PKEY_CTX_new_from_pkey = nil;
   _EVP_PKEY_set1_EC_KEY: TEVP_PKEY_set1_EC_KEY = nil;
@@ -2909,7 +2930,7 @@ end;
 procedure SslCtxSetVerify(ctx: PSSL_CTX; mode: cInt; arg2: TSSLCTXVerifyCallback);
 begin
   if InitSSLInterface and Assigned(_SslCtxSetVerify) then
-    _SslCtxSetVerify(ctx, mode, @arg2);
+    _SslCtxSetVerify(ctx, mode, arg2);
 end;
 
 function SslCtxSetAlpnProtos(ctx: PSSL_CTX; protos: PByte; protos_len: cuint): cint;
@@ -3126,10 +3147,13 @@ end;
 
 function X509NameHash(x: PX509_NAME):cuLong;
 begin
-  if InitSSLInterface and Assigned(_X509NameHash) then
+  Result := 0;
+  if not InitSSLInterface then
+    Exit;
+  if Assigned(_X509NameHash) then
     Result := _X509NameHash(x)
-  else
-    Result := 0;
+  else if Assigned(_X509NameHashEx) then
+    Result := _X509NameHashEx(x, nil, nil, nil);
 end;
 
 function X509Digest(data: PX509; _type: PEVP_MD; md: AnsiString; var len: cInt):cInt;
@@ -3488,7 +3512,12 @@ end;
 function d2iX509bio(b:PBIO; x:PX509):  PX509;
 begin
   if InitSSLInterface and Assigned(_d2iX509bio) then
-    Result := _d2iX509bio(x,b)
+    begin
+    if x=nil then
+      Result := _d2iX509bio(b,nil)
+    else
+      Result := _d2iX509bio(b,@x);
+    end
   else
     Result := nil;
 end;
@@ -4202,6 +4231,22 @@ begin
     Result := _EVP_PKEY_keygen(ctx, @ppkey)
   else
     Result := -2;
+end;
+
+function OSSL_PROVIDER_try_load(libctx: POSSL_LIB_CTX; const name: PAnsiChar; retain_fallbacks: cint): Pointer;
+begin
+  if InitSSLInterface and Assigned(_OSSL_PROVIDER_try_load) then
+    Result := _OSSL_PROVIDER_try_load(libctx, name, retain_fallbacks)
+  else
+    Result := nil;
+end;
+
+function OSSL_PROVIDER_unload(prov: Pointer): cint;
+begin
+  if InitSSLInterface and Assigned(_OSSL_PROVIDER_unload) then
+    Result := _OSSL_PROVIDER_unload(prov)
+  else
+    Result := 0;
 end;
 
 function EVP_PKEY_CTX_new_from_name(libctx: POSSL_LIB_CTX; const name: PAnsiChar; const propquery: PAnsiChar): PEVP_PKEY_CTX;
@@ -5751,6 +5796,8 @@ begin
   _X509GetSubjectName := GetProcAddr(SSLUtilHandle, 'X509_get_subject_name');
   _X509GetIssuerName := GetProcAddr(SSLUtilHandle, 'X509_get_issuer_name');
   _X509NameHash := GetProcAddr(SSLUtilHandle, 'X509_NAME_hash');
+  if not Assigned(_X509NameHash) then
+    _X509NameHashEx := GetProcAddr(SSLUtilHandle, 'X509_NAME_hash_ex');
   _X509Digest := GetProcAddr(SSLUtilHandle, 'X509_digest');
   _X509print := GetProcAddr(SSLUtilHandle, 'X509_print');
   _X509SetVersion := GetProcAddr(SSLUtilHandle, 'X509_set_version');
@@ -5912,6 +5959,8 @@ begin
   _EVP_DigestFinal := GetProcAddr(SSLUtilHandle, 'EVP_DigestFinal');
   _EVP_SignFinal := GetProcAddr(SSLUtilHandle, 'EVP_SignFinal');
   _EVP_PKEY_size := GetProcAddr(SSLUtilHandle,'EVP_PKEY_size');
+  if not Assigned(_EVP_PKEY_size) then
+    _EVP_PKEY_size := GetProcAddr(SSLUtilHandle,'EVP_PKEY_get_size');
   _EVP_PKEY_free := GetProcAddr(SSLUtilHandle,'EVP_PKEY_free');
   _EVP_PKEY_encrypt_init_ex := GetProcAddr(SSLUtilHandle,'EVP_PKEY_encrypt_init_ex');
   _EVP_PKEY_encrypt := GetProcAddr(SSLUtilHandle,'EVP_PKEY_encrypt');
@@ -5921,6 +5970,8 @@ begin
   _EVP_PKEY_keygen_init := GetProcAddr(SSLUtilHandle,'EVP_PKEY_keygen_init');
   _EVP_PKEY_CTX_ctrl := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_ctrl');
   _EVP_PKEY_keygen := GetProcAddr(SSLUtilHandle,'EVP_PKEY_keygen');
+  _OSSL_PROVIDER_try_load := GetProcAddr(SSLUtilHandle,'OSSL_PROVIDER_try_load');
+  _OSSL_PROVIDER_unload := GetProcAddr(SSLUtilHandle,'OSSL_PROVIDER_unload');
   _EVP_PKEY_CTX_new_from_name := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_new_from_name');
   _EVP_PKEY_CTX_new_from_pkey := GetProcAddr(SSLUtilHandle,'EVP_PKEY_CTX_new_from_pkey');
   _EVP_VerifyFinal := GetProcAddr(SSLUtilHandle,'EVP_VerifyFinal');
@@ -6277,6 +6328,7 @@ begin
   _X509GetSubjectName := nil;
   _X509GetIssuerName := nil;
   _X509NameHash := nil;
+  _X509NameHashEx := nil;
   _X509Digest := nil;
   _X509print := nil;
   _X509SetVersion := nil;
@@ -6408,6 +6460,8 @@ begin
       _EVP_PKEY_keygen_init := nil;
       _EVP_PKEY_CTX_ctrl := nil;
       _EVP_PKEY_keygen := nil;
+      _OSSL_PROVIDER_try_load := nil;
+      _OSSL_PROVIDER_unload := nil;
       _EVP_PKEY_CTX_new_from_name := nil;
       _EVP_PKEY_CTX_new_from_pkey := nil;
       _EVP_VerifyFinal := nil;
@@ -6511,6 +6565,42 @@ begin
   end;
 end;
 
+// Empty when the loaded library pair has the core TLS functions and a version of at least MinOpenSSLVersion,
+// otherwise the reason it cannot be used
+function CheckLibPair(const SSL_DLL_Name: AnsiString): AnsiString;
+
+const
+  CoreSSL: array[0..6] of AnsiString = ('SSL_CTX_new', 'SSL_new', 'SSL_connect', 'SSL_accept', 'SSL_read',
+                                        'SSL_write', 'SSL_free');
+
+type
+  TVersionNum = function: culong; cdecl;
+
+var
+  I: Integer;
+  lVersionNum: TVersionNum;
+  lVersion: culong;
+
+begin
+  Result := '';
+  for I := Low(CoreSSL) to High(CoreSSL) do
+    if GetProcAddress(SSLLibHandle, PAnsiChar(CoreSSL[I])) = nil then
+      Exit(SSL_DLL_Name + ' has no ' + CoreSSL[I]);
+  if GetProcAddress(SSLUtilHandle, 'ERR_get_error') = nil then
+    Exit(SSL_DLL_Name + ': the crypto library has no ERR_get_error');
+  if MinOpenSSLVersion = 0 then
+    Exit;
+  lVersionNum := TVersionNum(GetProcAddress(SSLUtilHandle, 'OpenSSL_version_num'));
+  if not Assigned(lVersionNum) then
+    lVersionNum := TVersionNum(GetProcAddress(SSLUtilHandle, 'SSLeay'));
+  if Assigned(lVersionNum) then
+    lVersion := lVersionNum()
+  else
+    lVersion := 0;
+  if lVersion < MinOpenSSLVersion then
+    Result := Format('%s has version $%.8x, below MinOpenSSLVersion $%.8x', [SSL_DLL_Name, lVersion, MinOpenSSLVersion]);
+end;
+
 function TryLoadLibPair(const SSL_DLL_Name, Crypto_DLL_Name: AnsiString):boolean;
 begin
   Assert((SSLUtilHandle = 0) and (SSLLibHandle = 0),
@@ -6521,6 +6611,11 @@ begin
     SSLLibHandle := LoadLibrary(SSL_DLL_Name);
 
   Result := (SSLUtilHandle <> 0) and (SSLLibHandle <> 0);
+  if Result then
+    begin
+    OpenSSLLoadError := CheckLibPair(SSL_DLL_Name);
+    Result := OpenSSLLoadError = '';
+    end;
   if not Result then UnloadLibraries;
 end;
 
@@ -6614,9 +6709,12 @@ begin
   try
     if SSLloaded then
       Exit(True);
+    OpenSSLLoadError:='';
     Result:=LoadLibraries(aSSLName,aCryptoName);
     if Not Result then
       begin
+      if OpenSSLLoadError='' then
+        OpenSSLLoadError:='No OpenSSL library found';
       UnloadLibraries;
       Exit;
       end;

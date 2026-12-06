@@ -44,7 +44,8 @@ uses
   utcEventLog,
   utcCustApp,
   utcFPTimer,
-  utcGetText
+  utcGetText,
+  utcSingleInstance
   ;
 
 var
@@ -89,6 +90,7 @@ begin
   utcCustApp.RegisterTests;
   utcFPTimer.RegisterTests;
   utcGetText.RegisterTests;
+  utcSingleInstance.RegisterTests;
   RunAllSysTests;
 end.
 

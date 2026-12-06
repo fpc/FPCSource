@@ -54,7 +54,7 @@
 #
 # General
 #
-# 01033 is the last used one
+# 01034 is the last used one
 #
 # BeginOfTeX
 % \section{General compiler messages}
@@ -164,6 +164,8 @@ general_t_objectpath_local=01033_T_$1: Using local object path: $2
 % When the \var{-vt} switch is used, this line tells you where the compiler
 % looks for object files you link in (files used in \var{\{\$L xxx\}} statements).
 % You can set this path with the \var{\{\$OBJECTPATH xxx\}} directive.
+general_i_optimization=01034_I_Optimization:
+% Prefix for optimization remarks.
 % \end{description}
 #
 # Scanner
@@ -2726,7 +2728,7 @@ cg_e_intrinsic_not_supported_by_instruction_set=06064_E_Intrinsic not supported 
 #
 # Assembler reader
 #
-# 07147 is the last used one
+# 07148 is the last used one
 #
 asmr_d_start_reading=07000_DL_Starting $1 styled assembler parsing
 % This informs you that an assembler block is being parsed
@@ -3072,6 +3074,9 @@ asmr_e_unknown_field=07145_E_Unknown field identifier
 % The internal assembler read cannot find the passed field identifier.
 asmr_e_not_supported_combination_attsuffix_memrefsize_type=07146_E_Not supported combination opcode: $1 - att-suffix-type {$2} and memrefsize-type {$3}
 asmr_e_a64_regset_too_large=07147_E_Too many registers in register set.
+asmr_e_broadcast_not_supported=07148_E_Instruction "$1" does not support broadcasting
+% A broadcast specifier like \var{1to16} was used with a memory operand of an instruction
+% which has no form with a broadcast memory operand.
 #
 # Assembler/binary writers
 #
@@ -3950,6 +3955,27 @@ package_u_ppl_filename=13029_U_PPL filename $1
 % \end{description}
 # EndOfTeX
 
+#
+# Optimization remarks
+#
+# 14001 is the last used one
+#
+# BeginOfTeX
+% \section{Optimization remarks}
+% This section lists the remarks the compiler prints about optimizations it
+% applied when the \var{-vo} switch is used. They do not indicate a problem,
+% they help to find out whether and where an optimization is applied.
+% \begin{description}
+opt_r_folded_int_add_sub_consts=14000_R_Folded the constants of nested integer additions/subtractions
+% An expression like \var{(x+c1)-c2} with integer constants \var{c1} and \var{c2}
+% was simplified into \var{x+c} or \var{x}. This is only done if overflow checking
+% is off.
+opt_r_removed_int_conv=14001_R_Removed integer type conversion to $1 and back to $2
+% A conversion of an integer to a larger or equally sized integer type and back
+% to the original type, e.g. \var{longint(int64(l))}, was removed.
+% \end{description}
+# EndOfTeX
+
 
 #
 # Logo (option -l)
@@ -4511,7 +4537,7 @@ W*2Twasip2_The WebAssembly System Interface Preview 2 (WASI 0.2) (experimental)
 **2*_l : Show line numbers
 **2*_m<x>,<y> : Do not show messages numbered <x> and <y>
 **2*_n : Show notes
-#**2*_o : Not used yet
+**2*_o : Show optimization remarks
 **2*_p : Write tree.log with parse tree
 **2*_q : Show message numbers
 **2*_r : Rhide/GCC compatibility mode

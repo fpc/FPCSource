@@ -3,7 +3,7 @@
 #
 
 [target]
-programs=testdb4 mysqls testdb3 testdb5
+programs=testdb4 mysqls testdb3 testdb5 testdb8 testdb9 testdb26
 
 [require]
 packages=mysql

@@ -42,9 +42,9 @@ type
 implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
-uses UnixApi.Types, UnixApi.Base, UnixApi.Unix;
+uses System.SysUtils, UnixApi.Types, UnixApi.Base, UnixApi.Unix;
 {$ELSE FPC_DOTTEDUNITS}
-uses unixtype, baseunix, Unix;
+uses SysUtils, unixtype, baseunix, Unix;
 {$ENDIF FPC_DOTTEDUNITS}
 
 const
@@ -200,11 +200,10 @@ begin
 end;
 
 function asyncGetTicks: Int64; cdecl;
-var
-  Time: TimeVal;
 begin
-  fpGetTimeOfDay(@time,nil);
-  Result := Int64(Time.tv_Sec) * 1000 + Int64(Time.tv_USec div 1000);
+  { GetTickCount64 uses the monotonic clock where available, so the timers
+    do not depend on changes of the system time }
+  Result := Int64(GetTickCount64);
 end;
 
 

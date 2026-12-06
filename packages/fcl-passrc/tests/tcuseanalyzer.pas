@@ -78,6 +78,7 @@ type
     procedure TestM_TryExceptExpr;
     procedure TestM_ResourceString;
     procedure TestM_Record;
+    procedure TestM_RecordMethodFieldOperand;
     procedure TestM_RecordComposition;
     procedure TestM_RecordGeneric;
     procedure TestM_PointerTyped_Record;
@@ -153,6 +154,7 @@ type
     procedure TestM_Hint_FunctionResultRecord;
     procedure TestM_Hint_FunctionResultRecordEmpty;
     procedure TestM_Hint_FunctionResultPassRecordElement;
+    procedure TestM_Hint_RecordConstNestedField;
     procedure TestM_Hint_FunctionResultAssembler;
     procedure TestM_Hint_FunctionResultExit;
     procedure TestM_Hint_AbsoluteVar;
@@ -1026,7 +1028,7 @@ begin
   '  {#integer_used}integer = longint;',
   '  {#trec_used}TRec = record',
   '    {#a_used}a: integer;',
-  '    {#b_notused}b: integer;',
+  '    {#b_used}b: integer;',
   '    {#c_used}c: integer;',
   '  end;',
   'var',
@@ -1041,6 +1043,28 @@ begin
   'end;',
   'begin',
   '  DoIt;']);
+  AnalyzeProgram;
+end;
+
+procedure TTestUseAnalyzer.TestM_RecordMethodFieldOperand;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch advancedrecords}',
+  'type',
+  '  {#trec_used}TRec = record',
+  '    {#f_used}f: boolean;',
+  '    {#g_used}g: boolean;',
+  '    function {#both_used}Both: boolean;',
+  '  end;',
+  'function TRec.Both: boolean;',
+  'begin',
+  '  Result := not f and g;',
+  'end;',
+  'var',
+  '  {#r_used}r: TRec;',
+  'begin',
+  '  r.Both;']);
   AnalyzeProgram;
 end;
 
@@ -1084,7 +1108,7 @@ begin
   '  {#number_used}number = word;',
   '  generic {#trec_used}TRec<{#trec_t_notused}T> = record',
   '    {#a_used}a: integer;',
-  '    {#b_notused}b: integer;',
+  '    {#b_used}b: integer;',
   '    {#c_used}c: T;',
   '  end;',
   'var',
@@ -2693,6 +2717,29 @@ begin
   Add('  Point();');
   AnalyzeProgram;
   CheckUseAnalyzerHint(mtHint,nPAFieldNotUsed,'Field "Y" not used');
+  CheckUseAnalyzerUnexpectedHints;
+end;
+
+procedure TTestUseAnalyzer.TestM_Hint_RecordConstNestedField;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  {#tinner_used}TInner = record',
+  '    {#a_used}a: longint;',
+  '  end;',
+  '  {#touter_used}TOuter = record',
+  '    {#b_used}b: TInner;',
+  '  end;',
+  'const',
+  '  k: TOuter = (b: (a: 1));',
+  'var',
+  '  r: TOuter;',
+  'begin',
+  '  r:=k;']);
+  AnalyzeProgram;
+  CheckUseAnalyzerHint(mtHint,nPALocalVariableIsAssignedButNeverUsed,
+    'Local variable "r" is assigned but never used');
   CheckUseAnalyzerUnexpectedHints;
 end;
 

@@ -116,6 +116,32 @@ EXPECTMSGS.........A comma separated list of message IDs (see -vq) which the
                    compiler is expected to print during execution. If at least
                    one is not printed then this is considered an error.
                    Note: implicitly adds the -vq option for compilation.
+SCANMESSAGES.......A comma separated list of message IDs (see -vq) which are
+                   checked against message markers in the source of the test.
+                   A message marker is a comment of the form
+                     { @msg=<id>[,<id>...] }
+                   anywhere on a source line, it means that the compiler must
+                   print each of the given messages for this line. All IDs
+                   used in markers must be listed in SCANMESSAGES. The test
+                   fails if
+                     - there is no message with the given ID for a marker on
+                       its line or
+                     - a message with an ID listed in SCANMESSAGES is printed
+                       for a line of the test source without a marker for
+                       this ID (so leaving out a marker checks that a message
+                       is not printed).
+                   Messages for other files than the test source (units,
+                   include files) are ignored. Printing a message several
+                   times for the same line is fine. The messages must be
+                   enabled by the needed verbosity in OPT, e.g. -vn for notes
+                   or -vo for optimization remarks.
+                   Example:
+                     { %OPT=-vn }
+                     { %SCANMESSAGES=5025 }
+                     ...
+                     var
+                       unused : longint;  { @msg=5025 }
+                   Note: implicitly adds the -vq option for compilation.
 QUICKTEST..........If set, only tests without package dependencies are executed
 WPOPARAS...........Parameters to be added after -OW/-Ow to perform whole
                    program optimization tests

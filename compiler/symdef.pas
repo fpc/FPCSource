@@ -67,8 +67,9 @@ interface
           typesymderef    : tderef;
           typeconstr      : tdef;
           typeconstrderef : tderef;
-          { these two are not stored in PPU }
+          { stored in the PPU, so that the module of a specialization can copy the call of its generic's attribute }
           constructorcall : tnode;
+          { not stored in the PPU }
           constructorpd   : tdef;
           paras           : array of tnode;
           constructor ppuload(ppufile:tcompilerppufile);
@@ -3449,6 +3450,7 @@ implementation
       begin
         for i:=0 to high(paras) do
           paras[i]:=ppuloadnodetree(ppufile);
+        constructorcall:=ppuloadnodetree(ppufile);
       end;
 
 
@@ -3458,6 +3460,7 @@ implementation
       begin
         for i:=0 to high(paras) do
           ppuwritenodetree(ppufile,paras[i]);
+        ppuwritenodetree(ppufile,constructorcall);
       end;
 
 
@@ -3482,6 +3485,8 @@ implementation
         typeconstrderef.build(typeconstr);
         for i:=0 to high(paras) do
           paras[i].buildderefimpl;
+        if assigned(constructorcall) then
+          constructorcall.buildderefimpl;
       end;
 
 
@@ -3493,6 +3498,8 @@ implementation
         typeconstr:=tdef(typeconstrderef.resolve);
         for i:=0 to high(paras) do
           paras[i].derefimpl;
+        if assigned(constructorcall) then
+          constructorcall.derefimpl;
       end;
 
 

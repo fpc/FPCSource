@@ -86,8 +86,9 @@ The units are listed from the bottom to the top. A unit uses only units that are
 | `FpQuic.Packets` | Reads and writes the **header** of a packet: its type, its connection IDs and its packet number. |
 | `FpQuic.TransportParams` | Both sides send their limits during the handshake, for example "you may open 100 streams". These limits are called **transport parameters**. |
 | `FpQuic.Crypto` | Makes encryption keys from secrets (HKDF). Encrypts and decrypts packets (`TQuicKeys`). Hides the packet number (header protection). |
-| `FpQuic.TLS` | Two interfaces: `IQuicTLS` (the TLS handshake) and `IQuicTLSEvents` (what the TLS handshake reports back). |
-| `FpQuic.OpenSSL` | Implements the TLS interface and the ciphers with OpenSSL 3.5. Loads OpenSSL (`QuicInitOpenSSL`). Holds the TLS settings (`TQuicTLSConfig`). |
+| `FpQuic.TLS` | Two interfaces: `IQuicTLS` (the TLS handshake) and `IQuicTLSEvents` (what the TLS handshake reports back). Holds the TLS settings (`TQuicTLSConfig`) and the list of TLS backends: a program selects OpenSSL or GnuTLS by using `FpQuic.OpenSSL` or `FpQuic.GnuTLS`. |
+| `FpQuic.OpenSSL` | Implements the TLS interface and the ciphers with OpenSSL 3.5. Loads OpenSSL (`QuicInitOpenSSL`). |
+| `FpQuic.GnuTLS` | Implements the TLS interface and the ciphers with GnuTLS 3.7 (0-RTT from GnuTLS 3.7.2). Loads GnuTLS (`QuicInitGnuTLS`). |
 | `FpQuic.Streams` | One stream (`TQuicStream`): data to send, data received, and flow control. Received data can arrive in the wrong order; `TQuicReassembly` puts it back in order. `TQuicStreamMap` holds all streams of one connection. |
 | `FpQuic.Recovery` | Finds lost packets (`TQuicLossDetector`), measures the round-trip time (`TQuicRttEstimator`), builds acknowledgements (`TQuicAckTracker`) and controls congestion (`TQuicNewReno`). |
 | `FpQuic.Connection` | `TQuicConnection`: the protocol. See section 2. |

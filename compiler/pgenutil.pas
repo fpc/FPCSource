@@ -2261,6 +2261,14 @@ uses
                         consume(_SEMICOLON);
                     end;
                 end;
+                { as in Delphi, the attributes written on a generic type's declaration are
+                  each specialization's; they go to the final def, so after a method
+                  reference has become an interface, and a specialization that is itself
+                  generic has no type information }
+                if (genericdef.typ<>procdef) and
+                   (result.typ<>errordef) and
+                   not(df_generic in result.defoptions) then
+                  specialize_rtti_attributes(genericdef,tstoreddef(result));
                 { Consume the remainder of the buffer }
                 while current_scanner.replay_stack_depth>replaydepth do
                   consume(current_scanner.token);

@@ -1,6 +1,6 @@
 {
   This file is part of the Free Component Library.
-  Shared helpers for the fcl-quic tests: OpenSSL loading and the cipher factory.
+  Shared helpers for the fcl-quic tests: loading of the OpenSSL and GnuTLS backends and the cipher factory.
   See the file COPYING.FPC, included in this distribution, for details about the copyright.
 }
 unit utquichelpers;
@@ -10,13 +10,23 @@ unit utquichelpers;
 interface
 
 uses
-  SysUtils, Classes, FpQuic.Crypto, FpQuic.OpenSSL;
+  SysUtils, Classes, FpQuic.Crypto, FpQuic.TLS, FpQuic.OpenSSL, FpQuic.GnuTLS;
 
-// Loads OpenSSL from $QUIC_OPENSSL_DIR (or the default search path) once; raises when it fails.
+// Loads OpenSSL from $QUIC_OPENSSL_DIR (or the default search path) once and makes it the default backend;
+// raises when it fails.
 procedure NeedOpenSSL;
 
+// Loads GnuTLS from $QUIC_GNUTLS_LIB (or the default name) once; raises when it fails or lacks the QUIC API.
+procedure NeedGnuTLS;
+
+// The OpenSSL backend, loaded.
+function OpenSSLBackend: TQuicTLSBackend;
+
+// The GnuTLS backend, loaded.
+function GnuTLSBackend: TQuicTLSBackend;
+
 // Cipher factory shared by all tests.
-function TestCipherFactory: TQuicOpenSSLCipherFactory;
+function TestCipherFactory: IQuicCipherFactory;
 
 // Directory containing the test certificate and key.
 function TestDataDir: String;
@@ -36,8 +46,8 @@ const
 {$ENDIF}
 
 var
-  GFactory: TQuicOpenSSLCipherFactory;
   GLoaded: Boolean;
+  GGnuTLSLoaded: Boolean;
 
 procedure NeedOpenSSL;
 
@@ -55,16 +65,41 @@ begin
     GLoaded:=QuicInitOpenSSL;
   if not GLoaded then
     raise Exception.Create('Cannot load OpenSSL 3.5 or later');
+  QuicSetDefaultTLSBackend('OpenSSL');
 end;
 
 
-function TestCipherFactory: TQuicOpenSSLCipherFactory;
+procedure NeedGnuTLS;
+
+begin
+  if GGnuTLSLoaded then
+    Exit;
+  GGnuTLSLoaded:=QuicInitGnuTLS(GetEnvironmentVariable('QUIC_GNUTLS_LIB'));
+  if not GGnuTLSLoaded then
+    raise Exception.Create('Cannot load GnuTLS 3.7 or later');
+end;
+
+
+function OpenSSLBackend: TQuicTLSBackend;
 
 begin
   NeedOpenSSL;
-  if GFactory=nil then
-    GFactory:=TQuicOpenSSLCipherFactory.Create;
-  Result:=GFactory;
+  Result:=QuicFindTLSBackend('OpenSSL');
+end;
+
+
+function GnuTLSBackend: TQuicTLSBackend;
+
+begin
+  NeedGnuTLS;
+  Result:=QuicFindTLSBackend('GnuTLS');
+end;
+
+
+function TestCipherFactory: IQuicCipherFactory;
+
+begin
+  Result:=OpenSSLBackend.CipherFactory;
 end;
 
 
@@ -91,7 +126,4 @@ begin
   end;
 end;
 
-
-finalization
-  GFactory.Free;
 end.

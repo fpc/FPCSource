@@ -60,9 +60,13 @@ begin
   With Varg do
     if (VType and varArray)=varArray then
       begin
-        Result:=SafeArrayDestroy(VArray);
-        if Result<>VAR_OK then
-          exit;
+        { a reference to an array does not own it: only the reference is cleared }
+        if (VType and varByRef)=0 then
+          begin
+            Result:=SafeArrayDestroy(VArray);
+            if Result<>VAR_OK then
+              exit;
+          end;
       end
     else
       begin
@@ -73,7 +77,7 @@ begin
           varSingle, varDouble, varCurrency, varDate,
 {$endif}
           varError, varBoolean, varByte,VarShortInt,
-          varInt64, VarLongWord,VarQWord:
+          varInt64, VarLongWord,VarQWord,varDecimal:
             ;
           varOleStr:
             WideString(Pointer(VOleStr)):='';
@@ -99,13 +103,13 @@ begin
     exit;
   With VargSrc do
     begin
-    if (VType and varArray) <> 0 then
+    { a reference, to an array too, is copied as the reference }
+    if (VType and varByRef) <> 0 then
+      VArgDest.VPointer:=VPointer
+    else if (VType and varArray) <> 0 then
       Result:=SafeArrayCopy(VArray,VargDest.VArray)
     else
       begin
-      if (VType and varByRef) <> 0 then
-        VArgDest.VPointer:=VPointer
-      else
         case (VType and varTypeMask) of
           varEmpty, varNull:;
           varSmallint, varInteger, varWord,
@@ -113,7 +117,10 @@ begin
           varSingle, varDouble, varCurrency, varDate,
 {$endif}
           varError, varBoolean, varByte,VarShortInt,
-          varInt64, VarLongWord,VarQWord:
+          varInt64, VarLongWord,VarQWord,
+          { a decimal is sixteen bytes: the type's word and the fourteen
+            bytes after it }
+          varDecimal:
             Move(VBytes, VargDest.VBytes, SizeOf(VargDest.VBytes));
           varOleStr:
             CopyAsWideString(VargDest.VOleStr,VOleStr);
@@ -158,6 +165,9 @@ begin
       VarInt64    : VargDest.VInt64:=PInt64(VPointer)^;
       VarLongWord : VargDest.VLongWord:=PCardinal(VPointer)^;
       VarQWord    : VargDest.VQWord:=PQWord(VPointer)^;
+      { the decimal referred to is sixteen bytes: the fourteen after its
+        first word are copied, and the type takes that first word }
+      varDecimal  : Move(PVarData(VPointer)^.VBytes, VargDest.VBytes, SizeOf(VargDest.VBytes));
       varVariant  : Variant(VargDest):=Variant(PVarData(VPointer)^);
       varOleStr   : CopyAsWideString(VargDest.VOleStr,PVarData(VPointer)^.VoleStr);
       varUString  : UnicodeString(VargDest.vustring):=PUnicodeString(VPointer)^;
@@ -206,7 +216,7 @@ begin
           VarInt64    : VargDest.Vint64:=VariantToInt64(Tmp);
           VarLongWord : VargDest.VLongWord:=VariantToCardinal(Tmp);
           VarQWord    : VargDest.VQWord:=VariantToQword(tmp);
-          varUString  : UnicodeString(VargDest.vustring):=UnicodeString(tmp.vustring);
+          varUString  : UnicodeString(VargDest.vustring):=VariantToUnicodeString(Tmp);
        else
           Result:=VAR_BADVARTYPE;
        end;
@@ -263,17 +273,17 @@ begin
   Count:=0;
   If Result<>VAR_OK then
     exit;
-  D:=0;
-  for I:=0 to psa^.DimCount-1 do
+  { Bounds holds the dimensions last first; as in an OLE safe array the
+    first index varies fastest, so the last dimension is the one
+    SafeArrayRedim can grow in place }
+  D:=1;
+  for I:=psa^.DimCount-1 downto 0 do
     begin
       Idx:=Indices^[psa^.DimCount-I-1] - psa^.Bounds[I].LowBound;
       if (Idx<0) or (Idx>=psa^.Bounds[I].ElementCount) then
         Exit(VAR_BADINDEX);
-      if I=0 then
-        Count:=Idx
-      else
-        Inc(Count,Idx*D);
-      Inc(D,psa^.Bounds[I].ElementCount);
+      Inc(Count,Idx*D);
+      D:=D*psa^.Bounds[I].ElementCount;
     end;
   Address:=SafeArrayCalculateElementAddress(psa, Count);
   if LockIt then
@@ -290,6 +300,43 @@ begin
   With psa^ do
    for I:=0 to DimCount - 1 do
      Result:=Result*Bounds[I].ElementCount;
+end;
+
+{ The size in bytes of psa's data when dimension 0 holds aCount elements. False when the
+  element count does not fit an Integer, which SafeArrayElementTotal returns, or the size
+  does not fit a SizeInt }
+Function SafeArrayDataSize(psa: PVarArray; aCount: Longint; out aSize: SizeUInt): Boolean;
+
+var
+  I: Integer;
+  Total: QWord;
+
+begin
+  Result:=False;
+  aSize:=0;
+  With psa^ do
+    begin
+    if DimCount=0 then
+      Total:=1
+    else if aCount<0 then
+      exit
+    else
+      Total:=QWord(aCount);
+    { each product stays below 2^62: both factors are below 2^31 }
+    for I:=1 to DimCount - 1 do
+      begin
+      if (Total>QWord(High(Integer))) or (Bounds[I].ElementCount<0) then
+        exit;
+      Total:=Total*QWord(Bounds[I].ElementCount);
+      end;
+    if (Total>QWord(High(Integer))) or (ElementSize<0) then
+      exit;
+    Total:=Total*QWord(ElementSize);
+    if Total>QWord(High(SizeInt)) then
+      exit;
+    aSize:=SizeUInt(Total);
+    end;
+  Result:=True;
 end;
 
 type
@@ -401,7 +448,7 @@ Const
   psaElementSizes : Array [varEmpty..varQWord] of Byte =
     (0,0,                  // varempty, varnull
      SizeOf(SmallInt),     // varsmallint
-     SizeOf(Integer),      // varinteger
+     SizeOf(LongInt),      // varinteger
      SizeOf(Single),       // varsingle
      SizeOf(Double),       // vardouble
      SizeOf(Currency),     // varcurrency
@@ -409,7 +456,7 @@ Const
      SizeOf(PWideString),  // varolestr
      SizeOf(IInterface),   // vardispatch
      SizeOf(TError),       // varerror
-     SizeOf(Boolean),      // varboolean
+     SizeOf(WordBool),     // varboolean
      SizeOf(TVarData),     // varvariant
      SizeOf(IUnknown),     // varunknown
      0, // Decimal         // vardecimal
@@ -463,12 +510,21 @@ begin
 end;
 
 Function SafeArrayAllocData(psa: PVarArray): HRESULT;stdcall;
+var
+  First: Longint;
+  Size: SizeUInt;
 begin
   try
+    if psa^.DimCount=0 then
+      First:=0
+    else
+      First:=psa^.Bounds[0].ElementCount;
+    if not SafeArrayDataSize(psa,First,Size) then
+      Exit(VAR_OUTOFMEMORY);
     With psa^ do
       begin
-        Data:=GetMem(SafeArrayElementTotal(psa)*ElementSize);
-        fillchar(Data^,SafeArrayElementTotal(psa)*ElementSize,0);
+        Data:=GetMem(Size);
+        fillchar(Data^,Size,0);
       end;
     Result:=VAR_OK;
   except
@@ -534,6 +590,7 @@ var
   vat: TVariantArrayType;
   i, D,j,count : Integer;
   P : Pointer;
+  OldSize, NewSize : SizeUInt;
 
 begin
   Result:=CheckVarArray(psa);
@@ -541,6 +598,8 @@ begin
     exit;
   if (psa^.Flags and ARR_FIXEDSIZE) <> 0 then
     Exit(VAR_INVALIDARG);
+  if not SafeArrayDataSize(psa,NewBound.ElementCount,NewSize) then
+    Exit(VAR_OUTOFMEMORY);
   Result:=SafeArrayLock(psa);
   if Result<>VAR_OK then
     exit;
@@ -565,9 +624,10 @@ begin
             VariantClear(PVarData(P)^);
           end;
         end;
-      ReAllocMem(psa^.Data,(Count+D)*psa^.ElementSize);
+      OldSize:=SizeUInt(Count)*SizeUInt(psa^.ElementSize);
+      ReAllocMem(psa^.Data,NewSize);
       if D>0 then
-        fillchar((PAnsiChar(psa^.Data)+Count*psa^.ElementSize)^,D*psa^.ElementSize,0);
+        fillchar((PAnsiChar(psa^.Data)+OldSize)^,NewSize-OldSize,0);
       end;
     psa^.Bounds[0].ElementCount:=NewBound.ElementCount;
     psa^.Bounds[0].LowBound:=NewBound.LowBound;

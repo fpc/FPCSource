@@ -130,8 +130,58 @@ begin
   lCert:=d2i_X509(nil,@lData,Length(lCertAndKey.Certificate));
   lKey:=X509_get_pubkey(lCert);
   Result:=EVP_PKEY_bits(lKey);
+  Check(EVP_PKEY_size(lKey)=Result div 8,'EVP_PKEY_size of a '+IntToStr(Result)+'-bit key is '+IntToStr(Result div 8)
+        +' (got '+IntToStr(EVP_PKEY_size(lKey))+')');
   EVP_PKEY_free(lKey);
   X509_free(lCert);
+end;
+
+
+// Subject of a certificate generated with host name aHost and common name aCommonName
+function GeneratedSubject(const aHost, aCommonName: String; out aCert: Pointer): String;
+
+var
+  lGen: TOpenSSLX509Certificate;
+  lCertAndKey: TCertAndKey;
+  lData: PByte;
+  lName: AnsiString;
+
+begin
+  lGen:=TOpenSSLX509Certificate.Create;
+  try
+    lGen.HostName:=aHost;
+    lGen.CommonName:=aCommonName;
+    lCertAndKey:=lGen.CreateCertificateAndKey;
+  finally
+    lGen.Free;
+  end;
+  lData:=PByte(lCertAndKey.Certificate);
+  aCert:=d2i_X509(nil,@lData,Length(lCertAndKey.Certificate));
+  lName:=StringOfChar(#0,256);
+  Result:=X509NameOneline(X509GetSubjectName(aCert),lName,Length(lName));
+end;
+
+
+// Checks the subject CN with and without CommonName
+procedure CheckCommonName;
+
+var
+  lCert: Pointer;
+  lSubject: String;
+  lHost: AnsiString;
+
+begin
+  lSubject:=GeneratedSubject('host.test','My Service',lCert);
+  try
+    Check(Pos('CN=My Service',lSubject)>0,'CommonName gives the subject CN ('+lSubject+')');
+    lHost:='host.test';
+    Check(X509_check_host(lCert,PAnsiChar(lHost),Length(lHost),0,nil)=1,'subjectAltName still from HostName');
+  finally
+    X509_free(lCert);
+  end;
+  lSubject:=GeneratedSubject('host.test','',lCert);
+  X509_free(lCert);
+  Check(Pos('CN=host.test',lSubject)>0,'without CommonName the CN is the host name ('+lSubject+')');
 end;
 
 
@@ -250,6 +300,7 @@ begin
   lBits:=GeneratedKeyBits(256);
   Check(lBits=-1,'KeySize 256 raises ESSL (got '+IntToStr(lBits)+')');
   CheckValidity(EncodeDate(2030,6,1)+EncodeTime(12,0,0,0),EncodeDate(2055,1,1)+EncodeTime(8,30,0,0));
+  CheckCommonName;
   Writeln(gFailures,' failure(s)');
   Halt(gFailures);
 end.

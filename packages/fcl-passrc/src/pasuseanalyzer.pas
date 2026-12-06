@@ -1837,6 +1837,7 @@ begin
         end;
       if (Decl is TPasVariable)
           and (El.Parent is TBinaryExpr)
+          and (TBinaryExpr(El.Parent).OpCode=eopSubIdent)
           and (TBinaryExpr(El.Parent).Right=El) then
         begin
         if ((Decl.Parent is TPasRecordType)
@@ -1934,7 +1935,18 @@ begin
   else if C=TRecordValues then
     begin
     for i:=0 to length(TRecordValues(El).Fields)-1 do
+      begin
+      // the record value is used as a whole -> the initialized field is
+      // written and read
+      Left:=TRecordValues(El).Fields[i].NameExp;
+      if (Left<>nil) and (Left.CustomData is TResolvedReference) then
+        begin
+        Decl:=TResolvedReference(Left.CustomData).Declaration;
+        MarkImplScopeRef(Left,Decl,ResolvedToPSRefAccess[rraReadAndAssign]);
+        UseElement(Decl,rraReadAndAssign,false);
+        end;
       UseExpr(TRecordValues(El).Fields[i].ValueExp);
+      end;
     end
   else if C=TInheritedExpr then
     UseInheritedExpr(TInheritedExpr(El))

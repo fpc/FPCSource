@@ -192,8 +192,15 @@ Type
 
   TValidTestStatus = FirstStatus .. LastStatus;
   TCharSet = set of char;
+  TLongintArray = array of longint;
 
   TVerboseLevel=(V_Abort,V_Error,V_Warning,V_Normal,V_Debug,V_SQL);
+
+  { an @msg=<id> marker in the source of a test using %SCANMESSAGES }
+  TMsgMarker = record
+    Line : longint;
+    Id : longint;
+  end;
 
   // This record contains exactly the fields of the database.
 
@@ -236,7 +243,10 @@ Type
     WpoParas      : string;
     WpoPasses     : longint;
     DelFiles      : string;
-    ExpectMsgs    : array of longint;
+    ExpectMsgs    : TLongintArray;
+    { %SCANMESSAGES: not stored in the database yet }
+    ScanMsgs      : TLongintArray;
+    MsgMarkers    : array of TMsgMarker;
     Property NeedCPU : String Read CPU Write CPU;
     Property MinVersion : String Read Version Write Version;
     Property UsesGraph : boolean read Graph Write Graph;

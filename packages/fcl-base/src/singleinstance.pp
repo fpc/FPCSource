@@ -58,7 +58,9 @@ type
     //stop single instance server or client
     procedure Stop; virtual; abstract;
 
-    //check and handle pending messages on server
+    //check and handle all pending messages on server. Call it periodically, at an interval well below
+    //TimeOutMessages: TCustomApplication.Run does this through DoRun, a program with its own event loop
+    //(e.g. a GUI application) calls it from a timer
     procedure ServerCheckMessages; virtual; abstract;
     //post cmd parameters from client to server
     procedure ClientPostParams; virtual; abstract;

@@ -5663,7 +5663,7 @@ begin
         else if (RHS.BaseType=btProc) and (RHS.IdentEl=nil) then
           begin
           // JSValue:=anonymousproc
-          Result:=cExact;
+          Result:=cJSValueConversion;
           end;
         end
       else if RHS.BaseType=btContext then
@@ -11978,8 +11978,8 @@ var
           ArgList.Add(Arg);
           Arg:=nil;
           inc(ArgNo);
-          if ArgNo>length(El.Params) then
-            RaiseInconsistency(20170206180553,El);
+          if ArgNo=length(El.Params) then
+            break;
           end;
         if ArgNo=length(El.Params) then
           break;
@@ -14091,8 +14091,10 @@ begin
   AssignContext:=nil;
   LHS:=nil;
   try
-    if ExprResolved.IdentEl is TPasArgument then
+    if (ExprResolved.IdentEl is TPasArgument)
+        and not ((Expr is TParamsExpr) and (TParamsExpr(Expr).Kind=pekArrayParams)) then
       begin
+      // Note: an element of a var arg, e.g. inc(a[1]), is handled below
       ExprArg:=TPasArgument(ExprResolved.IdentEl);
       if ExprArg.Access in [argVar,argOut] then
         begin
@@ -15045,7 +15047,8 @@ begin
     CodeExpr:=Params[2];
     AContext.Resolver.ComputeElement(CodeExpr,ExprResolved,[rcNoImplicitProc]);
     ArgJS:=nil;
-    if ExprResolved.IdentEl is TPasArgument then
+    if (ExprResolved.IdentEl is TPasArgument)
+        and not ((CodeExpr is TParamsExpr) and (TParamsExpr(CodeExpr).Kind=pekArrayParams)) then
       begin
       ExprArg:=TPasArgument(ExprResolved.IdentEl);
       if ExprArg.Access in [argVar,argOut] then

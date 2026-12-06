@@ -245,16 +245,18 @@ Var
 
 begin
   Buffer[Index] := $80;
-  FillChar(Buffer[Index+1], SizeOf(Buffer)-Index-1, 0);
+  if Index < SizeOf(Buffer)-1 then
+    FillChar(Buffer[Index+1], SizeOf(Buffer)-Index-1, 0);
   if Index >= 112 then
     Compress;
   PQWord(@Buffer[112])^ := 0;
-  PQWord(@Buffer[120])^ := SwapEndian(TotalLength);
+  PQWord(@Buffer[120])^ := SwapEndian(QWord(TotalLength));
   Compress;
   For I:=0 to 7 do
     Context[i] := NtoBE(Context[i]);
 end;
 
+{$push}{$R-}{$Q-}
 procedure TSHA512Base.Compress;
 
 const
@@ -390,6 +392,7 @@ begin
   FillChar(Buffer,Sizeof(Buffer),0);
   {$IFDEF DEBUGSHA} DumpHash;{$ENDIF}
 end;
+{$pop}
 
 
 { ----------------------------------------------------------------------
@@ -650,12 +653,14 @@ begin
       Result := HMAC(@PRK, SizeOf(PRK), @T, SizeOf(T), PByte(Info), System.Length(Info), @Round, SizeOf(Round), T);
     if not Result then
       Exit;
-    Inc(Round);
     Output:=Concat(OutPut,BytesFromVar(@T,SizeOf(T)));
     if Length(Output) >= DesiredLen then
       Break;
+    Inc(Round);
   end;
   SetLength(Output,DesiredLen);
+  FillChar(PRK,SizeOf(PRK),0);
+  FillChar(T,SizeOf(T),0);
 end;
 
 { ----------------------------------------------------------------------
@@ -919,12 +924,14 @@ begin
       Result := HMAC(@PRK, SizeOf(PRK), @T, SizeOf(T), PByte(Info), System.Length(Info), @Round, SizeOf(Round), T);
     if not Result then
       Exit;
-    Inc(Round);
     Output:=Concat(OutPut,BytesFromVar(@T,SizeOf(T)));
     if Length(Output) >= DesiredLen then
       Break;
+    Inc(Round);
   end;
   SetLength(Output,DesiredLen);
+  FillChar(PRK,SizeOf(PRK),0);
+  FillChar(T,SizeOf(T),0);
 end;
 
 

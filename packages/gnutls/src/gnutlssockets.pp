@@ -67,7 +67,9 @@ Type
     // Negotiated ALPN protocol after a completed handshake; '' when none.
     function GetSelectedALPNProtocol: string; override;
     function Shutdown(BiDirectional : Boolean): boolean; override;
+    // Writes Count bytes; -1 with LastError EsockEWOULDBLOCK when Socket.IOTimeout passes without progress
     function Send(Const Buffer; Count: Integer): Integer; override;
+    // Reads up to Count bytes; 0 when the peer closed, -1 with LastError EsockEWOULDBLOCK when Socket.IOTimeout passes without data
     function Recv(Const Buffer; Count: Integer): Integer; override;
     function BytesAvailable: Integer; override;
     // Result of last CheckSSL call.
@@ -341,7 +343,9 @@ begin
   if lValue='' then
     lValue:='BE';
   SetEntry(GNUTLS_OID_X520_COUNTRY_NAME,lValue);
-  lValue:=HostName;
+  lValue:=CommonName;
+  if lValue='' then
+    lValue:=HostName;
   if lValue='' then
     lValue:='localhost';
   SetEntry(GNUTLS_OID_X520_COMMON_NAME,lValue);
@@ -899,6 +903,12 @@ begin
   P:=PByte(@Buffer);
   repeat
     Result:=Check(gnutls_record_send(FSession,P,Count));
+    // On the blocking socket GNUTLS_E_AGAIN means that SO_SNDTIMEO (IOTimeout) passed
+    if (Result=GNUTLS_E_AGAIN) and (Socket.IOTimeout>0) then
+      begin
+      FLastError:=EsockEWOULDBLOCK;
+      Exit(-1);
+      end;
   until (Result <> GNUTLS_E_AGAIN) and (Result <> GNUTLS_E_INTERRUPTED);
   if Result<0 then
     Result:=-1;
@@ -913,6 +923,12 @@ begin
   P:=PByte(@Buffer);
   repeat
     Result:=Check(gnutls_record_recv(FSession,P,Count));
+    // On the blocking socket GNUTLS_E_AGAIN means that SO_RCVTIMEO (IOTimeout) passed
+    if (Result=GNUTLS_E_AGAIN) and (Socket.IOTimeout>0) then
+      begin
+      FLastError:=EsockEWOULDBLOCK;
+      Exit(-1);
+      end;
   until (Result <> GNUTLS_E_AGAIN) and (Result <> GNUTLS_E_INTERRUPTED);
   if Result<0 then
     Result:=-1;

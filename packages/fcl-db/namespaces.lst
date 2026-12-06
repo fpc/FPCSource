@@ -145,3 +145,8 @@ src/sqlite/sqliteds.pas=namespaced/Data.SQLite.Sqliteds.pas
 {i+:src/sqlite/}
 src/sqlite/customsqliteds.pas=namespaced/Data.SQLite.Customsqliteds.pas
 src/sqlite/sqlite3ds.pas=namespaced/Data.SQLite.Sqlite3ds.pas
+src/datadict/fpddscript.pp=namespaced/Data.Dict.Script.pp
+src/datadict/fpddjson.pp=namespaced/Data.Dict.Json.pp
+src/datadict/fpddmigrate.pp=namespaced/Data.Dict.Migrate.pp
+src/datadict/fpddmysqlbase.pp=namespaced/Data.Dict.MysqlBase.pp
+src/datadict/fpddtranslate.pp=namespaced/Data.Dict.Translate.pp

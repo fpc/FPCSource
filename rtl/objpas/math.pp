@@ -60,10 +60,18 @@ interface
 {$ifndef FPUNONE}
 {$IFDEF FPC_DOTTEDUNITS}
     uses
-       System.SysUtils, System.Types;
+       System.BaseMath, System.SysUtils, System.Types;
 {$ELSE FPC_DOTTEDUNITS}
     uses
-       sysutils, types;
+       basemath, sysutils, types;
+{$ENDIF FPC_DOTTEDUNITS}
+
+{ qualifier for identifiers of the basemath unit }
+{$macro on}
+{$IFDEF FPC_DOTTEDUNITS}
+{$define basemathunit:=System.BaseMath}
+{$ELSE FPC_DOTTEDUNITS}
+{$define basemathunit:=basemath}
 {$ENDIF FPC_DOTTEDUNITS}
 
 {$IFDEF FPDOC_MATH}
@@ -980,112 +988,112 @@ generic function RandomFrom<T>(const AValues:array of T):T;
 { cpu specific stuff }
 
 type
-  TFPURoundingMode = system.TFPURoundingMode;
-  TFPUPrecisionMode = system.TFPUPrecisionMode;
-  TFPUException = system.TFPUException;
-  TFPUExceptionMask = system.TFPUExceptionMask;
+  TFPURoundingMode = basemathunit.TFPURoundingMode;
+  TFPUPrecisionMode = basemathunit.TFPUPrecisionMode;
+  TFPUException = basemathunit.TFPUException;
+  TFPUExceptionMask = basemathunit.TFPUExceptionMask;
   // Floating-point exception, Delphi name of TFPUException.
-  TArithmeticException = TFPUException;
+  TArithmeticException = basemathunit.TArithmeticException;
   // Set of floating-point exception flags.
-  TArithmeticExceptions = TFPUExceptionMask;
+  TArithmeticExceptions = basemathunit.TArithmeticExceptions;
   // Set of masked floating-point exceptions.
-  TArithmeticExceptionMask = TFPUExceptionMask;
+  TArithmeticExceptionMask = basemathunit.TArithmeticExceptionMask;
 
 const
-  exAllArithmeticExceptions = [exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision];
+  exAllArithmeticExceptions = basemathunit.exAllArithmeticExceptions;
   // Default flags of ClearExceptions and RaiseExceptions: all pending exceptions.
-  DefaultExceptionFlags = [];
+  DefaultExceptionFlags = basemathunit.DefaultExceptionFlags;
   // Value of DefaultExceptionFlags in Delphi versions before 12.
-  LegacyExceptionFlags = [exInvalidOp, exZeroDivide, exOverflow];
+  LegacyExceptionFlags = basemathunit.LegacyExceptionFlags;
 
-function GetRoundMode: TFPURoundingMode;
-function SetRoundMode(const RoundMode: TFPURoundingMode): TFPURoundingMode;
-function GetPrecisionMode: TFPUPrecisionMode;
-function SetPrecisionMode(const Precision: TFPUPrecisionMode): TFPUPrecisionMode;
-function GetExceptionMask: TFPUExceptionMask;
-function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
+function GetRoundMode: TFPURoundingMode; inline;
+function SetRoundMode(const RoundMode: TFPURoundingMode): TFPURoundingMode; inline;
+function GetPrecisionMode: TFPUPrecisionMode; inline;
+function SetPrecisionMode(const Precision: TFPUPrecisionMode): TFPUPrecisionMode; inline;
+function GetExceptionMask: TFPUExceptionMask; inline;
+function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask; inline;
 { Clear pending floating-point exception flags. With ExceptionFlags=[] all flags are cleared,
   otherwise only the given ones. RaisePending first raises the pending exceptions that are
   not masked. }
 procedure ClearExceptions(RaisePending: Boolean = true; ExceptionFlags: TArithmeticExceptions = DefaultExceptionFlags);
 // Return the cumulative floating-point exception flags.
-function GetExceptions: TArithmeticExceptions;
+function GetExceptions: TArithmeticExceptions; inline;
 // Set the cumulative floating-point exception flags and return the previous ones.
-function SetExceptions(const Exceptions: TArithmeticExceptions): TArithmeticExceptions;
+function SetExceptions(const Exceptions: TArithmeticExceptions): TArithmeticExceptions; inline;
 // Raise the pending unmasked exceptions among ExceptionFlags (all when []) and clear those flags.
 procedure RaiseExceptions(const ExceptionFlags: TArithmeticExceptions = DefaultExceptionFlags);
 
 
 implementation
 
+{ redirections to basemath }
+
+function GetRoundMode: TFPURoundingMode;
+  begin
+    Result:=basemathunit.GetRoundMode;
+  end;
+
+
+function SetRoundMode(const RoundMode: TFPURoundingMode): TFPURoundingMode;
+  begin
+    Result:=basemathunit.SetRoundMode(RoundMode);
+  end;
+
+
+function GetPrecisionMode: TFPUPrecisionMode;
+  begin
+    Result:=basemathunit.GetPrecisionMode;
+  end;
+
+
+function SetPrecisionMode(const Precision: TFPUPrecisionMode): TFPUPrecisionMode;
+  begin
+    Result:=basemathunit.SetPrecisionMode(Precision);
+  end;
+
+
+function GetExceptionMask: TFPUExceptionMask;
+  begin
+    Result:=basemathunit.GetExceptionMask;
+  end;
+
+
+function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
+  begin
+    Result:=basemathunit.SetExceptionMask(Mask);
+  end;
+
+
+{ ClearExceptions and RaiseExceptions are not inlined: they pass their caller as the
+  address of a runtime error }
+procedure ClearExceptions(RaisePending: Boolean; ExceptionFlags: TArithmeticExceptions);
+  begin
+    basemathunit.ClearExceptionsAddrFrame(RaisePending,ExceptionFlags,get_caller_addr(get_frame),get_caller_frame(get_frame));
+  end;
+
+
+function GetExceptions: TArithmeticExceptions;
+  begin
+    Result:=basemathunit.GetExceptions;
+  end;
+
+
+function SetExceptions(const Exceptions: TArithmeticExceptions): TArithmeticExceptions;
+  begin
+    Result:=basemathunit.SetExceptions(Exceptions);
+  end;
+
+
+procedure RaiseExceptions(const ExceptionFlags: TArithmeticExceptions);
+  begin
+    basemathunit.ClearExceptionsAddrFrame(True,ExceptionFlags,get_caller_addr(get_frame),get_caller_frame(get_frame));
+  end;
+
+
 function copysign(x,y: float): float; forward;    { returns abs(x)*sign(y) }
 
 { include cpu specific stuff }
 {$i mathu.inc}
-
-{$ifndef FPC_MATH_HAS_EXCEPTION_FLAGS}
-function GetExceptions: TArithmeticExceptions;
-begin
-  Result:=softfloat_exception_flags;
-end;
-
-
-function SetExceptions(const Exceptions: TArithmeticExceptions): TArithmeticExceptions;
-begin
-  Result:=softfloat_exception_flags;
-  softfloat_exception_flags:=Exceptions;
-end;
-{$endif FPC_MATH_HAS_EXCEPTION_FLAGS}
-
-
-{ Runtime error, passed to ErrorProc first, for an exception of aFlags that is not
-  masked; the error codes are those of float_raise. }
-procedure RaiseUnmaskedExceptions(aFlags: TArithmeticExceptions);
-var
-  lCode: Longint;
-begin
-  aFlags:=aFlags-GetExceptionMask;
-  if exInvalidOp in aFlags then
-    lCode:=207
-  else if exZeroDivide in aFlags then
-    lCode:=208
-  else if exOverflow in aFlags then
-    lCode:=205
-  else if exUnderflow in aFlags then
-    lCode:=206
-  else if exPrecision in aFlags then
-    lCode:=207
-  else if exDenormalized in aFlags then
-    lCode:=216
-  else
-    exit;
-  if Assigned(ErrorProc) then
-    ErrorProc(lCode,get_caller_addr(get_frame),get_caller_frame(get_frame));
-  RunError(lCode);
-end;
-
-
-procedure ClearExceptions(RaisePending: Boolean; ExceptionFlags: TArithmeticExceptions);
-var
-  lPending: TArithmeticExceptions;
-begin
-  if ExceptionFlags=[] then
-    ClearAllExceptions(RaisePending)
-  else
-    begin
-    lPending:=GetExceptions*ExceptionFlags;
-    SetExceptions(GetExceptions-ExceptionFlags);
-    if RaisePending then
-      RaiseUnmaskedExceptions(lPending);
-    end;
-end;
-
-
-procedure RaiseExceptions(const ExceptionFlags: TArithmeticExceptions);
-begin
-  ClearExceptions(True,ExceptionFlags);
-end;
-
 
 function Sign(const AValue: Integer): TValueSign;inline;
 

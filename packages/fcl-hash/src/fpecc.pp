@@ -244,6 +244,7 @@ begin
   end;
 end;
 
+{$push}{$R-}{$Q-}
 // Computes Output = Left + Right, returning carry. Can modify in place
 function vli_add(var Output: TVLI; const Left, Right: TVLI): Int32;
 var
@@ -297,6 +298,7 @@ begin
   if Result.m_low < a.m_low then
     Inc(Result.m_high);
 end;
+{$pop}
 
 procedure vli_mult(out Output: TVLI2; const Left, Right: TVLI);
 var
@@ -527,7 +529,7 @@ begin
         Carry := vli_add(u, u, Modulo);
       vli_rshift1(u);
       if Carry <> 0 then
-        u[NUM_ECC_DIGITS-1] := u[NUM_ECC_DIGITS-1] or $8000000000000000;
+        u[NUM_ECC_DIGITS-1] := u[NUM_ECC_DIGITS-1] or QWord($8000000000000000);
     end else if (b[0] and 1) = 0 then
     begin
       vli_rshift1(b);
@@ -535,7 +537,7 @@ begin
         Carry := vli_add(v, v, Modulo);
       vli_rshift1(v);
       if Carry <> 0 then
-        v[NUM_ECC_DIGITS-1] := v[NUM_ECC_DIGITS-1] or $8000000000000000;
+        v[NUM_ECC_DIGITS-1] := v[NUM_ECC_DIGITS-1] or QWord($8000000000000000);
     end else if Cmp > 0 then
     begin
       vli_sub(a, a, b);
@@ -547,7 +549,7 @@ begin
         Carry := vli_add(u, u, Modulo);
       vli_rshift1(u);
       if Carry <> 0 then
-        u[NUM_ECC_DIGITS-1] := u[NUM_ECC_DIGITS-1] or $8000000000000000;
+        u[NUM_ECC_DIGITS-1] := u[NUM_ECC_DIGITS-1] or QWord($8000000000000000);
     end else
     begin
       vli_sub(b, b, a);
@@ -559,7 +561,7 @@ begin
         Carry := vli_add(v, v, Modulo);
       vli_rshift1(v);
       if Carry > 0 then
-        v[NUM_ECC_DIGITS-1] := v[NUM_ECC_DIGITS-1] or $8000000000000000;
+        v[NUM_ECC_DIGITS-1] := v[NUM_ECC_DIGITS-1] or QWord($8000000000000000);
     end;
   end;
   vli_set(Output, u);
@@ -808,14 +810,14 @@ begin
   begin
     V := Native[I];
     Digits := @Bytes[8*(NUM_ECC_DIGITS-1-I)];
-    Digits^[0] := V shr 56;
-    Digits^[1] := V shr 48;
-    Digits^[2] := V shr 40;
-    Digits^[3] := V shr 32;
-    Digits^[4] := V shr 24;
-    Digits^[5] := V shr 16;
-    Digits^[6] := V shr 8;
-    Digits^[7] := V;
+    Digits^[0] := Byte(V shr 56);
+    Digits^[1] := Byte(V shr 48);
+    Digits^[2] := Byte(V shr 40);
+    Digits^[3] := Byte(V shr 32);
+    Digits^[4] := Byte(V shr 24);
+    Digits^[5] := Byte(V shr 16);
+    Digits^[6] := Byte(V shr 8);
+    Digits^[7] := Byte(V);
   end;
 end;
 
@@ -1297,12 +1299,12 @@ begin
   Result := vli_cmp(rx, l_r) = 0; // Accept only if v == r
 end;
 
-// Fill VLI from GetRandomBytes. False when GetRandomBytes is not set or fails.
+// Fill VLI from TrySecureRandomBytes. False when no secure random source is available or it fails.
 function IntEccGetRandomNumber(out VLI: TVLI): Boolean;
 
 begin
   FillChar(VLI,SizeOf(VLI),0);
-  Result:=(Pointer(@GetRandomBytes)<>Nil) and GetRandomBytes(@VLI,SizeOf(VLI));
+  Result:=TrySecureRandomBytes(@VLI,SizeOf(VLI));
 end;
 
 Function EccPublicKeyFromHexa(const Hexa: String) : TEccPublicKey;

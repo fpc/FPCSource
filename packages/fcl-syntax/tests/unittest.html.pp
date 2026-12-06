@@ -52,6 +52,11 @@ type
     procedure TestScriptWithLessThan;
     procedure TestDoctypeLowerCase;
     procedure TestUnterminatedScript;
+    procedure TestNamelessAttributeValue;
+    procedure TestUpperCaseStyleAttribute;
+    procedure TestNamelessTagAfterScript;
+    procedure TestWhitespaceAroundEquals;
+    procedure TestEmbeddedSharedTexts;
   end;
 
 implementation
@@ -517,6 +522,94 @@ begin
   lIndex := FindToken(lTokens, ';');
   AssertTrue('Last character of an unterminated script is a token', lIndex >= 0);
   AssertTrue('Last character of an unterminated script is JavaScript', lTokens[lIndex].HasCategory(lJS));
+end;
+
+
+procedure TTestHtmlHighlighter.TestNamelessAttributeValue;
+
+const
+  cSource = '<p style="a" ="color:red">';
+var
+  lTokens: TSyntaxTokenArray;
+  lIndex: Integer;
+begin
+  lTokens := DoHtmlHighlighting(cSource);
+  AssertEquals('Tokens reproduce a nameless attribute value', cSource, JoinTokens(lTokens));
+  lIndex := FindToken(lTokens, '"color:red"');
+  AssertTrue('Value without attribute name is one token', lIndex >= 0);
+  AssertEquals('Value without attribute name is a string', Ord(shStrings), Ord(lTokens[lIndex].Kind));
+end;
+
+
+procedure TTestHtmlHighlighter.TestUpperCaseStyleAttribute;
+
+const
+  cSource = '<p STYLE="color:red">';
+var
+  lTokens: TSyntaxTokenArray;
+  lIndex, lCSS: Integer;
+begin
+  lTokens := DoHtmlHighlighting(cSource);
+  lCSS := TSyntaxHighlighter.GetRegisteredCategoryID('EmbeddedCSS');
+  AssertEquals('Tokens reproduce an uppercase style attribute', cSource, JoinTokens(lTokens));
+  AssertEquals('Uppercase style value is not one string', -1, FindToken(lTokens, '"color:red"'));
+  lIndex := FindToken(lTokens, 'color:red');
+  AssertTrue('Uppercase style value is a token', lIndex >= 0);
+  AssertTrue('Uppercase style value is CSS', lTokens[lIndex].HasCategory(lCSS));
+end;
+
+
+procedure TTestHtmlHighlighter.TestNamelessTagAfterScript;
+
+const
+  cSource = '<script>a</script>< >if';
+var
+  lTokens: TSyntaxTokenArray;
+  lIndex, lJS: Integer;
+begin
+  lTokens := DoHtmlHighlighting(cSource);
+  lJS := TSyntaxHighlighter.GetRegisteredCategoryID('EmbeddedJS');
+  AssertEquals('Tokens reproduce a nameless tag after a script', cSource, JoinTokens(lTokens));
+  lIndex := FindToken(lTokens, 'if');
+  AssertTrue('Text after a nameless tag is a token', lIndex >= 0);
+  AssertFalse('Text after a nameless tag is not JavaScript', lTokens[lIndex].HasCategory(lJS));
+end;
+
+
+procedure TTestHtmlHighlighter.TestWhitespaceAroundEquals;
+
+var
+  lTokens: TSyntaxTokenArray;
+  lIndex, lCSS: Integer;
+begin
+  lTokens := DoHtmlHighlighting('<a href  =  "x">');
+  AssertEquals('Tokens reproduce spaced attribute', '<a href  =  "x">', JoinTokens(lTokens));
+  AssertEquals('Spaced attribute token count', 9, Length(lTokens));
+  AssertEquals('Spaces before = are one token', '  ', lTokens[4].Text);
+  AssertEquals('Spaces after = are one token', '  ', lTokens[6].Text);
+
+  lTokens := DoHtmlHighlighting('<p style'#10'='#10'"color:red">');
+  lCSS := TSyntaxHighlighter.GetRegisteredCategoryID('EmbeddedCSS');
+  lIndex := FindToken(lTokens, 'color:red');
+  AssertTrue('Style value after line breaks around = is a token', lIndex >= 0);
+  AssertTrue('Style value after line breaks around = is CSS', lTokens[lIndex].HasCategory(lCSS));
+end;
+
+
+procedure TTestHtmlHighlighter.TestEmbeddedSharedTexts;
+
+var
+  lTokens: TSyntaxTokenArray;
+  lFirst, lIndex: Integer;
+begin
+  lTokens := DoHtmlHighlighting('<script>aa = aa;</script>');
+  lFirst := FindToken(lTokens, 'aa');
+  AssertTrue('First identifier in script is a token', lFirst >= 0);
+  lIndex := lFirst + 1;
+  while (lIndex <= High(lTokens)) and (lTokens[lIndex].Text <> 'aa') do
+    Inc(lIndex);
+  AssertTrue('Second identifier in script is a token', lIndex <= High(lTokens));
+  AssertTrue('Equal script tokens share one string', Pointer(lTokens[lFirst].Text) = Pointer(lTokens[lIndex].Text));
 end;
 
 initialization

@@ -71,8 +71,9 @@ Type
     // Socket methods
     Function CreateCertificateData : TCertificateData; virtual;
     Function CreateCertGenerator : TX509Certificate; virtual;
-    // Puts a self-signed certificate and key from CertGenerator in CertificateData. The result is cached per process
-    // and reused while the generator settings, including the validity dates, are the same.
+    // Puts a self-signed certificate and key from CertGenerator in CertificateData; CertificateData.HostName is used
+    // when the generator has no host name. The result is cached per process and reused while the generator settings,
+    // including the validity dates, are the same.
     function CreateSelfSignedCertificate: Boolean; virtual;
     // Negotiated ALPN protocol after a completed handshake; '' when nothing negotiated.
     // Provider-neutral default — non-OpenSSL handlers degrade gracefully
@@ -248,7 +249,7 @@ var
 function CertCacheKey(aGenerator: TX509Certificate): String;
 
 begin
-  Result:=aGenerator.ClassName+'|'+aGenerator.HostName+'|'+aGenerator.Country+'|'+aGenerator.Organization
+  Result:=aGenerator.ClassName+'|'+aGenerator.HostName+'|'+aGenerator.CommonName+'|'+aGenerator.Country+'|'+aGenerator.Organization
           +'|'+IntToStr(aGenerator.KeySize)+'|'+IntToStr(aGenerator.Serial)
           +'|'+FloatToStr(aGenerator.ValidFrom)+'|'+FloatToStr(aGenerator.ValidTo);
 end;
@@ -261,6 +262,8 @@ Var
   lKey: String;
 
 begin
+  if CertGenerator.HostName='' then
+    CertGenerator.HostName:=CertificateData.HostName;
   lKey:=CertCacheKey(CertGenerator);
   EnterCriticalSection(GCertCacheLock);
   try

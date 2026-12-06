@@ -359,6 +359,10 @@ implementation
                          status.verbosity:=status.verbosity and (not V_Note)
                        else
                          status.verbosity:=status.verbosity or V_Note;
+                 'O' : if inverse then
+                         status.verbosity:=status.verbosity and (not V_Optimization)
+                       else
+                         status.verbosity:=status.verbosity or V_Optimization;
                  'S' : if inverse then
                          status.verbosity:=status.verbosity and (not V_TimeStamps)
                        else
@@ -411,6 +415,7 @@ implementation
         warningstr:=Loadprefix(general_i_warning);
         notestr:=Loadprefix(general_i_note);
         hintstr:=Loadprefix(general_i_hint);
+        optimizationstr:=Loadprefix(general_i_optimization);
       end;
 
 
@@ -772,6 +777,13 @@ implementation
                               inc(status.countHints);
                          end;
                       end;
+                  end;
+                'R' :
+                  begin
+                    { optimization remark, can be switched off by -vm }
+                    st:=tmsgstate(ord(GetMessageState(w)) and ms_local_mask);
+                    if st<>ms_off then
+                      v:=v or V_Optimization;
                   end;
                 'O' :
                   v:=v or V_Normal;

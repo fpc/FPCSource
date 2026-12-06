@@ -1,0 +1,23 @@
+{ %CONFIGFILE=fpcunit-console-defaults.ini testdefaults.ini }
+
+program testtls;
+
+{$mode objfpc}
+
+uses
+{$ifdef unix}
+  cthreads, cwstring,
+{$endif}
+  consoletestrunner, utlsrecordlayer, utlsrfc8448, utlsserver, utlscredentials, utlsfuzz
+  {$ifdef unix}, utlssockets{$endif};
+
+var
+  Application: TTestRunner;
+begin
+  DefaultFormat:=fPlain;
+  DefaultRunAllTests:=True;
+  Application := TTestRunner.Create(nil);
+  Application.Initialize;
+  Application.Run;
+  Application.Free;
+end.

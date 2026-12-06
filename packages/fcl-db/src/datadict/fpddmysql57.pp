@@ -23,16 +23,16 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.Classes, System.SysUtils, Data.Sqldb, Data.Dict.Base, Data.Dict.Sqldb;
+  System.Classes, System.SysUtils, Data.Sqldb, Data.Dict.Base, Data.Dict.MysqlBase;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  Classes, SysUtils, sqldb, fpdatadict, fpddsqldb;
+  Classes, SysUtils, sqldb, fpdatadict, fpddmysqlbase;
 {$ENDIF FPC_DOTTEDUNITS}
 
 Type
   { TSQLDBMySql57DDEngine }
 
-  TSQLDBMySql57DDEngine = Class(TSQLDBDDEngine)
+  TSQLDBMySql57DDEngine = Class(TSQLDBMySQLDDEngine)
   Protected
     Function CreateConnection(AConnectString  : String) : TSQLConnection; override;
   Public

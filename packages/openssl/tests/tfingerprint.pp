@@ -1,5 +1,6 @@
 { TSSL.PeerFingerprint on a local TLS connection: SHA-256 equals the digest of the certificate DER, MD5 has
-  16 bytes, and an unknown digest name gives an empty result. Exit code is the number of failed checks. }
+  16 bytes, the deprecated form without a name gives MD5, and an unknown digest name gives an empty result.
+  Exit code is the number of failed checks. }
 program tfingerprint;
 
 {$mode objfpc}{$H+}
@@ -125,7 +126,7 @@ var
   lSocket: TInetSocket;
   lSSL: TSSL;
   lExpected: AnsiString;
-  lSHA256, lMD5, lBogus, lEmpty: String;
+  lSHA256, lMD5, lDefault, lBogus, lEmpty: String;
 
 begin
   {$ifdef unix}
@@ -161,6 +162,9 @@ begin
         Check(lSSL.Connect=1,'handshake');
         lSHA256:=lSSL.PeerFingerprint('SHA256');
         lMD5:=lSSL.PeerFingerprint('MD5');
+        {$push}{$warn symbol_deprecated off}
+        lDefault:=lSSL.PeerFingerprint;
+        {$pop}
         lBogus:=lSSL.PeerFingerprint('no-such-digest');
         lEmpty:=lSSL.PeerFingerprint('');
         lSSL.Shutdown;
@@ -177,6 +181,7 @@ begin
   end;
   Check(HexOf(lSHA256)=UpperCase(lExpected),'SHA256 fingerprint equals the digest of the certificate DER');
   Check(Length(lMD5)=16,'MD5 fingerprint has 16 bytes (got '+IntToStr(Length(lMD5))+')');
+  Check(lDefault=lMD5,'PeerFingerprint without a name gives the MD5 fingerprint');
   Check(lBogus='','unknown digest name gives an empty fingerprint');
   Check(lEmpty='','empty digest name gives an empty fingerprint');
   Writeln(gFailures,' failure(s)');

@@ -36,12 +36,16 @@ Type
   TSQLDBDDEngine = Class(TFPDDEngine)
   Private
     FConn: TSQLConnection;
+    FOwnsConnection: Boolean;
+    FTransaction: TSQLTransaction;
   Protected
     Function SQLDataTypeToFieldType(const SQLDataType: string) : TFieldType; virtual;
     Function CreateConnection(AConnectString  : String) : TSQLConnection; virtual; abstract;
     Function CreateSQLQuery(ADatasetOwner: TComponent) : TSQLQuery;
-    Property Connection : TSQLConnection Read FConn;
   Public
+    // Use an existing connection; it is not owned and not freed by Disconnect or the destructor.
+    // ATransaction Nil means the connection's default transaction.
+    Procedure AttachConnection(AConnection : TSQLConnection; ATransaction : TSQLTransaction);
     Procedure Disconnect ; override;
     Function HostSupported: Boolean; virtual;
     Function Connect(const AConnectString : String) : Boolean; override;
@@ -57,6 +61,12 @@ Type
     Procedure SetQueryStatement(SQL : String; AQuery : TDataset); override;
     Function GetTableIndexDefs(ATableName : String; Defs : TDDIndexDefs) : integer ; override;
     Class function EngineCapabilities : TFPDDEngineCapabilities; override;
+    // Connection used for catalog queries
+    Property Connection : TSQLConnection Read FConn;
+    // Transaction used for catalog queries
+    Property Transaction : TSQLTransaction Read FTransaction;
+    // True if the connection was created by Connect and is freed by Disconnect
+    Property OwnsConnection : Boolean Read FOwnsConnection;
   end;
 
 
@@ -112,12 +122,34 @@ function TSQLDBDDEngine.CreateSQLQuery(ADatasetOwner: TComponent): TSQLQuery;
 begin
   Result:=TSQLQuery.Create(ADatasetOwner);
   Result.DataBase:=FConn;
-  Result.Transaction:=FConn.TRansaction;
+  Result.Transaction:=FTransaction;
 end;
+
+procedure TSQLDBDDEngine.AttachConnection(AConnection: TSQLConnection; ATransaction: TSQLTransaction);
+
+begin
+  if Assigned(FConn) then
+    Disconnect;
+  FConn:=AConnection;
+  FOwnsConnection:=False;
+  FTransaction:=ATransaction;
+  if (FTransaction=Nil) and Assigned(FConn) then
+    FTransaction:=FConn.Transaction;
+  if Assigned(FTransaction) and (FTransaction.DataBase=Nil) then
+    FTransaction.DataBase:=FConn;
+  FConnectString:='';
+  FConnected:=Assigned(FConn);
+end;
+
 
 procedure TSQLDBDDEngine.Disconnect;
 begin
-  FreeAndNil(FConn);
+  if FOwnsConnection then
+    FreeAndNil(FConn)
+  else
+    FConn:=Nil;
+  FTransaction:=Nil;
+  FOwnsConnection:=False;
   FConnectString:='';
   FConnected:=False;
 end;
@@ -128,8 +160,12 @@ Var
   L : TStringList;
 
 begin
+  if Assigned(FConn) then
+    Disconnect;
   FConn:=CreateConnection(AConnectString);
-  FConn.Transaction:=TSQLTransaction.Create(FConn);
+  FOwnsConnection:=True;
+  FTransaction:=TSQLTransaction.Create(FConn);
+  FConn.Transaction:=FTransaction;
   L:=TStringList.Create;
   Try
     L.CommaText:=AConnectString;
@@ -187,6 +223,7 @@ end;
 
 function TSQLDBDDEngine.ImportIndexes(Table: TDDTableDef): Integer;
 begin
+  Result:=0;
 end;
 
 
@@ -262,7 +299,7 @@ begin
   Q:=TSQLQuery.Create(Self);
   Try
     Q.Database:=FConn;
-    Q.Transaction:=FConn.Transaction;
+    Q.Transaction:=FTransaction;
     Q.SQL.text:=Format('SELECT * FROM %s WHERE (1=2)',[ATableName]);
     Q.ReadOnly:=False;
     Q.Prepare;

@@ -15,6 +15,7 @@
   add_fastcgi(ADirectory+IncludeTrailingPathDelimiter('fastcgi'));
   add_fcl_async(ADirectory+IncludeTrailingPathDelimiter('fcl-async'));
   add_fcl_base(ADirectory+IncludeTrailingPathDelimiter('fcl-base'));
+  add_fcl_coverage(ADirectory+IncludeTrailingPathDelimiter('fcl-coverage'));
   add_fcl_css(ADirectory+IncludeTrailingPathDelimiter('fcl-css'));
   add_fcl_db(ADirectory+IncludeTrailingPathDelimiter('fcl-db'));
   add_fcl_ebnf(ADirectory+IncludeTrailingPathDelimiter('fcl-ebnf'));
@@ -22,6 +23,7 @@
   add_fcl_fpcunit(ADirectory+IncludeTrailingPathDelimiter('fcl-fpcunit'));
   add_fcl_fpterm(ADirectory+IncludeTrailingPathDelimiter('fcl-fpterm'));
   add_fcl_hash(ADirectory+IncludeTrailingPathDelimiter('fcl-hash'));
+  add_fcl_http3(ADirectory+IncludeTrailingPathDelimiter('fcl-http3'));
   add_fcl_image(ADirectory+IncludeTrailingPathDelimiter('fcl-image'));
   add_fcl_js(ADirectory+IncludeTrailingPathDelimiter('fcl-js'));
   add_fcl_json(ADirectory+IncludeTrailingPathDelimiter('fcl-json'));
@@ -42,6 +44,7 @@
   add_fcl_sound(ADirectory+IncludeTrailingPathDelimiter('fcl-sound'));
   add_fcl_stl(ADirectory+IncludeTrailingPathDelimiter('fcl-stl'));
   add_fcl_syntax(ADirectory+IncludeTrailingPathDelimiter('fcl-syntax'));
+  add_fcl_tls(ADirectory+IncludeTrailingPathDelimiter('fcl-tls'));
   add_fcl_web(ADirectory+IncludeTrailingPathDelimiter('fcl-web'));
   add_fcl_wit(ADirectory+IncludeTrailingPathDelimiter('fcl-wit'));
   add_fcl_xml(ADirectory+IncludeTrailingPathDelimiter('fcl-xml'));

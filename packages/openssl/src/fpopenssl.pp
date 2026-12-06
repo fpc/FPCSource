@@ -56,6 +56,8 @@ Type
     function UsePrivateKeyFile(const Afile: String; Atype: cInt): cInt;
   Public
     Constructor Create(AContext : PSSL_CTX = Nil); overload;
+    // New context for AType: stAny negotiates the highest common version from TLS 1.2 on, stTLSv1_3 only TLS 1.3,
+    // the other values only their own version
     Constructor Create(AType : TSSLType); overload;
     Destructor Destroy; override;
     Function SetCipherList(Var ACipherList : AnsiString) : Integer;
@@ -79,6 +81,8 @@ Type
     // OpenSSL's own trust store: the system's CA certificates on most Unix systems
     function SetDefaultVerifyPaths:cInt;
     function LoadPFX(Const S,APassword : AnsiString) : cint; deprecated 'use TBytes overload';
+    // Loads key, certificate and chain from PKCS#12 data; 1 on success, 0 or -1 on failure. On OpenSSL 3 a file
+    // with legacy encryption (RC2, 3DES) is read with the legacy provider, loaded for this call only.
     function LoadPFX(Const Buf : TBytes;APassword : AnsiString) : cint;
     // Loads key, certificate and chain from Data.Value, or from file Data.FileName; -1 when Data is empty.
     // ESSL when the file cannot be read.
@@ -122,6 +126,7 @@ Type
     function GetCurrentCipher :SslPtr;
     function Version: String;
     function PeerName: string;
+    // Subject name hash of the peer certificate, as in openssl x509 -subject_hash; 0 without peer certificate
     function PeerNameHash: cardinal;
     function PeerSubject : String;
     Function PeerIssuer : String;
@@ -129,8 +134,10 @@ Type
     Function PeerSerialNo : Integer;
     // Serial number of the peer certificate as upper case hexadecimal digits; '' without peer certificate
     Function PeerSerialNoHex : String;
+    // Raw MD5 digest of the peer certificate
+    Function PeerFingerprint : String; overload; deprecated 'pass a digest name, e.g. SHA256';
     // Raw digest of the peer certificate with digest algorithm name; '' without peer certificate or when the digest is unavailable
-    Function PeerFingerprint(const name: string = 'MD5') : String;
+    Function PeerFingerprint(const name: string) : String; overload;
     Function CertInfo : String;
     function CipherName: string;
     function CipherBits: integer;
@@ -275,7 +282,9 @@ begin
   if S='' then
     S:='BE';
   SetEntry('C',S);
-  S:=HostName;
+  S:=CommonName;
+  if S='' then
+    S:=HostName;
   if S='' then
     S:='localhost';
   SetEntry('CN',S);
@@ -515,6 +524,8 @@ begin
           C := SslCtxNew(SslTLSMethod)
         else
           C := SslCtxNew(SslMethodV23);
+        if C<>nil then
+          SslCtxSetMinProtoVersion(C,TLS1_2_VERSION);
       end;
     stSSLv2: C := SslCtxNew(SslMethodV2);
     stSSLv3: C := SslCtxNew(SslMethodV3);
@@ -757,8 +768,10 @@ var
   Buf : TBytes;
 
 begin
+  Buf:=Default(TBytes);
   SetLength(Buf,Length(S));
-  Move(S[1],Buf[0],Length(S));
+  if Length(S)>0 then
+    Move(S[1],Buf[0],Length(S));
   Result:=LoadPFX(Buf,APAssword);
 end;
 
@@ -767,6 +780,8 @@ function TSSLContext.LoadPFX(const Buf: TBytes; APassword: AnsiString): cint;
 var
   b: PBIO;
   p12,c,pk,ca: SslPtr;
+  lLegacy: Pointer;
+  lParsed: Boolean;
 
 begin
   Result:=-1;
@@ -774,12 +789,31 @@ begin
   pk:=nil;
   ca:=nil;
   p12:=Nil;
+  if Length(Buf)=0 then
+    Exit;
   b:=BioNew(BioSMem);
+  if b=Nil then
+    Exit;
   try
-    BioWrite(b,Buf,Length(Buf));
+    if BioWrite(b,Buf,Length(Buf))<>Length(Buf) then
+      Exit;
     p12:=d2iPKCS12bio(b,nil);
     if Assigned(p12) then
-      if PKCS12parse(p12,APassword,pk,c,ca)>0 then
+      begin
+      lParsed:=PKCS12parse(p12,APassword,pk,c,ca)>0;
+      if not lParsed then
+        begin
+        // Retry with the OpenSSL 3 legacy provider (RC2, 3DES), loaded only for this call
+        lLegacy:=OSSL_PROVIDER_try_load(nil,'legacy',1);
+        if lLegacy<>nil then
+          try
+            ErrClearError;
+            lParsed:=PKCS12parse(p12,APassword,pk,c,ca)>0;
+          finally
+            OSSL_PROVIDER_unload(lLegacy);
+          end;
+        end;
+      if lParsed then
         begin
         Result:=UseCertificate(c);
         if (Result>0) then
@@ -788,7 +822,11 @@ begin
         if (Result>0) and (ca<>nil) then
           if SslCTXCtrl(FCTX,SSL_CTRL_CHAIN,1,ca)<>1 then
             Result:=0;
+        // Clear error queue entries that PKCS12_parse leaves on success
+        if Result>0 then
+          ErrClearError;
         end;
+      end;
   finally
     if pk<>Nil then
       EvpPkeyFree(pk);
@@ -920,11 +958,7 @@ end;
 
 function TSSL.Shutdown: cInt;
 begin
-  try
-    Result:=sslShutDown(fSSL);
-  except
-    // Sometimes, SSL gives an error when the connection is lost
-  end;
+  Result:=sslShutDown(fSSL);
 end;
 
 function TSSL.Read(buf: SslPtr; num: cInt): cInt;
@@ -1077,6 +1111,12 @@ begin
   finally
     X509Free(C);
   end;
+end;
+
+Function TSSL.PeerFingerprint: String;
+
+begin
+  Result:=PeerFingerprint('MD5');
 end;
 
 Function TSSL.PeerFingerprint(const name: string): String;

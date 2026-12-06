@@ -9,7 +9,7 @@ procedure add_fcl_db(const ADirectory: string);
 
 const
   ParadoxOSes         = [beos,haiku,linux,freebsd,netbsd,openbsd,win32,dragonfly];
-  DatadictOSes        = [aix,beos,darwin,haiku,linux,freebsd,win32,win64,wince,android,dragonfly];
+  DatadictOSes        = [aix,beos,darwin,haiku,linux,freebsd,win32,win64,wince,android,dragonfly,iphonesim,ios,netbsd,openbsd,solaris];
   SqldbConnectionOSes = [aix,beos,haiku,linux,freebsd,darwin,iphonesim,ios,netbsd,openbsd,solaris,win32,win64,wince,android,dragonfly];
   SqliteOSes          = [aix,beos,haiku,linux,freebsd,darwin,iphonesim,ios,netbsd,openbsd,solaris,win32,win64,wince,android,dragonfly];
   DBaseOSes           = [aix,beos,haiku,linux,freebsd,darwin,iphonesim,ios,netbsd,openbsd,solaris,win32,win64,wince,android,os2,dragonfly];
@@ -393,6 +393,37 @@ begin
     T.ResourceStrings:=true;
     T.Dependencies.AddUnit('fpdatadict');
 
+    T:=P.Targets.AddUnit('fpddscript.pp', DatadictOSes);
+    T.ResourceStrings:=true;
+      with T.Dependencies do
+        begin
+          AddUnit('db');
+          AddUnit('fpdatadict');
+        end;
+
+    T:=P.Targets.AddUnit('fpddjson.pp', DatadictOSes);
+    T.ResourceStrings:=true;
+    T.Dependencies.AddUnit('fpdatadict');
+
+    T:=P.Targets.AddUnit('fpddmigrate.pp', DatadictOSes);
+    T.ResourceStrings:=true;
+      with T.Dependencies do
+        begin
+          AddUnit('fpdatadict');
+          AddUnit('fpdddiff');
+          AddUnit('fpddscript');
+        end;
+
+    T:=P.Targets.AddUnit('fpddtranslate.pp', DatadictOSes);
+    T.ResourceStrings:=true;
+      with T.Dependencies do
+        begin
+          AddUnit('db');
+          AddUnit('fpdatadict');
+          AddUnit('fpdddiff');
+          AddUnit('fpddscript');
+        end;
+
     T:=P.Targets.AddUnit('fpddcodegen.pp', DatadictOSes);
     T.ResourceStrings:=true;
       with T.Dependencies do
@@ -416,6 +447,15 @@ begin
           AddUnit('fpddsqldb');
           AddUnit('ibconnection');
         end;
+    T:=P.Targets.AddUnit('fpddmysqlbase.pp', DatadictOSes);
+    T.ResourceStrings:=true;
+      with T.Dependencies do
+        begin
+          AddUnit('db');
+          AddUnit('sqldb');
+          AddUnit('fpdatadict');
+          AddUnit('fpddsqldb');
+        end;
     T:=P.Targets.AddUnit('fpddmysql40.pp', DatadictOSes);
       with T.Dependencies do
         begin
@@ -423,6 +463,7 @@ begin
           AddUnit('fpdatadict');
           AddUnit('fpddsqldb');
           AddUnit('mysql40conn');
+          AddUnit('fpddmysqlbase');
         end;
     T:=P.Targets.AddUnit('fpddmysql41.pp', DatadictOSes);
       with T.Dependencies do
@@ -431,6 +472,7 @@ begin
           AddUnit('fpdatadict');
           AddUnit('fpddsqldb');
           AddUnit('mysql41conn');
+          AddUnit('fpddmysqlbase');
         end;
     T:=P.Targets.AddUnit('fpddmysql50.pp', DatadictOSes);
       with T.Dependencies do
@@ -439,6 +481,7 @@ begin
           AddUnit('fpdatadict');
           AddUnit('fpddsqldb');
           AddUnit('mysql50conn');
+          AddUnit('fpddmysqlbase');
         end;
     T:=P.Targets.AddUnit('fpddmysql51.pp', DatadictOSes);
       with T.Dependencies do
@@ -447,6 +490,7 @@ begin
           AddUnit('fpdatadict');
           AddUnit('fpddsqldb');
           AddUnit('mysql51conn');
+          AddUnit('fpddmysqlbase');
         end;
     T:=P.Targets.AddUnit('fpddmysql55.pp', DatadictOSes);
       with T.Dependencies do
@@ -455,6 +499,7 @@ begin
           AddUnit('fpdatadict');
           AddUnit('fpddsqldb');
           AddUnit('mysql55conn');
+          AddUnit('fpddmysqlbase');
         end;
     T:=P.Targets.AddUnit('fpddmysql56.pp', DatadictOSes);
       with T.Dependencies do
@@ -463,6 +508,7 @@ begin
           AddUnit('fpdatadict');
           AddUnit('fpddsqldb');
           AddUnit('mysql56conn');
+          AddUnit('fpddmysqlbase');
         end;
     T:=P.Targets.AddUnit('fpddmysql57.pp', DatadictOSes);
       with T.Dependencies do
@@ -471,6 +517,7 @@ begin
           AddUnit('fpdatadict');
           AddUnit('fpddsqldb');
           AddUnit('mysql57conn');
+          AddUnit('fpddmysqlbase');
         end;
     T:=P.Targets.AddUnit('fpddmysql80.pp', DatadictOSes);
       with T.Dependencies do
@@ -479,6 +526,7 @@ begin
           AddUnit('fpdatadict');
           AddUnit('fpddsqldb');
           AddUnit('mysql80conn');
+          AddUnit('fpddmysqlbase');
         end;
     T:=P.Targets.AddUnit('fpddodbc.pp', DatadictOSes);
       with T.Dependencies do
@@ -495,6 +543,7 @@ begin
           AddUnit('fpdatadict');
           AddUnit('fpddsqldb');
           AddUnit('oracleconnection');
+          AddUnit('fpddscript');
         end;
     T:=P.Targets.AddUnit('fpddpq.pp', DatadictOSes);
       with T.Dependencies do
@@ -526,6 +575,8 @@ begin
           AddUnit('fpddmysql50');
           AddUnit('fpddmssql');
           AddUnit('fpddodbc');
+          AddUnit('fpddmysql51');
+          AddUnit('fpddmysql80');
         end;
     T:=P.Targets.AddUnit('customsqliteds.pas', SqliteOSes);
       with T.Dependencies do

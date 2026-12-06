@@ -57,6 +57,16 @@ const
 {$ENDIF}
 {$ENDIF}
   LibGnuTLS ='libgnutls.'+LibGnuTLSExt; {Setup as you need}
+  // Library name of the GnuTLS 3.x runtime package, tried when LibGnuTLS cannot be loaded.
+{$IFDEF WINDOWS}
+  LibGnuTLSVersioned = 'libgnutls-30.dll';
+{$ELSE}
+{$IFDEF DARWIN}
+  LibGnuTLSVersioned = 'libgnutls.30.dylib';
+{$ELSE}
+  LibGnuTLSVersioned = 'libgnutls.so.30';
+{$ENDIF}
+{$ENDIF}
 
 
 { Converted enums}
@@ -87,6 +97,24 @@ Const
   GNUTLS_CIPHER_AES_128_CCM_8 = 21;
   GNUTLS_CIPHER_AES_256_CCM_8 = 22;
   GNUTLS_CIPHER_CHACHA20_POLY1305 = 23;
+  GNUTLS_CIPHER_GOST28147_TC26Z_CFB = 24;
+  GNUTLS_CIPHER_GOST28147_CPA_CFB = 25;
+  GNUTLS_CIPHER_GOST28147_CPB_CFB = 26;
+  GNUTLS_CIPHER_GOST28147_CPC_CFB = 27;
+  GNUTLS_CIPHER_GOST28147_CPD_CFB = 28;
+  GNUTLS_CIPHER_AES_128_CFB8 = 29;
+  GNUTLS_CIPHER_AES_192_CFB8 = 30;
+  GNUTLS_CIPHER_AES_256_CFB8 = 31;
+  GNUTLS_CIPHER_AES_128_XTS = 32;
+  GNUTLS_CIPHER_AES_256_XTS = 33;
+  GNUTLS_CIPHER_GOST28147_TC26Z_CNT = 34;
+  GNUTLS_CIPHER_CHACHA20_64 = 35;
+  GNUTLS_CIPHER_CHACHA20_32 = 36;
+  GNUTLS_CIPHER_AES_128_SIV = 37;
+  GNUTLS_CIPHER_AES_256_SIV = 38;
+  GNUTLS_CIPHER_AES_192_GCM = 39;
+  GNUTLS_CIPHER_MAGMA_CTR_ACPKM = 40;
+  GNUTLS_CIPHER_KUZNYECHIK_CTR_ACPKM = 41;
   GNUTLS_CIPHER_IDEA_PGP_CFB = 200;
   GNUTLS_CIPHER_3DES_PGP_CFB = 201;
   GNUTLS_CIPHER_CAST5_PGP_CFB = 202;
@@ -125,6 +153,22 @@ Const
   GNUTLS_NO_EXTENSIONS         = (1 shl 4);
   GNUTLS_NO_REPLAY_PROTECTION  = (1 shl 5);
   GNUTLS_NO_SIGNAL             = (1 shl 6);
+  GNUTLS_ALLOW_ID_CHANGE       = (1 shl 7);
+  GNUTLS_ENABLE_FALSE_START    = (1 shl 8);
+  GNUTLS_FORCE_CLIENT_CERT     = (1 shl 9);
+  GNUTLS_NO_TICKETS            = (1 shl 10);
+  GNUTLS_KEY_SHARE_TOP         = (1 shl 11);
+  GNUTLS_KEY_SHARE_TOP2        = (1 shl 12);
+  GNUTLS_KEY_SHARE_TOP3        = (1 shl 13);
+  GNUTLS_POST_HANDSHAKE_AUTH   = (1 shl 14);
+  GNUTLS_NO_AUTO_REKEY         = (1 shl 15);
+  GNUTLS_SAFE_PADDING_CHECK    = (1 shl 16);
+  GNUTLS_ENABLE_EARLY_START    = (1 shl 17);
+  GNUTLS_ENABLE_RAWPK          = (1 shl 18);
+  GNUTLS_AUTO_REAUTH           = (1 shl 19);
+  GNUTLS_ENABLE_EARLY_DATA     = (1 shl 20);
+  GNUTLS_NO_AUTO_SEND_TICKET   = (1 shl 21);
+  GNUTLS_NO_END_OF_EARLY_DATA  = (1 shl 22);
 
   GNUTLS_DEFAULT_HANDSHAKE_TIMEOUT = cardinal(-1);
 
@@ -398,6 +442,31 @@ Const
   GNUTLS_EXT_TLS = 2;
   GNUTLS_EXT_MANDATORY = 3;
   GNUTLS_EXT_NONE = 4;
+  GNUTLS_EXT_VERSION_NEG = 5;
+
+  // gnutls_ext_flags_t
+  GNUTLS_EXT_FLAG_OVERRIDE_INTERNAL = 1;
+  GNUTLS_EXT_FLAG_CLIENT_HELLO = 1 shl 1;
+  GNUTLS_EXT_FLAG_TLS12_SERVER_HELLO = 1 shl 2;
+  GNUTLS_EXT_FLAG_TLS13_SERVER_HELLO = 1 shl 3;
+  GNUTLS_EXT_FLAG_EE = 1 shl 4;
+  GNUTLS_EXT_FLAG_HRR = 1 shl 5;
+  GNUTLS_EXT_FLAG_IGNORE_CLIENT_REQUEST = 1 shl 6;
+  GNUTLS_EXT_FLAG_TLS = 1 shl 7;
+  GNUTLS_EXT_FLAG_DTLS = 1 shl 8;
+
+  // gnutls_record_encryption_level_t, since 3.7.0
+  GNUTLS_ENCRYPTION_LEVEL_INITIAL = 0;
+  GNUTLS_ENCRYPTION_LEVEL_EARLY = 1;
+  GNUTLS_ENCRYPTION_LEVEL_HANDSHAKE = 2;
+  GNUTLS_ENCRYPTION_LEVEL_APPLICATION = 3;
+
+  // gnutls_session_flags_t
+  GNUTLS_SFLAGS_EARLY_DATA = 1 shl 10;
+
+  // gnutls_alpn_flags_t
+  GNUTLS_ALPN_MANDATORY = 1;
+  GNUTLS_ALPN_SERVER_PRECEDENCE = 1 shl 1;
 
 
   // GNU TLS Error codes
@@ -585,6 +654,8 @@ Const
   GNUTLS_E_PK_GENERATION_ERROR = -(403);
   GNUTLS_E_IDNA_ERROR = -(404);
   GNUTLS_E_NEED_FALLBACK = -(405);
+  GNUTLS_E_DB_ENTRY_EXISTS = -(428);
+  GNUTLS_E_EARLY_DATA_REJECTED = -(429);
   GNUTLS_E_UNIMPLEMENTED_FEATURE = -(1250);
   GNUTLS_E_APPLICATION_ERROR_MAX = -(65000);
   GNUTLS_E_APPLICATION_ERROR_MIN = -(65500);
@@ -791,8 +862,8 @@ Type
   PWord     = ^Word;
   PDWord    = ^DWord;
   PDouble   = ^Double;
-  Tsize_t = cint;
-  Tssize_t = cint;
+  Tsize_t = csize_t;
+  Tssize_t = ptrint;
   Ttime_t = int64; // Used as such in gnutls
   PPdword = ^PDWord;
 
@@ -1140,6 +1211,17 @@ Type
   Tgnutls_ext_deinit_data_func = procedure (data:Tgnutls_ext_priv_data_t);cdecl;
   Tgnutls_ext_pack_func = function (data:Tgnutls_ext_priv_data_t; packed_data:Tgnutls_buffer_t):longint;cdecl;
   Tgnutls_ext_unpack_func = function (packed_data:Tgnutls_buffer_t; data:Pgnutls_ext_priv_data_t):longint;cdecl;
+  Tgnutls_record_encryption_level_t = Longint;
+  Tgnutls_handshake_read_func = function (session:Tgnutls_session_t; level:Tgnutls_record_encryption_level_t;
+      htype:Tgnutls_handshake_description_t; data:pointer; data_size:Tsize_t):longint;cdecl;
+  Tgnutls_handshake_secret_func = function (session:Tgnutls_session_t; level:Tgnutls_record_encryption_level_t;
+      secret_read:pointer; secret_write:pointer; secret_size:Tsize_t):longint;cdecl;
+  Tgnutls_alert_read_func = function (session:Tgnutls_session_t; level:Tgnutls_record_encryption_level_t;
+      alert_level:Tgnutls_alert_level_t; alert_desc:Tgnutls_alert_description_t):longint;cdecl;
+  Tgnutls_anti_replay_t = pointer;
+  Pgnutls_anti_replay_t = ^Tgnutls_anti_replay_t;
+  Tgnutls_db_add_func = function (ptr:pointer; exp_time:Ttime_t; key:Pgnutls_datum_t; data:Pgnutls_datum_t):longint;cdecl;
+  Tgnutls_keylog_func = function (session:Tgnutls_session_t; _label:PAnsiChar; secret:Pgnutls_datum_t):longint;cdecl;
   Tgnutls_tdb_store_func = function (db_name:PAnsiChar; host:PAnsiChar; service:PAnsiChar; expiration:Ttime_t; pubkey:Pgnutls_datum_t):longint;cdecl;
   Tgnutls_tdb_store_commitment_func = function (db_name:PAnsiChar; host:PAnsiChar; service:PAnsiChar; expiration:Ttime_t; hash_algo:Tgnutls_digest_algorithm_t;  hash:Pgnutls_datum_t):longint;cdecl;
   Tgnutls_tdb_verify_func = function (db_name:PAnsiChar; host:PAnsiChar; service:PAnsiChar; pubkey:Pgnutls_datum_t):longint;cdecl;
@@ -1862,6 +1944,28 @@ var
   gnutls_ext_get_data : function(session:Tgnutls_session_t; _type:dword; para3:Pgnutls_ext_priv_data_t):longint;cdecl;
   gnutls_ext_register : function(name:PAnsiChar; _type:longint; parse_type:Tgnutls_ext_parse_type_t; recv_func:Tgnutls_ext_recv_func; send_func:Tgnutls_ext_send_func;
       deinit_func:Tgnutls_ext_deinit_data_func; pack_func:Tgnutls_ext_pack_func; unpack_func:Tgnutls_ext_unpack_func):longint;cdecl;
+  gnutls_session_ext_register : function(session:Tgnutls_session_t; name:PAnsiChar; _type:longint; parse_type:Tgnutls_ext_parse_type_t;
+      recv_func:Tgnutls_ext_recv_func; send_func:Tgnutls_ext_send_func; deinit_func:Tgnutls_ext_deinit_data_func;
+      pack_func:Tgnutls_ext_pack_func; unpack_func:Tgnutls_ext_unpack_func; flags:dword):longint;cdecl;
+  gnutls_record_get_max_early_data_size : function(session:Tgnutls_session_t):Tsize_t;cdecl;
+  gnutls_record_set_max_early_data_size : function(session:Tgnutls_session_t; size:Tsize_t):longint;cdecl;
+  gnutls_session_get_flags : function(session:Tgnutls_session_t):dword;cdecl;
+  gnutls_anti_replay_init : function(anti_replay:Pgnutls_anti_replay_t):longint;cdecl;
+  gnutls_anti_replay_deinit : procedure(anti_replay:Tgnutls_anti_replay_t);cdecl;
+  gnutls_anti_replay_set_window : procedure(anti_replay:Tgnutls_anti_replay_t; window:dword);cdecl;
+  gnutls_anti_replay_enable : procedure(session:Tgnutls_session_t; anti_replay:Tgnutls_anti_replay_t);cdecl;
+  gnutls_anti_replay_set_add_function : procedure(anti_replay:Tgnutls_anti_replay_t; add_func:Tgnutls_db_add_func);cdecl;
+  gnutls_anti_replay_set_ptr : procedure(anti_replay:Tgnutls_anti_replay_t; ptr:pointer);cdecl;
+  // Since 3.7.2
+  gnutls_early_cipher_get : function(session:Tgnutls_session_t):Tgnutls_cipher_algorithm_t;cdecl;
+  gnutls_early_prf_hash_get : function(session:Tgnutls_session_t):Tgnutls_digest_algorithm_t;cdecl;
+  // QUIC handshake interface, since 3.7.0
+  gnutls_handshake_set_read_function : procedure(session:Tgnutls_session_t; func:Tgnutls_handshake_read_func);cdecl;
+  gnutls_handshake_write : function(session:Tgnutls_session_t; level:Tgnutls_record_encryption_level_t; data:pointer; data_size:Tsize_t):longint;cdecl;
+  gnutls_handshake_set_secret_function : procedure(session:Tgnutls_session_t; func:Tgnutls_handshake_secret_func);cdecl;
+  gnutls_alert_set_read_function : procedure(session:Tgnutls_session_t; func:Tgnutls_alert_read_func);cdecl;
+  // Since 3.6.13
+  gnutls_session_set_keylog_function : procedure(session:Tgnutls_session_t; func:Tgnutls_keylog_func);cdecl;
   gnutls_supplemental_register : function(name:PAnsiChar; _type:Tgnutls_supplemental_data_format_type_t; supp_recv_func:Tgnutls_supp_recv_func; supp_send_func:Tgnutls_supp_send_func):longint;cdecl;
   gnutls_supplemental_recv : procedure(session:Tgnutls_session_t; do_recv_supplemental:dword);cdecl;
   gnutls_supplemental_send : procedure(session:Tgnutls_session_t; do_send_supplemental:dword);cdecl;
@@ -2329,6 +2433,12 @@ procedure gnutls_transport_set_int(s : tgnutls_session_t; r : cint);
 procedure LoadGnuTLS(alib : String = '');
 procedure FreeGnuTLS;
 Function GnuTLSloaded : Boolean;
+// Loads the GnuTLS library like LoadGnuTLS, returning False instead of raising an exception when it cannot be loaded.
+Function TryLoadGnuTLS(aLib : String = '') : Boolean;
+// Returns the version of the loaded GnuTLS library, or an empty string when none is loaded.
+Function GnuTLSVersion : String;
+// Returns True when the loaded GnuTLS library exports the QUIC handshake functions (GnuTLS 3.7.0 and later).
+Function GnuTLSHasQUIC : Boolean;
 
 
 implementation
@@ -3189,6 +3299,23 @@ begin
   gnutls_encode_rs_value:=nil;
   gnutls_encode_gost_rs_value:=nil;
   gnutls_decode_gost_rs_value:=nil;
+  gnutls_session_ext_register:=nil;
+  gnutls_record_get_max_early_data_size:=nil;
+  gnutls_record_set_max_early_data_size:=nil;
+  gnutls_session_get_flags:=nil;
+  gnutls_anti_replay_init:=nil;
+  gnutls_anti_replay_deinit:=nil;
+  gnutls_anti_replay_set_window:=nil;
+  gnutls_anti_replay_enable:=nil;
+  gnutls_anti_replay_set_add_function:=nil;
+  gnutls_anti_replay_set_ptr:=nil;
+  gnutls_early_cipher_get:=nil;
+  gnutls_early_prf_hash_get:=nil;
+  gnutls_handshake_set_read_function:=nil;
+  gnutls_handshake_write:=nil;
+  gnutls_handshake_set_secret_function:=nil;
+  gnutls_alert_set_read_function:=nil;
+  gnutls_session_set_keylog_function:=nil;
 
 end;
 
@@ -3213,6 +3340,13 @@ procedure LoadGnuTLS(alib : String = '');
       Result:=PPointer(Result)^;
   end;
 
+  // Address of aName, or Nil without a message when the library does not export it
+  Function GPAOptional(aName : string) : Pointer;
+
+  begin
+    Result:=GetProcAddress(hlib,aName);
+  end;
+
 begin
   // Default if needed.
   if ALib='' then
@@ -3225,6 +3359,8 @@ begin
     exit;
   // Load !
   hlib:=LoadLibrary(alib);
+  if (hlib=NilHandle) and (aLib=LibGnuTLS) then
+    hlib:=LoadLibrary(LibGnuTLSVersioned);
   if (hlib=NilHandle) then
     raise Exception.Create(format('Could not load library: %s',[alib]));
   pointer(gnutls_handshake_description_get_name):=GPA('gnutls_handshake_description_get_name');
@@ -4033,7 +4169,57 @@ begin
   pointer(gnutls_encode_rs_value):=GPA('gnutls_encode_rs_value');
   pointer(gnutls_encode_gost_rs_value):=GPA('gnutls_encode_gost_rs_value');
   pointer(gnutls_decode_gost_rs_value):=GPA('gnutls_decode_gost_rs_value');
+  pointer(gnutls_session_ext_register):=GPAOptional('gnutls_session_ext_register');
+  pointer(gnutls_record_get_max_early_data_size):=GPAOptional('gnutls_record_get_max_early_data_size');
+  pointer(gnutls_record_set_max_early_data_size):=GPAOptional('gnutls_record_set_max_early_data_size');
+  pointer(gnutls_session_get_flags):=GPAOptional('gnutls_session_get_flags');
+  pointer(gnutls_anti_replay_init):=GPAOptional('gnutls_anti_replay_init');
+  pointer(gnutls_anti_replay_deinit):=GPAOptional('gnutls_anti_replay_deinit');
+  pointer(gnutls_anti_replay_set_window):=GPAOptional('gnutls_anti_replay_set_window');
+  pointer(gnutls_anti_replay_enable):=GPAOptional('gnutls_anti_replay_enable');
+  pointer(gnutls_anti_replay_set_add_function):=GPAOptional('gnutls_anti_replay_set_add_function');
+  pointer(gnutls_anti_replay_set_ptr):=GPAOptional('gnutls_anti_replay_set_ptr');
+  pointer(gnutls_early_cipher_get):=GPAOptional('gnutls_early_cipher_get');
+  pointer(gnutls_early_prf_hash_get):=GPAOptional('gnutls_early_prf_hash_get');
+  pointer(gnutls_handshake_set_read_function):=GPAOptional('gnutls_handshake_set_read_function');
+  pointer(gnutls_handshake_write):=GPAOptional('gnutls_handshake_write');
+  pointer(gnutls_handshake_set_secret_function):=GPAOptional('gnutls_handshake_set_secret_function');
+  pointer(gnutls_alert_set_read_function):=GPAOptional('gnutls_alert_set_read_function');
+  pointer(gnutls_session_set_keylog_function):=GPAOptional('gnutls_session_set_keylog_function');
   LoadedLibName:=aLib;
+end;
+
+
+Function TryLoadGnuTLS(aLib : String = '') : Boolean;
+
+begin
+  try
+    LoadGnuTLS(aLib);
+  except
+    on E : Exception do
+      Exit(False);
+  end;
+  Result:=GnuTLSloaded;
+end;
+
+
+Function GnuTLSVersion : String;
+
+begin
+  Result:='';
+  if GnuTLSloaded and Assigned(gnutls_check_version) then
+    Result:=String(AnsiString(gnutls_check_version(Nil)));
+end;
+
+
+Function GnuTLSHasQUIC : Boolean;
+
+begin
+  Result:=GnuTLSloaded
+          and Assigned(gnutls_handshake_set_read_function)
+          and Assigned(gnutls_handshake_write)
+          and Assigned(gnutls_handshake_set_secret_function)
+          and Assigned(gnutls_alert_set_read_function);
 end;
 
 end.

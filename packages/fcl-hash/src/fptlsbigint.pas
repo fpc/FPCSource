@@ -123,9 +123,18 @@ function BICRT(var Context: TBigIntContext; BI, DP, DQ, P, Q, QInv: PBigInt): PB
 function BIToString(BI: PBigInt): AnsiString; overload;
 function BIToDbgString(BI: PBigInt): AnsiString; overload;
 procedure BIToString(BI: PBigInt; out S: AnsiString); overload;
+// Bigint of the hex string Value, upper or lower case. Nil for any other character.
 function StringToBI(var Context: TBigIntContext; const Value: AnsiString): PBigInt;
 
 implementation
+
+resourcestring
+  SErrNoReferences = 'Bigint without references used';
+  SErrOnFreeList = 'Bigint from the free list used';
+  SErrFreeListReferenced = 'Bigint on the free list still has references';
+  SErrPermanentShared = 'Only a bigint with one reference can be made permanent';
+  SErrNotPermanent = 'Bigint is not permanent';
+  SErrActiveCount = 'More bigints released than allocated';
 
 // @S[BI.Size*2]
 procedure TBigInt.ToString(out S: AnsiString);
@@ -158,12 +167,12 @@ begin
   if BI.References <= 0 then
   begin
     writeln('BICheck - Zero or negative References in TBigInt');
-    raise EHashUtil.Create('20220428201452');
+    raise EHashUtil.Create(SErrNoReferences);
   end;
   if BI.Next <> nil then
   begin
     writeln('BICheck - Attempt to use a TBigInt from the free list');
-    raise EHashUtil.Create('20220428201508');
+    raise EHashUtil.Create(SErrOnFreeList);
   end;
   {$ENDIF}
   Result:=True;
@@ -196,7 +205,7 @@ begin
   begin
     Result := Context.FreeList;
     if Result^.References <> 0 then
-      raise EHashUtil.Create('20220428200026');
+      raise EHashUtil.Create(SErrFreeListReferenced);
     Context.FreeList := Result^.Next;
     Dec(Context.FreeCount);
     BIResizeComponents(Result, Size);
@@ -549,7 +558,7 @@ begin
   if not BICheck(BI^) then
     Exit;
   if BI^.References <> 1 then
-    raise EHashUtil.Create('20220428195735');
+    raise EHashUtil.Create(SErrPermanentShared);
   BI^.References := BIGINT_PERMANENT;
 end;
 
@@ -559,7 +568,7 @@ begin
   if not BICheck(BI^) then
     Exit;
   if BI^.References <> BIGINT_PERMANENT then
-    raise EHashUtil.Create('20220428203636');
+    raise EHashUtil.Create(SErrNotPermanent);
   BI^.References := 1;
 end;
 
@@ -579,7 +588,7 @@ begin
   Dec(Context.ActiveCount);
   {$IFDEF BIGINT_DEBUG}
   if Context.ActiveCount < 0 then
-    raise EHashUtil.Create('20220428203546');
+    raise EHashUtil.Create(SErrActiveCount);
   {$ENDIF}
 end;
 
@@ -889,7 +898,7 @@ begin
       begin // Add back
         Dec(Quotient^.Components[Quotient^.Size-J-1]);
         TmpU := BIAdd(Context, TmpU, BICopy(V));
-        // Lop off the carry
+        // Drop the overflow component of TmpU; BIAdd resized V (the same object as BICopy(V)) to N+1 components
         Dec(TmpU^.Size);
         Dec(V^.Size);
       end;
@@ -1244,12 +1253,6 @@ end;
 
 // Convert a string of hex characters to a bigint
 function StringToBI(var Context: TBigIntContext; const Value: AnsiString): PBigInt;
-const
-  Convert: array[Ord('0')..Ord('f')] of SmallInt =
-    ( 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,-1,-1,-1,-1,-1,-1,
-     -1,10,11,12,13,14,15,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-     -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-     -1,10,11,12,13,14,15);
 var
   Num: Byte;
   I, J, Offset, Size: Integer;
@@ -1262,9 +1265,12 @@ begin
   FillChar(BIR^.Components^, BIR^.Size*BIGINT_COMP_BYTE_SIZE, 0);
   for I := Size downto 1 do
   begin
-    Num := Byte(Convert[Ord(Value[I])]);
-    if Num = 255 then
-    begin
+    case Value[I] of
+      '0'..'9': Num := Ord(Value[I])-Ord('0');
+      'A'..'F': Num := Ord(Value[I])-Ord('A')+10;
+      'a'..'f': Num := Ord(Value[I])-Ord('a')+10;
+    else
+      BIRelease(Context, BIR);
       Result := nil;
       Exit;
     end;

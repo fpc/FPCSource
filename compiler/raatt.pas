@@ -59,7 +59,9 @@ unit raatt;
         AS_TYPE,AS_SIZEOF,AS_VMTOFFSET,AS_MOD,AS_SHL,AS_SHR,AS_NOT,AS_AND,AS_OR,AS_XOR,AS_NOR,AS_AT,
         AS_RELTYPE, // common token for relocation types
         {------------------ Target-specific directive ---------------}
-        AS_TARGET_DIRECTIVE
+        AS_TARGET_DIRECTIVE,
+        {------------------ x86 AVX-512 operand extension -----------}
+        AS_VOPEXT
         );
 
         tasmkeyword = string[10];
@@ -83,12 +85,18 @@ unit raatt;
         '.data','.text','.init','.fini','.rva','.dc.a',
         '.set','.weak','.section','END',
         'TYPE','SIZEOF','VMTOFFSET','%','<<','>>','!','&','|','^','~','@','reltype',
-        'directive');
+        'directive','{opext}');
 
     type
        tattreader = class(tasmreader)
          actasmtoken    : tasmtoken;
          prevasmtoken   : tasmtoken;
+{$ifdef x86}
+         { if set, AVX-512 operand extensions in curly brackets like opmasks (%k1),
+           zeroing (z) or broadcasts (1to8) are returned as AS_VOPEXT instead of
+           skipping them as comment }
+         check_operand_extension : boolean;
+{$endif x86}
          procedure SetupTables;
          procedure BuildConstant(constsize: byte);
          procedure BuildConstantOperand(oper : toperand);
@@ -715,7 +723,30 @@ unit raatt;
                      current_scanner.skipcomment(false);
                      GetToken;
                    end;
-{$else arm or aarch64}
+{$elseif defined(x86)}
+                 if check_operand_extension then
+                   begin
+                     c:=current_scanner.asmgetchar;
+                     while (c in ['%','-','0'..'9','A'..'Z','a'..'z']) and (length(actasmpattern)<16) do
+                       begin
+                         actasmpattern:=actasmpattern+c;
+                         c:=current_scanner.asmgetchar;
+                       end;
+                     if (c='}') and is_x86_operand_extension(actasmpattern) then
+                       begin
+                         actasmtoken:=AS_VOPEXT;
+                         c:=current_scanner.asmgetchar;
+                         exit;
+                       end;
+                     { no operand extension, so it is a comment, the characters
+                       read so far contain no curly brackets or line breaks }
+                     actasmpattern:='';
+                     current_scanner.skipcomment(false);
+                   end
+                 else
+                   current_scanner.skipcomment(true);
+                 GetToken;
+{$else x86}
                  current_scanner.skipcomment(true);
                  GetToken;
 {$endif arm}

@@ -1,6 +1,6 @@
 {
   This file is part of the Free Component Library.
-  Tests for FpQuic.Crypto and the OpenSSL cipher factory, using the RFC 9001 appendix A vectors.
+  Tests for FpQuic.Crypto and the OpenSSL and GnuTLS cipher factories, using the RFC 9001 appendix A vectors.
   See the file COPYING.FPC, included in this distribution, for details about the copyright.
 }
 unit utquiccrypto;
@@ -10,13 +10,19 @@ unit utquiccrypto;
 interface
 
 uses
-  SysUtils, fpcunit, testregistry, FpQuic.Consts, FpQuic.Buffers, FpQuic.Packets, FpQuic.Crypto, FpQuic.OpenSSL, utquichelpers;
+  SysUtils, fpcunit, testregistry, FpQuic.Consts, FpQuic.Buffers, FpQuic.Packets, FpQuic.Crypto, FpQuic.TLS, FpQuic.OpenSSL,
+  FpQuic.GnuTLS, utquichelpers;
 
 type
+  // Crypto tests with the OpenSSL cipher factory.
   TTestQuicCrypto = class(TTestCase)
   private
-    function Factory: IQuicCipherFactory;
     procedure CheckRoundTrip(aSuite: TQuicCipherSuite; aSecretLength: Integer);
+  protected
+    // Cipher factory under test.
+    function Factory: IQuicCipherFactory; virtual;
+    // Makes a cipher of the factory fail and checks the exception.
+    procedure CheckCipherError; virtual;
   published
     procedure TestHkdfExtract;
     procedure TestInitialSecrets;
@@ -28,8 +34,15 @@ type
     procedure TestDecryptFailures;
     procedure TestRetryIntegrityTag;
     procedure TestSuiteKeyLength;
-    procedure TestOpenSSLError;
+    procedure TestCipherError;
     procedure TestRandomBytes;
+  end;
+
+  // Crypto tests with the GnuTLS cipher factory.
+  TTestQuicGnuTLSCrypto = class(TTestQuicCrypto)
+  protected
+    function Factory: IQuicCipherFactory; override;
+    procedure CheckCipherError; override;
   end;
 
 implementation
@@ -267,7 +280,14 @@ begin
 end;
 
 
-procedure TTestQuicCrypto.TestOpenSSLError;
+procedure TTestQuicCrypto.TestCipherError;
+
+begin
+  CheckCipherError;
+end;
+
+
+procedure TTestQuicCrypto.CheckCipherError;
 
 var
   lAead: TQuicAead;
@@ -305,6 +325,29 @@ begin
 end;
 
 
+{ TTestQuicGnuTLSCrypto }
+
+function TTestQuicGnuTLSCrypto.Factory: IQuicCipherFactory;
+
+begin
+  Result:=GnuTLSBackend.CipherFactory;
+end;
+
+
+procedure TTestQuicGnuTLSCrypto.CheckCipherError;
+
+begin
+  try
+    Factory.CreateAead(qcsAes128Gcm,QuicHexToBytes('0102')).Free;
+    Fail('A 2-byte AES-128 key must fail');
+  except
+    on E: EQuicGnuTLS do
+      AssertTrue('Message',Pos('AEAD init failed',E.Message)>0);
+  end;
+end;
+
+
 initialization
   RegisterTest(TTestQuicCrypto);
+  RegisterTest(TTestQuicGnuTLSCrypto);
 end.

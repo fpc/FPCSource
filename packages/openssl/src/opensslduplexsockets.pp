@@ -61,7 +61,7 @@ Type
     function Shutdown(BiDirectional : Boolean): boolean; override;
     // Encrypts Buffer and sends it; returns Count, 0 when the session is closed, -1 on error
     function Send(Const Buffer; Count: Integer): Integer; override;
-    // Reads decrypted data; returns the byte count, 0 on close or IOTimeout, -1 on error
+    // Reads decrypted data; returns the byte count, 0 on close, -1 on error or with LastError EsockEWOULDBLOCK after IOTimeout
     function Recv(Const Buffer; Count: Integer): Integer; override;
   end;
 
@@ -322,7 +322,10 @@ begin
       else
         lCheck:=[sosCanRead];
       if not WaitForSocket(lCheck,lDeadline) then
-        Exit(0);
+        begin
+        SetFlushError(EsockEWOULDBLOCK);
+        Exit(-1);
+        end;
       end;
   until Not (e in [SSL_ERROR_WANT_READ,SSL_ERROR_WANT_WRITE]);
 end;

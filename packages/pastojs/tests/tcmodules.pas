@@ -465,6 +465,7 @@ type
     // statements
     Procedure TestNestBegin;
     Procedure TestIncDec;
+    Procedure TestIncDec_VarArgArrayElement;
     Procedure TestLoHiFpcMode;
     Procedure TestLoHiDelphiMode;
     Procedure TestAssignments;
@@ -507,6 +508,8 @@ type
     Procedure TestArray_StaticBool;
     Procedure TestArray_StaticChar;
     Procedure TestArray_StaticMultiDim;
+    Procedure TestArray_StaticMultiDimConstOneElement;
+    Procedure TestArray_StaticMultiDimPartialIndex;
     Procedure TestArray_StaticInFunction;
     Procedure TestArray_StaticMultiDimEqualNotImplemented;
     Procedure TestArrayOfRecord;
@@ -898,6 +901,7 @@ type
     Procedure TestJSValue_OverloadString;
     Procedure TestJSValue_OverloadChar;
     Procedure TestJSValue_OverloadPointer;
+    Procedure TestJSValue_OverloadAnonymousProc;
     Procedure TestJSValue_ForIn;
 
     // RTTI
@@ -3830,6 +3834,52 @@ begin
     '$mod.Bar-=1;',
     '$mod.Bar-=3;'
     ]));
+end;
+
+procedure TTestModule.TestIncDec_VarArgArrayElement;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TEnum = (Red, Green);',
+  '  TArr = array of longint;',
+  '  TStatic = array[1..3] of longint;',
+  'procedure DoIt(var a: TArr; var s: TStatic; out o: TArr);',
+  'var',
+  '  e: TEnum;',
+  'begin',
+  '  inc(a[1]);',
+  '  dec(a[2],3);',
+  '  inc(s[1]);',
+  '  dec(s[2],4);',
+  '  inc(o[1]);',
+  '  val(''Red'',e,a[1]);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestIncDec_VarArgArrayElement',
+    LinesToStr([ // statements
+    'this.TEnum = {',
+    '  "0":"Red",',
+    '  Red:0,',
+    '  "1":"Green",',
+    '  Green:1',
+    '  };',
+    'this.DoIt = function (a, s, o) {',
+    '  var e = 0;',
+    '  a.get()[1]+=1;',
+    '  a.get()[2]-=3;',
+    '  s.get()[0]+=1;',
+    '  s.get()[1]-=4;',
+    '  o.get()[1]+=1;',
+    '  e = rtl.valEnum("Red", $mod.TEnum, function (v) {',
+    '    a.get()[1] = v;',
+    '  });',
+    '};',
+    '']),
+    LinesToStr([ // this.$main
+    '']));
 end;
 
 procedure TTestModule.TestLoHiFpcMode;
@@ -11614,6 +11664,90 @@ begin
     '};',
     '']),
     LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestArray_StaticMultiDimConstOneElement;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArr1 = array[0..0] of longint;',
+  'const',
+  '  c: array[0..1,0..0] of longint = ((1),(2));',
+  '  d: array[0..1,0..0,0..1] of longint = (((1,2)),((3,4)));',
+  '  e: array[0..1] of TArr1 = ((1),(2));',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_StaticMultiDimConstOneElement',
+    LinesToStr([ // statements
+    'this.c$a$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.c = [[1], [2]];',
+    'this.d$a$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) {',
+    '    var d = b[c] = [];',
+    '    d.length = 1;',
+    '    var e = a[c];',
+    '    for (var f = 0; f < 1; f++) d[f] = e[f].slice(0);',
+    '  };',
+    '  return b;',
+    '};',
+    'this.d = [[[1, 2]], [[3, 4]]];',
+    'this.e$a$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.e = [[1], [2]];',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestArray_StaticMultiDimPartialIndex;
+begin
+  StartProgram(false);
+  Add([
+  '{$R+}',
+  'var',
+  '  a: array[0..1,1..2] of longint;',
+  '  i: longint;',
+  'begin',
+  '  a[1][2]:=3;',
+  '  i:=a[1][2];',
+  '  i:=a[0,1];',
+  '  i:=length(a[1]);',
+  '  i:=a[i][i];',
+  '  a[i][i]:=i;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_StaticMultiDimPartialIndex',
+    LinesToStr([ // statements
+    'this.a$a$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.a = rtl.arraySetLength(null, 0, 2, 2);',
+    'this.i = 0;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.a[1][1] = 3;',
+    '$mod.i = rtl.rc($mod.a[1][1], -2147483648, 2147483647);',
+    '$mod.i = rtl.rc($mod.a[0][0], -2147483648, 2147483647);',
+    '$mod.i = 2;',
+    '$mod.i = rtl.rc(rtl.rcArrR(rtl.rcArrR($mod.a, $mod.i), $mod.i - 1), -2147483648, 2147483647);',
+    'rtl.rcArrW(rtl.rcArrR($mod.a, $mod.i), $mod.i - 1, $mod.i);',
     '']));
 end;
 
@@ -32879,6 +33013,32 @@ begin
     '']),
     LinesToStr([ // $mod.$main
     '$mod.DoIt($mod.o);',
+    '']));
+end;
+
+procedure TTestModule.TestJSValue_OverloadAnonymousProc;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TProc = reference to procedure(w: word);',
+  'procedure DoIt(v: jsvalue); overload; begin end;',
+  'procedure DoIt(p: TProc); overload; begin end;',
+  'begin',
+  '  DoIt(procedure(w: word) begin end);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestJSValue_OverloadAnonymousProc',
+    LinesToStr([ // statements
+    'this.DoIt = function (v) {',
+    '};',
+    'this.DoIt$1 = function (p) {',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.DoIt$1(function (w) {',
+    '});',
     '']));
 end;
 

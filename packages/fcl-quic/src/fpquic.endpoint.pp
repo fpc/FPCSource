@@ -22,12 +22,12 @@ interface
 {$IFDEF FPC_DOTTEDUNITS}
 uses
   System.SysUtils, System.Classes, System.Math, System.SyncObjs, System.Contnrs, System.Net.Sockets,
-  System.Net.FPSockets, FpQuic.Consts, FpQuic.Buffers, FpQuic.Packets, FpQuic.TransportParams,
-  FpQuic.OpenSSL, FpQuic.Connection, FpQuic.Udp;
+  System.Net.FPSockets, FpQuic.Consts, FpQuic.Buffers, FpQuic.Packets, FpQuic.TransportParams, FpQuic.Crypto,
+  FpQuic.TLS, FpQuic.Connection, FpQuic.Udp;
 {$ELSE FPC_DOTTEDUNITS}
 uses
   SysUtils, Classes, Math, SyncObjs, contnrs, sockets, fpsockets, FpQuic.Consts, FpQuic.Buffers, FpQuic.Packets,
-  FpQuic.TransportParams, FpQuic.OpenSSL, FpQuic.Connection, FpQuic.Udp;
+  FpQuic.TransportParams, FpQuic.Crypto, FpQuic.TLS, FpQuic.Connection, FpQuic.Udp;
 {$ENDIF FPC_DOTTEDUNITS}
 
 type
@@ -79,7 +79,7 @@ type
   private
     FEndpoint: TQuicEndpoint;
     FConnection: TQuicConnection;
-    FTLS: TQuicOpenSSLTLS;
+    FTLS: TQuicTLSSession;
     FAddress: TNetworkAddress;
     FPort: Word;
     FAccepted: Boolean;
@@ -166,8 +166,9 @@ type
     FLock: TCriticalSection;
     FSignal: PRTLEvent;
     FThread: TThread;
-    FFactory: TQuicOpenSSLCipherFactory;
-    FContext: TQuicOpenSSLContext;
+    FBackend: TQuicTLSBackend;
+    FFactory: IQuicCipherFactory;
+    FContext: TQuicTLSContext;
     FTLSConfig: TQuicTLSConfig;
     FParams: TQuicTransportParams;
     FIsServer: Boolean;
@@ -201,8 +202,10 @@ type
     // Routes a received datagram to its connection.
     procedure RouteDatagram(const aData: TBytes; const aAddress: TNetworkAddress; aPort: Word);
   public
-    // Creates an endpoint; raises EQuicOpenSSL when the TLS configuration is invalid.
-    constructor Create(aIsServer: Boolean; const aTLS: TQuicTLSConfig; const aParams: TQuicTransportParams);
+    // Creates an endpoint using aBackend, or the default TLS backend when nil; raises EQuicTLS when the backend
+    // cannot be loaded or the TLS configuration is invalid.
+    constructor Create(aIsServer: Boolean; const aTLS: TQuicTLSConfig; const aParams: TQuicTransportParams;
+      aBackend: TQuicTLSBackend = nil);
     // Stops the worker thread and frees all connections that were not handed to the caller.
     destructor Destroy; override;
     // Acquires the endpoint lock.
@@ -219,6 +222,8 @@ type
     property Port: Word read GetPort;
     // Number of connections of the endpoint.
     property ConnectionCount: Integer read GetConnectionCount;
+    // TLS backend of the endpoint.
+    property TLSBackend: TQuicTLSBackend read FBackend;
   end;
 
   // QUIC client with one connection.
@@ -227,8 +232,9 @@ type
     FConnection: TQuicEndpointConnection;
     FSessionCache: TQuicSessionCache;
   public
-    // Creates a client with the given TLS settings and transport parameters.
-    constructor Create(const aTLS: TQuicTLSConfig; const aParams: TQuicTransportParams);
+    // Creates a client with the given TLS settings and transport parameters, using aBackend or the default backend.
+    constructor Create(const aTLS: TQuicTLSConfig; const aParams: TQuicTransportParams;
+      aBackend: TQuicTLSBackend = nil);
     // Frees the connection and the endpoint.
     destructor Destroy; override;
     // Connects to an IPv4 or IPv6 address literal; nil when the handshake fails or times out.
@@ -243,8 +249,9 @@ type
   // QUIC server accepting connections on one UDP socket.
   TQuicServer = class(TQuicEndpoint)
   public
-    // Creates a server with the given TLS settings and transport parameters.
-    constructor Create(const aTLS: TQuicTLSConfig; const aParams: TQuicTransportParams);
+    // Creates a server with the given TLS settings and transport parameters, using aBackend or the default backend.
+    constructor Create(const aTLS: TQuicTLSConfig; const aParams: TQuicTransportParams;
+      aBackend: TQuicTLSBackend = nil);
     // Largest number of connections; new clients beyond it are ignored. 0 means no limit.
     property MaxConnections: Integer read FMaxConnections write FMaxConnections;
     // Largest number of connections whose handshake is not complete; new clients beyond it are ignored.
@@ -264,14 +271,6 @@ type
 function QuicDefaultEndpointParams: TQuicTransportParams;
 
 implementation
-
-{$IFDEF FPC_DOTTEDUNITS}
-uses
-  FpQuic.Crypto;
-{$ELSE FPC_DOTTEDUNITS}
-uses
-  FpQuic.Crypto;
-{$ENDIF FPC_DOTTEDUNITS}
 
 const
   ReceiveBufferSize = 65536;
@@ -434,7 +433,7 @@ begin
   FEndpoint:=aEndpoint;
   FAddress:=aAddress;
   FPort:=aPort;
-  FTLS:=TQuicOpenSSLTLS.Create(aEndpoint.FContext);
+  FTLS:=aEndpoint.FContext.CreateSession;
   lConfig:=Default(TQuicConnectionConfig);
   lConfig.IsServer:=aEndpoint.FIsServer;
   lConfig.TLS:=FTLS;
@@ -850,7 +849,8 @@ end;
 
 { TQuicEndpoint }
 
-constructor TQuicEndpoint.Create(aIsServer: Boolean; const aTLS: TQuicTLSConfig; const aParams: TQuicTransportParams);
+constructor TQuicEndpoint.Create(aIsServer: Boolean; const aTLS: TQuicTLSConfig; const aParams: TQuicTransportParams;
+  aBackend: TQuicTLSBackend);
 
 begin
   FIsServer:=aIsServer;
@@ -862,8 +862,11 @@ begin
   FAccept:=TFPList.Create;
   FRoutes:=TFPDataHashTable.CreateWith(RouteTableSize,@RSHash);
   FRetryKey:=QuicRandomBytes(32);
-  FFactory:=TQuicOpenSSLCipherFactory.Create;
-  FContext:=TQuicOpenSSLContext.Create(aIsServer,aTLS);
+  if aBackend=nil then
+    aBackend:=QuicDefaultTLSBackend;
+  FBackend:=aBackend;
+  FContext:=aBackend.CreateContext(aIsServer,aTLS);
+  FFactory:=aBackend.CipherFactory;
 end;
 
 
@@ -884,7 +887,6 @@ begin
   FConnections.Free;
   FRoutes.Free;
   FContext.Free;
-  FFactory.Free;
   QuicWipe(FRetryKey);
   RTLEventDestroy(FSignal);
   FLock.Free;
@@ -1228,10 +1230,11 @@ end;
 
 { TQuicClient }
 
-constructor TQuicClient.Create(const aTLS: TQuicTLSConfig; const aParams: TQuicTransportParams);
+constructor TQuicClient.Create(const aTLS: TQuicTLSConfig; const aParams: TQuicTransportParams;
+  aBackend: TQuicTLSBackend);
 
 begin
-  inherited Create(False,aTLS,aParams);
+  inherited Create(False,aTLS,aParams,aBackend);
 end;
 
 
@@ -1273,10 +1276,11 @@ end;
 
 { TQuicServer }
 
-constructor TQuicServer.Create(const aTLS: TQuicTLSConfig; const aParams: TQuicTransportParams);
+constructor TQuicServer.Create(const aTLS: TQuicTLSConfig; const aParams: TQuicTransportParams;
+  aBackend: TQuicTLSBackend);
 
 begin
-  inherited Create(True,aTLS,aParams);
+  inherited Create(True,aTLS,aParams,aBackend);
   FMaxConnections:=10000;
   FMaxHandshakes:=1000;
   FRetryThreshold:=100;

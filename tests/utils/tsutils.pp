@@ -305,9 +305,81 @@ function GetConfig(const logprefix,fn:string;out aConfig:TConfig):boolean;
     Verbose(V_Debug,'Config: '+Entry+' = "'+Res+'"');
   end;
 
+  { parses a comma separated list of message ids and appends them to aList }
+  procedure ParseIdList(aValue : string; const aWhat : string; var aList : TLongintArray);
+  var
+    l,p,code : longint;
+    lItem : string;
+  begin
+    repeat
+      p:=Pos(',',aValue);
+      if p>0 then
+        begin
+          lItem:=Trim(Copy(aValue,1,p-1));
+          Delete(aValue,1,p);
+        end
+      else
+        lItem:=Trim(aValue);
+      Val(lItem,l,code);
+      if code<>0 then
+        Verbose(V_Error,LogPrefix+' File '+fn+' Invalid value in '+aWhat+' list: '+lItem);
+      Insert(l,aList,Length(aList));
+    until p=0;
+  end;
+
+  { collects all @msg=<id>[,<id>...] markers (written inside braces) from the
+    source of a test using SCANMESSAGES, the line number of a marker is the line
+    on which the given messages are expected }
+  procedure ScanMsgMarkers(aSrc : TStringList);
+  var
+    i,j,k,p,lStart,lEnd : longint;
+    s : string;
+    lIds : TLongintArray;
+    lMarker : TMsgMarker;
+    lListed : boolean;
+  begin
+    for i:=0 to aSrc.Count-1 do
+      begin
+        s:=aSrc[i];
+        lStart:=1;
+        repeat
+          p:=Pos('{',s,lStart);
+          if p=0 then
+            break;
+          lStart:=p+1;
+          inc(p);
+          while (p<=Length(s)) and (s[p] in [' ',#9]) do
+            inc(p);
+          if not SameText(Copy(s,p,4),'@msg') then
+            continue;
+          inc(p,4);
+          while (p<=Length(s)) and (s[p] in [' ',#9]) do
+            inc(p);
+          lEnd:=Pos('}',s,p);
+          if (p>Length(s)) or (s[p]<>'=') or (lEnd=0) then
+            Verbose(V_Error,LogPrefix+' File '+fn+' Invalid message marker in line '+IntToStr(i+1));
+          lIds:=nil;
+          ParseIdList(Copy(s,p+1,lEnd-p-1),'message marker in line '+IntToStr(i+1),lIds);
+          for k:=0 to High(lIds) do
+            begin
+              lMarker.Id:=lIds[k];
+              lListed:=false;
+              for j:=0 to High(aConfig.ScanMsgs) do
+                if aConfig.ScanMsgs[j]=lMarker.Id then
+                  lListed:=true;
+              if not lListed then
+                Verbose(V_Error,LogPrefix+' File '+fn+' Message id '+IntToStr(lMarker.Id)+' of marker in line '+IntToStr(i+1)+' is not listed in SCANMESSAGES');
+              lMarker.Line:=i+1;
+              Insert(lMarker,aConfig.MsgMarkers,Length(aConfig.MsgMarkers));
+            end;
+          lStart:=lEnd+1;
+        until false;
+      end;
+  end;
+
   Procedure AnalyseEntry(aEntry,aValue : string);
   var
-    l,p,code : Integer;
+    l : Integer;
 
   begin
     case UpperCase(aEntry) of
@@ -371,21 +443,12 @@ function GetConfig(const logprefix,fn:string;out aConfig:TConfig):boolean;
            end;
          end;
       'EXPECTMSGS':
+         ParseIdList(aValue,'EXPECTMSGS',aConfig.ExpectMsgs);
+      'SCANMESSAGES':
          begin
-           p:=Pos(',',aValue);
-           while p>0 do
-             begin
-               val(Copy(aValue,1,p-1),l,code);
-               if code<>0 then
-                 Verbose(V_Error,LogPrefix+' File '+fn+' Invalid value in EXPECTMSGS list: '+Copy(aValue,1,p-1));
-               Insert(l,aConfig.ExpectMsgs,Length(aConfig.ExpectMsgs));
-               Delete(aValue,1,p);
-               p:=Pos(',',aValue);
-             end;
-           Val(aValue,l,code);
-           if code<>0 then
-             Verbose(V_Error,LogPrefix+' File '+fn+' Invalid value in EXPECTMSGS list: '+aValue);
-           Insert(l,aConfig.ExpectMsgs,Length(aConfig.ExpectMsgs));
+           if aValue='' then
+             Verbose(V_Error,LogPrefix+' File '+fn+' SCANMESSAGES requires a list of message ids');
+           ParseIdList(aValue,'SCANMESSAGES',aConfig.ScanMsgs);
          end;
        else
          Verbose(V_Error,LogPrefix+' File '+fn+' Unknown entry: '+aEntry+' with value: '+aValue);
@@ -423,6 +486,8 @@ begin
       if lErr>2 then
          Break;
       end;
+    if Length(aConfig.ScanMsgs)<>0 then
+      ScanMsgMarkers(L);
   finally
     L.Free;
   end;

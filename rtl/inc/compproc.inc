@@ -767,11 +767,11 @@ procedure fpc_rol_assign_qword(var AValue : QWord;const Dist : Byte);compilerpro
 {$endif FPC_HAS_INTERNAL_ROX_ASSIGN_QWORD}
 
 function fpc_popcnt_byte(AValue : Byte): Byte;compilerproc;
-function fpc_popcnt_word(AValue : Word): Word;compilerproc;
-function fpc_popcnt_dword(AValue : DWord): DWord;compilerproc;
-function fpc_popcnt_qword(AValue : QWord): QWord;compilerproc;
+function fpc_popcnt_word(AValue : Word): {$ifdef VER3_2}Word{$else}Byte{$endif};compilerproc;
+function fpc_popcnt_dword(AValue : DWord): {$ifdef VER3_2}DWord{$else}Byte{$endif};compilerproc;
+function fpc_popcnt_qword(AValue : QWord): {$ifdef VER3_2}QWord{$else}Byte{$endif};compilerproc;
 {$ifdef FPC_HAS_TYPES_INT128_AND_UINT128}
-function fpc_popcnt_uint128(AValue : UInt128): UInt128;compilerproc;
+function fpc_popcnt_uint128(AValue : UInt128): Byte;compilerproc;
 {$endif FPC_HAS_TYPES_INT128_AND_UINT128}
 
 {$if not defined(VER3_2) and not defined(CPUJVM)}

@@ -37,7 +37,7 @@
         </Mode0>
       </Modes>
     </RunParams>
-    <Units Count="19">
+    <Units Count="34">
       <Unit0>
         <Filename Value="dbtestframework.pas"/>
         <IsPartOfProject Value="True"/>
@@ -126,13 +126,82 @@
         <IsPartOfProject Value="True"/>
         <UnitName Value="TestSpecificTSQLite3Connection"/>
       </Unit18>
+      <Unit19>
+        <Filename Value="testdddiff.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit19>
+      <Unit20>
+        <Filename Value="testddutils.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestDDUtils"/>
+      </Unit20>
+      <Unit21>
+        <Filename Value="testddmodel.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit21>
+      <Unit22>
+        <Filename Value="testddsqlgen.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit22>
+      <Unit23>
+        <Filename Value="testddscript.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit23>
+      <Unit24>
+        <Filename Value="testddjson.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit24>
+      <Unit25>
+        <Filename Value="testddsqlite.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestDDSQLite"/>
+      </Unit25>
+      <Unit26>
+        <Filename Value="testddmigrate.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestDDMigrate"/>
+      </Unit26>
+      <Unit27>
+        <Filename Value="testddfb.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit27>
+      <Unit28>
+        <Filename Value="testddpq.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestDDPQ"/>
+      </Unit28>
+      <Unit29>
+        <Filename Value="testddmssql.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestDDMSSQL"/>
+      </Unit29>
+      <Unit30>
+        <Filename Value="testddoracle.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestDDOracle"/>
+      </Unit30>
+      <Unit31>
+        <Filename Value="testddmysql.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestDDMySQL"/>
+      </Unit31>
+      <Unit32>
+        <Filename Value="testddtranslate.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestDDTranslate"/>
+      </Unit32>
+      <Unit33>
+        <Filename Value="testddcrossengine.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestDDCrossEngine"/>
+      </Unit33>
     </Units>
   </ProjectOptions>
   <CompilerOptions>
     <Version Value="11"/>
     <SearchPaths>
       <IncludeFiles Value="$(ProjOutDir)"/>
-      <OtherUnitFiles Value="../src/base;../src/dbase;../src/sqldb;../src/sqldb/interbase;../src/sqldb/mssql;../src/sqldb/mysql;../src/sqldb/odbc;../src/sqldb/oracle;../src/sqldb/postgres;../src/sqldb/sqlite;../src/memds;../src/sdf;../src/export"/>
+      <OtherUnitFiles Value="../src/base;../src/dbase;../src/sqldb;../src/sqldb/interbase;../src/sqldb/mssql;../src/sqldb/mysql;../src/sqldb/odbc;../src/sqldb/oracle;../src/sqldb/postgres;../src/sqldb/sqlite;../src/memds;../src/sdf;../src/export;../src/datadict"/>
     </SearchPaths>
     <Parsing>
       <SyntaxOptions>

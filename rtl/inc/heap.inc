@@ -177,6 +177,9 @@ type
 { Manually optimize away barriers. }
 {$if defined(CPUI386) or defined(CPUX86_64)}
   {$define HEAP_INC_ATOMICS_GENERATE_BARRIERS} { On x86 and x86-64, atomic operations automatically generate barriers. }
+  { On x86 and x86-64, barriers are basically redundant...
+    Search for “Neither Loads Nor Stores Are Reordered with Like Operations” in the Intel 64 and IA-32 Architectures Software Developer’s Manual. }
+  {$define HEAP_INC_X86ISH_MEMORY_MODEL}
 {$endif}
 
 {$define HEAP_INC_CPU_GENERATES_DEPENDENCY_BARRIERS} { The only CPU in existence where ReadDependencyBarrier is not a no-op is DEC Alpha unsupported by FPC. }
@@ -220,11 +223,11 @@ type
     { Bin index that corresponds to the minimum size ChooseFixedArenaSize can return.
       = VarSizeToBinIndex(MinFixedArenaSize - MinFixedArenaSize shr (FirstVarRangeP2 - FirstVarStepP2), roundUp := true) or so.
       Pure functions could be useful to calculate these with less hardcoding... }
-    MinArenaBinIndex = 78;
+    MinArenaBinIndex = {$if sizeof(pointer) > 4} 78 {$else} 69 {$endif};
     { Maximum size that can be added by AllocVar(isArenaMask := High(SizeUint)) to the original request.
       BinIndexToVarSize(MinArenaBinIndex) - 1 is possibly the (minimal) ideal value because it guarantees that
       there will be no tail left unusable for further arenas, but can be arbitrary. }
-    MaxArenaOverallocation = 5536 - 1;
+    MaxArenaOverallocation = {$if sizeof(pointer) > 4} 5536 {$else} 4256 {$endif} - 1;
 
   { Adjustable part ends here~ }
 
@@ -446,6 +449,8 @@ type
       prev, next: pThreadState; { For gs.threads. }
     {$endif SUPPORT_INIT_HEAP_PROCESS_WIDE and HAS_SYSOSFREE}
 
+      poisoned: boolean; { Catch allocations after FinalizeHeap (sometimes). }
+
     {$ifdef DEBUG_HEAP_INC}
       procedure Dump(var f: text);
     {$endif}
@@ -456,6 +461,7 @@ type
       function FreeFixed(p: pointer; h: SizeInt {$ifdef FPC_HAS_FEATURE_THREADING}; mayBeCrossThread: boolean {$endif}): SizeUint; {$ifndef DEBUG_HEAP_INC} inline; {$endif}
       procedure FreeEmptyArenas;
       procedure ReplaceFreeOS1(&with: pVarOSChunk); inline;
+      procedure Poison; inline;
       function AllocateOSChunk(minSize: SizeUint): pVarOSChunk;
 
       function AllocVar(size: SizeUint; isArenaMask: SizeUint): pointer;
@@ -471,14 +477,29 @@ type
       procedure UpdateMaxStats(hugeUsed: SizeUint);
 
     {$ifdef FPC_HAS_FEATURE_THREADING}
-      procedure PushIncomingToFree(first, last: pFreeChunk);
+      procedure FreeToFreeList(tf: pFreeChunk); inline;
       procedure FlushIncomingToFree;
-      procedure FreeToFreeList(tf: pFreeChunk);
+
+    type
+      OutgoingToFreeBatch = record
+        threadsHashtable: record { Fixed at 32 bytes to manually zero by writing four uint64s. }
+        case integer of
+          0: (h1: array[0 .. 31] of uint8); { 0 = empty, >0 = points to the (value - 1)-th cell of (threadStates, first, last). }
+          1: (zero: array[0 .. 3] of uint64);
+        end;
+        orphanedVOs: pVarOSChunk;
+        nThreads: SizeUint;
+        threadStates: array[0 .. length(OutgoingToFreeBatch.threadsHashtable.h1) div 2 - 1] of pThreadState; { 50% load factor, up to 16 threads per batch. }
+        first: array[0 .. High(OutgoingToFreeBatch.threadStates)] of pFreeChunk;
+        last: array[0 .. High(OutgoingToFreeBatch.threadStates)] of pFreeChunk;
+      end;
+
       function PushOutgoingToFree(p: pointer; size: SizeUint): SizeUint;
-      procedure FlushOutgoingToFree; { Must be performed inside gs.lock. }
+      procedure FlushOutgoingToFree;
+      procedure CollectOutgoingToFreeBatch(out b: OutgoingToFreeBatch);
 
       procedure Orphan;
-      procedure AdoptArena(arena: pFixedArena);
+      procedure AdoptArena(arena: pFixedArena); inline;
       procedure AdoptVarOwner(p: pointer); { Adopts the OS chunk that contains p. Must be performed under gs.lock. }
 
     {$ifndef FPC_SECTION_THREADVARS}
@@ -552,6 +573,7 @@ type
     {$ifdef FPC_HAS_FEATURE_THREADING}
       lock: TRTLCriticalSection;
       lockUse: int32;
+      orphanedThreadCounter: uint32; { Protected by gs.lock, but FlushOutgoingToFree reads it unprotected with a ReadBarrier afterwards to order this with Orphan’s zeroing of threadStates. }
     {$ifdef SUPPORT_INIT_HEAP_PROCESS_WIDE}
       askedForProcessWideLockInitialization: boolean;
     {$endif SUPPORT_INIT_HEAP_PROCESS_WIDE}
@@ -653,17 +675,13 @@ type
       iL0 := binIndex div L0BinSize;
       vL0 := L0[iL0];
     {$ifdef HEAP_INC_USE_SETS}
-      if vL0 = 0 then
-      begin
-        vL1 := L1;
-        Include(Set32(vL1), iL0);
-        L1 := vL1;
-      end;
+      vL1 := L1;
+      Include(Set32(vL1), iL0);
+      L1 := vL1;
       Include(Set32(vL0), binIndex mod L0BinSize);
       L0[iL0] := vL0;
     {$else}
-      if vL0 = 0 then
-        L1 := L1 or uint32(1) shl iL0;
+      L1 := L1 or uint32(1) shl iL0;
       L0[iL0] := vL0 or uint32(1) shl (binIndex mod L0BinSize);
     {$endif}
     end;
@@ -1202,6 +1220,12 @@ type
     freeOS1 := &with;
   end;
 
+  procedure HeapInc.ThreadState.Poison;
+  begin
+    FillChar(partialArenas, sizeof(partialArenas), 0);
+    poisoned := true;
+  end;
+
   function HeapInc.ThreadState.AllocateOSChunk(minSize: SizeUint): pVarOSChunk;
   var
     query, maxSize {$ifdef HAS_SYSOSFREE}, prevQuery, statv {$endif}: SizeUint;
@@ -1292,6 +1316,10 @@ type
         continue;
       end;
 
+      { Allocations after FinalizeHeap end up here. This is good timing (aka the last chance) to check this case. }
+      if poisoned then
+        RunError(204);
+
     {$ifdef FPC_HAS_FEATURE_THREADING}
       { Try reusing an orphaned chunk. }
       fv := gs.varFree.Find(binIndex); { Preliminary search without blocking, assuming varFree.Find doesn’t do anything that can go wrong. }
@@ -1331,7 +1359,7 @@ type
       varOS := osChunk;
 
       { Format new free var chunk spanning the entire osChunk... }
-      fvSize := (uint32({$ifdef HAS_SYSOSFREE} osChunk^.size {$else} pVarHugeHeader(osChunk)[-1].size - VarHugeManager.HeaderSize {$endif}) - (VarOSChunkDataOffset + VarHeaderSize {sentinel})) and VarSizeMask;
+      fvSize := uint32(uint32({$ifdef HAS_SYSOSFREE} osChunk^.size {$else} pVarHugeHeader(osChunk)[-1].size - VarHugeManager.HeaderSize {$endif}) - (VarOSChunkDataOffset + VarHeaderSize {sentinel})) and VarSizeMask;
       fv := pointer(osChunk) + (VarOSChunkDataOffset + VarHeaderSize); { Explicitly shares the register with osChunk and result. }
       pVarHeader(result - VarHeaderSize)^.ofsToOs := -(VarOSChunkDataOffset + VarHeaderSize);
       pVarHeader(result - VarHeaderSize)^.sizeFlags := fvSize;
@@ -1384,8 +1412,10 @@ type
       exit(PushOutgoingToFree(p, pVarHeader(p - VarHeaderSize)^.sizeFlags and VarSizeMask) - VarHeaderSize);
   {$endif FPC_HAS_FEATURE_THREADING}
 
-    fSizeFlags := pVarHeader(p - VarHeaderSize)^.sizeFlags - UsedFlag;
-    result := fSizeFlags and VarSizeMask;
+    fSizeFlags := pVarHeader(p - VarHeaderSize)^.sizeFlags;
+    result := fSizeFlags;
+    dec(fSizeFlags, UsedFlag);
+    result := result and SizeUint(-VarSizeQuant);
     dec(SizeInt(used), SizeInt(result)); { Speculate not an arena. }
     if fSizeFlags and FixedArenaFlag <> 0 then
     begin
@@ -1691,22 +1721,6 @@ type
   end;
 
 {$ifdef FPC_HAS_FEATURE_THREADING}
-  procedure HeapInc.ThreadState.PushIncomingToFree(first, last: pFreeChunk);
-  var
-    nx: pFreeChunk;
-  begin
-    repeat
-      nx := incomingToFree;
-      last^.next := nx;
-    {$ifndef HEAP_INC_ATOMICS_GENERATE_BARRIERS} WriteBarrier; {$endif} { Write first after last^.next. }
-    until {$ifdef VER3_2} InterlockedCompareExchange {$else} AtomicCmpExchange {$endif} (incomingToFree, first, nx) = nx;
-  end;
-
-  procedure HeapInc.ThreadState.FlushIncomingToFree;
-  begin
-    FreeToFreeList({$ifdef VER3_2} InterlockedExchange {$else} AtomicExchange {$endif} (incomingToFree, nil));
-  end;
-
   procedure HeapInc.ThreadState.FreeToFreeList(tf: pFreeChunk);
   var
     nx: pFreeChunk;
@@ -1720,12 +1734,17 @@ type
         Careful: when orphaning from DoneHeapProcessWide, this function is assumed to work from another thread, so SysFreeMem can’t be used as it works with thisTs.
         (As a bonus, not using SysFreeMem is faster.) }
       h := int16(pCommonHeader(pointer(tf) - CommonHeaderSize)^.h);
-      if IsFixedHeader(SizeUint(h)) then
+      if IsFixedHeader(uint16(h)) then
         FreeFixed(tf, h, false)
       else
         FreeVar(tf);
       tf := nx;
     end;
+  end;
+
+  procedure HeapInc.ThreadState.FlushIncomingToFree;
+  begin
+    FreeToFreeList({$ifdef VER3_2} InterlockedExchange {$else} AtomicExchange {$endif} (incomingToFree, nil));
   end;
 
   function HeapInc.ThreadState.PushOutgoingToFree(p: pointer; size: SizeUint): SizeUint;
@@ -1735,9 +1754,7 @@ type
     outgoingToFree := p;
     if outgoingToFreeBytes > MaxOutgoingToFreeBytes then
     begin
-      EnterCriticalSection(gs.lock);
       FlushOutgoingToFree;
-      LeaveCriticalSection(gs.lock);
       if Assigned(incomingToFree) then { Note it is crucial for certain cases like mass freeing of dead workers data... }
         FlushIncomingToFree;
     end;
@@ -1746,58 +1763,140 @@ type
 
   procedure HeapInc.ThreadState.FlushOutgoingToFree;
   var
-    runTs: pThreadState;
-    cur, runFirst, runLast: pFreeChunk;
-    vc: pointer;
-    h: SizeInt;
+    startingOrphanedThreadCounter: uint32;
+    iTh: SizeUint;
+    nx: pFreeChunk;
+    batch: OutgoingToFreeBatch;
   begin
-    { Iterate outgoingToFree list, look at threadStates. FlushOutgoingToFree is performed under the lock, so threadStates are stable.
+    { Scan outgoingToFree list and analyze threadState pointers without taking gs.lock yet.
+      They can be unstable if the corresponding thread dies in the meantime (or the chunk is adopted by someone else),
+      so we can’t access them, but we can compare the pointers themselves.
+      Collect items with seemingly identical threadStates into “batch”.
+      ↑ All of the above is what CollectOutgoingToFreeBatch does.
 
-      Collect sequential items with identical threadStates (= runTs) into runFirst / runLast, then push them into runTs^.incomingToFree.
+      Then take gs.lock. If no threads have died in the meantime, nonzero threadStates must still be valid, so push batched sublists into corresponding incomingToFrees.
+      If any threads died, revert and retry. }
 
-      If threadState is nil (thread is orphaned), adopt by itself first; still push into own incomingToFree for simplicity.
-
-      As an alternative to detecting only consecutive runs,
-      it might be worth it to aggressively collect all outgoingToFree items having a particular threadState to minimize the amount of PushIncomingToFree calls.
-
-      If not pushing chunks with threadState = @self into own incomingToFree, care must be taken to:
-      1) work from other threads (for DoneHeapProcessWide), so SysFreeMem can’t be used as it works with thisTs,
-      2) preferably, free these chunks outside the lock. For example, by appending them to “out toFree: pFreeChunk” and requiring the caller to FreeToFreeList(toFree). :\
-      Pushing into own incomingToFree does all of that automatically, at the cost of a redundant AtomicExchange. }
-
-    cur := outgoingToFree;
-    outgoingToFree := nil;
-    outgoingToFreeBytes := 0;
-    runTs := pointer(1); { To trigger vc^.threadState <> runTs on vc^.threadState = nil. }
+    outgoingToFreeBytes := 0; { In the end, outgoingToFree will be fully drained, and the process of draining doesn’t need the byte counter, so zero right away. }
     repeat { FlushOutgoingToFree is supposedly always prefaced with a check for non-empty outgoingToFree. }
-      vc := cur;
+      startingOrphanedThreadCounter := gs.orphanedThreadCounter;
+      { Orphan increments orphanedThreadCounter after zeroing threadStates. Ensure zeroed threadStates reach us if we see the corresponding gs.orphanedThreadCounter value. }
+    {$ifndef HEAP_INC_X86ISH_MEMORY_MODEL} ReadBarrier; {$endif}
+      CollectOutgoingToFreeBatch(batch);
+
+      EnterCriticalSection(gs.lock);
+      iTh := 0;
+      if gs.orphanedThreadCounter = startingOrphanedThreadCounter then { No thread died during CollectOutgoingToFreeBatch, so nonzero threadStates must be valid. }
+        while iTh < batch.nThreads do
+        begin
+          { Push (first[iTh], last[iTh]) into threadStates[iTh]^.incomingToFree. }
+          repeat
+            nx := batch.threadStates[iTh]^.incomingToFree;
+            batch.last[iTh]^.next := nx;
+          {$ifndef HEAP_INC_ATOMICS_GENERATE_BARRIERS} WriteBarrier; {$endif} { Write threadStates[iTh]^.incomingToFree after last[iTh]^.next. }
+          until {$ifdef VER3_2} InterlockedCompareExchange {$else} AtomicCmpExchange {$endif} (batch.threadStates[iTh]^.incomingToFree, batch.first[iTh], nx) = nx;
+          inc(iTh);
+        end;
+      { If there was also a supposedly orphaned chunk, recheck it wasn’t adopted by anyone in the meantime.
+        Even the above loop could somehow recheck every thread instead of giving up on any death rumors... }
+      if Assigned(batch.orphanedVOs) and not Assigned(batch.orphanedVOs^.threadState) then
+        AdoptVarOwner(pointer(batch.orphanedVOs) + (VarOSChunkDataOffset + VarHeaderSize));
+      LeaveCriticalSection(gs.lock);
+
+      { Revert by pushing back to outgoingToFree. If the above loop was performed, iTh = batch.nThreads, disabling this. }
+      while iTh < batch.nThreads do
+      begin
+        batch.last[iTh]^.next := outgoingToFree;
+        outgoingToFree := batch.first[iTh];
+        inc(iTh);
+      end;
+    until not Assigned(outgoingToFree);
+  end;
+
+  procedure HeapInc.ThreadState.CollectOutgoingToFreeBatch(out b: OutgoingToFreeBatch);
+  const
+    HighZero = High(OutgoingToFreeBatch.threadsHashtable.zero); { This does not work inside $if... }
+    { Approximate log₂(sizeof(ThreadState)); this many lowest PtrUint(@ThreadState) bits are thrown away to achieve better hash quality with a single round of xorshift-multiply-shift. }
+    TsSizeLog2 = 8 + {$if sizeof(pointer) > 4} 3 {$else} 2 {$endif};
+  var
+    curChunk: pFreeChunk;
+    runTs: pThreadState;
+    vc: pointer;
+    h, curItem1: PtrInt;
+    hash: PtrUint absolute h; { Forcibly share registers: the compiler is not smart enough and has the wrong idea about lifetimes inside the loop. }
+    newTs: pThreadState absolute h;
+  begin
+    { Designed to be a leaf function for efficiency; that’s why even AdoptVarOwner is kept out of here. }
+    b.threadsHashtable.zero[0] := 0; { RTL is compiled with -O2 by default which doesn’t include LOOPUNROLL. }
+    b.threadsHashtable.zero[1] := 0;
+    b.threadsHashtable.zero[2] := 0;
+    b.threadsHashtable.zero[3] := 0; {$if HighZero <> 3} {$error update this} {$endif}
+    b.orphanedVOs := nil;
+    b.nThreads := 0;
+
+    curItem1 := 1; { Make b.last[curItem - 1] := <garbage> a safe no-op on the first iteration. }
+    curChunk := pointer(@outgoingToFree) - PtrUint(@pFreeChunk(nil)^.next); { Point to a fictive place whose curChunk^.next gives outgoingToFree on the first iteration. (In practice, points directly to @outgoingToFree.) }
+    runTs := pointer(1); { Trigger vc^.threadState <> runTs on the first iteration. }
+    repeat
+      { Extend curItem1 and go to the next chunk. Shared among all “continue”s. Arranged no-op on the first iteration. }
+      b.last[curItem1 - 1] := curChunk;
+      curChunk := curChunk^.next;
+      if not Assigned(curChunk) then break;
+
+      vc := curChunk;
       h := int16(HeapInc.pCommonHeader(vc - CommonHeaderSize)^.h);
-      if IsFixedHeader(SizeUint(h)) then
+      if IsFixedHeader(uint16(h)) then
         vc := vc - (FixedArenaDataOffset + CommonHeaderSize - 2 * FixedChunkOffsetDivisor) + h * FixedChunkOffsetDivisor;
       inc(vc, pVarHeader(vc - VarHeaderSize)^.ofsToOs);
-      if pVarOSChunk(vc)^.threadState <> runTs then
+      newTs := pVarOSChunk(vc)^.threadState;
+      if newTs = runTs then continue; { Fast path: while the thread state is the same, just extend curItem1. }
+      runTs := newTs;
+
+      { Thread changed. Search it in the hashtable. }
+    {$push} {$q-,r-}
+      hash := uint32(uint32(PtrUint(runTs) shr TsSizeLog2 xor PtrUint(runTs) shr (12 + TsSizeLog2)) * $21f0aaad); { Xorshift-multiply-shift. }
+      hash := hash shr (32 - 5); { Top bits are better, and we use only 5 = log₂(length(b.threadsHashtable)) (and the multiplication was 32-bit, so 32 instead of bitsizeof(hash)). }
+    {$pop}
+      repeat
+        hash := hash + 1;
+        hash := hash and High(b.threadsHashtable.h1);
+        curItem1 := b.threadsHashtable.h1[hash];
+      until (curItem1 = 0) or (b.threadStates[curItem1 - 1] = runTs);
+      if curItem1 > 0 then { Found new runTs. }
       begin
-        if not Assigned(pVarOSChunk(vc)^.threadState) then
-          AdoptVarOwner(vc + (VarOSChunkDataOffset + VarHeaderSize)); { Hack to not change AdoptVarOwner to a less convenient AdoptOSChunk. }
-        if runTs <> pointer(1) then
-          runTs^.PushIncomingToFree(runFirst, runLast);
-        runTs := pVarOSChunk(vc)^.threadState;
-        runFirst := cur;
+        b.last[curItem1 - 1]^.next := curChunk;
+        continue;
       end;
-      runLast := cur;
-      cur := cur^.next;
-    until not Assigned(cur);
-    runTs^.PushIncomingToFree(runFirst, runLast); { There is always an ongoing run at this point, provided that outgoingToFree was initially non-empty. }
+
+      { Not found... add a new thread to the hashtable, unless runTs = nil or the capacity limit has been reached. }
+      if Assigned(runTs) then
+      begin
+        curItem1 := b.nThreads + 1;
+        if curItem1 = length(b.threadStates) + 1 then break; { No more space. :( }
+        { ↑ Another option is to continue collecting chunks whose threads are present in the hashtable while keeping other chunks for later.
+          This is potential O(threads²), though. }
+        b.threadStates[curItem1 - 1] := runTs;
+        b.first[curItem1 - 1] := curChunk;
+        b.nThreads := curItem1;
+        b.threadsHashtable.h1[hash] := curItem1;
+        continue;
+      end;
+
+      { Orphaned chunk. Note it in batch.orphanedVOs and stop, as after adopting it some of the following chunks might automatically become ours, too. }
+      b.orphanedVOs := vc;
+      break; { chunk remains in outgoingToFree. }
+    until false; { For “continue” performance, do not add here any conditions... }
+    outgoingToFree := curChunk;
   end;
 
   procedure HeapInc.ThreadState.Orphan;
   var
     vOs: pVarOSChunk;
   begin
+    if Assigned(outgoingToFree) then
+      FlushOutgoingToFree; { Presently, might push to own incomingToFree, so must be performed first (and also does not require gs.lock). }
     if gs.lockUse <> 0 then
       EnterCriticalSection(HeapInc.gs.lock);
-    if Assigned(outgoingToFree) then
-      FlushOutgoingToFree; { Presently, might push to own incomingToFree, so must be performed first. }
     if Assigned(incomingToFree) then
       FlushIncomingToFree; { Performing it under gs.lock guarantees there will be no new incomingToFree requests. }
     FreeEmptyArenas; { Has to free all empty arenas, otherwise the chunk that contains only empty arenas can leak. }
@@ -1819,14 +1918,15 @@ type
       vOs^.threadState := nil;
       vOs := vOs^.next;
     end;
+  {$ifndef HEAP_INC_X86ISH_MEMORY_MODEL} WriteBarrier; {$endif} { Increment gs.orphanedThreadCounter after zeroing threadStates. }
+    inc(gs.orphanedThreadCounter);
     varOS := nil;
     gs.varFree.Consume(varFree);
-    // Empty so we don't accidentally re-use while doing teardown of thread. 
-    FillChar(partialArenas,SizeOf(partialArenas),0);
     if gs.lockUse <> 0 then
       LeaveCriticalSection(gs.lock);
 
     ReplaceFreeOS1(nil); { Does not require gs.lock. }
+    Poison;
   end;
 
   procedure HeapInc.ThreadState.AdoptArena(arena: pFixedArena);
@@ -1882,7 +1982,7 @@ type
       inc(p, pSize);
       pSize := pVarHeader(p - VarHeaderSize)^.sizeFlags;
       pSizeFlags := pSize;
-      pSize := pSize and VarSizeMask;
+      pSize := pSize and SizeUint(-VarSizeQuant);
       if pSize = TrailingSentinelChunkSize then
         break;
       if pSizeFlags and UsedFlag <> 0 then
@@ -2367,7 +2467,7 @@ begin
     begin
       ts := @HeapInc.thisTs;
       h := int16(HeapInc.pCommonHeader(p - HeapInc.CommonHeaderSize)^.h);
-      if HeapInc.IsFixedHeader(SizeUint(h)) then
+      if HeapInc.IsFixedHeader(uint16(h)) then
         result := ts^.FreeFixed(p, h {$ifdef FPC_HAS_FEATURE_THREADING}, true {$endif})
       else
       begin
@@ -2391,7 +2491,7 @@ begin
   if not Assigned(p) then
     exit;
   PtrInt(result) := int16(HeapInc.pCommonHeader(p - HeapInc.CommonHeaderSize)^.h);
-  if HeapInc.IsFixedHeader(result) then
+  if HeapInc.IsFixedHeader(uint16(result)) then
     exit(HeapInc.pFixedArena(p - (HeapInc.FixedArenaDataOffset + HeapInc.CommonHeaderSize - 2 * HeapInc.FixedChunkOffsetDivisor) + PtrInt(result) * HeapInc.FixedChunkOffsetDivisor)^.chunkSize - HeapInc.CommonHeaderSize);
   result := HeapInc.pVarHeader(p - HeapInc.VarHeaderSize)^.sizeFlags;
   if uint32(result) >= HeapInc.VarSizeQuant then
@@ -2423,7 +2523,7 @@ begin
     exit;
   end;
   h := int16(HeapInc.pCommonHeader(result - HeapInc.CommonHeaderSize)^.h);
-  if HeapInc.IsFixedHeader(SizeUint(h)) then
+  if HeapInc.IsFixedHeader(uint16(h)) then
   begin
     if (size <= HeapInc.MaxFixedChunkSize - HeapInc.CommonHeaderSize)
       and (HeapInc.pFixedArena(result - (HeapInc.FixedArenaDataOffset + HeapInc.CommonHeaderSize - 2 * HeapInc.FixedChunkOffsetDivisor) + h * HeapInc.FixedChunkOffsetDivisor)^.sizeIndex
@@ -2510,7 +2610,7 @@ begin
   { Just Orphan all threads.
     Careful: for Orphan to work from another thread (one that called DoneHeapProcessWide),
     flushes shouldn’t call SysFreeMem because SysFreeMem works with thisTs instead of @self.
-    (See the comments in FreeToFreeList / FlushOutgoingToFree.)
+    (See the comment in FreeToFreeList.)
 
     This entire thing is just to handle the case of unloading a DLL before terminating the thread that used this DLL
     (https://gitlab.com/freepascal.org/fpc/source/-/merge_requests/1173). }
@@ -2612,8 +2712,30 @@ begin
 {$else FPC_HAS_FEATURE_THREADING}
   HeapInc.thisTs.FreeEmptyArenas;
   HeapInc.thisTs.ReplaceFreeOS1(nil);
+  HeapInc.thisTs.Poison;
 {$endif FPC_HAS_FEATURE_THREADING}
 end;
 
 {$endif ndef HAS_MEMORYMANAGER}
+
+procedure HeapMinimize; { Here because is not present as a field of MemoryManager and depends on HeapInc. }
+{$ifndef HAS_MEMORYMANAGER}
+var
+  ts: HeapInc.pThreadState;
+begin
+  ts := @HeapInc.thisTs;
+{$ifdef FPC_HAS_FEATURE_THREADING}
+  if Assigned(ts^.outgoingToFree) then
+    ts^.FlushOutgoingToFree;
+  if Assigned(ts^.incomingToFree) then
+    ts^.FlushIncomingToFree;
+{$endif FPC_HAS_FEATURE_THREADING}
+  ts^.FreeEmptyArenas;
+  ts^.ReplaceFreeOS1(nil);
+end;
+{$else HAS_MEMORYMANAGER}
+begin
+end;
+{$endif HAS_MEMORYMANAGER}
+
 {$endif FPC_HAS_FEATURE_HEAP}

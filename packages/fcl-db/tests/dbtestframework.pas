@@ -40,6 +40,22 @@ uses
   TestDBExport,
   tccsvdataset,
   testsqlscript,
+  testdddiff,
+  testddutils,
+  testddmodel,
+  testddsqlgen,
+  testddscript,
+  testddjson,
+  testddmigrate,
+  testddpq,
+  jsonparser,
+  testddsqlite,
+  testddfb,
+  testddmssql,
+  testddoracle,
+  testddmysql,
+  testddtranslate,
+  testddcrossengine,
   consoletestrunner;
 
 Procedure LegacyOutput;

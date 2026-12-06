@@ -1,6 +1,6 @@
-{ TSSLContext.LoadPFX with a PKCS#12 file that contains a CA chain: the chain is installed on the context,
-  a client that trusts only the root CA accepts the server, and repeated loads do not leak memory.
-  A missing file raises ESSL naming the file; empty data or an empty file give a failure result.
+{ TSSLContext.LoadPFX with a PKCS#12 file that contains a CA chain, also with legacy RC2 encryption: the chain is
+  installed on the context, a client that trusts only the root CA accepts the server, and repeated loads do not leak
+  memory. A missing file raises ESSL naming the file; empty data or an empty file give a failure result.
   Exit code is the number of failed checks. }
 program tpfxchain;
 
@@ -74,6 +74,50 @@ const
     'Nu3EtgMOpVldGW3B05L4YAJRuThz6jElMCMGCSqGSIb3DQEJFTEWBBRke0akraXp'+
     'KGNHHzhZzt1fIPNqBTBBMDEwDQYJYIZIAWUDBAIBBQAEIMsfM0PPP4YriWKqTPzD'+
     'sDOaot2IwEkh4N+K01RI6WfWBAjfsxpyBIou+wICCAA=';
+
+  { Same key, certificate and chain as ChainPFXBase64, encrypted with pbeWithSHA1And40BitRC2-CBC
+    (openssl pkcs12 -export -legacy) }
+  LegacyPFXBase64 =
+    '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';
 
 type
   TSkNum = function(aStack: Pointer): cint; cdecl;
@@ -173,13 +217,13 @@ end;
 
 
 // The PKCS#12 test data as bytes
-function PFXBytes: TBytes;
+function PFXBytes(const aBase64: AnsiString): TBytes;
 
 var
   lData: RawByteString;
 
 begin
-  lData:=DecodeStringBase64(ChainPFXBase64);
+  lData:=DecodeStringBase64(aBase64);
   Result:=[];
   SetLength(Result,Length(lData));
   if Length(lData)>0 then
@@ -188,7 +232,7 @@ end;
 
 
 // Loads the PKCS#12 data into a new context and checks the result and the installed chain
-procedure CheckChainInstalled(const aPFX: TBytes);
+procedure CheckChainInstalled(const aPFX: TBytes; const aName: String);
 
 var
   lCtx: TSSLContext;
@@ -200,22 +244,37 @@ begin
   lSkNum:=TSkNum(GetProcedureAddress(SSLUtilHandle,'OPENSSL_sk_num'));
   lCtx:=TSSLContext.Create(stAny);
   try
-    Check(lCtx.LoadPFX(aPFX,PFXPassword)>0,'LoadPFX succeeds');
+    ErrClearError;
+    Check(lCtx.LoadPFX(aPFX,PFXPassword)>0,aName+': LoadPFX succeeds');
+    Check(ErrGetError=0,aName+': error queue empty after a successful LoadPFX');
     lStack:=nil;
     SslCTXCtrl(lCtx.CTX,SSL_CTRL_GET_CHAIN_CERTS,0,@lStack);
     if not Assigned(lSkNum) then
-      Check(lStack<>nil,'chain installed on the context')
+      Check(lStack<>nil,aName+': chain installed on the context')
     else
       begin
       if lStack=nil then
         lCount:=0
       else
         lCount:=lSkNum(lStack);
-      Check(lCount=2,'chain of 2 certificates installed on the context (got '+IntToStr(lCount)+')');
+      Check(lCount=2,aName+': chain of 2 certificates installed on the context (got '+IntToStr(lCount)+')');
       end;
   finally
     lCtx.Free;
   end;
+end;
+
+
+// Checks that the legacy provider is not left loaded (OpenSSL 3)
+procedure CheckLegacyUnloaded;
+
+var
+  lAvailable: function(libctx: Pointer; name: PAnsiChar): cint; cdecl;
+
+begin
+  Pointer(lAvailable):=GetProcedureAddress(SSLUtilHandle,'OSSL_PROVIDER_available');
+  if Assigned(lAvailable) then
+    Check(lAvailable(nil,'legacy')=0,'legacy provider not loaded after LoadPFX');
 end;
 
 
@@ -255,6 +314,15 @@ begin
         lMessage:=E.ClassName+': '+E.Message;
     end;
     Check(lResult<=0,'empty PFX file is refused without an exception (got '+IntToStr(lResult)+')');
+    lResult:=0;
+    try
+      {$push}{$warn symbol_deprecated off}
+      lResult:=lCtx.LoadPFX('',PFXPassword);
+      {$pop}
+    except
+      lResult:=1;
+    end;
+    Check(lResult=-1,'deprecated LoadPFX with an empty string gives -1 (got '+IntToStr(lResult)+')');
   finally
     lData.Free;
     lCtx.Free;
@@ -356,8 +424,10 @@ begin
     Writeln('OpenSSL not available');
     Halt(1);
     end;
-  lPFX:=PFXBytes;
-  CheckChainInstalled(lPFX);
+  lPFX:=PFXBytes(ChainPFXBase64);
+  CheckChainInstalled(lPFX,'AES PFX');
+  CheckChainInstalled(PFXBytes(LegacyPFXBase64),'RC2 PFX');
+  CheckLegacyUnloaded;
   CheckLoadErrors;
   {$ifdef linux}
   CheckNoLeak(lPFX);

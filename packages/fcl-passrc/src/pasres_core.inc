@@ -2086,21 +2086,45 @@ end;
 
 function TPasResolver.NeedArrayValues(El: TPasElement): boolean;
 // called by the parser when reading DoParseConstValueExpression
+// El is the parent of the value, e.g. a TPasConst, or for nested values the
+// TArrayValues of the outer dimension(s)
 var
   C: TClass;
   V: TPasVariable;
   TypeEl: TPasType;
+  ArrType: TPasArrayType;
+  Depth, DimIndex, i: Integer;
 begin
   Result:=false;
   if El=nil then exit;
-  C:=El.ClassType;
-  if (C=TPasConst) or (C=TPasVariable) then
+  // count outer array dimensions
+  Depth:=0;
+  while (El<>nil) and (El.ClassType=TArrayValues) do
     begin
-    V:=TPasVariable(El);
-    if V.VarType=nil then exit;
-    TypeEl:=ResolveAliasType(V.VarType);
-    Result:=TypeEl.ClassType=TPasArrayType;
+    inc(Depth);
+    El:=El.Parent;
     end;
+  if El=nil then exit;
+  C:=El.ClassType;
+  if (C<>TPasConst) and (C<>TPasVariable) then exit;
+  V:=TPasVariable(El);
+  if V.VarType=nil then exit;
+  TypeEl:=ResolveAliasType(V.VarType);
+  // skip outer dimensions
+  DimIndex:=0;
+  for i:=1 to Depth do
+    begin
+    if not (TypeEl is TPasArrayType) then exit;
+    ArrType:=TPasArrayType(TypeEl);
+    inc(DimIndex);
+    if DimIndex>=length(ArrType.Ranges) then
+      begin
+      if ArrType.ElType=nil then exit;
+      TypeEl:=ResolveAliasType(ArrType.ElType);
+      DimIndex:=0;
+      end;
+    end;
+  Result:=(TypeEl<>nil) and (TypeEl.ClassType=TPasArrayType);
   //writeln('TPasResolver.NeedArrayValues ',GetObjName(El));
 end;
 

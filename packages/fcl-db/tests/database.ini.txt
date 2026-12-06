@@ -92,13 +92,25 @@ password=
 hostname=127.0.0.1
 charset=utf8mb4
 
+[mysql80]
+; MySQL 8.0 database:
+connector=sql
+connectorparams=mysql80
+name=testdb
+user=root
+password=
+hostname=127.0.0.1
+charset=utf8mb4
+
 [mssql]
 ; MS SQL Server database:
 connector=sql
 connectorparams=mssql
-name=pubs
+; The database must exist; the datadict scratch tests create and drop
+; a second database named dd_scratch next to it.
+name=fpctest
 ; If you want to use trusted authentication/SSPI, leave
-; user and password blank
+; user and password blank. Fill in the SQL Server login here.
 user=sa
 password=
 ; You can specify the port after a colon, e.g.
@@ -122,8 +134,12 @@ hostname=127.0.0.1
 ; Oracle database:
 connector=sql
 connectorparams=oracle
-; SID or instance name:
+; Service name; with a hostname the connect string is //hostname/name.
+; Oracle XE uses xe, Oracle Free (e.g. the gvenzl/oracle-free docker image)
+; uses freepdb1 for the pluggable database.
 name=xe
+; The datadict tests need a user that may create roles and, for the
+; scratch database tests, create and drop users.
 user=system
 password=
 hostname=127.0.0.1
@@ -157,6 +173,14 @@ password=
 hostname=127.0.0.1
 
 ; end of sqldb relational databases
+
+[datadict]
+; Settings for the data dictionary tests (--suite=DataDict).
+; CrossTarget names a second sqldb section of this file. The cross-engine
+; test imports the dictionary of the current connection, generates SQL for
+; the CrossTarget engine and runs it there. Leave empty to skip that test.
+CrossTarget=
+
 ; next are file/memory-based databases:
 
 [dbf]

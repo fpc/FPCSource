@@ -1,9 +1,9 @@
 {
   This file is part of the Free Component Library.
-  Tests for the OpenSSL QUIC TLS session: in-memory handshakes between a client and a server session.
-  See the file COPYING.FPC, included in this distribution, for details about the copyright.
+  Tests for the QUIC TLS sessions of the OpenSSL and GnuTLS backends: in-memory handshakes between a client and a
+  server session. See the file COPYING.FPC, included in this distribution, for details about the copyright.
 }
-unit utquicopenssltls;
+unit utquictls;
 
 {$mode objfpc}{$H+}
 {$INTERFACES CORBA}
@@ -12,7 +12,7 @@ interface
 
 uses
   SysUtils, Classes, fpcunit, testregistry, FpQuic.Consts, FpQuic.Buffers, FpQuic.TransportParams, FpQuic.TLS,
-  FpQuic.OpenSSL, utquichelpers;
+  FpQuic.GnuTLS, utquichelpers;
 
 type
   TTLSPeer = class;
@@ -20,9 +20,9 @@ type
   // Records the TLS output of one side and forwards handshake data to the other side.
   TTLSPeer = class(TObject, IQuicTLSEvents)
   public
-    TLSObject: TQuicOpenSSLTLS;
+    TLSObject: TQuicTLSSession;
     TLS: IQuicTLS;
-    Context: TQuicOpenSSLContext;
+    Context: TQuicTLSContext;
     Peer: TTLSPeer;
     Pending: array of record
       Level: TQuicEncryptionLevel;
@@ -41,8 +41,8 @@ type
     // Name of the event that raises an exception: send, secret, params, alert, early or ticket.
     FailOn: String;
     procedure CheckFail(const aEvent: String);
-    constructor Create(aIsServer: Boolean; const aConfig: TQuicTLSConfig);
-    constructor CreateShared(aContext: TQuicOpenSSLContext);
+    constructor Create(aBackend: TQuicTLSBackend; aIsServer: Boolean; const aConfig: TQuicTLSConfig);
+    constructor CreateShared(aContext: TQuicTLSContext);
     destructor Destroy; override;
     procedure TLSSendCrypto(aLevel: TQuicEncryptionLevel; const aData: TBytes);
     procedure TLSSecret(aLevel: TQuicEncryptionLevel; aWrite: Boolean; aSuite: TQuicCipherSuite; const aSecret: TBytes);
@@ -53,22 +53,28 @@ type
     function Flush: Boolean;
   end;
 
-  TTestQuicOpenSSLTLS = class(TTestCase)
-  private
+  // TLS session tests run for each pairing of client and server backend.
+  TTestQuicTLS = class(TTestCase)
+  protected
     FClient, FServer: TTLSPeer;
+    // Backend of the client session.
+    function ClientBackend: TQuicTLSBackend; virtual; abstract;
+    // Backend of the server session.
+    function ServerBackend: TQuicTLSBackend; virtual; abstract;
     function ServerConfig: TQuicTLSConfig;
     function ClientConfig: TQuicTLSConfig;
     procedure Handshake(const aClient, aServer: TQuicTLSConfig);
     procedure Exchange(const aClientParams, aServerParams: TBytes);
-    function FirstTicket(aServerContext: TQuicOpenSSLContext; const aClient: TQuicTLSConfig): TBytes;
+    function FirstTicket(aServerContext: TQuicTLSContext; const aClient: TQuicTLSConfig): TBytes;
     function FailingHandshake(const aClient, aServer: TQuicTLSConfig; aServerFails: Boolean;
       const aEvent: String): String;
     procedure ExpectConfigError(const aConfig: TQuicTLSConfig; const aMessage: String);
-  protected
     procedure TearDown; override;
   published
     procedure TestResumptionWithEarlyData;
     procedure TestEarlyDataRejectedForLowerLimits;
+    procedure TestEarlySecretException;
+    procedure TestReplayedEarlyData;
     procedure TestResumptionWithoutEarlyData;
     procedure TestInvalidTickets;
     procedure TestCertificateData;
@@ -83,7 +89,6 @@ type
     procedure TestAlpnMismatch;
     procedure TestBadCertificateFile;
     procedure TestEventExceptions;
-    procedure TestEarlySecretException;
     procedure TestKeyLogError;
     procedure TestVerifyNeedsServerName;
     procedure TestMissingCAFile;
@@ -91,24 +96,57 @@ type
     procedure TestUnsupportedCipherSuite;
   end;
 
+  // OpenSSL client and server.
+  TTestQuicOpenSSLTLS = class(TTestQuicTLS)
+  protected
+    function ClientBackend: TQuicTLSBackend; override;
+    function ServerBackend: TQuicTLSBackend; override;
+  end;
+
+  // GnuTLS client and server.
+  TTestQuicGnuTLSTLS = class(TTestQuicTLS)
+  protected
+    function ClientBackend: TQuicTLSBackend; override;
+    function ServerBackend: TQuicTLSBackend; override;
+  published
+    procedure TestExpiredEarlyTicket;
+    procedure TestReplayKeys;
+    procedure TestMissingTransportParams;
+    procedure TestInvalidPostHandshakeData;
+  end;
+
+  // GnuTLS client and OpenSSL server.
+  TTestQuicGnuTLSClientTLS = class(TTestQuicTLS)
+  protected
+    function ClientBackend: TQuicTLSBackend; override;
+    function ServerBackend: TQuicTLSBackend; override;
+  end;
+
+  // OpenSSL client and GnuTLS server.
+  TTestQuicGnuTLSServerTLS = class(TTestQuicTLS)
+  protected
+    function ClientBackend: TQuicTLSBackend; override;
+    function ServerBackend: TQuicTLSBackend; override;
+  end;
+
 implementation
 
 { TTLSPeer }
 
-constructor TTLSPeer.Create(aIsServer: Boolean; const aConfig: TQuicTLSConfig);
+constructor TTLSPeer.Create(aBackend: TQuicTLSBackend; aIsServer: Boolean; const aConfig: TQuicTLSConfig);
 
 begin
-  CreateShared(TQuicOpenSSLContext.Create(aIsServer,aConfig));
+  CreateShared(aBackend.CreateContext(aIsServer,aConfig));
   OwnsContext:=True;
 end;
 
 
-constructor TTLSPeer.CreateShared(aContext: TQuicOpenSSLContext);
+constructor TTLSPeer.CreateShared(aContext: TQuicTLSContext);
 
 begin
   Alert:=-1;
   Context:=aContext;
-  TLSObject:=TQuicOpenSSLTLS.Create(Context);
+  TLSObject:=Context.CreateSession;
   TLS:=TLSObject;
 end;
 
@@ -209,12 +247,11 @@ begin
 end;
 
 
-{ TTestQuicOpenSSLTLS }
+{ TTestQuicTLS }
 
-function TTestQuicOpenSSLTLS.ServerConfig: TQuicTLSConfig;
+function TTestQuicTLS.ServerConfig: TQuicTLSConfig;
 
 begin
-  NeedOpenSSL;
   Result:=Default(TQuicTLSConfig);
   Result.Alpn:=['h3','hq-interop'];
   Result.CertificateFile:=TestDataDir+'server.crt';
@@ -222,24 +259,23 @@ begin
 end;
 
 
-function TTestQuicOpenSSLTLS.ClientConfig: TQuicTLSConfig;
+function TTestQuicTLS.ClientConfig: TQuicTLSConfig;
 
 begin
-  NeedOpenSSL;
   Result:=Default(TQuicTLSConfig);
   Result.Alpn:=['hq-interop'];
   Result.ServerName:='localhost';
 end;
 
 
-procedure TTestQuicOpenSSLTLS.Handshake(const aClient, aServer: TQuicTLSConfig);
+procedure TTestQuicTLS.Handshake(const aClient, aServer: TQuicTLSConfig);
 
 var
   lRounds: Integer;
 
 begin
-  FClient:=TTLSPeer.Create(False,aClient);
-  FServer:=TTLSPeer.Create(True,aServer);
+  FClient:=TTLSPeer.Create(ClientBackend,False,aClient);
+  FServer:=TTLSPeer.Create(ServerBackend,True,aServer);
   FClient.Peer:=FServer;
   FServer.Peer:=FClient;
   FServer.TLS.Start(FServer,QuicHexToBytes('0401aa'));
@@ -264,7 +300,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.Exchange(const aClientParams, aServerParams: TBytes);
+procedure TTestQuicTLS.Exchange(const aClientParams, aServerParams: TBytes);
 
 var
   lRounds: Integer;
@@ -280,10 +316,10 @@ begin
 end;
 
 
-function TTestQuicOpenSSLTLS.FirstTicket(aServerContext: TQuicOpenSSLContext; const aClient: TQuicTLSConfig): TBytes;
+function TTestQuicTLS.FirstTicket(aServerContext: TQuicTLSContext; const aClient: TQuicTLSConfig): TBytes;
 
 begin
-  FClient:=TTLSPeer.Create(False,aClient);
+  FClient:=TTLSPeer.Create(ClientBackend,False,aClient);
   FServer:=TTLSPeer.CreateShared(aServerContext);
   Exchange(QuicHexToBytes('0402bbbb'),ServerParamBytes(1000));
   AssertTrue('Full handshake complete',FClient.TLS.IsComplete);
@@ -295,11 +331,11 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestResumptionWithEarlyData;
+procedure TTestQuicTLS.TestResumptionWithEarlyData;
 
 var
   lServer, lClient: TQuicTLSConfig;
-  lContext: TQuicOpenSSLContext;
+  lContext: TQuicTLSContext;
   lTicket, lParams: TBytes;
 
 begin
@@ -307,10 +343,10 @@ begin
   lServer.EnableEarlyData:=True;
   lClient:=ClientConfig;
   lClient.EnableEarlyData:=True;
-  lContext:=TQuicOpenSSLContext.Create(True,lServer);
+  lContext:=ServerBackend.CreateContext(True,lServer);
   try
     lTicket:=FirstTicket(lContext,lClient);
-    FClient:=TTLSPeer.Create(False,lClient);
+    FClient:=TTLSPeer.Create(ClientBackend,False,lClient);
     FServer:=TTLSPeer.CreateShared(lContext);
     AssertTrue('0-RTT possible',FClient.TLS.Resume(lTicket,lParams));
     AssertEquals('Remembered server parameters',QuicBytesToHex(ServerParamBytes(1000)),QuicBytesToHex(lParams));
@@ -327,11 +363,11 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestEarlyDataRejectedForLowerLimits;
+procedure TTestQuicTLS.TestEarlyDataRejectedForLowerLimits;
 
 var
   lServer, lClient: TQuicTLSConfig;
-  lContext: TQuicOpenSSLContext;
+  lContext: TQuicTLSContext;
   lTicket, lParams: TBytes;
 
 begin
@@ -339,10 +375,10 @@ begin
   lServer.EnableEarlyData:=True;
   lClient:=ClientConfig;
   lClient.EnableEarlyData:=True;
-  lContext:=TQuicOpenSSLContext.Create(True,lServer);
+  lContext:=ServerBackend.CreateContext(True,lServer);
   try
     lTicket:=FirstTicket(lContext,lClient);
-    FClient:=TTLSPeer.Create(False,lClient);
+    FClient:=TTLSPeer.Create(ClientBackend,False,lClient);
     FServer:=TTLSPeer.CreateShared(lContext);
     AssertTrue('0-RTT attempted',FClient.TLS.Resume(lTicket,lParams));
     Exchange(QuicHexToBytes('0402bbbb'),ServerParamBytes(500));
@@ -356,19 +392,19 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestResumptionWithoutEarlyData;
+procedure TTestQuicTLS.TestResumptionWithoutEarlyData;
 
 var
   lClient: TQuicTLSConfig;
-  lContext: TQuicOpenSSLContext;
+  lContext: TQuicTLSContext;
   lTicket, lParams: TBytes;
 
 begin
   lClient:=ClientConfig;
-  lContext:=TQuicOpenSSLContext.Create(True,ServerConfig);
+  lContext:=ServerBackend.CreateContext(True,ServerConfig);
   try
     lTicket:=FirstTicket(lContext,lClient);
-    FClient:=TTLSPeer.Create(False,lClient);
+    FClient:=TTLSPeer.Create(ClientBackend,False,lClient);
     FServer:=TTLSPeer.CreateShared(lContext);
     AssertFalse('No 0-RTT without EnableEarlyData',FClient.TLS.Resume(lTicket,lParams));
     AssertEquals('No parameters',0,Length(lParams));
@@ -381,19 +417,19 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestInvalidTickets;
+procedure TTestQuicTLS.TestInvalidTickets;
 
 var
   lParams: TBytes;
 
 begin
-  FClient:=TTLSPeer.Create(False,ClientConfig);
+  FClient:=TTLSPeer.Create(ClientBackend,False,ClientConfig);
   AssertFalse('Truncated ticket',FClient.TLS.Resume(QuicHexToBytes('0501'),lParams));
-  AssertFalse('Invalid session',FClient.TLS.Resume(QuicHexToBytes('0301020300'),lParams));
+  AssertFalse('Invalid session',FClient.TLS.Resume(QuicHexToBytes('030102030000'),lParams));
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestCertificateData;
+procedure TTestQuicTLS.TestCertificateData;
 
 var
   lServer: TQuicTLSConfig;
@@ -411,7 +447,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestBadCertificateData;
+procedure TTestQuicTLS.TestBadCertificateData;
 
 var
   lServer: TQuicTLSConfig;
@@ -421,16 +457,16 @@ begin
   lServer.CertificateData:=QuicHexToBytes('2d2d2d');
   lServer.PrivateKeyData:=FileBytes(TestDataDir+'server.key');
   try
-    TQuicOpenSSLContext.Create(True,lServer).Free;
+    ServerBackend.CreateContext(True,lServer).Free;
     Fail('Invalid certificate data must fail');
   except
-    on E: EQuicOpenSSL do
+    on E: EQuicTLS do
       AssertTrue('Message',Pos('certificate',E.Message)>0);
   end;
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TearDown;
+procedure TTestQuicTLS.TearDown;
 
 begin
   FreeAndNil(FClient);
@@ -438,7 +474,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestHandshake;
+procedure TTestQuicTLS.TestHandshake;
 
 var
   lLevel: TQuicEncryptionLevel;
@@ -463,7 +499,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestCipherSuites;
+procedure TTestQuicTLS.TestCipherSuites;
 
 const
   Names: array[TQuicCipherSuite] of AnsiString = ('TLS_AES_128_GCM_SHA256','TLS_AES_256_GCM_SHA384',
@@ -488,7 +524,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestKeyLog;
+procedure TTestQuicTLS.TestKeyLog;
 
 var
   lClient: TQuicTLSConfig;
@@ -515,7 +551,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestVerifiedHandshake;
+procedure TTestQuicTLS.TestVerifiedHandshake;
 
 var
   lClient: TQuicTLSConfig;
@@ -529,7 +565,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestVerifiedByCAPath;
+procedure TTestQuicTLS.TestVerifiedByCAPath;
 
 var
   lClient: TQuicTLSConfig;
@@ -543,7 +579,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestWrongServerName;
+procedure TTestQuicTLS.TestWrongServerName;
 
 var
   lClient: TQuicTLSConfig;
@@ -559,7 +595,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestDefaultTrustStore;
+procedure TTestQuicTLS.TestDefaultTrustStore;
 
 var
   lClient: TQuicTLSConfig;
@@ -573,7 +609,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestAlpnMismatch;
+procedure TTestQuicTLS.TestAlpnMismatch;
 
 var
   lClient: TQuicTLSConfig;
@@ -587,7 +623,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestBadCertificateFile;
+procedure TTestQuicTLS.TestBadCertificateFile;
 
 var
   lServer: TQuicTLSConfig;
@@ -596,21 +632,21 @@ begin
   lServer:=ServerConfig;
   lServer.CertificateFile:=TestDataDir+'missing.crt';
   try
-    TQuicOpenSSLContext.Create(True,lServer).Free;
+    ServerBackend.CreateContext(True,lServer).Free;
     Fail('Missing certificate must fail');
   except
-    on E: EQuicOpenSSL do
+    on E: EQuicTLS do
       AssertTrue('Message',Pos('certificate',E.Message)>0);
   end;
 end;
 
 
-function TTestQuicOpenSSLTLS.FailingHandshake(const aClient, aServer: TQuicTLSConfig; aServerFails: Boolean;
+function TTestQuicTLS.FailingHandshake(const aClient, aServer: TQuicTLSConfig; aServerFails: Boolean;
   const aEvent: String): String;
 
 begin
-  FClient:=TTLSPeer.Create(False,aClient);
-  FServer:=TTLSPeer.Create(True,aServer);
+  FClient:=TTLSPeer.Create(ClientBackend,False,aClient);
+  FServer:=TTLSPeer.Create(ServerBackend,True,aServer);
   if aServerFails then
     FServer.FailOn:=aEvent
   else
@@ -626,20 +662,20 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.ExpectConfigError(const aConfig: TQuicTLSConfig; const aMessage: String);
+procedure TTestQuicTLS.ExpectConfigError(const aConfig: TQuicTLSConfig; const aMessage: String);
 
 begin
   try
-    TQuicOpenSSLContext.Create(False,aConfig).Free;
+    ClientBackend.CreateContext(False,aConfig).Free;
     Fail('Context creation must fail: '+aMessage);
   except
-    on E: EQuicOpenSSL do
+    on E: EQuicTLS do
       AssertEquals('Message',aMessage,E.Message);
   end;
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestEventExceptions;
+procedure TTestQuicTLS.TestEventExceptions;
 
 const
   ClientEvents: array[0..3] of String = ('send','secret','params','ticket');
@@ -657,11 +693,11 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestEarlySecretException;
+procedure TTestQuicTLS.TestEarlySecretException;
 
 var
   lServer, lClient: TQuicTLSConfig;
-  lContext: TQuicOpenSSLContext;
+  lContext: TQuicTLSContext;
   lTicket, lParams: TBytes;
 
 begin
@@ -669,10 +705,10 @@ begin
   lServer.EnableEarlyData:=True;
   lClient:=ClientConfig;
   lClient.EnableEarlyData:=True;
-  lContext:=TQuicOpenSSLContext.Create(True,lServer);
+  lContext:=ServerBackend.CreateContext(True,lServer);
   try
     lTicket:=FirstTicket(lContext,lClient);
-    FClient:=TTLSPeer.Create(False,lClient);
+    FClient:=TTLSPeer.Create(ClientBackend,False,lClient);
     FServer:=TTLSPeer.CreateShared(lContext);
     FClient.FailOn:='early';
     AssertTrue('0-RTT possible',FClient.TLS.Resume(lTicket,lParams));
@@ -690,7 +726,47 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestKeyLogError;
+procedure TTestQuicTLS.TestReplayedEarlyData;
+
+var
+  lServer, lClient: TQuicTLSConfig;
+  lContext: TQuicTLSContext;
+  lTicket, lParams, lHello: TBytes;
+  lReplay: TTLSPeer;
+  lIndex: Integer;
+
+begin
+  lServer:=ServerConfig;
+  lServer.EnableEarlyData:=True;
+  lClient:=ClientConfig;
+  lClient.EnableEarlyData:=True;
+  lContext:=ServerBackend.CreateContext(True,lServer);
+  lReplay:=nil;
+  try
+    lTicket:=FirstTicket(lContext,lClient);
+    FClient:=TTLSPeer.Create(ClientBackend,False,lClient);
+    FServer:=TTLSPeer.CreateShared(lContext);
+    lReplay:=TTLSPeer.CreateShared(lContext);
+    AssertTrue('0-RTT possible',FClient.TLS.Resume(lTicket,lParams));
+    FClient.TLS.Start(FClient,QuicHexToBytes('0402bbbb'));
+    lHello:=nil;
+    for lIndex:=0 to High(FClient.Pending) do
+      lHello:=Concat(lHello,FClient.Pending[lIndex].Data);
+    FServer.TLS.Start(FServer,ServerParamBytes(1000));
+    FServer.TLS.ProvideData(qelInitial,lHello);
+    AssertTrue('First server accepts 0-RTT',Length(FServer.EarlyReadSecret)>0);
+    lReplay.TLS.Start(lReplay,ServerParamBytes(1000));
+    lReplay.TLS.ProvideData(qelInitial,lHello);
+    AssertEquals('Replayed 0-RTT refused',0,Length(lReplay.EarlyReadSecret));
+  finally
+    lReplay.Free;
+    TearDown;
+    lContext.Free;
+  end;
+end;
+
+
+procedure TTestQuicTLS.TestKeyLogError;
 
 var
   lClient: TQuicTLSConfig;
@@ -708,7 +784,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestVerifyNeedsServerName;
+procedure TTestQuicTLS.TestVerifyNeedsServerName;
 
 var
   lClient: TQuicTLSConfig;
@@ -721,7 +797,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestMissingCAFile;
+procedure TTestQuicTLS.TestMissingCAFile;
 
 var
   lClient: TQuicTLSConfig;
@@ -734,7 +810,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestInvalidCipherSuites;
+procedure TTestQuicTLS.TestInvalidCipherSuites;
 
 var
   lClient: TQuicTLSConfig;
@@ -746,7 +822,7 @@ begin
 end;
 
 
-procedure TTestQuicOpenSSLTLS.TestUnsupportedCipherSuite;
+procedure TTestQuicTLS.TestUnsupportedCipherSuite;
 
 var
   lClient, lServer: TQuicTLSConfig;
@@ -756,11 +832,153 @@ begin
   lClient.CipherSuites:='TLS_AES_128_CCM_SHA256';
   lServer:=ServerConfig;
   lServer.CipherSuites:='TLS_AES_128_CCM_SHA256';
-  AssertEquals('CCM refused','Cipher suite TLS_AES_128_CCM_SHA256 is not supported by QUIC',
-    FailingHandshake(lClient,lServer,False,''));
+  AssertTrue('CCM refused',Pos('is not supported by QUIC',FailingHandshake(lClient,lServer,False,''))>0);
+end;
+
+
+{ TTestQuicOpenSSLTLS }
+
+function TTestQuicOpenSSLTLS.ClientBackend: TQuicTLSBackend;
+
+begin
+  Result:=OpenSSLBackend;
+end;
+
+
+function TTestQuicOpenSSLTLS.ServerBackend: TQuicTLSBackend;
+
+begin
+  Result:=OpenSSLBackend;
+end;
+
+
+{ TTestQuicGnuTLSTLS }
+
+function TTestQuicGnuTLSTLS.ClientBackend: TQuicTLSBackend;
+
+begin
+  Result:=GnuTLSBackend;
+end;
+
+
+function TTestQuicGnuTLSTLS.ServerBackend: TQuicTLSBackend;
+
+begin
+  Result:=GnuTLSBackend;
+end;
+
+
+procedure TTestQuicGnuTLSTLS.TestExpiredEarlyTicket;
+
+var
+  lServer, lClient: TQuicTLSConfig;
+  lContext: TQuicTLSContext;
+  lReader: TQuicReader;
+  lWriter: TQuicWriter;
+  lTicket, lParams: TBytes;
+
+begin
+  lServer:=ServerConfig;
+  lServer.EnableEarlyData:=True;
+  lClient:=ClientConfig;
+  lClient.EnableEarlyData:=True;
+  lContext:=ServerBackend.CreateContext(True,lServer);
+  try
+    lTicket:=FirstTicket(lContext,lClient);
+    lReader.InitBytes(lTicket);
+    lWriter.Init;
+    lWriter.WriteVarBytes(lReader.ReadVarBytes);
+    lWriter.WriteVarBytes(lReader.ReadVarBytes);
+    lWriter.WriteVarInt(1);
+    FClient:=TTLSPeer.Create(ClientBackend,False,lClient);
+    FServer:=TTLSPeer.CreateShared(lContext);
+    AssertFalse('No 0-RTT after the end of the 0-RTT period',FClient.TLS.Resume(lWriter.ToBytes,lParams));
+    AssertEquals('No remembered parameters',0,Length(lParams));
+    Exchange(QuicHexToBytes('0402bbbb'),ServerParamBytes(1000));
+    AssertTrue('Resumed handshake complete',FClient.TLS.IsComplete);
+    AssertFalse('No early data on the server',FServer.TLS.EarlyDataAccepted);
+    AssertEquals('No early secret',0,Length(FClient.EarlyWriteSecret));
+  finally
+    TearDown;
+    lContext.Free;
+  end;
+end;
+
+
+procedure TTestQuicGnuTLSTLS.TestReplayKeys;
+
+var
+  lContext: TQuicGnuTLSContext;
+
+begin
+  lContext:=ServerBackend.CreateContext(True,ServerConfig) as TQuicGnuTLSContext;
+  try
+    AssertTrue('New key',lContext.AddReplayKey('a',1));
+    AssertTrue('Expired key forgotten',lContext.AddReplayKey('a',1));
+    AssertTrue('Other key',lContext.AddReplayKey('b',High(Int32)));
+    AssertFalse('Known key',lContext.AddReplayKey('b',High(Int32)));
+  finally
+    lContext.Free;
+  end;
+end;
+
+
+procedure TTestQuicGnuTLSTLS.TestMissingTransportParams;
+
+begin
+  FClient:=TTLSPeer.Create(ClientBackend,False,ClientConfig);
+  FServer:=TTLSPeer.Create(ServerBackend,True,ServerConfig);
+  Exchange(nil,QuicHexToBytes('0401aa'));
+  AssertEquals('missing_extension alert',109,FServer.Alert);
+  AssertFalse('Server not complete',FServer.TLS.IsComplete);
+end;
+
+
+procedure TTestQuicGnuTLSTLS.TestInvalidPostHandshakeData;
+
+begin
+  Handshake(ClientConfig,ServerConfig);
+  AssertTrue('Complete',FClient.TLS.IsComplete);
+  FClient.TLS.ProvideData(qelApplication,QuicHexToBytes('ff000001aa'));
+  AssertTrue('Client sent an alert',FClient.Alert>0);
+end;
+
+
+{ TTestQuicGnuTLSClientTLS }
+
+function TTestQuicGnuTLSClientTLS.ClientBackend: TQuicTLSBackend;
+
+begin
+  Result:=GnuTLSBackend;
+end;
+
+
+function TTestQuicGnuTLSClientTLS.ServerBackend: TQuicTLSBackend;
+
+begin
+  Result:=OpenSSLBackend;
+end;
+
+
+{ TTestQuicGnuTLSServerTLS }
+
+function TTestQuicGnuTLSServerTLS.ClientBackend: TQuicTLSBackend;
+
+begin
+  Result:=OpenSSLBackend;
+end;
+
+
+function TTestQuicGnuTLSServerTLS.ServerBackend: TQuicTLSBackend;
+
+begin
+  Result:=GnuTLSBackend;
 end;
 
 
 initialization
   RegisterTest(TTestQuicOpenSSLTLS);
+  RegisterTest(TTestQuicGnuTLSTLS);
+  RegisterTest(TTestQuicGnuTLSClientTLS);
+  RegisterTest(TTestQuicGnuTLSServerTLS);
 end.

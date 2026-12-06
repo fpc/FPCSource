@@ -225,6 +225,7 @@ Type
     TranslateKeyEventUniCode : Function (KeyEvent: TKeyEvent): TKeyEvent;
     GetEnhancedKeyEvent : Function : TEnhancedKeyEvent;
     PollEnhancedKeyEvent : Function : TEnhancedKeyEvent;
+    KeyPressed : function : Boolean;
   end;
 
 procedure InitKeyboard;
@@ -296,6 +297,8 @@ function GetEnhancedKeyEvent: TEnhancedKeyEvent;
 function PollEnhancedKeyEvent: TEnhancedKeyEvent;
 { Checks if a keyevent is available, and returns it if one is found. If no
   event is pending, it returns 0 }
+
+function KeyPressed : Boolean;
 
 function ConvertToLegacyKeyEvent(const KeyEvent: TEnhancedKeyEvent): TKeyEvent;
 { Converts to legacy key event as it is returned by GetKeyEvent or PollKeyEvent }
