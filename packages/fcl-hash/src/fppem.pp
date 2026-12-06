@@ -312,16 +312,16 @@ end;
 function PemLineIsTag(const Line, Tag: string): boolean;
 var
   LineLen, TagLen: SizeInt;
-  p: Integer;
-  LineP, TagP: PChar;
+  LineP, LastP, TagP: PChar;
 begin
   Result:=false;
   LineLen:=length(Line);
   TagLen:=length(Tag);
   if LineLen<TagLen then exit;
   LineP:=PChar(Line);
+  LastP:=LineP+(LineLen-TagLen);
   TagP:=PChar(Tag);
-  for p:=0 to LineLen-TagLen do
+  while LineP<=LastP do
   begin
     if CompareMem(LineP,TagP,TagLen) then
     begin

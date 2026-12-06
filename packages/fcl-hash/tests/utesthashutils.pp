@@ -118,7 +118,7 @@ var
   SeedCalls: Integer;
 
 // Random source that fails the first request and fills later ones with 1, 2, 3, ...
-function FailFirstRandomBytes(aBytes: PByte; aCount: Integer): Boolean;
+function FailFirstRandomBytes(aBytes: PByte; aCount: SizeInt): Boolean;
 var
   I: Integer;
 begin
@@ -132,7 +132,7 @@ end;
 
 
 // Random source that always fails, counted by SeedCalls
-function NoRandomBytes(aBytes: PByte; aCount: Integer): Boolean;
+function NoRandomBytes(aBytes: PByte; aCount: SizeInt): Boolean;
 begin
   Inc(SeedCalls);
   Result:=False;

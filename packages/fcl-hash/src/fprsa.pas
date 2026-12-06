@@ -152,7 +152,7 @@ const
   RSA_PSS_SaltLen_Auto = -2; //  only for verify
   RSA_PSS_SaltLen_Max = -3;
 type
-  TRSAHashFunction = procedure(Input: PByte; InLen: Integer; Output: PByte);
+  TRSAHashFunction = procedure(Input: PByte; InLen: SizeInt; Output: PByte);
 
   { TRSAHashFuncInfo }
 
@@ -173,9 +173,9 @@ type
   Output: The buffer for the signature result (Must always be RSA.ModulusLen)
   SaltLen: length in bytes of the random number Salt, can be RSA_PSS_SaltLen_HashLen or RSA_PSS_SaltLen_Max
   Result: The number of bytes of the signature or on error -1 or exception }
-function RSASSA_PS256_Sign(var RSA: TRSA; Input: PByte; Len: Integer;
+function RSASSA_PS256_Sign(var RSA: TRSA; Input: PByte; Len: SizeInt;
   Output: PByte; SaltLen: integer = RSA_PSS_SaltLen_HashLen): Integer;
-function RSASSA_PSS_Sign(var RSA: TRSA; Input: PByte; Len: Integer;
+function RSASSA_PSS_Sign(var RSA: TRSA; Input: PByte; Len: SizeInt;
   HashFunc: PRSAHashFuncInfo; Output: PByte; SaltLen: integer = RSA_PSS_SaltLen_HashLen): Integer;
 
 { Perform PSASSA-PSS verification using MGF1 and a hash function
@@ -186,9 +186,9 @@ function RSASSA_PSS_Sign(var RSA: TRSA; Input: PByte; Len: Integer;
   SaltLen: length in bytes of the random number Salt,
        can be RSA_PSS_SaltLen_HashLen, RSA_PSS_SaltLen_Auto or RSA_PSS_SaltLen_Max
   Result: 0 on success or an error number }
-function RSASSA_PS256_Verify(var RSA: TRSA; Input: PByte; Len: Integer;
+function RSASSA_PS256_Verify(var RSA: TRSA; Input: PByte; Len: SizeInt;
   Signature: PByte; SaltLen: integer = RSA_PSS_SaltLen_Auto): int64;
-function RSASSA_PSS_Verify(var RSA: TRSA; Input: PByte; Len: Integer;
+function RSASSA_PSS_Verify(var RSA: TRSA; Input: PByte; Len: SizeInt;
   HashFunc: PRSAHashFuncInfo; Signature: PByte; SaltLen: integer = RSA_PSS_SaltLen_Auto): int64;
 
 { Perform EMSA_PSS_Encode
@@ -199,9 +199,9 @@ function RSASSA_PSS_Verify(var RSA: TRSA; Input: PByte; Len: Integer;
   ModBits: RSA.ModulusBits-1
   SaltLen: length in bytes of the random number Salt, can be RSA_PSS_SaltLen_HashLen or RSA_PSS_SaltLen_Max
   Result: 0 on success or an error number }
-function EMSA_PSS_Encode(Input: PByte; InLen: Integer; HashFunc: PRSAHashFuncInfo;
+function EMSA_PSS_Encode(Input: PByte; InLen: SizeInt; HashFunc: PRSAHashFuncInfo;
   Output: PByte; ModBits: DWord; SaltLen: integer = RSA_PSS_SaltLen_HashLen): int64;
-function EMSA_PSS_Verify(Msg: PByte; MsgLen: DWord;
+function EMSA_PSS_Verify(Msg: PByte; MsgLen: SizeInt;
   EncodedMsg: PByte; EncodedBits: DWord; HashFunc: PRSAHashFuncInfo;
   SaltLen: integer = RSA_PSS_SaltLen_HashLen): int64;
 
@@ -1014,7 +1014,7 @@ begin
     ];
 end;
 
-function RSASSA_PS256_Sign(var RSA: TRSA; Input: PByte; Len: Integer;
+function RSASSA_PS256_Sign(var RSA: TRSA; Input: PByte; Len: SizeInt;
   Output: PByte; SaltLen: integer): Integer;
 var
   HashFunc: TRSAHashFuncInfo;
@@ -1023,7 +1023,7 @@ begin
   Result:=RSASSA_PSS_Sign(RSA,Input,Len,@HashFunc,Output,SaltLen);
 end;
 
-function RSASSA_PSS_Sign(var RSA: TRSA; Input: PByte; Len: Integer;
+function RSASSA_PSS_Sign(var RSA: TRSA; Input: PByte; Len: SizeInt;
   HashFunc: PRSAHashFuncInfo; Output: PByte; SaltLen: integer): Integer;
 // RFC 3447 Signature generation operation
 var
@@ -1055,7 +1055,7 @@ begin
   Result:=RSA.ModulusLen;
 end;
 
-function RSASSA_PS256_Verify(var RSA: TRSA; Input: PByte; Len: Integer;
+function RSASSA_PS256_Verify(var RSA: TRSA; Input: PByte; Len: SizeInt;
   Signature: PByte; SaltLen: integer): int64;
 var
   HashFunc: TRSAHashFuncInfo;
@@ -1064,7 +1064,7 @@ begin
   Result:=RSASSA_PSS_Verify(RSA,Input,Len,@HashFunc,Signature,SaltLen);
 end;
 
-function RSASSA_PSS_Verify(var RSA: TRSA; Input: PByte; Len: Integer;
+function RSASSA_PSS_Verify(var RSA: TRSA; Input: PByte; Len: SizeInt;
   HashFunc: PRSAHashFuncInfo; Signature: PByte; SaltLen: integer): int64;
 // RFC 3447 8.1.2 Signature verification operation
 var
@@ -1113,7 +1113,7 @@ begin
   Result:=EMSA_PSS_Verify(Input,Len,EncodedMsgP,RSA.ModulusBits-1,HashFunc,SaltLen);
 end;
 
-function EMSA_PSS_Encode(Input: PByte; InLen: Integer;
+function EMSA_PSS_Encode(Input: PByte; InLen: SizeInt;
   HashFunc: PRSAHashFuncInfo; Output: PByte; ModBits: DWord; SaltLen: integer
   ): int64;
 // RFC 3447 9.1.1 Encoding operation
@@ -1196,7 +1196,7 @@ begin
   Output^:=$bc;
 end;
 
-function EMSA_PSS_Verify(Msg: PByte; MsgLen: DWord; EncodedMsg: PByte;
+function EMSA_PSS_Verify(Msg: PByte; MsgLen: SizeInt; EncodedMsg: PByte;
   EncodedBits: DWord; HashFunc: PRSAHashFuncInfo; SaltLen: integer): int64;
 // RFC 3447 9.1.2 Verification operation
 var
@@ -1382,7 +1382,7 @@ begin
   Result:=MGF1(InputStr,@HashFunc,Len);
 end;
 
-procedure HashFuncSHA1(Input: PByte; InLen: Integer; Output: PByte);
+procedure HashFuncSHA1(Input: PByte; InLen: SizeInt; Output: PByte);
 var
   Context: TSHA1Context;
   Digest: TSHA1Digest;
@@ -1393,7 +1393,7 @@ begin
   System.Move(Digest[0],Output^,SizeOf(Digest));
 end;
 
-procedure HashFuncSHA256(Input: PByte; InLen: Integer; Output: PByte);
+procedure HashFuncSHA256(Input: PByte; InLen: SizeInt; Output: PByte);
 var
   SHA256: TSHA256;
 begin
@@ -1403,7 +1403,7 @@ begin
   System.Move(SHA256.Digest[0],Output^,SHA256_DIGEST_SIZE);
 end;
 
-procedure HashFuncSHA384(Input: PByte; InLen: Integer; Output: PByte);
+procedure HashFuncSHA384(Input: PByte; InLen: SizeInt; Output: PByte);
 var
   SHA384: TSHA384;
 begin
@@ -1413,7 +1413,7 @@ begin
   System.Move(SHA384.Digest[0],Output^,SHA384_DIGEST_SIZE);
 end;
 
-procedure HashFuncSHA512(Input: PByte; InLen: Integer; Output: PByte);
+procedure HashFuncSHA512(Input: PByte; InLen: SizeInt; Output: PByte);
 var
   SHA512: TSHA512;
 begin

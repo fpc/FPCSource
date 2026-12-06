@@ -188,7 +188,7 @@ end;
 
 
 // Random source standing in for an application's own source
-function CustomRandomBytes(aBytes : PByte; aCount: Integer): Boolean;
+function CustomRandomBytes(aBytes : PByte; aCount: SizeInt): Boolean;
 
 begin
   Result:=OSGetRandomBytes(aBytes,aCount);
@@ -292,7 +292,7 @@ end;
 
 
 // Random source that writes bytes and then reports failure
-function BrokenRandomBytes(aBytes : PByte; aCount: Integer): Boolean;
+function BrokenRandomBytes(aBytes : PByte; aCount: SizeInt): Boolean;
 
 begin
   FillChar(aBytes^,aCount,$AA);

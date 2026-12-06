@@ -121,7 +121,7 @@ end;
 
 
 // Random source that always fails
-function FailingRandomBytes(aBytes: PByte; aCount: Integer): Boolean;
+function FailingRandomBytes(aBytes: PByte; aCount: SizeInt): Boolean;
 begin
   Result:=False;
 end;

@@ -78,16 +78,16 @@ const
 procedure ASNEncodeOID(const Value: Int64; var Result: AnsiString);
 // Next arc of the encoded OID S, starting at index Start (1-based), which moves past it.
 // -1 when the arc runs past the end of S or is above High(DWord).
-function ASNDecodeOID(var Start: Integer; const S: AnsiString): Int64; overload;
+function ASNDecodeOID(var Start: SizeInt; const S: AnsiString): Int64; overload;
 // Next arc of the encoded OID at Buffer, which moves past it. -1 when the arc runs past BufferEnd or is above High(DWord).
 function ASNDecodeOID(var Buffer: PByte; BufferEnd: PByte): Int64; overload;
-function ASNGetEncodedLen(const Len: Integer): Integer;
-procedure ASNEncodeLen(const Len: Integer; var Buffer: TBytes);
+function ASNGetEncodedLen(const Len: Longint): Integer;
+procedure ASNEncodeLen(const Len: Longint; var Buffer: TBytes);
 function ASNReadLen(var Buffer: PByte; BufferEnd: PByte): Int32;
 // Append the DER content bytes (two's complement, minimal length) of Value to Result.
 procedure ASNEncodeInt(Value: Int64; var Result: TBytes);
 // Append the big-endian bytes of Value as an unsigned 32-bit number, without leading zero bytes, to Result.
-procedure ASNEncodeUInt(Value: Integer; var Result: TBytes);
+procedure ASNEncodeUInt(Value: Longint; var Result: TBytes);
 
 procedure ASNWriteNull(s: TStream);
 procedure ASNWriteInt(Value: Int64; s: TStream);
@@ -196,7 +196,7 @@ begin
     Result:=Result+S[I];
 end;
 
-function ASNDecodeOID(var Start: Integer; const S: AnsiString): Int64;
+function ASNDecodeOID(var Start: SizeInt; const S: AnsiString): Int64;
 var
   x: Integer;
 begin
@@ -228,7 +228,7 @@ begin
   until (x and $80) = 0;
 end;
 
-procedure ASNEncodeLen(const Len: Integer; var Buffer: TBytes);
+procedure ASNEncodeLen(const Len: Longint; var Buffer: TBytes);
 var
   x, y: Integer;
   S: String;
@@ -253,7 +253,7 @@ begin
     Buffer:=Concat(Buffer,[Ord(S[x])]);
 end;
 
-function ASNGetEncodedLen(const Len: Integer): Integer;
+function ASNGetEncodedLen(const Len: Longint): Integer;
 var
   x: Integer;
 begin
@@ -327,7 +327,7 @@ begin
     Result:=Concat(Result,[Ord(S[y])]);
 end;
 
-procedure ASNEncodeUInt(Value: Integer; var Result: TBytes);
+procedure ASNEncodeUInt(Value: Longint; var Result: TBytes);
 var
   x: DWord;
   y: Integer;
@@ -524,7 +524,7 @@ var
     while (P <= Length(Mib)) and (Mib[P] in ['0'..'9']) do
     begin
       Result := Result*10 + Ord(Mib[P]) - Ord('0');
-      if Result > High(Integer) then
+      if Result > High(Longint) then
         Invalid;
       Inc(P);
     end;

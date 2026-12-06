@@ -92,8 +92,8 @@ const
 
 
 // HMAC over the concatenation of three buffers.
-function HmacParts(aAlgorithm: TTLSHashAlgorithm; const aKey: TBytes; aData1: PByte; aSize1: Integer;
-  aData2: PByte; aSize2: Integer; aData3: PByte; aSize3: Integer): TBytes;
+function HmacParts(aAlgorithm: TTLSHashAlgorithm; const aKey: TBytes; aData1: PByte; aSize1: SizeInt;
+  aData2: PByte; aSize2: SizeInt; aData3: PByte; aSize3: SizeInt): TBytes;
 
 var
   lDigest256: TSHA256Digest;

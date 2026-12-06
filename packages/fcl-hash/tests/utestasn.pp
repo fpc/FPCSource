@@ -313,7 +313,7 @@ procedure TTestASN.TestOIDTruncated;
   end;
 
 var
-  lStart: Integer;
+  lStart: SizeInt;
 begin
   AssertFalse('Complete OID decodes',Raises('2A864886F70D'));
   AssertTrue('Last arc with the continuation bit set',Raises('2A864886'));
