@@ -641,26 +641,29 @@ begin
   // RFC 5869: at most 255 blocks
   if (DesiredLen<0) or (DesiredLen>255*SizeOf(T)) then
     Exit(False);
-  Result := HMAC(PByte(Salt), System.Length(Salt), PByte(IKM), Length(IKM), PRK);
-  if not Result then
-    Exit;
-  Round := 1;
-  while System.Length(Output) < DesiredLen do
-  begin
-    if System.Length(Output) = 0 then
-      Result := HMAC(@PRK, SizeOf(PRK), PByte(Info), System.Length(Info), @Round, SizeOf(Round), nil, 0, T)
-    else
-      Result := HMAC(@PRK, SizeOf(PRK), @T, SizeOf(T), PByte(Info), System.Length(Info), @Round, SizeOf(Round), T);
+  try
+    Result := HMAC(PByte(Salt), System.Length(Salt), PByte(IKM), Length(IKM), PRK);
     if not Result then
       Exit;
-    Output:=Concat(OutPut,BytesFromVar(@T,SizeOf(T)));
-    if Length(Output) >= DesiredLen then
-      Break;
-    Inc(Round);
+    Round := 1;
+    while System.Length(Output) < DesiredLen do
+    begin
+      if System.Length(Output) = 0 then
+        Result := HMAC(@PRK, SizeOf(PRK), PByte(Info), System.Length(Info), @Round, SizeOf(Round), nil, 0, T)
+      else
+        Result := HMAC(@PRK, SizeOf(PRK), @T, SizeOf(T), PByte(Info), System.Length(Info), @Round, SizeOf(Round), T);
+      if not Result then
+        Exit;
+      Output:=Concat(OutPut,BytesFromVar(@T,SizeOf(T)));
+      if Length(Output) >= DesiredLen then
+        Break;
+      Inc(Round);
+    end;
+    SetLength(Output,DesiredLen);
+  finally
+    FillChar(PRK,SizeOf(PRK),0);
+    FillChar(T,SizeOf(T),0);
   end;
-  SetLength(Output,DesiredLen);
-  FillChar(PRK,SizeOf(PRK),0);
-  FillChar(T,SizeOf(T),0);
 end;
 
 { ----------------------------------------------------------------------
@@ -912,26 +915,29 @@ begin
   // RFC 5869: at most 255 blocks
   if (DesiredLen<0) or (DesiredLen>255*SizeOf(T)) then
     Exit(False);
-  Result := HMAC(PByte(Salt), System.Length(Salt), PByte(IKM), Length(IKM), PRK);
-  if not Result then
-    Exit;
-  Round := 1;
-  while System.Length(Output) < DesiredLen do
-  begin
-    if System.Length(Output) = 0 then
-      Result := HMAC(@PRK, SizeOf(PRK), PByte(Info), System.Length(Info), @Round, SizeOf(Round), nil, 0, T)
-    else
-      Result := HMAC(@PRK, SizeOf(PRK), @T, SizeOf(T), PByte(Info), System.Length(Info), @Round, SizeOf(Round), T);
+  try
+    Result := HMAC(PByte(Salt), System.Length(Salt), PByte(IKM), Length(IKM), PRK);
     if not Result then
       Exit;
-    Output:=Concat(OutPut,BytesFromVar(@T,SizeOf(T)));
-    if Length(Output) >= DesiredLen then
-      Break;
-    Inc(Round);
+    Round := 1;
+    while System.Length(Output) < DesiredLen do
+    begin
+      if System.Length(Output) = 0 then
+        Result := HMAC(@PRK, SizeOf(PRK), PByte(Info), System.Length(Info), @Round, SizeOf(Round), nil, 0, T)
+      else
+        Result := HMAC(@PRK, SizeOf(PRK), @T, SizeOf(T), PByte(Info), System.Length(Info), @Round, SizeOf(Round), T);
+      if not Result then
+        Exit;
+      Output:=Concat(OutPut,BytesFromVar(@T,SizeOf(T)));
+      if Length(Output) >= DesiredLen then
+        Break;
+      Inc(Round);
+    end;
+    SetLength(Output,DesiredLen);
+  finally
+    FillChar(PRK,SizeOf(PRK),0);
+    FillChar(T,SizeOf(T),0);
   end;
-  SetLength(Output,DesiredLen);
-  FillChar(PRK,SizeOf(PRK),0);
-  FillChar(T,SizeOf(T),0);
 end;
 
 

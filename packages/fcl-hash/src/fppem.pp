@@ -78,6 +78,7 @@ resourcestring
   SErrNotECPrivateKey = 'Not an SEC1 P-256 EC private key with a public key';
   SErrECPrivateKeyLength = 'Wrong EC private key length, got %d, expected %d';
   SErrECKeyMismatch = 'EC public key does not belong to the private key';
+  SErrECPrivateKeyRange = 'EC private key is not in the range 1 to n-1';
   SErrECPublicKey = 'Invalid EC public key';
   SErrPemLine = 'PEM line %d is not base64';
 
@@ -135,14 +136,18 @@ begin
     Raise EHashUtil.CreateFmt(SErrECPrivateKeyLength,[Length(SPrivateKey),SizeOf(TPrivateKey)]);
   BytesToVar(SPrivateKey,Privatekey,SizeOf(Privatekey));
   FillChar(SPrivateKey[0],Length(SPrivateKey),0);
-  // Compressed (02/03 x) or uncompressed (04 x y) public key; raises EHashUtil for a point not on the curve
-  EccPublicKeyFromHexa(PublicKey, List.Strings[6]);
-  EccPublicKeyFromPrivateKey(Derived, PrivateKey);
-  if not ConstantTimeEqual(@Derived, @PublicKey, SizeOf(PublicKey)) then
-    begin
+  try
+    if not EccPrivateKeyValid(PrivateKey) then
+      Raise EHashUtil.Create(SErrECPrivateKeyRange);
+    // Compressed (02/03 x) or uncompressed (04 x y) public key; raises EHashUtil for a point not on the curve
+    EccPublicKeyFromHexa(PublicKey, List.Strings[6]);
+    EccPublicKeyFromPrivateKey(Derived, PrivateKey);
+    if not ConstantTimeEqual(@Derived, @PublicKey, SizeOf(PublicKey)) then
+      Raise EHashUtil.Create(SErrECKeyMismatch);
+  except
     FillChar(PrivateKey,SizeOf(PrivateKey),0);
-    Raise EHashUtil.Create(SErrECKeyMismatch);
-    end;
+    raise;
+  end;
   if not EccExportX963(PublicKey, @Uncompressed, SizeOf(Uncompressed)) then
     Raise EHashUtil.Create(SErrECPublicKey);
   PublicKeyX64:=base64URL.Encode(BytesFromVar(@Uncompressed[1],ECC_BYTES),False);

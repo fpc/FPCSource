@@ -88,7 +88,8 @@ begin
   Result:=HOTPCalculateToken(aSecret,-1);
 end;
 
-function HOTPCalculateToken(const aSecret: AnsiString; const Counter: Int64): Longint;
+// 6 digit HOTP token of Base32 secret aSecret for aCounter, without special counter values.
+function HOTPTokenForCounter(const aSecret: AnsiString; const aCounter: Int64): Longint;
 
 var
   Digest: TSHA1Digest;
@@ -100,9 +101,7 @@ var
   Time: Int64;
 
 begin
-  Time := Counter;
-  if Time=-1 then
-    Time := DateTimeToUnix(Now,False) div TOTP_KeyRegeneration;
+  Time := aCounter;
   SSecretBin:='';
   SecretBinBuf:=Base32.Decode(aSecret);
   STime:=Int64ToRawString(Time);
@@ -117,6 +116,17 @@ begin
   Key := (Part1 shl 24) or (Part2 shl 16) or (Part3 shl 8) or Part4;
   Result := Key mod TOTP_Mod; // mod 1000000 in case of otpLength of 6 digits
 end;
+
+
+function HOTPCalculateToken(const aSecret: AnsiString; const Counter: Int64): Longint;
+
+begin
+  if Counter=-1 then
+    Result := HOTPTokenForCounter(aSecret, DateTimeToUnix(Now,False) div TOTP_KeyRegeneration)
+  else
+    Result := HOTPTokenForCounter(aSecret, Counter);
+end;
+
 
 function TOTPGenerateToken(const aSecret: AnsiString): LongInt;
 begin
@@ -158,7 +168,7 @@ begin
   Step := TimeStamp-WindowSize;
   while Step <= TimeStamp+WindowSize do
   begin
-    Result := HOTPCalculateToken(aSecret, Step) = Token;
+    Result := HOTPTokenForCounter(aSecret, Step) = Token;
     if Result then
       Break;
     Inc(Step);

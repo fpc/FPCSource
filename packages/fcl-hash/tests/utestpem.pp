@@ -40,6 +40,11 @@ Type
     Procedure TestRSA_MissingKeyComponent;
     Procedure TestRSA_InputNotBelowModulus;
     Procedure TestRSA_PrivateKeyDERForms;
+    Procedure TestRSA_DecryptVerifyInputLength;
+    Procedure TestRSA_NegativeLength;
+    Procedure TestRSA_PSSMaxSaltSmallKey;
+    Procedure TestRSA_TinyModulus;
+    Procedure TestECC_PrivateKeyRange;
   end;
 
 implementation
@@ -725,6 +730,61 @@ begin
   AssertFalse('Extra item in the sequence rejected',Loads(Key(1,PrivateHex,$A0,OIDP256,$A1,'0500')));
 end;
 
+procedure TTestPEM.TestECC_PrivateKeyRange;
+const
+  OIDP256 = '06082A8648CE3D030107';
+  // Uncompressed generator G of P-256, the public key of private key 1
+  GeneratorHex = '046B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296'
+                +'4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5';
+  OneHex = '0000000000000000000000000000000000000000000000000000000000000001';
+  ZeroHex = '0000000000000000000000000000000000000000000000000000000000000000';
+  OrderHex = 'FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551';
+  OrderPlusOneHex = 'FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632552';
+
+  // Hex of tag aTag with content aContentHex
+  function TLV(aTag: Byte; const aContentHex: String): String;
+  begin
+    Result:=HexStr(aTag,2)+HexStr(Length(aContentHex) div 2,2)+aContentHex;
+  end;
+
+  // True when the SEC1 key with private key aPrivateHex and public key G loads; aPrivateKey is the loaded key
+  function Loads(const aPrivateHex: String; out aPrivateKey: TEccPrivateKey): Boolean;
+  var
+    List: TStringList;
+    PublicKey: TEccPublicKey;
+    X64, Y64: AnsiString;
+  begin
+    Result:=True;
+    aPrivateKey[0]:=$55;
+    List:=TStringList.Create;
+    try
+      ASNParse(HexStrToBytes(TLV($30,TLV($02,'01')+TLV($04,aPrivateHex)+TLV($A0,OIDP256)
+                                     +TLV($A1,TLV($03,'00'+GeneratorHex)))),List);
+      try
+        PemLoadPublicKey64FromList(List,aPrivateKey,PublicKey,X64,Y64);
+      except
+        on EHashUtil do
+          Result:=False;
+      end;
+    finally
+      List.Free;
+    end;
+  end;
+
+var
+  PrivateKey: TEccPrivateKey;
+begin
+  AssertTrue('Private key 1 with public key G loads',Loads(OneHex,PrivateKey));
+  AssertFalse('Private key n+1 with public key G rejected',Loads(OrderPlusOneHex,PrivateKey));
+  AssertEquals('Rejected private key is cleared',0,PrivateKey[0]);
+  AssertFalse('Private key 0 rejected',Loads(ZeroHex,PrivateKey));
+  AssertFalse('Private key n rejected',Loads(OrderHex,PrivateKey));
+  BytesToVar(HexStrToBytes(OneHex),PrivateKey,SizeOf(PrivateKey));
+  AssertTrue('EccPrivateKeyValid for 1',EccPrivateKeyValid(PrivateKey));
+  BytesToVar(HexStrToBytes(OrderPlusOneHex),PrivateKey,SizeOf(PrivateKey));
+  AssertFalse('EccPrivateKeyValid for n+1',EccPrivateKeyValid(PrivateKey));
+end;
+
 procedure TTestPEM.TestRSA_PublicKeyHexa;
 var
   Modulus, Exponent, Hexa: AnsiString;
@@ -914,6 +974,119 @@ begin
   AssertEquals('PKCS#1 version 1 rejected','EHashUtil',LoadError('3082013A020101'+IntsA+IntsB,Key));
   AssertEquals('Multi-prime key rejected','EHashUtil',LoadError('30820147020101'+IntsA+IntsB+'300B3009020107020103020105',Key));
   AssertEquals('Key with 8 items rejected','EHashUtil',LoadError('3081F5020100'+IntsA,Key));
+  AssertEquals('PKCS#8 inside PKCS#8 rejected','EHashUtil',
+    LoadError('3082016E020100300D06092A864886F70D0101'+'01'+'050004820158'+PKCS8Prefix+'01'+PKCS8Suffix,Key));
+end;
+
+
+procedure TTestPEM.TestRSA_DecryptVerifyInputLength;
+var
+  Key: TX509RSAPrivateKey;
+  PrivateRSA, PublicRSA: TRSA;
+  Payload, Signature, Output: TBytes;
+begin
+  Key.InitWithHexStrings(SmallKeyN,SmallKeyE,SmallKeyD,SmallKeyP,SmallKeyQ,SmallKeyDP,SmallKeyDQ,SmallKeyQI);
+  RSACreate(PrivateRSA);
+  RSACreate(PublicRSA);
+  try
+    RSAInitFromX509PrivateKey(PrivateRSA,Key);
+    RsaInitFromPublicKey(PublicRSA,HexStrToString(SmallKeyN),HexStrToString(SmallKeyE));
+    Payload:=TBytes([1,2,3,4,5]);
+    SetLength(Signature,PrivateRSA.ModulusLen);
+    SetLength(Output,PrivateRSA.ModulusLen);
+    AssertEquals('Signed',PrivateRSA.ModulusLen,RSAEncryptSign(PrivateRSA,@Payload[0],Length(Payload),@Signature[0],True));
+    AssertEquals('Signature of modulus length verifies',Length(Payload),
+      RSADecryptVerify(PublicRSA,@Signature[0],Length(Signature),@Output[0],Length(Output),True));
+    AssertEquals('1-byte signature rejected',-1,
+      RSADecryptVerify(PublicRSA,@Signature[0],1,@Output[0],Length(Output),True));
+    AssertEquals('Signature one byte short rejected',-1,
+      RSADecryptVerify(PublicRSA,@Signature[0],Length(Signature)-1,@Output[0],Length(Output),True));
+  finally
+    RSAFree(PrivateRSA);
+    RSAFree(PublicRSA);
+  end;
+end;
+
+
+procedure TTestPEM.TestRSA_NegativeLength;
+var
+  Key: TX509RSAPrivateKey;
+  PrivateRSA, PublicRSA: TRSA;
+  HashFunc: TRSAHashFuncInfo;
+  Payload, Signature, Encoded: TBytes;
+begin
+  HashFunc.UseSHA256;
+  Key.InitWithHexStrings(SmallKeyN,SmallKeyE,SmallKeyD,SmallKeyP,SmallKeyQ,SmallKeyDP,SmallKeyDQ,SmallKeyQI);
+  RSACreate(PrivateRSA);
+  RSACreate(PublicRSA);
+  try
+    RSAInitFromX509PrivateKey(PrivateRSA,Key);
+    RsaInitFromPublicKey(PublicRSA,HexStrToString(SmallKeyN),HexStrToString(SmallKeyE));
+    Payload:=TBytes([1,2,3,4,5]);
+    SetLength(Signature,PrivateRSA.ModulusLen);
+    SetLength(Encoded,PrivateRSA.ModulusLen);
+    AssertEquals('RSAEncryptSign signing with length -1',-1,RSAEncryptSign(PrivateRSA,@Payload[0],-1,@Signature[0],True));
+    AssertEquals('RSAEncryptSign encrypting with length -1',-1,RSAEncryptSign(PublicRSA,@Payload[0],-1,@Signature[0],False));
+    AssertEquals('RSASSA_PSS_Sign with length -1',-1,RSASSA_PSS_Sign(PrivateRSA,@Payload[0],-1,@HashFunc,@Signature[0],16));
+    AssertEquals('Signed',PrivateRSA.ModulusLen,RSASSA_PSS_Sign(PrivateRSA,@Payload[0],Length(Payload),@HashFunc,@Signature[0],16));
+    AssertEquals('RSASSA_PSS_Verify with length -1',RSA_PSS_ErrNegativeLength,
+      RSASSA_PSS_Verify(PublicRSA,@Payload[0],-1,@HashFunc,@Signature[0]));
+    AssertEquals('EMSA_PSS_Encode with length -1',RSA_PSS_ErrNegativeLength,
+      EMSA_PSS_Encode(@Payload[0],-1,@HashFunc,@Encoded[0],PrivateRSA.ModulusBits-1));
+    AssertEquals('EMSA_PSS_Verify with length -1',RSA_PSS_ErrNegativeLength,
+      EMSA_PSS_Verify(@Payload[0],-1,@Encoded[0],PrivateRSA.ModulusBits-1,@HashFunc));
+  finally
+    RSAFree(PrivateRSA);
+    RSAFree(PublicRSA);
+  end;
+end;
+
+
+procedure TTestPEM.TestRSA_PSSMaxSaltSmallKey;
+var
+  HashFunc: TRSAHashFuncInfo;
+  Payload, Encoded: TBytes;
+begin
+  Payload:=TBytes([1,2,3]);
+  SetLength(Encoded,128);
+  HashFunc.UseSHA512;
+  AssertEquals('255 bits with SHA-512 and maximum salt',RSA_PSS_ErrEncodeTooShortMax,
+    EMSA_PSS_Encode(@Payload[0],Length(Payload),@HashFunc,@Encoded[0],255,RSA_PSS_SaltLen_Max));
+  AssertEquals('520 bits with SHA-512 and maximum salt',RSA_PSS_ErrEncodeTooShortMax,
+    EMSA_PSS_Encode(@Payload[0],Length(Payload),@HashFunc,@Encoded[0],520,RSA_PSS_SaltLen_Max));
+  AssertEquals('255 bits with SHA-512 and salt 0',RSA_PSS_ErrEncodeTooShort,
+    EMSA_PSS_Encode(@Payload[0],Length(Payload),@HashFunc,@Encoded[0],255,0));
+  HashFunc.UseSHA256;
+  AssertEquals('263 bits with SHA-256 and maximum salt',RSA_PSS_ErrEncodeTooShortMax,
+    EMSA_PSS_Encode(@Payload[0],Length(Payload),@HashFunc,@Encoded[0],263,RSA_PSS_SaltLen_Max));
+  AssertEquals('Salt too long for 511 bits',RSA_PSS_ErrEncodeTooShort,
+    EMSA_PSS_Encode(@Payload[0],Length(Payload),@HashFunc,@Encoded[0],511,31));
+  AssertEquals('Longest salt for 511 bits',0,
+    EMSA_PSS_Encode(@Payload[0],Length(Payload),@HashFunc,@Encoded[0],511,30));
+  AssertEquals('Maximum salt for 511 bits',0,
+    EMSA_PSS_Encode(@Payload[0],Length(Payload),@HashFunc,@Encoded[0],511,RSA_PSS_SaltLen_Max));
+end;
+
+
+procedure TTestPEM.TestRSA_TinyModulus;
+var
+  Key: TX509RSAPrivateKey;
+  PrivateRSA: TRSA;
+  Input, Output: TBytes;
+begin
+  // n = 15 = 3*5, e = 3, d = 3
+  Key.InitWithHexStrings('0F','03','03','03','05','01','03','02');
+  RSACreate(PrivateRSA);
+  try
+    RSAInitFromX509PrivateKey(PrivateRSA,Key);
+    AssertEquals('Modulus length',1,PrivateRSA.ModulusLen);
+    Input:=TBytes([2]);
+    Output:=TBytes([0]);
+    AssertEquals('Private operation with a 1-byte modulus fails',-1,
+      RSADecryptVerify(PrivateRSA,@Input[0],@Output[0],Length(Output),False));
+  finally
+    RSAFree(PrivateRSA);
+  end;
 end;
 
 procedure TTestPEM.TestPemLineIsTag;

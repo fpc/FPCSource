@@ -77,16 +77,20 @@ const
 //------------------------------------------------------------------------------
 procedure ASNEncodeOID(const Value: Int64; var Result: AnsiString);
 // Next arc of the encoded OID S, starting at index Start (1-based), which moves past it.
-// -1 when the arc runs past the end of S or is above High(DWord).
+// -1 when the arc runs past the end of S, starts with a $80 padding byte or is above High(DWord).
 function ASNDecodeOID(var Start: SizeInt; const S: AnsiString): Int64; overload;
-// Next arc of the encoded OID at Buffer, which moves past it. -1 when the arc runs past BufferEnd or is above High(DWord).
+// Next arc of the encoded OID at Buffer, which moves past it.
+// -1 when the arc runs past BufferEnd, starts with a $80 padding byte or is above High(DWord).
 function ASNDecodeOID(var Buffer: PByte; BufferEnd: PByte): Int64; overload;
-function ASNGetEncodedLen(const Len: Longint): Integer;
-procedure ASNEncodeLen(const Len: Longint; var Buffer: TBytes);
+// Number of bytes of the DER length field for Len. EHashUtil when Len is negative or above High(Int32).
+function ASNGetEncodedLen(const Len: Int64): Integer;
+// Append the DER length field for Len to Buffer. EHashUtil when Len is negative or above High(Int32).
+procedure ASNEncodeLen(const Len: Int64; var Buffer: TBytes);
 function ASNReadLen(var Buffer: PByte; BufferEnd: PByte): Int32;
 // Append the DER content bytes (two's complement, minimal length) of Value to Result.
 procedure ASNEncodeInt(Value: Int64; var Result: TBytes);
-// Append the big-endian bytes of Value as an unsigned 32-bit number, without leading zero bytes, to Result.
+// Append the DER content bytes of Value read as an unsigned 32-bit number to Result:
+// big-endian and minimal, with a leading zero byte when the top bit of the first byte is set.
 procedure ASNEncodeUInt(Value: Longint; var Result: TBytes);
 
 procedure ASNWriteNull(s: TStream);
@@ -101,11 +105,14 @@ procedure ASNWriteBitStrEnd(BitStrBegin: int64; s: TMemoryStream);
 // Encodes ASN.1 object to binary form
 procedure ASNObject(const Data: AnsiString; const ASNType: Integer; var Buffer: TBytes);
 // Appends the binary form of the dotted OID Mib to Result. EHashUtil for an invalid OID:
-// an empty or non-numeric arc, fewer than two arcs, a first arc above 2, or a second arc above 39 under first arc 0 or 1.
+// an empty or non-numeric arc, fewer than two arcs, a first arc above 2, a second arc above 39 under first arc 0 or 1,
+// an arc above High(DWord), or a first encoded number (40*first+second) above High(DWord).
 procedure MibToId(Mib: AnsiString; var Result: AnsiString);
-// Dotted form of the encoded OID Id. EHashUtil when the last arc is truncated or an arc is above High(DWord).
+// Dotted form of the encoded OID Id. EHashUtil when the last arc is truncated, an arc starts with a $80 padding byte
+// or an arc is above High(DWord); ASNParse raises for such an OID too.
 procedure IdToMib(const Id: AnsiString; var Result: AnsiString); overload;
-// Dotted form of the encoded OID at Buffer..BufferEnd. EHashUtil when the last arc is truncated or an arc is above High(DWord).
+// Dotted form of the encoded OID at Buffer..BufferEnd. EHashUtil when the last arc is truncated, an arc starts with
+// a $80 padding byte or an arc is above High(DWord).
 function IdToMib(Buffer, BufferEnd: PByte): string; overload;
 
 procedure ASNDebugItem(var Buffer: PByte; BufferEnd: PByte; Out ASNType, ASNSize: Integer; var Output: TBytes);
@@ -126,13 +133,14 @@ implementation
 resourcestring
   SErrLengthMissing = 'ASN.1 length missing at the end of the data';
   SErrLengthOfLength = 'ASN.1 length field longer than 4 bytes or past the end of the data';
-  SErrLengthTooLarge = 'ASN.1 length above 2 GiB';
+  SErrLengthTooLarge = 'ASN.1 length negative or above 2 GiB';
   SErrEmptyBigInt = 'Empty big integer cannot be written as ASN.1 INTEGER';
   SErrIntTruncated = 'ASN.1 INTEGER runs past the end of the data';
-  SErrIntTooLarge = 'ASN.1 INTEGER of fewer than 8 bytes does not fit in 32 bits';
+  SErrIntTooLarge = 'ASN.1 INTEGER does not fit in 32 bits';
   SErrBitStringEmpty = 'ASN.1 BIT STRING without its unused-bits byte';
-  SErrInvalidOID = 'ASN.1 OBJECT IDENTIFIER with a truncated arc or an arc above 2^32-1';
+  SErrInvalidOID = 'ASN.1 OBJECT IDENTIFIER with a truncated or non-minimal arc, or an arc above 2^32-1';
   SErrItemTooLarge = 'ASN.1 item longer than 65535 bytes';
+  SErrInvalidMib = 'Invalid object identifier "%s"';
   SErrTypeTooLarge = 'ASN.1 tag value above 65535';
   SErrNotInteger = 'ASN.1 item %d is not an INTEGER (%d)';
   SErrEmptyInteger = 'ASN.1 INTEGER item %d is empty (%d)';
@@ -205,6 +213,8 @@ begin
     if (Start<1) or (Start>Length(S)) then
       Exit(-1);
     x := Ord(S[Start]);
+    if (Result=0) and (x=$80) then
+      Exit(-1);
     Inc(Start);
     Result := (Result shl 7) + (x and $7F);
     if Result>high(dword) then
@@ -221,6 +231,8 @@ begin
     if Buffer>=BufferEnd then
       exit(-1);
     x := Buffer^;
+    if (Result=0) and (x=$80) then
+      exit(-1);
     Inc(Buffer);
     Result := (Result shl 7) + (x and $7F);
     if Result>high(dword) then
@@ -228,12 +240,14 @@ begin
   until (x and $80) = 0;
 end;
 
-procedure ASNEncodeLen(const Len: Longint; var Buffer: TBytes);
+procedure ASNEncodeLen(const Len: Int64; var Buffer: TBytes);
 var
   x, y: Integer;
   S: String;
 
 begin
+  if (Len < 0) or (Len > High(Int32)) then
+    raise EHashUtil.Create(SErrLengthTooLarge);
   if Len < $80 then
   begin
     Buffer:=Concat(Buffer,[Len]);
@@ -253,10 +267,12 @@ begin
     Buffer:=Concat(Buffer,[Ord(S[x])]);
 end;
 
-function ASNGetEncodedLen(const Len: Longint): Integer;
+function ASNGetEncodedLen(const Len: Int64): Integer;
 var
   x: Integer;
 begin
+  if (Len < 0) or (Len > High(Int32)) then
+    raise EHashUtil.Create(SErrLengthTooLarge);
   Result := 1;
   if Len < $80 then
     Exit;
@@ -340,6 +356,8 @@ begin
     S:=S+AnsiChar(x and $FF);
     x := x shr 8;
   until x = 0;
+  if S[Length(S)] > #$7F then
+    S:=S+#0;
   for y := Length(S) downto 1 do
     Result:=Concat(Result,[Ord(S[y])]);
 end;
@@ -511,7 +529,7 @@ var
   // Raise EHashUtil for the OID being converted
   procedure Invalid;
   begin
-    raise EHashUtil.CreateFmt('Invalid object identifier "%s"', [Mib]);
+    raise EHashUtil.CreateFmt(SErrInvalidMib, [Mib]);
   end;
 
   // Arc at position P, which then points after the arc and its '.'
@@ -524,7 +542,7 @@ var
     while (P <= Length(Mib)) and (Mib[P] in ['0'..'9']) do
     begin
       Result := Result*10 + Ord(Mib[P]) - Ord('0');
-      if Result > High(Longint) then
+      if Result > High(DWord) then
         Invalid;
       Inc(P);
     end;
@@ -548,7 +566,7 @@ begin
   if P > Length(Mib) then
     Invalid;
   Second := NextArc;
-  if (First > 2) or ((First < 2) and (Second > 39)) then
+  if (First > 2) or ((First < 2) and (Second > 39)) or ((First = 2) and (Second > High(DWord)-80)) then
     Invalid;
   ASNEncodeOID(First*40 + Second, Result);
   while P <= Length(Mib) do
@@ -670,7 +688,7 @@ begin
           AppendStringToBuffer(Output, ' INT: ')
         else if ASNType = ASN1_ENUM then
           AppendStringToBuffer(Output, ' ENUM: ');
-        if ASNSize < 8 then
+        if ASNSize <= 4 then
         begin
           y := ASNParseInt(Buffer, BufferEnd, ASNSize);
           AppendStringToBuffer(Output, IntToStr(y));
@@ -695,7 +713,7 @@ begin
           AppendStringToBuffer(Output, ' TIMETICKS: ')
         else if ASNType = ASN1_COUNTER64 then
           AppendStringToBuffer(Output, ' COUNTER64: ');
-        if ASNSize < 8 then
+        if ASNSize <= 4 then
         begin
           y := ASNParseUInt(Buffer, BufferEnd, ASNSize);
           AppendStringToBuffer(Output, IntToStr(y));
@@ -882,7 +900,7 @@ var
 begin
   S:='';
   S2:='';
-  if ASNSize < 8 then
+  if ASNSize <= 4 then
   begin
     if Signed then
       y := ASNParseInt(Buffer, BufferEnd, ASNSize)
@@ -1125,7 +1143,7 @@ begin
   ASNParse_GetItem(List,ListIndex,ASNType,ASNSize);
   if ASNType<>ASN1_INT then
     raise EHashUtil.CreateFmt(SErrNotInteger,[ListIndex,Id]);
-  if ASNSize<8 then
+  if ASNSize<=4 then
   begin
     SetLength(Result,ASNSize);
     Value:=StrToInt64(List[ListIndex]);

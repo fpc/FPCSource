@@ -38,6 +38,7 @@ begin
     T:=P.Targets.AddUnit('src/fphashutils.pp');
     T.ResourceStrings:=true;
     T:=P.Targets.AddUnit('src/fpecc.pp');
+    T.ResourceStrings:=true;
     T.Dependencies.AddUnit('fphashutils');
     T:=P.Targets.AddUnit('src/fpsha256.pp');
     T.Dependencies.AddUnit('fphashutils');
@@ -85,13 +86,12 @@ begin
     T.ResourceStrings:=true;
     T.Dependencies.AddUnit('fphashutils');
 
-    T:=P.Targets.AddExampleunit('examples/demosha256.pp');
-    T:=P.Targets.AddExampleunit('examples/sha256performancetest.pas');
+    T:=P.Targets.AddExampleProgram('examples/demosha256.pp');
+    T:=P.Targets.AddExampleProgram('examples/sha256performancetest.pas');
     T:=P.Targets.AddExampleProgram('examples/authenticator.pp');
     T:=P.Targets.AddExampleProgram('examples/gentotp.pp');
     T:=P.Targets.AddExampleProgram('examples/dumppem.lpr');
     T:=P.Targets.AddExampleProgram('examples/extractrsa.lpr');
-    // md5.ref
 
     P.NamespaceMap:='namespaces.lst';
 
