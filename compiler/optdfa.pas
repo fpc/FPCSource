@@ -902,7 +902,10 @@ unit optdfa;
       function DoCheck(node : tnode) : boolean;
         var
           i : longint;
-          touchesnode : Boolean;
+          touchesnode,
+          defined,
+          viabranches : Boolean;
+          lv, hv : TConstExprInt;
 
         procedure MaybeDoCheck(n : tnode);inline;
           begin
@@ -936,18 +939,54 @@ unit optdfa;
           else
             touchesnode:=false;
 
+          { an assignment to the variable, also to a part of it, initializes the variable
+            so it is not searched after the node. Note that this cannot be left to the life
+            info: an assignment to a part of a variable is also a use of the variable
+            as the other parts keep their values. For nodes with branches, the def info
+            belongs to the expression evaluated before the branches }
+          defined:=DynSetIn(node.optinfo^.def,nodetosearch.optinfo^.index);
+          { if the successor of a node with branches or of a loop is only reached through
+            the branches or the loop body, it is not searched directly as the branches or the
+            loop body might initialize the variable; this follows the assumptions of the life info }
+          viabranches:=false;
+
           case node.nodetype of
             whilerepeatn:
               begin
-                MaybeSearchIn(twhilerepeatnode(node).left);
-                MaybeDoCheck(twhilerepeatnode(node).right);
+                if lnf_testatbegin in twhilerepeatnode(node).loopflags then
+                  begin
+                    MaybeSearchIn(twhilerepeatnode(node).left);
+                    MaybeDoCheck(twhilerepeatnode(node).right);
+                  end
+                else
+                  begin
+                    { the condition of a repeat loop and the successor are reached only through the
+                      loop iteration node, i.e. the end of the body or a continue statement }
+                    MaybeDoCheck(twhilerepeatnode(node).right);
+                    if not(assigned(twhilerepeatnode(node).right)) or
+                      not(assigned(twhilerepeatnode(node).loopiteration)) or
+                      (tnf_processing in twhilerepeatnode(node).loopiteration.transientflags) then
+                      MaybeSearchIn(twhilerepeatnode(node).left)
+                    else
+                      viabranches:=true;
+                  end;
               end;
 
             forn:
               begin
                 MaybeSearchIn(tfornode(node).right);
                 MaybeSearchIn(tfornode(node).t1);
-                MaybeDoCheck(tfornode(node).t2);
+                if not(defined) then
+                  begin
+                    MaybeDoCheck(tfornode(node).t2);
+                    { the body of a for loop with constant bounds is assumed to be executed, so
+                      the successor is reached only through the loop iteration node, i.e. the end
+                      of the body or a continue statement }
+                    viabranches:=(tfornode(node).right.nodetype=ordconstn) and
+                      (tfornode(node).t1.nodetype=ordconstn) and
+                      assigned(tfornode(node).t2) and
+                      not(tnf_processing in tfornode(node).loopiteration.transientflags);
+                  end;
               end;
 
             statementn:
@@ -959,17 +998,31 @@ unit optdfa;
             ifn:
               begin
                 MaybeSearchIn(tifnode(node).left);
-                MaybeDoCheck(tifnode(node).right);
-                MaybeDoCheck(tifnode(node).t1);
+                if not(defined) then
+                  begin
+                    MaybeDoCheck(tifnode(node).right);
+                    MaybeDoCheck(tifnode(node).t1);
+                  end;
+                viabranches:=assigned(tifnode(node).right) and assigned(tifnode(node).t1);
               end;
 
             casen:
               begin
                 MaybeSearchIn(tcasenode(node).left);
-                for i:=0 to tcasenode(node).blocks.count-1 do
-                  MaybeDoCheck(pcaseblock(tcasenode(node).blocks[i])^.statement);
+                if not(defined) then
+                  begin
+                    for i:=0 to tcasenode(node).blocks.count-1 do
+                      MaybeDoCheck(pcaseblock(tcasenode(node).blocks[i])^.statement);
 
-                MaybeDoCheck(tcasenode(node).elseblock);
+                    MaybeDoCheck(tcasenode(node).elseblock);
+                  end;
+                if assigned(tcasenode(node).elseblock) then
+                  viabranches:=true
+                else if is_ordinal(tcasenode(node).left.resultdef) then
+                  begin
+                    getrange(tcasenode(node).left.resultdef,lv,hv);
+                    viabranches:=tcasenode(node).labelcoverage>=(hv-lv);
+                  end;
               end;
 
             { we are aware of the following nodes so if new node types are added to the compiler
@@ -1021,8 +1074,8 @@ unit optdfa;
               internalerror(2013111301);
           end;
 
-          { if already a warning has been issued, then stop }
-          if Result then
+          { if already a warning has been issued or the variable is initialized, then stop }
+          if Result or defined or viabranches then
             exit;
 
           if assigned(node.successor) then
