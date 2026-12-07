@@ -487,9 +487,9 @@ uses Windows;
 
 {$ifdef UNIX}
 {$IFDEF FPC_DOTTEDUNITS}
-uses {$IFDEF CONDVAR_MUTEX_CLOCK}LinuxApi, {$ENDIF}UnixApi.Unix, UnixApi.Base, UnixApi.Pthreads;
+uses {$IFDEF CONDVAR_MUTEX_CLOCK}LinuxApi, {$ENDIF}UnixApi.Unix, UnixApi.Base, System.InitC, UnixApi.Pthreads;
 {$ELSE}
-uses {$IFDEF CONDVAR_MUTEX_CLOCK}linux, {$ENDIF}unix, baseunix, pthreads;
+uses {$IFDEF CONDVAR_MUTEX_CLOCK}linux, {$ENDIF}unix, baseunix, initc, pthreads;
 {$ENDIF}
 {$endif}
 
@@ -1182,18 +1182,25 @@ begin
     begin
     if sem_trywait(@FSem) = 0 then
       Result:=wrSignaled
-    else if (fpGetErrno=ESysEAGAIN) then
+    else if (fpgetCerrno=ESysEAGAIN) then
       Result:=wrTimeout
     end
   else if (aTimeout<>INFINITE) then
     begin
     fpgettimeofday(@tnow,Nil);
+    { the sem_* functions return -1 and set errno of the C library }
     {$IFNDEF USE_SEM_TRYWAIT} // not in Darwin
     MsecsFromNow(tnow,aTimeOut,tmp);
-    errno:=sem_timedwait(@FSem,@tmp);
+    if sem_timedwait(@FSem,@tmp)=0 then
+      errno:=0
+    else
+      errno:=fpgetCerrno;
     {$ELSE USE_SEM_TRYWAIT}
     Repeat
-      ErrNo:=sem_trywait(@FSem);
+      if sem_trywait(@FSem)=0 then
+        ErrNo:=0
+      else
+        ErrNo:=fpgetCerrno;
       if ErrNo=ESysEAGAIN then
         begin
         Sleep(10);
@@ -1448,7 +1455,7 @@ begin
     ErrNo:=pthread_mutex_trylock(@FMutex);
     if ErrNo=0 then
       Result:=wrSignaled
-    else if (Errno=ESysEAGAIN) then
+    else if (Errno=ESysEBUSY) then { the mutex is locked }
       Result:=wrTimeout
     end
   else if (aTimeout<>INFINITE) then
@@ -1461,16 +1468,14 @@ begin
     {$ELSE}
     Repeat
       ErrNo:=pthread_mutex_trylock(@FMutex);
-      if ErrNo=ESysEAGAIN then
+      if ErrNo=ESysEBUSY then
         begin
         Sleep(10);
         fpgettimeofday(@tnew,Nil);
         if MSecsBetween(tnew,tnow)>aTimeOut then
           errNo:=ESysETIMEDOUT;
-        end
-      else if ErrNo=ESysEINTR then
-        ErrNo:=ESysEAGAIN;
-    until (ErrNo<>ESysEAGAIN);
+        end;
+    until (ErrNo<>ESysEBUSY);
     {$ENDIF}
     if ErrNo=0 then
       Result:=wrSignaled
