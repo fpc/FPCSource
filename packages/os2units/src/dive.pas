@@ -158,6 +158,26 @@ Type  HDIVE  = cardinal;
 
       PDIVE_CAPS = ^TDIVE_CAPS;
 
+      PFBInfo = ^TFBInfo;
+      TFBInfo = record
+       ulLength : ULONG;          { *  Length of FBINFO data structure, in bytes. * }
+       ulCaps   : ULONG;          { *  Specifies the PM Driver capabilities. * }
+       ulBPP    : ULONG;          { *  Screen bits per pel. * }
+       ulXRes   : ULONG;          { *  Number of screen X pels. * }
+       ulYRes   : ULONG;          { *  Number of screen Y pels. * }
+       ulScanLineBytes : ULONG;   { *  Number of bytes per scanline. * }
+       fccColorEncoding : ULONG;  { *  Screen color encoding. * }
+       ulNumENDIVEDrivers : ULONG;{ *  Number of pluggable EnDIVE drivers. * }
+      end;
+
+      PAperture = ^TAperture;
+      TAperture = record          { * aperture * }
+       ulPhysAddr     : ULONG;    { * physical address * }
+       ulApertureSize : ULONG;    { * 1 Meg, 4 Meg or 64k * }
+       ulScanLineSize : ULONG;    { * this is >= the screen width * }
+       rctlScreen     : RECTL;    { * device independant co-ordinates * }
+      end;
+
 Function DiveQueryCaps(DiveCaps: PDIVE_CAPS; ulPlaneBufNum : cardinal) : cardinal; cdecl;
 
 Function DiveOpen(Var phDiveInst : cardinal; fNonScreenInstance : cardinal;
@@ -249,6 +269,12 @@ Function DiveSetTransparentBlitMode(hDiveInst    : cardinal;
                                     ulValue1     : cardinal;
                                     ulValue2     : cardinal) : cardinal; cdecl;
 
+procedure DiveFullScreenInit(PNewAperture: PAperture;
+                             PNewframeBuffer: PFBInfo); cdecl;
+
+procedure DiveFullScreenTerm; cdecl;
+
+
 Implementation
 
 Function DiveQueryCaps(DiveCaps : PDIVE_CAPS; ulPlaneBufNum : cardinal) : cardinal; cdecl;
@@ -323,5 +349,13 @@ Function DiveSetTransparentBlitMode(hDiveInst    : cardinal;
                                     ulValue1     : cardinal;
                                     ulValue2     : cardinal) : cardinal; cdecl;
 External 'DIVE' Index 18;
+
+procedure DiveFullScreenInit(PNewAperture: PAperture;
+                             PNewframeBuffer: PFBInfo); cdecl;
+external 'DIVE' index 16;
+
+procedure DiveFullScreenTerm; cdecl;
+external 'DIVE' index 17;
+
 
 End.
