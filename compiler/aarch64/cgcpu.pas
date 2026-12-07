@@ -1513,7 +1513,9 @@ implementation
       var
         shiftcountmask: longint;
         constreg: tregister;
+        requestedop: topcg;
       begin
+        requestedop:=op;
         { add/sub instructions have only positive immediate operands }
         if (op in [OP_ADD,OP_SUB]) and
            (a<0) and
@@ -1556,8 +1558,13 @@ implementation
                  (size in [OS_64,OS_S64]) then
                 begin
                   location_reset(ovloc,LOC_FLAGS,OS_8);
+                  { the carry is tested for the operation that was asked for:
+                    when an addition of a negative constant is done as a
+                    subtraction of its negation (or the other way round), SUBS
+                    sets the carry exactly when the addition carries out, and
+                    ADDS clears it exactly when the subtraction borrows }
                   if size=OS_64 then
-                    if op=OP_ADD then
+                    if requestedop=OP_ADD then
                       ovloc.resflags:=F_CS
                     else
                       ovloc.resflags:=F_CC
