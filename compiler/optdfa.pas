@@ -58,11 +58,12 @@ unit optdfa;
       systems,
       constexp,
       verbose,
-      symconst,symdef,symsym,
-      defutil,
+      symconst,symtype,symdef,symsym,
+      defutil,defcmp,
       procinfo,
       nutils,htypechk,
-      nbas,nflw,ncal,nset,nld,nadd,
+      nbas,nflw,ncal,ncnv,ninl,nmem,nset,nld,nadd,
+      compinnr,
       optbase;
 
 
@@ -110,13 +111,97 @@ unit optdfa;
       tdfainfo = record
         use : PDFASet;
         def : PDFASet;
-        map : TIndexedNodeSet
+        map : TIndexedNodeSet;
       end;
       pdfainfo = ^tdfainfo;
 
+    { if n accesses only a part of a variable (e.g. a record field, an array element
+      or Int64Rec(x).Lo) and the variable is written, the load or temp. ref. node of the
+      variable is returned, else nil. The path from n to the variable is the one along
+      which mark_write and set_varstate propagate nf_write, so if the node of the
+      variable has nf_write, n is the target of the write (e.g. the left side of an
+      assignment or an out parameter) }
+    function PartiallyWrittenNode(n: tnode): tnode;
+
+      { tarraydef.size must not be called for any kind of open array }
+      function IsOpenArrayDef(def: tdef): boolean;
+        begin
+          result:=(def.typ=arraydef) and (ado_OpenArray in tarraydef(def).arrayoptions);
+        end;
+
+      var
+        partial: boolean;
+      begin
+        result:=nil;
+        partial:=false;
+        repeat
+          case n.nodetype of
+            typeconvn:
+              begin
+                if ttypeconvnode(n).convtype=tc_pointer_2_array then
+                  exit;
+                { the size of open arrays is unknown, a conversion from or to it
+                  is not considered as an access to a part }
+                if not(IsOpenArrayDef(n.resultdef)) and
+                  not(IsOpenArrayDef(ttypeconvnode(n).left.resultdef)) and
+                  (n.resultdef.size<>ttypeconvnode(n).left.resultdef.size) then
+                  partial:=true;
+                n:=ttypeconvnode(n).left;
+              end;
+            subscriptn:
+              begin
+                if is_implicit_pointer_object_type(tsubscriptnode(n).left.resultdef) then
+                  exit;
+                partial:=true;
+                n:=tsubscriptnode(n).left;
+              end;
+            vecn:
+              begin
+                if is_implicit_array_pointer(tvecnode(n).left.resultdef) then
+                  exit;
+                partial:=true;
+                n:=tvecnode(n).left;
+              end;
+            inlinen:
+              begin
+                if not(tinlinenode(n).inlinenumber in [in_aligned_x,in_unaligned_x]) then
+                  exit;
+                n:=tcallparanode(tinlinenode(n).left).left;
+              end;
+            loadn,
+            temprefn:
+              begin
+                if partial and (nf_write in n.flags) then
+                  result:=n;
+                exit;
+              end;
+            else
+              exit;
+          end;
+        until false;
+      end;
+
+
     function AddDefUse(var n: tnode; arg: pointer): foreachnoderesult;
+      var
+        hp: tnode;
       begin
         case n.nodetype of
+          subscriptn,
+          vecn,
+          typeconvn:
+            begin
+              hp:=PartiallyWrittenNode(n);
+              if assigned(hp) then
+                begin
+                  { writing a part of a variable is also a use of the variable as the
+                    other parts keep their values; the children are processed after this
+                    node, so add the node of the variable to the map already here to get
+                    its index }
+                  pdfainfo(arg)^.map.Add(hp);
+                  DynSetInclude(pdfainfo(arg)^.use^,hp.optinfo^.index);
+                end;
+            end;
           tempcreaten:
             begin
               if assigned(ttempcreatenode(n).tempinfo^.tempinitcode) then
