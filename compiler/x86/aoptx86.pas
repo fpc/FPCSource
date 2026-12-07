@@ -12321,10 +12321,10 @@ unit aoptx86;
                                       reg := newreg(R_INTREGISTER,RS_EAX,getsubreg(reg));
                                   top_ref:
                                     begin
-                                      if getsupreg(reg) = RS_EDX then
-                                        ref^.base := newreg(R_INTREGISTER,RS_EAX,getsubreg(reg));
-                                      if getsupreg(reg) = RS_EDX then
-                                        ref^.index := newreg(R_INTREGISTER,RS_EAX,getsubreg(reg));
+                                      if getsupreg(ref^.base) = RS_EDX then
+                                        ref^.base := newreg(R_INTREGISTER,RS_EAX,getsubreg(ref^.base));
+                                      if getsupreg(ref^.index) = RS_EDX then
+                                        ref^.index := newreg(R_INTREGISTER,RS_EAX,getsubreg(ref^.index));
                                     end;
                                   else
                                     ;
