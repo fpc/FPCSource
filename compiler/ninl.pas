@@ -4181,6 +4181,17 @@ implementation
                    set_varstate(left,vs_read,[vsf_must_be_valid]);
                    if not is_integer(left.resultdef) then
                      CGMessage1(type_e_integer_expr_expected,left.resultdef.typename);
+
+                   { Here are the popcnt result sizes that we use:
+
+                   | parameter size | 8-bit ALU | 16-bit ALU | 32-bit ALU | 64-bit ALU |
+                   | -------------- | --------- | ---------- | ---------- | ---------- |
+                   |        8       |     8     |     16     |     16     |     16     |
+                   |       16       |     8     |     16     |     16     |     16     |
+                   |       32       |     8     |     16     |     32     |     32     |
+                   |       64       |     8     |     16     |     32     |     64     |
+                   }
+
                    case torddef(left.resultdef).ordtype of
                      u8bit,s8bit,
                      u16bit,s16bit:
