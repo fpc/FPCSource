@@ -1780,6 +1780,10 @@ uses
         psym,
         srsym : tsym;
         flags : thccflags;
+        declendsettings,
+        callersettings : tsettings;
+        indeclsettings : boolean;
+        olddefproccall : tproccalloption;
         def : tdef;
         old_block_type : tblock_type;
         state : tspecializationstate;
@@ -1800,6 +1804,51 @@ uses
         pd : tprocdef;
         pdflags : tpdflags;
         ppflags : tparse_proc_flags;
+
+        { The replay of the declaration can end before the work that completes
+          the specialization: the scanner has then returned to the enclosing
+          replay or source and to its settings. That work uses the settings the
+          declaration's replay had at its end, stored in declendsettings. }
+        procedure enter_declaration_settings;
+          begin
+            indeclsettings:=replaydepth>=current_scanner.replay_stack_depth;
+            if indeclsettings then
+              begin
+                callersettings:=current_settings;
+                current_settings:=declendsettings;
+                current_settings.pmessage:=callersettings.pmessage;
+              end;
+          end;
+
+        procedure leave_declaration_settings;
+          begin
+            if indeclsettings then
+              begin
+                callersettings.pmessage:=current_settings.pmessage;
+                current_settings:=callersettings;
+              end;
+          end;
+
+        { Where the replayed declaration names no calling convention, the
+          specialization takes the one the generic's own declaration was
+          completed with: the replay can apply a switch recorded at the end of
+          the declaration before the point where an ordinary declaration is
+          completed, and a convention given only on a routine's implementation
+          is not in its replayed declaration. }
+        procedure use_generic_calling_convention(aspecpd:tabstractprocdef);
+          var
+            genpd : tabstractprocdef;
+          begin
+            if is_funcref(genericdef) then
+              genpd:=get_invoke_procdef(tobjectdef(genericdef))
+            else if genericdef.typ in [procdef,procvardef] then
+              genpd:=tabstractprocdef(genericdef)
+            else
+              exit;
+            if not (po_hascallingconvention in aspecpd.procoptions) then
+              current_settings.defproccall:=genpd.proccalloption;
+          end;
+
       begin
         if not assigned(context) then
           internalerror(2015052203);
@@ -2128,7 +2177,7 @@ uses
                 replaydepth:=current_scanner.replay_stack_depth;
                 if genericdef.typ=procdef then
                   begin
-                    current_scanner.startreplaytokens(tprocdef(genericdef).genericdecltokenbuf,hmodule.change_endian);
+                    current_scanner.startreplaytokens(tprocdef(genericdef).genericdecltokenbuf,hmodule.change_endian,@declendsettings);
                     parse_proc_head(tprocdef(genericdef).struct,tprocdef(genericdef).proctypeoption,[],genericdef,generictypelist,pd);
                     if assigned(pd) then
                       begin
@@ -2145,7 +2194,7 @@ uses
                   end
                 else
                   begin
-                    current_scanner.startreplaytokens(genericdef.generictokenbuf,hmodule.change_endian);
+                    current_scanner.startreplaytokens(genericdef.generictokenbuf,hmodule.change_endian,@declendsettings);
                     if assigned(context.forwarddef) then
                       begin
                         tsrsym:=nil;
@@ -2196,11 +2245,16 @@ uses
 
                       if oo_is_forward in tobjectdef(result).objectoptions then
                         add_forward_generic_def(result,context)
-                      else if not (oo_inherits_not_specialized in tobjectdef(result).objectoptions) then
-                        build_vmt(tobjectdef(result))
                       else
-                        { update the procdevs to add hidden self param }
-                        insert_struct_hidden_paras(tobjectdef(result));
+                        begin
+                          enter_declaration_settings;
+                          if not (oo_inherits_not_specialized in tobjectdef(result).objectoptions) then
+                            build_vmt(tobjectdef(result))
+                          else
+                            { update the procdevs to add hidden self param }
+                            insert_struct_hidden_paras(tobjectdef(result));
+                          leave_declaration_settings;
+                        end;
                     end;
                   { handle params, calling convention, etc }
                   procvardef:
@@ -2219,6 +2273,11 @@ uses
                         end;
                       if replaydepth<current_scanner.replay_stack_depth then
                         parse_proctype_directives(tprocvardef(result));
+                      enter_declaration_settings;
+                      { before adjust_funcref: converting a function reference
+                        completes its Invoke }
+                      olddefproccall:=current_settings.defproccall;
+                      use_generic_calling_convention(tprocvardef(result));
                       if po_is_function_ref in tprocvardef(result).procoptions then
                         adjust_funcref(result,srsym,nil);
                       if result.typ=procvardef then
@@ -2226,6 +2285,8 @@ uses
                       else
                         flags:=hcc_default_actions_intf_struct;
                       handle_calling_convention(result,flags);
+                      current_settings.defproccall:=olddefproccall;
+                      leave_declaration_settings;
                       if not hintsprocessed and (replaydepth<current_scanner.replay_stack_depth) then
                         begin
                           try_consume_hintdirective(ttypesym(srsym).symoptions,ttypesym(srsym).deprecatedmsg);
@@ -2243,11 +2304,16 @@ uses
                       parse_proc_directives(pd,pdflags);
                       while try_consume_hintdirective(pd.symoptions,pd.deprecatedmsg) do
                         consume(_SEMICOLON);
+                      enter_declaration_settings;
+                      olddefproccall:=current_settings.defproccall;
+                      use_generic_calling_convention(tprocdef(result));
                       if parse_generic then
                         handle_calling_convention(tprocdef(result),hcc_default_actions_intf)
                       else
                         handle_calling_convention(tprocdef(result),hcc_default_actions_impl);
+                      current_settings.defproccall:=olddefproccall;
                       proc_add_definition(tprocdef(result));
+                      leave_declaration_settings;
                       { for partial specializations we implicitly declare the routine as
                         having its implementation although we'll not specialize it in reality }
                       if parse_generic then

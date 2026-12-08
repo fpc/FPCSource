@@ -79,6 +79,8 @@ interface
        end;
 
        // stack for replay buffers
+       psettings = ^tsettings;
+
        treplaystack = class
          token    : ttoken;
          idtoken  : ttoken;
@@ -96,6 +98,8 @@ interface
          next     : treplaystack;
          pending  : tpendingstate;
          verbosity : longint;
+         { where to store the settings in force when this replay ends, if set }
+         endsettings : psettings;
          constructor Create(atoken: ttoken;aidtoken:ttoken;
            const aorgpattern,apattern:string;const acstringpattern:ansistring;
            apatternw:tcompilerwidestring;asettings:tsettings;
@@ -243,7 +247,7 @@ interface
           procedure stoprecordtokens;
           function is_recording_tokens:boolean;
           procedure replaytoken;
-          procedure startreplaytokens(buf:tdynamicarray; change_endian:boolean);
+          procedure startreplaytokens(buf:tdynamicarray; change_endian:boolean; endsettings:psettings=nil);
           { bit length asizeint is target depend }
           procedure tokenwritesizeint(val : asizeint);
           procedure tokenwritelongint(val : longint);
@@ -3839,7 +3843,7 @@ type
       end;
 
 
-    procedure tscannerfile.startreplaytokens(buf:tdynamicarray; change_endian:boolean);
+    procedure tscannerfile.startreplaytokens(buf:tdynamicarray; change_endian:boolean; endsettings:psettings);
       begin
         if not assigned(buf) then
           internalerror(200511175);
@@ -3848,6 +3852,7 @@ type
         replaystack:=treplaystack.create(token,idtoken,orgpattern,pattern,
           cstringpattern,patternw,current_settings,replaytokenbuf,change_endian_for_replay,
           pendingstate,status.verbosity,replaystack);
+        replaystack.endsettings:=endsettings;
 {$ifdef check_inputpointer_limits}
         if assigned(hidden_inputpointer) then
           dec_inputpointer;
@@ -3911,6 +3916,11 @@ type
             if assigned(replaytokenbuf) then
               replaytokenbuf.seek(replaystack.tokenbuf_pos);
             change_endian_for_replay:=replaystack.tokenbuf_needs_swapping;
+            if assigned(replaystack.endsettings) then
+              begin
+                replaystack.endsettings^:=current_settings;
+                replaystack.endsettings^.pmessage:=nil;
+              end;
             { restore compiler settings }
             current_settings:=replaystack.settings;
             pendingstate:=replaystack.pending;
