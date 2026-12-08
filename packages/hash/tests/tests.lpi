@@ -37,6 +37,11 @@
         <Filename Value="utestshmac.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit>
+      <Unit>
+        <Filename Value="utestsmd.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="UTestsMD"/>
+      </Unit>
     </Units>
   </ProjectOptions>
   <CompilerOptions>
