@@ -606,7 +606,7 @@ begin
         repe
         cmpsl
         setne   MustUpdate
-     end;
+     end ['esi','ecx','edi']; { it is important to preserve edi }
    end;
   StoreDrawTextBackground:=DrawTextBackground;
   DrawTextBackground:=true;
