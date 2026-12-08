@@ -64,6 +64,10 @@ type
     Procedure TestAsType;
     procedure TestGetValue;
     procedure TestTryGetValue;
+    procedure TestAsTypeNegativeInteger;
+    procedure TestAsTypeNegativeShortInt;
+    procedure TestAsTypeCardinal;
+    procedure TestAsTypeOutOfRange;
   end;
 
   { TTestJSONPathParser }
@@ -490,6 +494,43 @@ begin
   Value:=TJSONObject.ParseJSONValue('{ "a" : "b" }');
   AssertTrue('Can get value', Value. specialize TryGetValue<String>('a',S));
   AssertEquals('Correct value','b',S);
+end;
+
+procedure TTestJSONObject.TestAsTypeNegativeInteger;
+
+begin
+  Value:=TJSONNumber.Create(-1);
+  AssertEquals('Correct value',-1,Value.specialize AsType<Integer>);
+end;
+
+procedure TTestJSONObject.TestAsTypeNegativeShortInt;
+
+begin
+  Value:=TJSONNumber.Create(-128);
+  AssertEquals('Correct value',-128,Value.specialize AsType<ShortInt>);
+end;
+
+procedure TTestJSONObject.TestAsTypeCardinal;
+
+begin
+  Value:=TJSONNumber.Create(Int64(4000000000));
+  AssertEquals('Correct value',4000000000,Value.specialize AsType<Cardinal>);
+end;
+
+procedure TTestJSONObject.TestAsTypeOutOfRange;
+
+var
+  B : Byte;
+
+begin
+  Value:=TJSONNumber.Create(256);
+  try
+    B:=Value.specialize AsType<Byte>;
+    Fail('No exception raised, got '+IntToStr(B));
+  except
+    on E : EConvertError do
+      AssertEquals('Correct message','Integer not in range 0 to 255',E.Message);
+  end;
 end;
 
 (*
