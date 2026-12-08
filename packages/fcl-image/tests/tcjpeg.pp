@@ -30,8 +30,8 @@ type
     procedure CutStream(aSize: Int64);
     // Reads the stream, expected to raise.
     procedure ReadDamaged;
-    // Inserts an EXIF APP1 segment with aOrientation after the start marker.
-    procedure InsertExif(aOrientation: Word);
+    // Inserts an EXIF APP1 segment with aOrientation after the start marker, in Motorola byte order if aBigEndian.
+    procedure InsertExif(aOrientation: Word; aBigEndian: Boolean = False);
     // Reads the stream with a Scale and checks the size of the result.
     procedure CheckScale(aScale: TJPEGScale; aWidth, aHeight: Integer);
     // Reads the stream with MinWidth and MinHeight and checks the size of the result.
@@ -61,6 +61,8 @@ type
     procedure TestExifOrientationNormal;
     procedure TestExifOrientationMirrored;
     procedure TestExifOrientationRotated;
+    // Reads rotated orientations from EXIF data in Motorola byte order.
+    procedure TestExifOrientationBigEndian;
     procedure TestTheResolutionInInches;
     procedure TestTheResolutionInCentimeters;
     procedure TestDensityUnits;
@@ -197,7 +199,7 @@ begin
 end;
 
 
-procedure TTestJPEG.InsertExif(aOrientation: Word);
+procedure TTestJPEG.InsertExif(aOrientation: Word; aBigEndian: Boolean);
 
 const
   cExif: array[0..35] of Byte = (
@@ -207,15 +209,31 @@ const
     1, 0,
     $12, $01, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0);
+  cExifBig: array[0..35] of Byte = (
+    $FF, $E1, 0, 34,
+    Ord('E'), Ord('x'), Ord('i'), Ord('f'), 0, 0,
+    Ord('M'), Ord('M'), 0, 42, 0, 0, 0, 8,
+    0, 1,
+    $01, $12, 0, 3, 0, 0, 0, 1, 0, 0, 0, 0,
+    0, 0, 0, 0);
 
 var
   lExif: array[0..35] of Byte;
   lCopy: TMemoryStream;
 
 begin
-  lExif := cExif;
-  lExif[28] := Lo(aOrientation);
-  lExif[29] := Hi(aOrientation);
+  if aBigEndian then
+    begin
+    lExif := cExifBig;
+    lExif[28] := Hi(aOrientation);
+    lExif[29] := Lo(aOrientation);
+    end
+  else
+    begin
+    lExif := cExif;
+    lExif[28] := Lo(aOrientation);
+    lExif[29] := Hi(aOrientation);
+    end;
   lCopy := TMemoryStream.Create;
   try
     lCopy.WriteBuffer(FStream.Memory^, 2);
@@ -573,6 +591,46 @@ begin
         begin lX := lR; lY := 47 - lC; end;
       end;
       CheckColor(Format('Orientation %d puts stored cell %d at (%d,%d)', [lOrientation, I, lX, lY]), lX, lY, CellColor(I), 24);
+      end;
+    end;
+end;
+
+
+procedure TTestJPEG.TestExifOrientationBigEndian;
+
+const
+  cOrientations: array[0..1] of Integer = (5, 8);
+
+var
+  lIndex, lOrientation, I, lC, lR, lX, lY: Integer;
+
+begin
+  FImage := CreateCellImage;
+  FWriter.CompressionQuality := 95;
+  for lIndex := Low(cOrientations) to High(cOrientations) do
+    begin
+    lOrientation := cOrientations[lIndex];
+    WriteIt;
+    InsertExif(lOrientation, True);
+    ReadIt;
+    AssertEquals(Format('Big-endian orientation %d is reported', [lOrientation]), lOrientation, Ord(TJPEGReaderAccess(FReader).Orientation));
+    AssertEquals(Format('Big-endian orientation %d swaps the width', [lOrientation]), 32, FRead.Width);
+    AssertEquals(Format('Big-endian orientation %d swaps the height', [lOrientation]), 48, FRead.Height);
+    for I := 0 to 5 do
+      begin
+      lC := 8 + 16 * (I mod 3);
+      lR := 8 + 16 * (I div 3);
+      if lOrientation = 5 then
+        begin
+        lX := lR;
+        lY := lC;
+        end
+      else
+        begin
+        lX := lR;
+        lY := 47 - lC;
+        end;
+      CheckColor(Format('Big-endian orientation %d puts stored cell %d at (%d,%d)', [lOrientation, I, lX, lY]), lX, lY, CellColor(I), 24);
       end;
     end;
 end;
