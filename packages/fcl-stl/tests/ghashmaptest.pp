@@ -12,13 +12,23 @@ end;
 
 type THashmaplli=specialize THashMap<longint, longint, hint>;
 
+type
+  TIntegerHash = class
+    // Hash of aValue for a table of n buckets
+    class function Hash(aValue: Integer; n: SizeUInt): SizeUInt; static;
+  end;
+  TIntegerHashMap = specialize THashMap<Integer, Integer, TIntegerHash>;
+
 type TGHashmapTest = class(TTestCase)
   Published
     procedure HashmapTest1;
     procedure HashmapTest2;
     procedure HashmapTest3;
+    // Insert enough elements for repeated growth of the table (issue #36698)
+    procedure TestManyInserts;
   public
     procedure Setup;override;
+    procedure TearDown;override;
   private
     data:THashmaplli;
   end;
@@ -95,9 +105,48 @@ begin
   end;
 end;
 
+class function TIntegerHash.Hash(aValue: Integer; n: SizeUInt): SizeUInt;
+
+begin
+  aValue:=aValue xor aValue shr 20 xor aValue shr 12;
+  Result:=SizeUInt(aValue xor aValue shr 7 xor aValue shr 4) and (n-1);
+end;
+
+procedure TGHashmapTest.TestManyInserts;
+
+const
+  cCount = 270000;
+
+var
+  lMap: TIntegerHashMap;
+  i: Integer;
+  lAllFound: Boolean;
+
+begin
+  lMap:=TIntegerHashMap.Create;
+  try
+    for i:=1 to cCount do
+      lMap.Insert(i,i);
+    AssertEquals('Size after inserts', cCount, SizeInt(lMap.Size));
+    lAllFound:=True;
+    for i:=1 to cCount do
+      if lAllFound then
+        lAllFound:=lMap.Contains(i) and (lMap[i]=i);
+    AssertTrue('Every inserted key has its value', lAllFound);
+    AssertFalse('Key not inserted', lMap.Contains(cCount+1));
+  finally
+    lMap.Free;
+  end;
+end;
+
 procedure TGHashmapTest.Setup;
 begin
   data:=THashmaplli.create;
+end;
+
+procedure TGHashmapTest.TearDown;
+begin
+  data.Free;
 end;
 
 initialization

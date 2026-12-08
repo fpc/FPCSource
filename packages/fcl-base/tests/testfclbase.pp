@@ -45,7 +45,10 @@ uses
   utcCustApp,
   utcFPTimer,
   utcGetText,
-  utcSingleInstance
+  utcSingleInstance,
+  utcURIParser,
+  utcFPHashList,
+  utcBucketList
   ;
 
 var
@@ -91,6 +94,9 @@ begin
   utcFPTimer.RegisterTests;
   utcGetText.RegisterTests;
   utcSingleInstance.RegisterTests;
+  utcURIParser.RegisterTests;
+  utcFPHashList.RegisterTests;
+  utcBucketList.RegisterTests;
   RunAllSysTests;
 end.
 
