@@ -1588,6 +1588,7 @@ implementation
       s: string;
       item: TTCInitItem;
       tcb: ttai_typedconstbuilder;
+      basedef,
       rawdatadef: tdef;
     begin
       item:=TTCInitItem(list.First);
@@ -1602,11 +1603,18 @@ implementation
         if (item.sym.refs>0) or (item.sym.owner.symtabletype=globalsymtable) then
           begin
             { address to initialize }
+            if assigned(item.baselabel) then
+              basedef:=item.basedef
+            else
+              basedef:=tstaticvarsym(item.sym).vardef;
             tcb.queue_init(voidpointertype);
-            rawdatadef:=carraydef.getreusable(cansichartype,tstaticvarsym(item.sym).vardef.size);
+            rawdatadef:=carraydef.getreusable(cansichartype,basedef.size);
             tcb.queue_vecn(rawdatadef,item.offset);
-            tcb.queue_typeconvn(cpointerdef.getreusable(tstaticvarsym(item.sym).vardef),cpointerdef.getreusable(rawdatadef));
-            tcb.queue_emit_staticvar(tstaticvarsym(item.sym));
+            tcb.queue_typeconvn(cpointerdef.getreusable(basedef),cpointerdef.getreusable(rawdatadef));
+            if assigned(item.baselabel) then
+              tcb.queue_emit_asmsym(item.baselabel,basedef)
+            else
+              tcb.queue_emit_staticvar(tstaticvarsym(item.sym));
             { value with which to initialize }
             tcb.emit_tai(Tai_const.Create_sym(item.datalabel),item.datadef)
           end;

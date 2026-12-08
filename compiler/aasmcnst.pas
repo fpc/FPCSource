@@ -315,6 +315,9 @@ type
        concatenating all generated data to the provided list and freeing the
        builder }
      procedure finish_internal_data_builder(var tcb: ttai_typedconstbuilder; l: tasmlabel; def: tdef; alignment: longint);
+     { same as above, but puts the data in a section of type sectype rather than
+       of the type the builder was started with }
+     procedure finish_internal_data_builder(var tcb: ttai_typedconstbuilder; l: tasmlabel; def: tdef; alignment: longint; sectype: TAsmSectiontype);
 
      { add a simple constant data element (p) to the typed constant.
        def is the type of the added value }
@@ -359,7 +362,7 @@ type
      { emits a tasmlabofs as returned by begin_dynarray_const }
      procedure emit_dynarray_offset(const ll:tasmlabofs;const arrlength:asizeint;const arrdef:tarraydef; const arrconstdatadef: trecorddef);virtual;
      { starts a dynamic array constant so that its data can be emitted directly afterwards }
-     function begin_dynarray_const(arrdef:tdef;var startlab:tasmlabel;out arrlengthloc:ttypedconstplaceholder):tasmlabofs;virtual;
+     function begin_dynarray_const(arrdef:tdef;var startlab:tasmlabel;out arrlengthloc:ttypedconstplaceholder;out arrconstdatadef:tdef):tasmlabofs;virtual;
      { ends a dynamic array constant by updating the count field; the arrlengthloc will be freed }
      function end_dynarray_const(arrdef:tdef;arrlength:asizeint;arrlengthloc:ttypedconstplaceholder;llofs:tasmlabofs):tdef;virtual;
 
@@ -1369,8 +1372,14 @@ implementation
 
    procedure ttai_typedconstbuilder.finish_internal_data_builder(var tcb: ttai_typedconstbuilder; l: tasmlabel; def: tdef; alignment: longint);
      begin
+       finish_internal_data_builder(tcb,l,def,alignment,finternal_data_current_section);
+     end;
+
+
+   procedure ttai_typedconstbuilder.finish_internal_data_builder(var tcb: ttai_typedconstbuilder; l: tasmlabel; def: tdef; alignment: longint; sectype: TAsmSectiontype);
+     begin
        finternal_data_asmlist.concatList(tcb.get_final_asmlist(l,def,
-         finternal_data_current_section,
+         sectype,
          finternal_data_section_info[get_internal_data_section_index(finternal_data_current_section)].secname,
          alignment));
        tcb.free;
@@ -1797,7 +1806,7 @@ implementation
      end;
 
 
-   function ttai_typedconstbuilder.begin_dynarray_const(arrdef:tdef;var startlab:tasmlabel;out arrlengthloc:ttypedconstplaceholder):tasmlabofs;
+   function ttai_typedconstbuilder.begin_dynarray_const(arrdef:tdef;var startlab:tasmlabel;out arrlengthloc:ttypedconstplaceholder;out arrconstdatadef:tdef):tasmlabofs;
      var
        dynarray_symofs: asizeint;
      begin
@@ -1805,7 +1814,7 @@ implementation
        result.ofs:=0;
        { pack the data, so that we don't add unnecessary null bytes after the
          constant string }
-       begin_anonymous_record('',1,sizeof(TConstPtrUInt),1);
+       arrconstdatadef:=begin_anonymous_record('',1,sizeof(TConstPtrUInt),1);
        dynarray_symofs:=get_dynarray_symofs;
        { what to do if ptrsinttype <> sizesinttype??? }
        emit_tai(tai_const.create_sizeint(-1),ptrsinttype);
