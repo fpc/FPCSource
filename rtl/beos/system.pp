@@ -8,6 +8,8 @@ interface
 
 {$define FPC_IS_SYSTEM}
 
+{$I osdefs.inc}
+
 {$I sysunixh.inc}
 
 
