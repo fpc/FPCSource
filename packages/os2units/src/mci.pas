@@ -2319,24 +2319,24 @@ CONST
       //********************************************************************/
 
 
-function mciSendCommand(usDeviceID: Integer; usMessage: Integer; ulParam1: LongInt;
-         var Param2; usUserParm: Integer): longint; cdecl;
+function mciSendCommand(usDeviceID: word; usMessage: word; ulParam1: cardinal;
+         var Param2; usUserParm: word): cardinal; cdecl;
 
 function mciSendString(pszCommandBuf: PAnsiChar; pszReturnString: PAnsiChar;
-         wReturnLength: Integer; hwndCallBack: hwnd; usUserParm: Integer): longInt; cdecl;
+         wReturnLength: word; hwndCallBack: hwnd; usUserParm: word): cardinal; cdecl;
 
-function mciGetErrorString(ulError: LongInt; pszBuffer: PAnsiChar; usLength: Integer): longint; cdecl;
+function mciGetErrorString(ulError: cardinal; pszBuffer: PAnsiChar; usLength: word): cardinal; cdecl;
 
-function mciMakeGroup(var usDeviceGroupID:Integer; usDeviceCount: Integer;
-             var ausDeviceList: Integer; ulFlags: LongInt; ulMMTime: LongInt): longint; cdecl;
+function mciMakeGroup(var usDeviceGroupID:word; usDeviceCount: word;
+             var ausDeviceList: word; ulFlags: cardinal; ulMMTime: cardinal): cardinal; cdecl;
 
-function mciDeleteGroup(usGroupID:Integer): longint; cdecl;
+function mciDeleteGroup(usGroupID:word): cardinal; cdecl;
 
-function mciSetSysValue(iSysValue: Integer; var Value): Boolean; cdecl;
+function mciSetSysValue(iSysValue: word; var Value): longbool; cdecl;
 
-function mciQuerySysValue(iSysValue: Integer;var Value): Boolean; cdecl;
+function mciQuerySysValue(iSysValue: word;var Value): longbool; cdecl;
 
-function mciGetDeviceID(pszName: PAnsiChar): Longint; cdecl;
+function mciGetDeviceID(pszName: PAnsiChar): cardinal; cdecl;
 
 Implementation
 
@@ -2510,23 +2510,30 @@ begin
   uLong_hiwd := pWord(PAnsiChar(@ul)+Sizeof(Word))^;
 end;
 
-function mciSendCommand(usDeviceID: Integer; usMessage: Integer; ulParam1: LongInt;
-         var Param2; usUserParm: Integer): longint; cdecl; external 'MDM' index 1;
+function mciSendCommand(usDeviceID: word; usMessage: word; ulParam1: cardinal;
+        var Param2; usUserParm: word): cardinal; cdecl; external 'MDM' index 1;
 
 function mciSendString(pszCommandBuf: PAnsiChar; pszReturnString: PAnsiChar;
-         wReturnLength: Integer; hwndCallBack: hwnd; usUserParm: Integer): longInt; cdecl; external 'MDM' index 2;
+  wReturnLength: word; hwndCallBack: hwnd; usUserParm: word): cardinal; cdecl;
+                                                        external 'MDM' index 2;
 
-function mciGetErrorString(ulError: LongInt; pszBuffer: PAnsiChar; usLength: Integer): longint;  cdecl; external 'MDM' index 3;
+function mciGetErrorString(ulError: cardinal; pszBuffer: PAnsiChar;
+                      usLength: word): cardinal; cdecl; external 'MDM' index 3;
 
-function mciMakeGroup(var usDeviceGroupID:Integer; usDeviceCount: Integer;
-             var ausDeviceList: Integer; ulFlags: LongInt; ulMMTime: LongInt): longint; cdecl; external 'MDM' index 12;
+function mciMakeGroup(var usDeviceGroupID:word; usDeviceCount: word;
+    var ausDeviceList: word; ulFlags: cardinal; ulMMTime: cardinal): cardinal;
+                                                cdecl; external 'MDM' index 12;
 
-function mciDeleteGroup(usGroupID:Integer): longint; cdecl; external 'MDM' index 13;
+function mciDeleteGroup(usGroupID:word): cardinal; cdecl;
+                                                       external 'MDM' index 13;
 
-function mciSetSysValue(iSysValue: Integer; var Value): Boolean; cdecl; external 'MDM' index 10;
+function mciSetSysValue(iSysValue: word; var Value): longbool; cdecl;
+                                                       external 'MDM' index 10;
 
-function mciQuerySysValue(iSysValue: Integer;var Value): Boolean; cdecl; external 'MDM' index 11;
+function mciQuerySysValue(iSysValue: word;var Value): longbool; cdecl;
+                                                       external 'MDM' index 11;
 
-function mciGetDeviceID(pszName: PAnsiChar): Longint; cdecl; external 'MDM' index 16;
+function mciGetDeviceID(pszName: PAnsiChar): cardinal; cdecl;
+                                                       external 'MDM' index 16;
 
 End.

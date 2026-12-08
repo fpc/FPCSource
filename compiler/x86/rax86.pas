@@ -43,6 +43,7 @@ Procedure FWaitWarning;
   s is the text between the curly brackets; returns false if s is no valid extension }
 function x86_operand_extension(const s: string; out vopext: smallint; out vbcst: byte): boolean;
 function is_x86_operand_extension(const s: string): boolean;
+function is_x86_operand_extension_like(const s: string): boolean;
 
 type
   Tx86Operand=class(TOperand)
@@ -186,6 +187,53 @@ var
   vbcst: byte;
 begin
   result:=x86_operand_extension(s,vopext,vbcst);
+end;
+
+
+{ returns true if s (the text between curly brackets) looks like an operand extension, i.e. it is a valid one or
+  an opmask (k<n>, %k<n>), a broadcast (1to<n>) or a rounding control (<x>-sae) with an invalid value; so the
+  assembler readers can give an error instead of treating it as comment }
+function is_x86_operand_extension_like(const s: string): boolean;
+var
+  hs : string;
+  i,start : longint;
+
+  function all_digits(first: longint): boolean;
+  var
+    j : longint;
+  begin
+    result:=first<=length(hs);
+    for j:=first to length(hs) do
+      if not(hs[j] in ['0'..'9']) then
+        begin
+          result:=false;
+          exit;
+        end;
+  end;
+
+begin
+  result:=true;
+  if is_x86_operand_extension(s) then
+    exit;
+  hs:=lower(s);
+  start:=1;
+  if (length(hs)>0) and (hs[1]='%') then
+    start:=2;
+  if (length(hs)>start) and (hs[start]='k') and all_digits(start+1) then
+    exit;
+  if (start=1) and (copy(hs,1,3)='1to') and all_digits(4) then
+    exit;
+  if (start=1) and (length(hs)>4) and (copy(hs,length(hs)-3,4)='-sae') then
+    begin
+      for i:=1 to length(hs)-4 do
+        if not(hs[i] in ['a'..'z']) then
+          begin
+            result:=false;
+            exit;
+          end;
+      exit;
+    end;
+  result:=false;
 end;
 
 
@@ -524,6 +572,26 @@ var
   mmregs: Set of TSubregister;
   multiplicator: integer;
   bcst1,bcst2: string;
+  uniqueopsize: topsize;
+
+  { returns the size of the memory operand memop if all forms of the instruction
+    which accept its register operands have a memory operand of the same size,
+    else S_NO }
+  function UniqueMemRefOpsize(memop: longint): topsize;
+  var
+    regs: array[0..max_operands-1] of tregister;
+    j: longint;
+  begin
+    { the dfa does not see that the loop below initializes all used elements }
+    fillchar(regs,sizeof(regs),0);
+    { the operands are in AT&T order, the instruction table uses Intel order }
+    for j:=1 to ops do
+      if operands[j].opr.typ=OPR_REGISTER then
+        regs[ops-j]:=operands[j].opr.reg
+      else
+        regs[ops-j]:=NR_NO;
+    result:=UniqueMemRefSize(opcode,slice(regs,ops),ops-memop);
+  end;
 
   function ScanLowestOpsize(aValue: int64): int64;
   var
@@ -1004,7 +1072,27 @@ begin
                     end;
                   end
                   else
-
+                  begin
+                  { if the instruction has different memory operand sizes, but all forms
+                    which accept the register operands have the same one, use it }
+                  if MemRefInfo(opcode).MemRefSize in MemRefMultiples - [msiVMemMultiple] then
+                    uniqueopsize:=UniqueMemRefOpsize(i)
+                  else
+                    uniqueopsize:=S_NO;
+                  case uniqueopsize of
+                    S_B:   tx86operand(operands[i]).size := OS_8;
+                    S_W:   tx86operand(operands[i]).size := OS_16;
+                    S_L:   tx86operand(operands[i]).size := OS_32;
+                    S_Q:   tx86operand(operands[i]).size := OS_M64;
+                    S_XMM: tx86operand(operands[i]).size := OS_M128;
+                    S_YMM: tx86operand(operands[i]).size := OS_M256;
+                    S_ZMM: tx86operand(operands[i]).size := OS_M512;
+                    else
+                      ;
+                  end;
+                  if uniqueopsize<>S_NO then
+                    tx86operand(operands[i]).opsize := uniqueopsize
+                  else
                   case MemRefInfo(opcode).MemRefSize of
                       msiMem8:
                               begin
@@ -1381,6 +1469,7 @@ begin
                   else
                     Internalerror(2019081008);
                 end;
+                  end;
               end;
           OPR_CONSTANT:
                 case MemRefInfo(opcode).ConstSize of
@@ -1488,12 +1577,18 @@ begin
                      else if not(NoMemorySizeRequired(opcode) or
                        (opcode=A_JMP) or (opcode=A_JCC) or (opcode=A_CALL) or (opcode=A_LCALL) or (opcode=A_LJMP)) then
                        begin
-                         if (m_delphi in current_settings.modeswitches) then
-                           Message(asmr_w_unable_to_determine_reference_size_using_dword)
-                         else
-                           Message(asmr_e_unable_to_determine_reference_size);
-                         { recovery }
-                         tx86operand(operands[i]).opsize:=S_L;
+                         { use the size of the memory operand if all forms of the instruction
+                           have the same one (e.g. vldmxcsr, sete, lldt) }
+                         tx86operand(operands[i]).opsize:=UniqueMemRefSize(opcode,[NR_NO],0);
+                         if tx86operand(operands[i]).opsize=S_NO then
+                           begin
+                             if (m_delphi in current_settings.modeswitches) then
+                               Message(asmr_w_unable_to_determine_reference_size_using_dword)
+                             else
+                               Message(asmr_e_unable_to_determine_reference_size);
+                             { recovery }
+                             tx86operand(operands[i]).opsize:=S_L;
+                           end;
                        end;
                    end;
                 end;
@@ -1937,6 +2032,15 @@ begin
   for i:=1 to Ops do
     if not operands[i].CheckOperand(self) then
       exit;
+
+  { zeroing-masking is only possible with an opmask, k0 cannot be encoded as opmask }
+  for i:=1 to Ops do
+    if ((tx86operand(operands[i]).vopext and OTVE_VECTOR_ZERO)<>0) and
+       ((tx86operand(operands[i]).vopext and OTVE_VECTOR_WRITEMASK)=0) then
+      begin
+        Message(asmr_e_zeroing_without_opmask);
+        tx86operand(operands[i]).vopext:=tx86operand(operands[i]).vopext and not(OTVE_VECTOR_ZERO);
+      end;
 
 { Get Opsize }
   if (opsize<>S_NO) or (Ops=0) then

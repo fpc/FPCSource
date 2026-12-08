@@ -3231,10 +3231,11 @@ TYPE _ACB_CODECSH = RECORD      //* acbcodecsh - CODEC SH acb                 */
         end;
 TYPE PACB_CODECSH = ^_ACB_CODECSH;//* Ptr to associate control block */
 
+Function mmioFOURCC(ch0,ch1,ch2,ch3:AnsiChar): Cardinal; inline;
 
 Implementation
 
-Function mmioFOURCC(ch0,ch1,ch2,ch3:AnsiChar): Cardinal;
+Function mmioFOURCC(ch0,ch1,ch2,ch3:AnsiChar): Cardinal; inline;
 begin
   mmioFOURCC:=Cardinal(ord(ch0)) or (Cardinal(ord(ch1)) shl 8) or
               (Cardinal(ord(ch2)) shl 16) or (Cardinal(ord(ch3)) shl 24);

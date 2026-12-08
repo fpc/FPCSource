@@ -95,7 +95,7 @@ procedure ASNEncodeUInt(Value: Longint; var Result: TBytes);
 
 procedure ASNWriteNull(s: TStream);
 procedure ASNWriteInt(Value: Int64; s: TStream);
-procedure ASNWriteBigInt(Value: TBytes; s: TStream);
+procedure ASNWriteBigInt(const Value: TBytes; s: TStream);
 procedure ASNWriteObjID(const ObjID: string; s: TStream);
 function ASNWriteSequenceBegin(s: TMemoryStream): int64;
 procedure ASNWriteSequenceEnd(SeqBegin: int64; s: TMemoryStream);
@@ -107,7 +107,7 @@ procedure ASNObject(const Data: AnsiString; const ASNType: Integer; var Buffer: 
 // Appends the binary form of the dotted OID Mib to Result. EHashUtil for an invalid OID:
 // an empty or non-numeric arc, fewer than two arcs, a first arc above 2, a second arc above 39 under first arc 0 or 1,
 // an arc above High(DWord), or a first encoded number (40*first+second) above High(DWord).
-procedure MibToId(Mib: AnsiString; var Result: AnsiString);
+procedure MibToId(const Mib: AnsiString; var Result: AnsiString);
 // Dotted form of the encoded OID Id. EHashUtil when the last arc is truncated, an arc starts with a $80 padding byte
 // or an arc is above High(DWord); ASNParse raises for such an OID too.
 procedure IdToMib(const Id: AnsiString; var Result: AnsiString); overload;
@@ -381,7 +381,7 @@ begin
   s.Write(aBytes[0],length(aBytes));
 end;
 
-procedure ASNWriteBigInt(Value: TBytes; s: TStream);
+procedure ASNWriteBigInt(const Value: TBytes; s: TStream);
 var
   EndIndex: SizeInt;
   aLen: TBytes;
@@ -521,7 +521,7 @@ begin
   end;
 end;
 
-procedure MibToId(Mib: AnsiString; var Result: AnsiString);
+procedure MibToId(const Mib: AnsiString; var Result: AnsiString);
 
 var
   P: Integer;

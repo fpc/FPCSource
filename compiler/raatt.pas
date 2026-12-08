@@ -732,7 +732,7 @@ unit raatt;
                          actasmpattern:=actasmpattern+c;
                          c:=current_scanner.asmgetchar;
                        end;
-                     if (c='}') and is_x86_operand_extension(actasmpattern) then
+                     if (c='}') and is_x86_operand_extension_like(actasmpattern) then
                        begin
                          actasmtoken:=AS_VOPEXT;
                          c:=current_scanner.asmgetchar;

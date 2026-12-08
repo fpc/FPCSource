@@ -427,8 +427,10 @@ begin
       TryCount:=0;
       repeat
         lockres:=fpflock(Handle,lockop);
+        { save errno: Sleep might change it (nanosleep on Darwin sets it to ETIMEDOUT) }
+        lockerr:=fpgeterrno;
         // On EAGAIN, do not try indefinitely
-        if (lockres<>0) and (fpgeterrno=ESysEAGAIN) then
+        if (lockres<>0) and (lockerr=ESysEAGAIN) then
           begin
           Inc(TryCount);
           if TryCount > 30 then
@@ -437,8 +439,7 @@ begin
             Sleep(1);
           end;
       until (lockres=0) or
-            ((fpgeterrno<>ESysEIntr) and (fpgeterrno<>ESysEAGAIN));
-      lockerr:=fpgeterrno;
+            ((lockerr<>ESysEIntr) and (lockerr<>ESysEAGAIN));
       { Only return an error if locks are working and the file was already
         locked. Not if locks are simply unsupported (e.g., on Angstrom Linux
         you always get ESysNOLCK in the default configuration) }

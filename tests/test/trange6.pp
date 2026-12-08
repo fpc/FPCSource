@@ -124,30 +124,44 @@ begin
     halt(5);
   if fromqword(3000000000)<>kept then
     halt(6);
-  if fromlongint(high(longint))<>kept then
+  if fromqword(0)<>refused then
     halt(7);
-  if fromlongint(-11)<>refused then
+  if fromqword(4294967296)<>refused then
     halt(8);
-  if fromlongint(-10)<>kept then
+  if fromlongint(high(longint))<>kept then
     halt(9);
-  if fromint64wide(high(int64))<>kept then
+  if fromlongint(-11)<>refused then
     halt(10);
-  if fromint64wide(-10)<>kept then
+  if fromlongint(-10)<>kept then
     halt(11);
-  if fromqwordwide(high(qword))<>kept then
+  if fromlongint(low(longint))<>refused then
     halt(12);
-  if fromqwordtop(high(qword)-1)<>kept then
+  if fromint64wide(high(int64))<>kept then
     halt(13);
-  { values outside a 64 bit subrange only on 64 bit CPUs: the 64 bit range
-    check that 32 bit CPUs use (cg64f32) does not compare a 64 bit value with
-    the bounds of a 64 bit subrange }
-{$ifdef cpu64}
-  if fromint64wide(-11)<>refused then
+  if fromint64wide(-10)<>kept then
     halt(14);
-  if fromqwordwide(0)<>refused then
+  if fromqwordwide(high(qword))<>kept then
     halt(15);
-  if fromqwordtop(high(qword)-6)<>refused then
+  if fromqwordtop(high(qword)-5)<>kept then
     halt(16);
-{$endif cpu64}
+  if fromqwordtop(high(qword)-1)<>kept then
+    halt(17);
+  if fromqwordtop(high(qword))<>kept then
+    halt(18);
+  { values outside a 64 bit subrange only on 64 bit CPUs and high-level
+    targets: the 64 bit range check that 32 bit CPUs use (cg64f32) does not
+    compare a 64 bit value with the bounds of a 64 bit subrange }
+{$if defined(cpu64) or defined(cpuwasm32) or defined(cpujvm) or defined(cpullvm)}
+  if fromint64wide(-11)<>refused then
+    halt(19);
+  if fromint64wide(low(int64))<>refused then
+    halt(20);
+  if fromqwordwide(0)<>refused then
+    halt(21);
+  if fromqwordtop(high(qword)-6)<>refused then
+    halt(22);
+  if fromqwordtop(0)<>refused then
+    halt(23);
+{$endif}
   writeln('ok');
 end.

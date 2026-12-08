@@ -32,13 +32,13 @@ Type
 
   TECDSA = record
     // Sign the SHA-256 hash of the UTF-8 encoded aPayLoad; see the TBytes overload
-    Class Function SignSHA256(aPayLoad : String; aPrivateKey : TECCPrivateKey; out aSignature : TEccSignature) : Boolean; static; overload;
+    Class Function SignSHA256(const aPayLoad : String; const aPrivateKey : TECCPrivateKey; out aSignature : TEccSignature) : Boolean; static; overload;
     // Sign the SHA-256 hash of aPayLoad and verify the signature. False with an all-zero aSignature when signing or verifying fails
-    Class Function SignSHA256(aPayLoad : TBytes; aPrivateKey : TECCPrivateKey; out aSignature : TEccSignature) : Boolean; static; overload;
-    Class Function VerifySHA256(aPayLoad : String; aPrivateKey : TECCPrivateKey; const aSignature : TEccSignature) : Boolean; static; overload;
-    Class Function VerifySHA256(aPayLoad : TBytes; aPrivateKey : TECCPrivateKey; const aSignature : TEccSignature) : Boolean; static; overload;
-    Class Function VerifySHA256(aPayLoad : String; aPublicKey : TECCPublicKey; const aSignature : TEccSignature) : Boolean; static; overload;
-    Class Function VerifySHA256(aPayLoad : TBytes; aPublicKey : TECCPublicKey; const aSignature : TEccSignature) : Boolean; static;overload;
+    Class Function SignSHA256(const aPayLoad : TBytes; const aPrivateKey : TECCPrivateKey; out aSignature : TEccSignature) : Boolean; static; overload;
+    Class Function VerifySHA256(const aPayLoad : String; const aPrivateKey : TECCPrivateKey; const aSignature : TEccSignature) : Boolean; static; overload;
+    Class Function VerifySHA256(const aPayLoad : TBytes; const aPrivateKey : TECCPrivateKey; const aSignature : TEccSignature) : Boolean; static; overload;
+    Class Function VerifySHA256(const aPayLoad : String; const aPublicKey : TECCPublicKey; const aSignature : TEccSignature) : Boolean; static; overload;
+    Class Function VerifySHA256(const aPayLoad : TBytes; const aPublicKey : TECCPublicKey; const aSignature : TEccSignature) : Boolean; static;overload;
     // DER encoding (SEQUENCE of INTEGER r and INTEGER s) of the r||s signature aSignature
     Class Function SignatureToDER(const aSignature : TEccSignature) : TBytes; static;
     // r||s signature from its DER encoding. False with an all-zero aSignature when aDER is not valid DER or a value is too large
@@ -114,12 +114,12 @@ end;
 
 { TECDSA }
 
-class Function TECDSA.SignSHA256(aPayLoad: String; aPrivateKey: TECCPrivateKey; out aSignature: TEccSignature) : boolean;
+class Function TECDSA.SignSHA256(const aPayLoad: String; const aPrivateKey: TECCPrivateKey; out aSignature: TEccSignature) : boolean;
 begin
   Result:=SignSha256(TEncoding.UTF8.GetAnsiBytes(aPayload),aPrivateKey,aSignature);
 end;
 
-class Function TECDSA.SignSHA256(aPayLoad: TBytes; aPrivateKey: TECCPrivateKey; out aSignature: TEccSignature) : Boolean;
+class Function TECDSA.SignSHA256(const aPayLoad: TBytes; const aPrivateKey: TECCPrivateKey; out aSignature: TEccSignature) : Boolean;
 
 var
   lSHA256: TSHA256;
@@ -142,7 +142,7 @@ begin
     aSignature:=Default(TEccSignature);
 end;
 
-Class Function TECDSA.VerifySHA256(aPayLoad : String; aPrivateKey : TECCPrivateKey; const aSignature : TEccSignature) : Boolean; static;
+Class Function TECDSA.VerifySHA256(const aPayLoad : String; const aPrivateKey : TECCPrivateKey; const aSignature : TEccSignature) : Boolean; static;
 
 var
   Pubkey : TECCpublicKey;
@@ -152,7 +152,7 @@ begin
   Result:=VerifySHA256(aPayLoad,PubKey,aSignature);
 end;
 
-Class Function TECDSA.VerifySHA256(aPayLoad : TBytes; aPrivateKey : TECCPrivateKey; const aSignature : TEccSignature) : Boolean; static;
+Class Function TECDSA.VerifySHA256(const aPayLoad : TBytes; const aPrivateKey : TECCPrivateKey; const aSignature : TEccSignature) : Boolean; static;
 
 var
   Pubkey : TECCpublicKey;
@@ -162,13 +162,13 @@ begin
   Result:=VerifySHA256(aPayLoad,PubKey,aSignature);
 end;
 
-Class Function TECDSA.VerifySHA256(aPayLoad : String; aPublicKey : TECCPublicKey; const aSignature : TEccSignature) : Boolean; static;
+Class Function TECDSA.VerifySHA256(const aPayLoad : String; const aPublicKey : TECCPublicKey; const aSignature : TEccSignature) : Boolean; static;
 
 begin
   Result:=VerifySHA256(TEncoding.UTF8.GetAnsiBytes(aPayload),aPublicKey,aSignature);
 end;
 
-Class Function TECDSA.VerifySHA256(aPayLoad : TBytes; aPublicKey : TECCPublicKey; const aSignature : TEccSignature) : Boolean; static;
+Class Function TECDSA.VerifySHA256(const aPayLoad : TBytes; const aPublicKey : TECCPublicKey; const aSignature : TEccSignature) : Boolean; static;
 
 var
   lSHA256: TSHA256;

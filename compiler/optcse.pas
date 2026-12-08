@@ -289,7 +289,7 @@ unit optcse;
         end;
 
       var
-        i,newindex : longint;
+        i,newindex,prev,next : longint;
         hash,bucket : longword;
         tempdef : tdef;
       begin
@@ -409,8 +409,10 @@ unit optcse;
 
             { search the first available occurrence of n }
             i:=plists(arg)^.bucketfirst[bucket];
+            prev:=-1;
             while i<>-1 do
               begin
+                next:=plists(arg)^.nextinbucket[i];
                 if (plists(arg)^.hashes[i]=hash) and DynSetIn(plists(arg)^.avail,i) and
                   tnode(plists(arg)^.nodelist[i]).isequal(n) then
                   begin
@@ -425,8 +427,21 @@ unit optcse;
                       the tree already }
                     result:=fen_norecurse_false;
                     break;
-                  end;
-                i:=plists(arg)^.nextinbucket[i];
+                  end
+                { an entry never gets available again, so remove the unavailable ones
+                  from the bucket to keep the search fast }
+                else if not(DynSetIn(plists(arg)^.avail,i)) then
+                  begin
+                    if prev=-1 then
+                      plists(arg)^.bucketfirst[bucket]:=next
+                    else
+                      plists(arg)^.nextinbucket[prev]:=next;
+                    if plists(arg)^.bucketlast[bucket]=i then
+                      plists(arg)^.bucketlast[bucket]:=prev;
+                  end
+                else
+                  prev:=i;
+                i:=next;
               end;
 
             { append the new entry to its bucket }

@@ -1312,9 +1312,22 @@ const
        WM_SUBSTITUTESTRING = $003c;
        WM_MATCHMNEMONIC = $003d;
        WM_SAVEAPPLICATION = $003e;
-       WM_HELPBASE = $0F00;
-       WM_HELPTOP = $0FFF;
+(*
+   Reserve a range of messages for help manager.  This range includes
+   public messages, defined below, and private ones, which need to be
+   reserved here to prevent clashing with application messages
+*)
+       WM_HELPBASE = $0F00; (* Start of msgs for help manager *)
+       WM_HELPTOP = $0FFF;  (* End of msgs for help manager   *)
+
        WM_USER = $1000;
+   (* Message Box 2 notification messages *)
+       WM_MSGBOXINIT = $010E;
+       WM_MSGBOXDISMISS = $010F;
+   (* Control color messages *)
+       WM_CTLCOLORCHANGE = $0129;
+       WM_QUERYCTLTYPE = $0130;
+
        CMDSRC_PUSHBUTTON = 1;
        CMDSRC_MENU = 2;
        CMDSRC_ACCELERATOR = 3;
@@ -1427,6 +1440,19 @@ const
        WM_TEXTEDIT = $0426;
        WM_BEGINSELECT = $0427;
        WM_ENDSELECT = $0428;
+       WM_PICKUP = $0429;
+       WM_SEMANTICEVENT = $0490;
+       WM_PENFIRST = $04C0;
+       WM_PENLAST = $04FF;
+       WM_MMPMFIRST = $0500;
+       WM_MMPMLAST = $05FF;
+       WM_STDDLGFIRST = $0600;
+       WM_STDDLGLAST = $065F;
+
+      (* Messages 0x0BD0 - 0x0BFF are reserved *)
+      (* for bidirectional language support.   *)
+       WM_BIDI_FIRST = $0BD0;
+       WM_BIDI_LAST = $0BFF;
 
        WM_CHAR = $007a;
        WM_VIOCHAR = $007b;
@@ -1521,6 +1547,13 @@ const
        VK_USERLAST = $01ff;
 
        WM_JOURNALNOTIFY = $007c;
+       WM_MOUSEMAP = $007D;
+(* @86823; added WM_VRNDISABLED, WM_VRNENABLED,
+               WinSetVisibleRegionNotify, WinQueryVisibleRegion
+*)
+       WM_VRNDISABLED = $007e;
+       WM_VRNENABLED = $007f;
+
        JRN_QUEUESTATUS = $00000001;
        JRN_PHYSKEYSTATE = $00000002;
 
@@ -1555,6 +1588,7 @@ const
        MB_INFORMATION = MB_ICONASTERISK;
        MB_CRITICAL = MB_CUACRITICAL;
        MB_ERROR = MB_CRITICAL;
+       MB_CUSTOMICON = $0080; (* only for WinMessageBox2!!! *)
        MB_DEFBUTTON1 = $0000;
        MB_DEFBUTTON2 = $0100;
        MB_DEFBUTTON3 = $0200;
@@ -1562,6 +1596,7 @@ const
        MB_SYSTEMMODAL = $1000;
        MB_HELP = $2000;
        MB_MOVEABLE = $4000;
+       MB_NONMODAL = $8000; (* only for WinMessageBox2!!! *)
        MBID_OK = 1;
        MBID_CANCEL = 2;
        MBID_ABORT = 3;
@@ -3256,9 +3291,7 @@ const
     function WinDefDlgProc(hwndDlg,msg : cardinal;mp1,mp2 : pointer) : pointer; cdecl;
     function WinAlarm(hwndDesktop,rgfType : cardinal) : longbool; cdecl;
     function WinMessageBox(hwndParent,hwndOwner : cardinal;pszText,pszCaption : PAnsiChar;idWindow,flStyle : cardinal) : cardinal; cdecl;
-(*
     function WinMessageBox2(hwndParent,hwndOwner: cardinal;pszText,pszCaption: PAnsiChar; idWindow: cardinal; MBInfo: PMB2Info): cardinal; cdecl;
-*)
     function WinProcessDlg(hwndDlg : cardinal) : cardinal; cdecl;
     function WinSendDlgItemMsg(hwndDlg,idItem,msg : cardinal;mp1,mp2 : pointer) : pointer; cdecl;
     function WinMapDlgPoints(hwndDlg : cardinal;var prgwptl : TPointL;cwpt : cardinal;fCalcWindowCoords : longbool) : longbool; cdecl;
@@ -3452,7 +3485,13 @@ const
 //ERRORID APIENTRY WinSetErrorInfo(ERRORID, ULONG, ...);
 Function WinSetErrorInfo(ErrID: ErrorID; Flags: Cardinal; Params: Array of const): ErrorID; external 'pmwin' index 263;
 
+function WinQueryVisibleRegion (hwnd, hrgn: cardinal): cardinal; cdecl;
+function WinSetVisibleRegionNotify (hwnd: cardinal; fEnable: longbool): longbool; cdecl;
+
   implementation
+
+uses
+ DosCalls;
 
     function WinRegisterClass(hab : cardinal;pszClassName : PAnsiChar;pfnWndProc : proc;flStyle,cbWindowData : cardinal) : longbool; cdecl;external 'pmwin' index 926;
     function WinDefWindowProc(hwnd,msg : cardinal;mp1,mp2 : pointer) : pointer; cdecl;external 'pmwin' index 911;
@@ -3608,9 +3647,7 @@ Function WinSetErrorInfo(ErrID: ErrorID; Flags: Cardinal; Params: Array of const
     function WinDefDlgProc(hwndDlg,msg : cardinal;mp1,mp2 : pointer) : pointer; cdecl;external 'pmwin' index 910;
     function WinAlarm(hwndDesktop,rgfType : cardinal) : longbool; cdecl;external 'pmwin' index 701;
     function WinMessageBox(hwndParent,hwndOwner : cardinal;pszText,pszCaption : PAnsiChar;idWindow,flStyle : cardinal) : cardinal; cdecl;external 'pmwin' index 789;
-(* Only available in later OS/2 versions probably???
-    function WinMessageBox2(hwndParent,hwndOwner: cardinal;pszText,pszCaption: PAnsiChar; idWindow: cardinal; MBInfo: PMB2Info): cardinal; cdecl; external 'pmwin' index 1015;
-*)
+{    function WinMessageBox2(hwndParent,hwndOwner: cardinal;pszText,pszCaption: PAnsiChar; idWindow: cardinal; MBInfo: PMB2Info): cardinal; cdecl; external 'pmwin' index 1015;}
     function WinProcessDlg(hwndDlg : cardinal) : cardinal; cdecl;external 'pmwin' index 796;
     function WinSendDlgItemMsg(hwndDlg,idItem,msg : cardinal;mp1,mp2 : pointer) : pointer; cdecl;external 'pmwin' index 903;
     function WinMapDlgPoints(hwndDlg : cardinal;var prgwptl : TPointL;cwpt : cardinal;fCalcWindowCoords : longbool) : longbool; cdecl;external 'pmwin' index 787;
@@ -3769,6 +3806,8 @@ Function WinSetErrorInfo(ErrID: ErrorID; Flags: Cardinal; Params: Array of const
     function WinRealizePalette(hwnd,hps : cardinal;var cclr : cardinal) : longint; cdecl;external 'pmwin' index 941;
     function WinRealizePalette(hwnd,hps : cardinal;pcclr : PCardinal) : longint; cdecl;external 'pmwin' index 941;
     function WinQuerySystemAtomTable: cardinal; cdecl; external 'pmwin' index 830;
+    function WinQueryVisibleRegion (hwnd, hrgn: cardinal): cardinal; cdecl; external 'pmwin' index 1000;
+    function WinSetVisibleRegionNotify (hwnd: cardinal; fEnable: longbool): longbool; cdecl; external 'pmwin' index 1001;
 
     function CardinalFromMP (MP: pointer): cardinal; cdecl;
      begin
@@ -3784,5 +3823,44 @@ Function WinSetErrorInfo(ErrID: ErrorID; Flags: Cardinal; Params: Array of const
      begin
       Integer2FromMP := Hi (cardinal (MP));
      end;
+
+type
+  TWinMessageBox2 = function(hwndParent,hwndOwner: cardinal;pszText,pszCaption: PAnsiChar; idWindow: cardinal; MBInfo: PMB2Info): cardinal; cdecl;
+
+var
+  P: pointer;
+  RC: cardinal;
+
+  function DummyWinMessageBox2(hwndParent,hwndOwner: cardinal;pszText,pszCaption: PAnsiChar; idWindow: cardinal; MBInfo: PMB2Info): cardinal; cdecl;
+  var
+   Style: cardinal;
+  begin
+   if Assigned (MBInfo) then
+    begin
+     Style := MBInfo^.flStyle and not (MB_CUSTOMICON or MB_NONMODAL);
+    end
+   else
+    Style := 0;
+   DummyWinMessageBox2 := WinMessageBox (hwndParent, hwndOwner, pszText, pszCaption, idWindow, Style);
+  end;
+
+const
+  PMWinHandle: THandle = THandle (-1);
+  PMWinName: array [0..5] of AnsiChar = 'PMWIN'#0;
+  Sys_WinMessageBox2: TWinMessageBox2 = @DummyWinMessageBox2;
+
+  function WinMessageBox2(hwndParent,hwndOwner: cardinal;pszText,pszCaption: PAnsiChar; idWindow: cardinal; MBInfo: PMB2Info): cardinal; cdecl;
+  begin
+   WinMessageBox2 := Sys_WinMessageBox2 (hwndParent, hwndOwner, pszText, pszCaption, idWindow, MBInfo);
+  end;
+
+
+begin
+  RC := DosQueryModuleHandle (@PMWinName [0], PMWinHandle);
+  if RC = 0 then
+   begin
+    if DosQueryProcAddr (PMWinHandle, Ord_Win32MessageBox2, nil, P) = 0 then
+     Sys_WinMessageBox2 := TWinMessageBox2 (P);
+   end;
 
 end.

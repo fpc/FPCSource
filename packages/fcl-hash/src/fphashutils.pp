@@ -50,13 +50,13 @@ Function HexStrToString(Const aHexStr :  String) : AnsiString; overload;
 Function BytesToHexStr(Const aSource : AnsiString) : Ansistring; overload;
 Procedure BytesToHexStr(out aHexStr : AnsiString;Const aSource : AnsiString); overload;
 Procedure BytesToHexStr(out aHexStr : AnsiString; aBytes : PByte; aSize : SizeInt); overload;
-Procedure BytesToHexStr(out aHexStr : AnsiString; aBytes : TBytes); overload;
-Function BytesToHexStr(aBytes : TBytes) : AnsiString; overload;
-Procedure BytesToHexStrAppend(aBytes : TBytes;var aHexStr : AnsiString);
+Procedure BytesToHexStr(out aHexStr : AnsiString; const aBytes : TBytes); overload;
+Function BytesToHexStr(const aBytes : TBytes) : AnsiString; overload;
+Procedure BytesToHexStrAppend(const aBytes : TBytes;var aHexStr : AnsiString);
 Function StringToHex(const s: ansistring): ansistring; overload;
 
-Procedure BytesEncodeBase64(Source: Tbytes; out Dest: AnsiString; const IsURL, MultiLines, Padding: Boolean);
-Function BytesEncodeBase64(Source: Tbytes; const IsURL, MultiLines, Padding: Boolean) : AnsiString;
+Procedure BytesEncodeBase64(const Source: Tbytes; out Dest: AnsiString; const IsURL, MultiLines, Padding: Boolean);
+Function BytesEncodeBase64(const Source: Tbytes; const IsURL, MultiLines, Padding: Boolean) : AnsiString;
 Function BytesToStr(const aBytes: TBytes): string; overload;
 
 // Fill Count bytes at Buffer with TrySecureRandomBytes; when ZeroBytesAllowed is False, zero bytes are drawn again.
@@ -286,19 +286,19 @@ begin
     end;
 end;
 
-procedure BytesToHexStr(out aHexStr: AnsiString; aBytes: TBytes);
+procedure BytesToHexStr(out aHexStr: AnsiString; const aBytes: TBytes);
 
 begin
   BytesToHexStr(aHexStr,PByte(aBytes),Length(aBytes));
 end;
 
-function BytesToHexStr(aBytes: TBytes): AnsiString;
+function BytesToHexStr(const aBytes: TBytes): AnsiString;
 
 begin
   BytesToHexStr(Result,aBytes);
 end;
 
-procedure BytesToHexStrAppend(aBytes: TBytes; var aHexStr: AnsiString);
+procedure BytesToHexStrAppend(const aBytes: TBytes; var aHexStr: AnsiString);
 
 begin
   aHexStr:=aHexStr+BytesToHexStr(aBytes);
@@ -325,7 +325,7 @@ begin
   end;
 end;
 
-procedure BytesEncodeBase64(Source: Tbytes; out Dest: AnsiString; const IsURL, MultiLines, Padding: Boolean);
+procedure BytesEncodeBase64(const Source: Tbytes; out Dest: AnsiString; const IsURL, MultiLines, Padding: Boolean);
 
 const
   FCodingTable: string = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -450,7 +450,7 @@ begin
   SetLength(Dest,DestSize);
 end;
 
-function BytesEncodeBase64(Source: Tbytes; const IsURL, MultiLines,
+function BytesEncodeBase64(const Source: Tbytes; const IsURL, MultiLines,
   Padding: Boolean): AnsiString;
 
 begin
