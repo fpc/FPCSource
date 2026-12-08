@@ -27,6 +27,7 @@ uses
 // Units which contain the tests
   tcsdfdata,
   TestBasics,
+  TestLocalDatasets,
   TestDBBasics,
   TestFieldTypes,
   TestDatasources,
