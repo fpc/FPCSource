@@ -97,6 +97,14 @@ type
     poPageOriginAtTop, poSubsetFont, poMetadataEntry, poNoTrailerID, poUseImageTransparency,poUTF16info);
   TPDFOptions = set of TPDFOption;
 
+  // Options for AcroForm text fields (see TPDFPage.AddTextField)
+  TPDFAcroTextOption = (atoMultiline, atoReadOnly, atoRequired, atoBold, atoItalic);
+  TPDFAcroTextOptions = set of TPDFAcroTextOption;
+  // Horizontal alignment of AcroForm text fields (/Q entry: 0=Left, 1=Centered, 2=Right)
+  TPDFAcroTextAlignment = (atoLeft, atoCenter, atoRight);
+  // Standard-14 font families usable by AcroForm text fields (Symbol and ZapfDingbats are not supported there)
+  TPDFAcroFontFamily = (affHelvetica, affCourier, affTimes);
+
   EPDF = Class(Exception);
 
   // forward declarations
@@ -961,16 +969,28 @@ type
       follow the same convention as AddExternalLink/AddInternalLink (subject
       to the page's current Matrix/UnitOfMeasure, exactly like DrawRect). }
     { Single- or multi-line text field. AValue is the field's initial /V.
-      AAlignment sets the /Q horizontal text alignment: 0=Left (default),
-      1=Centered, 2=Right. ABold/AItalic select the corresponding
-      standard-14 Helvetica variant (Helvetica-Bold, Helvetica-Oblique,
-      Helvetica-BoldOblique) for the field's /DA appearance; the base font
-      family stays Helvetica in all cases. }
+      AAlignment sets the /Q horizontal text alignment (default: atoLeft).
+      AFontSize is the text size in points; a negative value (default) means
+      LastFont.FontSize, or 0 (= the viewer picks a size that fits the field)
+      when no font has been set on the page.
+      AFontIndex is the index of the font in the document font list (as returned
+      by TPDFDocument.AddFont); a negative value (default) means the font of
+      LastFont. Only the standard-14 Helvetica, Courier and Times families
+      (with their Bold/Oblique/Italic variants) are supported in form fields:
+      with Symbol, ZapfDingbats, TrueType fonts or when no font is available
+      the field falls back to Helvetica.
+      AOptions (default: none):
+        atoMultiline - multi-line field
+        atoReadOnly  - read-only field
+        atoRequired  - required field
+        atoBold / atoItalic - add the Bold / Oblique (Italic for Times) style
+          to the chosen font, on top of the style already in its name.
+      AMaxLen: maximum number of characters, 0 = unlimited. }
     Function AddTextField(const APosX, APosY, AWidth, AHeight: TPDFFloat;
-      const AName: String; const AValue: String = ''; const AMultiline: Boolean = False;
-      const AMaxLen: Integer = 0; const AReadOnly: Boolean = False;
-      const ARequired: Boolean = False; const AAlignment: Integer = 0;
-      const ABold: Boolean = False; const AItalic: Boolean = False): TPDFAnnot;
+      const AName: String; const AAlignment: TPDFAcroTextAlignment = atoLeft;
+      const AFontSize: TPDFFloat = -1; const AFontIndex: Integer = -1;
+      const AValue: String = ''; const AOptions: TPDFAcroTextOptions = [];
+      const AMaxLen: Integer = 0): TPDFAnnot;
     { Checkbox field. AChecked sets the initial state; AExportValue is the
       /AS-visible "on" state name (defaults to 'Yes', which is what most
       readers expect if nothing else is specified). }
@@ -1287,9 +1307,10 @@ type
     FReadOnly: Boolean;
     FRequired: Boolean;
     FMultiline: Boolean;          // text fields only
-    FAlignment: Integer;          // /Q entry, text fields only: 0=Left (default), 1=Centered, 2=Right
-    FBold: Boolean;               // text fields only: use the Bold standard-14 Helvetica variant in /DA
-    FItalic: Boolean;             // text fields only: use the Oblique standard-14 Helvetica variant in /DA
+    FAlignment: TPDFAcroTextAlignment; // /Q entry, text fields only (ordinal value = /Q: 0=Left, 1=Centered, 2=Right)
+    FFontFamily: TPDFAcroFontFamily; // text fields only: standard-14 font family used in /DA
+    FBold: Boolean;               // text fields only: use the Bold variant of FFontFamily in /DA
+    FItalic: Boolean;             // text fields only: use the Oblique/Italic variant of FFontFamily in /DA
     FFieldFontSize: TPDFFloat;    // 0 = pick a size that fits the widget height
     FFieldObjNum: Integer;        // xref object number, filled in when written
   public
@@ -1539,10 +1560,8 @@ type
     FPendingDestArrays: array of TPDFArray;   // GoTo destination arrays awaiting page resolution
     FPendingDestPageIdx: array of Integer;    // target page index for each pending array, same order
     FAcroFormXRef: Integer;                   // object number of /AcroForm dict, 0 until first form field is written
-    FAcroFormHelvXRef: Integer;                // object number of the plain Helvetica font used in AcroForm/DR, 0 until created
-    FAcroFormHelvBXRef: Integer;                // object number of the Helvetica-Bold font used in AcroForm/DR, 0 until created
-    FAcroFormHelvIXRef: Integer;                // object number of the Helvetica-Oblique font used in AcroForm/DR, 0 until created
-    FAcroFormHelvBIXRef: Integer;               // object number of the Helvetica-BoldOblique font used in AcroForm/DR, 0 until created
+    // object numbers of the standard-14 fonts used in AcroForm/DR, indexed by [family, bold, italic]; 0 until created
+    FAcroFormFontXRef: array[TPDFAcroFontFamily, Boolean, Boolean] of Integer;
     FOutlines: TPDFOutlineItems;
     function GetForm(AIndex: Integer): TPDFForm;
     function GetFormCount: Integer;
@@ -1609,6 +1628,11 @@ type
     { Creates (on first call) the /AcroForm dictionary, hooks it into the
       document Catalog, and returns its object number. Safe to call repeatedly. }
     function EnsureAcroForm: integer; virtual;
+    { Creates (on first use) the non-embedded standard-14 font object for the
+      given family/style, registers it in /AcroForm /DR /Font and returns its
+      resource name (to be used in a /DA string). The AcroForm dictionary must
+      already exist (see EnsureAcroForm). }
+    function EnsureAcroFormFont(const AFamily: TPDFAcroFontFamily; const ABold, AItalic: Boolean): String; virtual;
     { Writes the field/widget dictionary for a form-field annotation and
       registers its object number in /AcroForm /Fields. Called from
       CreateAnnotEntry for any TPDFAnnot with Kind <> akLink. }
@@ -3884,13 +3908,42 @@ begin
   Annots.Add(an);
 end;
 
+{ Maps a PDF base font name onto the standard-14 family/style supported by
+  AcroForm text fields. Anything else (Symbol, ZapfDingbats, TrueType fonts...)
+  falls back to plain Helvetica. }
+procedure StdFontToAcroFont(const AFontName: String; out AFamily: TPDFAcroFontFamily;
+  out ABold, AItalic: Boolean);
+begin
+  AFamily := affHelvetica;
+  ABold := False;
+  AItalic := False;
+  case AFontName of
+    'Helvetica':             ;
+    'Helvetica-Bold':        ABold := True;
+    'Helvetica-Oblique':     AItalic := True;
+    'Helvetica-BoldOblique': begin ABold := True; AItalic := True; end;
+    'Courier':               AFamily := affCourier;
+    'Courier-Bold':          begin AFamily := affCourier; ABold := True; end;
+    'Courier-Oblique':       begin AFamily := affCourier; AItalic := True; end;
+    'Courier-BoldOblique':   begin AFamily := affCourier; ABold := True; AItalic := True; end;
+    'Times-Roman':           AFamily := affTimes;
+    'Times-Bold':            begin AFamily := affTimes; ABold := True; end;
+    'Times-Italic':          begin AFamily := affTimes; AItalic := True; end;
+    'Times-BoldItalic':      begin AFamily := affTimes; ABold := True; AItalic := True; end;
+  end;
+end;
+
 Function TPDFPage.AddTextField(const APosX, APosY, AWidth, AHeight: TPDFFloat;
-  const AName: String; const AValue: String; const AMultiline: Boolean;
-  const AMaxLen: Integer; const AReadOnly: Boolean; const ARequired: Boolean;
-  const AAlignment: Integer; const ABold: Boolean; const AItalic: Boolean): TPDFAnnot;
+  const AName: String; const AAlignment: TPDFAcroTextAlignment;
+  const AFontSize: TPDFFloat; const AFontIndex: Integer;
+  const AValue: String; const AOptions: TPDFAcroTextOptions;
+  const AMaxLen: Integer): TPDFAnnot;
 var
   an: TPDFAnnot;
   p1, p2: TPDFCoord;
+  lFontIdx: Integer;
+  lFamily: TPDFAcroFontFamily;
+  lBold, lItalic: Boolean;
 begin
   p1 := Matrix.Transform(APosX, APosY);
   DoUnitConversion(p1);
@@ -3898,18 +3951,29 @@ begin
   p2.Y := AHeight;
   DoUnitConversion(p2);
   an := TPDFAnnot.Create(Document, akWidgetText, p1.X, p1.Y, p2.X, p2.Y, AName);
-  if Assigned(LastFont) then
-  begin
+  // font size: explicit value, else the size of the last font set on the page
+  if AFontSize >= 0 then
+    an.FFieldFontSize := AFontSize
+  else if Assigned(LastFont) then
     an.FFieldFontSize := LastFont.FontSize;
-  end;
+  // font: explicit font index, else the last font set on the page, else Helvetica
+  lFontIdx := AFontIndex;
+  if (lFontIdx < 0) and Assigned(LastFont) then
+    lFontIdx := LastFont.FontIndex;
+  lFamily := affHelvetica;
+  lBold := False;
+  lItalic := False;
+  if lFontIdx >= 0 then
+    StdFontToAcroFont(Document.Fonts[lFontIdx].Name, lFamily, lBold, lItalic);
+  an.FFontFamily := lFamily;
+  an.FBold := lBold or (atoBold in AOptions);
+  an.FItalic := lItalic or (atoItalic in AOptions);
   an.FFieldValue := AValue;
-  an.FMultiline := AMultiline;
+  an.FMultiline := atoMultiline in AOptions;
   an.FMaxLen := AMaxLen;
-  an.FReadOnly := AReadOnly;
-  an.FRequired := ARequired;
+  an.FReadOnly := atoReadOnly in AOptions;
+  an.FRequired := atoRequired in AOptions;
   an.FAlignment := AAlignment;
-  an.FBold := ABold;
-  an.FItalic := AItalic;
   Annots.Add(an);
   Result := an;
 end;
@@ -7302,7 +7366,7 @@ end;
 
 function TPDFDocument.EnsureAcroForm: integer;
 var
-  lDict, lFontDict, lResDict, lFontsDict, lCatDict: TPDFDictionary;
+  lDict, lResDict, lFontsDict, lCatDict: TPDFDictionary;
   lFieldsArr: TPDFArray;
   lXRef: TPDFXRef;
 begin
@@ -7311,44 +7375,6 @@ begin
     Result := FAcroFormXRef;
     Exit;
   end;
-
-  // Minimal, non-embedded Helvetica font used as the AcroForm/DR default
-  // font: every conformant PDF viewer already knows the base-14 metrics, so
-  // no FontDescriptor/Widths/embedding is required here.
-  lXRef := CreateGlobalXRef;
-  FAcroFormHelvXRef := GlobalXRefCount - 1;
-  lFontDict := lXRef.Dict;
-  lFontDict.AddName('Type', 'Font');
-  lFontDict.AddName('Subtype', 'Type1');
-  lFontDict.AddName('BaseFont', 'Helvetica');
-  lFontDict.AddName('Encoding', 'WinAnsiEncoding');
-
-  // Same, for the Bold/Oblique/BoldOblique standard-14 Helvetica variants,
-  // so that form fields can request a /Q-like Bold and/or Italic style via
-  // their own /DA string. All four share the same non-embedded approach.
-  lXRef := CreateGlobalXRef;
-  FAcroFormHelvBXRef := GlobalXRefCount - 1;
-  lFontDict := lXRef.Dict;
-  lFontDict.AddName('Type', 'Font');
-  lFontDict.AddName('Subtype', 'Type1');
-  lFontDict.AddName('BaseFont', 'Helvetica-Bold');
-  lFontDict.AddName('Encoding', 'WinAnsiEncoding');
-
-  lXRef := CreateGlobalXRef;
-  FAcroFormHelvIXRef := GlobalXRefCount - 1;
-  lFontDict := lXRef.Dict;
-  lFontDict.AddName('Type', 'Font');
-  lFontDict.AddName('Subtype', 'Type1');
-  lFontDict.AddName('BaseFont', 'Helvetica-Oblique');
-  lFontDict.AddName('Encoding', 'WinAnsiEncoding');
-
-  lXRef := CreateGlobalXRef;
-  FAcroFormHelvBIXRef := GlobalXRefCount - 1;
-  lFontDict := lXRef.Dict;
-  lFontDict.AddName('Type', 'Font');
-  lFontDict.AddName('Subtype', 'Type1');
-  lFontDict.AddName('BaseFont', 'Helvetica-BoldOblique');
-  lFontDict.AddName('Encoding', 'WinAnsiEncoding');
 
   lXRef := CreateGlobalXRef;
   FAcroFormXRef := GlobalXRefCount - 1;
@@ -7368,10 +7394,10 @@ begin
   lDict.AddElement('DR', lResDict);
   lFontsDict := CreateDictionary;
   lResDict.AddElement('Font', lFontsDict);
-  lFontsDict.AddReference('Helv', FAcroFormHelvXRef);
-  lFontsDict.AddReference('HelvB', FAcroFormHelvBXRef);
-  lFontsDict.AddReference('HelvI', FAcroFormHelvIXRef);
-  lFontsDict.AddReference('HelvBI', FAcroFormHelvBIXRef);
+  { Plain Helvetica ('Helv') is always present: it is the AcroForm default
+    (/DA above) and the font of combo boxes. The other standard-14 fonts are
+    added to /DR on demand by EnsureAcroFormFont. }
+  EnsureAcroFormFont(affHelvetica, False, False);
 
   lCatDict := GlobalXRefs[Catalogue].Dict;
   lCatDict.AddReference('AcroForm', FAcroFormXRef);
@@ -7379,24 +7405,45 @@ begin
   Result := FAcroFormXRef;
 end;
 
-function TPDFDocument.CreateFormFieldEntry(const APageNum, AnnotNum: integer): integer;
+function TPDFDocument.EnsureAcroFormFont(const AFamily: TPDFAcroFontFamily;
+  const ABold, AItalic: Boolean): String;
+const
+  // [family, bold, italic]
+  BaseNames: array[TPDFAcroFontFamily, Boolean, Boolean] of String = (
+    (('Helvetica', 'Helvetica-Oblique'), ('Helvetica-Bold', 'Helvetica-BoldOblique')),
+    (('Courier', 'Courier-Oblique'), ('Courier-Bold', 'Courier-BoldOblique')),
+    (('Times-Roman', 'Times-Italic'), ('Times-Bold', 'Times-BoldItalic')));
+  ResNames: array[TPDFAcroFontFamily, Boolean, Boolean] of String = (
+    (('Helv', 'HelvI'), ('HelvB', 'HelvBI')),
+    (('Cour', 'CourI'), ('CourB', 'CourBI')),
+    (('Times', 'TimesI'), ('TimesB', 'TimesBI')));
+var
+  lXRef: TPDFXRef;
+  lFontDict, lFontsDict: TPDFDictionary;
+begin
+  Result := ResNames[AFamily, ABold, AItalic];
+  if FAcroFormFontXRef[AFamily, ABold, AItalic] <> 0 then
+    Exit;
+  // Minimal, non-embedded standard-14 font: every conformant PDF viewer
+  // already knows the base-14 metrics, so no FontDescriptor/Widths/embedding
+  // is required here.
+  lXRef := CreateGlobalXRef;
+  FAcroFormFontXRef[AFamily, ABold, AItalic] := GlobalXRefCount - 1;
+  lFontDict := lXRef.Dict;
+  lFontDict.AddName('Type', 'Font');
+  lFontDict.AddName('Subtype', 'Type1');
+  lFontDict.AddName('BaseFont', BaseNames[AFamily, ABold, AItalic]);
+  lFontDict.AddName('Encoding', 'WinAnsiEncoding');
+  lFontsDict := (GlobalXRefs[FAcroFormXRef].Dict.ValueByName('DR') as TPDFDictionary)
+    .ValueByName('Font') as TPDFDictionary;
+  lFontsDict.AddReference(Result, FAcroFormFontXRef[AFamily, ABold, AItalic]);
+end;
 
-  // Picks the AcroForm/DR font resource name matching the requested style;
-  // the base font family stays Helvetica in all four cases.
-  function HelvResourceName(ABold, AItalic: Boolean): String;
-  begin
-    if ABold and AItalic then
-      Result := 'HelvBI'
-    else if ABold then
-      Result := 'HelvB'
-    else if AItalic then
-      Result := 'HelvI'
-    else
-      Result := 'Helv';
-  end;
+function TPDFDocument.CreateFormFieldEntry(const APageNum, AnnotNum: integer): integer;
 
 var
   lDict, lAcroFormDict: TPDFDictionary;
+  lFontRes: String;
   an: TPDFAnnot;
   ar, lOptsArr, lFieldsArr: TPDFArray;
   lXRef: TPDFXRef;
@@ -7405,6 +7452,9 @@ var
 begin
   an := Pages[APageNum].Annots[AnnotNum];
   EnsureAcroForm;
+  // must be done before the field's own xref is created: its object number is taken right after
+  if an.FKind = akWidgetText then
+    lFontRes := EnsureAcroFormFont(an.FFontFamily, an.FBold, an.FItalic);
 
   lXRef := CreateGlobalXRef;
   lDict := lXRef.Dict;
@@ -7437,11 +7487,11 @@ begin
       begin
         lDict.AddName('FT', 'Tx');
         lDict.AddString('V', an.FFieldValue);
-        lDict.AddString('DA', '/' + HelvResourceName(an.FBold, an.FItalic) + ' ' + an.FFieldFontSize.ToString + ' Tf 0 g');
+        lDict.AddString('DA', '/' + lFontRes + ' ' + an.FFieldFontSize.ToString + ' Tf 0 g');
         if an.FMaxLen > 0 then
           lDict.AddInteger('MaxLen', an.FMaxLen);
-        if an.FAlignment <> 0 then
-          lDict.AddInteger('Q', an.FAlignment);
+        if an.FAlignment <> atoLeft then
+          lDict.AddInteger('Q', Ord(an.FAlignment));
         // text-field flags (Table 229): bit13 Multiline = 1 shl 12
         if an.FMultiline then flags := flags or (1 shl 12);
       end;
@@ -7624,10 +7674,7 @@ procedure TPDFDocument.StartDocument;
 begin
   Reset;
   FAcroFormXRef := 0;
-  FAcroFormHelvXRef := 0;
-  FAcroFormHelvBXRef := 0;
-  FAcroFormHelvIXRef := 0;
-  FAcroFormHelvBIXRef := 0;
+  FillChar(FAcroFormFontXRef, SizeOf(FAcroFormFontXRef), 0);
   CreateRefTable;
   CreateTrailer;
   FCatalogue:=CreateCatalogEntry;
