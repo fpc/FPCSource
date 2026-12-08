@@ -109,6 +109,8 @@ type
     procedure RunTest49;
     procedure RunTest50;
     procedure TestGroups;
+    // Matches a digit class with fixed counts, alone and inside a repeated group.
+    procedure TestDigitClassCounts;
     {$IFDEF Unicode}
     {$IFDEF FastUniCodeData}
     procedure RunTest51unicode;
@@ -1192,6 +1194,14 @@ begin
     FreeAndNil(R);
   end;
 end;
+
+procedure TTestRegexpr.TestDigitClassCounts;
+
+begin
+  IsTrue('Repeated group', ExecRegExpr('^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$', '1f20d5ba-3618-432e-9ba6-f050dc12602d'));
+  IsTrue('Separate groups', ExecRegExpr('^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$', '1f20d5ba-3618-432e-9ba6-f050dc12602d'));
+end;
+
 
 procedure TTestRegexpr.TearDown;
 

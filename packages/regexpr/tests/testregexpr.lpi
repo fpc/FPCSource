@@ -33,7 +33,7 @@
         <PackageName Value="FCL"/>
       </Item1>
     </RequiredPackages>
-    <Units Count="3">
+    <Units Count="4">
       <Unit0>
         <Filename Value="testregexpr.pp"/>
         <IsPartOfProject Value="True"/>
@@ -46,6 +46,11 @@
         <Filename Value="tests.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit2>
+      <Unit3>
+        <Filename Value="tcregex.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TCRegex"/>
+      </Unit3>
     </Units>
   </ProjectOptions>
   <CompilerOptions>
