@@ -1,705 +1,468 @@
-program tczipper;
-{
-    This file is part of the Free Pascal packages.
-    Copyright (c) 2012-2014 by the Free Pascal Development Team
-    Created by Reinier Olislagers
+{ %norun }
+{ Tests for TZipper and TUnZipper of unit zipper }
+unit TCZipper;
 
-    Tests zip/unzip functionality provided by the FPC zipper.pp unit.
-    If passed a zip file name as first argument, it will try and decompress
-    and list the contents of the zip file.
+{$mode objfpc}{$H+}
 
-    See the file COPYING.FPC, included in this distribution,
-    for details about the license.
-
- **********************************************************************}
-{$mode objfpc}{$h+}
-
-//Define this if you want to inspect the generated zips etc
-{$define KEEPTESTFILES}
+interface
 
 uses
-  SysUtils, classes,
-  zipper, unzip, zdeflate, zinflate, zip, md5, zstream, nullstream;
+  SysUtils, Classes, fpcunit, testregistry, zipper, zstream, md5, nullstream;
 
 type
 
-  { TCallBackHandler }
+  { TTestZipper }
 
-  TCallBackHandler = class(TObject) //Callbacks used in zip/unzip processing
+  TTestZipper = class(TTestCase)
   private
-    FPerformChecks: boolean;
-    FOriginalContent: ansistring;
-    FShowContent: boolean;
-    FStreamResult: boolean;
-  public
-    property PerformChecks: boolean read FPerformChecks write FPerformChecks; //If false, do not perform any consistency checks
-    property OriginalContent: ansistring read FOriginalContent write FOriginalContent; //Zip entry uncompressed content used in TestZipEntries
-    property ShowContent: boolean read FShowContent write FShowContent; //Show contents of zip when extracting?
-    property StreamResult: boolean read FStreamResult; //For handler to report success/failure
-    procedure EndOfFile(Sender:TObject; const Ratio:double);
-    procedure StartOfFile(Sender:TObject; const AFileName:ansistring);
-    procedure DoCreateZipOutputStream(Sender: TObject; var AStream: TStream;
-      AItem: TFullZipFileEntry);
-    procedure DoDoneOutZipStream(Sender: TObject; var AStream: TStream;
-      AItem: TFullZipFileEntry); //Used to verify zip entry decompressed contents
-    constructor Create;
+    FTempDir: String;
+    FCheckContent: Boolean;
+    FExpectedContent: AnsiString;
+    FDoneStreams: Integer;
+    FUnZipper: TUnZipper;
+    FCurrentFile: String;
+    function TempFile(const aPrefix: String): String;
+    procedure DoStartFile(Sender: TObject; const aFileName: AnsiString);
+    procedure DoEndFile(Sender: TObject; const aRatio: Double);
+    procedure DoCreateStream(Sender: TObject; var aStream: TStream; aItem: TFullZipFileEntry);
+    procedure DoDoneStream(Sender: TObject; var aStream: TStream; aItem: TFullZipFileEntry);
+    procedure DoTerminateStartFile(Sender: TObject; const aFileName: AnsiString);
+    procedure DoTerminateProgress(Sender: TObject; const aPct: Double);
+    procedure CheckSmallStream(aLevel: TCompressionLevel);
+    procedure CheckZipEntries(aCount: Integer; aEmpty: Boolean);
+    procedure WriteBackslashZip(const aZipFile: String; aOS: Byte);
+    function ExaminedName(const aZipFile: String; aConvert: Boolean): String;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    // Zips two files, unzips them and compares their MD5 hashes.
+    procedure TestCompressDecompress;
+    // Zips a small stream with default compression; the entry is not larger than the stream.
+    procedure TestSmallStreamDefault;
+    // Stores a small stream without compression; the entry is not larger than the stream.
+    procedure TestSmallStreamStored;
+    // Zips and unzips two entries and checks their content.
+    procedure TestTwoEntries;
+    // Zips and unzips ten empty entries.
+    procedure TestTenEmptyEntries;
+    // Zips and unzips 65537 empty entries, which needs the zip64 format.
+    procedure TestZip64EntryCount;
+    // Saves a zip to a second file name with SaveToFile.
+    procedure TestSaveToFile;
+    // Zips and examines an entry with a 259-character name.
+    procedure TestLongFileName;
+    // Zips an entry whose name has a backslash.
+    procedure TestBackslashInName;
+    // Zips a file added by disk name only; the archive name uses /.
+    procedure TestDiskFileSeparator;
+    // Reads entries with a backslash in their name, made on a FAT and on a Unix host.
+    procedure TestConvertBackslashes;
+    // Terminates extraction in the middle of a large entry.
+    procedure TestTerminate;
   end;
 
-procedure TCallBackHandler.EndOfFile(Sender: TObject; const Ratio: double);
-begin
-  writeln('End of file handler hit; compression ratio: '+floattostr(ratio));
-  if (FPerformChecks) and (Ratio<0) then
-  begin
-    writeln('Found compression ratio '+floattostr(Ratio)+', which should never be lower than 0.');
-    halt(1);
-  end;
-end;
+implementation
 
-procedure TCallBackHandler.StartOfFile(Sender: TObject; const AFileName: ansistring);
-begin
-  writeln('Start of file handler hit; filename: '+AFileName);
-  if (FPerformChecks) and (AFileName='') then
-  begin
-    writeln('Archive filename should not be empty.');
-    halt(1);
-  end;
-end;
+// Delete aDir with all files and directories in it
+procedure DeleteTree(const aDir: String);
 
-procedure TCallBackHandler.DoCreateZipOutputStream(Sender: TObject; var AStream: TStream;
-  AItem: TFullZipFileEntry);
-begin
-  AStream:=TMemoryStream.Create;
-end;
-
-procedure TCallBackHandler.DoDoneOutZipStream(Sender: TObject; var AStream: TStream;
-  AItem: TFullZipFileEntry);
 var
-  DecompressedContent: ansistring;
+  lInfo: TSearchRec;
+  lPath: String;
+
 begin
-  //writeln('At end of '+AItem.ArchiveFileName);
-  AStream.Position:=0;
-  SetLength(DecompressedContent,Astream.Size);
-  if AStream.Size>0 then
-    (AStream as TMemoryStream).Read(DecompressedContent[1], AStream.Size);
-  if (FPerformChecks) and (DecompressedContent<>OriginalContent) then
-  begin
-    FStreamResult:=false;
-    writeln('TestZipEntries failed: found entry '+AItem.ArchiveFileName+
-      ' has value ');
-    writeln('*'+DecompressedContent+'*');
-    writeln('expected ');
-    writeln('*'+OriginalContent+'*');
-  end;
-  if (FPerformChecks=false) and (ShowContent=true) then
-  begin
-    //display only
-    writeln('TestZipEntries info: found entry '+AItem.ArchiveFileName+
-      ' has value ');
-    writeln('*'+DecompressedContent+'*');
-  end;
-  Astream.Free;
-end;
-
-constructor TCallBackHandler.Create;
-begin
-  FOriginalContent:='A'; //nice short demo content
-  FStreamResult:=true;
-  FPerformChecks:=true; //perform verification by default
-  FShowContent:=true;
-end;
-
-
-function CompareCompressDecompress: boolean;
-var
-  CallBackHandler: TCallBackHandler;
-  CompressedFile: ansistring;
-  FileContents: TStringList;
-  UncompressedFile1: ansistring;
-  UncompressedFile1Hash: ansistring;
-  UncompressedFile2: ansistring;
-  UncompressedFile2Hash: ansistring;
-  OurZipper: TZipper;
-  UnZipper: TUnZipper;
-begin
-  result:=true;
-
-  FileContents:=TStringList.Create;
-  OurZipper:=TZipper.Create;
-  UnZipper:=TUnZipper.Create;
-  CallBackHandler:=TCallBackHandler.Create;
-  try
-    // Set up uncompressed files
-    FileContents.Add('This is an uncompressed file.');
-    FileContents.Add('And another line.');
-    UncompressedFile1:=SysUtils.GetTempFileName('', 'UN1');
-    FileContents.SaveToFile(UncompressedFile1);
-    FileContents.Clear;
-    FileContents.Add('Have you looked into using fpcup today?');
-    FileContents.Add('It works nicely with fpc and goes well with a fruity red wine, too.');
-    // Second GetTempFileName call needs to be done after saving first file because
-    // GetTempFileName checks for existing file names and may give the *same* file name
-    // if called before
-    UncompressedFile2:=SysUtils.GetTempFileName('', 'UN2');
-    FileContents.SaveToFile(UncompressedFile2);
-    // Remember their content, so we can compare later.
-    UncompressedFile1Hash:=MD5Print(MD5File(UncompressedFile1, MDDefBufSize));
-    UncompressedFile2Hash:=MD5Print(MD5File(UncompressedFile2, MDDefBufSize));
-
-    // Test zip functionality.
-    CompressedFile:=SysUtils.GetTempFileName('', 'CC');
-    OurZipper.FileName:=CompressedFile;
-    // Add the files only with their filenames, we don't want to create
-    // subdirectories:
-    OurZipper.Entries.AddFileEntry(UncompressedFile1,ExtractFileName(UncompressedFile1));
-    OurZipper.Entries.AddFileEntry(UncompressedFile2,ExtractFileName(UncompressedFile2));
-    OurZipper.OnStartFile:=@CallBackHandler.StartOfFile;
-    OurZipper.OnEndFile:=@CallBackHandler.EndOfFile;
-    OurZipper.ZipAllFiles;
-    if not FileExists(CompressedFile) then
-    begin
-      writeln('Zip file was not created.');
-      exit(false);
-    end;
-
-    // Delete original files
-    {$IFNDEF KEEPTESTFILES}
-    DeleteFile(UncompressedFile1);
-    DeleteFile(UncompressedFile2);
-    {$ENDIF}
-
-    // Now unzip
-    Unzipper.FileName:=CompressedFile;
-    Unzipper.OutputPath:=ExtractFilePath(UncompressedFile1);
-    UnZipper.OnStartFile:=@CallBackHandler.StartOfFile;
-    UnZipper.OnEndFile:=@CallBackHandler.EndOfFile;
-    Unzipper.Examine;
-    Unzipper.UnZipAllFiles;
-
-    // Now we should have the uncompressed files again
-    if (not FileExists(UncompressedFile1)) or
-      (not FileExists(UncompressedFile2)) then
-    begin
-      writeln('Unzip failed: could not find decompressed files.');
-      exit(false);
-    end;
-
-    // Compare hashes
-    if
-      (UncompressedFile1Hash<>MD5Print(MD5File(UncompressedFile1, MDDefBufSize)))
-      or
-      (UncompressedFile2Hash<>MD5Print(MD5File(UncompressedFile2, MDDefBufSize)))
-    then
-    begin
-      writeln('Unzip failed: uncompressed files are not the same as the originals.');
-      exit(false);
-    end;
-
-  finally
-    FileContents.Free;
-    CallBackHandler.Free;
-    OurZipper.Free;
-    UnZipper.Free;
-    {$IFNDEF KEEPTESTFILES}
+  lPath:=IncludeTrailingPathDelimiter(aDir);
+  if FindFirst(lPath+AllFilesMask,faAnyFile,lInfo)=0 then
     try
-      if FileExists(CompressedFile) then DeleteFile(CompressedFile);
-      if FileExists(UncompressedFile1) then DeleteFile(UncompressedFile1);
-      if FileExists(UncompressedFile2) then DeleteFile(UncompressedFile2);
+      repeat
+        if (lInfo.Name='.') or (lInfo.Name='..') then
+          Continue;
+        if (lInfo.Attr and faDirectory)<>0 then
+          DeleteTree(lPath+lInfo.Name)
+        else
+          DeleteFile(lPath+lInfo.Name);
+      until FindNext(lInfo)<>0;
     finally
-      // Ignore errors: OS should eventually clean out temp files anyway
+      FindClose(lInfo);
     end;
-    {$ENDIF}
+  RemoveDir(aDir);
+end;
+
+
+procedure TTestZipper.SetUp;
+
+begin
+  FTempDir:=IncludeTrailingPathDelimiter(GetTempDir(False))+'tczipper'+IntToStr(GetProcessID);
+  DeleteTree(FTempDir);
+  ForceDirectories(FTempDir);
+  FTempDir:=IncludeTrailingPathDelimiter(FTempDir);
+  FCheckContent:=False;
+  FExpectedContent:='';
+  FDoneStreams:=0;
+  FUnZipper:=nil;
+  FCurrentFile:='';
+end;
+
+
+procedure TTestZipper.TearDown;
+
+begin
+  DeleteTree(FTempDir);
+end;
+
+
+function TTestZipper.TempFile(const aPrefix: String): String;
+
+begin
+  Result:=GetTempFileName(FTempDir,aPrefix);
+end;
+
+
+procedure TTestZipper.DoStartFile(Sender: TObject; const aFileName: AnsiString);
+
+begin
+  AssertTrue('File name in start of file handler',aFileName<>'');
+end;
+
+
+procedure TTestZipper.DoEndFile(Sender: TObject; const aRatio: Double);
+
+begin
+  AssertTrue('Compression ratio is not negative',aRatio>=0);
+end;
+
+
+procedure TTestZipper.DoCreateStream(Sender: TObject; var aStream: TStream; aItem: TFullZipFileEntry);
+
+begin
+  aStream:=TMemoryStream.Create;
+end;
+
+
+procedure TTestZipper.DoDoneStream(Sender: TObject; var aStream: TStream; aItem: TFullZipFileEntry);
+
+var
+  lContent: AnsiString;
+
+begin
+  lContent:='';
+  SetLength(lContent,aStream.Size);
+  aStream.Position:=0;
+  if aStream.Size>0 then
+    aStream.ReadBuffer(lContent[1],aStream.Size);
+  FreeAndNil(aStream);
+  Inc(FDoneStreams);
+  if FCheckContent then
+    AssertEquals('Content of entry '+aItem.ArchiveFileName,FExpectedContent,lContent);
+end;
+
+
+procedure TTestZipper.DoTerminateStartFile(Sender: TObject; const aFileName: AnsiString);
+
+begin
+  FCurrentFile:=ExtractFileName(aFileName);
+end;
+
+
+procedure TTestZipper.DoTerminateProgress(Sender: TObject; const aPct: Double);
+
+begin
+  if FCurrentFile='big.bin' then
+    FUnZipper.Terminate;
+end;
+
+
+procedure TTestZipper.TestCompressDecompress;
+
+var
+  lContent: TStringList;
+  lFile1, lFile2, lHash1, lHash2, lZipFile: String;
+  lZipper: TZipper;
+  lUnZipper: TUnZipper;
+
+begin
+  lContent:=TStringList.Create;
+  try
+    lContent.Add('This is an uncompressed file.');
+    lContent.Add('And another line.');
+    lFile1:=TempFile('UN1');
+    lContent.SaveToFile(lFile1);
+    lContent.Clear;
+    lContent.Add('Have you looked into using fpcup today?');
+    lContent.Add('It works nicely with fpc and goes well with a fruity red wine, too.');
+    lFile2:=TempFile('UN2');
+    lContent.SaveToFile(lFile2);
+  finally
+    lContent.Free;
+  end;
+  lHash1:=MD5Print(MD5File(lFile1,MDDefBufSize));
+  lHash2:=MD5Print(MD5File(lFile2,MDDefBufSize));
+  lZipFile:=TempFile('CC');
+  lZipper:=TZipper.Create;
+  try
+    lZipper.FileName:=lZipFile;
+    lZipper.Entries.AddFileEntry(lFile1,ExtractFileName(lFile1));
+    lZipper.Entries.AddFileEntry(lFile2,ExtractFileName(lFile2));
+    lZipper.OnStartFile:=@DoStartFile;
+    lZipper.OnEndFile:=@DoEndFile;
+    lZipper.ZipAllFiles;
+  finally
+    lZipper.Free;
+  end;
+  AssertTrue('Zip file created',FileExists(lZipFile));
+  DeleteFile(lFile1);
+  DeleteFile(lFile2);
+  lUnZipper:=TUnZipper.Create;
+  try
+    lUnZipper.FileName:=lZipFile;
+    lUnZipper.OutputPath:=FTempDir;
+    lUnZipper.OnStartFile:=@DoStartFile;
+    lUnZipper.OnEndFile:=@DoEndFile;
+    lUnZipper.Examine;
+    lUnZipper.UnZipAllFiles;
+  finally
+    lUnZipper.Free;
+  end;
+  AssertTrue('First file extracted',FileExists(lFile1));
+  AssertTrue('Second file extracted',FileExists(lFile2));
+  AssertEquals('First file hash',lHash1,MD5Print(MD5File(lFile1,MDDefBufSize)));
+  AssertEquals('Second file hash',lHash2,MD5Print(MD5File(lFile2,MDDefBufSize)));
+end;
+
+
+procedure TTestZipper.CheckSmallStream(aLevel: TCompressionLevel);
+
+var
+  lZipper: TZipper;
+  lEntry: TZipFileEntry;
+  lStream: TStringStream;
+
+begin
+  lStream:=TStringStream.Create('abcd');
+  lZipper:=TZipper.Create;
+  try
+    lZipper.FileName:=TempFile('CS');
+    lEntry:=lZipper.Entries.AddFileEntry(lStream,'Entry');
+    lEntry.CompressionLevel:=aLevel;
+    lZipper.ZipAllFiles;
+    AssertTrue('Entry size '+IntToStr(lZipper.Entries[0].Size)+' is not larger than the stream size '+IntToStr(lEntry.Size),
+      lZipper.Entries[0].Size<=lEntry.Size);
+  finally
+    lZipper.Free;
+    lStream.Free;
   end;
 end;
 
-function CompressSmallStreams: boolean;
-// Compresses some small streams using default compression and
-// no compression (storage)
-// Just storing is the best option; compression will enlarge the zip.
-// Test verifies that the entries in the zip are not bigger than
-// the originals.
-var
-  DestFile: ansistring;
-  z: TZipper;
-  zfe: TZipFileEntry;
-  s: ansistring = 'abcd';
-  DefaultStream, StoreStream: TStringStream;
+
+procedure TTestZipper.TestSmallStreamDefault;
+
 begin
-  result:=true;
-  DestFile:=SysUtils.GetTempFileName('', 'CS1');
-  z:=TZipper.Create;
-  z.FileName:=DestFile;
-  try
-    DefaultStream:=TStringStream.Create(s);
-    StoreStream:=TStringStream.Create(s);
-
-    //DefaultStream - compression  level = Default
-    zfe:=z.Entries.AddFileEntry(DefaultStream, 'Compressed');
-    z.ZipAllFiles;
-
-    if (z.Entries[0].Size>zfe.Size) then
-    begin
-      result:=false;
-      writeln('Small stream test default compression failed: compressed size '+
-        inttostr(z.Entries[0].Size) + ' > original size '+inttostr(zfe.Size));
-      exit;
-    end;
-
-  finally
-    DefaultStream.Free;
-    StoreStream.Free;
-    z.Free;
-  end;
-
-  {$IFNDEF KEEPTESTFILES}
-  try
-    DeleteFile(DestFile);
-  except
-    // ignore mess
-  end;
-  {$ENDIF}
-  DestFile:=SysUtils.GetTempFileName('', 'CS2');
-  z:=TZipper.Create;
-  z.FileName:=DestFile;
-  try
-    DefaultStream:=TStringStream.Create(s);
-    StoreStream:=TStringStream.Create(s);
-
-    //StoreStream - compression  level = Store
-    zfe:=z.Entries.AddFileEntry(StoreStream, 'Uncompressed');
-    zfe.CompressionLevel:=clnone;
-    z.ZipAllFiles;
-
-    if (z.Entries[0].Size>zfe.Size) then
-    begin
-      result:=false;
-      writeln('Small stream test uncompressed failed: compressed size '+
-        inttostr(z.Entries[0].Size) + ' > original size '+inttostr(zfe.Size));
-      exit;
-    end;
-  finally
-    DefaultStream.Free;
-    StoreStream.Free;
-    z.Free;
-  end;
-
-  {$IFNDEF KEEPTESTFILES}
-  try
-    DeleteFile(DestFile);
-  except
-    // ignore mess
-  end;
-  {$ENDIF}
-
-  //The result can be checked with the command (on Linux):
-  //unzip -v <DestFile>
-  //The column Size Shows that compressed files are bigger than source files
+  CheckSmallStream(cldefault);
 end;
 
-function ShowZipFile(ZipFile: ansistring): boolean;
-// Reads zip file and lists entries
-var
-  CallBackHandler: TCallBackHandler;
-  i: integer;
-  UnZipper: TUnZipper;
-  UnzipArchiveFiles: TStringList;
-begin
-  result:=true;
-  UnZipper:=TUnZipper.Create;
-  CallBackHandler:=TCallBackHandler.Create;
-  UnzipArchiveFiles:=TStringList.Create;
-  try
-    CallBackHandler.PerformChecks:=false; //only display output
-    UnZipper.FileName:=ZipFile;
-    Unzipper.Examine;
-    writeln('ShowZipFile: zip file has '+inttostr(UnZipper.Entries.Count)+' entries');
 
-    i:=0;
-    Unzipper.OnCreateStream:=@CallBackHandler.DoCreateZipOutputStream;
-    Unzipper.OnDoneStream:=@CallBackHandler.DoDoneOutZipStream;
-    while i<Unzipper.Entries.Count do
-    begin
-      if CallBackHandler.StreamResult then
+procedure TTestZipper.TestSmallStreamStored;
+
+begin
+  CheckSmallStream(clnone);
+end;
+
+
+procedure TTestZipper.CheckZipEntries(aCount: Integer; aEmpty: Boolean);
+
+var
+  lZipFile: String;
+  lZipper: TZipper;
+  lUnZipper: TUnZipper;
+  lStreams: TFPList;
+  lI: Integer;
+
+begin
+  if aEmpty then
+    FExpectedContent:=''
+  else
+    FExpectedContent:='A';
+  FCheckContent:=True;
+  lZipFile:=TempFile('E'+IntToStr(aCount)+'_');
+  lStreams:=TFPList.Create;
+  lZipper:=TZipper.Create;
+  try
+    lZipper.FileName:=lZipFile;
+    for lI:=1 to aCount do
       begin
-        UnzipArchiveFiles.Clear;
-        UnzipArchiveFiles.Add(Unzipper.Entries[i].ArchiveFileName);
-        Unzipper.UnZipFiles(UnzipArchiveFiles);
-        // This will kick off the DoCreateOutZipStream/DoDoneOutZipStream handlers
-        inc(i);
-      end
+      if aEmpty then
+        lStreams.Add(TNullStream.Create)
       else
-      begin
-        break; // Handler has reported error; stop loop
+        lStreams.Add(TStringStream.Create(FExpectedContent));
+      lZipper.Entries.AddFileEntry(TStream(lStreams[lI-1]),IntToStr(lI));
       end;
-    end;
+    lZipper.ZipAllFiles;
   finally
-    Unzipper.Free;
-    CallBackHandler.Free;
-    UnzipArchiveFiles.Free;
+    lZipper.Free;
+    for lI:=0 to lStreams.Count-1 do
+      TObject(lStreams[lI]).Free;
+    lStreams.Free;
   end;
+  lUnZipper:=TUnZipper.Create;
+  try
+    lUnZipper.FileName:=lZipFile;
+    lUnZipper.OnCreateStream:=@DoCreateStream;
+    lUnZipper.OnDoneStream:=@DoDoneStream;
+    lUnZipper.Examine;
+    AssertEquals('Entry count',aCount,lUnZipper.Entries.Count);
+    lUnZipper.UnZipAllFiles;
+  finally
+    lUnZipper.Free;
+  end;
+  AssertEquals('Entries extracted',aCount,FDoneStreams);
 end;
 
-function TestZipEntries(Entries: qword): boolean;
-// Adds Entries amount of zip file entries and reads them
-// Starting from 65535 entries, the zip needs to be in zip64 format
-var
-  CallBackHandler: TCallBackHandler;
-  DestFile: ansistring;
-  i: qword;
-  j: integer;
-  OriginalContent: ansistring = 'A'; //Uncompressed content for zip file entry
-  ContentStreams: TFPList;
-  ContentStream: TStringStream;
-  UnZipper: TUnZipper;
-  UnzipArchiveFiles: TStringList;
-  Zipper: TZipper;
+
+procedure TTestZipper.TestTwoEntries;
+
 begin
-  result:=true;
-  DestFile:=SysUtils.GetTempFileName('', 'E'+inttostr(Entries)+'_');
-  Zipper:=TZipper.Create;
-  Zipper.FileName:=DestFile;
-  ContentStreams:=TFPList.Create;
-  try
-    i:=0;
-    while i<Entries do
-    begin
-      ContentStream:=TStringStream.Create(OriginalContent);
-      ContentStreams.Add(ContentStream);
-      // Start filenames at 1
-      Zipper.Entries.AddFileEntry(TStringStream(ContentStreams.Items[i]), format('%U',[i+1]));
-      inc(i);
-    end;
-    Zipper.ZipAllFiles;
-  finally
-    for j:=0 to ContentStreams.Count-1 do
-      TObject(ContentStreams[j]).Free;
-    ContentStreams.Free;
-    Zipper.Free;
-  end;
-
-  UnZipper:=TUnZipper.Create;
-  CallBackHandler:=TCallBackHandler.Create;
-  UnzipArchiveFiles:=TStringList.Create;
-  try
-    CallBackHandler.OriginalContent:=OriginalContent;
-    UnZipper.FileName:=DestFile;
-    Unzipper.Examine;
-    if (UnZipper.Entries.Count<>Entries) then
-    begin
-      result:=false;
-      writeln('TestZipEntries failed: found '+
-        inttostr(UnZipper.Entries.Count) + ' entries; expected '+inttostr(Entries));
-      exit;
-    end;
-    i:=0;
-    Unzipper.OnCreateStream:=@CallBackHandler.DoCreateZipOutputStream;
-    Unzipper.OnDoneStream:=@CallBackHandler.DoDoneOutZipStream;
-    while i<Entries do
-    begin
-      if CallBackHandler.StreamResult then
-      begin
-        UnzipArchiveFiles.Clear;
-        UnzipArchiveFiles.Add(Unzipper.Entries[i].ArchiveFileName);
-        Unzipper.UnZipFiles(UnzipArchiveFiles);
-        // This will kick off the DoCreateOutZipStream/DoDoneOutZipStream handlers
-        inc(i);
-      end
-      else
-      begin
-        break; // Handler has reported error; stop loop
-      end;
-    end;
-  finally
-    Unzipper.Free;
-    CallBackHandler.Free;
-    UnzipArchiveFiles.Free;
-  end;
-
-  {$IFNDEF KEEPTESTFILES}
-  try
-    DeleteFile(DestFile);
-  except
-    // ignore mess
-  end;
-  {$ENDIF}
+  CheckZipEntries(2,False);
 end;
 
-function TestEmptyZipEntries(Entries: qword): boolean;
-// Same as TestZipEntries, except uses empty data:
-// useful for testing large number of files
-var
-  CallBackHandler: TCallBackHandler;
-  DestFile: ansistring;
-  i: qword;
-  j: integer;
-  ContentStreams: TFPList;
-  ContentStream: TNullStream;
-  UnZipper: TUnZipper;
-  UnzipArchiveFiles: TStringList;
-  Zipper: TZipper;
+
+procedure TTestZipper.TestTenEmptyEntries;
+
 begin
-  result:=true;
-  DestFile:=SysUtils.GetTempFileName('', 'EZ'+inttostr(Entries)+'_');
-  Zipper:=TZipper.Create;
-  Zipper.FileName:=DestFile;
-  ContentStreams:=TFPList.Create;
-  try
-    i:=0;
-    while i<Entries do
-    begin
-      ContentStream:=TNullStream.Create;
-      ContentStreams.Add(ContentStream);
-      // Start filenames at 1
-      Zipper.Entries.AddFileEntry(TStringStream(ContentStreams.Items[i]), format('%U',[i+1]));
-      if (i mod 100)=0 then
-        write(i,' ');
-      inc(i);
-    end;
-    Writeln;
-    Zipper.ZipAllFiles;
-  finally
-    for j:=0 to ContentStreams.Count-1 do
-      TObject(ContentStreams[j]).Free;
-    ContentStreams.Free;
-    Zipper.Free;
-  end;
-
-  UnZipper:=TUnZipper.Create;
-  UnzipArchiveFiles:=TStringList.Create;
-  CallBackHandler:=TCallBackHandler.Create;
-  try
-    // Use callbacks to dump zip output into the bit bucket
-    CallBackHandler.PerformChecks:=false;
-    CallBackHandler.ShowContent:=false;
-    Unzipper.OnCreateStream:=@CallBackHandler.DoCreateZipOutputStream;
-    Unzipper.OnDoneStream:=@CallBackHandler.DoDoneOutZipStream;
-    UnZipper.FileName:=DestFile;
-    Unzipper.Examine;
-    if (UnZipper.Entries.Count<>Entries) then
-    begin
-      result:=false;
-      writeln('TestEmptyZipEntries failed: found '+
-        inttostr(UnZipper.Entries.Count) + ' entries; expected '+inttostr(Entries));
-      exit;
-    end;
-    i:=0;
-    while i<Entries do
-    begin
-      UnzipArchiveFiles.Clear;
-      UnzipArchiveFiles.Add(Unzipper.Entries[i].ArchiveFileName);
-      Unzipper.UnZipFiles(UnzipArchiveFiles);
-      if (i mod 100)=0 then
-        write(i,' ');
-      inc(i);
-    end;
-    writeln();
-  finally
-    CallBackHandler.Free;
-    Unzipper.Free;
-    UnzipArchiveFiles.Free;
-  end;
-
-  {$IFNDEF KEEPTESTFILES}
-  try
-    DeleteFile(DestFile);
-  except
-    // ignore mess
-  end;
-  {$ENDIF}
+  CheckZipEntries(10,True);
 end;
 
-function SaveToFileTest: boolean;
-var
-  NewFileName: ansistring;
-  OldFileName: ansistring;
-  z: TZipper;
-  zfe: TZipFileEntry;
-  s: ansistring = 'abcd';
-  DefaultStream: TStringStream;
+
+procedure TTestZipper.TestZip64EntryCount;
+
 begin
-  result:=true;
-  OldFileName:=SysUtils.GetTempFileName('', 'OLD');
-  NewFileName:=SysUtils.GetTempFileName('', 'NEW');
-  z:=TZipper.Create;
-  z.FileName:=OldFileName;
-  try
-    DefaultStream:=TStringStream.Create(s);
-    zfe:=z.Entries.AddFileEntry(DefaultStream, 'Compressed');
-    z.ZipAllFiles; //saves to OldFileName
-    DeleteFile(NewFileName); //delete if present
-    z.SaveToFile(NewFileName); //should save to newfilename
-    if not(FileExists(NewFileName)) then
-    begin
-      writeln('Failure: file '+NewFileName+' does not exist.');
-      result:=false;
-    end
-    else
-    begin
-      result:=true;
-    end;
-  finally
-    DefaultStream.Free;
-    z.Free;
-  end;
-
-  {$IFNDEF KEEPTESTFILES}
-  try
-    DeleteFile(DestFile);
-  except
-    // ignore mess
-  end;
-  {$ENDIF}
+  CheckZipEntries(65537,True);
 end;
 
 
+procedure TTestZipper.TestSaveToFile;
 
-function TestLargeFileName: boolean;
-// Zips/unzips 259-character filename
 var
-  ArchiveFile: ansistring;
-  DestFile: ansistring;
-  s: ansistring = 'a';
-  DefaultStream: TStringStream;
-  UnZipper: TUnZipper;
-  Zipper: TZipper;
+  lZipper: TZipper;
+  lStream: TStringStream;
+  lNewFile: String;
+
 begin
-  result:=true;
-  ArchiveFile:=StringOfChar('A',259);
-  DestFile:=SysUtils.GetTempFileName('', 'TL');
-  Zipper:=TZipper.Create;
-  Zipper.FileName:=DestFile;
+  lNewFile:=TempFile('NEW');
+  DeleteFile(lNewFile);
+  lStream:=TStringStream.Create('abcd');
+  lZipper:=TZipper.Create;
   try
-    DefaultStream:=TStringStream.Create(s);
-    Zipper.Entries.AddFileEntry(DefaultStream, ArchiveFile);
-    Zipper.ZipAllFiles;
+    lZipper.FileName:=TempFile('OLD');
+    lZipper.Entries.AddFileEntry(lStream,'Compressed');
+    lZipper.ZipAllFiles;
+    lZipper.SaveToFile(lNewFile);
   finally
-    DefaultStream.Free;
-    Zipper.Free;
+    lZipper.Free;
+    lStream.Free;
   end;
-
-  UnZipper:=TUnZipper.Create;
-  try
-    UnZipper.FileName:=DestFile;
-    Unzipper.Examine;
-    if (Unzipper.Entries[0].ArchiveFileName<>ArchiveFile) then
-    begin
-      result:=false;
-      writeln('TestLargeFileName failed: found filename length '+
-        inttostr(Length(Unzipper.Entries[0].ArchiveFileName)));
-      writeln('*'+Unzipper.Entries[0].ArchiveFileName + '*');
-      writeln('Expected length '+inttostr(Length(ArchiveFile)));
-      writeln('*'+ArchiveFile+'*');
-      exit;
-    end;
-  finally
-    Unzipper.Free;
-  end;
-
-  {$IFNDEF KEEPTESTFILES}
-  try
-    DeleteFile(DestFile);
-  except
-    // ignore mess
-  end;
-  {$ENDIF}
+  AssertTrue('File saved under the new name',FileExists(lNewFile));
 end;
 
-function TestWindowsPath: boolean;
-// Zips filename in a subdirectory with a \ used as separator
-// Zip standard requires using /
-// On Linux, \ should be seen as a regular part of the filename
+
+procedure TTestZipper.TestLongFileName;
+
 var
-  FileWithBackslash: ansistring;
-  DestFile: ansistring;
-  s: ansistring = 'a';
-  DefaultStream: TStringStream;
-  UnZipper: TUnZipper;
-  Zipper: TZipper;
+  lName, lZipFile: String;
+  lZipper: TZipper;
+  lUnZipper: TUnZipper;
+  lStream: TStringStream;
+
 begin
-  result:=true;
-  FileWithBackslash:='test\afile.txt'; //on Windows, zip should handle this and internally replace \ with /
-  // On *nix, this should just be a long file
-  DestFile:=SysUtils.GetTempFileName('', 'TW');
-  Zipper:=TZipper.Create;
-  Zipper.FileName:=DestFile;
+  lName:=StringOfChar('A',259);
+  lZipFile:=TempFile('TL');
+  lStream:=TStringStream.Create('a');
+  lZipper:=TZipper.Create;
   try
-    DefaultStream:=TStringStream.Create(s);
-    Zipper.Entries.AddFileEntry(DefaultStream, FileWithBackslash);
-    Zipper.ZipAllFiles;
+    lZipper.FileName:=lZipFile;
+    lZipper.Entries.AddFileEntry(lStream,lName);
+    lZipper.ZipAllFiles;
   finally
-    DefaultStream.Free;
-    Zipper.Free;
+    lZipper.Free;
+    lStream.Free;
   end;
-
-  UnZipper:=TUnZipper.Create;
+  lUnZipper:=TUnZipper.Create;
   try
-    UnZipper.FileName:=DestFile;
-    Unzipper.Examine;
-    {$ifdef mswindows}
-    if (pos('\',Unzipper.Entries[0].ArchiveFileName)>0) then
-    begin
-      result:=false;
-      writeln('Failed: found \ in archive filename; expected /:');
-      writeln('*'+Unzipper.Entries[0].ArchiveFileName+'*');
-      exit;
-    end;
-    {$else}
-    if (pos('\',Unzipper.Entries[0].ArchiveFileName)<=0) then
-    begin
-      result:=false;
-      writeln('Failed: did not find / in archive filename:');
-      writeln('*'+Unzipper.Entries[0].ArchiveFileName+'*');
-      exit;
-    end;
-    {$endif}
+    lUnZipper.FileName:=lZipFile;
+    lUnZipper.Examine;
+    AssertEquals('Archive file name',lName,lUnZipper.Entries[0].ArchiveFileName);
   finally
-    Unzipper.Free;
+    lUnZipper.Free;
   end;
-
-  {$IFNDEF KEEPTESTFILES}
-  try
-    DeleteFile(DestFile);
-  except
-    // ignore mess
-  end;
-  {$ENDIF}
 end;
 
 
-function TestDiskFileSeparator: boolean;
-// Zips a file in a subdirectory added by disk file name only; the archive name must use /
+procedure TTestZipper.TestBackslashInName;
+
 var
-  lTempDir, lOldDir, lDiskName, lZipFile: ansistring;
+  lZipFile: String;
+  lZipper: TZipper;
+  lUnZipper: TUnZipper;
+  lStream: TStringStream;
+
+begin
+  lZipFile:=TempFile('TW');
+  lStream:=TStringStream.Create('a');
+  lZipper:=TZipper.Create;
+  try
+    lZipper.FileName:=lZipFile;
+    lZipper.Entries.AddFileEntry(lStream,'test\afile.txt');
+    lZipper.ZipAllFiles;
+  finally
+    lZipper.Free;
+    lStream.Free;
+  end;
+  lUnZipper:=TUnZipper.Create;
+  try
+    lUnZipper.FileName:=lZipFile;
+    lUnZipper.Examine;
+{$IFDEF MSWINDOWS}
+    AssertEquals('Backslash is stored as /','test/afile.txt',lUnZipper.Entries[0].ArchiveFileName);
+{$ELSE}
+    AssertEquals('Backslash is part of the name','test\afile.txt',lUnZipper.Entries[0].ArchiveFileName);
+{$ENDIF}
+  finally
+    lUnZipper.Free;
+  end;
+end;
+
+
+procedure TTestZipper.TestDiskFileSeparator;
+
+var
+  lOldDir, lDiskName, lZipFile: String;
   lFile: TStringList;
   lEntry: TZipFileEntry;
   lZipper: TZipper;
   lUnZipper: TUnZipper;
+
 begin
-  result:=true;
   lDiskName:='subdir'+DirectorySeparator+'a.txt';
   lZipper:=TZipper.Create;
   try
     lEntry:=lZipper.Entries.Add as TZipFileEntry;
     lEntry.DiskFileName:=lDiskName;
-    if lEntry.ArchiveFileName<>'subdir/a.txt' then
-    begin
-      result:=false;
-      writeln('Failed: archive name of an entry with only a disk name is *'+lEntry.ArchiveFileName+
-        '*, expected *subdir/a.txt*');
-      exit;
-    end;
+    AssertEquals('Archive name of an entry with only a disk name','subdir/a.txt',lEntry.ArchiveFileName);
   finally
     lZipper.Free;
   end;
-
-  lTempDir:=IncludeTrailingPathDelimiter(GetTempDir(false))+'tczipper'+IntToStr(GetProcessID);
-  ForceDirectories(lTempDir+DirectorySeparator+'subdir');
-  lZipFile:=lTempDir+DirectorySeparator+'test.zip';
-  lOldDir:=GetCurrentDir;
+  ForceDirectories(FTempDir+'subdir');
+  lZipFile:=FTempDir+'test.zip';
   lFile:=TStringList.Create;
   try
     lFile.Add('a');
-    lFile.SaveToFile(lTempDir+DirectorySeparator+lDiskName);
-    SetCurrentDir(lTempDir);
+    lFile.SaveToFile(FTempDir+lDiskName);
+  finally
+    lFile.Free;
+  end;
+  lOldDir:=GetCurrentDir;
+  SetCurrentDir(FTempDir);
+  try
     lZipper:=TZipper.Create;
     try
       lZipper.FileName:=lZipFile;
@@ -708,41 +471,30 @@ begin
     finally
       lZipper.Free;
     end;
-    SetCurrentDir(lOldDir);
-    lUnZipper:=TUnZipper.Create;
-    try
-      lUnZipper.FileName:=lZipFile;
-      lUnZipper.Examine;
-      if (lUnZipper.Entries.Count<>1) or (lUnZipper.Entries[0].ArchiveFileName<>'subdir/a.txt') then
-      begin
-        result:=false;
-        if lUnZipper.Entries.Count>0 then
-          writeln('Failed: archive name in zip is *'+lUnZipper.Entries[0].ArchiveFileName+'*, expected *subdir/a.txt*')
-        else
-          writeln('Failed: zip has no entries');
-      end;
-    finally
-      lUnZipper.Free;
-    end;
   finally
     SetCurrentDir(lOldDir);
-    lFile.Free;
-    DeleteFile(lZipFile);
-    DeleteFile(lTempDir+DirectorySeparator+lDiskName);
-    RemoveDir(lTempDir+DirectorySeparator+'subdir');
-    RemoveDir(lTempDir);
+  end;
+  lUnZipper:=TUnZipper.Create;
+  try
+    lUnZipper.FileName:=lZipFile;
+    lUnZipper.Examine;
+    AssertEquals('Entry count',1,lUnZipper.Entries.Count);
+    AssertEquals('Archive name in zip','subdir/a.txt',lUnZipper.Entries[0].ArchiveFileName);
+  finally
+    lUnZipper.Free;
   end;
 end;
 
 
-// Write a zip aZipFile with entry 'dir\b.txt', made on host aOS
-procedure WriteBackslashZip(const aZipFile: ansistring; aOS: byte);
+procedure TTestZipper.WriteBackslashZip(const aZipFile: String; aOS: Byte);
+
 var
   lZipper: TZipper;
   lContent: TStringStream;
   lData: TBytes;
   lFile: TFileStream;
-  i: integer;
+  lI: Integer;
+
 begin
   lContent:=TStringStream.Create('b');
   lZipper:=TZipper.Create;
@@ -761,13 +513,14 @@ begin
   finally
     lFile.Free;
   end;
-  for i:=0 to Length(lData)-9 do
-    if (lData[i]=Ord('d')) and (lData[i+1]=Ord('i')) and (lData[i+2]=Ord('r')) and (lData[i+3]=Ord('X'))
-      and (lData[i+4]=Ord('b')) then
-      lData[i+3]:=Ord('\');
-  for i:=0 to Length(lData)-6 do
-    if (lData[i]=$50) and (lData[i+1]=$4B) and (lData[i+2]=1) and (lData[i+3]=2) then
-      lData[i+5]:=aOS;
+  for lI:=0 to Length(lData)-9 do
+    if (lData[lI]=Ord('d')) and (lData[lI+1]=Ord('i')) and (lData[lI+2]=Ord('r')) and (lData[lI+3]=Ord('X'))
+      and (lData[lI+4]=Ord('b')) then
+      lData[lI+3]:=Ord('\');
+  // Host system byte of each central directory entry.
+  for lI:=0 to Length(lData)-6 do
+    if (lData[lI]=$50) and (lData[lI+1]=$4B) and (lData[lI+2]=1) and (lData[lI+3]=2) then
+      lData[lI+5]:=aOS;
   lFile:=TFileStream.Create(aZipFile,fmCreate);
   try
     lFile.WriteBuffer(lData[0],Length(lData));
@@ -777,10 +530,11 @@ begin
 end;
 
 
-// Archive name of the single entry in aZipFile, examined with ConvertBackslashes set to aConvert
-function ExaminedName(const aZipFile: ansistring; aConvert: boolean): ansistring;
+function TTestZipper.ExaminedName(const aZipFile: String; aConvert: Boolean): String;
+
 var
   lUnZipper: TUnZipper;
+
 begin
   lUnZipper:=TUnZipper.Create;
   try
@@ -794,118 +548,58 @@ begin
 end;
 
 
-function TestConvertBackslashes: boolean;
-// Reads entries with \ in their name, created on a FAT and on a Unix host
+procedure TTestZipper.TestConvertBackslashes;
+
 var
-  lTempDir, lZipFile, lName, lDefault: ansistring;
+  lZipFile, lDefault: String;
   lUnZipper: TUnZipper;
 
-  procedure Check(const aWhat, aActual, aExpected: ansistring);
-  begin
-    if aActual<>aExpected then
-    begin
-      result:=false;
-      writeln('Failed: '+aWhat+': *'+aActual+'*, expected *'+aExpected+'*');
-    end;
-  end;
-
 begin
-  result:=true;
   if DirectorySeparator='/' then
     lDefault:='dir\b.txt'
   else
     lDefault:='dir/b.txt';
-  lTempDir:=IncludeTrailingPathDelimiter(GetTempDir(false))+'tcbackslash'+IntToStr(GetProcessID);
-  ForceDirectories(lTempDir);
-  lZipFile:=lTempDir+DirectorySeparator+'backslash.zip';
+  lZipFile:=FTempDir+'backslash.zip';
+  WriteBackslashZip(lZipFile,OS_FAT);
+  AssertEquals('FAT entry without ConvertBackslashes',lDefault,ExaminedName(lZipFile,False));
+  AssertEquals('FAT entry with ConvertBackslashes','dir/b.txt',ExaminedName(lZipFile,True));
+  lUnZipper:=TUnZipper.Create;
   try
-    WriteBackslashZip(lZipFile,OS_FAT);
-    Check('FAT entry without ConvertBackslashes',ExaminedName(lZipFile,false),lDefault);
-    Check('FAT entry with ConvertBackslashes',ExaminedName(lZipFile,true),'dir/b.txt');
-    lUnZipper:=TUnZipper.Create;
-    try
-      lUnZipper.FileName:=lZipFile;
-      lUnZipper.OutputPath:=lTempDir;
-      lUnZipper.ConvertBackslashes:=true;
-      lUnZipper.UnZipAllFiles;
-    finally
-      lUnZipper.Free;
-    end;
-    lName:=lTempDir+DirectorySeparator+'dir'+DirectorySeparator+'b.txt';
-    if not FileExists(lName) then
-    begin
-      result:=false;
-      writeln('Failed: FAT entry with ConvertBackslashes not extracted to '+lName);
-    end;
-    DeleteFile(lName);
-    RemoveDir(lTempDir+DirectorySeparator+'dir');
-    WriteBackslashZip(lZipFile,OS_UNIX);
-    Check('Unix entry with ConvertBackslashes',ExaminedName(lZipFile,true),lDefault);
+    lUnZipper.FileName:=lZipFile;
+    lUnZipper.OutputPath:=FTempDir;
+    lUnZipper.ConvertBackslashes:=True;
+    lUnZipper.UnZipAllFiles;
   finally
-    DeleteFile(lZipFile);
-    RemoveDir(lTempDir);
+    lUnZipper.Free;
   end;
+  AssertTrue('FAT entry with ConvertBackslashes extracted into a directory',
+    FileExists(FTempDir+'dir'+DirectorySeparator+'b.txt'));
+  WriteBackslashZip(lZipFile,OS_UNIX);
+  AssertEquals('Unix entry with ConvertBackslashes',lDefault,ExaminedName(lZipFile,True));
 end;
 
 
-type
-  { TTerminateHandler }
+procedure TTestZipper.TestTerminate;
 
-  TTerminateHandler = class(TObject)
-  public
-    UnZipper: TUnZipper;
-    CurrentFile: ansistring;
-    // Record the name of the entry being extracted
-    procedure DoStartFile(Sender: TObject; const AFileName: ansistring);
-    // Terminate the unzipper while big.bin is extracted
-    procedure DoProgress(Sender: TObject; const Pct: double);
-  end;
-
-procedure TTerminateHandler.DoStartFile(Sender: TObject; const AFileName: ansistring);
-begin
-  CurrentFile:=ExtractFileName(AFileName);
-end;
-
-procedure TTerminateHandler.DoProgress(Sender: TObject; const Pct: double);
-begin
-  if CurrentFile='big.bin' then
-    UnZipper.Terminate;
-end;
-
-
-function TestTerminate: boolean;
-// Terminates extraction in the middle of a large entry
 var
-  lTempDir, lZipFile: ansistring;
+  lZipFile: String;
   lZipper: TZipper;
-  lUnZipper: TUnZipper;
   lSmall, lLast, lBig: TStringStream;
-  lData: ansistring;
-  lHandler: TTerminateHandler;
-  i: integer;
-  lSeed: cardinal;
-
-  procedure Check(aCondition: boolean; const aMessage: ansistring);
-  begin
-    if not aCondition then
-    begin
-      result:=false;
-      writeln('Failed: '+aMessage);
-    end;
-  end;
+  lData: AnsiString;
+  lI: Integer;
+  lSeed: Cardinal;
+  lError: String;
 
 begin
-  result:=true;
-  lTempDir:=IncludeTrailingPathDelimiter(GetTempDir(false))+'tcterminate'+IntToStr(GetProcessID);
-  ForceDirectories(lTempDir);
-  lZipFile:=lTempDir+DirectorySeparator+'terminate.zip';
+  lZipFile:=FTempDir+'terminate.zip';
+  lData:='';
   SetLength(lData,2*1024*1024);
   lSeed:=12345;
-  for i:=1 to Length(lData) do
-  begin
-    lSeed:=lSeed*1103515245+12345;
-    lData[i]:=AnsiChar(lSeed shr 24);
-  end;
+  for lI:=1 to Length(lData) do
+    begin
+    lSeed:=Cardinal(QWord(lSeed)*1103515245+12345);
+    lData[lI]:=AnsiChar(lSeed shr 24);
+    end;
   lSmall:=TStringStream.Create('first');
   lBig:=TStringStream.Create(lData);
   lLast:=TStringStream.Create('last');
@@ -922,287 +616,30 @@ begin
     lBig.Free;
     lLast.Free;
   end;
-  lHandler:=TTerminateHandler.Create;
-  lUnZipper:=TUnZipper.Create;
+  lError:='';
+  FUnZipper:=TUnZipper.Create;
   try
-    lHandler.UnZipper:=lUnZipper;
-    lUnZipper.FileName:=lZipFile;
-    lUnZipper.OutputPath:=lTempDir;
-    lUnZipper.OnStartFile:=@lHandler.DoStartFile;
-    lUnZipper.OnProgress:=@lHandler.DoProgress;
+    FUnZipper.FileName:=lZipFile;
+    FUnZipper.OutputPath:=FTempDir;
+    FUnZipper.OnStartFile:=@DoTerminateStartFile;
+    FUnZipper.OnProgress:=@DoTerminateProgress;
     try
-      lUnZipper.UnZipAllFiles;
+      FUnZipper.UnZipAllFiles;
     except
       on E: Exception do
-        Check(false,'UnZipAllFiles raised '+E.ClassName+': '+E.Message);
+        lError:=E.ClassName+': '+E.Message;
     end;
-    Check(lUnZipper.Terminated,'Terminated is True after Terminate');
-    Check(FileExists(lTempDir+DirectorySeparator+'a.txt'),'entry before the terminated one is extracted');
-    Check(not FileExists(lTempDir+DirectorySeparator+'big.bin'),'partially extracted big.bin is removed');
-    Check(not FileExists(lTempDir+DirectorySeparator+'c.txt'),'entry after the terminated one is not extracted');
+    AssertEquals('Exception from UnZipAllFiles','',lError);
+    AssertTrue('Terminated is True after Terminate',FUnZipper.Terminated);
   finally
-    lUnZipper.Free;
-    lHandler.Free;
-    DeleteFile(lTempDir+DirectorySeparator+'a.txt');
-    DeleteFile(lTempDir+DirectorySeparator+'big.bin');
-    DeleteFile(lTempDir+DirectorySeparator+'c.txt');
-    DeleteFile(lZipFile);
-    RemoveDir(lTempDir);
+    FreeAndNil(FUnZipper);
   end;
+  AssertTrue('Entry before the terminated one is extracted',FileExists(FTempDir+'a.txt'));
+  AssertFalse('Partially extracted big.bin is removed',FileExists(FTempDir+'big.bin'));
+  AssertFalse('Entry after the terminated one is not extracted',FileExists(FTempDir+'c.txt'));
 end;
 
 
-function TestLargeZip64: boolean;
-// Tests single zip file with large uncompressed content
-// which forces it to zip64 format
-var
-  ArchiveFile: ansistring;
-  DestFile: ansistring;
-  ContentStream: TNullStream; //empty contents
-  UnZipper: TUnZipper;
-  Zipper: TZipper;
-begin
-  result:=true;
-  DestFile:=SysUtils.GetTempFileName('', 'LZ');
-  Zipper:=TZipper.Create;
-  Zipper.FileName:=DestFile;
-  ArchiveFile:='HugeString.txt';
-
-  ContentStream:=TNullStream.Create;
-  // About 4Gb; content of 4 bytes+1 added
-  ContentStream.Size:=(1+$FFFFFFFF);
-  ContentStream.Position:=0;
-  writeln('Buffer created');
-  try
-    Zipper.Entries.AddFileEntry(ContentStream, ArchiveFile);
-    writeln('entry added');
-    Zipper.ZipAllFiles;
-  finally
-    ContentStream.Free;
-    Zipper.Free;
-  end;
-
-  UnZipper:=TUnZipper.Create;
-  try
-    UnZipper.FileName:=DestFile;
-    Unzipper.Examine;
-    if (UnZipper.Entries.Count<>1) then
-    begin
-      result:=false;
-      writeln('TestLargeZip64 failed: found '+
-        inttostr(UnZipper.Entries.Count) + ' entries; expected 1');
-      exit;
-    end;
-    if (Unzipper.Entries[0].ArchiveFileName<>ArchiveFile) then
-    begin
-      result:=false;
-      writeln('TestLargeZip64 failed: found filename length '+
-        inttostr(Length(Unzipper.Entries[0].ArchiveFileName)));
-      writeln('*'+Unzipper.Entries[0].ArchiveFileName + '*');
-      writeln('Expected length '+inttostr(Length(ArchiveFile)));
-      writeln('*'+ArchiveFile+'*');
-      exit;
-    end;
-  finally
-    Unzipper.Free;
-  end;
-
-  {$IFNDEF KEEPTESTFILES}
-  try
-    DeleteFile(DestFile);
-  except
-    // ignore mess
-  end;
-  {$ENDIF}
-end;
-
-var
-  code: cardinal; //test result code: 0 for success
-begin
-  code:=0;
-  try
-    if FileExists(ParamStr(1)) then
-    begin
-      writeln('');
-      writeln('Started investigating file '+ParamStr(1));
-      ShowZipFile(ParamStr(1));
-      writeln('Finished investigating file '+ParamStr(1));
-      writeln('');
-    end;
-
-    writeln('CompareCompressDecompress started');
-    try
-      if not(CompareCompressDecompress) then code:=code+2; //1 already taken by callback handler
-    except
-      On E: Exception do
-      begin
-        writeln('Exception: '+E.Message);
-        code:=code+2;
-      end;
-    end;
-    writeln('CompareCompressDecompress finished');
-    writeln('');
-
-    writeln('CompressSmallStreams started');
-    try
-      if not(CompressSmallStreams) then code:=code+4;
-    except
-      On E: Exception do
-      begin
-        writeln('Exception: '+E.Message);
-        code:=code+4;
-      end;
-    end;
-    writeln('CompressSmallStreams finished');
-    writeln('');
-
-    writeln('TestZipEntries(2) started');
-    try
-      if not(TestZipEntries(2)) then code:=code+8;
-    except
-      On E: Exception do
-      begin
-        writeln('Exception: '+E.Message);
-        code:=code+8;
-      end;
-    end;
-    writeln('TestZipEntries(2) finished');
-    writeln('');
-
-    writeln('TestLargeFileName started');
-    try
-      if not(TestLargeFileName) then code:=code+16;
-    except
-      On E: Exception do
-      begin
-        writeln('Exception: '+E.Message);
-        code:=code+16;
-      end;
-    end;
-    writeln('TestLargeFileName finished');
-    writeln('');
-
-    writeln('TestWindowsPath started');
-    try
-      if not(TestWindowsPath) then code:=code+32;
-    except
-      On E: Exception do
-      begin
-        writeln('Exception: '+E.Message);
-        code:=code+32;
-      end;
-    end;
-    writeln('TestWindowsPath finished');
-    writeln('');
-
-    writeln('TestDiskFileSeparator started');
-    try
-      if not(TestDiskFileSeparator) then code:=code+512;
-    except
-      On E: Exception do
-      begin
-        writeln('Exception: '+E.Message);
-        code:=code+512;
-      end;
-    end;
-    writeln('TestDiskFileSeparator finished');
-    writeln('');
-
-    writeln('TestConvertBackslashes started');
-    try
-      if not(TestConvertBackslashes) then code:=code+1024;
-    except
-      On E: Exception do
-      begin
-        writeln('Exception: '+E.Message);
-        code:=code+1024;
-      end;
-    end;
-    writeln('TestConvertBackslashes finished');
-    writeln('');
-
-    writeln('TestTerminate started');
-    try
-      if not(TestTerminate) then code:=code+2048;
-    except
-      On E: Exception do
-      begin
-        writeln('Exception: '+E.Message);
-        code:=code+2048;
-      end;
-    end;
-    writeln('TestTerminate finished');
-    writeln('');
-
-    writeln('TestEmptyZipEntries(10) started');
-    // Run testemptyzipentries with a small number to test the test itself... as
-    // well as zip structure generated with empty files.
-    try
-      if not(TestEmptyZipEntries(10)) then code:=code+64;
-    except
-      On E: Exception do
-      begin
-        writeln('Exception: '+E.Message);
-        code:=code+64;
-      end;
-    end;
-    writeln('TestEmptyZipEntries(10) finished');
-    writeln('');
-
-    writeln('SaveToFileTest started');
-    try
-      if not(SaveToFileTest) then code:=code+128;
-    except
-      On E: Exception do
-      begin
-        writeln('Exception: '+E.Message);
-        code:=code+128;
-      end;
-    end;
-    writeln('SaveToFileTest finished');
-    writeln('');
-
-    writeln('TestEmptyZipEntries(65537) started');
-    writeln('(note: this will take a long time)');
-    {Note: tested tools with this file:
-    - info-zip unzip 6.0
-    - Ionic's DotNetZip library unzip.exe utility version 1.9.1.8 works
-    - 7zip's 7za 9.22 beta works.
-    }
-    try
-      if not(TestEmptyZipEntries(65537)) then code:=code+256;
-    except
-      On E: Exception do
-      begin
-        writeln('Exception: '+E.Message);
-        code:=code+256;
-      end;
-    end;
-    writeln('TestEmptyZipEntries(65537) finished');
-    writeln('');
-
-    { This test will take a very long time as it tries to zip a 4Gb memory block.
-    It is therefore commented out by default }
-    {
-    writeln('TestLargeZip64 - started');
-    if not(TestLargeZip64) then code:=code+thefollowingstatuscode;
-    writeln('TestLargeZip64 format - finished');
-    writeln('');
-    }
-  except
-    on E: Exception do
-    begin
-      writeln('');
-      writeln('Exception: ');
-      writeln(E.Message);
-      writeln('');
-      if code=0 then code:=maxint; //more or less random error code
-    end;
-  end;
-
-  if code=0 then
-    writeln('Basic zip/unzip tests passed: code '+inttostr(code))
-  else
-    writeln('Basic zip/unzip tests failed: code '+inttostr(code));
-  ExitCode:=code;
+initialization
+  RegisterTest(TTestZipper);
 end.

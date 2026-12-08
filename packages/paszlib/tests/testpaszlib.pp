@@ -5,7 +5,7 @@ program testpaszlib;
 {$mode objfpc}{$H+}
 
 uses
-  consoletestrunner, tczstream, tczlibmemory;
+  consoletestrunner, tczstream, tczlibmemory, tczipper;
 
 var
   Application: TTestRunner;

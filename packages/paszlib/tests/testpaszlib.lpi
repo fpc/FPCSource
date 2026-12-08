@@ -43,6 +43,11 @@
         <IsPartOfProject Value="True"/>
         <UnitName Value="TCZlibMemory"/>
       </Unit>
+      <Unit>
+        <Filename Value="tczipper.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TCZipper"/>
+      </Unit>
     </Units>
   </ProjectOptions>
   <CompilerOptions>
