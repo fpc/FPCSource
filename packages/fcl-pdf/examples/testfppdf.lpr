@@ -46,6 +46,7 @@ type
     procedure   EmptyPage;
     procedure   TableOfContents(D: TPDFDocument; APage: integer);
     procedure   SimpleText(D: TPDFDocument; APage: integer);
+    procedure   SimpleAcroForm(D: TPDFDocument; APage: integer);
     procedure   SimpleLinesRaw(D: TPDFDocument; APage: integer);
     procedure   SimpleLines(D: TPDFDocument; APage: integer);
     procedure   SimpleImage(D: TPDFDocument; APage: integer);
@@ -67,7 +68,7 @@ var
   Application: TPDFTestApp;
 
 const
-  cPageCount: integer = 9;
+  cPageCount: integer = 10;
 
 function TPDFTestApp.SetUpDocument: TPDFDocument;
 var
@@ -154,9 +155,9 @@ end;
 
 procedure TPDFTestApp.TableOfContents(D: TPDFDocument; APage: integer);
 const
-  pagesarr: array [1..8] of String = ('Sample Text', 'Basic Shapes', 'Advanced Drawing',
+  pagesarr: array [1..9] of String = ('Sample Text', 'Basic Shapes', 'Advanced Drawing',
     'Sample Line Drawing (DrawLineStyle)', 'Sample Line Drawing (DrawLine)', 'Sample Image Support',
-    'Matrix transform', 'Landscape Page');
+    'Matrix transform', 'Landscape Page', 'Basic AcroForm');
 var
   P : TPDFPage;
   FtTitle, FtText, i: integer;
@@ -283,6 +284,44 @@ begin
   { lets make a hyperlink more prominent }
   TextInABox(P, 100, 255, 12, clMagenta, FontNameText1, FontFamilyNameText1, 'http://www.freepascal.org');
   P.AddExternalLink(99, 255, 49, 5, 'http://www.freepascal.org', false);
+end;
+
+procedure TPDFTestApp.SimpleAcroForm(D: TPDFDocument; APage: integer);
+const
+  FontNameTitle = 'Helvetica';
+  FontNameText2 = 'Times-BoldItalic';
+var
+  P : TPDFPage;
+  FtTitle, FtText2: integer;
+begin
+  P := D.Pages[APage];
+
+  // create the fonts to be used
+  FtTitle := D.AddFont(FontNameTitle); // use one of the 14 Adobe PDF standard fonts
+  FtText2 := D.AddFont(FontNameText2); // use a standard font
+
+  { Page title }
+  P.SetFont(FtTitle, 23);
+  P.SetColor(clBlack, false);
+  P.WriteText(75, 20, 'Basci AcroForm');
+
+  { Text input }
+  P.SetFont(FtTitle, 10);
+  P.WriteText(15, 40, 'Text input (left-aligned)');
+  P.AddTextField(15, 52, 50, 10, 'input1');
+
+  P.WriteText(75, 40, 'Text input (centered)');
+  P.AddTextField(75, 52, 50, 10, 'input2', atoCenter);
+
+  P.WriteText(135, 40, 'Text input (right-aligned)');
+  P.AddTextField(135, 52, 50, 10, 'input3', atoRight);
+
+  P.WriteText(15, 60, 'Text input (autosize - font Times-BoldItalic)');
+  P.AddTextField(15, 72, 100, 10, 'input4', atoLeft, 0, FtText2);
+
+  { CheckBox }
+  P.WriteText(15, 90, 'CheckBox');
+  P.AddCheckBoxField(50, 93, 6, 6, 'checkbox1');
 end;
 
 procedure TPDFTestApp.SimpleLinesRaw(D: TPDFDocument; APage: integer);
@@ -757,7 +796,7 @@ var
       result := GetEnumName(TypeInfo(TPDFPaperType), Ord(AEnum));
     end;
 
-    function PixelsToMM(AValue: integer): integer;
+    function PixelsToMM(AValue: TPDFFloat): integer;
     begin
       Result := Round((AValue / 72) * 25.4);
     end;
@@ -779,7 +818,7 @@ begin
   P.WriteText(145, 80, PaperTypeToString(P.PaperType));
 
   P.WriteText(100, 90, 'Page Size:');
-  P.WriteText(145, 90, Format('%d x %d  (pixels)', [P.Paper.W, P.Paper.H]));
+  P.WriteText(145, 90, Format('%d x %d  (pixels)', [Round(P.Paper.W), Round(P.Paper.H)]));
   P.WriteText(145, 95, Format('%d x %d  (mm)', [PixelsToMM(P.Paper.W), PixelsToMM(P.Paper.H)]));
 end;
 
@@ -913,6 +952,7 @@ begin
       SimpleImage(FDoc, 6);
       SampleMatrixTransform(FDoc, 7);
       SampleLandscape(FDoc, 8);
+      SimpleAcroForm(FDoc, 9);
     end
     else
     begin
@@ -925,6 +965,7 @@ begin
         6:  SimpleImage(FDoc, 0);
         7:  SampleMatrixTransform(FDoc, 0);
         8:  SampleLandscape(FDoc, 0);
+        9:  SimpleAcroForm(FDoc, 0);
       end;
     end;
 
