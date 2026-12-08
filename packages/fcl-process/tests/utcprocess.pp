@@ -70,6 +70,8 @@ type
     Procedure TestCloseInputStream;
     Procedure TestCloseOutputStream;
     Procedure TestCloseStderrStream;
+    // Activates a process without executable or command line.
+    Procedure TestActivateWithoutExecutable;
   end;
 
 implementation
@@ -786,6 +788,24 @@ begin
   AssertNull('No stderr stream after CloseStderr',Proc.Stderr);
   Proc.CloseInput;
   WaitForProcess(Proc);
+end;
+
+
+procedure TTestProcess.TestActivateWithoutExecutable;
+
+var
+  lRaised: Boolean;
+
+begin
+  lRaised:=False;
+  try
+    Proc.Active:=True;
+  except
+    on EProcess do
+      lRaised:=True;
+  end;
+  AssertTrue('EProcess raised',lRaised);
+  AssertFalse('Not running',Proc.Running);
 end;
 
 
