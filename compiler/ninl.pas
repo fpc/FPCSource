@@ -4241,6 +4241,7 @@ implementation
                    |       16       |     8     |     16     |     16     |     16     |
                    |       32       |     8     |     16     |     32     |     32     |
                    |       64       |     8     |     16     |     32     |     64     |
+                   |      128       |     8     |     16     |     32     |     64     |
                    }
 
                    case torddef(left.resultdef).ordtype of
