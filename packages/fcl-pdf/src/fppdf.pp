@@ -997,9 +997,16 @@ type
     Function AddCheckBoxField(const APosX, APosY, AWidth, AHeight: TPDFFloat;
       const AName: String; const AChecked: Boolean = False;
       const AExportValue: String = 'Yes'; const AReadOnly: Boolean = False): TPDFAnnot;
-    { Combo box (dropdown) field. AOptions lists the selectable strings. }
+    { Combo box (dropdown) field. AOptions lists the selectable strings.
+      AFontSize and AFontIndex work exactly as in AddTextField: a negative
+      AFontSize means LastFont.FontSize, a negative AFontIndex means the font
+      of LastFont, and only the standard-14 Helvetica, Courier and Times
+      families are supported (anything else falls back to Helvetica).
+      AAlignment sets the /Q horizontal alignment of the text (default: atoLeft). }
     Function AddComboBoxField(const APosX, APosY, AWidth, AHeight: TPDFFloat;
       const AName: String; AOptions: TStrings; const AValue: String = '';
+      const AFontSize: TPDFFloat = -1; const AFontIndex: Integer = -1;
+      const AAlignment: TPDFAcroTextAlignment = atoLeft;
       const AReadOnly: Boolean = False): TPDFAnnot;
     { This returns the paper height, converted to whatever UnitOfMeasure is set too }
     function GetPaperHeight: TPDFFloat;
@@ -1307,10 +1314,10 @@ type
     FReadOnly: Boolean;
     FRequired: Boolean;
     FMultiline: Boolean;          // text fields only
-    FAlignment: TPDFAcroTextAlignment; // /Q entry, text fields only (ordinal value = /Q: 0=Left, 1=Centered, 2=Right)
-    FFontFamily: TPDFAcroFontFamily; // text fields only: standard-14 font family used in /DA
-    FBold: Boolean;               // text fields only: use the Bold variant of FFontFamily in /DA
-    FItalic: Boolean;             // text fields only: use the Oblique/Italic variant of FFontFamily in /DA
+    FAlignment: TPDFAcroTextAlignment; // /Q entry, text and choice fields (ordinal value = /Q: 0=Left, 1=Centered, 2=Right)
+    FFontFamily: TPDFAcroFontFamily; // text and choice fields: standard-14 font family used in /DA
+    FBold: Boolean;               // text and choice fields: use the Bold variant of FFontFamily in /DA
+    FItalic: Boolean;             // text and choice fields: use the Oblique/Italic variant of FFontFamily in /DA
     FFieldFontSize: TPDFFloat;    // 0 = pick a size that fits the widget height
     FFieldObjNum: Integer;        // xref object number, filled in when written
   public
@@ -3933,6 +3940,34 @@ begin
   end;
 end;
 
+{ Sets size, standard-14 family and style of a text/choice form field.
+  AFontSize < 0: size of APage.LastFont (0 = viewer's auto size if there is none).
+  AFontIndex < 0: font of APage.LastFont (Helvetica if there is none).
+  ABold/AItalic add their style on top of the one in the font's own name. }
+procedure SetAcroFieldFont(APage: TPDFPage; AAnnot: TPDFAnnot; const AFontSize: TPDFFloat;
+  const AFontIndex: Integer; const ABold, AItalic: Boolean);
+var
+  lFontIdx: Integer;
+  lFamily: TPDFAcroFontFamily;
+  lBold, lItalic: Boolean;
+begin
+  if AFontSize >= 0 then
+    AAnnot.FFieldFontSize := AFontSize
+  else if Assigned(APage.LastFont) then
+    AAnnot.FFieldFontSize := APage.LastFont.FontSize;
+  lFontIdx := AFontIndex;
+  if (lFontIdx < 0) and Assigned(APage.LastFont) then
+    lFontIdx := APage.LastFont.FontIndex;
+  lFamily := affHelvetica;
+  lBold := False;
+  lItalic := False;
+  if lFontIdx >= 0 then
+    StdFontToAcroFont(APage.Document.Fonts[lFontIdx].Name, lFamily, lBold, lItalic);
+  AAnnot.FFontFamily := lFamily;
+  AAnnot.FBold := lBold or ABold;
+  AAnnot.FItalic := lItalic or AItalic;
+end;
+
 Function TPDFPage.AddTextField(const APosX, APosY, AWidth, AHeight: TPDFFloat;
   const AName: String; const AAlignment: TPDFAcroTextAlignment;
   const AFontSize: TPDFFloat; const AFontIndex: Integer;
@@ -3941,9 +3976,6 @@ Function TPDFPage.AddTextField(const APosX, APosY, AWidth, AHeight: TPDFFloat;
 var
   an: TPDFAnnot;
   p1, p2: TPDFCoord;
-  lFontIdx: Integer;
-  lFamily: TPDFAcroFontFamily;
-  lBold, lItalic: Boolean;
 begin
   p1 := Matrix.Transform(APosX, APosY);
   DoUnitConversion(p1);
@@ -3951,23 +3983,7 @@ begin
   p2.Y := AHeight;
   DoUnitConversion(p2);
   an := TPDFAnnot.Create(Document, akWidgetText, p1.X, p1.Y, p2.X, p2.Y, AName);
-  // font size: explicit value, else the size of the last font set on the page
-  if AFontSize >= 0 then
-    an.FFieldFontSize := AFontSize
-  else if Assigned(LastFont) then
-    an.FFieldFontSize := LastFont.FontSize;
-  // font: explicit font index, else the last font set on the page, else Helvetica
-  lFontIdx := AFontIndex;
-  if (lFontIdx < 0) and Assigned(LastFont) then
-    lFontIdx := LastFont.FontIndex;
-  lFamily := affHelvetica;
-  lBold := False;
-  lItalic := False;
-  if lFontIdx >= 0 then
-    StdFontToAcroFont(Document.Fonts[lFontIdx].Name, lFamily, lBold, lItalic);
-  an.FFontFamily := lFamily;
-  an.FBold := lBold or (atoBold in AOptions);
-  an.FItalic := lItalic or (atoItalic in AOptions);
+  SetAcroFieldFont(Self, an, AFontSize, AFontIndex, atoBold in AOptions, atoItalic in AOptions);
   an.FFieldValue := AValue;
   an.FMultiline := atoMultiline in AOptions;
   an.FMaxLen := AMaxLen;
@@ -4001,6 +4017,8 @@ end;
 
 Function TPDFPage.AddComboBoxField(const APosX, APosY, AWidth, AHeight: TPDFFloat;
   const AName: String; AOptions: TStrings; const AValue: String;
+  const AFontSize: TPDFFloat; const AFontIndex: Integer;
+  const AAlignment: TPDFAcroTextAlignment;
   const AReadOnly: Boolean): TPDFAnnot;
 var
   an: TPDFAnnot;
@@ -4012,10 +4030,8 @@ begin
   p2.Y := AHeight;
   DoUnitConversion(p2);
   an := TPDFAnnot.Create(Document, akWidgetCombo, p1.X, p1.Y, p2.X, p2.Y, AName);
-  if Assigned(LastFont) then
-  begin
-    an.FFieldFontSize := LastFont.FontSize;
-  end;
+  SetAcroFieldFont(Self, an, AFontSize, AFontIndex, False, False);
+  an.FAlignment := AAlignment;
   an.FFieldValue := AValue;
   an.FReadOnly := AReadOnly;
   an.FFieldOptions := TStringList.Create;
@@ -7395,8 +7411,8 @@ begin
   lFontsDict := CreateDictionary;
   lResDict.AddElement('Font', lFontsDict);
   { Plain Helvetica ('Helv') is always present: it is the AcroForm default
-    (/DA above) and the font of combo boxes. The other standard-14 fonts are
-    added to /DR on demand by EnsureAcroFormFont. }
+    (/DA above). The other standard-14 fonts are added to /DR on demand by
+    EnsureAcroFormFont. }
   EnsureAcroFormFont(affHelvetica, False, False);
 
   lCatDict := GlobalXRefs[Catalogue].Dict;
@@ -7453,7 +7469,7 @@ begin
   an := Pages[APageNum].Annots[AnnotNum];
   EnsureAcroForm;
   // must be done before the field's own xref is created: its object number is taken right after
-  if an.FKind = akWidgetText then
+  if an.FKind in [akWidgetText, akWidgetCombo, akWidgetListBox] then
     lFontRes := EnsureAcroFormFont(an.FFontFamily, an.FBold, an.FItalic);
 
   lXRef := CreateGlobalXRef;
@@ -7524,7 +7540,9 @@ begin
         if an.FKind = akWidgetCombo then
           flags := flags or (1 shl 17);
         lDict.AddString('V', an.FFieldValue);
-        lDict.AddString('DA', '/Helv ' + an.FFieldFontSize.ToString + ' Tf 0 g');
+        lDict.AddString('DA', '/' + lFontRes + ' ' + an.FFieldFontSize.ToString + ' Tf 0 g');
+        if an.FAlignment <> atoLeft then
+          lDict.AddInteger('Q', Ord(an.FAlignment));
         if Assigned(an.FFieldOptions) and (an.FFieldOptions.Count > 0) then
         begin
           lOptsArr := CreateArray;
