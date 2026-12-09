@@ -3985,6 +3985,18 @@ const
         tempnode : ttempcreatenode;
         cmpfuncname: string;
         para: tcallparanode;
+
+      { an empty operand can be dropped only where the other needs no conversion
+        to the code page of the result: otherwise the concat helper converts it
+        at run time, a RawByteString operand by the code page it holds. A
+        RawByteString result asks for none }
+      function can_drop_empty_beside(n: tnode): boolean;
+        begin
+          result:=not(is_ansistring(resultdef) and is_ansistring(n.resultdef) and
+                      (tstringdef(n.resultdef).encoding<>tstringdef(resultdef).encoding) and
+                      not is_rawbytestring(resultdef));
+        end;
+
       begin
         result:=nil;
         { when we get here, we are sure that both the left and the right }
@@ -3992,7 +4004,8 @@ const
         case nodetype of
           addn:
             begin
-              if (left.nodetype=stringconstn) and (tstringconstnode(left).len=0) then
+              if (left.nodetype=stringconstn) and (tstringconstnode(left).len=0) and
+                 can_drop_empty_beside(right) then
                 begin
                   result:=right;
                   left.free;
@@ -4000,7 +4013,8 @@ const
                   right:=nil;
                   exit;
                 end;
-              if (right.nodetype=stringconstn) and (tstringconstnode(right).len=0) then
+              if (right.nodetype=stringconstn) and (tstringconstnode(right).len=0) and
+                 can_drop_empty_beside(left) then
                 begin
                   result:=left;
                   left:=nil;
