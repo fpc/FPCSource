@@ -18,7 +18,8 @@ uses
 // Units which contains the tests
   regtcxmlreg,
   regtestbasics,
-  regtestcodepage;
+  regtestcodepage,
+  regtestinifile;
 
 Var
   A : TTestRunner;
