@@ -21,17 +21,17 @@ uses
   consoletestrunner,
 {$ENDIF}
   fpimgtests,
-  tccolor, tcpalette, tcmemimage, tccompactimg, tchandlers,
-  tcbmp, tcpng, tctga, tcpcx, tcpnm, tcxpm, tcqoi, tcico, tcframes, tcapng, tcwebp, tcmetadata, tcpampfm, tchdr, tcdds, tcheif,
-  tcjpeg, tctiff, tcpsd, tcxwd,
-  tccanvas, tcpscanvas, tcinterp, tcgauss, tcquantize,
-  tccolorspace, tcmisc, tcqrcode, tcbarcodedraw,
+  utccolor, utcpalette, utcmemimage, utccompactimg, utchandlers,
+  utcbmp, utcpng, utctga, utcpcx, utcpnm, utcxpm, utcqoi, utcico, utcframes, utcapng, utcwebp, utcmetadata, utcpampfm, utchdr, utcdds, utcheif,
+  utcjpeg, utctiff, utcpsd, utcxwd,
+  utccanvas, utcpscanvas, utcinterp, utcgauss, utcquantize,
+  utccolorspace, utcmisc, utcqrcode, utcbarcodedraw,
 {$IF defined(linux) or defined(darwin) or defined(freebsd) or defined(openbsd) or defined(netbsd)
   or defined(solaris) or defined(haiku) or defined(beos) or defined(aix) or defined(dragonfly)
   or defined(android) or defined(iphonesim) or defined(ios) or defined(win32) or defined(win64)}
-  tcftfont,
+  utcftfont,
 {$ENDIF}
-  tcbarcodes, tcgifwrite, tcgifread;
+  utcbarcodes, utcgifwrite, utcgifread;
 
 var
   Application: TTestRunner;

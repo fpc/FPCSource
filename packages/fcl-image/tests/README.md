@@ -26,34 +26,34 @@ The Lazarus project `tests/testfpimage.lpi` builds the same runner.
 
 | Suite | Unit | Covers |
 |---|---|---|
-| color | tccolor.pp | TFPColor routines, AlphaBlend, CalculateGray, HTML colours, colour constants |
-| palette | tcpalette.pp | TFPPalette and the standard palettes |
-| memimage | tcmemimage.pp | TFPMemoryImage: size, pixels, palette mode, Assign, extra, resolution |
-| compactimg | tccompactimg.pp | the TFPCompactImg* classes and GetMinimumFPCompactImg |
-| handlers | tchandlers.pp | reader and writer registry, format detection, load and save by name |
-| bmp | tcbmp.pp | BMP at every depth, RLE, headers, streams, hand-built variants |
-| png | tcpng.pp | PNG writer options and chunks; reader against an independent encoder (filters, Adam7, depths, tRNS) |
-| tga | tctga.pp | TARGA round trips, header, every image type, origin, depth and RLE |
-| pcx | tcpcx.pp | PCX round trips, compression, header, 1/4/8/24-bit files |
-| pnm | tcpnm.pp | PBM/PGM/PPM binary and text, 16-bit samples, depth guessing |
-| xpm | tcxpm.pp | XPM colour sizes, code lengths, transparency, hand-written files |
-| qoi | tcqoi.pp | QOI round trips; writer against a decoder from the specification; every operation |
-| jpeg | tcjpeg.pp | JPEG quality floors, scaling, EXIF orientation, resolution, CMYK example |
-| tiff | tctiff.pp | TIFF writer round trips; reader on hand-built files (byte orders, compressions, tiles, planar, orientations) |
-| psd | tcpsd.pp | PSD reader on hand-built files of every mode and depth |
-| xwd | tcxwd.pp | XWD reader on hand-built files of every depth and byte order |
-| canvas | tccanvas.pp | drawing on TFPImageCanvas: lines, rectangles, ellipses, polygons, flood fill, pen modes, patterns, clipping, copying, gradients, transformations |
-| pscanvas | tcpscanvas.pp | PostScript document structure and operators |
-| ftfont | tcftfont.pp | FreeType text on a canvas (ignored when libfreetype is missing) |
-| colorspace | tccolorspace.pp | fpcolorspace conversions against reference values |
-| misc | tcmisc.pp | clipping, CRC, byte swapping, units of measure, paper sizes |
-| qrcode | tcqrcode.pp | QR code generation and drawing |
-| barcodedraw | tcbarcodedraw.pp | drawing barcodes on an image |
-| interp | tcinterp.pp | StretchDraw with every interpolation |
-| blur | tcgauss.pp | Gaussian blur |
-| quantize | tcquantize.pp | colour quantizers, ditherers, colour hash |
-| TTestBarcodes | tcbarcodes.pas | fpbarcode encodings |
-| gifwrite, gifread | tcgifwrite.pp, tcgifread.pp | GIF writer and multi-frame reader |
+| color | utccolor.pp | TFPColor routines, AlphaBlend, CalculateGray, HTML colours, colour constants |
+| palette | utcpalette.pp | TFPPalette and the standard palettes |
+| memimage | utcmemimage.pp | TFPMemoryImage: size, pixels, palette mode, Assign, extra, resolution |
+| compactimg | utccompactimg.pp | the TFPCompactImg* classes and GetMinimumFPCompactImg |
+| handlers | utchandlers.pp | reader and writer registry, format detection, load and save by name |
+| bmp | utcbmp.pp | BMP at every depth, RLE, headers, streams, hand-built variants |
+| png | utcpng.pp | PNG writer options and chunks; reader against an independent encoder (filters, Adam7, depths, tRNS) |
+| tga | utctga.pp | TARGA round trips, header, every image type, origin, depth and RLE |
+| pcx | utcpcx.pp | PCX round trips, compression, header, 1/4/8/24-bit files |
+| pnm | utcpnm.pp | PBM/PGM/PPM binary and text, 16-bit samples, depth guessing |
+| xpm | utcxpm.pp | XPM colour sizes, code lengths, transparency, hand-written files |
+| qoi | utcqoi.pp | QOI round trips; writer against a decoder from the specification; every operation |
+| jpeg | utcjpeg.pp | JPEG quality floors, scaling, EXIF orientation, resolution, CMYK example |
+| tiff | utctiff.pp | TIFF writer round trips; reader on hand-built files (byte orders, compressions, tiles, planar, orientations) |
+| psd | utcpsd.pp | PSD reader on hand-built files of every mode and depth |
+| xwd | utcxwd.pp | XWD reader on hand-built files of every depth and byte order |
+| canvas | utccanvas.pp | drawing on TFPImageCanvas: lines, rectangles, ellipses, polygons, flood fill, pen modes, patterns, clipping, copying, gradients, transformations |
+| pscanvas | utcpscanvas.pp | PostScript document structure and operators |
+| ftfont | utcftfont.pp | FreeType text on a canvas (ignored when libfreetype is missing) |
+| colorspace | utccolorspace.pp | fpcolorspace conversions against reference values |
+| misc | utcmisc.pp | clipping, CRC, byte swapping, units of measure, paper sizes |
+| qrcode | utcqrcode.pp | QR code generation and drawing |
+| barcodedraw | utcbarcodedraw.pp | drawing barcodes on an image |
+| interp | utcinterp.pp | StretchDraw with every interpolation |
+| blur | utcgauss.pp | Gaussian blur |
+| quantize | utcquantize.pp | colour quantizers, ditherers, colour hash |
+| TTestBarcodes | utcbarcodes.pas | fpbarcode encodings |
+| gifwrite, gifread | utcgifwrite.pp, utcgifread.pp | GIF writer and multi-frame reader |
 
 Conventions regading fcl-imageo: 
 - rectangles follow the canvas property RectangleMode 
