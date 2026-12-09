@@ -293,6 +293,7 @@ const
 var
   P : TPDFPage;
   FtTitle, FtText2: integer;
+  SL: TStringList;
 begin
   P := D.Pages[APage];
 
@@ -303,7 +304,7 @@ begin
   { Page title }
   P.SetFont(FtTitle, 23);
   P.SetColor(clBlack, false);
-  P.WriteText(75, 20, 'Basci AcroForm');
+  P.WriteText(75, 20, 'Basic AcroForm');
 
   { Text input }
   P.SetFont(FtTitle, 10);
@@ -316,12 +317,26 @@ begin
   P.WriteText(135, 40, 'Text input (right-aligned)');
   P.AddTextField(135, 52, 50, 10, 'input3', atoRight);
 
-  P.WriteText(15, 60, 'Text input (autosize - font Times-BoldItalic)');
+  P.WriteText(15, 60, 'Text input (left-aligned - autosize - font Times-BoldItalic)');
   P.AddTextField(15, 72, 100, 10, 'input4', atoLeft, 0, FtText2);
 
   { CheckBox }
-  P.WriteText(15, 90, 'CheckBox');
-  P.AddCheckBoxField(50, 93, 6, 6, 'checkbox1');
+  P.WriteText(15, 90, 'CheckBox (6x6)');
+  P.AddCheckBoxField(15, 98, 6, 6, 'checkbox1');
+
+  { ComboBox }
+  SL := TStringList.Create;
+  try
+    SL.Add('Option 1');
+    SL.Add('Option 2');
+    SL.Add('Option 3 - very long option');
+    P.WriteText(65, 90, 'ComboBox simple');
+    P.AddComboBoxField(65, 102, 50, 10, 'combobox1', SL, 'Select');
+    P.WriteText(125, 90, 'ComboBox autosize - font Times-BoldItalic');
+    P.AddComboBoxField(125, 102, 50, 10, 'combobox2', SL, 'Select', 0, FtText2);
+  finally
+    SL.Free;
+  end;
 end;
 
 procedure TPDFTestApp.SimpleLinesRaw(D: TPDFDocument; APage: integer);
