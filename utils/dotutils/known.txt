@@ -383,6 +383,7 @@ mysql83dyn=*Api.Mysql83dyn
 mysql84dyn=*Api.Mysql84dyn
 mysql90dyn=*Api.Mysql90dyn
 mysql267dyn=*Api.Mysql267dyn
+mariadb31dyn=*Api.Mariadb31dyn
 mysql55=*Api.Mysql55
 mysql57dyn=*Api.Mysql57dyn
 mysql3_version=*Api.Mysql3_version
