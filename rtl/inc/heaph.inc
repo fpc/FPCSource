@@ -49,6 +49,10 @@ type
     RelocateHeap        : procedure;
     GetHeapStatus       : function :THeapStatus;
     GetFPCHeapStatus    : function :TFPCHeapStatus;
+    { the manager's Getmem that returns nil when it cannot allocate, instead
+      of failing; nil if the manager has none, and TryGetMem then calls
+      Getmem. A manager that wraps another one's Getmem sets or clears it }
+    TryGetMem           : Function(Size:ptruint):Pointer;
   end;
 
 procedure GetMemoryManager(var MemMgr: TMemoryManager);
@@ -88,6 +92,9 @@ Procedure Freememory(p:pointer;Size:ptruint);
 
 { FPC additions }
 Function  MemSize(p:pointer):ptruint;
+{ Calls the memory manager's TryGetMem, which returns nil when it cannot
+  allocate. If the manager has none, calls its GetMem instead. }
+function  TryGetMem(size:ptruint):pointer;
 {$ifndef LEGACYHEAP}
 procedure HeapMinimize;
 {$endif LEGACYHEAP}
