@@ -36,7 +36,7 @@ interface
       symtype,symdef,
       aasmbase,aasmdata,
       node,nflw,
-      pass_2,cgbase,cgutils,ncgutil,cgexcept;
+      pass_2,cgbase,cgutils,ncgutil,ncgregvar,cgexcept;
 
     type
        tcgwhilerepeatnode = class(twhilerepeatnode)
