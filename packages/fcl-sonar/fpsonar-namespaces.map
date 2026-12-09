@@ -1533,6 +1533,7 @@ major=System.CdRom.Major
 mapi=WinApi.Mapi
 mapkit=Api.Cocoa.MapKit
 mariadb31dyn=Api.Mariadb31dyn
+mariadb33dyn=Api.Mariadb33dyn
 maskutils=System.Maskutils
 math64=MacOsApi.Math64
 matrix=System.Matrix

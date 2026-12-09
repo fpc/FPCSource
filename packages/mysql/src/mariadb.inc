@@ -1,10 +1,12 @@
 {
-  Declarations for MariaDB Connector/C 3.1 and 3.2.
+  Declarations for MariaDB Connector/C 3.1 to 3.3.
 
   Derived from mysql.inc. The declarations which differ from MySQL follow the
-  headers of MariaDB Connector/C 3.1 (GNU Library General Public License,
+  headers of MariaDB Connector/C 3.1 and 3.3 (GNU Library General Public License,
   version 2 or later; Copyright MySQL AB, TCX DataKonsult AB, Monty Program AB
   and MariaDB Corporation AB).
+
+  The unit defines MARIADB33 to get what Connector/C 3.3 added.
 }
 {$MODE objfpc}
 {$MACRO on}
@@ -213,6 +215,11 @@ uses
        CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA : cardinal = (1 shl 21);  // Enable authentication response packet to be larger than 255 bytes.
        CLIENT_CAN_HANDLE_EXPIRED_PASSWORDS : cardinal = (1 shl 22);    // Don't close the connection for a connection with expired password.
        CLIENT_SESSION_TRACKING : cardinal = (1 shl 23);  // Capable of handling server state change information. Its a hint to the server to include the state change information in Ok packet.
+{$IFDEF MARIADB33}
+       // Connector/C chooses zstd itself when CLIENT_COMPRESS is set and the
+       // server offers it. Do not pass this flag alone.
+       CLIENT_ZSTD_COMPRESSION : cardinal = 1 shl 26;
+{$ENDIF}
        CLIENT_SSL_VERIFY_SERVER_CERT : cardinal = 1 shl 30;
        CLIENT_REMEMBER_OPTIONS : cardinal = 1 shl 31;
 
@@ -651,6 +658,9 @@ uses
          ,MYSQL_OPT_CAN_HANDLE_EXPIRED_PASSWORDS
          ,MYSQL_OPT_SSL_ENFORCE
          ,MYSQL_OPT_MAX_ALLOWED_PACKET, MYSQL_OPT_NET_BUFFER_LENGTH, MYSQL_OPT_TLS_VERSION
+{$IFDEF MARIADB33}
+         ,MYSQL_OPT_ZSTD_COMPRESSION_LEVEL  // arg is a pointer to a byte, 1 to 20, anything else gives 3
+{$ENDIF}
          );
 
        // The options of Connector/C numbered from 5999 on. They are a type of
@@ -688,6 +698,12 @@ uses
          MARIADB_OPT_PROXY_HEADER,
          MARIADB_OPT_IO_WAIT,
          MARIADB_OPT_SKIP_READ_RESPONSE     // Connector/C 3.2 and newer
+{$IFDEF MARIADB33}
+         ,MARIADB_OPT_RESTRICTED_AUTH
+         ,MARIADB_OPT_RPL_REGISTER_REPLICA  // host and port by value, read by the mariadb_rpl functions which are not declared
+         ,MARIADB_OPT_STATUS_CALLBACK       // C variadic callback; it replaces the session tracking one
+         ,MARIADB_OPT_SERVER_PLUGINS        // not implemented in Connector/C 3.3.21
+{$ENDIF}
          );
 
     type
@@ -1150,6 +1166,9 @@ uses
     const
        MYSQL_NO_DATA = 100;
        MYSQL_DATA_TRUNCATED  = 101;
+{$IFDEF MARIADB33}
+       MYSQL_DATA_MALFORMED = 102;         // Connector/C 3.3 and newer
+{$ENDIF}
 
     function mysql_reload(mysql : PMySQL) : cint;
 
@@ -1170,7 +1189,8 @@ Function DoReleaseMysql : Integer;
 // Connector/C passes the single argument of mysql_options and mysql_get_option
 // on to variadic functions, and some options read more arguments there. Those
 // options are refused with 1 here. USERDATA, PROXY_HEADER and CONNECT_ATTR_ADD
-// need mysql_options4. INIT_COMMAND, CONNECT_ATTRS and USERDATA cannot be read
+// (and, with Connector/C 3.3, RPL_REGISTER_REPLICA and STATUS_CALLBACK) need
+// mysql_options4. INIT_COMMAND, CONNECT_ATTRS and USERDATA cannot be read
 // without mysql_get_optionv, which is not declared.
 function mysql_options(mysql:PMYSQL; option:mysql_option; arg:PAnsiChar):cint;overload;
 function mysql_options(mysql:PMYSQL; option:mariadb_option; arg:PAnsiChar):cint;overload;
@@ -1446,7 +1466,12 @@ end;
 
     function mysql_options(mysql:PMYSQL; option:mariadb_option; arg:PAnsiChar):cint;
     begin
-      if (option = MARIADB_OPT_USERDATA) or (option = MARIADB_OPT_PROXY_HEADER) then
+      if (option = MARIADB_OPT_USERDATA) or (option = MARIADB_OPT_PROXY_HEADER)
+{$IFDEF MARIADB33}
+         or (option = MARIADB_OPT_RPL_REGISTER_REPLICA)
+         or (option = MARIADB_OPT_STATUS_CALLBACK)
+{$ENDIF}
+      then
         Result := 1
       else
         Result := mysql_options_c(mysql, cint(ord(option)), arg);

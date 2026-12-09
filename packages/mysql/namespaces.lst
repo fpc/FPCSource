@@ -14,6 +14,7 @@ src/mysql84dyn.pp=namespaced/Api.Mysql84dyn.pp
 src/mysql90dyn.pp=namespaced/Api.Mysql90dyn.pp
 src/mysql267dyn.pp=namespaced/Api.Mysql267dyn.pp
 src/mariadb31dyn.pp=namespaced/Api.Mariadb31dyn.pp
+src/mariadb33dyn.pp=namespaced/Api.Mariadb33dyn.pp
 src/mysql55.pp=namespaced/Api.Mysql55.pp
 src/mysql57dyn.pp=namespaced/Api.Mysql57dyn.pp
 src/mysql3_version.pp=namespaced/Api.Mysql3_version.pp
