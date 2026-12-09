@@ -1,15 +1,20 @@
 {
-  Declarations for MariaDB Connector/C 3.1 to 3.3.
+  Declarations for MariaDB Connector/C 3.1 to 3.4.
 
   Derived from mysql.inc. The declarations which differ from MySQL follow the
-  headers of MariaDB Connector/C 3.1 and 3.3 (GNU Library General Public License,
+  headers of MariaDB Connector/C 3.1, 3.3 and 3.4 (GNU Library General Public License,
   version 2 or later; Copyright MySQL AB, TCX DataKonsult AB, Monty Program AB
   and MariaDB Corporation AB).
 
-  The unit defines MARIADB33 to get what Connector/C 3.3 added.
+  The unit defines MARIADB33 to get what Connector/C 3.3 added, and MARIADB34
+  for what 3.4 added on top of that.
 }
 {$MODE objfpc}
 {$MACRO on}
+
+{$IFDEF MARIADB34}
+  {$DEFINE MARIADB33}
+{$ENDIF}
 
 interface
 
@@ -335,6 +340,9 @@ uses
          MYSQL_TYPE_NEWDATE,
          MYSQL_TYPE_VARCHAR, MYSQL_TYPE_BIT,
          MYSQL_TYPE_TIMESTAMP2, MYSQL_TYPE_DATETIME2, MYSQL_TYPE_TIME2,
+{$IFDEF MARIADB34}
+         MYSQL_TYPE_VECTOR := 242,   // Connector/C 3.4; a MariaDB server gets it as BLOB
+{$ENDIF}
          MYSQL_TYPE_JSON := 245,
          MYSQL_TYPE_NEWDECIMAL := 246,
          MYSQL_TYPE_ENUM := 247,
@@ -702,7 +710,21 @@ uses
          ,MARIADB_OPT_RESTRICTED_AUTH
          ,MARIADB_OPT_RPL_REGISTER_REPLICA  // host and port by value, read by the mariadb_rpl functions which are not declared
          ,MARIADB_OPT_STATUS_CALLBACK       // C variadic callback; it replaces the session tracking one
-         ,MARIADB_OPT_SERVER_PLUGINS        // not implemented in Connector/C 3.3.21
+         ,MARIADB_OPT_SERVER_PLUGINS        // not implemented in Connector/C 3.3.21 and 3.4.11
+{$ENDIF}
+{$IFDEF MARIADB34}
+         // BULK_UNIT_RESULTS: pointer to a my_bool, set before connecting; it only
+         // matters for bulk execution, which this unit does not declare.
+         ,MARIADB_OPT_BULK_UNIT_RESULTS
+         // TLS_VERIFICATION_CALLBACK: function (ctls: Pointer; flags: cuint): cint;
+         // cdecl. It replaces the whole check of the server certificate and 0 means
+         // accepted. nil sets the default check.
+         ,MARIADB_OPT_TLS_VERIFICATION_CALLBACK
+         // MAX_COLUMNS: pointer to a cuint, limits the columns of a result set but
+         // not of a prepared statement. Connector/C 3.4.11 and 3.4.12 reset it to 0 when
+         // mysql_real_connect fails on a handle, unless CLIENT_REMEMBER_OPTIONS is
+         // passed, so set it again, pass that flag or use a new handle.
+         ,MARIADB_OPT_MAX_COLUMNS
 {$ENDIF}
          );
 

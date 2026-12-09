@@ -385,6 +385,7 @@ mysql90dyn=*Api.Mysql90dyn
 mysql267dyn=*Api.Mysql267dyn
 mariadb31dyn=*Api.Mariadb31dyn
 mariadb33dyn=*Api.Mariadb33dyn
+mariadb34dyn=*Api.Mariadb34dyn
 mysql55=*Api.Mysql55
 mysql57dyn=*Api.Mysql57dyn
 mysql3_version=*Api.Mysql3_version

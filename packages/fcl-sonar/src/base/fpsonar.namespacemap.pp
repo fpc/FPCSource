@@ -30,7 +30,7 @@ type
   TNamespacePairArray = array of TNamespacePair;
 
 const
-  cNamespaceMap: array[0..2348] of TNamespacePair = (
+  cNamespaceMap: array[0..2349] of TNamespacePair = (
     (Plain: 'a52'; Dotted: 'Api.A52'),
     (Plain: 'abactions'; Dotted: 'MacOsApi.ABActions'),
     (Plain: 'abaddressbook'; Dotted: 'MacOsApi.ABAddressBook'),
@@ -1566,6 +1566,7 @@ const
     (Plain: 'mapkit'; Dotted: 'Api.Cocoa.MapKit'),
     (Plain: 'mariadb31dyn'; Dotted: 'Api.Mariadb31dyn'),
     (Plain: 'mariadb33dyn'; Dotted: 'Api.Mariadb33dyn'),
+    (Plain: 'mariadb34dyn'; Dotted: 'Api.Mariadb34dyn'),
     (Plain: 'maskutils'; Dotted: 'System.Maskutils'),
     (Plain: 'math64'; Dotted: 'MacOsApi.Math64'),
     (Plain: 'matrix'; Dotted: 'System.Matrix'),
