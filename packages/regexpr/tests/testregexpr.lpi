@@ -39,17 +39,17 @@
         <IsPartOfProject Value="True"/>
       </Unit0>
       <Unit1>
-        <Filename Value="tcregexp.pp"/>
+        <Filename Value="utcregexpr.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit1>
       <Unit2>
-        <Filename Value="tests.pp"/>
+        <Filename Value="utcuregexpr.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit2>
       <Unit3>
-        <Filename Value="tcregex.pp"/>
+        <Filename Value="utcregexengine.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="TCRegex"/>
+        <UnitName Value="UTCRegexEngine"/>
       </Unit3>
     </Units>
   </ProjectOptions>

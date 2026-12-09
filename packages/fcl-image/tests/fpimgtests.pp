@@ -11,7 +11,7 @@ interface
 
 uses sysutils, classes, fpcunit, fpimage;
 
-// The name of a file of the examples directory of the package.
+// The name of an example file: in the current directory, in examples, or in ../examples.
 function ExampleFile(const aName: String): String;
 
 // A colour of 8-bit channels.
@@ -145,7 +145,9 @@ end;
 function ExampleFile(const aName: String): String;
 
 begin
-  if DirectoryExists('examples') then
+  if FileExists(aName) then
+    Result := aName
+  else if DirectoryExists('examples') then
     Result := 'examples' + PathDelim + aName
   else
     Result := '..' + PathDelim + 'examples' + PathDelim + aName;

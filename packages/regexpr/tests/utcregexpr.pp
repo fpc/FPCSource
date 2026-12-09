@@ -1,5 +1,4 @@
-{ %norun }
-unit tcregexp;
+unit utcregexpr;
 
 {$mode objfpc}{$H+}
 

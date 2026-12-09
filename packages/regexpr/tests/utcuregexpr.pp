@@ -1,5 +1,4 @@
-{ %norun }
-unit tests;
+unit utcuregexpr;
 
 {$IFDEF FPC}
 {$mode objfpc}{$H+}

@@ -1,6 +1,5 @@
-{ %norun }
 { Tests for TRegexEngine of unit regex and its oldregexpr wrapper }
-unit TCRegex;
+unit UTCRegexEngine;
 
 {$mode objfpc}{$H+}
 
