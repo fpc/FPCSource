@@ -1,6 +1,5 @@
-{ %norun }
 { Tests for TDecompressBzip2Stream of unit bzip2stream }
-unit TCBzip2Stream;
+unit UTCBzip2Stream;
 
 {$mode objfpc}{$H+}
 

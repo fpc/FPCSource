@@ -1,6 +1,5 @@
-{ %norun }
 { Tests for the LZ compressor of unit paslznonslide }
-unit TCPasLZNonSlide;
+unit UTCPasLZNonSlide;
 
 {$mode objfpc}{$H+}
 

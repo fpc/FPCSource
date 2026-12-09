@@ -1,7 +1,6 @@
-{ %norun }
 { Concurrent loading and unloading of the Firebird client library by IBase60Dyn, with a fake
   library installed through the RTL dynamic-library manager }
-unit TCIBase60Dyn;
+unit UTCIBase60Dyn;
 
 {$mode objfpc}{$H+}
 

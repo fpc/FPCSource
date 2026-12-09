@@ -1,7 +1,5 @@
-{ %norun }
-{ %TARGET=win32,win64 }
 { Static imports of the ActiveX unit against the running Windows, and the Var* conversions implemented in Pascal }
-unit TCActiveXExports;
+unit UTCActiveXExports;
 
 {$mode objfpc}{$H+}
 

@@ -6,7 +6,7 @@ program testibase;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  consoletestrunner, tcibase60dyn;
+  consoletestrunner, utcibase60dyn;
 
 var
   Application: TTestRunner;

@@ -34,9 +34,9 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcibase60dyn.pp"/>
+        <Filename Value="utcibase60dyn.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="TCIBase60Dyn"/>
+        <UnitName Value="UTCIBase60Dyn"/>
       </Unit>
     </Units>
   </ProjectOptions>

@@ -34,9 +34,9 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcbzip2stream.pp"/>
+        <Filename Value="utcbzip2stream.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="TCBzip2Stream"/>
+        <UnitName Value="UTCBzip2Stream"/>
       </Unit>
     </Units>
   </ProjectOptions>

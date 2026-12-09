@@ -34,9 +34,9 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcwingraphpalette.pp"/>
+        <Filename Value="utcwingraphpalette.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="TCWinGraphPalette"/>
+        <UnitName Value="UTCWinGraphPalette"/>
       </Unit>
     </Units>
   </ProjectOptions>

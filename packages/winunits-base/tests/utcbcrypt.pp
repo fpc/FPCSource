@@ -1,7 +1,5 @@
-{ %norun }
-{ %TARGET=win32,win64 }
 { Tests the bcrypt unit: record layouts against bcrypt.h and calls into bcrypt.dll with known answers }
-unit TCBCrypt;
+unit UTCBCrypt;
 
 {$mode objfpc}{$H+}
 

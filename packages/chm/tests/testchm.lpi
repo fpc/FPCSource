@@ -34,9 +34,9 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcpaslznonslide.pp"/>
+        <Filename Value="utcpaslznonslide.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="TCPasLZNonSlide"/>
+        <UnitName Value="UTCPasLZNonSlide"/>
       </Unit>
     </Units>
   </ProjectOptions>

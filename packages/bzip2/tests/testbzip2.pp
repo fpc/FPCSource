@@ -5,7 +5,7 @@ program testbzip2;
 {$mode objfpc}{$H+}
 
 uses
-  consoletestrunner, tcbzip2stream;
+  consoletestrunner, utcbzip2stream;
 
 var
   Application: TTestRunner;

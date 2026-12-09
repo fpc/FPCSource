@@ -1,6 +1,5 @@
-{ %norun }
 { Tests for TCompressionStream and TDecompressionStream of unit zstream }
-unit TCZStream;
+unit UTCZStream;
 
 {$mode objfpc}{$H+}
 

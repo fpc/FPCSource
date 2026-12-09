@@ -1,7 +1,6 @@
-{ %norun }
 { deflateInit, deflateCopy and inflateInit when one of their allocations fails, with the
   memory manager returning nil or raising EOutOfMemory }
-unit TCZlibMemory;
+unit UTCZlibMemory;
 
 {$mode objfpc}{$H+}
 

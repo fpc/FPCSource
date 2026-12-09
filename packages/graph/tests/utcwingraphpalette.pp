@@ -1,7 +1,5 @@
-{ %norun }
-{ %TARGET=win32,win64 }
 { Windows graph unit: changing palette entries after drawing changes the RGB values of existing pixels }
-unit TCWinGraphPalette;
+unit UTCWinGraphPalette;
 
 {$mode objfpc}{$H+}
 

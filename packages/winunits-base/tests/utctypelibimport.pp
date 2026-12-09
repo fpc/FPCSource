@@ -1,7 +1,5 @@
-{ %norun }
-{ %TARGET=win32,win64 }
 { TTypeLibImporter on a type library built at run time and on UIAutomationCore.dll: retval parameters }
-unit TCTypeLibImport;
+unit UTCTypeLibImport;
 
 {$mode objfpc}{$H+}
 

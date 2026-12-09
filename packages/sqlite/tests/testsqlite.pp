@@ -6,7 +6,7 @@ program testsqlite;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  consoletestrunner, tcsqlite3dyn;
+  consoletestrunner, utcsqlite3dyn;
 
 var
   Application: TTestRunner;

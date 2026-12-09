@@ -34,19 +34,19 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tczstream.pp"/>
+        <Filename Value="utczstream.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="TCZStream"/>
+        <UnitName Value="UTCZStream"/>
       </Unit>
       <Unit>
-        <Filename Value="tczlibmemory.pp"/>
+        <Filename Value="utczlibmemory.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="TCZlibMemory"/>
+        <UnitName Value="UTCZlibMemory"/>
       </Unit>
       <Unit>
-        <Filename Value="tczipper.pp"/>
+        <Filename Value="utczipper.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="TCZipper"/>
+        <UnitName Value="UTCZipper"/>
       </Unit>
     </Units>
   </ProjectOptions>

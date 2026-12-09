@@ -1,7 +1,5 @@
-{ %norun }
-{ %TARGET=win32,win64 }
 { Late-bound calls through an OleVariant on a local IDispatch: string arguments and property put flags }
-unit TCDispVariant;
+unit UTCDispVariant;
 
 {$mode objfpc}{$H+}
 

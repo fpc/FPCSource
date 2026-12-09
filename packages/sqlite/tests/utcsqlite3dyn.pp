@@ -1,7 +1,6 @@
-{ %norun }
 { Concurrent loading and unloading of the SQLite client library by SQLite3Dyn, with a fake
   library installed through the RTL dynamic-library manager }
-unit TCSQLite3Dyn;
+unit UTCSQLite3Dyn;
 
 {$mode objfpc}{$H+}
 

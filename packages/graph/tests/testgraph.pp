@@ -7,7 +7,7 @@ program testgraph;
 {$mode objfpc}{$H+}
 
 uses
-  consoletestrunner, tcwingraphpalette;
+  consoletestrunner, utcwingraphpalette;
 
 var
   Application: TTestRunner;

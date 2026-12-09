@@ -1,6 +1,5 @@
-{ %norun }
 { Tests for TZipper and TUnZipper of unit zipper }
-unit TCZipper;
+unit UTCZipper;
 
 {$mode objfpc}{$H+}
 

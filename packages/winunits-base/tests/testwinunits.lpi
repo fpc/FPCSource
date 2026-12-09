@@ -34,34 +34,34 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcdispvariant.pp"/>
+        <Filename Value="utcdispvariant.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="TCDispVariant"/>
+        <UnitName Value="UTCDispVariant"/>
       </Unit>
       <Unit>
-        <Filename Value="tctypelibimport.pp"/>
+        <Filename Value="utctypelibimport.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="TCTypeLibImport"/>
+        <UnitName Value="UTCTypeLibImport"/>
       </Unit>
       <Unit>
-        <Filename Value="tctypelibidxprop.pp"/>
+        <Filename Value="utctypelibidxprop.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="TCTypeLibIdxProp"/>
+        <UnitName Value="UTCTypeLibIdxProp"/>
       </Unit>
       <Unit>
-        <Filename Value="tcactivexexports.pp"/>
+        <Filename Value="utcactivexexports.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="TCActiveXExports"/>
+        <UnitName Value="UTCActiveXExports"/>
       </Unit>
       <Unit>
-        <Filename Value="tcbcrypt.pp"/>
+        <Filename Value="utcbcrypt.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="TCBCrypt"/>
+        <UnitName Value="UTCBCrypt"/>
       </Unit>
       <Unit>
-        <Filename Value="tcwmpointer.pp"/>
+        <Filename Value="utcwmpointer.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="TCWmPointer"/>
+        <UnitName Value="UTCWmPointer"/>
       </Unit>
     </Units>
   </ProjectOptions>

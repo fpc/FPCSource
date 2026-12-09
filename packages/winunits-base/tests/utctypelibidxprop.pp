@@ -1,7 +1,5 @@
-{ %norun }
-{ %TARGET=win32,win64 }
 { TTypeLibImporter on a type library with two-index properties and parameters with default values }
-unit TCTypeLibIdxProp;
+unit UTCTypeLibIdxProp;
 
 {$mode objfpc}{$H+}
 

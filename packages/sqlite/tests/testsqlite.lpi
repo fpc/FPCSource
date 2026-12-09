@@ -34,9 +34,9 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcsqlite3dyn.pp"/>
+        <Filename Value="utcsqlite3dyn.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="TCSQLite3Dyn"/>
+        <UnitName Value="UTCSQLite3Dyn"/>
       </Unit>
     </Units>
   </ProjectOptions>

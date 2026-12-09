@@ -1,7 +1,5 @@
-{ %norun }
-{ %TARGET=win32,win64 }
 { WmPointer record layouts, constants, wParam helpers and user32 binding }
-unit TCWmPointer;
+unit UTCWmPointer;
 
 {$mode objfpc}{$H+}
 
