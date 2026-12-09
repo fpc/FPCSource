@@ -38,16 +38,24 @@ interface
       end;
 
     procedure get_used_regvars(n: tnode; var rv: tusedregvars);
+    { same as get_used_regvars for the loop node n with the body body, but omits
+      register variables which are, according to the dfa, live neither at the start
+      of the loop nor at the start of its body: they are completely written in each
+      iteration before they are read, so their registers need not be kept alive
+      during the whole loop }
+    procedure get_used_regvars_loop(n,body: tnode; var rv: tusedregvars);
     procedure gen_sync_regvars(list:TAsmList; var rv: tusedregvars);
 
 implementation
 
   uses
+    cclasses,cdynset,
     globtype,globals,
     defutil,
     symconst,symdef,symsym,
-    procinfo,
+    procinfo,paramgr,
     nbas,nld,nmem,nutils,
+    optbase,
     cpubase,cgobj;
 
 
@@ -170,6 +178,69 @@ implementation
     procedure get_used_regvars(n: tnode; var rv: tusedregvars);
       begin
         foreachnodestatic(n,@do_get_used_regvars,@rv);
+      end;
+
+
+    type
+      tusedregvarsloopinfo = record
+        rv : pusedregvars;
+        nodemap : TFPList;
+        looplife,
+        bodylife : tdfaset;
+      end;
+      pusedregvarsloopinfo = ^tusedregvarsloopinfo;
+
+
+    function do_get_used_regvars_loop(var n: tnode; arg: pointer): foreachnoderesult;
+      var
+        info: pusedregvarsloopinfo absolute arg;
+        sym: tabstractnormalvarsym;
+      begin
+        if (n.nodetype=loadn) and
+           (tloadnode(n).symtableentry.typ in [staticvarsym,localvarsym,paravarsym]) then
+          begin
+            sym:=tabstractnormalvarsym(tloadnode(n).symtableentry);
+            { the register variable can be omitted if
+               - its register contains its value and not its address
+                 (the dfa tracks the value)
+               - the node has been handled by the dfa, nodes created after the dfa
+                 have no valid index
+               - it is live neither at the start of the loop nor at the start of the body
+                 (an assignment to a part of a variable, e.g. a record field, is also
+                 a use of the variable for the dfa, see AddDefUse in optdfa) }
+            if not((sym.typ=paravarsym) and
+                   paramanager.push_addr_param(sym.varspez,sym.vardef,current_procinfo.procdef.proccalloption)) and
+               assigned(n.optinfo) and
+               (n.optinfo^.index<aword(info^.nodemap.count)) and
+               tnode(info^.nodemap[n.optinfo^.index]).isequal(n) and
+               not(DynSetIn(info^.looplife,n.optinfo^.index)) and
+               not(DynSetIn(info^.bodylife,n.optinfo^.index)) then
+              begin
+                result:=fen_true;
+                exit;
+              end;
+          end;
+        result:=do_get_used_regvars(n,info^.rv);
+      end;
+
+
+    procedure get_used_regvars_loop(n,body: tnode; var rv: tusedregvars);
+      var
+        info: tusedregvarsloopinfo;
+      begin
+        info.nodemap:=current_procinfo.get_dfa_nodemap;
+        if not(assigned(info.nodemap)) or
+           not(assigned(n.optinfo)) or
+           not(assigned(body)) or
+           not(assigned(body.optinfo)) then
+          begin
+            get_used_regvars(n,rv);
+            exit;
+          end;
+        info.rv:=@rv;
+        info.looplife:=n.optinfo^.life;
+        info.bodylife:=body.optinfo^.life;
+        foreachnodestatic(n,@do_get_used_regvars_loop,@info);
       end;
 
 

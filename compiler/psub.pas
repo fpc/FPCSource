@@ -93,6 +93,7 @@ interface
 
         function has_assembler_child : boolean;
         procedure set_eh_info; override;
+        function get_dfa_nodemap: TFPList; override;
 {$ifdef DEBUG_NODE_XML}
         procedure XMLPrintProc(FirstHalf: Boolean);
 {$endif DEBUG_NODE_XML}
@@ -1310,6 +1311,11 @@ implementation
              longjmp is performed }
           not(m_non_local_goto in current_settings.modeswitches) then
          do_consttovar(code);
+
+       { the optimizations above change the node tree and might free nodes of the
+         node map, so redo the dfa as its information is used by the code generator }
+       if assigned(dfabuilder) then
+         dfabuilder.redodfainfo(code);
       end;
 
 
@@ -1328,6 +1334,15 @@ implementation
               end;
             hp:=tprocinfo(hp.next);
           end;
+      end;
+
+
+    function tcgprocinfo.get_dfa_nodemap: TFPList;
+      begin
+        if assigned(dfabuilder) then
+          result:=dfabuilder.nodemap
+        else
+          result:=nil;
       end;
 
 
