@@ -867,21 +867,38 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
 {$if defined(linux) and defined(dynpthreads)}
       LTimeout: ttimespec;
       LNow: timeval;
+      LClockJoin: boolean;
 {$endif}
     begin
       LResultP:=nil;
 {$if defined(linux) and defined(dynpthreads)}
       if (TimeoutMs>0) and Assigned(pthread_timedjoin_np) then
         begin
-          fpgettimeofday(@LNow,nil);
-          LTimeout.tv_sec:=LNow.tv_sec+(TimeoutMs div 1000);
-          LTimeout.tv_nsec:=(TimeoutMs mod 1000)*1000000+LNow.tv_usec*1000;
+          { pthread_clockjoin_np waits with CLOCK_MONOTONIC, so the time out
+            does not depend on changes of the system time; pthread_timedjoin_np
+            only supports CLOCK_REALTIME }
+          LClockJoin:=false;
+{$ifndef android}
+          if Assigned(pthread_clockjoin_np) then
+            LClockJoin:=clock_gettime(CLOCK_MONOTONIC,@LTimeout)=0;
+{$endif}
+          if not LClockJoin then
+            begin
+              fpgettimeofday(@LNow,nil);
+              LTimeout.tv_sec:=LNow.tv_sec;
+              LTimeout.tv_nsec:=LNow.tv_usec*1000;
+            end;
+          inc(LTimeout.tv_sec,TimeoutMs div 1000);
+          inc(LTimeout.tv_nsec,(TimeoutMs mod 1000)*1000000);
           if LTimeout.tv_nsec>=1000000000 then
             begin
               inc(LTimeout.tv_sec);
               dec(LTimeout.tv_nsec,1000000000);
             end;
-          LRes:=pthread_timedjoin_np(pthread_t(threadHandle),@LResultP,@LTimeout);
+          if LClockJoin then
+            LRes:=pthread_clockjoin_np(pthread_t(threadHandle),@LResultP,CLOCK_MONOTONIC,@LTimeout)
+          else
+            LRes:=pthread_timedjoin_np(pthread_t(threadHandle),@LResultP,@LTimeout);
         end
       else
 {$endif}
