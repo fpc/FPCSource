@@ -1,6 +1,6 @@
 // MD2, MD4 and MD5 test vectors of RFC 1319, RFC 1320 and RFC 1321
 
-unit UTestsMD;
+unit UTCMd;
 
 {$mode objfpc}{$H+}
 

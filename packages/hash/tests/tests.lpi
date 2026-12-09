@@ -34,13 +34,14 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="utestshmac.pas"/>
+        <Filename Value="utchmac.pp"/>
         <IsPartOfProject Value="True"/>
+        <UnitName Value="UTCHMac"/>
       </Unit>
       <Unit>
-        <Filename Value="utestsmd.pas"/>
+        <Filename Value="utcmd.pp"/>
         <IsPartOfProject Value="True"/>
-        <UnitName Value="UTestsMD"/>
+        <UnitName Value="UTCMd"/>
       </Unit>
       <Unit>
         <Filename Value="utccksum.pp"/>

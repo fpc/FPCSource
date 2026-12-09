@@ -8,7 +8,7 @@ uses
 {$ifdef unix}
   cwstring,
 {$endif}
-  consoletestrunner, utestshmac, utestsmd, utccksum, utccrc16, utccrc, utcsha1;
+  consoletestrunner, utchmac, utcmd, utccksum, utccrc16, utccrc, utcsha1;
 
 var
   Application: TTestRunner;
