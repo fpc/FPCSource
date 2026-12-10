@@ -1374,8 +1374,9 @@ begin
         if lMedia=nil then
           Raise EGenAPI.CreateFmt('No application/json response media type for %s.%s',[aMethod.Service.ServiceName,aMethod.MethodName]);
         Result:=GetStreamTypeData(S);
-        end;
-      Result:=GetSchemaTypeData(Nil,lMedia.Schema,True) as TAPITypeData;
+        end
+      else
+        Result:=GetSchemaTypeData(Nil,lMedia.Schema,True) as TAPITypeData;
       end;
     end;
 end;
@@ -1433,8 +1434,10 @@ begin
         begin
         S:=StreamContentTypes[I];
         lMedia:=aMethod.Operation.RequestBody.Content[S];
+        Inc(I);
         end;
-      Result:=TAPITypeData.CreateBinaryData(S);
+      if lMedia<>Nil then
+        Result:=GetStreamTypeData(S);
       end;
     end;
   if Result=Nil then
@@ -1568,7 +1571,10 @@ begin
     lMedia:=Nil;
     I:=0;
     While (I<StreamContentTypes.Count) and (lMedia=Nil) do
+      begin
       lMedia:=aOperation.RequestBody.Content[StreamContentTypes[i]];
+      Inc(I);
+      end;
     Result:=lMedia<>Nil;
     end;
 end;

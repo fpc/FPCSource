@@ -47,6 +47,8 @@ Type
     procedure TestReferencedParameter;
     procedure TestHeaderParameterLocation;
     procedure TestServiceNoContentResponse;
+    procedure TestBinaryRequestBodyAnyMediaType;
+    procedure TestBinaryResponse;
   end;
 
 implementation
@@ -362,6 +364,42 @@ begin
   AssertNull('No result type',lMethod.ResultDataType);
   AssertEquals('Body type','Ta',lMethod.RequestBodyType);
   AssertNull('Logout has no result type',Data.Services[0].Methods[1].ResultDataType);
+end;
+
+procedure TTestPascalTypes.TestBinaryRequestBodyAnyMediaType;
+
+var
+  lMethod : TAPIServiceMethod;
+
+begin
+  CreateServices('{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{"/files":{'
+    +'"post":{"operationId":"Upload",'
+    +'"requestBody":{"content":{"*/*":{"schema":{"type":"string","format":"binary"}}}},'
+    +RoomResponse+'}}}}');
+  AssertEquals('Service count',1,Data.ServiceCount);
+  lMethod:=Data.Services[0].Methods[0];
+  AssertNotNull('Body type',lMethod.RequestBodyDataType);
+  AssertTrue('Binary body',lMethod.RequestBodyDataType.BinaryData);
+  AssertEquals('Body media type','*/*',lMethod.RequestBodyDataType.ContentType);
+  AssertEquals('Body Pascal type','TStream',lMethod.RequestBodyType);
+end;
+
+procedure TTestPascalTypes.TestBinaryResponse;
+
+var
+  lMethod : TAPIServiceMethod;
+
+begin
+  CreateServices('{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{"/files/{fileId}":{'
+    +'"get":{"operationId":"Download",'
+    +'"parameters":[{"name":"fileId","in":"path","required":true,"schema":{"type":"string"}}],'
+    +'"responses":{"200":{"description":"bytes","content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}}}}}}}');
+  AssertEquals('Service count',1,Data.ServiceCount);
+  lMethod:=Data.Services[0].Methods[0];
+  AssertNotNull('Result type',lMethod.ResultDataType);
+  AssertTrue('Binary result',lMethod.ResultDataType.BinaryData);
+  AssertEquals('Result media type','application/octet-stream',lMethod.ResultDataType.ContentType);
+  AssertEquals('Result Pascal type','TStream',lMethod.ResultDtoType);
 end;
 
 procedure TTestPascalTypes.LoadString(const aJSON : string);
