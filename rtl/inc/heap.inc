@@ -2485,9 +2485,6 @@ var
   wasQuiet: boolean;
 begin
   ts := @HeapInc.thisTs;
-  { a heap used after FinalizeHeap reports that as before }
-  if ts^.poisoned then
-    exit(SysGetMem(size));
   wasQuiet := ts^.failQuietly;
   ts^.failQuietly := true;
   result := SysGetMem(size);
