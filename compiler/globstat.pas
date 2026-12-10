@@ -276,6 +276,9 @@ var
       macrosymtablestack:=oldmacrosymtablestack;
       if reload then
         reload_symtable_stack(macrosymtablestack,stsk_macro);
+      { the globals own the stacks from here on }
+      oldsymtablestack:=nil;
+      oldmacrosymtablestack:=nil;
       current_procinfo:=oldcurrent_procinfo;
       current_filepos:=oldcurrent_filepos;
       current_settings:=old_settings;
