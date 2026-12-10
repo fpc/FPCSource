@@ -48,6 +48,8 @@ Type
     procedure TestHeaderParameterLocation;
     procedure TestServiceNoContentResponse;
     procedure TestBinaryRequestBodyAnyMediaType;
+    procedure TestBinaryRequestBodyOctetStreamListedLast;
+    procedure TestRequestBodyOnlyTextMediaType;
     procedure TestBinaryResponse;
   end;
 
@@ -382,6 +384,35 @@ begin
   AssertTrue('Binary body',lMethod.RequestBodyDataType.BinaryData);
   AssertEquals('Body media type','*/*',lMethod.RequestBodyDataType.ContentType);
   AssertEquals('Body Pascal type','TStream',lMethod.RequestBodyType);
+end;
+
+procedure TTestPascalTypes.TestBinaryRequestBodyOctetStreamListedLast;
+
+var
+  lMethod : TAPIServiceMethod;
+
+begin
+  CreateServices('{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{"/files":{'
+    +'"post":{"operationId":"Upload",'
+    +'"requestBody":{"content":{"*/*":{"schema":{"type":"string","format":"binary"}},'
+    +'"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}},'
+    +RoomResponse+'}}}}');
+  AssertEquals('Service count',1,Data.ServiceCount);
+  lMethod:=Data.Services[0].Methods[0];
+  AssertNotNull('Body type',lMethod.RequestBodyDataType);
+  AssertTrue('Binary body',lMethod.RequestBodyDataType.BinaryData);
+  AssertEquals('Body media type','application/octet-stream',lMethod.RequestBodyDataType.ContentType);
+  AssertEquals('Body Pascal type','TStream',lMethod.RequestBodyType);
+end;
+
+procedure TTestPascalTypes.TestRequestBodyOnlyTextMediaType;
+
+begin
+  CreateServices('{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{"/notes":{'
+    +'"post":{"operationId":"AddNote",'
+    +'"requestBody":{"content":{"text/plain":{"schema":{"type":"string"}}}},'
+    +RoomResponse+'}}}}');
+  AssertEquals('Operation with only a text/plain body is skipped',0,Data.ServiceCount);
 end;
 
 procedure TTestPascalTypes.TestBinaryResponse;
