@@ -279,6 +279,8 @@ type
     function IsRequestBodyApplicationJSON(aOperation: TAPIOperation): Boolean; virtual;
     // Is the response content application/json or no response content
     function IsResponseContentApplicationJSON(aOperation: TAPIOperation): boolean; virtual;
+    // Does the first response have no content at all (e.g. 204) ?
+    function IsResponseContentEmpty(aOperation: TAPIOperation): boolean; virtual;
     // is the response content streamable ?
     function IsResponseContentStreamable(aOperation: TAPIOperation): boolean; virtual;
     // Is the request body application/json or no request body
@@ -1316,6 +1318,13 @@ begin
     end;
 end;
 
+function TAPIData.IsResponseContentEmpty(aOperation : TAPIOperation) : boolean;
+
+begin
+  Result:=(aOperation.Responses.Count>0)
+          and (aOperation.Responses.ResponseByindex[0].Content.Count=0);
+end;
+
 function TAPIData.GenerateMethodResultCallBackName(aMethod : TAPIServiceMethod) : String;
 
 var
@@ -1592,6 +1601,7 @@ begin
   if aKeyword=pkDelete then
     Exit(True);
   Result:=IsResponseContentApplicationJSON(aOperation)
+          or IsResponseContentEmpty(aOperation)
           or IsResponseContentStreamable(aOperation);
   if (aKeyword in [pkPost,pkPut,pkPatch]) then
     Result:=Result and (IsRequestBodyApplicationJSON(aOperation)

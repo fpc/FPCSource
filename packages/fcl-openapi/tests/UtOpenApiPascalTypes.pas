@@ -46,6 +46,7 @@ Type
     procedure TestOperationRedefinesPathParameter;
     procedure TestReferencedParameter;
     procedure TestHeaderParameterLocation;
+    procedure TestServiceNoContentResponse;
   end;
 
 implementation
@@ -339,6 +340,28 @@ begin
   lMethod:=Data.Services[0].Methods[0];
   AssertTrue('Header location',lMethod.ParamByName('X-Trace').Location=plHeader);
   AssertTrue('Cookie location',lMethod.ParamByName('session').Location=plCookie);
+end;
+
+procedure TTestPascalTypes.TestServiceNoContentResponse;
+
+var
+  lMethod : TAPIServiceMethod;
+
+begin
+  CreateServices('{"openapi":"3.1.0","info":{"title":"t","version":"1"},'
+    +'"components":{"schemas":{"a":{"type":"object","properties":{"b":{"type":"string"}}}}},'
+    +'"paths":{"/me/password":{'
+    +'"put":{"operationId":"ChangePassword",'
+    +'"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/a"}}}},'
+    +'"responses":{"204":{"description":"changed"},'
+    +'"422":{"description":"refused","content":{"application/json":{"schema":{"$ref":"#/components/schemas/a"}}}}}}},'
+    +'"/me/logout":{"post":{"operationId":"Logout","responses":{"204":{"description":"done"}}}}}}');
+  AssertEquals('Service count',1,Data.ServiceCount);
+  AssertService('Me service',Data.Services[0],'MeService',['ChangePassword','Logout']);
+  lMethod:=Data.Services[0].Methods[0];
+  AssertNull('No result type',lMethod.ResultDataType);
+  AssertEquals('Body type','Ta',lMethod.RequestBodyType);
+  AssertNull('Logout has no result type',Data.Services[0].Methods[1].ResultDataType);
 end;
 
 procedure TTestPascalTypes.LoadString(const aJSON : string);
