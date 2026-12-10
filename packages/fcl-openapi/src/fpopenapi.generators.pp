@@ -1102,26 +1102,23 @@ begin
   Addln('lURL:=BuildEndPointURL(lMethodURL);');
   if aMethod.HasQueryParam then
     Addln('lQuery:='''';');
-  if aMethod.Operation.HasKeyWord(okParameters) then
+  for I:=0 to aMethod.ParamCount-1 do
     begin
-    for I:=0 to aMethod.Operation.Parameters.Count-1 do
+    lParam:=aMethod.Param[I];
+    if lParam.Location = plPath then
       begin
-      lParam:=aMethod.Param[I];
-      if lParam.Location = plPath then
-        begin
-        lParamName:=lParam.OriginalName;
-        Addln('lUrl:=ReplacePathParam(lURL,''%s'',%s);',
-          [lParamName, lParam.AsStringValue]);
-        end;
+      lParamName:=lParam.OriginalName;
+      Addln('lUrl:=ReplacePathParam(lURL,''%s'',%s);',
+        [lParamName, lParam.AsStringValue]);
       end;
-    for I:=0 to aMethod.Operation.Parameters.Count-1 do
+    end;
+  for I:=0 to aMethod.ParamCount-1 do
+    begin
+    lParam:=aMethod.Param[I];
+    if lParam.Location = plQuery then
       begin
-      lParam:=aMethod.Param[I];
-      if lParam.Location = plQuery then
-        begin
-        lParamName:=lParam.OriginalName;
-        Addln('lQuery:=ConcatRestParam(lQuery,''%s'',%s);', [lParamName, lParam.AsStringValue]);
-        end;
+      lParamName:=lParam.OriginalName;
+      Addln('lQuery:=ConcatRestParam(lQuery,''%s'',%s);', [lParamName, lParam.AsStringValue]);
       end;
     end;
   if aMethod.HasQueryParam then

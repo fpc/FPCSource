@@ -309,6 +309,10 @@ type
     procedure CollectMethodResponses(aMethod: TAPIServiceMethod); virtual;
     // Get type data for a response's content type
     function GetResponseTypeData(aResponse: TResponse; const aContentType: String): TAPITypeData; virtual;
+    // Return the parameter a #/components/parameters reference points to, or aParam itself.
+    function ResolveParameter(aParam: TParameterOrReference): TParameterOrReference; virtual;
+    // Add the parameters of an operation and those of its path item that the operation does not redefine.
+    procedure AddServiceMethodParams(aService: TAPIservice; aMethod: TAPIServiceMethod; aPath: TPathItem; aOperation: TAPIOperation); virtual;
     // Add a parameter to a method.
     function AddServiceMethodParam(aService: TAPIservice; aMethod: TAPIServiceMethod; Idx: Integer; aParam: TParameterOrReference   ): TAPIServiceMethodParam; virtual;
     // Check the input of various operations of a OpenAPI path item. Used in determining the need for serialization
@@ -465,6 +469,10 @@ function TAPIServiceMethodParam.Getlocation: TParamLocation;
 begin
   if FParameter.In_='query' then
     Result:=plQuery
+  else if FParameter.In_='header' then
+    Result:=plHeader
+  else if FParameter.In_='cookie' then
+    Result:=plCookie
   else
     Result:=plPath;
 end;
@@ -1183,6 +1191,78 @@ begin
   Result:=PrettyPrint(EscapeKeyWord(Sanitize(Result)));
 end;
 
+function TAPIData.ResolveParameter(aParam: TParameterOrReference): TParameterOrReference;
+
+const
+  ParametersRef = '#/components/parameters/';
+  MaxDepth = 16;
+
+var
+  lName : String;
+  lDepth : Integer;
+
+begin
+  Result:=aParam;
+  lDepth:=0;
+  While Result.HasReference and (Pos(ParametersRef,Result.Reference.Ref)=1) do
+    begin
+    Inc(lDepth);
+    if lDepth>MaxDepth then
+      Raise EGenAPI.CreateFmt('Parameter reference too deep: %s',[aParam.Reference.Ref]);
+    lName:=Copy(Result.Reference.Ref,Length(ParametersRef)+1);
+    if not (FAPI.HasKeyWord(oakComponents) and FAPI.Components.HasKeyWord(ckParameters)) then
+      Raise EGenAPI.CreateFmt('Unknown parameter reference: %s',[Result.Reference.Ref]);
+    Result:=FAPI.Components.Parameters[lName];
+    if Result=Nil then
+      Raise EGenAPI.CreateFmt('Unknown parameter reference: %s',[aParam.Reference.Ref]);
+    end;
+end;
+
+procedure TAPIData.AddServiceMethodParams(aService: TAPIservice; aMethod: TAPIServiceMethod; aPath: TPathItem; aOperation: TAPIOperation);
+
+  function Redefined(aParam : TParameterOrReference) : Boolean;
+
+  var
+    I : Integer;
+    lOwn : TParameterOrReference;
+
+  begin
+    Result:=False;
+    if not aOperation.HasKeyWord(okParameters) then
+      exit;
+    I:=0;
+    While (not Result) and (I<aOperation.Parameters.Count) do
+      begin
+      lOwn:=ResolveParameter(aOperation.Parameters[I]);
+      Result:=SameText(lOwn.Name,aParam.Name) and SameText(lOwn.In_,aParam.In_);
+      Inc(I);
+      end;
+  end;
+
+var
+  I,lIdx : Integer;
+  lParam : TParameterOrReference;
+
+begin
+  lIdx:=0;
+  if aOperation.HasKeyWord(okParameters) then
+    for I:=0 to aOperation.Parameters.Count-1 do
+      begin
+      AddServiceMethodParam(aService,aMethod,lIdx,aOperation.Parameters[I]);
+      Inc(lIdx);
+      end;
+  if aPath.HasKeyWord(pkParameters) then
+    for I:=0 to aPath.Parameters.Count-1 do
+      begin
+      lParam:=ResolveParameter(aPath.Parameters[I]);
+      if not Redefined(lParam) then
+        begin
+        AddServiceMethodParam(aService,aMethod,lIdx,aPath.Parameters[I]);
+        Inc(lIdx);
+        end;
+      end;
+end;
+
 function TAPIData.AddServiceMethodParam(aService: TAPIservice; aMethod : TAPIServiceMethod; Idx : Integer; aParam : TParameterOrReference) : TAPIServiceMethodParam;
 
 var
@@ -1191,6 +1271,7 @@ var
   lType : TPascalType;
 
 begin
+  aParam:=ResolveParameter(aParam);
   if aParam.HasReference then
     begin
     lTypeName:=GetRefSchemaTypeName(aParam.Reference.Ref,ntPascal);
@@ -1552,9 +1633,7 @@ begin
           begin
           lMethod:=lService.AddMethod(lMethodName,lOperation,lPath);
           ConfigureServiceMethod(lService,lMethod);
-          if lOperation.HasKeyWord(okParameters) then
-            for J:=0 to lOperation.Parameters.Count-1 do
-              AddServiceMethodParam(lService,lMethod,j,lOperation.Parameters[j]);
+          AddServiceMethodParams(lService,lMethod,lPath,lOperation);
           end;
         if lOperation.OperationId='' then
           lMap:=lOperation.PathComponent+'.'+lPath.PathComponent
@@ -1726,14 +1805,16 @@ begin
     Itm:=FAPI.Paths.PathByIndex[I];
     for J:=0 to Itm.Parameters.Count-1 do
       begin
-      lParam:=itm.Parameters[j];
+      lParam:=ResolveParameter(itm.Parameters[j]);
+      lRef:='';
       if (lParam.HasReference) then
         lRef:=lParam.Reference.ref
       else if Assigned(lParam.Schema) then
         lRef:=lParam.Schema.Ref;
       if lRef<>'' then
-        begin
         lRef:=GetRefSchemaTypeName(lRef,ntSchema);
+      if lRef<>'' then
+        begin
         if lRef=lName then
           Exit(True);
         lParamType:=GetAPIType(lRef);

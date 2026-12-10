@@ -27,6 +27,8 @@ Type
     function AssertPascalTypeData(const Msg: string; aType: TPascalTypeData; aPascaltype: TPascalType; const aSchemaName, aPascalName: String) : TPascalTypeData;
     procedure AssertProperty(Msg: String; aType: TPascalTypeData; aIndex: Integer; const aSchemaName, aPascalName, aPascalTypeName: String; aPascalType: TPascalType; aTypeData: TPascalTypeData);
     procedure Load(const aFileName: string);
+    procedure LoadString(const aJSON: string);
+    procedure CreateServices(const aJSON: string);
     procedure Setup; override;
     procedure TearDown; override;
     Property API : TOpenAPI Read FAPI;
@@ -40,6 +42,10 @@ Type
     procedure TestDoubleServiceArrayArgument;
     procedure TestServiceNoApplicationJSONResponse;
     procedure TestServiceNoApplicationJSONRequestBody;
+    procedure TestPathLevelParameter;
+    procedure TestOperationRedefinesPathParameter;
+    procedure TestReferencedParameter;
+    procedure TestHeaderParameterLocation;
   end;
 
 implementation
@@ -264,6 +270,98 @@ begin
   Data.CreateServiceDefs;
   AssertEquals('API type count',1,Data.TypeCount);
   AssertEquals('Service count',0,Data.ServiceCount);
+end;
+
+const
+  RoomPathParam = '{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}}';
+  RoomResponse = '"responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"type":"string"}}}}}';
+
+procedure TTestPascalTypes.TestPathLevelParameter;
+
+var
+  lMethod : TAPIServiceMethod;
+
+begin
+  CreateServices('{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{"/rooms/{roomId}":{'
+    +'"parameters":['+RoomPathParam+'],'
+    +'"get":{"operationId":"GetRoom",'+RoomResponse+'}}}}');
+  AssertEquals('Service count',1,Data.ServiceCount);
+  lMethod:=Data.Services[0].Methods[0];
+  AssertServiceMethod('GetRoom',lMethod,['aRoomId'],'string','');
+  AssertEquals('Original name','roomId',lMethod.Param[0].OriginalName);
+  AssertTrue('Location is path',lMethod.Param[0].Location=plPath);
+end;
+
+procedure TTestPascalTypes.TestOperationRedefinesPathParameter;
+
+var
+  lMethod : TAPIServiceMethod;
+
+begin
+  CreateServices('{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{"/rooms/{roomId}":{'
+    +'"parameters":['+RoomPathParam+'],'
+    +'"get":{"operationId":"GetRoom",'
+    +'"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"integer"}}],'
+    +RoomResponse+'}}}}');
+  lMethod:=Data.Services[0].Methods[0];
+  AssertServiceMethod('GetRoom',lMethod,['aRoomId'],'string','');
+  AssertEquals('Operation type wins',ptInteger,lMethod.Param[0].ArgType);
+end;
+
+procedure TTestPascalTypes.TestReferencedParameter;
+
+var
+  lMethod : TAPIServiceMethod;
+
+begin
+  CreateServices('{"openapi":"3.1.0","info":{"title":"t","version":"1"},'
+    +'"components":{"parameters":{"RoomId":'+RoomPathParam+'}},'
+    +'"paths":{"/rooms/{roomId}":{'
+    +'"parameters":[{"$ref":"#/components/parameters/RoomId"}],'
+    +'"get":{"operationId":"GetRoom",'+RoomResponse+'}}}}');
+  lMethod:=Data.Services[0].Methods[0];
+  AssertServiceMethod('GetRoom',lMethod,['aRoomId'],'string','');
+  AssertEquals('Original name','roomId',lMethod.Param[0].OriginalName);
+  AssertEquals('Pascal type',ptString,lMethod.Param[0].ArgType);
+end;
+
+procedure TTestPascalTypes.TestHeaderParameterLocation;
+
+var
+  lMethod : TAPIServiceMethod;
+
+begin
+  CreateServices('{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{"/files":{'
+    +'"get":{"operationId":"ListFiles",'
+    +'"parameters":[{"name":"X-Trace","in":"header","schema":{"type":"string"}},'
+    +'{"name":"session","in":"cookie","schema":{"type":"string"}}],'
+    +RoomResponse+'}}}}');
+  lMethod:=Data.Services[0].Methods[0];
+  AssertTrue('Header location',lMethod.ParamByName('X-Trace').Location=plHeader);
+  AssertTrue('Cookie location',lMethod.ParamByName('session').Location=plCookie);
+end;
+
+procedure TTestPascalTypes.LoadString(const aJSON : string);
+
+var
+  lReader : TOpenAPIReader;
+
+begin
+  lReader:=TOpenAPIReader.Create(Nil);
+  try
+    lReader.ReadFromString(API,aJSON);
+  finally
+    lReader.Free;
+  end;
+end;
+
+procedure TTestPascalTypes.CreateServices(const aJSON : string);
+
+begin
+  LoadString(aJSON);
+  Data.CreateDefaultTypeMaps;
+  Data.CreateDefaultAPITypeMaps(False);
+  Data.CreateServiceDefs;
 end;
 
 procedure TTestPascalTypes.Load(const aFileName : string);
