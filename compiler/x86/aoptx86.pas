@@ -3246,8 +3246,8 @@ unit aoptx86;
               (hp2.typ = ait_instruction) and
               { Have to make sure it's an instruction that only reads from
                 the first operands and only writes (not reads or modifies) to
-                the last one; in essence, a pure function such as BSR, POPCNT
-                or ANDN }
+                the last one; in essence, a pure function such as TZCNT, LZCNT,
+                POPCNT or ANDN }
               (
                 (
                   (taicpu(hp2).ops = 1) and
@@ -17469,8 +17469,12 @@ unit aoptx86;
                       end;
                   A_ADD,
                   A_AND,
+{$ifndef x86_64}
+                  { On x86_64, 32-bit BSF/BSR with a zero source does not write
+                    the destination and therefore does not clear the upper 32 bits }
                   A_BSF,
                   A_BSR,
+{$endif x86_64}
                   A_BTC,
                   A_BTR,
                   A_BTS,
