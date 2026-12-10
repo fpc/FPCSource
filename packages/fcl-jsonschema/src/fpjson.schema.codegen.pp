@@ -66,7 +66,7 @@ Type
     property WriteClassType: boolean read FWriteClassType write FWriteClassType;
     // Dto classes expose their members as properties with private fields. Implied by TrackChanges.
     property UseProperties: boolean read GetUseProperties write FUseProperties;
-    // Dto classes record which properties were assigned; only those are serialized.
+    // Dto classes record which properties were assigned; only those are serialized. Deserialize assigns the members present in the JSON.
     property TrackChanges: boolean read FTrackChanges write FTrackChanges;
     // Dto classes do not free the objects and object arrays in their properties.
     property NoObjectOwnership: boolean read FNoObjectOwnership write FNoObjectOwnership;
@@ -1344,7 +1344,7 @@ procedure TSerializerCodeGenerator.WriteFieldDeSerializer(aType: TPascalTypeData
 
 var
   lElName, lValue, lKeyName, lFieldName, lLocal: string;
-  lUseLocal: Boolean;
+  lUseLocal, lGuard: Boolean;
 
 begin
   lKeyName := aProperty.SchemaName;
@@ -1355,12 +1355,25 @@ begin
     lValue := JSONToField(aProperty)
   else
     lValue := ArrayMemberToField(aProperty.ElementType,aProperty.ElementTypeName,'lArr[i]');
+  lGuard := TrackChanges and WriteClassType and (aProperty.PropertyType<>ptArray) and not IsObjectProperty(aProperty);
+  if lGuard then
+    begin
+    if DelphiCode then
+      Addln('if Assigned(aJSON.GetValue(''%s'')) then', [lKeyName])
+    else
+      Addln('if Assigned(aJSON.Find(''%s'')) then', [lKeyName]);
+    indent;
+    end;
   case aProperty.PropertyType of
     ptEnum :
       if lUseLocal then
         begin
+        if lGuard then
+          Addln('begin');
         Addln('%s.AsString:=%s;', [lLocal, lValue]);
         Addln('Result.%s:=%s;', [lFieldName, lLocal]);
+        if lGuard then
+          Addln('end;');
         end
       else
         Addln('Result.%s.AsString:=%s;', [lFieldName, lValue]);
@@ -1425,6 +1438,8 @@ begin
     else
       DoLog('Unknown type for property %s', [aProperty.PascalName]);
   end;
+  if lGuard then
+    undent;
 end;
 
 
@@ -1564,8 +1579,6 @@ begin
     undent;
     Addln('end;');
     end;
-  if TrackChanges and WriteClassType then
-    Addln('Result.ClearChanges;');
   undent;
   Addln('end;');
   Addln('');
