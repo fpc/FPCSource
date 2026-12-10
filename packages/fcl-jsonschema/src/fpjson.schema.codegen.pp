@@ -209,9 +209,10 @@ begin
       Result:='''''';
     ptDateTime:
       Result:='''''';
-    ptInteger,
-    ptInt64:
+    ptInteger:
       Result:='0';
+    ptInt64:
+      Result:='Int64(0)';
     ptfloat32,
     ptfloat64:
       Result := '0.0';
