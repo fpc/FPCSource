@@ -44,13 +44,13 @@ uses
 Type
   TDataDictEngine = (teDBF,teFirebird,teOracle,teMySQL40,teMySQL41,teMySQL50,teMySQL55,teMySQL56,teMySQL57,
                        tePostgreSQL,teSQLite3,teODBC, teMSSQL,
-                       teMySQL51,teMySQL80);
+                       teMySQL51,teMySQL80,teMySQL81,teMySQL83,teMySQL84,teMySQL90,teMySQL267);
   TDataDictEngines = set of TDataDictEngine;
 
 Const
   AllStdDDEngines = [teDBF,teFirebird,teOracle,teMySQL40,teMySQL41,teMySQL50,teMySQL55,teMySQL56,teMySQL57,
                      tePostgreSQL,teSQLite3,teODBC,teMSSQL,
-                     teMySQL51,teMySQL80];
+                     teMySQL51,teMySQL80,teMySQL81,teMySQL83,teMySQL84,teMySQL90,teMySQL267];
 
 Type
 
@@ -94,7 +94,12 @@ uses
   Data.Dict.Mssql,
   Data.Dict.Odbc,
   Data.Dict.Mysql51,
-  Data.Dict.Mysql80;
+  Data.Dict.Mysql80,
+  Data.Dict.Mysql81,
+  Data.Dict.Mysql83,
+  Data.Dict.Mysql84,
+  Data.Dict.Mysql90,
+  Data.Dict.Mysql267;
 {$ELSE FPC_DOTTEDUNITS}
 uses
   fpdddbf,
@@ -111,7 +116,12 @@ uses
   fpddmssql,
   fpddodbc,
   fpddmysql51,
-  fpddmysql80;
+  fpddmysql80,
+  fpddmysql81,
+  fpddmysql83,
+  fpddmysql84,
+  fpddmysql90,
+  fpddmysql267;
 {$ENDIF FPC_DOTTEDUNITS}
 
 Const
@@ -122,7 +132,9 @@ Const
                       TSQLDBMySql56DDEngine, TSQLDBMySql57DDEngine,
                       TSQLDBPostGreSQLDDEngine,
                       TSQLDBSQLite3DDEngine,TSQLDBODBCDDEngine, TSQLDBMSSQLDDEngine,
-                      TSQLDBMySql51DDEngine, TSQLDBMySql80DDEngine);
+                      TSQLDBMySql51DDEngine, TSQLDBMySql80DDEngine, TSQLDBMySql81DDEngine,
+                      TSQLDBMySql83DDEngine, TSQLDBMySql84DDEngine, TSQLDBMySql90DDEngine,
+                      TSQLDBMySql267DDEngine);
 
   StdEngineRegs : Array [TDataDictEngine] of procedure
                 = (@InitDBFImporter, @RegisterFBDDEngine, @RegisterOracleDDEngine,
@@ -131,7 +143,9 @@ Const
                   @RegisterMySQL56DDEngine, @RegisterMySQL57DDEngine,
                   @RegisterPostgreSQLDDengine,
                   @RegisterSQLite3DDEngine, @RegisterODBCDDengine,@RegisterMSSQLDDEngine,
-                  @RegisterMySQL51DDEngine, @RegisterMySQL80DDEngine);
+                  @RegisterMySQL51DDEngine, @RegisterMySQL80DDEngine, @RegisterMySQL81DDEngine,
+                  @RegisterMySQL83DDEngine, @RegisterMySQL84DDEngine, @RegisterMySQL90DDEngine,
+                  @RegisterMySQL267DDEngine);
 
   StdEngineUnRegs : Array [TDataDictEngine] of procedure
                 = (@DoneDBFImporter, @UnRegisterFBDDEngine, @UnRegisterOracleDDEngine,
@@ -140,7 +154,10 @@ Const
                   @UnRegisterMySQL56DDEngine, @UnRegisterMySQL57DDEngine,
                   @UnRegisterPostgreSQLDDengine,
                   @UnRegisterSQLite3DDEngine, @UnRegisterODBCDDengine,@UnRegisterMSSQLDDEngine,
-                  @UnRegisterMySQL51DDEngine, @UnRegisterMySQL80DDEngine);
+                  @UnRegisterMySQL51DDEngine, @UnRegisterMySQL80DDEngine,
+                  @UnRegisterMySQL81DDEngine, @UnRegisterMySQL83DDEngine,
+                  @UnRegisterMySQL84DDEngine, @UnRegisterMySQL90DDEngine,
+                  @UnRegisterMySQL267DDEngine);
 
 function RegisterStdDDEngines(Engines: TDataDictEngines): TDataDictEngines;
 

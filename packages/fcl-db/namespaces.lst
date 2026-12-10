@@ -22,6 +22,11 @@ src/datadict/fpddpq.pp=namespaced/Data.Dict.Pq.pp
 src/datadict/fpddmysql51.pp=namespaced/Data.Dict.Mysql51.pp
 src/datadict/fpddmysql55.pp=namespaced/Data.Dict.Mysql55.pp
 src/datadict/fpddmysql80.pp=namespaced/Data.Dict.Mysql80.pp
+src/datadict/fpddmysql81.pp=namespaced/Data.Dict.Mysql81.pp
+src/datadict/fpddmysql83.pp=namespaced/Data.Dict.Mysql83.pp
+src/datadict/fpddmysql84.pp=namespaced/Data.Dict.Mysql84.pp
+src/datadict/fpddmysql90.pp=namespaced/Data.Dict.Mysql90.pp
+src/datadict/fpddmysql267.pp=namespaced/Data.Dict.Mysql267.pp
 src/paradox/paradox.pp=namespaced/Data.Paradox.pp
 {s*:src/paradox/}=namespaced/
 {i+:src/paradox/}
@@ -76,6 +81,11 @@ src/sqldb/mysql/mysql55conn.pas=namespaced/Data.SqlDb.Mysql55.pp
 src/sqldb/mysql/mysql56conn.pas=namespaced/Data.SqlDb.Mysql56.pp
 src/sqldb/mysql/mysql40conn.pas=namespaced/Data.SqlDb.Mysql40.pp
 src/sqldb/mysql/mysql80conn.pas=namespaced/Data.SqlDb.Mysql80.pp
+src/sqldb/mysql/mysql81conn.pas=namespaced/Data.SqlDb.Mysql81.pp
+src/sqldb/mysql/mysql83conn.pas=namespaced/Data.SqlDb.Mysql83.pp
+src/sqldb/mysql/mysql84conn.pas=namespaced/Data.SqlDb.Mysql84.pp
+src/sqldb/mysql/mysql90conn.pas=namespaced/Data.SqlDb.Mysql90.pp
+src/sqldb/mysql/mysql267conn.pas=namespaced/Data.SqlDb.Mysql267.pp
 src/sqldb/oracle/oracleconnection.pp=namespaced/Data.SqlDb.Oracle.pp
 {s*:src/sqldb/oracle/}=namespaced/
 {i+:src/sqldb/oracle/}
