@@ -1369,15 +1369,28 @@ begin
         Addln('Result.%s:=ISO8601ToDateOnlyDef(%s,0);', [lFieldName, lValue])
       else
         Addln('Result.%s:=ISO8601ToDateDef(%s,0,%s);', [lFieldName, lValue, Bools[Not ConvertUTC]]);
+    ptAnonStruct,
+    ptSchemaStruct:
+      if WriteClassType and IsObjectProperty(aProperty) then
+        begin
+        if DelphiCode then
+          Addln('lObj:=aJSON.GetValue<TJSONObject>(''%s'',Nil);', [lKeyName])
+        else
+          Addln('lObj:=aJSON.Get(''%s'',TJSONObject(Nil));', [lKeyName]);
+        Addln('if Assigned(lObj) then');
+        indent;
+        Addln('Result.%s:=%s.Deserialize(lObj);', [lFieldName, QualifyTypeName(aProperty.TypeNames[ntPascal])]);
+        undent;
+        end
+      else
+        Addln('Result.%s:=%s;', [lFieldName, lValue]);
     ptInteger,
     ptInt64,
     ptFloat32,
     ptFloat64,
     ptString,
     ptBoolean,
-    ptAnonStruct,
-    ptJSON,
-    ptSchemaStruct:
+    ptJSON:
       Addln('Result.%s:=%s;', [lFieldName, lValue]);
     ptArray:
     begin
@@ -1492,17 +1505,22 @@ procedure TSerializerCodeGenerator.WriteDtoObjectDeserializer(aType: TPascalType
 
 var
   I: integer;
-  lHasArray, lHasLocals: boolean;
+  lHasArray, lHasLocals, lHasObject: boolean;
 
 begin
   Addln('class function %s.Deserialize(aJSON : TJSONObject) : %s;', [aType.SerializerName, QualifyTypeName(aType.PascalName)]);
   Addln('');
   lHasArray := aType.HasArrayProperty;
   lHasLocals := False;
+  lHasObject := False;
   for I := 0 to aType.PropertyCount-1 do
+    begin
     if NeedsDeserializeLocal(aType.Properties[I]) then
       lHasLocals := True;
-  if lHasArray or lHasLocals then
+    if WriteClassType and IsObjectProperty(aType.Properties[I]) then
+      lHasObject := True;
+    end;
+  if lHasArray or lHasLocals or lHasObject then
   begin
     Addln('var');
     indent;
@@ -1511,6 +1529,8 @@ begin
       Addln('lArr : TJSONArray;');
       Addln('i : Integer;');
     end;
+    if lHasObject then
+      Addln('lObj : TJSONObject;');
     for I := 0 to aType.PropertyCount-1 do
       if NeedsDeserializeLocal(aType.Properties[I]) then
         Addln('%s : %s;', [DeserializeLocalName(aType.Properties[I]), aType.Properties[I].PascalTypeName]);
