@@ -1454,6 +1454,7 @@ implementation
 
                  if (parasym.varspez=vs_const) and (parasym.vardef.typ=formaldef) then
                    begin
+                     set_varstate(left,vs_read,[vsf_must_be_valid]);
                      { compilerprocs never capture the address of their
                        parameters }
                      if (po_compilerproc in callnode.procdefinition.procoptions) or
