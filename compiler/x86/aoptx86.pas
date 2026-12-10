@@ -6942,7 +6942,8 @@ unit aoptx86;
                               ) then
                               begin
                                 DebugMsg(SPeepholeOptimization + 'ADD; ADD/SUB -> SUB',p);
-                                taicpu(p).opcode := A_SUB;
+                                { sub -x is the same as add x }
+                                taicpu(p).opcode := A_ADD;
                                 taicpu(p).oper[0]^.val := -taicpu(p).oper[0]^.val;
                               end
                             else
@@ -7228,7 +7229,18 @@ unit aoptx86;
                         ) or (
                           { lea (reg1,reg1), reg1 variant }
                           (taicpu(hp1).oper[0]^.ref^.base = taicpu(p).oper[1]^.reg) and
-                          (taicpu(hp1).oper[0]^.ref^.scalefactor <= 1)
+                          (taicpu(hp1).oper[0]^.ref^.scalefactor <= 1) and
+                          { reg1 is used twice, so the first LEA must have a single register
+                            (lea (,regX,scale), reg1 with the final scale not exceeding 8)
+                            or be lea (regX,regX), reg1.  Two different registers can't be
+                            merged. }
+                          (
+                            (
+                              (taicpu(p).oper[0]^.ref^.base = NR_NO) and
+                              (taicpu(p).oper[0]^.ref^.scalefactor <= 4)
+                            ) or
+                            (taicpu(p).oper[0]^.ref^.base = taicpu(p).oper[0]^.ref^.index)
+                          )
                         )
                       ) then
                       begin
@@ -7321,6 +7333,12 @@ unit aoptx86;
                         ) or (
                           (taicpu(hp1).oper[0]^.ref^.base = taicpu(p).oper[1]^.reg) and
                           (taicpu(hp1).oper[0]^.ref^.scalefactor <= 1) and
+                          { If reg1 is the index as well (lea (reg1,reg1)), it is used twice, which
+                            can't be expressed when the first LEA has an index of its own }
+                          (
+                            (taicpu(hp1).oper[0]^.ref^.index <> taicpu(p).oper[1]^.reg) or
+                            (taicpu(p).oper[0]^.ref^.index = NR_NO)
+                          ) and
                           (
                             (
                               (taicpu(p).oper[0]^.ref^.index = NR_NO) or
@@ -8592,13 +8610,21 @@ unit aoptx86;
                     if (TmpRef.base = NR_NO) and
                        (taicpu(hp1).oper[0]^.ref^.symbol=nil) and
                        (taicpu(hp1).oper[0]^.ref^.relsymbol=nil) and
+                       { If the register is also the base of the LEA, the base must be
+                         the shifted/added value too, which can't be expressed }
+                       (taicpu(hp1).oper[0]^.ref^.base<>taicpu(p).oper[1]^.reg) and
                        { Segment register isn't a concern here }
                        ((taicpu(hp1).oper[0]^.ref^.scalefactor=0) or
-                       (taicpu(hp1).oper[0]^.ref^.scalefactor*tmpref.scalefactor<=8)) then
+                       (taicpu(hp1).oper[0]^.ref^.scalefactor*tmpref.scalefactor<=8)) and
+                       { The offset gathered so far is part of the index value, so it
+                         is scaled as well; make sure the result still fits }
+                       (abs(Int64(TmpRef.offset) * max(taicpu(hp1).oper[0]^.ref^.scalefactor, 1) +
+                         taicpu(hp1).oper[0]^.ref^.offset) <= $7FFFFFFF) then
                       begin
                         TmpBool1 := True;
                         TmpBool2 := True;
-                        inc(TmpRef.offset, taicpu(hp1).oper[0]^.ref^.offset);
+                        TmpRef.offset := TmpRef.offset * max(taicpu(hp1).oper[0]^.ref^.scalefactor, 1) +
+                          taicpu(hp1).oper[0]^.ref^.offset;
                         if taicpu(hp1).oper[0]^.ref^.scalefactor<>0 then
                           tmpref.scalefactor:=tmpref.scalefactor*taicpu(hp1).oper[0]^.ref^.scalefactor;
                         TmpRef.base := taicpu(hp1).oper[0]^.ref^.base;
