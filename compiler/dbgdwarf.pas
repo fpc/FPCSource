@@ -378,7 +378,8 @@ implementation
 
       { Calling convention.   }
       Tdwarf_calling_convention = (DW_CC_normal := $1,DW_CC_program := $2,
-        DW_CC_nocall := $3,DW_CC_GNU_renesas_sh := $40, DW_CC_GNU_borland_fastcall_i386 := $41
+        DW_CC_nocall := $3,DW_CC_GNU_renesas_sh := $40, DW_CC_GNU_borland_fastcall_i386 := $41,
+        DW_CC_BORLAND_stdcall := $b1
         );
     const
       { Implementation-defined range start.   }
@@ -2205,15 +2206,22 @@ implementation
 
       function dwarf_calling_convention(def: tprocdef): Tdwarf_calling_convention;
         begin
+{$ifdef i386}
+          { an interrupt routine returns with iret, whatever convention it names }
+          if po_interrupt in def.procoptions then
+            exit(DW_CC_nocall);
+{$endif i386}
           case def.proccalloption of
 {$ifdef i386}
             pocall_register:
               result:=DW_CC_GNU_borland_fastcall_i386;
+            pocall_stdcall:
+              result:=DW_CC_BORLAND_stdcall;
 {$else i386}
             pocall_register,
+            pocall_stdcall,
 {$endif i386}
             pocall_cdecl,
-            pocall_stdcall,
             pocall_cppdecl,
             pocall_mwpascal:
               result:=DW_CC_normal;
