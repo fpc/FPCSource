@@ -1352,10 +1352,12 @@ var
   lEnumName, lFieldName, lTypeName, lKindName: String;
   lStatusCodes: TStringList;
   R, L: String;
+  lBinaryResult: Boolean;
 begin
   R:=ResultVarName;
   L:=ResponseVarName;
   lEnumName:=GetResponseKindEnumName(aMethod);
+  lBinaryResult:=Assigned(aMethod.ResultDataType) and aMethod.ResultDataType.BinaryData;
 
   // Set basic response fields
   Addln('%s.FStatusCode:=%s.StatusCode;', [R, L]);
@@ -1413,7 +1415,9 @@ begin
             ptInt64:
               Addln('%s.%s:=StrToInt64Def(%s.Content, 0);', [R, lFieldName, L]);
           end;
-        end;
+        end
+        else if lResp.TypeData.BinaryData and lBinaryResult then
+          Addln('%s.%s:=aResponseStream;', [R, lFieldName]);
       end;
 
       Undent;

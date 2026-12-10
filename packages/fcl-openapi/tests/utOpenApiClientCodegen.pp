@@ -36,6 +36,9 @@ Type
     procedure TestAsyncHeaderParameters;
     procedure TestSyncHeaderParameters;
     procedure TestNoHeadersWithoutHeaderParameters;
+    procedure TestBinaryResponseResultType;
+    procedure TestAsyncBinaryResponse;
+    procedure TestSyncBinaryResponse;
   end;
 
 implementation
@@ -66,7 +69,11 @@ const
    +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}},'
    +    '{"name":"X-File-Name","in":"header","required":true,"schema":{"type":"string"}}],'
    +  '"requestBody":{"content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}},'
-   +  '"responses":{"201":{"description":"stored","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Room"}}}}}}}}}';
+   +  '"responses":{"201":{"description":"stored","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Room"}}}}}}},'
+   +'"/rooms/{roomId}/download":{"get":{"tags":["Rooms"],"operationId":"DownloadFile",'
+   +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}}],'
+   +  '"responses":{"200":{"description":"bytes","content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}},'
+   +    '"404":{"description":"no","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}}}}}';
 
 { TTestClientCodegen }
 
@@ -301,6 +308,47 @@ begin
   lBody:=Copy(S,Pos('Function TRoomsServiceProxy.GetRoom',S),MaxInt);
   lBody:=Copy(lBody,1,Pos('Function TRoomsServiceProxy.',Copy(lBody,2,MaxInt)));
   AssertNotContains('no header handling','lSavedHeaders',lBody);
+end;
+
+procedure TTestClientCodegen.TestBinaryResponseResultType;
+
+var
+  S : string;
+
+begin
+  S:=Interfaces(True);
+  AssertContains('stream field','FValue: TStream;',S);
+  AssertContains('stream property','property Value: TStream read FValue;',S);
+  AssertContains('response stream argument',
+    'Function DownloadFile(aRoomId : string; aResponseStream : TStream; aCallback : TRoomsServiceDownloadFileResultCallback) : TServiceRequestID;',S);
+end;
+
+procedure TTestClientCodegen.TestAsyncBinaryResponse;
+
+var
+  S, lBody : string;
+
+begin
+  S:=Implementation_(True,True);
+  lBody:=Copy(S,Pos('Function TRoomsServiceProxy.DownloadFile',S),MaxInt);
+  AssertContains('bytes written to the response stream',
+    'aResponseStream.WriteBuffer(aResponse.Content[1],Length(aResponse.Content));',lBody);
+  AssertContains('response stream is the result value','lResult.FValue:=aResponseStream;',lBody);
+  AssertTrue('result value set for the binary response',
+    Pos('lResult.FValue:=aResponseStream;',lBody)<Pos('404: begin',lBody));
+end;
+
+procedure TTestClientCodegen.TestSyncBinaryResponse;
+
+var
+  S, lBody : string;
+
+begin
+  S:=Implementation_(False,True);
+  lBody:=Copy(S,Pos('Function TRoomsServiceProxy.DownloadFile',S),MaxInt);
+  AssertContains('response read into the response stream',
+    'lResponse:=ExecuteRequest(''GET'',lURL,'''',aResponseStream);',lBody);
+  AssertContains('response stream is the result value','Result.FValue:=aResponseStream;',lBody);
 end;
 
 initialization
