@@ -2784,14 +2784,7 @@ begin
     if not Assigned(ACopyFromBuffer) then
       IntInitialize(FBuffer, FTypeInfo)
     else if not AMove then
-      IntAddRef(FBuffer, FTypeInfo)
-    else if TWeakInterfaceRef.OccursIn(FTypeInfo) then
-      begin
-        { a reference with WeakAttribute is known by its address: the copy is
-          made known where it now lies, and the source is given up }
-        IntAddRef(FBuffer, FTypeInfo);
-        IntFinalize(ACopyFromBuffer, FTypeInfo);
-      end;
+      IntAddRef(FBuffer, FTypeInfo);
   end;
 end;
 
@@ -8430,10 +8423,36 @@ begin
   Result:=FAttributes;
 end;
 
+// Returns whether aField of the class instance or record at aInstance is a reference with WeakAttribute.
+function IsWeakField(aField: TRttiField; aInstance: Pointer): Boolean;
+begin
+  Result:=False;
+{$ifdef FPC_HAS_FEATURE_MONITOR}
+  if aField.FieldType.TypeKind<>tkInterface then
+    Exit;
+  if aField.Parent is TRttiInstanceType then
+    Result:=TWeakInterfaceRef.IsFieldOf(TObject(aInstance),PtrUInt(aField.Offset))
+  else if aField.Parent is TRttiRecordType then
+    Result:=TWeakInterfaceRef.IsFieldOfRecord(TRttiRecordType(aField.Parent).Handle,PtrUInt(aField.Offset));
+{$endif FPC_HAS_FEATURE_MONITOR}
+end;
+
+
 function TRttiField.GetValue(aInstance: Pointer): TValue;
+var
+  Intf : Pointer;
 begin
   if Not Assigned(FieldType) then
     raise EInsufficientRtti.Create(SErrNoFieldRtti);
+{$ifdef FPC_HAS_FEATURE_MONITOR}
+  { a field with WeakAttribute holds a control block }
+  if IsWeakField(Self,aInstance) then
+    begin
+      Intf:=TWeakInterfaceRef.Read(PPointer(PByte(aInstance)+Offset)^);
+      TValue.Make(@Intf,FieldType.Handle,Result);
+      Exit;
+    end;
+{$endif FPC_HAS_FEATURE_MONITOR}
   TValue.Make(PByte(aInstance)+Offset,FieldType.Handle,Result);
 end;
 
@@ -8447,13 +8466,9 @@ begin
   if Not Assigned(FieldType) then
     raise EInsufficientRtti.Create(SErrNoFieldRtti);
   FldAddr:=PByte(aInstance)+Offset;
-  { a field of a class or a record with WeakAttribute is stored as an
-    assignment stores it }
-  if (FieldType.TypeKind=tkInterface) and
-     (((Parent is TRttiInstanceType) and
-       TWeakInterfaceRef.IsFieldOf(TObject(aInstance),PtrUInt(Offset))) or
-      ((Parent is TRttiRecordType) and
-       TWeakInterfaceRef.IsFieldOfRecord(TRttiRecordType(Parent).Handle,PtrUInt(Offset)))) then
+{$ifdef FPC_HAS_FEATURE_MONITOR}
+  { a field with WeakAttribute is stored as an assignment stores it }
+  if IsWeakField(Self,aInstance) then
     begin
       Intf:=nil;
       if aValue.TypeInfo=FieldType.Handle then
@@ -8461,8 +8476,10 @@ begin
       else
         aValue.Cast(FieldType.Handle).ExtractRawData(@Intf);
       TWeakInterfaceRef.Assign(PPointer(FldAddr)^,Pointer(Intf));
-    end
-  else if aValue.TypeInfo=FieldType.Handle then
+      Exit;
+    end;
+{$endif FPC_HAS_FEATURE_MONITOR}
+  if aValue.TypeInfo=FieldType.Handle then
     aValue.ExtractRawData(FldAddr)
   else
     aValue.Cast(FieldType.Handle).ExtractRawData(FldAddr);

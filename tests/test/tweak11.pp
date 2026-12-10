@@ -1,3 +1,4 @@
+{ %skiptarget=amiga,amstradcpc,aros,atari,beos,embedded,emx,freertos,gba,go32v2,haiku,human68k,java,macosclassic,morphos,msdos,msxdos,nds,netware,netwlibc,os2,palmos,ps1,sinclairql,symbian,watcom,wdosx,wii,win16,zxspectrum }
 { A TList<T> of records with an interface field carrying
   System.WeakAttribute keeps every element's weak reference working through
   Insert, InsertRange, Delete, DeleteRange, Extract and Move: once the object

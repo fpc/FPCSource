@@ -1,3 +1,4 @@
+{ %skiptarget=amiga,amstradcpc,aros,atari,beos,embedded,emx,freertos,gba,go32v2,haiku,human68k,java,macosclassic,morphos,msdos,msxdos,nds,netware,netwlibc,os2,palmos,ps1,sinclairql,symbian,watcom,wdosx,wii,win16,zxspectrum }
 { An interface field of a record carrying System.WeakAttribute is not
   reference counted and reads nil once the object it names is destroyed: in a
   local, a copy, a value parameter, a function result, a record nested in

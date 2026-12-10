@@ -129,8 +129,7 @@ interface
 
     {# Returns whether the storage of def holds a reference with
        System.WeakAttribute (a field of a record or an object, also of one
-       nested in it or in a static array): copying such storage must go
-       through its init information, never a plain move }
+       nested in it or in a static array) }
     function has_weak_ref(def: tdef) : boolean;
 
 {    function is_in_limit_value(val_from:TConstExprInt;def_from,def_to : tdef) : boolean;}

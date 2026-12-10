@@ -1,3 +1,4 @@
+{ %skiptarget=amiga,amstradcpc,aros,atari,beos,embedded,emx,freertos,gba,go32v2,haiku,human68k,java,macosclassic,morphos,msdos,msxdos,nds,netware,netwlibc,os2,palmos,ps1,sinclairql,symbian,watcom,wdosx,wii,win16,zxspectrum }
 { An interface reference in a field of a class carrying System.WeakAttribute
   is not reference counted, and reads nil once the object it names is
   destroyed: whatever is stored into it, however many references name the

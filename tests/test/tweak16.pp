@@ -1,3 +1,4 @@
+{ %skiptarget=amiga,amstradcpc,aros,atari,beos,embedded,emx,freertos,gba,go32v2,haiku,human68k,java,macosclassic,morphos,msdos,msxdos,nds,netware,netwlibc,os2,palmos,ps1,sinclairql,symbian,watcom,wdosx,wii,win16,zxspectrum }
 { A reference with System.WeakAttribute stored while its object is cleaned
   up reads nil once the object is destroyed, as one stored before does: while
   its fields are finalized (here by a record's Finalize operator in a field of

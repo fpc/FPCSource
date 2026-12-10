@@ -1133,6 +1133,14 @@ implementation
 
         if assigned(fparainit) then
           firstpass(fparainit);
+        { a [Weak] reference passed by reference, other than as the interface
+          it names, is passed as its control block pointer }
+        if assigned(parasym) and
+           ((parasym.varspez in [vs_var,vs_out]) or
+            (parasym.vardef.typ=formaldef) or
+            ((parasym.varspez=vs_constref) and
+             not is_interfacecom_or_dispinterface(parasym.vardef))) then
+          mark_weak_ref_slot(left);
         firstpass(left);
         if assigned(fparacopyback) then
           firstpass(fparacopyback);
@@ -1431,8 +1439,7 @@ implementation
                              tostr(visible_para_nr),
                              '[Unsafe] '+left.resultdef.typename,
                              parasym.vardef.typename)
-                         { and a [Weak] one, without telling the run-time
-                           library what the callee stores there }
+                         { and a [Weak] one holds a control block pointer }
                          else if is_managed_type(parasym.vardef) and
                             is_weak_ref_node(left) then
                            CGMessagePos3(left.fileinfo,parser_e_call_by_ref_without_typeconv,
@@ -3617,7 +3624,8 @@ implementation
           exit;
 
         { the function would count the reference it stores there, and release
-          the uncounted one it replaces; a [Weak] one would not be registered }
+          the uncounted one it replaces; a [Weak] one holds a control block
+          pointer }
         if is_unsafe_ref_node(aktassignmentnode.left) or
            is_weak_ref_node(aktassignmentnode.left) then
           exit;

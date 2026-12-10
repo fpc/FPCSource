@@ -1,8 +1,9 @@
+{ %skiptarget=amiga,amstradcpc,aros,atari,beos,embedded,emx,freertos,gba,go32v2,haiku,human68k,java,macosclassic,morphos,msdos,msxdos,nds,netware,netwlibc,os2,palmos,ps1,sinclairql,symbian,watcom,wdosx,wii,win16,zxspectrum }
 { A local or global interface variable carrying System.WeakAttribute is not
   reference counted and reads nil once the object it names is destroyed. The
   routine forgets such a local when it ends, also when an exception leaves
   it, so the destruction of the object afterwards writes nothing into the
-  stack. A threadvar with the attribute stays an ordinary reference. }
+  stack. A threadvar with the attribute is a weak reference too. }
 program tweak9;
 
 {$mode delphi}
@@ -35,7 +36,7 @@ var
   [Weak] gOne, gTwo: IPing;
 
 threadvar
-  [Weak] tCounted: IPing;
+  [Weak] tFaint: IPing;
 
 destructor TObj.Destroy;
 begin
@@ -263,12 +264,13 @@ begin
   Check(InlineWeak(lStrong), 55, 'an inline routine with a weak local');
   FinalizeLocal;
 
-  { a threadvar keeps counting }
+  { a threadvar }
   lStrong := TObj.Create;
-  tCounted := lStrong;
-  Check(Count(lStrong) = 2, 70, 'a weak threadvar counts');
-  tCounted := nil;
+  tFaint := lStrong;
+  Check(Count(lStrong) = 1, 70, 'a weak threadvar does not count');
+  Check(tFaint.Ping = 1, 71, 'a call through a weak threadvar');
   lStrong := nil;
+  Check(tFaint = nil, 72, 'a weak threadvar reads nil');
 
   Writeln('ok');
 end.

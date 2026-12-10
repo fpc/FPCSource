@@ -622,6 +622,10 @@ type
 {$i rtti.inc}
 {$endif FPC_HAS_FEATURE_RTTI}
 
+{$if defined(FPC_HAS_FEATURE_CLASSES) and defined(FPC_HAS_FEATURE_MONITOR)}
+{$i weakref.inc}
+{$endif}
+
 {$if defined(FPC_HAS_FEATURE_RANDOM)}
 {$ifndef FPC_USE_SIMPLE_RANDOM}
 
@@ -1850,9 +1854,6 @@ end;
 {$ELSE}
 {$i heap.inc}
 {$ENDIF LEGACYHEAP}
-
-{ the references System.WeakAttribute marks; after the heap for its OS allocator }
-{$i weakref.inc}
 
 {*****************************************************************************
                           Thread support

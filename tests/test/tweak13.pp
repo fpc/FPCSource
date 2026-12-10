@@ -1,3 +1,4 @@
+{ %skiptarget=amiga,amstradcpc,aros,atari,beos,embedded,emx,freertos,gba,go32v2,haiku,human68k,java,macosclassic,morphos,msdos,msxdos,nds,netware,netwlibc,os2,palmos,ps1,sinclairql,symbian,watcom,wdosx,wii,win16,zxspectrum }
 { HasWeakRef(T) is a constant: whether the storage of T holds an interface
   reference carrying System.WeakAttribute, directly or in a record or static
   array inside it. A dynamic array, a class and an interface type hold none

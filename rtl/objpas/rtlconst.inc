@@ -321,7 +321,6 @@ ResourceString
   SClassCantBeConstructed       = 'Class %s can not be constructed';
   SErrStatusCallBackRequired    = 'Thread status report handler cannot be empty';
   SErrFindNeedsSortedList       = 'Cannot use method "Find" on unsorted list';
-  SErrWeakRefItems              = 'This container does not support items that contain a reference with the Weak attribute';
   SParamIsNegative              = 'Parameter "%s" cannot be negative';
   SErrCannotWriteToProperty     = 'Cannot write to property "%s"';
   SErrCannotReadProperty        = 'Cannot read property "%s"';

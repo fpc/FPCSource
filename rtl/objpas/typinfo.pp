@@ -3329,7 +3329,13 @@ begin
   Result:=nil;
   case (PropInfo^.PropProcs) and 3 of
     ptField:
-      Result:=IInterface(PPointer(Pointer(Instance)+PtrUInt(PropInfo^.GetProc))^);
+{$ifdef FPC_HAS_FEATURE_MONITOR}
+      { a field with WeakAttribute holds a control block }
+      if TWeakInterfaceRef.IsFieldOf(Instance,PtrUInt(PropInfo^.GetProc)) then
+        Result:=IInterface(TWeakInterfaceRef.Read(PPointer(Pointer(Instance)+PtrUInt(PropInfo^.GetProc))^))
+      else
+{$endif FPC_HAS_FEATURE_MONITOR}
+        Result:=IInterface(PPointer(Pointer(Instance)+PtrUInt(PropInfo^.GetProc))^);
     ptStatic,
     ptVirtual:
       begin
@@ -3370,10 +3376,12 @@ begin
       begin
         case (PropInfo^.PropProcs shr 2) and 3 of
           ptField:
+{$ifdef FPC_HAS_FEATURE_MONITOR}
             { a field with WeakAttribute is stored as an assignment stores it }
             if TWeakInterfaceRef.IsFieldOf(Instance,PtrUInt(PropInfo^.SetProc)) then
               TWeakInterfaceRef.Assign(PPointer(Pointer(Instance)+PtrUInt(PropInfo^.SetProc))^,Pointer(Value))
             else
+{$endif FPC_HAS_FEATURE_MONITOR}
               PInterface(Pointer(Instance)+PtrUInt(PropInfo^.SetProc))^:=Value;
           ptStatic,
           ptVirtual:
@@ -3411,7 +3419,15 @@ end;
 function GetRawInterfaceProp(Instance: TObject; PropInfo: PPropInfo): Pointer;
 
 begin
-  Result:=GetPointerProp(Instance,PropInfo);
+{$ifdef FPC_HAS_FEATURE_MONITOR}
+  { a field with WeakAttribute holds a control block }
+  if (PropInfo^.PropType^.Kind=tkInterface) and
+     (((PropInfo^.PropProcs) and 3)=ptField) and
+     TWeakInterfaceRef.IsFieldOf(Instance,PtrUInt(PropInfo^.GetProc)) then
+    Result:=TWeakInterfaceRef.Read(PPointer(Pointer(Instance)+PtrUInt(PropInfo^.GetProc))^)
+  else
+{$endif FPC_HAS_FEATURE_MONITOR}
+    Result:=GetPointerProp(Instance,PropInfo);
 end;
 
 procedure SetRawInterfaceProp(Instance: TObject; const PropName: string; const Value: Pointer);
@@ -3423,7 +3439,15 @@ end;
 procedure SetRawInterfaceProp(Instance: TObject; PropInfo: PPropInfo; const Value: Pointer);
 
 begin
-  SetPointerProp(Instance,PropInfo,Value);
+{$ifdef FPC_HAS_FEATURE_MONITOR}
+  { a field with WeakAttribute is stored as an assignment stores it }
+  if (PropInfo^.PropType^.Kind=tkInterface) and
+     (((PropInfo^.PropProcs shr 2) and 3)=ptField) and
+     TWeakInterfaceRef.IsFieldOf(Instance,PtrUInt(PropInfo^.SetProc)) then
+    TWeakInterfaceRef.Assign(PPointer(Pointer(Instance)+PtrUInt(PropInfo^.SetProc))^,Value)
+  else
+{$endif FPC_HAS_FEATURE_MONITOR}
+    SetPointerProp(Instance,PropInfo,Value);
 end;
 
 { ---------------------------------------------------------------------

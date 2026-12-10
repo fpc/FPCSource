@@ -783,8 +783,8 @@ implementation
           begin
             sym:=tsym(fields[i]);
             maybe_add_comment(tcb,'RTTI begin field '+tostr(i)+': '+sym.prettyname);
-            { finalizing a [Weak] reference is the run-time library's: its
-              record stands in for the interface }
+            { a [Weak] reference holds a control block pointer, managed as
+              System.TWeakInterfaceRef }
             if (rt=initrtti) and
                (sym.typ=fieldvarsym) and
                tfieldvarsym(sym).is_weak_ref then

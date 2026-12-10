@@ -1569,14 +1569,6 @@ implementation
                    tabstractvarsym(sc[i]).check_weak_attribute;
                end;
 
-             { a thread's variables are not finalized when it ends: a weak
-               reference inside one would stay registered at its address }
-             for i:=0 to sc.count-1 do
-               if (tsym(sc[i]).typ=staticvarsym) and
-                  (vo_is_thread_var in tstaticvarsym(sc[i]).varoptions) and
-                  has_weak_ref(tstaticvarsym(sc[i]).vardef) then
-                 Message1(sym_e_weak_ref_in_threadvar,tsym(sc[i]).realname);
-
              { Handling of Delphi typed const = initialized vars }
              if allowdefaultvalue and
                 (current_scanner.token=_EQ) and
@@ -2148,12 +2140,7 @@ implementation
                      fieldvs.visibility:=visibility;
                      hstaticvs:=make_field_static(recst,fieldvs);
                      if vd_threadvar in options then
-                       begin
-                         include(hstaticvs.varoptions,vo_is_thread_var);
-                         { as for a threadvar outside a structure }
-                         if has_weak_ref(hstaticvs.vardef) then
-                           Message1(sym_e_weak_ref_in_threadvar,fieldvs.realname);
-                       end;
+                       include(hstaticvs.varoptions,vo_is_thread_var);
                      if not parse_generic then
                        cnodeutils.insertbssdata(hstaticvs);
                      if vd_final in options then

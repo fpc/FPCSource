@@ -150,11 +150,22 @@ interface
       reference }
     function is_unsafe_ref_node(node : tnode) : boolean;
 
-    { returns true, if node is a field of a class, or a local or global
-      variable, carrying System.WeakAttribute that is an uncounted interface
-      reference the run-time library keeps track of
+    { returns true, if node is a field or a variable with System.WeakAttribute
+      that is an uncounted interface reference held through a control block
       (tabstractvarsym.is_weak_ref): it is stored through fpc_weak_intf_assign }
     function is_weak_ref_node(node : tnode) : boolean;
+
+    { if node is such a reference, possibly behind type conversions that keep
+      its location, marks it as its storage (tnf_weak_ref_slot) instead of the
+      interface it names }
+    procedure mark_weak_ref_slot(node : tnode);
+
+    { returns whether node is such a reference used as the interface it names }
+    function is_weak_ref_rvalue(node : tnode) : boolean;
+
+    { returns the interface the reference node names: the target of its
+      control block, or nil when it has none }
+    function load_weak_ref_target(node : tnode) : tnode;
 
     { returns a pointer to the real node a node refers to,
       skipping (absolute) equal type conversions. Returning
@@ -1533,8 +1544,10 @@ implementation
       end;
 
 
-    function is_weak_ref_node(node : tnode) : boolean;
+    { returns the weak reference node is or names behind conversions, or nil }
+    function actual_weak_ref_node(node : tnode) : tnode;
       begin
+        result:=nil;
         { as is_unsafe_ref_node, without the arrays }
         repeat
           if (node.nodetype=typeconvn) and
@@ -1548,6 +1561,32 @@ implementation
           else
             break;
         until false;
+        if is_weak_ref_rvalue(node) or
+           ((node.nodetype in [subscriptn,loadn]) and
+            (tnf_weak_ref_slot in node.transientflags)) then
+          result:=node;
+      end;
+
+
+    function is_weak_ref_node(node : tnode) : boolean;
+      begin
+        result:=assigned(actual_weak_ref_node(node));
+      end;
+
+
+    procedure mark_weak_ref_slot(node : tnode);
+      begin
+        node:=actual_weak_ref_node(node);
+        if assigned(node) then
+          include(node.transientflags,tnf_weak_ref_slot);
+      end;
+
+
+    function is_weak_ref_rvalue(node : tnode) : boolean;
+      begin
+        result:=false;
+        if tnf_weak_ref_slot in node.transientflags then
+          exit;
         case node.nodetype of
           subscriptn:
             result:=assigned(tsubscriptnode(node).vs) and
@@ -1556,8 +1595,35 @@ implementation
             result:=(tloadnode(node).symtableentry.typ in [localvarsym,staticvarsym]) and
                     tabstractvarsym(tloadnode(node).symtableentry).is_weak_ref;
           else
-            result:=false;
+            ;
         end;
+      end;
+
+
+    function load_weak_ref_target(node : tnode) : tnode;
+      var
+        stat : tstatementnode;
+        temp : ttempcreatenode;
+        slot : tnode;
+      begin
+        slot:=node.getcopy;
+        include(slot.transientflags,tnf_weak_ref_slot);
+        result:=internalstatements(stat);
+        temp:=ctempcreatenode.create(voidpointertype,voidpointertype.size,tt_persistent,true);
+        addstatement(stat,temp);
+        addstatement(stat,cassignmentnode.create_internal(
+          ctemprefnode.create(temp),
+          ctypeconvnode.create_internal(slot,voidpointertype)));
+        { the control block starts with the interface it names }
+        addstatement(stat,cifnode.create_internal(
+          caddnode.create_internal(unequaln,ctemprefnode.create(temp),cnilnode.create),
+          cassignmentnode.create_internal(
+            ctemprefnode.create(temp),
+            cderefnode.create(ctypeconvnode.create_internal(ctemprefnode.create(temp),
+              cpointerdef.getreusable(voidpointertype)))),
+          nil));
+        addstatement(stat,ctempdeletenode.create_normal_temp(temp));
+        addstatement(stat,ctypeconvnode.create_internal(ctemprefnode.create(temp),node.resultdef));
       end;
 
 

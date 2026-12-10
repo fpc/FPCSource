@@ -1094,6 +1094,27 @@ implementation
         end;
 
 
+      { the number of fields read: a class adds them to its symtable only
+        after its declaration }
+      function read_field_count: longint;
+        begin
+          if is_class(current_structdef) then
+            result:=fieldlist.count
+          else
+            result:=current_structdef.symtable.SymList.Count;
+        end;
+
+
+      { the field read at index i of read_field_count }
+      function read_field(i: longint): tfieldvarsym;
+        begin
+          if is_class(current_structdef) then
+            result:=tfieldvarsym(fieldlist[i])
+          else
+            result:=tfieldvarsym(current_structdef.symtable.SymList[i]);
+        end;
+
+
       procedure parse_const;
         begin
           if not(current_objectdef.objecttype in [odt_class,odt_object,odt_helper,odt_javaclass,odt_interfacejava]) then
@@ -1376,7 +1397,7 @@ implementation
                                 if threadvar_fields then
                                   include(vdoptions,vd_threadvar);
                                 // Record count
-                                fldCount:=FieldList.Count;
+                                fldCount:=read_field_count;
                                 read_record_fields(vdoptions,fieldlist,nil,hadgeneric,attr_element_count);
                                 {
                                   attr_element_count returns the number of fields to which the attribute must be applied.
@@ -1396,19 +1417,23 @@ implementation
                                     for the first fields, we simply copy. for the last one we bind.}
                                   While (attr_element_count>1) do
                                     begin
-                                    trtti_attribute_list.copyandbind(rtti_attrs_def,tfieldvarsym(fieldlist[FldCount]).rtti_attribute_list);
-                                    tfieldvarsym(fieldlist[FldCount]).check_weak_attribute;
+                                    trtti_attribute_list.copyandbind(rtti_attrs_def,read_field(FldCount).rtti_attribute_list);
+                                    read_field(FldCount).check_weak_attribute;
                                     inc(fldcount);
                                     dec(attr_element_count);
                                     end;
-                                  if fldCount<FieldList.Count then
+                                  if fldCount<read_field_count then
                                     begin
-                                    trtti_attribute_list.bind(rtti_attrs_def,tfieldvarsym(fieldlist[FldCount]).rtti_attribute_list);
-                                    tfieldvarsym(fieldlist[FldCount]).check_weak_attribute;
+                                    trtti_attribute_list.bind(rtti_attrs_def,read_field(FldCount).rtti_attribute_list);
+                                    read_field(FldCount).check_weak_attribute;
                                     end
                                   else
                                     rtti_attrs_def.free;
                                     rtti_attrs_def := nil;
+                                  { an attribute can decide whether a field already in the
+                                    symtable is managed }
+                                  if not is_class(current_structdef) then
+                                    tstoredsymtable(current_structdef.symtable).init_final_changed;
                                   end;
                                 rtti_attrs_def:=nil;
                               end;

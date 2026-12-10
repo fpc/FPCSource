@@ -515,6 +515,11 @@ implementation
             localvarsym,
             paravarsym :
               begin
+                if is_weak_ref_rvalue(self) then
+                  begin
+                    result:=load_weak_ref_target(self);
+                    exit;
+                  end;
                 if assigned(left) then
                   firstpass(left);
                 if not is_addr_param_load and
@@ -984,6 +989,8 @@ implementation
          result:=nil;
          expectloc:=LOC_VOID;
 
+         { a [Weak] reference is stored through its control block pointer }
+         mark_weak_ref_slot(left);
          firstpass(left);
 
          { Optimize the reuse of the destination of the assignment in left.
@@ -1053,10 +1060,7 @@ implementation
                ccallparanode.create(ctypeconvnode.create_internal(
                  caddrnode.create_internal(right),voidpointertype),
                nil)));
-           { a [Weak] reference inside is known to the run-time library by
-             its address, so a plain move of the bytes is no copy for it }
-           if tempreturnfromcall and
-              not has_weak_ref(left.resultdef) then
+           if tempreturnfromcall then
              result:=ccallnode.createintern('fpc_copy_with_move_semantics_proc',hp)
            else
              result:=ccallnode.createintern('fpc_copy_proc',hp);

@@ -210,11 +210,13 @@ interface
           function is_unsafe_ref: boolean;
           { its attribute list holds System.UnsafeAttribute, whatever its type }
           function has_unsafe_attribute: boolean;
-          { the variable carries System.WeakAttribute and is an interface
+          { the variable has System.WeakAttribute and is an interface
             reference that is not reference counted and reads nil once its
-            object is destroyed: an interface field of a class }
+            object is destroyed: it holds a pointer to a control block of the
+            run-time library. An interface field of a class, a record or an
+            object, or a local, global or thread variable. }
           function is_weak_ref: boolean;
-          { warns of a System.WeakAttribute that is_weak_ref does not honour,
+          { reports a System.WeakAttribute that is_weak_ref does not honour,
             once the attributes are bound }
           procedure check_weak_attribute;
           { its attribute list holds the attribute class that the system unit
@@ -2100,32 +2102,27 @@ implementation
         result:=false;
         case typ of
           fieldvarsym:
-            { the run-time library is told when such a reference is finalized,
-              copied or its bytes copied through the init information of the
-              class or record holding it; what moves such records (dynamic
-              arrays, the generic containers) copies them element by element }
+            { the init information of the class, record or object holding it
+              names System.TWeakInterfaceRef for it }
             if (sp_static in symoptions) or
                not assigned(owner) or
                not(
                  ((owner.symtabletype=ObjectSymtable) and
-                  is_class(tdef(owner.defowner))) or
+                  (is_class(tdef(owner.defowner)) or
+                   is_object(tdef(owner.defowner)))) or
                  (owner.symtabletype=RecordSymtable)
                ) then
               exit;
           localvarsym:
-            { the routine's finalization tells it, also when an exception
-              leaves the routine }
             ;
           staticvarsym:
-            { the variables of a thread are not finalized when the thread
-              ends, and an external one is finalized by nobody }
-            if (vo_is_thread_var in varoptions) or
-               (vo_is_external in varoptions) then
+            if vo_is_external in varoptions then
               exit;
           else
             exit;
         end;
-        result:=assigned(vardef) and
+        result:=(f_monitor in features) and
+          assigned(vardef) and
           is_interfacecom_or_dispinterface(vardef) and
           has_system_attribute('WEAKATTRIBUTE') and
           not has_unsafe_attribute and
@@ -2148,7 +2145,13 @@ implementation
         { an object reference is not counted to begin with }
         if assigned(def) and
            is_interfacecom_or_dispinterface(def) then
-          Message1(sym_w_non_implemented_symbol,'WeakAttribute on '+realname);
+          begin
+            if not(f_monitor in features) and
+               (def=vardef) then
+              Message1(sym_e_weak_ref_unsupported,realname)
+            else
+              Message1(sym_w_non_implemented_symbol,'WeakAttribute on '+realname);
+          end;
       end;
 
 
