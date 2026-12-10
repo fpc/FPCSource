@@ -313,6 +313,8 @@ type
     function GetResponseTypeData(aResponse: TResponse; const aContentType: String): TAPITypeData; virtual;
     // Return the parameter a #/components/parameters reference points to, or aParam itself.
     function ResolveParameter(aParam: TParameterOrReference): TParameterOrReference; virtual;
+    // Return the response a #/components/responses reference points to, or aResponse itself.
+    function ResolveResponse(aResponse: TResponseOrReference): TResponseOrReference; virtual;
     // Add the parameters of an operation and those of its path item that the operation does not redefine.
     procedure AddServiceMethodParams(aService: TAPIservice; aMethod: TAPIServiceMethod; aPath: TPathItem; aOperation: TAPIOperation); virtual;
     // Add a parameter to a method.
@@ -1220,6 +1222,33 @@ begin
     end;
 end;
 
+function TAPIData.ResolveResponse(aResponse: TResponseOrReference): TResponseOrReference;
+
+const
+  ResponsesRef = '#/components/responses/';
+  MaxDepth = 16;
+
+var
+  lName : String;
+  lDepth : Integer;
+
+begin
+  Result:=aResponse;
+  lDepth:=0;
+  While Result.HasReference and (Pos(ResponsesRef,Result.Reference.Ref)=1) do
+    begin
+    Inc(lDepth);
+    if lDepth>MaxDepth then
+      Raise EGenAPI.CreateFmt('Response reference too deep: %s',[aResponse.Reference.Ref]);
+    lName:=Copy(Result.Reference.Ref,Length(ResponsesRef)+1);
+    if not (FAPI.HasKeyWord(oakComponents) and FAPI.Components.HasKeyWord(ckResponses)) then
+      Raise EGenAPI.CreateFmt('Unknown response reference: %s',[Result.Reference.Ref]);
+    Result:=FAPI.Components.Responses[lName];
+    if Result=Nil then
+      Raise EGenAPI.CreateFmt('Unknown response reference: %s',[aResponse.Reference.Ref]);
+    end;
+end;
+
 procedure TAPIData.AddServiceMethodParams(aService: TAPIservice; aMethod: TAPIServiceMethod; aPath: TPathItem; aOperation: TAPIOperation);
 
   function Redefined(aParam : TParameterOrReference) : Boolean;
@@ -1312,7 +1341,7 @@ begin
     Result:=True
   else
     begin
-    lResponse:=aOperation.Responses.ResponseByindex[0];
+    lResponse:=ResolveResponse(aOperation.Responses.ResponseByindex[0]);
     lMedia:=lResponse.Content.MediaTypes['application/json'];
     Result:=lMedia<>nil;
     end;
@@ -1322,7 +1351,7 @@ function TAPIData.IsResponseContentEmpty(aOperation : TAPIOperation) : boolean;
 
 begin
   Result:=(aOperation.Responses.Count>0)
-          and (aOperation.Responses.ResponseByindex[0].Content.Count=0);
+          and (ResolveResponse(aOperation.Responses.ResponseByindex[0]).Content.Count=0);
 end;
 
 function TAPIData.GenerateMethodResultCallBackName(aMethod : TAPIServiceMethod) : String;
@@ -1336,7 +1365,7 @@ begin
     Result:=VoidResultCallbackType
   else
     begin
-    lResponse:=AMethod.Operation.Responses.ResponseByindex[0];
+    lResponse:=ResolveResponse(AMethod.Operation.Responses.ResponseByindex[0]);
     lMedia:=lResponse.Content.MediaTypes['application/json'];
     if (lMedia.Schema.Ref<>'') then
       Result:=Format('%sResultCallBack',[GetRefSchemaTypeName(lMedia.Schema.Ref,ntPascal)])
@@ -1358,7 +1387,7 @@ begin
   Result:=Nil;
   if AMethod.Operation.Responses.Count>0 then
     begin
-    lResponse:=AMethod.Operation.Responses.ResponseByindex[0];
+    lResponse:=ResolveResponse(AMethod.Operation.Responses.ResponseByindex[0]);
     if lResponse.Content.Count<>0 then
       begin
       lMedia:=lResponse.Content.MediaTypes['application/json'];
@@ -1505,7 +1534,7 @@ begin
 
   for I := 0 to aMethod.Operation.Responses.Count - 1 do
   begin
-    lResponse:=aMethod.Operation.Responses.ResponseByIndex[I];
+    lResponse:=ResolveResponse(aMethod.Operation.Responses.ResponseByIndex[I]);
     lStatusCode:=aMethod.Operation.Responses.Names[I];
 
     if lResponse.Content.Count = 0 then
@@ -1543,7 +1572,7 @@ begin
     Result:=False
   else
     begin
-    lResponse:=aOperation.Responses.ResponseByindex[0];
+    lResponse:=ResolveResponse(aOperation.Responses.ResponseByindex[0]);
     I:=0;
     lMedia:=Nil;
     While (lMedia=Nil) and (I<StreamContentTypes.Count) do
@@ -1789,7 +1818,7 @@ function TAPIData.CheckOperationsOutput(aPath : TPathItem; aData: TAPITypeData):
     if not aOperation.HasKeyWord(okResponses) then
       exit;
     For I:=0 to aOperation.Responses.Count-1 do
-      If CheckResponse(aOperation.Responses.ResponseByIndex[I]) then
+      If CheckResponse(ResolveResponse(aOperation.Responses.ResponseByIndex[I])) then
         Exit(True);
   end;
 

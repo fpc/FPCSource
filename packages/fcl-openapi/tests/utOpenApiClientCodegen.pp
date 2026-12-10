@@ -39,6 +39,8 @@ Type
     procedure TestBinaryResponseResultType;
     procedure TestAsyncBinaryResponse;
     procedure TestSyncBinaryResponse;
+    procedure TestResponseReferenceResult;
+    procedure TestResponseReferenceBody;
   end;
 
 implementation
@@ -50,7 +52,8 @@ const
     '{"openapi":"3.1.0","info":{"title":"t","version":"1"},'
    +'"components":{"schemas":{'
    +'"Room":{"type":"object","properties":{"id":{"type":"string"}}},'
-   +'"Error":{"type":"object","properties":{"code":{"type":"string"}}}}},'
+   +'"Error":{"type":"object","properties":{"code":{"type":"string"}}}},'
+   +'"responses":{"Conflict":{"description":"c","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}},'
    +'"paths":{'
    +'"/rooms":{"get":{"tags":["Rooms"],"operationId":"ListRooms","responses":{"200":{"description":"ok",'
    +  '"content":{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Room"}}}}}}}},'
@@ -65,6 +68,9 @@ const
    +'"/rooms/{roomId}/close":{"post":{"tags":["Rooms"],"operationId":"CloseRoom",'
    +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}}],'
    +  '"responses":{"204":{"description":"closed"}}}},'
+   +'"/rooms/{roomId}/open":{"post":{"tags":["Rooms"],"operationId":"OpenRoom",'
+   +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}}],'
+   +  '"responses":{"204":{"description":"opened"},"409":{"$ref":"#/components/responses/Conflict"}}}},'
    +'"/rooms/{roomId}/files":{"post":{"tags":["Rooms"],"operationId":"UploadFile",'
    +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}},'
    +    '{"name":"X-File-Name","in":"header","required":true,"schema":{"type":"string"}}],'
@@ -349,6 +355,28 @@ begin
   AssertContains('response read into the response stream',
     'lResponse:=ExecuteRequest(''GET'',lURL,'''',aResponseStream);',lBody);
   AssertContains('response stream is the result value','Result.FValue:=aResponseStream;',lBody);
+end;
+
+procedure TTestClientCodegen.TestResponseReferenceResult;
+
+var
+  S : string;
+
+begin
+  S:=Interfaces(True);
+  AssertContains('typed result of a referenced response','FError409: TError;',S);
+  AssertContains('property of a referenced response','property Error409: TError read FError409;',S);
+end;
+
+procedure TTestClientCodegen.TestResponseReferenceBody;
+
+var
+  S, lBody : string;
+
+begin
+  S:=Implementation_(True,True);
+  lBody:=Copy(S,Pos('Function TRoomsServiceProxy.OpenRoom',S),MaxInt);
+  AssertContains('referenced response deserialized','lResult.FError409:=TError.Deserialize(aResponse.Content);',lBody);
 end;
 
 initialization

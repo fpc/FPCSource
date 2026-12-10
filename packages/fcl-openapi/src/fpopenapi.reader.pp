@@ -1382,7 +1382,7 @@ procedure TOpenAPIReader.ReadResponses(aObj: TResponses; aCheckBracket: Boolean)
 var
   atoken : TJSONToken;
   aName : String;
-  Itm : TResponse;
+  Itm : TResponseOrReference;
 
 begin
   if aCheckBracket then
@@ -1393,7 +1393,7 @@ begin
     aName:=GetTokenString;
     CheckNextToken(tkColon);
     Itm:=aObj.AddItem(aName);
-    ReadResponse(Itm);
+    ReadResponseOrReference(Itm);
     aToken:=CheckNextToken([tkComma,tkCurlyBraceClose]);
     if aToken=tkComma then
        aToken:=CheckNextToken([tkString,tkIdentifier]);
@@ -1453,6 +1453,11 @@ begin
     CheckNextToken(tkColon);
     aKeyword:=TResponseKeyword.FromString(aName);
     case aKeyword of
+    rkUnknown:
+      if aName='$ref' then
+        aObj.Reference.Ref:=Readstring
+      else
+        aObj.Extensions.Add(aName,ReadJSONData);
     rkDescription:
       aObj.Description:=Readstring;
     rkHeaders:
