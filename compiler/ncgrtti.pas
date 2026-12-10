@@ -2256,7 +2256,10 @@ implementation
            end;
 
            { generate the name }
-           tcb.emit_shortstring_const(def.objrealname^);
+           if def.objecttype=odt_class then
+             tcb.emit_shortstring_const(def.RttiName)
+           else
+             tcb.emit_shortstring_const(def.objrealname^);
 
            tcb.begin_anonymous_record('',defaultpacking,reqalign,
              targetinfos[target_info.system]^.alignment.recordalignmin);
