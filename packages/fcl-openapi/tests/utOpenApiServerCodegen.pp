@@ -17,6 +17,7 @@ Type
     FAPI: TOpenAPI;
     FAPIData: TAPIData;
     FSource: string;
+    function Generate(const aParentUnit: string): string;
     function Handler(const aName: string): string;
     procedure AssertContains(const Msg, aExpected, aSource: string);
     procedure AssertNotContains(const Msg, aUnexpected, aSource: string);
@@ -25,6 +26,8 @@ Type
     procedure TearDown; override;
   Published
     procedure TestClassesInInterface;
+    procedure TestCustomParentUnit;
+    procedure TestParentUnitNotDuplicated;
     procedure TestRoutesWithMethod;
     procedure TestBodyDeserializedFromContent;
     procedure TestArgumentSeparator;
@@ -87,7 +90,6 @@ procedure TTestServerCodegen.Setup;
 
 var
   lReader : TOpenAPIReader;
-  lGen : TServerModuleHandlerCodeGen;
 
 begin
   inherited Setup;
@@ -102,6 +104,15 @@ begin
   FAPIData.CreateDefaultTypeMaps;
   FAPIData.CreateDefaultAPITypeMaps(False);
   FAPIData.CreateServiceDefs;
+  FSource:=Generate('');
+end;
+
+function TTestServerCodegen.Generate(const aParentUnit: string): string;
+
+var
+  lGen : TServerModuleHandlerCodeGen;
+
+begin
   lGen:=TServerModuleHandlerCodeGen.Create(Nil);
   try
     lGen.AbstractServiceCalls:=True;
@@ -109,8 +120,9 @@ begin
     lGen.OutputUnitName:='rooms.module';
     lGen.DtoUnit:='rooms.dto';
     lGen.SerializerUnit:='rooms.serializer';
+    lGen.ModuleParentUnit:=aParentUnit;
     lGen.Execute(FAPIData);
-    FSource:=lGen.Source.Text;
+    Result:=lGen.Source.Text;
   finally
     lGen.Free;
   end;
@@ -151,6 +163,16 @@ end;
 procedure TTestServerCodegen.TestClassesInInterface;
 begin
   AssertContains('Classes in the interface uses clause','Classes, fpopenapimodule,',FSource);
+end;
+
+procedure TTestServerCodegen.TestCustomParentUnit;
+begin
+  AssertContains('custom parent unit after fpopenapimodule','Classes, fpopenapimodule, my.parent, httpprotocol,',Generate('my.parent'));
+end;
+
+procedure TTestServerCodegen.TestParentUnitNotDuplicated;
+begin
+  AssertContains('fpopenapimodule listed once','Classes, fpopenapimodule, httpprotocol,',Generate('FPOpenAPIModule'));
 end;
 
 procedure TTestServerCodegen.TestRoutesWithMethod;

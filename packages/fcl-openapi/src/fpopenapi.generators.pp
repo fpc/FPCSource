@@ -2002,7 +2002,7 @@ procedure TServerModuleHandlerCodeGen.Execute(aData: TAPIData);
 var
   I: integer;
   lService: TAPIService;
-  lName: string;
+  lName, lUnits: string;
 
 begin
   SetTypeData(aData);
@@ -2016,12 +2016,15 @@ begin
   Addln('');
   Addln('uses');
   indent;
+  lUnits:='fpopenapimodule';
+  if not SameText(ModuleParentUnit,lUnits) then
+    lUnits:=lUnits+', '+ModuleParentUnit;
   if DelphiCode then
     AddLn('System.Classes, %s, httpprotocol, httpdefs, fphttpapp, httproute, %s;',
-      [ModuleParentUnit, DtoUnit])
+      [lUnits, DtoUnit])
   else
     AddLn('Classes, %s, httpprotocol, httpdefs, fphttpapp, httproute, %s;',
-      [ModuleParentUnit, DtoUnit]);
+      [lUnits, DtoUnit]);
   undent;
   Addln('');
   EnsureSection(csType);
