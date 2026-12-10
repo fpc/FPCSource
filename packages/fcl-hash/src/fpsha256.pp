@@ -242,7 +242,7 @@ begin
   // Calculate "expanded message blocks"
   Move(HashBuffer, W, Sizeof(HashBuffer));
   for I := 0 to 15 do
-    W[I] := SwapEndian(W[I]);
+    W[I] := BEtoN(W[I]);
 
   A := Context[0]; B := Context[1]; C := Context[2]; D := Context[3]; E := Context[4]; F := Context[5];  G := Context[6];  H := Context[7];
   for I := 0 to 15 do
@@ -285,13 +285,6 @@ begin
 {$endif}
 end;
 
-type
-  TInt64Rec = packed record
-    case Integer of
-      0: (Lo, Hi: UInt32);
-      1: (QuadPart: Int64);
-  end;
-
 procedure TSHA256Base.Final;
 begin
   // 1. append bit '1' after Buffer
@@ -306,17 +299,17 @@ begin
   end;
   // Write 64 bit Buffer length into the last bits of the last block
   // (in big endian format) and do a final compress
-  PUInt32(@HashBuffer[56])^ := SwapEndian(TInt64Rec(TotalLength).Hi);
-  PUInt32(@HashBuffer[60])^ := SwapEndian(TInt64Rec(TotalLength).Lo);
+  PUInt32(@HashBuffer[56])^ := NtoBE(UInt32(QWord(TotalLength) shr 32));
+  PUInt32(@HashBuffer[60])^ := NtoBE(UInt32(QWord(TotalLength) and $FFFFFFFF));
   Compress;
-  Context[0] := SwapEndian(Context[0]);
-  Context[1] := SwapEndian(Context[1]);
-  Context[2] := SwapEndian(Context[2]);
-  Context[3] := SwapEndian(Context[3]);
-  Context[4] := SwapEndian(Context[4]);
-  Context[5] := SwapEndian(Context[5]);
-  Context[6] := SwapEndian(Context[6]);
-  Context[7] := SwapEndian(Context[7]);
+  Context[0] := NtoBE(Context[0]);
+  Context[1] := NtoBE(Context[1]);
+  Context[2] := NtoBE(Context[2]);
+  Context[3] := NtoBE(Context[3]);
+  Context[4] := NtoBE(Context[4]);
+  Context[5] := NtoBE(Context[5]);
+  Context[6] := NtoBE(Context[6]);
+  Context[7] := NtoBE(Context[7]);
 end;
 
 procedure TSHA256Base.Update(PBuf: PByte; Size: SizeUInt);

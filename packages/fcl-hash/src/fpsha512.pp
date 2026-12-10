@@ -253,7 +253,7 @@ begin
   if Index >= 112 then
     Compress;
   PQWord(@Buffer[112])^ := 0;
-  PQWord(@Buffer[120])^ := SwapEndian(QWord(TotalLength));
+  PQWord(@Buffer[120])^ := NtoBE(QWord(TotalLength));
   Compress;
   For I:=0 to 7 do
     Context[i] := NtoBE(Context[i]);
