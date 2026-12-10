@@ -37,7 +37,7 @@ unit optcall;
 
     uses
       cclasses,
-      verbose,globals,
+      globtype,verbose,globals,
       defutil,defcmp,
       symconst,symtype,symdef,symsym,
       parabase,paramgr,
@@ -118,6 +118,7 @@ unit optcall;
         inlineblock,
         inlinecleanupblock : tblocknode;
         callnode: tcallnode;
+        oldfilepos : tfileposinfo;
       begin
         result:=fen_false;
         if not(_n.nodetype=calln) or not(po_inline in tcallnode(_n).procdefinition.procoptions) then
@@ -127,13 +128,16 @@ unit optcall;
         if not(callnode.doinlining) then
           begin
             if not(po_compilerproc in callnode.procdefinition.procoptions) then
-              Message1(cg_n_no_inline,tprocdef(callnode.procdefinition).customprocname([pno_proctypeoption, pno_paranames,pno_ownername, pno_noclassmarker, pno_prettynames]));
+              MessagePos1(callnode.fileinfo,cg_n_no_inline,tprocdef(callnode.procdefinition).customprocname([pno_proctypeoption, pno_paranames,pno_ownername, pno_noclassmarker, pno_prettynames]));
             exit;
           end;
 
         if not(assigned(tprocdef(callnode.procdefinition).inlininginfo) and
           assigned(tprocdef(callnode.procdefinition).inlininginfo^.code)) then
           internalerror(200412021);
+
+        oldfilepos:=current_filepos;
+        current_filepos:=callnode.fileinfo;
 
         callnode.inlinelocals:=TFPObjectList.create(true);
 
@@ -230,6 +234,7 @@ unit optcall;
           include(_n.flags,nf_is_currency);
 
         PBoolean(arg)^:=true;
+        current_filepos:=oldfilepos;
 
 {$ifdef EXTDEBUG_INLINE}
         writeln;

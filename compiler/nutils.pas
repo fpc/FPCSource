@@ -1105,6 +1105,7 @@ implementation
       var
         hn : tnode;
         treechanged : ^boolean;
+        oldfilepos : tfileposinfo;
       begin
         result:=fen_false;
         if n.inheritsfrom(tloopnode) and
@@ -1123,6 +1124,8 @@ implementation
           end
         else
           begin
+            oldfilepos:=current_filepos;
+            current_filepos:=n.fileinfo;
             hn:=n.simplify(true);
             if assigned(hn) then
               begin
@@ -1135,6 +1138,7 @@ implementation
                 n:=hn;
                 typecheckpass(n);
               end;
+            current_filepos:=oldfilepos;
           end;
       end;
 
