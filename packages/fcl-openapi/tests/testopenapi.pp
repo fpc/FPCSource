@@ -4,7 +4,7 @@ program testopenapi;
 
 uses
   Classes, consoletestrunner, utOpenApi, fpopenapi.consts, fpopenapi.types, fpopenapi.objects, utOpenApiReader, utOpenAPIWriter,
-  fpopenapi.reader, jsonparser, UtOpenApiPascalTypes, utOpenApiClientCodegen;
+  fpopenapi.reader, jsonparser, utOpenApiPascalTypes, utOpenApiClientCodegen;
 
 type
 

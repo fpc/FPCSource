@@ -70,7 +70,7 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="UtOpenApiPascalTypes.pas"/>
+        <Filename Value="utOpenApiPascalTypes.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
