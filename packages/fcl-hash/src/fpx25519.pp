@@ -54,46 +54,67 @@ type
 
 implementation
 
+{$push}{$R-}{$Q-}
+
 type
-  // Field element modulo 2^255-19: 16 signed limbs of 16 bits each, least significant first
-  TFieldElement = array[0..15] of Int64;
+  // Field element modulo 2^255-19 in radix 2^25.5: limb I has 26 bits when I is even, 25 when odd,
+  // and stands for Limb[I]*2^Ceil(25.5*I). Limbs are signed.
+  TFieldElement = array[0..9] of Int32;
+  // Unreduced 64-bit limbs of a product
+  TWideElement = array[0..9] of Int64;
 
 const
-  FieldA24: TFieldElement = ($DB41,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0);
   BasePoint: TX25519Key = (9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0);
+  // Bits in limb I
+  LimbBits: array[0..9] of Byte = (26,25,26,25,26,25,26,25,26,25);
+  // Bit offset of limb I in the 255-bit encoding
+  LimbOffset: array[0..9] of Byte = (0,26,51,77,102,128,153,179,204,230);
+  // Order in which Reduce moves the excess of a limb into the next one
+  ReduceOrder: array[0..11] of Byte = (0,4,1,5,2,6,3,7,4,8,9,0);
 
 
-// Bring every limb of aValue back to 16 bits, folding the excess of the top limb into limb 0
-procedure Normalize(var aValue: TFieldElement);
+// Move the excess of limb aIndex of aH, rounded to the nearest multiple, into the next limb; limb 9 folds into limb 0
+procedure FoldLimb(var aH: TWideElement; aIndex: Integer); inline;
+
+var
+  lBits: Integer;
+  lExcess: Int64;
+
+begin
+  lBits:=LimbBits[aIndex];
+  lExcess:=SarInt64(aH[aIndex]+(Int64(1) shl (lBits-1)),lBits);
+  if aIndex=9 then
+    aH[0]:=aH[0]+19*lExcess
+  else
+    aH[aIndex+1]:=aH[aIndex+1]+lExcess;
+  aH[aIndex]:=aH[aIndex]-(lExcess shl lBits);
+end;
+
+
+// aH with every limb brought back to its width (plus a sign), as a field element
+procedure Reduce(var aH: TWideElement; out aResult: TFieldElement);
 
 var
   I: Integer;
-  lHigh: Int64;
 
 begin
-  for I:=0 to 15 do
-    begin
-    aValue[I]:=aValue[I]+(1 shl 16);
-    lHigh:=SarInt64(aValue[I],16);
-    if I<15 then
-      aValue[I+1]:=aValue[I+1]+lHigh-1
-    else
-      aValue[0]:=aValue[0]+38*(lHigh-1);
-    aValue[I]:=aValue[I]-(lHigh shl 16);
-    end;
+  for I:=0 to High(ReduceOrder) do
+    FoldLimb(aH,ReduceOrder[I]);
+  for I:=0 to 9 do
+    aResult[I]:=Int32(aH[I]);
 end;
 
 
 // Swap aA and aB when aBit is 1, leave them when aBit is 0, without branching on aBit
-procedure ConditionalSwap(var aA, aB: TFieldElement; aBit: Int64);
+procedure ConditionalSwap(var aA, aB: TFieldElement; aBit: Int32);
 
 var
   I: Integer;
-  lMask, lDiff: Int64;
+  lMask, lDiff: Int32;
 
 begin
-  lMask:=not (aBit-1);
-  for I:=0 to 15 do
+  lMask:=-aBit;
+  for I:=0 to 9 do
     begin
     lDiff:=lMask and (aA[I] xor aB[I]);
     aA[I]:=aA[I] xor lDiff;
@@ -106,35 +127,42 @@ end;
 procedure Pack(out aResult: TX25519Key; const aValue: TFieldElement);
 
 var
-  I, J: Integer;
-  lBit: Int64;
-  lT, lM: TFieldElement;
+  I, lBits, lOut: Integer;
+  lQ, lExcess, lAcc: Int64;
+  lH: TWideElement;
 
 begin
-  lT:=aValue;
-  Normalize(lT);
-  Normalize(lT);
-  Normalize(lT);
-  for J:=0 to 1 do
+  for I:=0 to 9 do
+    lH[I]:=aValue[I];
+  // lQ is 1 when the value is at least p, 0 otherwise
+  lQ:=SarInt64(19*lH[9]+(Int64(1) shl 24),25);
+  for I:=0 to 9 do
+    lQ:=SarInt64(lH[I]+lQ,LimbBits[I]);
+  lH[0]:=lH[0]+19*lQ;
+  for I:=0 to 8 do
     begin
-    lM[0]:=lT[0]-$FFED;
-    for I:=1 to 14 do
+    lExcess:=SarInt64(lH[I],LimbBits[I]);
+    lH[I+1]:=lH[I+1]+lExcess;
+    lH[I]:=lH[I]-(lExcess shl LimbBits[I]);
+    end;
+  lH[9]:=lH[9] and ((Int64(1) shl 25)-1);
+  lAcc:=0;
+  lBits:=0;
+  lOut:=0;
+  for I:=0 to 9 do
+    begin
+    lAcc:=lAcc or (lH[I] shl lBits);
+    lBits:=lBits+LimbBits[I];
+    while lBits>=8 do
       begin
-      lM[I]:=lT[I]-$FFFF-(SarInt64(lM[I-1],16) and 1);
-      lM[I-1]:=lM[I-1] and $FFFF;
+      aResult[lOut]:=Byte(lAcc);
+      Inc(lOut);
+      lAcc:=lAcc shr 8;
+      lBits:=lBits-8;
       end;
-    lM[15]:=lT[15]-$7FFF-(SarInt64(lM[14],16) and 1);
-    lBit:=SarInt64(lM[15],16) and 1;
-    lM[14]:=lM[14] and $FFFF;
-    ConditionalSwap(lT,lM,1-lBit);
     end;
-  for I:=0 to 15 do
-    begin
-    aResult[2*I]:=Byte(lT[I] and $FF);
-    aResult[2*I+1]:=Byte(SarInt64(lT[I],8) and $FF);
-    end;
-  FillChar(lT,SizeOf(lT),0);
-  FillChar(lM,SizeOf(lM),0);
+  aResult[31]:=Byte(lAcc);
+  FillChar(lH,SizeOf(lH),0);
 end;
 
 
@@ -142,85 +170,193 @@ end;
 procedure Unpack(out aResult: TFieldElement; const aKey: TX25519Key);
 
 var
-  I: Integer;
+  I, J, lFirst, lLast: Integer;
+  lValue: QWord;
 
 begin
-  for I:=0 to 15 do
-    aResult[I]:=aKey[2*I]+(Int64(aKey[2*I+1]) shl 8);
-  aResult[15]:=aResult[15] and $7FFF;
+  for I:=0 to 9 do
+    begin
+    lFirst:=LimbOffset[I] shr 3;
+    lLast:=(LimbOffset[I]+LimbBits[I]-1) shr 3;
+    lValue:=0;
+    for J:=lLast downto lFirst do
+      lValue:=(lValue shl 8) or aKey[J];
+    lValue:=lValue shr (LimbOffset[I] and 7);
+    aResult[I]:=Int32(lValue and ((QWord(1) shl LimbBits[I])-1));
+    end;
 end;
 
 
-// aResult:=aA+aB
-procedure FieldAdd(var aResult: TFieldElement; const aA, aB: TFieldElement);
+// aResult:=aA+aB, without reduction
+procedure FieldAdd(out aResult: TFieldElement; const aA, aB: TFieldElement);
 
 var
   I: Integer;
 
 begin
-  for I:=0 to 15 do
+  for I:=0 to 9 do
     aResult[I]:=aA[I]+aB[I];
 end;
 
 
-// aResult:=aA-aB
-procedure FieldSub(var aResult: TFieldElement; const aA, aB: TFieldElement);
+// aResult:=aA-aB, without reduction
+procedure FieldSub(out aResult: TFieldElement; const aA, aB: TFieldElement);
 
 var
   I: Integer;
 
 begin
-  for I:=0 to 15 do
+  for I:=0 to 9 do
     aResult[I]:=aA[I]-aB[I];
 end;
 
 
-// aResult:=aA*aB; aResult may be the same variable as aA or aB
-procedure FieldMul(var aResult: TFieldElement; const aA, aB: TFieldElement);
-
-var
-  I, J: Integer;
-  lProduct: array[0..30] of Int64;
-
-begin
-  FillChar(lProduct,SizeOf(lProduct),0);
-  for I:=0 to 15 do
-    for J:=0 to 15 do
-      lProduct[I+J]:=lProduct[I+J]+aA[I]*aB[J];
-  for I:=0 to 14 do
-    lProduct[I]:=lProduct[I]+38*lProduct[I+16];
-  for I:=0 to 15 do
-    aResult[I]:=lProduct[I];
-  Normalize(aResult);
-  Normalize(aResult);
-end;
-
-
-// aResult:=aA*aA
-procedure FieldSquare(var aResult: TFieldElement; const aA: TFieldElement);
-
-begin
-  FieldMul(aResult,aA,aA);
-end;
-
-
-// aResult:=1/aA, computed as aA^(p-2)
-procedure FieldInvert(var aResult: TFieldElement; const aA: TFieldElement);
+// aResult:=aF*aG; aResult may be the same variable as aF or aG
+procedure FieldMul(var aResult: TFieldElement; const aF, aG: TFieldElement);
 
 var
   I: Integer;
-  lC: TFieldElement;
+  lF2, lG19: TFieldElement;
+  lH: TWideElement;
 
 begin
-  lC:=aA;
-  for I:=253 downto 0 do
+  for I:=0 to 9 do
     begin
-    FieldSquare(lC,lC);
-    if (I<>2) and (I<>4) then
-      FieldMul(lC,lC,aA);
+    lF2[I]:=2*aF[I];
+    lG19[I]:=19*aG[I];
     end;
-  aResult:=lC;
-  FillChar(lC,SizeOf(lC),0);
+  lH[0]:=Int64(aF[0])*aG[0]+Int64(lF2[1])*lG19[9]+Int64(aF[2])*lG19[8]+Int64(lF2[3])*lG19[7]
+         +Int64(aF[4])*lG19[6]+Int64(lF2[5])*lG19[5]+Int64(aF[6])*lG19[4]+Int64(lF2[7])*lG19[3]
+         +Int64(aF[8])*lG19[2]+Int64(lF2[9])*lG19[1];
+  lH[1]:=Int64(aF[0])*aG[1]+Int64(aF[1])*aG[0]+Int64(aF[2])*lG19[9]+Int64(aF[3])*lG19[8]
+         +Int64(aF[4])*lG19[7]+Int64(aF[5])*lG19[6]+Int64(aF[6])*lG19[5]+Int64(aF[7])*lG19[4]
+         +Int64(aF[8])*lG19[3]+Int64(aF[9])*lG19[2];
+  lH[2]:=Int64(aF[0])*aG[2]+Int64(lF2[1])*aG[1]+Int64(aF[2])*aG[0]+Int64(lF2[3])*lG19[9]
+         +Int64(aF[4])*lG19[8]+Int64(lF2[5])*lG19[7]+Int64(aF[6])*lG19[6]+Int64(lF2[7])*lG19[5]
+         +Int64(aF[8])*lG19[4]+Int64(lF2[9])*lG19[3];
+  lH[3]:=Int64(aF[0])*aG[3]+Int64(aF[1])*aG[2]+Int64(aF[2])*aG[1]+Int64(aF[3])*aG[0]
+         +Int64(aF[4])*lG19[9]+Int64(aF[5])*lG19[8]+Int64(aF[6])*lG19[7]+Int64(aF[7])*lG19[6]
+         +Int64(aF[8])*lG19[5]+Int64(aF[9])*lG19[4];
+  lH[4]:=Int64(aF[0])*aG[4]+Int64(lF2[1])*aG[3]+Int64(aF[2])*aG[2]+Int64(lF2[3])*aG[1]
+         +Int64(aF[4])*aG[0]+Int64(lF2[5])*lG19[9]+Int64(aF[6])*lG19[8]+Int64(lF2[7])*lG19[7]
+         +Int64(aF[8])*lG19[6]+Int64(lF2[9])*lG19[5];
+  lH[5]:=Int64(aF[0])*aG[5]+Int64(aF[1])*aG[4]+Int64(aF[2])*aG[3]+Int64(aF[3])*aG[2]+Int64(aF[4])*aG[1]
+         +Int64(aF[5])*aG[0]+Int64(aF[6])*lG19[9]+Int64(aF[7])*lG19[8]+Int64(aF[8])*lG19[7]
+         +Int64(aF[9])*lG19[6];
+  lH[6]:=Int64(aF[0])*aG[6]+Int64(lF2[1])*aG[5]+Int64(aF[2])*aG[4]+Int64(lF2[3])*aG[3]
+         +Int64(aF[4])*aG[2]+Int64(lF2[5])*aG[1]+Int64(aF[6])*aG[0]+Int64(lF2[7])*lG19[9]
+         +Int64(aF[8])*lG19[8]+Int64(lF2[9])*lG19[7];
+  lH[7]:=Int64(aF[0])*aG[7]+Int64(aF[1])*aG[6]+Int64(aF[2])*aG[5]+Int64(aF[3])*aG[4]+Int64(aF[4])*aG[3]
+         +Int64(aF[5])*aG[2]+Int64(aF[6])*aG[1]+Int64(aF[7])*aG[0]+Int64(aF[8])*lG19[9]
+         +Int64(aF[9])*lG19[8];
+  lH[8]:=Int64(aF[0])*aG[8]+Int64(lF2[1])*aG[7]+Int64(aF[2])*aG[6]+Int64(lF2[3])*aG[5]
+         +Int64(aF[4])*aG[4]+Int64(lF2[5])*aG[3]+Int64(aF[6])*aG[2]+Int64(lF2[7])*aG[1]
+         +Int64(aF[8])*aG[0]+Int64(lF2[9])*lG19[9];
+  lH[9]:=Int64(aF[0])*aG[9]+Int64(aF[1])*aG[8]+Int64(aF[2])*aG[7]+Int64(aF[3])*aG[6]+Int64(aF[4])*aG[5]
+         +Int64(aF[5])*aG[4]+Int64(aF[6])*aG[3]+Int64(aF[7])*aG[2]+Int64(aF[8])*aG[1]+Int64(aF[9])*aG[0];
+  Reduce(lH,aResult);
+end;
+
+
+// aResult:=aF*aF; aResult may be the same variable as aF
+procedure FieldSquare(var aResult: TFieldElement; const aF: TFieldElement);
+
+var
+  I: Integer;
+  lF2, lF19, lF38: TFieldElement;
+  lH: TWideElement;
+
+begin
+  for I:=0 to 9 do
+    begin
+    lF2[I]:=2*aF[I];
+    lF19[I]:=19*aF[I];
+    lF38[I]:=38*aF[I];
+    end;
+  lH[0]:=Int64(aF[0])*aF[0]+Int64(lF2[1])*lF38[9]+Int64(lF2[2])*lF19[8]+Int64(lF2[3])*lF38[7]
+         +Int64(lF2[4])*lF19[6]+Int64(aF[5])*lF38[5];
+  lH[1]:=Int64(lF2[0])*aF[1]+Int64(lF2[2])*lF19[9]+Int64(lF2[3])*lF19[8]+Int64(lF2[4])*lF19[7]
+         +Int64(lF2[5])*lF19[6];
+  lH[2]:=Int64(lF2[0])*aF[2]+Int64(aF[1])*lF2[1]+Int64(lF2[3])*lF38[9]+Int64(lF2[4])*lF19[8]
+         +Int64(lF2[5])*lF38[7]+Int64(aF[6])*lF19[6];
+  lH[3]:=Int64(lF2[0])*aF[3]+Int64(lF2[1])*aF[2]+Int64(lF2[4])*lF19[9]+Int64(lF2[5])*lF19[8]
+         +Int64(lF2[6])*lF19[7];
+  lH[4]:=Int64(lF2[0])*aF[4]+Int64(lF2[1])*lF2[3]+Int64(aF[2])*aF[2]+Int64(lF2[5])*lF38[9]
+         +Int64(lF2[6])*lF19[8]+Int64(aF[7])*lF38[7];
+  lH[5]:=Int64(lF2[0])*aF[5]+Int64(lF2[1])*aF[4]+Int64(lF2[2])*aF[3]+Int64(lF2[6])*lF19[9]
+         +Int64(lF2[7])*lF19[8];
+  lH[6]:=Int64(lF2[0])*aF[6]+Int64(lF2[1])*lF2[5]+Int64(lF2[2])*aF[4]+Int64(aF[3])*lF2[3]
+         +Int64(lF2[7])*lF38[9]+Int64(aF[8])*lF19[8];
+  lH[7]:=Int64(lF2[0])*aF[7]+Int64(lF2[1])*aF[6]+Int64(lF2[2])*aF[5]+Int64(lF2[3])*aF[4]
+         +Int64(lF2[8])*lF19[9];
+  lH[8]:=Int64(lF2[0])*aF[8]+Int64(lF2[1])*lF2[7]+Int64(lF2[2])*aF[6]+Int64(lF2[3])*lF2[5]
+         +Int64(aF[4])*aF[4]+Int64(aF[9])*lF38[9];
+  lH[9]:=Int64(lF2[0])*aF[9]+Int64(lF2[1])*aF[8]+Int64(lF2[2])*aF[7]+Int64(lF2[3])*aF[6]
+         +Int64(lF2[4])*aF[5];
+  Reduce(lH,aResult);
+end;
+
+
+// aResult:=aF squared aCount times
+procedure FieldSquareN(var aResult: TFieldElement; const aF: TFieldElement; aCount: Integer);
+
+var
+  I: Integer;
+
+begin
+  FieldSquare(aResult,aF);
+  for I:=2 to aCount do
+    FieldSquare(aResult,aResult);
+end;
+
+
+// aResult:=aF*121666, the curve constant (A+2)/4
+procedure FieldMulA24(out aResult: TFieldElement; const aF: TFieldElement);
+
+var
+  I: Integer;
+  lH: TWideElement;
+
+begin
+  for I:=0 to 9 do
+    lH[I]:=Int64(aF[I])*121666;
+  Reduce(lH,aResult);
+end;
+
+
+// aResult:=1/aZ, computed as aZ^(2^255-21) with 254 squarings and 11 multiplications
+procedure FieldInvert(out aResult: TFieldElement; const aZ: TFieldElement);
+
+var
+  lT0, lT1, lT2, lT3: TFieldElement;
+
+begin
+  FieldSquare(lT0,aZ);
+  FieldSquareN(lT1,lT0,2);
+  FieldMul(lT1,aZ,lT1);
+  FieldMul(lT0,lT0,lT1);
+  FieldSquare(lT2,lT0);
+  FieldMul(lT1,lT1,lT2);
+  FieldSquareN(lT2,lT1,5);
+  FieldMul(lT1,lT2,lT1);
+  FieldSquareN(lT2,lT1,10);
+  FieldMul(lT2,lT2,lT1);
+  FieldSquareN(lT3,lT2,20);
+  FieldMul(lT2,lT3,lT2);
+  FieldSquareN(lT2,lT2,10);
+  FieldMul(lT1,lT2,lT1);
+  FieldSquareN(lT2,lT1,50);
+  FieldMul(lT2,lT2,lT1);
+  FieldSquareN(lT3,lT2,100);
+  FieldMul(lT2,lT3,lT2);
+  FieldSquareN(lT2,lT2,50);
+  FieldMul(lT1,lT2,lT1);
+  FieldSquareN(lT1,lT1,5);
+  FieldMul(aResult,lT1,lT0);
+  FillChar(lT0,SizeOf(lT0),0);
+  FillChar(lT1,SizeOf(lT1),0);
+  FillChar(lT2,SizeOf(lT2),0);
+  FillChar(lT3,SizeOf(lT3),0);
 end;
 
 
@@ -228,59 +364,64 @@ class procedure TX25519.ScalarMult(const aScalar, aPoint: TX25519Key; out aResul
 
 var
   I: Integer;
-  lBit: Int64;
-  lZ: TX25519Key;
-  lX, lA, lB, lC, lD, lE, lF: TFieldElement;
+  lBit, lSwap: Int32;
+  lE: TX25519Key;
+  lX1, lX2, lZ2, lX3, lZ3, lT0, lT1: TFieldElement;
 
 begin
-  lZ:=aScalar;
-  lZ[31]:=(lZ[31] and 127) or 64;
-  lZ[0]:=lZ[0] and 248;
-  Unpack(lX,aPoint);
-  lB:=lX;
-  FillChar(lA,SizeOf(lA),0);
-  FillChar(lC,SizeOf(lC),0);
-  FillChar(lD,SizeOf(lD),0);
-  lA[0]:=1;
-  lD[0]:=1;
+  lE:=aScalar;
+  lE[31]:=(lE[31] and 127) or 64;
+  lE[0]:=lE[0] and 248;
+  Unpack(lX1,aPoint);
+  FillChar(lX2,SizeOf(lX2),0);
+  FillChar(lZ2,SizeOf(lZ2),0);
+  FillChar(lZ3,SizeOf(lZ3),0);
+  lX2[0]:=1;
+  lZ3[0]:=1;
+  lX3:=lX1;
+  lSwap:=0;
   for I:=254 downto 0 do
     begin
-    lBit:=(lZ[I shr 3] shr (I and 7)) and 1;
-    ConditionalSwap(lA,lB,lBit);
-    ConditionalSwap(lC,lD,lBit);
-    FieldAdd(lE,lA,lC);
-    FieldSub(lA,lA,lC);
-    FieldAdd(lC,lB,lD);
-    FieldSub(lB,lB,lD);
-    FieldSquare(lD,lE);
-    FieldSquare(lF,lA);
-    FieldMul(lA,lC,lA);
-    FieldMul(lC,lB,lE);
-    FieldAdd(lE,lA,lC);
-    FieldSub(lA,lA,lC);
-    FieldSquare(lB,lA);
-    FieldSub(lC,lD,lF);
-    FieldMul(lA,lC,FieldA24);
-    FieldAdd(lA,lA,lD);
-    FieldMul(lC,lC,lA);
-    FieldMul(lA,lD,lF);
-    FieldMul(lD,lB,lX);
-    FieldSquare(lB,lE);
-    ConditionalSwap(lA,lB,lBit);
-    ConditionalSwap(lC,lD,lBit);
+    lBit:=(lE[I shr 3] shr (I and 7)) and 1;
+    lSwap:=lSwap xor lBit;
+    ConditionalSwap(lX2,lX3,lSwap);
+    ConditionalSwap(lZ2,lZ3,lSwap);
+    lSwap:=lBit;
+    FieldSub(lT0,lX3,lZ3);
+    FieldSub(lT1,lX2,lZ2);
+    FieldAdd(lX2,lX2,lZ2);
+    FieldAdd(lZ2,lX3,lZ3);
+    FieldMul(lZ3,lT0,lX2);
+    FieldMul(lZ2,lZ2,lT1);
+    FieldSquare(lT0,lT1);
+    FieldSquare(lT1,lX2);
+    FieldAdd(lX3,lZ3,lZ2);
+    FieldSub(lZ2,lZ3,lZ2);
+    FieldMul(lX2,lT1,lT0);
+    FieldSub(lT1,lT1,lT0);
+    FieldSquare(lZ2,lZ2);
+    FieldMulA24(lZ3,lT1);
+    FieldSquare(lX3,lX3);
+    FieldAdd(lT0,lT0,lZ3);
+    FieldMul(lZ3,lX1,lZ2);
+    FieldMul(lZ2,lT1,lT0);
     end;
-  FieldInvert(lC,lC);
-  FieldMul(lA,lA,lC);
-  Pack(aResult,lA);
-  FillChar(lZ,SizeOf(lZ),0);
-  FillChar(lX,SizeOf(lX),0);
-  FillChar(lA,SizeOf(lA),0);
-  FillChar(lB,SizeOf(lB),0);
-  FillChar(lC,SizeOf(lC),0);
-  FillChar(lD,SizeOf(lD),0);
+  ConditionalSwap(lX2,lX3,lSwap);
+  ConditionalSwap(lZ2,lZ3,lSwap);
+  FieldInvert(lZ2,lZ2);
+  FieldMul(lX2,lX2,lZ2);
+  Pack(aResult,lX2);
   FillChar(lE,SizeOf(lE),0);
-  FillChar(lF,SizeOf(lF),0);
+  FillChar(lX1,SizeOf(lX1),0);
+  FillChar(lX2,SizeOf(lX2),0);
+  FillChar(lZ2,SizeOf(lZ2),0);
+  FillChar(lX3,SizeOf(lX3),0);
+  FillChar(lZ3,SizeOf(lZ3),0);
+  FillChar(lT0,SizeOf(lT0),0);
+  FillChar(lT1,SizeOf(lT1),0);
 end;
+
+{$pop}
 
 
 class procedure TX25519.PublicKey(const aPrivate: TX25519Key; out aPublic: TX25519Key);

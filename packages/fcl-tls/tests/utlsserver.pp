@@ -51,6 +51,7 @@ type
     procedure TestFragmentedClientHello;
     procedure TestKeyUpdateRequested;
     procedure TestKeyUpdateLimit;
+    procedure TestUpdateKeys;
     procedure TestEarlyDataSkipped;
     procedure TestCloseNotify;
     procedure TestPeerFatalAlert;
@@ -447,6 +448,41 @@ begin
   TLSExchange(FClient,FServer);
   AssertEquals('KeyUpdates sent',2,FClient.KeyUpdatesReceived);
   AssertEquals('All data received',50,Length(FClient.TakeAppData));
+end;
+
+
+procedure TTestTLSServer.TestUpdateKeys;
+
+begin
+  try
+    FServer.UpdateKeys;
+    Fail('UpdateKeys before the handshake raises ETLSError');
+  except
+    on E: ETLSError do ;
+  end;
+  Connect;
+  FServer.UpdateKeys;
+  FServer.WriteApplicationData(Pattern(25));
+  TLSExchange(FClient,FServer);
+  AssertEquals('KeyUpdate received',1,FClient.KeyUpdatesReceived);
+  AssertEquals('Data under the new server key',25,Length(FClient.TakeAppData));
+  FServer.UpdateKeys(True);
+  TLSExchange(FClient,FServer);
+  AssertEquals('Second KeyUpdate received',2,FClient.KeyUpdatesReceived);
+  FClient.SendAppData(Pattern(15));
+  TLSExchange(FClient,FServer);
+  AssertEquals('Data under the client key updated on request',15,FServer.ApplicationDataAvailable);
+  AssertEquals('No answer to the client KeyUpdate',2,FClient.KeyUpdatesReceived);
+  FServer.WriteApplicationData(Pattern(5));
+  TLSExchange(FClient,FServer);
+  AssertEquals('Server data after the exchange',5,Length(FClient.TakeAppData));
+  FServer.Close;
+  try
+    FServer.UpdateKeys;
+    Fail('UpdateKeys after Close raises ETLSError');
+  except
+    on E: ETLSError do ;
+  end;
 end;
 
 

@@ -58,7 +58,7 @@ Clients have to be told to accept it, for example `curl -k`.
 | Cipher suites | `TLS_CHACHA20_POLY1305_SHA256` (preferred), `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384` |
 | Key exchange | x25519, secp256r1; HelloRetryRequest when the client sends no usable key share |
 | Signatures | `ecdsa_secp256r1_sha256`, `rsa_pss_rsae_sha256/384/512` |
-| Extensions | SNI acknowledgement, ALPN, KeyUpdate (answered, and sent after `KeyUpdateLimit` records) |
+| Extensions | SNI acknowledgement, ALPN, KeyUpdate (answered, sent after `KeyUpdateLimit` records, and on demand with `UpdateKeys`) |
 
 All current browsers, curl, wget, Python, Node.js, Java 11 and later, `openssl s_client` and
 `gnutls-cli` connect.

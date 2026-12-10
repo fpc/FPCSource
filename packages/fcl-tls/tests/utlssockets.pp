@@ -24,6 +24,8 @@ type
     FError: String;
     FALPN: String;
     FRequest: String;
+    FUpdateKeys: Boolean;
+    FKeysUpdated: Boolean;
   protected
     procedure Execute; override;
   public
@@ -37,6 +39,10 @@ type
     property ALPN: String read FALPN;
     // Request received from the client.
     property Request: String read FRequest;
+    // Call UpdateKeys(True) after reading the request, before answering.
+    property UpdateKeys: Boolean read FUpdateKeys write FUpdateKeys;
+    // Result of that UpdateKeys call.
+    property KeysUpdated: Boolean read FKeysUpdated;
   end;
 
   { TTestTLSSocketHandler }
@@ -63,6 +69,7 @@ type
     procedure TestGarbage;
     procedure TestTLS12Rejected;
     procedure TestConnectRaises;
+    procedure TestUpdateKeys;
   end;
 
 implementation
@@ -111,6 +118,8 @@ begin
   lCount:=FStream.Read(lBuffer,SizeOf(lBuffer));
   if lCount>0 then
     SetString(FRequest,lBuffer,lCount);
+  if FUpdateKeys then
+    FKeysUpdated:=FHandler.UpdateKeys(True);
   lAnswer:='pong:'+FRequest;
   FStream.WriteBuffer(lAnswer[1],Length(lAnswer));
   FHandler.Shutdown(False);
@@ -341,6 +350,28 @@ begin
   except
     on E: ESSLSocketError do ;
   end;
+end;
+
+
+procedure TTestTLSSocketHandler.TestUpdateKeys;
+
+begin
+  AssertFalse('UpdateKeys without a connection',FHandler.UpdateKeys);
+  FHandler.CertificateData.Certificate.Value:=TextBytes(ECCert);
+  FHandler.CertificateData.PrivateKey.Value:=TextBytes(ECKeySEC1);
+  FThread:=TAcceptThread.Create(FStream,FHandler);
+  FThread.UpdateKeys:=True;
+  FThread.Start;
+  FClient.Start;
+  Pump(False);
+  AssertTrue('Handshake completed',FClient.Connected);
+  FClient.SendAppData(TextBytes('ping'));
+  Pump(True);
+  FinishServer;
+  AssertTrue('UpdateKeys succeeded ('+FHandler.LastSSLErrorString+')',FThread.KeysUpdated);
+  AssertEquals('KeyUpdate received',1,FClient.KeyUpdatesReceived);
+  AssertEquals('Response under the new key','pong:ping',BytesText(FClient.TakeAppData));
+  AssertEquals('close_notify received',TLSAlertCloseNotify,FClient.ServerAlert);
 end;
 
 

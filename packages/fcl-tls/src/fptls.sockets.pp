@@ -70,6 +70,9 @@ type
     function Recv(const Buffer; Count: Integer): Integer; override;
     // Encrypt and send Count bytes; Count, or -1 on an error.
     function Send(const Buffer; Count: Integer): Integer; override;
+    // Send a KeyUpdate and switch to the next write key; with aRequestPeer the client is asked to update its
+    // write key too. False with LastSSLErrorString set when there is no connection or sending fails.
+    function UpdateKeys(aRequestPeer: Boolean = False): Boolean;
     // Number of decrypted bytes that Recv returns without reading the socket.
     function BytesAvailable: Integer; override;
     // Application protocol selected in the handshake, empty when none.
@@ -390,6 +393,32 @@ begin
       Result:=Count
     else
       Result:=-1;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+
+function TTLSSocketHandler.UpdateKeys(aRequestPeer: Boolean): Boolean;
+
+begin
+  EnterCriticalSection(FLock);
+  try
+    if (FConnection=nil) or (FConnection.State<>tcsConnected) then
+      begin
+      SetError(0,SErrNoConnection);
+      Exit(False);
+      end;
+    try
+      FConnection.UpdateKeys(aRequestPeer);
+    except
+      on E: ETLSError do
+        begin
+        SetError(E.Alert,E.Message);
+        Exit(False);
+        end;
+    end;
+    Result:=SendPending;
   finally
     LeaveCriticalSection(FLock);
   end;

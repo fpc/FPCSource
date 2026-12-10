@@ -1,6 +1,7 @@
 {
   Free Component Library: single-threaded HTTPS responder on the TLS engine. Answers each request with the
-  negotiated parameters, or with --echo sends application data back until the client closes.
+  negotiated parameters (GET /keyupdate first sends a KeyUpdate requesting one back), or with --echo sends
+  application data back until the client closes.
   Usage: tlsserver [--echo] [--strict-retry-order] <cert.pem> <key.pem> [port]; SSLKEYLOGFILE: key log.
 }
 program tlsserver;
@@ -124,6 +125,8 @@ begin
       else if (lConn.State=tcsConnected) and (Pos(#13#10#13#10,lRequest)>0) then
         begin
         lResponse:=BuildResponse(lConn);
+        if Copy(lRequest,1,15)='GET /keyupdate ' then
+          lConn.UpdateKeys(True);
         lConn.WriteApplicationData(@lResponse[1],Length(lResponse));
         lConn.Close;
         end
