@@ -1050,7 +1050,11 @@ implementation
               begin
                 if ([m_iso,m_extpas]*current_settings.modeswitches)<>[] then
                   cgmessage1(cg_e_case_missing_value,tostr(tordconstnode(left).value))
-                else
+                { only warn if the selector was already constant in the source:
+                  if it became constant through inlining or another optimization
+                  (e.g. TranslatePlaceholderCP inlined via fpc_AnsiStr_Check_CodePage),
+                  the warning would refer to code the user did not write }
+                else if not forinline then
                   cgmessage(cg_w_case_incomplete);
                 { no else block, so there is no code to execute at all }
                 result:=cnothingnode.create;
