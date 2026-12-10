@@ -137,8 +137,18 @@ type
     FServiceInterfaceUnit: string;
     FServiceParentClass: string;
     FServiceParentUnit: string;
+    FResultVarName: string;
+    FResponseVarName: string;
     procedure SetServiceInterfaceUnit(AValue: string);
   protected
+    // Generate the code that fills the method result from the service response.
+    procedure GenerateResultHandling(aMethod: TAPIServiceMethod); virtual;
+    // Result handling for a method with a single JSON (or no) result.
+    procedure GenerateSimpleResultHandling(aMethod: TAPIServiceMethod); virtual;
+    // Name of the result variable used by the result handling code.
+    property ResultVarName: string read FResultVarName write FResultVarName;
+    // Name of the TServiceResponse variable used by the result handling code.
+    property ResponseVarName: string read FResponseVarName write FResponseVarName;
     procedure GenerateCancelRequest(aService: TAPIService); virtual;
     procedure GenerateConstructor(aService: TAPIService); virtual;
     procedure GenerateServiceImplementationImpl(aService: TAPIService); virtual;
@@ -372,7 +382,10 @@ function TOpenAPIServiceCodeGen.GetServiceRequestIDType: string;
 begin
   Result:=FServiceRequestIDType;
   if Result = '' then
-    Result:='TRESTServiceRequestID';
+    if DefineServiceResultType then
+      Result:='TRESTServiceRequestID'
+    else
+      Result:='TServiceRequestID';
 end;
 
 procedure TOpenAPIServiceCodeGen.GenerateServiceResultType;
@@ -457,12 +470,9 @@ begin
       for J:=0 to lService.MethodCount-1 do
         begin
         lMethod:=lService.Methods[J];
-        if lMethod.ResultDataType<>nil then
-          begin
-          lName:=MethodResultCallBackName(lMethod);
-          if lName<>'TVoidResultCallBack' then
-            aTypes.AddObject(lName, lMethod);
-          end;
+        lName:=MethodResultCallBackName(lMethod);
+        if not SameText(lName,'TVoidServiceResultCallBack') then
+          aTypes.AddObject(lName, lMethod);
         end;
     end;
 end;
@@ -931,7 +941,7 @@ begin
     for I:=0 to lTypes.Count-1 do
       begin
       lName:=lTypes[I];
-      lDef:=Format('reference to procedure(aResult : %s)', [lName]);
+      lDef:=Format('reference to procedure(aResult : %s)', [GetMethodResultType(TAPIServiceMethod(lTypes.Objects[I]))]);
       Addln('%s = %s;', [lName, lDef]);
       end;
     Addln('');
@@ -1042,6 +1052,8 @@ begin
   inherited Create(AOwner);
   ServiceParentClass:='TFPOpenAPIServiceClient';
   ServiceParentUnit:='fpopenapiclient';
+  ResultVarName:='Result';
+  ResponseVarName:='lResponse';
 end;
 
 
@@ -1126,18 +1138,74 @@ begin
 end;
 
 
+procedure TServiceImplementationCodeGen.GenerateSimpleResultHandling(aMethod: TAPIServiceMethod);
+
+var
+  S, R, L: string;
+  lResultType : TAPITypeData;
+
+begin
+  R:=ResultVarName;
+  L:=ResponseVarName;
+  AddLn('%s:=%s.Create(%s);', [R, GetMethodResultType(aMethod), L]);
+  lResultType:=aMethod.ResultDataType;
+  if (lResultType=nil) then
+    Addln('%s.Value:=%s.Success;', [R, R])
+  else if lResultType.BinaryData then
+    Addln('%s.Value:=aResponseStream;', [R])
+  else
+    begin
+    Addln('if %s.Success then', [R]);
+    indent;
+    S:=lResultType.PascalName;
+    Case lResultType.Pascaltype of
+    ptSchemaStruct,ptAnonStruct,ptArray:
+      Addln('%s.Value:=%s.Deserialize(%s.Content);', [R, S, L]);
+    ptString,
+    ptJSON:
+      Addln('%s.Value:=%s.Content;', [R, L]);
+    ptBoolean:
+      Addln('%s.Value:=StrToBoolDef(%s.Content,False);', [R, L]);
+    ptInteger:
+      Addln('%s.Value:=StrToIntDef(%s.Content,0);', [R, L]);
+    ptInt64:
+      Addln('%s.Value:=StrToInt64Def(%s.Content,0);', [R, L]);
+    ptDateTime:
+      Addln('%s.Value:=ISO8601ToDateDef(%s.Content,0);', [R, L]);
+    ptFloat32,
+    ptFloat64:
+      Addln('%s.Value:=StrToFloatDef(%s.Content,0.0);', [R, L]);
+    ptEnum:
+      begin
+      Raise EOpenAPi.Create('Enum result not supported');
+      end;
+    end;
+    Undent;
+    end;
+end;
+
+procedure TServiceImplementationCodeGen.GenerateResultHandling(aMethod: TAPIServiceMethod);
+
+begin
+  if aMethod.NeedsComplexResultType then
+    GenerateComplexResultHandling(aMethod)
+  else
+    GenerateSimpleResultHandling(aMethod);
+end;
+
 procedure TServiceImplementationCodeGen.GenerateServiceMethodImpl(aService: TAPIService; aMethod: TAPIServiceMethod);
 
 var
   lDecl: string;
   lHTTPMethod: string;
   lBodyArg: string;
-  S,lName: string;
-  lResultType : TAPITypeData;
+  lName: string;
+  lBinaryResult : Boolean;
 
 begin
   lName:=aService.ServiceProxyImplementationClassName;
   lDecl:=GenerateClientServiceMethodDecl(aMethod, lName);
+  lBinaryResult:=Assigned(aMethod.ResultDataType) and aMethod.ResultDataType.BinaryData;
   Addln(lDecl);
   Addln('');
   Addln('const');
@@ -1148,69 +1216,65 @@ begin
   Addln('var');
   indent;
   Addln('lURL : String;');
-  Addln('lResponse : TServiceResponse;');
+  if not AsyncService then
+    Addln('lResponse : TServiceResponse;');
   if aMethod.HasQueryParam then
     Addln('lQuery : String;');
   undent;
   Addln('');
   Addln('begin');
   indent;
-  Addln('Result:=Default(%s);', [GetMethodResultType(aMethod)]);
+  if not AsyncService then
+    Addln('Result:=Default(%s);', [GetMethodResultType(aMethod)]);
   GenerateURLConstruction(aService, aMethod);
-  lHTTPMethod:=aMethod.Operation.PathComponent;
+  lHTTPMethod:=UpperCase(aMethod.Operation.PathComponent);
   if (aMethod.RequestBodyDataType=nil) then
     lBodyArg:=''''''
   else if (not aMethod.RequestBodyDataType.BinaryData) then
     lBodyArg:='aRequest.Serialize'
+  else if AsyncService then
+    lBodyArg:='StreamToString(aRequest)'
   else
     lBodyArg:='aRequest';
-  if Assigned(aMethod.ResultDataType) and aMethod.ResultDataType.BinaryData then
+  if AsyncService then
+    begin
+    ResultVarName:='lResult';
+    ResponseVarName:='aResponse';
+    Addln('Result:=ExecuteRequest(''%s'',lURL,%s,', [lHTTPMethod, lBodyArg]);
+    indent;
+    Addln('procedure(aResponse : TServiceResponse)');
+    Addln('');
+    Addln('var');
+    indent;
+    Addln('lResult : %s;', [GetMethodResultType(aMethod)]);
+    undent;
+    Addln('');
+    Addln('begin');
+    indent;
+    Addln('lResult:=Default(%s);', [GetMethodResultType(aMethod)]);
+    if lBinaryResult then
+      begin
+      Addln('if Assigned(aResponseStream) and (aResponse.Content<>'''') then');
+      indent;
+      Addln('aResponseStream.WriteBuffer(aResponse.Content[1],Length(aResponse.Content));');
+      undent;
+      end;
+    GenerateResultHandling(aMethod);
+    Addln('aCallback(lResult);');
+    undent;
+    Addln('end);');
+    undent;
+    end
+  else
+    begin
+    ResultVarName:='Result';
+    ResponseVarName:='lResponse';
+    if lBinaryResult then
       Addln('lResponse:=ExecuteRequest(''%s'',lURL,%s,aResponseStream);', [lHTTPMethod, lBodyArg])
     else
       Addln('lResponse:=ExecuteRequest(''%s'',lURL,%s);', [lHTTPMethod, lBodyArg]);
-
-  // Check if we need complex result handling
-  if aMethod.NeedsComplexResultType then
-    GenerateComplexResultHandling(aMethod)
-  else
-  begin
-    // Simple result handling (backward compatible)
-    AddLn('Result:=%s.Create(lResponse);', [GetMethodResultType(aMethod)]);
-    lResultType:=aMethod.ResultDataType;
-    if (aMethod.ResultDataType=nil) then
-      Addln('Result.Value:=Result.Success;')
-    else if lResultType.BinaryData then
-      Addln('Result.Value:=aResponseStream;')
-    else
-      begin
-      Addln('if Result.Success then');
-      indent;
-      S:=lResultType.PascalName;
-      Case lResultType.Pascaltype of
-      ptSchemaStruct,ptAnonStruct,ptArray:
-        Addln('Result.Value:=%s.Deserialize(lResponse.Content);', [S]);
-      ptString,
-      ptJSON:
-        Addln('Result.Value:=lResponse.Content;');
-      ptBoolean:
-        Addln('Result.Value:=StrToBoolDef(lResponse.Content,False);');
-      ptInteger:
-        Addln('Result.Value:=StrToIntDef(lResponse.Content,0);');
-      ptInt64:
-        Addln('Result.Value:=StrToInt64Def(lResponse.Content,0);');
-      ptDateTime:
-        Addln('Result.Value:=ISO8601ToDateDef(lResponse.Content,0);');
-      ptFloat32,
-      ptFloat64:
-        Addln('Result.Value:=StrToFloatDef(lResponse.Content,0.0);');
-      ptEnum:
-        begin
-        Raise EOpenAPi.Create('Enum result not supported');
-        end;
-      end;
-      Undent;
-      end;
-  end;
+    GenerateResultHandling(aMethod);
+    end;
   undent;
   Addln('end;');
   Addln('');
@@ -1222,19 +1286,22 @@ var
   lResp: TAPIResponseInfo;
   lEnumName, lFieldName, lTypeName, lKindName: String;
   lStatusCodes: TStringList;
+  R, L: String;
 begin
+  R:=ResultVarName;
+  L:=ResponseVarName;
   lEnumName:=GetResponseKindEnumName(aMethod);
 
   // Set basic response fields
-  Addln('Result.FStatusCode:=lResponse.StatusCode;');
-  Addln('Result.FStatusText:=lResponse.StatusText;');
-  Addln('Result.FContentType:=lResponse.ContentType;');
-  Addln('Result.FRawContent:=lResponse.Content;');
-  Addln('Result.FRawStream:=lResponse.ContentStream;');
+  Addln('%s.FStatusCode:=%s.StatusCode;', [R, L]);
+  Addln('%s.FStatusText:=%s.StatusText;', [R, L]);
+  Addln('%s.FContentType:=%s.ContentType;', [R, L]);
+  Addln('%s.FRawContent:=%s.Content;', [R, L]);
+  Addln('%s.FRawStream:=%s.ContentStream;', [R, L]);
   Addln('');
 
   // Generate case statement for status codes
-  Addln('case lResponse.StatusCode of');
+  Addln('case %s.StatusCode of', [L]);
   Indent;
 
   lStatusCodes:=TStringList.Create;
@@ -1259,7 +1326,7 @@ begin
 
       Addln('%s: begin', [lResp.StatusCode]);
       Indent;
-      Addln('Result.FResponseKind:=%s.%s;', [lEnumName, lKindName]);
+      Addln('%s.FResponseKind:=%s.%s;', [R, lEnumName, lKindName]);
 
       // Deserialize if we have a type
       if lResp.TypeData <> nil then
@@ -1271,15 +1338,15 @@ begin
         begin
           case lResp.TypeData.PascalType of
             ptSchemaStruct, ptAnonStruct, ptArray:
-              Addln('Result.%s:=%s.Deserialize(lResponse.Content);', [lFieldName, lTypeName]);
+              Addln('%s.%s:=%s.Deserialize(%s.Content);', [R, lFieldName, lTypeName, L]);
             ptString, ptJSON:
-              Addln('Result.%s:=lResponse.Content;', [lFieldName]);
+              Addln('%s.%s:=%s.Content;', [R, lFieldName, L]);
             ptBoolean:
-              Addln('Result.%s:=StrToBoolDef(lResponse.Content, False);', [lFieldName]);
+              Addln('%s.%s:=StrToBoolDef(%s.Content, False);', [R, lFieldName, L]);
             ptInteger:
-              Addln('Result.%s:=StrToIntDef(lResponse.Content, 0);', [lFieldName]);
+              Addln('%s.%s:=StrToIntDef(%s.Content, 0);', [R, lFieldName, L]);
             ptInt64:
-              Addln('Result.%s:=StrToInt64Def(lResponse.Content, 0);', [lFieldName]);
+              Addln('%s.%s:=StrToInt64Def(%s.Content, 0);', [R, lFieldName, L]);
           end;
         end;
       end;
@@ -1296,17 +1363,17 @@ begin
     lResp:=aMethod.ResponseByStatusCode('default');
     if lResp <> nil then
     begin
-      Addln('Result.FResponseKind:=%s.%s;', [lEnumName, aMethod.Service.ServiceName+aMethod.MethodName+'rkDefault']);
+      Addln('%s.FResponseKind:=%s.%s;', [R, lEnumName, aMethod.Service.ServiceName+aMethod.MethodName+'rkDefault']);
       if lResp.TypeData <> nil then
       begin
         lFieldName:='F'+GetResponseFieldName(lResp);
         lTypeName:=lResp.TypeData.PascalName;
         if Pos('application/json', LowerCase(lResp.ContentType)) > 0 then
-          Addln('Result.%s:=%s.Deserialize(lResponse.Content);', [lFieldName, lTypeName]);
+          Addln('%s.%s:=%s.Deserialize(%s.Content);', [R, lFieldName, lTypeName, L]);
       end;
     end
     else
-      Addln('Result.FResponseKind:=%s.%s;', [lEnumName, aMethod.Service.ServiceName+aMethod.MethodName+'rkUnexpected']);
+      Addln('%s.FResponseKind:=%s.%s;', [R, lEnumName, aMethod.Service.ServiceName+aMethod.MethodName+'rkUnexpected']);
 
     Undent;
     Addln('end;');
@@ -1328,7 +1395,7 @@ var
 begin
   lName:=aService.ServiceProxyImplementationClassName;
   DoLog('Generating implementation for class %s', [lName]);
-  if AsyncService then
+  if AsyncService and not ParentHasCancelRequest then
     GenerateCancelRequest(aService);
   for I:=0 to aService.MethodCount-1 do
     GenerateServiceMethodImpl(aService, aService.Methods[I]);
@@ -1346,7 +1413,7 @@ begin
   Addln('unit %s;', [Self.OutputUnitName]);
   Addln('');
   if AsyncService then
-    GenerateFPCDirectives(['functionreferences, anonymousfunctions'])
+    GenerateFPCDirectives(['functionreferences', 'anonymousfunctions'])
   else
     GenerateFPCDirectives();
   Addln('interface');

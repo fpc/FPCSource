@@ -1,0 +1,253 @@
+unit utOpenApiClientCodegen;
+
+{$mode ObjFPC}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils, fpcunit, testregistry,
+  fpopenapi.objects, fpopenapi.pascaltypes, fpopenapi.generators;
+
+Type
+
+  { TTestClientCodegen }
+
+  TTestClientCodegen = Class(TTestCase)
+  private
+    FAPI: TOpenAPI;
+    FAPIData: TAPIData;
+    procedure Prepare;
+    function Interfaces(aAsync: Boolean): string;
+    function Implementation_(aAsync, aParentHasCancelRequest: Boolean): string;
+    procedure AssertContains(const Msg, aExpected, aSource: string);
+    procedure AssertNotContains(const Msg, aUnexpected, aSource: string);
+  Public
+    procedure Setup; override;
+    procedure TearDown; override;
+  Published
+    procedure TestAsyncDirectives;
+    procedure TestAsyncRequestIDType;
+    procedure TestAsyncCallbackTypes;
+    procedure TestAsyncMethodBody;
+    procedure TestAsyncVoidMethodBody;
+    procedure TestAsyncCancelRequestFromParent;
+    procedure TestAsyncCancelRequestGenerated;
+    procedure TestSyncMethodBody;
+  end;
+
+implementation
+
+uses fpopenapi.reader;
+
+const
+  RoomsAPI =
+    '{"openapi":"3.1.0","info":{"title":"t","version":"1"},'
+   +'"components":{"schemas":{'
+   +'"Room":{"type":"object","properties":{"id":{"type":"string"}}},'
+   +'"Error":{"type":"object","properties":{"code":{"type":"string"}}}}},'
+   +'"paths":{'
+   +'"/rooms":{"get":{"tags":["Rooms"],"operationId":"ListRooms","responses":{"200":{"description":"ok",'
+   +  '"content":{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Room"}}}}}}}},'
+   +'"/rooms/{roomId}":{'
+   +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}}],'
+   +  '"get":{"tags":["Rooms"],"operationId":"GetRoom","responses":{'
+   +    '"200":{"description":"ok","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Room"}}}},'
+   +    '"404":{"description":"no","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}},'
+   +  '"delete":{"tags":["Rooms"],"operationId":"DeleteRoom","responses":{'
+   +    '"204":{"description":"gone"},'
+   +    '"404":{"description":"no","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}}},'
+   +'"/rooms/{roomId}/close":{"post":{"tags":["Rooms"],"operationId":"CloseRoom",'
+   +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}}],'
+   +  '"responses":{"204":{"description":"closed"}}}}}}';
+
+{ TTestClientCodegen }
+
+procedure TTestClientCodegen.Setup;
+
+var
+  lReader : TOpenAPIReader;
+
+begin
+  inherited Setup;
+  FAPI:=TOpenAPI.Create;
+  lReader:=TOpenAPIReader.Create(Nil);
+  try
+    lReader.ReadFromString(FAPI,RoomsAPI);
+  finally
+    lReader.Free;
+  end;
+  FAPIData:=TAPIData.Create(FAPI);
+end;
+
+procedure TTestClientCodegen.TearDown;
+begin
+  FreeAndNil(FAPIData);
+  FreeAndNil(FAPI);
+  inherited TearDown;
+end;
+
+procedure TTestClientCodegen.Prepare;
+begin
+  FAPIData.CreateDefaultTypeMaps;
+  FAPIData.CreateDefaultAPITypeMaps(False);
+  FAPIData.CreateServiceDefs;
+end;
+
+function TTestClientCodegen.Interfaces(aAsync: Boolean): string;
+
+var
+  lGen : TServiceInterfaceCodeGen;
+
+begin
+  Prepare;
+  lGen:=TServiceInterfaceCodeGen.Create(Nil);
+  try
+    lGen.AsyncService:=aAsync;
+    lGen.OutputUnitName:='rooms.service.intf';
+    lGen.DtoUnit:='rooms.dto';
+    lGen.Execute(FAPIData);
+    Result:=lGen.Source.Text;
+  finally
+    lGen.Free;
+  end;
+end;
+
+function TTestClientCodegen.Implementation_(aAsync, aParentHasCancelRequest: Boolean): string;
+
+var
+  lGen : TServiceImplementationCodeGen;
+
+begin
+  Prepare;
+  lGen:=TServiceImplementationCodeGen.Create(Nil);
+  try
+    lGen.AsyncService:=aAsync;
+    lGen.ParentHasCancelRequest:=aParentHasCancelRequest;
+    lGen.OutputUnitName:='rooms.service.impl';
+    lGen.DtoUnit:='rooms.dto';
+    lGen.SerializerUnit:='rooms.serializer';
+    lGen.ServiceInterfaceUnit:='rooms.service.intf';
+    lGen.Execute(FAPIData);
+    Result:=lGen.Source.Text;
+  finally
+    lGen.Free;
+  end;
+end;
+
+procedure TTestClientCodegen.AssertContains(const Msg, aExpected, aSource: string);
+begin
+  if Pos(aExpected,aSource)=0 then
+    Fail(Msg+': "'+aExpected+'" not found in:'+sLineBreak+aSource);
+end;
+
+procedure TTestClientCodegen.AssertNotContains(const Msg, aUnexpected, aSource: string);
+begin
+  if Pos(aUnexpected,aSource)<>0 then
+    Fail(Msg+': "'+aUnexpected+'" found in:'+sLineBreak+aSource);
+end;
+
+procedure TTestClientCodegen.TestAsyncDirectives;
+
+var
+  S : string;
+
+begin
+  S:=Implementation_(True,True);
+  AssertContains('function references','{$modeswitch functionreferences}',S);
+  AssertContains('anonymous functions','{$modeswitch anonymousfunctions}',S);
+  AssertNotContains('one directive per mode switch','functionreferences, anonymousfunctions',S);
+end;
+
+procedure TTestClientCodegen.TestAsyncRequestIDType;
+
+var
+  S : string;
+
+begin
+  S:=Interfaces(True);
+  AssertContains('request ID type of fpopenapiclient','Function GetRoom(aRoomId : string; aCallback : TRoomsServiceGetRoomResultCallback) : TServiceRequestID;',S);
+  AssertNotContains('no undeclared request ID type','TRESTServiceRequestID',S);
+end;
+
+procedure TTestClientCodegen.TestAsyncCallbackTypes;
+
+var
+  S : string;
+
+begin
+  S:=Interfaces(True);
+  AssertContains('callback of a method with several responses',
+    'TRoomsServiceGetRoomResultCallback = reference to procedure(aResult : TRoomsServiceGetRoomResult);',S);
+  AssertContains('callback of a void method with several responses',
+    'TRoomsServiceDeleteRoomResultCallback = reference to procedure(aResult : TRoomsServiceDeleteRoomResult);',S);
+  AssertContains('callback of a simple method',
+    'TRoomArrayServiceResultCallback = reference to procedure(aResult : TRoomArrayServiceResult);',S);
+  AssertNotContains('void callback comes from fpopenapiclient','TVoidServiceResultCallback = ',S);
+end;
+
+procedure TTestClientCodegen.TestAsyncMethodBody;
+
+var
+  S : string;
+
+begin
+  S:=Implementation_(True,True);
+  AssertContains('path parameter','lUrl:=ReplacePathParam(lURL,''roomId'',aRoomId);',S);
+  AssertContains('asynchronous call',' Result:=ExecuteRequest(''GET'',lURL,'''',',S);
+  AssertContains('response handler','procedure(aResponse : TServiceResponse)',S);
+  AssertContains('result variable','lResult : TRoomsServiceGetRoomResult;',S);
+  AssertContains('result from the response','lResult.FStatusCode:=aResponse.StatusCode;',S);
+  AssertContains('callback','aCallback(lResult);',S);
+  AssertNotContains('no synchronous call','lResponse:=ExecuteRequest',S);
+  AssertNotContains('no default of the result record',' Result:=Default(TRoomsServiceGetRoomResult);',S);
+end;
+
+procedure TTestClientCodegen.TestAsyncVoidMethodBody;
+
+var
+  S : string;
+
+begin
+  S:=Implementation_(True,True);
+  AssertContains('void method','Function TRoomsServiceProxy.CloseRoom(aRoomId : string; aCallback : TRoomsServiceCloseRoomResultCallback) : TServiceRequestID;',S);
+  AssertContains('void call','Result:=ExecuteRequest(''POST'',lURL,'''',',S);
+  AssertContains('void result','lResult.FResponseKind:=TRoomsServiceCloseRoomResponseKind.RoomsServiceCloseRoomrkSuccess;',S);
+  AssertContains('callback','aCallback(lResult);',S);
+end;
+
+procedure TTestClientCodegen.TestAsyncCancelRequestFromParent;
+
+var
+  S : string;
+
+begin
+  S:=Implementation_(True,True);
+  AssertNotContains('parent implements CancelRequest','TRoomsServiceProxy.CancelRequest',S);
+end;
+
+procedure TTestClientCodegen.TestAsyncCancelRequestGenerated;
+
+var
+  S : string;
+
+begin
+  S:=Implementation_(True,False);
+  AssertContains('declared','Procedure CancelRequest(aRequestID : TServiceRequestID);',S);
+  AssertContains('implemented','Procedure TRoomsServiceProxy.CancelRequest(aRequestID : TServiceRequestID);',S);
+end;
+
+procedure TTestClientCodegen.TestSyncMethodBody;
+
+var
+  S : string;
+
+begin
+  S:=Implementation_(False,True);
+  AssertContains('synchronous call','lResponse:=ExecuteRequest(''GET'',lURL,'''');',S);
+  AssertContains('result','Result.FStatusCode:=lResponse.StatusCode;',S);
+  AssertContains('path parameter','lUrl:=ReplacePathParam(lURL,''roomId'',aRoomId);',S);
+end;
+
+initialization
+  RegisterTest(TTestClientCodegen);
+end.
