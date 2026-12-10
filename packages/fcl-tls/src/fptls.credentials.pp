@@ -97,8 +97,6 @@ resourcestring
 
 const
   PemBegin = '-----BEGIN ';
-  PemBeginCertificate = '-----BEGIN CERTIFICATE-----';
-  PemEndCertificate = '-----END CERTIFICATE-----';
   PemEncrypted = 'ENCRYPTED';
 
 
@@ -212,9 +210,9 @@ end;
 procedure TTLSKeyCredentials.LoadCertificates(const aData: TBytes);
 
 var
-  lText, lBlock: AnsiString;
-  lStart, lEnd, lCount: Integer;
+  lCount: Integer;
   lChain: TTLSCertificateChain;
+  lPemCerts: TPemDERList;
   lCert: TBytes;
   R: TDerReader;
 
@@ -241,19 +239,17 @@ begin
   lChain:=nil;
   if TLSIsPEM(aData) then
     begin
-    lText:=BytesToText(aData);
-    lStart:=Pos(PemBeginCertificate,lText);
-    while lStart>0 do
+    try
+      lPemCerts:=PemLoadCertificates(BytesToText(aData));
+    except
+      on E: EHashUtil do
+        raise ETLSCredentials.CreateFmt(SErrBadCertificate,[E.Message]);
+    end;
+    for lCert in lPemCerts do
       begin
-      lEnd:=Pos(PemEndCertificate,lText,lStart);
-      if lEnd=0 then
-        Break;
-      lBlock:=Copy(lText,lStart,lEnd+Length(PemEndCertificate)-lStart);
-      lCert:=PemToDER(lBlock,PemBeginCertificate,PemEndCertificate);
       if Length(lCert)=0 then
         raise ETLSCredentials.CreateFmt(SErrBadCertificate,['PEM']);
       Add(lCert);
-      lStart:=Pos(PemBeginCertificate,lText,lEnd);
       end;
     end
   else
