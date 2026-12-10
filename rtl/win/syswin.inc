@@ -664,14 +664,20 @@ procedure Win32Unicode2AnsiMove(source:punicodechar;var dest:RawByteString;cp : 
   var
     destlen: SizeInt;
   begin
+    if len>High(longint) then
+      HandleError(201);
     // retrieve length including trailing #0
     // not anymore, because this must also be usable for single characters
     destlen:=WideCharToMultiByte(cp, 0, source, len, nil, 0, nil, nil);
+    // a code page uses at most 4 bytes per UTF-16 code unit
+    if (destlen=0) and (len>High(longint) div 4) then
+      HandleError(201);
     // this will null-terminate
     setlength(dest, destlen);
     if destlen>0 then
       begin
-        WideCharToMultiByte(cp, 0, source, len, @dest[1], destlen, nil, nil);
+        if WideCharToMultiByte(cp, 0, source, len, @dest[1], destlen, nil, nil)<>destlen then
+          HandleError(201);
         PAnsiRec(pointer(dest)-AnsiFirstOff)^.CodePage:=cp;
       end;
   end;
@@ -694,6 +700,8 @@ procedure Win32Ansi2UnicodeMove(source:PAnsiChar;cp : TSystemCodePage;var dest:U
     destlen: SizeInt;
     dwflags: DWORD;
   begin
+    if len>High(longint) then
+      HandleError(201);
     // retrieve length including trailing #0
     // not anymore, because this must also be usable for single characters
     dwFlags:=Win32MultiByteFlags(cp);
@@ -710,7 +718,8 @@ procedure Win32Ansi2UnicodeMove(source:PAnsiChar;cp : TSystemCodePage;var dest:U
     setlength(dest, destlen);
     if destlen>0 then
       begin
-        MultiByteToWideChar(cp, dwFlags, source, len, @dest[1], destlen);
+        if MultiByteToWideChar(cp, dwFlags, source, len, @dest[1], destlen)<>destlen then
+          HandleError(201);
         PUnicodeRec(pointer(dest)-UnicodeFirstOff)^.CodePage:=CP_UTF16;
       end;
   end;
@@ -764,14 +773,16 @@ procedure Win32Ansi2WideMove(source:PAnsiChar;cp : TSystemCodePage;var dest:wide
     destlen: SizeInt;
     dwFlags: DWORD;
   begin
+    if len>High(longint) then
+      HandleError(201);
     // retrieve length including trailing #0
     // not anymore, because this must also be usable for single characters
     dwFlags:=Win32MultiByteFlags(cp);
     destlen:=MultiByteToWideChar(cp, dwFlags, source, len, nil, 0);
     // this will null-terminate
     setlength(dest, destlen);
-    if destlen>0 then
-      MultiByteToWideChar(cp, dwFlags, source, len, @dest[1], destlen);
+    if (destlen>0) and (MultiByteToWideChar(cp, dwFlags, source, len, @dest[1], destlen)<>destlen) then
+      HandleError(201);
   end;
 
 
