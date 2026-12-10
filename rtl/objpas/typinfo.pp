@@ -4965,7 +4965,7 @@ end;
 
 function TTypeData.GetRecInitData: PRecInitData;
 begin
-  Result := PRecInitData(aligntoptr(PTypeData(RecInitInfo+2+PByte(RecInitInfo+1)^)));
+  Result := PRecInitData(GetTypeData(PTypeInfo(RecInitInfo)));
 end;
 
 function TTypeData.GetHelperParent: PTypeInfo;
