@@ -208,6 +208,18 @@ type
     procedure GenerateServerServiceImplementationImpl(aService: TAPIService; const aModuleName: string; isAbstract: boolean); override;
     procedure WriteConvertArgument(aMethod: TAPIServiceMethod; aParam: TAPIServiceMethodParam); virtual;
     procedure GenerateServerServiceHandleMethodImpl(lMethod: TAPIserviceMethod; const aClassName: string); virtual;
+    // Router method constant (rmGet, rmPost, ...) of the HTTP method of aMethod.
+    function GetRouteMethodName(aMethod: TAPIServiceMethod): string; virtual;
+    // Status code of the first success response of aMethod when it is not 200; empty otherwise.
+    function GetSuccessStatusCode(aMethod: TAPIServiceMethod): string; virtual;
+    // True when a value of aType is an object the handler must free.
+    function IsOwnedObjectType(aType: TAPITypeData): Boolean; virtual;
+    // True when aType is an array of objects the handler must free.
+    function IsOwnedObjectArrayType(aType: TAPITypeData): Boolean; virtual;
+    // Write the statements that free the value in variable aName of type aType.
+    procedure WriteFreeValue(const aName: string; aType: TAPITypeData); virtual;
+    // Write the statement that puts lResult of aMethod into the response.
+    procedure WriteResultToResponse(aMethod: TAPIServiceMethod); virtual;
   public
     procedure Execute(aData: TAPIData); virtual;
     property AbstractServiceCalls: boolean read FAbstractServiceCalls write FAbstractServiceCalls;
@@ -1646,7 +1658,7 @@ end;
 procedure TServerModuleHandlerCodeGen.GenerateRegisterAPIRoutes(aClassName: string; aService: TAPIService);
 
 const
-  lRegisterCall = 'RegisterOpenAPIRoute(aBaseURL,''%s'',@%s,aUseStreaming);';
+  lRegisterCall = 'RegisterOpenAPIRoute(aBaseURL,''%s'',%s,@%s,aUseStreaming);';
 
 var
   I: integer;
@@ -1662,7 +1674,7 @@ begin
     lMethod:=aService.Methods[i];
     lDecl:=GetMethodHandleRequestName(lMethod, '');
     lEndPoint:=ConvertToRouteParams(lMethod.Path.PathComponent);
-    Addln(lRegisterCall, [lEndPoint, lDecl]);
+    Addln(lRegisterCall, [lEndPoint, GetRouteMethodName(lMethod), lDecl]);
     end;
   Undent;
   Addln('end;');
@@ -1695,6 +1707,7 @@ begin
       ptDateTime: lDefault:='TDateTime(0.0)';
       ptFloat32: lDefault:='0.0';
       ptFloat64: lDefault:='0.0';
+      ptBoolean: lDefault:='False';
     end;
   lLocation:=LocationNames[aParam.Location];
   AddLn('%s:=ExtractRequestArgument(aRequest,%s,''%s'',%s);',
@@ -1704,66 +1717,93 @@ end;
 procedure TServerModuleHandlerCodeGen.GenerateServerServiceHandleMethodImpl(lMethod: TAPIserviceMethod; const aClassName: string);
 
 var
-  lResultType: string;
-  lCallArgs: string;
+  lResultType, lCallArgs, lStatus: string;
+  lBody, lResult: TAPITypeData;
+  lFrees: Boolean;
   i: integer;
 
-  procedure AddToArgs(aName: string);
+  procedure AddToArgs(const aName: string);
   begin
     if lCallArgs<>'' then
-      lCallargs:=lCallArgs+';';
-    lCallargs:=lCallArgs+aName;
+      lCallArgs:=lCallArgs+',';
+    lCallArgs:=lCallArgs+aName;
+  end;
+
+  // True when a variable of aType needs freeing.
+  function MustFree(aType: TAPITypeData): Boolean;
+  begin
+    Result:=(aType<>nil) and (IsOwnedObjectType(aType) or IsOwnedObjectArrayType(aType));
   end;
 
 begin
   AddLn(GetServerServiceHandleMethodDecl(lMethod, aClassName));
+  lResult:=lMethod.ResultDataType;
   lResultType:=lMethod.ResultDtoType;
+  lBody:=lMethod.RequestBodyDataType;
+  lStatus:=GetSuccessStatusCode(lMethod);
+  lFrees:=MustFree(lResult) or MustFree(lBody);
+  lCallArgs:='';
   Addln('');
   Addln('var');
   indent;
-  Addln('lResult : %s;', [lResultType]);
+  if lResult<>nil then
+    Addln('lResult : %s;', [lResultType]);
   for I:=0 to lMethod.ParamCount-1 do
     begin
     Addln('_%s;', [GetMethodParameterDecl(lMethod, lMethod.Param[i])]);
     AddToArgs('_'+lMethod.Param[I].Name);
     end;
-  if lMethod.RequestBodyDataType<>nil then
+  if lBody<>nil then
     begin
-    Addln('_Body : %s;', [lMethod.RequestBodyDataType.PascalName]);
+    Addln('_lBody : %s;', [lBody.PascalName]);
     AddToArgs('_lBody');
     end;
+  if IsOwnedObjectArrayType(lResult) or IsOwnedObjectArrayType(lBody) then
+    Addln('lIndex : Integer;');
   undent;
   Addln('');
   Addln('begin');
   indent;
-  Addln('lResult:=Default(%s);', [lResultType]);
+  if lResult<>nil then
+    Addln('lResult:=Default(%s);', [lResultType]);
+  if lBody<>nil then
+    Addln('_lBody:=Default(%s);', [lBody.PascalName]);
   Addln('try');
   Indent;
   Addln('if PrepareRequest(aRequest,aResponse) then');
   Indent;
   Addln('begin');
-  if lResultType<>'' then
+  for I:=0 to lMethod.ParamCount-1 do
+    WriteConvertArgument(lMethod, lMethod.Param[i]);
+  if lFrees then
     begin
-    for I:=0 to lMethod.ParamCount-1 do
-      WriteConvertArgument(lMethod, lMethod.Param[i]);
-    if lMethod.RequestBodyDataType<>nil then
-      AddLn('_lBody:=%s.Deserialize;', [lMethod.RequestBodyDataType.PascalName]);
-    Addln('lResult:=%s(%s);', [lMethod.MethodName, lCallArgs]);
-    if WriteClassType then
-      begin
-      Addln('try');
-      Indent;
-      Addln('aResponse.Content:=lResult.Serialize;');
-      end;
-    end
+    Addln('try');
+    Indent;
+    end;
+  if lBody<>nil then
+    begin
+    if lBody.BinaryData then
+      Addln('_lBody:=TBytesStream.Create(aRequest.ContentBytes);')
+    else
+      Addln('_lBody:=%s.Deserialize(aRequest.Content);', [lBody.PascalName]);
+    end;
+  if lResult<>nil then
+    Addln('lResult:=%s(%s);', [lMethod.MethodName, lCallArgs])
   else
-    Addln('%s;', [lMethod.MethodName]);
-  if (lResultType<>'') and WriteClassType then
+    Addln('%s(%s);', [lMethod.MethodName, lCallArgs]);
+  if lStatus<>'' then
+    Addln('aResponse.SetStatus(%s);', [lStatus]);
+  if lResult<>nil then
+    WriteResultToResponse(lMethod);
+  if lFrees then
     begin
     Undent;
     Addln('finally');
     Indent;
-    Addln('FreeAndNil(lResult);');
+    if MustFree(lResult) then
+      WriteFreeValue('lResult', lResult);
+    if MustFree(lBody) then
+      WriteFreeValue('_lBody', lBody);
     Undent;
     Addln('end;'); // Finally
     end;
@@ -1785,6 +1825,104 @@ begin
 end;
 
 
+function TServerModuleHandlerCodeGen.GetRouteMethodName(aMethod: TAPIServiceMethod): string;
+
+var
+  S: string;
+
+begin
+  S:=LowerCase(aMethod.Operation.PathComponent);
+  if S='' then
+    Exit('rmAll');
+  Result:='rm'+UpCase(S[1])+Copy(S,2,Length(S)-1);
+end;
+
+
+function TServerModuleHandlerCodeGen.GetSuccessStatusCode(aMethod: TAPIServiceMethod): string;
+
+var
+  lResponse: TAPIResponseInfo;
+  lCode: Integer;
+
+begin
+  Result:='';
+  lResponse:=aMethod.GetSuccessResponse;
+  if (lResponse<>nil) and TryStrToInt(lResponse.StatusCode,lCode) and (lCode<>200) then
+    Result:=lResponse.StatusCode;
+end;
+
+
+function TServerModuleHandlerCodeGen.IsOwnedObjectType(aType: TAPITypeData): Boolean;
+
+begin
+  Result:=(aType<>nil)
+          and (aType.BinaryData
+               or (WriteClassType and (aType.Pascaltype in [ptSchemaStruct,ptAnonStruct])));
+end;
+
+
+function TServerModuleHandlerCodeGen.IsOwnedObjectArrayType(aType: TAPITypeData): Boolean;
+
+begin
+  Result:=(aType<>nil) and WriteClassType and (aType.Pascaltype=ptArray)
+          and (aType.ElementTypeData<>nil)
+          and (aType.ElementTypeData.Pascaltype in [ptSchemaStruct,ptAnonStruct]);
+end;
+
+
+procedure TServerModuleHandlerCodeGen.WriteFreeValue(const aName: string; aType: TAPITypeData);
+
+begin
+  if IsOwnedObjectType(aType) then
+    Addln('FreeAndNil(%s);', [aName])
+  else if IsOwnedObjectArrayType(aType) then
+    begin
+    Addln('for lIndex:=0 to Length(%s)-1 do', [aName]);
+    Indent;
+    Addln('%s[lIndex].Free;', [aName]);
+    Undent;
+    end;
+end;
+
+
+procedure TServerModuleHandlerCodeGen.WriteResultToResponse(aMethod: TAPIServiceMethod);
+
+var
+  lType: TAPITypeData;
+  lContentType: string;
+
+begin
+  lType:=aMethod.ResultDataType;
+  if lType.BinaryData then
+    begin
+    lContentType:=lType.ContentType;
+    if Pos('*',lContentType)>0 then
+      lContentType:='application/octet-stream';
+    Addln('aResponse.ContentType:=''%s'';', [lContentType]);
+    Addln('aResponse.FreeContentStream:=True;');
+    Addln('aResponse.ContentStream:=lResult;');
+    Addln('lResult:=Nil;');
+    Exit;
+    end;
+  case lType.Pascaltype of
+    ptSchemaStruct,ptAnonStruct,ptArray:
+      Addln('aResponse.Content:=lResult.Serialize;');
+    ptString,ptJSON:
+      Addln('aResponse.Content:=lResult;');
+    ptBoolean:
+      Addln('aResponse.Content:=BoolToStr(lResult,''true'',''false'');');
+    ptInteger,ptInt64:
+      Addln('aResponse.Content:=IntToStr(lResult);');
+    ptFloat32,ptFloat64:
+      Addln('aResponse.Content:=FloatToStr(lResult);');
+    ptDateTime:
+      Addln('aResponse.Content:=DateToISO8601(lResult);');
+  else
+    Raise EOpenAPi.CreateFmt('Unsupported result type %s of %s',[lType.PascalName,aMethod.MethodName]);
+  end;
+end;
+
+
 procedure TServerCodeGen.GenerateServerServiceMethodImpl(lMethod: TAPIserviceMethod; const aClassName: string);
 
 var
@@ -1797,7 +1935,8 @@ begin
   Addln('');
   Addln('begin');
   Indent;
-  AddLn('Result:=Default(%s);', [lResultType]);
+  if lResultType<>'' then
+    AddLn('Result:=Default(%s);', [lResultType]);
   Undent;
   Addln('end;');
   Addln('');
@@ -1877,8 +2016,12 @@ begin
   Addln('');
   Addln('uses');
   indent;
-  AddLn('%s, httpprotocol, httpdefs, fphttpapp, httproute, %s;',
-    [ModuleParentUnit, DtoUnit]);
+  if DelphiCode then
+    AddLn('System.Classes, %s, httpprotocol, httpdefs, fphttpapp, httproute, %s;',
+      [ModuleParentUnit, DtoUnit])
+  else
+    AddLn('Classes, %s, httpprotocol, httpdefs, fphttpapp, httproute, %s;',
+      [ModuleParentUnit, DtoUnit]);
   undent;
   Addln('');
   EnsureSection(csType);
@@ -1903,9 +2046,9 @@ begin
   Addln('uses');
   indent;
   if DelphiCode then
-    Addln('System.SysUtils')
+    Addln('System.SysUtils, System.DateUtils')
   else
-    Addln('SysUtils');
+    Addln('SysUtils, DateUtils');
   Addln(', %s;', [SerializerUnit]);
   undent;
   Addln('');
