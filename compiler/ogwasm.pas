@@ -2264,7 +2264,7 @@ implementation
                   begin
                     ObjSymAlias:=TWasmObjSymbol(Data.ObjSymbolList.Find(objsym.AliasOf));
                     ObjSym.FuncIndex:=ObjSymAlias.FuncIndex;
-                    WriteUleb(FWasmSymbolTable,WASM_SYM_EXPLICIT_NAME or WASM_SYM_NO_STRIP);
+                    WriteUleb(FWasmSymbolTable,WASM_SYM_EXPLICIT_NAME);
                     WriteUleb(FWasmSymbolTable,ObjSymAlias.FuncIndex);
                   end
                 else
