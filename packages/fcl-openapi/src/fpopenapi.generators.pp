@@ -141,6 +141,10 @@ type
     FResponseVarName: string;
     procedure SetServiceInterfaceUnit(AValue: string);
   protected
+    // Open a try block that saves RequestHeaders and sets the header parameters and a binary body's content type.
+    procedure GenerateSetRequestHeaders(aMethod: TAPIServiceMethod); virtual;
+    // Close that block, putting RequestHeaders back as they were.
+    procedure GenerateRestoreRequestHeaders; virtual;
     // Generate the code that fills the method result from the service response.
     procedure GenerateResultHandling(aMethod: TAPIServiceMethod); virtual;
     // Result handling for a method with a single JSON (or no) result.
@@ -442,6 +446,8 @@ begin
   for I:=0 to aMethod.ParamCount-1 do
     if aMethod.Param[I].DefaultValue<>'' then
       AddTo(lParams, ParameterToArg(I, aMethod.Param[I]));
+  if Assigned(aMethod.RequestBodyDataType) and aMethod.RequestBodyDataType.BinaryData then
+    AddTo(lParams, Format('aContentType : string = ''%s''', [aMethod.RequestBodyDataType.ContentType]));
   lName:=aMethod.MethodName;
   if aClassName<>'' then
     lName:=aClassName+'.'+lName;
@@ -1184,6 +1190,39 @@ begin
     end;
 end;
 
+procedure TServiceImplementationCodeGen.GenerateSetRequestHeaders(aMethod: TAPIServiceMethod);
+
+var
+  I : Integer;
+  lParam : TAPIServiceMethodParam;
+
+begin
+  Addln('lSavedHeaders:=TStringList.Create;');
+  Addln('try');
+  indent;
+  Addln('lSavedHeaders.Assign(RequestHeaders);');
+  for I:=0 to aMethod.ParamCount-1 do
+    begin
+    lParam:=aMethod.Param[I];
+    if lParam.Location=plHeader then
+      Addln('RequestHeaders.Values[''%s'']:=%s;', [lParam.OriginalName, lParam.AsStringValue]);
+    end;
+  if Assigned(aMethod.RequestBodyDataType) and aMethod.RequestBodyDataType.BinaryData then
+    Addln('RequestHeaders.Values[''Content-Type'']:=aContentType;');
+end;
+
+procedure TServiceImplementationCodeGen.GenerateRestoreRequestHeaders;
+
+begin
+  undent;
+  Addln('finally');
+  indent;
+  Addln('RequestHeaders.Assign(lSavedHeaders);');
+  Addln('lSavedHeaders.Free;');
+  undent;
+  Addln('end;');
+end;
+
 procedure TServiceImplementationCodeGen.GenerateResultHandling(aMethod: TAPIServiceMethod);
 
 begin
@@ -1201,11 +1240,17 @@ var
   lBodyArg: string;
   lName: string;
   lBinaryResult : Boolean;
+  lSetsHeaders : Boolean;
+  I : Integer;
 
 begin
   lName:=aService.ServiceProxyImplementationClassName;
   lDecl:=GenerateClientServiceMethodDecl(aMethod, lName);
   lBinaryResult:=Assigned(aMethod.ResultDataType) and aMethod.ResultDataType.BinaryData;
+  lSetsHeaders:=Assigned(aMethod.RequestBodyDataType) and aMethod.RequestBodyDataType.BinaryData;
+  for I:=0 to aMethod.ParamCount-1 do
+    if aMethod.Param[I].Location=plHeader then
+      lSetsHeaders:=True;
   Addln(lDecl);
   Addln('');
   Addln('const');
@@ -1220,6 +1265,8 @@ begin
     Addln('lResponse : TServiceResponse;');
   if aMethod.HasQueryParam then
     Addln('lQuery : String;');
+  if lSetsHeaders then
+    Addln('lSavedHeaders : TStrings;');
   undent;
   Addln('');
   Addln('begin');
@@ -1236,6 +1283,8 @@ begin
     lBodyArg:='StreamToString(aRequest)'
   else
     lBodyArg:='aRequest';
+  if lSetsHeaders then
+    GenerateSetRequestHeaders(aMethod);
   if AsyncService then
     begin
     ResultVarName:='lResult';
@@ -1264,6 +1313,8 @@ begin
     undent;
     Addln('end);');
     undent;
+    if lSetsHeaders then
+      GenerateRestoreRequestHeaders;
     end
   else
     begin
@@ -1273,6 +1324,8 @@ begin
       Addln('lResponse:=ExecuteRequest(''%s'',lURL,%s,aResponseStream);', [lHTTPMethod, lBodyArg])
     else
       Addln('lResponse:=ExecuteRequest(''%s'',lURL,%s);', [lHTTPMethod, lBodyArg]);
+    if lSetsHeaders then
+      GenerateRestoreRequestHeaders;
     GenerateResultHandling(aMethod);
     end;
   undent;

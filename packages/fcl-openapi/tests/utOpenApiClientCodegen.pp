@@ -33,6 +33,9 @@ Type
     procedure TestAsyncCancelRequestFromParent;
     procedure TestAsyncCancelRequestGenerated;
     procedure TestSyncMethodBody;
+    procedure TestAsyncHeaderParameters;
+    procedure TestSyncHeaderParameters;
+    procedure TestNoHeadersWithoutHeaderParameters;
   end;
 
 implementation
@@ -58,7 +61,12 @@ const
    +    '"404":{"description":"no","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}}},'
    +'"/rooms/{roomId}/close":{"post":{"tags":["Rooms"],"operationId":"CloseRoom",'
    +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}}],'
-   +  '"responses":{"204":{"description":"closed"}}}}}}';
+   +  '"responses":{"204":{"description":"closed"}}}},'
+   +'"/rooms/{roomId}/files":{"post":{"tags":["Rooms"],"operationId":"UploadFile",'
+   +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}},'
+   +    '{"name":"X-File-Name","in":"header","required":true,"schema":{"type":"string"}}],'
+   +  '"requestBody":{"content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}},'
+   +  '"responses":{"201":{"description":"stored","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Room"}}}}}}}}}';
 
 { TTestClientCodegen }
 
@@ -246,6 +254,53 @@ begin
   AssertContains('synchronous call','lResponse:=ExecuteRequest(''GET'',lURL,'''');',S);
   AssertContains('result','Result.FStatusCode:=lResponse.StatusCode;',S);
   AssertContains('path parameter','lUrl:=ReplacePathParam(lURL,''roomId'',aRoomId);',S);
+end;
+
+procedure TTestClientCodegen.TestAsyncHeaderParameters;
+
+var
+  S, lBody : string;
+
+begin
+  S:=Implementation_(True,True);
+  AssertContains('content type argument',
+    'Function TRoomsServiceProxy.UploadFile(aRoomId : string; aX_File_Name : string; aRequest : TStream; aCallback : TRoomServiceResultCallback; aContentType : string = ''application/octet-stream'') : TServiceRequestID;',S);
+  lBody:=Copy(S,Pos('Function TRoomsServiceProxy.UploadFile',S),MaxInt);
+  AssertContains('headers saved','lSavedHeaders.Assign(RequestHeaders);',lBody);
+  AssertContains('header parameter set','RequestHeaders.Values[''X-File-Name'']:=aX_File_Name;',lBody);
+  AssertContains('content type set','RequestHeaders.Values[''Content-Type'']:=aContentType;',lBody);
+  AssertContains('binary body','Result:=ExecuteRequest(''POST'',lURL,StreamToString(aRequest),',lBody);
+  AssertContains('headers restored','RequestHeaders.Assign(lSavedHeaders);',lBody);
+  AssertTrue('headers set before the call',
+    Pos('RequestHeaders.Values[''X-File-Name'']',lBody)<Pos('ExecuteRequest(',lBody));
+  AssertTrue('headers restored after the call',
+    Pos('RequestHeaders.Assign(lSavedHeaders)',lBody)>Pos('aCallback(lResult);',lBody));
+end;
+
+procedure TTestClientCodegen.TestSyncHeaderParameters;
+
+var
+  S, lBody : string;
+
+begin
+  S:=Implementation_(False,True);
+  lBody:=Copy(S,Pos('Function TRoomsServiceProxy.UploadFile',S),MaxInt);
+  AssertContains('header parameter set','RequestHeaders.Values[''X-File-Name'']:=aX_File_Name;',lBody);
+  AssertContains('synchronous call','lResponse:=ExecuteRequest(''POST'',lURL,aRequest);',lBody);
+  AssertTrue('headers restored before the result is handled',
+    Pos('RequestHeaders.Assign(lSavedHeaders)',lBody)<Pos('Result:=TRoomServiceResult.Create(lResponse);',lBody));
+end;
+
+procedure TTestClientCodegen.TestNoHeadersWithoutHeaderParameters;
+
+var
+  S, lBody : string;
+
+begin
+  S:=Implementation_(True,True);
+  lBody:=Copy(S,Pos('Function TRoomsServiceProxy.GetRoom',S),MaxInt);
+  lBody:=Copy(lBody,1,Pos('Function TRoomsServiceProxy.',Copy(lBody,2,MaxInt)));
+  AssertNotContains('no header handling','lSavedHeaders',lBody);
 end;
 
 initialization
