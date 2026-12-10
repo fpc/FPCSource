@@ -166,6 +166,9 @@ interface
           function  OwnerHierarchyName: string; override;
           function  OwnerHierarchyPrettyName: string; override;
           function  fullownerhierarchyname(skipprocparams:boolean;use_pretty : boolean):TSymStr;override;
+          { the name of a type argument in the type information: the unit, the
+            routines a local type is declared in, then the type's own name }
+          function  RttiQualifiedTypeName: string;
 
           function  needs_separate_initrtti:boolean;override;
           function  in_currentunit: boolean;
@@ -2448,6 +2451,96 @@ implementation
 {$else symansistr}
           _fullownerhierarchyname:=stringdup(result);
 {$endif symansistr}
+      end;
+
+
+    { the symtable the outermost type around def is declared in }
+    function rtti_home_symtable(def:tstoreddef):tsymtable;
+      begin
+        repeat
+          if assigned(def.typesym) then
+            result:=def.typesym.owner
+          else
+            result:=def.owner;
+          if not assigned(result) or
+             not (result.symtabletype in [ObjectSymtable,recordsymtable]) then
+            break;
+          def:=tstoreddef(result.defowner);
+        until false;
+      end;
+
+
+    { the unit or type of a routine, the routines around it, then its name up
+      to an internal '$' suffix; an anonymous function and a main program
+      add no name of their own }
+    function rtti_routine_name(pd:tprocdef):string;
+      var
+        st : tsymtable;
+        module : tmodule;
+        anonymous : boolean;
+        name : string;
+        i : longint;
+      begin
+        anonymous:=(po_anonymous in pd.procoptions) or pd.was_anonymous;
+        st:=pd.owner;
+        { an anonymous function turned into a method of its capturer }
+        if pd.was_anonymous and
+           assigned(pd.struct) then
+          st:=pd.struct.owner;
+        if assigned(st) and
+           (st.symtabletype=localsymtable) and
+           assigned(st.defowner) and
+           (st.defowner.typ=procdef) then
+          result:=rtti_routine_name(tprocdef(st.defowner))
+        else if assigned(pd.struct) and
+           not anonymous then
+          result:=tstoreddef(pd.struct).RttiQualifiedTypeName
+        else
+          begin
+            module:=find_module_from_symtable(st);
+            if not assigned(module) then
+              internalerror(2026121001);
+            result:=module.realmodulename^;
+          end;
+        if anonymous or
+           (pd.proctypeoption in [potype_proginit,potype_unitinit,potype_unitfinalize]) then
+          exit;
+        name:=pd.procsym.realname;
+        if (name<>'') and
+           (name[1]='$') then
+          delete(name,1,1);
+        i:=pos('$',name);
+        if i>0 then
+          setlength(name,i-1);
+        result:=result+'.'+name;
+      end;
+
+
+    function tstoreddef.RttiQualifiedTypeName: string;
+      var
+        st : tsymtable;
+        module : tmodule;
+      begin
+        st:=rtti_home_symtable(self);
+        if assigned(st) and
+           (st.symtabletype=localsymtable) and
+           assigned(st.defowner) and
+           (st.defowner.typ=procdef) then
+          result:=rtti_routine_name(tprocdef(st.defowner))
+        else
+          begin
+            module:=nil;
+            if assigned(st) then
+              module:=find_module_from_symtable(st);
+            if not assigned(module) then
+              internalerror(2026121002);
+            result:=module.realmodulename^;
+          end;
+        if (typ in [recorddef,objectdef]) and
+           not is_funcref(self) then
+          result:=result+'.'+tabstractrecorddef(self).RttiName
+        else
+          result:=result+'.'+typename;
       end;
 
 
@@ -5104,11 +5197,12 @@ implementation
                   def:=tconstsym(sym).constdef
                 else
                   def:=ttypesym(sym).typedef;
-                paramname:=module.realmodulename^;
-                if def.typ in [objectdef,recorddef] then
-                  paramname:=paramname+'.'+tabstractrecorddef(def).rttiname
+                if assigned(def.typesym) then
+                  paramname:=tstoreddef(def).RttiQualifiedTypeName
+                else if def.typ in [objectdef,recorddef] then
+                  paramname:=module.realmodulename^+'.'+tabstractrecorddef(def).rttiname
                 else
-                  paramname:=paramname+'.'+def.typename;
+                  paramname:=module.realmodulename^+'.'+def.typename;
                 if length(fullparas)+commacount[i>0]+length(paramname)>maxlength then
                   begin
                     if i>0 then
