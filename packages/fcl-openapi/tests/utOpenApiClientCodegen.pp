@@ -43,6 +43,7 @@ Type
     procedure TestResponseReferenceBody;
     procedure TestAsyncArgumentOrder;
     procedure TestSyncArgumentOrder;
+    procedure TestNamedStringArrayBody;
   end;
 
 implementation
@@ -54,7 +55,8 @@ const
     '{"openapi":"3.1.0","info":{"title":"t","version":"1"},'
    +'"components":{"schemas":{'
    +'"Room":{"type":"object","properties":{"id":{"type":"string"}}},'
-   +'"Error":{"type":"object","properties":{"code":{"type":"string"}}}},'
+   +'"Error":{"type":"object","properties":{"code":{"type":"string"}}},'
+   +'"IdList":{"type":"array","items":{"type":"string"}}},'
    +'"responses":{"Conflict":{"description":"c","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}},'
    +'"paths":{'
    +'"/rooms":{"get":{"tags":["Rooms"],"operationId":"ListRooms","responses":{"200":{"description":"ok",'
@@ -80,6 +82,10 @@ const
    +  '"parameters":[{"name":"alpha","in":"query","required":true,"schema":{"type":"string"}},'
    +    '{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}}],'
    +  '"responses":{"204":{"description":"gone"}}}},'
+   +'"/rooms/{roomId}/owners":{"put":{"tags":["Rooms"],"operationId":"SetOwners",'
+   +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}}],'
+   +  '"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/IdList"}}}},'
+   +  '"responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Room"}}}}}}},'
    +'"/rooms/{roomId}/files":{"post":{"tags":["Rooms"],"operationId":"UploadFile",'
    +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}},'
    +    '{"name":"X-File-Name","in":"header","required":true,"schema":{"type":"string"}}],'
@@ -408,6 +414,18 @@ begin
   S:=Implementation_(False,True);
   AssertContains('path arguments in path order, then the others in declaration order',
     'Function TRoomsServiceProxy.DeleteGroup(aRoomId : string; aGroupId : string; aZeta : string; aAlpha : string) : ',S);
+end;
+
+procedure TTestClientCodegen.TestNamedStringArrayBody;
+
+var
+  S : string;
+
+begin
+  S:=Implementation_(True,True);
+  AssertContains('method with the named array',
+    'Function TRoomsServiceProxy.SetOwners(aRoomId : string; aRequest : TIdList; aCallback : TRoomServiceResultCallback) : TServiceRequestID;',S);
+  AssertContains('named array body serialized','Result:=ExecuteRequest(''PUT'',lURL,aRequest.Serialize,',S);
 end;
 
 initialization

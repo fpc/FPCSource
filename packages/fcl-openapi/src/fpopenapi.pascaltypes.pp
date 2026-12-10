@@ -1070,7 +1070,12 @@ begin
         sstInteger:
           lData:=CreatePascalType(I,ptInteger,lName,lTypeName,lSchema);
         sstArray:
+          begin
           lData:=CreatePascalType(I,ptArray,lName,lTypeName,lSchema);
+          if (lSchema.Items.Count=1) and (lSchema.Items[0].Ref='')
+             and (GetArrayElementType(lSchema) in [sstBoolean,sstInteger,sstNumber,sstString]) then
+            lData.ElementTypeData:=GetSchemaTypeData(Nil,lSchema.Items[0]);
+          end;
       end;
       ConfigType(lData);
       AddType(lName,lData);

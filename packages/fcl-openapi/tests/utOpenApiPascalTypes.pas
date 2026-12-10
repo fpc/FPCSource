@@ -53,11 +53,16 @@ Type
     procedure TestBinaryRequestBodyOctetStreamListedLast;
     procedure TestRequestBodyOnlyTextMediaType;
     procedure TestBinaryResponse;
+    procedure TestNamedSimpleArrayComponent;
+    procedure TestNamedSimpleArrayProperty;
+    procedure TestNamedSimpleArrayRequestBody;
+    procedure TestNamedSimpleArrayDto;
+    procedure TestNamedSimpleArraySerializer;
   end;
 
 implementation
 
-uses typinfo, fpopenapi.reader;
+uses typinfo, fpopenapi.reader, fpopenapi.generators;
 
 { TTestPascalTypes }
 
@@ -464,6 +469,117 @@ begin
   AssertTrue('Binary result',lMethod.ResultDataType.BinaryData);
   AssertEquals('Result media type','application/octet-stream',lMethod.ResultDataType.ContentType);
   AssertEquals('Result Pascal type','TStream',lMethod.ResultDtoType);
+end;
+
+const
+  SimpleArraysAPI =
+    '{"openapi":"3.1.0","info":{"title":"t","version":"1"},'
+   +'"components":{"schemas":{'
+   +'"IdList":{"type":"array","items":{"type":"string","format":"uuid"}},'
+   +'"IntList":{"type":"array","items":{"type":"integer"}},'
+   +'"BigList":{"type":"array","items":{"type":"integer","format":"int64"}},'
+   +'"NumList":{"type":"array","items":{"type":"number"}},'
+   +'"FlagList":{"type":"array","items":{"type":"boolean"}},'
+   +'"Holder":{"type":"object","properties":{"ids":{"$ref":"#/components/schemas/IdList"}}}}},'
+   +'"paths":{"/ids":{"put":{"operationId":"SetIds",'
+   +  '"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/IdList"}}}},'
+   +  '"responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Holder"}}}}}}}}}';
+
+procedure TTestPascalTypes.TestNamedSimpleArrayComponent;
+
+  procedure AssertNamedArray(const aName, aElementName: string);
+
+  var
+    lType : TPascalTypeData;
+
+  begin
+    lType:=AssertPascalTypeData(aName,Data.FindApiType(aName),ptArray,aName,'T'+aName);
+    AssertNotNull(aName+': have element type',lType.ElementTypeData);
+    AssertEquals(aName+': element type',aElementName,lType.ElementTypeData.PascalName);
+  end;
+
+begin
+  CreateServices(SimpleArraysAPI);
+  AssertNamedArray('IdList','string');
+  AssertNamedArray('IntList','integer');
+  AssertNamedArray('BigList','int64');
+  AssertNamedArray('NumList','double');
+  AssertNamedArray('FlagList','boolean');
+end;
+
+procedure TTestPascalTypes.TestNamedSimpleArrayProperty;
+
+var
+  lProp : TPascalPropertyData;
+
+begin
+  CreateServices(SimpleArraysAPI);
+  AssertProperty('ids',Data.FindApiType('Holder'),0,'ids','ids','TIdList',ptArray,Data.FindApiType('IdList'));
+  lProp:=Data.FindApiType('Holder').Properties[0];
+  AssertEquals('ids element type name','string',lProp.ElementTypeName);
+  AssertEquals('ids element type',ptString,lProp.ElementType);
+end;
+
+procedure TTestPascalTypes.TestNamedSimpleArrayRequestBody;
+
+var
+  lMethod : TAPIServiceMethod;
+
+begin
+  CreateServices(SimpleArraysAPI);
+  AssertEquals('Service count',1,Data.ServiceCount);
+  lMethod:=Data.Services[0].Methods[0];
+  AssertSame('Body type data',Data.FindApiType('IdList'),lMethod.RequestBodyDataType);
+  AssertEquals('Body Pascal type','TIdList',lMethod.RequestBodyType);
+end;
+
+procedure TTestPascalTypes.TestNamedSimpleArrayDto;
+
+var
+  lGen : TDtoCodeGen;
+  S : String;
+
+begin
+  CreateServices(SimpleArraysAPI);
+  lGen:=TDtoCodeGen.Create(Nil);
+  try
+    lGen.WriteClassType:=True;
+    lGen.OutputUnitName:='arrays.dto';
+    lGen.Execute(Data);
+    S:=lGen.Source.Text;
+  finally
+    lGen.Free;
+  end;
+  AssertTrue('string array type',Pos('TIdList = Array of string;',S)>0);
+  AssertTrue('integer array type',Pos('TIntList = Array of integer;',S)>0);
+  AssertTrue('int64 array type',Pos('TBigList = Array of int64;',S)>0);
+  AssertTrue('number array type',Pos('TNumList = Array of double;',S)>0);
+  AssertTrue('boolean array type',Pos('TFlagList = Array of boolean;',S)>0);
+  AssertTrue('property of the named array type',Pos('ids : TIdList;',S)>0);
+end;
+
+procedure TTestPascalTypes.TestNamedSimpleArraySerializer;
+
+var
+  lGen : TSerializerCodeGen;
+  S : String;
+
+begin
+  CreateServices(SimpleArraysAPI);
+  lGen:=TSerializerCodeGen.Create(Nil);
+  try
+    lGen.WriteClassType:=True;
+    lGen.OutputUnitName:='arrays.serializer';
+    lGen.DataUnitName:='arrays.dto';
+    lGen.Execute(Data);
+    S:=lGen.Source.Text;
+  finally
+    lGen.Free;
+  end;
+  AssertTrue('helper for the body array',Pos('TIdListSerializer = type helper for TIdList',S)>0);
+  AssertTrue('body array serialized',Pos('function TIdListSerializer.SerializeArray : TJSONArray;',S)>0);
+  AssertTrue('array local of the deserializer',Pos('lArr : TJSONArray;',S)>0);
+  AssertTrue('elements read as strings',Pos('Result.ids[i]:=lArr[i].Asstring;',S)>0);
 end;
 
 procedure TTestPascalTypes.LoadString(const aJSON : string);

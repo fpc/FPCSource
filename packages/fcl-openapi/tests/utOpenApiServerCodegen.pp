@@ -39,6 +39,7 @@ Type
     procedure TestBinaryResponse;
     procedure TestStringArrayBody;
     procedure TestArgumentOrder;
+    procedure TestNamedStringArrayBody;
   end;
 
 implementation
@@ -51,7 +52,8 @@ const
    +'"components":{"schemas":{'
    +'"Room":{"type":"object","properties":{"id":{"type":"string"}}},'
    +'"RoomInput":{"type":"object","properties":{"title":{"type":"string"}}},'
-   +'"Error":{"type":"object","properties":{"code":{"type":"string"}}}}},'
+   +'"Error":{"type":"object","properties":{"code":{"type":"string"}}},'
+   +'"IdList":{"type":"array","items":{"type":"string"}}}},'
    +'"paths":{'
    +'"/rooms":{'
    +  '"get":{"tags":["Rooms"],"operationId":"ListRooms",'
@@ -83,6 +85,10 @@ const
    +  '"parameters":[{"name":"alpha","in":"query","required":true,"schema":{"type":"string"}},'
    +    '{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}}],'
    +  '"responses":{"204":{"description":"gone"}}}},'
+   +'"/rooms/{roomId}/owners":{"put":{"tags":["Rooms"],"operationId":"SetOwners",'
+   +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}}],'
+   +  '"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/IdList"}}}},'
+   +  '"responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Room"}}}}}}},'
    +'"/rooms/{roomId}/files":{"post":{"tags":["Files"],"operationId":"UploadFile",'
    +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}},'
    +    '{"name":"X-File-Name","in":"header","required":true,"schema":{"type":"string"}}],'
@@ -296,6 +302,19 @@ begin
   AssertContains('abstract procedure arguments in order',
     'procedure DeleteGroup(aRoomId: string; aGroupId: string; aZeta: string; aAlpha: string); virtual; abstract;',FSource);
   AssertContains('call arguments in order','DeleteGroup(_aRoomId,_aGroupId,_aZeta,_aAlpha);',Handler('DeleteGroup'));
+end;
+
+procedure TTestServerCodegen.TestNamedStringArrayBody;
+
+var
+  S : string;
+
+begin
+  AssertContains('abstract function with the named array','function SetOwners(aRoomId: string; aRequest : TIdList) : TRoom; virtual; abstract;',FSource);
+  S:=Handler('SetOwners');
+  AssertContains('body variable','_lBody : TIdList;',S);
+  AssertContains('named array body deserialized','_lBody:=TIdList.Deserialize(aRequest.Content);',S);
+  AssertNotContains('string elements not freed','_lBody[lIndex]',S);
 end;
 
 initialization
