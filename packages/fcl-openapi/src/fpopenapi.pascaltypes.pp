@@ -141,6 +141,7 @@ type
   protected
     // override this if you want to subclass the parameter
     function CreateParam(const aType: TPascaltype; const aOriginalName, aName, aTypeName: String; aParam: TParameter     ): TAPIServiceMethodParam; virtual;
+    // Put path parameters first, in path template order. Other parameters keep their order.
     Procedure SortParams;
   Public
     Constructor create (aOperation : TApiOperation; aPath : TPathItem; aService : TAPIService; const aMethod : String);
@@ -315,7 +316,7 @@ type
     function ResolveParameter(aParam: TParameterOrReference): TParameterOrReference; virtual;
     // Return the response a #/components/responses reference points to, or aResponse itself.
     function ResolveResponse(aResponse: TResponseOrReference): TResponseOrReference; virtual;
-    // Add the parameters of an operation and those of its path item that the operation does not redefine.
+    // Add the parameters of a path item that the operation does not redefine, then those of the operation.
     procedure AddServiceMethodParams(aService: TAPIservice; aMethod: TAPIServiceMethod; aPath: TPathItem; aOperation: TAPIOperation); virtual;
     // Add a parameter to a method.
     function AddServiceMethodParam(aService: TAPIservice; aMethod: TAPIServiceMethod; Idx: Integer; aParam: TParameterOrReference   ): TAPIServiceMethodParam; virtual;
@@ -435,15 +436,6 @@ var
 
 begin
   Result:=CompareText(lMethod1.MethodName,lMethod2.MethodName);
-end;
-
-function CompareParamName(Item1, Item2: Pointer): Integer;
-
-var
-  lParam1 : TAPIServiceMethodParam absolute Item1;
-  lParam2 : TAPIServiceMethodParam absolute Item2;
-begin
-  Result:=CompareText(lParam1.Name,lParam2.Name);
 end;
 
 
@@ -627,8 +619,35 @@ begin
 end;
 
 procedure TAPIServiceMethod.SortParams;
+
+  // Position of a path parameter in the path template, MaxInt for other parameters.
+  function OrderKey(aIndex : Integer) : Integer;
+
+  var
+    lParam : TAPIServiceMethodParam;
+
+  begin
+    lParam:=Param[aIndex];
+    if lParam.Location<>plPath then
+      Exit(MaxInt);
+    Result:=Pos('{'+lParam.OriginalName+'}',FPath.PathComponent);
+    if Result=0 then
+      Result:=MaxInt-1;
+  end;
+
+var
+  I,J : Integer;
+
 begin
-   FParams.Sort(@CompareParamName);
+  For I:=1 to FParams.Count-1 do
+    begin
+    J:=I;
+    While (J>0) and (OrderKey(J-1)>OrderKey(J)) do
+      begin
+      FParams.Exchange(J-1,J);
+      Dec(J);
+      end;
+    end;
 end;
 
 constructor TAPIServiceMethod.create(aOperation: TApiOperation;
@@ -1276,12 +1295,6 @@ var
 
 begin
   lIdx:=0;
-  if aOperation.HasKeyWord(okParameters) then
-    for I:=0 to aOperation.Parameters.Count-1 do
-      begin
-      AddServiceMethodParam(aService,aMethod,lIdx,aOperation.Parameters[I]);
-      Inc(lIdx);
-      end;
   if aPath.HasKeyWord(pkParameters) then
     for I:=0 to aPath.Parameters.Count-1 do
       begin
@@ -1291,6 +1304,12 @@ begin
         AddServiceMethodParam(aService,aMethod,lIdx,aPath.Parameters[I]);
         Inc(lIdx);
         end;
+      end;
+  if aOperation.HasKeyWord(okParameters) then
+    for I:=0 to aOperation.Parameters.Count-1 do
+      begin
+      AddServiceMethodParam(aService,aMethod,lIdx,aOperation.Parameters[I]);
+      Inc(lIdx);
       end;
 end;
 

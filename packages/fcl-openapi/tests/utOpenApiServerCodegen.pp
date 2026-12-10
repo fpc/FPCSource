@@ -38,6 +38,7 @@ Type
     procedure TestBinaryRequestBody;
     procedure TestBinaryResponse;
     procedure TestStringArrayBody;
+    procedure TestArgumentOrder;
   end;
 
 implementation
@@ -75,6 +76,13 @@ const
    +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}}],'
    +  '"requestBody":{"content":{"application/json":{"schema":{"type":"array","items":{"type":"string"}}}}},'
    +  '"responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Room"}}}}}}},'
+   +'"/rooms/{roomId}/groups/{groupId}":{'
+   +  '"parameters":[{"name":"groupId","in":"path","required":true,"schema":{"type":"string"}},'
+   +    '{"name":"zeta","in":"query","required":true,"schema":{"type":"string"}}],'
+   +  '"delete":{"tags":["Rooms"],"operationId":"DeleteGroup",'
+   +  '"parameters":[{"name":"alpha","in":"query","required":true,"schema":{"type":"string"}},'
+   +    '{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}}],'
+   +  '"responses":{"204":{"description":"gone"}}}},'
    +'"/rooms/{roomId}/files":{"post":{"tags":["Files"],"operationId":"UploadFile",'
    +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}},'
    +    '{"name":"X-File-Name","in":"header","required":true,"schema":{"type":"string"}}],'
@@ -281,6 +289,13 @@ begin
   S:=Handler('SetMembers');
   AssertContains('array body deserialized','.Deserialize(aRequest.Content);',S);
   AssertNotContains('string elements not freed','_lBody[lIndex]',S);
+end;
+
+procedure TTestServerCodegen.TestArgumentOrder;
+begin
+  AssertContains('abstract procedure arguments in order',
+    'procedure DeleteGroup(aRoomId: string; aGroupId: string; aZeta: string; aAlpha: string); virtual; abstract;',FSource);
+  AssertContains('call arguments in order','DeleteGroup(_aRoomId,_aGroupId,_aZeta,_aAlpha);',Handler('DeleteGroup'));
 end;
 
 initialization

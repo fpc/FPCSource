@@ -46,6 +46,8 @@ Type
     procedure TestOperationRedefinesPathParameter;
     procedure TestReferencedParameter;
     procedure TestHeaderParameterLocation;
+    procedure TestPathParametersInTemplateOrder;
+    procedure TestOtherParametersInDeclarationOrder;
     procedure TestServiceNoContentResponse;
     procedure TestBinaryRequestBodyAnyMediaType;
     procedure TestBinaryRequestBodyOctetStreamListedLast;
@@ -344,6 +346,37 @@ begin
   lMethod:=Data.Services[0].Methods[0];
   AssertTrue('Header location',lMethod.ParamByName('X-Trace').Location=plHeader);
   AssertTrue('Cookie location',lMethod.ParamByName('session').Location=plCookie);
+end;
+
+procedure TTestPascalTypes.TestPathParametersInTemplateOrder;
+
+var
+  lMethod : TAPIServiceMethod;
+
+begin
+  CreateServices('{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{"/rooms/{roomId}/groups/{groupId}":{'
+    +'"parameters":[{"name":"groupId","in":"path","required":true,"schema":{"type":"string"}}],'
+    +'"get":{"operationId":"GetGroup",'
+    +'"parameters":['+RoomPathParam+'],'
+    +RoomResponse+'}}}}');
+  lMethod:=Data.Services[0].Methods[0];
+  AssertServiceMethod('GetGroup',lMethod,['aRoomId','aGroupId'],'string','');
+end;
+
+procedure TTestPascalTypes.TestOtherParametersInDeclarationOrder;
+
+var
+  lMethod : TAPIServiceMethod;
+
+begin
+  CreateServices('{"openapi":"3.1.0","info":{"title":"t","version":"1"},"paths":{"/rooms/{roomId}":{'
+    +'"parameters":[{"name":"zeta","in":"query","schema":{"type":"string"}},'+RoomPathParam+'],'
+    +'"get":{"operationId":"GetRoom",'
+    +'"parameters":[{"name":"X-Trace","in":"header","schema":{"type":"string"}},'
+    +'{"name":"alpha","in":"query","schema":{"type":"string"}}],'
+    +RoomResponse+'}}}}');
+  lMethod:=Data.Services[0].Methods[0];
+  AssertServiceMethod('GetRoom',lMethod,['aRoomId','aZeta','aX_Trace','aAlpha'],'string','');
 end;
 
 procedure TTestPascalTypes.TestServiceNoContentResponse;

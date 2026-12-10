@@ -41,6 +41,8 @@ Type
     procedure TestSyncBinaryResponse;
     procedure TestResponseReferenceResult;
     procedure TestResponseReferenceBody;
+    procedure TestAsyncArgumentOrder;
+    procedure TestSyncArgumentOrder;
   end;
 
 implementation
@@ -71,6 +73,13 @@ const
    +'"/rooms/{roomId}/open":{"post":{"tags":["Rooms"],"operationId":"OpenRoom",'
    +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}}],'
    +  '"responses":{"204":{"description":"opened"},"409":{"$ref":"#/components/responses/Conflict"}}}},'
+   +'"/rooms/{roomId}/groups/{groupId}":{'
+   +  '"parameters":[{"name":"groupId","in":"path","required":true,"schema":{"type":"string"}},'
+   +    '{"name":"zeta","in":"query","required":true,"schema":{"type":"string"}}],'
+   +  '"delete":{"tags":["Rooms"],"operationId":"DeleteGroup",'
+   +  '"parameters":[{"name":"alpha","in":"query","required":true,"schema":{"type":"string"}},'
+   +    '{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}}],'
+   +  '"responses":{"204":{"description":"gone"}}}},'
    +'"/rooms/{roomId}/files":{"post":{"tags":["Rooms"],"operationId":"UploadFile",'
    +  '"parameters":[{"name":"roomId","in":"path","required":true,"schema":{"type":"string"}},'
    +    '{"name":"X-File-Name","in":"header","required":true,"schema":{"type":"string"}}],'
@@ -377,6 +386,28 @@ begin
   S:=Implementation_(True,True);
   lBody:=Copy(S,Pos('Function TRoomsServiceProxy.OpenRoom',S),MaxInt);
   AssertContains('referenced response deserialized','lResult.FError409:=TError.Deserialize(aResponse.Content);',lBody);
+end;
+
+procedure TTestClientCodegen.TestAsyncArgumentOrder;
+
+var
+  S : string;
+
+begin
+  S:=Interfaces(True);
+  AssertContains('path arguments in path order, then the others in declaration order',
+    'Function DeleteGroup(aRoomId : string; aGroupId : string; aZeta : string; aAlpha : string; aCallback : ',S);
+end;
+
+procedure TTestClientCodegen.TestSyncArgumentOrder;
+
+var
+  S : string;
+
+begin
+  S:=Implementation_(False,True);
+  AssertContains('path arguments in path order, then the others in declaration order',
+    'Function TRoomsServiceProxy.DeleteGroup(aRoomId : string; aGroupId : string; aZeta : string; aAlpha : string) : ',S);
 end;
 
 initialization
