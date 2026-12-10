@@ -374,6 +374,7 @@ var
 
 begin
   LNextID:=InterlockedIncrement(FRequestID);
+  Result:=IntToStr(lNextID);
 end;
 
 procedure TAbstractWebClient.GetVersionLimits(out PMin, PMax: TSSLVersion);
