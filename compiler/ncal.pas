@@ -328,7 +328,7 @@ implementation
       systems,
       verbose,globals,fmodule,ppu,
       aasmbase,aasmdata,
-      symconst,defutil,defcmp,
+      symconst,symutil,defutil,defcmp,
       htypechk,pass_1,
       ncnv,nflw,nld,ninl,nadd,ncon,nmem,nset,nobjc,
       pgenutil,
@@ -3734,12 +3734,47 @@ implementation
       end;
 
 
+    { whether def holds by value a record with management operators }
+    function has_management_operators(def: tdef): boolean;
+      var
+        i : longint;
+        sym : tsym;
+      begin
+        result:=false;
+        while (def.typ=arraydef) and not is_dynamic_array(def) do
+          def:=tarraydef(def).elementdef;
+        if (def.typ=recorddef) and
+           (trecordsymtable(trecorddef(def).symtable).managementoperators<>[]) then
+          exit(true);
+        while assigned(def) and ((def.typ=recorddef) or is_object(def)) do
+          begin
+            for i:=0 to tabstractrecorddef(def).symtable.symlist.count-1 do
+              begin
+                sym:=tsym(tabstractrecorddef(def).symtable.symlist[i]);
+                if is_normal_fieldvarsym(sym) and
+                   has_management_operators(tfieldvarsym(sym).vardef) then
+                  exit(true);
+              end;
+            if def.typ=objectdef then
+              def:=tobjectdef(def).childof
+            else
+              def:=nil;
+          end;
+      end;
+
+
     procedure tcallnode.maybe_create_funcret_node;
       var
         temp : ttempcreatenode;
+        outresult : boolean;
       begin
         if procdefinition.proctypeoption=potype_constructor then
           exit;
+        { managed safecall result, written by the callee as [out, retval] }
+        outresult:=procdefinition.generate_safecall_wrapper and
+          not(cnf_do_inline in callnodeflags) and
+          is_managed_type(resultdef) and
+          not has_management_operators(resultdef);
         { For the function result we need to create a temp node for:
             - Inlined functions
             - Types requiring initialization/finalization
@@ -3765,7 +3800,7 @@ implementation
               of the refcount before being assigned. This is all done after the call so there
               is no issue with exceptions and possible use of the old value in the called
               function }
-            if funcret_can_be_reused then
+            if funcret_can_be_reused and not outresult then
               begin
                 funcretnode:=aktassignmentnode.left.getcopy;
                 include(funcretnode.flags,nf_is_funcret);
@@ -3781,7 +3816,8 @@ implementation
                 { if a managed type is returned by reference, assigning something
                   to the result on the caller side will take care of decreasing
                   the reference count }
-                if paramanager.ret_in_param(resultdef,procdefinition) then
+                if paramanager.ret_in_param(resultdef,procdefinition) and
+                   not outresult then
                   temp.includetempflag(ti_nofini);
                 add_init_statement(temp);
                 { When the function result is not used in an inlined function
