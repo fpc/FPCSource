@@ -1089,6 +1089,11 @@ begin
     CheckNextToken(tkColon);
     aKeyword:=TParameterKeyword.FromString(aName);
     case aKeyword of
+    pakUnknown:
+      if aName='$ref' then
+        aObj.Reference.Ref:=Readstring
+      else
+        aObj.Extensions.Add(aName,ReadJSONData);
     pakName:
       aObj.Name:=Readstring;
     pakIn:

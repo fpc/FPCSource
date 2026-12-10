@@ -107,6 +107,7 @@ Type
 
   TTestOpenApiReaderPathParameters = Class(TTestOpenAPIReader)
     Procedure TestGetParametersEmpty;
+    Procedure TestParameterReference;
   end;
 
   TTestOpenApiReaderPathResponses = Class(TTestOpenAPIReader)
@@ -749,6 +750,16 @@ begin
   AssertNotNull('OpenAPI.paths',OpenAPI.paths);
   AssertNotNull('OpenAPI.paths.api',OpenAPI.Paths['api']);
   AssertNotNull('OpenAPI.paths.api.parameters[0]',OpenAPI.Paths['api'].parameters[0]);
+end;
+
+
+procedure TTestOpenApiReaderPathParameters.TestParameterReference;
+
+begin
+  TestRead('{ "paths" : { "api" : { "parameters": [ { "$ref" : "#/components/parameters/Id" } ] } } }');
+  AssertTrue('OpenAPI.paths.api.parameters[0] has reference',OpenAPI.Paths['api'].parameters[0].HasReference);
+  AssertEquals('OpenAPI.paths.api.parameters[0].$ref','#/components/parameters/Id',OpenAPI.Paths['api'].parameters[0].Reference.Ref);
+  AssertEquals('OpenAPI.paths.api.parameters[0] has no extensions',0,OpenAPI.Paths['api'].parameters[0].Extensions.Count);
 end;
 
 
