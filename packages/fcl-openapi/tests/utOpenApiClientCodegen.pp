@@ -44,6 +44,7 @@ Type
     procedure TestAsyncArgumentOrder;
     procedure TestSyncArgumentOrder;
     procedure TestNamedStringArrayBody;
+    procedure TestExtractObjectFields;
   end;
 
 implementation
@@ -426,6 +427,19 @@ begin
   AssertContains('method with the named array',
     'Function TRoomsServiceProxy.SetOwners(aRoomId : string; aRequest : TIdList; aCallback : TRoomServiceResultCallback) : TServiceRequestID;',S);
   AssertContains('named array body serialized','Result:=ExecuteRequest(''PUT'',lURL,aRequest.Serialize,',S);
+end;
+
+procedure TTestClientCodegen.TestExtractObjectFields;
+
+var
+  S : string;
+
+begin
+  S:=Interfaces(True);
+  AssertContains('extract of the success object declared','function ExtractValue: TRoom;',S);
+  AssertContains('extract of a referenced error declared','function ExtractError409: TError;',S);
+  AssertContains('extract of a referenced error implemented','.ExtractError409: TError;',S);
+  AssertContains('extracted error no longer owned','FError409:=nil;',S);
 end;
 
 initialization

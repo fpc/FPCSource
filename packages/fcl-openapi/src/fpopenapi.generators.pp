@@ -635,12 +635,14 @@ var
   lResultName, lEnumName, lFieldName, lTypeName: String;
   lFields: TStringList;
   lStreamFields: TStringList;
+  lObjectFields: TStringList;
 begin
   lResultName:=GetComplexMethodResultType(aMethod);
   lEnumName:=GetResponseKindEnumName(aMethod);
 
   lFields:=TStringList.Create;
   lStreamFields:=TStringList.Create;
+  lObjectFields:=TStringList.Create;
   try
     lFields.Duplicates:=dupIgnore;
     lStreamFields.Duplicates:=dupIgnore;
@@ -673,7 +675,9 @@ begin
         Addln('%s: %s;', [lFieldName, lTypeName]);
         // Track TStream fields for Extract methods
         if lResp.TypeData.BinaryData then
-          lStreamFields.Add(GetResponseFieldName(lResp));
+          lStreamFields.Add(GetResponseFieldName(lResp))
+        else if lResp.TypeData.PascalType in [ptSchemaStruct, ptAnonStruct] then
+          lObjectFields.Add(GetResponseFieldName(lResp)+'='+lTypeName);
       end;
     end;
 
@@ -711,6 +715,9 @@ begin
     // Extract methods for TStream fields (transfer ownership to caller)
     for I:=0 to lStreamFields.Count-1 do
       Addln('function Extract%s: TStream;', [lStreamFields[I]]);
+    // Extract methods for object fields, which Clear frees
+    for I:=0 to lObjectFields.Count-1 do
+      Addln('function Extract%s: %s;', [lObjectFields.Names[I], lObjectFields.ValueFromIndex[I]]);
 
     Undent;
     Addln('end;');
@@ -718,6 +725,7 @@ begin
   finally
     lFields.Free;
     lStreamFields.Free;
+    lObjectFields.Free;
   end;
 end;
 
@@ -799,7 +807,7 @@ begin
                 if lResp.TypeData.BinaryData then
                   lStreamFields.Add(lFieldName)
                 else if lResp.TypeData.PascalType in [ptSchemaStruct, ptAnonStruct] then
-                  lObjectFields.Add(lFieldName);
+                  lObjectFields.Add(lFieldName+'='+lResp.TypeData.PascalName);
               end;
             end;
 
@@ -844,7 +852,7 @@ begin
               Addln('FreeAndNil(F%s);', [lStreamFields[K]]);
             // Free object fields
             for K:=0 to lObjectFields.Count-1 do
-              Addln('FreeAndNil(F%s);', [lObjectFields[K]]);
+              Addln('FreeAndNil(F%s);', [lObjectFields.Names[K]]);
             Undent;
             Addln('end;');
             Addln('');
@@ -854,6 +862,20 @@ begin
             begin
               lFieldName:=lStreamFields[K];
               Addln('function %s.Extract%s: TStream;', [lResultName, lFieldName]);
+              Addln('begin');
+              Indent;
+              Addln('Result:=F%s;', [lFieldName]);
+              Addln('F%s:=nil;', [lFieldName]);
+              Undent;
+              Addln('end;');
+              Addln('');
+            end;
+
+            // Generate Extract methods for object fields
+            for K:=0 to lObjectFields.Count-1 do
+            begin
+              lFieldName:=lObjectFields.Names[K];
+              Addln('function %s.Extract%s: %s;', [lResultName, lFieldName, lObjectFields.ValueFromIndex[K]]);
               Addln('begin');
               Indent;
               Addln('Result:=F%s;', [lFieldName]);
