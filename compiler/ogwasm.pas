@@ -2264,7 +2264,7 @@ implementation
                   begin
                     ObjSymAlias:=TWasmObjSymbol(Data.ObjSymbolList.Find(objsym.AliasOf));
                     ObjSym.FuncIndex:=ObjSymAlias.FuncIndex;
-                    WriteUleb(FWasmSymbolTable,WASM_SYM_EXPLICIT_NAME or WASM_SYM_NO_STRIP);
+                    WriteUleb(FWasmSymbolTable,WASM_SYM_EXPLICIT_NAME);
                     WriteUleb(FWasmSymbolTable,ObjSymAlias.FuncIndex);
                   end
                 else
@@ -6537,7 +6537,7 @@ implementation
             asmcmd : '';
             supported_targets : [system_wasm32_embedded,system_wasm32_wasip1,system_wasm32_wasip1threads,
                                  system_wasm32_wasip2];
-            flags : [af_outputbinary,af_smartlink_sections];
+            flags : [af_outputbinary,af_smartlink_sections,af_supports_cross_endian];
             labelprefix : '..@';
             labelmaxlen : -1;
             comment : '; ';

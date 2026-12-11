@@ -325,7 +325,13 @@ end;
 function TOPDDLBuilder.MaybeQuoteIdentifier(const S: UTF8string; aType : TIdentifierType = itField; aForce : Boolean = False): UTF8String;
 var
   P: UTF8String;
+  lDot: Integer;
 begin
+  lDot:=Pos('.',S);
+  // A table name may be qualified (schema.table): each part is formatted on its own
+  if (aType=itTable) and (lDot>0) then
+    Exit(MaybeQuoteIdentifier(Copy(S,1,lDot-1),itField,aForce)+'.'+
+         MaybeQuoteIdentifier(Copy(S,lDot+1,Length(S)-lDot),itTable,aForce));
   for P in GetUnsafeIdentifierPatterns do
     if Pos(P,S)>0 then
       RaiseError('MaybeQuoteIdentifier', SErrUnsafeIdentifier, [S]);
@@ -627,12 +633,15 @@ end;
 
 function TOPDDLBuilder.GetConstraintName(const aTableName, aObjectName: String; aType: TSQLConstraintType): UTF8String;
 var
-  N: UTF8String;
+  N, lTable, lObject: UTF8String;
 begin
+  // Constraint names use table names without their schema
+  lTable:=Copy(aTableName,LastDelimiter('.',aTableName)+1,Length(aTableName));
+  lObject:=Copy(aObjectName,LastDelimiter('.',aObjectName)+1,Length(aObjectName));
   case aType of
-    ctPrimaryKey : N:=aTableName+PKSuffix;
-    ctForeignKey : N:=FKPrefix+aTableName+'_'+aObjectName;
-    ctUnique     : N:=UQPrefix+aTableName+'_'+aObjectName;
+    ctPrimaryKey : N:=lTable+PKSuffix;
+    ctForeignKey : N:=FKPrefix+lTable+'_'+lObject;
+    ctUnique     : N:=UQPrefix+lTable+'_'+lObject;
   else
     RaiseError('GetConstraintName', SErrUnsupportedConstraintType, [Ord(aType)]);
   end;
@@ -1433,9 +1442,15 @@ begin
 end;
 
 function TOPDDLBuilder.PhysicalIdentifier(const aName: UTF8String; aType: TIdentifierType): UTF8String;
+var
+  lDot: Integer;
 begin
   if aName='' then
     Exit('');
+  lDot:=Pos('.',aName);
+  if (aType=itTable) and (lDot>0) then
+    Exit(PhysicalIdentifier(Copy(aName,1,lDot-1),itField)+'.'+
+         PhysicalIdentifier(Copy(aName,lDot+1,Length(aName)-lDot),itTable));
   Result:=StoredName(MaybeQuoteIdentifier(aName, aType));
 end;
 

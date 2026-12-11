@@ -1010,12 +1010,38 @@ end;
         begin
         end;
 
+{$IFDEF FPC_HAS_FEATURE_MONITOR}
+      type
+        { the control block of the weak references to one interface of one object (weakref.inc) }
+        PWeakRefBlock = ^TWeakRefBlock;
+        TWeakRefBlock = record
+          Target : Pointer;
+          Instance : Pointer;
+          WeakCount : longint;
+          Next : PWeakRefBlock;
+        end;
+
+        { what the monitor slot of a weakly referenced object points to, tagged with bit 0 }
+        PWeakRefSide = ^TWeakRefSide;
+        TWeakRefSide = record
+          MonitorData : Pointer;
+          Blocks : PWeakRefBlock;
+        end;
+
+      // Makes the weak references to the object with the tagged monitor slot aSlot read nil.
+      procedure WeakRefObjectDestroyed(aSlot: PPointer); forward;
+{$ENDIF FPC_HAS_FEATURE_MONITOR}
+
       procedure TObject.CleanupInstance;
 
         var
            vmt  : PVmt;
            temp : pointer;
         begin
+           {$IFDEF FPC_HAS_FEATURE_MONITOR}
+           if (PtrUInt(_MonitorData) and 1)<>0 then
+             WeakRefObjectDestroyed(@_MonitorData);
+           {$ENDIF}
            vmt := PVmt(ClassType);
            while vmt<>nil do
              begin
@@ -1029,8 +1055,14 @@ end;
                vmt:= vmt^.vParent;
              end;
            {$IFDEF FPC_HAS_FEATURE_MONITOR}
+           { weak references stored while the fields were finalized }
+           if (PtrUInt(_MonitorData) and 1)<>0 then
+             WeakRefObjectDestroyed(@_MonitorData);
            if Assigned(_MonitorData) then
              TMonitor.FreeMonitorData(_MonitorData);
+           { weak references stored while the monitor data was released }
+           if (PtrUInt(_MonitorData) and 1)<>0 then
+             WeakRefObjectDestroyed(@_MonitorData);
            {$ENDIF}
         end;
 
@@ -1354,13 +1386,37 @@ end;
       {$IFDEF FPC_HAS_FEATURE_MONITOR}
 
        function TObject.SetMonitorData(aData,aCheckOld : Pointer) : Pointer;
+       var
+         lSlot : Pointer;
        begin
-         Result:=InterlockedCompareExchange(_MonitorData,aData,aCheckOld);
+         repeat
+           lSlot:=_MonitorData;
+           if (PtrUInt(lSlot) and 1)<>0 then
+             begin
+               Result:=InterlockedCompareExchange(PWeakRefSide(lSlot-1)^.MonitorData,aData,aCheckOld);
+               exit;
+             end;
+           Result:=InterlockedCompareExchange(_MonitorData,aData,aCheckOld);
+           { a tagged result means the side record was installed meanwhile }
+           if (PtrUInt(Result) and 1)=0 then
+             exit;
+         until false;
        end;
 
        function TObject.GetMonitorData: Pointer;
+       var
+         lSlot : Pointer;
        begin
-         Result:=_MonitorData;
+         lSlot:=_MonitorData;
+         if (PtrUInt(lSlot) and 1)<>0 then
+           Result:=PWeakRefSide(lSlot-1)^.MonitorData
+         else
+           Result:=lSlot;
+       end;
+
+       function TObject.MonitorSlot: PPointer;
+       begin
+         Result:=@_MonitorData;
        end;
       {$ENDIF FPC_HAS_FEATURE_MONITOR}
 
@@ -1529,6 +1585,18 @@ end;
 
 
     constructor TUnimplementedAttribute.Create;
+    begin
+      inherited;
+    end;
+
+
+    constructor UnsafeAttribute.Create;
+    begin
+      inherited;
+    end;
+
+
+    constructor WeakAttribute.Create;
     begin
       inherited;
     end;

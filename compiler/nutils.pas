@@ -144,6 +144,29 @@ interface
       if no dirty tricks like buffer overflows or pointer magic are used }
     function is_const(node : tnode) : boolean;
 
+    { returns true, if node is a variable carrying System.UnsafeAttribute that
+      holds interface references itself (tabstractvarsym.is_unsafe_ref), or an
+      element of such a static array field: storing into it does not count the
+      reference }
+    function is_unsafe_ref_node(node : tnode) : boolean;
+
+    { returns true, if node is a field or a variable with System.WeakAttribute
+      that is an uncounted interface reference held through a control block
+      (tabstractvarsym.is_weak_ref): it is stored through fpc_weak_intf_assign }
+    function is_weak_ref_node(node : tnode) : boolean;
+
+    { if node is such a reference, possibly behind type conversions that keep
+      its location, marks it as its storage (tnf_weak_ref_slot) instead of the
+      interface it names }
+    procedure mark_weak_ref_slot(node : tnode);
+
+    { returns whether node is such a reference used as the interface it names }
+    function is_weak_ref_rvalue(node : tnode) : boolean;
+
+    { returns the interface the reference node names: the target of its
+      control block, or nil when it has none }
+    function load_weak_ref_target(node : tnode) : tnode;
+
     { returns a pointer to the real node a node refers to,
       skipping (absolute) equal type conversions. Returning
       a pointer allows the caller to move/remove/replace this
@@ -1486,6 +1509,123 @@ implementation
         result:=is_constnode(node) or
           ((node.nodetype=temprefn) and (ti_const in ttemprefnode(node).tempflags)) or
           ((node.nodetype=loadn) and (tloadnode(node).symtableentry.typ=paravarsym) and (tparavarsym(tloadnode(node).symtableentry).varspez in [vs_const,vs_constref]));
+      end;
+
+
+    function is_unsafe_ref_node(node : tnode) : boolean;
+      begin
+        { such a field is an interface or static arrays of one, so that an
+          index applied to it selects storage of the field itself, and so
+          do a type conversion that keeps the location and the intrinsics
+          that keep it (as valid_for_assign reads them) }
+        repeat
+          if (node.nodetype=vecn) or
+             (
+              (node.nodetype=typeconvn) and
+              ttypeconvnode(node).retains_value_location
+             ) then
+            node:=tunarynode(node).left
+          else if (node.nodetype=inlinen) and
+                  (tinlinenode(node).inlinenumber in [in_unaligned_x,in_aligned_x,in_volatile_x]) and
+                  assigned(tinlinenode(node).left) and
+                  (tinlinenode(node).left.nodetype=callparan) then
+            node:=tcallparanode(tinlinenode(node).left).left
+          else
+            break;
+        until false;
+        case node.nodetype of
+          subscriptn:
+            result:=assigned(tsubscriptnode(node).vs) and
+                    tsubscriptnode(node).vs.is_unsafe_ref;
+          loadn:
+            result:=(tloadnode(node).symtableentry.typ in [localvarsym,staticvarsym]) and
+                    tabstractvarsym(tloadnode(node).symtableentry).is_unsafe_ref;
+          else
+            result:=false;
+        end;
+      end;
+
+
+    { returns the weak reference node is or names behind conversions, or nil }
+    function actual_weak_ref_node(node : tnode) : tnode;
+      begin
+        result:=nil;
+        { as is_unsafe_ref_node, without the arrays }
+        repeat
+          if (node.nodetype=typeconvn) and
+             ttypeconvnode(node).retains_value_location then
+            node:=tunarynode(node).left
+          else if (node.nodetype=inlinen) and
+                  (tinlinenode(node).inlinenumber in [in_unaligned_x,in_aligned_x,in_volatile_x]) and
+                  assigned(tinlinenode(node).left) and
+                  (tinlinenode(node).left.nodetype=callparan) then
+            node:=tcallparanode(tinlinenode(node).left).left
+          else
+            break;
+        until false;
+        if is_weak_ref_rvalue(node) or
+           ((node.nodetype in [subscriptn,loadn]) and
+            (tnf_weak_ref_slot in node.transientflags)) then
+          result:=node;
+      end;
+
+
+    function is_weak_ref_node(node : tnode) : boolean;
+      begin
+        result:=assigned(actual_weak_ref_node(node));
+      end;
+
+
+    procedure mark_weak_ref_slot(node : tnode);
+      begin
+        node:=actual_weak_ref_node(node);
+        if assigned(node) then
+          include(node.transientflags,tnf_weak_ref_slot);
+      end;
+
+
+    function is_weak_ref_rvalue(node : tnode) : boolean;
+      begin
+        result:=false;
+        if tnf_weak_ref_slot in node.transientflags then
+          exit;
+        case node.nodetype of
+          subscriptn:
+            result:=assigned(tsubscriptnode(node).vs) and
+                    tsubscriptnode(node).vs.is_weak_ref;
+          loadn:
+            result:=(tloadnode(node).symtableentry.typ in [localvarsym,staticvarsym]) and
+                    tabstractvarsym(tloadnode(node).symtableentry).is_weak_ref;
+          else
+            ;
+        end;
+      end;
+
+
+    function load_weak_ref_target(node : tnode) : tnode;
+      var
+        stat : tstatementnode;
+        temp : ttempcreatenode;
+        slot : tnode;
+      begin
+        slot:=node.getcopy;
+        include(slot.transientflags,tnf_weak_ref_slot);
+        result:=internalstatements(stat);
+        temp:=ctempcreatenode.create(voidpointertype,voidpointertype.size,tt_persistent,true);
+        addstatement(stat,temp);
+        addstatement(stat,cassignmentnode.create_internal(
+          ctemprefnode.create(temp),
+          ctypeconvnode.create_internal(slot,voidpointertype)));
+        { the control block starts with the interface it names }
+        addstatement(stat,cifnode.create_internal(
+          caddnode.create_internal(unequaln,ctemprefnode.create(temp),cnilnode.create),
+          cassignmentnode.create_internal(
+            ctemprefnode.create(temp),
+            cderefnode.create(ctypeconvnode.create_internal(ctemprefnode.create(temp),
+              cpointerdef.getreusable(voidpointertype)))),
+          nil));
+        addstatement(stat,ctempdeletenode.create_normal_temp(temp));
+        addstatement(stat,ctypeconvnode.create_internal(ctemprefnode.create(temp),node.resultdef));
       end;
 
 

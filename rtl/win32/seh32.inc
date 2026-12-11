@@ -145,7 +145,8 @@ end;
 
 
 { Link aExc on top of the exception object stack for the handler established at
-  aFrame, unwinding to aUnwindFrame (nil when no unwind is in progress). }
+  aFrame; aUnwindFrame is the stack position of its unwind in progress (nil when
+  no unwind is in progress). }
 procedure LinkExceptEntry(var aExc: TExceptObject; aFrame, aRec, aUnwindFrame: Pointer);
 begin
   aExc.Refcount:=0;
@@ -220,8 +221,8 @@ end;
 
 
 { Remove the entries below the top of the exception object stack whose unwind
-  targets a frame at or above aFrame, freeing their frames and the exception
-  objects that were not acquired. }
+  was in progress deeper on the stack than aFrame, freeing their frames and the
+  exception objects that were not acquired. }
 procedure ReleaseAbandonedExceptions(aFrame: Pointer);
 var
   lTop, lPrev, lEntry: PExceptObject;
@@ -303,7 +304,8 @@ begin
         operating system's exceptions do not have one }
       errbase:=pointer(rec.ExceptionInformation[4]);
       code:=217;
-      LinkExceptEntry(Exc,@frame,@rec,@frame);
+      { its unwind is in progress, marked with the position of this dispatch }
+      LinkExceptEntry(Exc,@frame,@rec,@Exc);
     end;
 
     RtlUnwind(@frame,nil,@rec,nil);
@@ -325,6 +327,12 @@ begin
         Exc.FObject:=TObject(TExceptObjProc(ExceptObjProc)(code,rec));
       if Exc.FObject=nil then
       begin
+        { release the exceptions its unwind abandoned, with an emptied entry on top of the stack }
+        FillChar(Exc,SizeOf(Exc),0);
+        Exc.Next:=ExceptObjectStack;
+        ExceptObjectStack:=@Exc;
+        ReleaseAbandonedExceptions(@frame);
+        ExceptObjectStack:=Exc.Next;
         { This works because RtlUnwind does not actually unwind the stack on i386
           (and only on i386) }
         errorcode:=word(code);
@@ -337,6 +345,8 @@ begin
     end
     else
       Exc.UnwindFrame:=nil;
+    { release the exceptions abandoned during the unwind }
+    ReleaseAbandonedExceptions(@frame);
 
     if Assigned(ExceptProc) then
     begin
@@ -410,7 +420,8 @@ begin
     Exc.Framecount:=Longint(PtrUInt(rec.ExceptionInformation[2]));
     Exc.Frames:=rec.ExceptionInformation[3];
   end;
-  LinkExceptEntry(Exc,@frame,@rec,@frame);
+  { marked with the position of this dispatch, as in __FPC_default_handler }
+  LinkExceptEntry(Exc,@frame,@rec,@Exc);
 
   asm
     movl %ebx,_oldebx

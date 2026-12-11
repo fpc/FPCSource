@@ -66,7 +66,7 @@ Type
     property WriteClassType: boolean read FWriteClassType write FWriteClassType;
     // Dto classes expose their members as properties with private fields. Implied by TrackChanges.
     property UseProperties: boolean read GetUseProperties write FUseProperties;
-    // Dto classes record which properties were assigned; only those are serialized.
+    // Dto classes record which properties were assigned; only those are serialized. Deserialize assigns the members present in the JSON.
     property TrackChanges: boolean read FTrackChanges write FTrackChanges;
     // Dto classes do not free the objects and object arrays in their properties.
     property NoObjectOwnership: boolean read FNoObjectOwnership write FNoObjectOwnership;
@@ -209,9 +209,10 @@ begin
       Result:='''''';
     ptDateTime:
       Result:='''''';
-    ptInteger,
-    ptInt64:
+    ptInteger:
       Result:='0';
+    ptInt64:
+      Result:='Int64(0)';
     ptfloat32,
     ptfloat64:
       Result := '0.0';
@@ -1343,7 +1344,7 @@ procedure TSerializerCodeGenerator.WriteFieldDeSerializer(aType: TPascalTypeData
 
 var
   lElName, lValue, lKeyName, lFieldName, lLocal: string;
-  lUseLocal: Boolean;
+  lUseLocal, lGuard: Boolean;
 
 begin
   lKeyName := aProperty.SchemaName;
@@ -1354,12 +1355,25 @@ begin
     lValue := JSONToField(aProperty)
   else
     lValue := ArrayMemberToField(aProperty.ElementType,aProperty.ElementTypeName,'lArr[i]');
+  lGuard := TrackChanges and WriteClassType and (aProperty.PropertyType<>ptArray) and not IsObjectProperty(aProperty);
+  if lGuard then
+    begin
+    if DelphiCode then
+      Addln('if Assigned(aJSON.GetValue(''%s'')) then', [lKeyName])
+    else
+      Addln('if Assigned(aJSON.Find(''%s'')) then', [lKeyName]);
+    indent;
+    end;
   case aProperty.PropertyType of
     ptEnum :
       if lUseLocal then
         begin
+        if lGuard then
+          Addln('begin');
         Addln('%s.AsString:=%s;', [lLocal, lValue]);
         Addln('Result.%s:=%s;', [lFieldName, lLocal]);
+        if lGuard then
+          Addln('end;');
         end
       else
         Addln('Result.%s.AsString:=%s;', [lFieldName, lValue]);
@@ -1368,15 +1382,28 @@ begin
         Addln('Result.%s:=ISO8601ToDateOnlyDef(%s,0);', [lFieldName, lValue])
       else
         Addln('Result.%s:=ISO8601ToDateDef(%s,0,%s);', [lFieldName, lValue, Bools[Not ConvertUTC]]);
+    ptAnonStruct,
+    ptSchemaStruct:
+      if WriteClassType and IsObjectProperty(aProperty) then
+        begin
+        if DelphiCode then
+          Addln('lObj:=aJSON.GetValue<TJSONObject>(''%s'',Nil);', [lKeyName])
+        else
+          Addln('lObj:=aJSON.Get(''%s'',TJSONObject(Nil));', [lKeyName]);
+        Addln('if Assigned(lObj) then');
+        indent;
+        Addln('Result.%s:=%s.Deserialize(lObj);', [lFieldName, QualifyTypeName(aProperty.TypeNames[ntPascal])]);
+        undent;
+        end
+      else
+        Addln('Result.%s:=%s;', [lFieldName, lValue]);
     ptInteger,
     ptInt64,
     ptFloat32,
     ptFloat64,
     ptString,
     ptBoolean,
-    ptAnonStruct,
-    ptJSON,
-    ptSchemaStruct:
+    ptJSON:
       Addln('Result.%s:=%s;', [lFieldName, lValue]);
     ptArray:
     begin
@@ -1411,6 +1438,8 @@ begin
     else
       DoLog('Unknown type for property %s', [aProperty.PascalName]);
   end;
+  if lGuard then
+    undent;
 end;
 
 
@@ -1491,17 +1520,22 @@ procedure TSerializerCodeGenerator.WriteDtoObjectDeserializer(aType: TPascalType
 
 var
   I: integer;
-  lHasArray, lHasLocals: boolean;
+  lHasArray, lHasLocals, lHasObject: boolean;
 
 begin
   Addln('class function %s.Deserialize(aJSON : TJSONObject) : %s;', [aType.SerializerName, QualifyTypeName(aType.PascalName)]);
   Addln('');
   lHasArray := aType.HasArrayProperty;
   lHasLocals := False;
+  lHasObject := False;
   for I := 0 to aType.PropertyCount-1 do
+    begin
     if NeedsDeserializeLocal(aType.Properties[I]) then
       lHasLocals := True;
-  if lHasArray or lHasLocals then
+    if WriteClassType and IsObjectProperty(aType.Properties[I]) then
+      lHasObject := True;
+    end;
+  if lHasArray or lHasLocals or lHasObject then
   begin
     Addln('var');
     indent;
@@ -1510,6 +1544,8 @@ begin
       Addln('lArr : TJSONArray;');
       Addln('i : Integer;');
     end;
+    if lHasObject then
+      Addln('lObj : TJSONObject;');
     for I := 0 to aType.PropertyCount-1 do
       if NeedsDeserializeLocal(aType.Properties[I]) then
         Addln('%s : %s;', [DeserializeLocalName(aType.Properties[I]), aType.Properties[I].PascalTypeName]);
@@ -1543,8 +1579,6 @@ begin
     undent;
     Addln('end;');
     end;
-  if TrackChanges and WriteClassType then
-    Addln('Result.ClearChanges;');
   undent;
   Addln('end;');
   Addln('');

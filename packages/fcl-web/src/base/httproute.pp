@@ -1031,6 +1031,9 @@ begin
     ExtractNextPathLevel(VLeftVal, VVal, VRightVal);
     if StartsWith(':',VPat) then
       begin
+      // :param needs a non-empty segment
+      if VVal='' then
+        Exit;
       L.Values[Copy(VPat,2,Maxint)]:=VVal;
       end
     else

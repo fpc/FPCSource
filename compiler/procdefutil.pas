@@ -632,6 +632,11 @@ implementation
                         end;
                       fieldsym:=cfieldvarsym.create(fieldname,vs_value,fielddef,[]);
                       fieldsym.fileinfo:=sym.fileinfo;
+                      { the captured variable stays an uncounted reference,
+                        or a weak one: the capturer is a class }
+                      if tabstractvarsym(sym).is_unsafe_ref or
+                         tabstractvarsym(sym).is_weak_ref then
+                        trtti_attribute_list.copyandbind(tabstractvarsym(sym).rtti_attribute_list,fieldsym.rtti_attribute_list);
                       subcapturer.symtable.insertsym(fieldsym);
                       tabstractrecordsymtable(subcapturer.symtable).addfield(fieldsym,vis_public);
                     end;
@@ -912,7 +917,11 @@ implementation
         node we're trying to load }
 
       sym:=nil;
-      if not foreachnodestatic(pm_preprocess,n,@find_outermost_loaded_sym,@sym) then
+      if not foreachnodestatic(pm_preprocess,n,@find_outermost_loaded_sym,@sym) and
+          { a procedure variable's value need not be loaded from a symbol of
+            its type (a field, an element, a function's result, a typecast):
+            it is named by the conversion below }
+          (n.resultdef.typ<>procvardef) then
         internalerror(2022022102);
 
       { a procedure variable's value, and a method together with what it is
@@ -921,7 +930,7 @@ implementation
         of a macro have the same position, hence the routine and the number of
         conversions its capturer already holds; a nested routine is moved into
         the capturer once, whatever converts it }
-      if not ((sym.typ=procsym) and (sym.owner.symtabletype=localsymtable)) and
+      if not (assigned(sym) and (sym.typ=procsym) and (sym.owner.symtabletype=localsymtable)) and
           (
             (n.resultdef.typ=procvardef) or
             (
@@ -944,7 +953,7 @@ implementation
 
       result:=funcref_intf_for_proc(tabstractprocdef(n.resultdef),suffix);
 
-      if (sym.typ=procsym) and (sym.owner.symtabletype=localsymtable) then
+      if assigned(sym) and (sym.typ=procsym) and (sym.owner.symtabletype=localsymtable) then
         begin
           { this is assigning a nested function, so retrieve the correct procdef
             so that we can then retrieve the procinfo for it }
@@ -1531,6 +1540,7 @@ implementation
       i : longint;
       old_filepos : tfileposinfo;
       loadprocvar : boolean;
+      accessflags : tnodeflags;
       paras: tnode;
       cnf : tcallnodeflags;
       paraold,
@@ -1550,6 +1560,7 @@ implementation
                 old_filepos:=current_filepos;
                 current_filepos:=n.fileinfo;
                 loadprocvar:=nf_load_procvar in n.flags;
+                accessflags:=n.flags*[nf_modify,nf_write,nf_address_taken];
                 n.free;
                 n:=csubscriptnode.create(mapping^.newsym,mapping^.selfnode.getcopy);
                 if loadprocvar then
@@ -1558,6 +1569,8 @@ implementation
                     (vo_is_self in tparavarsym(mapping^.oldsym).varoptions) and
                     not is_implicit_pointer_object_type(tparavarsym(mapping^.oldsym).vardef) then
                   n:=cderefnode.create(n);
+                { inherit modification information, this is needed by the dfa/cse }
+                n.flags:=n.flags+accessflags;
                 typecheckpass(n);
                 current_filepos:=old_filepos;
                 break;

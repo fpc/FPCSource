@@ -198,6 +198,9 @@ type
     procedure WriteApplicationData(aData: PByte; aLen: SizeInt); overload;
     // Encrypt application data for the client. ETLSError when the connection is not established.
     procedure WriteApplicationData(const aData: TBytes); overload;
+    // Queue a KeyUpdate and switch to the next write key; with aRequestPeer the client is asked to update its
+    // write key too. ETLSError when the connection is not established.
+    procedure UpdateKeys(aRequestPeer: Boolean = False);
     // Queue a close_notify alert; no application data can be written afterwards.
     procedure Close;
     // Connection state.
@@ -1393,6 +1396,15 @@ procedure TTLSServerConnection.WriteApplicationData(const aData: TBytes);
 
 begin
   WriteApplicationData(PByte(aData),Length(aData));
+end;
+
+
+procedure TTLSServerConnection.UpdateKeys(aRequestPeer: Boolean);
+
+begin
+  if (FStage<>tssDone) or (FState=tcsFailed) or FCloseSent then
+    raise ETLSError.CreateAlert(TLSAlertInternalError,SErrNotConnected);
+  SendKeyUpdate(Ord(aRequestPeer));
 end;
 
 

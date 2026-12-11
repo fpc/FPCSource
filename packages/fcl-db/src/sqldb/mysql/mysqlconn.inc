@@ -14,6 +14,21 @@
 
  **********************************************************************}
 
+{$IFDEF MYSQL267_UP}
+  {$DEFINE MYSQL90_UP}
+{$ENDIF}
+{$IFDEF MYSQL90_UP}
+  {$DEFINE MYSQL84_UP}
+{$ENDIF}
+{$IFDEF MYSQL84_UP}
+  {$DEFINE MYSQL83_UP}
+{$ENDIF}
+{$IFDEF MYSQL83_UP}
+  {$DEFINE MYSQL81_UP}
+{$ENDIF}
+{$IFDEF MYSQL81_UP}
+  {$DEFINE MYSQL80_UP}
+{$ENDIF}
 {$IFDEF MYSQL80_UP}
   {$DEFINE MYSQL57_UP}
 {$ENDIF}
@@ -37,6 +52,21 @@ interface
 {$IFDEF FPC_DOTTEDUNITS}
 uses
   System.Classes,System.Types, System.SysUtils,Data.BufDataset,Data.Sqldb,Data.Db,System.CTypes,Data.FMTBcd,
+{$IFDEF mysql267}
+  Api.Mysql267dyn;
+{$ELSE}
+{$IFDEF mysql90}
+  Api.Mysql90dyn;
+{$ELSE}
+{$IFDEF mysql84}
+  Api.Mysql84dyn;
+{$ELSE}
+{$IFDEF mysql83}
+  Api.Mysql83dyn;
+{$ELSE}
+{$IFDEF mysql81}
+  Api.Mysql81dyn;
+{$ELSE}
 {$IFDEF mysql80}
   Api.Mysql80dyn;
 {$ELSE}
@@ -66,10 +96,30 @@ uses
 {$ENDIF}
 {$ENDIF}
 {$ENDIF}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
 
 {$ELSE FPC_DOTTEDUNITS}
 uses
   Classes,Types, SysUtils,bufdataset,sqldb,db,ctypes,fmtbcd,
+{$IFDEF mysql267}
+  mysql267dyn;
+{$ELSE}
+{$IFDEF mysql90}
+  mysql90dyn;
+{$ELSE}
+{$IFDEF mysql84}
+  mysql84dyn;
+{$ELSE}
+{$IFDEF mysql83}
+  mysql83dyn;
+{$ELSE}
+{$IFDEF mysql81}
+  mysql81dyn;
+{$ELSE}
 {$IFDEF mysql80}
   mysql80dyn;
 {$ELSE}
@@ -99,11 +149,31 @@ uses
 {$ENDIF}
 {$ENDIF}
 {$ENDIF}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
 
 {$ENDIF FPC_DOTTEDUNITS}
 
 Const
   MySQLVersion =
+{$IFDEF mysql267}
+    '26.x';
+{$ELSE}
+{$IFDEF mysql90}
+    '9.x';
+{$ELSE}
+{$IFDEF mysql84}
+    '8.4';
+{$ELSE}
+{$IFDEF mysql83}
+    '8.3';
+{$ELSE}
+{$IFDEF mysql81}
+    '8.1';
+{$ELSE}
 {$IFDEF mysql80}
     '8.0';
 {$ELSE}
@@ -130,6 +200,11 @@ Const
   {$EndIf}
 {$endif}
 {$endif}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
 {$ENDIF}
 {$ENDIF}
 {$ENDIF}
@@ -274,6 +349,36 @@ Type
   end;
 
 
+  {$IFDEF mysql267}
+    TMySQL267Connection = Class(TConnectionName);
+    TMySQL267ConnectionDef = Class(TMySQLConnectionDef);
+    TMySQL267Transaction = Class(TTransactionName);
+    TMySQL267Cursor = Class(TCursorName);
+  {$ELSE}
+  {$IFDEF mysql90}
+    TMySQL90Connection = Class(TConnectionName);
+    TMySQL90ConnectionDef = Class(TMySQLConnectionDef);
+    TMySQL90Transaction = Class(TTransactionName);
+    TMySQL90Cursor = Class(TCursorName);
+  {$ELSE}
+  {$IFDEF mysql84}
+    TMySQL84Connection = Class(TConnectionName);
+    TMySQL84ConnectionDef = Class(TMySQLConnectionDef);
+    TMySQL84Transaction = Class(TTransactionName);
+    TMySQL84Cursor = Class(TCursorName);
+  {$ELSE}
+  {$IFDEF mysql83}
+    TMySQL83Connection = Class(TConnectionName);
+    TMySQL83ConnectionDef = Class(TMySQLConnectionDef);
+    TMySQL83Transaction = Class(TTransactionName);
+    TMySQL83Cursor = Class(TCursorName);
+  {$ELSE}
+  {$IFDEF mysql81}
+    TMySQL81Connection = Class(TConnectionName);
+    TMySQL81ConnectionDef = Class(TMySQLConnectionDef);
+    TMySQL81Transaction = Class(TTransactionName);
+    TMySQL81Cursor = Class(TCursorName);
+  {$ELSE}
   {$IFDEF mysql80}
     TMySQL80Connection = Class(TConnectionName);
     TMySQL80ConnectionDef = Class(TMySQLConnectionDef);
@@ -327,6 +432,11 @@ Type
   {$ENDIF}
   {$ENDIF}
   {$ENDIF}
+  {$ENDIF}
+  {$ENDIF}
+  {$ENDIF}
+  {$ENDIF}
+  {$ENDIF}
 
 implementation
 
@@ -358,7 +468,7 @@ const
      'MYSQL_OPT_READ_TIMEOUT',
      'MYSQL_OPT_WRITE_TIMEOUT',
      'MYSQL_OPT_USE_RESULT'
-     {$IFDEF MYSQL80}
+     {$IFDEF MYSQL80_UP}
      ,'MYSQL_REPORT_DATA_TRUNCATION',
      'MYSQL_OPT_RECONNECT',
      'MYSQL_PLUGIN_DIR',
@@ -391,6 +501,14 @@ const
      'MYSQL_OPT_LOAD_DATA_LOCAL_DIR',
      'MYSQL_OPT_USER_PASSWORD',
      'MYSQL_OPT_SSL_SESSION_DATA'
+     {$IFDEF MYSQL81_UP}
+     ,'MYSQL_OPT_TLS_SNI_SERVERNAME'
+     {$ENDIF}
+     {$IFDEF MYSQL267_UP}
+     ,'MYSQL_OPT_TLS_KEX',
+     'MYSQL_OPT_FORCE_PQC',
+     'MYSQL_OPT_USE_PQC_SIGN'
+     {$ENDIF}
      {$ELSE}
      ,'MYSQL_OPT_USE_REMOTE_CONNECTION',
      'MYSQL_OPT_USE_EMBEDDED_CONNECTION',
@@ -655,6 +773,52 @@ begin
   Result:=UTF8Decode(EscapeString(UTF8Encode(Str)));
 end;
 
+{$IFDEF MYSQL81_UP}
+function VersionPart(const FullVersion: string; Index: Integer): Integer;
+
+var
+  DotPos, I: Integer;
+  Rest: string;
+
+begin
+  Rest:=FullVersion;
+  for I:=1 to Index do
+    begin
+    DotPos:=pos('.', Rest);
+    if DotPos=0 then
+      Rest:=''
+    else
+      Delete(Rest, 1, DotPos);
+    end;
+  DotPos:=pos('.', Rest);
+  if DotPos=0 then
+    DotPos:=Length(Rest)+1;
+  Result:=StrToIntDef(copy(Rest, 1, DotPos-1), 0);
+end;
+
+function ClientVersionAccepted(const FullVersion: string): Boolean;
+
+begin
+{$IFDEF mysql267}
+  Result:=VersionPart(FullVersion, 0)>=26;
+{$ELSE}
+{$IFDEF mysql90}
+  Result:=VersionPart(FullVersion, 0)=9;
+{$ELSE}
+{$IFDEF mysql84}
+  Result:=(VersionPart(FullVersion, 0)=8) and (VersionPart(FullVersion, 1)=4);
+{$ELSE}
+{$IFDEF mysql83}
+  Result:=(VersionPart(FullVersion, 0)=8) and (VersionPart(FullVersion, 1)=3);
+{$ELSE}
+  Result:=(VersionPart(FullVersion, 0)=8) and (VersionPart(FullVersion, 1) in [1, 2]);
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
+end;
+{$ENDIF}
+
 procedure TConnectionName.DoInternalConnect;
 var
   FullVersion: string;
@@ -666,8 +830,12 @@ begin
     // Version string should start with version number:
     // Note: in case of MariaDB version mismatch: tough luck, we report MySQL
     // version only.
+{$IFDEF MYSQL81_UP}
+    if not ClientVersionAccepted(FullVersion) then
+{$ELSE}
     if (pos(MySQLVersion, FullVersion) <> 1) and
        (pos(MariaDBVersion, FullVersion) <> 1) then
+{$ENDIF}
       Raise EInOutError.CreateFmt(SErrVersionMisMatch,[ClassName,MySQLVersion,FullVersion]);
     end;
   inherited DoInternalConnect;
@@ -700,6 +868,21 @@ end;
 
 Function TConnectionName.AllocateCursorHandle: TSQLCursor;
 begin
+  {$IFDEF mysql267}
+    Result:=TMySQL267Cursor.Create;
+  {$ELSE}
+  {$IFDEF mysql90}
+    Result:=TMySQL90Cursor.Create;
+  {$ELSE}
+  {$IFDEF mysql84}
+    Result:=TMySQL84Cursor.Create;
+  {$ELSE}
+  {$IFDEF mysql83}
+    Result:=TMySQL83Cursor.Create;
+  {$ELSE}
+  {$IFDEF mysql81}
+    Result:=TMySQL81Cursor.Create;
+  {$ELSE}
   {$IFDEF mysql80}
     Result:=TMySQL80Cursor.Create;
   {$ELSE}
@@ -726,6 +909,11 @@ begin
       {$EndIf}
     {$EndIf}
   {$EndIf}
+  {$ENDIF}
+  {$ENDIF}
+  {$ENDIF}
+  {$ENDIF}
+  {$ENDIF}
   {$ENDIF}
   {$ENDIF}
   {$ENDIF}
@@ -1580,6 +1768,21 @@ end;
 
 class function TMySQLConnectionDef.ConnectionClass: TSQLConnectionClass;
 begin
+  {$IFDEF mysql267}
+    Result:=TMySQL267Connection;
+  {$ELSE}
+  {$IFDEF mysql90}
+    Result:=TMySQL90Connection;
+  {$ELSE}
+  {$IFDEF mysql84}
+    Result:=TMySQL84Connection;
+  {$ELSE}
+  {$IFDEF mysql83}
+    Result:=TMySQL83Connection;
+  {$ELSE}
+  {$IFDEF mysql81}
+    Result:=TMySQL81Connection;
+  {$ELSE}
   {$IFDEF mysql80}
     Result:=TMySQL80Connection;
   {$ELSE}
@@ -1606,6 +1809,11 @@ begin
       {$EndIf}
     {$endif}
   {$endif}
+  {$ENDIF}
+  {$ENDIF}
+  {$ENDIF}
+  {$ENDIF}
+  {$ENDIF}
   {$ENDIF}
   {$ENDIF}
   {$ENDIF}
@@ -1636,6 +1844,36 @@ begin
   Result:=MysqlLoadedLibrary;
 end;
 
+{$IFDEF mysql267}
+  initialization
+    RegisterConnection(TMySQL267ConnectionDef);
+  finalization
+    UnRegisterConnection(TMySQL267ConnectionDef);
+{$ELSE}
+{$IFDEF mysql90}
+  initialization
+    RegisterConnection(TMySQL90ConnectionDef);
+  finalization
+    UnRegisterConnection(TMySQL90ConnectionDef);
+{$ELSE}
+{$IFDEF mysql84}
+  initialization
+    RegisterConnection(TMySQL84ConnectionDef);
+  finalization
+    UnRegisterConnection(TMySQL84ConnectionDef);
+{$ELSE}
+{$IFDEF mysql83}
+  initialization
+    RegisterConnection(TMySQL83ConnectionDef);
+  finalization
+    UnRegisterConnection(TMySQL83ConnectionDef);
+{$ELSE}
+{$IFDEF mysql81}
+  initialization
+    RegisterConnection(TMySQL81ConnectionDef);
+  finalization
+    UnRegisterConnection(TMySQL81ConnectionDef);
+{$ELSE}
 {$IFDEF mysql80}
   initialization
     RegisterConnection(TMySQL80ConnectionDef);
@@ -1685,6 +1923,11 @@ end;
       {$EndIf}
     {$EndIf}
   {$ENDIF}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
+{$ENDIF}
 {$ENDIF}
 {$ENDIF}
 {$ENDIF}

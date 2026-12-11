@@ -27,6 +27,9 @@ type
     procedure TestOver4GiB;
     procedure TestHKDF;
     procedure TestAllBlockLengths;
+    procedure TestPBKDF2;
+    procedure TestPBKDF2KeyLengths;
+    procedure TestPBKDF2Invalid;
   end;
 
   { TTestSHA384 }
@@ -355,6 +358,68 @@ begin
     end;
   TSHA512.DigestBytes(lDigests,lDigest);
   AssertEquals('Digest of the digests of lengths 0 to 300','da20b3b598f77f25e2e2d1941e345bfe16543f32378fbc8447fbb64f038964cea0808c9d450e5e83ac095f5656c102b2ff15a8e0501c7553a7afe1e0256b5e09',LowerCase(BytesToHexStr(lDigest)));
+end;
+
+
+// PBKDF2-HMAC-SHA512 of aPassword and aSalt as lowercase hex.
+function PBKDF2Hex(const aPassword, aSalt: AnsiString; aIterations, aLength: Integer): String;
+
+var
+  lOutput: TBytes;
+
+begin
+  lOutput:=[];
+  if not TSHA512.PBKDF2(TEncoding.UTF8.GetAnsiBytes(aPassword),TEncoding.UTF8.GetAnsiBytes(aSalt),aIterations,lOutput,aLength) then
+    Result:='failed'
+  else
+    Result:=LowerCase(BytesToHexStr(lOutput));
+end;
+
+
+procedure TTestSHA512.TestPBKDF2;
+
+begin
+  AssertEquals('password/salt, 1 iteration',
+    '867f70cf1ade02cff3752599a3a53dc4af34c7a669815ae5d513554e1c8cf252'+
+    'c02d470a285a0501bad999bfe943c08f050235d7d68b1da55e63f73b60a57fce',
+    PBKDF2Hex('password','salt',1,64));
+  AssertEquals('password/salt, 2 iterations',
+    'e1d9c16aa681708a45f5c7c4e215ceb66e011a2e9f0040713f18aefdb866d53c'+
+    'f76cab2868a39b9f7840edce4fef5a82be67335c77a6068e04112754f27ccf4e',
+    PBKDF2Hex('password','salt',2,64));
+  AssertEquals('password/salt, 4096 iterations',
+    'd197b1b33db0143e018b12f3d1d1479e6cdebdcc97c5c0f87f6902e072f457b5'+
+    '143f30602641b3d55cd335988cb36b84376060ecd532e039b742a239434af2d5',
+    PBKDF2Hex('password','salt',4096,64));
+  AssertEquals('Long password and salt, 4096 iterations',
+    '8c0511f4c6e597c6ac6315d8f0362e225f3c501495ba23b868c005174dc4ee71'+
+    '115b59f9e60cd9532fa33e0f75aefe30225c583a186cd82bd4daea9724a3d3b8',
+    PBKDF2Hex('passwordPASSWORDpassword','saltSALTsaltSALTsaltSALTsaltSALTsalt',4096,64));
+end;
+
+
+procedure TTestSHA512.TestPBKDF2KeyLengths;
+
+begin
+  AssertEquals('Password longer than a block, two output blocks',
+    '87c9db0b7c12b94bec5039ae603028ec5076234596401c3a2899f16dfe93479f'+
+    '2c3471672af152683f243d595ed1a7f3430ec13fda297c99e3989ea03d53f1cd'+
+    '3cdc224ae542cc1d36770af9a1b1984d8529f284e6c29afcd62a4f379325eed8'+
+    'c332efeb',
+    PBKDF2Hex(StringOfChar('x',200),'salt',2,100));
+end;
+
+
+procedure TTestSHA512.TestPBKDF2Invalid;
+
+var
+  lOutput: TBytes;
+
+begin
+  lOutput:=TBytes([1,2,3]);
+  AssertFalse('Zero iterations refused',TSHA512.PBKDF2(TBytes([1]),TBytes([2]),0,lOutput,64));
+  AssertEquals('No output for zero iterations',0,Length(lOutput));
+  AssertFalse('Negative length refused',TSHA512.PBKDF2(TBytes([1]),TBytes([2]),1,lOutput,-1));
 end;
 
 

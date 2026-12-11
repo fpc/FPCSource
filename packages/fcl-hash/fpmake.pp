@@ -59,8 +59,10 @@ begin
     T.Dependencies.AddUnit('fpsha256');
     T:=P.Targets.AddUnit('src/fpaes.pp');
     T.ResourceStrings:=true;
+    T.Dependencies.AddInclude('src/aesx86_64.inc', [x86_64], AllOSes);
     T:=P.Targets.AddUnit('src/fpaesgcm.pp');
     T.ResourceStrings:=true;
+    T.Dependencies.AddInclude('src/ghashx86_64.inc', [x86_64], AllOSes);
     T.Dependencies.AddUnit('fpaes');
     T.Dependencies.AddUnit('fphashutils');
     T:=P.Targets.AddUnit('src/fpchacha20poly1305.pp');

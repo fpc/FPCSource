@@ -27,6 +27,7 @@ Type
     Procedure TestRSA_VerifyDigestInfo;
     Procedure TestRSA_VerifyRejectsE3Forgery;
     Procedure TestPemFindTags;
+    Procedure TestPemLoadCertificates;
     Procedure TestPemLineIsTag;
     Procedure TestRSA_DecryptPadding;
     Procedure TestRSA_PSSModulusSizes;
@@ -1135,6 +1136,38 @@ begin
   end;
   AssertEquals('PemToDER without end line',0,
                Length(PemToDER(_BEGIN_PUBLIC_KEY+sLineBreak+'AAAA'+sLineBreak,_BEGIN_PUBLIC_KEY,_END_PUBLIC_KEY)));
+end;
+
+procedure TTestPEM.TestPemLoadCertificates;
+var
+  lList: TPemDERList;
+  lPEM: String;
+begin
+  lPEM:='Subject: leaf'+sLineBreak
+        +_BEGIN_CERTIFICATE+sLineBreak+'AQID'+sLineBreak+_END_CERTIFICATE+sLineBreak
+        +_BEGIN_PUBLIC_KEY+sLineBreak+'CQkJ'+sLineBreak+_END_PUBLIC_KEY+sLineBreak
+        +'  '+_BEGIN_CERTIFICATE+'  '+sLineBreak+'BAUG'+sLineBreak+'Bw=='+sLineBreak+_END_CERTIFICATE+sLineBreak;
+  lList:=PemLoadCertificates(lPEM);
+  AssertEquals('Certificate count',2,Length(lList));
+  AssertEquals('First certificate','010203',BytesToHexStr(lList[0]));
+  AssertEquals('Second certificate split over lines','04050607',BytesToHexStr(lList[1]));
+
+  lList:=PemLoadCertificates(_BEGIN_CERTIFICATE+sLineBreak+'AQID'+sLineBreak
+                             +_BEGIN_CERTIFICATE+sLineBreak+'BAUG'+sLineBreak+_END_CERTIFICATE);
+  AssertEquals('Block cut off by another begin line is skipped',1,Length(lList));
+  AssertEquals('Complete block after a cut-off one','040506',BytesToHexStr(lList[0]));
+
+  lList:=PemLoadCertificates(_BEGIN_CERTIFICATE+sLineBreak+'AQID'+sLineBreak);
+  AssertEquals('Block without end line',0,Length(lList));
+
+  AssertEquals('No certificate blocks',0,Length(PemLoadCertificates('no PEM here')));
+
+  try
+    PemLoadCertificates(_BEGIN_CERTIFICATE+sLineBreak+'AQ*D'+sLineBreak+_END_CERTIFICATE);
+    Fail('Non-base64 line in a block raises EHashUtil');
+  except
+    on E: EHashUtil do ;
+  end;
 end;
 
 initialization

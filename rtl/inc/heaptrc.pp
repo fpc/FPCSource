@@ -2227,6 +2227,7 @@ type
     newMgr.MemSize := @HeapTracer.TraceMemSize;
     newMgr.GetHeapStatus := @HeapTracer.TraceGetHeapStatus;
     newMgr.GetFPCHeapStatus := @HeapTracer.TraceGetFPCHeapStatus;
+    newMgr.TryGetMem := nil;
     SetMemoryManager(newMgr);
     mgrInstalled := true;
     usedAtStartup := prevMgr.GetFPCHeapStatus.CurrHeapUsed;

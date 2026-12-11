@@ -2011,6 +2011,10 @@ implementation
           else
             fieldvardef:=vardef;
           result:=cfieldvarsym.create(symrealname,vs_value,fieldvardef,[]);
+          { a local that is an uncounted reference stays one }
+          if not addrparam and
+             tabstractvarsym(sym).is_unsafe_ref then
+            trtti_attribute_list.copyandbind(tabstractvarsym(sym).rtti_attribute_list,tfieldvarsym(result).rtti_attribute_list);
           nestedvarsst.insertsym(result);
           trecordsymtable(nestedvarsst).addfield(tfieldvarsym(result),vis_public);
 

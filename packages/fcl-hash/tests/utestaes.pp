@@ -25,6 +25,19 @@ type
     procedure TestInPlace;
     procedure TestInvalidKeySize;
     procedure TestNotInitialized;
+    procedure TestCounter;
+    procedure TestCounterWrap;
+    procedure TestHardwareSelection;
+  end;
+
+  { TTestAESPortable }
+
+  TTestAESPortable = class(TTestAES)
+  private
+    FSaved: Boolean;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
   end;
 
   { TTestAESGCM }
@@ -50,6 +63,17 @@ type
     procedure TestInPlace;
     procedure TestEmptyNonce;
     procedure TestSizeLimit;
+    procedure TestHardwareMatchesPortable;
+  end;
+
+  { TTestAESGCMPortable }
+
+  TTestAESGCMPortable = class(TTestAESGCM)
+  private
+    FSaved: Boolean;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
   end;
 
 implementation
@@ -218,6 +242,127 @@ begin
   except
     on E: EAES do ;
   end;
+end;
+
+
+// aCount counter blocks starting at aCounter, built one by one
+function CounterBlocks(const aCounter: TAESBlock; aCount: Integer): TBytes;
+
+var
+  B: Integer;
+  lValue: DWord;
+
+begin
+  Result:=[];
+  SetLength(Result,aCount*AESBlockSize);
+  lValue:=(DWord(aCounter[12]) shl 24) or (DWord(aCounter[13]) shl 16) or (DWord(aCounter[14]) shl 8) or aCounter[15];
+  for B:=0 to aCount-1 do
+    begin
+    Move(aCounter,Result[B*AESBlockSize],12);
+    Result[B*AESBlockSize+12]:=Byte(lValue shr 24);
+    Result[B*AESBlockSize+13]:=Byte(lValue shr 16);
+    Result[B*AESBlockSize+14]:=Byte(lValue shr 8);
+    Result[B*AESBlockSize+15]:=Byte(lValue);
+    {$push}{$Q-}{$R-}
+    Inc(lValue);
+    {$pop}
+    end;
+end;
+
+
+procedure TTestAES.TestCounter;
+
+var
+  I, lCount: Integer;
+  lAES: TAES;
+  lCounter, lStart: TAESBlock;
+  lData, lExpected, lStream: TBytes;
+
+begin
+  lAES.Init(HexStrToBytes(Key256));
+  for I:=0 to AESBlockSize-1 do
+    lStart[I]:=$A0+I;
+  for lCount in [0,1,3,4,5,8,9,17] do
+    begin
+    lData:=[];
+    SetLength(lData,lCount*AESBlockSize);
+    for I:=0 to Length(lData)-1 do
+      lData[I]:=Byte(I*13+lCount);
+    lStream:=CounterBlocks(lStart,lCount+1);
+    lAES.EncryptBlocks(PByte(lStream),PByte(lStream),lCount);
+    lExpected:=Copy(lData);
+    for I:=0 to Length(lExpected)-1 do
+      lExpected[I]:=lExpected[I] xor lStream[I];
+    lCounter:=lStart;
+    lAES.EncryptCounter(lCounter,PByte(lData),PByte(lData),lCount);
+    AssertEquals(Format('%d blocks in counter mode in place',[lCount]),Hex(lExpected),Hex(lData));
+    AssertEquals(Format('Counter after %d blocks',[lCount]),Hex(Copy(lStream,lCount*AESBlockSize,AESBlockSize)),
+      Hex(BytesFromVar(@lCounter,AESBlockSize)));
+    end;
+end;
+
+
+procedure TTestAES.TestCounterWrap;
+
+var
+  I: Integer;
+  lAES: TAES;
+  lCounter, lStart: TAESBlock;
+  lData, lExpected, lStream: TBytes;
+
+begin
+  lAES.Init(HexStrToBytes(Key128));
+  FillChar(lStart,SizeOf(lStart),$11);
+  lStart[12]:=$FF;
+  lStart[13]:=$FF;
+  lStart[14]:=$FF;
+  lStart[15]:=$FE;
+  lStream:=CounterBlocks(lStart,6);
+  AssertEquals('Reference counter wraps to zero','11111111111111111111111100000000',
+    Hex(Copy(lStream,2*AESBlockSize,AESBlockSize)));
+  lAES.EncryptBlocks(PByte(lStream),PByte(lStream),5);
+  lData:=[];
+  SetLength(lData,5*AESBlockSize);
+  for I:=0 to Length(lData)-1 do
+    lData[I]:=Byte(I);
+  lExpected:=Copy(lData);
+  for I:=0 to Length(lExpected)-1 do
+    lExpected[I]:=lExpected[I] xor lStream[I];
+  lCounter:=lStart;
+  lAES.EncryptCounter(lCounter,PByte(lData),PByte(lData),5);
+  AssertEquals('Counter wraps modulo 2^32 without touching the first 12 bytes',Hex(lExpected),Hex(lData));
+  AssertEquals('Counter after the wrap','11111111111111111111111100000003',Hex(BytesFromVar(@lCounter,AESBlockSize)));
+end;
+
+
+procedure TTestAES.TestHardwareSelection;
+
+var
+  lAES: TAES;
+
+begin
+  lAES.Init(HexStrToBytes(Key128));
+  AssertEquals('Init selects AES-NI exactly when allowed and available',AESUseHardware and AESHardwareAvailable,
+    lAES.Hardware);
+  lAES.Clear;
+  AssertFalse('No AES-NI after Clear',lAES.Hardware);
+end;
+
+
+procedure TTestAESPortable.SetUp;
+
+begin
+  inherited SetUp;
+  FSaved:=AESUseHardware;
+  AESUseHardware:=False;
+end;
+
+
+procedure TTestAESPortable.TearDown;
+
+begin
+  AESUseHardware:=FSaved;
+  inherited TearDown;
 end;
 
 
@@ -475,6 +620,68 @@ begin
 end;
 
 
+procedure TTestAESGCM.TestHardwareMatchesPortable;
+
+var
+  I, lADLen, lDataLen, lNonceLen: Integer;
+  lSaved: Boolean;
+  lPortable, lHardware: TAESGCM;
+  lKey, lNonce, lAD, lData, lSealed, lExpected, lPlain: TBytes;
+
+begin
+  lSaved:=AESUseHardware;
+  lKey:=HexStrToBytes(Key256);
+  try
+    AESUseHardware:=False;
+    lPortable.Init(lKey);
+    AESUseHardware:=True;
+    lHardware.Init(lKey);
+  finally
+    AESUseHardware:=lSaved;
+  end;
+  for lNonceLen in [12,8,60] do
+    for lADLen in [0,5,16,33,64,77] do
+      for lDataLen in [0,1,15,16,17,31,48,63,64,65,100,128,255,1000] do
+        begin
+        lNonce:=[];
+        SetLength(lNonce,lNonceLen);
+        for I:=0 to lNonceLen-1 do
+          lNonce[I]:=Byte(I*3+lDataLen);
+        lAD:=[];
+        SetLength(lAD,lADLen);
+        for I:=0 to lADLen-1 do
+          lAD[I]:=Byte(I*5+1);
+        lData:=[];
+        SetLength(lData,lDataLen);
+        for I:=0 to lDataLen-1 do
+          lData[I]:=Byte(I*7+lADLen);
+        lExpected:=lPortable.Seal(lNonce,lAD,lData);
+        lSealed:=lHardware.Seal(lNonce,lAD,lData);
+        AssertEquals(Format('Nonce %d, AD %d, data %d: same output',[lNonceLen,lADLen,lDataLen]),Hex(lExpected),
+          Hex(lSealed));
+        AssertTrue(Format('Nonce %d, AD %d, data %d: opens',[lNonceLen,lADLen,lDataLen]),
+          lHardware.Open(lNonce,lAD,lSealed,lPlain) and (Hex(lPlain)=Hex(lData)));
+        end;
+end;
+
+
+procedure TTestAESGCMPortable.SetUp;
+
+begin
+  inherited SetUp;
+  FSaved:=AESUseHardware;
+  AESUseHardware:=False;
+end;
+
+
+procedure TTestAESGCMPortable.TearDown;
+
+begin
+  AESUseHardware:=FSaved;
+  inherited TearDown;
+end;
+
+
 initialization
-  RegisterTests([TTestAES,TTestAESGCM]);
+  RegisterTests([TTestAES,TTestAESPortable,TTestAESGCM,TTestAESGCMPortable]);
 end.

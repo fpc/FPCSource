@@ -102,6 +102,56 @@ password=
 hostname=127.0.0.1
 charset=utf8mb4
 
+[mysql81]
+; MySQL 8.1 or 8.2 database:
+connector=sql
+connectorparams=mysql81
+name=testdb
+user=root
+password=
+hostname=127.0.0.1
+charset=utf8mb4
+
+[mysql83]
+; MySQL 8.3 database:
+connector=sql
+connectorparams=mysql83
+name=testdb
+user=root
+password=
+hostname=127.0.0.1
+charset=utf8mb4
+
+[mysql84]
+; MySQL 8.4 database:
+connector=sql
+connectorparams=mysql84
+name=testdb
+user=root
+password=
+hostname=127.0.0.1
+charset=utf8mb4
+
+[mysql90]
+; MySQL 9.x database:
+connector=sql
+connectorparams=mysql90
+name=testdb
+user=root
+password=
+hostname=127.0.0.1
+charset=utf8mb4
+
+[mysql267]
+; MySQL 26.x database:
+connector=sql
+connectorparams=mysql267
+name=testdb
+user=root
+password=
+hostname=127.0.0.1
+charset=utf8mb4
+
 [mssql]
 ; MS SQL Server database:
 connector=sql

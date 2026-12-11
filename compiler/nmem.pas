@@ -844,6 +844,8 @@ implementation
     function taddrnode.pass_1 : tnode;
       begin
          result:=nil;
+         { the address of a [Weak] reference is that of its control block pointer }
+         mark_weak_ref_slot(left);
          firstpass(left);
          if codegenerror then
           exit;
@@ -1029,6 +1031,11 @@ implementation
     function tsubscriptnode.pass_1 : tnode;
       begin
          result:=nil;
+         if is_weak_ref_rvalue(self) then
+           begin
+             result:=load_weak_ref_target(self);
+             exit;
+           end;
          firstpass(left);
          if codegenerror then
           exit;

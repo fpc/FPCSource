@@ -79,6 +79,9 @@ interface
          { assembler is part of the LLVM toolchain }
          ,af_llvm
          ,af_supports_hlcfi
+         { the binary object writer produces correct output when the target
+           endianness differs from the host's }
+         ,af_supports_cross_endian
        );
 
        pasminfo = ^tasminfo;
@@ -183,7 +186,10 @@ interface
               executables }
             tf_init_final_units_by_calls,
             { indicates that the default value of the ts_wasm_threads target switch is 'on' for this target }
-            tf_wasm_threads
+            tf_wasm_threads,
+            { the internal linker produces correct output when the target
+              endianness differs from the host's }
+            tf_supports_cross_endian_internal_linker
        );
        psysteminfo = ^tsysteminfo;
        { using packed causes bus errors on processors which require alignment }
@@ -335,6 +341,9 @@ interface
        { systems that allow external far variables }
        systems_allow_external_far_var = [system_i8086_msdos,system_i8086_win16,system_i8086_embedded];
 
+       { systems that support '.data.rel.ro' sections }
+       systems_support_data_rel_ro = systems_android + systems_linux + systems_bsd;
+
        { all symbian systems }
        systems_symbian = [system_i386_symbian,system_arm_symbian];
 
@@ -391,6 +400,17 @@ interface
        { all systems for which weak linking has been tested/is supported }
        systems_weak_linking = systems_darwin + systems_solaris + systems_linux + systems_android + systems_bsd +
                               [system_m68k_sinclairql];
+
+       { the systems on which the internal ELF writer puts the read-only data
+         of position independent code in .data.rel.ro, and the Linux linker
+         asks for PT_GNU_RELRO to make it read-only again once relocated: those
+         whose static programs make that range read-only (FPC's own start,
+         InitTLS in rtl/linux/system.pp, for i386, x86_64 and arm Linux, where
+         a static program linked with a C library depends on that library's
+         start; Bionic's start on Android). The gas writer does the same on
+         more systems (aggas.pas), among them the BSDs and 32-bit SPARC Linux,
+         whose static starts leave the range writable }
+       systems_internal_elf_data_rel_ro = [system_i386_linux,system_x86_64_linux,system_arm_linux] + systems_android;
 
        systems_internal_sysinit = [system_i386_win32,system_x86_64_win64,
                                    system_i386_linux,system_powerpc64_linux,system_sparc64_linux,system_x86_64_linux,

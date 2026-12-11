@@ -36,7 +36,7 @@ interface
       symtype,symdef,
       aasmbase,aasmdata,
       node,nflw,
-      pass_2,cgbase,cgutils,ncgutil,cgexcept;
+      pass_2,cgbase,cgutils,ncgutil,ncgregvar,cgexcept;
 
     type
        tcgwhilerepeatnode = class(twhilerepeatnode)
@@ -144,8 +144,9 @@ implementation
              usedregvars.mmregvars.init;
 
              { we have to synchronise both the regvars used in the loop }
-             { and the ones in the while/until condition                }
-             get_used_regvars(self,usedregvars);
+             { and the ones in the while/until condition, except the    }
+             { ones which are not live at the start of the loop         }
+             get_used_regvars_loop(self,right,usedregvars);
              gen_sync_regvars(current_asmdata.CurrAsmList,usedregvars);
            end
          else

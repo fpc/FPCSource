@@ -915,13 +915,13 @@ Type
 
   TResponses = Class(TNamedOpenAPIObjectList)
   Private
-    function GetObject(const aName : TJSONStringType) : TResponse;
-    function GetResponseByIndex(aIndex : Integer): TResponse;
+    function GetObject(const aName : TJSONStringType) : TResponseOrReference;
+    function GetResponseByIndex(aIndex : Integer): TResponseOrReference;
   Public
     constructor Create(aParent : TBaseOpenAPIObject; const aPathComponent : TJSONStringType); reintroduce;
-    function AddItem(const aName : TJSONStringType) : TResponse;
-    property ResponseByIndex[aIndex : Integer] : TResponse Read GetResponseByIndex;
-    property Encodings[aName : TJSONStringType] : TResponse Read GetObject; default;
+    function AddItem(const aName : TJSONStringType) : TResponseOrReference;
+    property ResponseByIndex[aIndex : Integer] : TResponseOrReference Read GetResponseByIndex;
+    property Encodings[aName : TJSONStringType] : TResponseOrReference Read GetObject; default;
   end;
   TResponsesArray = array of TResponses;
 
@@ -3917,25 +3917,25 @@ end;
 
 { TResponses }
 
-function TResponses.GetObject(const aName: TJSONStringType): TResponse;
+function TResponses.GetObject(const aName: TJSONStringType): TResponseOrReference;
 begin
-  Result:=TResponse(GetObjectByName(aName));
+  Result:=TResponseOrReference(GetObjectByName(aName));
 end;
 
-function TResponses.GetResponseByIndex(aIndex : Integer): TResponse;
+function TResponses.GetResponseByIndex(aIndex : Integer): TResponseOrReference;
 begin
-  Result:=TResponse(NamedObjects[aIndex].Object_);
+  Result:=TResponseOrReference(NamedObjects[aIndex].Object_);
 end;
 
 
 constructor TResponses.Create(aParent: TBaseOpenAPIObject; const aPathComponent : TJSONStringType);
 begin
-  Inherited Create(aParent,aPathComponent,TResponse);
+  Inherited Create(aParent,aPathComponent,TResponseOrReference);
 end;
 
-function TResponses.AddItem(const aName: TJSONStringType): TResponse;
+function TResponses.AddItem(const aName: TJSONStringType): TResponseOrReference;
 begin
-  Result:=CreateNew(aName) as TResponse;
+  Result:=CreateNew(aName) as TResponseOrReference;
 //  Add(aName,Result);
 end;
 

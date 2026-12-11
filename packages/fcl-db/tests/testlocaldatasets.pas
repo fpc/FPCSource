@@ -1,0 +1,841 @@
+{ Tests on TMemDataset, TBufDataset, TDbf and TSdfDataSet instances that the tests create themselves; registered for every connector }
+unit TestLocalDatasets;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  fpcunit, testregistry,
+  Classes, SysUtils, Variants, db, dbconst, memds, bufdataset, dbf, sdfdata, sqldb;
+
+type
+
+  { TTestLocalDatasets }
+
+  TTestLocalDatasets = class(TTestCase)
+  private
+    FSeen: UnicodeString;
+    FRefuse: Boolean;
+    FTryLocate: Boolean;
+    FLocateRaised: Boolean;
+    FSeenBefore: Integer;
+    FSeenAfter: Integer;
+    procedure DoValidate(Sender: TField);
+    procedure DoFilterRecord(DataSet: TDataSet; var Accept: Boolean);
+    function FailedLocate(aDataSet: TDataSet): Boolean;
+    function FailedLookup(aDataSet: TDataSet): Boolean;
+    function NewBufDataset: TBufDataset;
+    procedure CheckConvert(aDataSet: TDataSet; aField: TField; aToNative: Boolean; const aWhat: string);
+    procedure CheckAfter(const aWhat: string; aRaised: Boolean; aDataSet: TDataSet; aState: TDataSetState);
+    procedure CheckFilterRaises(const aWhat: string; aDataSet: TDataSet);
+  published
+    // Append and Edit on a TMemDataset add records
+    procedure TestMemDatasetAppend;
+    // Lookup on an empty TMemDataset returns Null
+    procedure TestMemDatasetLookupEmpty;
+    // An empty TDbf date field reads as 0 and becomes Null when set to ''
+    procedure TestDbfEmptyDate;
+    // AsAnsiString of a TWideStringField converts in both directions, also through SetFields
+    procedure TestWideStringAsAnsiString;
+    // A transliterated TStringField hands Translate at most DataSize-1 characters and separate buffers
+    procedure TestStringFieldTransliterate;
+    // A TWideStringField larger than dsMaxStringSize stores its whole value, also as seen by OnValidate
+    procedure TestLargeWideStringValidate;
+    // DataConvert of a TWideStringField writes at most DataSize bytes and a value is truncated to Size
+    procedure TestWideStringDataConvert;
+    // A ftFixedWideChar field stores and converts its text as a ftWideString field does
+    procedure TestFixedWideCharDataConvert;
+    // TFMTBCDField.AsCurrency stores the value whatever the scale of the field
+    procedure TestFMTBCDAsCurrency;
+    // TParam.AssignFromField and AssignToField take the text of a wide memo field
+    procedure TestParamWideMemo;
+    // The message of an EUpdateError is the native error text, '%' included
+    procedure TestUpdateErrorMessage;
+    // PSGetUpdateException of a dataset passes on the message of the exception
+    procedure TestDatasetUpdateErrorMessage;
+    // PSGetUpdateException of a TSQLQuery adds the message to its own text
+    procedure TestQueryUpdateErrorMessage;
+    // Failed Locate and Lookup leave the dataset usable and allocate nothing
+    procedure TestFailedLocateLookup;
+    // A failed Locate inside a filter event leaves the current record in place
+    procedure TestLocateInFilterEvent;
+    // A raising filter event leaves a TBufDataset usable
+    procedure TestBufDatasetFilterRaises;
+    // A raising filter event leaves a TDbf usable
+    procedure TestDbfFilterRaises;
+    // A raising filter event leaves a TSdfDataSet usable
+    procedure TestSdfFilterRaises;
+    // LoadFromStream of a truncated stream leaves the dataset closed and usable
+    procedure TestLoadTruncatedStream;
+    // ApplyUpdates whose resync raises leaves the dataset in browse state
+    procedure TestApplyUpdatesResyncRaises;
+  end;
+
+implementation
+
+type
+  EFilterRefused = class(Exception);
+  EResyncRefused = class(Exception);
+
+  { TMemDataset that records what Translate is given }
+  TTranslateDataset = class(TMemDataset)
+  public
+    Longest: SizeInt;
+    DestSize: SizeInt;
+    SameBuffer: Boolean;
+    function Translate(Src, Dest: PAnsiChar; ToOem: Boolean): Integer; override;
+  end;
+
+  { TMemDataset with access to PSGetUpdateException }
+  TUpdateErrorDataset = class(TMemDataset);
+
+  { TSQLQuery with access to PSGetUpdateException }
+  TUpdateErrorQuery = class(TSQLQuery);
+
+  { TBufDataset whose next Resync raises when Refuse is set }
+  TResyncDataset = class(TBufDataset)
+  public
+    Refuse: Boolean;
+    procedure Resync(Mode: TResyncMode); override;
+  end;
+
+const
+  cExtra = 16;
+  cFill = $5A;
+
+{ TTranslateDataset }
+
+function TTranslateDataset.Translate(Src, Dest: PAnsiChar; ToOem: Boolean): Integer;
+begin
+  if ToOem and (Src=Dest) then
+    SameBuffer:=True;
+  Result:=StrLen(Src);
+  if Result>Longest then
+    Longest:=Result;
+  if Result>DestSize-1 then
+    Result:=DestSize-1;
+  if Src<>Dest then
+    Move(Src^,Dest^,Result);
+  Dest[Result]:=#0;
+end;
+
+{ TResyncDataset }
+
+procedure TResyncDataset.Resync(Mode: TResyncMode);
+begin
+  if Refuse then
+    begin
+    Refuse:=False;
+    raise EResyncRefused.Create('refused by the resync');
+    end;
+  inherited Resync(Mode);
+end;
+
+{ Adds an integer field N with the values 1 and 2 to aDataSet and opens it }
+procedure FillDataset(aDataSet: TBufDataset);
+begin
+  aDataSet.FieldDefs.Add('N',ftInteger);
+  aDataSet.CreateDataset;
+  aDataSet.Append;
+  aDataSet.FieldByName('N').AsInteger:=1;
+  aDataSet.Post;
+  aDataSet.Append;
+  aDataSet.FieldByName('N').AsInteger:=2;
+  aDataSet.Post;
+  aDataSet.First;
+end;
+
+{ TTestLocalDatasets }
+
+procedure TTestLocalDatasets.DoValidate(Sender: TField);
+begin
+  FSeen:=Sender.AsUnicodeString;
+end;
+
+procedure TTestLocalDatasets.DoFilterRecord(DataSet: TDataSet; var Accept: Boolean);
+begin
+  if FRefuse then
+    raise EFilterRefused.Create('refused by the filter event');
+  if FTryLocate then
+    begin
+    FTryLocate:=False;
+    FSeenBefore:=DataSet.FieldByName('N').AsInteger;
+    FLocateRaised:=FailedLocate(DataSet);
+    FSeenAfter:=DataSet.FieldByName('N').AsInteger;
+    end;
+end;
+
+function TTestLocalDatasets.FailedLocate(aDataSet: TDataSet): Boolean;
+begin
+  Result:=False;
+  try
+    aDataSet.Locate('N','abc',[]);
+  except
+    on E: EDatabaseError do
+      Result:=True;
+  end;
+end;
+
+function TTestLocalDatasets.FailedLookup(aDataSet: TDataSet): Boolean;
+begin
+  Result:=False;
+  try
+    aDataSet.Lookup('N','abc','N');
+  except
+    on E: EDatabaseError do
+      Result:=True;
+  end;
+end;
+
+function TTestLocalDatasets.NewBufDataset: TBufDataset;
+begin
+  Result:=TBufDataset.Create(nil);
+  FillDataset(Result);
+end;
+
+procedure TTestLocalDatasets.CheckConvert(aDataSet: TDataSet; aField: TField; aToNative: Boolean; const aWhat: string);
+var
+  lSrc: UnicodeString;
+  lDest: array of Byte;
+  i: Integer;
+  lInside: Boolean;
+begin
+  lSrc:=StringOfChar(WideChar('y'),aField.Size+cExtra);
+  lDest:=nil;
+  SetLength(lDest,aField.DataSize+2*cExtra);
+  FillChar(lDest[0],Length(lDest),cFill);
+  aDataSet.DataConvert(aField,PWideChar(lSrc),@lDest[0],aToNative);
+  lInside:=True;
+  for i:=aField.DataSize to High(lDest) do
+    if lDest[i]<>cFill then
+      lInside:=False;
+  AssertTrue(aWhat+': nothing written past DataSize',lInside);
+  AssertEquals(aWhat+': converted text',Copy(lSrc,1,aField.Size),UnicodeString(PWideChar(@lDest[0])));
+end;
+
+procedure TTestLocalDatasets.CheckAfter(const aWhat: string; aRaised: Boolean; aDataSet: TDataSet; aState: TDataSetState);
+begin
+  AssertTrue(aWhat+': raised',aRaised);
+  AssertEquals(aWhat+': state',Ord(aState),Ord(aDataSet.State));
+  AssertFalse(aWhat+': controls enabled',aDataSet.ControlsDisabled);
+end;
+
+procedure TTestLocalDatasets.CheckFilterRaises(const aWhat: string; aDataSet: TDataSet);
+var
+  lRaised: Boolean;
+begin
+  aDataSet.OnFilterRecord:=@DoFilterRecord;
+  FRefuse:=False;
+  FTryLocate:=False;
+  aDataSet.Filtered:=True;
+  FRefuse:=True;
+  lRaised:=False;
+  try
+    aDataSet.First;
+    aDataSet.Next;
+  except
+    on E: EFilterRefused do
+      lRaised:=True;
+  end;
+  FRefuse:=False;
+  CheckAfter(aWhat+' with a filter event that raises',lRaised,aDataSet,dsBrowse);
+  aDataSet.Filtered:=False;
+  aDataSet.First;
+  AssertFalse(aWhat+': records after the failed filter',aDataSet.EOF);
+end;
+
+procedure TTestLocalDatasets.TestMemDatasetAppend;
+var
+  lData: TMemDataset;
+begin
+  lData:=TMemDataset.Create(nil);
+  try
+    lData.FieldDefs.Add('NAME',ftString,20);
+    lData.CreateTable;
+    lData.Open;
+    lData.Append;
+    lData.Edit;
+    lData.FieldByName('NAME').Value:='aaa';
+    lData.Post;
+    lData.Append;
+    lData.Edit;
+    lData.FieldByName('NAME').Value:='bbb';
+    lData.Post;
+    AssertEquals('RecordCount',2,lData.RecordCount);
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestMemDatasetLookupEmpty;
+var
+  lData: TMemDataset;
+begin
+  lData:=TMemDataset.Create(nil);
+  try
+    lData.FieldDefs.Add('NAME',ftString,20);
+    lData.CreateTable;
+    lData.Open;
+    AssertTrue('Lookup on an empty dataset',VarIsNull(lData.Lookup('NAME','aaaa','NAME')));
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestDbfEmptyDate;
+var
+  lData: TDbf;
+  lField: TField;
+begin
+  lData:=TDbf.Create(nil);
+  try
+    lData.Storage:=stoMemory;
+    lData.TableName:='testdatestr';
+    lData.FieldDefs.Add('DateField',ftDate);
+    lData.CreateTable;
+    lData.Open;
+    lField:=lData.FieldByName('DateField');
+    lData.Append;
+    lData.Post;
+    AssertEquals('AsFloat of an empty date',0.0,lField.AsFloat);
+    lData.Edit;
+    lField.AsDateTime:=Date;
+    lData.Post;
+    AssertEquals('AsDateTime after setting it',Date,lField.AsDateTime);
+    lData.Edit;
+    lField.AsString:='';
+    lData.Post;
+    AssertTrue('Null after AsString:=''''',lField.IsNull);
+    AssertEquals('AsFloat after AsString:=''''',0.0,lField.AsFloat);
+    lData.Close;
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestWideStringAsAnsiString;
+var
+  lData: TMemDataset;
+  lField: TField;
+  lValue: AnsiString;
+begin
+  lData:=TMemDataset.Create(nil);
+  try
+    lData.FieldDefs.Add('W',ftWideString,10);
+    lData.CreateTable;
+    lData.Open;
+    lData.Append;
+    lField:=lData.FieldByName('W');
+    AssertEquals('Field class',TWideStringField,lField.ClassType);
+    lField.AsAnsiString:='abc';
+    AssertEquals('AsUnicodeString after AsAnsiString','abc',lField.AsUnicodeString);
+    lField.AsUnicodeString:='xyz';
+    AssertEquals('AsAnsiString after AsUnicodeString','xyz',lField.AsAnsiString);
+    lValue:='uvw';
+    lData.SetFields([lValue]);
+    AssertEquals('AsUnicodeString after SetFields','uvw',lField.AsUnicodeString);
+    lData.Post;
+    AssertEquals('AsAnsiString after Post','uvw',lField.AsAnsiString);
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestStringFieldTransliterate;
+var
+  lData: TTranslateDataset;
+
+  procedure Check(const aName: string);
+  var
+    lField: TStringField;
+    lValue: AnsiString;
+  begin
+    lField:=lData.FieldByName(aName) as TStringField;
+    lField.Transliterate:=True;
+    lValue:=StringOfChar('a',lField.DataSize*2);
+    lData.DestSize:=lField.DataSize;
+    lData.Longest:=0;
+    lData.SameBuffer:=False;
+    lField.AsString:=lValue;
+    AssertTrue(aName+': at most DataSize-1 characters given to Translate',lData.Longest<=lField.DataSize-1);
+    AssertFalse(aName+': Translate gets separate buffers',lData.SameBuffer);
+    AssertEquals(aName+': value',Copy(lValue,1,lField.DataSize-1),lField.AsString);
+  end;
+
+begin
+  lData:=TTranslateDataset.Create(nil);
+  try
+    lData.FieldDefs.Add('S',ftString,5);
+    lData.FieldDefs.Add('L',ftString,dsMaxStringSize+10);
+    lData.CreateTable;
+    lData.Open;
+    lData.Append;
+    Check('S');
+    Check('L');
+    lData.Post;
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestLargeWideStringValidate;
+var
+  lData: TMemDataset;
+  lField: TField;
+
+  procedure Check(const aWhat: string; const aValue: UnicodeString);
+  begin
+    FSeen:='';
+    lField.AsUnicodeString:=aValue;
+    AssertEquals(aWhat+': value seen by OnValidate',aValue,FSeen);
+    AssertEquals(aWhat+': value',aValue,lField.AsUnicodeString);
+  end;
+
+begin
+  lData:=TMemDataset.Create(nil);
+  try
+    lData.FieldDefs.Add('L',ftWideString,9000);
+    lData.CreateTable;
+    lData.Open;
+    lField:=lData.FieldByName('L');
+    AssertTrue('DataSize larger than dsMaxStringSize',lField.DataSize>dsMaxStringSize);
+    lField.OnValidate:=@DoValidate;
+    lData.Append;
+    Check('Short value','abc');
+    Check('Value of the field size',StringOfChar(WideChar('x'),lField.Size));
+    lData.Post;
+    AssertEquals('Value after Post',StringOfChar(WideChar('x'),lField.Size),lField.AsUnicodeString);
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestWideStringDataConvert;
+var
+  lData: TMemDataset;
+  lShort, lLong: TField;
+
+  procedure CheckStore(aField: TField);
+  var
+    lValue: UnicodeString;
+  begin
+    lValue:=StringOfChar(WideChar('z'),aField.Size+5000);
+    aField.AsUnicodeString:=lValue;
+    AssertEquals(aField.FieldName+': value truncated to Size',Copy(lValue,1,aField.Size),aField.AsUnicodeString);
+  end;
+
+begin
+  lData:=TMemDataset.Create(nil);
+  try
+    lData.FieldDefs.Add('S',ftWideString,10);
+    lData.FieldDefs.Add('L',ftWideString,9000);
+    lData.CreateTable;
+    lData.Open;
+    lShort:=lData.FieldByName('S');
+    lLong:=lData.FieldByName('L');
+    AssertTrue('S fits dsMaxStringSize',lShort.DataSize<=dsMaxStringSize);
+    AssertTrue('L exceeds dsMaxStringSize',lLong.DataSize>dsMaxStringSize);
+    CheckConvert(lData,lShort,True,'S to native');
+    CheckConvert(lData,lShort,False,'S from native');
+    CheckConvert(lData,lLong,True,'L to native');
+    CheckConvert(lData,lLong,False,'L from native');
+    lData.Append;
+    CheckStore(lShort);
+    CheckStore(lLong);
+    lData.Post;
+    AssertEquals('S after Post',StringOfChar(WideChar('z'),lShort.Size),lShort.AsUnicodeString);
+    AssertEquals('L after Post',StringOfChar(WideChar('z'),lLong.Size),lLong.AsUnicodeString);
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestFixedWideCharDataConvert;
+var
+  lData: TMemDataset;
+  lShort, lLong: TField;
+
+  procedure CheckStore(aField: TField);
+  var
+    lValue: UnicodeString;
+  begin
+    AssertEquals(aField.FieldName+': field class',TWideStringField,aField.ClassType);
+    AssertTrue(aField.FieldName+': data type',aField.DataType=ftFixedWideChar);
+    aField.AsUnicodeString:='abc';
+    AssertEquals(aField.FieldName+': short value','abc',aField.AsUnicodeString);
+    lValue:=StringOfChar(WideChar('z'),aField.Size+50);
+    aField.AsUnicodeString:=lValue;
+    AssertEquals(aField.FieldName+': value truncated to Size',Copy(lValue,1,aField.Size),aField.AsUnicodeString);
+  end;
+
+begin
+  lData:=TMemDataset.Create(nil);
+  try
+    lData.FieldDefs.Add('S',ftFixedWideChar,10);
+    lData.FieldDefs.Add('L',ftFixedWideChar,9000);
+    lData.CreateTable;
+    lData.Open;
+    lShort:=lData.FieldByName('S');
+    lLong:=lData.FieldByName('L');
+    AssertTrue('S fits dsMaxStringSize',lShort.DataSize<=dsMaxStringSize);
+    AssertTrue('L exceeds dsMaxStringSize',lLong.DataSize>dsMaxStringSize);
+    lData.Append;
+    CheckStore(lShort);
+    CheckStore(lLong);
+    lData.Post;
+    AssertEquals('S after Post',StringOfChar(WideChar('z'),lShort.Size),lShort.AsUnicodeString);
+    AssertEquals('L after Post',StringOfChar(WideChar('z'),lLong.Size),lLong.AsUnicodeString);
+    CheckConvert(lData,lShort,True,'S to native');
+    CheckConvert(lData,lShort,False,'S from native');
+    CheckConvert(lData,lLong,True,'L to native');
+    CheckConvert(lData,lLong,False,'L from native');
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestFMTBCDAsCurrency;
+const
+  cScales: array[0..3] of Integer = (0, 2, 4, 6);
+var
+  lData: TBufDataset;
+  lDef: TFieldDef;
+  lField: TField;
+  i: Integer;
+
+  procedure Store(aValue: Currency);
+  begin
+    lField.Clear;
+    lField.AsCurrency:=aValue;
+    AssertFalse(lField.FieldName+': not empty after storing '+CurrToStr(aValue),lField.IsNull);
+    AssertEquals(lField.FieldName+': value',aValue,lField.AsCurrency);
+  end;
+
+begin
+  lData:=TBufDataset.Create(nil);
+  try
+    for i:=Low(cScales) to High(cScales) do
+      begin
+      lDef:=lData.FieldDefs.AddFieldDef;
+      lDef.Name:='F'+IntToStr(cScales[i]);
+      lDef.DataType:=ftFmtBCD;
+      lDef.Precision:=12;
+      lDef.Size:=cScales[i];
+      end;
+    lData.CreateDataset;
+    lData.Open;
+    lData.Append;
+    for i:=Low(cScales) to High(cScales) do
+      begin
+      lField:=lData.FieldByName('F'+IntToStr(cScales[i]));
+      Store(12.25);
+      Store(2);
+      if cScales[i]=6 then
+        AssertEquals(lField.FieldName+': AsString','2',lField.AsString);
+      Store(0);
+      Store(-1.5);
+      end;
+    lData.Post;
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestParamWideMemo;
+const
+  cFirst: UnicodeString = 'a'#$0101'b';
+  cSecond: UnicodeString = 'x'#$0103;
+var
+  lData: TBufDataset;
+  lField: TField;
+  lParam: TParam;
+begin
+  lData:=TBufDataset.Create(nil);
+  lParam:=TParam.Create(nil);
+  try
+    lData.FieldDefs.Add('W',ftWideMemo);
+    lData.CreateDataset;
+    lData.Open;
+    lField:=lData.FieldByName('W');
+    AssertTrue('The field is a wide memo',lField.DataType=ftWideMemo);
+    lData.Append;
+    lField.AsWideString:=cFirst;
+    lData.Post;
+    lParam.AssignFromField(lField);
+    AssertEquals('AssignFromField: text',cFirst,lParam.AsWideString);
+    AssertTrue('AssignFromField: type',lParam.DataType=ftWideString);
+    lParam.DataType:=ftWideMemo;
+    lParam.Value:=cSecond;
+    lData.Edit;
+    lParam.AssignToField(lField);
+    lData.Post;
+    AssertEquals('AssignToField: text',cSecond,lField.AsWideString);
+  finally
+    lParam.Free;
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestUpdateErrorMessage;
+
+  procedure Check(const aNative, aContext: string);
+  var
+    lError: EUpdateError;
+  begin
+    lError:=EUpdateError.Create(aNative,aContext,1,2,nil);
+    try
+      AssertEquals('Message of "'+aNative+'"',aNative,lError.Message);
+      AssertEquals('Context',aContext,lError.Context);
+      AssertEquals('ErrorCode',1,lError.ErrorCode);
+      AssertEquals('PreviousError',2,lError.PreviousError);
+    finally
+      lError.Free;
+    end;
+  end;
+
+begin
+  Check('bad %s value','ctx');
+  Check('100% done %d','');
+end;
+
+procedure TTestLocalDatasets.TestDatasetUpdateErrorMessage;
+var
+  lData: TUpdateErrorDataset;
+  lError, lPrevious: EUpdateError;
+begin
+  lData:=TUpdateErrorDataset.Create(nil);
+  try
+    lError:=lData.PSGetUpdateException(Exception.Create('50% %s off'),nil);
+    try
+      AssertEquals('Message without a previous error','50% %s off',lError.Message);
+    finally
+      lError.Free;
+    end;
+    lPrevious:=EUpdateError.Create('previous','',7,0,nil);
+    try
+      lError:=lData.PSGetUpdateException(Exception.Create('25% %d more'),lPrevious);
+      try
+        AssertEquals('Message with a previous error','25% %d more',lError.Message);
+        AssertEquals('PreviousError is the ErrorCode of the previous error',7,lError.PreviousError);
+      finally
+        lError.Free;
+      end;
+    finally
+      lPrevious.Free;
+    end;
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestQueryUpdateErrorMessage;
+var
+  lQuery: TUpdateErrorQuery;
+  lError: EUpdateError;
+begin
+  lQuery:=TUpdateErrorQuery.Create(nil);
+  try
+    lError:=lQuery.PSGetUpdateException(Exception.Create('x %d y'),nil);
+    try
+      AssertEquals('Message',Format(SOnUpdateError,['x %d y']),lError.Message);
+      AssertEquals('Context','x %d y',lError.Context);
+    finally
+      lError.Free;
+    end;
+  finally
+    lQuery.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestFailedLocateLookup;
+var
+  lData: TBufDataset;
+  lUsed: PtrUInt;
+  i: Integer;
+begin
+  lData:=NewBufDataset;
+  try
+    CheckAfter('Locate with a key the field cannot take',FailedLocate(lData),lData,dsBrowse);
+    AssertTrue('Locate after the failed one',lData.Locate('N',2,[]));
+    CheckAfter('Lookup with a key the field cannot take',FailedLookup(lData),lData,dsBrowse);
+    AssertEquals('Lookup after the failed one',1,Integer(lData.Lookup('N',1,'N')));
+    FailedLocate(lData);
+    FailedLookup(lData);
+    lUsed:=GetHeapStatus.TotalAllocated;
+    for i:=1 to 10 do
+      begin
+      FailedLocate(lData);
+      FailedLookup(lData);
+      end;
+    AssertEquals('Memory left behind by failed calls',0,Int64(GetHeapStatus.TotalAllocated)-Int64(lUsed));
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestLocateInFilterEvent;
+var
+  lData: TBufDataset;
+  i: Integer;
+begin
+  lData:=NewBufDataset;
+  try
+    lData.Last;
+    for i:=3 to 100 do
+      begin
+      lData.Append;
+      lData.FieldByName('N').AsInteger:=i;
+      lData.Post;
+      end;
+    lData.First;
+    FRefuse:=False;
+    lData.OnFilterRecord:=@DoFilterRecord;
+    lData.Filtered:=True;
+    FTryLocate:=True;
+    FLocateRaised:=False;
+    FSeenBefore:=-1;
+    FSeenAfter:=-2;
+    while not lData.EOF do
+      lData.Next;
+    AssertFalse('The filter event ran while scrolling',FTryLocate);
+    AssertTrue('Locate in the filter event raised',FLocateRaised);
+    AssertEquals('Record seen by the filter event after the failed Locate',FSeenBefore,FSeenAfter);
+    CheckAfter('Locate in a filter event',True,lData,dsBrowse);
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestBufDatasetFilterRaises;
+var
+  lData: TBufDataset;
+begin
+  lData:=NewBufDataset;
+  try
+    CheckFilterRaises('TBufDataset',lData);
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestDbfFilterRaises;
+var
+  lData: TDbf;
+begin
+  lData:=TDbf.Create(nil);
+  try
+    lData.Storage:=stoMemory;
+    lData.TableName:='testfilter';
+    lData.FieldDefs.Add('N',ftInteger);
+    lData.CreateTable;
+    lData.Open;
+    lData.Append;
+    lData.FieldByName('N').AsInteger:=1;
+    lData.Post;
+    lData.Append;
+    lData.FieldByName('N').AsInteger:=2;
+    lData.Post;
+    lData.First;
+    CheckFilterRaises('TDbf',lData);
+    lData.Close;
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestSdfFilterRaises;
+var
+  lData: TSdfDataSet;
+  lLines: TStringList;
+  lFileName: string;
+begin
+  lFileName:=GetTempFileName;
+  lLines:=TStringList.Create;
+  try
+    lLines.Add('1');
+    lLines.Add('2');
+    lLines.SaveToFile(lFileName);
+  finally
+    lLines.Free;
+  end;
+  lData:=TSdfDataSet.Create(nil);
+  try
+    lData.Schema.Add('N');
+    lData.FileName:=lFileName;
+    lData.Open;
+    CheckFilterRaises('TSdfDataSet',lData);
+    lData.Close;
+  finally
+    lData.Free;
+    DeleteFile(lFileName);
+  end;
+end;
+
+procedure TTestLocalDatasets.TestLoadTruncatedStream;
+var
+  lData, lLoaded: TBufDataset;
+  lStream: TMemoryStream;
+  lRaised: Boolean;
+begin
+  lLoaded:=nil;
+  lStream:=TMemoryStream.Create;
+  try
+    lData:=NewBufDataset;
+    try
+      lData.SaveToStream(lStream,dfBinary);
+    finally
+      lData.Free;
+    end;
+    lStream.Size:=lStream.Size-3;
+    lStream.Position:=0;
+    lLoaded:=TBufDataset.Create(nil);
+    lRaised:=False;
+    try
+      lLoaded.LoadFromStream(lStream,dfBinary);
+    except
+      on E: EReadError do
+        lRaised:=True;
+    end;
+    CheckAfter('LoadFromStream of a stream that ends early',lRaised,lLoaded,dsInactive);
+    lStream.Clear;
+    lData:=NewBufDataset;
+    try
+      lData.SaveToStream(lStream,dfBinary);
+    finally
+      lData.Free;
+    end;
+    lStream.Position:=0;
+    lLoaded.LoadFromStream(lStream,dfBinary);
+    AssertEquals('Records after loading a complete stream',2,lLoaded.RecordCount);
+  finally
+    lLoaded.Free;
+    lStream.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestApplyUpdatesResyncRaises;
+var
+  lData: TResyncDataset;
+  lRaised: Boolean;
+begin
+  lData:=TResyncDataset.Create(nil);
+  try
+    FillDataset(lData);
+    lData.Refuse:=True;
+    lRaised:=False;
+    try
+      lData.ApplyUpdates;
+    except
+      on E: EResyncRefused do
+        lRaised:=True;
+    end;
+    CheckAfter('ApplyUpdates whose resync raises',lRaised,lData,dsBrowse);
+  finally
+    lData.Free;
+  end;
+end;
+
+initialization
+  RegisterTest(TTestLocalDatasets);
+end.

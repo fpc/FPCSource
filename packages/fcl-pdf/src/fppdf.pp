@@ -97,10 +97,16 @@ type
     poPageOriginAtTop, poSubsetFont, poMetadataEntry, poNoTrailerID, poUseImageTransparency,poUTF16info);
   TPDFOptions = set of TPDFOption;
 
+  // Text alignment of form fields (/Q: 0=Left, 1=Centered, 2=Right)
+  TPDFAcroTextAlignment = (atoLeft, atoCenter, atoRight);
+  // Standard font families usable in form fields
+  TPDFAcroFontFamily = (affHelvetica, affCourier, affTimes);
+
   EPDF = Class(Exception);
 
   // forward declarations
   TPDFDocument = class;
+  TPDFAnnot = class;
   TPDFAnnotList = class;
   TPDFLineStyleDef = class;
   TPDFPage = class;
@@ -955,6 +961,19 @@ type
     { Same as above, but lets the caller pick the destination mode explicitly.
       Pass gdmLegacy to reproduce the exact pre-fix behaviour for backward compatibility. }
     Procedure AddInternalLink(const APosX, APosY, AWidth, AHeight: TPDFFloat; const APageIndex: Integer; const ADestMode: TPDFGoToDestMode; ABorder: boolean = false); overload;
+    { AcroForm fields: create an empty annotation with Annots.AddAnnot, set up its
+      Field, then draw it once with one of these methods. AName is mandatory.
+      Coordinates work like AddExternalLink. An annotation that is never drawn
+      is not written to the PDF. }
+    { Uses Field.Value, Alignment, MaxLen, Multiline, ReadOnly, Required, SetFont, Style.TextColor. }
+    Procedure DrawTextField(const AAnnot: TPDFAnnot; const APosX, APosY, AWidth, AHeight: TPDFFloat;
+      const AName: String);
+    { Uses Field.Checked, ReadOnly, Required. }
+    Procedure DrawCheckBoxField(const AAnnot: TPDFAnnot; const APosX, APosY, AWidth, AHeight: TPDFFloat;
+      const AName: String);
+    { Uses Field.Options, Value, Editable, Alignment, ReadOnly, Required, SetFont, Style.TextColor. }
+    Procedure DrawComboBoxField(const AAnnot: TPDFAnnot; const APosX, APosY, AWidth, AHeight: TPDFFloat;
+      const AName: String);
     { This returns the paper height, converted to whatever UnitOfMeasure is set too }
     function GetPaperHeight: TPDFFloat;
     Function HasImages : Boolean;
@@ -1232,6 +1251,92 @@ type
   end;
 
 
+  { akEmpty: not drawn yet, not written to the PDF. akLink: link.
+    akWidget*: AcroForm form fields. }
+  TPDFAnnotKind = (akEmpty, akLink, akWidgetText, akWidgetCheckBox, akWidgetRadio,
+    akWidgetCombo, akWidgetListBox);
+
+  { Visual style of an AcroForm field, see TPDFAcroField.Style. }
+  TPDFAcroFieldStyle = class
+  private
+    FTextColor: TARGBColor;
+    FTextColorSet: Boolean;
+    procedure SetTextColor(AValue: TARGBColor);
+  public
+    { Text color of text and combo box fields. When not set, the field uses
+      the page's text color (last SetColor) at the time it is drawn.
+      Known issue: Chrome (PDFium) swaps red and blue while the field is being edited. }
+    property TextColor: TARGBColor read FTextColor write SetTextColor;
+  end;
+
+  { AcroForm field properties, see TPDFAnnot.Field. }
+  TPDFAcroField = class
+  private
+    FName: String;
+    FValue: String;
+    FExportValue: String;
+    FChecked: Boolean;
+    FOptions: TStrings;
+    FMaxLen: Integer;
+    FReadOnly: Boolean;
+    FRequired: Boolean;
+    FMultiline: Boolean;
+    FEditable: Boolean;
+    FAlignment: TPDFAcroTextAlignment;
+    FFontIndex: Integer;          // as given to SetFont, -1 = LastFont
+    FFontSize: TPDFFloat;         // as given to SetFont, -1 = LastFont
+    FBold: Boolean;               // as given to SetFont
+    FItalic: Boolean;             // as given to SetFont
+    // font written in /DA, resolved when drawn
+    FDAFamily: TPDFAcroFontFamily;
+    FDABold: Boolean;
+    FDAItalic: Boolean;
+    FDASize: TPDFFloat;           // 0 = the viewer picks the size
+    FDAColor: TARGBColor;
+    FStyle: TPDFAcroFieldStyle;
+    FObjNum: Integer;             // filled in when written
+    procedure SetOptions(AValue: TStrings);
+  public
+    constructor Create;
+    destructor Destroy; override;
+    { Font of text and combo box fields. AFontIndex: index as returned by
+      TPDFDocument.AddFont; AFontSize: points. Negative values (the default,
+      also when SetFont is not called) mean the font/size of the page's LastFont
+      when the field is drawn. ABold/AItalic add a style to the font's own.
+      Only Helvetica, Courier and Times are supported; any other font falls
+      back to Helvetica. }
+    procedure SetFont(const AFontIndex: Integer = -1; const AFontSize: TPDFFloat = -1;
+      const ABold: Boolean = False; const AItalic: Boolean = False);
+    { Field name (/T), given to Draw*Field. Must be unique in the document. }
+    property Name: String read FName;
+    // Initial value, text and combo box fields.
+    property Value: String read FValue write FValue;
+    { "On" state name of check boxes. Not used yet: 'Yes' is always written. }
+    property ExportValue: String read FExportValue write FExportValue;
+    // Initial state of check boxes.
+    property Checked: Boolean read FChecked write FChecked;
+    // Combo box items, copied on assignment.
+    property Options: TStrings read FOptions write SetOptions;
+    // 0 = unlimited. Text fields only.
+    property MaxLen: Integer read FMaxLen write FMaxLen;
+    property ReadOnly: Boolean read FReadOnly write FReadOnly;
+    property Required: Boolean read FRequired write FRequired;
+    // Text fields only.
+    property Multiline: Boolean read FMultiline write FMultiline;
+    // The user can type a value that is not in Options. Combo boxes only.
+    property Editable: Boolean read FEditable write FEditable;
+    // Text and combo box fields.
+    property Alignment: TPDFAcroTextAlignment read FAlignment write FAlignment;
+    // The values given to SetFont.
+    property FontIndex: Integer read FFontIndex;
+    property FontSize: TPDFFloat read FFontSize;
+    property Bold: Boolean read FBold;
+    property Italic: Boolean read FItalic;
+    property Style: TPDFAcroFieldStyle read FStyle;
+    // Filled in when the document is written.
+    property ObjNum: Integer read FObjNum;
+  end;
+
   TPDFAnnot = class(TPDFObject)
   private
     FLeft: TPDFFloat;
@@ -1243,10 +1348,18 @@ type
     FExternalLink: Boolean;
     FDestPageIndex: Integer;
     FDestMode: TPDFGoToDestMode;
+    FKind: TPDFAnnotKind;
+    FField: TPDFAcroField;        // created on first use
+    function GetField: TPDFAcroField;
   public
     constructor Create(const ADocument: TPDFDocument); override; overload;
     constructor Create(const ADocument: TPDFDocument; const ALeft, ABottom, AWidth, AHeight: TPDFFloat; const AURI: String; const ABorder: Boolean = false;
       const AExternalLink: Boolean = true); overload;
+    destructor Destroy; override;
+    { akEmpty until drawn, see TPDFPage.DrawTextField. }
+    property Kind: TPDFAnnotKind read FKind;
+    { AcroForm properties: set them before drawing. }
+    property Field: TPDFAcroField read GetField;
   end;
 
 
@@ -1257,9 +1370,11 @@ type
     function    GetAnnot(AIndex: integer): TPDFAnnot;
   public
     destructor  Destroy; override;
+    { Appends an empty annotation (akEmpty), written only once drawn. }
     function    AddAnnot: TPDFAnnot;
     function    Count: integer;
     procedure   Add(AAnnot: TPDFAnnot);
+    function    IndexOf(AAnnot: TPDFAnnot): integer;
     property    Annots[AIndex: integer]: TPDFAnnot read GetAnnot; default;
   end;
 
@@ -1483,6 +1598,9 @@ type
     FPageXRefs: array of Integer; // maps page index (document reading order) -> xref object number of that page
     FPendingDestArrays: array of TPDFArray;   // GoTo destination arrays awaiting page resolution
     FPendingDestPageIdx: array of Integer;    // target page index for each pending array, same order
+    FAcroFormXRef: Integer;                   // /AcroForm dict, 0 until the first field is written
+    // fonts in AcroForm /DR [family, bold, italic], 0 until created
+    FAcroFormFontXRef: array[TPDFAcroFontFamily, Boolean, Boolean] of Integer;
     FOutlines: TPDFOutlineItems;
     function GetForm(AIndex: Integer): TPDFForm;
     function GetFormCount: Integer;
@@ -1546,6 +1664,12 @@ type
     procedure CreateImageMaskEntry(ImgWidth, ImgHeight, NumImg: integer;
       ImageDict: TPDFDictionary);virtual;
     function CreateAnnotEntry(const APageNum, AnnotNum: integer): integer; virtual;
+    { Creates the /AcroForm dictionary on first call, returns its object number. }
+    function EnsureAcroForm: integer; virtual;
+    { Creates a standard font on first use in /AcroForm /DR, returns its resource name (for /DA). }
+    function EnsureAcroFormFont(const AFamily: TPDFAcroFontFamily; const ABold, AItalic: Boolean): String; virtual;
+    { Writes the widget of a form-field annotation and adds it to /AcroForm /Fields. }
+    function CreateFormFieldEntry(const APageNum, AnnotNum: integer): integer; virtual;
     function CreateCIDToGIDMap(const AFontNum: integer): integer; virtual;
     procedure CreatePageStream(APage : TPDFPage; PageNum: integer);
     // The resource dictionary of the first page, or nil when there is none.
@@ -1765,6 +1889,9 @@ resourcestring
   rsErrUnknownStdFont = 'Unknown standard PDF font name <%s>.';
   rsErrInvalidShadingCoord = 'Invalid shading coordinate index: %d';
   rsErrInvalidFormIndex = 'Invalid form index: %d';
+  rsErrAnnotNotOnPage = 'The annotation does not belong to this page.';
+  rsErrAnnotAlreadyDrawn = 'The annotation has already been drawn.';
+  rsErrFieldNameRequired = 'A form field needs a name.';
   rsErrShortImageData = 'Image data too short: %d bytes needed, %d given.';
 
 { Includes font metrics constant arrays for the standard PDF fonts. They are
@@ -2906,17 +3033,84 @@ begin
   FList.Add(APage);
 end;
 
+{ Maps a standard font name to a form-field family/style; anything else gives plain Helvetica. }
+procedure StdFontToAcroFont(const AFontName: String; out AFamily: TPDFAcroFontFamily;
+  out ABold, AItalic: Boolean);
+begin
+  AFamily := affHelvetica;
+  ABold := False;
+  AItalic := False;
+  case AFontName of
+    'Helvetica':             ;
+    'Helvetica-Bold':        ABold := True;
+    'Helvetica-Oblique':     AItalic := True;
+    'Helvetica-BoldOblique': begin ABold := True; AItalic := True; end;
+    'Courier':               AFamily := affCourier;
+    'Courier-Bold':          begin AFamily := affCourier; ABold := True; end;
+    'Courier-Oblique':       begin AFamily := affCourier; AItalic := True; end;
+    'Courier-BoldOblique':   begin AFamily := affCourier; ABold := True; AItalic := True; end;
+    'Times-Roman':           AFamily := affTimes;
+    'Times-Bold':            begin AFamily := affTimes; ABold := True; end;
+    'Times-Italic':          begin AFamily := affTimes; AItalic := True; end;
+    'Times-BoldItalic':      begin AFamily := affTimes; ABold := True; AItalic := True; end;
+  end;
+end;
+
+{ TPDFAcroField }
+
+procedure TPDFAcroFieldStyle.SetTextColor(AValue: TARGBColor);
+begin
+  FTextColor := AValue;
+  FTextColorSet := True;
+end;
+
+constructor TPDFAcroField.Create;
+begin
+  inherited Create;
+  FStyle := TPDFAcroFieldStyle.Create;
+  FOptions := TStringList.Create;
+  FExportValue := 'Yes';
+  FFontIndex := -1;
+  FFontSize := -1;
+end;
+
+destructor TPDFAcroField.Destroy;
+begin
+  FreeAndNil(FStyle);
+  FreeAndNil(FOptions);
+  inherited Destroy;
+end;
+
+procedure TPDFAcroField.SetOptions(AValue: TStrings);
+begin
+  if AValue = nil then
+    FOptions.Clear
+  else
+    FOptions.Assign(AValue);
+end;
+
+procedure TPDFAcroField.SetFont(const AFontIndex: Integer; const AFontSize: TPDFFloat;
+  const ABold: Boolean; const AItalic: Boolean);
+begin
+  FFontIndex := AFontIndex;
+  FFontSize := AFontSize;
+  FBold := ABold;
+  FItalic := AItalic;
+end;
+
 { TPDFAnnot }
 
 constructor TPDFAnnot.Create(const ADocument: TPDFDocument);
 begin
   inherited Create(ADocument);
+  FKind := akEmpty;
 end;
 
 constructor TPDFAnnot.Create(const ADocument: TPDFDocument; const ALeft, ABottom, AWidth, AHeight: TPDFFloat;
   const AURI: String; const ABorder: Boolean; const AExternalLink: Boolean);
 begin
   Create(ADocument);
+  FKind := akLink;
   FLeft := ALeft;
   FBottom := ABottom;
   FWidth := AWidth;
@@ -2924,6 +3118,19 @@ begin
   FURI := AURI;
   FBorder := ABorder;
   FExternalLink := AExternalLink;
+end;
+
+destructor TPDFAnnot.Destroy;
+begin
+  FreeAndNil(FField);
+  inherited Destroy;
+end;
+
+function TPDFAnnot.GetField: TPDFAcroField;
+begin
+  if FField = nil then
+    FField := TPDFAcroField.Create;
+  Result := FField;
 end;
 
 { TPDFAnnotList }
@@ -2967,6 +3174,12 @@ procedure TPDFAnnotList.Add(AAnnot: TPDFAnnot);
 begin
   CheckList;
   FList.Add(AAnnot);
+end;
+
+function TPDFAnnotList.IndexOf(AAnnot: TPDFAnnot): integer;
+begin
+  CheckList;
+  Result := FList.IndexOf(AAnnot);
 end;
 
 
@@ -3794,6 +4007,81 @@ begin
   Annots.Add(an);
 end;
 
+{ Resolves the /DA font and color from Field.SetFont and Style, completed by the page's LastFont and text color. }
+procedure ResolveAcroFieldFont(APage: TPDFPage; AField: TPDFAcroField);
+var
+  lFontIdx: Integer;
+  lSize: TPDFFloat;
+  lFamily: TPDFAcroFontFamily;
+  lBold, lItalic: Boolean;
+begin
+  lSize := 0;
+  if AField.FFontSize >= 0 then
+    lSize := AField.FFontSize
+  else if Assigned(APage.LastFont) then
+    lSize := APage.LastFont.FontSize;
+  lFontIdx := AField.FFontIndex;
+  if (lFontIdx < 0) and Assigned(APage.LastFont) then
+    lFontIdx := APage.LastFont.FontIndex;
+  lFamily := affHelvetica;
+  lBold := False;
+  lItalic := False;
+  if lFontIdx >= 0 then
+    StdFontToAcroFont(APage.Document.Fonts[lFontIdx].Name, lFamily, lBold, lItalic);
+  if AField.FStyle.FTextColorSet then
+    AField.FDAColor := AField.FStyle.FTextColor
+  else
+    AField.FDAColor := APage.FLastFontColor;
+  AField.FDASize := lSize;
+  AField.FDAFamily := lFamily;
+  AField.FDABold := lBold or AField.FBold;
+  AField.FDAItalic := lItalic or AField.FItalic;
+end;
+
+{ Common part of Draw*Field: all checks are done before the annotation is modified. }
+procedure DrawAcroField(APage: TPDFPage; AAnnot: TPDFAnnot; const AKind: TPDFAnnotKind;
+  const APosX, APosY, AWidth, AHeight: TPDFFloat; const AName: String);
+var
+  p1, p2: TPDFCoord;
+begin
+  if APage.Annots.IndexOf(AAnnot) < 0 then
+    raise EPDF.Create(rsErrAnnotNotOnPage);
+  if AAnnot.FKind <> akEmpty then
+    raise EPDF.Create(rsErrAnnotAlreadyDrawn);
+  if AName = '' then
+    raise EPDF.Create(rsErrFieldNameRequired);
+  if AKind in [akWidgetText, akWidgetCombo] then
+    ResolveAcroFieldFont(APage, AAnnot.Field);
+  p1 := APage.Matrix.Transform(APosX, APosY);
+  APage.DoUnitConversion(p1);
+  p2.X := AWidth;
+  p2.Y := AHeight;
+  APage.DoUnitConversion(p2);
+  AAnnot.FLeft := p1.X;
+  AAnnot.FBottom := p1.Y;
+  AAnnot.FWidth := p2.X;
+  AAnnot.FHeight := p2.Y;
+  AAnnot.Field.FName := AName;
+  AAnnot.FKind := AKind;
+end;
+
+Procedure TPDFPage.DrawTextField(const AAnnot: TPDFAnnot; const APosX, APosY, AWidth, AHeight: TPDFFloat;
+  const AName: String);
+begin
+  DrawAcroField(Self, AAnnot, akWidgetText, APosX, APosY, AWidth, AHeight, AName);
+end;
+
+Procedure TPDFPage.DrawCheckBoxField(const AAnnot: TPDFAnnot; const APosX, APosY, AWidth, AHeight: TPDFFloat;
+  const AName: String);
+begin
+  DrawAcroField(Self, AAnnot, akWidgetCheckBox, APosX, APosY, AWidth, AHeight, AName);
+end;
+
+Procedure TPDFPage.DrawComboBoxField(const AAnnot: TPDFAnnot; const APosX, APosY, AWidth, AHeight: TPDFFloat;
+  const AName: String);
+begin
+  DrawAcroField(Self, AAnnot, akWidgetCombo, APosX, APosY, AWidth, AHeight, AName);
+end;
 function TPDFPage.GetPaperHeight: TPDFFloat;
 begin
   case FUnitOfMeasure of
@@ -6172,11 +6460,13 @@ end;
 
 function TPDFDocument.GetTotalAnnotsCount: integer;
 var
-  i: integer;
+  i, j: integer;
 begin
   Result := 0;
   for i := 0 to Pages.Count-1 do
-    Result := Result + Pages[i].Annots.Count;
+    for j := 0 to Pages[i].Annots.Count-1 do
+      if Pages[i].Annots[j].FKind <> akEmpty then   // annotations never drawn are not written
+        Inc(Result);
 end;
 
 function TPDFDocument.GetFontNamePrefix(const AFontNum: Integer): string;
@@ -7072,6 +7362,11 @@ var
   s: string;
 begin
   an := Pages[APageNum].Annots[AnnotNum];
+  if an.FKind <> akLink then
+  begin
+    Result := CreateFormFieldEntry(APageNum, AnnotNum);
+    Exit;
+  end;
   lXRef := CreateGlobalXRef;
   lDict := lXRef.Dict;
   lDict.AddName('Type', 'Annot');
@@ -7128,6 +7423,186 @@ begin
   result := GlobalXRefCount-1;
 end;
 
+function TPDFDocument.EnsureAcroForm: integer;
+var
+  lDict, lResDict, lFontsDict, lCatDict: TPDFDictionary;
+  lFieldsArr: TPDFArray;
+  lXRef: TPDFXRef;
+begin
+  if FAcroFormXRef <> 0 then
+  begin
+    Result := FAcroFormXRef;
+    Exit;
+  end;
+
+  lXRef := CreateGlobalXRef;
+  FAcroFormXRef := GlobalXRefCount - 1;
+  lDict := lXRef.Dict;
+
+  lFieldsArr := CreateArray;
+  lDict.AddElement('Fields', lFieldsArr);
+  lDict.AddString('DA', '/Helv 10 Tf 0 g');
+  { No /AP streams are written: the viewer draws the fields. }
+  lDict.AddElement('NeedAppearances', CreateBoolean(True));
+
+  lResDict := CreateDictionary;
+  lDict.AddElement('DR', lResDict);
+  lFontsDict := CreateDictionary;
+  lResDict.AddElement('Font', lFontsDict);
+  { 'Helv' is the default font; the others are added by EnsureAcroFormFont. }
+  EnsureAcroFormFont(affHelvetica, False, False);
+
+  lCatDict := GlobalXRefs[Catalogue].Dict;
+  lCatDict.AddReference('AcroForm', FAcroFormXRef);
+
+  Result := FAcroFormXRef;
+end;
+
+function TPDFDocument.EnsureAcroFormFont(const AFamily: TPDFAcroFontFamily;
+  const ABold, AItalic: Boolean): String;
+const
+  // [family, bold, italic]
+  BaseNames: array[TPDFAcroFontFamily, Boolean, Boolean] of String = (
+    (('Helvetica', 'Helvetica-Oblique'), ('Helvetica-Bold', 'Helvetica-BoldOblique')),
+    (('Courier', 'Courier-Oblique'), ('Courier-Bold', 'Courier-BoldOblique')),
+    (('Times-Roman', 'Times-Italic'), ('Times-Bold', 'Times-BoldItalic')));
+  ResNames: array[TPDFAcroFontFamily, Boolean, Boolean] of String = (
+    (('Helv', 'HelvI'), ('HelvB', 'HelvBI')),
+    (('Cour', 'CourI'), ('CourB', 'CourBI')),
+    (('Times', 'TimesI'), ('TimesB', 'TimesBI')));
+var
+  lXRef: TPDFXRef;
+  lFontDict, lFontsDict: TPDFDictionary;
+begin
+  Result := ResNames[AFamily, ABold, AItalic];
+  if FAcroFormFontXRef[AFamily, ABold, AItalic] <> 0 then
+    Exit;
+  // non-embedded standard font: no descriptor or widths needed
+  lXRef := CreateGlobalXRef;
+  FAcroFormFontXRef[AFamily, ABold, AItalic] := GlobalXRefCount - 1;
+  lFontDict := lXRef.Dict;
+  lFontDict.AddName('Type', 'Font');
+  lFontDict.AddName('Subtype', 'Type1');
+  lFontDict.AddName('BaseFont', BaseNames[AFamily, ABold, AItalic]);
+  lFontDict.AddName('Encoding', 'WinAnsiEncoding');
+  lFontsDict := (GlobalXRefs[FAcroFormXRef].Dict.ValueByName('DR') as TPDFDictionary)
+    .ValueByName('Font') as TPDFDictionary;
+  lFontsDict.AddReference(Result, FAcroFormFontXRef[AFamily, ABold, AItalic]);
+end;
+
+function TPDFDocument.CreateFormFieldEntry(const APageNum, AnnotNum: integer): integer;
+
+var
+  lDict, lAcroFormDict: TPDFDictionary;
+  lFontRes, lColorCmd: String;
+  an: TPDFAnnot;
+  lField: TPDFAcroField;
+  ar, lOptsArr, lFieldsArr: TPDFArray;
+  lXRef: TPDFXRef;
+  s: string;
+  i, flags: integer;
+begin
+  an := Pages[APageNum].Annots[AnnotNum];
+  lField := an.Field;
+  EnsureAcroForm;
+  // before the field's own xref: its number is taken right after
+  if an.FKind in [akWidgetText, akWidgetCombo, akWidgetListBox] then
+  begin
+    lFontRes := EnsureAcroFormFont(lField.FDAFamily, lField.FDABold, lField.FDAItalic);
+    if lField.FDAColor = clBlack then
+      lColorCmd := '0 g'
+    else
+      lColorCmd := TPDFColor.Command(False, lField.FDAColor);
+  end;
+
+  lXRef := CreateGlobalXRef;
+  lDict := lXRef.Dict;
+  Result := GlobalXRefCount - 1;
+  lField.FObjNum := Result;
+
+  lDict.AddName('Type', 'Annot');
+  lDict.AddName('Subtype', 'Widget');
+  { Print flag }
+  lDict.AddInteger('F', 4);
+
+  ar := CreateArray;
+  lDict.AddElement('Rect', ar);
+  s := ar.FloatStr(an.FLeft);
+  s := s + ' ' + ar.FloatStr(an.FBottom);
+  s := s + ' ' + ar.FloatStr(an.FLeft + an.FWidth);
+  s := s + ' ' + ar.FloatStr(an.FBottom + an.FHeight);
+  ar.AddFreeFormArrayValues(s);
+
+  lDict.AddString('T', lField.Name);
+
+  // flags: ReadOnly=1, Required=2
+  flags := 0;
+  if lField.ReadOnly then flags := flags or 1;
+  if lField.Required then flags := flags or 2;
+
+  case an.FKind of
+    akWidgetText:
+      begin
+        lDict.AddName('FT', 'Tx');
+        lDict.AddString('V', lField.Value);
+        lDict.AddString('DA', '/' + lFontRes + ' ' + lField.FDASize.ToString + ' Tf ' + lColorCmd);
+        if lField.MaxLen > 0 then
+          lDict.AddInteger('MaxLen', lField.MaxLen);
+        if lField.Alignment <> atoLeft then
+          lDict.AddInteger('Q', Ord(lField.Alignment));
+        // Multiline flag
+        if lField.Multiline then flags := flags or (1 shl 12);
+      end;
+    akWidgetCheckBox, akWidgetRadio:
+      begin
+        lDict.AddName('FT', 'Btn');
+        // Radio flag
+        if an.FKind = akWidgetRadio then
+          flags := flags or (1 shl 15);
+        if lField.Checked then
+        begin
+          lDict.AddName('V', 'Yes');
+          lDict.AddName('AS', 'Yes');
+        end
+        else
+        begin
+          lDict.AddName('V', 'Off');
+          lDict.AddName('AS', 'Off');
+        end;
+        { No /AP streams: the viewer draws the check mark. }
+      end;
+    akWidgetCombo, akWidgetListBox:
+      begin
+        lDict.AddName('FT', 'Ch');
+        // Combo flag, Edit flag
+        if an.FKind = akWidgetCombo then
+        begin
+          flags := flags or (1 shl 17);
+          if lField.Editable then
+            flags := flags or (1 shl 18);
+        end;
+        lDict.AddString('V', lField.Value);
+        lDict.AddString('DA', '/' + lFontRes + ' ' + lField.FDASize.ToString + ' Tf ' + lColorCmd);
+        if lField.Alignment <> atoLeft then
+          lDict.AddInteger('Q', Ord(lField.Alignment));
+        if Assigned(lField.Options) and (lField.Options.Count > 0) then
+        begin
+          lOptsArr := CreateArray;
+          lDict.AddElement('Opt', lOptsArr);
+          for i := 0 to lField.Options.Count - 1 do
+            lOptsArr.AddItem(CreateString(lField.Options[i]));
+        end;
+      end;
+  end;
+
+  lDict.AddInteger('Ff', flags);
+
+  // add to /AcroForm /Fields
+  lAcroFormDict := GlobalXRefs[FAcroFormXRef].Dict;
+  lFieldsArr := lAcroFormDict.ValueByName('Fields') as TPDFArray;
+  lFieldsArr.AddItem(CreateReference(Result));
+end;
+
 function TPDFDocument.CreateCIDToGIDMap(const AFontNum: integer): integer;
 var
   lXRef: TPDFXRef;
@@ -7142,15 +7617,14 @@ end;
 function TPDFDocument.CreateContentsEntry(const APageNum: integer): integer;
 var
   Contents: TPDFXRef;
-  i: integer;
+  lPageXRefNum: integer;
 begin
   Contents:=CreateGlobalXRef;
   Contents.FStream:=CreateStream(False);
   Result:=GlobalXRefCount-1;
-  { TODO: This is terrible code. See if we can make a better plan getting hold
-          of the reference to the Page dictionary. }
-  i := 2 + Pages[APageNum].Annots.Count; // + GetTotalAnnotsCount;
-  GlobalXrefs[GlobalXRefCount-i].Dict.AddReference('Contents',Result);
+  { Use PageXRefOf: an annotation can allocate several xref objects (e.g. form fields). }
+  lPageXRefNum := PageXRefOf(APageNum);
+  GlobalXrefs[lPageXRefNum].Dict.AddReference('Contents',Result);
 end;
 
 procedure TPDFDocument.CreatePageStream(APage : TPDFPage; PageNum: integer);
@@ -7253,6 +7727,8 @@ procedure TPDFDocument.StartDocument;
 
 begin
   Reset;
+  FAcroFormXRef := 0;
+  FillChar(FAcroFormFontXRef, SizeOf(FAcroFormFontXRef), 0);
   CreateRefTable;
   CreateTrailer;
   FCatalogue:=CreateCatalogEntry;
@@ -7517,6 +7993,8 @@ begin
   APageDict.AddElement('Annots', ar);
   for i := 0 to Pages[APageNum].Annots.Count-1 do
   begin
+    if Pages[APageNum].Annots[i].FKind = akEmpty then
+      Continue;   // created with AddAnnot but never drawn
     refnum := CreateAnnotEntry(APageNum, i);
     ar.AddItem(CreateReference(refnum));
   end;

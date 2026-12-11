@@ -638,6 +638,10 @@ type
 {$i rtti.inc}
 {$endif FPC_HAS_FEATURE_RTTI}
 
+{$if defined(FPC_HAS_FEATURE_CLASSES) and defined(FPC_HAS_FEATURE_MONITOR)}
+{$i weakref.inc}
+{$endif}
+
 {$if defined(FPC_HAS_FEATURE_RANDOM)}
 {$ifndef FPC_USE_SIMPLE_RANDOM}
 

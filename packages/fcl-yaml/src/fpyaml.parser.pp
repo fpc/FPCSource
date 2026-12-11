@@ -188,13 +188,11 @@ var
   D : Double;
 
 begin
+  // Only plain scalars are resolved: quoted, literal and folded scalars are strings.
+  if aKind<>yskPlain then
+    Exit(yttString);
   if (aValue='') then
-    begin
-    if aKind=yskPlain then
-      Exit(yttNull)
-    else
-      Exit(yttString);
-    end;
+    Exit(yttNull);
   if aValue[1] in ['0'..'9'] then
     begin
     if TryStrToInt64(aValue,i64) then

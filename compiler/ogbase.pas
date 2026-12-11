@@ -1587,7 +1587,7 @@ implementation
             in a corrupt idata section.
             Same story with .pdata, it has 4-byte elements which should
             be packed without gaps. }
-          sec_idata2,sec_idata4,sec_idata5,sec_idata6,sec_idata7,sec_pdata:
+          sec_idata2,sec_idata6,sec_idata7,sec_pdata:
             result:=4;
           else
             result:=sizeof(pint);

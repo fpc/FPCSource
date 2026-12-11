@@ -30,7 +30,7 @@
     </RequiredPackages>
     <Units>
       <Unit>
-        <Filename Value="testfpimage.lpr"/>
+        <Filename Value="testfpimage.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
@@ -38,119 +38,155 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tccolor.pp"/>
+        <Filename Value="utccolor.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcpalette.pp"/>
+        <Filename Value="utcpalette.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcmemimage.pp"/>
+        <Filename Value="utcmemimage.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tccompactimg.pp"/>
+        <Filename Value="utccompactimg.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tchandlers.pp"/>
+        <Filename Value="utchandlers.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcbmp.pp"/>
+        <Filename Value="utcbmp.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcpng.pp"/>
+        <Filename Value="utcpng.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tctga.pp"/>
+        <Filename Value="utctga.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcpcx.pp"/>
+        <Filename Value="utcpcx.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcpnm.pp"/>
+        <Filename Value="utcpnm.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcxpm.pp"/>
+        <Filename Value="utcxpm.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcqoi.pp"/>
+        <Filename Value="utcqoi.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcjpeg.pp"/>
+        <Filename Value="utcico.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tctiff.pp"/>
+        <Filename Value="utcframes.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcpsd.pp"/>
+        <Filename Value="utcapng.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcxwd.pp"/>
+        <Filename Value="utcwebp.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tccanvas.pp"/>
+        <Filename Value="utcmetadata.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcpscanvas.pp"/>
+        <Filename Value="utcpampfm.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcinterp.pp"/>
+        <Filename Value="utchdr.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcgauss.pp"/>
+        <Filename Value="utcdds.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcquantize.pp"/>
+        <Filename Value="utcheif.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tccolorspace.pp"/>
+        <Filename Value="utcjpeg.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcmisc.pp"/>
+        <Filename Value="utctiff.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcqrcode.pp"/>
+        <Filename Value="utcpsd.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcbarcodedraw.pp"/>
+        <Filename Value="utcxwd.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcftfont.pp"/>
+        <Filename Value="utccanvas.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcbarcodes.pas"/>
+        <Filename Value="utcpscanvas.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcgifwrite.pp"/>
+        <Filename Value="utcinterp.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="tcgifread.pp"/>
+        <Filename Value="utcgauss.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utcquantize.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utccolorspace.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utcmisc.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utcqrcode.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utcbarcodedraw.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utcftfont.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utcbarcodes.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utcgifwrite.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utcgifread.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
     </Units>

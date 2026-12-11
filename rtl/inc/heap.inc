@@ -17,6 +17,10 @@
 { Do not use standard memory manager }
 { $define HAS_MEMORYMANAGER}
 
+{$if not defined(FPC_NO_DEFAULT_HEAP) and not defined(HAS_MEMORYMANAGER)}
+function SysTryGetMem(size:ptruint):pointer; forward;
+{$endif}
+
 { Memory manager }
 const
   MemoryManager: TMemoryManager = (
@@ -32,6 +36,7 @@ const
     RelocateHeap: nil;
     GetHeapStatus: {$ifndef FPC_NO_DEFAULT_HEAP}@SysGetHeapStatus{$else}nil{$endif};
     GetFPCHeapStatus: {$ifndef FPC_NO_DEFAULT_HEAP}@SysGetFPCHeapStatus{$else}nil{$endif};
+    TryGetMem: {$if not defined(FPC_NO_DEFAULT_HEAP) and not defined(HAS_MEMORYMANAGER)}@SysTryGetMem{$else}nil{$endif};
   ); {$ifdef FPC_NO_DEFAULT_HEAP} public name 'FPC_SYSTEM_MEMORYMANAGER'; {$endif}
 
 {*****************************************************************************
@@ -47,6 +52,12 @@ end;
 procedure SetMemoryManager(const MemMgr:TMemoryManager);
 begin
   MemoryManager := MemMgr;
+{$if not defined(FPC_NO_DEFAULT_HEAP) and not defined(HAS_MEMORYMANAGER)}
+  { a manager made from a copy of the default one, with its own GetMem, must
+    not keep the default heap's TryGetMem }
+  if (MemoryManager.TryGetMem=@SysTryGetMem) and (MemoryManager.GetMem<>@SysGetMem) then
+    MemoryManager.TryGetMem := nil;
+{$endif}
 end;
 
 function IsMemoryManagerSet:Boolean;
@@ -96,6 +107,15 @@ end;
 function MemSize(p:pointer):ptruint;
 begin
   MemSize := MemoryManager.MemSize(p);
+end;
+
+
+function TryGetMem(size:ptruint):pointer;
+begin
+  if Assigned(MemoryManager.TryGetMem) then
+    TryGetMem := MemoryManager.TryGetMem(Size)
+  else
+    TryGetMem := MemoryManager.GetMem(Size);
 end;
 
 
@@ -450,6 +470,7 @@ type
     {$endif SUPPORT_INIT_HEAP_PROCESS_WIDE and HAS_SYSOSFREE}
 
       poisoned: boolean; { Catch allocations after FinalizeHeap (sometimes). }
+      failQuietly: boolean; { Set by SysTryGetMem: AllocFailed returns nil instead of HandleError(203). }
 
     {$ifdef DEBUG_HEAP_INC}
       procedure Dump(var f: text);
@@ -2402,7 +2423,7 @@ type
 
   class function HeapInc.AllocFailed: pointer;
   begin
-    if not ReturnNilIfGrowHeapFails then
+    if not ReturnNilIfGrowHeapFails and not thisTs.failQuietly then
       HandleError(203);
     result := nil;
   end;
@@ -2456,6 +2477,21 @@ begin
     result := ts^.AllocVar(size, 0)
   else
     result := ts^.AllocHuge(size);
+end;
+
+function SysTryGetMem(size : ptruint):pointer;
+var
+  ts: HeapInc.pThreadState;
+  wasQuiet: boolean;
+begin
+  ts := @HeapInc.thisTs;
+  { a heap used after FinalizeHeap reports that as before }
+  if ts^.poisoned then
+    exit(SysGetMem(size));
+  wasQuiet := ts^.failQuietly;
+  ts^.failQuietly := true;
+  result := SysGetMem(size);
+  ts^.failQuietly := wasQuiet;
 end;
 
 function SysFreeMem(p: pointer): ptruint;

@@ -298,6 +298,7 @@ end;
 {$endif CPURV_HAS_ZBB}
 
 
+{$if defined(CPURV_HAS_MUL) or defined(CPURV_HAS_ZMMUL)}
 {$define FPC_SYSTEM_HAS_UMUL64X64_128}
 function UMul64x64_128(a,b: uint64; out rHi: uint64): uint64; assembler; nostackframe;
 asm
@@ -305,3 +306,4 @@ asm
   mul a0,a0,a1
   sd a3,(a2)
 end;
+{$endif CPURV_HAS_MUL or CPURV_HAS_ZMMUL}

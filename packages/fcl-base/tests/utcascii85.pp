@@ -189,7 +189,7 @@ begin
   try
     Enc := TASCII85EncoderStream.Create(Dest, 72, False);
     try
-      // One byte at a time, groups must be carried across Write calls
+      // One byte at a time, groups span several Write calls
       for I := 1 to 8 do
         begin
         B := Ord('A') + I;
@@ -254,6 +254,43 @@ begin
   AssertBytesEqual('Whitespace ignored', [77, 97, 110, 32], DecodeStr('9j'#10'qo'#13#10'^'));
 end;
 
+function TestDecodeLongText: TTestString;
+
+const
+  cEncoded =
+    '<~9jqo^BlbD-BleB1DJ+*+F(f,q/0JhKF<GL>Cj@.4Gp$d7F!,L7@<6@)/0JDEF<G%<+EV:2F!,'+LineEnding+
+    'O<DJ+*.@<*K0@<6L(Df-\0Ec5e;DffZ(EZee.Bl.9pF"AGXBPCsi+DGm>@3BB/F*&OCAfu2/AKY'+LineEnding+
+    'i(DIb:@FD,*)+C]U=@3BN#EcYf8ATD3s@q?d$AftVqCh[NqF<G:8+EV:.+Cf>-FD5W8ARlolDIa'+LineEnding+
+    'l(DId<j@<?3r@:F%a+D58''ATD4$Bl@l3De:,-DJs`8ARoFb/0JMK@qB4^F!,R<AKZ&-DfTqBG%G'+LineEnding+
+    '>uD.RTpAKYo''+CT/5+Cei#DII?(E,9)oF*2M7/c~>';
+  cDecoded = 'Man is distinguished, not only by his reason, but by this singular passion from other animals, '+
+    'which is a lust of the mind, that by a perseverance of delight in the continued and indefatigable '+
+    'generation of knowledge, exceeds the short vehemence of any carnal pleasure.';
+
+var
+  Src: TStringStream;
+  Dec: TASCII85DecoderStream;
+  C: AnsiChar;
+  S: String;
+
+begin
+  Result := '';
+  S := '';
+  Src := TStringStream.Create(cEncoded);
+  try
+    Dec := TASCII85DecoderStream.Create(Src);
+    try
+      while Dec.Read(C, SizeOf(C)) = 1 do
+        S := S + C;
+    finally
+      Dec.Free;
+    end;
+  finally
+    Src.Free;
+  end;
+  AssertEquals('Multi-line text read one byte at a time', cDecoded, S);
+end;
+
 function TestRoundTrip: TTestString;
 
 var
@@ -294,6 +331,7 @@ begin
   AddTest('TestEncodeBoundary', @TestEncodeBoundary, 'TASCII85Tests');
   AddTest('TestEncodeWidth', @TestEncodeWidth, 'TASCII85Tests');
   AddTest('TestDecodeKnownVectors', @TestDecodeKnownVectors, 'TASCII85Tests');
+  AddTest('TestDecodeLongText', @TestDecodeLongText, 'TASCII85Tests');
   AddTest('TestRoundTrip', @TestRoundTrip, 'TASCII85Tests');
 end;
 

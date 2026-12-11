@@ -1,6 +1,6 @@
 {
     Lossless WebP files written by libwebp 1.x (method 6, or 0 for the palette), in hexadecimal;
-    tcwebp.pp computes the pixels they hold.
+    utcwebp.pp computes the pixels they hold.
 }
 const
   FixturePhoto =

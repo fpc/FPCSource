@@ -907,7 +907,10 @@ begin
   begin
 
     header := (Z_DEFLATED + ((s^.w_bits-8) shl 4)) shl 8;
-    level_flags := (s^.level-1) shr 1;
+    if (s^.level = 0) then
+      level_flags := 3
+    else
+      level_flags := (s^.level-1) shr 1;
 
     if (level_flags > 3) then
       level_flags := 3;
@@ -1687,7 +1690,10 @@ begin
        if (s.strstart >= wsize+ {MAX_DIST}(wsize-MIN_LOOKAHEAD)) then
        begin
          move(s.window^[wsize],Pbyte(s.window)^,wsize);
-         dec(s.match_start, wsize);
+         if (s.match_start >= wsize) then
+           dec(s.match_start, wsize)
+         else
+           s.match_start := 0;
          dec(s.strstart, wsize); { we now have strstart >= MAX_DIST }
          dec(s.block_start, longint(wsize));
 

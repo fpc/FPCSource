@@ -272,7 +272,7 @@ threadvar
 procedure InitThread;
 var
   transliterate: cint;
-{$if not(defined(darwin) and (defined(cpuarm) or defined(cpuaarch64))) and not defined(iphonesim)}
+{$if not(defined(ios) or defined(iphonesim))}
   iconvindex: longint;
 {$endif}
   iconvname, toencoding: shortstring;

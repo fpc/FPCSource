@@ -204,6 +204,24 @@ interface
           function  getsize : asizeint;
           function  getpackedbitsize : longint;
           function  is_regvar(refpara: boolean):boolean;
+          { the variable carries System.UnsafeAttribute and holds interface
+            references itself, which are not reference counted: for a field
+            one or a static array of them, for a local or global variable one }
+          function is_unsafe_ref: boolean;
+          { its attribute list holds System.UnsafeAttribute, whatever its type }
+          function has_unsafe_attribute: boolean;
+          { the variable has System.WeakAttribute and is an interface
+            reference that is not reference counted and reads nil once its
+            object is destroyed: it holds a pointer to a control block of the
+            run-time library. An interface field of a class, a record or an
+            object, or a local, global or thread variable. }
+          function is_weak_ref: boolean;
+          { reports a System.WeakAttribute that is_weak_ref does not honour,
+            once the attributes are bound }
+          procedure check_weak_attribute;
+          { its attribute list holds the attribute class that the system unit
+            declares under this (upper case) name }
+          function has_system_attribute(const attrname: string): boolean;
         private
           _vardef     : tdef;
           vardefderef : tderef;
@@ -1947,6 +1965,8 @@ implementation
 
     procedure tabstractvarsym.deref;
       begin
+        { the attributes, as buildderef has them built }
+        inherited;
         { assigning vardef also updates varregable. We just loaded this   }
         { value from a ppu, so it must not be changed (e.g. tw7817a.pp/   }
         { tw7817b.pp: the address is taken of a local variable in an      }
@@ -2016,6 +2036,122 @@ implementation
                      tabstractrecordsymtable(tabstractrecorddef(vardef).symtable).has_single_field(tempdef) or
                      not(varstate in [vs_written,vs_readwritten]));
 {$endif}
+      end;
+
+
+    function tabstractvarsym.is_unsafe_ref: boolean;
+      var
+        def : tdef;
+      begin
+        result:=false;
+        def:=vardef;
+        case typ of
+          fieldvarsym:
+            { storage of the field itself, also each element of a static array }
+            while assigned(def) and
+                  (def.typ=arraydef) and
+                  not is_special_array(def) do
+              def:=tarraydef(def).elementdef;
+          localvarsym,
+          staticvarsym:
+            ;
+          else
+            exit;
+        end;
+        result:=assigned(def) and
+          is_interfacecom_or_dispinterface(def) and
+          has_unsafe_attribute;
+      end;
+
+
+    function tabstractvarsym.has_unsafe_attribute: boolean;
+      begin
+        result:=has_system_attribute('UNSAFEATTRIBUTE');
+      end;
+
+
+    function tabstractvarsym.has_system_attribute(const attrname: string): boolean;
+      var
+        attrsym : ttypesym;
+        attr : trtti_attribute;
+        i : longint;
+      begin
+        result:=false;
+        if not assigned(rtti_attribute_list) or
+           (rtti_attribute_list.get_attribute_count=0) then
+          exit;
+        attrsym:=try_search_system_type(attrname);
+        if not assigned(attrsym) then
+          exit;
+        for i:=0 to rtti_attribute_list.rtti_attributes.count-1 do
+          begin
+            attr:=trtti_attribute(rtti_attribute_list.rtti_attributes[i]);
+            if assigned(attr.typesym) and
+               (attr.typesym.typ=typesym) and
+               (ttypesym(attr.typesym).typedef=attrsym.typedef) then
+              begin
+                result:=true;
+                exit;
+              end;
+          end;
+      end;
+
+
+    function tabstractvarsym.is_weak_ref: boolean;
+      begin
+        result:=false;
+        case typ of
+          fieldvarsym:
+            { the init information of the class, record or object holding it
+              names System.TWeakInterfaceRef for it }
+            if (sp_static in symoptions) or
+               not assigned(owner) or
+               not(
+                 ((owner.symtabletype=ObjectSymtable) and
+                  (is_class(tdef(owner.defowner)) or
+                   is_object(tdef(owner.defowner)))) or
+                 (owner.symtabletype=RecordSymtable)
+               ) then
+              exit;
+          localvarsym:
+            ;
+          staticvarsym:
+            if vo_is_external in varoptions then
+              exit;
+          else
+            exit;
+        end;
+        result:=(f_monitor in features) and
+          assigned(vardef) and
+          is_interfacecom_or_dispinterface(vardef) and
+          has_system_attribute('WEAKATTRIBUTE') and
+          not has_unsafe_attribute and
+          assigned(try_search_system_type('TWEAKINTERFACEREF'));
+      end;
+
+
+    procedure tabstractvarsym.check_weak_attribute;
+      var
+        def : tdef;
+      begin
+        if not has_system_attribute('WEAKATTRIBUTE') or
+           is_weak_ref then
+          exit;
+        def:=vardef;
+        { static and dynamic arrays alike }
+        while assigned(def) and
+              (def.typ=arraydef) do
+          def:=tarraydef(def).elementdef;
+        { an object reference is not counted to begin with }
+        if assigned(def) and
+           is_interfacecom_or_dispinterface(def) then
+          begin
+            if not(f_monitor in features) and
+               (def=vardef) then
+              Message1(sym_e_weak_ref_unsupported,realname)
+            else
+              Message1(sym_w_non_implemented_symbol,'WeakAttribute on '+realname);
+          end;
       end;
 
 

@@ -180,6 +180,13 @@ end;
 
 {$ifndef FPC_SYSTEM_HAS_TRUNC}
 
+{$push}
+{$ifndef VER3_2}
+{ zero/zero below raises the invalid-operation exception }
+{$CHECKFPUEXCEPTIONS+}
+{$OPTIMIZATION NOFASTMATH}
+{$endif VER3_2}
+
 {$ifdef SUPPORT_DOUBLE}
    { based on softfloat float64_to_int64_round_to_zero }
    function fpc_trunc_real(d : valreal) : int64; compilerproc;
@@ -272,6 +279,7 @@ end;
     End;
 {$endif SUPPORT_DOUBLE}
 
+{$pop}
 {$endif not FPC_SYSTEM_HAS_TRUNC}
 
 
@@ -923,6 +931,12 @@ end;
 
 
 {$ifndef FPC_SYSTEM_HAS_SQRT}
+{$push}
+{$ifndef VER3_2}
+{ zero/zero below raises the invalid-operation exception }
+{$CHECKFPUEXCEPTIONS+}
+{$OPTIMIZATION NOFASTMATH}
+{$endif VER3_2}
     function fpc_sqrt_real(d:ValReal):ValReal;compilerproc;
     {*****************************************************************}
     { Square root                                                     }
@@ -980,6 +994,7 @@ end;
           result := d;
        end;
     end;
+{$pop}
 
 {$endif}
 

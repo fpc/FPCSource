@@ -515,6 +515,11 @@ implementation
             localvarsym,
             paravarsym :
               begin
+                if is_weak_ref_rvalue(self) then
+                  begin
+                    result:=load_weak_ref_target(self);
+                    exit;
+                  end;
                 if assigned(left) then
                   firstpass(left);
                 if not is_addr_param_load and
@@ -979,10 +984,13 @@ implementation
         hdef: tdef;
         hs: string;
         needrtti: boolean;
+        unsaferef: boolean;
       begin
          result:=nil;
          expectloc:=LOC_VOID;
 
+         { a [Weak] reference is stored through its control block pointer }
+         mark_weak_ref_slot(left);
          firstpass(left);
 
          { Optimize the reuse of the destination of the assignment in left.
@@ -1008,6 +1016,10 @@ implementation
          if is_managed_type(left.resultdef) then
            include(current_procinfo.flags,pi_do_call);
 
+         { a store into an [Unsafe] interface reference counts nothing: it is
+           a plain copy of the pointer(s) }
+         unsaferef:=is_unsafe_ref_node(left);
+
          needrtti:=false;
 
         if (is_shortstring(left.resultdef)) then
@@ -1031,6 +1043,8 @@ implementation
             end;
             exit;
            end
+        else if unsaferef then
+          exit
         { call helpers for composite types containing automated types }
         else if is_managed_type(left.resultdef) and
             (left.resultdef.typ in [arraydef,objectdef,recorddef]) and
@@ -1090,7 +1104,14 @@ implementation
             else if is_unicodestring(left.resultdef) then
               hs:='fpc_unicodestr_assign'
             else if is_interfacecom_or_dispinterface(left.resultdef) then
-              hs:='fpc_intf_assign'
+              begin
+                { a [Weak] reference is not counted, and the run-time library
+                  is told which object it names }
+                if is_weak_ref_node(left) then
+                  hs:='fpc_weak_intf_assign'
+                else
+                  hs:='fpc_intf_assign';
+              end
             else if is_dynamic_array(left.resultdef) then
               begin
                 hs:='fpc_dynarray_assign';

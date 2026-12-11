@@ -95,6 +95,9 @@ Type
     procedure TestCreateBoolean;
     procedure TestCreateWithPrimaryKey;
     procedure TestCreateWithPrimaryKeyQuoted;
+    procedure TestCreateSchemaTable;
+    procedure TestCreateSchemaTableQuoted;
+    procedure TestForeignKeySchemaTables;
     procedure TestCreateWithPrimaryKeyNewlines;
     procedure TestCreateWithCompositePrimaryKey;
     procedure TestGlobalInstance;
@@ -471,6 +474,39 @@ begin
   S:=Builder.GetCreateSQL('Contact',Map.AsArray,[coForceQuotes]);
   AssertEquals('PK constraint quoted',
     'CREATE TABLE "Contact" ("ID" INT, "Name" VARCHAR(100), CONSTRAINT Contact_PK PRIMARY KEY ("ID"))',Flat(S));
+end;
+
+procedure TTestDDLBuilder.TestCreateSchemaTable;
+var
+  S: UTF8String;
+begin
+  Map.AddField('ID','ID',[foInKey]).PropertyKind:=tkInteger;
+  Map[0].MinSize:=0;
+  Map[0].MaxSize:=MaxInt;
+  S:=Builder.GetCreateSQL('cadastro.pessoa',Map.AsArray);
+  AssertEquals('Schema table, constraint named after the table alone',
+    'CREATE TABLE cadastro.pessoa (ID INT, CONSTRAINT pessoa_PK PRIMARY KEY (ID))',Flat(S));
+end;
+
+procedure TTestDDLBuilder.TestCreateSchemaTableQuoted;
+var
+  S: UTF8String;
+begin
+  Map.AddField('ID','ID',[foInKey]).PropertyKind:=tkInteger;
+  Map[0].MinSize:=0;
+  Map[0].MaxSize:=MaxInt;
+  S:=Builder.GetCreateSQL('cadastro.pessoa',Map.AsArray,[coForceQuotes]);
+  AssertEquals('Each part of the table name quoted',
+    'CREATE TABLE "cadastro"."pessoa" ("ID" INT, CONSTRAINT pessoa_PK PRIMARY KEY ("ID"))',Flat(S));
+end;
+
+procedure TTestDDLBuilder.TestForeignKeySchemaTables;
+var
+  S: UTF8String;
+begin
+  S:=Builder.GetAddForeignKeySQL('cadastro.endereco','PessoaID','cadastro.pessoa','ID',False);
+  AssertEquals('Schema tables in foreign key',
+    'ALTER TABLE cadastro.endereco ADD CONSTRAINT fk_endereco_pessoa FOREIGN KEY (PessoaID) REFERENCES cadastro.pessoa (ID)',Flat(S));
 end;
 
 procedure TTestDDLBuilder.TestCreateWithPrimaryKeyNewlines;

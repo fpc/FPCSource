@@ -309,6 +309,17 @@ implementation
         begin
           if not assigned(p.resultdef) then
             typecheckpass(p);
+          { a [Weak] reference is forgotten, not released }
+          if is_weak_ref_node(p) then
+            begin
+              result:=ccallnode.createintern('fpc_weak_intf_assign',
+                 ccallparanode.create(
+                   cnilnode.create,
+                 ccallparanode.create(
+                   ctypeconvnode.create_internal(p,voidpointertype),
+                   nil)));
+              exit;
+            end;
           { 'decr_ref' suffix is somewhat misleading, all these helpers
             set the passed pointer to nil now }
           if is_ansistring(p.resultdef) then
@@ -402,7 +413,8 @@ implementation
            not(vo_is_default_var in tabstractvarsym(p).varoptions) or
            (tabstractvarsym(p).varspez<>vs_const)
          ) and
-         is_managed_type(tlocalvarsym(p).vardef) then
+         is_managed_type(tlocalvarsym(p).vardef) and
+         not tlocalvarsym(p).is_unsafe_ref then
         sym_maybe_finalize(tstatementnode(arg^),tsym(p));
     end;
 
@@ -430,6 +442,7 @@ implementation
                not(vo_is_funcret in tstaticvarsym(p).varoptions) and
                not(vo_is_external in tstaticvarsym(p).varoptions) and
                is_managed_type(tstaticvarsym(p).vardef) and
+               not tstaticvarsym(p).is_unsafe_ref and
                not (
                    assigned(tstaticvarsym(p).fieldvarsym) and
                    assigned(tstaticvarsym(p).fieldvarsym.owner.defowner) and
@@ -1588,6 +1601,7 @@ implementation
       s: string;
       item: TTCInitItem;
       tcb: ttai_typedconstbuilder;
+      basedef,
       rawdatadef: tdef;
     begin
       item:=TTCInitItem(list.First);
@@ -1602,11 +1616,18 @@ implementation
         if (item.sym.refs>0) or (item.sym.owner.symtabletype=globalsymtable) then
           begin
             { address to initialize }
+            if assigned(item.baselabel) then
+              basedef:=item.basedef
+            else
+              basedef:=tstaticvarsym(item.sym).vardef;
             tcb.queue_init(voidpointertype);
-            rawdatadef:=carraydef.getreusable(cansichartype,tstaticvarsym(item.sym).vardef.size);
+            rawdatadef:=carraydef.getreusable(cansichartype,basedef.size);
             tcb.queue_vecn(rawdatadef,item.offset);
-            tcb.queue_typeconvn(cpointerdef.getreusable(tstaticvarsym(item.sym).vardef),cpointerdef.getreusable(rawdatadef));
-            tcb.queue_emit_staticvar(tstaticvarsym(item.sym));
+            tcb.queue_typeconvn(cpointerdef.getreusable(basedef),cpointerdef.getreusable(rawdatadef));
+            if assigned(item.baselabel) then
+              tcb.queue_emit_asmsym(item.baselabel,basedef)
+            else
+              tcb.queue_emit_staticvar(tstaticvarsym(item.sym));
             { value with which to initialize }
             tcb.emit_tai(Tai_const.Create_sym(item.datalabel),item.datadef)
           end;

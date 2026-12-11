@@ -12,8 +12,11 @@ type TGDequeTest = class(TTestCase)
   Published
     procedure BackTest;
     procedure PushTest;
+    // Insert into an empty deque, then erase that element (issue #37382)
+    procedure TestInsertEraseEmpty;
   public
     procedure Setup;override;
+    procedure TearDown;override;
   private
     data:dequelli;
   end;
@@ -45,9 +48,25 @@ begin
     AssertEquals('Wrong data', i, data[i]);
 end;
 
+procedure TGDequeTest.TestInsertEraseEmpty;
+
+begin
+  data.Insert(0,12345);
+  AssertEquals('Size after insert', 1, SizeInt(data.Size));
+  AssertEquals('Inserted value', 12345, data[0]);
+  data.Erase(0);
+  AssertEquals('Size after erase', 0, SizeInt(data.Size));
+  AssertTrue('IsEmpty after erase', data.IsEmpty);
+end;
+
 procedure TGDequeTest.Setup;
 begin
   data:=dequelli.create;
+end;
+
+procedure TGDequeTest.TearDown;
+begin
+  data.Free;
 end;
 
 initialization

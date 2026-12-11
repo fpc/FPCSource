@@ -44,6 +44,9 @@ type
   private
     FAES: TAES;
     FHashKeyHi, FHashKeyLo: QWord;
+    FCLMul: Boolean;
+    FHashPowers: array[0..63] of Byte;
+    procedure InitHashPowers;
     procedure HashMul(var aHi, aLo: QWord);
     procedure HashUpdate(var aHi, aLo: QWord; aData: PByte; aLen: SizeInt);
     procedure HashLengths(var aHi, aLo: QWord; aLen1, aLen2: SizeInt);
@@ -88,9 +91,19 @@ resourcestring
   SErrNonceLength = 'Invalid AES-GCM nonce length: %d';
   SErrDataLength = 'Invalid AES-GCM data length: %d';
 
-const
-  // Blocks of key stream computed per EncryptBlocks call
-  StreamBlocks = 4;
+{$IF defined(CPUX86_64) and not defined(AESPASCAL)}
+  {$DEFINE GHASHCLMUL}
+{$ENDIF}
+
+type
+  // GHASH value as the 128-bit integer Hi:Lo, Hi holding the first 8 bytes of the block big-endian
+  TGHashValue = record
+    Lo, Hi: QWord;
+  end;
+
+{$IFDEF GHASHCLMUL}
+{$i ghashx86_64.inc}
+{$ENDIF}
 
 
 // Big-endian 64-bit value at aData
@@ -261,8 +274,44 @@ procedure TAESGCM.HashUpdate(var aHi, aLo: QWord; aData: PByte; aLen: SizeInt);
 
 var
   lBlock: TAESBlock;
+{$IFDEF GHASHCLMUL}
+  lState: TGHashValue;
+  lJob: TGHashJob;
+  lBlocks: SizeInt;
+{$ENDIF}
 
 begin
+{$IFDEF GHASHCLMUL}
+  if FCLMul then
+    begin
+    lState.Lo:=aLo;
+    lState.Hi:=aHi;
+    lJob:=Default(TGHashJob);
+    lJob.Powers:=@FHashPowers;
+    lJob.State:=@lState;
+    lBlocks:=aLen div AESBlockSize;
+    if lBlocks>0 then
+      begin
+      lJob.Data:=aData;
+      lJob.Blocks:=lBlocks;
+      CLMulGHashBlocks(lJob);
+      Inc(aData,lBlocks*AESBlockSize);
+      Dec(aLen,lBlocks*AESBlockSize);
+      end;
+    if aLen>0 then
+      begin
+      FillChar(lBlock,SizeOf(lBlock),0);
+      Move(aData^,lBlock,aLen);
+      lJob.Data:=@lBlock;
+      lJob.Blocks:=1;
+      CLMulGHashBlocks(lJob);
+      FillChar(lBlock,SizeOf(lBlock),0);
+      end;
+    aLo:=lState.Lo;
+    aHi:=lState.Hi;
+    Exit;
+    end;
+{$ENDIF}
   while aLen>=AESBlockSize do
     begin
     aHi:=aHi xor LoadBE64(aData);
@@ -285,7 +334,17 @@ end;
 
 procedure TAESGCM.HashLengths(var aHi, aLo: QWord; aLen1, aLen2: SizeInt);
 
+var
+  lBlock: TAESBlock;
+
 begin
+  if FCLMul then
+    begin
+    StoreBE64(QWord(aLen1)*8,@lBlock[0]);
+    StoreBE64(QWord(aLen2)*8,@lBlock[8]);
+    HashUpdate(aHi,aLo,@lBlock,AESBlockSize);
+    Exit;
+    end;
   aHi:=aHi xor (QWord(aLen1)*8);
   aLo:=aLo xor (QWord(aLen2)*8);
   HashMul(aHi,aLo);
@@ -322,39 +381,35 @@ end;
 procedure TAESGCM.CounterCrypt(const aJ0: TAESBlock; aIn, aOut: PByte; aLen: SizeInt);
 
 var
-  B, I: Integer;
-  lBlocks, lBytes: Longint;
+  I: Integer;
+  lBlocks: SizeInt;
   lCounter: DWord;
-  lStream: array[0..StreamBlocks*AESBlockSize-1] of Byte;
+  lCounterBlock, lStream: TAESBlock;
 
 begin
+  lCounterBlock:=aJ0;
   lCounter:=(DWord(aJ0[12]) shl 24) or (DWord(aJ0[13]) shl 16) or (DWord(aJ0[14]) shl 8) or aJ0[15];
-  while aLen>0 do
+  Inc(lCounter);
+  lCounterBlock[12]:=Byte(lCounter shr 24);
+  lCounterBlock[13]:=Byte(lCounter shr 16);
+  lCounterBlock[14]:=Byte(lCounter shr 8);
+  lCounterBlock[15]:=Byte(lCounter);
+  lBlocks:=aLen div AESBlockSize;
+  if lBlocks>0 then
     begin
-    if aLen>=StreamBlocks*AESBlockSize then
-      lBlocks:=StreamBlocks
-    else
-      lBlocks:=(aLen+AESBlockSize-1) div AESBlockSize;
-    for B:=0 to lBlocks-1 do
-      begin
-      Inc(lCounter);
-      Move(aJ0,lStream[B*AESBlockSize],12);
-      lStream[B*AESBlockSize+12]:=Byte(lCounter shr 24);
-      lStream[B*AESBlockSize+13]:=Byte(lCounter shr 16);
-      lStream[B*AESBlockSize+14]:=Byte(lCounter shr 8);
-      lStream[B*AESBlockSize+15]:=Byte(lCounter);
-      end;
-    FAES.EncryptBlocks(@lStream,@lStream,lBlocks);
-    lBytes:=lBlocks*AESBlockSize;
-    if lBytes>aLen then
-      lBytes:=aLen;
-    for I:=0 to lBytes-1 do
-      aOut[I]:=aIn[I] xor lStream[I];
-    Inc(aIn,lBytes);
-    Inc(aOut,lBytes);
-    Dec(aLen,lBytes);
+    FAES.EncryptCounter(lCounterBlock,aIn,aOut,lBlocks);
+    Inc(aIn,lBlocks*AESBlockSize);
+    Inc(aOut,lBlocks*AESBlockSize);
+    Dec(aLen,lBlocks*AESBlockSize);
     end;
-  FillChar(lStream,SizeOf(lStream),0);
+  if aLen>0 then
+    begin
+    FAES.EncryptBlock(lCounterBlock,lStream);
+    for I:=0 to aLen-1 do
+      aOut[I]:=aIn[I] xor lStream[I];
+    FillChar(lStream,SizeOf(lStream),0);
+    end;
+  FillChar(lCounterBlock,SizeOf(lCounterBlock),0);
 end;
 {$pop}
 
@@ -406,6 +461,32 @@ begin
   FHashKeyHi:=LoadBE64(@lZero[0]);
   FHashKeyLo:=LoadBE64(@lZero[8]);
   FillChar(lZero,SizeOf(lZero),0);
+  InitHashPowers;
+end;
+
+
+procedure TAESGCM.InitHashPowers;
+
+var
+  I: Integer;
+  lValue: TGHashValue;
+  lZero: TAESBlock;
+
+begin
+  FillChar(FHashPowers,SizeOf(FHashPowers),0);
+  FCLMul:={$IFDEF GHASHCLMUL}FAES.Hardware{$ELSE}False{$ENDIF};
+  if not FCLMul then
+    Exit;
+  lValue.Lo:=FHashKeyLo;
+  lValue.Hi:=FHashKeyHi;
+  Move(lValue,FHashPowers[0],SizeOf(lValue));
+  FillChar(lZero,SizeOf(lZero),0);
+  for I:=1 to 3 do
+    begin
+    HashUpdate(lValue.Hi,lValue.Lo,@lZero,AESBlockSize);
+    Move(lValue,FHashPowers[I*SizeOf(lValue)],SizeOf(lValue));
+    end;
+  FillChar(lValue,SizeOf(lValue),0);
 end;
 
 
@@ -483,6 +564,8 @@ begin
   FAES.Clear;
   FHashKeyHi:=0;
   FHashKeyLo:=0;
+  FCLMul:=False;
+  FillChar(FHashPowers,SizeOf(FHashPowers),0);
 end;
 
 

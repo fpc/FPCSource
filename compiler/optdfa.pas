@@ -58,11 +58,12 @@ unit optdfa;
       systems,
       constexp,
       verbose,
-      symconst,symdef,symsym,
-      defutil,
+      symconst,symtype,symdef,symsym,
+      defutil,defcmp,
       procinfo,
       nutils,htypechk,
-      nbas,nflw,ncal,nset,nld,nadd,
+      nbas,nflw,ncal,ncnv,ninl,nmem,nset,nld,nadd,
+      compinnr,
       optbase;
 
 
@@ -110,13 +111,97 @@ unit optdfa;
       tdfainfo = record
         use : PDFASet;
         def : PDFASet;
-        map : TIndexedNodeSet
+        map : TIndexedNodeSet;
       end;
       pdfainfo = ^tdfainfo;
 
+    { if n accesses only a part of a variable (e.g. a record field, an array element
+      or Int64Rec(x).Lo) and the variable is written, the load or temp. ref. node of the
+      variable is returned, else nil. The path from n to the variable is the one along
+      which mark_write and set_varstate propagate nf_write, so if the node of the
+      variable has nf_write, n is the target of the write (e.g. the left side of an
+      assignment or an out parameter) }
+    function PartiallyWrittenNode(n: tnode): tnode;
+
+      { tarraydef.size must not be called for any kind of open array }
+      function IsOpenArrayDef(def: tdef): boolean;
+        begin
+          result:=(def.typ=arraydef) and (ado_OpenArray in tarraydef(def).arrayoptions);
+        end;
+
+      var
+        partial: boolean;
+      begin
+        result:=nil;
+        partial:=false;
+        repeat
+          case n.nodetype of
+            typeconvn:
+              begin
+                if ttypeconvnode(n).convtype=tc_pointer_2_array then
+                  exit;
+                { the size of open arrays is unknown, a conversion from or to it
+                  is not considered as an access to a part }
+                if not(IsOpenArrayDef(n.resultdef)) and
+                  not(IsOpenArrayDef(ttypeconvnode(n).left.resultdef)) and
+                  (n.resultdef.size<>ttypeconvnode(n).left.resultdef.size) then
+                  partial:=true;
+                n:=ttypeconvnode(n).left;
+              end;
+            subscriptn:
+              begin
+                if is_implicit_pointer_object_type(tsubscriptnode(n).left.resultdef) then
+                  exit;
+                partial:=true;
+                n:=tsubscriptnode(n).left;
+              end;
+            vecn:
+              begin
+                if is_implicit_array_pointer(tvecnode(n).left.resultdef) then
+                  exit;
+                partial:=true;
+                n:=tvecnode(n).left;
+              end;
+            inlinen:
+              begin
+                if not(tinlinenode(n).inlinenumber in [in_aligned_x,in_unaligned_x]) then
+                  exit;
+                n:=tcallparanode(tinlinenode(n).left).left;
+              end;
+            loadn,
+            temprefn:
+              begin
+                if partial and (nf_write in n.flags) then
+                  result:=n;
+                exit;
+              end;
+            else
+              exit;
+          end;
+        until false;
+      end;
+
+
     function AddDefUse(var n: tnode; arg: pointer): foreachnoderesult;
+      var
+        hp: tnode;
       begin
         case n.nodetype of
+          subscriptn,
+          vecn,
+          typeconvn:
+            begin
+              hp:=PartiallyWrittenNode(n);
+              if assigned(hp) then
+                begin
+                  { writing a part of a variable is also a use of the variable as the
+                    other parts keep their values; the children are processed after this
+                    node, so add the node of the variable to the map already here to get
+                    its index }
+                  pdfainfo(arg)^.map.Add(hp);
+                  DynSetInclude(pdfainfo(arg)^.use^,hp.optinfo^.index);
+                end;
+            end;
           tempcreaten:
             begin
               if assigned(ttempcreatenode(n).tempinfo^.tempinitcode) then
@@ -902,7 +987,10 @@ unit optdfa;
       function DoCheck(node : tnode) : boolean;
         var
           i : longint;
-          touchesnode : Boolean;
+          touchesnode,
+          defined,
+          viabranches : Boolean;
+          lv, hv : TConstExprInt;
 
         procedure MaybeDoCheck(n : tnode);inline;
           begin
@@ -936,18 +1024,54 @@ unit optdfa;
           else
             touchesnode:=false;
 
+          { an assignment to the variable, also to a part of it, initializes the variable
+            so it is not searched after the node. Note that this cannot be left to the life
+            info: an assignment to a part of a variable is also a use of the variable
+            as the other parts keep their values. For nodes with branches, the def info
+            belongs to the expression evaluated before the branches }
+          defined:=DynSetIn(node.optinfo^.def,nodetosearch.optinfo^.index);
+          { if the successor of a node with branches or of a loop is only reached through
+            the branches or the loop body, it is not searched directly as the branches or the
+            loop body might initialize the variable; this follows the assumptions of the life info }
+          viabranches:=false;
+
           case node.nodetype of
             whilerepeatn:
               begin
-                MaybeSearchIn(twhilerepeatnode(node).left);
-                MaybeDoCheck(twhilerepeatnode(node).right);
+                if lnf_testatbegin in twhilerepeatnode(node).loopflags then
+                  begin
+                    MaybeSearchIn(twhilerepeatnode(node).left);
+                    MaybeDoCheck(twhilerepeatnode(node).right);
+                  end
+                else
+                  begin
+                    { the condition of a repeat loop and the successor are reached only through the
+                      loop iteration node, i.e. the end of the body or a continue statement }
+                    MaybeDoCheck(twhilerepeatnode(node).right);
+                    if not(assigned(twhilerepeatnode(node).right)) or
+                      not(assigned(twhilerepeatnode(node).loopiteration)) or
+                      (tnf_processing in twhilerepeatnode(node).loopiteration.transientflags) then
+                      MaybeSearchIn(twhilerepeatnode(node).left)
+                    else
+                      viabranches:=true;
+                  end;
               end;
 
             forn:
               begin
                 MaybeSearchIn(tfornode(node).right);
                 MaybeSearchIn(tfornode(node).t1);
-                MaybeDoCheck(tfornode(node).t2);
+                if not(defined) then
+                  begin
+                    MaybeDoCheck(tfornode(node).t2);
+                    { the body of a for loop with constant bounds is assumed to be executed, so
+                      the successor is reached only through the loop iteration node, i.e. the end
+                      of the body or a continue statement }
+                    viabranches:=(tfornode(node).right.nodetype=ordconstn) and
+                      (tfornode(node).t1.nodetype=ordconstn) and
+                      assigned(tfornode(node).t2) and
+                      not(tnf_processing in tfornode(node).loopiteration.transientflags);
+                  end;
               end;
 
             statementn:
@@ -959,17 +1083,31 @@ unit optdfa;
             ifn:
               begin
                 MaybeSearchIn(tifnode(node).left);
-                MaybeDoCheck(tifnode(node).right);
-                MaybeDoCheck(tifnode(node).t1);
+                if not(defined) then
+                  begin
+                    MaybeDoCheck(tifnode(node).right);
+                    MaybeDoCheck(tifnode(node).t1);
+                  end;
+                viabranches:=assigned(tifnode(node).right) and assigned(tifnode(node).t1);
               end;
 
             casen:
               begin
                 MaybeSearchIn(tcasenode(node).left);
-                for i:=0 to tcasenode(node).blocks.count-1 do
-                  MaybeDoCheck(pcaseblock(tcasenode(node).blocks[i])^.statement);
+                if not(defined) then
+                  begin
+                    for i:=0 to tcasenode(node).blocks.count-1 do
+                      MaybeDoCheck(pcaseblock(tcasenode(node).blocks[i])^.statement);
 
-                MaybeDoCheck(tcasenode(node).elseblock);
+                    MaybeDoCheck(tcasenode(node).elseblock);
+                  end;
+                if assigned(tcasenode(node).elseblock) then
+                  viabranches:=true
+                else if is_ordinal(tcasenode(node).left.resultdef) then
+                  begin
+                    getrange(tcasenode(node).left.resultdef,lv,hv);
+                    viabranches:=tcasenode(node).labelcoverage>=(hv-lv);
+                  end;
               end;
 
             { we are aware of the following nodes so if new node types are added to the compiler
@@ -1021,8 +1159,8 @@ unit optdfa;
               internalerror(2013111301);
           end;
 
-          { if already a warning has been issued, then stop }
-          if Result then
+          { if already a warning has been issued or the variable is initialized, then stop }
+          if Result or defined or viabranches then
             exit;
 
           if assigned(node.successor) then

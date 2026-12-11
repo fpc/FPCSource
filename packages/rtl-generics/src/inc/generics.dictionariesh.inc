@@ -324,11 +324,6 @@ type
   end;
 
   TOpenAddressingSH<OPEN_ADDRESSING_CONSTRAINTS> = class(TOpenAddressingTombstones<OPEN_ADDRESSING_CONSTRAINTS>)
-  private type // for workaround Lazarus bug #25613
-    _TItem = record
-      Hash: UInt32;
-      Pair: TPair<TKey, TValue>;
-    end;
   protected
     function FindBucketIndex(const AItems: TArray<TItem>; const AKey: TKey;
       out AHash: UInt32): SizeInt; override; overload;
@@ -352,11 +347,6 @@ type
   end;
 
   TOpenAddressingDH<OPEN_ADDRESSING_CONSTRAINTS> = class(TOpenAddressingTombstones<OPEN_ADDRESSING_CONSTRAINTS>)
-  private type // for workaround Lazarus bug #25613
-    _TItem = record
-      Hash: UInt32;
-      Pair: TPair<TKey, TValue>;
-    end;
   private
     R: UInt32;
   protected

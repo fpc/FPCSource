@@ -594,16 +594,13 @@ implementation
                   internalerror(200309081);
               end;
 
+            { check C cdecl para types: cdecl_pocalls includes mwpascal, and
+              safecall on the targets with tf_safecall_clearstack }
+            if pd.proccalloption in cdecl_pocalls then
+              check_c_para(pd);
+
             { handle proccall specific settings }
             case pd.proccalloption of
-              pocall_cdecl,
-              pocall_cppdecl,
-              pocall_sysv_abi_cdecl,
-              pocall_ms_abi_cdecl:
-                begin
-                  { check C cdecl para types }
-                  check_c_para(pd);
-                end;
               pocall_far16 :
                 begin
                   { Temporary stub, must be rewritten to support OS/2 far16 }

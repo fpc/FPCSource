@@ -1654,10 +1654,15 @@ implementation
 
     function tnilnode.emit_data(tcb: ttai_typedconstbuilder): sizeint;
       begin
-        if tpointerdef(resultdef).compatible_with_pointerdef_size(tpointerdef(voidpointertype)) then
-          tcb.emit_tai(tai_const.Create_nil_dataptr,voidpointertype)
+        { a procedural type and a pointer of another size than a data pointer
+          are code pointers; anything else nil can be (a class reference, a
+          class instance, a dynamic array) is a data pointer }
+        if (resultdef.typ=procvardef) or
+           ((resultdef.typ=pointerdef) and
+            not tpointerdef(resultdef).compatible_with_pointerdef_size(tpointerdef(voidpointertype))) then
+          tcb.emit_tai(tai_const.Create_nil_codeptr,voidcodepointertype)
         else
-          tcb.emit_tai(tai_const.Create_nil_codeptr,voidcodepointertype);
+          tcb.emit_tai(tai_const.Create_nil_dataptr,voidpointertype);
         result:=resultdef.size;
       end;
 

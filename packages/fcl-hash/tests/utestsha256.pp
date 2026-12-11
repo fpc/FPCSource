@@ -16,6 +16,7 @@ type
     Procedure TestHexString(Const aString,aDigest : String);
     Procedure TestBase64String(Const aString,aDigest : String);
     Procedure TestHMACString(Const aString,aKey,aDigest : String);
+    Procedure TestPBKDF2String(Const aPassword,aSalt : AnsiString; aIterations,aLength : Integer; Const aDigest : String);
   published
     procedure TestEmpty;
     procedure TestSmallString;
@@ -27,6 +28,10 @@ type
     procedure TestHKDF;
     procedure TestHKDFSHA224;
     procedure TestAllBlockLengths;
+    procedure TestPBKDF2RFC7914;
+    procedure TestPBKDF2RFC6070Inputs;
+    procedure TestPBKDF2KeyLengths;
+    procedure TestPBKDF2Invalid;
   end;
 
   { TTestECDSASHA256 }
@@ -463,6 +468,68 @@ begin
     end;
   TSHA256.DigestBytes(lDigests,lDigest);
   AssertEquals('Digest of the digests of lengths 0 to 300','b90e35153500e9a471591550ee25a954527c6b4448afff95f7949a2ca93300ce',LowerCase(BytesToHexStr(lDigest)));
+end;
+
+
+procedure TTestSHA256.TestPBKDF2String(const aPassword, aSalt: AnsiString; aIterations, aLength: Integer; const aDigest: String);
+
+var
+  lPassword, lSalt, lOutput: TBytes;
+
+begin
+  lPassword:=TEncoding.UTF8.GetAnsiBytes(aPassword);
+  lSalt:=TEncoding.UTF8.GetAnsiBytes(aSalt);
+  lOutput:=[];
+  AssertTrue('Derived '+IntToStr(aIterations)+' iterations',TSHA256.PBKDF2(lPassword,lSalt,aIterations,lOutput,aLength));
+  AssertEquals('Derived key, '+IntToStr(aIterations)+' iterations, '+IntToStr(aLength)+' bytes',aDigest,LowerCase(BytesToHexStr(lOutput)));
+end;
+
+
+procedure TTestSHA256.TestPBKDF2RFC7914;
+
+begin
+  TestPBKDF2String('passwd','salt',1,64,
+    '55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc'+
+    '49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783');
+  TestPBKDF2String('Password','NaCl',80000,64,
+    '4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56'+
+    'a1d425a1225833549adb841b51c9b3176a272bdebba1d078478f62b397f33c8d');
+end;
+
+
+procedure TTestSHA256.TestPBKDF2RFC6070Inputs;
+
+begin
+  TestPBKDF2String('password','salt',1,32,'120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b');
+  TestPBKDF2String('password','salt',2,32,'ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43');
+  TestPBKDF2String('password','salt',4096,32,'c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a');
+  TestPBKDF2String('passwordPASSWORDpassword','saltSALTsaltSALTsaltSALTsaltSALTsalt',4096,40,
+    '348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1c635518c7dac47e9');
+  TestPBKDF2String('pass'#0'word','sa'#0'lt',4096,16,'89b69d0516f829893c696226650a8687');
+end;
+
+
+procedure TTestSHA256.TestPBKDF2KeyLengths;
+
+begin
+  TestPBKDF2String(StringOfChar('x',100),'salt',2,32,'d43a18cd77bafc1a4b0c6025dbbf29c7e6d67acce6ad02a736d4a3003b6a3c26');
+  TestPBKDF2String('','salt',2,32,'62384466264daadc4144018c6bd864648272b34da8980d31521ffcce92ae003b');
+  TestPBKDF2String('password','salt',1,0,'');
+end;
+
+
+procedure TTestSHA256.TestPBKDF2Invalid;
+
+var
+  lOutput: TBytes;
+
+begin
+  lOutput:=TBytes([1,2,3]);
+  AssertFalse('Zero iterations refused',TSHA256.PBKDF2(TBytes([1]),TBytes([2]),0,lOutput,32));
+  AssertEquals('No output for zero iterations',0,Length(lOutput));
+  lOutput:=TBytes([1,2,3]);
+  AssertFalse('Negative length refused',TSHA256.PBKDF2(TBytes([1]),TBytes([2]),1,lOutput,-1));
+  AssertEquals('No output for a negative length',0,Length(lOutput));
 end;
 
 

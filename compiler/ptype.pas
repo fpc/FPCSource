@@ -926,11 +926,19 @@ implementation
                                   While (attr_element_count>1) do
                                     begin
                                     trtti_attribute_list.copyandbind(rtti_attrs_def,(current_structdef.symtable.SymList[fldCount] as tfieldvarsym).rtti_attribute_list);
+                                    tfieldvarsym(current_structdef.symtable.SymList[fldCount]).check_weak_attribute;
                                     inc(fldcount);
                                     dec(attr_element_count);
                                     end;
                                   if fldCount<current_structdef.symtable.SymList.Count then
+                                    begin
                                     trtti_attribute_list.bind(rtti_attrs_def,(current_structdef.symtable.SymList[fldCount] as tfieldvarsym).rtti_attribute_list);
+                                    tfieldvarsym(current_structdef.symtable.SymList[fldCount]).check_weak_attribute;
+                                    end;
+                                  { an attribute can decide whether its field is
+                                    managed, and a declaration read after the
+                                    field may have asked already }
+                                  tstoredsymtable(current_structdef.symtable).init_final_changed;
                                   end;
                               end;
                           end

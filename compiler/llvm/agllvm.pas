@@ -38,7 +38,8 @@ interface
         mk_normal,
         mk_specialised,
         mk_specialised_bool,
-        mk_specialised_enum
+        mk_specialised_enum,
+        mk_specialised_qword
       );
 
       TLLVMInstrWriter = class;
@@ -978,6 +979,8 @@ implementation
               else if (hp.value=0) and
                       (inmetadatakind=mk_none) then
                 writer.AsmWrite('zeroinitializer')
+              else if inmetadatakind=mk_specialised_qword then
+                writer.AsmWrite(tostr(qword(hp.value)))
               else
                 writer.AsmWrite(tostr(hp.value));
 {
@@ -1217,6 +1220,8 @@ implementation
               writer.AsmWrite('"');
             mk_specialised_bool:
               internalerror(2022041201);
+            mk_specialised_qword:
+              internalerror(2026120901);
             mk_specialised_enum:
               endQuotes:=false;
           end;
@@ -1271,6 +1276,8 @@ implementation
                   metadatakind:=mk_specialised_bool;
                 lsmik_enum:
                   metadatakind:=mk_specialised_enum;
+                lsmik_qword:
+                  metadatakind:=mk_specialised_qword;
                 else
                   metadatakind:=mk_specialised;
               end;

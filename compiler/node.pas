@@ -265,6 +265,11 @@ interface
 
          tnf_processing,
 
+         { tloadnode/tsubscriptnode of a [Weak] reference: the node is its
+           storage, the pointer to its control block, and not the interface
+           it names }
+         tnf_weak_ref_slot,
+
          { internal flag to indicate that this node has been removed from the tree or must otherwise not be
            execute.  Running it through firstpass etc. will raise an internal error }
          tnf_do_not_execute

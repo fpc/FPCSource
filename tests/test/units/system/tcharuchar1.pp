@@ -18,7 +18,7 @@ const
     932, 936, 949, 950, 1250, 1251, 1252, 1253, 1254, 1255, 1256, 1257, 1258,
     20127, 20866, 21866, 28591, 28592, 28593, 28594, 28595, 28596, 28597, 28598,
     28599, CP_UTF8);
-  cOtherBuiltinCodePages: array[0..1] of TSystemCodePage = (28603, 28605);
+  cOtherBuiltinCodePages: array[100..101] of TSystemCodePage = (28603, 28605);
   cMarker = UnicodeChar($2603);
   cArabicPercent = UnicodeChar($066A);
 
@@ -28,6 +28,8 @@ var
   gMoveSource: AnsiChar;
   gMoveCodePage: TSystemCodePage;
   gMoveLen: SizeInt;
+  skip_CodePage : array[0..41] of boolean;
+  skip_OtherCodePage : array[100..101] of boolean;
 
 function CountGetMem(size: ptruint): pointer;
 begin
@@ -123,10 +125,15 @@ begin
       dest[i]:=UnicodeChar(ord(source[i]));
 end;
 
+const
+  last_error : longint = 0;
+  fail_count : longint = 0;
+
 procedure Fail(const aMsg: string; aCode: longint);
 begin
   writeln(aMsg);
-  halt(aCode);
+  inc(fail_count);
+  last_error:=aCode;
 end;
 
 procedure CheckMoved(c: AnsiChar; aWanted: UnicodeChar; aCode: longint);
@@ -143,7 +150,7 @@ begin
 end;
 
 { under the manager the program started with, bytes 0..127 convert as the manager converts them }
-procedure CheckAgainstManager(aCodePage: TSystemCodePage; aCode: longint);
+procedure CheckAgainstManager(aCodePage: TSystemCodePage; aCode, index: longint);
 var
   b: longint;
   c: AnsiChar;
@@ -158,7 +165,11 @@ begin
       widestringmanager.Ansi2UnicodeMoveProc(@c,aCodePage,w,1);
       if length(w)<>1 then
         begin
-          writeln('code page ',aCodePage,' is not available to the widestring manager, skipped');
+          writeln('code page ',aCodePage,' is not available to the widestring manager, skipped: c="',c,'", w="',w,'"');
+	  if (index>=low(skip_CodePage)) and (index<=high(skip_CodePage)) then
+            skip_CodePage[index]:=true
+          else if (index>=low(skip_OtherCodePage)) and (index<=high(skip_OtherCodePage)) then
+            skip_OtherCodePage[index]:=true;
           exit;
         end;
       u:=c;
@@ -181,16 +192,18 @@ begin
     Fail('the counter saw '+IntToStr(n)+' allocations for a new string',1);
 
   for i:=low(cBuiltinCodePages) to high(cBuiltinCodePages) do
-    CheckAgainstManager(cBuiltinCodePages[i],3);
+    CheckAgainstManager(cBuiltinCodePages[i],3,i);
   for i:=low(cOtherBuiltinCodePages) to high(cOtherBuiltinCodePages) do
-    CheckAgainstManager(cOtherBuiltinCodePages[i],3);
-  CheckAgainstManager(864,3);
+    CheckAgainstManager(cOtherBuiltinCodePages[i],3,i);
+  CheckAgainstManager(864,3,-1);
   c:='%';
   u:=c;
   writeln('code page 864 under the widestring manager: byte $25 converts to U+',hexstr(ord(u),4));
 
   for i:=low(cBuiltinCodePages) to high(cBuiltinCodePages) do
     begin
+      if Skip_CodePage[i] then
+        continue;
       DefaultSystemCodePage:=cBuiltinCodePages[i];
       for b:=0 to 127 do
         begin
@@ -224,5 +237,14 @@ begin
   end;
 
   DefaultSystemCodePage:=saved;
-  writeln('ok');
+  if fail_count=0 then
+    writeln('ok')
+  else
+    begin
+      writeln('test generated ',fail_count,' errors');
+      if last_error<>0 then
+        halt(last_error)
+      else
+        halt(fail_count);
+    end;
 end.

@@ -95,6 +95,9 @@ Type
     class Function StreamBase64(aStream: TStream; isURL : Boolean): AnsiString; static; overload;
     // HKDF : Derive key of desired length from a salt,input key and info  (RF5869, using HMACSHA256) .
     class function HKDF(const Salt, IKM, Info: TBytes; var Output: TBytes; const DesiredLen: Integer): Boolean; static;
+    // PBKDF2 (RFC 8018) with HMACSHA256: derive DesiredLen bytes from Password and Salt in Iterations rounds.
+    // False with an empty Output when Iterations is less than 1 or DesiredLen is negative.
+    class function PBKDF2(const Password, Salt: TBytes; Iterations: Integer; var Output: TBytes; const DesiredLen: Integer): Boolean; static;
   end;
 
   TSHA224Digest = packed array[0..27] of Byte;
@@ -239,7 +242,7 @@ begin
   // Calculate "expanded message blocks"
   Move(HashBuffer, W, Sizeof(HashBuffer));
   for I := 0 to 15 do
-    W[I] := SwapEndian(W[I]);
+    W[I] := BEtoN(W[I]);
 
   A := Context[0]; B := Context[1]; C := Context[2]; D := Context[3]; E := Context[4]; F := Context[5];  G := Context[6];  H := Context[7];
   for I := 0 to 15 do
@@ -282,13 +285,6 @@ begin
 {$endif}
 end;
 
-type
-  TInt64Rec = packed record
-    case Integer of
-      0: (Lo, Hi: UInt32);
-      1: (QuadPart: Int64);
-  end;
-
 procedure TSHA256Base.Final;
 begin
   // 1. append bit '1' after Buffer
@@ -303,17 +299,17 @@ begin
   end;
   // Write 64 bit Buffer length into the last bits of the last block
   // (in big endian format) and do a final compress
-  PUInt32(@HashBuffer[56])^ := SwapEndian(TInt64Rec(TotalLength).Hi);
-  PUInt32(@HashBuffer[60])^ := SwapEndian(TInt64Rec(TotalLength).Lo);
+  PUInt32(@HashBuffer[56])^ := NtoBE(UInt32(QWord(TotalLength) shr 32));
+  PUInt32(@HashBuffer[60])^ := NtoBE(UInt32(QWord(TotalLength) and $FFFFFFFF));
   Compress;
-  Context[0] := SwapEndian(Context[0]);
-  Context[1] := SwapEndian(Context[1]);
-  Context[2] := SwapEndian(Context[2]);
-  Context[3] := SwapEndian(Context[3]);
-  Context[4] := SwapEndian(Context[4]);
-  Context[5] := SwapEndian(Context[5]);
-  Context[6] := SwapEndian(Context[6]);
-  Context[7] := SwapEndian(Context[7]);
+  Context[0] := NtoBE(Context[0]);
+  Context[1] := NtoBE(Context[1]);
+  Context[2] := NtoBE(Context[2]);
+  Context[3] := NtoBE(Context[3]);
+  Context[4] := NtoBE(Context[4]);
+  Context[5] := NtoBE(Context[5]);
+  Context[6] := NtoBE(Context[6]);
+  Context[7] := NtoBE(Context[7]);
 end;
 
 procedure TSHA256Base.Update(PBuf: PByte; Size: SizeUInt);
@@ -609,6 +605,93 @@ begin
   finally
     FillChar(PRK,SizeOf(PRK),0);
     FillChar(T,SizeOf(T),0);
+  end;
+end;
+
+class function TSHA256.PBKDF2(const Password, Salt: TBytes; Iterations: Integer; var Output: TBytes; const DesiredLen: Integer): Boolean;
+
+type
+  TBuf64 = array[0..63] of Byte;
+
+var
+  lKey, lPad: TBuf64;
+  lInner, lOuter, lCtx: TSHA256;
+  lU, lT: TSHA256Digest;
+  lCounter: array[0..3] of Byte;
+  lBlock: UInt32;
+  lPos, lCount, I, J: Integer;
+
+  // HMAC of Data1 followed by Data2 into lU, from the keyed inner and outer states.
+  procedure Mac(Data1: PByte; Size1: SizeUInt; Data2: PByte; Size2: SizeUInt);
+
+  begin
+    lCtx:=lInner;
+    lCtx.Update(Data1,Size1);
+    lCtx.Update(Data2,Size2);
+    lCtx.Final;
+    lU:=lCtx.Digest;
+    lCtx:=lOuter;
+    lCtx.Update(@lU,SizeOf(lU));
+    lCtx.Final;
+    lU:=lCtx.Digest;
+  end;
+
+begin
+  Output:=[];
+  if (Iterations<1) or (DesiredLen<0) then
+    Exit(False);
+  lKey:=Default(TBuf64);
+  if Length(Password)>SizeOf(lKey) then
+    begin
+    lCtx.Init;
+    lCtx.Update(Password);
+    lCtx.Final;
+    System.Move(lCtx.Digest,lKey,SizeOf(lCtx.Digest));
+    end
+  else if Length(Password)>0 then
+    System.Move(Password[0],lKey,Length(Password));
+  try
+    for I:=0 to High(lPad) do
+      lPad[I]:=lKey[I] xor $36;
+    lInner.Init;
+    lInner.Update(@lPad,SizeOf(lPad));
+    for I:=0 to High(lPad) do
+      lPad[I]:=lKey[I] xor $5C;
+    lOuter.Init;
+    lOuter.Update(@lPad,SizeOf(lPad));
+    SetLength(Output,DesiredLen);
+    lPos:=0;
+    lBlock:=1;
+    while lPos<DesiredLen do
+      begin
+      lCounter[0]:=Byte(lBlock shr 24);
+      lCounter[1]:=Byte(lBlock shr 16);
+      lCounter[2]:=Byte(lBlock shr 8);
+      lCounter[3]:=Byte(lBlock);
+      Mac(PByte(Salt),Length(Salt),@lCounter,SizeOf(lCounter));
+      lT:=lU;
+      for I:=2 to Iterations do
+        begin
+        Mac(@lU,SizeOf(lU),nil,0);
+        for J:=0 to High(lT) do
+          lT[J]:=lT[J] xor lU[J];
+        end;
+      lCount:=DesiredLen-lPos;
+      if lCount>SizeOf(lT) then
+        lCount:=SizeOf(lT);
+      System.Move(lT,Output[lPos],lCount);
+      Inc(lPos,lCount);
+      Inc(lBlock);
+      end;
+    Result:=True;
+  finally
+    FillChar(lKey,SizeOf(lKey),0);
+    FillChar(lPad,SizeOf(lPad),0);
+    FillChar(lInner,SizeOf(lInner),0);
+    FillChar(lOuter,SizeOf(lOuter),0);
+    FillChar(lCtx,SizeOf(lCtx),0);
+    FillChar(lU,SizeOf(lU),0);
+    FillChar(lT,SizeOf(lT),0);
   end;
 end;
 

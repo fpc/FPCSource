@@ -34,8 +34,34 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
-        <Filename Value="utestshmac.pas"/>
+        <Filename Value="utchmac.pp"/>
         <IsPartOfProject Value="True"/>
+        <UnitName Value="UTCHMac"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utcmd.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="UTCMd"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utccksum.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="UTCCkSum"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utccrc16.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="UTCCrc16"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utccrc.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="UTCCrc"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utcsha1.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="UTCSha1"/>
       </Unit>
     </Units>
   </ProjectOptions>

@@ -547,9 +547,11 @@ implementation
           in_typeinfo_x,
           in_objc_encode_x,
           in_gettypekind_x,
-          in_ismanagedtype_x:
+          in_ismanagedtype_x,
+          in_hasweakref_x:
             begin
               if (l in [in_typeinfo_x,in_gettypekind_x,in_ismanagedtype_x]) or
+                 (l=in_hasweakref_x) or
                  (m_objectivec1 in current_settings.modeswitches) then
                 begin
                   consume(_LKLAMMER);
@@ -568,7 +570,8 @@ implementation
                   begin
                     ttypenode(p1).allowed:=true;
                     { allow helpers for TypeInfo }
-                    if l in [in_typeinfo_x,in_gettypekind_x,in_ismanagedtype_x] then
+                    if (l in [in_typeinfo_x,in_gettypekind_x,in_ismanagedtype_x]) or
+                       (l=in_hasweakref_x) then
                       ttypenode(p1).helperallowed:=true;
                   end;
     {              else
@@ -1375,7 +1378,9 @@ implementation
             end;
            if (hp.nodetype=calln) and
               { a procvar can't have parameters! }
-              not assigned(tcallnode(hp).left) then
+              not assigned(tcallnode(hp).left) and
+              { a call through a procvar names no routine to take }
+              not assigned(tcallnode(hp).right) then
             begin
               currprocdef:=tcallnode(hp).symtableprocentry.Find_procdef_byprocvardef(pv);
               if assigned(currprocdef) then
@@ -1417,7 +1422,9 @@ implementation
             end;
            if (hp.nodetype=calln) and
               { a procvar can't have parameters! }
-              not assigned(tcallnode(hp).left) then
+              not assigned(tcallnode(hp).left) and
+              { a call through a procvar names no routine to take }
+              not assigned(tcallnode(hp).right) then
             begin
               currprocdef:=tcallnode(hp).symtableprocentry.Find_procdef_byfuncrefdef(fr);
               if assigned(currprocdef) then

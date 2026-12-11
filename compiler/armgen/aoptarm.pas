@@ -2240,8 +2240,11 @@ Implementation
                                               RegEndOfLife(ThisReg, taicpu(hp1_second)) then
                                               begin
 
-                                                { See if we can merge 4 bytes at once (this benefits ARM mostly, but provides a speed boost for AArch64 too) }
-                                                if GetNextInstruction(hp1_second, hp2) and
+                                                { See if we can merge 4 bytes at once (this benefits ARM mostly, but provides a speed boost for AArch64 too).
+                                                  The word write must be aligned, so its offset must be a multiple of 4; at an offset
+                                                  that is only even, AArch64 cannot even encode it outside STUR's range of -256 to 255 }
+                                                if ((taicpu(hp1).oper[1]^.ref^.offset mod 4) = 0) and
+                                                  GetNextInstruction(hp1_second, hp2) and
                                                   (
 {$ifdef ARM}
                                                     MatchInstruction(hp2, A_MOVW, [taicpu(p).condition], []) or

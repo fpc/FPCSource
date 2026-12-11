@@ -260,8 +260,10 @@
        strict private
           _MonitorData : Pointer;
        private
-          function SetMonitorData(aData,aCheckOld : Pointer) : Pointer; inline;
-          function GetMonitorData: Pointer; inline;
+          function SetMonitorData(aData,aCheckOld : Pointer) : Pointer;
+          function GetMonitorData: Pointer;
+          // Returns the address of the slot that holds the monitor data, tagged with bit 0 when weakly referenced.
+          function MonitorSlot: PPointer; inline;
        {$ENDIF}
        strict private
           class procedure InitZeroedInstance(instance : pointer);
@@ -539,8 +541,8 @@
          Framecount : Longint;
          Frames     : PCodePointer;
          { setjmp exceptions: parent of the exception frame the exception unwinds to;
-           win64 SEH: stack position of the unwind in progress, nil once it reached
-           its target }
+           Windows SEH: stack position of the unwind in progress, nil once it
+           reached its target }
          UnwindFrame : Pointer;
 {$ifdef FPC_USE_WIN32_SEH}
          SEHFrame   : Pointer;
@@ -604,8 +606,44 @@
     constructor Create; unimplemented;
   end;
 
-  WeakAttribute = class(TUnimplementedAttribute);
-  UnsafeAttribute = class(TUnimplementedAttribute);
+  { an interface reference with it is not reference counted, and reads nil
+    once the object it names is destroyed; honoured for a field of a class,
+    a record or an object and for a local, global or thread variable }
+  WeakAttribute = class(TCustomAttribute)
+  public
+    constructor Create;
+  end;
+
+{$ifdef FPC_HAS_FEATURE_MONITOR}
+  { the storage of a reference with WeakAttribute: a pointer to the control
+    block shared by every such reference to one interface of one object, or
+    nil. The init information of a class, a record or an object names this
+    type in place of the field's interface type. }
+  TWeakInterfaceRef = record
+  private
+    Block : Pointer;
+    class operator Initialize(var aRef: TWeakInterfaceRef);
+    class operator Finalize(var aRef: TWeakInterfaceRef);
+    class operator AddRef(var aRef: TWeakInterfaceRef);
+    class operator Copy(constref aSrc: TWeakInterfaceRef; var aDst: TWeakInterfaceRef);
+  public
+    // Stores the interface aValue in the weak reference at aField, as an assignment does.
+    class procedure Assign(var aField: Pointer; aValue: Pointer); static;
+    // Returns the interface the weak reference at aField names, uncounted, or nil.
+    class function Read(const aField: Pointer): Pointer; static;
+    // Returns whether the class instance has a weak reference at this offset.
+    class function IsFieldOf(aInstance: TObject; aOffset: PtrUInt): Boolean; static;
+    // Returns whether the record or object type aTypeInfo has a weak reference of its own at this offset.
+    class function IsFieldOfRecord(aTypeInfo: Pointer; aOffset: PtrUInt): Boolean; static;
+  end;
+{$endif FPC_HAS_FEATURE_MONITOR}
+
+  { an interface reference with it is not reference counted }
+  UnsafeAttribute = class(TCustomAttribute)
+  public
+    constructor Create;
+  end;
+
   RefAttribute = class(TUnimplementedAttribute);
   VolatileAttribute = class(TUnimplementedAttribute);
 
@@ -719,6 +757,11 @@
       vtInt64         = 16;
       vtQWord         = 17;
       vtUnicodeString = 18;
+{$ifdef CPUI8086}
+      vtCodePointer   = 50;
+{$else}
+      vtCodePointer   = vtPointer;
+{$endif}
 
    type
       PVarRec = ^TVarRec;
@@ -740,6 +783,9 @@
 {$endif}
            vtString        : (VString: PShortString);
            vtPointer       : (VPointer: Pointer);
+{$ifdef CPUI8086}
+	   vtCodePointer   : (VCodePointer: CodePointer);
+{$endif}
            vtPChar         : (VPChar: PAnsiChar);
 {$ifdef FPC_HAS_FEATURE_CLASSES}
            vtObject        : (VObject: TObject);

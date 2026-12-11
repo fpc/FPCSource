@@ -93,6 +93,7 @@ interface
 
         function has_assembler_child : boolean;
         procedure set_eh_info; override;
+        function get_dfa_nodemap: TFPList; override;
 {$ifdef DEBUG_NODE_XML}
         procedure XMLPrintProc(FirstHalf: Boolean);
 {$endif DEBUG_NODE_XML}
@@ -241,6 +242,22 @@ implementation
             exit;
           end;
 
+        { inlining puts the locals in temps, which count their references }
+        for i:=0 to procdef.localst.SymList.count-1 do
+          if (tsym(procdef.localst.SymList[i]).typ=localvarsym) then
+            begin
+              if tlocalvarsym(procdef.localst.SymList[i]).is_unsafe_ref then
+                begin
+                  _no_inline('[Unsafe] local variable');
+                  exit;
+                end;
+              if tlocalvarsym(procdef.localst.SymList[i]).is_weak_ref then
+                begin
+                  _no_inline('[Weak] local variable');
+                  exit;
+                end;
+            end;
+
         if pi_uses_get_frame in current_procinfo.flags then
           begin
             _no_inline('get_frame');
@@ -323,7 +340,8 @@ implementation
         { occurs                                                            }
         if (tsym(p).typ=localvarsym) and
            (tlocalvarsym(p).refs>0) and
-           is_managed_type(tlocalvarsym(p).vardef) then
+           is_managed_type(tlocalvarsym(p).vardef) and
+           not tlocalvarsym(p).is_unsafe_ref then
           begin
             include(current_procinfo.flags,pi_needs_implicit_finally);
             include(current_procinfo.flags,pi_do_call);
@@ -1310,6 +1328,11 @@ implementation
              longjmp is performed }
           not(m_non_local_goto in current_settings.modeswitches) then
          do_consttovar(code);
+
+       { the optimizations above change the node tree and might free nodes of the
+         node map, so redo the dfa as its information is used by the code generator }
+       if assigned(dfabuilder) then
+         dfabuilder.redodfainfo(code);
       end;
 
 
@@ -1328,6 +1351,15 @@ implementation
               end;
             hp:=tprocinfo(hp.next);
           end;
+      end;
+
+
+    function tcgprocinfo.get_dfa_nodemap: TFPList;
+      begin
+        if assigned(dfabuilder) then
+          result:=dfabuilder.nodemap
+        else
+          result:=nil;
       end;
 
 

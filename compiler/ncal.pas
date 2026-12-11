@@ -329,7 +329,7 @@ implementation
       systems,
       verbose,globals,fmodule,ppu,
       aasmbase,aasmdata,
-      symconst,defutil,defcmp,
+      symconst,symutil,defutil,defcmp,
       htypechk,pass_1,
       ncnv,nflw,nld,ninl,nadd,ncon,nmem,nset,nobjc,
       pgenutil,
@@ -1134,6 +1134,14 @@ implementation
 
         if assigned(fparainit) then
           firstpass(fparainit);
+        { a [Weak] reference passed by reference, other than as the interface
+          it names, is passed as its control block pointer }
+        if assigned(parasym) and
+           ((parasym.varspez in [vs_var,vs_out]) or
+            (parasym.vardef.typ=formaldef) or
+            ((parasym.varspez=vs_constref) and
+             not is_interfacecom_or_dispinterface(parasym.vardef))) then
+          mark_weak_ref_slot(left);
         firstpass(left);
         if assigned(fparacopyback) then
           firstpass(fparacopyback);
@@ -1151,6 +1159,24 @@ implementation
         statements : tstatementnode;
         temp : ttempcreatenode;
         owningprocdef: tprocdef;
+
+      { the number of this parameter as the user counts them }
+      function visible_para_nr: longint;
+        var
+          i : longint;
+          pd : tabstractprocdef;
+        begin
+          result:=0;
+          pd:=callnode.procdefinition;
+          for i:=0 to pd.paras.count-1 do
+            begin
+              if not(vo_is_hidden_para in tparavarsym(pd.paras[i]).varoptions) then
+                inc(result);
+              if pd.paras[i]=parasym then
+                break;
+            end;
+        end;
+
       begin
          { Be sure to have the resultdef }
          if not assigned(left.resultdef) then
@@ -1404,7 +1430,24 @@ implementation
                    begin
                      { check if the argument is allowed }
                      if (parasym.varspez in [vs_out,vs_var]) then
-                       valid_for_var(left,true);
+                       begin
+                         valid_for_var(left,true);
+                         { the callee would count an [Unsafe] reference as an
+                           ordinary one of its type }
+                         if is_managed_type(parasym.vardef) and
+                            is_unsafe_ref_node(left) then
+                           CGMessagePos3(left.fileinfo,parser_e_call_by_ref_without_typeconv,
+                             tostr(visible_para_nr),
+                             '[Unsafe] '+left.resultdef.typename,
+                             parasym.vardef.typename)
+                         { and a [Weak] one holds a control block pointer }
+                         else if is_managed_type(parasym.vardef) and
+                            is_weak_ref_node(left) then
+                           CGMessagePos3(left.fileinfo,parser_e_call_by_ref_without_typeconv,
+                             tostr(visible_para_nr),
+                             '[Weak] '+left.resultdef.typename,
+                             parasym.vardef.typename);
+                       end;
                    end;
 
                  if parasym.varspez in [vs_var,vs_out,vs_constref] then
@@ -1412,6 +1455,7 @@ implementation
 
                  if (parasym.varspez=vs_const) and (parasym.vardef.typ=formaldef) then
                    begin
+                     set_varstate(left,vs_read,[vsf_must_be_valid]);
                      { compilerprocs never capture the address of their
                        parameters }
                      if (po_compilerproc in callnode.procdefinition.procoptions) or
@@ -3581,6 +3625,13 @@ implementation
         if not valid_for_var(aktassignmentnode.left,false) then
           exit;
 
+        { the function would count the reference it stores there, and release
+          the uncounted one it replaces; a [Weak] one holds a control block
+          pointer }
+        if is_unsafe_ref_node(aktassignmentnode.left) or
+           is_weak_ref_node(aktassignmentnode.left) then
+          exit;
+
         { destination must be a simple load so it doesn't need a temp when
           it is evaluated }
         if not is_simple_para_load(aktassignmentnode.left,false) then
@@ -3684,12 +3735,47 @@ implementation
       end;
 
 
+    { whether def holds by value a record with management operators }
+    function has_management_operators(def: tdef): boolean;
+      var
+        i : longint;
+        sym : tsym;
+      begin
+        result:=false;
+        while (def.typ=arraydef) and not is_dynamic_array(def) do
+          def:=tarraydef(def).elementdef;
+        if (def.typ=recorddef) and
+           (trecordsymtable(trecorddef(def).symtable).managementoperators<>[]) then
+          exit(true);
+        while assigned(def) and ((def.typ=recorddef) or is_object(def)) do
+          begin
+            for i:=0 to tabstractrecorddef(def).symtable.symlist.count-1 do
+              begin
+                sym:=tsym(tabstractrecorddef(def).symtable.symlist[i]);
+                if is_normal_fieldvarsym(sym) and
+                   has_management_operators(tfieldvarsym(sym).vardef) then
+                  exit(true);
+              end;
+            if def.typ=objectdef then
+              def:=tobjectdef(def).childof
+            else
+              def:=nil;
+          end;
+      end;
+
+
     procedure tcallnode.maybe_create_funcret_node;
       var
         temp : ttempcreatenode;
+        outresult : boolean;
       begin
         if procdefinition.proctypeoption=potype_constructor then
           exit;
+        { managed safecall result, written by the callee as [out, retval] }
+        outresult:=procdefinition.generate_safecall_wrapper and
+          not(cnf_do_inline in callnodeflags) and
+          is_managed_type(resultdef) and
+          not has_management_operators(resultdef);
         { For the function result we need to create a temp node for:
             - Inlined functions
             - Types requiring initialization/finalization
@@ -3715,7 +3801,7 @@ implementation
               of the refcount before being assigned. This is all done after the call so there
               is no issue with exceptions and possible use of the old value in the called
               function }
-            if funcret_can_be_reused then
+            if funcret_can_be_reused and not outresult then
               begin
                 funcretnode:=aktassignmentnode.left.getcopy;
                 include(funcretnode.flags,nf_is_funcret);
@@ -3731,7 +3817,8 @@ implementation
                 { if a managed type is returned by reference, assigning something
                   to the result on the caller side will take care of decreasing
                   the reference count }
-                if paramanager.ret_in_param(resultdef,procdefinition) then
+                if paramanager.ret_in_param(resultdef,procdefinition) and
+                   not outresult then
                   temp.includetempflag(ti_nofini);
                 add_init_statement(temp);
                 { When the function result is not used in an inlined function

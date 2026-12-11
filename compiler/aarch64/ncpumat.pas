@@ -163,17 +163,17 @@ implementation
            { in case of overflow checking, also check for low(int64) div (-1)
              (no hardware support for this either) }
            if (cs_check_overflow in current_settings.localswitches) and
-              is_signed(left.resultdef) and
-              ((right.nodetype<>ordconstn) or
-               (tordconstnode(right).value=-1)) then
+              (left.resultdef.typ=orddef) and
+              (torddef(left.resultdef).ordtype=s64bit) and
+              (right.nodetype<>ordconstn) then
              begin
-               { num=ffff... and div=8000... <=>
-                 num xor not(div xor 8000...) = 0
-                 (and we have the "eon" operation, which performs "xor not(...)" }
+               { num=8000... and div=ffff... <=>
+                 (num xor 8000...) or not(div) = 0
+                 (and we have the "orn" operation, which performs "or not(...)") }
                tmpreg:=hlcg.getintregister(current_asmdata.CurrAsmList,left.resultdef);
                hlcg.a_op_const_reg_reg(current_asmdata.CurrAsmList,OP_XOR,left.resultdef,low(int64),numerator,tmpreg);
-               current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_EON,
-                 tmpreg,numerator,tmpreg));
+               current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(A_ORN,
+                 tmpreg,tmpreg,divider));
                current_asmdata.CurrAsmList.concat(taicpu.op_reg_const(A_CMP,tmpreg,0));
                { now the zero/equal flag is set in case we divided low(int64) by
                  (-1) }
@@ -220,7 +220,6 @@ implementation
                   end;
 
                 genOrdConstNodeDiv;
-                genOverflowCheck;
 
                 { in case of modulo, multiply result again by the divider and subtract
                   from the numerator }

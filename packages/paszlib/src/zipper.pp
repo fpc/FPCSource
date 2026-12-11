@@ -891,7 +891,7 @@ end;
 
 
 
-function ZipUnixAttrsToFatAttrs(const Name: AnsiString; Attrs: Longint): Longint;
+function ZipUnixAttrsToFatAttrs(const Name: AnsiString; Attrs: LongWord): Longint;
 begin
   Result := faArchive;
 
@@ -908,7 +908,7 @@ begin
     Result := Result + faReadOnly;
 end;
 
-function ZipFatAttrsToUnixAttrs(Attrs: Longint): Longint;
+function ZipFatAttrsToUnixAttrs(Attrs: LongWord): Longint;
 begin
   Result := UNIX_DEFAULT;
   if (faReadOnly and Attrs) > 0 then

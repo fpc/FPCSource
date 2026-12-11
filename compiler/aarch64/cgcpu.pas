@@ -1513,7 +1513,9 @@ implementation
       var
         shiftcountmask: longint;
         constreg: tregister;
+        requestedop: topcg;
       begin
+        requestedop:=op;
         { add/sub instructions have only positive immediate operands }
         if (op in [OP_ADD,OP_SUB]) and
            (a<0) and
@@ -1556,8 +1558,13 @@ implementation
                  (size in [OS_64,OS_S64]) then
                 begin
                   location_reset(ovloc,LOC_FLAGS,OS_8);
+                  { the carry is tested for the operation that was asked for:
+                    when an addition of a negative constant is done as a
+                    subtraction of its negation (or the other way round), SUBS
+                    sets the carry exactly when the addition carries out, and
+                    ADDS clears it exactly when the subtraction borrows }
                   if size=OS_64 then
-                    if op=OP_ADD then
+                    if requestedop=OP_ADD then
                       ovloc.resflags:=F_CS
                     else
                       ovloc.resflags:=F_CC
@@ -1994,6 +2001,9 @@ implementation
                   end
                 else
                   begin
+                    { FP holds the parent's frame for the whole routine: mark it
+                      allocated, so the optimizer does not remove its load }
+                    list.concat(tai_regalloc.alloc(NR_FP,nil));
                     { do this after the prologue is done for aarch64-win64 as
                       there is no SEH directive for setting FP to a register }
                     if target_info.system<>system_aarch64_win64 then
@@ -2269,6 +2279,8 @@ implementation
 
             if not(pi_no_framepointer_needed in current_procinfo.flags) then
               begin
+                if current_procinfo.procdef.proctypeoption=potype_exceptfilter then
+                  list.concat(tai_regalloc.dealloc(NR_FP,nil));
                 { restore framepointer and return address }
                 reference_reset_base(ref,NR_SP,16,ctempposinvalid,16,[]);
                 ref.addressmode:=AM_POSTINDEXED;

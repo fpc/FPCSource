@@ -67,7 +67,7 @@ function inflate_trees_fixed (
     var bd : cardinal;                { distance desired/actual bit depth }
     var tl : pInflate_huft;       { literal/length tree result }
     var td : pInflate_huft;       { distance tree result }
-    var z : z_stream              { for memory allocation }
+    var z : z_stream              { not used }
      ) : integer;
 
 
@@ -557,229 +557,164 @@ begin
   inflate_trees_dynamic := Z_OK;
 end;
 
-{$UNDEF BUILDFIXED}
-
-{ build fixed tables only once--keep them here }
-{$IFNDEF BUILDFIXED}
-{ locals }
-const
-  fixed_built : Boolean = false;
-  FIXEDH = 544;      { number of hufts used by fixed tables }
-var
-  fixed_mem : array[0..FIXEDH-1] of inflate_huft;
-  fixed_bl : cardinal;
-  fixed_bd : cardinal;
-  fixed_tl : pInflate_huft;
-  fixed_td : pInflate_huft;
-
-{$ELSE}
-
-{ inffixed.h -- table for decoding fixed codes }
-
-{local}
+{ the fixed tables of RFC 1951 section 3.2.6, as huft_build makes them from the fixed code
+  lengths: one level each, 9 bits for the literal/length codes and 5 for the distance codes }
 const
   fixed_bl = 9;
-{local}
-const
   fixed_bd = 5;
-{local}
-const
-  fixed_tl : array [0..288-1] of inflate_huft = (
-    Exop,             { number of extra bits or operation }
-    bits : byte;      { number of bits in this code or subcode }
-    {pad : cardinal;}       { pad structure to a power of 2 (4 bytes for }
-                      {  16-bit, 8 bytes for 32-bit integer's) }
-    base : cardinal;      { literal, length base, or distance base }
-                      { or table offset }
-
-    ((96,7),256), ((0,8),80), ((0,8),16), ((84,8),115), ((82,7),31),
-    ((0,8),112), ((0,8),48), ((0,9),192), ((80,7),10), ((0,8),96),
-    ((0,8),32), ((0,9),160), ((0,8),0), ((0,8),128), ((0,8),64),
-    ((0,9),224), ((80,7),6), ((0,8),88), ((0,8),24), ((0,9),144),
-    ((83,7),59), ((0,8),120), ((0,8),56), ((0,9),208), ((81,7),17),
-    ((0,8),104), ((0,8),40), ((0,9),176), ((0,8),8), ((0,8),136),
-    ((0,8),72), ((0,9),240), ((80,7),4), ((0,8),84), ((0,8),20),
-    ((85,8),227), ((83,7),43), ((0,8),116), ((0,8),52), ((0,9),200),
-    ((81,7),13), ((0,8),100), ((0,8),36), ((0,9),168), ((0,8),4),
-    ((0,8),132), ((0,8),68), ((0,9),232), ((80,7),8), ((0,8),92),
-    ((0,8),28), ((0,9),152), ((84,7),83), ((0,8),124), ((0,8),60),
-    ((0,9),216), ((82,7),23), ((0,8),108), ((0,8),44), ((0,9),184),
-    ((0,8),12), ((0,8),140), ((0,8),76), ((0,9),248), ((80,7),3),
-    ((0,8),82), ((0,8),18), ((85,8),163), ((83,7),35), ((0,8),114),
-    ((0,8),50), ((0,9),196), ((81,7),11), ((0,8),98), ((0,8),34),
-    ((0,9),164), ((0,8),2), ((0,8),130), ((0,8),66), ((0,9),228),
-    ((80,7),7), ((0,8),90), ((0,8),26), ((0,9),148), ((84,7),67),
-    ((0,8),122), ((0,8),58), ((0,9),212), ((82,7),19), ((0,8),106),
-    ((0,8),42), ((0,9),180), ((0,8),10), ((0,8),138), ((0,8),74),
-    ((0,9),244), ((80,7),5), ((0,8),86), ((0,8),22), ((192,8),0),
-    ((83,7),51), ((0,8),118), ((0,8),54), ((0,9),204), ((81,7),15),
-    ((0,8),102), ((0,8),38), ((0,9),172), ((0,8),6), ((0,8),134),
-    ((0,8),70), ((0,9),236), ((80,7),9), ((0,8),94), ((0,8),30),
-    ((0,9),156), ((84,7),99), ((0,8),126), ((0,8),62), ((0,9),220),
-    ((82,7),27), ((0,8),110), ((0,8),46), ((0,9),188), ((0,8),14),
-    ((0,8),142), ((0,8),78), ((0,9),252), ((96,7),256), ((0,8),81),
-    ((0,8),17), ((85,8),131), ((82,7),31), ((0,8),113), ((0,8),49),
-    ((0,9),194), ((80,7),10), ((0,8),97), ((0,8),33), ((0,9),162),
-    ((0,8),1), ((0,8),129), ((0,8),65), ((0,9),226), ((80,7),6),
-    ((0,8),89), ((0,8),25), ((0,9),146), ((83,7),59), ((0,8),121),
-    ((0,8),57), ((0,9),210), ((81,7),17), ((0,8),105), ((0,8),41),
-    ((0,9),178), ((0,8),9), ((0,8),137), ((0,8),73), ((0,9),242),
-    ((80,7),4), ((0,8),85), ((0,8),21), ((80,8),258), ((83,7),43),
-    ((0,8),117), ((0,8),53), ((0,9),202), ((81,7),13), ((0,8),101),
-    ((0,8),37), ((0,9),170), ((0,8),5), ((0,8),133), ((0,8),69),
-    ((0,9),234), ((80,7),8), ((0,8),93), ((0,8),29), ((0,9),154),
-    ((84,7),83), ((0,8),125), ((0,8),61), ((0,9),218), ((82,7),23),
-    ((0,8),109), ((0,8),45), ((0,9),186), ((0,8),13), ((0,8),141),
-    ((0,8),77), ((0,9),250), ((80,7),3), ((0,8),83), ((0,8),19),
-    ((85,8),195), ((83,7),35), ((0,8),115), ((0,8),51), ((0,9),198),
-    ((81,7),11), ((0,8),99), ((0,8),35), ((0,9),166), ((0,8),3),
-    ((0,8),131), ((0,8),67), ((0,9),230), ((80,7),7), ((0,8),91),
-    ((0,8),27), ((0,9),150), ((84,7),67), ((0,8),123), ((0,8),59),
-    ((0,9),214), ((82,7),19), ((0,8),107), ((0,8),43), ((0,9),182),
-    ((0,8),11), ((0,8),139), ((0,8),75), ((0,9),246), ((80,7),5),
-    ((0,8),87), ((0,8),23), ((192,8),0), ((83,7),51), ((0,8),119),
-    ((0,8),55), ((0,9),206), ((81,7),15), ((0,8),103), ((0,8),39),
-    ((0,9),174), ((0,8),7), ((0,8),135), ((0,8),71), ((0,9),238),
-    ((80,7),9), ((0,8),95), ((0,8),31), ((0,9),158), ((84,7),99),
-    ((0,8),127), ((0,8),63), ((0,9),222), ((82,7),27), ((0,8),111),
-    ((0,8),47), ((0,9),190), ((0,8),15), ((0,8),143), ((0,8),79),
-    ((0,9),254), ((96,7),256), ((0,8),80), ((0,8),16), ((84,8),115),
-    ((82,7),31), ((0,8),112), ((0,8),48), ((0,9),193), ((80,7),10),
-    ((0,8),96), ((0,8),32), ((0,9),161), ((0,8),0), ((0,8),128),
-    ((0,8),64), ((0,9),225), ((80,7),6), ((0,8),88), ((0,8),24),
-    ((0,9),145), ((83,7),59), ((0,8),120), ((0,8),56), ((0,9),209),
-    ((81,7),17), ((0,8),104), ((0,8),40), ((0,9),177), ((0,8),8),
-    ((0,8),136), ((0,8),72), ((0,9),241), ((80,7),4), ((0,8),84),
-    ((0,8),20), ((85,8),227), ((83,7),43), ((0,8),116), ((0,8),52),
-    ((0,9),201), ((81,7),13), ((0,8),100), ((0,8),36), ((0,9),169),
-    ((0,8),4), ((0,8),132), ((0,8),68), ((0,9),233), ((80,7),8),
-    ((0,8),92), ((0,8),28), ((0,9),153), ((84,7),83), ((0,8),124),
-    ((0,8),60), ((0,9),217), ((82,7),23), ((0,8),108), ((0,8),44),
-    ((0,9),185), ((0,8),12), ((0,8),140), ((0,8),76), ((0,9),249),
-    ((80,7),3), ((0,8),82), ((0,8),18), ((85,8),163), ((83,7),35),
-    ((0,8),114), ((0,8),50), ((0,9),197), ((81,7),11), ((0,8),98),
-    ((0,8),34), ((0,9),165), ((0,8),2), ((0,8),130), ((0,8),66),
-    ((0,9),229), ((80,7),7), ((0,8),90), ((0,8),26), ((0,9),149),
-    ((84,7),67), ((0,8),122), ((0,8),58), ((0,9),213), ((82,7),19),
-    ((0,8),106), ((0,8),42), ((0,9),181), ((0,8),10), ((0,8),138),
-    ((0,8),74), ((0,9),245), ((80,7),5), ((0,8),86), ((0,8),22),
-    ((192,8),0), ((83,7),51), ((0,8),118), ((0,8),54), ((0,9),205),
-    ((81,7),15), ((0,8),102), ((0,8),38), ((0,9),173), ((0,8),6),
-    ((0,8),134), ((0,8),70), ((0,9),237), ((80,7),9), ((0,8),94),
-    ((0,8),30), ((0,9),157), ((84,7),99), ((0,8),126), ((0,8),62),
-    ((0,9),221), ((82,7),27), ((0,8),110), ((0,8),46), ((0,9),189),
-    ((0,8),14), ((0,8),142), ((0,8),78), ((0,9),253), ((96,7),256),
-    ((0,8),81), ((0,8),17), ((85,8),131), ((82,7),31), ((0,8),113),
-    ((0,8),49), ((0,9),195), ((80,7),10), ((0,8),97), ((0,8),33),
-    ((0,9),163), ((0,8),1), ((0,8),129), ((0,8),65), ((0,9),227),
-    ((80,7),6), ((0,8),89), ((0,8),25), ((0,9),147), ((83,7),59),
-    ((0,8),121), ((0,8),57), ((0,9),211), ((81,7),17), ((0,8),105),
-    ((0,8),41), ((0,9),179), ((0,8),9), ((0,8),137), ((0,8),73),
-    ((0,9),243), ((80,7),4), ((0,8),85), ((0,8),21), ((80,8),258),
-    ((83,7),43), ((0,8),117), ((0,8),53), ((0,9),203), ((81,7),13),
-    ((0,8),101), ((0,8),37), ((0,9),171), ((0,8),5), ((0,8),133),
-    ((0,8),69), ((0,9),235), ((80,7),8), ((0,8),93), ((0,8),29),
-    ((0,9),155), ((84,7),83), ((0,8),125), ((0,8),61), ((0,9),219),
-    ((82,7),23), ((0,8),109), ((0,8),45), ((0,9),187), ((0,8),13),
-    ((0,8),141), ((0,8),77), ((0,9),251), ((80,7),3), ((0,8),83),
-    ((0,8),19), ((85,8),195), ((83,7),35), ((0,8),115), ((0,8),51),
-    ((0,9),199), ((81,7),11), ((0,8),99), ((0,8),35), ((0,9),167),
-    ((0,8),3), ((0,8),131), ((0,8),67), ((0,9),231), ((80,7),7),
-    ((0,8),91), ((0,8),27), ((0,9),151), ((84,7),67), ((0,8),123),
-    ((0,8),59), ((0,9),215), ((82,7),19), ((0,8),107), ((0,8),43),
-    ((0,9),183), ((0,8),11), ((0,8),139), ((0,8),75), ((0,9),247),
-    ((80,7),5), ((0,8),87), ((0,8),23), ((192,8),0), ((83,7),51),
-    ((0,8),119), ((0,8),55), ((0,9),207), ((81,7),15), ((0,8),103),
-    ((0,8),39), ((0,9),175), ((0,8),7), ((0,8),135), ((0,8),71),
-    ((0,9),239), ((80,7),9), ((0,8),95), ((0,8),31), ((0,9),159),
-    ((84,7),99), ((0,8),127), ((0,8),63), ((0,9),223), ((82,7),27),
-    ((0,8),111), ((0,8),47), ((0,9),191), ((0,8),15), ((0,8),143),
-    ((0,8),79), ((0,9),255)
+  fixed_tl : array[0..511] of inflate_huft = (
+    (Exop:96;bits:7;base:256), (Exop:0;bits:8;base:80), (Exop:0;bits:8;base:16), (Exop:84;bits:8;base:115),
+    (Exop:82;bits:7;base:31), (Exop:0;bits:8;base:112), (Exop:0;bits:8;base:48), (Exop:0;bits:9;base:192),
+    (Exop:80;bits:7;base:10), (Exop:0;bits:8;base:96), (Exop:0;bits:8;base:32), (Exop:0;bits:9;base:160),
+    (Exop:0;bits:8;base:0), (Exop:0;bits:8;base:128), (Exop:0;bits:8;base:64), (Exop:0;bits:9;base:224),
+    (Exop:80;bits:7;base:6), (Exop:0;bits:8;base:88), (Exop:0;bits:8;base:24), (Exop:0;bits:9;base:144),
+    (Exop:83;bits:7;base:59), (Exop:0;bits:8;base:120), (Exop:0;bits:8;base:56), (Exop:0;bits:9;base:208),
+    (Exop:81;bits:7;base:17), (Exop:0;bits:8;base:104), (Exop:0;bits:8;base:40), (Exop:0;bits:9;base:176),
+    (Exop:0;bits:8;base:8), (Exop:0;bits:8;base:136), (Exop:0;bits:8;base:72), (Exop:0;bits:9;base:240),
+    (Exop:80;bits:7;base:4), (Exop:0;bits:8;base:84), (Exop:0;bits:8;base:20), (Exop:85;bits:8;base:227),
+    (Exop:83;bits:7;base:43), (Exop:0;bits:8;base:116), (Exop:0;bits:8;base:52), (Exop:0;bits:9;base:200),
+    (Exop:81;bits:7;base:13), (Exop:0;bits:8;base:100), (Exop:0;bits:8;base:36), (Exop:0;bits:9;base:168),
+    (Exop:0;bits:8;base:4), (Exop:0;bits:8;base:132), (Exop:0;bits:8;base:68), (Exop:0;bits:9;base:232),
+    (Exop:80;bits:7;base:8), (Exop:0;bits:8;base:92), (Exop:0;bits:8;base:28), (Exop:0;bits:9;base:152),
+    (Exop:84;bits:7;base:83), (Exop:0;bits:8;base:124), (Exop:0;bits:8;base:60), (Exop:0;bits:9;base:216),
+    (Exop:82;bits:7;base:23), (Exop:0;bits:8;base:108), (Exop:0;bits:8;base:44), (Exop:0;bits:9;base:184),
+    (Exop:0;bits:8;base:12), (Exop:0;bits:8;base:140), (Exop:0;bits:8;base:76), (Exop:0;bits:9;base:248),
+    (Exop:80;bits:7;base:3), (Exop:0;bits:8;base:82), (Exop:0;bits:8;base:18), (Exop:85;bits:8;base:163),
+    (Exop:83;bits:7;base:35), (Exop:0;bits:8;base:114), (Exop:0;bits:8;base:50), (Exop:0;bits:9;base:196),
+    (Exop:81;bits:7;base:11), (Exop:0;bits:8;base:98), (Exop:0;bits:8;base:34), (Exop:0;bits:9;base:164),
+    (Exop:0;bits:8;base:2), (Exop:0;bits:8;base:130), (Exop:0;bits:8;base:66), (Exop:0;bits:9;base:228),
+    (Exop:80;bits:7;base:7), (Exop:0;bits:8;base:90), (Exop:0;bits:8;base:26), (Exop:0;bits:9;base:148),
+    (Exop:84;bits:7;base:67), (Exop:0;bits:8;base:122), (Exop:0;bits:8;base:58), (Exop:0;bits:9;base:212),
+    (Exop:82;bits:7;base:19), (Exop:0;bits:8;base:106), (Exop:0;bits:8;base:42), (Exop:0;bits:9;base:180),
+    (Exop:0;bits:8;base:10), (Exop:0;bits:8;base:138), (Exop:0;bits:8;base:74), (Exop:0;bits:9;base:244),
+    (Exop:80;bits:7;base:5), (Exop:0;bits:8;base:86), (Exop:0;bits:8;base:22), (Exop:192;bits:8;base:0),
+    (Exop:83;bits:7;base:51), (Exop:0;bits:8;base:118), (Exop:0;bits:8;base:54), (Exop:0;bits:9;base:204),
+    (Exop:81;bits:7;base:15), (Exop:0;bits:8;base:102), (Exop:0;bits:8;base:38), (Exop:0;bits:9;base:172),
+    (Exop:0;bits:8;base:6), (Exop:0;bits:8;base:134), (Exop:0;bits:8;base:70), (Exop:0;bits:9;base:236),
+    (Exop:80;bits:7;base:9), (Exop:0;bits:8;base:94), (Exop:0;bits:8;base:30), (Exop:0;bits:9;base:156),
+    (Exop:84;bits:7;base:99), (Exop:0;bits:8;base:126), (Exop:0;bits:8;base:62), (Exop:0;bits:9;base:220),
+    (Exop:82;bits:7;base:27), (Exop:0;bits:8;base:110), (Exop:0;bits:8;base:46), (Exop:0;bits:9;base:188),
+    (Exop:0;bits:8;base:14), (Exop:0;bits:8;base:142), (Exop:0;bits:8;base:78), (Exop:0;bits:9;base:252),
+    (Exop:96;bits:7;base:256), (Exop:0;bits:8;base:81), (Exop:0;bits:8;base:17), (Exop:85;bits:8;base:131),
+    (Exop:82;bits:7;base:31), (Exop:0;bits:8;base:113), (Exop:0;bits:8;base:49), (Exop:0;bits:9;base:194),
+    (Exop:80;bits:7;base:10), (Exop:0;bits:8;base:97), (Exop:0;bits:8;base:33), (Exop:0;bits:9;base:162),
+    (Exop:0;bits:8;base:1), (Exop:0;bits:8;base:129), (Exop:0;bits:8;base:65), (Exop:0;bits:9;base:226),
+    (Exop:80;bits:7;base:6), (Exop:0;bits:8;base:89), (Exop:0;bits:8;base:25), (Exop:0;bits:9;base:146),
+    (Exop:83;bits:7;base:59), (Exop:0;bits:8;base:121), (Exop:0;bits:8;base:57), (Exop:0;bits:9;base:210),
+    (Exop:81;bits:7;base:17), (Exop:0;bits:8;base:105), (Exop:0;bits:8;base:41), (Exop:0;bits:9;base:178),
+    (Exop:0;bits:8;base:9), (Exop:0;bits:8;base:137), (Exop:0;bits:8;base:73), (Exop:0;bits:9;base:242),
+    (Exop:80;bits:7;base:4), (Exop:0;bits:8;base:85), (Exop:0;bits:8;base:21), (Exop:80;bits:8;base:258),
+    (Exop:83;bits:7;base:43), (Exop:0;bits:8;base:117), (Exop:0;bits:8;base:53), (Exop:0;bits:9;base:202),
+    (Exop:81;bits:7;base:13), (Exop:0;bits:8;base:101), (Exop:0;bits:8;base:37), (Exop:0;bits:9;base:170),
+    (Exop:0;bits:8;base:5), (Exop:0;bits:8;base:133), (Exop:0;bits:8;base:69), (Exop:0;bits:9;base:234),
+    (Exop:80;bits:7;base:8), (Exop:0;bits:8;base:93), (Exop:0;bits:8;base:29), (Exop:0;bits:9;base:154),
+    (Exop:84;bits:7;base:83), (Exop:0;bits:8;base:125), (Exop:0;bits:8;base:61), (Exop:0;bits:9;base:218),
+    (Exop:82;bits:7;base:23), (Exop:0;bits:8;base:109), (Exop:0;bits:8;base:45), (Exop:0;bits:9;base:186),
+    (Exop:0;bits:8;base:13), (Exop:0;bits:8;base:141), (Exop:0;bits:8;base:77), (Exop:0;bits:9;base:250),
+    (Exop:80;bits:7;base:3), (Exop:0;bits:8;base:83), (Exop:0;bits:8;base:19), (Exop:85;bits:8;base:195),
+    (Exop:83;bits:7;base:35), (Exop:0;bits:8;base:115), (Exop:0;bits:8;base:51), (Exop:0;bits:9;base:198),
+    (Exop:81;bits:7;base:11), (Exop:0;bits:8;base:99), (Exop:0;bits:8;base:35), (Exop:0;bits:9;base:166),
+    (Exop:0;bits:8;base:3), (Exop:0;bits:8;base:131), (Exop:0;bits:8;base:67), (Exop:0;bits:9;base:230),
+    (Exop:80;bits:7;base:7), (Exop:0;bits:8;base:91), (Exop:0;bits:8;base:27), (Exop:0;bits:9;base:150),
+    (Exop:84;bits:7;base:67), (Exop:0;bits:8;base:123), (Exop:0;bits:8;base:59), (Exop:0;bits:9;base:214),
+    (Exop:82;bits:7;base:19), (Exop:0;bits:8;base:107), (Exop:0;bits:8;base:43), (Exop:0;bits:9;base:182),
+    (Exop:0;bits:8;base:11), (Exop:0;bits:8;base:139), (Exop:0;bits:8;base:75), (Exop:0;bits:9;base:246),
+    (Exop:80;bits:7;base:5), (Exop:0;bits:8;base:87), (Exop:0;bits:8;base:23), (Exop:192;bits:8;base:0),
+    (Exop:83;bits:7;base:51), (Exop:0;bits:8;base:119), (Exop:0;bits:8;base:55), (Exop:0;bits:9;base:206),
+    (Exop:81;bits:7;base:15), (Exop:0;bits:8;base:103), (Exop:0;bits:8;base:39), (Exop:0;bits:9;base:174),
+    (Exop:0;bits:8;base:7), (Exop:0;bits:8;base:135), (Exop:0;bits:8;base:71), (Exop:0;bits:9;base:238),
+    (Exop:80;bits:7;base:9), (Exop:0;bits:8;base:95), (Exop:0;bits:8;base:31), (Exop:0;bits:9;base:158),
+    (Exop:84;bits:7;base:99), (Exop:0;bits:8;base:127), (Exop:0;bits:8;base:63), (Exop:0;bits:9;base:222),
+    (Exop:82;bits:7;base:27), (Exop:0;bits:8;base:111), (Exop:0;bits:8;base:47), (Exop:0;bits:9;base:190),
+    (Exop:0;bits:8;base:15), (Exop:0;bits:8;base:143), (Exop:0;bits:8;base:79), (Exop:0;bits:9;base:254),
+    (Exop:96;bits:7;base:256), (Exop:0;bits:8;base:80), (Exop:0;bits:8;base:16), (Exop:84;bits:8;base:115),
+    (Exop:82;bits:7;base:31), (Exop:0;bits:8;base:112), (Exop:0;bits:8;base:48), (Exop:0;bits:9;base:193),
+    (Exop:80;bits:7;base:10), (Exop:0;bits:8;base:96), (Exop:0;bits:8;base:32), (Exop:0;bits:9;base:161),
+    (Exop:0;bits:8;base:0), (Exop:0;bits:8;base:128), (Exop:0;bits:8;base:64), (Exop:0;bits:9;base:225),
+    (Exop:80;bits:7;base:6), (Exop:0;bits:8;base:88), (Exop:0;bits:8;base:24), (Exop:0;bits:9;base:145),
+    (Exop:83;bits:7;base:59), (Exop:0;bits:8;base:120), (Exop:0;bits:8;base:56), (Exop:0;bits:9;base:209),
+    (Exop:81;bits:7;base:17), (Exop:0;bits:8;base:104), (Exop:0;bits:8;base:40), (Exop:0;bits:9;base:177),
+    (Exop:0;bits:8;base:8), (Exop:0;bits:8;base:136), (Exop:0;bits:8;base:72), (Exop:0;bits:9;base:241),
+    (Exop:80;bits:7;base:4), (Exop:0;bits:8;base:84), (Exop:0;bits:8;base:20), (Exop:85;bits:8;base:227),
+    (Exop:83;bits:7;base:43), (Exop:0;bits:8;base:116), (Exop:0;bits:8;base:52), (Exop:0;bits:9;base:201),
+    (Exop:81;bits:7;base:13), (Exop:0;bits:8;base:100), (Exop:0;bits:8;base:36), (Exop:0;bits:9;base:169),
+    (Exop:0;bits:8;base:4), (Exop:0;bits:8;base:132), (Exop:0;bits:8;base:68), (Exop:0;bits:9;base:233),
+    (Exop:80;bits:7;base:8), (Exop:0;bits:8;base:92), (Exop:0;bits:8;base:28), (Exop:0;bits:9;base:153),
+    (Exop:84;bits:7;base:83), (Exop:0;bits:8;base:124), (Exop:0;bits:8;base:60), (Exop:0;bits:9;base:217),
+    (Exop:82;bits:7;base:23), (Exop:0;bits:8;base:108), (Exop:0;bits:8;base:44), (Exop:0;bits:9;base:185),
+    (Exop:0;bits:8;base:12), (Exop:0;bits:8;base:140), (Exop:0;bits:8;base:76), (Exop:0;bits:9;base:249),
+    (Exop:80;bits:7;base:3), (Exop:0;bits:8;base:82), (Exop:0;bits:8;base:18), (Exop:85;bits:8;base:163),
+    (Exop:83;bits:7;base:35), (Exop:0;bits:8;base:114), (Exop:0;bits:8;base:50), (Exop:0;bits:9;base:197),
+    (Exop:81;bits:7;base:11), (Exop:0;bits:8;base:98), (Exop:0;bits:8;base:34), (Exop:0;bits:9;base:165),
+    (Exop:0;bits:8;base:2), (Exop:0;bits:8;base:130), (Exop:0;bits:8;base:66), (Exop:0;bits:9;base:229),
+    (Exop:80;bits:7;base:7), (Exop:0;bits:8;base:90), (Exop:0;bits:8;base:26), (Exop:0;bits:9;base:149),
+    (Exop:84;bits:7;base:67), (Exop:0;bits:8;base:122), (Exop:0;bits:8;base:58), (Exop:0;bits:9;base:213),
+    (Exop:82;bits:7;base:19), (Exop:0;bits:8;base:106), (Exop:0;bits:8;base:42), (Exop:0;bits:9;base:181),
+    (Exop:0;bits:8;base:10), (Exop:0;bits:8;base:138), (Exop:0;bits:8;base:74), (Exop:0;bits:9;base:245),
+    (Exop:80;bits:7;base:5), (Exop:0;bits:8;base:86), (Exop:0;bits:8;base:22), (Exop:192;bits:8;base:0),
+    (Exop:83;bits:7;base:51), (Exop:0;bits:8;base:118), (Exop:0;bits:8;base:54), (Exop:0;bits:9;base:205),
+    (Exop:81;bits:7;base:15), (Exop:0;bits:8;base:102), (Exop:0;bits:8;base:38), (Exop:0;bits:9;base:173),
+    (Exop:0;bits:8;base:6), (Exop:0;bits:8;base:134), (Exop:0;bits:8;base:70), (Exop:0;bits:9;base:237),
+    (Exop:80;bits:7;base:9), (Exop:0;bits:8;base:94), (Exop:0;bits:8;base:30), (Exop:0;bits:9;base:157),
+    (Exop:84;bits:7;base:99), (Exop:0;bits:8;base:126), (Exop:0;bits:8;base:62), (Exop:0;bits:9;base:221),
+    (Exop:82;bits:7;base:27), (Exop:0;bits:8;base:110), (Exop:0;bits:8;base:46), (Exop:0;bits:9;base:189),
+    (Exop:0;bits:8;base:14), (Exop:0;bits:8;base:142), (Exop:0;bits:8;base:78), (Exop:0;bits:9;base:253),
+    (Exop:96;bits:7;base:256), (Exop:0;bits:8;base:81), (Exop:0;bits:8;base:17), (Exop:85;bits:8;base:131),
+    (Exop:82;bits:7;base:31), (Exop:0;bits:8;base:113), (Exop:0;bits:8;base:49), (Exop:0;bits:9;base:195),
+    (Exop:80;bits:7;base:10), (Exop:0;bits:8;base:97), (Exop:0;bits:8;base:33), (Exop:0;bits:9;base:163),
+    (Exop:0;bits:8;base:1), (Exop:0;bits:8;base:129), (Exop:0;bits:8;base:65), (Exop:0;bits:9;base:227),
+    (Exop:80;bits:7;base:6), (Exop:0;bits:8;base:89), (Exop:0;bits:8;base:25), (Exop:0;bits:9;base:147),
+    (Exop:83;bits:7;base:59), (Exop:0;bits:8;base:121), (Exop:0;bits:8;base:57), (Exop:0;bits:9;base:211),
+    (Exop:81;bits:7;base:17), (Exop:0;bits:8;base:105), (Exop:0;bits:8;base:41), (Exop:0;bits:9;base:179),
+    (Exop:0;bits:8;base:9), (Exop:0;bits:8;base:137), (Exop:0;bits:8;base:73), (Exop:0;bits:9;base:243),
+    (Exop:80;bits:7;base:4), (Exop:0;bits:8;base:85), (Exop:0;bits:8;base:21), (Exop:80;bits:8;base:258),
+    (Exop:83;bits:7;base:43), (Exop:0;bits:8;base:117), (Exop:0;bits:8;base:53), (Exop:0;bits:9;base:203),
+    (Exop:81;bits:7;base:13), (Exop:0;bits:8;base:101), (Exop:0;bits:8;base:37), (Exop:0;bits:9;base:171),
+    (Exop:0;bits:8;base:5), (Exop:0;bits:8;base:133), (Exop:0;bits:8;base:69), (Exop:0;bits:9;base:235),
+    (Exop:80;bits:7;base:8), (Exop:0;bits:8;base:93), (Exop:0;bits:8;base:29), (Exop:0;bits:9;base:155),
+    (Exop:84;bits:7;base:83), (Exop:0;bits:8;base:125), (Exop:0;bits:8;base:61), (Exop:0;bits:9;base:219),
+    (Exop:82;bits:7;base:23), (Exop:0;bits:8;base:109), (Exop:0;bits:8;base:45), (Exop:0;bits:9;base:187),
+    (Exop:0;bits:8;base:13), (Exop:0;bits:8;base:141), (Exop:0;bits:8;base:77), (Exop:0;bits:9;base:251),
+    (Exop:80;bits:7;base:3), (Exop:0;bits:8;base:83), (Exop:0;bits:8;base:19), (Exop:85;bits:8;base:195),
+    (Exop:83;bits:7;base:35), (Exop:0;bits:8;base:115), (Exop:0;bits:8;base:51), (Exop:0;bits:9;base:199),
+    (Exop:81;bits:7;base:11), (Exop:0;bits:8;base:99), (Exop:0;bits:8;base:35), (Exop:0;bits:9;base:167),
+    (Exop:0;bits:8;base:3), (Exop:0;bits:8;base:131), (Exop:0;bits:8;base:67), (Exop:0;bits:9;base:231),
+    (Exop:80;bits:7;base:7), (Exop:0;bits:8;base:91), (Exop:0;bits:8;base:27), (Exop:0;bits:9;base:151),
+    (Exop:84;bits:7;base:67), (Exop:0;bits:8;base:123), (Exop:0;bits:8;base:59), (Exop:0;bits:9;base:215),
+    (Exop:82;bits:7;base:19), (Exop:0;bits:8;base:107), (Exop:0;bits:8;base:43), (Exop:0;bits:9;base:183),
+    (Exop:0;bits:8;base:11), (Exop:0;bits:8;base:139), (Exop:0;bits:8;base:75), (Exop:0;bits:9;base:247),
+    (Exop:80;bits:7;base:5), (Exop:0;bits:8;base:87), (Exop:0;bits:8;base:23), (Exop:192;bits:8;base:0),
+    (Exop:83;bits:7;base:51), (Exop:0;bits:8;base:119), (Exop:0;bits:8;base:55), (Exop:0;bits:9;base:207),
+    (Exop:81;bits:7;base:15), (Exop:0;bits:8;base:103), (Exop:0;bits:8;base:39), (Exop:0;bits:9;base:175),
+    (Exop:0;bits:8;base:7), (Exop:0;bits:8;base:135), (Exop:0;bits:8;base:71), (Exop:0;bits:9;base:239),
+    (Exop:80;bits:7;base:9), (Exop:0;bits:8;base:95), (Exop:0;bits:8;base:31), (Exop:0;bits:9;base:159),
+    (Exop:84;bits:7;base:99), (Exop:0;bits:8;base:127), (Exop:0;bits:8;base:63), (Exop:0;bits:9;base:223),
+    (Exop:82;bits:7;base:27), (Exop:0;bits:8;base:111), (Exop:0;bits:8;base:47), (Exop:0;bits:9;base:191),
+    (Exop:0;bits:8;base:15), (Exop:0;bits:8;base:143), (Exop:0;bits:8;base:79), (Exop:0;bits:9;base:255)
   );
-
-{local}
-const
-  fixed_td : array[0..32-1] of inflate_huft = (
-(Exop:80;bits:5;base:1),      (Exop:87;bits:5;base:257),   (Exop:83;bits:5;base:17),
-(Exop:91;bits:5;base:4097),   (Exop:81;bits:5;base),       (Exop:89;bits:5;base:1025),
-(Exop:85;bits:5;base:65),     (Exop:93;bits:5;base:16385), (Exop:80;bits:5;base:3),
-(Exop:88;bits:5;base:513),    (Exop:84;bits:5;base:33),    (Exop:92;bits:5;base:8193),
-(Exop:82;bits:5;base:9),      (Exop:90;bits:5;base:2049),  (Exop:86;bits:5;base:129),
-(Exop:192;bits:5;base:24577), (Exop:80;bits:5;base:2),     (Exop:87;bits:5;base:385),
-(Exop:83;bits:5;base:25),     (Exop:91;bits:5;base:6145),  (Exop:81;bits:5;base:7),
-(Exop:89;bits:5;base:1537),   (Exop:85;bits:5;base:97),    (Exop:93;bits:5;base:24577),
-(Exop:80;bits:5;base:4),      (Exop:88;bits:5;base:769),   (Exop:84;bits:5;base:49),
-(Exop:92;bits:5;base:12289),  (Exop:82;bits:5;base:13),    (Exop:90;bits:5;base:3073),
-(Exop:86;bits:5;base:193),    (Exop:192;bits:5;base:24577)
+  fixed_td : array[0..31] of inflate_huft = (
+    (Exop:80;bits:5;base:1), (Exop:87;bits:5;base:257), (Exop:83;bits:5;base:17), (Exop:91;bits:5;base:4097),
+    (Exop:81;bits:5;base:5), (Exop:89;bits:5;base:1025), (Exop:85;bits:5;base:65), (Exop:93;bits:5;base:16385),
+    (Exop:80;bits:5;base:3), (Exop:88;bits:5;base:513), (Exop:84;bits:5;base:33), (Exop:92;bits:5;base:8193),
+    (Exop:82;bits:5;base:9), (Exop:90;bits:5;base:2049), (Exop:86;bits:5;base:129), (Exop:192;bits:5;base:24577),
+    (Exop:80;bits:5;base:2), (Exop:87;bits:5;base:385), (Exop:83;bits:5;base:25), (Exop:91;bits:5;base:6145),
+    (Exop:81;bits:5;base:7), (Exop:89;bits:5;base:1537), (Exop:85;bits:5;base:97), (Exop:93;bits:5;base:24577),
+    (Exop:80;bits:5;base:4), (Exop:88;bits:5;base:769), (Exop:84;bits:5;base:49), (Exop:92;bits:5;base:12289),
+    (Exop:82;bits:5;base:13), (Exop:90;bits:5;base:3073), (Exop:86;bits:5;base:193), (Exop:192;bits:5;base:24577)
   );
-{$ENDIF}
 
 function inflate_trees_fixed(
 var bl : cardinal;               { literal desired/actual bit depth }
 var bd : cardinal;               { distance desired/actual bit depth }
 var tl : pInflate_huft;      { literal/length tree result }
 var td : pInflate_huft;      { distance tree result }
-var  z : z_stream            { for memory allocation }
+var  z : z_stream            { not used }
       ) : integer;
-type
-  pFixed_table = ^fixed_table;
-  fixed_table = array[0..288-1] of cardinal;
-var
-  k : integer;                   { temporary variable }
-  c : pFixed_table;              { length list for huft_build }
-  v : Pcardinalarray;            { work area for huft_build }
-var
-  f : cardinal;                  { number of hufts used in fixed_mem }
 begin
-  { build fixed tables if not already (multiple overlapped executions ok) }
-  if not fixed_built then
-  begin
-    f := 0;
-
-    { allocate memory }
-    getmem(c,288*sizeof(cardinal));
-    if (c = nil) then
-    begin
-      inflate_trees_fixed := Z_MEM_ERROR;
-      exit;
-    end;
-    getmem(v,288*sizeof(cardinal));
-    if (v = nil) then
-    begin
-      freemem(c);
-      inflate_trees_fixed := Z_MEM_ERROR;
-      exit;
-    end;
-
-    { literal table }
-    for k := 0 to Pred(144) do
-      c^[k] := 8;
-    for k := 144 to Pred(256) do
-      c^[k] := 9;
-    for k := 256 to Pred(280) do
-      c^[k] := 7;
-    for k := 280 to Pred(288) do
-      c^[k] := 8;
-    fixed_bl := 9;
-    huft_build(c^, 288, 257, cplens, cplext, @fixed_tl, fixed_bl,
-               fixed_mem, f, v^);
-
-    { distance table }
-    for k := 0 to Pred(30) do
-      c^[k] := 5;
-    fixed_bd := 5;
-    huft_build(c^, 30, 0, cpdist, cpdext, @fixed_td, fixed_bd,
-               fixed_mem, f, v^);
-
-    { done }
-    freemem(v);
-    freemem(c);
-    fixed_built := True;
-  end;
   bl := fixed_bl;
   bd := fixed_bd;
-  tl := fixed_tl;
-  td := fixed_td;
+  tl := @fixed_tl[0];
+  td := @fixed_td[0];
   inflate_trees_fixed := Z_OK;
 end; { inflate_trees_fixed }
 

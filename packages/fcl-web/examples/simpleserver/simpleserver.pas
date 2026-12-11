@@ -16,12 +16,14 @@
 {$h+}
 
 { $DEFINE USEGNUTLS}
+{ $DEFINE USENATIVETLS} // TLS 1.3 from fcl-tls, no TLS library
 { $DEFINE USEMICROHTTP} // Note, this must match what is defined in fpsimpleserver
 
 program simpleserver;
 
 {$IFDEF USEMICROHTTP}
 {$UNDEF USEGNUTLS}
+{$UNDEF USENATIVETLS}
 {$ENDIF}
 
 uses
@@ -30,10 +32,14 @@ uses
   cthreads,
 {$ENDIF}
 {$IFNDEF USEMICROHTTP}
+{$ifdef USENATIVETLS}
+  FpTls.Sockets,
+{$else}
 {$ifdef USEGNUTLS}
   gnutlssockets,
 {$else}
   opensslsockets,
+{$endif}
 {$endif}
 {$ENDIF}
   sysutils, classes, types,

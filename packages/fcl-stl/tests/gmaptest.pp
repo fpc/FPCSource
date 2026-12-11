@@ -4,16 +4,20 @@ unit gmaptest;
 
 interface
 
-uses fpcunit, testregistry, gmap, gutil;
+uses sysutils, fpcunit, testregistry, gmap, gutil;
 
 type lesslli=specialize TLess<longint>;
      maplli=specialize TMap<longint,longint, lesslli>;
+     TStringIntMap=specialize TMap<String,Integer,specialize TLess<String>>;
 
 type TGMapTest = class(TTestCase)
   Published
     procedure MapTest;
+    // Enumerate a map with for..in (issue #39354)
+    procedure TestEnumerator;
   public
     procedure Setup;override;
+    procedure TearDown;override;
   private
     data:maplli;
   end;
@@ -75,9 +79,41 @@ begin
   AssertEquals('Prev not false', false, it.Prev);
 end;
 
+procedure TGMapTest.TestEnumerator;
+
+var
+  lMap: TStringIntMap;
+  lPair: TStringIntMap.TPair;
+  lCount: Integer;
+  lKeys: String;
+
+begin
+  lMap:=TStringIntMap.Create;
+  try
+    lMap.Insert('test1',1);
+    lMap.Insert('test2',2);
+    lCount:=0;
+    lKeys:='';
+    for lPair in lMap do
+      begin
+      Inc(lCount);
+      lKeys:=lKeys+lPair.Key+'='+IntToStr(lPair.Value)+';';
+      end;
+    AssertEquals('Pairs enumerated', 2, lCount);
+    AssertEquals('Pairs in key order', 'test1=1;test2=2;', lKeys);
+  finally
+    lMap.Free;
+  end;
+end;
+
 procedure TGMapTest.Setup;
 begin
   data:=maplli.create;
+end;
+
+procedure TGMapTest.TearDown;
+begin
+  data.Free;
 end;
 
 initialization

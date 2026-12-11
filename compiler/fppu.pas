@@ -1268,12 +1268,9 @@ var
                 begin
                   sources_avail:=false;
                   temp:=' library';
-                end
-               else if pos('Macro ',hs)=1 then
-                begin
-                  { we don't want to find this file }
-                  { but there is a problem with file indexing !! }
-                  temp:='';
+                  { register it all the same, as the branch below does for every
+                    later file: the file indexes of the unit's symbols count it }
+                  sourcefiles.register_file(tdosinputfile.create(hs));
                 end
                else
                 begin

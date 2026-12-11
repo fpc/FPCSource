@@ -765,6 +765,9 @@ var
 
 begin
   Result:=False;
+  For I:=0 to PropertyCount-1 do
+    if Properties[I].PropertyType=ptArray then
+      exit(True);
   if not Assigned(FSchema) then exit;
   For I:=0 to Schema.Properties.Count-1 do
     if (ExtractFirstType(Schema.Properties[i])=sstArray) then
@@ -1076,7 +1079,12 @@ begin
   if (lType=ptArray) then
     begin
     Result.PascalTypeName:=lTypeName;
-    if (lProp.Items[0].Ref<>'') then
+    if (lProp.Ref<>'') and Assigned(lPropTypeData.ElementTypeData) then
+      begin
+      Result.ElementTypeName:=lPropTypeData.ElementTypeData.GetTypeName(ntPascal);
+      Result.ElementType:=lPropTypeData.ElementTypeData.Pascaltype;
+      end
+    else if (lProp.Items[0].Ref<>'') then
       begin
       Result.ElementType:=ptSchemaStruct;
       Result.TypeData:=GetPascalTypeDataFromRef(lProp.Items[0].Ref);

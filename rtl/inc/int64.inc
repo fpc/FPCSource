@@ -207,12 +207,14 @@
          shift,lzz,lzn : longint;
 
       begin
+{$ifndef CPU64}
          { Use the usually faster 32-bit division if possible }
 	       if (hi(z) = 0) and (hi(n) = 0) then
 	         begin
 	           fpc_div_qword := Dword(z) div Dword(n);
              exit;
 	         end;
+{$endif CPU64}
          fpc_div_qword:=0;
          if n=0 then
            HandleErrorAddrFrameInd(200,get_pc_addr,get_frame);
@@ -248,12 +250,14 @@
          shift,lzz,lzn : longint;
 
       begin
+{$ifndef CPU64}
          { Use the usually faster 32-bit mod if possible }
          if (hi(z) = 0) and (hi(n) = 0) then
            begin
              fpc_mod_qword := Dword(z) mod Dword(n);
              exit;
            end;
+{$endif CPU64}
          fpc_mod_qword:=0;
          if n=0 then
            HandleErrorAddrFrameInd(200,get_pc_addr,get_frame);

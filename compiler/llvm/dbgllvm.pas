@@ -266,6 +266,10 @@ implementation
                               TDebugInfoLLVM
 ****************************************************************************}
 
+{ Disable all range/overflow checks }
+{$R-}
+{$Q-}
+
     function TDebugInfoLLVM.absolute_llvm_path(const s:tcmdstr):tcmdstr;
       begin
         { Remove trailing / and ./ prefixes and always use a / }
@@ -1216,7 +1220,7 @@ implementation
                     fielddi.addmetadatarefto('scope',scope);
                     try_add_file_metaref(fielddi,field.fileinfo,false);
                     fielddi.addmetadatarefto('baseType',uniondi);
-                    fielddi.addint64('size',cappedsize-min(field.bitoffset,cappedsize));
+                    fielddi.addqword('size',cappedsize-min(field.bitoffset,cappedsize));
                     bitoffset:=bitoffsetfromvariantstart(field,variantinfolist,cappedsize);
                     if bitoffset<>0 then
                       fielddi.addqword('offset',bitoffset);
@@ -1231,7 +1235,7 @@ implementation
                       record minus the start of this field; not 100% correct
                       in case of multiple parallel nested variants, but not
                       really important since it's all padding anyway }
-                    uniondi.addint64('size',cappedsize-min(field.bitoffset,cappedsize));
+                    uniondi.addqword('size',cappedsize-min(field.bitoffset,cappedsize));
                     fieldlist:=tai_llvmunnamedmetadatanode.create;
                     list.concat(fieldlist);
                     uniondi.addmetadatarefto('elements',fieldlist);
@@ -1285,7 +1289,7 @@ implementation
                     list.concat(structdi);
                     structdi.addenum('tag','DW_TAG_structure_type');
                     structdi.addmetadatarefto('scope',variantinfo^.uniondi);
-                    structdi.addint64('size',cappedsize-min(field.bitoffset,cappedsize));
+                    structdi.addqword('size',cappedsize-min(field.bitoffset,cappedsize));
                     variantinfo^.curvariantstructfieldlist:=tai_llvmunnamedmetadatanode.create;
                     list.concat(variantinfo^.curvariantstructfieldlist);
                     structdi.addmetadatarefto('elements',variantinfo^.curvariantstructfieldlist);
