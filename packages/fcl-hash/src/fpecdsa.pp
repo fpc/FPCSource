@@ -21,10 +21,10 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.SysUtils, System.Hash.Ecc, System.Hash.Sha256;
+  System.SysUtils, System.Hash.Ecc, System.Hash.Ecc384, System.Hash.Sha256;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  sysutils, fpecc, fpsha256;
+  sysutils, fpecc, fpecc384, fpsha256;
 {$ENDIF FPC_DOTTEDUNITS}
 
 Type
@@ -40,9 +40,13 @@ Type
     Class Function VerifySHA256(const aPayLoad : String; const aPublicKey : TECCPublicKey; const aSignature : TEccSignature) : Boolean; static; overload;
     Class Function VerifySHA256(const aPayLoad : TBytes; const aPublicKey : TECCPublicKey; const aSignature : TEccSignature) : Boolean; static;overload;
     // DER encoding (SEQUENCE of INTEGER r and INTEGER s) of the r||s signature aSignature
-    Class Function SignatureToDER(const aSignature : TEccSignature) : TBytes; static;
+    Class Function SignatureToDER(const aSignature : TEccSignature) : TBytes; static; overload;
     // r||s signature from its DER encoding. False with an all-zero aSignature when aDER is not valid DER or a value is too large
-    Class Function SignatureFromDER(const aDER : TBytes; out aSignature : TEccSignature) : Boolean; static;
+    Class Function SignatureFromDER(const aDER : TBytes; out aSignature : TEccSignature) : Boolean; static; overload;
+    // DER encoding of the P-384 r||s signature aSignature
+    Class Function SignatureToDER(const aSignature : TEcc384Signature) : TBytes; static; overload;
+    // P-384 r||s signature from its DER encoding. False with an all-zero aSignature when aDER is not valid DER or a value is too large
+    Class Function SignatureFromDER(const aDER : TBytes; out aSignature : TEcc384Signature) : Boolean; static; overload;
    end;
 
 implementation
@@ -182,38 +186,69 @@ begin
   Result:=EcdsaVerify(aPublickey,eccHash,aSignature);
 end;
 
-class Function TECDSA.SignatureToDER(const aSignature : TEccSignature) : TBytes;
+// DER SEQUENCE of the two aSize-byte big-endian integers at aSignature.
+function RSToDER(aSignature: PByte; aSize: Integer): TBytes;
 
 var
   lPos: Integer;
 
 begin
   Result:=nil;
-  SetLength(Result,2+2*(3+ECC_BYTES));
+  SetLength(Result,2+2*(3+aSize));
   lPos:=2;
-  WriteDERInteger(@aSignature[0],ECC_BYTES,Result,lPos);
-  WriteDERInteger(@aSignature[ECC_BYTES],ECC_BYTES,Result,lPos);
+  WriteDERInteger(aSignature,aSize,Result,lPos);
+  WriteDERInteger(aSignature+aSize,aSize,Result,lPos);
   Result[0]:=DERSequence;
   Result[1]:=lPos-2;
   SetLength(Result,lPos);
 end;
 
-class Function TECDSA.SignatureFromDER(const aDER : TBytes; out aSignature : TEccSignature) : Boolean;
+
+// The two integers of the DER SEQUENCE aDER into aSize-byte big-endian values at aSignature; zeros when False.
+function RSFromDER(const aDER: TBytes; aSignature: PByte; aSize: Integer): Boolean;
 
 var
   lPos: Integer;
 
 begin
-  aSignature:=Default(TEccSignature);
+  FillChar(aSignature^,2*aSize,0);
   Result:=(Length(aDER)>=2) and (aDER[0]=DERSequence) and (aDER[1]<$80) and (aDER[1]=Length(aDER)-2);
   if not Result then
     Exit;
   lPos:=2;
-  Result:=ReadDERInteger(aDER,lPos,@aSignature[0],ECC_BYTES)
-          and ReadDERInteger(aDER,lPos,@aSignature[ECC_BYTES],ECC_BYTES)
+  Result:=ReadDERInteger(aDER,lPos,aSignature,aSize)
+          and ReadDERInteger(aDER,lPos,aSignature+aSize,aSize)
           and (lPos=Length(aDER));
   if not Result then
-    aSignature:=Default(TEccSignature);
+    FillChar(aSignature^,2*aSize,0);
+end;
+
+
+class Function TECDSA.SignatureToDER(const aSignature : TEccSignature) : TBytes;
+
+begin
+  Result:=RSToDER(@aSignature[0],ECC_BYTES);
+end;
+
+
+class Function TECDSA.SignatureFromDER(const aDER : TBytes; out aSignature : TEccSignature) : Boolean;
+
+begin
+  Result:=RSFromDER(aDER,@aSignature[0],ECC_BYTES);
+end;
+
+
+class Function TECDSA.SignatureToDER(const aSignature : TEcc384Signature) : TBytes;
+
+begin
+  Result:=RSToDER(@aSignature[0],ECC384_BYTES);
+end;
+
+
+class Function TECDSA.SignatureFromDER(const aDER : TBytes; out aSignature : TEcc384Signature) : Boolean;
+
+begin
+  Result:=RSFromDER(aDER,@aSignature[0],ECC384_BYTES);
 end;
 
 

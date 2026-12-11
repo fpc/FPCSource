@@ -9,6 +9,7 @@ src/fpaesgcm.pp=namespaced/System.Hash.Aes.Gcm.pp
 src/fpchacha20poly1305.pp=namespaced/System.Hash.ChaCha20Poly1305.pp
 src/fpsha512.pp=namespaced/System.Hash.Sha512.pp
 src/fpecc.pp=namespaced/System.Hash.Ecc.pp
+src/fpecc384.pp=namespaced/System.Hash.Ecc384.pp
 src/fpsha256.pp=namespaced/System.Hash.Sha256.pp
 src/fprsa.pas=namespaced/System.Hash.Rsa.pas
 src/fppem.pp=namespaced/System.Hash.Pem.pp

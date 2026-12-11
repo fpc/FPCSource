@@ -28,6 +28,10 @@ type
     procedure TestCounter;
     procedure TestCounterWrap;
     procedure TestHardwareSelection;
+    procedure TestDecryptFIPS197;
+    procedure TestDecryptRoundTrip;
+    procedure TestDecryptCBC;
+    procedure TestDecryptCBCLength;
   end;
 
   { TTestAESPortable }
@@ -346,6 +350,91 @@ begin
     lAES.Hardware);
   lAES.Clear;
   AssertFalse('No AES-NI after Clear',lAES.Hardware);
+end;
+
+
+// Decrypt the hex blocks aCipher with the hex key aKey and return the lower case hex result
+function DecryptHex(const aKey, aCipher: String): String;
+
+var
+  lAES: TAES;
+  lData: TBytes;
+
+begin
+  lAES.Init(HexStrToBytes(aKey));
+  lData:=HexStrToBytes(aCipher);
+  lAES.DecryptBlocks(PByte(lData),PByte(lData),Length(lData) div AESBlockSize);
+  lAES.Clear;
+  Result:=Hex(lData);
+end;
+
+
+procedure TTestAES.TestDecryptFIPS197;
+
+begin
+  AssertEquals('FIPS-197 appendix C.1 inverse',FIPSPlain,DecryptHex(Key128,'69c4e0d86a7b0430d8cdb78070b4c55a'));
+  AssertEquals('FIPS-197 appendix C.2 inverse',FIPSPlain,DecryptHex(Key192,'dda97ca4864cdfe06eaf70a0ec0d7191'));
+  AssertEquals('FIPS-197 appendix C.3 inverse',FIPSPlain,DecryptHex(Key256,'8ea2b7ca516745bfeafc49904b496089'));
+end;
+
+
+procedure TTestAES.TestDecryptRoundTrip;
+
+var
+  I: Integer;
+  lAES: TAES;
+  lPlain, lData: TBytes;
+
+begin
+  lPlain:=[];
+  SetLength(lPlain,256*AESBlockSize);
+  for I:=0 to Length(lPlain)-1 do
+    lPlain[I]:=Byte(I*31+7);
+  lAES.Init(HexStrToBytes(Key256));
+  lData:=Copy(lPlain);
+  lAES.EncryptBlocks(PByte(lData),PByte(lData),256);
+  lAES.DecryptBlocks(PByte(lData),PByte(lData),256);
+  AssertEquals('Decryption inverts encryption over 256 blocks',Hex(lPlain),Hex(lData));
+end;
+
+
+procedure TTestAES.TestDecryptCBC;
+
+var
+  lAES: TAES;
+  lIV: TAESBlock;
+  lIVBytes, lData: TBytes;
+
+begin
+  lAES.Init(HexStrToBytes('2b7e151628aed2a6abf7158809cf4f3c'));
+  lIVBytes:=HexStrToBytes('000102030405060708090a0b0c0d0e0f');
+  Move(lIVBytes[0],lIV,AESBlockSize);
+  lData:=HexStrToBytes('7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b2'
+    +'73bed6b8e3c1743b7116e69e222295163ff1caa1681fac09120eca307586e1a7');
+  lAES.DecryptCBC(lIV,PByte(lData),PByte(lData),Length(lData));
+  AssertEquals('NIST SP 800-38A F.2.2 CBC-AES128 decryption',
+    '6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51'
+    +'30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710',Hex(lData));
+end;
+
+
+procedure TTestAES.TestDecryptCBCLength;
+
+var
+  lAES: TAES;
+  lIV: TAESBlock;
+  lData: array[0..16] of Byte;
+
+begin
+  lAES.Init(HexStrToBytes(Key128));
+  FillChar(lIV,SizeOf(lIV),0);
+  FillChar(lData,SizeOf(lData),0);
+  try
+    lAES.DecryptCBC(lIV,@lData,@lData,17);
+    Fail('CBC data of 17 bytes raises EAES');
+  except
+    on E: EAES do ;
+  end;
 end;
 
 
