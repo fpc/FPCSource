@@ -48,6 +48,7 @@ const
   OIDRSAEncryption = '1.2.840.113549.1.1.1';
   OIDECPublicKey = '1.2.840.10045.2.1';
   OIDSecp256r1 = '1.2.840.10045.3.1.7';
+  OIDSecp384r1 = '1.3.132.0.34';
   OIDECDSAWithSHA256 = '1.2.840.10045.4.3.2';
   OIDCommonName = '2.5.4.3';
   OIDCountryName = '2.5.4.6';

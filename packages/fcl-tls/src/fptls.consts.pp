@@ -69,6 +69,7 @@ const
 
   // Signature scheme code points
   TLSSigEcdsaSecp256r1Sha256 = $0403;
+  TLSSigEcdsaSecp384r1Sha384 = $0503;
   TLSSigRsaPssRsaeSha256 = $0804;
   TLSSigRsaPssRsaeSha384 = $0805;
   TLSSigRsaPssRsaeSha512 = $0806;

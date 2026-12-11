@@ -208,9 +208,9 @@ begin
   else
     FCredentials.LoadCertificatesFromFile(lCertificate.FileName);
   if Length(lKey.Value)>0 then
-    FCredentials.LoadPrivateKey(lKey.Value)
+    FCredentials.LoadPrivateKey(lKey.Value,CertificateData.KeyPassword)
   else
-    FCredentials.LoadPrivateKeyFromFile(lKey.FileName);
+    FCredentials.LoadPrivateKeyFromFile(lKey.FileName,CertificateData.KeyPassword);
   FCredentials.Validate;
 end;
 

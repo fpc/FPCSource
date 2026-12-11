@@ -11,7 +11,7 @@ unit utlscredentials;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testregistry, sslbase, fphashutils, fptlskdf, fpecc, fpecdsa, fprsa, fppem,
+  Classes, SysUtils, fpcunit, testregistry, sslbase, fphashutils, fptlskdf, fpecc, fpecc384, fpecdsa, fprsa, fppem,
   FpTls.Consts, FpTls.Der, FpTls.Credentials, FpTls.X509;
 
 type
@@ -36,7 +36,7 @@ type
     FCredentials: TTLSKeyCredentials;
     procedure CheckECSignature;
     procedure CheckRSASignatures(const aKeyDER: TBytes);
-    procedure ExpectLoadError(const aKey: String; const aMessagePart: String);
+    procedure ExpectLoadError(const aKey: String; const aMessagePart: String; const aPassword: String = '');
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -48,7 +48,11 @@ type
     procedure TestRSAPKCS8PEM;
     procedure TestRSADER;
     procedure TestEncryptedKey;
+    procedure TestEncryptedKeyPRFs;
+    procedure TestEncryptedKeyTraditional;
+    procedure TestEncryptedKeyUnsupported;
     procedure TestUnsupportedCurve;
+    procedure TestP384;
     procedure TestKeyMismatch;
     procedure TestCombinedPEM;
     procedure TestChainPEM;
@@ -89,12 +93,82 @@ const
     '-----END PRIVATE KEY-----';
   ECKeyEncrypted =
     '-----BEGIN ENCRYPTED PRIVATE KEY-----'#10+
-    'MIHsMFcGCSqGSIb3DQEFDTBKMCkGCSqGSIb3DQEFDDAcBAh4yiBjHPNVVgICCAAw'#10+
-    'DAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEECinqpYs9D9IWR7BbUbn4JUEgZBm'#10+
-    'Zw2BJBmx7UyrJwqdlkcqLYFk/4C9yc+opQmfuPlxYtio8pS9Cwo5N1qMJcruYyNJ'#10+
-    'abSkTrrIYrlcrCAGzjyZMJh5DazedTMEp6DyM4caju4whnR+Q0jx9eJwexbVRK3N'#10+
-    'Srvz1G88YvrGBqDS4xhqwR1TvKUM1VGVXQJ+qQeELXgzBY4iMD7k13ET/djmJGM='#10+
+    'MIHsMFcGCSqGSIb3DQEFDTBKMCkGCSqGSIb3DQEFDDAcBAgW9wkKeEQhcAICCAAw'#10+
+    'DAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEENVLj2OG6kWyaitDR8PFB38EgZBv'#10+
+    'UIPF5MjNfIJLDoBkNlNjES9IBzlTRz1DWiPkxdNjyY5XxVDtayeUK7Cf1BcZ2O/f'#10+
+    'DL5jgng0NnzegNOvwLeaz6k65a15AYtKmodLOdc/cECqB6srDvNba0kCM/KHmjjc'#10+
+    'ooa6zvUOMuyPAZ3KTE9x4+QCPSysLr8toEAdbk5HR/ts0MIWu6XsJt5YjVFEh3U='#10+
     '-----END ENCRYPTED PRIVATE KEY-----';
+  ECKeyEncryptedSHA1 =
+    '-----BEGIN ENCRYPTED PRIVATE KEY-----'#10+
+    'MIHeMEkGCSqGSIb3DQEFDTA8MBsGCSqGSIb3DQEFDDAOBAifUikE61CdCwICA+gw'#10+
+    'HQYJYIZIAWUDBAECBBDdOC0wX7Dt9ovOOkmMBUnBBIGQ03JD9skDRzeFYVhdHKTX'#10+
+    'difwzTTVXN3p2EVFqdITUHcQ82LcDeuvwFyjZXY/ctAlbiDZx7joYKqJuJvPjUjz'#10+
+    'da7ol4BTTd/tuMd3r9IGNQ27vG3u+/ZtMmIgosKdzLIMpA3oM2nNb9pdoA94EIHW'#10+
+    '6Gy4dhy/d6QHDb+DfIX/KG2zZ1MUMs07hbo39ADStieZ'#10+
+    '-----END ENCRYPTED PRIVATE KEY-----';
+  ECKeyEncryptedSHA384 =
+    '-----BEGIN ENCRYPTED PRIVATE KEY-----'#10+
+    'MIHsMFcGCSqGSIb3DQEFDTBKMCkGCSqGSIb3DQEFDDAcBAhxdItQoPoa/wICCAAw'#10+
+    'DAYIKoZIhvcNAgoFADAdBglghkgBZQMEASoEEHdzKFNbVtMT2wv2hUSPZ6YEgZBw'#10+
+    'sYicVDw9mP9/NZXBR+2exZByuu5DGTr4Qtr0kVm14ipjx5KkH6mHMXdX8CU2J84t'#10+
+    '3TEGeGEe9MJoZrviWPPO2/XKHxDZd/BtCncDjMOARM57n5kUAouZsvA+Na9w7JRB'#10+
+    'Do2Tny1mtFpTNX+o00TZN4I6w+OhtZoH36sXm4wVGf9V/Kenldi5UbSPZsFVJkY='#10+
+    '-----END ENCRYPTED PRIVATE KEY-----';
+  ECKeyEncrypted3DES =
+    '-----BEGIN ENCRYPTED PRIVATE KEY-----'#10+
+    'MIHjME4GCSqGSIb3DQEFDTBBMCkGCSqGSIb3DQEFDDAcBAhRCICoS+C60AICCAAw'#10+
+    'DAYIKoZIhvcNAgkFADAUBggqhkiG9w0DBwQIqynbqsMKgZ0EgZAAXgpNU2jqHg3k'#10+
+    'bJPBrJiQO4GGkKtKaQEoMwMV/wrtdqtKinW8h8YwJ8+g4PwUz3gG7YBMKAucH9cB'#10+
+    'p6zDuKjkQxIW8lSJFi6jhmEw7ecKWqACPRt9dWzRLOI60vN3RaiZVFs5ZbWJL9Om'#10+
+    'aDf1ossWXyRKzDXcBOW6ye/TBRNkPsIT+M5ZjbewDr3xbgRW85k='#10+
+    '-----END ENCRYPTED PRIVATE KEY-----';
+  ECKeyTraditionalAES256 =
+    '-----BEGIN EC PRIVATE KEY-----'#10+
+    'Proc-Type: 4,ENCRYPTED'#10+
+    'DEK-Info: AES-256-CBC,F659B2B5C25ED4DB458B27171940AE09'#10+
+    ''#10+
+    '5nhSbS5gzc/U/GXyo6xb/hPIZSuryLeE41VIeD0ayWhwhYGzMbJ+06057r0kZ8a4'#10+
+    '06K/AW9Xc+sX8B3Cv0qFI9EhEYN2CE9g/fSzUVSRTQhgicDO06XDzCZNmNS6hJwT'#10+
+    '9/DzY2AaLBEfWuMsSRT7vDERKaJaSTbbiAgBiYUiV5I='#10+
+    '-----END EC PRIVATE KEY-----';
+  RSAKeyTraditionalAES128 =
+    '-----BEGIN RSA PRIVATE KEY-----'#10+
+    'Proc-Type: 4,ENCRYPTED'#10+
+    'DEK-Info: AES-128-CBC,BDE6E14A13DC303FBAEE8762BBD62424'#10+
+    ''#10+
+    'Y8d0IQkHYfAaaX8YWoQ7A5Q9AZqx5e0sElpyuQH4vjseIyl83kKQCDVM7MYUA9Yi'#10+
+    'Djvt5tnYn9Hrf6Ds3z7b0ttKpqfT2AtEiO1KSiepSoX3lPD5LFh3Ckvx7kgsT7Ax'#10+
+    'so0IeMP9SBoepPwpa5H4amnDv4KIcXe4lcsWVZsX8h0F6vDOHxpsPI/6y9u7YhhE'#10+
+    'oLOsw688cJhfuqUsaxKX8LGt/2uy0hmeN6BKWB8Xf0Af07b/gITBYsYPEpBt/c3z'#10+
+    'q+tl6OR33E4I8MOVmJA5ZMq+AuzRQMwbexiGMcfDsb31KaXlFn9ig2+uOTrCydBU'#10+
+    'LQscP6XEdIMoVFrcZ8OKVPVV+P8GsJv+cIKh7f7cYO625mjGeuhih6FIAhbQPAT1'#10+
+    'J58e/pyoOFbzl4QYZgSy8WduqA+qeWnxhf6Nl4Vd3hQd/l+ULGPgTmgCXW1bOB1N'#10+
+    'wp9qMXcTHGBBhhWb4Vo9ymzthVV4yz8YF2wxU9DAO7F5IS5ENoD2Qt333cq48C7B'#10+
+    'jeUiXvQ44CSsufo4+C2L0IEbn+VGe2tuQkLzlSzCMc02PBtx1FEfllwzVFlnYykg'#10+
+    'sQJ/5S9nSjkxtOfnNlRcWeLlDXnSwxpfLAn+ue6CAHVTqL/0qHk5eXP6lif9WbTG'#10+
+    'emy9+y4pRwaYGgeYvE2XdLyRNQlAEm7bY2GlsvXEDcY2nTjraP7HboB4r36EdexW'#10+
+    'vm/jyt8eDTUe4/rwfmejN8VEQqpakY4LfrJAKT8q7qA/Fjum3SoFz3K6oTq4ZMJ1'#10+
+    'nhjeF+L42rAsYtWO/AqNR2ShRr9P5LZ9RPzUQ8q5x2daDM9gHK+qMIohmqkawa55'#10+
+    'ZJp870IRHyyQR2O2uyzUFGcGMraHdcUPimzSzJ/P8SQ8v1UhLPCZyZpQPn2Sh+uC'#10+
+    'bLf2XaHIzLrIGYNTei4ryUlPHFJhzLohBXcnQA5ikxPHwL12D2BMcOTgJ7L/Z84D'#10+
+    'CkVikF1nc1lD3qTxoH/U4161UmnuAVk9Xd9hV58k7PpwLkqkkI5cjyXDF74e7qGF'#10+
+    'nRBbDUrIP+FxyzE6Ui+kpkzErGr3B/sof11SqOO1eqm5tRiPmyJkiUQus/HUAQH0'#10+
+    'KGzdq94AjFIq2Ld4zmV1Y6q+EKL3pUIyZSH+EwSjbxIhEBb1J3aVv6C6RXRKHccX'#10+
+    'kTGrKlXoQcKQnCyBMWdlJWaWPgLpP1w6tL8AbHbO8Pn1kLbgASlS1em5L03b7SBS'#10+
+    'n6Zxhn0t2Y6kYTxdox55AcIh6YRw2ASRtXd9eSfrnCLXXgsMaIrZ3hRn30i5WYhQ'#10+
+    'Z0vjyPmJT97CDwBKCk20e+Y09OmTdig+JyWEvutLOCWCpD7uZw8MIl/vA82tvVp5'#10+
+    '9Y8OEz0pP2fjZ/T30ODdXDYL9fYVIB+oCrr50dUzbVFT+8Dmo5izMET4+KTG2sgE'#10+
+    'JbkjhM/Hs+dZMYmTfSfgY0ncGF0KxzBd8VcUrGHB8IIi86krSZUZ8z3fE/nbe6Ui'#10+
+    'ievlAMO15G5TQMGQEiInAfb7xGs6Y+IikHJQG9z/SVbIiONJfIABdXQvyRILN0Q+'#10+
+    '1y2LZHY3sm+uTH8mrr5rC0YsxZT6Z/7texcqkInEFLsawepq5ckid06ksU09yera'#10+
+    '-----END RSA PRIVATE KEY-----';
+  ECKeyEncryptedSHA512DER =
+    '3081ec305706092a864886f70d01050d304a302906092a864886f70d01050c301c0408379fb63e64778fc90202080030'+
+    '0c06082a864886f70d020b0500301d060960864801650304011604106888a077f160858825c10c176bcde1c4048190ba'+
+    '167019a20728758d215ef22715acc0808804dd7aec8c59a4b7f8a2c318bba3e3c46d90c51e6cb176a8840613049c5cb7'+
+    'a1e6c438509448e0f7a0e2b94cd6922d2a3e16839c63b1ccc3b96bc53fea7f1404df80e66d07777b00818683e1d00da5'+
+    '63711b877149e7e6759a4e22f768626c93978af5feee83427149e6589efc4e557d785a2ece533ba4da8e39feb13c5b';
   ECCert =
     '-----BEGIN CERTIFICATE-----'#10+
     'MIIBFjCBvaADAgECAgEHMAoGCCqGSM49BAMCMBUxEzARBgNVBAMMCmVjLmV4YW1w'#10+
@@ -119,6 +193,32 @@ const
     'MbhMc3UqfKTGICZC2FJTYXWDrhTH5SGEMSbwaPFls3shSaihZANiAAQusuegfOqP'#10+
     'w0BiXX9fNopYvWtHczaVyVkOeSM3C2e5oJ+Zrl9GqgvesABbqR+b9akRWTBO7dQZ'#10+
     '4jwuSWIAGc9ao8Z0CVyegmY2o1jetDlma3mDxNRDr1XsRbA77NtbmEg='#10+
+    '-----END PRIVATE KEY-----';
+  P384KeySEC1 =
+    '-----BEGIN EC PRIVATE KEY-----'#10+
+    'MIGkAgEBBDC6ASddFkyA2mS/r5ztMbhMc3UqfKTGICZC2FJTYXWDrhTH5SGEMSbw'#10+
+    'aPFls3shSaigBwYFK4EEACKhZANiAAQusuegfOqPw0BiXX9fNopYvWtHczaVyVkO'#10+
+    'eSM3C2e5oJ+Zrl9GqgvesABbqR+b9akRWTBO7dQZ4jwuSWIAGc9ao8Z0CVyegmY2'#10+
+    'o1jetDlma3mDxNRDr1XsRbA77NtbmEg='#10+
+    '-----END EC PRIVATE KEY-----';
+  P384Cert =
+    '-----BEGIN CERTIFICATE-----'#10+
+    'MIIBrTCCATOgAwIBAgIBCTAKBggqhkjOPQQDAzAXMRUwEwYDVQQDDAxwMzg0LmV4'#10+
+    'YW1wbGUwHhcNMjYxMjEwMjIwMzU1WhcNMzYxMjA3MjIwMzU1WjAXMRUwEwYDVQQD'#10+
+    'DAxwMzg0LmV4YW1wbGUwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAQusuegfOqPw0Bi'#10+
+    'XX9fNopYvWtHczaVyVkOeSM3C2e5oJ+Zrl9GqgvesABbqR+b9akRWTBO7dQZ4jwu'#10+
+    'SWIAGc9ao8Z0CVyegmY2o1jetDlma3mDxNRDr1XsRbA77NtbmEijUzBRMB0GA1Ud'#10+
+    'DgQWBBS3CAOipuS+vpe43rBMqT7dl7y/iDAfBgNVHSMEGDAWgBS3CAOipuS+vpe4'#10+
+    '3rBMqT7dl7y/iDAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMDA2gAMGUCMHYc'#10+
+    'dd/+APDFlQfAuUufqUShElVDnrEY7z9TUnw1YRNpxUgSQOCs64B2YO09e9RBFgIx'#10+
+    'AOVKl7nRxZe8oLDfFlSJJDIsy3VU+LUDaHy1nvp3v/vpV19dUFBivFmb5nIz9wBa'#10+
+    'lA=='#10+
+    '-----END CERTIFICATE-----';
+  Secp256k1KeyPKCS8 =
+    '-----BEGIN PRIVATE KEY-----'#10+
+    'MIGEAgEAMBAGByqGSM49AgEGBSuBBAAKBG0wawIBAQQgTfhzIGgfzeMR9tdNtqHn'#10+
+    'BaD2/ZzM1a3OBx0meQZIWPahRANCAARKArN6W64Ciqs9pj+NFncRrTAsUDwyFltk'#10+
+    'oRPTLRYYynVZOgo7VhgCgnDkwC51A/+nKddcXGEOqEPzk5Qg7HlB'#10+
     '-----END PRIVATE KEY-----';
   RSAKeyPKCS1 =
     '-----BEGIN RSA PRIVATE KEY-----'#10+
@@ -475,11 +575,11 @@ begin
 end;
 
 
-procedure TTestTLSCredentials.ExpectLoadError(const aKey: String; const aMessagePart: String);
+procedure TTestTLSCredentials.ExpectLoadError(const aKey: String; const aMessagePart: String; const aPassword: String);
 
 begin
   try
-    FCredentials.LoadPrivateKey(TextBytes(aKey));
+    FCredentials.LoadPrivateKey(TextBytes(aKey),aPassword);
     Fail('ETLSCredentials expected');
   except
     on E: ETLSCredentials do
@@ -550,14 +650,102 @@ end;
 procedure TTestTLSCredentials.TestEncryptedKey;
 
 begin
-  ExpectLoadError(ECKeyEncrypted,'Encrypted');
+  ExpectLoadError(ECKeyEncrypted,'password is required');
+  ExpectLoadError(ECKeyEncrypted,'Wrong password','secreT');
+  FCredentials.LoadCertificates(TextBytes(ECCert));
+  FCredentials.LoadPrivateKey(TextBytes(ECKeyEncrypted),'secret');
+  CheckECSignature;
+  FCredentials.LoadPrivateKey(PemBlock(ECKeyEncrypted,'ENCRYPTED PRIVATE KEY'),'secret');
+  CheckECSignature;
+end;
+
+
+procedure TTestTLSCredentials.TestEncryptedKeyPRFs;
+
+begin
+  FCredentials.LoadCertificates(TextBytes(ECCert));
+  FCredentials.LoadPrivateKey(TextBytes(ECKeyEncryptedSHA1),'secret');
+  CheckECSignature;
+  FCredentials.LoadPrivateKey(TextBytes(ECKeyEncryptedSHA384),'secret');
+  CheckECSignature;
+  FCredentials.LoadPrivateKey(HexStrToBytes(ECKeyEncryptedSHA512DER),'secret');
+  CheckECSignature;
+end;
+
+
+procedure TTestTLSCredentials.TestEncryptedKeyTraditional;
+
+begin
+  ExpectLoadError(ECKeyTraditionalAES256,'password is required');
+  ExpectLoadError(ECKeyTraditionalAES256,'Wrong password','wrong');
+  FCredentials.LoadCertificates(TextBytes(ECCert));
+  FCredentials.LoadPrivateKey(TextBytes(ECKeyTraditionalAES256),'secret');
+  CheckECSignature;
+  FCredentials.LoadCertificates(TextBytes(RSACert));
+  FCredentials.LoadPrivateKey(TextBytes(RSAKeyTraditionalAES128),'secret');
+  CheckRSASignatures(PemBlock(RSAKeyPKCS1,'RSA PRIVATE KEY'));
+end;
+
+
+procedure TTestTLSCredentials.TestEncryptedKeyUnsupported;
+
+begin
+  ExpectLoadError(ECKeyEncrypted3DES,'Unsupported private key encryption','secret');
 end;
 
 
 procedure TTestTLSCredentials.TestUnsupportedCurve;
 
 begin
-  ExpectLoadError(P384KeyPKCS8,'P-256');
+  ExpectLoadError(Secp256k1KeyPKCS8,'1.3.132.0.10');
+end;
+
+
+procedure TTestTLSCredentials.TestP384;
+
+var
+  lKey: String;
+  lContent, lSignature, lHash, lPoint: TBytes;
+  lPublic: TEcc384PublicKey;
+  lEccHash: TEcc384Hash;
+  lRaw: TEcc384Signature;
+
+begin
+  FCredentials.LoadCertificates(TextBytes(P384Cert));
+  for lKey in [P384KeyPKCS8,P384KeySEC1] do
+    begin
+    FCredentials.LoadPrivateKey(TextBytes(lKey));
+    FCredentials.Validate;
+    AssertTrue('EC key',FCredentials.KeyType=tktECDSA);
+    AssertTrue('P-384 curve',FCredentials.EcCurve=tecP384);
+    AssertEquals('One signature scheme',1,Length(FCredentials.SignatureSchemes));
+    AssertEquals('ecdsa_secp384r1_sha384',TLSSigEcdsaSecp384r1Sha384,FCredentials.SignatureSchemes[0]);
+    lContent:=TextBytes('content to sign');
+    AssertEquals('No P-256 signature from a P-384 key',0,
+      Length(FCredentials.Sign(TLSSigEcdsaSecp256r1Sha256,lContent)));
+    lSignature:=FCredentials.Sign(TLSSigEcdsaSecp384r1Sha384,lContent);
+    AssertTrue('DER signature',TECDSA.SignatureFromDER(lSignature,lRaw));
+    lPoint:=CertificatePoint(PemBlock(P384Cert,'CERTIFICATE'));
+    AssertTrue('Certificate point',Ecc384ImportX963(PByte(lPoint),Length(lPoint),lPublic));
+    lHash:=TTLS.Hash(thaSHA384,lContent);
+    Move(lHash[0],lEccHash,SizeOf(lEccHash));
+    AssertTrue('Signature verifies with the certificate key',Ecdsa384Verify(lPublic,lEccHash,lRaw));
+    end;
+  FCredentials.LoadCertificates(TextBytes(ECCert));
+  try
+    FCredentials.Validate;
+    Fail('P-384 key with a P-256 certificate rejected');
+  except
+    on E: ETLSCredentials do ;
+  end;
+  FCredentials.LoadCertificates(TextBytes(P384Cert));
+  FCredentials.LoadPrivateKey(TextBytes(ECKeySEC1));
+  try
+    FCredentials.Validate;
+    Fail('P-256 key with a P-384 certificate rejected');
+  except
+    on E: ETLSCredentials do ;
+  end;
 end;
 
 
