@@ -25343,7 +25343,11 @@ begin
       exit(true);
     end
   else if C.InheritsFrom(TBinaryExpr) then
+    begin
+    if TBinaryExpr(Expr).OpCode=eopSubIdent then
+      exit(IsExprTemporaryVar(TBinaryExpr(Expr).right));
     exit(true);
+    end;
 
   Result:=false;
 end;

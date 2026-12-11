@@ -561,6 +561,7 @@ type
     Procedure TestRecord_JSValue;
     Procedure TestRecord_VariantFail;
     Procedure TestRecord_FieldArray;
+    Procedure TestRecord_FieldArrayAssign;
     Procedure TestRecord_Const;
     Procedure TestRecord_TypecastFail;
     Procedure TestRecord_InFunction;
@@ -14203,6 +14204,61 @@ begin
     '']));
 end;
 
+procedure TTestModule.TestRecord_FieldArrayAssign;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArrInt = array[3..4] of longint;',
+  '  TDynInt = array of longint;',
+  '  TRec = record',
+  '    s: TArrInt;',
+  '    d: TDynInt;',
+  '  end;',
+  'procedure DoIt(a: TArrInt);',
+  'begin',
+  'end;',
+  'var',
+  '  r: TRec;',
+  '  a: TArrInt;',
+  '  da: TDynInt;',
+  'begin',
+  '  a:=r.s;',
+  '  da:=r.d;',
+  '  DoIt(r.s);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestRecord_FieldArrayAssign',
+    LinesToStr([ // statements
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.$new = function () {',
+    '    var r = Object.create(this);',
+    '    r.s = rtl.arraySetLength(null, 0, 2);',
+    '    r.d = [];',
+    '    return r;',
+    '  };',
+    '  this.$eq = function (b) {',
+    '    return rtl.arrayEq(this.s, b.s) && (this.d === b.d);',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.s = s.s.slice(0);',
+    '    this.d = rtl.arrayRef(s.d);',
+    '    return this;',
+    '  };',
+    '});',
+    'this.DoIt = function (a) {',
+    '};',
+    'this.r = this.TRec.$new();',
+    'this.a = rtl.arraySetLength(null, 0, 2);',
+    'this.da = [];',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.a = $mod.r.s.slice(0);',
+    '$mod.da = rtl.arrayRef($mod.r.d);',
+    '$mod.DoIt($mod.r.s.slice(0));',
+    '']));
+end;
+
 procedure TTestModule.TestRecord_Const;
 begin
   StartProgram(false);
@@ -16813,7 +16869,7 @@ begin
     ]),
     LinesToStr([ // $mod.$main
     '$mod.Obj.SetItems([]);',
-    '$mod.Obj.SetItems($mod.Obj.GetItems());',
+    '$mod.Obj.SetItems(rtl.arrayRef($mod.Obj.GetItems()));',
     '$mod.Obj.GetItems()[11] = $mod.Obj.GetItems()[12];'
     ]));
 end;
