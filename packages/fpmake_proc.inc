@@ -82,6 +82,12 @@ begin
 {$include dts/fpmake.pp}
 end;
 
+procedure add_dwarftools(const ADirectory: string);
+begin
+  with Installer do
+{$include dwarftools/fpmake.pp}
+end;
+
 procedure add_fastcgi(const ADirectory: string);
 begin
   with Installer do

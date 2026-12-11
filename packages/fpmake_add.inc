@@ -12,6 +12,7 @@
   add_dblib(ADirectory+IncludeTrailingPathDelimiter('dblib'));
   add_dbus(ADirectory+IncludeTrailingPathDelimiter('dbus'));
   add_dts(ADirectory+IncludeTrailingPathDelimiter('dts'));
+  add_dwarftools(ADirectory+IncludeTrailingPathDelimiter('dwarftools'));
   add_fastcgi(ADirectory+IncludeTrailingPathDelimiter('fastcgi'));
   add_fcl_async(ADirectory+IncludeTrailingPathDelimiter('fcl-async'));
   add_fcl_base(ADirectory+IncludeTrailingPathDelimiter('fcl-base'));
