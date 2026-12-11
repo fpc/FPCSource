@@ -180,6 +180,17 @@ implementation
         msgfound : boolean;
       begin
         msg^.ResetStates;
+        if not assigned(pstate) then
+          exit;
+        if not assigned(pstate^.next) then
+          begin
+            {$IFDEF DEBUG_MESSAGESTATE}
+            if assigned(pstate^.owner) and (pstate^.owner<>current_module) then
+              Internalerror(2026030702);
+            {$ENDIF}
+            SetMessageVerbosity(pstate^.value,pstate^.state);
+            exit;
+          end;
         msgset:=thashset.create(10,false,false);
         while assigned(pstate) do
           begin

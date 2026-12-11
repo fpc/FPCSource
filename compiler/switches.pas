@@ -406,47 +406,56 @@ procedure flushpendingswitchesstate;
     msgset : thashset;
     msgfound : boolean;
   begin
-    { process pending localswitches (range checking, etc) }
-    if psf_local_switches_changed in pendingstate.flags then
+    if (pendingstate.flags=[]) and
+       (pendingstate.nextverbositystr='') and
+       not assigned(pendingstate.nextmessagerecord) and
+       (pendingstate.nextcallingstr='') and
+       (assigned(current_settings.pmessage) or not msg^.has_local_changes) then
+      exit;
+    if pendingstate.flags<>[] then
       begin
-        current_settings.localswitches:=pendingstate.nextlocalswitches;
-        exclude(pendingstate.flags,psf_local_switches_changed);
-      end;
-    { process pending verbosity changes (warnings on, etc) }
-    if psf_verbosity_full_switched in pendingstate.flags then
-      begin
-        status.verbosity:=pendingstate.nextverbosityfullswitch;
-        exclude(pendingstate.flags,psf_verbosity_full_switched);
-      end;
-    if psf_alignment_changed in pendingstate.flags then
-      begin
-        current_settings.alignment:=pendingstate.nextalignment;
-        exclude(pendingstate.flags,psf_alignment_changed);
-      end;
-    if psf_packenum_changed in pendingstate.flags then
-      begin
-        current_settings.packenum:=pendingstate.nextpackenum;
-        exclude(pendingstate.flags,psf_packenum_changed);
-      end;
-    if psf_packrecords_changed in pendingstate.flags then
-      begin
-        current_settings.packrecords:=pendingstate.nextpackrecords;
-        exclude(pendingstate.flags,psf_packrecords_changed);
-      end;
-    if psf_setalloc_changed in pendingstate.flags then
-      begin
-        current_settings.setalloc:=pendingstate.nextsetalloc;
-        exclude(pendingstate.flags,psf_setalloc_changed);
-      end;
-    if psf_asmmode_changed in pendingstate.flags then
-      begin
-        current_settings.asmmode:=pendingstate.nextasmmode;
-        exclude(pendingstate.flags,psf_asmmode_changed);
-      end;
-    if psf_optimizerswitches_changed in pendingstate.flags then
-      begin
-        current_settings.optimizerswitches:=pendingstate.nextoptimizerswitches;
-        exclude(pendingstate.flags,psf_optimizerswitches_changed);
+        { process pending localswitches (range checking, etc) }
+        if psf_local_switches_changed in pendingstate.flags then
+          begin
+            current_settings.localswitches:=pendingstate.nextlocalswitches;
+            exclude(pendingstate.flags,psf_local_switches_changed);
+          end;
+        { process pending verbosity changes (warnings on, etc) }
+        if psf_verbosity_full_switched in pendingstate.flags then
+          begin
+            status.verbosity:=pendingstate.nextverbosityfullswitch;
+            exclude(pendingstate.flags,psf_verbosity_full_switched);
+          end;
+        if psf_alignment_changed in pendingstate.flags then
+          begin
+            current_settings.alignment:=pendingstate.nextalignment;
+            exclude(pendingstate.flags,psf_alignment_changed);
+          end;
+        if psf_packenum_changed in pendingstate.flags then
+          begin
+            current_settings.packenum:=pendingstate.nextpackenum;
+            exclude(pendingstate.flags,psf_packenum_changed);
+          end;
+        if psf_packrecords_changed in pendingstate.flags then
+          begin
+            current_settings.packrecords:=pendingstate.nextpackrecords;
+            exclude(pendingstate.flags,psf_packrecords_changed);
+          end;
+        if psf_setalloc_changed in pendingstate.flags then
+          begin
+            current_settings.setalloc:=pendingstate.nextsetalloc;
+            exclude(pendingstate.flags,psf_setalloc_changed);
+          end;
+        if psf_asmmode_changed in pendingstate.flags then
+          begin
+            current_settings.asmmode:=pendingstate.nextasmmode;
+            exclude(pendingstate.flags,psf_asmmode_changed);
+          end;
+        if psf_optimizerswitches_changed in pendingstate.flags then
+          begin
+            current_settings.optimizerswitches:=pendingstate.nextoptimizerswitches;
+            exclude(pendingstate.flags,psf_optimizerswitches_changed);
+          end;
       end;
     { process pending verbosity changes (warnings on, etc) }
     if pendingstate.nextverbositystr<>'' then
@@ -454,40 +463,61 @@ procedure flushpendingswitchesstate;
         setverbosity(pendingstate.nextverbositystr);
         pendingstate.nextverbositystr:='';
       end;
-    msgset:=thashset.create(10,false,false);
     { we need to start from a clean slate }
-    if not assigned(current_settings.pmessage) then
+    if not assigned(current_settings.pmessage) and msg^.has_local_changes then
       RestoreLocalVerbosity(nil);
     fstate:=pendingstate.nextmessagerecord;
-    pstate:=pendingstate.nextmessagerecord;
-    while assigned(pstate) do
+    if assigned(fstate) then
       begin
-        {$IFDEF DEBUG_MESSAGESTATE}
-        if assigned(pstate^.owner) and (pstate^.owner<>current_module) then
+        if not assigned(fstate^.next) then
           begin
-            writeln('flushpendingswitchesstate cur: ',current_module.modulename^,' ',current_module.statestr);
-            writeln('flushpendingswitchesstate pstate: ',tmodule(pstate^.owner).modulename^,' ',tmodule(pstate^.owner).statestr);
-            Internalerror(2026030701);
-          end;
-        {$ENDIF}
-        pendingstate.nextmessagerecord:=pstate^.next;
-        { the message records are ordered newest to oldest, so only apply the newest change }
-        msgfound:=false;
-        if not assigned(msgset.findoradd(@pstate^.value,sizeof(pstate^.value),msgfound)) or
-            not msgfound then
-          SetMessageVerbosity(pstate^.value,pstate^.state);
-        if not assigned(pstate^.next) then
-          begin
-            pstate^.next:=current_settings.pmessage;
+            {$IFDEF DEBUG_MESSAGESTATE}
+            if assigned(fstate^.owner) and (fstate^.owner<>current_module) then
+              begin
+                writeln('flushpendingswitchesstate cur: ',current_module.modulename^,' ',current_module.statestr);
+                writeln('flushpendingswitchesstate pstate: ',tmodule(fstate^.owner).modulename^,' ',tmodule(fstate^.owner).statestr);
+                Internalerror(2026030701);
+              end;
+            {$ENDIF}
+            pendingstate.nextmessagerecord:=nil;
+            SetMessageVerbosity(fstate^.value,fstate^.state);
+            fstate^.next:=current_settings.pmessage;
             current_settings.pmessage:=fstate;
-            pstate:=nil;
           end
         else
-          pstate:=pstate^.next;
-        pendingstate.nextmessagerecord:=nil;
+          begin
+            msgset:=thashset.create(10,false,false);
+            pstate:=fstate;
+            while assigned(pstate) do
+              begin
+                {$IFDEF DEBUG_MESSAGESTATE}
+                if assigned(pstate^.owner) and (pstate^.owner<>current_module) then
+                  begin
+                    writeln('flushpendingswitchesstate cur: ',current_module.modulename^,' ',current_module.statestr);
+                    writeln('flushpendingswitchesstate pstate: ',tmodule(pstate^.owner).modulename^,' ',tmodule(pstate^.owner).statestr);
+                    Internalerror(2026030701);
+                  end;
+                {$ENDIF}
+                pendingstate.nextmessagerecord:=pstate^.next;
+                { the message records are ordered newest to oldest, so only apply the newest change }
+                msgfound:=false;
+                if not assigned(msgset.findoradd(@pstate^.value,sizeof(pstate^.value),msgfound)) or
+                    not msgfound then
+                  SetMessageVerbosity(pstate^.value,pstate^.state);
+                if not assigned(pstate^.next) then
+                  begin
+                    pstate^.next:=current_settings.pmessage;
+                    current_settings.pmessage:=fstate;
+                    pstate:=nil;
+                  end
+                else
+                  pstate:=pstate^.next;
+                pendingstate.nextmessagerecord:=nil;
+              end;
+            msgset.free;
+            msgset := nil;
+          end;
       end;
-    msgset.free;
-    msgset := nil;
     { process pending calling convention changes (calling x) }
     if pendingstate.nextcallingstr<>'' then
       begin
