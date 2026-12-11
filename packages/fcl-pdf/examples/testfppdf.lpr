@@ -289,54 +289,188 @@ end;
 procedure TPDFTestApp.SimpleAcroForm(D: TPDFDocument; APage: integer);
 const
   FontNameTitle = 'Helvetica';
-  FontNameText2 = 'Times-BoldItalic';
+  FontNameBold = 'Helvetica-Bold';
+  FontNameMono = 'Courier';
+  FontNameSerif = 'Times-Roman';
+  FontNameSymbol = 'Symbol';
 var
   P : TPDFPage;
-  FtTitle, FtText2: integer;
+  FtTitle, FtBold, FtMono, FtSerif, FtSymbol: integer;
   SL: TStringList;
+  an: TPDFAnnot;
+  Y: TPDFFloat;
 begin
   P := D.Pages[APage];
 
-  // create the fonts to be used
-  FtTitle := D.AddFont(FontNameTitle); // use one of the 14 Adobe PDF standard fonts
-  FtText2 := D.AddFont(FontNameText2); // use a standard font
+  // create the fonts to be used (only standard fonts are supported in form fields)
+  FtTitle := D.AddFont(FontNameTitle);
+  FtBold := D.AddFont(FontNameBold);
+  FtMono := D.AddFont(FontNameMono);
+  FtSerif := D.AddFont(FontNameSerif);
+  FtSymbol := D.AddFont(FontNameSymbol);
 
   { Page title }
   P.SetFont(FtTitle, 23);
   P.SetColor(clBlack, false);
   P.WriteText(75, 20, 'Basic AcroForm');
 
-  { Text input }
+  { An annotation is created empty, its Field is set up and then it is drawn. The
+    fields use the font and size of the last P.SetFont unless Field.SetFont is called. }
+
+  { Text fields }
+  P.SetFont(FtBold, 11);
+  P.WriteText(15, 35, 'Text fields');
   P.SetFont(FtTitle, 10);
-  P.WriteText(15, 40, 'Text input (left-aligned)');
-  P.AddTextField(15, 52, 50, 10, 'input1');
+  Y := 45;
 
-  P.WriteText(75, 40, 'Text input (centered)');
-  P.AddTextField(75, 52, 50, 10, 'input2', atoCenter);
+  P.WriteText(15, Y, 'Required');
+  an := P.Annots.AddAnnot;
+  an.Field.Required := True;
+  P.DrawTextField(an, 60, Y + 1.5, 70, 7, 'required');
+  Y := Y + 11;
 
-  P.WriteText(135, 40, 'Text input (right-aligned)');
-  P.AddTextField(135, 52, 50, 10, 'input3', atoRight);
+  P.WriteText(15, Y, 'Value');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Some text';
+  P.DrawTextField(an, 60, Y + 1.5, 70, 7, 'value');
+  Y := Y + 11;
 
-  P.WriteText(15, 60, 'Text input (left-aligned - autosize - font Times-BoldItalic)');
-  P.AddTextField(15, 72, 100, 10, 'input4', atoLeft, 0, FtText2);
+  P.WriteText(15, Y, 'Max 10 chars');
+  an := P.Annots.AddAnnot;
+  an.Field.MaxLen := 10;
+  P.DrawTextField(an, 60, Y + 1.5, 70, 7, 'maxlen');
+  Y := Y + 11;
 
-  { CheckBox }
-  P.WriteText(15, 90, 'CheckBox (6x6)');
-  P.AddCheckBoxField(15, 98, 6, 6, 'checkbox1');
+  P.WriteText(15, Y, 'Alignment');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Left';
+  an.Field.Alignment := atoLeft;
+  P.DrawTextField(an, 60, Y + 1.5, 33, 7, 'left');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Center';
+  an.Field.Alignment := atoCenter;
+  P.DrawTextField(an, 98, Y + 1.5, 33, 7, 'center');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Right';
+  an.Field.Alignment := atoRight;
+  P.DrawTextField(an, 136, Y + 1.5, 33, 7, 'right');
+  Y := Y + 11;
 
-  { ComboBox }
+  P.WriteText(15, Y, 'Fonts');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Courier 9';
+  an.Field.SetFont(FtMono, 9);
+  P.DrawTextField(an, 60, Y + 1.5, 33, 7, 'mono');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Times italic 13';
+  an.Field.SetFont(FtSerif, 13, False, True);
+  P.DrawTextField(an, 98, Y + 1.5, 33, 7, 'serif');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Helvetica bold';
+  an.Field.SetFont(FtTitle, 10, True);
+  P.DrawTextField(an, 136, Y + 1.5, 33, 7, 'bold');
+  Y := Y + 11;
+
+  P.WriteText(15, Y, 'Unsupported font');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Symbol (Helvetica)';
+  an.Field.SetFont(FtSymbol, 10);   // falls back to Helvetica
+  P.DrawTextField(an, 60, Y + 1.5, 70, 7, 'symbol');
+  Y := Y + 11;
+
+  // known issue: Chrome (PDFium) swaps red and blue while the field is being edited
+  P.WriteText(15, Y, 'Text color');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Red';
+  an.Field.Style.TextColor := clRed;
+  P.DrawTextField(an, 60, Y + 1.5, 33, 7, 'red');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Blue';
+  an.Field.Style.TextColor := clBlue;
+  P.DrawTextField(an, 98, Y + 1.5, 33, 7, 'blue');
+  Y := Y + 11;
+
+  P.WriteText(15, Y, 'Read only');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Read only';
+  an.Field.ReadOnly := True;
+  P.DrawTextField(an, 60, Y + 1.5, 70, 7, 'readonly');
+  Y := Y + 11;
+
+  P.WriteText(15, Y, 'Multiline');
+  an := P.Annots.AddAnnot;
+  an.Field.Multiline := True;
+  P.DrawTextField(an, 60, Y + 15, 109, 20, 'multiline');
+  Y := Y + 24;
+
+  { Combo boxes }
+  P.SetFont(FtBold, 11);
+  P.WriteText(15, Y, 'Combo boxes');
+  P.SetFont(FtTitle, 10);
+  Y := Y + 10;
+
   SL := TStringList.Create;
   try
     SL.Add('Option 1');
     SL.Add('Option 2');
-    SL.Add('Option 3 - very long option');
-    P.WriteText(65, 90, 'ComboBox simple');
-    P.AddComboBoxField(65, 102, 50, 10, 'combobox1', SL, 'Select');
-    P.WriteText(125, 90, 'ComboBox autosize - font Times-BoldItalic');
-    P.AddComboBoxField(125, 102, 50, 10, 'combobox2', SL, 'Select', 0, FtText2);
+    SL.Add('Option 3');
+
+    P.WriteText(15, Y, 'Simple / centered');
+    an := P.Annots.AddAnnot;
+    an.Field.Options := SL;
+    an.Field.Value := 'Option 1';
+    P.DrawComboBoxField(an, 60, Y + 1.5, 50, 7, 'combo1');
+    an := P.Annots.AddAnnot;
+    an.Field.Options := SL;
+    an.Field.Value := 'Option 2';
+    an.Field.Alignment := atoCenter;
+    an.Field.SetFont(FtMono, 10);
+    P.DrawComboBoxField(an, 120, Y + 1.5, 50, 7, 'combo2');
+    Y := Y + 11;
+
+    P.WriteText(15, Y, 'Editable');
+    an := P.Annots.AddAnnot;
+    an.Field.Options := SL;
+    an.Field.Editable := True;
+    an.Field.Value := 'Custom text';
+    P.DrawComboBoxField(an, 60, Y + 1.5, 50, 7, 'combo4');
+    Y := Y + 11;
+
+    P.WriteText(15, Y, 'Read only');
+    an := P.Annots.AddAnnot;
+    an.Field.Options := SL;
+    an.Field.Value := 'Option 3';
+    an.Field.ReadOnly := True;
+    an.Field.Style.TextColor := clBlue;
+    P.DrawComboBoxField(an, 60, Y + 1.5, 50, 7, 'combo3');
+    Y := Y + 11;
   finally
     SL.Free;
   end;
+
+  { Check boxes }
+  P.SetFont(FtBold, 11);
+  P.WriteText(15, Y, 'Check boxes');
+  P.SetFont(FtTitle, 10);
+  Y := Y + 10;
+
+  P.WriteText(15, Y, 'Required');
+  an := P.Annots.AddAnnot;
+  an.Field.Required := True;
+  P.DrawCheckBoxField(an, 60, Y + 1, 5, 5, 'check1');
+  Y := Y + 11;
+
+  P.WriteText(15, Y, 'Checked');
+  an := P.Annots.AddAnnot;
+  an.Field.Checked := True;
+  P.DrawCheckBoxField(an, 60, Y + 1, 5, 5, 'check2');
+  Y := Y + 11;
+
+  P.WriteText(15, Y, 'Read only');
+  an := P.Annots.AddAnnot;
+  an.Field.Checked := True;
+  an.Field.ReadOnly := True;
+  P.DrawCheckBoxField(an, 60, Y + 1, 5, 5, 'check3');
 end;
 
 procedure TPDFTestApp.SimpleLinesRaw(D: TPDFDocument; APage: integer);
@@ -945,7 +1079,7 @@ begin
   FFontCompression := BoolFlag('f',true);
   FTextCompression := BoolFlag('t',False);
   FImageCompression := BoolFlag('i',False);
-  FImageTransparency := BoolFlag('t',False);
+  FImageTransparency := BoolFlag('a',False);
   FAddMetadata :=  BoolFlag('m',False);
   FRawJPEG:=BoolFlag('j',False);
 
@@ -1013,7 +1147,7 @@ begin
           '                disables compression. A value of 1 enables compression.');
   writeln('    -j <0|1>    Toggle use of JPEG. A value of 0' + LineEnding +
           '                disables use of JPEG images. A value of 1 writes jpeg file as-is');
-  writeln('    -t <0|1>    Toggle image transparency support. A value of 0' + LineEnding +
+  writeln('    -a <0|1>    Toggle image transparency support. A value of 0' + LineEnding +
           '                disables transparency. A value of 1 enables transparency.');
   writeln('');
 end;
