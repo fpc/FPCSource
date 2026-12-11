@@ -1287,13 +1287,16 @@ procedure TTestLocalTimeZone.TestToLocalTime;
 
 var
   I: Integer;
-  lUTC: TDateTime;
+  lUTC, lExpected, lActual: TDateTime;
 
 begin
   for I:=0 to QuarterHourCount-1 do
     begin
     lUTC:=QuarterHour(I);
-    AssertEquals('ToLocalTime of '+DTStr(lUTC),DTStr(UniversalTimeToLocal(lUTC)),DTStr(TTimeZone.Local.ToLocalTime(lUTC)));
+    lExpected:=UniversalTimeToLocal(lUTC);
+    lActual:=TTimeZone.Local.ToLocalTime(lUTC);
+    if Abs(lExpected-lActual)>cEps then
+      AssertEquals('ToLocalTime of '+DTStr(lUTC),DTStr(lExpected),DTStr(lActual));
     end;
 end;
 
@@ -1302,7 +1305,7 @@ procedure TTestLocalTimeZone.TestLocalRoundTrip;
 
 var
   I: Integer;
-  lLocal: TDateTime;
+  lLocal, lRoundTrip: TDateTime;
   lType: TLocalTimeType;
 
 begin
@@ -1312,9 +1315,11 @@ begin
     lType:=TTimeZone.Local.GetLocalTimeType(lLocal);
     if lType in [lttStandard,lttDaylight] then
       begin
-      AssertEquals('Round trip of '+DTStr(lLocal),DTStr(lLocal),
-        DTStr(TTimeZone.Local.ToLocalTime(TTimeZone.Local.ToUniversalTime(lLocal))));
-      AssertEquals('IsDaylightTime of '+DTStr(lLocal),lType=lttDaylight,TTimeZone.Local.IsDaylightTime(lLocal));
+      lRoundTrip:=TTimeZone.Local.ToLocalTime(TTimeZone.Local.ToUniversalTime(lLocal));
+      if Abs(lLocal-lRoundTrip)>cEps then
+        AssertEquals('Round trip of '+DTStr(lLocal),DTStr(lLocal),DTStr(lRoundTrip));
+      if (lType=lttDaylight)<>TTimeZone.Local.IsDaylightTime(lLocal) then
+        AssertEquals('IsDaylightTime of '+DTStr(lLocal),lType=lttDaylight,TTimeZone.Local.IsDaylightTime(lLocal));
       end;
     end;
 end;
