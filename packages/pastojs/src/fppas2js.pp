@@ -9510,6 +9510,29 @@ Var
         or ((RightResolved.BaseType=btLongWord) and (LeftResolved.BaseType<=btLongWord));
   end;
 
+  function IsNonNegative31Bit(const Resolved: TPasResolverResult; Expr: TPasExpr): boolean;
+  // true if Expr is always in range 0..$7fffffff, so a JS bitwise operation
+  // with a NativeInt gives the correct result
+  var
+    Value: TResEvalValue;
+  begin
+    if Resolved.BaseType in [btByte,btWord,btUIntSingle] then
+      exit(true);
+    Result:=false;
+    Value:=AContext.Resolver.Eval(Expr,[]);
+    if Value=nil then exit;
+    try
+      case Value.Kind of
+      revkInt:
+        Result:=(TResEvalInt(Value).Int>=0) and (TResEvalInt(Value).Int<=$7fffffff);
+      revkUInt:
+        Result:=TResEvalUInt(Value).UInt<=$7fffffff;
+      end;
+    finally
+      ReleaseEvalValue(Value);
+    end;
+  end;
+
   function CreateBitwiseLongwordOp(A, B: TJSElement; C: TJSBinaryClass): TJSElement;
   var
     R: TJSBinary;
@@ -9684,8 +9707,10 @@ begin
                      or (RightResolved.BaseType in btAllJSInteger));
           if UseBitwiseOp then
             begin
-            if (LeftResolved.BaseType in [btIntDouble,btUIntDouble])
-                and (RightResolved.BaseType in [btIntDouble,btUIntDouble]) then
+            if ((LeftResolved.BaseType in [btIntDouble,btUIntDouble])
+                  and not IsNonNegative31Bit(RightResolved,El.right))
+                or ((RightResolved.BaseType in [btIntDouble,btUIntDouble])
+                  and not IsNonNegative31Bit(LeftResolved,El.left)) then
               begin
               Call:=CreateCallExpression(El);
               Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnBitwiseNativeIntAnd)]);
