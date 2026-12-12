@@ -68,6 +68,11 @@ Type
     { Can a store to ref be widened to newsize bytes when merging it with the
       store to the following location? }
     function MergedStoreAllowed(const ref: treference; newsize: longint): Boolean;
+{$ifdef AARCH64}
+    { Is p a movz with a 16 bit immediate and an optional lsl #16 that can
+      be used to construct a merged constant? }
+    class function ConstMovValid(p: taicpu): Boolean; static;
+{$endif AARCH64}
 
   protected
     function DoXTArithOp(var p: tai; hp1: tai): Boolean;
@@ -2118,6 +2123,26 @@ Implementation
     end;
 
 
+{$ifdef AARCH64}
+  class function TARMAsmOptimizer.ConstMovValid(p: taicpu): Boolean;
+    begin
+      Result :=
+        (p.oper[1]^.typ = top_const) and
+        (p.oper[1]^.val >= 0) and
+        (p.oper[1]^.val <= $FFFF) and
+        (
+          (p.ops = 2) or
+          (
+            (p.ops = 3) and
+            (p.oper[2]^.typ = top_shifterop) and
+            (p.oper[2]^.shifterop^.shiftmode = SM_LSL) and
+            (p.oper[2]^.shifterop^.shiftimm in [0, 16])
+          )
+        );
+    end;
+{$endif AARCH64}
+
+
   function TARMAsmOptimizer.TryConstMerge(var p: tai; hp1: tai): Boolean;
     const
 {$ifdef ARM}
@@ -2586,6 +2611,96 @@ Implementation
                                     end;
 {$endif AARCH64}
                                 end;
+{$ifdef AARCH64}
+                            PF_None:
+                              {
+                                With sequences such as:
+                                  movz  w0,x
+                                  str   w0,[ref]
+                                  movz  w1,y
+                                  str   w1,[ref+4]
+
+                                Merge the constants to:
+                                  movz  x0,x
+                                  movk  x0,y,lsl #32
+                                  str   x0,[ref]
+
+                                With
+                                  movz  w0,x
+                                  str   w0,[ref]
+                                  str   wzr,[ref+4]
+
+                                x0 contains already the 64 bit value to store:
+                                  movz  w0,x
+                                  str   x0,[ref]
+                              }
+                              if (getsubreg(ThisReg) = R_SUBD) and
+                                (taicpu(hp1).oper[0]^.reg = ThisReg) and
+                                ConstMovValid(taicpu(p)) and
+                                MergedStoreAllowed(ThisRef, 8) and
+                                GetNextInstruction(hp1, p_second) and
+                                (p_second.typ = ait_instruction) then
+                                begin
+                                  { Is the second storage location exactly four bytes ahead? }
+                                  Inc(ThisRef.offset, 4);
+                                  case taicpu(p_second).opcode of
+                                    A_MOVZ:
+                                      if (getsubreg(taicpu(p_second).oper[0]^.reg) = R_SUBD) and
+                                        ConstMovValid(taicpu(p_second)) and
+                                        GetNextInstruction(p_second, hp1_second) and
+                                        MatchInstruction(hp1_second, A_STR, [PF_None]) and
+                                        (taicpu(hp1_second).oper[0]^.reg = taicpu(p_second).oper[0]^.reg) and
+                                        RefsEqual(taicpu(hp1_second).oper[1]^.ref^, ThisRef) and
+                                        { the value of ThisReg after the first store is not used }
+                                        (
+                                          SuperRegistersEqual(taicpu(p_second).oper[0]^.reg, ThisReg) or
+                                          RegEndOfLife(ThisReg, taicpu(hp1))
+                                        ) and
+                                        { the second register is not used anymore }
+                                        RegEndOfLife(taicpu(p_second).oper[0]^.reg, taicpu(hp1_second)) then
+                                        begin
+                                          DebugMsg(SPeepholeOptimization + 'Merged two word-writes to memory into a single extended-write (MovzStrMovzStr2MovzMovkStr)', p);
+                                          setsubreg(ThisReg, R_SUBQ);
+                                          taicpu(p).oper[0]^.reg := ThisReg;
+                                          taicpu(hp1).oper[0]^.reg := ThisReg;
+                                          if taicpu(p_second).oper[1]^.val = 0 then
+                                            RemoveInstruction(p_second)
+                                          else
+                                            begin
+                                              so.shiftmode := SM_LSL;
+                                              so.shiftimm := 32;
+                                              if taicpu(p_second).ops = 3 then
+                                                Inc(so.shiftimm, taicpu(p_second).oper[2]^.shifterop^.shiftimm);
+                                              taicpu(p_second).opcode := A_MOVK;
+                                              taicpu(p_second).oper[0]^.reg := ThisReg;
+                                              taicpu(p_second).ops := 3;
+                                              taicpu(p_second).loadshifterop(2, so);
+                                              AsmL.Remove(p_second);
+                                              AsmL.InsertAfter(p_second, p);
+                                            end;
+                                          RemoveInstruction(hp1_second);
+                                          Result := True;
+                                          Exit;
+                                        end;
+                                    A_STR:
+                                      if (taicpu(p_second).oppostfix = PF_None) and
+                                        (taicpu(p_second).oper[0]^.reg = NR_WZR) and
+                                        RefsEqual(taicpu(p_second).oper[1]^.ref^, ThisRef) then
+                                        begin
+                                          DebugMsg(SPeepholeOptimization + 'Merged a word-write and a zero-register word-write to memory into a single extended-write (MovzStrStr2MovzStr 2)', p);
+                                          { writing the 32 bit register clears the upper
+                                            32 bits, so the 64 bit register contains the
+                                            value to store }
+                                          setsubreg(taicpu(hp1).oper[0]^.reg, R_SUBQ);
+                                          RemoveInstruction(p_second);
+                                          Result := True;
+                                          Exit;
+                                        end;
+                                    else
+                                      ;
+                                  end;
+                                end;
+{$endif AARCH64}
                             else
                               ;
                           end;
@@ -2960,6 +3075,44 @@ Implementation
                             A_MOVZ:
                               begin
                                 ThisReg := taicpu(p_second).oper[0]^.reg;
+                                {
+                                  Change:
+                                    str   wzr,[ref]
+                                    movz  w0,x
+                                    str   w0,[ref+4]
+
+                                  To:
+                                    movz  x0,x,lsl #32
+                                    str   x0,[ref]
+                                }
+                                if (getsubreg(ThisReg) = R_SUBD) and
+                                  ConstMovValid(taicpu(p_second)) and
+                                  not RegInRef(ThisReg, ThisRef) and
+                                  GetNextInstruction(p_second, hp1_second) and
+                                  MatchInstruction(hp1_second, A_STR, [PF_None]) and
+                                  (taicpu(hp1_second).oper[0]^.reg = ThisReg) then
+                                  begin
+                                    Inc(ThisRef.offset, 4);
+                                    if RefsEqual(taicpu(hp1_second).oper[1]^.ref^, ThisRef) and
+                                      RegEndOfLife(ThisReg, taicpu(hp1_second)) then
+                                      begin
+                                        DebugMsg(SPeepholeOptimization + 'Merged a zero-register word-write and a word-write to memory into a single extended-write (StrMovzStr2MovzStr)', p);
+                                        setsubreg(ThisReg, R_SUBQ);
+                                        so.shiftmode := SM_LSL;
+                                        so.shiftimm := 32;
+                                        if taicpu(p_second).ops = 3 then
+                                          Inc(so.shiftimm, taicpu(p_second).oper[2]^.shifterop^.shiftimm);
+                                        taicpu(p_second).oper[0]^.reg := ThisReg;
+                                        taicpu(p_second).ops := 3;
+                                        taicpu(p_second).loadshifterop(2, so);
+                                        taicpu(hp1_second).oper[0]^.reg := ThisReg;
+                                        taicpu(hp1_second).oper[1]^.ref^ := taicpu(p).oper[1]^.ref^;
+                                        RemoveCurrentP(p, p_second);
+                                        Result := True;
+                                        Exit;
+                                      end;
+                                    Dec(ThisRef.offset, 4);
+                                  end;
                                 if not RegInRef(ThisReg, ThisRef) and
                                   GetNextInstruction(p_second, hp1_second) and
                                   MatchInstruction(hp1_second, A_MOVK, []) and
