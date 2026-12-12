@@ -17,11 +17,10 @@ begin
   Result := X > 0;
 end;
 
+{ the lines of begin, if and end of Compute: the declarations of LINE_BEGIN
+  and LINE_END must stay directly in front of and directly after Compute }
 const
-  LINE_BEGIN = 26;
-  LINE_IF    = 27;
-  LINE_END   = 31;
-
+  LINE_BEGIN = {$I %LINENUM%} + 2;
 function Compute(Fallback: LongInt): LongInt;
 begin
   if IsPositive(GInput) then
@@ -29,6 +28,8 @@ begin
   else
     Result := Fallback;
 end;
+const LINE_END = {$I %LINENUM%} - 1;
+      LINE_IF  = LINE_BEGIN + 1;
 
 var
   Base, Addr: PtrUInt;
