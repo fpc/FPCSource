@@ -17136,6 +17136,8 @@ unit aoptx86;
         MaskLength : Cardinal;
         MaskedBits : TCgInt;
         ActiveReg : TRegister;
+        AndSubReg, CmpSubReg, NewSubReg : TSubRegister;
+        NewOpSize : TOpSize;
       begin
         Result:=false;
 
@@ -17202,57 +17204,89 @@ unit aoptx86;
                       end
                     else if ((taicpu(p).oper[0]^.val=$ff) or (taicpu(p).oper[0]^.val=$ffff) or (taicpu(p).oper[0]^.val=$ffffffff)) and
                       MatchOpType(taicpu(hp1),top_const,top_reg) and
-                      (taicpu(p).oper[0]^.val>=taicpu(hp1).oper[0]^.val) and
-                      { the register is zero-extended, so a negative value never compares
-                        equal to it, but its truncation might (#42036, part 2) }
-                      (taicpu(hp1).oper[0]^.val>=0) and
-{$ifndef x86_64}
-                      (
-                        (taicpu(p).oper[0]^.val <> $ff) or 
-                        { Only EAX, ECX, EDX and EBX have 8-bit counterparts }
-                        (getsupreg(taicpu(hp1).oper[1]^.reg) in [RS_EAX, RS_ECX, RS_EDX, RS_EBX])
-                      ) and
-{$endif x86_64}
                       SuperRegistersEqual(taicpu(p).oper[1]^.reg,taicpu(hp1).oper[1]^.reg) then
                         { change
-                            and  $ff/$ff/$ffff, reg
+                            and  $ff/$ffff/$ffffffff, reg
                             cmp  val<=$ff/val<=$ffff/val<=$ffffffff, reg
                             dealloc reg
                           to
                             cmp  val<=$ff/val<=$ffff/val<=$ffffffff, resized reg
+                          or drop the redundant and if cmp already reads only bits
+                          preserved by the mask
                         }
                       begin
-                        TransferUsedRegs(TmpUsedRegs);
-                        UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
-                        if not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, hp1, TmpUsedRegs) and
-                          { the sign flag of the smaller comparison is different if the
-                            highest bit of the smaller size is set, so the flags may only
-                            be read with an equality or unsigned condition (#42036, part 2) }
-                          FlagsReadOnlyUnsigned(p, hp1) then
+                        AndSubReg := getsubreg(taicpu(p).oper[1]^.reg);
+                        CmpSubReg := getsubreg(taicpu(hp1).oper[1]^.reg);
+                        if (AndSubReg in [R_SUBL, R_SUBW, R_SUBD{$ifdef x86_64}, R_SUBQ{$endif x86_64}]) and
+                          (CmpSubReg in [R_SUBL, R_SUBH, R_SUBW, R_SUBD{$ifdef x86_64}, R_SUBQ{$endif x86_64}]) then
                           begin
-                            DebugMsg(SPeepholeOptimization + 'AND/CMP -> CMP', p);
                             case taicpu(p).oper[0]^.val of
                               $ff:
                                 begin
-                                  setsubreg(taicpu(hp1).oper[1]^.reg, R_SUBL);
-                                  taicpu(hp1).opsize:=S_B;
+                                  NewSubReg := R_SUBL;
+                                  NewOpSize := S_B;
                                 end;
                               $ffff:
                                 begin
-                                  setsubreg(taicpu(hp1).oper[1]^.reg, R_SUBW);
-                                  taicpu(hp1).opsize:=S_W;
+                                  NewSubReg := R_SUBW;
+                                  NewOpSize := S_W;
                                 end;
                               $ffffffff:
                                 begin
-                                  setsubreg(taicpu(hp1).oper[1]^.reg, R_SUBD);
-                                  taicpu(hp1).opsize:=S_L;
+                                  NewSubReg := R_SUBD;
+                                  NewOpSize := S_L;
                                 end;
                               else
                                 Internalerror(2023030401);
                             end;
-                            RemoveCurrentP(p);
-                            Result := True;
-                            Exit;
+                            if CmpSubReg <= NewSubReg then
+                              begin
+                                { The cmp only reads bits preserved by the mask, so do not
+                                  widen cmp; just remove the redundant and if the register
+                                  is dead afterwards }
+                                TransferUsedRegs(TmpUsedRegs);
+                                UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
+                                if not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, hp1, TmpUsedRegs) then
+                                  begin
+                                    DebugMsg(SPeepholeOptimization + 'AND/CMP -> CMP (redundant AND)', p);
+                                    RemoveCurrentP(p);
+                                    Result := True;
+                                    Exit;
+                                  end;
+                              end
+                            else if (CmpSubReg <> R_SUBH) and
+                              { All upper bits read by cmp must be cleared by the and }
+                              ((AndSubReg >= CmpSubReg){$ifdef x86_64} or (AndSubReg = R_SUBD){$endif x86_64}) and
+                              (taicpu(p).oper[0]^.val >= taicpu(hp1).oper[0]^.val) and
+                              { the register is zero-extended, so a negative value never compares
+                                equal to it, but its truncation might (#42036, part 2) }
+                              (taicpu(hp1).oper[0]^.val >= 0)
+{$ifndef x86_64}
+                              and
+                              (
+                                (NewSubReg <> R_SUBL) or
+                                { Only EAX, ECX, EDX and EBX have 8-bit counterparts }
+                                (getsupreg(taicpu(hp1).oper[1]^.reg) in [RS_EAX, RS_ECX, RS_EDX, RS_EBX])
+                              )
+{$endif x86_64}
+                              then
+                              begin
+                                TransferUsedRegs(TmpUsedRegs);
+                                UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
+                                if not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, hp1, TmpUsedRegs) and
+                                  { the sign flag of the smaller comparison is different if the
+                                    highest bit of the smaller size is set, so the flags may only
+                                    be read with an equality or unsigned condition (#42036, part 2) }
+                                  FlagsReadOnlyUnsigned(p, hp1) then
+                                  begin
+                                    DebugMsg(SPeepholeOptimization + 'AND/CMP -> CMP', p);
+                                    setsubreg(taicpu(hp1).oper[1]^.reg, NewSubReg);
+                                    taicpu(hp1).opsize := NewOpSize;
+                                    RemoveCurrentP(p);
+                                    Result := True;
+                                    Exit;
+                                  end;
+                              end;
                           end;
                       end;
 
