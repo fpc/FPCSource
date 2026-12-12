@@ -4149,6 +4149,7 @@ begin
   Add('  va:=true and vc;');
   Add('  va:=(vb and vc) or (va and vb);');
   Add('  va:=not vb;');
+  Add('  va:=(vb xor vc)=va;');
   ConvertProgram;
   CheckSource('TestLogicalOperators',
     LinesToStr([ // statements
@@ -4159,10 +4160,11 @@ begin
     LinesToStr([ // this.$main
     '$mod.vA = $mod.vB && $mod.vC;',
     '$mod.vA = $mod.vB || $mod.vC;',
-    '$mod.vA = $mod.vB ^ $mod.vC;',
+    '$mod.vA = $mod.vB !== $mod.vC;',
     '$mod.vA = true && $mod.vC;',
     '$mod.vA = ($mod.vB && $mod.vC) || ($mod.vA && $mod.vB);',
-    '$mod.vA = !$mod.vB;'
+    '$mod.vA = !$mod.vB;',
+    '$mod.vA = ($mod.vB !== $mod.vC) === $mod.vA;'
     ]));
 end;
 

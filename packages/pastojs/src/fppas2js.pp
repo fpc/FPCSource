@@ -9773,7 +9773,7 @@ begin
         if UseBitwiseOp then
           C:=TJSBitwiseXOrExpression
         else
-          C:=TJSBitwiseXOrExpression; // no logical xor in JS. bitwise works for boolean too
+          C:=TJSEqualityExpressionSNE; // no logical xor in JS: boolean a xor b -> a !== b
         end;
       eopPower:
         // convert pascal ** to js **
