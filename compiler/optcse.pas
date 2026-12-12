@@ -41,8 +41,11 @@ unit optcse;
 
       Further, it could be done probably in a faster way though the complexity can't probably not reduced
     }
-    function do_optcse(var rootnode : tnode) : tnode;
-    function do_consttovar(var rootnode : tnode) : tnode;
+    { changed is set to true if the node tree has been changed, else it is left unchanged,
+      so the same variable can be passed to several optimizations; do_optcse always wraps
+      the root node into a block, this is not considered as a change }
+    function do_optcse(var rootnode : tnode;var changed : boolean) : tnode;
+    function do_consttovar(var rootnode : tnode;var changed : boolean) : tnode;
 
   implementation
 
@@ -114,6 +117,16 @@ unit optcse;
       end;
 
       plists = ^tlists;
+
+      { information passed to searchcsedomain }
+      tcsedomaininfo = record
+        { the statements deleting the temps. created by the cse }
+        deletes : tstatementnode;
+        { set to true if the node tree has been changed }
+        changed : boolean;
+      end;
+
+      pcsedomaininfo = ^tcsedomaininfo;
 
 
     { returns true if the operands of n might be swapped without changing the value of n,
@@ -593,6 +606,7 @@ unit optcse;
                                 so force a firstpass on the root node }
                               exclude(tbinarynode(n).right.transientflags,tnf_pass1_done);
                               do_firstpass(tbinarynode(n).right);
+                              pcsedomaininfo(arg)^.changed:=true;
                             end
                           else
                             break;
@@ -678,7 +692,7 @@ unit optcse;
                         { the delete node has no semantic use yet, it is just used to clean up memory }
                         deletetemp:=ctempdeletenode.create(ttempcreatenode(templist[i]));
                         deletetemp.includetempflag(ti_cleanup_only);
-                        addstatement(tstatementnode(arg^),deletetemp);
+                        addstatement(pcsedomaininfo(arg)^.deletes,deletetemp);
 
                         { make debugging easier and set temp. location to the original location }
                         creates.fileinfo:=tnode(lists.nodelist[i]).fileinfo;
@@ -745,6 +759,7 @@ unit optcse;
 
                 if assigned(statements) then
                   begin
+                    pcsedomaininfo(arg)^.changed:=true;
                     { call para nodes need a special handling because
                       they can be only children nodes of call nodes
                       so the initialization code is inserted below the
@@ -773,9 +788,9 @@ unit optcse;
       end;
 
 
-    function do_optcse(var rootnode : tnode) : tnode;
+    function do_optcse(var rootnode : tnode;var changed : boolean) : tnode;
       var
-        deletes,
+        info : tcsedomaininfo;
         statements : tstatementnode;
         deleteblock,
         rootblock : tblocknode;
@@ -788,8 +803,11 @@ unit optcse;
         writeln('====================================================================================');
         writeln;
 {$endif csedebug}
-        deleteblock:=internalstatements(deletes);
-        foreachnodestatic(pm_postprocess,rootnode,@searchcsedomain,@deletes);
+        deleteblock:=internalstatements(info.deletes);
+        info.changed:=false;
+        foreachnodestatic(pm_postprocess,rootnode,@searchcsedomain,@info);
+        if info.changed then
+          changed:=true;
         rootblock:=internalstatements(statements);
         addstatement(statements,rootnode);
         addstatement(statements,deleteblock);
@@ -902,7 +920,7 @@ unit optcse;
        end;
 
 
-    function do_consttovar(var rootnode : tnode) : tnode;
+    function do_consttovar(var rootnode : tnode;var changed : boolean) : tnode;
       var
         constentries : tconstentries;
       Procedure QuickSort(L, R : Longint);
@@ -1054,6 +1072,7 @@ unit optcse;
             addstatement(statements,deleteblock);
             rootnode:=rootblock;
             do_firstpass(rootnode);
+            changed:=true;
           end;
   {$ifdef csedebug}
         writeln('====================================================================================');

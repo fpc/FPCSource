@@ -31,7 +31,9 @@ unit optdeadstore;
     uses
       node;
 
-    function do_optdeadstoreelim(var rootnode : tnode;out changed: boolean) : tnode;
+    { changed is set to true if the node tree has been changed, else it is left unchanged,
+      so the same variable can be passed to several optimizations }
+    function do_optdeadstoreelim(var rootnode : tnode;var changed : boolean) : tnode;
 
   implementation
 
@@ -105,9 +107,11 @@ unit optdeadstore;
       end;
 
 
-    function do_optdeadstoreelim(var rootnode: tnode;out changed: boolean): tnode;
+    function do_optdeadstoreelim(var rootnode: tnode;var changed : boolean): tnode;
+      var
+        treechanged : boolean;
       begin
-        changed:=false;
+        treechanged:=false;
 {$ifdef EXTDEBUG_DEADSTORE}
         writeln('******************* Tree before deadstore elimination **********************');
         printnode(output,rootnode);
@@ -116,15 +120,17 @@ unit optdeadstore;
         if not(pi_dfaavailable in current_procinfo.flags) then
           internalerror(2013110201);
         if not current_procinfo.has_nestedprocs then
-          foreachnodestatic(pm_postprocess, rootnode, @deadstoreelim, @changed);
+          foreachnodestatic(pm_postprocess, rootnode, @deadstoreelim, @treechanged);
 {$ifdef DEBUG_DEADSTORE}
-        if changed then
+        if treechanged then
           begin
             writeln('******************** Tree after deadstore elimination **********************');
             printnode(output,rootnode);
             writeln('****************************************************************************');
           end;
 {$endif DEBUG_DEADSTORE}
+        if treechanged then
+          changed:=true;
         result:=rootnode;
       end;
 

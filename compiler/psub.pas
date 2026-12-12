@@ -1202,6 +1202,7 @@ implementation
         updated,
         RedoDFA : boolean;
       begin
+       RedoDFA:=false;
        { inlining is a heuristics, so we do this very early }
        do_optinline(code,updated);
 
@@ -1263,7 +1264,10 @@ implementation
              RedoDFA:=optimize_record_writes(code) or RedoDFA;
 
            if RedoDFA then
-             dfabuilder.redodfainfo(code);
+             begin
+               dfabuilder.redodfainfo(code);
+               RedoDFA:=false;
+             end;
 
            { when life info is available, we can give more sophisticated warning about uninitialized
              variables ...
@@ -1296,12 +1300,9 @@ implementation
 
            if cs_opt_dead_store_eliminate in current_settings.optimizerswitches then
              begin
-               if normalize(code) then
-                 begin
-                   do_optdeadstoreelim(code,RedoDFA);
-                   if RedoDFA then
-                     dfabuilder.redodfainfo(code);
-                 end;
+               { if needed, the dfa information is recalculated at the end }
+               if normalize(code,RedoDFA) then
+                 do_optdeadstoreelim(code,RedoDFA);
              end;
          end
        else
@@ -1317,21 +1318,21 @@ implementation
          procdef.isempty:=true;
 
        if cs_opt_nodecse in current_settings.optimizerswitches then
-         do_optcse(code);
+         do_optcse(code,RedoDFA);
 
        if cs_opt_use_load_modify_store in current_settings.optimizerswitches then
-         do_optloadmodifystore(code);
+         do_optloadmodifystore(code,RedoDFA);
 
        if (cs_opt_consts in current_settings.optimizerswitches) and
           { non-local gotos can cause an fpc_setjmp call to be generated before
             this block, which means the loaded value won't be loaded when the
              longjmp is performed }
           not(m_non_local_goto in current_settings.modeswitches) then
-         do_consttovar(code);
+         do_consttovar(code,RedoDFA);
 
-       { the optimizations above change the node tree and might free nodes of the
-         node map, so redo the dfa as its information is used by the code generator }
-       if assigned(dfabuilder) then
+       { the optimizations above might change the node tree and free nodes of the
+         node map, so redo the dfa if needed as its information is used by the code generator }
+       if assigned(dfabuilder) and RedoDFA then
          dfabuilder.redodfainfo(code);
       end;
 
