@@ -112,7 +112,6 @@ const
   rshprog : string = 'rsh';
   rcpprog : string = 'rcp';
   rquote : string = '''';
-  UseTimeout : boolean = false;
   Timeout : longint = DefaultTimeout;
   emulatorname : string = '';
   EmulatorOpts : string = '';

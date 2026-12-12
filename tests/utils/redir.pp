@@ -82,6 +82,7 @@ const
   UseComSpec : boolean = true;
 { timeout in milliseconds }
 const
+  UseTimeout : boolean = false;
   timeout_ms : longint = 60000;
 
 Implementation
@@ -818,7 +819,10 @@ begin
       P.ErrorDescriptor.FileName:=RedirStdErr;
     try
       P.Execute;
-      Result:=P.WaitOnExit(timeout_ms);
+      if UseTimeout then
+        Result:=P.WaitOnExit(timeout_ms)
+      else
+        Result:=P.WaitOnExit;
     except
       on e : exception do
         begin
@@ -830,6 +834,13 @@ begin
       ExecuteResult:=P.ExitCode
     else if (IOStatus<>0) then
       ExecuteResult:=IOStatus*1000
+    else if not P.Running then
+      begin
+        { On Unix, WaitOnExit returns false if the process terminated due to a signal }
+        ExecuteResult:=P.ExitStatus;
+        if ExecuteResult=0 then
+          ExecuteResult:=-1;
+      end
     else
       begin
       Writeln(stderr,'Terminate requested for ',Progname,' ',ComLine);
@@ -1145,14 +1156,24 @@ begin
     P.Execute;
 {$if FPC_FULLVERSION < 30100}
 {$ifdef Windows}
-    WaitForSingleObject(P.ProcessHandle,timeout_ms);
+    if UseTimeout then
+      WaitForSingleObject(P.ProcessHandle,timeout_ms)
+    else
+      WaitForSingleObject(P.ProcessHandle,INFINITE);
     counter:=timeout_ms;
 {$else not Windows}
+    if not UseTimeout then
+      P.WaitOnExit;
     counter:=0;
 {$endif not Windows}
 {$else}
-    P.WaitOnExit(timeout_ms);
-    counter:=timeout_ms;
+    if UseTimeout then
+      begin
+        P.WaitOnExit(timeout_ms);
+        counter:=timeout_ms;
+      end
+    else
+      P.WaitOnExit;
 {$endif}
 
     while P.Running do
