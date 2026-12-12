@@ -959,6 +959,11 @@ implementation
                 internalerror(2004031502);
               end;
           end;
+        { an instruction executed under a condition leaves its destination
+          unchanged when the condition fails, so the destination's old value
+          is still needed }
+        if (result=operand_write) and not(condition in [C_None,C_AL]) then
+          result:=operand_readwrite;
       end;
 
 
