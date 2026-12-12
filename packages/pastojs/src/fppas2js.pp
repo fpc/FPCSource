@@ -9249,6 +9249,7 @@ var
   JSEQExpr: TJSEqualityExpressionSEQ;
 begin
   Result:=nil;
+  if IsCaseOfString then ;
   for j:=0 to Labels.Count-1 do
     begin
     Expr:=TPasExpr(Labels[j]);
@@ -9268,19 +9269,8 @@ begin
       JSAndExpr.B:=JSLEExpr;
       JSLEExpr.A:=CreatePrimitiveDotExpr(CaseValueName,CaseValuePosEl);
       JSLEExpr.B:=ConvertExpression(TBinaryExpr(Expr).right,AContext);
-      if IsCaseOfString then
-        begin
-        // case of string, range  ->  "(tmp.length===1) &&"
-        JSEQExpr:=TJSEqualityExpressionSEQ(CreateElement(TJSEqualityExpressionSEQ,Expr));
-        JSEQExpr.A:=CreateDotNameExpr(Expr,
-                      CreatePrimitiveDotExpr(CaseValueName,CaseValuePosEl),
-                      'length');
-        JSEQExpr.B:=CreateLiteralNumber(Expr,1);
-        JSAndExpr:=TJSLogicalAndExpression(CreateElement(TJSLogicalAndExpression,Expr));
-        JSAndExpr.A:=JSEQExpr;
-        JSAndExpr.B:=JSExpr;
-        JSExpr:=JSAndExpr;
-        end;
+      // Note: case of string compares lexicographically like FPC,
+      // e.g. 'abc' is in 'a'..'f'
       end
     else
       begin

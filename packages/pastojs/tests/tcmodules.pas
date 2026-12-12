@@ -498,6 +498,7 @@ type
     Procedure TestCaseOfNoElse_UseSwitch;
     Procedure TestCaseOfRange;
     Procedure TestCaseOfString;
+    Procedure TestCaseOfStringRange;
     Procedure TestCaseOfChar;
     Procedure TestCaseOfExternalClassConst;
     Procedure TestDebugger;
@@ -8043,7 +8044,7 @@ begin
     LinesToStr([
     '$mod.s = ($mod.i === 1 ? "a" : (($mod.i === 2) || ($mod.i === 3) ? "b" : (($mod.i >= 5) && ($mod.i <= 7) ? "c" : $mod.s)));',
     '$mod.s = ($mod.e === $mod.TEnum.red ? "r" : ($mod.e === $mod.TEnum.green ? "g" : "b"));',
-    '$mod.s = ($mod.s === "a" ? "x" : (($mod.s.length === 1) && ($mod.s >= "b") && ($mod.s <= "d") ? "y" : ""));',
+    '$mod.s = ($mod.s === "a" ? "x" : (($mod.s >= "b") && ($mod.s <= "d") ? "y" : ""));',
     '$mod.s = ($mod.b ? ($mod.i === 1 ? "a" : "b") : "c");',
     '$mod.i = 1 + ($mod.b === true ? 2 : 3);',
     '']));
@@ -11303,7 +11304,7 @@ begin
   'begin',
   '  case s of',
   '  ''foo'': s:=h;',
-  '  ''a''..''z'': h:=s;',
+  '  ''g''..''z'': h:=s;',
   '  ''ў'', ''ё'': ;',
   '  ''Б''..''Я'': ;',
   '  end;',
@@ -11318,10 +11319,37 @@ begin
     'var $tmp = $mod.s;',
     'if ($tmp === "foo") {',
     '  $mod.s = $mod.h}',
-    ' else if (($tmp.length === 1) && ($tmp >= "a") && ($tmp <= "z")) {',
+    ' else if (($tmp >= "g") && ($tmp <= "z")) {',
     '  $mod.h = $mod.s}',
     ' else if (($tmp === "ў") || ($tmp === "ё")) {}',
-    ' else if (($tmp.length === 1) && ($tmp >= "Б") && ($tmp <= "Я")) ;',
+    ' else if (($tmp >= "Б") && ($tmp <= "Я")) ;',
+    '']));
+end;
+
+procedure TTestModule.TestCaseOfStringRange;
+begin
+  StartProgram(false);
+  Add([
+  'var s: string;',
+  'begin',
+  '  case s of',
+  '  ''a''..''f'': ;',
+  '  ''ma''..''mz'': ;',
+  '  ''x''..''xz'', ''zz'': ;',
+  '  '''': ;',
+  '  end;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestCaseOfStringRange',
+    LinesToStr([ // statements
+    'this.s = "";',
+    '']),
+    LinesToStr([ // $mod.$main
+    'var $tmp = $mod.s;',
+    'if (($tmp >= "a") && ($tmp <= "f")) {}',
+    ' else if (($tmp >= "ma") && ($tmp <= "mz")) {}',
+    ' else if ((($tmp >= "x") && ($tmp <= "xz")) || ($tmp === "zz")) {}',
+    ' else if ($tmp === "") ;',
     '']));
 end;
 

@@ -498,6 +498,10 @@ type
     Procedure TestCaseIntDuplicateFail;
     Procedure TestCaseOfStringDuplicateFail;
     Procedure TestCaseOfStringRangeDuplicateFail;
+    Procedure TestCaseOfStringEmptyLabel;
+    Procedure TestCaseOfStringRangePrefixDuplicateFail;
+    Procedure TestCaseOfStringCharRangeMultiRangeDuplicateFail;
+    Procedure TestCaseOfStringMultiRangeDuplicateFail;
     Procedure TestCaseOfBaseType;
     Procedure TestCaseOfExprNonOrdFail;
     Procedure TestCaseOfIncompatibleValueFail;
@@ -7691,6 +7695,65 @@ begin
   CheckResolverException('Duplicate case value "string", other at afile.pp(5,3)',nDuplicateCaseValueXatY);
 end;
 
+procedure TTestResolver.TestCaseOfStringEmptyLabel;
+begin
+  StartProgram(false);
+  Add([
+  'var s: string;',
+  'begin',
+  '  case s of',
+  '  ''a''..''f'': ;',
+  '  ''ma''..''mz'': ;',
+  '  ''x''..''xz'', ''zz'': ;',
+  '  '''': ;',
+  '  end;',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestCaseOfStringRangePrefixDuplicateFail;
+begin
+  // like FPC: 'abc' is lexicographically in 'a'..'f'
+  StartProgram(false);
+  Add([
+  'var s: string;',
+  'begin',
+  '  case s of',
+  '  ''a''..''f'': ;',
+  '  ''abc'': ;',
+  '  end;',
+  '']);
+  CheckResolverException('Duplicate case value "string", other at afile.pp(5,6)',nDuplicateCaseValueXatY);
+end;
+
+procedure TTestResolver.TestCaseOfStringCharRangeMultiRangeDuplicateFail;
+begin
+  StartProgram(false);
+  Add([
+  'var s: string;',
+  'begin',
+  '  case s of',
+  '  ''a''..''f'': ;',
+  '  ''ab''..''ac'': ;',
+  '  end;',
+  '']);
+  CheckResolverException('Duplicate case value "string", other at afile.pp(5,6)',nDuplicateCaseValueXatY);
+end;
+
+procedure TTestResolver.TestCaseOfStringMultiRangeDuplicateFail;
+begin
+  StartProgram(false);
+  Add([
+  'var s: string;',
+  'begin',
+  '  case s of',
+  '  ''ma''..''mz'': ;',
+  '  ''mb'': ;',
+  '  end;',
+  '']);
+  CheckResolverException('Duplicate case value "string", other at afile.pp(5,7)',nDuplicateCaseValueXatY);
+end;
+
 procedure TTestResolver.TestCaseOfBaseType;
 begin
   StartProgram(false);
@@ -7726,7 +7789,7 @@ begin
   '  case s of',
   '  #10: ;',
   '  ''abc'': ;',
-  '  ''a''..''z'': ;',
+  '  ''b''..''z'': ;',
   '  end;']);
   ParseProgram;
 end;
