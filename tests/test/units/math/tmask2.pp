@@ -6,7 +6,7 @@ program fpu;
 uses SysUtils,Math;
 
 var
-  f1,f2 : single;
+  f1,f2,f3 : single;
   caught: boolean;
 
 {$include tmask.inc}

@@ -1,6 +1,31 @@
+var
+  mask,oldmask : TFPUExceptionMask;
+
 begin
 f1:=1.0;
 f2:=0.0;
+f3:=3.0;
+
+{ the exception mask reads back as it was set, also after an inexact operation
+  set a status flag and after a comparison set the condition flags, and
+  SetExceptionMask returns the mask set before }
+mask:=[exDenormalized,exOverflow,exUnderflow,exPrecision];
+oldmask:=SetExceptionMask(mask);
+if GetExceptionMask<>mask then
+  halt(3);
+if f1/f3=0.0 then
+  halt(4);
+if GetExceptionMask<>mask then
+  halt(5);
+if not(f1<f3) then
+  halt(6);
+if GetExceptionMask<>mask then
+  halt(7);
+if SetExceptionMask(oldmask)<>mask then
+  halt(8);
+if GetExceptionMask<>oldmask then
+  halt(9);
+
 caught := false;
 try
   writeln('dividing by zero without having disabled FPU Exceptions...');
