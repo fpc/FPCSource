@@ -1599,6 +1599,13 @@ begin
     end
   else if ElClass=TProcedureExpr then
     // resolved by FinishScope(stProcedure)
+  else if ElClass=TInlineTypeExpr then
+    begin
+    // type was resolved when it was parsed
+    if Access<>rraRead then
+      RaiseMsg(20261212120000,nVariableIdentifierExpected,sVariableIdentifierExpected,
+        [],El);
+    end
   else if ElClass=TInlineSpecializeExpr then
     ResolveInlineSpecializeExpr(TInlineSpecializeExpr(El),Access)
   else if ElClass=TIfExpr then

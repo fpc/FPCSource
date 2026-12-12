@@ -699,6 +699,8 @@ type
     Expr: TPrimitiveExpr; Flags: TResEvalFlags): TResEvalValue of object;
   TPasResEvalParamsHandler = function(Sender: TResExprEvaluator;
     Params: TParamsExpr; Flags: TResEvalFlags): TResEvalValue of object;
+  TPasResEvalTypeHandler = function(Sender: TResExprEvaluator;
+    aType: TPasType; Flags: TResEvalFlags): TResEvalValue of object;
   TPasResEvalRangeCheckElHandler = procedure(Sender: TResExprEvaluator;
     El: TPasElement; var MsgType: TMessageType) of object;
 
@@ -713,6 +715,7 @@ type
     {$endif}
     FOnEvalIdentifier: TPasResEvalIdentHandler;
     FOnEvalParams: TPasResEvalParamsHandler;
+    FOnEvalType: TPasResEvalTypeHandler;
     FOnLog: TPasResEvalLogHandler;
     FOnRangeCheckEl: TPasResEvalRangeCheckElHandler;
   protected
@@ -807,6 +810,7 @@ type
     property OnLog: TPasResEvalLogHandler read FOnLog write FOnLog;
     property OnEvalIdentifier: TPasResEvalIdentHandler read FOnEvalIdentifier write FOnEvalIdentifier;
     property OnEvalParams: TPasResEvalParamsHandler read FOnEvalParams write FOnEvalParams;
+    property OnEvalType: TPasResEvalTypeHandler read FOnEvalType write FOnEvalType;
     property OnRangeCheckEl: TPasResEvalRangeCheckElHandler read FOnRangeCheckEl write FOnRangeCheckEl;
     property AllowedInts: TResEvalTypedInts read FAllowedInts write FAllowedInts;
     {$ifdef FPC_HAS_CPSTRING}
@@ -4950,6 +4954,8 @@ begin
     Result:=EvalIfExpr(TIfExpr(Expr),Flags)
   else if C=TCaseExpr then
     Result:=EvalCaseExpr(TCaseExpr(Expr),Flags)
+  else if (C=TInlineTypeExpr) and Assigned(OnEvalType) then
+    Result:=OnEvalType(Self,TInlineTypeExpr(Expr).DestType,Flags)
   else if [refConst,refConstExt]*Flags<>[] then
     RaiseConstantExprExp(20170518213800,Expr);
   {$IFDEF VerbosePasResEval}
@@ -5412,7 +5418,8 @@ begin
   C:=Expr.ClassType;
   Result:=(C=TNilExpr)
        or (C=TBoolConstExpr)
-       or (C=TPrimitiveExpr);
+       or (C=TPrimitiveExpr)
+       or (C=TInlineTypeExpr);
 end;
 
 procedure TResExprEvaluator.EmitRangeCheckConst(id: TMaxPrecInt; const aValue,

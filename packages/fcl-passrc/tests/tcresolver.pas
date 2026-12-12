@@ -1069,6 +1069,10 @@ type
     Procedure TestDynArrayOfLongint;
     Procedure TestDynArrayOfSelfFail;
     Procedure TestStaticArray;
+    Procedure TestStaticArray_AnonymousEnumIndex;
+    Procedure TestStaticArray_AnonymousEnumIndexName;
+    Procedure TestStaticArray_AnonymousEnumIndexDuplicateFail;
+    Procedure TestStaticArray_AnonymousEnumIndexWrongIndexFail;
     Procedure TestStaticArrayOfChar;
     Procedure TestStaticArrayOfCharDelphi;
     Procedure TestStaticArrayOfRangeElCheckFail;
@@ -19301,6 +19305,90 @@ begin
   Add('  c[3,''f'']:=1;');
   Add('  if c[4,''g'']=a[1] then ;');
   ParseProgram;
+end;
+
+procedure TTestResolver.TestStaticArray_AnonymousEnumIndex;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArrA = array[(red, green, blue)] of longint;',
+  '  TArrB = array[(north, south), 1..2] of boolean;',
+  'var',
+  '  a: TArrA;',
+  '  b: TArrB;',
+  '  c: array[(left, right)] of string;',
+  '  i: longint;',
+  'begin',
+  '  a[green]:=1;',
+  '  if a[blue]=a[red] then ;',
+  '  if low(a)=red then ;',
+  '  if high(TArrA)=blue then ;',
+  '  i:=length(a);',
+  '  i:=ord(high(a));',
+  '  b[south,2]:=true;',
+  '  c[right]:=''x'';',
+  '  for i in a do ;',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestStaticArray_AnonymousEnumIndexName;
+var
+  Decls: TFPList;
+  i: Integer;
+  El: TPasElement;
+  Names: String;
+begin
+  ResolverEngine.AnonymousElTypePostfix:='$a';
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArrA = array[(red, green)] of longint;',
+  'var',
+  '  b: array[(north, south)] of (up, down);',
+  'begin',
+  '  b[south]:=down;',
+  '']);
+  ParseProgram;
+  Decls:=PasProgram.ProgramSection.Declarations;
+  Names:='';
+  for i:=0 to Decls.Count-1 do
+    begin
+    El:=TPasElement(Decls[i]);
+    if Names<>'' then
+      Names:=Names+',';
+    Names:=Names+El.Name;
+    end;
+  // b$a=(north,south), b$a2=(up,down), b$a3=array
+  AssertEquals('declarations','TArrA$a,TArrA,b$a,b$a2,b$a3,b',Names);
+end;
+
+procedure TTestResolver.TestStaticArray_AnonymousEnumIndexDuplicateFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TEnum = (red, green);',
+  'var',
+  '  a: array[(red, green)] of longint;',
+  'begin',
+  '']);
+  CheckResolverException(sDuplicateIdentifier,nDuplicateIdentifier);
+end;
+
+procedure TTestResolver.TestStaticArray_AnonymousEnumIndexWrongIndexFail;
+begin
+  ResolverEngine.AnonymousElTypePostfix:='$a';
+  StartProgram(false);
+  Add([
+  'var',
+  '  a: array[(red, green)] of longint;',
+  'begin',
+  '  a[1]:=3;',
+  '']);
+  CheckResolverException('Incompatible type for arg no. 1: Got "Longint", expected "enum type a$a"',
+    nIncompatibleTypeArgNo);
 end;
 
 procedure TTestResolver.TestStaticArrayOfChar;

@@ -114,6 +114,7 @@ type
     procedure CheckRestoredCaseExpr(const Path: string; Orig, Rest: TCaseExpr; Flags: TPCCheckFlags); virtual;
     procedure CheckRestoredCaseExprBranch(const Path: string; Orig, Rest: TCaseExprBranch; Flags: TPCCheckFlags); virtual;
     procedure CheckRestoredTryExceptExpr(const Path: string; Orig, Rest: TTryExceptExpr; Flags: TPCCheckFlags); virtual;
+    procedure CheckRestoredInlineTypeExpr(const Path: string; Orig, Rest: TInlineTypeExpr; Flags: TPCCheckFlags); virtual;
     procedure CheckRestoredTryExceptExprOn(const Path: string; Orig, Rest: TTryExceptExprOn; Flags: TPCCheckFlags); virtual;
     procedure CheckRestoredRecordValues(const Path: string; Orig, Rest: TRecordValues; Flags: TPCCheckFlags); virtual;
     procedure CheckRestoredPasExprArray(const Path: string; Orig, Rest: TPasExprArray; Flags: TPCCheckFlags); virtual;
@@ -191,6 +192,7 @@ type
     procedure TestPC_Set;
     procedure TestPC_Set_InFunction;
     procedure TestPC_SetOfAnonymousEnumType;
+    procedure TestPC_ArrayOfAnonymousEnumIndex;
     procedure TestPC_Record;
     procedure TestPC_Record_InFunction;
     procedure TestPC_RecordAdv;
@@ -1489,6 +1491,8 @@ begin
     CheckRestoredTryExceptExpr(Path,TTryExceptExpr(Orig),TTryExceptExpr(Rest),Flags)
   else if C=TTryExceptExprOn then
     CheckRestoredTryExceptExprOn(Path,TTryExceptExprOn(Orig),TTryExceptExprOn(Rest),Flags)
+  else if C=TInlineTypeExpr then
+    CheckRestoredInlineTypeExpr(Path,TInlineTypeExpr(Orig),TInlineTypeExpr(Rest),Flags)
   else if C=TRecordValues then
     CheckRestoredRecordValues(Path,TRecordValues(Orig),TRecordValues(Rest),Flags)
   else if C=TArrayValues then
@@ -1788,6 +1792,13 @@ begin
     CheckRestoredElement(Path+'.OnBranches['+IntToStr(i)+']',
       TPasElement(Orig.OnBranches[i]),TPasElement(Rest.OnBranches[i]),Flags);
   CheckRestoredElement(Path+'.Else',Orig.ElseExpr,Rest.ElseExpr,Flags);
+  CheckRestoredPasExpr(Path,Orig,Rest,Flags);
+end;
+
+procedure TCustomTestPrecompile.CheckRestoredInlineTypeExpr(const Path: string;
+  Orig, Rest: TInlineTypeExpr; Flags: TPCCheckFlags);
+begin
+  CheckRestoredElOrRef(Path+'.DestType',Orig,Orig.DestType,Rest,Rest.DestType,Flags);
   CheckRestoredPasExpr(Path,Orig,Rest,Flags);
 end;
 
@@ -2551,6 +2562,19 @@ begin
   'interface',
   'type',
   '  TSetOfDir = set of (west,east);',
+  'implementation']);
+  WriteReadUnit;
+end;
+
+procedure TTestPrecompile.TestPC_ArrayOfAnonymousEnumIndex;
+begin
+  StartUnit(false);
+  Add([
+  'interface',
+  'type',
+  '  TArrDir = array[(west,east)] of word;',
+  'var',
+  '  a: array[(north,south), 1..2] of (up,down);',
   'implementation']);
   WriteReadUnit;
 end;

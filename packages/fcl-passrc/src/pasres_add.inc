@@ -397,8 +397,10 @@ begin
   // propagate enum to parent scopes
   //  TEnum = (red, green); -> dot not propagate
   //  TFlags = set of (red,blue); -> propagate
+  //  TArr = array[(red,blue)] of ...; -> propagate
   if (bsScopedEnums in CurrentParser.Scanner.CurrentBoolSwitches)
-      and not (El.Parent.Parent is TPasSetType) then
+      and not (El.Parent.Parent is TPasSetType)
+      and not (El.Parent.Parent is TInlineTypeExpr) then
     exit;
   for i:=ScopeCount-2 downto 0 do
     begin

@@ -2015,6 +2015,8 @@ type
     function CreateExprEvaluator: TResExprEvaluator; virtual;
     function OnExprEvalIdentifier(Sender: TResExprEvaluator;
       Expr: TPrimitiveExpr; Flags: TResEvalFlags): TResEvalValue; virtual;
+    function OnExprEvalType(Sender: TResExprEvaluator;
+      aType: TPasType; Flags: TResEvalFlags): TResEvalValue; virtual;
     function OnExprEvalParams(Sender: TResExprEvaluator;
       Params: TParamsExpr; Flags: TResEvalFlags): TResEvalValue; virtual;
     procedure OnRangeCheckEl(Sender: TResExprEvaluator; El: TPasElement;
@@ -2141,6 +2143,7 @@ type
     procedure SpecializeCaseExpr(GenEl, SpecEl: TCaseExpr);
     procedure SpecializeCaseExprBranch(GenEl, SpecEl: TCaseExprBranch);
     procedure SpecializeTryExceptExpr(GenEl, SpecEl: TTryExceptExpr);
+    procedure SpecializeInlineTypeExpr(GenEl, SpecEl: TInlineTypeExpr);
     procedure SpecializeTryExceptExprOn(GenEl, SpecEl: TTryExceptExprOn);
     procedure SpecializeResString(GenEl, SpecEl: TPasResString);
     procedure SpecializeAliasType(GenEl, SpecEl: TPasAliasType);

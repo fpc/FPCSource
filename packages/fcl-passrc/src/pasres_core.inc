@@ -47,6 +47,7 @@ begin
   fExprEvaluator.OnLog:=@OnExprEvalLog;
   fExprEvaluator.OnEvalIdentifier:=@OnExprEvalIdentifier;
   fExprEvaluator.OnEvalParams:=@OnExprEvalParams;
+  fExprEvaluator.OnEvalType:=@OnExprEvalType;
   fExprEvaluator.OnRangeCheckEl:=@OnRangeCheckEl;
   PushScope(FDefaultScope);
 end;

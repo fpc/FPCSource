@@ -739,6 +739,8 @@ begin
   else if ElClass=TNilExpr then
     SetResolverValueExpr(ResolvedEl,btNil,FBaseTypes[btNil],FBaseTypes[btNil],
                          TNilExpr(El),[rrfReadable])
+  else if ElClass=TInlineTypeExpr then
+    ComputeElement(TInlineTypeExpr(El).DestType,ResolvedEl,Flags,StartEl)
   else if El.InheritsFrom(TPasProcedure) then
     begin
     TypeEl:=TPasProcedure(El).ProcType;

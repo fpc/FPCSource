@@ -63,6 +63,7 @@ resourcestring
   SPasTreeInterfaceType = 'interface';
   SPasTreeSpecializedType = 'specialized class type';
   SPasTreeSpecializedExpr = 'specialize expr';
+  SPasTreeInlineTypeExpr = 'inline type';
   SPasClassHelperType = 'class helper type';
   SPasRecordHelperType = 'record helper type';
   SPasTypeHelperType = 'type helper type';
@@ -212,7 +213,7 @@ type
   TPasExprKind = (pekIdent, pekNumber, pekString, pekStringMultiLine, pekSet,
      pekNil, pekBoolConst,
      pekRange, pekUnary, pekBinary, pekFuncParams, pekArrayParams, pekListOfExp,
-     pekInherited, pekSelf, pekSpecialize, pekProcedure, pekNamedArg, pekIf, pekCase, pekTry);
+     pekInherited, pekSelf, pekSpecialize, pekProcedure, pekNamedArg, pekIf, pekCase, pekTry, pekInlineType);
 
   TExprOpCode = (eopNone,
                  eopAdd,eopSubtract,eopMultiply,eopDivide{/}, eopDiv{div},eopMod, eopPower,// arithmetic
@@ -680,6 +681,22 @@ type
       const Arg: Pointer); override;
   public
     Params: TFPList; // list of TPasType or TPasExpr
+  end;
+
+  { TInlineTypeExpr - a type declared inside an expression list,
+    e.g. the anonymous enumtype in array[(red,green)] of }
+
+  TInlineTypeExpr = class(TPasExpr)
+  public
+    constructor Create(AParent : TPasElement); overload;
+    procedure FreeChildren(Prepare: boolean); override;
+    procedure ClearTypeReferences(aType: TPasElement); override;
+    function ElementTypeName: TPasTreeString; override;
+    function GetDeclaration(full : Boolean) : TPasTreeString; override;
+    procedure ForEachCall(const aMethodCall: TOnForEachPasElement;
+      const Arg: Pointer); override;
+  public
+    DestType: TPasType; // owned if DestType.Parent=Self
   end;
 
   { TInlineSpecializeExpr - A<B,C> }
@@ -1992,7 +2009,8 @@ const
       'NamedArg',
       'If',
       'Case',
-      'Try');
+      'Try',
+      'InlineType');
 
   OpcodeStrings : Array[TExprOpCode] of TPasTreeString = (
         '','+','-','*','/','div','mod','**',
@@ -6828,6 +6846,48 @@ end;
 constructor TNilExpr.Create(AParent : TPasElement);
 begin
   inherited Create(AParent,pekNil, eopNone);
+end;
+
+{ TInlineTypeExpr }
+
+constructor TInlineTypeExpr.Create(AParent: TPasElement);
+begin
+  inherited Create(AParent,pekInlineType,eopNone);
+end;
+
+procedure TInlineTypeExpr.FreeChildren(Prepare: boolean);
+begin
+  DestType:=TPasType(FreeChild(DestType,Prepare));
+  inherited FreeChildren(Prepare);
+end;
+
+procedure TInlineTypeExpr.ClearTypeReferences(aType: TPasElement);
+begin
+  if DestType=aType then
+    DestType:=nil;
+end;
+
+function TInlineTypeExpr.ElementTypeName: TPasTreeString;
+begin
+  Result:=SPasTreeInlineTypeExpr;
+end;
+
+function TInlineTypeExpr.GetDeclaration(full: Boolean): TPasTreeString;
+begin
+  if DestType=nil then
+    Result:=''
+  else if (DestType.Parent=Self) or (DestType.Name='') then
+    Result:=DestType.GetDeclaration(false)
+  else
+    Result:=DestType.SafeName;
+  if full then ;
+end;
+
+procedure TInlineTypeExpr.ForEachCall(const aMethodCall: TOnForEachPasElement;
+  const Arg: Pointer);
+begin
+  inherited ForEachCall(aMethodCall, Arg);
+  ForEachChildCall(aMethodCall,Arg,DestType,true);
 end;
 
 { TInheritedExpr }

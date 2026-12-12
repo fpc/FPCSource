@@ -2624,6 +2624,8 @@ begin
       +' else '+ExprToText(TIfExpr(Expr).ElseExpr)
   else if (C=TCaseExpr) or (C=TTryExceptExpr) then
     Result:=Expr.GetDeclaration(true)
+  else if C=TInlineTypeExpr then
+    Result:=Expr.GetDeclaration(false)
   else
     ParseExc(nErrUnknownOperatorType,SErrUnknownOperatorType,['TPasParser.ExprToText: '+Expr.ClassName]);
 end;
@@ -9111,6 +9113,7 @@ var
   S: String;
   RangeExpr: TPasExpr;
   IsEqual: Boolean;
+  InlineExpr: TInlineTypeExpr;
 begin
   NextToken;
   S:='';
@@ -9124,8 +9127,20 @@ begin
         NextToken;
         if po_arrayrangeexpr in Options then
           begin
-          RangeExpr:=DoParseExpression(ArrType);
-          ArrType.AddRange(RangeExpr);
+          if CurToken=tkBraceOpen then
+            begin
+            // anonymous enumtype, e.g. array[(red,green)] of
+            InlineExpr:=TInlineTypeExpr(CreateElement(TInlineTypeExpr,'',ArrType,CurTokenPos));
+            InlineExpr.Kind:=pekInlineType;
+            ArrType.AddRange(InlineExpr);
+            InlineExpr.DestType:=ParseEnumType(InlineExpr,CurTokenPos,'');
+            NextToken;
+            end
+          else
+            begin
+            RangeExpr:=DoParseExpression(ArrType);
+            ArrType.AddRange(RangeExpr);
+            end;
           end
         else if CurToken<>tkSquaredBraceClose then
           S:=S+CurTokenText;

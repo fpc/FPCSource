@@ -508,6 +508,7 @@ type
     Procedure TestArray_DynMultiDimensional;
     Procedure TestArray_DynamicAssign;
     Procedure TestArray_StaticInt;
+    Procedure TestArray_StaticAnonymousEnumIndex;
     Procedure TestArray_StaticBool;
     Procedure TestArray_StaticChar;
     Procedure TestArray_StaticMultiDim;
@@ -921,6 +922,7 @@ type
     Procedure TestRTTI_EnumAndSetType;
     Procedure TestRTTI_EnumRange;
     Procedure TestRTTI_AnonymousEnumType;
+    Procedure TestRTTI_StaticArrayAnonymousEnumIndex;
     Procedure TestRTTI_StaticArray;
     Procedure TestRTTI_DynArray;
     Procedure TestRTTI_ArrayNestedAnonymous;
@@ -11627,6 +11629,59 @@ begin
     '$mod.i = 4;',
     '$mod.b = $mod.Arr[0] === $mod.Arr[1];',
     '$mod.Arr = rtl.arraySetLength(null,0,3);',
+    '']));
+end;
+
+procedure TTestModule.TestArray_StaticAnonymousEnumIndex;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArr = array[(red, green)] of longint;',
+  'var',
+  '  a: TArr;',
+  '  b: TArr = (3,4);',
+  '  c: array[(north, south)] of (up, down);',
+  '  i: longint;',
+  'begin',
+  '  a[green]:=b[red];',
+  '  i:=ord(high(a));',
+  '  i:=length(a);',
+  '  c[south]:=down;',
+  '  for i in a do ;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_StaticAnonymousEnumIndex',
+    LinesToStr([ // statements
+    'this.TArr$a = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "green",',
+    '  green: 1',
+    '};',
+    'this.a = rtl.arraySetLength(null, 0, 2);',
+    'this.b = [3, 4];',
+    'this.c$a = {',
+    '  "0": "north",',
+    '  north: 0,',
+    '  "1": "south",',
+    '  south: 1',
+    '};',
+    'this.c$a2 = {',
+    '  "0": "up",',
+    '  up: 0,',
+    '  "1": "down",',
+    '  down: 1',
+    '};',
+    'this.c = rtl.arraySetLength(null, 0, 2);',
+    'this.i = 0;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.a[$mod.TArr$a.green] = $mod.b[$mod.TArr$a.red];',
+    '$mod.i = $mod.TArr$a.green;',
+    '$mod.i = 2;',
+    '$mod.c[$mod.c$a.south] = $mod.c$a2.down;',
+    'for (var $in = $mod.a, $l = 0, $end = rtl.length($in) - 1; $l <= $end; $l++) $mod.i = $in[$l];',
     '']));
 end;
 
@@ -33895,6 +33950,44 @@ begin
     '']),
     LinesToStr([
     '$mod.f = rtl.includeSet($mod.f, $mod.TFlags$a.red);',
+    '']));
+end;
+
+procedure TTestModule.TestRTTI_StaticArrayAnonymousEnumIndex;
+begin
+  WithTypeInfo:=true;
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArr = array[(red, green)] of word;',
+  'var',
+  '  p: pointer;',
+  'begin',
+  '  p:=typeinfo(TArr);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestRTTI_StaticArrayAnonymousEnumIndex',
+    LinesToStr([ // statements
+    'this.TArr$a = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "green",',
+    '  green: 1',
+    '};',
+    'this.$rtti.$Enum("TArr$a", {',
+    '  minvalue: 0,',
+    '  maxvalue: 1,',
+    '  ordtype: 1,',
+    '  enumtype: this.TArr$a',
+    '});',
+    'this.$rtti.$StaticArray("TArr", {',
+    '  dims: [2],',
+    '  eltype: rtl.word',
+    '});',
+    'this.p = null;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.p = $mod.$rtti["TArr"];',
     '']));
 end;
 
