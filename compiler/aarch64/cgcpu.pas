@@ -151,17 +151,6 @@ implementation
       end;
 
 
-    { can normal loads/stores access unaligned memory? This is the case for
-      normal memory if SCTLR_ELx.A is cleared, which all supported operating
-      systems do for user space. Embedded code might run with the MMU off, then
-      all memory is device memory and unaligned accesses fault. Exclusive and
-      acquire/release accesses must always be aligned. }
-    function unaligned_access_supported: boolean;
-      begin
-        result:=target_info.system<>system_aarch64_embedded;
-      end;
-
-
     procedure tcgaarch64.make_simple_ref(list:TAsmList; var op: tasmop; size: tcgsize; oppostfix: toppostfix; var ref: treference; preferred_newbasereg: tregister; allowpageoffset: boolean);
       var
         href: treference;
