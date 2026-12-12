@@ -4548,7 +4548,10 @@ const
         if is_32to64typeconv(left) then
           begin
             leftoriginallysigned:=is_signed(ttypeconvnode(left).left.resultdef);
-            if ((is_32bitordconst(right,canbesignedconst, canbeunsignedconst) and
+            { a Currency product is signed: an unsigned widening would make it
+              a QWord }
+            if (leftoriginallysigned or not is_currency(resultdef)) and
+               ((is_32bitordconst(right,canbesignedconst, canbeunsignedconst) and
                  ((leftoriginallysigned and canbesignedconst) or
                   (not leftoriginallysigned and canbeunsignedconst))) or
                 (is_32to64typeconv(right) and
@@ -4794,6 +4797,10 @@ const
             result := ccallnode.createintern(procname,right);
             right := nil;
           end;
+        { the call takes the multiplication's place: a Currency product
+          stays marked as scaled for the expression around it }
+        if nf_is_currency in flags then
+          include(result.flags,nf_is_currency);
       end;
 
 
