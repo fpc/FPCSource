@@ -499,6 +499,7 @@ type
          function  read(var d;len:longword):longword;
          procedure write(const d;len:longword);
          procedure writestr(const s:string); {$ifdef CCLASSESINLINE}inline;{$endif}
+         procedure writestrz(const s:string);
          procedure readstream(f:TCStream;maxlen:longword);
          procedure writestream(f:TCStream);
          function  equal(other:tdynamicarray):boolean;
@@ -2773,6 +2774,8 @@ end;
       var
         hp : pdynamicblock;
       begin
+        if (FPosn=0) and assigned(FFirstblock) and not assigned(FFirstblock^.Next) and (FFirstblock^.used=0) then
+          exit;
         while assigned(FFirstblock) do
          begin
            hp:=FFirstblock;
@@ -2783,6 +2786,7 @@ end;
         FPosnblock:=nil;
         FFirstblock:=nil;
         FLastblock:=nil;
+        FCurrBlockSize:=0;
         grow;
       end;
 
@@ -2919,6 +2923,33 @@ end;
     procedure tdynamicarray.writestr(const s:string);
       begin
         write(s[1],length(s));
+      end;
+
+
+    procedure tdynamicarray.writestrz(const s:string);
+      var
+        i,len : longword;
+        b : byte;
+      begin
+        len:=length(s);
+        i:=FPosn-FPosnblock^.pos;
+        if i+len+1<FPosnblock^.size then
+          begin
+            if len>0 then
+              move(s[1],FPosnblock^.data[i],len);
+            FPosnblock^.data[i+len]:=0;
+            inc(FPosn,len+1);
+            inc(i,len+1);
+            if i>FPosnblock^.used then
+              FPosnblock^.used:=i;
+          end
+        else
+          begin
+            if len>0 then
+              write(s[1],len);
+            b:=0;
+            write(b,1);
+          end;
       end;
 
 

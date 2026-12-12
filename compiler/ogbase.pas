@@ -789,7 +789,7 @@ interface
       TExeOutputClass=class of TExeOutput;
 
     const
-      SectionDataMaxGrow = 4096;
+      SectionDataMaxGrow = 65536;
 
     var
       exeoutput : TExeOutput;
@@ -1283,11 +1283,23 @@ implementation
 
     function TObjSection.writestr(const s:string):TObjSectionOfs;
       var
-        b: byte;
+        l : TObjSectionOfs;
       begin
-        result:=Write(s[1],length(s));
-        b:=0;
-        Write(b,1);
+        result:=size;
+        if assigned(Data) then
+          begin
+            if Size<>Data.size then
+              internalerror(200602281);
+            l:=length(s)+1;
+{$ifndef cpu64bitaddr}
+            if (qword(size)+l)>SizeLimit then
+              SectionTooLargeError;
+{$endif}
+            Data.writestrz(s);
+            inc(Size,l);
+          end
+        else
+          internalerror(200602289);
       end;
 
 
