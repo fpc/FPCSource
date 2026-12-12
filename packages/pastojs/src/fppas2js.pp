@@ -11733,14 +11733,12 @@ var
 
   procedure ConvertStringBracket(const ResolvedValue: TPasResolverResult);
   var
-    CallEx, SetStrCall: TJSCallExpression;
+    CallEx: TJSCallExpression;
     Param: TPasExpr;
     DotExpr: TJSDotMemberExpression;
-    AssignContext: TAssignContext;
-    AssignSt: TJSSimpleAssignStatement;
+    AssignContext, SubContext: TAssignContext;
     OldAccess: TCtxAccess;
     IndexExpr: TJSElement;
-    Arg: TPasArgument;
     IsRangeCheck: Boolean;
   begin
     Result:=nil;
@@ -11755,9 +11753,11 @@ var
       if AssignContext.RightSide=nil then
         RaiseInconsistency(20180123192020,El);
 
-      AssignSt:=nil;
-      SetStrCall:=nil;
+      if ResolvedValue.IdentEl is TPasProperty then
+        RaiseNotSupported(El,AContext,20180124115924);
+
       CallEx:=nil;
+      SubContext:=TAssignContext.Create(El,nil,AContext);
       try
         // CallEx: rtl.setCharAt(s,index,value)
 
@@ -11778,42 +11778,20 @@ var
         CallEx.AddArg(AssignContext.RightSide);
         AssignContext.RightSide:=nil;
 
-        if ResolvedValue.IdentEl is TPasArgument then
-          begin
-          Arg:=TPasArgument(ResolvedValue.IdentEl);
-          if Arg.Access in [argVar,argOut] then
-            begin
-            // call by reference
-            // s[index] := value  ->  s.set(CallEx)
-            SetStrCall:=CreateCallExpression(El.Value);
-            SetStrCall.Expr:=CreateMemberExpression([TransformArgName(Arg,AContext),TempRefObjSetterName]);
-            SetStrCall.AddArg(CallEx);
-            AssignContext.Call:=CallEx;
-            CallEx:=nil;
-            Result:=SetStrCall;
-            end;
-          end
-        else if ResolvedValue.IdentEl is TPasProperty then
-          RaiseNotSupported(El,AContext,20180124115924);
-        if Result=nil then
-          begin
-          // s[index] := value  ->  s = CallEx
-          AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,El));
-          AssignSt.Expr:=CallEx;
-          AssignContext.Call:=CallEx;
-          CallEx:=nil;
-          OldAccess:=AContext.Access;
-          AContext.Access:=caRead;
-          AssignSt.LHS:=ConvertExpression(El.Value,AContext);
-          Result:=AssignSt;
-          end;
+        // s[index] := value  ->  s = CallEx
+        // var s: s.set(CallEx)
+        // {$R+} a[i][index]:=value -> rtl.rcArrW(a,i,CallEx)
+        AContext.Resolver.ComputeElement(El.Value,SubContext.LeftResolved,[rcNoImplicitProc]);
+        SubContext.RightResolved:=SubContext.LeftResolved;
+        SubContext.RightSide:=CallEx;
+        // the outer assignment needs no extra statement
+        AssignContext.Call:=CallEx;
+        CallEx:=nil;
+        Result:=CreateAssignStatement(El.Value,SubContext);
       finally
-        if Result=nil then
-          begin
-          CallEx.Free;
-          SetStrCall.Free;
-          AssignSt.Free;
-          end;
+        CallEx.Free;
+        SubContext.RightSide.Free;
+        SubContext.Free;
       end;
       end;
     caRead:

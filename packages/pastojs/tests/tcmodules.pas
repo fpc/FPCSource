@@ -385,6 +385,7 @@ type
     Procedure TestProc_Assembler;
     Procedure TestProc_VarParam;
     Procedure TestProc_VarParamString;
+    Procedure TestProc_VarParamArrayOfString;
     Procedure TestProc_VarParamV;
     Procedure TestProc_Overload;
     Procedure TestProc_OverloadForward;
@@ -995,6 +996,7 @@ type
     Procedure TestRangeChecks_ArrayIndex;
     Procedure TestRangeChecks_ArrayOfRecIndex;
     Procedure TestRangeChecks_StringIndex;
+    Procedure TestRangeChecks_ArrayOfStringIndex;
     Procedure TestRangeChecks_TypecastInt;
     Procedure TestRangeChecks_TypeHelperInt;
     Procedure TestRangeChecks_AssignCurrency;
@@ -5331,6 +5333,33 @@ begin
     '  vA = rtl.setCharAt(vA, 0, c);',
     '  vB.set(rtl.setCharAt(vB.get(), 1, c));',
     '  vC.set(rtl.setCharAt(vC.get(), 2, c));',
+    '};',
+    '']),
+    LinesToStr([
+    ]));
+end;
+
+procedure TTestModule.TestProc_VarParamArrayOfString;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArr = array of string;',
+  '  TStatic = array[0..2] of string;',
+  'procedure DoIt(var a: TArr; var b: TStatic; c: TArr);',
+  'begin',
+  '  a[2][4]:=''H'';',
+  '  b[2][4]:=''H'';',
+  '  c[2][4]:=''H'';',
+  'end;',
+  'begin']);
+  ConvertProgram;
+  CheckSource('TestProc_VarParamArrayOfString',
+    LinesToStr([ // statements
+    'this.DoIt = function (a,b,c) {',
+    '  a.get()[2] = rtl.setCharAt(a.get()[2], 3, "H");',
+    '  b.get()[2] = rtl.setCharAt(b.get()[2], 3, "H");',
+    '  c[2] = rtl.setCharAt(c[2], 3, "H");',
     '};',
     '']),
     LinesToStr([
@@ -37390,6 +37419,33 @@ begin
     '  h.set(rtl.rcSetCharAt(h.get(), i - 1, rtl.rcCharAt(h.get(), i - 1)));',
     '  c = rtl.rcc(rtl.rcCharAt(o.S, i - 1), 0, 65535);',
     '  o.S = rtl.rcSetCharAt(o.S, i - 1, c);',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestRangeChecks_ArrayOfStringIndex;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArr = array of string;',
+  '{$R+}',
+  'procedure DoIt(a: TArr; var b: TArr; i: longint);',
+  'begin',
+  '  a[i][4]:=''H'';',
+  '  b[i][i]:=a[i][i];',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestRangeChecks_ArrayOfStringIndex',
+    LinesToStr([ // statements
+    'this.DoIt = function (a, b, i) {',
+    '  rtl.rc(i, -2147483648, 2147483647);',
+    '  rtl.rcArrW(a, i, rtl.rcSetCharAt(rtl.rcArrR(a, i), 3, "H"));',
+    '  rtl.rcArrW(b.get(), i, rtl.rcSetCharAt(rtl.rcArrR(b.get(), i), i - 1, rtl.rcCharAt(rtl.rcArrR(a, i), i - 1)));',
     '};',
     '']),
     LinesToStr([ // $mod.$main
