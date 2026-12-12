@@ -17761,6 +17761,7 @@ begin
     AssignSt:=nil;
     Func:=nil;
     FuncContext:=nil;
+    ArraySt:=nil;
     try
       VarIndex:=0;
       SrcArrName:=GetNextVarName;
@@ -17778,9 +17779,10 @@ begin
 
       MaxIndex:=length(El.Ranges)-1;
 
-      UseSlice:=(ElTypeLo is TPasUnresolvedSymbolRef)
-             or (ElTypeLo is TPasRangeType)
-             or ((ElTypeLo is TPasClassType) and (TPasClassType(ElTypeLo).ObjKind in [okClass]));
+      // only static arrays, records and sets need a deep clone, see HasStaticArrayCloneFunc
+      UseSlice:=not (((ElTypeLo is TPasArrayType) and (length(TPasArrayType(ElTypeLo).Ranges)>0))
+             or (ElTypeLo is TPasRecordType)
+             or (ElTypeLo is TPasSetType));
       ForLoop:=nil;
       if UseSlice then
         // static array of a base type -> inner loop is replaced with slice(0)
@@ -17880,11 +17882,7 @@ begin
               Call.AddArg(CreateLiteralNumber(El,0));
               end
             else if ElTypeLo is TPasArrayType then
-              begin
-              if length(TPasArrayType(ElTypeLo).Ranges)=0 then
-                RaiseNotSupported(El,FuncContext,20180218223414,GetObjName(ElTypeLo));
-              CloneEl:=CreateCloneStaticArray(El,TPasArrayType(ElTypeLo),BracketRightEx,FuncContext);
-              end
+              CloneEl:=CreateCloneStaticArray(El,TPasArrayType(ElTypeLo),BracketRightEx,FuncContext)
             else if ElTypeLo is TPasRecordType then
               CloneEl:=CreateRecordCallClone(El,TPasRecordType(ElTypeLo),BracketRightEx,FuncContext)
             else if ElTypeLo is TPasSetType then

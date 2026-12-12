@@ -511,6 +511,7 @@ type
     Procedure TestArray_StaticBool;
     Procedure TestArray_StaticChar;
     Procedure TestArray_StaticMultiDim;
+    Procedure TestArray_StaticMultiDimEnumClassOfProc;
     Procedure TestArray_StaticMultiDimConstOneElement;
     Procedure TestArray_StaticMultiDimPartialIndex;
     Procedure TestArray_StaticInFunction;
@@ -11902,6 +11903,74 @@ begin
     '};',
     '']),
     LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestArray_StaticMultiDimEnumClassOfProc;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TObject = class end;',
+  '  TClass = class of TObject;',
+  '  TEnum = (red, green);',
+  '  TProc = procedure;',
+  '  TArrEnum = array[0..1, 0..2] of TEnum;',
+  '  TArrClass = array[0..1, 0..2] of TClass;',
+  '  TArrProc = array[0..1, 0..2] of TProc;',
+  'var',
+  '  e, e2: TArrEnum;',
+  '  c, c2: TArrClass;',
+  '  p, p2: TArrProc;',
+  'begin',
+  '  e2:=e;',
+  '  c2:=c;',
+  '  p2:=p;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_StaticMultiDimEnumClassOfProc',
+    LinesToStr([ // statements
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'this.TEnum = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "green",',
+    '  green: 1',
+    '};',
+    'this.TArrEnum$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.TArrClass$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.TArrProc$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.e = rtl.arraySetLength(null, 0, 2, 3);',
+    'this.e2 = rtl.arraySetLength(null, 0, 2, 3);',
+    'this.c = rtl.arraySetLength(null, null, 2, 3);',
+    'this.c2 = rtl.arraySetLength(null, null, 2, 3);',
+    'this.p = rtl.arraySetLength(null, null, 2, 3);',
+    'this.p2 = rtl.arraySetLength(null, null, 2, 3);',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.e2 = $mod.TArrEnum$clone($mod.e);',
+    '$mod.c2 = $mod.TArrClass$clone($mod.c);',
+    '$mod.p2 = $mod.TArrProc$clone($mod.p);',
     '']));
 end;
 
