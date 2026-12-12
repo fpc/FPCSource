@@ -87,6 +87,19 @@ Type
 
   function RefsEqual(const r1, r2: treference): boolean;
 
+  { Returns true if r1 and r2 are equal except for their offset }
+  function RefsAlmostEqual(const r1, r2: treference): boolean;
+
+  { Returns false if it is sure that the Size1 bytes at r1 and the Size2 bytes
+    at r2 do not overlap, provided that the registers used by the references
+    are not changed in between }
+  function RefsMightOverlap(const r1, r2: treference; const Size1, Size2: asizeint): boolean;
+
+  { Returns the register move or extension instruction which has the same effect
+    on the destination register as a load with the given postfix of a value
+    already being in a register, A_NONE if there is none }
+  function LoadPostfixToMoveOp(postfix: TOpPostfix): TAsmOp;
+
   function MatchOperand(const oper: TOper; const reg: TRegister): boolean; inline;
   function MatchOperand(const oper1: TOper; const oper2: TOper): boolean; inline;
   function MatchOperand(const oper: TOper; const a: TCGInt): boolean; inline;
@@ -175,10 +188,9 @@ Implementation
     end;
 
 
-  function RefsEqual(const r1, r2: treference): boolean;
+  function RefsAlmostEqual(const r1, r2: treference): boolean;
     begin
-      refsequal :=
-        (r1.offset = r2.offset) and
+      Result :=
         (r1.base = r2.base) and
         (r1.index = r2.index) and (r1.scalefactor = r2.scalefactor) and
         (r1.symbol=r2.symbol) and (r1.refaddr = r2.refaddr) and
@@ -191,6 +203,45 @@ Implementation
         (r1.shiftmode = r2.shiftmode) and
         (r1.volatility=[]) and
         (r2.volatility=[]);
+    end;
+
+
+  function RefsEqual(const r1, r2: treference): boolean;
+    begin
+      Result := (r1.offset = r2.offset) and RefsAlmostEqual(r1, r2);
+    end;
+
+
+  function RefsMightOverlap(const r1, r2: treference; const Size1, Size2: asizeint): boolean;
+    begin
+      Result := (r1.addressmode <> AM_OFFSET) or
+        not RefsAlmostEqual(r1, r2) or
+        ((r1.offset < r2.offset + Size2) and (r2.offset < r1.offset + Size1));
+    end;
+
+
+  function LoadPostfixToMoveOp(postfix: TOpPostfix): TAsmOp;
+    begin
+      case postfix of
+        PF_None:
+          Result := A_MOV;
+        PF_B:
+          Result := A_UXTB;
+        PF_SB:
+          Result := A_SXTB;
+        PF_H:
+          Result := A_UXTH;
+        PF_SH:
+          Result := A_SXTH;
+{$ifdef AARCH64}
+        PF_W:
+          Result := A_MOV;
+        PF_SW:
+          Result := A_SXTW;
+{$endif AARCH64}
+        else
+          Result := A_NONE;
+      end;
     end;
 
 
@@ -1451,7 +1502,6 @@ Implementation
           GetNextInstruction(p, hp1) and
           (hp1.typ = ait_instruction) and
           (taicpu(hp1).condition = C_None) and
-          (taicpu(hp1).oppostfix = taicpu(p).oppostfix) and
           (taicpu(hp1).ops>0) and (taicpu(hp1).oper[0]^.typ=top_reg) then
           begin
             { Saves constant dereferencing and makes it easier to change the size if necessary }
@@ -1520,24 +1570,7 @@ Implementation
                         end
                       else
 {$endif ARM}
-                        case taicpu(hp1).oppostfix of
-                          PF_B:
-                            NewOp := A_UXTB;
-                          PF_SB:
-                            NewOp := A_SXTB;
-                          PF_H:
-                            NewOp := A_UXTH;
-                          PF_SH:
-                            NewOp := A_SXTH;
-{$ifdef AARCH64}
-                          PF_SW:
-                            NewOp := A_SXTW;
-                          PF_W:
-                            NewOp := A_MOV;
-{$endif AARCH64}
-                        else
-                          InternalError(2021043001);
-                        end;
+                        NewOp := LoadPostfixToMoveOp(taicpu(hp1).oppostfix);
                     if (NewOp<>A_None) then
                       begin
                         DebugMsg(SPeepholeOptimization + 'Changed ldr' + oppostfix2str[taicpu(hp1).oppostfix] + ' to ' + gas_op2str[NewOp] + ' (store/load -> store/move)', hp1);
@@ -1552,6 +1585,7 @@ Implementation
                 end
               end
             else if (taicpu(hp1).opcode = A_STR) and
+              (taicpu(hp1).oppostfix = taicpu(p).oppostfix) and
               RefsEqual(taicpu(hp1).oper[1]^.ref^, Reference) then
               begin
                 { With:

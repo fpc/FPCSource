@@ -416,6 +416,12 @@ unit cpubase;
           R_MMREGISTER :
             begin
               case getsubreg(reg) of
+                { Bn }
+                R_SUBL:
+                  result:=OS_M8;
+                { Hn }
+                R_SUBW:
+                  result:=OS_M16;
                 R_SUBMMD:
                   result:=OS_F64;
                 R_SUBMMS:
