@@ -1077,7 +1077,7 @@ implementation
                  result:=operand_read;
              end;
            A_MOVK,
-           A_BFI:
+           A_BFI,A_BFXIL:
              begin
                if opnr=0 then
                  result:=operand_readwrite
@@ -1092,7 +1092,6 @@ implementation
            A_AND,
            A_ASR,
            A_ASRV,
-           A_BFXIL,
            A_BIC,
            A_CLZ,
            A_CSEL,

@@ -29,6 +29,12 @@ type
       5: (sl: array[0..1] of longint);
   end;
 
+  plistrec = ^tlistrec;
+  tlistrec = record
+    next: plistrec;
+    b, c: int64;
+  end;
+
 var
   gr: trec;
   gpr: tpackedrec;
@@ -403,8 +409,52 @@ function swap2(p: pint64; i: longint): int64;
     result:=p[i];
   end;
 
+{ the original value is still used after its register has been overwritten }
+procedure swap3(p: pint64; i: int64);
+  var
+    q: pint64;
+  begin
+    q:=p;
+    p:=p+i*3;
+    q^:=p^;
+    p^:=q[1];
+  end;
+
+procedure swap4(p: plistrec);
+  var
+    q: plistrec;
+  begin
+    q:=p;
+    p:=p^.next;
+    q^.b:=p^.b;
+    p^.c:=q^.c;
+  end;
+
+procedure swap5(a, b: int64);
+  var
+    c: int64;
+  begin
+    c:=a;
+    a:=a-b;
+    ga[0]:=a;
+    ga[1]:=c;
+    ga[2]:=a xor c;
+  end;
+
+procedure swap6(p: pint64);
+  var
+    x, y: int64;
+  begin
+    x:=p[0];
+    y:=x;
+    x:=x*x;
+    p[1]:=x;
+    p[2]:=y;
+  end;
+
 procedure testshifts;
   var
+    l1, l2: tlistrec;
     i: longint;
     r: trec;
     b: array[0..9] of int64;
@@ -430,6 +480,24 @@ procedure testshifts;
       b[i]:=i;
     check(swap2(@b[0],3)=15,91);
     check((b[3]=15) and (b[2]=2) and (b[4]=4) and (b[5]=5),92);
+    for i:=0 to 9 do
+      b[i]:=i+10;
+    swap3(@b[0],2);
+    check((b[0]=16) and (b[1]=11) and (b[6]=11) and (b[7]=17),94);
+    l1.next:=@l2;
+    l1.b:=1;
+    l1.c:=2;
+    l2.next:=nil;
+    l2.b:=3;
+    l2.c:=4;
+    swap4(@l1);
+    check((l1.next=@l2) and (l1.b=3) and (l1.c=2),95);
+    check((l2.next=nil) and (l2.b=3) and (l2.c=2),96);
+    swap5(100,7);
+    check((ga[0]=93) and (ga[1]=100) and (ga[2]=93 xor 100),97);
+    b[0]:=-5;
+    swap6(@b[0]);
+    check((b[0]=-5) and (b[1]=25) and (b[2]=-5) and (b[3]=13),98);
   end;
 
 begin

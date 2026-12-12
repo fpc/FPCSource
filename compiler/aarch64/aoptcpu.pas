@@ -68,6 +68,7 @@ Interface
         function OptPass2B(var p: tai): Boolean;
         function OptPass2LDRSTR(var p: tai): boolean;
         function OptPass2MOV(var p: tai): Boolean;
+        function RemoveMovBySwappingRegs(var p: tai): Boolean;
 
         function PostPeepholeOptAND(var p: tai): Boolean;
         function PostPeepholeOptCMP(var p: tai): boolean;
@@ -1488,12 +1489,181 @@ Implementation
     end;
 
 
+  {
+    optimize
+      mov   xA,xB
+      ...             (instructions not writing xA or xB, reads of xA)
+      op    xB,...    (xA still live)
+      ...             (code until xA and xB are both released)
+
+    into
+      ...             (reads of xA replaced by xB)
+      op    xA,...
+      ...             (xA and xB swapped)
+
+    Such moves remain if the register allocator assigned the same register to
+    the source of a copy and to a value calculated from it.
+  }
+  function TCpuAsmOptimizer.RemoveMovBySwappingRegs(var p: tai): Boolean;
+    const
+      MaxScan = 32;
+    var
+      RegA, RegB: TRegister;
+      hp, hp1, W: tai;
+      Count: longint;
+      LiveA, LiveB, WPassed: boolean;
+
+      { replaces RegA by RegB and after W also RegB by RegA, up to W, RegB
+        still contains the copied value }
+      procedure RenameReg(var reg: TRegister);
+        begin
+          if SuperRegistersEqual(reg, RegA) then
+            setsupreg(reg, getsupreg(RegB))
+          else if WPassed and SuperRegistersEqual(reg, RegB) then
+            setsupreg(reg, getsupreg(RegA));
+        end;
+
+      procedure RenameOperands(instr: taicpu);
+        var
+          j: longint;
+        begin
+          for j := 0 to instr.ops - 1 do
+            case instr.oper[j]^.typ of
+              top_reg:
+                RenameReg(instr.oper[j]^.reg);
+              top_ref:
+                begin
+                  RenameReg(instr.oper[j]^.ref^.base);
+                  RenameReg(instr.oper[j]^.ref^.index);
+                end;
+              else
+                ;
+            end;
+        end;
+
+    begin
+      Result := False;
+      if (taicpu(p).ops <> 2) or
+        (taicpu(p).condition <> C_None) or
+        (taicpu(p).oppostfix <> PF_None) or
+        (taicpu(p).oper[1]^.typ <> top_reg) then
+        Exit;
+      RegA := taicpu(p).oper[0]^.reg;
+      RegB := taicpu(p).oper[1]^.reg;
+      { the frame pointer, lr, sp and xzr cannot be swapped }
+      if (RegA = RegB) or
+        (getregtype(RegA) <> R_INTREGISTER) or
+        (getsubreg(RegA) <> R_SUBQ) or
+        (getsupreg(RegA) > RS_X28) or
+        (getsupreg(RegB) > RS_X28) then
+        Exit;
+
+      { first part: look for the instruction W writing RegB }
+      W := nil;
+      hp := tai(p.Next);
+      Count := 0;
+      while not Assigned(W) do
+        begin
+          if not Assigned(hp) then
+            Exit;
+          case hp.typ of
+            ait_regalloc:
+              if SuperRegistersEqual(tai_regalloc(hp).reg, RegA) or
+                SuperRegistersEqual(tai_regalloc(hp).reg, RegB) then
+                Exit;
+            ait_instruction:
+              begin
+                Inc(Count);
+                if (Count > MaxScan) or
+                  is_calljmp(taicpu(hp).opcode) or
+                  RegModifiedByInstruction(RegA, hp) then
+                  Exit;
+                if RegModifiedByInstruction(RegB, hp) then
+                  begin
+                    { RegB must be the destination and not be modified in
+                      another way, e.g. by movk or a pre-/post-indexed reference }
+                    if (taicpu(hp).oper[0]^.typ <> top_reg) or
+                      not SuperRegistersEqual(taicpu(hp).oper[0]^.reg, RegB) or
+                      (taicpu(hp).spilling_get_operation_type(0) <> operand_write) then
+                      Exit;
+                    W := hp;
+                  end;
+              end;
+            else
+              if not (hp.typ in SkipInstr) then
+                Exit;
+          end;
+          hp := tai(hp.Next);
+        end;
+
+      { second part: check that RegA and RegB are released before any
+        label, jump or call }
+      LiveA := True;
+      LiveB := True;
+      while LiveA or LiveB do
+        begin
+          if not Assigned(hp) then
+            Exit;
+          case hp.typ of
+            ait_regalloc:
+              if tai_regalloc(hp).ratype in [ra_alloc, ra_dealloc] then
+                begin
+                  if SuperRegistersEqual(tai_regalloc(hp).reg, RegA) then
+                    LiveA := tai_regalloc(hp).ratype = ra_alloc
+                  else if SuperRegistersEqual(tai_regalloc(hp).reg, RegB) then
+                    LiveB := tai_regalloc(hp).ratype = ra_alloc;
+                end;
+            ait_instruction:
+              begin
+                Inc(Count);
+                if (Count > MaxScan) or
+                  is_calljmp(taicpu(hp).opcode) then
+                  Exit;
+              end;
+            else
+              if not (hp.typ in SkipInstr) then
+                Exit;
+          end;
+          hp := tai(hp.Next);
+        end;
+
+      { everything is fine, do the transformation; hp is the first tai after
+        the range in which RegA and RegB are swapped }
+      DebugMsg(SPeepholeOptimization + 'Removed mov by swapping registers (MovOp2Op)', p);
+      Result := True;
+      hp1 := tai(p.Next);
+      RemoveCurrentP(p);
+      WPassed := False;
+      while hp1 <> hp do
+        begin
+          case hp1.typ of
+            ait_instruction:
+              begin
+                RenameOperands(taicpu(hp1));
+                if hp1 = W then
+                  begin
+                    setsupreg(taicpu(W).oper[0]^.reg, getsupreg(RegA));
+                    WPassed := True;
+                  end;
+              end;
+            ait_regalloc:
+              RenameReg(tai_regalloc(hp1).reg);
+            else
+              ;
+          end;
+          hp1 := tai(hp1.Next);
+        end;
+    end;
+
+
   function TCpuAsmOptimizer.OptPass2MOV(var p: tai): Boolean;
     var
       hp1: tai;
       X: Integer;
     begin
-      Result := False;
+      Result := RemoveMovBySwappingRegs(p);
+      if Result then
+        Exit;
 
       { Merge MOV and CSEL instructions left behind by OptPass2B - that is,
         change:
