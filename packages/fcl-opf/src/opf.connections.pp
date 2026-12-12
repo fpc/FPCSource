@@ -61,6 +61,10 @@ Type
     Procedure Assign(Source: TPersistent); override;
     // Applies these settings (host, database, user, ...) to the given connection
     Procedure ConfigConnection(aConn : TSQLConnection); virtual;
+    // Raises EOPF when ConnectionType is empty or not a registered sqldb connection type
+    Procedure CheckConnectionType;
+    // Creates a closed connection with these settings and a transaction, owned by aOwner
+    Function CreateConnection(aOwner : TComponent) : TSQLConnection; virtual;
   Published
     // Always use this connection instance
     Property SingleConnection : TSQLConnection Read FConnection Write SetConnection;
@@ -86,6 +90,18 @@ Type
     Property Params : TStrings Read FParams Write SetParams;
     // Port DB is listening on
     Property Port : Word Read FPort Write FPort;
+  end;
+
+  {$INTERFACES CORBA}
+
+  { IOPConnectionPool }
+
+  IOPConnectionPool = interface
+    ['{6B0E3C55-2F4D-4C1A-9E07-8D3A51F2B6C4}']
+    // Returns an open connection for aDef, from the pool or new
+    function Acquire(aDef: TSQLDBConnectionDef): TSQLConnection;
+    // Gives aConnection back; a broken connection is removed from the pool
+    procedure Release(aConnection: TSQLConnection; aBroken: Boolean);
   end;
 
   TSQLDBConnectionList = Class;
@@ -139,14 +155,47 @@ implementation
 uses Opf.Json, Opf.Consts,
 {$IFDEF FPC_DOTTEDUNITS}
   {$IFDEF UNIX}UnixApi.Base,{$ENDIF}
-  System.IniFiles;
+  System.IniFiles, FpJson.Data;
 {$ELSE}
   {$IFDEF UNIX}baseunix,{$ENDIF}
-  inifiles;
+  inifiles, fpjson;
 {$ENDIF}
 
 const
   ParamsSectionSuffix = '.Params';
+  SingleConnectionName = 'SingleConnection';
+
+// aJSON without the SingleConnection member of the definitions; aJSON itself when it is not an array
+function StripSingleConnection(const aJSON: UTF8String): UTF8String;
+
+var
+  lData: TJSONData;
+  lArr: TJSONArray;
+  I, lIdx: Integer;
+
+begin
+  Result:=aJSON;
+  try
+    lData:=GetJSON(aJSON);
+  except
+    Exit;
+  end;
+  try
+    if not (lData is TJSONArray) then
+      Exit;
+    lArr:=TJSONArray(lData);
+    for I:=0 to lArr.Count-1 do
+      if lArr.Items[I] is TJSONObject then
+        begin
+        lIdx:=TJSONObject(lArr.Items[I]).IndexOfName(SingleConnectionName,True);
+        if lIdx>=0 then
+          TJSONObject(lArr.Items[I]).Delete(lIdx);
+        end;
+    Result:=lData.FormatJSON;
+  finally
+    lData.Free;
+  end;
+end;
 
 { TConnectionFreeNotifier }
 
@@ -261,6 +310,31 @@ begin
     TSQLConnector(aConn).ConnectorType:=Self.ConnectionType;
 end;
 
+
+procedure TSQLDBConnectionDef.CheckConnectionType;
+
+begin
+  if ConnectionType='' then
+    raise EOPF.CreateFmt(SErrNoConnectionType, [Name]);
+  if GetConnectionDef(ConnectionType)=Nil then
+    raise EOPF.CreateFmt(SErrUnknownConnectionType, [Name, ConnectionType]);
+end;
+
+
+function TSQLDBConnectionDef.CreateConnection(aOwner: TComponent): TSQLConnection;
+
+begin
+  CheckConnectionType;
+  Result:=TSQLConnector.Create(aOwner);
+  try
+    ConfigConnection(Result);
+    Result.Transaction:=TSQLTransaction.Create(Result);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
 { TSQLDBConnectionList }
 
 function TSQLDBConnectionList.GetConn(aIndex : integer): TSQLDBConnectionDef;
@@ -363,7 +437,7 @@ begin
   // published properties (e.g. TOPConnection.IsDefault)
   Result:=TSQLDBConnectionListClass(ClassType).Create(ItemClass);
   try
-    OPSerializer.Deserialize(OPSerializer.Serialize(Self), Result);
+    OPSerializer.Deserialize(StripSingleConnection(OPSerializer.Serialize(Self)), Result);
     for I:=0 to Result.Count-1 do
       Result.GetConn(I).Password:=PasswordCipher.Encrypt(Result.GetConn(I).Password);
   except
@@ -584,7 +658,7 @@ procedure TSQLDBConnectionList.WriteJSON(const aStream: TStream);
 var
   S: UTF8String;
 begin
-  S := OPSerializer.Serialize(Self);
+  S := StripSingleConnection(OPSerializer.Serialize(Self));
   if Length(S) > 0 then
     aStream.WriteBuffer(S[1], Length(S));
 end;
@@ -634,7 +708,7 @@ begin
   SetLength(S, Remaining);
   if Remaining > 0 then
     aStream.ReadBuffer(S[1], Remaining);
-  OPSerializer.Deserialize(S, Self);
+  OPSerializer.Deserialize(StripSingleConnection(S), Self);
   DecryptPasswords;
 end;
 

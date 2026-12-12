@@ -69,6 +69,12 @@ Resourcestring
   SErrNoDefaultConnection = 'No default connection configured';
   SErrNoPersisterForClass = 'No persister registered for class "%s"';
   SErrDefaultConnectionNil = 'Default connection has no SingleConnection assigned';
+  SErrNoConnectionType = 'Connection definition "%s" has no connection type';
+  SErrUnknownConnectionType = 'Connection definition "%s" has an unknown connection type "%s"';
+  SErrConnectionOpenFailed = 'Cannot open the connection of definition "%s": %s';
+  SErrUnknownConnectionDef = 'No connection definition named "%s"';
+  SWarnConnectionReleaseFailed = 'Giving a connection back to the pool failed: %s';
+  SErrPoolMemoryDatabase ='Connection definition "%s" is an in-memory SQLite database, which cannot be pooled';
   SErrUnsupportedPersistenceState = 'Unsupported persistence state for Save: %d';
   SErrLoadNotFound = 'No record found for class "%s" with the given primary key';
   SErrLoadNoKeyFields = 'Load requires at least one key field (foInKey) for class "%s"';

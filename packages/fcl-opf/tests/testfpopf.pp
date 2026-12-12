@@ -22,7 +22,7 @@ uses
 {$ELSE}
   consoletestrunner,
 {$ENDIF}
-  utc.opf.manager, utc.opf.fields, utc.opf.connections, utc.opf.registry,
+  utc.opf.manager, utc.opf.fields, utc.opf.connections, utc.opf.connectionpool, utc.opf.registry,
   utc.opf.sql, utc.opf.ddl, utc.opf.task,
   utc.opf.json,
   utc.opf.mapping.json,

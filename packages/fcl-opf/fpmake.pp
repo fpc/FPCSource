@@ -345,6 +345,15 @@ begin
       AddUnit('opf.m2m');
       end;
 
+    T:=P.Targets.AddUnit('opf.connectionpool.pp');
+    with T.Dependencies do
+      begin
+      AddUnit('opf.types');
+      AddUnit('opf.connections');
+      AddUnit('opf.consts');
+      AddUnit('opf.transaction');
+      end;
+
     T:=P.Targets.AddUnit('opf.linq.pp');
     with T.Dependencies do
       begin
