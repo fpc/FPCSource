@@ -299,6 +299,7 @@ var
   SL: TStringList;
   an: TPDFAnnot;
   Y: TPDFFloat;
+  i: integer;
 begin
   P := D.Pages[APage];
 
@@ -444,6 +445,31 @@ begin
     an.Field.Style.TextColor := clBlue;
     P.DrawComboBoxField(an, 60, Y + 1.5, 50, 7, 'combo3');
     Y := Y + 11;
+
+    { Radio buttons: the options are the export values, the labels are page text }
+    P.SetFont(FtBold, 11);
+    P.WriteText(15, Y, 'Radio buttons');
+    P.SetFont(FtTitle, 10);
+    Y := Y + 10;
+
+    P.WriteText(15, Y, 'Horizontal');
+    an := P.Annots.AddAnnot;
+    an.Field.Options := SL;
+    an.Field.Value := 'Option 2';
+    P.DrawRadioField(an, 60, Y + 1, 5, 5, 'radio1', 40, 0);
+    for i := 0 to SL.Count - 1 do
+      P.WriteText(67 + i * 40, Y, SL[i]);
+    Y := Y + 11;
+
+    P.WriteText(15, Y, 'Vertical, read only');
+    an := P.Annots.AddAnnot;
+    an.Field.Options := SL;
+    an.Field.Value := 'Option 1';
+    an.Field.ReadOnly := True;
+    P.DrawRadioField(an, 60, Y + 1, 5, 5, 'radio2', 0, 7);
+    for i := 0 to SL.Count - 1 do
+      P.WriteText(67, Y + i * 7, SL[i]);
+    Y := Y + 7 * SL.Count + 4;
   finally
     SL.Free;
   end;

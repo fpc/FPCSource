@@ -974,6 +974,11 @@ type
     { Uses Field.Options, Value, Editable, Alignment, ReadOnly, Required, SetFont, Style.TextColor. }
     Procedure DrawComboBoxField(const AAnnot: TPDFAnnot; const APosX, APosY, AWidth, AHeight: TPDFFloat;
       const AName: String);
+    { Radio group: one button per Field.Options string (its export value), Field.Value
+      is the selected one. The first button is at APosX/APosY, the next ones follow at
+      ADeltaX/ADeltaY steps. Labels are not drawn. Uses ReadOnly and Required too. }
+    Procedure DrawRadioField(const AAnnot: TPDFAnnot; const APosX, APosY, AWidth, AHeight: TPDFFloat;
+      const AName: String; const ADeltaX, ADeltaY: TPDFFloat);
     { This returns the paper height, converted to whatever UnitOfMeasure is set too }
     function GetPaperHeight: TPDFFloat;
     Function HasImages : Boolean;
@@ -1293,6 +1298,7 @@ type
     FDAItalic: Boolean;
     FDASize: TPDFFloat;           // 0 = the viewer picks the size
     FDAColor: TARGBColor;
+    FRadioIndex: Integer;         // radio groups: selected option, -1 = none, resolved when drawn
     FStyle: TPDFAcroFieldStyle;
     FObjNum: Integer;             // filled in when written
     procedure SetOptions(AValue: TStrings);
@@ -1309,13 +1315,13 @@ type
       const ABold: Boolean = False; const AItalic: Boolean = False);
     { Field name (/T), given to Draw*Field. Must be unique in the document. }
     property Name: String read FName;
-    // Initial value, text and combo box fields.
+    // Initial value of text and combo box fields; selected option of a radio group.
     property Value: String read FValue write FValue;
     { "On" state name of check boxes. Not used yet: 'Yes' is always written. }
     property ExportValue: String read FExportValue write FExportValue;
     // Initial state of check boxes.
     property Checked: Boolean read FChecked write FChecked;
-    // Combo box items, copied on assignment.
+    // Combo box items or radio group export values, copied on assignment.
     property Options: TStrings read FOptions write SetOptions;
     // 0 = unlimited. Text fields only.
     property MaxLen: Integer read FMaxLen write FMaxLen;
@@ -1350,6 +1356,7 @@ type
     FDestMode: TPDFGoToDestMode;
     FKind: TPDFAnnotKind;
     FField: TPDFAcroField;        // created on first use
+    FRadioDX, FRadioDY: TPDFFloat; // radio groups: offset between buttons
     function GetField: TPDFAcroField;
   public
     constructor Create(const ADocument: TPDFDocument); override; overload;
@@ -1670,6 +1677,8 @@ type
     function EnsureAcroFormFont(const AFamily: TPDFAcroFontFamily; const ABold, AItalic: Boolean): String; virtual;
     { Writes the widget of a form-field annotation and adds it to /AcroForm /Fields. }
     function CreateFormFieldEntry(const APageNum, AnnotNum: integer): integer; virtual;
+    { Writes a radio group (parent field + one widget per option); returns the first widget. }
+    function CreateRadioFieldEntry(const APageNum, AnnotNum: integer): integer; virtual;
     function CreateCIDToGIDMap(const AFontNum: integer): integer; virtual;
     procedure CreatePageStream(APage : TPDFPage; PageNum: integer);
     // The resource dictionary of the first page, or nil when there is none.
@@ -1892,6 +1901,8 @@ resourcestring
   rsErrAnnotNotOnPage = 'The annotation does not belong to this page.';
   rsErrAnnotAlreadyDrawn = 'The annotation has already been drawn.';
   rsErrFieldNameRequired = 'A form field needs a name.';
+  rsErrRadioNoOptions = 'A radio group needs at least one option.';
+  rsErrRadioValueNotInOptions = 'The radio group value is not one of its options.';
   rsErrShortImageData = 'Image data too short: %d bytes needed, %d given.';
 
 { Includes font metrics constant arrays for the standard PDF fonts. They are
@@ -3069,6 +3080,7 @@ begin
   inherited Create;
   FStyle := TPDFAcroFieldStyle.Create;
   FOptions := TStringList.Create;
+  FRadioIndex := -1;
   FExportValue := 'Yes';
   FFontIndex := -1;
   FFontSize := -1;
@@ -4040,9 +4052,11 @@ end;
 
 { Common part of Draw*Field: all checks are done before the annotation is modified. }
 procedure DrawAcroField(APage: TPDFPage; AAnnot: TPDFAnnot; const AKind: TPDFAnnotKind;
-  const APosX, APosY, AWidth, AHeight: TPDFFloat; const AName: String);
+  const APosX, APosY, AWidth, AHeight: TPDFFloat; const AName: String;
+  const ADeltaX: TPDFFloat = 0; const ADeltaY: TPDFFloat = 0);
 var
-  p1, p2: TPDFCoord;
+  p1, p2, p3: TPDFCoord;
+  lRadioIdx, i: Integer;
 begin
   if APage.Annots.IndexOf(AAnnot) < 0 then
     raise EPDF.Create(rsErrAnnotNotOnPage);
@@ -4050,10 +4064,29 @@ begin
     raise EPDF.Create(rsErrAnnotAlreadyDrawn);
   if AName = '' then
     raise EPDF.Create(rsErrFieldNameRequired);
+  lRadioIdx := -1;
+  if AKind = akWidgetRadio then
+  begin
+    if AAnnot.Field.Options.Count = 0 then
+      raise EPDF.Create(rsErrRadioNoOptions);
+    if AAnnot.Field.Value <> '' then
+    begin
+      for i := 0 to AAnnot.Field.Options.Count - 1 do
+        if AAnnot.Field.Options[i] = AAnnot.Field.Value then
+        begin
+          lRadioIdx := i;
+          Break;
+        end;
+      if lRadioIdx < 0 then
+        raise EPDF.Create(rsErrRadioValueNotInOptions);
+    end;
+  end;
   if AKind in [akWidgetText, akWidgetCombo] then
     ResolveAcroFieldFont(APage, AAnnot.Field);
   p1 := APage.Matrix.Transform(APosX, APosY);
   APage.DoUnitConversion(p1);
+  p3 := APage.Matrix.Transform(APosX + ADeltaX, APosY + ADeltaY);
+  APage.DoUnitConversion(p3);
   p2.X := AWidth;
   p2.Y := AHeight;
   APage.DoUnitConversion(p2);
@@ -4061,6 +4094,9 @@ begin
   AAnnot.FBottom := p1.Y;
   AAnnot.FWidth := p2.X;
   AAnnot.FHeight := p2.Y;
+  AAnnot.FRadioDX := p3.X - p1.X;
+  AAnnot.FRadioDY := p3.Y - p1.Y;
+  AAnnot.Field.FRadioIndex := lRadioIdx;
   AAnnot.Field.FName := AName;
   AAnnot.FKind := AKind;
 end;
@@ -4081,6 +4117,12 @@ Procedure TPDFPage.DrawComboBoxField(const AAnnot: TPDFAnnot; const APosX, APosY
   const AName: String);
 begin
   DrawAcroField(Self, AAnnot, akWidgetCombo, APosX, APosY, AWidth, AHeight, AName);
+end;
+
+Procedure TPDFPage.DrawRadioField(const AAnnot: TPDFAnnot; const APosX, APosY, AWidth, AHeight: TPDFFloat;
+  const AName: String; const ADeltaX, ADeltaY: TPDFFloat);
+begin
+  DrawAcroField(Self, AAnnot, akWidgetRadio, APosX, APosY, AWidth, AHeight, AName, ADeltaX, ADeltaY);
 end;
 function TPDFPage.GetPaperHeight: TPDFFloat;
 begin
@@ -7503,6 +7545,11 @@ var
   i, flags: integer;
 begin
   an := Pages[APageNum].Annots[AnnotNum];
+  if an.FKind = akWidgetRadio then
+  begin
+    Result := CreateRadioFieldEntry(APageNum, AnnotNum);
+    Exit;
+  end;
   lField := an.Field;
   EnsureAcroForm;
   // before the field's own xref: its number is taken right after
@@ -7553,12 +7600,9 @@ begin
         // Multiline flag
         if lField.Multiline then flags := flags or (1 shl 12);
       end;
-    akWidgetCheckBox, akWidgetRadio:
+    akWidgetCheckBox:
       begin
         lDict.AddName('FT', 'Btn');
-        // Radio flag
-        if an.FKind = akWidgetRadio then
-          flags := flags or (1 shl 15);
         if lField.Checked then
         begin
           lDict.AddName('V', 'Yes');
@@ -7601,6 +7645,82 @@ begin
   lAcroFormDict := GlobalXRefs[FAcroFormXRef].Dict;
   lFieldsArr := lAcroFormDict.ValueByName('Fields') as TPDFArray;
   lFieldsArr.AddItem(CreateReference(Result));
+end;
+
+function TPDFDocument.CreateRadioFieldEntry(const APageNum, AnnotNum: integer): integer;
+var
+  an: TPDFAnnot;
+  lField: TPDFAcroField;
+  lParent, lKid, lMK, lBS: TPDFDictionary;
+  lKids, lOpt, lRect, lBC, lBG: TPDFArray;
+  lParentNum, i, flags: integer;
+  s: string;
+begin
+  an := Pages[APageNum].Annots[AnnotNum];
+  lField := an.Field;
+  EnsureAcroForm;
+
+  // parent field: the on state of each button is its index in /Opt
+  lParent := CreateGlobalXRef.Dict;
+  lParentNum := GlobalXRefCount - 1;
+  lField.FObjNum := lParentNum;
+  flags := (1 shl 14) or (1 shl 15);   // NoToggleToOff, Radio
+  if lField.ReadOnly then flags := flags or 1;
+  if lField.Required then flags := flags or 2;
+  lParent.AddName('FT', 'Btn');
+  lParent.AddString('T', lField.Name);
+  lParent.AddInteger('Ff', flags);
+  if lField.FRadioIndex >= 0 then
+    lParent.AddName('V', IntToStr(lField.FRadioIndex))
+  else
+    lParent.AddName('V', 'Off');
+  lOpt := CreateArray;
+  lParent.AddElement('Opt', lOpt);
+  for i := 0 to lField.Options.Count - 1 do
+    lOpt.AddItem(CreateString(lField.Options[i]));
+  lKids := CreateArray;
+  lParent.AddElement('Kids', lKids);
+
+  // one widget per option, with consecutive object numbers
+  for i := 0 to lField.Options.Count - 1 do
+  begin
+    lKid := CreateGlobalXRef.Dict;
+    if i = 0 then
+      Result := GlobalXRefCount - 1;
+    lKids.AddItem(CreateReference(GlobalXRefCount - 1));
+    lKid.AddName('Type', 'Annot');
+    lKid.AddName('Subtype', 'Widget');
+    lKid.AddInteger('F', 4);
+    lKid.AddReference('Parent', lParentNum);
+    lRect := CreateArray;
+    lKid.AddElement('Rect', lRect);
+    s := lRect.FloatStr(an.FLeft + i * an.FRadioDX);
+    s := s + ' ' + lRect.FloatStr(an.FBottom + i * an.FRadioDY);
+    s := s + ' ' + lRect.FloatStr(an.FLeft + i * an.FRadioDX + an.FWidth);
+    s := s + ' ' + lRect.FloatStr(an.FBottom + i * an.FRadioDY + an.FHeight);
+    lRect.AddFreeFormArrayValues(s);
+    if i = lField.FRadioIndex then
+      lKid.AddName('AS', IntToStr(i))
+    else
+      lKid.AddName('AS', 'Off');
+    // no /AP: the viewer draws the circle (black border, white background) and the dot
+    lMK := CreateDictionary;
+    lKid.AddElement('MK', lMK);
+    lBC := CreateArray;
+    lMK.AddElement('BC', lBC);
+    lBC.AddFreeFormArrayValues('0 0 0');
+    lBG := CreateArray;
+    lMK.AddElement('BG', lBG);
+    lBG.AddFreeFormArrayValues('1 1 1');
+    lMK.AddString('CA', 'l');
+    lBS := CreateDictionary;
+    lKid.AddElement('BS', lBS);
+    lBS.AddInteger('W', 1);
+    lBS.AddName('S', 'S');
+  end;
+
+  // add to /AcroForm /Fields
+  (GlobalXRefs[FAcroFormXRef].Dict.ValueByName('Fields') as TPDFArray).AddItem(CreateReference(lParentNum));
 end;
 
 function TPDFDocument.CreateCIDToGIDMap(const AFontNum: integer): integer;
@@ -7983,7 +8103,7 @@ end;
 
 procedure TPDFDocument.CreateAnnotEntries(const APageNum: integer; const APageDict: TPDFDictionary);
 var
-  i: integer;
+  i, k: integer;
   refnum: integer;
   ar: TPDFArray;
 begin
@@ -7997,6 +8117,10 @@ begin
       Continue;   // created with AddAnnot but never drawn
     refnum := CreateAnnotEntry(APageNum, i);
     ar.AddItem(CreateReference(refnum));
+    // a radio group has one widget per option, with consecutive object numbers
+    if Pages[APageNum].Annots[i].FKind = akWidgetRadio then
+      for k := 1 to Pages[APageNum].Annots[i].Field.Options.Count - 1 do
+        ar.AddItem(CreateReference(refnum + k));
   end;
 end;
 
