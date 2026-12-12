@@ -535,6 +535,7 @@ type
     Procedure TestArray_Concat_Append_Var;
     Procedure TestArray_Copy;
     Procedure TestArray_InsertDelete;
+    Procedure TestArray_InsertDelete_VarParam;
     Procedure TestArray_Add_Append;
     Procedure TestArray_DynArrayConstObjFPC;
     Procedure TestArray_DynArrayConstDelphi;
@@ -777,6 +778,7 @@ type
     Procedure TestClassInterface_COM_ArrayOfIntf_FunctionExit;
     Procedure TestClassInterface_COM_ArrayOfIntf_Property;
     Procedure TestClassInterface_COM_ArrayOfIntf_BIFuncs;
+    Procedure TestClassInterface_COM_ArrayOfIntf_BIFuncsVarParam;
     Procedure TestClassInterface_COM_ArrayOfIntf_ForIn;
     Procedure TestClassInterface_COM_StaticArrayOfIntfFail;
     Procedure TestClassInterface_COM_RecordIntfFail;
@@ -13085,8 +13087,8 @@ begin
     LinesToStr([ // $mod.$main
     '$mod.ArrInt = rtl.arrayInsert(1, $mod.ArrInt, 2);',
     '$mod.ArrInt = rtl.arrayInsert($mod.ArrInt[3], $mod.ArrInt, 4);',
-    '$mod.ArrRec = rtl.arrayInsert($mod.ArrRec[5], $mod.ArrRec, 6);',
-    '$mod.ArrSet = rtl.arrayInsert($mod.ArrSet[7], $mod.ArrSet, 7);',
+    '$mod.ArrRec = rtl.arrayInsert($mod.TRec.$clone($mod.ArrRec[5]), $mod.ArrRec, 6);',
+    '$mod.ArrSet = rtl.arrayInsert(rtl.refSet($mod.ArrSet[7]), $mod.ArrSet, 7);',
     '$mod.ArrJSValue = rtl.arrayInsert($mod.ArrJSValue[8], $mod.ArrJSValue, 9);',
     '$mod.ArrJSValue = rtl.arrayInsert(10, $mod.ArrJSValue, 11);',
     '$mod.ArrArrInt = rtl.arrayInsert([23], $mod.ArrArrInt, 22);',
@@ -13094,6 +13096,71 @@ begin
     '$mod.ArrRec.splice(14, 15);',
     '$mod.ArrSet.splice(17, 18);',
     '$mod.ArrJSValue.splice(19, 10);',
+    '']));
+end;
+
+procedure TTestModule.TestArray_InsertDelete_VarParam;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  integer = longint;',
+  '  TFlag = (big,small);',
+  '  TFlags = set of TFlag;',
+  '  TRec = record',
+  '    i: integer;',
+  '  end;',
+  '  TStatArr = array[1..2] of integer;',
+  '  TArrInt = array of integer;',
+  '  TArrRec = array of TRec;',
+  '  TArrSet = array of TFlags;',
+  '  TArrStat = array of TStatArr;',
+  'procedure Run(var ArrInt: TArrInt; var ArrRec: TArrRec; var ArrSet: TArrSet;',
+  '  var ArrStat: TArrStat);',
+  'var',
+  '  r: TRec;',
+  '  s: TFlags;',
+  '  sa: TStatArr;',
+  'begin',
+  '  Insert(1,ArrInt,2);',
+  '  Insert(r,ArrRec,3);',
+  '  Insert(s,ArrSet,4);',
+  '  Insert(sa,ArrStat,5);',
+  '  Delete(ArrInt,6,7);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_InsertDelete_VarParam',
+    LinesToStr([ // statements
+    'this.TFlag = {',
+    '  "0": "big",',
+    '  big: 0,',
+    '  "1": "small",',
+    '  small: 1',
+    '};',
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.i = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.i === b.i;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.i = s.i;',
+    '    return this;',
+    '  };',
+    '});',
+    'this.Run = function (ArrInt, ArrRec, ArrSet, ArrStat) {',
+    '  var r = $mod.TRec.$new();',
+    '  var s = {};',
+    '  var sa = rtl.arraySetLength(null, 0, 2);',
+    '  ArrInt.set(rtl.arrayInsert(1, ArrInt.get(), 2));',
+    '  ArrRec.set(rtl.arrayInsert($mod.TRec.$clone(r), ArrRec.get(), 3));',
+    '  ArrSet.set(rtl.arrayInsert(rtl.refSet(s), ArrSet.get(), 4));',
+    '  ArrStat.set(rtl.arrayInsert(sa.slice(0), ArrStat.get(), 5));',
+    '  ArrInt.get().splice(6, 7);',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
     '']));
 end;
 
@@ -25019,6 +25086,40 @@ begin
     '  } finally {',
     '    rtl._Release(a);',
     '  };',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClassInterface_COM_ArrayOfIntf_BIFuncsVarParam;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces com}',
+  'type',
+  '  IUnknown = interface end;',
+  '  IBird = interface(IUnknown)',
+  '  end;',
+  '  TBirdArray = array of IBird;',
+  'procedure Run(var a: TBirdArray);',
+  'var',
+  '  i: IBird;',
+  'begin',
+  '  insert(i,a,1);',
+  '  delete(a,2,3);', // array,index,count
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_COM_ArrayOfIntf_BIFuncsVarParam',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{B92D5841-758A-322B-B800-000000000000}", [], null);',
+    'rtl.createInterface(this, "IBird", "{4B0D080B-C0F6-396E-AE88-000B87785074}", [], this.IUnknown);',
+    'this.Run = function (a) {',
+    '  var i = null;',
+    '  a.set(rtl.arrayInsert(i, a.get(), 1, "R"));',
+    '  a.set(rtl.arrayDeleteR(a.get(), 2, 3));',
     '};',
     '']),
     LinesToStr([ // $mod.$main

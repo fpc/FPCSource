@@ -15389,57 +15389,51 @@ function TPasToJSConverter.ConvertBuiltIn_InsertArray(El: TParamsExpr;
 // procedure insert(item,var AnArray,const position)
 // ->  AnArray=rtl.arrayInsert(item,AnArray,position);
 //   for array of COM interface: rtl.arrayInsert(item,AnArray,position,"R");
+//   if AnArray is a var parameter: AnArray.set(rtl.arrayInsert(item,AnArray.get(),position));
 var
   Call: TJSCallExpression;
-  AssignSt: TJSSimpleAssignStatement;
+  AssignContext: TAssignContext;
   aResolver: TPas2JSResolver;
-  Param: TPasExpr;
+  Param, ArrParam: TPasExpr;
   ParamJS: TJSElement;
   ParamResolved: TPasResolverResult;
-  ItemType: TPasType;
-  C: TClass;
   aManaged: Boolean;
 begin
   Result:=nil;
   aResolver:=AContext.Resolver;
-  AssignSt:=nil;
+  ArrParam:=El.Params[1];
+  AssignContext:=TAssignContext.Create(El,nil,AContext);
   try
-    // AnArray=
-    AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,El));
-    AssignSt.LHS:=ConvertExpression(El.Params[1],AContext);
+    aResolver.ComputeElement(ArrParam,AssignContext.LeftResolved,[rcNoImplicitProc]);
+    AssignContext.RightResolved:=AssignContext.LeftResolved;
+
+    // create right side: rtl.arrayInsert()
     Call:=CreateCallExpression(El);
-    AssignSt.Expr:=Call;
-    // rtl.arrayInsert
+    AssignContext.RightSide:=Call;
     Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnArray_Insert)]);
     // param: item
     Param:=El.Params[0];
-    ParamJS:=ConvertExpression(Param,AContext);
-
     aManaged:=false;
     aResolver.ComputeElement(Param,ParamResolved,[]);
     if (ParamResolved.BaseType=btContext) then
-      begin
-      ItemType:=ParamResolved.LoTypeEl;
-      aManaged:=aResolver.IsManagedJSType(ItemType);
-      C:=ItemType.ClassType;
-      if C=TPasRecordType then
-        begin
-        // todo: clone
-        end
-      end;
-
-     Call.AddArg(ParamJS);
+      aManaged:=aResolver.IsManagedJSType(ParamResolved.LoTypeEl);
+    ParamJS:=ConvertExpression(Param,AContext);
+    // copy value types: record, static array, set
+    ParamJS:=CreateArrayEl(Param,ParamJS,AContext);
+    Call.AddArg(ParamJS);
     // param: AnArray
-    Call.AddArg(ConvertExpression(El.Params[1],AContext));
+    Call.AddArg(ConvertExpression(ArrParam,AContext));
     // param: position
     Call.AddArg(ConvertExpression(El.Params[2],AContext));
     // optional param: type
     if aManaged then
       Call.AddArg(CreateLiteralJSString(El,TJSString(GetBIName(pbivnIntfRefCnt))));
-    Result:=AssignSt;
+
+    // create left side:  AnArray =
+    Result:=CreateAssignStatement(ArrParam,AssignContext);
   finally
-    if Result=nil then
-      AssignSt.Free;
+    AssignContext.RightSide.Free;
+    AssignContext.Free;
   end;
 end;
 
@@ -15452,7 +15446,7 @@ var
   Param: TPasExpr;
   aResolver: TPas2JSResolver;
   ParamResolved: TPasResolverResult;
-  AssignSt: TJSSimpleAssignStatement;
+  AssignContext: TAssignContext;
 begin
   Result:=nil;
   aResolver:=AContext.Resolver;
@@ -15461,14 +15455,13 @@ begin
   if aResolver.IsManagedJSType(ParamResolved.LoTypeEl) then
     begin
     // for array of COM interface: array=rtl.arrayDeleteR(array,index,count);
-    AssignSt:=nil;
+    AssignContext:=TAssignContext.Create(El,nil,AContext);
     try
-      // AnArray=
-      AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,El));
-      AssignSt.LHS:=ConvertExpression(Param,AContext);
+      aResolver.ComputeElement(Param,AssignContext.LeftResolved,[rcNoImplicitProc]);
+      AssignContext.RightResolved:=AssignContext.LeftResolved;
+      // create right side: rtl.arrayDeleteR()
       Call:=CreateCallExpression(El);
-      AssignSt.Expr:=Call;
-      // rtl.arrayInsert
+      AssignContext.RightSide:=Call;
       Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnArray_DeleteR)]);
       // param: AnArray
       Call.AddArg(ConvertExpression(Param,AContext));
@@ -15476,10 +15469,11 @@ begin
       Call.AddArg(ConvertExpression(El.Params[1],AContext));
       // param: count
       Call.AddArg(ConvertExpression(El.Params[2],AContext));
-      Result:=AssignSt;
+      // create left side:  AnArray =
+      Result:=CreateAssignStatement(Param,AssignContext);
     finally
-      if Result=nil then
-        AssignSt.Free;
+      AssignContext.RightSide.Free;
+      AssignContext.Free;
     end;
     end
   else
