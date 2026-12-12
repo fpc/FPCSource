@@ -1779,6 +1779,7 @@ unit cgcpu;
         ai: taicpu;
         l: TAsmLabel;
       begin
+        rf:=NR_NO;
         if (FPUARM_HAS_VFP_EXTENSION in fpu_capabilities[current_settings.fputype]) and
           needs_check_for_fpu_exceptions and
           (force or current_procinfo.FPUExceptionCheckNeeded) then
