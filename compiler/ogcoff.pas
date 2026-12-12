@@ -3449,13 +3449,23 @@ const pemagic : array[0..3] of byte = (
         datapos_offset:=sizeof(go32v2stub);
         CExeSection:=TExeSection;
         CObjData:=TDJCoffObjData;
+        { like ld of DJGPP, see MemPos_Header }
+        SectionMemAlign:=SectionDataAlign;
       end;
 
 
     procedure TDJCoffexeoutput.MemPos_Header;
       begin
-        { Headers are not loaded, first 4K page is reserved }
-        CurrMemPos:=$1000;
+        { Headers are not loaded, first 4K page is reserved. Starting at $1000
+          would be sufficient (according to the DJGPP documentation), but like
+          ld of DJGPP, start after the size of the headers (without the stub):
+          together with SectionMemAlign=SectionDataAlign, the memory address
+          of each section is then its position in the file plus $1000, which
+          UPX depends on.
+          Unlike in tcoffexeoutput.MemPos_Header, count all section headers,
+          as DataPos_Header does. }
+        CurrMemPos:=$1000+totalheadersize-datapos_offset+
+          sizeof(tcoffsechdr)*longword(ExeSectionList.Count);
       end;
 
     constructor TPECoffexeoutput.create;
