@@ -163,5 +163,8 @@ begin
   Check(True, 64, '*', 3037000500, 3037000500, 0, True);
   Check(False, 64, '*', 4294967295, 4294967295, 18446744065119617025);
   Check(False, 64, '*', 4294967296, 4294967296, 0, True);
+  { the high dwords multiply to a multiple of 2^32 }
+  Check(False, 64, '*', 281474976710656, 281474976710656, 0, True);
+  Check(False, 64, '*', 281474976710657, 281474976710657, 0, True);
   if Failures <> 0 then Halt(1);
 end.

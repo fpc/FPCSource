@@ -54,8 +54,9 @@ asm
   // lo(f1)*hi(f2)
   umlal r5,r6,r0,r3
   // overflow?
-  // hi(f1)*hi(f2)
-  mul r0,r1,r3
+  // hi(f1)*hi(f2): the full product is not zero if both are not zero
+  umull r0,r12,r1,r3
+  orr r0,r0,r12
   // hi(f1)*lo(f2)
   umlal r5,r6,r1,r2
   // check for overflow
@@ -68,8 +69,9 @@ asm
   // lo(f1)*hi(f2)
   umlal r5,r6,r1,r2
   // overflow?
-  // hi(f1)*hi(f2)
-  mul r1,r0,r2
+  // hi(f1)*hi(f2): the full product is not zero if both are not zero
+  umull r1,r12,r0,r2
+  orr r1,r1,r12
   // hi(f1)*lo(f2)
   umlal r5,r6,r0,r3
   // check for overflow
