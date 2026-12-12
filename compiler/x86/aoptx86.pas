@@ -9873,8 +9873,11 @@ unit aoptx86;
              if not (cs_opt_size in current_settings.optimizerswitches) and
                MatchInstruction(hp2, A_CMP, A_TEST, [taicpu(p).opsize]) and
                MatchOperand(taicpu(p).oper[1]^, taicpu(hp2).oper[1]^) and
-               { The first operand of CMP instructions can only be a register or
-                 immediate anyway, so no need to check }
+               { The second CMP/TEST becomes unconditional: its second operand is
+                 already read by the first CMP, but its first operand can be a
+                 reference as well (e.g. "cmpl (%rsi),%edi"), which must not be
+                 accessed when the first comparison is true }
+               (taicpu(hp2).oper[0]^.typ <> top_ref) and
                GetNextInstruction(hp2, p_label) and
                (p_label.typ = ait_label) and
                (tai_label(p_label).labsym.getrefs = 1) and
