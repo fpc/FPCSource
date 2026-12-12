@@ -8619,9 +8619,12 @@ begin
     'for ($mod.e = 1; $mod.e <= 2; $mod.e++) ;',
     'for ($mod.e = 0; $mod.e <= 1; $mod.e++) $mod.e2 = $mod.e;',
     'for ($mod.e = 1; $mod.e <= 2; $mod.e++) $mod.e2 = $mod.e;',
-    'for ($mod.e in rtl.createSet($mod.TEnum.Red, $mod.TEnum.Blue)) $mod.e2 = $mod.e;',
-    'for (var $l in $mod.s){',
+    'for (var $l in rtl.createSet($mod.TEnum.Red, $mod.TEnum.Blue)) {',
     '  $mod.e = +$l;',
+    '  $mod.e2 = $mod.e;',
+    '};',
+    'for (var $l1 in $mod.s){',
+    '  $mod.e = +$l1;',
     '  $mod.e2 = $mod.e;',
     '};',
     'for ($mod.er = 1; $mod.er <= 2; $mod.er++) ;',
@@ -9740,6 +9743,7 @@ begin
   '  for ir in TIntRg do ;',
   '  for ir in TSetOfIntRg do ;',
   '  for ir in soir do ;',
+  '  for i in [98,118] do i2:=i;',
   '']);
   ConvertProgram;
   CheckSource('TestForIntInDo',
@@ -9768,6 +9772,10 @@ begin
     'for (var $l9 = 3; $l9 <= 7; $l9++) $mod.ir = $l9;',
     'for (var $l10 = 3; $l10 <= 7; $l10++) $mod.ir = $l10;',
     'for (var $l11 in $mod.soir) $mod.ir = +$l11;',
+    'for (var $l12 in rtl.createSet(98, 118)) {',
+    '  $mod.i = +$l12;',
+    '  $mod.i2 = $mod.i;',
+    '};',
     '']));
 end;
 

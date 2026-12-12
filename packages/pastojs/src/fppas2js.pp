@@ -24699,7 +24699,7 @@ var
               revskBool: InKind:=ikSetBool;
               end;
               HasInVar:=false;
-              HasLoopVar:=InKind<>ikSetInt;
+              HasLoopVar:=true;
               HasEndVar:=false;
               exit;
               end;
