@@ -173,6 +173,10 @@ type
     Procedure TestPrecedencePlusAnd;
     Procedure TestPrecedenceMinusOr;
     Procedure TestPrecedenceMinusAnd;
+    Procedure TestPrecedenceSymDifPlus;
+    Procedure TestPrecedencePlusSymDif;
+    Procedure TestPrecedenceSymDifMultiply;
+    Procedure TestPrecedenceInSymDif;
     Procedure TestPrecedenceMultiplyOr;
     Procedure TestPrecedenceMultiplyAnd;
     Procedure TestPrecedencePlusDiv;
@@ -608,6 +612,30 @@ begin
   AssertBinaryExpr('Inner (right) expression',TheRight,AInnerOp,FLeft,FRight);
   AssertExpression('Inner Left constant',TheLeft,pekNumber,IntToStr(AInnerLeft));
   AssertExpression('Inner Right constant',TheRight,pekNumber,IntToStr(AInnerRight));
+end;
+
+procedure TTestExpressions.TestPrecedenceSymDifPlus;
+begin
+  ParseExpression('1 >< 2 + 3');
+  AssertLeftPrecedence(1,eopSymmetricalDifference,2,eopAdd,3);
+end;
+
+procedure TTestExpressions.TestPrecedencePlusSymDif;
+begin
+  ParseExpression('1 + 2 >< 3');
+  AssertRightPrecedence(1,eopAdd,2,eopSymmetricalDifference,3);
+end;
+
+procedure TTestExpressions.TestPrecedenceSymDifMultiply;
+begin
+  ParseExpression('1 >< 2 * 3');
+  AssertLeftPrecedence(1,eopSymmetricalDifference,2,eopMultiply,3);
+end;
+
+procedure TTestExpressions.TestPrecedenceInSymDif;
+begin
+  ParseExpression('1 in 2 >< 3');
+  AssertRightPrecedence(1,eopIn,2,eopSymmetricalDifference,3);
 end;
 
 procedure TTestExpressions.TestPrecedenceMultiplyDiv;
