@@ -123,6 +123,7 @@ unit optloop;
         countsexpr : Tconstexprint;
         unrollstatement,newforstatement : tstatementnode;
         unrollblock : tblocknode;
+        hp : tnode;
         getridoffor : boolean;
         replaceinfo : treplaceinfo;
         hascontrollflowstatements : boolean;
@@ -213,11 +214,11 @@ unit optloop;
                           begin
                             { insert incr/decrementation of counter var }
                             if lnf_backward in tfornode(node).loopflags then
-                              addstatement(unrollstatement,
-                                geninlinenode(in_dec_x,false,ccallparanode.create(tfornode(node).left.getcopy,nil)))
+                              hp:=cinlinenode.createintern(in_dec_x,false,ccallparanode.create(tfornode(node).left.getcopy,nil))
                             else
-                              addstatement(unrollstatement,
-                                geninlinenode(in_inc_x,false,ccallparanode.create(tfornode(node).left.getcopy,nil)));
+                              hp:=cinlinenode.createintern(in_inc_x,false,ccallparanode.create(tfornode(node).left.getcopy,nil));
+                            hp.localswitches:=hp.localswitches-[cs_check_range,cs_check_overflow];
+                            addstatement(unrollstatement,hp);
                           end;
                        end;
                   end;
@@ -424,13 +425,13 @@ unit optloop;
                       addinduction(tempnode,n);
 
                       if lnf_backward in currforloop.loopflags then
-                        addstatement(calccodestatements,
-                          geninlinenode(in_dec_x,false,
-                          ccallparanode.create(ctemprefnode.create(tempnode),ccallparanode.create(taddnode(n).right.getcopy,nil))))
+                        nn:=cinlinenode.createintern(in_dec_x,false,
+                          ccallparanode.create(ctemprefnode.create(tempnode),ccallparanode.create(taddnode(n).right.getcopy,nil)))
                       else
-                        addstatement(calccodestatements,
-                          geninlinenode(in_inc_x,false,
-                          ccallparanode.create(ctemprefnode.create(tempnode),ccallparanode.create(taddnode(n).right.getcopy,nil))));
+                        nn:=cinlinenode.createintern(in_inc_x,false,
+                          ccallparanode.create(ctemprefnode.create(tempnode),ccallparanode.create(taddnode(n).right.getcopy,nil)));
+                      nn.localswitches:=nn.localswitches-[cs_check_range,cs_check_overflow];
+                      addstatement(calccodestatements,nn);
 
                       addstatement(initcodestatements,tempnode);
                       nn:=currforloop.right.getcopy;

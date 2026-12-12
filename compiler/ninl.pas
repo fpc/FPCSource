@@ -5118,7 +5118,10 @@ implementation
          newstatement: tstatementnode;
          newblock: tblocknode;
          hdef: tdef;
+         oldlocalswitches: tlocalswitches;
        begin
+         oldlocalswitches := current_settings.localswitches;
+         current_settings.localswitches := localswitches;
          newblock := internalstatements(newstatement);
          { extra parameter? }
          if assigned(tcallparanode(left).right) then
@@ -5176,9 +5179,13 @@ implementation
 
          { addition/subtraction depending on inc/dec }
          if inlinenumber = in_inc_x then
-           hpp := caddnode.create_internal(addn,hp,hpp)
+           hpp := caddnode.create(addn,hp,hpp)
          else
-           hpp := caddnode.create_internal(subn,hp,hpp);
+           hpp := caddnode.create(subn,hp,hpp);
+
+         { inherit internal flag }
+         if nf_internal in flags then
+           include(hpp.flags,nf_internal);
 
          { assign result of addition }
 
@@ -5232,6 +5239,7 @@ implementation
            addstatement(newstatement,ctempdeletenode.create(tempnode));
          { firstpass it }
          firstpass(tnode(newblock));
+         current_settings.localswitches := oldlocalswitches;
          { return new node }
          result := newblock;
        end;

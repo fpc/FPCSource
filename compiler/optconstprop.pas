@@ -237,7 +237,8 @@ unit optconstprop;
                     { if the node just being searched is inc'ed/dec'ed then replace the inc/dec
                       by add/sub and force a second replacement pass }
                     oldnode:=n;
-                    n:=tinlinenode(n).getaddsub_for_incdec;
+                    Include(oldnode.flags, nf_internal);
+                    n:=tinlinenode(oldnode).getaddsub_for_incdec;
                     Include(n.flags, nf_internal);
                     oldnode.free;
                     oldnode := nil;
