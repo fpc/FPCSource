@@ -110,6 +110,9 @@ type
     Procedure TestReturnStatement;
     Procedure TestLabeledStatement;
     Procedure TestLabeledStatementCompact;
+    Procedure TestLabeledStatementList;
+    Procedure TestLabeledStatementListCompact;
+    Procedure TestLabeledStatementListInList;
     Procedure TestContinueStatement;
     Procedure TestContinueTargetStatement;
     Procedure TestBreakStatement;
@@ -1178,6 +1181,76 @@ begin
   S.Expr:=CreateIdent('a');
   LS.A:=S;
   AssertWrite('simple return','loc: return a',LS);
+end;
+
+procedure TTestStatementWriter.TestLabeledStatementList;
+Var
+  LS : TJSLabeledStatement;
+  B : TJSBreakStatement;
+  L : TJSStatementList;
+begin
+  LS:=TJSLabeledStatement.Create(0,0);
+  LS.TheLabel:=TJSLabel.Create;
+  LS.TheLabel.Name:='loc';
+  L:=TJSStatementList.Create(0,0);
+  L.A:=CreateAssignment(nil);
+  B:=TJSBreakStatement.Create(0,0);
+  B.TargetName:='loc';
+  L.B:=B;
+  LS.A:=L;
+  AssertWrite('labeled statement list',
+     'loc: {'+sLineBreak
+    +'a = b;'+sLineBreak
+    +'break loc;'+sLineBreak
+    +'}',LS);
+end;
+
+procedure TTestStatementWriter.TestLabeledStatementListCompact;
+Var
+  LS : TJSLabeledStatement;
+  B : TJSBreakStatement;
+  L : TJSStatementList;
+begin
+  Writer.Options:=[woCompact,woUseUTF8];
+  LS:=TJSLabeledStatement.Create(0,0);
+  LS.TheLabel:=TJSLabel.Create;
+  LS.TheLabel.Name:='loc';
+  L:=TJSStatementList.Create(0,0);
+  L.A:=CreateAssignment(nil);
+  B:=TJSBreakStatement.Create(0,0);
+  B.TargetName:='loc';
+  L.B:=B;
+  LS.A:=L;
+  AssertWrite('labeled statement list','loc: {a=b; break loc}',LS);
+end;
+
+procedure TTestStatementWriter.TestLabeledStatementListInList;
+// a labeled block inside a statement list must keep its curly brackets
+Var
+  LS : TJSLabeledStatement;
+  B : TJSBreakStatement;
+  L, Outer : TJSStatementList;
+begin
+  LS:=TJSLabeledStatement.Create(0,0);
+  LS.TheLabel:=TJSLabel.Create;
+  LS.TheLabel.Name:='loc';
+  L:=TJSStatementList.Create(0,0);
+  L.A:=CreateAssignment(nil);
+  B:=TJSBreakStatement.Create(0,0);
+  B.TargetName:='loc';
+  L.B:=B;
+  LS.A:=L;
+  Outer:=TJSStatementList.Create(0,0);
+  Outer.A:=LS;
+  Outer.B:=CreateAssignment(nil);
+  AssertWrite('labeled statement list in list',
+     '{'+sLineBreak
+    +'loc: {'+sLineBreak
+    +'a = b;'+sLineBreak
+    +'break loc;'+sLineBreak
+    +'};'+sLineBreak
+    +'a = b;'+sLineBreak
+    +'}',Outer);
 end;
 
 procedure TTestStatementWriter.TestContinueStatement;
