@@ -1098,6 +1098,7 @@ type
     Procedure TestArrayEnumTypeSetLengthFail;
     Procedure TestArrayEnumCustomRange;
     Procedure TestArray_DynArrayConstObjFPC;
+    Procedure TestArray_DynArrayConstNestedFail;
     Procedure TestArray_DynArrayConstDelphi;
     Procedure TestArray_DynArrAssignStaticDelphiFail;
     Procedure TestArray_Static_Const;
@@ -19827,6 +19828,17 @@ begin
   '  c[r]:=c[r];',
   '']);
   ParseProgram;
+end;
+
+procedure TTestResolver.TestArray_DynArrayConstNestedFail;
+begin
+  StartProgram(false);
+  Add([
+  'const',
+  '  a: array of double = ((1.0,2.0),(3.0,4.0));',
+  'begin']);
+  CheckResolverException('Incompatible types: got "array" expected "Double"',
+    nIncompatibleTypesGotExpected);
 end;
 
 procedure TTestResolver.TestArray_DynArrayConstObjFPC;

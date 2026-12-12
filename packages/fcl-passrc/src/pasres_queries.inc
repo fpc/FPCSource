@@ -1910,6 +1910,10 @@ function TPasResolver.IsEmptyArrayExpr(const ResolvedEl: TPasResolverResult): bo
 begin
   Result:=(ResolvedEl.BaseType in [btSet,btArrayOrSet,btArrayLit])
       and (ResolvedEl.SubType=btNone);
+  // A round-bracket literal always resolves to btArrayLit without SubType,
+  // so only its element count tells whether it is empty.
+  if Result and (ResolvedEl.ExprEl is TArrayValues) then
+    Result:=length(TArrayValues(ResolvedEl.ExprEl).Values)=0;
 end;
 
 function TPasResolver.IsClassMethod(El: TPasElement): boolean;

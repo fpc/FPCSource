@@ -24928,8 +24928,7 @@ begin
   '  end;',
   '  TBirdArray = array of IUnknown;',
   'var',
-  '  i: IUnknown;',
-  '  a: TBirdArray = (i);',
+  '  a: TBirdArray = (nil);',
   'begin',
   '']);
   SetExpectedPasResolverError('Not supported: initial value of managed type',nNotSupportedX);
