@@ -984,7 +984,7 @@ implementation
         relocsect.shlink:=symtabsect.index;
         relocsect.shinfo:=s.index;
         { add the relocations }
-        for i:=0 to s.Objrelocations.count-1 do
+        for i:=0 to s.RelocCount-1 do
           begin
             objreloc:=TObjRelocation(s.Objrelocations[i]);
 
@@ -1083,14 +1083,14 @@ implementation
             if objsec.shtype=relsec_shtype[ElfTarget.relocs_use_addend] then
               begin
                 target:=TElfObjSection(data.ObjSectionList[objsec.shinfo-1]);
-                if (target.ObjRelocations.Count=0) or
+                if (target.RelocCount=0) or
                    (target.shstridx<prefixlen) then
                   InternalError(2012101204);
                 objsec.shstridx:=target.shstridx-prefixlen;
               end
             else
               begin
-                if objsec.ObjRelocations.Count<>0 then
+                if objsec.RelocCount<>0 then
                   shstrtabsect.write(relsec_prefix[true][1],prefixlen);
                 objsec.shstridx:=shstrtabsect.writestr(objsec.name);
               end;
@@ -1126,7 +1126,7 @@ implementation
 
     procedure TElfObjectOutput.section_create_relocsec(p:TObject;arg:pointer);
       begin
-        if (TElfObjSection(p).ObjRelocations.count>0) then
+        if (TElfObjSection(p).RelocCount>0) then
           createrelocsection(TElfObjSection(p),TObjData(arg));
       end;
 
@@ -2223,7 +2223,7 @@ implementation
                 if not objsec.Used then
                   internalerror(2012060901);
                 k:=0;
-                while k<objsec.ObjRelocations.Count do
+                while k<objsec.RelocCount do
                   begin
                     GOTRelocPass1(objsec,k);
                     inc(k);

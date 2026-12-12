@@ -793,7 +793,7 @@ implementation
                 { Extract the addend, which is stored split between this relocation and
                   the following (maybe not immediately) R_MIPS_LO16 one. }
                 found:=false;
-                for i:=idx+1 to objsec.ObjRelocations.Count-1 do
+                for i:=idx+1 to objsec.RelocCount-1 do
                   begin
                     lowreloc:=TObjRelocation(objsec.ObjRelocations[i]);
                     if (lowreloc.flags and rf_raw)=0 then
@@ -851,7 +851,7 @@ implementation
     begin
       data:=objsec.data;
       reloclist:=nil;
-      for i:=0 to objsec.ObjRelocations.Count-1 do
+      for i:=0 to objsec.RelocCount-1 do
         begin
           objreloc:=TObjRelocation(objsec.ObjRelocations[i]);
           case objreloc.typ of

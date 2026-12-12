@@ -316,9 +316,11 @@ interface
      TObjSection = class(TFPHashObject)
      private
        FData       : TDynamicArray;
+       FObjRelocations : TFPObjectList;
        FSecOptions : TObjSectionOptions;
        FCachedFullName : pshortstring;
        FSizeLimit : TObjSectionOfs;
+       function GetObjRelocations: TFPObjectList;
        procedure SetSecOptions(Aoptions:TObjSectionOptions);
        procedure SectionTooLargeError;
      protected
@@ -336,8 +338,6 @@ interface
        AssociativeSection : TObjSection;
        ComdatSelection : TObjSectionComdatSelection;
        DataAlignBytes : shortint;
-       { Relocations (=references) to other sections }
-       ObjRelocations : TFPObjectList;
        { executable linking }
        ExeSection  : TExeSection;
        USed        : Boolean;
@@ -376,7 +376,10 @@ interface
        function  FullName:string;
        { string representation for the linker map file }
        function  MemPosStr(AImageBase: qword): string;virtual;
+       function  RelocCount: longint; inline;
        property  Data:TDynamicArray read FData;
+       { Relocations (=references) to other sections }
+       property  ObjRelocations:TFPObjectList read GetObjRelocations;
        property  SecOptions:TObjSectionOptions read FSecOptions write SetSecOptions;
        property  SizeLimit:TObjSectionOfs read FSizeLimit write FSizeLimit;
      end;
@@ -1070,9 +1073,6 @@ implementation
           internalerror(2022010401); { alignment is not a power of two }
         secalign:=Aalign;
         secsymidx:=0;
-        { relocation }
-        ObjRelocations:=TFPObjectList.Create(true);
-        VTRefList:=TFPObjectList.Create(false);
       end;
 
 
@@ -1084,11 +1084,28 @@ implementation
             FData := nil;
           end;
         stringdispose(FCachedFullName);
-        ObjRelocations.Free;
-        ObjRelocations := nil;
+        FObjRelocations.Free;
+        FObjRelocations := nil;
         VTRefList.Free;
         VTRefList := nil;
         inherited destroy;
+      end;
+
+
+    function TObjSection.GetObjRelocations: TFPObjectList;
+      begin
+        if not assigned(FObjRelocations) then
+          FObjRelocations:=TFPObjectList.Create(true);
+        result:=FObjRelocations;
+      end;
+
+
+    function TObjSection.RelocCount: longint;
+      begin
+        if assigned(FObjRelocations) then
+          result:=FObjRelocations.Count
+        else
+          result:=0;
       end;
 
 
@@ -1373,8 +1390,8 @@ implementation
             FData.free;
             FData:=nil;
           end;
-        ObjRelocations.free;
-        ObjRelocations:=nil;
+        FObjRelocations.free;
+        FObjRelocations:=nil;
         if assigned(FCachedFullName) then
           begin
             stringdispose(FCachedFullName);
@@ -2177,7 +2194,7 @@ implementation
         CheckIdx(VTableIdx);
         vtblentryoffset:=ExeSymbol.ObjSymbol.Offset+longword(VTableIdx)*sizeof(pint);
         { Find and disable relocation }
-        for i:=0 to ExeSymbol.ObjSymbol.ObjSection.ObjRelocations.Count-1 do
+        for i:=0 to ExeSymbol.ObjSymbol.ObjSection.RelocCount-1 do
           begin
             objreloc:=TObjRelocation(ExeSymbol.ObjSymbol.ObjSection.ObjRelocations[i]);
             if objreloc.dataoffset=vtblentryoffset then
@@ -3633,7 +3650,7 @@ implementation
                       begin
                         { Find corresponding Relocation }
                         currstabreloc:=nil;
-                        while (currstabrelocidx<longword(currstabsec.ObjRelocations.Count)) do
+                        while (currstabrelocidx<longword(currstabsec.RelocCount)) do
                           begin
                             currstabreloc:=TObjRelocation(currstabsec.ObjRelocations[currstabrelocidx]);
                             if assigned(currstabreloc) and
@@ -3928,15 +3945,16 @@ implementation
 {$endif}
                 internalerror(202102001);
               if assigned(exemap) then
-                exemap.Add('Keeping '+objsec.FullName+' '+ToStr(objsec.ObjRelocations.Count)+' references');
+                exemap.Add('Keeping '+objsec.FullName+' '+ToStr(objsec.RelocCount)+' references');
               ObjSectionWorkList.Delete(ObjSectionWorkList.Count-1);
 
               { Process Relocations }
-              for i:=0 to objsec.ObjRelocations.count-1 do
+              for i:=0 to objsec.RelocCount-1 do
                 DoReloc(TObjRelocation(objsec.ObjRelocations[i]));
 
               { Process Virtual Entry calls }
-              if cs_link_opt_vtable in current_settings.globalswitches then
+              if (cs_link_opt_vtable in current_settings.globalswitches) and
+                 assigned(objsec.VTRefList) then
                 begin
                   for i:=0 to objsec.VTRefList.count-1 do
                     begin
@@ -4054,7 +4072,7 @@ implementation
                 objsec:=TObjSection(exesec.ObjSectionlist[j]);
                 if not objsec.Used then
                   internalerror(200603301);
-                if (objsec.ObjRelocations.Count>0) and
+                if (objsec.RelocCount>0) and
                    not assigned(objsec.data) then
                   internalerror(2002051801);
                 DoRelocationFixup(objsec);

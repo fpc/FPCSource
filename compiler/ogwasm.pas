@@ -1483,7 +1483,7 @@ implementation
         for si:=0 to FData.ObjSectionList.Count-1 do
           begin
             objsec:=TWasmObjSection(FData.ObjSectionList[si]);
-            for ri:=0 to objsec.ObjRelocations.Count-1 do
+            for ri:=0 to objsec.RelocCount-1 do
               begin
                 objrel:=TWasmObjRelocation(objsec.ObjRelocations[ri]);
                 case objrel.typ of
@@ -1627,7 +1627,7 @@ implementation
               end
             else
               continue;
-            for ri:=0 to objsec.ObjRelocations.Count-1 do
+            for ri:=0 to objsec.RelocCount-1 do
               begin
                 objrel:=TWasmObjRelocation(objsec.ObjRelocations[ri]);
                 case objrel.typ of
@@ -5375,7 +5375,7 @@ implementation
         objreloc: TWasmObjRelocation;
         objsym: TWasmObjSymbol;
       begin
-        for i:=0 to objsec.ObjRelocations.Count-1 do
+        for i:=0 to objsec.RelocCount-1 do
           begin
             objreloc:=TWasmObjRelocation(objsec.ObjRelocations[i]);
             if assigned(objreloc.symbol) then

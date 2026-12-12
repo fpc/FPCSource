@@ -365,7 +365,7 @@ uses
       if not Assigned(s.Data) then
         Exit;
 
-      for i:=0 to s.ObjRelocations.Count-1 do
+      for i:=0 to s.RelocCount-1 do
         begin
           ro:=TObjRelocation(s.ObjRelocations[i]);
 
@@ -504,9 +504,9 @@ uses
       if s.relocofs<>FWriter.ObjSize then
         InternalError(200903102); {file misalignment}
 
-      relcount:=s.ObjRelocations.Count;
+      relcount:=s.RelocCount;
       {the reversed order, is only to be alike Apple linker}
-      for i:=s.ObjRelocations.Count-1 downto 0 do
+      for i:=s.RelocCount-1 downto 0 do
       begin
         ro:=TObjRelocation(s.ObjRelocations[i]);
 
@@ -863,7 +863,7 @@ uses
       begin
         if Assigned(stabsec) then
           begin
-            for i:=0 to stabsec.ObjRelocations.Count - 1 do
+            for i:=0 to stabsec.RelocCount - 1 do
               begin
                 ro:=TObjRelocation(stabsec.ObjRelocations[i]);
                 sym:=ro.symbol;
@@ -1186,8 +1186,8 @@ uses
       i: integer;
       r: TObjRelocation;
     begin
-      Result:=ObjRelocations.Count;
-      for i:=0 to ObjRelocations.Count-1 do
+      Result:=RelocCount;
+      for i:=0 to RelocCount-1 do
         begin
           r:=TObjRelocation(ObjRelocations[i]);
           if (r.typ=RELOC_PIC_PAIR) then
