@@ -717,6 +717,7 @@ type
     pbivnModules,
     pbivnPtrClass,
     pbivnPtrRecord,
+    pbivnProcExitLabel,
     pbivnProcOk,
     pbivnProgram,  // program
     pbivnResourceStrings,
@@ -911,6 +912,7 @@ const
     'pas', // pbivnModules
     '$class', // pbivnPtrClass, ClassType
     '$record', // pbivnPtrRecord, hidden recordtype
+    '$exit', // pbivnProcExitLabel
     '$ok', // pbivnProcOk
     'program', // pbivnProgram  pas.program
     '$resourcestrings', // pbivnResourceStrings
@@ -1535,6 +1537,7 @@ type
       end;
       PHasElReadingDeclData = ^THasElReadingDeclData;
     procedure OnHasElReadingDecl(El: TPasElement; arg: pointer);
+    procedure OnHasElRefersDecl(El: TPasElement; arg: pointer);
   protected
     type
       TPRFindExtSystemClass = record
@@ -1736,6 +1739,7 @@ type
     function IsHelperMethod(El: TPasElement): boolean; override;
     function IsHelperForMember(El: TPasElement): boolean; virtual;
     function ImplBlockReadsDecl(Block: TPasImplBlock; Decl: TPasElement): boolean; virtual;
+    function ImplBlockRefersDecl(Block: TPasImplBlock; Decl: TPasElement): boolean; virtual;
   end;
 
 //------------------------------------------------------------------------------
@@ -1825,6 +1829,7 @@ type
     ThisVar: TFCLocalIdentifier;
     IntfElReleases: TFPList; // list of TPasElement, that needs rtl._Release(<El>)
     ResultNeedsIntfRelease: boolean;
+    ExitLabelNeeded: boolean; // true if an exit inside try..finally uses "break $exit"
     IntfExprReleaseCount: integer; // >0 means needs $ir
     BodySt: TJSElement;
     TrySt: TJSTryFinallyStatement;
@@ -2257,6 +2262,7 @@ type
     Procedure AddFunctionFinallySt(NewEl: TJSElement; PosEl: TPasElement;
       FuncContext: TFunctionContext);
     Procedure AddFunctionFinallyRelease(SubEl: TPasElement; FuncContext: TFunctionContext); virtual;
+    Function CreateExitLabelBlock(BodySt: TJSElement; PosEl: TPasElement): TJSStatementList; virtual;
     Procedure AddInFrontOfFunctionTry(NewEl: TJSElement; PosEl: TPasElement;
       FuncContext: TFunctionContext); virtual;
     Procedure AddInterfaceReleases(FuncContext: TFunctionContext; PosEl: TPasElement); virtual;
@@ -3410,6 +3416,20 @@ begin
       begin
       Data^.El:=El;
       end;
+    end;
+end;
+
+procedure TPas2JSResolver.OnHasElRefersDecl(El: TPasElement; arg: pointer);
+var
+  Data: PHasElReadingDeclData absolute arg;
+  Ref: TResolvedReference;
+begin
+  if Data^.El<>nil then exit;
+  if El.CustomData is TResolvedReference then
+    begin
+    Ref:=TResolvedReference(El.CustomData);
+    if Ref.Declaration=Data^.Decl then
+      Data^.El:=El;
     end;
 end;
 
@@ -7823,6 +7843,18 @@ begin
   Data.Decl:=Decl;
   Data.El:=nil;
   Block.ForEachCall(@OnHasElReadingDecl,@Data);
+  Result:=Data.El<>nil;
+end;
+
+function TPas2JSResolver.ImplBlockRefersDecl(Block: TPasImplBlock;
+  Decl: TPasElement): boolean;
+// true if Block reads or writes Decl
+var
+  Data: THasElReadingDeclData;
+begin
+  Data.Decl:=Decl;
+  Data.El:=nil;
+  Block.ForEachCall(@OnHasElRefersDecl,@Data);
   Result:=Data.El<>nil;
 end;
 
@@ -13912,6 +13944,9 @@ function TPasToJSConverter.ConvertBuiltIn_Exit(El: TPasExpr;
   AContext: TConvertContext): TJSElement;
 // convert "exit;" -> in a function: "return result;"  in a procedure: "return;"
 // convert "exit(param);" -> "return param;"
+// if exit is inside a try..finally whose finally block uses Result:
+//   convert "exit;" -> "break $exit;"
+//   convert "exit(param);" -> "Result = param; break $exit;"
 var
   ParentEl: TPasElement;
   ImplProcScope: TPas2JSProcedureScope;
@@ -13921,10 +13956,11 @@ var
   St: TJSStatementList;
   ImplProc, DeclProc: TPasProcedure;
   ImplTry: TPasImplTry;
-  ResultIsRead, aManaged: Boolean;
+  UseBreak, aManaged: Boolean;
   ResultEl: TPasResultElement;
   TypeEl: TPasType;
   Call: TJSCallExpression;
+  PrevEl: TPasElement;
 begin
   {$IFDEF VerbosePas2JS}
   writeln('TPasToJSConverter.ConvertBuiltIn_Exit ',GetObjName(El));
@@ -13957,32 +13993,44 @@ begin
     DeclProc:=nil;
   FuncContext:=AContext.GetFunctionContext;
 
-  Result:=TJSReturnStatement(CreateElement(TJSReturnStatement,El));
+  // check if exit is inside a try..finally whose finally block uses Result
+  // In JS the return value is evaluated before the finally block is executed,
+  // so instead use "break $exit;" to leave the function body and return Result.
+  UseBreak:=false;
+  if (ResultVarName<>'') and (FuncContext<>nil) then
+    begin
+    PrevEl:=El;
+    ParentEl:=El.Parent;
+    while (ParentEl<>nil) and (ParentEl<>ImplProc) do
+      begin
+      if ParentEl is TPasImplTry then
+        begin
+        ImplTry:=TPasImplTry(ParentEl);
+        if (ImplTry.FinallyExcept is TPasImplTryFinally)
+            and (PrevEl<>ImplTry.FinallyExcept)
+            and AContext.Resolver.ImplBlockRefersDecl(ImplTry.FinallyExcept,ResultEl) then
+          begin
+          UseBreak:=true;
+          break;
+          end;
+        end;
+      PrevEl:=ParentEl;
+      ParentEl:=ParentEl.Parent;
+      end;
+    end;
+
+  if UseBreak then
+    begin
+    FuncContext.ExitLabelNeeded:=true;
+    Result:=TJSBreakStatement(CreateElement(TJSBreakStatement,El));
+    TJSBreakStatement(Result).TargetName:=TJSString(GetBIName(pbivnProcExitLabel));
+    end
+  else
+    Result:=TJSReturnStatement(CreateElement(TJSReturnStatement,El));
+
   if (El is TParamsExpr) and (length(TParamsExpr(El).Params)>0) then
     begin
     // with parameter, e.g. "exit(param);"
-    ResultIsRead:=false;
-    if (ResultVarName<>'') then
-      begin
-      ParentEl:=El.Parent;
-      while (ParentEl<>ImplProc) do
-        begin
-        if ParentEl is TPasImplTry then
-          begin
-          ImplTry:=TPasImplTry(ParentEl);
-          if ImplTry.FinallyExcept is TPasImplTryFinally then
-            begin
-            if AContext.Resolver.ImplBlockReadsDecl(ImplTry.FinallyExcept,ResultEl) then
-              begin
-              ResultIsRead:=true;
-              break;
-              end;
-            end;
-          end;
-        ParentEl:=ParentEl.Parent;
-        end;
-      end;
-
     if aManaged then
       begin
       FuncContext.ResultNeedsIntfRelease:=true;
@@ -13994,19 +14042,19 @@ begin
       AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,El));
       AssignSt.LHS:=CreatePrimitiveDotExpr(ResultVarName,El);
       AssignSt.Expr:=Call;
-      TJSReturnStatement(Result).Expr:=CreatePrimitiveDotExpr(ResultVarName,El);
+      if not UseBreak then
+        TJSReturnStatement(Result).Expr:=CreatePrimitiveDotExpr(ResultVarName,El);
       St:=TJSStatementList(CreateElement(TJSStatementList,El));
       St.A:=AssignSt;
       St.B:=Result;
       Result:=St;
       end
-    else if ResultIsRead then
+    else if UseBreak then
       begin
-      // create "Result = param; return Result;"
+      // create "Result = param; break $exit;"
       AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,El));
       AssignSt.LHS:=CreatePrimitiveDotExpr(ResultVarName,El);
       AssignSt.Expr:=ConvertExpression(TParamsExpr(El).Params[0],AContext);
-      TJSReturnStatement(Result).Expr:=CreatePrimitiveDotExpr(ResultVarName,El);
       St:=TJSStatementList(CreateElement(TJSStatementList,El));
       St.A:=AssignSt;
       St.B:=Result;
@@ -14021,7 +14069,8 @@ begin
   else
     begin
     // without parameter
-    if (ResultVarName<>'') then
+    // with UseBreak: "break $exit;"
+    if (not UseBreak) and (ResultVarName<>'') then
       begin
       // in a function, "return Result;"
       TJSReturnStatement(Result).Expr:=CreatePrimitiveDotExpr(ResultVarName,El);
@@ -14030,9 +14079,10 @@ begin
       ; // in a procedure, "return;" which means "return undefined;"
     end;
 
-  if (FuncContext<>nil) and FuncContext.ResultNeedsIntfRelease then
+  if (not UseBreak) and (FuncContext<>nil) and FuncContext.ResultNeedsIntfRelease then
     begin
     // add "$ok = true;"
+    // Note: "break $exit;" jumps in front of the "$ok = true;" at the end of the try block
     AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,El));
     AssignSt.LHS:=CreatePrimitiveDotExpr(GetBIName(pbivnProcOk),El);
     AssignSt.Expr:=CreateLiteralBoolean(El,true);
@@ -16574,6 +16624,8 @@ begin
         if AContext is TFunctionContext then
           begin
           FuncContext:=TFunctionContext(AContext);
+          if FuncContext.ExitLabelNeeded then
+            BodySt:=CreateExitLabelBlock(BodySt,ProcBody);
           FuncContext.BodySt:=BodySt;
           // if needed add try..finally for COM interfaces
           AddInterfaceReleases(FuncContext,ProcBody);
@@ -22573,6 +22625,30 @@ begin
   FuncName:=GetBIName(pbifnIntf_Release);
   Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),FuncName]);
   Call.AddArg(CreateReferencePathExpr(SubEl,FuncContext));
+end;
+
+function TPasToJSConverter.CreateExitLabelBlock(BodySt: TJSElement;
+  PosEl: TPasElement): TJSStatementList;
+// create "$exit: { BodySt }"
+// The result is a statement list, so that more statements can be appended,
+// e.g. the "$ok = true;" of AddInterfaceRelease_Result
+var
+  LabelSt: TJSLabeledStatement;
+  St: TJSStatementList;
+begin
+  LabelSt:=TJSLabeledStatement(CreateElement(TJSLabeledStatement,PosEl));
+  LabelSt.TheLabel:=TJSLabel.Create;
+  LabelSt.TheLabel.Name:=TJSString(GetBIName(pbivnProcExitLabel));
+  if BodySt is TJSStatementList then
+    LabelSt.A:=BodySt
+  else
+    begin
+    St:=TJSStatementList(CreateElement(TJSStatementList,PosEl));
+    St.A:=BodySt;
+    LabelSt.A:=St;
+    end;
+  Result:=TJSStatementList(CreateElement(TJSStatementList,PosEl));
+  Result.A:=LabelSt;
 end;
 
 procedure TPasToJSConverter.AddInFrontOfFunctionTry(NewEl: TJSElement;

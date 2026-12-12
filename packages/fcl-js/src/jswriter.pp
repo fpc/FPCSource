@@ -1949,16 +1949,21 @@ begin
 end;
 
 procedure TJSWriter.WriteLabeledStatement(El: TJSLabeledStatement);
+var
+  IsBlock: Boolean;
 begin
+  IsBlock:=El.A is TJSStatementList;
   if Assigned(El.TheLabel) then
     begin
     Write(El.TheLabel.Name);
-    if woCompact in Options then
+    if (woCompact in Options) or IsBlock then
       Write(': ')
     else
       Writeln(':');
     end;
   // Target ??
+  if IsBlock then
+    FSkipCurlyBrackets:=false;
   WriteJS(El.A);
 end;
 
