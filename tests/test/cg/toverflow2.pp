@@ -150,6 +150,64 @@ begin
   C('m', 1, 0, 0); C('m', 0, 0, 0, True);
 end;
 
+{$push}{$Q-}{$R-}
+var
+  Seed: QWord = 88172645463325252;
+
+function NextRandom: QWord;
+begin
+  Seed := Seed xor (Seed shl 13);
+  Seed := Seed xor (Seed shr 7);
+  Seed := Seed xor (Seed shl 17);
+  Result := Seed;
+end;
+
+{ a factor of random bit length and sign }
+function RandomFactor: QWord;
+begin
+  Result := NextRandom shr (NextRandom mod 64);
+  if Odd(NextRandom) then
+    Result := -Result;
+end;
+
+function WrappedProduct(A, B: QWord): QWord;
+begin
+  Result := A * B;
+end;
+
+function Magnitude(A: Int64): QWord;
+begin
+  if A < 0 then
+    Result := QWord(-A)
+  else
+    Result := QWord(A);
+end;
+{$pop}
+
+{ 64 bit multiplications of random factors, the overflow is determined by
+  a division }
+procedure RandomMulChecks;
+var
+  I: Integer;
+  A, B, MA, MB, Limit: QWord;
+begin
+  for I := 1 to 2000 do
+    begin
+      A := RandomFactor;
+      B := RandomFactor;
+      Check(False, 64, '*', A, B, WrappedProduct(A, B),
+        (A <> 0) and (B > High(QWord) div A));
+      MA := Magnitude(Int64(A));
+      MB := Magnitude(Int64(B));
+      if (Int64(A) < 0) <> (Int64(B) < 0) then
+        Limit := QWord(1) shl 63
+      else
+        Limit := QWord(High(Int64));
+      Check(True, 64, '*', A, B, WrappedProduct(A, B),
+        (MA <> 0) and (MB > Limit div MA));
+    end;
+end;
+
 begin
   SignedChecks(32, Low(LongInt), High(LongInt));
   UnsignedChecks(32, High(LongWord));
@@ -166,5 +224,14 @@ begin
   { the high dwords multiply to a multiple of 2^32 }
   Check(False, 64, '*', 281474976710656, 281474976710656, 0, True);
   Check(False, 64, '*', 281474976710657, 281474976710657, 0, True);
+  { products which wrap around to a value not below the factors }
+  Check(True, 64, '*', 4294967297, 4294967297, 0, True);
+  Check(True, 64, '*', 5, 4611686018427387904, 0, True);
+  Check(True, 64, '*', 4611686018427387904, 5, 0, True);
+  Check(True, 64, '*', QWord(-5), 4611686018427387904, 0, True);
+  Check(True, 64, '*', QWord(-4611686018427387904), 2, QWord(Low(Int64)));
+  Check(True, 64, '*', 281474976710656, 281474976710656, 0, True);
+  Check(False, 64, '*', 4294967297, 4294967297, 0, True);
+  RandomMulChecks;
   if Failures <> 0 then Halt(1);
 end.
