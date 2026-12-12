@@ -246,6 +246,11 @@ type
     function EvalProgramConst(const aName: string): TResEvalValue;
   Published
     Procedure TestEmpty;
+    Procedure TestEmptyVarSectionFail;
+    Procedure TestEmptyConstSectionFail;
+    Procedure TestEmptyTypeSectionFail;
+    Procedure TestVarVarFail;
+    Procedure TestEmptyVarSectionUnitEndFail;
 
     // alias
     Procedure TestAliasType;
@@ -3264,6 +3269,58 @@ begin
   Add('  {=b}d: b;');
   Add('begin');
   ParseProgram;
+end;
+
+procedure TTestResolver.TestEmptyVarSectionFail;
+begin
+  StartProgram(false);
+  Add('var');
+  Add('begin');
+  CheckParserException(SParserExpectedIdentifier,PParser.nParserExpectedIdentifier);
+end;
+
+procedure TTestResolver.TestEmptyConstSectionFail;
+begin
+  StartProgram(false);
+  Add('procedure Run;');
+  Add('const');
+  Add('var');
+  Add('  a: word;');
+  Add('begin');
+  Add('end;');
+  Add('begin');
+  CheckParserException(SParserExpectedIdentifier,PParser.nParserExpectedIdentifier);
+end;
+
+procedure TTestResolver.TestEmptyTypeSectionFail;
+begin
+  StartProgram(false);
+  Add('procedure Run;');
+  Add('type');
+  Add('begin');
+  Add('end;');
+  Add('begin');
+  CheckParserException(SParserExpectedIdentifier,PParser.nParserExpectedIdentifier);
+end;
+
+procedure TTestResolver.TestVarVarFail;
+begin
+  StartProgram(false);
+  Add('var');
+  Add('var');
+  Add('  a: word;');
+  Add('begin');
+  CheckParserException(SParserExpectedIdentifier,PParser.nParserExpectedIdentifier);
+end;
+
+procedure TTestResolver.TestEmptyVarSectionUnitEndFail;
+begin
+  StartUnit(false);
+  Add('interface');
+  Add('implementation');
+  Add('var');
+  Add('end.');
+  CheckParserException(SParserExpectedIdentifier,PParser.nParserExpectedIdentifier);
 end;
 
 procedure TTestResolver.TestAliasOfVarFail;

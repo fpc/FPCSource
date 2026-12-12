@@ -13707,7 +13707,6 @@ begin
   StartProgram(false);
   Add([
   'type',
-  'type',
   '  TMonthNameArray = array [1..12] of string;',
   '  TMonthNames = TMonthNameArray;',
   '  TObject = class',

@@ -4365,9 +4365,19 @@ procedure TPasParser.ParseDeclarations(Declarations: TPasDeclarations);
 var
   HadTypeSection: boolean;
   CurBlock: TDeclType;
+  HadDeclInBlock: boolean;
+
+  procedure CheckBlockNotEmpty;
+  begin
+    if HadDeclInBlock then exit;
+    if CurBlock in [declConst,declResourcestring,declType,declVar,declThreadVar] then
+      ParseExcExpectedIdentifier;
+  end;
 
   procedure SetBlock(NewBlock: TDeclType);
   begin
+    CheckBlockNotEmpty;
+    HadDeclInBlock:=false;
     if CurBlock=NewBlock then exit;
     if CurBlock=declType then
       begin
@@ -4405,6 +4415,7 @@ var
 begin
   CurBlock := declNone;
   HadTypeSection:=false;
+  HadDeclInBlock:=false;
   while True do
   begin
     // A resourcestring or threadvar section ends at `operator` just as a var
@@ -4424,6 +4435,7 @@ begin
       begin
       If (CurModule is TPasProgram) and (CurModule.InitializationSection=Nil) then
         ParseExcTokenError('begin');
+      CheckBlockNotEmpty;
       ExpectToken(tkDot);
       break;
       end;
@@ -4627,6 +4639,7 @@ begin
       else
         ParseExcSyntaxError;
       end;
+      HadDeclInBlock:=true;
       end;
     tkGeneric:
       begin
@@ -4642,6 +4655,7 @@ begin
         begin
         CheckToken(tkIdentifier);
         ParseGenericTypeDecl(Declarations,true);
+        HadDeclInBlock:=true;
         end
       else if CurBlock = declNone then
         begin
