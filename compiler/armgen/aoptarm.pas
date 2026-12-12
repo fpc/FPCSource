@@ -65,6 +65,9 @@ Type
 
     { Common code that tries to merge constant writes to sequential memory }
     function TryConstMerge(var p: tai; hp1: tai): Boolean;
+    { Can a store to ref be widened to newsize bytes when merging it with the
+      store to the following location? }
+    function MergedStoreAllowed(const ref: treference; newsize: longint): Boolean;
 
   protected
     function DoXTArithOp(var p: tai; hp1: tai): Boolean;
@@ -2081,6 +2084,40 @@ Implementation
     end;
 
 
+  function TARMAsmOptimizer.MergedStoreAllowed(const ref: treference; newsize: longint): Boolean;
+    begin
+      Result := False;
+      if (ref.addressmode <> AM_OFFSET) or
+        (ref.index <> NR_NO) or
+        (ref.base = NR_NO) or
+        { page offsets require the offset to be a multiple of the access size }
+        Assigned(ref.symbol) or
+        Assigned(ref.relsymbol) or
+        (ref.refaddr <> addr_no) or
+        (ref.volatility <> []) then
+        Exit;
+
+      { The stack is aligned, so an offset that is a multiple of the new
+        size guarantees an aligned access }
+      if (ref.base = NR_STACK_POINTER_REG) or
+        (ref.base = current_procinfo.framepointer) then
+        Result := (ref.offset mod newsize) = 0
+      else
+        Result :=
+{$ifdef AARCH64}
+          unaligned_access_supported or
+{$endif AARCH64}
+          (ref.alignment >= newsize);
+
+{$ifdef AARCH64}
+      { The merged store is a STR with the same offset, so the offset must be
+        encodable as scaled immediate }
+      Result := Result and
+        (simple_ref_type(A_STR, int_cgsize(newsize), PF_None, ref) = sr_simple);
+{$endif AARCH64}
+    end;
+
+
   function TARMAsmOptimizer.TryConstMerge(var p: tai; hp1: tai): Boolean;
     const
 {$ifdef ARM}
@@ -2207,13 +2244,11 @@ Implementation
                     begin
                       ThisRef := taicpu(hp1).oper[1]^.ref^;
 
+                      { The alignment and the encoding of the merged store
+                        are checked by MergedStoreAllowed }
                       if (ThisRef.addressmode = AM_OFFSET) and
                         (ThisRef.index = NR_NO) and
-                        { Only permit writes to the stack, since we can guarantee alignment with that }
-                        (
-                          (ThisRef.base = NR_STACK_POINTER_REG) or
-                          (ThisRef.base = current_procinfo.framepointer)
-                        ) then
+                        not RegInRef(ThisReg, ThisRef) then
                         begin
                           case taicpu(hp1).oppostfix of
                             PF_B:
@@ -2228,10 +2263,9 @@ Implementation
                                   movz  w0,x + (y shl 8)
                                   strh  w0,[sp, #ofs]
 
-                                Only use the stack pointer or frame pointer and an even offset though
-                                to guarantee alignment
+                                MergedStoreAllowed checks that the merged store is properly aligned
                               }
-                              if ((ThisRef.offset mod 2) = 0) and
+                              if MergedStoreAllowed(ThisRef, 2) and
                                 GetNextInstruction(hp1, p_second) and
                                 (p_second.typ = ait_instruction)
 {$ifdef ARM}
@@ -2264,9 +2298,8 @@ Implementation
                                               begin
 
                                                 { See if we can merge 4 bytes at once (this benefits ARM mostly, but provides a speed boost for AArch64 too).
-                                                  The word write must be aligned, so its offset must be a multiple of 4; at an offset
-                                                  that is only even, AArch64 cannot even encode it outside STUR's range of -256 to 255 }
-                                                if ((taicpu(hp1).oper[1]^.ref^.offset mod 4) = 0) and
+                                                  MergedStoreAllowed checks the alignment of the word write and that its offset can be encoded }
+                                                if MergedStoreAllowed(taicpu(hp1).oper[1]^.ref^, 4) and
                                                   GetNextInstruction(hp1_second, hp2) and
                                                   (
 {$ifdef ARM}
@@ -2423,10 +2456,9 @@ Implementation
                                   movk  w0,y,lsl #16
                                   str   w0,[sp, #ofs]
 
-                                Only use the stack pointer or frame pointer and an offset
-                                that's a multiple of 4 though to guarantee alignment
+                                MergedStoreAllowed checks that the merged store is properly aligned
                               }
-                              if ((ThisRef.offset mod 4) = 0) and
+                              if MergedStoreAllowed(ThisRef, 4) and
                                 GetNextInstruction(hp1, p_second) and
                                 (p_second.typ = ait_instruction)
 {$ifdef ARM}
@@ -2587,11 +2619,10 @@ Implementation
                           movk  x0,q,lsl #48
                           str   x0,[sp, #ofs]
 
-                        Only use the stack pointer or frame pointer and an offset
-                        that's a multiple of 8 though to guarantee alignment
+                        MergedStoreAllowed checks that the merged store is properly aligned
                       }
                       ThisRef := taicpu(hp2).oper[1]^.ref^;
-                      if ((ThisRef.offset mod 8) = 0) and
+                      if MergedStoreAllowed(ThisRef, 8) and
                         GetNextInstruction(hp2, p_second) and
                         (p_second.typ = ait_instruction) then
                         case taicpu(p_second).opcode of
@@ -2718,13 +2749,10 @@ Implementation
           if getsupreg(taicpu(p).oper[0]^.reg) = RS_WZR then
             begin
               ThisRef := taicpu(p).oper[1]^.ref^;
+              { The alignment and the encoding of the merged store are
+                checked by MergedStoreAllowed }
               if (ThisRef.addressmode = AM_OFFSET) and
-                (ThisRef.index = NR_NO) and
-                { Only permit writes to the stack, since we can guarantee alignment with that }
-                (
-                  (ThisRef.base = NR_STACK_POINTER_REG) or
-                  (ThisRef.base = current_procinfo.framepointer)
-                ) then
+                (ThisRef.index = NR_NO) then
                 begin
 
                   case taicpu(p).oppostfix of
@@ -2739,10 +2767,9 @@ Implementation
                           movz  w0,x shl 8
                           strh  w0,[sp, #ofs]
 
-                        Only use the stack pointer or frame pointer and an even offset though
-                        to guarantee alignment
+                        MergedStoreAllowed checks that the merged store is properly aligned
                       }
-                      if ((ThisRef.offset mod 2) = 0) and
+                      if MergedStoreAllowed(ThisRef, 2) and
                         GetNextInstruction(p, p_second) and
                         (p_second.typ = ait_instruction) then
                         begin
@@ -2751,7 +2778,8 @@ Implementation
                             A_MOVZ:
                               begin
                                 ThisReg := taicpu(p_second).oper[0]^.reg;
-                                if GetNextInstruction(p_second, hp1_second) and
+                                if not RegInRef(ThisReg, ThisRef) and
+                                  GetNextInstruction(p_second, hp1_second) and
                                   MatchInstruction(hp1_second, A_STR, [PF_B]) and
                                   SuperRegistersEqual(taicpu(hp1_second).oper[0]^.reg, ThisReg) then
                                   begin
@@ -2824,10 +2852,9 @@ Implementation
                           movk  w0,x,lsl #16
                           str   w0,[sp, #ofs]
 
-                        Only use the stack pointer or frame pointer and an offset
-                        that's a multiple of 4 though to guarantee alignment
+                        MergedStoreAllowed checks that the merged store is properly aligned
                       }
-                      if ((ThisRef.offset mod 4) = 0) and
+                      if MergedStoreAllowed(ThisRef, 4) and
                         GetNextInstruction(p, p_second) and
                         (p_second.typ = ait_instruction) then
                         begin
@@ -2835,7 +2862,8 @@ Implementation
                             A_MOVZ:
                               begin
                                 ThisReg := taicpu(p_second).oper[0]^.reg;
-                                if GetNextInstruction(p_second, hp1_second) and
+                                if not RegInRef(ThisReg, ThisRef) and
+                                  GetNextInstruction(p_second, hp1_second) and
                                   MatchInstruction(hp1_second, A_STR, [PF_H]) and
                                   SuperRegistersEqual(taicpu(hp1_second).oper[0]^.reg, ThisReg) then
                                   begin
@@ -2922,10 +2950,9 @@ Implementation
                           movk  x0,y,lsl #48
                           str   x0,[sp, #ofs]
 
-                        Only use the stack pointer or frame pointer and an offset
-                        that's a multiple of 8 though to guarantee alignment
+                        MergedStoreAllowed checks that the merged store is properly aligned
                       }
-                      if ((ThisRef.offset mod 8) = 0) and
+                      if MergedStoreAllowed(ThisRef, 8) and
                         GetNextInstruction(p, p_second) and
                         (p_second.typ = ait_instruction) then
                         begin
@@ -2933,7 +2960,8 @@ Implementation
                             A_MOVZ:
                               begin
                                 ThisReg := taicpu(p_second).oper[0]^.reg;
-                                if GetNextInstruction(p_second, hp1_second) and
+                                if not RegInRef(ThisReg, ThisRef) and
+                                  GetNextInstruction(p_second, hp1_second) and
                                   MatchInstruction(hp1_second, A_MOVK, []) and
                                   GetNextInstruction(hp1_second, hp2_second) and
                                   MatchInstruction(hp2_second, A_STR, [PF_None]) and

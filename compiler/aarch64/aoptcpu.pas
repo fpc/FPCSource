@@ -770,8 +770,7 @@ Implementation
                   movz  w0,x + (y shl 8)
                   strw  w0,[sp, #ofs]
 
-                Only use the stack pointer or frame pointer and an even offset though
-                to guarantee alignment
+                MergedStoreAllowed checks that the merged store is properly aligned
               }
               if TryConstMerge(p, hp1) then
                 begin
