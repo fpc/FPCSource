@@ -259,18 +259,41 @@ Implementation
 
 {$ifdef AARCH64}
   function TARMAsmOptimizer.USxtOp2Op(var p,hp1: tai; shiftmode: tshiftmode): Boolean;
+
+    { the extended register forms allow an additional left shift by 0 to 4 }
+    function ValidShift(opidx: longint; out shiftimm: longint): boolean;
+      begin
+        shiftimm:=0;
+        if taicpu(hp1).ops=opidx then
+          Result:=true
+        else
+          begin
+            Result:=(taicpu(hp1).ops=opidx+1) and
+              (taicpu(hp1).oper[opidx]^.typ=top_shifterop) and
+              (taicpu(hp1).oper[opidx]^.shifterop^.shiftmode=SM_LSL) and
+              (taicpu(hp1).oper[opidx]^.shifterop^.shiftimm<=4);
+            if Result then
+              shiftimm:=taicpu(hp1).oper[opidx]^.shifterop^.shiftimm;
+          end;
+      end;
+
     var
       so: tshifterop;
-      opoffset: Integer;
+      opoffset, shiftimm: longint;
     begin
       Result:=false;
       if ((MatchInstruction(hp1, [A_ADD,A_SUB], [C_None], [PF_None,PF_S]) and
-        (taicpu(hp1).ops=3) and
+         ValidShift(3,shiftimm) and
          MatchOperand(taicpu(hp1).oper[2]^, taicpu(p).oper[0]^.reg) and
-         not(MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg))) or
+         not(MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg)) and
+         { in the extended register form, register 31 is the stack pointer
+           for the first operand and for the destination of add/sub }
+         (getsupreg(taicpu(hp1).oper[1]^.reg)<>RS_XZR) and
+         ((taicpu(hp1).oppostfix=PF_S) or (getsupreg(taicpu(hp1).oper[0]^.reg)<>RS_XZR))) or
          (MatchInstruction(hp1, [A_CMP,A_CMN], [C_None], [PF_None]) and
-         (taicpu(hp1).ops=2) and
-         MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg))
+         ValidShift(2,shiftimm) and
+         MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) and
+         (getsupreg(taicpu(hp1).oper[0]^.reg)<>RS_XZR))
         ) and
         RegEndofLife(taicpu(p).oper[0]^.reg,taicpu(hp1)) and
         { reg1 must not be modified in between }
@@ -288,7 +311,7 @@ Implementation
           taicpu(hp1).ops:=opoffset+3;
           shifterop_reset(so);
           so.shiftmode:=shiftmode;
-          so.shiftimm:=0;
+          so.shiftimm:=shiftimm;
           taicpu(hp1).loadshifterop(opoffset+2,so);
           result:=RemoveCurrentP(p);
         end;
