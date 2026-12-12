@@ -15796,7 +15796,12 @@ unit aoptx86;
                   MatchOptype(Taicpu(hp1),top_const,top_reg) and
                   (Taicpu(hp1).oper[0]^.val=1)
                 ) or
-                ((Taicpu(hp1).opcode=A_INC) or (Taicpu(hp1).opcode=A_DEC))
+                (
+                  ((Taicpu(hp1).opcode=A_INC) or (Taicpu(hp1).opcode=A_DEC)) and
+                  { the instruction becomes unconditional, so it must not access memory:
+                    the access might be invalid or a store races with other threads }
+                  MatchOptype(Taicpu(hp1),top_reg)
+                )
               ) and
               GetNextInstruction(hp1,hp2) and
               FindLabel(TAsmLabel(symbol), hp2) then
@@ -15890,6 +15895,17 @@ unit aoptx86;
                          Taicpu(p).condition:=inverse_cond(Taicpu(p).condition);
                          Taicpu(p).loadreg(0,increg);
 
+                         { turn inc/dec into add/sub with the operand as second operand }
+                         if (Taicpu(hp1).opcode=A_INC) or (Taicpu(hp1).opcode=A_DEC) then
+                           begin
+                             if Taicpu(hp1).opcode=A_INC then
+                               Taicpu(hp1).opcode:=A_ADD
+                             else
+                               Taicpu(hp1).opcode:=A_SUB;
+                             Taicpu(hp1).ops:=2;
+                             Taicpu(hp1).loadoper(1,Taicpu(hp1).oper[0]^);
+                           end;
+
                          if getsubreg(Taicpu(hp1).oper[1]^.reg)<>R_SUBL then
                            begin
                              case getsubreg(Taicpu(hp1).oper[1]^.reg) of
@@ -15923,11 +15939,6 @@ unit aoptx86;
                          else
                            tmpreg := increg;
 
-                         if (Taicpu(hp1).opcode=A_INC) or (Taicpu(hp1).opcode=A_DEC) then
-                           begin
-                             Taicpu(hp1).ops:=2;
-                             Taicpu(hp1).loadoper(1,Taicpu(hp1).oper[0]^)
-                           end;
                          Taicpu(hp1).loadreg(0,tmpreg);
                          AllocRegBetween(tmpreg,p,hp1,UsedRegs);
 
