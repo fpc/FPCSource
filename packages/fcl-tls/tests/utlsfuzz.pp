@@ -382,8 +382,8 @@ function TTLSFuzzer.NewClient: TTestTLSClient;
 
 const
   Suites: array[0..2] of Word = (TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384, TLS_CHACHA20_POLY1305_SHA256);
-  GroupSecp384r1 = $0018;
-  ClientGroups: array[0..2] of Word = (TLSGroupX25519, TLSGroupSecp256r1, GroupSecp384r1);
+  GroupSecp521r1 = $0019;
+  ClientGroups: array[0..3] of Word = (TLSGroupX25519, TLSGroupSecp256r1, TLSGroupSecp384r1, GroupSecp521r1);
 
 var
   I: Integer;
@@ -402,7 +402,7 @@ begin
     if Rand(3)>0 then
       begin
       Insert(ClientGroups[I],Result.Groups,Length(Result.Groups));
-      if (I<2) and (Rand(2)=0) then
+      if (I<3) and (Rand(2)=0) then
         Insert(ClientGroups[I],Result.KeyShareGroups,Length(Result.KeyShareGroups));
       end;
   if Length(Result.Groups)=0 then

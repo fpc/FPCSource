@@ -32,7 +32,7 @@ type
   TTLSCipherSuites = array of TTLSCipherSuite;
 
   // Key exchange groups of this implementation.
-  TTLSGroup = (tgX25519, tgSecp256r1);
+  TTLSGroup = (tgX25519, tgSecp256r1, tgSecp384r1);
   TTLSGroups = array of TTLSGroup;
 
   TTLSSignatureSchemes = array of Word;
@@ -68,7 +68,7 @@ const
     TLS_CHACHA20_POLY1305_SHA256);
   SuiteHashes: array[TTLSCipherSuite] of TTLSHashAlgorithm = (thaSHA256, thaSHA384, thaSHA256);
   SuiteKeyLengths: array[TTLSCipherSuite] of Integer = (16, 32, 32);
-  GroupCodes: array[TTLSGroup] of Word = (TLSGroupX25519, TLSGroupSecp256r1);
+  GroupCodes: array[TTLSGroup] of Word = (TLSGroupX25519, TLSGroupSecp256r1, TLSGroupSecp384r1);
 
 
 function TLSCipherSuiteCode(aSuite: TTLSCipherSuite): Word;

@@ -65,6 +65,7 @@ const
 
   // Named group code points
   TLSGroupSecp256r1 = $0017;
+  TLSGroupSecp384r1 = $0018;
   TLSGroupX25519 = $001D;
 
   // Signature scheme code points

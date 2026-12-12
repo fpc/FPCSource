@@ -59,7 +59,7 @@ Clients have to be told to accept it, for example `curl -k`.
 |---|---|
 | Protocol | TLS 1.3 (RFC 8446), server side |
 | Cipher suites | `TLS_CHACHA20_POLY1305_SHA256` (preferred), `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384` |
-| Key exchange | x25519, secp256r1; HelloRetryRequest when the client sends no usable key share |
+| Key exchange | x25519, secp256r1, secp384r1; HelloRetryRequest when the client sends no usable key share |
 | Signatures | `ecdsa_secp256r1_sha256`, `ecdsa_secp384r1_sha384`, `rsa_pss_rsae_sha256/384/512` |
 | Extensions | SNI acknowledgement, ALPN, KeyUpdate (answered, sent after `KeyUpdateLimit` records, and on demand with `UpdateKeys`) |
 
@@ -73,7 +73,7 @@ All current browsers, curl, wget, Python, Node.js, Java 11 and later, `openssl s
 - No client mode: `Connect` raises `ESSLSocketError`.
 - No client certificates (`VerifyPeerCert`), no PFX/PKCS#12 data; no DES or 3DES encrypted private keys.
 - No session resumption, session tickets or 0-RTT.
-- No P-384 key exchange (P-384 certificates are supported); no post-quantum hybrid groups (clients fall
+- No P-521 key exchange; no post-quantum hybrid groups (clients fall
   back to x25519).
 - The random source is the OS (getrandom, BCryptGenRandom, arc4random). Without one, handshakes fail.
 

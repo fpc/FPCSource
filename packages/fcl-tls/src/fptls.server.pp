@@ -20,11 +20,12 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.SysUtils, System.Hash.Utils, System.Hash.Tls.Kdf, System.Hash.X25519, System.Hash.Ecc,
+  System.SysUtils, System.Hash.Utils, System.Hash.Tls.Kdf, System.Hash.X25519, System.Hash.Ecc, System.Hash.Ecc384,
   FpTls.Consts, FpTls.Types, FpTls.Buffers, FpTls.RecordLayer;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  SysUtils, fphashutils, fptlskdf, fpx25519, fpecc, FpTls.Consts, FpTls.Types, FpTls.Buffers, FpTls.RecordLayer;
+  SysUtils, fphashutils, fptlskdf, fpx25519, fpecc, fpecc384, FpTls.Consts, FpTls.Types, FpTls.Buffers,
+  FpTls.RecordLayer;
 {$ENDIF FPC_DOTTEDUNITS}
 
 const
@@ -543,7 +544,7 @@ constructor TTLSServerConfig.Create;
 begin
   inherited Create;
   FCipherSuites:=[tcsChaCha20Poly1305SHA256,tcsAES128GCMSHA256,tcsAES256GCMSHA384];
-  FGroups:=[tgX25519,tgSecp256r1];
+  FGroups:=[tgX25519,tgSecp256r1,tgSecp384r1];
 end;
 
 
@@ -979,6 +980,43 @@ begin
 end;
 
 
+// ECDH on secp384r1: shared secret for the uncompressed point aClientShare, and the server point in aServerShare.
+function Secp384r1SharedSecret(const aClientShare: TBytes; out aServerShare: TBytes): TBytes;
+
+var
+  lPeer, lPublic: TEcc384PublicKey;
+  lPrivate: TEcc384PrivateKey;
+  lSecret: TEcc384SecretKey;
+  lOK: Boolean;
+
+begin
+  Result:=nil;
+  aServerShare:=nil;
+  if Length(aClientShare)<>1+2*ECC384_BYTES then
+    raise ETLSError.CreateAlertFmt(TLSAlertIllegalParameter,SErrKeyShareSize,[Length(aClientShare)]);
+  if not Ecc384ImportX963(PByte(aClientShare),Length(aClientShare),lPeer) then
+    raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrKeyShareValue);
+  if not Ecc384MakeKey(lPublic,lPrivate) then
+    raise ETLSError.CreateAlert(TLSAlertInternalError,SErrKeyGeneration);
+  try
+    lOK:=Ecdh384SharedSecret(lPeer,lPrivate,lSecret);
+    if lOK then
+      begin
+      SetLength(Result,SizeOf(lSecret));
+      Move(lSecret[0],Result[0],SizeOf(lSecret));
+      end;
+  finally
+    FillChar(lPrivate,SizeOf(lPrivate),0);
+    FillChar(lSecret,SizeOf(lSecret),0);
+  end;
+  if not lOK then
+    raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrKeyShareValue);
+  SetLength(aServerShare,1+2*ECC384_BYTES);
+  if not Ecc384ExportX963(lPublic,PByte(aServerShare),Length(aServerShare)) then
+    raise ETLSError.CreateAlert(TLSAlertInternalError,SErrKeyGeneration);
+end;
+
+
 function TTLSServerConnection.ComputeSharedSecret(const aClientShare: TBytes; out aServerShare: TBytes): TBytes;
 
 var
@@ -1009,6 +1047,8 @@ begin
       raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrKeyShareValue);
     aServerShare:=TX25519.KeyToBytes(lPublic);
     end
+  else if FGroup=tgSecp384r1 then
+    Result:=Secp384r1SharedSecret(aClientShare,aServerShare)
   else
     begin
     if Length(aClientShare)<>1+2*ECC_BYTES then
