@@ -546,6 +546,7 @@ type
     Procedure TestArray_ArrayLitMultiDimAsParam;
     Procedure TestArray_ArrayLitStaticAsParam;
     Procedure TestArray_ForInArrOfString;
+    Procedure TestArray_ForInArrOfRecord;
     Procedure TestExternalClass_TypeCastArrayToExternalClass;
     Procedure TestExternalClass_TypeCastArrayFromExternalClass;
     Procedure TestArrayOfConst_TVarRec;
@@ -13746,6 +13747,86 @@ begin
     '']));
 end;
 
+procedure TTestModule.TestArray_ForInArrOfRecord;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TRec = record',
+  '    x: longint;',
+  '  end;',
+  '  TArr = array[1..2] of longint;',
+  '  TEnum = (red, blue);',
+  '  TSet = set of TEnum;',
+  'var',
+  '  r: TRec;',
+  '  Recs: array of TRec;',
+  '  StaticRecs: array[1..2] of TRec;',
+  '  a: TArr;',
+  '  Arrs: array of TArr;',
+  '  s: TSet;',
+  '  Sets: array of TSet;',
+  'procedure DoIt;',
+  'var LocalR: TRec;',
+  'begin',
+  '  for LocalR in Recs do ;',
+  'end;',
+  'begin',
+  '  for r in Recs do ;',
+  '  for r in StaticRecs do ;',
+  '  for a in Arrs do ;',
+  '  for s in Sets do ;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_ForInArrOfRecord',
+    LinesToStr([ // statements
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '});',
+    'this.TEnum = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "blue",',
+    '  blue: 1',
+    '};',
+    'this.r = this.TRec.$new();',
+    'this.Recs = [];',
+    'this.StaticRecs$a$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = $mod.TRec.$clone(a[c]);',
+    '  return b;',
+    '};',
+    'this.StaticRecs = rtl.arraySetLength(null, this.TRec, 2);',
+    'this.a = rtl.arraySetLength(null, 0, 2);',
+    'this.Arrs = [];',
+    'this.s = {};',
+    'this.Sets = [];',
+    'this.DoIt = function () {',
+    '  var LocalR = $mod.TRec.$new();',
+    '  for (var $in = $mod.Recs, $l = 0, $end = rtl.length($in) - 1; $l <= $end; $l++) LocalR = $in[$l];',
+    '  if ($end >= 0) LocalR = $mod.TRec.$clone(LocalR);',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    'for (var $in = $mod.Recs, $l = 0, $end = rtl.length($in) - 1; $l <= $end; $l++) $mod.r = $in[$l];',
+    'if ($end >= 0) $mod.r = $mod.TRec.$clone($mod.r);',
+    'for (var $in1 = $mod.StaticRecs, $l1 = 0, $end1 = rtl.length($in1) - 1; $l1 <= $end1; $l1++) $mod.r = $in1[$l1];',
+    'if ($end1 >= 0) $mod.r = $mod.TRec.$clone($mod.r);',
+    'for (var $in2 = $mod.Arrs, $l2 = 0, $end2 = rtl.length($in2) - 1; $l2 <= $end2; $l2++) $mod.a = $in2[$l2];',
+    'if ($end2 >= 0) $mod.a = $mod.a.slice(0);',
+    'for (var $in3 = $mod.Sets, $l3 = 0, $end3 = rtl.length($in3) - 1; $l3 <= $end3; $l3++) $mod.s = $in3[$l3];',
+    'if ($end3 >= 0) $mod.s = rtl.refSet($mod.s);',
+    '']));
+end;
+
 procedure TTestModule.TestExternalClass_TypeCastArrayToExternalClass;
 begin
   StartProgram(false);
@@ -13850,6 +13931,7 @@ begin
     '    if ($tmp === 0) if (rtl.length(args) === args[i].VJSValue) ;',
     '  };',
     '  for (var $in = args, $l1 = 0, $end1 = rtl.length($in) - 1; $l1 <= $end1; $l1++) v = $in[$l1];',
+    '  if ($end1 >= 0) v = pas.system.TVarRec.$clone(v);',
     '  args = [];',
     '  args = rtl.arraySetLength(args, pas.system.TVarRec, 2);',
     '};',

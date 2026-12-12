@@ -68,13 +68,119 @@ begin
     end;
 end;
 
+function TPasResolver.GetValueTypeLValueRoot(Expr: TPasElement): TPasElement;
+
+  function IsValueContainer(const R: TPasResolverResult;
+    AllowArrayOrString: boolean): boolean;
+  var
+    TypeEl: TPasType;
+  begin
+    Result:=false;
+    if R.BaseType=btContext then
+      begin
+      TypeEl:=R.LoTypeEl;
+      if TypeEl=nil then
+        exit;
+      if TypeEl.ClassType=TPasRecordType then
+        exit(true);
+      if AllowArrayOrString and (TypeEl.ClassType=TPasArrayType) then
+        exit(not IsDynOrOpenArray(TypeEl));
+      end
+    else if AllowArrayOrString and (R.BaseType in btAllStrings) then
+      exit(true);
+  end;
+
+var
+  C: TClass;
+  Ref: TResolvedReference;
+  R: TPasResolverResult;
+  Params: TParamsExpr;
+begin
+  Result:=nil;
+  while Expr<>nil do
+    begin
+    C:=Expr.ClassType;
+    if C=TBinaryExpr then
+      begin
+      // a.b
+      if TBinaryExpr(Expr).OpCode<>eopSubIdent then
+        exit;
+      Expr:=TBinaryExpr(Expr).Left;
+      ComputeElement(Expr,R,[rcNoImplicitProc]);
+      if not IsValueContainer(R,false) then
+        exit;
+      end
+    else if C=TParamsExpr then
+      begin
+      // a[i]
+      Params:=TParamsExpr(Expr);
+      if Params.Kind<>pekArrayParams then
+        exit;
+      Expr:=Params.Value;
+      ComputeElement(Expr,R,[rcNoImplicitProc]);
+      if not IsValueContainer(R,true) then
+        exit;
+      end
+    else if C=TPrimitiveExpr then
+      begin
+      if TPrimitiveExpr(Expr).Kind<>pekIdent then
+        exit;
+      if not (Expr.CustomData is TResolvedReference) then
+        exit;
+      Ref:=TResolvedReference(Expr.CustomData);
+      if Ref.WithExprScope=nil then
+        exit(Ref.Declaration);
+      // member of a with-expression, e.g. "with v do x:="
+      Expr:=Ref.WithExprScope.Expr;
+      ComputeElement(Expr,R,[rcNoImplicitProc]);
+      if not IsValueContainer(R,false) then
+        exit;
+      end
+    else
+      exit;
+    end;
+end;
+
+function TPasResolver.IsForLoopVarMemberWrite(PosEl: TPasElement;
+  RaiseIfConst: boolean): boolean;
+var
+  Expr, Root: TPasElement;
+begin
+  Result:=false;
+  if not (PosEl is TPasExpr) then
+    exit;
+  // quick check: inside a for loop at all?
+  Expr:=PosEl.Parent;
+  while (Expr<>nil) and (Expr.ClassType<>TPasImplForLoop) do
+    Expr:=Expr.Parent;
+  if Expr=nil then
+    exit;
+  // PosEl can be the right-most identifier of a.b.c -> start at the whole path
+  Expr:=PosEl;
+  while (Expr.Parent is TBinaryExpr)
+      and (TBinaryExpr(Expr.Parent).OpCode=eopSubIdent)
+      and (TBinaryExpr(Expr.Parent).Right=Expr) do
+    Expr:=Expr.Parent;
+  if (Expr.ClassType=TPrimitiveExpr)
+      and not (Expr.CustomData is TResolvedReference) then
+    exit;
+  if (Expr.ClassType=TPrimitiveExpr)
+      and (TResolvedReference(Expr.CustomData).WithExprScope=nil) then
+    exit; // plain identifier, checked by IsVariableConst
+  Root:=GetValueTypeLValueRoot(Expr);
+  if Root=nil then
+    exit;
+  Result:=IsVariableConst(Root,PosEl,RaiseIfConst);
+end;
+
 function TPasResolver.ResolvedElCanBeVarParam(
   const ResolvedEl: TPasResolverResult; PosEl: TPasElement;
   RaiseIfConst: boolean): boolean;
 
   function NotLocked(El: TPasElement): boolean;
   begin
-    Result:=not IsVariableConst(El,PosEl,RaiseIfConst);
+    Result:=not IsVariableConst(El,PosEl,RaiseIfConst)
+        and not IsForLoopVarMemberWrite(PosEl,RaiseIfConst);
   end;
 
 var
@@ -84,7 +190,7 @@ begin
   if [rrfReadable,rrfWritable]*ResolvedEl.Flags<>[rrfReadable,rrfWritable] then
     exit;
   if ResolvedEl.IdentEl=nil then
-    exit(true);
+    exit(not IsForLoopVarMemberWrite(PosEl,RaiseIfConst));
 
   IdentEl:=ResolvedEl.IdentEl;
   if IdentEl.ClassType=TPasVariable then

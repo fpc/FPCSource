@@ -2739,6 +2739,14 @@ type
       LErrorEl: TPasElement; RaiseOnIncompatible: boolean;
       RErrorEl: TPasElement = nil): integer;
     function IsVariableConst(El, PosEl: TPasElement; RaiseIfConst: boolean): boolean; virtual;
+    // Returns the variable whose own storage an l-value writes to, following
+    // record members and static array/string elements, including members
+    // reached via a with-block. Nil if the path goes through a reference
+    // (class, pointer, dynamic array, ...).
+    function GetValueTypeLValueRoot(Expr: TPasElement): TPasElement;
+    // True if the l-value PosEl writes into a member of a for-loop variable
+    // of an enclosing loop, e.g. "for v in a do v.x:=3".
+    function IsForLoopVarMemberWrite(PosEl: TPasElement; RaiseIfConst: boolean): boolean;
     function ResolvedElCanBeVarParam(const ResolvedEl: TPasResolverResult;
       PosEl: TPasElement; RaiseIfConst: boolean = true): boolean;
     // True for a writable string character-index l-value (s[i]) backed by a real

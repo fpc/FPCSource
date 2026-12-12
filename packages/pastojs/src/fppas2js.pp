@@ -24864,6 +24864,62 @@ var
     Result:=SNE;
   end;
 
+  function AddCopyLoopVarAfterLoop(LoopSt: TJSElement; EndVarName: string): TJSElement;
+  // For speed the loop variable references the array element inside the
+  // loop. The resolver forbids writing it inside the loop. After the loop
+  // make it a copy, so that writes after the loop do not alter the array:
+  //   if ($end >= 0) v = TRec.$clone(v);
+  var
+    TypeEl: TPasType;
+    CopyExpr: TJSElement;
+    PosEl: TPasElement;
+    Ass: TJSSimpleAssignStatement;
+    IfSt: TJSIfStatement;
+    GE: TJSRelationalExpressionGE;
+    List: TJSStatementList;
+  begin
+    Result:=LoopSt;
+    PosEl:=El.VariableName;
+    TypeEl:=VarResolved.LoTypeEl;
+    CopyExpr:=nil;
+    if VarResolved.BaseType=btSet then
+      // rtl.refSet(v)
+      CopyExpr:=CreateReferencedSet(PosEl,ConvertExpression(El.VariableName,AContext))
+    else if VarResolved.BaseType<>btContext then
+      exit
+    else if TypeEl is TPasRecordType then
+      // TRec.$clone(v)
+      CopyExpr:=CreateRecordCallClone(PosEl,TPasRecordType(TypeEl),
+                  ConvertExpression(El.VariableName,AContext),AContext)
+    else if (TypeEl is TPasArrayType) and not aResolver.IsDynOrOpenArray(TypeEl) then
+      // TArr$clone(v)
+      CopyExpr:=CreateCloneStaticArray(PosEl,TPasArrayType(TypeEl),
+                  ConvertExpression(El.VariableName,AContext),AContext)
+    else
+      exit;
+
+    Ass:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,PosEl));
+    Ass.LHS:=ConvertExpression(El.VariableName,AContext);
+    Ass.Expr:=CopyExpr;
+
+    List:=TJSStatementList(CreateElement(TJSStatementList,El));
+    List.A:=LoopSt;
+    if EndVarName<>'' then
+      begin
+      // copy only if the loop ran
+      IfSt:=TJSIfStatement(CreateElement(TJSIfStatement,PosEl));
+      GE:=TJSRelationalExpressionGE(CreateElement(TJSRelationalExpressionGE,PosEl));
+      GE.A:=CreatePrimitiveDotExpr(EndVarName,PosEl);
+      GE.B:=CreateLiteralNumber(PosEl,0);
+      IfSt.Cond:=GE;
+      IfSt.BTrue:=Ass;
+      List.B:=IfSt;
+      end
+    else
+      List.B:=Ass;
+    Result:=List;
+  end;
+
 Var
   ForSt : TJSBodyStatement;
   List: TJSStatementList;
@@ -25178,6 +25234,10 @@ begin
         ForSt.Body:=List;
         end;
       end;
+
+    if (aResolver<>nil) and (InKind=ikArray) and HasLoopVar then
+      Statements:=AddCopyLoopVarAfterLoop(Statements,CurEndVarName);
+
     Result:=Statements;
   finally
     ReleaseEvalValue(StartValue);
