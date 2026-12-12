@@ -605,6 +605,10 @@ const
           hp:=taddnode(left).left;
           taddnode(left).left:=taddnode(left).right;
           taddnode(left).right:=right;
+          if nf_is_currency in flags then
+            include(left.flags,nf_is_currency)
+          else
+            exclude(left.flags,nf_is_currency);
           left.resultdef:=nil;
           do_typecheckpass(left);
           hp2:=left.simplify(forinline);
@@ -635,6 +639,10 @@ const
 
           taddnode(right).right:=taddnode(right).left;
           taddnode(right).left:=left;
+          if nf_is_currency in flags then
+            include(right.flags,nf_is_currency)
+          else
+            exclude(right.flags,nf_is_currency);
 
           right.resultdef:=nil;
           do_typecheckpass(right);
@@ -1290,7 +1298,7 @@ const
                             Internalerror(2020060801);
                         end;
                       end
-                    else if (trealconstnode(left).value_real=1) and (nodetype=muln) then
+                    else if (trealconstnode(left).value_real=1) and (nodetype=muln) and not(nf_is_currency in left.flags) then
                       begin
                         result:=right.getcopy;
                         exit;
@@ -1299,6 +1307,8 @@ const
                       (node_complexity(right)<=1) then
                       begin
                         result:=caddnode.create_internal(addn,right.getcopy,right.getcopy);
+                        if nf_is_currency in flags then
+                          include(result.flags,nf_is_currency);
                         exit;
                       end;
                   end
@@ -1323,7 +1333,7 @@ const
                             Internalerror(2020060802);
                         end;
                       end
-                    else if (trealconstnode(right).value_real=1) and (nodetype in [muln,slashn]) then
+                    else if (trealconstnode(right).value_real=1) and (nodetype in [muln,slashn]) and not(nf_is_currency in right.flags) then
                       begin
                         result:=left.getcopy;
                         exit;
@@ -1332,6 +1342,8 @@ const
                       (node_complexity(left)<=1) then
                       begin
                         result:=caddnode.create_internal(addn,left.getcopy,left.getcopy);
+                        if nf_is_currency in flags then
+                          include(result.flags,nf_is_currency);
                         exit;
                       end;
                   end
