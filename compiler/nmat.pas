@@ -604,11 +604,10 @@ implementation
 
         { when currency is used set the result of the
           parameters to s64bit, so they are not converted }
-        if nf_is_currency in flags then
-          begin
-            left.resultdef:=s64inttype;
-            right.resultdef:=s64inttype;
-          end;
+        if is_currency(left.resultdef) then
+          left.resultdef:=s64inttype;
+        if is_currency(right.resultdef) then
+          right.resultdef:=s64inttype;
 
         { otherwise create a call to a helper }
         if nodetype = divn then
@@ -624,6 +623,10 @@ implementation
 
         result := ccallnode.createintern(procname,ccallparanode.create(left,
           ccallparanode.create(right,nil)));
+        { the call takes the operation's place: a scaled Currency result
+          stays marked as scaled for the expression around it }
+        if nf_is_currency in flags then
+          include(result.flags,nf_is_currency);
         left := nil;
         right := nil;
         firstpass(result);
@@ -641,6 +644,7 @@ implementation
         result := nil;
         { divide/mod a number by a constant which is a power of 2? }
         if (right.nodetype = ordconstn) and
+          not is_currency(resultdef) and
           isabspowerof2(tordconstnode(right).value,power) and
 {$if defined(cpu64bitalu) or defined(cpuhighleveltarget)}
           { for 64 bit, we leave the optimization to the cg }
