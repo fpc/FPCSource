@@ -250,13 +250,17 @@ function VFPCw2ExceptionMask(cw: dword): TFPUExceptionMask;
 
 
 function GetExceptionMask: TFPUExceptionMask;
+  var
+    cw : dword;
   begin
-    { some ARM CPUs ignore writing to the hardware mask and just return 0, so we need to return
-      the softfloat mask which should be in sync with the hard one }
-    if VFP_GetCW=0 then
+    cw:=VFP_GetCW;
+    { some ARM CPUs ignore writing to the trap enable bits and just return 0 for them, so we need
+      to return the softfloat mask which should be in sync with the hard one; the other bits
+      (status flags, condition flags, rounding mode etc.) do not tell anything about this }
+    if (cw and _VFP_ENABLE_ALL)=0 then
       Result:=softfloat_exception_mask
     else
-      Result:=VFPCw2ExceptionMask(VFP_GetCW);
+      Result:=VFPCw2ExceptionMask(cw);
   end;
 
 
@@ -264,8 +268,8 @@ function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
   var
     cw : dword;
   begin
+    Result:=GetExceptionMask;
     cw:=VFP_GetCW;
-    Result:=VFPCw2ExceptionMask(cw);
     cw:=cw and not(_VFP_ENABLE_ALL);
 
 {$ifndef darwin}
