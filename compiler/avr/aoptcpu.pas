@@ -1447,9 +1447,7 @@ Implementation
                 EQ = Z=1; NE = Z=0;
                 MI = N=1; PL = N=0; }
               MatchInstruction(hp2, A_BRxx) and
-              ((taicpu(hp2).condition in [C_EQ,C_NE,C_MI,C_PL]) or
-              { sub/sbc set all flags }
-               (taicpu(p).opcode in [A_SUB,A_SBI])){ and
+              ((taicpu(hp2).condition in [C_EQ,C_NE,C_MI,C_PL])){ and
               no flag allocation tracking implemented yet on avr
               assigned(FindRegDealloc(NR_DEFAULTFLAGS,tai(hp2.Next)))} then
               begin
