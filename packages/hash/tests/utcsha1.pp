@@ -20,6 +20,8 @@ type
     procedure TestTwoBlocks;
     // SHA-1 of a million 'a' characters in 1000 updates.
     procedure TestMillionA;
+    // SHA1File with a file that cannot be opened: raises EFileNotFoundException and keeps FileMode.
+    procedure TestSHA1FileMissing;
   end;
 
 implementation
@@ -54,6 +56,34 @@ begin
     SHA1Update(lCtx, PAnsiChar(lData)^, 1000);
   SHA1Final(lCtx, lDigest);
   AssertEquals('SHA-1 of a million ''a''', '34aa973cd4c4daa4f61eeb2bdbad27316534016f', SHA1Print(lDigest));
+end;
+
+
+procedure TTestSha1.TestSHA1FileMissing;
+
+var
+  lName: String;
+  lMode: Byte;
+  lRaised: Boolean;
+
+begin
+  lName:=IncludeTrailingPathDelimiter(GetTempDir(False))+'tcsha1missing'+IntToStr(GetProcessID)
+    +DirectorySeparator+'missing.txt';
+  lMode:=FileMode;
+  try
+    FileMode:=1;
+    lRaised:=False;
+    try
+      SHA1File(lName);
+    except
+      on EFileNotFoundException do
+        lRaised:=True;
+    end;
+    AssertTrue('EFileNotFoundException for a missing file',lRaised);
+    AssertEquals('FileMode after a missing file',1,FileMode);
+  finally
+    FileMode:=lMode;
+  end;
 end;
 
 
