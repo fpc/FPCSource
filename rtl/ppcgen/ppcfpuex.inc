@@ -14,12 +14,12 @@ const
   FP_RND_RN = 0;
   FP_RND_RP = 2;
   FP_RND_RM = 3;
-  FP_RND_SHIFT = 28;
   FP_RND_MASK = 3;
 
-procedure fpc_setup_fpu;
-var
-  cw: TNativeFPUControlWord;
+  { "exception happened" flags }
+  ExceptionsPendingMask = %11111111111111100000011100000000;
+
+procedure fpc_clear_fpu_exceptions;
 begin
   asm
     { clear all "exception happened" flags we care about}
@@ -31,9 +31,6 @@ begin
     mtfsb0 22
     mtfsb0 23
   end;
-  cw:=GetNativeFPUControlWord;
-  cw:=(cw and not(OverflowMask or UnderflowMask or InexactMask or (FP_RND_MASK shl FP_RND_SHIFT))) or InvalidOperationMask or ZeroDivideMask or (FP_RND_RN shl FP_RND_SHIFT);
-  SetNativeFPUControlWord(cw);
 end;
 
 
@@ -55,7 +52,6 @@ procedure fpc_set_ppc_fpsrc(cw: TNativeFPUControlWord);
 var
   cwtemp: qword;
 begin
-  DefaultFPUControlWord:=cw;
   cwtemp:=cw;
   asm
     lfd f0, cwtemp
@@ -86,17 +82,9 @@ function fp_read_rnd: word;cdecl;external;
 function fp_swap_rnd(RoundMode: word): word;cdecl;external;
 function fp_trap(flag: longint): longint;cdecl; external;
 
-procedure fpc_setup_fpu;
-var
-  cw: TNativeFPUControlWord;
+procedure fpc_clear_fpu_exceptions;
 begin
   feclearexcept(InvalidOperationMask or OverflowMask or UnderflowMask or ZeroDivideMask or InexactMask);
-  if fp_trap(FP_TRAP_SYNC)<0 then
-    fp_trap(FP_TRAP_IMP_REC);
-  cw:=GetNativeFPUControlWord;
-  cw.rndmode:=FP_RND_RN;
-  cw.exceptionmask:=InvalidOperationMask or ZeroDivideMask;
-  SetNativeFPUControlWord(cw);
 end;
 
 
@@ -151,7 +139,6 @@ begin
     disablemask:=disablemask or InexactMask;
   fp_enable(enablemask);
   fp_disable(disablemask);
-  DefaultFPUControlWord:=cw;
 end;
 {$endif}
 
@@ -162,18 +149,103 @@ function GetNativeFPUControlWord: TNativeFPUControlWord; {$if defined(SYSTEMINLI
   end;
 
 
-procedure SetNativeFPUControlWord(const cw: TNativeFPUControlWord); {$if defined(SYSTEMINLINE)}inline;{$endif}
+{ sets the fpscr and the softfloat state (powerpc might use softfloat code) of the
+  current thread to cw }
+procedure setfpustate(const cw: TNativeFPUControlWord);
+const
+{$ifndef aix}
+  bits2rm: array[0..3] of TFPURoundingMode = (rmNearest,rmTruncate,rmUp,rmDown);
+{$else aix}
+  bits2rm: array[0..3] of TFPURoundingMode = (rmTruncate,rmNearest,rmUp,rmDown);
+{$endif aix}
+var
+  enabled: dword;
+  mask: TFPUExceptionMask;
+begin
+  fpc_set_ppc_fpsrc(cw);
+{$ifndef aix}
+  enabled:=cw;
+  softfloat_rounding_mode:=bits2rm[cw and 3];
+{$else aix}
+  enabled:=cw.exceptionmask;
+  softfloat_rounding_mode:=bits2rm[cw.rndmode and 3];
+{$endif aix}
+  { there is no denormal exception }
+  mask:=[exDenormalized];
+  if (enabled and InvalidOperationMask)=0 then
+    include(mask,exInvalidOp);
+  if (enabled and ZeroDivideMask)=0 then
+    include(mask,exZeroDivide);
+  if (enabled and OverflowMask)=0 then
+    include(mask,exOverflow);
+  if (enabled and UnderflowMask)=0 then
+    include(mask,exUnderflow);
+  if (enabled and InexactMask)=0 then
+    include(mask,exPrecision);
+  softfloat_exception_mask:=mask;
+end;
+
+
+{ like on x86, the last control word set becomes the default for new threads }
+procedure SetNativeFPUControlWord(const cw: TNativeFPUControlWord);
   begin
-    fpc_set_ppc_fpsrc(cw);
+    setfpustate(cw);
+{$ifndef aix}
+    DefaultFPUControlWord:=cw and not(ExceptionsPendingMask);
+{$else aix}
+    DefaultFPUControlWord:=cw;
+{$endif aix}
   end;
 
 
-{$define FPC_SYSTEM_HAS_SYSINITFPU}
-procedure SysInitFPU;{$ifdef SYSTEMINLINE}inline;{$endif}
+{$define FPC_SYSTEM_HAS_FPC_CPUINIT}
+procedure fpc_cpuinit;
 begin
-  { powerpc might use softfloat code }
+  DefaultFPUControlWord:=GetNativeFPUControlWord;
+{$ifndef aix}
+  DefaultFPUControlWord:=DefaultFPUControlWord and not(ExceptionsPendingMask);
+{$endif aix}
+{$ifdef FPC_HAS_FEATURE_DYNLIBS}
+  { don't let libraries influence the FPU cw set by the host program }
+  if not(IsLibrary) then
+{$endif FPC_HAS_FEATURE_DYNLIBS}
+    begin
+{$ifndef aix}
+      { round to nearest, enable invalid operation and division by zero exceptions }
+      DefaultFPUControlWord:=(DefaultFPUControlWord and not(OverflowMask or UnderflowMask or InexactMask or FP_RND_MASK)) or
+        InvalidOperationMask or ZeroDivideMask or FP_RND_RN;
+{$else aix}
+      { round to nearest, enable invalid operation, division by zero and overflow exceptions }
+      DefaultFPUControlWord.rndmode:=FP_RND_RN;
+      DefaultFPUControlWord.exceptionmask:=InvalidOperationMask or ZeroDivideMask or OverflowMask;
+{$endif aix}
+    end;
+  SysInitFPU;
+end;
+
+
+{ initializes the FPU of the current thread with the default control word }
+{$define FPC_SYSTEM_HAS_SYSINITFPU}
+procedure SysInitFPU;
+begin
   softfloat_exception_flags:=[];
-  softfloat_exception_mask:=[float_flag_underflow, float_flag_overflow, float_flag_inexact, float_flag_denormal];
-  fpc_setup_fpu;
+  fpc_clear_fpu_exceptions;
+{$ifdef aix}
+  { enable floating point exception traps }
+  if DefaultFPUControlWord.exceptionmask<>0 then
+    if fp_trap(FP_TRAP_SYNC)<0 then
+      fp_trap(FP_TRAP_IMP_REC);
+{$endif aix}
+  setfpustate(DefaultFPUControlWord);
+end;
+
+
+{ only clears the exception flags: it is called by float_raise, also for masked
+  exceptions, so it must not change the exception mask of the current thread }
+{$define FPC_SYSTEM_HAS_SYSRESETFPU}
+procedure SysResetFPU;
+begin
+  softfloat_exception_flags:=[];
+  fpc_clear_fpu_exceptions;
 end;
 {$endif NOT FPU_NONE}
