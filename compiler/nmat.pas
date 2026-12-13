@@ -152,9 +152,20 @@ implementation
       begin
         result:=nil;
 
+        { with only one Currency operand, the other one is not scaled yet:
+          wait for the simplification after the type conversions, as a
+          modulo of Currency depends on the scaling }
+        if (nodetype=modn) and
+           (is_currency(left.resultdef)<>is_currency(right.resultdef)) then
+          exit;
+
         if is_constintnode(right) then
           begin
-            if is_currency(right.resultdef) and (nf_is_currency in right.flags) then
+            { a scaled Currency divisor of 1 is 10000, but mod works on the
+              raw values, so x mod y is only 0 for a raw y of 1 or -1 }
+            if (nodetype=divn) and
+               is_currency(right.resultdef) and
+               (nf_is_currency in right.flags) then
               identity:=10000
             else
               identity:=1;
