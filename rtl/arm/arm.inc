@@ -51,21 +51,72 @@ asm
 end;
 
 
-procedure SetNativeFPUControlWord(const cw: TNativeFPUControlWord);
-begin
-  DefaultFPUControlWord:=cw;
-  asm
-    ldr r0, cw
-    wfs r0
-  end;
+procedure setfpsr(cw: TNativeFPUControlWord); assembler; nostackframe;
+asm
+  wfs r0
 end;
 
-Procedure SysInitFPU;{$ifdef SYSTEMINLINE}inline;{$endif}
+
+{ sets the fpsr and the softfloat exception mask of the current thread to cw }
+procedure setfpustate(cw: TNativeFPUControlWord);
+var
+  mask: TFPUExceptionMask;
 begin
-  { Enable FPU exceptions, but disable INEXACT, UNDERFLOW, DENORMAL }
-  SetNativeFPUControlWord((GetNativeFPUControlWord and $ffe0ffff) or $00070000);
-  softfloat_exception_mask:=[float_flag_underflow,float_flag_inexact,float_flag_denormal];
+  setfpsr(cw);
+  { the denormal exception cannot be enabled }
+  mask:=[exDenormalized];
+  if (cw and $00010000)=0 then
+    include(mask,exInvalidOp);
+  if (cw and $00020000)=0 then
+    include(mask,exZeroDivide);
+  if (cw and $00040000)=0 then
+    include(mask,exOverflow);
+  if (cw and $00080000)=0 then
+    include(mask,exUnderflow);
+  if (cw and $00100000)=0 then
+    include(mask,exPrecision);
+  softfloat_exception_mask:=mask;
+end;
+
+
+{ like on x86, the last control word set becomes the default for new threads }
+procedure SetNativeFPUControlWord(const cw: TNativeFPUControlWord);
+begin
+  setfpustate(cw);
+  DefaultFPUControlWord:=cw;
+end;
+
+
+{$define FPC_SYSTEM_HAS_FPC_CPUINIT}
+procedure fpc_cpuinit;
+begin
+{$ifdef FPC_HAS_FEATURE_DYNLIBS}
+  { don't let libraries influence the FPU cw set by the host program }
+  if IsLibrary then
+    DefaultFPUControlWord:=GetNativeFPUControlWord
+  else
+{$endif}
+    { Enable FPU exceptions, but disable INEXACT, UNDERFLOW, DENORMAL }
+    DefaultFPUControlWord:=(GetNativeFPUControlWord and $ffe0ffff) or $00070000;
+  SysInitFPU;
+end;
+
+
+{ initializes the FPU of the current thread with the default control word }
+Procedure SysInitFPU;
+begin
+  setfpustate(DefaultFPUControlWord and not($1f));
   softfloat_exception_flags:=[];
+end;
+
+
+{ only clears the exception flags: it is called by float_raise, also for masked
+  exceptions, so it must not change the exception mask of the current thread }
+{$define FPC_SYSTEM_HAS_SYSRESETFPU}
+Procedure SysResetFPU;
+begin
+  softfloat_exception_flags:=[];
+  setfpsr(GetNativeFPUControlWord and not($1f));
 end;
 
 {$elseif defined(FPUARM_HAS_VFP_EXTENSION)}
@@ -92,25 +143,86 @@ function getfpscr: sizeuint; nostackframe; assembler; nostackframe;
   end;
 
 
-procedure setfpscr(flags : sizeuint);
-  begin
-    DefaultFPUControlWord:=flags and not(FPSCR_EXCEPTIONS);
-    asm
-      ldr r0, flags
-      fmxr fpscr,r0
-    end;
+procedure setfpscr(flags : sizeuint); nostackframe; assembler;
+  asm
+    fmxr fpscr,r0
   end;
+
+
+const
+  FPSCR_IOE = 1 shl 8;
+  FPSCR_DZE = 1 shl 9;
+  FPSCR_OFE = 1 shl 10;
+  FPSCR_UFE = 1 shl 11;
+  FPSCR_IXE = 1 shl 12;
+  FPSCR_IDE = 1 shl 15;
+  FPSCR_ENABLES = FPSCR_IOE or FPSCR_DZE or FPSCR_OFE or FPSCR_UFE or FPSCR_IXE or FPSCR_IDE;
+
+
+{ the exception enable bits of fpscr are RAZ on many implementations, so the
+  thread's softfloat state (softfloat_exception_mask, softfloat_rounding_mode)
+  is the authoritative one; the native control word combines both }
+function fpscr_exception_bits(const mask: TFPUExceptionMask): sizeuint;
+  begin
+    result:=0;
+    if not(exInvalidOp in mask) then
+      result:=result or FPSCR_IOE;
+    if not(exZeroDivide in mask) then
+      result:=result or FPSCR_DZE;
+    if not(exOverflow in mask) then
+      result:=result or FPSCR_OFE;
+    if not(exUnderflow in mask) then
+      result:=result or FPSCR_UFE;
+    if not(exPrecision in mask) then
+      result:=result or FPSCR_IXE;
+    if not(exDenormalized in mask) then
+      result:=result or FPSCR_IDE;
+  end;
+
+
+{ sets the fpscr and the softfloat state of the current thread to cw }
+procedure setfpustate(cw: sizeuint);
+  const
+    bits2rm: array[0..3] of TFPURoundingMode = (rmNearest,rmUp,rmDown,rmTruncate);
+  var
+    mask: TFPUExceptionMask;
+  begin
+{$ifdef darwin}
+    { Floating point exceptions cause kernel panics on iPhoneOS 2.2.1... }
+    setfpscr(cw and not(FPSCR_ENABLES));
+{$else darwin}
+    setfpscr(cw);
+{$endif darwin}
+    mask:=[];
+    if (cw and FPSCR_IOE)=0 then
+      include(mask,exInvalidOp);
+    if (cw and FPSCR_DZE)=0 then
+      include(mask,exZeroDivide);
+    if (cw and FPSCR_OFE)=0 then
+      include(mask,exOverflow);
+    if (cw and FPSCR_UFE)=0 then
+      include(mask,exUnderflow);
+    if (cw and FPSCR_IXE)=0 then
+      include(mask,exPrecision);
+    if (cw and FPSCR_IDE)=0 then
+      include(mask,exDenormalized);
+    softfloat_exception_mask:=mask;
+    softfloat_rounding_mode:=bits2rm[(cw shr 22) and 3];
+  end;
+
 
 {$define FPC_SYSTEM_HAS_GETSETNATIVEFPUCONTROLWORD}
-function GetNativeFPUControlWord: TNativeFPUControlWord; {$if defined(SYSTEMINLINE)}inline;{$endif}
+function GetNativeFPUControlWord: TNativeFPUControlWord;
   begin
-    result:=getfpscr;
+    result:=(getfpscr and not(FPSCR_ENABLES)) or fpscr_exception_bits(softfloat_exception_mask);
   end;
 
 
-procedure SetNativeFPUControlWord(const cw: TNativeFPUControlWord); {$if defined(SYSTEMINLINE)}inline;{$endif}
+{ like on x86, the last control word set becomes the default for new threads }
+procedure SetNativeFPUControlWord(const cw: TNativeFPUControlWord);
   begin
-    setfpscr(cw);
+    setfpustate(cw);
+    DefaultFPUControlWord:=cw and not(FPSCR_EXCEPTIONS);
   end;
 
 
@@ -169,29 +281,42 @@ procedure fpc_throwfpuexception;[public,alias:'FPC_THROWFPUEXCEPTION'];
   end;
 
 
-Procedure SysInitFPU;{$ifdef SYSTEMINLINE}inline;{$endif}
-begin
-  { Enable FPU exceptions, but disable INEXACT, UNDERFLOW, DENORMAL }
-  asm
-    fmrx r0,fpscr
-    // set "round to nearest" mode
-    and  r0,r0,#0xff3fffff
-    // mask "exception happened" and overflow flags
-    and  r0,r0,#0xffffff20
-    // mask exception flags
-    and  r0,r0,#0xffff40ff
-{$ifndef darwin}
-    // Floating point exceptions cause kernel panics on iPhoneOS 2.2.1...
-
-    // disable flush-to-zero mode (IEEE math compliant)
-    and  r0,r0,#0xfeffffff
-    // enable invalid operation, div-by-zero and overflow exceptions
-    orr  r0,r0,#0x00000700
+{$define FPC_SYSTEM_HAS_FPC_CPUINIT}
+procedure fpc_cpuinit;
+  begin
+{$ifdef FPC_HAS_FEATURE_DYNLIBS}
+    { don't let libraries influence the FPU cw set by the host program }
+    if IsLibrary then
+      DefaultFPUControlWord:=getfpscr and not(FPSCR_EXCEPTIONS)
+    else
 {$endif}
-    fmxr fpscr,r0
+      { round to nearest, enable invalid operation, division by zero and
+        overflow exceptions }
+      DefaultFPUControlWord:=(getfpscr and $ff3fffff and $ffffff20 and $ffff40ff
+{$ifndef darwin}
+        { disable flush-to-zero mode (IEEE math compliant) }
+        and $feffffff
+{$endif}
+        ) or FPSCR_IOE or FPSCR_DZE or FPSCR_OFE;
+    SysInitFPU;
   end;
-  softfloat_exception_mask:=[float_flag_underflow,float_flag_inexact,float_flag_denormal];
+
+
+{ initializes the FPU of the current thread with the default control word }
+Procedure SysInitFPU;
+begin
+  setfpustate(DefaultFPUControlWord);
   softfloat_exception_flags:=[];
+end;
+
+
+{ only clears the exception flags: it is called by float_raise, also for masked
+  exceptions, so it must not change the exception mask of the current thread }
+{$define FPC_SYSTEM_HAS_SYSRESETFPU}
+Procedure SysResetFPU;
+begin
+  softfloat_exception_flags:=[];
+  setfpscr(getfpscr and not(FPSCR_EXCEPTIONS));
 end;
 
 {$endif defined(FPUARM_HAS_VFP_EXTENSION)}

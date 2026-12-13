@@ -199,8 +199,7 @@ function SetRoundMode(const RoundMode: TFPURoundingMode): TFPURoundingMode;
     mode: dword;
     oldcw: dword;
   begin
-    softfloat_rounding_mode:=RoundMode;
-    oldcw:=VFP_GetCW;
+    oldcw:=GetNativeFPUControlWord;
     case (RoundMode) of
       rmNearest :      mode := 0;
       rmUp :           mode := 1;
@@ -208,7 +207,8 @@ function SetRoundMode(const RoundMode: TFPURoundingMode): TFPURoundingMode;
       rmTruncate :     mode := 3;
     end;
     mode:=mode shl _VFP_ROUNDINGMODE_MASK_SHIFT;
-    VFP_SetCW((oldcw and (not _VFP_ROUNDINGMODE_MASK)) or mode);
+    { sets softfloat_rounding_mode as well }
+    SetNativeFPUControlWord((oldcw and (not _VFP_ROUNDINGMODE_MASK)) or mode);
     result := VFPCw2RoundingMode(oldcw);
   end;
 
@@ -269,10 +269,9 @@ function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
     cw : dword;
   begin
     Result:=GetExceptionMask;
-    cw:=VFP_GetCW;
+    cw:=GetNativeFPUControlWord;
     cw:=cw and not(_VFP_ENABLE_ALL);
 
-{$ifndef darwin}
     if not(exInvalidOp in Mask) then
       cw:=cw or _VFP_ENABLE_IM;
 
@@ -290,9 +289,9 @@ function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
 
     if not(exPrecision in Mask) then
       cw:=cw or _VFP_ENABLE_PM;
-{$endif}
-    VFP_SetCW(cw);
-    softfloat_exception_mask:=Mask;
+    { sets softfloat_exception_mask as well, on darwin the enable bits are not
+      written to fpscr }
+    SetNativeFPUControlWord(cw);
   end;
 
 
