@@ -30,6 +30,7 @@ type
     procedure CheckSmallStream(aLevel: TCompressionLevel);
     procedure CheckZipEntries(aCount: Integer; aEmpty: Boolean);
     procedure WriteBackslashZip(const aZipFile: String; aOS: Byte);
+    procedure WriteOSXZip(const aZipFile: String);
     function ExaminedName(const aZipFile: String; aConvert: Boolean): String;
   protected
     procedure SetUp; override;
@@ -57,6 +58,8 @@ type
     procedure TestDiskFileSeparator;
     // Reads entries with a backslash in their name, made on a FAT and on a Unix host.
     procedure TestConvertBackslashes;
+    // Examines a directory, a link and a file entry made on a Darwin host.
+    procedure TestOSXAttributes;
     // Terminates extraction in the middle of a large entry.
     procedure TestTerminate;
   end;
@@ -575,6 +578,104 @@ begin
     FileExists(FTempDir+'dir'+DirectorySeparator+'b.txt'));
   WriteBackslashZip(lZipFile,OS_UNIX);
   AssertEquals('Unix entry with ConvertBackslashes',lDefault,ExaminedName(lZipFile,True));
+end;
+
+
+const
+  cOSXModes: array[0..2] of LongWord = (
+    UNIX_DIR or UNIX_DEFAULT,
+    UNIX_LINK or UNIX_DEFAULT,
+    UNIX_FILE or UNIX_RUSR or UNIX_WUSR or UNIX_RGRP or UNIX_ROTH);
+
+
+// Writes a zip with the entries dir, link and file.txt, made on a Darwin host
+// and having the Unix modes of cOSXModes.
+procedure TTestZipper.WriteOSXZip(const aZipFile: String);
+
+var
+  lZipper: TZipper;
+  lDir, lLink, lContent: TStringStream;
+  lData: TBytes;
+  lFile: TFileStream;
+  lI, lEntry: Integer;
+
+begin
+  lDir:=TStringStream.Create('');
+  lLink:=TStringStream.Create('file.txt');
+  lContent:=TStringStream.Create('c');
+  lZipper:=TZipper.Create;
+  try
+    lZipper.FileName:=aZipFile;
+    lZipper.Entries.AddFileEntry(lDir,'dir');
+    lZipper.Entries.AddFileEntry(lLink,'link');
+    lZipper.Entries.AddFileEntry(lContent,'file.txt');
+    lZipper.ZipAllFiles;
+  finally
+    lZipper.Free;
+    lDir.Free;
+    lLink.Free;
+    lContent.Free;
+  end;
+  lFile:=TFileStream.Create(aZipFile,fmOpenRead);
+  try
+    SetLength(lData,lFile.Size);
+    lFile.ReadBuffer(lData[0],Length(lData));
+  finally
+    lFile.Free;
+  end;
+  // Host system byte and external attributes of each central directory entry;
+  // the Unix mode is in the upper 16 bits of the external attributes.
+  lEntry:=0;
+  for lI:=0 to Length(lData)-42 do
+    if (lData[lI]=$50) and (lData[lI+1]=$4B) and (lData[lI+2]=1) and (lData[lI+3]=2) then
+      begin
+      AssertTrue('Central directory entry',lEntry<=High(cOSXModes));
+      lData[lI+5]:=OS_OSX;
+      lData[lI+38]:=0;
+      lData[lI+39]:=0;
+      lData[lI+40]:=Byte(cOSXModes[lEntry]);
+      lData[lI+41]:=Byte(cOSXModes[lEntry] shr 8);
+      Inc(lEntry);
+      end;
+  AssertEquals('Central directory entries',Length(cOSXModes),lEntry);
+  lFile:=TFileStream.Create(aZipFile,fmCreate);
+  try
+    lFile.WriteBuffer(lData[0],Length(lData));
+  finally
+    lFile.Free;
+  end;
+end;
+
+
+procedure TTestZipper.TestOSXAttributes;
+
+var
+  lZipFile: String;
+  lUnZipper: TUnZipper;
+  lI: Integer;
+
+begin
+  lZipFile:=FTempDir+'osx.zip';
+  WriteOSXZip(lZipFile);
+  lUnZipper:=TUnZipper.Create;
+  try
+    lUnZipper.FileName:=lZipFile;
+    lUnZipper.Examine;
+    AssertEquals('Entry count',Length(cOSXModes),lUnZipper.Entries.Count);
+    for lI:=0 to lUnZipper.Entries.Count-1 do
+      begin
+      AssertEquals('Host system of '+lUnZipper.Entries[lI].ArchiveFileName,OS_OSX,lUnZipper.Entries[lI].OS);
+      AssertEquals('Attributes of '+lUnZipper.Entries[lI].ArchiveFileName,cOSXModes[lI],lUnZipper.Entries[lI].Attributes);
+      end;
+    AssertTrue('dir is a directory',lUnZipper.Entries[0].IsDirectory);
+    AssertFalse('dir is no link',lUnZipper.Entries[0].IsLink);
+    AssertFalse('link is no directory',lUnZipper.Entries[1].IsDirectory);
+    AssertTrue('link is a link',lUnZipper.Entries[1].IsLink);
+    AssertFalse('file.txt is no directory',lUnZipper.Entries[2].IsDirectory);
+    AssertFalse('file.txt is no link',lUnZipper.Entries[2].IsLink);
+  finally
+    lUnZipper.Free;
+  end;
 end;
 
 
