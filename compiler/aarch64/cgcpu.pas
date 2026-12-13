@@ -2031,9 +2031,17 @@ implementation
             if localsize<>0 then
               begin
                 localsize:=align(localsize,16);
-                current_procinfo.final_localsize:=localsize;
-                g_stackpointer_alloc(list,localsize);
-                inc(totalstackframesize,localsize);
+                { on Windows the allocation is described by one unwind code,
+                  and its largest form, alloc_l, holds less than 256 MB }
+                if (target_info.system=system_aarch64_win64) and
+                   (localsize>=(1 shl 24)*16) then
+                  CGMessage(cg_e_localsize_too_big)
+                else
+                  begin
+                    current_procinfo.final_localsize:=localsize;
+                    g_stackpointer_alloc(list,localsize);
+                    inc(totalstackframesize,localsize);
+                  end;
               end;
 
             { Store total stack frame size for use by exceptfilter temp access.
