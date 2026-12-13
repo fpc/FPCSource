@@ -19,6 +19,9 @@ type
   TNativeFPUControlWord = record
     cw: sizeuint;
     rndmode: dword;
+    { riscv has no exception enable bits, this is the softfloat exception mask
+      (TFPUExceptionMask) of the thread }
+    exceptionmask: dword;
   end;
 {$else}
   {$define FPC_SYSTEM_FPUCW_IMMUTABLE}
