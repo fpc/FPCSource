@@ -152,6 +152,36 @@ password=
 hostname=127.0.0.1
 charset=utf8mb4
 
+[mariadb31]
+; MariaDB database, client MariaDB Connector/C 3.1 or 3.2:
+connector=sql
+connectorparams=mariadb31
+name=testdb
+user=root
+password=
+hostname=127.0.0.1
+charset=utf8mb4
+
+[mariadb33]
+; MariaDB database, client MariaDB Connector/C 3.3:
+connector=sql
+connectorparams=mariadb33
+name=testdb
+user=root
+password=
+hostname=127.0.0.1
+charset=utf8mb4
+
+[mariadb34]
+; MariaDB database, client MariaDB Connector/C 3.4:
+connector=sql
+connectorparams=mariadb34
+name=testdb
+user=root
+password=
+hostname=127.0.0.1
+charset=utf8mb4
+
 [mssql]
 ; MS SQL Server database:
 connector=sql

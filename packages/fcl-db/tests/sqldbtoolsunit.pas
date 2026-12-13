@@ -9,6 +9,7 @@ uses
   ,db, sqldb
   ,mysql40conn, mysql41conn, mysql50conn, mysql51conn, mysql55conn, mysql56conn, mysql57conn, mysql80conn
   ,mysql81conn, mysql83conn, mysql84conn, mysql90conn, mysql267conn
+  ,mariadb31conn, mariadb33conn, mariadb34conn
   ,ibconnection
   ,pqconnection
   ,odbcconn
@@ -21,13 +22,13 @@ uses
   ;
 
 type
-  TSQLConnType = (mysql40,mysql41,mysql50,mysql51,mysql55,mysql56,mysql57,mysql80,mysql81,mysql83,mysql84,mysql90,mysql267,postgresql,interbase,odbc,oracle,sqlite3,mssql,sybase);
+  TSQLConnType = (mysql40,mysql41,mysql50,mysql51,mysql55,mysql56,mysql57,mysql80,mysql81,mysql83,mysql84,mysql90,mysql267,mariadb31,mariadb33,mariadb34,postgresql,interbase,odbc,oracle,sqlite3,mssql,sybase);
   TSQLServerType = (ssFirebird, ssInterbase, ssMSSQL, ssMySQL, ssOracle, ssPostgreSQL, ssSQLite, ssSybase, ssUnknown);
 
 const
-  MySQLConnTypes = [mysql40,mysql41,mysql50,mysql51,mysql55,mysql56,mysql57,mysql80,mysql81,mysql83,mysql84,mysql90,mysql267];
+  MySQLConnTypes = [mysql40,mysql41,mysql50,mysql51,mysql55,mysql56,mysql57,mysql80,mysql81,mysql83,mysql84,mysql90,mysql267,mariadb31,mariadb33,mariadb34];
   SQLConnTypesNames : Array [TSQLConnType] of String[19] =
-        ('MYSQL40','MYSQL41','MYSQL50','MYSQL51','MYSQL55','MYSQL56','MYSQL57','MYSQL80','MYSQL81','MYSQL83','MYSQL84','MYSQL90','MYSQL267','POSTGRESQL','INTERBASE','ODBC','ORACLE','SQLITE3','MSSQL','SYBASE');
+        ('MYSQL40','MYSQL41','MYSQL50','MYSQL51','MYSQL55','MYSQL56','MYSQL57','MYSQL80','MYSQL81','MYSQL83','MYSQL84','MYSQL90','MYSQL267','MARIADB31','MARIADB33','MARIADB34','POSTGRESQL','INTERBASE','ODBC','ORACLE','SQLITE3','MSSQL','SYBASE');
 
   STestNotApplicable = 'This test does not apply to this sqldb connection type';
 
@@ -164,7 +165,7 @@ const
 
   // fall back mapping (e.g. in case GetConnectionInfo(citServerType) is not implemented)
   SQLConnTypeToServerTypeMap : array[TSQLConnType] of TSQLServerType =
-    (ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssPostgreSQL,ssFirebird,ssUnknown,ssOracle,ssSQLite,ssMSSQL,ssSybase);
+    (ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssMySQL,ssPostgreSQL,ssFirebird,ssUnknown,ssOracle,ssSQLite,ssMSSQL,ssSybase);
 
 
 function IdentifierCase(const s: string): string;
@@ -211,6 +212,9 @@ begin
     MYSQL84:    Fconnection := TMySQL84Connection.Create(nil);
     MYSQL90:    Fconnection := TMySQL90Connection.Create(nil);
     MYSQL267:   Fconnection := TMySQL267Connection.Create(nil);
+    MARIADB31:  Fconnection := TMariaDB31Connection.Create(nil);
+    MARIADB33:  Fconnection := TMariaDB33Connection.Create(nil);
+    MARIADB34:  Fconnection := TMariaDB34Connection.Create(nil);
     SQLITE3:    Fconnection := TSQLite3Connection.Create(nil);
     POSTGRESQL: Fconnection := TPQConnection.Create(nil);
     INTERBASE : Fconnection := TIBConnection.Create(nil);
