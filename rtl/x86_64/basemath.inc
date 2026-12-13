@@ -67,6 +67,7 @@ var
   CtlWord: Word;
   SSECSR: dword;
 begin
+  softfloat_exception_mask:=Mask;
   CtlWord:=Get8087CW;
   SSECSR:=GetMXCSR;
   Set8087CW((CtlWord and $FFC0) or Byte(Longint(Mask)));
