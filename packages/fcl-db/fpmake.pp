@@ -576,6 +576,33 @@ begin
           AddUnit('mysql267conn');
           AddUnit('fpddmysqlbase');
         end;
+    T:=P.Targets.AddUnit('fpddmariadb31.pp', DatadictOSes);
+      with T.Dependencies do
+        begin
+          AddUnit('sqldb');
+          AddUnit('fpdatadict');
+          AddUnit('fpddsqldb');
+          AddUnit('mariadb31conn');
+          AddUnit('fpddmysqlbase');
+        end;
+    T:=P.Targets.AddUnit('fpddmariadb33.pp', DatadictOSes);
+      with T.Dependencies do
+        begin
+          AddUnit('sqldb');
+          AddUnit('fpdatadict');
+          AddUnit('fpddsqldb');
+          AddUnit('mariadb33conn');
+          AddUnit('fpddmysqlbase');
+        end;
+    T:=P.Targets.AddUnit('fpddmariadb34.pp', DatadictOSes);
+      with T.Dependencies do
+        begin
+          AddUnit('sqldb');
+          AddUnit('fpdatadict');
+          AddUnit('fpddsqldb');
+          AddUnit('mariadb34conn');
+          AddUnit('fpddmysqlbase');
+        end;
     T:=P.Targets.AddUnit('fpddodbc.pp', DatadictOSes);
       with T.Dependencies do
         begin
@@ -630,6 +657,9 @@ begin
           AddUnit('fpddmysql84');
           AddUnit('fpddmysql90');
           AddUnit('fpddmysql267');
+          AddUnit('fpddmariadb31');
+          AddUnit('fpddmariadb33');
+          AddUnit('fpddmariadb34');
         end;
     T:=P.Targets.AddUnit('customsqliteds.pas', SqliteOSes);
       with T.Dependencies do

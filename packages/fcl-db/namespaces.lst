@@ -27,6 +27,9 @@ src/datadict/fpddmysql83.pp=namespaced/Data.Dict.Mysql83.pp
 src/datadict/fpddmysql84.pp=namespaced/Data.Dict.Mysql84.pp
 src/datadict/fpddmysql90.pp=namespaced/Data.Dict.Mysql90.pp
 src/datadict/fpddmysql267.pp=namespaced/Data.Dict.Mysql267.pp
+src/datadict/fpddmariadb31.pp=namespaced/Data.Dict.Mariadb31.pp
+src/datadict/fpddmariadb33.pp=namespaced/Data.Dict.Mariadb33.pp
+src/datadict/fpddmariadb34.pp=namespaced/Data.Dict.Mariadb34.pp
 src/paradox/paradox.pp=namespaced/Data.Paradox.pp
 {s*:src/paradox/}=namespaced/
 {i+:src/paradox/}
