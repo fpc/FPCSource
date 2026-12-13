@@ -3,7 +3,9 @@ program tcustomattr49;
 { TypeInfo of a type and a class reference are taken as attribute arguments,
   as Delphi takes them: the attribute receives the value, and the argument
   data refers to the type's RTTI.  Among them a type of another unit, a type
-  whose RTTI nothing else needs, and the class being declared. }
+  whose RTTI nothing else needs, the class being declared, TypeInfo of a
+  class for a class reference parameter and a type declared inside a
+  routine. }
 
 {$mode delphi}
 {$modeswitch prefixedattributes}
@@ -58,6 +60,7 @@ type
   [Ptr(TypeInfo(TEvent))]
   [Info(TypeInfo(TComponent))]
   [Klass(TStringList)]
+  [Klass(TypeInfo(TEvent))]
   TThing = class
   end;
 
@@ -163,13 +166,31 @@ begin
     Fail(aRow + ': argument data');
 end;
 
+{ a type declared inside an ordinary routine }
+procedure CheckLocal;
+type
+  TE = (eA, eB);
+  [Info(TypeInfo(TE))]
+  TTagged = record
+    X: LongInt;
+  end;
+var
+  lTable: PAttributeTable;
+begin
+  lTable := GetAttributeTable(TypeInfo(TTagged));
+  if not Assigned(lTable) or (lTable^.AttributeCount <> 1) then
+    Fail('local: count')
+  else
+    CheckInfo(lTable, 0, TypeInfo(TE), 'local');
+end;
+
 var
   lTable: PAttributeTable;
   lFields: PExtendedFieldInfoTable;
   lAttr: TCustomAttribute;
 begin
   lTable := GetAttributeTable(TypeInfo(TThing));
-  if lTable^.AttributeCount <> 8 then
+  if lTable^.AttributeCount <> 9 then
     Fail('count');
   CheckInfo(lTable, 0, TypeInfo(TEvent), 'class');
   CheckInfo(lTable, 1, TypeInfo(LongInt), 'ordinal');
@@ -199,6 +220,7 @@ begin
 
   CheckInfo(lTable, 6, TypeInfo(TComponent), 'class of another unit');
   CheckKlass(lTable, 7, TStringList, 'class reference of another unit');
+  CheckKlass(lTable, 8, TEvent, 'TypeInfo for a class reference');
 
   if GetFieldList(TypeInfo(TSelf), lFields) <> 1 then
     Fail('self: field count')
@@ -214,6 +236,8 @@ begin
         end;
     end;
   FreeMem(lFields);
+
+  CheckLocal;
 
   if gCode <> 0 then
     Halt(gCode);
