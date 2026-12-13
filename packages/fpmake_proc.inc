@@ -632,6 +632,12 @@ begin
 {$include mad/fpmake.pp}
 end;
 
+procedure add_mariadb(const ADirectory: string);
+begin
+  with Installer do
+{$include mariadb/fpmake.pp}
+end;
+
 procedure add_modplug(const ADirectory: string);
 begin
   with Installer do
