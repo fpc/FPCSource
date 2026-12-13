@@ -1303,11 +1303,17 @@ procedure DetectFPU;
 
 {$ifndef FPC_SYSTEM_HAS_SYSINITFPU}
 {$define FPC_SYSTEM_HAS_SYSINITFPU}
-Procedure SysInitFPU; assembler;
-  asm
-    fninit
-    fldcw   Default8087CW
-    fwait
+Procedure SysInitFPU;
+  begin
+    asm
+      fninit
+      fldcw   Default8087CW
+      fwait
+    end;
+    { the softfloat code uses the same settings }
+    softfloat_exception_mask:=TFPUExceptionMask(Byte(Default8087CW and $3f));
+    softfloat_rounding_mode:=TFPURoundingMode((Default8087CW shr 10) and 3);
+    softfloat_exception_flags:=[];
   end;
 
 {$endif ndef FPC_SYSTEM_HAS_SYSINITFPU}

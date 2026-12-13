@@ -53,6 +53,7 @@ function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
 var
   CtlWord: Word;
 begin
+  softfloat_exception_mask:=Mask;
   CtlWord := Get8087CW;
   Set8087CW( (CtlWord and $FFC0) or Byte(Mask) );
 {  if has_sse_support then
