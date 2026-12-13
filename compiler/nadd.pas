@@ -2522,12 +2522,19 @@ const
                  resultrealdef:=left.resultdef
              end
            { when there is a currency type then use currency, but
-             only when currency is defined as float }
+             only when currency is defined as float; if currency is an
+             integer type, an arithmetic operation with a real type is
+             evaluated with the best real type like on targets where currency
+             is a float type (x87), else e.g. the value of a double operand
+             would be rounded to four decimal places; comparisons are still
+             done with currency }
            else
             if (is_currency(right.resultdef) or
                 is_currency(left.resultdef)) and
                ((s64currencytype.typ = floatdef) or
-                (nodetype <> slashn)) then
+                ((nodetype <> slashn) and
+                 (not(nodetype in [addn,subn,muln]) or
+                  is_fpucomp(left.resultdef) or is_fpucomp(right.resultdef)))) then
              begin
                resultrealdef:=s64currencytype;
                if (nodetype = muln) then
