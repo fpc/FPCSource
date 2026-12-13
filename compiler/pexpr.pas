@@ -4553,10 +4553,11 @@ implementation
              _MINUS :
                begin
                  consume(_MINUS);
-                 if (current_scanner.token = _INTCONST) and not(m_isolike_unary_minus in current_settings.modeswitches) then
+                 if (current_scanner.token in [_INTCONST,_REALNUMBER]) and not(m_isolike_unary_minus in current_settings.modeswitches) then
                     begin
                       { ugly hack, but necessary to be able to parse }
                       { -9223372036854775808 as int64 (JM)           }
+                      { and -922337203685477.5808 as currency        }
                       current_scanner.pattern := '-'+current_scanner.pattern;
                       p1:=sub_expr(oppower,[],nil);
                       {  -1 ** 4 should be - (1 ** 4) and not
