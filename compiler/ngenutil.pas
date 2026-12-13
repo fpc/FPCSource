@@ -598,8 +598,13 @@ implementation
       use: tfuncretuse;
     begin
       result:=false;
+      { a pure assembler routine gets no check of the code page: the check
+        would overwrite the registers its parameters arrive in, and its call,
+        where the code pages differ, needs a stack frame the routine may not
+        have }
       if not funcret_has_codepage(pd) or
-         not assigned(pd.funcretsym) then
+         not assigned(pd.funcretsym) or
+         (po_assembler in pd.procoptions) then
         exit;
       use.ressym:=pd.funcretsym;
       use.used:=not assigned(body) or

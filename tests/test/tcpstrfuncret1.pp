@@ -324,6 +324,26 @@ begin
   CheckUntouched('a function raising, inlined', lRaw);
 end;
 
+{ a Pascal routine with an asm block keeps the check: the compiler cannot tell
+  whether the block uses the result.  Its destination holds what Utf8FromRaw
+  gave it, a string in another code page than the routine's }
+function Utf8WithAsmBlock: Utf8String;
+begin
+  asm
+  end;
+end;
+
+procedure TestAsmBlock;
+var
+  lUtf8: Utf8String;
+begin
+  lUtf8 := Utf8FromRaw(5);
+  Check('the destination of a routine with an asm block holds the raw code page',
+        StringCodePage(lUtf8), cpRaw);
+  lUtf8 := Utf8WithAsmBlock();
+  Check('a routine with an asm block releases it', Length(lUtf8), 0);
+end;
+
 { what must not change.  A function declared RawByteString has no code page of its
   own: it takes the one its destination holds, and no conversion is made.  A variable
   keeps the code page of what it holds through its own SetLength. }
@@ -360,6 +380,7 @@ begin
   TestConcat;
   TestIntToStr;
   TestRaising;
+  TestAsmBlock;
   TestUnchanged;
   if gBad <> 0 then
     Halt(1);
