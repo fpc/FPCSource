@@ -2608,12 +2608,24 @@ implementation
                      a) goes wrong (it cannot deal with a temp node)
                      b) would give a generic result instead of one specific to
                         this constant string
+                   Also, a cst_conststring has an array[0..len-1] resultdef,
+                   whose high() is len-1 instead of the shortstring length
+                   min(len,255).
                  }
-                 if p.nodetype<>stringconstn then
-                   maybe_load_in_temp(p);
-                 { handle via a normal inline in_high_x node }
-                 loadconst := false;
-                 hightree := geninlinenode(in_high_x,false,p.getcopy);
+                 if p.nodetype=stringconstn then
+                   begin
+                     if tstringconstnode(p).len>255 then
+                       len:=255
+                     else
+                       len:=tstringconstnode(p).len;
+                   end
+                 else
+                   begin
+                     maybe_load_in_temp(p);
+                     { handle via a normal inline in_high_x node }
+                     loadconst := false;
+                     hightree := geninlinenode(in_high_x,false,p.getcopy);
+                   end;
                end
               else
                { handle special case of passing an single string to an array of string }
@@ -2637,7 +2649,10 @@ implementation
                 end;
            end;
         else
-          len:=0;
+          if is_open_string(paradef) and is_char(p.resultdef) then
+            len:=1
+          else
+            len:=0;
         end;
         if loadconst then
           hightree:=cordconstnode.create(len,sizesinttype,true)
