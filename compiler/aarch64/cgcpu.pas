@@ -1775,7 +1775,10 @@ implementation
         hl : tasmlabel;
         hflags : tresflags;
       begin
-        if not(cs_check_overflow in current_settings.localswitches) then
+        if not(cs_check_overflow in current_settings.localswitches) or
+          { no overflow possible, e.g. because an operation with a constant
+            was optimized into a move or nothing (x+0, x*1, x*0) }
+          (ovloc.loc=LOC_VOID) then
           exit;
         current_asmdata.getjumplabel(hl);
         case ovloc.loc of
