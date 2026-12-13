@@ -5885,7 +5885,18 @@ type
                 begin
                   in_multiline_string:=(c='`');
                   if in_multiline_string then
-                    backtick:=true
+                    begin
+                      { the backtick part might follow e.g. #$41 }
+                      if style<>qsBacktick then
+                        begin
+                          if not (m_multiline_strings in current_settings.modeswitches) then
+                            Illegal_Char(c);
+                          multiline_start_line:=current_filepos.line;
+                          multiline_start_column:=current_filepos.column;
+                        end;
+                      backtick:=true;
+                      style:=qsBacktick;
+                    end
                   else
                     style:=qsNone;
                   first_multiline:=in_multiline_string and (last_c in [#0,#32,#61]);
