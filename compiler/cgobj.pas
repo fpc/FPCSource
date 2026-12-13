@@ -2815,8 +2815,8 @@ implementation
 
             if uses_registers(R_MMREGISTER) then
               begin
-                if (href.offset mod tcgsize2size[OS_VECTOR])<>0 then
-                  inc(href.offset,tcgsize2size[OS_VECTOR]-(href.offset mod tcgsize2size[OS_VECTOR]));
+                if (href.offset and (tcgsize2size[OS_VECTOR]-1))<>0 then
+                  inc(href.offset,tcgsize2size[OS_VECTOR]-(href.offset and (tcgsize2size[OS_VECTOR]-1)));
 
                 for r:=low(regs_to_save_mm) to high(regs_to_save_mm) do
                   begin
@@ -2880,8 +2880,8 @@ implementation
 
         if uses_registers(R_MMREGISTER) then
           begin
-            if (href.offset mod tcgsize2size[OS_VECTOR])<>0 then
-              inc(href.offset,tcgsize2size[OS_VECTOR]-(href.offset mod tcgsize2size[OS_VECTOR]));
+            if (href.offset and (tcgsize2size[OS_VECTOR]-1))<>0 then
+              inc(href.offset,tcgsize2size[OS_VECTOR]-(href.offset and (tcgsize2size[OS_VECTOR]-1)));
 
             for r:=low(regs_to_save_mm) to high(regs_to_save_mm) do
               begin

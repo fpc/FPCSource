@@ -2731,7 +2731,7 @@ cg_e_intrinsic_not_supported_by_instruction_set=06064_E_Intrinsic not supported 
 #
 # Assembler reader
 #
-# 07150 is the last used one
+# 07153 is the last used one
 #
 asmr_d_start_reading=07000_DL_Starting $1 styled assembler parsing
 % This informs you that an assembler block is being parsed
@@ -3087,6 +3087,15 @@ asmr_e_invalid_operand_extension=07149_E_Invalid operand extension "$1"
 asmr_e_zeroing_without_opmask=07150_E_Zeroing-masking requires an opmask register
 % The zeroing-masking specifier \var{z} can only be used together with an opmask
 % register \var{k1}..\var{k7}.
+asmr_e_frame_pseudo_op_pure_asm_only=07151_E_$1 is allowed only in pure assembler procedures
+% x86_64-win64: The pseudo-ops .PUSHNV, .SAVENV, .PARAMS and .NOFRAME describe the prologue of a
+% pure assembler procedure; an assembler block has no prologue of its own.
+asmr_e_frame_pseudo_op_nostackframe=07152_E_$1 cannot be used in a nostackframe procedure
+% x86_64-win64: A nostackframe procedure has no prologue to save the registers of .PUSHNV
+% and .SAVENV or to allocate the .PARAMS area.
+asmr_e_frame_pseudo_op_with_seh=07153_E_.PUSHNV, .SAVENV, .PARAMS and .NOFRAME cannot be combined with SEH directives
+% x86_64-win64: The compiler generates the prologue and its unwind information for a procedure
+% using these pseudo-ops; SEH directives in the same procedure cannot describe it.
 #
 # Assembler/binary writers
 #

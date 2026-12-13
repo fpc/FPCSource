@@ -30,10 +30,16 @@ Unit rax64int;
       rax86int;
 
     type
+      { Delphi's pseudo-ops for the prologue of a Win64 assembler routine }
+      tframepseudoop=(fpo_none,fpo_pushnv,fpo_savenv,fpo_params,fpo_noframe);
+
       tx8664intreader = class(tx86intreader)
         actsehdirective: TAsmSehDirective;
+        actframeop: tframepseudoop;
         function is_targetdirective(const s:string):boolean;override;
         procedure HandleTargetDirective;override;
+      private
+        procedure HandleFramePseudoOp;
       end;
 
 
@@ -46,7 +52,8 @@ Unit rax64int;
       verbose,
       cgbase,
       symconst,
-      procinfo,
+      procinfo,cpupi,
+      cpubase,
       rabase;
 
     const
@@ -63,12 +70,25 @@ Unit rax64int;
       maxoffset: array[boolean] of aint=(high(dword), 240);
       modulo: array[boolean] of integer=(7, 15);
 
+      framepseudoopstr: array[tframepseudoop] of string[8]=(
+        '','.pushnv','.savenv','.params','.noframe');
+
     function tx8664intreader.is_targetdirective(const s:string):boolean;
       var
         i: TAsmSehDirective;
+        lop: tframepseudoop;
       begin
         result:=false;
         if target_info.system<>system_x86_64_win64 then exit;
+
+        actframeop:=fpo_none;
+        for lop:=succ(fpo_none) to high(tframepseudoop) do
+          if lower(s)=framepseudoopstr[lop] then
+            begin
+              actframeop:=lop;
+              result:=true;
+              exit;
+            end;
 
         for i:=low(TAsmSehDirective) to high(TAsmSehDirective) do
           begin
@@ -101,7 +121,14 @@ Unit rax64int;
       begin
         if actasmtoken<>AS_TARGET_DIRECTIVE then
           InternalError(2011100203);
+        if actframeop<>fpo_none then
+          begin
+            HandleFramePseudoOp;
+            exit;
+          end;
         Consume(AS_TARGET_DIRECTIVE);
+        if pi_saves_asm_regs in current_procinfo.flags then
+          Message(asmr_e_frame_pseudo_op_with_seh);
         Include(current_procinfo.flags,pi_has_unwind_info);
         case actsehdirective of
           { TODO: .seh_pushframe is supposed to have a boolean parameter,
@@ -197,6 +224,82 @@ Unit rax64int;
         if actasmtoken<>AS_SEPARATOR then
           Consume(AS_SEPARATOR);
       end;
+
+
+    { .PUSHNV <register>, .SAVENV <xmm register>, .PARAMS <count>, .NOFRAME: settings for the prologue the compiler generates }
+    procedure tx8664intreader.HandleFramePseudoOp;
+      var
+        lreg: TRegister;
+        lnum: aint;
+        lop: tframepseudoop;
+      begin
+        lop:=actframeop;
+        actframeop:=fpo_none;
+        Consume(AS_TARGET_DIRECTIVE);
+        if not (po_assembler in current_procinfo.procdef.procoptions) then
+          begin
+            Message1(asmr_e_frame_pseudo_op_pure_asm_only,upper(framepseudoopstr[lop]));
+            RecoverConsume(false);
+            exit;
+          end;
+        if po_nostackframe in current_procinfo.procdef.procoptions then
+          begin
+            if lop<>fpo_noframe then
+              Message1(asmr_e_frame_pseudo_op_nostackframe,upper(framepseudoopstr[lop]));
+            RecoverConsume(false);
+            exit;
+          end;
+        if pi_has_unwind_info in current_procinfo.flags then
+          Message(asmr_e_frame_pseudo_op_with_seh);
+        include(current_procinfo.flags,pi_saves_asm_regs);
+        with tcpuprocinfo(current_procinfo) do
+          begin
+            case lop of
+              fpo_pushnv:
+                begin
+                  lreg:=actasmregister;
+                  Consume(AS_REGISTER);
+                  if (getregtype(lreg)<>R_INTREGISTER) or (getsubreg(lreg)<>R_SUBQ) or
+                     (getsupreg(lreg)=RS_RSP) then
+                    Message1(asmr_e_bad_seh_directive_register,upper(framepseudoopstr[lop]))
+                  else if getsupreg(lreg) in [RS_RBX,RS_RBP,RS_RSI,RS_RDI,RS_R12,RS_R13,RS_R14,RS_R15] then
+                    curlist.concat(tai_regalloc.markused(lreg));
+                end;
+              fpo_savenv:
+                begin
+                  lreg:=actasmregister;
+                  Consume(AS_REGISTER);
+                  if (getregtype(lreg)<>R_MMREGISTER) or (getsubreg(lreg)<>R_SUBMMX) then
+                    Message1(asmr_e_bad_seh_directive_register,upper(framepseudoopstr[lop]))
+                  else if getsupreg(lreg) in [RS_XMM6..RS_XMM15] then
+                    curlist.concat(tai_regalloc.markused(lreg));
+                end;
+              fpo_params:
+                begin
+                  if actasmtoken in [AS_SEPARATOR,AS_END] then
+                    begin
+                      Message(asmr_e_invalid_constant_expression);
+                      exit;
+                    end;
+                  lnum:=BuildConstExpression;
+                  if lnum>high(longint) div 64 then
+                    Message1(asmr_e_bad_seh_directive_offset,upper(framepseudoopstr[lop]))
+                  else
+                    begin
+                      asmparams:=true;
+                      allocate_push_parasize(8*max(lnum,4));
+                    end;
+                end;
+              fpo_noframe:
+                asmnoframe:=true;
+              else
+                internalerror(2026121001);
+            end;
+          end;
+        if actasmtoken<>AS_SEPARATOR then
+          Consume(AS_SEPARATOR);
+      end;
+
 
     const
       asmmode_x86_64_intel_info : tasmmodeinfo =
