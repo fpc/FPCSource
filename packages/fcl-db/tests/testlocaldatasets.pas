@@ -21,8 +21,10 @@ type
     FLocateRaised: Boolean;
     FSeenBefore: Integer;
     FSeenAfter: Integer;
+    FLimit: Integer;
     procedure DoValidate(Sender: TField);
     procedure DoFilterRecord(DataSet: TDataSet; var Accept: Boolean);
+    procedure DoLimitFilter(DataSet: TDataSet; var Accept: Boolean);
     function FailedLocate(aDataSet: TDataSet): Boolean;
     function FailedLookup(aDataSet: TDataSet): Boolean;
     function NewBufDataset: TBufDataset;
@@ -70,6 +72,8 @@ type
     procedure TestLoadTruncatedStream;
     // ApplyUpdates whose resync raises leaves the dataset in browse state
     procedure TestApplyUpdatesResyncRaises;
+    // MoveBy onto a record that follows a list of record buffers that is not full moves onto it
+    procedure TestMoveByOntoAddedRecord;
   end;
 
 implementation
@@ -98,6 +102,15 @@ type
   public
     Refuse: Boolean;
     procedure Resync(Mode: TResyncMode); override;
+  end;
+
+  { TDataLink that tells the first record it shows and how far it last scrolled }
+  TScrollLink = class(TDataLink)
+  public
+    Scrolled: Integer;
+    function First: Integer;
+  protected
+    procedure DataSetScrolled(Distance: Integer); override;
   end;
 
 const
@@ -132,6 +145,19 @@ begin
   inherited Resync(Mode);
 end;
 
+{ TScrollLink }
+
+function TScrollLink.First: Integer;
+begin
+  Result:=FirstRecord;
+end;
+
+procedure TScrollLink.DataSetScrolled(Distance: Integer);
+begin
+  inherited DataSetScrolled(Distance);
+  Scrolled:=Distance;
+end;
+
 { Adds an integer field N with the values 1 and 2 to aDataSet and opens it }
 procedure FillDataset(aDataSet: TBufDataset);
 begin
@@ -164,6 +190,11 @@ begin
     FLocateRaised:=FailedLocate(DataSet);
     FSeenAfter:=DataSet.FieldByName('N').AsInteger;
     end;
+end;
+
+procedure TTestLocalDatasets.DoLimitFilter(DataSet: TDataSet; var Accept: Boolean);
+begin
+  Accept:=DataSet.FieldByName('N').AsInteger<=FLimit;
 end;
 
 function TTestLocalDatasets.FailedLocate(aDataSet: TDataSet): Boolean;
@@ -832,6 +863,74 @@ begin
     end;
     CheckAfter('ApplyUpdates whose resync raises',lRaised,lData,dsBrowse);
   finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestMoveByOntoAddedRecord;
+var
+  lData: TMemDataset;
+  lSource: TDataSource;
+  lShort, lFull: TScrollLink;
+  i: Integer;
+
+  procedure CheckMove(const aWhat: string; aDistance, aMoved, aRecord: Integer);
+  begin
+    AssertEquals(aWhat+': MoveBy',aMoved,lData.MoveBy(aDistance));
+    AssertEquals(aWhat+': record',aRecord,lData.FieldByName('N').AsInteger);
+  end;
+
+  procedure CheckLink(const aWhat: string; aLink: TScrollLink; aFirst, aScrolled: Integer);
+  begin
+    AssertEquals(aWhat+': first record',aFirst,aLink.First);
+    AssertEquals(aWhat+': scrolled',aScrolled,aLink.Scrolled);
+  end;
+
+begin
+  lData:=TMemDataset.Create(nil);
+  lSource:=TDataSource.Create(nil);
+  lShort:=TScrollLink.Create;
+  lFull:=TScrollLink.Create;
+  try
+    lData.FieldDefs.Add('N',ftInteger);
+    lData.CreateTable;
+    lData.Open;
+    for i:=1 to 12 do
+      lData.AppendRecord([i]);
+    // Three of the twelve records pass the filter, so three of the ten record buffers hold one
+    FLimit:=3;
+    lData.OnFilterRecord:=@DoLimitFilter;
+    lData.Filtered:=True;
+    lSource.DataSet:=lData;
+    lShort.DataSource:=lSource;
+    lShort.BufferCount:=5;
+    lFull.DataSource:=lSource;
+    lFull.BufferCount:=10;
+    lData.First;
+    lData.Next;
+    lData.Next;
+    AssertEquals('record before MoveBy',3,lData.FieldByName('N').AsInteger);
+    // Every record passes now: the fourth follows the third
+    FLimit:=12;
+    CheckMove('onto the added record',1,1,4);
+    AssertFalse('EOF after the added record',lData.EOF);
+    CheckLink('ten buffer link after the added record',lFull,0,0);
+    // Five more records leave one record buffer free
+    CheckMove('past the five buffer link',5,5,9);
+    CheckLink('five buffer link',lShort,4,4);
+    CheckLink('ten buffer link',lFull,0,0);
+    // The tenth record fills the last buffer, the eleventh shifts the buffers
+    CheckMove('into a shift',2,2,11);
+    CheckLink('five buffer link after the shift',lShort,5,2);
+    CheckLink('ten buffer link after the shift',lFull,0,1);
+    CheckMove('to the end',5,1,12);
+    AssertTrue('EOF at the end',lData.EOF);
+    lData.Prior;
+    AssertEquals('record after Prior',11,lData.FieldByName('N').AsInteger);
+  finally
+    lFull.Free;
+    lShort.Free;
+    lSource.Free;
     lData.Free;
   end;
 end;
