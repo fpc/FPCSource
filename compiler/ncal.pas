@@ -793,10 +793,21 @@ implementation
             if is_open_array(left.resultdef) or
                is_array_of_const(left.resultdef) or
                (is_dynamic_array(left.resultdef) and
-                is_open_array(parasym.vardef)) then
+                is_open_array(parasym.vardef)) or
+               { a slice: left is its first element, third its high value }
+               assigned(third) then
               begin
                  paratemp:=ctempcreatenode.create(voidpointertype,voidpointertype.size,tt_persistent,true);
-                 if is_dynamic_array(left.resultdef) then
+                 if assigned(third) then
+                   begin
+                     { the slice starts at left and has high+1 elements }
+                     arraybegin:=left;
+                     arraysize:=caddnode.create(muln,
+                       caddnode.create(addn,third.getcopy,genintconstnode(1)),
+                       genintconstnode(tarraydef(parasym.vardef).elementdef.size)
+                     );
+                   end
+                 else if is_dynamic_array(left.resultdef) then
                    begin
                       { note that in insert_typeconv, this dynamic array was
                         already converted into an open array (-> dereferenced)
@@ -4086,6 +4097,7 @@ implementation
         currpara : tparavarsym;
         hiddentree : tnode;
         paradef  : tdef;
+        isslice  : boolean;
       begin
         pt:=tcallparanode(left);
         oldppt:=pcallparanode(@left);
@@ -4130,12 +4142,20 @@ implementation
                     internalerror(200304081);
                   { we need the information of the previous parameter }
                   paradef:=tparavarsym(procdefinition.paras[i-1]).vardef;
+                  { gen_high_tree replaces a slice by its first element }
+                  isslice:=(pt.left.nodetype=vecn) and
+                    (tvecnode(pt.left).right.nodetype=rangen);
                   hiddentree:=gen_high_tree(pt.left,paradef);
                   { for open array of managed type, a copy of high parameter is
-                    necessary to properly initialize before the call }
+                    necessary to properly initialize before the call, and
+                    for a slice passed by value, which the caller has to copy,
+                    to get the size of the copy }
                   if is_open_array(paradef) and
-                    (tparavarsym(procdefinition.paras[i-1]).varspez=vs_out) and
-                     is_managed_type(tarraydef(paradef).elementdef) then
+                    (((tparavarsym(procdefinition.paras[i-1]).varspez=vs_out) and
+                      is_managed_type(tarraydef(paradef).elementdef)) or
+                     ((tparavarsym(procdefinition.paras[i-1]).varspez=vs_value) and
+                      isslice and
+                      (target_info.system in systems_caller_copy_addr_value_para))) then
                     begin
                       typecheckpass(hiddentree);
                       {this eliminates double call to fpc_dynarray_high, if any}
