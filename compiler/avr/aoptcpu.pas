@@ -864,6 +864,8 @@ Implementation
       begin
         DebugMsg('Peephole AddAdc2Add performed', p);
 
+        taicpu(hp1).opcode:=A_ADD;
+
         RemoveCurrentP(p, hp1);
         Result := True;
       end;
