@@ -1,9 +1,9 @@
 { %FAIL }
-{ %SCANMESSAGES=4052 }
+{ %SCANMESSAGES=4052,3351 }
 program tcustomattr33;
 
-{ arguments of attributes which are no constant expression (4052), each
-  marker line must be refused }
+{ arguments of attributes which are no constant expression (4052) and
+  attributes bound to nothing (3351), each marker line must be refused }
 
 {$mode delphi}
 {$modeswitch prefixedattributes}
@@ -82,6 +82,13 @@ type
   TOuter = class
   public
     procedure G<T>;
+  end;
+
+  { an attribute in a variant part that no field follows }
+  TRec = record
+    case LongInt of
+      0: (A: LongInt; [Info(nil)]); { @msg=3351 }
+      1: (B: Single);
   end;
 
 constructor PtrAttribute.Create(aP: Pointer);
