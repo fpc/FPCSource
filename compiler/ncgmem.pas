@@ -856,8 +856,7 @@ implementation
 
           st_shortstring:
             begin
-              {!!!!!!!!!!!!!!!!!}
-              { if this one is implemented making use of the high parameter for openshortstrings, update ncgregvar.do_get_used_regvars() too (JM) }
+              { shortstrings (including openstrings) are range-checked at the node level }
             end;
 
           st_longstring:

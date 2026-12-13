@@ -153,9 +153,11 @@ interface
        TVecNodeFlags = set of TVecNodeFlag;
 
        tvecnode = class(tbinarynode)
+       private
+          function get_openstring_para: tparavarsym;
        protected
           function first_arraydef : tnode; virtual;
-          function gen_array_rangecheck: tnode; virtual;
+          function gen_rangecheck: tnode; virtual;
        public
           vecnodeflags: TVecNodeFlags;
           constructor  create(l,r : tnode);virtual;
@@ -1273,7 +1275,27 @@ implementation
                end;
              stringdef:
                if is_open_string(left.resultdef) then
-                 inserttypeconv(right,u8inttype)
+                 begin
+                   { open string range checking is handled below at the node
+                     level when a high parameter is available -> convert
+                     non-constant indexes to sizesinttype/sizeuinttype to
+                     avoid a redundant 0..255 range check (unless the index
+                     type is larger than sizesinttype/sizeuinttype). Constant
+                     indexes are still converted to u8inttype so out-of-range
+                     constants (< 0 or > 255) are caught at compile time. }
+                   if (cs_check_range in current_settings.localswitches) and
+                      not is_constnode(right) and
+                      not(target_info.system in systems_jvm) and
+                      assigned(get_openstring_para) then
+                     begin
+                       if is_signed(right.resultdef) then
+                         inserttypeconv(right,sizesinttype)
+                       else
+                         inserttypeconv(right,sizeuinttype);
+                     end
+                   else
+                     inserttypeconv(right,u8inttype);
+                 end
                else if is_shortstring(left.resultdef) then
                  {Convert shortstring indexes to 0..length.}
                  inserttypeconv(right,corddef.create(u8bit,0,int64(Tstringdef(left.resultdef).len),true))
@@ -1310,9 +1332,12 @@ implementation
                else
                  resultdef:=Tarraydef(left.resultdef).elementdef;
 
-               result:=gen_array_rangecheck;
-               if assigned(result) then
-                 exit;
+               if not codegenerror then
+                 begin
+                   result:=gen_rangecheck;
+                   if assigned(result) then
+                     exit;
+                 end;
 
                { in case of a bitpacked array of enums that are size 2 (due to
                  packenum 2) but whose values all fit in one byte, the size of
@@ -1384,6 +1409,12 @@ implementation
                       not(cs_zerobasedstrings in current_settings.localswitches) then
                      CGMessage(cg_e_can_access_element_zero);
                    resultdef:=elementdef;
+                   if not codegenerror then
+                     begin
+                       result:=gen_rangecheck;
+                       if assigned(result) then
+                         exit;
+                     end;
                  end;
              end;
            variantdef :
@@ -1522,58 +1553,107 @@ implementation
       end;
 
 
-    function tvecnode.gen_array_rangecheck: tnode;
+    function tvecnode.get_openstring_para: tparavarsym;
+      var
+        leftnode: tnode;
+      begin
+        result:=nil;
+        if is_open_string(left.resultdef) then
+          begin
+            leftnode:=get_open_const_array(left);
+            if (leftnode.nodetype=loadn) and
+               (tloadnode(leftnode).symtableentry.typ=paravarsym) and
+               assigned(get_high_value_sym(tparavarsym(tloadnode(leftnode).symtableentry))) then
+              result:=tparavarsym(tloadnode(leftnode).symtableentry);
+          end;
+      end;
+
+
+    function tvecnode.gen_rangecheck: tnode;
     var
       htype: tdef;
       temp: ttempcreatenode;
       stat: tstatementnode;
       indextree: tnode;
       hightree: tnode;
+      para: tparavarsym;
+      isopenstr: boolean;
+      cmpop: tnodetype;
     begin
       result:=nil;
 
-      { Range checking an array of const/open array/dynamic array is
-        more complicated than regular arrays, because the bounds must
-        be checked dynamically. Additionally, in case of array of const
-        and open array we need the high parameter, which must not be
-        made a regvar in case this is a nested routine relative to the
-        array parameter -> generate te check at the node tree level
-        rather than in the code generator }
+      { Range checking an array of const/open array/open string is
+        more complicated than regular arrays/shortstrings, because the bounds
+        must be checked dynamically. Additionally, in case of array of const,
+        open array, and open string we need the high parameter, which must not
+        be made a regvar in case this is a nested routine relative to the
+        parameter -> generate the check at the node tree level rather than in
+        the code generator }
       if (cs_check_range in current_settings.localswitches) and
-         (is_open_array(left.resultdef) or
-          is_array_of_const(left.resultdef)) and
          (right.nodetype<>rangen) then
         begin
-          { expect to find the load node }
-          if get_open_const_array(left).nodetype<>loadn then
-            internalerror(2014040601);
-          { cdecl functions don't have high() so we can not check the range }
-          { (can't use current_procdef, since it may be a nested procedure) }
-          if not(tprocdef(tparasymtable(tparavarsym(tloadnode(get_open_const_array(left)).symtableentry).owner).defowner).proccalloption in cdecl_pocalls) then
+          isopenstr:=is_open_string(left.resultdef);
+          if isopenstr then
             begin
-              temp:=nil;
-              result:=internalstatements(stat);
-              { can't use node_complexity here, assumes that the code has
-                already been firstpassed }
-              if not is_const(right) then
-                begin
-                  temp:=ctempcreatenode.create(right.resultdef,right.resultdef.size,tt_persistent,true);
-                  addstatement(stat,temp);
-                  { needed so we can typecheck its temprefnodes }
-                  typecheckpass(tnode(temp));
-                  addstatement(stat,cassignmentnode.create(
-                    ctemprefnode.create(temp),right)
-                  );
-                  right:=ctemprefnode.create(temp);
-                  { right.resultdef is used below }
-                  typecheckpass(right);
-                end;
-              { range check will be made explicit here }
-              exclude(localswitches,cs_check_range);
-              hightree:=load_high_value_node(tparavarsym(tloadnode(
-                get_open_const_array(left)).symtableentry));
-              { make index unsigned so we only need one comparison;
-                lower bound is always zero for these arrays, but
+              { index 0 (the length byte) is always valid for openstrings }
+              if (right.nodetype=ordconstn) and
+                 (tordconstnode(right).value=0) then
+                exit;
+              para:=get_openstring_para;
+              if not assigned(para) then
+                exit;
+            end
+          else if is_open_array(left.resultdef) or
+                  is_array_of_const(left.resultdef) then
+            begin
+              { expect to find the load node }
+              if get_open_const_array(left).nodetype<>loadn then
+                internalerror(2014040601);
+              para:=tparavarsym(tloadnode(get_open_const_array(left)).symtableentry);
+              { cdecl functions don't have high() so we can not check the range }
+              { (can't use current_procdef, since it may be a nested procedure) }
+              if tprocdef(tparasymtable(para.owner).defowner).proccalloption in cdecl_pocalls then
+                exit;
+            end
+          else
+            exit;
+
+          temp:=nil;
+          result:=internalstatements(stat);
+          { can't use node_complexity here, assumes that the code has
+            already been firstpassed }
+          if not is_const(right) then
+            begin
+              temp:=ctempcreatenode.create(right.resultdef,right.resultdef.size,tt_persistent,true);
+              addstatement(stat,temp);
+              { needed so we can typecheck its temprefnodes }
+              typecheckpass(tnode(temp));
+              addstatement(stat,cassignmentnode.create(
+                ctemprefnode.create(temp),right)
+              );
+              right:=ctemprefnode.create(temp);
+              { right.resultdef is used below }
+              typecheckpass(right);
+            end;
+          { range check will be made explicit here }
+          exclude(localswitches,cs_check_range);
+          hightree:=load_high_value_node(para);
+          { make index unsigned so we only need one comparison }
+          if isopenstr then
+            begin
+              { for openstrings, high() is always in 0..255 (never -1), so
+                we can directly check index > high() without adding 1 (which
+                would overflow on 8-bit targets where high() is a byte) }
+              if right.resultdef.size>hightree.resultdef.size then
+                htype:=get_unsigned_inttype(right.resultdef)
+              else
+                htype:=get_unsigned_inttype(hightree.resultdef);
+              inserttypeconv_explicit(hightree,htype);
+              cmpop:=gtn;
+            end
+          else
+            begin
+              { lower bound is always zero for these arrays, but
                 hightree can be -1 in case the array was empty ->
                 add 1 before comparing (ignoring overflows) }
               htype:=get_unsigned_inttype(right.resultdef);
@@ -1581,19 +1661,20 @@ implementation
               hightree:=caddnode.create(addn,hightree,genintconstnode(1));
               hightree.localswitches:=hightree.localswitches-[cs_check_range,
                 cs_check_overflow];
-              indextree:=ctypeconvnode.create_explicit(right.getcopy,htype);
-              { range error if index >= hightree+1 }
-              addstatement(stat,
-                cifnode.create_internal(
-                  caddnode.create_internal(gten,indextree,hightree),
-                  ccallnode.createintern('fpc_rangeerror',nil),
-                  nil
-                )
-              );
-              if assigned(temp) then
-                addstatement(stat,ctempdeletenode.create_normal_temp(temp));
-              addstatement(stat,self.getcopy);
+              cmpop:=gten;
             end;
+          indextree:=ctypeconvnode.create_explicit(right.getcopy,htype);
+          { range error if index > hightree (openstring) or index >= hightree+1 (open array) }
+          addstatement(stat,
+            cifnode.create_internal(
+              caddnode.create_internal(cmpop,indextree,hightree),
+              ccallnode.createintern('fpc_rangeerror',nil),
+              nil
+            )
+          );
+          if assigned(temp) then
+            addstatement(stat,ctempdeletenode.create_normal_temp(temp));
+          addstatement(stat,self.getcopy);
         end;
     end;
 
