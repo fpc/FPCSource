@@ -571,10 +571,12 @@ implementation
                             internalerror(200210061);
                         end;
                       end
-                     { currency cannot be implicitly converted to an ordinal
-                       type }
+                     { currency cannot be converted to an ordinal type, an
+                       explicit typecast is handled like on targets where
+                       currency is a float type: it keeps the scaled value if
+                       the sizes are equal, else it is an error }
                      else if not is_currency(def_from) or
-                             (cdo_explicit in cdoptions) then
+                             (cdo_internal in cdoptions) then
                       begin
                         if cdo_explicit in cdoptions then
                           doconv:=basedefconvertsexplicit[basedeftbl[torddef(def_from).ordtype],basedeftbl[torddef(def_to).ordtype]]
@@ -1045,7 +1047,9 @@ implementation
                    end;
                  orddef :
                    begin
-                     if cdo_explicit in cdoptions then
+                     { see above for currency }
+                     if (cdo_explicit in cdoptions) and
+                        (not is_currency(def_from) or (cdo_internal in cdoptions)) then
                       begin
                         eq:=te_convert_l1;
                         doconv:=tc_int_2_int;
@@ -1517,7 +1521,8 @@ implementation
                          (
                           (cdo_explicit in cdoptions) and
                           (
-                           (m_delphi in current_settings.modeswitches) or
+                           { see above for currency }
+                           ((m_delphi in current_settings.modeswitches) and not is_currency(def_from)) or
                            { Don't allow pchar(char) in fpc modes }
                            is_integer(def_from)
                           )

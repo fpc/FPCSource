@@ -16,8 +16,9 @@
 
     function trunc(c : currency) : int64; {$ifdef systeminline} inline; {$endif}
       begin
-        { the type conversion includes dividing by 10000 }
-        result := int64(c)
+        { an explicit Int64 typecast of currency keeps the scaled value, use a
+          pointer, older compilers divided by 10000 }
+        result := PInt64(@c)^ div 10000;
       end;
 
 {$ifndef cpujvm}
@@ -34,7 +35,7 @@
       var
         rem, absrem: currency;
       begin
-        result := int64(c);
+        result := PInt64(@c)^ div 10000;
         rem := c - currency(result);
         case softfloat_rounding_mode of
           rmNearest:
