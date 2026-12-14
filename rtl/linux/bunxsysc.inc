@@ -574,12 +574,20 @@ begin
   if assigned(timeout) then
     begin
       pts:=@ts;
-      ts.tv_sec := timeout^.tv_sec;
-      ts.tv_nsec := timeout^.tv_usec * 1000;
+      { select accepts tv_usec>=1000000, pselect6 does not accept tv_nsec>=10^9 }
+      ts.tv_sec := timeout^.tv_sec + timeout^.tv_usec div 1000000;
+      ts.tv_nsec := (timeout^.tv_usec mod 1000000) * 1000;
     end;
   fpSelect:=do_syscall(syscall_nr_pselect6,n,
                        tsysparam(readfds),tsysparam(writefds),
                        tsysparam(exceptfds),tsysparam(pts),0);
+  { like select, return the remaining time (SerReadTimeout of the serial unit
+    depends on it) }
+  if assigned(timeout) then
+    begin
+      timeout^.tv_sec := ts.tv_sec;
+      timeout^.tv_usec := ts.tv_nsec div 1000;
+    end;
 end;
 
 {$else}
