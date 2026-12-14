@@ -1,4 +1,6 @@
+{$IFNDEF FPC_DOTTEDUNITS}
 unit dwarfinforeader;
+{$ENDIF FPC_DOTTEDUNITS}
 {
     This file is part of the Free Pascal run time library.
 
@@ -30,8 +32,13 @@ unit dwarfinforeader;
 
 interface
 
+{$IFDEF FPC_DOTTEDUNITS}
+uses
+  System.ExeInfo, System.SysUtils, Dwarf.Data, Dwarf.Reader;
+{$ELSE FPC_DOTTEDUNITS}
 uses
   exeinfo, SysUtils, dwarfdata, readdwarf;
+{$ENDIF FPC_DOTTEDUNITS}
 
 type
   TDwarfDumpProc = procedure(ANestLevel: longint; AnCuOffs, AGlobalOffs: Qword;

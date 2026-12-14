@@ -1,4 +1,6 @@
+{$IFNDEF FPC_DOTTEDUNITS}
 unit dwarflinereader;
+{$ENDIF FPC_DOTTEDUNITS}
 {
     This file is part of the Free Pascal run time library.
     This file is based on lnfodwrf.
@@ -27,8 +29,13 @@ unit dwarflinereader;
 
 interface
 
+{$IFDEF FPC_DOTTEDUNITS}
+uses
+  System.SysUtils, Dwarf.Data;
+{$ELSE FPC_DOTTEDUNITS}
 uses
   SysUtils, dwarfdata;
+{$ENDIF FPC_DOTTEDUNITS}
 
 type
   TDwarfLineItem = (
@@ -80,7 +87,7 @@ implementation
 
 uses
 {$IFDEF FPC_DOTTEDUNITS}
-  System.ExeInfo, readdwarf, dwarfinforeader;
+  System.ExeInfo, Dwarf.Reader, Dwarf.InfoReader;
 {$ELSE FPC_DOTTEDUNITS}
   exeinfo, readdwarf, dwarfinforeader;
 {$ENDIF FPC_DOTTEDUNITS}

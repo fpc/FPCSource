@@ -20,7 +20,9 @@
   This unit should not be compiled in objfpc mode, since this would make it
   dependent on objpas unit.
 }
+{$IFNDEF FPC_DOTTEDUNITS}
 unit readdwarf;
+{$ENDIF FPC_DOTTEDUNITS}
 
 interface
 

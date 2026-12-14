@@ -42,6 +42,8 @@ begin
       AddUnit('dwarfinforeader');
       end;
 
+    P.NamespaceMap:='namespaces.lst';
+
 {$ifndef ALLPACKAGES}
     Run;
     end;

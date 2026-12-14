@@ -1,4 +1,6 @@
+{$IFNDEF FPC_DOTTEDUNITS}
 unit dwarfdata;
+{$ENDIF FPC_DOTTEDUNITS}
 {
  ---------------------------------------------------------------------------
  Dwarf constants
@@ -27,7 +29,11 @@ unit dwarfdata;
 
 interface
 
+{$IFDEF FPC_DOTTEDUNITS}
+uses System.SysUtils;
+{$ELSE FPC_DOTTEDUNITS}
 uses sysutils;
+{$ENDIF FPC_DOTTEDUNITS}
 
 const
 
