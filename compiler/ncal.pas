@@ -949,7 +949,8 @@ implementation
         initstat,
         finistat: tstatementnode;
         finiblock: tblocknode;
-        paratemp: ttempcreatenode;
+        paratemp,
+        memtemp: ttempcreatenode;
         arraysize,
         arraybegin: tnode;
         lefttemp: ttempcreatenode;
@@ -1049,16 +1050,28 @@ implementation
                      arraybegin:=left.getcopy;
                      arraysize:=geninlinenode(in_sizeof_x,false,left);
                    end;
+                 { the memory for the copy is that of a string in a temp, so the
+                   implicit finally of the current routine frees it when the
+                   call raises an exception, as that of the callee does where
+                   the callee makes the copy. One byte more than needed, so
+                   that a copy of no bytes has an address too:
+                     setlength(memtemp,sizeof(para)+1) }
+                 memtemp:=ctempcreatenode.create(cansistringtype,cansistringtype.size,tt_persistent,false);
+                 addstatement(initstat,memtemp);
+                 addstatement(initstat,
+                   geninlinenode(in_setlength_x,false,
+                     ccallparanode.create(
+                       caddnode.create_internal(addn,arraysize.getcopy,genintconstnode(1)),
+                       ccallparanode.create(ctemprefnode.create(memtemp),nil)
+                     )
+                   )
+                 );
+                 { paratemp:=pointer(memtemp) }
                  addstatement(initstat,paratemp);
-                 { paratemp:=getmem(sizeof(para)) }
                  addstatement(initstat,
                    cassignmentnode.create(
                      ctemprefnode.create(paratemp),
-                     ccallnode.createintern('fpc_getmem',
-                       ccallparanode.create(
-                         arraysize.getcopy,nil
-                       )
-                     )
+                     ctypeconvnode.create_internal(ctemprefnode.create(memtemp),voidpointertype)
                    )
                  );
                  { move(para,temp,sizeof(arr)) (no "left.getcopy" below because
@@ -1090,14 +1103,9 @@ implementation
                    assember functions (and we can't know that 100% certain here,
                    e.g. in case of external declarations) (*) }
 
-                 { free the memory again after the call: freemem(paratemp) }
-                 addstatement(finistat,
-                   ccallnode.createintern('fpc_freemem',
-                     ccallparanode.create(
-                       ctemprefnode.create(paratemp),nil
-                     )
-                   )
-                 );
+                 { free the memory again after the call }
+                 addstatement(finistat,cnodeutils.finalize_data_node(ctemprefnode.create(memtemp)));
+                 addstatement(finistat,ctempdeletenode.create(memtemp));
                  { replace the original parameter with a dereference of the
                    temp typecasted to the same type as the original parameter
                    (don't free left, it has been reused above) }
