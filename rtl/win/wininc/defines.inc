@@ -1412,6 +1412,7 @@
      ETO_GLYPH_INDEX = 16;
      ETO_OPAQUE = 2;
      ETO_RTLREADING = 128;
+     ETO_PDY = $2000;
   { FillConsoleOutputAttribute  }
      FOREGROUND_BLUE = 1;
      FOREGROUND_GREEN = 2;
