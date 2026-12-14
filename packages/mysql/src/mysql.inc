@@ -2159,7 +2159,14 @@ begin
     pointer(mysql_stmt_next_result) := GetProcedureAddress(MysqlLibraryHandle,'mysql_stmt_next_result');
 
     if mysql_library_init(argc, argv, groups) <> 0 then
+      begin
+      mysql_library_end;
+      UnloadLibrary(MysqlLibraryHandle);
+      MysqlLibraryHandle := NilHandle;
+      MysqlLoadedLibrary := '';
+      Dec(RefCount);
       Exit;
+      end;
     end
   else
     inc(RefCount);
