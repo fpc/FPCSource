@@ -1015,6 +1015,10 @@ Implementation
       }
       else if (taicpu(p).ops=1) and
          (taicpu(p).oper[0]^.typ=top_reg) and
+         { r1 may be modified after a mul instruction.
+           Do not remove clr r1 if MCU has MUL capability }
+         not((taicpu(p).oper[0]^.reg=NR_R1) and
+         (CPUAVR_HAS_MUL in cpu_capabilities[current_settings.asmcputype])) and
          GetNextInstructionUsingReg(p, hp1, taicpu(p).oper[0]^.reg) and
          (not RegModifiedBetween(taicpu(p).oper[0]^.reg, p, hp1)) and
          (hp1.typ=ait_instruction) and
