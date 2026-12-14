@@ -329,6 +329,7 @@ var
   EstablisherFrame: QWord;
   ImageBase: QWord;
   FrameCount,FrameBufSize: Longint;
+  NewFrames: PCodePointer;
 begin
   FillChar(UnwindHistory,sizeof(UNWIND_HISTORY_TABLE),0);
   UnwindHistory.Unwind:=1;
@@ -372,8 +373,11 @@ begin
     begin
       if (FrameCount>=FrameBufSize) then
         begin
+          NewFrames:=GrowExceptFrames(PCodePointer(Frames),FrameCount,FrameBufSize+16);
+          if NewFrames=nil then
+            break;
+          Frames:=PPointer(NewFrames);
           Inc(FrameBufSize,16);
-          ReallocMem(Frames,FrameBufSize*sizeof(Pointer));
         end;
       Frames[FrameCount]:=Pointer(ContextGetIP(Context));
       Inc(FrameCount);
@@ -536,7 +540,7 @@ begin
         lObj:=nil;
       if assigned(lEntry^.Frames) then
         freemem(lEntry^.Frames);
-      dispose(lEntry);
+      ReleaseExceptEntry(lEntry);
       FreeReleasedException(lObj);
     end;
     lEntry:=lPrev^.Next;
@@ -578,7 +582,7 @@ begin
     lObj:=nil;
   if assigned(lEntry^.Frames) then
     freemem(lEntry^.Frames);
-  dispose(lEntry);
+  ReleaseExceptEntry(lEntry);
   erroraddr:=nil;
   FreeReleasedException(lObj);
 end;
@@ -624,7 +628,7 @@ begin
       SysResetFPU;
   end;
 
-  New(Exc);
+  Exc:=AllocExceptEntry(adr,nil);
   Exc^.FObject:=Obj;
   Exc^.Addr:=adr;
   Exc^.Frames:=Frames;

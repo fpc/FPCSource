@@ -52,8 +52,20 @@ var
   FrameCount: Longint;
   oldebp: Cardinal;
 begin
+{$ifdef FPC_USE_EXCEPT_RESERVE}
+  if ExceptReserve=nil then
+    Frames:=AllocMem(RaiseMaxFrameCount*sizeof(pointer))
+  else
+    Frames:=TryGetMem(RaiseMaxFrameCount*sizeof(pointer));
+{$else FPC_USE_EXCEPT_RESERVE}
   Frames:=AllocMem(RaiseMaxFrameCount*sizeof(pointer));
+{$endif FPC_USE_EXCEPT_RESERVE}
   FrameCount:=0;
+  if Frames=nil then
+  begin
+    result:=0;
+    exit;
+  end;
   repeat
     oldebp:=context.ebp;
     { get_caller_stackinfo checks against StackTop on i386 }

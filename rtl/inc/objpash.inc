@@ -569,6 +569,16 @@
 
     Function RaiseList : PExceptObject;
 
+{$ifdef FPC_USE_EXCEPT_RESERVE}
+    { Reserves aCount entries of the exception object stack, shared by all
+      threads; returns the number reserved, or the earlier number when a
+      reserve exists already. Afterwards a raise takes its entry from the
+      reserve, then from TryGetMem, and ends the program with run time error
+      203 when both fail; its frames come from TryGetMem, and without memory
+      the exception has none. }
+    function ReserveExceptionEntries(aCount: Longint): Longint;
+{$endif FPC_USE_EXCEPT_RESERVE}
+
     { @abstract(increase exception reference count)
       When leaving an except block, the exception object is normally
       freed automatically. To avoid this, call this function.

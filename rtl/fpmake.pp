@@ -72,6 +72,7 @@ begin
           AddInclude('sysfile.inc');
           AddInclude('sysres.inc');
           AddInclude('except.inc');
+          AddInclude('excreserve.inc');
           AddInclude('threadvr.inc');
           AddInclude('filerec.inc');
           AddInclude('textrec.inc');

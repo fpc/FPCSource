@@ -31,6 +31,9 @@ Unit System;
 {$ifdef CPUM68K}
 {$define FPC_68K_SYSTEM_HAS_FPU_EXCEPTIONS}
 {$endif}
+{$ifndef FPC_NO_EXCEPT_RESERVE}
+{$define FPC_USE_EXCEPT_RESERVE}
+{$endif}
 
 {$i osdefs.inc}
 
