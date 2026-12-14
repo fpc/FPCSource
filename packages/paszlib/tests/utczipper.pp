@@ -20,9 +20,13 @@ type
     FDoneStreams: Integer;
     FUnZipper: TUnZipper;
     FCurrentFile: String;
+    FZipStream: TMemoryStream;
+    FEntryStream: TMemoryStream;
     function TempFile(const aPrefix: String): String;
     procedure DoStartFile(Sender: TObject; const aFileName: AnsiString);
     procedure DoEndFile(Sender: TObject; const aRatio: Double);
+    procedure DoOpenInputStream(Sender: TObject; var aStream: TStream);
+    procedure DoCloseInputStream(Sender: TObject; var aStream: TStream);
     procedure DoCreateStream(Sender: TObject; var aStream: TStream; aItem: TFullZipFileEntry);
     procedure DoDoneStream(Sender: TObject; var aStream: TStream; aItem: TFullZipFileEntry);
     procedure DoTerminateStartFile(Sender: TObject; const aFileName: AnsiString);
@@ -135,10 +139,27 @@ begin
 end;
 
 
+procedure TTestZipper.DoOpenInputStream(Sender: TObject; var aStream: TStream);
+
+begin
+  FZipStream.Position:=0;
+  aStream:=FZipStream;
+end;
+
+
+procedure TTestZipper.DoCloseInputStream(Sender: TObject; var aStream: TStream);
+
+begin
+  aStream:=nil;
+end;
+
+
 procedure TTestZipper.DoCreateStream(Sender: TObject; var aStream: TStream; aItem: TFullZipFileEntry);
 
 begin
-  aStream:=TMemoryStream.Create;
+  FEntryStream.Size:=0;
+  FEntryStream.Position:=0;
+  aStream:=FEntryStream;
 end;
 
 
@@ -148,15 +169,19 @@ var
   lContent: AnsiString;
 
 begin
-  lContent:='';
-  SetLength(lContent,aStream.Size);
-  aStream.Position:=0;
-  if aStream.Size>0 then
-    aStream.ReadBuffer(lContent[1],aStream.Size);
-  FreeAndNil(aStream);
   Inc(FDoneStreams);
   if FCheckContent then
-    AssertEquals('Content of entry '+aItem.ArchiveFileName,FExpectedContent,lContent);
+    begin
+    if (aStream.Size=0) and (FExpectedContent='') then
+      Exit;
+    lContent:='';
+    SetLength(lContent,aStream.Size);
+    aStream.Position:=0;
+    if aStream.Size>0 then
+      aStream.ReadBuffer(lContent[1],aStream.Size);
+    if lContent<>FExpectedContent then
+      AssertEquals('Content of entry '+aItem.ArchiveFileName,FExpectedContent,lContent);
+    end;
 end;
 
 
@@ -274,9 +299,9 @@ end;
 procedure TTestZipper.CheckZipEntries(aCount: Integer; aEmpty: Boolean);
 
 var
-  lZipFile: String;
   lZipper: TZipper;
   lUnZipper: TUnZipper;
+  lNullStream: TNullStream;
   lStreams: TFPList;
   lI: Integer;
 
@@ -286,38 +311,56 @@ begin
   else
     FExpectedContent:='A';
   FCheckContent:=True;
-  lZipFile:=TempFile('E'+IntToStr(aCount)+'_');
-  lStreams:=TFPList.Create;
-  lZipper:=TZipper.Create;
+  FZipStream:=TMemoryStream.Create;
+  FEntryStream:=TMemoryStream.Create;
+  lNullStream:=nil;
+  lStreams:=nil;
   try
-    lZipper.FileName:=lZipFile;
-    for lI:=1 to aCount do
-      begin
+    lZipper:=TZipper.Create;
+    try
       if aEmpty then
-        lStreams.Add(TNullStream.Create)
+        begin
+        lNullStream:=TNullStream.Create;
+        for lI:=1 to aCount do
+          lZipper.Entries.AddFileEntry(lNullStream,IntToStr(lI));
+        end
       else
-        lStreams.Add(TStringStream.Create(FExpectedContent));
-      lZipper.Entries.AddFileEntry(TStream(lStreams[lI-1]),IntToStr(lI));
-      end;
-    lZipper.ZipAllFiles;
+        begin
+        lStreams:=TFPList.Create;
+        for lI:=1 to aCount do
+          begin
+          lStreams.Add(TStringStream.Create(FExpectedContent));
+          lZipper.Entries.AddFileEntry(TStream(lStreams[lI-1]),IntToStr(lI));
+          end;
+        end;
+      lZipper.SaveToStream(FZipStream);
+    finally
+      lZipper.Free;
+      lNullStream.Free;
+      if Assigned(lStreams) then
+        begin
+        for lI:=0 to lStreams.Count-1 do
+          TObject(lStreams[lI]).Free;
+        lStreams.Free;
+        end;
+    end;
+    lUnZipper:=TUnZipper.Create;
+    try
+      lUnZipper.OnOpenInputStream:=@DoOpenInputStream;
+      lUnZipper.OnCloseInputStream:=@DoCloseInputStream;
+      lUnZipper.OnCreateStream:=@DoCreateStream;
+      lUnZipper.OnDoneStream:=@DoDoneStream;
+      lUnZipper.Examine;
+      AssertEquals('Entry count',aCount,lUnZipper.Entries.Count);
+      lUnZipper.UnZipAllFiles;
+    finally
+      lUnZipper.Free;
+    end;
+    AssertEquals('Entries extracted',aCount,FDoneStreams);
   finally
-    lZipper.Free;
-    for lI:=0 to lStreams.Count-1 do
-      TObject(lStreams[lI]).Free;
-    lStreams.Free;
+    FreeAndNil(FEntryStream);
+    FreeAndNil(FZipStream);
   end;
-  lUnZipper:=TUnZipper.Create;
-  try
-    lUnZipper.FileName:=lZipFile;
-    lUnZipper.OnCreateStream:=@DoCreateStream;
-    lUnZipper.OnDoneStream:=@DoDoneStream;
-    lUnZipper.Examine;
-    AssertEquals('Entry count',aCount,lUnZipper.Entries.Count);
-    lUnZipper.UnZipAllFiles;
-  finally
-    lUnZipper.Free;
-  end;
-  AssertEquals('Entries extracted',aCount,FDoneStreams);
 end;
 
 
