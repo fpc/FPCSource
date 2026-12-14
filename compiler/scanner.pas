@@ -187,8 +187,7 @@ interface
 
           { current macro nesting depth }
           macro_nesting_depth,
-          comment_level,
-          yylexcount     : longint;
+          comment_level  : longint;
           ignoredirectives : TFPHashList; { ignore directives, used to give warnings only once }
           preprocstack   : tpreprocstack;
           replaystack    : treplaystack;
@@ -292,6 +291,8 @@ interface
           procedure skipcomment(read_first_char:boolean);
           procedure skipdelphicomment;
           procedure skipoldtpcomment(read_first_char:boolean);
+          { scans one token from the input; returns true if only a macro substitution or comment was read }
+          function  scantoken:boolean;
           procedure readtoken(allowrecordtoken:boolean);
           function  readpreproc:ttoken;
           function  readpreprocint(var value:int64;const place:string):boolean;
@@ -3159,7 +3160,6 @@ type
         preprocstack:=nil;
         replaystack:=nil;
         comment_level:=0;
-        yylexcount:=0;
         block_type:=bt_general;
         line_no:=0;
         lastlinepos:=0;
@@ -6248,17 +6248,7 @@ type
 ****************************************************************************}
 
     procedure tscannerfile.readtoken(allowrecordtoken:boolean);
-      var
-        low,high,mid : longint;
-        mac     : tmacro;
-        firstdigitread: boolean;
-        had_newline,first_multiline : boolean;
-        trimcount : word;
-       label
-         exit_label;
       begin
-        had_newline:=false;
-        first_multiline:=false;
         flushpendingswitchesstate;
 
         { record tokens? }
@@ -6268,17 +6258,31 @@ type
 
         { replay tokens? }
         if assigned(replaytokenbuf) then
-          begin
-            replaytoken;
-            goto exit_label;
-          end;
-
+          replaytoken
       { was there already a token read, then return that token }
-        if nexttoken<>NOTOKEN then
-         begin
-           setnexttoken;
-           goto exit_label;
-         end;
+        else if nexttoken<>NOTOKEN then
+          setnexttoken
+        else
+          while scantoken do
+            flushpendingswitchesstate;
+        lasttoken:=token;
+      end;
+
+
+    function tscannerfile.scantoken:boolean;
+      var
+        low,high,mid : longint;
+        mac     : tmacro;
+        firstdigitread: boolean;
+        had_newline,first_multiline : boolean;
+        trimcount : word;
+        lmacrolevel : longint;
+       label
+         exit_label;
+      begin
+        result:=false;
+        had_newline:=false;
+        first_multiline:=false;
 
       { Skip all spaces and comments }
         repeat
@@ -6316,6 +6320,8 @@ type
       { Check first for a identifier/keyword, this is 20+% faster (PFV) }
         if c in ['A'..'Z','a'..'z','_'] then
          begin
+           { macro level of the buffer the identifier starts in }
+           lmacrolevel:=inputfile.macro_level;
            readstring;
            token:=_ID;
            idtoken:=_ID;
@@ -6353,28 +6359,16 @@ type
                  mac:=tmacro(search_macro(pattern));
                  if assigned(mac) and (not mac.is_compiler_var) and mac.is_c_macro then
                   begin
-                    if (yylexcount<max_macro_nesting) and (macro_nesting_depth<max_macro_nesting) then
+                    if (lmacrolevel<max_macro_nesting) and (macro_nesting_depth<max_macro_nesting) then
                      begin
                        mac.is_used:=true;
-                       inc(yylexcount);
                        substitutemacro(pattern,pchar(mac.buftext),mac.buflen,
                          mac.fileinfo.line,mac.fileinfo.fileindex,false);
+                       inputfile.macro_level:=lmacrolevel+1;
                        { handle empty macros }
                        if c=#0 then
-                         begin
-                           reload;
-                           { avoid macro nesting error in case of
-                             a sequence of empty macros, see #38802 }
-                           dec(yylexcount);
-                           readtoken(false);
-                         end
-                       else
-                         begin
-                           readtoken(false);
-                           { that's all folks }
-                           dec(yylexcount);
-                         end;
-                       exit;
+                         reload;
+                       exit(true);
                      end
                     else
                      Message(scan_w_macro_too_deep);
@@ -6541,8 +6535,7 @@ type
                    '*' :
                      begin
                        skipoldtpcomment(true);
-                       readtoken(false);
-                       exit;
+                       exit(true);
                      end;
                    '.' :
                      begin
@@ -6633,8 +6626,7 @@ type
                    '/' :
                      begin
                        skipdelphicomment;
-                       readtoken(false);
-                       exit;
+                       exit(true);
                      end;
                  end;
                  token:=_SLASH;
@@ -6790,7 +6782,6 @@ type
            end;
         end;
 exit_label:
-        lasttoken:=token;
       end;
 
 
