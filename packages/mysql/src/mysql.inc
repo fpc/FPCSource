@@ -987,6 +987,18 @@ uses
           free : PUSED_MEM;      // blocks with free memory in it
           used : PUSED_MEM;      // blocks almost without free memory
           pre_alloc : PUSED_MEM; // preallocated block
+{$IF DEFINED(mysql57) and not DEFINED(mysql80)}
+          // 5.7.9 and newer 5.7 releases
+          min_malloc : csize_t;
+          block_size : csize_t;
+          block_num : cuint;
+          first_block_usage : cuint;
+          max_capacity : csize_t;
+          allocated_size : csize_t;
+          error_for_capacity_exceeded : my_bool;
+          error_handler : procedure ;cdecl;
+          m_psi_key : cuint;
+{$ELSE}
           min_malloc : cuint;    // if block have less memory it will be put in 'used' list
           block_size : cuint;    // initial block size
           block_num : cuint;     // allocated blocks counter
@@ -994,6 +1006,7 @@ uses
        MAX_BLOCK_USAGE_BEFORE_DROP block will be dropped in 'used' list)     }
           first_block_usage : cuint;
           error_handler : procedure ;cdecl;
+{$ENDIF}
        end;
      MEM_ROOT = st_mem_root;
      PMEM_ROOT = ^MEM_ROOT;
