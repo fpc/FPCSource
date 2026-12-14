@@ -635,6 +635,9 @@ Var
   AMysql_Option: mysql_option;
   OptStr: ansistring;
   OptInt: cuint;
+{$IFDEF MYSQL80_UP}
+  OptLong: culong;
+{$ENDIF}
   Opt: pointer;
   CS,H,U,P : AnsiString;
 
@@ -652,6 +655,16 @@ begin
         Opt := @OptInt
       else
         Opt := PAnsiChar(OptStr);
+{$IFDEF MYSQL80_UP}
+      // The client reads these two as unsigned long
+      if AMysql_Option in [MYSQL_OPT_MAX_ALLOWED_PACKET,MYSQL_OPT_NET_BUFFER_LENGTH] then
+        begin
+        val(OptStr,OptLong,e);
+        if e<>0 then
+          DatabaseError(Format(SErrSettingParameter,[Params.Names[i]]),Self);
+        Opt := @OptLong;
+        end;
+{$ENDIF}
       if mysql_options(HMySQL,AMysql_Option,Opt) <> 0 then
           MySQLError(HMySQL,Format(SErrSettingParameter,[Params.Names[i]]),Self);
       end;
