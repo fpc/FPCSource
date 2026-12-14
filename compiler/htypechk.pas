@@ -187,6 +187,7 @@ interface
 
     { Register Allocation }
     procedure make_not_regable(p : tnode; how: tregableinfoflags);
+    procedure make_not_regable_sym(sym : tabstractvarsym; how: tregableinfoflags);
 
     { procvar handling }
     function  is_proc2procvar_load(p:tnode;out realprocdef:tprocdef):boolean;
@@ -1061,6 +1062,29 @@ implementation
                           Register Calculation
 ****************************************************************************}
 
+    procedure make_not_regable_sym_intern(sym : tabstractvarsym; how: tregableinfoflags; records_only: boolean);
+      begin
+        if (ra_addr_taken in how) then
+          sym.addr_taken:=true;
+        if (ra_different_scope in how) then
+          sym.different_scope:=true;
+        if (sym.varregable <> vr_none) and
+           ((not records_only) or
+            (sym.vardef.typ = recorddef)) then
+          if (sym.typ = paravarsym) and
+             (ra_addr_regable in how) then
+            sym.varregable:=vr_addr
+          else
+            sym.varregable:=vr_none;
+      end;
+
+
+    procedure make_not_regable_sym(sym : tabstractvarsym; how: tregableinfoflags);
+      begin
+        make_not_regable_sym_intern(sym,how,false);
+      end;
+
+
     { marks an lvalue as "unregable" }
     procedure make_not_regable_intern(p : tnode; how: tregableinfoflags; records_only: boolean);
       begin
@@ -1104,20 +1128,7 @@ implementation
             loadn :
               begin
                 if (tloadnode(p).symtableentry.typ in [staticvarsym,localvarsym,paravarsym]) then
-                  begin
-                    if (ra_addr_taken in how) then
-                      tabstractvarsym(tloadnode(p).symtableentry).addr_taken:=true;
-                    if (ra_different_scope in how) then
-                      tabstractvarsym(tloadnode(p).symtableentry).different_scope:=true;
-                    if (tabstractvarsym(tloadnode(p).symtableentry).varregable <> vr_none) and
-                       ((not records_only) or
-                        (tabstractvarsym(tloadnode(p).symtableentry).vardef.typ = recorddef)) then
-                      if (tloadnode(p).symtableentry.typ = paravarsym) and
-                         (ra_addr_regable in how) then
-                        tabstractvarsym(tloadnode(p).symtableentry).varregable:=vr_addr
-                      else
-                        tabstractvarsym(tloadnode(p).symtableentry).varregable:=vr_none;
-                  end;
+                  make_not_regable_sym_intern(tabstractvarsym(tloadnode(p).symtableentry),how,records_only);
                 break;
               end;
             temprefn :

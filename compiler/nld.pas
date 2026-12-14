@@ -414,6 +414,14 @@ implementation
                    { reference in nested procedures, variable needs to be in memory }
                    { and behaves as if its address escapes its parent block         }
                    make_not_regable(self,[ra_different_scope]);
+                   { the same applies to the associated high parameter: it might
+                     be accessed only during the first pass of the nested
+                     procedure (e.g. by an assignment to an open string), but
+                     the code of the parent procedure is generated before }
+                   if (symtableentry.typ=paravarsym) and
+                      paramanager.push_high_param(tparavarsym(symtableentry).varspez,tparavarsym(symtableentry).vardef,
+                        tabstractprocdef(symtable.defowner).proccalloption) then
+                     make_not_regable_sym(get_high_value_sym(tparavarsym(symtableentry)),[ra_different_scope]);
                  end
                { if this is a nested function and it uses the Self parameter then
                  consider this as captured as well (needed for anonymous functions) }

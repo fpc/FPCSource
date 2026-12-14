@@ -673,8 +673,7 @@ implementation
                       { the outer self is the capturer of the outer procdef }
                       sym:=get_or_create_capturer(curpd);
                       { ensure that the outer capturer isn't put into a register anymore }
-                      tabstractvarsym(sym).different_scope:=true;
-                      tabstractvarsym(sym).varregable:=vr_none;
+                      make_not_regable_sym(tabstractvarsym(sym),[ra_different_scope]);
                     end
                   else
                     begin
