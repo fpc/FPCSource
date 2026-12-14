@@ -427,14 +427,35 @@ procedure Wide2AnsiMove(source:pwidechar; var dest:RawByteString; cp:TSystemCode
     use_iconv: iconv_t;
     srcpos : pwidechar;
     destpos: PAnsiChar;
-    mynil : PAnsiChar;
-    my0 : size_t;
     err : longint;
     transliterate: cint;
     free_iconv: boolean;
 {$ifdef aix}
     intermediate: rawbytestring;
 {$endif aix}
+
+  procedure extend;
+    begin
+      outoffset:=destpos-PAnsiChar(dest);
+      { room for a shift sequence too }
+      setlength(dest,outlength+len*3+8);
+      inc(outleft,len*3+8);
+      inc(outlength,len*3+8);
+      { string could have been moved }
+      destpos:=PAnsiChar(dest)+outoffset;
+    end;
+
+  { writes the shift sequence that returns a stateful encoding to its initial
+    state }
+  procedure finishstate;
+    begin
+      while iconv(use_iconv,nil,nil,@destpos,@outleft)=size_t(-1) do
+        if fpgetCerrno=ESysE2BIG then
+          extend
+        else
+          runerror(231);
+    end;
+
   begin
 {$ifdef aix}
     { AIX libiconv does not support converting cp866 to anything else except
@@ -478,8 +499,6 @@ procedure Wide2AnsiMove(source:pwidechar; var dest:RawByteString; cp:TSystemCode
           DefaultUnicode2AnsiMove(source,dest,DefaultSystemCodePage,len);
         exit;
       end;
-    mynil:=nil;
-    my0:=0;
     { rought estimation }
     setlength(dest,len*3);
     outlength:=len*3;
@@ -496,31 +515,28 @@ procedure Wide2AnsiMove(source:pwidechar; var dest:RawByteString; cp:TSystemCode
           { incomplete sequence in the middle }
           ESysEILSEQ:
             begin
-              { skip and set to '?' }
+              { skip and set to '?', in the initial state }
               inc(srcpos);
               dec(srclen,2);
+              finishstate;
+              if outleft=0 then
+                extend;
               destpos^:='?';
               inc(destpos);
               dec(outleft);
-              { reset }
-              iconv(use_iconv,@mynil,@my0,@mynil,@my0);
               if err=ESysEINVAL then
                 break;
             end;
           ESysE2BIG:
-            begin
-              outoffset:=destpos-PAnsiChar(dest);
-              { extend }
-              setlength(dest,outlength+len*3);
-              inc(outleft,len*3);
-              inc(outlength,len*3);
-              { string could have been moved }
-              destpos:=PAnsiChar(dest)+outoffset;
-            end;
+            extend;
           else
             runerror(231);
         end;
       end;
+    { the next string starts in the initial state; UTF-8 has no other, and an
+      empty string stays empty, where an encoding has a header to write }
+    if (len>0) and (cp<>CP_UTF8) then
+      finishstate;
     // truncate string
     setlength(dest,length(dest)-outleft);
     SetCodePage(dest,cp,false);
