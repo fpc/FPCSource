@@ -578,7 +578,8 @@ unit hlcgobj;
           procedure g_allocload_reg_reg(list: TAsmList; regsize: tdef; const fromreg: tregister; out toreg: tregister; regtyp: tregistertype);
          public
           { create "safe copy" of a tlocation that can be used later: all
-            registers used in the tlocation are copied to new ones, so that
+            registers used in the tlocation that can change (all but the
+            LLVM code generator's temporaries) are copied to new ones, so that
             even if the original ones change, things stay the same (except if
             the original location was already a register, then the register is
             kept). Must only be used on lvalue locations.
@@ -4379,6 +4380,13 @@ implementation
             toreg:=getaddressregister(list,regsize);
           R_FPUREGISTER:
             toreg:=getfpuregister(list,regsize);
+          R_TEMPREGISTER:
+            begin
+              { the address of a temporary in the LLVM code generator: it
+                never changes }
+              toreg:=fromreg;
+              exit;
+            end;
         else
           internalerror(2013112915);
         end;

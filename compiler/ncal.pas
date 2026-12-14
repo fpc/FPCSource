@@ -97,6 +97,10 @@ interface
           function safe_call_self_node: tnode;
           procedure load_in_temp(var p:tnode);
           procedure gen_vmt_entry_load; virtual;
+          { decides, once every parameter is first-passed, which values copied
+            by the caller after all parameters are evaluated must be held
+            before then }
+          procedure hold_value_paras;
           procedure gen_syscall_para(para: tcallparanode); virtual;
           procedure objc_convert_to_message_send;virtual;
 
@@ -230,7 +234,9 @@ interface
 
        tcallparaflag = (
           cpf_is_colon_para,
-          cpf_varargs_para       { belongs this para to varargs }
+          cpf_varargs_para,      { belongs this para to varargs }
+          cpf_copied_by_caller   { the caller passes the address of a copy of this
+                                   value, made when all parameters are evaluated }
        );
        tcallparaflags = set of tcallparaflag;
 
@@ -248,6 +254,12 @@ interface
             be copied to a temp location by the caller (and then a reference to
             this temp location must be passed) }
           procedure copy_value_by_ref_para;
+          { whether evaluating every other parameter, the procvar and the method
+            pointer only reads memory }
+          function other_paras_only_read: boolean;
+          { keeps a cpf_copied_by_caller value in a temporary that holds a
+            reference of its own, made when the parameter is evaluated }
+          procedure hold_value;
        public
           { in case of copy-out parameters: initialization code, and the code to
             copy back the parameter value after the call (including any required
@@ -759,6 +771,179 @@ implementation
       end;
 
 
+    { true for a node that may run code: anything but reading constants,
+      variables and the memory they point to }
+    function not_a_plain_read(var n: tnode; arg: pointer): foreachnoderesult;
+      begin
+        result:=fen_false;
+        case n.nodetype of
+          ordconstn,pointerconstn,realconstn,stringconstn,setconstn,niln,guidconstn,typen,
+          nothingn,loadparentfpn,addrn,derefn,subscriptn,vecn:
+            ;
+          loadn:
+            { a threadvar can be reached through a routine the program can
+              replace }
+            if (tloadnode(n).symtableentry.typ=staticvarsym) and
+               (vo_is_thread_var in tstaticvarsym(tloadnode(n).symtableentry).varoptions) then
+              result:=fen_norecurse_true;
+          temprefn:
+            { its initialisation code runs where it is first referenced }
+            if assigned(ttemprefnode(n).tempinfo^.tempinitcode) then
+              result:=fen_norecurse_true;
+          typeconvn:
+            if is_managed_type(n.resultdef) or
+               is_managed_type(ttypeconvnode(n).left.resultdef) then
+              result:=fen_norecurse_true;
+          addn,subn,muln,divn,modn,slashn,shln,shrn,andn,orn,xorn,notn,
+          unaryminusn,unaryplusn,equaln,unequaln,ltn,lten,gtn,gten:
+            { arithmetic and comparisons of numbers release nothing: an
+              operator the program defines is a call by now, and a failed
+              check raises }
+            if not(n.resultdef.typ in [orddef,enumdef,floatdef,pointerdef]) then
+              result:=fen_norecurse_true;
+          else
+            result:=fen_norecurse_true;
+        end;
+      end;
+
+
+    { whether n is in memory that nothing evaluated before the call can release:
+      a variable, a temporary, or a part of one }
+    function is_in_lasting_memory(n: tnode): boolean;
+      begin
+        result:=false;
+        repeat
+          case n.nodetype of
+            typeconvn:
+              begin
+                { any other conversion makes a value or dereferences a pointer }
+                if ttypeconvnode(n).convtype<>tc_equal then
+                  exit;
+                n:=ttypeconvnode(n).left;
+              end;
+            subscriptn:
+              begin
+                n:=tsubscriptnode(n).left;
+                if is_implicit_pointer_object_type(n.resultdef) then
+                  exit;
+              end;
+            vecn:
+              begin
+                n:=tvecnode(n).left;
+                if (n.resultdef.typ<>arraydef) or
+                   is_special_array(n.resultdef) then
+                  exit;
+              end;
+            else
+              break;
+          end;
+        until false;
+        case n.nodetype of
+          calln:
+            { a record's constructor called on a variable leaves the value in
+              that variable, which can be anywhere }
+            result:=tcallnode(n).procdefinition.proctypeoption<>potype_constructor;
+          temprefn:
+            result:=not(ti_reference in ttemprefnode(n).tempflags);
+          loadn:
+            { an absolute variable may lie over anything }
+            result:=(tloadnode(n).symtableentry.typ in [localvarsym,staticvarsym,paravarsym]) and
+              not tloadnode(n).is_addr_param_load;
+          else
+            ;
+        end;
+      end;
+
+
+    function tcallparanode.other_paras_only_read: boolean;
+      var
+        p: tcallparanode;
+      begin
+        result:=false;
+        if (assigned(callnode.right) and
+            foreachnodestatic(callnode.right,@not_a_plain_read,nil)) or
+           (assigned(callnode.methodpointer) and
+            foreachnodestatic(callnode.methodpointer,@not_a_plain_read,nil)) then
+          exit;
+        p:=tcallparanode(callnode.left);
+        while assigned(p) do
+          begin
+            { a Variant's conversions and an out parameter's finalization run
+              code that is not in the tree yet }
+            if (p<>self) and
+               (assigned(p.third) or
+                assigned(p.fparainit) or
+                (p.left.resultdef.typ=variantdef) or
+                (assigned(p.parasym) and
+                 ((p.parasym.varspez=vs_out) or
+                  (p.parasym.vardef.typ=variantdef))) or
+                foreachnodestatic(p.left,@not_a_plain_read,nil)) then
+              exit;
+            p:=tcallparanode(p.right);
+          end;
+        result:=true;
+      end;
+
+
+    procedure tcallparanode.hold_value;
+      var
+        initstat: tstatementnode;
+        bytestemp,
+        paratemp: ttempcreatenode;
+        valuedef,
+        eltdef,
+        bytesdef: tdef;
+      begin
+        { the copy is made as a value parameter's is: the bytes, then the
+          reference counts. It is made in plain memory first, so that nothing
+          is released when evaluating the value or counting its references
+          raises; only then does it go to a temporary of its type, whose slot is
+          finalized when the temporary is created, used again or the routine
+          ends }
+        valuedef:=left.resultdef;
+        { the plain copy keeps the value's alignment: an AddRef operator may
+          use atomic operations on its fields }
+        if (valuedef.alignment>=8) and (valuedef.size mod 8=0) then
+          eltdef:=u64inttype
+        else if (valuedef.alignment>=4) and (valuedef.size mod 4=0) then
+          eltdef:=u32inttype
+        else if (valuedef.alignment>=2) and (valuedef.size mod 2=0) then
+          eltdef:=u16inttype
+        else
+          eltdef:=u8inttype;
+        bytesdef:=carraydef.getreusable(eltdef,valuedef.size div eltdef.size);
+        fparainit:=internalstatements(initstat);
+        bytestemp:=ctempcreatenode.create(bytesdef,bytesdef.size,tt_persistent,false);
+        addstatement(initstat,bytestemp);
+        addstatement(initstat,
+          cassignmentnode.create(ctemprefnode.create(bytestemp),
+            ctypeconvnode.create_internal(left,bytesdef)));
+        addstatement(initstat,
+          ccallnode.createintern('fpc_addref',
+            ccallparanode.create(
+              caddrnode.create_internal(
+                crttinode.create(tstoreddef(valuedef),initrtti,rdt_normal)),
+            ccallparanode.create(
+              caddrnode.create_internal(ctemprefnode.create(bytestemp)),
+            nil))));
+        paratemp:=ctempcreatenode.create(valuedef,valuedef.size,tt_persistent,false);
+        addstatement(initstat,paratemp);
+        addstatement(initstat,
+          cassignmentnode.create(
+            cderefnode.create(
+              ctypeconvnode.create_internal(
+                caddrnode.create_internal(ctemprefnode.create(paratemp)),
+                cpointerdef.getreusable(bytesdef))),
+            ctemprefnode.create(bytestemp)));
+        addstatement(initstat,ctempdeletenode.create(bytestemp));
+        left:=ctemprefnode.create(paratemp);
+        callnode.add_done_statement(ctempdeletenode.create(paratemp));
+        firstpass(fparainit);
+        firstpass(left);
+        expectloc:=left.expectloc;
+      end;
+
+
     procedure tcallparanode.copy_value_by_ref_para;
       var
         initstat,
@@ -770,6 +955,7 @@ implementation
         lefttemp: ttempcreatenode;
         vardatatype,
         temparraydef: tdef;
+        runtimesize: boolean;
       begin
         { this routine is for targets where by-reference value parameters need
           to be copied by the caller. It's basically the node-level equivalent
@@ -783,19 +969,35 @@ implementation
           it's modified by the caller, that's no problem) }
         if not is_array_constructor(left.resultdef) then
           begin
+            { the size of an open array, an array of const or a dynamic array is
+              not known at compile time }
+            runtimesize:=is_open_array(left.resultdef) or
+              is_array_of_const(left.resultdef) or
+              (is_dynamic_array(left.resultdef) and
+               is_open_array(parasym.vardef)) or
+              { a slice: left is its first element, third its high value }
+              assigned(third);
+
+            { the callee increases the reference counts in the copy of a managed
+              type (see (*) below), so nothing may release what the original
+              refers to between the copy and the call -> the code generator
+              makes the copy, once all parameters have been evaluated, and
+              tcallnode.hold_value_paras decides whether the value must be held
+              until then }
+            if is_managed_type(left.resultdef) and
+               (parasym.vardef.typ<>variantdef) and
+               not runtimesize then
+              begin
+                include(callparaflags,cpf_copied_by_caller);
+                exit;
+              end;
+
             fparainit:=internalstatements(initstat);
             finiblock:=internalstatements(finistat);
             paratemp:=nil;
 
-            { making a copy of an open array, an array of const or a dynamic
-              array requires dynamic memory allocation since we don't know the
-              size at compile time }
-            if is_open_array(left.resultdef) or
-               is_array_of_const(left.resultdef) or
-               (is_dynamic_array(left.resultdef) and
-                is_open_array(parasym.vardef)) or
-               { a slice: left is its first element, third its high value }
-               assigned(third) then
+            { making a copy then requires dynamic memory allocation }
+            if runtimesize then
               begin
                  paratemp:=ctempcreatenode.create(voidpointertype,voidpointertype.size,tt_persistent,true);
                  if assigned(third) then
@@ -942,22 +1144,6 @@ implementation
                 { replace parameter with temp (don't free left, it has been
                   reused above) }
                 left:=ctypeconvnode.create_explicit(ctemprefnode.create(paratemp),parasym.vardef);
-              end
-            else if is_managed_type(left.resultdef) then
-              begin
-                { don't increase/decrease the reference count here, will be done by
-                  the callee (see (*) above) -> typecast to array of byte
-                  for the assignment to the temp }
-                temparraydef:=carraydef.getreusable(u8inttype,left.resultdef.size);
-                paratemp:=ctempcreatenode.create(temparraydef,temparraydef.size,tt_persistent,false);
-                addstatement(initstat,paratemp);
-                addstatement(initstat,
-                  cassignmentnode.create(
-                    ctemprefnode.create(paratemp),
-                    ctypeconvnode.create_internal(left,temparraydef)
-                  )
-                );
-                left:=ctypeconvnode.create_explicit(ctemprefnode.create(paratemp),left.resultdef);
               end
             else
               begin
@@ -3293,6 +3479,37 @@ implementation
       end;
 
 
+    procedure tcallnode.hold_value_paras;
+      var
+        p: tcallparanode;
+        needed: boolean;
+      begin
+        { decided on the lowered trees: a value that is not in memory nothing
+          can release has to be held when another argument can run code.
+          Holding a value runs code itself (it counts the references), so once
+          one value is held, every other value not in such memory is too }
+        needed:=false;
+        p:=tcallparanode(left);
+        while assigned(p) and not needed do
+          begin
+            needed:=(cpf_copied_by_caller in p.callparaflags) and
+              not is_in_lasting_memory(p.left) and
+              not p.other_paras_only_read;
+            p:=tcallparanode(p.right);
+          end;
+        if not needed then
+          exit;
+        p:=tcallparanode(left);
+        while assigned(p) do
+          begin
+            if (cpf_copied_by_caller in p.callparaflags) and
+               not is_in_lasting_memory(p.left) then
+              p.hold_value;
+            p:=tcallparanode(p.right);
+          end;
+      end;
+
+
     procedure tcallnode.gen_syscall_para(para: tcallparanode);
       begin
         { unsupported }
@@ -5406,6 +5623,9 @@ implementation
 
          { create tree for VMT entry if required }
          gen_vmt_entry_load;
+
+         if assigned(left) then
+           hold_value_paras;
       end;
 
 {$ifdef state_tracking}
