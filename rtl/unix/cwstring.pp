@@ -545,6 +545,43 @@ procedure Wide2AnsiMove(source:pwidechar; var dest:RawByteString; cp:TSystemCode
   end;
 
 
+{ macOS' iconv reads a '-' that ends an encoded part of UTF-7 text as a character
+  when it is the last byte; the end of the text ends that part too (RFC 2152), so
+  the '-' is left out there. At the start of an encoded part, '+-' is a '+'. }
+{$if defined(darwin) and not (defined(ios) or defined(iphonesim))}
+  {$define ICONV_READS_UTF7_END_DASH}
+{$endif}
+
+{$ifdef ICONV_READS_UTF7_END_DASH}
+function utf7_len_for_iconv(source: PAnsiChar; len: SizeInt): SizeInt;
+  var
+    i, runlen: SizeInt;
+    inrun: boolean;
+  begin
+    utf7_len_for_iconv:=len;
+    if (len<=0) or (source[len-1]<>'-') then
+      exit;
+    inrun:=false;
+    runlen:=0;
+    for i:=0 to len-2 do
+      if inrun then
+        begin
+          if source[i] in ['A'..'Z','a'..'z','0'..'9','+','/'] then
+            inc(runlen)
+          else
+            inrun:=false;
+        end
+      else if source[i]='+' then
+        begin
+          inrun:=true;
+          runlen:=0;
+        end;
+    if inrun and (runlen>0) then
+      utf7_len_for_iconv:=len-1;
+  end;
+{$endif ICONV_READS_UTF7_END_DASH}
+
+
 procedure Ansi2WideMove(source:PAnsiChar; cp:TSystemCodePage; var dest:widestring; len:SizeInt);
   var
     outlength,
@@ -614,6 +651,15 @@ procedure Ansi2WideMove(source:PAnsiChar; cp:TSystemCodePage; var dest:widestrin
       end;
     mynil:=nil;
     my0:=0;
+{$ifdef ICONV_READS_UTF7_END_DASH}
+    if cp=CP_UTF7 then
+      begin
+        { the converter kept for the system code page can still be in an
+          encoded part: the previous text did not end it }
+        iconv(use_iconv,@mynil,@my0,@mynil,@my0);
+        len:=utf7_len_for_iconv(source,len);
+      end;
+{$endif ICONV_READS_UTF7_END_DASH}
     // extra space
     outlength:=len+1;
     setlength(dest,outlength);
@@ -759,6 +805,10 @@ function Ansi2UnicodeBuf(Source: PAnsiChar; SourceLen: SizeInt; CodePage: TSyste
       end;
     lOut:=lStart;
     lSrc:=Source;
+{$ifdef ICONV_READS_UTF7_END_DASH}
+    if CodePage=CP_UTF7 then
+      SourceLen:=utf7_len_for_iconv(Source,SourceLen);
+{$endif ICONV_READS_UTF7_END_DASH}
     lSrcLeft:=SourceLen;
     lOk:=true;
     while lOk and (iconv(lIconv,@lSrc,@lSrcLeft,@lOut,@lOutLeft)=size_t(-1)) do
