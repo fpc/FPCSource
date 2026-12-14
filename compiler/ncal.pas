@@ -3233,6 +3233,17 @@ implementation
                 begin
                   { Output variable }
                   outnode := para.left;
+                  { the destination of an ansistring has the type of the
+                    parameter (RawByteString) here, so the constant would get
+                    the code page of the default ansistring type: fold only
+                    if the code page passed to the helper is the same }
+                  if is_ansistring(outnode.resultdef) then
+                    begin
+                      para := GetParaFromIndex(paracount - 4);
+                      if not(assigned(para) and is_constintnode(para.left) and
+                        (tordconstnode(para.left).value = getansistringdef.encoding)) then
+                        exit;
+                    end;
                   para := GetParaFromIndex(paracount - 2);
 
                   if Assigned(para) then
