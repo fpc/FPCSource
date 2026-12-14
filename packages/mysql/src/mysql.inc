@@ -840,6 +840,9 @@ uses
           MYSQL_TIMESTAMP_DATE = 0,
           MYSQL_TIMESTAMP_DATETIME = 1,
           MYSQL_TIMESTAMP_TIME = 2
+{$IFDEF mysql80}
+          ,MYSQL_TIMESTAMP_DATETIME_TZ = 3  // temporary type, 8.0.19 and newer
+{$ENDIF}
         );
 
         Pst_mysql_time = ^st_mysql_time;
@@ -853,6 +856,9 @@ uses
           second_part: culong;
           neg:         my_bool;
           time_type:   mysql_timestamp_type;
+{$IFDEF mysql80}
+          time_zone_displacement: cint;    // 8.0.19 and newer
+{$ENDIF}
         end;
 
         PMYSQL_TIME = ^MYSQL_TIME;
