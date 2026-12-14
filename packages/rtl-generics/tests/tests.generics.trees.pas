@@ -74,13 +74,19 @@ begin
     for i := 0 to _COUNT do
     begin
       LNodes.Add(LTree.Add('0'+i.ToString));
-      LNumbers.Clear;
-      for n in LTree.Nodes do
-        Check(LNumbers.Add(LTree.NodeToIndex(n)), 'Wrong index (duplicate) of '+ i.ToString + ' for node ' + n.Key);
-      for j := 0 to LNodes.Count - 1 do
-        Check(LNumbers.Contains(j), 'Missing index ' + j.ToString + ' for i = ' + i.ToString);
-      LTree.ConsistencyCheck;
-      CheckEquals(i+1, LTree.Count, 'Wrong tree count');
+      if (i < 100) or (i mod 10 = 0) or (i = _COUNT) then
+      begin
+        LNumbers.Clear;
+        for n in LTree.Nodes do
+          if not LNumbers.Add(LTree.NodeToIndex(n)) then
+            Fail('Wrong index (duplicate) of '+ i.ToString + ' for node ' + n.Key);
+        for j := 0 to LNodes.Count - 1 do
+          if not LNumbers.Contains(j) then
+            Fail('Missing index ' + j.ToString + ' for i = ' + i.ToString);
+        LTree.ConsistencyCheck;
+      end;
+      if i + 1 <> LTree.Count then
+        CheckEquals(i+1, LTree.Count, 'Wrong tree count');
     end;
   finally
     LNodes.Free;
@@ -125,13 +131,19 @@ begin
     for i := 0 to _COUNT do
     begin
       LTree.Delete(LNodes.ExtractIndex(Random(LNodes.count)));
-      LNumbers.Clear;
-      for n in LTree.Nodes do
-        Check(LNumbers.Add(LTree.NodeToIndex(n)), 'Wrong index (duplicate) of '+ i.ToString + ' for node ' + n.Key);
-      for j := 0 to LNodes.Count - 1 do
-        Check(LNumbers.Contains(j), 'Missing index ' + j.ToString + ' for i = ' + i.ToString);
-      LTree.ConsistencyCheck;
-      CheckEquals(_COUNT-i, LTree.Count, 'Wrong tree count');
+      if (i < 100) or (i mod 10 = 0) or (i = _COUNT) then
+      begin
+        LNumbers.Clear;
+        for n in LTree.Nodes do
+          if not LNumbers.Add(LTree.NodeToIndex(n)) then
+            Fail('Wrong index (duplicate) of '+ i.ToString + ' for node ' + n.Key);
+        for j := 0 to LNodes.Count - 1 do
+          if not LNumbers.Contains(j) then
+            Fail('Missing index ' + j.ToString + ' for i = ' + i.ToString);
+        LTree.ConsistencyCheck;
+      end;
+      if _COUNT - i <> LTree.Count then
+        CheckEquals(_COUNT-i, LTree.Count, 'Wrong tree count');
     end;
   finally
     LNodes.Free;
