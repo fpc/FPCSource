@@ -4,7 +4,7 @@ unit udwarfhelper;
 interface
 
 uses
-  udwarfdump, SysUtils, fgl;
+  dwarfinforeader, SysUtils, fgl;
 
 { Nested DWARF TAG / attribute container.
 
@@ -138,7 +138,10 @@ type
 
 
 
-procedure ResProc(AddLine: String);
+procedure ResProc(ANestLevel: longint; AnCuOffs, AGlobalOffs: Qword;
+    IsTag: Boolean;
+    ATagOrAttrName, AForm, AValue, AComment: AnsiString
+  );
 procedure DoError(AText: string);
 
 type
@@ -513,44 +516,33 @@ end;
 
 var
   CurTag: TDwarfTag;
-procedure ResProc(AddLine: String);
+procedure ResProc(ANestLevel: longint; AnCuOffs, AGlobalOffs: Qword;
+    IsTag: Boolean;
+    ATagOrAttrName, AForm, AValue, AComment: AnsiString
+  );
 var
-  i,j,k,d: integer;
   s: String;
 begin
-  i := 0;
-  while (Length(AddLine)>i) and (AddLine[i+1] = ' ') do Inc(i);
-  if pos('DW_TAG_', AddLine) > 0 then begin
-    if pos('DW_TAG_compile_unit', AddLine) > 0 then
+  if IsTag then begin
+    if ATagOrAttrName = 'DW_TAG_compile_unit' then
       inc(CU_Idx);
 
-    d := i div 2;
-    while CurTag.Depth > d do CurTag := CurTag.Parent;
+    while CurTag.Depth > ANestLevel do
+      CurTag := CurTag.Parent;
 
-    inc(i);
-    j := pos('_',AddLine)-2;
     CurTag := CurTag.AddTag(
-      copy(AddLine, j, Length(AddLine)-11-j),
-      copy(AddLine, i, j-i-1)+'.'+IntToStr(CU_Idx),
-      copy(AddLine, Length(AddLine)-10, 10)
+      ATagOrAttrName,
+      IntToHex(AnCuOffs, 4)+'.'+IntToStr(CU_Idx),
+      IntToHex(AGlobalOffs,8)+ '_R'
     );
-
   end
   else begin
-    j := pos('DW_FORM_ref', AddLine);
     s := '';
-    if (j > 0) and (pos('DW_FORM_ref_addr', AddLine) < 1) then begin // not addr
+    if (pos('DW_FORM_ref', AForm) > 0) and (pos('DW_FORM_ref_addr', AForm) < 1) then begin // not addr
       s := '.'+IntToStr(CU_Idx);
     end;
 
-    inc(i);
-    j := pos('(',AddLine);
-    k := pos(')',AddLine);
-    CurTag.AddAttribute(
-      copy(AddLine, i, j-i-1),
-      copy(AddLine, k+3, Length(AddLine))+s,
-      copy(AddLine, j+1, k-j-1)
-    );
+    CurTag.AddAttribute(ATagOrAttrName, AValue+s, AForm);
   end;
 end;
 

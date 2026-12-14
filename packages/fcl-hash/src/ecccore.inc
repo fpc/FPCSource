@@ -842,16 +842,21 @@ var
 begin
   Result := False;
   Tries := 0;
-  repeat
-    Inc(Tries);
-    if (Tries > MAX_TRIES) or not EccRandomScalar(PrivateK) then
-      Exit;
-    EccPointMult(PublicPoint, Curve_G, PrivateK, nil);
-  until not EccPointIsZero(PublicPoint);
-  EccNative2Bytes(@PrivateKey, PrivateK);
-  EccNative2Bytes(@PublicKey[1], PublicPoint.x);
-  PublicKey[0] := 2 + (PublicPoint.y[0] and $01);
-  Result := True;
+  vli_clear(PrivateK);
+  try
+    repeat
+      Inc(Tries);
+      if (Tries > MAX_TRIES) or not EccRandomScalar(PrivateK) then
+        Exit;
+      EccPointMult(PublicPoint, Curve_G, PrivateK, nil);
+    until not EccPointIsZero(PublicPoint);
+    EccNative2Bytes(@PrivateKey, PrivateK);
+    EccNative2Bytes(@PublicKey[1], PublicPoint.x);
+    PublicKey[0] := 2 + (PublicPoint.y[0] and $01);
+    Result := True;
+  finally
+    vli_clear(PrivateK);
+  end;
 end;
 
 function EcdhSharedSecret(const PublicKey: TEccPublicKey; const PrivateKey: TEccPrivateKey; out Secret: TEccSecretKey): Boolean;
@@ -864,14 +869,23 @@ var
 
 begin
   Result := False;
-  if not EccGetRandomNumber(RandomKey) then
-    Exit;
-  if not EccPointDecompress(PublicPoint, @PublicKey) then
-    Exit;
-  EccBytes2Native(PrivateK, @PrivateKey);
-  EccPointMult(Product, PublicPoint, PrivateK, @RandomKey);
-  EccNative2Bytes(@Secret, Product.x);
-  Result := not EccPointIsZero(Product);
+  vli_clear(PrivateK);
+  vli_clear(RandomKey);
+  FillChar(Product, SizeOf(Product), 0);
+  try
+    if not EccGetRandomNumber(RandomKey) then
+      Exit;
+    if not EccPointDecompress(PublicPoint, @PublicKey) then
+      Exit;
+    EccBytes2Native(PrivateK, @PrivateKey);
+    EccPointMult(Product, PublicPoint, PrivateK, @RandomKey);
+    EccNative2Bytes(@Secret, Product.x);
+    Result := not EccPointIsZero(Product);
+  finally
+    vli_clear(PrivateK);
+    vli_clear(RandomKey);
+    FillChar(Product, SizeOf(Product), 0);
+  end;
 end;
 
 // -------- ECDSA code --------
@@ -900,6 +914,7 @@ begin
   if ProductBits < ModBits then
   begin // l_product < p_mod.
     vli_set(Output, Product);
+    FillChar(Product, SizeOf(Product), 0);
     Exit;
   end;
   // Shift p_mod by (LeftBits - ModBits). This multiplies p_mod by the largest power of two possible while still resulting in a number less than p_left.
@@ -938,6 +953,7 @@ begin
     Dec(ProductBits);
   end;
   vli_set(Output, Product);
+  FillChar(Product, SizeOf(Product), 0);
 end;
 
 function Max(const A, B: UInt32): UInt32; inline;

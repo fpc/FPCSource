@@ -9,7 +9,7 @@ program tdwarf2typealias1;
 
 uses
   udwarf2typealias1_a,
-  udwarfhelper, udwarfdump, regexpr, SysUtils;
+  dwarfinforeader, udwarfhelper, SysUtils;
 
 const
   PROG_NAME='tdwarf2typealias1.pp';

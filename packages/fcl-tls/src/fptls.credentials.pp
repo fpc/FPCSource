@@ -675,14 +675,16 @@ end;
 procedure TTLSKeyCredentials.LoadECKey(var aKey: TDerReader; const aCurveOID: String);
 
 var
-  lPrivate: TBytes;
+  lRaw, lPrivate: TBytes;
   lParams: TDerReader;
   lOID: String;
 
 begin
   if aKey.ReadSmallInt<>1 then
     raise EDerError.Create(SErrKeyFormat);
-  lPrivate:=DerStripZeros(aKey.Expect(DerOctetString).Bytes);
+  lRaw:=aKey.Expect(DerOctetString).Bytes;
+  lPrivate:=DerStripZeros(lRaw);
+  Wipe(lRaw);
   try
     lOID:=aCurveOID;
     if aKey.Optional(DerContext,lParams) then
@@ -725,6 +727,7 @@ var
   lVersion: Integer;
   lAlgorithm, lCurve: String;
   lRSAKey: TX509RSAPrivateKey;
+  lInnerDER: TBytes;
 
 begin
   R.Init(aDER);
@@ -747,9 +750,14 @@ begin
       lCurve:=lAlg.ReadOID;
       if (lCurve<>OIDSecp256r1) and (lCurve<>OIDSecp384r1) then
         raise ETLSCredentials.CreateFmt(SErrUnsupportedCurve,[lCurve]);
-      lInner.Init(lKey.Expect(DerOctetString).Bytes);
-      lInner:=lInner.Expect(DerSequence);
-      LoadECKey(lInner,lCurve);
+      lInnerDER:=lKey.Expect(DerOctetString).Bytes;
+      try
+        lInner.Init(lInnerDER);
+        lInner:=lInner.Expect(DerSequence);
+        LoadECKey(lInner,lCurve);
+      finally
+        Wipe(lInnerDER);
+      end;
       Exit;
       end;
     if lAlgorithm<>OIDRSAEncryption then
@@ -758,9 +766,18 @@ begin
   else if (lVersion<>0) or (lProbe.PeekTag<>DerInteger) then
     raise EDerError.Create(SErrKeyFormat);
   X509RsaPrivateKeyInitFromDER(lRSAKey,aDER);
-  RSAInitFromX509PrivateKey(FRSA,lRSAKey);
-  FRSAModulus:=DerStripZeros(lRSAKey.Modulus);
-  FKeyType:=tktRSA;
+  try
+    RSAInitFromX509PrivateKey(FRSA,lRSAKey);
+    FRSAModulus:=DerStripZeros(lRSAKey.Modulus);
+    FKeyType:=tktRSA;
+  finally
+    Wipe(lRSAKey.PrivateExponent);
+    Wipe(lRSAKey.Prime1);
+    Wipe(lRSAKey.Prime2);
+    Wipe(lRSAKey.Exponent1);
+    Wipe(lRSAKey.Exponent2);
+    Wipe(lRSAKey.Coefficient);
+  end;
 end;
 
 
@@ -779,7 +796,10 @@ begin
   lUTF8:=UTF8Encode(aPassword);
   SetLength(lPassword,Length(lUTF8));
   if Length(lUTF8)>0 then
+    begin
     Move(lUTF8[1],lPassword[0],Length(lUTF8));
+    FillChar(lUTF8[1],Length(lUTF8),0);
+    end;
   try
     try
       if TLSIsPEM(aData) then

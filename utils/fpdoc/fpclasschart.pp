@@ -265,6 +265,7 @@ Type
   { TPostScriptClassChartFormatter }
 
   TPostScriptClassChartFormatter = Class(TClassChartFormatter)
+  private
     FFile : Text;
     FMode : TClassMode;
     FIndent : Integer;
@@ -342,6 +343,7 @@ type
   { TGraphVizClassChartFormatter }
 
   TGraphVizClassChartFormatter = class(TClassChartFormatter)
+  private
     FFile : Text;
     FMode : TClassMode;
     FIndent : integer;
