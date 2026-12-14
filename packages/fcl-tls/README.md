@@ -119,7 +119,13 @@ loaded once. The system certificates are:
 | Linux, BSD, Solaris, Haiku, Android | The first bundle found: `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/cert.pem`, `/usr/local/share/certs/ca-root-nss.crt` and others; else a directory such as `/etc/ssl/certs` or `/system/etc/security/cacerts` |
 
 `examples/tlsclient.pp` sends an HTTPS GET; with `--cafile`, `--cadir` or `--system` it verifies
-the certificate.
+the certificate, `--proxy http://[user:pass@]host:port` tunnels through an HTTP proxy, and
+`--keyshare p256|p384` replaces the x25519 key share.
+
+The client completes verified handshakes with Google, Cloudflare, GitHub, GitLab, Wikipedia,
+Microsoft, Amazon, AWS, Apple, Bing, YouTube, Reddit, Mozilla, Python, Debian, Akamai, Fastly, BBC,
+SourceForge, DigiCert, Let's Encrypt, freepascal.org and lazarus-ide.org, with every cipher suite and
+group, and with HelloRetryRequest when a server prefers another group than the key share.
 
 ## What is supported
 
@@ -177,5 +183,7 @@ bytes to send with `ReadOutput`, so they can be used on any transport.
 ## Tests
 
 The unit tests are in `tests/testtls.pp`: the RFC 8448 handshake traces, record layer, server and
-client handshakes, signatures, certificate path validation, credentials, socket handler and a short fuzz run. `tests/tlsfuzz.pp [scenario|all] [iterations] [seed]` runs
-the fuzz loop for longer.
+client handshakes, signatures, certificate path validation, credentials, socket handler and a short fuzz run of
+both sides. The client scenarios mutate the ServerHello, the HelloRetryRequest, the messages of the encrypted
+server flight (decrypted and sealed again), the raw server flight and protected records after the handshake.
+`tests/tlsfuzz.pp [scenario|all] [iterations] [seed]` runs the fuzz loop for longer.
