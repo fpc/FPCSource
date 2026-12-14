@@ -2,7 +2,7 @@
     This file is part of the Free Component Library.
     Copyright (c) 2026 by the Free Pascal development team
 
-    Transport-independent TLS 1.3 server connection (RFC 8446): handshake, application data, alerts.
+    Transport-independent TLS 1.3 server connection (RFC 8446): server handshake.
 
     See the file COPYING.FPC, included in this distribution,
     for details about the copyright.
@@ -20,22 +20,15 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.SysUtils, System.Hash.Utils, System.Hash.Tls.Kdf, System.Hash.X25519, System.Hash.Ecc, System.Hash.Ecc384,
-  FpTls.Consts, FpTls.Types, FpTls.Buffers, FpTls.RecordLayer;
+  System.SysUtils, System.Hash.Utils, System.Hash.Tls.Kdf, FpTls.Consts, FpTls.Types, FpTls.Buffers,
+  FpTls.RecordLayer, FpTls.KeyExchange, FpTls.Connection;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  SysUtils, fphashutils, fptlskdf, fpx25519, fpecc, fpecc384, FpTls.Consts, FpTls.Types, FpTls.Buffers,
-  FpTls.RecordLayer;
+  SysUtils, fphashutils, fptlskdf, FpTls.Consts, FpTls.Types, FpTls.Buffers, FpTls.RecordLayer, FpTls.KeyExchange,
+  FpTls.Connection;
 {$ENDIF FPC_DOTTEDUNITS}
 
-const
-  // Records written with one key before the server sends a KeyUpdate.
-  TLSDefaultKeyUpdateLimit = QWord(1) shl 24;
-
 type
-  TTLSCertificateChain = array of TBytes;
-  TTLSWordArray = array of Word;
-
   // Certificate chain and private key of a server.
   TTLSServerCredentials = class
   public
@@ -103,133 +96,52 @@ type
     HasEarlyData: Boolean;
   end;
 
-  // Connection state: handshake running, established, closed by a close_notify, or failed.
-  TTLSConnectionState = (tcsHandshake, tcsConnected, tcsClosed, tcsFailed);
   // Handshake message the server waits for.
   TTLSServerStage = (tssWaitClientHello, tssWaitClientHello2, tssWaitFinished, tssDone);
 
-  // Called for every new traffic secret; aLabel is the NSS key log label.
-  TTLSKeyLogEvent = procedure(Sender: TObject; const aLabel: String; const aClientRandom, aSecret: TBytes) of object;
-
   // Server side of one TLS 1.3 connection. Received bytes go in through Feed; bytes to send come out of ReadOutput.
-  TTLSServerConnection = class
+  TTLSServerConnection = class(TTLSConnection)
   private
     FConfig: TTLSServerConfig;
-    FState: TTLSConnectionState;
     FStage: TTLSServerStage;
-    FInput: TTLSByteQueue;
-    FOutput: TTLSByteQueue;
-    FAppData: TTLSByteQueue;
-    FHandshake: TTLSHandshakeAssembler;
-    FReadCipher: TTLSRecordCipher;
-    FWriteCipher: TTLSRecordCipher;
-    FTranscript: TTLSTranscriptHash;
-    FSuite: TTLSCipherSuite;
-    FHash: TTLSHashAlgorithm;
-    FGroup: TTLSGroup;
-    FScheme: Word;
-    FClientRandom: TBytes;
     FSessionID: TBytes;
     FFirstHello: TTLSClientHello;
     FClientHandshakeSecret: TBytes;
     FClientAppSecret: TBytes;
     FExpectedFinished: TBytes;
-    FServerName: String;
-    FALPNProtocol: String;
-    FCCSReceived: Boolean;
     FCCSSent: Boolean;
-    FPeerClosed: Boolean;
-    FCloseSent: Boolean;
     FSkipEarlyData: Boolean;
     FEarlyDataBudget: Integer;
-    FAlertSent: Integer;
-    FPeerAlert: Integer;
-    FErrorMessage: String;
-    FKeyUpdateLimit: QWord;
-    FOnKeyLog: TTLSKeyLogEvent;
-    procedure ProcessRecord(const aHeader: TTLSRecordHeader; const aBody: TBytes);
-    procedure ProcessContent(aType: Byte; const aContent: TBytes);
-    procedure ProcessChangeCipherSpec(const aBody: TBytes);
-    procedure ProcessAlert(const aContent: TBytes);
-    procedure ProcessHandshake(const aMessage: TBytes);
     procedure ProcessClientHello(const aMessage: TBytes);
     procedure ProcessFinished(const aMessage: TBytes);
-    procedure ProcessKeyUpdate(const aMessage: TBytes);
     function SelectParameters(const aHello: TTLSClientHello): Integer;
     procedure SendHelloRetryRequest(const aClientHello: TBytes);
     procedure SendServerFlight(const aClientShare: TBytes);
     procedure SendCompatibilityCCS;
-    procedure SendHandshakeData(const aData: TBytes);
-    procedure SendKeyUpdate(aRequest: Byte);
-    procedure SendAlert(aLevel, aDescription: Byte);
     function BuildServerHello(const aRandom: TBytes; aRetry: Boolean; const aKeyShare: TBytes): TBytes;
     function BuildEncryptedExtensionsMessage: TBytes;
     function BuildCertificate: TBytes;
     function BuildCertificateVerify: TBytes;
-    function ComputeSharedSecret(const aClientShare: TBytes; out aServerShare: TBytes): TBytes;
     procedure AddMessage(var aWriter: TTLSWriter; const aMessage: TBytes);
-    procedure KeyLog(const aLabel: String; const aSecret: TBytes);
-    procedure Fail(aAlert: Byte; const aMessage: String);
   protected
+    // Process ClientHello and the client Finished.
+    procedure ProcessHandshakeMessage(const aMessage: TBytes); override;
+    // True after the first ClientHello until the client Finished.
+    function ChangeCipherSpecAllowed: Boolean; override;
+    // Skip rejected 0-RTT records within the early data budget.
+    function SkipRecord(aLen: Integer): Boolean; override;
+    // Stop skipping 0-RTT records.
+    procedure RecordDecrypted; override;
+    // Wipe the client traffic secrets.
+    procedure WipeSecrets; override;
     // Extensions of the EncryptedExtensions message without the length prefix: the server_name acknowledgement
     // when the client sent a server name, and the selected application protocol.
     function BuildEncryptedExtensions: TBytes; virtual;
-    // Fill aCount bytes at aBuffer with random bytes; the server random and the x25519 key come from here.
-    procedure GetRandom(aBuffer: PByte; aCount: Integer); virtual;
   public
     // Connection using aConfig, which outlives the connection.
     constructor Create(aConfig: TTLSServerConfig);
-    // Wipe secrets and release the connection.
-    destructor Destroy; override;
-    // Process aLen bytes received from the client. A protocol error queues an alert and sets State to tcsFailed.
-    procedure Feed(aData: PByte; aLen: SizeInt); overload;
-    // Process bytes received from the client.
-    procedure Feed(const aData: TBytes); overload;
-    // Number of bytes waiting to be sent to the client.
-    function OutputPending: SizeInt;
-    // Move up to aLen bytes to send to the client into aBuffer; returns the number moved.
-    function ReadOutput(aBuffer: PByte; aLen: SizeInt): SizeInt;
-    // Remove and return all bytes waiting to be sent.
-    function TakeOutput: TBytes;
-    // Number of decrypted application data bytes waiting to be read.
-    function ApplicationDataAvailable: SizeInt;
-    // Move up to aLen decrypted application data bytes into aBuffer; returns the number moved.
-    function ReadApplicationData(aBuffer: PByte; aLen: SizeInt): SizeInt;
-    // Encrypt aLen bytes of application data for the client. ETLSError when the connection is not established.
-    procedure WriteApplicationData(aData: PByte; aLen: SizeInt); overload;
-    // Encrypt application data for the client. ETLSError when the connection is not established.
-    procedure WriteApplicationData(const aData: TBytes); overload;
-    // Queue a KeyUpdate and switch to the next write key; with aRequestPeer the client is asked to update its
-    // write key too. ETLSError when the connection is not established.
-    procedure UpdateKeys(aRequestPeer: Boolean = False);
-    // Queue a close_notify alert; no application data can be written afterwards.
-    procedure Close;
-    // Connection state.
-    property State: TTLSConnectionState read FState;
     // Handshake progress.
     property Stage: TTLSServerStage read FStage;
-    // True once a close_notify was received.
-    property PeerClosed: Boolean read FPeerClosed;
-    // Alert description sent on failure, -1 when none.
-    property AlertSent: Integer read FAlertSent;
-    // Fatal alert description received, -1 when none.
-    property PeerAlert: Integer read FPeerAlert;
-    // Reason of the failure.
-    property ErrorMessage: String read FErrorMessage;
-    // Negotiated cipher suite.
-    property CipherSuite: TTLSCipherSuite read FSuite;
-    // Negotiated key exchange group.
-    property Group: TTLSGroup read FGroup;
-    // Negotiated signature scheme.
-    property SignatureScheme: Word read FScheme;
-    // Host name sent by the client, empty when none.
-    property ServerName: String read FServerName;
-    // Selected application protocol, empty when none.
-    property ALPNProtocol: String read FALPNProtocol;
-    // Records written with one key before a KeyUpdate is sent.
-    property KeyUpdateLimit: QWord read FKeyUpdateLimit write FKeyUpdateLimit;
-    // Called with each traffic secret.
-    property OnKeyLog: TTLSKeyLogEvent read FOnKeyLog write FOnKeyLog;
   end;
 
 // Parse the ClientHello message aMessage (with its 4-byte header). ETLSError when it is malformed.
@@ -238,18 +150,7 @@ function TLSParseClientHello(const aMessage: TBytes): TTLSClientHello;
 implementation
 
 resourcestring
-  SErrUnexpectedRecord = 'Unexpected record of content type %d';
   SErrUnexpectedMessage = 'Unexpected handshake message %d';
-  SErrBadRecordMac = 'Record authentication failed';
-  SErrBadCCS = 'Invalid change_cipher_spec record';
-  SErrEmptyFragment = 'Empty handshake record';
-  SErrEmptyAlert = 'Empty alert record';
-  SErrInterleaved = 'Record interleaved with a fragmented handshake message';
-  SErrKeyChangeBoundary = 'Handshake data after a key change';
-  SErrAppDataEarly = 'Application data before the handshake finished';
-  SErrAlertLength = 'Alert record of %d bytes';
-  SErrPeerAlert = 'Alert received: %s';
-  SErrPeerClosed = 'Connection closed by the client during the handshake';
   SErrSessionIDLength = 'Session ID of %d bytes';
   SErrEmptyList = 'Empty or odd-length list in %s';
   SErrDuplicateExtension = 'Duplicate extension %d';
@@ -271,14 +172,9 @@ resourcestring
   SErrRetrySuite = 'Selected cipher suite missing from the second ClientHello';
   SErrRetryKeyShare = 'No key share for the requested group in the second ClientHello';
   SErrRetryChanged = 'Second ClientHello differs from the first beyond the allowed changes';
-  SErrKeyShareSize = 'Invalid key share of %d bytes';
-  SErrKeyShareValue = 'Invalid key share value';
-  SErrKeyGeneration = 'Key pair generation failed';
   SErrSignature = 'Signing CertificateVerify failed';
   SErrFinished = 'Client Finished verification failed';
   SErrFinishedLength = 'Finished message of %d bytes';
-  SErrKeyUpdate = 'Invalid KeyUpdate request %d';
-  SErrNotConnected = 'Connection is not established';
 
 const
   HelloRetryRandom: array[0..TLSRandomSize-1] of Byte = (
@@ -287,30 +183,6 @@ const
   CertificateVerifyContext = 'TLS 1.3, server CertificateVerify';
   // Bytes of rejected 0-RTT records skipped before failing.
   EarlyDataBudget = 16*TLSMaxCiphertext;
-
-
-// Zero and release aBytes.
-procedure Wipe(var aBytes: TBytes);
-
-begin
-  if Length(aBytes)>0 then
-    FillChar(aBytes[0],Length(aBytes),0);
-  aBytes:=nil;
-end;
-
-
-// True when aList contains aValue.
-function ContainsWord(const aList: TTLSWordArray; aValue: Word): Boolean;
-
-var
-  I: Integer;
-
-begin
-  Result:=False;
-  for I:=0 to Length(aList)-1 do
-    if aList[I]=aValue then
-      Exit(True);
-end;
 
 
 // Index of the key share for aGroup in aHello, -1 when none.
@@ -324,14 +196,6 @@ begin
   for I:=0 to Length(aHello.KeyShares)-1 do
     if aHello.KeyShares[I].Group=aGroup then
       Exit(I);
-end;
-
-
-// True when aA and aB hold the same bytes.
-function SameBytes(const aA, aB: TBytes): Boolean;
-
-begin
-  Result:=(Length(aA)=Length(aB)) and ((Length(aA)=0) or CompareMem(@aA[0],@aB[0],Length(aA)));
 end;
 
 
@@ -363,7 +227,7 @@ var
   I, J: Integer;
 
 begin
-  Result:=(aFirst.LegacyVersion=aSecond.LegacyVersion) and SameBytes(aFirst.Random,aSecond.Random)
+  Result:=(aFirst.LegacyVersion=aSecond.LegacyVersion) and TLSSameBytes(aFirst.Random,aSecond.Random)
     and (aFirst.NullCompressionOnly=aSecond.NullCompressionOnly)
     and (Length(aFirst.CipherSuites)=Length(aSecond.CipherSuites));
   if not Result then
@@ -386,7 +250,7 @@ begin
         Inc(J);
       end;
     if (J=Length(lSecond.Extensions)) or (lSecond.Extensions[J].ExtType<>lFirst.Extensions[I].ExtType)
-       or not SameBytes(lFirst.Extensions[I].Data,lSecond.Extensions[J].Data) then
+       or not TLSSameBytes(lFirst.Extensions[I].Data,lSecond.Extensions[J].Data) then
       Exit(False);
     end;
 end;
@@ -446,7 +310,7 @@ begin
     begin
     lType:=lExtensions.ReadU16;
     lData:=lExtensions.ReadVector(2);
-    if ContainsWord(lSeen,lType) then
+    if TLSContainsWord(lSeen,lType) then
       raise ETLSError.CreateAlertFmt(TLSAlertIllegalParameter,SErrDuplicateExtension,[lType]);
     if lPskSeen then
       raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrPskNotLast);
@@ -462,7 +326,7 @@ begin
         begin
         lVersions:=ReadWordList(lData,1,'supported_versions');
         lData.ExpectEnd;
-        Result.SupportsTLS13:=ContainsWord(lVersions,TLSVersion13);
+        Result.SupportsTLS13:=TLSContainsWord(lVersions,TLSVersion13);
         end;
       TLSExtSupportedGroups:
         begin
@@ -555,191 +419,42 @@ constructor TTLSServerConnection.Create(aConfig: TTLSServerConfig);
 begin
   inherited Create;
   FConfig:=aConfig;
-  FInput:=TTLSByteQueue.Create;
-  FOutput:=TTLSByteQueue.Create;
-  FAppData:=TTLSByteQueue.Create;
-  FHandshake:=TTLSHandshakeAssembler.Create;
-  FReadCipher:=TTLSRecordCipher.Create;
-  FWriteCipher:=TTLSRecordCipher.Create;
-  FAlertSent:=-1;
-  FPeerAlert:=-1;
-  FKeyUpdateLimit:=TLSDefaultKeyUpdateLimit;
 end;
 
 
-destructor TTLSServerConnection.Destroy;
+procedure TTLSServerConnection.WipeSecrets;
 
 begin
-  Wipe(FClientHandshakeSecret);
-  Wipe(FClientAppSecret);
-  Wipe(FExpectedFinished);
-  FTranscript.Clear;
-  FreeAndNil(FReadCipher);
-  FreeAndNil(FWriteCipher);
-  FreeAndNil(FHandshake);
-  FreeAndNil(FAppData);
-  FreeAndNil(FOutput);
-  FreeAndNil(FInput);
-  inherited Destroy;
+  TLSWipe(FClientHandshakeSecret);
+  TLSWipe(FClientAppSecret);
+  TLSWipe(FExpectedFinished);
 end;
 
 
-procedure TTLSServerConnection.GetRandom(aBuffer: PByte; aCount: Integer);
+function TTLSServerConnection.ChangeCipherSpecAllowed: Boolean;
 
 begin
-  SecureRandomBytes(aBuffer,aCount);
+  Result:=FStage in [tssWaitClientHello2,tssWaitFinished];
 end;
 
 
-procedure TTLSServerConnection.Feed(aData: PByte; aLen: SizeInt);
-
-var
-  lHeader: TTLSRecordHeader;
-  lBody: TBytes;
+function TTLSServerConnection.SkipRecord(aLen: Integer): Boolean;
 
 begin
-  if (FState=tcsFailed) or FPeerClosed then
-    Exit;
-  FInput.Append(aData,aLen);
-  try
-    while (FState<>tcsFailed) and not FPeerClosed and TLSNextRecord(FInput,lHeader,lBody) do
-      ProcessRecord(lHeader,lBody);
-  except
-    on E: ETLSError do
-      Fail(E.Alert,E.Message);
-    on E: Exception do
-      Fail(TLSAlertInternalError,E.Message);
-  end;
+  Result:=FSkipEarlyData and (aLen<=FEarlyDataBudget);
+  if Result then
+    Dec(FEarlyDataBudget,aLen);
 end;
 
 
-procedure TTLSServerConnection.Feed(const aData: TBytes);
+procedure TTLSServerConnection.RecordDecrypted;
 
 begin
-  Feed(PByte(aData),Length(aData));
+  FSkipEarlyData:=False;
 end;
 
 
-procedure TTLSServerConnection.ProcessRecord(const aHeader: TTLSRecordHeader; const aBody: TBytes);
-
-var
-  lType: Byte;
-  lContent: TBytes;
-
-begin
-  case aHeader[0] of
-    TLSContentChangeCipherSpec:
-      ProcessChangeCipherSpec(aBody);
-    TLSContentApplicationData:
-      if FReadCipher.Active then
-        begin
-        if not FReadCipher.Open(aHeader,PByte(aBody),Length(aBody),lType,lContent) then
-          begin
-          if FSkipEarlyData and (Length(aBody)<=FEarlyDataBudget) then
-            begin
-            Dec(FEarlyDataBudget,Length(aBody));
-            Exit;
-            end;
-          raise ETLSError.CreateAlert(TLSAlertBadRecordMac,SErrBadRecordMac);
-          end;
-        FSkipEarlyData:=False;
-        ProcessContent(lType,lContent);
-        end
-      else if FSkipEarlyData and (Length(aBody)<=FEarlyDataBudget) then
-        Dec(FEarlyDataBudget,Length(aBody))
-      else
-        raise ETLSError.CreateAlertFmt(TLSAlertUnexpectedMessage,SErrUnexpectedRecord,[aHeader[0]]);
-    TLSContentAlert:
-      if FReadCipher.Active and (FStage<>tssWaitFinished) then
-        raise ETLSError.CreateAlertFmt(TLSAlertUnexpectedMessage,SErrUnexpectedRecord,[aHeader[0]])
-      else
-        ProcessContent(aHeader[0],aBody);
-    TLSContentHandshake:
-      if FReadCipher.Active then
-        raise ETLSError.CreateAlertFmt(TLSAlertUnexpectedMessage,SErrUnexpectedRecord,[aHeader[0]])
-      else
-        ProcessContent(aHeader[0],aBody);
-  else
-    raise ETLSError.CreateAlertFmt(TLSAlertUnexpectedMessage,SErrUnexpectedRecord,[aHeader[0]]);
-  end;
-end;
-
-
-procedure TTLSServerConnection.ProcessChangeCipherSpec(const aBody: TBytes);
-
-begin
-  if (Length(aBody)<>1) or (aBody[0]<>1) or FCCSReceived or not (FStage in [tssWaitClientHello2,tssWaitFinished])
-     or not FHandshake.IsEmpty then
-    raise ETLSError.CreateAlert(TLSAlertUnexpectedMessage,SErrBadCCS);
-  FCCSReceived:=True;
-end;
-
-
-procedure TTLSServerConnection.ProcessContent(aType: Byte; const aContent: TBytes);
-
-var
-  lMessage: TBytes;
-
-begin
-  case aType of
-    TLSContentHandshake:
-      begin
-      if Length(aContent)=0 then
-        raise ETLSError.CreateAlert(TLSAlertUnexpectedMessage,SErrEmptyFragment);
-      FHandshake.Append(PByte(aContent),Length(aContent));
-      while (FState<>tcsFailed) and FHandshake.NextMessage(lMessage) do
-        ProcessHandshake(lMessage);
-      end;
-    TLSContentAlert:
-      begin
-      if not FHandshake.IsEmpty then
-        raise ETLSError.CreateAlert(TLSAlertUnexpectedMessage,SErrInterleaved);
-      if Length(aContent)=0 then
-        raise ETLSError.CreateAlert(TLSAlertUnexpectedMessage,SErrEmptyAlert);
-      ProcessAlert(aContent);
-      end;
-    TLSContentApplicationData:
-      begin
-      if not FHandshake.IsEmpty then
-        raise ETLSError.CreateAlert(TLSAlertUnexpectedMessage,SErrInterleaved);
-      if FStage<>tssDone then
-        raise ETLSError.CreateAlert(TLSAlertUnexpectedMessage,SErrAppDataEarly);
-      FAppData.Append(aContent);
-      end;
-  else
-    raise ETLSError.CreateAlertFmt(TLSAlertUnexpectedMessage,SErrUnexpectedRecord,[aType]);
-  end;
-end;
-
-
-procedure TTLSServerConnection.ProcessAlert(const aContent: TBytes);
-
-begin
-  if Length(aContent)<>2 then
-    raise ETLSError.CreateAlertFmt(TLSAlertDecodeError,SErrAlertLength,[Length(aContent)]);
-  case aContent[1] of
-    TLSAlertCloseNotify:
-      begin
-      FPeerClosed:=True;
-      if FStage<>tssDone then
-        begin
-        FErrorMessage:=SErrPeerClosed;
-        FState:=tcsFailed;
-        end
-      else
-        FState:=tcsClosed;
-      end;
-    TLSAlertUserCanceled:
-      ;
-  else
-    FPeerAlert:=aContent[1];
-    FErrorMessage:=Format(SErrPeerAlert,[TLSAlertName(aContent[1])]);
-    FState:=tcsFailed;
-  end;
-end;
-
-
-procedure TTLSServerConnection.ProcessHandshake(const aMessage: TBytes);
+procedure TTLSServerConnection.ProcessHandshakeMessage(const aMessage: TBytes);
 
 begin
   case FStage of
@@ -755,15 +470,10 @@ begin
         raise ETLSError.CreateAlertFmt(TLSAlertUnexpectedMessage,SErrUnexpectedMessage,[aMessage[0]]);
       ProcessFinished(aMessage);
       end;
-    tssDone:
-      begin
-      if aMessage[0]<>TLSHandshakeKeyUpdate then
-        raise ETLSError.CreateAlertFmt(TLSAlertUnexpectedMessage,SErrUnexpectedMessage,[aMessage[0]]);
-      ProcessKeyUpdate(aMessage);
-      end;
+  else
+    raise ETLSError.CreateAlertFmt(TLSAlertUnexpectedMessage,SErrUnexpectedMessage,[aMessage[0]]);
   end;
-  if not FHandshake.IsEmpty then
-    raise ETLSError.CreateAlert(TLSAlertUnexpectedMessage,SErrKeyChangeBoundary);
+  CheckKeyChangeBoundary;
 end;
 
 
@@ -779,7 +489,7 @@ begin
     raise ETLSError.CreateAlert(TLSAlertInternalError,SErrNoCredentials);
   lFound:=False;
   for I:=0 to Length(FConfig.CipherSuites)-1 do
-    if ContainsWord(aHello.CipherSuites,TLSCipherSuiteCode(FConfig.CipherSuites[I])) then
+    if TLSContainsWord(aHello.CipherSuites,TLSCipherSuiteCode(FConfig.CipherSuites[I])) then
       begin
       FSuite:=FConfig.CipherSuites[I];
       FHash:=TLSCipherSuiteHash(FSuite);
@@ -791,7 +501,7 @@ begin
   lFound:=False;
   lSchemes:=FConfig.Credentials.SignatureSchemes;
   for I:=0 to Length(lSchemes)-1 do
-    if ContainsWord(aHello.SignatureSchemes,lSchemes[I]) then
+    if TLSContainsWord(aHello.SignatureSchemes,lSchemes[I]) then
       begin
       FScheme:=lSchemes[I];
       lFound:=True;
@@ -826,7 +536,7 @@ begin
       end;
     end;
   for I:=0 to Length(FConfig.Groups)-1 do
-    if ContainsWord(aHello.Groups,TLSGroupCode(FConfig.Groups[I])) then
+    if TLSContainsWord(aHello.Groups,TLSGroupCode(FConfig.Groups[I])) then
       begin
       FGroup:=FConfig.Groups[I];
       Exit(-1);
@@ -856,7 +566,7 @@ begin
   if not lHello.HasKeyShares then
     raise ETLSError.CreateAlertFmt(TLSAlertMissingExtension,SErrMissingExtension,['key_share']);
   for I:=0 to Length(lHello.KeyShares)-1 do
-    if not ContainsWord(lHello.Groups,lHello.KeyShares[I].Group) then
+    if not TLSContainsWord(lHello.Groups,lHello.KeyShares[I].Group) then
       raise ETLSError.CreateAlertFmt(TLSAlertIllegalParameter,SErrKeyShareGroup,[lHello.KeyShares[I].Group]);
   if FStage=tssWaitClientHello then
     begin
@@ -864,17 +574,15 @@ begin
     FSessionID:=lHello.SessionID;
     lShare:=SelectParameters(lHello);
     FTranscript.Init(FHash);
+    FSkipEarlyData:=lHello.HasEarlyData;
+    FEarlyDataBudget:=EarlyDataBudget;
     if lShare<0 then
       begin
       FFirstHello:=lHello;
       SendHelloRetryRequest(aMessage);
-      FSkipEarlyData:=lHello.HasEarlyData;
-      FEarlyDataBudget:=EarlyDataBudget;
       FStage:=tssWaitClientHello2;
       Exit;
       end;
-    FSkipEarlyData:=lHello.HasEarlyData;
-    FEarlyDataBudget:=EarlyDataBudget;
     end
   else
     begin
@@ -883,7 +591,7 @@ begin
     if (Length(lHello.SessionID)<>Length(FSessionID))
        or ((Length(FSessionID)>0) and not ConstantTimeEqual(@lHello.SessionID[0],@FSessionID[0],Length(FSessionID))) then
       raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrRetrySessionID);
-    if not ContainsWord(lHello.CipherSuites,TLSCipherSuiteCode(FSuite)) then
+    if not TLSContainsWord(lHello.CipherSuites,TLSCipherSuiteCode(FSuite)) then
       raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrRetrySuite);
     if not SameRetryHello(FFirstHello,lHello,FConfig.StrictRetryOrder) then
       raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrRetryChanged);
@@ -977,103 +685,6 @@ begin
     Exit;
   TLSWritePlainRecord(TLSContentChangeCipherSpec,@CCS,1,FOutput);
   FCCSSent:=True;
-end;
-
-
-// ECDH on secp384r1: shared secret for the uncompressed point aClientShare, and the server point in aServerShare.
-function Secp384r1SharedSecret(const aClientShare: TBytes; out aServerShare: TBytes): TBytes;
-
-var
-  lPeer, lPublic: TEcc384PublicKey;
-  lPrivate: TEcc384PrivateKey;
-  lSecret: TEcc384SecretKey;
-  lOK: Boolean;
-
-begin
-  Result:=nil;
-  aServerShare:=nil;
-  if Length(aClientShare)<>1+2*ECC384_BYTES then
-    raise ETLSError.CreateAlertFmt(TLSAlertIllegalParameter,SErrKeyShareSize,[Length(aClientShare)]);
-  if not Ecc384ImportX963(PByte(aClientShare),Length(aClientShare),lPeer) then
-    raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrKeyShareValue);
-  if not Ecc384MakeKey(lPublic,lPrivate) then
-    raise ETLSError.CreateAlert(TLSAlertInternalError,SErrKeyGeneration);
-  try
-    lOK:=Ecdh384SharedSecret(lPeer,lPrivate,lSecret);
-    if lOK then
-      begin
-      SetLength(Result,SizeOf(lSecret));
-      Move(lSecret[0],Result[0],SizeOf(lSecret));
-      end;
-  finally
-    FillChar(lPrivate,SizeOf(lPrivate),0);
-    FillChar(lSecret,SizeOf(lSecret),0);
-  end;
-  if not lOK then
-    raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrKeyShareValue);
-  SetLength(aServerShare,1+2*ECC384_BYTES);
-  if not Ecc384ExportX963(lPublic,PByte(aServerShare),Length(aServerShare)) then
-    raise ETLSError.CreateAlert(TLSAlertInternalError,SErrKeyGeneration);
-end;
-
-
-function TTLSServerConnection.ComputeSharedSecret(const aClientShare: TBytes; out aServerShare: TBytes): TBytes;
-
-var
-  lPrivate, lPublic, lPeer, lSecret: TX25519Key;
-  lEccPeer, lEccPublic: TEccPublicKey;
-  lEccPrivate: TEccPrivateKey;
-  lEccSecret: TEccSecretKey;
-  lOK: Boolean;
-
-begin
-  Result:=nil;
-  aServerShare:=nil;
-  if FGroup=tgX25519 then
-    begin
-    if not TX25519.KeyFromBytes(aClientShare,lPeer) then
-      raise ETLSError.CreateAlertFmt(TLSAlertIllegalParameter,SErrKeyShareSize,[Length(aClientShare)]);
-    GetRandom(@lPrivate[0],X25519KeySize);
-    try
-      TX25519.PublicKey(lPrivate,lPublic);
-      lOK:=TX25519.SharedSecret(lPrivate,lPeer,lSecret);
-      if lOK then
-        Result:=TX25519.KeyToBytes(lSecret);
-    finally
-      FillChar(lPrivate,SizeOf(lPrivate),0);
-      FillChar(lSecret,SizeOf(lSecret),0);
-    end;
-    if not lOK then
-      raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrKeyShareValue);
-    aServerShare:=TX25519.KeyToBytes(lPublic);
-    end
-  else if FGroup=tgSecp384r1 then
-    Result:=Secp384r1SharedSecret(aClientShare,aServerShare)
-  else
-    begin
-    if Length(aClientShare)<>1+2*ECC_BYTES then
-      raise ETLSError.CreateAlertFmt(TLSAlertIllegalParameter,SErrKeyShareSize,[Length(aClientShare)]);
-    if not EccImportX963(PByteBuffer(PByte(aClientShare)),Length(aClientShare),lEccPeer) then
-      raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrKeyShareValue);
-    if not EccMakeKey(lEccPublic,lEccPrivate) then
-      raise ETLSError.CreateAlert(TLSAlertInternalError,SErrKeyGeneration);
-    try
-      lOK:=EcdhSharedSecret(lEccPeer,lEccPrivate,lEccSecret);
-      if lOK then
-        begin
-        SetLength(Result,SizeOf(lEccSecret));
-        Move(lEccSecret[0],Result[0],SizeOf(lEccSecret));
-        end;
-    finally
-      FillChar(lEccPrivate,SizeOf(lEccPrivate),0);
-      FillChar(lEccSecret,SizeOf(lEccSecret),0);
-    end;
-    if not lOK then
-      raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrKeyShareValue);
-    SetLength(aServerShare,1+2*ECC_BYTES);
-    if not EccExportX963(lEccPublic,PByteBuffer(PByte(aServerShare)),Length(aServerShare)) then
-      raise ETLSError.CreateAlert(TLSAlertInternalError,SErrKeyGeneration);
-    end;
 end;
 
 
@@ -1184,40 +795,12 @@ begin
 end;
 
 
-procedure TTLSServerConnection.SendHandshakeData(const aData: TBytes);
-
-var
-  lPos, lCount: SizeInt;
-
-begin
-  lPos:=0;
-  while lPos<Length(aData) do
-    begin
-    lCount:=Length(aData)-lPos;
-    if lCount>TLSMaxPlaintext then
-      lCount:=TLSMaxPlaintext;
-    if FWriteCipher.Active then
-      FWriteCipher.Seal(TLSContentHandshake,@aData[lPos],lCount,FOutput)
-    else
-      TLSWritePlainRecord(TLSContentHandshake,@aData[lPos],lCount,FOutput);
-    Inc(lPos,lCount);
-    end;
-end;
-
-
-procedure TTLSServerConnection.KeyLog(const aLabel: String; const aSecret: TBytes);
-
-begin
-  if Assigned(FOnKeyLog) then
-    FOnKeyLog(Self,aLabel,FClientRandom,aSecret);
-end;
-
-
 procedure TTLSServerConnection.SendServerFlight(const aClientShare: TBytes);
 
 var
   lRandom, lServerShare, lShared, lZeros, lEmptyHash, lEarly, lDerived, lHandshakeSecret, lServerHandshake: TBytes;
   lMaster, lServerApp, lFlightHash, lVerify, lFinished: TBytes;
+  lKeyExchange: TTLSKeyExchange;
   W: TTLSWriter;
   lHashLen: Integer;
 
@@ -1232,8 +815,11 @@ begin
   lServerHandshake:=nil;
   lMaster:=nil;
   lServerApp:=nil;
+  lKeyExchange:=Default(TTLSKeyExchange);
   try
-    lShared:=ComputeSharedSecret(aClientShare,lServerShare);
+    lServerShare:=lKeyExchange.Generate(FGroup,@GetRandom);
+    lShared:=lKeyExchange.SharedSecret(aClientShare);
+    lKeyExchange.Clear;
     W.Init;
     AddMessage(W,BuildServerHello(lRandom,False,lServerShare));
     SendHandshakeData(W.Data);
@@ -1265,7 +851,7 @@ begin
     AddMessage(W,lFinished);
     SendHandshakeData(W.Data);
     lFlightHash:=FTranscript.Value;
-    Wipe(lDerived);
+    TLSWipe(lDerived);
     lDerived:=TTLS.DeriveSecret(FHash,lHandshakeSecret,'derived',lEmptyHash);
     lMaster:=TTLS.HkdfExtract(FHash,lDerived,lZeros);
     FClientAppSecret:=TTLS.DeriveSecret(FHash,lMaster,'c ap traffic',lFlightHash);
@@ -1277,13 +863,14 @@ begin
     FReadCipher.SetSecret(FSuite,FClientHandshakeSecret);
     FStage:=tssWaitFinished;
   finally
-    Wipe(lShared);
-    Wipe(lEarly);
-    Wipe(lDerived);
-    Wipe(lHandshakeSecret);
-    Wipe(lServerHandshake);
-    Wipe(lMaster);
-    Wipe(lServerApp);
+    lKeyExchange.Clear;
+    TLSWipe(lShared);
+    TLSWipe(lEarly);
+    TLSWipe(lDerived);
+    TLSWipe(lHandshakeSecret);
+    TLSWipe(lServerHandshake);
+    TLSWipe(lMaster);
+    TLSWipe(lServerApp);
   end;
 end;
 
@@ -1296,166 +883,10 @@ begin
   if not ConstantTimeEqual(@aMessage[4],@FExpectedFinished[0],Length(FExpectedFinished)) then
     raise ETLSError.CreateAlert(TLSAlertDecryptError,SErrFinished);
   FReadCipher.SetSecret(FSuite,FClientAppSecret);
-  Wipe(FClientHandshakeSecret);
-  Wipe(FClientAppSecret);
-  Wipe(FExpectedFinished);
-  FTranscript.Clear;
+  WipeSecrets;
   FSkipEarlyData:=False;
   FStage:=tssDone;
-  FState:=tcsConnected;
-end;
-
-
-procedure TTLSServerConnection.ProcessKeyUpdate(const aMessage: TBytes);
-
-begin
-  if Length(aMessage)<>5 then
-    raise ETLSError.CreateAlertFmt(TLSAlertDecodeError,SErrKeyUpdate,[Length(aMessage)-4]);
-  if aMessage[4]>1 then
-    raise ETLSError.CreateAlertFmt(TLSAlertIllegalParameter,SErrKeyUpdate,[aMessage[4]]);
-  if not FHandshake.IsEmpty then
-    raise ETLSError.CreateAlert(TLSAlertUnexpectedMessage,SErrKeyChangeBoundary);
-  FReadCipher.UpdateSecret;
-  if (aMessage[4]=1) and not FCloseSent then
-    SendKeyUpdate(0);
-end;
-
-
-procedure TTLSServerConnection.SendKeyUpdate(aRequest: Byte);
-
-var
-  lMessage: array[0..4] of Byte;
-
-begin
-  lMessage[0]:=TLSHandshakeKeyUpdate;
-  lMessage[1]:=0;
-  lMessage[2]:=0;
-  lMessage[3]:=1;
-  lMessage[4]:=aRequest;
-  FWriteCipher.Seal(TLSContentHandshake,@lMessage[0],SizeOf(lMessage),FOutput);
-  FWriteCipher.UpdateSecret;
-end;
-
-
-procedure TTLSServerConnection.SendAlert(aLevel, aDescription: Byte);
-
-var
-  lAlert: array[0..1] of Byte;
-
-begin
-  lAlert[0]:=aLevel;
-  lAlert[1]:=aDescription;
-  if FWriteCipher.Active then
-    FWriteCipher.Seal(TLSContentAlert,@lAlert[0],2,FOutput)
-  else
-    TLSWritePlainRecord(TLSContentAlert,@lAlert[0],2,FOutput);
-end;
-
-
-procedure TTLSServerConnection.Fail(aAlert: Byte; const aMessage: String);
-
-begin
-  if FState=tcsFailed then
-    Exit;
-  FErrorMessage:=aMessage;
-  FAlertSent:=aAlert;
-  FState:=tcsFailed;
-  try
-    SendAlert(TLSAlertLevelFatal,aAlert);
-  except
-    on E: Exception do
-      ;
-  end;
-  FReadCipher.Clear;
-  FWriteCipher.Clear;
-  FHandshake.Clear;
-  Wipe(FClientHandshakeSecret);
-  Wipe(FClientAppSecret);
-  Wipe(FExpectedFinished);
-end;
-
-
-function TTLSServerConnection.OutputPending: SizeInt;
-
-begin
-  Result:=FOutput.Count;
-end;
-
-
-function TTLSServerConnection.ReadOutput(aBuffer: PByte; aLen: SizeInt): SizeInt;
-
-begin
-  Result:=FOutput.Read(aBuffer,aLen);
-end;
-
-
-function TTLSServerConnection.TakeOutput: TBytes;
-
-begin
-  Result:=FOutput.TakeAll;
-end;
-
-
-function TTLSServerConnection.ApplicationDataAvailable: SizeInt;
-
-begin
-  Result:=FAppData.Count;
-end;
-
-
-function TTLSServerConnection.ReadApplicationData(aBuffer: PByte; aLen: SizeInt): SizeInt;
-
-begin
-  Result:=FAppData.Read(aBuffer,aLen);
-end;
-
-
-procedure TTLSServerConnection.WriteApplicationData(aData: PByte; aLen: SizeInt);
-
-var
-  lCount: SizeInt;
-
-begin
-  if (FStage<>tssDone) or (FState=tcsFailed) or FCloseSent then
-    raise ETLSError.CreateAlert(TLSAlertInternalError,SErrNotConnected);
-  while aLen>0 do
-    begin
-    lCount:=aLen;
-    if lCount>TLSMaxPlaintext then
-      lCount:=TLSMaxPlaintext;
-    if FWriteCipher.Sequence>=FKeyUpdateLimit then
-      SendKeyUpdate(0);
-    FWriteCipher.Seal(TLSContentApplicationData,aData,lCount,FOutput);
-    Inc(aData,lCount);
-    Dec(aLen,lCount);
-    end;
-end;
-
-
-procedure TTLSServerConnection.WriteApplicationData(const aData: TBytes);
-
-begin
-  WriteApplicationData(PByte(aData),Length(aData));
-end;
-
-
-procedure TTLSServerConnection.UpdateKeys(aRequestPeer: Boolean);
-
-begin
-  if (FStage<>tssDone) or (FState=tcsFailed) or FCloseSent then
-    raise ETLSError.CreateAlert(TLSAlertInternalError,SErrNotConnected);
-  SendKeyUpdate(Ord(aRequestPeer));
-end;
-
-
-procedure TTLSServerConnection.Close;
-
-begin
-  if FCloseSent or (FState=tcsFailed) then
-    Exit;
-  SendAlert(TLSAlertLevelWarning,TLSAlertCloseNotify);
-  FCloseSent:=True;
-  FState:=tcsClosed;
+  HandshakeFinished;
 end;
 
 

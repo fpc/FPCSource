@@ -189,11 +189,22 @@ begin
 end;
 
 procedure BIResizeComponents(BI: PBigInt; N: Integer);
+var
+  OldComponents: PBIComponent;
+  OldMax: Integer;
 begin
   if N > BI^.MaxComponents then
   begin
+    OldComponents := BI^.Components;
+    OldMax := BI^.MaxComponents;
     BI^.MaxComponents := Max(BI^.MaxComponents*2, N);
-    ReAllocMem(BI^.Components, BI^.MaxComponents*BIGINT_COMP_BYTE_SIZE);
+    BI^.Components := GetMem(BI^.MaxComponents*BIGINT_COMP_BYTE_SIZE);
+    if OldComponents <> nil then
+    begin
+      Move(OldComponents^, BI^.Components^, OldMax*BIGINT_COMP_BYTE_SIZE);
+      FillByte(OldComponents^, OldMax*BIGINT_COMP_BYTE_SIZE, 0);
+      FreeMem(OldComponents);
+    end;
   end;
   if N > BI^.Size then
     FillByte(BI^.Components[BI^.Size], (N-BI^.Size)*BIGINT_COMP_BYTE_SIZE, 0);
@@ -546,7 +557,10 @@ begin
     begin
     BNext:=BI^.Next;
     if BI^.Components<>Nil then
+      begin
+      FillByte(BI^.Components^,BI^.MaxComponents*BIGINT_COMP_BYTE_SIZE,0);
       FreeMem(BI^.Components);
+      end;
     FreeMem(BI);
     BI:=BNext;
     end;

@@ -276,36 +276,71 @@ begin
 end;
 
 
+// Element with tag aTag and contents of aLen bytes, allocated in full; aPos is set to the contents offset.
+function DerAllocate(aTag: Byte; aLen: Integer; out aPos: Integer): TBytes;
+
+begin
+  if aLen<$80 then
+    aPos:=2
+  else if aLen<$100 then
+    aPos:=3
+  else if aLen<$10000 then
+    aPos:=4
+  else
+    aPos:=5;
+  Result:=nil;
+  SetLength(Result,aPos+aLen);
+  Result[0]:=aTag;
+  case aPos of
+    2: Result[1]:=Byte(aLen);
+    3:
+      begin
+      Result[1]:=$81;
+      Result[2]:=Byte(aLen);
+      end;
+    4:
+      begin
+      Result[1]:=$82;
+      Result[2]:=Byte(aLen shr 8);
+      Result[3]:=Byte(aLen);
+      end;
+  else
+    Result[1]:=$83;
+    Result[2]:=Byte(aLen shr 16);
+    Result[3]:=Byte(aLen shr 8);
+    Result[4]:=Byte(aLen);
+  end;
+end;
+
+
 function DerEncode(aTag: Byte; const aContent: TBytes): TBytes;
 
 var
-  lLen: Integer;
+  lPos: Integer;
 
 begin
-  lLen:=Length(aContent);
-  if lLen<$80 then
-    Result:=[aTag,Byte(lLen)]
-  else if lLen<$100 then
-    Result:=[aTag,$81,Byte(lLen)]
-  else if lLen<$10000 then
-    Result:=[aTag,$82,Byte(lLen shr 8),Byte(lLen)]
-  else
-    Result:=[aTag,$83,Byte(lLen shr 16),Byte(lLen shr 8),Byte(lLen)];
-  Result:=Concat(Result,aContent);
+  Result:=DerAllocate(aTag,Length(aContent),lPos);
+  if Length(aContent)>0 then
+    Move(aContent[0],Result[lPos],Length(aContent));
 end;
 
 
 function DerConstructed(aTag: Byte; const aParts: array of TBytes): TBytes;
 
 var
-  lContent: TBytes;
-  I: Integer;
+  lLen, lPos, I: Integer;
 
 begin
-  lContent:=nil;
+  lLen:=0;
   for I:=0 to High(aParts) do
-    lContent:=Concat(lContent,aParts[I]);
-  Result:=DerEncode(aTag,lContent);
+    Inc(lLen,Length(aParts[I]));
+  Result:=DerAllocate(aTag,lLen,lPos);
+  for I:=0 to High(aParts) do
+    if Length(aParts[I])>0 then
+      begin
+      Move(aParts[I][0],Result[lPos],Length(aParts[I]));
+      Inc(lPos,Length(aParts[I]));
+      end;
 end;
 
 

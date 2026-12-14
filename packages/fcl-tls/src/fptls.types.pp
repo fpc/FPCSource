@@ -36,6 +36,15 @@ type
   TTLSGroups = array of TTLSGroup;
 
   TTLSSignatureSchemes = array of Word;
+  TTLSWordArray = array of Word;
+  // DER certificates, the end-entity certificate first.
+  TTLSCertificateChain = array of TBytes;
+
+  // Connection state: handshake running, established, closed by a close_notify, or failed.
+  TTLSConnectionState = (tcsHandshake, tcsConnected, tcsClosed, tcsFailed);
+
+  // Called for every new traffic secret; aLabel is the NSS key log label.
+  TTLSKeyLogEvent = procedure(Sender: TObject; const aLabel: String; const aClientRandom, aSecret: TBytes) of object;
 
   // Protocol error; Alert is the alert description sent to the peer.
   ETLSError = class(Exception)
@@ -60,6 +69,12 @@ function TLSCipherSuiteKeyLength(aSuite: TTLSCipherSuite): Integer;
 function TLSGroupCode(aGroup: TTLSGroup): Word;
 // Name of alert description aAlert.
 function TLSAlertName(aAlert: Byte): String;
+// Zero and release aBytes.
+procedure TLSWipe(var aBytes: TBytes);
+// True when aList contains aValue.
+function TLSContainsWord(const aList: array of Word; aValue: Word): Boolean;
+// True when aA and aB hold the same bytes.
+function TLSSameBytes(const aA, aB: TBytes): Boolean;
 
 implementation
 
@@ -120,9 +135,45 @@ begin
     TLSAlertUnsupportedExtension: Result:='unsupported_extension';
     TLSAlertUnrecognizedName: Result:='unrecognized_name';
     TLSAlertNoApplicationProtocol: Result:='no_application_protocol';
+    TLSAlertUnsupportedCertificate: Result:='unsupported_certificate';
+    TLSAlertCertificateRevoked: Result:='certificate_revoked';
+    TLSAlertCertificateExpired: Result:='certificate_expired';
+    TLSAlertCertificateUnknown: Result:='certificate_unknown';
+    TLSAlertUnknownCA: Result:='unknown_ca';
+    TLSAlertAccessDenied: Result:='access_denied';
+    TLSAlertCertificateRequired: Result:='certificate_required';
   else
     Result:='alert '+IntToStr(aAlert);
   end;
+end;
+
+
+procedure TLSWipe(var aBytes: TBytes);
+
+begin
+  if Length(aBytes)>0 then
+    FillChar(aBytes[0],Length(aBytes),0);
+  aBytes:=nil;
+end;
+
+
+function TLSContainsWord(const aList: array of Word; aValue: Word): Boolean;
+
+var
+  I: Integer;
+
+begin
+  Result:=False;
+  for I:=0 to High(aList) do
+    if aList[I]=aValue then
+      Exit(True);
+end;
+
+
+function TLSSameBytes(const aA, aB: TBytes): Boolean;
+
+begin
+  Result:=(Length(aA)=Length(aB)) and ((Length(aA)=0) or CompareMem(@aA[0],@aB[0],Length(aA)));
 end;
 
 

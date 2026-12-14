@@ -202,12 +202,25 @@ var
   lPublic: TEccPublicKey;
   lPrivate: TEccPrivateKey;
   lPoint, lSerial, lVersion, lName, lAlgorithm, lKeyInfo, lExtensions, lTBS, lHash: TBytes;
+  lKeyBytes, lKeyOctets, lECKey, lECKeyOctets: TBytes;
   lEccHash: TEccHash;
   lSignature: TEccSignature;
   lCommonName: String;
 
+  // Zero the contents of aData.
+  procedure Wipe(var aData: TBytes);
+
+  begin
+    if Length(aData)>0 then
+      FillChar(aData[0],Length(aData),0);
+  end;
+
 begin
   Result:=Default(TCertAndKey);
+  lKeyBytes:=nil;
+  lKeyOctets:=nil;
+  lECKey:=nil;
+  lECKeyOctets:=nil;
   if not EccMakeKey(lPublic,lPrivate) then
     raise ETLSX509.Create(SErrKeyGeneration);
   try
@@ -251,11 +264,18 @@ begin
     if not EcdsaSign(lPrivate,lEccHash,lSignature) then
       raise ETLSX509.Create(SErrSign);
     Result.Certificate:=DerSeq([lTBS,lAlgorithm,DerBits(TECDSA.SignatureToDER(lSignature))]);
+    lKeyBytes:=BytesFromVar(@lPrivate,SizeOf(lPrivate));
+    lKeyOctets:=DerEncode(DerOctetString,lKeyBytes);
+    lECKey:=DerSeq([DerSmallInt(1),lKeyOctets,DerConstructed(DerContext+1,[DerBits(lPoint)])]);
+    lECKeyOctets:=DerEncode(DerOctetString,lECKey);
     Result.PrivateKey:=DerSeq([DerSmallInt(0),DerSeq([DerEncodeOID(OIDECPublicKey),DerEncodeOID(OIDSecp256r1)]),
-      DerEncode(DerOctetString,DerSeq([DerSmallInt(1),DerEncode(DerOctetString,BytesFromVar(@lPrivate,
-        SizeOf(lPrivate))),DerConstructed(DerContext+1,[DerBits(lPoint)])]))]);
+      lECKeyOctets]);
   finally
     FillChar(lPrivate,SizeOf(lPrivate),0);
+    Wipe(lKeyBytes);
+    Wipe(lKeyOctets);
+    Wipe(lECKey);
+    Wipe(lECKeyOctets);
   end;
 end;
 

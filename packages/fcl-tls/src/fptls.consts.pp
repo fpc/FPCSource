@@ -86,7 +86,13 @@ const
   TLSAlertRecordOverflow = 22;
   TLSAlertHandshakeFailure = 40;
   TLSAlertBadCertificate = 42;
+  TLSAlertUnsupportedCertificate = 43;
+  TLSAlertCertificateRevoked = 44;
+  TLSAlertCertificateExpired = 45;
+  TLSAlertCertificateUnknown = 46;
   TLSAlertIllegalParameter = 47;
+  TLSAlertUnknownCA = 48;
+  TLSAlertAccessDenied = 49;
   TLSAlertDecodeError = 50;
   TLSAlertDecryptError = 51;
   TLSAlertProtocolVersion = 70;
@@ -96,6 +102,7 @@ const
   TLSAlertMissingExtension = 109;
   TLSAlertUnsupportedExtension = 110;
   TLSAlertUnrecognizedName = 112;
+  TLSAlertCertificateRequired = 116;
   TLSAlertNoApplicationProtocol = 120;
 
   // Record size limits
