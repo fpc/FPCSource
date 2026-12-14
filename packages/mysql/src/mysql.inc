@@ -961,7 +961,7 @@ uses
        PMYSQL_ROWS = ^MYSQL_ROWS;
 
        PMYSQL_ROW_OFFSET = ^MYSQL_ROW_OFFSET;         // offset to current row
-       MYSQL_ROW_OFFSET = MYSQL_ROWS;
+       MYSQL_ROW_OFFSET = PMYSQL_ROWS;
 
 {  ------------ Start of declaration in "my_alloc.h"     --------------------  }
 { $include "my_alloc.h"}
