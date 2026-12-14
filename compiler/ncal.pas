@@ -953,7 +953,6 @@ implementation
         arraysize,
         arraybegin: tnode;
         lefttemp: ttempcreatenode;
-        vardatatype,
         temparraydef: tdef;
         runtimesize: boolean;
       begin
@@ -985,7 +984,6 @@ implementation
               tcallnode.hold_value_paras decides whether the value must be held
               until then }
             if is_managed_type(left.resultdef) and
-               (parasym.vardef.typ<>variantdef) and
                not runtimesize then
               begin
                 include(callparaflags,cpf_copied_by_caller);
@@ -1122,28 +1120,6 @@ implementation
                 { replace parameter with temp (don't free left, it has been
                   reused above) }
                 left:=ctemprefnode.create(paratemp);
-              end
-            else if parasym.vardef.typ=variantdef then
-              begin
-                vardatatype:=search_system_type('TVARDATA').typedef;
-                paratemp:=ctempcreatenode.create(vardatatype,vardatatype.size,tt_persistent,false);
-                addstatement(initstat,paratemp);
-                addstatement(initstat,
-                  ccallnode.createintern('fpc_variant_copy_overwrite',
-                    ccallparanode.create(
-                      ctypeconvnode.create_explicit(ctemprefnode.create(paratemp),
-                          vardatatype
-                        ),
-                      ccallparanode.create(ctypeconvnode.create_explicit(left,
-                        vardatatype),
-                        nil
-                      )
-                    )
-                  )
-                );
-                { replace parameter with temp (don't free left, it has been
-                  reused above) }
-                left:=ctypeconvnode.create_explicit(ctemprefnode.create(paratemp),parasym.vardef);
               end
             else
               begin

@@ -5393,8 +5393,9 @@ implementation
              if needs_inittable then
                begin
                  { variants are already handled by the call to fpc_variant_copy_overwrite if
-                   they are passed by reference }
-                 if not((tparavarsym(p).vardef.typ=variantdef) and
+                   they are passed by reference, unless it is the caller that copies them }
+                 if (target_info.system in systems_caller_copy_addr_value_para) or
+                    not((tparavarsym(p).vardef.typ=variantdef) and
                    paramanager.push_addr_param(tparavarsym(p).varspez,tparavarsym(p).vardef,current_procinfo.procdef.proccalloption)) then
                    begin
                      location_get_data_ref(list,tparavarsym(p).vardef,tparavarsym(p).initialloc,href,
