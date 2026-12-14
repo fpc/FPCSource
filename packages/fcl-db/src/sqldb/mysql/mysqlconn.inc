@@ -824,21 +824,26 @@ var
   FullVersion: string;
 begin
   InitialiseMysql;
-  if not SkipLibraryVersionCheck then
-    begin
-    FullVersion:=strpas(mysql_get_client_info());
-    // Version string should start with version number:
-    // Note: in case of MariaDB version mismatch: tough luck, we report MySQL
-    // version only.
+  try
+    if not SkipLibraryVersionCheck then
+      begin
+      FullVersion:=strpas(mysql_get_client_info());
+      // Version string should start with version number:
+      // Note: in case of MariaDB version mismatch: tough luck, we report MySQL
+      // version only.
 {$IFDEF MYSQL81_UP}
-    if not ClientVersionAccepted(FullVersion) then
+      if not ClientVersionAccepted(FullVersion) then
 {$ELSE}
-    if (pos(MySQLVersion, FullVersion) <> 1) and
-       (pos(MariaDBVersion, FullVersion) <> 1) then
+      if (pos(MySQLVersion, FullVersion) <> 1) and
+         (pos(MariaDBVersion, FullVersion) <> 1) then
 {$ENDIF}
-      Raise EInOutError.CreateFmt(SErrVersionMisMatch,[ClassName,MySQLVersion,FullVersion]);
-    end;
-  inherited DoInternalConnect;
+        Raise EInOutError.CreateFmt(SErrVersionMisMatch,[ClassName,MySQLVersion,FullVersion]);
+      end;
+    inherited DoInternalConnect;
+  except
+    ReleaseMysql;
+    raise;
+  end;
   try
     ConnectToServer;
     SelectDatabase;
