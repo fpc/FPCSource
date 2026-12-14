@@ -2437,6 +2437,7 @@ uses
         constraintdata : tgenericconstraintdata;
         old_block_type : tblock_type;
         fileinfo : tfileposinfo;
+        pd : ^bestreal;
       begin
         result:=tfphashobjectlist.create(false);
         firstidx:=0;
@@ -2483,7 +2484,13 @@ uses
                         stringdef:
                           tconstsym(result[i]).consttyp:=conststring;
                         floatdef:
-                          tconstsym(result[i]).consttyp:=constreal;
+                          begin
+                            tconstsym(result[i]).consttyp:=constreal;
+                            { placeholder value, written to the ppu }
+                            new(pd);
+                            pd^:=0;
+                            tconstsym(result[i]).value.valueptr:=pd;
+                          end;
                         setdef:
                           tconstsym(result[i]).consttyp:=constset;
                         { pointer always refers to nil with constants }
