@@ -1,14 +1,14 @@
 {
   Free Component Library: HTTPS GET on the TLS client engine; prints the negotiated parameters to standard error
-  and the response to standard output. The server certificate is not verified. Environment: SSLKEYLOGFILE (key log).
-  Usage: tlsclient <host> [port] [path] [alpn,...]
+  and the response to standard output. With --cafile the certificate is verified against the PEM bundle, otherwise
+  not. Environment: SSLKEYLOGFILE (key log). Usage: tlsclient [--cafile <file>] <host> [port] [path] [alpn,...]
 }
 program tlsclient;
 
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, Classes, ssockets, fphashutils, FpTls.Consts, FpTls.Types, FpTls.Client;
+  SysUtils, Classes, ssockets, fphashutils, FpTls.Consts, FpTls.Types, FpTls.Client, FpTls.X509Verify;
 
 type
   // Appends traffic secrets to the SSLKEYLOGFILE file.
@@ -84,27 +84,45 @@ var
   lBuffer: array[0..16383] of Byte;
   lCount: SizeInt;
   lOut: THandleStream;
+  lVerifier: TTLSX509Verifier;
+  lCAFile: String;
+  lFirst: Integer;
 
 begin
-  if ParamCount<1 then
+  lFirst:=1;
+  lCAFile:='';
+  if ParamStr(1)='--cafile' then
     begin
-    WriteLn(StdErr,'Usage: tlsclient <host> [port] [path] [alpn,...]');
+    lCAFile:=ParamStr(2);
+    lFirst:=3;
+    end;
+  if ParamCount<lFirst then
+    begin
+    WriteLn(StdErr,'Usage: tlsclient [--cafile <file>] <host> [port] [path] [alpn,...]');
     Halt(2);
     end;
-  lHost:=ParamStr(1);
-  lPort:=StrToIntDef(ParamStr(2),443);
-  lPath:=ParamStr(3);
+  lHost:=ParamStr(lFirst);
+  lPort:=StrToIntDef(ParamStr(lFirst+1),443);
+  lPath:=ParamStr(lFirst+2);
   if lPath='' then
     lPath:='/';
   lLogger:=nil;
+  lVerifier:=nil;
   lConfig:=TTLSClientConfig.Create;
   lSocket:=TInetSocket.Create(lHost,lPort);
   lConn:=TTLSClientConnection.Create(lConfig,lHost);
   lOut:=THandleStream.Create(StdOutputHandle);
   try
-    lConfig.VerifyPeer:=False;
-    if ParamStr(4)<>'' then
-      lConfig.ALPNProtocols:=ParamStr(4).Split([',']);
+    if lCAFile<>'' then
+      begin
+      lVerifier:=TTLSX509Verifier.Create;
+      WriteLn(StdErr,'Trusted certificates: ',lVerifier.TrustStore.AddCertificatesFromFile(lCAFile));
+      lConfig.Verifier:=lVerifier;
+      end
+    else
+      lConfig.VerifyPeer:=False;
+    if ParamStr(lFirst+3)<>'' then
+      lConfig.ALPNProtocols:=ParamStr(lFirst+3).Split([',']);
     if GetEnvironmentVariable('SSLKEYLOGFILE')<>'' then
       begin
       lLogger:=TKeyLogger.Create(GetEnvironmentVariable('SSLKEYLOGFILE'));
@@ -154,6 +172,7 @@ begin
     lConn.Free;
     lSocket.Free;
     lConfig.Free;
+    lVerifier.Free;
     lLogger.Free;
   end;
 end.

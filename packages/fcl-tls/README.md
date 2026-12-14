@@ -61,9 +61,24 @@ ClientHello; like the server it takes received bytes with `Feed` and gives bytes
 (HelloRetryRequest for the others), ALPN and SNI, and answers a certificate request with an empty
 Certificate message. The CertificateVerify signature is checked against the server certificate;
 whether the chain is trusted is decided by `TTLSClientConfig.Verifier`, a
-`TTLSCertificateVerifier` descendant. The package has no X.509 path validation or trust store yet,
-and the socket handler does not use the client: see `tls.md` in the FPC source root.
-`examples/tlsclient.pp` sends an HTTPS GET without verifying the certificate.
+`TTLSCertificateVerifier` descendant.
+
+`TTLSX509Verifier` (`FpTls.X509Verify`) is that verifier for the usual case: it builds a path from
+the server certificate through the certificates the server sent to a certificate of its
+`TrustStore`, checks validity periods, basicConstraints, path length, keyUsage, extKeyUsage, name
+constraints (DNS names and IP addresses) and unknown critical extensions, and matches the host name
+against the subjectAltName DNS names (with a left-most wildcard label) and IP addresses.
+
+```pascal
+  Verifier:=TTLSX509Verifier.Create;
+  Verifier.TrustStore.AddCertificatesFromFile('/etc/ssl/certs/ca-certificates.crt');
+  Config:=TTLSClientConfig.Create;
+  Config.Verifier:=Verifier;
+  Conn:=TTLSClientConnection.Create(Config,'www.example.org');
+```
+
+The socket handler does not use the client yet: see `tls.md` in the FPC source root.
+`examples/tlsclient.pp` sends an HTTPS GET; with `--cafile` it verifies the certificate.
 
 ## What is supported
 
@@ -82,8 +97,10 @@ All current browsers, curl, wget, Python, Node.js, Java 11 and later, `openssl s
 
 - No TLS 1.2 or older: clients that only speak TLS 1.2 fail (old Windows Schannel clients such as
   PowerShell 5, Java 8 before 8u261, Android before 10).
-- No client mode in the socket handler: `Connect` raises `ESSLSocketError`. The client engine has no
-  certificate path validation yet.
+- No client mode in the socket handler: `Connect` raises `ESSLSocketError`. No default trust store:
+  the program loads the trusted certificates.
+- No revocation checking (CRL, OCSP); name constraints other than DNS names and IP addresses are not
+  applied; certificates signed with SHA-1, Ed25519 or P-521 keys are not accepted.
 - No client certificates (`VerifyPeerCert`), no PFX/PKCS#12 data; no DES or 3DES encrypted private keys.
 - No session resumption, session tickets or 0-RTT.
 - No P-521 key exchange; no post-quantum hybrid groups (clients fall
@@ -100,6 +117,7 @@ All current browsers, curl, wget, Python, Node.js, Java 11 and later, `openssl s
 | `FpTls.Connection` | `TTLSConnection`: records, alerts, KeyUpdate and application data of both sides |
 | `FpTls.KeyExchange` | x25519, secp256r1 and secp384r1 key shares |
 | `FpTls.Signatures` | certificate public keys and signature verification |
+| `FpTls.X509Verify` | `TTLSCertificate`, `TTLSTrustStore`, `TTLSX509Verifier`: certificate parsing and path validation |
 | `FpTls.Credentials` | `TTLSKeyCredentials`: certificate chain and private key |
 | `FpTls.X509` | `TTLSX509Certificate`: self-signed certificate generator |
 | `FpTls.RecordLayer` | record protection and sequence numbers |
@@ -112,5 +130,5 @@ bytes to send with `ReadOutput`, so they can be used on any transport.
 ## Tests
 
 The unit tests are in `tests/testtls.pp`: the RFC 8448 handshake traces, record layer, server and
-client handshakes, signatures, credentials, socket handler and a short fuzz run. `tests/tlsfuzz.pp [scenario|all] [iterations] [seed]` runs
+client handshakes, signatures, certificate path validation, credentials, socket handler and a short fuzz run. `tests/tlsfuzz.pp [scenario|all] [iterations] [seed]` runs
 the fuzz loop for longer.

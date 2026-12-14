@@ -12,7 +12,7 @@ interface
 
 uses
   Classes, SysUtils, fpcunit, testregistry, sslbase, fphashutils, fptlskdf, fpecc, fpecc384, fpecdsa, fprsa, fppem,
-  FpTls.Consts, FpTls.Der, FpTls.Credentials, FpTls.X509;
+  FpTls.Consts, FpTls.Types, FpTls.Der, FpTls.Credentials, FpTls.X509;
 
 type
 

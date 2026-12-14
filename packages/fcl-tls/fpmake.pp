@@ -90,7 +90,15 @@ begin
     T.Dependencies.AddUnit('fptls.server');
     T:=P.Targets.AddUnit('src/fptls.x509.pp',AllUnixOSes+AllWindowsOSes+AllAmigaLikeOSes+[OS2,EMX]);
     T.ResourceStrings:=true;
+    T.Dependencies.AddUnit('fptls.types');
     T.Dependencies.AddUnit('fptls.der');
+    T:=P.Targets.AddUnit('src/fptls.x509verify.pp');
+    T.ResourceStrings:=true;
+    T.Dependencies.AddUnit('fptls.consts');
+    T.Dependencies.AddUnit('fptls.types');
+    T.Dependencies.AddUnit('fptls.der');
+    T.Dependencies.AddUnit('fptls.signatures');
+    T.Dependencies.AddUnit('fptls.client');
     T:=P.Targets.AddUnit('src/fptls.sockets.pp',AllUnixOSes+AllWindowsOSes+AllAmigaLikeOSes+[OS2,EMX]);
     T.ResourceStrings:=true;
     T.Dependencies.AddUnit('fptls.types');
