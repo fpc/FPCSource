@@ -1,5 +1,5 @@
 { %SKIPCPU=x86_64,powerpc64,sparc64,mips64,mips64el,aarch64,riscv64,loongarch64 }
-{ %OPT=-O2 -vo }
+{ %OPT=-O- -O2 -vo }
 { %SCANMESSAGES=14000,14001 }
 { tests the folding of (x op c1) op c2 for integers and the removal of
   redundant integer type conversions it might leave over; the markers check
