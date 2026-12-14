@@ -11,6 +11,7 @@ type
   TLineNumArray = array of TLineNum;
 
 procedure PrepareForUnit(AUnitName: string);
+function GetAllLines: TLineNumArray;
 function GetLinesForProc(AProcName: String): TLineNumArray;
 
 implementation
@@ -36,6 +37,15 @@ end;
 
 var
   Lines: TLineEntryList = nil;
+
+procedure Fail(t: string);
+begin
+  writeln('ERROR: ',t);
+  {$IFDEF DWARF_LINE_VERBOSE}
+  exit;
+  {$ENDIF}
+  halt(1);
+end;
 
 procedure PrintLine(AKind: TDwarfLineItem; const AText: String;
   AAddressSize: Byte; AAddress, ALine, AColumn, AFileId: QWord; const AFileName: String;
@@ -67,6 +77,27 @@ begin
   DumpDwarfLineInfo(@PrintLine, '', [AUnitName], Stats);
 end;
 
+function GetAllLines: TLineNumArray;
+var
+  nd: TDwarfTag;
+  i, j: integer;
+  e: TLineEntry;
+begin
+  SetLength(Result, Lines.Count);
+  j := 0;
+  i := -1;
+  while i < Lines.Count - 1 do begin
+    inc(i);
+    e := Lines[i];
+    if e.EndSeq then
+      continue;
+    Result[j] := e.Line;
+    inc(j);
+  end;
+
+  SetLength(Result, j);
+end;
+
 function GetLinesForProc(AProcName: String): TLineNumArray;
 var
   nd: TDwarfTag;
@@ -86,7 +117,7 @@ begin
   while i < Lines.Count - 1 do begin
     inc(i);
     e := Lines[i];
-    if (e.Addr = low) then begin
+    if (e.Addr = low) and not e.EndSeq then begin
       dec(i);
       break;
     end;
@@ -94,20 +125,15 @@ begin
   if i < Lines.Count - 1 then begin
     if (i >= 0) then begin
       e := Lines[i];
-      if not e.EndSeq then begin
-        writeln('Line not at start of sequence for '+AProcName);
-        halt(1);
-      end;
+      if not e.EndSeq then
+        Fail('Line not at start of sequence for '+AProcName);
     end;
     e := Lines[i+1];
-    if e.Addr <> low then begin
-      writeln('Line at start of sequence not at entry addr for '+AProcName);
-      halt(1);
-    end;
+    if e.Addr <> low then
+      Fail('Line at start of sequence not at entry addr for '+AProcName);
   end
   else begin
-    writeln('Not line address for '+AProcName);
-    halt(1);
+    Fail('Not line address for '+AProcName);
   end;
 
   while i < Lines.Count - 1 do begin
@@ -120,14 +146,10 @@ begin
       break;
     end;
 
-    if (e.Addr < low) or (e.Addr > high) then begin
-      writeln('address outside proc for '+AProcName);
-      halt(1);
-    end;
-    if prev > e.Addr then begin
-      writeln('Not all address are incremental for '+AProcName);
-      halt(1);
-    end;
+    if (e.Addr < low) or (e.Addr > high) then
+      Fail('address outside proc for '+AProcName);
+    if prev > e.Addr then
+      Fail('Not all address are incremental for '+AProcName);
     prev := e.Addr;
     Result[j] := e.Line;
     inc(j);
@@ -138,10 +160,8 @@ begin
   while i < Lines.Count - 1 do begin
     inc(i);
     e := Lines[i];
-    if (e.Addr >= low) and (e.Addr < high) then begin
-      writeln('Not all lines where in one block for '+AProcName);
-      halt(1);
-    end;
+    if (e.Addr >= low) and (e.Addr < high) then
+      Fail('Not all lines where in one block for '+AProcName);
   end;
   //*)
 
