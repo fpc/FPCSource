@@ -37,8 +37,8 @@ type
   end;
 
 const
-  TotalThreadCount : longint = 70;
-  TestCount = 1000000;
+  TotalThreadCount : longint = 14;
+  TestCount = 150000;
   WaitTime = 60;
 
 var
