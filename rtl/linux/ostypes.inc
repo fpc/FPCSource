@@ -231,7 +231,16 @@ type
                 { this must be really kernel_off_t: it must be 32 bit on i386 }
                 l_start : kernel_off_t; { starting offset }
                 l_len   : kernel_off_t; { len = 0 means until end of file }
+{$if defined(cpumips) and not defined(cpu64)}
+                { o32 ABI: struct flock of glibc and struct compat_flock of the
+                  kernel; the uapi header of 32 bit kernels since 5.19 has
+                  l_sysid after l_pid }
+                l_sysid : clong;
                 l_pid   : pid_t;        { lock owner }
+                pad     : array[0..3] of clong;
+{$else}
+                l_pid   : pid_t;        { lock owner }
+{$endif}
 {$if defined(cpusparc) or defined(cpusparc64)}
                 __pad   : cshort;
 {$endif}
@@ -447,8 +456,14 @@ CONST
   F_GetLk  = 7;
   F_SetLk  = 8;
   F_SetLkW = 9;
-  F_SetOwn = 5;
-  F_GetOwn = 6;
+  F_SetOwn = 6;
+  F_GetOwn = 5;
+{$elseif defined(cpumips)}
+  F_GetLk  = 14;
+  F_SetLk  = 6;
+  F_SetLkW = 7;
+  F_SetOwn = 24;
+  F_GetOwn = 23;
 {$else}
   F_GetLk  = 5;
   F_SetLk  = 6;
