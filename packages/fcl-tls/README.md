@@ -71,14 +71,27 @@ against the subjectAltName DNS names (with a left-most wildcard label) and IP ad
 
 ```pascal
   Verifier:=TTLSX509Verifier.Create;
-  Verifier.TrustStore.AddCertificatesFromFile('/etc/ssl/certs/ca-certificates.crt');
+  Verifier.TrustStore:=TLSSystemTrustStore;
   Config:=TTLSClientConfig.Create;
   Config.Verifier:=Verifier;
   Conn:=TTLSClientConnection.Create(Config,'www.example.org');
 ```
 
+A `TTLSTrustStore` takes certificates from DER data, PEM bundles (`AddCertificatesFromFile`), a
+directory of PEM or DER files (`AddCertificatesFromDirectory`) or the operating system
+(`AddSystemCertificates`). `TLSSystemTrustStore` is a shared store with the system certificates,
+loaded once. The system certificates are:
+
+| Platform | Source |
+|---|---|
+| Any | `SSL_CERT_FILE` (a bundle) and `SSL_CERT_DIR` (directories), when set |
+| Windows | The ROOT system store (crypt32) |
+| macOS | The system anchors of the keychain, else `/etc/ssl/cert.pem` |
+| Linux, BSD, Solaris, Haiku, Android | The first bundle found: `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/cert.pem`, `/usr/local/share/certs/ca-root-nss.crt` and others; else a directory such as `/etc/ssl/certs` or `/system/etc/security/cacerts` |
+
 The socket handler does not use the client yet: see `tls.md` in the FPC source root.
-`examples/tlsclient.pp` sends an HTTPS GET; with `--cafile` it verifies the certificate.
+`examples/tlsclient.pp` sends an HTTPS GET; with `--cafile`, `--cadir` or `--system` it verifies
+the certificate.
 
 ## What is supported
 
@@ -97,8 +110,10 @@ All current browsers, curl, wget, Python, Node.js, Java 11 and later, `openssl s
 
 - No TLS 1.2 or older: clients that only speak TLS 1.2 fail (old Windows Schannel clients such as
   PowerShell 5, Java 8 before 8u261, Android before 10).
-- No client mode in the socket handler: `Connect` raises `ESSLSocketError`. No default trust store:
-  the program loads the trusted certificates.
+- No client mode in the socket handler: `Connect` raises `ESSLSocketError`. A verifier starts with
+  an empty trust store: the program assigns `TLSSystemTrustStore` or loads certificates.
+- Windows installs root certificates on demand, so its ROOT store can miss roots that the system
+  verifier would fetch.
 - No revocation checking (CRL, OCSP); name constraints other than DNS names and IP addresses are not
   applied; certificates signed with SHA-1, Ed25519 or P-521 keys are not accepted.
 - No client certificates (`VerifyPeerCert`), no PFX/PKCS#12 data; no DES or 3DES encrypted private keys.

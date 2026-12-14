@@ -190,6 +190,8 @@ type
     FCertificates: array of TTLSCertificate;
     function GetCount: Integer;
     function GetCertificate(aIndex: Integer): TTLSCertificate;
+    function AddIfValid(const aData: TBytes): Boolean;
+    procedure AddFileIfValid(const aFileName: String);
   public
     destructor Destroy; override;
     // Remove all certificates.
@@ -201,6 +203,16 @@ type
     function AddCertificates(const aData: TBytes): Integer;
     // Add the certificates of the PEM or DER file aFileName. Returns the number of certificates read.
     function AddCertificatesFromFile(const aFileName: String): Integer;
+    // Add the certificates of the PEM or DER files in aDirectory; subdirectories, unreadable files and malformed
+    // certificates are skipped. Returns the number of certificates added.
+    function AddCertificatesFromDirectory(const aDirectory: String): Integer;
+    // Add the trusted root certificates of the operating system. SSL_CERT_FILE and SSL_CERT_DIR (a list of
+    // directories), when set, replace the platform defaults:
+    //   Windows: the ROOT system store;
+    //   macOS: the system anchors of the keychain, else /etc/ssl/cert.pem;
+    //   other platforms: the first bundle file of a list of known locations, else a known directory.
+    // Returns the number of certificates added; 0 when none are found.
+    function AddSystemCertificates: Integer;
     // True when a certificate with the DER encoding aData is present.
     function Contains(const aData: TBytes): Boolean;
     // Number of certificates.
@@ -250,6 +262,9 @@ function TLSCertificateSignatureAlgorithm(const aAlgorithm: TBytes; out aHash: T
 // True when the lowercase host name aHost matches the subjectAltName DNS name aPattern, which may have a
 // wildcard as complete left-most label.
 function TLSMatchDNSName(const aPattern, aHost: String): Boolean;
+// Shared trust store with the certificates of AddSystemCertificates, loaded on first use and safe to use from
+// several threads; it is freed when the program ends and is not to be changed or freed by the caller.
+function TLSSystemTrustStore: TTLSTrustStore;
 
 implementation
 
@@ -284,6 +299,71 @@ resourcestring
   SErrCertSign = 'Certificate of %s does not allow certificate signing';
   SErrPathLength = 'Path length constraint of %s exceeded';
   SErrNameConstraints = 'Names of %s violate the name constraints of %s';
+
+{$IF DEFINED(MSWINDOWS) AND NOT DEFINED(WINCE)}
+{$DEFINE TLS_WINDOWS_STORE}
+{$ELSEIF DEFINED(DARWIN) AND NOT DEFINED(IPHONE) AND NOT DEFINED(IOS)}
+{$DEFINE TLS_KEYCHAIN_STORE}
+{$ENDIF}
+
+{$IFNDEF TLS_WINDOWS_STORE}
+const
+  SystemCertificateFiles: array[0..11] of String = (
+    '/etc/ssl/certs/ca-certificates.crt',
+    '/etc/pki/tls/certs/ca-bundle.crt',
+    '/etc/ssl/ca-bundle.pem',
+    '/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem',
+    '/etc/pki/tls/cacert.pem',
+    '/etc/ssl/cert.pem',
+    '/usr/local/etc/ssl/cert.pem',
+    '/usr/local/share/certs/ca-root-nss.crt',
+    '/etc/openssl/certs/ca-certificates.crt',
+    '/etc/certs/ca-certificates.crt',
+    '/var/ssl/certs/ca-bundle.crt',
+    '/boot/system/data/ssl/CARootCertificates.pem');
+  SystemCertificateDirectories: array[0..4] of String = (
+    '/etc/ssl/certs',
+    '/etc/pki/tls/certs',
+    '/etc/openssl/certs',
+    '/apex/com.android.conscrypt/cacerts',
+    '/system/etc/security/cacerts');
+{$ENDIF}
+
+{$IFDEF TLS_WINDOWS_STORE}
+type
+  // CERT_CONTEXT of crypt32.
+  PCertContext = ^TCertContext;
+  TCertContext = record
+    dwCertEncodingType: DWord;
+    pbCertEncoded: PByte;
+    cbCertEncoded: DWord;
+    pCertInfo: Pointer;
+    hCertStore: Pointer;
+  end;
+
+function CertOpenSystemStoreW(hProv: PtrUInt; szSubsystemProtocol: PWideChar): Pointer; stdcall;
+  external 'crypt32.dll';
+function CertEnumCertificatesInStore(hCertStore: Pointer; pPrevCertContext: PCertContext): PCertContext; stdcall;
+  external 'crypt32.dll';
+function CertCloseStore(hCertStore: Pointer; dwFlags: DWord): LongBool; stdcall; external 'crypt32.dll';
+{$ENDIF}
+
+{$IFDEF TLS_KEYCHAIN_STORE}
+{$linkframework CoreFoundation}
+{$linkframework Security}
+
+function SecTrustCopyAnchorCertificates(out aAnchors: Pointer): Int32; cdecl; external;
+function SecCertificateCopyData(aCertificate: Pointer): Pointer; cdecl; external;
+function CFArrayGetCount(aArray: Pointer): PtrInt; cdecl; external;
+function CFArrayGetValueAtIndex(aArray: Pointer; aIndex: PtrInt): Pointer; cdecl; external;
+function CFDataGetLength(aData: Pointer): PtrInt; cdecl; external;
+function CFDataGetBytePtr(aData: Pointer): PByte; cdecl; external;
+procedure CFRelease(aObject: Pointer); cdecl; external;
+{$ENDIF}
+
+var
+  SystemStore: TTLSTrustStore;
+  SystemStoreLock: TRTLCriticalSection;
 
 
 // Raise EDerError with message aMsg.
@@ -1123,13 +1203,8 @@ begin
     begin
     lList:=PemLoadCertificates(lText);
     for lCert in lList do
-      try
-        AddCertificate(lCert);
+      if AddIfValid(lCert) then
         Inc(Result);
-      except
-        on E: ETLSError do
-          ;
-      end;
     end
   else
     begin
@@ -1165,6 +1240,201 @@ begin
     lStream.Free;
   end;
   Result:=AddCertificates(lData);
+end;
+
+
+function TTLSTrustStore.AddIfValid(const aData: TBytes): Boolean;
+
+begin
+  try
+    AddCertificate(aData);
+    Result:=True;
+  except
+    on E: ETLSError do
+      Result:=False;
+  end;
+end;
+
+
+procedure TTLSTrustStore.AddFileIfValid(const aFileName: String);
+
+begin
+  if not FileExists(aFileName) then
+    Exit;
+  try
+    AddCertificatesFromFile(aFileName);
+  except
+    on E: ETLSError do
+      ;
+    on E: EStreamError do
+      ;
+    on E: EInOutError do
+      ;
+  end;
+end;
+
+
+function TTLSTrustStore.AddCertificatesFromDirectory(const aDirectory: String): Integer;
+
+var
+  lInfo: TSearchRec;
+  lDir: String;
+  lStart: Integer;
+
+begin
+  lStart:=Count;
+  lDir:=IncludeTrailingPathDelimiter(aDirectory);
+  if FindFirst(lDir+AllFilesMask,faAnyFile,lInfo)=0 then
+    try
+      repeat
+        if (lInfo.Attr and faDirectory)=0 then
+          AddFileIfValid(lDir+lInfo.Name);
+      until FindNext(lInfo)<>0;
+    finally
+      FindClose(lInfo);
+    end;
+  Result:=Count-lStart;
+end;
+
+
+{$IFDEF TLS_WINDOWS_STORE}
+// Add the certificates of the Windows ROOT system store to aStore.
+procedure AddWindowsRootCertificates(aStore: TTLSTrustStore);
+
+var
+  lStore: Pointer;
+  lContext: PCertContext;
+  lData: TBytes;
+
+begin
+  lData:=nil;
+  lStore:=CertOpenSystemStoreW(0,'ROOT');
+  if lStore=nil then
+    Exit;
+  try
+    lContext:=CertEnumCertificatesInStore(lStore,nil);
+    while lContext<>nil do
+      begin
+      SetLength(lData,lContext^.cbCertEncoded);
+      if Length(lData)>0 then
+        begin
+        Move(lContext^.pbCertEncoded^,lData[0],Length(lData));
+        aStore.AddIfValid(lData);
+        end;
+      lContext:=CertEnumCertificatesInStore(lStore,lContext);
+      end;
+  finally
+    CertCloseStore(lStore,0);
+  end;
+end;
+{$ENDIF}
+
+
+{$IFDEF TLS_KEYCHAIN_STORE}
+// Add the system anchor certificates of the keychain to aStore.
+procedure AddKeychainCertificates(aStore: TTLSTrustStore);
+
+var
+  lAnchors, lCFData: Pointer;
+  lData: TBytes;
+  I: Integer;
+
+begin
+  lData:=nil;
+  lAnchors:=nil;
+  if (SecTrustCopyAnchorCertificates(lAnchors)<>0) or (lAnchors=nil) then
+    Exit;
+  try
+    for I:=0 to Integer(CFArrayGetCount(lAnchors))-1 do
+      begin
+      lCFData:=SecCertificateCopyData(CFArrayGetValueAtIndex(lAnchors,I));
+      if lCFData=nil then
+        Continue;
+      try
+        SetLength(lData,CFDataGetLength(lCFData));
+        if Length(lData)>0 then
+          begin
+          Move(CFDataGetBytePtr(lCFData)^,lData[0],Length(lData));
+          aStore.AddIfValid(lData);
+          end;
+      finally
+        CFRelease(lCFData);
+      end;
+      end;
+  finally
+    CFRelease(lAnchors);
+  end;
+end;
+{$ENDIF}
+
+
+function TTLSTrustStore.AddSystemCertificates: Integer;
+
+var
+  lFile, lDirs, lName: String;
+  lStart: Integer;
+
+begin
+  lStart:=Count;
+  lFile:=GetEnvironmentVariable('SSL_CERT_FILE');
+  lDirs:=GetEnvironmentVariable('SSL_CERT_DIR');
+  if (lFile<>'') or (lDirs<>'') then
+    begin
+    if lFile<>'' then
+      AddFileIfValid(lFile);
+    for lName in lDirs.Split([PathSeparator]) do
+      if lName<>'' then
+        AddCertificatesFromDirectory(lName);
+    Exit(Count-lStart);
+    end;
+{$IFDEF TLS_WINDOWS_STORE}
+  AddWindowsRootCertificates(Self);
+{$ELSE}
+{$IFDEF TLS_KEYCHAIN_STORE}
+  AddKeychainCertificates(Self);
+  if Count>lStart then
+    Exit(Count-lStart);
+{$ENDIF}
+  for lName in SystemCertificateFiles do
+    begin
+    AddFileIfValid(lName);
+    if Count>lStart then
+      Exit(Count-lStart);
+    end;
+  for lName in SystemCertificateDirectories do
+    begin
+    AddCertificatesFromDirectory(lName);
+    if Count>lStart then
+      Exit(Count-lStart);
+    end;
+{$ENDIF}
+  Result:=Count-lStart;
+end;
+
+
+function TLSSystemTrustStore: TTLSTrustStore;
+
+var
+  lStore: TTLSTrustStore;
+
+begin
+  EnterCriticalSection(SystemStoreLock);
+  try
+    if SystemStore=nil then
+      begin
+      lStore:=TTLSTrustStore.Create;
+      try
+        lStore.AddSystemCertificates;
+      except
+        lStore.Free;
+        raise;
+      end;
+      SystemStore:=lStore;
+      end;
+    Result:=SystemStore;
+  finally
+    LeaveCriticalSection(SystemStoreLock);
+  end;
 end;
 
 
@@ -1410,4 +1680,9 @@ begin
 end;
 
 
+initialization
+  InitCriticalSection(SystemStoreLock);
+finalization
+  FreeAndNil(SystemStore);
+  DoneCriticalSection(SystemStoreLock);
 end.

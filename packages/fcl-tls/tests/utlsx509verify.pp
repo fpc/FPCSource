@@ -95,6 +95,8 @@ type
     procedure TestRSAPKCS1SelfSigned;
     procedure TestRSAPSSChain;
     procedure TestTrustStore;
+    procedure TestTrustStoreDirectory;
+    procedure TestSystemTrustStore;
     procedure TestClientHandshake;
     procedure TestClientHandshakeWrongHost;
   end;
@@ -157,6 +159,23 @@ function PemCert(const aPEM: AnsiString): TBytes;
 
 begin
   Result:=PemLoadCertificates(aPEM)[0];
+end;
+
+
+// Write aData to the file aFileName.
+procedure WriteBytesFile(const aFileName: String; const aData: TBytes);
+
+var
+  lStream: TFileStream;
+
+begin
+  lStream:=TFileStream.Create(aFileName,fmCreate);
+  try
+    if Length(aData)>0 then
+      lStream.WriteBuffer(aData[0],Length(aData));
+  finally
+    lStream.Free;
+  end;
 end;
 
 
@@ -1008,6 +1027,70 @@ begin
   finally
     lStore.Free;
   end;
+end;
+
+
+procedure TTestTLSX509Verify.TestTrustStoreDirectory;
+
+const
+  Files: array[0..4] of String = ('root.pem','inter.der','bundle.crt','junk.txt','empty');
+
+var
+  lStore: TTLSTrustStore;
+  lDir, lName: String;
+
+begin
+  lDir:=IncludeTrailingPathDelimiter(GetTempDir(False))+'tlsstore'+IntToStr(GetProcessID)+PathDelim;
+  AssertTrue('Create the directory',ForceDirectories(lDir+'sub'));
+  lStore:=TTLSTrustStore.Create;
+  try
+    WriteBytesFile(lDir+'root.pem',TextBytes(PSSRootCert));
+    WriteBytesFile(lDir+'inter.der',FInterCert);
+    WriteBytesFile(lDir+'bundle.crt',TextBytes(PSSRootCert+#10+RSACert));
+    WriteBytesFile(lDir+'junk.txt',TextBytes('not a certificate'));
+    WriteBytesFile(lDir+'empty',nil);
+    WriteBytesFile(lDir+'sub'+PathDelim+'root.der',FRootCert);
+    AssertEquals('Certificates added from the directory',3,lStore.AddCertificatesFromDirectory(lDir));
+    AssertTrue('Contains the DER intermediate',lStore.Contains(FInterCert));
+    AssertTrue('Contains the RSA certificate of the bundle',lStore.Contains(PemCert(RSACert)));
+    AssertFalse('Subdirectory is skipped',lStore.Contains(FRootCert));
+    AssertEquals('Nothing new on a second load',0,lStore.AddCertificatesFromDirectory(lDir));
+    AssertEquals('Missing directory',0,lStore.AddCertificatesFromDirectory(lDir+'missing'));
+    FVerifier.TrustStore:=lStore;
+    Verify([FLeafCert]);
+  finally
+    FVerifier.TrustStore:=nil;
+    lStore.Free;
+    for lName in Files do
+      DeleteFile(lDir+lName);
+    DeleteFile(lDir+'sub'+PathDelim+'root.der');
+    RemoveDir(lDir+'sub');
+    RemoveDir(lDir);
+  end;
+end;
+
+
+procedure TTestTLSX509Verify.TestSystemTrustStore;
+
+var
+  lStore, lBundle: TTLSTrustStore;
+
+begin
+  lStore:=TLSSystemTrustStore;
+  AssertSame('Shared store',lStore,TLSSystemTrustStore);
+  if lStore.Count=0 then
+    Ignore('No system trust store');
+  if (GetEnvironmentVariable('SSL_CERT_FILE')='') and (GetEnvironmentVariable('SSL_CERT_DIR')='')
+    and FileExists('/etc/ssl/certs/ca-certificates.crt') then
+    begin
+    lBundle:=TTLSTrustStore.Create;
+    try
+      lBundle.AddCertificatesFromFile('/etc/ssl/certs/ca-certificates.crt');
+      AssertEquals('System store is the first bundle file',lBundle.Count,lStore.Count);
+    finally
+      lBundle.Free;
+    end;
+    end;
 end;
 
 

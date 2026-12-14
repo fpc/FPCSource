@@ -1,7 +1,8 @@
 {
   Free Component Library: HTTPS GET on the TLS client engine; prints the negotiated parameters to standard error
-  and the response to standard output. With --cafile the certificate is verified against the PEM bundle, otherwise
-  not. Environment: SSLKEYLOGFILE (key log). Usage: tlsclient [--cafile <file>] <host> [port] [path] [alpn,...]
+  and the response to standard output. The certificate is verified against a PEM bundle (--cafile), a directory
+  (--cadir) or the system trust store (--system), otherwise not. Environment: SSLKEYLOGFILE (key log).
+  Usage: tlsclient [--cafile <file> | --cadir <dir> | --system] <host> [port] [path] [alpn,...]
 }
 program tlsclient;
 
@@ -85,20 +86,25 @@ var
   lCount: SizeInt;
   lOut: THandleStream;
   lVerifier: TTLSX509Verifier;
-  lCAFile: String;
+  lTrust, lTrustArg: String;
   lFirst: Integer;
 
 begin
   lFirst:=1;
-  lCAFile:='';
-  if ParamStr(1)='--cafile' then
+  lTrust:=ParamStr(1);
+  lTrustArg:='';
+  if (lTrust='--cafile') or (lTrust='--cadir') then
     begin
-    lCAFile:=ParamStr(2);
+    lTrustArg:=ParamStr(2);
     lFirst:=3;
-    end;
+    end
+  else if lTrust='--system' then
+    lFirst:=2
+  else
+    lTrust:='';
   if ParamCount<lFirst then
     begin
-    WriteLn(StdErr,'Usage: tlsclient [--cafile <file>] <host> [port] [path] [alpn,...]');
+    WriteLn(StdErr,'Usage: tlsclient [--cafile <file> | --cadir <dir> | --system] <host> [port] [path] [alpn,...]');
     Halt(2);
     end;
   lHost:=ParamStr(lFirst);
@@ -113,10 +119,16 @@ begin
   lConn:=TTLSClientConnection.Create(lConfig,lHost);
   lOut:=THandleStream.Create(StdOutputHandle);
   try
-    if lCAFile<>'' then
+    if lTrust<>'' then
       begin
       lVerifier:=TTLSX509Verifier.Create;
-      WriteLn(StdErr,'Trusted certificates: ',lVerifier.TrustStore.AddCertificatesFromFile(lCAFile));
+      if lTrust='--cafile' then
+        lVerifier.TrustStore.AddCertificatesFromFile(lTrustArg)
+      else if lTrust='--cadir' then
+        lVerifier.TrustStore.AddCertificatesFromDirectory(lTrustArg)
+      else
+        lVerifier.TrustStore:=TLSSystemTrustStore;
+      WriteLn(StdErr,'Trusted certificates: ',lVerifier.TrustStore.Count);
       lConfig.Verifier:=lVerifier;
       end
     else
