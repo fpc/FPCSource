@@ -1057,7 +1057,7 @@ unit optcse;
                        voidpointertype.size,tt_persistent,true);
                      addstatement(creates,constentries[i].temp);
                      addstatement(creates,cassignmentnode.create_internal(ctemprefnode.create(constentries[i].temp),
-                       caddrnode.create_internal(constentries[i].valuenode)));
+                       caddrnode.create_internal_nomark(constentries[i].valuenode)));
                      addstatement(deletes,ctempdeletenode.create(constentries[i].temp));
                      current_filepos:=old_current_filepos;
                      foreachnodestatic(pm_postprocess,rootnode,@replaceconsts,@constentries[i]);
