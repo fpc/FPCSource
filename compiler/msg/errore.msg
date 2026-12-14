@@ -500,7 +500,7 @@ scan_e_improperly_indented_multiline_string=02120_E_Incorrectly indented multi-l
 #
 # Parser
 #
-# 03376 is the last used one
+# 03380 is the last used one
 #
 % \section{Parser messages}
 % This section lists all parser messages. The parser takes care of the
@@ -1734,6 +1734,11 @@ parser_e_stmt_expr_no_finally=03378_E_try..finally cannot be used as an expressi
 parser_e_stmt_expr_anon_needs_type=03379_E_Anonymous functions in a statement expression require a procedural variable or function reference type
 % A statement expression with anonymous functions as values can only be assigned or passed
 % to a procedural variable or a function reference.
+parser_w_published_enables_rtti=03380_W_Published section enables RTTI generation ({$M+}) for class "$1"
+% A class can only have a published section if RTTI is generated for it. When the class is
+% compiled without \var{\{\$M+\}} and does not descend from a class compiled with \var{\{\$M+\}},
+% the published section turns on RTTI generation for the class, as \var{\{\$M+\}} would.
+% Descendants of the class also have RTTI generated.
 %
 % \end{description}
 %

@@ -1184,7 +1184,16 @@ implementation
           else if is_interface(current_structdef) or
              is_objc_protocol_or_category(current_structdef) or
              is_javainterface(current_structdef) then
-            Message(parser_e_no_access_specifier_in_interfaces);
+            Message(parser_e_no_access_specifier_in_interfaces)
+          else if (vis=vis_published) and
+             is_class(current_structdef) and
+             not(oo_can_have_published in current_structdef.objectoptions) then
+            begin
+              { a published section implies $M+ for the class }
+              include(current_structdef.objectoptions,oo_can_have_published);
+              if not(df_specialization in current_structdef.defoptions) then
+                Message1(parser_w_published_enables_rtti,current_structdef.typename);
+            end;
           current_structdef.symtable.currentvisibility:=vis;
           consume(current_scanner.token);
           if (oo<>oo_none) then
