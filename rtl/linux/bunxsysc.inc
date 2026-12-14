@@ -561,6 +561,20 @@ begin
  fpfcntl:=do_syscall(syscall_nr_fcntl,fildes,cmd,TSysParam(@arg));
 end;
 
+{$ifndef cpu64}
+{ F_GetLk64, F_SetLk64 and F_SetLkW64 are only supported by the fcntl64 system call }
+function fpfcntl(fildes:cint;Cmd:cint;var Arg:flock64):cint;
+
+begin
+{$if declared(syscall_nr_fcntl64)}
+ fpfcntl:=do_syscall(syscall_nr_fcntl64,fildes,cmd,TSysParam(@arg));
+{$else}
+ { generic system call interface: syscall_nr_fcntl is fcntl64 on 32 bit targets }
+ fpfcntl:=do_syscall(syscall_nr_fcntl,fildes,cmd,TSysParam(@arg));
+{$endif}
+end;
+{$endif}
+
 function fpfcntl(fildes:cint;Cmd:cint):cint;
 
 begin

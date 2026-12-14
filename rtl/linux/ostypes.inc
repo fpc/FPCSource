@@ -504,6 +504,19 @@ CONST
   F_GetOwn = 9;
 {$endif}
 
+{$ifndef cpu64}
+  { for fpfcntl with FLock64 (64 bit offsets on 32 bit targets) }
+{$ifdef cpumips}
+  F_GetLk64  = 33;
+  F_SetLk64  = 34;
+  F_SetLkW64 = 35;
+{$else}
+  F_GetLk64  = 12;
+  F_SetLk64  = 13;
+  F_SetLkW64 = 14;
+{$endif}
+{$endif}
+
   F_SETLEASE = 1024;
   F_GETLEASE = 1025;
   F_CANCELLK = 1029;
