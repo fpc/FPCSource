@@ -1130,6 +1130,13 @@ implementation
                   ttemprefnode(p).excludetempflag(ti_may_be_in_reg);
                 break;
               end;
+            realconstn :
+              begin
+                { the constant must stay in memory, see do_consttovar }
+                if (ra_addr_taken in how) then
+                  include(p.flags,nf_address_taken);
+                break;
+              end;
             else
               break;
           end;

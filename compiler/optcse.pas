@@ -862,6 +862,13 @@ unit optcse;
           { x87 consts would end up in memory, so loading them in temps. makes no sense }
           and use_vectorfpu(n.resultdef)
 {$endif x86}
+          { a real constant whose address or the address of a part of it might
+            be taken (e.g. it is passed to a constref parameter of an inlined
+            routine) must stay in memory: a temp which might be put into a
+            register results in an internal error or in storing the register
+            into memory for each use; make_not_regable marks such a constant,
+            inlining copies the mark }
+          and not(nf_address_taken in n.flags)
           ) or
           CSEOnReference(n) then
           begin
@@ -902,7 +909,9 @@ unit optcse;
         hp: tnode;
       begin
         result:=fen_true;
-        if tnode(pconstentry(arg)^.valuenode).isequal(n) then
+        if tnode(pconstentry(arg)^.valuenode).isequal(n) and
+          { see collectconsts, isequal ignores the flags }
+          not((n.nodetype=realconstn) and (nf_address_taken in n.flags)) then
           begin
             { shall we take the address? }
             if CSEOnReference(pconstentry(arg)^.valuenode) then
