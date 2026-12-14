@@ -102,9 +102,12 @@ begin
     T:=P.Targets.AddUnit('src/fptls.sockets.pp',AllUnixOSes+AllWindowsOSes+AllAmigaLikeOSes+[OS2,EMX]);
     T.ResourceStrings:=true;
     T.Dependencies.AddUnit('fptls.types');
+    T.Dependencies.AddUnit('fptls.connection');
     T.Dependencies.AddUnit('fptls.server');
+    T.Dependencies.AddUnit('fptls.client');
     T.Dependencies.AddUnit('fptls.credentials');
     T.Dependencies.AddUnit('fptls.x509');
+    T.Dependencies.AddUnit('fptls.x509verify');
 
     T:=P.Targets.AddExampleProgram('examples/tlsserver.pp',AllUnixOSes+AllWindowsOSes+AllAmigaLikeOSes+[OS2,EMX]);
     T:=P.Targets.AddExampleProgram('examples/tlsclient.pp',AllUnixOSes+AllWindowsOSes+AllAmigaLikeOSes+[OS2,EMX]);

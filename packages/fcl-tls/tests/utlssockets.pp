@@ -2,7 +2,7 @@
     This file is part of the Free Component Library.
     Copyright (c) 2026 by the Free Pascal development team
 
-    TTLSSocketHandler over a Unix socket pair, with the test client on the other end.
+    TTLSSocketHandler: server over a Unix socket pair with the test client, client over TCP with a server thread.
 }
 unit utlssockets;
 
@@ -12,7 +12,7 @@ interface
 
 uses
   Classes, SysUtils, fpcunit, testregistry, BaseUnix, Unix, Sockets, ssockets, sslbase, sslsockets, fphashutils,
-  fppem, FpTls.Consts, FpTls.Server, FpTls.Sockets, utlstestclient, utlscredentials;
+  fppem, FpTls.Consts, FpTls.Server, FpTls.X509, FpTls.Sockets, utlstestclient, utlscredentials;
 
 type
   // Accepts a TLS connection on Handler, then answers one request with 'pong:' and the request.
@@ -68,8 +68,68 @@ type
     procedure TestRSACertificateFile;
     procedure TestGarbage;
     procedure TestTLS12Rejected;
-    procedure TestConnectRaises;
+    procedure TestConnectPeerCloses;
     procedure TestUpdateKeys;
+  end;
+
+  // Accepts one TCP connection on a listening socket and serves it like TAcceptThread.
+  TServeThread = class(TThread)
+  private
+    FListen: cint;
+    FCertificate: TBytes;
+    FKey: TBytes;
+    FALPN: String;
+    FAccepted: Boolean;
+    FError: String;
+    FRequest: String;
+  protected
+    procedure Execute; override;
+  public
+    // Thread accepting on aListen with the certificate aCertificate and key aKey; started by the caller.
+    constructor Create(aListen: cint; const aCertificate, aKey: TBytes; const aALPN: String);
+    // True when Accept succeeded.
+    property Accepted: Boolean read FAccepted;
+    // LastSSLErrorString after a failed Accept.
+    property Error: String read FError;
+    // Request received from the client.
+    property Request: String read FRequest;
+  end;
+
+  { TTestTLSSocketClient }
+
+  TTestTLSSocketClient = class(TTestCase)
+  private
+    FListen: cint;
+    FPort: Word;
+    FCertificate: TBytes;
+    FKey: TBytes;
+    FThread: TServeThread;
+    FHandler: TTLSSocketHandler;
+    FSocket: TInetSocket;
+    FAllow: Boolean;
+    FEventChain: Integer;
+    procedure MakeCertificate(const aHost: String);
+    procedure StartServer(const aALPN: String = '');
+    function TryConnect(const aHost: String): String;
+    procedure ConnectOK(const aHost: String = 'localhost');
+    procedure ConnectFails(const aHost, aMessage: String);
+    function Exchange(const aRequest: String): String;
+    procedure DoVerify(Sender: TObject; var Allow: Boolean);
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestVerifiedConnection;
+    procedure TestVerifiedIPAddress;
+    procedure TestUnknownCA;
+    procedure TestHostMismatch;
+    procedure TestNoVerification;
+    procedure TestTrustedCertificateFile;
+    procedure TestTrustedCertsDir;
+    procedure TestOnVerifyCertificate;
+    procedure TestALPN;
+    procedure TestTLS12Refused;
+    procedure TestSystemTrustStore;
   end;
 
 implementation
@@ -341,15 +401,19 @@ begin
 end;
 
 
-procedure TTestTLSSocketHandler.TestConnectRaises;
+procedure TTestTLSSocketHandler.TestConnectPeerCloses;
+
+var
+  lHeader: array[0..0] of Byte;
 
 begin
-  try
-    FHandler.Connect;
-    Fail('Connect raises');
-  except
-    on E: ESSLSocketError do ;
-  end;
+  fpShutdown(FPeer,SHUT_WR);
+  AssertFalse('Connect fails',FHandler.Connect);
+  AssertTrue('Error names the close ('+FHandler.LastSSLErrorString+')',
+    Pos('closed',FHandler.LastSSLErrorString)>0);
+  AssertFalse('Not active',FHandler.SSLActive);
+  AssertEquals('ClientHello sent',1,fpRecv(FPeer,@lHeader[0],1,0));
+  AssertEquals('Handshake record',$16,lHeader[0]);
 end;
 
 
@@ -375,6 +439,344 @@ begin
 end;
 
 
+{ TServeThread }
+
+constructor TServeThread.Create(aListen: cint; const aCertificate, aKey: TBytes; const aALPN: String);
+
+begin
+  FListen:=aListen;
+  FCertificate:=aCertificate;
+  FKey:=aKey;
+  FALPN:=aALPN;
+  inherited Create(True);
+end;
+
+
+procedure TServeThread.Execute;
+
+var
+  lFD: cint;
+  lHandler: TTLSSocketHandler;
+  lStream: TSocketStream;
+  lBuffer: array[0..255] of AnsiChar;
+  lCount: Integer;
+  lAnswer: AnsiString;
+
+begin
+  lFD:=fpAccept(FListen,nil,nil);
+  if lFD<0 then
+    Exit;
+  lHandler:=TTLSSocketHandler.Create;
+  lHandler.CertificateData.Certificate.Value:=FCertificate;
+  lHandler.CertificateData.PrivateKey.Value:=FKey;
+  lHandler.CertificateData.ALPNProtocols:=FALPN;
+  lStream:=TSocketStream.Create(lFD,lHandler);
+  try
+    lStream.IOTimeout:=PumpTimeoutMs;
+    FAccepted:=lHandler.Accept;
+    if not FAccepted then
+      begin
+      FError:=lHandler.LastSSLErrorString;
+      Exit;
+      end;
+    lCount:=lStream.Read(lBuffer,SizeOf(lBuffer));
+    if lCount>0 then
+      SetString(FRequest,lBuffer,lCount);
+    lAnswer:='pong:'+FRequest;
+    lStream.WriteBuffer(lAnswer[1],Length(lAnswer));
+    lHandler.Shutdown(False);
+  finally
+    lStream.Free;
+  end;
+end;
+
+
+{ TTestTLSSocketClient }
+
+procedure TTestTLSSocketClient.SetUp;
+
+var
+  lAddr: TInetSockAddr;
+  lLen: TSockLen;
+
+begin
+  FListen:=fpSocket(AF_INET,SOCK_STREAM,0);
+  AssertTrue('socket',FListen>=0);
+  lAddr:=Default(TInetSockAddr);
+  lAddr.sin_family:=AF_INET;
+  lAddr.sin_addr:=StrToNetAddr('127.0.0.1');
+  AssertEquals('bind',0,fpBind(FListen,@lAddr,SizeOf(lAddr)));
+  AssertEquals('listen',0,fpListen(FListen,1));
+  lLen:=SizeOf(lAddr);
+  AssertEquals('getsockname',0,fpGetSockName(FListen,@lAddr,@lLen));
+  FPort:=NToHs(lAddr.sin_port);
+  FHandler:=TTLSSocketHandler.Create;
+  FHandler.VerifyPeerCert:=True;
+  MakeCertificate('localhost');
+  FAllow:=True;
+  FEventChain:=-1;
+end;
+
+
+procedure TTestTLSSocketClient.MakeCertificate(const aHost: String);
+
+var
+  lGenerator: TTLSX509Certificate;
+  lPair: TCertAndKey;
+
+begin
+  lGenerator:=TTLSX509Certificate.Create;
+  try
+    lGenerator.HostName:=aHost;
+    lGenerator.Version:=3;
+    lPair:=lGenerator.CreateCertificateAndKey;
+  finally
+    lGenerator.Free;
+  end;
+  FCertificate:=lPair.Certificate;
+  FKey:=lPair.PrivateKey;
+  FHandler.CertificateData.CertCA.Value:=FCertificate;
+end;
+
+
+procedure TTestTLSSocketClient.TearDown;
+
+begin
+  if FSocket<>nil then
+    FreeAndNil(FSocket)
+  else
+    FreeAndNil(FHandler);
+  if Assigned(FThread) then
+    begin
+    fpShutdown(FListen,SHUT_RDWR);
+    FThread.WaitFor;
+    FreeAndNil(FThread);
+    end;
+  fpClose(FListen);
+end;
+
+
+procedure TTestTLSSocketClient.StartServer(const aALPN: String);
+
+begin
+  FThread:=TServeThread.Create(FListen,FCertificate,FKey,aALPN);
+  FThread.Start;
+end;
+
+
+function TTestTLSSocketClient.TryConnect(const aHost: String): String;
+
+begin
+  FSocket:=TInetSocket.Create(aHost,FPort,FHandler);
+  FSocket.IOTimeout:=PumpTimeoutMs;
+  try
+    FSocket.Connect;
+    Result:='';
+  except
+    on E: ESocketError do
+      Result:=E.Message;
+  end;
+end;
+
+
+procedure TTestTLSSocketClient.ConnectOK(const aHost: String);
+
+begin
+  AssertEquals('Connected to '+aHost,'',TryConnect(aHost));
+  AssertTrue('TLS active',FHandler.SSLActive);
+end;
+
+
+procedure TTestTLSSocketClient.ConnectFails(const aHost, aMessage: String);
+
+var
+  lError: String;
+
+begin
+  lError:=TryConnect(aHost);
+  AssertTrue('Connect fails with "'+aMessage+'": "'+lError+'"',Pos(aMessage,lError)>0);
+  AssertFalse('TLS not active',FHandler.SSLActive);
+  FThread.WaitFor;
+  AssertFalse('Server handshake failed',FThread.Accepted);
+end;
+
+
+function TTestTLSSocketClient.Exchange(const aRequest: String): String;
+
+var
+  lBuffer: array[0..255] of AnsiChar;
+  lCount: Integer;
+  lPart: AnsiString;
+
+begin
+  FSocket.WriteBuffer(aRequest[1],Length(aRequest));
+  Result:='';
+  repeat
+    lCount:=FSocket.Read(lBuffer,SizeOf(lBuffer));
+    if lCount>0 then
+      begin
+      SetString(lPart,lBuffer,lCount);
+      Result:=Result+lPart;
+      end;
+  until lCount<=0;
+end;
+
+
+procedure TTestTLSSocketClient.DoVerify(Sender: TObject; var Allow: Boolean);
+
+begin
+  FEventChain:=Length((Sender as TTLSSocketHandler).PeerCertificates);
+  Allow:=FAllow;
+end;
+
+
+procedure TTestTLSSocketClient.TestVerifiedConnection;
+
+begin
+  FHandler.OnVerifyCertificate:=@DoVerify;
+  StartServer;
+  ConnectOK;
+  AssertEquals('OnVerifyCertificate saw the chain',1,FEventChain);
+  AssertEquals('Server certificate',1,Length(FHandler.PeerCertificates));
+  AssertEquals('Response','pong:ping',Exchange('ping'));
+  FThread.WaitFor;
+  AssertTrue('Server accepted ('+FThread.Error+')',FThread.Accepted);
+  AssertEquals('Request','ping',FThread.Request);
+end;
+
+
+procedure TTestTLSSocketClient.TestVerifiedIPAddress;
+
+begin
+  StartServer;
+  ConnectOK('127.0.0.1');
+  AssertEquals('Response','pong:ip',Exchange('ip'));
+end;
+
+
+procedure TTestTLSSocketClient.TestUnknownCA;
+
+begin
+  FHandler.CertificateData.CertCA.Value:=TextBytes(ECCert);
+  StartServer;
+  ConnectFails('localhost','No trusted certification path');
+end;
+
+
+procedure TTestTLSSocketClient.TestHostMismatch;
+
+begin
+  MakeCertificate('other.example');
+  StartServer;
+  ConnectFails('localhost','does not match host localhost');
+end;
+
+
+procedure TTestTLSSocketClient.TestNoVerification;
+
+begin
+  FHandler.VerifyPeerCert:=False;
+  FHandler.CertificateData.CertCA.Value:=nil;
+  StartServer;
+  ConnectOK('127.0.0.1');
+  AssertEquals('Response','pong:x',Exchange('x'));
+end;
+
+
+procedure TTestTLSSocketClient.TestTrustedCertificateFile;
+
+var
+  lFile: String;
+  lStream: TFileStream;
+
+begin
+  lFile:=GetTempFileName(GetTempDir,'tlsca');
+  lStream:=TFileStream.Create(lFile,fmCreate);
+  try
+    lStream.WriteBuffer(FCertificate[0],Length(FCertificate));
+  finally
+    lStream.Free;
+  end;
+  try
+    FHandler.CertificateData.CertCA.Value:=nil;
+    FHandler.CertificateData.TrustedCertificate.FileName:=lFile;
+    StartServer;
+    ConnectOK;
+    AssertEquals('Response','pong:file',Exchange('file'));
+  finally
+    DeleteFile(lFile);
+  end;
+end;
+
+
+procedure TTestTLSSocketClient.TestTrustedCertsDir;
+
+var
+  lDir: String;
+  lStream: TFileStream;
+
+begin
+  lDir:=IncludeTrailingPathDelimiter(GetTempDir)+'tlscadir'+IntToStr(GetProcessID)+PathDelim;
+  AssertTrue('Create the directory',ForceDirectories(lDir));
+  lStream:=TFileStream.Create(lDir+'server.crt',fmCreate);
+  try
+    lStream.WriteBuffer(FCertificate[0],Length(FCertificate));
+  finally
+    lStream.Free;
+  end;
+  try
+    FHandler.CertificateData.CertCA.Value:=nil;
+    FHandler.CertificateData.TrustedCertsDir:=lDir;
+    StartServer;
+    ConnectOK;
+    AssertEquals('Response','pong:dir',Exchange('dir'));
+  finally
+    DeleteFile(lDir+'server.crt');
+    RemoveDir(lDir);
+  end;
+end;
+
+
+procedure TTestTLSSocketClient.TestOnVerifyCertificate;
+
+begin
+  FHandler.OnVerifyCertificate:=@DoVerify;
+  FAllow:=False;
+  StartServer;
+  ConnectFails('localhost','rejected by OnVerifyCertificate');
+  AssertEquals('Event saw the chain',1,FEventChain);
+end;
+
+
+procedure TTestTLSSocketClient.TestALPN;
+
+begin
+  FHandler.CertificateData.ALPNProtocols:='http/1.1';
+  StartServer('h2,http/1.1');
+  ConnectOK;
+  AssertEquals('Selected protocol','http/1.1',FHandler.GetSelectedALPNProtocol);
+end;
+
+
+procedure TTestTLSSocketClient.TestTLS12Refused;
+
+begin
+  FHandler.SSLType:=stTLSv1_2;
+  StartServer;
+  ConnectFails('localhost','TLS 1.3');
+end;
+
+
+procedure TTestTLSSocketClient.TestSystemTrustStore;
+
+begin
+  FHandler.CertificateData.CertCA.Value:=nil;
+  StartServer;
+  ConnectFails('localhost','No trusted certification path');
+end;
+
+
 initialization
   RegisterTest(TTestTLSSocketHandler);
+  RegisterTest(TTestTLSSocketClient);
 end.

@@ -49,6 +49,7 @@ type
     FVerifyPeer: Boolean;
     FMinRSABits: Integer;
     FCompatibilityMode: Boolean;
+    FSendServerName: Boolean;
   public
     // Configuration with all cipher suites and groups, an x25519 key share, and peer verification on.
     constructor Create;
@@ -70,6 +71,8 @@ type
     property MinRSABits: Integer read FMinRSABits write FMinRSABits;
     // Send a legacy session ID and a change_cipher_spec record (RFC 8446 appendix D.4); True by default.
     property CompatibilityMode: Boolean read FCompatibilityMode write FCompatibilityMode;
+    // Send the server name in the server_name extension; True by default. The verifier gets it either way.
+    property SendServerName: Boolean read FSendServerName write FSendServerName;
   end;
 
   // Handshake message the client waits for.
@@ -251,6 +254,7 @@ begin
   FVerifyPeer:=True;
   FMinRSABits:=2048;
   FCompatibilityMode:=True;
+  FSendServerName:=True;
 end;
 
 
@@ -343,7 +347,7 @@ begin
   W.AddU8(1);
   W.AddU8(0);
   lExts:=W.BeginVector(2);
-  if (FServerName<>'') and not TLSIsIPAddress(FServerName) then
+  if FConfig.SendServerName and (FServerName<>'') and not TLSIsIPAddress(FServerName) then
     begin
     lName:=AnsiString(FServerName);
     BeginExtension(TLSExtServerName);

@@ -2,7 +2,7 @@
     This file is part of the Free Component Library.
     Copyright (c) 2026 by the Free Pascal development team
 
-    Native TLS 1.3 server socket handler: put this unit in a program's uses clause instead of opensslsockets.
+    Native TLS 1.3 socket handler: put this unit in a program's uses clause instead of opensslsockets.
 
     See the file COPYING.FPC, included in this distribution,
     for details about the copyright.
@@ -21,29 +21,42 @@ interface
 {$IFDEF FPC_DOTTEDUNITS}
 uses
   System.Classes, System.SysUtils, System.Net.Sockets, System.Net.Ssockets, System.Net.Sslbase,
-  System.Net.Sslsockets, FpTls.Types, FpTls.Server, FpTls.Credentials, FpTls.X509;
+  System.Net.Sslsockets, FpTls.Types, FpTls.Connection, FpTls.Server, FpTls.Client, FpTls.Credentials, FpTls.X509,
+  FpTls.X509Verify;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  Classes, SysUtils, sockets, ssockets, sslbase, sslsockets, FpTls.Types, FpTls.Server, FpTls.Credentials,
-  FpTls.X509;
+  Classes, SysUtils, sockets, ssockets, sslbase, sslsockets, FpTls.Types, FpTls.Connection, FpTls.Server,
+  FpTls.Client, FpTls.Credentials, FpTls.X509, FpTls.X509Verify;
 {$ENDIF FPC_DOTTEDUNITS}
 
 type
-  // Server-side TLS 1.3 socket handler without external libraries. Client connections are not supported.
-  // CertificateData.Certificate and PrivateKey take DER or PEM values, or PEM or DER files; when PrivateKey is
-  // empty the key is read from the certificate data. CertificateData.ALPNProtocols is the server preference list.
+  // TLS 1.3 socket handler without external libraries.
+  // Server: CertificateData.Certificate and PrivateKey take DER or PEM values, or PEM or DER files; when
+  // PrivateKey is empty the key is read from the certificate data. CertificateData.ALPNProtocols is the server
+  // preference list.
+  // Client: the host of the TInetSocket (else CertificateData.HostName) is sent as server name when SendHostAsSNI
+  // is set. With VerifyPeerCert the chain is verified against CertificateData.CertCA, TrustedCertificate and
+  // TrustedCertsDir, or the system trust store when none is set, and the certificate must match the host.
+  // OnVerifyCertificate is called with the server chain in PeerCertificates and can reject it.
   TTLSSocketHandler = class(TSSLSocketHandler)
   private
     FLock: TRTLCriticalSection;
     FCredentials: TTLSKeyCredentials;
-    FConfig: TTLSServerConfig;
-    FConnection: TTLSServerConnection;
+    FServerConfig: TTLSServerConfig;
+    FClientConfig: TTLSClientConfig;
+    FVerifier: TTLSCertificateVerifier;
+    FConnection: TTLSConnection;
     FErrorMessage: String;
     FErrorCode: Integer;
     procedure SetError(aCode: Integer; const aMessage: String);
     procedure SetConnectionError;
     procedure FreeConnection;
     procedure LoadCredentials;
+    function CreateVerifier: TTLSCertificateVerifier;
+    function PeerHostName: String;
+    function PeerAccepted: Boolean;
+    function GetPeerCertificates: TTLSCertificateChain;
+    function Handshake: Boolean;
     function SendPending: Boolean;
     function WaitWritable: Boolean;
   protected
@@ -58,7 +71,7 @@ type
     destructor Destroy; override;
     // A TTLSX509Certificate generator for self-signed EC P-256 certificates.
     function CreateCertGenerator: TX509Certificate; override;
-    // Raises ESSLSocketError: client connections are not supported.
+    // TLS 1.3 client handshake on the connected socket; False with LastSSLErrorString set on failure.
     function Connect: Boolean; override;
     // TLS 1.3 handshake on the accepted socket; False with LastSSLErrorString set on failure.
     function Accept: Boolean; override;
@@ -77,6 +90,8 @@ type
     function BytesAvailable: Integer; override;
     // Application protocol selected in the handshake, empty when none.
     function GetSelectedALPNProtocol: string; override;
+    // Certificate chain of the server (DER, server certificate first) of a client connection; empty otherwise.
+    property PeerCertificates: TTLSCertificateChain read GetPeerCertificates;
   end;
 
 // Protocols of the comma-separated list aList, without white space and empty entries.
@@ -84,8 +99,22 @@ function TLSSplitALPN(const aList: String): TStringArray;
 
 implementation
 
+uses
+  FpTls.Consts;
+
+type
+  // Verifier of the handler: path validation when FCheckChain is set, then the OnVerifyCertificate event.
+  TTLSSocketVerifier = class(TTLSX509Verifier)
+  private
+    FHandler: TTLSSocketHandler;
+    FCheckChain: Boolean;
+  public
+    // Validate aChain for aHostName when FCheckChain is set, then ask the handler.
+    procedure VerifyChain(const aChain: TTLSCertificateChain; const aHostName: String); override;
+  end;
+
 resourcestring
-  SErrClientMode = 'TLS client connections are not supported by the native TLS handler';
+  SErrRejected = 'Server certificate rejected by OnVerifyCertificate';
   SErrVersion = 'The native TLS handler only supports TLS 1.3';
   SErrClientCertificates = 'Client certificate verification is not supported by the native TLS handler';
   SErrPFX = 'PFX/PKCS#12 certificates are not supported by the native TLS handler';
@@ -117,6 +146,18 @@ begin
       Inc(lCount);
       end;
   SetLength(Result,lCount);
+end;
+
+
+{ TTLSSocketVerifier }
+
+procedure TTLSSocketVerifier.VerifyChain(const aChain: TTLSCertificateChain; const aHostName: String);
+
+begin
+  if FCheckChain then
+    inherited VerifyChain(aChain,aHostName);
+  if not FHandler.PeerAccepted then
+    raise ETLSError.CreateAlert(TLSAlertBadCertificate,SErrRejected);
 end;
 
 
@@ -170,9 +211,89 @@ procedure TTLSSocketHandler.FreeConnection;
 
 begin
   FreeAndNil(FConnection);
-  FreeAndNil(FConfig);
+  FreeAndNil(FServerConfig);
+  FreeAndNil(FClientConfig);
+  FreeAndNil(FVerifier);
   FreeAndNil(FCredentials);
   SetSSLActive(False);
+end;
+
+
+function TTLSSocketHandler.PeerHostName: String;
+
+begin
+  Result:='';
+  if Socket is TInetSocket then
+    Result:=TInetSocket(Socket).NetworkAddress.Address;
+  if Result='' then
+    Result:=CertificateData.HostName;
+  Result:=LowerCase(Result);
+  if (Length(Result)>1) and (Result[1]='[') and (Result[Length(Result)]=']') then
+    Result:=Copy(Result,2,Length(Result)-2);
+  if (Length(Result)>0) and (Result[Length(Result)]='.') then
+    SetLength(Result,Length(Result)-1);
+end;
+
+
+function TTLSSocketHandler.PeerAccepted: Boolean;
+
+begin
+  Result:=DoVerifyCert;
+end;
+
+
+function TTLSSocketHandler.GetPeerCertificates: TTLSCertificateChain;
+
+begin
+  if FConnection is TTLSClientConnection then
+    Result:=TTLSClientConnection(FConnection).PeerCertificates
+  else
+    Result:=nil;
+end;
+
+
+function TTLSSocketHandler.CreateVerifier: TTLSCertificateVerifier;
+
+var
+  lVerifier: TTLSSocketVerifier;
+  lExplicit: Boolean;
+
+  // Add the certificates of aData to the trust store; False when aData is empty.
+  function AddTrusted(aData: TSSLData): Boolean;
+
+  begin
+    Result:=True;
+    if Length(aData.Value)>0 then
+      lVerifier.TrustStore.AddCertificates(aData.Value)
+    else if aData.FileName<>'' then
+      lVerifier.TrustStore.AddCertificatesFromFile(aData.FileName)
+    else
+      Result:=False;
+  end;
+
+begin
+  lVerifier:=TTLSSocketVerifier.Create;
+  try
+    lVerifier.FHandler:=Self;
+    lVerifier.FCheckChain:=VerifyPeerCert;
+    if VerifyPeerCert then
+      begin
+      lExplicit:=AddTrusted(CertificateData.CertCA);
+      if AddTrusted(CertificateData.TrustedCertificate) then
+        lExplicit:=True;
+      if CertificateData.TrustedCertsDir<>'' then
+        begin
+        lVerifier.TrustStore.AddCertificatesFromDirectory(CertificateData.TrustedCertsDir);
+        lExplicit:=True;
+        end;
+      if not lExplicit then
+        lVerifier.TrustStore:=TLSSystemTrustStore;
+      end;
+  except
+    lVerifier.Free;
+    raise;
+  end;
+  Result:=lVerifier;
 end;
 
 
@@ -260,15 +381,7 @@ begin
 end;
 
 
-function TTLSSocketHandler.Connect: Boolean;
-
-begin
-  Result:=False;
-  raise ESSLSocketError.Create(SErrClientMode);
-end;
-
-
-function TTLSSocketHandler.Accept: Boolean;
+function TTLSSocketHandler.Handshake: Boolean;
 
 var
   lBuffer: array[0..ReceiveBufferSize-1] of Byte;
@@ -276,28 +389,11 @@ var
 
 begin
   Result:=False;
-  FreeConnection;
-  SetError(0,'');
-  try
-    if not (SSLType in [stAny,stTLSv1_3]) then
-      raise ESSLSocketError.Create(SErrVersion);
-    if VerifyPeerCert then
-      raise ESSLSocketError.Create(SErrClientCertificates);
-    if CertificateData.NeedCertificateData and not CreateSelfSignedCertificate then
-      raise ESSLSocketError.Create(SErrSelfSigned);
-    LoadCredentials;
-    FConfig:=TTLSServerConfig.Create;
-    FConfig.Credentials:=FCredentials;
-    FConfig.ALPNProtocols:=TLSSplitALPN(CertificateData.ALPNProtocols);
-    FConnection:=TTLSServerConnection.Create(FConfig);
-  except
-    on E: Exception do
-      begin
-      FreeConnection;
-      SetError(0,E.Message);
-      Exit;
-      end;
-  end;
+  if not SendPending then
+    begin
+    FreeConnection;
+    Exit;
+    end;
   while FConnection.State=tcsHandshake do
     begin
     lCount:=inherited Recv(lBuffer,SizeOf(lBuffer));
@@ -325,6 +421,68 @@ begin
     end;
   SetSSLActive(True);
   Result:=True;
+end;
+
+
+function TTLSSocketHandler.Connect: Boolean;
+
+var
+  lClient: TTLSClientConnection;
+
+begin
+  Result:=False;
+  FreeConnection;
+  SetError(0,'');
+  try
+    if not (SSLType in [stAny,stTLSv1_3]) then
+      raise ESSLSocketError.Create(SErrVersion);
+    FClientConfig:=TTLSClientConfig.Create;
+    FClientConfig.ALPNProtocols:=TLSSplitALPN(CertificateData.ALPNProtocols);
+    FClientConfig.SendServerName:=SendHostAsSNI;
+    FVerifier:=CreateVerifier;
+    FClientConfig.Verifier:=FVerifier;
+    lClient:=TTLSClientConnection.Create(FClientConfig,PeerHostName);
+    FConnection:=lClient;
+    lClient.Start;
+  except
+    on E: Exception do
+      begin
+      FreeConnection;
+      SetError(0,E.Message);
+      Exit;
+      end;
+  end;
+  Result:=Handshake;
+end;
+
+
+function TTLSSocketHandler.Accept: Boolean;
+
+begin
+  Result:=False;
+  FreeConnection;
+  SetError(0,'');
+  try
+    if not (SSLType in [stAny,stTLSv1_3]) then
+      raise ESSLSocketError.Create(SErrVersion);
+    if VerifyPeerCert then
+      raise ESSLSocketError.Create(SErrClientCertificates);
+    if CertificateData.NeedCertificateData and not CreateSelfSignedCertificate then
+      raise ESSLSocketError.Create(SErrSelfSigned);
+    LoadCredentials;
+    FServerConfig:=TTLSServerConfig.Create;
+    FServerConfig.Credentials:=FCredentials;
+    FServerConfig.ALPNProtocols:=TLSSplitALPN(CertificateData.ALPNProtocols);
+    FConnection:=TTLSServerConnection.Create(FServerConfig);
+  except
+    on E: Exception do
+      begin
+      FreeConnection;
+      SetError(0,E.Message);
+      Exit;
+      end;
+  end;
+  Result:=Handshake;
 end;
 
 

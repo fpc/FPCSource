@@ -1,8 +1,8 @@
 # fcl-tls
 
-`fcl-tls` is a TLS 1.3 server, and the engine of a TLS 1.3 client, written in Object Pascal.
-A program that uses it serves HTTPS without OpenSSL, GnuTLS, Schannel or any other TLS library:
-all cryptography comes from the `hash` and `fcl-hash` packages.
+`fcl-tls` is a TLS 1.3 server and client written in Object Pascal.
+A program that uses it serves and fetches HTTPS without OpenSSL, GnuTLS, Schannel or any other TLS
+library: all cryptography comes from the `hash` and `fcl-hash` packages.
 
 ## Using it with fphttpserver
 
@@ -53,6 +53,35 @@ Clients have to be told to accept it, for example `curl -k`.
 `CertificateData.ALPNProtocols` is the server preference list for ALPN (for example `h2,http/1.1`);
 `GetSelectedALPNProtocol` returns the result.
 
+## Using it with fphttpclient
+
+With `FpTls.Sockets` in the uses clause, `TFPHTTPClient` and the other `ssockets` clients connect
+over the native handler:
+
+```pascal
+uses
+  FpTls.Sockets, fphttpclient;
+
+...
+  Client.VerifySSLCertificate:=True;
+  Body:=Client.Get('https://www.example.org/');
+```
+
+In client mode the handler:
+
+- sends the host of the `TInetSocket` as server name when `SendHostAsSNI` is set (the default);
+  IP addresses are never sent;
+- with `VerifyPeerCert` (`VerifySSLCertificate` in fphttpclient), verifies the server chain with
+  `TTLSX509Verifier` and matches the certificate against the host. The trusted certificates are
+  those of `CertificateData.CertCA` (`CertCAFileName`), `TrustedCertificate` and `TrustedCertsDir`
+  (`TrustedCertsDir`), or the system trust store when none is set;
+- calls `OnVerifyCertificate` during the handshake, also without `VerifyPeerCert`;
+  `PeerCertificates` holds the server chain then, and `Allow:=False` aborts the handshake;
+- offers `CertificateData.ALPNProtocols`.
+
+A failed handshake raises `ESocketError` from `Connect`, with the reason from
+`LastSSLErrorString` (for example `No trusted certification path for host`).
+
 ## Client engine
 
 `TTLSClientConnection` (`FpTls.Client`) is the client side of the engine. `Start` queues the
@@ -89,7 +118,6 @@ loaded once. The system certificates are:
 | macOS | The system anchors of the keychain, else `/etc/ssl/cert.pem` |
 | Linux, BSD, Solaris, Haiku, Android | The first bundle found: `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/cert.pem`, `/usr/local/share/certs/ca-root-nss.crt` and others; else a directory such as `/etc/ssl/certs` or `/system/etc/security/cacerts` |
 
-The socket handler does not use the client yet: see `tls.md` in the FPC source root.
 `examples/tlsclient.pp` sends an HTTPS GET; with `--cafile`, `--cadir` or `--system` it verifies
 the certificate.
 
@@ -97,7 +125,7 @@ the certificate.
 
 | Item | Support |
 |---|---|
-| Protocol | TLS 1.3 (RFC 8446), server side |
+| Protocol | TLS 1.3 (RFC 8446), server and client |
 | Cipher suites | `TLS_CHACHA20_POLY1305_SHA256` (preferred), `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384` |
 | Key exchange | x25519, secp256r1, secp384r1; HelloRetryRequest when the client sends no usable key share |
 | Signatures | `ecdsa_secp256r1_sha256`, `ecdsa_secp384r1_sha384`, `rsa_pss_rsae_sha256/384/512` |
@@ -109,14 +137,18 @@ All current browsers, curl, wget, Python, Node.js, Java 11 and later, `openssl s
 ## Limitations
 
 - No TLS 1.2 or older: clients that only speak TLS 1.2 fail (old Windows Schannel clients such as
-  PowerShell 5, Java 8 before 8u261, Android before 10).
-- No client mode in the socket handler: `Connect` raises `ESSLSocketError`. A verifier starts with
-  an empty trust store: the program assigns `TLSSystemTrustStore` or loads certificates.
+  PowerShell 5, Java 8 before 8u261, Android before 10), and the client cannot reach servers that
+  only speak TLS 1.2.
+- A `TTLSX509Verifier` starts with an empty trust store: the program assigns `TLSSystemTrustStore`
+  or loads certificates. The socket handler uses the system store when no trust is configured.
+- The client sends no certificate: a server that requires client certificates rejects it.
+- fphttpclient sends HTTPS requests through an HTTP proxy without a `CONNECT` tunnel, whatever the
+  TLS handler.
 - Windows installs root certificates on demand, so its ROOT store can miss roots that the system
   verifier would fetch.
 - No revocation checking (CRL, OCSP); name constraints other than DNS names and IP addresses are not
   applied; certificates signed with SHA-1, Ed25519 or P-521 keys are not accepted.
-- No client certificates (`VerifyPeerCert`), no PFX/PKCS#12 data; no DES or 3DES encrypted private keys.
+- No client certificate verification on the server (`VerifyPeerCert` in server mode), no PFX/PKCS#12 data; no DES or 3DES encrypted private keys.
 - No session resumption, session tickets or 0-RTT.
 - No P-521 key exchange; no post-quantum hybrid groups (clients fall
   back to x25519).

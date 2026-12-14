@@ -75,6 +75,7 @@ type
     procedure TestALPNNotOffered;
     procedure TestServerName;
     procedure TestNoServerNameForIPAddress;
+    procedure TestSendServerNameOff;
     procedure TestVerifierCalled;
     procedure TestVerifierRejects;
     procedure TestVerifierRequired;
@@ -487,6 +488,16 @@ begin
   AssertEquals('Verifier gets the address','127.0.0.1',FVerifier.HostName);
   AssertTrue('IPv6 literal',TLSIsIPAddress('::1'));
   AssertFalse('Host name',TLSIsIPAddress('host1.example'));
+end;
+
+
+procedure TTestTLSClientConnection.TestSendServerNameOff;
+
+begin
+  FClientConfig.SendServerName:=False;
+  Connect;
+  AssertEquals('No server_name sent','',FServer.ServerName);
+  AssertEquals('Verifier gets the name','server.example',FVerifier.HostName);
 end;
 
 
