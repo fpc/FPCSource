@@ -701,16 +701,18 @@ function fpNice(N:cint):cint;
 Doesn't exist in BSD. Linux emu uses setpriority in a construct as below:
 }
 
-{$if defined(generic_linux_syscalls) or defined(cpux86_64) or defined(cpuxtensa)}
-var
-  oldprio : cint;
-{$endif}
 begin
 {$if defined(generic_linux_syscalls) or defined(cpux86_64) or defined(cpuxtensa)}
-  oldprio:=fpGetPriority(Prio_Process,0);
-  fpNice:=fpSetPriority(Prio_Process,0,oldprio+N);
-  if fpNice=0 then
-    fpNice:=fpGetPriority(Prio_Process,0);
+  { the same as the nice system call of the other targets: N is limited to
+    -40..40, the result is 0 on success, and EPERM if the priority may not be
+    increased (setpriority returns EACCES) }
+  if N<-40 then
+    N:=-40
+  else if N>40 then
+    N:=40;
+  fpNice:=fpSetPriority(Prio_Process,0,fpGetPriority(Prio_Process,0)+N);
+  if (fpNice<>0) and (fpgeterrno=ESysEACCES) then
+    fpseterrno(ESysEPERM);
 {$else}
   fpNice:=do_syscall(Syscall_nr_nice,N);
 {$endif}
@@ -738,7 +740,13 @@ begin
      fpsetErrno(ESysEinval);
    end
   else
+   begin
+     { the system call returns 20-priority (1..40), so that it is not negative;
+       convert it like libc does }
      fpGetPriority:=do_syscall(syscall_nr_GetPriority,which,who);
+     if fpGetPriority>=0 then
+       fpGetPriority:=20-fpGetPriority;
+   end;
 end;
 
 Function fpSetPriority(Which,Who,What:cint):cint;
@@ -753,12 +761,16 @@ Function fpSetPriority(Which,Who,What:cint):cint;
               Uid
               Pid
               Process Group id
-   what : A number between -20 and 20. -20 is most favorable, 20 least.
-          0 is the default.
+   what : A number between -20 and 19. -20 is most favorable, 19 least.
+          0 is the default. The kernel limits other values to this range.
 }
 begin
-  if ((which<prio_process) or (which>prio_user)) or ((what<-20) or (what>20)) then
-   fpseterrno(ESyseinval)  { We can save an interrupt here }
+  if (which<prio_process) or (which>prio_user) then
+   begin
+     { We can save an interrupt here }
+     fpSetPriority:=-1;
+     fpseterrno(ESyseinval);
+   end
   else
    begin
      fpSetPriority:=do_syscall(Syscall_nr_Setpriority,which,who,what);
