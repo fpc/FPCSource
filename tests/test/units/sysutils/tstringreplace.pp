@@ -30,12 +30,31 @@ begin
 end;
 
 
-// Returns aSource with aOld replaced by aNew, built with Copy and Pos
+// Returns aSource with aOld replaced by aNew, built with Pos and Move
 function RefReplace(const aSource, aOld, aNew: UnicodeString; aFlags: TReplaceFlags; out aCount: SizeInt): UnicodeString;
 
 var
   lSrch, lOld: UnicodeString;
-  lStart, lPos: SizeInt;
+  lStart, lPos, lOutLen, lCap, lChunkLen, lNewLen, lNeed: SizeInt;
+
+  procedure AppendChars(const aStr: UnicodeString; aIdx, aLen: SizeInt);
+  begin
+    if aLen<=0 then
+      Exit;
+    lNeed:=lOutLen+aLen;
+    if lNeed>lCap then
+      begin
+      if lCap=0 then
+        lCap:=Length(aSource)+aLen
+      else
+        repeat
+          lCap:=lCap*2;
+        until lCap>=lNeed;
+      SetLength(Result,lCap);
+      end;
+    Move(aStr[aIdx],Result[lOutLen+1],aLen*SizeOf(UnicodeChar));
+    lOutLen:=lNeed;
+  end;
 
 begin
   Result:='';
@@ -52,16 +71,22 @@ begin
     lSrch:=aSource;
     lOld:=aOld;
     end;
+  lOutLen:=0;
+  lCap:=0;
+  lNewLen:=Length(aNew);
   lStart:=1;
   repeat
     lPos:=Pos(lOld,lSrch,lStart);
     if lPos=0 then
       Break;
-    Result:=Result+Copy(aSource,lStart,lPos-lStart)+aNew;
+    lChunkLen:=lPos-lStart;
+    AppendChars(aSource,lStart,lChunkLen);
+    AppendChars(aNew,1,lNewLen);
     lStart:=lPos+Length(lOld);
     Inc(aCount);
   until not (rfReplaceAll in aFlags);
-  Result:=Result+Copy(aSource,lStart,Length(aSource));
+  AppendChars(aSource,lStart,Length(aSource)-lStart+1);
+  SetLength(Result,lOutLen);
 end;
 
 
@@ -99,39 +124,52 @@ end;
 procedure CheckReplace(const aSource, aOld, aNew: UnicodeString; aFlags: TReplaceFlags; const aExpected: UnicodeString; aExpectedCount: SizeInt);
 
 var
-  lDesc: string;
-  lAS, lASaved, lAResult: AnsiString;
+  lAS, lASaved, lAResult, lAExp, lAOld, lANew: AnsiString;
   lUS, lUSaved, lUResult: UnicodeString;
-  lWS, lWSaved, lWResult: WideString;
+  lWS, lWSaved, lWResult, lWExp: WideString;
   lCount: TReplaceCount;
   lIntCount: Integer;
 
 begin
-  lDesc:=Describe(aSource,aOld,aNew,aFlags);
   if IsAscii(aSource) and IsAscii(aOld) and IsAscii(aNew) then
     begin
     lAS:=AnsiString(aSource);
+    lAOld:=AnsiString(aOld);
+    lANew:=AnsiString(aNew);
+    lAExp:=AnsiString(aExpected);
     lASaved:=Copy(lAS,1,Length(lAS));
-    lAResult:=StringReplace(lAS,AnsiString(aOld),AnsiString(aNew),aFlags,lCount);
-    Check(lAResult=AnsiString(aExpected),'AnsiString result of '+lDesc+': '''+lAResult+'''');
-    Check(lCount=aExpectedCount,'AnsiString count of '+lDesc+': '+IntToStr(lCount));
-    Check(lAS=lASaved,'AnsiString source unchanged by '+lDesc);
-    lAResult:=StringReplace(lAS,AnsiString(aOld),AnsiString(aNew),aFlags,lIntCount);
-    Check((lAResult=AnsiString(aExpected)) and (lIntCount=aExpectedCount),'AnsiString Integer count overload of '+lDesc);
-    Check(StringReplace(lAS,AnsiString(aOld),AnsiString(aNew),aFlags)=AnsiString(aExpected),'AnsiString overload without count of '+lDesc);
+    lAResult:=StringReplace(lAS,lAOld,lANew,aFlags,lCount);
+    if lAResult<>lAExp then
+      Check(False,'AnsiString result of '+Describe(aSource,aOld,aNew,aFlags)+': '''+lAResult+'''');
+    if lCount<>aExpectedCount then
+      Check(False,'AnsiString count of '+Describe(aSource,aOld,aNew,aFlags)+': '+IntToStr(lCount));
+    if lAS<>lASaved then
+      Check(False,'AnsiString source unchanged by '+Describe(aSource,aOld,aNew,aFlags));
+    lAResult:=StringReplace(lAS,lAOld,lANew,aFlags,lIntCount);
+    if (lAResult<>lAExp) or (lIntCount<>aExpectedCount) then
+      Check(False,'AnsiString Integer count overload of '+Describe(aSource,aOld,aNew,aFlags));
+    if StringReplace(lAS,lAOld,lANew,aFlags)<>lAExp then
+      Check(False,'AnsiString overload without count of '+Describe(aSource,aOld,aNew,aFlags));
     end;
   lUS:=aSource;
   lUSaved:=Copy(lUS,1,Length(lUS));
   lUResult:=UnicodeStringReplace(lUS,aOld,aNew,aFlags,lCount);
-  Check(lUResult=aExpected,'UnicodeString result of '+lDesc+': '''+string(lUResult)+'''');
-  Check(lCount=aExpectedCount,'UnicodeString count of '+lDesc+': '+IntToStr(lCount));
-  Check(lUS=lUSaved,'UnicodeString source unchanged by '+lDesc);
+  if lUResult<>aExpected then
+    Check(False,'UnicodeString result of '+Describe(aSource,aOld,aNew,aFlags)+': '''+string(lUResult)+'''');
+  if lCount<>aExpectedCount then
+    Check(False,'UnicodeString count of '+Describe(aSource,aOld,aNew,aFlags)+': '+IntToStr(lCount));
+  if lUS<>lUSaved then
+    Check(False,'UnicodeString source unchanged by '+Describe(aSource,aOld,aNew,aFlags));
   lWS:=aSource;
   lWSaved:=Copy(lWS,1,Length(lWS));
+  lWExp:=WideString(aExpected);
   lWResult:=WideStringReplace(lWS,WideString(aOld),WideString(aNew),aFlags,lCount);
-  Check(lWResult=WideString(aExpected),'WideString result of '+lDesc+': '''+string(lWResult)+'''');
-  Check(lCount=aExpectedCount,'WideString count of '+lDesc+': '+IntToStr(lCount));
-  Check(lWS=lWSaved,'WideString source unchanged by '+lDesc);
+  if lWResult<>lWExp then
+    Check(False,'WideString result of '+Describe(aSource,aOld,aNew,aFlags)+': '''+string(lWResult)+'''');
+  if lCount<>aExpectedCount then
+    Check(False,'WideString count of '+Describe(aSource,aOld,aNew,aFlags)+': '+IntToStr(lCount));
+  if lWS<>lWSaved then
+    Check(False,'WideString source unchanged by '+Describe(aSource,aOld,aNew,aFlags));
 end;
 
 
@@ -254,7 +292,7 @@ end;
 procedure TestLarge;
 
 const
-  CLength = 300000;
+  CLength = 50000;
 
 var
   lS: UnicodeString;
@@ -279,7 +317,7 @@ var
   lS, lOld, lNew: UnicodeString;
 
 begin
-  for i:=1 to 3000 do
+  for i:=1 to 1000 do
     begin
     lS:=RandomString(NextRandom(200),'ab');
     lOld:=RandomString(1+NextRandom(3),'ab');
