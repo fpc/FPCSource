@@ -195,6 +195,7 @@ constructor tx64tryfinallynode.create_implicit(l, r: TNode);
 function tx64tryfinallynode.dogetcopy: tnode;
   var
     n: tx64tryfinallynode;
+    oldpos: tfileposinfo;
   begin
     n:=tx64tryfinallynode(inherited dogetcopy);
     if target_info.system=system_x86_64_win64 then
@@ -211,7 +212,10 @@ function tx64tryfinallynode.dogetcopy: tnode;
         if assigned(finalizepi.code) then
           begin
             n.finalizepi.code:=finalizepi.code.getcopy;
+            oldpos := current_filepos;
+            current_filepos := fileinfo_fin;
             n.right:=ccallnode.create(nil,tprocsym(n.finalizepi.procdef.procsym),nil,nil,[],nil);
+            current_filepos := oldpos;
             firstpass(n.right);
           end;
       end;
@@ -220,6 +224,8 @@ function tx64tryfinallynode.dogetcopy: tnode;
 
 
 function tx64tryfinallynode.simplify(forinline: boolean): tnode;
+  var
+    oldpos: tfileposinfo;
   begin
     result:=inherited simplify(forinline);
     if (target_info.system<>system_x86_64_win64) then
@@ -231,7 +237,10 @@ function tx64tryfinallynode.simplify(forinline: boolean): tnode;
           begin
             finalizepi.code:=right;
             foreachnodestatic(right,@copy_parasize,finalizepi);
+            oldpos := current_filepos;
+            current_filepos := fileinfo_fin;
             right:=ccallnode.create(nil,tprocsym(finalizepi.procdef.procsym),nil,nil,[],nil);
+            current_filepos := oldpos;
             firstpass(right);
             { For implicit frames, no actual code is available at this time,
               it is added later in assembler form. So store the nested procinfo
@@ -267,6 +276,7 @@ procedure tx64tryfinallynode.pass_generate_code;
     oldexitlabel: tasmlabel;
     oldflowcontrol: tflowcontrol;
     catch_frame: boolean;
+    oldpos: tfileposinfo;
   begin
     if (target_info.system<>system_x86_64_win64) then
       begin
@@ -351,10 +361,13 @@ procedure tx64tryfinallynode.pass_generate_code;
     else
       begin
         { same as emit_nop but using finallylabel instead of dummy }
+        oldpos:=current_filepos;
+        current_filepos:=right.fileinfo;
         cg.a_label(current_asmdata.CurrAsmList,finallylabel);
         finallylabel.increfs;
         current_asmdata.CurrAsmList.concat(Taicpu.op_none(A_NOP,S_NO));
         cg.a_label(current_asmdata.CurrAsmList,endtrylabel);
+        current_filepos := oldpos;
       end;
 
     { i32913 - if the try..finally block is also inside a try..finally or
