@@ -400,8 +400,9 @@ begin
 {$ifdef NEED_USER_TRAMPOLINE}
   if new_action <> nil then
   begin
-    // a different stack (SA_ONSTACK) requires sa_restorer field
-    if (new_action^.sa_flags and (SA_RESTORER or SA_ONSTACK)) = 0 then
+    { the restorer is also needed with SA_ONSTACK: x86_64 does not deliver a
+      signal to a handler without SA_RESTORER, but sends SIGSEGV }
+    if (new_action^.sa_flags and SA_RESTORER) = 0 then
     begin
       new_action^.sa_flags := new_action^.sa_flags or SA_RESTORER;
 {$ifdef NEED_USER_TRAMPOLINE_RT_DIFFERENT}
