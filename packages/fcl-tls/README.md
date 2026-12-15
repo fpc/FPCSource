@@ -127,6 +127,18 @@ Microsoft, Amazon, AWS, Apple, Bing, YouTube, Reddit, Mozilla, Python, Debian, A
 SourceForge, DigiCert, Let's Encrypt, freepascal.org and lazarus-ide.org, with every cipher suite and
 group, and with HelloRetryRequest when a server prefers another group than the key share.
 
+## QUIC mode
+
+`EnableQuic` (before `Start` on a client, before the first `FeedHandshake` on a server) switches a
+connection to the TLS interface of QUIC (RFC 9001). Handshake messages then travel without records:
+`FeedHandshake(Level, Data)` takes the CRYPTO data of an encryption level (Initial, Handshake,
+Application) and `TakeQuicItem` returns, in order, the handshake data to send at a level and each new
+read or write traffic secret. The `quic_transport_parameters` extension sends the parameters given to
+`EnableQuic`; `PeerTransportParameters` holds those of the peer. In QUIC mode there is no legacy
+session ID, no change_cipher_spec, no alert record (a failure sets `State` and `AlertSent`) and no
+KeyUpdate, which is refused with `unexpected_message`. ALPN is required when the configuration lists
+protocols. `FpQuic.Native` in `fcl-quic` is a QUIC TLS backend built on this mode.
+
 ## What is supported
 
 | Item | Support |
@@ -135,7 +147,7 @@ group, and with HelloRetryRequest when a server prefers another group than the k
 | Cipher suites | `TLS_CHACHA20_POLY1305_SHA256` (preferred), `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384` |
 | Key exchange | x25519, secp256r1, secp384r1; HelloRetryRequest when the client sends no usable key share |
 | Signatures | `ecdsa_secp256r1_sha256`, `ecdsa_secp384r1_sha384`, `rsa_pss_rsae_sha256/384/512` |
-| Extensions | SNI acknowledgement, ALPN, KeyUpdate (answered, sent after `KeyUpdateLimit` records, and on demand with `UpdateKeys`) |
+| Extensions | SNI acknowledgement, ALPN, KeyUpdate (answered, sent after `KeyUpdateLimit` records, and on demand with `UpdateKeys`), QUIC transport parameters in QUIC mode |
 
 All current browsers, curl, wget, Python, Node.js, Java 11 and later, `openssl s_client` and
 `gnutls-cli` connect.
@@ -167,7 +179,7 @@ All current browsers, curl, wget, Python, Node.js, Java 11 and later, `openssl s
 | `FpTls.Sockets` | `TTLSSocketHandler`, the `TSSLSocketHandler` for `ssockets` |
 | `FpTls.Server` | `TTLSServerConnection`: the server handshake, no sockets |
 | `FpTls.Client` | `TTLSClientConnection`: the client handshake, no sockets; `TTLSCertificateVerifier` |
-| `FpTls.Connection` | `TTLSConnection`: records, alerts, KeyUpdate and application data of both sides |
+| `FpTls.Connection` | `TTLSConnection`: records, alerts, KeyUpdate and application data of both sides; QUIC mode |
 | `FpTls.KeyExchange` | x25519, secp256r1 and secp384r1 key shares |
 | `FpTls.Signatures` | certificate public keys and signature verification |
 | `FpTls.X509Verify` | `TTLSCertificate`, `TTLSTrustStore`, `TTLSX509Verifier`: certificate parsing and path validation |
@@ -183,7 +195,7 @@ bytes to send with `ReadOutput`, so they can be used on any transport.
 ## Tests
 
 The unit tests are in `tests/testtls.pp`: the RFC 8448 handshake traces, record layer, server and
-client handshakes, signatures, certificate path validation, credentials, socket handler and a short fuzz run of
+client handshakes, QUIC mode, signatures, certificate path validation, credentials, socket handler and a short fuzz run of
 both sides. The client scenarios mutate the ServerHello, the HelloRetryRequest, the messages of the encrypted
 server flight (decrypted and sealed again), the raw server flight and protected records after the handshake.
 `tests/tlsfuzz.pp [scenario|all] [iterations] [seed]` runs the fuzz loop for longer.

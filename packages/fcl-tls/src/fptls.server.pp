@@ -94,6 +94,8 @@ type
     HasALPN: Boolean;
     ALPNProtocols: TStringArray;
     HasEarlyData: Boolean;
+    HasQuicParams: Boolean;
+    QuicParams: TBytes;
   end;
 
   // Handshake message the server waits for.
@@ -135,7 +137,8 @@ type
     // Wipe the client traffic secrets.
     procedure WipeSecrets; override;
     // Extensions of the EncryptedExtensions message without the length prefix: the server_name acknowledgement
-    // when the client sent a server name, and the selected application protocol.
+    // when the client sent a server name, the selected application protocol, and in QUIC mode the transport
+    // parameters.
     function BuildEncryptedExtensions: TBytes; virtual;
   public
     // Connection using aConfig, which outlives the connection.
@@ -175,6 +178,7 @@ resourcestring
   SErrSignature = 'Signing CertificateVerify failed';
   SErrFinished = 'Client Finished verification failed';
   SErrFinishedLength = 'Finished message of %d bytes';
+  SErrQuicSessionID = 'Legacy session ID in a QUIC ClientHello';
 
 const
   HelloRetryRandom: array[0..TLSRandomSize-1] of Byte = (
@@ -394,6 +398,11 @@ begin
         end;
       TLSExtEarlyData:
         Result.HasEarlyData:=True;
+      TLSExtQuicTransportParameters:
+        begin
+        Result.HasQuicParams:=True;
+        Result.QuicParams:=lData.ReadBytes(lData.Remaining);
+        end;
       TLSExtPreSharedKey:
         lPskSeen:=True;
     end;
@@ -510,6 +519,8 @@ begin
   if not lFound then
     raise ETLSError.CreateAlert(TLSAlertHandshakeFailure,SErrNoSignatureScheme);
   FServerName:=aHello.ServerName;
+  if FQuic and (Length(FConfig.ALPNProtocols)>0) and not aHello.HasALPN then
+    raise ETLSError.CreateAlert(TLSAlertNoApplicationProtocol,SErrNoALPN);
   if (Length(FConfig.ALPNProtocols)>0) and aHello.HasALPN then
     begin
     for I:=0 to Length(FConfig.ALPNProtocols)-1 do
@@ -568,6 +579,14 @@ begin
   for I:=0 to Length(lHello.KeyShares)-1 do
     if not TLSContainsWord(lHello.Groups,lHello.KeyShares[I].Group) then
       raise ETLSError.CreateAlertFmt(TLSAlertIllegalParameter,SErrKeyShareGroup,[lHello.KeyShares[I].Group]);
+  if FQuic then
+    begin
+    if not lHello.HasQuicParams then
+      raise ETLSError.CreateAlertFmt(TLSAlertMissingExtension,SErrMissingExtension,['quic_transport_parameters']);
+    if Length(lHello.SessionID)>0 then
+      raise ETLSError.CreateAlert(TLSAlertIllegalParameter,SErrQuicSessionID);
+    SetPeerQuicParams(lHello.QuicParams);
+    end;
   if FStage=tssWaitClientHello then
     begin
     FClientRandom:=lHello.Random;
@@ -670,7 +689,7 @@ begin
   Move(HelloRetryRandom[0],lRandom[0],TLSRandomSize);
   lRetry:=BuildServerHello(lRandom,True,nil);
   FTranscript.Update(lRetry);
-  TLSWritePlainRecord(TLSContentHandshake,PByte(lRetry),Length(lRetry),FOutput);
+  SendHandshakeData(lRetry);
   SendCompatibilityCCS;
 end;
 
@@ -710,6 +729,13 @@ begin
     W.AddBytes(PByte(PAnsiChar(FALPNProtocol)),Length(FALPNProtocol));
     W.EndVector(lName,1);
     W.EndVector(lList,2);
+    W.EndVector(lExt,2);
+    end;
+  if FQuic then
+    begin
+    W.AddU16(TLSExtQuicTransportParameters);
+    lExt:=W.BeginVector(2);
+    W.AddBytes(FQuicParams);
     W.EndVector(lExt,2);
     end;
   Result:=W.Data;
@@ -835,7 +861,7 @@ begin
     lServerHandshake:=TTLS.DeriveSecret(FHash,lHandshakeSecret,'s hs traffic',FTranscript.Value);
     KeyLog('CLIENT_HANDSHAKE_TRAFFIC_SECRET',FClientHandshakeSecret);
     KeyLog('SERVER_HANDSHAKE_TRAFFIC_SECRET',lServerHandshake);
-    FWriteCipher.SetSecret(FSuite,lServerHandshake);
+    SetWriteSecret(lServerHandshake);
     W.Init;
     AddMessage(W,BuildEncryptedExtensionsMessage);
     AddMessage(W,BuildCertificate);
@@ -859,8 +885,8 @@ begin
     KeyLog('CLIENT_TRAFFIC_SECRET_0',FClientAppSecret);
     KeyLog('SERVER_TRAFFIC_SECRET_0',lServerApp);
     FExpectedFinished:=TTLS.FinishedVerifyData(FHash,FClientHandshakeSecret,lFlightHash);
-    FWriteCipher.SetSecret(FSuite,lServerApp);
-    FReadCipher.SetSecret(FSuite,FClientHandshakeSecret);
+    SetWriteSecret(lServerApp);
+    SetReadSecret(FClientHandshakeSecret);
     FStage:=tssWaitFinished;
   finally
     lKeyExchange.Clear;
@@ -882,7 +908,7 @@ begin
     raise ETLSError.CreateAlertFmt(TLSAlertDecodeError,SErrFinishedLength,[Length(aMessage)-4]);
   if not ConstantTimeEqual(@aMessage[4],@FExpectedFinished[0],Length(FExpectedFinished)) then
     raise ETLSError.CreateAlert(TLSAlertDecryptError,SErrFinished);
-  FReadCipher.SetSecret(FSuite,FClientAppSecret);
+  SetReadSecret(FClientAppSecret);
   WipeSecrets;
   FSkipEarlyData:=False;
   FStage:=tssDone;

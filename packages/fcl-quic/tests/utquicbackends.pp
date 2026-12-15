@@ -1,6 +1,6 @@
 {
   This file is part of the Free Component Library.
-  Tests for the TLS backend registry, and for connections and endpoints using the GnuTLS backend.
+  Tests for the TLS backend registry, and for connections and endpoints using the GnuTLS and native backends.
   See the file COPYING.FPC, included in this distribution, for details about the copyright.
 }
 unit utquicbackends;
@@ -27,7 +27,7 @@ type
     function CipherFactory: IQuicCipherFactory; override;
   end;
 
-  // Backend registry tests, and GnuTLS connections and endpoints, also against OpenSSL.
+  // Backend registry tests, and GnuTLS and native connections and endpoints, also against OpenSSL.
   TTestQuicBackends = class(TTestCase)
   private
     FNet: TTestNetwork;
@@ -35,6 +35,7 @@ type
     function ClientTLS: TQuicTLSConfig;
     procedure Echo(aClientBackend, aServerBackend: TQuicTLSBackend; aSize: Integer);
     procedure NetworkExchange(aClientBackend, aServerBackend: TQuicTLSBackend);
+    procedure RegistryChecks(aOpenSSL, aGnuTLS: TQuicTLSBackend);
   protected
     procedure TearDown; override;
   published
@@ -48,6 +49,15 @@ type
     procedure TestGnuTLSServerEndpoint;
     procedure TestGnuTLSLargeTransfer;
     procedure TestGnuTLSEarlyDataEndpoint;
+    procedure TestNativeConnection;
+    procedure TestNativeClientConnection;
+    procedure TestNativeServerConnection;
+    procedure TestNativeGnuTLSServerConnection;
+    procedure TestNativeGnuTLSClientConnection;
+    procedure TestNativeEndpoint;
+    procedure TestNativeClientEndpoint;
+    procedure TestNativeServerEndpoint;
+    procedure TestNativeLargeTransfer;
   end;
 
 implementation
@@ -115,26 +125,45 @@ end;
 procedure TTestQuicBackends.TestRegistry;
 
 var
-  lOpenSSL, lGnuTLS: TQuicTLSBackend;
+  lOpenSSL, lGnuTLS, lNative: TQuicTLSBackend;
 
 begin
   lOpenSSL:=OpenSSLBackend;
   lGnuTLS:=GnuTLSBackend;
-  AssertSame('Names are case-insensitive',lGnuTLS,QuicFindTLSBackend('gnutls'));
+  lNative:=NativeBackend;
+  AssertNotNull('Native backend registered',lNative);
+  QuicUnregisterTLSBackend(lNative);
+  try
+    RegistryChecks(lOpenSSL,lGnuTLS);
+  finally
+    QuicRegisterTLSBackend(lNative);
+    QuicSetDefaultTLSBackend('OpenSSL');
+  end;
+  AssertSame('Native found again',lNative,QuicFindTLSBackend('native'));
+end;
+
+
+procedure TTestQuicBackends.RegistryChecks(aOpenSSL, aGnuTLS: TQuicTLSBackend);
+
+begin
+  AssertSame('Names are case-insensitive',aGnuTLS,QuicFindTLSBackend('gnutls'));
   AssertNull('Unknown name',QuicFindTLSBackend('none'));
   QuicSetDefaultTLSBackend('GnuTLS');
-  AssertSame('GnuTLS default',lGnuTLS,QuicDefaultTLSBackend);
-  QuicUnregisterTLSBackend(lGnuTLS);
+  AssertSame('GnuTLS default',aGnuTLS,QuicDefaultTLSBackend);
+  QuicUnregisterTLSBackend(aGnuTLS);
   AssertNull('GnuTLS unregistered',QuicFindTLSBackend('GnuTLS'));
-  AssertSame('Previous backend becomes the default',lOpenSSL,QuicDefaultTLSBackend);
-  QuicUnregisterTLSBackend(lOpenSSL);
+  AssertSame('Previous backend becomes the default',aOpenSSL,QuicDefaultTLSBackend);
+  QuicUnregisterTLSBackend(aOpenSSL);
   try
     try
       QuicDefaultTLSBackend;
       Fail('No backend registered');
     except
       on E: EQuicTLS do
+        begin
         AssertTrue('Message names the units',Pos('FpQuic.GnuTLS',E.Message)>0);
+        AssertTrue('Message names the native unit',Pos('FpQuic.Native',E.Message)>0);
+        end;
     end;
     try
       QuicSetDefaultTLSBackend('OpenSSL');
@@ -144,13 +173,13 @@ begin
         AssertEquals('Message','No QUIC TLS backend named OpenSSL',E.Message);
     end;
   finally
-    QuicRegisterTLSBackend(lGnuTLS);
-    QuicRegisterTLSBackend(lOpenSSL);
+    QuicRegisterTLSBackend(aGnuTLS);
+    QuicRegisterTLSBackend(aOpenSSL);
   end;
-  AssertSame('Last registered is the default',lOpenSSL,QuicDefaultTLSBackend);
-  QuicUnregisterTLSBackend(lGnuTLS);
-  AssertSame('Default kept',lOpenSSL,QuicDefaultTLSBackend);
-  QuicRegisterTLSBackend(lGnuTLS);
+  AssertSame('Last registered is the default',aOpenSSL,QuicDefaultTLSBackend);
+  QuicUnregisterTLSBackend(aGnuTLS);
+  AssertSame('Default kept',aOpenSSL,QuicDefaultTLSBackend);
+  QuicRegisterTLSBackend(aGnuTLS);
   QuicSetDefaultTLSBackend('OpenSSL');
 end;
 
@@ -411,6 +440,69 @@ begin
     lServer.Free;
     lCache.Free;
   end;
+end;
+
+
+procedure TTestQuicBackends.TestNativeConnection;
+
+begin
+  NetworkExchange(NativeBackend,NativeBackend);
+end;
+
+
+procedure TTestQuicBackends.TestNativeClientConnection;
+
+begin
+  NetworkExchange(NativeBackend,OpenSSLBackend);
+end;
+
+
+procedure TTestQuicBackends.TestNativeServerConnection;
+
+begin
+  NetworkExchange(OpenSSLBackend,NativeBackend);
+end;
+
+
+procedure TTestQuicBackends.TestNativeGnuTLSServerConnection;
+
+begin
+  NetworkExchange(NativeBackend,GnuTLSBackend);
+end;
+
+
+procedure TTestQuicBackends.TestNativeGnuTLSClientConnection;
+
+begin
+  NetworkExchange(GnuTLSBackend,NativeBackend);
+end;
+
+
+procedure TTestQuicBackends.TestNativeEndpoint;
+
+begin
+  Echo(NativeBackend,NativeBackend,100);
+end;
+
+
+procedure TTestQuicBackends.TestNativeClientEndpoint;
+
+begin
+  Echo(NativeBackend,OpenSSLBackend,100);
+end;
+
+
+procedure TTestQuicBackends.TestNativeServerEndpoint;
+
+begin
+  Echo(OpenSSLBackend,NativeBackend,100);
+end;
+
+
+procedure TTestQuicBackends.TestNativeLargeTransfer;
+
+begin
+  Echo(NativeBackend,NativeBackend,1024*1024);
 end;
 
 

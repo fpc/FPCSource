@@ -240,7 +240,7 @@ function QuicDefaultTLSBackend: TQuicTLSBackend;
 
 begin
   if GDefault=nil then
-    raise EQuicTLS.Create('No QUIC TLS backend: add FpQuic.OpenSSL or FpQuic.GnuTLS to the uses clause');
+    raise EQuicTLS.Create('No QUIC TLS backend: add FpQuic.Native, FpQuic.OpenSSL or FpQuic.GnuTLS to the uses clause');
   Result:=GDefault;
 end;
 

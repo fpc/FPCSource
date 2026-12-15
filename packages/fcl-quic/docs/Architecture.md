@@ -37,7 +37,7 @@ The package has three layers. Each layer uses only the layer below it.
   +-----------------------------------------------------------+
         |  TLS handshake and ciphers
         v
-     OpenSSL 3.5
+     fcl-tls and fcl-hash (native), OpenSSL 3.5 or GnuTLS 3.7
 ```
 
 - **Layer 1** has small, separate parts. Each part does one job, for example "write a number in the QUIC format"
@@ -86,7 +86,8 @@ The units are listed from the bottom to the top. A unit uses only units that are
 | `FpQuic.Packets` | Reads and writes the **header** of a packet: its type, its connection IDs and its packet number. |
 | `FpQuic.TransportParams` | Both sides send their limits during the handshake, for example "you may open 100 streams". These limits are called **transport parameters**. |
 | `FpQuic.Crypto` | Makes encryption keys from secrets (HKDF). Encrypts and decrypts packets (`TQuicKeys`). Hides the packet number (header protection). |
-| `FpQuic.TLS` | Two interfaces: `IQuicTLS` (the TLS handshake) and `IQuicTLSEvents` (what the TLS handshake reports back). Holds the TLS settings (`TQuicTLSConfig`) and the list of TLS backends: a program selects OpenSSL or GnuTLS by using `FpQuic.OpenSSL` or `FpQuic.GnuTLS`. |
+| `FpQuic.TLS` | Two interfaces: `IQuicTLS` (the TLS handshake) and `IQuicTLSEvents` (what the TLS handshake reports back). Holds the TLS settings (`TQuicTLSConfig`) and the list of TLS backends: a program selects a backend by using `FpQuic.Native`, `FpQuic.OpenSSL` or `FpQuic.GnuTLS`. |
+| `FpQuic.Native` | Implements the TLS interface with the TLS 1.3 engine of `fcl-tls` in QUIC mode, and the ciphers with the AES-GCM, ChaCha20-Poly1305 and AES code of `fcl-hash`. Loads no library. No resumption and no 0-RTT. |
 | `FpQuic.OpenSSL` | Implements the TLS interface and the ciphers with OpenSSL 3.5. Loads OpenSSL (`QuicInitOpenSSL`). |
 | `FpQuic.GnuTLS` | Implements the TLS interface and the ciphers with GnuTLS 3.7 (0-RTT from GnuTLS 3.7.2). Loads GnuTLS (`QuicInitGnuTLS`). |
 | `FpQuic.Streams` | One stream (`TQuicStream`): data to send, data received, and flow control. Received data can arrive in the wrong order; `TQuicReassembly` puts it back in order. `TQuicStreamMap` holds all streams of one connection. |
@@ -205,9 +206,9 @@ The package uses interfaces where a second implementation is useful, for example
 
 | Interface | Implemented by | Freed by |
 |---|---|---|
-| `IQuicTLS` | `TQuicOpenSSLTLS` | The code that created the connection. It must live longer than the connection. |
+| `IQuicTLS` | `TQuicNativeTLS`, `TQuicOpenSSLTLS`, `TQuicGnuTLSTLS` | The code that created the connection. It must live longer than the connection. |
 | `IQuicTLSEvents` | `TQuicConnection` | |
-| `IQuicCipherFactory` | `TQuicOpenSSLCipherFactory` | The code that created the connection. |
+| `IQuicCipherFactory` | `TQuicNativeCipherFactory`, `TQuicOpenSSLCipherFactory`, `TQuicGnuTLSCipherFactory` | The code that created the connection. |
 | `IQuicCongestionControl` | `TQuicNewReno` | The connection. |
 | `IQuicConnectionEvents` | `TQuicEndpointConnection`, or your own class | The code that created it. |
 
@@ -225,6 +226,9 @@ to it goes away. The code that creates an object must also free it.
   with the error INTERNAL_ERROR.
 - OpenSSL calls the package through C callbacks. An exception must not travel through the C code of OpenSSL.
   So each callback catches the exception and keeps it. When OpenSSL returns, the package raises it again.
+- The `fcl-tls` engine does not call the events of `FpQuic.Native` itself. It queues its handshake data and
+  secrets, and `FpQuic.Native` passes them on after the engine returns, so an exception of an event handler
+  reaches the caller of `Start` or `ProvideData`.
 - When an exception leaves the work of the worker thread, the endpoint closes all its connections at once
   (`TQuicConnection.Abort`). The waiting threads wake up and see the closed connection. The worker thread keeps running.
 - The endpoint raises `EQuicStreamError` in your thread when a stream cannot be read or written.
@@ -236,6 +240,8 @@ to it goes away. The code that creates an object must also free it.
 |---|---|
 | SHA-256 and SHA-384 HMAC (for HKDF) | `fcl-hash` |
 | Random bytes for connection IDs | `fcl-hash` (`fphashutils`) |
+| The native TLS handshake | `fcl-tls` |
+| The native ciphers | `fcl-hash` (`fpaesgcm`, `fpchacha20poly1305`, `fpaes`) |
 | Loading OpenSSL, the TLS handshake, the ciphers | `openssl` |
 | UDP sockets | `fcl-net` (`fpsockets`) |
 | Threads, locks and events | the RTL |

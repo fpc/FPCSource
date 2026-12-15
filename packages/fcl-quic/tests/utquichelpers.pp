@@ -1,6 +1,6 @@
 {
   This file is part of the Free Component Library.
-  Shared helpers for the fcl-quic tests: loading of the OpenSSL and GnuTLS backends and the cipher factory.
+  Shared helpers for the fcl-quic tests: loading of the OpenSSL, GnuTLS and native backends and the cipher factory.
   See the file COPYING.FPC, included in this distribution, for details about the copyright.
 }
 unit utquichelpers;
@@ -10,7 +10,7 @@ unit utquichelpers;
 interface
 
 uses
-  SysUtils, Classes, FpQuic.Crypto, FpQuic.TLS, FpQuic.OpenSSL, FpQuic.GnuTLS;
+  SysUtils, Classes, FpQuic.Crypto, FpQuic.TLS, FpQuic.OpenSSL, FpQuic.GnuTLS, FpQuic.Native;
 
 // Loads OpenSSL from $QUIC_OPENSSL_DIR (or the default search path) once and makes it the default backend;
 // raises when it fails.
@@ -24,6 +24,9 @@ function OpenSSLBackend: TQuicTLSBackend;
 
 // The GnuTLS backend, loaded.
 function GnuTLSBackend: TQuicTLSBackend;
+
+// The native backend.
+function NativeBackend: TQuicTLSBackend;
 
 // Cipher factory shared by all tests.
 function TestCipherFactory: IQuicCipherFactory;
@@ -93,6 +96,13 @@ function GnuTLSBackend: TQuicTLSBackend;
 begin
   NeedGnuTLS;
   Result:=QuicFindTLSBackend('GnuTLS');
+end;
+
+
+function NativeBackend: TQuicTLSBackend;
+
+begin
+  Result:=QuicFindTLSBackend('Native');
 end;
 
 

@@ -70,6 +70,7 @@ type
     // Smallest accepted RSA key of the server certificate in bits; 2048 by default.
     property MinRSABits: Integer read FMinRSABits write FMinRSABits;
     // Send a legacy session ID and a change_cipher_spec record (RFC 8446 appendix D.4); True by default.
+    // Ignored in QUIC mode.
     property CompatibilityMode: Boolean read FCompatibilityMode write FCompatibilityMode;
     // Send the server name in the server_name extension; True by default. The verifier gets it either way.
     property SendServerName: Boolean read FSendServerName write FSendServerName;
@@ -183,6 +184,8 @@ resourcestring
   SErrFinished = 'Server Finished verification failed';
   SErrFinishedLength = 'Finished message of %d bytes';
   SErrTicket = 'Malformed NewSessionTicket';
+  SErrMissingExtension = 'Missing extension %s';
+  SErrNoALPN = 'Server selected no application protocol';
 
 const
   HelloRetryRandom: array[0..TLSRandomSize-1] of Byte = (
@@ -402,6 +405,12 @@ begin
     W.EndVector(lList,2);
     W.EndVector(lExt,2);
     end;
+  if FQuic then
+    begin
+    BeginExtension(TLSExtQuicTransportParameters);
+    W.AddBytes(FQuicParams);
+    W.EndVector(lExt,2);
+    end;
   if Length(FCookie)>0 then
     begin
     BeginExtension(TLSExtCookie);
@@ -450,7 +459,7 @@ begin
   SetLength(FClientRandom,TLSRandomSize);
   GetRandom(PByte(FClientRandom),TLSRandomSize);
   FSessionID:=nil;
-  if FConfig.CompatibilityMode then
+  if FConfig.CompatibilityMode and not FQuic then
     begin
     SetLength(FSessionID,32);
     GetRandom(PByte(FSessionID),32);
@@ -467,7 +476,7 @@ const
   CCS: Byte = 1;
 
 begin
-  if not FConfig.CompatibilityMode or FCCSSent then
+  if not FConfig.CompatibilityMode or FQuic or FCCSSent then
     Exit;
   TLSWritePlainRecord(TLSContentChangeCipherSpec,@CCS,1,FOutput);
   FCCSSent:=True;
@@ -712,7 +721,7 @@ begin
   end;
   KeyLog('CLIENT_HANDSHAKE_TRAFFIC_SECRET',FClientHandshakeSecret);
   KeyLog('SERVER_HANDSHAKE_TRAFFIC_SECRET',FServerHandshakeSecret);
-  FReadCipher.SetSecret(FSuite,FServerHandshakeSecret);
+  SetReadSecret(FServerHandshakeSecret);
 end;
 
 
@@ -760,9 +769,18 @@ begin
           raise ETLSError.CreateAlertFmt(TLSAlertIllegalParameter,SErrALPN,[lProtocol]);
         FALPNProtocol:=lProtocol;
         end;
+      TLSExtQuicTransportParameters:
+        SetPeerQuicParams(lData.ReadBytes(lData.Remaining));
     else
       raise ETLSError.CreateAlertFmt(TLSAlertIllegalParameter,SErrForbiddenExtension,[lType,'EncryptedExtensions']);
     end;
+    end;
+  if FQuic then
+    begin
+    if not FHasPeerQuicParams then
+      raise ETLSError.CreateAlertFmt(TLSAlertMissingExtension,SErrMissingExtension,['quic_transport_parameters']);
+    if (Length(FConfig.ALPNProtocols)>0) and (FALPNProtocol='') then
+      raise ETLSError.CreateAlert(TLSAlertNoApplicationProtocol,SErrNoALPN);
     end;
   FTranscript.Update(aMessage);
   FStage:=tclWaitCertificate;
@@ -905,7 +923,7 @@ begin
     KeyLog('CLIENT_TRAFFIC_SECRET_0',lClientApp);
     KeyLog('SERVER_TRAFFIC_SECRET_0',lServerApp);
     SendCompatibilityCCS;
-    FWriteCipher.SetSecret(FSuite,FClientHandshakeSecret);
+    SetWriteSecret(FClientHandshakeSecret);
     if FCertificateRequested then
       begin
       W.Init;
@@ -924,8 +942,8 @@ begin
     lFinished:=HandshakeMessage(TLSHandshakeFinished,
       TTLS.FinishedVerifyData(FHash,FClientHandshakeSecret,FTranscript.Value));
     SendHandshakeData(lFinished);
-    FWriteCipher.SetSecret(FSuite,lClientApp);
-    FReadCipher.SetSecret(FSuite,lServerApp);
+    SetWriteSecret(lClientApp);
+    SetReadSecret(lServerApp);
   finally
     TLSWipe(lDerived);
     TLSWipe(lMaster);

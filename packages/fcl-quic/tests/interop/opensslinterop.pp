@@ -1,7 +1,7 @@
 {
   This file is part of the Free Component Library.
   Interoperability check against the QUIC stack of OpenSSL 3.5: its client against TQuicServer, TQuicClient against its server.
-  Usage: opensslinterop <libssl> <libcrypto> <certificate.pem> <key.pem>
+  Usage: opensslinterop <libssl> <libcrypto> <certificate.pem> <key.pem> [OpenSSL|GnuTLS|Native]
 }
 program opensslinterop;
 
@@ -9,7 +9,8 @@ program opensslinterop;
 
 uses
   {$ifdef unix}cthreads,{$endif}
-  SysUtils, Classes, ctypes, dynlibs, openssl, fpsockets, FpQuic.Buffers, FpQuic.OpenSSL, FpQuic.Endpoint;
+  SysUtils, Classes, ctypes, dynlibs, openssl, fpsockets, FpQuic.Buffers, FpQuic.TLS, FpQuic.OpenSSL, FpQuic.GnuTLS,
+  FpQuic.Native, FpQuic.Endpoint;
 
 type
   TMethodFunc = function: Pointer; cdecl;
@@ -293,11 +294,16 @@ var
 begin
   if (ParamCount<4) or not QuicInitOpenSSL(ParamStr(1),ParamStr(2)) then
     begin
-    WriteLn('Usage: opensslinterop <libssl> <libcrypto> <certificate.pem> <key.pem> (OpenSSL 3.5+)');
+    WriteLn('Usage: opensslinterop <libssl> <libcrypto> <certificate.pem> <key.pem> [OpenSSL|GnuTLS|Native] (OpenSSL 3.5+)');
     Halt(1);
     end;
   CertFile:=ParamStr(3);
   KeyFile:=ParamStr(4);
+  if ParamCount>=5 then
+    QuicSetDefaultTLSBackend(ParamStr(5))
+  else
+    QuicSetDefaultTLSBackend('OpenSSL');
+  WriteLn('Backend: ',QuicDefaultTLSBackend.Name);
   Pointer(OSSL_QUIC_client_method):=Need(SSLLibHandle,'OSSL_QUIC_client_method');
   Pointer(OSSL_QUIC_server_method):=Need(SSLLibHandle,'OSSL_QUIC_server_method');
   Pointer(SSL_new_listener):=Need(SSLLibHandle,'SSL_new_listener');

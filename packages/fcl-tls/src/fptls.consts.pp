@@ -52,6 +52,7 @@ const
   TLSExtPskKeyExchangeModes = 45;
   TLSExtSignatureAlgorithmsCert = 50;
   TLSExtKeyShare = 51;
+  TLSExtQuicTransportParameters = 57;
 
   // Protocol versions
   TLSVersionSSL30 = $0300;
