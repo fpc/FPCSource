@@ -8930,7 +8930,7 @@ unit aoptx86;
     function TX86AsmOptimizer.HandleSHRMerge(var p: tai; const PostPeephole: Boolean): Boolean;
       var
         hp1, hp2: tai;
-        IdentityMask, Shift: TCGInt;
+        IdentityMask, Shift, CountLimit: TCGInt;
         LimitSize: Topsize;
         DoNotMerge: Boolean;
       begin
@@ -9136,19 +9136,33 @@ unit aoptx86;
 
                   { Since we've established that the combined shift is within
                     limits, we can actually combine the adjacent SHR
-                    instructions even if they're different sizes }
+                    instructions even if they're different sizes; but only
+                    while the combined count stays below 32 (64 for a 64-bit
+                    operand): the CPU takes the count modulo that, so a larger
+                    one would shift less than the two instructions do. Once a
+                    merge is refused, no later SHR is merged past the one kept }
                   if not DoNotMerge and (taicpu(hp1).opcode = A_SHR) then
                     begin
-                      hp2 := tai(hp1.Previous);
-                      DebugMsg(SPeepholeOptimization + 'ShrShr2Shr 1', p);
-                      Inc(taicpu(p).oper[0]^.val, taicpu(hp1).oper[0]^.val);
-                      RemoveInstruction(hp1);
-                      hp1 := hp2;
+                      if taicpu(p).opsize = S_Q then
+                        CountLimit := 64
+                      else
+                        CountLimit := 32;
 
-                      { Though p has changed, only the constant has, and its
-                        effects can still be detected on the next iteration of
-                        the repeat..until loop }
-                      Include(OptsToCheck, aoc_ForceNewIteration);
+                      if taicpu(p).oper[0]^.val + taicpu(hp1).oper[0]^.val < CountLimit then
+                        begin
+                          hp2 := tai(hp1.Previous);
+                          DebugMsg(SPeepholeOptimization + 'ShrShr2Shr 1', p);
+                          Inc(taicpu(p).oper[0]^.val, taicpu(hp1).oper[0]^.val);
+                          RemoveInstruction(hp1);
+                          hp1 := hp2;
+
+                          { Though p has changed, only the constant has, and its
+                            effects can still be detected on the next iteration of
+                            the repeat..until loop }
+                          Include(OptsToCheck, aoc_ForceNewIteration);
+                        end
+                      else
+                        DoNotMerge := True;
                     end;
 
                   { Move onto the next instruction }
