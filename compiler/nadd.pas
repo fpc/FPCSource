@@ -441,7 +441,7 @@ const
 
           if noder.left.nodetype=ordconstn then
             begin
-              swapl:=true;
+              swapr:=true;
               cr:=tordconstnode(noder.left).value;
               valuer:=noder.right;
             end

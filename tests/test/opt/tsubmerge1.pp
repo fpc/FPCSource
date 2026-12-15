@@ -29,9 +29,50 @@ begin
   Result := True;
 end;
 
+{ two comparisons with constants, the constant of the second one stands first }
+
+function OrInside(x: LongInt): Boolean; noinline;
+begin
+  Result := (x > 5) or (10 > x);
+end;
+
+function OrOutside(x: LongWord): Boolean; noinline;
+begin
+  Result := (x > 10) or (5 > x);
+end;
+
+function AndInside(x: LongInt): Boolean; noinline;
+begin
+  Result := (x > 5) and (10 > x);
+end;
+
+function AndNone(x: LongInt): Boolean; noinline;
+begin
+  Result := (x >= 10) and (5 >= x);
+end;
+
+{ inlined with constants, both comparisons have constant operands }
+function ClampSum(a, b: QWord): QWord; inline;
+begin
+  if (a > High(Cardinal)) or (b > High(Cardinal)) then
+    Result := High(Int64)
+  else
+    Result := a + b;
+end;
+
 var
   d: Int64;
 begin
+  if not OrInside(7) then
+    Halt(7);
+  if OrOutside(7) or OrOutside(5) or OrOutside(10) or not OrOutside($FFFFFFFF) or not OrOutside(4) then
+    Halt(8);
+  if AndInside(5) or not AndInside(6) or not AndInside(9) or AndInside(10) then
+    Halt(9);
+  if AndNone(7) then
+    Halt(10);
+  if ClampSum(1, 2) <> 3 then
+    Halt(11);
   if not InRange(0, 1) then
     Halt(1);
   if not InRange(-1080, 1) then
