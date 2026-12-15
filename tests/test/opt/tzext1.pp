@@ -2,6 +2,10 @@
 { %OPT=-O3 }
 program tzext1;
 
+{ Explicitly disable range and overflow checking }
+{$R-}
+{$Q-}
+
 procedure dummy; noinline;
 begin
 end;
