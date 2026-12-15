@@ -253,7 +253,9 @@ type
       of the def can not be determined }
     df_has_generic_fields,
     {  never use the typename for this type, always expand full definition }
-    df_llvm_no_typename
+    df_llvm_no_typename,
+    { record is a union or contains one (variant part) }
+    df_union
   );
   tdefoptions=set of tdefoption;
 

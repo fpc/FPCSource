@@ -1582,7 +1582,7 @@ implementation
       begin
         { there could be multiple fields in case of a variant record }
         if (defowner.typ=recorddef) and
-           trecorddef(defowner).isunion then
+           (df_union in trecorddef(defowner).defoptions) then
           internalerror(2014090403);
         for i:=0 to SymList.count-1 do
           begin
@@ -1655,7 +1655,7 @@ implementation
         has_double_field := 0;
         offset := 0;
         if (defowner.typ=recorddef) and
-           trecorddef(defowner).isunion then
+           (df_union in trecorddef(defowner).defoptions) then
           exit;
         currentsymlist:=symlist;
         if currentsymlist = nil then
@@ -1700,7 +1700,7 @@ implementation
           non-composite field" in the context of certain ABIs requiring
           special treatment for such records }
         if (defowner.typ=recorddef) and
-           trecorddef(defowner).isunion then
+           (df_union in trecorddef(defowner).defoptions) then
           exit;
         { a record/object can contain other things than fields }
         currentsymlist:=symlist;
@@ -2083,7 +2083,7 @@ implementation
           non-composite field" in the context of certain ABIs requiring
           special treatment for such records }
         if defowner.typ=recorddef then
-          trecorddef(defowner).isunion:=true;
+          include(trecorddef(defowner).defoptions,df_union);
       end;
 
 

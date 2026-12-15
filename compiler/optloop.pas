@@ -807,7 +807,7 @@ unit optloop;
                         if is_record(TAbstractVarSym(CurrentSym).vardef) then
                           begin
                             { TODO: Support unions in a limited fashion later }
-                            if TRecordDef(TAbstractVarSym(CurrentSym).vardef).isunion then
+                            if df_union in TRecordDef(TAbstractVarSym(CurrentSym).vardef).defoptions then
                               Continue;
 
                             { Ignore records with only a single field, but

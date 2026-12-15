@@ -590,7 +590,7 @@ implementation
             { must set nextfield for unions and objects, as we cannot
               automatically detect the "next" field in that case }
             if ((def.typ=recorddef) and
-                trecorddef(def).isunion) or
+                (df_union in trecorddef(def).defoptions)) or
                is_object(def) then
               internalerror(2014091202);
             { if we are constructing this record as data gets emitted, add a field

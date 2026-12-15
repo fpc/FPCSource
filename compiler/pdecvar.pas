@@ -2270,7 +2270,7 @@ implementation
 
               UnionSymtable:=trecordsymtable.create('',current_settings.packrecords,current_settings.alignment.recordalignmin);
               UnionDef:=crecorddef.create('',unionsymtable);
-              uniondef.isunion:=true;
+              include(uniondef.defoptions,df_union);
 
               startvarrecsize:=UnionSymtable.datasize;
               { align the bitpacking to the next byte }

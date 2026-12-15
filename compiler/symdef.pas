@@ -407,7 +407,6 @@ interface
 {$endif DEBUG_NODE_XML}
        public
           variantrecdesc : pvariantrecdesc;
-          isunion       : boolean;
           constructor create(const n:string; p:TSymtable);virtual;
           constructor create_global_internal(const n: string; packrecords, recordalignmin: shortint); virtual;
           constructor create_internal(const n: string; packrecords, recordalignmin: shortint; where: tsymtable); virtual;
@@ -5661,7 +5660,6 @@ implementation
          { we can own the symtable only if nobody else owns a copy so far }
          if symtable.refcount=1 then
            symtable.defowner:=self;
-         isunion:=false;
          cloneddefderef.reset;
       end;
 
@@ -5689,7 +5687,6 @@ implementation
 
         symtable:=trecordsymtable.create(pname^,packrecords,recordalignmin);
         symtable.defowner:=self;
-        isunion:=false;
         inherited create(pname^,recorddef,true);
         where.insertdef(self);
         { if we specified a name, then we'll probably want to look up the
@@ -5804,7 +5801,6 @@ implementation
              { requires usefieldalignment to be set }
              symtable.defowner:=self;
            end;
-         isunion:=false;
       end;
 
 
@@ -5842,7 +5838,8 @@ implementation
     function trecorddef.getcopy : tstoreddef;
       begin
         result:=crecorddef.create(objrealname^,symtable.getcopy);
-        trecorddef(result).isunion:=isunion;
+        if df_union in defoptions then
+          include(trecorddef(result).defoptions,df_union);
         include(trecorddef(result).defoptions,df_copied_def);
         if assigned(tcinitcode) then
           trecorddef(result).tcinitcode:=tcinitcode.getcopy;
