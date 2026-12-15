@@ -448,7 +448,7 @@ unit cdynset;
               end;
           {$else ENDIAN_BIG}
             ap:=min(length(a),sizeof(PtrUint));
-            Move(pu,PByte(a)^,ap);
+            Move(pu,PByte(@a)^,ap);
           {$endif ENDIAN_BIG}
           end
         else
@@ -462,7 +462,7 @@ unit cdynset;
               end;
           {$else ENDIAN_BIG}
             ap:=min(length(a),SizeInt(dyn^.n div bitsizeof(byte)));
-            Move(dyn^.data[0],PByte(a)^,ap);
+            Move(dyn^.data[0],PByte(@a)^,ap);
           {$endif ENDIAN_BIG}
           end;
         if ap<=High(a) then

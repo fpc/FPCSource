@@ -473,7 +473,8 @@ unit optcse;
           as unavailable }
         if doshortbooleval(n) and is_boolean(taddnode(n).left.resultdef) then
           begin
-            maybeskipped.Clear;
+            { assigning Empty instead of calling Clear avoids an uninitialized variable warning }
+            maybeskipped:=TDynSet.Empty;
             firstleftend:=high(longint);
             recurseintobooleanchain(n.nodetype,n);
 
