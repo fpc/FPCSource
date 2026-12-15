@@ -1418,7 +1418,9 @@ var
   lStore: TTLSTrustStore;
 
 begin
+{$IFDEF FPC_HAS_FEATURE_THREADING}
   EnterCriticalSection(SystemStoreLock);
+{$ENDIF FPC_HAS_FEATURE_THREADING}
   try
     if SystemStore=nil then
       begin
@@ -1433,7 +1435,9 @@ begin
       end;
     Result:=SystemStore;
   finally
+{$IFDEF FPC_HAS_FEATURE_THREADING}
     LeaveCriticalSection(SystemStoreLock);
+{$ENDIF FPC_HAS_FEATURE_THREADING}
   end;
 end;
 
@@ -1681,8 +1685,12 @@ end;
 
 
 initialization
+{$IFDEF FPC_HAS_FEATURE_THREADING}
   InitCriticalSection(SystemStoreLock);
+{$ENDIF FPC_HAS_FEATURE_THREADING}
 finalization
   FreeAndNil(SystemStore);
+{$IFDEF FPC_HAS_FEATURE_THREADING}
   DoneCriticalSection(SystemStoreLock);
+{$ENDIF FPC_HAS_FEATURE_THREADING}
 end.
