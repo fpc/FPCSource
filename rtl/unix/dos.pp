@@ -375,10 +375,20 @@ end;
 
 Function DiskFree(Drive: Byte): int64;
 var
+{$if defined(linux) and not defined(cpu64)}
+  { 64 bit counters, statfs fails with EOVERFLOW for 2^32 or more blocks }
+  fs : tstatfs64;
+{$else}
   fs : tstatfs;
+{$endif}
 Begin
+{$if defined(linux) and not defined(cpu64)}
+  if ((Drive<4) and (not (fixdrivestr[Drive]=nil)) and (fpStatFS64(fixdrivestr[drive],@fs)<>-1)) or
+     ((not (drivestr[Drive]=nil)) and (fpStatFS64(drivestr[drive],@fs)<>-1)) then
+{$else}
   if ((Drive<4) and (not (fixdrivestr[Drive]=nil)) and (fpStatFS(fixdrivestr[drive],@fs)<>-1)) or
      ((not (drivestr[Drive]=nil)) and (fpStatFS(drivestr[drive],@fs)<>-1)) then
+{$endif}
    Diskfree:=int64(fs.bavail)*int64(fs.bsize)
   else
    Diskfree:=-1;
@@ -388,10 +398,20 @@ End;
 
 Function DiskSize(Drive: Byte): int64;
 var
+{$if defined(linux) and not defined(cpu64)}
+  { 64 bit counters, statfs fails with EOVERFLOW for 2^32 or more blocks }
+  fs : tstatfs64;
+{$else}
   fs : tstatfs;
+{$endif}
 Begin
+{$if defined(linux) and not defined(cpu64)}
+  if ((Drive<4) and (not (fixdrivestr[Drive]=nil)) and (fpStatFS64(fixdrivestr[drive],@fs)<>-1)) or
+     ((not (drivestr[Drive]=nil)) and (fpStatFS64(drivestr[drive],@fs)<>-1)) then
+{$else}
   if ((Drive<4) and (not (fixdrivestr[Drive]=nil)) and (fpStatFS(fixdrivestr[drive],@fs)<>-1)) or
      ((not (drivestr[Drive]=nil)) and (fpStatFS(drivestr[drive],@fs)<>-1)) then
+{$endif}
    DiskSize:=int64(fs.blocks)*int64(fs.bsize)
   else
    DiskSize:=-1;

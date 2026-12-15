@@ -17,6 +17,10 @@ function fpgettimeofday(tp: ptimeval;tzp:ptimezone):cint; external name 'FPC_SYS
 
 function  fpfStatFS (Fd: cint; Info:pstatfs):cint;
 function  fpStatFS  (Path:PAnsiChar; Info:pstatfs):cint;
+{$ifndef cpu64}
+function  fpfStatFS64 (Fd: cint; Info:pstatfs64):cint;
+function  fpStatFS64 (Path:PAnsiChar; Info:pstatfs64):cint;
+{$endif}
 function  fpfsync (fd : cint) : cint;
 Function  fpFlock   (fd,mode : cint)   : cint ;
 

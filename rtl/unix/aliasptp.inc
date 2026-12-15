@@ -75,6 +75,10 @@ type
 
     tstatfs  = UT.TStatFs;
     pstatfs  = UT.PStatFs;
+{$if defined(linux) and not defined(cpu64)}
+    tstatfs64 = UT.TStatFs64;
+    pstatfs64 = UT.PStatFs64;
+{$endif}
 
 CONST
     ARG_MAX       = UT.ARG_MAX;

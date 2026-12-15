@@ -234,6 +234,48 @@ Type
     flags   : cint;
     spare   : array [0..3] of cint; { For later use }
   end;
+
+  { struct statfs64 of the kernel and of the C library: the 64 bit counters are
+    needed for file systems with 2^32 or more blocks or files, the statfs
+    system call returns EOVERFLOW for them; used by fpStatFS64 and fpfStatFS64 }
+{$if defined(cpui386) or defined(cpum68k)}
+  { 64 bit integers are 4 byte aligned (2 on m68k), the structure has 84 bytes }
+  {$packrecords 4}
+{$endif}
+  TStatfs64 = record
+{$ifdef cpumips}
+    fstype,
+    bsize,
+    frsize,
+    __pad   : clong;
+    blocks,
+    bfree,
+    files,
+    ffree,
+    bavail  : cuint64;
+    fsid    : array[0..1] of cint;
+    namelen,
+    flags   : clong;
+    spare   : array[0..4] of clong;
+{$else cpumips}
+    fstype,
+    bsize   : clong;
+    blocks,
+    bfree,
+    bavail,
+    files,
+    ffree   : cuint64;
+    fsid    : array[0..1] of cint;
+    namelen,
+    frsize,
+    flags   : clong;
+    spare   : array[0..3] of clong;
+{$endif cpumips}
+  end;
+{$if defined(cpui386) or defined(cpum68k)}
+  {$packrecords c}
+{$endif}
+  PStatFS64 = ^TStatFS64;
   {$endif}
   PStatFS=^TStatFS;
 
