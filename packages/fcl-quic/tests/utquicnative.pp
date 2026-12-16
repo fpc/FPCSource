@@ -455,9 +455,11 @@ procedure TTestQuicNative.TestClientHello;
 
 var
   lHello: TTLSClientHello;
+  lBytes: TBytes;
 
 begin
-  lHello:=TLSParseClientHello(NativeClientHello);
+  lBytes:=NativeClientHello;
+  lHello:=TLSParseClientHello(lBytes);
   AssertEquals('One Initial chunk',1,Length(FClient.Pending));
   AssertTrue('ClientHello at Initial',FClient.Pending[0].Level=qelInitial);
   AssertEquals('No legacy session ID',0,Length(lHello.SessionID));
@@ -465,6 +467,11 @@ begin
   AssertEquals('Transport parameters',ClientParams,QuicBytesToHex(lHello.QuicParams));
   AssertTrue('ALPN sent',lHello.HasALPN);
   AssertEquals('Server name','localhost',lHello.ServerName);
+  AssertEquals('Two key shares',2,Length(lHello.KeyShares));
+  AssertEquals('X25519MLKEM768 share first',$11EC,lHello.KeyShares[0].Group);
+  AssertEquals('X25519MLKEM768 share size',1216,Length(lHello.KeyShares[0].Key));
+  AssertEquals('x25519 share second',$001D,lHello.KeyShares[1].Group);
+  AssertTrue('ClientHello longer than one datagram',Length(lBytes)>1200);
 end;
 
 

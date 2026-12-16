@@ -86,8 +86,8 @@ A failed handshake raises `ESocketError` from `Connect`, with the reason from
 
 `TTLSClientConnection` (`FpTls.Client`) is the client side of the engine. `Start` queues the
 ClientHello; like the server it takes received bytes with `Feed` and gives bytes to send with
-`ReadOutput`. It offers the same suites and groups as the server, an x25519 key share
-(HelloRetryRequest for the others), ALPN and SNI, and answers a certificate request with an empty
+`ReadOutput`. It offers the same suites and groups as the server, X25519MLKEM768 and x25519 key
+shares (HelloRetryRequest for the others), ALPN and SNI, and answers a certificate request with an empty
 Certificate message. The CertificateVerify signature is checked against the server certificate;
 whether the chain is trusted is decided by `TTLSClientConfig.Verifier`, a
 `TTLSCertificateVerifier` descendant.
@@ -120,7 +120,7 @@ loaded once. The system certificates are:
 
 `examples/tlsclient.pp` sends an HTTPS GET; with `--cafile`, `--cadir` or `--system` it verifies
 the certificate, `--proxy http://[user:pass@]host:port` tunnels through an HTTP proxy, and
-`--keyshare p256|p384` replaces the x25519 key share.
+`--keyshare mlkem|x25519|p256|p384` sends only that key share.
 
 The client completes verified handshakes with Google, Cloudflare, GitHub, GitLab, Wikipedia,
 Microsoft, Amazon, AWS, Apple, Bing, YouTube, Reddit, Mozilla, Python, Debian, Akamai, Fastly, BBC,
@@ -145,7 +145,7 @@ protocols. `FpQuic.Native` in `fcl-quic` is a QUIC TLS backend built on this mod
 |---|---|
 | Protocol | TLS 1.3 (RFC 8446), server and client |
 | Cipher suites | `TLS_CHACHA20_POLY1305_SHA256` (preferred), `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384` |
-| Key exchange | x25519, secp256r1, secp384r1; HelloRetryRequest when the client sends no usable key share |
+| Key exchange | X25519MLKEM768 (preferred), x25519, secp256r1, secp384r1; HelloRetryRequest when the client sends no usable key share |
 | Signatures | `ecdsa_secp256r1_sha256`, `ecdsa_secp384r1_sha384`, `rsa_pss_rsae_sha256/384/512` |
 | Extensions | SNI acknowledgement, ALPN, KeyUpdate (answered, sent after `KeyUpdateLimit` records, and on demand with `UpdateKeys`), QUIC transport parameters in QUIC mode |
 
@@ -168,8 +168,8 @@ All current browsers, curl, wget, Python, Node.js, Java 11 and later, `openssl s
   applied; certificates signed with SHA-1, Ed25519 or P-521 keys are not accepted.
 - No client certificate verification on the server (`VerifyPeerCert` in server mode), no PFX/PKCS#12 data; no DES or 3DES encrypted private keys.
 - No session resumption, session tickets or 0-RTT.
-- No P-521 key exchange; no post-quantum hybrid groups (clients fall
-  back to x25519).
+- No P-521 key exchange; of the post-quantum groups only X25519MLKEM768 (no SecP256r1MLKEM768, SecP384r1MLKEM1024
+  or pure ML-KEM).
 - The random source is the OS (getrandom, BCryptGenRandom, arc4random). Without one, handshakes fail.
 
 ## Units
@@ -180,7 +180,7 @@ All current browsers, curl, wget, Python, Node.js, Java 11 and later, `openssl s
 | `FpTls.Server` | `TTLSServerConnection`: the server handshake, no sockets |
 | `FpTls.Client` | `TTLSClientConnection`: the client handshake, no sockets; `TTLSCertificateVerifier` |
 | `FpTls.Connection` | `TTLSConnection`: records, alerts, KeyUpdate and application data of both sides; QUIC mode |
-| `FpTls.KeyExchange` | x25519, secp256r1 and secp384r1 key shares |
+| `FpTls.KeyExchange` | x25519, secp256r1, secp384r1 and X25519MLKEM768 key shares |
 | `FpTls.Signatures` | certificate public keys and signature verification |
 | `FpTls.X509Verify` | `TTLSCertificate`, `TTLSTrustStore`, `TTLSX509Verifier`: certificate parsing and path validation |
 | `FpTls.Credentials` | `TTLSKeyCredentials`: certificate chain and private key |

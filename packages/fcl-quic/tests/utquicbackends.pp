@@ -11,7 +11,7 @@ interface
 
 uses
   SysUtils, Classes, fpcunit, testregistry, FpQuic.Consts, FpQuic.Buffers, FpQuic.Crypto, FpQuic.TLS,
-  FpQuic.Connection, FpQuic.Endpoint, utquichelpers, utquicnetwork;
+  FpQuic.Connection, FpQuic.Endpoint, FpQuic.Native, FpTls.Types, utquichelpers, utquicnetwork;
 
 type
   // Backend whose library never loads.
@@ -36,6 +36,8 @@ type
     procedure Echo(aClientBackend, aServerBackend: TQuicTLSBackend; aSize: Integer);
     procedure NetworkExchange(aClientBackend, aServerBackend: TQuicTLSBackend);
     procedure RegistryChecks(aOpenSSL, aGnuTLS: TQuicTLSBackend);
+    // Native client handshake with X25519MLKEM768; returns the number of Initial datagrams in its first flight.
+    function HybridHandshake(aServerBackend: TQuicTLSBackend): Integer;
   protected
     procedure TearDown; override;
   published
@@ -58,6 +60,8 @@ type
     procedure TestNativeClientEndpoint;
     procedure TestNativeServerEndpoint;
     procedure TestNativeLargeTransfer;
+    procedure TestNativeHybridInitial;
+    procedure TestNativeHybridOpenSSLServer;
   end;
 
 implementation
@@ -503,6 +507,54 @@ procedure TTestQuicBackends.TestNativeLargeTransfer;
 
 begin
   Echo(NativeBackend,NativeBackend,1024*1024);
+end;
+
+
+function TTestQuicBackends.HybridHandshake(aServerBackend: TQuicTLSBackend): Integer;
+
+var
+  lRound, lIndex: Integer;
+
+begin
+  FNet:=TTestNetwork.Create;
+  FNet.ClientBackend:=NativeBackend;
+  FNet.ServerBackend:=aServerBackend;
+  FNet.ClientTLS:=ClientTLS;
+  FNet.ServerTLS:=ServerTLS;
+  FNet.Start;
+  FNet.Client.Collect(FNet.Now);
+  Result:=0;
+  for lIndex:=0 to Length(FNet.Client.Outbox)-1 do
+    if (FNet.Client.Outbox[lIndex][0] and $F0)=$C0 then
+      Inc(Result);
+  lRound:=0;
+  while ((FNet.Server.Connection=nil)
+         or not (FNet.Client.Connection.HandshakeConfirmed and FNet.Server.Connection.HandshakeComplete))
+        and (lRound<100) do
+    begin
+    if not FNet.Step then
+      FNet.FireTimer;
+    Inc(lRound);
+    end;
+  AssertTrue('Handshake confirmed',FNet.Client.Connection.HandshakeConfirmed);
+  AssertTrue('Client group X25519MLKEM768',
+    (FNet.Client.TLSObject as TQuicNativeTLS).Connection.Group=tgX25519MLKEM768);
+end;
+
+
+procedure TTestQuicBackends.TestNativeHybridInitial;
+
+begin
+  AssertEquals('ClientHello in two Initial datagrams',2,HybridHandshake(NativeBackend));
+  AssertTrue('Server group X25519MLKEM768',
+    (FNet.Server.TLSObject as TQuicNativeTLS).Connection.Group=tgX25519MLKEM768);
+end;
+
+
+procedure TTestQuicBackends.TestNativeHybridOpenSSLServer;
+
+begin
+  AssertEquals('ClientHello in two Initial datagrams to OpenSSL',2,HybridHandshake(OpenSSLBackend));
 end;
 
 

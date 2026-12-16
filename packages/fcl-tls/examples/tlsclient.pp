@@ -1,6 +1,7 @@
 { Free Component Library: HTTPS GET on the TLS client engine; parameters to standard error, response to standard
   output. Verification against a PEM bundle (--cafile), a directory (--cadir) or the system store (--system), else
-  none; --proxy http://[user:pass@]host:port tunnels through an HTTP proxy; --keyshare p256|p384 replaces x25519.
+  none; --proxy http://[user:pass@]host:port tunnels through an HTTP proxy; --keyshare
+  mlkem|x25519|p256|p384 sends only that key share instead of X25519MLKEM768 and x25519.
   Environment: SSLKEYLOGFILE. Usage: tlsclient [options] <host> [port] [path] [alpn,...] }
 program tlsclient;
 
@@ -162,7 +163,7 @@ begin
     end;
   if ParamCount<lFirst then
     begin
-    WriteLn(StdErr,'Usage: tlsclient [--cafile <file> | --cadir <dir> | --system] [--proxy <url>] [--keyshare p256|p384]',
+    WriteLn(StdErr,'Usage: tlsclient [--cafile <file> | --cadir <dir> | --system] [--proxy <url>] [--keyshare mlkem|x25519|p256|p384]',
       ' <host> [port] [path] [alpn,...]');
     Halt(2);
     end;
@@ -174,7 +175,11 @@ begin
   lLogger:=nil;
   lVerifier:=nil;
   lConfig:=TTLSClientConfig.Create;
-  if lKeyShare='p256' then
+  if lKeyShare='mlkem' then
+    lConfig.KeyShareGroups:=[tgX25519MLKEM768]
+  else if lKeyShare='x25519' then
+    lConfig.KeyShareGroups:=[tgX25519]
+  else if lKeyShare='p256' then
     lConfig.KeyShareGroups:=[tgSecp256r1]
   else if lKeyShare='p384' then
     lConfig.KeyShareGroups:=[tgSecp384r1];

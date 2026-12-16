@@ -224,7 +224,7 @@ end.
 AES-GCM, ChaCha20-Poly1305 and AES code of `fcl-hash`. No external library is loaded.
 
 - Cipher suites: `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384` and `TLS_CHACHA20_POLY1305_SHA256`.
-- Key exchange: x25519, P-256 and P-384. Server certificates: ECDSA P-256 and P-384, and RSA.
+- Key exchange: X25519MLKEM768, x25519, P-256 and P-384. Server certificates: ECDSA P-256 and P-384, and RSA.
 - Server: the certificate chain and key of `CertificateFile`/`PrivateKeyFile` or `CertificateData`/`PrivateKeyData`,
   in PEM format. A key protected by a password cannot be used: `TQuicTLSConfig` has no password.
 - Client: with `VerifyPeer`, the server certificate is checked against `CAFile` and the certificates in `CAPath`.

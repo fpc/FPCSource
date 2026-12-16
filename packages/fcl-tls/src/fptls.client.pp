@@ -250,8 +250,8 @@ constructor TTLSClientConfig.Create;
 begin
   inherited Create;
   FCipherSuites:=[tcsChaCha20Poly1305SHA256,tcsAES128GCMSHA256,tcsAES256GCMSHA384];
-  FGroups:=[tgX25519,tgSecp256r1,tgSecp384r1];
-  FKeyShareGroups:=[tgX25519];
+  FGroups:=[tgX25519MLKEM768,tgX25519,tgSecp256r1,tgSecp384r1];
+  FKeyShareGroups:=[tgX25519MLKEM768,tgX25519];
   FSignatureSchemes:=[TLSSigEcdsaSecp256r1Sha256,TLSSigEcdsaSecp384r1Sha384,TLSSigRsaPssRsaeSha256,
     TLSSigRsaPssRsaeSha384,TLSSigRsaPssRsaeSha512,TLSSigRsaPkcs1Sha256,TLSSigRsaPkcs1Sha384,TLSSigRsaPkcs1Sha512];
   FVerifyPeer:=True;

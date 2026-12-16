@@ -68,6 +68,7 @@ const
   TLSGroupSecp256r1 = $0017;
   TLSGroupSecp384r1 = $0018;
   TLSGroupX25519 = $001D;
+  TLSGroupX25519MLKEM768 = $11EC;
 
   // Signature scheme code points
   TLSSigEcdsaSecp256r1Sha256 = $0403;

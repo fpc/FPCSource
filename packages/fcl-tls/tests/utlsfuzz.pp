@@ -485,7 +485,8 @@ function TTLSFuzzer.NewClient: TTestTLSClient;
 const
   Suites: array[0..2] of Word = (TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384, TLS_CHACHA20_POLY1305_SHA256);
   GroupSecp521r1 = $0019;
-  ClientGroups: array[0..3] of Word = (TLSGroupX25519, TLSGroupSecp256r1, TLSGroupSecp384r1, GroupSecp521r1);
+  ClientGroups: array[0..4] of Word = (TLSGroupX25519, TLSGroupSecp256r1, TLSGroupSecp384r1, TLSGroupX25519MLKEM768,
+    GroupSecp521r1);
 
 var
   I: Integer;
@@ -504,7 +505,7 @@ begin
     if Rand(3)>0 then
       begin
       Insert(ClientGroups[I],Result.Groups,Length(Result.Groups));
-      if (I<3) and (Rand(2)=0) then
+      if (I<4) and (Rand(2)=0) then
         Insert(ClientGroups[I],Result.KeyShareGroups,Length(Result.KeyShareGroups));
       end;
   if Length(Result.Groups)=0 then
@@ -817,7 +818,7 @@ function TTLSFuzzer.NewClientConfig(aRetry: Boolean): TTLSClientConfig;
 
 const
   Suites: array[0..2] of TTLSCipherSuite = (tcsAES128GCMSHA256, tcsAES256GCMSHA384, tcsChaCha20Poly1305SHA256);
-  Groups: array[0..2] of TTLSGroup = (tgX25519, tgSecp256r1, tgSecp384r1);
+  Groups: array[0..3] of TTLSGroup = (tgX25519, tgSecp256r1, tgSecp384r1, tgX25519MLKEM768);
 
 var
   lSuites: TTLSCipherSuites;
@@ -835,7 +836,7 @@ begin
   Result.CipherSuites:=lSuites;
   if aRetry then
     begin
-    Result.Groups:=[tgX25519,tgSecp256r1,tgSecp384r1];
+    Result.Groups:=[tgX25519,tgSecp256r1,tgSecp384r1,tgX25519MLKEM768];
     Result.KeyShareGroups:=[tgX25519];
     end
   else
@@ -845,7 +846,7 @@ begin
       if Rand(3)>0 then
         Insert(Groups[I],lGroups,Length(lGroups));
     if Length(lGroups)=0 then
-      lGroups:=[Groups[Rand(3)]];
+      lGroups:=[Groups[Rand(Length(Groups))]];
     Result.Groups:=lGroups;
     Result.KeyShareGroups:=[lGroups[Rand(Length(lGroups))]];
     end;
@@ -969,10 +970,12 @@ begin
     FPeerConfig.Credentials:=FRSACredentials
   else
     FPeerConfig.Credentials:=FECCredentials;
-  if aScenario=fsServerRetry then
+  if (aScenario=fsServerRetry) and (Rand(2)=0) then
+    FPeerConfig.Groups:=[tgX25519MLKEM768]
+  else if aScenario=fsServerRetry then
     FPeerConfig.Groups:=[tgSecp256r1,tgSecp384r1]
   else
-    FPeerConfig.Groups:=[tgX25519,tgSecp256r1,tgSecp384r1];
+    FPeerConfig.Groups:=[tgX25519MLKEM768,tgX25519,tgSecp256r1,tgSecp384r1];
   lConfig:=NewClientConfig(aScenario=fsServerRetry);
   lServer:=TTLSServerConnection.Create(FPeerConfig);
   lServer.OnKeyLog:=@DoServerKeyLog;

@@ -11,7 +11,7 @@ unit utlstestclient;
 interface
 
 uses
-  SysUtils, fphashutils, fptlskdf, fpx25519, fpecc, fpecc384, fpecdsa, fprsa, FpTls.Consts, FpTls.Types,
+  SysUtils, fphashutils, fptlskdf, fpx25519, fpecc, fpecc384, fpecdsa, fprsa, fpmlkem, FpTls.Consts, FpTls.Types,
   FpTls.Buffers, FpTls.RecordLayer, FpTls.Server;
 
 type
@@ -72,6 +72,8 @@ type
     FEccPrivate: TEccPrivateKey;
     FEccPublic: TEccPublicKey;
     FEcc384Private: TEcc384PrivateKey;
+    FHybridX25519Private: TX25519Key;
+    FMLKemDecapsKey: TBytes;
     FClientHandshakeSecret: TBytes;
     FServerHandshakeSecret: TBytes;
     FHandshakeSecret: TBytes;
@@ -444,6 +446,7 @@ function TTestTLSClient.KeyShare(aGroup: Word): TBytes;
 var
   lPublic: TX25519Key;
   lEcc384Public: TEcc384PublicKey;
+  lEncapsKey: TBytes;
 
 begin
   if aGroup=TLSGroupX25519 then
@@ -465,6 +468,13 @@ begin
       raise Exception.Create('Test key generation failed');
     SetLength(Result,97);
     Ecc384ExportX963(lEcc384Public,PByte(Result),97);
+    end
+  else if aGroup=TLSGroupX25519MLKEM768 then
+    begin
+    TMLKem768.GenerateKeyPair(lEncapsKey,FMLKemDecapsKey);
+    SecureRandomBytes(@FHybridX25519Private[0],X25519KeySize);
+    TX25519.PublicKey(FHybridX25519Private,lPublic);
+    Result:=Concat(lEncapsKey,TX25519.KeyToBytes(lPublic));
     end
   else
     begin
@@ -726,6 +736,7 @@ var
   lEccSecret: TEccSecretKey;
   lEcc384Peer: TEcc384PublicKey;
   lEcc384Secret: TEcc384SecretKey;
+  lMLKemSecret: TMLKemSharedSecret;
 
 begin
   R.Init(PByte(aMessage)+4,Length(aMessage)-4);
@@ -778,6 +789,15 @@ begin
     TX25519.KeyFromBytes(lShare,lPeer);
     TX25519.SharedSecret(FX25519Private,lPeer,lSecret);
     lShared:=TX25519.KeyToBytes(lSecret);
+    end
+  else if FSelectedGroup=TLSGroupX25519MLKEM768 then
+    begin
+    TMLKem768.Decapsulate(FMLKemDecapsKey,Copy(lShare,0,MLKem768CiphertextSize),lMLKemSecret);
+    TX25519.KeyFromBytes(Copy(lShare,MLKem768CiphertextSize,X25519KeySize),lPeer);
+    TX25519.SharedSecret(FHybridX25519Private,lPeer,lSecret);
+    SetLength(lShared,MLKemSharedSecretSize);
+    Move(lMLKemSecret[0],lShared[0],MLKemSharedSecretSize);
+    lShared:=Concat(lShared,TX25519.KeyToBytes(lSecret));
     end
   else if FSelectedGroup=TLSGroupSecp384r1 then
     begin

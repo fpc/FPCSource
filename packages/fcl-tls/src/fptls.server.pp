@@ -417,7 +417,7 @@ constructor TTLSServerConfig.Create;
 begin
   inherited Create;
   FCipherSuites:=[tcsChaCha20Poly1305SHA256,tcsAES128GCMSHA256,tcsAES256GCMSHA384];
-  FGroups:=[tgX25519,tgSecp256r1,tgSecp384r1];
+  FGroups:=[tgX25519MLKEM768,tgX25519,tgSecp256r1,tgSecp384r1];
 end;
 
 
@@ -843,9 +843,7 @@ begin
   lServerApp:=nil;
   lKeyExchange:=Default(TTLSKeyExchange);
   try
-    lServerShare:=lKeyExchange.Generate(FGroup,@GetRandom);
-    lShared:=lKeyExchange.SharedSecret(aClientShare);
-    lKeyExchange.Clear;
+    lServerShare:=lKeyExchange.Respond(FGroup,aClientShare,@GetRandom,lShared);
     W.Init;
     AddMessage(W,BuildServerHello(lRandom,False,lServerShare));
     SendHandshakeData(W.Data);

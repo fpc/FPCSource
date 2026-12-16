@@ -69,6 +69,9 @@ type
     procedure TestEachKeyShareGroup;
     procedure TestHelloRetryP256;
     procedure TestHelloRetryP384;
+    procedure TestHybridPreferred;
+    procedure TestHelloRetryHybrid;
+    procedure TestServerWithoutHybrid;
     procedure TestHelloRetryWithoutCompatibilityMode;
     procedure TestCompatibilityModeOff;
     procedure TestALPN;
@@ -95,6 +98,8 @@ type
     procedure TestServerHelloUnsolicitedExtension;
     procedure TestServerHelloBadVersion;
     procedure TestServerHelloBadKeyShare;
+    procedure TestServerHelloHybridShareSize;
+    procedure TestServerHelloHybridZeroX25519;
     procedure TestSecondHelloRetry;
     procedure TestHelloRetryForSharedGroup;
     procedure TestPlainHandshakeAfterKeys;
@@ -335,7 +340,7 @@ procedure TTestTLSClientConnection.TestHandshakeP256;
 begin
   Connect;
   AssertTrue('ChaCha20-Poly1305 preferred',FClient.CipherSuite=tcsChaCha20Poly1305SHA256);
-  AssertTrue('x25519',FClient.Group=tgX25519);
+  AssertTrue('X25519MLKEM768 by default',FClient.Group=tgX25519MLKEM768);
   AssertEquals('ecdsa_secp256r1_sha256',TLSSigEcdsaSecp256r1Sha256,FClient.SignatureScheme);
   AssertFalse('No HelloRetryRequest',FClient.HelloRetry);
   AssertEquals('One certificate',1,Length(FClient.PeerCertificates));
@@ -416,6 +421,41 @@ begin
   AssertTrue('HelloRetryRequest',FClient.HelloRetry);
   AssertTrue('secp384r1',FClient.Group=tgSecp384r1);
   AssertTrue('AES-256-GCM',FClient.CipherSuite=tcsAES256GCMSHA384);
+  CheckData;
+end;
+
+
+procedure TTestTLSClientConnection.TestHybridPreferred;
+
+begin
+  FClientConfig.KeyShareGroups:=[tgX25519,tgX25519MLKEM768];
+  Connect;
+  AssertTrue('Server selects X25519MLKEM768 from two shares',FClient.Group=tgX25519MLKEM768);
+  AssertTrue('Server group X25519MLKEM768',FServer.Group=tgX25519MLKEM768);
+  AssertFalse('No HelloRetryRequest with both shares',FClient.HelloRetry);
+  CheckData;
+end;
+
+
+procedure TTestTLSClientConnection.TestHelloRetryHybrid;
+
+begin
+  FClientConfig.KeyShareGroups:=[tgSecp256r1];
+  FServerConfig.Groups:=[tgX25519MLKEM768];
+  Connect;
+  AssertTrue('HelloRetryRequest for X25519MLKEM768',FClient.HelloRetry);
+  AssertTrue('X25519MLKEM768 after the retry',FClient.Group=tgX25519MLKEM768);
+  CheckData;
+end;
+
+
+procedure TTestTLSClientConnection.TestServerWithoutHybrid;
+
+begin
+  FServerConfig.Groups:=[tgX25519,tgSecp256r1,tgSecp384r1];
+  Connect;
+  AssertTrue('x25519 share used by a server without X25519MLKEM768',FClient.Group=tgX25519);
+  AssertFalse('No HelloRetryRequest without X25519MLKEM768',FClient.HelloRetry);
   CheckData;
 end;
 
@@ -836,6 +876,39 @@ begin
   FeedServerHello(BuildServerHello(TLS_AES_128_GCM_SHA256,True,ClientSessionID(FClient.TakeOutput),
     TLSGroupX25519,lShare));
   ExpectClientAlert(TLSAlertIllegalParameter,'All-zero x25519 share');
+end;
+
+
+procedure TTestTLSClientConnection.TestServerHelloHybridShareSize;
+
+var
+  lShare: TBytes;
+
+begin
+  CreatePair;
+  FClient.Start;
+  lShare:=nil;
+  SetLength(lShare,1119);
+  FeedServerHello(BuildServerHello(TLS_AES_128_GCM_SHA256,True,ClientSessionID(FClient.TakeOutput),
+    TLSGroupX25519MLKEM768,lShare));
+  ExpectClientAlert(TLSAlertIllegalParameter,'X25519MLKEM768 server share of 1119 bytes');
+end;
+
+
+procedure TTestTLSClientConnection.TestServerHelloHybridZeroX25519;
+
+var
+  lShare: TBytes;
+
+begin
+  CreatePair;
+  FClient.Start;
+  lShare:=nil;
+  SetLength(lShare,1120);
+  FillChar(lShare[0],1088,$5A);
+  FeedServerHello(BuildServerHello(TLS_AES_128_GCM_SHA256,True,ClientSessionID(FClient.TakeOutput),
+    TLSGroupX25519MLKEM768,lShare));
+  ExpectClientAlert(TLSAlertIllegalParameter,'X25519MLKEM768 server share with an all-zero x25519 part');
 end;
 
 
