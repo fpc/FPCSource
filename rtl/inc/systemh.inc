@@ -904,6 +904,9 @@ Var
   { Stack checking }
   StackBottom : Pointer;
   StackLength : SizeUInt;
+  { The bound of a stack walk on this thread in a library: set by a thread
+    manager that can tell the thread's stack, nil when not known }
+  StackWalkTop : Pointer;
 
 Var
   WriteErrorsToStdErr : Boolean = True;

@@ -209,6 +209,8 @@ Type
 
     function pthread_mutexattr_settype (__attr: Ppthread_mutexattr_t; Kind:Integer): Integer; cdecl;external;
     function pthread_setname_np(thread: pthread_t; name: PAnsiChar):cint;cdecl;external;
+    function pthread_getattr_np(__th:pthread_t; __attr:ppthread_attr_t):cint;cdecl;external;
+    function pthread_attr_getstack(__attr:ppthread_attr_t; __stackaddr:ppointer; __stacksize:psize_t):cint;cdecl;external;
 
 {$else}
 Var
@@ -293,6 +295,8 @@ Var
     pthread_mutexattr_settype : function(__attr: Ppthread_mutexattr_t; Kind:Integer): Integer; cdecl;
     pthread_setname_np : function(thread: pthread_t; name: PAnsiChar):cint;cdecl;
     pthread_timedjoin_np : function(__th:pthread_t; __thread_return:ppointer; __abstime:ptimespec):cint;cdecl;
+    pthread_getattr_np : function(__th:pthread_t; __attr:ppthread_attr_t):cint;cdecl;
+    pthread_attr_getstack : function(__attr:ppthread_attr_t; __stackaddr:ppointer; __stacksize:psize_t):cint;cdecl;
 
 
 Var

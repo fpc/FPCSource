@@ -929,9 +929,16 @@ End;
 {$ifndef FPC_SYSTEM_HAS_STACKTOP}
 function StackTop: pointer;
 begin
-  { No upper stack bound in a library }
+  { In a library, StackBottom and StackLength do not describe the calling
+    thread's stack: the walk's bound is the one the thread manager found for
+    it, or there is none }
   if IsLibrary then
-    result:=pointer(ptruint(high(ptruint)))
+    begin
+      if assigned(StackWalkTop) then
+        result:=StackWalkTop
+      else
+        result:=pointer(ptruint(high(ptruint)));
+    end
   { Avoid wrap to zero on 32-bit }
   else if ptruint(StackBottom) > high(ptruint) - StackLength then
     result:=pointer(ptruint(high(ptruint)))
