@@ -110,6 +110,8 @@ Type
     Procedure TestFindRouteWildCard3Named;
     Procedure TestFindRouteParam;
     Procedure TestFindRouteParam2;
+    Procedure TestFindRouteParamEmptyNoMatch;
+    Procedure TestFindRouteParamBeforeStatic;
     Procedure TestFindRouteWildcardParam;
     Procedure TestFindRouteWildcardParamNoMatch;
     Procedure TestSetServiceClass;
@@ -692,6 +694,42 @@ begin
   AssertEquals('route params',2,RouteParams.Count);
   AssertEquals('Param 1 correctly registered','path2',RouteParams.Values['start']);
   AssertEquals('Param 2 correctly registered','c',RouteParams.Values['end']);
+end;
+
+procedure TTestHTTPRoute.TestFindRouteParamEmptyNoMatch;
+
+Var
+  F : THTTPRoute;
+  MM : Boolean;
+
+begin
+  HTTPRouter.RegisterRoute('/rooms/:roomId',rmAll,@MyRouteCallBack,False);
+  HTTPRouter.RegisterRoute('/a/:id/b',rmAll,@MyRouteCallBack,False);
+  F:=HTTPRouter.FindHTTPRoute('/rooms',rmGet,RouteParams,MM);
+  AssertNull('Trailing param does not match a missing segment',F);
+  F:=HTTPRouter.FindHTTPRoute('/rooms/',rmGet,RouteParams,MM);
+  AssertNull('Trailing param does not match an empty segment',F);
+  F:=HTTPRouter.FindHTTPRoute('/a//b',rmGet,RouteParams,MM);
+  AssertNull('Inner param does not match an empty segment',F);
+end;
+
+procedure TTestHTTPRoute.TestFindRouteParamBeforeStatic;
+
+Var
+  F,RP,RS : THTTPRoute;
+  MM : Boolean;
+
+begin
+  RP:=HTTPRouter.RegisterRoute('/rooms/:roomId',rmGet,@MyRouteCallBack,False);
+  RS:=HTTPRouter.RegisterRoute('/rooms',rmGet,@MyRouteCallBack,False);
+  F:=HTTPRouter.FindHTTPRoute('/rooms',rmGet,RouteParams,MM);
+  AssertSame('Static route found for /rooms',RS,F);
+  AssertEquals('No route params for /rooms',0,RouteParams.Count);
+  F:=HTTPRouter.FindHTTPRoute('/rooms/',rmGet,RouteParams,MM);
+  AssertSame('Static route found for /rooms/',RS,F);
+  F:=HTTPRouter.FindHTTPRoute('/rooms/12',rmGet,RouteParams,MM);
+  AssertSame('Param route found for /rooms/12',RP,F);
+  AssertEquals('Param value','12',RouteParams.Values['roomId']);
 end;
 
 procedure TTestHTTPRoute.TestFindRouteWildcardParam;

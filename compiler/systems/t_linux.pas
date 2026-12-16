@@ -508,6 +508,13 @@ begin
   else
     LdProgram:='ld';
 
+  { where the internal ELF writer puts read-only data in .data.rel.ro, ask for
+    PT_GNU_RELRO whatever the linker's own default, so that data becomes
+    read-only again once relocated; a -z norelro of the user's comes later and
+    wins }
+  if target_info.system in systems_internal_elf_data_rel_ro then
+    platformopt:=platformopt+' -z relro';
+
   with Info do
    begin
      ExeCmd[1]:=LdProgram+target_opt+emulation_opt+platformopt+' $OPT $DYNLINK $STATIC $GCSECTIONS $STRIP $MAP $LTO $RPATH -L. -o $EXE';

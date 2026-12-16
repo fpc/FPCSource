@@ -46,6 +46,7 @@ type
     procedure   EmptyPage;
     procedure   TableOfContents(D: TPDFDocument; APage: integer);
     procedure   SimpleText(D: TPDFDocument; APage: integer);
+    procedure   SimpleAcroForm(D: TPDFDocument; APage: integer);
     procedure   SimpleLinesRaw(D: TPDFDocument; APage: integer);
     procedure   SimpleLines(D: TPDFDocument; APage: integer);
     procedure   SimpleImage(D: TPDFDocument; APage: integer);
@@ -67,7 +68,7 @@ var
   Application: TPDFTestApp;
 
 const
-  cPageCount: integer = 9;
+  cPageCount: integer = 10;
 
 function TPDFTestApp.SetUpDocument: TPDFDocument;
 var
@@ -154,9 +155,9 @@ end;
 
 procedure TPDFTestApp.TableOfContents(D: TPDFDocument; APage: integer);
 const
-  pagesarr: array [1..8] of String = ('Sample Text', 'Basic Shapes', 'Advanced Drawing',
+  pagesarr: array [1..9] of String = ('Sample Text', 'Basic Shapes', 'Advanced Drawing',
     'Sample Line Drawing (DrawLineStyle)', 'Sample Line Drawing (DrawLine)', 'Sample Image Support',
-    'Matrix transform', 'Landscape Page');
+    'Matrix transform', 'Landscape Page', 'Basic AcroForm');
 var
   P : TPDFPage;
   FtTitle, FtText, i: integer;
@@ -283,6 +284,257 @@ begin
   { lets make a hyperlink more prominent }
   TextInABox(P, 100, 255, 12, clMagenta, FontNameText1, FontFamilyNameText1, 'http://www.freepascal.org');
   P.AddExternalLink(99, 255, 49, 5, 'http://www.freepascal.org', false);
+end;
+
+procedure TPDFTestApp.SimpleAcroForm(D: TPDFDocument; APage: integer);
+const
+  FontNameTitle = 'Helvetica';
+  FontNameBold = 'Helvetica-Bold';
+  FontNameMono = 'Courier';
+  FontNameSerif = 'Times-Roman';
+  FontNameSymbol = 'Symbol';
+  BorderNames: array[TPDFAcroBorderStyle] of string = ('Solid', 'Dashed', 'Beveled', 'Inset', 'Underline');
+var
+  P : TPDFPage;
+  FtTitle, FtBold, FtMono, FtSerif, FtSymbol: integer;
+  SL: TStringList;
+  an: TPDFAnnot;
+  Y: TPDFFloat;
+  i: integer;
+  bs: TPDFAcroBorderStyle;
+
+  procedure Divider(const AY: TPDFFloat);
+  begin
+    P.SetColor(clLtGray, True);
+    P.DrawLine(15, AY, 195, AY, 0.3);
+  end;
+
+begin
+  P := D.Pages[APage];
+
+  // create the fonts to be used (only standard fonts are supported in form fields)
+  FtTitle := D.AddFont(FontNameTitle);
+  FtBold := D.AddFont(FontNameBold);
+  FtMono := D.AddFont(FontNameMono);
+  FtSerif := D.AddFont(FontNameSerif);
+  FtSymbol := D.AddFont(FontNameSymbol);
+
+  { Page title }
+  P.SetFont(FtTitle, 23);
+  P.SetColor(clBlack, false);
+  P.WriteText(75, 20, 'Basic AcroForm');
+
+  { An annotation is created empty, its Field is set up and then it is drawn. The
+    fields use the font and size of the last P.SetFont unless Field.SetFont is called. }
+
+  { Text fields }
+  P.SetFont(FtBold, 11);
+  P.WriteText(15, 35, 'Text fields');
+  P.SetFont(FtTitle, 10);
+  Y := 45;
+
+  P.WriteText(15, Y, 'Required');
+  an := P.Annots.AddAnnot;
+  an.Field.Required := True;
+  P.DrawTextField(an, 60, Y + 1.5, 70, 7, 'required');
+  Y := Y + 11;
+
+  P.WriteText(15, Y, 'Value');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Some text';
+  P.DrawTextField(an, 60, Y + 1.5, 70, 7, 'value');
+  Y := Y + 11;
+
+  P.WriteText(15, Y, 'Max 10 chars');
+  an := P.Annots.AddAnnot;
+  an.Field.MaxLen := 10;
+  P.DrawTextField(an, 60, Y + 1.5, 70, 7, 'maxlen');
+  Y := Y + 11;
+
+  P.WriteText(15, Y, 'Alignment');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Left';
+  an.Field.Alignment := atoLeft;
+  P.DrawTextField(an, 60, Y + 1.5, 33, 7, 'left');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Center';
+  an.Field.Alignment := atoCenter;
+  P.DrawTextField(an, 98, Y + 1.5, 33, 7, 'center');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Right';
+  an.Field.Alignment := atoRight;
+  P.DrawTextField(an, 136, Y + 1.5, 33, 7, 'right');
+  Y := Y + 11;
+
+  P.WriteText(15, Y, 'Fonts');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Courier 9';
+  an.Field.SetFont(FtMono, 9);
+  P.DrawTextField(an, 60, Y + 1.5, 33, 7, 'mono');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Times italic 13';
+  an.Field.SetFont(FtSerif, 13, False, True);
+  P.DrawTextField(an, 98, Y + 1.5, 33, 7, 'serif');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Helvetica bold';
+  an.Field.SetFont(FtTitle, 10, True);
+  P.DrawTextField(an, 136, Y + 1.5, 33, 7, 'bold');
+  Y := Y + 11;
+
+  P.WriteText(15, Y, 'Unsupported font');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Symbol (Helvetica)';
+  an.Field.SetFont(FtSymbol, 10);   // falls back to Helvetica
+  P.DrawTextField(an, 60, Y + 1.5, 70, 7, 'symbol');
+  Y := Y + 11;
+
+  P.WriteText(15, Y, 'Auto size');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Auto size';
+  an.Field.SetFont(FtTitle, 0);   // 0 = the viewer picks the size
+  P.DrawTextField(an, 60, Y + 1.5, 70, 7, 'autosize');
+  Y := Y + 11;
+
+  // known issue: some viewers (Chrome/PDFium) alter the colors while a field has focus or is being edited
+  P.WriteText(15, Y, 'Text color');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Red';
+  an.Field.Style.Color := clRed;
+  P.DrawTextField(an, 60, Y + 1.5, 33, 7, 'red');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Blue';
+  an.Field.Style.Color := clBlue;
+  P.DrawTextField(an, 98, Y + 1.5, 33, 7, 'blue');
+  Y := Y + 11;
+
+  P.WriteText(15, Y, 'Border styles');
+  for bs := Low(TPDFAcroBorderStyle) to High(TPDFAcroBorderStyle) do
+  begin
+    an := P.Annots.AddAnnot;
+    an.Field.Value := BorderNames[bs];
+    an.Field.Style.Border.Color := clRed;
+    an.Field.Style.Border.Size := 1.5;
+    an.Field.Style.Border.Style := bs;
+    an.Field.Style.BackColor := $FFFF99;
+    P.DrawTextField(an, 60 + Ord(bs) * 27.5, Y + 1.5, 25, 7, 'border' + IntToStr(Ord(bs)));
+  end;
+  P.SetFont(FtTitle, 8);
+  P.WriteText(60, Y + 6.5, 'Note: some viewers (Chrome/PDFium) alter the colors while a field has focus or is being edited.');
+  P.SetFont(FtTitle, 10);
+  Y := Y + 14;
+
+  P.WriteText(15, Y, 'Read only');
+  an := P.Annots.AddAnnot;
+  an.Field.Value := 'Read only';
+  an.Field.ReadOnly := True;
+  P.DrawTextField(an, 60, Y + 1.5, 70, 7, 'readonly');
+  Y := Y + 11;
+
+  P.WriteText(15, Y, 'Multiline');
+  an := P.Annots.AddAnnot;
+  an.Field.Multiline := True;
+  P.DrawTextField(an, 60, Y + 15, 109, 20, 'multiline');
+  Y := Y + 24;
+
+  { Combo boxes }
+  Divider(Y - 6);
+  P.SetFont(FtBold, 11);
+  P.WriteText(15, Y, 'Combo boxes');
+  P.SetFont(FtTitle, 10);
+  Y := Y + 10;
+
+  SL := TStringList.Create;
+  try
+    SL.Add('Option 1');
+    SL.Add('Option 2');
+    SL.Add('Option 3');
+
+    P.WriteText(15, Y, 'Simple / centered');
+    an := P.Annots.AddAnnot;
+    an.Field.Options := SL;
+    an.Field.Value := 'Option 1';
+    P.DrawComboBoxField(an, 60, Y + 1.5, 50, 7, 'combo1');
+    an := P.Annots.AddAnnot;
+    an.Field.Options := SL;
+    an.Field.Value := 'Option 2';
+    an.Field.Alignment := atoCenter;
+    an.Field.SetFont(FtMono, 10);
+    P.DrawComboBoxField(an, 120, Y + 1.5, 50, 7, 'combo2');
+    Y := Y + 11;
+
+    P.WriteText(15, Y, 'Editable');
+    an := P.Annots.AddAnnot;
+    an.Field.Options := SL;
+    an.Field.Editable := True;
+    an.Field.Value := 'Custom text';
+    an.Field.Style.Border.Color := clGreen;
+    an.Field.Style.BackColor := $CCFFCC;
+    P.DrawComboBoxField(an, 60, Y + 1.5, 50, 7, 'combo4');
+    Y := Y + 11;
+
+    P.WriteText(15, Y, 'Read only');
+    an := P.Annots.AddAnnot;
+    an.Field.Options := SL;
+    an.Field.Value := 'Option 3';
+    an.Field.ReadOnly := True;
+    P.DrawComboBoxField(an, 60, Y + 1.5, 50, 7, 'combo3');
+    Y := Y + 11;
+
+    { Radio buttons: the options are the export values, the labels are page text }
+    Divider(Y - 6);
+    P.SetFont(FtBold, 11);
+    P.WriteText(15, Y, 'Radio buttons');
+    P.SetFont(FtTitle, 10);
+    Y := Y + 10;
+
+    P.WriteText(15, Y, 'Horizontal');
+    an := P.Annots.AddAnnot;
+    an.Field.Options := SL;
+    an.Field.Value := 'Option 2';
+    an.Field.Style.Color := clBlue;
+    P.DrawRadioField(an, 60, Y + 1, 5, 5, 'radio1', 40, 0);
+    for i := 0 to SL.Count - 1 do
+      P.WriteText(67 + i * 40, Y, SL[i]);
+    Y := Y + 11;
+
+    P.WriteText(15, Y, 'Vertical, read only');
+    an := P.Annots.AddAnnot;
+    an.Field.Options := SL;
+    an.Field.Value := 'Option 1';
+    an.Field.ReadOnly := True;
+    P.DrawRadioField(an, 60, Y + 1, 5, 5, 'radio2', 0, 7);
+    for i := 0 to SL.Count - 1 do
+      P.WriteText(67, Y + i * 7, SL[i]);
+    Y := Y + 7 * SL.Count + 4;
+  finally
+    SL.Free;
+  end;
+
+  { Check boxes }
+  Divider(Y - 6);
+  P.SetFont(FtBold, 11);
+  P.WriteText(15, Y, 'Check boxes');
+  P.SetFont(FtTitle, 10);
+  Y := Y + 10;
+
+  an := P.Annots.AddAnnot;
+  an.Field.Required := True;
+  P.DrawCheckBoxField(an, 60, Y + 1, 5, 5, 'check1');
+  P.WriteText(67, Y, 'Required');
+
+  an := P.Annots.AddAnnot;
+  an.Field.Checked := True;
+  an.Field.Style.Color := clRed;
+  an.Field.Style.Border.Color := clBlack;
+  an.Field.Style.BackColor := clWhite;
+  P.DrawCheckBoxField(an, 100, Y + 1, 5, 5, 'check2');
+  P.WriteText(107, Y, 'Checked');
+
+  an := P.Annots.AddAnnot;
+  an.Field.Checked := True;
+  an.Field.ReadOnly := True;
+  P.DrawCheckBoxField(an, 140, Y + 1, 5, 5, 'check3');
+  P.WriteText(147, Y, 'Read only');
 end;
 
 procedure TPDFTestApp.SimpleLinesRaw(D: TPDFDocument; APage: integer);
@@ -757,7 +1009,7 @@ var
       result := GetEnumName(TypeInfo(TPDFPaperType), Ord(AEnum));
     end;
 
-    function PixelsToMM(AValue: integer): integer;
+    function PixelsToMM(AValue: TPDFFloat): integer;
     begin
       Result := Round((AValue / 72) * 25.4);
     end;
@@ -779,7 +1031,7 @@ begin
   P.WriteText(145, 80, PaperTypeToString(P.PaperType));
 
   P.WriteText(100, 90, 'Page Size:');
-  P.WriteText(145, 90, Format('%d x %d  (pixels)', [P.Paper.W, P.Paper.H]));
+  P.WriteText(145, 90, Format('%d x %d  (pixels)', [Round(P.Paper.W), Round(P.Paper.H)]));
   P.WriteText(145, 95, Format('%d x %d  (mm)', [PixelsToMM(P.Paper.W), PixelsToMM(P.Paper.H)]));
 end;
 
@@ -891,7 +1143,7 @@ begin
   FFontCompression := BoolFlag('f',true);
   FTextCompression := BoolFlag('t',False);
   FImageCompression := BoolFlag('i',False);
-  FImageTransparency := BoolFlag('t',False);
+  FImageTransparency := BoolFlag('a',False);
   FAddMetadata :=  BoolFlag('m',False);
   FRawJPEG:=BoolFlag('j',False);
 
@@ -913,6 +1165,7 @@ begin
       SimpleImage(FDoc, 6);
       SampleMatrixTransform(FDoc, 7);
       SampleLandscape(FDoc, 8);
+      SimpleAcroForm(FDoc, 9);
     end
     else
     begin
@@ -925,6 +1178,7 @@ begin
         6:  SimpleImage(FDoc, 0);
         7:  SampleMatrixTransform(FDoc, 0);
         8:  SampleLandscape(FDoc, 0);
+        9:  SimpleAcroForm(FDoc, 0);
       end;
     end;
 
@@ -957,7 +1211,7 @@ begin
           '                disables compression. A value of 1 enables compression.');
   writeln('    -j <0|1>    Toggle use of JPEG. A value of 0' + LineEnding +
           '                disables use of JPEG images. A value of 1 writes jpeg file as-is');
-  writeln('    -t <0|1>    Toggle image transparency support. A value of 0' + LineEnding +
+  writeln('    -a <0|1>    Toggle image transparency support. A value of 0' + LineEnding +
           '                disables transparency. A value of 1 enables transparency.');
   writeln('');
 end;

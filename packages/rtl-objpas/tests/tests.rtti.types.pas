@@ -63,6 +63,7 @@ Type
 
   TTestEnum = (te1, te2, te3, te4, te5);
   TTestSet = set of TTestEnum;
+  TTestLargeSet = set of 0..63;
 
   TTestProc = procedure;
   TTestFunc1 = function: LongInt;

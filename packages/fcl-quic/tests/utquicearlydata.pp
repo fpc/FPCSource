@@ -11,12 +11,12 @@ interface
 
 uses
   SysUtils, Classes, fpcunit, testregistry, FpQuic.Consts, FpQuic.Buffers, FpQuic.Frames, FpQuic.Packets,
-  FpQuic.TransportParams, FpQuic.Crypto, FpQuic.OpenSSL, FpQuic.Connection, utquichelpers, utquicnetwork;
+  FpQuic.TransportParams, FpQuic.Crypto, FpQuic.TLS, FpQuic.Connection, utquichelpers, utquicnetwork;
 
 type
   TTestQuicEarlyData = class(TTestCase)
   private
-    FContext: TQuicOpenSSLContext;
+    FContext: TQuicTLSContext;
     FNet: TTestNetwork;
     FZeroRttPackets: Integer;
     function CountFilter(aNetwork: TTestNetwork; aFromClient: Boolean; var aData: TBytes): Boolean;
@@ -27,6 +27,8 @@ type
     function OpenAndWrite(const aText: String): QWord;
     function ZeroRttDatagram(const aPayload: TBytes; aPn: QWord): TBytes;
   protected
+    // Backend of the client and the server.
+    function Backend: TQuicTLSBackend; virtual; abstract;
     procedure SetUp; override;
     procedure TearDown; override;
   published
@@ -42,6 +44,18 @@ type
     procedure TestNoEarlyDataWithoutTicket;
   end;
 
+  // 0-RTT with OpenSSL.
+  TTestQuicOpenSSLEarlyData = class(TTestQuicEarlyData)
+  protected
+    function Backend: TQuicTLSBackend; override;
+  end;
+
+  // 0-RTT with GnuTLS.
+  TTestQuicGnuTLSEarlyData = class(TTestQuicEarlyData)
+  protected
+    function Backend: TQuicTLSBackend; override;
+  end;
+
 implementation
 
 const
@@ -53,13 +67,12 @@ var
   lServer: TQuicTLSConfig;
 
 begin
-  NeedOpenSSL;
   lServer:=Default(TQuicTLSConfig);
   lServer.Alpn:=['hq-interop'];
   lServer.CertificateFile:=TestDataDir+'server.crt';
   lServer.PrivateKeyFile:=TestDataDir+'server.key';
   lServer.EnableEarlyData:=True;
-  FContext:=TQuicOpenSSLContext.Create(True,lServer);
+  FContext:=Backend.CreateContext(True,lServer);
   FZeroRttPackets:=0;
 end;
 
@@ -98,6 +111,8 @@ function TTestQuicEarlyData.NewNetwork: TTestNetwork;
 begin
   Result:=TTestNetwork.Create;
   Result.ClientTLS.EnableEarlyData:=True;
+  Result.ClientBackend:=Backend;
+  Result.ServerBackend:=Backend;
   Result.SharedServerContext:=FContext;
   Result.Filter:=@CountFilter;
 end;
@@ -384,7 +399,9 @@ begin
   lReader.InitBytes(lTicket);
   lWriter.Init;
   lWriter.WriteVarBytes(lReader.ReadVarBytes);
+  lReader.ReadVarBytes;
   lWriter.WriteVarBytes(QuicHexToBytes('040101040101'));
+  lWriter.WriteBytes(lReader.ReadBytes(lReader.Remaining));
   FNet.ClientTicket:=lWriter.ToBytes;
   FNet.Start;
   AssertTrue('0-RTT keys from the session',FNet.Client.Connection.CanSendEarly);
@@ -412,6 +429,25 @@ begin
 end;
 
 
+{ TTestQuicOpenSSLEarlyData }
+
+function TTestQuicOpenSSLEarlyData.Backend: TQuicTLSBackend;
+
+begin
+  Result:=OpenSSLBackend;
+end;
+
+
+{ TTestQuicGnuTLSEarlyData }
+
+function TTestQuicGnuTLSEarlyData.Backend: TQuicTLSBackend;
+
+begin
+  Result:=GnuTLSBackend;
+end;
+
+
 initialization
-  RegisterTest(TTestQuicEarlyData);
+  RegisterTest(TTestQuicOpenSSLEarlyData);
+  RegisterTest(TTestQuicGnuTLSEarlyData);
 end.

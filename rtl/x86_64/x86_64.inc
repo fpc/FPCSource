@@ -1772,6 +1772,7 @@ procedure fpc_cpuinit;
         Default8087CW:=Get8087CW;
         DefaultMXCSR:=GetMXCSR;
       end;
+    SysInitFPU;
     SysResetFPU;
     asm
       xorl %eax,%eax
@@ -1812,9 +1813,19 @@ procedure fpc_cpuinit;
     fpc_cpuinit_performed:=true;
   end;
 
+{ initializes the softfloat state of the current thread with the default
+  control words, the fpu itself is initialized by SysResetFPU }
 {$define FPC_SYSTEM_HAS_SYSINITFPU}
 Procedure SysInitFPU;
 begin
+{$ifndef FPC_HAS_TYPE_EXTENDED}
+  softfloat_exception_mask:=TFPUExceptionMask(dword((DefaultMXCSR shr 7) and $3f));
+  softfloat_rounding_mode:=TFPURoundingMode((DefaultMXCSR shr 13) and 3);
+{$else FPC_HAS_TYPE_EXTENDED}
+  softfloat_exception_mask:=TFPUExceptionMask(dword(Default8087CW and $3f));
+  softfloat_rounding_mode:=TFPURoundingMode((Default8087CW shr 10) and 3);
+{$endif FPC_HAS_TYPE_EXTENDED}
+  softfloat_exception_flags:=[];
 end;
 
 

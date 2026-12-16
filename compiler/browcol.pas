@@ -427,7 +427,7 @@ begin
   cFrom:=#0;cTo:=#0;
   for  C:=#0 to #255 do
   begin
-    if DynSetIn(aSet, byte(C)) then
+    if byte(C) in aSet then
       begin
         if inSet then
           cTo:=C

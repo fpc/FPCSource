@@ -41,8 +41,11 @@ unit optcse;
 
       Further, it could be done probably in a faster way though the complexity can't probably not reduced
     }
-    function do_optcse(var rootnode : tnode) : tnode;
-    function do_consttovar(var rootnode : tnode) : tnode;
+    { changed is set to true if the node tree has been changed, else it is left unchanged,
+      so the same variable can be passed to several optimizations; do_optcse always wraps
+      the root node into a block, this is not considered as a change }
+    function do_optcse(var rootnode : tnode;var changed : boolean) : tnode;
+    function do_consttovar(var rootnode : tnode;var changed : boolean) : tnode;
 
   implementation
 
@@ -114,6 +117,16 @@ unit optcse;
       end;
 
       plists = ^tlists;
+
+      { information passed to searchcsedomain }
+      tcsedomaininfo = record
+        { the statements deleting the temps. created by the cse }
+        deletes : tstatementnode;
+        { set to true if the node tree has been changed }
+        changed : boolean;
+      end;
+
+      pcsedomaininfo = ^tcsedomaininfo;
 
 
     { returns true if the operands of n might be swapped without changing the value of n,
@@ -269,7 +282,7 @@ unit optcse;
 
               { short boolean evaluation might skip the right side of n in nested nodes }
               for i:=rightstart to plists(arg)^.nodelist.count-1 do
-                DynSetInclude(maybeskipped,i);
+                maybeskipped.Include(i);
             end
           else
             begin
@@ -279,8 +292,8 @@ unit optcse;
                 collected from such skipped right sides must therefore not be
                 available while collecting the right side of n }
               for i:=firstleftend to rightstart-1 do
-                if DynSetIn(maybeskipped,i) then
-                  DynSetExclude(plists(arg)^.avail,i);
+                if i in maybeskipped then
+                  plists(arg)^.avail.Exclude(i);
 
               { We can only collect the right nodes after excluding the left
                 side so newer entries don't reference them }
@@ -289,7 +302,7 @@ unit optcse;
         end;
 
       var
-        i,newindex : longint;
+        i,newindex,prev,next : longint;
         hash,bucket : longword;
         tempdef : tdef;
       begin
@@ -397,7 +410,7 @@ unit optcse;
             plists(arg)^.equalto.Add(pointer(-1));
 
             newindex:=plists(arg)^.nodelist.count-1;
-            DynSetInclude(plists(arg)^.avail,newindex);
+            plists(arg)^.avail.Include(newindex);
 
             if newindex>high(plists(arg)^.hashes) then
               begin
@@ -409,9 +422,11 @@ unit optcse;
 
             { search the first available occurrence of n }
             i:=plists(arg)^.bucketfirst[bucket];
+            prev:=-1;
             while i<>-1 do
               begin
-                if (plists(arg)^.hashes[i]=hash) and DynSetIn(plists(arg)^.avail,i) and
+                next:=plists(arg)^.nextinbucket[i];
+                if (plists(arg)^.hashes[i]=hash) and (i in plists(arg)^.avail) and
                   tnode(plists(arg)^.nodelist[i]).isequal(n) then
                   begin
                     { use always the first occurrence }
@@ -425,8 +440,21 @@ unit optcse;
                       the tree already }
                     result:=fen_norecurse_false;
                     break;
-                  end;
-                i:=plists(arg)^.nextinbucket[i];
+                  end
+                { an entry never gets available again, so remove the unavailable ones
+                  from the bucket to keep the search fast }
+                else if not(i in plists(arg)^.avail) then
+                  begin
+                    if prev=-1 then
+                      plists(arg)^.bucketfirst[bucket]:=next
+                    else
+                      plists(arg)^.nextinbucket[prev]:=next;
+                    if plists(arg)^.bucketlast[bucket]=i then
+                      plists(arg)^.bucketlast[bucket]:=prev;
+                  end
+                else
+                  prev:=i;
+                i:=next;
               end;
 
             { append the new entry to its bucket }
@@ -445,14 +473,15 @@ unit optcse;
           as unavailable }
         if doshortbooleval(n) and is_boolean(taddnode(n).left.resultdef) then
           begin
-            SetLength(maybeskipped,0);
+            { assigning Empty instead of calling Clear avoids an uninitialized variable warning }
+            maybeskipped:=TDynSet.Empty;
             firstleftend:=high(longint);
             recurseintobooleanchain(n.nodetype,n);
 
             { Exclude tge nodes from the chain if there's a chance they'll be skipped }
             for i:=firstleftend to plists(arg)^.nodelist.count-1 do
-              if DynSetIn(maybeskipped,i) then
-                DynSetExclude(plists(arg)^.avail,i);
+              if i in maybeskipped then
+                plists(arg)^.avail.Exclude(i);
 
             result:=fen_norecurse_false;
           end;
@@ -578,6 +607,7 @@ unit optcse;
                                 so force a firstpass on the root node }
                               exclude(tbinarynode(n).right.transientflags,tnf_pass1_done);
                               do_firstpass(tbinarynode(n).right);
+                              pcsedomaininfo(arg)^.changed:=true;
                             end
                           else
                             break;
@@ -663,7 +693,7 @@ unit optcse;
                         { the delete node has no semantic use yet, it is just used to clean up memory }
                         deletetemp:=ctempdeletenode.create(ttempcreatenode(templist[i]));
                         deletetemp.includetempflag(ti_cleanup_only);
-                        addstatement(tstatementnode(arg^),deletetemp);
+                        addstatement(pcsedomaininfo(arg)^.deletes,deletetemp);
 
                         { make debugging easier and set temp. location to the original location }
                         creates.fileinfo:=tnode(lists.nodelist[i]).fileinfo;
@@ -730,6 +760,7 @@ unit optcse;
 
                 if assigned(statements) then
                   begin
+                    pcsedomaininfo(arg)^.changed:=true;
                     { call para nodes need a special handling because
                       they can be only children nodes of call nodes
                       so the initialization code is inserted below the
@@ -758,9 +789,9 @@ unit optcse;
       end;
 
 
-    function do_optcse(var rootnode : tnode) : tnode;
+    function do_optcse(var rootnode : tnode;var changed : boolean) : tnode;
       var
-        deletes,
+        info : tcsedomaininfo;
         statements : tstatementnode;
         deleteblock,
         rootblock : tblocknode;
@@ -773,8 +804,11 @@ unit optcse;
         writeln('====================================================================================');
         writeln;
 {$endif csedebug}
-        deleteblock:=internalstatements(deletes);
-        foreachnodestatic(pm_postprocess,rootnode,@searchcsedomain,@deletes);
+        deleteblock:=internalstatements(info.deletes);
+        info.changed:=false;
+        foreachnodestatic(pm_postprocess,rootnode,@searchcsedomain,@info);
+        if info.changed then
+          changed:=true;
         rootblock:=internalstatements(statements);
         addstatement(statements,rootnode);
         addstatement(statements,deleteblock);
@@ -887,7 +921,7 @@ unit optcse;
        end;
 
 
-    function do_consttovar(var rootnode : tnode) : tnode;
+    function do_consttovar(var rootnode : tnode;var changed : boolean) : tnode;
       var
         constentries : tconstentries;
       Procedure QuickSort(L, R : Longint);
@@ -1024,7 +1058,7 @@ unit optcse;
                        voidpointertype.size,tt_persistent,true);
                      addstatement(creates,constentries[i].temp);
                      addstatement(creates,cassignmentnode.create_internal(ctemprefnode.create(constentries[i].temp),
-                       caddrnode.create_internal(constentries[i].valuenode)));
+                       caddrnode.create_internal_nomark(constentries[i].valuenode)));
                      addstatement(deletes,ctempdeletenode.create(constentries[i].temp));
                      current_filepos:=old_current_filepos;
                      foreachnodestatic(pm_postprocess,rootnode,@replaceconsts,@constentries[i]);
@@ -1039,6 +1073,7 @@ unit optcse;
             addstatement(statements,deleteblock);
             rootnode:=rootblock;
             do_firstpass(rootnode);
+            changed:=true;
           end;
   {$ifdef csedebug}
         writeln('====================================================================================');

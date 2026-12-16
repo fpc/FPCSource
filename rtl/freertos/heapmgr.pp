@@ -286,6 +286,7 @@ Unit heapmgr;
         RelocateHeap: nil;
         GetHeapStatus: @SysGetHeapStatus;
         GetFPCHeapStatus: @SysGetFPCHeapStatus;
+        TryGetMem: nil;
       );
 
 var

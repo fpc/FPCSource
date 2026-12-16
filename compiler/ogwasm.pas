@@ -1483,7 +1483,7 @@ implementation
         for si:=0 to FData.ObjSectionList.Count-1 do
           begin
             objsec:=TWasmObjSection(FData.ObjSectionList[si]);
-            for ri:=0 to objsec.ObjRelocations.Count-1 do
+            for ri:=0 to objsec.RelocCount-1 do
               begin
                 objrel:=TWasmObjRelocation(objsec.ObjRelocations[ri]);
                 case objrel.typ of
@@ -1627,7 +1627,7 @@ implementation
               end
             else
               continue;
-            for ri:=0 to objsec.ObjRelocations.Count-1 do
+            for ri:=0 to objsec.RelocCount-1 do
               begin
                 objrel:=TWasmObjRelocation(objsec.ObjRelocations[ri]);
                 case objrel.typ of
@@ -2264,7 +2264,7 @@ implementation
                   begin
                     ObjSymAlias:=TWasmObjSymbol(Data.ObjSymbolList.Find(objsym.AliasOf));
                     ObjSym.FuncIndex:=ObjSymAlias.FuncIndex;
-                    WriteUleb(FWasmSymbolTable,WASM_SYM_EXPLICIT_NAME or WASM_SYM_NO_STRIP);
+                    WriteUleb(FWasmSymbolTable,WASM_SYM_EXPLICIT_NAME);
                     WriteUleb(FWasmSymbolTable,ObjSymAlias.FuncIndex);
                   end
                 else
@@ -5375,7 +5375,7 @@ implementation
         objreloc: TWasmObjRelocation;
         objsym: TWasmObjSymbol;
       begin
-        for i:=0 to objsec.ObjRelocations.Count-1 do
+        for i:=0 to objsec.RelocCount-1 do
           begin
             objreloc:=TWasmObjRelocation(objsec.ObjRelocations[i]);
             if assigned(objreloc.symbol) then
@@ -6537,7 +6537,7 @@ implementation
             asmcmd : '';
             supported_targets : [system_wasm32_embedded,system_wasm32_wasip1,system_wasm32_wasip1threads,
                                  system_wasm32_wasip2];
-            flags : [af_outputbinary,af_smartlink_sections];
+            flags : [af_outputbinary,af_smartlink_sections,af_supports_cross_endian];
             labelprefix : '..@';
             labelmaxlen : -1;
             comment : '; ';

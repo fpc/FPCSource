@@ -87,6 +87,7 @@ Const
       TranslateKeyEventUnicode : Nil;
       GetEnhancedKeyEvent : Nil;
       PollEnhancedKeyEvent : Nil;
+      KeyPressed : Nil;
     );
 
 begin

@@ -16,3 +16,4 @@
 
 {$define usedomain}             // Allow uname with "domain" entry.
                                 // (which is a GNU extension)
+{$define FPC_SYS_SIGTIMEDWAIT_UNAVAILABLE}

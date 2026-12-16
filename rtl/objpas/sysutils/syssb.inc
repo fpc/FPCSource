@@ -54,7 +54,7 @@ function TGenericStringBuilder.GetEnumerator: TCharEnumerator;
 var
   StartPosition: PSBChar;
 begin
-  StartPosition := @FData[0];
+  StartPosition := PSBChar(FData);
   Result.FCurrentPosition := StartPosition;
   Result.FEndPosition := StartPosition + Length;
 end;
@@ -74,7 +74,7 @@ end;
 function TGenericStringBuilder.GetC(Index: Integer): SBChar;
 begin
   CheckNegative(Index,'Index');
-  CheckRange(Index,0,Length);
+  CheckRange(Index,0,Length-1);
   Result:=FData[Index];
 end;
 
@@ -140,7 +140,10 @@ Var
 
 begin
   L:=Length;
+  CheckNegative(aCount,'aCount');
   CheckRange(Idx,aCount,System.Length(AValue));
+  if aCount=0 then
+    Exit;
   Length:=L+aCount;
   Move(AValue[Idx],FData[L],aCount*SizeOf(SBChar));
 end;
@@ -151,11 +154,14 @@ Var
   ShiftLen,LV : Integer;
 
 begin
-  CheckRange(Index,0,Length-1);
+  CheckRange(Index,0,Length);
   LV:=System.Length(AValue);
+  if LV=0 then
+    Exit;
   ShiftLen:=Length-Index;
   Length:=Length+LV;
-  Move(FData[Index],FData[Index+LV],ShiftLen*SizeOf(SBChar));
+  if ShiftLen>0 then
+    Move(FData[Index],FData[Index+LV],ShiftLen*SizeOf(SBChar));
   Move(AValue[1],FData[Index],LV*SizeOf(SBChar));
 end;
 
@@ -166,12 +172,14 @@ Var
   ShiftLen : Integer;
 
 begin
-  CheckRange(Index,0,Length-1);
+  CheckRange(Index,0,Length);
   CheckNegative(StartIndex,'StartIndex');
   CheckNegative(SBCharCount,'SBCharCount');
   CheckRange(StartIndex,SBCharCount,System.Length(AValue));
-  Length:=Length+SBCharCount;
+  if SBCharCount=0 then
+    Exit;
   ShiftLen:=Length-Index;
+  Length:=Length+SBCharCount;
   if ShiftLen> 0 then
     Move(FData[Index], FData[Index+SBCharCount],ShiftLen*SizeOf(SBChar));
   Move(AValue[StartIndex],FData[Index],SBCharCount*SizeOf(SBChar));
@@ -412,7 +420,7 @@ begin
   if Result then
     Result:=(Length=StringBuilder.Length)
              and (MaxCapacity=StringBuilder.MaxCapacity)
-             and CompareMem(@FData[0],@StringBuilder.FData[0],Length*SizeOf(SBChar));
+             and ((Length=0) or CompareMem(@FData[0],@StringBuilder.FData[0],Length*SizeOf(SBChar)));
 end;
 
 procedure TGenericStringBuilder.Grow;
@@ -421,7 +429,12 @@ var
   NewCapacity: SizeInt;
 
 begin
-  NewCapacity:=Capacity*2;
+  if Capacity>MaxCapacity div 2 then
+    NewCapacity:=MaxCapacity
+  else
+    NewCapacity:=Capacity*2;
+  if NewCapacity<DefaultCapacity then
+    NewCapacity:=DefaultCapacity;
   if NewCapacity>MaxCapacity then
     NewCapacity:=MaxCapacity;
   Capacity:=NewCapacity;
@@ -602,6 +615,8 @@ begin
   CheckRange(Startindex,Count,Length);
   // Init
   OldLen:=System.Length(OldValue);
+  if OldLen=0 then
+    Raise EArgumentException.CreateFmt(SListIndexErrorEmptyReason,['OldValue']);
   NewLen:=System.Length(NewValue);
   Delta:=NewLen-OldLen;
   MaxIndex:=StartIndex+Count;
@@ -619,7 +634,7 @@ begin
         DoReplace(CurIndex,OldValue,NewValue);
         Inc(CurIndex,NewLen-1);
         // DoReplace may have reallocated memory, so changed pointers, reset pointer
-        Cur:=@FData[CurIndex];
+        Cur:=PSBChar(FData)+CurIndex;
         // The max index must be increased/decreased with Delta
         //  0123456789012
         // 'zzbczzedeafzz' replace('e','qqqq',6,3) -> zzbczzqqqqdqqqqafzz
@@ -643,7 +658,7 @@ begin
     Exit(Self);
   CheckNegative(StartIndex,'StartIndex');
   CheckNegative(Count,'Count');
-  CheckRange(StartIndex,Count-1,Length);
+  CheckRange(StartIndex,Count,Length);
   Cur:=@FData[StartIndex];
   For I:=1 to Count do
     begin
@@ -728,10 +743,12 @@ begin
     if (Delta>0) then
       Length:=OLen+Delta;
     TailStart:=Index+OVlen;
-    Move(FData[TailStart],FData[Index+NVLen],(OLen-TailStart)*SizeOf(SBChar));
+    if OLen>TailStart then
+      Move(FData[TailStart],FData[Index+NVLen],(OLen-TailStart)*SizeOf(SBChar));
     if (Delta<0) then
       Length:=OLen+Delta;
     end;
-  Move(New[1],FData[Index],NVLen*SizeOf(SBChar));
+  if NVLen>0 then
+    Move(New[1],FData[Index],NVLen*SizeOf(SBChar));
 end;
 

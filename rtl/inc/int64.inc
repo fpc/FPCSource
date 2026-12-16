@@ -207,12 +207,14 @@
          shift,lzz,lzn : longint;
 
       begin
+{$ifndef CPU64}
          { Use the usually faster 32-bit division if possible }
 	       if (hi(z) = 0) and (hi(n) = 0) then
 	         begin
 	           fpc_div_qword := Dword(z) div Dword(n);
              exit;
 	         end;
+{$endif CPU64}
          fpc_div_qword:=0;
          if n=0 then
            HandleErrorAddrFrameInd(200,get_pc_addr,get_frame);
@@ -248,12 +250,14 @@
          shift,lzz,lzn : longint;
 
       begin
+{$ifndef CPU64}
          { Use the usually faster 32-bit mod if possible }
          if (hi(z) = 0) and (hi(n) = 0) then
            begin
              fpc_mod_qword := Dword(z) mod Dword(n);
              exit;
            end;
+{$endif CPU64}
          fpc_mod_qword:=0;
          if n=0 then
            HandleErrorAddrFrameInd(200,get_pc_addr,get_frame);
@@ -429,7 +433,7 @@
 {$else EXCLUDE_COMPLEX_PROCS}
       var
          sign : boolean;
-         q1,q2,q3 : qword;
+         q1,q2,q3,cross : qword;
       begin
         if f1<0 then
           begin
@@ -448,16 +452,20 @@
           end
         else
           q2:=f2;
-        { the q1*q2 is coded as call to mulqword }
-        q3:=q1*q2;
+        { multiply the 32 bit halves: if both factors have bits set in their
+          upper halves, the product does not fit into 64 bits, else at most one
+          of the two cross products is not zero }
+        cross:=qword(dword(q1 shr 32))*dword(q2)+qword(dword(q1))*dword(q2 shr 32);
+        q3:=qword(dword(q1))*dword(q2)+(cross shl 32);
 
-        if (q1 <> 0) and (q2 <>0) and
-          ((q1>q3) or (q2>q3) or
-            { the bit 63 can be only set if we have $80000000 00000000 }
-            { and sign is true                                         }
-            (q3 shr 63<>0) and
-             ((q3<>qword(qword(1) shl 63)) or not(sign))
-            ) then
+        if ((q1 shr 32<>0) and (q2 shr 32<>0)) or
+          (cross shr 32<>0) or
+          { carry of the addition above }
+          (q3<(cross shl 32)) or
+          { the bit 63 can be only set if we have $80000000 00000000 }
+          { and sign is true                                         }
+          ((q3 shr 63<>0) and
+           ((q3<>qword(qword(1) shl 63)) or not(sign))) then
           HandleErrorAddrFrameInd(215,get_pc_addr,get_frame);
 
         if sign then

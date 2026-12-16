@@ -308,6 +308,13 @@ unit cgcpu;
         else
           frame_offset:=0;
 
+        { RBP is RSP after the allocation plus final_localsize }
+        if (pi_saves_asm_regs in current_procinfo.flags) and
+           (current_procinfo.framepointer=NR_FRAME_POINTER_REG) and
+           (current_procinfo.final_localsize<=240) then
+          templist.concat(cai_seh_directive.create_reg_offset(ash_setframe,
+            NR_FRAME_POINTER_REG,current_procinfo.final_localsize));
+
         { There's no need to describe position of register saves precisely;
           since registers are not modified before they are saved, and saves do not
           change RSP, 'logically' all saves can happen at the end of prologue. }
@@ -325,8 +332,8 @@ unit cgcpu;
           end;
         if uses_registers(R_MMREGISTER) then
           begin
-            if (href.offset mod tcgsize2size[OS_VECTOR])<>0 then
-              inc(href.offset,tcgsize2size[OS_VECTOR]-(href.offset mod tcgsize2size[OS_VECTOR]));
+            if (href.offset and (tcgsize2size[OS_VECTOR]-1))<>0 then
+              inc(href.offset,tcgsize2size[OS_VECTOR]-(href.offset and (tcgsize2size[OS_VECTOR]-1)));
 
             for r:=low(regs_to_save_mm) to high(regs_to_save_mm) do
               begin

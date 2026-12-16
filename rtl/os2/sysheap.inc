@@ -68,6 +68,16 @@ begin
 {$ENDIF}
 
   RC := DosAllocMem (P, Size, HeapAllocFlags);
+(* If allocation of regular memory fails, try allocating high memory.    *)
+(* This may result in issues if the memory is used in combination with   *)
+(* some OS/2 API functions, but it may be better than immediate failure. *)
+  if (RC = 8) and not (ReadUseHighMem) then
+   begin
+    RC := DosAllocMem (P, Size, HeapAllocFlags or $400);
+(* If high memory is not supported, return the original error value of 8. *)
+    if RC = 87 then
+     RC := 8;
+   end;
   if RC = 0 then
    begin
 {$IFDEF EXTDUMPGROW}

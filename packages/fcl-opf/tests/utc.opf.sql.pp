@@ -82,6 +82,10 @@ Type
     procedure TestUnsafeTableNameSemicolon;
     procedure TestUnsafeTableNameComment;
     procedure TestUnsafeTableNameQuote;
+    procedure TestSchemaTableName;
+    procedure TestSchemaTableNameQuoted;
+    procedure TestSchemaTableNameIrregularPart;
+    procedure TestSchemaTableNameEmptyPart;
   end;
 
 
@@ -615,6 +619,50 @@ begin
       Raised:=True;
   end;
   AssertTrue('Single quote in table name rejected', Raised);
+end;
+
+procedure TTestSQLBuilder.TestSchemaTableName;
+begin
+  Fill;
+  AssertEquals('Insert into schema table','INSERT INTO cadastro.pessoa (F1,F2) VALUES (:F1,:F2)',
+    Builder.GetInsertSQL('cadastro.pessoa',Map.AsArray));
+  AssertEquals('Select from schema table','SELECT F1,F2,F3 FROM cadastro.pessoa',
+    Builder.GetSelectSQL('cadastro.pessoa',Map.AsArray));
+  AssertEquals('Delete from schema table','DELETE FROM cadastro.pessoa WHERE (F1=:F1)',
+    Builder.GetDeleteSQL('cadastro.pessoa',Map.AsArray));
+end;
+
+procedure TTestSQLBuilder.TestSchemaTableNameQuoted;
+begin
+  Fill;
+  Builder.Options:=[sboQuoteIdentifiers];
+  AssertEquals('Each part quoted','INSERT INTO "cadastro"."pessoa" ("F1","F2") VALUES (:F1,:F2)',
+    Builder.GetInsertSQL('cadastro.pessoa',Map.AsArray));
+  Builder.Options:=[sboQuoteIdentifiers,sboAlwaysPrependTable];
+  AssertEquals('Prefix quoted per part','SELECT "cadastro"."pessoa"."F1","cadastro"."pessoa"."F2","cadastro"."pessoa"."F3" FROM "cadastro"."pessoa"',
+    Builder.GetSelectSQL('cadastro.pessoa',Map.AsArray));
+end;
+
+procedure TTestSQLBuilder.TestSchemaTableNameIrregularPart;
+begin
+  Fill;
+  AssertEquals('Only the irregular part quoted','SELECT F1,F2,F3 FROM cadastro."pessoa fisica"',
+    Builder.GetSelectSQL('cadastro.pessoa fisica',Map.AsArray));
+end;
+
+procedure TTestSQLBuilder.TestSchemaTableNameEmptyPart;
+var
+  Raised: Boolean;
+begin
+  Fill;
+  Raised:=False;
+  try
+    Builder.GetSelectSQL('cadastro.',Map.AsArray);
+  except
+    on E: EOPF do
+      Raised:=True;
+  end;
+  AssertTrue('Empty table part rejected', Raised);
 end;
 
 { TMyOverrideSQLBuilder }

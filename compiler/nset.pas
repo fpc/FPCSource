@@ -232,13 +232,13 @@ implementation
               begin
                 for i := 0 to tenumdef(psd.elementdef).symtable.SymList.Count - 1 do
                   begin
-                    DynSetInclude(pcs^,tenumsym(tenumdef(psd.elementdef).symtable.SymList[i]).value);
+                    pcs^.Include(tenumsym(tenumdef(psd.elementdef).symtable.SymList[i]).value);
                   end;
               end;
             orddef :
               begin
                 for i:=int64(torddef(psd.elementdef).low) to int64(torddef(psd.elementdef).high) do
-                  DynSetInclude(pcs^,i);
+                  pcs^.Include(i);
               end;
             else
               internalerror(2019050516);
@@ -250,23 +250,26 @@ implementation
          result:=nil;
 
          resultdef:=pasbool1type;
+         typecheckpass(left);
+         set_varstate(left,vs_read,[vsf_must_be_valid]);
+         if codegenerror then
+           exit;
+
          typecheckpass(right);
          set_varstate(right,vs_read,[vsf_must_be_valid]);
          if codegenerror then
           exit;
 
-         { Convert array constructor first to set }
+         { Convert array constructor to set, only elements in the range of left matter }
          if is_array_constructor(right.resultdef) then
           begin
-            arrayconstructor_to_set(right);
+            if is_ordinal(left.resultdef) then
+              arrayconstructor_to_set(right,left.resultdef)
+            else
+              arrayconstructor_to_set(right);
             if codegenerror then
              exit;
           end;
-
-         typecheckpass(left);
-         set_varstate(left,vs_read,[vsf_must_be_valid]);
-         if codegenerror then
-           exit;
 
          if not assigned(left.resultdef) then
            internalerror(20021126);
@@ -334,7 +337,7 @@ implementation
          { empty set then return false }
          if not assigned(tsetdef(right.resultdef).elementdef) or
             ((right.nodetype = setconstn) and
-             DynSetIsEmpty(tsetconstnode(right).value_set)) then
+             tsetconstnode(right).value_set.IsEmpty) then
           begin
             t:=cordconstnode.create(0,pasbool1type,false);
             typecheckpass(t);
@@ -363,10 +366,10 @@ implementation
                  { value > high(longint) if we don't take the signedness    }
                  { into account                                             }
                  if Tordconstnode(left).value.signed then
-                   t:=cordconstnode.create(byte(DynSetIn(Tsetconstnode(right).value_set, tordconstnode(left).value.svalue)),
+                   t:=cordconstnode.create(byte(tordconstnode(left).value.svalue in Tsetconstnode(right).value_set),
                      pasbool1type,true)
                  else
-                   t:=cordconstnode.create(byte(DynSetIn(Tsetconstnode(right).value_set, tordconstnode(left).value.uvalue)),
+                   t:=cordconstnode.create(byte(tordconstnode(left).value.uvalue in Tsetconstnode(right).value_set),
                      pasbool1type,true);
                  typecheckpass(t);
                  result:=t;
@@ -1047,7 +1050,11 @@ implementation
               begin
                 if ([m_iso,m_extpas]*current_settings.modeswitches)<>[] then
                   cgmessage1(cg_e_case_missing_value,tostr(tordconstnode(left).value))
-                else
+                { only warn if the selector was already constant in the source:
+                  if it became constant through inlining or another optimization
+                  (e.g. TranslatePlaceholderCP inlined via fpc_AnsiStr_Check_CodePage),
+                  the warning would refer to code the user did not write }
+                else if not forinline then
                   cgmessage(cg_w_case_incomplete);
                 { no else block, so there is no code to execute at all }
                 result:=cnothingnode.create;

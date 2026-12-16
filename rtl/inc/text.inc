@@ -16,14 +16,280 @@
                     subroutines For TextFile handling
 ****************************************************************************}
 
+{$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
+{ True when t is a UTF-16 file: the file holds UTF-16, the buffer holds UTF-8 }
+function IsUTF16Text(const t: TextRec): Boolean; inline;
+begin
+  IsUTF16Text:=(t.CodePage=CP_UTF16) or (t.CodePage=CP_UTF16BE);
+end;
+
+
+{ Code page of the bytes in the buffer of t }
+function TextBufCodePage(const t: TextRec): TSystemCodePage; inline;
+begin
+  if IsUTF16Text(t) then
+    TextBufCodePage:=CP_UTF8
+  else
+    TextBufCodePage:=t.CodePage;
+end;
+
+
+{ Stores code point aCode as UTF-8 at aDest[aPos] and advances aPos }
+procedure PutUTF8(aDest: PByte; var aPos: SizeInt; aCode: LongWord);
+begin
+  if aCode<$80 then
+    begin
+    aDest[aPos]:=aCode;
+    inc(aPos);
+    end
+  else if aCode<$800 then
+    begin
+    aDest[aPos]:=$C0 or (aCode shr 6);
+    aDest[aPos+1]:=$80 or (aCode and $3F);
+    inc(aPos,2);
+    end
+  else if aCode<$10000 then
+    begin
+    aDest[aPos]:=$E0 or (aCode shr 12);
+    aDest[aPos+1]:=$80 or ((aCode shr 6) and $3F);
+    aDest[aPos+2]:=$80 or (aCode and $3F);
+    inc(aPos,3);
+    end
+  else
+    begin
+    aDest[aPos]:=$F0 or (aCode shr 18);
+    aDest[aPos+1]:=$80 or ((aCode shr 12) and $3F);
+    aDest[aPos+2]:=$80 or ((aCode shr 6) and $3F);
+    aDest[aPos+3]:=$80 or (aCode and $3F);
+    inc(aPos,4);
+    end;
+end;
+
+
+{ Fills the buffer of t with the UTF-8 form of the next UTF-16 data of the file;
+  invalid or incomplete units at the end of the file become U+FFFD }
+procedure _impl_ReadUTF16Buf(var t: TextRec);
+const
+  cRawSize = 512;
+var
+  lRaw: array[0..cRawSize-1] of Byte;
+  lCount, lRead, lMax, lPos, lOut: SizeInt;
+  lUnit, lNext: Word;
+  lCode: LongWord;
+  lAtEnd, lBigEndian: Boolean;
+begin
+  t.BufPos:=0;
+  t.BufEnd:=0;
+  { every 2 bytes of UTF-16 give at most 3 bytes of UTF-8 }
+  if t.BufSize<12 then
+    begin
+    InOutRes:=100;
+    exit;
+    end;
+  lBigEndian:=t.CodePage=CP_UTF16BE;
+  lOut:=0;
+  repeat
+    lCount:=t.UTF16Rest[0];
+    if lCount>0 then
+      Move(t.UTF16Rest[1],lRaw[0],lCount);
+    t.UTF16Rest[0]:=0;
+    lMax:=(t.BufSize div 3)*2-lCount;
+    if lMax>cRawSize-lCount then
+      lMax:=cRawSize-lCount;
+    lRead:=Do_Read(t.Handle,@lRaw[lCount],lMax);
+    if lRead<0 then
+      lRead:=0;
+    lAtEnd:=lRead=0;
+    inc(lCount,lRead);
+    lPos:=0;
+    while lPos<lCount do
+      begin
+      if lPos+1>=lCount then
+        begin
+        { odd byte }
+        if not lAtEnd then
+          break;
+        lCode:=$FFFD;
+        inc(lPos);
+        end
+      else
+        begin
+        if lBigEndian then
+          lUnit:=(lRaw[lPos] shl 8) or lRaw[lPos+1]
+        else
+          lUnit:=lRaw[lPos] or (lRaw[lPos+1] shl 8);
+        if (lUnit>=$D800) and (lUnit<=$DBFF) then
+          begin
+          if lPos+3>=lCount then
+            begin
+            if not lAtEnd then
+              break;
+            lCode:=$FFFD;
+            inc(lPos,2);
+            end
+          else
+            begin
+            if lBigEndian then
+              lNext:=(lRaw[lPos+2] shl 8) or lRaw[lPos+3]
+            else
+              lNext:=lRaw[lPos+2] or (lRaw[lPos+3] shl 8);
+            if (lNext>=$DC00) and (lNext<=$DFFF) then
+              begin
+              lCode:=$10000+((LongWord(lUnit)-$D800) shl 10)+(lNext-$DC00);
+              inc(lPos,4);
+              end
+            else
+              begin
+              lCode:=$FFFD;
+              inc(lPos,2);
+              end;
+            end;
+          end
+        else
+          begin
+          if (lUnit>=$DC00) and (lUnit<=$DFFF) then
+            lCode:=$FFFD
+          else
+            lCode:=lUnit;
+          inc(lPos,2);
+          end;
+        end;
+      PutUTF8(PByte(t.BufPtr),lOut,lCode);
+      end;
+    t.UTF16Rest[0]:=lCount-lPos;
+    if lCount>lPos then
+      Move(lRaw[lPos],t.UTF16Rest[1],lCount-lPos);
+  until (lOut>0) or lAtEnd;
+  t.BufEnd:=lOut;
+end;
+
+
+{ Writes the UTF-8 data in the buffer of t to the file as UTF-16; invalid bytes become U+FFFD.
+  An incomplete character at the end stays in the buffer, unless aFinal is set. }
+procedure _impl_WriteUTF16Buf(var t: TextRec; aFinal: Boolean);
+const
+  cOutSize = 1024;
+var
+  lOut: array[0..cOutSize-1] of Byte;
+  lBuf: PByte;
+  lPos, lLen, lOutPos, lNeed, lIndex: SizeInt;
+  lCode: LongWord;
+  lBigEndian, lValid: Boolean;
+
+  { Appends UTF-16 code unit aUnit to lOut, writing lOut to the file when it is full }
+  procedure PutUnit(aUnit: Word);
+  begin
+    if lOutPos>cOutSize-2 then
+      begin
+      if Do_Write(t.Handle,@lOut[0],lOutPos)<>lOutPos then
+        InOutRes:=101;
+      lOutPos:=0;
+      end;
+    if lBigEndian then
+      begin
+      lOut[lOutPos]:=aUnit shr 8;
+      lOut[lOutPos+1]:=aUnit and $FF;
+      end
+    else
+      begin
+      lOut[lOutPos]:=aUnit and $FF;
+      lOut[lOutPos+1]:=aUnit shr 8;
+      end;
+    inc(lOutPos,2);
+  end;
+
+begin
+  lBigEndian:=t.CodePage=CP_UTF16BE;
+  lBuf:=PByte(t.BufPtr);
+  lLen:=t.BufPos;
+  lPos:=0;
+  lOutPos:=0;
+  while lPos<lLen do
+    begin
+    lCode:=lBuf[lPos];
+    if lCode<$80 then
+      lNeed:=1
+    else if (lCode and $E0)=$C0 then
+      begin
+      lCode:=lCode and $1F;
+      lNeed:=2;
+      end
+    else if (lCode and $F0)=$E0 then
+      begin
+      lCode:=lCode and $0F;
+      lNeed:=3;
+      end
+    else if (lCode and $F8)=$F0 then
+      begin
+      lCode:=lCode and $07;
+      lNeed:=4;
+      end
+    else
+      begin
+      lCode:=$FFFD;
+      lNeed:=1;
+      end;
+    if lNeed>1 then
+      begin
+      lValid:=True;
+      lIndex:=1;
+      while lValid and (lIndex<lNeed) and (lPos+lIndex<lLen) do
+        begin
+        if (lBuf[lPos+lIndex] and $C0)=$80 then
+          lCode:=(lCode shl 6) or (lBuf[lPos+lIndex] and $3F)
+        else
+          lValid:=False;
+        inc(lIndex);
+        end;
+      if lValid and (lPos+lNeed>lLen) and not aFinal then
+        break;
+      if not lValid or (lPos+lNeed>lLen) then
+        begin
+        lCode:=$FFFD;
+        lNeed:=1;
+        end
+      else if ((lNeed=2) and (lCode<$80)) or ((lNeed=3) and (lCode<$800)) or ((lNeed=4) and (lCode<$10000))
+              or ((lCode>=$D800) and (lCode<=$DFFF)) or (lCode>$10FFFF) then
+        lCode:=$FFFD;
+      end;
+    if lCode>=$10000 then
+      begin
+      PutUnit($D800+((lCode-$10000) shr 10));
+      PutUnit($DC00+((lCode-$10000) and $3FF));
+      end
+    else
+      PutUnit(lCode);
+    inc(lPos,lNeed);
+    end;
+  if lOutPos>0 then
+    if Do_Write(t.Handle,@lOut[0],lOutPos)<>lOutPos then
+      InOutRes:=101;
+  t.BufPos:=lLen-lPos;
+  if t.BufPos>0 then
+    Move(lBuf[lPos],lBuf[0],t.BufPos);
+end;
+{$endif FPC_HAS_FEATURE_ANSISTRINGS}
+
+
 Procedure FileCloseFunc(Var t:TextRec);
 Begin
+{$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
+  if IsUTF16Text(t) and (t.Mode=fmOutput) and (t.BufPos>0) then
+    t.WriteUTF16Buf(t,True);
+{$endif FPC_HAS_FEATURE_ANSISTRINGS}
   Do_Close(t.Handle);
   t.Handle:=UnusedHandle;
 End;
 
 Procedure FileReadFunc(var t:TextRec);
 Begin
+{$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
+  if IsUTF16Text(t) then
+    begin
+    t.ReadUTF16Buf(t);
+    exit;
+    end;
+{$endif FPC_HAS_FEATURE_ANSISTRINGS}
   t.BufEnd:=Do_Read(t.Handle,t.Bufptr,t.BufSize);
   t.BufPos:=0;
 End;
@@ -36,6 +302,13 @@ Begin
   { prevent unnecessary system call }
   if t.BufPos=0 then
     exit;
+{$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
+  if IsUTF16Text(t) then
+    begin
+    t.WriteUTF16Buf(t,False);
+    exit;
+    end;
+{$endif FPC_HAS_FEATURE_ANSISTRINGS}
   i:=Do_Write(t.Handle,t.Bufptr,t.BufPos);
   if i<>t.BufPos then
     InOutRes:=101;
@@ -231,6 +504,7 @@ Begin
   TextRec(t)._private:=0;
 
 {$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
+  TextRec(t).UTF16Rest[0]:=0;
   { if no codepage is yet assigned then assign default ansi codepage }
   TextRec(t).CodePage:=TranslatePlaceholderCP(TextRec(t).CodePage);
 {$else FPC_HAS_FEATURE_ANSISTRINGS}
@@ -621,6 +895,9 @@ procedure SetTextCodePage(var T: Text; CodePage: TSystemCodePage);
 begin
 {$if defined(FPC_HAS_FEATURE_ANSISTRINGS)}
   TextRec(T).CodePage:=TranslatePlaceholderCP(CodePage);
+  TextRec(T).ReadUTF16Buf:=@_impl_ReadUTF16Buf;
+  TextRec(T).WriteUTF16Buf:=@_impl_WriteUTF16Buf;
+  TextRec(T).UTF16Rest[0]:=0;
 {$endif}
 end;
 
@@ -943,9 +1220,9 @@ begin
         if SLen > 0 then
           begin
             {$if defined(FPC_HAS_FEATURE_ANSISTRINGS)}
-            if TextRec(f).CodePage<>TranslatePlaceholderCP(StringCodePage(S)) then
+            if TextBufCodePage(TextRec(f))<>TranslatePlaceholderCP(StringCodePage(S)) then
               begin
-                a:=fpc_AnsiStr_To_AnsiStr(S,TextRec(f).CodePage);
+                a:=fpc_AnsiStr_To_AnsiStr(S,TextBufCodePage(TextRec(f)));
                 fpc_WriteBuffer(f,PAnsiChar(a)^,Length(a));
               end
             else
@@ -960,6 +1237,38 @@ end;
 
 
 {$ifdef FPC_HAS_FEATURE_WIDESTRINGS}
+{ Converts aLen UTF-16 code units at aSource to UTF-8 in aDest, without the widestring manager }
+procedure UTF16ToBufUTF8(aSource: PUnicodeChar; aLen: SizeInt; out aDest: RawByteString);
+var
+  lLen: SizeUInt;
+begin
+  aDest:='';
+  if aLen<=0 then
+    exit;
+  SetLength(aDest,aLen*3);
+  lLen:=UnicodeToUtf8(PAnsiChar(aDest),aLen*3+1,aSource,aLen);
+  if lLen>0 then
+    dec(lLen);
+  SetLength(aDest,lLen);
+end;
+
+
+{ Converts aLen bytes of UTF-8 at aSource to UTF-16 in aDest, without the widestring manager }
+procedure BufUTF8ToUTF16(aSource: PAnsiChar; aLen: SizeInt; out aDest: UnicodeString);
+var
+  lLen: SizeUInt;
+begin
+  aDest:='';
+  if aLen<=0 then
+    exit;
+  SetLength(aDest,aLen);
+  lLen:=Utf8ToUnicode(PUnicodeChar(aDest),aLen+1,aSource,aLen);
+  if lLen>0 then
+    dec(lLen);
+  SetLength(aDest,lLen);
+end;
+
+
 Procedure fpc_Write_Text_UnicodeStr (Len : Longint; Var f : Text; const S : UnicodeString); iocheck; compilerproc;
 {
  Writes a UnicodeString to the Text file T
@@ -976,7 +1285,10 @@ begin
         SLen:=Length(s);
         If Len>SLen Then
           fpc_WriteBlanks(f,Len-SLen);
-        WideStringManager.Unicode2AnsiMoveProc(PUnicodeChar(S),a,TextRec(f).CodePage,SLen);
+        if IsUTF16Text(TextRec(f)) then
+          UTF16ToBufUTF8(PUnicodeChar(S),SLen,a)
+        else
+          WideStringManager.Unicode2AnsiMoveProc(PUnicodeChar(S),a,TextRec(f).CodePage,SLen);
         { length(a) can be > slen, e.g. after utf-16 -> utf-8 }
         fpc_WriteBuffer(f,PAnsiChar(a)^,Length(a));
       end;
@@ -1004,7 +1316,10 @@ begin
         SLen:=Length(s);
         If Len>SLen Then
           fpc_WriteBlanks(f,Len-SLen);
-        widestringmanager.Wide2AnsiMoveProc(PWideChar(s), a, TextRec(f).CodePage, SLen);
+        if IsUTF16Text(TextRec(f)) then
+          UTF16ToBufUTF8(PUnicodeChar(PWideChar(s)),SLen,a)
+        else
+          widestringmanager.Wide2AnsiMoveProc(PWideChar(s), a, TextRec(f).CodePage, SLen);
         { length(a) can be > slen, e.g. after utf-16 -> utf-8 }
         fpc_WriteBuffer(f,PAnsiChar(a)^,Length(a));
       end;
@@ -1389,7 +1704,10 @@ Begin
   If TextRec(t).BufPos>=TextRec(t).BufSize Then
     FileFunc(TextRec(t).InOutFunc)(TextRec(t));
   { a widechar can be translated into more than a single ansichar }
-  widestringmanager.Wide2AnsiMoveProc(@c,a,TextRec(t).CodePage,1);
+  if IsUTF16Text(TextRec(t)) then
+    UTF16ToBufUTF8(@c,1,a)
+  else
+    widestringmanager.Wide2AnsiMoveProc(@c,a,TextRec(t).CodePage,1);
   fpc_WriteBuffer(t,PAnsiChar(a)^,Length(a));
 End;
 {$endif FPC_HAS_FEATURE_WIDESTRINGS}
@@ -1832,9 +2150,9 @@ Begin
   Until len<255;
   // Set actual length
   SetLength(s,Slen);
-  SetCodePage(s,TextRec(f).CodePage,false);
+  SetCodePage(s,TextBufCodePage(TextRec(f)),false);
   cp:=TranslatePlaceholderCP(cp);
-  if cp<>TextRec(f).CodePage then
+  if cp<>TextBufCodePage(TextRec(f)) then
     s:=fpc_AnsiStr_To_AnsiStr(s,cp);
 End;
 
@@ -1843,12 +2161,27 @@ Procedure fpc_Read_Text_AnsiStr_Intern(var f : Text;out s : RawByteString;cp : T
 
 
 {$ifdef FPC_HAS_FEATURE_WIDESTRINGS}
+{ Code page in which Readln into a UnicodeString or WideString takes the bytes of t: the file's own,
+  the system code page for CP_NONE }
+function TextReadCodePage(const t: TextRec): TSystemCodePage;
+begin
+  TextReadCodePage:=t.CodePage;
+  if TextReadCodePage=CP_NONE then
+    TextReadCodePage:=DefaultSystemCodePage;
+end;
+
+
 Procedure fpc_Read_Text_UnicodeStr(var f : Text;out us : UnicodeString); iocheck; compilerproc;
 var
   s: RawByteString;
 Begin
-  // all standard input is assumed to be ansi-encoded
-  fpc_Read_Text_AnsiStr_Intern(f,s,DefaultSystemCodePage);
+  if IsUTF16Text(TextRec(f)) then
+    begin
+    fpc_Read_Text_AnsiStr_Intern(f,s,CP_UTF8);
+    BufUTF8ToUTF16(PAnsiChar(s),Length(s),us);
+    exit;
+    end;
+  fpc_Read_Text_AnsiStr_Intern(f,s,TextReadCodePage(TextRec(f)));
   // Convert to unicodestring
   widestringmanager.Ansi2UnicodeMoveProc(PAnsiChar(s),StringCodePage(s),us,Length(s));
 End;
@@ -1858,9 +2191,16 @@ End;
 Procedure fpc_Read_Text_WideStr(var f : Text;out ws : WideString); iocheck; compilerproc;
 var
   s: RawByteString;
+  us: UnicodeString;
 Begin
-  // all standard input is assumed to be ansi-encoded
-  fpc_Read_Text_AnsiStr_Intern(f,s,DefaultSystemCodePage);
+  if IsUTF16Text(TextRec(f)) then
+    begin
+    fpc_Read_Text_AnsiStr_Intern(f,s,CP_UTF8);
+    BufUTF8ToUTF16(PAnsiChar(s),Length(s),us);
+    ws:=us;
+    exit;
+    end;
+  fpc_Read_Text_AnsiStr_Intern(f,s,TextReadCodePage(TextRec(f)));
   // Convert to widestring
   widestringmanager.Ansi2WideMoveProc(PAnsiChar(s),StringCodePage(s),ws,Length(s));
 End;
@@ -1906,8 +2246,30 @@ var
   i: longint;
   { maximum code point length is 6 characters (with UTF-8) }
   str: array[0..5] of AnsiChar;
+  len: longint;
+  us: UnicodeString;
 Begin
   fillchar(str[0],sizeof(str),0);
+  if IsUTF16Text(TextRec(f)) then
+    begin
+    { the buffer holds valid UTF-8: the lead byte gives the length }
+    fpc_Read_Text_Char_intern(f,str[0]);
+    case byte(str[0]) of
+      $C0..$DF: len:=2;
+      $E0..$EF: len:=3;
+      $F0..$F7: len:=4;
+    else
+      len:=1;
+    end;
+    for i:=1 to len-1 do
+      fpc_Read_Text_Char_intern(f,str[i]);
+    BufUTF8ToUTF16(@str[0],len,us);
+    if length(us)=1 then
+      wc:=us[1]
+    else
+      inoutres:=106;
+    exit;
+    end;
   for i:=low(str) to high(str) do
     begin
       fpc_Read_Text_Char_intern(f,str[i]);

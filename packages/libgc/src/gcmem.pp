@@ -151,6 +151,7 @@ Const
       RelocateHeap : nil;
       GetHeapStatus : @CGetHeapStatus;
       GetFPCHeapStatus: @CGetFPCHeapStatus;
+      TryGetMem: nil;
     );
 
 Var

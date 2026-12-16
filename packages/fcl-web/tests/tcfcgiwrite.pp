@@ -1,4 +1,5 @@
-{ Tests TFCgiHandler writing to a connection that the client has reset, and terminating TFCgiHandler.Run. }
+{ Tests TFCgiHandler writing to a connection that the client has reset, terminating TFCgiHandler.Run,
+  and serving on descriptors above 1024. }
 unit tcfcgiwrite;
 
 {$mode objfpc}{$H+}
@@ -34,6 +35,11 @@ type
     procedure HandleSmall(aRequest: TRequest; aResponse: TResponse);
     function Connect: TSocket;
     procedure SendRequest(aSocket: TSocket; const aPath: String; aKeepConnection: Boolean = False);
+    // Sends FCGI_BEGIN_REQUEST and the first half of a params record
+    procedure SendPartialRequest(aSocket: TSocket);
+    // Runs the handler, sends a partial request (aAfterRequest: an answered one), resets (aReset) or closes the
+    // connection, and checks that a request on a new connection is answered
+    procedure CheckServesAfter(aReset, aAfterRequest: Boolean; const aWhat: String);
     function ReadResponse(aSocket: TSocket): String;
     function WaitForThread(aThread: TThread; aSeconds: Integer): Boolean;
     // Terminates the handler and checks that aThread, running the handler, ends
@@ -48,6 +54,13 @@ type
     procedure TestTerminateBeforeConnection;
     procedure TestTerminateAfterRequest;
     procedure TestTerminateOnKeptConnection;
+    procedure TestTerminateOnKeptConnectionWithSelect;
+    procedure TestResetInsideRequest;
+    procedure TestResetKeptConnectionBetweenRequests;
+    procedure TestCloseInsideRecord;
+{$IFDEF UNIX}
+    procedure TestServesHighDescriptor;
+{$ENDIF}
   end;
 
 implementation
@@ -370,6 +383,54 @@ begin
 end;
 
 
+procedure TTestFCgiWrite.SendPartialRequest(aSocket: TSocket);
+
+var
+  lData, lParams: RawByteString;
+
+begin
+  lParams:=FCGIRecord(4,FCGIParam('REQUEST_METHOD','GET')+FCGIParam('PATH_INFO','/small')+FCGIParam('QUERY_STRING',''));
+  lData:=FCGIRecord(1,AnsiChar(0)+AnsiChar(1)+AnsiChar(1)+StringOfChar(AnsiChar(0),5))
+    +Copy(lParams,1,Length(lParams) div 2);
+  AssertEquals('Partial request sent',Length(lData),fpSend(aSocket,@lData[1],Length(lData),0));
+end;
+
+
+procedure TTestFCgiWrite.CheckServesAfter(aReset, aAfterRequest: Boolean; const aWhat: String);
+
+var
+  lThread: TRunThread;
+  lClient: TSocket;
+
+begin
+  lThread:=TRunThread.Create(FHandler);
+  lClient:=Connect;
+  if aAfterRequest then
+    begin
+    SendRequest(lClient,'/small',True);
+    AssertTrue(aWhat+': first request answered',Pos('small ok',ReadResponse(lClient))>0);
+    end
+  else
+    SendPartialRequest(lClient);
+  Sleep(200);
+  if aReset then
+    ResetSocket(lClient)
+  else
+    CloseSocket(lClient);
+  Sleep(200);
+  AssertFalse(aWhat+': Run goes on ('+lThread.Error+')',lThread.Finished);
+  lClient:=Connect;
+  try
+    SendRequest(lClient,'/small');
+    AssertTrue(aWhat+': the next request on a new connection is answered',Pos('small ok',ReadResponse(lClient))>0);
+  finally
+    CloseSocket(lClient);
+  end;
+  CheckTerminates(lThread);
+  lThread.Free;
+end;
+
+
 function TTestFCgiWrite.ReadResponse(aSocket: TSocket): String;
 
 var
@@ -591,6 +652,97 @@ begin
   end;
   lThread.Free;
 end;
+
+
+procedure TTestFCgiWrite.TestResetInsideRequest;
+
+begin
+  CheckServesAfter(True,False,'reset inside a request');
+end;
+
+
+procedure TTestFCgiWrite.TestResetKeptConnectionBetweenRequests;
+
+begin
+  CheckServesAfter(True,True,'reset of a kept connection');
+end;
+
+
+procedure TTestFCgiWrite.TestCloseInsideRecord;
+
+begin
+  CheckServesAfter(False,False,'close inside a record');
+end;
+
+
+procedure TTestFCgiWrite.TestTerminateOnKeptConnectionWithSelect;
+
+var
+  lThread: TRunThread;
+  lClient: TSocket;
+
+begin
+  FHandler.ProtocolOptions:=FHandler.ProtocolOptions+[poUseSelect];
+  lThread:=TRunThread.Create(FHandler);
+  lClient:=Connect;
+  try
+    SendRequest(lClient,'/small',True);
+    AssertTrue('Request answered',Pos('small ok',ReadResponse(lClient))>0);
+    CheckTerminates(lThread);
+  finally
+    CloseSocket(lClient);
+  end;
+  lThread.Free;
+end;
+
+
+{$IFDEF UNIX}
+procedure TTestFCgiWrite.TestServesHighDescriptor;
+
+const
+  cMinHandle = 1100;
+var
+  lLimit: TRLimit;
+  lFiller: array of LongInt;
+  lHandle: LongInt;
+  lThread: TRunThread;
+  lClient: TSocket;
+  I: Integer;
+
+begin
+  AssertEquals('Open file limit read',0,FpGetRLimit(RLIMIT_NOFILE,@lLimit));
+  if lLimit.rlim_cur<cMinHandle+100 then
+    begin
+    if lLimit.rlim_max<cMinHandle+100 then
+      Ignore('The open file limit does not allow descriptors above '+IntToStr(cMinHandle));
+    lLimit.rlim_cur:=cMinHandle+100;
+    AssertEquals('Open file limit raised',0,FpSetRLimit(RLIMIT_NOFILE,@lLimit));
+    end;
+  lFiller:=nil;
+  try
+    repeat
+      lHandle:=FpOpen('/dev/null',O_RDONLY);
+      AssertTrue('Descriptor opened',lHandle>=0);
+      SetLength(lFiller,Length(lFiller)+1);
+      lFiller[High(lFiller)]:=lHandle;
+    until lHandle>=cMinHandle;
+    lThread:=TRunThread.Create(FHandler);
+    lClient:=Connect;
+    try
+      AssertTrue('The client socket is above 1024',lClient>=cMinHandle);
+      SendRequest(lClient,'/small');
+      AssertTrue('A request on a descriptor above 1024 is answered',Pos('small ok',ReadResponse(lClient))>0);
+    finally
+      CloseSocket(lClient);
+    end;
+    CheckTerminates(lThread);
+    lThread.Free;
+  finally
+    for I:=0 to High(lFiller) do
+      FpClose(lFiller[I]);
+  end;
+end;
+{$ENDIF}
 
 
 initialization

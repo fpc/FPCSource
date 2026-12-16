@@ -6,6 +6,7 @@ src/fpjson.pp=namespaced/FpJson.Data.pp
 src/jsonscanner.pp=namespaced/FpJson.Scanner.pp
 src/json2yaml.pp=namespaced/FpJson.Json2Yaml.pp
 src/fpjsonrtti.pp=namespaced/FpJson.Rtti.pp
+src/fpjsonextrtti.pp=namespaced/FpJson.ExtRtti.pp
 src/fpjsonapply.pp=namespaced/FpJson.Apply.pp
 src/fpjsonvalue.pp=namespaced/FpJson.Value.pp
 src/jsonparser.pp=namespaced/FpJson.Parser.pp

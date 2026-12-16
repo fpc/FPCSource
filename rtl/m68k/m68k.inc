@@ -71,10 +71,34 @@ begin
   SetFPSR(0);
 end;
 
+{ initializes the softfloat state of the current thread with the default
+  control word, the fpu itself is initialized by SysResetFPU }
 {$DEFINE FPC_SYSTEM_HAS_SYSINITFPU}
 procedure SysInitFPU;
+const
+  bits2rm: array[0..3] of TFPURoundingMode = (rmNearest,rmTruncate,rmDown,rmUp);
+var
+  mask: TFPUExceptionMask;
 begin
-  softfloat_exception_mask:=[float_flag_underflow,float_flag_inexact,float_flag_denormal];
+  { there is no denormal exception }
+  mask:=[exDenormalized];
+  { OPERR }
+  if (Default68KFPCR and (1 shl 13))=0 then
+    include(mask,exInvalidOp);
+  { DZ }
+  if (Default68KFPCR and (1 shl 10))=0 then
+    include(mask,exZeroDivide);
+  { OVFL }
+  if (Default68KFPCR and (1 shl 12))=0 then
+    include(mask,exOverflow);
+  { UNFL }
+  if (Default68KFPCR and (1 shl 11))=0 then
+    include(mask,exUnderflow);
+  { INEX2 }
+  if (Default68KFPCR and (1 shl 9))=0 then
+    include(mask,exPrecision);
+  softfloat_exception_mask:=mask;
+  softfloat_rounding_mode:=bits2rm[(Default68KFPCR shr 4) and 3];
   softfloat_exception_flags:=[];
   SetFPSR(0);
 end;

@@ -328,7 +328,7 @@ implementation
       systems,
       verbose,globals,fmodule,ppu,
       aasmbase,aasmdata,
-      symconst,defutil,defcmp,
+      symconst,symutil,defutil,defcmp,
       htypechk,pass_1,
       ncnv,nflw,nld,ninl,nadd,ncon,nmem,nset,nobjc,
       pgenutil,
@@ -793,10 +793,21 @@ implementation
             if is_open_array(left.resultdef) or
                is_array_of_const(left.resultdef) or
                (is_dynamic_array(left.resultdef) and
-                is_open_array(parasym.vardef)) then
+                is_open_array(parasym.vardef)) or
+               { a slice: left is its first element, third its high value }
+               assigned(third) then
               begin
                  paratemp:=ctempcreatenode.create(voidpointertype,voidpointertype.size,tt_persistent,true);
-                 if is_dynamic_array(left.resultdef) then
+                 if assigned(third) then
+                   begin
+                     { the slice starts at left and has high+1 elements }
+                     arraybegin:=left;
+                     arraysize:=caddnode.create(muln,
+                       caddnode.create(addn,third.getcopy,genintconstnode(1)),
+                       genintconstnode(tarraydef(parasym.vardef).elementdef.size)
+                     );
+                   end
+                 else if is_dynamic_array(left.resultdef) then
                    begin
                       { note that in insert_typeconv, this dynamic array was
                         already converted into an open array (-> dereferenced)
@@ -1133,6 +1144,14 @@ implementation
 
         if assigned(fparainit) then
           firstpass(fparainit);
+        { a [Weak] reference passed by reference, other than as the interface
+          it names, is passed as its control block pointer }
+        if assigned(parasym) and
+           ((parasym.varspez in [vs_var,vs_out]) or
+            (parasym.vardef.typ=formaldef) or
+            ((parasym.varspez=vs_constref) and
+             not is_interfacecom_or_dispinterface(parasym.vardef))) then
+          mark_weak_ref_slot(left);
         firstpass(left);
         if assigned(fparacopyback) then
           firstpass(fparacopyback);
@@ -1150,6 +1169,24 @@ implementation
         statements : tstatementnode;
         temp : ttempcreatenode;
         owningprocdef: tprocdef;
+
+      { the number of this parameter as the user counts them }
+      function visible_para_nr: longint;
+        var
+          i : longint;
+          pd : tabstractprocdef;
+        begin
+          result:=0;
+          pd:=callnode.procdefinition;
+          for i:=0 to pd.paras.count-1 do
+            begin
+              if not(vo_is_hidden_para in tparavarsym(pd.paras[i]).varoptions) then
+                inc(result);
+              if pd.paras[i]=parasym then
+                break;
+            end;
+        end;
+
       begin
          { Be sure to have the resultdef }
          if not assigned(left.resultdef) then
@@ -1403,7 +1440,24 @@ implementation
                    begin
                      { check if the argument is allowed }
                      if (parasym.varspez in [vs_out,vs_var]) then
-                       valid_for_var(left,true);
+                       begin
+                         valid_for_var(left,true);
+                         { the callee would count an [Unsafe] reference as an
+                           ordinary one of its type }
+                         if is_managed_type(parasym.vardef) and
+                            is_unsafe_ref_node(left) then
+                           CGMessagePos3(left.fileinfo,parser_e_call_by_ref_without_typeconv,
+                             tostr(visible_para_nr),
+                             '[Unsafe] '+left.resultdef.typename,
+                             parasym.vardef.typename)
+                         { and a [Weak] one holds a control block pointer }
+                         else if is_managed_type(parasym.vardef) and
+                            is_weak_ref_node(left) then
+                           CGMessagePos3(left.fileinfo,parser_e_call_by_ref_without_typeconv,
+                             tostr(visible_para_nr),
+                             '[Weak] '+left.resultdef.typename,
+                             parasym.vardef.typename);
+                       end;
                    end;
 
                  if parasym.varspez in [vs_var,vs_out,vs_constref] then
@@ -1411,6 +1465,7 @@ implementation
 
                  if (parasym.varspez=vs_const) and (parasym.vardef.typ=formaldef) then
                    begin
+                     set_varstate(left,vs_read,[vsf_must_be_valid]);
                      { compilerprocs never capture the address of their
                        parameters }
                      if (po_compilerproc in callnode.procdefinition.procoptions) or
@@ -2564,12 +2619,24 @@ implementation
                      a) goes wrong (it cannot deal with a temp node)
                      b) would give a generic result instead of one specific to
                         this constant string
+                   Also, a cst_conststring has an array[0..len-1] resultdef,
+                   whose high() is len-1 instead of the shortstring length
+                   min(len,255).
                  }
-                 if p.nodetype<>stringconstn then
-                   maybe_load_in_temp(p);
-                 { handle via a normal inline in_high_x node }
-                 loadconst := false;
-                 hightree := geninlinenode(in_high_x,false,p.getcopy);
+                 if p.nodetype=stringconstn then
+                   begin
+                     if tstringconstnode(p).len>255 then
+                       len:=255
+                     else
+                       len:=tstringconstnode(p).len;
+                   end
+                 else
+                   begin
+                     maybe_load_in_temp(p);
+                     { handle via a normal inline in_high_x node }
+                     loadconst := false;
+                     hightree := geninlinenode(in_high_x,false,p.getcopy);
+                   end;
                end
               else
                { handle special case of passing an single string to an array of string }
@@ -2593,7 +2660,10 @@ implementation
                 end;
            end;
         else
-          len:=0;
+          if is_open_string(paradef) and is_char(p.resultdef) then
+            len:=1
+          else
+            len:=0;
         end;
         if loadconst then
           hightree:=cordconstnode.create(len,sizesinttype,true)
@@ -3580,6 +3650,13 @@ implementation
         if not valid_for_var(aktassignmentnode.left,false) then
           exit;
 
+        { the function would count the reference it stores there, and release
+          the uncounted one it replaces; a [Weak] one holds a control block
+          pointer }
+        if is_unsafe_ref_node(aktassignmentnode.left) or
+           is_weak_ref_node(aktassignmentnode.left) then
+          exit;
+
         { destination must be a simple load so it doesn't need a temp when
           it is evaluated }
         if not is_simple_para_load(aktassignmentnode.left,false) then
@@ -3683,12 +3760,47 @@ implementation
       end;
 
 
+    { whether def holds by value a record with management operators }
+    function has_management_operators(def: tdef): boolean;
+      var
+        i : longint;
+        sym : tsym;
+      begin
+        result:=false;
+        while (def.typ=arraydef) and not is_dynamic_array(def) do
+          def:=tarraydef(def).elementdef;
+        if (def.typ=recorddef) and
+           (trecordsymtable(trecorddef(def).symtable).managementoperators<>[]) then
+          exit(true);
+        while assigned(def) and ((def.typ=recorddef) or is_object(def)) do
+          begin
+            for i:=0 to tabstractrecorddef(def).symtable.symlist.count-1 do
+              begin
+                sym:=tsym(tabstractrecorddef(def).symtable.symlist[i]);
+                if is_normal_fieldvarsym(sym) and
+                   has_management_operators(tfieldvarsym(sym).vardef) then
+                  exit(true);
+              end;
+            if def.typ=objectdef then
+              def:=tobjectdef(def).childof
+            else
+              def:=nil;
+          end;
+      end;
+
+
     procedure tcallnode.maybe_create_funcret_node;
       var
         temp : ttempcreatenode;
+        outresult : boolean;
       begin
         if procdefinition.proctypeoption=potype_constructor then
           exit;
+        { managed safecall result, written by the callee as [out, retval] }
+        outresult:=procdefinition.generate_safecall_wrapper and
+          not(cnf_do_inline in callnodeflags) and
+          is_managed_type(resultdef) and
+          not has_management_operators(resultdef);
         { For the function result we need to create a temp node for:
             - Inlined functions
             - Types requiring initialization/finalization
@@ -3714,7 +3826,7 @@ implementation
               of the refcount before being assigned. This is all done after the call so there
               is no issue with exceptions and possible use of the old value in the called
               function }
-            if funcret_can_be_reused then
+            if funcret_can_be_reused and not outresult then
               begin
                 funcretnode:=aktassignmentnode.left.getcopy;
                 include(funcretnode.flags,nf_is_funcret);
@@ -3730,7 +3842,8 @@ implementation
                 { if a managed type is returned by reference, assigning something
                   to the result on the caller side will take care of decreasing
                   the reference count }
-                if paramanager.ret_in_param(resultdef,procdefinition) then
+                if paramanager.ret_in_param(resultdef,procdefinition) and
+                   not outresult then
                   temp.includetempflag(ti_nofini);
                 add_init_statement(temp);
                 { When the function result is not used in an inlined function
@@ -3984,6 +4097,7 @@ implementation
         currpara : tparavarsym;
         hiddentree : tnode;
         paradef  : tdef;
+        isslice  : boolean;
       begin
         pt:=tcallparanode(left);
         oldppt:=pcallparanode(@left);
@@ -4028,12 +4142,20 @@ implementation
                     internalerror(200304081);
                   { we need the information of the previous parameter }
                   paradef:=tparavarsym(procdefinition.paras[i-1]).vardef;
+                  { gen_high_tree replaces a slice by its first element }
+                  isslice:=(pt.left.nodetype=vecn) and
+                    (tvecnode(pt.left).right.nodetype=rangen);
                   hiddentree:=gen_high_tree(pt.left,paradef);
                   { for open array of managed type, a copy of high parameter is
-                    necessary to properly initialize before the call }
+                    necessary to properly initialize before the call, and
+                    for a slice passed by value, which the caller has to copy,
+                    to get the size of the copy }
                   if is_open_array(paradef) and
-                    (tparavarsym(procdefinition.paras[i-1]).varspez=vs_out) and
-                     is_managed_type(tarraydef(paradef).elementdef) then
+                    (((tparavarsym(procdefinition.paras[i-1]).varspez=vs_out) and
+                      is_managed_type(tarraydef(paradef).elementdef)) or
+                     ((tparavarsym(procdefinition.paras[i-1]).varspez=vs_value) and
+                      isslice and
+                      (target_info.system in systems_caller_copy_addr_value_para))) then
                     begin
                       typecheckpass(hiddentree);
                       {this eliminates double call to fpc_dynarray_high, if any}
@@ -5415,15 +5537,26 @@ implementation
             { can be nil in case of internally generated labels like $raiseaddr }
             assigned(tloadnode(n).symtable) and
             { globals and fields of (possibly global) objects could always be changed in the callee }
-            ((tloadnode(n).symtable.symtabletype in [globalsymtable,ObjectSymtable]) or
-            { statics can only be modified by functions in the same unit }
-             ((tloadnode(n).symtable.symtabletype = staticsymtable) and
-              (tloadnode(n).symtable = TSymtable(arg))) or
+            ((tloadnode(n).symtable.symtabletype in [globalsymtable,staticsymtable,ObjectSymtable]) or
              { if the addr of the symbol is taken somewhere, it can be also non-local }
              ((tloadnode(n).symtableentry.typ in [localvarsym,paravarsym,staticvarsym]) and
-	      (tabstractvarsym(tloadnode(n).symtableentry).addr_taken))
+	      (tabstractvarsym(tloadnode(n).symtableentry).addr_taken)) or
+             { parameters passed by reference might refer to anything }
+             ((tloadnode(n).symtableentry.typ = paravarsym) and
+              (tparavarsym(tloadnode(n).symtableentry).varspez in [vs_var,vs_out,vs_constref])) or
+             { local variables and parameters can be changed by nested functions;
+               varstate is not evaluated yet, it needs to be fixed first }
+             ((tloadnode(n).symtableentry.typ in [localvarsym,paravarsym]) and
+              tabstractvarsym(tloadnode(n).symtableentry).different_scope { and
+              (not(tabstractvarsym(tloadnode(n).symtableentry).varstate in [vs_initialised,vs_declared,vs_read]) or
+
+               // considering is_managed_type makes no sense
+               is_managed_type(n.resultdef))})
             )
            ) or
+           { temps can be the local variables of an already inlined routine }
+           ((n.nodetype = temprefn) and
+            (ti_addr_taken in ttemprefnode(n).tempflags)) or
            ((n.nodetype = subscriptn) and
             (tsubscriptnode(n).vs.owner.symtabletype = ObjectSymtable)) then
           result := fen_norecurse_true;
@@ -5444,8 +5577,12 @@ implementation
         { We don't need temps for parameters that are already temps, except if
           the passed temp could be put in a regvar while the parameter inside
           the routine cannot be (e.g., because its address is taken in the
-          routine), or if the temp is a const and the parameter gets modified }
+          routine), or if the temp is a const and the parameter gets modified.
+
+          This does not apply to value parameters: the temp might be a variable
+          of an already inlined routine, so it can be still used after the call }
         if (para.left.nodetype=temprefn) and
+           (para.parasym.varspez<>vs_value) and
            (not(ti_may_be_in_reg in ttemprefnode(para.left).tempflags) or
             not(tparavarsym(para.parasym).varregable in [vr_none,vr_addr])) and
            (not(ti_const in ttemprefnode(para.left).tempflags) or
@@ -5475,8 +5612,9 @@ implementation
           parameters that are passed by value.
 
           However, if we pass a global variable, an object field, a variable
-          whose address has been taken, or an expression containing a pointer
-          dereference as parameter, this value could be modified in other ways
+          whose address has been taken, a parameter passed by reference, a
+          variable modified by a nested function, or an expression containing a
+          pointer dereference as parameter, this value could be modified in other ways
           as well (even inside the callee) and in such cases we still create a
           temp to be on the safe side.
 
@@ -5490,7 +5628,7 @@ implementation
              (para.parasym.varstate in [vs_initialised,vs_declared,vs_read])) or
             ((para.parasym.varspez=vs_const) and
              not pushconstaddr)) and
-           foreachnodestatic(para.left,@nonlocalvars,pointer(symtableproc)) then
+           foreachnodestatic(para.left,@nonlocalvars,nil) then
           exit(true);
 
         { Value parameters of which we know they are modified by definition

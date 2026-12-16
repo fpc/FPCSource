@@ -20,5 +20,5 @@
                                 // (which is a GNU extension)
 {$define hassysctl}             // Use sysctl unit
 
-{ SigTimedWait syscal does not seem to exist for OpenBSD OS }
+{ SigTimedWait syscall does not seem to exist for OpenBSD OS }
 {$define FPC_SYS_SIGTIMEDWAIT_UNAVAILABLE}

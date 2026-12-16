@@ -12,7 +12,34 @@
 
 **********************************************************************}
 
-{$ifdef usestime}
+{$if defined(linux) and defined(FPC_LINUX_SYSCALL_TIME64)}
+
+{ there is no settimeofday_time64, so use clock_settime64 like glibc does }
+function fpsettimeofday(tp:ptimeval;tzp:ptimezone):cint;
+var
+  kts : kernel_timespec;
+begin
+  fpsettimeofday:=0;
+  { the time zone does not depend on the size of time_t }
+  if assigned(tzp) then
+    begin
+      fpsettimeofday:=do_SysCall(Syscall_nr_settimeofday,TSysParam(nil),TSysParam(tzp));
+      if fpsettimeofday<>0 then
+        exit;
+    end;
+  if assigned(tp) then
+    begin
+      if (tp^.tv_usec<0) or (tp^.tv_usec>=1000000) then
+        begin
+          fpseterrno(ESysEINVAL);
+          exit(-1);
+        end;
+      time64_timeval_to_kts(tp^,kts);
+      fpsettimeofday:=do_SysCall(syscall_nr_clock_settime64,time64_clock_realtime,TSysParam(@kts));
+    end;
+end;
+
+{$elseif defined(usestime)}
 
 function stime (t:ptime_t):cint;
 begin

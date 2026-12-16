@@ -71,7 +71,7 @@ Type
     after other connections were already committed, EOPFPartialCommit
     is raised and the remaining transactions are rolled back.
 
-    Errors raised by a failed rollback carry the ErrorCode, SQLState and
+    Errors raised by a failed rollback have the ErrorCode, SQLState and
     OriginalClassName (EOPF) of the first database error.
 
     After a failed rollback of a transaction the handler started, the
@@ -145,6 +145,9 @@ Type
   empty DatabaseName (temporary database), ':memory:', a URI file name
   'file::memory:' or with 'mode=memory', or OpenFlags with sofMemory. }
 function IsSQLiteMemoryDatabase(aConnection: TSQLConnection): Boolean;
+
+// True when aDatabaseName names a SQLite database that closing would lose (see IsSQLiteMemoryDatabase)
+function IsSQLiteMemoryDatabaseName(const aDatabaseName: String): Boolean;
 
 implementation
 
@@ -397,9 +400,21 @@ begin
   Result:=False;
 end;
 
-function IsSQLiteMemoryDatabase(aConnection: TSQLConnection): Boolean;
+function IsSQLiteMemoryDatabaseName(const aDatabaseName: String): Boolean;
 var
   DBName: String;
+begin
+  // '' is a temporary database, deleted when it is closed
+  DBName:=LowerCase(Trim(aDatabaseName));
+  if (DBName='') or (DBName=':memory:') then
+    Exit(True);
+  // URI file names: file::memory:, file:name?mode=memory
+  Result:=(Copy(DBName, 1, 5)='file:')
+          and ((Copy(DBName, 6, 8)=':memory:') or (Pos('mode=memory', DBName)>0));
+end;
+
+
+function IsSQLiteMemoryDatabase(aConnection: TSQLConnection): Boolean;
 begin
   Result:=False;
   if aConnection=Nil then
@@ -411,13 +426,7 @@ begin
   end
   else if not IsSQLiteConnectionClass(aConnection) then
     Exit;
-  // '' is a temporary database, deleted when it is closed
-  DBName:=LowerCase(Trim(aConnection.DatabaseName));
-  if (DBName='') or (DBName=':memory:') then
-    Exit(True);
-  // URI file names: file::memory:, file:name?mode=memory
-  if (Copy(DBName, 1, 5)='file:')
-     and ((Copy(DBName, 6, 8)=':memory:') or (Pos('mode=memory', DBName)>0)) then
+  if IsSQLiteMemoryDatabaseName(aConnection.DatabaseName) then
     Exit(True);
   // TSQLite3Connection.OpenFlags with sofMemory (not reachable through a TSQLConnector)
   if IsPublishedProp(aConnection, 'OpenFlags')

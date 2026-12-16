@@ -107,6 +107,7 @@ Type
 
   TTestOpenApiReaderPathParameters = Class(TTestOpenAPIReader)
     Procedure TestGetParametersEmpty;
+    Procedure TestParameterReference;
   end;
 
   TTestOpenApiReaderPathResponses = Class(TTestOpenAPIReader)
@@ -119,6 +120,7 @@ Type
     Procedure TestContentExamples;
     Procedure TestContentEncodingEmpty;
     Procedure TestContentEncodingContentType;
+    Procedure TestReference;
   end;
 
   TTestOpenApiReaderPathSecurity = Class(TTestOpenAPIReader)
@@ -752,6 +754,16 @@ begin
 end;
 
 
+procedure TTestOpenApiReaderPathParameters.TestParameterReference;
+
+begin
+  TestRead('{ "paths" : { "api" : { "parameters": [ { "$ref" : "#/components/parameters/Id" } ] } } }');
+  AssertTrue('OpenAPI.paths.api.parameters[0] has reference',OpenAPI.Paths['api'].parameters[0].HasReference);
+  AssertEquals('OpenAPI.paths.api.parameters[0].$ref','#/components/parameters/Id',OpenAPI.Paths['api'].parameters[0].Reference.Ref);
+  AssertEquals('OpenAPI.paths.api.parameters[0] has no extensions',0,OpenAPI.Paths['api'].parameters[0].Extensions.Count);
+end;
+
+
 procedure TTestOpenApiReaderPathResponses.TestEmpty;
 
 begin
@@ -882,6 +894,17 @@ begin
   AssertNotNull('OpenAPI.paths.api.get.responses.default.content.application/json.encoding',OpenAPI.Paths['api'].get.responses['default'].content['application/json'].encoding);
   AssertNotNull('OpenAPI.paths.api.get.responses.default.content.application/json.encoding.abc',OpenAPI.Paths['api'].get.responses['default'].content['application/json'].encoding['abc']);
   AssertEquals('OpenAPI.paths.api.get.responses.default.content.application/json.encoding.abc.contentType','application/json',OpenAPI.Paths['api'].get.responses['default'].content['application/json'].encoding['abc'].contentType);
+end;
+
+
+procedure TTestOpenApiReaderPathResponses.TestReference;
+
+begin
+  TestRead('{ "paths" : { "api" : { "get" : { "responses": { "404" : { "$ref" : "#/components/responses/Error" } } } } } }');
+  AssertNotNull('OpenAPI.paths.api.get.responses.404',OpenAPI.Paths['api'].get.responses['404']);
+  AssertTrue('OpenAPI.paths.api.get.responses.404 has reference',OpenAPI.Paths['api'].get.responses['404'].HasReference);
+  AssertEquals('OpenAPI.paths.api.get.responses.404.$ref','#/components/responses/Error',OpenAPI.Paths['api'].get.responses['404'].Reference.Ref);
+  AssertEquals('OpenAPI.paths.api.get.responses.404 has no extensions',0,OpenAPI.Paths['api'].get.responses['404'].Extensions.Count);
 end;
 
 

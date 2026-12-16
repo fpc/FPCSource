@@ -141,6 +141,7 @@ type
   protected
     // override this if you want to subclass the parameter
     function CreateParam(const aType: TPascaltype; const aOriginalName, aName, aTypeName: String; aParam: TParameter     ): TAPIServiceMethodParam; virtual;
+    // Put path parameters first, in path template order. Other parameters keep their order.
     Procedure SortParams;
   Public
     Constructor create (aOperation : TApiOperation; aPath : TPathItem; aService : TAPIService; const aMethod : String);
@@ -279,6 +280,8 @@ type
     function IsRequestBodyApplicationJSON(aOperation: TAPIOperation): Boolean; virtual;
     // Is the response content application/json or no response content
     function IsResponseContentApplicationJSON(aOperation: TAPIOperation): boolean; virtual;
+    // Does the first response have no content at all (e.g. 204) ?
+    function IsResponseContentEmpty(aOperation: TAPIOperation): boolean; virtual;
     // is the response content streamable ?
     function IsResponseContentStreamable(aOperation: TAPIOperation): boolean; virtual;
     // Is the request body application/json or no request body
@@ -309,6 +312,12 @@ type
     procedure CollectMethodResponses(aMethod: TAPIServiceMethod); virtual;
     // Get type data for a response's content type
     function GetResponseTypeData(aResponse: TResponse; const aContentType: String): TAPITypeData; virtual;
+    // Return the parameter a #/components/parameters reference points to, or aParam itself.
+    function ResolveParameter(aParam: TParameterOrReference): TParameterOrReference; virtual;
+    // Return the response a #/components/responses reference points to, or aResponse itself.
+    function ResolveResponse(aResponse: TResponseOrReference): TResponseOrReference; virtual;
+    // Add the parameters of a path item that the operation does not redefine, then those of the operation.
+    procedure AddServiceMethodParams(aService: TAPIservice; aMethod: TAPIServiceMethod; aPath: TPathItem; aOperation: TAPIOperation); virtual;
     // Add a parameter to a method.
     function AddServiceMethodParam(aService: TAPIservice; aMethod: TAPIServiceMethod; Idx: Integer; aParam: TParameterOrReference   ): TAPIServiceMethodParam; virtual;
     // Check the input of various operations of a OpenAPI path item. Used in determining the need for serialization
@@ -429,15 +438,6 @@ begin
   Result:=CompareText(lMethod1.MethodName,lMethod2.MethodName);
 end;
 
-function CompareParamName(Item1, Item2: Pointer): Integer;
-
-var
-  lParam1 : TAPIServiceMethodParam absolute Item1;
-  lParam2 : TAPIServiceMethodParam absolute Item2;
-begin
-  Result:=CompareText(lParam1.Name,lParam2.Name);
-end;
-
 
 { TAPIResponseInfo }
 
@@ -465,6 +465,10 @@ function TAPIServiceMethodParam.Getlocation: TParamLocation;
 begin
   if FParameter.In_='query' then
     Result:=plQuery
+  else if FParameter.In_='header' then
+    Result:=plHeader
+  else if FParameter.In_='cookie' then
+    Result:=plCookie
   else
     Result:=plPath;
 end;
@@ -615,8 +619,35 @@ begin
 end;
 
 procedure TAPIServiceMethod.SortParams;
+
+  // Position of a path parameter in the path template, MaxInt for other parameters.
+  function OrderKey(aIndex : Integer) : Integer;
+
+  var
+    lParam : TAPIServiceMethodParam;
+
+  begin
+    lParam:=Param[aIndex];
+    if lParam.Location<>plPath then
+      Exit(MaxInt);
+    Result:=Pos('{'+lParam.OriginalName+'}',FPath.PathComponent);
+    if Result=0 then
+      Result:=MaxInt-1;
+  end;
+
+var
+  I,J : Integer;
+
 begin
-   FParams.Sort(@CompareParamName);
+  For I:=1 to FParams.Count-1 do
+    begin
+    J:=I;
+    While (J>0) and (OrderKey(J-1)>OrderKey(J)) do
+      begin
+      FParams.Exchange(J-1,J);
+      Dec(J);
+      end;
+    end;
 end;
 
 constructor TAPIServiceMethod.create(aOperation: TApiOperation;
@@ -1039,7 +1070,12 @@ begin
         sstInteger:
           lData:=CreatePascalType(I,ptInteger,lName,lTypeName,lSchema);
         sstArray:
+          begin
           lData:=CreatePascalType(I,ptArray,lName,lTypeName,lSchema);
+          if (lSchema.Items.Count=1) and (lSchema.Items[0].Ref='')
+             and (GetArrayElementType(lSchema) in [sstBoolean,sstInteger,sstNumber,sstString]) then
+            lData.ElementTypeData:=GetSchemaTypeData(Nil,lSchema.Items[0]);
+          end;
       end;
       ConfigType(lData);
       AddType(lName,lData);
@@ -1183,6 +1219,105 @@ begin
   Result:=PrettyPrint(EscapeKeyWord(Sanitize(Result)));
 end;
 
+function TAPIData.ResolveParameter(aParam: TParameterOrReference): TParameterOrReference;
+
+const
+  ParametersRef = '#/components/parameters/';
+  MaxDepth = 16;
+
+var
+  lName : String;
+  lDepth : Integer;
+
+begin
+  Result:=aParam;
+  lDepth:=0;
+  While Result.HasReference and (Pos(ParametersRef,Result.Reference.Ref)=1) do
+    begin
+    Inc(lDepth);
+    if lDepth>MaxDepth then
+      Raise EGenAPI.CreateFmt('Parameter reference too deep: %s',[aParam.Reference.Ref]);
+    lName:=Copy(Result.Reference.Ref,Length(ParametersRef)+1);
+    if not (FAPI.HasKeyWord(oakComponents) and FAPI.Components.HasKeyWord(ckParameters)) then
+      Raise EGenAPI.CreateFmt('Unknown parameter reference: %s',[Result.Reference.Ref]);
+    Result:=FAPI.Components.Parameters[lName];
+    if Result=Nil then
+      Raise EGenAPI.CreateFmt('Unknown parameter reference: %s',[aParam.Reference.Ref]);
+    end;
+end;
+
+function TAPIData.ResolveResponse(aResponse: TResponseOrReference): TResponseOrReference;
+
+const
+  ResponsesRef = '#/components/responses/';
+  MaxDepth = 16;
+
+var
+  lName : String;
+  lDepth : Integer;
+
+begin
+  Result:=aResponse;
+  lDepth:=0;
+  While Result.HasReference and (Pos(ResponsesRef,Result.Reference.Ref)=1) do
+    begin
+    Inc(lDepth);
+    if lDepth>MaxDepth then
+      Raise EGenAPI.CreateFmt('Response reference too deep: %s',[aResponse.Reference.Ref]);
+    lName:=Copy(Result.Reference.Ref,Length(ResponsesRef)+1);
+    if not (FAPI.HasKeyWord(oakComponents) and FAPI.Components.HasKeyWord(ckResponses)) then
+      Raise EGenAPI.CreateFmt('Unknown response reference: %s',[Result.Reference.Ref]);
+    Result:=FAPI.Components.Responses[lName];
+    if Result=Nil then
+      Raise EGenAPI.CreateFmt('Unknown response reference: %s',[aResponse.Reference.Ref]);
+    end;
+end;
+
+procedure TAPIData.AddServiceMethodParams(aService: TAPIservice; aMethod: TAPIServiceMethod; aPath: TPathItem; aOperation: TAPIOperation);
+
+  function Redefined(aParam : TParameterOrReference) : Boolean;
+
+  var
+    I : Integer;
+    lOwn : TParameterOrReference;
+
+  begin
+    Result:=False;
+    if not aOperation.HasKeyWord(okParameters) then
+      exit;
+    I:=0;
+    While (not Result) and (I<aOperation.Parameters.Count) do
+      begin
+      lOwn:=ResolveParameter(aOperation.Parameters[I]);
+      Result:=SameText(lOwn.Name,aParam.Name) and SameText(lOwn.In_,aParam.In_);
+      Inc(I);
+      end;
+  end;
+
+var
+  I,lIdx : Integer;
+  lParam : TParameterOrReference;
+
+begin
+  lIdx:=0;
+  if aPath.HasKeyWord(pkParameters) then
+    for I:=0 to aPath.Parameters.Count-1 do
+      begin
+      lParam:=ResolveParameter(aPath.Parameters[I]);
+      if not Redefined(lParam) then
+        begin
+        AddServiceMethodParam(aService,aMethod,lIdx,aPath.Parameters[I]);
+        Inc(lIdx);
+        end;
+      end;
+  if aOperation.HasKeyWord(okParameters) then
+    for I:=0 to aOperation.Parameters.Count-1 do
+      begin
+      AddServiceMethodParam(aService,aMethod,lIdx,aOperation.Parameters[I]);
+      Inc(lIdx);
+      end;
+end;
+
 function TAPIData.AddServiceMethodParam(aService: TAPIservice; aMethod : TAPIServiceMethod; Idx : Integer; aParam : TParameterOrReference) : TAPIServiceMethodParam;
 
 var
@@ -1191,6 +1326,7 @@ var
   lType : TPascalType;
 
 begin
+  aParam:=ResolveParameter(aParam);
   if aParam.HasReference then
     begin
     lTypeName:=GetRefSchemaTypeName(aParam.Reference.Ref,ntPascal);
@@ -1229,10 +1365,17 @@ begin
     Result:=True
   else
     begin
-    lResponse:=aOperation.Responses.ResponseByindex[0];
+    lResponse:=ResolveResponse(aOperation.Responses.ResponseByindex[0]);
     lMedia:=lResponse.Content.MediaTypes['application/json'];
     Result:=lMedia<>nil;
     end;
+end;
+
+function TAPIData.IsResponseContentEmpty(aOperation : TAPIOperation) : boolean;
+
+begin
+  Result:=(aOperation.Responses.Count>0)
+          and (ResolveResponse(aOperation.Responses.ResponseByindex[0]).Content.Count=0);
 end;
 
 function TAPIData.GenerateMethodResultCallBackName(aMethod : TAPIServiceMethod) : String;
@@ -1246,7 +1389,7 @@ begin
     Result:=VoidResultCallbackType
   else
     begin
-    lResponse:=AMethod.Operation.Responses.ResponseByindex[0];
+    lResponse:=ResolveResponse(AMethod.Operation.Responses.ResponseByindex[0]);
     lMedia:=lResponse.Content.MediaTypes['application/json'];
     if (lMedia.Schema.Ref<>'') then
       Result:=Format('%sResultCallBack',[GetRefSchemaTypeName(lMedia.Schema.Ref,ntPascal)])
@@ -1268,7 +1411,7 @@ begin
   Result:=Nil;
   if AMethod.Operation.Responses.Count>0 then
     begin
-    lResponse:=AMethod.Operation.Responses.ResponseByindex[0];
+    lResponse:=ResolveResponse(AMethod.Operation.Responses.ResponseByindex[0]);
     if lResponse.Content.Count<>0 then
       begin
       lMedia:=lResponse.Content.MediaTypes['application/json'];
@@ -1284,8 +1427,9 @@ begin
         if lMedia=nil then
           Raise EGenAPI.CreateFmt('No application/json response media type for %s.%s',[aMethod.Service.ServiceName,aMethod.MethodName]);
         Result:=GetStreamTypeData(S);
-        end;
-      Result:=GetSchemaTypeData(Nil,lMedia.Schema,True) as TAPITypeData;
+        end
+      else
+        Result:=GetSchemaTypeData(Nil,lMedia.Schema,True) as TAPITypeData;
       end;
     end;
 end;
@@ -1343,8 +1487,10 @@ begin
         begin
         S:=StreamContentTypes[I];
         lMedia:=aMethod.Operation.RequestBody.Content[S];
+        Inc(I);
         end;
-      Result:=TAPITypeData.CreateBinaryData(S);
+      if lMedia<>Nil then
+        Result:=GetStreamTypeData(S);
       end;
     end;
   if Result=Nil then
@@ -1412,7 +1558,7 @@ begin
 
   for I := 0 to aMethod.Operation.Responses.Count - 1 do
   begin
-    lResponse:=aMethod.Operation.Responses.ResponseByIndex[I];
+    lResponse:=ResolveResponse(aMethod.Operation.Responses.ResponseByIndex[I]);
     lStatusCode:=aMethod.Operation.Responses.Names[I];
 
     if lResponse.Content.Count = 0 then
@@ -1450,7 +1596,7 @@ begin
     Result:=False
   else
     begin
-    lResponse:=aOperation.Responses.ResponseByindex[0];
+    lResponse:=ResolveResponse(aOperation.Responses.ResponseByindex[0]);
     I:=0;
     lMedia:=Nil;
     While (lMedia=Nil) and (I<StreamContentTypes.Count) do
@@ -1478,7 +1624,10 @@ begin
     lMedia:=Nil;
     I:=0;
     While (I<StreamContentTypes.Count) and (lMedia=Nil) do
+      begin
       lMedia:=aOperation.RequestBody.Content[StreamContentTypes[i]];
+      Inc(I);
+      end;
     Result:=lMedia<>Nil;
     end;
 end;
@@ -1511,6 +1660,7 @@ begin
   if aKeyword=pkDelete then
     Exit(True);
   Result:=IsResponseContentApplicationJSON(aOperation)
+          or IsResponseContentEmpty(aOperation)
           or IsResponseContentStreamable(aOperation);
   if (aKeyword in [pkPost,pkPut,pkPatch]) then
     Result:=Result and (IsRequestBodyApplicationJSON(aOperation)
@@ -1552,9 +1702,7 @@ begin
           begin
           lMethod:=lService.AddMethod(lMethodName,lOperation,lPath);
           ConfigureServiceMethod(lService,lMethod);
-          if lOperation.HasKeyWord(okParameters) then
-            for J:=0 to lOperation.Parameters.Count-1 do
-              AddServiceMethodParam(lService,lMethod,j,lOperation.Parameters[j]);
+          AddServiceMethodParams(lService,lMethod,lPath,lOperation);
           end;
         if lOperation.OperationId='' then
           lMap:=lOperation.PathComponent+'.'+lPath.PathComponent
@@ -1694,7 +1842,7 @@ function TAPIData.CheckOperationsOutput(aPath : TPathItem; aData: TAPITypeData):
     if not aOperation.HasKeyWord(okResponses) then
       exit;
     For I:=0 to aOperation.Responses.Count-1 do
-      If CheckResponse(aOperation.Responses.ResponseByIndex[I]) then
+      If CheckResponse(ResolveResponse(aOperation.Responses.ResponseByIndex[I])) then
         Exit(True);
   end;
 
@@ -1726,14 +1874,16 @@ begin
     Itm:=FAPI.Paths.PathByIndex[I];
     for J:=0 to Itm.Parameters.Count-1 do
       begin
-      lParam:=itm.Parameters[j];
+      lParam:=ResolveParameter(itm.Parameters[j]);
+      lRef:='';
       if (lParam.HasReference) then
         lRef:=lParam.Reference.ref
       else if Assigned(lParam.Schema) then
         lRef:=lParam.Schema.Ref;
       if lRef<>'' then
-        begin
         lRef:=GetRefSchemaTypeName(lRef,ntSchema);
+      if lRef<>'' then
+        begin
         if lRef=lName then
           Exit(True);
         lParamType:=GetAPIType(lRef);

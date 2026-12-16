@@ -76,17 +76,26 @@ const
 // ASN
 //------------------------------------------------------------------------------
 procedure ASNEncodeOID(const Value: Int64; var Result: AnsiString);
-function ASNDecodeOID(var Start: Integer; const S: AnsiString): Int64; overload;
+// Next arc of the encoded OID S, starting at index Start (1-based), which moves past it.
+// -1 when the arc runs past the end of S, starts with a $80 padding byte or is above High(DWord).
+function ASNDecodeOID(var Start: SizeInt; const S: AnsiString): Int64; overload;
+// Next arc of the encoded OID at Buffer, which moves past it.
+// -1 when the arc runs past BufferEnd, starts with a $80 padding byte or is above High(DWord).
 function ASNDecodeOID(var Buffer: PByte; BufferEnd: PByte): Int64; overload;
-function ASNGetEncodedLen(const Len: Integer): Integer;
-procedure ASNEncodeLen(const Len: Integer; var Buffer: TBytes);
+// Number of bytes of the DER length field for Len. EHashUtil when Len is negative or above High(Int32).
+function ASNGetEncodedLen(const Len: Int64): Integer;
+// Append the DER length field for Len to Buffer. EHashUtil when Len is negative or above High(Int32).
+procedure ASNEncodeLen(const Len: Int64; var Buffer: TBytes);
 function ASNReadLen(var Buffer: PByte; BufferEnd: PByte): Int32;
+// Append the DER content bytes (two's complement, minimal length) of Value to Result.
 procedure ASNEncodeInt(Value: Int64; var Result: TBytes);
-procedure ASNEncodeUInt(Value: Integer; var Result: TBytes);
+// Append the DER content bytes of Value read as an unsigned 32-bit number to Result:
+// big-endian and minimal, with a leading zero byte when the top bit of the first byte is set.
+procedure ASNEncodeUInt(Value: Longint; var Result: TBytes);
 
 procedure ASNWriteNull(s: TStream);
 procedure ASNWriteInt(Value: Int64; s: TStream);
-procedure ASNWriteBigInt(Value: TBytes; s: TStream);
+procedure ASNWriteBigInt(const Value: TBytes; s: TStream);
 procedure ASNWriteObjID(const ObjID: string; s: TStream);
 function ASNWriteSequenceBegin(s: TMemoryStream): int64;
 procedure ASNWriteSequenceEnd(SeqBegin: int64; s: TMemoryStream);
@@ -95,10 +104,15 @@ procedure ASNWriteBitStrEnd(BitStrBegin: int64; s: TMemoryStream);
 
 // Encodes ASN.1 object to binary form
 procedure ASNObject(const Data: AnsiString; const ASNType: Integer; var Buffer: TBytes);
-// Encodes an MIB OID String to binary form
-procedure MibToId(Mib: AnsiString; var Result: AnsiString);
-// Decodes MIB OID from binary form to String form.
+// Appends the binary form of the dotted OID Mib to Result. EHashUtil for an invalid OID:
+// an empty or non-numeric arc, fewer than two arcs, a first arc above 2, a second arc above 39 under first arc 0 or 1,
+// an arc above High(DWord), or a first encoded number (40*first+second) above High(DWord).
+procedure MibToId(const Mib: AnsiString; var Result: AnsiString);
+// Dotted form of the encoded OID Id. EHashUtil when the last arc is truncated, an arc starts with a $80 padding byte
+// or an arc is above High(DWord); ASNParse raises for such an OID too.
 procedure IdToMib(const Id: AnsiString; var Result: AnsiString); overload;
+// Dotted form of the encoded OID at Buffer..BufferEnd. EHashUtil when the last arc is truncated, an arc starts with
+// a $80 padding byte or an arc is above High(DWord).
 function IdToMib(Buffer, BufferEnd: PByte): string; overload;
 
 procedure ASNDebugItem(var Buffer: PByte; BufferEnd: PByte; Out ASNType, ASNSize: Integer; var Output: TBytes);
@@ -115,6 +129,21 @@ function ASNFetchOID(var Buffer: PByte; BufferEnd: PByte; out OID: AnsiString): 
 Function ASNtypeToString(aType : Byte) : String;
 
 implementation
+
+resourcestring
+  SErrLengthMissing = 'ASN.1 length missing at the end of the data';
+  SErrLengthOfLength = 'ASN.1 length field longer than 4 bytes or past the end of the data';
+  SErrLengthTooLarge = 'ASN.1 length negative or above 2 GiB';
+  SErrEmptyBigInt = 'Empty big integer cannot be written as ASN.1 INTEGER';
+  SErrIntTruncated = 'ASN.1 INTEGER runs past the end of the data';
+  SErrIntTooLarge = 'ASN.1 INTEGER does not fit in 32 bits';
+  SErrBitStringEmpty = 'ASN.1 BIT STRING without its unused-bits byte';
+  SErrInvalidOID = 'ASN.1 OBJECT IDENTIFIER with a truncated or non-minimal arc, or an arc above 2^32-1';
+  SErrItemTooLarge = 'ASN.1 item longer than 65535 bytes';
+  SErrInvalidMib = 'Invalid object identifier "%s"';
+  SErrTypeTooLarge = 'ASN.1 tag value above 65535';
+  SErrNotInteger = 'ASN.1 item %d is not an INTEGER (%d)';
+  SErrEmptyInteger = 'ASN.1 INTEGER item %d is empty (%d)';
 
 Function ASNTypeToString(aType : Byte) : String;
 
@@ -175,16 +204,21 @@ begin
     Result:=Result+S[I];
 end;
 
-// @Start=0
-function ASNDecodeOID(var Start: Integer; const S: AnsiString): Int64;
+function ASNDecodeOID(var Start: SizeInt; const S: AnsiString): Int64;
 var
   x: Integer;
 begin
   Result := 0;
   repeat
+    if (Start<1) or (Start>Length(S)) then
+      Exit(-1);
     x := Ord(S[Start]);
+    if (Result=0) and (x=$80) then
+      Exit(-1);
     Inc(Start);
     Result := (Result shl 7) + (x and $7F);
+    if Result>high(dword) then
+      Exit(-1);
   until (x and $80) = 0;
 end;
 
@@ -197,6 +231,8 @@ begin
     if Buffer>=BufferEnd then
       exit(-1);
     x := Buffer^;
+    if (Result=0) and (x=$80) then
+      exit(-1);
     Inc(Buffer);
     Result := (Result shl 7) + (x and $7F);
     if Result>high(dword) then
@@ -204,12 +240,14 @@ begin
   until (x and $80) = 0;
 end;
 
-procedure ASNEncodeLen(const Len: Integer; var Buffer: TBytes);
+procedure ASNEncodeLen(const Len: Int64; var Buffer: TBytes);
 var
   x, y: Integer;
   S: String;
 
 begin
+  if (Len < 0) or (Len > High(Int32)) then
+    raise EHashUtil.Create(SErrLengthTooLarge);
   if Len < $80 then
   begin
     Buffer:=Concat(Buffer,[Len]);
@@ -229,10 +267,12 @@ begin
     Buffer:=Concat(Buffer,[Ord(S[x])]);
 end;
 
-function ASNGetEncodedLen(const Len: Integer): Integer;
+function ASNGetEncodedLen(const Len: Int64): Integer;
 var
   x: Integer;
 begin
+  if (Len < 0) or (Len > High(Int32)) then
+    raise EHashUtil.Create(SErrLengthTooLarge);
   Result := 1;
   if Len < $80 then
     Exit;
@@ -250,14 +290,14 @@ var
   Size: Int64;
 begin
   if Buffer>=BufferEnd then
-    raise EHashUtil.Create('20220428135218');
+    raise EHashUtil.Create(SErrLengthMissing);
   Result := Buffer^;
   Inc(Buffer);
   if Result < $80 then
     Exit;
   Len := Result and $7F;
   if (Len>4) or (BufferEnd-Buffer < Len) then
-    raise EHashUtil.Create('20220428135333');
+    raise EHashUtil.Create(SErrLengthOfLength);
   Size := 0;
   while Len > 0 do
   begin
@@ -266,7 +306,7 @@ begin
     Dec(Len);
   end;
   if Size > High(Int32) then
-    raise EHashUtil.Create('20261126120000');
+    raise EHashUtil.Create(SErrLengthTooLarge);
   Result := Size;
 end;
 
@@ -278,6 +318,11 @@ var
   neg: Boolean;
   S : AnsiString;
 begin
+  if Value=Low(Int64) then
+    begin
+    Result:=Concat(Result,[$80,0,0,0,0,0,0,0]);
+    Exit;
+    end;
   S:='';
   neg := Value < 0;
   x := Abs(Value);
@@ -298,25 +343,21 @@ begin
     Result:=Concat(Result,[Ord(S[y])]);
 end;
 
-procedure ASNEncodeUInt(Value: Integer; var Result: TBytes);
+procedure ASNEncodeUInt(Value: Longint; var Result: TBytes);
 var
-  x, y: Integer;
-  neg: Boolean;
-  S : String;
+  x: DWord;
+  y: Integer;
+  S : AnsiString;
 
 begin
-  neg := Value < 0;
-  x := Value;
-  if neg then
-    x := x and $7FFFFFFF;
+  x := DWord(Value);
   S:='';
   repeat
-    y := x mod 256;
-    x := x div 256;
-    S:=AnsiChar(y);
+    S:=S+AnsiChar(x and $FF);
+    x := x shr 8;
   until x = 0;
-  if neg then
-    S[Length(S)]:=AnsiChar(Ord(S[Length(S)]) or $80);
+  if S[Length(S)] > #$7F then
+    S:=S+#0;
   for y := Length(S) downto 1 do
     Result:=Concat(Result,[Ord(S[y])]);
 end;
@@ -340,7 +381,7 @@ begin
   s.Write(aBytes[0],length(aBytes));
 end;
 
-procedure ASNWriteBigInt(Value: TBytes; s: TStream);
+procedure ASNWriteBigInt(const Value: TBytes; s: TStream);
 var
   EndIndex: SizeInt;
   aLen: TBytes;
@@ -348,7 +389,7 @@ var
 begin
   EndIndex:=length(Value);
   if EndIndex=0 then
-    raise EHashUtil.Create('20220501115642');
+    raise EHashUtil.Create(SErrEmptyBigInt);
   StartIndex:=0;
   while (StartIndex<EndIndex) and (Value[StartIndex]=0) do
     inc(StartIndex);
@@ -480,49 +521,73 @@ begin
   end;
 end;
 
-procedure MibToId(Mib: AnsiString; var Result: AnsiString);
+procedure MibToId(const Mib: AnsiString; var Result: AnsiString);
 
-  function WalkInt(var S: AnsiString): Integer;
-  var
-    P : Integer;
+var
+  P: Integer;
+
+  // Raise EHashUtil for the OID being converted
+  procedure Invalid;
   begin
-    P:=Pos('.',S);
-    If P=0 then
-      P:=Length(S)+1;
-    Result:=StrToIntDef(Copy(S,1,P-1),0);
-    S:=Copy(S,P+1,Length(S));
+    raise EHashUtil.CreateFmt(SErrInvalidMib, [Mib]);
+  end;
+
+  // Arc at position P, which then points after the arc and its '.'
+  function NextArc: Int64;
+  var
+    Start: Integer;
+  begin
+    Start := P;
+    Result := 0;
+    while (P <= Length(Mib)) and (Mib[P] in ['0'..'9']) do
+    begin
+      Result := Result*10 + Ord(Mib[P]) - Ord('0');
+      if Result > High(DWord) then
+        Invalid;
+      Inc(P);
+    end;
+    if P = Start then
+      Invalid;
+    if P <= Length(Mib) then
+    begin
+      if Mib[P] <> '.' then
+        Invalid;
+      Inc(P);
+      if P > Length(Mib) then
+        Invalid;
+    end;
   end;
 
 var
-  x: Integer;
+  First, Second: Int64;
 begin
-  x := WalkInt(Mib);
-  x := x*40 + WalkInt(Mib);
-  ASNEncodeOID(x, Result);
-  while (Mib<>'') do
-  begin
-    x := WalkInt(Mib);
-    ASNEncodeOID(x, Result);
-  end;
+  P := 1;
+  First := NextArc;
+  if P > Length(Mib) then
+    Invalid;
+  Second := NextArc;
+  if (First > 2) or ((First < 2) and (Second > 39)) or ((First = 2) and (Second > High(DWord)-80)) then
+    Invalid;
+  ASNEncodeOID(First*40 + Second, Result);
+  while P <= Length(Mib) do
+    ASNEncodeOID(NextArc, Result);
+end;
+
+// First two arcs of an OID from its first encoded number: 40*first+second, where only first arc 2 has a second arc above 39.
+function FirstArcsToMib(aValue: Int64): AnsiString;
+begin
+  if aValue < 80 then
+    Result:=IntToStr(aValue div 40)+'.'+IntToStr(aValue mod 40)
+  else
+    Result:='2.'+IntToStr(aValue-80);
 end;
 
 procedure IdToMib(const Id: AnsiString; var Result: AnsiString);
-var
-  x, y, Index: Integer;
 begin
-  Index := 1;
-  while Index <= Length(ID) do
-  begin
-    x := ASNDecodeOID(Index, ID);
-    if Index = 2 then
-    begin
-      y := x div 40;
-      x := x mod 40;
-      Result:=IntToStr(y);
-    end;
-    Result:=Result+'.';
-    Result:=Result+IntToStr(x);
-  end;
+  if Id='' then
+    Result:=''
+  else
+    Result:=IdToMib(PByte(PAnsiChar(Id)),PByte(PAnsiChar(Id))+Length(Id));
 end;
 
 function ASNParseInt(var Buffer: PByte; BufferEnd: PByte; const ASNSize: Integer): Int64;
@@ -536,7 +601,7 @@ begin
   for I := 1 to ASNSize do
   begin
     if Buffer>=BufferEnd then
-      raise EHashUtil.Create('20220428134948');
+      raise EHashUtil.Create(SErrIntTruncated);
     X := Buffer^;
     if (I = 1) and (X > $7F) then
       Negative := True;
@@ -544,7 +609,7 @@ begin
       X := not X;
     Result := Result*256 + X;
     if Result>high(longint) then
-      raise EHashUtil.Create('20220428135614');
+      raise EHashUtil.Create(SErrIntTooLarge);
     Inc(Buffer);
   end;
   if Negative then
@@ -559,10 +624,10 @@ begin
   for I := 1 to ASNSize do
   begin
     if Buffer>=BufferEnd then
-      raise EHashUtil.Create('20220428135002');
+      raise EHashUtil.Create(SErrIntTruncated);
     Result := Result*256 + Buffer^;
     if Result>high(dword) then
-      raise EHashUtil.Create('20220428135614');
+      raise EHashUtil.Create(SErrIntTooLarge);
     Inc(Buffer);
   end;
 end;
@@ -623,7 +688,7 @@ begin
           AppendStringToBuffer(Output, ' INT: ')
         else if ASNType = ASN1_ENUM then
           AppendStringToBuffer(Output, ' ENUM: ');
-        if ASNSize < 8 then
+        if ASNSize <= 4 then
         begin
           y := ASNParseInt(Buffer, BufferEnd, ASNSize);
           AppendStringToBuffer(Output, IntToStr(y));
@@ -648,7 +713,7 @@ begin
           AppendStringToBuffer(Output, ' TIMETICKS: ')
         else if ASNType = ASN1_COUNTER64 then
           AppendStringToBuffer(Output, ' COUNTER64: ');
-        if ASNSize < 8 then
+        if ASNSize <= 4 then
         begin
           y := ASNParseUInt(Buffer, BufferEnd, ASNSize);
           AppendStringToBuffer(Output, IntToStr(y));
@@ -680,7 +745,7 @@ begin
     ASN1_BITSTR:
       begin
         if ASNSize < 1 then
-          raise EHashUtil.Create('20261127100000');
+          raise EHashUtil.Create(SErrBitStringEmpty);
         AppendStringToBuffer(Output, ' BITSTR: len='+IntToStr(ASNSize)+' TrailBits='+IntToStr(Ord(Buffer^))+' ');
         Inc(Buffer); // this is the Trailing Length in bits
         Dec(ASNSize);
@@ -747,13 +812,11 @@ begin
   begin
     x := ASNDecodeOID(Buffer, BufferEnd);
     if x<0 then
-      raise EHashUtil.Create('20220427114808');
+      raise EHashUtil.Create(SErrInvalidOID);
     if Result='' then
-    begin
-      Result:=IntToStr(x div 40);
-      x := x mod 40;
-    end;
-    Result:=Result+'.'+IntToStr(x);
+      Result:=FirstArcsToMib(x)
+    else
+      Result:=Result+'.'+IntToStr(x);
   end;
 end;
 
@@ -813,9 +876,9 @@ end;
 procedure ASNParseAdd(List: TStrings; const S: String; const ASNType, ASNSize: Integer);
 begin
   if ASNSize>high(word) then
-    raise EHashUtil.Create('20220428160845');
+    raise EHashUtil.Create(SErrItemTooLarge);
   if ASNType>high(word) then
-    raise EHashUtil.Create('20220428160853');
+    raise EHashUtil.Create(SErrTypeTooLarge);
   List.AddObject(S, TObject(PtrInt (ASNType shl 16) or (ASNSize)));
 end;
 
@@ -837,7 +900,7 @@ var
 begin
   S:='';
   S2:='';
-  if ASNSize < 8 then
+  if ASNSize <= 4 then
   begin
     if Signed then
       y := ASNParseInt(Buffer, BufferEnd, ASNSize)
@@ -892,7 +955,7 @@ Var
 
 begin
   Result:=ASNFetchOID(Buffer,BufferEnd,OIDS);
-  OID:=OIDS;
+  OID:=AnsiString(OIDS);
 end;
 
 function ASNFetchOID(var Buffer: PByte; BufferEnd: PByte; out OID: UnicodeString): Boolean;
@@ -914,7 +977,7 @@ begin
   if (BufferEnd-Buffer)<ASNSize then
     Exit;
   OIDEnd:=Buffer+ASNSize;
-  OID:=IdToMib(Buffer, OIDEnd);
+  OID:=UnicodeString(IdToMib(Buffer, OIDEnd));
   Buffer:=OIDEnd;
   Result := OID<>'';
 end;
@@ -1046,7 +1109,9 @@ end;
 procedure ASNParse(const Buffer: TBytes; List: TStrings);
 var
   P, EndP: PByte;
+  {$IFDEF ASN1_DEBUG}
   O : Tbytes;
+  {$ENDIF}
 begin
   {$IFDEF ASN1_DEBUG}
   ASNDebug(Buffer,O);
@@ -1074,13 +1139,14 @@ var
   ASNType, ASNSize, i: Integer;
   Value: Int64;
 begin
+  Result:=[];
   ASNParse_GetItem(List,ListIndex,ASNType,ASNSize);
   if ASNType<>ASN1_INT then
-    raise EHashUtil.Create(IntToStr(Id));
-  if ASNSize<8 then
+    raise EHashUtil.CreateFmt(SErrNotInteger,[ListIndex,Id]);
+  if ASNSize<=4 then
   begin
-    SetLength(Result{%H-},ASNSize);
-    Value:=StrToInt64Def(List[ListIndex],0);
+    SetLength(Result,ASNSize);
+    Value:=StrToInt64(List[ListIndex]);
     for i:=ASNSize-1 downto 0 do
     begin
       Result[i]:=Value and $ff;
@@ -1089,7 +1155,7 @@ begin
   end else
     Result:=HexStrToBytes(List[ListIndex]);
   if length(Result)<1 then
-    raise EHashUtil.Create(IntToStr(Id));
+    raise EHashUtil.CreateFmt(SErrEmptyInteger,[ListIndex,Id]);
 end;
 
 end.

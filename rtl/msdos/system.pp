@@ -181,6 +181,10 @@ Procedure SysInitFPU;
       fldcw   Default8087CW
       fwait
     end;
+    { the softfloat code uses the same settings }
+    softfloat_exception_mask:=TFPUExceptionMask(Byte(Default8087CW and $3f));
+    softfloat_rounding_mode:=TFPURoundingMode((Default8087CW shr 10) and 3);
+    softfloat_exception_flags:=[];
     if Test8087 < 3 then { i8087/i80287 do not have "native" exception mode (CR0:NE) }
       begin
         restore_old_int10:=true;

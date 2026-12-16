@@ -926,11 +926,23 @@ implementation
                                   While (attr_element_count>1) do
                                     begin
                                     trtti_attribute_list.copyandbind(rtti_attrs_def,(current_structdef.symtable.SymList[fldCount] as tfieldvarsym).rtti_attribute_list);
+                                    tfieldvarsym(current_structdef.symtable.SymList[fldCount]).check_weak_attribute;
                                     inc(fldcount);
                                     dec(attr_element_count);
                                     end;
+                                  { before a case, the list goes to the first field
+                                    of the first branch, which may have attributes
+                                    of its own: those before the case come first,
+                                    as in Delphi }
                                   if fldCount<current_structdef.symtable.SymList.Count then
-                                    trtti_attribute_list.bind(rtti_attrs_def,(current_structdef.symtable.SymList[fldCount] as tfieldvarsym).rtti_attribute_list);
+                                    begin
+                                    trtti_attribute_list.bind_before(rtti_attrs_def,(current_structdef.symtable.SymList[fldCount] as tfieldvarsym).rtti_attribute_list);
+                                    tfieldvarsym(current_structdef.symtable.SymList[fldCount]).check_weak_attribute;
+                                    end;
+                                  { an attribute can decide whether its field is
+                                    managed, and a declaration read after the
+                                    field may have asked already }
+                                  tstoredsymtable(current_structdef.symtable).init_final_changed;
                                   end;
                               end;
                           end
@@ -1431,7 +1443,7 @@ implementation
                { don't forget that min can be negativ  PM }
                enumdef :
                  if (tenumdef(tt2).min>=0) and
-                    (tenumdef(tt2).max<=255) then
+                    (tenumdef(tt2).max<=max_set_element) then
                   // !! def:=csetdef.create(tt2,tenumdef(tt2.def).min,tenumdef(tt2.def).max),true)
                   def:=csetdef.create(tt2,tenumdef(tt2).min,tenumdef(tt2).max,true)
                  else
@@ -1451,7 +1463,7 @@ implementation
                    else if (torddef(tt2).ordtype<>uvoid) and
                       (torddef(tt2).low>=0) then
                      // !! def:=csetdef.create(tt2,torddef(tt2.def).low,torddef(tt2.def).high),true)
-                     if Torddef(tt2).high>int64(high(byte)) then
+                     if Torddef(tt2).high>max_set_element then
                        message(sym_e_ill_type_decl_set)
                      else
                        def:=csetdef.create(tt2,torddef(tt2).low.svalue,torddef(tt2).high.svalue,true)

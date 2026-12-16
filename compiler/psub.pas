@@ -93,6 +93,7 @@ interface
 
         function has_assembler_child : boolean;
         procedure set_eh_info; override;
+        function get_dfa_nodemap: TFPList; override;
 {$ifdef DEBUG_NODE_XML}
         procedure XMLPrintProc(FirstHalf: Boolean);
 {$endif DEBUG_NODE_XML}
@@ -241,6 +242,22 @@ implementation
             exit;
           end;
 
+        { inlining puts the locals in temps, which count their references }
+        for i:=0 to procdef.localst.SymList.count-1 do
+          if (tsym(procdef.localst.SymList[i]).typ=localvarsym) then
+            begin
+              if tlocalvarsym(procdef.localst.SymList[i]).is_unsafe_ref then
+                begin
+                  _no_inline('[Unsafe] local variable');
+                  exit;
+                end;
+              if tlocalvarsym(procdef.localst.SymList[i]).is_weak_ref then
+                begin
+                  _no_inline('[Weak] local variable');
+                  exit;
+                end;
+            end;
+
         if pi_uses_get_frame in current_procinfo.flags then
           begin
             _no_inline('get_frame');
@@ -323,7 +340,8 @@ implementation
         { occurs                                                            }
         if (tsym(p).typ=localvarsym) and
            (tlocalvarsym(p).refs>0) and
-           is_managed_type(tlocalvarsym(p).vardef) then
+           is_managed_type(tlocalvarsym(p).vardef) and
+           not tlocalvarsym(p).is_unsafe_ref then
           begin
             include(current_procinfo.flags,pi_needs_implicit_finally);
             include(current_procinfo.flags,pi_do_call);
@@ -1184,6 +1202,7 @@ implementation
         updated,
         RedoDFA : boolean;
       begin
+       RedoDFA:=false;
        { inlining is a heuristics, so we do this very early }
        do_optinline(code,updated);
 
@@ -1245,7 +1264,10 @@ implementation
              RedoDFA:=optimize_record_writes(code) or RedoDFA;
 
            if RedoDFA then
-             dfabuilder.redodfainfo(code);
+             begin
+               dfabuilder.redodfainfo(code);
+               RedoDFA:=false;
+             end;
 
            { when life info is available, we can give more sophisticated warning about uninitialized
              variables ...
@@ -1256,7 +1278,7 @@ implementation
              for i:=0 to dfabuilder.nodemap.count-1 do
                begin
                  UserCode:=GetUserCode();
-                 if DynSetIn(UserCode.optinfo^.life,i) then
+                 if i in UserCode.optinfo^.life then
                    begin
                      { do not warn for certain parameters: }
                      if not((tnode(dfabuilder.nodemap[i]).nodetype=loadn) and (tloadnode(dfabuilder.nodemap[i]).symtableentry.typ=paravarsym) and
@@ -1278,12 +1300,9 @@ implementation
 
            if cs_opt_dead_store_eliminate in current_settings.optimizerswitches then
              begin
-               if normalize(code) then
-                 begin
-                   do_optdeadstoreelim(code,RedoDFA);
-                   if RedoDFA then
-                     dfabuilder.redodfainfo(code);
-                 end;
+               { if needed, the dfa information is recalculated at the end }
+               if normalize(code,RedoDFA) then
+                 do_optdeadstoreelim(code,RedoDFA);
              end;
          end
        else
@@ -1299,17 +1318,22 @@ implementation
          procdef.isempty:=true;
 
        if cs_opt_nodecse in current_settings.optimizerswitches then
-         do_optcse(code);
+         do_optcse(code,RedoDFA);
 
        if cs_opt_use_load_modify_store in current_settings.optimizerswitches then
-         do_optloadmodifystore(code);
+         do_optloadmodifystore(code,RedoDFA);
 
        if (cs_opt_consts in current_settings.optimizerswitches) and
           { non-local gotos can cause an fpc_setjmp call to be generated before
             this block, which means the loaded value won't be loaded when the
              longjmp is performed }
           not(m_non_local_goto in current_settings.modeswitches) then
-         do_consttovar(code);
+         do_consttovar(code,RedoDFA);
+
+       { the optimizations above might change the node tree and free nodes of the
+         node map, so redo the dfa if needed as its information is used by the code generator }
+       if assigned(dfabuilder) and RedoDFA then
+         dfabuilder.redodfainfo(code);
       end;
 
 
@@ -1328,6 +1352,15 @@ implementation
               end;
             hp:=tprocinfo(hp.next);
           end;
+      end;
+
+
+    function tcgprocinfo.get_dfa_nodemap: TFPList;
+      begin
+        if assigned(dfabuilder) then
+          result:=dfabuilder.nodemap
+        else
+          result:=nil;
       end;
 
 

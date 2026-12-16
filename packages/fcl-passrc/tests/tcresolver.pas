@@ -246,6 +246,11 @@ type
     function EvalProgramConst(const aName: string): TResEvalValue;
   Published
     Procedure TestEmpty;
+    Procedure TestEmptyVarSectionFail;
+    Procedure TestEmptyConstSectionFail;
+    Procedure TestEmptyTypeSectionFail;
+    Procedure TestVarVarFail;
+    Procedure TestEmptyVarSectionUnitEndFail;
 
     // alias
     Procedure TestAliasType;
@@ -493,6 +498,10 @@ type
     Procedure TestCaseIntDuplicateFail;
     Procedure TestCaseOfStringDuplicateFail;
     Procedure TestCaseOfStringRangeDuplicateFail;
+    Procedure TestCaseOfStringEmptyLabel;
+    Procedure TestCaseOfStringRangePrefixDuplicateFail;
+    Procedure TestCaseOfStringCharRangeMultiRangeDuplicateFail;
+    Procedure TestCaseOfStringMultiRangeDuplicateFail;
     Procedure TestCaseOfBaseType;
     Procedure TestCaseOfExprNonOrdFail;
     Procedure TestCaseOfIncompatibleValueFail;
@@ -688,6 +697,7 @@ type
     Procedure TestClass_NestedProcHidesInheritedMethod;
     Procedure TestClass_OverrideArgSetAlias;
     Procedure TestClass_MethodHidesAncestorPrivateField;
+    Procedure TestProc_AddrHidesEnumValueOfUsedUnit;
     Procedure TestProcType_BareOverloadedMethodAddrAsArg;
     Procedure TestArray_ConstOfEnumSubrange;
     Procedure TestProperty_ReadArrayFieldElement;
@@ -1068,6 +1078,10 @@ type
     Procedure TestDynArrayOfLongint;
     Procedure TestDynArrayOfSelfFail;
     Procedure TestStaticArray;
+    Procedure TestStaticArray_AnonymousEnumIndex;
+    Procedure TestStaticArray_AnonymousEnumIndexName;
+    Procedure TestStaticArray_AnonymousEnumIndexDuplicateFail;
+    Procedure TestStaticArray_AnonymousEnumIndexWrongIndexFail;
     Procedure TestStaticArrayOfChar;
     Procedure TestStaticArrayOfCharDelphi;
     Procedure TestStaticArrayOfRangeElCheckFail;
@@ -1093,11 +1107,13 @@ type
     Procedure TestArrayEnumTypeSetLengthFail;
     Procedure TestArrayEnumCustomRange;
     Procedure TestArray_DynArrayConstObjFPC;
+    Procedure TestArray_DynArrayConstNestedFail;
     Procedure TestArray_DynArrayConstDelphi;
     Procedure TestArray_DynArrAssignStaticDelphiFail;
     Procedure TestArray_Static_Const;
     Procedure TestArray_Record_Const;
     Procedure TestArray_MultiDim_Const;
+    Procedure TestArray_MultiDim_ConstOneElement;
     Procedure TestArray_PartialMultiDimIndex;
     Procedure TestArray_SliceStaticAsOpenArrayArg;
     Procedure TestArray_SliceDynArrayAsOpenArrayArg;
@@ -1116,6 +1132,13 @@ type
     Procedure TestArray_OpenArrayAsDynArray;
     Procedure TestArray_OpenArrayDelphi;
     Procedure TestArray_OpenArrayChar;
+    Procedure TestArray_OpenArraySingleValue;
+    Procedure TestArray_OpenArraySingleValue_StringLiteralFail;
+    Procedure TestArray_OpenArraySingleValue_UntypedConstFail;
+    Procedure TestArray_OpenArraySingleValue_CharFail;
+    Procedure TestArray_OpenArraySingleValue_ShortStringFail;
+    Procedure TestArray_OpenArraySingleValue_ByteFail;
+    Procedure TestArray_OpenArraySingleValue_IntLiteralFail;
     Procedure TestArray_DynArrayChar;
     Procedure TestArray_CopyConcat;
     Procedure TestStaticArray_CopyConcat;// ToDo
@@ -1131,6 +1154,14 @@ type
     Procedure TestArray_ConstDynArrayWrite;
     Procedure TestArray_ConstOpenArrayWriteFail;
     Procedure TestArray_ForIn;
+    Procedure TestArray_ForInRecord;
+    Procedure TestArray_ForInRecord_AssignFieldFail;
+    Procedure TestArray_ForInRecord_AssignSubFieldFail;
+    Procedure TestArray_ForInRecord_AssignStaticArrayElFail;
+    Procedure TestArray_ForInRecord_AssignStringCharFail;
+    Procedure TestArray_ForInRecord_PassFieldVarFail;
+    Procedure TestArray_ForInRecord_IncFieldFail;
+    Procedure TestArray_ForInRecord_WithAssignFail;
     Procedure TestArray_Arg_AnonymousStaticFail;
     Procedure TestArray_Arg_AnonymousMultiDimFail;
 
@@ -3250,6 +3281,58 @@ begin
   Add('  {=b}d: b;');
   Add('begin');
   ParseProgram;
+end;
+
+procedure TTestResolver.TestEmptyVarSectionFail;
+begin
+  StartProgram(false);
+  Add('var');
+  Add('begin');
+  CheckParserException(SParserExpectedIdentifier,PParser.nParserExpectedIdentifier);
+end;
+
+procedure TTestResolver.TestEmptyConstSectionFail;
+begin
+  StartProgram(false);
+  Add('procedure Run;');
+  Add('const');
+  Add('var');
+  Add('  a: word;');
+  Add('begin');
+  Add('end;');
+  Add('begin');
+  CheckParserException(SParserExpectedIdentifier,PParser.nParserExpectedIdentifier);
+end;
+
+procedure TTestResolver.TestEmptyTypeSectionFail;
+begin
+  StartProgram(false);
+  Add('procedure Run;');
+  Add('type');
+  Add('begin');
+  Add('end;');
+  Add('begin');
+  CheckParserException(SParserExpectedIdentifier,PParser.nParserExpectedIdentifier);
+end;
+
+procedure TTestResolver.TestVarVarFail;
+begin
+  StartProgram(false);
+  Add('var');
+  Add('var');
+  Add('  a: word;');
+  Add('begin');
+  CheckParserException(SParserExpectedIdentifier,PParser.nParserExpectedIdentifier);
+end;
+
+procedure TTestResolver.TestEmptyVarSectionUnitEndFail;
+begin
+  StartUnit(false);
+  Add('interface');
+  Add('implementation');
+  Add('var');
+  Add('end.');
+  CheckParserException(SParserExpectedIdentifier,PParser.nParserExpectedIdentifier);
 end;
 
 procedure TTestResolver.TestAliasOfVarFail;
@@ -7612,6 +7695,65 @@ begin
   CheckResolverException('Duplicate case value "string", other at afile.pp(5,3)',nDuplicateCaseValueXatY);
 end;
 
+procedure TTestResolver.TestCaseOfStringEmptyLabel;
+begin
+  StartProgram(false);
+  Add([
+  'var s: string;',
+  'begin',
+  '  case s of',
+  '  ''a''..''f'': ;',
+  '  ''ma''..''mz'': ;',
+  '  ''x''..''xz'', ''zz'': ;',
+  '  '''': ;',
+  '  end;',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestCaseOfStringRangePrefixDuplicateFail;
+begin
+  // like FPC: 'abc' is lexicographically in 'a'..'f'
+  StartProgram(false);
+  Add([
+  'var s: string;',
+  'begin',
+  '  case s of',
+  '  ''a''..''f'': ;',
+  '  ''abc'': ;',
+  '  end;',
+  '']);
+  CheckResolverException('Duplicate case value "string", other at afile.pp(5,6)',nDuplicateCaseValueXatY);
+end;
+
+procedure TTestResolver.TestCaseOfStringCharRangeMultiRangeDuplicateFail;
+begin
+  StartProgram(false);
+  Add([
+  'var s: string;',
+  'begin',
+  '  case s of',
+  '  ''a''..''f'': ;',
+  '  ''ab''..''ac'': ;',
+  '  end;',
+  '']);
+  CheckResolverException('Duplicate case value "string", other at afile.pp(5,6)',nDuplicateCaseValueXatY);
+end;
+
+procedure TTestResolver.TestCaseOfStringMultiRangeDuplicateFail;
+begin
+  StartProgram(false);
+  Add([
+  'var s: string;',
+  'begin',
+  '  case s of',
+  '  ''ma''..''mz'': ;',
+  '  ''mb'': ;',
+  '  end;',
+  '']);
+  CheckResolverException('Duplicate case value "string", other at afile.pp(5,7)',nDuplicateCaseValueXatY);
+end;
+
 procedure TTestResolver.TestCaseOfBaseType;
 begin
   StartProgram(false);
@@ -7647,7 +7789,7 @@ begin
   '  case s of',
   '  #10: ;',
   '  ''abc'': ;',
-  '  ''a''..''z'': ;',
+  '  ''b''..''z'': ;',
   '  end;']);
   ParseProgram;
 end;
@@ -11308,6 +11450,31 @@ begin
   '  B: TControl;',
   'begin',
   '  B.OnClick:=@D.FOnClick;',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestProc_AddrHidesEnumValueOfUsedUnit;
+// `@Named` names the program's own procedure, not the enumeration value of
+// the same name in a used unit, also when the procedure takes parameters.
+begin
+  AddModuleWithIntfImplSrc('unit2.pp',
+    LinesToStr([
+    'type',
+    '  TMode = (manual, named);',
+    '']),
+    '');
+  StartProgram(true);
+  Add([
+  'uses unit2;',
+  'type',
+  '  THandler = procedure(X: longint);',
+  'procedure Named(X: longint); begin end;',
+  'var',
+  '  H: THandler;',
+  'begin',
+  '  Named(1);',
+  '  H:=@Named;',
   '']);
   ParseProgram;
 end;
@@ -19269,6 +19436,90 @@ begin
   ParseProgram;
 end;
 
+procedure TTestResolver.TestStaticArray_AnonymousEnumIndex;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArrA = array[(red, green, blue)] of longint;',
+  '  TArrB = array[(north, south), 1..2] of boolean;',
+  'var',
+  '  a: TArrA;',
+  '  b: TArrB;',
+  '  c: array[(left, right)] of string;',
+  '  i: longint;',
+  'begin',
+  '  a[green]:=1;',
+  '  if a[blue]=a[red] then ;',
+  '  if low(a)=red then ;',
+  '  if high(TArrA)=blue then ;',
+  '  i:=length(a);',
+  '  i:=ord(high(a));',
+  '  b[south,2]:=true;',
+  '  c[right]:=''x'';',
+  '  for i in a do ;',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestStaticArray_AnonymousEnumIndexName;
+var
+  Decls: TFPList;
+  i: Integer;
+  El: TPasElement;
+  Names: String;
+begin
+  ResolverEngine.AnonymousElTypePostfix:='$a';
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArrA = array[(red, green)] of longint;',
+  'var',
+  '  b: array[(north, south)] of (up, down);',
+  'begin',
+  '  b[south]:=down;',
+  '']);
+  ParseProgram;
+  Decls:=PasProgram.ProgramSection.Declarations;
+  Names:='';
+  for i:=0 to Decls.Count-1 do
+    begin
+    El:=TPasElement(Decls[i]);
+    if Names<>'' then
+      Names:=Names+',';
+    Names:=Names+El.Name;
+    end;
+  // b$a=(north,south), b$a2=(up,down), b$a3=array
+  AssertEquals('declarations','TArrA$a,TArrA,b$a,b$a2,b$a3,b',Names);
+end;
+
+procedure TTestResolver.TestStaticArray_AnonymousEnumIndexDuplicateFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TEnum = (red, green);',
+  'var',
+  '  a: array[(red, green)] of longint;',
+  'begin',
+  '']);
+  CheckResolverException(sDuplicateIdentifier,nDuplicateIdentifier);
+end;
+
+procedure TTestResolver.TestStaticArray_AnonymousEnumIndexWrongIndexFail;
+begin
+  ResolverEngine.AnonymousElTypePostfix:='$a';
+  StartProgram(false);
+  Add([
+  'var',
+  '  a: array[(red, green)] of longint;',
+  'begin',
+  '  a[1]:=3;',
+  '']);
+  CheckResolverException('Incompatible type for arg no. 1: Got "Longint", expected "enum type a$a"',
+    nIncompatibleTypeArgNo);
+end;
+
 procedure TTestResolver.TestStaticArrayOfChar;
 begin
   StartProgram(false);
@@ -19707,6 +19958,17 @@ begin
   ParseProgram;
 end;
 
+procedure TTestResolver.TestArray_DynArrayConstNestedFail;
+begin
+  StartProgram(false);
+  Add([
+  'const',
+  '  a: array of double = ((1.0,2.0),(3.0,4.0));',
+  'begin']);
+  CheckResolverException('Incompatible types: got "array" expected "Double"',
+    nIncompatibleTypesGotExpected);
+end;
+
 procedure TTestResolver.TestArray_DynArrayConstObjFPC;
 begin
   Parser.Options:=Parser.Options+[po_cassignments];
@@ -19994,6 +20256,46 @@ begin
   CheckParamsExpr_pkSet_Markers;
 end;
 
+procedure TTestResolver.TestArray_MultiDim_ConstOneElement;
+var
+  Decls: TFPList;
+  i, Cnt: Integer;
+  C: TPasConst;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TBird = array[0..1,0..0] of longint;',
+  '  TArr1 = array[0..0] of longint;',
+  'const',
+  '  c: array[0..1,0..0] of longint = ((1),(2));',
+  '  b: TBird = ((31),(32));',
+  '  d: array[0..1,0..0,0..1] of longint = (((1,2)),((3,4)));',
+  '  e: array[0..1] of TArr1 = ((1),(2));',
+  '  f: array of TArr1 = ((1),(2));',
+  '  x: longint = (1);',
+  'begin',
+  '  if c[1,0]+b[1,0]+d[1,0,1]+e[1,0]+f[1,0]+x=0 then ;',
+  '']);
+  ParseProgram;
+  Decls:=PasProgram.ProgramSection.Declarations;
+  Cnt:=0;
+  for i:=0 to Decls.Count-1 do
+    begin
+    if not (TObject(Decls[i]) is TPasConst) then continue;
+    C:=TPasConst(Decls[i]);
+    if C.Name='x' then
+      AssertEquals('Expr of x','TPrimitiveExpr',C.Expr.ClassName)
+    else
+      begin
+      inc(Cnt);
+      AssertEquals('Expr of '+C.Name,'TArrayValues',C.Expr.ClassName);
+      AssertEquals('Expr[0] of '+C.Name,'TArrayValues',TArrayValues(C.Expr).Values[0].ClassName);
+      end;
+    end;
+  AssertEquals('array consts',5,Cnt);
+end;
+
 procedure TTestResolver.TestArray_AssignNilToStaticArrayFail1;
 begin
   StartProgram(false);
@@ -20191,6 +20493,130 @@ begin
   '  CharInSet(Key,Key);',
   '']);
   ParseProgram;
+end;
+
+procedure TTestResolver.TestArray_OpenArraySingleValue;
+begin
+  StartProgram(false);
+  Add([
+  '{$H+}',
+  'type',
+  '  TVector3 = array[0..2] of longint;',
+  'procedure Show(const Names: array of string);',
+  'begin',
+  'end;',
+  'procedure ShowI(const a: array of longint);',
+  'begin',
+  'end;',
+  'procedure ShowVec(const a: array of TVector3);',
+  'begin',
+  'end;',
+  'const',
+  '  TC: string = ''abc'';',
+  '  A1: TVector3 = (1, 2, 3);',
+  'var',
+  '  S: string;',
+  '  i: longint;',
+  'begin',
+  '  Show(S);',
+  '  Show(S+S);',
+  '  Show(TC);',
+  '  ShowI(i);',
+  '  ShowVec(A1);',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestArray_OpenArraySingleValue_StringLiteralFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$H+}',
+  'procedure Show(const Names: array of string);',
+  'begin',
+  'end;',
+  'begin',
+  '  Show(''abc'');',
+  '']);
+  CheckResolverException('Incompatible type for arg no. 1: Got "String", expected "open array"',
+    nIncompatibleTypeArgNo);
+end;
+
+procedure TTestResolver.TestArray_OpenArraySingleValue_UntypedConstFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$H+}',
+  'procedure Show(const Names: array of string);',
+  'begin',
+  'end;',
+  'const UC = ''abc'';',
+  'begin',
+  '  Show(UC);',
+  '']);
+  CheckResolverException('Incompatible type for arg no. 1: Got "String", expected "open array"',
+    nIncompatibleTypeArgNo);
+end;
+
+procedure TTestResolver.TestArray_OpenArraySingleValue_CharFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$H+}',
+  'procedure Show(const Names: array of string);',
+  'begin',
+  'end;',
+  'var C: char;',
+  'begin',
+  '  Show(C);',
+  '']);
+  CheckResolverException('Incompatible type for arg no. 1: Got "Char", expected "open array"',
+    nIncompatibleTypeArgNo);
+end;
+
+procedure TTestResolver.TestArray_OpenArraySingleValue_ShortStringFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$H+}',
+  'procedure Show(const Names: array of string);',
+  'begin',
+  'end;',
+  'var SS: shortstring;',
+  'begin',
+  '  Show(SS);',
+  '']);
+  CheckResolverException('Incompatible type for arg no. 1: Got "ShortString", expected "open array"',
+    nIncompatibleTypeArgNo);
+end;
+
+procedure TTestResolver.TestArray_OpenArraySingleValue_ByteFail;
+begin
+  StartProgram(false);
+  Add([
+  'procedure ShowI(const a: array of longint);',
+  'begin',
+  'end;',
+  'var b: byte;',
+  'begin',
+  '  ShowI(b);',
+  '']);
+  CheckResolverException('Incompatible type for arg no. 1: Got "Byte", expected "open array"',
+    nIncompatibleTypeArgNo);
+end;
+
+procedure TTestResolver.TestArray_OpenArraySingleValue_IntLiteralFail;
+begin
+  StartProgram(false);
+  Add([
+  'procedure ShowI(const a: array of longint);',
+  'begin',
+  'end;',
+  'begin',
+  '  ShowI(1);',
+  '']);
+  CheckResolverException('Incompatible type for arg no. 1: Got "Longint", expected "open array"',
+    nIncompatibleTypeArgNo);
 end;
 
 procedure TTestResolver.TestArray_DynArrayChar;
@@ -20487,6 +20913,175 @@ begin
   '']);
   ParseProgram;
   CheckParamsExpr_pkSet_Markers;
+end;
+
+procedure TTestResolver.TestArray_ForInRecord;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TObject = class',
+  '    x: longint;',
+  '  end;',
+  '  TRec = record',
+  '    x: longint;',
+  '    o: TObject;',
+  '    d: array of longint;',
+  '  end;',
+  '  PRec = ^TRec;',
+  'var',
+  '  r: TRec;',
+  '  a: array of TRec;',
+  '  s: array[1..2] of TRec;',
+  '  o: TObject;',
+  '  Objs: array of TObject;',
+  '  p: PRec;',
+  '  Ptrs: array of PRec;',
+  'begin',
+  '  for r in a do begin',
+  '    o:=r.o;',
+  '    r.o.x:=3;', // member of a class: the object is shared anyway
+  '    r.d[0]:=4;', // dynamic array: shared anyway
+  '    a[0].x:=5;',
+  '  end;',
+  '  for r in s do ;',
+  '  r.x:=6;', // after the loop
+  '  for o in Objs do',
+  '    o.x:=7;',
+  '  for p in Ptrs do',
+  '    p^.x:=8;',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestArray_ForInRecord_AssignFieldFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TRec = record',
+  '    x: longint;',
+  '  end;',
+  'var',
+  '  r: TRec;',
+  '  a: array of TRec;',
+  'begin',
+  '  for r in a do',
+  '    r.x:=3;',
+  '']);
+  CheckResolverException('Illegal assignment to for-loop variable "r"',nIllegalAssignmentToForLoopVar);
+end;
+
+procedure TTestResolver.TestArray_ForInRecord_AssignSubFieldFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TPoint = record',
+  '    x: longint;',
+  '  end;',
+  '  TRec = record',
+  '    p: TPoint;',
+  '  end;',
+  'var',
+  '  r: TRec;',
+  '  a: array[1..2] of TRec;',
+  'begin',
+  '  for r in a do',
+  '    r.p.x:=3;',
+  '']);
+  CheckResolverException('Illegal assignment to for-loop variable "r"',nIllegalAssignmentToForLoopVar);
+end;
+
+procedure TTestResolver.TestArray_ForInRecord_AssignStaticArrayElFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TRec = record',
+  '    a: array[1..2] of longint;',
+  '  end;',
+  'var',
+  '  r: TRec;',
+  '  a: array of TRec;',
+  'begin',
+  '  for r in a do',
+  '    r.a[1]:=3;',
+  '']);
+  CheckResolverException('Illegal assignment to for-loop variable "r"',nIllegalAssignmentToForLoopVar);
+end;
+
+procedure TTestResolver.TestArray_ForInRecord_AssignStringCharFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TRec = record',
+  '    s: string;',
+  '  end;',
+  'var',
+  '  r: TRec;',
+  '  a: array of TRec;',
+  'begin',
+  '  for r in a do',
+  '    r.s[1]:=''a'';',
+  '']);
+  CheckResolverException('Illegal assignment to for-loop variable "r"',nIllegalAssignmentToForLoopVar);
+end;
+
+procedure TTestResolver.TestArray_ForInRecord_PassFieldVarFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TRec = record',
+  '    x: longint;',
+  '  end;',
+  'procedure DoIt(var i: longint); external;',
+  'var',
+  '  r: TRec;',
+  '  a: array of TRec;',
+  'begin',
+  '  for r in a do',
+  '    DoIt(r.x);',
+  '']);
+  CheckResolverException('Illegal assignment to for-loop variable "r"',nIllegalAssignmentToForLoopVar);
+end;
+
+procedure TTestResolver.TestArray_ForInRecord_IncFieldFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TRec = record',
+  '    x: longint;',
+  '  end;',
+  'var',
+  '  r: TRec;',
+  '  a: array of TRec;',
+  'begin',
+  '  for r in a do',
+  '    Inc(r.x);',
+  '']);
+  CheckResolverException('Illegal assignment to for-loop variable "r"',nIllegalAssignmentToForLoopVar);
+end;
+
+procedure TTestResolver.TestArray_ForInRecord_WithAssignFail;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TRec = record',
+  '    x: longint;',
+  '  end;',
+  'var',
+  '  r: TRec;',
+  '  a: array of TRec;',
+  'begin',
+  '  for r in a do',
+  '    with r do x:=3;',
+  '']);
+  CheckResolverException('Illegal assignment to for-loop variable "r"',nIllegalAssignmentToForLoopVar);
 end;
 
 procedure TTestResolver.TestArray_Arg_AnonymousStaticFail;

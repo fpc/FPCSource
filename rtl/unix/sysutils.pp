@@ -427,8 +427,10 @@ begin
       TryCount:=0;
       repeat
         lockres:=fpflock(Handle,lockop);
+        { save errno: Sleep might change it (nanosleep on Darwin sets it to ETIMEDOUT) }
+        lockerr:=fpgeterrno;
         // On EAGAIN, do not try indefinitely
-        if (lockres<>0) and (fpgeterrno=ESysEAGAIN) then
+        if (lockres<>0) and (lockerr=ESysEAGAIN) then
           begin
           Inc(TryCount);
           if TryCount > 30 then
@@ -437,8 +439,7 @@ begin
             Sleep(1);
           end;
       until (lockres=0) or
-            ((fpgeterrno<>ESysEIntr) and (fpgeterrno<>ESysEAGAIN));
-      lockerr:=fpgeterrno;
+            ((lockerr<>ESysEIntr) and (lockerr<>ESysEAGAIN));
       { Only return an error if locks are working and the file was already
         locked. Not if locks are simply unsupported (e.g., on Angstrom Linux
         you always get ESysNOLCK in the default configuration) }
@@ -1480,15 +1481,43 @@ begin
   GetEpochTime:=fptime;
 end;
 
+{$if defined(linux) and defined(FPC_LINUX_SYSCALL_TIME64) and not defined(cpu64) and not defined(FPC_USE_LIBC)}
+{ With a 32 bit time_t, fpgettimeofday reports EOVERFLOW after 2038. The
+  conversion to date and time works with int64, so read the time with
+  clock_gettime64 (FPC_LINUX_SYSCALL_TIME64 requires Linux 5.1 anyway). }
+procedure GetRealTime(out sec: int64; out usec: longint);
+var
+  kts : kernel_timespec;
+begin
+  if do_syscall(syscall_nr_clock_gettime64,TSysParam(CLOCK_REALTIME),TSysParam(@kts))<>0 then
+    begin
+      kts.tv_sec:=0;
+      kts.tv_nsec:=0;
+    end;
+  sec:=kts.tv_sec;
+  usec:=longint(kts.tv_nsec div 1000);
+end;
+{$else}
+procedure GetRealTime(out sec: int64; out usec: longint);
+var
+  tv : timeval;
+begin
+  fpgettimeofday(@tv,nil);
+  sec:=tv.tv_sec;
+  usec:=tv.tv_usec;
+end;
+{$endif}
+
 Procedure DoGetUniversalDateTime(var year, month, day, hour, min,  sec, msec, usec : word);
 
 var
-  tz:timeval;
+  s  : int64;
+  us : longint;
 begin
-  fpgettimeofday(@tz,nil);
-  EpochToUniversal(tz.tv_sec,year,month,day,hour,min,sec);
-  msec:=tz.tv_usec div 1000;
-  usec:=tz.tv_usec mod 1000;
+  GetRealTime(s,us);
+  EpochToUniversal(s,year,month,day,hour,min,sec);
+  msec:=us div 1000;
+  usec:=us mod 1000;
 end;
 
 // Now, adjusted to local time.
@@ -1496,12 +1525,13 @@ end;
 Procedure DoGetLocalDateTime(var year, month, day, hour, min,  sec, msec, usec : word);
 
 var
-  tz:timeval;
+  s  : int64;
+  us : longint;
 begin
-  fpgettimeofday(@tz,nil);
-  EpochToLocal(tz.tv_sec,year,month,day,hour,min,sec);
-  msec:=tz.tv_usec div 1000;
-  usec:=tz.tv_usec mod 1000;
+  GetRealTime(s,us);
+  EpochToLocal(s,year,month,day,hour,min,sec);
+  msec:=us div 1000;
+  usec:=us mod 1000;
 end;
 
 procedure GetTime(var hour,min,sec,msec,usec:word);

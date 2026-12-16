@@ -2255,9 +2255,10 @@ var
     sl, xl: integer;
 begin
     match_special := false;
-    xl := length( src );
     sl := length( spec );
-    if ( sl <> xl - src_pos + 1 ) then
+    xl := src_pos + sl - 1;
+    // the name has to end the text: at the end of the string or at a #0
+    if ( xl > length( src ) ) or ( ( xl < length( src ) ) and ( src[xl + 1] <> #0 ) ) then
         exit;
 {$ifdef grisu1_debug}
     assert( sl > 0 );
@@ -2484,50 +2485,53 @@ begin
     end;
 
     // consume exponent digits
+    // a #0 ends the text, as it ends the number for the integer readers
     exp_read := 0;
-    if ( src_pos <= src_len ) then
-    begin
-        exp_minus := false;
-        case src[src_pos] of
-        'e', 'E':;
-        else
-            // syntax: "E" expected
-            err_pos := src_pos;
-            exit;
-        end;
-        inc( src_pos );
-        if ( src_pos > src_len ) then
+    if src_pos <= src_len then
+        if src[src_pos] in ['e', 'E'] then
         begin
-            // syntax: empty exponent
-            err_pos := src_pos;
-            exit;
-        end;
-        case src[src_pos] of
-        '+':
+            exp_minus := false;
             inc( src_pos );
-        '-':
+            if ( src_pos > src_len ) or ( src[src_pos] = #0 ) then
             begin
-                exp_minus := true;
-                inc( src_pos );
-            end;
-        end;
-        while ( src_pos <= src_len ) do
-        begin
-            a := src[src_pos];
-            if ( a < '0' ) or ( a > '9' ) then
-            begin
-                // syntax: bad digit
+                // syntax: empty exponent
                 err_pos := src_pos;
                 exit;
             end;
-            if ( exp_read < 100000 ) then
-                inc( exp_read, ( exp_read shl 3 ) + exp_read + ord(a) - ord('0') );
-         // else just syntax check
-            inc( src_pos );
-        end;
-        if exp_minus then
-            exp_read := - exp_read;
-    end;
+            case src[src_pos] of
+            '+':
+                inc( src_pos );
+            '-':
+                begin
+                    exp_minus := true;
+                    inc( src_pos );
+                end;
+            end;
+            while src_pos <= src_len do
+            begin
+                a := src[src_pos];
+                if ( a < '0' ) or ( a > '9' ) then
+                begin
+                    if a = #0 then
+                        break;
+                    // syntax: bad digit
+                    err_pos := src_pos;
+                    exit;
+                end;
+                if ( exp_read < 100000 ) then
+                    inc( exp_read, ( exp_read shl 3 ) + exp_read + ord(a) - ord('0') );
+             // else just syntax check
+                inc( src_pos );
+            end;
+            if exp_minus then
+                exp_read := - exp_read;
+        end else
+            if src[src_pos] <> #0 then
+            begin
+                // syntax: "E" expected
+                err_pos := src_pos;
+                exit;
+            end;
     exp_temp := exp_read + exp10;
     if ( exp_read >= 100000 ) or ( exp_temp >= C_EXP10_OVER ) then
         exp10 := C_EXP10_OVER
@@ -2538,7 +2542,7 @@ begin
         exp10 := exp_temp;
 
     // nothing should remain in the "src" here
-    if ( src_pos <= src_len ) then
+    if ( src_pos <= src_len ) and ( src[src_pos] <> #0 ) then
     begin
         err_pos := src_pos;
         exit;

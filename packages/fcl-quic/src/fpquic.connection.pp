@@ -2043,7 +2043,7 @@ begin
     FRecvMaxData:=FRecvConsumed+FLocalParams.InitialMaxData;
     FMaxDataPending:=True;
     end;
-  FStreams.RemoveClosed;
+  FStreams.RemoveIfClosed(lStream);
 end;
 
 
@@ -2071,7 +2071,7 @@ begin
     Exit;
   aErrorCode:=lStream.ResetErrorCode;
   lStream.ResetDelivered:=True;
-  FStreams.RemoveClosed;
+  FStreams.RemoveIfClosed(lStream);
 end;
 
 

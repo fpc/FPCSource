@@ -1738,16 +1738,29 @@ begin
 end;
 
 procedure TWideStringField.SetAsUnicodeString(const AValue: UnicodeString);
-const
-  NullUnicodeChar : UnicodeChar = #0;
 var
-  Buffer : PUnicodeChar;
+  lBuf : array[0..dsMaxStringSize div 2] of UnicodeChar;
+  lDynBuf : array of UnicodeChar;
+  lLen : SizeInt;
 begin
-  if Length(AValue)>0 then
-    Buffer := PUnicodeChar(@AValue[1])
+  // Pass a zero-filled buffer of DataSize bytes, not the string itself
+  lLen := Length(AValue);
+  if lLen > Size then
+    lLen := Size;
+  if DataSize <= dsMaxStringSize then
+    begin
+    if lLen > 0 then
+      Move(AValue[1], lBuf[0], lLen * SizeOf(UnicodeChar));
+    FillChar(lBuf[lLen], (Size + 1 - lLen) * SizeOf(UnicodeChar), 0);
+    SetData(@lBuf, False);
+    end
   else
-    Buffer := @NullUnicodeChar;
-  SetData(Buffer, False);
+    begin
+    SetLength(lDynBuf, Size + 1);
+    if lLen > 0 then
+      Move(AValue[1], lDynBuf[0], lLen * SizeOf(UnicodeChar));
+    SetData(@lDynBuf[0], False);
+    end;
 end;
 
 function TWideStringField.GetAsVariant: Variant;

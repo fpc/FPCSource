@@ -55,7 +55,7 @@ type
     procedure CopyItem(Src, Dest: Pointer); virtual;
     procedure CopyItems(Src, Dest: Pointer; aCount : Integer); virtual;
     procedure Deref(Item: Pointer); virtual; overload;
-    procedure Deref(FromIndex, ToIndex: Integer); overload;
+    procedure Deref(FromIndex, ToIndex: Integer); virtual; overload;
     function Get(Index: Integer): Pointer;
     procedure InternalExchange(Index1, Index2: Integer);
     function  InternalGet(Index: Integer): Pointer; {$ifdef FGLINLINE} inline; {$endif}
@@ -140,6 +140,7 @@ type
       FOnCompare: TCompareFunc;
     procedure CopyItem(Src, Dest: Pointer); override;
     procedure Deref(Item: Pointer); override;
+    procedure Deref(FromIndex, ToIndex: Integer); override;
     function  Get(Index: Integer): T; {$ifdef FGLINLINE} inline; {$endif}
     function  GetList: PTypeList; {$ifdef FGLINLINE} inline; {$endif}
     function  ItemPtrCompare(Item1, Item2: Pointer): Integer;
@@ -188,6 +189,7 @@ type
       FFreeObjects: Boolean;
     procedure CopyItem(Src, Dest: Pointer); override;
     procedure Deref(Item: Pointer); override;
+    procedure Deref(FromIndex, ToIndex: Integer); override;
     function  Get(Index: Integer): T; {$ifdef FGLINLINE} inline; {$endif}
     function  GetList: PTypeList; {$ifdef FGLINLINE} inline; {$endif}
     function  ItemPtrCompare(Item1, Item2: Pointer): Integer;
@@ -332,6 +334,7 @@ type
     procedure CopyKey(Src, Dest: Pointer); override;
     procedure CopyData(Src, Dest: Pointer); override;
     procedure Deref(Item: Pointer); override;
+    procedure Deref(FromIndex, ToIndex: Integer); override;
     procedure InitOnPtrCompare; override;
     function GetKey(Index: Integer): TKey; {$ifdef FGLINLINE} inline; {$endif}
     function GetKeyData(const AKey: TKey): TData; {$ifdef FGLINLINE} inline; {$endif}
@@ -381,6 +384,7 @@ type
     procedure CopyKey(Src, Dest: Pointer); override;
     procedure CopyData(Src, Dest: Pointer); override;
     procedure Deref(Item: Pointer); override;
+    procedure Deref(FromIndex, ToIndex: Integer); override;
     procedure InitOnPtrCompare; override;
     function GetKey(Index: Integer): TKey; {$ifdef FGLINLINE} inline; {$endif}
     function GetKeyData(const AKey: TKey): TData; {$ifdef FGLINLINE} inline; {$endif}
@@ -558,6 +562,8 @@ procedure TFPSList.Deref(FromIndex, ToIndex: Integer);
 var
   ListItem, ListItemLast: Pointer;
 begin
+  if (FromIndex > ToIndex) or (Self.ClassType = TFPSList) or (Self.ClassType = TFPSMap) then
+    exit;
   ListItem := InternalItems[FromIndex];
   ListItemLast := InternalItems[ToIndex];
   repeat
@@ -569,13 +575,22 @@ begin
 end;
 
 procedure TFPSList.SetCount(NewCount: Integer);
+var
+  OldCapacity, FillCount: Integer;
 begin
   if (NewCount < 0) or (NewCount > MaxListSize) then
     Error(SListCountError, NewCount);
+  OldCapacity := FCapacity;
   if NewCount > FCapacity then
     SetCapacity(NewCount);
   if NewCount > FCount then
-    FillByte(InternalItems[FCount]^, (NewCount-FCount) * FItemSize, 0)
+  begin
+    FillCount := NewCount;
+    if FillCount > OldCapacity then
+      FillCount := OldCapacity;
+    if FillCount > FCount then
+      FillByte(InternalItems[FCount]^, SizeUInt(FillCount-FCount) * SizeUInt(FItemSize), 0);
+  end
   else if NewCount < FCount then
     Deref(NewCount, FCount-1);
   FCount := NewCount;
@@ -636,19 +651,13 @@ end;
 
 procedure TFPSList.DeleteRange(IndexFrom, IndexTo : Integer);
 var
-  ListItem: Pointer;
-  I: Integer;
   OldCnt : Integer;
 begin
   CheckIndex(IndexTo);
   CheckIndex(IndexFrom);
   OldCnt:=FCount;
   Dec(FCount,IndexTo-IndexFrom+1);
-  For I :=IndexFrom To Indexto Do
-    begin
-      ListItem := InternalItems[I];
-      Deref(ListItem);
-    end;
+  Deref(IndexFrom, IndexTo);
   System.Move(InternalItems[IndexTo+1]^, InternalItems[IndexFrom]^, (OldCnt - IndexTo-1) * FItemSize);
   // Shrink the list if appropriate
   if (FCapacity > 256) and (FCount < FCapacity shr 2) then
@@ -1009,6 +1018,13 @@ begin
  Finalize(T(Item^));
 end;
 
+procedure TFPGList.Deref(FromIndex, ToIndex: Integer);
+begin
+  if (not IsManagedType(T)) and (Self.ClassType = TFPGList) then
+    exit;
+  inherited Deref(FromIndex, ToIndex);
+end;
+
 function TFPGList.Get(Index: Integer): T;
 begin
   Result := T(inherited Get(Index)^);
@@ -1168,6 +1184,13 @@ procedure TFPGObjectList.Deref(Item: Pointer);
 begin
   if FFreeObjects then
     T(Item^).Free;
+end;
+
+procedure TFPGObjectList.Deref(FromIndex, ToIndex: Integer);
+begin
+  if (not FFreeObjects) and (Self.ClassType = TFPGObjectList) then
+    exit;
+  inherited Deref(FromIndex, ToIndex);
 end;
 
 function TFPGObjectList.Get(Index: Integer): T;
@@ -1723,6 +1746,13 @@ begin
   Finalize(TData(Pointer(PByte(Item)+KeySize)^));
 end;
 
+procedure TFPGMap.Deref(FromIndex, ToIndex: Integer);
+begin
+  if (not IsManagedType(TKey)) and (not IsManagedType(TData)) and (Self.ClassType = TFPGMap) then
+    exit;
+  inherited Deref(FromIndex, ToIndex);
+end;
+
 function TFPGMap.GetKey(Index: Integer): TKey;
 begin
   Result := TKey(inherited GetKey(Index)^);
@@ -1903,6 +1933,13 @@ begin
   Finalize(TKey(Item^));
   if Assigned(PPointer(PByte(Item)+KeySize)^) and FFreeObjects then
     TData(Pointer(PByte(Item)+KeySize)^).Free;
+end;
+
+procedure TFPGMapObject.Deref(FromIndex, ToIndex: Integer);
+begin
+  if (not IsManagedType(TKey)) and (not FFreeObjects) and (Self.ClassType = TFPGMapObject) then
+    exit;
+  inherited Deref(FromIndex, ToIndex);
 end;
 
 function TFPGMapObject.GetKey(Index: Integer): TKey;

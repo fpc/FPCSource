@@ -144,6 +144,7 @@ Const
   V_Warning      = $8;
   V_Note         = $10;
   V_Hint         = $20;
+  V_Optimization = $40; { remarks about applied optimizations }
   V_LineInfoMask = $fff;
   { From here by default no line info }
   V_Info         = $1000;
@@ -778,6 +779,8 @@ Const
 {$endif ARM}
     function floating_point_range_check_error : boolean;
     function use_dotted_functions: boolean;
+    { returns the highest ordinal value allowed as set element in the current mode }
+    function max_set_element: asizeint;
 
   { hide Sysutils.ExecuteProcess in units using this one after SysUtils}
   const
@@ -1667,6 +1670,22 @@ implementation
         result:=
           (target_info.system in systems_dotted_function_names) and
           (target_info.abi<>abi_powerpc_elfv2);
+      end;
+
+
+    function max_set_element: asizeint;
+      begin
+        { TP and Delphi are limited to sets with 256 elements }
+        if ([m_tp7,m_delphi]*current_settings.modeswitches)<>[] then
+          result:=255
+        else
+{$ifdef jvm}
+          { the JVM code generator handles only set elements up to 255
+            (see e.g. tjvmsetconstnode.find_single_elements_run) }
+          result:=255;
+{$else jvm}
+          result:=65535;
+{$endif jvm}
       end;
 
 {****************************************************************************

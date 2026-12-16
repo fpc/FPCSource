@@ -346,6 +346,9 @@ unit cpubase;
     function is_shifter_const(d: aint; size: tcgsize): boolean;
     function IsFloatImmediate(ft : tfloattype;value : bestreal) : boolean;
 
+    { can normal loads/stores access unaligned memory? }
+    function unaligned_access_supported: boolean;
+
 
   implementation
 
@@ -704,6 +707,17 @@ unit cpubase;
         else
           ;
       end;
+    end;
+
+
+  { can normal loads/stores access unaligned memory? This is the case for
+    normal memory if SCTLR_ELx.A is cleared, which all supported operating
+    systems do for user space. Embedded code might run with the MMU off, then
+    all memory is device memory and unaligned accesses fault. Exclusive and
+    acquire/release accesses must always be aligned. }
+  function unaligned_access_supported: boolean;
+    begin
+      result:=target_info.system<>system_aarch64_embedded;
     end;
 
 

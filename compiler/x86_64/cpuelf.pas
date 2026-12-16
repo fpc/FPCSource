@@ -409,7 +409,7 @@ implementation
       PC: aword;
     begin
       data:=objsec.data;
-      for i:=0 to objsec.ObjRelocations.Count-1 do
+      for i:=0 to objsec.RelocCount-1 do
         begin
           objreloc:=TObjRelocation(objsec.ObjRelocations[i]);
           case objreloc.typ of

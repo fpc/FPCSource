@@ -4246,7 +4246,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^;
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := PInteger(vPointer)^;
+        varInteger  : Result := PLongInt(vPointer)^;
         varSingle   : Result := PSingle(vPointer)^;
         varDouble   : Result := PDouble(vPointer)^;
         varCurrency : Result := PCurrency(vPointer)^;

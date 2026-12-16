@@ -131,6 +131,7 @@
         ; on pre-286 processors, bits 12..15 of the FLAGS registers are always set
         pushf
         pop ax
+        mov dx,ax ; save flags for restore later
         and ah, 0fh
         push ax
         popf
@@ -156,6 +157,8 @@
 
 cpu_detect_done:
         mov [__Test8086], bl
+        push dx
+        popf ; restore flags as they were before CPU detection
 
 %ifdef __NEAR_DATA__
 ; ****************************************************************************

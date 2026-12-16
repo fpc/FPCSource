@@ -50,7 +50,7 @@ begin
     T:=P.Targets.AddUnit('sqlite3ext.pp');
       T.Dependencies.AddUnit('sqlite');
 
-    P.ExamplePath.Add('tests/');
+    P.ExamplePath.Add('examples/');
     P.Targets.AddExampleProgram('testapiv3x.pp');
     P.Targets.AddExampleProgram('test.pas');
     // 'testapiv3x.README

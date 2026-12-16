@@ -175,9 +175,9 @@ type
       fresh database, created from the model like CreateSchema creates
       version 1) the chain starts at version 1, unless a step starts at 0. }
     function BuildStepChain(aFromVersion, aToVersion: Integer): TOPMigrationStepArray; virtual;
-    { Introspect DB schema, compare with registered model, filter destructive
-      operations, generate migration SQL. Returns the SQL statements and
-      populates Result.DiffsFound and Result.SQL. }
+    { Import the database schema into a data dictionary, compare it with the
+      registered model, filter destructive operations, generate migration SQL.
+      Populates Result.DiffsFound and Result.SQL. }
     procedure ComputeSchemaDiffs(aConnection: TSQLConnection;
       aOptions: TMigrateOptions; var aResult: TOPMigrationResult); virtual;
     { Execute the generated DDL statements. With transactional DDL (PostgreSQL,
@@ -257,7 +257,13 @@ type
 
 implementation
 
-uses Opf.Schema, Opf.Sql, Opf.Logging, Opf.Types, Opf.Consts, Opf.Transaction;
+uses
+{$IFDEF FPC_DOTTEDUNITS}
+  Data.Dict.Base,
+{$ELSE}
+  fpdatadict,
+{$ENDIF}
+  Opf.Schema, Opf.Sql, Opf.Logging, Opf.Types, Opf.Consts, Opf.Transaction, Opf.DataDict;
 
 const
   // Width of the AppliedAt column: 'yyyy-mm-dd hh:nn:ss' plus room
@@ -683,20 +689,23 @@ procedure TOPSchemaMigrator.ComputeSchemaDiffs(aConnection: TSQLConnection;
   aOptions: TMigrateOptions; var aResult: TOPMigrationResult);
 var
   Builder: TOPDDLBuilder;
-  Schema: TOPSchemaInfo;
+  Desired, Actual: TFPDataDictionary;
   Diffs, Filtered: TOPSchemaDiffArray;
   I, Len: Integer;
   Dialect: TSQLDialect;
 begin
-  Schema := nil;
+  Desired := nil;
+  Actual := nil;
   Builder := CreateDDLBuilder(aConnection);
   try
+    Desired := TFPDataDictionary.Create;
+    Actual := TFPDataDictionary.Create;
     CommitStray(aConnection);
-    Schema := Builder.IntrospectSchema(aConnection);
+    ImportDatadictFromConnection(Actual, aConnection, Builder.SQLDialect);
     CommitStray(aConnection);
+    RegistryToDatadict(Desired, FRegistry, FRelationRegistry, FM2MRegistry, Builder);
     // The tracking table is never part of the model
-    Diffs := TOPSchemaDiff.Compare(FRegistry, FRelationRegistry, FM2MRegistry, Schema, Builder,
-      [GetEffectiveTableName]);
+    Diffs := DatadictSchemaDiff(Desired, Actual, FRegistry, FM2MRegistry, Builder, [GetEffectiveTableName]);
     aResult.DiffsFound := Length(Diffs);
     Dialect := Builder.SQLDialect;
     { Filter destructive operations }
@@ -750,7 +759,8 @@ begin
     {$ENDIF}
     aResult.SQL := Builder.GenerateMigrationSQL(Filtered, FRegistry, FRelationRegistry, FM2MRegistry);
   finally
-    Schema.Free;
+    Actual.Free;
+    Desired.Free;
     Builder.Free;
   end;
 end;

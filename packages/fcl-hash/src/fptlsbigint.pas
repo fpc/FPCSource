@@ -91,6 +91,8 @@ procedure BIRelease(var Context: TBigIntContext; BI: PBigInt);
 function BICopy(BI: PBigInt): PBigInt;
 function BIClone(var Context: TBigIntContext; const BI: TBigInt): PBigInt;
 
+// Write BI big-endian to Size bytes at Data, padded with leading zeros, and release BI when Release is True.
+// EHashUtil when BI does not fit in Size bytes; BI is released also then.
 procedure BIExport(var Context: TBigIntContext; BI: PBigInt; Data: PByte; Size: Integer; Release: boolean = true);
 function BIImport(var Context: TBigIntContext; Data: PByte; const Size: Integer): PBigInt; overload;
 function BIImport(var Context: TBigIntContext; const Data: TBytes): PBigInt; overload;
@@ -121,9 +123,19 @@ function BICRT(var Context: TBigIntContext; BI, DP, DQ, P, Q, QInv: PBigInt): PB
 function BIToString(BI: PBigInt): AnsiString; overload;
 function BIToDbgString(BI: PBigInt): AnsiString; overload;
 procedure BIToString(BI: PBigInt; out S: AnsiString); overload;
+// Bigint of the hex string Value, upper or lower case. Nil for any other character.
 function StringToBI(var Context: TBigIntContext; const Value: AnsiString): PBigInt;
 
 implementation
+
+resourcestring
+  SErrNoReferences = 'Bigint without references used';
+  SErrOnFreeList = 'Bigint from the free list used';
+  SErrFreeListReferenced = 'Bigint on the free list still has references';
+  SErrNumberTooLarge = 'Number does not fit in %d bytes';
+  SErrPermanentShared = 'Only a bigint with one reference can be made permanent';
+  SErrNotPermanent = 'Bigint is not permanent';
+  SErrActiveCount = 'More bigints released than allocated';
 
 // @S[BI.Size*2]
 procedure TBigInt.ToString(out S: AnsiString);
@@ -149,19 +161,19 @@ end;
 
 {Internal Functions}
 
-{Perform a sanity check on bi}
+{Sanity check of BI with BIGINT_DEBUG defined, raising EHashUtil for a released or free-list bigint; otherwise always True}
 function BICheck(const BI: TBigInt): Boolean; inline;
 begin
   {$IFDEF BIGINT_DEBUG}
   if BI.References <= 0 then
   begin
     writeln('BICheck - Zero or negative References in TBigInt');
-    raise EHashUtil.Create('20220428201452');
+    raise EHashUtil.Create(SErrNoReferences);
   end;
   if BI.Next <> nil then
   begin
     writeln('BICheck - Attempt to use a TBigInt from the free list');
-    raise EHashUtil.Create('20220428201508');
+    raise EHashUtil.Create(SErrOnFreeList);
   end;
   {$ENDIF}
   Result:=True;
@@ -177,11 +189,22 @@ begin
 end;
 
 procedure BIResizeComponents(BI: PBigInt; N: Integer);
+var
+  OldComponents: PBIComponent;
+  OldMax: Integer;
 begin
   if N > BI^.MaxComponents then
   begin
+    OldComponents := BI^.Components;
+    OldMax := BI^.MaxComponents;
     BI^.MaxComponents := Max(BI^.MaxComponents*2, N);
-    ReAllocMem(BI^.Components, BI^.MaxComponents*BIGINT_COMP_BYTE_SIZE);
+    BI^.Components := GetMem(BI^.MaxComponents*BIGINT_COMP_BYTE_SIZE);
+    if OldComponents <> nil then
+    begin
+      Move(OldComponents^, BI^.Components^, OldMax*BIGINT_COMP_BYTE_SIZE);
+      FillByte(OldComponents^, OldMax*BIGINT_COMP_BYTE_SIZE, 0);
+      FreeMem(OldComponents);
+    end;
   end;
   if N > BI^.Size then
     FillByte(BI^.Components[BI^.Size], (N-BI^.Size)*BIGINT_COMP_BYTE_SIZE, 0);
@@ -194,7 +217,7 @@ begin
   begin
     Result := Context.FreeList;
     if Result^.References <> 0 then
-      raise EHashUtil.Create('20220428200026');
+      raise EHashUtil.Create(SErrFreeListReferenced);
     Context.FreeList := Result^.Next;
     Dec(Context.FreeCount);
     BIResizeComponents(Result, Size);
@@ -534,7 +557,10 @@ begin
     begin
     BNext:=BI^.Next;
     if BI^.Components<>Nil then
+      begin
+      FillByte(BI^.Components^,BI^.MaxComponents*BIGINT_COMP_BYTE_SIZE,0);
       FreeMem(BI^.Components);
+      end;
     FreeMem(BI);
     BI:=BNext;
     end;
@@ -547,7 +573,7 @@ begin
   if not BICheck(BI^) then
     Exit;
   if BI^.References <> 1 then
-    raise EHashUtil.Create('20220428195735');
+    raise EHashUtil.Create(SErrPermanentShared);
   BI^.References := BIGINT_PERMANENT;
 end;
 
@@ -557,7 +583,7 @@ begin
   if not BICheck(BI^) then
     Exit;
   if BI^.References <> BIGINT_PERMANENT then
-    raise EHashUtil.Create('20220428203636');
+    raise EHashUtil.Create(SErrNotPermanent);
   BI^.References := 1;
 end;
 
@@ -577,7 +603,7 @@ begin
   Dec(Context.ActiveCount);
   {$IFDEF BIGINT_DEBUG}
   if Context.ActiveCount < 0 then
-    raise EHashUtil.Create('20220428203546');
+    raise EHashUtil.Create(SErrActiveCount);
   {$ENDIF}
 end;
 
@@ -613,11 +639,12 @@ procedure BIExport(var Context: TBigIntContext; BI: PBigInt; Data: PByte;
 {Context: The bigint session context}
 {BI: The bigint to be converted}
 {Data: The converted data as a byte stream}
-{Size: The maximum size of the byte stream. Unused bytes will be zeroed}
+{Size: The size of the byte stream. Unused bytes will be zeroed. EHashUtil when the number does not fit}
 var
   I: Integer;
   J: Integer;
   K: Integer;
+  B: Byte;
 begin
   if not BICheck(BI^) then
     Exit;
@@ -628,10 +655,13 @@ begin
     begin
       for J := 0 to BIGINT_COMP_BYTE_SIZE - 1 do
       begin
-        Data[K]:=(BI^.Components[I] shr (J * 8)) and $ff;
-        Dec(K);
-        if K < 0 then
-          Exit;
+        B := (BI^.Components[I] shr (J * 8)) and $ff;
+        if K >= 0 then
+        begin
+          Data[K] := B;
+          Dec(K);
+        end else if B <> 0 then
+          raise EHashUtil.CreateFmt(SErrNumberTooLarge, [Size]);
       end;
     end;
   finally
@@ -649,7 +679,8 @@ var
 begin
   J := 0;
   Offset := 0;
-  Result := BIAllocate(Context, (Size+BIGINT_COMP_BYTE_SIZE-1) div BIGINT_COMP_BYTE_SIZE);
+  // At least one component, holding 0 for empty input
+  Result := BIAllocate(Context, Max(1, (Size+BIGINT_COMP_BYTE_SIZE-1) div BIGINT_COMP_BYTE_SIZE));
   FillByte(Result^.Components^, Result^.Size*BIGINT_COMP_BYTE_SIZE, 0);
   for I := Size-1 downto 0 do
   begin
@@ -665,13 +696,13 @@ end;
 
 function BIImport(var Context: TBigIntContext; const Data: TBytes): PBigInt;
 begin
-  Result := BIImport(Context, @Data[0], Length(Data));
+  Result := BIImport(Context, PByte(Data), Length(Data));
 end;
 
 function BIImport(var Context: TBigIntContext; const Data: AnsiString): PBigInt; overload;
 
 begin
-  Result:=BIImport(Context,@Data[1],length(Data));
+  Result:=BIImport(Context,PByte(PAnsiChar(Data)),length(Data));
 end;
 
 
@@ -882,7 +913,7 @@ begin
       begin // Add back
         Dec(Quotient^.Components[Quotient^.Size-J-1]);
         TmpU := BIAdd(Context, TmpU, BICopy(V));
-        // Lop off the carry
+        // Drop the overflow component of TmpU; BIAdd resized V (the same object as BICopy(V)) to N+1 components
         Dec(TmpU^.Size);
         Dec(V^.Size);
       end;
@@ -946,47 +977,56 @@ begin
     J := J div 5;
   end;
   BIPrecomputeSlideWindow(Context, WindowSize, BI); // Work out the sliding window constants
-  repeat // If sliding-window is off, then only one bit will be done at a time and will reduce to standard left-to-right exponentiation
-    if BIExpBitIsOne(BIExp,I) then
-    begin
-      L := I-WindowSize+1;
-      PartExp := 0;
-      if L < 0 then // LSB of exponent will always be 1
-      begin
-        L := 0;
-      end else
-      begin
-        while not BIExpBitIsOne(BIExp,L) do
-          Inc(L); // Go back up
-      end;
-      // Build up the section of the exponent
-      J := I;
-      while J >= L do
-      begin
-        BIR := BIResidue(Context, BISquare(Context,BIR));
-        if BIExpBitIsOne(BIExp, J) then
-          Inc(PartExp);
-        if J <> L then
-          PartExp := PartExp shl 1;
-        Dec(J);
-      end;
-      PartExp := (PartExp-1) div 2; // Adjust for array
-      BIR := BIResidue(Context, BIMultiply(Context, BIR, Context.G[PartExp]));
-      I := L-1;
-    end else
-    begin // Square it
-      BIR := BIResidue(Context, BISquare(Context, BIR));
-      Dec(I);
+  try
+    try
+      repeat // If sliding-window is off, then only one bit will be done at a time and will reduce to standard left-to-right exponentiation
+        if BIExpBitIsOne(BIExp,I) then
+        begin
+          L := I-WindowSize+1;
+          PartExp := 0;
+          if L < 0 then // LSB of exponent will always be 1
+          begin
+            L := 0;
+          end else
+          begin
+            while not BIExpBitIsOne(BIExp,L) do
+              Inc(L); // Go back up
+          end;
+          // Build up the section of the exponent
+          J := I;
+          while J >= L do
+          begin
+            BIR := BIResidue(Context, BISquare(Context,BIR));
+            if BIExpBitIsOne(BIExp, J) then
+              Inc(PartExp);
+            if J <> L then
+              PartExp := PartExp shl 1;
+            Dec(J);
+          end;
+          PartExp := (PartExp-1) div 2; // Adjust for array
+          BIR := BIResidue(Context, BIMultiply(Context, BIR, Context.G[PartExp]));
+          I := L-1;
+        end else
+        begin // Square it
+          BIR := BIResidue(Context, BISquare(Context, BIR));
+          Dec(I);
+        end;
+      until I < 0;
+    except
+      BIRelease(Context, BIR);
+      raise;
     end;
-  until I < 0;
-  for I := 0 to Context.Window-1 do
-  begin // Cleanup
-    BIDepermanent(Context.G[I]);
-    BIRelease(Context, Context.G[I]);
+  finally
+    for I := 0 to Context.Window-1 do
+    begin // Cleanup
+      BIDepermanent(Context.G[I]);
+      BIRelease(Context, Context.G[I]);
+    end;
+    FreeMem(Context.G);
+    Context.G := nil;
+    BIRelease(Context, BI);
+    BIRelease(Context, BIExp);
   end;
-  FreeMem(Context.G);
-  BIRelease(Context, BI);
-  BIRelease(Context, BIExp);
   Result := BIR;
 end;
 
@@ -1228,12 +1268,6 @@ end;
 
 // Convert a string of hex characters to a bigint
 function StringToBI(var Context: TBigIntContext; const Value: AnsiString): PBigInt;
-const
-  Convert: array[Ord('0')..Ord('f')] of SmallInt =
-    ( 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,-1,-1,-1,-1,-1,-1,
-     -1,10,11,12,13,14,15,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-     -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
-     -1,10,11,12,13,14,15);
 var
   Num: Byte;
   I, J, Offset, Size: Integer;
@@ -1242,13 +1276,16 @@ begin
   J := 0;
   Offset := 0;
   Size := Value.Length;
-  BIR := BIAllocate(Context, (Size+BIGINT_COMP_NUM_NIBBLES-1) div BIGINT_COMP_NUM_NIBBLES);
+  BIR := BIAllocate(Context, Max(1, (Size+BIGINT_COMP_NUM_NIBBLES-1) div BIGINT_COMP_NUM_NIBBLES));
   FillChar(BIR^.Components^, BIR^.Size*BIGINT_COMP_BYTE_SIZE, 0);
   for I := Size downto 1 do
   begin
-    Num := Byte(Convert[Ord(Value[I])]);
-    if Num = 255 then
-    begin
+    case Value[I] of
+      '0'..'9': Num := Ord(Value[I])-Ord('0');
+      'A'..'F': Num := Ord(Value[I])-Ord('A')+10;
+      'a'..'f': Num := Ord(Value[I])-Ord('a')+10;
+    else
+      BIRelease(Context, BIR);
       Result := nil;
       Exit;
     end;

@@ -137,11 +137,21 @@ begin
       exit;
     end;
   LThread.FFinished := True;
+  { if a thread waits in WaitFor, SynchronizeTimeoutEvent is set below so that
+    a main thread waiting in WaitFor's CheckSynchronize loop wakes up at once
+    instead of after its timeout.
+    Like Synchronize and Queue, this accesses SynchronizeTimeoutEvent, which
+    has been destroyed if the thread ends after the finalization of the
+    classes unit while another thread waits for it. A program that still
+    runs threads at this point is in undefined territory anyways }
   if LFreeOnTerminate then
     begin
       { threads in WaitFor join this thread and free the object }
       if InterlockedExchangeAdd(LThread.FWaitState,WaitStateDone)<>0 then
-        exit;
+        begin
+          RtlEventSetEvent(SynchronizeTimeoutEvent);
+          exit;
+        end;
       WRITE_DEBUG('Thread ',ptruint(lthread),' should be freed');
       LThread.Free;
       WRITE_DEBUG('Thread freed');
@@ -150,7 +160,9 @@ begin
       // this function is the thread's main function (so it would have terminated
       // already in case it was joined)
       EndThread(Result);
-    end;
+    end
+  else if InterlockedExchangeAdd(LThread.FWaitState,0)<>0 then
+    RtlEventSetEvent(SynchronizeTimeoutEvent);
 end;
 
 { TThread }

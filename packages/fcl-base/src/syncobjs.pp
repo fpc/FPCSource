@@ -32,6 +32,10 @@
 {$ENDIF}
 {$IFDEF UNIX}
 {$DEFINE NATIVE_CONDVAR_MUTEX}
+{$IF DEFINED(LINUX) and not DEFINED(ANDROID)}
+{ The time out of TConditionVariableMutex uses the monotonic clock }
+{$DEFINE CONDVAR_MUTEX_CLOCK}
+{$ENDIF}
 {$ENDIF}
 {$ENDIF}
 
@@ -53,7 +57,6 @@ uses
   {$IFDEF CPUWASM32}
   Wasm.Semaphore,
   {$ENDIF}
-  System.DateUtils,
   System.Classes,
   System.SysUtils;
 
@@ -67,7 +70,6 @@ uses
   {$IFDEF CPUWASM32}
   WasmSem,
   {$ENDIF}
-  DateUtils,
   Classes, // TThread
   sysutils;
 {$ENDIF FPC_DOTTEDUNITS}
@@ -296,6 +298,9 @@ type
   private
 {$IFDEF NATIVE_CONDVAR_MUTEX}
     FCondition: pthread_cond_t;
+{$IFDEF CONDVAR_MUTEX_CLOCK}
+    FClockID: cint; // clock of FCondition
+{$ENDIF}
 {$ELSE}
     FQueue: Pointer;
 {$ENDIF}
@@ -482,9 +487,9 @@ uses Windows;
 
 {$ifdef UNIX}
 {$IFDEF FPC_DOTTEDUNITS}
-uses UnixApi.Unix, UnixApi.Base, UnixApi.Pthreads;
+uses {$IFDEF CONDVAR_MUTEX_CLOCK}LinuxApi, {$ENDIF}UnixApi.Unix, UnixApi.Base, UnixApi.Pthreads;
 {$ELSE}
-uses unix, baseunix, pthreads;
+uses {$IFDEF CONDVAR_MUTEX_CLOCK}linux, {$ENDIF}unix, baseunix, pthreads;
 {$ENDIF}
 {$endif}
 
@@ -1678,10 +1683,27 @@ end;
 
 constructor TConditionVariableMutex.Create;
 
+{$IFDEF CONDVAR_MUTEX_CLOCK}
+var
+  lAttr: pthread_condattr_t;
+  lErr: cint;
+{$ENDIF}
+
 begin
   inherited Create;
 {$IFDEF NATIVE_CONDVAR_MUTEX}
+{$IFDEF CONDVAR_MUTEX_CLOCK}
+  CheckOSError(pthread_condattr_init(@lAttr));
+  if pthread_condattr_setclock(@lAttr,CLOCK_MONOTONIC)=0 then
+    FClockID:=CLOCK_MONOTONIC
+  else
+    FClockID:=CLOCK_REALTIME;
+  lErr:=pthread_cond_init(@FCondition,@lAttr);
+  pthread_condattr_destroy(@lAttr);
+  CheckOSError(lErr);
+{$ELSE}
   CheckOSError(pthread_cond_init(@FCondition,nil));
+{$ENDIF}
 {$ELSE}
   FQueue:=CondVarQueueCreate;
 {$ENDIF}
@@ -1735,7 +1757,9 @@ function TConditionVariableMutex.WaitFor(aExternalMutex: TMutex; aTimeout: Cardi
 {$IFDEF NATIVE_CONDVAR_MUTEX}
 var
   lErr: cint;
+{$IFNDEF CONDVAR_MUTEX_CLOCK}
   lNow: TTimeVal;
+{$ENDIF}
   lUntil: TTimeSpec;
 {$ELSE}
 var
@@ -1748,10 +1772,22 @@ begin
     lErr:=pthread_cond_wait(@FCondition,@aExternalMutex.FMutex)
   else
     begin
-    fpgettimeofday(@lNow,nil);
     if aTimeout>Cardinal(High(Integer)) then
       aTimeout:=High(Integer);
+{$IFDEF CONDVAR_MUTEX_CLOCK}
+    if clock_gettime(FClockID,@lUntil)<>0 then
+      exit(wrError);
+    lUntil.tv_sec:=lUntil.tv_sec+Integer(aTimeout div 1000);
+    lUntil.tv_nsec:=lUntil.tv_nsec+Integer(aTimeout mod 1000)*1000000;
+    if lUntil.tv_nsec>=1000000000 then
+      begin
+      inc(lUntil.tv_sec);
+      dec(lUntil.tv_nsec,1000000000);
+      end;
+{$ELSE}
+    fpgettimeofday(@lNow,nil);
     MSecsFromNow(lNow,aTimeout,lUntil);
+{$ENDIF}
     lErr:=pthread_cond_timedwait(@FCondition,@aExternalMutex.FMutex,@lUntil);
     end;
   if lErr=0 then
@@ -2238,7 +2274,7 @@ end;
 
 class function TSpinWait.SpinUntil(const aCondition: TSpinFunction; const aTimeout: TTimeSpan): Boolean; overload; static;
 var
-  lStartTime: TDateTime;
+  lStartTime: QWord;
   lWaitTime,lElapsedTime: Int64;
   lWait: TSpinWait;
 begin
@@ -2247,12 +2283,12 @@ begin
     Exit(True);
   lWaitTime:=Round(aTimeout.TotalMilliseconds);
   lWait.Reset;
-  lStartTime:=Now;
+  lStartTime:={$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.GetTickCount64;
   repeat
     lWait.SpinCycle;
     if aCondition() then
       Exit(True);
-    lElapsedTime:=MilliSecondsBetween(Now,lStartTime);
+    lElapsedTime:=Int64({$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.GetTickCount64-lStartTime);
   until (lElapsedTime >= lWaitTime);
 end;
 

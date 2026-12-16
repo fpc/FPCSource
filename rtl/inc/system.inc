@@ -622,6 +622,10 @@ type
 {$i rtti.inc}
 {$endif FPC_HAS_FEATURE_RTTI}
 
+{$if defined(FPC_HAS_FEATURE_CLASSES) and defined(FPC_HAS_FEATURE_MONITOR)}
+{$i weakref.inc}
+{$endif}
+
 {$if defined(FPC_HAS_FEATURE_RANDOM)}
 {$ifndef FPC_USE_SIMPLE_RANDOM}
 
@@ -1090,6 +1094,15 @@ end;
 
 {$IFNDEF NO_GENERIC_STACK_CHECK}
 
+{$ifdef FPC_HAS_FEATURE_THREADING}
+threadvar
+{$else FPC_HAS_FEATURE_THREADING}
+var
+{$endif FPC_HAS_FEATURE_THREADING}
+  { a stack overflow was reported on this thread, and no check since has
+    run more than twice the margin above the bottom of its stack }
+  StackOverflowed : boolean;
+
 {$PUSH}
 {$S-}
 procedure fpc_stackcheck(stack_size:SizeUInt);[public,alias:'FPC_STACKCHECK']; compilerproc;
@@ -1099,6 +1112,15 @@ begin
   { Avoid recursive calls when called from the exit routines }
   if StackError then
    exit;
+  { Avoid a second report while this thread's overflow is unwound: check
+    again only once the stack pointer is back above twice the margin }
+  if StackOverflowed then
+    begin
+      if (PtrUInt(Sptr)<=PtrUInt(StackBottom)) or
+         (PtrUInt(Sptr)-PtrUInt(StackBottom)<=2*StackMargin) then
+        exit;
+      StackOverflowed:=false;
+    end;
   { check stack alignment }
 {$ifdef CPUI386}
 {$ifdef FPC_STACKALIGNMENT}
@@ -1117,7 +1139,7 @@ begin
   c := Sptr - StackMargin;
   if (c <= StackBottom) then
     begin
-      StackError:=true;
+      StackOverflowed:=true;
       HandleError(202);
     end;
 end;
@@ -1361,6 +1383,18 @@ procedure internal_do_exit; external name 'FPC_DO_EXIT';
 
 Procedure fpc_lib_exit;[Public,Alias:'FPC_LIB_EXIT'];
 begin
+{$if defined(darwin) and defined(cpuaarch64) and defined(FPC_HAS_INDIRECT_ENTRY_INFORMATION)}
+  { a library on Darwin/AArch64 calls this from its __cxa_atexit registration
+    (rtl/darwin/sysinit.pas), and also from its __mod_term_func entry where
+    the dynamic linker runs it, or from the registration an LLVM code
+    generator makes of that entry, in any order, also after a halt in the
+    library. It returns at once while the unit table is not set up or its
+    cursor is 0, as after a completed pass, or when the finalizer of the
+    table's first slot (the last one run) did not return }
+  if not assigned(EntryInformation.InitFinalTable) or
+     (PInitFinalTable(EntryInformation.InitFinalTable)^.InitCount=0) then
+    exit;
+{$endif}
   InternalExit;
 end;
 
@@ -1381,26 +1415,6 @@ end;
 
 {$ifndef FPC_SYSTEM_HAS_BACKTRACESTR}
 {$ifdef FPC_HAS_FEATURE_DYNLIBS}
-// Returns aValue as hexadecimal digits without leading zeroes
-function BackTraceHexStr(aValue: CodePtrUInt): ShortString; {$ifdef SYSTEMINLINE}inline;{$endif}
-var
-  lDigits : CodePtrUInt;
-begin
-  // The number of hexadecimal digits in X is 1 + BSR(X or 1) div 4.
-  // The generic formula is 1 + floor(log(X, radix)); “or 1” handles the case X = 0.
-  {$if not defined(VER3_2) and not defined(WIN16)}
-  // Bsr() overload is only available as of 3.3.1
-  lDigits:=Bsr(aValue or 1);
-  {$elseif sizeof(aValue) >= sizeof(qword)} 
-  lDigits:=BsrQWord(aValue or 1);
-  {$else} 
-  lDigits:=BsrDWord(aValue or 1);
-  {$endif} 
-  lDigits:=1 + lDigits div 4;
-  BackTraceHexStr:=HexStr(aValue,lDigits);
-end;
-
-
 // Returns '  symbol+$offset  (module+$offset)' for Addr from the dynamic library manager, or an empty string
 function BackTraceSymbolStr(Addr: CodePointer): ShortString;
 var
@@ -1411,13 +1425,13 @@ begin
   if not GetSymbolByAddress(Addr,lInfo) then
     exit;
   if lInfo.SymbolName<>'' then
-    BackTraceSymbolStr:='  '+lInfo.SymbolName+'+$'+BackTraceHexStr(CodePtrUInt(Addr)-CodePtrUInt(lInfo.SymbolAddr));
+    BackTraceSymbolStr:='  '+lInfo.SymbolName+'+$'+HexStr(CodePtrUInt(Addr)-CodePtrUInt(lInfo.SymbolAddr),0);
   i:=Length(lInfo.ModuleName);
   while (i>0) and not (lInfo.ModuleName[i] in ['/','\']) do
     dec(i);
   if Length(lInfo.ModuleName)>i then
     BackTraceSymbolStr:=BackTraceSymbolStr+'  ('+Copy(lInfo.ModuleName,i+1,Length(lInfo.ModuleName))+
-      '+$'+BackTraceHexStr(lInfo.ModuleOffset)+')';
+      '+$'+HexStr(lInfo.ModuleOffset,0)+')';
 end;
 {$endif FPC_HAS_FEATURE_DYNLIBS}
 

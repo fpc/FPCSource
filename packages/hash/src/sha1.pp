@@ -293,6 +293,7 @@ begin
   ofm := FileMode;
   FileMode := 0;
   Reset(F, 1);
+  FileMode := ofm;
   {$pop}
 
   if IOResult = 0 then
@@ -310,7 +311,6 @@ begin
     RaiseFileNotFoundException(FileName);
 
   SHA1Final(Context, Result);
-  FileMode := ofm;
 end;
 
 const

@@ -5,7 +5,7 @@ program testregexpr;
 {$mode objfpc}{$H+}
 
 uses
-  Classes, consoletestrunner, tcregexp, tests;
+  Classes, consoletestrunner, utcregexpr, utcuregexpr, utcregexengine;
 
 type
 

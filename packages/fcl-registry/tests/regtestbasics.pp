@@ -25,6 +25,10 @@ type
     Procedure TestInt64;
     Procedure TestDeleteSubkey;
     procedure TestInvalidRegType;
+    // Creates and frees a TRegIniFile with the default constructor.
+    procedure TestRegIniFileCreate;
+    // Writes a string to a section below the current key of a TRegIniFile.
+    procedure TestRegIniFileWriteBelowCurrentKey;
 {$ifndef windows}
     procedure TestCreateDirFailed;
 {$endif}
@@ -391,6 +395,97 @@ begin
     lReg.DeleteKey('Software/TestInvalidType');
   finally
     lReg.Free;
+  end;
+end;
+
+
+procedure TTestBasics.TestRegIniFileCreate;
+
+var
+  lRegIni: TRegIniFile;
+
+begin
+  lRegIni:=TRegIniFile.Create;
+  try
+    AssertNotNull('Created',lRegIni);
+  finally
+    lRegIni.Free;
+  end;
+end;
+
+
+const
+  cIniTest = 'Software\FreePascalRegIniTest';
+  cIniTestRegIni = cIniTest + '\RegIni';
+  cIniTestStrings = cIniTestRegIni + '\FPCTESTString';
+  cIniWrongStrings = 'Software\FPCTESTString';
+
+
+// aPath with every / replaced by \
+function BackslashPath(const aPath: UnicodeString): String;
+
+begin
+  Result:=StringReplace(String(aPath),'/','\',[rfReplaceAll]);
+end;
+
+
+// Delete the keys written by TestRegIniFileWriteBelowCurrentKey
+procedure DeleteRegIniTestKeys;
+
+var
+  lReg: TRegistry;
+
+begin
+  lReg:=TRegistry.Create(KEY_ALL_ACCESS);
+  try
+    lReg.RootKey:=HKEY_CURRENT_USER;
+    if lReg.KeyExists(cIniTestStrings) then
+      lReg.DeleteKey(cIniTestStrings);
+    if lReg.KeyExists(cIniWrongStrings) then
+      lReg.DeleteKey(cIniWrongStrings);
+    if lReg.KeyExists(cIniTestRegIni) then
+      lReg.DeleteKey(cIniTestRegIni);
+    if lReg.KeyExists(cIniTest) then
+      lReg.DeleteKey(cIniTest);
+  finally
+    lReg.Free;
+  end;
+end;
+
+
+procedure TTestBasics.TestRegIniFileWriteBelowCurrentKey;
+
+var
+  lRegIni: TRegIniFile;
+  lReg: TRegistry;
+
+begin
+  DeleteRegIniTestKeys;
+  try
+    lRegIni:=TRegIniFile.Create('Software');
+    try
+      AssertEquals('Initial path','Software',BackslashPath(lRegIni.CurrentPath));
+      AssertTrue('CreateKey',lRegIni.CreateKey('FreePascalRegIniTest'));
+      AssertTrue('OpenKey existing',lRegIni.OpenKey('FreePascalRegIniTest',False));
+      AssertEquals('Path after OpenKey existing',cIniTest,BackslashPath(lRegIni.CurrentPath));
+      AssertTrue('OpenKey new',lRegIni.OpenKey('RegIni',True));
+      AssertEquals('Path after OpenKey new',cIniTestRegIni,BackslashPath(lRegIni.CurrentPath));
+      lRegIni.WriteString('FPCTESTString','String1','Value1');
+    finally
+      lRegIni.Free;
+    end;
+    lReg:=TRegistry.Create(KEY_READ);
+    try
+      lReg.RootKey:=HKEY_CURRENT_USER;
+      AssertTrue('Section is below the current key',lReg.OpenKeyReadOnly(cIniTestStrings));
+      AssertEquals('Value in section','Value1',lReg.ReadString('String1'));
+      lReg.CloseKey;
+      AssertFalse('Section is not below the root key',lReg.OpenKeyReadOnly(cIniWrongStrings));
+    finally
+      lReg.Free;
+    end;
+  finally
+    DeleteRegIniTestKeys;
   end;
 end;
 

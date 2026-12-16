@@ -891,7 +891,7 @@ end;
 
 
 
-function ZipUnixAttrsToFatAttrs(const Name: AnsiString; Attrs: Longint): Longint;
+function ZipUnixAttrsToFatAttrs(const Name: AnsiString; Attrs: LongWord): Longint;
 begin
   Result := faArchive;
 
@@ -908,7 +908,7 @@ begin
     Result := Result + faReadOnly;
 end;
 
-function ZipFatAttrsToUnixAttrs(Attrs: Longint): Longint;
+function ZipFatAttrsToUnixAttrs(Attrs: LongWord): Longint;
 begin
   Result := UNIX_DEFAULT;
   if (faReadOnly and Attrs) > 0 then
@@ -2631,7 +2631,7 @@ Begin
       NewNode.CRC32:=CRC32;
       NewNode.OS := MadeBy_Version shr 8;
       NewNode.ArchiveFileName:=EntryName(S,NewNode.OS);
-      if NewNode.OS = OS_UNIX then
+      if NewNode.OS in [OS_UNIX,OS_OSX] then
         NewNode.Attributes := External_Attributes shr 16
       else
         NewNode.Attributes := External_Attributes;
@@ -3371,7 +3371,7 @@ begin
   begin
     case OS of
       OS_FAT: Result := (faDirectory and Attributes) > 0;
-      OS_UNIX: Result := (Attributes and UNIX_MASK) = UNIX_DIR;
+      OS_UNIX,OS_OSX: Result := (Attributes and UNIX_MASK) = UNIX_DIR;
     end;
   end;
 end;
@@ -3383,7 +3383,7 @@ begin
   begin
     case OS of
       OS_FAT: Result := (faSymLink and Attributes) > 0;
-      OS_UNIX: Result := (Attributes and UNIX_MASK) = UNIX_LINK;
+      OS_UNIX,OS_OSX: Result := (Attributes and UNIX_MASK) = UNIX_LINK;
     end;
   end;
 end;

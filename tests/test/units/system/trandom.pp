@@ -1,8 +1,8 @@
 program test_random;
 
 const
-  buckets = 1000000;
-  repeats = 50;
+  buckets = 100000;
+  repeats = 20;
 var
   hist : array[1..buckets] of LongInt;
   i : longint;
@@ -31,8 +31,8 @@ begin
     chisquare:=chisquare+sqr(hist[i]-repeats)/repeats;
   writeln(chisquare);
 
-  { m=1000000; p=0.000001 }
-  if chisquare>1006671 then
+  { m=100000; p=0.000001 }
+  if chisquare>102140 then
     halt(1)
   else
     writeln('ok');

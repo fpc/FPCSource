@@ -54,7 +54,7 @@
 #
 # General
 #
-# 01033 is the last used one
+# 01034 is the last used one
 #
 # BeginOfTeX
 % \section{General compiler messages}
@@ -164,6 +164,8 @@ general_t_objectpath_local=01033_T_$1: Using local object path: $2
 % When the \var{-vt} switch is used, this line tells you where the compiler
 % looks for object files you link in (files used in \var{\{\$L xxx\}} statements).
 % You can set this path with the \var{\{\$OBJECTPATH xxx\}} directive.
+general_i_optimization=01034_I_Optimization:
+% Prefix for optimization remarks.
 % \end{description}
 #
 # Scanner
@@ -498,7 +500,7 @@ scan_e_improperly_indented_multiline_string=02120_E_Incorrectly indented multi-l
 #
 # Parser
 #
-# 03376 is the last used one
+# 03380 is the last used one
 #
 % \section{Parser messages}
 % This section lists all parser messages. The parser takes care of the
@@ -1732,6 +1734,11 @@ parser_e_stmt_expr_no_finally=03378_E_try..finally cannot be used as an expressi
 parser_e_stmt_expr_anon_needs_type=03379_E_Anonymous functions in a statement expression require a procedural variable or function reference type
 % A statement expression with anonymous functions as values can only be assigned or passed
 % to a procedural variable or a function reference.
+parser_w_published_enables_rtti=03380_W_Published section enables RTTI generation ({$M+}) for class "$1"
+% A class can only have a published section if RTTI is generated for it. When the class is
+% compiled without \var{\{\$M+\}} and does not descend from a class compiled with \var{\{\$M+\}},
+% the published section turns on RTTI generation for the class, as \var{\{\$M+\}} would.
+% Descendants of the class also have RTTI generated.
 %
 % \end{description}
 %
@@ -2171,7 +2178,7 @@ type_e_function_reference_kind=04123_E_Subroutine references cannot be declared 
 % Subroutine references can refer to any kind of subroutine and hence do not
 % require specialisation for methods or nested subroutines.
 type_e_seg_procvardef_wrong_memory_model=04124_E_Procedure variables in that memory model do not store segment information
-type_w_empty_constant_range_set=04125_W_The first value of a set constructur range is greater then the second value, so the range describes an empty set.
+type_w_empty_constant_range_set=04125_W_The first value of a set constructor range is greater then the second value, so the range describes an empty set.
 % If a set is constructed like this: \var{s:=[9..7];]}, then an empty set is generated. As this is something normally not desired, the compiler warns about it.
 type_e_cblock_callconv=04126_E_C block reference must use CDECL or MWPASCAL calling convention.
 % When declaring a C block reference ensure that it uses either the \var{cdecl} or \var{mwpascal}
@@ -2210,7 +2217,7 @@ type_e_type_inquiry_generic_param_needs_name=04136_E_"type of" gives the type "$
 #
 # Symtable
 #
-# 05103 is the last used one
+# 05104 is the last used one
 #
 % \section{Symbol handling}
 % This section lists all the messages that concern the handling of symbols.
@@ -2541,6 +2548,9 @@ sym_e_type_must_be_record=05102_E_Record type expected
 % The variable or expression isn't of the type \var{record}.
 sym_w_overload_not_possible=05103_W_Identifier "$1" cannot be overloaded for type "$2"
 % The identifier is already defined for this type, but cannot be overloaded
+sym_e_weak_ref_unsupported=05104_E_The Weak attribute on interface reference "$1" is not supported on this target
+% Interface references with the \var{Weak} attribute use the monitor data of
+% \var{TObject}, which this target does not support.
 %
 % \end{description}
 #
@@ -2726,7 +2736,7 @@ cg_e_intrinsic_not_supported_by_instruction_set=06064_E_Intrinsic not supported 
 #
 # Assembler reader
 #
-# 07147 is the last used one
+# 07153 is the last used one
 #
 asmr_d_start_reading=07000_DL_Starting $1 styled assembler parsing
 % This informs you that an assembler block is being parsed
@@ -3072,10 +3082,29 @@ asmr_e_unknown_field=07145_E_Unknown field identifier
 % The internal assembler read cannot find the passed field identifier.
 asmr_e_not_supported_combination_attsuffix_memrefsize_type=07146_E_Not supported combination opcode: $1 - att-suffix-type {$2} and memrefsize-type {$3}
 asmr_e_a64_regset_too_large=07147_E_Too many registers in register set.
+asmr_e_broadcast_not_supported=07148_E_Instruction "$1" does not support broadcasting
+% A broadcast specifier like \var{1to16} was used with a memory operand of an instruction
+% which has no form with a broadcast memory operand.
+asmr_e_invalid_operand_extension=07149_E_Invalid operand extension "$1"
+% An AVX-512 operand extension like an opmask (\var{k1}..\var{k7}), a broadcast (\var{1to2},
+% \var{1to4}, \var{1to8}, \var{1to16}, \var{1to32}) or a rounding control (\var{rn-sae},
+% \var{rd-sae}, \var{ru-sae}, \var{rz-sae}) with an invalid value was used.
+asmr_e_zeroing_without_opmask=07150_E_Zeroing-masking requires an opmask register
+% The zeroing-masking specifier \var{z} can only be used together with an opmask
+% register \var{k1}..\var{k7}.
+asmr_e_frame_pseudo_op_pure_asm_only=07151_E_$1 is allowed only in pure assembler procedures
+% x86_64-win64: The pseudo-ops .PUSHNV, .SAVENV, .PARAMS and .NOFRAME describe the prologue of a
+% pure assembler procedure; an assembler block has no prologue of its own.
+asmr_e_frame_pseudo_op_nostackframe=07152_E_$1 cannot be used in a nostackframe procedure
+% x86_64-win64: A nostackframe procedure has no prologue to save the registers of .PUSHNV
+% and .SAVENV or to allocate the .PARAMS area.
+asmr_e_frame_pseudo_op_with_seh=07153_E_.PUSHNV, .SAVENV, .PARAMS and .NOFRAME cannot be combined with SEH directives
+% x86_64-win64: The compiler generates the prologue and its unwind information for a procedure
+% using these pseudo-ops; SEH directives in the same procedure cannot describe it.
 #
 # Assembler/binary writers
 #
-# 08039 is the last used one
+# 08040 is the last used one
 #
 asmw_f_too_many_asm_files=08000_F_Too many assembler files
 % With smartlinking enabled, there are too many assembler
@@ -3136,6 +3165,10 @@ asmw_e_illegal_use_of_sp=08036_E_Asm: ESP/RSP cannot be used as index register
 asmw_e_illegal_unset_index=08037_E_Wasm32 symbol $1 without index value error
 asmw_e_destination_and_source_registers_must_be_distinct=08038_E_Asm: $1 destination and source registers must be distinct.
 asmw_e_registers_should_be_distinct=08039_E_Asm: $1 registers should be distinct.
+asmw_e_rip_cannot_be_encoded=08040_E_Asm: RIP-relative addressing cannot be used with this instruction, it requires a SIB byte
+% Instructions with a sibmem operand (e.g. the AMX instructions TILELOADD and TILESTORED) must be
+% encoded with a SIB byte, and RIP-relative addressing cannot be expressed with a SIB byte. Use a
+% base and/or index register instead.
 #
 # Executing linker/assembler
 #
@@ -3946,6 +3979,27 @@ package_u_ppl_filename=13029_U_PPL filename $1
 % \end{description}
 # EndOfTeX
 
+#
+# Optimization remarks
+#
+# 14001 is the last used one
+#
+# BeginOfTeX
+% \section{Optimization remarks}
+% This section lists the remarks the compiler prints about optimizations it
+% applied when the \var{-vo} switch is used. They do not indicate a problem,
+% they help to find out whether and where an optimization is applied.
+% \begin{description}
+opt_r_folded_int_add_sub_consts=14000_R_Folded the constants of nested integer additions/subtractions
+% An expression like \var{(x+c1)-c2} with integer constants \var{c1} and \var{c2}
+% was simplified into \var{x+c} or \var{x}. This is only done if overflow checking
+% is off.
+opt_r_removed_int_conv=14001_R_Removed integer type conversion to $1 and back to $2
+% A conversion of an integer to a larger or equally sized integer type and back
+% to the original type, e.g. \var{longint(int64(l))}, was removed.
+% \end{description}
+# EndOfTeX
+
 
 #
 # Logo (option -l)
@@ -4507,7 +4561,7 @@ W*2Twasip2_The WebAssembly System Interface Preview 2 (WASI 0.2) (experimental)
 **2*_l : Show line numbers
 **2*_m<x>,<y> : Do not show messages numbered <x> and <y>
 **2*_n : Show notes
-#**2*_o : Not used yet
+**2*_o : Show optimization remarks
 **2*_p : Write tree.log with parse tree
 **2*_q : Show message numbers
 **2*_r : Rhide/GCC compatibility mode

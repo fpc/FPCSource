@@ -51,6 +51,9 @@ implementation
       aasmbase,aasmtai,aasmdata,aasmcpu,
       cgbase,pass_2,tgobj,
       ncon,
+{$ifdef i8086}
+      nbas,nadd,ncnv,nld,
+{$endif i8086}
       cpubase,
       cga,cgobj,hlcgobj,cgutils,ncgutil,
       cgx86,
@@ -416,8 +419,59 @@ implementation
 *****************************************************************************}
 
     function tx86innode.pass_1 : tnode;
+{$ifdef i8086}
+      var
+        lo,hi : TConstExprInt;
+        setmax : asizeint;
+        block : tblocknode;
+        stat : tstatementnode;
+        temp,restemp : ttempcreatenode;
+        expr : tnode;
+{$endif i8086}
       begin
          result:=nil;
+{$ifdef i8086}
+         { the code generator works with 16 bit values: if the left operand
+           has values which do not fit into 16 bits or is signed and the set
+           has elements >32767, it would alias set elements, so check its
+           range first:
+             (longword(left)<=setmax) and (word(left) in right)
+         }
+         if is_integer(left.resultdef) and
+            (right.resultdef.typ=setdef) and
+            assigned(tsetdef(right.resultdef).elementdef) then
+           begin
+             getrange(left.resultdef,lo,hi);
+             setmax:=tsetdef(right.resultdef).setmax;
+             if (hi>high(word)) or
+                ((lo<0) and ((left.resultdef.size>2) or (setmax>high(smallint)))) then
+               begin
+                 block:=nil;
+                 stat:=nil;
+                 temp:=maybereplacewithtemp(left,block,stat,left.resultdef.size,true);
+                 expr:=caddnode.create_internal(andn,
+                   caddnode.create_internal(lten,
+                     ctypeconvnode.create_internal(left.getcopy,u32inttype),
+                     cordconstnode.create(setmax,u32inttype,false)),
+                   cinnode.create(ctypeconvnode.create_internal(left,u16inttype),right));
+                 left:=nil;
+                 right:=nil;
+                 if assigned(temp) then
+                   begin
+                     restemp:=ctempcreatenode.create(pasbool1type,pasbool1type.size,tt_persistent,true);
+                     addstatement(stat,restemp);
+                     addstatement(stat,cassignmentnode.create(ctemprefnode.create(restemp),expr));
+                     addstatement(stat,ctempdeletenode.create(temp));
+                     addstatement(stat,ctempdeletenode.create_normal_temp(restemp));
+                     addstatement(stat,ctemprefnode.create(restemp));
+                     result:=block;
+                   end
+                 else
+                   result:=expr;
+                 exit;
+               end;
+           end;
+{$endif i8086}
          { this is the only difference from the generic version }
          expectloc:=LOC_FLAGS;
 
@@ -431,7 +485,7 @@ implementation
        type
          Tsetpart=record
            range : boolean;      {Part is a range.}
-           start,stop : byte;    {Start/stop when range; Stop=element when an element.}
+           start,stop : longint; {Start/stop when range; Stop=element when an element.}
          end;
        var
          hreg,{$ifndef i8086} hreg2, {$endif}
@@ -440,7 +494,7 @@ implementation
          opdef      : torddef;
          orgopsize  : tcgsize;
          setparts   : array[1..8] of Tsetpart;
-         setbase    : aint;
+         setbase    : asizeint;
          adjustment : longint;
          l,l2       : tasmlabel;
          i,numparts : byte;
@@ -458,9 +512,8 @@ implementation
            var
              compares,maxcompares:word;
              i: longint;
-             maxelem: longint;
            begin
-             if DynSetIsEmpty(Aset) then
+             if Aset.IsEmpty then
                 {The expression...
                     if expr in []
                  ...is always false. It should be optimized away in the
@@ -482,11 +535,8 @@ implementation
                code is for littlesize also smaller when more compares are used }
              if is_small then
                maxcompares:=3;
-             maxelem:=length(Aset)*8-1;
-             if maxelem>255 then
-               maxelem:=255;
-             for i:=0 to maxelem do
-              if DynSetIn(Aset, i) then
+             for i:=0 to Aset.GetCount-1 do
+              if i in Aset then
                begin
                  if (numparts=0) or (i<>setparts[numparts].stop+1) then
                   begin
@@ -654,8 +704,9 @@ implementation
               end
              else
               begin
-                { Emit code to check if left is an element }
-                current_asmdata.CurrAsmList.concat(taicpu.op_const_reg(A_CMP,TCGSize2OpSize[opsize],setparts[i].stop-adjustment,
+                { Emit code to check if left is an element; on i8086 elements >32767
+                  do not fit into aint, but only the lower 16 bits are compared }
+                current_asmdata.CurrAsmList.concat(taicpu.op_const_reg(A_CMP,TCGSize2OpSize[opsize],aint(setparts[i].stop-adjustment),
                   pleftreg));
                 { Result should be in carry flag when ranges are used }
                 if ranges then
@@ -706,7 +757,9 @@ implementation
                else
                 begin
 {$ifdef i8086}
-                  register_maybe_adjust_setbase(current_asmdata.CurrAsmList,left.resultdef,left.location,setbase);
+                  { the set base can only be subtracted in a register }
+                  hlcg.location_force_reg(current_asmdata.CurrAsmList,left.location,left.resultdef,u16inttype,true);
+                  register_maybe_adjust_setbase(current_asmdata.CurrAsmList,u16inttype,left.location,setbase);
                   cg.getcpuregister(current_asmdata.CurrAsmList,NR_CX);
                   if TCGSize2Size[left.location.size] > 2 then
                     left.location.size := OS_16;
@@ -916,8 +969,8 @@ implementation
                       ((torddef(left.resultdef).low < int64(tsetdef(right.resultdef).setbase)) or
                        (torddef(left.resultdef).high > int64(tsetdef(right.resultdef).setmax)))) or
                      ((left.resultdef.typ=enumdef) and
-                      ((tenumdef(left.resultdef).min < aint(tsetdef(right.resultdef).setbase)) or
-                       (tenumdef(left.resultdef).max > aint(tsetdef(right.resultdef).setmax)))) then
+                      ((tenumdef(left.resultdef).min < asizeint(tsetdef(right.resultdef).setbase)) or
+                       (tenumdef(left.resultdef).max > asizeint(tsetdef(right.resultdef).setmax)))) then
                    begin
 
                     { we have to check if the value is < 0 or > setmax }
@@ -925,8 +978,9 @@ implementation
                     current_asmdata.getjumplabel(l);
                     current_asmdata.getjumplabel(l2);
 
-                    { BE will be false for negative values }
-                    cg.a_cmp_const_reg_label(current_asmdata.CurrAsmList,opsize,OC_BE,tsetdef(right.resultdef).setmax-tsetdef(right.resultdef).setbase,pleftreg,l);
+                    { BE will be false for negative values; pleftreg is not
+                      loaded yet, left still contains the value }
+                    cg.a_cmp_const_reg_label(current_asmdata.CurrAsmList,opsize,OC_BE,tsetdef(right.resultdef).setmax-tsetdef(right.resultdef).setbase,left.location.register,l);
                     { set the zero flag }
                     cg.a_reg_alloc(current_asmdata.CurrAsmList, NR_DEFAULTFLAGS);
                     current_asmdata.CurrAsmList.concat(taicpu.op_const_reg(A_TEST,S_B,0,NR_AL));
@@ -999,8 +1053,8 @@ implementation
                       ((torddef(left.resultdef).low < int64(tsetdef(right.resultdef).setbase)) or
                        (torddef(left.resultdef).high > int64(tsetdef(right.resultdef).setmax)))) or
                      ((left.resultdef.typ=enumdef) and
-                      ((tenumdef(left.resultdef).min < aint(tsetdef(right.resultdef).setbase)) or
-                       (tenumdef(left.resultdef).max > aint(tsetdef(right.resultdef).setmax)))) then
+                      ((tenumdef(left.resultdef).min < asizeint(tsetdef(right.resultdef).setbase)) or
+                       (tenumdef(left.resultdef).max > asizeint(tsetdef(right.resultdef).setmax)))) then
                     begin
                       { we have to check if the value is < 0 or > setmax }
 

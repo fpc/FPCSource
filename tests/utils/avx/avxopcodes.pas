@@ -70,6 +70,7 @@ end;
 { $define TEST_URDMSR} {USER_MSR,UINTR,RAO-INT,MOVDIRI,AES}
 { $define TEST_MOVRS}  {MOVRS,CMPCCXADD,AVX-VNNI-INT8 AVX10.2,AVX-VNNI-INT16 AVX10.2}
 { $define TEST_AVX102} {AVX10.2}
+{ $define TEST_BMM}    {AMD BMM: bit matrix multiply and bit reversal}
 { $define TEST_4FMAPS} {4FMAPS,4VNNIW}
 { $define TEST_FP16}
 { $define TEST_BF16}
@@ -800,6 +801,16 @@ begin
     FOpCodeList.Add('vdpphps,1,1,1,YMMREG_MZ,YMMREG,8B32,');
     FOpCodeList.Add('vdpphps,1,1,1,ZMMREG_MZ,ZMMREG,ZMMRM,');
     FOpCodeList.Add('vdpphps,1,1,1,ZMMREG_MZ,ZMMREG,16B32,');
+{$endif}
+{$if defined(TEST_BMM) or defined(TEST_ALL)}
+  { BMM opcodes }
+  FOpCodeList.Add('vbmacor16x16x16,1,1,1,YMMREG,YMMREG,YMMRM,');
+  FOpCodeList.Add('vbmacor16x16x16,1,1,1,ZMMREG,ZMMREG,ZMMRM,');
+  FOpCodeList.Add('vbmacxor16x16x16,1,1,1,YMMREG,YMMREG,YMMRM,');
+  FOpCodeList.Add('vbmacxor16x16x16,1,1,1,ZMMREG,ZMMREG,ZMMRM,');
+  FOpCodeList.Add('vbitrevb,1,1,1,XMMREG_MZ,XMMRM,,');
+  FOpCodeList.Add('vbitrevb,1,1,1,YMMREG_MZ,YMMRM,,');
+  FOpCodeList.Add('vbitrevb,1,1,1,ZMMREG_MZ,ZMMRM,,');
 {$endif}
 {$if defined(TEST_4FMAPS) or defined(TEST_ALL)}
     { 4FMAPS opcodes }
@@ -5412,17 +5423,11 @@ begin
 
                   if aX64 then
                   begin
-                    slHeader.Add('      lea       rax, @@CHECKRESULT');
-                    slHeader.Add('      kmovq      k6, rax');
-
                     slHeader.Add('      lea       rax, DataBlock');
                     slHeader.Add('      push      rax');
                   end
                   else
                   begin
-                    slHeader.Add('      lea       eax, @@CHECKRESULT');
-                    slHeader.Add('      kmovd      k6, eax');
-
                     slHeader.Add('      lea       eax, DataBlock');
                     slHeader.Add('      push      eax');
                   end;

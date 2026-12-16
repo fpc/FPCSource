@@ -117,6 +117,7 @@ const
   nSkipNoConstResourcestring = 145; sSkipNoConstResourcestring = 'Resource string %s is not a constant, not adding to resourcestrings file.';
   nUnknownOptimizationOption = 146; sUnknownOptimizationOption = 'unknown -Oo option %s';
   nSubtargetConfigNotFound = 147; sSubtargetConfigNotFound = 'Subtarget %s config file not found';
+  nInvalidUnitFilename = 148; sInvalidUnitFilename = 'Invalid unit file name "%s", its name must be a valid identifier';
 
   // Note: error numbers 201+ are used by Pas2jsFileCache
 
@@ -1751,6 +1752,11 @@ begin
   // check duplicate identifier or unit cycle
   if CompareText(ExtractFilenameOnly(UnitFilename),UseUnitname)=0 then
     Parser.RaiseParserError(nUnitCycle,[UseUnitname]);
+
+  // the unit name of an in-file is its file name, which must be an identifier
+  if (InFilename<>'') and not IsValidIdent(ExtractFilenameOnly(InFilename),true) then
+    PascalResolver.RaiseMsg(20261128120000,nInvalidUnitFilename,sInvalidUnitFilename,
+      [InFilename],InFileExpr);
 
   ModuleDir:=ExtractFilePath(PasFileName);
   UnitInfo:=Compiler.GetUnitInfo(UseUnitName,InFileName,ModuleDir,PCUSupport);
@@ -3409,6 +3415,8 @@ begin
   r(mtInfo,nRTLIdentifierChanged,sRTLIdentifierChanged);
   r(mtNote,nSkipNoConstResourcestring,sSkipNoConstResourcestring);
   r(mtWarning,nUnknownOptimizationOption,sUnknownOptimizationOption);
+  r(mtFatal,nSubtargetConfigNotFound,sSubtargetConfigNotFound);
+  r(mtError,nInvalidUnitFilename,sInvalidUnitFilename);
   {$IFDEF FPC_DOTTEDUNITS}Pas2js.Parser{$ELSE}Pas2jsPParser{$ENDIF}.RegisterMessages(Log);
 end;
 

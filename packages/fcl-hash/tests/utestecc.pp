@@ -5,7 +5,7 @@ unit utestecc;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testregistry, fpecc, fphashutils;
+  Classes, SysUtils, fpcunit, testregistry, fpecc, fphashutils, fptlsbigint;
 
 type
 
@@ -28,6 +28,9 @@ type
     procedure TestInvalidPublicKeys;
     procedure TestImportX963;
     procedure TestRandomScalarRejection;
+    procedure TestImportX963FromXYLengths;
+    procedure TestSignRetriesZeroS;
+    procedure TestVerifySmallMultipleKeys;
   end;
 
 implementation
@@ -107,8 +110,18 @@ begin
 end;
 
 
+// Random scalars 1, 2, 3, ... counted by StubCalls
+function CountingScalars(out VLI: TVLI): Boolean;
+begin
+  Inc(StubCalls);
+  FillChar(VLI,SizeOf(VLI),0);
+  VLI[0]:=StubCalls;
+  Result:=True;
+end;
+
+
 // Random source that always fails
-function FailingRandomBytes(aBytes: PByte; aCount: Integer): Boolean;
+function FailingRandomBytes(aBytes: PByte; aCount: SizeInt): Boolean;
 begin
   Result:=False;
 end;
@@ -166,13 +179,11 @@ var
   lHash: TEccHash;
 begin
   for I:=Low(KeyVectors) to High(KeyVectors) do
-    // Keys whose public key is not a small multiple of G
-    if I in [5,6,8,9,10,11] then
-      for J:=1 to 5 do
-        begin
-        FillChar(lHash,SizeOf(lHash),I*16+J);
-        CheckSignVerify('Key '+KeyVectors[I,0]+' hash '+IntToStr(J),PrivateKeyFromHex(KeyVectors[I,0]),lHash);
-        end;
+    for J:=0 to 5 do
+      begin
+      FillChar(lHash,SizeOf(lHash),(I*16+J)*Ord(J>0));
+      CheckSignVerify('Key '+KeyVectors[I,0]+' hash '+IntToStr(J),PrivateKeyFromHex(KeyVectors[I,0]),lHash);
+      end;
 end;
 
 
@@ -230,12 +241,13 @@ begin
   FillChar(lHash,SizeOf(lHash),1);
   lSaved:=GetRandomBytes;
   try
-    for I:=0 to 1 do
+    for I:=0 to 2 do
       begin
-      if I=0 then
-        GetRandomBytes:=@FailingRandomBytes
-      else
-        GetRandomBytes:=nil;
+      case I of
+        0: GetRandomBytes:=@FailingRandomBytes;
+        1: GetRandomBytes:=nil;
+        2: GetRandomBytes:=@InsecureRandomBytes;
+      end;
       AssertFalse('No key without random bytes ('+IntToStr(I)+')',EccMakeKey(lPublicKey,lPrivateKey));
       AssertFalse('No signature without random bytes ('+IntToStr(I)+')',EcdsaSign(lPrivateKey,lHash,lSignature));
       AssertFalse('No shared secret without random bytes ('+IntToStr(I)+')',EcdhSharedSecret(lOtherPublicKey,lPrivateKey,lSecret));
@@ -290,6 +302,40 @@ begin
   AssertFalse('Point with a wrong y rejected',EccImportX963(@lBadPoint[0],Length(lBadPoint),lPublicKey));
   AssertFalse('Point with a wrong y rejected from x and y',EccImportX963FromXY(@lBadPoint[1],ECC_BYTES,@lBadPoint[1+ECC_BYTES],ECC_BYTES,lPublicKey));
   AssertTrue('EccPublicKeyFromHexa rejects a wrong y',PublicKeyFromHexaRaises(BytesToHexStr(lBadPoint)));
+  lBadPoint:=Concat(lPoint,TBytes([0,0]));
+  AssertFalse('Point followed by 2 extra bytes rejected',EccImportX963(@lBadPoint[0],Length(lBadPoint),lPublicKey));
+  AssertFalse('Point followed by 1 extra byte rejected',EccImportX963(@lBadPoint[0],Length(lPoint)+1,lPublicKey));
+  AssertFalse('Point without its last byte rejected',EccImportX963(@lPoint[0],Length(lPoint)-1,lPublicKey));
+end;
+
+
+procedure TTestECC.TestImportX963FromXYLengths;
+const
+  // 379*G: x starts with a zero byte; 43*G: y starts with a zero byte
+  PointXZero = '04005543894AF3D00ED7D740ABDBD75C96B06877B787DB5F70EEA78B90A8D7C00A'
+               +'BB4C85A3D8EA29EFAAFA24406912DD84D5B14DC32BF656EF6C6BD58A5D943F92';
+  CompressedXZero = '02005543894AF3D00ED7D740ABDBD75C96B06877B787DB5F70EEA78B90A8D7C00A';
+  PointYZero = '04986AE2506F1FF104D04230861D8F4B498F4BC4C6D009B30F7544DC129B82D28D'
+               +'003CCCC0A6460E0AE328A4D97D3C7B61D86FC6289C189F2525110C441BB07E97';
+  CompressedYZero = '03986AE2506F1FF104D04230861D8F4B498F4BC4C6D009B30F7544DC129B82D28D';
+var
+  P, Padded: TBytes;
+  lKey: TEccPublicKey;
+begin
+  P:=HexStrToBytes(PointXZero);
+  AssertTrue('x of 31 bytes',EccImportX963FromXY(@P[2],ECC_BYTES-1,@P[1+ECC_BYTES],ECC_BYTES,lKey));
+  AssertEquals('Key with x of 31 bytes',CompressedXZero,PublicKeyToHex(lKey));
+  P:=HexStrToBytes(PointYZero);
+  AssertTrue('y of 31 bytes',EccImportX963FromXY(@P[1],ECC_BYTES,@P[2+ECC_BYTES],ECC_BYTES-1,lKey));
+  AssertEquals('Key with y of 31 bytes',CompressedYZero,PublicKeyToHex(lKey));
+  // x of 33 bytes with a leading zero, as in an ASN.1 INTEGER
+  Padded:=Concat(TBytes([0]),Copy(P,1,ECC_BYTES));
+  AssertTrue('x of 33 bytes with a leading zero',EccImportX963FromXY(@Padded[0],ECC_BYTES+1,@P[1+ECC_BYTES],ECC_BYTES,lKey));
+  AssertEquals('Key with x of 33 bytes',CompressedYZero,PublicKeyToHex(lKey));
+  Padded[0]:=1;
+  AssertFalse('x of 33 bytes with a non-zero first byte',EccImportX963FromXY(@Padded[0],ECC_BYTES+1,@P[1+ECC_BYTES],ECC_BYTES,lKey));
+  AssertFalse('Empty x',EccImportX963FromXY(@P[1],0,@P[1+ECC_BYTES],ECC_BYTES,lKey));
+  AssertFalse('Nil y',EccImportX963FromXY(@P[1],ECC_BYTES,nil,ECC_BYTES,lKey));
 end;
 
 
@@ -315,6 +361,81 @@ begin
   finally
     EccGetRandomNumber:=lSaved;
   end;
+end;
+
+
+procedure TTestECC.TestSignRetriesZeroS;
+const
+  CurveN = 'FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551';
+  CurveGx = '6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296';
+var
+  lSaved: TEccGetRandomNumber;
+  lContext: TBigIntContext;
+  lRem: PBigInt;
+  lIsNegative: Boolean;
+  lHash: TEccHash;
+  lSignature: TSignature;
+  I: Integer;
+  lZero: Boolean;
+begin
+  // Hash e = n - (x(G)*d mod n): with nonce 1, s = e + r*d = 0 (mod n)
+  BIInitialize(lContext);
+  try
+    lRem:=BIDivide(lContext,
+                   BIMultiply(lContext,BIImport(lContext,HexStrToBytes(CurveGx)),BIImport(lContext,HexStrToBytes(KeyVectors[9,0]))),
+                   BIImport(lContext,HexStrToBytes(CurveN)),True);
+    BIExport(lContext,BISubtract(lContext,BIImport(lContext,HexStrToBytes(CurveN)),lRem,lIsNegative),@lHash,SizeOf(lHash));
+  finally
+    BITerminate(lContext);
+  end;
+  lSaved:=EccGetRandomNumber;
+  try
+    EccGetRandomNumber:=@CountingScalars;
+    StubCalls:=0;
+    AssertTrue('Signed',EcdsaSign(PrivateKeyFromHex(KeyVectors[9,0]),lHash,lSignature));
+    AssertTrue('A second nonce was drawn',StubCalls>2);
+  finally
+    EccGetRandomNumber:=lSaved;
+  end;
+  lZero:=True;
+  for I:=ECC_BYTES to 2*ECC_BYTES-1 do
+    lZero:=lZero and (lSignature[I]=0);
+  AssertFalse('s is not 0',lZero);
+  AssertTrue('Signature verifies',EcdsaVerify(PublicKeyFromHex(KeyVectors[9,1]),lHash,lSignature));
+end;
+
+
+procedure TTestECC.TestVerifySmallMultipleKeys;
+const
+  // Public key G, 2G, 3G, -G, -2G; hash; signature r and s, made with OpenSSL
+  Vectors: array[0..4, 0..2] of String = (
+    ('036B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296','2222222222222222222222222222222222222222222222222222222222222222',
+     '110E5725EC248FFA7233704DE2D75E624B91125CC6E4ED49FA21542EFF678CD4A5D7E812FC76F09197786B68B34F9D42B2778CD296D24B15B482AEFEFB1B42DB'),
+    ('037CF27B188D034F7E8A52380304B51AC3C08969E277F21B35A60B48FC47669978','3333333333333333333333333333333333333333333333333333333333333333',
+     '7B433A623E487E3DC2DCD49DB5015F89EFD2056CBAAC2A893E36313E3F8EF7F37729390289CC409FEA055BB230F76E80F5E49E5A9A63BFD2BA81E36A10E30971'),
+    ('025ECBE4D1A6330A44C8F7EF951D4BF165E6C6B721EFADA985FB41661BC6E7FD6C','4444444444444444444444444444444444444444444444444444444444444444',
+     '80BCCC579838690CA1DEF9BE75D3C1890453DFCEC72B0D32A082D5B942FF6815DE48269D75B1C32614F89F002E20BCC869A0906B91CDC2DBCAF65145D28787FA'),
+    ('026B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296','3333333333333333333333333333333333333333333333333333333333333333',
+     '070B5EDF5388033F287AAA297BE56EE16D44273A71A711ED38AE3768115EBFAF0BD6DCE27257D86D61114154F297079DEC7A6166C436AF64ED0CB3CD36E99B8B'),
+    ('027CF27B188D034F7E8A52380304B51AC3C08969E277F21B35A60B48FC47669978','2222222222222222222222222222222222222222222222222222222222222222',
+     '02533F449B404FC03E8E5CDC0038B59245718D16E3D8E4DD78BBD5C1AA3B54B5B35B3E74A7663CFD25E97B1E08641C8545918264647102F7BD69D01494B7E4ED')
+  );
+var
+  I: Integer;
+  lBytes: TBytes;
+  lHash: TEccHash;
+  lSignature: TEccSignature;
+begin
+  for I:=Low(Vectors) to High(Vectors) do
+    begin
+    lBytes:=HexStrToBytes(Vectors[I,1]);
+    Move(lBytes[0],lHash,SizeOf(lHash));
+    lBytes:=HexStrToBytes(Vectors[I,2]);
+    Move(lBytes[0],lSignature,SizeOf(lSignature));
+    AssertTrue('OpenSSL signature verifies for key '+Vectors[I,0],EcdsaVerify(PublicKeyFromHex(Vectors[I,0]),lHash,lSignature));
+    lHash[31]:=lHash[31] xor 1;
+    AssertFalse('Other hash rejected for key '+Vectors[I,0],EcdsaVerify(PublicKeyFromHex(Vectors[I,0]),lHash,lSignature));
+    end;
 end;
 
 

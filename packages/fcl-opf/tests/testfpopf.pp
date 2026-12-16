@@ -22,7 +22,7 @@ uses
 {$ELSE}
   consoletestrunner,
 {$ENDIF}
-  utc.opf.manager, utc.opf.fields, utc.opf.connections, utc.opf.registry,
+  utc.opf.manager, utc.opf.fields, utc.opf.connections, utc.opf.connectionpool, utc.opf.registry,
   utc.opf.sql, utc.opf.ddl, utc.opf.task,
   utc.opf.json,
   utc.opf.mapping.json,
@@ -74,7 +74,8 @@ uses
   Opf.ChangeTracking, utc.opf.changetracking,
   Opf.Memento, utc.opf.memento,
   Opf.MementoTracker, utc.opf.mementotracker,
-  Opf.Proxy, utc.opf.proxy;
+  Opf.Proxy, utc.opf.proxy,
+  Opf.DataDict, utc.opf.datadict;
 
 type
 

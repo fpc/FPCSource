@@ -390,6 +390,19 @@ uses
    sysutils;
 {$ENDIF FPC_DOTTEDUNITS}
 
+{ True when aSocket becomes readable, or reports an error, within aTimeOut milliseconds }
+Function WaitReadable(aSocket : cint; aTimeOut : cint) : Boolean;
+
+var
+  lPoll : TPollFd;
+begin
+  lPoll.fd:=aSocket;
+  lPoll.events:=POLLIN;
+  lPoll.revents:=0;
+  WaitReadable:=fpPoll(@lPoll,1,aTimeOut)>0;
+end;
+
+
 Function AnsiToString(S : AnsiString) : String; inline;
 
 begin
@@ -920,11 +933,13 @@ end;
 function BuildPayLoadTCP(var Q: TQueryDataLength; Name: String; RR: Word;
   QClass: Word): Integer;
 var
-  l: Word;
+  l: Integer;
 begin
   l := BuildPayLoad(Q.hpl, Name, RR, QClass);
-  Q.length := htons(l + SizeOf(Q.hpl.h));
   Result := l;
+  if l < 0 then
+    exit;
+  Q.length := htons(l + SizeOf(Q.hpl.h));
 end;
 
 { ---------------------------------------------------------------------
@@ -1665,7 +1680,6 @@ Var
   RTO : Longint;
   lID : Word;
   lNow, lDeadline : QWord;
-  ReadFDS : TFDSet;
 
 begin
   Result:=False;
@@ -1701,9 +1715,7 @@ begin
     if lNow>=lDeadline then
       break;
     RTO:=lDeadline-lNow;
-    fpFD_ZERO(ReadFDS);
-    fpFD_Set(Sock,ReadFDS);
-    if fpSelect(Sock+1,@ReadFDS,Nil,Nil,RTO)<=0 then
+    if not WaitReadable(Sock,RTO) then
       break;
     FillChar(Ans,SizeOf(Ans),0);
     L:=fprecv(Sock,@Ans,SizeOf(Ans),0);
@@ -1758,7 +1770,6 @@ Var
   Sock : cint;
   L: ssize_t;
   RTO : Longint;
-  ReadFDS : TFDSet;
   count: Integer;
   sendsize: ssize_t;
   respsize: Word;
@@ -1810,11 +1821,9 @@ begin
   fpshutdown(Sock, SHUT_WR);
 
   RTO := 5000;
-  fpFD_ZERO(ReadFDS);
-  fpFD_Set(sock,ReadFDS);
 
-  // select to wait for data
-  if fpSelect(sock+1, @ReadFDS, Nil, Nil,  RTO)<=0 then
+  // wait for data
+  if not WaitReadable(sock, RTO) then
   begin
     // timed out, nothing received.
     fpclose(sock);
@@ -2117,6 +2126,8 @@ Var
   cname               : string;
 begin
   QryLen:=BuildPayLoad(Qry,HostName,DNSQRY_A,1);
+  If QryLen<=0 then
+    Exit(-1);
   If Not Query(Resolver,Qry,Ans,QryLen,AnsLen) then
     Exit(-1);
   Result:=ExtractAnswerAddresses(Ans,AnsLen,Addresses,cname);
@@ -2157,6 +2168,8 @@ Var
 begin
   Result:=0;
   QryLen:=BuildPayLoad(Qry,HostName,DNSQRY_AAAA,1);
+  If QryLen<=0 then
+    Exit(-1);
   If Not Query(Resolver,Qry,Ans,QryLen,AnsLen) then begin
     // no answer? try IPv4 mapped addresses, maybe that will generate one
     LIP4Count := ResolveName(HostName, LIP4Mapped);
@@ -2207,6 +2220,8 @@ Var
 
 begin
   QryLen:=BuildPayLoad(Qry,Address,DNSQRY_PTR,1);
+  If QryLen<=0 then
+    Exit(-1);
   If Not Query(Resolver,Qry,Ans,QryLen,AnsLen) then
     Exit(-1);
   Result:=ExtractAnswerNames(Ans,AnsLen,Names,cname);

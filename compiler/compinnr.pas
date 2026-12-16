@@ -197,6 +197,7 @@ type
 { More internal functions }
      in_isconstvalue_x    = 1000,
      in_nameof_x          = 1001,
+     in_hasweakref_x      = 1002,
 
 { atomic intrinsics }
      in_atomic_inc       = 1100,

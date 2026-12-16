@@ -425,6 +425,12 @@ type
     procedure TestQueryErrorReply;
     procedure TestQueryOnlyWrongReplies;
     procedure TestQueryTimeout;
+
+    // Names refused by BuildPayLoad, and the root domain in the search list
+    procedure TestResolveNameRefusedNameFailsAtOnce;
+    procedure TestResolveName6RefusedNameFailsAtOnce;
+    procedure TestDnsLookupTCPRefusedNameIsNotSent;
+    procedure TestResolveHostByNameRootSearchDomain;
   end;
 
 implementation
@@ -5448,6 +5454,180 @@ var
 begin
   AssertFalse('Query fails without a reply', RunFakeQuery([],300,lAns,lAnsLen));
   AssertEquals('AnsLen shows that no response was accepted', -1, lAnsLen);
+end;
+
+
+type
+  // Resolver settings changed by the tests below.
+  TResolverSettings = record
+    Servers: TDNSServerArray;
+    Port: Word;
+    TimeOutS, TimeOutMS: Longint;
+    DomainList, Options: String;
+  end;
+
+
+function SaveResolverSettings: TResolverSettings;
+
+begin
+  Result.Servers:=Copy(DNSServers);
+  Result.Port:=DNSServerPort;
+  Result.TimeOutS:=TimeOutS;
+  Result.TimeOutMS:=TimeOutMS;
+  Result.DomainList:=DefaultDomainList;
+  Result.Options:=DNSOptions;
+end;
+
+
+// Reading the system resolv.conf again resets the cached search list and ndots,
+// then the saved settings are put back.
+procedure RestoreResolverSettings(const aSettings: TResolverSettings);
+
+begin
+  GetDNSServers(EtcPath+SResolveFile);
+  DNSServers:=aSettings.Servers;
+  DNSServerPort:=aSettings.Port;
+  TimeOutS:=aSettings.TimeOutS;
+  TimeOutMS:=aSettings.TimeOutMS;
+  DefaultDomainList:=aSettings.DomainList;
+  DNSOptions:=aSettings.Options;
+end;
+
+
+// Point the resolver at 127.0.0.1 on the port of aSock, which never answers.
+procedure UseSilentResolver(aSock: TSocket; aTimeOutS: Longint);
+
+var
+  lAddr: TInetSockAddr;
+  lLen: TSockLen;
+
+begin
+  lAddr:=Default(TInetSockAddr);
+  lLen:=SizeOf(lAddr);
+  fpGetSockName(aSock,@lAddr,@lLen);
+  SetLength(DNSServers,1);
+  DNSServers[0]:=StrToNetAddr('127.0.0.1');
+  DNSServerPort:=NToHs(lAddr.sin_port);
+  TimeOutS:=aTimeOutS;
+  TimeOutMS:=0;
+end;
+
+
+procedure TNetDbTest.TestResolveNameRefusedNameFailsAtOnce;
+
+var
+  lSettings: TResolverSettings;
+  lSock: TSocket;
+  lAddr: array[0..4] of THostAddr;
+  lStart: QWord;
+
+begin
+  lSettings:=SaveResolverSettings;
+  lSock:=BindUDP('127.0.0.1');
+  try
+    UseSilentResolver(lSock,2);
+    lStart:=GetTickCount64;
+    AssertTrue('A refused name resolves to nothing', ResolveName('a..b',lAddr)<=0);
+    AssertTrue('A refused name fails without waiting for the timeout', GetTickCount64-lStart<500);
+  finally
+    CloseSocket(lSock);
+    RestoreResolverSettings(lSettings);
+  end;
+end;
+
+
+procedure TNetDbTest.TestResolveName6RefusedNameFailsAtOnce;
+
+var
+  lSettings: TResolverSettings;
+  lSock: TSocket;
+  lAddr: array[0..4] of THostAddr6;
+  lStart: QWord;
+
+begin
+  lSettings:=SaveResolverSettings;
+  lSock:=BindUDP('127.0.0.1');
+  try
+    UseSilentResolver(lSock,2);
+    lStart:=GetTickCount64;
+    AssertTrue('A refused name resolves to nothing', ResolveName6('a..b',lAddr)<=0);
+    AssertTrue('A refused name fails without waiting for the timeout', GetTickCount64-lStart<500);
+  finally
+    CloseSocket(lSock);
+    RestoreResolverSettings(lSettings);
+  end;
+end;
+
+
+procedure TNetDbTest.TestDnsLookupTCPRefusedNameIsNotSent;
+
+var
+  lSettings: TResolverSettings;
+  lSock: TSocket;
+  lAns: TQueryDataLengthTCP;
+  lAnsLen: Longint;
+
+begin
+  lSettings:=SaveResolverSettings;
+  { Nothing listens for TCP on the port of this UDP socket, so a connect is
+    refused and nothing is sent, with or without the check. }
+  lSock:=BindUDP('127.0.0.1');
+  try
+    UseSilentResolver(lSock,1);
+    AssertEquals('One resolver configured', 1, Length(DNSServers));
+    AssertFalse('A refused name is not looked up', DnsLookup('a..b',DNSQRY_A,lAns,lAnsLen));
+    AssertEquals('AnsLen shows that no query was attempted', -2, lAnsLen);
+  finally
+    CloseSocket(lSock);
+    RestoreResolverSettings(lSettings);
+  end;
+end;
+
+
+procedure TNetDbTest.TestResolveHostByNameRootSearchDomain;
+
+var
+  lSettings: TResolverSettings;
+  lServer: TFakeDNSServer;
+  lConf: TStringList;
+  lFile: String;
+  lHost: THostEntry;
+  lFound: Boolean;
+  lStart: QWord;
+
+begin
+  lSettings:=SaveResolverSettings;
+  lFile:=GetTempFileName;
+  lConf:=TStringList.Create;
+  try
+    lConf.Add('nameserver 127.0.0.1');
+    lConf.Add('search .');
+    lConf.SaveToFile(lFile);
+  finally
+    lConf.Free;
+  end;
+  lServer:=nil;
+  try
+    GetDNSServers(lFile);
+    AssertEquals('Search list read from the file; LOCALDOMAIN replaces it when set', '.', DefaultDomainList);
+    lServer:=TFakeDNSServer.Create([frGood]);
+    DNSServerPort:=lServer.Port;
+    TimeOutS:=0;
+    TimeOutMS:=1000;
+    lStart:=GetTickCount64;
+    lFound:=ResolveHostByName('host',lHost);
+    AssertTrue('A short name resolves with "search ." in resolv.conf', lFound);
+    AssertEquals('Address from the fake resolver', '127.0.0.1', NetAddrToStr(lHost.Addr));
+    AssertTrue('The short name resolves without waiting for the timeout', GetTickCount64-lStart<500);
+  finally
+    if Assigned(lServer) then
+      begin
+      lServer.WaitFor;
+      lServer.Free;
+      end;
+    DeleteFile(lFile);
+    RestoreResolverSettings(lSettings);
+  end;
 end;
 
 initialization

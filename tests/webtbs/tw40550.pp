@@ -42,4 +42,13 @@ begin
     WriteLn('Dbl / Ccy1 =  ', Dbl:6:6, ' expected 1.50125 SameValue: ', SameValue(Dbl, Double(1.50125)));
     if not SameValue(Dbl, Double(1.50125)) then
       halt(5);
+
+    { the double operand must not be rounded to four decimal places }
+    Dbl := 1.00005;
+    Ccy1 := 1;
+    Dbl := Dbl + Ccy1;
+    WriteLn('Dbl + Ccy1 =  ', Dbl:6:6, ' expected 2.00005 SameValue: ', SameValue(Dbl, Double(2.00005)));
+    if not SameValue(Dbl, Double(2.00005)) then
+      halt(6);
+
 end.

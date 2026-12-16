@@ -24,6 +24,10 @@ interface
 
 {$define FPC_SYSTEM_HAS_SYSDLH}
 
+{$ifndef FPC_NO_EXCEPT_RESERVE}
+{$define FPC_USE_EXCEPT_RESERVE}
+{$endif}
+
 {$I systemh.inc}
 
 const
@@ -620,6 +624,8 @@ begin
     {Initialize the heap.}
     initheap;
 
+    InitSystemThreads;
+
     { ... and exceptions }
     SysInitExceptions;
 
@@ -632,8 +638,6 @@ begin
 
     { no I/O-Error }
     inoutres:=0;
-
-    InitSystemThreads;
 
     InitSystemDynLibs;
 

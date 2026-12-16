@@ -56,7 +56,6 @@ Type
     procedure WriteCallbackOrReferenceUnTyped(aObj: TBaseOpenAPIObject);
     procedure WriteTagUnTyped(aObj: TBaseOpenAPIObject);
     procedure WriteSecurityRequirementUnTyped(aObj: TBaseOpenAPIObject);
-    procedure WriteResponseUntyped(aObj: TBaseOpenAPIObject);
 //  Protected
     // utility
     Procedure StartObjectProp(const aName : String); inline;
@@ -1099,13 +1098,7 @@ end;
 procedure TOpenAPIWriter.WriteResponses(const aKey: String; aObj: TResponses);
 
 begin
-  WriteMapObject(aKey, aObj, @WriteResponseUntyped)
-end;
-
-procedure TOpenAPIWriter.WriteResponseUntyped(aObj: TBaseOpenAPIObject);
-
-begin
-  WriteResponse(aObj as TResponse);
+  WriteMapObject(aKey, aObj, @WriteResponseOrReferenceUnTyped)
 end;
 
 procedure TOpenAPIWriter.WriteResponse(aObj: TResponse);

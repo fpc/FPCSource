@@ -16,11 +16,20 @@
  **********************************************************************}
 
 
+{ entered as if called from the faulting instruction; it relies on its stack frame (so
+  it must not be nostackframe) to keep that return address for unwinding while it
+  aligns the stack, which a fault can leave at any offset, for HandleErrorAddrFrame }
+Procedure SignalToAlignedHandleErrorAddrFrame (Errno : longint;addr : CodePointer; frame : Pointer); assembler;
+asm
+  andl $-16,%esp
+  call HandleErrorAddrFrame
+end;
+
 { use a trampoline which pushes the return address for proper unwinding }
 Procedure SignalToHandleErrorAddrFrame (Errno : longint;addr : CodePointer; frame : Pointer); nostackframe; assembler;
 asm
   pushl addr
-  jmp HandleErrorAddrFrame
+  jmp SignalToAlignedHandleErrorAddrFrame
 end;
 
 procedure SignalToRunerror(sig : longint; SigInfo: PSigInfo; UContext: Pucontext);public name '_FPC_DEFAULTSIGHANDLER';cdecl;
@@ -47,7 +56,9 @@ begin
           begin
             if assigned(ucontext^.uc_mcontext.fpstate) then
               begin
-                FpuState:=ucontext^.uc_mcontext.fpstate^.sw;
+                { only the flags of exceptions the control word does not mask: any earlier
+                  operation can leave a masked flag set, which says nothing about this fault }
+                FpuState:=ucontext^.uc_mcontext.fpstate^.sw and not(ucontext^.uc_mcontext.fpstate^.cw) and $3f;
                 if (FpuState and FPU_ExceptionMask) <> 0 then
                   begin
                     { first check the more precise options }
@@ -69,7 +80,8 @@ begin
                     { SSE data? }
                     if ucontext^.uc_mcontext.fpstate^.magic=0 then
                       begin
-                        MMState:=ucontext^.uc_mcontext.fpstate^.mxcsr;
+                        { likewise, only the flags whose mask bit (seven bits higher) is clear }
+                        MMState:=ucontext^.uc_mcontext.fpstate^.mxcsr and not(ucontext^.uc_mcontext.fpstate^.mxcsr shr 7) and MM_ExceptionMask;
                         if (MMState and MM_ExceptionMask)<>0 then
                           begin
                             { first check the more precise options }

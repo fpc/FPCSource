@@ -17,7 +17,9 @@ uses
   fpcunit,  testreport, testregistry, consoletestrunner,
 // Units which contains the tests
   regtcxmlreg,
-  regtestbasics;
+  regtestbasics,
+  regtestcodepage,
+  regtestinifile;
 
 Var
   A : TTestRunner;

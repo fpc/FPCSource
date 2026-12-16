@@ -30,6 +30,10 @@ interface
 {$endif NO_EXCEPTIONS_IN_SYSTEM}
 {$define USE_NOTHREADMANAGER}
 
+{$ifndef FPC_NO_EXCEPT_RESERVE}
+{$define FPC_USE_EXCEPT_RESERVE}
+{$endif}
+
 { include system-independent routine headers }
 
 {$I systemh.inc}

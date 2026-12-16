@@ -717,6 +717,7 @@ type
     pbivnModules,
     pbivnPtrClass,
     pbivnPtrRecord,
+    pbivnProcExitLabel,
     pbivnProcOk,
     pbivnProgram,  // program
     pbivnResourceStrings,
@@ -911,6 +912,7 @@ const
     'pas', // pbivnModules
     '$class', // pbivnPtrClass, ClassType
     '$record', // pbivnPtrRecord, hidden recordtype
+    '$exit', // pbivnProcExitLabel
     '$ok', // pbivnProcOk
     'program', // pbivnProgram  pas.program
     '$resourcestrings', // pbivnResourceStrings
@@ -1535,6 +1537,7 @@ type
       end;
       PHasElReadingDeclData = ^THasElReadingDeclData;
     procedure OnHasElReadingDecl(El: TPasElement; arg: pointer);
+    procedure OnHasElRefersDecl(El: TPasElement; arg: pointer);
   protected
     type
       TPRFindExtSystemClass = record
@@ -1736,6 +1739,7 @@ type
     function IsHelperMethod(El: TPasElement): boolean; override;
     function IsHelperForMember(El: TPasElement): boolean; virtual;
     function ImplBlockReadsDecl(Block: TPasImplBlock; Decl: TPasElement): boolean; virtual;
+    function ImplBlockRefersDecl(Block: TPasImplBlock; Decl: TPasElement): boolean; virtual;
   end;
 
 //------------------------------------------------------------------------------
@@ -1825,6 +1829,7 @@ type
     ThisVar: TFCLocalIdentifier;
     IntfElReleases: TFPList; // list of TPasElement, that needs rtl._Release(<El>)
     ResultNeedsIntfRelease: boolean;
+    ExitLabelNeeded: boolean; // true if an exit inside try..finally uses "break $exit"
     IntfExprReleaseCount: integer; // >0 means needs $ir
     BodySt: TJSElement;
     TrySt: TJSTryFinallyStatement;
@@ -2257,6 +2262,7 @@ type
     Procedure AddFunctionFinallySt(NewEl: TJSElement; PosEl: TPasElement;
       FuncContext: TFunctionContext);
     Procedure AddFunctionFinallyRelease(SubEl: TPasElement; FuncContext: TFunctionContext); virtual;
+    Function CreateExitLabelBlock(BodySt: TJSElement; PosEl: TPasElement): TJSStatementList; virtual;
     Procedure AddInFrontOfFunctionTry(NewEl: TJSElement; PosEl: TPasElement;
       FuncContext: TFunctionContext); virtual;
     Procedure AddInterfaceReleases(FuncContext: TFunctionContext; PosEl: TPasElement); virtual;
@@ -3410,6 +3416,20 @@ begin
       begin
       Data^.El:=El;
       end;
+    end;
+end;
+
+procedure TPas2JSResolver.OnHasElRefersDecl(El: TPasElement; arg: pointer);
+var
+  Data: PHasElReadingDeclData absolute arg;
+  Ref: TResolvedReference;
+begin
+  if Data^.El<>nil then exit;
+  if El.CustomData is TResolvedReference then
+    begin
+    Ref:=TResolvedReference(El.CustomData);
+    if Ref.Declaration=Data^.Decl then
+      Data^.El:=El;
     end;
 end;
 
@@ -5663,7 +5683,7 @@ begin
         else if (RHS.BaseType=btProc) and (RHS.IdentEl=nil) then
           begin
           // JSValue:=anonymousproc
-          Result:=cExact;
+          Result:=cJSValueConversion;
           end;
         end
       else if RHS.BaseType=btContext then
@@ -7826,6 +7846,18 @@ begin
   Result:=Data.El<>nil;
 end;
 
+function TPas2JSResolver.ImplBlockRefersDecl(Block: TPasImplBlock;
+  Decl: TPasElement): boolean;
+// true if Block reads or writes Decl
+var
+  Data: THasElReadingDeclData;
+begin
+  Data.Decl:=Decl;
+  Data.El:=nil;
+  Block.ForEachCall(@OnHasElRefersDecl,@Data);
+  Result:=Data.El<>nil;
+end;
+
 { TParamContext }
 
 constructor TParamContext.Create(PasEl: TPasElement; JSEl: TJSElement;
@@ -9217,6 +9249,7 @@ var
   JSEQExpr: TJSEqualityExpressionSEQ;
 begin
   Result:=nil;
+  if IsCaseOfString then ;
   for j:=0 to Labels.Count-1 do
     begin
     Expr:=TPasExpr(Labels[j]);
@@ -9236,19 +9269,8 @@ begin
       JSAndExpr.B:=JSLEExpr;
       JSLEExpr.A:=CreatePrimitiveDotExpr(CaseValueName,CaseValuePosEl);
       JSLEExpr.B:=ConvertExpression(TBinaryExpr(Expr).right,AContext);
-      if IsCaseOfString then
-        begin
-        // case of string, range  ->  "(tmp.length===1) &&"
-        JSEQExpr:=TJSEqualityExpressionSEQ(CreateElement(TJSEqualityExpressionSEQ,Expr));
-        JSEQExpr.A:=CreateDotNameExpr(Expr,
-                      CreatePrimitiveDotExpr(CaseValueName,CaseValuePosEl),
-                      'length');
-        JSEQExpr.B:=CreateLiteralNumber(Expr,1);
-        JSAndExpr:=TJSLogicalAndExpression(CreateElement(TJSLogicalAndExpression,Expr));
-        JSAndExpr.A:=JSEQExpr;
-        JSAndExpr.B:=JSExpr;
-        JSExpr:=JSAndExpr;
-        end;
+      // Note: case of string compares lexicographically like FPC,
+      // e.g. 'abc' is in 'a'..'f'
       end
     else
       begin
@@ -9478,6 +9500,29 @@ Var
         or ((RightResolved.BaseType=btLongWord) and (LeftResolved.BaseType<=btLongWord));
   end;
 
+  function IsNonNegative31Bit(const Resolved: TPasResolverResult; Expr: TPasExpr): boolean;
+  // true if Expr is always in range 0..$7fffffff, so a JS bitwise operation
+  // with a NativeInt gives the correct result
+  var
+    Value: TResEvalValue;
+  begin
+    if Resolved.BaseType in [btByte,btWord,btUIntSingle] then
+      exit(true);
+    Result:=false;
+    Value:=AContext.Resolver.Eval(Expr,[]);
+    if Value=nil then exit;
+    try
+      case Value.Kind of
+      revkInt:
+        Result:=(TResEvalInt(Value).Int>=0) and (TResEvalInt(Value).Int<=$7fffffff);
+      revkUInt:
+        Result:=TResEvalUInt(Value).UInt<=$7fffffff;
+      end;
+    finally
+      ReleaseEvalValue(Value);
+    end;
+  end;
+
   function CreateBitwiseLongwordOp(A, B: TJSElement; C: TJSBinaryClass): TJSElement;
   var
     R: TJSBinary;
@@ -9652,8 +9697,10 @@ begin
                      or (RightResolved.BaseType in btAllJSInteger));
           if UseBitwiseOp then
             begin
-            if (LeftResolved.BaseType in [btIntDouble,btUIntDouble])
-                and (RightResolved.BaseType in [btIntDouble,btUIntDouble]) then
+            if ((LeftResolved.BaseType in [btIntDouble,btUIntDouble])
+                  and not IsNonNegative31Bit(RightResolved,El.right))
+                or ((RightResolved.BaseType in [btIntDouble,btUIntDouble])
+                  and not IsNonNegative31Bit(LeftResolved,El.left)) then
               begin
               Call:=CreateCallExpression(El);
               Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnBitwiseNativeIntAnd)]);
@@ -9741,7 +9788,7 @@ begin
         if UseBitwiseOp then
           C:=TJSBitwiseXOrExpression
         else
-          C:=TJSBitwiseXOrExpression; // no logical xor in JS. bitwise works for boolean too
+          C:=TJSEqualityExpressionSNE; // no logical xor in JS: boolean a xor b -> a !== b
         end;
       eopPower:
         // convert pascal ** to js **
@@ -11701,14 +11748,12 @@ var
 
   procedure ConvertStringBracket(const ResolvedValue: TPasResolverResult);
   var
-    CallEx, SetStrCall: TJSCallExpression;
+    CallEx: TJSCallExpression;
     Param: TPasExpr;
     DotExpr: TJSDotMemberExpression;
-    AssignContext: TAssignContext;
-    AssignSt: TJSSimpleAssignStatement;
+    AssignContext, SubContext: TAssignContext;
     OldAccess: TCtxAccess;
     IndexExpr: TJSElement;
-    Arg: TPasArgument;
     IsRangeCheck: Boolean;
   begin
     Result:=nil;
@@ -11723,9 +11768,11 @@ var
       if AssignContext.RightSide=nil then
         RaiseInconsistency(20180123192020,El);
 
-      AssignSt:=nil;
-      SetStrCall:=nil;
+      if ResolvedValue.IdentEl is TPasProperty then
+        RaiseNotSupported(El,AContext,20180124115924);
+
       CallEx:=nil;
+      SubContext:=TAssignContext.Create(El,nil,AContext);
       try
         // CallEx: rtl.setCharAt(s,index,value)
 
@@ -11746,42 +11793,20 @@ var
         CallEx.AddArg(AssignContext.RightSide);
         AssignContext.RightSide:=nil;
 
-        if ResolvedValue.IdentEl is TPasArgument then
-          begin
-          Arg:=TPasArgument(ResolvedValue.IdentEl);
-          if Arg.Access in [argVar,argOut] then
-            begin
-            // call by reference
-            // s[index] := value  ->  s.set(CallEx)
-            SetStrCall:=CreateCallExpression(El.Value);
-            SetStrCall.Expr:=CreateMemberExpression([TransformArgName(Arg,AContext),TempRefObjSetterName]);
-            SetStrCall.AddArg(CallEx);
-            AssignContext.Call:=CallEx;
-            CallEx:=nil;
-            Result:=SetStrCall;
-            end;
-          end
-        else if ResolvedValue.IdentEl is TPasProperty then
-          RaiseNotSupported(El,AContext,20180124115924);
-        if Result=nil then
-          begin
-          // s[index] := value  ->  s = CallEx
-          AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,El));
-          AssignSt.Expr:=CallEx;
-          AssignContext.Call:=CallEx;
-          CallEx:=nil;
-          OldAccess:=AContext.Access;
-          AContext.Access:=caRead;
-          AssignSt.LHS:=ConvertExpression(El.Value,AContext);
-          Result:=AssignSt;
-          end;
+        // s[index] := value  ->  s = CallEx
+        // var s: s.set(CallEx)
+        // {$R+} a[i][index]:=value -> rtl.rcArrW(a,i,CallEx)
+        AContext.Resolver.ComputeElement(El.Value,SubContext.LeftResolved,[rcNoImplicitProc]);
+        SubContext.RightResolved:=SubContext.LeftResolved;
+        SubContext.RightSide:=CallEx;
+        // the outer assignment needs no extra statement
+        AssignContext.Call:=CallEx;
+        CallEx:=nil;
+        Result:=CreateAssignStatement(El.Value,SubContext);
       finally
-        if Result=nil then
-          begin
-          CallEx.Free;
-          SetStrCall.Free;
-          AssignSt.Free;
-          end;
+        CallEx.Free;
+        SubContext.RightSide.Free;
+        SubContext.Free;
       end;
       end;
     caRead:
@@ -11978,8 +12003,8 @@ var
           ArgList.Add(Arg);
           Arg:=nil;
           inc(ArgNo);
-          if ArgNo>length(El.Params) then
-            RaiseInconsistency(20170206180553,El);
+          if ArgNo=length(El.Params) then
+            break;
           end;
         if ArgNo=length(El.Params) then
           break;
@@ -13288,6 +13313,33 @@ var
     JSBaseType:=JSBaseTypeData.JSBaseType;
   end;
 
+  function CanLeaveIntRange(Expr: TPasExpr; Signed: boolean): boolean;
+  // true if Expr is an operator whose result can be outside the range of its
+  // integer type at run time, e.g. aByte+aByte, aByte shl 24 or aShortInt shr 1
+  begin
+    Result:=false;
+    if Expr is TBinaryExpr then
+      case Expr.OpCode of
+      eopAdd,eopSubtract,eopMultiply,eopPower,eopShl:
+        Result:=true;
+      eopShr:
+        // shr of a negative value gives a big positive one
+        Result:=Signed
+             or CanLeaveIntRange(TBinaryExpr(Expr).left,Signed)
+             or CanLeaveIntRange(TBinaryExpr(Expr).right,Signed);
+      eopDiv,eopMod,eopAnd,eopOr,eopXor:
+        Result:=CanLeaveIntRange(TBinaryExpr(Expr).left,Signed)
+             or CanLeaveIntRange(TBinaryExpr(Expr).right,Signed);
+      end
+    else if Expr is TUnaryExpr then
+      case Expr.OpCode of
+      eopSubtract,eopNot:
+        Result:=true;
+      eopAdd:
+        Result:=CanLeaveIntRange(TUnaryExpr(Expr).Operand,Signed);
+      end;
+  end;
+
 var
   NotEqual: TJSEqualityExpressionNE;
   CondExpr: TJSConditionalExpression;
@@ -13316,6 +13368,12 @@ begin
     FromTypeEl:=ElTypeResolved.LoTypeEl;
     end;
   to_bt:=ToBaseTypeData.BaseType;
+  if (to_bt in [btByte,btShortInt,btWord,btSmallInt,btLongWord,btLongint])
+      and (from_bt in [btByte,btShortInt,btWord,btSmallInt,btLongWord,btLongint])
+      and CanLeaveIntRange(Param,from_bt in [btShortInt,btSmallInt,btLongint]) then
+    // e.g. byte(aByte+aByte): the sum is not cut to a byte at run time, so
+    // the type cast must do it, whatever the type of the expression
+    from_bt:=btIntDouble;
   if from_bt=to_bt then
     begin
     Result:=ConvertExpression(Param,AContext);
@@ -13879,6 +13937,9 @@ function TPasToJSConverter.ConvertBuiltIn_Exit(El: TPasExpr;
   AContext: TConvertContext): TJSElement;
 // convert "exit;" -> in a function: "return result;"  in a procedure: "return;"
 // convert "exit(param);" -> "return param;"
+// if exit is inside a try..finally whose finally block uses Result:
+//   convert "exit;" -> "break $exit;"
+//   convert "exit(param);" -> "Result = param; break $exit;"
 var
   ParentEl: TPasElement;
   ImplProcScope: TPas2JSProcedureScope;
@@ -13888,10 +13949,11 @@ var
   St: TJSStatementList;
   ImplProc, DeclProc: TPasProcedure;
   ImplTry: TPasImplTry;
-  ResultIsRead, aManaged: Boolean;
+  UseBreak, aManaged: Boolean;
   ResultEl: TPasResultElement;
   TypeEl: TPasType;
   Call: TJSCallExpression;
+  PrevEl: TPasElement;
 begin
   {$IFDEF VerbosePas2JS}
   writeln('TPasToJSConverter.ConvertBuiltIn_Exit ',GetObjName(El));
@@ -13924,32 +13986,44 @@ begin
     DeclProc:=nil;
   FuncContext:=AContext.GetFunctionContext;
 
-  Result:=TJSReturnStatement(CreateElement(TJSReturnStatement,El));
+  // check if exit is inside a try..finally whose finally block uses Result
+  // In JS the return value is evaluated before the finally block is executed,
+  // so instead use "break $exit;" to leave the function body and return Result.
+  UseBreak:=false;
+  if (ResultVarName<>'') and (FuncContext<>nil) then
+    begin
+    PrevEl:=El;
+    ParentEl:=El.Parent;
+    while (ParentEl<>nil) and (ParentEl<>ImplProc) do
+      begin
+      if ParentEl is TPasImplTry then
+        begin
+        ImplTry:=TPasImplTry(ParentEl);
+        if (ImplTry.FinallyExcept is TPasImplTryFinally)
+            and (PrevEl<>ImplTry.FinallyExcept)
+            and AContext.Resolver.ImplBlockRefersDecl(ImplTry.FinallyExcept,ResultEl) then
+          begin
+          UseBreak:=true;
+          break;
+          end;
+        end;
+      PrevEl:=ParentEl;
+      ParentEl:=ParentEl.Parent;
+      end;
+    end;
+
+  if UseBreak then
+    begin
+    FuncContext.ExitLabelNeeded:=true;
+    Result:=TJSBreakStatement(CreateElement(TJSBreakStatement,El));
+    TJSBreakStatement(Result).TargetName:=TJSString(GetBIName(pbivnProcExitLabel));
+    end
+  else
+    Result:=TJSReturnStatement(CreateElement(TJSReturnStatement,El));
+
   if (El is TParamsExpr) and (length(TParamsExpr(El).Params)>0) then
     begin
     // with parameter, e.g. "exit(param);"
-    ResultIsRead:=false;
-    if (ResultVarName<>'') then
-      begin
-      ParentEl:=El.Parent;
-      while (ParentEl<>ImplProc) do
-        begin
-        if ParentEl is TPasImplTry then
-          begin
-          ImplTry:=TPasImplTry(ParentEl);
-          if ImplTry.FinallyExcept is TPasImplTryFinally then
-            begin
-            if AContext.Resolver.ImplBlockReadsDecl(ImplTry.FinallyExcept,ResultEl) then
-              begin
-              ResultIsRead:=true;
-              break;
-              end;
-            end;
-          end;
-        ParentEl:=ParentEl.Parent;
-        end;
-      end;
-
     if aManaged then
       begin
       FuncContext.ResultNeedsIntfRelease:=true;
@@ -13961,19 +14035,19 @@ begin
       AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,El));
       AssignSt.LHS:=CreatePrimitiveDotExpr(ResultVarName,El);
       AssignSt.Expr:=Call;
-      TJSReturnStatement(Result).Expr:=CreatePrimitiveDotExpr(ResultVarName,El);
+      if not UseBreak then
+        TJSReturnStatement(Result).Expr:=CreatePrimitiveDotExpr(ResultVarName,El);
       St:=TJSStatementList(CreateElement(TJSStatementList,El));
       St.A:=AssignSt;
       St.B:=Result;
       Result:=St;
       end
-    else if ResultIsRead then
+    else if UseBreak then
       begin
-      // create "Result = param; return Result;"
+      // create "Result = param; break $exit;"
       AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,El));
       AssignSt.LHS:=CreatePrimitiveDotExpr(ResultVarName,El);
       AssignSt.Expr:=ConvertExpression(TParamsExpr(El).Params[0],AContext);
-      TJSReturnStatement(Result).Expr:=CreatePrimitiveDotExpr(ResultVarName,El);
       St:=TJSStatementList(CreateElement(TJSStatementList,El));
       St.A:=AssignSt;
       St.B:=Result;
@@ -13988,7 +14062,8 @@ begin
   else
     begin
     // without parameter
-    if (ResultVarName<>'') then
+    // with UseBreak: "break $exit;"
+    if (not UseBreak) and (ResultVarName<>'') then
       begin
       // in a function, "return Result;"
       TJSReturnStatement(Result).Expr:=CreatePrimitiveDotExpr(ResultVarName,El);
@@ -13997,9 +14072,10 @@ begin
       ; // in a procedure, "return;" which means "return undefined;"
     end;
 
-  if (FuncContext<>nil) and FuncContext.ResultNeedsIntfRelease then
+  if (not UseBreak) and (FuncContext<>nil) and FuncContext.ResultNeedsIntfRelease then
     begin
     // add "$ok = true;"
+    // Note: "break $exit;" jumps in front of the "$ok = true;" at the end of the try block
     AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,El));
     AssignSt.LHS:=CreatePrimitiveDotExpr(GetBIName(pbivnProcOk),El);
     AssignSt.Expr:=CreateLiteralBoolean(El,true);
@@ -14058,8 +14134,10 @@ begin
   AssignContext:=nil;
   LHS:=nil;
   try
-    if ExprResolved.IdentEl is TPasArgument then
+    if (ExprResolved.IdentEl is TPasArgument)
+        and not ((Expr is TParamsExpr) and (TParamsExpr(Expr).Kind=pekArrayParams)) then
       begin
+      // Note: an element of a var arg, e.g. inc(a[1]), is handled below
       ExprArg:=TPasArgument(ExprResolved.IdentEl);
       if ExprArg.Access in [argVar,argOut] then
         begin
@@ -15012,7 +15090,8 @@ begin
     CodeExpr:=Params[2];
     AContext.Resolver.ComputeElement(CodeExpr,ExprResolved,[rcNoImplicitProc]);
     ArgJS:=nil;
-    if ExprResolved.IdentEl is TPasArgument then
+    if (ExprResolved.IdentEl is TPasArgument)
+        and not ((CodeExpr is TParamsExpr) and (TParamsExpr(CodeExpr).Kind=pekArrayParams)) then
       begin
       ExprArg:=TPasArgument(ExprResolved.IdentEl);
       if ExprArg.Access in [argVar,argOut] then
@@ -15303,57 +15382,51 @@ function TPasToJSConverter.ConvertBuiltIn_InsertArray(El: TParamsExpr;
 // procedure insert(item,var AnArray,const position)
 // ->  AnArray=rtl.arrayInsert(item,AnArray,position);
 //   for array of COM interface: rtl.arrayInsert(item,AnArray,position,"R");
+//   if AnArray is a var parameter: AnArray.set(rtl.arrayInsert(item,AnArray.get(),position));
 var
   Call: TJSCallExpression;
-  AssignSt: TJSSimpleAssignStatement;
+  AssignContext: TAssignContext;
   aResolver: TPas2JSResolver;
-  Param: TPasExpr;
+  Param, ArrParam: TPasExpr;
   ParamJS: TJSElement;
   ParamResolved: TPasResolverResult;
-  ItemType: TPasType;
-  C: TClass;
   aManaged: Boolean;
 begin
   Result:=nil;
   aResolver:=AContext.Resolver;
-  AssignSt:=nil;
+  ArrParam:=El.Params[1];
+  AssignContext:=TAssignContext.Create(El,nil,AContext);
   try
-    // AnArray=
-    AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,El));
-    AssignSt.LHS:=ConvertExpression(El.Params[1],AContext);
+    aResolver.ComputeElement(ArrParam,AssignContext.LeftResolved,[rcNoImplicitProc]);
+    AssignContext.RightResolved:=AssignContext.LeftResolved;
+
+    // create right side: rtl.arrayInsert()
     Call:=CreateCallExpression(El);
-    AssignSt.Expr:=Call;
-    // rtl.arrayInsert
+    AssignContext.RightSide:=Call;
     Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnArray_Insert)]);
     // param: item
     Param:=El.Params[0];
-    ParamJS:=ConvertExpression(Param,AContext);
-
     aManaged:=false;
     aResolver.ComputeElement(Param,ParamResolved,[]);
     if (ParamResolved.BaseType=btContext) then
-      begin
-      ItemType:=ParamResolved.LoTypeEl;
-      aManaged:=aResolver.IsManagedJSType(ItemType);
-      C:=ItemType.ClassType;
-      if C=TPasRecordType then
-        begin
-        // todo: clone
-        end
-      end;
-
-     Call.AddArg(ParamJS);
+      aManaged:=aResolver.IsManagedJSType(ParamResolved.LoTypeEl);
+    ParamJS:=ConvertExpression(Param,AContext);
+    // copy value types: record, static array, set
+    ParamJS:=CreateArrayEl(Param,ParamJS,AContext);
+    Call.AddArg(ParamJS);
     // param: AnArray
-    Call.AddArg(ConvertExpression(El.Params[1],AContext));
+    Call.AddArg(ConvertExpression(ArrParam,AContext));
     // param: position
     Call.AddArg(ConvertExpression(El.Params[2],AContext));
     // optional param: type
     if aManaged then
       Call.AddArg(CreateLiteralJSString(El,TJSString(GetBIName(pbivnIntfRefCnt))));
-    Result:=AssignSt;
+
+    // create left side:  AnArray =
+    Result:=CreateAssignStatement(ArrParam,AssignContext);
   finally
-    if Result=nil then
-      AssignSt.Free;
+    AssignContext.RightSide.Free;
+    AssignContext.Free;
   end;
 end;
 
@@ -15366,7 +15439,7 @@ var
   Param: TPasExpr;
   aResolver: TPas2JSResolver;
   ParamResolved: TPasResolverResult;
-  AssignSt: TJSSimpleAssignStatement;
+  AssignContext: TAssignContext;
 begin
   Result:=nil;
   aResolver:=AContext.Resolver;
@@ -15375,14 +15448,13 @@ begin
   if aResolver.IsManagedJSType(ParamResolved.LoTypeEl) then
     begin
     // for array of COM interface: array=rtl.arrayDeleteR(array,index,count);
-    AssignSt:=nil;
+    AssignContext:=TAssignContext.Create(El,nil,AContext);
     try
-      // AnArray=
-      AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,El));
-      AssignSt.LHS:=ConvertExpression(Param,AContext);
+      aResolver.ComputeElement(Param,AssignContext.LeftResolved,[rcNoImplicitProc]);
+      AssignContext.RightResolved:=AssignContext.LeftResolved;
+      // create right side: rtl.arrayDeleteR()
       Call:=CreateCallExpression(El);
-      AssignSt.Expr:=Call;
-      // rtl.arrayInsert
+      AssignContext.RightSide:=Call;
       Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnArray_DeleteR)]);
       // param: AnArray
       Call.AddArg(ConvertExpression(Param,AContext));
@@ -15390,10 +15462,11 @@ begin
       Call.AddArg(ConvertExpression(El.Params[1],AContext));
       // param: count
       Call.AddArg(ConvertExpression(El.Params[2],AContext));
-      Result:=AssignSt;
+      // create left side:  AnArray =
+      Result:=CreateAssignStatement(Param,AssignContext);
     finally
-      if Result=nil then
-        AssignSt.Free;
+      AssignContext.RightSide.Free;
+      AssignContext.Free;
     end;
     end
   else
@@ -16538,6 +16611,8 @@ begin
         if AContext is TFunctionContext then
           begin
           FuncContext:=TFunctionContext(AContext);
+          if FuncContext.ExitLabelNeeded then
+            BodySt:=CreateExitLabelBlock(BodySt,ProcBody);
           FuncContext.BodySt:=BodySt;
           // if needed add try..finally for COM interfaces
           AddInterfaceReleases(FuncContext,ProcBody);
@@ -17701,6 +17776,7 @@ begin
     AssignSt:=nil;
     Func:=nil;
     FuncContext:=nil;
+    ArraySt:=nil;
     try
       VarIndex:=0;
       SrcArrName:=GetNextVarName;
@@ -17718,9 +17794,10 @@ begin
 
       MaxIndex:=length(El.Ranges)-1;
 
-      UseSlice:=(ElTypeLo is TPasUnresolvedSymbolRef)
-             or (ElTypeLo is TPasRangeType)
-             or ((ElTypeLo is TPasClassType) and (TPasClassType(ElTypeLo).ObjKind in [okClass]));
+      // only static arrays, records and sets need a deep clone, see HasStaticArrayCloneFunc
+      UseSlice:=not (((ElTypeLo is TPasArrayType) and (length(TPasArrayType(ElTypeLo).Ranges)>0))
+             or (ElTypeLo is TPasRecordType)
+             or (ElTypeLo is TPasSetType));
       ForLoop:=nil;
       if UseSlice then
         // static array of a base type -> inner loop is replaced with slice(0)
@@ -17820,11 +17897,7 @@ begin
               Call.AddArg(CreateLiteralNumber(El,0));
               end
             else if ElTypeLo is TPasArrayType then
-              begin
-              if length(TPasArrayType(ElTypeLo).Ranges)=0 then
-                RaiseNotSupported(El,FuncContext,20180218223414,GetObjName(ElTypeLo));
-              CloneEl:=CreateCloneStaticArray(El,TPasArrayType(ElTypeLo),BracketRightEx,FuncContext);
-              end
+              CloneEl:=CreateCloneStaticArray(El,TPasArrayType(ElTypeLo),BracketRightEx,FuncContext)
             else if ElTypeLo is TPasRecordType then
               CloneEl:=CreateRecordCallClone(El,TPasRecordType(ElTypeLo),BracketRightEx,FuncContext)
             else if ElTypeLo is TPasSetType then
@@ -22539,6 +22612,30 @@ begin
   Call.AddArg(CreateReferencePathExpr(SubEl,FuncContext));
 end;
 
+function TPasToJSConverter.CreateExitLabelBlock(BodySt: TJSElement;
+  PosEl: TPasElement): TJSStatementList;
+// create "$exit: { BodySt }"
+// The result is a statement list, so that more statements can be appended,
+// e.g. the "$ok = true;" of AddInterfaceRelease_Result
+var
+  LabelSt: TJSLabeledStatement;
+  St: TJSStatementList;
+begin
+  LabelSt:=TJSLabeledStatement(CreateElement(TJSLabeledStatement,PosEl));
+  LabelSt.TheLabel:=TJSLabel.Create;
+  LabelSt.TheLabel.Name:=TJSString(GetBIName(pbivnProcExitLabel));
+  if BodySt is TJSStatementList then
+    LabelSt.A:=BodySt
+  else
+    begin
+    St:=TJSStatementList(CreateElement(TJSStatementList,PosEl));
+    St.A:=BodySt;
+    LabelSt.A:=St;
+    end;
+  Result:=TJSStatementList(CreateElement(TJSStatementList,PosEl));
+  Result.A:=LabelSt;
+end;
+
 procedure TPasToJSConverter.AddInFrontOfFunctionTry(NewEl: TJSElement;
   PosEl: TPasElement; FuncContext: TFunctionContext);
 var
@@ -24587,7 +24684,7 @@ var
               revskBool: InKind:=ikSetBool;
               end;
               HasInVar:=false;
-              HasLoopVar:=InKind<>ikSetInt;
+              HasLoopVar:=true;
               HasEndVar:=false;
               exit;
               end;
@@ -24755,6 +24852,62 @@ var
     SNE.A:=Left;
     SNE.B:=CreateLiteralNumber(PosEl,0);
     Result:=SNE;
+  end;
+
+  function AddCopyLoopVarAfterLoop(LoopSt: TJSElement; EndVarName: string): TJSElement;
+  // For speed the loop variable references the array element inside the
+  // loop. The resolver forbids writing it inside the loop. After the loop
+  // make it a copy, so that writes after the loop do not alter the array:
+  //   if ($end >= 0) v = TRec.$clone(v);
+  var
+    TypeEl: TPasType;
+    CopyExpr: TJSElement;
+    PosEl: TPasElement;
+    Ass: TJSSimpleAssignStatement;
+    IfSt: TJSIfStatement;
+    GE: TJSRelationalExpressionGE;
+    List: TJSStatementList;
+  begin
+    Result:=LoopSt;
+    PosEl:=El.VariableName;
+    TypeEl:=VarResolved.LoTypeEl;
+    CopyExpr:=nil;
+    if VarResolved.BaseType=btSet then
+      // rtl.refSet(v)
+      CopyExpr:=CreateReferencedSet(PosEl,ConvertExpression(El.VariableName,AContext))
+    else if VarResolved.BaseType<>btContext then
+      exit
+    else if TypeEl is TPasRecordType then
+      // TRec.$clone(v)
+      CopyExpr:=CreateRecordCallClone(PosEl,TPasRecordType(TypeEl),
+                  ConvertExpression(El.VariableName,AContext),AContext)
+    else if (TypeEl is TPasArrayType) and not aResolver.IsDynOrOpenArray(TypeEl) then
+      // TArr$clone(v)
+      CopyExpr:=CreateCloneStaticArray(PosEl,TPasArrayType(TypeEl),
+                  ConvertExpression(El.VariableName,AContext),AContext)
+    else
+      exit;
+
+    Ass:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,PosEl));
+    Ass.LHS:=ConvertExpression(El.VariableName,AContext);
+    Ass.Expr:=CopyExpr;
+
+    List:=TJSStatementList(CreateElement(TJSStatementList,El));
+    List.A:=LoopSt;
+    if EndVarName<>'' then
+      begin
+      // copy only if the loop ran
+      IfSt:=TJSIfStatement(CreateElement(TJSIfStatement,PosEl));
+      GE:=TJSRelationalExpressionGE(CreateElement(TJSRelationalExpressionGE,PosEl));
+      GE.A:=CreatePrimitiveDotExpr(EndVarName,PosEl);
+      GE.B:=CreateLiteralNumber(PosEl,0);
+      IfSt.Cond:=GE;
+      IfSt.BTrue:=Ass;
+      List.B:=IfSt;
+      end
+    else
+      List.B:=Ass;
+    Result:=List;
   end;
 
 Var
@@ -25071,6 +25224,10 @@ begin
         ForSt.Body:=List;
         end;
       end;
+
+    if (aResolver<>nil) and (InKind=ikArray) and HasLoopVar then
+      Statements:=AddCopyLoopVarAfterLoop(Statements,CurEndVarName);
+
     Result:=Statements;
   finally
     ReleaseEvalValue(StartValue);
@@ -25307,7 +25464,11 @@ begin
       exit(true);
     end
   else if C.InheritsFrom(TBinaryExpr) then
+    begin
+    if TBinaryExpr(Expr).OpCode=eopSubIdent then
+      exit(IsExprTemporaryVar(TBinaryExpr(Expr).right));
     exit(true);
+    end;
 
   Result:=false;
 end;
@@ -27430,6 +27591,7 @@ var
   ArgTypeEl, ExprTypeEl: TPasType;
   Call: TJSCallExpression;
   aResolver: TPas2JSResolver;
+  ArrLit: TJSArrayLiteral;
 begin
   Result:=nil;
   if TargetArg=nil then
@@ -27489,9 +27651,17 @@ begin
           Result:=TJSArrayLiteral(CreateElement(TJSArrayLiteral,El));
         exit;
         end
+      else if (not (ExprResolved.BaseType in btAllChars))
+          and aResolver.IsOpenArraySingleValue(ArgResolved,ExprResolved,El) then
+        begin
+        // pass a single value to an open array -> [value]
+        ArrLit:=TJSArrayLiteral(CreateElement(TJSArrayLiteral,El));
+        Result:=ArrLit;
+        ArrLit.Elements.AddElement.Expr:=CreateArrayEl(El,AContext);
+        end
       else if ExprResolved.BaseType in btAllStringAndChars then
         begin
-        // pass string to an array
+        // pass string or char to an array of char
         Result:=ConvertExpression(El,AContext);
         Result:=CreateDotSplit(El,Result);
         end

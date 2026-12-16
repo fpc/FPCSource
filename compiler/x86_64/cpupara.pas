@@ -2002,7 +2002,7 @@ unit cpupara;
                             paraloc^.reference.index:=NR_FRAME_POINTER_REG;
                           varalign:=used_align(size_2_align(paralen),paraalign,paraalign);
                           paraloc^.reference.offset:=align(parasize,varalign);
-                          parasize:=align(parasize+paralen,varalign);
+                          parasize:=align(paraloc^.reference.offset+paralen,varalign);
                           paralen:=0;
                         end;
                       else

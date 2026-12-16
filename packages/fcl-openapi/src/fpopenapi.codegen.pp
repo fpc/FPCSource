@@ -162,7 +162,7 @@ type
     property ConvertUTC: boolean read FConvertUTC write FConvertUTC;
     // Dto classes expose their members as properties with private fields. Implied by TrackChanges.
     property UseProperties: Boolean read GetUseProperties write FUseProperties;
-    // Dto classes record assigned properties; only those are serialized.
+    // Dto classes record assigned properties; only those are serialized. Deserialize assigns the members present in the JSON.
     property TrackChanges: Boolean read FTrackChanges write FTrackChanges;
     // Dto classes do not free the objects and object arrays in their properties.
     property NoObjectOwnership: Boolean read FNoObjectOwnership write FNoObjectOwnership;

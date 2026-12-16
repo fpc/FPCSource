@@ -854,7 +854,9 @@ interface
          { set if no frame pointer is needed, the rules when this applies is target specific }
          pi_no_framepointer_needed,
          { procedure has been normalized so no expressions contain block nodes }
-         pi_normalized
+         pi_normalized,
+         { pure assembler procedure whose used registers the compiler saves (x86_64-win64 .PUSHNV, .SAVENV, .PARAMS, .NOFRAME) }
+         pi_saves_asm_regs
        );
        tprocinfoflags=set of tprocinfoflag;
 

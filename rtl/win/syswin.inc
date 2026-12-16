@@ -64,6 +64,7 @@ const
   STATUS_ILLEGAL_INSTRUCTION              = $C000001D;
   STATUS_NONCONTINUABLE_EXCEPTION         = $C0000025;
   STATUS_INVALID_DISPOSITION              = $C0000026;
+  STATUS_UNWIND                           = $C0000027;
   STATUS_ARRAY_BOUNDS_EXCEEDED            = $C000008C;
   STATUS_FLOAT_DENORMAL_OPERAND           = $C000008D;
   STATUS_FLOAT_DIVIDE_BY_ZERO             = $C000008E;
@@ -131,29 +132,38 @@ type
 
 
 function RunErrorCode(const rec: TExceptionRecord): longint;
-begin
+type
+  MapEntry = packed record status: uint32; code: int16; end;
+const
   { negative result means 'FPU reset required' }
-  case rec.ExceptionCode of
-    STATUS_INTEGER_DIVIDE_BY_ZERO:      result := 200;    { reDivByZero }
-    STATUS_FLOAT_DIVIDE_BY_ZERO:        result := -208;   { !!reZeroDivide }
-    STATUS_ARRAY_BOUNDS_EXCEEDED:       result := 201;    { reRangeError }
-    STATUS_STACK_OVERFLOW:              result := 202;    { reStackOverflow }
-    STATUS_FLOAT_OVERFLOW:              result := -205;   { reOverflow }
-    STATUS_FLOAT_DENORMAL_OPERAND,
-    STATUS_FLOAT_UNDERFLOW:             result := -206;   { reUnderflow }
-    STATUS_FLOAT_INEXACT_RESULT,
-    STATUS_FLOAT_INVALID_OPERATION,
-    STATUS_FLOAT_STACK_CHECK:           result := -207;   { reInvalidOp }
-    STATUS_INTEGER_OVERFLOW:            result := 215;    { reIntOverflow }
-    STATUS_ILLEGAL_INSTRUCTION:         result := -216;
-    STATUS_ACCESS_VIOLATION:            result := 216;    { reAccessViolation }
-    STATUS_CONTROL_C_EXIT:              result := 217;    { reControlBreak }
-    STATUS_PRIVILEGED_INSTRUCTION:      result := 218;    { rePrivilegedInstruction }
-    STATUS_FLOAT_MULTIPLE_TRAPS,
-    STATUS_FLOAT_MULTIPLE_FAULTS:       result := -255;   { indicate FPU reset }
-  else
-    result := 255;                                        { reExternalException }
-  end;
+  Map: array[0 .. 17] of MapEntry =
+  (
+    (status: STATUS_INTEGER_DIVIDE_BY_ZERO;  code:  200), { reDivByZero }
+    (status: STATUS_FLOAT_DIVIDE_BY_ZERO;    code: -208), { !!reZeroDivide }
+    (status: STATUS_ARRAY_BOUNDS_EXCEEDED;   code:  201), { reRangeError }
+    (status: STATUS_STACK_OVERFLOW;          code:  202), { reStackOverflow }
+    (status: STATUS_FLOAT_OVERFLOW;          code: -205), { reOverflow }
+    (status: STATUS_FLOAT_DENORMAL_OPERAND;  code: -206),
+    (status: STATUS_FLOAT_UNDERFLOW;         code: -206), { reUnderflow }
+    (status: STATUS_FLOAT_INEXACT_RESULT;    code: -207),
+    (status: STATUS_FLOAT_INVALID_OPERATION; code: -207),
+    (status: STATUS_FLOAT_STACK_CHECK;       code: -207), { reInvalidOp }
+    (status: STATUS_INTEGER_OVERFLOW;        code:  215), { reIntOverflow }
+    (status: STATUS_ILLEGAL_INSTRUCTION;     code: -216),
+    (status: STATUS_ACCESS_VIOLATION;        code:  216), { reAccessViolation }
+    (status: STATUS_CONTROL_C_EXIT;          code:  217), { reControlBreak }
+    (status: STATUS_PRIVILEGED_INSTRUCTION;  code:  218), { rePrivilegedInstruction }
+    (status: STATUS_FLOAT_MULTIPLE_TRAPS;    code: -255),
+    (status: STATUS_FLOAT_MULTIPLE_FAULTS;   code: -255), { indicate FPU reset }
+    (status: 0;                              code:  255)  { pseudo status for termination, reExternalException }
+  );
+var
+  mapp: ^MapEntry;
+begin
+  mapp := @Map[0];
+  while (mapp^.status <> rec.ExceptionCode) and (mapp^.status <> 0) do
+    inc(mapp);
+  result := mapp^.code;
 end;
 
 procedure TranslateMxcsr(mxcsr: longword; var code: longint);
@@ -654,14 +664,20 @@ procedure Win32Unicode2AnsiMove(source:punicodechar;var dest:RawByteString;cp : 
   var
     destlen: SizeInt;
   begin
+    if len>High(longint) then
+      HandleError(201);
     // retrieve length including trailing #0
     // not anymore, because this must also be usable for single characters
     destlen:=WideCharToMultiByte(cp, 0, source, len, nil, 0, nil, nil);
+    // a code page uses at most 4 bytes per UTF-16 code unit
+    if (destlen=0) and (len>High(longint) div 4) then
+      HandleError(201);
     // this will null-terminate
     setlength(dest, destlen);
     if destlen>0 then
       begin
-        WideCharToMultiByte(cp, 0, source, len, @dest[1], destlen, nil, nil);
+        if WideCharToMultiByte(cp, 0, source, len, @dest[1], destlen, nil, nil)<>destlen then
+          HandleError(201);
         PAnsiRec(pointer(dest)-AnsiFirstOff)^.CodePage:=cp;
       end;
   end;
@@ -684,6 +700,8 @@ procedure Win32Ansi2UnicodeMove(source:PAnsiChar;cp : TSystemCodePage;var dest:U
     destlen: SizeInt;
     dwflags: DWORD;
   begin
+    if len>High(longint) then
+      HandleError(201);
     // retrieve length including trailing #0
     // not anymore, because this must also be usable for single characters
     dwFlags:=Win32MultiByteFlags(cp);
@@ -700,7 +718,8 @@ procedure Win32Ansi2UnicodeMove(source:PAnsiChar;cp : TSystemCodePage;var dest:U
     setlength(dest, destlen);
     if destlen>0 then
       begin
-        MultiByteToWideChar(cp, dwFlags, source, len, @dest[1], destlen);
+        if MultiByteToWideChar(cp, dwFlags, source, len, @dest[1], destlen)<>destlen then
+          HandleError(201);
         PUnicodeRec(pointer(dest)-UnicodeFirstOff)^.CodePage:=CP_UTF16;
       end;
   end;
@@ -754,14 +773,16 @@ procedure Win32Ansi2WideMove(source:PAnsiChar;cp : TSystemCodePage;var dest:wide
     destlen: SizeInt;
     dwFlags: DWORD;
   begin
+    if len>High(longint) then
+      HandleError(201);
     // retrieve length including trailing #0
     // not anymore, because this must also be usable for single characters
     dwFlags:=Win32MultiByteFlags(cp);
     destlen:=MultiByteToWideChar(cp, dwFlags, source, len, nil, 0);
     // this will null-terminate
     setlength(dest, destlen);
-    if destlen>0 then
-      MultiByteToWideChar(cp, dwFlags, source, len, @dest[1], destlen);
+    if (destlen>0) and (MultiByteToWideChar(cp, dwFlags, source, len, @dest[1], destlen)<>destlen) then
+      HandleError(201);
   end;
 
 

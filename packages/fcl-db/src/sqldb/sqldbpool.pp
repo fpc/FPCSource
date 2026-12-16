@@ -58,6 +58,7 @@ type
     procedure DoChange(Sender: TObject);
     function GetPort: Word;
     procedure SetCharSet(AValue: UTF8String);
+    procedure SetConnectionClass(AValue: TSQLConnectionClass);
     procedure SetConnectionType(AValue: String);
     procedure SetDatabaseName(AValue: UTF8String);
     procedure SetHostName(AValue: UTF8String);
@@ -76,7 +77,7 @@ type
     Constructor Create(ACollection: TCollection); override;
     Destructor Destroy; override;
     Procedure Assign(Source: TPersistent); override;
-    Property ConnectionClass : TSQLConnectionClass Read FConnectionClass Write FConnectionClass;
+    Property ConnectionClass : TSQLConnectionClass Read FConnectionClass Write SetConnectionClass;
     function GetDescription(Full: Boolean=False): string;
     Function ToString: string; override;
   Published
@@ -118,6 +119,8 @@ type
     Procedure Lock;
     Procedure Unlock;
     Procedure FreeConnection;
+    // Forget the connection without freeing it
+    Procedure DetachConnection;
     Property Connection : TSQLConnection Read FConnection;
     Property LastUsed : TDateTime Read FLastUsed Write FLastUsed;
     Property Locked : Boolean Read FLocked;
@@ -149,6 +152,8 @@ type
     function AddConnection (aConnection : TSQLConnection; aLocked : Boolean = True) : TConnectionPoolData;
     Function PopConnection : TSQLConnection;
     Function UnlockConnection(aConnection : TSQLConnection) : boolean;
+    // Remove aConnection from the list, freeing it if aFree is set
+    Function RemoveConnection(aConnection : TSQLConnection; aFree : Boolean) : boolean;
     Property DisconnectTimeout : Integer Read FDisconnectTimeout Write FDisconnectTimeout;
     Property OnLog : TPoolLogEvent Read FonLog Write FOnLog;
   end;
@@ -160,9 +165,9 @@ type
     FonLog: TPoolLogEvent;
     FPool : TFPObjectHashTable;
     FLock : TCriticalSection;
-    procedure DisconnectAll;
     function GetCount: longword;
   protected
+    Procedure Notification(AComponent: TComponent; Operation: TOperation); override;
     Function CreateList : TConnectionList; virtual;
     Procedure Dolog(Const Msg : String);
     Procedure DoLog(Const Fmt : String; Args : Array of const);
@@ -183,6 +188,10 @@ type
     function FindConnection(const aConnectionDef : TSQLDBConnectionDef):TSQLConnection;
     procedure AddConnection(aConnection: TSQLConnection; aLocked: Boolean=True);
     function ReleaseConnection(aConnection: TSQLConnection) : Boolean;
+    // Remove aConnection from the pool, freeing it if aFree is set
+    function RemoveConnection(aConnection: TSQLConnection; aFree: Boolean = True) : Boolean;
+    // Free all connections that are not in use
+    procedure DisconnectAll;
     Property OnLog : TPoolLogEvent Read FonLog Write FOnLog;
   end;
 
@@ -271,6 +280,8 @@ Resourcestring
   SErrMaxNumberOfDefConnections = 'Max number of connections (%d) for this connection (%s) is reached';
   SErrMaxTotalConnectionReached = 'Max total number of connections (%d) is reached';
   SErrFreeingConnection = 'Error %s freeing connection %d : %s';
+  SErrUnknownDefinition = 'Unknown connection definition: %s';
+  SErrNoConnectionClass = 'No connection type or class for connection definition (%s)';
 
 { TSQLConnectionHelper }
 
@@ -346,6 +357,7 @@ function TSQLDBConnectionDefList.Get(const aName: UTF8String): TSQLDBConnectionD
 begin
   Result:=Find(aName);
   if Result=Nil then
+    Raise ESQLDBPool.CreateFmt(SErrUnknownDefinition,[aName]);
 end;
 
 { TSQLDBConnectionDef }
@@ -378,6 +390,13 @@ begin
   ClearKey;
 end;
 
+procedure TSQLDBConnectionDef.SetConnectionClass(AValue: TSQLConnectionClass);
+begin
+  if FConnectionClass=AValue then Exit;
+  FConnectionClass:=AValue;
+  ClearKey;
+end;
+
 procedure TSQLDBConnectionDef.SetConnectionType(AValue: String);
 
 Var
@@ -386,6 +405,7 @@ Var
 begin
   if FConnectionType=AValue then Exit;
   FConnectionType:=AValue;
+  ClearKey;
   if FConnectionType<>'' then
     begin
     Def:=GetConnectionDef(aValue);
@@ -537,10 +557,12 @@ begin
   if Source is TSQLDBConnectionDef then
     begin
     FConnectionType:=Def.ConnectionType;
+    FConnectionClass:=Def.ConnectionClass;
     FDatabaseName:=Def.DatabaseName;
     FHostName:=Def.HostName;
     FPassword:=Def.Password;
     FUserName:=Def.UserName;
+    FRole:=Def.Role;
     FName:=Def.Name;
     FCharSet:=Def.CharSet;
     FParams.Assign(Def.Params);
@@ -549,18 +571,22 @@ begin
     end
   else if Source is TSQLConnection then
     begin
+    FConnectionType:='';
+    FConnectionClass:=Nil;
+    // Same type and class as a definition with this connector type
     if Conn is TSQLConnector then
-      FConnectionType:=TSQLConnector(Conn).ConnectorType
+      ConnectionType:=TSQLConnector(Conn).ConnectorType
     else
       FConnectionClass:=TSQLConnectionClass(Conn.ClassType);
     FDatabaseName:=Conn.DatabaseName;
     FHostName:=Conn.HostName;
     FPassword:=Conn.Password;
     FUserName:=Conn.UserName;
+    FRole:=Conn.Role;
     FName:='';
     FCharSet:=Conn.CharSet;
     FParams.Assign(Conn.Params);
-    FEnabled:=Def.Enabled;
+    FEnabled:=True;
     ClearKey;
     end
   else
@@ -631,9 +657,13 @@ end;
 procedure TSQLDBConnectionmanager.SetPool(AValue: TSQLDBConnectionPool);
 begin
   if FPool=AValue then Exit;
+  if Assigned(FPool) and (FPool<>FMyPool) then
+    FPool.RemoveFreeNotification(Self);
   FPool:=AValue;
   if (FPool=Nil) then
-    FPool:=FMyPool;
+    FPool:=FMyPool
+  else if (FPool<>FMyPool) then
+    FPool.FreeNotification(Self);
 end;
 
 procedure TSQLDBConnectionmanager.DoLog(const Msg: String);
@@ -659,7 +689,7 @@ begin
       if (aComponent=FMyPool) then
         FMyPool:=Nil;
       if (aComponent=FPool) then
-        FPool:=Nil;
+        FPool:=FMyPool;
       end;
   inherited Notification(AComponent, Operation);
 end;
@@ -676,7 +706,9 @@ end;
 
 destructor TSQLDBConnectionmanager.Destroy;
 begin
-  FreeAndNil(FPool);
+  Pool:=Nil;
+  FPool:=Nil;
+  FreeAndNil(FMyPool);
   FreeAndNil(FDefinitions);
   inherited Destroy;
 end;
@@ -690,6 +722,8 @@ begin
   C:=aDef.ConnectionClass;
   if (C=Nil) and (aDef.ConnectionType<>'') then
     C:=TSQLConnector;
+  if C=Nil then
+    Raise ESQLDBPool.CreateFmt(SErrNoConnectionClass,[aDef.GetDescription]);
   With aDef do
     DoLog(SCreatingNewConnection, [GetDescription]);
   Result:=C.Create(Self.ConnectionOwner);
@@ -729,18 +763,18 @@ Var
   N: Integer;
 
 begin
-  Result:=True;
+  aReason:='';
   if (MaxDBConnections>0) then
     begin
     N:=FPool.CountConnections(aDef);
-    if (N>MaxDBConnections) then
+    if (N>=MaxDBConnections) then
       AReason:=Format(SErrMaxNumberOfDefConnections, [MaxDBConnections, aDef.GetDescription(False)]);
     end;
-  if (MaxTotalConnections>0) then
+  if (aReason='') and (MaxTotalConnections>0) then
     begin
     N:=FPool.CountAllConnections;
-    if (N>MaxDBConnections) then
-      aReason:=Format(SErrMaxTotalConnectionReached, [MaxDBConnections]);
+    if (N>=MaxTotalConnections) then
+      aReason:=Format(SErrMaxTotalConnectionReached, [MaxTotalConnections]);
     end;
   Result:=aReason='';
 end;
@@ -751,17 +785,23 @@ Var
   aReason,aErr : String;
 
 begin
-  Result:=FPool.FindConnection(aDef);
-  if Result=Nil then
-    begin
-    if Not NewConnectionAllowed(aDef,aReason) then
+  // Find, check limits and add under one lock
+  FPool.Lock;
+  try
+    Result:=FPool.FindConnection(aDef);
+    if Result=Nil then
       begin
-      aErr:=Format(SErrCannotCreateNewConnection, [aDef.GetDescription, aReason]);
-      DoLog(aErr);
-      Raise ESQLDBPool.Create(aErr);
+      if Not NewConnectionAllowed(aDef,aReason) then
+        begin
+        aErr:=Format(SErrCannotCreateNewConnection, [aDef.GetDescription, aReason]);
+        DoLog(aErr);
+        Raise ESQLDBPool.Create(aErr);
+        end;
+      Result:=CreateConnection(aDef,True);
       end;
-    Result:=CreateConnection(aDef,True);
-    end;
+  finally
+    FPool.Unlock;
+  end;
 end;
 
 function TSQLDBConnectionmanager.GetConnection(const aName: string
@@ -788,6 +828,12 @@ end;
 
 destructor TConnectionPoolData.Destroy;
 begin
+  try
+    if Assigned(FConnection) then
+      FreeConnection;
+  except
+    // A failing disconnect does not stop the destruction
+  end;
   inherited Destroy;
 end;
 
@@ -807,16 +853,27 @@ procedure TConnectionPoolData.FreeConnection;
 
 Var
   TR : TSQLTransaction;
+  lConn : TSQLConnection;
 
 begin
+  lConn:=FConnection;
+  FConnection:=Nil;
+  if lConn=Nil then
+    Exit;
   try
-    TR:=Connection.Transaction;
-    Connection.Transaction:=Nil;
+    TR:=lConn.Transaction;
+    lConn.Transaction:=Nil;
     TR.Free;
-    Connection.Connected:=False;
+    lConn.Connected:=False;
   finally
-    FreeAndNil(FConnection);
+    lConn.Free;
   end;
+end;
+
+
+procedure TConnectionPoolData.DetachConnection;
+begin
+  FConnection:=Nil;
 end;
 
 { TTypedConnectionPool }
@@ -867,7 +924,12 @@ begin
     CD:=TConnectionPoolData(Items[i]);
     if (not CD.Locked) then
       begin
-      CD.FreeConnection;
+      try
+        CD.FreeConnection;
+      except
+        on E : Exception do
+          DoLog(SErrFreeingConnection, [E.ClassName, I, E.Message]);
+      end;
       Delete(I);
       end;
     end;
@@ -1000,6 +1062,39 @@ begin
       Data.Unlock;
       Result:=True;
       end;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+
+function TConnectionList.RemoveConnection(aConnection: TSQLConnection; aFree: Boolean): boolean;
+
+Var
+  I : Integer;
+  Data : TConnectionPoolData;
+
+begin
+  Result:=False;
+  FLock.Enter;
+  try
+    I:=Count-1;
+    While (I>=0) and (TConnectionPoolData(Items[I]).Connection<>aConnection) do
+      Dec(I);
+    if I<0 then
+      Exit;
+    Data:=TConnectionPoolData(Items[I]);
+    if aFree then
+      try
+        Data.FreeConnection;
+      except
+        on E : Exception do
+          DoLog(SErrFreeingConnection, [E.ClassName, I, E.Message]);
+      end
+    else
+      Data.DetachConnection;
+    Delete(I);
+    Result:=True;
   finally
     FLock.Leave;
   end;
@@ -1146,7 +1241,7 @@ Var
 begin
   Continue:=True;
   try
-    L.DisconnectOld();
+    L.DisconnectAll;
   except
     on E : Exception do
       DoLog(SErrorDisconnecting,[E.ClassName,E.Message]);
@@ -1165,8 +1260,8 @@ end;
 
 destructor TSQLDBConnectionPool.Destroy;
 begin
-  FLock.Free;
-  FPool.Destroy;
+  FreeAndNil(FPool);
+  FreeAndNil(FLock);
   inherited Destroy;
 end;
 
@@ -1195,9 +1290,18 @@ begin
 end;
 
 function TSQLDBConnectionPool.CountConnections(aInstance: TSQLConnection): Integer;
+
+Var
+  Def : TSQLDBConnectionDef;
+
 begin
-  With aInstance do
-    Result:=CountConnections(TSQLConnectionClass(ClassType),DatabaseName,HostName,UserName,Password,Params);
+  Def:=CreateDef;
+  try
+    Def.Assign(aInstance);
+    Result:=CountConnections(Def);
+  finally
+    Def.Free;
+  end;
 end;
 
 function TSQLDBConnectionPool.CountConnections(aDef: TSQLDBConnectionDef): Integer;
@@ -1234,6 +1338,68 @@ procedure TConnectionCounter.DoCount(Item: TObject; const Key: Ansistring; var C
 begin
   FCount:=FCount+(Item as TConnectionList).Count;
   Continue:=True;
+end;
+
+Type
+
+  { TConnectionRemover }
+
+  TConnectionRemover = Class(TObject)
+  private
+    FConnection : TSQLConnection;
+    FFree : Boolean;
+    FFound : Boolean;
+  Public
+    Constructor Create(aConnection : TSQLConnection; aFree : Boolean);
+    Procedure DoRemove(Item: TObject; const Key: ansistring; var Continue: Boolean);
+    Property Found : Boolean Read FFound;
+  end;
+
+{ TConnectionRemover }
+
+constructor TConnectionRemover.Create(aConnection: TSQLConnection; aFree: Boolean);
+
+begin
+  FConnection:=aConnection;
+  FFree:=aFree;
+end;
+
+
+procedure TConnectionRemover.DoRemove(Item: TObject; const Key: ansistring; var Continue: Boolean);
+
+begin
+  FFound:=(Item as TConnectionList).RemoveConnection(FConnection,FFree);
+  Continue:=not FFound;
+end;
+
+
+function TSQLDBConnectionPool.RemoveConnection(aConnection: TSQLConnection; aFree: Boolean): Boolean;
+
+var
+  Remover : TConnectionRemover;
+
+begin
+  Remover:=Nil;
+  Lock;
+  try
+    aConnection.RemoveFreeNotification(Self);
+    Remover:=TConnectionRemover.Create(aConnection,aFree);
+    FPool.Iterate(@Remover.DoRemove);
+    Result:=Remover.Found;
+  finally
+    Unlock;
+    Remover.Free;
+  end;
+end;
+
+
+procedure TSQLDBConnectionPool.Notification(AComponent: TComponent; Operation: TOperation);
+
+begin
+  inherited Notification(AComponent, Operation);
+  if (Operation=opRemove) and (AComponent is TSQLConnection)
+     and Assigned(FPool) and not (csDestroying in ComponentState) then
+    RemoveConnection(TSQLConnection(AComponent),False);
 end;
 
 function TSQLDBConnectionPool.CountAllConnections: Integer;
@@ -1275,6 +1441,7 @@ begin
       FPool.Add(Key,L);
       end;
     L.AddConnection(aConnection,aLocked);
+    aConnection.FreeNotification(Self);
   finally
     Unlock;
     aDef.Free;
@@ -1310,6 +1477,7 @@ end;
 
 constructor TSQLDBConnectionPool.Create(aOwner: TComponent);
 begin
+  inherited Create(aOwner);
   FPool:=TFPObjectHashTable.Create(True);
   FLock:=TCriticalSection.Create;
 end;

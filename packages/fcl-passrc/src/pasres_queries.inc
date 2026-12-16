@@ -739,6 +739,8 @@ begin
   else if ElClass=TNilExpr then
     SetResolverValueExpr(ResolvedEl,btNil,FBaseTypes[btNil],FBaseTypes[btNil],
                          TNilExpr(El),[rrfReadable])
+  else if ElClass=TInlineTypeExpr then
+    ComputeElement(TInlineTypeExpr(El).DestType,ResolvedEl,Flags,StartEl)
   else if El.InheritsFrom(TPasProcedure) then
     begin
     TypeEl:=TPasProcedure(El).ProcType;
@@ -1766,6 +1768,44 @@ begin
       and (TypeEl.Parent.ClassType=TPasArgument);
 end;
 
+function TPasResolver.IsOpenArraySingleValue(const ParamResolved,
+  ExprResolved: TPasResolverResult; Expr: TPasExpr): boolean;
+// a single value can be passed to an open array only if the value's type EQUALS the element type.
+// A constant has no such type: 'abc' is a "Constant String", 1 a ShortInt.
+// array of const (ElType=nil) is excluded.
+var
+  ElType: TPasType;
+  ElTypeResolved: TPasResolverResult;
+  Value: TResEvalValue;
+begin
+  Result:=false;
+  if (ParamResolved.BaseType<>btContext)
+      or not IsOpenArray(ParamResolved.LoTypeEl) then
+    exit;
+  ElType:=TPasArrayType(ParamResolved.LoTypeEl).ElType;
+  if ElType=nil then
+    exit;
+  if not (rrfReadable in ExprResolved.Flags)
+      or (ExprResolved.BaseType in [btArrayLit,btArrayOrSet]) then
+    exit;
+  ComputeElement(ElType,ElTypeResolved,[rcType]);
+  // cAliasExact: e.g. S+S, an expression of the element type without an ident
+  if CheckAssignResCompatibility(ElTypeResolved,ExprResolved,Expr,false)>cAliasExact then
+    exit;
+  if GetActualBaseType(ElTypeResolved.BaseType)<>GetActualBaseType(ExprResolved.BaseType) then
+    exit;
+  if (ElTypeResolved.BaseType=btContext)
+      and not IsSameType(ElTypeResolved.LoTypeEl,ExprResolved.LoTypeEl,prraNone) then
+    exit;
+  Value:=Eval(Expr,[],false);
+  if Value<>nil then
+    begin
+    ReleaseEvalValue(Value);
+    exit;
+    end;
+  Result:=true;
+end;
+
 function TPasResolver.IsDynOrOpenArray(TypeEl: TPasType): boolean;
 begin
   TypeEl:=ResolveAliasType(TypeEl);
@@ -1870,6 +1910,10 @@ function TPasResolver.IsEmptyArrayExpr(const ResolvedEl: TPasResolverResult): bo
 begin
   Result:=(ResolvedEl.BaseType in [btSet,btArrayOrSet,btArrayLit])
       and (ResolvedEl.SubType=btNone);
+  // A round-bracket literal always resolves to btArrayLit without SubType,
+  // so only its element count tells whether it is empty.
+  if Result and (ResolvedEl.ExprEl is TArrayValues) then
+    Result:=length(TArrayValues(ResolvedEl.ExprEl).Values)=0;
 end;
 
 function TPasResolver.IsClassMethod(El: TPasElement): boolean;

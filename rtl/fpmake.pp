@@ -72,6 +72,7 @@ begin
           AddInclude('sysfile.inc');
           AddInclude('sysres.inc');
           AddInclude('except.inc');
+          AddInclude('excreserve.inc');
           AddInclude('threadvr.inc');
           AddInclude('filerec.inc');
           AddInclude('textrec.inc');
@@ -129,7 +130,7 @@ begin
       T.Dependencies.AddUnit('system');
     T:=P.Targets.AddUnit('macpas.pp');
       T.Dependencies.AddUnit('system');
-      T.Dependencies.AddUnit('math');
+      T.Dependencies.AddUnit('basemath');
 
     // Unix units
     T:=P.Targets.AddUnit('unixtype.pp',AllUnixOSes);
@@ -487,9 +488,18 @@ begin
     T:=P.Targets.AddUnit('fgl.pp');
       T.Dependencies.AddUnit('sysutils');
       T.Dependencies.AddUnit('types');
+
+    T:=P.Targets.AddUnit('basemath.pp');
+      With T.Dependencies do
+        begin
+          AddUnit('objpas');
+          AddInclude('basemath.inc');
+        end;
+
     T:=P.Targets.AddUnit('math.pp');
       With T.Dependencies do
         begin
+          AddUnit('basemath');
           AddUnit('sysutils');
           AddInclude('mathu.inc');
         end;

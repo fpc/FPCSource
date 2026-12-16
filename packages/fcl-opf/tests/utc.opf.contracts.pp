@@ -809,7 +809,7 @@ procedure TTestDriverContracts.TestMaxIdentifierLength;
   end;
 
 begin
-  Check(dSQLite, 0);
+  Check(dSQLite, 128);
   Check(dPostGres, 63);
   Check(dMySQL, 64);
   Check(dFirebird, 31);

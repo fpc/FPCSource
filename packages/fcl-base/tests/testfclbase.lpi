@@ -191,6 +191,21 @@
         <IsPartOfProject Value="True"/>
         <UnitName Value="utcGetText"/>
       </Unit>
+      <Unit>
+        <Filename Value="utcuriparser.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="utcURIParser"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utcfphashlist.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="utcFPHashList"/>
+      </Unit>
+      <Unit>
+        <Filename Value="utcbucketlist.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="utcBucketList"/>
+      </Unit>
     </Units>
   </ProjectOptions>
   <CompilerOptions>

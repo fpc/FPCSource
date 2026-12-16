@@ -73,6 +73,7 @@ var
   lExt: Extended;
   lCurr: Currency;
   lDigits: AnsiString;
+  lTerm: SizeInt;
 
 begin
   FillChar(lGuarded.Guard,SizeOf(lGuarded.Guard),$AA);
@@ -87,6 +88,10 @@ begin
   FloatToDecimal(lGuarded.Rec,lCurr,fvCurrency,19,4);
   Check(33,lGuarded.Guard[0]=$AA,'FloatToDecimal(MaxCurrency) wrote past TFloatRec');
   SetString(lDigits,PAnsiChar(@lGuarded.Rec.Digits[0]),Length(lGuarded.Rec.Digits));
+  { Digits is terminated by #0 if the digits do not fill it }
+  lTerm:=Pos(#0,lDigits);
+  if lTerm>0 then
+    SetLength(lDigits,lTerm-1);
   Check(34,lDigits='9223372036854775807','FloatToDecimal(MaxCurrency) digits '+lDigits);
   Check(35,lGuarded.Rec.Exponent=15,'FloatToDecimal(MaxCurrency) exponent');
 end;

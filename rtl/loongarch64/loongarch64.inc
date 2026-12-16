@@ -30,16 +30,10 @@ function getrm: dword; nostackframe; assembler;
   end;
 
 
-procedure __setrm(val: dword); nostackframe; assembler;
+procedure setrm(val: dword); nostackframe; assembler;
   asm
     slli.w $a0, $a0, 8
     movgr2fcsr $r3, $a0
-  end;
-
-procedure setrm(val: dword);
-  begin
-    DefaultFPUControlWord.rndmode:=val;
-    __setrm(val);
   end;
 
 
@@ -49,17 +43,10 @@ function getenables: dword; nostackframe; assembler;
   end;
 
 
-procedure __setenables(enables : dword); nostackframe; assembler;
+procedure setenables(enables : dword); nostackframe; assembler;
     asm
       movgr2fcsr $r1, $a0
     end;
-
-
-procedure setenables(enables : dword);
-  begin
-    DefaultFPUControlWord.cw:=enables;
-    __setenables(enables);
-  end;
 
 
 function getcause: dword; nostackframe; assembler;
@@ -83,10 +70,37 @@ function GetNativeFPUControlWord: TNativeFPUControlWord;
   end;
 
 
-procedure SetNativeFPUControlWord(const cw: TNativeFPUControlWord);
+{ sets the fcsr and the softfloat state of the current thread to cw }
+procedure setfpustate(const cw: TNativeFPUControlWord);
+  const
+    bits2rm: array[0..3] of TFPURoundingMode = (rmNearest,rmTruncate,rmUp,rmDown);
+  var
+    mask: TFPUExceptionMask;
   begin
     setenables(cw.cw);
     setrm(cw.rndmode);
+    { there is no denormal exception }
+    mask:=[exDenormalized];
+    if (cw.cw and fpu_v)=0 then
+      include(mask,exInvalidOp);
+    if (cw.cw and fpu_z)=0 then
+      include(mask,exZeroDivide);
+    if (cw.cw and fpu_o)=0 then
+      include(mask,exOverflow);
+    if (cw.cw and fpu_u)=0 then
+      include(mask,exUnderflow);
+    if (cw.cw and fpu_i)=0 then
+      include(mask,exPrecision);
+    softfloat_exception_mask:=mask;
+    softfloat_rounding_mode:=bits2rm[cw.rndmode and 3];
+  end;
+
+
+{ like on x86, the last control word set becomes the default for new threads }
+procedure SetNativeFPUControlWord(const cw: TNativeFPUControlWord);
+  begin
+    setfpustate(cw);
+    DefaultFPUControlWord:=cw;
   end;
 
 
@@ -134,14 +148,41 @@ procedure fpc_throwfpuexception;[public,alias:'FPC_THROWFPUEXCEPTION'];
   end;
 
 
+{$define FPC_SYSTEM_HAS_FPC_CPUINIT}
+procedure fpc_cpuinit;
+  begin
+{$ifdef FPC_HAS_FEATURE_DYNLIBS}
+    { don't let libraries influence the FPU cw set by the host program }
+    if IsLibrary then
+      DefaultFPUControlWord:=GetNativeFPUControlWord
+    else
+{$endif}
+      begin
+        { round to nearest, enable division by zero, invalid operation and overflow exceptions }
+        DefaultFPUControlWord.rndmode:=0;
+        DefaultFPUControlWord.cw:=fpu_z or fpu_v or fpu_o;
+      end;
+    SysInitFPU;
+  end;
+
+
+{ initializes the FPU of the current thread with the default control word }
 {$define FPC_SYSTEM_HAS_SYSINITFPU}
 procedure SysInitFPU;
   begin
-    setrm(0);
     setcause(0);
-    setenables(fpu_z or fpu_v or fpu_o);
-    softfloat_exception_mask:=[exPrecision,exUnderflow];
+    setfpustate(DefaultFPUControlWord);
     softfloat_exception_flags:=[];
+  end;
+
+
+{ only clears the exception flags: it is called by float_raise, also for masked
+  exceptions, so it must not change the exception mask of the current thread }
+{$define FPC_SYSTEM_HAS_SYSRESETFPU}
+procedure SysResetFPU;
+  begin
+    softfloat_exception_flags:=[];
+    setcause(0);
   end;
 
 
@@ -556,13 +597,3 @@ procedure Move(const source;var dest;count:SizeInt);[public, alias: 'FPC_MOVE'];
     jr $ra
   end;
 {$endif ndef FPC_SYSTEM_HAS_MOVE}
-
-{$define FPC_SYSTEM_HAS_SYSRESETFPU}
-procedure SysResetFPU;{$ifdef SYSTEMINLINE}inline;{$endif}
-begin
-  softfloat_exception_flags:=[];
-  softfloat_exception_mask:=[exPrecision,exUnderflow];
-{$ifdef FPUFD}
-  SetNativeFPUControlWord(DefaultFPUControlWord);
-{$endif}
-end;

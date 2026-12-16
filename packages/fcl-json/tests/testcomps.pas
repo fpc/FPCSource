@@ -4,7 +4,7 @@ unit testcomps;
 {$h+}
 interface
 
-uses classes, sysutils;
+uses classes, sysutils, contnrs;
 
 Type
   TEmptyComponent = Class(TComponent)
@@ -531,7 +531,226 @@ Type
   Published
     Property StringsProp : TStrings Read FStrings Write SetStrings;
   end;
+
+  TShortString10 = String[10];
+  TDynIntegerArray = Array of Integer;
+  TDynByteArray = Array of Byte;
+  TDynSmallIntArray = Array of SmallInt;
+  TDynInt64Array = Array of Int64;
+  TDynQWordArray = Array of QWord;
+  TDynSingleArray = Array of Single;
+  TDynDoubleArray = Array of Double;
+  TDynExtendedArray = Array of Extended;
+  TDynCurrencyArray = Array of Currency;
+  TDynDateTimeArray = Array of TDateTime;
+  TDynDateArray = Array of TDate;
+  TDynTimeArray = Array of TTime;
+  TDynBooleanArray = Array of Boolean;
+  TDynDiceArray = Array of TDice;
+  TDynThrowsArray = Array of Throws;
+  TDynCharArray = Array of AnsiChar;
+  TDynWideCharArray = Array of WideChar;
+  TDynAnsiStringArray = Array of AnsiString;
+  TDynUnicodeStringArray = Array of UnicodeString;
+  TDynWideStringArray = Array of WideString;
+  TDynShortStringArray = Array of TShortString10;
+  TDynVariantArray = Array of Variant;
+  TDynStringArrayArray = Array of TDynAnsiStringArray;
+  TDynComponentArray = Array of TIntegerComponent;
+  TDynMethodArray = Array of TNotifyEvent;
+
+  // Dynamic array properties of all supported element types.
+  TDynArrayComponent = Class(TComponent)
+  private
+    FIntegerArray: TDynIntegerArray;
+    FByteArray: TDynByteArray;
+    FSmallIntArray: TDynSmallIntArray;
+    FInt64Array: TDynInt64Array;
+    FQWordArray: TDynQWordArray;
+    FSingleArray: TDynSingleArray;
+    FDoubleArray: TDynDoubleArray;
+    FExtendedArray: TDynExtendedArray;
+    FCurrencyArray: TDynCurrencyArray;
+    FDateTimeArray: TDynDateTimeArray;
+    FDateArray: TDynDateArray;
+    FTimeArray: TDynTimeArray;
+    FBooleanArray: TDynBooleanArray;
+    FDiceArray: TDynDiceArray;
+    FThrowsArray: TDynThrowsArray;
+    FCharArray: TDynCharArray;
+    FWideCharArray: TDynWideCharArray;
+    FAnsiStringArray: TDynAnsiStringArray;
+    FUnicodeStringArray: TDynUnicodeStringArray;
+    FWideStringArray: TDynWideStringArray;
+    FShortStringArray: TDynShortStringArray;
+    FVariantArray: TDynVariantArray;
+    FStringArrayArray: TDynStringArrayArray;
+    FComponentArray: TDynComponentArray;
+  Published
+    Property IntegerArray : TDynIntegerArray Read FIntegerArray Write FIntegerArray;
+    Property ByteArray : TDynByteArray Read FByteArray Write FByteArray;
+    Property SmallIntArray : TDynSmallIntArray Read FSmallIntArray Write FSmallIntArray;
+    Property Int64Array : TDynInt64Array Read FInt64Array Write FInt64Array;
+    Property QWordArray : TDynQWordArray Read FQWordArray Write FQWordArray;
+    Property SingleArray : TDynSingleArray Read FSingleArray Write FSingleArray;
+    Property DoubleArray : TDynDoubleArray Read FDoubleArray Write FDoubleArray;
+    Property ExtendedArray : TDynExtendedArray Read FExtendedArray Write FExtendedArray;
+    Property CurrencyArray : TDynCurrencyArray Read FCurrencyArray Write FCurrencyArray;
+    Property DateTimeArray : TDynDateTimeArray Read FDateTimeArray Write FDateTimeArray;
+    Property DateArray : TDynDateArray Read FDateArray Write FDateArray;
+    Property TimeArray : TDynTimeArray Read FTimeArray Write FTimeArray;
+    Property BooleanArray : TDynBooleanArray Read FBooleanArray Write FBooleanArray;
+    Property DiceArray : TDynDiceArray Read FDiceArray Write FDiceArray;
+    Property ThrowsArray : TDynThrowsArray Read FThrowsArray Write FThrowsArray;
+    Property CharArray : TDynCharArray Read FCharArray Write FCharArray;
+    Property WideCharArray : TDynWideCharArray Read FWideCharArray Write FWideCharArray;
+    Property AnsiStringArray : TDynAnsiStringArray Read FAnsiStringArray Write FAnsiStringArray;
+    Property UnicodeStringArray : TDynUnicodeStringArray Read FUnicodeStringArray Write FUnicodeStringArray;
+    Property WideStringArray : TDynWideStringArray Read FWideStringArray Write FWideStringArray;
+    Property ShortStringArray : TDynShortStringArray Read FShortStringArray Write FShortStringArray;
+    Property VariantArray : TDynVariantArray Read FVariantArray Write FVariantArray;
+    Property StringArrayArray : TDynStringArrayArray Read FStringArrayArray Write FStringArrayArray;
+    Property ComponentArray : TDynComponentArray Read FComponentArray Write FComponentArray;
+  end;
+
+  // Component array in a class that is not a component.
+  TDynArrayPersistent = Class(TPersistent)
+  private
+    FComponentArray: TDynComponentArray;
+  Published
+    Property ComponentArray : TDynComponentArray Read FComponentArray Write FComponentArray;
+  end;
+
+  // Dynamic array with an unsupported element type.
+  TDynMethodArrayComponent = Class(TComponent)
+  private
+    FMethodArray: TDynMethodArray;
+  Published
+    Property MethodArray : TDynMethodArray Read FMethodArray Write FMethodArray;
+  end;
+
+  // Dynamic array property with a setter.
+  TDynArraySetterComponent = Class(TComponent)
+  private
+    FIntegerArray: TDynIntegerArray;
+    FSetCount: Integer;
+    procedure SetIntegerArray(const aValue: TDynIntegerArray);
+  Public
+    Property SetCount : Integer Read FSetCount;
+  Published
+    Property IntegerArray : TDynIntegerArray Read FIntegerArray Write SetIntegerArray;
+  end;
+
+  TDateComponent = Class(TComponent)
+  private
+    FDate: TDate;
+    FTime: TTime;
+  Published
+    Property DateProp : TDate Read FDate Write FDate;
+    Property TimeProp : TTime Read FTime Write FTime;
+  end;
+
+  // Property names escaping a keyword with an underscore.
+  TKeywordComponent = Class(TComponent)
+  private
+    FType: String;
+    FEnd: Integer;
+  Published
+    Property _type : String Read FType Write FType;
+    Property _end : Integer Read FEnd Write FEnd;
+  end;
+
+  TObjectListComponent = Class(TComponent)
+  private
+    FList: TObjectList;
+  Public
+    Constructor Create(AOwner : TComponent); override;
+    Destructor Destroy; override;
+  Published
+    Property ObjectListProp : TObjectList Read FList;
+  end;
+
+  // Writable component property.
+  TComponentPropComponent = Class(TComponent)
+  private
+    FComp: TIntegerComponent;
+  Published
+    Property CompProp : TIntegerComponent Read FComp Write FComp;
+  end;
+
+  // Two enumerated properties, a date/time and an owned persistent.
+  TMapComponent = Class(TComponent)
+  private
+    FFirst: TDice;
+    FNested: TTestPersistent1;
+    FSecond: TDice;
+    FWhen: TDateTime;
+    procedure SetNested(const aValue: TTestPersistent1);
+  Public
+    Constructor Create(AOwner : TComponent); override;
+    Destructor Destroy; override;
+  Published
+    Property First : TDice Read FFirst Write FFirst;
+    Property Second : TDice Read FSecond Write FSecond;
+    Property When : TDateTime Read FWhen Write FWhen;
+    Property Nested : TTestPersistent1 Read FNested Write SetNested;
+  end;
+
 Implementation
+
+{ TMapComponent }
+
+constructor TMapComponent.Create(AOwner: TComponent);
+
+begin
+  inherited Create(AOwner);
+  FNested:=TTestPersistent1.Create;
+end;
+
+
+destructor TMapComponent.Destroy;
+
+begin
+  FreeAndNil(FNested);
+  inherited Destroy;
+end;
+
+
+procedure TMapComponent.SetNested(const aValue: TTestPersistent1);
+
+begin
+  FNested.Assign(aValue);
+end;
+
+
+
+{ TDynArraySetterComponent }
+
+procedure TDynArraySetterComponent.SetIntegerArray(const aValue: TDynIntegerArray);
+
+begin
+  FIntegerArray:=aValue;
+  Inc(FSetCount);
+end;
+
+
+{ TObjectListComponent }
+
+constructor TObjectListComponent.Create(AOwner: TComponent);
+
+begin
+  inherited Create(AOwner);
+  FList:=TObjectList.Create(True);
+end;
+
+
+destructor TObjectListComponent.Destroy;
+
+begin
+  FreeAndNil(FList);
+  inherited Destroy;
+end;
+
 
 { TStringsCOmponent }
 

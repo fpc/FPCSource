@@ -28,12 +28,17 @@ const
   {$define slowcpu}
 {$endif}
 
+{$ifdef TESTCASE}
+  ITERATIONS = 256;
+  INTERNAL_LOOPS = 1;
+{$else TESTCASE}
 {$ifdef slowcpu}
   ITERATIONS = 32768;
 {$else slowcpu}
   ITERATIONS = 524288;
 {$endif slowcpu}
   INTERNAL_LOOPS = 64;
+{$endif TESTCASE}
 
 { TTestAncestor }
 type

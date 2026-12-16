@@ -1330,7 +1330,11 @@ begin
       end;
     end;
   if [rrfWritable,rrfAssignable]*ResolvedEl.Flags<>[] then
-    exit(not IsVariableConst(El,ErrorEl,ErrorOnFalse));
+    begin
+    if IsVariableConst(El,ErrorEl,ErrorOnFalse) then
+      exit(false);
+    exit(not IsForLoopVarMemberWrite(ErrorEl,ErrorOnFalse));
+    end;
   // not writable
   if not ErrorOnFalse then exit;
   {$IFDEF VerbosePasResolver}

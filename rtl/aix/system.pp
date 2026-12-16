@@ -237,13 +237,6 @@ begin
 end;
 
 
-const
-  TRP_INVALID     = $00000080;
-  TRP_OVERFLOW    = $00000040;
-  TRP_UNDERFLOW   = $00000020;
-  TRP_DIV_BY_ZERO = $00000010;
-  TRP_INEXACT     = $00000008;
-
 Begin
   IsConsole := TRUE;
   StackLength := CheckInitialStkLen(InitialStkLen);
@@ -251,20 +244,8 @@ Begin
   { Set up signals handlers (may be needed by init code to test cpu features) }
   InstallSignals;
 
+  { the FPU is initialized by fpc_cpuinit }
   SysResetFPU;
-  if not(IsLibrary) then
-    begin
-      { clear pending exceptions }
-      feclearexcept(FE_ALL_EXCEPT);
-      { enable floating point exceptions process-wide (try two possibilities) }
-      if fp_trap(FP_TRAP_SYNC)=FP_TRAP_UNIMPL then
-        fp_trap(FP_TRAP_IMP);
-
-      SysInitFPU;
-      { now enable the actual individual exceptions, except for underflow and
-        inexact (also disabled by default on x86 and in the softfpu mask) }
-      fp_enable(TRP_INVALID or TRP_DIV_BY_ZERO or TRP_OVERFLOW);
-    end;
 
 { Setup heap }
   InitHeap;

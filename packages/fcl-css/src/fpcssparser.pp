@@ -76,6 +76,7 @@ Type
     FFreeScanner : Boolean;
     FRuleLevel : Integer;
     FInvalidDeclarationValue : Boolean;
+    FInvalidSelector : Boolean; // set by ParseSelector on a syntax error, the enclosing rule is dropped
     function GetAtEOF: Boolean;
     function GetCurSource: TCSSString;
     Function GetCurLine : Integer;
@@ -198,6 +199,7 @@ Resourcestring
   SErrSource = 'Error: line %d, pos %d: ';
   SErrUnexpectedToken = 'Unexpected token: Got %s (as string: "%s"), expected: %s ';
   SErrInvalidFloat = 'Invalid float: %s';
+  SErrSelectorAfterPseudoElement = 'Invalid selector: "%s" after pseudo element';
   SErrUnexpectedEndOfFile = 'Unexpected EOF while scanning function args: %s';
 
 Function TokenToBinaryOperation(aToken : TCSSToken) : TCSSBinaryOperation;
@@ -1801,6 +1803,7 @@ Var
   aRule : TCSSRuleElement;
   aSel : TCSSElement;
   Term : TCSSTokens;
+  OldInvalidSelector : Boolean;
 {$IFDEF VerboseCSSParser}
   aAt : TCSSString;
 {$ENDIF}
@@ -1822,6 +1825,8 @@ begin
   end;
 
   Term:=[ctkLBRACE,ctkEOF,ctkSEMICOLON];
+  OldInvalidSelector:=FInvalidSelector;
+  FInvalidSelector:=false;
   aRule:=TCSSRuleElement(CreateElement(CSSRuleElementClass));
   try
     While Not (CurrentToken in Term) do
@@ -1836,6 +1841,12 @@ begin
       if CurrentToken=ctkCOMMA then
         GetNextToken;
       end;
+    if FInvalidSelector then
+      begin
+      // a syntax error in the selector list drops the whole rule (already warned)
+      SkipRule;
+      exit;
+      end;
     // Note: no selectors is allowed
     if (CurrentToken=ctkLBRACE) then
       begin
@@ -1848,8 +1859,9 @@ begin
     {$IFDEF VerboseCSSParser}
     Writeln('Rule started at ',aAt,' done');
     {$endif}
-    Dec(FRuleLevel);
   finally
+    Dec(FRuleLevel);
+    FInvalidSelector:=OldInvalidSelector;
     aRule.Free;
   end;
 end;
@@ -2083,8 +2095,17 @@ function TCSSParser.ParseSelector: TCSSElement;
     end;
   end;
 
+  function IsUnaryPseudoElement(aEl: TCSSElement): boolean;
+  begin
+    Result:=(aEl is TCSSUnaryElement)
+        and (TCSSUnaryElement(aEl).Operation=uoDoubleColon);
+  end;
+
+const
+  // simple selectors not allowed after a pseudo element, e.g. 'a::before.c'
+  NotAfterPseudoElementTokens = [ctkSTAR,ctkHASH,ctkIDENTIFIER,ctkCLASSNAME,ctkLBRACKET,ctkAND];
 var
-  ok, OldReturnWhiteSpace: Boolean;
+  ok, OldReturnWhiteSpace, HasPseudoElement: Boolean;
   Bin: TCSSBinaryElement;
   El, Sub: TCSSElement;
   List: TCSSListElement;
@@ -2112,9 +2133,12 @@ begin
       {$ENDIF}
       if El=nil then
         exit;
+      HasPseudoElement:=IsUnaryPseudoElement(El);
 
       while CurrentToken in [ctkSTAR,ctkHASH,ctkIDENTIFIER,ctkCLASSNAME,ctkLBRACKET,ctkPSEUDO,ctkPSEUDOFUNCTION] do
         begin
+        if HasPseudoElement and (CurrentToken in NotAfterPseudoElementTokens) then
+          break;
         if List=nil then
           begin
           List:=TCSSListElement(CreateElement(CSSListElementClass));
@@ -2124,12 +2148,53 @@ begin
         Sub:=ParseSub;
         if Sub=nil then break;
         List.AddChild(Sub);
+        if IsUnaryPseudoElement(Sub) then
+          HasPseudoElement:=true;
         end;
       List:=nil;
 
       // read postfix pseudo elements
       while CurrentToken=ctkDOUBLECOLON do
+        begin
+        HasPseudoElement:=true;
         if not ParseBinaryPseudoElement(El) then break;
+        end;
+
+      // pseudo classes after a pseudo element, e.g. 'a::before:hover'
+      if HasPseudoElement and (CurrentToken in [ctkPSEUDO,ctkPSEUDOFUNCTION]) then
+        begin
+        if not (El is TCSSListElement) then
+          begin
+          List:=TCSSListElement(CreateElement(CSSListElementClass));
+          List.AddChild(El);
+          El:=List;
+          end
+        else
+          List:=TCSSListElement(El);
+        while CurrentToken in [ctkPSEUDO,ctkPSEUDOFUNCTION,ctkDOUBLECOLON] do
+          begin
+          Sub:=ParseSub;
+          if Sub=nil then break;
+          List.AddChild(Sub);
+          end;
+        List:=nil;
+        end;
+
+      if HasPseudoElement and (CurrentToken in NotAfterPseudoElementTokens) then
+        begin
+        // a pseudo element must be the last of a compound selector -> invalid selector
+        DoWarn(SErrSelectorAfterPseudoElement,[CurrentTokenString]);
+        FInvalidSelector:=true;
+        // skip the rest of the compound selector
+        while CurrentToken in NotAfterPseudoElementTokens+[ctkPSEUDO,ctkPSEUDOFUNCTION,ctkDOUBLECOLON] do
+          begin
+          Sub:=ParseSub;
+          if Sub=nil then break;
+          Sub.Free;
+          end;
+        El.Free;
+        El:=TCSSElement(CreateElement(TCSSElement));
+        end;
 
       // use element
       if Bin<>nil then
@@ -2385,6 +2450,7 @@ var
   l : Integer;
   aValue: TCSSElement;
   aList: TCSSListElement;
+  OldInvalidSelector: Boolean;
 begin
   aCall:=TCSSCallElement(CreateElement(CSSCallElementClass));
   try
@@ -2399,8 +2465,15 @@ begin
       GetNextToken;
       SkipWhiteSpace;
       case aName of
-      ':not',':is',':where':
+      ':not':
         ParseSelectorCommaList(aCall);
+      ':is',':where':
+        begin
+        // forgiving selector list: an invalid argument does not drop the rule
+        OldInvalidSelector:=FInvalidSelector;
+        ParseSelectorCommaList(aCall);
+        FInvalidSelector:=OldInvalidSelector;
+        end;
       ':has':
         ParseRelationalSelectorCommaList(aCall);
       ':nth-child',':nth-last-child',':nth-of-type',':nth-last-of-type':

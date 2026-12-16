@@ -29,6 +29,13 @@ type
     B2: Byte;
   end;
 
+  { a name of 7 characters gives a 9-byte header, where aligning to 4 and
+    to 8 bytes gives different offsets }
+  TBooSev = object
+    S: string;
+    I: LongInt;
+  end;
+
 var
   td: PTypeData;
   vmt: PVmt;
@@ -55,4 +62,12 @@ begin
   rid := td.RecInitData;
   if rid^.ManagedFieldCount <> 2 then
     Halt(5);
+
+  td := GetTypeData(TypeInfo(TBooSev));
+  if td^.TotalFieldCount <> 2 then
+    Halt(6);
+
+  rid := td.RecInitData;
+  if (rid^.Terminator <> nil) or (rid^.Size <> SizeOf(TBooSev)) or (rid^.ManagedFieldCount <> 1) then
+    Halt(7);
 end.

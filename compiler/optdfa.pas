@@ -58,11 +58,12 @@ unit optdfa;
       systems,
       constexp,
       verbose,
-      symconst,symdef,symsym,
-      defutil,
+      symconst,symtype,symdef,symsym,
+      defutil,defcmp,
       procinfo,
       nutils,htypechk,
-      nbas,nflw,ncal,nset,nld,nadd,
+      nbas,nflw,ncal,ncnv,ninl,nmem,nset,nld,nadd,
+      compinnr,
       optbase;
 
 
@@ -110,19 +111,103 @@ unit optdfa;
       tdfainfo = record
         use : PDFASet;
         def : PDFASet;
-        map : TIndexedNodeSet
+        map : TIndexedNodeSet;
       end;
       pdfainfo = ^tdfainfo;
 
+    { if n accesses only a part of a variable (e.g. a record field, an array element
+      or Int64Rec(x).Lo) and the variable is written, the load or temp. ref. node of the
+      variable is returned, else nil. The path from n to the variable is the one along
+      which mark_write and set_varstate propagate nf_write, so if the node of the
+      variable has nf_write, n is the target of the write (e.g. the left side of an
+      assignment or an out parameter) }
+    function PartiallyWrittenNode(n: tnode): tnode;
+
+      { tarraydef.size must not be called for any kind of open array }
+      function IsOpenArrayDef(def: tdef): boolean;
+        begin
+          result:=(def.typ=arraydef) and (ado_OpenArray in tarraydef(def).arrayoptions);
+        end;
+
+      var
+        partial: boolean;
+      begin
+        result:=nil;
+        partial:=false;
+        repeat
+          case n.nodetype of
+            typeconvn:
+              begin
+                if ttypeconvnode(n).convtype=tc_pointer_2_array then
+                  exit;
+                { the size of open arrays is unknown, a conversion from or to it
+                  is not considered as an access to a part }
+                if not(IsOpenArrayDef(n.resultdef)) and
+                  not(IsOpenArrayDef(ttypeconvnode(n).left.resultdef)) and
+                  (n.resultdef.size<>ttypeconvnode(n).left.resultdef.size) then
+                  partial:=true;
+                n:=ttypeconvnode(n).left;
+              end;
+            subscriptn:
+              begin
+                if is_implicit_pointer_object_type(tsubscriptnode(n).left.resultdef) then
+                  exit;
+                partial:=true;
+                n:=tsubscriptnode(n).left;
+              end;
+            vecn:
+              begin
+                if is_implicit_array_pointer(tvecnode(n).left.resultdef) then
+                  exit;
+                partial:=true;
+                n:=tvecnode(n).left;
+              end;
+            inlinen:
+              begin
+                if not(tinlinenode(n).inlinenumber in [in_aligned_x,in_unaligned_x]) then
+                  exit;
+                n:=tcallparanode(tinlinenode(n).left).left;
+              end;
+            loadn,
+            temprefn:
+              begin
+                if partial and (nf_write in n.flags) then
+                  result:=n;
+                exit;
+              end;
+            else
+              exit;
+          end;
+        until false;
+      end;
+
+
     function AddDefUse(var n: tnode; arg: pointer): foreachnoderesult;
+      var
+        hp: tnode;
       begin
         case n.nodetype of
+          subscriptn,
+          vecn,
+          typeconvn:
+            begin
+              hp:=PartiallyWrittenNode(n);
+              if assigned(hp) then
+                begin
+                  { writing a part of a variable is also a use of the variable as the
+                    other parts keep their values; the children are processed after this
+                    node, so add the node of the variable to the map already here to get
+                    its index }
+                  pdfainfo(arg)^.map.Add(hp);
+                  pdfainfo(arg)^.use^.Include(hp.optinfo^.index);
+                end;
+            end;
           tempcreaten:
             begin
               if assigned(ttempcreatenode(n).tempinfo^.tempinitcode) then
                 begin
                   pdfainfo(arg)^.map.Add(n);
-                  DynSetInclude(pdfainfo(arg)^.def^,n.optinfo^.index);
+                  pdfainfo(arg)^.def^.Include(n.optinfo^.index);
                 end;
             end;
           temprefn,
@@ -131,13 +216,13 @@ unit optdfa;
               pdfainfo(arg)^.map.Add(n);
               if nf_modify in n.flags then
                 begin
-                  DynSetInclude(pdfainfo(arg)^.use^,n.optinfo^.index);
-                  DynSetInclude(pdfainfo(arg)^.def^,n.optinfo^.index)
+                  pdfainfo(arg)^.use^.Include(n.optinfo^.index);
+                  pdfainfo(arg)^.def^.Include(n.optinfo^.index);
                 end
               else if nf_write in n.flags then
-                DynSetInclude(pdfainfo(arg)^.def^,n.optinfo^.index)
+                pdfainfo(arg)^.def^.Include(n.optinfo^.index)
               else
-                DynSetInclude(pdfainfo(arg)^.use^,n.optinfo^.index);
+                pdfainfo(arg)^.use^.Include(n.optinfo^.index);
             end;
           else
             ;
@@ -170,10 +255,10 @@ unit optdfa;
           begin
             with n.optinfo^ do
               begin
-                life:=nil;
-                def:=nil;
-                use:=nil;
-                defsum:=nil;
+                life.Clear;
+                def.Clear;
+                use.Clear;
+                defsum.Clear;
               end;
           end;
         result:=fen_false;
@@ -190,21 +275,21 @@ unit optdfa;
         { update life entry of a node with l, set changed if this changes
           life info for the node
         }
-        procedure updatelifeinfo(n : tnode;const l : TDFASet);
+        procedure updatelifeinfo(n : tnode;var l : TDFASet);
           begin
-            if not DynSetNotEqual(l,n.optinfo^.life) then
+            if l=n.optinfo^.life then
               exit;
 {$ifdef DEBUG_DFA}
             if not(changed) then
               begin
                 writeln('Another DFA pass caused by: ',nodetype2str[n.nodetype],'(',n.fileinfo.line,',',n.fileinfo.column,')');
-                write('  Life info set was:     ');PrintDynSet(Output,n.optinfo^.life);writeln;
-                write('  Life info set will be: ');PrintDynSet(Output,l);writeln;
+                write('  Life info set was:     ');n.optinfo^.life.Print(Output);writeln;
+                write('  Life info set will be: ');l.Print(Output);writeln;
               end;
 {$endif DEBUG_DFA}
 
             changed:=true;
-            n.optinfo^.life:=l;
+            n.optinfo^.life.MoveFrom(l);
           end;
 
         procedure calclife(n : tnode);
@@ -214,14 +299,14 @@ unit optdfa;
             if assigned(n.successor) then
               begin
                 { ensure we can access optinfo }
-                DynSetDiff(l,n.successor.optinfo^.life,n.optinfo^.def);
-                DynSetIncludeSet(l,n.optinfo^.use);
-                DynSetIncludeSet(l,n.optinfo^.life);
+                n.successor.optinfo^.life.Diff(n.optinfo^.def,l);
+                l.IncludeSet(n.optinfo^.use);
+                l.IncludeSet(n.optinfo^.life);
               end
             else
               begin
-                l:=DynSetCopy(n.optinfo^.use);
-                DynSetIncludeSet(l,n.optinfo^.life);
+                l:=n.optinfo^.use;
+                l.IncludeSet(n.optinfo^.life);
               end;
             updatelifeinfo(n,l);
           end;
@@ -239,18 +324,18 @@ unit optdfa;
               condnode:=n.loopiteration;
             { leaving the loop, an endless loop can be left only by break or exit }
             if assigned(n.successor) then
-              l:=DynSetDiffF(n.successor.optinfo^.life,n.optinfo^.def)
+              l:=n.successor.optinfo^.life-n.optinfo^.def
             else if assigned(resultnode) then
-              l:=DynSetDiffF(resultnode.optinfo^.life,n.optinfo^.def)
+              l:=resultnode.optinfo^.life-n.optinfo^.def
             else
-              l:=nil;
+              l:=TDFASet.Empty;
             { executing the body (again), an empty body means evaluating the condition again which
               is covered by keeping the old life info below }
             if assigned(n.right) then
-              DynSetIncludeSet(l,DynSetDiffF(n.right.optinfo^.life,n.optinfo^.def));
-            DynSetIncludeSet(l,n.optinfo^.use);
+              l.IncludeSet(n.right.optinfo^.life-n.optinfo^.def);
+            l.IncludeSet(n.optinfo^.use);
             { never remove life info }
-            DynSetIncludeSet(l,condnode.optinfo^.life);
+            l.IncludeSet(condnode.optinfo^.life);
             updatelifeinfo(condnode,l);
           end;
 
@@ -283,8 +368,8 @@ unit optdfa;
             whilerepeatn:
               begin
                 { analyze the loop condition }
-                if not(assigned(node.optinfo^.def)) and
-                   not(assigned(node.optinfo^.use)) then
+                if node.optinfo^.def.IsEmpty and
+                  node.optinfo^.use.IsEmpty then
                   begin
                     dfainfo.use:=@node.optinfo^.use;
                     dfainfo.def:=@node.optinfo^.def;
@@ -317,10 +402,10 @@ unit optdfa;
                 if not(lnf_testatbegin in twhilerepeatnode(node).loopflags) then
                   begin
                     if assigned(twhilerepeatnode(node).right) then
-                      l:=DynSetCopy(twhilerepeatnode(node).right.optinfo^.life)
+                      l:=twhilerepeatnode(node).right.optinfo^.life
                     else
-                      l:=DynSetCopy(twhilerepeatnode(node).loopiteration.optinfo^.life);
-                    DynSetIncludeSet(l,node.optinfo^.life);
+                      l:=twhilerepeatnode(node).loopiteration.optinfo^.life;
+                    l.IncludeSet(node.optinfo^.life);
                     UpdateLifeInfo(node,l);
                   end;
               end;
@@ -335,8 +420,8 @@ unit optdfa;
                 }
                 node.allocoptinfo;
                 tfornode(node).loopiteration.allocoptinfo;
-                if not(assigned(node.optinfo^.def)) and
-                   not(assigned(node.optinfo^.use)) then
+                if node.optinfo^.def.IsEmpty and
+                   node.optinfo^.use.IsEmpty then
                   begin
                     dfainfo.use:=@node.optinfo^.use;
                     dfainfo.def:=@node.optinfo^.def;
@@ -355,7 +440,7 @@ unit optdfa;
                   optinfo might not be assigned
                 }
                 counteruse_after_loop:=assigned(tfornode(node).left.optinfo) and assigned(node.successor) and
-                  DynSetIn(node.successor.optinfo^.life,tfornode(node).left.optinfo^.index);
+                  (tfornode(node).left.optinfo^.index in node.successor.optinfo^.life);
 
                 if counteruse_after_loop then
                   begin
@@ -368,11 +453,11 @@ unit optdfa;
                 { first update the dummy node }
 
                 { get the life of the loop block }
-                l:=copy(tfornode(node).t2.optinfo^.life);
+                l:=tfornode(node).t2.optinfo^.life;
 
                 { take care of the successor }
                 if assigned(node.successor) then
-                  DynSetIncludeSet(l,node.successor.optinfo^.life);
+                  l.IncludeSet(node.successor.optinfo^.life);
 
                 { the counter variable is living as well inside the for loop
 
@@ -380,7 +465,7 @@ unit optdfa;
                   optinfo might not be assigned
                 }
                 if assigned(tfornode(node).left.optinfo) then
-                  DynSetInclude(l,tfornode(node).left.optinfo^.index);
+                  l.Include(tfornode(node).left.optinfo^.index);
 
                 { force block node life info }
                 UpdateLifeInfo(tfornode(node).loopiteration,l);
@@ -388,12 +473,12 @@ unit optdfa;
                 { now update the for node itself }
 
                 { get the life of the loop block }
-                l:=copy(tfornode(node).t2.optinfo^.life);
+                l:=tfornode(node).t2.optinfo^.life;
 
                 { take care of the successor as it's possible that we don't have one execution of the body }
                 if (not(tfornode(node).right.nodetype=ordconstn) or not(tfornode(node).t1.nodetype=ordconstn)) and
                   assigned(node.successor) then
-                  DynSetIncludeSet(l,node.successor.optinfo^.life);
+                  l.IncludeSet(node.successor.optinfo^.life);
 
                 {
                   the counter variable is not living at the entry of the for node
@@ -402,11 +487,11 @@ unit optdfa;
                     optinfo might not be assigned
                 }
                 if assigned(tfornode(node).left.optinfo) then
-                  DynSetExclude(l,tfornode(node).left.optinfo^.index);
+                  l.Exclude(tfornode(node).left.optinfo^.index);
 
                 { ... but it could be that left/right use it, so do this after
                   removing the def of the counter variable }
-                DynSetIncludeSet(l,node.optinfo^.use);
+                l.IncludeSet(node.optinfo^.use);
 
                 UpdateLifeInfo(node,l);
 
@@ -420,8 +505,8 @@ unit optdfa;
             derefn,
             assignn:
               begin
-                if not(assigned(node.optinfo^.def)) and
-                  not(assigned(node.optinfo^.use)) then
+                if node.optinfo^.def.IsEmpty and
+                  node.optinfo^.use.IsEmpty then
                   begin
                     dfainfo.use:=@node.optinfo^.use;
                     dfainfo.def:=@node.optinfo^.def;
@@ -436,24 +521,25 @@ unit optdfa;
                 { nested statement }
                 CreateInfo(tstatementnode(node).statement);
                 { propagate info }
-                node.optinfo^.life:=tstatementnode(node).successor.optinfo^.life;
+                if node.optinfo^.life<>tstatementnode(node).successor.optinfo^.life then { 55% probability of equality when compiling the compiler with -O3. }
+                  node.optinfo^.life:=tstatementnode(node).successor.optinfo^.life;
               end;
 
             blockn:
               begin
                 CreateInfo(tblocknode(node).statements);
                 { ensure that we don't remove life info }
-                l:=DynSetCopy(node.optinfo^.life);
+                l:=node.optinfo^.life;
                 if assigned(node.successor) then
-                  DynSetIncludeSet(l,node.successor.optinfo^.life);
+                  l.IncludeSet(node.successor.optinfo^.life);
                 UpdateLifeInfo(node,l);
               end;
 
             ifn:
               begin
                 { get information from cond. expression }
-                if not(assigned(node.optinfo^.def)) and
-                   not(assigned(node.optinfo^.use)) then
+                if node.optinfo^.def.IsEmpty and
+                   node.optinfo^.use.IsEmpty then
                   begin
                     dfainfo.use:=@node.optinfo^.use;
                     dfainfo.def:=@node.optinfo^.def;
@@ -466,25 +552,25 @@ unit optdfa;
                 CreateInfo(tifnode(node).t1);
 
                 { ensure that we don't remove life info }
-                l:=DynSetCopy(node.optinfo^.life);
+                l:=node.optinfo^.life;
 
                 { get life info from then branch }
                 if assigned(tifnode(node).right) then
-                  DynSetIncludeSet(l,tifnode(node).right.optinfo^.life)
+                  l.IncludeSet(tifnode(node).right.optinfo^.life)
                 else if assigned(node.successor) then
-                  DynSetIncludeSet(l,node.successor.optinfo^.life);
+                  l.IncludeSet(node.successor.optinfo^.life);
 
                 { get life info from else branch }
                 if assigned(tifnode(node).t1) then
-                  DynSetIncludeSet(l,tifnode(node).t1.optinfo^.life)
+                  l.IncludeSet(tifnode(node).t1.optinfo^.life)
                 else if assigned(node.successor) then
-                  DynSetIncludeSet(l,node.successor.optinfo^.life);
+                  l.IncludeSet(node.successor.optinfo^.life);
 
                 { remove def info from the cond. expression }
-                DynSetExcludeSet(l,tifnode(node).optinfo^.def);
+                l.ExcludeSet(tifnode(node).optinfo^.def);
 
                 { add use info from the cond. expression }
-                DynSetIncludeSet(l,tifnode(node).optinfo^.use);
+                l.IncludeSet(tifnode(node).optinfo^.use);
 
                 { finally, update the life info of the node }
                 UpdateLifeInfo(node,l);
@@ -493,8 +579,8 @@ unit optdfa;
             casen:
               begin
                 { get information from "case" expression }
-                if not(assigned(node.optinfo^.def)) and
-                   not(assigned(node.optinfo^.use)) then
+                if node.optinfo^.def.IsEmpty and
+                   node.optinfo^.use.IsEmpty then
                   begin
                     dfainfo.use:=@node.optinfo^.use;
                     dfainfo.def:=@node.optinfo^.def;
@@ -509,29 +595,29 @@ unit optdfa;
                 CreateInfo(tcasenode(node).elseblock);
 
                 { ensure that we don't remove life info }
-                l:=DynSetCopy(node.optinfo^.life);
+                l:=node.optinfo^.life;
 
                 { get life info from case branches }
                 for i:=0 to tcasenode(node).blocks.count-1 do
-                  DynSetIncludeSet(l,pcaseblock(tcasenode(node).blocks[i])^.statement.optinfo^.life);
+                  l.IncludeSet(pcaseblock(tcasenode(node).blocks[i])^.statement.optinfo^.life);
 
                 { get life info from else branch or the successor }
                 if assigned(tcasenode(node).elseblock) then
-                  DynSetIncludeSet(l,tcasenode(node).elseblock.optinfo^.life)
+                  l.IncludeSet(tcasenode(node).elseblock.optinfo^.life)
                 else if assigned(node.successor) then
                   begin
                     if is_ordinal(tcasenode(node).left.resultdef) then
                       begin
                         getrange(tcasenode(node).left.resultdef,lv,hv);
                         if tcasenode(node).labelcoverage<(hv-lv) then
-                          DynSetIncludeSet(l,node.successor.optinfo^.life);
+                          l.IncludeSet(node.successor.optinfo^.life);
                       end
                     else
-                      DynSetIncludeSet(l,node.successor.optinfo^.life);
+                      l.IncludeSet(node.successor.optinfo^.life);
                   end;
 
                 { add use info from the "case" expression }
-                DynSetIncludeSet(l,tcasenode(node).optinfo^.use);
+                l.IncludeSet(tcasenode(node).optinfo^.use);
 
                 { finally, update the life info of the node }
                 UpdateLifeInfo(node,l);
@@ -543,14 +629,14 @@ unit optdfa;
                   use the faked resultnode }
                 if assigned(node.successor) then
                   begin
-                    l:=DynSetCopy(node.optinfo^.life);
-                    DynSetIncludeSet(l,node.successor.optinfo^.life);
+                    l:=node.optinfo^.life;
+                    l.IncludeSet(node.successor.optinfo^.life);
                     UpdateLifeInfo(node,l);
                   end
                 else if assigned(resultnode) and (resultnode.nodetype<>nothingn) then
                   begin
-                    if not(assigned(node.optinfo^.def)) and
-                       not(assigned(node.optinfo^.use)) then
+                    if node.optinfo^.def.IsEmpty and
+                       node.optinfo^.use.IsEmpty then
                       begin
                         if assigned(texitnode(node).left) then
                           begin
@@ -586,8 +672,8 @@ unit optdfa;
             inlinen,
             calln:
               begin
-                if not(assigned(node.optinfo^.def)) and
-                  not(assigned(node.optinfo^.use)) then
+                if node.optinfo^.def.IsEmpty and
+                  node.optinfo^.use.IsEmpty then
                   begin
                     dfainfo.use:=@node.optinfo^.use;
                     dfainfo.def:=@node.optinfo^.def;
@@ -902,7 +988,10 @@ unit optdfa;
       function DoCheck(node : tnode) : boolean;
         var
           i : longint;
-          touchesnode : Boolean;
+          touchesnode,
+          defined,
+          viabranches : Boolean;
+          lv, hv : TConstExprInt;
 
         procedure MaybeDoCheck(n : tnode);inline;
           begin
@@ -925,29 +1014,65 @@ unit optdfa;
             exit;
           include(node.transientflags,tnf_processing);
 
-          if not(assigned(node.optinfo)) or not(DynSetIn(node.optinfo^.life,nodetosearch.optinfo^.index)) then
+          if not(assigned(node.optinfo)) or not(nodetosearch.optinfo^.index in node.optinfo^.life) then
             exit;
 
           { we do not need this info always, so try to safe some time here, CheckAndWarn
             takes a lot of time anyways }
           if not(node.nodetype in [statementn,blockn]) then
-            touchesnode:=DynSetIn(node.optinfo^.use,nodetosearch.optinfo^.index) or
-              DynSetIn(node.optinfo^.def,nodetosearch.optinfo^.index)
+            touchesnode:=(nodetosearch.optinfo^.index in node.optinfo^.use) or
+              (nodetosearch.optinfo^.index in node.optinfo^.def)
           else
             touchesnode:=false;
+
+          { an assignment to the variable, also to a part of it, initializes the variable
+            so it is not searched after the node. Note that this cannot be left to the life
+            info: an assignment to a part of a variable is also a use of the variable
+            as the other parts keep their values. For nodes with branches, the def info
+            belongs to the expression evaluated before the branches }
+          defined:=nodetosearch.optinfo^.index in node.optinfo^.def;
+          { if the successor of a node with branches or of a loop is only reached through
+            the branches or the loop body, it is not searched directly as the branches or the
+            loop body might initialize the variable; this follows the assumptions of the life info }
+          viabranches:=false;
 
           case node.nodetype of
             whilerepeatn:
               begin
-                MaybeSearchIn(twhilerepeatnode(node).left);
-                MaybeDoCheck(twhilerepeatnode(node).right);
+                if lnf_testatbegin in twhilerepeatnode(node).loopflags then
+                  begin
+                    MaybeSearchIn(twhilerepeatnode(node).left);
+                    MaybeDoCheck(twhilerepeatnode(node).right);
+                  end
+                else
+                  begin
+                    { the condition of a repeat loop and the successor are reached only through the
+                      loop iteration node, i.e. the end of the body or a continue statement }
+                    MaybeDoCheck(twhilerepeatnode(node).right);
+                    if not(assigned(twhilerepeatnode(node).right)) or
+                      not(assigned(twhilerepeatnode(node).loopiteration)) or
+                      (tnf_processing in twhilerepeatnode(node).loopiteration.transientflags) then
+                      MaybeSearchIn(twhilerepeatnode(node).left)
+                    else
+                      viabranches:=true;
+                  end;
               end;
 
             forn:
               begin
                 MaybeSearchIn(tfornode(node).right);
                 MaybeSearchIn(tfornode(node).t1);
-                MaybeDoCheck(tfornode(node).t2);
+                if not(defined) then
+                  begin
+                    MaybeDoCheck(tfornode(node).t2);
+                    { the body of a for loop with constant bounds is assumed to be executed, so
+                      the successor is reached only through the loop iteration node, i.e. the end
+                      of the body or a continue statement }
+                    viabranches:=(tfornode(node).right.nodetype=ordconstn) and
+                      (tfornode(node).t1.nodetype=ordconstn) and
+                      assigned(tfornode(node).t2) and
+                      not(tnf_processing in tfornode(node).loopiteration.transientflags);
+                  end;
               end;
 
             statementn:
@@ -959,17 +1084,31 @@ unit optdfa;
             ifn:
               begin
                 MaybeSearchIn(tifnode(node).left);
-                MaybeDoCheck(tifnode(node).right);
-                MaybeDoCheck(tifnode(node).t1);
+                if not(defined) then
+                  begin
+                    MaybeDoCheck(tifnode(node).right);
+                    MaybeDoCheck(tifnode(node).t1);
+                  end;
+                viabranches:=assigned(tifnode(node).right) and assigned(tifnode(node).t1);
               end;
 
             casen:
               begin
                 MaybeSearchIn(tcasenode(node).left);
-                for i:=0 to tcasenode(node).blocks.count-1 do
-                  MaybeDoCheck(pcaseblock(tcasenode(node).blocks[i])^.statement);
+                if not(defined) then
+                  begin
+                    for i:=0 to tcasenode(node).blocks.count-1 do
+                      MaybeDoCheck(pcaseblock(tcasenode(node).blocks[i])^.statement);
 
-                MaybeDoCheck(tcasenode(node).elseblock);
+                    MaybeDoCheck(tcasenode(node).elseblock);
+                  end;
+                if assigned(tcasenode(node).elseblock) then
+                  viabranches:=true
+                else if is_ordinal(tcasenode(node).left.resultdef) then
+                  begin
+                    getrange(tcasenode(node).left.resultdef,lv,hv);
+                    viabranches:=tcasenode(node).labelcoverage>=(hv-lv);
+                  end;
               end;
 
             { we are aware of the following nodes so if new node types are added to the compiler
@@ -1021,8 +1160,8 @@ unit optdfa;
               internalerror(2013111301);
           end;
 
-          { if already a warning has been issued, then stop }
-          if Result then
+          { if already a warning has been issued or the variable is initialized, then stop }
+          if Result or defined or viabranches then
             exit;
 
           if assigned(node.successor) then

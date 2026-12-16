@@ -40,6 +40,15 @@ unit opttail;
       pass_1,
       paramgr;
 
+    function is_no_temp_cleanup(var n: tnode; arg: pointer): foreachnoderesult;
+      begin
+        if n.nodetype in [tempdeleten,blockn,statementn,temprefn,nothingn] then
+          result:=fen_false
+        else
+          result:=fen_norecurse_true;
+      end;
+
+
     procedure do_opttail(var n : tnode;p : tprocdef);
 
       var
@@ -73,7 +82,11 @@ unit opttail;
               (n.nodetype=calln) and
               (tcallnode(n).procdefinition=p) and
               (not assigned(tcallnode(n).methodpointer)) and
-              (not has_copyback_paras(tcallnode(n)));
+              (not has_copyback_paras(tcallnode(n))) and
+              { the cleanup is skipped by the jump, so it may only release
+                temps, but not e.g. the copy of a value parameter made by
+                the caller }
+              not(foreachnodestatic(tnode(tcallnode(n).callcleanupblock),@is_no_temp_cleanup,nil));
             if result then
               usedcallnode:=tcallnode(n)
             else
@@ -236,6 +249,21 @@ unit opttail;
         i : longint;
         labelsym : tlabelsym;
       begin
+        { a routine's capturer is allocated and populated with captured
+          parameters once at routine entry (before the label we would jump to),
+          while the body reads those copies; turning a tail call into a jump
+          would leave captured parameters unchanged and reuse the same capturer
+          across recursive invocations for captured locals }
+        if p.has_capturer then
+          begin
+{$ifdef debug_opttail}
+        writeln('====================================================================================');
+        writeln('callnode: ',p.gettypename,' tail call opt disabled because routine has a capturer');
+        writeln('====================================================================================');
+{$endif debug_opttail}
+            exit;
+          end;
+
         { check if the parameters actually would support tail recursion elimination }
         for i:=0 to p.paras.count-1 do
           with tparavarsym(p.paras[i]) do

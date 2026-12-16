@@ -148,6 +148,7 @@ type
     procedure TestWriteDiff2;
     procedure TestRead1;
     procedure TestRead2;
+    procedure TestHyperlink;
   end;
 
 
@@ -161,6 +162,7 @@ type
   published
     procedure TestWrite;
     procedure TestRead;
+    procedure TestOutlineText;
   end;
 
 
@@ -1397,6 +1399,42 @@ begin
   AssertEquals('Failed on 1', True, FE.Layout.Equals(F2.Layout));
   AssertEquals('Failed on 2', False, FE.Frame.Equals(F2.Frame));
   AssertEquals('Failed on 3', False, FE.Equals(F2));
+end;
+
+procedure TTestReportElementDOM.TestHyperlink;
+begin
+  FillFE;
+  FE.Hyperlink:='drill:id=[ID]';
+  FE.WriteElement(FRD, nil);
+  AssertEquals('Hyperlink written', 'drill:id=[ID]', FRD.ReadString('Hyperlink', ''));
+  F2.ReadElement(FRD);
+  AssertEquals('Hyperlink read', 'drill:id=[ID]', F2.Hyperlink);
+  AssertTrue('Elements with same hyperlink are equal', FE.Equals(F2));
+  F2.Hyperlink:='';
+  AssertFalse('Elements with different hyperlink differ', FE.Equals(F2));
+  F2.Assign(FE);
+  AssertEquals('Hyperlink assigned', 'drill:id=[ID]', F2.Hyperlink);
+end;
+
+procedure TTestReportElementWithChildrenDOM.TestOutlineText;
+var
+  lBand, lCopy: TFPReportCustomBand;
+begin
+  lBand := TFPReportDataBand.Create(nil);
+  lCopy := TFPReportDataBand.Create(nil);
+  try
+    lBand.OutlineText := 'Customer [ID]';
+    lBand.WriteElement(FRD, nil);
+    AssertEquals('Outline text written', 'Customer [ID]', FRD.ReadString('OutlineText', ''));
+    lCopy.ReadElement(FRD);
+    AssertEquals('Outline text read', 'Customer [ID]', lCopy.OutlineText);
+    lCopy.OutlineText := '';
+    lCopy.Assign(lBand);
+    AssertEquals('Outline text assigned', 'Customer [ID]', lCopy.OutlineText);
+  finally
+    lCopy.Free;
+    lBand.Free;
+  end;
 end;
 
 

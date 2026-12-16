@@ -402,9 +402,35 @@ implementation
           taicpu(hp1).loadreg(1,taicpu(p).oper[1]^.reg);
           taicpu(hp1).loadconst(2, taicpu(p).oper[2]^.val+taicpu(hp1).oper[2]^.val);
 
-          DebugMsg('Peephole AddiAddi2Addi performed', hp1);
+          DebugMsg('Peephole AddiAddi2Addi 1 performed', hp1);
 
           RemoveInstr(p);
+
+          result:=true;
+        end
+      {
+        Changes
+          addi x, y, #0
+          addi y, x, #0
+        To
+          addi x, y, #0
+      }
+      else if (taicpu(p).ops=3) and
+         (taicpu(p).oper[2]^.typ=top_const) and
+         (taicpu(p).oper[2]^.val=0) and
+         GetNextInstructionUsingReg(p, hp1, taicpu(p).oper[0]^.reg) and
+         MatchInstruction(hp1,[A_ADDI]) and
+         (taicpu(hp1).ops=3) and
+         (taicpu(hp1).oper[2]^.typ=top_const) and
+         (taicpu(hp1).oper[2]^.val=0) and
+         MatchOperand(taicpu(p).oper[0]^,taicpu(hp1).oper[1]^) and
+         MatchOperand(taicpu(p).oper[1]^,taicpu(hp1).oper[0]^) and
+         (not RegModifiedBetween(taicpu(p).oper[1]^.reg, p,hp1)) then
+        begin
+          AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+          DebugMsg('Peephole AddiAddi2Addi 2 performed', hp1);
+
+          RemoveInstr(hp1);
 
           result:=true;
         end

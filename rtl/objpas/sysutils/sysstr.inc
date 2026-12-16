@@ -545,29 +545,52 @@ begin
 end ;
 
 
+{ Where Char is a WideChar, the four routines below use the widestring manager's Unicode entries: passing the text to
+  its AnsiString entries first converts it to the system code page and loses what that cannot hold. A Unicode RTL
+  therefore needs a widestring manager for them, as for its other Unicode routines. }
+{$if SIZEOF(Char)=2}
+  {$define SYSUTILS_ANSI_TEXT_UNICODE}
+{$endif}
+
 function AnsiUpperCase(const s: string): string;{$ifdef SYSUTILSINLINE}inline;{$endif}
   begin
+{$ifdef SYSUTILS_ANSI_TEXT_UNICODE}
+    result:=UnicodeUpperCase(s);
+{$else}
     result:=widestringmanager.UpperAnsiStringProc(s);
+{$endif}
   end;
 
 
 function AnsiLowerCase(const s: string): string;{$ifdef SYSUTILSINLINE}inline;{$endif}
   begin
+{$ifdef SYSUTILS_ANSI_TEXT_UNICODE}
+    result:=UnicodeLowerCase(s);
+{$else}
     result:=widestringmanager.LowerAnsiStringProc(s);
+{$endif}
   end;
 
 
 function AnsiCompareStr(const S1, S2: string): integer;{$ifdef SYSUTILSINLINE}inline;{$endif}
   begin
     // CAPSIZEINT is no-op if Sizeof(Sizeint)<=SizeOF(Integer)
+{$ifdef SYSUTILS_ANSI_TEXT_UNICODE}
+    result:=CAPSIZEINT(UnicodeCompareStr(s1,s2));
+{$else}
     result:=CAPSIZEINT(widestringmanager.CompareStrAnsiStringProc(s1,s2));
+{$endif}
   end;
 
 
 function AnsiCompareText(const S1, S2: string): integer;{$ifdef SYSUTILSINLINE}inline;{$endif}
   begin
     // CAPSIZEINT is no-op if Sizeof(Sizeint)<=SizeOF(Integer)
+{$ifdef SYSUTILS_ANSI_TEXT_UNICODE}
+    result:=CAPSIZEINT(UnicodeCompareText(s1,s2));
+{$else}
     result:=CAPSIZEINT(widestringmanager.CompareTextAnsiStringProc(s1,s2));
+{$endif}
   end;
 
 

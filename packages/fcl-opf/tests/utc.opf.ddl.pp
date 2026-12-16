@@ -95,6 +95,9 @@ Type
     procedure TestCreateBoolean;
     procedure TestCreateWithPrimaryKey;
     procedure TestCreateWithPrimaryKeyQuoted;
+    procedure TestCreateSchemaTable;
+    procedure TestCreateSchemaTableQuoted;
+    procedure TestForeignKeySchemaTables;
     procedure TestCreateWithPrimaryKeyNewlines;
     procedure TestCreateWithCompositePrimaryKey;
     procedure TestGlobalInstance;
@@ -182,6 +185,31 @@ Type
 
 implementation
 
+// The statement with its line breaks and indentation folded into single blanks
+function Flat(const aSQL: String): String;
+var
+  L: TStringList;
+  I: Integer;
+  Line: String;
+begin
+  Result:='';
+  L:=TStringList.Create;
+  try
+    L.Text:=aSQL;
+    for I:=0 to L.Count-1 do
+    begin
+      Line:=Trim(L[I]);
+      if Line='' then
+        Continue;
+      if (Result<>'') and (Result[Length(Result)]<>'(') and (Line[1]<>')') then
+        Result:=Result+' ';
+      Result:=Result+Line;
+    end;
+  finally
+    L.Free;
+  end;
+end;
+
 { TTestDialectDDLBuilder }
 
 function TTestDialectDDLBuilder.GetBooleanKeyword: TSQLKeyWord;
@@ -227,14 +255,14 @@ Var
 begin
   Add(tkInteger,0,maxSmallint);
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create','CREATE TABLE a (F1 SMALLINT)',S);
+  AssertEquals('Create','CREATE TABLE a (F1 SMALLINT)',Flat(S));
   S:=Builder.GetCreateSQL('a',Map.AsArray,[coForceQuotes]);
-  AssertEquals('Create quoted','CREATE TABLE "a" ("F1" SMALLINT)',S);
+  AssertEquals('Create quoted','CREATE TABLE "a" ("F1" SMALLINT)',Flat(S));
   S:=Builder.GetCreateSQL('a',Map.AsArray,[coForceNewLine]);
-  AssertEquals('Create newlines','CREATE TABLE a ('+sLineBreak+'  F1 SMALLINT'+sLineBreak+'  )',S);
+  AssertEquals('Create newlines','CREATE TABLE a ('+sLineBreak+'  F1 SMALLINT'+sLineBreak+')',S);
   Builder.OPtions:=[sboKeyWordsLowerCase];
   S:=Builder.GetCreateSQL('a',Map.AsArray,[]);
-  AssertEquals('Create lowercase','create table a (F1 smallint)',S);
+  AssertEquals('Create lowercase','create table a (F1 smallint)',Flat(S));
 end;
 
 procedure TTestDDLBuilder.TestCreateSmallint;
@@ -245,14 +273,14 @@ Var
 begin
   Add(tkInteger,0,maxSmallint);
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create','CREATE TABLE a (F1 SMALLINT)',S);
+  AssertEquals('Create','CREATE TABLE a (F1 SMALLINT)',Flat(S));
   Map.Clear;
   Add(tkInteger,0,maxSmallint).Options:=[foRequired];
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create req','CREATE TABLE a (F1 SMALLINT NOT NULL)',S);
+  AssertEquals('Create req','CREATE TABLE a (F1 SMALLINT NOT NULL)',Flat(S));
   Builder.Options:=[sboKeyWordsLowerCase];
   S:=Builder.GetCreateSQL('a',Map.AsArray,[]);
-  AssertEquals('Create req lowercase','create table a (F1 smallint not null)',S);
+  AssertEquals('Create req lowercase','create table a (F1 smallint not null)',Flat(S));
 end;
 
 procedure TTestDDLBuilder.TestCreateInt;
@@ -263,18 +291,18 @@ Var
 begin
   Add(tkInteger,0,maxSmallint+1);
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create maxbound','CREATE TABLE a (F1 INT)',S);
+  AssertEquals('Create maxbound','CREATE TABLE a (F1 INT)',Flat(S));
   Map.Clear;
   Add(tkInteger,0,0);
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create no maxbound','CREATE TABLE a (F1 INT)',S);
+  AssertEquals('Create no maxbound','CREATE TABLE a (F1 INT)',Flat(S));
   Map.Clear;
   Add(tkInteger,0,0).OPtions:=[foRequired];
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create req no maxbound','CREATE TABLE a (F1 INT NOT NULL)',S);
+  AssertEquals('Create req no maxbound','CREATE TABLE a (F1 INT NOT NULL)',Flat(S));
   Builder.Options:=[sboKeyWordsLowerCase];
   S:=Builder.GetCreateSQL('a',Map.AsArray,[]);
-  AssertEquals('Create lowercase req no maxbound','create table a (F1 int not null)',S);
+  AssertEquals('Create lowercase req no maxbound','create table a (F1 int not null)',Flat(S));
 end;
 
 procedure TTestDDLBuilder.TestCreateBigint;
@@ -285,18 +313,18 @@ Var
 begin
   Add(tkInt64,0,maxSmallint+1);
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create','CREATE TABLE a (F1 BIGINT)',S);
+  AssertEquals('Create','CREATE TABLE a (F1 BIGINT)',Flat(S));
   Map.Clear;
   Add(tkInt64,0,0);
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create no bound','CREATE TABLE a (F1 BIGINT)',S);
+  AssertEquals('Create no bound','CREATE TABLE a (F1 BIGINT)',Flat(S));
   Map.Clear;
   Add(tkInt64,0,0).Options:=[foRequired];
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create no bound','CREATE TABLE a (F1 BIGINT NOT NULL)',S);
+  AssertEquals('Create no bound','CREATE TABLE a (F1 BIGINT NOT NULL)',Flat(S));
   Builder.Options:=[sboKeyWordsLowerCase];
   S:=Builder.GetCreateSQL('a',Map.AsArray,[]);
-  AssertEquals('Create no bound lowercase ','create table a (F1 bigint not null)',S);
+  AssertEquals('Create no bound lowercase ','create table a (F1 bigint not null)',Flat(S));
 end;
 
 procedure TTestDDLBuilder.TestCreateString;
@@ -308,18 +336,18 @@ Var
 begin
   Add(tkString,0,32);
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create','CREATE TABLE a (F1 VARCHAR(32))',S);
+  AssertEquals('Create','CREATE TABLE a (F1 VARCHAR(32))',Flat(S));
   Map.Clear;
   Add(tkString,32,32);
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create char','CREATE TABLE a (F1 CHAR(32))',S);
+  AssertEquals('Create char','CREATE TABLE a (F1 CHAR(32))',Flat(S));
   Map.Clear;
   Add(tkString,0,32).Options:=[foRequired];
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create req','CREATE TABLE a (F1 VARCHAR(32) NOT NULL)',S);
+  AssertEquals('Create req','CREATE TABLE a (F1 VARCHAR(32) NOT NULL)',Flat(S));
   Builder.Options:=[sboKeyWordsLowerCase];
   S:=Builder.GetCreateSQL('a',Map.AsArray,[]);
-  AssertEquals('Create req','create table a (F1 varchar(32) not null)',S);
+  AssertEquals('Create req','create table a (F1 varchar(32) not null)',Flat(S));
   Builder.Options:=[];
   Map.Clear;
   Add(tkString,0,MaxStringLen+1).Options:=[];
@@ -327,7 +355,10 @@ begin
     begin
     Builder.SQLDialect:=D;
     S:=Builder.GetCreateSQL('a',Map.AsArray,[]);
-    AssertEquals(D.ToString+' Create memo','CREATE TABLE a (F1 '+TMyOPDDLBuilder(Builder).MemoField+')',S);
+    if D=dSQLServer then
+      AssertEquals(D.ToString+' Create memo','CREATE TABLE a (F1 '+TMyOPDDLBuilder(Builder).MemoField+' NULL)',Flat(S))
+    else
+      AssertEquals(D.ToString+' Create memo','CREATE TABLE a (F1 '+TMyOPDDLBuilder(Builder).MemoField+')',Flat(S));
     end;
 end;
 
@@ -340,11 +371,11 @@ begin
   AssertTrue('Correct kind',aKind in [tkChar,tkUChar,tkWChar]);
   Add(aKind,0,0);
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create','CREATE TABLE a (F1 CHAR(1))',S);
+  AssertEquals('Create','CREATE TABLE a (F1 CHAR(1))',Flat(S));
   Map.Clear;
   Add(aKind,0,10);
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create varchar','CREATE TABLE a (F1 VARCHAR(10))',S);
+  AssertEquals('Create varchar','CREATE TABLE a (F1 VARCHAR(10))',Flat(S));
 end;
 
 procedure TTestDDLBuilder.TestCreateChar;
@@ -371,12 +402,12 @@ Var
 begin
   Add(tkFloat,0,0);
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create','CREATE TABLE a (F1 FLOAT)',S);
+  AssertEquals('Create','CREATE TABLE a (F1 FLOAT)',Flat(S));
   map.Clear;
   Add(tkFloat,4,12);
   Builder.SQLDialect:=dFirebird;
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals('Create','CREATE TABLE a (F1 DECIMAL(12,4))',S);
+  AssertEquals('Create','CREATE TABLE a (F1 DECIMAL(12,4))',Flat(S));
 end;
 
 procedure TTestDDLBuilder.TestBool(aDialect : TSQLDialect);
@@ -384,13 +415,12 @@ procedure TTestDDLBuilder.TestBool(aDialect : TSQLDialect);
 Var
   S, BoolName : UTF8string;
 
-  // The column type of a boolean: the SMALLINT type of the dialect or the boolean keyword
+  // The column type of a boolean in the dialect
   function BoolType: UTF8String;
   begin
-    if TMyOPDDLBuilder(Builder).GetBooleanKeyword=kwSmallInt then
-      Result:=TMyOPDDLBuilder(Builder).SmallIntTypeSQL
-    else
-      Result:=TMyOPDDLBuilder(Builder).KeyWord(TMyOPDDLBuilder(Builder).GetBooleanKeyword);
+    Result:=TMyOPDDLBuilder(Builder).TypeSQL(Builder.Driver.GetBooleanTypeSQL);
+    if aDialect=dSQLServer then
+      Result:=Result+' '+TMyOPDDLBuilder(Builder).KeyWord(kwNull);
   end;
 
 begin
@@ -400,11 +430,11 @@ begin
   Add(tkBool,0,0);
   BoolName:=BoolType;
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals(aDialect.ToString+' Create','CREATE TABLE a (F1 '+BoolName+')',S);
+  AssertEquals(aDialect.ToString+' Create','CREATE TABLE a (F1 '+BoolName+')',Flat(S));
   Builder.Options:=[sboKeyWordsLowerCase];
   BoolName:=BoolType;
   S:=Builder.GetCreateSQL('a',Map.AsArray);
-  AssertEquals(aDialect.ToString+' Create lower','create table a (F1 '+BoolName+')',S);
+  AssertEquals(aDialect.ToString+' Create lower','create table a (F1 '+BoolName+')',Flat(S));
 end;
 
 
@@ -429,7 +459,7 @@ begin
   Map[1].MaxSize:=100;
   S:=Builder.GetCreateSQL('Contact',Map.AsArray);
   AssertEquals('PK constraint',
-    'CREATE TABLE Contact (ID INT, Name VARCHAR(100), CONSTRAINT Contact_PK PRIMARY KEY(ID))',S);
+    'CREATE TABLE Contact (ID INT, Name VARCHAR(100), CONSTRAINT Contact_PK PRIMARY KEY (ID))',Flat(S));
 end;
 
 procedure TTestDDLBuilder.TestCreateWithPrimaryKeyQuoted;
@@ -443,7 +473,40 @@ begin
   Map[1].MaxSize:=100;
   S:=Builder.GetCreateSQL('Contact',Map.AsArray,[coForceQuotes]);
   AssertEquals('PK constraint quoted',
-    'CREATE TABLE "Contact" ("ID" INT, "Name" VARCHAR(100), CONSTRAINT Contact_PK PRIMARY KEY("ID"))',S);
+    'CREATE TABLE "Contact" ("ID" INT, "Name" VARCHAR(100), CONSTRAINT Contact_PK PRIMARY KEY ("ID"))',Flat(S));
+end;
+
+procedure TTestDDLBuilder.TestCreateSchemaTable;
+var
+  S: UTF8String;
+begin
+  Map.AddField('ID','ID',[foInKey]).PropertyKind:=tkInteger;
+  Map[0].MinSize:=0;
+  Map[0].MaxSize:=MaxInt;
+  S:=Builder.GetCreateSQL('cadastro.pessoa',Map.AsArray);
+  AssertEquals('Schema table, constraint named after the table alone',
+    'CREATE TABLE cadastro.pessoa (ID INT, CONSTRAINT pessoa_PK PRIMARY KEY (ID))',Flat(S));
+end;
+
+procedure TTestDDLBuilder.TestCreateSchemaTableQuoted;
+var
+  S: UTF8String;
+begin
+  Map.AddField('ID','ID',[foInKey]).PropertyKind:=tkInteger;
+  Map[0].MinSize:=0;
+  Map[0].MaxSize:=MaxInt;
+  S:=Builder.GetCreateSQL('cadastro.pessoa',Map.AsArray,[coForceQuotes]);
+  AssertEquals('Each part of the table name quoted',
+    'CREATE TABLE "cadastro"."pessoa" ("ID" INT, CONSTRAINT pessoa_PK PRIMARY KEY ("ID"))',Flat(S));
+end;
+
+procedure TTestDDLBuilder.TestForeignKeySchemaTables;
+var
+  S: UTF8String;
+begin
+  S:=Builder.GetAddForeignKeySQL('cadastro.endereco','PessoaID','cadastro.pessoa','ID',False);
+  AssertEquals('Schema tables in foreign key',
+    'ALTER TABLE cadastro.endereco ADD CONSTRAINT fk_endereco_pessoa FOREIGN KEY (PessoaID) REFERENCES cadastro.pessoa (ID)',Flat(S));
 end;
 
 procedure TTestDDLBuilder.TestCreateWithPrimaryKeyNewlines;
@@ -457,7 +520,7 @@ begin
   Map[1].MaxSize:=100;
   S:=Builder.GetCreateSQL('Contact',Map.AsArray,[coForceNewLine]);
   AssertEquals('PK constraint newlines',
-    'CREATE TABLE Contact ('+sLineBreak+'  ID INT, '+sLineBreak+'  Name VARCHAR(100), '+sLineBreak+'  CONSTRAINT Contact_PK PRIMARY KEY(ID)'+sLineBreak+'  )',S);
+    'CREATE TABLE Contact ('+sLineBreak+'  ID INT,'+sLineBreak+'  Name VARCHAR(100),'+sLineBreak+'  CONSTRAINT Contact_PK PRIMARY KEY (ID)'+sLineBreak+')',S);
 end;
 
 procedure TTestDDLBuilder.TestCreateWithCompositePrimaryKey;
@@ -474,7 +537,7 @@ begin
   Map[2].MaxSize:=50;
   S:=Builder.GetCreateSQL('OrderLine',Map.AsArray);
   AssertEquals('Composite PK',
-    'CREATE TABLE OrderLine (OrderID INT, LineNo SMALLINT, Product VARCHAR(50), CONSTRAINT OrderLine_PK PRIMARY KEY(OrderID, LineNo))',S);
+    'CREATE TABLE OrderLine (OrderID INT, LineNo SMALLINT, Product VARCHAR(50), CONSTRAINT OrderLine_PK PRIMARY KEY (OrderID, LineNo))',Flat(S));
 end;
 
 procedure TTestDDLBuilder.TestGlobalInstance;
@@ -594,7 +657,7 @@ var
 begin
   Add(tkSet, 0, 0);
   S := Builder.GetCreateSQL('a', Map.AsArray);
-  AssertEquals('Set as INT', 'CREATE TABLE a (F1 INT)', S);
+  AssertEquals('Set as INT', 'CREATE TABLE a (F1 INT)',Flat(S));
 end;
 
 procedure TTestDDLBuilder.TestCreateSetAsString;
@@ -605,7 +668,7 @@ begin
   F := Add(tkSet, 0, 50);
   F.Options := [foAsString];
   S := Builder.GetCreateSQL('a', Map.AsArray);
-  AssertEquals('Set as VARCHAR', 'CREATE TABLE a (F1 VARCHAR(50))', S);
+  AssertEquals('Set as VARCHAR', 'CREATE TABLE a (F1 VARCHAR(50))',Flat(S));
 end;
 
 procedure TTestDDLBuilder.TestCreateEnumAsSmallInt;
@@ -614,7 +677,7 @@ var
 begin
   Add(tkEnumeration, 0, 0);
   S := Builder.GetCreateSQL('a', Map.AsArray);
-  AssertEquals('Enum as SMALLINT', 'CREATE TABLE a (F1 SMALLINT)', S);
+  AssertEquals('Enum as SMALLINT', 'CREATE TABLE a (F1 SMALLINT)',Flat(S));
 end;
 
 procedure TTestDDLBuilder.TestCreateEnumAsString;
@@ -625,7 +688,7 @@ begin
   F := Add(tkEnumeration, 0, 30);
   F.Options := [foAsString];
   S := Builder.GetCreateSQL('a', Map.AsArray);
-  AssertEquals('Enum as VARCHAR', 'CREATE TABLE a (F1 VARCHAR(30))', S);
+  AssertEquals('Enum as VARCHAR', 'CREATE TABLE a (F1 VARCHAR(30))',Flat(S));
 end;
 
 procedure TTestDDLBuilder.TestCreateVariantAsMemo;
@@ -638,8 +701,12 @@ begin
   begin
     Builder.SQLDialect := D;
     S := Builder.GetCreateSQL('a', Map.AsArray);
-    AssertEquals(D.ToString + ' Variant as memo',
-      'CREATE TABLE a (F1 ' + TMyOPDDLBuilder(Builder).MemoField + ')', S);
+    if D=dSQLServer then
+      AssertEquals(D.ToString + ' Variant as memo',
+        'CREATE TABLE a (F1 ' + TMyOPDDLBuilder(Builder).MemoField + ' NULL)', Flat(S))
+    else
+      AssertEquals(D.ToString + ' Variant as memo',
+        'CREATE TABLE a (F1 ' + TMyOPDDLBuilder(Builder).MemoField + ')', Flat(S));
     Map.Clear;
     Add(tkVariant, 0, 0);
   end;
@@ -653,7 +720,7 @@ begin
   F := Add(tkInteger, 0, 0);
   F.Options := [foNullable];
   S := Builder.GetCreateSQL('a', Map.AsArray);
-  AssertEquals('Nullable column has no NOT NULL', 'CREATE TABLE a (F1 INT)', S);
+  AssertEquals('Nullable column has no NOT NULL', 'CREATE TABLE a (F1 INT)',Flat(S));
 end;
 
 procedure TTestDDLBuilder.TestCreateNullableWithRequired;
@@ -770,7 +837,7 @@ var
 begin
   S := Builder.GetAddForeignKeySQL('OrderLine', 'FilmID', 'Film', 'ID', False);
   AssertEquals('Basic FK SQL',
-    'ALTER TABLE OrderLine ADD CONSTRAINT fk_OrderLine_Film FOREIGN KEY (FilmID) REFERENCES Film(ID)', S);
+    'ALTER TABLE OrderLine ADD CONSTRAINT fk_OrderLine_Film FOREIGN KEY (FilmID) REFERENCES Film (ID)', S);
 end;
 
 procedure TTestDDLBuilder.TestForeignKeySQLCascade;
@@ -779,7 +846,7 @@ var
 begin
   S := Builder.GetAddForeignKeySQL('OrderLine', 'FilmID', 'Film', 'ID', True);
   AssertEquals('FK SQL with CASCADE',
-    'ALTER TABLE OrderLine ADD CONSTRAINT fk_OrderLine_Film FOREIGN KEY (FilmID) REFERENCES Film(ID) ON DELETE CASCADE', S);
+    'ALTER TABLE OrderLine ADD CONSTRAINT fk_OrderLine_Film FOREIGN KEY (FilmID) REFERENCES Film (ID) ON DELETE CASCADE', S);
 end;
 
 procedure TTestDDLBuilder.TestForeignKeySQLNoCascade;
@@ -808,7 +875,7 @@ begin
   AssertEquals('Catalog check around ADD CONSTRAINT',
     'DO $opf$BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = ''fk_orderline_film'''+
     ' AND conrelid = to_regclass(''OrderLine'')) THEN '+
-    'ALTER TABLE OrderLine ADD CONSTRAINT fk_OrderLine_Film FOREIGN KEY (FilmID) REFERENCES Film(ID)'+
+    'ALTER TABLE OrderLine ADD CONSTRAINT fk_OrderLine_Film FOREIGN KEY (FilmID) REFERENCES Film (ID)'+
     '; END IF; END$opf$', S);
   AssertTrue('No colon: sqldb would see a parameter', Pos(':', S) = 0);
 end;
@@ -882,7 +949,7 @@ begin
     M2MDef.DBCascade:=False;
     S:=Builder.GetCreateJunctionTableSQL(M2MDef, Reg);
     AssertEquals('Basic junction table SQL',
-      'CREATE TABLE ClassAClassB (ClassAID INT NOT NULL, ClassBID INT NOT NULL, CONSTRAINT ClassAClassB_PK PRIMARY KEY(ClassAID, ClassBID))', S);
+      'CREATE TABLE ClassAClassB (ClassAID INT NOT NULL, ClassBID INT NOT NULL, CONSTRAINT ClassAClassB_PK PRIMARY KEY (ClassAID, ClassBID))', Flat(S));
   finally
     M2MDef.Free;
     Reg.Free;
@@ -910,8 +977,8 @@ begin
     M2MDef.ForeignKeyB:='ClassBID';
     M2MDef.DBCascade:=True;
     S:=Builder.GetCreateJunctionTableSQL(M2MDef, Reg);
-    AssertTrue('Has FK for ClassA', Pos('FOREIGN KEY (ClassAID) REFERENCES JunctionTestClassA(ID) ON DELETE CASCADE', S) > 0);
-    AssertTrue('Has FK for ClassB', Pos('FOREIGN KEY (ClassBID) REFERENCES JunctionTestClassB(ID) ON DELETE CASCADE', S) > 0);
+    AssertTrue('Has FK for ClassA', Pos('CONSTRAINT fk_ClassAClassB_ClassAID FOREIGN KEY (ClassAID) REFERENCES JunctionTestClassA (ID) ON DELETE CASCADE', S) > 0);
+    AssertTrue('Has FK for ClassB', Pos('CONSTRAINT fk_ClassAClassB_ClassBID FOREIGN KEY (ClassBID) REFERENCES JunctionTestClassB (ID) ON DELETE CASCADE', S) > 0);
   finally
     M2MDef.Free;
     Reg.Free;
@@ -1324,7 +1391,7 @@ begin
   F := Add(tkBool, 0, 0);
   F.DefaultValue := True;
   S := Builder.GetPropertyDefSQL('a', F);
-  AssertTrue('Contains DEFAULT 1', Pos('DEFAULT 1', S) > 0);
+  AssertTrue('Contains DEFAULT TRUE', Pos('DEFAULT TRUE', S) > 0);
 end;
 
 procedure TTestDDLBuilder.TestPropertyDefSQLDefaultFloat;
@@ -1359,7 +1426,7 @@ begin
   F.Options := [foRequired];
   S := Builder.GetAddColumnSQL('Person', F);
   AssertEquals('ADD COLUMN SQL',
-    'ALTER TABLE Person ADD COLUMN F1 VARCHAR(100) NOT NULL', S);
+    'ALTER TABLE Person ADD F1 VARCHAR(100) NOT NULL', S);
 end;
 
 procedure TTestDDLBuilder.TestGetDropColumnSQL;
@@ -1368,7 +1435,7 @@ var
 begin
   S := Builder.GetDropColumnSQL('Person', 'OldCol');
   AssertEquals('DROP COLUMN SQL',
-    'ALTER TABLE Person DROP COLUMN OldCol', S);
+    'ALTER TABLE Person DROP OldCol', S);
 end;
 
 procedure TTestDDLBuilder.TestGetAlterColumnTypeSQL;
@@ -1379,7 +1446,7 @@ begin
   F := Add(tkAString, 0, 200);
   S := Builder.GetAlterColumnTypeSQL('Person', 'Name', F);
   AssertEquals('ALTER COLUMN TYPE SQL',
-    'ALTER TABLE Person ALTER COLUMN Name TYPE VARCHAR(200)', S);
+    'ALTER TABLE Person ALTER COLUMN Name SET DATA TYPE VARCHAR(200)', S);
 end;
 
 procedure TTestDDLBuilder.TestGetAlterColumnNullableSetNotNull;

@@ -41,6 +41,7 @@ const
   skipping_run_test = 'Skipping run test ';
   known_problem = ' known problem: ';
   message_missing = 'Missing compiler message: ';
+  message_mismatch = 'Compiler messages do not match the message markers: ';
   line_separation = '>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>';
 
   ResLogfile  : string = 'log';

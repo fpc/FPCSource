@@ -51,12 +51,17 @@ type
     FFileName: string;
     FDocument: TPDFDocument;
     FAutoSave: boolean;
+    FOutlineExpandLevel: Integer;
+    FOutlineItems: array of TPDFOutlineItem;
+    FOutlineLevels: array of Integer;
   protected
+    procedure   AddOutlineEntry(const APageIndex: Integer; const ABand: TFPReportCustomBand); virtual;
     procedure   RenderElement(pg: TPDFPage; ABand: TFPReportCustomBand; el: TFPReportElement); virtual;
     Procedure   RenderImage(aRect : TFPReportRect; var AImage: TFPCustomImage) ; override;
     procedure   DoExecute(const ARTObjects: TFPList); override;
     procedure   SetupPDFDocument; virtual;
     procedure   RenderFrame(const APage: TPDFPage; const ABand: TFPReportCustomBand; const AFrame: TFPReportFrame; const APos: TPDFCoord; const AWidth, AHeight: TFPReportUnits); virtual;
+    procedure   RenderHyperlink(const APage: TPDFPage; const AOffsetX, AOffsetY: TFPReportUnits; const AElement: TFPReportElement); virtual;
     procedure   RenderMemo(const APage: TPDFPage; const ABand: TFPReportCustomBand; const AMemo: TFPReportCustomMemo); virtual;
     procedure   RenderShape(const APage: TPDFPage; const ABand: TFPReportCustomBand; const AShape: TFPReportCustomShape); virtual;
     procedure   RenderImage(const APage: TPDFPage; const ABand: TFPReportCustomBand; const AImage: TFPReportCustomImage); virtual;
@@ -84,6 +89,8 @@ type
     property    FileName: string read FFileName write FFileName;
     Property    Options : TPDFOptions Read FOptions Write FOptions;
     property    PageLayout : TPDFPageLayout read FPageLayout write FPageLayout default lSingle;
+    // Number of outline levels shown expanded when the document opens; -1 expands all levels
+    property    OutlineExpandLevel: Integer read FOutlineExpandLevel write FOutlineExpandLevel default 0;
   end;
 
 implementation
@@ -92,12 +99,14 @@ implementation
 uses
   FpImage.Canvas,
   FpPdf.Ttf,
-  FpPdf.Ttf.Parser;
+  FpPdf.Ttf.Parser,
+  System.Math;
 {$ELSE FPC_DOTTEDUNITS}
 uses
   FPCanvas,
   fpTTF,
-  fpparsettf;
+  fpparsettf,
+  math;
 {$ENDIF FPC_DOTTEDUNITS}
 
 
@@ -191,6 +200,8 @@ procedure TFPReportExportPDF.RenderFrame(const APage: TPDFPage; const ABand: TFP
   const AFrame: TFPReportFrame; const APos: TPDFCoord; const AWidth, AHeight: TFPReportUnits);
 var
   bStroke, bFill: boolean;
+  lBody: TPDFCoord;
+  lBodyWidth, lBodyHeight, lShadow: TFPReportUnits;
 begin
   bStroke := AFrame.Color <> clNone;
   bFill := AFrame.BackgroundColor <> clNone;
@@ -211,11 +222,44 @@ begin
       APage.SetPenStyle(ppsSolid);
   end;
 
-  if (AFrame.Shape = fsRectangle) and (bStroke or bFill) then
+  if (AFrame.Shape = fsShadow) and (bStroke or bFill) then
+  begin
+    lShadow := Min(cFrameShadowWidth, Min(AWidth, AHeight) / 2);
+    if bStroke then
+      APage.SetColor(AFrame.Color, False)
+    else
+      APage.SetColor(cFrameShadowColor, False);
+    APage.DrawRect(APos.X + AWidth - lShadow, APos.Y, lShadow, AHeight - lShadow, 0, True, False);
+    APage.DrawRect(APos.X + lShadow, APos.Y, AWidth - 2 * lShadow, lShadow, 0, True, False);
+    lBody.X := APos.X;
+    lBody.Y := APos.Y - lShadow;
+    lBodyWidth := AWidth - lShadow;
+    lBodyHeight := AHeight - lShadow;
+  end
+  else
+  begin
+    lBody := APos;
+    lBodyWidth := AWidth;
+    lBodyHeight := AHeight;
+  end;
+
+  if (AFrame.Shape in [fsRectangle, fsDoubleRect, fsShadow]) and (bStroke or bFill) then
   begin
     APage.SetColor(AFrame.BackgroundColor, False); // fill color
     APage.SetColor(AFrame.Color, True); // stroke color
-    APage.DrawRect(APos.X, APos.Y, AWidth, AHeight, AFrame.Width, bFill, bStroke);
+    APage.DrawRect(lBody.X, lBody.Y, lBodyWidth, lBodyHeight, AFrame.Width, bFill, bStroke);
+    if (AFrame.Shape = fsDoubleRect) and bStroke
+       and (2 * cFrameDoubleGap < AWidth) and (2 * cFrameDoubleGap < AHeight) then
+      APage.DrawRect(APos.X + cFrameDoubleGap, APos.Y - cFrameDoubleGap,
+        AWidth - 2 * cFrameDoubleGap, AHeight - 2 * cFrameDoubleGap, AFrame.Width, False, True);
+  end;
+
+  if (AFrame.Shape = fsRoundedRect) and (bStroke or bFill) then
+  begin
+    APage.SetColor(AFrame.BackgroundColor, False);
+    APage.SetColor(AFrame.Color, True);
+    APage.DrawRoundedRect(APos.X, APos.Y, AWidth, AHeight,
+      Min(cFrameCornerRadius, Min(AWidth, AHeight) / 2), AFrame.Width, bFill, bStroke);
   end;
 
   if AFrame.Shape = fsNone then
@@ -282,7 +326,8 @@ begin
 
     { Text color is always a fill color, hence the False parameter. }
     APage.SetColor(txtblk.FGColor, false);
-    APage.WriteText(lPt1.X + txtblk.Pos.Left, lYPos, txtblk.Text);
+    APage.WriteText(lPt1.X + txtblk.Pos.Left, lYPos, txtblk.Text, 0.0,
+      feUnderline in lMemo.Font.Effects, feStrikeThrough in lMemo.Font.Effects);
 
     // process hyperlink if available
     if txtblk is TFPHTTPTextBlock then
@@ -728,6 +773,8 @@ var
 
 begin
   SetupPDFDocument;
+  SetLength(FOutlineItems,0);
+  SetLength(FOutlineLevels,0);
 
   for p := 0 to (ARTObjects.Count - 1) do
   begin
@@ -768,6 +815,8 @@ begin
       { PDF origin coordinate is Bottom-Left, and Report Layout is Top-Left }
       lPt1.Y := rband.RTLayout.Top + rband.RTLayout.Height;
       RenderFrame(pg, rband, rband.Frame, lPt1, rband.RTLayout.Width, rband.RTLayout.Height);
+      RenderHyperlink(pg, 0, 0, rband);
+      AddOutlineEntry(FDocument.Pages.Count-1, rband);
       for m := 0 to (rband.ChildCount - 1) do
         RenderElement(pg, rband, rband.Child[m]);
       end;
@@ -784,6 +833,7 @@ Var
   lpt : TPDFCoord;
 
 begin
+  RenderHyperlink(pg, ABand.RTLayout.Left, ABand.RTLayout.Top, el);
   if (el is TFPReportCustomMemo) then
     RenderMemo(pg, aband, TFPReportCustomMemo(el))
   else if (el is TFPReportCustomShape) then
@@ -804,6 +854,55 @@ begin
     RenderUnknownElement(C,El,72);
     end;
 end;
+
+procedure TFPReportExportPDF.RenderHyperlink(const APage: TPDFPage; const AOffsetX, AOffsetY: TFPReportUnits; const AElement: TFPReportElement);
+
+var
+  lLayout: TFPReportLayout;
+
+begin
+  if AElement.Hyperlink='' then
+    exit;
+  lLayout:=AElement.RTLayout;
+  { PDF link rectangles are positioned by their bottom-left corner }
+  APage.AddExternalLink(AOffsetX + lLayout.Left, AOffsetY + lLayout.Top + lLayout.Height,
+    lLayout.Width, lLayout.Height, AElement.Hyperlink);
+end;
+
+
+procedure TFPReportExportPDF.AddOutlineEntry(const APageIndex: Integer; const ABand: TFPReportCustomBand);
+
+var
+  lDepth: Integer;
+  lItems: TPDFOutlineItems;
+  lItem: TPDFOutlineItem;
+
+begin
+  lDepth:=Length(FOutlineLevels);
+  if ABand.OutlineLevel>=0 then
+    begin
+    while (lDepth>0) and (FOutlineLevels[lDepth-1]>=ABand.OutlineLevel) do
+      Dec(lDepth);
+    SetLength(FOutlineLevels,lDepth);
+    SetLength(FOutlineItems,lDepth);
+    end;
+  if ABand.OutlineText='' then
+    exit;
+  if lDepth=0 then
+    lItems:=Document.Outlines
+  else
+    lItems:=FOutlineItems[lDepth-1].Items;
+  lItem:=lItems.AddItem(ABand.OutlineText, APageIndex, ABand.RTLayout.Top);
+  lItem.Expanded:=(OutlineExpandLevel<0) or (lDepth<OutlineExpandLevel);
+  if ABand.OutlineLevel>=0 then
+    begin
+    SetLength(FOutlineLevels,lDepth+1);
+    SetLength(FOutlineItems,lDepth+1);
+    FOutlineLevels[lDepth]:=ABand.OutlineLevel;
+    FOutlineItems[lDepth]:=lItem;
+    end;
+end;
+
 
 initialization
   TFPReportExportPDF.RegisterExporter;

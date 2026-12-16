@@ -2225,8 +2225,12 @@ Var
 {$endif}
         If GetNextRecord then
           begin
+          // A list that is not full grows by the record instead of shifting
+          if FActiveRecord<FRecordCount-1 then
+            Inc(FActiveRecord)
+          else
+            Dec(Result);
           Dec(Distance);
-          Dec(Result);
           Inc(TheResult); //Inc(Result);
           end
         else

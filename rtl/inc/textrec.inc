@@ -58,5 +58,14 @@ type
 {$ifdef FPC_HAS_FEATURE_UNICODESTRINGS}
     FullName  : Pointer;
 {$endif FPC_HAS_FEATURE_UNICODESTRINGS}
+
+    { These pointers are set in SetTextCodePage (which can explicitly enable UTF-16),
+      to avoid linking the functions if the application doesn’t call SetTextCodePage at all. }
+{$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
+    ReadUTF16Buf: procedure(var t: TextRec);
+    WriteUTF16Buf: procedure(var t: TextRec; aFinal: Boolean);
+    { Incomplete UTF-16 character read from a CP_UTF16 or CP_UTF16BE file: byte count in [0], bytes in [1..3] }
+    UTF16Rest : array[0..3] of byte;
+{$endif FPC_HAS_FEATURE_ANSISTRINGS}
   End;
 

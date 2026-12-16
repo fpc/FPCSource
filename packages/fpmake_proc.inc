@@ -82,6 +82,12 @@ begin
 {$include dts/fpmake.pp}
 end;
 
+procedure add_dwarftools(const ADirectory: string);
+begin
+  with Installer do
+{$include dwarftools/fpmake.pp}
+end;
+
 procedure add_fastcgi(const ADirectory: string);
 begin
   with Installer do
@@ -98,6 +104,12 @@ procedure add_fcl_base(const ADirectory: string);
 begin
   with Installer do
 {$include fcl-base/fpmake.pp}
+end;
+
+procedure add_fcl_coverage(const ADirectory: string);
+begin
+  with Installer do
+{$include fcl-coverage/fpmake.pp}
 end;
 
 procedure add_fcl_css(const ADirectory: string);
@@ -132,6 +144,12 @@ procedure add_fcl_hash(const ADirectory: string);
 begin
   with Installer do
 {$include fcl-hash/fpmake.pp}
+end;
+
+procedure add_fcl_http3(const ADirectory: string);
+begin
+  with Installer do
+{$include fcl-http3/fpmake.pp}
 end;
 
 procedure add_fcl_image(const ADirectory: string);
@@ -248,6 +266,12 @@ procedure add_fcl_syntax(const ADirectory: string);
 begin
   with Installer do
 {$include fcl-syntax/fpmake.pp}
+end;
+
+procedure add_fcl_tls(const ADirectory: string);
+begin
+  with Installer do
+{$include fcl-tls/fpmake.pp}
 end;
 
 {$include fcl-web/fpmake.pp}
@@ -612,6 +636,12 @@ procedure add_mad(const ADirectory: string);
 begin
   with Installer do
 {$include mad/fpmake.pp}
+end;
+
+procedure add_mariadb(const ADirectory: string);
+begin
+  with Installer do
+{$include mariadb/fpmake.pp}
 end;
 
 procedure add_modplug(const ADirectory: string);

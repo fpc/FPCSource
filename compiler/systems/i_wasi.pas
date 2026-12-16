@@ -38,7 +38,8 @@ unit i_wasi;
                             tf_files_case_sensitive,tf_no_pic_supported,
                             tf_smartlink_sections,tf_has_winlike_resources,
                             { avoid the creation of threadvar tables }
-                            tf_section_threadvars];
+                            tf_section_threadvars,
+                            tf_supports_cross_endian_internal_linker];
             cpu          : cpu_wasm32;
             unit_env     : 'WASIUNITS';
             extradefines : 'WASI';
@@ -111,7 +112,8 @@ unit i_wasi;
                             tf_smartlink_sections,tf_has_winlike_resources,
                             { avoid the creation of threadvar tables }
                             tf_section_threadvars,
-                            tf_wasm_threads];
+                            tf_wasm_threads,
+                            tf_supports_cross_endian_internal_linker];
             cpu          : cpu_wasm32;
             unit_env     : 'WASIUNITS';
             extradefines : 'WASI;WASIP1';
@@ -183,7 +185,8 @@ unit i_wasi;
                             tf_files_case_sensitive,tf_no_pic_supported,
                             tf_smartlink_sections,tf_has_winlike_resources,
                             { avoid the creation of threadvar tables }
-                            tf_section_threadvars];
+                            tf_section_threadvars,
+                            tf_supports_cross_endian_internal_linker];
             cpu          : cpu_wasm32;
             unit_env     : 'WASIUNITS';
             extradefines : 'WASI';

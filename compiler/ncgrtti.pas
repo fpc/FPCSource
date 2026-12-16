@@ -96,7 +96,7 @@ implementation
     uses
        cutils,
        globals,verbose,systems,
-       node,ncal,ncon,
+       node,ncal,ncon,nld,
        fmodule, procinfo,
        symtable,symutil,
        aasmtai,aasmdata,
@@ -758,7 +758,8 @@ implementation
                  is_normal_fieldvarsym(sym) and
                  (
                   ((rt=fullrtti) and (sym.visibility<>vis_hidden)) or
-                  ((rt=initrtti) and tfieldvarsym(sym).vardef.needs_inittable)
+                  ((rt=initrtti) and tfieldvarsym(sym).vardef.needs_inittable and
+                   not tfieldvarsym(sym).is_unsafe_ref)
                  ) and
                  not is_objc_class_or_protocol(tfieldvarsym(sym).vardef)
                ) or ((rt=fullrtti) and symref_to_field_hidden_path(sym))
@@ -782,7 +783,14 @@ implementation
           begin
             sym:=tsym(fields[i]);
             maybe_add_comment(tcb,'RTTI begin field '+tostr(i)+': '+sym.prettyname);
-            write_rtti_reference(tcb,reftarget(sym).vardef,rt);
+            { a [Weak] reference holds a control block pointer, managed as
+              System.TWeakInterfaceRef }
+            if (rt=initrtti) and
+               (sym.typ=fieldvarsym) and
+               tfieldvarsym(sym).is_weak_ref then
+              write_rtti_reference(tcb,search_system_type('TWEAKINTERFACEREF').typedef,rt)
+            else
+              write_rtti_reference(tcb,reftarget(sym).vardef,rt);
             tcb.emit_ord_const(symoffset(sym),sizeuinttype);
             maybe_add_comment(tcb,'RTTI end field '+tostr(i)+': '+sym.prettyname);
           end;
@@ -802,7 +810,8 @@ implementation
             if is_normal_fieldvarsym(sym) and
                (
                 (rt=fullrtti) or
-                tfieldvarsym(sym).vardef.needs_inittable
+                (tfieldvarsym(sym).vardef.needs_inittable and
+                 not tfieldvarsym(sym).is_unsafe_ref)
                ) then
               write_rtti(tfieldvarsym(sym).vardef,rt)
             else if (rt=fullrtti) and
@@ -1447,13 +1456,23 @@ implementation
           tcb.next_field_name:='typ_union_rec';
           tcb.begin_anonymous_record(internaltypeprefixName[itp_rtti_enum_size_start_rec2]+def.unique_id_str,defaultpacking,reqalign,
             targetinfos[target_info.system]^.alignment.recordalignmin);
+          { a negative value makes the ordinal type signed, as for a subrange }
           case longint(def.size) of
             1 :
-              tcb.emit_ord_const(otUByte,u8inttype);
+              if def.minval<0 then
+                tcb.emit_ord_const(otSByte,u8inttype)
+              else
+                tcb.emit_ord_const(otUByte,u8inttype);
             2 :
-              tcb.emit_ord_const(otUWord,u8inttype);
+              if def.minval<0 then
+                tcb.emit_ord_const(otSWord,u8inttype)
+              else
+                tcb.emit_ord_const(otUWord,u8inttype);
             4 :
-              tcb.emit_ord_const(otULong,u8inttype);
+              if def.minval<0 then
+                tcb.emit_ord_const(otSLong,u8inttype)
+              else
+                tcb.emit_ord_const(otULong,u8inttype);
           end;
           { we need to align by Tconstptruint here to satisfy the alignment
             rules set by records: in the typinfo unit we overlay a TTypeData
@@ -1671,6 +1690,8 @@ implementation
              targetinfos[target_info.system]^.alignment.recordalignmin);
            tcb.emit_ord_const(def.size,sizesinttype);
            write_rtti_reference(tcb,def.elementdef,rt);
+           { element corresponding to bit 0 of the set }
+           tcb.emit_ord_const(def.setbase,sizesinttype);
            tcb.end_anonymous_record;
            tcb.end_anonymous_record;
            tcb.end_anonymous_record;
@@ -2244,7 +2265,10 @@ implementation
            end;
 
            { generate the name }
-           tcb.emit_shortstring_const(def.objrealname^);
+           if def.objecttype=odt_class then
+             tcb.emit_shortstring_const(def.RttiName)
+           else
+             tcb.emit_shortstring_const(def.objrealname^);
 
            tcb.begin_anonymous_record('',defaultpacking,reqalign,
              targetinfos[target_info.system]^.alignment.recordalignmin);
@@ -2357,6 +2381,10 @@ implementation
                     tconstnode(attr.paras[i]).emit_data(argtcb);
                   setconstn:
                     tsetconstnode(attr.paras[i]).emit_data(argtcb);
+                  typen:
+                    { TypeInfo of a type, or a class: a reference to the
+                      type's RTTI, as every type reference here is }
+                    argtcb.emit_tai(Tai_const.Create_sym(get_rtti_label(ttypenode(attr.paras[i]).typedef,fullrtti,true)),voidpointertype);
                   else
                     internalerror(2019070803);
                 end;

@@ -40,7 +40,9 @@ unit optloadmodifystore;
     uses
       node,nld;
 
-    procedure do_optloadmodifystore(var rootnode : tnode);
+    { changed is set to true if the node tree has been changed, else it is left unchanged,
+      so the same variable can be passed to several optimizations }
+    procedure do_optloadmodifystore(var rootnode : tnode;var changed : boolean);
     function try_opt_assignmentnode(assignmentnode : tassignmentnode): tnode;
 
   implementation
@@ -646,15 +648,16 @@ unit optloadmodifystore;
                 n:=hn;
                 typecheckpass(n);
                 do_firstpass(n);
+                pboolean(arg)^:=true;
               end;
           end;
       end;
 
 
-    procedure do_optloadmodifystore(var rootnode : tnode);
+    procedure do_optloadmodifystore(var rootnode : tnode;var changed : boolean);
       begin
 {$ifndef llvm}
-        foreachnodestatic(pm_postprocess,rootnode,@try_opt_node,nil);
+        foreachnodestatic(pm_postprocess,rootnode,@try_opt_node,@changed);
 {$endif llvm}
       end;
 

@@ -375,6 +375,28 @@ begin
 end;
 
 
+function TTestBufferedFileStream_TestSeekAfterOpen: TTestString;
+var
+  lFileName: string;
+  lFile: TFileStream;
+  lStream: TBufferedFileStream;
+begin
+  Result := '';
+  lFileName := ExpandFileName('66E9541B9C0D482BBDB98D911E6E3416.tst');
+  lFile := TFileStream.Create(lFileName, fmCreate);
+  lFile.Free;
+  lStream := nil;
+  try
+    lStream := TBufferedFileStream.Create(lFileName, fmOpenRead);
+    AssertEquals('Position after open', 0, lStream.Position);
+    AssertEquals('Seek to start of an unread file', 0, lStream.Seek(0, soBeginning));
+    AssertEquals('Position after seek', 0, lStream.Position);
+  finally
+    lStream.Free;
+    DeleteFile(lFileName);
+  end;
+end;
+
 procedure RegisterTests;
 begin
   AddSuite('TBufferedFileStreamTests', @Setup, @TearDown);
@@ -384,6 +406,7 @@ begin
   AddTest('TestSetSize', @TTestBufferedFileStream_TestSetSize,'TBufferedFileStreamTests');
   AddTest('TestWriteBeyondEOF', @TTestBufferedFileStream_TestWriteBeyondEOF,'TBufferedFileStreamTests');
   AddTest('TestWriteExtendFile', @TTestBufferedFileStream_TestWriteExtendFile,'TBufferedFileStreamTests');
+  AddTest('TestSeekAfterOpen', @TTestBufferedFileStream_TestSeekAfterOpen,'TBufferedFileStreamTests');
 end;
 
 end.

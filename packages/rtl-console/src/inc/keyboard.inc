@@ -311,6 +311,24 @@ begin
     PollEnhancedKeyEvent:=DefaultPollEnhancedKeyEvent;
 end;
 
+function DefaultKeyPressedEvent : boolean;
+begin
+  if Assigned(CurrentKeyBoardDriver.PollEnhancedKeyEvent) then
+    DefaultKeyPressedEvent:= NilEnhancedKeyEvent<>CurrentKeyBoardDriver.PollEnhancedKeyEvent()
+  else if Assigned(CurrentKeyBoardDriver.PollKeyEvent) then
+    DefaultKeyPressedEvent:= 0<>CurrentKeyBoardDriver.PollKeyEvent()
+  else
+    DefaultKeyPressedEvent:=false;
+end;
+
+function KeyPressed : Boolean;
+begin
+  if Assigned(CurrentKeyBoardDriver.KeyPressed) then
+    KeyPressed:=CurrentKeyBoardDriver.KeyPressed()
+  else
+    KeyPressed:=DefaultKeyPressedEvent;
+end;
+
 operator = (const a, b: TEnhancedKeyEvent) res: Boolean;
 begin
   res:=(a.VirtualKeyCode = b.VirtualKeyCode) and

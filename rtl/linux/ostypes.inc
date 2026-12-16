@@ -36,6 +36,12 @@ CONST
    BITSINWORD      = 8*sizeof(cuLong);
    wordsinsigset   = SIG_MAXSIG DIV BITSINWORD;         // words in sigset_t
    wordsinfdset    = FD_MAXFDSET DIV BITSINWORD;        // words in fdset_t
+   // Size in bytes of the kernel sigset_t, for the sigsetsize argument of the rt_sig* and epoll_pwait syscalls
+   {$ifdef cpumips}
+   KERNEL_SIGSET_SIZE = 16;
+   {$else cpumips}
+   KERNEL_SIGSET_SIZE = 8;
+   {$endif cpumips}
    {$ifdef cpu32}
    ln2bitsinword   = 5;                                 { 32bit : ln(32)/ln(2)=5 }
    {$else cpu32}
@@ -485,11 +491,12 @@ type
   tiovec=iovec;
   piovec=^tiovec;
 
+  { CPU_SETSIZE = 1024 bits = 128 bytes, like in glibc }
   cpu_set_t = record
 {$ifdef CPU64}
     __bits : array[0..15] of culong;
 {$else CPU64}
-    __bits : array[0..0] of culong;
+    __bits : array[0..31] of culong;
 {$endif CPU64}
   end;
 
@@ -546,6 +553,35 @@ const
   tkernel_timespecs = array[0..1] of kernel_timespec;
 
   TTimespecArr = tkernel_timespecs;
+
+  { struct __kernel_itimerspec, used by the timer_*time64 system calls }
+  kernel_itimerspec = record
+    it_interval : kernel_timespec;
+    it_value    : kernel_timespec;
+  end;
+  tkernel_itimerspec = kernel_itimerspec;
+  pkernel_itimerspec = ^kernel_itimerspec;
+
+{$ifndef cpu64}
+  { struct __kernel_old_timeval: there is no time64 version of the system calls
+    using it (setitimer, getitimer, settimeofday, ...), so it stays 32 bit
+    even if time_t is 64 bit }
+  kernel_old_time_t = clong;
+
+  kernel_old_timeval = record
+    tv_sec  : kernel_old_time_t;
+    tv_usec : clong;
+  end;
+  tkernel_old_timeval = kernel_old_timeval;
+  pkernel_old_timeval = ^kernel_old_timeval;
+
+  kernel_old_itimerval = record
+    it_interval : kernel_old_timeval;
+    it_value    : kernel_old_timeval;
+  end;
+  tkernel_old_itimerval = kernel_old_itimerval;
+  pkernel_old_itimerval = ^kernel_old_itimerval;
+{$endif cpu64}
 {$else FPC_USE_LIBC}
   TTimespecArr = array[0..1] of ttimespec;
 {$endif FPC_USE_LIBC}

@@ -15,12 +15,34 @@
  ****************************************************************************
 }
 
+{$i time64.inc}
+
 {*****************************************************************************
                      --- Main:The System Call Self ---
 *****************************************************************************}
 
 function Fptime(tloc:pTime_t): Time_t; [public, alias : 'FPC_SYSC_TIME'];
-{$if defined(generic_linux_syscalls) or defined(FPC_USEGETTIMEOFDAY)}
+{$if defined(FPC_LINUX_SYSCALL_TIME64)}
+var
+  kts : kernel_timespec;
+  t   : time_t;
+begin
+  Fptime:=-1;
+  if do_syscall(syscall_nr_clock_gettime64,time64_clock_realtime,TSysParam(@kts))<0 then
+    exit;
+{$ifndef FPC_TIME_BITS64}
+  if (kts.tv_sec<low(time_t)) or (kts.tv_sec>high(time_t)) then
+    begin
+      time64_seterrno(ESysEOVERFLOW);
+      exit;
+    end;
+{$endif FPC_TIME_BITS64}
+  t:=time_t(kts.tv_sec);
+  if assigned(tloc) then
+    tloc^:=t;
+  Fptime:=t;
+end;
+{$elseif defined(generic_linux_syscalls) or defined(FPC_USEGETTIMEOFDAY)}
 VAR tv     : timeval;
     tz     : timezone;
     retval : longint;
@@ -373,7 +395,7 @@ begin
 {$endif}
   { the -8 stems from the fact that the adress is supposed to be a value from a sub-routine
     call stored into register %i7 to which +8 is added upon return }
-  Fpsigaction:=do_syscall(syscall_nr_rt_sigaction,TSysParam(sig),TSysParam(new_action),TSysParam(old_action),TSysParam(ptruint(@Fprt_sigreturn_stub)-8),TSysParam(8));
+  Fpsigaction:=do_syscall(syscall_nr_rt_sigaction,TSysParam(sig),TSysParam(new_action),TSysParam(old_action),TSysParam(ptruint(@Fprt_sigreturn_stub)-8),TSysParam(KERNEL_SIGSET_SIZE));
 {$else not (defined(cpusparc) or defined(cpusparc64))}
 {$ifdef NEED_USER_TRAMPOLINE}
   if new_action <> nil then
@@ -393,11 +415,7 @@ begin
 {$endif}
   Fpsigaction:=do_syscall(syscall_nr_rt_sigaction,TSysParam(sig),
                           TSysParam(new_action),TSysParam(old_action),
-  {$ifdef cpumips}
-                          TSysParam(16{should be wordsinsigset})
-  {$else not cpumips}
-                          TSysParam(8)
-  {$endif not cpumips}
+                          TSysParam(KERNEL_SIGSET_SIZE)
                           );
 {$endif cpusparc}
 end;
@@ -710,19 +728,40 @@ function FPSigProcMask(how:cint;nset : psigset;oset : psigset):cint; [public, al
 
 begin
   FPsigprocmask:=do_syscall(syscall_nr_rt_sigprocmask,TSysParam(how),
-		                    TSysParam(nset),TSysParam(oset),
-{$ifdef CPUMIPS}
-							TSysParam(16)
-{$else not CPUMIPS}
-							TSysParam(8)
-{$endif not CPUMIPS}
-					);
+		                    TSysParam(nset),TSysParam(oset),TSysParam(KERNEL_SIGSET_SIZE));
 end;
 
 Function FpNanoSleep(req : ptimespec;rem : ptimespec):cint; [public, alias : 'FPC_SYSC_NANOSLEEP'];
+{$if defined(FPC_LINUX_SYSCALL_TIME64)}
+{ there is no nanosleep_time64, glibc uses clock_nanosleep_time64 with CLOCK_REALTIME too }
+{$ifdef FPC_TIME_BITS64}
+begin
+  FpNanoSleep:=Do_SysCall(syscall_nr_clock_nanosleep_time64,time64_clock_realtime,0,TSysParam(req),TSysParam(rem));
+end;
+{$else FPC_TIME_BITS64}
+var
+  kreq, krem : kernel_timespec;
+begin
+  if not assigned(req) then
+    begin
+      time64_seterrno(ESysEFAULT);
+      exit(-1);
+    end;
+  time64_ts_to_kts(req,kreq);
+  krem.tv_sec:=0;
+  krem.tv_nsec:=0;
+  FpNanoSleep:=Do_SysCall(syscall_nr_clock_nanosleep_time64,time64_clock_realtime,0,TSysParam(@kreq),TSysParam(@krem));
+  { the remaining time is only set if the sleep was interrupted, and it is
+    never larger than the requested time, so it always fits }
+  if (FpNanoSleep<>0) and assigned(rem) then
+    time64_kts_to_ts(krem,rem);
+end;
+{$endif FPC_TIME_BITS64}
+{$else}
 begin
   FpNanoSleep:=Do_SysCall(syscall_nr_nanosleep,TSysParam(req),TSysParam(rem));
 end;
+{$endif}
 
 function fpgetcwd(path : PAnsiChar; siz:tsize):PAnsiChar;  [public, alias : 'FPC_SYSC_GETCWD'];
 
@@ -731,10 +770,29 @@ begin
 end;
 
 function fpgettimeofday(tp: ptimeval;tzp:ptimezone):cint; [public, alias: 'FPC_SYSC_GETTIMEOFDAY'];
-
+{$if defined(FPC_LINUX_SYSCALL_TIME64)}
+{ there is no gettimeofday_time64, so use clock_gettime64 like glibc does }
+var
+  kts : kernel_timespec;
+begin
+  fpgettimeofday:=0;
+  if assigned(tp) then
+    begin
+      fpgettimeofday:=do_syscall(syscall_nr_clock_gettime64,time64_clock_realtime,TSysParam(@kts));
+      if fpgettimeofday<>0 then
+        exit;
+      if not time64_kts_to_timeval(kts,tp) then
+        exit(-1);
+    end;
+  { the time zone does not depend on the size of time_t }
+  if assigned(tzp) then
+    fpgettimeofday:=do_syscall(syscall_nr_gettimeofday,TSysParam(nil),TSysParam(tzp));
+end;
+{$else}
 begin
  fpgettimeofday:=do_syscall(syscall_nr_gettimeofday,TSysParam(tp),TSysParam(tzp));
 end;
+{$endif}
 
 
 {$ifdef USE_PRLIMIT64}

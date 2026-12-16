@@ -1,4 +1,4 @@
-{ Tests of TSimpleIPCServer message dispatching and queue limits }
+{ Tests of TSimpleIPCServer message dispatching, queue limits and server ID validation }
 unit utcsimpleipc;
 
 {$mode objfpc}{$H+}
@@ -63,6 +63,36 @@ type
     procedure TestOnMessageFromOtherThread;
     procedure TestPollingWithoutOnMessage;
     procedure TestNestedMessageLoop;
+{$ENDIF}
+  end;
+
+  { TTestSimpleIPCServerID }
+
+  TTestSimpleIPCServerID = class(TTestCase)
+  private
+    FSubDir: String;
+    procedure AssertAccepted(const aServerID: String);
+    procedure AssertRejected(const aMsg, aServerID: String);
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TestPlainID;
+{$IFDEF UNIX}
+    procedure TestRelativeSubDir;
+    procedure TestAbsoluteInTempDir;
+    procedure TestAbsoluteDotDotInsideTempDir;
+    procedure TestRelativeParent;
+    procedure TestRelativeNestedParent;
+    procedure TestAbsoluteOutsideTempDir;
+    procedure TestAbsoluteParentOfTempDir;
+    procedure TestTempDirItself;
+    procedure TestTempDirNamePrefix;
+    procedure TestClientInstanceParent;
+    procedure TestServerOutsideTempDir;
+{$ENDIF}
+{$IFDEF WINDOWS}
+    procedure TestSeparatorsAllowed;
 {$ENDIF}
   end;
 
@@ -514,6 +544,215 @@ end;
 {$ENDIF}
 
 
+{ TTestSimpleIPCServerID }
+
+procedure TTestSimpleIPCServerID.SetUp;
+
+begin
+  FSubDir:='fpctestipcdir'+IntToStr(GetProcessID);
+{$IFDEF UNIX}
+  ForceDirectories(GetTempDir(False)+FSubDir);
+{$ENDIF}
+end;
+
+
+procedure TTestSimpleIPCServerID.TearDown;
+
+begin
+{$IFDEF UNIX}
+  RemoveDir(GetTempDir(False)+FSubDir);
+{$ENDIF}
+end;
+
+
+procedure TTestSimpleIPCServerID.AssertAccepted(const aServerID: String);
+
+var
+  lServer: TSimpleIPCServer;
+  lClient: TSimpleIPCClient;
+
+begin
+  lClient:=nil;
+  lServer:=TSimpleIPCServer.Create(nil);
+  try
+    lServer.ServerID:=aServerID;
+    lServer.Global:=True;
+    lServer.StartServer(False);
+    lClient:=TSimpleIPCClient.Create(nil);
+    lClient.ServerID:=aServerID;
+    lClient.Connect;
+    lClient.SendStringMessage('hello');
+    AssertTrue('Server with ID '+aServerID+' receives a message',lServer.PeekMessage(1000,False));
+    lServer.ReadMessage;
+    AssertEquals('Message sent to server with ID '+aServerID,'hello',lServer.StringMessage);
+  finally
+    lClient.Free;
+    lServer.Free;
+  end;
+end;
+
+
+procedure TTestSimpleIPCServerID.AssertRejected(const aMsg, aServerID: String);
+
+var
+  lClient: TSimpleIPCClient;
+  lRaised: Boolean;
+
+begin
+  lRaised:=False;
+  lClient:=TSimpleIPCClient.Create(nil);
+  try
+    try
+      lClient.ServerID:=aServerID;
+      lClient.ServerRunning;
+    except
+      on EIPCError do
+        lRaised:=True;
+    end;
+  finally
+    lClient.Free;
+  end;
+  AssertTrue(aMsg+': server ID '+aServerID+' raises EIPCError',lRaised);
+end;
+
+
+procedure TTestSimpleIPCServerID.TestPlainID;
+
+begin
+  AssertAccepted(NewServerID);
+end;
+
+
+{$IFDEF UNIX}
+procedure TTestSimpleIPCServerID.TestRelativeSubDir;
+
+begin
+  AssertAccepted(FSubDir+'/'+NewServerID);
+end;
+
+
+procedure TTestSimpleIPCServerID.TestAbsoluteInTempDir;
+
+begin
+  AssertAccepted(GetTempDir(False)+NewServerID);
+end;
+
+
+procedure TTestSimpleIPCServerID.TestAbsoluteDotDotInsideTempDir;
+
+begin
+  AssertAccepted(GetTempDir(False)+FSubDir+'/../'+NewServerID);
+end;
+
+
+procedure TTestSimpleIPCServerID.TestRelativeParent;
+
+begin
+  AssertRejected('Relative path to the parent of the temp directory','../'+NewServerID);
+end;
+
+
+procedure TTestSimpleIPCServerID.TestRelativeNestedParent;
+
+begin
+  AssertRejected('Relative path leaving the temp directory through a subdirectory',FSubDir+'/../../'+NewServerID);
+end;
+
+
+procedure TTestSimpleIPCServerID.TestAbsoluteOutsideTempDir;
+
+begin
+  AssertRejected('Absolute path outside the temp directory','/etc/'+NewServerID);
+end;
+
+
+procedure TTestSimpleIPCServerID.TestAbsoluteParentOfTempDir;
+
+begin
+  AssertRejected('Absolute path leaving the temp directory',GetTempDir(False)+'../'+NewServerID);
+end;
+
+
+procedure TTestSimpleIPCServerID.TestTempDirItself;
+
+begin
+  AssertRejected('The temp directory itself',GetTempDir(False));
+end;
+
+
+procedure TTestSimpleIPCServerID.TestTempDirNamePrefix;
+
+begin
+  AssertRejected('Sibling directory whose name starts with the temp directory name',
+    ExcludeTrailingPathDelimiter(GetTempDir(False))+'x/'+NewServerID);
+end;
+
+
+procedure TTestSimpleIPCServerID.TestClientInstanceParent;
+
+var
+  lClient: TSimpleIPCClient;
+  lRaised: Boolean;
+
+begin
+  lRaised:=False;
+  lClient:=TSimpleIPCClient.Create(nil);
+  try
+    lClient.ServerID:=NewServerID;
+    lClient.ServerInstance:='/../../'+NewServerID;
+    try
+      lClient.ServerRunning;
+    except
+      on EIPCError do
+        lRaised:=True;
+    end;
+  finally
+    lClient.Free;
+  end;
+  AssertTrue('Client ServerInstance leaving the temp directory raises EIPCError',lRaised);
+end;
+
+
+procedure TTestSimpleIPCServerID.TestServerOutsideTempDir;
+
+var
+  lServer: TSimpleIPCServer;
+  lName: String;
+  lRaised: Boolean;
+
+begin
+  lName:=IncludeTrailingPathDelimiter(GetUserDir)+NewServerID;
+  lRaised:=False;
+  lServer:=TSimpleIPCServer.Create(nil);
+  try
+    lServer.ServerID:=lName;
+    lServer.Global:=True;
+    try
+      lServer.StartServer(False);
+    except
+      on EIPCError do
+        lRaised:=True;
+    end;
+  finally
+    lServer.Free;
+  end;
+  AssertFalse('Server does not create a pipe outside the temp directory: '+lName,FileExists(lName));
+  if FileExists(lName) then
+    DeleteFile(lName);
+  AssertTrue('Server ID in the home directory raises EIPCError',lRaised);
+end;
+{$ENDIF}
+
+
+{$IFDEF WINDOWS}
+procedure TTestSimpleIPCServerID.TestSeparatorsAllowed;
+
+begin
+  AssertAccepted('C:\dir/'+NewServerID);
+end;
+{$ENDIF}
+
+
 initialization
-  RegisterTests([TTestIPCMsgQueue,TTestSimpleIPC]);
+  RegisterTests([TTestIPCMsgQueue,TTestSimpleIPC,TTestSimpleIPCServerID]);
 end.

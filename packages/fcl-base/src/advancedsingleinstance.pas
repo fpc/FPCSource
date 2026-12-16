@@ -206,9 +206,7 @@ begin
   if not Assigned(FServer) then
     raise ESingleInstance.Create(SErrSingleInstanceNotServer);
 
-  if not FServer.PeekRequest(xMsgID, xMsgType) then
-    Exit;
-
+  while FServer.PeekRequest(xMsgID, xMsgType) do
   case xMsgType of
     MSGTYPE_CHECK:
     begin

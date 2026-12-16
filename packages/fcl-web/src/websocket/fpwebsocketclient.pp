@@ -33,6 +33,13 @@ Type
 
   TWSClientHandShakeEvent = Procedure(Sender : TObject; aHeaders : TStrings) of Object;
   TWSClientHandShakeResponseEvent = Procedure(Sender : TObject; aResponse : TWSHandShakeResponse; Var aAllow : Boolean) of Object;
+  // Reports a received handshake response, accepted or rejected.
+  // aHeaders: copy of all received lines, starting with the status line.
+  // aValidUpgrade: result of the upgrade validation, before OnHandshakeResponse.
+  TWSClientHandshakeResponseHeadersEvent = Procedure(Sender : TObject;
+    const aHTTPVersion : String; aStatusCode : Integer;
+    const aStatusText : String; const aHeaders : array of String;
+    aValidUpgrade : Boolean) of Object;
   TWSErrorEvent = Procedure (Sender : TObject; E : Exception) of object;
 
   { TWSMessagePump }
@@ -142,6 +149,7 @@ Type
     FHandshakeResponse: TWSHandShakeResponse;
     FOnSendHandShake: TWSClientHandshakeEvent;
     FOnHandshakeResponse: TWSClientHandshakeResponseEvent;
+    FOnHandshakeResponseHeaders: TWSClientHandshakeResponseHeadersEvent;
     FConnection: TWebSocketClientConnection;
     FOnMessageReceived: TWSMessageEvent;
     FOnControl: TWSControlEvent;
@@ -183,6 +191,9 @@ Type
     procedure SetMaxMessagePayloadSize(const Value: QWord);
     procedure SetAutoCheckMessages(const Value: Boolean);
     procedure SendHeaders(aHeaders: TStrings);
+    procedure NotifyHandshakeResponseHeaders(const aHTTPVersion: String;
+      aStatusCode: Integer; const aStatusText: String; aHeaders: TStrings;
+      aValidUpgrade: Boolean);
     procedure ConnectionDisconnected(Sender: TObject);
   Protected
     Procedure CheckInactive;
@@ -254,7 +265,10 @@ Type
     // Events
     // Called when handshake is about to be sent
     Property OnSendHandShake : TWSClientHandshakeEvent Read FOnSendHandShake Write FOnSendHandshake;
-    // Called when handshake response is received
+    // Called with the handshake response headers for any HTTP status; exceptions are reported to the message pump.
+    Property OnHandshakeResponseHeaders : TWSClientHandshakeResponseHeadersEvent
+      Read FOnHandshakeResponseHeaders Write FOnHandshakeResponseHeaders;
+    // Called after protocol validation succeeds; may veto acceptance.
     Property OnHandshakeResponse : TWSClientHandshakeResponseEvent Read FOnHandshakeResponse Write FOnHandshakeResponse;
     // Called when a text message is received.
     property OnMessageReceived: TWSMessageEvent read FOnMessageReceived write FOnMessageReceived;
@@ -283,6 +297,7 @@ Type
     Property TrustedCertsDir;
     Property OnSendHandShake;
     Property OnHandshakeResponse;
+    Property OnHandshakeResponseHeaders;
     property OnMessageReceived;
     property OnDisconnect;
     property OnConnect;
@@ -2092,6 +2107,33 @@ begin
   end;
 end;
 
+procedure TCustomWebsocketClient.NotifyHandshakeResponseHeaders(
+  const aHTTPVersion: String; aStatusCode: Integer; const aStatusText: String;
+  aHeaders: TStrings; aValidUpgrade: Boolean);
+var
+  lHandler: TWSClientHandshakeResponseHeadersEvent;
+  lHeaders: array of String;
+  lIdx: Integer;
+
+begin
+  lHandler:=FOnHandshakeResponseHeaders;
+  if not Assigned(lHandler) then
+    Exit;
+  try
+    lHeaders:=[];
+    SetLength(lHeaders,aHeaders.Count);
+    for lIdx:=0 to aHeaders.Count-1 do
+      lHeaders[lIdx]:=aHeaders[lIdx];
+    lHandler(Self,aHTTPVersion,aStatusCode,aStatusText,lHeaders,aValidUpgrade);
+  except
+    on E: Exception do
+      ReportCallbackError(FMessagePump,E);
+    else
+      ;
+  end;
+end;
+
+
 Function TCustomWebsocketClient.ReadHandShakeResponse : Boolean;
 
   Function ParseResponseStatus(const aLine : String;
@@ -2182,7 +2224,13 @@ begin
     ValidStatus:=(aHeaders.Count>0) and
       ParseResponseStatus(aHeaders[0],HTTPVersion,StatusCode,StatusText) and
       (StatusCode=101);
-    Result:=ValidStatus and CallbackClient.CheckHandShakeResponse(aHeaders);
+    try
+      Result:=ValidStatus and CallbackClient.CheckHandShakeResponse(aHeaders);
+    finally
+      if Session.IsOpen and CallbackClient.IsCurrentSession(Session) then
+        CallbackClient.NotifyHandshakeResponseHeaders(HTTPVersion,StatusCode,
+          StatusText,aHeaders,Result);
+    end;
     if (not Session.IsOpen) or
        (not CallbackClient.IsCurrentSession(Session)) then
       begin

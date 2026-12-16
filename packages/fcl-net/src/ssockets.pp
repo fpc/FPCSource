@@ -42,7 +42,16 @@ uses
   SysUtils, Classes, ctypes, sockets, fpsockets, tuples;
 {$ENDIF FPC_DOTTEDUNITS}
 
+Const
+  // Default TInetServer.HandshakeTimeout in milliseconds
+  DefaultHandshakeTimeout = 10000;
+
 type
+  // How a write to a connection closed by the peer avoids SIGPIPE on Unix:
+  // hspNone: not at all (the default action ends the process),
+  // hspLocal: per socket or per call, without changing the process signal disposition,
+  // hspGlobal: SIGPIPE is ignored for the whole process.
+  THandleSigPipe = (hspNone, hspLocal, hspGlobal);
 
   TSocketErrorType = (
     seHostNotFound,
@@ -88,10 +97,15 @@ type
   TSocketHandler = Class(TObject)
   Private
     FSocket: TSocketStream;
+    class var FHandleSigPipe: THandleSigPipe;
+    class var FSigPipeIgnored: Boolean;
+    class procedure SetHandleSigPipe(aValue: THandleSigPipe); static;
   Protected
     FLastError : integer;
     Procedure SetSocket(const AStream: TSocketStream); virtual;
     Procedure CheckSocket;
+    // Flags for send(): Socket.WriteFlags, with MSG_NOSIGNAL added when HandleSigPipe is hspLocal
+    function SendFlags: Integer;
   Public
     constructor Create; virtual;
     // Called after the connect call succeeded. Returns True to continue, false to close connection.
@@ -113,6 +127,8 @@ type
     Function GetLastErrorDescription : String; virtual;
     Property Socket : TSocketStream Read FSocket;
     Property LastError : Integer Read FLastError;
+    // SIGPIPE handling for all socket handlers; default hspLocal. Set it before creating connections.
+    class property HandleSigPipe : THandleSigPipe Read FHandleSigPipe Write SetHandleSigPipe;
   end;
   TSocketHandlerClass = Class of TSocketHandler;
 
@@ -292,6 +308,7 @@ type
   TInetServer = Class(TSocketServer)
   private
     FEndPoint: TEndPoint;
+    FHandshakeTimeout: Integer;
     function GetAddr:TAddressUnion;inline;
     function GetHost: string;
   Protected
@@ -309,6 +326,8 @@ type
     Property Port : Word Read FEndPoint.Second;
     Property NetworkAddress : TNetworkAddress Read FEndPoint.First;
     Property Host : string Read GetHost;
+    // Read/write timeout in milliseconds for the handler's Accept (the TLS handshake) of a new connection; 0 for none
+    Property HandshakeTimeout : Integer Read FHandshakeTimeout Write FHandshakeTimeout;
   end;
 
 {$ifdef Unix}
@@ -414,6 +433,63 @@ Const
   SocketBlockingMode = 0;
   SocketNonBlockingMode = 1;
 
+{$ifdef unix}
+{ Poll events for the states in aCheck }
+function SocketStatesToPollEvents(aCheck: TSocketStates): cshort;
+
+begin
+  Result:=0;
+  if sosCanRead in aCheck then
+    Result:=Result or POLLIN;
+  if sosCanWrite in aCheck then
+    Result:=Result or POLLOUT;
+  if sosException in aCheck then
+    Result:=Result or POLLPRI;
+end;
+
+
+{ States of aCheck reported by poll result aEvents; hang-up and error count as readable and writable, as with select }
+function PollEventsToSocketStates(aEvents: cshort; aCheck: TSocketStates): TSocketStates;
+
+begin
+  Result:=[];
+  if (sosCanRead in aCheck) and ((aEvents and (POLLIN or POLLHUP or POLLERR))<>0) then
+    Include(Result,sosCanRead);
+  if (sosCanWrite in aCheck) and ((aEvents and (POLLOUT or POLLHUP or POLLERR))<>0) then
+    Include(Result,sosCanWrite);
+  if (sosException in aCheck) and ((aEvents and POLLPRI)<>0) then
+    Include(Result,sosException);
+end;
+
+
+{ Waits up to aTimeOut milliseconds (negative: no limit) until aHandle reaches one of the states in aCheck.
+  Returns the states reached, [] on timeout or error. aError is 0, the error of poll, or ESysEBADF for an invalid handle. }
+function PollSocket(aHandle: cint; aCheck: TSocketStates; aTimeOut: Integer; out aError: Integer): TSocketStates;
+
+var
+  lPoll: TPollFd;
+  lRes: cint;
+begin
+  Result:=[];
+  aError:=0;
+  if aTimeOut<0 then
+    aTimeOut:=-1;
+  lPoll.fd:=aHandle;
+  lPoll.events:=SocketStatesToPollEvents(aCheck);
+  lPoll.revents:=0;
+  lRes:=fpPoll(@lPoll,1,aTimeOut);
+  if lRes<0 then
+    aError:=SocketError
+  else if lRes>0 then
+    begin
+    if (lPoll.revents and POLLNVAL)<>0 then
+      aError:=ESysEBADF
+    else
+      Result:=PollEventsToSocketStates(lPoll.revents,aCheck);
+    end;
+end;
+{$endif unix}
+
 
 { ---------------------------------------------------------------------
   ESocketError
@@ -469,8 +545,58 @@ end;
 { TSocketHandler }
 
 Procedure TSocketHandler.SetSocket(const AStream: TSocketStream);
+{$if declared(SO_NOSIGPIPE)}
+var
+  lOn: cint;
+{$endif}
 begin
   FSocket:=AStream;
+{$if declared(SO_NOSIGPIPE)}
+  if (FHandleSigPipe=hspLocal) and Assigned(AStream) and (AStream.Handle>=0) then
+    begin
+    lOn:=1;
+    fpsetsockopt(AStream.Handle,SOL_SOCKET,SO_NOSIGPIPE,@lOn,SizeOf(lOn));
+    end;
+{$endif}
+end;
+
+
+function TSocketHandler.SendFlags: Integer;
+
+begin
+  Result:=FSocket.FWriteFlags;
+{$if declared(MSG_NOSIGNAL)}
+  if FHandleSigPipe=hspLocal then
+    Result:=Result or MSG_NOSIGNAL;
+{$endif}
+end;
+
+
+class procedure TSocketHandler.SetHandleSigPipe(aValue: THandleSigPipe);
+{$ifdef unix}
+var
+  lOld: SignalHandler;
+{$endif}
+begin
+  if aValue=FHandleSigPipe then
+    Exit;
+{$ifdef unix}
+  if aValue=hspGlobal then
+    begin
+    // Only replace the default action, not a handler installed by the application
+    lOld:=fpSignal(SIGPIPE,SignalHandler(SIG_IGN));
+    if lOld=SignalHandler(SIG_DFL) then
+      FSigPipeIgnored:=True
+    else
+      fpSignal(SIGPIPE,lOld);
+    end
+  else if FSigPipeIgnored then
+    begin
+    fpSignal(SIGPIPE,SignalHandler(SIG_DFL));
+    FSigPipeIgnored:=False;
+    end;
+{$endif}
+  FHandleSigPipe:=aValue;
 end;
 
 Procedure TSocketHandler.CheckSocket;
@@ -511,7 +637,7 @@ begin
 end;
 
 function TSocketHandler.Select(aCheck: TSocketStates; TimeOut: Integer): TSocketStates;
-{$if defined(unix) or defined(windows) or defined(HASAMIGA)}
+{$if defined(windows) or defined(HASAMIGA)}
 var
   FDSR,FDSW,FDSE : TFDSet;
   PFDSR,PFDSW,PFDSE : PFDSet;
@@ -527,12 +653,7 @@ var
     else
       begin
       FDS := Default(TFDSet);
-      {$ifdef unix}
-      fpFD_Zero(FDS);
-      fpFD_Set(FSocket.Handle, FDS);
-      {$endif}
       {$ifdef windows}
-      FDS := Default(TFDSet);
       FD_Zero(FDS);
       FD_Set(FSocket.Handle, FDS);
       {$ENDIF}
@@ -549,10 +670,6 @@ var
   begin
     if aState in aCheck then
       begin
-      {$ifdef unix}
-      if fpFD_IsSet(FSocket.Handle, FDS)>0 then
-        Include(Result,aState);
-      {$endif}
       {$ifdef windows}
       if FD_IsSet(FSocket.Handle, FDS) then
         Include(Result,aState);
@@ -567,8 +684,10 @@ var
 {$endif}
 begin
   Result:=[];
-{$if defined(unix) or defined(windows) or defined(HASAMIGA)}
-  Res:=-1;
+{$ifdef unix}
+  Result:=PollSocket(Socket.Handle,aCheck,TimeOut,FLastError);
+{$endif}
+{$if defined(windows) or defined(HASAMIGA)}
   if Timeout<0 then
     PTV:=Nil
   else
@@ -580,18 +699,12 @@ begin
   DoSet(FDSR,PFDSR,sosCanRead);
   DoSet(FDSW,PFDSW,sosCanWrite);
   DoSet(FDSE,PFDSE,sosException);
-{$endif}
-{$ifdef unix}
-  Res:=fpSelect(Socket.Handle + 1, PFDSR, PFDSW, PFDSE, PTV);
-{$endif}
 {$ifdef windows}
-  Res:={$IFDEF FPC_DOTTEDUNITS}WinApi.{$ENDIF}Winsock2.Select(Socket.Handle + 1, PFDSR, PFDSW, PFDSE, @TimeV);
+  Res:={$IFDEF FPC_DOTTEDUNITS}WinApi.{$ENDIF}Winsock2.Select(Socket.Handle + 1, PFDSR, PFDSW, PFDSE, PTV);
 {$endif}
 {$ifdef HASAMIGA}
   Res:=fpSelect(Socket.Handle + 1, PFDSR, PFDSW, PFDSE, PTV);
 {$endif}
-
-{$if defined(unix) or defined(windows) or defined(HASAMIGA)}
   if Res>0 then
     begin
     CheckSet(FDSR,sosCanRead);
@@ -602,7 +715,8 @@ begin
     FLastError:=SocketError
   else
     FLastError:=0;
-{$else}
+{$endif}
+{$if not defined(unix) and not defined(windows) and not defined(HASAMIGA)}
   FLastError:=0;
 {$endif}
 end;
@@ -637,7 +751,7 @@ Var
   Flags : longint;
 
 begin
-  Flags:=FSocket.FWriteFlags;
+  Flags:=SendFlags;
 {$ifdef unix}
   FLastError:=ESysEINTR;
   While (FlastError=ESysEINTR) do
@@ -720,7 +834,86 @@ end;
 class function TSocketStream.Select(var aRead, aWrite,
   aExceptions: TSocketStreamArray; aTimeOut: Integer): Boolean;
 
-{$if defined(unix) or defined(windows) or defined(HASAMIGA)}
+{$ifdef unix}
+var
+  lPolls: array of TPollFd;
+  lCount: Integer;
+
+  // Adds the events for aState of the streams in aStreams to lPolls, one entry per handle
+  procedure AddPolls(const aStreams: TSocketStreamArray; aState: TSocketState);
+
+  var
+    lStream: TSocketStream;
+    lIndex: Integer;
+  begin
+    for lStream in aStreams do
+      begin
+      lIndex:=0;
+      while (lIndex<lCount) and (lPolls[lIndex].fd<>lStream.Handle) do
+        Inc(lIndex);
+      if lIndex=lCount then
+        begin
+        if lCount=Length(lPolls) then
+          SetLength(lPolls,lCount*2+4);
+        lPolls[lCount].fd:=lStream.Handle;
+        lPolls[lCount].events:=0;
+        lPolls[lCount].revents:=0;
+        Inc(lCount);
+        end;
+      lPolls[lIndex].events:=lPolls[lIndex].events or SocketStatesToPollEvents([aState]);
+      end;
+  end;
+
+  // The streams of aStreams whose handle reached aState
+  function ReadyStreams(const aStreams: TSocketStreamArray; aState: TSocketState): TSocketStreamArray;
+
+  var
+    lStream: TSocketStream;
+    lIndex, lLen: Integer;
+  begin
+    Result:=nil;
+    SetLength(Result,Length(aStreams));
+    lLen:=0;
+    for lStream in aStreams do
+      begin
+      lIndex:=0;
+      while (lIndex<lCount) and (lPolls[lIndex].fd<>lStream.Handle) do
+        Inc(lIndex);
+      if (lIndex<lCount) and ((lPolls[lIndex].revents and POLLNVAL)=0)
+         and (PollEventsToSocketStates(lPolls[lIndex].revents,[aState])<>[]) then
+        begin
+        Result[lLen]:=lStream;
+        Inc(lLen);
+        end;
+      end;
+    SetLength(Result,lLen);
+  end;
+
+begin
+  Result:=False;
+  lPolls:=nil;
+  lCount:=0;
+  AddPolls(aRead,sosCanRead);
+  AddPolls(aWrite,sosCanWrite);
+  AddPolls(aExceptions,sosException);
+  if lCount=0 then
+    exit;
+  if aTimeOut<0 then
+    aTimeOut:=-1;
+  if fpPoll(@lPolls[0],lCount,aTimeOut)<=0 then
+    begin
+    aRead:=nil;
+    aWrite:=nil;
+    aExceptions:=nil;
+    exit;
+    end;
+  aRead:=ReadyStreams(aRead,sosCanRead);
+  aWrite:=ReadyStreams(aWrite,sosCanWrite);
+  aExceptions:=ReadyStreams(aExceptions,sosException);
+  Result:=(Length(aRead)>0) or (Length(aWrite)>0) or (Length(aExceptions)>0);
+end;
+{$else unix}
+{$if defined(windows) or defined(HASAMIGA)}
 var
   FDR,FDW,FDE: TFDSet;
   TimeV: TTimeVal;
@@ -733,15 +926,6 @@ var
 
   begin
     FD := Default(TFDSet);
-    {$ifdef unix}
-    fpFD_Zero(FD);
-    For S in AnArray do
-      begin
-      fpFD_Set(S.Handle, FD);
-      if S.Handle>MaxHandle then
-        MaxHandle:=S.Handle;
-      end;
-    {$ENDIF}
     {$ifdef windows}
     FD_Zero(FD);
     For S in AnArray do
@@ -774,9 +958,6 @@ var
     aLen:=0;
     For S in Src do
       begin
-{$IFDEF UNIX}
-      if fpFD_IsSet(S.Handle, FD)>0 then
-{$ENDIF}
 {$IFDEF Windows}
       if FD_isSet(S.Handle, FD) then
 {$ENDIF}
@@ -792,11 +973,11 @@ var
     SetLength(Result,aLen);
   end;
 
-{$ENDIF} // Unix or windows
+{$ENDIF} // windows or amiga
 
 begin
   Result:=False;
-{$if defined(unix) or defined(windows) or defined(HASAMIGA)}
+{$if defined(windows) or defined(HASAMIGA)}
   MaxHandle:=0;
   TimeV.tv_usec := (aTimeOut mod 1000) * 1000;
   TimeV.tv_sec := aTimeOut div 1000;
@@ -805,9 +986,6 @@ begin
   FillFD(FDE,aExceptions);
   if MaxHandle=0 then
     exit;
-{$ifdef unix}
-  Result := fpSelect(MaxHandle+1, @FDR, @FDW, @FDE, @TimeV) > 0;
-{$endif}
 {$ifdef windows}
   Result := {$IFDEF FPC_DOTTEDUNITS}WinApi.{$ENDIF}Winsock2.Select(MaxHandle+1, @FDR, @FDW, @FDE, @TimeV) > 0;
 {$endif}
@@ -815,14 +993,15 @@ begin
   Result := fpSelect(MaxHandle+1, @FDR, @FDW, @FDE, @TimeV) > 0;
 {$endif}
   aRead:=FillArr(FDR,aRead);
-  aWrite:=FillArr(FDR,aRead);
-  aExceptions:=FillArr(FDR,aRead);
-{$ELSE}  // Unix or windows
+  aWrite:=FillArr(FDW,aWrite);
+  aExceptions:=FillArr(FDE,aExceptions);
+{$ELSE}  // windows or amiga
   aRead:=[];
   aWrite:=[];
   aExceptions:=[];
 {$ENDIF}
 end;
+{$endif unix}
 
 procedure TSocketStream.Close;
 begin
@@ -1106,23 +1285,24 @@ end;
 function TSocketServer.RunIdleLoop: Boolean;
 
 // Run Accept idle loop. Return True if there is a new connection waiting
-{$if defined(unix) or defined(windows) or defined(HASAMIGA)}
+{$if defined(windows) or defined(HASAMIGA)}
 var
   FDS: TFDSet;
   TimeV: TTimeVal;
 {$endif}
+{$ifdef unix}
+var
+  lError: Integer;
+{$endif}
 begin
   Repeat
     Result:=False;
-{$if defined(unix) or defined(windows) or defined(HASAMIGA)}
+{$if defined(windows) or defined(HASAMIGA)}
     TimeV.tv_usec := (AcceptIdleTimeout mod 1000) * 1000;
     TimeV.tv_sec := AcceptIdleTimeout div 1000;
 {$endif}
 {$ifdef unix}
-    FDS := Default(TFDSet);
-    fpFD_Zero(FDS);
-    fpFD_Set(FSocket.FD, FDS);
-    Result := fpSelect(FSocket.FD + 1, @FDS, @FDS, @FDS, @TimeV) > 0;
+    Result := PollSocket(FSocket.FD,[sosCanRead],AcceptIdleTimeout,lError)<>[];
 {$else}
 {$ifdef windows}
     FDS := Default(TFDSet);
@@ -1522,6 +1702,7 @@ Var S : TFPSocket;
 
 begin
   FSocket.FD:=-1;
+  FHandshakeTimeout:=DefaultHandshakeTimeout;
   { The destructor frees the handler when the constructor raises. }
   FHandler:=AHandler;
   case aHost.AddressType of
@@ -1561,6 +1742,7 @@ function TInetServer.SocketToStream(const ASocket: TFPSocket): TSocketStream;
 Var
   H : TSocketHandler;
   ok : Boolean;
+  lTimeout : Integer;
   aClass : TServerSocketStreamClass;
 
   procedure ShutDownH;
@@ -1584,7 +1766,12 @@ begin
 
   ok:=false;
   try
+    lTimeout:=Result.IOTimeout;
+    if FHandshakeTimeout>0 then
+      Result.IOTimeout:=FHandshakeTimeout;
     ok:=H.Accept;
+    if ok and (FHandshakeTimeout>0) then
+      Result.IOTimeout:=lTimeout;
   finally
     if not ok then
       ShutDownH;
@@ -1763,27 +1950,24 @@ Const
                   (SocketBlockingMode, SocketNonBlockingMode);
 
 
+{$ifdef windows}
 var
   locFDS: PFDSet;
+{$endif}
 {$ifdef unix}
+var
   flags: Integer;
 {$endif}
 begin
+{$ifdef windows}
   locFDS := PFDSet(AFDSPtr);
   if (AblockMode = bmNonBlocking) then
     begin
-{$ifdef unix}
-    locFDS^ := Default(TFDSet);
-    fpFD_Zero(locFDS^);
-    fpFD_Set(ASocket, locFDS^);
-{$else}
-{$ifdef windows}
     locFDS^ := Default(TFDSet);
     FD_Zero(locFDS^);
     FD_Set(ASocket, locFDS^);
-{$endif}
-{$endif}
     end;
+{$endif}
 {$ifdef unix}
   flags := FpFcntl(ASocket, F_GetFl, 0);
   if (AblockMode = bmNonBlocking) then
@@ -1801,19 +1985,36 @@ function TNonBlockingSocketStream.CheckSocketConnectTimeout(ASocket: cint; AFDSP
 
 var
   Err,ErrLen : Longint;
+{$ifdef unix}
+  lStates: TSocketStates;
+  lError: Integer;
+{$else}
   Res : LongInt;
   locTimeVal: PTimeVal;
   locFDS: PFDSet;
+{$endif}
 
 begin
+  {$ifdef unix}
+  lStates:=PollSocket(ASocket,[sosCanWrite],FConnectTimeout,lError);
+  if lError<>0 then
+    Result:=ctrError
+  else if lStates=[] then
+    Result:=ctrTimeout
+  else
+    begin
+    Result:=ctrError;
+    Err:=0;
+    ErrLen:=SizeOf(Err);
+    if (fpGetSockOpt(ASocket, SOL_SOCKET, SO_ERROR, @Err, @ErrLen)=0) and (Err=0) then
+      Result:=ctrOK;
+    end;
+  {$else}
   locTimeVal := PTimeVal(ATimeVPtr);
   locFDS := PFDSet(AFDSPtr);
   locTimeVal^.tv_usec := (FConnectTimeout mod 1000) * 1000;
   locTimeVal^.tv_sec := FConnectTimeout div 1000;
   Res:=-1;
-  {$ifdef unix}
-    Res:=fpSelect(ASocket + 1, nil, locFDS, nil, locTimeVal); // 0 -> TimeOut
-  {$ENDIF}
   {$ifdef windows}
     Res:={$IFDEF FPC_DOTTEDUNITS}WinApi.{$ENDIF}Winsock2.select(ASocket + 1, nil, locFDS, nil, locTimeVal); // 0 -> TimeOut
   {$ENDIF}
@@ -1825,9 +2026,6 @@ begin
     begin
     Result:=ctrError;
     ErrLen := SizeOf(Err);
-    {$ifdef unix}
-    if fpFD_ISSET(ASocket, locFDS^)=1 then
-    {$ENDIF}
     {$ifdef windows}
     if FD_ISSET(ASocket, locFDS^) then
     {$ENDIF}
@@ -1837,6 +2035,7 @@ begin
         Result:=ctrOK
       end;
     end;
+  {$endif}
 end;
 
 {$ENDIF HAVENONBLOCKING}
@@ -1974,4 +2173,7 @@ begin
 end;
 
 {$endif}
+
+initialization
+  TSocketHandler.FHandleSigPipe:=hspLocal;
 end.

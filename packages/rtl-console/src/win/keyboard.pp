@@ -27,8 +27,6 @@ var
 
 {$i keybrdh.inc}
 
-function KeyPressed:Boolean;
-
 implementation
 
 { WARNING: Keyboard-Drivers (i.e. german) will only work under WinNT.
@@ -76,11 +74,6 @@ var
    Inited : Boolean;
    HasAltGr  : Boolean = false;
 
-
-function KeyPressed:Boolean;
-begin
-  KeyPressed:=PollKeyEvent<>0;
-end;
 
 procedure incqueueindex(var l : longint);
 
@@ -983,6 +976,7 @@ Const
     TranslateKeyEventUnicode : Nil;
     GetEnhancedKeyEvent : @SysGetEnhancedKeyEvent;
     PollEnhancedKeyEvent : @SysPollEnhancedKeyEvent;
+    KeyPressed : Nil;
   );
 
 

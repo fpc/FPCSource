@@ -784,7 +784,7 @@ begin
     code:=256
   else
     begin
-      SS:=ShortString(S);
+      int_Val_WideStr_ToShortStr(S,SS);
       Val(SS,fpc_Val_Real_WideStr,code);
     end;
 end;
@@ -800,7 +800,7 @@ begin
     code:=256
   else
     begin
-      SS:=ShortString(S);
+      int_Val_WideStr_ToShortStr(S,SS);
       fpc_Val_Single_WideStr:=val_single(SS,code);
     end;
 end;
@@ -815,7 +815,7 @@ begin
     code:=256
   else
     begin
-      SS:=ShortString(S);
+      int_Val_WideStr_ToShortStr(S,SS);
       fpc_Val_Double_WideStr:=val_double(SS,code);
     end;
 end;
@@ -830,8 +830,8 @@ begin
     code:=256
   else
     begin
-      ss:=ShortString(s);
-      val(ss,fpc_val_enum_widestr,code);
+      int_Val_WideStr_ToShortStr(s,ss);
+      fpc_val_enum_widestr:=fpc_val_enum_shortstr(str2ordindex,ss,code);
     end;
 end;
 
@@ -846,7 +846,7 @@ begin
     end
   else
     begin
-      SS:=ShortString(S);
+      int_Val_WideStr_ToShortStr(S,SS);
       Val(SS,fpc_Val_Currency_WideStr,code);
     end;
 end;
@@ -860,7 +860,7 @@ begin
     code:=256
   else
     begin
-      SS:=ShortString(S);
+      int_Val_WideStr_ToShortStr(S,SS);
       fpc_Val_UInt_WideStr := int_Val_UInt_ShortStr({$ifndef VER3_2}DestSize,{$endif VER3_2}SS,Code);
     end;
 end;
@@ -875,7 +875,7 @@ begin
     code:=256
   else
     begin
-      SS:=ShortString(S);
+      int_Val_WideStr_ToShortStr(S,SS);
       fpc_Val_SInt_WideStr := int_Val_SInt_ShortStr(DestSize,SS,Code);
     end;
 end;
@@ -892,7 +892,7 @@ begin
     code:=256
   else
     begin
-       SS:=ShortString(S);
+       int_Val_WideStr_ToShortStr(S,SS);
        Val(SS,fpc_Val_qword_WideStr,Code);
     end;
 end;
@@ -907,7 +907,7 @@ begin
     code:=256
   else
     begin
-       SS:=ShortString(S);
+       int_Val_WideStr_ToShortStr(S,SS);
        Val(SS,fpc_Val_int64_WideStr,Code);
     end;
 end;

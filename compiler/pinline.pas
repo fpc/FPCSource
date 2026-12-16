@@ -632,6 +632,25 @@ implementation
         if assigned(ppn.right) then
          begin
            destppn:=tcallparanode(ppn.right);
+           { a [Weak] reference is one reference, forgotten and not released
+             where the count is above zero }
+           if not isinit and
+              is_weak_ref_node(destppn.left) then
+             begin
+               newblock:=ccallnode.createintern('fpc_weak_intf_finalize',
+                 ccallparanode.create(
+                   ctypeconvnode.create(ppn.left,sizesinttype),
+                 ccallparanode.create(
+                   ctypeconvnode.create_internal(destppn.left,voidpointertype),
+                   nil)));
+               destppn.left:=nil;
+               ppn.left:=nil;
+               paras.free;
+               paras := nil;
+               result.free;
+               result:=newblock;
+               exit;
+             end;
            { create call to fpc_initialize/finalize_array }
            npara:=ccallparanode.create(ctypeconvnode.create
                      (ppn.left,s32inttype),

@@ -606,11 +606,23 @@ unit scandir;
       end;
 
     procedure dir_imagebase;
+      var
+        value : int64;
       begin
         if not (target_info.system in (systems_windows+systems_wince)) then
           Message(scan_w_imagebase_not_support);
         current_scanner.skipspace;
-        imagebase:=current_scanner.readval;
+        { the target's address width, as -WB: a 64-bit target's base can be
+          above 4 GB, a narrower target's base must fit its address }
+        value:=current_scanner.readval64;
+{$ifndef cpu64bitaddr}
+        if (value<0) or (value>high(puint)) then
+          begin
+            Message3(type_e_range_check_error_bounds,tostr(value),'0',tostr(qword(high(puint))));
+            exit;
+          end;
+{$endif not cpu64bitaddr}
+        imagebase:=puint(value);
         ImageBaseSetExplicity:=true
       end;
 
@@ -1490,15 +1502,14 @@ unit scandir;
         var
           sym: ttypesym;
           value: tdynset;
+          bytes: array[0..sizeof(trtti_visibilities)-1] of byte;
         begin
           result:=[];
           sym:=search_system_type('TVISIBILITYCLASSES');
           if current_scanner.readpreprocset(tsetdef(sym.typedef),value,'RTTI') then
             begin
-              if length(value)>=sizeof(trtti_visibilities) then
-                result:=prtti_visibilities(@value[0])^
-              else
-                result:=[];
+              value.GetBytes(bytes);
+              result:=prtti_visibilities(@bytes[0])^;
             end;
         end;
 

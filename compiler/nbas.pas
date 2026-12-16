@@ -1875,7 +1875,7 @@ implementation
       begin
         result :=
           inherited docompare(p) and
-          (ttemprefnode(p).tempinfo = tempinfo);
+          (ttempdeletenode(p).tempinfo = tempinfo);
       end;
 
     destructor ttempdeletenode.destroy;

@@ -13,6 +13,8 @@
 }
 program extractrsa;
 
+{$mode objfpc}{$H+}
+
 uses sysutils, types, custapp, classes, fpasn, basenenc, fprsa;
 
 Type

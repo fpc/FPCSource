@@ -1,0 +1,6 @@
+src/dwarfdata.pp=namespaced/Dwarf.Data.pp
+{s*:src/}=namespaced/
+{i+:src/}
+src/readdwarf.pp=namespaced/Dwarf.Reader.pp
+src/dwarfinforeader.pp=namespaced/Dwarf.InfoReader.pp
+src/dwarflinereader.pp=namespaced/Dwarf.LineReader.pp

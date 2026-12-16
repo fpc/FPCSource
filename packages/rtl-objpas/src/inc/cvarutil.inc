@@ -156,7 +156,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^;
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := smallint(PInteger(vPointer)^);
+        varInteger  : Result := smallint(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := smallint(Round(PSingle(vPointer)^));
         varDouble   : Result := smallint(Round(PDouble(vPointer)^));
@@ -259,7 +259,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := shortint(PSmallInt(vPointer)^);
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := shortint(PInteger(vPointer)^);
+        varInteger  : Result := shortint(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := shortint(Round(PSingle(vPointer)^));
         varDouble   : Result := shortint(Round(PDouble(vPointer)^));
@@ -362,7 +362,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^;
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := PInteger(vPointer)^;
+        varInteger  : Result := PLongInt(vPointer)^;
 {$ifndef FPUNONE}
         varSingle   : Result := longint(Round(PSingle(vPointer)^));
         varDouble   : Result := longint(Round(PDouble(vPointer)^));
@@ -465,7 +465,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := cardinal(PSmallInt(vPointer)^);
         varShortInt : Result := cardinal(PShortInt(vPointer)^);
-        varInteger  : Result := cardinal(PInteger(vPointer)^);
+        varInteger  : Result := cardinal(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := cardinal(Round(PSingle(vPointer)^));
         varDouble   : Result := cardinal(Round(PDouble(vPointer)^));
@@ -606,7 +606,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^;
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := PInteger(vPointer)^;
+        varInteger  : Result := PLongInt(vPointer)^;
         varSingle   : Result := PSingle(vPointer)^;
         varDouble   : Result := PDouble(vPointer)^;
         varCurrency : Result := PCurrency(vPointer)^;
@@ -726,7 +726,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^;
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := PInteger(vPointer)^;
+        varInteger  : Result := PLongInt(vPointer)^;
         varSingle   : Result := PSingle(vPointer)^;
         varDouble   : Result := PDouble(vPointer)^;
         varCurrency : Result := PCurrency(vPointer)^;
@@ -902,7 +902,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^;
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := PInteger(vPointer)^;
+        varInteger  : Result := PLongInt(vPointer)^;
 {$ifndef FPUNONE}
         varSingle   : Result := FloatToCurrency(PSingle(vPointer)^);
         varDouble   : Result := FloatToCurrency(PDouble(vPointer)^);
@@ -1000,7 +1000,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^;
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := PInteger(vPointer)^;
+        varInteger  : Result := PLongInt(vPointer)^;
         varSingle   : Result := PSingle(vPointer)^;
         varDouble   : Result := PDouble(vPointer)^;
         varCurrency : Result := PCurrency(vPointer)^;
@@ -1096,7 +1096,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^ <> 0;
         varShortInt : Result := PShortInt(vPointer)^ <> 0;
-        varInteger  : Result := PInteger(vPointer)^ <> 0;
+        varInteger  : Result := PLongInt(vPointer)^ <> 0;
 {$ifndef FPUNONE}
         varSingle   : Result := PSingle(vPointer)^ <> 0;
         varDouble   : Result := PDouble(vPointer)^ <> 0;
@@ -1199,7 +1199,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := byte(PSmallInt(vPointer)^);
         varShortInt : Result := byte(PShortInt(vPointer)^);
-        varInteger  : Result := byte(PInteger(vPointer)^);
+        varInteger  : Result := byte(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := byte(Round(PSingle(vPointer)^));
         varDouble   : Result := byte(Round(PDouble(vPointer)^));
@@ -1302,7 +1302,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := PSmallInt(vPointer)^;
         varShortInt : Result := PShortInt(vPointer)^;
-        varInteger  : Result := PInteger(vPointer)^;
+        varInteger  : Result := PLongInt(vPointer)^;
 {$ifndef FPUNONE}
         varSingle   : Result := Round(PSingle(vPointer)^);
         varDouble   : Result := Round(PDouble(vPointer)^);
@@ -1405,7 +1405,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := qword(PSmallInt(vPointer)^);
         varShortInt : Result := qword(PShortInt(vPointer)^);
-        varInteger  : Result := qword(PInteger(vPointer)^);
+        varInteger  : Result := qword(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := qword(Round(PSingle(vPointer)^));
         varDouble   : Result := qword(Round(PDouble(vPointer)^));
@@ -1489,7 +1489,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := IntToStr(PSmallInt(vPointer)^);
         varShortInt : Result := IntToStr(PShortInt(vPointer)^);
-        varInteger  : Result := IntToStr(PInteger(vPointer)^);
+        varInteger  : Result := IntToStr(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := FloatToStr(PSingle(vPointer)^);
         varDouble   : Result := FloatToStr(PDouble(vPointer)^);
@@ -1565,7 +1565,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := IntToStr(PSmallInt(vPointer)^);
         varShortInt : Result := IntToStr(PShortInt(vPointer)^);
-        varInteger  : Result := IntToStr(PInteger(vPointer)^);
+        varInteger  : Result := IntToStr(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := FloatToStr(PSingle(vPointer)^);
         varDouble   : Result := FloatToStr(PDouble(vPointer)^);
@@ -1640,7 +1640,7 @@ begin
       varByRef: if Assigned(vPointer) then case vType and varTypeMask of
         varSmallInt : Result := IntToStr(PSmallInt(vPointer)^);
         varShortInt : Result := IntToStr(PShortInt(vPointer)^);
-        varInteger  : Result := IntToStr(PInteger(vPointer)^);
+        varInteger  : Result := IntToStr(PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   : Result := FloatToStr(PSingle(vPointer)^);
         varDouble   : Result := FloatToStr(PDouble(vPointer)^);
@@ -1818,7 +1818,7 @@ begin
         varString               : Write(F, AnsiString(vString));
         varNull     or varByRef : Write(F, 'Null');
         varSmallInt or varByRef : Write(F, PSmallInt(vPointer)^);
-        varInteger  or varByRef : Write(F, PInteger(vPointer)^);
+        varInteger  or varByRef : Write(F, PLongInt(vPointer)^);
 {$ifndef FPUNONE}
         varSingle   or varByRef : Write(F, PSingle(vPointer)^);
         varDouble   or varByRef : Write(F, PDouble(vPointer)^);

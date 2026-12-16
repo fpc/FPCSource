@@ -499,6 +499,7 @@ interface
         IF_USERMSR,     { USER_MSR }
         IF_AVXVNNI,     { AVX-VNNI }
         IF_AMX,         { AMX-BF16, AMX-TILE, AMX-INT8, AMX-FP16, AMX-FP8, AMX-TF32, AMX-COMPLEX, AMX-MOVRS, AMX-TRANSPOSE, AMX-AVX512 }
+        IF_BMM,         { AMD BMM: bit matrix multiply and bit reversal (AVX512_BMM) }
 
         { mask for processor level }
         { please keep these in order and in sync with IF_PLEVEL }
@@ -558,8 +559,10 @@ interface
         IF_THVM,
         IF_TOVM,
         IF_DISTINCT,            { destination and source registers must be distinct }
-        IF_DALL                 { destination, index and mask registers should be distinct (use together with IF_DISTINCT) }
-
+        IF_DALL,                { destination, index and mask registers should be distinct (use together with IF_DISTINCT) }
+        IF_MAYBESHORTER         { skip this entry if ahead is better one                               }
+                                {   whenever possible chose 2 byte VEX encoded version for VMOV* rv,rv }
+                                {   position "load" version of VMOV* first (code silently expects this) }
       );
       tinsflags=set of tinsflag;
 
@@ -700,6 +703,13 @@ interface
 
     function MemRefInfo(aAsmop: TAsmOp): TInsTabMemRefSizeInfoRec;
     function MightHaveExtension(AsmOp : TAsmOp) : Boolean;
+
+    { returns the size of the memory operand memopidx of opcode, if all forms
+      of opcode with length(regs) operands, which accept the registers in regs, have
+      a memory operand of the same size, else S_NO; regs contains the registers in the
+      order of the instruction table (Intel order), NR_NO for operands which are no
+      registers; forms with a broadcast memory operand are not taken into account }
+    function UniqueMemRefSize(opcode : TAsmOp; const regs : array of tregister; memopidx : longint) : topsize;
 
     { returns true if Ch determines that operand opidx is read
       (including read-write and modify access) }
@@ -970,6 +980,29 @@ implementation
 
 
     function MightHaveExtension(AsmOp : TAsmOp): Boolean;
+
+      { returns true if the instruction table entry is EVEX encoded }
+      function IsEVEXEncoded(insentry: pinsentry): boolean;
+        var
+          i: longint;
+        begin
+          result:=false;
+          for i:=0 to high(insentry^.code) do
+            case byte(insentry^.code[i]) of
+              { end of the code or literal bytes (the opcode) follow, the
+                prefix codes are located before them }
+              0..3,&10..&13,&23:
+                exit;
+              &350:
+                begin
+                  result:=true;
+                  exit;
+                end;
+              else
+                ;
+            end;
+        end;
+
       var
         i,j: LongInt;
         insentry: pinsentry;
@@ -981,6 +1014,12 @@ implementation
             insentry:=@instab[i];
             while insentry^.opcode=AsmOp do
               begin
+                { EVEX encoded instructions might be written with an operand
+                  extension even if they do not support it, parse it, so the
+                  instruction does not match and an error is given instead of
+                  ignoring the extension silently }
+                if IsEVEXEncoded(insentry) then
+                  exit;
                 for j:=0 to insentry^.ops-1 do
                   begin
                     if (insentry^.optypes[j] and OT_VECTOR_EXT)<>0 then
@@ -1791,6 +1830,31 @@ implementation
       end;
 
 
+    { checks if an operand of type currot fits an operand of type insot of the
+      instruction table }
+    function OperandTypeMatches(insot,currot : int64) : boolean; inline;
+      begin
+        result:=false;
+        { Check the operand flags }
+        if (insot and (not currot) and OT_NON_SIZE)<>0 then
+          exit;
+
+        // IGNORE VECTOR-MEMORY-SIZE
+        if insot and OT_TYPE_MASK = OT_MEMORY then
+         insot := insot and not(int64(OT_BITS128 or OT_BITS256 or OT_BITS512));
+
+        { Check if the passed operand size matches with one of
+          the supported operand sizes }
+        if ((insot and OT_SIZE_MASK)<>0) and
+           ((insot and currot and OT_SIZE_MASK)<>(currot and OT_SIZE_MASK)) then
+          exit;
+        { "far" matches only with "far" }
+        if (insot and OT_FAR)<>(currot and OT_FAR) then
+          exit;
+        result:=true;
+      end;
+
+
       function taicpu.Matches(p:PInsEntry):boolean;
       { * IF_SM stands for Size Match: any operand whose size is not
        * explicitly specified by the template is `really' intended to be
@@ -1841,29 +1905,11 @@ implementation
         EvexRegs:=false;
         for i:=0 to p^.ops-1 do
          begin
-           insot:=p^.optypes[i];
-           currot:=oper[i]^.ot;
-
            if (oper[i]^.typ=top_reg) and
               (getregtype(oper[i]^.reg) = R_MMREGISTER) then
             if getsupreg(oper[i]^.reg) and $10 = $10 then
               EvexRegs:=true;
-           { Check the operand flags }
-           if (insot and (not currot) and OT_NON_SIZE)<>0 then
-             exit;
-
-           // IGNORE VECTOR-MEMORY-SIZE
-           if insot and OT_TYPE_MASK = OT_MEMORY then
-            insot := insot and not(int64(OT_BITS128 or OT_BITS256 or OT_BITS512));
-
-
-           { Check if the passed operand size matches with one of
-             the supported operand sizes }
-           if ((insot and OT_SIZE_MASK)<>0) and
-              ((insot and currot and OT_SIZE_MASK)<>(currot and OT_SIZE_MASK)) then
-             exit;
-           { "far" matches only with "far" }
-           if (insot and OT_FAR)<>(currot and OT_FAR) then
+           if not OperandTypeMatches(p^.optypes[i],oper[i]^.ot) then
              exit;
          end;
 
@@ -1878,8 +1924,39 @@ implementation
           if byte(p^.code[i]) <> &350 then exit;
         end;
 
-        { Check operand sizes }
         insflags:=p^.flags;
+        if IF_MAYBESHORTER in insflags then
+        begin
+          { This branch selects best suited VEX version for VMOV* rv,rv instructions.
+            It capitalise on fact that 2 byte VEX have ModRM.reg + Rex.R that's 4 bits,
+            but ModRM.r/m have only 3 bits. Thus in 2 byte VEX version one parameter can
+            have 16 registers while other only 8. For VMOV* there  are "load" and "store"
+            forms, chose shortest of them. Assume that "load" form is positioned first for
+            sake of less complicated code }
+          j:=0;  { initialize variable just for compiler warning to go away }
+          i:=-1; { default, no registers selected }
+          if (p^.ops=2) then { 2 parameters, exchange ModRM.r/m with ModRM.reg + Rex.R }
+            if (oper[0]^.typ=top_reg) and (oper[1]^.typ=top_reg) then  {reg to reg only}
+            if (getregtype(oper[0]^.reg) = getregtype(oper[1]^.reg)) then  { same type }
+            begin
+              i:=getsupreg(oper[0]^.reg);
+              j:=getsupreg(oper[1]^.reg);
+            end;
+          if (p^.ops=3) then { 3 parameters, exchange ModRM.r/m with ModRM.reg + Rex.R }
+            if (oper[0]^.typ=top_reg) and (oper[2]^.typ=top_reg) then  {reg to reg only}
+            if (getregtype(oper[0]^.reg) = getregtype(oper[2]^.reg)) then  { same type }
+            if (oper[1]^.typ=top_reg) and (getsupreg(oper[1]^.reg)<16) then  { no evex }
+            begin
+              i:=getsupreg(oper[0]^.reg);
+              j:=getsupreg(oper[2]^.reg);
+            end;
+          if i>=0 then  { eligible registers selected }
+            if (j>=8) and (j<=15) and (i<8) then  { 2nd parameter reg nr 8-15 while 1st 0-7 }
+              if not((oper[0]^.vopext and OTVE_VECTOR_WRITEMASK) = OTVE_VECTOR_WRITEMASK) then
+                exit;   { decline current in favour for following (better) encoding }
+        end;
+
+        { Check operand sizes }
         if (insflags*IF_SMASK)<>[] then
           begin
             { as default an untyped size can get all the sizes, this is different
@@ -2358,7 +2435,8 @@ implementation
               begin
                 if (aInput.ref^.offset <> 0) and
                    ((aInput.ref^.offset mod tuplesize) = 0) and
-                   (abs(aInput.ref^.offset) div tuplesize <= 127) then
+                   (aInput.ref^.offset div tuplesize >= -128) and
+                   (aInput.ref^.offset div tuplesize <= 127) then
                 begin
                   aInput.ref^.offset := aInput.ref^.offset div tuplesize;
                   EVEXTupleState := etsIsTuple;
@@ -2740,6 +2818,8 @@ implementation
         else if (br=NR_RIP) and (ir=NR_NO) then
           begin
             { rip based }
+            if forceSibByte then
+              Message(asmw_e_rip_cannot_be_encoded); {can not have RIP with sib byte}
             output.sib_present:=false;
             output.bytes:=4;
             output.modrm:=5 or (rfield shl 3);
@@ -5842,6 +5922,59 @@ implementation
              end;
            inc(insentry);
          end;
+      end;
+
+
+    function UniqueMemRefSize(opcode : TAsmOp; const regs : array of tregister; memopidx : longint) : topsize;
+      var
+        i,k : longint;
+        insentry : PInsEntry;
+        size : int64;
+        fits : boolean;
+      begin
+        result:=S_NO;
+        size:=0;
+        i:=instabcache^[opcode];
+        if (i=-1) or (memopidx<0) or (memopidx>high(regs)) then
+          exit;
+        insentry:=@instab[i];
+        while (insentry^.opcode=opcode) do
+          begin
+            if (insentry^.ops=length(regs)) and
+               { memory or r/m operand, but no register-only operand }
+               ((insentry^.optypes[memopidx] and OT_REGNORM)=OT_REGMEM) and
+               ((insentry^.optypes[memopidx] and OT_VECTORBCST)=0) then
+              begin
+                fits:=true;
+                for k:=0 to high(regs) do
+                  if (k<>memopidx) and (regs[k]<>NR_NO) and
+                     not(OperandTypeMatches(insentry^.optypes[k],reg_ot_table[findreg_by_number(regs[k])])) then
+                    begin
+                      fits:=false;
+                      break;
+                    end;
+                if fits then
+                  begin
+                    { a form without memory size or different sizes: no unique size }
+                    if ((insentry^.optypes[memopidx] and OT_SIZE_MASK)=0) or
+                       ((size<>0) and (size<>(insentry^.optypes[memopidx] and OT_SIZE_MASK))) then
+                      exit;
+                    size:=insentry^.optypes[memopidx] and OT_SIZE_MASK;
+                  end;
+              end;
+            inc(insentry);
+          end;
+        case size of
+          OT_BITS8: result:=S_B;
+          OT_BITS16: result:=S_W;
+          OT_BITS32: result:=S_L;
+          OT_BITS64: result:=S_Q;
+          OT_BITS128: result:=S_XMM;
+          OT_BITS256: result:=S_YMM;
+          OT_BITS512: result:=S_ZMM;
+          else
+            result:=S_NO;
+        end;
       end;
 
 

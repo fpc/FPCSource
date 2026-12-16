@@ -281,6 +281,7 @@ type
       IF_USERMSR,     { USER_MSR }
       IF_AVXVNNI,     { AVX-VNNI }
       IF_AMX,         { AMX-BF16, AMX-TILE, AMX-INT8, AMX-FP16, AMX-FP8, AMX-TF32, AMX-COMPLEX, AMX-MOVRS, AMX-TRANSPOSE, AMX-AVX512 }
+      IF_BMM,         { AMD BMM: bit matrix multiply and bit reversal (AVX512_BMM) }
       IF_APX,         { APX_F }
 
       { mask for processor level }
@@ -340,8 +341,10 @@ type
       IF_THVM,
       IF_TOVM,
       IF_DISTINCT,            { destination and source registers must be distinct }
-      IF_DALL                 { destination, index and mask registers should be distinct }
-
+      IF_DALL,                { destination, index and mask registers should be distinct }
+      IF_MAYBESHORTER         { skip this entry if ahead is better one                               }
+                              {   whenever possible chose 2 byte VEX encoded version for VMOV* rv,rv }
+                              {   position "load" version of VMOV* first (code silently expects this) }
     );
     tinsflags=set of tinsflag;
 
@@ -4057,6 +4060,7 @@ function TAsmTestGenerator.InternalCalcTestDataCDISP8(const aInst, aOp1, aOp2,
   aOp3, aOp4: String): TStringList;
 var
   i: integer;
+  sEVEXReg: string;
   Item: TOperandListItem;
   OItem1: TOperandListItem;
   OItem2: TOperandListItem;
@@ -4259,17 +4263,11 @@ var
         //             end;
          cmKORTESTNC: begin
                         Add(format('%20s%6s, %s',           ['ktestb', 'K2', 'K1']));
-                        Add(format('%20s%6s, %s',           [' kmovq', 'R10', 'K6']));
-                        Add(format('%20s%6s, @@%d[RIP]',    ['cmovc', 'R10', aAsmCounter]));
-                        Add(format('%20s  %6s',             ['  jmp', 'R10']));
-                        Add(format('        @@%d%s',               [aAsmCounter, ':']));
+                        Add(format('%20s  %6s',             ['     jnc', '@@CHECKRESULT']));
                       end;
          cmXORTestNZ: begin
                         Add(format('%20s%6s, %s',           ['kortestq', 'K2', 'K2']));
-                        Add(format('%20s%6s, %s',           [' kmovq', 'R10', 'K6']));
-                        Add(format('%20s%6s, @@%d[RIP]',    ['cmovz', 'R10', aAsmCounter]));
-                        Add(format('%20s  %6s',             ['  jmp', 'R10']));
-                        Add(format('        @@%d%s',         [aAsmCounter, ':']));
+                        Add(format('%20s  %6s',             ['     jnz', '@@CHECKRESULT']));
                       end;
 
       end;
@@ -4282,6 +4280,13 @@ var
 
 begin
   result := TStringList.Create;
+
+  { the register operands use register 16 to force the EVEX encoding on x86_64,
+    i386 has only 8 vector registers, use one which is not used by the compare code }
+  if Fx64 then
+    sEVEXReg := '16'
+  else
+    sEVEXReg := '2';
 
   iAsmCounter := 0;
 
@@ -4350,7 +4355,7 @@ begin
               Item.OpTyp    := otXMMReg;
               Item.OpActive := true;
 
-              Item.Values.Add('XMM16');
+              Item.Values.Add('XMM' + sEVEXReg);
             end
             else if (AnsiSameText(sl_Operand, 'XMMREG_M')) or
                     (AnsiSameText(sl_Operand, 'XMMREG_MZ')) or
@@ -4372,7 +4377,7 @@ begin
               //if (sSuffix <> '') and
               //   (MaskRegNeeded = false) then Item.Values.Add('XMM0');
 
-              Item.Values.Add('XMM16');
+              Item.Values.Add('XMM' + sEVEXReg);
             end
             else if (AnsiSameText(sl_Operand, 'XMMRM')) or
                     (AnsiSameText(sl_Operand, 'XMMRM_M')) or
@@ -4426,7 +4431,7 @@ begin
               Item.OpTyp    := otYMMReg;
               Item.OpActive := true;
 
-              Item.Values.Add('YMM16');
+              Item.Values.Add('YMM' + sEVEXReg);
             end
             else if (AnsiSameText(sl_Operand, 'YMMREG_M')) or
                     (AnsiSameText(sl_Operand, 'YMMREG_MZ')) or
@@ -4449,7 +4454,7 @@ begin
               //if (sSuffix <> '') and
               //   (MaskRegNeeded = false) then Item.Values.Add('YMM0');
 
-              Item.Values.Add('YMM16');
+              Item.Values.Add('YMM' + sEVEXReg);
             end
             else if (AnsiSameText(sl_Operand, 'YMMRM'))  or
                     (AnsiSameText(sl_Operand, 'YMMRM_M')) or
@@ -4480,7 +4485,7 @@ begin
               Item.OpTyp    := otZMMReg;
               Item.OpActive := true;
 
-              Item.Values.Add('ZMM16');
+              Item.Values.Add('ZMM' + sEVEXReg);
             end
             else if (AnsiSameText(sl_Operand, 'ZMMREG_M')) or
                     (AnsiSameText(sl_Operand, 'ZMMREG_MZ')) or
@@ -4499,7 +4504,7 @@ begin
               //if Pos('_ER', AnsiUppercase(sl_Operand)) > 0 then sSuffix := ', {rd-sae}'
               // else if FSAE and (Pos('_SAE', AnsiUppercase(sl_Operand)) > 0) then sSuffix := ', {sae}';
 
-              Item.Values.Add('ZMM16');
+              Item.Values.Add('ZMM' + sEVEXReg);
             end
             else if (AnsiSameText(sl_Operand, 'ZMMRM')) or
                     (AnsiSameText(sl_Operand, 'ZMMRM_M')) or

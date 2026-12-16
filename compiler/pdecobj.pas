@@ -1094,6 +1094,27 @@ implementation
         end;
 
 
+      { the number of fields read: a class adds them to its symtable only
+        after its declaration }
+      function read_field_count: longint;
+        begin
+          if is_class(current_structdef) then
+            result:=fieldlist.count
+          else
+            result:=current_structdef.symtable.SymList.Count;
+        end;
+
+
+      { the field read at index i of read_field_count }
+      function read_field(i: longint): tfieldvarsym;
+        begin
+          if is_class(current_structdef) then
+            result:=tfieldvarsym(fieldlist[i])
+          else
+            result:=tfieldvarsym(current_structdef.symtable.SymList[i]);
+        end;
+
+
       procedure parse_const;
         begin
           if not(current_objectdef.objecttype in [odt_class,odt_object,odt_helper,odt_javaclass,odt_interfacejava]) then
@@ -1163,7 +1184,16 @@ implementation
           else if is_interface(current_structdef) or
              is_objc_protocol_or_category(current_structdef) or
              is_javainterface(current_structdef) then
-            Message(parser_e_no_access_specifier_in_interfaces);
+            Message(parser_e_no_access_specifier_in_interfaces)
+          else if (vis=vis_published) and
+             is_class(current_structdef) and
+             not(oo_can_have_published in current_structdef.objectoptions) then
+            begin
+              { a published section implies $M+ for the class }
+              include(current_structdef.objectoptions,oo_can_have_published);
+              if not(df_specialization in current_structdef.defoptions) then
+                Message1(parser_w_published_enables_rtti,current_structdef.typename);
+            end;
           current_structdef.symtable.currentvisibility:=vis;
           consume(current_scanner.token);
           if (oo<>oo_none) then
@@ -1376,7 +1406,7 @@ implementation
                                 if threadvar_fields then
                                   include(vdoptions,vd_threadvar);
                                 // Record count
-                                fldCount:=FieldList.Count;
+                                fldCount:=read_field_count;
                                 read_record_fields(vdoptions,fieldlist,nil,hadgeneric,attr_element_count);
                                 {
                                   attr_element_count returns the number of fields to which the attribute must be applied.
@@ -1396,15 +1426,23 @@ implementation
                                     for the first fields, we simply copy. for the last one we bind.}
                                   While (attr_element_count>1) do
                                     begin
-                                    trtti_attribute_list.copyandbind(rtti_attrs_def,tfieldvarsym(fieldlist[FldCount]).rtti_attribute_list);
+                                    trtti_attribute_list.copyandbind(rtti_attrs_def,read_field(FldCount).rtti_attribute_list);
+                                    read_field(FldCount).check_weak_attribute;
                                     inc(fldcount);
                                     dec(attr_element_count);
                                     end;
-                                  if fldCount<FieldList.Count then
-                                    trtti_attribute_list.bind(rtti_attrs_def,tfieldvarsym(fieldlist[FldCount]).rtti_attribute_list)
+                                  if fldCount<read_field_count then
+                                    begin
+                                    trtti_attribute_list.bind(rtti_attrs_def,read_field(FldCount).rtti_attribute_list);
+                                    read_field(FldCount).check_weak_attribute;
+                                    end
                                   else
                                     rtti_attrs_def.free;
                                     rtti_attrs_def := nil;
+                                  { an attribute can decide whether a field already in the
+                                    symtable is managed }
+                                  if not is_class(current_structdef) then
+                                    tstoredsymtable(current_structdef.symtable).init_final_changed;
                                   end;
                                 rtti_attrs_def:=nil;
                               end;

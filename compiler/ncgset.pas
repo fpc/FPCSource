@@ -37,14 +37,14 @@ interface
 
        Tsetpart=record
          range : boolean;      {Part is a range.}
-         start,stop : byte;    {Start/stop when range; Stop=element when an element.}
+         start,stop : longint; {Start/stop when range; Stop=element when an element.}
        end;
        Tsetparts=array[1..8] of Tsetpart;
 
        { tcginnode }
 
        tcginnode = class(tinnode)
-         procedure in_smallset(opdef: tdef; setbase: aint); virtual;
+         procedure in_smallset(opdef: tdef; setbase: asizeint); virtual;
 
          function pass_1: tnode;override;
          procedure pass_generate_code;override;
@@ -147,11 +147,9 @@ implementation
         code is for littlesize also smaller when more compares are used }
       if is_small then
         maxcompares:=3;
-      maxelem:=length(Aset)*8-1;
-      if maxelem>255 then
-        maxelem:=255;
+      maxelem:=Aset.GetCount-1;
       for i:=0 to maxelem do
-        if DynSetIn(Aset, i) then
+        if i in Aset then
           begin
             if (numparts=0) or (i<>setparts[numparts].stop+1) then
               begin
@@ -227,7 +225,7 @@ implementation
       end;
 
 
-    procedure tcginnode.in_smallset(opdef: tdef; setbase: aint);
+    procedure tcginnode.in_smallset(opdef: tdef; setbase: asizeint);
       begin
         { location is always LOC_REGISTER }
         location_reset(location, LOC_REGISTER, def_cgsize(resultdef));
@@ -284,7 +282,7 @@ implementation
     procedure tcginnode.pass_generate_code;
        var
          adjustment,
-         setbase    : {$ifdef CPU8BITALU}smallint{$else}aint{$endif};
+         setbase    : asizeint;
          l, l2      : tasmlabel;
          hr,
          pleftreg   : tregister;
@@ -298,6 +296,11 @@ implementation
          use_small  : boolean;
          i,numparts : byte;
          needslabel : Boolean;
+{$if defined(cpu8bitalu)}
+         leftlow,
+         lefthigh,
+         valuerange : TConstExprInt;
+{$endif defined(cpu8bitalu)}
        begin
          l2:=nil;
 
@@ -308,8 +311,13 @@ implementation
 
          orgopsize := def_cgsize(left.resultdef);
 {$if defined(cpu8bitalu)}
-         if (tsetdef(right.resultdef).setbase>=-128) and
-           (tsetdef(right.resultdef).setmax-tsetdef(right.resultdef).setbase+1<=256) then
+         { the operation size must cover all values of left and all elements of
+           the set: left is truncated to it, and both the comparisons with the
+           elements (jumps) and the subtraction of the set base are done in it,
+           so else values of left could alias set elements }
+         getrange(left.resultdef,leftlow,lefthigh);
+         valuerange:=max(lefthigh,tsetdef(right.resultdef).setmax)-min(leftlow,tsetdef(right.resultdef).setbase);
+         if valuerange<256 then
            begin
              uopsize := OS_8;
              uopdef := u8inttype;
@@ -329,8 +337,7 @@ implementation
 { this should be also enabled for 16 bit CPUs, however, I have no proper testing facility for 16 bit, my
   testing results using Dosbox are no reliable }
 { $if defined(cpu8bitalu) or defined(cpu16bitalu)}
-         else if (tsetdef(right.resultdef).setbase>=-32768) and
-           (tsetdef(right.resultdef).setmax-tsetdef(right.resultdef).setbase+1<=65536) then
+         else if valuerange<65536 then
            begin
              uopsize := OS_16;
              uopdef := u16inttype;

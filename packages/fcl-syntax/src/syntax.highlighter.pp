@@ -171,8 +171,6 @@ type
     procedure AddSourceToken(const aSource: string; aStart, aLength: SizeInt; aKind: TSyntaxHighlightKind; aCategory : Integer = 0);
     // Set the line of aToken and pass it to the token handler if it overlaps the range
     procedure EmitToken(var aToken: TSyntaxToken); virtual;
-    // True while Execute builds a token array: SourceText then shares short texts
-    property ShareTexts : Boolean Read FShareTexts Write FShareTexts;
   public
     class procedure Register;
     class function RegisterCategory(const category: string): Integer;
@@ -195,6 +193,8 @@ type
     property RangeFrom : Integer Read FRangeFrom;
     // Last line of the range, -1 if there is no upper limit
     property RangeTo : Integer Read FRangeTo;
+    // Share identical short token texts; Execute returning an array always shares them
+    property ShareTexts : Boolean Read FShareTexts Write FShareTexts;
   end;
   TSyntaxHighlighterClass = class of TSyntaxHighlighter;
 
@@ -501,16 +501,21 @@ begin
       lHash := lHash * 31 + Ord(lText[I]);
     lSlot := (lHash xor (lHash shr 11)) and (SharedTextSlots - 1);
     if (Length(FSharedTexts[lSlot]) = aLength)
-       and (CompareByte(Pointer(FSharedTexts[lSlot])^, lText^, aLength) = 0)
-       and (StringCodePage(FSharedTexts[lSlot]) = StringCodePage(aSource)) then
+       and (CompareByte(Pointer(FSharedTexts[lSlot])^, lText^, aLength * SizeOf(Char)) = 0)
+{$IF SizeOf(Char) = 1}
+       and (StringCodePage(FSharedTexts[lSlot]) = StringCodePage(aSource))
+{$ENDIF}
+       then
       begin
       aText := FSharedTexts[lSlot];
       Exit;
       end;
     end;
   SetString(aText, lText, aLength);
+{$IF SizeOf(Char) = 1}
   if StringCodePage(aText) <> StringCodePage(aSource) then
     SetCodePage(RawByteString(aText), StringCodePage(aSource), False);
+{$ENDIF}
   if lSlot >= 0 then
     FSharedTexts[lSlot] := aText;
 end;
@@ -587,13 +592,16 @@ end;
 
 function TSyntaxHighlighter.Execute(const aSource: string): TSyntaxTokenArray;
 
+var
+  lShareTexts: Boolean;
 begin
   FTokens.Reset;
+  lShareTexts:=FShareTexts;
   FShareTexts:=True;
   try
     Execute(aSource,@StoreToken);
   finally
-    FShareTexts:=False;
+    FShareTexts:=lShareTexts;
   end;
   Result:=FTokens.GetTokens;
 end;

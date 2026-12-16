@@ -313,8 +313,21 @@ interface
     procedure inserttypeconv(var p:tnode;def:tdef);
     procedure inserttypeconv_explicit(var p:tnode;def:tdef);
     procedure inserttypeconv_internal(var p:tnode;def:tdef);
-    procedure arrayconstructor_to_set(var p : tnode);inline;
-    function arrayconstructor_to_set(p:tnode;freep:boolean):tnode;
+
+    { Converts an array constructor into a set
+
+      contextdef is the set or ordinal type which determines the range of
+      variable set elements (e.g. the destination set type of an assignment),
+      nil if there is none. Contextdef is not needed, but it helps to strip down the number
+      of elements of the resulting set. Example:
+
+      <set of byte>:=[<word>]
+
+      There is no need to create first a temporary set with 65536 elements and then convert it
+      to a set of byte. Instead, the word variable can be already clamped down to a byte before
+      creating the set. }
+    procedure arrayconstructor_to_set(var p : tnode;contextdef : tdef = nil);inline;
+    function arrayconstructor_to_set(p:tnode;freep:boolean;contextdef : tdef = nil):tnode;
     function arrayconstructor_can_be_set(p:tnode):boolean;
     procedure insert_varargstypeconv(var p : tnode; iscvarargs: boolean);
 
@@ -417,20 +430,96 @@ implementation
                     Array constructor to Set Conversion
 *****************************************************************************}
 
-    procedure arrayconstructor_to_set(var p : tnode);
+    procedure arrayconstructor_to_set(var p : tnode;contextdef : tdef);
       begin
-        p:=arrayconstructor_to_set(p,true);
+        p:=arrayconstructor_to_set(p,true,contextdef);
       end;
 
-    function arrayconstructor_to_set(p:tnode;freep:boolean):tnode;
+    function arrayconstructor_to_set(p:tnode;freep:boolean;contextdef : tdef):tnode;
       var
         constp      : tsetconstnode;
         p2,p3,p4    : tnode;
         hdef        : tdef;
         constsetlo,
         constsethi  : TConstExprInt;
+        { type to which variable integer elements are converted and the
+          lowest/highest element they can contribute }
+        varelementdef : tdef;
+        minelem,
+        maxelem     : asizeint;
+        hdefwidened : boolean;
+
+        { determines varelementdef, minelem and maxelem: variable integer elements are
+          range checked against/truncated to a type whose range the set covers,
+          so they can be added without further checks }
+        procedure init_varelementdef;
+          var
+            ctxelemdef : tdef;
+            l,h : TConstExprInt;
+          begin
+            varelementdef:=u8inttype;
+            minelem:=0;
+            maxelem:=high(byte);
+            { TP and Delphi: always a byte }
+            if max_set_element<=high(byte) then
+              exit;
+            ctxelemdef:=nil;
+            if assigned(contextdef) then
+              case contextdef.typ of
+                setdef:
+                  ctxelemdef:=tsetdef(contextdef).elementdef;
+                orddef,
+                enumdef:
+                  ctxelemdef:=contextdef;
+                else
+                  ;
+              end;
+            if assigned(ctxelemdef) then
+              begin
+                getrange(ctxelemdef,l,h);
+                { only elements in the range of the context matter }
+                if h<=high(byte) then
+                  exit;
+                { use the type of the context, so e.g. s:=s+[i] can be done in place }
+                if is_integer(ctxelemdef) and
+                   (l>=0) and
+                   (h<max_set_element) then
+                  begin
+                    varelementdef:=ctxelemdef;
+                    minelem:=l.svalue;
+                    maxelem:=h.svalue;
+                    exit;
+                  end;
+              end;
+            { a set of 0..65535 covers all values of a word }
+            if max_set_element<>high(word) then
+              internalerror(2026103002);
+            varelementdef:=u16inttype;
+            maxelem:=high(word);
+          end;
+
+        { convert the elements added before hdef was widened to the new hdef }
+        procedure convert_set_elements(n : tnode);
+          var
+            elem : tsetelementnode;
+          begin
+            while n.nodetype=addn do
+              begin
+                if taddnode(n).right.nodetype<>setelementn then
+                  internalerror(2026103001);
+                elem:=tsetelementnode(taddnode(n).right);
+                if not equal_defs(elem.left.resultdef,hdef) then
+                  inserttypeconv(elem.left,hdef);
+                if assigned(elem.right) and
+                   not equal_defs(elem.right.resultdef,hdef) then
+                  inserttypeconv(elem.right,hdef);
+                n:=taddnode(n).left;
+              end;
+          end;
 
         procedure update_constsethi(def:tdef; maybetruncenumrange: boolean);
+          var
+            elemlo,elemhi : TConstExprInt;
           begin
             if (def.typ=orddef) and
                ((torddef(def).high>=constsethi) or
@@ -445,20 +534,34 @@ implementation
                   end
                 else
                   begin
-                    if (torddef(def).high>=constsethi) then
-                      constsethi:=torddef(def).high;
-                    if (torddef(def).low<=constsetlo) then
-                      constsetlo:=torddef(def).low;
+                    { variable elements are converted to varelementdef, so they
+                      contribute only elements in minelem..maxelem }
+                    elemhi:=torddef(def).high;
+                    if elemhi>maxelem then
+                      elemhi:=maxelem;
+                    elemlo:=torddef(def).low;
+                    if elemlo<minelem then
+                      elemlo:=minelem;
+                    if elemhi>=constsethi then
+                      constsethi:=elemhi;
+                    if elemlo<=constsetlo then
+                      constsetlo:=elemlo;
                     if hdef=nil then
                       begin
                          if (constsethi>255) or
                             (torddef(def).low<0) then
-                           hdef:=u8inttype
+                           hdef:=varelementdef
                          else
                            hdef:=def;
+                      end
+                    { an integer element type chosen for earlier elements might be too small now }
+                    else if (constsethi>255) and
+                       is_integer(hdef) and
+                       (constsethi>torddef(hdef).high) then
+                      begin
+                        hdef:=varelementdef;
+                        hdefwidened:=true;
                       end;
-                    if constsethi>255 then
-                      constsethi:=255;
                     if constsetlo<0 then
                       constsetlo:=0;
                   end;
@@ -485,9 +588,18 @@ implementation
               end;
           end;
 
+        { type to which constant integer set elements are converted }
+        function constelementdef : tdef;
+          begin
+            if max_set_element<=high(byte) then
+              result:=u8inttype
+            else
+              result:=u16inttype;
+          end;
+
         procedure do_set(pos : longint);
           begin
-            if (pos and not $ff)<>0 then
+            if (pos<0) or (pos>max_set_element) then
               begin
                 Message(parser_e_illegal_set_expr);
                 exit;
@@ -496,9 +608,9 @@ implementation
              constsethi:=pos;
             if pos<constsetlo then
              constsetlo:=pos;
-            if DynSetIn(constp.value_set,pos) then
+            if pos in constp.value_set then
               Message(parser_e_illegal_set_expr);
-            DynSetInclude(constp.value_set,pos);
+            constp.value_set.Include(pos);
           end;
 
       var
@@ -512,9 +624,12 @@ implementation
         if p.nodetype<>arrayconstructorn then
           internalerror(200205105);
         hdef:=nil;
+        hdefwidened:=false;
+        varelementdef:=nil;
+        init_varelementdef;
         { make sure to set constsetlo correctly for empty sets }
         if assigned(tarrayconstructornode(p).left) then
-          constsetlo:=high(aint)
+          constsetlo:=high(asizeint)
         else
           constsetlo:=0;
         constsethi:=0;
@@ -603,8 +718,8 @@ implementation
                                  end
                                else
                                  begin
-                                   inserttypeconv(p3,u8inttype);
-                                   inserttypeconv(p2,u8inttype);
+                                   inserttypeconv(p3,constelementdef);
+                                   inserttypeconv(p2,constelementdef);
                                  end;
 
                               if tordconstnode(p2).value.svalue>tordconstnode(p3).value.svalue then
@@ -629,7 +744,7 @@ implementation
                               else if first then
                                 hdef:=p3.resultdef
                               else
-                                inserttypeconv(p3,u8inttype);
+                                inserttypeconv(p3,varelementdef);
                               p4:=csetelementnode.create(p2,p3);
                             end;
                          end;
@@ -644,7 +759,7 @@ implementation
                           else if not(is_integer(p2.resultdef)) and first then
                             hdef:=p2.resultdef
                           else
-                            inserttypeconv(p2,u8inttype);
+                            inserttypeconv(p2,constelementdef);
 
                           if not(is_integer(p2.resultdef)) then
                             update_constsethi(p2.resultdef,true);
@@ -662,7 +777,7 @@ implementation
                           else if not(is_integer(p2.resultdef)) and first then
                             hdef:=p2.resultdef
                           else
-                            inserttypeconv(p2,u8inttype);
+                            inserttypeconv(p2,varelementdef);
 
                           p4:=csetelementnode.create(p2,nil);
                         end;
@@ -684,7 +799,14 @@ implementation
               first:=false;
             end;
           if (hdef=nil) then
-            hdef:=u8inttype;
+            begin
+              if constsethi>high(byte) then
+                hdef:=constelementdef
+              else
+                hdef:=u8inttype;
+            end
+          else if hdefwidened then
+            convert_set_elements(result);
          end
         else
          begin
@@ -1788,7 +1910,7 @@ implementation
         hp:=left;
         left:=nil;
         { create a set constructor tree }
-        arrayconstructor_to_set(hp);
+        arrayconstructor_to_set(hp,totypedef);
         if is_emptyset(hp) then
           begin
             { enforce the result type for an empty set }
@@ -3058,8 +3180,20 @@ implementation
                      (not is_managed_type(left.resultdef) or
                      { different kinds of refcounted types may need calls
                        to different kinds of refcounting helpers }
-                      (resultdef=left.resultdef)) then
-                   begin
+                      (resultdef=left.resultdef)) and
+                     { changing the type of a range checked integer conversion
+                       would make it check the range of the new type, e.g.
+                       smallint(tsubrange(longintvar)) on 16 bit targets would
+                       check only the range of smallint, so keep this conversion }
+                     not((left.nodetype=typeconvn) and
+                       (cs_check_range in left.localswitches) and
+                       { play safe }
+                       (left.resultdef.typ=orddef) and
+                       (resultdef.typ=orddef) and
+                       ((torddef(left.resultdef).low<>torddef(resultdef).low) or
+                       (torddef(left.resultdef).high<>torddef(resultdef).high))
+                     ) then
+                    begin
 {$ifdef llvm}
                      { we still may have to insert a type conversion at the
                        llvm level }
@@ -3998,6 +4132,7 @@ implementation
                     (left.resultdef.size>=resultdef.size) and
                     equal_defs(ttypeconvnode(left).left.resultdef,resultdef) then
                     begin
+                      MessagePos2(fileinfo,opt_r_removed_int_conv,left.resultdef.typename,resultdef.typename);
                       result:=ttypeconvnode(left).left;
                       ttypeconvnode(left).left:=nil;
                       exit;

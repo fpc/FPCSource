@@ -274,6 +274,7 @@ type
     function TryGetMutableValue(const AKey: TKey; out APValue: PValue): Boolean;
     function TryGetValue(const AKey: TKey; out AValue: TValue): Boolean;
     function TryAdd(const AKey: TKey; const AValue: TValue): Boolean;
+    function TryGetEqualKey(const AKey: TKey; out AFoundKey: TKey): Boolean;
     procedure AddOrSetValue(const AKey: TKey; const AValue: TValue);
     function ContainsKey(const AKey: TKey): Boolean; inline;
     function ContainsValue(const AValue: TValue): Boolean; overload;
@@ -323,11 +324,6 @@ type
   end;
 
   TOpenAddressingSH<OPEN_ADDRESSING_CONSTRAINTS> = class(TOpenAddressingTombstones<OPEN_ADDRESSING_CONSTRAINTS>)
-  private type // for workaround Lazarus bug #25613
-    _TItem = record
-      Hash: UInt32;
-      Pair: TPair<TKey, TValue>;
-    end;
   protected
     function FindBucketIndex(const AItems: TArray<TItem>; const AKey: TKey;
       out AHash: UInt32): SizeInt; override; overload;
@@ -351,11 +347,6 @@ type
   end;
 
   TOpenAddressingDH<OPEN_ADDRESSING_CONSTRAINTS> = class(TOpenAddressingTombstones<OPEN_ADDRESSING_CONSTRAINTS>)
-  private type // for workaround Lazarus bug #25613
-    _TItem = record
-      Hash: UInt32;
-      Pair: TPair<TKey, TValue>;
-    end;
   private
     R: UInt32;
   protected

@@ -36,6 +36,9 @@ type
     Function AssertObjectProp(APropName : String) : TJSONObject;
     Function AssertArrayProp(APropName : String) : TJSONArray;
     Function StreamObject(AObject : TObject) : TJSONObject;
+    Function CreateDynArrayComp : TDynArrayComponent;
+    Function AssertArrayPropCount(APropName : String; ACount : Integer) : TJSONArray;
+    Procedure DoStreamMethodArray;
     Property RJ : TJSONStreamer read FRJ;
     Property SR : TJSONObject Read FSR Write FSR;
   published
@@ -112,6 +115,42 @@ type
     Procedure TestChildren;
     Procedure TestChildren2;
     Procedure TestLowercase;
+    Procedure TestDynArrayEmpty;
+    Procedure TestDynArrayInteger;
+    Procedure TestDynArrayByte;
+    Procedure TestDynArraySmallInt;
+    Procedure TestDynArrayInt64;
+    Procedure TestDynArrayQWord;
+    Procedure TestDynArraySingle;
+    Procedure TestDynArrayDouble;
+    Procedure TestDynArrayExtended;
+    Procedure TestDynArrayCurrency;
+    Procedure TestDynArrayDateTimeAsFloat;
+    Procedure TestDynArrayDateTimeAsString;
+    Procedure TestDynArrayDateAsString;
+    Procedure TestDynArrayTimeAsString;
+    Procedure TestDynArrayBoolean;
+    Procedure TestDynArrayEnum;
+    Procedure TestDynArrayEnumAsInteger;
+    Procedure TestDynArraySet;
+    Procedure TestDynArraySetAsString;
+    Procedure TestDynArrayChar;
+    Procedure TestDynArrayWideChar;
+    Procedure TestDynArrayAnsiString;
+    Procedure TestDynArrayUnicodeString;
+    Procedure TestDynArrayWideString;
+    Procedure TestDynArrayShortString;
+    Procedure TestDynArrayVariant;
+    Procedure TestDynArrayNested;
+    Procedure TestDynArrayComponentsByName;
+    Procedure TestDynArrayComponentsInline;
+    Procedure TestDynArrayUnsupported;
+    Procedure TestDateProp;
+    Procedure TestTimeProp;
+    Procedure TestDatePropAsFloat;
+    Procedure TestUnderscorePrefixKept;
+    Procedure TestStripUnderscorePrefix;
+    Procedure TestStripUnderscoreLowercase;
   end;
 
   { TTestJSONDeStreamer }
@@ -121,10 +160,21 @@ type
     FDS : TJSONDeStreamer;
     FJD : TJSONData;
     FToFree : TObject;
+    FUnknownNames : String;
+    FErrorJSON : TJSONStringType;
+    FGetObjectCalls : Integer;
+    FGetObjectPropName : String;
+    FGetObjectOwner : TComponent;
+    procedure DoGetIntegerComponent(Sender: TObject; AObject: TObject; Info: PPropInfo; AData: TJSONObject;
+      DataName: TJSONStringType; var AValue: TObject);
     procedure DeStream(JSON: TJSONStringType; AObject: TObject);
     procedure DeStream(JSON: TJSONObject; AObject: TObject);
     procedure DoDateTimeFormat;
     Procedure DoNullError;
+    procedure DoUnknownProperty(Sender: TObject; AObject: TObject; const AName: TJSONStringType; AValue: TJSONData; var Handled: Boolean);
+    Procedure DoDeStreamError;
+    function CreateDynArrayComp: TDynArrayComponent;
+    procedure AssertDeStreamError(const AMsg: String; AClass: ExceptClass; const AJSON: TJSONStringType; AObject: TObject);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -173,18 +223,85 @@ type
     procedure TestStrings;
     procedure TestStrings2;
     procedure TestStrings3;
+    Procedure TestDynArrayInteger;
+    Procedure TestDynArrayByte;
+    Procedure TestDynArrayInt64;
+    Procedure TestDynArrayQWord;
+    Procedure TestDynArrayFloats;
+    Procedure TestDynArrayDateTime;
+    Procedure TestDynArrayDate;
+    Procedure TestDynArrayBoolean;
+    Procedure TestDynArrayEnum;
+    Procedure TestDynArrayEnumInvalid;
+    Procedure TestDynArraySet;
+    Procedure TestDynArrayChar;
+    Procedure TestDynArrayStrings;
+    Procedure TestDynArrayShortString;
+    Procedure TestDynArrayVariant;
+    Procedure TestDynArrayNested;
+    Procedure TestDynArrayEmpty;
+    Procedure TestDynArrayNull;
+    Procedure TestDynArrayNullElement;
+    Procedure TestDynArrayNotArray;
+    Procedure TestDynArrayUnsupported;
+    Procedure TestDynArraySetter;
+    Procedure TestDynArrayComponents;
+    Procedure TestDynArrayComponentsOnGetObject;
+    Procedure TestDynArrayComponentsNoFactory;
+    Procedure TestDynArrayKeepReplaced;
+    Procedure TestDynArrayFreeReplaced;
+    Procedure TestDynArrayErrorFreesCreated;
+    Procedure TestDynArrayNullClears;
+    Procedure TestDynArrayRoundTrip;
+    procedure TestDate;
+    procedure TestTime;
+    procedure TestDateTimeISO8601;
+    procedure TestEnumInvalidName;
+    procedure TestEnumOutOfRange;
+    procedure TestSetNumericString;
+    procedure TestSetInvalidName;
+    procedure TestSetOutOfRange;
+    procedure TestUnknownPropertyIgnored;
+    procedure TestUnknownPropertyEvent;
+    procedure TestUnknownPropertyError;
+    procedure TestUnderscorePrefix;
+    procedure TestUnderscorePrefixOff;
+    procedure TestUnderscorePrefixExactMatch;
+    procedure TestObjectList;
+    procedure TestObjectListObjectsKey;
+    procedure TestObjectListNoFactory;
+    procedure TestNullFreesObject;
+    procedure TestNullKeepsReference;
+    procedure TestNullClearsStrings;
   end;
 
 implementation
 
-uses variants;
+uses variants, contnrs;
 
 { TTestJSONDeStreamer }
+
+procedure TTestJSONDeStreamer.DoGetIntegerComponent(Sender: TObject; AObject: TObject; Info: PPropInfo;
+  AData: TJSONObject; DataName: TJSONStringType; var AValue: TObject);
+
+begin
+  Inc(FGetObjectCalls);
+  if Assigned(Info) then
+    FGetObjectPropName:=Info^.Name
+  else
+    FGetObjectPropName:='';
+  AValue:=TIntegerComponent.Create(FGetObjectOwner);
+end;
+
 
 procedure TTestJSONDeStreamer.SetUp;
 begin
   inherited SetUp;
-  FDS:=TJSONDeStreamer.Create(Nil)
+  FDS:=TJSONDeStreamer.Create(Nil);
+  FGetObjectCalls:=0;
+  FGetObjectPropName:='';
+  FGetObjectOwner:=Nil;
+  FUnknownNames:='';
 end;
 
 procedure TTestJSONDeStreamer.TearDown;
@@ -727,6 +844,753 @@ begin
   AssertEquals('Item count',2,S.Count);
   AssertEquals('First item','one',S[0]);
   AssertEquals('First item','two',S[1]);
+end;
+
+procedure TTestJSONDeStreamer.DoUnknownProperty(Sender: TObject; AObject: TObject; const AName: TJSONStringType;
+  AValue: TJSONData; var Handled: Boolean);
+
+begin
+  FUnknownNames:=FUnknownNames+AName+'='+AValue.AsJSON+';';
+  Handled:=True;
+end;
+
+
+procedure TTestJSONDeStreamer.DoDeStreamError;
+
+begin
+  DS.JSONToObject(FErrorJSON,FToFree);
+end;
+
+
+function TTestJSONDeStreamer.CreateDynArrayComp: TDynArrayComponent;
+
+begin
+  Result:=TDynArrayComponent.Create(Nil);
+  FToFree:=Result;
+end;
+
+
+procedure TTestJSONDeStreamer.AssertDeStreamError(const AMsg: String; AClass: ExceptClass;
+  const AJSON: TJSONStringType; AObject: TObject);
+
+begin
+  FToFree:=AObject;
+  FErrorJSON:=AJSON;
+  AssertException(AMsg,AClass,@DoDeStreamError);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayInteger;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  DS.JSONToObject('{ "IntegerArray" : [1, -2, 2147483647] }',C);
+  AssertEquals('Length',3,Length(C.IntegerArray));
+  AssertEquals('Element 0',1,C.IntegerArray[0]);
+  AssertEquals('Element 1',-2,C.IntegerArray[1]);
+  AssertEquals('Element 2',High(Integer),C.IntegerArray[2]);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayByte;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  DS.JSONToObject('{ "ByteArray" : [0, 200, 255], "SmallIntArray" : [-300, 300] }',C);
+  AssertEquals('Byte length',3,Length(C.ByteArray));
+  AssertEquals('Byte element 1',200,C.ByteArray[1]);
+  AssertEquals('Byte element 2',255,C.ByteArray[2]);
+  AssertEquals('SmallInt length',2,Length(C.SmallIntArray));
+  AssertEquals('SmallInt element 0',-300,C.SmallIntArray[0]);
+  AssertEquals('SmallInt element 1',300,C.SmallIntArray[1]);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayInt64;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  DS.JSONToObject('{ "Int64Array" : [1099511627776, -1] }',C);
+  AssertEquals('Length',2,Length(C.Int64Array));
+  AssertEquals('Element 0',Int64(1) shl 40,C.Int64Array[0]);
+  AssertEquals('Element 1',-1,C.Int64Array[1]);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayQWord;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  DS.JSONToObject('{ "QWordArray" : [18446744073709551615, 1] }',C);
+  AssertEquals('Length',2,Length(C.QWordArray));
+  AssertTrue('Element 0',C.QWordArray[0]=High(QWord));
+  AssertTrue('Element 1',C.QWordArray[1]=1);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayFloats;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  DS.JSONToObject('{ "SingleArray" : [1.5, 2], "DoubleArray" : [2.25], "ExtendedArray" : [0.5], "CurrencyArray" : [1.25, -3] }',C);
+  AssertEquals('Single length',2,Length(C.SingleArray));
+  AssertEquals('Single element 0',1.5,C.SingleArray[0]);
+  AssertEquals('Single element 1 from integer',2,C.SingleArray[1]);
+  AssertEquals('Double element 0',2.25,C.DoubleArray[0]);
+  AssertEquals('Extended element 0',0.5,C.ExtendedArray[0]);
+  AssertEquals('Currency length',2,Length(C.CurrencyArray));
+  AssertEquals('Currency element 0',1.25,C.CurrencyArray[0]);
+  AssertEquals('Currency element 1',-3,C.CurrencyArray[1]);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayDateTime;
+
+Var
+  C : TDynArrayComponent;
+  D : TDateTime;
+
+begin
+  D:=EncodeDateTime(2024,1,2,3,4,5,0);
+  C:=CreateDynArrayComp;
+  DS.JSONToObject('{ "DateTimeArray" : ["2024-01-02T03:04:05", '+FloatToStr(D,DefaultFormatSettings)+'] }',C);
+  AssertEquals('Length',2,Length(C.DateTimeArray));
+  AssertEquals('Element 0 from string',D,C.DateTimeArray[0]);
+  AssertEquals('Element 1 from number',D,C.DateTimeArray[1],1e-9);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayDate;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  DS.JSONToObject('{ "DateArray" : ["2024-01-02"], "TimeArray" : ["03:04:05"] }',C);
+  AssertEquals('Date length',1,Length(C.DateArray));
+  AssertEquals('Date element 0',EncodeDate(2024,1,2),C.DateArray[0]);
+  AssertEquals('Time length',1,Length(C.TimeArray));
+  AssertEquals('Time element 0',EncodeTime(3,4,5,0),C.TimeArray[0],1e-9);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayBoolean;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  DS.JSONToObject('{ "BooleanArray" : [true, false, true] }',C);
+  AssertEquals('Length',3,Length(C.BooleanArray));
+  AssertEquals('Element 0',True,C.BooleanArray[0]);
+  AssertEquals('Element 1',False,C.BooleanArray[1]);
+  AssertEquals('Element 2',True,C.BooleanArray[2]);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayEnum;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  DS.JSONToObject('{ "DiceArray" : ["two", 5] }',C);
+  AssertEquals('Length',2,Length(C.DiceArray));
+  AssertEquals('Element 0 by name',Ord(two),Ord(C.DiceArray[0]));
+  AssertEquals('Element 1 by ordinal',Ord(six),Ord(C.DiceArray[1]));
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayEnumInvalid;
+
+begin
+  AssertDeStreamError('Invalid enumeration name in array',EJSONRTTI,'{ "DiceArray" : ["seven"] }',TDynArrayComponent.Create(Nil));
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArraySet;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  DS.JSONToObject('{ "ThrowsArray" : [["one", "three"], [], "two,four", [5]] }',C);
+  AssertEquals('Length',4,Length(C.ThrowsArray));
+  AssertTrue('Element 0 from names',C.ThrowsArray[0]=[one,three]);
+  AssertTrue('Element 1 empty',C.ThrowsArray[1]=[]);
+  AssertTrue('Element 2 from string',C.ThrowsArray[2]=[two,four]);
+  AssertTrue('Element 3 from ordinal',C.ThrowsArray[3]=[six]);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayChar;
+
+Var
+  C : TDynArrayComponent;
+  J : TJSONObject;
+
+begin
+  C:=CreateDynArrayComp;
+  J:=TJSONObject.Create;
+  J.Add('CharArray',TJSONArray.Create(['a','bc']));
+  J.Add('WideCharArray',TJSONArray.Create(['x',TJSONString.Create(UnicodeString(WideChar($E9)))]));
+  DeStream(J,C);
+  AssertEquals('Char length',2,Length(C.CharArray));
+  AssertEquals('Char element 0','a',C.CharArray[0]);
+  AssertEquals('Char element 1 uses first character','b',C.CharArray[1]);
+  AssertEquals('WideChar length',2,Length(C.WideCharArray));
+  AssertTrue('WideChar element 0',C.WideCharArray[0]='x');
+  AssertTrue('WideChar element 1',C.WideCharArray[1]=WideChar($E9));
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayStrings;
+
+Var
+  C : TDynArrayComponent;
+  J : TJSONObject;
+
+begin
+  C:=CreateDynArrayComp;
+  J:=TJSONObject.Create;
+  J.Add('AnsiStringArray',TJSONArray.Create(['one','']));
+  J.Add('UnicodeStringArray',TJSONArray.Create([TJSONString.Create('caf'+WideChar($E9))]));
+  J.Add('WideStringArray',TJSONArray.Create([TJSONString.Create('na'+WideChar($EF)+'ve')]));
+  DeStream(J,C);
+  AssertEquals('AnsiString length',2,Length(C.AnsiStringArray));
+  AssertEquals('AnsiString element 0','one',C.AnsiStringArray[0]);
+  AssertEquals('AnsiString element 1','',C.AnsiStringArray[1]);
+  AssertEquals('UnicodeString length',1,Length(C.UnicodeStringArray));
+  AssertTrue('UnicodeString element 0',C.UnicodeStringArray[0]='caf'+WideChar($E9));
+  AssertEquals('WideString length',1,Length(C.WideStringArray));
+  AssertTrue('WideString element 0',C.WideStringArray[0]='na'+WideChar($EF)+'ve');
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayShortString;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  DS.JSONToObject('{ "ShortStringArray" : ["short", "much too long for it"] }',C);
+  AssertEquals('Length',2,Length(C.ShortStringArray));
+  AssertEquals('Element 0','short',C.ShortStringArray[0]);
+  AssertEquals('Element 1 truncated to maximum length','much too l',C.ShortStringArray[1]);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayVariant;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  DS.JSONToObject('{ "VariantArray" : [1, "a", true, null] }',C);
+  AssertEquals('Length',4,Length(C.VariantArray));
+  AssertEquals('Element 0',1,C.VariantArray[0]);
+  AssertEquals('Element 1','a',String(C.VariantArray[1]));
+  AssertEquals('Element 2',True,Boolean(C.VariantArray[2]));
+  AssertTrue('Element 3 is null',VarIsNull(C.VariantArray[3]));
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayNested;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  DS.JSONToObject('{ "StringArrayArray" : [["a"], [], ["b", "c"]] }',C);
+  AssertEquals('Length',3,Length(C.StringArrayArray));
+  AssertEquals('Element 0 length',1,Length(C.StringArrayArray[0]));
+  AssertEquals('Element 0,0','a',C.StringArrayArray[0][0]);
+  AssertEquals('Element 1 length',0,Length(C.StringArrayArray[1]));
+  AssertEquals('Element 2 length',2,Length(C.StringArrayArray[2]));
+  AssertEquals('Element 2,1','c',C.StringArrayArray[2][1]);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayEmpty;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  C.IntegerArray:=[1,2];
+  DS.JSONToObject('{ "IntegerArray" : [] }',C);
+  AssertEquals('Empty JSON array empties the property',0,Length(C.IntegerArray));
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayNull;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  C.IntegerArray:=[1,2];
+  DS.JSONToObject('{ "IntegerArray" : null }',C);
+  AssertEquals('Null empties the property',0,Length(C.IntegerArray));
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayNullElement;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  DS.JSONToObject('{ "IntegerArray" : [1, null, 3], "AnsiStringArray" : [null, "b"] }',C);
+  AssertEquals('Integer length',3,Length(C.IntegerArray));
+  AssertEquals('Null integer element is zero',0,C.IntegerArray[1]);
+  AssertEquals('Integer element 2',3,C.IntegerArray[2]);
+  AssertEquals('Null string element is empty','',C.AnsiStringArray[0]);
+  AssertEquals('String element 1','b',C.AnsiStringArray[1]);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayNotArray;
+
+begin
+  AssertDeStreamError('Number for dynamic array',EJSONRTTI,'{ "IntegerArray" : 1 }',TDynArrayComponent.Create(Nil));
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayUnsupported;
+
+begin
+  AssertDeStreamError('Method elements are not supported',EJSONRTTI,'{ "MethodArray" : [null, 1] }',TDynMethodArrayComponent.Create(Nil));
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArraySetter;
+
+Var
+  C : TDynArraySetterComponent;
+
+begin
+  C:=TDynArraySetterComponent.Create(Nil);
+  FToFree:=C;
+  DS.JSONToObject('{ "IntegerArray" : [4, 5] }',C);
+  AssertEquals('Setter called once',1,C.SetCount);
+  AssertEquals('Length',2,Length(C.IntegerArray));
+  AssertEquals('Element 1',5,C.IntegerArray[1]);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayComponents;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  DS.JSONToObject('{ "ComponentArray" : [{ "IntProp" : 5 }, null, { "IntProp" : 6 }] }',C);
+  AssertEquals('Length',3,Length(C.ComponentArray));
+  AssertEquals('Element 0 value',5,C.ComponentArray[0].IntProp);
+  AssertNull('Null element',C.ComponentArray[1]);
+  AssertEquals('Element 2 value',6,C.ComponentArray[2].IntProp);
+  AssertSame('Element owned by destreamed component',C,C.ComponentArray[0].Owner);
+  AssertEquals('Component count',2,C.ComponentCount);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayComponentsOnGetObject;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  FGetObjectOwner:=C;
+  DS.OngetObject:=@DoGetIntegerComponent;
+  DS.JSONToObject('{ "ComponentArray" : [{ "IntProp" : 7 }] }',C);
+  AssertEquals('OnGetObject called',1,FGetObjectCalls);
+  AssertEquals('OnGetObject gets array property','ComponentArray',FGetObjectPropName);
+  AssertEquals('Length',1,Length(C.ComponentArray));
+  AssertEquals('Element 0 value',7,C.ComponentArray[0].IntProp);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayComponentsNoFactory;
+
+begin
+  AssertDeStreamError('No instance for component element',EJSONRTTI,'{ "ComponentArray" : [{ "IntProp" : 7 }] }',TDynArrayPersistent.Create);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayKeepReplaced;
+
+Var
+  C : TDynArrayComponent;
+  lOld : TIntegerComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  lOld:=TIntegerComponent.Create(C);
+  C.ComponentArray:=[lOld];
+  DS.JSONToObject('{ "ComponentArray" : [{ "IntProp" : 1 }] }',C);
+  AssertEquals('Old element kept alive',2,C.ComponentCount);
+  AssertTrue('New element replaces old',C.ComponentArray[0]<>lOld);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayFreeReplaced;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  C.ComponentArray:=[TIntegerComponent.Create(C)];
+  DS.Options:=[jdoFreeReplacedObjects];
+  DS.JSONToObject('{ "ComponentArray" : [{ "IntProp" : 1 }] }',C);
+  AssertEquals('Old element freed',1,C.ComponentCount);
+  AssertEquals('New element value',1,C.ComponentArray[0].IntProp);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayErrorFreesCreated;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=TDynArrayComponent.Create(Nil);
+  AssertDeStreamError('Invalid element data',EConvertError,'{ "ComponentArray" : [{ "IntProp" : 1 }, { "IntProp" : "x" }] }',C);
+  AssertEquals('Created elements freed',0,C.ComponentCount);
+  AssertEquals('Property unchanged',0,Length(C.ComponentArray));
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayNullClears;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  C.ComponentArray:=[TIntegerComponent.Create(C)];
+  DS.Options:=[jdoNullClearsProperty,jdoFreeReplacedObjects];
+  DS.JSONToObject('{ "ComponentArray" : null }',C);
+  AssertEquals('Property cleared',0,Length(C.ComponentArray));
+  AssertEquals('Element freed',0,C.ComponentCount);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDynArrayRoundTrip;
+
+Var
+  C1,C2 : TDynArrayComponent;
+  S : TJSONStreamer;
+  lExpected : TJSONStringType;
+  lCompo : TIntegerComponent;
+
+begin
+  S:=TJSONStreamer.Create(Nil);
+  C1:=TDynArrayComponent.Create(Nil);
+  try
+    S.Options:=[jsoComponentsInline,jsoDateTimeAsString];
+    C1.IntegerArray:=[1,-2];
+    C1.ByteArray:=[255];
+    C1.SmallIntArray:=[-300];
+    C1.Int64Array:=[Int64(1) shl 40];
+    C1.QWordArray:=[High(QWord)];
+    C1.SingleArray:=[1.5];
+    C1.DoubleArray:=[2.25];
+    C1.ExtendedArray:=[0.5];
+    C1.CurrencyArray:=[1.25];
+    C1.DateTimeArray:=[EncodeDateTime(2024,1,2,3,4,5,0)];
+    C1.DateArray:=[EncodeDate(2024,1,2)];
+    C1.TimeArray:=[EncodeTime(3,4,5,0)];
+    C1.BooleanArray:=[True,False];
+    C1.DiceArray:=[three];
+    C1.ThrowsArray:=[[one,six]];
+    C1.CharArray:=['z'];
+    C1.WideCharArray:=[WideChar($E9)];
+    C1.AnsiStringArray:=['ansi'];
+    C1.UnicodeStringArray:=['unicode'];
+    C1.WideStringArray:=['wide'];
+    C1.ShortStringArray:=['short'];
+    C1.VariantArray:=[1,'a',True];
+    C1.StringArrayArray:=[['a','b'],['c']];
+    lCompo:=TIntegerComponent.Create(C1);
+    lCompo.IntProp:=9;
+    C1.ComponentArray:=[lCompo];
+    lExpected:=S.ObjectToJSONString(C1);
+    C2:=CreateDynArrayComp;
+    DS.JSONToObject(lExpected,C2);
+    AssertEquals('Round trip result',lExpected,S.ObjectToJSONString(C2));
+  finally
+    C1.Free;
+    S.Free;
+  end;
+end;
+
+
+procedure TTestJSONDeStreamer.TestDate;
+
+Var
+  C : TDateComponent;
+
+begin
+  C:=TDateComponent.Create(Nil);
+  DeStream('{ "DateProp" : "2024-12-31" }',C);
+  AssertEquals('Date value',EncodeDate(2024,12,31),C.DateProp);
+end;
+
+
+procedure TTestJSONDeStreamer.TestTime;
+
+Var
+  C : TDateComponent;
+
+begin
+  C:=TDateComponent.Create(Nil);
+  DeStream('{ "TimeProp" : "23:59:58" }',C);
+  AssertEquals('Time value',EncodeTime(23,59,58,0),C.TimeProp,1e-9);
+end;
+
+
+procedure TTestJSONDeStreamer.TestDateTimeISO8601;
+
+Var
+  E : TDateTimeComponent;
+
+begin
+  E:=TDateTimeComponent.Create(Nil);
+  DeStream('{"DateTimeProp" : "2024-01-02T03:04:05.123Z"}',E);
+  AssertEquals('Value with milliseconds',EncodeDateTime(2024,1,2,3,4,5,123),E.DateTimeProp,1e-9);
+end;
+
+
+procedure TTestJSONDeStreamer.TestEnumInvalidName;
+
+begin
+  AssertDeStreamError('Invalid enumeration name',EJSONRTTI,'{ "Dice" : "seven" }',TEnumComponent.Create(Nil));
+end;
+
+
+procedure TTestJSONDeStreamer.TestEnumOutOfRange;
+
+begin
+  AssertDeStreamError('Enumeration ordinal out of range',EJSONRTTI,'{ "Dice" : 9 }',TEnumComponent.Create(Nil));
+end;
+
+
+procedure TTestJSONDeStreamer.TestSetNumericString;
+
+Var
+  C : TSetComponent;
+
+begin
+  C:=TSetComponent.Create(Nil);
+  DeStream('{ "Throw" : ["0", "two"] }',C);
+  AssertTrue('Numeric string and name',C.Throw=[one,two]);
+end;
+
+
+procedure TTestJSONDeStreamer.TestSetInvalidName;
+
+begin
+  AssertDeStreamError('Invalid set element name',EJSONRTTI,'{ "Throw" : ["seven"] }',TSetComponent.Create(Nil));
+end;
+
+
+procedure TTestJSONDeStreamer.TestSetOutOfRange;
+
+begin
+  AssertDeStreamError('Set element ordinal out of range',EJSONRTTI,'{ "Throw" : [9] }',TSetComponent.Create(Nil));
+end;
+
+
+procedure TTestJSONDeStreamer.TestUnknownPropertyIgnored;
+
+Var
+  C : TIntegerComponent;
+
+begin
+  C:=TIntegerComponent.Create(Nil);
+  DeStream('{ "IntProp" : 1, "Other" : 2 }',C);
+  AssertEquals('Known property set',1,C.IntProp);
+end;
+
+
+procedure TTestJSONDeStreamer.TestUnknownPropertyEvent;
+
+Var
+  C : TIntegerComponent;
+
+begin
+  C:=TIntegerComponent.Create(Nil);
+  DS.OnUnknownProperty:=@DoUnknownProperty;
+  DS.Options:=[jdoErrorOnUnknownProperty];
+  DeStream('{ "Other" : 2, "IntProp" : 1, "More" : "x" }',C);
+  AssertEquals('Known property set',1,C.IntProp);
+  AssertEquals('Unknown members passed to event','Other=2;More="x";',FUnknownNames);
+end;
+
+
+procedure TTestJSONDeStreamer.TestUnknownPropertyError;
+
+begin
+  DS.Options:=[jdoErrorOnUnknownProperty];
+  AssertDeStreamError('Unknown member',EJSONRTTI,'{ "IntProp" : 1, "Other" : 2 }',TIntegerComponent.Create(Nil));
+end;
+
+
+procedure TTestJSONDeStreamer.TestUnderscorePrefix;
+
+Var
+  C : TKeywordComponent;
+
+begin
+  C:=TKeywordComponent.Create(Nil);
+  DS.Options:=[jdoStripUnderscorePrefix,jdoErrorOnUnknownProperty];
+  DeStream('{ "type" : "a", "end" : 2 }',C);
+  AssertEquals('_type from type','a',C._type);
+  AssertEquals('_end from end',2,C._end);
+end;
+
+
+procedure TTestJSONDeStreamer.TestUnderscorePrefixOff;
+
+Var
+  C : TKeywordComponent;
+
+begin
+  C:=TKeywordComponent.Create(Nil);
+  DeStream('{ "type" : "a", "end" : 2 }',C);
+  AssertEquals('_type not matched','',C._type);
+  AssertEquals('_end not matched',0,C._end);
+end;
+
+
+procedure TTestJSONDeStreamer.TestUnderscorePrefixExactMatch;
+
+Var
+  C : TKeywordComponent;
+
+begin
+  C:=TKeywordComponent.Create(Nil);
+  DS.Options:=[jdoStripUnderscorePrefix];
+  DeStream('{ "type" : "a", "_type" : "b" }',C);
+  AssertEquals('Exact name has precedence','b',C._type);
+end;
+
+
+procedure TTestJSONDeStreamer.TestObjectList;
+
+Var
+  C : TObjectListComponent;
+
+begin
+  C:=TObjectListComponent.Create(Nil);
+  C.ObjectListProp.Add(TIntegerComponent.Create(Nil));
+  DS.OngetObject:=@DoGetIntegerComponent;
+  DeStream('{ "ObjectListProp" : [{ "IntProp" : 1 }, { "IntProp" : 2 }] }',C);
+  AssertEquals('OnGetObject called per element',2,FGetObjectCalls);
+  AssertEquals('OnGetObject gets list property','ObjectListProp',FGetObjectPropName);
+  AssertEquals('List count',2,C.ObjectListProp.Count);
+  AssertEquals('Element 0 value',1,TIntegerComponent(C.ObjectListProp[0]).IntProp);
+  AssertEquals('Element 1 value',2,TIntegerComponent(C.ObjectListProp[1]).IntProp);
+end;
+
+
+procedure TTestJSONDeStreamer.TestObjectListObjectsKey;
+
+Var
+  L : TObjectList;
+
+begin
+  L:=TObjectList.Create(True);
+  DS.OngetObject:=@DoGetIntegerComponent;
+  DeStream('{ "Objects" : [{ "IntProp" : 4 }] }',L);
+  AssertEquals('List count',1,L.Count);
+  AssertEquals('Element 0 value',4,TIntegerComponent(L[0]).IntProp);
+end;
+
+
+procedure TTestJSONDeStreamer.TestObjectListNoFactory;
+
+begin
+  AssertDeStreamError('No instance for list element',EJSONRTTI,'{ "ObjectListProp" : [{ "IntProp" : 1 }] }',TObjectListComponent.Create(Nil));
+end;
+
+
+procedure TTestJSONDeStreamer.TestNullFreesObject;
+
+Var
+  C : TComponentPropComponent;
+
+begin
+  C:=TComponentPropComponent.Create(Nil);
+  C.CompProp:=TIntegerComponent.Create(C);
+  DS.Options:=[jdoNullClearsProperty];
+  DeStream('{ "CompProp" : null }',C);
+  AssertNull('Property cleared',C.CompProp);
+  AssertEquals('Owned object freed',0,C.ComponentCount);
+end;
+
+
+procedure TTestJSONDeStreamer.TestNullKeepsReference;
+
+Var
+  C : TComponentPropComponent;
+  lOther : TComponent;
+
+begin
+  lOther:=TComponent.Create(Nil);
+  try
+    C:=TComponentPropComponent.Create(Nil);
+    C.CompProp:=TIntegerComponent.Create(lOther);
+    DS.Options:=[jdoNullClearsProperty];
+    DeStream('{ "CompProp" : null }',C);
+    AssertNull('Property cleared',C.CompProp);
+    AssertEquals('Referenced component not freed',1,lOther.ComponentCount);
+  finally
+    lOther.Free;
+  end;
+end;
+
+
+procedure TTestJSONDeStreamer.TestNullClearsStrings;
+
+Var
+  C : TStringsComponent;
+
+begin
+  C:=TStringsComponent.Create(Nil);
+  DS.Options:=[jdoNullClearsProperty];
+  DeStream('{ "StringsProp" : null }',C);
+  AssertNotNull('Strings instance kept',C.StringsProp);
+  AssertEquals('Strings cleared',0,C.StringsProp.Count);
 end;
 
 { TTestJSONStreamer }
@@ -1933,6 +2797,577 @@ begin
   StreamObject(TBooleanComponent.Create(nil));
   AssertPropCount(1);
   AssertProp('booleanprop',False);
+end;
+
+function TTestJSONStreamer.CreateDynArrayComp: TDynArrayComponent;
+
+begin
+  Result:=TDynArrayComponent.Create(Nil);
+  FToFree:=Result;
+end;
+
+
+function TTestJSONStreamer.AssertArrayPropCount(APropName: String; ACount: Integer): TJSONArray;
+
+begin
+  Result:=AssertArrayProp(APropName);
+  AssertEquals('Element count of '+APropName,ACount,Result.Count);
+end;
+
+
+procedure TTestJSONStreamer.DoStreamMethodArray;
+
+Var
+  C : TDynMethodArrayComponent;
+  lMethods : TDynMethodArray;
+
+begin
+  C:=TDynMethodArrayComponent.Create(Nil);
+  lMethods:=[];
+  SetLength(lMethods,1);
+  C.MethodArray:=lMethods;
+  StreamObject(C);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayEmpty;
+
+begin
+  StreamObject(CreateDynArrayComp);
+  AssertArrayPropCount('IntegerArray',0);
+  AssertArrayPropCount('ComponentArray',0);
+  AssertArrayPropCount('StringArrayArray',0);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayInteger;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  C.IntegerArray:=[1,-2,High(Integer)];
+  StreamObject(C);
+  AssertArrayPropCount('IntegerArray',3);
+  AssertProp('IntegerArray',[1,-2,High(Integer)]);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayByte;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  C.ByteArray:=[0,200,255];
+  StreamObject(C);
+  AssertArrayPropCount('ByteArray',3);
+  AssertProp('ByteArray',[0,200,255]);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArraySmallInt;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  C.SmallIntArray:=[-300,300];
+  StreamObject(C);
+  AssertArrayPropCount('SmallIntArray',2);
+  AssertProp('SmallIntArray',[-300,300]);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayInt64;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+
+begin
+  C:=CreateDynArrayComp;
+  C.Int64Array:=[Int64(1) shl 40,-1];
+  StreamObject(C);
+  A:=AssertArrayPropCount('Int64Array',2);
+  AssertEquals('Element 0 is a number',jtNumber,A.Types[0]);
+  AssertEquals('Element 0 value',Int64(1) shl 40,A.Int64s[0]);
+  AssertEquals('Element 1 value',-1,A.Int64s[1]);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayQWord;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+
+begin
+  C:=CreateDynArrayComp;
+  C.QWordArray:=[High(QWord),1];
+  StreamObject(C);
+  A:=AssertArrayPropCount('QWordArray',2);
+  AssertTrue('Element 0 value',A.QWords[0]=High(QWord));
+  AssertTrue('Element 1 value',A.QWords[1]=1);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArraySingle;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+
+begin
+  C:=CreateDynArrayComp;
+  C.SingleArray:=[1.5,-0.25];
+  StreamObject(C);
+  A:=AssertArrayPropCount('SingleArray',2);
+  AssertEquals('Element 0 value',1.5,A.Floats[0]);
+  AssertEquals('Element 1 value',-0.25,A.Floats[1]);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayDouble;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+
+begin
+  C:=CreateDynArrayComp;
+  C.DoubleArray:=[2.25,1e100];
+  StreamObject(C);
+  A:=AssertArrayPropCount('DoubleArray',2);
+  AssertEquals('Element 0 value',2.25,A.Floats[0]);
+  AssertTrue('Element 1 value',A.Floats[1]=Double(1e100));
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayExtended;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+
+begin
+  C:=CreateDynArrayComp;
+  C.ExtendedArray:=[0.5];
+  StreamObject(C);
+  A:=AssertArrayPropCount('ExtendedArray',1);
+  AssertEquals('Element 0 value',0.5,A.Floats[0]);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayCurrency;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+
+begin
+  C:=CreateDynArrayComp;
+  C.CurrencyArray:=[1.25,-3];
+  StreamObject(C);
+  A:=AssertArrayPropCount('CurrencyArray',2);
+  AssertEquals('Element 0 value',1.25,A.Floats[0]);
+  AssertEquals('Element 1 value',-3,A.Floats[1]);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayDateTimeAsFloat;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+  D : TDateTime;
+
+begin
+  D:=EncodeDateTime(2024,1,2,3,4,5,0);
+  C:=CreateDynArrayComp;
+  C.DateTimeArray:=[D];
+  StreamObject(C);
+  A:=AssertArrayPropCount('DateTimeArray',1);
+  AssertEquals('Element 0 is a number',jtNumber,A.Types[0]);
+  AssertEquals('Element 0 value',D,A.Floats[0]);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayDateTimeAsString;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+
+begin
+  RJ.Options:=[jsoDateTimeAsString];
+  C:=CreateDynArrayComp;
+  C.DateTimeArray:=[EncodeDateTime(2024,1,2,3,4,5,0)];
+  StreamObject(C);
+  A:=AssertArrayPropCount('DateTimeArray',1);
+  AssertEquals('Element 0 value','2024-01-02T03:04:05',A.Strings[0]);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayDateAsString;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+
+begin
+  RJ.Options:=[jsoDateTimeAsString];
+  C:=CreateDynArrayComp;
+  C.DateArray:=[EncodeDate(2024,1,2)];
+  StreamObject(C);
+  A:=AssertArrayPropCount('DateArray',1);
+  AssertEquals('Element 0 value','2024-01-02',A.Strings[0]);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayTimeAsString;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+
+begin
+  RJ.Options:=[jsoDateTimeAsString];
+  C:=CreateDynArrayComp;
+  C.TimeArray:=[EncodeTime(3,4,5,0)];
+  StreamObject(C);
+  A:=AssertArrayPropCount('TimeArray',1);
+  AssertEquals('Element 0 value','03:04:05',A.Strings[0]);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayBoolean;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+
+begin
+  C:=CreateDynArrayComp;
+  C.BooleanArray:=[True,False];
+  StreamObject(C);
+  A:=AssertArrayPropCount('BooleanArray',2);
+  AssertEquals('Element 0 type',jtBoolean,A.Types[0]);
+  AssertEquals('Element 0 value',True,A.Booleans[0]);
+  AssertEquals('Element 1 value',False,A.Booleans[1]);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayEnum;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  C.DiceArray:=[one,six];
+  StreamObject(C);
+  AssertProp('DiceArray',['one','six']);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayEnumAsInteger;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  RJ.Options:=[jsoEnumeratedAsInteger];
+  C:=CreateDynArrayComp;
+  C.DiceArray:=[one,six];
+  StreamObject(C);
+  AssertArrayPropCount('DiceArray',2);
+  AssertProp('DiceArray',[0,5]);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArraySet;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+
+begin
+  C:=CreateDynArrayComp;
+  C.ThrowsArray:=[[one,three],[]];
+  StreamObject(C);
+  A:=AssertArrayPropCount('ThrowsArray',2);
+  AssertEquals('Element 0 type',jtArray,A.Types[0]);
+  AssertEquals('Element 0 value','["one", "three"]',A.Arrays[0].AsJSON);
+  AssertEquals('Element 1 value','[]',A.Arrays[1].AsJSON);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArraySetAsString;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  RJ.Options:=[jsoSetAsString,jsoSetBrackets];
+  C:=CreateDynArrayComp;
+  C.ThrowsArray:=[[one,three],[]];
+  StreamObject(C);
+  AssertProp('ThrowsArray',['[one,three]','[]']);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayChar;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  C.CharArray:=['a','b'];
+  StreamObject(C);
+  AssertProp('CharArray',['a','b']);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayWideChar;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+
+begin
+  C:=CreateDynArrayComp;
+  C.WideCharArray:=[WideChar('x'),WideChar($E9)];
+  StreamObject(C);
+  A:=AssertArrayPropCount('WideCharArray',2);
+  AssertEquals('Element 0 value','x',A.Strings[0]);
+  AssertTrue('Element 1 value',A.Items[1].AsUnicodeString=UnicodeString(WideChar($E9)));
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayAnsiString;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  C.AnsiStringArray:=['one','','three'];
+  StreamObject(C);
+  AssertProp('AnsiStringArray',['one','','three']);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayUnicodeString;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+  U : UnicodeString;
+
+begin
+  U:='caf'+WideChar($E9);
+  C:=CreateDynArrayComp;
+  C.UnicodeStringArray:=[U];
+  StreamObject(C);
+  A:=AssertArrayPropCount('UnicodeStringArray',1);
+  AssertTrue('Element 0 value',A.Items[0].AsUnicodeString=U);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayWideString;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+  W : WideString;
+
+begin
+  W:='na'+WideChar($EF)+'ve';
+  C:=CreateDynArrayComp;
+  C.WideStringArray:=[W];
+  StreamObject(C);
+  A:=AssertArrayPropCount('WideStringArray',1);
+  AssertTrue('Element 0 value',A.Items[0].AsUnicodeString=UnicodeString(W));
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayShortString;
+
+Var
+  C : TDynArrayComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  C.ShortStringArray:=['short','string'];
+  StreamObject(C);
+  AssertProp('ShortStringArray',['short','string']);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayVariant;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+
+begin
+  C:=CreateDynArrayComp;
+  C.VariantArray:=[1,'a',True,Null];
+  StreamObject(C);
+  A:=AssertArrayPropCount('VariantArray',4);
+  AssertEquals('Element 0 value',1,A.Integers[0]);
+  AssertEquals('Element 1 value','a',A.Strings[1]);
+  AssertEquals('Element 2 value',True,A.Booleans[2]);
+  AssertEquals('Element 3 type',jtNull,A.Types[3]);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayNested;
+
+Var
+  C : TDynArrayComponent;
+  A : TJSONArray;
+
+begin
+  C:=CreateDynArrayComp;
+  C.StringArrayArray:=[['a'],[],['b','c']];
+  StreamObject(C);
+  A:=AssertArrayPropCount('StringArrayArray',3);
+  AssertEquals('Nested arrays','[["a"], [], ["b", "c"]]',A.AsJSON);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayComponentsByName;
+
+Var
+  C : TDynArrayComponent;
+  I : TIntegerComponent;
+
+begin
+  C:=CreateDynArrayComp;
+  I:=TIntegerComponent.Create(C);
+  I.Name:='First';
+  C.ComponentArray:=[I,Nil];
+  StreamObject(C);
+  AssertArrayPropCount('ComponentArray',2);
+  AssertEquals('Components by name','["First", null]',AssertArrayProp('ComponentArray').AsJSON);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayComponentsInline;
+
+Var
+  C : TDynArrayComponent;
+  I : TIntegerComponent;
+  A : TJSONArray;
+
+begin
+  RJ.Options:=[jsoComponentsInline];
+  C:=CreateDynArrayComp;
+  I:=TIntegerComponent.Create(C);
+  I.IntProp:=42;
+  C.ComponentArray:=[I];
+  StreamObject(C);
+  A:=AssertArrayPropCount('ComponentArray',1);
+  AssertEquals('Element 0 type',jtObject,A.Types[0]);
+  AssertEquals('Element 0 IntProp',42,A.Objects[0].Integers['IntProp']);
+end;
+
+
+procedure TTestJSONStreamer.TestDynArrayUnsupported;
+
+begin
+  AssertException('Method elements are not supported',EJSONRTTI,@DoStreamMethodArray);
+end;
+
+
+procedure TTestJSONStreamer.TestDateProp;
+
+Var
+  C : TDateComponent;
+
+begin
+  RJ.Options:=[jsoDateTimeAsString];
+  C:=TDateComponent.Create(Nil);
+  C.DateProp:=EncodeDate(2024,12,31);
+  StreamObject(C);
+  AssertProp('DateProp','2024-12-31');
+end;
+
+
+procedure TTestJSONStreamer.TestTimeProp;
+
+Var
+  C : TDateComponent;
+
+begin
+  RJ.Options:=[jsoDateTimeAsString];
+  C:=TDateComponent.Create(Nil);
+  C.TimeProp:=EncodeTime(23,59,58,0);
+  StreamObject(C);
+  AssertProp('TimeProp','23:59:58');
+end;
+
+
+procedure TTestJSONStreamer.TestDatePropAsFloat;
+
+Var
+  C : TDateComponent;
+
+begin
+  C:=TDateComponent.Create(Nil);
+  C.DateProp:=EncodeDate(2024,12,31);
+  StreamObject(C);
+  AssertProp('DateProp',TJSONFloat(EncodeDate(2024,12,31)));
+end;
+
+
+procedure TTestJSONStreamer.TestUnderscorePrefixKept;
+
+Var
+  C : TKeywordComponent;
+
+begin
+  C:=TKeywordComponent.Create(Nil);
+  C._type:='a';
+  StreamObject(C);
+  AssertProp('_type','a');
+end;
+
+
+procedure TTestJSONStreamer.TestStripUnderscorePrefix;
+
+Var
+  C : TKeywordComponent;
+
+begin
+  RJ.Options:=[jsoStripUnderscorePrefix];
+  C:=TKeywordComponent.Create(Nil);
+  C._type:='a';
+  C._end:=2;
+  StreamObject(C);
+  AssertPropCount(2);
+  AssertProp('type','a');
+  AssertProp('end',2);
+end;
+
+
+procedure TTestJSONStreamer.TestStripUnderscoreLowercase;
+
+Var
+  C : TKeywordComponent;
+
+begin
+  RJ.Options:=[jsoStripUnderscorePrefix,jsoLowerPropertyNames];
+  C:=TKeywordComponent.Create(Nil);
+  StreamObject(C);
+  AssertProp('end',0);
+  AssertProp('name','');
 end;
 
 initialization

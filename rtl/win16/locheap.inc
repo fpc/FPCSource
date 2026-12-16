@@ -87,4 +87,5 @@
         RelocateHeap: nil;
         GetHeapStatus: nil;
         GetFPCHeapStatus: nil;
+        TryGetMem: nil;
       );

@@ -201,6 +201,10 @@ unit procinfo;
           { Specific actions after the code has been generated }
           procedure postprocess_code; virtual;
 
+          { returns the node map of the data flow analysis or nil if no dfa
+            information is available, the dfa sets use the index of a node in this map }
+          function get_dfa_nodemap: TFPList; virtual;
+
           { set exception handling info }
           procedure set_eh_info; virtual;
 
@@ -436,6 +440,12 @@ implementation
     procedure tprocinfo.postprocess_code;
       begin
         { no action by default }
+      end;
+
+
+    function tprocinfo.get_dfa_nodemap: TFPList;
+      begin
+        result:=nil;
       end;
 
 

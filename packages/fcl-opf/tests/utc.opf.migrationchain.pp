@@ -217,8 +217,6 @@ type
     procedure SetUp; override;
     procedure TearDown; override;
   published
-    procedure TestParseSQLType;
-    procedure TestCanonicalNames;
     procedure TestPostgresNamesMatch;
     procedure TestVarcharLengthMismatch;
     procedure TestDecimalPrecisionMismatch;
@@ -817,7 +815,7 @@ begin
   FMigrator.MigrateSchema(FConn, 2);
   // The columns are created as "Version", ...: a bare Version is another
   // name where unquoted names are folded (PostgreSQL, Firebird, Oracle)
-  AssertTrue('Created quoted', Logged('"Version" INT NOT NULL'));
+  AssertTrue('Created quoted', Logged('"Version" INTEGER NOT NULL'));
   AssertTrue('Read quoted', Logged('SELECT MAX("Version")'));
   AssertTrue('Inserted quoted', Logged('("Version", "AppliedAt", "Description")'));
   AssertFalse('No bare name', Logged('MAX(Version)'));
@@ -1042,6 +1040,8 @@ begin
     AssertTrue('No TEXT type for '+D.ToString+': '+S, Pos(' TEXT', S)=0);
     if D=dSQLServer then
       AssertTrue('NVARCHAR(30) for '+D.ToString, Pos('AppliedAt NVARCHAR(30) NOT NULL', S)>0)
+    else if D=dOracle then
+      AssertTrue('VARCHAR2(30 CHAR) for '+D.ToString, Pos('AppliedAt VARCHAR2(30 CHAR) NOT NULL', S)>0)
     else
       AssertTrue('VARCHAR(30) for '+D.ToString, Pos('AppliedAt VARCHAR(30) NOT NULL', S)>0);
   end;
@@ -1052,8 +1052,8 @@ var
   S: UTF8String;
 begin
   S:=CreateSQL(dPostGres);
-  AssertTrue('Version NOT NULL: '+S, Pos('Version INT NOT NULL', S)>0);
-  AssertTrue('Primary key on Version: '+S, Pos('PRIMARY KEY(Version)', S)>0);
+  AssertTrue('Version NOT NULL: '+S, Pos('Version INTEGER NOT NULL', S)>0);
+  AssertTrue('Primary key on Version: '+S, Pos('PRIMARY KEY (Version)', S)>0);
   AssertTrue('No ID column: '+S, Pos('ID ', S)=0);
 end;
 
@@ -1147,43 +1147,6 @@ begin
   FreeAndNil(FRelations);
   FreeAndNil(FRegistry);
   inherited TearDown;
-end;
-
-procedure TTestSchemaTypeCompare.TestParseSQLType;
-var
-  B: UTF8String;
-  P1, P2: Integer;
-begin
-  ParseSQLType('NUMERIC( 12 , 4 )', B, P1, P2);
-  AssertEquals('Base', 'NUMERIC', B);
-  AssertEquals('Precision', 12, P1);
-  AssertEquals('Scale', 4, P2);
-  ParseSQLType('varchar(50)', B, P1, P2);
-  AssertEquals('Uppercased', 'VARCHAR', B);
-  AssertEquals('Length', 50, P1);
-  AssertEquals('No second', 0, P2);
-  ParseSQLType('DOUBLE PRECISION', B, P1, P2);
-  AssertEquals('Multi word', 'DOUBLE PRECISION', B);
-  ParseSQLType('BLOB SUB_TYPE 1', B, P1, P2);
-  AssertEquals('Firebird text blob', 'BLOB SUB_TYPE 1', B);
-  ParseSQLType('TIMESTAMP(3) WITHOUT TIME ZONE', B, P1, P2);
-  AssertEquals('Suffix kept', 'TIMESTAMP WITHOUT TIME ZONE', B);
-  AssertEquals('Fraction digits', 3, P1);
-end;
-
-procedure TTestSchemaTypeCompare.TestCanonicalNames;
-begin
-  AssertEquals('INT4', 'INT', CanonicalTypeName('INT4'));
-  AssertEquals('SERIAL', 'INT', CanonicalTypeName('SERIAL'));
-  AssertEquals('BIGSERIAL', 'BIGINT', CanonicalTypeName('BIGSERIAL'));
-  AssertEquals('CHARACTER VARYING', 'VARCHAR', CanonicalTypeName('CHARACTER VARYING'));
-  AssertEquals('BPCHAR', 'CHAR', CanonicalTypeName('BPCHAR'));
-  AssertEquals('NUMERIC', 'DECIMAL', CanonicalTypeName('NUMERIC'));
-  AssertEquals('DATETIME2', 'TIMESTAMP', CanonicalTypeName('DATETIME2'));
-  AssertEquals('TIMESTAMP WITHOUT TIME ZONE', 'TIMESTAMP', CanonicalTypeName('TIMESTAMP WITHOUT TIME ZONE'));
-  AssertEquals('BLOB SUB_TYPE 1', 'TEXT', CanonicalTypeName('BLOB SUB_TYPE 1'));
-  AssertEquals('BYTEA', 'BLOB', CanonicalTypeName('BYTEA'));
-  AssertEquals('DOUBLE PRECISION', 'FLOAT', CanonicalTypeName('DOUBLE PRECISION'));
 end;
 
 procedure TTestSchemaTypeCompare.TestPostgresNamesMatch;
@@ -1423,7 +1386,7 @@ begin
   F:=FRegistry.FindPersister(TMigItem).FieldMap.FindByPropertyName('Big');
   F.DefaultValue:=5;
   AssertEquals('Type change keeps the default',
-    'ALTER TABLE MigItem MODIFY COLUMN Big BIGINT NULL DEFAULT 5',
+    'ALTER TABLE MigItem MODIFY COLUMN Big BIGINT DEFAULT 5',
     FBuilder.GetAlterColumnTypeSQL('MigItem', 'Big', F));
   AssertEquals('Null change keeps the default',
     'ALTER TABLE MigItem MODIFY COLUMN Big BIGINT NOT NULL DEFAULT 5',

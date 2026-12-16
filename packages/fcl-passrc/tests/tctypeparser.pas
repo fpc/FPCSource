@@ -123,6 +123,8 @@ type
     procedure TestStaticArrayPlatform;
     Procedure TestStaticArrayPacked;
     Procedure TestStaticArrayTypedIndex;
+    Procedure TestStaticArrayAnonymousEnumIndex;
+    Procedure TestStaticArrayAnonymousEnumIndexAsRange;
     Procedure TestStaticArrayOfMethod;
     procedure TestStaticArrayOfProcedure;
     Procedure TestDynamicArray;
@@ -3678,6 +3680,35 @@ procedure TTestTypeParser.TestStaticArrayTypedIndex;
 begin
   DoParseArray('array [Boolean] of integer','',Nil);
   AssertEquals('Array type','Boolean',TPasArrayType(TheType).IndexRange);
+end;
+
+procedure TTestTypeParser.TestStaticArrayAnonymousEnumIndex;
+begin
+  DoParseArray('array [(red,green)] of integer','',Nil);
+  AssertEquals('Array type','(red,green)',TPasArrayType(TheType).IndexRange);
+end;
+
+procedure TTestTypeParser.TestStaticArrayAnonymousEnumIndexAsRange;
+var
+  Arr: TPasArrayType;
+  InlineExpr: TInlineTypeExpr;
+  EnumType: TPasEnumType;
+begin
+  Parser.Options:=Parser.Options+[po_arrayrangeexpr];
+  DoParseArray('array [(red,green), 1..2] of integer','',Nil);
+  Arr:=TPasArrayType(TheType);
+  AssertEquals('Array has ranges',2,Length(Arr.Ranges));
+  AssertEquals('Range 0 class',TInlineTypeExpr,Arr.Ranges[0].ClassType);
+  InlineExpr:=TInlineTypeExpr(Arr.Ranges[0]);
+  AssertEquals('Range 0 kind',pekInlineType,InlineExpr.Kind);
+  AssertNotNull('Range 0 type',InlineExpr.DestType);
+  AssertEquals('Range 0 type class',TPasEnumType,InlineExpr.DestType.ClassType);
+  EnumType:=TPasEnumType(InlineExpr.DestType);
+  AssertSame('Enum parent',InlineExpr,EnumType.Parent);
+  AssertEquals('Enum value count',2,EnumType.Values.Count);
+  AssertEquals('Enum value 0','red',TPasEnumValue(EnumType.Values[0]).Name);
+  AssertEquals('Enum value 1','green',TPasEnumValue(EnumType.Values[1]).Name);
+  AssertEquals('Range 1 class',TBinaryExpr,Arr.Ranges[1].ClassType);
 end;
 
 procedure TTestTypeParser.TestStaticArrayOfMethod;

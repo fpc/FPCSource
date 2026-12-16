@@ -10,7 +10,7 @@ uses
 {$ELSE}
   Classes, SysUtils, fpcunit, testregistry, sqldb,
 {$ENDIF}
-  Opf.Driver, Opf.Fields, Opf.Schema;
+  Opf.Types, Opf.Driver, Opf.Fields, Opf.Schema, Opf.DataDict;
 
 Type
 
@@ -384,7 +384,7 @@ var D: TSQLDriver;
 begin
   D:=TSQLDriver.CreateDriver(dVanilla);
   try
-    AssertEquals('Vanilla boolean', Ord(kwSmallInt), Ord(D.GetBooleanKeyword));
+    AssertEquals('Vanilla boolean', Ord(kwBoolean), Ord(D.GetBooleanKeyword));
   finally
     D.Free;
   end;
@@ -494,7 +494,7 @@ var D: TSQLDriver;
 begin
   D:=TSQLDriver.CreateDriver(dFirebird);
   try
-    AssertEquals('Firebird memo suffix', ' SUB_TYPE 1', D.GetMemoSuffix);
+    AssertEquals('Firebird memo suffix', ' SUB_TYPE TEXT', D.GetMemoSuffix);
   finally
     D.Free;
   end;
@@ -579,22 +579,24 @@ begin
 end;
 
 procedure TTestSQLDriver.TestFirebirdIntrospectSchema;
-type
-  TIntrospect = function(aConnection: TSQLConnection): TOPSchemaInfo of object;
 var
   D25, D3, DV: TSQLDriver;
-  M25, M3, MV: TIntrospect;
+  Raised: Boolean;
 begin
   D25:=TSQLDriver.CreateDriver(dFirebird);
   D3:=TSQLDriver.CreateDriver(dFirebird3);
   DV:=TSQLDriver.CreateDriver(dVanilla);
   try
-    M25:=@D25.IntrospectSchema;
-    M3:=@D3.IntrospectSchema;
-    MV:=@DV.IntrospectSchema;
-    // The base class raises "not supported"
-    AssertTrue('Firebird 2.5 has an introspection', TMethod(M25).Code<>TMethod(MV).Code);
-    AssertTrue('The one of Firebird 3', TMethod(M25).Code=TMethod(M3).Code);
+    AssertTrue('Firebird 2.5 has an introspection', DatadictCanImport(D25.Dialect));
+    AssertTrue('Firebird 3 has an introspection', DatadictCanImport(D3.Dialect));
+    Raised:=False;
+    try
+      DV.IntrospectSchema(nil).Free;
+    except
+      on E: EOPF do
+        Raised:=True;
+    end;
+    AssertTrue('The vanilla dialect raises "not supported"', Raised);
   finally
     DV.Free;
     D3.Free;

@@ -151,17 +151,6 @@ implementation
       end;
 
 
-    { can normal loads/stores access unaligned memory? This is the case for
-      normal memory if SCTLR_ELx.A is cleared, which all supported operating
-      systems do for user space. Embedded code might run with the MMU off, then
-      all memory is device memory and unaligned accesses fault. Exclusive and
-      acquire/release accesses must always be aligned. }
-    function unaligned_access_supported: boolean;
-      begin
-        result:=target_info.system<>system_aarch64_embedded;
-      end;
-
-
     procedure tcgaarch64.make_simple_ref(list:TAsmList; var op: tasmop; size: tcgsize; oppostfix: toppostfix; var ref: treference; preferred_newbasereg: tregister; allowpageoffset: boolean);
       var
         href: treference;
@@ -513,6 +502,19 @@ implementation
         so: tshifterop;
         hadtmpreg: boolean;
       begin
+        { for A_CMP with a negative constant, use A_CMN with -a when -a fits
+          imm12 (or imm12 lsl 12); any value in 1..$fff000 is strictly within
+          both 32- and 64-bit signed range, so A_CMN sets the exact same NZCV
+          flags as A_CMP with a }
+        if (op=A_CMP) and
+           (a<0) and
+           (a>=-(tcgint($fff) shl 12)) and
+           ((-a<=((1 shl 12)-1)) or
+            (((-a) and not(((tcgint(1) shl 12)-1) shl 12))=0)) then
+          begin
+            op:=A_CMN;
+            a:=-a;
+          end;
         { imm12 }
         if (a>=0) and
            (a<=((1 shl 12)-1)) then
@@ -1500,7 +1502,9 @@ implementation
       var
         shiftcountmask: longint;
         constreg: tregister;
+        requestedop: topcg;
       begin
+        requestedop:=op;
         { add/sub instructions have only positive immediate operands }
         if (op in [OP_ADD,OP_SUB]) and
            (a<0) and
@@ -1543,8 +1547,13 @@ implementation
                  (size in [OS_64,OS_S64]) then
                 begin
                   location_reset(ovloc,LOC_FLAGS,OS_8);
+                  { the carry is tested for the operation that was asked for:
+                    when an addition of a negative constant is done as a
+                    subtraction of its negation (or the other way round), SUBS
+                    sets the carry exactly when the addition carries out, and
+                    ADDS clears it exactly when the subtraction borrows }
                   if size=OS_64 then
-                    if op=OP_ADD then
+                    if requestedop=OP_ADD then
                       ovloc.resflags:=F_CS
                     else
                       ovloc.resflags:=F_CC
@@ -1691,17 +1700,8 @@ implementation
   {*************** compare instructions ****************}
 
     procedure tcgaarch64.a_cmp_const_reg_label(list: TAsmList; size: tcgsize; cmp_op: topcmp; a: tcgint; reg: tregister; l: tasmlabel);
-      var
-        op: tasmop;
       begin
-        if a>=0 then
-          op:=A_CMP
-        else
-          op:=A_CMN;
-        { avoid range/overflow error in case a=low(tcgint) }
-{$push}{$r-}{$q-}
-        handle_reg_imm12_reg(list,op,size,reg,abs(a),NR_XZR,NR_NO,false,false);
-{$pop}
+        handle_reg_imm12_reg(list,A_CMP,size,reg,a,NR_XZR,NR_NO,false,false);
         a_jmp_cond(list,cmp_op,l);
       end;
 
@@ -1775,7 +1775,10 @@ implementation
         hl : tasmlabel;
         hflags : tresflags;
       begin
-        if not(cs_check_overflow in current_settings.localswitches) then
+        if not(cs_check_overflow in current_settings.localswitches) or
+          { no overflow possible, e.g. because an operation with a constant
+            was optimized into a move or nothing (x+0, x*1, x*0) }
+          (ovloc.loc=LOC_VOID) then
           exit;
         current_asmdata.getjumplabel(hl);
         case ovloc.loc of
@@ -1990,6 +1993,9 @@ implementation
                   end
                 else
                   begin
+                    { FP holds the parent's frame for the whole routine: mark it
+                      allocated, so the optimizer does not remove its load }
+                    list.concat(tai_regalloc.alloc(NR_FP,nil));
                     { do this after the prologue is done for aarch64-win64 as
                       there is no SEH directive for setting FP to a register }
                     if target_info.system<>system_aarch64_win64 then
@@ -2025,9 +2031,17 @@ implementation
             if localsize<>0 then
               begin
                 localsize:=align(localsize,16);
-                current_procinfo.final_localsize:=localsize;
-                g_stackpointer_alloc(list,localsize);
-                inc(totalstackframesize,localsize);
+                { on Windows the allocation is described by one unwind code,
+                  and its largest form, alloc_l, holds less than 256 MB }
+                if (target_info.system=system_aarch64_win64) and
+                   (localsize>=(1 shl 24)*16) then
+                  CGMessage(cg_e_localsize_too_big)
+                else
+                  begin
+                    current_procinfo.final_localsize:=localsize;
+                    g_stackpointer_alloc(list,localsize);
+                    inc(totalstackframesize,localsize);
+                  end;
               end;
 
             { Store total stack frame size for use by exceptfilter temp access.
@@ -2265,6 +2279,8 @@ implementation
 
             if not(pi_no_framepointer_needed in current_procinfo.flags) then
               begin
+                if current_procinfo.procdef.proctypeoption=potype_exceptfilter then
+                  list.concat(tai_regalloc.dealloc(NR_FP,nil));
                 { restore framepointer and return address }
                 reference_reset_base(ref,NR_SP,16,ctempposinvalid,16,[]);
                 ref.addressmode:=AM_POSTINDEXED;

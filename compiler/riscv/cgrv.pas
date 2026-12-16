@@ -313,6 +313,12 @@ unit cgrv;
                     name:='fpc_mul_dword';
                   OS_S32:
                     name:='fpc_mul_longint';
+{$ifdef RISCV64}
+                  OS_64:
+                    name:='fpc_mul_qword';
+                  OS_S64:
+                    name:='fpc_mul_int64';
+{$endif RISCV64}
                   else
                     Internalerror(2021030601);
                 end;
@@ -325,8 +331,8 @@ unit cgrv;
                 paraloc2.init;
                 paramanager.getcgtempparaloc(list,pd,1,paraloc1);
                 paramanager.getcgtempparaloc(list,pd,2,paraloc2);
-                a_load_reg_cgpara(list,OS_8,src1,paraloc2);
-                a_load_reg_cgpara(list,OS_8,src2,paraloc1);
+                a_load_reg_cgpara(list,size,src1,paraloc2);
+                a_load_reg_cgpara(list,size,src2,paraloc1);
                 paramanager.freecgpara(list,paraloc2);
                 paramanager.freecgpara(list,paraloc1);
                 alloccpuregisters(list,R_INTREGISTER,paramanager.get_volatile_registers_int(pocall_default));

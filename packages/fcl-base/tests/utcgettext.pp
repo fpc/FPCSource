@@ -287,6 +287,50 @@ begin
 end;
 
 
+{$ifdef windows}
+{ Checks the language IDs that GetLanguageIDs returns for the Windows locale aLocale }
+procedure CheckLocale(aLocale: LongWord; const aName, aLang, aFallbackLang: AnsiString);
+
+var
+  lLang, lFallbackLang: AnsiString;
+
+begin
+  lLang:='';
+  lFallbackLang:='';
+  GetLanguageIDs(aLocale,lLang,lFallbackLang);
+  AssertEquals('Lang of '+aName,aLang,lLang);
+  AssertEquals('FallbackLang of '+aName,aFallbackLang,lFallbackLang);
+end;
+
+
+function TestWindowsLocales: TTestString;
+
+var
+  lLang, lFallbackLang: AnsiString;
+
+begin
+  Result:='';
+  CheckLocale($0409,'en-US','en_US','en');
+  CheckLocale($0809,'en-GB','en_GB','en');
+  CheckLocale($0816,'pt-PT','pt_PT','pt');
+  CheckLocale($0416,'pt-BR','pt_BR','pt');
+  CheckLocale($0804,'zh-CN','zh_CN','zh');
+  CheckLocale($0404,'zh-TW','zh_TW','zh');
+  CheckLocale($041D,'sv-SE','sv_SE','sv');
+  CheckLocale($0406,'da-DK','da_DK','da');
+  CheckLocale($0C07,'de-AT','de_AT','de');
+  CheckLocale($0813,'nl-BE','nl_BE','nl');
+  CheckLocale($0414,'nb-NO','nb_NO','nb');
+  CheckLocale($0436,'af-ZA','af_ZA','af');
+  lLang:='';
+  lFallbackLang:='';
+  GetLanguageIDs(lLang,lFallbackLang);
+  AssertTrue('User default locale has a FallbackLang',lFallbackLang<>'');
+  AssertEquals('User default Lang starts with its FallbackLang',1,Pos(lFallbackLang+'_',lLang));
+end;
+{$endif}
+
+
 function TestUnitCountryFile: TTestString;
 
 begin
@@ -380,6 +424,9 @@ begin
   AddTest('ListFromLanguage', @TestListFromLanguage, lSuite);
   AddTest('ListPrecedence', @TestListPrecedence, lSuite);
   AddTest('GetLanguageIDs', @TestGetLanguageIDs, lSuite);
+  {$ifdef windows}
+  AddTest('WindowsLocales', @TestWindowsLocales, lSuite);
+  {$endif}
   lSuite:=AddSuite('GetTextFiles', @SetupFiles, @TearDownFiles);
   AddTest('UnitCountryFile', @TestUnitCountryFile, lSuite);
   AddTest('UnitLanguageFileOnly', @TestUnitLanguageFileOnly, lSuite);

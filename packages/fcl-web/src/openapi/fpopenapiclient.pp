@@ -79,6 +79,10 @@ Type
     FRequestHeaders: TStrings;
     FRequestSigner: TAbstractRequestSigner;
     FWebClient: TAbstractWebClient;
+    FPendingRequests: TStringList;
+    FPendingLock: TRTLCriticalSection;
+    function TakePendingRequest(aWorker: TObject): Boolean;
+    procedure RemovePendingRequest(aIndex: Integer);
     procedure SetBaseURL(AValue: String);
     procedure SetRequestHeaders(const aValue: TStrings);
     procedure SetRequestSigner(AValue: TAbstractRequestSigner);
@@ -97,12 +101,17 @@ Type
     {$IFNDEF VER3_2}
     function ExecuteRequest(const aMethod,aURL: String; aBody : TStream; aRequestID : TServiceRequestID = '') : TServiceResponse; virtual;
     function ExecuteRequest(const aMethod,aURL: String; aBody,aResponseBody : TStream; aRequestID : TServiceRequestID = '') : TServiceResponse; virtual;
+    procedure HandleAsyncResponse(aRequest : TWebClientRequest; const aResponse : TWebClientResponseResult; aCallback : TServiceResponseCallback);
+    // Starts the request on a worker thread and returns its ID; aCallback runs in the main thread through TThread.Synchronize.
+    // Without thread support the request runs before this function returns.
     function ExecuteRequest(const aMethod,aURL,aBody : String; aCallback : TServiceResponseCallback; aRequestID : TServiceRequestID = '') : TServiceRequestID;virtual;
     {$ENDIF}
   Public
     constructor create(aOwner : TComponent); override;
     destructor destroy; override;
     procedure AddRequestHeader(const aName, aValue: string);
+    // Cancels a pending asynchronous request: its callback is not invoked.
+    procedure CancelRequest(aRequestID : TServiceRequestID); virtual;
   Published
     Property WebClient : TAbstractWebClient Read FWebClient Write SetWebClient;
     Property BaseURL : String Read FBaseURL Write SetBaseURL;
@@ -124,6 +133,72 @@ implementation
 uses FpWeb.Http.Protocol;
 {$ELSE}
 uses httpprotocol;
+{$ENDIF}
+
+{$IFNDEF VER3_2}
+{$IFDEF FPC_HAS_FEATURE_THREADING}
+Type
+  { TServiceRequestThread }
+
+  // Executes one asynchronous request and frees itself when done.
+  TServiceRequestThread = class(TThread)
+  private
+    FClient : TFPOpenAPIServiceClient;
+    FWebClient : TAbstractWebClient;
+    FMethod : String;
+    FURL : String;
+    FRequest : TWebClientRequest;
+    FCallback : TServiceResponseCallback;
+    FResult : TWebClientResponseResult;
+    procedure DeliverResult;
+  protected
+    procedure Execute; override;
+  public
+    // Starts executing aRequest, which the thread owns.
+    constructor Create(aClient : TFPOpenAPIServiceClient; const aMethod, aURL : String; aRequest : TWebClientRequest; aCallback : TServiceResponseCallback);
+  end;
+
+constructor TServiceRequestThread.Create(aClient : TFPOpenAPIServiceClient; const aMethod, aURL : String; aRequest : TWebClientRequest; aCallback : TServiceResponseCallback);
+
+begin
+  FClient:=aClient;
+  FWebClient:=aClient.WebClient;
+  FMethod:=aMethod;
+  FURL:=aURL;
+  FRequest:=aRequest;
+  FCallback:=aCallback;
+  FreeOnTerminate:=True;
+  inherited Create(False);
+end;
+
+
+procedure TServiceRequestThread.Execute;
+
+begin
+  try
+    FWebClient.ExecuteRequest(FMethod,FURL,FRequest,procedure(aResponse : TWebClientResponseResult)
+      begin
+        FResult:=aResponse;
+        Synchronize(@DeliverResult);
+      end);
+  finally
+    FreeAndNil(FRequest);
+  end;
+end;
+
+
+procedure TServiceRequestThread.DeliverResult;
+
+var
+  lClient : TFPOpenAPIServiceClient;
+
+begin
+  lClient:=FClient;
+  if Assigned(lClient) and lClient.TakePendingRequest(Self) then
+    lClient.HandleAsyncResponse(FRequest,FResult,FCallback);
+end;
+
+{$ENDIF}
 {$ENDIF}
 
 var
@@ -389,63 +464,73 @@ begin
   end;
 end;
 
+procedure TFPOpenAPIServiceClient.HandleAsyncResponse(aRequest : TWebClientRequest; const aResponse : TWebClientResponseResult; aCallback : TServiceResponseCallback);
+
+var
+  lResult : TServiceResponse;
+
+begin
+  lResult:=Default(TServiceResponse);
+  lResult.RequestID:=aRequest.RequestID;
+  if not aResponse.Success then
+    begin
+    ProcessServiceException(aRequest,aResponse.Error);
+    lResult.StatusText:=Format('%s : %s',[aResponse.Error.ClassName,aResponse.Error.Message]);
+    lResult.StatusCode:=999;
+    end
+  else
+    begin
+    ProcessResponse(aResponse.Response);
+    lResult.StatusCode:=aResponse.Response.StatusCode;
+    lResult.StatusText:=aResponse.Response.StatusText;
+    lResult.ContentType:=aResponse.Response.Headers.Values['Content-Type'];
+    lResult.Content:=aResponse.Response.GetContentAsString;
+    end;
+  aCallback(lResult);
+end;
+
+
 function TFPOpenAPIServiceClient.ExecuteRequest(const aMethod,aURL,aBody : String; aCallback : TServiceResponseCallback; aRequestID : TServiceRequestID = '') : TServiceRequestID;
 
 var
   lReq : TWebClientRequest;
-  lResponse : TWebClientResponse;
-  lExResponse : TServiceResponse;
+  lResult : TWebClientResponseResult;
 
 begin
-  Result:=aRequestID;
   if Not Assigned(WebClient) then
     Raise EOpenAPIClient.Create('No webclient assigned');
+  lReq:=WebClient.CreateRequest(False,aRequestID);
+  Result:=lReq.RequestID;
   try
-    lReq:=WebClient.CreateRequest(True,aRequestID);
-    Result:=lReq.RequestID;
-    if aBody<>'' then
-      lReq.SetContentFromString(aBody);
     try
+      if aBody<>'' then
+        lReq.SetContentFromString(aBody);
       PrepareRequest(lReq);
-      WebClient.ExecuteRequest(aMethod,aURL,lReq,procedure(aResponse : TWebClientResponseResult)
-         var
-           aResult : TServiceResponse;
-         begin
-           aResult:=default(TServiceResponse);
-           if not aResponse.Success then
-             begin
-             ProcessServiceException(lReq,aResponse.Error);
-             With aResponse.Error do
-               begin
-               aResult.StatusText:=Format('%s : %s',[ClassName,Message]);
-               aResult.StatusCode:=999;
-               end
-             end
-           else
-             begin
-             ProcessResponse(aResponse.Response);
-             aResult.StatusCode:=aResponse.Response.StatusCode;
-             aResult.StatusText:=aResponse.Response.StatusText;
-             aResult.ContentType:=aResponse.Response.Headers.Values['Content-Type'];
-             aResult.Content:=aResponse.Response.GetContentAsString;
-             end;
-           aCallBack(aResult);
-         end);
-      lReq:=Nil;
-      lResponse:=Nil;
     except
       on E : Exception do
         begin
-        ProcessServiceException(lReq,E);
-        lExResponse.RequestID:=lReq.RequestID;
-        lExResponse.StatusCode:=999;
-        lExResponse.StatusText:=Format('%s: %s',[E.ClassName,E.Message]);
-        aCallBack(lExResponse);
+        lResult:=Default(TWebClientResponseResult);
+        lResult.Error:=E;
+        HandleAsyncResponse(lReq,lResult,aCallback);
+        Exit;
         end;
     end;
+    {$IFDEF FPC_HAS_FEATURE_THREADING}
+    EnterCriticalSection(FPendingLock);
+    try
+      FPendingRequests.AddObject(Result,TServiceRequestThread.Create(Self,aMethod,aURL,lReq,aCallback));
+      lReq:=Nil;
+    finally
+      LeaveCriticalSection(FPendingLock);
+    end;
+    {$ELSE}
+    WebClient.ExecuteRequest(aMethod,aURL,lReq,procedure(aResponse : TWebClientResponseResult)
+      begin
+        HandleAsyncResponse(lReq,aResponse,aCallback);
+      end);
+    {$ENDIF}
   finally
     lReq.Free;
-    lResponse.Free;
   end;
 end;
 
@@ -516,10 +601,25 @@ begin
   inherited create(aOwner);
   FRequestHeaders:=TStringList.Create;
   FRequestHeaders.NameValueSeparator:=':';
+  FPendingRequests:=TStringList.Create;
+  InitCriticalSection(FPendingLock);
 end;
 
 destructor TFPOpenAPIServiceClient.destroy;
+
+var
+  lIdx : Integer;
+
 begin
+  EnterCriticalSection(FPendingLock);
+  try
+    For lIdx:=FPendingRequests.Count-1 downto 0 do
+      RemovePendingRequest(lIdx);
+  finally
+    LeaveCriticalSection(FPendingLock);
+  end;
+  DoneCriticalSection(FPendingLock);
+  FreeAndNil(FPendingRequests);
   FreeAndNil(FRequestHeaders);
   inherited destroy;
 end;
@@ -527,6 +627,53 @@ end;
 procedure TFPOpenAPIServiceClient.AddRequestHeader(const aName, aValue : string);
 begin
   RequestHeaders.Values[aName]:=aValue;
+end;
+
+
+procedure TFPOpenAPIServiceClient.CancelRequest(aRequestID : TServiceRequestID);
+
+var
+  lIdx : Integer;
+
+begin
+  EnterCriticalSection(FPendingLock);
+  try
+    lIdx:=FPendingRequests.IndexOf(aRequestID);
+    if lIdx>=0 then
+      RemovePendingRequest(lIdx);
+  finally
+    LeaveCriticalSection(FPendingLock);
+  end;
+end;
+
+
+procedure TFPOpenAPIServiceClient.RemovePendingRequest(aIndex: Integer);
+
+begin
+  {$IFNDEF VER3_2}
+  {$IFDEF FPC_HAS_FEATURE_THREADING}
+  TServiceRequestThread(FPendingRequests.Objects[aIndex]).FClient:=Nil;
+  {$ENDIF}
+  {$ENDIF}
+  FPendingRequests.Delete(aIndex);
+end;
+
+
+function TFPOpenAPIServiceClient.TakePendingRequest(aWorker: TObject): Boolean;
+
+var
+  lIdx : Integer;
+
+begin
+  EnterCriticalSection(FPendingLock);
+  try
+    lIdx:=FPendingRequests.IndexOfObject(aWorker);
+    Result:=lIdx>=0;
+    if Result then
+      FPendingRequests.Delete(lIdx);
+  finally
+    LeaveCriticalSection(FPendingLock);
+  end;
 end;
 
 

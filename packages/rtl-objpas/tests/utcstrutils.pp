@@ -90,8 +90,11 @@ begin
     begin
       comparisons[iA, iB] := NaturalCompareText(fuzz[iA], fuzz[iB]);
       comparisons[iB, iA] := NaturalCompareText(fuzz[iB], fuzz[iA]);
-      Desc:=Format('Antisymmetry: a= ''%s'', b= ''%s'' ',[fuzz[iA],fuzz[iB]]);
-      AssertEquals('Expect '+Desc, -comparisons[iB, iA], comparisons[iA, iB]);
+      if -comparisons[iB, iA] <> comparisons[iA, iB] then
+      begin
+        Desc:=Format('Antisymmetry: a= ''%s'', b= ''%s'' ',[fuzz[iA],fuzz[iB]]);
+        AssertEquals('Expect '+Desc, -comparisons[iB, iA], comparisons[iA, iB]);
+      end;
     end;
 
   for iA := 0 to High(fuzz) do
@@ -99,9 +102,10 @@ begin
     begin
       ab := comparisons[iA, iB];
       for iC := 0 to High(fuzz) do
+        if (comparisons[iB, iC] = ab) and (comparisons[iA, iC] <> ab) then
         begin
           Desc:=Format('Transitivity: a= ''%s'', b= ''%s'' , c= ''%s'' ',[fuzz[iA], fuzz[iB], fuzz[iC]]);
-          AssertFalse(Desc,(comparisons[iB, iC] = ab) and (comparisons[iA, iC] <> ab));
+          Fail(Desc);
         end;
     end;
 end;

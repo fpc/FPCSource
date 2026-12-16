@@ -47,6 +47,9 @@ type
     procedure TestScientificNotation;
     procedure TestMultiCharOperators;
     procedure TestNestedComments;
+    procedure TestMixedCaseKeyword;
+    procedure TestIdentifierNotKeyword;
+    procedure TestUnterminatedComment;
   end;
 
 implementation
@@ -465,6 +468,51 @@ begin
 
   AssertTrue('Should contain keyword tokens', hasKeywords);
   AssertTrue('Should contain comment tokens', hasComments);
+end;
+
+procedure TTestSqlHighlighter.TestMixedCaseKeyword;
+var
+  tokens: TSyntaxTokenArray;
+begin
+  tokens := DoSqlHighlighting('SeLeCt Auto_Increment');
+  AssertEquals('Token count', 3, Length(tokens));
+  AssertEquals('First token text', 'SeLeCt', tokens[0].Text);
+  AssertEquals('SeLeCt is a keyword', Ord(shKeyword), Ord(tokens[0].Kind));
+  AssertEquals('Third token text', 'Auto_Increment', tokens[2].Text);
+  AssertEquals('Auto_Increment is a keyword', Ord(shKeyword), Ord(tokens[2].Kind));
+end;
+
+procedure TTestSqlHighlighter.TestIdentifierNotKeyword;
+var
+  tokens: TSyntaxTokenArray;
+begin
+  tokens := DoSqlHighlighting('selected select_1 a_very_long_identifier_name_here');
+  AssertEquals('Token count', 5, Length(tokens));
+  AssertEquals('First token text', 'selected', tokens[0].Text);
+  AssertEquals('selected is not a keyword', Ord(shDefault), Ord(tokens[0].Kind));
+  AssertEquals('Third token text', 'select_1', tokens[2].Text);
+  AssertEquals('select_1 is not a keyword', Ord(shDefault), Ord(tokens[2].Kind));
+  AssertEquals('Fifth token text', 'a_very_long_identifier_name_here', tokens[4].Text);
+  AssertEquals('Long identifier is not a keyword', Ord(shDefault), Ord(tokens[4].Kind));
+end;
+
+procedure TTestSqlHighlighter.TestUnterminatedComment;
+var
+  tokens: TSyntaxTokenArray;
+begin
+  tokens := DoSqlHighlighting('select /* abc');
+  AssertEquals('Token count', 3, Length(tokens));
+  AssertEquals('Comment runs to the end of the source', '/* abc', tokens[2].Text);
+  AssertEquals('Unterminated comment kind', Ord(shComment), Ord(tokens[2].Kind));
+
+  tokens := DoSqlHighlighting('/*/');
+  AssertEquals('Token count for /*/', 1, Length(tokens));
+  AssertEquals('/*/ is one comment', '/*/', tokens[0].Text);
+
+  tokens := DoSqlHighlighting('/**/x');
+  AssertEquals('Token count for /**/x', 2, Length(tokens));
+  AssertEquals('Closed empty comment', '/**/', tokens[0].Text);
+  AssertEquals('Identifier after comment', 'x', tokens[1].Text);
 end;
 
 initialization

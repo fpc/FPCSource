@@ -27,6 +27,10 @@ begin
             '+': R32 := A32 + B32;
             '-': R32 := A32 - B32;
             '*': R32 := A32 * B32;
+            'i': begin R32 := A32; Inc(R32, B32); end;
+            'd': begin R32 := A32; Dec(R32, B32); end;
+            'p': begin R32 := A32; Inc(R32); end;
+            'm': begin R32 := A32; Dec(R32); end;
           end;
           Actual := QWord(Int64(R32));
         end
@@ -37,6 +41,10 @@ begin
             '+': R64 := A64 + B64;
             '-': R64 := A64 - B64;
             '*': R64 := A64 * B64;
+            'i': begin R64 := A64; Inc(R64, B64); end;
+            'd': begin R64 := A64; Dec(R64, B64); end;
+            'p': begin R64 := A64; Inc(R64); end;
+            'm': begin R64 := A64; Dec(R64); end;
           end;
           Actual := QWord(R64);
         end
@@ -47,6 +55,10 @@ begin
           '+': W32 := U32 + V32;
           '-': W32 := U32 - V32;
           '*': W32 := U32 * V32;
+          'i': begin W32 := U32; Inc(W32, V32); end;
+          'd': begin W32 := U32; Dec(W32, V32); end;
+          'p': begin W32 := U32; Inc(W32); end;
+          'm': begin W32 := U32; Dec(W32); end;
         end;
         Actual := W32;
       end
@@ -55,6 +67,10 @@ begin
         '+': Actual := A + B;
         '-': Actual := A - B;
         '*': Actual := A * B;
+        'i': begin Actual := A; Inc(Actual, B); end;
+        'd': begin Actual := A; Dec(Actual, B); end;
+        'p': begin Actual := A; Inc(Actual); end;
+        'm': begin Actual := A; Dec(Actual); end;
       end;
   except
     on E: EIntOverflow do Raised := True;
@@ -96,6 +112,13 @@ begin
   C('*', -1, -1, 1); C('*', -2, 2, -4); C('*', -2, -2, 4);
   C('*', Hi, 2, 0, True); C('*', Lo, 2, 0, True);
   C('*', Lo, -1, 0, True); C('*', -1, Lo, 0, True);
+  C('i', 0, 0, 0); C('i', Hi, 0, Hi); C('i', Lo, Hi, -1);
+  C('i', Hi - 1, 1, Hi); C('i', Lo, -1, 0, True); C('i', -1, Lo, 0, True);
+  C('i', Hi, 1, 0, True); C('i', Hi, Hi, 0, True);
+  C('d', 0, 0, 0); C('d', Lo, 0, Lo); C('d', Lo + 1, 1, Lo); C('d', -1, Lo, Hi);
+  C('d', Lo, 1, 0, True); C('d', Hi, -1, 0, True); C('d', 0, Lo, 0, True);
+  C('p', Hi - 1, 0, Hi); C('p', Hi, 0, 0, True);
+  C('m', Lo + 1, 0, Lo); C('m', Lo, 0, 0, True);
 end;
 
 procedure UnsignedChecks(Bits: Integer; Hi: QWord);
@@ -119,6 +142,70 @@ begin
   C('*', 1, Hi, Hi); C('*', Hi, 1, Hi); C('*', 2, 2, 4);
   C('*', Hi, 2, 0, True); C('*', 2, Hi, 0, True);
   C('*', Hi, Hi, 0, True);
+  C('i', 0, 0, 0); C('i', Hi - 1, 1, Hi); C('i', 0, Hi, Hi);
+  C('i', Hi, 1, 0, True); C('i', 1, Hi, 0, True); C('i', Hi, Hi, 0, True);
+  C('d', 1, 1, 0); C('d', Hi, Hi, 0); C('d', Hi, Hi - 1, 1);
+  C('d', 0, 1, 0, True); C('d', 0, Hi, 0, True); C('d', Hi - 1, Hi, 0, True);
+  C('p', Hi - 1, 0, Hi); C('p', Hi, 0, 0, True);
+  C('m', 1, 0, 0); C('m', 0, 0, 0, True);
+end;
+
+{$push}{$Q-}{$R-}
+var
+  Seed: QWord = 88172645463325252;
+
+function NextRandom: QWord;
+begin
+  Seed := Seed xor (Seed shl 13);
+  Seed := Seed xor (Seed shr 7);
+  Seed := Seed xor (Seed shl 17);
+  Result := Seed;
+end;
+
+{ a factor of random bit length and sign }
+function RandomFactor: QWord;
+begin
+  Result := NextRandom shr (NextRandom mod 64);
+  if Odd(NextRandom) then
+    Result := -Result;
+end;
+
+function WrappedProduct(A, B: QWord): QWord;
+begin
+  Result := A * B;
+end;
+
+function Magnitude(A: Int64): QWord;
+begin
+  if A < 0 then
+    Result := QWord(-A)
+  else
+    Result := QWord(A);
+end;
+{$pop}
+
+{ 64 bit multiplications of random factors, the overflow is determined by
+  a division }
+procedure RandomMulChecks;
+var
+  I: Integer;
+  A, B, MA, MB, Limit: QWord;
+begin
+  for I := 1 to 2000 do
+    begin
+      A := RandomFactor;
+      B := RandomFactor;
+      Check(False, 64, '*', A, B, WrappedProduct(A, B),
+        (A <> 0) and (B > High(QWord) div A));
+      MA := Magnitude(Int64(A));
+      MB := Magnitude(Int64(B));
+      if (Int64(A) < 0) <> (Int64(B) < 0) then
+        Limit := QWord(1) shl 63
+      else
+        Limit := QWord(High(Int64));
+      Check(True, 64, '*', A, B, WrappedProduct(A, B),
+        (MA <> 0) and (MB > Limit div MA));
+    end;
 end;
 
 begin
@@ -134,5 +221,17 @@ begin
   Check(True, 64, '*', 3037000500, 3037000500, 0, True);
   Check(False, 64, '*', 4294967295, 4294967295, 18446744065119617025);
   Check(False, 64, '*', 4294967296, 4294967296, 0, True);
+  { the high dwords multiply to a multiple of 2^32 }
+  Check(False, 64, '*', 281474976710656, 281474976710656, 0, True);
+  Check(False, 64, '*', 281474976710657, 281474976710657, 0, True);
+  { products which wrap around to a value not below the factors }
+  Check(True, 64, '*', 4294967297, 4294967297, 0, True);
+  Check(True, 64, '*', 5, 4611686018427387904, 0, True);
+  Check(True, 64, '*', 4611686018427387904, 5, 0, True);
+  Check(True, 64, '*', QWord(-5), 4611686018427387904, 0, True);
+  Check(True, 64, '*', QWord(-4611686018427387904), 2, QWord(Low(Int64)));
+  Check(True, 64, '*', 281474976710656, 281474976710656, 0, True);
+  Check(False, 64, '*', 4294967297, 4294967297, 0, True);
+  RandomMulChecks;
   if Failures <> 0 then Halt(1);
 end.

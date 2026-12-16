@@ -95,6 +95,8 @@ type
 
 // Reads the default (DISPID_VALUE) property of the IDispatch in aSource into aDest.
 procedure DispatchGetDefaultValue(var aDest: TVarData; const aSource: TVarData);
+// Puts the default value of a varDispatch aSource in aValue; false for other sources.
+function DispatchValue(const aSource: TVarData; out aValue: TVarData): Boolean;
 
 var
   // Fetches the default value of a varDispatch source for the VariantTo* routines; nil disables it.

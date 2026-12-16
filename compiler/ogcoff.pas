@@ -1370,7 +1370,7 @@ const pemagic : array[0..3] of byte = (
         data     : TDynamicArray;
       begin
         data:=objsec.data;
-        for i:=0 to objsec.ObjRelocations.Count-1 do
+        for i:=0 to objsec.RelocCount-1 do
           begin
             objreloc:=TObjRelocation(objsec.ObjRelocations[i]);
             address_size:=4;
@@ -1881,8 +1881,8 @@ const pemagic : array[0..3] of byte = (
             { AUX }
             fillchar(secrec,sizeof(secrec),0);
             secrec.len:=Size;
-            if ObjRelocations.count<65535 then
-              secrec.nrelocs:=ObjRelocations.count
+            if RelocCount<65535 then
+              secrec.nrelocs:=RelocCount
             else
               secrec.nrelocs:=65535;
             inc(symidx);
@@ -1903,15 +1903,15 @@ const pemagic : array[0..3] of byte = (
         rel  : coffreloc;
         objreloc : TObjRelocation;
       begin
-        if (TObjSection(p).ObjRelocations.Count>65535) then
+        if (TObjSection(p).RelocCount>65535) then
           begin
-            rel.address:=TObjSection(p).ObjRelocations.Count+1;
+            rel.address:=TObjSection(p).RelocCount+1;
             rel.sym:=0;
             rel.reloctype:=0;
 	    MaybeSwap(rel);
             FWriter.Write(rel,sizeof(rel));
           end;
-        for i:=0 to TObjSection(p).ObjRelocations.Count-1 do
+        for i:=0 to TObjSection(p).RelocCount-1 do
           begin
             objreloc:=TObjRelocation(TObjSection(p).ObjRelocations[i]);
             rel.address:=objreloc.dataoffset;
@@ -2091,8 +2091,8 @@ const pemagic : array[0..3] of byte = (
     procedure TCoffObjOutput.section_set_reloc_datapos(p:TCoffObjSection;var datapos:aword);
       begin
         p.coffrelocpos:=datapos;
-        inc(datapos,sizeof(coffreloc)*p.ObjRelocations.count);
-        if p.ObjRelocations.count>65535 then
+        inc(datapos,sizeof(coffreloc)*p.RelocCount);
+        if p.RelocCount>65535 then
           begin
             if win32 then
               inc(datapos,sizeof(coffreloc))
@@ -2139,15 +2139,15 @@ const pemagic : array[0..3] of byte = (
             if (Size>0) and
                (oso_data in secoptions) then
               sechdr.datapos:=datapos;
-            if ObjRelocations.count<65535 then
-              sechdr.nrelocs:=ObjRelocations.count
+            if RelocCount<65535 then
+              sechdr.nrelocs:=RelocCount
             else
               sechdr.nrelocs:=65535;
             sechdr.relocpos:=coffrelocpos;
             if win32 then
               begin
                 sechdr.flags:=peencodesechdrflags(secoptions,secalign);
-                if ObjRelocations.count>65535 then
+                if RelocCount>65535 then
                   sechdr.flags:=sechdr.flags or PE_SCN_LNK_NRELOC_OVFL;
               end
             else
@@ -2508,7 +2508,13 @@ const pemagic : array[0..3] of byte = (
                     end
                   else
                     strname:=Read_str(sym.strpos);
-                  secidx:=sym.section;
+                  { section numbers up to $FEFF are unsigned, so that a plain
+                    COFF file can have more than 32767 sections; the values
+                    above are signed: -1 absolute, -2 debug, the rest reserved }
+                  if word(sym.section)<=$FEFF then
+                    secidx:=word(sym.section)
+                  else
+                    secidx:=sym.section;
                   symvalue:=sym.value;
                   auxcount:=sym.aux;
                   symcls:=sym.typ;
@@ -3443,13 +3449,23 @@ const pemagic : array[0..3] of byte = (
         datapos_offset:=sizeof(go32v2stub);
         CExeSection:=TExeSection;
         CObjData:=TDJCoffObjData;
+        { like ld of DJGPP, see MemPos_Header }
+        SectionMemAlign:=SectionDataAlign;
       end;
 
 
     procedure TDJCoffexeoutput.MemPos_Header;
       begin
-        { Headers are not loaded, first 4K page is reserved }
-        CurrMemPos:=$1000;
+        { Headers are not loaded, first 4K page is reserved. Starting at $1000
+          would be sufficient (according to the DJGPP documentation), but like
+          ld of DJGPP, start after the size of the headers (without the stub):
+          together with SectionMemAlign=SectionDataAlign, the memory address
+          of each section is then its position in the file plus $1000, which
+          UPX depends on.
+          Unlike in tcoffexeoutput.MemPos_Header, count all section headers,
+          as DataPos_Header does. }
+        CurrMemPos:=$1000+totalheadersize-datapos_offset+
+          sizeof(tcoffsechdr)*longword(ExeSectionList.Count);
       end;
 
     constructor TPECoffexeoutput.create;
@@ -3478,7 +3494,7 @@ const pemagic : array[0..3] of byte = (
             if objsec.Used then
               continue;
             j:=0;
-            while j<objsec.ObjRelocations.Count do
+            while j<objsec.RelocCount do
               begin
                 objreloc:=TObjRelocation(objsec.ObjRelocations[j]);
                 if objreloc.symbol=nil then
@@ -3763,7 +3779,7 @@ const pemagic : array[0..3] of byte = (
                 { create relocs only for sections which are loaded in memory }
                 if not (oso_load in objsec.SecOptions) then
                   continue;
-                for k:=0 to objsec.ObjRelocations.Count-1 do
+                for k:=0 to objsec.RelocCount-1 do
                   begin
                     objreloc:=TObjRelocation(objsec.ObjRelocations[k]);
                     if not (objreloc.typ in [{$ifdef cpu64bitaddr}RELOC_ABSOLUTE32,{$endif cpu64bitaddr}RELOC_ABSOLUTE]) then

@@ -79,6 +79,8 @@ interface
        end;
 
        // stack for replay buffers
+       psettings = ^tsettings;
+
        treplaystack = class
          token    : ttoken;
          idtoken  : ttoken;
@@ -96,6 +98,8 @@ interface
          next     : treplaystack;
          pending  : tpendingstate;
          verbosity : longint;
+         { where to store the settings in force when this replay ends, if set }
+         endsettings : psettings;
          constructor Create(atoken: ttoken;aidtoken:ttoken;
            const aorgpattern,apattern:string;const acstringpattern:ansistring;
            apatternw:tcompilerwidestring;asettings:tsettings;
@@ -183,8 +187,7 @@ interface
 
           { current macro nesting depth }
           macro_nesting_depth,
-          comment_level,
-          yylexcount     : longint;
+          comment_level  : longint;
           ignoredirectives : TFPHashList; { ignore directives, used to give warnings only once }
           preprocstack   : tpreprocstack;
           replaystack    : treplaystack;
@@ -243,7 +246,7 @@ interface
           procedure stoprecordtokens;
           function is_recording_tokens:boolean;
           procedure replaytoken;
-          procedure startreplaytokens(buf:tdynamicarray; change_endian:boolean);
+          procedure startreplaytokens(buf:tdynamicarray; change_endian:boolean; endsettings:psettings=nil);
           { bit length asizeint is target depend }
           procedure tokenwritesizeint(val : asizeint);
           procedure tokenwritelongint(val : longint);
@@ -288,6 +291,8 @@ interface
           procedure skipcomment(read_first_char:boolean);
           procedure skipdelphicomment;
           procedure skipoldtpcomment(read_first_char:boolean);
+          { scans one token from the input; returns true if only a macro substitution or comment was read }
+          function  scantoken:boolean;
           procedure readtoken(allowrecordtoken:boolean);
           function  readpreproc:ttoken;
           function  readpreprocint(var value:int64;const place:string):boolean;
@@ -1145,7 +1150,7 @@ type
     constructor create_uint(v: qword);
     constructor create_bool(b: boolean);
     constructor create_str(const s: string);
-    constructor create_set(ns: tdynset);
+    constructor create_set(const ns: tdynset);
     constructor create_real(r: bestreal);
     class function try_parse_number(const s:string):texprvalue; static;
     class function try_parse_real(const s:string):texprvalue; static;
@@ -1216,7 +1221,7 @@ type
           end;
         constset:
           begin
-            tdynset(value.valueptr):=DynSetCopy(tdynset(c.value.valueptr));
+            tdynset(value.valueptr):=tdynset(c.value.valueptr);
           end;
         constguid:
           begin
@@ -1285,11 +1290,11 @@ type
       def:=strdef;
     end;
 
-  constructor texprvalue.create_set(ns: tdynset);
+  constructor texprvalue.create_set(const ns: tdynset);
     begin
       fillchar(value,sizeof(value),#0);
       consttyp:=constset;
-      tdynset(value.valueptr):=DynSetCopy(ns);
+      tdynset(value.valueptr):=ns;
       def:=setdef;
     end;
 
@@ -1368,9 +1373,9 @@ type
             end
           else
           if value.valueord.signed then
-            result:=texprvalue.create_bool(DynSetIn(tdynset(v.value.valueptr), value.valueord.svalue))
+            result:=texprvalue.create_bool(value.valueord.svalue in tdynset(v.value.valueptr))
           else
-            result:=texprvalue.create_bool(DynSetIn(tdynset(v.value.valueptr), value.valueord.uvalue));
+            result:=texprvalue.create_bool(value.valueord.uvalue in tdynset(v.value.valueptr));
         end;
         _OP_NOT:
         begin
@@ -1626,7 +1631,7 @@ type
 
   function texprvalue.asSet: tdynset;
     begin
-      result:=DynSetCopy(tdynset(value.valueptr));
+      result:=tdynset(value.valueptr);
     end;
 
   function texprvalue.asStr: String;
@@ -1645,7 +1650,7 @@ type
           begin
             result:=',';
             for b:=0 to 255 do
-              if DynSetIn(tdynset(value.valueptr), b) then
+              if b in tdynset(value.valueptr) then
                 result:=result+tostr(b)+',';
           end;
         { error values }
@@ -1668,7 +1673,7 @@ type
         constreal :
           dispose(pbestreal(value.valueptr));
         constset :
-          tdynset(value.valueptr):=nil;
+          tdynset(value.valueptr).Clear; { Or Finalize(). }
         constguid :
           dispose(pguid(value.valueptr));
         constnil,
@@ -2473,7 +2478,7 @@ type
            else if current_scanner.preproc_token = _LECKKLAMMER then
              begin
                preproc_consume(_LECKKLAMMER);
-               ns:=nil;
+               ns:=TDynSet.Empty;
                read_next:=false;
                while (current_scanner.preproc_token in [_ID,_INTCONST]) or read_next do
                begin
@@ -2488,13 +2493,13 @@ type
                      break;
                    end;
                  { reject duplicate enums in the set }
-                 if DynSetIn(ns, exprvalue.asInt) then
+                 if exprvalue.asInt in ns then
                    begin
                      Message1(sym_e_duplicate_id,current_scanner.preproc_pattern);
                      result:=texprvalue.create_error;
                      break;
                    end;
-                 DynSetInclude(ns,exprvalue.asInt);
+                 ns.Include(exprvalue.asInt);
                  if current_scanner.preproc_token = _COMMA then
                    begin
                      preproc_consume(_COMMA);
@@ -3155,7 +3160,6 @@ type
         preprocstack:=nil;
         replaystack:=nil;
         comment_level:=0;
-        yylexcount:=0;
         block_type:=bt_general;
         line_no:=0;
         lastlinepos:=0;
@@ -3819,11 +3823,12 @@ type
           _INTCONST,
           _REALNUMBER :
             begin
-              { pexpr.pas messes with pattern in case of negative integer consts,
-                see around line 2562 the comment of JM; remove the - before recording it
+              { pexpr.pas messes with pattern in case of negative integer and
+                real consts, see around line 2562 the comment of JM; remove the -
+                before recording it
                                                      (FK)
               }
-              if (token=_INTCONST) and (pattern[1]='-') then
+              if (token in [_INTCONST,_REALNUMBER]) and (pattern[1]='-') then
                 delete(pattern,1,1);
               recordtokenbuf.write(pattern[0],1);
               recordtokenbuf.write(pattern[1],length(pattern));
@@ -3839,7 +3844,7 @@ type
       end;
 
 
-    procedure tscannerfile.startreplaytokens(buf:tdynamicarray; change_endian:boolean);
+    procedure tscannerfile.startreplaytokens(buf:tdynamicarray; change_endian:boolean; endsettings:psettings);
       begin
         if not assigned(buf) then
           internalerror(200511175);
@@ -3848,6 +3853,7 @@ type
         replaystack:=treplaystack.create(token,idtoken,orgpattern,pattern,
           cstringpattern,patternw,current_settings,replaytokenbuf,change_endian_for_replay,
           pendingstate,status.verbosity,replaystack);
+        replaystack.endsettings:=endsettings;
 {$ifdef check_inputpointer_limits}
         if assigned(hidden_inputpointer) then
           dec_inputpointer;
@@ -3911,6 +3917,11 @@ type
             if assigned(replaytokenbuf) then
               replaytokenbuf.seek(replaystack.tokenbuf_pos);
             change_endian_for_replay:=replaystack.tokenbuf_needs_swapping;
+            if assigned(replaystack.endsettings) then
+              begin
+                replaystack.endsettings^:=current_settings;
+                replaystack.endsettings^.pmessage:=nil;
+              end;
             { restore compiler settings }
             current_settings:=replaystack.settings;
             pendingstate:=replaystack.pending;
@@ -5874,7 +5885,18 @@ type
                 begin
                   in_multiline_string:=(c='`');
                   if in_multiline_string then
-                    backtick:=true
+                    begin
+                      { the backtick part might follow e.g. #$41 }
+                      if style<>qsBacktick then
+                        begin
+                          if not (m_multiline_strings in current_settings.modeswitches) then
+                            Illegal_Char(c);
+                          multiline_start_line:=current_filepos.line;
+                          multiline_start_column:=current_filepos.column;
+                        end;
+                      backtick:=true;
+                      style:=qsBacktick;
+                    end
                   else
                     style:=qsNone;
                   first_multiline:=in_multiline_string and (last_c in [#0,#32,#61]);
@@ -6226,17 +6248,7 @@ type
 ****************************************************************************}
 
     procedure tscannerfile.readtoken(allowrecordtoken:boolean);
-      var
-        low,high,mid : longint;
-        mac     : tmacro;
-        firstdigitread: boolean;
-        had_newline,first_multiline : boolean;
-        trimcount : word;
-       label
-         exit_label;
       begin
-        had_newline:=false;
-        first_multiline:=false;
         flushpendingswitchesstate;
 
         { record tokens? }
@@ -6246,17 +6258,31 @@ type
 
         { replay tokens? }
         if assigned(replaytokenbuf) then
-          begin
-            replaytoken;
-            goto exit_label;
-          end;
-
+          replaytoken
       { was there already a token read, then return that token }
-        if nexttoken<>NOTOKEN then
-         begin
-           setnexttoken;
-           goto exit_label;
-         end;
+        else if nexttoken<>NOTOKEN then
+          setnexttoken
+        else
+          while scantoken do
+            flushpendingswitchesstate;
+        lasttoken:=token;
+      end;
+
+
+    function tscannerfile.scantoken:boolean;
+      var
+        low,high,mid : longint;
+        mac     : tmacro;
+        firstdigitread: boolean;
+        had_newline,first_multiline : boolean;
+        trimcount : word;
+        lmacrolevel : longint;
+       label
+         exit_label;
+      begin
+        result:=false;
+        had_newline:=false;
+        first_multiline:=false;
 
       { Skip all spaces and comments }
         repeat
@@ -6294,6 +6320,8 @@ type
       { Check first for a identifier/keyword, this is 20+% faster (PFV) }
         if c in ['A'..'Z','a'..'z','_'] then
          begin
+           { macro level of the buffer the identifier starts in }
+           lmacrolevel:=inputfile.macro_level;
            readstring;
            token:=_ID;
            idtoken:=_ID;
@@ -6331,28 +6359,16 @@ type
                  mac:=tmacro(search_macro(pattern));
                  if assigned(mac) and (not mac.is_compiler_var) and mac.is_c_macro then
                   begin
-                    if (yylexcount<max_macro_nesting) and (macro_nesting_depth<max_macro_nesting) then
+                    if (lmacrolevel<max_macro_nesting) and (macro_nesting_depth<max_macro_nesting) then
                      begin
                        mac.is_used:=true;
-                       inc(yylexcount);
                        substitutemacro(pattern,pchar(mac.buftext),mac.buflen,
                          mac.fileinfo.line,mac.fileinfo.fileindex,false);
+                       inputfile.macro_level:=lmacrolevel+1;
                        { handle empty macros }
                        if c=#0 then
-                         begin
-                           reload;
-                           { avoid macro nesting error in case of
-                             a sequence of empty macros, see #38802 }
-                           dec(yylexcount);
-                           readtoken(false);
-                         end
-                       else
-                         begin
-                           readtoken(false);
-                           { that's all folks }
-                           dec(yylexcount);
-                         end;
-                       exit;
+                         reload;
+                       exit(true);
                      end
                     else
                      Message(scan_w_macro_too_deep);
@@ -6519,8 +6535,7 @@ type
                    '*' :
                      begin
                        skipoldtpcomment(true);
-                       readtoken(false);
-                       exit;
+                       exit(true);
                      end;
                    '.' :
                      begin
@@ -6611,8 +6626,7 @@ type
                    '/' :
                      begin
                        skipdelphicomment;
-                       readtoken(false);
-                       exit;
+                       exit(true);
                      end;
                  end;
                  token:=_SLASH;
@@ -6768,7 +6782,6 @@ type
            end;
         end;
 exit_label:
-        lasttoken:=token;
       end;
 
 

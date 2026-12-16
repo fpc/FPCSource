@@ -8,7 +8,7 @@ interface
 
 uses
   fpcunit, testregistry,
-  Classes, SysUtils, db;
+  Classes, SysUtils, Variants, FmtBCD, db;
 
 type
 
@@ -28,6 +28,20 @@ type
     procedure TestExtractFieldName; //move record then copy. Is copy identical? Has record position changed?
     procedure TestCheckFieldNames;
     procedure TestFindField;
+    // TLookupList.ValueOfKey for present and missing keys
+    procedure TestLookupListValueOfKey;
+    // Size of object fields is not checked as that of a scalar field
+    procedure TestObjectFieldSize;
+    // Setting BlockReadSize through a TDataSet reference reaches an override of SetBlockReadSize
+    procedure TestBlockReadSizeOverride;
+    // TFieldDef.FieldClass and CreateField use GetFieldClass(FieldDef), which defaults to GetFieldClass(FieldType)
+    procedure TestGetFieldClassPerFieldDef;
+    // Default Size of TGuidField, TStringField and TWideStringField
+    procedure TestDefaultStringFieldSizes;
+    // FindParam and ParamByName return the first parameter of a name
+    procedure TestFindParamFirstOfName;
+    // AsFMTBCD and AsBCD bind a parameter
+    procedure TestParamBCDBinds;
   end;
 
 implementation
@@ -48,6 +62,98 @@ Type
     procedure InternalOpen; override;
     function IsCursorOpen: Boolean; override;
   end;
+
+  { Dataset whose cursor methods do nothing }
+  TBareDataSet = class(TDataSet)
+  protected
+    function GetRecord(Buffer: TRecordBuffer; GetMode: TGetMode; DoCheck: Boolean): TGetResult; override;
+    procedure InternalClose; override;
+    procedure InternalHandleException; override;
+    procedure InternalInitFieldDefs; override;
+    procedure InternalOpen; override;
+    function IsCursorOpen: Boolean; override;
+  end;
+
+  { Dataset that records the calls of SetBlockReadSize }
+  TBlockReadDataSet = class(TBareDataSet)
+  protected
+    procedure SetBlockReadSize(aValue: Integer); override;
+  public
+    Calls: Integer;
+    Seen: Integer;
+  end;
+
+  { Dataset that chooses the field class of the field definition W64 }
+  TPerDefDataSet = class(TBareDataSet)
+  protected
+    function GetFieldClass(FieldDef: TFieldDef): TFieldClass; override;
+  end;
+
+  { Dataset that chooses the field class of ftString }
+  TPerTypeDataSet = class(TBareDataSet)
+  protected
+    function GetFieldClass(FieldType: TFieldType): TFieldClass; override;
+  end;
+
+  TMyLargeintField = class(TLargeintField);
+  TMyStringField = class(TStringField);
+
+{ TBareDataSet }
+
+function TBareDataSet.GetRecord(Buffer: TRecordBuffer; GetMode: TGetMode; DoCheck: Boolean): TGetResult;
+begin
+  Result:=grEOF;
+end;
+
+procedure TBareDataSet.InternalClose;
+begin
+end;
+
+procedure TBareDataSet.InternalHandleException;
+begin
+end;
+
+procedure TBareDataSet.InternalInitFieldDefs;
+begin
+end;
+
+procedure TBareDataSet.InternalOpen;
+begin
+end;
+
+function TBareDataSet.IsCursorOpen: Boolean;
+begin
+  Result:=False;
+end;
+
+{ TBlockReadDataSet }
+
+procedure TBlockReadDataSet.SetBlockReadSize(aValue: Integer);
+begin
+  Inc(Calls);
+  Seen:=aValue;
+  inherited SetBlockReadSize(aValue);
+end;
+
+{ TPerDefDataSet }
+
+function TPerDefDataSet.GetFieldClass(FieldDef: TFieldDef): TFieldClass;
+begin
+  if FieldDef.Name='W64' then
+    Result:=TMyLargeintField
+  else
+    Result:=inherited GetFieldClass(FieldDef);
+end;
+
+{ TPerTypeDataSet }
+
+function TPerTypeDataSet.GetFieldClass(FieldType: TFieldType): TFieldClass;
+begin
+  if FieldType=ftString then
+    Result:=TMyStringField
+  else
+    Result:=inherited GetFieldClass(FieldType);
+end;
 
 { TMyDataset }
 
@@ -483,6 +589,185 @@ begin
     AssertTrue(F = nil);
   finally
     ds.Destroy;
+  end;
+end;
+
+procedure TTestBasics.TestLookupListValueOfKey;
+var
+  lList: TLookupList;
+begin
+  lList:=TLookupList.Create;
+  try
+    lList.Add(1,'X');
+    lList.Add(2,'Y');
+    AssertEquals('Value of key 1','X',VarToStr(lList.ValueOfKey(1)));
+    AssertEquals('Value of key 2','Y',VarToStr(lList.ValueOfKey(2)));
+    AssertEquals('Value of a missing key','',VarToStr(lList.ValueOfKey(3)));
+  finally
+    lList.Free;
+  end;
+end;
+
+procedure TTestBasics.TestObjectFieldSize;
+var
+  lObject: TObjectField;
+  lBoolean: TBooleanField;
+  lArray: TArrayField;
+  lRefused: Boolean;
+begin
+  lObject:=TObjectField.Create(nil);
+  try
+    lObject.Size:=5;
+    AssertEquals('Size of a TObjectField',5,lObject.Size);
+  finally
+    lObject.Free;
+  end;
+  lBoolean:=TBooleanField.Create(nil);
+  try
+    lRefused:=False;
+    try
+      lBoolean.Size:=4;
+    except
+      on E: EDatabaseError do
+        lRefused:=True;
+    end;
+    AssertTrue('A TBooleanField refuses a size',lRefused);
+  finally
+    lBoolean.Free;
+  end;
+  lArray:=TArrayField.Create(nil);
+  try
+    AssertEquals('Size of a new TArrayField',10,lArray.Size);
+    lArray.Size:=3;
+    AssertEquals('Size of a TArrayField after setting it',3,lArray.Size);
+  finally
+    lArray.Free;
+  end;
+end;
+
+procedure TTestBasics.TestBlockReadSizeOverride;
+var
+  lBare: TBlockReadDataSet;
+  lDataSet: TDataSet;
+  lRaised: Boolean;
+begin
+  lBare:=TBlockReadDataSet.Create(nil);
+  try
+    lBare.Seen:=-1;
+    lDataSet:=lBare;
+    lDataSet.BlockReadSize:=0;
+    AssertEquals('Calls of the override after BlockReadSize:=0',1,lBare.Calls);
+    AssertEquals('Value seen by the override',0,lBare.Seen);
+    AssertEquals('BlockReadSize',0,lDataSet.BlockReadSize);
+    lRaised:=False;
+    try
+      lDataSet.BlockReadSize:=3;
+    except
+      on E: EDatabaseError do
+        lRaised:=True;
+    end;
+    AssertEquals('Calls of the override after BlockReadSize:=3',2,lBare.Calls);
+    AssertEquals('Value seen by the override',3,lBare.Seen);
+    AssertTrue('An inactive dataset refuses a positive BlockReadSize',lRaised);
+  finally
+    lBare.Free;
+  end;
+end;
+
+procedure TTestBasics.TestGetFieldClassPerFieldDef;
+var
+  lPerDef: TPerDefDataSet;
+  lPerType: TPerTypeDataSet;
+  lPlain: TBareDataSet;
+begin
+  lPerDef:=TPerDefDataSet.Create(nil);
+  try
+    lPerDef.FieldDefs.Add('W64',ftLargeint);
+    lPerDef.FieldDefs.Add('I64',ftLargeint);
+    AssertTrue('FieldClass of the definition chosen by the dataset',lPerDef.FieldDefs[0].FieldClass=TMyLargeintField);
+    AssertTrue('FieldClass of another definition',lPerDef.FieldDefs[1].FieldClass=TLargeintField);
+    AssertEquals('Class of the field created for the chosen definition',TMyLargeintField,lPerDef.FieldDefs[0].CreateField(lPerDef).ClassType);
+    AssertEquals('Class of the field created for another definition',TLargeintField,lPerDef.FieldDefs[1].CreateField(lPerDef).ClassType);
+  finally
+    lPerDef.Free;
+  end;
+  lPerType:=TPerTypeDataSet.Create(nil);
+  try
+    lPerType.FieldDefs.Add('S',ftString,10);
+    AssertTrue('FieldClass from GetFieldClass(FieldType)',lPerType.FieldDefs[0].FieldClass=TMyStringField);
+    AssertEquals('Class of the field created from GetFieldClass(FieldType)',TMyStringField,lPerType.FieldDefs[0].CreateField(lPerType).ClassType);
+  finally
+    lPerType.Free;
+  end;
+  lPlain:=TBareDataSet.Create(nil);
+  try
+    lPlain.FieldDefs.Add('S',ftString,10);
+    AssertTrue('FieldClass without an override',lPlain.FieldDefs[0].FieldClass=TStringField);
+  finally
+    lPlain.Free;
+  end;
+end;
+
+procedure TTestBasics.TestDefaultStringFieldSizes;
+var
+  lField: TField;
+begin
+  lField:=TGuidField.Create(nil);
+  try
+    AssertEquals('TGuidField.Size',38,lField.Size);
+  finally
+    lField.Free;
+  end;
+  lField:=TStringField.Create(nil);
+  try
+    AssertEquals('TStringField.Size',20,lField.Size);
+  finally
+    lField.Free;
+  end;
+  lField:=TWideStringField.Create(nil);
+  try
+    AssertEquals('TWideStringField.Size',20,lField.Size);
+  finally
+    lField.Free;
+  end;
+end;
+
+procedure TTestBasics.TestFindParamFirstOfName;
+var
+  lParams: TParams;
+begin
+  lParams:=TParams.Create;
+  try
+    lParams.CreateParam(ftInteger,'Id',ptInput).AsInteger:=1;
+    lParams.CreateParam(ftInteger,'Name',ptInput).AsInteger:=2;
+    lParams.CreateParam(ftInteger,'ID',ptInput).AsInteger:=3;
+    AssertSame('FindParam returns the first parameter of a name',lParams[0],lParams.FindParam('id'));
+    AssertEquals('ParamByName reads the first parameter of a name',1,lParams.ParamByName('Id').AsInteger);
+    AssertSame('FindParam finds a name that occurs once',lParams[1],lParams.FindParam('name'));
+    AssertNull('FindParam of a name not in the list',lParams.FindParam('missing'));
+  finally
+    lParams.Free;
+  end;
+end;
+
+procedure TTestBasics.TestParamBCDBinds;
+var
+  lParams: TParams;
+  lParam: TParam;
+begin
+  lParams:=TParams.Create(nil);
+  try
+    lParam:=lParams.CreateParam(ftUnknown,'p',ptInput);
+    AssertFalse('A new parameter is not bound',lParam.Bound);
+    lParam.AsFMTBCD:=StrToBCD('1.5',DefaultFormatSettings);
+    AssertTrue('AsFMTBCD binds',lParam.Bound);
+    AssertTrue('AsFMTBCD sets ftFMTBcd',lParam.DataType=ftFMTBcd);
+    AssertEquals('AsFMTBCD reads back',BCDToStr(StrToBCD('1.5',DefaultFormatSettings),DefaultFormatSettings),BCDToStr(lParam.AsFMTBCD,DefaultFormatSettings));
+    lParam.Bound:=False;
+    lParam.AsBCD:=2.5;
+    AssertTrue('AsBCD binds',lParam.Bound);
+  finally
+    lParams.Free;
   end;
 end;
 

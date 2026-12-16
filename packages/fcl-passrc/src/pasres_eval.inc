@@ -1204,6 +1204,15 @@ begin
   if Sender=nil then ;
 end;
 
+function TPasResolver.OnExprEvalType(Sender: TResExprEvaluator;
+  aType: TPasType; Flags: TResEvalFlags): TResEvalValue;
+begin
+  if aType=nil then
+    RaiseNotYetImplemented(20261212120100,nil);
+  Result:=EvalTypeRange(aType,Flags);
+  if Sender=nil then ;
+end;
+
 function TPasResolver.OnExprEvalParams(Sender: TResExprEvaluator;
   Params: TParamsExpr; Flags: TResEvalFlags): TResEvalValue;
 var

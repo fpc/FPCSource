@@ -33,6 +33,7 @@ const
     RelocateHeap: nil;
     GetHeapStatus: {$ifndef FPC_NO_DEFAULT_HEAP}@SysGetHeapStatus{$else}nil{$endif};
     GetFPCHeapStatus: {$ifndef FPC_NO_DEFAULT_HEAP}@SysGetFPCHeapStatus{$else}nil{$endif};
+    TryGetMem: nil;
   );
 {$else not FPC_NO_DEFAULT_MEMORYMANAGER}
 {$ifndef FPC_IN_HEAPMGR}
@@ -50,6 +51,7 @@ const
     RelocateHeap: nil;
     GetHeapStatus: nil;
     GetFPCHeapStatus: nil;
+    TryGetMem: nil;
   );public name 'FPC_SYSTEM_MEMORYMANAGER';
 {$endif FPC_IN_HEAPMGR}
 {$endif not FPC_NO_DEFAULT_MEMORYMANAGER}
@@ -317,6 +319,15 @@ end;
 function MemSize(p:pointer):ptruint;
 begin
   MemSize := MemoryManager.MemSize(p);
+end;
+
+
+function TryGetMem(size:ptruint):pointer;
+begin
+  if Assigned(MemoryManager.TryGetMem) then
+    TryGetMem := MemoryManager.TryGetMem(Size)
+  else
+    TryGetMem := MemoryManager.GetMem(Size);
 end;
 
 

@@ -70,35 +70,42 @@ begin
             inc(lPos);
         end;
     end;
+    // a #0 ends the text, as it ends the number for the integer readers
     lExp := 0;
     if lPos <= lLen then
-    begin
-        if not (aSrc[lPos] in ['E', 'e']) then
-            exit;
-        inc(lPos);
-        if lPos > lLen then
-            exit;
-        lExpNeg := false;
-        case aSrc[lPos] of
-            '+':
-                inc(lPos);
-            '-':
-                begin
-                    lExpNeg := true;
-                    inc(lPos);
-                end;
-        end;
-        while lPos <= lLen do
+        if aSrc[lPos] in ['E', 'e'] then
         begin
-            if not (aSrc[lPos] in ['0' .. '9']) then
-                exit;
-            if lExp < 100000 then
-                lExp := lExp * 10 + ord(aSrc[lPos]) - ord('0');
             inc(lPos);
-        end;
-        if lExpNeg then
-            lExp := -lExp;
-    end;
+            if lPos > lLen then
+                exit;
+            lExpNeg := false;
+            case aSrc[lPos] of
+                #0: exit;
+                '+':
+                    inc(lPos);
+                '-':
+                    begin
+                        lExpNeg := true;
+                        inc(lPos);
+                    end;
+            end;
+            while lPos <= lLen do
+            begin
+                if not (aSrc[lPos] in ['0' .. '9']) then
+                    if aSrc[lPos] = #0 then
+                        break
+                    else
+                        exit;
+                if lExp < 100000 then
+                    lExp := lExp * 10 + ord(aSrc[lPos]) - ord('0');
+                inc(lPos);
+            end;
+
+            if lExpNeg then
+                lExp := -lExp;
+        end else
+            if aSrc[lPos] <> #0 then
+                exit;
     if aDec.Count > 0 then
         inc(aDec.Point, lExp)
     else

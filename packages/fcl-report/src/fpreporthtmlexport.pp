@@ -66,6 +66,10 @@ type
 
 Const
   seAll = [sePosition,seSize, seFrame, seBackGroundColor];
+  // Stacking order of band, element and memo text hyperlinks
+  cBandLinkZIndex = 1;
+  cElementLinkZIndex = 2;
+  cTextLinkZIndex = 3;
 
 Type
   THTMLExportOption = (heoFixedPositioning,heoInlineImage,heoUseIMGtag,heoTOCPage,heoTOCPageFrame,heoMemoAsIs,heoExternalJS);
@@ -183,6 +187,7 @@ Type
     // Various elements
     procedure RenderBand(Aband: TFPReportCustomBand); virtual;
     procedure RenderElement(ABand: TFPReportCustomBand; Element: TFPReportElement); virtual;
+    procedure RenderHyperlink(aDiv: THTMLElement; AElement: TFPReportElement; aZIndex: Integer); virtual;
     procedure RenderMemo(const ABand: TFPReportCustomBand; const AMemo: TFPReportCustomMemo); virtual;
     procedure RenderShape(const ABand: TFPReportCustomBand; const AShape: TFPReportCustomShape); virtual;
     procedure RenderImage(const ABand: TFPReportCustomBand; const AImage: TFPReportCustomImage); virtual; overload;
@@ -688,6 +693,7 @@ Var
   Style : TStrings;
   L : TFPreportLayout;
   FL : TFPReportFrameLine;
+  lShadowColor : TFPReportColor;
 
 begin
   Style:=TStringList.Create;
@@ -707,11 +713,32 @@ begin
     if (seFrame in StyleElements) and (AElement.Frame.Color<>clNone) then
       begin
       for FL in TFPReportFrameLine do
-        if (AElement.Frame.Shape=fsRectangle) or (FL in AElement.Frame.Lines) then
+        if (AElement.Frame.Shape<>fsNone) or (FL in AElement.Frame.Lines) then
           begin
           Style.Add(ColorToStyle(Format('border-%s-color',[FNames[FL]]),AElement.Frame.Color));
-          Style.Add(Format('border-%s-width: %dpx;',[FNames[FL],AElement.Frame.Width]));
-          Style.Add(Format('border-%s-style: %s;',[FNames[FL],FStyles[AElement.Frame.Pen]]));
+          if AElement.Frame.Shape=fsDoubleRect then
+            begin
+            Style.Add(Format('border-%s-width: %dpx;',[FNames[FL],2*AElement.Frame.Width+mmToPixels(cFrameDoubleGap)]));
+            Style.Add(Format('border-%s-style: double;',[FNames[FL]]));
+            end
+          else
+            begin
+            Style.Add(Format('border-%s-width: %dpx;',[FNames[FL],AElement.Frame.Width]));
+            Style.Add(Format('border-%s-style: %s;',[FNames[FL],FStyles[AElement.Frame.Pen]]));
+            end;
+          end;
+      end;
+    if (seFrame in StyleElements) then
+      case AElement.Frame.Shape of
+        fsRoundedRect:
+          Style.Add(Format('border-radius: %dpx;',[mmToPixels(cFrameCornerRadius)]));
+        fsShadow:
+          begin
+          lShadowColor:=AElement.Frame.Color;
+          if lShadowColor=clNone then
+            lShadowColor:=cFrameShadowColor;
+          if (AElement.Frame.Color<>clNone) or (AElement.Frame.BackgroundColor<>clNone) then
+            Style.Add(Format('box-shadow: %0:dpx %0:dpx 0px %1:s;',[mmToPixels(cFrameShadowWidth),ColorToRGBString(lShadowColor,False)]));
           end;
       end;
     if AExtra<>'' then
@@ -1027,12 +1054,30 @@ begin
       FCurrentDIV:=CreateDiv(CurrentBandDiv,FCurrentElement);
       CurrentBandDiv.AppendChild(FCurrentDIV);
       RenderElement(ABand,FCurrentElement);
+      RenderHyperlink(FCurrentDIV,FCurrentElement,cElementLinkZIndex);
       end;
+    RenderHyperlink(CurrentBandDiv,ABand,cBandLinkZIndex);
   finally
     FCurrentDiv:=Nil;
     FCurrentElement:=nil;
   end;
 end;
+
+
+procedure TFPReportExportHTML.RenderHyperlink(aDiv: THTMLElement; AElement: TFPReportElement; aZIndex: Integer);
+
+var
+  L : THTMLLinkElement;
+
+begin
+  if AElement.Hyperlink='' then
+    exit;
+  L:=FDoc.CreateLinkElement;
+  L.HRef:=AElement.Hyperlink;
+  ApplyStyle(L,Format('position: absolute; left: 0px; top: 0px; width: 100%%; height: 100%%; z-index: %d;',[aZIndex]));
+  aDiv.AppendChild(L);
+end;
+
 
 procedure TFPReportExportHTML.RenderElement(ABand : TFPReportCustomBand; Element : TFPReportElement);
 
@@ -1094,7 +1139,7 @@ var
   lMemo: TFPReportMemo;
   i,xOffset,yOffset: integer;
   txtblk: TFPTextBlock;
-  BS,S,aFamily,aStyle,aWeight : String;
+  BS,S,aFamily,aStyle,aWeight,lDecoration : String;
   bDiv,span : THTMLElement;
   FixedPos : Boolean;
   L : THTMLLinkElement;
@@ -1119,6 +1164,17 @@ begin
     end;
   BS:=Format('position: %s; ',[PosStrings[FixedPos]]);
   BS:=BS+Format(' font-size: %dpx;',[CalcFontSize(lMemo.Font.Size)]);
+  lDecoration:='';
+  if lMemo.Font.Effects<>[] then
+    begin
+    lDecoration:=' text-decoration:';
+    if feUnderline in lMemo.Font.Effects then
+      lDecoration:=lDecoration+' underline';
+    if feStrikeThrough in lMemo.Font.Effects then
+      lDecoration:=lDecoration+' line-through';
+    lDecoration:=lDecoration+';';
+    end;
+  BS:=BS+lDecoration;
   // BS:=BS+' overflow: hidden;';
   { Frame must be drawn before the text as it could have a fill color. }
 //  Writeln('Memo : ',lMemo.Text);
@@ -1126,6 +1182,7 @@ begin
     begin
     S:=Format('position: %s; ',[PosStrings[FixedPos]]);
     S:=S+Format(' font-size: %dpx;',[CalcFontSize(lMemo.Font.Size)]);
+    S:=S+lDecoration;
     if FontNameToFontFamilyAndStyle(lMemo.Font.Name,aFamily,aStyle,AWeight) then
       begin
       S:=S+Format(' font-family: "%s";',[aFamily]);
@@ -1171,6 +1228,8 @@ begin
       else // Hope for the best...
         S:=S+Format(' font-family: "%s";',[txtblk.FontName]);
       S:=S+ColorToStyle('color',TxtBlk.FGColor);
+      if txtBlk is TFPHTTPTextBlock then
+        S:=S+Format(' z-index: %d;',[cTextLinkZIndex]);
       ApplyStyle(bDiv,S);
       if txtBlk is TFPHTTPTextBlock then
         begin

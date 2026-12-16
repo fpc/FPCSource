@@ -726,6 +726,19 @@ begin
     DoAdd(AKey, AValue, LHash, i);
 end;
 
+function TOpenAddressing<OPEN_ADDRESSING_CONSTRAINTS>.TryGetEqualKey(const AKey: TKey; out AFoundKey: TKey): Boolean;
+var
+  LIndex: SizeInt;
+begin
+  LIndex := FindBucketIndex(AKey);
+  Result := LIndex >= 0;
+
+  if Result then
+    AFoundKey := FItems[LIndex].Pair.Key
+  else
+    AFoundKey := Default(TKey);
+end;
+
 procedure TOpenAddressing<OPEN_ADDRESSING_CONSTRAINTS>.AddOrSetValue(const AKey: TKey; const AValue: TValue);
 var
   LIndex: SizeInt;
@@ -978,7 +991,7 @@ end;
 function TOpenAddressingSH<OPEN_ADDRESSING_CONSTRAINTS>.FindBucketIndexForHash(
   const AItems: TArray<TItem>; const AKey: TKey; var AHash: UInt32): SizeInt;
 var
-  LItem: {TOpenAddressing<OPEN_ADDRESSING_CONSTRAINTS>.}_TItem; // for workaround Lazarus bug #25613
+  LItem: PItem;
   LLengthMask: SizeInt;
   i, m: SizeInt;
 begin
@@ -991,7 +1004,7 @@ begin
 
   i := 0;
   repeat
-    LItem := _TItem(AItems[Result]);
+    LItem := @AItems[Result];
     // Empty position
     if LItem.Hash = 0 then
       Exit(not Result); // insert!
@@ -1011,7 +1024,7 @@ end;
 function TOpenAddressingSH<OPEN_ADDRESSING_CONSTRAINTS>.FindBucketIndexOrTombstone(const AItems: TArray<TItem>;
   const AKey: TKey; out AHash: UInt32): SizeInt;
 var
-  LItem: {TOpenAddressing<OPEN_ADDRESSING_CONSTRAINTS>.}_TItem; // for workaround Lazarus bug #25613
+  LItem: PItem;
   LLengthMask: SizeInt;
   i, m: SizeInt;
   LHash: UInt32;
@@ -1031,7 +1044,7 @@ begin
   Result := LHash and LLengthMask;
 
   repeat
-    LItem := _TItem(AItems[Result]);
+    LItem := @AItems[Result];
 
     // Empty position or tombstone
     if LItem.Hash and UInt32.GetSignMask = 0 then
@@ -1075,7 +1088,7 @@ end;
 function TOpenAddressingQP<OPEN_ADDRESSING_CONSTRAINTS>.FindBucketIndexForHash(
   const AItems: TArray<TItem>; const AKey: TKey; var AHash: UInt32): SizeInt;
 var
-  LItem: {TOpenAddressing<OPEN_ADDRESSING_CONSTRAINTS>.}_TItem; // for workaround Lazarus bug #25613
+  LItem: PItem;
   i: SizeInt;
 begin
   if Length(AItems) = 0 then
@@ -1084,7 +1097,7 @@ begin
   for i := 0 to FPrimaryNumberAsSizeApproximation - 1 do
   begin
     Result := TProbeSequence.Probe(i, AHash) mod FPrimaryNumberAsSizeApproximation;
-    LItem := _TItem(AItems[Result]);
+    LItem := @AItems[Result];
 
     // Empty position
     if LItem.Hash = 0 then
@@ -1103,7 +1116,7 @@ end;
 function TOpenAddressingQP<OPEN_ADDRESSING_CONSTRAINTS>.FindBucketIndexOrTombstone(const AItems: TArray<TItem>;
   const AKey: TKey; out AHash: UInt32): SizeInt;
 var
-  LItem: {TOpenAddressing<OPEN_ADDRESSING_CONSTRAINTS>.}_TItem; // for workaround Lazarus bug #25613
+  LItem: PItem;
   i: SizeInt;
   LHash: UInt32;
 begin
@@ -1119,7 +1132,7 @@ begin
   for i := 0 to FPrimaryNumberAsSizeApproximation - 1 do
   begin
     Result := TProbeSequence.Probe(i, LHash) mod FPrimaryNumberAsSizeApproximation;
-    LItem := _TItem(AItems[Result]);
+    LItem := @AItems[Result];
 
     // Empty position or tombstone
     if LItem.Hash and UInt32.GetSignMask = 0 then
@@ -1224,7 +1237,7 @@ end;
 function TOpenAddressingDH<OPEN_ADDRESSING_CONSTRAINTS>.FindBucketIndex(const AItems: TArray<TItem>;
   const AKey: TKey; out AHash: UInt32): SizeInt;
 var
-  LItem: {TOpenAddressing<OPEN_ADDRESSING_CONSTRAINTS>.}_TItem; // for workaround Lazarus bug #25613
+  LItem: PItem;
   LLengthMask: SizeInt;
   i, m: SizeInt;
   LHash: array[-1..1] of UInt32;
@@ -1248,7 +1261,7 @@ begin
   LHash2 := (R - (LHash2 mod R)) or 1;
 
   repeat
-    LItem := _TItem(AItems[Result]);
+    LItem := @AItems[Result];
 
     // Empty position
     if LItem.Hash = 0 then
@@ -1268,7 +1281,7 @@ end;
 function TOpenAddressingDH<OPEN_ADDRESSING_CONSTRAINTS>.FindBucketIndexForHash(
   const AItems: TArray<TItem>; const AKey: TKey; var AHash: UInt32): SizeInt;
 var
-  LItem: {TOpenAddressing<OPEN_ADDRESSING_CONSTRAINTS>.}_TItem; // for workaround Lazarus bug #25613
+  LItem: PItem;
   LLengthMask: SizeInt;
   m: SizeInt;
   LHash: UInt32;
@@ -1279,7 +1292,7 @@ begin
 
   LLengthMask := m - 1;
   Result := AHash and LLengthMask;
-  LItem := _TItem(AItems[Result]);
+  LItem := @AItems[Result];
   // Empty position
   if LItem.Hash = 0 then
     Exit(not Result);
@@ -1290,7 +1303,7 @@ end;
 function TOpenAddressingDH<OPEN_ADDRESSING_CONSTRAINTS>.FindBucketIndexOrTombstone(const AItems: TArray<TItem>;
   const AKey: TKey; out AHash: UInt32): SizeInt;
 var
-  LItem: {TOpenAddressing<OPEN_ADDRESSING_CONSTRAINTS>.}_TItem; // for workaround Lazarus bug #25613
+  LItem: PItem;
   LLengthMask: SizeInt;
   i, m: SizeInt;
   LHash: array[-1..1] of UInt32;
@@ -1314,7 +1327,7 @@ begin
   LHash2 := (R - (LHash2 mod R)) or 1;
 
   repeat
-    LItem := _TItem(AItems[Result]);
+    LItem := @AItems[Result];
 
     // Empty position or tombstone
     if LItem.Hash and UInt32.GetSignMask = 0 then

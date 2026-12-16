@@ -54,6 +54,8 @@ Type
     class constructor Init;
     class destructor Done;
     class procedure RegisterOpenAPIRoute(aBaseURL, aEndPoint: String; aMethodPointer: TRouteEvent; aStreaming: Boolean);
+    // Register aMethodPointer for aEndPoint below aBaseURL, for requests with HTTP method aMethod only.
+    class procedure RegisterOpenAPIRoute(aBaseURL, aEndPoint: String; aMethod: TRouteMethod; aMethodPointer: TRouteEvent; aStreaming: Boolean);
     class function GetClassInstance(aClass: TFPOpenAPIModuleClass; aOwner: TComponent=nil; aStreaming: Boolean=False): TFPOpenAPIModule; virtual;
     class procedure ReleaseClassInstance(aInstance: TFPOpenAPIModule); virtual;
     class procedure HandleOpenAPIRequest(aData : Pointer; ARequest: TRequest; AResponse: TResponse); static;
@@ -61,12 +63,15 @@ Type
     procedure DoProcessResponse(aRequest: TRequest; aResponse : TResponse);
     function PrepareRequest(aRequest: TRequest; aResponse : TResponse) : Boolean;
     Procedure ProcessResponse(aRequest: TRequest; aResponse : TResponse);
+    // Send aError as a JSON object: the status of an EHTTP that has one, 500 otherwise.
     procedure handleRequestError(aError : Exception; aRequest : TRequest; aResponse : TResponse); virtual;
     function ExtractRequestArgument(aRequest : TRequest; aLocation : TArgumentLocation; aName : String; aDefault : String) : String;
     function ExtractRequestArgument(aRequest : TRequest; aLocation : TArgumentLocation; aName : String; aDefault : Integer) : Integer;
     function ExtractRequestArgument(aRequest : TRequest; aLocation : TArgumentLocation; aName : String; aDefault : Int64) : Int64;
     function ExtractRequestArgument(aRequest : TRequest; aLocation : TArgumentLocation; aName : String; aDefault : TDateTime) : TDateTime;
     function ExtractRequestArgument(aRequest : TRequest; aLocation : TArgumentLocation; aName : String; aDefault : Double) : Double;
+    // Argument aName as a boolean: true/false or a number; aDefault when absent or invalid.
+    function ExtractRequestArgument(aRequest : TRequest; aLocation : TArgumentLocation; aName : String; aDefault : Boolean) : Boolean;
   Public
     class var APIModuleOwner : TComponent;
     class Procedure RegisterAPIRoutes(aBaseURL : String; aUseStreaming : Boolean = False); virtual; abstract;
@@ -120,6 +125,24 @@ begin
     Delete(lEnd,1,1);
   lURL:=lURL+lEnd;
   HTTPRouter.RegisterRoute(lURL,lRoute,@HandleOpenAPIRequest,False);
+end;
+
+
+class procedure TFPOpenAPIModule.RegisterOpenAPIRoute(aBaseURL, aEndPoint: String; aMethod: TRouteMethod; aMethodPointer: TRouteEvent; aStreaming: Boolean);
+
+var
+  lRoute : TOpenAPIRoute;
+  lURL,lEnd : string;
+
+begin
+  lRoute:=TOpenAPIRoute.create(TMethod(aMethodPointer),aStreaming);
+  _Routes.Add(lRoute);
+  lURL:=IncludeHTTPPathDelimiter(aBaseURL);
+  lEnd:=aEndPoint;
+  While (lEnd<>'') and (lEnd[1]='/') do
+    Delete(lEnd,1,1);
+  lURL:=lURL+lEnd;
+  HTTPRouter.RegisterRoute(lURL,lRoute,aMethod,@HandleOpenAPIRequest,False);
 end;
 
 class function TFPOpenAPIModule.GetClassInstance(aClass: TFPOpenAPIModuleClass; aOwner : TComponent = Nil; aStreaming : Boolean = False): TFPOpenAPIModule;
@@ -190,9 +213,24 @@ var
 
 begin
   lError:=TJSONObject.Create(['classname',aError.ClassName,'message',aError.message]);
-  aResponse.Code:=500;
-  aResponse.CodeText:='INTERNAL SERVER ERROR';
-  aResponse.Content:=lError.AsJSON;
+  if (aError is EHTTP) and (EHTTP(aError).StatusCode<>0) then
+    begin
+    aResponse.Code:=EHTTP(aError).StatusCode;
+    if EHTTP(aError).StatusText<>'' then
+      aResponse.CodeText:=EHTTP(aError).StatusText
+    else
+      aResponse.CodeText:=GetHTTPStatusText(aResponse.Code);
+    end
+  else
+    begin
+    aResponse.Code:=500;
+    aResponse.CodeText:='INTERNAL SERVER ERROR';
+    end;
+  try
+    aResponse.Content:=lError.AsJSON;
+  finally
+    lError.Free;
+  end;
   aResponse.ContentLength:=Length(aResponse.Content);
   aResponse.ContentType:='application/json';
   ProcessResponse(aRequest,aResponse);
@@ -257,6 +295,18 @@ begin
     if aCode<>0 then
       Result:=aDefault;
     end;
+end;
+
+
+function TFPOpenAPIModule.ExtractRequestArgument(aRequest: TRequest; aLocation : TArgumentLocation; aName: String; aDefault: Boolean): Boolean;
+
+var
+  S : String;
+
+begin
+  S:=ExtractRequestArgument(aRequest,aLocation,aName,'');
+  if (S='') or not TryStrToBool(S,Result) then
+    Result:=aDefault;
 end;
 
 end.

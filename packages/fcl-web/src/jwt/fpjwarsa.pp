@@ -289,7 +289,7 @@ begin
     try
       RSAInitFromPublicKeyDER(RSA,aPublicKey.AsBytes);
       SetLength(DecryptedHash{%H-},length(EncryptedHash));
-      HashLen:=RSADecryptVerify(RSA,@EncryptedHash[0],@DecryptedHash[0],length(DecryptedHash),true);
+      HashLen:=RSADecryptVerify(RSA,@EncryptedHash[0],Length(EncryptedHash),@DecryptedHash[0],Length(DecryptedHash),True);
       if HashLen<=0 then exit;
       SetLength(DecryptedHash,HashLen);
     finally

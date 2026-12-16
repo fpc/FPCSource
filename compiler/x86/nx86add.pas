@@ -39,6 +39,7 @@ unit nx86add;
         procedure left_must_be_reg(opdef: tdef; opsize:TCGSize;noswap:boolean);
         procedure force_left_and_right_fpureg;
         procedure prepare_x87_locations(out refnode: tnode);
+        procedure narrow_x87_realconst(n: tnode);
         procedure emit_op_right_left(op:TAsmOp;opsize:TCgSize;AllocFlags:boolean);
         procedure emit_generic_code(op:TAsmOp;opsize:TCgSize;unsigned,extra_not,mboverflow:boolean);
 
@@ -80,7 +81,7 @@ unit nx86add;
       symconst,symdef,
       cgobj,hlcgobj,cgx86,cga,cgutils,
       tgobj,ncgutil,nutils,
-      ncon,nset,ninl,ncnv,ncal,nmat,
+      ncon,nset,ninl,ncnv,ncal,nmat,nx86con,
       defutil,defcmp,constexp,
       pass_1,pass_2,htypechk;
 
@@ -366,6 +367,24 @@ unit nx86add;
         else
           InternalError(2013090802);
         end;
+      end;
+
+
+    procedure tx86addnode.narrow_x87_realconst(n: tnode);
+      var
+        narrowdef: tfloatdef;
+      begin
+        if n.nodetype<>realconstn then
+          exit;
+        narrowdef:=x87_narrowed_realconst_def(trealconstnode(n));
+        if assigned(narrowdef) then
+          begin
+            { the x87 calculates with full precision anyways, so only the
+              format of the operand in memory changes }
+            n.resultdef:=narrowdef;
+            n.expectloc:=LOC_CREFERENCE;
+            trealconstnode(n).lab_real:=nil;
+          end;
       end;
 
 
@@ -1771,6 +1790,10 @@ unit nx86add;
             ttypeconvnode(hp).left:=nil;
             hp.Free;
           end;
+        { an 80 bit constant which is exactly representable as single or
+          double can be used as memory operand in that format }
+        narrow_x87_realconst(left);
+        narrow_x87_realconst(right);
 
         pass_left_right;
         prepare_x87_locations(refnode);

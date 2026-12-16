@@ -690,6 +690,185 @@ begin
 end;
 
 
+{ Whether the conversion routines of varutils leave a variant to Windows, which reads
+  VT_INT, VT_UINT and VT_DECIMAL and says why it refuses the rest. The routines keep the
+  types they read, Null and varAny, which their callers treat first, interfaces,
+  for which Windows would call the object's code, and a registered custom type, which
+  is its handler's. }
+function VarForSystem(const aSource : TVarData) : Boolean;
+{$if defined(win32) or defined(win64)}
+var
+  Handler : TCustomVariantType;
+{$endif}
+begin
+{$if defined(win32) or defined(win64)}
+  with aSource do
+    if (vType and varArray) <> 0 then
+      Result := True
+    else if (vType and varByRef) <> 0 then
+      case vType and varTypeMask of
+        varSmallInt, varInteger, varSingle, varDouble, varCurrency, varDate, varOleStr, varBoolean,
+        varShortInt, varByte, varWord, varLongWord, varInt64, varQWord, varString, varUString,
+        varDispatch, varUnknown:
+          Result := False;
+        varVariant:
+          Result := Assigned(vPointer) and VarForSystem(PVarData(vPointer)^);
+      else
+        Result := True;
+      end
+    else
+      case vType of
+        varEmpty, varNull, varSmallInt, varInteger, varSingle, varDouble, varCurrency, varDate, varOleStr, varBoolean,
+        varVariant, varShortInt, varByte, varWord, varLongWord, varInt64, varQWord, varString, varUString, varAny,
+        varDispatch, varUnknown:
+          Result := False;
+      else
+        Result := not FindCustomVariantType(vType, Handler);
+      end;
+{$else}
+  Result := False;
+{$endif}
+end;
+
+
+function AskSystem(out aDest : TVarData; const aSource : TVarData; aVarType : TVarType) : HRESULT;
+begin
+  VariantInit(aDest);
+  Result := VariantChangeTypeEx(aDest, aSource, VAR_LOCALE_USER_DEFAULT, 0, aVarType);
+end;
+
+
+procedure VarViaSystem(out aDest : TVarData; const aSource : TVarData; aVarType : TVarType);
+begin
+  VarResultCheck(AskSystem(aDest, aSource, aVarType), aSource.vType, aVarType);
+end;
+
+
+function WideViaSystem(const aSource : TVarData) : WideString;
+var dest: TVarData;
+begin
+  VarViaSystem(dest, aSource, varOleStr);
+  Result := '';
+  Pointer(Result) := dest.vOleStr;
+end;
+
+
+{ Windows refuses VT_INT to VT_I8 as a type mismatch, so a mismatch is tried again as a
+  longint; a value out of range is not }
+function Int64ViaSystem(const aSource : TVarData) : Int64;
+var asked: TVarData;
+    outcome: HRESULT;
+begin
+  outcome := AskSystem(asked, aSource, varInt64);
+  if outcome = VAR_TYPEMISMATCH then begin
+    outcome := AskSystem(asked, aSource, varInteger);
+    if outcome = VAR_OK then
+      asked.vInt64 := asked.vInteger;
+  end;
+  VarResultCheck(outcome, aSource.vType, varInt64);
+  Result := asked.vInt64;
+end;
+
+
+{ Not VT_UI8: Windows drops the sign of a negative VT_DECIMAL there }
+function QWordViaSystem(const aSource : TVarData) : QWord;
+var value: Int64;
+begin
+  value := Int64ViaSystem(aSource);
+  if value < 0 then
+    VarOverflowError(aSource.vType, varQWord);
+  Result := QWord(value);
+end;
+
+
+{ The conversions of a variant that is neither Null nor of a custom type: by Windows
+  where VarForSystem says so, and by the routines of varutils otherwise.
+
+  Those routines convert an IDispatch by reading its default property and converting
+  that value with their own arms (DispatchValue), so a value they have no arm for
+  would not reach Windows. The callers below therefore read the value themselves,
+  once, and convert it here. }
+function MayHoldDispatch(const aSource : TVarData) : Boolean; inline;
+begin
+  Result := ((aSource.vType and not varByRef) = varDispatch) or (aSource.vType = (varVariant or varByRef));
+end;
+
+
+{ The default value of the IDispatch aSource holds, directly or in a variant held by
+  reference; the caller clears it }
+function DispatchDefault(const aSource : TVarData; out aValue : TVarData) : Boolean;
+var
+  Held : PVarData;
+begin
+  Held := @aSource;
+  while (Held^.vType = (varVariant or varByRef)) and Assigned(Held^.vPointer) do
+    Held := PVarData(Held^.vPointer);
+  Result := ((Held^.vType and not varByRef) = varDispatch) and DispatchValue(Held^, aValue);
+end;
+
+
+function PlainToInt(const aSource : TVarData) : LongInt;
+var dest: TVarData;
+begin
+  if VarForSystem(aSource) then
+    begin
+      VarViaSystem(dest, aSource, varInteger);
+      Result := dest.vInteger;
+    end
+  else
+    Result := LongInt(VariantToIntInRange(aSource, Low(LongInt), High(LongInt), varInteger));
+end;
+
+
+function PlainToInt64(const aSource : TVarData) : Int64;
+begin
+  if VarForSystem(aSource) then
+    Result := Int64ViaSystem(aSource)
+  else
+    Result := VariantToInt64(aSource);
+end;
+
+
+function PlainToQWord(const aSource : TVarData) : QWord;
+begin
+  if VarForSystem(aSource) then
+    Result := QWordViaSystem(aSource)
+  else
+    Result := VariantToQWord(aSource);
+end;
+
+
+function PlainToBool(const aSource : TVarData) : Boolean;
+var dest: TVarData;
+begin
+  if VarForSystem(aSource) then
+    begin
+      VarViaSystem(dest, aSource, varBoolean);
+      Result := dest.vBoolean;
+    end
+  else
+    Result := VariantToBoolean(aSource);
+end;
+
+
+function PlainToWide(const aSource : TVarData) : WideString;
+begin
+  if VarForSystem(aSource) then
+    Result := WideViaSystem(aSource)
+  else
+    Result := VariantToWideString(aSource);
+end;
+
+
+function PlainToAnsi(const aSource : TVarData) : AnsiString;
+begin
+  if VarForSystem(aSource) then
+    Result := WideViaSystem(aSource)
+  else
+    Result := VariantToAnsiString(aSource);
+end;
+
+
 function Sysvartoint (const v : Variant) : Longint;
 var Handler: TCustomVariantType;
     dest: TVarData;
@@ -709,8 +888,14 @@ begin
         DoVarClear(dest);
       end;
     end
+  else if MayHoldDispatch(TVarData(v)) and DispatchDefault(TVarData(v), dest) then
+    try
+      Result := PlainToInt(dest);
+    finally
+      DoVarClear(dest);
+    end
   else
-    Result := LongInt(VariantToIntInRange(TVarData(V), Low(LongInt), High(LongInt), varInteger));
+    Result := PlainToInt(TVarData(v));
 end;
 
 function Sysvartoint64 (const v : Variant) : Int64;
@@ -732,8 +917,14 @@ begin
         DoVarClear(dest);
       end;
     end
+  else if MayHoldDispatch(TVarData(v)) and DispatchDefault(TVarData(v), dest) then
+    try
+      Result := PlainToInt64(dest);
+    finally
+      DoVarClear(dest);
+    end
   else
-    Result := VariantToInt64(TVarData(V));
+    Result := PlainToInt64(TVarData(v));
 end;
 
 
@@ -756,8 +947,14 @@ begin
         DoVarClear(dest);
       end;
     end
+  else if MayHoldDispatch(TVarData(v)) and DispatchDefault(TVarData(v), dest) then
+    try
+      Result := PlainToQWord(dest);
+    finally
+      DoVarClear(dest);
+    end
   else
-    Result := VariantToQWord (TVarData(V));
+    Result := PlainToQWord(TVarData(v));
 end;
 
 
@@ -780,12 +977,44 @@ begin
         DoVarClear(dest);
       end;
     end
+  else if MayHoldDispatch(TVarData(v)) and DispatchDefault(TVarData(v), dest) then
+    try
+      Result := PlainToBool(dest);
+    finally
+      DoVarClear(dest);
+    end
   else
-    Result := VariantToBoolean(TVarData(V));
+    Result := PlainToBool(TVarData(v));
 end;
 
 
 {$ifndef FPUNONE}
+function PlainToDouble(const aSource : TVarData) : Double;
+var dest: TVarData;
+begin
+  if VarForSystem(aSource) then
+    begin
+      VarViaSystem(dest, aSource, varDouble);
+      Result := dest.vDouble;
+    end
+  else
+    Result := VariantToDouble(aSource);
+end;
+
+
+function PlainToDate(const aSource : TVarData) : TDateTime;
+var dest: TVarData;
+begin
+  if VarForSystem(aSource) then
+    begin
+      VarViaSystem(dest, aSource, varDate);
+      Result := dest.vDate;
+    end
+  else
+    Result := VariantToDate(aSource);
+end;
+
+
 function sysvartoreal (const v : Variant) : Extended;
 var Handler: TCustomVariantType;
     dest: TVarData;
@@ -806,8 +1035,14 @@ begin
       DoVarClear(dest);
     end;
   end
+  else if MayHoldDispatch(TVarData(v)) and DispatchDefault(TVarData(v), dest) then
+    try
+      Result := PlainToDouble(dest);
+    finally
+      DoVarClear(dest);
+    end
   else
-    Result := VariantToDouble(TVarData(V));
+    Result := PlainToDouble(TVarData(v));
 end;
 {$endif}
 
@@ -825,6 +1060,19 @@ begin
       else
         raise;
   end;
+end;
+
+
+function PlainToCurr(const aSource : TVarData) : Currency;
+var dest: TVarData;
+begin
+  if VarForSystem(aSource) then
+    begin
+      VarViaSystem(dest, aSource, varCurrency);
+      Result := dest.vCurrency;
+    end
+  else
+    Result := VarDataToCurrency(aSource);
 end;
 
 
@@ -847,8 +1095,14 @@ begin
         DoVarClear(dest);
       end;
     end
+  else if MayHoldDispatch(TVarData(v)) and DispatchDefault(TVarData(v), dest) then
+    try
+      Result := PlainToCurr(dest);
+    finally
+      DoVarClear(dest);
+    end
   else
-    Result := VarDataToCurrency(TVarData(V));
+    Result := PlainToCurr(TVarData(v));
 end;
 
 function CustomVarToLStr(const v: TVarData; out s: AnsiString): Boolean;
@@ -870,6 +1124,7 @@ begin
 end;
 
 procedure sysvartolstr (var s : AnsiString; const v : Variant);
+var dest: TVarData;
 begin
   if VarType(v) = varNull then
     if NullStrictConvert then
@@ -878,7 +1133,14 @@ begin
       s := NullAsStringValue
   { TODO: performance: custom variants must be handled after standard ones }
   else if not CustomVarToLStr(TVarData(v), s) then
-    S := VariantToAnsiString(TVarData(V));
+    if MayHoldDispatch(TVarData(v)) and DispatchDefault(TVarData(v), dest) then
+      try
+        S := PlainToAnsi(dest);
+      finally
+        DoVarClear(dest);
+      end
+    else
+      S := PlainToAnsi(TVarData(v));
 end;
 
 
@@ -910,8 +1172,14 @@ begin
         DoVarClear(dest);
       end;
     end
+  else if MayHoldDispatch(TVarData(v)) and DispatchDefault(TVarData(v), dest) then
+    try
+      S := PlainToWide(dest);
+    finally
+      DoVarClear(dest);
+    end
   else
-    S := VariantToWideString(TVarData(V));
+    S := PlainToWide(TVarData(v));
 end;
 
 
@@ -994,8 +1262,14 @@ begin
          DoVarClear(dest);
        end;
      end
-   else
-    Result:=VariantToDate(TVarData(v));
+  else if MayHoldDispatch(TVarData(v)) and DispatchDefault(TVarData(v), dest) then
+    try
+      Result := PlainToDate(dest);
+    finally
+      DoVarClear(dest);
+    end
+  else
+    Result := PlainToDate(TVarData(v));
 end;
 {$endif}
 
@@ -1421,10 +1695,79 @@ begin
     Pointer(VariantToAnsiString(Right)), OpCode);
 end;
 
+function DoVarCmp(const vl, vr : TVarData; const OpCode : TVarOp) : ShortInt; forward;
+
+{ Source cast to NewType into Dest; a cast that yields another type is refused,
+  so that no comparison sees an operand of a type it did not ask for }
+procedure DoVarCastChecked(var Dest: TVarData; const Source: TVarData; NewType: TVarType);
+begin
+  DoVarCast(Dest, Source, NewType);
+  if Dest.vType <> NewType then
+    VarCastError(Source.vType, NewType);
+end;
+
+{ Handler.CompareOp with the left operand (CastLeft) or the right one cast to
+  NewType first, as its promotion asked }
+function DoVarCmpPromoted(Handler: TCustomVariantType; const Left, Right: TVarData;
+  CastLeft: Boolean; NewType: TVarType; const OpCode: TVarOp): Boolean;
+var
+  lTemp: TVarData;
+begin
+  if (CastLeft and (Left.vType = NewType)) or (not CastLeft and (Right.vType = NewType)) then
+    Exit(Handler.CompareOp(Left, Right, OpCode));
+  FillChar(lTemp, SizeOf(lTemp), 0);
+  try
+    if CastLeft then
+      begin
+      DoVarCastChecked(lTemp, Left, NewType);
+      Result := Handler.CompareOp(lTemp, Right, OpCode);
+      end
+    else
+      begin
+      DoVarCastChecked(lTemp, Right, NewType);
+      Result := Handler.CompareOp(Left, lTemp, OpCode);
+      end;
+  finally
+    DoVarClear(lTemp);
+  end;
+end;
+
+{ compares a custom operand whose type refused promotion with a simple one, by
+  casting the custom one (the left one if CastLeft) to the simple one's type }
+function DoVarCmpAsSimple(const Left, Right: TVarData; CastLeft: Boolean; const OpCode: TVarOp): ShortInt;
+var
+  lTemp: TVarData;
+begin
+  { an array operand is refused here, before the custom one is cast to its type }
+  if ((Left.vType or Right.vType) and varArray) <> 0 then
+    VarInvalidOp(Left.vType, Right.vType, OpCode);
+  FillChar(lTemp, SizeOf(lTemp), 0);
+  try
+    if CastLeft then
+      begin
+      DoVarCastChecked(lTemp, Left, VarTypeDeRef(Right));
+      Result := DoVarCmp(lTemp, Right, OpCode);
+      end
+    else
+      begin
+      DoVarCastChecked(lTemp, Right, VarTypeDeRef(Left));
+      Result := DoVarCmp(Left, lTemp, OpCode);
+      end;
+  finally
+    DoVarClear(lTemp);
+  end;
+end;
+
 function DoVarCmpComplex(const Left, Right: TVarData; const OpCode: TVarOp): ShortInt;
 var Handler: TCustomVariantType;
+    lType: TVarType;
     CmpRes: boolean;
 begin
+  { a reference to a variant is compared as the variant it refers to }
+  if Left.vType=(varVariant or varByRef) then
+    Exit(DoVarCmp(PVarData(Left.vPointer)^, Right, OpCode));
+  if Right.vType=(varVariant or varByRef) then
+    Exit(DoVarCmp(Left, PVarData(Right.vPointer)^, OpCode));
   if (Left.vType=varnull) or (Right.vType=varnull) then
     // don't bother custom variant handlers with conversion to NULL
     begin
@@ -1448,12 +1791,44 @@ begin
     end
   else
     begin
-    if FindCustomVariantType(Left.vType, Handler) then
-      CmpRes := Handler.CompareOp(Left, Right, OpCode)
-    else if FindCustomVariantType(Right.vType, Handler) then
-      CmpRes := Handler.CompareOp(Left, Right, OpCode)
+    { the promotion protocol of the arithmetic operators: a custom type decides
+      the type the other operand is cast to before its CompareOp sees it. A
+      type code in the custom range is never taken for a simple one: when it
+      names no registered type, the operand is cast, or handed to CompareOp,
+      only if a registered type on its left asks for that in its
+      RightPromotion, and is otherwise compared with nothing but Null and
+      Empty }
+    if (Left.vType and varTypeMask) < CFirstUserType then
+      begin
+      { neither operand is a custom one (an array, a decimal ...) }
+      if (Right.vType and varTypeMask) < CFirstUserType then
+        VarInvalidOp(Left.vType, Right.vType, OpCode);
+      { Empty is less than any custom value, as it is less than any simple one }
+      if Left.vType=varEmpty then
+        Exit(-1);
+      if not FindCustomVariantType(Right.vType, Handler) then
+        VarInvalidOp(Left.vType, Right.vType, OpCode);
+      if Handler.LeftPromotion(Left, opCompare, lType) then
+        CmpRes := DoVarCmpPromoted(Handler, Left, Right, True, lType, OpCode)
+      else
+        Exit(DoVarCmpAsSimple(Left, Right, False, OpCode));
+      end
     else
-    VarInvalidOp(Left.vType, Right.vType, OpCode);
+      begin
+      if Right.vType=varEmpty then
+        Exit(1);
+      if not FindCustomVariantType(Left.vType, Handler) then
+        VarInvalidOp(Left.vType, Right.vType, OpCode);
+      if Handler.RightPromotion(Right, opCompare, lType) then
+        CmpRes := DoVarCmpPromoted(Handler, Left, Right, False, lType, OpCode)
+      else if (Right.vType and varTypeMask) < CFirstUserType then
+        Exit(DoVarCmpAsSimple(Left, Right, True, OpCode))
+      else if FindCustomVariantType(Right.vType, Handler)
+          and Handler.LeftPromotion(Left, opCompare, lType) then
+        CmpRes := DoVarCmpPromoted(Handler, Left, Right, True, lType, OpCode)
+      else
+        VarInvalidOp(Left.vType, Right.vType, OpCode);
+      end;
 
     case OpCode of
       opCmpEq:
@@ -1894,8 +2269,13 @@ begin
       else
         begin
           FillChar(lTemp, SizeOf(lTemp), 0);
-          DoVarCast(lTemp, vl, lType);
-          DoVarClear(vl);
+          try
+            DoVarCast(lTemp, vl, lType);
+            DoVarClear(vl);
+          except
+            DoVarClear(lTemp);
+            raise;
+          end;
           vl := lTemp;
           if lType = Handler.VarType then
             Handler.BinaryOp(vl, vr, OpCode)
@@ -2058,9 +2438,12 @@ begin
 end;
 
 procedure DoVarNegComplex(var v: TVarData);
+var Handler: TCustomVariantType;
 begin
-  { custom variants? }
-  VarInvalidOp(v.vType, opNegate);
+  if FindCustomVariantType(v.vType, Handler)  then
+    Handler.UnaryOp(v, OpNegate)
+  else
+    VarInvalidOp(v.vType, opNegate);
 end;
 
 procedure sysvarneg(var v: Variant);
@@ -2133,7 +2516,7 @@ begin
             vType := varSmallInt;
           end;
           varInteger: begin
-            vInteger := -PInteger(vPointer)^;
+            vInteger := -PLongInt(vPointer)^;
             vType := varInteger;
           end;
 {$ifndef FPUNONE}
@@ -2214,11 +2597,11 @@ begin
   { only called for types that do no require finalization }
   i := VariantToInt64(v);
   with v do
-    if (i < Low(Integer)) or (i > High(Integer)) then begin
+    if (i < Low(LongInt)) or (i > High(LongInt)) then begin
       vInt64 := not i;
       vType := varInt64;
     end else begin
-      vInteger := not Integer(i);
+      vInteger := not LongInt(i);
       vType := varInteger;
     end
 end;
@@ -2233,11 +2616,11 @@ begin
   with v do
     if e = 0 then begin
       DoVarClearIfComplex(v);
-      if (i < Low(Integer)) or (i > High(Integer)) then begin
+      if (i < Low(LongInt)) or (i > High(LongInt)) then begin
         vInt64 := not i;
         vType := varInt64;
       end else begin
-        vInteger := not Integer(i);
+        vInteger := not LongInt(i);
         vType := varInteger;
       end
     end else begin
@@ -2259,11 +2642,11 @@ begin
   with v do
     if e = 0 then begin
       DoVarClearIfComplex(v);
-      if (i < Low(Integer)) or (i > High(Integer)) then begin
+      if (i < Low(LongInt)) or (i > High(LongInt)) then begin
         vInt64 := not i;
         vType := varInt64;
       end else begin
-        vInteger := not Integer(i);
+        vInteger := not LongInt(i);
         vType := varInteger;
       end
     end else begin
@@ -2276,9 +2659,12 @@ begin
 end;
 
 procedure DoVarNotComplex(var v: TVarData);
+var Handler: TCustomVariantType;
 begin
-  { custom variant support ?}
-  VarInvalidOp(v.vType, opNot);
+   if FindCustomVariantType(v.vType, Handler)  then
+     Handler.UnaryOp(v, OpNot)
+   else
+     VarInvalidOp(v.vType, opnot);
 end;
 
 procedure sysvarnot(var v: Variant);
@@ -2319,7 +2705,7 @@ begin
             vType := varSmallInt;
           end;
           varInteger: begin
-            vInteger := not PInteger(vPointer)^;
+            vInteger := not PLongInt(vPointer)^;
             vType := varInteger;
           end;
 {$ifndef FPUNONE}
@@ -2372,7 +2758,9 @@ end;
   This procedure is needed to destroy and clear non-standard variant type array elements,
   which can not be handled by SafeArrayDestroy.
   If array element type is varVariant, then clear each element individually before
-  calling VariantClear for array. VariantClear just calls SafeArrayDestroy.
+  calling VariantClear for array, also for an array held by reference. VariantClear then
+  destroys the array, or clears only the reference; a locked array the variant owns is
+  refused and reported, and stays in the variant.
 }
 procedure DoVarClearArray(var VArray: TVarData);
 var
@@ -2405,7 +2793,8 @@ begin
       VarResultCheck(SafeArrayUnaccessData(arr));
     end;
   end;
-  VariantClear(VArray);
+  if VariantClear(VArray)=VAR_ARRAYISLOCKED then
+    VarArrayLockedError;
 end;
 
 procedure DoVarClearComplex(var v : TVarData);
@@ -2478,7 +2867,13 @@ begin
       if not Assigned(DestArray) then
         VarArrayCreateError;
 
-      DoVarClearIfComplex(aDest);
+      try
+        DoVarClearIfComplex(aDest);
+      except
+        { the new array has no owner yet }
+        SafeArrayDestroy(DestArray);
+        raise;
+      end;
       with aDest do begin
         vType := varVariant or varArray;
         vArray := DestArray;
@@ -2640,49 +3035,176 @@ begin
   SysVarFromInt(Variant(aDest), LongInt(VariantToIntInRange(aSource, aMin, aMax, aVarType)), aRange);
 end;
 
+{ a Null, held directly or in a variant held by reference }
+function IsNullSource(const aSource : TVarData) : Boolean;
+begin
+  Result := (aSource.vType = varNull) or
+    ((aSource.vType = (varVariant or varByRef)) and Assigned(aSource.vPointer) and IsNullSource(PVarData(aSource.vPointer)^));
+end;
+
+{ With NullStrictConvert on a Null does not cast. Off, it casts to a number, a date
+  or a boolean as an empty variant does, and to text as NullAsStringValue; False for
+  any other target. }
+function DoVarCastNull(var aDest : TVarData; aVarType : LongInt) : Boolean;
+var
+  lEmpty : TVarData;
+  lText : UnicodeString;
+begin
+  if NullStrictConvert and (aVarType <> varNull) then
+    VarCastError(varNull, aVarType);
+  Result := True;
+  case aVarType of
+    varSmallInt, varInteger, varBoolean, varShortInt, varByte, varWord, varLongWord, varInt64, varQWord
+{$ifndef FPUNONE}
+    , varSingle, varDouble, varCurrency, varDate
+{$endif}
+    : begin
+      VariantInit(lEmpty);
+      DoVarCast(aDest, lEmpty, aVarType);
+    end;
+    varOleStr:
+      SysVarFromWStr(Variant(aDest), WideString(NullAsStringValue));
+    varUString: begin
+      lText := UnicodeString(NullAsStringValue);
+      DoVarClearIfComplex(aDest);
+      aDest.vType := varUString;
+      aDest.vustring := nil;
+      UnicodeString(aDest.vustring) := lText;
+    end;
+    varString:
+      SysVarFromLStr(Variant(aDest), NullAsStringValue);
+    varEmpty, varNull: begin
+      DoVarClearIfComplex(aDest);
+      aDest.vType := aVarType;
+    end;
+  else
+    Result := False;
+  end;
+end;
+
+{ Casts a variant VarForSystem accepts to a simple type; False for any other type }
+function DoVarCastViaSystem(var aDest : TVarData; const aSource : TVarData; aVarType : LongInt) : Boolean;
+var
+  Temp: TVarData;
+  TempType: TVarType;
+  Value: Int64;
+begin
+  case aVarType of
+    varSmallInt, varInteger,
+{$ifndef FPUNONE}
+    varSingle, varDouble, varDate,
+{$endif}
+    varCurrency, varOleStr, varBoolean, varShortInt, varByte, varWord:
+      TempType := aVarType;
+    varString, varUString:
+      TempType := varOleStr;
+    varLongWord:
+      begin
+        Value := Int64ViaSystem(aSource);
+        if (Value < 0) or (Value > High(LongWord)) then
+          VarOverflowError(aSource.vType, varLongWord);
+        SysVarFromInt(Variant(aDest), Integer(LongWord(Value)), 4);
+        Exit(True);
+      end;
+    varInt64:
+      begin
+        SysVarFromInt64(Variant(aDest), Int64ViaSystem(aSource));
+        Exit(True);
+      end;
+    varQWord:
+      begin
+        SysVarFromWord64(Variant(aDest), QWordViaSystem(aSource));
+        Exit(True);
+      end;
+  else
+    Exit(False);
+  end;
+  VariantInit(Temp);
+  try
+    VarResultCheck(VariantChangeTypeEx(Temp, aSource, VAR_LOCALE_USER_DEFAULT, 0, TempType), aSource.vType, aVarType);
+    DoVarCast(aDest, Temp, aVarType);
+  finally
+    DoVarClear(Temp);
+  end;
+  Result := True;
+end;
+
+{ The simple types: the ones DoVarCastSimple casts to, and the ones an IDispatch is
+  cast to through its default property }
+function IsSimpleCastType(aVarType : LongInt) : Boolean;
+begin
+  case aVarType of
+{$ifndef FPUNONE}
+    varSingle, varDouble, varCurrency, varDate,
+{$endif}
+    varSmallInt, varInteger, varOleStr, varBoolean,
+    varShortInt, varByte, varWord, varLongWord, varInt64, varQWord, varString, varUString:
+      Result := True;
+  else
+    Result := False;
+  end;
+end;
+
+{ Casts to a simple type by the routines of varutils }
+procedure DoVarCastSimple(var aDest : TVarData; const aSource : TVarData; aVarType : LongInt);
+begin
+  case aVarType of
+    varSmallInt: DoVarCastInt(aDest, aSource, varSmallInt, Low(SmallInt), High(SmallInt), -2);
+    varInteger:  DoVarCastInt(aDest, aSource, varInteger, Low(LongInt), High(LongInt), -4);
+{$ifndef FPUNONE}
+    varSingle:   SysVarFromSingle(Variant(aDest), VariantToSingle(aSource));
+    varDouble:   SysVarFromDouble(Variant(aDest), VariantToDouble(aSource));
+    varCurrency: SysVarFromCurr(Variant(aDest), VarDataToCurrency(aSource));
+    varDate:     SysVarFromTDateTime(Variant(aDest), VariantToDate(aSource));
+{$endif}
+    varOleStr:   DoVarCastWStr(aDest, aSource);
+    varUString:  DoVarCastUStr(aDest, aSource);
+    varBoolean:  SysVarFromBool(Variant(aDest), VariantToBoolean(aSource));
+    varShortInt: DoVarCastInt(aDest, aSource, varShortInt, Low(ShortInt), High(ShortInt), -1);
+    varByte:     DoVarCastInt(aDest, aSource, varByte, Low(Byte), High(Byte), 1);
+    varWord:     DoVarCastInt(aDest, aSource, varWord, Low(Word), High(Word), 2);
+    varLongWord: DoVarCastInt(aDest, aSource, varLongWord, Low(LongWord), High(LongWord), 4);
+    varInt64:    SysVarFromInt64(Variant(aDest), VariantToInt64(aSource));
+    varQWord:    SysVarFromWord64(Variant(aDest), VariantToQWord(aSource));
+    varString:   DoVarCastLStr(aDest, aSource);
+  end;
+end;
+
 procedure DoVarCast(var aDest : TVarData; const aSource : TVarData; aVarType : LongInt);
 var
   Handler: TCustomVariantType;
+  Value: TVarData;
 begin
   with aSource do
     if vType = aVarType then
       DoVarCopy(aDest, aSource)
     else if FindCustomVariantType(vType, Handler) then
       Handler.CastTo(aDest, aSource, aVarType)
-    else begin
-      if (vType = varNull) and NullStrictConvert then
-        VarCastError(varNull, aVarType);
-
-      case aVarType of
-        varEmpty, varNull: begin
-          DoVarClearIfComplex(aDest);
-          aDest.vType := aVarType;
+    else if MayHoldDispatch(aSource) and IsSimpleCastType(aVarType) and DispatchDefault(aSource, Value) then
+      { the value is cast as the routines of varutils cast it for an IDispatch: by
+        the arm of the wanted type, whatever the value's own type }
+      try
+        if not (VarForSystem(Value) and DoVarCastViaSystem(aDest, Value, aVarType)) then
+          DoVarCastSimple(aDest, Value, aVarType);
+      finally
+        DoVarClear(Value);
+      end
+    else if not (IsNullSource(aSource) and DoVarCastNull(aDest, aVarType)) and
+            not (VarForSystem(aSource) and DoVarCastViaSystem(aDest, aSource, aVarType)) then begin
+      if IsSimpleCastType(aVarType) then
+        DoVarCastSimple(aDest, aSource, aVarType)
+      else
+        case aVarType of
+          varEmpty, varNull: begin
+            DoVarClearIfComplex(aDest);
+            aDest.vType := aVarType;
+          end;
+          varDispatch: DoVarCastDispatch(aDest, aSource);
+          varUnknown:  DoVarCastInterface(aDest, aSource);
+          varAny:      VarCastError(vType, varAny);
+          else
+            DoVarCastComplex(aDest, aSource, aVarType);
         end;
-        varSmallInt: DoVarCastInt(aDest, aSource, varSmallInt, Low(SmallInt), High(SmallInt), -2);
-        varInteger:  DoVarCastInt(aDest, aSource, varInteger, Low(LongInt), High(LongInt), -4);
-{$ifndef FPUNONE}
-        varSingle:   SysVarFromSingle(Variant(aDest), VariantToSingle(aSource));
-        varDouble:   SysVarFromDouble(Variant(aDest), VariantToDouble(aSource));
-        varCurrency: SysVarFromCurr(Variant(aDest), VarDataToCurrency(aSource));
-        varDate:     SysVarFromTDateTime(Variant(aDest), VariantToDate(aSource));
-{$endif}
-        varOleStr:   DoVarCastWStr(aDest, aSource);
-        varUString:  DoVarCastUStr(aDest, aSource);
-        varBoolean:  SysVarFromBool(Variant(aDest), VariantToBoolean(aSource));
-        varShortInt: DoVarCastInt(aDest, aSource, varShortInt, Low(ShortInt), High(ShortInt), -1);
-        varByte:     DoVarCastInt(aDest, aSource, varByte, Low(Byte), High(Byte), 1);
-        varWord:     DoVarCastInt(aDest, aSource, varWord, Low(Word), High(Word), 2);
-        varLongWord: DoVarCastInt(aDest, aSource, varLongWord, Low(LongWord), High(LongWord), 4);
-        varInt64:    SysVarFromInt64(Variant(aDest), VariantToInt64(aSource));
-        varQWord:    SysVarFromWord64(Variant(aDest), VariantToQWord(aSource));
-
-        varDispatch: DoVarCastDispatch(aDest, aSource);
-        varUnknown:  DoVarCastInterface(aDest, aSource);
-        varString:   DoVarCastLStr(aDest, aSource);
-        varAny:      VarCastError(vType, varAny);
-        else
-          DoVarCastComplex(aDest, aSource, aVarType);
-      end;
     end;
 
 end;
@@ -2739,7 +3261,7 @@ begin
 {$endif}
               DoVarCast(aDest, aSource, varInt64);
         varInt64:
-          if (vInt64 < Low(Integer)) or (vInt64 > High(Integer)) then
+          if (vInt64 < Low(LongInt)) or (vInt64 > High(LongInt)) then
 {$ifndef FPUNONE}
             if OleVariantInt64AsDouble then
               DoVarCast(aDest, aSource, varDouble)
@@ -2749,7 +3271,7 @@ begin
           else
             DoVarCast(aDest, aSource, varInteger);
         varQWord:
-          if vQWord > High(Integer) then
+          if vQWord > High(LongInt) then
 {$ifndef FPUNONE}
             if OleVariantInt64AsDouble or (vQWord and $8000000000000000 <> 0) then
               DoVarCast(aDest, aSource, varDouble)
@@ -2859,12 +3381,11 @@ begin
                 VarInvalidOp;
             end;
         end;
+        if assigned(tempp) then
+          DoVarCopy(Dest^,tempp^);
       finally
         if assigned(tempp) then
-          begin
-            DoVarCopy(Dest^,tempp^);
-            DoVarClear(temp);
-          end;
+          DoVarClear(temp);
       end;
     end;
 end;
@@ -2889,13 +3410,12 @@ begin
       else
         p:=src.vArray;
 
-{$push}
-{$r-}
-      if highbound<p^.Bounds[p^.dimcount-1].LowBound-1 then
+      { SafeArrayRedim changes the last dimension, which the descriptor
+        holds first }
+      if highbound<p^.Bounds[0].LowBound-1 then
         VarInvalidArgError;
 
-      newbounds.LowBound:=p^.Bounds[p^.dimcount-1].LowBound;
-{$pop}
+      newbounds.LowBound:=p^.Bounds[0].LowBound;
       newbounds.ElementCount:=highbound-newbounds.LowBound+1;
 
       VarResultCheck(SafeArrayRedim(p,newbounds));
@@ -3283,14 +3803,14 @@ end;
 function VarToStr(const V: Variant): RTLString;
 
 begin
-  Result:=VarToStrDef(V,'');
+  Result:=VarToStrDef(V,NullAsStringValue);
 end;
 
 
 function VarToStrDef(const V: Variant; const ADefault: RTLString): RTLString;
 
 begin
-  If TVarData(V).vType<>varNull then
+  If not IsNullSource(TVarData(V)) then
     Result:=V
   else
     Result:=ADefault;
@@ -3300,14 +3820,17 @@ end;
 function VarToWideStr(const V: Variant): WideString;
 
 begin
-  Result:=VarToWideStrDef(V,'');
+  If IsNullSource(TVarData(V)) then
+    Result:=WideString(NullAsStringValue)
+  else
+    Result:=V;
 end;
 
 
 function VarToWideStrDef(const V: Variant; const ADefault: WideString): WideString;
 
 begin
-  If TVarData(V).vType<>varNull then
+  If not IsNullSource(TVarData(V)) then
     Result:=V
   else
     Result:=ADefault;
@@ -3317,14 +3840,17 @@ end;
 function VarToUnicodeStr(const V: Variant): UnicodeString;
 
 begin
-  Result:=VarToUnicodeStrDef(V,'');
+  If IsNullSource(TVarData(V)) then
+    Result:=UnicodeString(NullAsStringValue)
+  else
+    Result:=V;
 end;
 
 
 function VarToUnicodeStrDef(const V: Variant; const ADefault: UnicodeString): UnicodeString;
 
 begin
-  If TVarData(V).vType<>varNull then
+  If not IsNullSource(TVarData(V)) then
     Result:=V
   else
     Result:=ADefault;
@@ -3334,8 +3860,23 @@ end;
 {$ifndef FPUNONE}
 
 function VarToDateTime(const V: Variant): TDateTime;
+var
+  dest: TVarData;
 begin
-  Result:=VariantToDate(TVarData(V));
+  if IsNullSource(TVarData(V)) then
+    begin
+      if NullStrictConvert then
+        VarCastError(varNull, varDate);
+      Result := 0;
+    end
+  else if MayHoldDispatch(TVarData(V)) and DispatchDefault(TVarData(V), dest) then
+    try
+      Result := PlainToDate(dest);
+    finally
+      DoVarClear(dest);
+    end
+  else
+    Result := PlainToDate(TVarData(V));
 end;
 
 
@@ -3529,8 +4070,8 @@ function VarArrayCreate(const Bounds: array of SizeInt; aVarType: TVarType): Var
     if not(VarTypeIsValidArrayType(aVarType)) or odd(length(Bounds)) then
       VarArrayCreateError;
     lengthb:=length(Bounds) div 2;
+    GetMem(hp,lengthb*SizeOf(TVarArrayBound));
     try
-      GetMem(hp,lengthb*SizeOf(TVarArrayBound));
       for i:=0 to lengthb-1 do
         begin
           hp^[i].LowBound:=Bounds[i*2];
@@ -3775,7 +4316,7 @@ procedure DynArrayToVariant(var V: Variant; const DynArray: Pointer; TypeInfo: P
             varSmallInt:
               temp:=PSmallInt(dynarriter.data)^;
             varInteger:
-              temp:=PInteger(dynarriter.data)^;
+              temp:=PLongInt(dynarriter.data)^;
 {$ifndef FPUNONE}
             varSingle:
               temp:=PSingle(dynarriter.data)^;
@@ -3869,7 +4410,7 @@ procedure DynArrayFromVariant(var DynArray: Pointer; const V: Variant; TypeInfo:
             varSmallInt:
               PSmallInt(dynarriter.data)^:=temp;
             varInteger:
-              PInteger(dynarriter.data)^:=temp;
+              PLongInt(dynarriter.data)^:=temp;
 {$ifndef FPUNONE}
             varSingle:
               PSingle(dynarriter.data)^:=temp;
@@ -4296,15 +4837,26 @@ end;
 
 procedure TCustomVariantType.Cast(var Dest: TVarData; const Source: TVarData);
 
+var
+  Handler: TCustomVariantType;
 begin
-  DoVarCast(Dest,Source,VarType);
+  { the conversion of any other value to this type would ask this method again }
+  if (Source.vType=VarType) or (Source.vType=varAny) or FindCustomVariantType(Source.vType,Handler) then
+    DoVarCast(Dest,Source,VarType)
+  else
+    VarCastError(Source.vType,VarType);
 end;
 
 
 procedure TCustomVariantType.CastTo(var Dest: TVarData; const Source: TVarData; const aVarType: TVarType);
 
 begin
-  DoVarCast(Dest,Source,AVarType);
+  { the conversion of a value of this type to another type would ask this
+    method again }
+  if (Source.vType=VarType) and (aVarType<>VarType) then
+    VarCastError(Source.vType,aVarType)
+  else
+    DoVarCast(Dest,Source,AVarType);
 end;
 
 

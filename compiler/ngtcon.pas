@@ -78,6 +78,13 @@ interface
        private
         fsym: tstaticvarsym;
         curoffset: asizeint;
+        { the elements of a dynamic array are not stored in fsym, but in a data
+          block of their own: while they are parsed, curoffset is relative to
+          this label }
+        curbaselabel: tasmsymbol;
+        curbasedef: tdef;
+        { one of those elements is written at run time }
+        curbasewritten: boolean;
 
         function parse_single_packed_const(def: tdef; var bp: tbitpackedval): boolean;
         procedure flush_packed_value(var bp: tbitpackedval);
@@ -555,10 +562,13 @@ function get_next_varsym(def: tabstractrecorddef; const SymList:TFPHashObjectLis
                 (current_old_block_type=bt_const)) then
               begin
                 current_asmdata.ResStrInits.Concat(
-                  TTCInitItem.Create(tcsym,curoffset,
+                  TTCInitItem.Create(tcsym,curbaselabel,curbasedef,curoffset,
                   current_asmdata.RefAsmSymbol(make_mangledname('RESSTR',hsym.owner,hsym.name),AT_DATA),charpointertype)
                 );
-                Include(tcsym.varoptions,vo_force_finalize);
+                if assigned(curbaselabel) then
+                  curbasewritten:=true
+                else
+                  Include(tcsym.varoptions,vo_force_finalize);
               end;
           end
         else
@@ -626,11 +636,14 @@ function get_next_varsym(def: tabstractrecorddef; const SymList:TFPHashObjectLis
                            if ll.ofs<>0 then
                              internalerror(2012051704);
                            current_asmdata.WideInits.Concat(
-                              TTCInitItem.Create(tcsym,curoffset,ll.lab,widecharpointertype)
+                              TTCInitItem.Create(tcsym,curbaselabel,curbasedef,curoffset,ll.lab,widecharpointertype)
                            );
                            ll.lab:=nil;
                            ll.ofs:=0;
-                           Include(tcsym.varoptions,vo_force_finalize);
+                           if assigned(curbaselabel) then
+                             curbasewritten:=true
+                           else
+                             Include(tcsym.varoptions,vo_force_finalize);
                          end;
                      end;
                   ftcb.emit_string_offset(ll,strlength,def.stringtype,winlike,widecharpointertype);
@@ -1270,6 +1283,9 @@ function get_next_varsym(def: tabstractrecorddef; const SymList:TFPHashObjectLis
         char_size: integer;
         dyncount,
         oldoffset: asizeint;
+        oldbaselabel : tasmsymbol;
+        oldbasedef : tdef;
+        oldbasewritten : boolean;
         dummy : byte;
         sectype : tasmsectiontype;
         oldtcb,
@@ -1300,21 +1316,37 @@ function get_next_varsym(def: tabstractrecorddef; const SymList:TFPHashObjectLis
                       sectype:=sec_data;
                     ftcb.start_internal_data_builder(fdatalist,sectype,'',datatcb,ll);
 
-                    llofs:=datatcb.begin_dynarray_const(def,ll,dyncountloc);
+                    llofs:=datatcb.begin_dynarray_const(def,ll,dyncountloc,dynarrdef);
 
                     dyncount:=0;
 
                     oldtcb:=ftcb;
                     ftcb:=datatcb;
+                    oldoffset:=curoffset;
+                    oldbaselabel:=curbaselabel;
+                    oldbasedef:=curbasedef;
+                    oldbasewritten:=curbasewritten;
+                    curoffset:=llofs.ofs;
+                    curbaselabel:=llofs.lab;
+                    curbasedef:=dynarrdef;
+                    curbasewritten:=false;
                     while true do
                       begin
                         read_typed_const_data(def.elementdef);
+                        inc(curoffset,def.elementdef.size);
                         inc(dyncount);
                         if try_to_consume(RKlammerToken[m_delphi in current_settings.modeswitches]) then
                           break
                         else
                           consume(_COMMA);
                       end;
+                    { elements written at run time cannot be in read-only memory }
+                    if curbasewritten then
+                      sectype:=sec_data;
+                    curoffset:=oldoffset;
+                    curbaselabel:=oldbaselabel;
+                    curbasedef:=oldbasedef;
+                    curbasewritten:=oldbasewritten;
                     ftcb:=oldtcb;
 
                     dynarrdef:=datatcb.end_dynarray_const(def,dyncount,dyncountloc,llofs);
@@ -1325,7 +1357,7 @@ function get_next_varsym(def: tabstractrecorddef; const SymList:TFPHashObjectLis
                       aligning the block start can take them, and as far as an
                       array allocated at run time takes them too }
                     ftcb.finish_internal_data_builder(datatcb,ll,dynarrdef,
-                      const_align(max(sizeof(pint),min(def.elementdef.alignment,ptrsinttype.size+sizesinttype.size))));
+                      const_align(max(sizeof(pint),min(def.elementdef.alignment,ptrsinttype.size+sizesinttype.size))),sectype);
 
                     ftcb.emit_dynarray_offset(llofs,dyncount,def,trecorddef(dynarrdef));
                   end;
@@ -1873,7 +1905,7 @@ function get_next_varsym(def: tabstractrecorddef; const SymList:TFPHashObjectLis
         objoffset : {$ifdef CPU8BITALU}smallint{$else}aint{$endif};
         s,sorg : TIDString;
         vmtwritten : boolean;
-        startoffset : {$ifdef CPU8BITALU}smallint{$else}aint{$endif};
+        startoffset : asizeint;
       begin
         { no support for packed object }
         if is_packed_record_or_object(def) then

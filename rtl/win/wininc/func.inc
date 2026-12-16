@@ -267,7 +267,7 @@ function FileTimeToDosDateTime(lpFileTime:LPFILETIME; lpFatDate:LPWORD; lpFatTim
 function DosDateTimeToFileTime(wFatDate:WORD; wFatTime:WORD; lpFileTime:LPFILETIME):WINBOOL; external 'kernel32' name 'DosDateTimeToFileTime';
 function GetTickCount:DWORD; external 'kernel32' name 'GetTickCount';
 // Calls kernel32 GetTickCount64 (Vista/Server 2008 and later) when present, GetTickCount otherwise
-function GetTickCount64:ULONGLONG;
+function GetTickCount64:ULONGLONG; inline;
 function SetSystemTimeAdjustment(dwTimeAdjustment:DWORD; bTimeAdjustmentDisabled:WINBOOL):WINBOOL; external 'kernel32' name 'SetSystemTimeAdjustment';
 function GetSystemTimeAdjustment(lpTimeAdjustment:PDWORD; lpTimeIncrement:PDWORD; lpTimeAdjustmentDisabled:PWINBOOL):WINBOOL; external 'kernel32' name 'GetSystemTimeAdjustment';
 function CreatePipe(hReadPipe:PHANDLE; hWritePipe:PHANDLE; lpPipeAttributes:LPSECURITY_ATTRIBUTES; nSize:DWORD):WINBOOL; external 'kernel32' name 'CreatePipe';
@@ -2563,31 +2563,38 @@ begin
 end;
 {$endif}
 
-
-type
-  TGetTickCount64Func = function:ULONGLONG; stdcall;
-
-var
-  GetTickCount64Func: TGetTickCount64Func = nil;
-
+{$ifdef WINCE}
 function GetTickCount64:ULONGLONG;
+begin
+  result:=GetTickCount;
+end;
+{$else WINCE/GetTickCount64}
+function DetectGetTickCount64:ULONGLONG; winapi; forward;
 
 var
-  lFunc: TGetTickCount64Func;
+  GetTickCount64Func: function:ULONGLONG; winapi; = @DetectGetTickCount64;
 
+function GetTickCount64XpFallback:ULONGLONG; winapi;
 begin
-  lFunc:=GetTickCount64Func;
-  if not Assigned(lFunc) then
-    begin
-    lFunc:=TGetTickCount64Func(GetProcAddress(GetModuleHandleA('kernel32.dll'),'GetTickCount64'));
-    GetTickCount64Func:=lFunc;
-    end;
-  if Assigned(lFunc) then
-    GetTickCount64:=lFunc()
-  else
-    GetTickCount64:=GetTickCount;
+  result:=GetTickCount;
 end;
 
+function DetectGetTickCount64:ULONGLONG; winapi;
+var
+  f: CodePointer;
+begin
+  f:=GetProcAddress(GetModuleHandleA('kernel32.dll'),'GetTickCount64');
+  if not Assigned(f) then
+    f:=@GetTickCount64XpFallback;
+  CodePointer(GetTickCount64Func):=f;
+  result:=GetTickCount64Func();
+end;
+
+function GetTickCount64:ULONGLONG;
+begin
+  result:=GetTickCount64Func();
+end;
+{$endif WINCE/GetTickCount64}
 
 {$endif read_implementation}
 

@@ -6,10 +6,10 @@ uses
   sortbase, sortalgs;
 
 const
-  Max = 100;
+  Max = 64;
 
   RelTestMin = 1;
-  RelTestMax = 7;
+  RelTestMax = 6;
 
 type
   PElement = ^Integer;
@@ -17,8 +17,12 @@ type
   TArray = array [0..Max] of TElement;
   TPtrArray = array [0..Max] of PElement;
 
-var
-  SortingAlgorithmUnderTest: PSortingAlgorithm;
+const
+  Algorithms: array [0..2] of PSortingAlgorithm = (
+    @HeapSort,
+    @RandomizedQuickSort,
+    @IntroSort
+  );
 
 procedure Fail;
 begin
@@ -99,33 +103,41 @@ begin
   PElement(Item2)^ := tmp;
 end;
 
-procedure TestSort(const OrigArr: TArray; N: Integer);
+procedure TestSortWithAlg(SortingAlgorithmUnderTest: PSortingAlgorithm; const OrigArr, SortArr: TArray; N: Integer);
 var
-  Arr, SortArr: TArray;
+  Arr: TArray;
   PtrArr: TPtrArray;
 begin
-  SortArr := OrigArr;
-  Sort(SortArr, N);
-
-  Arr := OrigArr;
+  Move(OrigArr[0], Arr[0], N * SizeOf(TElement));
   SortingAlgorithmUnderTest^.ItemListSorter_ContextComparer(@Arr[0], N, SizeOf(TElement), @ListSortComparer_Context, nil);
   CheckEqual(Arr, SortArr, N);
 
-  Arr := OrigArr;
+  Move(OrigArr[0], Arr[0], N * SizeOf(TElement));
   SortingAlgorithmUnderTest^.ItemListSorter_CustomItemExchanger_ContextComparer(@Arr[0], N, SizeOf(TElement), @ListSortComparer_Context, @ListSortCustomItemExchanger_Context, nil);
   CheckEqual(Arr, SortArr, N);
 
-  Arr := OrigArr;
+  Move(OrigArr[0], Arr[0], N * SizeOf(TElement));
   InitPtrArr(Arr, PtrArr, N);
   SortingAlgorithmUnderTest^.PtrListSorter_ContextComparer(@PtrArr, N, @ListSortComparer_Context, nil);
   CheckEqual(Arr, OrigArr, N);
   CheckPtrArrayDerefEqual(PtrArr, SortArr, N);
 
-  Arr := OrigArr;
+  Move(OrigArr[0], Arr[0], N * SizeOf(TElement));
   InitPtrArr(Arr, PtrArr, N);
   SortingAlgorithmUnderTest^.PtrListSorter_NoContextComparer(@PtrArr, N, @ListSortComparer_NoContext);
   CheckEqual(Arr, OrigArr, N);
   CheckPtrArrayDerefEqual(PtrArr, SortArr, N);
+end;
+
+procedure TestSort(const OrigArr: TArray; N: Integer);
+var
+  SortArr: TArray;
+  A: Integer;
+begin
+  Move(OrigArr[0], SortArr[0], N * SizeOf(TElement));
+  Sort(SortArr, N);
+  for A := Low(Algorithms) to High(Algorithms) do
+    TestSortWithAlg(Algorithms[A], OrigArr, SortArr, N);
 end;
 
 { brute force tests the sorting algorithms by generating all variations with
@@ -134,7 +146,6 @@ end;
 procedure TestAllVariations(N: Integer);
 var
   Arr: TArray;
-  SortArr: TArray;
 
   procedure Gen(P: Integer);
   var
@@ -156,24 +167,83 @@ begin
   Gen(0);
 end;
 
+procedure TestAllPermutations(N: Integer);
+var
+  Arr: TArray;
+  Used: array [0..Max] of Boolean;
+
+  procedure Gen(P: Integer);
+  var
+    I: Integer;
+  begin
+    if P = N then
+    begin
+      TestSort(Arr, N);
+      exit;
+    end;
+    for I := 0 to N - 1 do
+      if not Used[I] then
+      begin
+        Used[I] := True;
+        Arr[P] := I;
+        Gen(P + 1);
+        Used[I] := False;
+      end;
+  end;
+
+begin
+  FillChar(Used, SizeOf(Used), 0);
+  Gen(0);
+end;
+
+procedure TestLargerSizes;
+const
+  Sizes: array [0..4] of Integer = (7, 8, 16, 32, 64);
+var
+  Arr: TArray;
+  S, N, I, Trial: Integer;
+begin
+  RandSeed := 12345;
+  for S := Low(Sizes) to High(Sizes) do
+  begin
+    N := Sizes[S];
+    { sorted }
+    for I := 0 to N - 1 do
+      Arr[I] := I;
+    TestSort(Arr, N);
+    { reverse sorted }
+    for I := 0 to N - 1 do
+      Arr[I] := N - 1 - I;
+    TestSort(Arr, N);
+    { all equal }
+    for I := 0 to N - 1 do
+      Arr[I] := 5;
+    TestSort(Arr, N);
+    { random with and without duplicates }
+    for Trial := 1 to 100 do
+    begin
+      for I := 0 to N - 1 do
+        Arr[I] := Random(N);
+      TestSort(Arr, N);
+      for I := 0 to N - 1 do
+        Arr[I] := Random(4);
+      TestSort(Arr, N);
+    end;
+  end;
+end;
+
 procedure TestAllVariations;
 var
   I: Integer;
 begin
   for I := RelTestMin to RelTestMax do
     TestAllVariations(I);
+  TestAllPermutations(7);
+  TestLargerSizes;
 end;
 
-procedure TestAlgorithm(SortingAlgorithm: PSortingAlgorithm; const AlgName: string);
 begin
-  Writeln('Testing ', AlgName);
-  SortingAlgorithmUnderTest := SortingAlgorithm;
+  Writeln('Testing HeapSort, Randomized QuickSort, IntroSort');
   TestAllVariations;
-end;
-
-begin
-  TestAlgorithm(@HeapSort, 'HeapSort');
-  TestAlgorithm(@RandomizedQuickSort, 'Randomized QuickSort');
-  TestAlgorithm(@IntroSort, 'IntroSort');
   Writeln('Ok!');
 end.

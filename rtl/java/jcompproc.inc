@@ -613,7 +613,7 @@ function fpc_shr_int64(value : int64; shift : ALUUInt) : int64; compilerproc;
 {$endif  FPC_INCLUDE_SOFTWARE_SHIFT_INT64}
 
 
-function fpc_popcnt_byte(AValue : Byte): Byte;compilerproc;
+function fpc_popcnt_byte(AValue : Byte): Word;compilerproc;
 function fpc_popcnt_word(AValue : Word): Word;compilerproc;
 function fpc_popcnt_dword(AValue : DWord): DWord;compilerproc;
 function fpc_popcnt_qword(AValue : QWord): QWord;compilerproc;

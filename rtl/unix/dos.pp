@@ -168,13 +168,41 @@ begin
 end;
 
 
+{$if defined(linux) and defined(FPC_LINUX_SYSCALL_TIME64) and not defined(cpu64) and not defined(FPC_USE_LIBC)}
+{ With a 32 bit time_t, fpgettimeofday reports EOVERFLOW after 2038. The
+  conversion to date and time works with int64, so read the time with
+  clock_gettime64 (FPC_LINUX_SYSCALL_TIME64 requires Linux 5.1 anyway). }
+procedure GetRealTime(var sec: int64; var usec: longint);
+var
+  kts : kernel_timespec;
+begin
+  if do_syscall(syscall_nr_clock_gettime64,TSysParam(0 { CLOCK_REALTIME }),TSysParam(@kts))<>0 then
+    begin
+      kts.tv_sec:=0;
+      kts.tv_nsec:=0;
+    end;
+  sec:=kts.tv_sec;
+  usec:=longint(kts.tv_nsec div 1000);
+end;
+{$else}
+procedure GetRealTime(var sec: int64; var usec: longint);
+var
+  tv : timeval;
+begin
+  fpgettimeofday(@tv,nil);
+  sec:=tv.tv_sec;
+  usec:=tv.tv_usec;
+end;
+{$endif}
+
 Procedure GetDate(Var Year, Month, MDay, WDay: Word);
 var
-  tz:timeval;
+  s  : int64;
+  us : longint;
   hour,min,sec : word;
 begin
-  fpgettimeofday(@tz,nil);
-  EpochToLocal(tz.tv_sec,year,month,mday,hour,min,sec);
+  GetRealTime(s,us);
+  EpochToLocal(s,year,month,mday,hour,min,sec);
   Wday:=weekday(Year,Month,MDay);
 end;
 
@@ -215,12 +243,13 @@ end;
 
 Procedure GetTime(Var Hour, Minute, Second, Sec100: Word);
 var
-  tz:timeval;
+  s  : int64;
+  us : longint;
   year,month,day : word;
 begin
-  fpgettimeofday(@tz,nil);
-  EpochToLocal(tz.tv_sec,year,month,day,hour,minute,second);
-  sec100:=tz.tv_usec div 10000;
+  GetRealTime(s,us);
+  EpochToLocal(s,year,month,day,hour,minute,second);
+  sec100:=us div 10000;
 end;
 
 
@@ -238,11 +267,11 @@ End;
 
 function GetMsCount: int64;
 var
-   tv : TimeVal;
-{  tz : TimeZone;}
+  s  : int64;
+  us : longint;
 begin
-  FPGetTimeOfDay (@tv, nil {,tz});
-  GetMsCount := int64(tv.tv_Sec) * 1000 + tv.tv_uSec div 1000;
+  GetRealTime(s,us);
+  GetMsCount := s * 1000 + us div 1000;
 end;
 
 

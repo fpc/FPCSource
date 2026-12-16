@@ -31,6 +31,7 @@ uses
 {$ENDIF}
   // DB unittest
   TestBasics,
+  TestLocalDatasets,
   TestDBBasics,
   TestFieldTypes,
   TestDatasources,
@@ -43,7 +44,23 @@ uses
   TestSpecificTMemDataset,
   tcsdfdata,
   tccsvdataset,
-  TestDBExport;
+  TestDBExport,
+  testdddiff,
+  testddutils,
+  testddmodel,
+  testddsqlgen,
+  testddscript,
+  testddjson,
+  jsonparser,
+  testddsqlite,
+  testddmigrate,
+  testddfb,
+  testddpq,
+  testddmssql,
+  testddoracle,
+  testddmysql,
+  testddtranslate,
+  testddcrossengine;
 
 {$R *.res}
 

@@ -275,7 +275,13 @@ end;
 function TOPSQLBuilder.MaybeQuoteIdentifier(const S: UTF8string; aType : TIdentifierType = itField; aForce : Boolean = False): UTF8String;
 var
   P: UTF8String;
+  lDot: Integer;
 begin
+  lDot:=Pos('.',S);
+  // A table name may be qualified (schema.table): each part is formatted on its own
+  if (aType=itTable) and (lDot>0) then
+    Exit(MaybeQuoteIdentifier(Copy(S,1,lDot-1),itField,aForce)+'.'+
+         MaybeQuoteIdentifier(Copy(S,lDot+1,Length(S)-lDot),itTable,aForce));
   for P in GetUnsafeIdentifierPatterns do
     if Pos(P,S)>0 then
       RaiseError('MaybeQuoteIdentifier', SErrUnsafeIdentifier, [S]);

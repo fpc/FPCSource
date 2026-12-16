@@ -49,6 +49,7 @@ Type
     function OutputQueued: Boolean;
     procedure SetFlushError(aError: Integer);
   Protected
+    // Installs the socket read BIO and memory write BIO; ESSL when they cannot be created
     procedure HandshakeDone; override;
     function DoneContext: Boolean; override;
   Public
@@ -60,7 +61,7 @@ Type
     function Shutdown(BiDirectional : Boolean): boolean; override;
     // Encrypts Buffer and sends it; returns Count, 0 when the session is closed, -1 on error
     function Send(Const Buffer; Count: Integer): Integer; override;
-    // Reads decrypted data; returns the byte count, 0 on close or IOTimeout, -1 on error
+    // Reads decrypted data; returns the byte count, 0 on close, -1 on error or with LastError EsockEWOULDBLOCK after IOTimeout
     function Recv(Const Buffer; Count: Integer): Integer; override;
   end;
 
@@ -68,6 +69,9 @@ implementation
 
 const
   cOutBufSize = 32768;
+
+resourcestring
+  SErrDuplexBio = 'Could not create the BIO pair of the duplex TLS handler';
 
 { TOpenSSLDuplexSocketHandler }
 
@@ -96,12 +100,12 @@ begin
   inherited HandshakeDone;
   lReadBio:=BioNewSocket(Socket.Handle,BIO_NOCLOSE);
   if lReadBio=nil then
-    Exit;
+    raise ESSL.Create(SErrDuplexBio);
   lWriteBio:=BioNew(BioSMem);
   if lWriteBio=nil then
     begin
     BioFreeAll(lReadBio);
-    Exit;
+    raise ESSL.Create(SErrDuplexBio);
     end;
   SslSetBio(SSL.SSL,lReadBio,lWriteBio);
   FOutBio:=lWriteBio;
@@ -171,7 +175,7 @@ begin
         FOutStart:=0;
         FOutEnd:=lLen;
         end;
-      lLen:=fpSend(Socket.Handle,@FOutBuf[FOutStart],FOutEnd-FOutStart,Socket.WriteFlags);
+      lLen:=fpSend(Socket.Handle,@FOutBuf[FOutStart],FOutEnd-FOutStart,SendFlags);
       if lLen>0 then
         Inc(FOutStart,lLen)
       else
@@ -223,7 +227,7 @@ begin
     if Result then
       begin
       r:=SSL.Shutdown;
-      FlushOutput(True,0,lBlocked);
+      FlushOutput(True,DeadlineFromTimeout,lBlocked);
       if (not BiDirectional) or (r<>0) then
         Result:=CheckSSL(r)
       else
@@ -318,7 +322,10 @@ begin
       else
         lCheck:=[sosCanRead];
       if not WaitForSocket(lCheck,lDeadline) then
-        Exit(0);
+        begin
+        SetFlushError(EsockEWOULDBLOCK);
+        Exit(-1);
+        end;
       end;
   until Not (e in [SSL_ERROR_WANT_READ,SSL_ERROR_WANT_WRITE]);
 end;

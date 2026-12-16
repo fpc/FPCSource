@@ -31,10 +31,45 @@ function get_fsr : dword;assembler;[public, alias: 'FPC_GETFSR'];
 
 procedure set_fsr(fsr : dword);[public, alias: 'FPC_SETFSR'];
   begin
-    DefaultFPUControlWord:=fsr;
     asm
       ld fsr,%fsr
     end;
+  end;
+
+
+const
+  { trap enable bits }
+  fsr_nvm = 1 shl 27;
+  fsr_ofm = 1 shl 26;
+  fsr_ufm = 1 shl 25;
+  fsr_dzm = 1 shl 24;
+  fsr_nxm = 1 shl 23;
+  { accrued and current exception bits }
+  fsr_exceptions = $3ff;
+
+
+{ sets the fsr and the softfloat state of the current thread to cw }
+procedure setfpustate(cw: TNativeFPUControlWord);
+  const
+    bits2rm: array[0..3] of TFPURoundingMode = (rmNearest,rmTruncate,rmUp,rmDown);
+  var
+    mask: TFPUExceptionMask;
+  begin
+    set_fsr(cw);
+    { there is no denormal exception }
+    mask:=[exDenormalized];
+    if (cw and fsr_nvm)=0 then
+      include(mask,exInvalidOp);
+    if (cw and fsr_dzm)=0 then
+      include(mask,exZeroDivide);
+    if (cw and fsr_ofm)=0 then
+      include(mask,exOverflow);
+    if (cw and fsr_ufm)=0 then
+      include(mask,exUnderflow);
+    if (cw and fsr_nxm)=0 then
+      include(mask,exPrecision);
+    softfloat_exception_mask:=mask;
+    softfloat_rounding_mode:=bits2rm[cw shr 30];
   end;
 
 
@@ -44,9 +79,11 @@ function GetNativeFPUControlWord: TNativeFPUControlWord; {$if defined(SYSTEMINLI
   end;
 
 
-procedure SetNativeFPUControlWord(const cw: TNativeFPUControlWord); {$if defined(SYSTEMINLINE)}inline;{$endif}
+{ like on x86, the last control word set becomes the default for new threads }
+procedure SetNativeFPUControlWord(const cw: TNativeFPUControlWord);
   begin
-    set_fsr(cw);
+    setfpustate(cw);
+    DefaultFPUControlWord:=cw and not(fsr_exceptions);
   end;
 
 
@@ -57,14 +94,38 @@ function get_got : pointer;assembler;nostackframe;[public, alias: 'FPC_GETGOT'];
   end;
 
 
-{$define FPC_SYSTEM_HAS_SYSINITFPU}
-Procedure SysInitFPU;{$ifdef SYSTEMINLINE}inline;{$endif}
+{$define FPC_SYSTEM_HAS_FPC_CPUINIT}
+procedure fpc_cpuinit;
   begin
-    { enable div by 0 and invalid operation fpu exceptions
-      round towards zero; ieee compliant arithmetics }
-    set_fsr((get_fsr and $3fbfffff) or $09000000);
-    softfloat_exception_mask:=[float_flag_overflow,float_flag_underflow,float_flag_inexact,float_flag_denormal];
+{$ifdef FPC_HAS_FEATURE_DYNLIBS}
+    { don't let libraries influence the FPU cw set by the host program }
+    if IsLibrary then
+      DefaultFPUControlWord:=get_fsr and not(fsr_exceptions)
+    else
+{$endif}
+      { enable div by 0 and invalid operation fpu exceptions
+        round to nearest; ieee compliant arithmetics }
+      DefaultFPUControlWord:=(get_fsr and $3fbfffff and not(fsr_exceptions)) or $09000000;
+    SysInitFPU;
+  end;
+
+
+{ initializes the FPU of the current thread with the default control word }
+{$define FPC_SYSTEM_HAS_SYSINITFPU}
+Procedure SysInitFPU;
+  begin
+    setfpustate(DefaultFPUControlWord);
     softfloat_exception_flags:=[];
+  end;
+
+
+{ only clears the exception flags: it is called by float_raise, also for masked
+  exceptions, so it must not change the exception mask of the current thread }
+{$define FPC_SYSTEM_HAS_SYSRESETFPU}
+Procedure SysResetFPU;
+  begin
+    softfloat_exception_flags:=[];
+    set_fsr(get_fsr and not(fsr_exceptions));
   end;
 
 

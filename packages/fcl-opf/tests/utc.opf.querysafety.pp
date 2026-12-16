@@ -1262,7 +1262,7 @@ begin
     S:=B.GetAddForeignKeySQL('OrderLine', 'OrderID', 'Order', 'ID', False, 'fk_ol', [coForceQuotes]);
     AssertTrue('Child table quoted: '+S, Pos('ALTER TABLE "OrderLine"', S)>0);
     AssertTrue('FK column quoted: '+S, Pos('("OrderID")', S)>0);
-    AssertTrue('Parent quoted: '+S, Pos('REFERENCES "Order"("ID")', S)>0);
+    AssertTrue('Parent quoted: '+S, Pos('REFERENCES "Order" ("ID")', S)>0);
   finally
     B.Free;
   end;

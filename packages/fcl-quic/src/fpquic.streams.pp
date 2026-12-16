@@ -191,6 +191,8 @@ type
     function GetCount: Integer;
     function GetStream(aIndex: Integer): TQuicStream;
     function CreateStream(aId: QWord): TQuicStream;
+    function Locate(aId: QWord; out aIndex: Integer): Boolean;
+    procedure Release(aIndex: Integer);
   public
     // True when MAX_STREAMS (bidirectional: True, unidirectional: False) must be sent.
     MaxStreamsPending: array[Boolean] of Boolean;
@@ -213,13 +215,15 @@ type
     function Accept(out aId: QWord): Boolean;
     // Frees closed streams and grants new stream credit to the peer.
     procedure RemoveClosed;
+    // Frees aStream when it is closed, and grants new stream credit to the peer.
+    procedure RemoveIfClosed(aStream: TQuicStream);
     // Number of streams this endpoint may open towards the peer.
     function PeerMaxStreams(aBidi: Boolean): QWord;
     // Current stream limit granted to the peer.
     function LocalMaxStreams(aBidi: Boolean): QWord;
     // Number of open streams.
     property Count: Integer read GetCount;
-    // Open streams.
+    // Open streams, in stream ID order.
     property Streams[aIndex: Integer]: TQuicStream read GetStream; default;
   end;
 
@@ -691,6 +695,7 @@ function TQuicStreamMap.CreateStream(aId: QWord): TQuicStream;
 var
   lLocal, lBidi: Boolean;
   lSendMax, lRecvMax: QWord;
+  lAt: Integer;
 
 begin
   lLocal:=QuicStreamIsServerInitiated(aId)=FIsServer;
@@ -711,7 +716,57 @@ begin
     lRecvMax:=FLocal.InitialMaxStreamDataBidiRemote;
     end;
   Result:=TQuicStream.Create(aId,lBidi or lLocal,lBidi or not lLocal,lSendMax,lRecvMax);
-  FStreams.Add(Result);
+  Locate(aId,lAt);
+  FStreams.Insert(lAt,Result);
+end;
+
+
+// Binary search for aId; aIndex is where the stream is, or where it would go.
+function TQuicStreamMap.Locate(aId: QWord; out aIndex: Integer): Boolean;
+
+var
+  lLow, lHigh, lAt: Integer;
+  lId: QWord;
+
+begin
+  Result:=False;
+  lLow:=0;
+  lHigh:=FStreams.Count-1;
+  while lLow<=lHigh do
+    begin
+    lAt:=lLow+(lHigh-lLow) div 2;
+    lId:=TQuicStream(FStreams[lAt]).Id;
+    if lId=aId then
+      begin
+      aIndex:=lAt;
+      Exit(True);
+      end;
+    if lId<aId then
+      lLow:=lAt+1
+    else
+      lHigh:=lAt-1;
+    end;
+  aIndex:=lLow;
+end;
+
+
+// Grants the peer a new stream in place of the one at aIndex, and frees it.
+procedure TQuicStreamMap.Release(aIndex: Integer);
+
+var
+  lStream: TQuicStream;
+  lBidi: Boolean;
+
+begin
+  lStream:=TQuicStream(FStreams[aIndex]);
+  if QuicStreamIsServerInitiated(lStream.Id)<>FIsServer then
+    begin
+    lBidi:=QuicStreamIsBidi(lStream.Id);
+    Inc(FLocalMaxStreams[lBidi]);
+    MaxStreamsPending[lBidi]:=True;
+    end;
+  FStreams.Delete(aIndex);
+  lStream.Free;
 end;
 
 
@@ -786,13 +841,13 @@ end;
 function TQuicStreamMap.Find(aId: QWord): TQuicStream;
 
 var
-  I: Integer;
+  lAt: Integer;
 
 begin
-  for I:=0 to FStreams.Count-1 do
-    if TQuicStream(FStreams[I]).Id=aId then
-      Exit(TQuicStream(FStreams[I]));
-  Result:=nil;
+  if Locate(aId,lAt) then
+    Result:=TQuicStream(FStreams[lAt])
+  else
+    Result:=nil;
 end;
 
 
@@ -813,24 +868,22 @@ procedure TQuicStreamMap.RemoveClosed;
 
 var
   I: Integer;
-  lStream: TQuicStream;
-  lBidi: Boolean;
 
 begin
   for I:=FStreams.Count-1 downto 0 do
-    begin
-    lStream:=TQuicStream(FStreams[I]);
-    if not lStream.IsClosed then
-      Continue;
-    if QuicStreamIsServerInitiated(lStream.Id)<>FIsServer then
-      begin
-      lBidi:=QuicStreamIsBidi(lStream.Id);
-      Inc(FLocalMaxStreams[lBidi]);
-      MaxStreamsPending[lBidi]:=True;
-      end;
-    FStreams.Delete(I);
-    lStream.Free;
-    end;
+    if TQuicStream(FStreams[I]).IsClosed then
+      Release(I);
+end;
+
+
+procedure TQuicStreamMap.RemoveIfClosed(aStream: TQuicStream);
+
+var
+  lAt: Integer;
+
+begin
+  if (aStream<>nil) and aStream.IsClosed and Locate(aStream.Id,lAt) then
+    Release(lAt);
 end;
 
 

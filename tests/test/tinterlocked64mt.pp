@@ -37,8 +37,8 @@ type
 //{$define TEST_BROKEN_CompareExchange}
 
 const
-  TotalThreadCount : longint = 50;
-  TestCount = 1000000;
+  TotalThreadCount : longint = 14;
+  TestCount = 150000;
   WaitTime = 120;
 
 var

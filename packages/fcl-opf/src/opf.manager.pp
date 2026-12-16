@@ -172,8 +172,11 @@ Type
 
   TOPConnectionList = Class(TSQLDBConnectionList)
   private
+    FManager: TObject; // TOPManager told about removed definitions
     function GetConnection(aIndex : Integer): TOPConnection; inline;
     procedure SetConnection(aIndex : Integer; AValue: TOPConnection); inline;
+  Protected
+    procedure Notify(Item: TCollectionItem; Action: TCollectionNotification); override;
   Public
     // The connection definitions in the list, by position
     Property Connections [aIndex : Integer] : TOPConnection Read GetConnection Write SetConnection; default;
@@ -190,6 +193,9 @@ Type
   Private
     FConnections: TOPConnectionList;
     FConnectionResolver: IOPConnectionResolver;
+    FConnectionPool: IOPConnectionPool;
+    // TOPAcquiredConnection: connections created by the manager or taken from the pool
+    FAcquired: TFPList;
     FRegistry: TOPRegistry;
     FSQLBuilder : TOPSQLBuilder;
     FM2MRegistry: TOPManyToManyRegistry;
@@ -252,6 +258,17 @@ Type
     // many-to-many definition must be stored in that database.
     function ConnectionFor(aClass: TClass): TSQLConnection;
     function JunctionConnection(aDef: TOPManyToManyDef): TSQLConnection;
+    // SingleConnection of aDef, otherwise AcquireConnection
+    function DefinitionConnection(aDef: TSQLDBConnectionDef): TSQLConnection;
+    function IndexOfAcquired(aDef: TSQLDBConnectionDef): Integer; overload;
+    function IndexOfAcquired(aConn: TSQLConnection): Integer; overload;
+    // Removes entry aIndex: a pooled connection goes back to its pool, an own one is freed
+    procedure DropAcquired(aIndex: Integer);
+    // Gives pooled connections back to their pool
+    procedure ReleasePooledConnections;
+    // Frees the transaction handler at the end of the outermost transaction level
+    procedure EndTransactionHandler;
+    procedure DefinitionRemoved(aDef: TSQLDBConnectionDef);
     procedure RegisterConnectionForTransaction(aConn: TSQLConnection);
     procedure SetOptions(AValue: TOPFManagerOptions);
     procedure HookSQLDBLog;
@@ -306,6 +323,10 @@ Type
     procedure SetSQLBuilder(AValue: TOPSQLBuilder);
   Protected
     Function CreateConnections : TOPConnectionList; virtual;
+    // Connection for a definition without SingleConnection: from ConnectionPool when
+    // assigned, otherwise one connection per definition owned by the manager and kept
+    // open. The same connection is returned until it is released. Returns an open connection.
+    Function AcquireConnection(aDef : TSQLDBConnectionDef) : TSQLConnection; virtual;
     // Patterns that are not allowed in raw SQL criteria. Override to adapt per dialect.
     Function GetUnsafeCriteriaPatterns : TUTF8StringArray; virtual;
     Procedure Notification(AComponent: TComponent; Operation: TOperation); override;
@@ -446,10 +467,17 @@ Type
     Function GetDirtyFields(aObject: TObject; aFields: TStrings): Boolean; overload;
     // Returns the changed property names in aFields. False when aObject is not tracked.
     Function GetDirtyFields(aObject: TObject; out aFields: TUTF8StringArray): Boolean; overload;
+    // Connection of the definition named aName: its SingleConnection, otherwise one
+    // from AcquireConnection. Raises when there is no such definition.
+    Function ConnectionByName(const aName : UTF8String) : TSQLConnection;
     // The change tracker currently attached, Nil when none is attached.
     Property ChangeTracker: IOPChangeTracker Read FChangeTracker;
     // Chooses the database connection per class; Nil uses the default connection
     Property ConnectionResolver : IOPConnectionResolver Read FConnectionResolver Write FConnectionResolver;
+    // Pool for connections of definitions without SingleConnection. Pooled connections
+    // are given back at the end of the outermost transaction level. The pool must
+    // outlive the manager.
+    Property ConnectionPool : IOPConnectionPool Read FConnectionPool Write FConnectionPool;
     // The many-to-many definitions used; Nil uses the global one
     Property M2MRegistry: TOPManyToManyRegistry Read GetM2MRegistry Write SetM2MRegistry;
     // The parent-child relation definitions used; Nil uses the global one
@@ -1153,11 +1181,30 @@ begin
 end;
 
 
+{ TOPAcquiredConnection }
+
+type
+  TOPAcquiredConnection = class
+    Definition: TSQLDBConnectionDef;
+    Connection: TSQLConnection;
+    // Nil for a connection owned by the manager
+    Pool: IOPConnectionPool;
+  end;
+
 { TOPConnectionList }
 
 function TOPConnectionList.GetConnection(aIndex : Integer): TOPConnection;
 begin
   Result:=TOPConnection(Definitions[aIndex]);
+end;
+
+
+procedure TOPConnectionList.Notify(Item: TCollectionItem; Action: TCollectionNotification);
+
+begin
+  inherited Notify(Item, Action);
+  if (Action in [cnExtracting,cnDeleting]) and Assigned(FManager) then
+    TOPManager(FManager).DefinitionRemoved(TSQLDBConnectionDef(Item));
 end;
 
 procedure TOPConnectionList.SetConnection(aIndex : Integer; AValue: TOPConnection);
@@ -1305,15 +1352,152 @@ begin
   begin
     C:=FConnections[I];
     if C.IsDefault then
-    begin
-      Result:=C.SingleConnection;
-      if Result=Nil then
-        RaiseError('GetDefaultConnection', SErrDefaultConnectionNil);
-      Exit;
-    end;
+      Exit(DefinitionConnection(C));
   end;
   RaiseError('GetDefaultConnection', SErrNoDefaultConnection);
   Result:=Nil;
+end;
+
+
+function TOPManager.ConnectionByName(const aName: UTF8String): TSQLConnection;
+
+var
+  lDef: TSQLDBConnectionDef;
+
+begin
+  lDef:=FConnections.FindConnection(aName);
+  if lDef=Nil then
+    RaiseError('ConnectionByName', SErrUnknownConnectionDef, [aName]);
+  Result:=DefinitionConnection(lDef);
+end;
+
+
+function TOPManager.DefinitionConnection(aDef: TSQLDBConnectionDef): TSQLConnection;
+
+begin
+  Result:=aDef.SingleConnection;
+  if Result=Nil then
+    Result:=AcquireConnection(aDef);
+end;
+
+
+function TOPManager.IndexOfAcquired(aDef: TSQLDBConnectionDef): Integer;
+
+begin
+  Result:=FAcquired.Count-1;
+  while (Result>=0) and (TOPAcquiredConnection(FAcquired[Result]).Definition<>aDef) do
+    Dec(Result);
+end;
+
+
+function TOPManager.IndexOfAcquired(aConn: TSQLConnection): Integer;
+
+begin
+  Result:=FAcquired.Count-1;
+  while (Result>=0) and (TOPAcquiredConnection(FAcquired[Result]).Connection<>aConn) do
+    Dec(Result);
+end;
+
+
+function TOPManager.AcquireConnection(aDef: TSQLDBConnectionDef): TSQLConnection;
+
+var
+  lIdx: Integer;
+  lEntry: TOPAcquiredConnection;
+
+begin
+  lIdx:=IndexOfAcquired(aDef);
+  if lIdx>=0 then
+    Exit(TOPAcquiredConnection(FAcquired[lIdx]).Connection);
+  if Assigned(FConnectionPool) then
+  begin
+    Result:=FConnectionPool.Acquire(aDef);
+    Result.FreeNotification(Self);
+  end
+  else
+  begin
+    Result:=aDef.CreateConnection(Self);
+    try
+      Result.Open;
+    except
+      on E: Exception do
+      begin
+        Result.Free;
+        RaiseError('AcquireConnection', SErrConnectionOpenFailed, [aDef.Name, E.Message]);
+      end;
+    end;
+  end;
+  lEntry:=TOPAcquiredConnection.Create;
+  lEntry.Definition:=aDef;
+  lEntry.Connection:=Result;
+  lEntry.Pool:=FConnectionPool;
+  FAcquired.Add(lEntry);
+end;
+
+
+procedure TOPManager.DropAcquired(aIndex: Integer);
+
+var
+  lEntry: TOPAcquiredConnection;
+
+begin
+  lEntry:=TOPAcquiredConnection(FAcquired[aIndex]);
+  FAcquired.Delete(aIndex);
+  try
+    if Assigned(lEntry.Pool) then
+    begin
+      lEntry.Connection.RemoveFreeNotification(Self);
+      // A closed connection is one whose reset after a failed rollback failed
+      lEntry.Pool.Release(lEntry.Connection, not lEntry.Connection.Connected);
+    end
+    else
+      lEntry.Connection.Free;
+  finally
+    lEntry.Free;
+  end;
+end;
+
+
+procedure TOPManager.ReleasePooledConnections;
+
+var
+  I: Integer;
+
+begin
+  for I:=FAcquired.Count-1 downto 0 do
+    if Assigned(TOPAcquiredConnection(FAcquired[I]).Pool) then
+      try
+        DropAcquired(I);
+      except
+        on E: Exception do
+        begin
+          {$IFNDEF OPF_SKIP_LOGGING}
+          TOPLogger(GetLogger).LogWarning(Self, SWarnConnectionReleaseFailed, [E.Message]);
+          {$ENDIF}
+        end;
+      end;
+end;
+
+
+procedure TOPManager.EndTransactionHandler;
+
+begin
+  FreeAndNil(FTransactionHandler);
+  ReleasePooledConnections;
+end;
+
+
+procedure TOPManager.DefinitionRemoved(aDef: TSQLDBConnectionDef);
+
+var
+  lIdx: Integer;
+
+begin
+  if FAcquired=Nil then
+    Exit;
+  lIdx:=IndexOfAcquired(aDef);
+  if lIdx>=0 then
+    DropAcquired(lIdx);
 end;
 
 function TOPManager.JunctionConnection(aDef: TOPManyToManyDef): TSQLConnection;
@@ -1980,7 +2164,7 @@ begin
   try
     if FTransactionHandler.Commit then
     begin
-      FreeAndNil(FTransactionHandler);
+      EndTransactionHandler;
       FinishUndo(False);
     end;
   except
@@ -1990,7 +2174,7 @@ begin
     Committed:=Nil;
     if (ExceptObject is EOPFPartialCommit) and Assigned(FTransactionHandler) then
       Committed:=FTransactionHandler.CommittedConnections;
-    FreeAndNil(FTransactionHandler);
+    EndTransactionHandler;
     FinishUndo(True, Committed);
     raise;
   end;
@@ -2006,13 +2190,13 @@ begin
     IsOutermost:=FTransactionHandler.Rollback;
   except
     // The handler only raises on the outermost rollback, after releasing all transactions.
-    FreeAndNil(FTransactionHandler);
+    EndTransactionHandler;
     FinishUndo(True);
     raise;
   end;
   if IsOutermost then
   begin
-    FreeAndNil(FTransactionHandler);
+    EndTransactionHandler;
     // Covers any outermost rollback, including the implicit transaction of a failed operation.
     FinishUndo(True);
   end;
@@ -2528,6 +2712,8 @@ begin
 end;
 
 procedure TOPManager.Notification(AComponent: TComponent; Operation: TOperation);
+var
+  I: Integer;
 begin
   inherited Notification(AComponent, Operation);
   if Operation=opRemove then
@@ -2544,6 +2730,15 @@ begin
     begin
       FSchemaMigrator:=TOPSchemaMigrator.Create(Self);
       FOwnsSchemaMigrator:=True;
+    end
+    else if (aComponent is TSQLConnection) and Assigned(FAcquired) then
+    begin
+      I:=IndexOfAcquired(TSQLConnection(aComponent));
+      if I>=0 then
+      begin
+        TOPAcquiredConnection(FAcquired[I]).Free;
+        FAcquired.Delete(I);
+      end;
     end
     else if aComponent=FChangeTrackerOwner then
     begin
@@ -2616,7 +2811,9 @@ end;
 constructor TOPManager.Create(aOwner : TComponent);
 begin
   inherited;
+  FAcquired:=TFPList.Create;
   FConnections:=CreateConnections;
+  FConnections.FManager:=Self;
   FAuditInfo:=TOPAuditInfo.Create;
   FAuditInfo.FManager:=Self;
   FSchemaMigrator:=TOPSchemaMigrator.Create(Self);
@@ -2657,6 +2854,15 @@ begin
   FreeAndNil(FTransactionHandler);
   // Not restored: the objects may already be gone
   FreeAndNil(FUndoLog);
+  while Assigned(FAcquired) and (FAcquired.Count>0) do
+    try
+      DropAcquired(FAcquired.Count-1);
+    except
+      // A failing disconnect does not stop the destruction
+    end;
+  FreeAndNil(FAcquired);
+  if Assigned(FConnections) then
+    FConnections.FManager:=Nil;
   FreeAndNil(FConnections);
   FreeAndNil(FAuditInfo);
   inherited Destroy;

@@ -117,6 +117,8 @@ type
     procedure DoExecute(const ARTObjects: TFPList); override;
     procedure RenderFrame(const ABand: TFPReportCustomBand; const AFrame: TFPReportFrame; const APos: TFPReportPoint; const AWidth, AHeight: TFPReportUnits); virtual;
     procedure RenderMemo(const ABand: TFPReportCustomBand; const AMemo: TFPReportCustomMemo); virtual;
+    // Draw the underline and strike-through lines of a text block with baseline aBaseLine
+    procedure RenderFontEffects(aEffects: TFPReportFontEffects; aBlock: TFPTextBlock; aX, aBaseLine: TFPReportUnits); virtual;
     procedure RenderShape(const ABand: TFPReportCustomBand; const AShape: TFPReportCustomShape); virtual;
     procedure RenderImage(const ABand: TFPReportCustomBand; const AImage: TFPReportCustomImage); virtual;
     procedure RenderCheckbox(const ABand: TFPReportCustomBand; const ACheckbox: TFPReportCustomCheckbox); virtual;
@@ -337,7 +339,8 @@ procedure TFPReportExportfpImage.RenderFrame(const ABand: TFPReportCustomBand; c
 
 var
   bStroke, bFill: boolean;
-  FR : TRect;
+  FR, lBody : TRect;
+  lShadow, lGap, lRadius : Integer;
 
 begin
   bStroke := AFrame.Color <> clNone;
@@ -348,19 +351,58 @@ begin
   Canvas.Pen.Style:=AFrame.Pen;
   Canvas.Pen.FPColor:=ColorToRGBTriple(AFrame.Color);
   Canvas.Pen.Width:=AFrame.Width;
-  if (AFrame.Shape=fsRectangle) and (bStroke or bFill) then
+  lBody:=FR;
+  if AFrame.Shape=fsShadow then
+    begin
+    lShadow:=mmToPixels(cFrameShadowWidth);
+    if lShadow>(FR.Right-FR.Left) div 2 then
+      lShadow:=(FR.Right-FR.Left) div 2;
+    if lShadow>(FR.Bottom-FR.Top) div 2 then
+      lShadow:=(FR.Bottom-FR.Top) div 2;
+    Dec(lBody.Right,lShadow);
+    Dec(lBody.Bottom,lShadow);
+    Canvas.Brush.Style:=bsSolid;
+    if bStroke then
+      Canvas.Brush.FPColor:=ColorToRGBTriple(AFrame.Color)
+    else
+      Canvas.Brush.FPColor:=ColorToRGBTriple(cFrameShadowColor);
+    FCanvas.FillRect(lBody.Right,FR.Top+lShadow,FR.Right,FR.Bottom);
+    FCanvas.FillRect(FR.Left+lShadow,lBody.Bottom,lBody.Right,FR.Bottom);
+    end;
+  if AFrame.Shape in [fsRectangle,fsDoubleRect,fsShadow] then
     begin
     if bFill then
       begin
       Canvas.Brush.Style:=bsSolid;
       Canvas.Brush.FPColor:=ColorToRGBTriple(AFrame.BackgroundColor);
-      FCanvas.FillRect(FR);
+      FCanvas.FillRect(lBody);
       end;
     if bStroke then
       begin
       Canvas.Brush.Style:=bsClear;
-      FCanvas.Rectangle(FR);
+      FCanvas.Rectangle(lBody);
+      lGap:=mmToPixels(cFrameDoubleGap);
+      if (AFrame.Shape=fsDoubleRect) and (2*lGap<FR.Right-FR.Left) and (2*lGap<FR.Bottom-FR.Top) then
+        FCanvas.Rectangle(FR.Left+lGap,FR.Top+lGap,FR.Right-lGap,FR.Bottom-lGap);
       end;
+    end;
+  if AFrame.Shape=fsRoundedRect then
+    begin
+    lRadius:=mmToPixels(cFrameCornerRadius);
+    if lRadius>(FR.Right-FR.Left) div 2 then
+      lRadius:=(FR.Right-FR.Left) div 2;
+    if lRadius>(FR.Bottom-FR.Top) div 2 then
+      lRadius:=(FR.Bottom-FR.Top) div 2;
+    if bFill then
+      begin
+      Canvas.Brush.Style:=bsSolid;
+      Canvas.Brush.FPColor:=ColorToRGBTriple(AFrame.BackgroundColor);
+      end
+    else
+      Canvas.Brush.Style:=bsClear;
+    if not bStroke then
+      Canvas.Pen.Style:=psClear;
+    FCanvas.RoundRect(FR,2*lRadius,2*lRadius);
     end;
   if (AFrame.Shape=fsNone) and bStroke then
     begin
@@ -447,7 +489,40 @@ begin
         mmToPixels(lYPos),
         {$if FPC_FULLVERSION>30000}txtblk.Text{$ELSE} UTF8Decode(txtblk.Text){$ENDIF}
     );
+    if lMemo.Font.Effects<>[] then
+      RenderFontEffects(lMemo.Font.Effects, txtblk, lXPos, lYPos);
   end;
+end;
+
+procedure TFPReportExportfpImage.RenderFontEffects(aEffects: TFPReportFontEffects; aBlock: TFPTextBlock;
+  aX, aBaseLine: TFPReportUnits);
+
+var
+  lThickness: TFPReportUnits;
+
+  // Fill a band of lThickness mm centered on aY, at least 1 pixel high
+  Procedure DrawEffectLine(aY: TFPReportUnits);
+
+  var
+    lTop, lBottom: Integer;
+
+  begin
+    lTop:=mmToPixels(aY-lThickness/2);
+    lBottom:=mmToPixels(aY+lThickness/2);
+    if lBottom<=lTop then
+      lBottom:=lTop+1;
+    Canvas.FillRect(mmToPixels(aX), lTop, mmToPixels(aX+aBlock.Width), lBottom);
+  end;
+
+begin
+  lThickness:=aBlock.Height/12;
+  Canvas.Pen.Style:=psClear;
+  Canvas.Brush.Style:=bsSolid;
+  Canvas.Brush.FPColor:=ColorToRGBTriple(aBlock.FGColor);
+  if feUnderline in aEffects then
+    DrawEffectLine(aBaseLine+aBlock.Height/8);
+  if feStrikeThrough in aEffects then
+    DrawEffectLine(aBaseLine-aBlock.Height/3);
 end;
 
 procedure TFPReportExportfpImage.RenderShape(const ABand: TFPReportCustomBand; const AShape: TFPReportCustomShape);

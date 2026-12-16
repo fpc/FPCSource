@@ -265,6 +265,11 @@ interface
 
          tnf_processing,
 
+         { tloadnode/tsubscriptnode of a [Weak] reference: the node is its
+           storage, the pointer to its control block, and not the interface
+           it names }
+         tnf_weak_ref_slot,
+
          { internal flag to indicate that this node has been removed from the tree or must otherwise not be
            execute.  Running it through firstpass etc. will raise an internal error }
          tnf_do_not_execute
@@ -1070,8 +1075,9 @@ implementation
       begin
         if not(assigned(optinfo)) then
           begin
-            new(optinfo);
-            fillchar(optinfo^,sizeof(optinfo^),0);
+            new(optinfo); { Contains managed TDFASet, which works with FillChar, but better not to. }
+            optinfo^.index:=0;
+            optinfo^.executionweight:=0;
           end;
         result:=optinfo;
       end;

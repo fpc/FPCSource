@@ -4473,6 +4473,8 @@ begin
     CheckSelectorList(TCSSListElement(El))
   else if C=TCSSResolvedCallElement then
     // checked via ParseCall
+  else if C=TCSSElement then
+    // invalid selector, already warned by parser
   else
     Log(etWarning,20240625131810,'Unknown CSS selector element',El);
 end;

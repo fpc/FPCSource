@@ -864,6 +864,8 @@ Implementation
       begin
         DebugMsg('Peephole AddAdc2Add performed', p);
 
+        taicpu(hp1).opcode:=A_ADD;
+
         RemoveCurrentP(p, hp1);
         Result := True;
       end;
@@ -1420,19 +1422,17 @@ Implementation
               <op>s reg,x
             }
             { this optimization can applied only to the currently enabled operations because
-              the other operations do not update all flags and FPC does not track flag usage }
+              the other operations do not update all flags and FPC does not track flag usage,
+              sbc/sbci are not allowed as they leave Z unchanged if the result is zero }
             if MatchInstruction(p, [A_ADC,A_ADD,A_AND,A_ANDI,A_ASR,A_COM,A_DEC,A_EOR,
                                     A_INC,A_LSL,A_LSR,
-                                    A_OR,A_ORI,A_ROL,A_ROR,A_SBC,A_SBCI,A_SUB,A_SUBI]) and
+                                    A_OR,A_ORI,A_ROL,A_ROR,A_SUB,A_SUBI]) and
               GetNextInstruction(p, hp1) and
               ((MatchInstruction(hp1, A_CP) and
                 (((taicpu(p).oper[0]^.reg = taicpu(hp1).oper[0]^.reg) and
                   (taicpu(hp1).oper[1]^.reg = GetDefaultZeroReg)) or
                  ((taicpu(p).oper[0]^.reg = taicpu(hp1).oper[1]^.reg) and
-                  (taicpu(hp1).oper[0]^.reg = GetDefaultZeroReg) and
-                  (taicpu(p).opcode in [A_ADC,A_ADD,A_AND,A_ANDI,A_ASR,A_COM,A_EOR,
-                                        A_LSL,A_LSR,
-                                        A_OR,A_ORI,A_ROL,A_ROR,A_SUB,A_SBI])))) or
+                  (taicpu(hp1).oper[0]^.reg = GetDefaultZeroReg)))) or
                (MatchInstruction(hp1, A_CPI) and
                 (taicpu(p).opcode = A_ANDI) and
                 (taicpu(p).oper[1]^.typ=top_const) and
@@ -1445,11 +1445,13 @@ Implementation
                 Z := result = 0;
                 N := result[7];
                 EQ = Z=1; NE = Z=0;
-                MI = N=1; PL = N=0; }
+                MI = N=1; PL = N=0;
+                cp r1,reg sets N according to -reg, so MI/PL can be used only
+                if reg is compared against r1 }
               MatchInstruction(hp2, A_BRxx) and
-              ((taicpu(hp2).condition in [C_EQ,C_NE,C_MI,C_PL]) or
-              { sub/sbc set all flags }
-               (taicpu(p).opcode in [A_SUB,A_SBI])){ and
+              ((taicpu(hp2).condition in [C_EQ,C_NE]) or
+               ((taicpu(hp2).condition in [C_MI,C_PL]) and
+                (taicpu(hp1).oper[0]^.reg <> GetDefaultZeroReg))){ and
               no flag allocation tracking implemented yet on avr
               assigned(FindRegDealloc(NR_DEFAULTFLAGS,tai(hp2.Next)))} then
               begin
@@ -1463,12 +1465,6 @@ Implementation
                     asml.insertbefore(hp2, p);
                   end;
                 }
-
-                // If we compare to the same value we are masking then invert the comparison
-                if (taicpu(hp1).opcode=A_CPI) or
-                  { sub/sbc with reverted? }
-                  ((taicpu(hp1).oper[0]^.reg = GetDefaultZeroReg) and (taicpu(p).opcode in [A_SUB,A_SBI])) then
-                  taicpu(hp2).condition:=inverse_cond(taicpu(hp2).condition);
 
                 asml.InsertBefore(tai_regalloc.alloc(NR_DEFAULTFLAGS,p), p);
                 asml.InsertAfter(tai_regalloc.dealloc(NR_DEFAULTFLAGS,hp2), hp2);

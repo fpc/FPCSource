@@ -76,6 +76,9 @@ type
     procedure TestFlowMappingTwo;
     procedure TestFlowMappingNested;
     procedure TestFlowMappingEmptyValue;
+    procedure TestPlainScalarTypes;
+    procedure TestQuotedScalarTypes;
+    procedure TestBlockScalarTypes;
   end;
 
 implementation
@@ -555,6 +558,45 @@ begin
   AssertScalar('Second value',Map.Items[1],yttNull,'');
   AssertScalar('Third key',Map.Key[2],yttString,'c');
   AssertScalar('Third value',Map.Items[2],yttInteger,'3');
+end;
+
+procedure TTestYamlParser.TestPlainScalarTypes;
+var
+  Map : TYAMLMapping;
+begin
+  Parse(['a: 1','b: 1.5','c: true','d: 2026-12-10','e: text']);
+  Map:=TYAMLMapping(AssertValue(TYAMLMapping));
+  AssertEquals('Item count',5,Map.Count);
+  AssertScalar('Integer',Map.Items[0],yttInteger,'1');
+  AssertScalar('Float',Map.Items[1],yttFloat,'1.5');
+  AssertScalar('Boolean',Map.Items[2],yttBoolean,'true');
+  AssertScalar('Timestamp',Map.Items[3],yttTimeStamp,'2026-12-10');
+  AssertScalar('String',Map.Items[4],yttString,'text');
+end;
+
+procedure TTestYamlParser.TestQuotedScalarTypes;
+var
+  Map : TYAMLMapping;
+begin
+  Parse(['a: "1"','b: ''1.0''','c: "true"','d: ''2026-12-10''','e: ""']);
+  Map:=TYAMLMapping(AssertValue(TYAMLMapping));
+  AssertEquals('Item count',5,Map.Count);
+  AssertScalar('Double-quoted integer is a string',Map.Items[0],yttString,'1');
+  AssertScalar('Single-quoted float is a string',Map.Items[1],yttString,'1.0');
+  AssertScalar('Double-quoted boolean is a string',Map.Items[2],yttString,'true');
+  AssertScalar('Single-quoted date is a string',Map.Items[3],yttString,'2026-12-10');
+  AssertScalar('Empty quoted value is a string',Map.Items[4],yttString,'');
+end;
+
+procedure TTestYamlParser.TestBlockScalarTypes;
+var
+  Map : TYAMLMapping;
+begin
+  Parse(['a: |-','  12','b: >-','  3.5','']);
+  Map:=TYAMLMapping(AssertValue(TYAMLMapping));
+  AssertEquals('Item count',2,Map.Count);
+  AssertScalar('Literal number is a string',Map.Items[0],yttString,'12');
+  AssertScalar('Folded number is a string',Map.Items[1],yttString,'3.5');
 end;
 
 procedure TTestYamlParser.TestEmptyDocument;

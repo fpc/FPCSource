@@ -287,12 +287,12 @@ unit hlcgobj;
 
           { bit test instructions }
           procedure a_bit_test_reg_reg_reg(list : TAsmList; bitnumbersize,valuesize,destsize: tdef;bitnumber,value,destreg: tregister); virtual;
-          procedure a_bit_test_const_ref_reg(list: TAsmList; fromsize, destsize: tdef; bitnumber: aint; const ref: treference; destreg: tregister); virtual;
-          procedure a_bit_test_const_reg_reg(list: TAsmList; setregsize, destsize: tdef; bitnumber: aint; setreg, destreg: tregister); virtual;
-          procedure a_bit_test_const_subsetreg_reg(list: TAsmList; fromsubsetsize, destsize: tdef; bitnumber: aint; const setreg: tsubsetregister; destreg: tregister); virtual;
+          procedure a_bit_test_const_ref_reg(list: TAsmList; fromsize, destsize: tdef; bitnumber: tcgint; const ref: treference; destreg: tregister); virtual;
+          procedure a_bit_test_const_reg_reg(list: TAsmList; setregsize, destsize: tdef; bitnumber: tcgint; setreg, destreg: tregister); virtual;
+          procedure a_bit_test_const_subsetreg_reg(list: TAsmList; fromsubsetsize, destsize: tdef; bitnumber: tcgint; const setreg: tsubsetregister; destreg: tregister); virtual;
           procedure a_bit_test_reg_ref_reg(list: TAsmList; bitnumbersize, refsize, destsize: tdef; bitnumber: tregister; const ref: treference; destreg: tregister); virtual;
           procedure a_bit_test_reg_loc_reg(list: TAsmList; bitnumbersize, locsize, destsize: tdef; bitnumber: tregister; const loc: tlocation; destreg: tregister);virtual;
-          procedure a_bit_test_const_loc_reg(list: TAsmList; locsize, destsize: tdef; bitnumber: aint; const loc: tlocation; destreg: tregister);virtual;
+          procedure a_bit_test_const_loc_reg(list: TAsmList; locsize, destsize: tdef; bitnumber: tcgint; const loc: tlocation; destreg: tregister);virtual;
 
           { bit set/clear instructions }
           procedure a_bit_set_reg_reg(list : TAsmList; doset: boolean; bitnumbersize, destsize: tdef; bitnumber,dest: tregister); virtual;
@@ -1924,7 +1924,7 @@ implementation
       a_load_reg_reg(list,valuesize,destsize,tmpvalue,destreg);
     end;
 
-  procedure thlcgobj.a_bit_test_const_ref_reg(list: TAsmList; fromsize, destsize: tdef; bitnumber: aint; const ref: treference; destreg: tregister);
+  procedure thlcgobj.a_bit_test_const_ref_reg(list: TAsmList; fromsize, destsize: tdef; bitnumber: tcgint; const ref: treference; destreg: tregister);
     var
       href: treference;
     begin
@@ -1933,12 +1933,12 @@ implementation
       a_load_subsetref_reg(list,u8inttype,destsize,get_bit_const_ref_sref(bitnumber,fromsize,href),destreg);
     end;
 
-  procedure thlcgobj.a_bit_test_const_reg_reg(list: TAsmList; setregsize, destsize: tdef; bitnumber: aint; setreg, destreg: tregister);
+  procedure thlcgobj.a_bit_test_const_reg_reg(list: TAsmList; setregsize, destsize: tdef; bitnumber: tcgint; setreg, destreg: tregister);
     begin
       a_load_subsetreg_reg(list,setregsize,destsize,get_bit_const_reg_sreg(setregsize,bitnumber,setreg),destreg);
     end;
 
-  procedure thlcgobj.a_bit_test_const_subsetreg_reg(list: TAsmList; fromsubsetsize, destsize: tdef; bitnumber: aint; const setreg: tsubsetregister; destreg: tregister);
+  procedure thlcgobj.a_bit_test_const_subsetreg_reg(list: TAsmList; fromsubsetsize, destsize: tdef; bitnumber: tcgint; const setreg: tsubsetregister; destreg: tregister);
     var
       tmpsreg: tsubsetregister;
     begin
@@ -1997,7 +1997,7 @@ implementation
       end;
     end;
 
-  procedure thlcgobj.a_bit_test_const_loc_reg(list: TAsmList; locsize, destsize: tdef; bitnumber: aint; const loc: tlocation; destreg: tregister);
+  procedure thlcgobj.a_bit_test_const_loc_reg(list: TAsmList; locsize, destsize: tdef; bitnumber: tcgint; const loc: tlocation; destreg: tregister);
     begin
       case loc.loc of
         LOC_REFERENCE,LOC_CREFERENCE:
@@ -4210,7 +4210,9 @@ implementation
         end;
       hreg:=getintregister(list,maxdef);
       a_load_loc_reg(list,fromdef,maxdef,l,hreg);
-      a_op_const_reg(list,OP_SUB,maxdef,tcgint(int64(lto)),hreg);
+      { the bounds and their difference can lie above high(int64); only
+        their bit patterns matter here }
+      a_op_const_reg(list,OP_SUB,maxdef,tcgint(lto.svalue),hreg);
       current_asmdata.getjumplabel(neglabel);
       {
       if from_signed then
@@ -4218,10 +4220,7 @@ implementation
       else
       }
       cg.a_reg_alloc(list, NR_DEFAULTFLAGS);
-      if qword(hto-lto)>qword(aintmax) then
-        a_cmp_const_reg_label(list,maxdef,OC_BE,aintmax,hreg,neglabel)
-      else
-        a_cmp_const_reg_label(list,maxdef,OC_BE,tcgint(int64(hto-lto)),hreg,neglabel);
+      a_cmp_const_reg_label(list,maxdef,OC_BE,tcgint((hto-lto).svalue),hreg,neglabel);
       cg.a_reg_dealloc(list, NR_DEFAULTFLAGS);
       g_call_system_proc(list,'fpc_rangeerror',[],nil).resetiftemp;
       a_label(list,neglabel);
@@ -5323,6 +5322,7 @@ implementation
             location_get_data_ref(list,tparavarsym(p).vardef,tparavarsym(p).localloc,href,
               is_open_array(tparavarsym(p).vardef) or
               ((target_info.system in systems_caller_copy_addr_value_para) and
+               not(vo_has_local_copy in tparavarsym(p).varoptions) and
                paramanager.push_addr_param(vs_value,tparavarsym(p).vardef,current_procinfo.procdef.proccalloption)),
               sizeof(pint));
             if is_open_array(tparavarsym(p).vardef) then
@@ -5392,6 +5392,7 @@ implementation
                      location_get_data_ref(list,tparavarsym(p).vardef,tparavarsym(p).initialloc,href,
                        is_open_array(tparavarsym(p).vardef) or
                        ((target_info.system in systems_caller_copy_addr_value_para) and
+                        not(vo_has_local_copy in tparavarsym(p).varoptions) and
                         paramanager.push_addr_param(vs_value,tparavarsym(p).vardef,current_procinfo.procdef.proccalloption)),
                        sizeof(pint));
                      if is_open_array(tparavarsym(p).vardef) then

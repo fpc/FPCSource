@@ -607,6 +607,9 @@ type
     procedure TestRes_PseudoElement;
     procedure TestRes_PseudoElement_Unary;
     procedure TestRes_PseudoElement_PostfixSelectNothing;
+    procedure TestRes_PseudoElement_PseudoClassAfter;
+    procedure TestRes_PseudoElement_PostfixDropsRule;
+    procedure TestRes_PseudoElement_PostfixInIsForgiving;
     procedure TestRes_PseudoElement_SpecificityIsTypeLevel;
     procedure TestRes_PseudoElement_SpecificityInForgivingSelector;
 
@@ -4480,6 +4483,44 @@ begin
   AssertEquals('Div1::first-line.Color','red',FirstLine.Color);
 end;
 
+procedure TTestCSSResolver.TestRes_PseudoElement_PseudoClassAfter;
+// a pseudo class after a pseudo element tests the pseudo element, not the
+// originating element
+var
+  Div1, Div2: TDemoDiv;
+  FirstLine1, FirstLine2: TDemoFirstLine;
+begin
+  Doc.Root:=TDemoNode.Create(nil);
+
+  Div1:=AddDiv('Div1',Doc.Root);
+  Div2:=AddDiv('Div2',Doc.Root);
+  Div2.Hover:=true;
+
+  Doc.Style:=LinesToStr([
+  'div::first-line {',
+  '  color:blue;',
+  '}',
+  'div::first-line:hover {',
+  '  color:red;',
+  '}',
+  '::first-line:hover {',
+  '  border-color:red;',
+  '}']);
+  ApplyStyle;
+  FirstLine1:=TDemoFirstLine.Create(Div1);
+  FirstLine1.Hover:=true;
+  FirstLine1.ApplyCSS(Doc.CSSResolver);
+  FirstLine2:=TDemoFirstLine.Create(Div2);
+  FirstLine2.ApplyCSS(Doc.CSSResolver);
+
+  AssertEquals('Div1.Color','',Div1.Color);
+  AssertEquals('Div2.Color','',Div2.Color);
+  AssertEquals('Div1::first-line:hover.Color','red',FirstLine1.Color);
+  AssertEquals('Div1::first-line:hover.BorderColor','red',FirstLine1.BorderColor);
+  AssertEquals('Div2::first-line.Color','blue',FirstLine2.Color);
+  AssertEquals('Div2::first-line.BorderColor','',FirstLine2.BorderColor);
+end;
+
 procedure TTestCSSResolver.TestRes_PseudoElement_PostfixSelectNothing;
 var
   Div1: TDemoDiv;
@@ -4501,14 +4542,61 @@ begin
   '  color: blue;',
   '  border-color: blue;',
   '}']);
-  ApplyStyle;
+  Doc.ApplyStyle; // not ApplyStyle, because warnings are expected
   FirstLine:=TDemoFirstLine.Create(Div1);
   FirstLine.ApplyCSS(Doc.CSSResolver);
 
+  // a pseudo element must be the last of a compound selector
+  // -> 'div::first-line#Bird' and 'div::first-line.Big' are invalid
+  AssertTrue('log count',Doc.CSSResolver.LogCount>=2);
+  AssertTrue('warning #Bird',Pos('"#Bird" after pseudo element',Doc.CSSResolver.LogEntries[0].Msg)>0);
+  AssertTrue('warning .Big',Pos('".Big" after pseudo element',Doc.CSSResolver.LogEntries[1].Msg)>0);
   AssertEquals('Div1.Color','blue',Div1.Color);
   AssertEquals('Div1.BorderColor','blue',Div1.BorderColor);
   AssertEquals('Div1::first-line.Color','',FirstLine.Color);
   AssertEquals('Div1::first-line.BorderColor','',FirstLine.BorderColor);
+end;
+
+procedure TTestCSSResolver.TestRes_PseudoElement_PostfixDropsRule;
+// an invalid selector drops the whole rule, not only the invalid selector
+var
+  Div1: TDemoDiv;
+begin
+  Doc.Root:=TDemoNode.Create(nil);
+
+  Div1:=AddDiv('Div1',Doc.Root);
+  Div1.CSSClasses.Add('Big');
+
+  Doc.Style:=LinesToStr([
+  'div {',
+  '  color: blue;',
+  '}',
+  'div::first-line.Big, div {',
+  '  color:red;',
+  '}']);
+  Doc.ApplyStyle; // not ApplyStyle, because a warning is expected
+  AssertTrue('log count',Doc.CSSResolver.LogCount>0);
+  AssertTrue('warning',Pos('after pseudo element',Doc.CSSResolver.LogEntries[0].Msg)>0);
+  AssertEquals('Div1.Color','blue',Div1.Color);
+end;
+
+procedure TTestCSSResolver.TestRes_PseudoElement_PostfixInIsForgiving;
+// :is() is forgiving: an invalid argument is ignored, the rule is kept
+var
+  Div1: TDemoDiv;
+begin
+  Doc.Root:=TDemoNode.Create(nil);
+
+  Div1:=AddDiv('Div1',Doc.Root);
+
+  Doc.Style:=LinesToStr([
+  ':is(div::first-line.Big, div) {',
+  '  color: red;',
+  '}']);
+  Doc.ApplyStyle; // not ApplyStyle, because a warning is expected
+  AssertTrue('log count',Doc.CSSResolver.LogCount>0);
+  AssertTrue('warning',Pos('after pseudo element',Doc.CSSResolver.LogEntries[0].Msg)>0);
+  AssertEquals('Div1.Color','red',Div1.Color);
 end;
 
 procedure TTestCSSResolver.TestRes_PseudoElement_SpecificityIsTypeLevel;

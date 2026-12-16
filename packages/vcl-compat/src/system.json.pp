@@ -531,8 +531,8 @@ function CreateTValue(S : String; aInfo : PTypeInfo; out aValue : TValue) : Bool
 
 const
   // otSByte,otUByte,otSWord,otUWord,otSLong,otULong,otSQWord,otUQWord
-  Lows : Array[TOrdType] of Int64 = (Low(Int8),Low(UInt8),low(Int16),low(UInt16),low(Int32),low(UInt16),Low(Int64),Low(Uint64));
-  Highs : Array[TOrdType] of QWord = (High(Int8),High(UInt8),High(Int16),High(UInt16),High(Int32),High(UInt16),High(Int64),High(Uint64));
+  Lows : Array[TOrdType] of Int64 = (Low(Int8),Low(UInt8),low(Int16),low(UInt16),low(Int32),low(UInt32),Low(Int64),Low(Uint64));
+  Highs : Array[TOrdType] of QWord = (High(Int8),High(UInt8),High(Int16),High(UInt16),High(Int32),High(UInt32),High(Int64),High(Uint64));
 
 Type
   TAnyValue = record
@@ -554,6 +554,7 @@ var
   lOrd : TOrdType;
   lFloat : TFloatType;
   lCode : Integer;
+  lInt : Int64;
   lAStr : AnsiString;
   lUStr : UnicodeString;
 
@@ -567,9 +568,10 @@ begin
     tkInteger :
       begin
       lOrd:=GetTypeData(aInfo)^.OrdType;
-      lTmp.I32:=StrToInt(S);
-      if (lTmp.I32<Lows[lOrd]) or (lTmp.I32>Highs[lOrd]) then
-         raise EConvertError.CreateFmt('Integer not in range %d to %s',[Lows[lOrd],Highs[lOrd]]);
+      lInt:=StrToInt64(S);
+      if (lInt<Lows[lOrd]) or ((lInt>0) and (QWord(lInt)>Highs[lOrd])) then
+         raise EConvertError.CreateFmt('Integer not in range %d to %d',[Lows[lOrd],Highs[lOrd]]);
+      lTmp.I32:=Int32(lInt);
       end;
     tkInt64 :
       begin

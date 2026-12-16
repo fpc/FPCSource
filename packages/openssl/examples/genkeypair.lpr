@@ -1,28 +1,21 @@
+{ Generates a 3072-bit RSA key pair in PEM format: private.pem (mode 0600 on Unix) and public.pem.
+  Usage: genkeypair [passphrase]. With a passphrase the private key is encrypted with AES-256-CBC. }
 {$mode objfpc}
 {$h+}
 program genkeypair;
 
 uses sysutils, openssl;
 
-// This is normally only used when you specify a cipher for encoding the private key.
-
-function PasswordCallback(buf:PAnsiChar; size:Integer; rwflag:Integer; userdata: Pointer):Integer; cdecl;
-
-begin
-  Result:=0;
-  Buf^:=#0;
-end;
-
-procedure DoKey(Const FNPrivate, FNPublic : String; AKeySize : Integer = 1024);
+procedure DoKey(Const FNPrivate, FNPublic, APassphrase : String; AKeySize : Integer = 3072);
 
   Procedure RaiseErr(Const Msg : String);
 
   Var
-    Err : String;
+    Err : AnsiString;
 
   begin
-    SetLength(Err,1024);
-    ErrErrorString(ErrGetError,Err,1024);
+    Err:='';
+    ErrErrorString(ErrGetError,Err,256);
     Raise Exception.Create(Msg+' : '+Err);
   end;
 
@@ -38,70 +31,110 @@ procedure DoKey(Const FNPrivate, FNPublic : String; AKeySize : Integer = 1024);
     move(P^,Result[1],l);
   end;
 
-  Procedure WriteKey(Const FN,Key : String);
+  // Writes Key to the new file FN with Unix permissions ARights
+  Procedure WriteKey(Const FN,Key : String; ARights : Integer);
 
   Var
-    F : Text;
+    H : THandle;
 
   begin
-    Assign(F,FN);
-    Rewrite(F);
+    H:=FileCreate(FN,fmShareExclusive,ARights);
+    if H=THandle(-1) then
+      Raise Exception.Create('Could not create '+FN);
     try
-      Write(F,Key);
+      if FileWrite(H,Key[1],Length(Key))<>Length(Key) then
+        Raise Exception.Create('Could not write '+FN);
     finally
-      Close(F);
+      FileClose(H);
     end;
   end;
 
+  // New RSA key of AKeySize bits
+  Function GenerateKey : PEVP_PKEY;
+
+  Var
+    Ctx : PEVP_PKEY_CTX;
+
+  begin
+    Result:=Nil;
+    Ctx:=EVP_PKEY_CTX_new_id(EVP_PKEY_RSA,Nil);
+    if Ctx=Nil then
+      RaiseErr('Could not create key generation context');
+    try
+      if (EVP_PKEY_keygen_init(Ctx)<=0)
+         or (EVP_PKEY_CTX_ctrl(Ctx,EVP_PKEY_RSA,EVP_PKEY_OP_KEYGEN,EVP_PKEY_CTRL_RSA_KEYGEN_BITS,AKeySize,Nil)<=0)
+         or (EVP_PKEY_keygen(Ctx,Result)<=0) then
+        RaiseErr('Could not create RSA key');
+    finally
+      EVP_PKEY_CTX_free(Ctx);
+    end;
+  end;
 
 Var
-  rsa: PRSA;
   PK :PEVP_PKEY;
   PrivKey, PubKey: pBIO;
   Key : string;
+  Cipher : PEVP_CIPHER;
+  Pass : PAnsiChar;
 
 begin
-  InitLibeaInterface(true);
-  InitSSLEAInterface(true);
-  InitSSLInterface(true);
-  ERR_load_crypto_strings;
-  OpenSSL_add_all_ciphers;
-  pk := EvpPkeynew;
-  if (pk=Nil) then
-    Raise exception.Create('Could not create key structure.');
-  rsa:=RsaGenerateKey(AKeySize,$10001,Nil,Nil);
-  if rsa=nil then
-    Raise exception.Create('Could not create RSA key.');
-  if EvpPkeyAssign(pk, EVP_PKEY_RSA, rsa)=0 then
-    Raise exception.Create('Could not assign created RSA key to key structure.');
-  // Generate private key
-  PrivKey:=BIOnew(BIOsmem);
-  if PrivKey=Nil then
-    Raise exception.Create('Could not allocate BIO structure for private key.');
+  if not InitSSLInterface then
+    Raise Exception.Create('Could not load OpenSSL');
+  PK:=GenerateKey;
   try
-    if PEM_write_bio_PrivateKey(PrivKey, PK, nil, nil, 0, @PasswordCallBack, Nil)=0 then
-      RaiseErr('Could not write private key');
-    Key:=GetKey(PrivKey);
-    WriteKey(FNPrivate,Key);
+    Cipher:=Nil;
+    Pass:=Nil;
+    if APassphrase<>'' then
+      begin
+      Cipher:=EVP_get_cipherbyname('AES-256-CBC');
+      if Cipher=Nil then
+        RaiseErr('Cipher AES-256-CBC is not available');
+      Pass:=PAnsiChar(APassphrase);
+      end;
+    // Private key, encrypted with the passphrase when one is given
+    PrivKey:=BIOnew(BIOsmem);
+    if PrivKey=Nil then
+      Raise exception.Create('Could not allocate BIO structure for private key.');
+    try
+      if PEM_write_bio_PrivateKey(PrivKey,PK,Cipher,Pass,Length(APassphrase),Nil,Nil)=0 then
+        RaiseErr('Could not write private key');
+      Key:=GetKey(PrivKey);
+      WriteKey(FNPrivate,Key,&600);
+    finally
+      BioFreeAll(PrivKey);
+    end;
+    // Public key
+    PubKey:=BIOnew(BIOsmem);
+    if PubKey=Nil then
+      Raise exception.Create('Could not allocate BIO structure for public key.');
+    try
+      if PEM_write_bio_PubKey(PubKey,PK)=0 then
+        RaiseErr('Could not write public key');
+      Key:=GetKey(PubKey);
+      WriteKey(FNPublic,Key,&644);
+    finally
+      BioFreeAll(PubKey);
+    end;
   finally
-    BioFreeAll(PrivKey);
-  end;
-  // Get public key
-  PubKey:= BIOnew(BIOsmem);
-  if PubKey=Nil then
-    Raise exception.Create('Could not allocate BIO structure for public key.');
-  try
-    if PEM_write_bio_PubKey(PubKey,PK)=0 then
-      RaiseErr('Could not write public key');
-    Key:=GetKey(PubKey);
-    WriteKey(FNPublic,Key);
-  finally
-    BioFreeAll(PubKey);
+    EvpPkeyFree(PK);
   end;
 end;
 
-begin
-  writeln('Writing private/public key of length 1024 to id_rsa/id_rsa.pub');
-  DoKey('id_rsa','id_rsa.pub',1024);
-end.
+Const
+  FNPrivate = 'private.pem';
+  FNPublic = 'public.pem';
+  KeySize = 3072;
 
+begin
+  if FileExists(FNPrivate) or FileExists(FNPublic) then
+    begin
+    writeln(FNPrivate,' or ',FNPublic,' already exists; remove them first.');
+    Halt(1);
+    end;
+  write('Writing private/public key of length ',KeySize,' to ',FNPrivate,'/',FNPublic,' (PEM format');
+  if ParamStr(1)<>'' then
+    writeln(', private key encrypted with AES-256-CBC)')
+  else
+    writeln(', private key not encrypted)');
+  DoKey(FNPrivate,FNPublic,ParamStr(1),KeySize);
+end.

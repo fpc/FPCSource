@@ -103,7 +103,7 @@ Procedure FindClose(Var f: SearchRec);
 
 {File}
 Procedure GetFAttr(var f; var attr: word);
-Procedure GetFTime(var f; var tim: longint);
+Procedure GetFTime(var f; var tim: int64);
 Function  FSearch(path: pathstr; dirlist: string): pathstr;
 Function  FExpand(const path: pathstr): pathstr;
 Procedure FSplit(path: pathstr; var dir: dirstr; var name: namestr; var ext: extstr);
@@ -373,7 +373,7 @@ end;
                                --- Disk ---
 ******************************************************************************}
 
-{$ifdef Linux]
+{$ifdef Linux}
 {
   The Diskfree and Disksize functions need a file on the specified drive, since this
   is required for the statfs system call.
@@ -633,7 +633,7 @@ begin
 end;
 
 
-procedure getftime(var f;var tim : longint);
+procedure getftime(var f;var tim : int64);
 begin
   tim:=FileGetDate(filerec(f).handle);
 end;

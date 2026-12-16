@@ -546,9 +546,11 @@ implementation
           in_typeinfo_x,
           in_objc_encode_x,
           in_gettypekind_x,
-          in_ismanagedtype_x:
+          in_ismanagedtype_x,
+          in_hasweakref_x:
             begin
               if (l in [in_typeinfo_x,in_gettypekind_x,in_ismanagedtype_x]) or
+                 (l=in_hasweakref_x) or
                  (m_objectivec1 in current_settings.modeswitches) then
                 begin
                   consume(_LKLAMMER);
@@ -567,7 +569,8 @@ implementation
                   begin
                     ttypenode(p1).allowed:=true;
                     { allow helpers for TypeInfo }
-                    if l in [in_typeinfo_x,in_gettypekind_x,in_ismanagedtype_x] then
+                    if (l in [in_typeinfo_x,in_gettypekind_x,in_ismanagedtype_x]) or
+                       (l=in_hasweakref_x) then
                       ttypenode(p1).helperallowed:=true;
                   end;
     {              else
@@ -1374,7 +1377,9 @@ implementation
             end;
            if (hp.nodetype=calln) and
               { a procvar can't have parameters! }
-              not assigned(tcallnode(hp).left) then
+              not assigned(tcallnode(hp).left) and
+              { a call through a procvar names no routine to take }
+              not assigned(tcallnode(hp).right) then
             begin
               currprocdef:=tcallnode(hp).symtableprocentry.Find_procdef_byprocvardef(pv);
               if assigned(currprocdef) then
@@ -1416,7 +1421,9 @@ implementation
             end;
            if (hp.nodetype=calln) and
               { a procvar can't have parameters! }
-              not assigned(tcallnode(hp).left) then
+              not assigned(tcallnode(hp).left) and
+              { a call through a procvar names no routine to take }
+              not assigned(tcallnode(hp).right) then
             begin
               currprocdef:=tcallnode(hp).symtableprocentry.Find_procdef_byfuncrefdef(fr);
               if assigned(currprocdef) then
@@ -4546,10 +4553,11 @@ implementation
              _MINUS :
                begin
                  consume(_MINUS);
-                 if (current_scanner.token = _INTCONST) and not(m_isolike_unary_minus in current_settings.modeswitches) then
+                 if (current_scanner.token in [_INTCONST,_REALNUMBER]) and not(m_isolike_unary_minus in current_settings.modeswitches) then
                     begin
                       { ugly hack, but necessary to be able to parse }
                       { -9223372036854775808 as int64 (JM)           }
+                      { and -922337203685477.5808 as currency        }
                       current_scanner.pattern := '-'+current_scanner.pattern;
                       p1:=sub_expr(oppower,[],nil);
                       {  -1 ** 4 should be - (1 ** 4) and not

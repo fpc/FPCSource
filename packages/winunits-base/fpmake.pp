@@ -124,7 +124,7 @@ begin
     P.Sources.AddSrcFiles('src/w32default.*', P.Directory);
     P.InstallFiles.Add('src/w32default.res',AllWindowsOSes,'$(unitinstalldir)');
 
-    P.ExamplePath.Add('tests/');
+    P.ExamplePath.Add('examples/');
     P.Targets.AddExampleProgram('testcom1.pp');
     P.Targets.AddExampleProgram('OOTest.pp');
     P.Targets.AddExampleProgram('OOHelper.pp');
@@ -134,8 +134,6 @@ begin
     P.Targets.AddExampleProgram('hhex.pp');
     P.Targets.AddExampleProgram('hhex2.pp');
     P.Targets.AddExampleProgram('hhex3.pp');
-    P.Targets.AddExampleProgram('twmpointer.pp');
-    P.Targets.AddExampleProgram('tbcrypt.pp');
     P.Targets.AddExampleProgram('bcryptrandom.pp');
     P.Targets.AddExampleProgram('bcryptuuid7.pp');
 

@@ -42,7 +42,7 @@ end;
 
 {$if not defined(CPUX86_HAS_SSEUNIT) or defined(FASTMOVE_DISABLE_SSE)}
 {$define fastmove_has_ia32_and_mmx}
-procedure Move_8OrMore_IA32; assembler; nostackframe;
+procedure Move_8OrMore_IA32(const source;var dest;count:SizeInt); assembler; nostackframe;
 { eax = source, edx = dest, ecx = count (ecx >= 8).
   If FPC_PIC: ebx pushed. }
 asm
@@ -220,6 +220,30 @@ asm
     pop    %ebx
 end;
 {$endif need IA32 and MMX versions}
+
+{$if defined(fastmove_has_ia32_and_mmx) and (defined(GO32V2) or defined(WATCOM))}
+{$define fastmove_has_dosbox_test}
+
+{ x87 implementation of Move corrupts memory in DosBox  }
+{ Test by performing such Move and verifying the result }
+function DosBoxHasBadMove:boolean;
+var k: LongWord;
+    s1, s2 : String[15];
+begin
+  for k:=0 to 15 do
+    s1[k]:=' ';
+  s2:='';
+  k:=16;
+  Move_8OrMore_IA32(s1,s2,k);
+  Result:=false;
+  for k:=0 to 15 do
+    if s2[k]<>' ' then
+    begin
+      Result:=true;
+      break;
+    end;
+end;
+{$endif}
 
 {$ifndef FASTMOVE_DISABLE_SSE}
 label
@@ -573,6 +597,10 @@ begin
 {$ifdef fastmove_has_ia32_and_mmx}
   else if has_mmx_support then
     result:=@Move_8OrMore_MMX
+{$ifdef fastmove_has_dosbox_test}
+  else if DosBoxHasBadMove then
+    result:=@Move_8OrMore_Valgrind
+{$endif}
   else
     result:=@Move_8OrMore_IA32
 {$endif fastmove_has_ia32_and_mmx};

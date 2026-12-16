@@ -2827,7 +2827,8 @@ Procedure
     if ( increment )<>0 then
       Begin
         add64( zSig0, zSig1, 0, 1, zSig0, zSig1 );
-        zSig1 := zSig1 and not ( bits32(flag( zSig2 + zSig2 = 0 )) and roundNearestEven );
+        { exact halfway case: clear the lowest bit for ties-to-even }
+        zSig1 := zSig1 and not ( bits32(flag( zSig2 = $80000000 )) and roundNearestEven );
       End
     else
       Begin

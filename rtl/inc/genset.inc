@@ -19,7 +19,8 @@
  ****************************************************************************}
 
 const
-  maxsetsize = 32;
+  { 65536 elements }
+  maxsetsize = 8192;
 
 {$ifndef FPC_SYSTEM_HAS_FPC_VARSET_LOAD_SMALL}
 {
@@ -126,11 +127,12 @@ procedure fpc_varset_set_range(const orgset; var dest;l,h,size : ptrint); compil
     bp : pbyte;
     nbits,partbits,partbytes : sizeint;
   begin
+    { copy also for an empty range }
+    if @orgset<>@dest then
+      move(orgset,dest,size);
     nbits:=h-l+1;
     if nbits<=0 then
       exit;
-    if @orgset<>@dest then
-      move(orgset,dest,size);
     bp:=pbyte(@dest)+l shr 3;
     partbits:=-l and 7;
     if partbits<>0 then { Head. }

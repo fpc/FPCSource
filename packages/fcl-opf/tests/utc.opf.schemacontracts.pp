@@ -17,13 +17,13 @@ interface
 uses
 {$IFDEF FPC_DOTTEDUNITS}
   System.Classes, System.SysUtils, System.TypInfo, System.Variants, Data.Db, Data.Sqldb,
-  FpcUnit.Test, FpcUnit.TestRegistry,
+  Data.Dict.Base, Data.Dict.Migrate, FpcUnit.Test, FpcUnit.TestRegistry,
 {$ELSE}
-  Classes, SysUtils, typinfo, Variants, DB, sqldb, fpcunit, testregistry,
+  Classes, SysUtils, typinfo, Variants, DB, sqldb, fpdatadict, fpddmigrate, fpcunit, testregistry,
 {$ENDIF}
   Opf.Types, Opf.Fields, Opf.Driver, Opf.Sql, Opf.DDL, Opf.Schema,
   Opf.Registry, Opf.Relations, Opf.M2M, Opf.Migration, Opf.Persister.RTTI,
-  utc.opf.failconn;
+  Opf.DataDict, utc.opf.failconn;
 
 type
 
@@ -106,6 +106,7 @@ type
     procedure AddIndex(aTable: Integer; const aName: String; const aColumns: array of String);
     function Column(const aType: String; aLength: Integer = 0; aPrecision: Integer = 0; aScale: Integer = 0): TOPColumnInfo;
     function CountKind(const aDiffs: TOPSchemaDiffArray; aKind: TSchemaDiffKind; const aDetail: String = ''): Integer;
+    function IsNarrowingTypeChange(const aExpected: String; const aColumn: TOPColumnInfo): Boolean;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -113,7 +114,6 @@ type
     procedure TestNewTableGetsIndexDiff;
     procedure TestNewTableGetsForeignKeyDiff;
     procedure TestDiffOrderTablesFirst;
-    procedure TestSortDiffsStable;
     procedure TestPKIndexByColumnsKept;
     procedure TestPKIndexByNameKept;
     procedure TestIndexWithPKInNameDropped;
@@ -259,7 +259,7 @@ var
 begin
   B:=Builder(dOracle);
   try
-    AssertEquals('ALTER TABLE Line ADD CONSTRAINT fk_Line_Head FOREIGN KEY (HeadID) REFERENCES Head(ID)',
+    AssertEquals('ALTER TABLE Line ADD CONSTRAINT fk_Line_Head FOREIGN KEY (HeadID) REFERENCES Head (ID)',
       B.GetAddForeignKeySQL('Line', 'HeadID', 'Head', 'ID', False));
   finally
     B.Free;
@@ -576,6 +576,51 @@ begin
   Result.IsNullable:=True;
 end;
 
+// The narrowing rule of the migration (IsNarrowingFieldChange) for a column aColumn
+// changed to type aExpected, types read by the PostgreSQL engine
+function TTestSchemaDiffContracts.IsNarrowingTypeChange(const aExpected: String; const aColumn: TOPColumnInfo): Boolean;
+var
+  DD: TFPDataDictionary;
+  E: TFPDDSQLEngine;
+  T: TDDTableDef;
+  lDesired, lCurrent: TDDFieldDef;
+  S, P: Integer;
+  lType: String;
+
+  procedure SetType(aField: TDDFieldDef; const aNative: String);
+  begin
+    aField.DBTypeName:=aNative;
+    aField.FieldType:=E.NativeTypeToFieldType(aNative, S, P);
+    aField.Size:=S;
+    aField.Precision:=P;
+  end;
+
+begin
+  E:=CreateDatadictSQLEngine(dPostGres);
+  DD:=TFPDataDictionary.Create;
+  try
+    T:=DD.Tables.AddTable('T');
+    lDesired:=T.Fields.AddField('Desired');
+    SetType(lDesired, aExpected);
+    lType:=aColumn.DataType;
+    if Pos('(', lType)=0 then
+      case E.NativeTypeToFieldType(lType, S, P) of
+        ftString, ftFixedChar:
+          if aColumn.MaxLength>0 then
+            lType:=lType+'('+IntToStr(aColumn.MaxLength)+')';
+        ftBCD, ftFMTBcd:
+          if aColumn.NumericPrecision>0 then
+            lType:=lType+'('+IntToStr(aColumn.NumericPrecision)+','+IntToStr(aColumn.NumericScale)+')';
+      end;
+    lCurrent:=T.Fields.AddField('Current');
+    SetType(lCurrent, lType);
+    Result:=IsNarrowingFieldChange(lCurrent, lDesired, E);
+  finally
+    DD.Free;
+    E.Free;
+  end;
+end;
+
 function TTestSchemaDiffContracts.AddTable(const aName: String; const aColumns: array of String): Integer;
 var
   I: Integer;
@@ -650,38 +695,6 @@ begin
   AssertTrue('Tables before indexes and foreign keys', LastTable<FirstOther);
   AssertTrue('Index before foreign key',
     (CountKind(D, sdkAddForeignKey)=0) or (D[High(D)].Kind=sdkAddForeignKey));
-end;
-
-procedure TTestSchemaDiffContracts.TestSortDiffsStable;
-var
-  D: TOPSchemaDiffArray;
-
-  procedure Add(aKind: TSchemaDiffKind; const aTable: String);
-  begin
-    SetLength(D, Length(D)+1);
-    D[High(D)]:=Default(TOPSchemaDiffItem);
-    D[High(D)].Kind:=aKind;
-    D[High(D)].TableName:=aTable;
-  end;
-
-begin
-  D:=Nil;
-  Add(sdkDropTable, 'X');
-  Add(sdkAddForeignKey, 'A');
-  Add(sdkAddTable, 'B');
-  Add(sdkAddColumn, 'C');
-  Add(sdkAddTable, 'D');
-  Add(sdkDropForeignKey, 'E');
-  Add(sdkDropColumn, 'F');
-  SortDiffs(D);
-  AssertEquals('B', D[0].TableName);
-  AssertEquals('D', D[1].TableName);
-  // A changed relation keeps its constraint name: the old one goes first
-  AssertEquals('Foreign key dropped before any is added', 'E', D[2].TableName);
-  AssertEquals('C', D[3].TableName);
-  AssertEquals('A', D[4].TableName);
-  AssertEquals('F', D[5].TableName);
-  AssertEquals('X', D[6].TableName);
 end;
 
 procedure TTestSchemaDiffContracts.TestPKIndexByColumnsKept;

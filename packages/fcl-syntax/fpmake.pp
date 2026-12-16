@@ -48,7 +48,11 @@ begin
     T:=P.Targets.AddUnit('syntax.ini.pp');
     T.Dependencies.AddUnit('syntax.highlighter');
     T:=P.Targets.AddUnit('syntax.sql.pp');
-    T.Dependencies.AddUnit('syntax.highlighter');
+    With T.Dependencies do
+      begin
+      AddUnit('syntax.highlighter');
+      AddUnit('syntax.table');
+      end;
     T:=P.Targets.AddUnit('syntax.go.pp');
     T.Dependencies.AddUnit('syntax.highlighter');
     T:=P.Targets.AddUnit('syntax.html.pp');

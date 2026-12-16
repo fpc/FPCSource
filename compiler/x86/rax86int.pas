@@ -470,7 +470,8 @@ Unit Rax86int;
                   begin
                     if (prevasmtoken = AS_LOPER) and (c = '-') then
                      begin
-                       actasmpattern := actasmpattern + c;
+                       { keep the original case for error messages, the pattern is compared case-insensitive }
+                       actasmpattern := actasmpattern_origcase + c;
                        c:=current_scanner.asmgetchar;
                        while c in  ['A'..'Z','a'..'z'] do
                        begin
@@ -492,7 +493,9 @@ Unit Rax86int;
                                         (actasmpattern[2] in ['1'..'7']) then
                                       begin
                                         actasmtoken := AS_VOPMASK;
-                                      end;
+                                      end
+                                     else if is_x86_operand_extension_like(actasmpattern) then
+                                       Message1(asmr_e_invalid_operand_extension,'{'+actasmpattern_origcase+'}');
                          AS_LOPZEROMASK:
                                       if (actasmpattern = 'z') or
                                          (actasmpattern = 'Z') then
@@ -528,7 +531,12 @@ Unit Rax86int;
                                          else if (actasmpattern = 'RN-SAE') then actasmtoken := AS_OPRNSAE
                                          else if (actasmpattern = 'RU-SAE') then actasmtoken := AS_OPRUSAE
                                          else if (actasmpattern = 'RZ-SAE') then actasmtoken := AS_OPRZSAE
-                                         else actasmpattern := actasmpattern_origcase;
+                                         else
+                                           begin
+                                             actasmpattern := actasmpattern_origcase;
+                                             if is_x86_operand_extension_like(actasmpattern) then
+                                               Message1(asmr_e_invalid_operand_extension,'{'+actasmpattern+'}');
+                                           end;
                                       end
 
                                  else ; // is completely comment =>> nothing todo
@@ -819,7 +827,7 @@ Unit Rax86int;
                    actasmpattern:=c;
                    c:=current_scanner.asmgetchar;
                    { Get the possible characters }
-                   while c in ['1','2','3','4','6','8','t','T','o','O'] do
+                   while c in ['0'..'9','t','T','o','O'] do
                     begin
                       actasmpattern:=actasmpattern + c;
                       c:=current_scanner.asmgetchar;
@@ -838,7 +846,12 @@ Unit Rax86int;
                        else if (actasmpattern = '1TO8') then actasmtoken := AS_OPBCST1TO8
                        else if (actasmpattern = '1TO16') then actasmtoken := AS_OPBCST1TO16
                        else if (actasmpattern = '1TO32') then actasmtoken := AS_OPBCST1TO32
-                       else actasmpattern := actasmpattern_origcase;
+                       else
+                         begin
+                           actasmpattern := actasmpattern_origcase;
+                           if is_x86_operand_extension_like(actasmpattern) then
+                             Message1(asmr_e_invalid_operand_extension,'{'+actasmpattern+'}');
+                         end;
                        c:=current_scanner.asmgetchar;
                     end
                     else

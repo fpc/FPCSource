@@ -24,10 +24,12 @@ type
     Procedure TestGenDiffers;
     Procedure TestGenIndependentOfRandSeed;
     Procedure TestGenCallback;
+    Procedure TestGenInsecureSource;
     Procedure TestValidateRFC6238;
     Procedure TestHOTPRFC4226;
     Procedure TestHOTP64BitCounter;
     Procedure TestValidateWindow;
+    Procedure TestValidateStepMinus1;
   end;
 
 implementation
@@ -164,6 +166,30 @@ begin
 end;
 
 
+procedure TTestOnetimePass.TestGenInsecureSource;
+
+var
+  lSaved : TGetRandomBytes;
+  lRaised : Boolean;
+
+begin
+  lSaved:=GetRandomBytes;
+  lRaised:=False;
+  try
+    GetRandomBytes:=@InsecureRandomBytes;
+    try
+      TOTPSharedSecret();
+    except
+      on EOTPError do
+        lRaised:=True;
+    end;
+  finally
+    GetRandomBytes:=lSaved;
+  end;
+  AssertTrue('InsecureRandomBytes as source raises EOTPError', lRaised);
+end;
+
+
 procedure TTestOnetimePass.TestHOTPRFC4226;
 
 const
@@ -219,6 +245,24 @@ begin
   AssertFalse('Negative window',
               TOTPValidate(RFCSecret,HOTPCalculateToken(RFCSecret,lStep),-1,UnixTime,lCounter));
   AssertEquals('Counter for a negative window is the current step',lStep,lCounter);
+end;
+
+
+procedure TTestOnetimePass.TestValidateStepMinus1;
+
+const
+  RFCSecret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  // HOTP token for counter $FFFFFFFFFFFFFFFF, computed with Python hmac/hashlib
+  TokenMinus1 = 94451;
+
+var
+  lCounter: LongInt;
+
+begin
+  AssertTrue('Token of step -1 at Unix time 0 with window 1',TOTPValidate(RFCSecret,TokenMinus1,1,0,lCounter));
+  AssertEquals('Counter is step -1',-1,lCounter);
+  AssertTrue('Token of step 0 at Unix time 0',TOTPValidate(RFCSecret,755224,1,0,lCounter));
+  AssertEquals('Counter is step 0',0,lCounter);
 end;
 
 
