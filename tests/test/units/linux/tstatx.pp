@@ -1,12 +1,15 @@
 { %target=linux }
 { statx of a new file; tstatx and tstatx64 have the layout of struct statx of
   the kernel (Linux 6.16); stx_mnt_id is the mount ID of /proc/self/mountinfo
-  and stx_dio_mem_align/stx_dio_offset_align are powers of two }
+  and stx_dio_mem_align/stx_dio_offset_align are powers of two; fpStat,
+  fpFStat and fpLStat give the same values as statx, so Stat has the layout
+  of the kernel (on mips o32 st_blocks of Stat had 4 instead of 8 bytes and
+  the times had 8 bytes with FPC_TIME_BITS64) }
 
 {$mode objfpc}
 
 uses
-  ctypes,baseunix,linux,sysutils;
+  ctypes,baseunix,unix,linux,sysutils;
 
 
 // Halt with aCode and write aMsg when aOk is false
@@ -89,6 +92,66 @@ begin
     ', mount point of this ID in /proc/self/mountinfo is '''+lPoint+'''');
   if (lStx.stx_attributes_mask and STATX_ATTR_MOUNT_ROOT)<>0 then
     Check(aCode+2,(lStx.stx_attributes and STATX_ATTR_MOUNT_ROOT)<>0,'STATX_ATTR_MOUNT_ROOT not set for '+aPath);
+end;
+
+
+// Compare a Stat with the statx result of the same file
+procedure CompareStat(aCode: Integer; const aName: AnsiString; const aSt: Stat; const aStx: tstatx);
+
+begin
+  Check(aCode,aSt.st_ino=aStx.stx_ino,aName+': st_ino '+IntToStr(aSt.st_ino)+', stx_ino '+IntToStr(aStx.stx_ino));
+  Check(aCode+1,aSt.st_mode=aStx.stx_mode,aName+': st_mode '+IntToStr(aSt.st_mode)+', stx_mode '+IntToStr(aStx.stx_mode));
+  Check(aCode+2,aSt.st_nlink=aStx.stx_nlink,aName+': st_nlink '+IntToStr(aSt.st_nlink)+', stx_nlink '+IntToStr(aStx.stx_nlink));
+  Check(aCode+3,(aSt.st_uid=aStx.stx_uid) and (aSt.st_gid=aStx.stx_gid),aName+': st_uid/st_gid');
+  Check(aCode+4,aSt.st_size=aStx.stx_size,aName+': st_size '+IntToStr(aSt.st_size)+', stx_size '+IntToStr(aStx.stx_size));
+  Check(aCode+5,aSt.st_blksize=aStx.stx_blksize,aName+': st_blksize '+IntToStr(aSt.st_blksize)+', stx_blksize '+IntToStr(aStx.stx_blksize));
+  Check(aCode+6,aSt.st_blocks=aStx.stx_blocks,aName+': st_blocks '+IntToStr(aSt.st_blocks)+', stx_blocks '+IntToStr(aStx.stx_blocks));
+  Check(aCode+7,(aSt.st_mtime=aStx.stx_mtime.tv_sec) and (aSt.st_mtime_nsec=aStx.stx_mtime.tv_nsec),
+    aName+': st_mtime '+IntToStr(aSt.st_mtime)+'.'+IntToStr(aSt.st_mtime_nsec)+
+    ', stx_mtime '+IntToStr(aStx.stx_mtime.tv_sec)+'.'+IntToStr(aStx.stx_mtime.tv_nsec));
+  Check(aCode+8,(aSt.st_ctime=aStx.stx_ctime.tv_sec) and (aSt.st_ctime_nsec=aStx.stx_ctime.tv_nsec),
+    aName+': st_ctime '+IntToStr(aSt.st_ctime)+', stx_ctime '+IntToStr(aStx.stx_ctime.tv_sec));
+end;
+
+
+// fpStat, fpFStat and fpLStat of a new file with some blocks against statx
+procedure CheckStat;
+
+const
+  cFileName = 'tstatx.tmp';
+
+var
+  lFd: cint;
+  lData: array[0..9999] of Byte;
+  lSt: Stat;
+  lStx: tstatx;
+
+begin
+  FillChar(lData,SizeOf(lData),1);
+  lFd:=fpOpen(PAnsiChar(cFileName),O_RDWR or O_CREAT or O_TRUNC,&600);
+  Check(70,lFd>=0,'open '+cFileName+', errno '+IntToStr(fpgeterrno));
+  Check(71,fpWrite(lFd,lData,SizeOf(lData))=SizeOf(lData),'write, errno '+IntToStr(fpgeterrno));
+  { so st_blocks is not 0 }
+  fpFSync(lFd);
+
+  FillChar(lStx,SizeOf(lStx),0);
+  Check(72,statx(AT_FDCWD,PAnsiChar(cFileName),0,STATX_BASIC_STATS,lStx)=0,'statx '+cFileName+', errno '+IntToStr(fpgeterrno));
+
+  FillChar(lSt,SizeOf(lSt),$ff);
+  Check(73,fpStat(PAnsiChar(cFileName),lSt)=0,'fpStat failed, errno '+IntToStr(fpgeterrno));
+  CompareStat(80,'fpStat',lSt,lStx);
+
+  FillChar(lSt,SizeOf(lSt),$ff);
+  Check(74,fpFStat(lFd,lSt)=0,'fpFStat failed, errno '+IntToStr(fpgeterrno));
+  CompareStat(90,'fpFStat',lSt,lStx);
+
+  FillChar(lSt,SizeOf(lSt),$ff);
+  Check(75,fpLStat(PAnsiChar(cFileName),@lSt)=0,'fpLStat failed, errno '+IntToStr(fpgeterrno));
+  CompareStat(100,'fpLStat',lSt,lStx);
+
+  fpClose(lFd);
+  fpUnlink(PAnsiChar(cFileName));
+  writeln('fpStat, fpFStat, fpLStat: st_blocks ',lSt.st_blocks,', st_size ',lSt.st_size);
 end;
 
 
@@ -201,5 +264,7 @@ begin
         'stx_dio_mem_align '+IntToStr(mystatx.stx_dio_mem_align)+', stx_dio_offset_align '+IntToStr(mystatx.stx_dio_offset_align));
     writeln('stx_dio_mem_align ',mystatx.stx_dio_mem_align,', stx_dio_offset_align ',mystatx.stx_dio_offset_align);
     end;
+
+  CheckStat;
   writeln('ok');
 end.

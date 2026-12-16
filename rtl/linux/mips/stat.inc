@@ -13,6 +13,9 @@
 
  **********************************************************************}
 
+  { struct stat64 of the kernel (o32), used by the stat64, fstat64 and lstat64
+    system calls; the times are a long like in the kernel, also with
+    FPC_TIME_BITS64 }
   Stat = Record
     st_dev     : culong;
     st_pad0    : array[0..2] of culong;
@@ -24,26 +27,14 @@
     st_rdev    : culong;
     st_pad1    : array[0..2] of culong;
     st_size    : clonglong;
-{$ifdef __USE_MISC}
-    st_atim: timespec;
-    st_mtim: timespec;
-    st_ctim: timespec;
-{$else not __USE_MISC}
-    st_atime: time_t;
-    st_atime_nsec: cint;
-
-    st_mtime: time_t;
-    st_mtime_nsec: cint;
-
-    st_ctime: time_t;
-    st_ctime_nsec: cint;
-{$endif not __USE_MISC}
-    st_blksize : blksize_t;
-    __pad4     : cuint;
-{$ifndef __USE_FILE_OFFSET64}
-    st_blocks  : blkcnt_t;
-{$else __USE_FILE_OFFSET64}
-    st_blocks  : blkcnt64_t;
-{$endif __USE_FILE_OFFSET64}
-    st_pad5: array[0..13] of cint;
+    st_atime   : clong;
+    st_atime_nsec : culong;
+    st_mtime   : clong;
+    st_mtime_nsec : culong;
+    st_ctime   : clong;
+    st_ctime_nsec : culong;
+    st_blksize : culong;
+    __pad4     : culong;
+    st_blocks  : clonglong;
+    st_pad5    : array[0..13] of cint;
   end;

@@ -3,7 +3,10 @@
 { fpStatFS64 uses statfs64 with the layout of struct statfs64 of the kernel;
   DiskFree and DiskSize use it. With a path of a file system with 2^32 or
   more blocks as parameter (e.g. XFS with 1 KiB blocks on a 5 TiB file),
-  fpStatFS must fail with EOVERFLOW and the 64 bit functions must not }
+  fpStatFS must fail with EOVERFLOW and the 64 bit functions must not;
+  without parameter TStatfs of fpStatFS has the same values as TStatfs64 and
+  the block and file counts in the right order (on mips TStatfs had the field
+  order of the other targets) }
 program tstatfs1;
 
 {$mode objfpc}{$h+}
@@ -85,6 +88,9 @@ begin
     Check(33,(lFs.fstype=lFs64.fstype) and (lFs.bsize=lFs64.bsize) and (lFs.blocks=lFs64.blocks) and
       (lFs.fsid[0]=lFs64.fsid[0]) and (lFs.fsid[1]=lFs64.fsid[1]) and (lFs.namelen=lFs64.namelen) and
       (lFs.frsize=lFs64.frsize),'fpStatFS and fpStatFS64 differ');
+    Check(34,(lFs.bfree<=lFs.blocks) and (lFs.bavail<=lFs.bfree) and (lFs.ffree<=lFs.files),
+      'fpStatFS: blocks '+IntToStr(lFs.blocks)+', bfree '+IntToStr(lFs.bfree)+', bavail '+IntToStr(lFs.bavail)+
+      ', files '+IntToStr(lFs.files)+', ffree '+IntToStr(lFs.ffree));
     end;
 
   { DiskSize and DiskFree of SysUtils }

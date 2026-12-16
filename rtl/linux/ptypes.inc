@@ -199,7 +199,7 @@ Type
   ptimespec   = ^timespec;
   TTimeSpec   = timespec;
 
-  {$ifdef cpu64}
+  {$if defined(cpu64)}
   TStatfs = record
     fstype,            { File system type }
     bsize   : clong;    { Optimal block transfer size }
@@ -213,6 +213,22 @@ Type
     frsize  : clong;
     flags   : clong;
     spare   : array [0..3] of clong; { For later use }
+  end;
+  {$elseif defined(cpumips) or defined(cpumipsel)}
+  { struct statfs of the kernel (o32): frsize after bsize, bavail after ffree }
+  TStatfs = record
+    fstype,            { File system type }
+    bsize,             { Optimal block transfer size }
+    frsize  : clong;   { Fragment size }
+    blocks,            { Data blocks in system }
+    bfree,             { free blocks in system }
+    files,             { File nodes in system }
+    ffree,             { Free file nodes in system }
+    bavail  : culong;  { Available free blocks to non-root users }
+    fsid    : array[0..1] of cint;          { File system ID }
+    namelen : clong;   { Maximum name length in system }
+    flags   : clong;
+    spare   : array [0..4] of clong; { For later use }
   end;
   {$else}
   TStatfs = record
@@ -234,7 +250,9 @@ Type
     flags   : cint;
     spare   : array [0..3] of cint; { For later use }
   end;
+  {$endif}
 
+{$ifndef cpu64}
   { struct statfs64 of the kernel and of the C library: the 64 bit counters are
     needed for file systems with 2^32 or more blocks or files, the statfs
     system call returns EOVERFLOW for them; used by fpStatFS64 and fpfStatFS64 }
@@ -276,7 +294,7 @@ Type
   {$packrecords c}
 {$endif}
   PStatFS64 = ^TStatFS64;
-  {$endif}
+{$endif not cpu64}
   PStatFS=^TStatFS;
 
   mbstate_value_t = record
