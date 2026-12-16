@@ -51,11 +51,16 @@ FPC_LIB_START:
 	.type FPC_SHARED_LIB_START,@function
 FPC_SHARED_LIB_START:
 	# jmp	_startlib@PLT
+        /* the stack pointer is aligned for the call and put back for ret */
+        pushq   %rbp
+        movq    %rsp,%rbp
         movb    $1,operatingsystem_islibrary(%rip)
         #movq    operatingsystem_islibrary@GOTPCREL(%rip),%rax
         #movb    $1,(%rax)
         andq     $0xfffffffffffffff0,%rsp
 	call	PASCALMAIN@PLT
+        movq    %rbp,%rsp
+        popq    %rbp
 	ret
 	.p2align 2,,3
         .globl  _haltproc
