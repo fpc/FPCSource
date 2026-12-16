@@ -137,7 +137,17 @@ type
     stx_rdev_minor : cuint32;
     stx_dev_major : cuint32;
     stx_dev_minor : cuint32;
-    __spare2 : array[0..13] of cuint64;
+    stx_mnt_id : cuint64;                     { Linux 5.8, STATX_MNT_ID }
+    stx_dio_mem_align : cuint32;              { Linux 6.1, STATX_DIOALIGN }
+    stx_dio_offset_align : cuint32;
+    stx_subvol : cuint64;                     { Linux 6.10, STATX_SUBVOL }
+    stx_atomic_write_unit_min : cuint32;      { Linux 6.11, STATX_WRITE_ATOMIC }
+    stx_atomic_write_unit_max : cuint32;
+    stx_atomic_write_segments_max : cuint32;
+    stx_dio_read_offset_align : cuint32;      { Linux 6.14, STATX_DIO_READ_ALIGN }
+    stx_atomic_write_unit_max_opt : cuint32;  { Linux 6.16, STATX_WRITE_ATOMIC }
+    __spare2 : array[0..0] of cuint32;
+    __spare3 : array[0..7] of cuint64;
   end;
   pstatx64 = ^tstatx64;
 
