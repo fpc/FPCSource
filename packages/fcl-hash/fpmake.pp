@@ -49,6 +49,8 @@ begin
     T.Dependencies.AddInclude('src/sha256x86.inc', [i386,x86_64], AllOSes);
     T:=P.Targets.AddUnit('src/fpsha512.pp');
     T.Dependencies.AddUnit('fphashutils');
+    T:=P.Targets.AddUnit('src/fpsha3.pp');
+    T.ResourceStrings:=true;
     T:=P.Targets.AddUnit('src/fpasn.pp');
     T.ResourceStrings:=true;
     T.Dependencies.AddUnit('fphashutils');
