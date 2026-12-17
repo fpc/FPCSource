@@ -1,4 +1,4 @@
-{ %opt=-gw -godwarfproperty }
+{ %opt=-gw2 -godwarfproperty }
 { %target=linux,win32,win64 }
 
 program tdwarf2typealias1;
