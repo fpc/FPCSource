@@ -108,8 +108,9 @@ X25519; the connection stays secure as long as either of the two is unbroken.
 
 ## Security notes
 
-- **Constant time.** AES (bitsliced S-box), GHASH, X25519 (Montgomery ladder) and ML-KEM are written without
-  branches or table indexes that depend on secret data. ML-KEM compresses with multiplications instead of
+- **Constant time.** AES (bitsliced S-box), GHASH, X25519 (Montgomery ladder), SHA-3/SHAKE and ML-KEM are
+  written without branches or table indexes that depend on secret data; SHA-3 and SHAKE branch only on
+  lengths and block positions. ML-KEM compresses with multiplications instead of
   divisions (the KyberSlash timing issue) and compares and selects the implicit-rejection secret in constant
   time. On 32-bit CPUs, compression uses 32-bit multiplications only. Nothing stops the compiler from
   changing this; the `-O2` object code of `fpmlkem` for x86_64, i386, arm, mips and sparc64 contains no
