@@ -125,7 +125,7 @@ the certificate, `--proxy http://[user:pass@]host:port` tunnels through an HTTP 
 The client completes verified handshakes with Google, Cloudflare, GitHub, GitLab, Wikipedia,
 Microsoft, Amazon, AWS, Apple, Bing, YouTube, Reddit, Mozilla, Python, Debian, Akamai, Fastly, BBC,
 SourceForge, DigiCert, Let's Encrypt, freepascal.org and lazarus-ide.org, with every cipher suite and
-group, and with HelloRetryRequest when a server prefers another group than the key share.
+classic group, and with HelloRetryRequest when a server prefers another group than the key share.
 
 ## QUIC mode
 
@@ -138,6 +138,48 @@ read or write traffic secret. The `quic_transport_parameters` extension sends th
 session ID, no change_cipher_spec, no alert record (a failure sets `State` and `AlertSent`) and no
 KeyUpdate, which is refused with `unexpected_message`. ALPN is required when the configuration lists
 protocols. `FpQuic.Native` in `fcl-quic` is a QUIC TLS backend built on this mode.
+
+## Post-quantum key exchange
+
+The group X25519MLKEM768 (code point `0x11EC`, draft-ietf-tls-ecdhe-mlkem) combines X25519 with ML-KEM-768
+(FIPS 203, `fpmlkem` in `fcl-hash`). The handshake secret is derived from both shared secrets, so it stays
+secret as long as either X25519 or ML-KEM is unbroken. This protects recorded traffic against decryption by
+a future quantum computer. It does not change authentication: certificates and CertificateVerify signatures
+remain ECDSA or RSA.
+
+X25519MLKEM768 is the default on both sides, also through `FpTls.Sockets` (fphttpserver, fphttpclient):
+
+| Setting | Default |
+|---|---|
+| `TTLSClientConfig.Groups` | X25519MLKEM768, x25519, secp256r1, secp384r1 |
+| `TTLSClientConfig.KeyShareGroups` | X25519MLKEM768, x25519 |
+| `TTLSServerConfig.Groups` | X25519MLKEM768, x25519, secp256r1, secp384r1 |
+
+The server takes the first group of its list for which the client sent a key share; it sends a
+HelloRetryRequest only when none of the client's key shares is usable. A client that lists X25519MLKEM768
+but sends only an x25519 key share therefore gets x25519. Clients that do not know the group are not
+affected: they never offer it.
+
+```pascal
+  // Client: post-quantum only; a server without X25519MLKEM768 fails the handshake.
+  Config.Groups:=[tgX25519MLKEM768];
+  Config.KeyShareGroups:=[tgX25519MLKEM768];
+  // Client: classic key exchange only, as before.
+  Config.Groups:=[tgX25519,tgSecp256r1,tgSecp384r1];
+  Config.KeyShareGroups:=[tgX25519];
+  // Server: require X25519MLKEM768 (clients without it get handshake_failure).
+  ServerConfig.Groups:=[tgX25519MLKEM768];
+```
+
+The key shares are larger: the client sends 1216 bytes for X25519MLKEM768 next to 32 for x25519, the server
+answers with 1120 bytes. The ClientHello grows to about 1.5 KB; in QUIC it no longer fits one datagram and is
+sent in two Initial packets. On x86_64, ML-KEM key generation, encapsulation and decapsulation together take
+about 0.3 ms.
+A malformed share (wrong length, an encapsulation key with a coefficient of 3329 or more, an all-zero x25519
+part) ends the handshake with `illegal_parameter`. The ML-KEM private key and seeds are wiped after use.
+
+Google, Cloudflare and OpenSSL 3.5 servers negotiate X25519MLKEM768 with this client, OpenSSL 3.5 clients
+with this server.
 
 ## What is supported
 
@@ -195,7 +237,7 @@ bytes to send with `ReadOutput`, so they can be used on any transport.
 ## Tests
 
 The unit tests are in `tests/testtls.pp`: the RFC 8448 handshake traces, record layer, server and
-client handshakes, QUIC mode, signatures, certificate path validation, credentials, socket handler and a short fuzz run of
+client handshakes, key exchange (X25519MLKEM768), QUIC mode, signatures, certificate path validation, credentials, socket handler and a short fuzz run of
 both sides. The client scenarios mutate the ServerHello, the HelloRetryRequest, the messages of the encrypted
 server flight (decrypted and sealed again), the raw server flight and protected records after the handshake.
 `tests/tlsfuzz.pp [scenario|all] [iterations] [seed]` runs the fuzz loop for longer.
