@@ -49,10 +49,37 @@ begin
     writeln('no converter to code page ',cp,' here');
 end;
 
+{ a long text converted to ISO-2022-JP: the result must convert back to the
+  text, start with ESC $ B and end with ESC ( B, the initial state. How often
+  the escape sequences repeat in between is the converter's choice: glibc
+  writes one pair, musl one pair for each character, so that the room made for
+  the result is enlarged on the way }
+procedure CheckLong(const u: unicodestring; cp: TSystemCodePage; const Name: ansistring);
+var
+  s: RawByteString;
+  back: unicodestring;
+  slen, backlen: shortstring;
+  n: longint;
+begin
+  widestringmanager.Unicode2AnsiMoveProc(PUnicodeChar(u),s,cp,length(u));
+  widestringmanager.Ansi2UnicodeMoveProc(PAnsiChar(s),cp,back,length(s));
+  { byte by byte: s has code page cp, so comparing it with a string would
+    convert it first }
+  n:=length(s);
+  if (back<>u) or (n<6) or
+     (s[1]<>#$1B) or (s[2]<>'$') or (s[3]<>'B') or
+     (s[n-2]<>#$1B) or (s[n-1]<>'(') or (s[n]<>'B') then
+    begin
+      str(length(s),slen);
+      str(length(back),backlen);
+      inc(Failed);
+      Messages[Failed]:=Name+': '+slen+' bytes, '+backlen+' characters back';
+    end;
+end;
+
 var
   OldCP: TSystemCodePage;
   LongText: unicodestring;
-  LongHex: ansistring;
   i: longint;
 begin
   OldCP:=DefaultSystemCodePage;
@@ -63,13 +90,9 @@ begin
       Check(Kanji+'A',50220,'1B2442467C1B284241','kanji and letter');
       Check('AB',50220,'4142','letters');
       LongText:='';
-      LongHex:='';
       for i:=1 to 300 do
-        begin
-          LongText:=LongText+Kanji;
-          LongHex:=LongHex+'467C';
-        end;
-      Check(LongText,50220,'1B2442'+LongHex+'1B2842','300 kanji');
+        LongText:=LongText+Kanji;
+      CheckLong(LongText,50220,'300 kanji');
 {$ifndef darwin}
       { half of a surrogate pair becomes a question mark, also when the room
         made for the result is used up (9 bytes for the last string); macOS'

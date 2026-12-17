@@ -276,17 +276,20 @@ var
   iconvindex: longint;
 {$endif}
   iconvname, toencoding: shortstring;
+  named: boolean;
 begin
   current_DefaultSystemCodePage:=DefaultSystemCodePage;
 {$if declared(iconvindex)}
   iconvindex:=GetCodepageData(DefaultSystemCodePage);
-  if iconvindex<>-1 then
+  named:=iconvindex<>-1;
+  if named then
     iconvname:=UnixCpMap[iconvindex].name
   else
     { default to UTF-8 on Unix platforms }
     iconvname:=UTF8Name;
 {$else}
   { Unix locale settings are ignored on iPhoneOS/iPhoneSimulator }
+  named:=false;
   iconvname:='UTF-8';
 {$endif}
   toencoding:=iconvname;
@@ -296,6 +299,14 @@ begin
     toencoding:=toencoding+#0;
   iconvname:=iconvname+#0;
   iconv_wide2ansi:=iconv_open(PAnsiChar(@toencoding[1]),unicode_encoding2);
+  { an iconv that refuses the //TRANSLIT suffix (musl's) refuses every name with it, so the plain
+    name is opened instead; not for UTF-8, which Wide2AnsiMove encodes itself when there is no
+    converter, nor for a code page this unit has no name for }
+  if (iconv_wide2ansi=iconv_t(-1)) and
+     not assigned(iconvctl) and
+     named and
+     (DefaultSystemCodePage<>CP_UTF8) then
+    iconv_wide2ansi:=iconv_open(PAnsiChar(@iconvname[1]),unicode_encoding2);
   iconv_ansi2wide:=iconv_open(unicode_encoding2,PAnsiChar(@iconvname[1]));
   if assigned(iconvctl) and
      (iconv_wide2ansi<>iconv_t(-1)) then
@@ -337,7 +348,7 @@ end;
 
 function open_iconv_for_cps(cp: TSystemCodePage; const otherencoding: PAnsiChar; cp_is_from: boolean): iconv_t;
   var
-    iconvindex: longint;
+    iconvindex, firstindex: longint;
     toencoding: rawbytestring;
     transliterate: cint;
   begin
@@ -351,6 +362,7 @@ function open_iconv_for_cps(cp: TSystemCodePage; const otherencoding: PAnsiChar;
     iconvindex:=GetCodepageData(cp);
     if iconvindex=-1 then
       exit;
+    firstindex:=iconvindex;
     repeat
       if cp_is_from then
         open_iconv_for_cps:=iconv_open(otherencoding,PAnsiChar(UnixCpMap[iconvindex].name))
@@ -365,6 +377,20 @@ function open_iconv_for_cps(cp: TSystemCodePage; const otherencoding: PAnsiChar;
     until (open_iconv_for_cps<>iconv_t(-1)) or
           (iconvindex>high(UnixCpMap)) or
           (UnixCpMap[iconvindex].cp<>cp);
+    { as in InitThread, the plain names, after every name with the suffix }
+    if (open_iconv_for_cps=iconv_t(-1)) and
+       not cp_is_from and
+       not assigned(iconvctl) and
+       (cp<>CP_UTF8) then
+    begin
+      iconvindex:=firstindex;
+      repeat
+        open_iconv_for_cps:=iconv_open(PAnsiChar(UnixCpMap[iconvindex].name),otherencoding);
+        inc(iconvindex);
+      until (open_iconv_for_cps<>iconv_t(-1)) or
+            (iconvindex>high(UnixCpMap)) or
+            (UnixCpMap[iconvindex].cp<>cp);
+    end;
     if not cp_is_from and
       (open_iconv_for_cps<>iconv_t(-1)) and
       assigned(iconvctl) then
