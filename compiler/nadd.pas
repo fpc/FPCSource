@@ -2625,7 +2625,15 @@ const
              end
            else
             begin
-              resultrealdef:=getbestreal(left.resultdef,right.resultdef);
+              { a currency that is an integer type has no float type of its own:
+                use at least the default real type, a smaller real operand such
+                as a single constant must not determine the type }
+              if is_currency(left.resultdef) then
+                resultrealdef:=getbestreal(resultrealdef,right.resultdef)
+              else if is_currency(right.resultdef) then
+                resultrealdef:=getbestreal(left.resultdef,resultrealdef)
+              else
+                resultrealdef:=getbestreal(left.resultdef,right.resultdef);
               inserttypeconv(right,resultrealdef);
               inserttypeconv(left,resultrealdef);
             end;
