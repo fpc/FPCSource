@@ -376,6 +376,7 @@ var
   FLASHCTRL: TFLASHCTRL_Registers absolute LPC_FLASHCTRL_BASE;
   IOCON    : TIOCON_Registers     absolute LPC_IOCON_BASE;
   SYSCON   : TSysCon_Registers    absolute LPC_SYSCON_BASE;
+  LPC_SYSCON: TSysCon_Registers    absolute LPC_SYSCON_BASE;
   I2C      : TI2C_Registers       absolute LPC_I2C_BASE;
   SPI0     : TSPI_Registers       absolute LPC_SPI0_BASE;
   SPI1     : TSPI_Registers       absolute LPC_SPI1_BASE;
