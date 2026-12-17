@@ -482,7 +482,7 @@ unit cgx86;
             hreg:=GetAddressRegister(list);
             if (cs_large in current_settings.globalswitches) and assigned(ref.symbol) then
               begin
-                list.concat(taicpu.op_sym_ofs_reg(A_MOVABS,S_Q,ref.symbol,ref.offset+10,hreg));
+                list.concat(taicpu.op_sym_ofs_reg(A_MOVABS,S_Q,ref.symbol,ref.offset,hreg));
                 ref.symbol:=nil;
               end
             else
@@ -1229,7 +1229,13 @@ unit cgx86;
                       begin
                         tmpref:=dirref;
                         tmpref.refaddr:=ADDR_FULL;
-                        list.concat(Taicpu.op_ref_reg(A_MOV,tcgsize2opsize[OS_ADDR],tmpref,r));
+{$ifdef x86_64}
+                        if (cs_large in current_settings.globalswitches) or
+                           (tmpref.offset<low(longint)) or (tmpref.offset>high(longint)) then
+                          list.concat(Taicpu.op_ref_reg(A_MOVABS,S_Q,tmpref,r))
+                        else
+{$endif x86_64}
+                          list.concat(Taicpu.op_ref_reg(A_MOV,tcgsize2opsize[OS_ADDR],tmpref,r));
                       end
                   end
                 else

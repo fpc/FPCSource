@@ -22,7 +22,10 @@ program tb0528;
 
 type huge_array=array[0..$ffffffff] of word;
 
-var a,b,c:huge_array;
+var
+  a,b,c:huge_array;
+  magic:dword=$12345678;
+  i:qword;
 
 begin
   a[$ffffffff]:=1;
@@ -33,4 +36,20 @@ begin
   writeln(a[$ffffffff]);
   writeln(b[$ffffffff]);
   writeln(c[$ffffffff]);
+
+  if magic<>$12345678 then
+    halt(2);
+  a[$80000001]:=1;
+  b[$80000001]:=2;
+  if (a[$80000001]+b[$80000001])<>3 then
+    halt(3);
+  if (PtrUInt(@a[$80000001])-PtrUInt(@a[0]))<>($80000001*sizeof(word)) then
+    halt(4);
+  if (PtrUInt(@b[$80000001])-PtrUInt(@b[0]))<>($80000001*sizeof(word)) then
+    halt(5);
+  i:=$80000001;
+  if (a[i]<>1) or (b[i]<>2) then
+    halt(6);
+  writeln(a[$80000001]);
+  writeln(b[$80000001]);
 end.
