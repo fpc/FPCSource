@@ -1834,8 +1834,8 @@ function get_next_varsym(def: tabstractrecorddef; const SymList:TFPHashObjectLis
                 { read the data }
                 ftcb.next_field:=tfieldvarsym(srsym);
                 if not(is_packed) or
-                   { only orddefs and enumdefs are bitpacked, as in gcc/gpc }
-                   not(tfieldvarsym(srsym).vardef.typ in [orddef,enumdef]) then
+                   { only ordinals are bitpacked, as in gcc/gpc }
+                   not(is_ordinal(tfieldvarsym(srsym).vardef)) then
                   begin
                     if is_packed then
                       begin
@@ -2225,8 +2225,8 @@ function get_next_varsym(def: tabstractrecorddef; const SymList:TFPHashObjectLis
 
                 { read the data }
                 if is_packed and
-                   { only orddefs and enumdefs are bitpacked, as in gcc/gpc }
-                   not(tfieldvarsym(srsym).vardef.typ in [orddef,enumdef]) then
+                   { only ordinals are bitpacked, as in gcc/gpc }
+                   not(is_ordinal(tfieldvarsym(srsym).vardef)) then
                   recoffset:=align(recoffset,8);
                 basenode:=csubscriptnode.create(srsym,orgbasenode.getcopy);
                 read_typed_const_data(tfieldvarsym(srsym).vardef);

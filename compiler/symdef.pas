@@ -3854,11 +3854,11 @@ implementation
           exit;
 
 {$ifndef cpu64bitalu}
-        if (ordtype in [s64bit,u64bit]) then
+        if (ordtype in [s64bit,u64bit,scurrency]) then
 {$else not cpu64bitalu}
         if ((ordtype = u64bit) and
             (high > system.high(int64))) or
-           ((ordtype = s64bit) and
+           ((ordtype in [s64bit,scurrency]) and
             ((low <= (system.low(int64) div 2)) or
              ((low < 0) and
               (high > (system.high(int64) div 2))))) then
