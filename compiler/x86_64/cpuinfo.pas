@@ -182,7 +182,7 @@ const
    fputypestrllvm : array[tfputype] of string[9] = ('',
 //     'SOFT',
      '',
-     'x86-64-v1',
+     'x86-64',
      'sse3',
      'ssse3',
      'sse4.1',

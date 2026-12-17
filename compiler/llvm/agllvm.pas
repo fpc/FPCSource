@@ -1746,7 +1746,14 @@ implementation
           optstr:=optstr+' -mdynamic-no-pic';
 
         if fputypestrllvm[current_settings.fputype]<>'' then
-          optstr:=optstr+' -m'+fputypestrllvm[current_settings.fputype];
+          begin
+            { the x86-64 microarchitecture levels are selected with -march,
+              all other entries are individual instruction set features }
+            if copy(fputypestrllvm[current_settings.fputype],1,6)='x86-64' then
+              optstr:=optstr+' -march='+fputypestrllvm[current_settings.fputype]
+            else
+              optstr:=optstr+' -m'+fputypestrllvm[current_settings.fputype];
+          end;
 
         { restrict march to aarch64 for now to fix x86_64 compilation failure }
         if (cputypestr[current_settings.cputype]<>'')
