@@ -422,6 +422,7 @@ procedure tx64tryexceptnode.pass_generate_code;
     hlist : tasmlist;
     onnodecount : tai_const;
     sym : tasmsymbol;
+    oldpos: tfileposinfo;
   label
     errorexit;
   begin
@@ -472,7 +473,10 @@ procedure tx64tryexceptnode.pass_generate_code;
       goto errorexit;
 
     { jump over except handlers }
+    oldpos:=current_filepos;
+    current_filepos:=fileinfo_end;
     cg.a_jmp_always(current_asmdata.CurrAsmList,endexceptlabel);
+    current_filepos:=oldpos;
 
     { end of scope }
     cg.a_label(current_asmdata.CurrAsmList,exceptlabel);
@@ -531,6 +535,8 @@ procedure tx64tryexceptnode.pass_generate_code;
         hlist.free;
       end;
 
+    oldpos:=current_filepos;
+    current_filepos:=fileinfo_end;
     cg.a_label(current_asmdata.CurrAsmList,lastonlabel);
     if assigned(t1) then
       begin
@@ -577,6 +583,7 @@ procedure tx64tryexceptnode.pass_generate_code;
     emit_nop;
     cg.a_label(current_asmdata.CurrAsmList,endexceptlabel);
     tcpuprocinfo(current_procinfo).add_except_scope(trylabel,exceptlabel,endexceptlabel,filterlabel);
+    current_filepos:=oldpos;
 
 errorexit:
     { restore all saved labels }
