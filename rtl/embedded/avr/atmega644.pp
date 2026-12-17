@@ -319,7 +319,8 @@ const
   MSTR = 4; // Master/Slave Select
   CPOL = 3; // Clock polarity
   CPHA = 2; // Clock Phase
-  SPR = 0; // SPI Clock Rate Selects
+  SPR1 = 1; // SPI Clock Rate Selects
+  SPR0 = 0; // SPI Clock Rate Selects
   // SREG
   I = 7; // Global Interrupt Enable
   T = 6; // Bit Copy Storage

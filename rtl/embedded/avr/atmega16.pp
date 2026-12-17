@@ -199,7 +199,8 @@ const
   MSTR = 4; // Master/Slave Select
   CPOL = 3; // Clock polarity
   CPHA = 2; // Clock Phase
-  SPR = 0; // SPI Clock Rate Selects
+  SPR1 = 1; // SPI Clock Rate Selects
+  SPR0 = 0; // SPI Clock Rate Selects
   // UCSRA
   RXC = 7; // USART Receive Complete
   TXC = 6; // USART Transmit Complete
