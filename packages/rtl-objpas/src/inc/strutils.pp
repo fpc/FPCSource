@@ -1340,6 +1340,13 @@ var i,j,k : SizeUInt;
 begin
   j:=length(ASubText);
   i:=length(AText);
+  if AStart=0 then
+    begin
+    // As Delphi: position 0 holds no character, but counts for ALength
+    AStart:=1;
+    if ALength>0 then
+      Dec(ALength);
+    end;
   if AStart>i then
     aStart:=i+1;
   k:=i+1-AStart;
