@@ -4999,6 +4999,9 @@ begin
   def_system_macro('VER'+version_nr+'_'+release_nr);
   def_system_macro('VER'+version_nr+'_'+release_nr+'_'+patch_nr);
 
+{ A default define for later Delphis that allows to distinguish between compilers that support $IF or not }
+  def_system_macro('CONDITIONALEXPRESSIONS');
+
 { Temporary defines, until things settle down }
   def_system_macro('FPC_HAS_OPERATOR_ENUMERATOR');
   def_system_macro('FPC_HAS_CONSTREF');
