@@ -1114,6 +1114,23 @@ implementation
              (taicpu(hp).opcode=A_TBB);
         end;
 
+      { a load right before an add-based case dispatch (pic), where a label
+        separates them: taken for its table load, as the insertion below takes
+        the instruction before such an add }
+      function is_case_dispatch_load(hp: taicpu): boolean;
+        var
+          next: tai;
+        begin
+          result:=false;
+          if (hp.opcode<>A_LDR) or GenerateThumbCode or GenerateThumb2Code then
+            exit;
+          next:=tai(hp.next);
+          while assigned(next) and (next.typ in SkipInstr+[ait_label]) do
+            next:=tai(next.next);
+          result:=assigned(next) and (next.typ=ait_instruction) and
+            (taicpu(next).opcode=A_ADD) and is_case_dispatch(taicpu(next));
+        end;
+
       var
         curinspos,
         penalty,
@@ -1396,6 +1413,12 @@ implementation
                         inserttai:=tai(inserttai.previous);
                       until inserttai.typ=ait_instruction;
                   end
+                { the same if this is the pc-relative load of an add-based
+                  jump table }
+                else if is_case_dispatch_load(taicpu(inserttai)) then
+                  repeat
+                    inserttai:=tai(inserttai.previous);
+                  until inserttai.typ=ait_instruction
                 else
 
                 { on arm thumb, insert the data always after all labels etc. following an instruction so it
