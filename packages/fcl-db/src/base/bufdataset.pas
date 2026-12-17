@@ -3753,24 +3753,40 @@ end;
 function TCustomBufDataset.GetRecNo: Longint;
 
 var
-  lBookmark : TBufBookmark;
+  lBookmark, lSavedPos : TBufBookmark;
+  lInCalc : Boolean;
 
 begin
+  lInCalc := State in [dsCalcFields, dsInternalCalc];
   if IsUniDirectional then
     Result := -1
   else if (FBRecordCount = 0) or (State = dsInsert) then
     Result := 0
+  else if lInCalc and (GetBookmarkFlag(CalcBuffer) <> bfCurrent) then
+    Result := 0
   else
     begin
-    UpdateCursorPos;
-    if FilterRestricts then
+    // Calc state: number of the record in CalcBuffer; calc and filter state leave the cursor where the fetch put it.
+    if lInCalc then
       begin
-      UpdateFilteredRecs;
-      CurrentIndexBuf.StoreCurrentRecIntoBookmark(@lBookmark);
-      Result := FilteredRecNo(lBookmark.BookmarkData);
+      CurrentIndexBuf.StoreCurrentRecIntoBookmark(@lSavedPos);
+      CurrentIndexBuf.GotoBookmark(PBufBookmark(CalcBuffer + FRecordSize));
       end
-    else
-      Result := CurrentIndexBuf.RecNo;
+    else if State <> dsFilter then
+      UpdateCursorPos;
+    try
+      if FilterRestricts then
+        begin
+        UpdateFilteredRecs;
+        CurrentIndexBuf.StoreCurrentRecIntoBookmark(@lBookmark);
+        Result := FilteredRecNo(lBookmark.BookmarkData);
+        end
+      else
+        Result := CurrentIndexBuf.RecNo;
+    finally
+      if lInCalc then
+        CurrentIndexBuf.GotoBookmark(@lSavedPos);
+    end;
     end;
 end;
 

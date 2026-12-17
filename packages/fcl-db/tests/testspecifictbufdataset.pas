@@ -51,6 +51,7 @@ type
     FWriteInternalCalcInCalc : Boolean;
     FInternalCalcWriteRaised : Boolean;
     procedure DoInternalCalcFields(DataSet: TDataSet);
+    procedure DoRecNoCalcFields(DataSet: TDataSet);
     // Fills an in-memory dataset with fields ID, NAME, internal calc DOUBLEID and calculated CALCFLD, and checks the values.
     procedure IntTestInternalCalcField(aWithFieldDefs: Boolean);
     // Returns a closed dataset with field definitions ID (integer) and ARR (array of 3 integers).
@@ -110,6 +111,8 @@ type
     procedure TestArrayFieldRestrictions;
     // Wide string values shorter and longer than the field size, fixed and dynamic buffer (bug 42116)
     procedure TestWideStringFieldLength;
+    // RecNo read in OnCalcFields, with and without filter and index.
+    procedure TestRecNoInCalcFields;
   end;
 
 implementation
@@ -1568,6 +1571,88 @@ begin
       lDS.Next;
       end;
     AssertTrue('All records read back', lDS.EOF);
+  finally
+    lDS.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.DoRecNoCalcFields(DataSet: TDataSet);
+
+begin
+  DataSet.FieldByName('RECNUM').AsInteger := DataSet.RecNo;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestRecNoInCalcFields;
+
+var
+  lDS : TBufDataset;
+  lFld : TField;
+
+  procedure CheckWalk(const aMsg: string; aCount, aFirstID, aIDStep: Integer);
+
+  var
+    i : Integer;
+
+  begin
+    lDS.First;
+    i := 0;
+    while not lDS.EOF do
+      begin
+      Inc(i);
+      if i > aCount then
+        Break;
+      AssertEquals(aMsg + ': RECNUM of record ' + IntToStr(i) + ' forward', i, lDS.FieldByName('RECNUM').AsInteger);
+      AssertEquals(aMsg + ': ID of record ' + IntToStr(i) + ' forward', aFirstID + (i-1)*aIDStep, lDS.FieldByName('ID').AsInteger);
+      AssertEquals(aMsg + ': RecNo of record ' + IntToStr(i) + ' forward', i, lDS.RecNo);
+      lDS.Next;
+      end;
+    AssertEquals(aMsg + ': records visited forward', aCount, i);
+    lDS.Last;
+    i := aCount;
+    while not lDS.BOF do
+      begin
+      AssertEquals(aMsg + ': RECNUM of record ' + IntToStr(i) + ' backward', i, lDS.FieldByName('RECNUM').AsInteger);
+      Dec(i);
+      lDS.Prior;
+      end;
+    AssertEquals(aMsg + ': records visited backward', 0, i);
+    AssertEquals(aMsg + ': RecordCount', aCount, lDS.RecordCount);
+  end;
+
+var
+  i : Integer;
+
+begin
+  lDS := TBufDataset.Create(nil);
+  try
+    lFld := TIntegerField.Create(lDS);
+    lFld.FieldName := 'ID';
+    lFld.DataSet := lDS;
+    lFld := TIntegerField.Create(lDS);
+    lFld.FieldName := 'RECNUM';
+    lFld.FieldKind := fkCalculated;
+    lFld.DataSet := lDS;
+    lDS.OnCalcFields := DoRecNoCalcFields;
+    lDS.CreateDataset;
+    for i := 1 to 5 do
+      lDS.AppendRecord([i]);
+    CheckWalk('Plain', 5, 1, 1);
+    lDS.Filter := 'ID > 2';
+    lDS.Filtered := True;
+    CheckWalk('Filtered', 3, 3, 1);
+    lDS.Filtered := False;
+    lDS.IndexFieldNames := 'ID DESC';
+    CheckWalk('Descending index', 5, 5, -1);
+    lDS.First;
+    lDS.Edit;
+    lDS.FieldByName('ID').AsInteger := 50;
+    AssertEquals('RECNUM in dsEdit', 1, lDS.FieldByName('RECNUM').AsInteger);
+    lDS.Post;
+    lDS.Append;
+    AssertEquals('RECNUM of an appended record', 0, lDS.FieldByName('RECNUM').AsInteger);
+    lDS.Cancel;
   finally
     lDS.Free;
   end;
