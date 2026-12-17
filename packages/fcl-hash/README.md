@@ -101,7 +101,7 @@ end.
   random source they raise `EMLKem`. `KeyPairFromSeed` and `EncapsulateWithSeed` take the seeds d, z and the
   message m explicitly, for test vectors and for callers with their own random source. The seeds of
   `KeyPairFromSeed` are equivalent to the private key.
-- The decapsulation key is a `TBytes` that the caller owns: wipe it (`FillChar`) when it is no longer needed.
+- The decapsulation key is a `TBytes` that the caller owns: wipe it with `TMLKem768.WipeKey` when it is no longer needed.
 
 In TLS, ML-KEM-768 is used inside the hybrid group X25519MLKEM768 of `fcl-tls`, which combines it with
 X25519; the connection stays secure as long as either of the two is unbroken.
@@ -111,8 +111,9 @@ X25519; the connection stays secure as long as either of the two is unbroken.
 - **Constant time.** AES (bitsliced S-box), GHASH, X25519 (Montgomery ladder) and ML-KEM are written without
   branches or table indexes that depend on secret data. ML-KEM compresses with multiplications instead of
   divisions (the KyberSlash timing issue) and compares and selects the implicit-rejection secret in constant
-  time. Nothing stops the compiler from changing this; the x86_64 object code of `fpmlkem` built with `-O2`
-  contains no division instruction, other targets were not examined.
+  time. On 32-bit CPUs, compression uses 32-bit multiplications only. Nothing stops the compiler from
+  changing this; the `-O2` object code of `fpmlkem` for x86_64, i386, arm, mips and sparc64 contains no
+  division instruction and no call to a 64-bit arithmetic helper, other targets were not examined.
 - **Wiping.** Private keys, seeds and intermediate values are overwritten with zeros when a routine returns
   or a `Clear` is called. A copy made by the caller, by the memory manager or by the operating system (swap) is
   out of reach.

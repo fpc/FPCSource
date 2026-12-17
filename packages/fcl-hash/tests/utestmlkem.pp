@@ -25,6 +25,7 @@ type
     procedure TestModulus;
     procedure TestSizes;
     procedure TestDecapsKeyHash;
+    procedure TestWipeKey;
   end;
 
 implementation
@@ -468,6 +469,26 @@ begin
   AssertTrue('Changed key hash inside the decapsulation key raises',DecapsRaises(lDK,lCT));
   lDK[2336]:=lDK[2336] xor 1;
   AssertFalse('Restored decapsulation key is accepted',DecapsRaises(lDK,lCT));
+end;
+
+
+procedure TTestMLKem.TestWipeKey;
+
+var
+  lEK, lDK, lAlias, lEmpty: TBytes;
+  I: Integer;
+
+begin
+  TMLKem768.KeyPairFromSeed(SeedFromHex(Ref1Seed),SeedFromHex(Ref1Seed,32),lEK,lDK);
+  lAlias:=lDK;
+  TMLKem768.WipeKey(lDK);
+  AssertTrue('Wiped key is nil',lDK=nil);
+  AssertEquals('Other reference keeps the length',MLKem768DecapsKeySize,Length(lAlias));
+  for I:=0 to Length(lAlias)-1 do
+    AssertEquals(Format('Byte %d of the wiped key is zero',[I]),0,lAlias[I]);
+  lEmpty:=nil;
+  TMLKem768.WipeKey(lEmpty);
+  AssertTrue('Wiping an empty key leaves it nil',lEmpty=nil);
 end;
 
 

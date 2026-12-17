@@ -47,7 +47,7 @@ type
 
   // ML-KEM-768: encapsulation key 1184 bytes, decapsulation key 2400 bytes, ciphertext 1088 bytes.
   TMLKem768 = record
-    // Key pair from the seeds aD and aZ (ML-KEM.KeyGen_internal).
+    // Key pair from the seeds aD and aZ (ML-KEM.KeyGen_internal); aD and aZ are secret, uniformly random bytes.
     class procedure KeyPairFromSeed(const aD, aZ: TMLKemSeed; out aEncapsKey, aDecapsKey: TBytes); static;
     // Key pair from operating system random bytes. EMLKem when no random bytes are available.
     class procedure GenerateKeyPair(out aEncapsKey, aDecapsKey: TBytes); static;
@@ -64,6 +64,8 @@ type
     // Shared secret of aCiphertext; a ciphertext that does not re-encrypt equally gives the implicit rejection
     // secret. EMLKem for a wrong length of key or ciphertext, or a key whose stored hash does not match.
     class procedure Decapsulate(const aDecapsKey, aCiphertext: TBytes; out aSecret: TMLKemSharedSecret); static;
+    // Zeroes the bytes of aKey and sets it to nil.
+    class procedure WipeKey(var aKey: TBytes); static;
   end;
 
 implementation
@@ -163,12 +165,35 @@ begin
 end;
 
 
+{$IFDEF CPU64}
 // round(2^aBits*x/q) mod 2^aBits for x in [0, q).
 function CompressValue(x: Word; aBits: Integer): Word; inline;
 
 begin
   Result:=Word((((QWord(x) shl aBits)+1664)*CompressMul) shr 40) and Word((1 shl aBits)-1);
 end;
+{$ELSE CPU64}
+// round(2^aBits*x/q) mod 2^aBits for x in [0, q) and aBits at most 11, with 32-bit multiplications only.
+function CompressValue(x: Word; aBits: Integer): Word; inline;
+
+const
+  MulHigh = UInt32(CompressMul shr 16);
+  MulLow = UInt32(CompressMul and $FFFF);
+
+var
+  T, TH, TL, lLow, lMid, lHigh: UInt32;
+
+begin
+  T:=(UInt32(x) shl aBits)+UInt32(1664);
+  TH:=T shr 16;
+  TL:=T and UInt32($FFFF);
+  lLow:=TL*MulLow;
+  lMid:=TH*MulLow+TL*MulHigh+(lLow shr 16);
+  lHigh:=TH*MulHigh;
+  T:=(lHigh shr 8)+(((lHigh and UInt32($FF)) shl 16)+lMid) shr 24;
+  Result:=Word(T) and Word((1 shl aBits)-1);
+end;
+{$ENDIF CPU64}
 
 
 // round(q*y/2^aBits).
@@ -840,6 +865,18 @@ begin
   FillChar(lM,SizeOf(lM),0);
   FillChar(lG,SizeOf(lG),0);
   FillChar(lReject,SizeOf(lReject),0);
+  FillChar(lCT,SizeOf(lCT),0);
+  lDiff:=0;
+  lMask:=0;
+end;
+
+
+class procedure TMLKem768.WipeKey(var aKey: TBytes);
+
+begin
+  if Length(aKey)>0 then
+    FillChar(aKey[0],Length(aKey),0);
+  aKey:=nil;
 end;
 
 
