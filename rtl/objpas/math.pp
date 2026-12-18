@@ -1448,20 +1448,56 @@ end;
 {$ifndef FPC_MATH_HAS_ARCTAN2}
 function arctan2(y,x : float) : float;
   begin
+    { Let the floating-point addition propagate a quiet NaN, and raise the
+      invalid-operation exception for a signaling NaN when exceptions are
+      enabled. }
+    if IsNan(y) or IsNan(x) then
+      begin
+{$push}
+{$checkfpuexceptions on}
+{$safefpuexceptions on}
+        result:=y+x;
+{$pop}
+        exit;
+      end;
+
+    { Handle infinite arguments before the finite y/x calculation. }
+    if IsInfinite(y) then
+      begin
+        if IsInfinite(x) then
+          if x<0 then
+            result:=copysign(3*pi/4,y)
+          else
+            result:=copysign(pi/4,y)
+        else
+          result:=copysign(pi/2,y);
+        exit;
+      end;
+    if IsInfinite(x) then
+      begin
+        if x<0 then
+          result:=copysign(pi,y)
+        else
+          result:=copysign(0.0,y);
+        exit;
+      end;
+
     if x=0 then
       begin
         if y=0 then
-          result:=0.0
-        else if y>0 then
-          result:=pi/2
+          if copysign(1.0,x)<0.0 then
+            result:=copysign(pi,y)
+          else
+            result:=copysign(0.0,y)
         else
-          result:=-pi/2;
+          result:=copysign(pi/2,y);
       end
     else
       begin
         result:=ArcTan(y/x);
         if x<0 then
-          if y<0 then
+          { A comparison with zero does not distinguish -0 from +0. }
+          if copysign(1.0,y)<0.0 then
             result:=result-pi
           else
             result:=result+pi;
