@@ -5568,7 +5568,7 @@ type
 
     procedure tscannerfile.postprocessutf8multiline(len,quote_pos,quote_count : integer);
     var
-      malformed : boolean;
+      malformed, inconsistent : boolean;
       start, i,stripcol,col,newlen : integer;
       crlf : boolean;
       tmp : tcompilerwidestring;
@@ -5576,6 +5576,7 @@ type
     begin
       stripcol:=quote_pos;
       malformed:=false;
+      inconsistent:=false;
       newlen:=0;
       col:=0;
       start:=1;
@@ -5587,21 +5588,22 @@ type
         le_source :
           begin
           inc(start);
-          if (getcharwidestring(patternw,1)=13) and (getcharwidestring(patternw,start)=10) then
+          if (getcharwidestring(patternw,0)=13) and (getcharwidestring(patternw,start-1)=10) then
             inc(start);
           end;
         le_platform : inc(start,length(target_info.newline));
       end;
       { we don't need the last added quotes }
       dec(len,quote_count-1);
+      { positions are 1-based, getcharwidestring is 0-based }
       for I:=Start to len do
         begin
-        ch:=getcharwidestring(patternw,i);
+        ch:=getcharwidestring(patternw,i-1);
         inc(col);
         if (col>stripcol) or (ch=10) or (ch=13) then
           begin
           inc(newlen);
-          concatwidestringchar(patternw,ch);
+          concatwidestringchar(tmp,ch);
           end
         else
           begin
@@ -5616,13 +5618,24 @@ type
                       tostr(multiline_start_line),
                       tostr(multiline_start_column));
               end;
+            end
+          { compare with the indentation of the closing quotes }
+          else if (len-stripcol+col>=1) and (ch<>getcharwidestring(patternw,len-stripcol+col-1)) and not inconsistent then
+            begin
+            inconsistent:=true;
+            message2(scan_e_inconsistent_multiline_string_indent,
+                    tostr(multiline_start_line),
+                    tostr(multiline_start_column));
             end;
           end;
         if (ch=10) or (ch=13) then
           col:=0;
         end;
       // remove last CR/LF
-      ch:=getcharwidestring(tmp,newlen);
+      if newlen>0 then
+        ch:=getcharwidestring(tmp,newlen-1)
+      else
+        ch:=0;
       if (ch=10) or (ch=13) then
         begin
         Case current_settings.lineendingtype of
@@ -5631,9 +5644,9 @@ type
           le_platform : dec(newlen,length(target_info.newline));
           le_source :
             begin
-            crlf:=getcharwidestring(tmp,newlen)=10;
+            crlf:=getcharwidestring(tmp,newlen-1)=10;
             dec(newlen);
-            if crlf and (newLen>0) and (getcharwidestring(tmp,newlen)=13) then
+            if crlf and (newLen>0) and (getcharwidestring(tmp,newlen-1)=13) then
               dec(newlen);
             end;
         end;
@@ -5646,14 +5659,15 @@ type
     procedure tscannerfile.postprocessmultiline(len,quote_pos,quote_count : integer);
 
     var
-      malformed : boolean;
+      malformed, inconsistent : boolean;
       start, i,stripcol,col,newlen : integer;
       crlf : boolean;
-      tmp : ansistring;
+      tmp, indent : ansistring;
       ch : ansichar;
     begin
       stripcol:=quote_pos;
       malformed:=false;
+      inconsistent:=false;
       newlen:=0;
       setlength(tmp,len-quote_count+1);
       col:=0;
@@ -5672,6 +5686,8 @@ type
       end;
       { we don't need the last added quotes }
       dec(len,quote_count-1);
+      { indentation of the closing quotes }
+      indent:=copy(cstringpattern,len-stripcol+1,stripcol);
       for I:=Start to len do
         begin
         ch:=cstringpattern[i];
@@ -5694,13 +5710,20 @@ type
                       tostr(multiline_start_line),
                       tostr(multiline_start_column));
               end;
+            end
+          else if (col<=length(indent)) and (ch<>indent[col]) and not inconsistent then
+            begin
+            inconsistent:=true;
+            message2(scan_e_inconsistent_multiline_string_indent,
+                    tostr(multiline_start_line),
+                    tostr(multiline_start_column));
             end;
           end;
         if ch in [#10,#13] then
           col:=0;
         end;
       // remove last CR/LF
-      if tmp[newlen] in [#10,#13] then
+      if (newlen>0) and (tmp[newlen] in [#10,#13]) then
         begin
         Case current_settings.lineendingtype of
           le_cr,le_lf : dec(newlen);
@@ -5727,12 +5750,12 @@ type
        tQuoteStyle = (qsNone,qsBacktick,qsMultiQuote);
 
     var
-      trimcount,m,code,len,quote_count,init_quote_count,whitespace_count,quote_col : integer;
+      trimcount,m,code,len,quote_count,init_quote_count,whitespace_count,quote_col,text_lines : integer;
       style : tQuoteStyle;
       iswidestring : boolean;
       asciinr : string[33];
       last_c : char;
-      whitespace_only, had_newline, first_multiline, backtick : boolean;
+      whitespace_only, had_newline, first_multiline, backtick, quotes_only : boolean;
       d : cardinal;
       w : word;
 
@@ -5744,6 +5767,9 @@ type
       quote_col:=0;
       whitespace_count:=0;
       init_quote_count:=0;
+      text_lines:=0;
+      { true as long as the constant consists of quotes only: a multi-line string opener }
+      quotes_only:=(c='''');
       had_newline:=false;
       first_multiline:=false;
       had_multiline_string:=false;
@@ -5795,6 +5821,7 @@ type
         case c of
           '#' :
             begin
+              quotes_only:=false;
               readchar; { read # }
               case c of
                 '$':
@@ -5904,6 +5931,17 @@ type
               repeat
                 readchar;
                 quote_label:
+                  if c<>'''' then
+                    begin
+                      if (style=qsMultiQuote) and in_multiline_string and (quote_count>0) then
+                        begin
+                          { a run of quotes shorter than the closing quotes is text }
+                          whitespace_only:=false;
+                          quote_count:=0;
+                        end;
+                      if not in_multiline_string and not (c in [#10,#13]) then
+                        quotes_only:=false;
+                    end;
                   case c of
                     #26 :
                       end_of_file;
@@ -5938,7 +5976,7 @@ type
                             Message2(scan_f_unterminated_multiline_string,
                                      tostr(multiline_start_line),
                                      tostr(multiline_start_column))
-                          else if (not backtick)
+                          else if (not backtick) and quotes_only
                                    and ((quote_count>2) and ((quote_count mod 2)=1))
                                    and (m_multiline_strings in current_settings.modeswitches) then
                             begin
@@ -5960,7 +5998,9 @@ type
                             end
                           else
                             Message(scan_f_string_exceeds_line);
-                        end;
+                        end
+                      else if style=qsMultiQuote then
+                        inc(text_lines);
                       end;
                     '''' :
                       begin
@@ -5974,10 +6014,22 @@ type
                             break;
                         end
                       else if not backtick then
-                        if whitespace_only and (quote_count=init_quote_count) then
+                        if quote_count=init_quote_count then
                           begin
-                          in_multiline_string:=false;
                           quote_col:=whitespace_count;
+                          if not whitespace_only then
+                            begin
+                            Message2(scan_e_text_before_multiline_string_end,
+                                     tostr(multiline_start_line),
+                                     tostr(multiline_start_column));
+                            { no indentation to check against }
+                            quote_col:=0;
+                            end
+                          else if text_lines=0 then
+                            Message2(scan_e_empty_multiline_string,
+                                     tostr(multiline_start_line),
+                                     tostr(multiline_start_column));
+                          in_multiline_string:=false;
                           readchar;
                           break;
                           end;
@@ -5989,7 +6041,9 @@ type
                           if c<>'`' then
                            break;
                         whitespace_only:=false;
-                        end;
+                        end
+                      else if in_multiline_string then
+                        whitespace_only:=false;
                     else
                       whitespace_only:=false;
                       quote_count:=0;
@@ -6186,6 +6240,7 @@ type
             end;
           '^' :
             begin
+              quotes_only:=false;
               readchar;
               c:=upcase(c);
               if c<#64 then
@@ -6216,7 +6271,7 @@ type
         begin
           if had_multiline_string and not backtick then
             begin
-            postprocessutf8multiline(len,quote_col,init_quote_count);
+            postprocessutf8multiline(patternw.len,quote_col,init_quote_count);
             end;
           if patternw.len=1 then
             token:=_CWCHAR
