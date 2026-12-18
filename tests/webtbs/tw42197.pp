@@ -3,6 +3,8 @@
 program tw42197;
 
 {$mode objfpc}
+{$R-}
+{$Q-}
 
 type
   tf = function(a, b: byte): boolean;
