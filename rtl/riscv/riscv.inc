@@ -179,8 +179,7 @@ begin
 end;
 
 
-{ only clears the exception flags: it is called by float_raise, also for masked
-  exceptions, so it must not change the exception mask of the current thread }
+{ only clears the exception flags, the exception mask of the current thread is kept }
 {$define FPC_SYSTEM_HAS_SYSRESETFPU}
 Procedure SysResetFPU;
 begin
