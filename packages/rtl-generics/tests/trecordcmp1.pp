@@ -72,7 +72,7 @@ end;
 
 function HashKeyed(const aValue: TKeyed): UInt32;
 begin
-  Result := UInt32(aValue.Key) * 2654435761;
+  Result := UInt32(UInt32(aValue.Key) * 2654435761);
 end;
 
 { the hash list as the dictionaries pass it: its first word holds how many hashes are asked for, and they
