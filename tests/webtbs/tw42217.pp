@@ -1,3 +1,4 @@
+{ %OPT=-Oonofastmath }
 { masked floating-point exceptions stay pending in GetExceptions, issue #42217 }
 program tw42217;
 
