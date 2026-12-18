@@ -221,18 +221,10 @@ const
         pop         %ecx
 {$endif not DISABLE_PIC_IN_EXP_REAL}
         fldt        4(%esp)
-      { exp(+Inf) = +Inf, exp(-Inf) = +0 }
-        fxam
-        fnstsw      %ax
-        andw        $0x4700,%ax       { C3, C2, C1 (sign) and C0 }
-        cmpw        $0x0500,%ax
-        je          .LExpDone         { +Inf }
-        cmpw        $0x0700,%ax
-        jne         .LExpFinite
-        fstp        %st
-        fldz
-        jmp         .LExpDone
-.LExpFinite:
+        movzwl      12(%esp),%eax     { eax = d[sign:exponent] }
+        and         $0x7FFF,%eax      { eax = d[exponent] }
+        cmp         $0x7FFF,%eax
+        je          .LSpecial
         fldl2e
         fmul        %st(1),%st        { z = d * log2(e) }
         frndint
@@ -262,10 +254,11 @@ const
         faddp       %st,%st(1)
         fscale
         fstp        %st(1)
+.LReturn:
         ret         $12
 
 .LFracOutOfRange:
-        jne         .LForceZeroFrac   { Safeguard against |frac(z)| ≥ 2, or Inf / NaN. If single(frac(z)) exponent is 0, 1 ≤ |frac(z)| < 2. }
+        jne         .LForceZeroFrac   { Safeguard against |frac(z)| ≥ 2 (or Inf / NaN, but they are tested explicitly). If single(frac(z)) exponent is 0, 1 ≤ |frac(z)| < 2. }
 
         { Calculate 2**frac(z)-1 as N*(N+2), where N=2**(frac(z)/2)-1 }
         fmuls       half{$ifndef DISABLE_PIC_IN_EXP_REAL}-.LPIC(%ecx){$endif}
@@ -275,12 +268,22 @@ const
         fmulp       %st,%st(1)
         jmp         .LGot2PowFracZM1
 
+.LSpecial:                            { exp(+Inf) = +Inf, exp(-Inf) = +0 }
+        mov         8(%esp),%eax
+        shl         $1,%eax           { Ignore the topmost bit. }
+        or          4(%esp),%eax      { eax <> 0 on NaN }
+        jnz         .LReturn          { NaN = return itself }
+        testb       $0x80,13(%esp)    { Check the infinity sign. }
+        jz          .LReturn          { +Inf = return itself }
+        fstp        %st               { -Inf = return zero }
+        fldz
+        ret         $12
+
 .LForceZeroFrac:
         fstp        %st
         fld1
         fscale
         fstp        %st(1)
-.LExpDone:
      end;
 
 
