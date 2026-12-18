@@ -4393,6 +4393,8 @@ implementation
         a_load_reg_reg(list,regsize,regsize,fromreg,toreg);
       end;
 
+    var
+      indexdef: tdef;
     begin
       toloc:=fromloc;
       case fromloc.loc of
@@ -4419,7 +4421,16 @@ implementation
             if (fromloc.reference.index<>NR_NO) and
                (fromloc.reference.index<>current_procinfo.framepointer) and
                (fromloc.reference.index<>NR_STACK_POINTER_REG) then
-              handle_reg_move(voidpointertype,fromloc.reference.index,toloc.reference.index,getregtype(fromloc.reference.index));
+              begin
+                { an index can be the 32-bit half of a 64-bit register, which
+                  the reference extends (AArch64): copy it in that size }
+                if (getregtype(fromloc.reference.index)=R_INTREGISTER) and
+                   (getsubreg(fromloc.reference.index)=R_SUBD) then
+                  indexdef:=u32inttype
+                else
+                  indexdef:=voidpointertype;
+                handle_reg_move(indexdef,fromloc.reference.index,toloc.reference.index,getregtype(fromloc.reference.index));
+              end;
           end;
         else
           internalerror(2012012701);
