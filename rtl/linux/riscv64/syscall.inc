@@ -2,7 +2,7 @@
   This file is part of the Free Pascal run time library.
 
   Perform syscall with 0..6 arguments.
-  If syscall return value is negative, negate it, set errno, and return -1.
+  If syscall returns an error in the Linux range -4095..-1, set errno and return -1.
 
   Written by Edmund Grimley Evans in 2015 and released into the public domain.
 }
@@ -13,6 +13,8 @@ asm
   addi x17, sysnr, 0
   ecall
   bge x10,x0,.Ldone
+  li x5, -4095
+  blt x10,x5,.Ldone
   sd x1, -8(x2)
   addi x2, x2, -8
   sub x10, x0, x10
@@ -32,6 +34,8 @@ asm
   addi x10, x11, 0
   ecall
   bge x10,x0,.Ldone
+  li x5, -4095
+  blt x10,x5,.Ldone
   sd x1, -8(x2)
   addi x2, x2, -8
   sub x10, x0, x10
@@ -52,6 +56,8 @@ asm
   addi x11, x12, 0
   ecall
   bge x10,x0,.Ldone
+  li x5, -4095
+  blt x10,x5,.Ldone
   sd x1, -8(x2)
   addi x2, x2, -8
   sub x10, x0, x10
@@ -73,6 +79,8 @@ asm
   addi x12, x13, 0
   ecall
   bge x10,x0,.Ldone
+  li x5, -4095
+  blt x10,x5,.Ldone
   sd x1, -8(x2)
   addi x2, x2, -8
   sub x10, x0, x10
@@ -95,6 +103,8 @@ asm
   addi x13, x14, 0
   ecall
   bge x10,x0,.Ldone
+  li x5, -4095
+  blt x10,x5,.Ldone
   sd x1, -8(x2)
   addi x2, x2, -8
   sub x10, x0, x10
@@ -118,6 +128,8 @@ asm
   addi x14, x15, 0
   ecall
   bge x10,x0,.Ldone
+  li x5, -4095
+  blt x10,x5,.Ldone
   sd x1, -8(x2)
   addi x2, x2, -8
   sub x10, x0, x10
@@ -142,6 +154,8 @@ asm
   addi x15, x16, 0
   ecall
   bge x10,x0,.Ldone
+  li x5, -4095
+  blt x10,x5,.Ldone
   sd x1, -8(x2)
   addi x2, x2, -8
   sub x10, x0, x10
