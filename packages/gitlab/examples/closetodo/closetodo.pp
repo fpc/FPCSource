@@ -23,7 +23,7 @@ type
     FToDoAction : String;
     procedure CloseTodo(aID: int64);
     procedure DoClientLog(Sender: TObject; const aMessage: string);
-    procedure DoResource(Sender: TObject; aPage, aIndex, aCount: Integer; aObject: TJSONObject; aContinue: Boolean);
+    procedure DoResource(Sender: TObject; aPage, aIndex, aCount: Integer; aObject: TJSONObject; var aContinue: Boolean);
   protected
     procedure DoRun; override;
   public
@@ -39,7 +39,7 @@ type
 { TCloseTodoApplication }
 
 procedure TCloseTodoApplication.DoResource(Sender: TObject; aPage, aIndex,
-  aCount: Integer; aObject: TJSONObject; aContinue: Boolean);
+  aCount: Integer; aObject: TJSONObject; var aContinue: Boolean);
 
 Var
   aData : TJSONData;

@@ -60,9 +60,9 @@ type
     function InPeriod(aObject : TJSONObject; const aDateField : String) : Boolean;
     function UserName(aObject : TJSONObject; const aPaths : array of String) : String;
     function PeriodParams(const aParams : array of String) : TStringArray;
-    procedure DoLabel(Sender : TObject; aPage, aIndex, aCount : Integer; aObject : TJSONObject; aContinue : Boolean);
-    procedure DoClosedIssue(Sender : TObject; aPage, aIndex, aCount : Integer; aObject : TJSONObject; aContinue : Boolean);
-    procedure DoMergedRequest(Sender : TObject; aPage, aIndex, aCount : Integer; aObject : TJSONObject; aContinue : Boolean);
+    procedure DoLabel(Sender : TObject; aPage, aIndex, aCount : Integer; aObject : TJSONObject; var aContinue : Boolean);
+    procedure DoClosedIssue(Sender : TObject; aPage, aIndex, aCount : Integer; aObject : TJSONObject; var aContinue : Boolean);
+    procedure DoMergedRequest(Sender : TObject; aPage, aIndex, aCount : Integer; aObject : TJSONObject; var aContinue : Boolean);
     function FixedCount(const aLabel : String) : Integer;
     procedure WriteCategories;
     procedure WriteUserCounts(const aTitle, aCountTitle : String; aCounts : TUserCounts);
@@ -223,7 +223,7 @@ begin
 end;
 
 
-procedure TIssueStatsApplication.DoLabel(Sender : TObject; aPage, aIndex, aCount : Integer; aObject : TJSONObject; aContinue : Boolean);
+procedure TIssueStatsApplication.DoLabel(Sender : TObject; aPage, aIndex, aCount : Integer; aObject : TJSONObject; var aContinue : Boolean);
 
 var
   lName : String;
@@ -240,7 +240,7 @@ begin
 end;
 
 
-procedure TIssueStatsApplication.DoClosedIssue(Sender : TObject; aPage, aIndex, aCount : Integer; aObject : TJSONObject; aContinue : Boolean);
+procedure TIssueStatsApplication.DoClosedIssue(Sender : TObject; aPage, aIndex, aCount : Integer; aObject : TJSONObject; var aContinue : Boolean);
 
 begin
   if InPeriod(aObject,'closed_at') then
@@ -248,7 +248,7 @@ begin
 end;
 
 
-procedure TIssueStatsApplication.DoMergedRequest(Sender : TObject; aPage, aIndex, aCount : Integer; aObject : TJSONObject; aContinue : Boolean);
+procedure TIssueStatsApplication.DoMergedRequest(Sender : TObject; aPage, aIndex, aCount : Integer; aObject : TJSONObject; var aContinue : Boolean);
 
 begin
   if InPeriod(aObject,'merged_at') then

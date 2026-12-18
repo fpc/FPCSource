@@ -1,3 +1,5 @@
 src/gitlabclient.pas=namespaced/Api.Gitlab.Client.pas
+src/gitlabgraphql.pas=namespaced/Api.Gitlab.GraphQL.pas
+src/gitlabworkitems.pas=namespaced/Api.Gitlab.WorkItems.pas
 {s*:src/}=namespaced/
 {i+:src/}
