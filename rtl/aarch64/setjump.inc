@@ -53,7 +53,8 @@ procedure fpc_longjmp(var S: jmp_buf ;value: longint); assembler; [public, alias
     ldp d12, d13, [x0, #jmp_buf.d12]
     ldp d14, d15, [x0, #jmp_buf.d14]
 
-    mov x0, x1
+    cmp w1, #0
+    csinc w0, w1, wzr, ne
   end;
 
 
