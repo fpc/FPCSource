@@ -221,6 +221,18 @@ const
         pop         %ecx
 {$endif not DISABLE_PIC_IN_EXP_REAL}
         fldt        4(%esp)
+      { exp(+Inf) = +Inf, exp(-Inf) = +0 }
+        fxam
+        fnstsw      %ax
+        andw        $0x4700,%ax       { C3, C2, C1 (sign) and C0 }
+        cmpw        $0x0500,%ax
+        je          .LExpDone         { +Inf }
+        cmpw        $0x0700,%ax
+        jne         .LExpFinite
+        fstp        %st
+        fldz
+        jmp         .LExpDone
+.LExpFinite:
         fldl2e
         fmul        %st(1),%st        { z = d * log2(e) }
         frndint
@@ -237,7 +249,7 @@ const
 
       { The above code can result in |frac(z)|>1, particularly when rounding mode
         is not "round to nearest". f2xm1 is undefined in this case, so a check
-        is necessary. Furthermore, frac(z) evaluates to NaN for d=+-Inf. }
+        is necessary. }
         fsts        4(%esp)           { Save frac(z) as single. Usually a lot faster than saving 80-bit extended. }
         mov         4(%esp), %eax
         shr         $23, %eax
@@ -268,6 +280,7 @@ const
         fld1
         fscale
         fstp        %st(1)
+.LExpDone:
      end;
 
 
