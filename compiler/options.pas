@@ -1705,7 +1705,8 @@ var
   skip  : array[0..maxlevel] of boolean;
   line,
   level : longint;
-  option_read : boolean;
+  option_read,
+  is_utf8_cfg : boolean;
   oldfilemode : byte;
   ConfigFile: TPathStr;
 begin
@@ -1740,10 +1741,23 @@ begin
   fillchar(skip,sizeof(skip),0);
   level:=0;
   line:=0;
+  is_utf8_cfg:=false;
   while not eof(f) do
    begin
      readln(f,opts);
      inc(line);
+     { strip UTF-8 BOM from first line and decode file lines from UTF-8 }
+     if (line=1) and (length(opts)>=3) and
+        (opts[1]=#$ef) and (opts[2]=#$bb) and (opts[3]=#$bf) then
+       begin
+         Delete(opts,1,3);
+         is_utf8_cfg:=true;
+       end;
+     if is_utf8_cfg then
+       begin
+         SetCodePage(RawByteString(opts),CP_UTF8,false);
+         SetCodePage(RawByteString(opts),DefaultSystemCodePage,true);
+       end;
      RemoveSep(opts);
      if (opts<>'') and (opts[1]<>';') then
       begin
