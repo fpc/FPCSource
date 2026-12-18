@@ -38,6 +38,9 @@ Unit racpugas;
       taarch64attreader = class(tattreader)
         actoppostfix : TOpPostfix;
         actinsmmsubreg : TSubRegister;
+        { actinsmmsubreg was named by an ldN/stN mnemonic (ld1.4s): an
+          arrangement written on an operand must be that one }
+        actinsmmsubregfixed : boolean;
         actsehdirective : TAsmSehDirective;
         function is_asmopcode(const s: string):boolean;override;
         function is_register(const s:string):boolean;override;
@@ -782,7 +785,9 @@ Unit racpugas;
             end; { end case }
           end;
 
-      function parsereg: tregister;
+      { setarrangement: the arrangement of the register set this register
+        belongs to, R_SUBNONE for the first register of a set and outside sets }
+      function parsereg(setarrangement: tsubregister): tregister;
          var
            subreg: tsubregister;
         begin
@@ -792,35 +797,39 @@ Unit racpugas;
              (actasmpattern[1]='.') then
             begin
               subreg:=ParseArrangementSpecifier(upper(actasmpattern));
-              if (subreg<>R_SUBNONE) and
-                (getregtype(result)=R_MMREGISTER) then
+              { an arrangement is written on a register named as a vector
+                (vN); each operand keeps its own (xtn v0.8b, v1.8h), and the
+                assembler checks how they go together; the registers of a set
+                share one, the writer prints them all with the first's }
+              if (subreg=R_SUBNONE) or
+                (getregtype(result)<>R_MMREGISTER) or
+                (getsubreg(result)<>R_SUBNONE) or
+                (actinsmmsubregfixed and (subreg<>actinsmmsubreg)) or
+                ((setarrangement<>R_SUBNONE) and (subreg<>setarrangement)) then
                 begin
-                  if ((actinsmmsubreg=R_SUBNONE) or
-                    (actinsmmsubreg=subreg)) then
-                    begin
-                      setsubreg(result,subreg);
-                      { they all have to be the same }
-                      actinsmmsubreg:=subreg;
-                    end
-                  else if (actopcode=A_SHRN) or (actopcode=A_SHRN2) then
-                    begin
-                      { shrn, shrn2 allow combinations of different sizes ]}
-                      setsubreg(result,subreg);
-                    end
-                  else
-                    Message1(asmr_e_invalid_arrangement,actasmpattern);
+                  Message1(asmr_e_invalid_arrangement,actasmpattern);
+                  { the checks that follow need a register with a size }
+                  if getregtype(result)=R_MMREGISTER then
+                    setsubreg(result,R_SUBMMWHOLE);
                 end
               else
-                Message1(asmr_e_invalid_arrangement,actasmpattern);
+                begin
+                  setsubreg(result,subreg);
+                  { a vector register written without one takes the first }
+                  if actinsmmsubreg=R_SUBNONE then
+                    actinsmmsubreg:=subreg;
+                end;
               Consume(AS_ID);
             end
           else if (getregtype(result)=R_MMREGISTER) then
             begin
-              if actinsmmsubreg<>R_SUBNONE then
+              if setarrangement=R_SUBNONE then
+                setarrangement:=actinsmmsubreg;
+              if setarrangement<>R_SUBNONE then
                 begin
                   if (getsubreg(result)=R_SUBNONE) or
-                     (getsubreg(result)=actinsmmsubreg) then
-                    setsubreg(result,actinsmmsubreg)
+                     (getsubreg(result)=setarrangement) then
+                    setsubreg(result,setarrangement)
                   else
                      Message1(asmr_e_invalid_arrangement,actasmpattern);
                 end
@@ -828,6 +837,17 @@ Unit racpugas;
                 { Vxx without an arrangement is invalid, use Qxx to specify the entire 128 bits}
                 Message1(asmr_e_invalid_arrangement,'');
             end;
+        end;
+
+      (* a set holds registers named as vectors; only the number of those after
+         the first is kept, so {v1.16b, x2} would become {v1.16b, v2.16b} *)
+      function parsesetreg(setarrangement: tsubregister): tregister;
+        begin
+          if (actasmtoken=AS_REGISTER) and
+             ((getregtype(actasmregister)<>R_MMREGISTER) or
+              (getsubreg(actasmregister)<>R_SUBNONE)) then
+            Message(asmr_e_invalid_operand_type);
+          result:=parsereg(setarrangement);
         end;
 
       var
@@ -848,7 +868,7 @@ Unit racpugas;
             begin
               consume(AS_LSBRACKET);
               oper.opr.typ:=OPR_REGSET;
-              oper.opr.basereg:=parsereg;
+              oper.opr.basereg:=parsesetreg(R_SUBNONE);
               oper.opr.nregs:=1;
 
               while (actasmtoken<>AS_RSBRACKET) and (oper.opr.nregs<4) do
@@ -856,7 +876,7 @@ Unit racpugas;
                   if actasmtoken=AS_MINUS then
                     begin
                       consume(AS_MINUS);
-                      tempreg:=parsereg;
+                      tempreg:=parsesetreg(getsubreg(oper.opr.basereg));
 
                       if (getsupreg(tempreg)-getsupreg(oper.opr.basereg))>=4 then
                         Message(asmr_e_a64_regset_too_large);
@@ -867,7 +887,7 @@ Unit racpugas;
                   if actasmtoken=AS_COMMA then
                     begin
                       consume(AS_COMMA);
-                      tempreg:=parsereg;
+                      tempreg:=parsesetreg(getsubreg(oper.opr.basereg));
                       if (getsupreg(tempreg)-getsupreg(oper.opr.basereg))>=4 then
                         Message(asmr_e_a64_regset_too_large);
                       if getsupreg(tempreg)<>((getsupreg(oper.opr.basereg)+oper.opr.nregs) mod 32) then
@@ -1026,7 +1046,7 @@ Unit racpugas;
           AS_REGISTER:
             Begin
               { save the type of register used. }
-              tempreg:=parsereg;
+              tempreg:=parsereg(R_SUBNONE);
               regindex:=255;
               if (getregtype(tempreg)=R_MMREGISTER) and
                  (actasmtoken=AS_LBRACKET) then
@@ -1175,6 +1195,8 @@ Unit racpugas;
         { clear opcode }
         actopcode:=A_None;
         actcondition:=C_None;
+        actinsmmsubreg:=R_SUBNONE;
+        actinsmmsubregfixed:=false;
 
         { b.cond ? }
         if (length(hs)=4) and
@@ -1191,7 +1213,6 @@ Unit racpugas;
 
         (* ldN(r)/stN.size ? (shorthand for "ldN(r)/stN { Vx.size, Vy.size } ..."
           supported by clang and possibly gas *)
-        actinsmmsubreg:=R_SUBNONE;
         if (length(s)>=5) and
            (((hs[1]='L') and
              (hs[2]='D')) or
@@ -1205,6 +1226,7 @@ Unit racpugas;
             actinsmmsubreg:=ParseArrangementSpecifier(copy(hs,4+ord(hs[4]='R'),255));
             if actinsmmsubreg=R_SUBNONE then
               exit;
+            actinsmmsubregfixed:=true;
             actopcode:=ldst14[hs[1]='S',hs[4]='R',hs[3]];
             actasmtoken:=AS_OPCODE;
             if actopcode<>A_NONE then
