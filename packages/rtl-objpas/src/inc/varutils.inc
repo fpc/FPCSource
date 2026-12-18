@@ -290,22 +290,28 @@ begin
     Result:=SafeArrayLock(psa);
 end;
 
+{ counted unsigned, as SafeArrayDataSize counts: before an empty dimension the count so far
+  can pass High(Integer) }
 Function SafeArrayElementTotal(psa: PVarArray): Integer;
 
 var
   I: Integer;
+  Total: QWord;
 
 begin
-  Result:=1;
+  Total:=1;
   With psa^ do
    for I:=0 to DimCount - 1 do
-     Result:=Result*Bounds[I].ElementCount;
+     Total:=Total*Longword(Bounds[I].ElementCount);
+  Result:=Integer(Total);
 end;
 
-{ The size in bytes of psa's data when dimension 0 holds aCount elements. False when the
-  element count does not fit an Integer, which SafeArrayElementTotal returns, or the size
-  does not fit a SizeInt }
-Function SafeArrayDataSize(psa: PVarArray; aCount: Longint; out aSize: SizeUInt): Boolean;
+{ The element count and the size in bytes of psa's data when dimension 0 holds aCount elements.
+  Each count is unsigned, as in an OLE safe array, and the dimensions are counted from dimension
+  0 on, the count so far fitting 32 bits at each step, so an empty dimension counted early makes
+  the count 0. False when the count so far does not fit 32 bits, the element count does not
+  fit an Integer, or the size does not fit a SizeInt }
+Function SafeArrayDataSize(psa: PVarArray; aCount: Longint; out aTotal: Integer; out aSize: SizeUInt): Boolean;
 
 var
   I: Integer;
@@ -313,24 +319,24 @@ var
 
 begin
   Result:=False;
+  aTotal:=0;
   aSize:=0;
   With psa^ do
     begin
     if DimCount=0 then
       Total:=1
-    else if aCount<0 then
-      exit
     else
-      Total:=QWord(aCount);
-    { each product stays below 2^62: both factors are below 2^31 }
+      Total:=Longword(aCount);
+    { each product stays below 2^64: both factors are below 2^32 }
     for I:=1 to DimCount - 1 do
       begin
-      if (Total>QWord(High(Integer))) or (Bounds[I].ElementCount<0) then
+      if Total>High(Longword) then
         exit;
-      Total:=Total*QWord(Bounds[I].ElementCount);
+      Total:=Total*Longword(Bounds[I].ElementCount);
       end;
     if (Total>QWord(High(Integer))) or (ElementSize<0) then
       exit;
+    aTotal:=Integer(Total);
     Total:=Total*QWord(ElementSize);
     if Total>QWord(High(SizeInt)) then
       exit;
@@ -512,6 +518,7 @@ end;
 Function SafeArrayAllocData(psa: PVarArray): HRESULT;stdcall;
 var
   First: Longint;
+  Count: Integer;
   Size: SizeUInt;
 begin
   try
@@ -519,7 +526,7 @@ begin
       First:=0
     else
       First:=psa^.Bounds[0].ElementCount;
-    if not SafeArrayDataSize(psa,First,Size) then
+    if not SafeArrayDataSize(psa,First,Count,Size) then
       Exit(VAR_OUTOFMEMORY);
     With psa^ do
       begin
@@ -588,7 +595,7 @@ Function SafeArrayRedim(psa: PVarArray; const NewBound: TVarArrayBound): HRESULT
 
 var
   vat: TVariantArrayType;
-  i, D,j,count : Integer;
+  D,j,count,NewCount : Integer;
   P : Pointer;
   OldSize, NewSize : SizeUInt;
 
@@ -598,18 +605,16 @@ begin
     exit;
   if (psa^.Flags and ARR_FIXEDSIZE) <> 0 then
     Exit(VAR_INVALIDARG);
-  if not SafeArrayDataSize(psa,NewBound.ElementCount,NewSize) then
+  if not SafeArrayDataSize(psa,NewBound.ElementCount,NewCount,NewSize) then
     Exit(VAR_OUTOFMEMORY);
   Result:=SafeArrayLock(psa);
   if Result<>VAR_OK then
     exit;
   try
-    D:=NewBound.ElementCount - psa^.Bounds[0].ElementCount;
-    for i:=1 to psa^.DimCount - 1 do
-      D:=D*psa^.Bounds[i].ElementCount;
+    Count:=SafeArrayElementTotal(psa);
+    D:=NewCount-Count;
     if D<>0 then
       begin
-      Count:=SafeArrayElementTotal(psa);
       if D<0 then
         begin
         vat:=VariantArrayType(psa);
