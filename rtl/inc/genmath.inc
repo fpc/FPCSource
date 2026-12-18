@@ -1979,7 +1979,7 @@ function TExtended80Rec.GetSign : Boolean;
 
 procedure TExtended80Rec.SetSign(s : Boolean);
   begin
-    _Exp:=(_Exp and $7ffff) or (ord(s) shl 15);
+    _Exp:=(_Exp and $7fff) or (ord(s) shl 15);
   end;
 
 {
