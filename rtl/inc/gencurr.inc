@@ -38,26 +38,25 @@
 {$ifndef FPUNONE}
     function round(c : currency) : int64;
       var
-        rem, absrem: currency;
+        scaled, rem: int64;
       begin
         { see trunc }
 {$ifdef cpujvm}
-        result := int64(c) div 10000;
+        scaled := int64(c);
 {$else cpujvm}
-        result := PInt64(@c)^ div 10000;
+        scaled := PInt64(@c)^;
 {$endif cpujvm}
-        rem := c - currency(result);
+        result := scaled div 10000;
+        rem := scaled mod 10000;
         case softfloat_rounding_mode of
           rmNearest:
             begin
-              absrem := abs(rem);
-              if (absrem > 0.5) or
-                 ((absrem = 0.5) and
-                  odd(result)) then
-                if (rem > 0) then
-                  inc(result)
-                else
-                  dec(result)
+              if (rem > 5000) or
+                 ((rem = 5000) and odd(result)) then
+                inc(result)
+              else if (rem < -5000) or
+                      ((rem = -5000) and odd(result)) then
+                dec(result);
             end;
           rmDown:
             begin
