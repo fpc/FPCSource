@@ -252,7 +252,12 @@ function signed_mixed_ref(l : longint) : longint;
       result:=0;
   end;
 
+{ The loop over i generates
+  range/overflow errors,
+  thus disable range and overflow checks explicitly }
 
+{$R-}
+{$Q-}
 var
   i : longint;
   j : int64;
