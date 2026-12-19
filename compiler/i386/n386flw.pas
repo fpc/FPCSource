@@ -507,6 +507,7 @@ procedure ti386tryexceptnode.pass_generate_code;
     hlist : tasmlist;
     onnodecount : tai_const;
     sym : tasmsymbol;
+    oldpos: tfileposinfo;
   label
     errorexit;
   begin
@@ -591,6 +592,8 @@ procedure ti386tryexceptnode.pass_generate_code;
     if codegenerror then
       goto errorexit;
 
+    oldpos:=current_filepos;
+    current_filepos:=fileinfo_end;
     emit_scope_end;
     { jump over except handlers }
     cg.a_jmp_always(current_asmdata.CurrAsmList,endexceptlabel);
@@ -613,6 +616,7 @@ procedure ti386tryexceptnode.pass_generate_code;
         emit_scope_end;
         cg.a_jmp_always(current_asmdata.CurrAsmList,oldContinueLabel);
       end;
+    current_filepos:=oldpos;
 
     { target for catch-all handler }
     cg.a_label(current_asmdata.CurrAsmList,exceptlabel);
@@ -664,18 +668,21 @@ procedure ti386tryexceptnode.pass_generate_code;
         hlist.free;
       end;
 
+    oldpos:=current_filepos;
     cg.a_label(current_asmdata.CurrAsmList,lastonlabel);
     if assigned(t1) then
       begin
         { here we don't have to reset flowcontrol           }
         { the default and on flowcontrols are handled equal }
         secondpass(t1);
+        current_filepos:=fileinfo_end;
         cg.g_call(current_asmdata.CurrAsmList,'FPC_DONEEXCEPTION');
         if (flowcontrol*[fc_exit,fc_break,fc_continue]<>[]) then
           cg.a_jmp_always(current_asmdata.CurrAsmList,endexceptlabel);
       end;
     exceptflowcontrol:=flowcontrol;
 
+    current_filepos:=fileinfo_end;
     if fc_exit in exceptflowcontrol then
       begin
         { do some magic for exit in the try block }
@@ -699,6 +706,7 @@ procedure ti386tryexceptnode.pass_generate_code;
       end;
 
     cg.a_label(current_asmdata.CurrAsmList,endexceptlabel);
+    current_filepos:=oldpos;
 
 errorexit:
     { restore all saved labels }
