@@ -1006,11 +1006,29 @@ implementation
    {
      get the current date in a string YY/MM/DD
    }
+      const
+        SECONDS_PER_DAY=86400;
       var
         st: TSystemTime;
+        SourceDateEpoch: string;
+        UnixTimestamp: Int64;
+        DT: TDateTime;
+        Year,Month,Day: Word;
       begin
-        GetLocalTime(st);
-        getdatestr:=L0(st.Year)+'/'+L0(st.Month)+'/'+L0(st.Day);
+        SourceDateEpoch := GetEnvironmentVariable('SOURCE_DATE_EPOCH');
+
+        if Length(SourceDateEpoch) > 0 then
+        begin
+          UnixTimestamp := StrToInt64(SourceDateEpoch);
+          DT := EncodeDate(1970, 1, 1) + (UnixTimestamp div SECONDS_PER_DAY);
+          DecodeDate(DT, Year, Month, Day);
+          getdatestr := L0(Year) + '/' + L0(Month) + '/' + L0(Day);
+        end
+        else
+        begin
+          GetLocalTime(st);
+          getdatestr:=L0(st.Year)+'/'+L0(st.Month)+'/'+L0(st.Day);
+        end;
       end;
 
 
