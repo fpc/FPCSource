@@ -98,6 +98,18 @@ function VariantCopy(var VargDest: TVarData; const VargSrc: TVarData): HRESULT;s
 begin
   if @VargSrc = @VargDest then
     Exit(VAR_OK);
+  { a reference to a value of an unknown type is refused, as Windows does }
+  if (VargSrc.VType and (varByRef or varArray)) = varByRef then
+    case VargSrc.VType and not varByRef of
+      varEmpty..varDecimal,
+      varShortInt..varQWord,
+      { VT_INT and VT_UINT }
+      $16, $17,
+      varRecord, varString, varAny, varUString:
+        ;
+      else
+        Exit(VAR_BADVARTYPE);
+    end;
   Result:=VariantClear(VargDest);
   if Result<>VAR_OK then
     exit;
