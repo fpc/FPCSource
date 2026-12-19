@@ -1464,7 +1464,7 @@ implementation
         old_block_type : tblock_type;
         excepTSymtable : TSymtable;
         oldcurrent_exceptblock: integer;
-        filepostry,filepos_handler : tfileposinfo;
+        filepostry,filepos_handler,filepos_on: tfileposinfo;
       begin
         p_default:=nil;
         p_specific:=nil;
@@ -1519,8 +1519,10 @@ implementation
               begin
                 last:=nil;
                 repeat
+                  filepos_on := current_filepos;
                   read_on_head(ot,excepTSymtable);
                   hp:=connode.create(nil,statement);
+                  tonnode(hp).fileinfo := filepos_on;
                   add_on_node(hp,ot,excepTSymtable,p_specific,last);
                   if not try_to_consume(_SEMICOLON) then
                     break;

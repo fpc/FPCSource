@@ -89,6 +89,7 @@ end;
 procedure tx64onnode.pass_generate_code;
   var
     exceptvarsym : tlocalvarsym;
+    oldpos: tfileposinfo;
   begin
     if (target_info.system<>system_x86_64_win64) then
       begin
@@ -119,6 +120,9 @@ procedure tx64onnode.pass_generate_code;
     if assigned(right) then
       secondpass(right);
 
+    oldpos := current_filepos;
+    current_filepos := fileinfo_end;
+
     { deallocate exception symbol }
     if assigned(exceptvarsym) then
       begin
@@ -127,6 +131,7 @@ procedure tx64onnode.pass_generate_code;
       end;
     cg.g_call(current_asmdata.CurrAsmList,'FPC_DONEEXCEPTION');
     cg.a_jmp_always(current_asmdata.CurrAsmList,endexceptlabel);
+    current_filepos := oldpos;
   end;
 
 { tx64tryfinallynode }

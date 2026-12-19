@@ -90,6 +90,7 @@ procedure ti386onnode.pass_generate_code;
   var
     oldflowcontrol : tflowcontrol;
     exceptvarsym : tlocalvarsym;
+    oldpos: tfileposinfo;
   begin
     if (target_info.system<>system_i386_win32) then
       begin
@@ -123,6 +124,9 @@ procedure ti386onnode.pass_generate_code;
     if assigned(right) then
       secondpass(right);
 
+    oldpos := current_filepos;
+    current_filepos := fileinfo_end;
+
     { deallocate exception symbol }
     if assigned(exceptvarsym) then
       begin
@@ -133,6 +137,7 @@ procedure ti386onnode.pass_generate_code;
     cg.a_jmp_always(current_asmdata.CurrAsmList,endexceptlabel);
 
     flowcontrol:=oldflowcontrol+(flowcontrol-[fc_inflowcontrol]);
+    current_filepos := oldpos;
   end;
 
 { ti386tryfinallynode }

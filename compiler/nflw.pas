@@ -270,6 +270,7 @@ interface
        tonnode = class(tbinarynode)
           excepTSymtable : TSymtable;
           excepttype : tobjectdef;
+          fileinfo_end  : tfileposinfo;
           constructor create(l,r:tnode);virtual;
           destructor destroy;override;
           constructor ppuload(t:tnodetype;ppufile:tcompilerppufile);override;
@@ -2965,6 +2966,7 @@ implementation
          inherited create(onn,l,r);
          excepTSymtable:=nil;
          excepttype:=nil;
+         fileinfo_end  := current_filepos;
       end;
 
 
