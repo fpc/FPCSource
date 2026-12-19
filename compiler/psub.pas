@@ -843,6 +843,7 @@ implementation
                         exceptblock
                       end
                     }
+                    current_filepos:=exitpos;
                     addstatement(newstatement,ctryexceptnode.create(
                       tocode,
                       nil,
@@ -941,14 +942,15 @@ implementation
             cnodeutils.procdef_block_add_implicit_finalize_nodes(procdef,codestatement);
             temps_finalized:=true;
 
-            current_filepos:=entrypos;
             wrappedbody:=ctryfinallynode.create_implicit(code,finalcode);
+            wrappedbody.fileinfo:=entrypos;
             ttryfinallynode(wrappedbody).fileinfo_fin:=exitpos;
             { afterconstruction must be called after finalizetemps, because it
                has to execute after the temps have been finalised in case of a
                refcounted class (afterconstruction decreases the refcount
                without freeing the instance if the count becomes nil, while
                the finalising of the temps can free the instance) }
+            current_filepos:=entrypos;
             maybe_add_constructor_wrapper(wrappedbody,true);
             addstatement(newstatement,wrappedbody);
             addstatement(newstatement,exitlabel_asmnode);
