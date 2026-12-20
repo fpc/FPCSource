@@ -54,6 +54,8 @@ type
     procedure TestFixedWideCharDataConvert;
     // TFMTBCDField.AsCurrency stores the value whatever the scale of the field
     procedure TestFMTBCDAsCurrency;
+    // A null TLongWordField has an empty AsString, as the other numeric fields
+    procedure TestLongWordNullAsString;
     // TParam.AssignFromField and AssignToField take the text of a wide memo field
     procedure TestParamWideMemo;
     // A Null parameter assigned to a field clears the field
@@ -581,6 +583,36 @@ begin
       Store(-1.5);
       end;
     lData.Post;
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestLongWordNullAsString;
+var
+  lData: TBufDataset;
+  lField: TField;
+begin
+  lData:=TBufDataset.Create(nil);
+  try
+    { a persistent field, so that it outlives Close }
+    lField:=TLongWordField.Create(lData);
+    lField.FieldName:='W';
+    lField.DataSet:=lData;
+    lData.CreateDataset;
+    lData.Append;
+    AssertTrue('null in a new record',lField.IsNull);
+    AssertEquals('AsString of null','',lField.AsString);
+    AssertEquals('AsAnsiString of null','',lField.AsAnsiString);
+    lField.AsLongWord:=0;
+    AssertEquals('AsString of 0','0',lField.AsString);
+    lField.AsLongWord:=High(LongWord);
+    AssertEquals('AsString of High(LongWord)','4294967295',lField.AsString);
+    lField.Clear;
+    AssertEquals('AsString after Clear','',lField.AsString);
+    lData.Post;
+    lData.Close;
+    AssertEquals('AsString of a closed dataset''s field','',lField.AsString);
   finally
     lData.Free;
   end;

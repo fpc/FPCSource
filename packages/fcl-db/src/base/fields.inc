@@ -2182,8 +2182,12 @@ begin
 end;
 
 function TLongWordField.GetAsString: string;
+var L : LongWord;
 begin
-  Result:=IntToStr(GetAsLongWord);
+  If GetValue(L) then
+    Result:=IntToStr(L)
+  else
+    Result:='';
 end;
 
 function TLongWordField.GetAsVariant: variant;
