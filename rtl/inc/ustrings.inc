@@ -1855,12 +1855,12 @@ end;
               $d800..$dbff:
                 {High Surrogates}
                 begin
-                  if j+3>=maxj then
-                    break;
                   if (i+1<sourcechars) and
                      (word(Source[i+1]) >= $dc00) and
                      (word(Source[i+1]) <= $dfff) then
                     begin
+                      if j+3>=maxj then
+                        break;
                       { $d7c0 is ($d800 - ($10000 shr 10)) }
                       lw:=(longword(lw-$d7c0) shl 10) + (ord(source[i+1]) xor $dc00);
                       Dest[j]:=AnsiChar($f0 or (lw shr 18));
@@ -1869,7 +1869,19 @@ end;
                       Dest[j+3]:=AnsiChar($80 or (lw and $3f));
                       inc(j,4);
                       inc(i);
+                    end
+                  else
+                    begin
+                      { a high surrogate without its low surrogate }
+                      Dest[j]:='?';
+                      inc(j);
                     end;
+                end;
+              $dc00..$dfff:
+                begin
+                  { a low surrogate without its high surrogate }
+                  Dest[j]:='?';
+                  inc(j);
                 end;
               end;
             inc(i);
@@ -1896,8 +1908,12 @@ end;
                     begin
                       inc(j,4);
                       inc(i);
-                    end;
+                    end
+                  else
+                    inc(j);
                 end;
+              $dc00..$dfff:
+                inc(j);
             end;
             inc(i);
           end;

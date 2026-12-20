@@ -70,12 +70,16 @@ end;
 
 
 var
-  lTwo, lThree, lFour: UnicodeString;
+  lTwo, lThree, lFour, lHigh, lLow, lE9: UnicodeString;
+  lBuf: array[0..7] of Byte;
 
 begin
   lTwo:=#$0100#$0100;
   lThree:=#$3400#$3400;
   lFour:=#$D83D#$DE00;
+  lHigh:=#$D800;
+  lLow:=#$DC00;
+  lE9:=UnicodeChar($E9);
 
   CheckToUtf8(10,'ab',0,'');
   CheckToUtf8(20,'ab',1,'');
@@ -93,6 +97,26 @@ begin
   CheckToUtf8(140,lFour,4,'');
   CheckToUtf8(150,'a'+lFour,6,'a'#$F0#$9F#$98#$80);
   CheckToUtf8(160,'a'+lFour,5,'a');
+  { a surrogate without its partner becomes '?', in the size the counting form
+    gives, and the text after it is kept }
+  CheckToUtf8(170,'a'+lHigh+'b',4,'a?b');
+  CheckToUtf8(180,'a'+lLow+'b',4,'a?b');
+  CheckToUtf8(190,lHigh+lHigh,3,'??');
+  CheckToUtf8(195,'a'+lHigh,3,'a?');
+  CheckToUtf8(500,lHigh,1,'');
+  CheckToUtf8(505,lHigh,2,'?');
+  CheckToUtf8(510,lLow,2,'?');
+  CheckToUtf8(515,UnicodeChar($DBFF)+'b',3,'?b');
+  CheckToUtf8(520,UnicodeChar($DFFF)+'b',3,'?b');
+  CheckToUtf8(525,UnicodeChar($D7FF),4,#$ED#$9F#$BF);
+  CheckToUtf8(530,UnicodeChar($E000),4,#$EE#$80#$80);
+  { the valid pair after a surrogate without its partner is kept whole }
+  CheckToUtf8(535,lHigh+lHigh+lLow,6,'?'#$F0#$90#$80#$80);
+  CheckToUtf8(540,lHigh+lHigh+lLow,5,'?');
+  CheckToUtf8(545,lLow+lHigh+lLow,6,'?'#$F0#$90#$80#$80);
+  CheckToUtf8(550,lHigh+lE9,4,'?'#$C3#$A9);
+  CheckToUtf8(555,lHigh+UnicodeChar($3400),5,'?'#$E3#$90#$80);
+  CheckToUtf8(560,UnicodeChar($DBFF)+UnicodeChar($DFFF),5,#$F4#$8F#$BF#$BF);
 
   CheckToUnicode(210,'ab',0,'');
   CheckToUnicode(220,'ab',1,'');
@@ -111,5 +135,18 @@ begin
     halt(401);
   if Utf8ToUnicode(nil,0,PAnsiChar(RawByteString(#$F0#$9F#$98#$80)),4)<>3 then
     halt(402);
+  if UnicodeToUtf8(nil,0,PUnicodeChar(lHigh+lE9),2)<>4 then
+    halt(403);
+  if UnicodeToUtf8(nil,0,PUnicodeChar('a'+lLow+'b'),3)<>4 then
+    halt(404);
+  if UnicodeToUtf8(nil,0,PUnicodeChar(lHigh+lHigh+lLow),3)<>6 then
+    halt(405);
+  { a pair cut by SourceChars: its high surrogate has no partner }
+  if UnicodeToUtf8(nil,0,PUnicodeChar(lFour),1)<>2 then
+    halt(406);
+  FillChar(lBuf,SizeOf(lBuf),$FF);
+  if (UnicodeToUtf8(PAnsiChar(@lBuf[0]),SizeOf(lBuf),PUnicodeChar(lFour),1)<>2) or
+     (lBuf[0]<>Ord('?')) or (lBuf[1]<>0) or (lBuf[2]<>$FF) then
+    halt(407);
   writeln('ok');
 end.
