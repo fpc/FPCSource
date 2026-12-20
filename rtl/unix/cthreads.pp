@@ -51,9 +51,11 @@
 {$define has_schedparam}
 {$endif}
 
-{ a thread's stack can be asked for (pthread_getattr_np), and a stack walk reads
-  a frame record of two pointers at the frame's address }
-{$if (defined(linux) or defined(android)) and (defined(cpux86_64) or defined(cpuaarch64))}
+{ The C library can tell a thread's stack (pthread_getattr_np), and a stack walk
+  on these processors reads no more than two pointers above the frame's address.
+  Thumb-1 code has no stack walk }
+{$if (defined(linux) or defined(android)) and not defined(cputhumb) and
+     (defined(cpui386) or defined(cpux86_64) or defined(cpuarm) or defined(cpuaarch64))}
 {$define has_stack_walk_top}
 {$endif}
 
@@ -276,7 +278,7 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
 
 {$ifdef has_stack_walk_top}
     { Sets StackWalkTop to the top of the calling thread's stack as the C
-      library reports it, less the two pointers of a frame record on this CPU,
+      library reports it, less the two pointers a frame record can take there,
       so that a stack walk in a library reads a frame record only inside the
       stack. It stays nil, and the walk unbounded, where the C library cannot
       tell the stack }
