@@ -248,11 +248,17 @@ begin
   List.Exchange(2,3);
 end;
 
+{$push}
+{ Avoid compile time error }
+{ We want to generate a run time exception in this method }
+
+{$R-}
 procedure TTestTList.AccessNegativeIndex;
 
 begin
   List[-1];
 end;
+{$pop}
 
 procedure TTestTList.AccessTooBigIndex;
 
