@@ -1318,6 +1318,14 @@ implementation
                    exclude(varstateflags,vsf_must_be_valid);
                  p:=tunarynode(p).left;
                end;
+             inlinen :
+               begin
+                 { aligned, unaligned and volatile keep the location of their argument }
+                 if tinlinenode(p).inlinenumber in [in_aligned_x,in_unaligned_x,in_volatile_x] then
+                   p:=tcallparanode(tinlinenode(p).left).left
+                 else
+                   break;
+               end;
              { do not parse calln }
              calln :
                break;

@@ -4864,7 +4864,7 @@ implementation
     procedure tinlinenode.mark_write;
       begin
         case inlinenumber of
-	  in_aligned_x, in_unaligned_x:
+	  in_aligned_x, in_unaligned_x, in_volatile_x:
            tcallparanode(left).left.mark_write;
         else
           inherited mark_write;

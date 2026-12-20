@@ -2,7 +2,8 @@
 { an assignment to a part of a variable does not make a preceding assignment
   to the whole variable dead, the other parts keep their values; the same
   applies to an assignment to a variable typecasted to a managed type, it
-  releases the old value }
+  releases the old value; aligned, unaligned and volatile keep the location
+  of their argument }
 program tdeadstr5;
 
 {$mode objfpc}
@@ -64,6 +65,32 @@ function managedintf(p : pointer;const i : IInterface) : boolean;
     IInterface(p):=nil;
   end;
 
+function managedunaligned(p : pointer;const s : ansistring) : boolean;
+  begin
+    p:=nil;
+    unaligned(ansistring(p)):=s;
+    result:=ansistring(p)=s;
+    ansistring(p):='';
+  end;
+
+function fvolatile(v : longint) : int64;
+  var
+    x : int64;
+  begin
+    x:=$1122334455667788;
+    trec64(volatile(x)).lo:=v;
+    fvolatile:=x;
+  end;
+
+function fvolatileconst : longint;
+  var
+    x : longint;
+  begin
+    x:=1;
+    volatile(x):=2;
+    fvolatileconst:=x;
+  end;
+
 begin
   if f64(5)<>$1122334400000005 then
     halt(1);
@@ -75,5 +102,11 @@ begin
     halt(4);
   if not(managedintf(pointer(1),TInterfacedObject.Create)) then
     halt(5);
+  if not(managedunaligned(pointer(1),paramstr(0))) then
+    halt(6);
+  if fvolatile(5)<>$1122334400000005 then
+    halt(7);
+  if fvolatileconst<>2 then
+    halt(8);
   writeln('ok');
 end.
