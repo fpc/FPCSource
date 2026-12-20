@@ -34,6 +34,8 @@ type
     procedure TestObjectFieldSize;
     // Setting BlockReadSize through a TDataSet reference reaches an override of SetBlockReadSize
     procedure TestBlockReadSizeOverride;
+    // MoveBy through a TDataSet reference reaches an override
+    procedure TestMoveByOverride;
     // TFieldDef.FieldClass and CreateField use GetFieldClass(FieldDef), which defaults to GetFieldClass(FieldType)
     procedure TestGetFieldClassPerFieldDef;
     // Default Size of TGuidField, TStringField and TWideStringField
@@ -81,6 +83,13 @@ Type
   public
     Calls: Integer;
     Seen: Integer;
+  end;
+
+  { Dataset that records the distance MoveBy is called with }
+  TMoveByDataSet = class(TBareDataSet)
+  public
+    Distance: Longint;
+    function MoveBy(aDistance: Longint): Longint; override;
   end;
 
   { Dataset that chooses the field class of the field definition W64 }
@@ -671,6 +680,31 @@ begin
     AssertTrue('An inactive dataset refuses a positive BlockReadSize',lRaised);
   finally
     lBare.Free;
+  end;
+end;
+
+function TMoveByDataSet.MoveBy(aDistance: Longint): Longint;
+begin
+  Distance:=aDistance;
+  Result:=1;
+end;
+
+procedure TTestBasics.TestMoveByOverride;
+var
+  lMoveBy: TMoveByDataSet;
+  lDataSet: TDataSet;
+begin
+  lMoveBy:=TMoveByDataSet.Create(nil);
+  try
+    lDataSet:=lMoveBy;
+    AssertEquals('Result of the override',1,lDataSet.MoveBy(5));
+    AssertEquals('Distance seen by the override',5,lMoveBy.Distance);
+    lDataSet.Next;
+    AssertEquals('Distance when Next is called',1,lMoveBy.Distance);
+    lDataSet.Prior;
+    AssertEquals('Distance when Prior is called',-1,lMoveBy.Distance);
+  finally
+    lMoveBy.Free;
   end;
 end;
 

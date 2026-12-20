@@ -2081,7 +2081,7 @@ type
     procedure Last;
     function Locate(const KeyFields: string; const KeyValues: Variant; Options: TLocateOptions) : boolean; virtual;
     function Lookup(const KeyFields: string; const KeyValues: Variant; const ResultFields: string): Variant; virtual;
-    function MoveBy(Distance: Longint): Longint;
+    function MoveBy(Distance: Longint): Longint; virtual;
     procedure Next;
     procedure Open;
     procedure Post; virtual;
