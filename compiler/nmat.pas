@@ -147,30 +147,14 @@ implementation
     function tmoddivnode.simplify(forinline : boolean):tnode;
       var
         rv,lv : tconstexprint;
-        identity : int64;
         hp: tnode;
       begin
         result:=nil;
 
-        { with only one Currency operand, the other one is not scaled yet:
-          wait for the simplification after the type conversions, as a
-          modulo of Currency depends on the scaling }
-        if (nodetype=modn) and
-           (is_currency(left.resultdef)<>is_currency(right.resultdef)) then
-          exit;
-
         if is_constintnode(right) then
           begin
-            { a scaled Currency divisor of 1 is 10000, but mod works on the
-              raw values, so x mod y is only 0 for a raw y of 1 or -1 }
-            if (nodetype=divn) and
-               is_currency(right.resultdef) and
-               (nf_is_currency in right.flags) then
-              identity:=10000
-            else
-              identity:=1;
             rv:=tordconstnode(right).value;
-            if rv = identity then
+            if rv = 1 then
               begin
                 case nodetype of
                   modn:
@@ -194,7 +178,7 @@ implementation
             { the following simplification is also required for correctness
               on x86, as its transformation of divisions by constants to
               multiplications and shifts does not handle -1 correctly }
-            if (rv=-identity) and
+            if (rv=-1) and
                (nodetype=divn) then
               begin
                 result:=cunaryminusnode.create(left);
@@ -208,7 +192,7 @@ implementation
                  { recover }
                  tordconstnode(right).value := 1;
                end
-            else if (rv=-identity) and
+            else if (rv=-1) and
               (nodetype=modn) then
               begin
                 result:=cordconstnode.create(0,left.resultdef,true);
@@ -292,7 +276,7 @@ implementation
     function tmoddivnode.pass_typecheck:tnode;
       var
         else_block,
-        hp,l,r,t : tnode;
+        t : tnode;
         rd,ld : torddef;
         else_statements,
         statements : tstatementnode;
@@ -320,17 +304,23 @@ implementation
          maybe_call_procvar(right,true);
 
          { allow operator overloading }
-         t:=self;
-         if isbinaryoverloaded(t,[]) then
+         if not(nf_internal in flags) then
            begin
-              result:=t;
-              exit;
+             t:=self;
+             if isbinaryoverloaded(t,[]) then
+               begin
+                  result:=t;
+                  exit;
+               end;
            end;
 
-         { we need 2 orddefs always }
-         if (left.resultdef.typ<>orddef) then
+         { we need 2 orddefs always; currency is not allowed except for internal
+           rescaling divisions created by the compiler }
+         if (left.resultdef.typ<>orddef) or
+            (not(nf_internal in flags) and is_currency(left.resultdef)) then
            inserttypeconv(left,sinttype);
-         if (right.resultdef.typ<>orddef) then
+         if (right.resultdef.typ<>orddef) or
+            (not(nf_internal in flags) and is_currency(right.resultdef)) then
            inserttypeconv(right,sinttype);
          if codegenerror then
            exit;
@@ -463,57 +453,6 @@ implementation
          result:=simplify(false);
          if assigned(result) then
            exit;
-
-         { when the result is currency we need some extra code for
-           division. this should not be done when the divn node is
-           created internally }
-         if (nodetype=divn) and
-            not(nf_internal in flags) and
-            not(nf_is_currency in flags) and
-            is_currency(resultdef) and
-            (nf_is_currency in left.flags) then
-          begin
-            if (nf_is_currency in right.flags) then
-              begin
-                { Create a copy of the node but avoid processing the left and right
-                  nodes again unnecessarily }
-                l:=left;
-                left:=nil;
-                r:=right;
-                right:=nil;
-                t:=getcopy;
-                tbinarynode(t).left:=l;
-                tbinarynode(t).right:=r;
-
-                if s64currencytype.typ = floatdef then
-                  hp:=caddnode.create_internal(muln,t,crealconstnode.create_currency_scalar(s64currencytype))
-                else
-                  hp:=caddnode.create_internal(muln,t,cordconstnode.create_currency_scalar(s64currencytype));
-                include(hp.flags,nf_is_currency);
-                result:=hp;
-              end
-            else
-              begin
-                { If dividing a Currency by a non-Currency integer, the result
-                  is already scaled }
-                include(flags,nf_is_currency);
-              end;
-          end;
-
-         { When calculating A mod B, the result is already scaled if both are
-           Currency, and if B is a non-Currency integer, then it must be
-           converted. }
-         if (nodetype=modn) and
-            not(nf_internal in flags) and
-            not(nf_is_currency in flags) and
-            is_currency(resultdef) and
-            (nf_is_currency in left.flags) then
-          begin
-            if not (nf_is_currency in right.flags) then
-              inserttypeconv(right,s64currencytype);
-
-            include(flags,nf_is_currency)
-          end;
 
          if (nodetype=modn) and (mdnf_isomod in moddivnodeflags) then
            begin

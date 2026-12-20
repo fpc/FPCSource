@@ -398,7 +398,14 @@ implementation
                                        is_currency(rd)
                                      )
                                    ) and
-                                   (treetyp in (bit_manipulation_operators+numerical_operators))
+                                   (
+                                     (treetyp in (bit_manipulation_operators+rational_operators)) or
+                                     (
+                                       is_integer(ld) and
+                                       is_integer(rd) and
+                                       (treetyp in [divn,modn])
+                                     )
+                                   )
                                  ) or
                                  (
                                    is_fpu(rd) and
