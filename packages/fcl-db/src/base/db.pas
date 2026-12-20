@@ -395,6 +395,7 @@ type
     function GetNewValue: Variant; virtual;
     function GetIsNull: Boolean; virtual;
     function GetParentComponent: TComponent; override;
+    function GetSize: Integer; virtual;
     procedure GetText(var AText: string; ADisplayText: Boolean); virtual;
     function HasParent: Boolean; override;
     procedure Notification(AComponent: TComponent; Operation: TOperation); override;
@@ -480,7 +481,7 @@ type
     property Offset: word read FOffset;
     // Position of the array element or object member definition in DataSet.FieldDefList the field is bound to, -1 for other fields
     property FieldDefListIndex: Longint read FFieldDefListIndex;
-    property Size: Integer read FSize write SetSize;
+    property Size: Integer read GetSize write SetSize;
     property Text: string read GetEditText write SetEditText;
     property ValidChars : TFieldChars read FValidChars write FValidChars;
     property Value: variant read GetAsVariant write SetAsVariant;
@@ -1267,6 +1268,9 @@ type
 { TADTField }
 
   TADTField = class(TObjectField)
+  protected
+    // The number of child fields, with those of child ADT fields
+    function GetSize: Integer; override;
   public
     constructor Create(AOwner: TComponent); override;
   end;

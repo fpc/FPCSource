@@ -1097,9 +1097,13 @@ var
   lObject: TObjectField;
 
 begin
-  lSize:=aField.Size;
   if aField is TArrayField then
-    lSize:=TArrayField(aField).FieldCount;
+    lSize:=TArrayField(aField).FieldCount
+  else if aField is TADTField then
+    // Size is the number of its child fields
+    lSize:=aField.FSize
+  else
+    lSize:=aField.Size;
   Result:=aDefs.FieldDefClass.Create(aDefs,aName,aField.DataType,lSize,aField.Required,aDefs.Count+1);
   with Result do
     begin

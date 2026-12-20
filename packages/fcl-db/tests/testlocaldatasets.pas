@@ -79,6 +79,8 @@ type
     // All fields of a TSdfDataSet and of a TFixedFormatDataSet are read and written
     procedure TestSdfFields;
     procedure TestFixedFormatFields;
+    // The field definition made from a persistent ADT field keeps the size that is stored in the field
+    procedure TestADTFieldDefSize;
     // A raising filter event leaves a TSdfDataSet usable
     procedure TestSdfFilterRaises;
     // LoadFromStream of a truncated stream leaves the dataset closed and usable
@@ -969,6 +971,42 @@ begin
   lData:=TFixedFormatDataSet.Create(nil);
   try
     CheckTextFile(lData,'a1 b12345c1','a1 new   c1');
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestADTFieldDefSize;
+var
+  lData: TBufDataset;
+  lADT: TADTField;
+
+  function AddField(aClass: TFieldClass; const aName: string): TField;
+  begin
+    Result:=aClass.Create(lData);
+    Result.FieldName:=aName;
+  end;
+
+var
+  lName: string;
+  lChild: TField;
+begin
+  lData:=TBufDataset.Create(nil);
+  try
+    AddField(TIntegerField,'ID').DataSet:=lData;
+    lADT:=TADTField(AddField(TADTField,'ADDR'));
+    lADT.DataSet:=lData;
+    lADT.Size:=5;
+    for lName in ['Street','City'] do
+      begin
+      lChild:=AddField(TStringField,lName);
+      lChild.Size:=10;
+      lChild.ParentField:=lADT;
+      end;
+    lData.CreateDataset;
+    AssertEquals('Size of the field',2,lADT.Size);
+    AssertEquals('Size of the created definition',5,lData.FieldDefs[1].Size);
+    AssertEquals('Child definitions',2,lData.FieldDefs[1].ChildDefs.Count);
   finally
     lData.Free;
   end;

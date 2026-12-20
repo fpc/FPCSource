@@ -811,6 +811,12 @@ begin
     Result:=FDataset.GetFieldData(Self,Buffer,NativeFormat);
 end;
 
+function TField.GetSize: Integer;
+
+begin
+  Result:=FSize;
+end;
+
 function TField.GetDataSize: Integer;
 
 begin
@@ -4511,6 +4517,18 @@ constructor TADTField.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   SetDataType(ftADT);
+end;
+
+function TADTField.GetSize: Integer;
+
+var
+  i: Integer;
+
+begin
+  Result:=FieldCount;
+  for i:=0 to FieldCount-1 do
+    if Fields[i].DataType=ftADT then
+      Inc(Result,Fields[i].Size);
 end;
 
 { TDataSetField }
