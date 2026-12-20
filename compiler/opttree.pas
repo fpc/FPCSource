@@ -38,7 +38,8 @@ unit opttree;
 
       rationale is that this simplifies data flow analysis
 
-      returns true, if this was successful
+      returns true, if this was successful; if not, the tree might be
+      normalized partially, but it is still valid
 
       changed is set to true if the node tree has been changed, else it is left unchanged,
       so the same variable can be passed to several optimizations
@@ -46,24 +47,39 @@ unit opttree;
     function normalize(var n : tnode;var changed : boolean) : Boolean;
 
   implementation
-
     uses
       verbose,
       globtype,
       cgbase,
       defutil,
-      nbas,nld,ncal,
+      nbas,ncal,nflw,nset,
       nutils,
       pass_1;
 
-    function searchstatements(var n : tnode;arg : pointer) : foreachnoderesult;forward;
+    type
+      { information about the statement being normalized }
+      pnormalizeinfo = ^tnormalizeinfo;
+      tnormalizeinfo = record
+        { the slot in front of the statement: code moved out of the statement
+          is inserted here, the slot is advanced after each insertion so the
+          moved code keeps its order }
+        insertslot : pnode;
+        { the statement itself, code to be executed after it is inserted
+          directly behind it }
+        stmt : tstatementnode;
+        { the block whose result is extracted }
+        valueblock : tnode;
+        success : boolean;
+      end;
 
-    { success pointer shared across recursive searchstatements calls so nested
-      blockns can be processed with the proper arg (their own statement chain) }
     var
-      normalize_success : pboolean;
       { set to true if normalize changed the node tree }
       normalize_changed : boolean;
+
+
+    function normalize_list(var list : tnode) : boolean;forward;
+    function normalize_expr(var n : tnode;info : pnormalizeinfo) : boolean;forward;
+
 
     function hasblock(var n : tnode;arg : pointer) : foreachnoderesult;
       begin
@@ -71,6 +87,7 @@ unit opttree;
         if n.nodetype=blockn then
           result:=fen_norecurse_true;
       end;
+
 
     { scan the block's top-level statements for a tempdeletenode referring to
       the given tempinfo, unlink it (replace its statement slot with a
@@ -97,205 +114,292 @@ unit opttree;
           end;
       end;
 
-    function searchblock(var n : tnode;arg : pointer) : foreachnoderesult;
+
+    { normalizes a block in statement position or a statement which is
+      executed conditionally or repeatedly (a branch of an if or case, a loop
+      body, a try or except block): code moved out of it must not leave it,
+      so a statement which is not a block is put into a new block }
+    function normalize_branch(var n : tnode) : boolean;
+      begin
+        result:=true;
+        if not assigned(n) then
+          exit;
+        if n.nodetype<>blockn then
+          begin
+            if not(foreachnodestatic(n,@hasblock,nil)) then
+              exit;
+            n:=cblocknode.create(cstatementnode.create(n,nil));
+            do_firstpass(n);
+            normalize_changed:=true;
+          end;
+        if assigned(tblocknode(n).left) and (tblocknode(n).left.nodetype<>statementn) then
+          internalerror(2013120502);
+        result:=normalize_list(tblocknode(n).left);
+      end;
+
+
+    procedure insert_before(info : pnormalizeinfo;n : tnode);
       var
-        hp,
-        stmnt : tstatementnode;
-        res : pnode;
-        tempcreatenode : ttempcreatenode;
+        hp : tstatementnode;
+      begin
+        hp:=cstatementnode.create(n,info^.insertslot^);
+        info^.insertslot^:=hp;
+        info^.insertslot:=@hp.right;
+        normalize_changed:=true;
+      end;
+
+
+    procedure insert_after(info : pnormalizeinfo;n : tnode);
+      begin
+        info^.stmt.right:=cstatementnode.create(n,info^.stmt.right);
+        normalize_changed:=true;
+      end;
+
+
+    { moves the tempdelete of a temp used by the result of a block behind the
+      statement }
+    function lift_tempdelete(var n : tnode;arg : pointer) : foreachnoderesult;
+      var
         tempdelnode : ttempdeletenode;
+      begin
+        result:=fen_false;
+        if n.nodetype=temprefn then
+          begin
+            tempdelnode:=block_extract_tempdelete(tblocknode(pnormalizeinfo(arg)^.valueblock),ttemprefnode(n).tempinfo);
+            if assigned(tempdelnode) then
+              insert_after(pnormalizeinfo(arg),tempdelnode);
+          end;
+      end;
+
+
+    { moves the statements of a block used as a value in front of the statement
+      and replaces the block by its result; the result is not copied as the block
+      might be used as a reference, e.g. a range checked array access on the left
+      side of an assignment }
+    function extract_valueblock(var n : tnode;info : pnormalizeinfo) : boolean;
+      var
+        hp : tstatementnode;
+        res : pnode;
         movedblock : tnode;
       begin
-        result:=fen_true;
-        if n.nodetype in [addn,orn] then
+        { search for the result of the block node }
+        res:=nil;
+        hp:=tstatementnode(tblocknode(n).left);
+        while assigned(hp) do
           begin
-            { so far we cannot fiddle with short boolean evaluations containing blocks }
-            if doshortbooleval(n) and foreachnodestatic(n,@hasblock,nil) then
-              begin
-                result:=fen_norecurse_false;
-                exit;
-              end;
+            if assigned(hp.left) then
+              res:=@hp.left;
+            hp:=tstatementnode(hp.right);
+          end;
+        if not(assigned(res)) or
+          not(assigned(tblocknode(n).resultdef)) or
+          is_void(tblocknode(n).resultdef) or
+          not(assigned(res^.resultdef)) or
+          is_void(res^.resultdef) then
+          begin
+            { no value, so the block cannot be extracted, normalize its
+              statements in place }
+            result:=normalize_branch(n);
+            exit;
+          end;
+        { the temps used by the result must live till the end of the statement
+          (otherwise IE 200108231) }
+        info^.valueblock:=n;
+        foreachnodestatic(res^,@lift_tempdelete,info);
+        movedblock:=n;
+        n:=res^;
+        res^:=cnothingnode.create;
+        insert_before(info,movedblock);
+        { the moved block and the result might contain blocks themselves }
+        result:=normalize_list(tblocknode(movedblock).left) and
+          normalize_expr(n,info);
+      end;
+
+
+    { normalizes an expression of the statement described by arg: blocks and
+      call init/cleanup code are moved in front of or behind the statement }
+    function searchexpr(var n : tnode;arg : pointer) : foreachnoderesult;
+      var
+        info : pnormalizeinfo;
+        initblock : tnode;
+      begin
+        info:=pnormalizeinfo(arg);
+        result:=fen_false;
+        if not(info^.success) then
+          begin
+            result:=fen_norecurse_false;
+            exit;
           end;
         case n.nodetype of
+          andn,orn:
+            { the right operand of a short-circuit boolean expression is
+              evaluated conditionally, so nothing can be moved out of it }
+            if doshortbooleval(n) and foreachnodestatic(tbinarynode(n).right,@hasblock,nil) then
+              info^.success:=false;
           calln:
             begin
               if assigned(tcallnode(n).callinitblock) then
                 begin
-                  { create a new statement node and insert it }
-                  hp:=cstatementnode.create(tcallnode(n).callinitblock,pnode(arg)^);
-                  pnode(arg)^:=hp;
-                  { tree moved }
+                  initblock:=tcallnode(n).callinitblock;
                   tcallnode(n).callinitblock:=nil;
-                  normalize_changed:=true;
-                  { process the newly generated block }
-                  foreachnodestatic(pnode(arg)^,@searchstatements,nil);
+                  insert_before(info,initblock);
+                  if not(normalize_list(tblocknode(initblock).left)) then
+                    info^.success:=false;
                 end;
               if assigned(tcallnode(n).callcleanupblock) then
                 begin
-                  { create a new statement node and append it }
-                  hp:=cstatementnode.create(tcallnode(n).callcleanupblock,tstatementnode(pnode(arg)^).right);
-                  tstatementnode(pnode(arg)^).right:=hp;
-                  { tree moved }
+                  { the code behind the statement is normalized as part of
+                    the statement list }
+                  insert_after(info,tcallnode(n).callcleanupblock);
                   tcallnode(n).callcleanupblock:=nil;
-                  normalize_changed:=true;
-                  { process the newly generated block }
-                  foreachnodestatic(tstatementnode(pnode(arg)^).right,@searchstatements,nil);
                 end;
             end;
+          tempcreaten:
+            begin
+              { the init code is executed by the tempcreate and might use the
+                temp itself (e.g. as function result), so nothing can be moved
+                out of it }
+              if assigned(ttempcreatenode(n).tempinfo^.tempinitcode) and
+                 foreachnodestatic(ttempcreatenode(n).tempinfo^.tempinitcode,@hasblock,nil) then
+                info^.success:=false;
+              result:=fen_norecurse_false;
+            end;
+          callparan:
+            { code executed after the call }
+            if assigned(tcallparanode(n).fparacopyback) and
+               foreachnodestatic(tcallparanode(n).fparacopyback,@hasblock,nil) then
+              info^.success:=false;
           blockn:
             begin
-              if assigned(tblocknode(n).left) and (tblocknode(n).left.nodetype<>statementn) then
-                internalerror(2013120502);
-
-              { blocks used as statements (void result) cannot be extracted -
-                replacing the statement slot with a value would produce a
-                malformed tree. But their body may contain extractable blockns
-                with references to this block's own temps; recurse through the
-                statement chain so those inner blockns get normalized at the
-                scope where their external temp refs are still valid. }
-              if not assigned(tblocknode(n).resultdef) or
-                 is_void(tblocknode(n).resultdef) then
-                begin
-                  if assigned(tblocknode(n).left) then
-                    foreachnodestatic(tblocknode(n).left,@searchstatements,normalize_success);
-                  { tell the outer foreachnodestatic not to descend again -
-                    we've already walked the body with searchstatements }
-                  result:=fen_norecurse_true;
-                  exit;
-                end;
-
-              stmnt:=tstatementnode(tblocknode(n).left);
-              { search for the result of the block node }
-              if assigned(stmnt) then
-                begin
-                  res:=nil;
-                  hp:=tstatementnode(stmnt);
-                  while assigned(hp) do
-                    begin
-                      if assigned(hp.left) then
-                        res:=@hp.left;
-                      hp:=tstatementnode(hp.right);
-                    end;
-                  { did we find a last node? }
-                  if assigned(res^) then
-                    begin
-                      case res^.nodetype of
-                        ordconstn,
-                        realconstn,
-                        stringconstn,
-                        pointerconstn,
-                        setconstn,
-                        temprefn:
-                          begin
-                            { when the block ends with temprefn(t) and also
-                              contains tempdelete(t), lift the tempdelete out
-                              so the extracted tempref outlives its backing
-                              temp (otherwise the delete would run before the
-                              use and trip IE 200108231); nil for other cases }
-                            if res^.nodetype=temprefn then
-                              tempdelnode:=block_extract_tempdelete(tblocknode(n),ttemprefnode(res^).tempinfo)
-                            else
-                              tempdelnode:=nil;
-                            { create a new statement node and insert it }
-                            hp:=cstatementnode.create(n,pnode(arg)^);
-                            pnode(arg)^:=hp;
-                            { use the result node instead of the block node }
-                            n:=res^;
-                            normalize_changed:=true;
-                            { the old statement is not used anymore }
-                            res^:=cnothingnode.create;
-                            { splice the lifted tempdelete after the original
-                              statement so the temp outlives the extracted tempref }
-                            if assigned(tempdelnode) then
-                              tstatementnode(hp.right).right:=
-                                cstatementnode.create(tempdelnode,tstatementnode(hp.right).right);
-                            { process the newly generated statement }
-                            foreachnodestatic(pnode(arg)^,@searchstatements,nil);
-                          end
-                        else if assigned(res^.resultdef) and not(is_void(res^.resultdef)) then
-                          begin
-                            { Splice into the parent chain:
-                                tempcreate -> block (now assigns to temp) -> origstmt -> tempdelete
-                              The blockn's slot in the source expression is
-                              replaced by a temprefn for the new temp; the
-                              statement slot at pnode(arg)^ stays a statementn. }
-                            tempcreatenode:=ctempcreatenode.create(res^.resultdef,res^.resultdef.size,tt_persistent,true);
-                            { pass_1 on tempcreate sets pi_needs_implicit_finally
-                              for managed typedefs; must fire before
-                              add_entry_exit_code reads that flag }
-                            do_firstpass(tnode(tempcreatenode));
-
-                            { rewrite block's last expression: "temp := <expr>" }
-                            res^:=cassignmentnode.create_internal(ctemprefnode.create(tempcreatenode),res^);
-                            do_firstpass(res^);
-                            { replace blockn in source expression with a temprefn }
-                            movedblock:=n;
-                            n:=ctemprefnode.create(tempcreatenode);
-                            normalize_changed:=true;
-                            do_firstpass(n);
-
-                            { tempdelete after origstmt }
-                            hp:=cstatementnode.create(
-                                  ctempdeletenode.create_normal_temp(tempcreatenode),
-                                  tstatementnode(pnode(arg)^).right);
-                            tstatementnode(pnode(arg)^).right:=hp;
-                            { movedblock before origstmt }
-                            hp:=cstatementnode.create(movedblock,pnode(arg)^);
-                            pnode(arg)^:=hp;
-                            { tempcreate before movedblock }
-                            hp:=cstatementnode.create(tempcreatenode,pnode(arg)^);
-                            pnode(arg)^:=hp;
-
-                            foreachnodestatic(pnode(arg)^,@searchstatements,nil);
-                          end;
-                      end;
-                    end;
-                end;
+              if not(extract_valueblock(n,info)) then
+                info^.success:=false;
+              result:=fen_norecurse_false;
             end;
+          { control flow nodes are expected only in blocks }
+          ifn,whilerepeatn,forn,casen,tryexceptn,tryfinallyn,onn,labeln,goton,
+          breakn,continuen:
+            info^.success:=false;
           else
             ;
         end;
+        if not(info^.success) then
+          result:=fen_norecurse_false;
       end;
 
-    var
-      searchstatementsproc : staticforeachnodefunction;
 
-    function searchstatements(var n : tnode;arg : pointer) : foreachnoderesult;
+    { normalizes the expression n of the statement described by info }
+    function normalize_expr(var n : tnode;info : pnormalizeinfo) : boolean;
       begin
-        if n.nodetype=statementn then
+        if assigned(n) then
+          foreachnodestatic(n,@searchexpr,info);
+        result:=info^.success;
+      end;
+
+
+    function normalize_statement(info : pnormalizeinfo) : boolean;
+      var
+        n : tnode;
+        i : longint;
+      begin
+        n:=info^.stmt.left;
+        result:=true;
+        if not assigned(n) then
+          exit;
+        case n.nodetype of
+          blockn:
+            result:=normalize_branch(info^.stmt.left);
+          ifn:
+            result:=normalize_expr(tifnode(n).left,info) and
+              normalize_branch(tifnode(n).right) and
+              normalize_branch(tifnode(n).t1);
+          whilerepeatn:
+            { the condition is evaluated in every iteration }
+            result:=not(foreachnodestatic(twhilerepeatnode(n).left,@hasblock,nil)) and
+              normalize_branch(twhilerepeatnode(n).right);
+          forn:
+            { the bounds are evaluated once before the loop }
+            result:=normalize_expr(tfornode(n).left,info) and
+              normalize_expr(tfornode(n).right,info) and
+              normalize_expr(tfornode(n).t1,info) and
+              normalize_branch(tfornode(n).t2);
+          casen:
+            begin
+              result:=normalize_expr(tcasenode(n).left,info);
+              for i:=0 to tcasenode(n).blocks.count-1 do
+                if result and assigned(tcasenode(n).blocks[i]) then
+                  result:=normalize_branch(pcaseblock(tcasenode(n).blocks[i])^.statement);
+              result:=result and normalize_branch(tcasenode(n).elseblock);
+            end;
+          tryexceptn:
+            begin
+              result:=normalize_branch(ttryexceptnode(n).left) and
+                normalize_branch(ttryexceptnode(n).t1);
+              n:=ttryexceptnode(n).right;
+              while result and assigned(n) do
+                begin
+                  if n.nodetype<>onn then
+                    begin
+                      result:=not(foreachnodestatic(n,@hasblock,nil));
+                      break;
+                    end;
+                  result:=normalize_branch(tonnode(n).right);
+                  n:=tonnode(n).left;
+                end;
+            end;
+          tryfinallyn:
+            result:=normalize_branch(ttryfinallynode(n).left) and
+              normalize_branch(ttryfinallynode(n).right) and
+              normalize_branch(ttryfinallynode(n).third);
+          { no code can be inserted behind a raise statement }
+          raisen,labeln,goton,breakn,continuen,exitn,onn:
+            result:=not(foreachnodestatic(info^.stmt.left,@hasblock,nil));
+          else
+            result:=normalize_expr(info^.stmt.left,info);
+        end;
+      end;
+
+
+    { normalizes a list of statements, code moved out of a statement is
+      inserted into the list }
+    function normalize_list(var list : tnode) : boolean;
+      var
+        slot : pnode;
+        info : tnormalizeinfo;
+      begin
+        result:=true;
+        slot:=@list;
+        while assigned(slot^) do
           begin
-            if not(foreachnodestatic(tstatementnode(n).left,@searchblock,@n)) then
+            if slot^.nodetype<>statementn then
+              internalerror(2026121001);
+            info.insertslot:=slot;
+            info.stmt:=tstatementnode(slot^);
+            info.success:=true;
+            if not(normalize_statement(@info)) then
               begin
-                pboolean(arg)^:=false;
-                result:=fen_norecurse_false;
+                result:=false;
                 exit;
               end;
-            { do not recurse automatically, but continue with the next statement }
-            result:=fen_norecurse_false;
-            foreachnodestatic(tstatementnode(n).right,searchstatementsproc,arg);
-          end
-        else
-          result:=fen_false;
+            { continue behind the statement, code inserted behind it is
+              normalized as part of the list }
+            slot:=@info.stmt.right;
+          end;
       end;
 
 
     function normalize(var n: tnode;var changed : boolean) : Boolean;
-      var
-        success : Boolean;
       begin
-        success:=true;
 {$ifdef DEBUG_NORMALIZE}
         writeln('******************************************** Before ********************************************');
         printnode(output,n);
 {$endif DEBUG_NORMALIZE}
-        searchstatementsproc:=@searchstatements;
-        normalize_success:=@success;
         normalize_changed:=false;
-        foreachnodestatic(n,@searchstatements,@success);
+        Result:=normalize_branch(n);
+        { a partial normalization changes the tree as well }
         if normalize_changed then
           changed:=true;
 {$ifdef DEBUG_NORMALIZE}
-        if success then
+        if Result then
           begin
             writeln('******************************************** After ********************************************');
             printnode(output,n);
@@ -303,9 +407,7 @@ unit opttree;
         else
           writeln('************************* Normalization not possible ********************************');
 {$endif DEBUG_NORMALIZE}
-        Result:=success;
       end;
 
 
 end.
-
