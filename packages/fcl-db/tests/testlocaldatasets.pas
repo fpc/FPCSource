@@ -28,6 +28,7 @@ type
     function FailedLocate(aDataSet: TDataSet): Boolean;
     function FailedLookup(aDataSet: TDataSet): Boolean;
     function NewBufDataset: TBufDataset;
+    procedure CheckTextFile(aData: TFixedFormatDataSet; const aLine, aChangedLine: string);
     procedure CheckConvert(aDataSet: TDataSet; aField: TField; aToNative: Boolean; const aWhat: string);
     procedure CheckAfter(const aWhat: string; aRaised: Boolean; aDataSet: TDataSet; aState: TDataSetState);
     procedure CheckFilterRaises(const aWhat: string; aDataSet: TDataSet);
@@ -66,6 +67,9 @@ type
     procedure TestBufDatasetFilterRaises;
     // A raising filter event leaves a TDbf usable
     procedure TestDbfFilterRaises;
+    // All fields of a TSdfDataSet and of a TFixedFormatDataSet are read and written
+    procedure TestSdfFields;
+    procedure TestFixedFormatFields;
     // A raising filter event leaves a TSdfDataSet usable
     procedure TestSdfFilterRaises;
     // LoadFromStream of a truncated stream leaves the dataset closed and usable
@@ -770,6 +774,64 @@ begin
     lData.First;
     CheckFilterRaises('TDbf',lData);
     lData.Close;
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.CheckTextFile(aData: TFixedFormatDataSet; const aLine, aChangedLine: string);
+var
+  lLines: TStringList;
+  lFileName: string;
+begin
+  lFileName:=GetTempFileName;
+  lLines:=TStringList.Create;
+  try
+    lLines.Add(aLine);
+    lLines.SaveToFile(lFileName);
+    aData.Schema.Add('A=3');
+    aData.Schema.Add('B=6');
+    aData.Schema.Add('C=2');
+    aData.FileName:=lFileName;
+    // a character has one byte, whatever the code page of the system is
+    aData.CodePage:='windows-1252';
+    aData.Open;
+    AssertEquals('Field A','a1',aData.FieldByName('A').AsString);
+    AssertEquals('Field B','b12345',aData.FieldByName('B').AsString);
+    AssertEquals('Field C','c1',aData.FieldByName('C').AsString);
+    aData.Edit;
+    aData.FieldByName('B').AsString:='new';
+    aData.Post;
+    AssertEquals('Field B after Post','new',aData.FieldByName('B').AsString);
+    AssertEquals('Field C after Post','c1',aData.FieldByName('C').AsString);
+    aData.Close;
+    lLines.LoadFromFile(lFileName);
+    AssertEquals('The line in the file',aChangedLine,lLines[0]);
+  finally
+    lLines.Free;
+    DeleteFile(lFileName);
+  end;
+end;
+
+procedure TTestLocalDatasets.TestSdfFields;
+var
+  lData: TSdfDataSet;
+begin
+  lData:=TSdfDataSet.Create(nil);
+  try
+    CheckTextFile(lData,'a1,b12345,c1','a1,new,c1');
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestFixedFormatFields;
+var
+  lData: TFixedFormatDataSet;
+begin
+  lData:=TFixedFormatDataSet.Create(nil);
+  try
+    CheckTextFile(lData,'a1 b12345c1','a1 new   c1');
   finally
     lData.Free;
   end;

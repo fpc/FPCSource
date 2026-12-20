@@ -423,9 +423,6 @@ begin
       else
         FEnc:=DefaultSystemCodePage;
       DataLen:=FieldDefDataSize(FieldDefs.Add(Trim(LstFields.Names[i]), ftString, Len, 0, False,False,FieldDefs.Count+1,FEnc));
-{$IFDEF FPC_REQUIRES_PROPER_ALIGNMENT}
-      DataLen := Align(DataLen, SizeOf(PtrInt));
-{$ENDIF}
       Inc(FRecordSize, DataLen);
     end;
   finally
@@ -774,9 +771,6 @@ begin
   while (i < FieldNo) and (i < FieldDefs.Count) do
   begin
     Len := FieldDefDataSize(FieldDefs[i-1]);
-{$IFDEF FPC_REQUIRES_PROPER_ALIGNMENT}
-    Len := Align(Len, SizeOf(PtrInt));
-{$ENDIF}
     Inc(Buffer, Len);
     Inc(i);
   end;
