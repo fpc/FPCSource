@@ -16,7 +16,7 @@ var
 procedure test_forward_move;
 var
   i, j, k: tmoveint;
-  l: tmoveint;
+  l, hi: tmoveint;
 begin
   for i := 0 to 512 do
     begin
@@ -50,8 +50,11 @@ begin
                 end;
               b[l] := 0;
             end;
-          { check whether we didn't write past the end }
-          for l := k+i+4 to 512 do
+          { check whether we didn't write past the end (guard margin) }
+          hi := k+i+35;
+          if hi > 512 then
+            hi := 512;
+          for l := k+i+4 to hi do
             begin
               if b[l] <> 0 then
                 begin
@@ -59,30 +62,41 @@ begin
                   err := true;
                   halt(1);
                 end;
-              b[l] := 0;
             end;
         end;
+  { final sweep to catch any write outside the guard margin }
+  for l := 0 to 512 do
+    if b[l] <> 0 then
+      begin
+        writeln('Forward test error 3');
+        err := true;
+        halt(1);
+      end;
 end;
 
 
 procedure test_backward_move;
 var
   i, j, k: tmoveint;
-  l: tmoveint;
+  l, lo, hi: tmoveint;
 begin
+  for l := 0 to 255 do
+    a[l] := l;
   for i := 0 to 128 do
     begin
       for j := 0 to 31 do
         for k := 0 to 31 do
           begin
-            for l := 0 to 255 do
-              begin
-                a[l] := l;
-              end;
+            lo := 127-j-k-32;
+            if lo < 0 then
+              lo := 0;
+            hi := 127-j-k+i+31;
+            if hi > 255 then
+              hi := 255;
 
             move(a[127-j],a[127-j-k],i);
             { check whether we didn't write a byte too early }
-            for l := 0 to 127-j-k-1 do
+            for l := lo to 127-j-k-1 do
               begin
                 if a[l] <> l then
                   begin
@@ -100,9 +114,10 @@ begin
                     err := true;
                     halt(1);
                  end;
+                a[l] := l;
               end;
             { check whether we didn't write past the end }
-            for l := 127-j-k+i to 255 do
+            for l := 127-j-k+i to hi do
               begin
                 if a[l] <> l then
                   begin
@@ -113,6 +128,13 @@ begin
               end;
           end;
     end;
+  for l := 0 to 255 do
+    if a[l] <> l then
+      begin
+        writeln('Backward test error 3');
+        err := true;
+        halt(1);
+      end;
 end;
 
 

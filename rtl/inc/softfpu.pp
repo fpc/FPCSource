@@ -1902,8 +1902,8 @@ Function float64_is_signaling_nan( a : float64 ): flag;
 Begin
 
     float64_is_signaling_nan :=
-           flag( ( ( a.high shr 19 ) and $FFF ) = $FFE )
-        and ( a.low or ( a.high and $0007FFFF ) );
+           flag( ( ( ( a.high shr 19 ) and $FFF ) = $FFE )
+             and ( ( a.low or ( a.high and $0007FFFF ) ) <> 0 ) );
 End;
 
 {*

@@ -930,9 +930,13 @@ implementation
                                     inc(fldcount);
                                     dec(attr_element_count);
                                     end;
+                                  { before a case, the list goes to the first field
+                                    of the first branch, which may have attributes
+                                    of its own: those before the case come first,
+                                    as in Delphi }
                                   if fldCount<current_structdef.symtable.SymList.Count then
                                     begin
-                                    trtti_attribute_list.bind(rtti_attrs_def,(current_structdef.symtable.SymList[fldCount] as tfieldvarsym).rtti_attribute_list);
+                                    trtti_attribute_list.bind_before(rtti_attrs_def,(current_structdef.symtable.SymList[fldCount] as tfieldvarsym).rtti_attribute_list);
                                     tfieldvarsym(current_structdef.symtable.SymList[fldCount]).check_weak_attribute;
                                     end;
                                   { an attribute can decide whether its field is

@@ -112,7 +112,7 @@ uses
 
 const
   PCUMagic = 'Pas2JSCache';
-  PCUVersion = 11;
+  PCUVersion = 12;
   { Version Changes:
     1: initial version
     2: - TPasProperty.ImplementsFunc:String -> Implements:TPasExprArray
@@ -127,6 +127,7 @@ const
     8: added eopIsNot, eopNotIn, TIfExpr, pekIf and modeswitch StatementExpressions
     9: added TCaseExpr, pekCase, TTryExceptExpr, pekTry
     11: added TPasTypeOfType, eopTypeOf, rrfTypeOfCast and modeswitch TypeInquiry
+    12: added TInlineTypeExpr, pekInlineType
   }
 
   BuiltInNodeName = 'BuiltIn';
@@ -386,7 +387,8 @@ const
     'NamedArg',
     'If',
     'Case',
-    'Try');
+    'Try',
+    'InlineType');
 
   PCUExprOpCodeNames: array[TExprOpCode] of string = (
     'None',
@@ -916,6 +918,7 @@ type
     procedure WriteIfExpr(Obj: TJSONObject; Expr: TIfExpr; aContext: TPCUWriterContext); virtual;
     procedure WriteCaseExpr(Obj: TJSONObject; Expr: TCaseExpr; aContext: TPCUWriterContext); virtual;
     procedure WriteTryExceptExpr(Obj: TJSONObject; Expr: TTryExceptExpr; aContext: TPCUWriterContext); virtual;
+    procedure WriteInlineTypeExpr(Obj: TJSONObject; Expr: TInlineTypeExpr; aContext: TPCUWriterContext); virtual;
     procedure WriteRecordValues(Obj: TJSONObject; Expr: TRecordValues; aContext: TPCUWriterContext); virtual;
     procedure WriteArrayValues(Obj: TJSONObject; Expr: TArrayValues; aContext: TPCUWriterContext); virtual;
     procedure WriteResString(Obj: TJSONObject; El: TPasResString; aContext: TPCUWriterContext); virtual;
@@ -1092,6 +1095,7 @@ type
     procedure Set_ArrayType_ElType(RefEl: TPasElement; Data: TObject);
     procedure Set_FileType_ElType(RefEl: TPasElement; Data: TObject);
     procedure Set_SetType_EnumType(RefEl: TPasElement; Data: TObject);
+    procedure Set_InlineTypeExpr_DestType(RefEl: TPasElement; Data: TObject);
     procedure Set_Variant_Members(RefEl: TPasElement; Data: TObject);
     procedure Set_RecordType_VariantEl(RefEl: TPasElement; Data: TObject);
     procedure Set_RecordScope_DefaultProperty(RefEl: TPasElement; Data: TObject);
@@ -1239,6 +1243,7 @@ type
     procedure ReadIfExpr(Obj: TJSONObject; Expr: TIfExpr; aContext: TPCUReaderContext); virtual;
     procedure ReadCaseExpr(Obj: TJSONObject; Expr: TCaseExpr; aContext: TPCUReaderContext); virtual;
     procedure ReadTryExceptExpr(Obj: TJSONObject; Expr: TTryExceptExpr; aContext: TPCUReaderContext); virtual;
+    procedure ReadInlineTypeExpr(Obj: TJSONObject; Expr: TInlineTypeExpr; aContext: TPCUReaderContext); virtual;
     procedure ReadRecordValues(Obj: TJSONObject; Expr: TRecordValues; aContext: TPCUReaderContext); virtual;
     procedure ReadArrayValues(Obj: TJSONObject; Expr: TArrayValues; aContext: TPCUReaderContext); virtual;
     procedure ReadResString(Obj: TJSONObject; El: TPasResString; aContext: TPCUReaderContext); virtual;
@@ -3743,6 +3748,11 @@ begin
     Obj.Add('Type','TryExpr');
     WriteTryExceptExpr(Obj,TTryExceptExpr(El),aContext);
     end
+  else if C=TInlineTypeExpr then
+    begin
+    Obj.Add('Type','InlineTypeExpr');
+    WriteInlineTypeExpr(Obj,TInlineTypeExpr(El),aContext);
+    end
   else if C=TRecordValues then
     begin
     Obj.Add('Type','RecValues');
@@ -4133,6 +4143,13 @@ begin
       end;
     end;
   WriteExpr(Obj,Expr,'Else',Expr.ElseExpr,aContext);
+end;
+
+procedure TPCUWriter.WriteInlineTypeExpr(Obj: TJSONObject;
+  Expr: TInlineTypeExpr; aContext: TPCUWriterContext);
+begin
+  WritePasExpr(Obj,Expr,pekInlineType,eopNone,aContext);
+  WriteElType(Obj,Expr,'DestType',Expr.DestType,aContext);
 end;
 
 procedure TPCUWriter.WriteTryExceptExpr(Obj: TJSONObject;
@@ -5384,6 +5401,17 @@ begin
     end
   else
     RaiseMsg(20180211121726,El,GetObjName(RefEl));
+end;
+
+procedure TPCUReader.Set_InlineTypeExpr_DestType(RefEl: TPasElement;
+  Data: TObject);
+var
+  El: TInlineTypeExpr absolute Data;
+begin
+  if RefEl is TPasType then
+    El.DestType:=TPasType(RefEl)
+  else
+    RaiseMsg(20261212120300,El,GetObjName(RefEl));
 end;
 
 procedure TPCUReader.Set_SetType_EnumType(RefEl: TPasElement; Data: TObject);
@@ -8184,6 +8212,11 @@ begin
     Result:=CreateElement(TCaseExpr,'',Parent);
   'TryExpr':
     Result:=CreateElement(TTryExceptExpr,'',Parent);
+  'InlineTypeExpr':
+    begin
+    Result:=CreateElement(TInlineTypeExpr,'',Parent);
+    TInlineTypeExpr(Result).Kind:=pekInlineType;
+    end;
   'RecValues':
     begin
     Result:=CreateElement(TRecordValues,'',Parent);
@@ -8343,6 +8376,8 @@ begin
     ReadCaseExpr(Obj,TCaseExpr(El),aContext)
   else if C=TTryExceptExpr then
     ReadTryExceptExpr(Obj,TTryExceptExpr(El),aContext)
+  else if C=TInlineTypeExpr then
+    ReadInlineTypeExpr(Obj,TInlineTypeExpr(El),aContext)
   else if C=TRecordValues then
     ReadRecordValues(Obj,TRecordValues(El),aContext)
   else if C=TArrayValues then
@@ -8662,6 +8697,13 @@ begin
       Branch.Value:=ReadExpr(BranchObj,Branch,'Value',aContext);
       end;
   Expr.ElseExpr:=ReadExpr(Obj,Expr,'Else',aContext);
+end;
+
+procedure TPCUReader.ReadInlineTypeExpr(Obj: TJSONObject;
+  Expr: TInlineTypeExpr; aContext: TPCUReaderContext);
+begin
+  ReadPasExpr(Obj,Expr,pekInlineType,aContext);
+  ReadElType(Obj,'DestType',Expr,@Set_InlineTypeExpr_DestType,aContext);
 end;
 
 procedure TPCUReader.ReadTryExceptExpr(Obj: TJSONObject;

@@ -52,6 +52,7 @@ const
   TLSExtPskKeyExchangeModes = 45;
   TLSExtSignatureAlgorithmsCert = 50;
   TLSExtKeyShare = 51;
+  TLSExtQuicTransportParameters = 57;
 
   // Protocol versions
   TLSVersionSSL30 = $0300;
@@ -65,10 +66,13 @@ const
 
   // Named group code points
   TLSGroupSecp256r1 = $0017;
+  TLSGroupSecp384r1 = $0018;
   TLSGroupX25519 = $001D;
+  TLSGroupX25519MLKEM768 = $11EC;
 
   // Signature scheme code points
   TLSSigEcdsaSecp256r1Sha256 = $0403;
+  TLSSigEcdsaSecp384r1Sha384 = $0503;
   TLSSigRsaPssRsaeSha256 = $0804;
   TLSSigRsaPssRsaeSha384 = $0805;
   TLSSigRsaPssRsaeSha512 = $0806;
@@ -84,7 +88,13 @@ const
   TLSAlertRecordOverflow = 22;
   TLSAlertHandshakeFailure = 40;
   TLSAlertBadCertificate = 42;
+  TLSAlertUnsupportedCertificate = 43;
+  TLSAlertCertificateRevoked = 44;
+  TLSAlertCertificateExpired = 45;
+  TLSAlertCertificateUnknown = 46;
   TLSAlertIllegalParameter = 47;
+  TLSAlertUnknownCA = 48;
+  TLSAlertAccessDenied = 49;
   TLSAlertDecodeError = 50;
   TLSAlertDecryptError = 51;
   TLSAlertProtocolVersion = 70;
@@ -94,6 +104,7 @@ const
   TLSAlertMissingExtension = 109;
   TLSAlertUnsupportedExtension = 110;
   TLSAlertUnrecognizedName = 112;
+  TLSAlertCertificateRequired = 116;
   TLSAlertNoApplicationProtocol = 120;
 
   // Record size limits

@@ -31,7 +31,9 @@ interface
       symtable,symsym,symdef,symtype;
 
     type
-      tvar_dec_option=(vd_record,vd_object,vd_threadvar,vd_class,vd_final,vd_canreorder,vd_check_generic);
+      tvar_dec_option=(vd_record,vd_object,vd_threadvar,vd_class,vd_final,vd_canreorder,vd_check_generic,
+        { the fields of one branch of a variant part }
+        vd_variant_branch);
       tvar_dec_options=set of tvar_dec_option;
 
     function  read_property_dec(is_classproperty:boolean;astruct:tabstractrecorddef):tpropertysym;
@@ -1792,8 +1794,20 @@ implementation
          tempdef: tdef;
          is_first_type: boolean;
 {$endif powerpc or powerpc64}
-         old_block_type: tblock_type;
+         old_block_type,
+         attr_block_type: tblock_type;
          typepos : tfileposinfo;
+         rtti_attrs : trtti_attribute_list;
+         attrs_allowed : boolean;
+
+        procedure drop_unbound_attrs;
+          begin
+            if rtti_attrs.get_attribute_count>0 then
+              Message1(parser_e_unbound_attribute,trtti_attribute(rtti_attrs.rtti_attributes[0]).typesym.prettyname);
+            rtti_attrs.free;
+            rtti_attrs:=nil;
+          end;
+
       begin
          old_block_type:=block_type;
          block_type:=bt_var;
@@ -1801,8 +1815,14 @@ implementation
 {$if defined(powerpc) or defined(powerpc64)}
          is_first_type:=true;
 {$endif powerpc or powerpc64}
+         { the fields of a variant part take attributes here, as in Delphi;
+           the record's own fields get theirs from the caller }
+         attrs_allowed:=(vd_variant_branch in options) and
+           (m_prefixed_attributes in current_settings.modeswitches);
+         rtti_attrs:=nil;
          { Force an expected ID error message }
-         if not (current_scanner.token in [_ID,_CASE,_END]) then
+         if not (current_scanner.token in [_ID,_CASE,_END]) and
+            not (attrs_allowed and (current_scanner.token=_LECKKLAMMER)) then
            consume(_ID);
          { read vars }
          sc:=TFPObjectList.create(false);
@@ -1810,7 +1830,8 @@ implementation
          removeclassoption:=false;
          had_generic:=false;
          attr_element_count:=0;
-         while (current_scanner.token=_ID) and
+         while ((current_scanner.token=_ID) or
+                (attrs_allowed and (current_scanner.token=_LECKKLAMMER))) and
             not(((vd_object in options) or
                  ((vd_record in options) and (m_advanced_records in current_settings.modeswitches))) and
                 ((current_scanner.idtoken in [_PUBLIC,_PRIVATE,_PUBLISHED,_PROTECTED,_STRICT]) or
@@ -1820,6 +1841,21 @@ implementation
              visibility:=symtablestack.top.currentvisibility;
              semicoloneaten:=false;
              sc.clear;
+             if assigned(rtti_attrs) then
+               drop_unbound_attrs;
+             if current_scanner.token=_LECKKLAMMER then
+               begin
+                 { read as the record's own member attributes are, in the
+                   type block }
+                 attr_block_type:=block_type;
+                 block_type:=bt_type;
+                 repeat
+                   parse_rttiattributes(rtti_attrs);
+                 until current_scanner.token<>_LECKKLAMMER;
+                 block_type:=attr_block_type;
+                 if current_scanner.token<>_ID then
+                   break;
+               end;
              { Check for composition "contains" }
              if (m_record_composition in current_settings.modeswitches) and
                { make sure only usable for records (in case this method is called for other types) }
@@ -2165,8 +2201,18 @@ implementation
              else
                { we may reorder the fields before adding them to the symbol
                  table }
-               reorderlist.concatlistcopy(sc)
+               reorderlist.concatlistcopy(sc);
+
+             { attributes before a list of names go to every name, as in Delphi }
+             if assigned(rtti_attrs) and (sc.count>0) then
+               begin
+                 for i:=0 to sc.count-2 do
+                   trtti_attribute_list.copyandbind(rtti_attrs,tfieldvarsym(sc[i]).rtti_attribute_list);
+                 trtti_attribute_list.bind(rtti_attrs,tfieldvarsym(sc[sc.count-1]).rtti_attribute_list);
+               end;
            end;
+         if assigned(rtti_attrs) then
+           drop_unbound_attrs;
 
          if m_delphi in current_settings.modeswitches then
            block_type:=bt_var_type
@@ -2221,7 +2267,7 @@ implementation
 
               UnionSymtable:=trecordsymtable.create('',current_settings.packrecords,current_settings.alignment.recordalignmin);
               UnionDef:=crecorddef.create('',unionsymtable);
-              uniondef.isunion:=true;
+              include(uniondef.defoptions,df_union);
 
               startvarrecsize:=UnionSymtable.datasize;
               { align the bitpacking to the next byte }
@@ -2265,7 +2311,7 @@ implementation
                 consume(_LKLAMMER);
                 inc(variantrecordlevel);
                 if current_scanner.token<>_RKLAMMER then
-                  read_record_fields([vd_record],nil,@variantdesc^^.branches[high(variantdesc^^.branches)].nestedvariant,hadgendummy,dummyattrelementcount);
+                  read_record_fields([vd_record,vd_variant_branch],nil,@variantdesc^^.branches[high(variantdesc^^.branches)].nestedvariant,hadgendummy,dummyattrelementcount);
                 dec(variantrecordlevel);
                 consume(_RKLAMMER);
 

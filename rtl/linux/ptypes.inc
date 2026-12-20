@@ -126,7 +126,11 @@ Type
     size_t   = cuint32;         { as defined in the C standard}
     ssize_t  = cint32;          { used by function for returning number of bytes }
     clock_t  = culong;
+{$ifdef FPC_TIME_BITS64}
+    time_t   = cint64;          { 64 bit time_t, like _TIME_BITS=64 in glibc }
+{$else FPC_TIME_BITS64}
     time_t   = clong;           { used for returning the time  }
+{$endif FPC_TIME_BITS64}
 {$endif}
     wint_t    = cint32;
     TSize     = size_t;
@@ -166,18 +170,31 @@ Type
 
   timeval     = record
                  tv_sec:time_t;
-{$ifdef CPUSPARC64}
+{$if defined(CPUSPARC64)}
                  tv_usec:cint;
-{$else CPUSPARC64}
+{$elseif defined(FPC_TIME_BITS64) and not defined(CPU64)}
+                 tv_usec:cint64;        { __suseconds64_t in glibc }
+{$else}
                  tv_usec:clong;
-{$endif CPUSPARC64}
+{$endif}
                 end;
   ptimeval    = ^timeval;
   TTimeVal    = timeval;
 
   timespec    = record
                  tv_sec   : time_t;
+{$if defined(FPC_TIME_BITS64) and not defined(CPU64)}
+                 { same layout as struct __kernel_timespec / glibc struct __timespec64 }
+  {$ifdef ENDIAN_BIG}
+                 __pad    : clong;
                  tv_nsec  : clong;
+  {$else ENDIAN_BIG}
+                 tv_nsec  : clong;
+                 __pad    : clong;
+  {$endif ENDIAN_BIG}
+{$else}
+                 tv_nsec  : clong;
+{$endif}
                 end;
   ptimespec   = ^timespec;
   TTimeSpec   = timespec;
@@ -217,6 +234,48 @@ Type
     flags   : cint;
     spare   : array [0..3] of cint; { For later use }
   end;
+
+  { struct statfs64 of the kernel and of the C library: the 64 bit counters are
+    needed for file systems with 2^32 or more blocks or files, the statfs
+    system call returns EOVERFLOW for them; used by fpStatFS64 and fpfStatFS64 }
+{$if defined(cpui386) or defined(cpum68k)}
+  { 64 bit integers are 4 byte aligned (2 on m68k), the structure has 84 bytes }
+  {$packrecords 4}
+{$endif}
+  TStatfs64 = record
+{$ifdef cpumips}
+    fstype,
+    bsize,
+    frsize,
+    __pad   : clong;
+    blocks,
+    bfree,
+    files,
+    ffree,
+    bavail  : cuint64;
+    fsid    : array[0..1] of cint;
+    namelen,
+    flags   : clong;
+    spare   : array[0..4] of clong;
+{$else cpumips}
+    fstype,
+    bsize   : clong;
+    blocks,
+    bfree,
+    bavail,
+    files,
+    ffree   : cuint64;
+    fsid    : array[0..1] of cint;
+    namelen,
+    frsize,
+    flags   : clong;
+    spare   : array[0..3] of clong;
+{$endif cpumips}
+  end;
+{$if defined(cpui386) or defined(cpum68k)}
+  {$packrecords c}
+{$endif}
+  PStatFS64 = ^TStatFS64;
   {$endif}
   PStatFS=^TStatFS;
 

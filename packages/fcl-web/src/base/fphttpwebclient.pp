@@ -35,6 +35,7 @@ Type
   TFPHTTPRequest = Class(TWebClientRequest)
   Private
     FHTTP : TFPHTTPClient;
+    FOwnsHTTP : Boolean;
   Public
     function GetHeaders: TStrings;override;
     Constructor Create(AHTTP : TFPHTTPClient; aAsync: Boolean; const aRequestID : String=''); reintroduce;
@@ -59,11 +60,30 @@ Type
   { TFPHTTPWebClient }
 
   TFPHTTPWebClient = Class(TAbstractWebClient)
+  Private
+    FConnectTimeout : Integer;
+    FIOTimeout : Integer;
+    FVerifySSLCertificate : Boolean;
+    FKeepConnection : Boolean;
+    FSharedHTTP : TFPHTTPClient;
   Protected
     // Create the HTTP client used for one request.
     Function CreateHTTPClient : TFPHTTPClient; virtual;
+    // Apply the timeouts, the certificate check and the keep-alive setting to aClient.
+    Procedure ConfigureHTTPClient(aClient : TFPHTTPClient); virtual;
     Function DoCreateRequest(aIsAsync : Boolean; const aRequestID : String): TWebClientRequest; override;
     Function DoHTTPMethod(Const AMethod,AURL : String; ARequest : TWebClientRequest) : TWebClientResponse; override;
+  Public
+    Constructor Create(aOwner : TComponent); override;
+    // Connect timeout in milliseconds.
+    Property ConnectTimeout : Integer Read FConnectTimeout Write FConnectTimeout default 3000;
+    // Read and write timeout in milliseconds; 0 waits forever.
+    Property IOTimeout : Integer Read FIOTimeout Write FIOTimeout default 0;
+    // Verify the server certificate and its host name on HTTPS connections.
+    Property VerifySSLCertificate : Boolean Read FVerifySSLCertificate Write FVerifySSLCertificate default False;
+    // Send all synchronous requests through one HTTP client that keeps its connection open.
+    // A response is then only valid until the next request is created.
+    Property KeepConnection : Boolean Read FKeepConnection Write FKeepConnection default False;
   end;
 
 implementation
@@ -85,11 +105,15 @@ constructor TFPHTTPRequest.Create(AHTTP: TFPHTTPClient; aAsync: Boolean; const a
 begin
   Inherited Create(aAsync,aRequestID);
   FHTTP:=AHTTP;
+  FOwnsHTTP:=True;
 end;
 
 destructor TFPHTTPRequest.Destroy;
 begin
-  FreeAndNil(FHTTP);
+  if FOwnsHTTP then
+    FreeAndNil(FHTTP)
+  else if Assigned(FHTTP) then
+    FHTTP.RequestBody:=Nil;
   inherited Destroy;
 end;
 
@@ -128,23 +152,52 @@ end;
 
 { TFPHTTPWebClient }
 
+constructor TFPHTTPWebClient.Create(aOwner: TComponent);
+begin
+  inherited Create(aOwner);
+  FConnectTimeout:=3000;
+end;
+
 function TFPHTTPWebClient.CreateHTTPClient: TFPHTTPClient;
 
 begin
   Result:=TFPHTTPClient.Create(Self);
 end;
 
+procedure TFPHTTPWebClient.ConfigureHTTPClient(aClient: TFPHTTPClient);
+begin
+  aClient.ConnectTimeout:=FConnectTimeout;
+  aClient.IOTimeout:=FIOTimeout;
+  aClient.VerifySSLCertificate:=FVerifySSLCertificate;
+  aClient.KeepConnection:=FKeepConnection;
+end;
+
 function TFPHTTPWebClient.DoCreateRequest(aIsAsync: Boolean; const aRequestID: String): TWebClientRequest;
 
 Var
   C : TFPHTTPClient;
+  lShared : Boolean;
 
 begin
-  C:=CreateHTTPClient;
+  lShared:=FKeepConnection and not aIsAsync;
+  if lShared and Assigned(FSharedHTTP) then
+    begin
+    C:=FSharedHTTP;
+    C.RequestHeaders.Clear;
+    C.RequestBody:=Nil;
+    end
+  else
+    begin
+    C:=CreateHTTPClient;
+    ConfigureHTTPClient(C);
+    if lShared then
+      FSharedHTTP:=C;
+    end;
   C.RequestHeaders.NameValueSeparator:=':';
   C.ResponseHeaders.NameValueSeparator:=':';
 //  C.HTTPversion:='1.0';
   Result:=TFPHTTPRequest.Create(C,aIsAsync,aRequestID);
+  TFPHTTPRequest(Result).FOwnsHTTP:=not lShared;
 end;
 
 Function TFPHTTPWebClient.DoHTTPMethod(Const AMethod, AURL: String;

@@ -445,7 +445,7 @@ implementation
         while ChunkLen>0 do
         begin
           { find last fixup in the chunk }
-          while (ChunkFixupEnd<(sec.ObjRelocations.Count-1)) and
+          while (ChunkFixupEnd<(sec.RelocCount-1)) and
                 (TRelRelocation(sec.ObjRelocations[ChunkFixupEnd+1]).DataOffset<(ChunkStart+ChunkLen)) do
             inc(ChunkFixupEnd);
           { check if last chunk is crossing the chunk boundary, and trim ChunkLen if necessary }
@@ -1302,7 +1302,7 @@ implementation
         target,w: Word;
         b: Byte;
       begin
-        for i:=0 to objsec.ObjRelocations.Count-1 do
+        for i:=0 to objsec.RelocCount-1 do
           begin
             objreloc:=TRelRelocation(objsec.ObjRelocations[i]);
             if assigned(objreloc.symbol) then

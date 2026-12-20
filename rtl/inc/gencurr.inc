@@ -16,8 +16,14 @@
 
     function trunc(c : currency) : int64; {$ifdef systeminline} inline; {$endif}
       begin
-        { the type conversion includes dividing by 10000 }
-        result := int64(c)
+        { an explicit Int64 typecast of currency keeps the scaled value, use a
+          pointer, older compilers divided by 10000, the JVM has no pointers,
+          but its rtl is compiled only by compilers with the new semantics }
+{$ifdef cpujvm}
+        result := int64(c) div 10000;
+{$else cpujvm}
+        result := PInt64(@c)^ div 10000;
+{$endif cpujvm}
       end;
 
 {$ifndef cpujvm}
@@ -32,21 +38,25 @@
 {$ifndef FPUNONE}
     function round(c : currency) : int64;
       var
-        rem, absrem: currency;
+        scaled, rem: int64;
       begin
-        result := int64(c);
-        rem := c - currency(result);
+        { see trunc }
+{$ifdef cpujvm}
+        scaled := int64(c);
+{$else cpujvm}
+        scaled := PInt64(@c)^;
+{$endif cpujvm}
+        result := scaled div 10000;
+        rem := scaled mod 10000;
         case softfloat_rounding_mode of
           rmNearest:
             begin
-              absrem := abs(rem);
-              if (absrem > 0.5) or
-                 ((absrem = 0.5) and
-                  odd(result)) then
-                if (rem > 0) then
-                  inc(result)
-                else
-                  dec(result)
+              if (rem > 5000) or
+                 ((rem = 5000) and odd(result)) then
+                inc(result)
+              else if (rem < -5000) or
+                      ((rem = -5000) and odd(result)) then
+                dec(result);
             end;
           rmDown:
             begin

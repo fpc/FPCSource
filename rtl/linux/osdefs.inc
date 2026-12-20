@@ -139,17 +139,31 @@
   {$define FPC_LINUX_ID32_SYSCALLS}
 {$endif}
 
-{ Year 2038 support for 32 bit targets, off by default:
+{ Year 2038 support for 32 bit targets, both switches are off by default:
 
   FPC_LINUX_SYSCALL_TIME64: use the *_time64 system calls (Linux 5.1 or later)
     instead of the old ones with a 32 bit time_t. The public types are not
     changed, values which do not fit into them are reported by EOVERFLOW.
     The RTL does not fall back to the old system calls, so Linux 5.1 is required.
 
-  On 64 bit targets time_t is always 64 bit, so the switch has no effect. }
+  FPC_TIME_BITS64: time_t and all types based on it (timespec, timeval, ...)
+    are 64 bit, like _TIME_BITS=64 in glibc. Implies FPC_LINUX_SYSCALL_TIME64.
+    Code linked against libc (cthreads, ...) uses the 64 bit time entry points
+    of glibc, so glibc 2.34 or later is required. All units, also the ones of
+    the packages, must be compiled with the same setting.
+
+  On 64 bit targets time_t is always 64 bit, so both switches have no effect. }
 {$ifdef cpu64}
+  {$undef FPC_TIME_BITS64}
   {$undef FPC_LINUX_SYSCALL_TIME64}
 {$endif cpu64}
+
+{$ifdef FPC_TIME_BITS64}
+  {$define FPC_LINUX_SYSCALL_TIME64}
+  {$ifdef FPC_USE_LIBC}
+    {$error FPC_TIME_BITS64 is not yet supported together with FPC_USE_LIBC}
+  {$endif FPC_USE_LIBC}
+{$endif FPC_TIME_BITS64}
 
 { with FPC_USE_LIBC, the RTL does not do system calls itself }
 {$ifdef FPC_USE_LIBC}

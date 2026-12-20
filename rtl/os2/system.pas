@@ -34,6 +34,10 @@ interface
 {$DEFINE HAS_GETCPUCOUNT}
 {$define FPC_SYSTEM_HAS_SYSDLH}
 
+{$ifndef FPC_NO_EXCEPT_RESERVE}
+{$define FPC_USE_EXCEPT_RESERVE}
+{$endif}
+
 {$I systemh.inc}
 
 

@@ -578,7 +578,8 @@ unit hlcgobj;
           procedure g_allocload_reg_reg(list: TAsmList; regsize: tdef; const fromreg: tregister; out toreg: tregister; regtyp: tregistertype);
          public
           { create "safe copy" of a tlocation that can be used later: all
-            registers used in the tlocation are copied to new ones, so that
+            registers used in the tlocation that can change (all but the
+            LLVM code generator's temporaries) are copied to new ones, so that
             even if the original ones change, things stay the same (except if
             the original location was already a register, then the register is
             kept). Must only be used on lvalue locations.
@@ -4380,6 +4381,13 @@ implementation
             toreg:=getaddressregister(list,regsize);
           R_FPUREGISTER:
             toreg:=getfpuregister(list,regsize);
+          R_TEMPREGISTER:
+            begin
+              { the address of a temporary in the LLVM code generator: it
+                never changes }
+              toreg:=fromreg;
+              exit;
+            end;
         else
           internalerror(2013112915);
         end;
@@ -5386,8 +5394,9 @@ implementation
              if needs_inittable then
                begin
                  { variants are already handled by the call to fpc_variant_copy_overwrite if
-                   they are passed by reference }
-                 if not((tparavarsym(p).vardef.typ=variantdef) and
+                   they are passed by reference, unless it is the caller that copies them }
+                 if (target_info.system in systems_caller_copy_addr_value_para) or
+                    not((tparavarsym(p).vardef.typ=variantdef) and
                    paramanager.push_addr_param(tparavarsym(p).varspez,tparavarsym(p).vardef,current_procinfo.procdef.proccalloption)) then
                    begin
                      location_get_data_ref(list,tparavarsym(p).vardef,tparavarsym(p).initialloc,href,

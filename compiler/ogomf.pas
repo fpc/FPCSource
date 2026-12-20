@@ -1356,7 +1356,7 @@ implementation
           begin
             if sec.Data=nil then
               internalerror(2004030705);
-            for I:=0 to sec.ObjRelocations.Count-1 do
+            for I:=0 to sec.RelocCount-1 do
               TOmfRelocation(sec.ObjRelocations[I]).BuildOmfFixup;
             SegIndex:=Segments.FindIndexOf(sec.Name);
             RawRecord:=TOmfRawRecord.Create;
@@ -1368,7 +1368,7 @@ implementation
             while ChunkLen>0 do
             begin
               { find last fixup in the chunk }
-              while (ChunkFixupEnd<(sec.ObjRelocations.Count-1)) and
+              while (ChunkFixupEnd<(sec.RelocCount-1)) and
                     (TOmfRelocation(sec.ObjRelocations[ChunkFixupEnd+1]).DataOffset<(ChunkStart+ChunkLen)) do
                 inc(ChunkFixupEnd);
               { check if last chunk is crossing the chunk boundary, and trim ChunkLen if necessary }
@@ -3585,7 +3585,7 @@ cleanup:
           end;
 
       begin
-        for i:=0 to objsec.ObjRelocations.Count-1 do
+        for i:=0 to objsec.RelocCount-1 do
           begin
             objreloc:=TOmfRelocation(objsec.ObjRelocations[i]);
             if assigned(objreloc.symbol) then

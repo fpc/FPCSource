@@ -287,6 +287,11 @@ Type
 {$endif}
 
 {$if defined(Linux)}
+  { The time fields of the kernel IPC structures are __kernel_old_time_t (long),
+    also if time_t has 64 bit (FPC_TIME_BITS64). The ipc64 structures of 32 bit
+    targets have the upper halves in separate fields (unused1, ...). }
+  ipc_time_t = clong;
+
 {$ifdef cpux86_64}
   TShmid_ds = record
     shm_perm  : TIPC_Perm;
@@ -304,9 +309,9 @@ Type
   TShmid_ds = record
     shm_perm  : TIPC_Perm;
     shm_segsz : cint;
-    shm_atime : time_t;
-    shm_dtime : time_t;
-    shm_ctime : time_t;
+    shm_atime : ipc_time_t;
+    shm_dtime : ipc_time_t;
+    shm_ctime : ipc_time_t;
     shm_cpid  : ipc_pid_t;
     shm_lpid  : ipc_pid_t;
     shm_nattch : word;
@@ -534,9 +539,9 @@ type
     msg_perm   : TIPC_perm;
     msg_first  : PMsg;
     msg_last   : PMsg;
-    msg_stime  : time_t;
-    msg_rtime  : time_t;
-    msg_ctime  : time_t;
+    msg_stime  : ipc_time_t;
+    msg_rtime  : ipc_time_t;
+    msg_ctime  : ipc_time_t;
     msg_cbytes : word;
     msg_qnum   : word;
     msg_qbytes : word;
@@ -717,9 +722,9 @@ type
  PSEMid_ds = ^TSEMid_ds;
  TSEMid_ds = record
    sem_perm  : tipc_perm;
-   sem_otime : time_t;   // kernel
+   sem_otime : ipc_time_t;   // kernel
    unused1   : culong;
-   sem_ctime : time_t;
+   sem_ctime : ipc_time_t;
    unused2   : culong;
    sem_nsems : culong;
    unused3   : culong;
@@ -729,8 +734,8 @@ type
   PSEMid_ds = ^TSEMid_ds;
   TSEMid_ds = record
     sem_perm : tipc_perm;
-    sem_otime : time_t;   // kernel
-    sem_ctime : time_t;
+    sem_otime : ipc_time_t;   // kernel
+    sem_ctime : ipc_time_t;
     sem_base         : pointer;
     sem_pending      : pointer;
     sem_pending_last : pointer;

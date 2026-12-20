@@ -1394,7 +1394,7 @@ var rtl = {
   and: function(a,b){
     var hi = 0x80000000;
     var low = 0x7fffffff;
-    var h = (a / hi) & (b / hi);
+    var h = Math.floor(a / hi) & Math.floor(b / hi);
     var l = (a & low) & (b & low);
     return h*hi + l;
   },
@@ -1402,7 +1402,7 @@ var rtl = {
   or: function(a,b){
     var hi = 0x80000000;
     var low = 0x7fffffff;
-    var h = (a / hi) | (b / hi);
+    var h = Math.floor(a / hi) | Math.floor(b / hi);
     var l = (a & low) | (b & low);
     return h*hi + l;
   },
@@ -1410,7 +1410,7 @@ var rtl = {
   xor: function(a,b){
     var hi = 0x80000000;
     var low = 0x7fffffff;
-    var h = (a / hi) ^ (b / hi);
+    var h = Math.floor(a / hi) ^ Math.floor(b / hi);
     var l = (a & low) ^ (b & low);
     return h*hi + l;
   },

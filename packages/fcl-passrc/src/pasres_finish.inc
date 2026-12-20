@@ -1178,6 +1178,15 @@ begin
     begin
     Expr:=El.Ranges[i];
     ResolveExpr(Expr,rraRead);
+    if Expr.ClassType=TInlineTypeExpr then
+      begin
+      // e.g. array[(red,green)] of
+      TypeEl:=TInlineTypeExpr(Expr).DestType;
+      if not (TypeEl is TPasEnumType) then
+        RaiseXExpectedButYFound(20261212120200,'range',GetElementTypeName(TypeEl),Expr);
+      if TypeEl.Parent=Expr then
+        FinishSubElementType(Expr,TypeEl);
+      end;
     ComputeElement(Expr,RangeResolved,[rcConstant]);
     if (RangeResolved.IdentEl<>nil) and not (RangeResolved.IdentEl is TPasType) then
       begin

@@ -22,7 +22,7 @@ begin
     P.License := 'LGPL with modification, ';
     P.HomepageURL := 'www.freepascal.org';
     P.Email := '';
-    P.Description := 'QUIC transport protocol (RFC 9000, 9001, 9002) with OpenSSL 3.5 and GnuTLS 3.7 TLS backends.';
+    P.Description := 'QUIC transport protocol (RFC 9000, 9001, 9002) with native, OpenSSL 3.5 and GnuTLS 3.7 TLS backends.';
     P.NeedLibC:= false;
     P.OSes:=AllUnixOSes+AllWindowsOSes-[android,qnx];
 
@@ -30,6 +30,7 @@ begin
     P.Dependencies.Add('rtl-extra');
     P.Dependencies.Add('fcl-base');
     P.Dependencies.Add('fcl-hash');
+    P.Dependencies.Add('fcl-tls');
     P.Dependencies.Add('fcl-net');
     P.Dependencies.Add('openssl');
     P.Dependencies.Add('gnutls');
@@ -53,6 +54,11 @@ begin
     T.Dependencies.AddUnit('fpquic.crypto');
     T.Dependencies.AddUnit('fpquic.tls');
     T:=P.Targets.AddUnit('src/fpquic.gnutls.pp');
+    T.Dependencies.AddUnit('fpquic.crypto');
+    T.Dependencies.AddUnit('fpquic.tls');
+    T:=P.Targets.AddUnit('src/fpquic.native.pp');
+    T.ResourceStrings:=true;
+    T.Dependencies.AddUnit('fpquic.buffers');
     T.Dependencies.AddUnit('fpquic.crypto');
     T.Dependencies.AddUnit('fpquic.tls');
     T:=P.Targets.AddUnit('src/fpquic.streams.pp');

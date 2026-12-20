@@ -880,11 +880,21 @@ implementation
             A_SXTB16,A_UXTB16,
             A_UXTB,A_UXTH,A_SXTB,A_SXTH,
             A_NEG,
-            A_VABS,A_VADD,A_VCVT,A_VDIV,A_VLDR,A_VMOV,A_VMUL,A_VNEG,A_VSQRT,A_VSUB,
+            A_VABS,A_VADD,A_VCVT,A_VDIV,A_VLDR,A_VMUL,A_VNEG,A_VSQRT,A_VSUB,
             A_VEOR,
             A_VMRS,A_VMSR,
             A_MRS,A_MSR:
               if opnr=0 then
+                result:=operand_write
+              else
+                result:=operand_read;
+            A_VMOV:
+              { "vmov rt,rt2,dm" and "vmov rt,rt2,sm,sm1" also write their
+                second operand }
+              if (opnr=0) or
+                 ((opnr=1) and (ops>=3) and
+                  (oper[0]^.typ=top_reg) and (getregtype(oper[0]^.reg)=R_INTREGISTER) and
+                  (oper[1]^.typ=top_reg) and (getregtype(oper[1]^.reg)=R_INTREGISTER)) then
                 result:=operand_write
               else
                 result:=operand_read;
@@ -959,6 +969,11 @@ implementation
                 internalerror(2004031502);
               end;
           end;
+        { an instruction executed under a condition leaves its destination
+          unchanged when the condition fails, so the destination's old value
+          is still needed }
+        if (result=operand_write) and not(condition in [C_None,C_AL]) then
+          result:=operand_readwrite;
       end;
 
 

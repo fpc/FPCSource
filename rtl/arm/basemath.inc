@@ -199,8 +199,7 @@ function SetRoundMode(const RoundMode: TFPURoundingMode): TFPURoundingMode;
     mode: dword;
     oldcw: dword;
   begin
-    softfloat_rounding_mode:=RoundMode;
-    oldcw:=VFP_GetCW;
+    oldcw:=GetNativeFPUControlWord;
     case (RoundMode) of
       rmNearest :      mode := 0;
       rmUp :           mode := 1;
@@ -208,7 +207,8 @@ function SetRoundMode(const RoundMode: TFPURoundingMode): TFPURoundingMode;
       rmTruncate :     mode := 3;
     end;
     mode:=mode shl _VFP_ROUNDINGMODE_MASK_SHIFT;
-    VFP_SetCW((oldcw and (not _VFP_ROUNDINGMODE_MASK)) or mode);
+    { sets softfloat_rounding_mode as well }
+    SetNativeFPUControlWord((oldcw and (not _VFP_ROUNDINGMODE_MASK)) or mode);
     result := VFPCw2RoundingMode(oldcw);
   end;
 
@@ -250,13 +250,17 @@ function VFPCw2ExceptionMask(cw: dword): TFPUExceptionMask;
 
 
 function GetExceptionMask: TFPUExceptionMask;
+  var
+    cw : dword;
   begin
-    { some ARM CPUs ignore writing to the hardware mask and just return 0, so we need to return
-      the softfloat mask which should be in sync with the hard one }
-    if VFP_GetCW=0 then
+    cw:=VFP_GetCW;
+    { some ARM CPUs ignore writing to the trap enable bits and just return 0 for them, so we need
+      to return the softfloat mask which should be in sync with the hard one; the other bits
+      (status flags, condition flags, rounding mode etc.) do not tell anything about this }
+    if (cw and _VFP_ENABLE_ALL)=0 then
       Result:=softfloat_exception_mask
     else
-      Result:=VFPCw2ExceptionMask(VFP_GetCW);
+      Result:=VFPCw2ExceptionMask(cw);
   end;
 
 
@@ -264,11 +268,10 @@ function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
   var
     cw : dword;
   begin
-    cw:=VFP_GetCW;
-    Result:=VFPCw2ExceptionMask(cw);
+    Result:=GetExceptionMask;
+    cw:=GetNativeFPUControlWord;
     cw:=cw and not(_VFP_ENABLE_ALL);
 
-{$ifndef darwin}
     if not(exInvalidOp in Mask) then
       cw:=cw or _VFP_ENABLE_IM;
 
@@ -286,9 +289,9 @@ function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
 
     if not(exPrecision in Mask) then
       cw:=cw or _VFP_ENABLE_PM;
-{$endif}
-    VFP_SetCW(cw);
-    softfloat_exception_mask:=Mask;
+    { sets softfloat_exception_mask as well, on darwin the enable bits are not
+      written to fpscr }
+    SetNativeFPUControlWord(cw);
   end;
 
 

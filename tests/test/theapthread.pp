@@ -130,7 +130,6 @@ var
   p: ttestarray;
   i, j, k: longint;
 begin
-  done := false;
   filldword(p, sizeof(p) div sizeof(dword), 0);
   i := 0;
   j := 0;
@@ -170,7 +169,6 @@ var
   p: ttestarray;
   i, j, k: longint;
 begin
-  done := false;
   filldword(p, sizeof(p) div sizeof(dword), 0);
   i := 0;
   j := 0;
@@ -235,8 +233,11 @@ begin
     { wait till all threads are really resumed }
     for i :=  low(pairs) to high(pairs) do
       while not(pairs[i].produce_thread.running) or not(pairs[i].consume_thread.running) do
-        sleep(100);
+        sleep(1);
 
+    { the threads exercise the heap until done is set: this determines the
+      CPU time used by the test }
+    sleep(20);
     done := true;
     for i := low(pairs) to high(pairs) do
     begin

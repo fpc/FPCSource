@@ -1,3 +1,4 @@
+{ %FAIL }
 {$macro on}
 var
   a,b,s : real;

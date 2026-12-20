@@ -39,18 +39,9 @@ function getfpcr: qword; nostackframe; assembler;
   end;
 
 
-procedure setfpcr(val: qword);
-  begin
-    asm
-      ldr x0,val
-      msr fpcr,x0
-{$if not defined(darwin) or defined(ios) or defined(watchos) or defined(tvos)}
-      // read back the fpcr because on several (non-macOS) platforms it's raz
-      mrs x0,fpcr
-      str x0, val
-{$endif}
-    end;
-    DefaultFPUControlWord:=val;
+procedure setfpcr(val: qword); nostackframe; assembler;
+  asm
+    msr fpcr,x0
   end;
 
 
@@ -60,15 +51,64 @@ function getfpsr: qword; nostackframe; assembler;
   end;
 
 
-function GetNativeFPUControlWord: TNativeFPUControlWord;
+{ the exception enable bits of fpcr are RAZ on most implementations, so the
+  thread's softfloat state (softfloat_exception_mask, softfloat_rounding_mode)
+  is the authoritative one; the native control word combines both }
+function fpcr_exception_bits(const mask: TFPUExceptionMask): qword;
   begin
-    result:=getfpcr;
+    result:=0;
+    if not(exInvalidOp in mask) then
+      result:=result or fpu_ioe;
+    if not(exZeroDivide in mask) then
+      result:=result or fpu_dze;
+    if not(exOverflow in mask) then
+      result:=result or fpu_ofe;
+    if not(exUnderflow in mask) then
+      result:=result or fpu_ufe;
+    if not(exPrecision in mask) then
+      result:=result or fpu_ixe;
+    if not(exDenormalized in mask) then
+      result:=result or fpu_ide;
   end;
 
 
-procedure SetNativeFPUControlWord(const cw: TNativeFPUControlWord);
+{ sets the fpcr and the softfloat state of the current thread to cw }
+procedure setfpustate(cw: qword);
+  const
+    bits2rm: array[0..3] of TFPURoundingMode = (rmNearest,rmUp,rmDown,rmTruncate);
+  var
+    mask: TFPUExceptionMask;
   begin
     setfpcr(cw);
+    mask:=[];
+    if (cw and fpu_ioe)=0 then
+      include(mask,exInvalidOp);
+    if (cw and fpu_dze)=0 then
+      include(mask,exZeroDivide);
+    if (cw and fpu_ofe)=0 then
+      include(mask,exOverflow);
+    if (cw and fpu_ufe)=0 then
+      include(mask,exUnderflow);
+    if (cw and fpu_ixe)=0 then
+      include(mask,exPrecision);
+    if (cw and fpu_ide)=0 then
+      include(mask,exDenormalized);
+    softfloat_exception_mask:=mask;
+    softfloat_rounding_mode:=bits2rm[(cw shr 22) and 3];
+  end;
+
+
+function GetNativeFPUControlWord: TNativeFPUControlWord;
+  begin
+    result:=(getfpcr and not(qword(fpu_exception_mask))) or fpcr_exception_bits(softfloat_exception_mask);
+  end;
+
+
+{ like on x86, the last control word set becomes the default for new threads }
+procedure SetNativeFPUControlWord(const cw: TNativeFPUControlWord);
+  begin
+    setfpustate(cw);
+    DefaultFPUControlWord:=cw;
   end;
 
 
@@ -141,18 +181,29 @@ procedure fpc_throwfpuexception;[public,alias:'FPC_THROWFPUEXCEPTION'];
   end;
 
 
+{$define FPC_SYSTEM_HAS_FPC_CPUINIT}
+procedure fpc_cpuinit;
+  begin
+{$ifdef FPC_HAS_FEATURE_DYNLIBS}
+    { don't let libraries influence the FPU cw set by the host program }
+    if IsLibrary then
+      DefaultFPUControlWord:=getfpcr
+    else
+{$endif}
+      { round to nearest (0), enable invalid operation, overflow and division
+        by zero exceptions }
+      DefaultFPUControlWord:=(getfpcr and $ff3fffff and not(qword(fpu_exception_mask))) or
+        fpu_dze or fpu_ofe or fpu_ioe;
+    SysInitFPU;
+  end;
+
+
+{ initializes the FPU of the current thread with the default control word }
 {$define FPC_SYSTEM_HAS_SYSINITFPU}
 procedure SysInitFPU;
   begin
-    softfloat_rounding_mode:=rmNearest;
-    { 0 is rmNearest }
-    setfpcr(getfpcr and $ff3fffff);
-    { clear all "exception happened" flags we care about}
-    setfpsr(getfpsr and not(fpu_exception_mask shr fpu_exception_mask_to_status_mask_shift));
-    { enable invalid operations, overflow and division by zero exceptions. }
-    setfpcr(((getfpcr and not(fpu_exception_mask)) or fpu_dze or fpu_ofe or fpu_ioe));
-    softfloat_exception_mask:=[float_flag_underflow,float_flag_inexact,float_flag_denormal];
-    softfloat_exception_flags:=[];
+    setfpustate(DefaultFPUControlWord);
+    SysResetFPU;
   end;
 
 

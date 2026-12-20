@@ -1,0 +1,5 @@
+{s*:src/}=namespaced/
+{i+:src/}
+src/mariadb31dyn.pp=namespaced/Api.Mariadb31dyn.pp
+src/mariadb33dyn.pp=namespaced/Api.Mariadb33dyn.pp
+src/mariadb34dyn.pp=namespaced/Api.Mariadb34dyn.pp

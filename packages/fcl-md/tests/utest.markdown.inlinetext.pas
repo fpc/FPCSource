@@ -74,6 +74,9 @@ type
     procedure TestGFMProtocolAfterNonLetter;
     procedure TestGFMUrlAfterDelimiter;
     procedure TestGFMUrlTrailingPunctuation;
+    procedure TestGFMUrlTrailingPunctuationRun;
+    procedure TestGFMUrlParenthesisThenPunctuation;
+    procedure TestGFMUrlBalancedParenthesisThenPunctuation;
     procedure TestGFMPlainRunNonAscii;
     procedure TestInlineLink;
     procedure TestInlineImage;
@@ -470,6 +473,34 @@ begin
   AssertEquals('Link text has no added protocol', 'www.example.com', Node.NodeText);
   AssertEquals('Link href has the protocol', 'http://www.example.com', Node.Attrs['href']);
   AssertEquals('Trailing period is text', '.', NodeAsText(2).NodeText);
+end;
+
+procedure TTestInlineTextProcessor.TestGFMUrlTrailingPunctuationRun;
+begin
+  SetupProcessor('See https://example.com/x?!');
+  FProcessor.GFMExtensions := True;
+  FProcessor.Process(True);
+  AssertEquals('Every trailing punctuation character is left out of the href', 'https://example.com/x', NodeAsNamed(1, nkURI).Attrs['href']);
+  AssertEquals('Trailing punctuation run is text', '?!', NodeAsText(2).NodeText);
+end;
+
+procedure TTestInlineTextProcessor.TestGFMUrlParenthesisThenPunctuation;
+begin
+  SetupProcessor('(https://example.com/x). End');
+  FProcessor.GFMExtensions := True;
+  FProcessor.Process(True);
+  AssertEquals('Unbalanced ) before a period is left out of the href', 'https://example.com/x', NodeAsNamed(1, nkURI).Attrs['href']);
+  AssertEquals('Unbalanced ) before a period is left out of the link text', 'https://example.com/x', NodeAsNamed(1, nkURI).NodeText);
+  AssertEquals('Closing parenthesis and period are text', ').', NodeAsText(2).NodeText);
+end;
+
+procedure TTestInlineTextProcessor.TestGFMUrlBalancedParenthesisThenPunctuation;
+begin
+  SetupProcessor('See www.example.com/a_(b).');
+  FProcessor.GFMExtensions := True;
+  FProcessor.Process(True);
+  AssertEquals('Balanced ) stays in the href', 'http://www.example.com/a_(b)', NodeAsNamed(1, nkURI).Attrs['href']);
+  AssertEquals('Only the period is text', '.', NodeAsText(2).NodeText);
 end;
 
 procedure TTestInlineTextProcessor.TestGFMPlainRunNonAscii;

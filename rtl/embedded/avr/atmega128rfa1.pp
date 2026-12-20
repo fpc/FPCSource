@@ -397,7 +397,8 @@ const
   MSTR = 4; // Master/Slave Select
   CPOL = 3; // Clock polarity
   CPHA = 2; // Clock Phase
-  SPR = 0; // SPI Clock Rate Select 1 and 0
+  SPR1 = 1; // SPI Clock Rate Selects
+  SPR0 = 0; // SPI Clock Rate Selects
   // SPSR
   SPIF = 7; // SPI Interrupt Flag
   WCOL = 6; // Write Collision Flag

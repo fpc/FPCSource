@@ -51,6 +51,12 @@
 {$define has_schedparam}
 {$endif}
 
+{ a thread's stack can be asked for (pthread_getattr_np), and a stack walk reads
+  a frame record of two pointers at the frame's address }
+{$if (defined(linux) or defined(android)) and (defined(cpux86_64) or defined(cpuaarch64))}
+{$define has_stack_walk_top}
+{$endif}
+
 {$IFNDEF FPC_DOTTEDUNITS}
 unit cthreads;
 {$ENDIF FPC_DOTTEDUNITS}
@@ -268,14 +274,45 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
       end;
 
 
+{$ifdef has_stack_walk_top}
+    { Sets StackWalkTop to the top of the calling thread's stack as the C
+      library reports it, less the two pointers of a frame record on this CPU,
+      so that a stack walk in a library reads a frame record only inside the
+      stack. It stays nil, and the walk unbounded, where the C library cannot
+      tell the stack }
+    procedure SetStackWalkTop;
+      var
+        attr: pthread_attr_t;
+        stackaddr: pointer;
+        stacksize: size_t;
+      begin
+{$ifdef dynpthreads}
+        if not assigned(pthread_getattr_np) or not assigned(pthread_attr_getstack) then
+          exit;
+{$endif dynpthreads}
+        if pthread_getattr_np(pthread_self(),@attr)<>0 then
+          exit;
+        if (pthread_attr_getstack(@attr,@stackaddr,@stacksize)=0) and
+           (stacksize>2*sizeof(pointer)) then
+          StackWalkTop:=pointer(ptruint(stackaddr)+stacksize-2*sizeof(pointer));
+        pthread_attr_destroy(@attr);
+      end;
+{$endif has_stack_walk_top}
+
+
     procedure HookThread;
       begin
         { Allocate local thread vars, this must be the first thing,
           because the exception management and io depends on threadvars }
         CAllocateThreadVars;
-        { we cannot know the stack size of the current thread, so pretend it
-          is really large to prevent spurious stack overflow errors }
+        { stack checking does not know the stack size of a thread the RTL did
+          not start, so pretend it is really large to prevent spurious stack
+          overflow errors }
         InitThread(1000000000);
+{$ifdef has_stack_walk_top}
+        if IsLibrary then
+          SetStackWalkTop;
+{$endif has_stack_walk_top}
         { instruct the pthreads system to clean up this thread when it exits.
           Use current tlskey as value so that if tlskey is cleared before
           CleanupKey is called, we still know its value (the order in which
@@ -590,6 +627,10 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
 
         { Initialize thread }
         InitThread(ti.stklen);
+{$ifdef has_stack_walk_top}
+        if IsLibrary then
+          SetStackWalkTop;
+{$endif has_stack_walk_top}
 
         dispose(pthreadinfo(param));
         if assigned(ti.start) then
@@ -1544,6 +1585,18 @@ begin
 {$endif DEBUG_MT}
   // We assume that if you set the thread manager, the application is multithreading.
   InitCTLS;
+{$ifdef has_stack_walk_top}
+  { a library runs on threads it did not start, beginning with the one that
+    loads it }
+  if Result and IsLibrary then
+    begin
+{$ifdef dynpthreads}
+      Pointer(pthread_getattr_np):=PthreadDLM.GetProcAddress(PthreadDLL,'pthread_getattr_np');
+      Pointer(pthread_attr_getstack):=PthreadDLM.GetProcAddress(PthreadDLL,'pthread_attr_getstack');
+{$endif dynpthreads}
+      SetStackWalkTop;
+    end;
+{$endif has_stack_walk_top}
 end;
 
 Function CDoneThreads : Boolean;

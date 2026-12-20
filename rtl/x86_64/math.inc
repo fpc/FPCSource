@@ -260,6 +260,18 @@ const
         half:  single=0.5;
       asm
             fldt        d
+          { exp(+Inf) = +Inf, exp(-Inf) = +0 }
+            fxam
+            fnstsw      %ax
+            andw        $0x4700,%ax       { C3, C2, C1 (sign) and C0 }
+            cmpw        $0x0500,%ax
+            je          .LExpDone         { +Inf }
+            cmpw        $0x0700,%ax
+            jne         .LExpFinite
+            fstp        %st
+            fldz
+            jmp         .LExpDone
+  .LExpFinite:
             fldl2e
             fmul        %st(1),%st        { z = d * log2(e) }
             frndint
@@ -280,7 +292,7 @@ const
             fld         %st
             fabs
             fld1
-            fcomip      %st(1),%st(0)
+            fucomip     %st(1),%st(0)
             fstp        %st
             jp          .L3               { NaN }
             jae         .L1               { |frac(z)| <= 1, good }
@@ -309,6 +321,7 @@ const
             faddp       %st,%st(1)
             fscale
             fstp        %st(1)
+  .LExpDone:
       end;
     {$endif FPC_SYSTEM_HAS_EXP}
 

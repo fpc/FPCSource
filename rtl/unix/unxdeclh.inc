@@ -44,5 +44,10 @@ Function fpStatFS  (Path:PAnsiChar; Info:pstatfs):cint; cdecl; external clib nam
 Function fpStatFS  (Path:PAnsiChar; Info:pstatfs):cint; cdecl; external clib name 'statfs'{$ifdef darin_new_iostructs_suffix}+'$INODE64'{$endif};
 {$endif beos or solaris }
 
+{$if defined(linux) and not defined(cpu64)}
+Function fpfStatFS64(Fd:Longint; Info:pstatfs64):cint; cdecl; external clib name 'fstatfs64';
+Function fpStatFS64 (Path:PAnsiChar; Info:pstatfs64):cint; cdecl; external clib name 'statfs64';
+{$endif linux and not cpu64}
+
 function pipe (var fildes: filedesarray):cint;  cdecl; external clib name 'pipe';
 function fpgettimeofday(tp: ptimeval;tzp:ptimezone):cint;   cdecl; external clib name 'gettimeofday';

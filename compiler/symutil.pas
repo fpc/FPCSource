@@ -96,7 +96,7 @@ implementation
              else
                equal_constsym:=pbestreal(sym1.value.valueptr)^=pbestreal(sym2.value.valueptr)^;
            constset :
-             equal_constsym:=DynSetEqual(tdynset(sym1.value.valueptr),tdynset(sym2.value.valueptr));
+             equal_constsym:=tdynset(sym1.value.valueptr)=tdynset(sym2.value.valueptr);
            constnil :
              equal_constsym:=true;
            else

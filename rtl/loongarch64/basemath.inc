@@ -84,7 +84,6 @@ function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
     { clear "exception happened" flags }
     ClearExceptions(false);
     result:=softfloat_exception_mask;
-    softfloat_exception_mask:=Mask;
     newenables:=$1f;
     if exPrecision in Mask then
       newenables:=newenables and not(fpu_i);
@@ -99,6 +98,8 @@ function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
     cw:=GetNativeFPUControlWord;
     cw.cw:=newenables;
     SetNativeFPUControlWord(cw);
+    { after SetNativeFPUControlWord: the fcsr has no enable bit for exDenormalized }
+    softfloat_exception_mask:=Mask;
   end;
 
 

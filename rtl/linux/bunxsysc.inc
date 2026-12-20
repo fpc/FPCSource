@@ -53,12 +53,19 @@ begin
 end;
 
 function fpsigtimedwait(const sigset:TSigSet;info:Psiginfo;timeout:Ptimespec):cint;
-{$ifdef FPC_LINUX_SYSCALL_TIME64}
+{$if defined(FPC_LINUX_SYSCALL_TIME64) and not defined(FPC_TIME_BITS64)}
 var
   kts : kernel_timespec;
-{$endif FPC_LINUX_SYSCALL_TIME64}
+{$endif}
 begin
-{$if defined(FPC_LINUX_SYSCALL_TIME64)}
+{$if defined(FPC_TIME_BITS64)}
+  { timespec has the layout of struct __kernel_timespec }
+  FpSigTimedWait:=do_syscall(syscall_nr_rt_sigtimedwait_time64,
+                             Tsysparam(@sigset),
+                             Tsysparam(info),
+                             Tsysparam(timeout),
+                             Tsysparam(KERNEL_SIGSET_SIZE));
+{$elseif defined(FPC_LINUX_SYSCALL_TIME64)}
   FpSigTimedWait:=do_syscall(syscall_nr_rt_sigtimedwait_time64,
                              Tsysparam(@sigset),
                              Tsysparam(info),
@@ -74,6 +81,44 @@ begin
 end;
 
 
+{$ifdef FPC_TIME_BITS64}
+{ setitimer and getitimer have no time64 version, the kernel always uses
+  struct __kernel_old_timeval, so the values have to be converted }
+Function FpSetITimer(which : cint; value : PItimerVal; ovalue : PItimerVal): cint;
+var
+  kvalue, kovalue : kernel_old_itimerval;
+  pkvalue : pkernel_old_itimerval;
+Begin
+  pkvalue:=nil;
+  if assigned(value) then
+    begin
+      if not time64_timeval_to_old(value^.it_interval,kvalue.it_interval) or
+         not time64_timeval_to_old(value^.it_value,kvalue.it_value) then
+        exit(-1);
+      pkvalue:=@kvalue;
+    end;
+  FpSetITimer:=Do_Syscall(syscall_nr_setitimer,TSysParam(which),TSysParam(pkvalue),TSysParam(@kovalue));
+  if (FpSetITimer=0) and assigned(ovalue) then
+    begin
+      time64_old_to_timeval(kovalue.it_interval,ovalue^.it_interval);
+      time64_old_to_timeval(kovalue.it_value,ovalue^.it_value);
+    end;
+End;
+
+Function FpGetITimer(which : cint; value : PItimerVal): cint;
+var
+  kvalue : kernel_old_itimerval;
+Begin
+  if not assigned(value) then
+    exit(Do_Syscall(syscall_nr_getitimer,TSysParam(which),TSysParam(nil)));
+  FpGetITimer:=Do_Syscall(syscall_nr_getitimer,TSysParam(which),TSysParam(@kvalue));
+  if FpGetITimer=0 then
+    begin
+      time64_old_to_timeval(kvalue.it_interval,value^.it_interval);
+      time64_old_to_timeval(kvalue.it_value,value^.it_value);
+    end;
+End;
+{$else FPC_TIME_BITS64}
 Function FpSetITimer(which : cint; value : PItimerVal; ovalue : PItimerVal): cint;
 
 Begin
@@ -85,6 +130,7 @@ Function FpGetITimer(which : cint; value : PItimerVal): cint;
 Begin
   FpGetITimer:=Do_Syscall(syscall_nr_getitimer,TSysParam(which),TSysParam(value));
 End;
+{$endif FPC_TIME_BITS64}
 
 Function fpalarm(Seconds: cuint):cuint;
 
@@ -574,12 +620,20 @@ begin
   if assigned(timeout) then
     begin
       pts:=@ts;
-      ts.tv_sec := timeout^.tv_sec;
-      ts.tv_nsec := timeout^.tv_usec * 1000;
+      { select accepts tv_usec>=1000000, pselect6 does not accept tv_nsec>=10^9 }
+      ts.tv_sec := timeout^.tv_sec + timeout^.tv_usec div 1000000;
+      ts.tv_nsec := (timeout^.tv_usec mod 1000000) * 1000;
     end;
   fpSelect:=do_syscall(syscall_nr_pselect6,n,
                        tsysparam(readfds),tsysparam(writefds),
                        tsysparam(exceptfds),tsysparam(pts),0);
+  { like select, return the remaining time (SerReadTimeout of the serial unit
+    depends on it) }
+  if assigned(timeout) then
+    begin
+      timeout^.tv_sec := ts.tv_sec;
+      timeout^.tv_usec := ts.tv_nsec div 1000;
+    end;
 end;
 
 {$else}

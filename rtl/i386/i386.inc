@@ -2776,9 +2776,14 @@ const
   MM_MaskPrecision = %0001000000000000;
 
 
+{ initializes the softfloat state of the current thread with the default
+  control word, the fpu itself is initialized by SysResetFPU }
 {$define FPC_SYSTEM_HAS_SYSINITFPU}
 Procedure SysInitFPU;
   begin
+    softfloat_exception_mask:=TFPUExceptionMask(Longint(Default8087CW and $3f));
+    softfloat_rounding_mode:=TFPURoundingMode((Default8087CW shr 10) and 3);
+    softfloat_exception_flags:=[];
   end;
 
 
@@ -2893,6 +2898,7 @@ procedure fpc_cpucodeinit;
           DefaultMXCSR:=GetMXCSR;
       end;
 
+    SysInitFPU;
     SysResetFPU;
     fpc_cpucodeinit_performed:=true;
   end;

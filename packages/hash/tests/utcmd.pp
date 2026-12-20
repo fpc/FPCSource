@@ -23,6 +23,8 @@ type
     procedure TestMD4;
     // Checks the RFC 1321 MD5 test suite.
     procedure TestMD5;
+    // Checks MDFile with a file that cannot be opened: the digest is zero and FileMode is kept.
+    procedure TestMDFileMissing;
   end;
 
 implementation
@@ -91,6 +93,31 @@ procedure TTestMD.TestMD5;
 
 begin
   CheckVersion(MD_VERSION_5);
+end;
+
+
+procedure TTestMD.TestMDFileMissing;
+
+const
+  cZero = '00000000000000000000000000000000';
+
+var
+  lName: RawByteString;
+  lMode: Byte;
+
+begin
+  lName:=IncludeTrailingPathDelimiter(GetTempDir(False))+'tcmdmissing'+IntToStr(GetProcessID)
+    +DirectorySeparator+'missing.txt';
+  lMode:=FileMode;
+  try
+    FileMode:=1;
+    AssertEquals('Digest of a missing file',cZero,MDPrint(MDFile(lName,MD_VERSION_5)));
+    AssertEquals('FileMode after a missing file',1,FileMode);
+    AssertEquals('Digest of a missing file (UnicodeString)',cZero,MDPrint(MDFile(UnicodeString(lName),MD_VERSION_5)));
+    AssertEquals('FileMode after a missing file (UnicodeString)',1,FileMode);
+  finally
+    FileMode:=lMode;
+  end;
 end;
 
 

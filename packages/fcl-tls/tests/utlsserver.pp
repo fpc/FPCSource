@@ -11,7 +11,7 @@ unit utlsserver;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testregistry, fphashutils, fpecc, FpTls.Consts, FpTls.Types, FpTls.Buffers,
+  Classes, SysUtils, fpcunit, testregistry, fphashutils, fpecc, fpmlkem, FpTls.Consts, FpTls.Types, FpTls.Buffers,
   FpTls.RecordLayer, FpTls.Server,
   utlstestclient;
 
@@ -36,9 +36,11 @@ type
     procedure TestHandshakeChaChaPreferred;
     procedure TestHandshakeAES256;
     procedure TestHandshakeP256;
+    procedure TestHandshakeP384;
     procedure TestHandshakeRSA;
     procedure TestCertificateChain;
     procedure TestHelloRetryRequest;
+    procedure TestHelloRetryP384;
     procedure TestHelloRetryCompatibilityMode;
     procedure TestCompatibilityCCS;
     procedure TestALPN;
@@ -71,6 +73,15 @@ type
     procedure TestDuplicateExtension;
     procedure TestSmallOrderKeyShare;
     procedure TestInvalidP256KeyShare;
+    procedure TestInvalidP384KeyShare;
+    procedure TestP384KeyShareSize;
+    procedure TestHybridKeyShareSize;
+    procedure TestHybridKeyShareModulus;
+    procedure TestHybridZeroX25519;
+    procedure TestHybridHandshake;
+    procedure TestHybridPreferred;
+    procedure TestHelloRetryHybrid;
+    procedure TestHybridWithoutShare;
     procedure TestTruncatedClientHello;
     procedure TestRecordOverflow;
     procedure TestPlaintextRecordOverflow;
@@ -217,6 +228,20 @@ begin
 end;
 
 
+procedure TTestTLSServer.TestHandshakeP384;
+
+begin
+  FClient.Groups:=[TLSGroupSecp384r1];
+  FClient.KeyShareGroups:=[TLSGroupSecp384r1];
+  Connect;
+  AssertTrue('secp384r1',FServer.Group=tgSecp384r1);
+  AssertEquals('Client saw secp384r1',TLSGroupSecp384r1,FClient.SelectedGroup);
+  FClient.SendAppData(Pattern(100));
+  TLSExchange(FClient,FServer);
+  AssertEquals('Data with secp384r1 keys',100,FServer.ApplicationDataAvailable);
+end;
+
+
 procedure TTestTLSServer.TestHandshakeRSA;
 
 var
@@ -249,14 +274,29 @@ end;
 procedure TTestTLSServer.TestHelloRetryRequest;
 
 begin
-  FClient.Groups:=[$0018,TLSGroupSecp256r1];
-  FClient.KeyShareGroups:=[$0018];
+  FClient.Groups:=[$0019,TLSGroupSecp256r1];
+  FClient.KeyShareGroups:=[$0019];
   Connect;
   AssertTrue('HelloRetryRequest sent',FClient.HelloRetry);
   AssertTrue('secp256r1 requested',FServer.Group=tgSecp256r1);
   FClient.SendAppData(Pattern(10));
   TLSExchange(FClient,FServer);
   AssertEquals('Data after a retry',10,FServer.ApplicationDataAvailable);
+end;
+
+
+procedure TTestTLSServer.TestHelloRetryP384;
+
+begin
+  FClient.Groups:=[$0019,TLSGroupSecp384r1];
+  FClient.KeyShareGroups:=[$0019];
+  Connect;
+  AssertTrue('HelloRetryRequest sent',FClient.HelloRetry);
+  AssertTrue('secp384r1 requested',FServer.Group=tgSecp384r1);
+  AssertEquals('Client saw secp384r1',TLSGroupSecp384r1,FClient.SelectedGroup);
+  FClient.SendAppData(Pattern(10));
+  TLSExchange(FClient,FServer);
+  AssertEquals('Data after a retry to secp384r1',10,FServer.ApplicationDataAvailable);
 end;
 
 
@@ -267,8 +307,8 @@ var
 
 begin
   FClient.SessionID:=Pattern(32,$40);
-  FClient.Groups:=[$0018,TLSGroupX25519];
-  FClient.KeyShareGroups:=[$0018];
+  FClient.Groups:=[$0019,TLSGroupX25519];
+  FClient.KeyShareGroups:=[$0019];
   FClient.Start;
   FServer.Feed(FClient.TakeOutput);
   lOutput:=LowerCase(BytesToHexStr(FServer.TakeOutput));
@@ -561,8 +601,8 @@ end;
 procedure TTestTLSServer.TestNoSharedGroup;
 
 begin
-  FClient.Groups:=[$0018];
-  FClient.KeyShareGroups:=[$0018];
+  FClient.Groups:=[$0019];
+  FClient.KeyShareGroups:=[$0019];
   FClient.Start;
   FServer.Feed(FClient.TakeOutput);
   ExpectAlert(TLSAlertHandshakeFailure,'No shared group');
@@ -583,8 +623,8 @@ end;
 procedure TTestTLSServer.TestHelloRetryChanged;
 
 begin
-  FClient.Groups:=[$0018,TLSGroupSecp256r1];
-  FClient.KeyShareGroups:=[$0018];
+  FClient.Groups:=[$0019,TLSGroupSecp256r1];
+  FClient.KeyShareGroups:=[$0019];
   FClient.Start;
   FServer.Feed(FClient.TakeOutput);
   FClient.ServerName:='changed.example';
@@ -598,8 +638,8 @@ end;
 procedure TTestTLSServer.TestHelloRetryReordered;
 
 begin
-  FClient.Groups:=[$0018,TLSGroupSecp256r1];
-  FClient.KeyShareGroups:=[$0018];
+  FClient.Groups:=[$0019,TLSGroupSecp256r1];
+  FClient.KeyShareGroups:=[$0019];
   FClient.ExtraExtensions:=Concat(Extension($5A5A,TBytes.Create(1)),Extension($6B6B,TBytes.Create(2)));
   FClient.Start;
   FServer.Feed(FClient.TakeOutput);
@@ -615,8 +655,8 @@ procedure TTestTLSServer.TestHelloRetryReorderedStrict;
 
 begin
   FConfig.StrictRetryOrder:=True;
-  FClient.Groups:=[$0018,TLSGroupSecp256r1];
-  FClient.KeyShareGroups:=[$0018];
+  FClient.Groups:=[$0019,TLSGroupSecp256r1];
+  FClient.KeyShareGroups:=[$0019];
   FClient.ExtraExtensions:=Concat(Extension($5A5A,TBytes.Create(1)),Extension($6B6B,TBytes.Create(2)));
   FClient.Start;
   FServer.Feed(FClient.TakeOutput);
@@ -725,6 +765,136 @@ begin
   FServer.Feed(FClient.TakeOutput);
   ExpectAlert(TLSAlertIllegalParameter,'Point not on the curve');
 end;
+
+
+procedure TTestTLSServer.TestInvalidP384KeyShare;
+
+begin
+  FClient.Groups:=[TLSGroupSecp384r1];
+  FClient.KeyShareGroups:=[TLSGroupSecp384r1];
+  FClient.KeyShareOverride:=Concat([4],Pattern(96,1));
+  FClient.Start;
+  FServer.Feed(FClient.TakeOutput);
+  ExpectAlert(TLSAlertIllegalParameter,'P-384 point not on the curve');
+end;
+
+
+procedure TTestTLSServer.TestP384KeyShareSize;
+
+begin
+  FClient.Groups:=[TLSGroupSecp384r1];
+  FClient.KeyShareGroups:=[TLSGroupSecp384r1];
+  FClient.KeyShareOverride:=Concat([4],Pattern(64,1));
+  FClient.Start;
+  FServer.Feed(FClient.TakeOutput);
+  ExpectAlert(TLSAlertIllegalParameter,'P-256 sized share for secp384r1');
+end;
+
+
+procedure TTestTLSServer.TestHybridKeyShareSize;
+
+var
+  lEncapsKey, lDecapsKey: TBytes;
+
+begin
+  TMLKem768.GenerateKeyPair(lEncapsKey,lDecapsKey);
+  FClient.Groups:=[TLSGroupX25519MLKEM768];
+  FClient.KeyShareGroups:=[TLSGroupX25519MLKEM768];
+  FClient.KeyShareOverride:=lEncapsKey;
+  FClient.Start;
+  FServer.Feed(FClient.TakeOutput);
+  ExpectAlert(TLSAlertIllegalParameter,'X25519MLKEM768 share without the x25519 part');
+end;
+
+
+procedure TTestTLSServer.TestHybridKeyShareModulus;
+
+var
+  lShare: TBytes;
+
+begin
+  lShare:=nil;
+  SetLength(lShare,MLKem768EncapsKeySize+32);
+  FillChar(lShare[0],Length(lShare),$FF);
+  FClient.Groups:=[TLSGroupX25519MLKEM768];
+  FClient.KeyShareGroups:=[TLSGroupX25519MLKEM768];
+  FClient.KeyShareOverride:=lShare;
+  FClient.Start;
+  FServer.Feed(FClient.TakeOutput);
+  ExpectAlert(TLSAlertIllegalParameter,'Encapsulation key with coefficients of 4095');
+end;
+
+
+procedure TTestTLSServer.TestHybridZeroX25519;
+
+var
+  lEncapsKey, lDecapsKey, lShare: TBytes;
+
+begin
+  TMLKem768.GenerateKeyPair(lEncapsKey,lDecapsKey);
+  lShare:=nil;
+  SetLength(lShare,32);
+  FClient.Groups:=[TLSGroupX25519MLKEM768];
+  FClient.KeyShareGroups:=[TLSGroupX25519MLKEM768];
+  FClient.KeyShareOverride:=Concat(lEncapsKey,lShare);
+  FClient.Start;
+  FServer.Feed(FClient.TakeOutput);
+  ExpectAlert(TLSAlertIllegalParameter,'X25519MLKEM768 share with an all-zero x25519 part');
+end;
+
+
+procedure TTestTLSServer.TestHybridHandshake;
+
+begin
+  FClient.Groups:=[TLSGroupX25519MLKEM768];
+  FClient.KeyShareGroups:=[TLSGroupX25519MLKEM768];
+  Connect;
+  AssertFalse('No HelloRetryRequest',FClient.HelloRetry);
+  AssertTrue('X25519MLKEM768 selected',FServer.Group=tgX25519MLKEM768);
+  AssertEquals('Client saw X25519MLKEM768',TLSGroupX25519MLKEM768,FClient.SelectedGroup);
+  FClient.SendAppData(Pattern(10));
+  TLSExchange(FClient,FServer);
+  AssertEquals('Data with X25519MLKEM768',10,FServer.ApplicationDataAvailable);
+end;
+
+
+procedure TTestTLSServer.TestHybridPreferred;
+
+begin
+  FClient.Groups:=[TLSGroupX25519,TLSGroupX25519MLKEM768];
+  FClient.KeyShareGroups:=[TLSGroupX25519,TLSGroupX25519MLKEM768];
+  Connect;
+  AssertTrue('X25519MLKEM768 preferred over an earlier x25519 share',FServer.Group=tgX25519MLKEM768);
+  FClient.SendAppData(Pattern(10));
+  TLSExchange(FClient,FServer);
+  AssertEquals('Data after choosing from two shares',10,FServer.ApplicationDataAvailable);
+end;
+
+
+procedure TTestTLSServer.TestHelloRetryHybrid;
+
+begin
+  FClient.Groups:=[$0019,TLSGroupX25519MLKEM768];
+  FClient.KeyShareGroups:=[$0019];
+  Connect;
+  AssertTrue('HelloRetryRequest sent',FClient.HelloRetry);
+  AssertTrue('X25519MLKEM768 requested',FServer.Group=tgX25519MLKEM768);
+  FClient.SendAppData(Pattern(10));
+  TLSExchange(FClient,FServer);
+  AssertEquals('Data after a retry to X25519MLKEM768',10,FServer.ApplicationDataAvailable);
+end;
+
+
+procedure TTestTLSServer.TestHybridWithoutShare;
+
+begin
+  FClient.Groups:=[TLSGroupX25519MLKEM768,TLSGroupX25519];
+  FClient.KeyShareGroups:=[TLSGroupX25519];
+  Connect;
+  AssertFalse('No HelloRetryRequest when an x25519 share is present',FClient.HelloRetry);
+  AssertTrue('x25519 share used',FServer.Group=tgX25519);
+end;
+
 
 
 procedure TTestTLSServer.TestTruncatedClientHello;

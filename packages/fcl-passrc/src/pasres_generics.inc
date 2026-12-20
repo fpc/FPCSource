@@ -2398,6 +2398,8 @@ begin
     SpecializeCaseExprBranch(TCaseExprBranch(GenEl),TCaseExprBranch(SpecEl))
   else if C=TTryExceptExpr then
     SpecializeTryExceptExpr(TTryExceptExpr(GenEl),TTryExceptExpr(SpecEl))
+  else if C=TInlineTypeExpr then
+    SpecializeInlineTypeExpr(TInlineTypeExpr(GenEl),TInlineTypeExpr(SpecEl))
   else if C=TTryExceptExprOn then
     begin
     AddTryExceptExprOn(TTryExceptExprOn(SpecEl));
@@ -4032,6 +4034,13 @@ procedure TPasResolver.SpecializeCaseExprBranch(GenEl, SpecEl: TCaseExprBranch);
 begin
   SpecializeElList(GenEl,SpecEl,GenEl.Labels,SpecEl.Labels,false);
   SpecializeElExpr(GenEl,SpecEl,GenEl.Value,SpecEl.Value);
+end;
+
+procedure TPasResolver.SpecializeInlineTypeExpr(GenEl,
+  SpecEl: TInlineTypeExpr);
+begin
+  SpecializeExpr(GenEl,SpecEl);
+  SpecializeElType(GenEl,SpecEl,GenEl.DestType,SpecEl.DestType);
 end;
 
 procedure TPasResolver.SpecializeTryExceptExpr(GenEl, SpecEl: TTryExceptExpr);

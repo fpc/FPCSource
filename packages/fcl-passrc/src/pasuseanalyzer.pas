@@ -1964,6 +1964,8 @@ begin
     UseTryExceptExpr(TTryExceptExpr(El))
   else if C=TInlineSpecializeExpr then
     UseInlineSpecializeExpr(TInlineSpecializeExpr(El))
+  else if C=TInlineTypeExpr then
+    UseElType(El,TInlineTypeExpr(El).DestType,paumElement)
   else
     RaiseNotSupported(20170307085444,El);
 end;

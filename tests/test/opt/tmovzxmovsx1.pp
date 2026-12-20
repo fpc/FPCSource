@@ -13,6 +13,10 @@ program tmovzxmovsx1;
 
 {$mode objfpc}
 
+{ Explicitly disable range and overflow checking }
+{$R-}
+{$Q-}
+
 function f1(a: Byte): Int64; noinline;
 var
   x: LongInt;

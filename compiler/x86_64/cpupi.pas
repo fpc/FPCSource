@@ -40,6 +40,9 @@ interface
          scopecount: longint;
          unwindflags: byte;
        public
+         { set by the assembler pseudo-ops .PARAMS and .NOFRAME }
+         asmparams,
+         asmnoframe: boolean;
          procedure set_first_temp_offset;override;
          procedure generate_parameter_info;override;
          function calc_stackframe_size:longint;override;
@@ -59,6 +62,7 @@ implementation
       cutils,
       symconst,
       symtable,
+      cpubase,
       aasmtai,
       tgobj,
       fmodule;
@@ -70,6 +74,18 @@ implementation
 
     procedure tcpuprocinfo.set_first_temp_offset;
       begin
+        if asmparams then
+          begin
+            framepointer:=NR_FRAME_POINTER_REG;
+            tg.direction:=-1;
+            exclude(flags,pi_no_framepointer_needed);
+          end
+        else if asmnoframe and not procdef.stack_tainting_parameter(calleeside) then
+          begin
+            framepointer:=NR_STACK_POINTER_REG;
+            tg.direction:=1;
+            include(flags,pi_no_framepointer_needed);
+          end;
         if target_info.system=system_x86_64_win64 then
           begin
             { Fixes the case when there are calls done by low-level means
@@ -78,7 +94,7 @@ implementation
               not (po_nostackframe in procdef.procoptions) then
               allocate_push_parasize(32);
 
-            if not(po_assembler in procdef.procoptions) and
+            if (not(po_assembler in procdef.procoptions) or (pi_saves_asm_regs in flags)) and
               (tg.direction > 0) then
             { maxpushedparasize already contains 32 bytes of spilling area }
               tg.setfirsttemp(tg.direction*maxpushedparasize);

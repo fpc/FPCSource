@@ -53,6 +53,8 @@ interface
          maxlinebuf : longint;
 
          ref_index  : longint;
+         { number of macro expansions that produced this buffer, 0 for a source file }
+         macro_level : longint;
 
          is_macro,
          endoffile,                 { still bytes left to read }

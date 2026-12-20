@@ -138,7 +138,8 @@ const
   MSTR = 4; // Master/Slave Select
   CPOL = 3; // Clock polarity
   CPHA = 2; // Clock Phase
-  SPR = 0; // SPI Clock Rate Selects
+  SPR1 = 1; // SPI Clock Rate Selects
+  SPR0 = 0; // SPI Clock Rate Selects
   // PHDE
   PHDEC = 2; // Port C High Drive Enable
   // PRR

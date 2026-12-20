@@ -121,6 +121,10 @@ function WeakRefAcquireBlock(aIntf: pointer): PWeakRefBlock;
             begin
               lNewSide^.MonitorData:=lSlot;
               lNewSide^.Blocks:=nil;
+{$ifdef WEAKREF_NEEDS_BARRIERS}
+              { GetMonitorData reads the record without the lock }
+              WriteBarrier;
+{$endif}
               { the monitor can install its data concurrently }
               if InterlockedCompareExchange(lSlotAddr^,pointer(lNewSide)+1,lSlot)<>lSlot then
                 begin

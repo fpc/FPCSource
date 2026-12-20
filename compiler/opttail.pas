@@ -40,6 +40,15 @@ unit opttail;
       pass_1,
       paramgr;
 
+    function is_no_temp_cleanup(var n: tnode; arg: pointer): foreachnoderesult;
+      begin
+        if n.nodetype in [tempdeleten,blockn,statementn,temprefn,nothingn] then
+          result:=fen_false
+        else
+          result:=fen_norecurse_true;
+      end;
+
+
     procedure do_opttail(var n : tnode;p : tprocdef);
 
       var
@@ -73,7 +82,11 @@ unit opttail;
               (n.nodetype=calln) and
               (tcallnode(n).procdefinition=p) and
               (not assigned(tcallnode(n).methodpointer)) and
-              (not has_copyback_paras(tcallnode(n)));
+              (not has_copyback_paras(tcallnode(n))) and
+              { the cleanup is skipped by the jump, so it may only release
+                temps, but not e.g. the copy of a value parameter made by
+                the caller }
+              not(foreachnodestatic(tnode(tcallnode(n).callcleanupblock),@is_no_temp_cleanup,nil));
             if result then
               usedcallnode:=tcallnode(n)
             else

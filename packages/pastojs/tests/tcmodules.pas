@@ -373,6 +373,8 @@ type
     Procedure TestFunctionResultInTypeCast;
     Procedure TestExit;
     Procedure TestExit_ResultInFinally;
+    Procedure TestExit_ResultModifiedInFinally;
+    Procedure TestExit_NestedTryExcept;
     Procedure TestBreak;
     Procedure TestBreakAsVar;
     Procedure TestContinue;
@@ -383,6 +385,7 @@ type
     Procedure TestProc_Assembler;
     Procedure TestProc_VarParam;
     Procedure TestProc_VarParamString;
+    Procedure TestProc_VarParamArrayOfString;
     Procedure TestProc_VarParamV;
     Procedure TestProc_Overload;
     Procedure TestProc_OverloadForward;
@@ -495,6 +498,7 @@ type
     Procedure TestCaseOfNoElse_UseSwitch;
     Procedure TestCaseOfRange;
     Procedure TestCaseOfString;
+    Procedure TestCaseOfStringRange;
     Procedure TestCaseOfChar;
     Procedure TestCaseOfExternalClassConst;
     Procedure TestDebugger;
@@ -505,9 +509,11 @@ type
     Procedure TestArray_DynMultiDimensional;
     Procedure TestArray_DynamicAssign;
     Procedure TestArray_StaticInt;
+    Procedure TestArray_StaticAnonymousEnumIndex;
     Procedure TestArray_StaticBool;
     Procedure TestArray_StaticChar;
     Procedure TestArray_StaticMultiDim;
+    Procedure TestArray_StaticMultiDimEnumClassOfProc;
     Procedure TestArray_StaticMultiDimConstOneElement;
     Procedure TestArray_StaticMultiDimPartialIndex;
     Procedure TestArray_StaticInFunction;
@@ -533,6 +539,7 @@ type
     Procedure TestArray_Concat_Append_Var;
     Procedure TestArray_Copy;
     Procedure TestArray_InsertDelete;
+    Procedure TestArray_InsertDelete_VarParam;
     Procedure TestArray_Add_Append;
     Procedure TestArray_DynArrayConstObjFPC;
     Procedure TestArray_DynArrayConstDelphi;
@@ -540,6 +547,7 @@ type
     Procedure TestArray_ArrayLitMultiDimAsParam;
     Procedure TestArray_ArrayLitStaticAsParam;
     Procedure TestArray_ForInArrOfString;
+    Procedure TestArray_ForInArrOfRecord;
     Procedure TestExternalClass_TypeCastArrayToExternalClass;
     Procedure TestExternalClass_TypeCastArrayFromExternalClass;
     Procedure TestArrayOfConst_TVarRec;
@@ -755,6 +763,7 @@ type
     Procedure TestClassInterface_COM_FunctionResult;
     Procedure TestClassInterface_COM_InheritedFuncResult;
     Procedure TestClassInterface_COM_FunctionExit;
+    Procedure TestClassInterface_COM_FunctionExitFinally;
     Procedure TestClassInterface_COM_IsAsTypeCasts;
     Procedure TestClassInterface_COM_PassAsArg;
     Procedure TestClassInterface_COM_PassToUntypedParam;
@@ -774,6 +783,7 @@ type
     Procedure TestClassInterface_COM_ArrayOfIntf_FunctionExit;
     Procedure TestClassInterface_COM_ArrayOfIntf_Property;
     Procedure TestClassInterface_COM_ArrayOfIntf_BIFuncs;
+    Procedure TestClassInterface_COM_ArrayOfIntf_BIFuncsVarParam;
     Procedure TestClassInterface_COM_ArrayOfIntf_ForIn;
     Procedure TestClassInterface_COM_StaticArrayOfIntfFail;
     Procedure TestClassInterface_COM_RecordIntfFail;
@@ -914,6 +924,7 @@ type
     Procedure TestRTTI_EnumAndSetType;
     Procedure TestRTTI_EnumRange;
     Procedure TestRTTI_AnonymousEnumType;
+    Procedure TestRTTI_StaticArrayAnonymousEnumIndex;
     Procedure TestRTTI_StaticArray;
     Procedure TestRTTI_DynArray;
     Procedure TestRTTI_ArrayNestedAnonymous;
@@ -990,6 +1001,7 @@ type
     Procedure TestRangeChecks_ArrayIndex;
     Procedure TestRangeChecks_ArrayOfRecIndex;
     Procedure TestRangeChecks_StringIndex;
+    Procedure TestRangeChecks_ArrayOfStringIndex;
     Procedure TestRangeChecks_TypecastInt;
     Procedure TestRangeChecks_TypeHelperInt;
     Procedure TestRangeChecks_AssignCurrency;
@@ -4141,6 +4153,7 @@ begin
   Add('  va:=true and vc;');
   Add('  va:=(vb and vc) or (va and vb);');
   Add('  va:=not vb;');
+  Add('  va:=(vb xor vc)=va;');
   ConvertProgram;
   CheckSource('TestLogicalOperators',
     LinesToStr([ // statements
@@ -4151,10 +4164,11 @@ begin
     LinesToStr([ // this.$main
     '$mod.vA = $mod.vB && $mod.vC;',
     '$mod.vA = $mod.vB || $mod.vC;',
-    '$mod.vA = $mod.vB ^ $mod.vC;',
+    '$mod.vA = $mod.vB !== $mod.vC;',
     '$mod.vA = true && $mod.vC;',
     '$mod.vA = ($mod.vB && $mod.vC) || ($mod.vA && $mod.vB);',
-    '$mod.vA = !$mod.vB;'
+    '$mod.vA = !$mod.vB;',
+    '$mod.vA = ($mod.vB !== $mod.vC) === $mod.vA;'
     ]));
 end;
 
@@ -4165,6 +4179,7 @@ begin
   'var',
   '  vA,vB,vC:longint;',
   '  X,Y,Z: nativeint;',
+  '  w: word;',
   'begin',
   '  va:=vb and vc;',
   '  va:=vb or vc;',
@@ -4176,6 +4191,11 @@ begin
   '  va:=not vb;',
   '  X:=Y and Z;',
   '  X:=Y and va;',
+  '  X:=va and Y;',
+  '  X:=Y and w;',
+  '  X:=Y and $FF;',
+  '  X:=Y and -2;',
+  '  X:=Y and $80000000;',
   '  X:=Y or Z;',
   '  X:=Y or va;',
   '  X:=Y xor Z;',
@@ -4190,6 +4210,7 @@ begin
     'this.X = 0;',
     'this.Y = 0;',
     'this.Z = 0;',
+    'this.w = 0;',
     '']),
     LinesToStr([ // this.$main
     '$mod.vA = $mod.vB & $mod.vC;',
@@ -4201,7 +4222,12 @@ begin
     '$mod.vA = ($mod.vB & $mod.vC) | ($mod.vA & $mod.vB);',
     '$mod.vA = ~$mod.vB;',
     '$mod.X = rtl.and($mod.Y, $mod.Z);',
-    '$mod.X = $mod.Y & $mod.vA;',
+    '$mod.X = rtl.and($mod.Y, $mod.vA);',
+    '$mod.X = rtl.and($mod.vA, $mod.Y);',
+    '$mod.X = $mod.Y & $mod.w;',
+    '$mod.X = $mod.Y & 0xFF;',
+    '$mod.X = rtl.and($mod.Y, -2);',
+    '$mod.X = rtl.and($mod.Y, 0x80000000);',
     '$mod.X = rtl.or($mod.Y, $mod.Z);',
     '$mod.X = rtl.or($mod.Y, $mod.vA);',
     '$mod.X = rtl.xor($mod.Y, $mod.Z);',
@@ -4743,24 +4769,219 @@ begin
     '};',
     'this.Fly = function () {',
     '  var Result = 0;',
-    '  try {',
-    '    Result = 3;',
-    '    return Result;',
-    '  } finally {',
-    '    if (Result > 0) ;',
+    '  $exit: {',
+    '    try {',
+    '      Result = 3;',
+    '      break $exit;',
+    '    } finally {',
+    '      if (Result > 0) ;',
+    '    };',
     '  };',
     '  return Result;',
     '};',
     'this.Jump = function () {',
     '  var Result = 0;',
-    '  try {',
+    '  $exit: {',
     '    try {',
-    '      Result = 4;',
-    '      return Result;',
+    '      try {',
+    '        Result = 4;',
+    '        break $exit;',
+    '      } finally {',
+    '      };',
     '    } finally {',
+    '      if (Result > 0) ;',
     '    };',
+    '  };',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '']));
+end;
+
+procedure TTestModule.TestExit_ResultModifiedInFinally;
+begin
+  StartProgram(false);
+  Add([
+  'function Run(a: word): word;',
+  'begin',
+  '  Result:=a;',
+  '  try',
+  '    if a>0 then',
+  '      exit;', // plain exit, finally modifies Result
+  '    Result:=1;',
+  '  finally',
+  '    Result:=Result+100;',
+  '  end;',
+  'end;',
+  'function Fly(a: word): word;',
+  'begin',
+  '  try',
+  '    exit(a);',
+  '  finally',
+  '    Result:=7;', // finally only writes Result
+  '  end;',
+  'end;',
+  'function Jump(a: word): word;',
+  'begin',
+  '  try',
+  '    exit(a);',
+  '  finally',
+  '    if a>0 then',
+  '      exit(3);', // exit inside finally
+  '  end;',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestExit_ResultModifiedInFinally',
+    LinesToStr([ // statements
+    'this.Run = function (a) {',
+    '  var Result = 0;',
+    '  $exit: {',
+    '    Result = a;',
+    '    try {',
+    '      if (a > 0) break $exit;',
+    '      Result = 1;',
+    '    } finally {',
+    '      Result = Result + 100;',
+    '    };',
+    '  };',
+    '  return Result;',
+    '};',
+    'this.Fly = function (a) {',
+    '  var Result = 0;',
+    '  $exit: {',
+    '    try {',
+    '      Result = a;',
+    '      break $exit;',
+    '    } finally {',
+    '      Result = 7;',
+    '    };',
+    '  };',
+    '  return Result;',
+    '};',
+    'this.Jump = function (a) {',
+    '  var Result = 0;',
+    '  try {',
+    '    return a;',
     '  } finally {',
-    '    if (Result > 0) ;',
+    '    if (a > 0) return 3;',
+    '  };',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '']));
+end;
+
+procedure TTestModule.TestExit_NestedTryExcept;
+begin
+  StartProgram(false);
+  Add([
+  'function Run(a: word): word;', // try-finally inside try-except
+  'begin',
+  '  try',
+  '    try',
+  '      exit(a);',
+  '    finally',
+  '      Result:=Result+100;',
+  '    end;',
+  '  except',
+  '    Result:=1;',
+  '  end;',
+  'end;',
+  'function Fly(a: word): word;', // try-except inside try-finally
+  'begin',
+  '  try',
+  '    try',
+  '      exit(a);',
+  '    except',
+  '      Result:=1;',
+  '    end;',
+  '  finally',
+  '    Result:=Result+100;',
+  '  end;',
+  'end;',
+  'function Jump(a: word): word;', // exit in except block inside try-finally
+  'begin',
+  '  try',
+  '    try',
+  '      a:=a+1;',
+  '    except',
+  '      exit(a);',
+  '    end;',
+  '  finally',
+  '    Result:=Result+100;',
+  '  end;',
+  'end;',
+  'function Swim(a: word): word;', // try-except without finally -> return
+  'begin',
+  '  try',
+  '    exit(a);',
+  '  except',
+  '    Result:=1;',
+  '  end;',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestExit_NestedTryExcept',
+    LinesToStr([ // statements
+    'this.Run = function (a) {',
+    '  var Result = 0;',
+    '  $exit: {',
+    '    try {',
+    '      try {',
+    '        Result = a;',
+    '        break $exit;',
+    '      } finally {',
+    '        Result = Result + 100;',
+    '      };',
+    '    } catch ($e) {',
+    '      Result = 1;',
+    '    };',
+    '  };',
+    '  return Result;',
+    '};',
+    'this.Fly = function (a) {',
+    '  var Result = 0;',
+    '  $exit: {',
+    '    try {',
+    '      try {',
+    '        Result = a;',
+    '        break $exit;',
+    '      } catch ($e) {',
+    '        Result = 1;',
+    '      };',
+    '    } finally {',
+    '      Result = Result + 100;',
+    '    };',
+    '  };',
+    '  return Result;',
+    '};',
+    'this.Jump = function (a) {',
+    '  var Result = 0;',
+    '  $exit: {',
+    '    try {',
+    '      try {',
+    '        a = a + 1;',
+    '      } catch ($e) {',
+    '        Result = a;',
+    '        break $exit;',
+    '      };',
+    '    } finally {',
+    '      Result = Result + 100;',
+    '    };',
+    '  };',
+    '  return Result;',
+    '};',
+    'this.Swim = function (a) {',
+    '  var Result = 0;',
+    '  try {',
+    '    return a;',
+    '  } catch ($e) {',
+    '    Result = 1;',
     '  };',
     '  return Result;',
     '};',
@@ -5131,6 +5352,33 @@ begin
     '  vA = rtl.setCharAt(vA, 0, c);',
     '  vB.set(rtl.setCharAt(vB.get(), 1, c));',
     '  vC.set(rtl.setCharAt(vC.get(), 2, c));',
+    '};',
+    '']),
+    LinesToStr([
+    ]));
+end;
+
+procedure TTestModule.TestProc_VarParamArrayOfString;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArr = array of string;',
+  '  TStatic = array[0..2] of string;',
+  'procedure DoIt(var a: TArr; var b: TStatic; c: TArr);',
+  'begin',
+  '  a[2][4]:=''H'';',
+  '  b[2][4]:=''H'';',
+  '  c[2][4]:=''H'';',
+  'end;',
+  'begin']);
+  ConvertProgram;
+  CheckSource('TestProc_VarParamArrayOfString',
+    LinesToStr([ // statements
+    'this.DoIt = function (a,b,c) {',
+    '  a.get()[2] = rtl.setCharAt(a.get()[2], 3, "H");',
+    '  b.get()[2] = rtl.setCharAt(b.get()[2], 3, "H");',
+    '  c[2] = rtl.setCharAt(c[2], 3, "H");',
     '};',
     '']),
     LinesToStr([
@@ -7796,7 +8044,7 @@ begin
     LinesToStr([
     '$mod.s = ($mod.i === 1 ? "a" : (($mod.i === 2) || ($mod.i === 3) ? "b" : (($mod.i >= 5) && ($mod.i <= 7) ? "c" : $mod.s)));',
     '$mod.s = ($mod.e === $mod.TEnum.red ? "r" : ($mod.e === $mod.TEnum.green ? "g" : "b"));',
-    '$mod.s = ($mod.s === "a" ? "x" : (($mod.s.length === 1) && ($mod.s >= "b") && ($mod.s <= "d") ? "y" : ""));',
+    '$mod.s = ($mod.s === "a" ? "x" : (($mod.s >= "b") && ($mod.s <= "d") ? "y" : ""));',
     '$mod.s = ($mod.b ? ($mod.i === 1 ? "a" : "b") : "c");',
     '$mod.i = 1 + ($mod.b === true ? 2 : 3);',
     '']));
@@ -8421,9 +8669,12 @@ begin
     'for ($mod.e = 1; $mod.e <= 2; $mod.e++) ;',
     'for ($mod.e = 0; $mod.e <= 1; $mod.e++) $mod.e2 = $mod.e;',
     'for ($mod.e = 1; $mod.e <= 2; $mod.e++) $mod.e2 = $mod.e;',
-    'for ($mod.e in rtl.createSet($mod.TEnum.Red, $mod.TEnum.Blue)) $mod.e2 = $mod.e;',
-    'for (var $l in $mod.s){',
+    'for (var $l in rtl.createSet($mod.TEnum.Red, $mod.TEnum.Blue)) {',
     '  $mod.e = +$l;',
+    '  $mod.e2 = $mod.e;',
+    '};',
+    'for (var $l1 in $mod.s){',
+    '  $mod.e = +$l1;',
     '  $mod.e2 = $mod.e;',
     '};',
     'for ($mod.er = 1; $mod.er <= 2; $mod.er++) ;',
@@ -9542,6 +9793,7 @@ begin
   '  for ir in TIntRg do ;',
   '  for ir in TSetOfIntRg do ;',
   '  for ir in soir do ;',
+  '  for i in [98,118] do i2:=i;',
   '']);
   ConvertProgram;
   CheckSource('TestForIntInDo',
@@ -9570,6 +9822,10 @@ begin
     'for (var $l9 = 3; $l9 <= 7; $l9++) $mod.ir = $l9;',
     'for (var $l10 = 3; $l10 <= 7; $l10++) $mod.ir = $l10;',
     'for (var $l11 in $mod.soir) $mod.ir = +$l11;',
+    'for (var $l12 in rtl.createSet(98, 118)) {',
+    '  $mod.i = +$l12;',
+    '  $mod.i2 = $mod.i;',
+    '};',
     '']));
 end;
 
@@ -11048,7 +11304,7 @@ begin
   'begin',
   '  case s of',
   '  ''foo'': s:=h;',
-  '  ''a''..''z'': h:=s;',
+  '  ''g''..''z'': h:=s;',
   '  ''ў'', ''ё'': ;',
   '  ''Б''..''Я'': ;',
   '  end;',
@@ -11063,10 +11319,37 @@ begin
     'var $tmp = $mod.s;',
     'if ($tmp === "foo") {',
     '  $mod.s = $mod.h}',
-    ' else if (($tmp.length === 1) && ($tmp >= "a") && ($tmp <= "z")) {',
+    ' else if (($tmp >= "g") && ($tmp <= "z")) {',
     '  $mod.h = $mod.s}',
     ' else if (($tmp === "ў") || ($tmp === "ё")) {}',
-    ' else if (($tmp.length === 1) && ($tmp >= "Б") && ($tmp <= "Я")) ;',
+    ' else if (($tmp >= "Б") && ($tmp <= "Я")) ;',
+    '']));
+end;
+
+procedure TTestModule.TestCaseOfStringRange;
+begin
+  StartProgram(false);
+  Add([
+  'var s: string;',
+  'begin',
+  '  case s of',
+  '  ''a''..''f'': ;',
+  '  ''ma''..''mz'': ;',
+  '  ''x''..''xz'', ''zz'': ;',
+  '  '''': ;',
+  '  end;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestCaseOfStringRange',
+    LinesToStr([ // statements
+    'this.s = "";',
+    '']),
+    LinesToStr([ // $mod.$main
+    'var $tmp = $mod.s;',
+    'if (($tmp >= "a") && ($tmp <= "f")) {}',
+    ' else if (($tmp >= "ma") && ($tmp <= "mz")) {}',
+    ' else if ((($tmp >= "x") && ($tmp <= "xz")) || ($tmp === "zz")) {}',
+    ' else if ($tmp === "") ;',
     '']));
 end;
 
@@ -11378,6 +11661,59 @@ begin
     '']));
 end;
 
+procedure TTestModule.TestArray_StaticAnonymousEnumIndex;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArr = array[(red, green)] of longint;',
+  'var',
+  '  a: TArr;',
+  '  b: TArr = (3,4);',
+  '  c: array[(north, south)] of (up, down);',
+  '  i: longint;',
+  'begin',
+  '  a[green]:=b[red];',
+  '  i:=ord(high(a));',
+  '  i:=length(a);',
+  '  c[south]:=down;',
+  '  for i in a do ;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_StaticAnonymousEnumIndex',
+    LinesToStr([ // statements
+    'this.TArr$a = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "green",',
+    '  green: 1',
+    '};',
+    'this.a = rtl.arraySetLength(null, 0, 2);',
+    'this.b = [3, 4];',
+    'this.c$a = {',
+    '  "0": "north",',
+    '  north: 0,',
+    '  "1": "south",',
+    '  south: 1',
+    '};',
+    'this.c$a2 = {',
+    '  "0": "up",',
+    '  up: 0,',
+    '  "1": "down",',
+    '  down: 1',
+    '};',
+    'this.c = rtl.arraySetLength(null, 0, 2);',
+    'this.i = 0;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.a[$mod.TArr$a.green] = $mod.b[$mod.TArr$a.red];',
+    '$mod.i = $mod.TArr$a.green;',
+    '$mod.i = 2;',
+    '$mod.c[$mod.c$a.south] = $mod.c$a2.down;',
+    'for (var $in = $mod.a, $l = 0, $end = rtl.length($in) - 1; $l <= $end; $l++) $mod.i = $in[$l];',
+    '']));
+end;
+
 procedure TTestModule.TestArray_StaticBool;
 begin
   StartProgram(false);
@@ -11665,6 +12001,74 @@ begin
     '};',
     '']),
     LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestArray_StaticMultiDimEnumClassOfProc;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TObject = class end;',
+  '  TClass = class of TObject;',
+  '  TEnum = (red, green);',
+  '  TProc = procedure;',
+  '  TArrEnum = array[0..1, 0..2] of TEnum;',
+  '  TArrClass = array[0..1, 0..2] of TClass;',
+  '  TArrProc = array[0..1, 0..2] of TProc;',
+  'var',
+  '  e, e2: TArrEnum;',
+  '  c, c2: TArrClass;',
+  '  p, p2: TArrProc;',
+  'begin',
+  '  e2:=e;',
+  '  c2:=c;',
+  '  p2:=p;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_StaticMultiDimEnumClassOfProc',
+    LinesToStr([ // statements
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'this.TEnum = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "green",',
+    '  green: 1',
+    '};',
+    'this.TArrEnum$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.TArrClass$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.TArrProc$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = a[c].slice(0);',
+    '  return b;',
+    '};',
+    'this.e = rtl.arraySetLength(null, 0, 2, 3);',
+    'this.e2 = rtl.arraySetLength(null, 0, 2, 3);',
+    'this.c = rtl.arraySetLength(null, null, 2, 3);',
+    'this.c2 = rtl.arraySetLength(null, null, 2, 3);',
+    'this.p = rtl.arraySetLength(null, null, 2, 3);',
+    'this.p2 = rtl.arraySetLength(null, null, 2, 3);',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.e2 = $mod.TArrEnum$clone($mod.e);',
+    '$mod.c2 = $mod.TArrClass$clone($mod.c);',
+    '$mod.p2 = $mod.TArrProc$clone($mod.p);',
     '']));
 end;
 
@@ -12879,8 +13283,8 @@ begin
     LinesToStr([ // $mod.$main
     '$mod.ArrInt = rtl.arrayInsert(1, $mod.ArrInt, 2);',
     '$mod.ArrInt = rtl.arrayInsert($mod.ArrInt[3], $mod.ArrInt, 4);',
-    '$mod.ArrRec = rtl.arrayInsert($mod.ArrRec[5], $mod.ArrRec, 6);',
-    '$mod.ArrSet = rtl.arrayInsert($mod.ArrSet[7], $mod.ArrSet, 7);',
+    '$mod.ArrRec = rtl.arrayInsert($mod.TRec.$clone($mod.ArrRec[5]), $mod.ArrRec, 6);',
+    '$mod.ArrSet = rtl.arrayInsert(rtl.refSet($mod.ArrSet[7]), $mod.ArrSet, 7);',
     '$mod.ArrJSValue = rtl.arrayInsert($mod.ArrJSValue[8], $mod.ArrJSValue, 9);',
     '$mod.ArrJSValue = rtl.arrayInsert(10, $mod.ArrJSValue, 11);',
     '$mod.ArrArrInt = rtl.arrayInsert([23], $mod.ArrArrInt, 22);',
@@ -12888,6 +13292,71 @@ begin
     '$mod.ArrRec.splice(14, 15);',
     '$mod.ArrSet.splice(17, 18);',
     '$mod.ArrJSValue.splice(19, 10);',
+    '']));
+end;
+
+procedure TTestModule.TestArray_InsertDelete_VarParam;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  integer = longint;',
+  '  TFlag = (big,small);',
+  '  TFlags = set of TFlag;',
+  '  TRec = record',
+  '    i: integer;',
+  '  end;',
+  '  TStatArr = array[1..2] of integer;',
+  '  TArrInt = array of integer;',
+  '  TArrRec = array of TRec;',
+  '  TArrSet = array of TFlags;',
+  '  TArrStat = array of TStatArr;',
+  'procedure Run(var ArrInt: TArrInt; var ArrRec: TArrRec; var ArrSet: TArrSet;',
+  '  var ArrStat: TArrStat);',
+  'var',
+  '  r: TRec;',
+  '  s: TFlags;',
+  '  sa: TStatArr;',
+  'begin',
+  '  Insert(1,ArrInt,2);',
+  '  Insert(r,ArrRec,3);',
+  '  Insert(s,ArrSet,4);',
+  '  Insert(sa,ArrStat,5);',
+  '  Delete(ArrInt,6,7);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_InsertDelete_VarParam',
+    LinesToStr([ // statements
+    'this.TFlag = {',
+    '  "0": "big",',
+    '  big: 0,',
+    '  "1": "small",',
+    '  small: 1',
+    '};',
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.i = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.i === b.i;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.i = s.i;',
+    '    return this;',
+    '  };',
+    '});',
+    'this.Run = function (ArrInt, ArrRec, ArrSet, ArrStat) {',
+    '  var r = $mod.TRec.$new();',
+    '  var s = {};',
+    '  var sa = rtl.arraySetLength(null, 0, 2);',
+    '  ArrInt.set(rtl.arrayInsert(1, ArrInt.get(), 2));',
+    '  ArrRec.set(rtl.arrayInsert($mod.TRec.$clone(r), ArrRec.get(), 3));',
+    '  ArrSet.set(rtl.arrayInsert(rtl.refSet(s), ArrSet.get(), 4));',
+    '  ArrStat.set(rtl.arrayInsert(sa.slice(0), ArrStat.get(), 5));',
+    '  ArrInt.get().splice(6, 7);',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
     '']));
 end;
 
@@ -13267,7 +13736,6 @@ begin
   StartProgram(false);
   Add([
   'type',
-  'type',
   '  TMonthNameArray = array [1..12] of string;',
   '  TMonthNames = TMonthNameArray;',
   '  TObject = class',
@@ -13304,6 +13772,86 @@ begin
     'for (var $in = $mod.f.GetLongMonthNames(), $l = 0, $end = rtl.length($in) - 1; $l <= $end; $l++) $mod.Month = $in[$l];',
     'for (var $in1 = $mod.Names, $l1 = 0, $end1 = rtl.length($in1) - 1; $l1 <= $end1; $l1++) $mod.Month = $in1[$l1];',
     'for (var $l2 = 0, $end2 = rtl.length($mod.Names) - 1; $l2 <= $end2; $l2++) $mod.i = $l2;',
+    '']));
+end;
+
+procedure TTestModule.TestArray_ForInArrOfRecord;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TRec = record',
+  '    x: longint;',
+  '  end;',
+  '  TArr = array[1..2] of longint;',
+  '  TEnum = (red, blue);',
+  '  TSet = set of TEnum;',
+  'var',
+  '  r: TRec;',
+  '  Recs: array of TRec;',
+  '  StaticRecs: array[1..2] of TRec;',
+  '  a: TArr;',
+  '  Arrs: array of TArr;',
+  '  s: TSet;',
+  '  Sets: array of TSet;',
+  'procedure DoIt;',
+  'var LocalR: TRec;',
+  'begin',
+  '  for LocalR in Recs do ;',
+  'end;',
+  'begin',
+  '  for r in Recs do ;',
+  '  for r in StaticRecs do ;',
+  '  for a in Arrs do ;',
+  '  for s in Sets do ;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_ForInArrOfRecord',
+    LinesToStr([ // statements
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '});',
+    'this.TEnum = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "blue",',
+    '  blue: 1',
+    '};',
+    'this.r = this.TRec.$new();',
+    'this.Recs = [];',
+    'this.StaticRecs$a$clone = function (a) {',
+    '  var b = [];',
+    '  b.length = 2;',
+    '  for (var c = 0; c < 2; c++) b[c] = $mod.TRec.$clone(a[c]);',
+    '  return b;',
+    '};',
+    'this.StaticRecs = rtl.arraySetLength(null, this.TRec, 2);',
+    'this.a = rtl.arraySetLength(null, 0, 2);',
+    'this.Arrs = [];',
+    'this.s = {};',
+    'this.Sets = [];',
+    'this.DoIt = function () {',
+    '  var LocalR = $mod.TRec.$new();',
+    '  for (var $in = $mod.Recs, $l = 0, $end = rtl.length($in) - 1; $l <= $end; $l++) LocalR = $in[$l];',
+    '  if ($end >= 0) LocalR = $mod.TRec.$clone(LocalR);',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    'for (var $in = $mod.Recs, $l = 0, $end = rtl.length($in) - 1; $l <= $end; $l++) $mod.r = $in[$l];',
+    'if ($end >= 0) $mod.r = $mod.TRec.$clone($mod.r);',
+    'for (var $in1 = $mod.StaticRecs, $l1 = 0, $end1 = rtl.length($in1) - 1; $l1 <= $end1; $l1++) $mod.r = $in1[$l1];',
+    'if ($end1 >= 0) $mod.r = $mod.TRec.$clone($mod.r);',
+    'for (var $in2 = $mod.Arrs, $l2 = 0, $end2 = rtl.length($in2) - 1; $l2 <= $end2; $l2++) $mod.a = $in2[$l2];',
+    'if ($end2 >= 0) $mod.a = $mod.a.slice(0);',
+    'for (var $in3 = $mod.Sets, $l3 = 0, $end3 = rtl.length($in3) - 1; $l3 <= $end3; $l3++) $mod.s = $in3[$l3];',
+    'if ($end3 >= 0) $mod.s = rtl.refSet($mod.s);',
     '']));
 end;
 
@@ -13411,6 +13959,7 @@ begin
     '    if ($tmp === 0) if (rtl.length(args) === args[i].VJSValue) ;',
     '  };',
     '  for (var $in = args, $l1 = 0, $end1 = rtl.length($in) - 1; $l1 <= $end1; $l1++) v = $in[$l1];',
+    '  if ($end1 >= 0) v = pas.system.TVarRec.$clone(v);',
     '  args = [];',
     '  args = rtl.arraySetLength(args, pas.system.TVarRec, 2);',
     '};',
@@ -23410,6 +23959,76 @@ begin
     '']));
 end;
 
+procedure TTestModule.TestClassInterface_COM_FunctionExitFinally;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces com}',
+  'type',
+  '  IUnknown = interface',
+  '    function _AddRef: longint;',
+  '    function _Release: longint;',
+  '  end;',
+  '  TObject = class(IUnknown)',
+  '    function _AddRef: longint; virtual; abstract;',
+  '    function _Release: longint; virtual; abstract;',
+  '    constructor Create;',
+  '  end;',
+  'constructor TObject.Create;',
+  'begin',
+  'end;',
+  'function GetIntf: IUnknown;',
+  'var Intf: IUnknown;',
+  'begin',
+  '  Intf := TObject.Create;',
+  '  try',
+  '    Exit(Intf);',
+  '  finally',
+  '    if Result=nil then ;',
+  '  end;',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_COM_FunctionExitFinally',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{D7ADB0E1-758A-322B-BDDF-21CD521DDFA9}", ["_AddRef", "_Release"], null);',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.Create = function () {',
+    '    return this;',
+    '  };',
+    '  rtl.addIntf(this, $mod.IUnknown);',
+    '});',
+    'this.GetIntf = function () {',
+    '  var Result = null;',
+    '  var Intf = null;',
+    '  var $ok = false;',
+    '  try {',
+    '    $exit: {',
+    '      Intf = rtl.setIntfL(Intf, rtl.queryIntfT($mod.TObject.$create("Create"), $mod.IUnknown), true);',
+    '      try {',
+    '        Result = rtl.setIntfL(Result, Intf);',
+    '        break $exit;',
+    '      } finally {',
+    '        if (Result === null) ;',
+    '      };',
+    '    };',
+    '    $ok = true;',
+    '  } finally {',
+    '    rtl._Release(Intf);',
+    '    if (!$ok) rtl._Release(Result);',
+    '  };',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
 procedure TTestModule.TestClassInterface_COM_IsAsTypeCasts;
 begin
   StartProgram(false);
@@ -24418,8 +25037,7 @@ begin
   '  end;',
   '  TBirdArray = array of IUnknown;',
   'var',
-  '  i: IUnknown;',
-  '  a: TBirdArray = (i);',
+  '  a: TBirdArray = (nil);',
   'begin',
   '']);
   SetExpectedPasResolverError('Not supported: initial value of managed type',nNotSupportedX);
@@ -24743,6 +25361,40 @@ begin
     '  } finally {',
     '    rtl._Release(a);',
     '  };',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClassInterface_COM_ArrayOfIntf_BIFuncsVarParam;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces com}',
+  'type',
+  '  IUnknown = interface end;',
+  '  IBird = interface(IUnknown)',
+  '  end;',
+  '  TBirdArray = array of IBird;',
+  'procedure Run(var a: TBirdArray);',
+  'var',
+  '  i: IBird;',
+  'begin',
+  '  insert(i,a,1);',
+  '  delete(a,2,3);', // array,index,count
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_COM_ArrayOfIntf_BIFuncsVarParam',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{B92D5841-758A-322B-B800-000000000000}", [], null);',
+    'rtl.createInterface(this, "IBird", "{4B0D080B-C0F6-396E-AE88-000B87785074}", [], this.IUnknown);',
+    'this.Run = function (a) {',
+    '  var i = null;',
+    '  a.set(rtl.arrayInsert(i, a.get(), 1, "R"));',
+    '  a.set(rtl.arrayDeleteR(a.get(), 2, 3));',
     '};',
     '']),
     LinesToStr([ // $mod.$main
@@ -33409,6 +34061,44 @@ begin
     '']));
 end;
 
+procedure TTestModule.TestRTTI_StaticArrayAnonymousEnumIndex;
+begin
+  WithTypeInfo:=true;
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArr = array[(red, green)] of word;',
+  'var',
+  '  p: pointer;',
+  'begin',
+  '  p:=typeinfo(TArr);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestRTTI_StaticArrayAnonymousEnumIndex',
+    LinesToStr([ // statements
+    'this.TArr$a = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "green",',
+    '  green: 1',
+    '};',
+    'this.$rtti.$Enum("TArr$a", {',
+    '  minvalue: 0,',
+    '  maxvalue: 1,',
+    '  ordtype: 1,',
+    '  enumtype: this.TArr$a',
+    '});',
+    'this.$rtti.$StaticArray("TArr", {',
+    '  dims: [2],',
+    '  eltype: rtl.word',
+    '});',
+    'this.p = null;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.p = $mod.$rtti["TArr"];',
+    '']));
+end;
+
 procedure TTestModule.TestRTTI_StaticArray;
 begin
   WithTypeInfo:=true;
@@ -37013,6 +37703,33 @@ begin
     '  h.set(rtl.rcSetCharAt(h.get(), i - 1, rtl.rcCharAt(h.get(), i - 1)));',
     '  c = rtl.rcc(rtl.rcCharAt(o.S, i - 1), 0, 65535);',
     '  o.S = rtl.rcSetCharAt(o.S, i - 1, c);',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestRangeChecks_ArrayOfStringIndex;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArr = array of string;',
+  '{$R+}',
+  'procedure DoIt(a: TArr; var b: TArr; i: longint);',
+  'begin',
+  '  a[i][4]:=''H'';',
+  '  b[i][i]:=a[i][i];',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestRangeChecks_ArrayOfStringIndex',
+    LinesToStr([ // statements
+    'this.DoIt = function (a, b, i) {',
+    '  rtl.rc(i, -2147483648, 2147483647);',
+    '  rtl.rcArrW(a, i, rtl.rcSetCharAt(rtl.rcArrR(a, i), 3, "H"));',
+    '  rtl.rcArrW(b.get(), i, rtl.rcSetCharAt(rtl.rcArrR(b.get(), i), i - 1, rtl.rcCharAt(rtl.rcArrR(a, i), i - 1)));',
     '};',
     '']),
     LinesToStr([ // $mod.$main

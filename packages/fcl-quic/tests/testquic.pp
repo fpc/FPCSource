@@ -11,7 +11,7 @@ uses
   {$ifdef unix}cthreads, cwstring,{$endif}
   consoletestrunner, utquicbuffers, utquicframes, utquicpackets, utquictransportparams, utquiccrypto,
   utquictls, utquicstreams, utquicrecovery, utquicconnection, utquicearlydata, utquicudp, utquicendpoint,
-  utquicbackends;
+  utquicbackends, utquicnative;
 
 var
   Application: TTestRunner;

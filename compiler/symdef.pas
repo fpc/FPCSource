@@ -87,6 +87,9 @@ interface
           is_bound : Boolean;
           class procedure bind(var dangling,owned:trtti_attribute_list);
           class procedure copyandbind(alist :trtti_attribute_list; var owned : trtti_attribute_list);
+          { as bind, but owned may hold attributes already: dangling's come
+            first }
+          class procedure bind_before(var dangling,owned:trtti_attribute_list);
           procedure addattribute(atypesym:tsym;typeconstr:tdef;constructorcall:tnode;constref paras:array of tnode);
           procedure addattribute(attr:trtti_attribute);
           destructor destroy; override;
@@ -404,7 +407,6 @@ interface
 {$endif DEBUG_NODE_XML}
        public
           variantrecdesc : pvariantrecdesc;
-          isunion       : boolean;
           constructor create(const n:string; p:TSymtable);virtual;
           constructor create_global_internal(const n: string; packrecords, recordalignmin: shortint); virtual;
           constructor create_internal(const n: string; packrecords, recordalignmin: shortint; where: tsymtable); virtual;
@@ -3634,6 +3636,34 @@ implementation
     end;
 
 
+    class procedure trtti_attribute_list.bind_before(var dangling,owned:trtti_attribute_list);
+      var
+        i : longint;
+      begin
+        if not assigned(owned) then
+          begin
+            bind(dangling,owned);
+            exit;
+          end;
+        if not assigned(dangling) then
+          exit;
+        if dangling.is_bound then
+          internalerror(2026111601);
+        if assigned(dangling.rtti_attributes) then
+          begin
+            current_module.used_rtti_attrs.concatlistcopy(dangling.rtti_attributes);
+            if not assigned(owned.rtti_attributes) then
+              owned.rtti_attributes:=TFPObjectList.Create(true);
+            for i:=dangling.rtti_attributes.count-1 downto 0 do
+              owned.rtti_attributes.insert(0,dangling.rtti_attributes[i]);
+            { the attributes belong to owned now }
+            dangling.rtti_attributes.OwnsObjects:=false;
+          end;
+        dangling.free;
+        dangling:=nil;
+      end;
+
+
     procedure trtti_attribute_list.addattribute(atypesym:tsym;typeconstr:tdef;constructorcall:tnode;constref paras:array of tnode);
       var
         newattribute : trtti_attribute;
@@ -5635,7 +5665,6 @@ implementation
          { we can own the symtable only if nobody else owns a copy so far }
          if symtable.refcount=1 then
            symtable.defowner:=self;
-         isunion:=false;
          cloneddefderef.reset;
       end;
 
@@ -5663,7 +5692,6 @@ implementation
 
         symtable:=trecordsymtable.create(pname^,packrecords,recordalignmin);
         symtable.defowner:=self;
-        isunion:=false;
         inherited create(pname^,recorddef,true);
         where.insertdef(self);
         { if we specified a name, then we'll probably want to look up the
@@ -5778,7 +5806,6 @@ implementation
              { requires usefieldalignment to be set }
              symtable.defowner:=self;
            end;
-         isunion:=false;
       end;
 
 
@@ -5816,7 +5843,8 @@ implementation
     function trecorddef.getcopy : tstoreddef;
       begin
         result:=crecorddef.create(objrealname^,symtable.getcopy);
-        trecorddef(result).isunion:=isunion;
+        if df_union in defoptions then
+          include(trecorddef(result).defoptions,df_union);
         include(trecorddef(result).defoptions,df_copied_def);
         if assigned(tcinitcode) then
           trecorddef(result).tcinitcode:=tcinitcode.getcopy;

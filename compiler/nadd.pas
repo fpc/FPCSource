@@ -622,6 +622,10 @@ const
           hp:=taddnode(left).left;
           taddnode(left).left:=taddnode(left).right;
           taddnode(left).right:=right;
+          if nf_is_currency in flags then
+            include(left.flags,nf_is_currency)
+          else
+            exclude(left.flags,nf_is_currency);
           left.resultdef:=nil;
           do_typecheckpass(left);
           hp2:=left.simplify(forinline);
@@ -652,6 +656,10 @@ const
 
           taddnode(right).right:=taddnode(right).left;
           taddnode(right).left:=left;
+          if nf_is_currency in flags then
+            include(right.flags,nf_is_currency)
+          else
+            exclude(right.flags,nf_is_currency);
 
           right.resultdef:=nil;
           do_typecheckpass(right);
@@ -1307,7 +1315,7 @@ const
                             Internalerror(2020060801);
                         end;
                       end
-                    else if (trealconstnode(left).value_real=1) and (nodetype=muln) then
+                    else if (trealconstnode(left).value_real=1) and (nodetype=muln) and not(nf_is_currency in left.flags) then
                       begin
                         result:=right.getcopy;
                         exit;
@@ -1316,6 +1324,8 @@ const
                       (node_complexity(right)<=1) then
                       begin
                         result:=caddnode.create_internal(addn,right.getcopy,right.getcopy);
+                        if nf_is_currency in flags then
+                          include(result.flags,nf_is_currency);
                         exit;
                       end;
                   end
@@ -1340,7 +1350,7 @@ const
                             Internalerror(2020060802);
                         end;
                       end
-                    else if (trealconstnode(right).value_real=1) and (nodetype in [muln,slashn]) then
+                    else if (trealconstnode(right).value_real=1) and (nodetype in [muln,slashn]) and not(nf_is_currency in right.flags) then
                       begin
                         result:=left.getcopy;
                         exit;
@@ -1349,6 +1359,8 @@ const
                       (node_complexity(left)<=1) then
                       begin
                         result:=caddnode.create_internal(addn,left.getcopy,left.getcopy);
+                        if nf_is_currency in flags then
+                          include(result.flags,nf_is_currency);
                         exit;
                       end;
                   end
@@ -1567,42 +1579,42 @@ const
              case nodetype of
                addn :
                  begin
-                   resultset:=DynSetUnionF(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
+                   resultset:=tsetconstnode(right).value_set+tsetconstnode(left).value_set;
                    t:=csetconstnode.create(@resultset,resultdef);
                  end;
                 muln :
                   begin
-                    resultset:=DynSetIntersectF(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
+                    resultset:=tsetconstnode(right).value_set*tsetconstnode(left).value_set;
                     t:=csetconstnode.create(@resultset,resultdef);
                   end;
                subn :
                   begin
-                    resultset:=DynSetDiffF(tsetconstnode(left).value_set, tsetconstnode(right).value_set);
-                            t:=csetconstnode.create(@resultset,resultdef);
+                    resultset:=tsetconstnode(left).value_set-tsetconstnode(right).value_set;
+                    t:=csetconstnode.create(@resultset,resultdef);
                   end;
                symdifn :
                   begin
-                    resultset:=DynSetSymDifF(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
-                        t:=csetconstnode.create(@resultset,resultdef);
+                    resultset:=tsetconstnode(right).value_set><tsetconstnode(left).value_set;
+                    t:=csetconstnode.create(@resultset,resultdef);
                   end;
                unequaln :
                   begin
-                    b:=not DynSetEqual(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
+                    b:=tsetconstnode(right).value_set<>tsetconstnode(left).value_set;
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                equaln :
                   begin
-                    b:=DynSetEqual(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
+                    b:=tsetconstnode(right).value_set=tsetconstnode(left).value_set;
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                lten :
                   begin
-                    b:=DynSetSubset(tsetconstnode(left).value_set, tsetconstnode(right).value_set);
+                    b:=tsetconstnode(left).value_set<=tsetconstnode(right).value_set;
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                gten :
                   begin
-                    b:=DynSetSubset(tsetconstnode(right).value_set, tsetconstnode(left).value_set);
+                    b:=tsetconstnode(right).value_set<=tsetconstnode(left).value_set;
                     t:=cordconstnode.create(byte(b),pasbool1type,true);
                   end;
                 else
@@ -2388,6 +2400,55 @@ const
             include(aktassignmentnode.assignmentnodeflags,anf_assign_done_in_right);
           end;
 
+        { a surrogate that is not half of a pair has no UTF-8 form, and the
+          compile-time conversion to UTF-8 drops it }
+        function has_lone_surrogate(n: tnode): boolean;
+          var
+            i : longint;
+            c : tcompilerwidechar;
+          begin
+            if n.nodetype=ordconstn then
+              begin
+                result:=(tordconstnode(n).value>=$D800) and (tordconstnode(n).value<=$DFFF);
+                exit;
+              end;
+            result:=true;
+            i:=0;
+            while i<tstringconstnode(n).valuews.len do
+              begin
+                c:=tstringconstnode(n).valuews.data[i];
+                if (c>=$DC00) and (c<=$DFFF) then
+                  exit;
+                if (c>=$D800) and (c<=$DBFF) then
+                  begin
+                    inc(i);
+                    if i>=tstringconstnode(n).valuews.len then
+                      exit;
+                    c:=tstringconstnode(n).valuews.data[i];
+                    if (c<$DC00) or (c>$DFFF) then
+                      exit;
+                  end;
+                inc(i);
+              end;
+            result:=false;
+          end;
+
+        { In Delphi modes a constant held as Unicode, beside an ansistring whose
+          code page is UTF-8, takes that ansistring's type, as in Delphi:
+          converting the constant to UTF-8 loses nothing, while converting the
+          ansistring to a unicodestring would replace its ill-formed bytes. A
+          constant with a lone surrogate keeps the unicodestring, which keeps the
+          surrogate until the result is converted }
+        function is_unicode_const_beside_utf8(n: tnode; otherdef: tdef): boolean;
+          begin
+            result:=(m_delphi in current_settings.modeswitches) and
+              is_ansistring(otherdef) and
+              (tstringdef(otherdef).encoding=globals.CP_UTF8) and
+              (((n.nodetype=stringconstn) and (tstringconstnode(n).cst_type=cst_unicodestring)) or
+               ((n.nodetype=ordconstn) and is_widechar(n.resultdef))) and
+              not has_lone_surrogate(n);
+          end;
+
       begin
          result:=nil;
          rlow:=0;
@@ -2527,12 +2588,19 @@ const
                  resultrealdef:=left.resultdef
              end
            { when there is a currency type then use currency, but
-             only when currency is defined as float }
+             only when currency is defined as float; if currency is an
+             integer type, an arithmetic operation with a real type is
+             evaluated with the best real type like on targets where currency
+             is a float type (x87), else e.g. the value of a double operand
+             would be rounded to four decimal places; comparisons are still
+             done with currency }
            else
             if (is_currency(right.resultdef) or
                 is_currency(left.resultdef)) and
                ((s64currencytype.typ = floatdef) or
-                (nodetype <> slashn)) then
+                ((nodetype <> slashn) and
+                 (not(nodetype in [addn,subn,muln]) or
+                  is_fpucomp(left.resultdef) or is_fpucomp(right.resultdef)))) then
              begin
                resultrealdef:=s64currencytype;
                if (nodetype = muln) then
@@ -2574,7 +2642,15 @@ const
              end
            else
             begin
-              resultrealdef:=getbestreal(left.resultdef,right.resultdef);
+              { a currency that is an integer type has no float type of its own:
+                use at least the default real type, a smaller real operand such
+                as a single constant must not determine the type }
+              if is_currency(left.resultdef) then
+                resultrealdef:=getbestreal(resultrealdef,right.resultdef)
+              else if is_currency(right.resultdef) then
+                resultrealdef:=getbestreal(left.resultdef,resultrealdef)
+              else
+                resultrealdef:=getbestreal(left.resultdef,right.resultdef);
               inserttypeconv(right,resultrealdef);
               inserttypeconv(left,resultrealdef);
             end;
@@ -3250,8 +3326,11 @@ const
             if (nodetype in [addn,equaln,unequaln,lten,gten,ltn,gtn]) then
               begin
                 { Is there a unicodestring? A string constant counts only while
-                  it has no string type of its own, as a typecast gives it }
-                if is_unicodestring(rd) or is_unicodestring(ld) or
+                  it has no string type of its own, as a typecast gives it. Nor, in
+                  Delphi modes, does a constant held as Unicode beside a
+                  UTF8String (is_unicode_const_beside_utf8) }
+                if (is_unicodestring(rd) and not is_unicode_const_beside_utf8(right,ld)) or
+                   (is_unicodestring(ld) and not is_unicode_const_beside_utf8(left,rd)) or
                    ((m_default_unicodestring in current_settings.modeswitches) and
                     (cs_refcountedstrings in current_settings.localswitches) and
                     (
@@ -3265,8 +3344,10 @@ const
                 else
                 { Is there a widestring? }
                   if is_widestring(rd) or is_widestring(ld) or
-                     is_pwidechar(rd) or is_widechararray(rd) or is_widechar(rd) or is_open_widechararray(rd) or
-                     is_pwidechar(ld) or is_widechararray(ld) or is_widechar(ld) or is_open_widechararray(ld) then
+                     is_pwidechar(rd) or is_widechararray(rd) or is_open_widechararray(rd) or
+                     (is_widechar(rd) and not is_unicode_const_beside_utf8(right,ld)) or
+                     is_pwidechar(ld) or is_widechararray(ld) or is_open_widechararray(ld) or
+                     (is_widechar(ld) and not is_unicode_const_beside_utf8(left,rd)) then
                     strtype:=st_widestring
                 else
                   if is_ansistring(rd) or is_ansistring(ld) or
@@ -3999,6 +4080,18 @@ const
         tempnode : ttempcreatenode;
         cmpfuncname: string;
         para: tcallparanode;
+
+      { an empty operand can be dropped only where the other needs no conversion
+        to the code page of the result: otherwise the concat helper converts it
+        at run time, a RawByteString operand by the code page it holds. A
+        RawByteString result asks for none }
+      function can_drop_empty_beside(n: tnode): boolean;
+        begin
+          result:=not(is_ansistring(resultdef) and is_ansistring(n.resultdef) and
+                      (tstringdef(n.resultdef).encoding<>tstringdef(resultdef).encoding) and
+                      not is_rawbytestring(resultdef));
+        end;
+
       begin
         result:=nil;
         { when we get here, we are sure that both the left and the right }
@@ -4006,7 +4099,8 @@ const
         case nodetype of
           addn:
             begin
-              if (left.nodetype=stringconstn) and (tstringconstnode(left).len=0) then
+              if (left.nodetype=stringconstn) and (tstringconstnode(left).len=0) and
+                 can_drop_empty_beside(right) then
                 begin
                   result:=right;
                   left.free;
@@ -4014,7 +4108,8 @@ const
                   right:=nil;
                   exit;
                 end;
-              if (right.nodetype=stringconstn) and (tstringconstnode(right).len=0) then
+              if (right.nodetype=stringconstn) and (tstringconstnode(right).len=0) and
+                 can_drop_empty_beside(left) then
                 begin
                   result:=left;
                   left:=nil;
@@ -4676,7 +4771,10 @@ const
         if is_32to64typeconv(left) then
           begin
             leftoriginallysigned:=is_signed(ttypeconvnode(left).left.resultdef);
-            if ((is_32bitordconst(right,canbesignedconst, canbeunsignedconst) and
+            { a Currency product is signed: an unsigned widening would make it
+              a QWord }
+            if (leftoriginallysigned or not is_currency(resultdef)) and
+               ((is_32bitordconst(right,canbesignedconst, canbeunsignedconst) and
                  ((leftoriginallysigned and canbesignedconst) or
                   (not leftoriginallysigned and canbeunsignedconst))) or
                 (is_32to64typeconv(right) and
@@ -5031,6 +5129,7 @@ const
 
         { can we use a shift instead of a mul? }
         if not (cs_check_overflow in current_settings.localswitches) and
+           not is_currency(resultdef) and
            (right.nodetype = ordconstn) and
            ispowerof2(tordconstnode(right).value,power) then
           begin
@@ -5092,6 +5191,10 @@ const
             result := ccallnode.createintern(procname,right);
             right := nil;
           end;
+        { the call takes the multiplication's place: a Currency product
+          stays marked as scaled for the expression around it }
+        if nf_is_currency in flags then
+          include(result.flags,nf_is_currency);
       end;
 
 
@@ -5341,8 +5444,8 @@ const
                  if not(might_have_sideeffects(varsetnode)) then
                    begin
                      result:=nil;
-                     for i:=0 to length(constsetnode.value_set)*8-1 do
-                       if DynSetIn(constsetnode.value_set, i) then
+                     for i:=0 to constsetnode.value_set.GetCount-1 do
+                       if i in constsetnode.value_set then
                          begin
                            tempn:=cinnode.create(cordconstnode.create(i,tsetdef(constsetnode.resultdef).elementdef,false),varsetnode.getcopy);
                            if assigned(result) then

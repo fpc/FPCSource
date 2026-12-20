@@ -758,7 +758,7 @@ implementation
           result:=0;
           lastv:=High(lastv)-1;
           for i:=tsetdef(cs.resultdef).setbase to tsetdef(cs.resultdef).setmax do
-            if DynSetIn(cs.value_set, i) then
+            if i in cs.value_set then
               begin
                 if i<>lastv+1 then
                   begin
@@ -1107,6 +1107,7 @@ implementation
       var
         hn : tnode;
         treechanged : ^boolean;
+        oldfilepos : tfileposinfo;
       begin
         result:=fen_false;
         if n.inheritsfrom(tloopnode) and
@@ -1125,6 +1126,8 @@ implementation
           end
         else
           begin
+            oldfilepos:=current_filepos;
+            current_filepos:=n.fileinfo;
             hn:=n.simplify(true);
             if assigned(hn) then
               begin
@@ -1137,6 +1140,7 @@ implementation
                 n:=hn;
                 typecheckpass(n);
               end;
+            current_filepos:=oldfilepos;
           end;
       end;
 

@@ -109,7 +109,8 @@ const
   MSTR = 4; // Master/Slave Select
   CPOL = 3; // Clock polarity
   CPHA = 2; // Clock Phase
-  SPR = 0; // SPI Clock Rate Selects
+  SPR1 = 1; // SPI Clock Rate Selects
+  SPR0 = 0; // SPI Clock Rate Selects
   // GICR
   INT = 6; // External Interrupt Request 1 Enable
   IVSEL = 1; // Interrupt Vector Select

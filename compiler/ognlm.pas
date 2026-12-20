@@ -1008,7 +1008,7 @@ function SecOpts(SecOptions:TObjSectionOptions):string;
               objsec:=TObjSection(exesec.ObjSectionList[j]);
               if (copy(objsec.name,1,5) <> '.text') and (copy(objsec.name,1,4) <> '.bss') and (copy(objsec.name,1,5) <> '.data') then
                   continue;
-              for k:=0 to objsec.ObjRelocations.Count-1 do
+              for k:=0 to objsec.RelocCount-1 do
                 begin
                   objreloc := TObjRelocation(objsec.ObjRelocations[k]);
                   if assigned(objreloc.symbol) then
@@ -1186,7 +1186,7 @@ function SecOpts(SecOptions:TObjSectionOptions):string;
                 if (inSec <> Section_Text) and (inSec <> Section_Data) then
                   continue;
 
-                for k:=0 to objsec.ObjRelocations.Count-1 do
+                for k:=0 to objsec.RelocCount-1 do
                   begin
                     objreloc:=TObjRelocation(objsec.ObjRelocations[k]);
                     if objreloc.typ <> RELOC_ABSOLUTE then

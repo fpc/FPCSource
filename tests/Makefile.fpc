@@ -187,7 +187,7 @@ endif
 
 # number of tests to run per (potentially parallel) chunk/dotest invocation
 ifndef CHUNKSIZE
-export CHUNKSIZE:=100
+export CHUNKSIZE:=15
 endif
 
 # All full dirnames in the test/ dir including the subdir self

@@ -35,20 +35,28 @@ begin
     P.License := 'LGPL with modification, ';
     P.HomepageURL := 'www.freepascal.org';
     P.Email := '';
-    P.Description := 'Simple client for Gitlab v4 API';
+    P.Description := 'Client for the Gitlab v4 REST API and its GraphQL work items';
     P.NeedLibC:= false;
 
     P.SourcePath.Add('src');
     T:=P.Targets.addUnit('gitlabclient.pas');
+    T:=P.Targets.addUnit('gitlabgraphql.pas');
+    T.Dependencies.AddUnit('gitlabclient');
+    T:=P.Targets.addUnit('gitlabworkitems.pas');
+    T.Dependencies.AddUnit('gitlabclient');
+    T.Dependencies.AddUnit('gitlabgraphql');
 
     // Examples
     P.ExamplePath.Add('examples/closetodo');
     P.ExamplePath.Add('examples/issuestats');
+    P.ExamplePath.Add('examples/workitems');
     P.Sources.AddExample('examples/closetodo/sample.cfg','.');
     T:=P.Targets.AddExampleProgram('closetodo.pp');
     T.Dependencies.AddUnit('gitlabclient');
     T:=P.Targets.AddExampleProgram('issuestats.pp');
     T.Dependencies.AddUnit('gitlabclient');
+    T:=P.Targets.AddExampleProgram('workitems.pp');
+    T.Dependencies.AddUnit('gitlabworkitems');
 
     P.NamespaceMap:='namespaces.lst';
     end;

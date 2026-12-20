@@ -1726,7 +1726,9 @@ const
          (mask:pi_no_framepointer_needed;
          str:' set if no frame pointer is needed, the rules when this applies is target specific'),
          (mask:pi_normalized;
-         str:'  has been normalized so no expressions contain block nodes ')
+         str:'  has been normalized so no expressions contain block nodes '),
+         (mask:pi_saves_asm_regs;
+         str:' pure assembler procedure whose used registers the compiler saves')
   );
 var
   procinfooptions : tprocinfoflags;
@@ -2881,7 +2883,8 @@ const
      (mask:df_internal;       str:'Internal'),
      (mask:df_has_global_ref; str:'Has Global Ref'),
      (mask:df_has_generic_fields; str:'Has generic fields'),
-     (mask:df_llvm_no_typename; str:'LLVM no typename')
+     (mask:df_llvm_no_typename; str:'LLVM no typename'),
+     (mask:df_union;          str:'Union')
   );
   defstate : array[1..ord(high(tdefstate))] of tdefstateinfo=(
      (mask:ds_vmt_written;           str:'VMT Written'),

@@ -1298,6 +1298,8 @@ begin
   Rp := Length(AText);
   ResLen := ACount * Rp;
   SetLength(Result, ResLen);
+  if ResLen=0 then
+    exit;
   Move(Pointer(AText)^, Pointer(Result)^, Rp * SizeOf(AText[1]));
 
   repeat
@@ -1335,20 +1337,33 @@ end;
 
 function StuffString(const AText: string; AStart, ALength: Cardinal; const ASubText: string): string;
 
-var i,j,k : SizeUInt;
+var
+  ATextLength,ASubTextLength,
+  ResultLength,k : SizeUInt;
 
 begin
-  j:=length(ASubText);
-  i:=length(AText);
-  if AStart>i then
-    aStart:=i+1;
-  k:=i+1-AStart;
+  ASubTextLength:=length(ASubText);
+  ATextLength:=length(AText);
+  if AStart=0 then
+    begin
+    // As Delphi: position 0 holds no character, but counts for ALength
+    AStart:=1;
+    if ALength>0 then
+      Dec(ALength);
+    end;
+  if AStart>ATextLength then
+    aStart:=ATextLength+1;
+  k:=ATextLength+1-AStart;
   if ALength> k then
     ALength:=k;
-  SetLength(Result,i+j-ALength);
-  move (AText[1],result[1],(AStart-1)*SizeOf(Char));
-  move (ASubText[1],result[AStart],j*SizeOf(Char));
-  move (AText[AStart+ALength], Result[AStart+j],(i+1-AStart-ALength)*SizeOf(Char));
+  ResultLength:=ATextLength+ASubTextLength-ALength;
+  SetLength(Result,ResultLength);
+  if AStart>1 then
+    move (AText[1],result[1],(AStart-1)*SizeOf(Char));
+  if ASubTextLength>0 then
+    move (ASubText[1],result[AStart],ASubTextLength*SizeOf(Char));
+  if k>ALength then
+    move (AText[AStart+ALength], Result[AStart+ASubTextLength],(k-ALength)*SizeOf(Char));
 end;
 
 function RandomFrom(const AValues: array of string): string;

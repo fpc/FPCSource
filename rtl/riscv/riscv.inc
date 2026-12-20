@@ -52,17 +52,9 @@ function getfflags: sizeuint; nostackframe; assembler;
   end;
 
 
-procedure setfflags(flags : sizeuint);
-  begin
-    DefaultFPUControlWord.cw:=flags;
-    asm
-{$ifdef cpuriscv32}
-      lw a0, flags
-{$else}
-      ld a0, flags
-{$endif}
-      fsflags a0
-    end;
+procedure setfflags(flags : sizeuint); nostackframe; assembler;
+  asm
+    fsflags a0
   end;
 
 function getrm: dword; nostackframe; assembler;
@@ -71,27 +63,38 @@ function getrm: dword; nostackframe; assembler;
   end;
 
 
-procedure setrm(val: dword);
-begin
-  DefaultFPUControlWord.cw:=val;
+procedure setrm(val: dword); nostackframe; assembler;
   asm
-    lw a0, val
     fsrm a0
   end;
-end;
 
 
-function GetNativeFPUControlWord: TNativeFPUControlWord; {$if defined(SYSTEMINLINE)}inline;{$endif}
+function GetNativeFPUControlWord: TNativeFPUControlWord;
   begin
     result.cw:=getfflags;
     result.rndmode:=getrm;
+    result.exceptionmask:=dword(softfloat_exception_mask);
   end;
 
 
-procedure SetNativeFPUControlWord(const cw: TNativeFPUControlWord); {$if defined(SYSTEMINLINE)}inline;{$endif}
+{ sets the fcsr and the softfloat state of the current thread to cw }
+procedure setfpustate(const cw: TNativeFPUControlWord);
+  const
+    bits2rm: array[0..3] of TFPURoundingMode = (rmNearest,rmTruncate,rmDown,rmUp);
   begin
     setfflags(cw.cw);
     setrm(cw.rndmode);
+    softfloat_exception_mask:=TFPUExceptionMask(cw.exceptionmask);
+    softfloat_rounding_mode:=bits2rm[cw.rndmode and 3];
+  end;
+
+
+{ like on x86, the last control word set becomes the default for new threads }
+procedure SetNativeFPUControlWord(const cw: TNativeFPUControlWord);
+  begin
+    setfpustate(cw);
+    DefaultFPUControlWord:=cw;
+    DefaultFPUControlWord.cw:=0;
   end;
 
 
@@ -140,40 +143,50 @@ procedure fpc_throwfpuexception;[public,alias:'FPC_THROWFPUEXCEPTION'];
 {$endif FPUFD}
 
 
+{$ifdef FPUFD}
+{$define FPC_SYSTEM_HAS_FPC_CPUINIT}
+procedure fpc_cpuinit;
+  begin
+{$ifdef FPC_HAS_FEATURE_DYNLIBS}
+    { don't let libraries influence the FPU cw set by the host program }
+    if IsLibrary then
+      DefaultFPUControlWord:=GetNativeFPUControlWord
+    else
+{$endif}
+      begin
+        { round to nearest }
+        DefaultFPUControlWord.rndmode:=0;
+        DefaultFPUControlWord.exceptionmask:=dword(TFPUExceptionMask([exPrecision,exUnderflow]));
+      end;
+    { riscv does not support triggering exceptions when FPU exceptions happen;
+      it merely records which exceptions have happened until now -> clear }
+    DefaultFPUControlWord.cw:=0;
+    SysInitFPU;
+  end;
+{$endif FPUFD}
+
+
 {$define FPC_SYSTEM_HAS_SYSINITFPU}
 procedure SysInitFPU;
-{$ifdef FPUFD}
-var
-  cw: TNativeFPUControlWord;
-{$endif}
 begin
   softfloat_exception_flags:=[];
-  softfloat_exception_mask:=[exPrecision,exUnderflow];
 {$ifdef FPUFD}
-  cw:=GetNativeFPUControlWord;
-  { riscv does not support triggering exceptions when FPU exceptions happen;
-    it merely records which exceptions have happened until now -> clear }
-  cw.cw:=0;
-  { round to nearest }
-  cw.rndmode:=0;
-  SetNativeFPUControlWord(cw);
-{$endif}
+  { initialize the FPU of the current thread with the default control word }
+  setfpustate(DefaultFPUControlWord);
+{$else FPUFD}
+  softfloat_exception_mask:=[exPrecision,exUnderflow];
+{$endif FPUFD}
 end;
 
 
+{ only clears the exception flags, the exception mask of the current thread is kept }
 {$define FPC_SYSTEM_HAS_SYSRESETFPU}
 Procedure SysResetFPU;
-{$ifdef FPUFD}
-var
-  cw: TNativeFPUControlWord;
-{$endif}
 begin
   softfloat_exception_flags:=[];
 {$ifdef FPUFD}
   { clear all "exception happened" flags we care about}
-  cw:=GetNativeFPUControlWord;
-  cw.cw:=0;
-  SetNativeFPUControlWord(cw);
+  setfflags(0);
 {$endif FPUFD}
 end;
 

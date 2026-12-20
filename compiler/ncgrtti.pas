@@ -96,7 +96,7 @@ implementation
     uses
        cutils,
        globals,verbose,systems,
-       node,ncal,ncon,
+       node,ncal,ncon,nld,
        fmodule, procinfo,
        symtable,symutil,
        aasmtai,aasmdata,
@@ -2381,6 +2381,10 @@ implementation
                     tconstnode(attr.paras[i]).emit_data(argtcb);
                   setconstn:
                     tsetconstnode(attr.paras[i]).emit_data(argtcb);
+                  typen:
+                    { TypeInfo of a type, or a class: a reference to the
+                      type's RTTI, as every type reference here is }
+                    argtcb.emit_tai(Tai_const.Create_sym(get_rtti_label(ttypenode(attr.paras[i]).typedef,fullrtti,true)),voidpointertype);
                   else
                     internalerror(2019070803);
                 end;

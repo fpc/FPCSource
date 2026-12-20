@@ -551,11 +551,9 @@ type
     RangeStart, RangeEnd: TMaxPrecInt;
     Expr: TPasExpr;
     aString: UnicodeString;
-    aStringHigh: UnicodeString; // for multi-char string ranges
-    // Note: for case-of-string:
-    //  single values are stored in aString and RangeStart=1, RangeEnd=0
-    //  char ranges are stored as aString='', RangeStart, RangeEnd
-    //  multi-char string ranges: aString=low, aStringHigh=high, RangeStart=2, RangeEnd=0
+    aStringHigh: UnicodeString;
+    // Note: for case-of-string every label is a lexicographic interval
+    //  aString..aStringHigh, like FPC. A single value has aString=aStringHigh.
   end;
   PRangeItem = ^TRangeItem;
 
@@ -613,61 +611,41 @@ type
     Values.Add(Result);
   end;
 
+  procedure AddStringInterval(const Lo, Hi: UnicodeString; Values: TFPList;
+    Expr: TPasExpr);
+  // case-of-string: labels are compared lexicographically, like FPC does.
+  // UnicodeString comparison is by UTF-16 code unit, the same as in JS.
+  var
+    i: Integer;
+    Item: PRangeItem;
+  begin
+    for i:=0 to Values.Count-1 do
+      begin
+      Item:=PRangeItem(Values[i]);
+      if (Lo<=Item^.aStringHigh) and (Item^.aString<=Hi) then
+        RaiseMsg(20180424220139,nDuplicateCaseValueXatY,sDuplicateCaseValueXatY,
+          ['string',GetElementSourcePosStr(Item^.Expr)],Expr);
+      end;
+    Item:=AddRangeItem(Values,0,0,Expr);
+    Item^.aString:=Lo;
+    Item^.aStringHigh:=Hi;
+  end;
+
   function AddValue(Value: TResEvalValue; Values: TFPList; ValueSet: TResEvalSet;
     Expr: TPasExpr): boolean;
 
     function AddString(const s: UnicodeString): boolean;
-    var
-      Dupl: TPasExpr;
-      i, o: Integer;
-      Item: PRangeItem;
     begin
-      if length(s)=1 then
-        o:=ord(s[1])
-      else
-        o:=-1;
-      for i:=0 to Values.Count-1 do
-        begin
-        Item:=PRangeItem(Values[i]);
-        if (Item^.aString=s)
-            or ((o>=Item^.RangeStart) and (o<=Item^.RangeEnd)) then
-          begin
-          Dupl:=PRangeItem(Values[i])^.Expr;
-          RaiseMsg(20180424220139,nDuplicateCaseValueXatY,sDuplicateCaseValueXatY,
-            ['string',GetElementSourcePosStr(Dupl)],Expr);
-          end;
-        end;
-      Item:=AddRangeItem(Values,1,0,Expr);
-      Item^.aString:=s;
+      AddStringInterval(s,s,Values,Expr);
       Result:=true;
     end;
 
     function AddStringRange(CharStart, CharEnd: TMaxPrecInt): boolean;
-    var
-      i, o: Integer;
-      s: UnicodeString;
-      Item: PRangeItem;
-      Dupl: TPasExpr;
     begin
       if CharEnd>$ffff then
         RaiseNotYetImplemented(20180501221359,Expr,Value.AsDebugString);
-      for i:=0 to Values.Count-1 do
-        begin
-        Item:=PRangeItem(Values[i]);
-        s:=Item^.aString;
-        if length(s)=1 then
-          o:=ord(s[1])
-        else
-          o:=-1;
-        if ((o>=CharStart) and (o<=CharEnd))
-            or ((Item^.RangeStart<=CharEnd) and (Item^.RangeEnd>=CharStart)) then
-          begin
-          Dupl:=PRangeItem(Values[i])^.Expr;
-          RaiseMsg(20180501223914,nDuplicateCaseValueXatY,sDuplicateCaseValueXatY,
-            ['string',GetElementSourcePosStr(Dupl)],Expr);
-          end;
-        end;
-      AddRangeItem(Values,CharStart,CharEnd,Expr);
+      AddStringInterval(UnicodeString(WideChar(CharStart)),
+                        UnicodeString(WideChar(CharEnd)),Values,Expr);
       Result:=true;
     end;
 
@@ -804,11 +782,9 @@ type
     end;
   end;
 
-  procedure CheckStringRangeOverlap(OfExpr: TPasExpr; Values: TFPList);
-  // Check multi-char string range against existing string values/ranges for overlap
+  procedure AddStringRangeLabel(OfExpr: TPasExpr; Values: TFPList);
+  // multi-char string range, e.g. 'ma'..'mz'
   var
-    k: Integer;
-    Item: PRangeItem;
     NewLow, NewHigh: UnicodeString;
     LeftV, RightV: TResEvalValue;
     BinExpr: TBinaryExpr;
@@ -831,60 +807,7 @@ type
     ReleaseEvalValue(LeftV);
     ReleaseEvalValue(RightV);
 
-    // Check overlap against existing items
-    for k:=0 to Values.Count-1 do
-      begin
-      Item:=PRangeItem(Values[k]);
-      if Item^.aStringHigh<>'' then
-        begin
-        // Existing multi-char string range: check overlap
-        // Overlap if NewLow <= ExistingHigh AND NewHigh >= ExistingLow
-        if (NewLow<=Item^.aStringHigh) and (NewHigh>=Item^.aString) then
-          RaiseMsg(20180424220139,nDuplicateCaseValueXatY,sDuplicateCaseValueXatY,
-            ['string',GetElementSourcePosStr(Item^.Expr)],OfExpr);
-        end
-      else if Item^.aString<>'' then
-        begin
-        // Existing single string value: check if it falls in new range
-        if (Item^.aString>=NewLow) and (Item^.aString<=NewHigh) then
-          RaiseMsg(20180424220139,nDuplicateCaseValueXatY,sDuplicateCaseValueXatY,
-            ['string',GetElementSourcePosStr(Item^.Expr)],OfExpr);
-        end;
-      end;
-
-    // Add this range to the values list
-    Item:=AddRangeItem(Values,2,0,OfExpr);
-    Item^.aString:=NewLow;
-    Item^.aStringHigh:=NewHigh;
-  end;
-
-  procedure CheckStringValueOverlap(OfExpr: TPasExpr; Values: TFPList);
-  // Check single string value against existing multi-char string ranges
-  var
-    k: Integer;
-    Item: PRangeItem;
-    SVal: UnicodeString;
-    V: TResEvalValue;
-  begin
-    V:=Eval(OfExpr,[refConstExt]);
-    if V=nil then exit;
-    SVal:=GetEvalString(V);
-    ReleaseEvalValue(V);
-    if SVal='' then exit;
-
-    // Check against existing multi-char string ranges only
-    // (single values and char ranges are checked by AddValue already)
-    for k:=0 to Values.Count-1 do
-      begin
-      Item:=PRangeItem(Values[k]);
-      if Item^.aStringHigh<>'' then
-        begin
-        // Multi-char string range: check if value falls in range
-        if (SVal>=Item^.aString) and (SVal<=Item^.aStringHigh) then
-          RaiseMsg(20180424220139,nDuplicateCaseValueXatY,sDuplicateCaseValueXatY,
-            ['string',GetElementSourcePosStr(Item^.Expr)],OfExpr);
-        end;
-      end;
+    AddStringInterval(NewLow,NewHigh,Values,OfExpr);
   end;
 
 var
@@ -941,14 +864,11 @@ begin
           else if not AddValue(Value,Values,ValueSet,OfExpr) then
             RaiseIncompatibleTypeRes(20180424210815,nIncompatibleTypesGotExpected,
               [],OfExprResolved,CaseExprResolved,OfExpr);
-          // Also check single string values against multi-char string ranges
-          if CaseExprResolved.BaseType in btAllStrings then
-            CheckStringValueOverlap(OfExpr,Values);
           ReleaseEvalValue(Value);
           end
         else if CaseExprResolved.BaseType in btAllStrings then
           // Multi-char string range: check for overlaps
-          CheckStringRangeOverlap(OfExpr,Values)
+          AddStringRangeLabel(OfExpr,Values)
         else
           RaiseMsg(20180518102047,nConstantExpressionExpected,sConstantExpressionExpected,[],OfExpr);
         end;
@@ -1599,6 +1519,13 @@ begin
     end
   else if ElClass=TProcedureExpr then
     // resolved by FinishScope(stProcedure)
+  else if ElClass=TInlineTypeExpr then
+    begin
+    // type was resolved when it was parsed
+    if Access<>rraRead then
+      RaiseMsg(20261212120000,nVariableIdentifierExpected,sVariableIdentifierExpected,
+        [],El);
+    end
   else if ElClass=TInlineSpecializeExpr then
     ResolveInlineSpecializeExpr(TInlineSpecializeExpr(El),Access)
   else if ElClass=TIfExpr then

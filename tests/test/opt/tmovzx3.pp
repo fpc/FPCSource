@@ -12,6 +12,9 @@ program tmovzx3;
 
 {$mode objfpc}
 
+{ Explicitly disable range check }
+{$R-}
+
 var
   gr: Cardinal;
 

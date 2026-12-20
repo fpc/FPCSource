@@ -30,11 +30,13 @@ begin
   Fptime:=-1;
   if do_syscall(syscall_nr_clock_gettime64,time64_clock_realtime,TSysParam(@kts))<0 then
     exit;
+{$ifndef FPC_TIME_BITS64}
   if (kts.tv_sec<low(time_t)) or (kts.tv_sec>high(time_t)) then
     begin
       time64_seterrno(ESysEOVERFLOW);
       exit;
     end;
+{$endif FPC_TIME_BITS64}
   t:=time_t(kts.tv_sec);
   if assigned(tloc) then
     tloc^:=t;
@@ -732,6 +734,11 @@ end;
 Function FpNanoSleep(req : ptimespec;rem : ptimespec):cint; [public, alias : 'FPC_SYSC_NANOSLEEP'];
 {$if defined(FPC_LINUX_SYSCALL_TIME64)}
 { there is no nanosleep_time64, glibc uses clock_nanosleep_time64 with CLOCK_REALTIME too }
+{$ifdef FPC_TIME_BITS64}
+begin
+  FpNanoSleep:=Do_SysCall(syscall_nr_clock_nanosleep_time64,time64_clock_realtime,0,TSysParam(req),TSysParam(rem));
+end;
+{$else FPC_TIME_BITS64}
 var
   kreq, krem : kernel_timespec;
 begin
@@ -749,6 +756,7 @@ begin
   if (FpNanoSleep<>0) and assigned(rem) then
     time64_kts_to_ts(krem,rem);
 end;
+{$endif FPC_TIME_BITS64}
 {$else}
 begin
   FpNanoSleep:=Do_SysCall(syscall_nr_nanosleep,TSysParam(req),TSysParam(rem));

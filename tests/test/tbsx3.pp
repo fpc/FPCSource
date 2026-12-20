@@ -31,16 +31,16 @@ var
 begin
   for i:=0 to 7 do
     begin
-    lB:=Byte(1) shl i;
+    lB:=Byte(1 shl i);
     Check('Bsf Byte single bit', Bsf(lB), i);
     Check('Bsr Byte single bit', Bsr(lB), i);
-    lB:=Byte($FF) shl i;
+    lB:=Byte($FF shl i);
     Check('Bsf Byte ones', Bsf(lB), BsfByte(lB));
     Check('Bsr Byte ones', Bsr(lB), BsrByte(lB));
     end;
   for i:=0 to 15 do
     begin
-    lW:=Word(1) shl i;
+    lW:=Word(1 shl i);
     Check('Bsf Word single bit', Bsf(lW), i);
     Check('Bsr Word single bit', Bsr(lW), i);
     lW:=lW or 1;
@@ -49,7 +49,7 @@ begin
     end;
   for i:=0 to 31 do
     begin
-    lD:=DWord(1) shl i;
+    lD:=DWord(1 shl i);
     Check('Bsf DWord single bit', Bsf(lD), i);
     Check('Bsr DWord single bit', Bsr(lD), i);
     lD:=lD or $80000000;
@@ -58,7 +58,7 @@ begin
     end;
   for i:=0 to 63 do
     begin
-    lQ:=QWord(1) shl i;
+    lQ:=QWord(QWord(1) shl i);
     Check('Bsf QWord single bit', Bsf(lQ), i);
     Check('Bsr QWord single bit', Bsr(lQ), i);
     lQ:=lQ or 1;

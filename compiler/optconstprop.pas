@@ -146,7 +146,7 @@ unit optconstprop;
                     { if it is a temprefn or its address is not taken in case of loadn }
                       ((tassignmentnode(arg).left.nodetype=temprefn) or not(tabstractvarsym(tloadnode(tassignmentnode(arg).left).symtableentry).addr_taken)) and
                       { and no definition in the loop? }
-                      not(DynSetIn(tfornode(n).t2.optinfo^.defsum,tassignmentnode(arg).left.optinfo^.index)) then
+                      not(tassignmentnode(arg).left.optinfo^.index in tfornode(n).t2.optinfo^.defsum) then
                       begin
                         result:=replaceBasicAssign(tfornode(n).t2, arg, tree_modified3);
                         tree_modified:=tree_modified or tree_modified3;
@@ -237,7 +237,8 @@ unit optconstprop;
                     { if the node just being searched is inc'ed/dec'ed then replace the inc/dec
                       by add/sub and force a second replacement pass }
                     oldnode:=n;
-                    n:=tinlinenode(n).getaddsub_for_incdec;
+                    Include(oldnode.flags, nf_internal);
+                    n:=tinlinenode(oldnode).getaddsub_for_incdec;
                     Include(n.flags, nf_internal);
                     oldnode.free;
                     oldnode := nil;

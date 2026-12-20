@@ -1414,10 +1414,18 @@ end;
 Function DiskFree(Drive: Byte): int64;
 var
   p : PAnsiChar;
+{$if defined(linux) and not defined(cpu64)}
+  fs : TStatfs64;
+{$else}
   fs : TStatfs;
+{$endif}
 Begin
   p:=GetDriveStr(Drive);
+{$if defined(linux) and not defined(cpu64)}
+  if (p<>nil) and (fpStatFS64(p, @fs)<>-1) then
+{$else}
   if (p<>nil) and (fpStatFS(p, @fs)<>-1) then
+{$endif}
     DiskFree := int64(fs.bavail)*int64(fs.bsize)
   else
     DiskFree := -1;
@@ -1426,10 +1434,18 @@ End;
 Function DiskSize(Drive: Byte): int64;
 var
   p : PAnsiChar;
+{$if defined(linux) and not defined(cpu64)}
+  fs : TStatfs64;
+{$else}
   fs : TStatfs;
+{$endif}
 Begin
   p:=GetDriveStr(Drive);
+{$if defined(linux) and not defined(cpu64)}
+  if (p<>nil) and (fpStatFS64(p, @fs)<>-1) then
+{$else}
   if (p<>nil) and (fpStatFS(p, @fs)<>-1) then
+{$endif}
     DiskSize := int64(fs.blocks)*int64(fs.bsize)
   else
     DiskSize := -1;

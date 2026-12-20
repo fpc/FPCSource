@@ -11,8 +11,8 @@ unit utlstestclient;
 interface
 
 uses
-  SysUtils, fphashutils, fptlskdf, fpx25519, fpecc, fpecdsa, fprsa, FpTls.Consts, FpTls.Types, FpTls.Buffers,
-  FpTls.RecordLayer, FpTls.Server;
+  SysUtils, fphashutils, fptlskdf, fpx25519, fpecc, fpecc384, fpecdsa, fprsa, fpmlkem, FpTls.Consts, FpTls.Types,
+  FpTls.Buffers, FpTls.RecordLayer, FpTls.Server;
 
 type
   // ECDSA P-256 credentials with an arbitrary certificate chain.
@@ -71,6 +71,9 @@ type
     FX25519Private: TX25519Key;
     FEccPrivate: TEccPrivateKey;
     FEccPublic: TEccPublicKey;
+    FEcc384Private: TEcc384PrivateKey;
+    FHybridX25519Private: TX25519Key;
+    FMLKemDecapsKey: TBytes;
     FClientHandshakeSecret: TBytes;
     FServerHandshakeSecret: TBytes;
     FHandshakeSecret: TBytes;
@@ -442,6 +445,8 @@ function TTestTLSClient.KeyShare(aGroup: Word): TBytes;
 
 var
   lPublic: TX25519Key;
+  lEcc384Public: TEcc384PublicKey;
+  lEncapsKey: TBytes;
 
 begin
   if aGroup=TLSGroupX25519 then
@@ -456,6 +461,20 @@ begin
       raise Exception.Create('Test key generation failed');
     SetLength(Result,65);
     EccExportX963(FEccPublic,PByteBuffer(PByte(Result)),65);
+    end
+  else if aGroup=TLSGroupSecp384r1 then
+    begin
+    if not Ecc384MakeKey(lEcc384Public,FEcc384Private) then
+      raise Exception.Create('Test key generation failed');
+    SetLength(Result,97);
+    Ecc384ExportX963(lEcc384Public,PByte(Result),97);
+    end
+  else if aGroup=TLSGroupX25519MLKEM768 then
+    begin
+    TMLKem768.GenerateKeyPair(lEncapsKey,FMLKemDecapsKey);
+    SecureRandomBytes(@FHybridX25519Private[0],X25519KeySize);
+    TX25519.PublicKey(FHybridX25519Private,lPublic);
+    Result:=Concat(lEncapsKey,TX25519.KeyToBytes(lPublic));
     end
   else
     begin
@@ -715,6 +734,9 @@ var
   lPeer, lSecret: TX25519Key;
   lEccPeer: TEccPublicKey;
   lEccSecret: TEccSecretKey;
+  lEcc384Peer: TEcc384PublicKey;
+  lEcc384Secret: TEcc384SecretKey;
+  lMLKemSecret: TMLKemSharedSecret;
 
 begin
   R.Init(PByte(aMessage)+4,Length(aMessage)-4);
@@ -767,6 +789,22 @@ begin
     TX25519.KeyFromBytes(lShare,lPeer);
     TX25519.SharedSecret(FX25519Private,lPeer,lSecret);
     lShared:=TX25519.KeyToBytes(lSecret);
+    end
+  else if FSelectedGroup=TLSGroupX25519MLKEM768 then
+    begin
+    TMLKem768.Decapsulate(FMLKemDecapsKey,Copy(lShare,0,MLKem768CiphertextSize),lMLKemSecret);
+    TX25519.KeyFromBytes(Copy(lShare,MLKem768CiphertextSize,X25519KeySize),lPeer);
+    TX25519.SharedSecret(FHybridX25519Private,lPeer,lSecret);
+    SetLength(lShared,MLKemSharedSecretSize);
+    Move(lMLKemSecret[0],lShared[0],MLKemSharedSecretSize);
+    lShared:=Concat(lShared,TX25519.KeyToBytes(lSecret));
+    end
+  else if FSelectedGroup=TLSGroupSecp384r1 then
+    begin
+    Ecc384ImportX963(PByte(lShare),Length(lShare),lEcc384Peer);
+    Ecdh384SharedSecret(lEcc384Peer,FEcc384Private,lEcc384Secret);
+    SetLength(lShared,SizeOf(lEcc384Secret));
+    Move(lEcc384Secret[0],lShared[0],SizeOf(lEcc384Secret));
     end
   else
     begin

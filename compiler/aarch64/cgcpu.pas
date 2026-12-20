@@ -151,17 +151,6 @@ implementation
       end;
 
 
-    { can normal loads/stores access unaligned memory? This is the case for
-      normal memory if SCTLR_ELx.A is cleared, which all supported operating
-      systems do for user space. Embedded code might run with the MMU off, then
-      all memory is device memory and unaligned accesses fault. Exclusive and
-      acquire/release accesses must always be aligned. }
-    function unaligned_access_supported: boolean;
-      begin
-        result:=target_info.system<>system_aarch64_embedded;
-      end;
-
-
     procedure tcgaarch64.make_simple_ref(list:TAsmList; var op: tasmop; size: tcgsize; oppostfix: toppostfix; var ref: treference; preferred_newbasereg: tregister; allowpageoffset: boolean);
       var
         href: treference;
@@ -1786,7 +1775,10 @@ implementation
         hl : tasmlabel;
         hflags : tresflags;
       begin
-        if not(cs_check_overflow in current_settings.localswitches) then
+        if not(cs_check_overflow in current_settings.localswitches) or
+          { no overflow possible, e.g. because an operation with a constant
+            was optimized into a move or nothing (x+0, x*1, x*0) }
+          (ovloc.loc=LOC_VOID) then
           exit;
         current_asmdata.getjumplabel(hl);
         case ovloc.loc of
@@ -2039,9 +2031,17 @@ implementation
             if localsize<>0 then
               begin
                 localsize:=align(localsize,16);
-                current_procinfo.final_localsize:=localsize;
-                g_stackpointer_alloc(list,localsize);
-                inc(totalstackframesize,localsize);
+                { on Windows the allocation is described by one unwind code,
+                  and its largest form, alloc_l, holds less than 256 MB }
+                if (target_info.system=system_aarch64_win64) and
+                   (localsize>=(1 shl 24)*16) then
+                  CGMessage(cg_e_localsize_too_big)
+                else
+                  begin
+                    current_procinfo.final_localsize:=localsize;
+                    g_stackpointer_alloc(list,localsize);
+                    inc(totalstackframesize,localsize);
+                  end;
               end;
 
             { Store total stack frame size for use by exceptfilter temp access.

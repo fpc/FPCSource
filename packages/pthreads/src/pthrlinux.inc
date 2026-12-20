@@ -237,7 +237,7 @@ type
   function pthread_mutex_init(__mutex:Ppthread_mutex_t; __mutex_attr:Ppthread_mutexattr_t):cint;cdecl; external libthreads;
   function pthread_mutex_destroy(__mutex:Ppthread_mutex_t):cint;cdecl; external libthreads;
   function pthread_mutex_trylock(__mutex:Ppthread_mutex_t):cint;cdecl; external libthreads;
-  function pthread_mutex_timedlock(__mutex:Ppthread_mutex_t; __abstime: Ptimespec):cint;cdecl; external libthreads;
+  function pthread_mutex_timedlock(__mutex:Ppthread_mutex_t; __abstime: Ptimespec):cint;cdecl; external libthreads {$if defined(FPC_TIME_BITS64) and not defined(CPU64)}name '__pthread_mutex_timedlock64'{$endif};
   function pthread_mutex_lock(__mutex:Ppthread_mutex_t):cint;cdecl; external libthreads;
   function pthread_mutex_unlock(__mutex:Ppthread_mutex_t):cint;cdecl; external libthreads;
   function pthread_mutexattr_init(__attr:Ppthread_mutexattr_t):cint;cdecl; external libthreads;
@@ -251,7 +251,7 @@ type
   function pthread_cond_signal(__cond:Ppthread_cond_t):cint;cdecl; external libthreads;
   function pthread_cond_broadcast(__cond:Ppthread_cond_t):cint;cdecl; external libthreads;
   function pthread_cond_wait(__cond:Ppthread_cond_t; __mutex:Ppthread_mutex_t):cint;cdecl; external libthreads;
-  function pthread_cond_timedwait(__cond:Ppthread_cond_t; __mutex:Ppthread_mutex_t; __abstime:Ptimespec):cint;cdecl; external libthreads;
+  function pthread_cond_timedwait(__cond:Ppthread_cond_t; __mutex:Ppthread_mutex_t; __abstime:Ptimespec):cint;cdecl; external libthreads {$if defined(FPC_TIME_BITS64) and not defined(CPU64)}name '__pthread_cond_timedwait64'{$endif};
   function pthread_condattr_init(__attr:Ppthread_condattr_t):cint;cdecl; external libthreads;
   function pthread_condattr_destroy(__attr:Ppthread_condattr_t):cint;cdecl; external libthreads;
   function pthread_condattr_getpshared(__attr:Ppthread_condattr_t; __pshared:pcint):cint;cdecl; external libthreads;
@@ -261,10 +261,10 @@ type
   function pthread_rwlock_destroy(__rwlock:Ppthread_rwlock_t):cint;cdecl;external libthreads;
   function pthread_rwlock_rdlock(__rwlock:Ppthread_rwlock_t):cint;cdecl;external libthreads;
   function pthread_rwlock_tryrdlock(__rwlock:Ppthread_rwlock_t):cint;cdecl;external libthreads;
-  function pthread_rwlock_timedrdlock(__rwlock:Ppthread_rwlock_t; __abstime:Ptimespec):cint;cdecl;external libthreads;
+  function pthread_rwlock_timedrdlock(__rwlock:Ppthread_rwlock_t; __abstime:Ptimespec):cint;cdecl;external libthreads {$if defined(FPC_TIME_BITS64) and not defined(CPU64)}name '__pthread_rwlock_timedrdlock64'{$endif};
   function pthread_rwlock_wrlock(__rwlock:Ppthread_rwlock_t):cint;cdecl;external libthreads;
   function pthread_rwlock_trywrlock(__rwlock:Ppthread_rwlock_t):cint;cdecl; external libthreads;
-  function pthread_rwlock_timedwrlock(__rwlock:Ppthread_rwlock_t; __abstime:Ptimespec):cint;cdecl;external libthreads;
+  function pthread_rwlock_timedwrlock(__rwlock:Ppthread_rwlock_t; __abstime:Ptimespec):cint;cdecl;external libthreads {$if defined(FPC_TIME_BITS64) and not defined(CPU64)}name '__pthread_rwlock_timedwrlock64'{$endif};
   function pthread_rwlock_unlock(__rwlock:Ppthread_rwlock_t):cint;cdecl;external libthreads;
   function pthread_rwlockattr_init(__attr:Ppthread_rwlockattr_t):cint;cdecl;external libthreads;
   function pthread_rwlockattr_destroy(__attr:Ppthread_rwlockattr_t):cint;cdecl;external libthreads;
@@ -309,5 +309,5 @@ type
   function sem_trywait(__sem:Psem_t):cint;cdecl;external libthreads;
   function sem_post(__sem:Psem_t):cint;cdecl;external libthreads;
   function sem_getvalue(__sem:Psem_t; __sval:pcint):cint;cdecl;external libthreads;
-  function sem_timedwait(__sem: Psem_t; __abstime: Ptimespec):cint;cdecl; external libthreads;
+  function sem_timedwait(__sem: Psem_t; __abstime: Ptimespec):cint;cdecl; external libthreads {$if defined(FPC_TIME_BITS64) and not defined(CPU64)}name '__sem_timedwait64'{$endif};
 

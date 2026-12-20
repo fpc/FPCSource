@@ -1,6 +1,10 @@
 { statement expressions with bare array constructor branches [..] }
 {$Mode Delphi}
 
+{ Explicitly disable range and overflow checking }
+{$R-}
+{$Q-}
+
 type
   TMyEnum = (en1,en2,en3);
   TMySet = set of TMyEnum;

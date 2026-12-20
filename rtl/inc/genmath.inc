@@ -115,7 +115,10 @@ Begin
   { taking address of threadvar produces somewhat more compact code }
   pflags := @softfloat_exception_flags;
   pflags^:=pflags^ + i;
-  unmasked_flags := pflags^ - softfloat_exception_mask;
+  unmasked_flags := i - softfloat_exception_mask;
+  { masked exceptions stay pending }
+  if unmasked_flags=[] then
+    exit;
   { before we raise the exception, we mark it as handled,
     this behaviour is similar to the hardware handler in SignalToRunerror }
   SysResetFPU;
@@ -1979,7 +1982,7 @@ function TExtended80Rec.GetSign : Boolean;
 
 procedure TExtended80Rec.SetSign(s : Boolean);
   begin
-    _Exp:=(_Exp and $7ffff) or (ord(s) shl 15);
+    _Exp:=(_Exp and $7fff) or (ord(s) shl 15);
   end;
 
 {

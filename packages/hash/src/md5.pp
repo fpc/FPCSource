@@ -628,6 +628,7 @@ begin
   ofm := FileMode;
   FileMode := 0;
   Reset(F, 1);
+  FileMode := ofm;
   {$pop}
 
   if IOResult <> 0 then
@@ -646,7 +647,6 @@ begin
   Close(F);
 
   MDFinal(Context, Result);
-  FileMode := ofm;
 end;
 
 function MDFile(const Filename: UnicodeString; const Version: TMDVersion; const BufSize: PtrUInt): TMDDigest;
@@ -664,6 +664,7 @@ begin
   ofm := FileMode;
   FileMode := 0;
   Reset(F, 1);
+  FileMode := ofm;
   {$pop}
 
   if IOResult <> 0 then
@@ -681,7 +682,6 @@ begin
   Close(F);
 
   MDFinal(Context, Result);
-  FileMode := ofm;
 end;
 
 function MDPrint(const Digest: TMDDigest): String;

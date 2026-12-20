@@ -9,6 +9,10 @@ uses
 
 type
 
+{ Explicitly disable range and overflow checking }
+{$R-}
+{$Q-}
+
   { TTestTList }
 
 

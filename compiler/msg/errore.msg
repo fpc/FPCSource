@@ -170,7 +170,7 @@ general_i_optimization=01034_I_Optimization:
 #
 # Scanner
 #
-# 02122 is the last used one
+# 02125 is the last used one
 #
 % \section{Scanner messages.}
 % This section lists the messages that the scanner emits. The scanner takes
@@ -496,11 +496,22 @@ scan_f_unterminated_multiline_string=02119_F_Unterminated multi-line string star
 scan_e_improperly_indented_multiline_string=02120_E_Incorrectly indented multi-line string (need $1 whitespace chars) starting at line $2, column $3.
 % The multi-line string does not have the proper indentation, every line
 % must have at least the number of spaces as in the last line.
+scan_e_empty_multiline_string=02123_E_Empty multi-line string starting at line $1, column $2.
+% A multi-line string delimited by quotes must have at least one line between
+% the opening and the closing quotes.
+scan_e_text_before_multiline_string_end=02124_E_Only whitespace is allowed before the closing quotes of the multi-line string starting at line $1, column $2.
+% The line with the closing quotes of a multi-line string delimited by quotes
+% may contain only whitespace before the closing quotes. To use the closing
+% quotes in the text of the string, use more quotes to open and close the string.
+scan_e_inconsistent_multiline_string_indent=02125_E_Inconsistent indentation characters in multi-line string starting at line $1, column $2.
+% The indentation of each line of a multi-line string delimited by quotes must
+% consist of the same whitespace characters as the indentation of the closing quotes,
+% for example tabs and spaces cannot be mixed.
 %\end{description}
 #
 # Parser
 #
-# 03376 is the last used one
+# 03380 is the last used one
 #
 % \section{Parser messages}
 % This section lists all parser messages. The parser takes care of the
@@ -1734,6 +1745,11 @@ parser_e_stmt_expr_no_finally=03378_E_try..finally cannot be used as an expressi
 parser_e_stmt_expr_anon_needs_type=03379_E_Anonymous functions in a statement expression require a procedural variable or function reference type
 % A statement expression with anonymous functions as values can only be assigned or passed
 % to a procedural variable or a function reference.
+parser_w_published_enables_rtti=03380_W_Published section enables RTTI generation ({$M+}) for class "$1"
+% A class can only have a published section if RTTI is generated for it. When the class is
+% compiled without \var{\{\$M+\}} and does not descend from a class compiled with \var{\{\$M+\}},
+% the published section turns on RTTI generation for the class, as \var{\{\$M+\}} would.
+% Descendants of the class also have RTTI generated.
 %
 % \end{description}
 %
@@ -2731,7 +2747,7 @@ cg_e_intrinsic_not_supported_by_instruction_set=06064_E_Intrinsic not supported 
 #
 # Assembler reader
 #
-# 07150 is the last used one
+# 07153 is the last used one
 #
 asmr_d_start_reading=07000_DL_Starting $1 styled assembler parsing
 % This informs you that an assembler block is being parsed
@@ -3087,6 +3103,15 @@ asmr_e_invalid_operand_extension=07149_E_Invalid operand extension "$1"
 asmr_e_zeroing_without_opmask=07150_E_Zeroing-masking requires an opmask register
 % The zeroing-masking specifier \var{z} can only be used together with an opmask
 % register \var{k1}..\var{k7}.
+asmr_e_frame_pseudo_op_pure_asm_only=07151_E_$1 is allowed only in pure assembler procedures
+% x86_64-win64: The pseudo-ops .PUSHNV, .SAVENV, .PARAMS and .NOFRAME describe the prologue of a
+% pure assembler procedure; an assembler block has no prologue of its own.
+asmr_e_frame_pseudo_op_nostackframe=07152_E_$1 cannot be used in a nostackframe procedure
+% x86_64-win64: A nostackframe procedure has no prologue to save the registers of .PUSHNV
+% and .SAVENV or to allocate the .PARAMS area.
+asmr_e_frame_pseudo_op_with_seh=07153_E_.PUSHNV, .SAVENV, .PARAMS and .NOFRAME cannot be combined with SEH directives
+% x86_64-win64: The compiler generates the prologue and its unwind information for a procedure
+% using these pseudo-ops; SEH directives in the same procedure cannot describe it.
 #
 # Assembler/binary writers
 #

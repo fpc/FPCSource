@@ -2451,10 +2451,7 @@ implementation
               size:=sym.constdef.size;
               while (i<size) do
                 begin
-                  if i<length(tdynset(sym.value.valueptr)) then
-                    current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_8bit(tdynset(sym.value.valueptr)[i]))
-                  else
-                    current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_8bit(0));
+                  current_asmdata.asmlists[al_dwarf_info].concat(tai_const.create_8bit(tdynset(sym.value.valueptr).getbyte(i)));
                   inc(i);
                 end;
             end;

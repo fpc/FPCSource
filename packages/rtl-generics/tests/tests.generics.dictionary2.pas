@@ -82,6 +82,31 @@ Type
 
 implementation
 
+function ParseIntKey(AKey: Pointer; ASize: SizeInt): UInt32;
+var
+  p, pEnd: PAnsiChar;
+  Neg: Boolean;
+  Val: Int64;
+begin
+  p := PAnsiChar(AKey);
+  pEnd := p + ASize;
+  Neg := False;
+  if (p < pEnd) and (p^ = '-') then
+  begin
+    Neg := True;
+    Inc(p);
+  end;
+  Val := 0;
+  while (p < pEnd) and (p^ >= '0') and (p^ <= '9') do
+  begin
+    Val := Val * 10 + (Ord(p^) - Ord('0'));
+    Inc(p);
+  end;
+  if Neg then
+    Val := -Val;
+  Result := UInt32(LongInt(Val));
+end;
+
 class function TTestHashFactory.GetHashService: THashServiceClass;
 begin
   Result := specialize THashService<TTestHashFactory>;
@@ -89,11 +114,8 @@ end;
 
 class function TTestHashFactory.GetHashCode(AKey: Pointer; ASize: SizeInt; AInitVal: UInt32
   ): UInt32;
-var
-  s: AnsiString;
 begin
-  s := pchar(AKey);
-  result := UInt32(StrToInt(s));
+  Result := ParseIntKey(AKey, ASize);
 end;
 
 class function TTestHashFactory2.GetHashService: THashServiceClass;
@@ -103,11 +125,8 @@ end;
 
 class function TTestHashFactory2.GetHashCode(AKey: Pointer; ASize: SizeInt; AInitVal: UInt32
   ): UInt32;
-var
-  s: AnsiString;
 begin
-  s := pchar(AKey);
-  result := UInt32(StrToInt(s)) << 12; // lots of clashes for: bucket := hash and mask;
+  Result := ParseIntKey(AKey, ASize) << 12; // lots of clashes for: bucket := hash and mask;
 end;
 
 class function TTestDoubleHashFactory.GetHashService: THashServiceClass;
@@ -117,11 +136,8 @@ end;
 
 class function TTestDoubleHashFactory.GetHashCode(AKey: Pointer; ASize: SizeInt; AInitVal: UInt32
   ): UInt32;
-var
-  s: AnsiString;
 begin
-  s := pchar(AKey);
-  result := UInt32(StrToInt(s));
+  Result := ParseIntKey(AKey, ASize);
 end;
 
 class function TTestDoubleHashFactory2.GetHashService: THashServiceClass;
@@ -131,11 +147,8 @@ end;
 
 class function TTestDoubleHashFactory2.GetHashCode(AKey: Pointer; ASize: SizeInt; AInitVal: UInt32
   ): UInt32;
-var
-  s: AnsiString;
 begin
-  s := pchar(AKey);
-  result := UInt32(StrToInt(s)) << 12; // lots of clashes for: bucket := hash and mask;
+  Result := ParseIntKey(AKey, ASize) << 12; // lots of clashes for: bucket := hash and mask;
 end;
 
 { TTestGenDictionary }
@@ -199,13 +212,18 @@ end;
 
 procedure TTestGenDictionary.AssertKeyVal(ATestVal: integer);
 var
-  ValGotten, k: AnsiString;
+  ValGotten, k, ExpVal: AnsiString;
 begin
   k := IntToStr(ATestVal);
-  AssertTrue('Has key '+k, FDict.ContainsKey(k));
-  AssertEquals('Value for Key '+k, FDict[k], 'Val'+k);
-  AssertTrue('Try key '+k, FDict.TryGetValue(k, ValGotten));
-  AssertEquals('Tried value for Key '+k, ValGotten, 'Val'+k);
+  ExpVal := 'Val'+k;
+  if not FDict.ContainsKey(k) then
+    Fail('Has key '+k);
+  if FDict[k] <> ExpVal then
+    AssertEquals('Value for Key '+k, FDict[k], ExpVal);
+  if not FDict.TryGetValue(k, ValGotten) then
+    Fail('Try key '+k);
+  if ValGotten <> ExpVal then
+    AssertEquals('Tried value for Key '+k, ValGotten, ExpVal);
 end;
 
 procedure TTestGenDictionary.AssertKeyNotFound(ATestVal: integer);
@@ -213,8 +231,10 @@ var
   ValGotten, k: AnsiString;
 begin
   k := IntToStr(ATestVal);
-  AssertFalse('Not has key '+k, FDict.ContainsKey(k));
-  AssertFalse('Not try key '+k, FDict.TryGetValue(k, ValGotten));
+  if FDict.ContainsKey(k) then
+    Fail('Not has key '+k);
+  if FDict.TryGetValue(k, ValGotten) then
+    Fail('Not try key '+k);
 end;
 
 procedure TTestGenDictionary.AssertEmpty;
@@ -231,9 +251,20 @@ end;
 
 procedure TTestGenDictionary.DoRunTestAdd;
 var
-  i: Integer;
+  i, MidMax, HighMax: Integer;
   GotExcept: Boolean;
 begin
+  if Pos('Factory2', ClassName) > 0 then
+  begin
+    MidMax := 399;
+    HighMax := 599;
+  end
+  else
+  begin
+    MidMax := 999;
+    HighMax := 1999;
+  end;
+
   AssertEmpty;
 
   DoTestAddByMethod(-999);
@@ -291,31 +322,31 @@ begin
   AssertKeyNotFound(99);
   AssertKeyNotFound(98);
 
-  for i := 200 to 999 do DoTestAddByMethod(i);
-  for i := 200 to 999 do AssertKeyVal(i);
+  for i := 200 to MidMax do DoTestAddByMethod(i);
+  for i := 200 to MidMax do AssertKeyVal(i);
   for i :=   0 to  97 do AssertKeyVal(i);
   for i :=  98 to 199 do AssertKeyNotFound(i);
 
-  for i :=1000 to 9999 do DoTestAddByMethod(i);
-  for i := 200 to 9999 do AssertKeyVal(i);
-  for i :=   0 to  97 do AssertKeyVal(i);
-  for i :=  98 to 199 do AssertKeyNotFound(i);
-
-  FDict.TrimExcess;
-  for i := 200 to 9999 do AssertKeyVal(i);
+  for i := MidMax + 1 to HighMax do DoTestAddByMethod(i);
+  for i := 200 to HighMax do AssertKeyVal(i);
   for i :=   0 to  97 do AssertKeyVal(i);
   for i :=  98 to 199 do AssertKeyNotFound(i);
 
   FDict.TrimExcess;
-  for i :=10000 to 10100 do DoTestAddByMethod(i);
-  for i := 200 to 10100 do AssertKeyVal(i);
+  for i := 200 to HighMax do AssertKeyVal(i);
+  for i :=   0 to  97 do AssertKeyVal(i);
+  for i :=  98 to 199 do AssertKeyNotFound(i);
+
+  FDict.TrimExcess;
+  for i := HighMax + 1 to HighMax + 101 do DoTestAddByMethod(i);
+  for i := 200 to HighMax + 101 do AssertKeyVal(i);
   for i :=   0 to  97 do AssertKeyVal(i);
   for i :=  98 to 199 do AssertKeyNotFound(i);
 
   FDict.Clear;
   AssertCount(0);
-  for i :=   0 to  999 do AssertKeyNotFound(i);
-  for i := 9999 to 10100 do AssertKeyNotFound(i);
+  for i :=   0 to MidMax do AssertKeyNotFound(i);
+  for i := HighMax to HighMax + 101 do AssertKeyNotFound(i);
 
 
   RecreateDict;

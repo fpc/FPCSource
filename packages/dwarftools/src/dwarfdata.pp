@@ -1,4 +1,6 @@
-unit udwarfdata;
+{$IFNDEF FPC_DOTTEDUNITS}
+unit dwarfdata;
+{$ENDIF FPC_DOTTEDUNITS}
 {
  ---------------------------------------------------------------------------
  Dwarf constants
@@ -27,7 +29,11 @@ unit udwarfdata;
 
 interface
 
+{$IFDEF FPC_DOTTEDUNITS}
+uses System.SysUtils;
+{$ELSE FPC_DOTTEDUNITS}
 uses sysutils;
+{$ENDIF FPC_DOTTEDUNITS}
 
 const
 
@@ -93,6 +99,10 @@ const
   DW_TAG_imported_unit            = $3d;
   DW_TAG_condition                = $3f;
   DW_TAG_shared_type              = $40;
+  // --- DWARF4 ---
+  DW_TAG_type_unit                = $41;
+  DW_TAG_rvalue_reference_type    = $42;
+  DW_TAG_template_alias           = $43;
   // --- DWARF5 ---
   DW_TAG_coarray_type             = $44;
   DW_TAG_generic_subrange         = $45;
@@ -211,7 +221,10 @@ const
   DW_AT_pure                 = $67  ;    // flag
   DW_AT_recursive            = $68  ;    // flag
   // -- DWARF 4 --
+  DW_AT_signature            = $69  ;    // reference
+  DW_AT_main_subprogram      = $6a  ;    // flag
   DW_AT_data_bit_offset      = $6b  ;    // constant // block, constant, reference
+  DW_AT_const_expr           = $6c  ;    // flag
   DW_AT_enum_class           = $6d  ;
   DW_AT_linkage_name         = $6E  ;    // string
   // -- DWARF 5 --
@@ -471,6 +484,7 @@ const
   DW_OP_call_frame_cfa        = $9c;    // 0
   DW_OP_bit_piece             = $9d;    // 2
   // --- DWARF4 ---
+  DW_OP_implicit_value        = $9e;    // 2 ULEB128 length, block
   DW_OP_stack_value           = $9f;    // 0
   // --- DWARF5 ---
   DW_OP_implicit_pointer      = $a0;
@@ -874,6 +888,10 @@ begin
     DW_TAG_imported_unit            : Result := 'DW_TAG_imported_unit';
     DW_TAG_condition                : Result := 'DW_TAG_condition';
     DW_TAG_shared_type              : Result := 'DW_TAG_shared_type';
+    // --- DWARF4
+    DW_TAG_type_unit                : Result := 'DW_TAG_type_unit';
+    DW_TAG_rvalue_reference_type    : Result := 'DW_TAG_rvalue_reference_type';
+    DW_TAG_template_alias           : Result := 'DW_TAG_template_alias';
     // --- DWARF5
     DW_TAG_coarray_type             : Result := 'DW_TAG_coarray_type';
     DW_TAG_generic_subrange         : Result := 'DW_TAG_generic_subrange';
@@ -999,7 +1017,10 @@ begin
     DW_AT_pure                    : Result := 'DW_AT_pure';
     DW_AT_recursive               : Result := 'DW_AT_recursive';
     // -- DWARF4
+    DW_AT_signature               : Result := 'DW_AT_signature';
+    DW_AT_main_subprogram         : Result := 'DW_AT_main_subprogram';
     DW_AT_data_bit_offset         : Result := 'DW_AT_data_bit_offset';
+    DW_AT_const_expr              : Result := 'DW_AT_const_expr';
     DW_AT_enum_class              : Result := 'DW_AT_enum_class';
     DW_AT_linkage_name            : Result := 'DW_AT_linkage_name';
     // -- DWARF5
@@ -1198,7 +1219,7 @@ begin
     DW_VIS_exported  : Result := 'DW_VIS_exported';
     DW_VIS_qualified : Result := 'DW_VIS_qualified';
   else
-    Result := Format('DW_FORM_%d', [AValue]);
+    Result := Format('DW_VIS_%d', [AValue]);
   end;
 end;
 

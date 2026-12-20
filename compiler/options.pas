@@ -2243,6 +2243,14 @@ end;
 
 procedure TOption.CheckOptionsCompatibility;
 begin
+  { -Cg read before a -T for a target without PIC support }
+  if (cs_create_pic in init_settings.moduleswitches) and
+     (tf_no_pic_supported in target_info.flags) then
+    begin
+      Message(scan_w_pic_ignored);
+      exclude(init_settings.moduleswitches,cs_create_pic);
+    end;
+
 {$ifdef wasm}
   if (Ord(ts_wasm_no_exceptions in init_settings.targetswitches)+
       Ord(ts_wasm_native_exnref_exceptions in init_settings.targetswitches)+
@@ -4991,6 +4999,9 @@ begin
   def_system_macro('VER'+version_nr);
   def_system_macro('VER'+version_nr+'_'+release_nr);
   def_system_macro('VER'+version_nr+'_'+release_nr+'_'+patch_nr);
+
+{ A default define for later Delphis that allows to distinguish between compilers that support $IF or not }
+  def_system_macro('CONDITIONALEXPRESSIONS');
 
 { Temporary defines, until things settle down }
   def_system_macro('FPC_HAS_OPERATOR_ENUMERATOR');

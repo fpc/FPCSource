@@ -4,7 +4,7 @@ unit udwarfhelper;
 interface
 
 uses
-  udwarfdump, SysUtils, fgl;
+  dwarfinforeader, SysUtils, fgl, contnrs;
 
 { Nested DWARF TAG / attribute container.
 
@@ -87,6 +87,8 @@ type
   TDwarfTag = class
   private
     FParent: TDwarfTag;
+    FRoot: TDwarfTag;
+    FOffsetMap: TFPHashList;
     FTagName: string;
     FOffset: string;
     FOffsetAddr: string;
@@ -138,7 +140,10 @@ type
 
 
 
-procedure ResProc(AddLine: String);
+procedure ResProc(ANestLevel: longint; AnCuOffs, AGlobalOffs: Qword;
+    IsTag: Boolean;
+    ATagOrAttrName, AForm, AValue, AComment: AnsiString
+  );
 procedure DoError(AText: string);
 
 type
@@ -216,26 +221,61 @@ implementation
 var
   CU_Idx: integer=0;
 
-function IsTextInList(AText, AList: String; ACaseSense: boolean=false): boolean;
+function IsTextInList(const AText, AList: String; ACaseSense: boolean=false): boolean;
 var
-  n: TAnsiStringArray;
-  i: integer;
+  p, startPos, len: integer;
+  item: string;
 begin
-  if not ACaseSense then begin
-    AList := UpperCase(AList);
-    AText := UpperCase(AText);
+  if Pos(';', AList) = 0 then
+  begin
+    if ACaseSense then
+      Result := AText = AList
+    else
+      Result := SameText(AText, AList);
+    exit;
   end;
-  n := AList.Split(';');
-  i := Length(n)-1;
-  while (i>=0) and (not SameText(AText, n[i])) do
-    dec(i);
-  Result := i >= 0;
+  len := Length(AList);
+  startPos := 1;
+  while startPos <= len + 1 do
+  begin
+    p := startPos;
+    while (p <= len) and (AList[p] <> ';') do
+      Inc(p);
+    item := Copy(AList, startPos, p - startPos);
+    if ACaseSense then
+    begin
+      if AText = item then
+        exit(True);
+    end
+    else
+    begin
+      if SameText(AText, item) then
+        exit(True);
+    end;
+    if p > len then
+      break;
+    startPos := p + 1;
+  end;
+  Result := False;
 end;
 
-function ZeroTrim(s: string): string;
+function ZeroTrim(const s: string): string;
+var
+  i, len: Integer;
 begin
-  Result := s;
-  while (Length(Result) > 1) and (Result[1] = '0') do delete(Result,1,1);
+  len := Length(s);
+  i := 1;
+  while (i < len) and (s[i] = '0') do
+    Inc(i);
+  if i = 1 then
+    Result := s
+  else
+    Result := Copy(s, i, len - i + 1);
+end;
+
+function NormalizeOffs(const s: string): string;
+begin
+  Result := UpperCase(ZeroTrim(s));
 end;
 
 { TDwarfAttribute }
@@ -338,6 +378,16 @@ constructor TDwarfTag.Create(AParent: TDwarfTag; const ATagName: string);
 begin
   inherited Create;
   FParent := AParent;
+  if AParent = nil then
+  begin
+    FRoot := Self;
+    FOffsetMap := TFPHashList.Create;
+  end
+  else
+  begin
+    FRoot := AParent.FRoot;
+    FOffsetMap := nil;
+  end;
   FTagName := ATagName;
   FChildren := TDwarfTagList.Create(True);          // owns children
   FAttributes := TDwarfAttributeList.Create(True);  // owns attributes
@@ -347,6 +397,7 @@ destructor TDwarfTag.Destroy;
 begin
   FChildren.Free;
   FAttributes.Free;
+  FOffsetMap.Free;
   inherited Destroy;
 end;
 
@@ -363,20 +414,49 @@ begin
 end;
 
 function TDwarfTag.AddTag(const ATagName: string; AnOffs: String; AnOffsAddr: string): TDwarfTag;
+var
+  Key: string;
 begin
   Result := TDwarfTag.Create(Self, ATagName);
   Result.Offset := AnOffs;
   Result.OffsetAddr := AnOffsAddr;
   FChildren.Add(Result);
+  if (FRoot <> nil) and (FRoot.FOffsetMap <> nil) then
+  begin
+    if AnOffs <> '' then
+    begin
+      Key := NormalizeOffs(AnOffs);
+      if FRoot.FOffsetMap.Find(Key) = nil then
+        FRoot.FOffsetMap.Add(Key, Result);
+    end;
+    if AnOffsAddr <> '' then
+    begin
+      Key := NormalizeOffs(AnOffsAddr);
+      if FRoot.FOffsetMap.Find(Key) = nil then
+        FRoot.FOffsetMap.Add(Key, Result);
+    end;
+  end;
 end;
 
 function TDwarfTag.FindTagAt(AnOffs: string): TDwarfTag;
 var
   i: Integer;
 begin
-  AnOffs := UpperCase(ZeroTrim(AnOffs));
-  if SameText(AnOffs, UpperCase(ZeroTrim(FOffset))) or
-     SameText(AnOffs, UpperCase(ZeroTrim(FOffsetAddr)))
+  AnOffs := NormalizeOffs(AnOffs);
+  if (FOffsetMap <> nil) then
+  begin
+    Result := TDwarfTag(FOffsetMap.Find(AnOffs));
+    if Result <> nil then
+      exit;
+    if SameText(AnOffs, NormalizeOffs(FOffset)) or
+       SameText(AnOffs, NormalizeOffs(FOffsetAddr))
+    then
+      exit(Self);
+    exit(nil);
+  end;
+
+  if SameText(AnOffs, NormalizeOffs(FOffset)) or
+     SameText(AnOffs, NormalizeOffs(FOffsetAddr))
   then
     exit(Self);
 
@@ -393,7 +473,6 @@ var
   i: Integer;
   c: udwarfhelper.TDwarfTag;
 begin
-  AName := UpperCase(AName);
   for i := 0 to FChildren.Count - 1 do begin
     c := FChildren[i];
     if ((ATagName = '') or c.IsTagNameIn(ATagName)) and
@@ -409,7 +488,6 @@ var
   i: Integer;
   c: udwarfhelper.TDwarfTag;
 begin
-  AName := UpperCase(AName);
   for i := 0 to FChildren.Count - 1 do begin
     c := FChildren[i];
     if ((ATagName = '') or c.IsTagNameIn(ATagName)) and
@@ -513,44 +591,33 @@ end;
 
 var
   CurTag: TDwarfTag;
-procedure ResProc(AddLine: String);
+procedure ResProc(ANestLevel: longint; AnCuOffs, AGlobalOffs: Qword;
+    IsTag: Boolean;
+    ATagOrAttrName, AForm, AValue, AComment: AnsiString
+  );
 var
-  i,j,k,d: integer;
   s: String;
 begin
-  i := 0;
-  while (Length(AddLine)>i) and (AddLine[i+1] = ' ') do Inc(i);
-  if pos('DW_TAG_', AddLine) > 0 then begin
-    if pos('DW_TAG_compile_unit', AddLine) > 0 then
+  if IsTag then begin
+    if ATagOrAttrName = 'DW_TAG_compile_unit' then
       inc(CU_Idx);
 
-    d := i div 2;
-    while CurTag.Depth > d do CurTag := CurTag.Parent;
+    while CurTag.Depth > ANestLevel do
+      CurTag := CurTag.Parent;
 
-    inc(i);
-    j := pos('_',AddLine)-2;
     CurTag := CurTag.AddTag(
-      copy(AddLine, j, Length(AddLine)-11-j),
-      copy(AddLine, i, j-i-1)+'.'+IntToStr(CU_Idx),
-      copy(AddLine, Length(AddLine)-10, 10)
+      ATagOrAttrName,
+      IntToHex(AnCuOffs, 4)+'.'+IntToStr(CU_Idx),
+      IntToHex(AGlobalOffs,8)+ '_R'
     );
-
   end
   else begin
-    j := pos('DW_FORM_ref', AddLine);
     s := '';
-    if (j > 0) and (pos('DW_FORM_ref_addr', AddLine) < 1) then begin // not addr
+    if (pos('DW_FORM_ref', AForm) > 0) and (pos('DW_FORM_ref_addr', AForm) < 1) then begin // not addr
       s := '.'+IntToStr(CU_Idx);
     end;
 
-    inc(i);
-    j := pos('(',AddLine);
-    k := pos(')',AddLine);
-    CurTag.AddAttribute(
-      copy(AddLine, i, j-i-1),
-      copy(AddLine, k+3, Length(AddLine))+s,
-      copy(AddLine, j+1, k-j-1)
-    );
+    CurTag.AddAttribute(ATagOrAttrName, AValue+s, AForm);
   end;
 end;
 

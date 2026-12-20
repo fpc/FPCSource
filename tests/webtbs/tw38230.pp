@@ -1,7 +1,7 @@
 {$mode objfpc}
 
 uses
-  {$ifdef unix}cthreads,{$endif} math, classes;
+  {$ifdef unix}cthreads,{$endif} math, classes, ufloat128;
 
 type
   tmythread = class(tthread)
@@ -17,6 +17,21 @@ var
   e: TFPUException;
   expectedfpumask: tfpuexceptionmask;
   error: longint;
+
+{ the softfloat code (float128) of a thread must use the thread's exception
+  mask: an underflow must not raise a runtime error if it is masked }
+procedure checksoftfloat;
+  var
+    f: float128;
+    i: longint;
+  begin
+    if exUnderflow in GetExceptionMask then
+      begin
+        f:=1e-300;
+        for i:=1 to 20 do
+          f:=f*f;
+      end;
+  end;
 
 constructor tmythread.create;
   begin
@@ -37,6 +52,7 @@ procedure tmythread.execute;
         writeln(hexstr(cardinal(expectedfpumask),8));
 	error:=1;
       end;
+    checksoftfloat;
     with tmychildthread.create do
       begin
         start;
@@ -62,6 +78,7 @@ procedure tmychildthread.execute;
     writeln;
     if GetExceptionMask<>expectedfpumask then
       error:=2;
+    checksoftfloat;
   end;
 
 
@@ -72,6 +89,7 @@ begin
     write(e,', ');
   writeln;
   expectedfpumask:=GetExceptionMask;
+  checksoftfloat;
   with tmythread.create do
     begin
       start;

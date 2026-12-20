@@ -21,10 +21,10 @@ interface
 {$IFDEF FPC_DOTTEDUNITS}
 uses
   System.SysUtils, System.Net.Sslbase, System.Hash.Utils, System.Hash.Tls.Kdf, System.Hash.Ecc,
-  System.Hash.Ecdsa, FpTls.Der;
+  System.Hash.Ecdsa, FpTls.Types, FpTls.Der;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  SysUtils, sslbase, fphashutils, fptlskdf, fpecc, fpecdsa, FpTls.Der;
+  SysUtils, sslbase, fphashutils, fptlskdf, fpecc, fpecdsa, FpTls.Types, FpTls.Der;
 {$ENDIF FPC_DOTTEDUNITS}
 
 type
@@ -40,106 +40,12 @@ type
 
 // subjectAltName entries for aHost: DNS name, IPv4 or IPv6 address; localhost and 127.0.0.1 and ::1 when empty.
 function TLSSubjectAltName(const aHost: String): TBytes;
-// 4 bytes for an IPv4 or 16 bytes for an IPv6 address in aText; empty when aText is not an address.
-function TLSParseIPAddress(const aText: String): TBytes;
 
 implementation
 
 resourcestring
   SErrKeyGeneration = 'EC key generation failed';
   SErrSign = 'Signing the certificate failed';
-
-// IPv4 address in aText as 4 bytes; False when aText is not a dotted quad.
-function ParseIPv4(const aText: String; out aBytes: TBytes): Boolean;
-
-var
-  lParts: TStringArray;
-  lValue, I: Integer;
-
-begin
-  aBytes:=nil;
-  lParts:=aText.Split(['.']);
-  Result:=Length(lParts)=4;
-  if not Result then
-    Exit;
-  SetLength(aBytes,4);
-  for I:=0 to 3 do
-    begin
-    Result:=(Length(lParts[I])>=1) and (Length(lParts[I])<=3) and TryStrToInt(lParts[I],lValue) and (lValue>=0) and (lValue<=255)
-      and (lParts[I][1] in ['0'..'9']);
-    if not Result then
-      begin
-      aBytes:=nil;
-      Exit;
-      end;
-    aBytes[I]:=lValue;
-    end;
-end;
-
-
-// IPv6 address in aText as 16 bytes; False when aText is not an IPv6 address.
-function ParseIPv6(const aText: String; out aBytes: TBytes): Boolean;
-
-var
-  lHead, lTail: TStringArray;
-  lGap, I, lValue, lCount: Integer;
-  lWords: array[0..7] of Word;
-
-  function ParseGroups(const aGroups: TStringArray; aFirst: Integer): Boolean;
-
-  var
-    J: Integer;
-
-  begin
-    Result:=True;
-    for J:=0 to Length(aGroups)-1 do
-      begin
-      Result:=(Length(aGroups[J])>=1) and (Length(aGroups[J])<=4) and TryStrToInt('$'+aGroups[J],lValue);
-      if not Result then
-        Exit;
-      lWords[aFirst+J]:=lValue;
-      end;
-  end;
-
-begin
-  aBytes:=nil;
-  FillChar(lWords,SizeOf(lWords),0);
-  lGap:=Pos('::',aText);
-  if lGap>0 then
-    begin
-    if Pos('::',aText,lGap+1)>0 then
-      Exit(False);
-    lHead:=nil;
-    lTail:=nil;
-    if lGap>1 then
-      lHead:=Copy(aText,1,lGap-1).Split([':']);
-    if lGap+2<=Length(aText) then
-      lTail:=Copy(aText,lGap+2,MaxInt).Split([':']);
-    lCount:=Length(lHead)+Length(lTail);
-    Result:=(lCount<=7) and ParseGroups(lHead,0) and ParseGroups(lTail,8-Length(lTail));
-    end
-  else
-    begin
-    lHead:=aText.Split([':']);
-    Result:=(Length(lHead)=8) and ParseGroups(lHead,0);
-    end;
-  if not Result then
-    Exit;
-  SetLength(aBytes,16);
-  for I:=0 to 7 do
-    begin
-    aBytes[2*I]:=Hi(lWords[I]);
-    aBytes[2*I+1]:=Lo(lWords[I]);
-    end;
-end;
-
-
-function TLSParseIPAddress(const aText: String): TBytes;
-
-begin
-  if not ParseIPv4(aText,Result) and not ParseIPv6(aText,Result) then
-    Result:=nil;
-end;
 
 
 function TLSSubjectAltName(const aHost: String): TBytes;
@@ -202,12 +108,25 @@ var
   lPublic: TEccPublicKey;
   lPrivate: TEccPrivateKey;
   lPoint, lSerial, lVersion, lName, lAlgorithm, lKeyInfo, lExtensions, lTBS, lHash: TBytes;
+  lKeyBytes, lKeyOctets, lECKey, lECKeyOctets: TBytes;
   lEccHash: TEccHash;
   lSignature: TEccSignature;
   lCommonName: String;
 
+  // Zero the contents of aData.
+  procedure Wipe(var aData: TBytes);
+
+  begin
+    if Length(aData)>0 then
+      FillChar(aData[0],Length(aData),0);
+  end;
+
 begin
   Result:=Default(TCertAndKey);
+  lKeyBytes:=nil;
+  lKeyOctets:=nil;
+  lECKey:=nil;
+  lECKeyOctets:=nil;
   if not EccMakeKey(lPublic,lPrivate) then
     raise ETLSX509.Create(SErrKeyGeneration);
   try
@@ -251,11 +170,18 @@ begin
     if not EcdsaSign(lPrivate,lEccHash,lSignature) then
       raise ETLSX509.Create(SErrSign);
     Result.Certificate:=DerSeq([lTBS,lAlgorithm,DerBits(TECDSA.SignatureToDER(lSignature))]);
+    lKeyBytes:=BytesFromVar(@lPrivate,SizeOf(lPrivate));
+    lKeyOctets:=DerEncode(DerOctetString,lKeyBytes);
+    lECKey:=DerSeq([DerSmallInt(1),lKeyOctets,DerConstructed(DerContext+1,[DerBits(lPoint)])]);
+    lECKeyOctets:=DerEncode(DerOctetString,lECKey);
     Result.PrivateKey:=DerSeq([DerSmallInt(0),DerSeq([DerEncodeOID(OIDECPublicKey),DerEncodeOID(OIDSecp256r1)]),
-      DerEncode(DerOctetString,DerSeq([DerSmallInt(1),DerEncode(DerOctetString,BytesFromVar(@lPrivate,
-        SizeOf(lPrivate))),DerConstructed(DerContext+1,[DerBits(lPoint)])]))]);
+      lECKeyOctets]);
   finally
     FillChar(lPrivate,SizeOf(lPrivate),0);
+    Wipe(lKeyBytes);
+    Wipe(lKeyOctets);
+    Wipe(lECKey);
+    Wipe(lECKeyOctets);
   end;
 end;
 

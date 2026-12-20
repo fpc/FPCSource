@@ -65,7 +65,7 @@ implementation
        { symtable }
        symconst,symbase,symcpu,symcreat,defutil,defcmp,symtable,symutil,
        { pass 1 }
-       ninl,ncon,nobj,ngenutil,nld,nmem,ncal,pass_1,
+       ninl,ncon,ncnv,nobj,ngenutil,nld,nmem,ncal,pass_1,
        { parser }
        scanner,
        pbase,pexpr,ptype,ptconst,pdecsub,pdecvar,pdecobj,pgenutil,pparautl,
@@ -143,7 +143,7 @@ implementation
            setconstn :
              begin
                ps:=nil;
-               tdynset(ps):=DynSetCopy(tsetconstnode(p).value_set);
+               tdynset(ps):=tsetconstnode(p).value_set;
                hp:=cconstsym.create_ptr(orgname,constset,ps,p.resultdef);
              end;
            pointerconstn :
@@ -462,6 +462,97 @@ implementation
             result:=nil;
         end;
 
+      { TypeInfo of a type passed for a pointer and a class passed for a
+        class reference are addresses fixed at link time, which Delphi takes
+        as attribute arguments too; returns the type referred to, or nil.
+        A type known only once a generic is specialized is not one of them.
+        typeinfo_as_class: TypeInfo of a class was given for a class reference. }
+      function type_reference_arg(n:tnode;out typeinfo_as_class:boolean):tdef;
+        var
+          dest : tdef;
+          tn : tnode;
+          st : tsymtable;
+        begin
+          result:=nil;
+          typeinfo_as_class:=false;
+          dest:=n.resultdef;
+          { only conversions that keep the address as it is }
+          while n.nodetype=typeconvn do
+            begin
+              if not (n.resultdef.typ in [pointerdef,classrefdef]) or
+                 (n.resultdef.size<>voidpointertype.size) then
+                exit;
+              n:=ttypeconvnode(n).left;
+            end;
+          tn:=nil;
+          case n.nodetype of
+            inlinen:
+              if (tinlinenode(n).inlinenumber=in_typeinfo_x) and
+                 (dest.typ in [pointerdef,classrefdef]) then
+                tn:=tinlinenode(n).left;
+            loadvmtaddrn:
+              if dest.typ=classrefdef then
+                tn:=tloadvmtaddrnode(n).left;
+            else
+              ;
+          end;
+          if not assigned(tn) or
+             (tn.nodetype<>typen) or
+             (assigned(ttypenode(tn).typesym) and
+              (sp_generic_para in ttypenode(tn).typesym.symoptions)) or
+             (tn.resultdef.typ=undefineddef) or
+             (df_generic in tn.resultdef.defoptions) then
+            exit;
+          if (n.nodetype=loadvmtaddrn) and not is_class(tn.resultdef) then
+            exit;
+          { TypeInfo of a class where a class reference is expected: Delphi
+            passes the class }
+          if (n.nodetype=inlinen) and (dest.typ=classrefdef) then
+            begin
+              if not is_class(tn.resultdef) or
+                 not def_is_related(tobjectdef(tn.resultdef),tobjectdef(tclassrefdef(dest).pointeddef)) then
+                exit;
+              typeinfo_as_class:=true;
+            end;
+          { an Objective-C or C++ type has no Pascal RTTI }
+          if is_objc_class_or_protocol(tn.resultdef) or is_cppclass(tn.resultdef) then
+            exit;
+          { nor is a type declared inside a generic, or inside a generic
+            routine, known before it is specialized (Delphi refuses it too) }
+          { the symbol's owner: a type declared inside a generic need not be
+            owned by it as a definition }
+          if assigned(ttypenode(tn).typesym) then
+            st:=ttypenode(tn).typesym.owner
+          else
+            st:=tn.resultdef.owner;
+          while assigned(st) and assigned(st.defowner) and
+                (st.symtabletype in [objectsymtable,recordsymtable,localsymtable]) do
+            begin
+              if df_generic in tdef(st.defowner).defoptions then
+                exit;
+              if assigned(tdef(st.defowner).typesym) then
+                st:=tdef(st.defowner).typesym.owner
+              else
+                st:=tdef(st.defowner).owner;
+            end;
+          result:=tn.resultdef;
+        end;
+
+      { the argument data holds a nil as one data or one code pointer, as
+        tnilnode.emit_data writes it: a nil of another type or width (one
+        folded from a cast to an array or a string, say) is refused }
+      function nil_arg_written(def:tdef):boolean;
+        begin
+          if (def.typ in [classrefdef,objectdef]) or is_dynamic_array(def) then
+            result:=def.size=voidpointertype.size
+          else if (def.typ=pointerdef) and
+             tpointerdef(def).compatible_with_pointerdef_size(tpointerdef(voidpointertype)) then
+            result:=true
+          else
+            result:=(def.typ in [pointerdef,procvardef]) and
+              (def.size=voidcodepointertype.size);
+        end;
+
       var
         p,paran,pcalln,ptmp : tnode;
         ecnt : longint;
@@ -471,6 +562,9 @@ implementation
         constrsym : tsymentry;
         typesym : ttypesym;
         refsym : ttypesym;
+        refdef : tdef;
+        classarg : tnode;
+        asclass,
         parasok : boolean;
       begin
         consume(_LECKKLAMMER);
@@ -547,12 +641,34 @@ implementation
                         begin
                           if not (vo_is_hidden_para in tcallparanode(ptmp).parasym.varoptions) then
                             begin
-                              if not is_constnode(tcallparanode(ptmp).left) then
+                              { the argument data holds a reference to the
+                                type's RTTI, as Delphi's does }
+                              refdef:=type_reference_arg(tcallparanode(ptmp).left,asclass);
+                              if assigned(refdef) then
                                 begin
-                                  parasok:=false;
-                                  messagepos(tcallparanode(ptmp).left.fileinfo,type_e_constant_expr_expected);
+                                  if asclass then
+                                    begin
+                                      { the constructor is called with the class }
+                                      classarg:=ctypeconvnode.create_internal(
+                                        cloadvmtaddrnode.create(ctypenode.create(refdef)),
+                                        tcallparanode(ptmp).left.resultdef);
+                                      typecheckpass(classarg);
+                                      tcallparanode(ptmp).left.free;
+                                      tcallparanode(ptmp).left:=classarg;
+                                    end;
+                                  paras[high(paras)-pcount]:=ctypenode.create(refdef);
+                                end
+                              else
+                                begin
+                                  if not is_constnode(tcallparanode(ptmp).left) or
+                                     ((tcallparanode(ptmp).left.nodetype=niln) and
+                                      not nil_arg_written(tcallparanode(ptmp).left.resultdef)) then
+                                    begin
+                                      parasok:=false;
+                                      messagepos(tcallparanode(ptmp).left.fileinfo,type_e_constant_expr_expected);
+                                    end;
+                                  paras[high(paras)-pcount]:=tcallparanode(ptmp).left.getcopy;
                                 end;
-                              paras[high(paras)-pcount]:=tcallparanode(ptmp).left.getcopy;
                               inc(pcount);
                             end;
                           ptmp:=tcallparanode(ptmp).right;

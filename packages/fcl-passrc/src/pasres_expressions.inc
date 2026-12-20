@@ -2743,6 +2743,29 @@ procedure TPasResolver.DeanonymizeType(El: TPasType);
     El.Parent:=NewParent;
   end;
 
+  function GetUniqueName(const aName: string; List: TFPList): string;
+  // e.g. x: array[(a,b)] of (c,d); -> x$a and x$a2
+  var
+    i, Nr: Integer;
+    Found: Boolean;
+  begin
+    Result:=aName;
+    Nr:=1;
+    repeat
+      Found:=false;
+      for i:=0 to List.Count-1 do
+        if SameText(TPasElement(List[i]).Name,Result) then
+          begin
+          Found:=true;
+          break;
+          end;
+      if not Found then
+        exit;
+      inc(Nr);
+      Result:=aName+IntToStr(Nr);
+    until false;
+  end;
+
 var
   Decl: TPasDeclarations;
   Child, p: TPasElement;
@@ -2765,7 +2788,13 @@ begin
       begin
       if CurName='' then
         RaiseMsg(20220320122946,nCannotNestAnonymousX,sCannotNestAnonymousX,[GetElementTypeName(El)],El);
-      El.Name:=CurName+AnonymousElTypePostfix;
+      CurName:=CurName+AnonymousElTypePostfix;
+      if p is TPasDeclarations then
+        El.Name:=GetUniqueName(CurName,TPasDeclarations(p).Declarations)
+      else if p is TPasMembersType then
+        El.Name:=GetUniqueName(CurName,TPasMembersType(p).Members)
+      else
+        El.Name:=CurName;
       {$IFDEF VerbosePasResolver}
       writeln('TPasResolver.DeanonymizeType named anonymous type "',GetObjPath(El),'"');
       {$ENDIF}

@@ -356,6 +356,7 @@ procedure TTLSByteQueue.Append(aData: PByte; aCount: SizeInt);
 
 var
   lCount, lCap: SizeInt;
+  lNew: TBytes;
 
 begin
   if aCount<=0 then
@@ -376,7 +377,13 @@ begin
       lCap:=Length(FData)*2;
       if lCap<FTail+aCount then
         lCap:=FTail+aCount;
-      SetLength(FData,lCap);
+      lNew:=nil;
+      SetLength(lNew,lCap);
+      if FTail>0 then
+        Move(FData[0],lNew[0],FTail);
+      if Length(FData)>0 then
+        FillChar(FData[0],Length(FData),0);
+      FData:=lNew;
       end;
     end;
   Move(aData^,FData[FTail],aCount);

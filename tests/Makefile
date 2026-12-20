@@ -2618,7 +2618,7 @@ override TESTSUBDIRS+=$(TESTPACKAGESUBDIRS) alglib
 override TESTDIRECTDIRS+=$(TESTPACKAGESDIRECTSUBDIRS)
 endif
 ifndef CHUNKSIZE
-export CHUNKSIZE:=100
+export CHUNKSIZE:=15
 endif
 TESTDIRS:=test $(addprefix test/,$(TESTSUBDIRS)) $(TESTDIRECTDIRS)
 .PHONY: utils tstunits copyfiles testprep

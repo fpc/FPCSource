@@ -173,6 +173,15 @@ begin
 end;
 
 
+// True when aActual matches aExpected or both are NaN; returns bit pattern in aBits
+function MatchesS(aActual: Single; aExpected: DWord; out aBits: DWord): Boolean; inline;
+
+begin
+  aBits:=SB(aActual);
+  Result:=(aBits=aExpected) or (SIsNaN(aExpected) and SIsNaN(aBits));
+end;
+
+
 // Fails unless aActual has the bit pattern aExpected, or both are NaN
 procedure CheckS(const aWhat: string; aActual: Single; aExpected: DWord);
 
@@ -180,10 +189,7 @@ var
   lBits: DWord;
 
 begin
-  lBits:=SB(aActual);
-  if SIsNaN(aExpected) and SIsNaN(lBits) then
-    Exit;
-  if lBits<>aExpected then
+  if not MatchesS(aActual,aExpected,lBits) then
     Fail(Format('Single %s: got $%.8x, expected $%.8x',[aWhat,lBits,aExpected]));
 end;
 
@@ -191,8 +197,12 @@ end;
 // Fails unless NextAfter(aX,aY) has the bit pattern aExpected
 procedure CheckSAfter(aX, aY, aExpected: DWord);
 
+var
+  lBits: DWord;
+
 begin
-  CheckS(Format('NextAfter($%.8x,$%.8x)',[aX,aY]),NextAfter(S(aX),S(aY)),aExpected);
+  if not MatchesS(NextAfter(S(aX),S(aY)),aExpected,lBits) then
+    Fail(Format('Single NextAfter($%.8x,$%.8x): got $%.8x, expected $%.8x',[aX,aY,lBits,aExpected]));
 end;
 
 
@@ -289,7 +299,7 @@ procedure TestSingleRandom;
 
 var
   i: Integer;
-  lBits, lExpected: DWord;
+  lBits, lExpected, lGot: DWord;
   lX: Single;
 
 begin
@@ -299,7 +309,9 @@ begin
     if SIsNaN(lBits) then
       Continue;
     lX:=S(lBits);
-    CheckS(Format('NextDown($%.8x)=-NextUp(-x)',[lBits]),NextDown(lX),SB(-NextUp(-lX)));
+    lExpected:=SB(-NextUp(-lX));
+    if not MatchesS(NextDown(lX),lExpected,lGot) then
+      Fail(Format('Single NextDown($%.8x)=-NextUp(-x): got $%.8x, expected $%.8x',[lBits,lGot,lExpected]));
     if lBits<>cSInf then
       begin
       if not (NextUp(lX)>lX) then
@@ -307,13 +319,18 @@ begin
       lExpected:=lBits;
       if lExpected=cSNeg then
         lExpected:=cSZero;
-      CheckS(Format('NextDown(NextUp($%.8x))',[lBits]),NextDown(NextUp(lX)),lExpected);
+      if not MatchesS(NextDown(NextUp(lX)),lExpected,lGot) then
+        Fail(Format('Single NextDown(NextUp($%.8x)): got $%.8x, expected $%.8x',[lBits,lGot,lExpected]));
       end;
     if lBits<>(cSInf or cSNeg) then
       if not (NextDown(lX)<lX) then
         Fail(Format('Single NextDown($%.8x) not smaller',[lBits]));
     if (lBits and $7FFFFFFF)<cSInf then
-      CheckS(Format('ULP($%.8x)',[lBits]),ULP(lX),SExpectedULP(lBits));
+      begin
+      lExpected:=SExpectedULP(lBits);
+      if not MatchesS(ULP(lX),lExpected,lGot) then
+        Fail(Format('Single ULP($%.8x): got $%.8x, expected $%.8x',[lBits,lGot,lExpected]));
+      end;
     end;
 end;
 
@@ -400,6 +417,15 @@ begin
 end;
 
 
+// True when aActual matches aExpected or both are NaN; returns bit pattern in aBits
+function MatchesD(aActual: Double; aExpected: QWord; out aBits: QWord): Boolean; inline;
+
+begin
+  aBits:=DB(aActual);
+  Result:=(aBits=aExpected) or (DIsNaN(aExpected) and DIsNaN(aBits));
+end;
+
+
 // Fails unless aActual has the bit pattern aExpected, or both are NaN
 procedure CheckD(const aWhat: string; aActual: Double; aExpected: QWord);
 
@@ -407,10 +433,7 @@ var
   lBits: QWord;
 
 begin
-  lBits:=DB(aActual);
-  if DIsNaN(aExpected) and DIsNaN(lBits) then
-    Exit;
-  if lBits<>aExpected then
+  if not MatchesD(aActual,aExpected,lBits) then
     Fail(Format('Double %s: got $%.16x, expected $%.16x',[aWhat,lBits,aExpected]));
 end;
 
@@ -418,8 +441,12 @@ end;
 // Fails unless NextAfter(aX,aY) has the bit pattern aExpected
 procedure CheckDAfter(aX, aY, aExpected: QWord);
 
+var
+  lBits: QWord;
+
 begin
-  CheckD(Format('NextAfter($%.16x,$%.16x)',[aX,aY]),NextAfter(D(aX),D(aY)),aExpected);
+  if not MatchesD(NextAfter(D(aX),D(aY)),aExpected,lBits) then
+    Fail(Format('Double NextAfter($%.16x,$%.16x): got $%.16x, expected $%.16x',[aX,aY,lBits,aExpected]));
 end;
 
 
@@ -516,7 +543,7 @@ procedure TestDoubleRandom;
 
 var
   i: Integer;
-  lBits, lExpected: QWord;
+  lBits, lExpected, lGot: QWord;
   lX: Double;
 
 begin
@@ -526,7 +553,9 @@ begin
     if DIsNaN(lBits) then
       Continue;
     lX:=D(lBits);
-    CheckD(Format('NextDown($%.16x)=-NextUp(-x)',[lBits]),NextDown(lX),DB(-NextUp(-lX)));
+    lExpected:=DB(-NextUp(-lX));
+    if not MatchesD(NextDown(lX),lExpected,lGot) then
+      Fail(Format('Double NextDown($%.16x)=-NextUp(-x): got $%.16x, expected $%.16x',[lBits,lGot,lExpected]));
     if lBits<>cDInf then
       begin
       if not (NextUp(lX)>lX) then
@@ -534,13 +563,18 @@ begin
       lExpected:=lBits;
       if lExpected=cDNeg then
         lExpected:=cDZero;
-      CheckD(Format('NextDown(NextUp($%.16x))',[lBits]),NextDown(NextUp(lX)),lExpected);
+      if not MatchesD(NextDown(NextUp(lX)),lExpected,lGot) then
+        Fail(Format('Double NextDown(NextUp($%.16x)): got $%.16x, expected $%.16x',[lBits,lGot,lExpected]));
       end;
     if lBits<>(cDInf or cDNeg) then
       if not (NextDown(lX)<lX) then
         Fail(Format('Double NextDown($%.16x) not smaller',[lBits]));
     if (lBits and QWord($7FFFFFFFFFFFFFFF))<cDInf then
-      CheckD(Format('ULP($%.16x)',[lBits]),ULP(lX),DExpectedULP(lBits));
+      begin
+      lExpected:=DExpectedULP(lBits);
+      if not MatchesD(ULP(lX),lExpected,lGot) then
+        Fail(Format('Double ULP($%.16x): got $%.16x, expected $%.16x',[lBits,lGot,lExpected]));
+      end;
     end;
 end;
 
@@ -656,6 +690,15 @@ begin
 end;
 
 
+// True when aActual matches aExpected or both are NaN; returns pattern in aPattern
+function MatchesE(aActual: Extended; const aExpected: TExtPattern; out aPattern: TExtPattern): Boolean; inline;
+
+begin
+  aPattern:=EB(aActual);
+  Result:=((aPattern.Exp=aExpected.Exp) and (aPattern.Frac=aExpected.Frac)) or (EIsNaN(aExpected) and EIsNaN(aPattern));
+end;
+
+
 // Fails unless aActual has the pattern aExpected, or both are NaN
 procedure CheckE(const aWhat: string; aActual: Extended; const aExpected: TExtPattern);
 
@@ -663,10 +706,7 @@ var
   lPattern: TExtPattern;
 
 begin
-  lPattern:=EB(aActual);
-  if EIsNaN(aExpected) and EIsNaN(lPattern) then
-    Exit;
-  if (lPattern.Exp<>aExpected.Exp) or (lPattern.Frac<>aExpected.Frac) then
+  if not MatchesE(aActual,aExpected,lPattern) then
     Fail(Format('Extended %s: got %s, expected %s',[aWhat,EHex(lPattern),EHex(aExpected)]));
 end;
 
@@ -674,8 +714,12 @@ end;
 // Fails unless NextAfter(aX,aY) has the pattern aExpected
 procedure CheckEAfter(const aX, aY, aExpected: TExtPattern);
 
+var
+  lPattern: TExtPattern;
+
 begin
-  CheckE(Format('NextAfter(%s,%s)',[EHex(aX),EHex(aY)]),NextAfter(E(aX),E(aY)),aExpected);
+  if not MatchesE(NextAfter(E(aX),E(aY)),aExpected,lPattern) then
+    Fail(Format('Extended NextAfter(%s,%s): got %s, expected %s',[EHex(aX),EHex(aY),EHex(lPattern),EHex(aExpected)]));
 end;
 
 
@@ -792,7 +836,7 @@ procedure TestExtendedRandom;
 
 var
   i: Integer;
-  lPattern, lExpected: TExtPattern;
+  lPattern, lExpected, lGot: TExtPattern;
   lX: Extended;
 
 begin
@@ -800,7 +844,9 @@ begin
     begin
     lPattern:=RandomExtPattern;
     lX:=E(lPattern);
-    CheckE(Format('NextDown(%s)=-NextUp(-x)',[EHex(lPattern)]),NextDown(lX),EB(-NextUp(-lX)));
+    lExpected:=EB(-NextUp(-lX));
+    if not MatchesE(NextDown(lX),lExpected,lGot) then
+      Fail(Format('Extended NextDown(%s)=-NextUp(-x): got %s, expected %s',[EHex(lPattern),EHex(lGot),EHex(lExpected)]));
     if not ((lPattern.Exp=$7FFF) and (lPattern.Frac=cEInt)) then
       begin
       if not (NextUp(lX)>lX) then
@@ -808,13 +854,18 @@ begin
       lExpected:=lPattern;
       if (lExpected.Exp=cENeg) and (lExpected.Frac=0) then
         lExpected:=EP(0,0);
-      CheckE(Format('NextDown(NextUp(%s))',[EHex(lPattern)]),NextDown(NextUp(lX)),lExpected);
+      if not MatchesE(NextDown(NextUp(lX)),lExpected,lGot) then
+        Fail(Format('Extended NextDown(NextUp(%s)): got %s, expected %s',[EHex(lPattern),EHex(lGot),EHex(lExpected)]));
       end;
     if not ((lPattern.Exp=($7FFF or cENeg)) and (lPattern.Frac=cEInt)) then
       if not (NextDown(lX)<lX) then
         Fail(Format('Extended NextDown(%s) not smaller',[EHex(lPattern)]));
     if (lPattern.Exp and $7FFF)<>$7FFF then
-      CheckE(Format('ULP(%s)',[EHex(lPattern)]),ULP(lX),EExpectedULP(lPattern));
+      begin
+      lExpected:=EExpectedULP(lPattern);
+      if not MatchesE(ULP(lX),lExpected,lGot) then
+        Fail(Format('Extended ULP(%s): got %s, expected %s',[EHex(lPattern),EHex(lGot),EHex(lExpected)]));
+      end;
     end;
 end;
 

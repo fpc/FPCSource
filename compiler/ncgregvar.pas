@@ -213,8 +213,8 @@ implementation
                assigned(n.optinfo) and
                (n.optinfo^.index<aword(info^.nodemap.count)) and
                tnode(info^.nodemap[n.optinfo^.index]).isequal(n) and
-               not(DynSetIn(info^.looplife,n.optinfo^.index)) and
-               not(DynSetIn(info^.bodylife,n.optinfo^.index)) then
+               not(n.optinfo^.index in info^.looplife) and
+               not(n.optinfo^.index in info^.bodylife) then
               begin
                 result:=fen_true;
                 exit;

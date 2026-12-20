@@ -39,8 +39,11 @@ unit opttree;
       rationale is that this simplifies data flow analysis
 
       returns true, if this was successful
+
+      changed is set to true if the node tree has been changed, else it is left unchanged,
+      so the same variable can be passed to several optimizations
     }
-    function normalize(var n : tnode) : Boolean;
+    function normalize(var n : tnode;var changed : boolean) : Boolean;
 
   implementation
 
@@ -59,6 +62,8 @@ unit opttree;
       blockns can be processed with the proper arg (their own statement chain) }
     var
       normalize_success : pboolean;
+      { set to true if normalize changed the node tree }
+      normalize_changed : boolean;
 
     function hasblock(var n : tnode;arg : pointer) : foreachnoderesult;
       begin
@@ -121,6 +126,7 @@ unit opttree;
                   pnode(arg)^:=hp;
                   { tree moved }
                   tcallnode(n).callinitblock:=nil;
+                  normalize_changed:=true;
                   { process the newly generated block }
                   foreachnodestatic(pnode(arg)^,@searchstatements,nil);
                 end;
@@ -131,6 +137,7 @@ unit opttree;
                   tstatementnode(pnode(arg)^).right:=hp;
                   { tree moved }
                   tcallnode(n).callcleanupblock:=nil;
+                  normalize_changed:=true;
                   { process the newly generated block }
                   foreachnodestatic(tstatementnode(pnode(arg)^).right,@searchstatements,nil);
                 end;
@@ -194,6 +201,7 @@ unit opttree;
                             pnode(arg)^:=hp;
                             { use the result node instead of the block node }
                             n:=res^;
+                            normalize_changed:=true;
                             { the old statement is not used anymore }
                             res^:=cnothingnode.create;
                             { splice the lifted tempdelete after the original
@@ -223,6 +231,7 @@ unit opttree;
                             { replace blockn in source expression with a temprefn }
                             movedblock:=n;
                             n:=ctemprefnode.create(tempcreatenode);
+                            normalize_changed:=true;
                             do_firstpass(n);
 
                             { tempdelete after origstmt }
@@ -270,7 +279,7 @@ unit opttree;
       end;
 
 
-    function normalize(var n: tnode) : Boolean;
+    function normalize(var n: tnode;var changed : boolean) : Boolean;
       var
         success : Boolean;
       begin
@@ -281,7 +290,10 @@ unit opttree;
 {$endif DEBUG_NORMALIZE}
         searchstatementsproc:=@searchstatements;
         normalize_success:=@success;
+        normalize_changed:=false;
         foreachnodestatic(n,@searchstatements,@success);
+        if normalize_changed then
+          changed:=true;
 {$ifdef DEBUG_NORMALIZE}
         if success then
           begin

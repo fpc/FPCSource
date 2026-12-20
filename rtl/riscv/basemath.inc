@@ -61,11 +61,16 @@ function GetExceptionMask: TFPUExceptionMask;
 
 
 function SetExceptionMask(const Mask: TFPUExceptionMask): TFPUExceptionMask;
+  var
+    cw: TNativeFPUControlWord;
   begin
     Result:=softfloat_exception_mask;
     { clear "exception happened" flags }
     ClearExceptions(false);
-    softfloat_exception_mask:=Mask;
+    { sets softfloat_exception_mask, so it becomes the default for new threads }
+    cw:=GetNativeFPUControlWord;
+    cw.exceptionmask:=dword(Mask);
+    SetNativeFPUControlWord(cw);
   end;
 
 
@@ -91,16 +96,18 @@ procedure RaisePendingExceptions;
   end;
 
 
+procedure clearfflags; nostackframe; assembler;
+  asm
+    fsflags zero
+  end;
+
+
 procedure ClearAllExceptions(RaisePending: Boolean);
-  var
-    cw: TNativeFPUControlWord;
   begin
     if raisepending then
       RaisePendingExceptions;
     softfloat_exception_flags:=[];
-    cw:=GetNativeFPUControlWord;
-    cw.cw:=0;
-    SetNativeFPUControlWord(cw);
+    clearfflags;
   end;
 {$else}
 function GetRoundMode: TFPURoundingMode;

@@ -945,7 +945,7 @@ interface
            procedure SetCondition(const c:TAsmCond);
            procedure allocate_oper(opers:longint);
            procedure loadconst(opidx:longint;l:tcgint);
-           procedure loadsymbol(opidx:longint;s:tasmsymbol;sofs:longint);
+           procedure loadsymbol(opidx:longint;s:tasmsymbol;sofs:asizeint);
            procedure loadlocal(opidx:longint;s:pointer;sofs:longint;indexreg:tregister;scale:byte;getoffset,forceref:boolean);
            procedure loadref(opidx:longint;const r:treference);
            procedure loadreg(opidx:longint;r:tregister);
@@ -2930,7 +2930,7 @@ implementation
       end;
 
 
-    procedure tai_cpu_abstract.loadsymbol(opidx:longint;s:tasmsymbol;sofs:longint);
+    procedure tai_cpu_abstract.loadsymbol(opidx:longint;s:tasmsymbol;sofs:asizeint);
       var
         r : treference;
       begin

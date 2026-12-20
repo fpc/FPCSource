@@ -2,7 +2,7 @@ spec:
   inputs:
     fpc_version:
       description: 'FPC version that should be used for compiling'
-      default: '3.2.2'
+      default: '3.2.4'
 ---
 
 
@@ -38,17 +38,17 @@ variables:
 # Alpine Linux builds
 .alpine_linux: &alpine_linux_configuration
   <<: *linux-parallel
-  image: freepascal/fpc:$REQUIRED_FPC_COMPILER_VERSION-alpine-3.23-full
+  image: freepascal/fpc:$REQUIRED_FPC_COMPILER_VERSION-alpine-3.24-full
 
 # Debian builds
 .debian_linux: &debian_linux_configuration
   <<: *linux-parallel
-  image: freepascal/fpc:$REQUIRED_FPC_COMPILER_VERSION-bullseye-full
+  image: freepascal/fpc:$REQUIRED_FPC_COMPILER_VERSION-bookworm-full
 
 # Ubuntu builds
 .ubuntu_linux: &ubuntu_linux_configuration
   <<: *linux-parallel
-  image: freepascal/fpc:$REQUIRED_FPC_COMPILER_VERSION-jammy-full
+  image: freepascal/fpc:$REQUIRED_FPC_COMPILER_VERSION-noble-full
 
 
 

@@ -1075,8 +1075,9 @@ implementation
       begin
         if not(assigned(optinfo)) then
           begin
-            new(optinfo);
-            fillchar(optinfo^,sizeof(optinfo^),0);
+            new(optinfo); { Contains managed TDFASet, which works with FillChar, but better not to. }
+            optinfo^.index:=0;
+            optinfo^.executionweight:=0;
           end;
         result:=optinfo;
       end;

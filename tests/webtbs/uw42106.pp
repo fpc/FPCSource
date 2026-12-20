@@ -75,7 +75,7 @@ procedure StopWorkers;
 var
   lIndex: Integer;
 begin
-  AllocateBlocks(200000);
+  AllocateBlocks(20000);
   gStop := True;
   for lIndex := 0 to cWorkers - 1 do
     WaitForThreadTerminate(gThreads[lIndex], 0);

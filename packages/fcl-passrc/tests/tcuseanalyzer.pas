@@ -2556,7 +2556,6 @@ end;
 procedure TTestUseAnalyzer.TestM_Hint_LocalVarOfNotUsedProc;
 begin
   StartProgram(true,[]);
-  Add('type');
   Add('procedure DoIt;');
   Add('var i: longint;');
   Add('begin');

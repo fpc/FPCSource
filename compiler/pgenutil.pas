@@ -233,12 +233,12 @@ uses
           setconstn:
             begin
               ps:=nil;
-              tdynset(ps):=DynSetCopy(tsetconstnode(node).value_set);
+              tdynset(ps):=tsetconstnode(node).value_set;
               sym:=cconstsym.create_ptr(undefinedname,constset,ps,fromdef);
               setdef:=tsetdef(tsetconstnode(node).resultdef);
               prettyname:='[';
               for i := setdef.setbase to setdef.setmax do
-                if DynSetIn(tsetconstnode(node).value_set, i) then
+                if i in tsetconstnode(node).value_set then
                   begin
                     if setdef.elementdef.typ=enumdef then
                       enumsym:=tenumdef(setdef.elementdef).int2enumsym(i)
@@ -2437,6 +2437,7 @@ uses
         constraintdata : tgenericconstraintdata;
         old_block_type : tblock_type;
         fileinfo : tfileposinfo;
+        pd : ^bestreal;
       begin
         result:=tfphashobjectlist.create(false);
         firstidx:=0;
@@ -2483,7 +2484,13 @@ uses
                         stringdef:
                           tconstsym(result[i]).consttyp:=conststring;
                         floatdef:
-                          tconstsym(result[i]).consttyp:=constreal;
+                          begin
+                            tconstsym(result[i]).consttyp:=constreal;
+                            { placeholder value, written to the ppu }
+                            new(pd);
+                            pd^:=0;
+                            tconstsym(result[i]).value.valueptr:=pd;
+                          end;
                         setdef:
                           tconstsym(result[i]).consttyp:=constset;
                         { pointer always refers to nil with constants }

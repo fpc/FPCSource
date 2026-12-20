@@ -1363,6 +1363,9 @@ const pemagic : array[0..3] of byte = (
 {$if defined(arm) or defined(aarch64)}
         addend   : aint;
 {$endif arm or aarch64}
+{$ifdef aarch64}
+        ldstshift : longint;
+{$endif aarch64}
         relocsec : TObjSection;
 {$ifdef cpu64bitaddr}
         s        : string;
@@ -1370,7 +1373,7 @@ const pemagic : array[0..3] of byte = (
         data     : TDynamicArray;
       begin
         data:=objsec.data;
-        for i:=0 to objsec.ObjRelocations.Count-1 do
+        for i:=0 to objsec.RelocCount-1 do
           begin
             objreloc:=TObjRelocation(objsec.ObjRelocations[i]);
             address_size:=4;
@@ -1473,11 +1476,11 @@ const pemagic : array[0..3] of byte = (
                   end;
                 RELOC_RELATIVE_19:
                   begin
-                    addend:=sarint64(((address and $7ffe0) shl 45),43); // Sign-extend while shifting left twice
-                    relocval:=int64(relocval - objsec.mempos - objreloc.dataoffset + addend) shr 2;
-                    address:=(address and $fff80000) or (relocval and $7ffff);
-                    relocval:=relocval shr 51;
-                    if (relocval<>$3f) and (relocval<>0) then
+                    addend:=sarint64(((int64(address) and $00ffffe0) shl 40),43); // Sign-extend while shifting left twice
+                    relocval:=sarint64(int64(relocval - objsec.mempos - objreloc.dataoffset + addend),2);
+                    address:=(address and not ($7ffff shl 5)) or ((relocval and $7ffff) shl 5);
+                    relocval:=sarint64(int64(relocval),18);
+                    if (relocval<>-1) and (relocval<>0) then
                       internalerror(2020032203);  { offset overflow }
                   end;
                 RELOC_ADR_PREL_LO21:
@@ -1485,12 +1488,10 @@ const pemagic : array[0..3] of byte = (
                     addend:=((address shr 29) and $3) or (((address shr 5) and $7ffff) shl 2);
                     { sign extend the value if necessary }
                     if (addend and (1 shl 20)) <> 0 then
-                      addend:=addend or sarint64(1 shl 63,12);
-                    { the addend is a byte offset, so it has to be applied to the
-                      symbol address before taking the page number: ADRP encodes
-                      page(S+A)-page(P), not page(S)-page(P)+A }
-                    relocval:=int64(((relocval+addend) shr 12)-((objsec.mempos+objreloc.dataoffset) shr 12));
-                    address:=address and ($3 shl 29) and ($7ffff shl 5);
+                      addend:=addend or sarint64(int64(1) shl 63, 42);
+                    { ADR encodes the 21-bit signed byte offset (S+A)-P }
+                    relocval:=int64(relocval - objsec.mempos - objreloc.dataoffset + addend);
+                    address:=address and not (($3 shl 29) or ($7ffff shl 5));
                     address:=address or ((relocval and $3) shl 29) or (((relocval shr 2) and $7ffff) shl 5);
                   end;
                 RELOC_ADR_PREL_PG_HI21:
@@ -1498,7 +1499,7 @@ const pemagic : array[0..3] of byte = (
                     addend:=((address shr 29) and $3) or (((address shr 5) and $7ffff) shl 2);
                     { sign extend the value if necessary }
                     if (addend and (1 shl 20)) <> 0 then
-                      addend:=addend or sarint64(1 shl 63, 12);
+                      addend:=addend or sarint64(int64(1) shl 63, 42);
                     { the addend is a byte offset, so it has to be applied to the
                       symbol address before taking the page number: ADRP encodes
                       page(S+A)-page(P), not page(S)-page(P)+A }
@@ -1506,13 +1507,28 @@ const pemagic : array[0..3] of byte = (
                     address:=address and not (($3 shl 29) or ($7ffff shl 5));
                     address:=address or ((relocval and $3) shl 29) or (((relocval shr 2) and $7ffff) shl 5);
                   end;
-                RELOC_LDST8_ABS_LO12,
                 RELOC_ADD_ABS_LO12:
                   begin
                     addend:=(address shr 10) and $fff;
                     relocval:=(relocval + addend) and $fff;
                     address:=address and not ($fff shl 10);
                     address:=address or (relocval shl 10);
+                  end;
+                RELOC_LDST8_ABS_LO12:
+                  begin
+                    { IMAGE_REL_ARM64_PAGEOFFSET_12L: the immediate of a load/store
+                      with unsigned offset is scaled by the access size, which is
+                      given by the size field; 128 bit SIMD accesses are scaled
+                      by 16 }
+                    ldstshift:=(address shr 30) and $3;
+                    if (address and $04800000)=$04800000 then
+                      inc(ldstshift,4);
+                    addend:=((address shr 10) and $fff) shl ldstshift;
+                    relocval:=(relocval + addend) and $fff;
+                    if (relocval and ((1 shl ldstshift)-1))<>0 then
+                      internalerror(2026110501);  { misaligned page offset }
+                    address:=address and not ($fff shl 10);
+                    address:=address or ((relocval shr ldstshift) shl 10);
                   end;
 {$endif aarch64}
 {$ifdef x86_64}
@@ -1881,8 +1897,8 @@ const pemagic : array[0..3] of byte = (
             { AUX }
             fillchar(secrec,sizeof(secrec),0);
             secrec.len:=Size;
-            if ObjRelocations.count<65535 then
-              secrec.nrelocs:=ObjRelocations.count
+            if RelocCount<65535 then
+              secrec.nrelocs:=RelocCount
             else
               secrec.nrelocs:=65535;
             inc(symidx);
@@ -1903,15 +1919,15 @@ const pemagic : array[0..3] of byte = (
         rel  : coffreloc;
         objreloc : TObjRelocation;
       begin
-        if (TObjSection(p).ObjRelocations.Count>65535) then
+        if (TObjSection(p).RelocCount>65535) then
           begin
-            rel.address:=TObjSection(p).ObjRelocations.Count+1;
+            rel.address:=TObjSection(p).RelocCount+1;
             rel.sym:=0;
             rel.reloctype:=0;
 	    MaybeSwap(rel);
             FWriter.Write(rel,sizeof(rel));
           end;
-        for i:=0 to TObjSection(p).ObjRelocations.Count-1 do
+        for i:=0 to TObjSection(p).RelocCount-1 do
           begin
             objreloc:=TObjRelocation(TObjSection(p).ObjRelocations[i]);
             rel.address:=objreloc.dataoffset;
@@ -2091,8 +2107,8 @@ const pemagic : array[0..3] of byte = (
     procedure TCoffObjOutput.section_set_reloc_datapos(p:TCoffObjSection;var datapos:aword);
       begin
         p.coffrelocpos:=datapos;
-        inc(datapos,sizeof(coffreloc)*p.ObjRelocations.count);
-        if p.ObjRelocations.count>65535 then
+        inc(datapos,sizeof(coffreloc)*p.RelocCount);
+        if p.RelocCount>65535 then
           begin
             if win32 then
               inc(datapos,sizeof(coffreloc))
@@ -2139,15 +2155,15 @@ const pemagic : array[0..3] of byte = (
             if (Size>0) and
                (oso_data in secoptions) then
               sechdr.datapos:=datapos;
-            if ObjRelocations.count<65535 then
-              sechdr.nrelocs:=ObjRelocations.count
+            if RelocCount<65535 then
+              sechdr.nrelocs:=RelocCount
             else
               sechdr.nrelocs:=65535;
             sechdr.relocpos:=coffrelocpos;
             if win32 then
               begin
                 sechdr.flags:=peencodesechdrflags(secoptions,secalign);
-                if ObjRelocations.count>65535 then
+                if RelocCount>65535 then
                   sechdr.flags:=sechdr.flags or PE_SCN_LNK_NRELOC_OVFL;
               end
             else
@@ -2407,7 +2423,8 @@ const pemagic : array[0..3] of byte = (
              //IMAGE_REL_ARM64_SECTION
              IMAGE_REL_ARM64_ADDR64:
                rel_type:=RELOC_ABSOLUTE;
-             //IMAGE_REL_ARM64_BRANCH19
+             IMAGE_REL_ARM64_BRANCH19:
+               rel_type:=RELOC_RELATIVE_19;
 {$endif aarch64}
            else
              begin
@@ -3449,13 +3466,23 @@ const pemagic : array[0..3] of byte = (
         datapos_offset:=sizeof(go32v2stub);
         CExeSection:=TExeSection;
         CObjData:=TDJCoffObjData;
+        { like ld of DJGPP, see MemPos_Header }
+        SectionMemAlign:=SectionDataAlign;
       end;
 
 
     procedure TDJCoffexeoutput.MemPos_Header;
       begin
-        { Headers are not loaded, first 4K page is reserved }
-        CurrMemPos:=$1000;
+        { Headers are not loaded, first 4K page is reserved. Starting at $1000
+          would be sufficient (according to the DJGPP documentation), but like
+          ld of DJGPP, start after the size of the headers (without the stub):
+          together with SectionMemAlign=SectionDataAlign, the memory address
+          of each section is then its position in the file plus $1000, which
+          UPX depends on.
+          Unlike in tcoffexeoutput.MemPos_Header, count all section headers,
+          as DataPos_Header does. }
+        CurrMemPos:=$1000+totalheadersize-datapos_offset+
+          sizeof(tcoffsechdr)*longword(ExeSectionList.Count);
       end;
 
     constructor TPECoffexeoutput.create;
@@ -3484,7 +3511,7 @@ const pemagic : array[0..3] of byte = (
             if objsec.Used then
               continue;
             j:=0;
-            while j<objsec.ObjRelocations.Count do
+            while j<objsec.RelocCount do
               begin
                 objreloc:=TObjRelocation(objsec.ObjRelocations[j]);
                 if objreloc.symbol=nil then
@@ -3769,7 +3796,7 @@ const pemagic : array[0..3] of byte = (
                 { create relocs only for sections which are loaded in memory }
                 if not (oso_load in objsec.SecOptions) then
                   continue;
-                for k:=0 to objsec.ObjRelocations.Count-1 do
+                for k:=0 to objsec.RelocCount-1 do
                   begin
                     objreloc:=TObjRelocation(objsec.ObjRelocations[k]);
                     if not (objreloc.typ in [{$ifdef cpu64bitaddr}RELOC_ABSOLUTE32,{$endif cpu64bitaddr}RELOC_ABSOLUTE]) then

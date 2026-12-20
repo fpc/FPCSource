@@ -4392,8 +4392,10 @@ implementation
                     begin
                       if not is_pointer(tcallparanode(left).resultdef) then
                         begin
-                          resultdef:=get_signed_inttype(tcallparanode(left).left.resultdef);
-                          convdef:=resultdef;
+                          { the values and the result have the target's own type;
+                            the helpers work on the signed type of its size }
+                          resultdef:=tcallparanode(left).left.resultdef;
+                          convdef:=get_signed_inttype(resultdef);
                         end
                       else
                         begin
@@ -5185,7 +5187,10 @@ implementation
          newstatement: tstatementnode;
          newblock: tblocknode;
          hdef: tdef;
+         oldlocalswitches: tlocalswitches;
        begin
+         oldlocalswitches := current_settings.localswitches;
+         current_settings.localswitches := localswitches;
          newblock := internalstatements(newstatement);
          { extra parameter? }
          if assigned(tcallparanode(left).right) then
@@ -5243,9 +5248,13 @@ implementation
 
          { addition/subtraction depending on inc/dec }
          if inlinenumber = in_inc_x then
-           hpp := caddnode.create_internal(addn,hp,hpp)
+           hpp := caddnode.create(addn,hp,hpp)
          else
-           hpp := caddnode.create_internal(subn,hp,hpp);
+           hpp := caddnode.create(subn,hp,hpp);
+
+         { inherit internal flag }
+         if nf_internal in flags then
+           include(hpp.flags,nf_internal);
 
          { assign result of addition }
 
@@ -5299,6 +5308,7 @@ implementation
            addstatement(newstatement,ctempdeletenode.create(tempnode));
          { firstpass it }
          firstpass(tnode(newblock));
+         current_settings.localswitches := oldlocalswitches;
          { return new node }
          result := newblock;
        end;
@@ -6250,6 +6260,8 @@ implementation
            in_finalize_x,in_new_x,in_dispose_x,in_exit,in_copy_x,in_initialize_x,in_leave,in_cycle,
            in_and_assign_x_y,in_or_assign_x_y,in_xor_assign_x_y,in_sar_assign_x_y,in_shl_assign_x_y,
            in_shr_assign_x_y,in_rol_assign_x_y,in_ror_assign_x_y,in_neg_assign_x,in_not_assign_x]) or
+          (inlinenumber=in_atomic_inc) or (inlinenumber=in_atomic_dec) or
+          (inlinenumber=in_atomic_xchg) or (inlinenumber=in_atomic_cmp_xchg) or
           ((inlinenumber = in_assert_x_y) and
            (cs_do_assertion in localswitches));
        end;
@@ -6350,10 +6362,11 @@ implementation
      function tinlinenode.first_atomic: tnode;
        var
          name : string;
-         n,n2,cmpn,succn,valn : tnode;
+         n,n2,succn,reusen : tnode;
          c : sizeint;
          stmt : tstatementnode;
-         tmp,tmp2: ttempcreatenode;
+         tmp,argtemp: ttempcreatenode;
+         reusepara : tcallparanode;
        begin
          { by default we redirect to the corresponding compilerprocs }
          name:='fpc_atomic_';
@@ -6380,13 +6393,13 @@ implementation
            name:=name+tostr(voidpointertype.size*8)
          else if is_integer(resultdef) then
            case torddef(resultdef).ordtype of
-             s8bit:
+             s8bit,u8bit:
                name:=name+'8';
-             s16bit:
+             s16bit,u16bit:
                name:=name+'16';
-             s32bit:
+             s32bit,u32bit:
                name:=name+'32';
-             s64bit:
+             s64bit,u64bit:
                name:=name+'64';
              else
                internalerror(2022100101);
@@ -6398,8 +6411,11 @@ implementation
          c:=reverseparameters(tcallparanode(left));
 
          succn:=nil;
-         cmpn:=nil;
-         valn:=nil;
+         reusepara:=nil;
+         reusen:=nil;
+         argtemp:=nil;
+         n:=nil;
+         stmt:=nil;
 
          if (inlinenumber=in_atomic_cmp_xchg) and (c=4) then
            begin
@@ -6410,12 +6426,28 @@ implementation
              tcallparanode(left).right:=nil;
              left.free;
              left:=tcallparanode(n);
-             { get a copy of the Comparand parameter }
-             cmpn:=tcallparanode(left).left.getcopy;
+             { the Comparand is used again after the call }
+             reusepara:=tcallparanode(left);
            end
          else if ((inlinenumber=in_atomic_inc) or (inlinenumber=in_atomic_dec)) and (c=2) then
+           { the Value is used again after the call }
+           reusepara:=tcallparanode(left);
+
+         if assigned(reusepara) then
            begin
-             valn:=tcallparanode(left).left.getcopy;
+             n:=internalstatements(stmt);
+             { a constant is copied; anything else is evaluated once, so that
+               the call and the code after it see the same value }
+             if is_constnode(reusepara.left) then
+               reusen:=reusepara.left.getcopy
+             else
+               begin
+                 argtemp:=ctempcreatenode.create(reusepara.left.resultdef,reusepara.left.resultdef.size,tt_persistent,true);
+                 addstatement(stmt,argtemp);
+                 addstatement(stmt,cassignmentnode.create_internal(ctemprefnode.create(argtemp),reusepara.left));
+                 reusepara.left:=ctemprefnode.create(argtemp);
+                 reusen:=ctemprefnode.create(argtemp);
+               end;
            end;
 
          result:=ctypeconvnode.create_internal(ccallnode.createintern(name,left),resultdef);
@@ -6428,16 +6460,16 @@ implementation
                returned result, namely the original value, is equal to the
                comparand which means that the Succeeded parameter needs to be
                True (otherwise it needs to be False). }
-             n:=internalstatements(stmt);
              tmp:=ctempcreatenode.create(resultdef,resultdef.size,tt_persistent,true);
              addstatement(stmt,tmp);
              addstatement(stmt,cassignmentnode.create(ctemprefnode.create(tmp),result));
-             cmpn:=cmpn.getcopy;
-             inserttypeconv_internal(cmpn,resultdef);
+             inserttypeconv_internal(reusen,resultdef);
              addstatement(stmt,
                cassignmentnode.create(succn,
-                 caddnode.create(equaln,cmpn,
+                 caddnode.create(equaln,reusen,
                    ctemprefnode.create(tmp))));
+             if assigned(argtemp) then
+               addstatement(stmt,ctempdeletenode.create(argtemp));
              addstatement(stmt,ctempdeletenode.create_normal_temp(tmp));
              addstatement(stmt,ctemprefnode.create(tmp));
              result:=n;
@@ -6447,14 +6479,18 @@ implementation
              { the helpers return the original value, due to ease of implementation with the
                existing Interlocked* implementations, but the intrinsics need to return the
                resulting value so we add/sub the Value to/from the result }
-             n:=internalstatements(stmt);
              tmp:=ctempcreatenode.create(resultdef,resultdef.size,tt_persistent,true);
              addstatement(stmt,tmp);
+             { the helper wrapped around, so the resulting value wraps too:
+               neither the operation nor the store is checked }
+             inserttypeconv_internal(reusen,resultdef);
              if inlinenumber=in_atomic_inc then
-               n2:=caddnode.create(addn,result,valn)
+               n2:=caddnode.create_internal(addn,result,reusen)
              else
-               n2:=caddnode.create(subn,result,valn);
-             addstatement(stmt,cassignmentnode.create(ctemprefnode.create(tmp),n2));
+               n2:=caddnode.create_internal(subn,result,reusen);
+             addstatement(stmt,cassignmentnode.create_internal(ctemprefnode.create(tmp),n2));
+             if assigned(argtemp) then
+               addstatement(stmt,ctempdeletenode.create(argtemp));
              addstatement(stmt,ctempdeletenode.create_normal_temp(tmp));
              addstatement(stmt,ctemprefnode.create(tmp));
              result:=n;

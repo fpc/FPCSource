@@ -847,7 +847,8 @@ implementation
         if po_noreturn in current_procinfo.procdef.procoptions then
           exit;
         { Pure assembler routines need to save the registers themselves }
-        if (po_assembler in current_procinfo.procdef.procoptions) then
+        if (po_assembler in current_procinfo.procdef.procoptions) and
+           not(pi_saves_asm_regs in current_procinfo.flags) then
           exit;
 
         cg.g_save_registers(list);
@@ -859,7 +860,8 @@ implementation
         if po_noreturn in current_procinfo.procdef.procoptions then
           exit;
         { Pure assembler routines need to save the registers themselves }
-        if (po_assembler in current_procinfo.procdef.procoptions) then
+        if (po_assembler in current_procinfo.procdef.procoptions) and
+           not(pi_saves_asm_regs in current_procinfo.flags) then
           exit;
 
         cg.g_restore_registers(list);

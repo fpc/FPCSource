@@ -22,6 +22,10 @@ INTERFACE
 {$define EXCEPTIONS_IN_SYSTEM}
 {$endif NO_EXCEPTIONS_IN_SYSTEM}
 
+{$ifndef FPC_NO_EXCEPT_RESERVE}
+{$define FPC_USE_EXCEPT_RESERVE}
+{$endif}
+
 {$define FPC_ANSI_TEXTFILEREC}
 { include system-independent routine headers }
 

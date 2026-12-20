@@ -280,7 +280,8 @@ const
   MSTR = 4; // Master/Slave Select
   CPOL = 3; // Clock polarity
   CPHA = 2; // Clock Phase
-  SPR = 0; // SPI Clock Rate Selects
+  SPR1 = 1; // SPI Clock Rate Selects
+  SPR0 = 0; // SPI Clock Rate Selects
   // PRR
   PRTWI = 7; // Power Reduction TWI
   PRTIM2 = 6; // Power Reduction Timer/Counter2

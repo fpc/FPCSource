@@ -34,6 +34,12 @@ interface
 
     type
        tcgcallparanode = class(tcallparanode)
+       private
+          { where the copy of a cpf_copied_by_caller value goes, and where it is
+            copied from; valid if has_valuecopy }
+          valuecopy,
+          valuesource : treference;
+          has_valuecopy : boolean;
        protected
           procedure push_addr_para;
           procedure push_value_para;virtual;
@@ -59,6 +65,7 @@ interface
           procedure release_unused_return_value;
           procedure copy_back_paras;
           procedure release_para_temps;
+          procedure copy_value_paras;
           procedure reorder_parameters;
           procedure freeparas;
           function is_parentfp_pushed:boolean;
@@ -179,6 +186,7 @@ implementation
     procedure tcgcallparanode.push_addr_para;
       var
         valuedef: tdef;
+        sourceloc: tlocation;
       begin
         if not(left.location.loc in [LOC_CREFERENCE,LOC_REFERENCE]) then
           internalerror(200304235);
@@ -194,7 +202,36 @@ implementation
           valuedef:=parasym.vardef
         else
           valuedef:=left.resultdef;
-        hlcg.a_loadaddr_ref_cgpara(current_asmdata.CurrAsmList,valuedef,left.location.reference,tempcgpara);
+        if cpf_copied_by_caller in callparaflags then
+          begin
+            { the value itself follows in tcgcallnode.copy_value_paras; another
+              parameter can change a register variable the address is built from }
+            hlcg.g_reference_loc(current_asmdata.CurrAsmList,valuedef,left.location,sourceloc);
+            valuesource:=sourceloc.reference;
+            tg.gethltemp(current_asmdata.CurrAsmList,valuedef,valuedef.size,tt_persistent,valuecopy);
+            has_valuecopy:=true;
+            hlcg.a_loadaddr_ref_cgpara(current_asmdata.CurrAsmList,valuedef,valuecopy,tempcgpara);
+          end
+        else
+          hlcg.a_loadaddr_ref_cgpara(current_asmdata.CurrAsmList,valuedef,left.location.reference,tempcgpara);
+      end;
+
+
+    procedure tcgcallnode.copy_value_paras;
+      var
+        ppn : tcgcallparanode;
+      begin
+        { a value parameter this caller has to copy is only copied now, because
+          evaluating another parameter (or the procvar) can change or release
+          what it refers to. No reference count is changed: the callee does that
+          in the copy }
+        ppn:=tcgcallparanode(left);
+        while assigned(ppn) do
+          begin
+            if ppn.has_valuecopy then
+              hlcg.g_concatcopy(current_asmdata.CurrAsmList,ppn.left.resultdef,ppn.valuesource,ppn.valuecopy);
+            ppn:=tcgcallparanode(ppn.right);
+          end;
       end;
 
 
@@ -406,7 +443,8 @@ implementation
                  { Passing a var parameter to a var parameter, we can
                    just push the address transparently }
                  if (left.nodetype=loadn) and
-                    (tloadnode(left).is_addr_param_load) then
+                    (tloadnode(left).is_addr_param_load) and
+                    not(cpf_copied_by_caller in callparaflags) then
                    begin
                      if (left.location.reference.index<>NR_NO) or
                         (left.location.reference.offset<>0) then
@@ -772,6 +810,8 @@ implementation
                       )
                     )then
                    location_freetemp(current_asmdata.CurrAsmList,ppn.left.location);
+                 if tcgcallparanode(ppn).has_valuecopy then
+                   tg.ungettemp(current_asmdata.CurrAsmList,tcgcallparanode(ppn).valuecopy);
                  { process also all nodes of an array of const }
                  hp:=ppn.left;
                  while (hp.nodetype=typeconvn) do
@@ -1072,6 +1112,8 @@ implementation
          { procedure variable or normal function call ? }
          if (right=nil) then
            begin
+             copy_value_paras;
+
              { register call for WPO (must be done before wpo test below,
                otherwise optimised called methods are no longer registered)
              }
@@ -1228,6 +1270,8 @@ implementation
                   pvreg:=NR_INVALID;
                   callpvdef:=nil;
                 end;
+              copy_value_paras;
+
               location_freetemp(current_asmdata.CurrAsmList,right.location);
 
               { Load parameters that are in temporary registers in the

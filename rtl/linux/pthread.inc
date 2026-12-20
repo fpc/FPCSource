@@ -111,6 +111,22 @@ Type
 {     t_pthread_cleanup_push_routine = procedure (_para1:pointer);
      t_pthread_cleanup_push_defer_routine = procedure (_para1:pointer);}
 
+  { names of the functions using a timespec: with a 64 bit time_t on a 32 bit
+    target, the time64 entry points of glibc (2.34 or later) must be used,
+    like glibc does with _TIME_BITS=64 }
+  const
+{$if defined(FPC_TIME_BITS64) and not defined(CPU64)}
+    pthread_mutex_timedlock_name = '__pthread_mutex_timedlock64';
+    pthread_cond_timedwait_name  = '__pthread_cond_timedwait64';
+    sem_timedwait_name           = '__sem_timedwait64';
+    pthread_timedjoin_np_name    = '__pthread_timedjoin_np64';
+{$else}
+    pthread_mutex_timedlock_name = 'pthread_mutex_timedlock';
+    pthread_cond_timedwait_name  = 'pthread_cond_timedwait';
+    sem_timedwait_name           = 'sem_timedwait';
+    pthread_timedjoin_np_name    = 'pthread_timedjoin_np';
+{$endif}
+
 {$ifndef dynpthreads}
     function pthread_create(__thread:ppthread_t; __attr:ppthread_attr_t;__start_routine: __start_routine_t;__arg:pointer):longint;cdecl;external;
     function pthread_self:pthread_t;cdecl;external;
@@ -139,7 +155,7 @@ Type
     function pthread_mutex_init(__mutex:ppthread_mutex_t; __mutex_attr:ppthread_mutexattr_t):longint;cdecl;external;
     function pthread_mutex_destroy(__mutex:ppthread_mutex_t):longint;cdecl;external;
     function pthread_mutex_trylock(__mutex:ppthread_mutex_t):longint;cdecl;external;
-    function pthread_mutex_timedlock(__mutex:ppthread_mutex_t; __abs_timeout:ptimespec):longint;cdecl;external;
+    function pthread_mutex_timedlock(__mutex:ppthread_mutex_t; __abs_timeout:ptimespec):longint;cdecl;external name pthread_mutex_timedlock_name;
     function pthread_mutex_lock(__mutex:ppthread_mutex_t):longint;cdecl;external;
     function pthread_mutex_unlock(__mutex:ppthread_mutex_t):longint;cdecl;external;
     function pthread_mutexattr_init(__attr:ppthread_mutexattr_t):longint;cdecl;external;
@@ -153,7 +169,7 @@ Type
     function pthread_cond_signal(__cond:ppthread_cond_t):longint;cdecl;external;
     function pthread_cond_broadcast(__cond:ppthread_cond_t):longint;cdecl;external;
     function pthread_cond_wait(__cond:ppthread_cond_t; __mutex:ppthread_mutex_t):longint;cdecl;external;
-    function pthread_cond_timedwait(__cond:ppthread_cond_t; __mutex:ppthread_mutex_t; __abstime:ptimespec):longint;cdecl;external;
+    function pthread_cond_timedwait(__cond:ppthread_cond_t; __mutex:ppthread_mutex_t; __abstime:ptimespec):longint;cdecl;external name pthread_cond_timedwait_name;
 {$ifndef ANDROID}
     function pthread_condattr_init(__attr:ppthread_condattr_t):longint;cdecl;external;
     function pthread_condattr_destroy(__attr:ppthread_condattr_t):longint;cdecl;external;
@@ -186,13 +202,15 @@ Type
     function sem_close (__sem:Psem_t):longint;cdecl;external;
     function sem_unlink (__name:PAnsiChar):longint;cdecl;external;
     function sem_wait (__sem:Psem_t):longint;cdecl;external;
-    function sem_timedwait (__sem:Psem_t; __abs_timeout:ptimespec):longint;cdecl;external;
+    function sem_timedwait (__sem:Psem_t; __abs_timeout:ptimespec):longint;cdecl;external name sem_timedwait_name;
     function sem_trywait  (__sem:Psem_t):longint;cdecl;external;
     function sem_post     (__sem:Psem_t):longint;cdecl;external;
     function sem_getvalue (__sem:Psem_t; __sval:Plongint):longint;cdecl;external;
 
     function pthread_mutexattr_settype (__attr: Ppthread_mutexattr_t; Kind:Integer): Integer; cdecl;external;
     function pthread_setname_np(thread: pthread_t; name: PAnsiChar):cint;cdecl;external;
+    function pthread_getattr_np(__th:pthread_t; __attr:ppthread_attr_t):cint;cdecl;external;
+    function pthread_attr_getstack(__attr:ppthread_attr_t; __stackaddr:ppointer; __stacksize:psize_t):cint;cdecl;external;
 
 {$else}
 Var
@@ -277,6 +295,8 @@ Var
     pthread_mutexattr_settype : function(__attr: Ppthread_mutexattr_t; Kind:Integer): Integer; cdecl;
     pthread_setname_np : function(thread: pthread_t; name: PAnsiChar):cint;cdecl;
     pthread_timedjoin_np : function(__th:pthread_t; __thread_return:ppointer; __abstime:ptimespec):cint;cdecl;
+    pthread_getattr_np : function(__th:pthread_t; __attr:ppthread_attr_t):cint;cdecl;
+    pthread_attr_getstack : function(__attr:ppthread_attr_t; __stackaddr:ppointer; __stacksize:psize_t):cint;cdecl;
 
 
 Var
@@ -321,7 +341,7 @@ begin
   Pointer(pthread_mutex_init) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_mutex_init');
   Pointer(pthread_mutex_destroy) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_mutex_destroy');
   Pointer(pthread_mutex_trylock) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_mutex_trylock');
-  Pointer(pthread_mutex_timedlock) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_mutex_timedlock');
+  Pointer(pthread_mutex_timedlock) := PthreadDLM.GetProcAddress(PthreadDLL,pthread_mutex_timedlock_name);
   Pointer(pthread_mutex_lock) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_mutex_lock');
   Pointer(pthread_mutex_unlock) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_mutex_unlock');
   Pointer(pthread_mutexattr_init) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_mutexattr_init');
@@ -335,7 +355,7 @@ begin
   Pointer(pthread_cond_signal) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_cond_signal');
   Pointer(pthread_cond_broadcast) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_cond_broadcast');
   Pointer(pthread_cond_wait) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_cond_wait');
-  Pointer(pthread_cond_timedwait) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_cond_timedwait');
+  Pointer(pthread_cond_timedwait) := PthreadDLM.GetProcAddress(PthreadDLL,pthread_cond_timedwait_name);
 {$ifndef ANDROID}
   Pointer(pthread_condattr_init) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_condattr_init');
   Pointer(pthread_condattr_destroy) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_condattr_destroy');
@@ -366,13 +386,13 @@ begin
   Pointer(sem_close    ) := PthreadDLM.GetProcAddress(PthreadDLL,'sem_close');
   Pointer(sem_unlink   ) := PthreadDLM.GetProcAddress(PthreadDLL,'sem_unlink');
   Pointer(sem_wait     ) := PthreadDLM.GetProcAddress(PthreadDLL,'sem_wait');
-  Pointer(sem_timedwait) := PthreadDLM.GetProcAddress(PthreadDLL,'sem_timedwait');
+  Pointer(sem_timedwait) := PthreadDLM.GetProcAddress(PthreadDLL,sem_timedwait_name);
   Pointer(sem_trywait  ) := PthreadDLM.GetProcAddress(PthreadDLL,'sem_trywait');
   Pointer(sem_post     ) := PthreadDLM.GetProcAddress(PthreadDLL,'sem_post');
   Pointer(sem_getvalue ) := PthreadDLM.GetProcAddress(PthreadDLL,'sem_getvalue');
   Pointer(pthread_mutexattr_settype) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_mutexattr_settype');
   Pointer(pthread_setname_np) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_setname_np');
-  Pointer(pthread_timedjoin_np) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_timedjoin_np');
+  Pointer(pthread_timedjoin_np) := PthreadDLM.GetProcAddress(PthreadDLL,pthread_timedjoin_np_name);
 end;
 
 Function UnLoadPthreads : Boolean;

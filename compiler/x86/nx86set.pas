@@ -512,9 +512,8 @@ implementation
            var
              compares,maxcompares:word;
              i: longint;
-             maxelem: longint;
            begin
-             if DynSetIsEmpty(Aset) then
+             if Aset.IsEmpty then
                 {The expression...
                     if expr in []
                  ...is always false. It should be optimized away in the
@@ -536,9 +535,8 @@ implementation
                code is for littlesize also smaller when more compares are used }
              if is_small then
                maxcompares:=3;
-             maxelem:=length(Aset)*8-1;
-             for i:=0 to maxelem do
-              if DynSetIn(Aset, i) then
+             for i:=0 to Aset.GetCount-1 do
+              if i in Aset then
                begin
                  if (numparts=0) or (i<>setparts[numparts].stop+1) then
                   begin

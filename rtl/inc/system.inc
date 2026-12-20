@@ -945,9 +945,16 @@ End;
 {$ifndef FPC_SYSTEM_HAS_STACKTOP}
 function StackTop: pointer;
 begin
-  { No upper stack bound in a library }
+  { In a library, StackBottom and StackLength do not describe the calling
+    thread's stack: the walk's bound is the one the thread manager found for
+    it, or there is none }
   if IsLibrary then
-    result:=pointer(ptruint(high(ptruint)))
+    begin
+      if assigned(StackWalkTop) then
+        result:=StackWalkTop
+      else
+        result:=pointer(ptruint(high(ptruint)));
+    end
   { Avoid wrap to zero on 32-bit }
   else if ptruint(StackBottom) > high(ptruint) - StackLength then
     result:=pointer(ptruint(high(ptruint)))
@@ -1110,6 +1117,15 @@ end;
 
 {$IFNDEF NO_GENERIC_STACK_CHECK}
 
+{$ifdef FPC_HAS_FEATURE_THREADING}
+threadvar
+{$else FPC_HAS_FEATURE_THREADING}
+var
+{$endif FPC_HAS_FEATURE_THREADING}
+  { a stack overflow was reported on this thread, and no check since has
+    run more than twice the margin above the bottom of its stack }
+  StackOverflowed : boolean;
+
 {$PUSH}
 {$S-}
 procedure fpc_stackcheck(stack_size:SizeUInt);[public,alias:'FPC_STACKCHECK']; compilerproc;
@@ -1119,6 +1135,15 @@ begin
   { Avoid recursive calls when called from the exit routines }
   if StackError then
    exit;
+  { Avoid a second report while this thread's overflow is unwound: check
+    again only once the stack pointer is back above twice the margin }
+  if StackOverflowed then
+    begin
+      if (PtrUInt(Sptr)<=PtrUInt(StackBottom)) or
+         (PtrUInt(Sptr)-PtrUInt(StackBottom)<=2*StackMargin) then
+        exit;
+      StackOverflowed:=false;
+    end;
   { check stack alignment }
 {$ifdef CPUI386}
 {$ifdef FPC_STACKALIGNMENT}
@@ -1137,7 +1162,7 @@ begin
   c := Sptr - StackMargin;
   if (c <= StackBottom) then
     begin
-      StackError:=true;
+      StackOverflowed:=true;
       HandleError(202);
     end;
 end;

@@ -33,6 +33,12 @@ Interface
 
 {$define FPC_IS_SYSTEM}
 
+{$ifdef darwin}
+{$ifndef FPC_NO_EXCEPT_RESERVE}
+{$define FPC_USE_EXCEPT_RESERVE}
+{$endif}
+{$endif darwin}
+
 {$I sysunixh.inc}
 
 {$ifdef Darwin}

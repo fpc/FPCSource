@@ -5,6 +5,10 @@
   clears them (MovMov2Mov 1) }
 program tzext2;
 
+{ Explicitly disable range and overflow checking }
+{$R-}
+{$Q-}
+
 function f1(a: qword; c: byte): qword; noinline;
 var
   d: dword;

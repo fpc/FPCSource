@@ -20,9 +20,13 @@ type
     FDoneStreams: Integer;
     FUnZipper: TUnZipper;
     FCurrentFile: String;
+    FZipStream: TMemoryStream;
+    FEntryStream: TMemoryStream;
     function TempFile(const aPrefix: String): String;
     procedure DoStartFile(Sender: TObject; const aFileName: AnsiString);
     procedure DoEndFile(Sender: TObject; const aRatio: Double);
+    procedure DoOpenInputStream(Sender: TObject; var aStream: TStream);
+    procedure DoCloseInputStream(Sender: TObject; var aStream: TStream);
     procedure DoCreateStream(Sender: TObject; var aStream: TStream; aItem: TFullZipFileEntry);
     procedure DoDoneStream(Sender: TObject; var aStream: TStream; aItem: TFullZipFileEntry);
     procedure DoTerminateStartFile(Sender: TObject; const aFileName: AnsiString);
@@ -30,6 +34,7 @@ type
     procedure CheckSmallStream(aLevel: TCompressionLevel);
     procedure CheckZipEntries(aCount: Integer; aEmpty: Boolean);
     procedure WriteBackslashZip(const aZipFile: String; aOS: Byte);
+    procedure WriteOSXZip(const aZipFile: String);
     function ExaminedName(const aZipFile: String; aConvert: Boolean): String;
   protected
     procedure SetUp; override;
@@ -57,6 +62,8 @@ type
     procedure TestDiskFileSeparator;
     // Reads entries with a backslash in their name, made on a FAT and on a Unix host.
     procedure TestConvertBackslashes;
+    // Examines a directory, a link and a file entry made on a Darwin host.
+    procedure TestOSXAttributes;
     // Terminates extraction in the middle of a large entry.
     procedure TestTerminate;
   end;
@@ -132,10 +139,27 @@ begin
 end;
 
 
+procedure TTestZipper.DoOpenInputStream(Sender: TObject; var aStream: TStream);
+
+begin
+  FZipStream.Position:=0;
+  aStream:=FZipStream;
+end;
+
+
+procedure TTestZipper.DoCloseInputStream(Sender: TObject; var aStream: TStream);
+
+begin
+  aStream:=nil;
+end;
+
+
 procedure TTestZipper.DoCreateStream(Sender: TObject; var aStream: TStream; aItem: TFullZipFileEntry);
 
 begin
-  aStream:=TMemoryStream.Create;
+  FEntryStream.Size:=0;
+  FEntryStream.Position:=0;
+  aStream:=FEntryStream;
 end;
 
 
@@ -145,15 +169,19 @@ var
   lContent: AnsiString;
 
 begin
-  lContent:='';
-  SetLength(lContent,aStream.Size);
-  aStream.Position:=0;
-  if aStream.Size>0 then
-    aStream.ReadBuffer(lContent[1],aStream.Size);
-  FreeAndNil(aStream);
   Inc(FDoneStreams);
   if FCheckContent then
-    AssertEquals('Content of entry '+aItem.ArchiveFileName,FExpectedContent,lContent);
+    begin
+    if (aStream.Size=0) and (FExpectedContent='') then
+      Exit;
+    lContent:='';
+    SetLength(lContent,aStream.Size);
+    aStream.Position:=0;
+    if aStream.Size>0 then
+      aStream.ReadBuffer(lContent[1],aStream.Size);
+    if lContent<>FExpectedContent then
+      AssertEquals('Content of entry '+aItem.ArchiveFileName,FExpectedContent,lContent);
+    end;
 end;
 
 
@@ -271,9 +299,9 @@ end;
 procedure TTestZipper.CheckZipEntries(aCount: Integer; aEmpty: Boolean);
 
 var
-  lZipFile: String;
   lZipper: TZipper;
   lUnZipper: TUnZipper;
+  lNullStream: TNullStream;
   lStreams: TFPList;
   lI: Integer;
 
@@ -283,38 +311,56 @@ begin
   else
     FExpectedContent:='A';
   FCheckContent:=True;
-  lZipFile:=TempFile('E'+IntToStr(aCount)+'_');
-  lStreams:=TFPList.Create;
-  lZipper:=TZipper.Create;
+  FZipStream:=TMemoryStream.Create;
+  FEntryStream:=TMemoryStream.Create;
+  lNullStream:=nil;
+  lStreams:=nil;
   try
-    lZipper.FileName:=lZipFile;
-    for lI:=1 to aCount do
-      begin
+    lZipper:=TZipper.Create;
+    try
       if aEmpty then
-        lStreams.Add(TNullStream.Create)
+        begin
+        lNullStream:=TNullStream.Create;
+        for lI:=1 to aCount do
+          lZipper.Entries.AddFileEntry(lNullStream,IntToStr(lI));
+        end
       else
-        lStreams.Add(TStringStream.Create(FExpectedContent));
-      lZipper.Entries.AddFileEntry(TStream(lStreams[lI-1]),IntToStr(lI));
-      end;
-    lZipper.ZipAllFiles;
+        begin
+        lStreams:=TFPList.Create;
+        for lI:=1 to aCount do
+          begin
+          lStreams.Add(TStringStream.Create(FExpectedContent));
+          lZipper.Entries.AddFileEntry(TStream(lStreams[lI-1]),IntToStr(lI));
+          end;
+        end;
+      lZipper.SaveToStream(FZipStream);
+    finally
+      lZipper.Free;
+      lNullStream.Free;
+      if Assigned(lStreams) then
+        begin
+        for lI:=0 to lStreams.Count-1 do
+          TObject(lStreams[lI]).Free;
+        lStreams.Free;
+        end;
+    end;
+    lUnZipper:=TUnZipper.Create;
+    try
+      lUnZipper.OnOpenInputStream:=@DoOpenInputStream;
+      lUnZipper.OnCloseInputStream:=@DoCloseInputStream;
+      lUnZipper.OnCreateStream:=@DoCreateStream;
+      lUnZipper.OnDoneStream:=@DoDoneStream;
+      lUnZipper.Examine;
+      AssertEquals('Entry count',aCount,lUnZipper.Entries.Count);
+      lUnZipper.UnZipAllFiles;
+    finally
+      lUnZipper.Free;
+    end;
+    AssertEquals('Entries extracted',aCount,FDoneStreams);
   finally
-    lZipper.Free;
-    for lI:=0 to lStreams.Count-1 do
-      TObject(lStreams[lI]).Free;
-    lStreams.Free;
+    FreeAndNil(FEntryStream);
+    FreeAndNil(FZipStream);
   end;
-  lUnZipper:=TUnZipper.Create;
-  try
-    lUnZipper.FileName:=lZipFile;
-    lUnZipper.OnCreateStream:=@DoCreateStream;
-    lUnZipper.OnDoneStream:=@DoDoneStream;
-    lUnZipper.Examine;
-    AssertEquals('Entry count',aCount,lUnZipper.Entries.Count);
-    lUnZipper.UnZipAllFiles;
-  finally
-    lUnZipper.Free;
-  end;
-  AssertEquals('Entries extracted',aCount,FDoneStreams);
 end;
 
 
@@ -575,6 +621,104 @@ begin
     FileExists(FTempDir+'dir'+DirectorySeparator+'b.txt'));
   WriteBackslashZip(lZipFile,OS_UNIX);
   AssertEquals('Unix entry with ConvertBackslashes',lDefault,ExaminedName(lZipFile,True));
+end;
+
+
+const
+  cOSXModes: array[0..2] of LongWord = (
+    UNIX_DIR or UNIX_DEFAULT,
+    UNIX_LINK or UNIX_DEFAULT,
+    UNIX_FILE or UNIX_RUSR or UNIX_WUSR or UNIX_RGRP or UNIX_ROTH);
+
+
+// Writes a zip with the entries dir, link and file.txt, made on a Darwin host
+// and having the Unix modes of cOSXModes.
+procedure TTestZipper.WriteOSXZip(const aZipFile: String);
+
+var
+  lZipper: TZipper;
+  lDir, lLink, lContent: TStringStream;
+  lData: TBytes;
+  lFile: TFileStream;
+  lI, lEntry: Integer;
+
+begin
+  lDir:=TStringStream.Create('');
+  lLink:=TStringStream.Create('file.txt');
+  lContent:=TStringStream.Create('c');
+  lZipper:=TZipper.Create;
+  try
+    lZipper.FileName:=aZipFile;
+    lZipper.Entries.AddFileEntry(lDir,'dir');
+    lZipper.Entries.AddFileEntry(lLink,'link');
+    lZipper.Entries.AddFileEntry(lContent,'file.txt');
+    lZipper.ZipAllFiles;
+  finally
+    lZipper.Free;
+    lDir.Free;
+    lLink.Free;
+    lContent.Free;
+  end;
+  lFile:=TFileStream.Create(aZipFile,fmOpenRead);
+  try
+    SetLength(lData,lFile.Size);
+    lFile.ReadBuffer(lData[0],Length(lData));
+  finally
+    lFile.Free;
+  end;
+  // Host system byte and external attributes of each central directory entry;
+  // the Unix mode is in the upper 16 bits of the external attributes.
+  lEntry:=0;
+  for lI:=0 to Length(lData)-42 do
+    if (lData[lI]=$50) and (lData[lI+1]=$4B) and (lData[lI+2]=1) and (lData[lI+3]=2) then
+      begin
+      AssertTrue('Central directory entry',lEntry<=High(cOSXModes));
+      lData[lI+5]:=OS_OSX;
+      lData[lI+38]:=0;
+      lData[lI+39]:=0;
+      lData[lI+40]:=Byte(cOSXModes[lEntry]);
+      lData[lI+41]:=Byte(cOSXModes[lEntry] shr 8);
+      Inc(lEntry);
+      end;
+  AssertEquals('Central directory entries',Length(cOSXModes),lEntry);
+  lFile:=TFileStream.Create(aZipFile,fmCreate);
+  try
+    lFile.WriteBuffer(lData[0],Length(lData));
+  finally
+    lFile.Free;
+  end;
+end;
+
+
+procedure TTestZipper.TestOSXAttributes;
+
+var
+  lZipFile: String;
+  lUnZipper: TUnZipper;
+  lI: Integer;
+
+begin
+  lZipFile:=FTempDir+'osx.zip';
+  WriteOSXZip(lZipFile);
+  lUnZipper:=TUnZipper.Create;
+  try
+    lUnZipper.FileName:=lZipFile;
+    lUnZipper.Examine;
+    AssertEquals('Entry count',Length(cOSXModes),lUnZipper.Entries.Count);
+    for lI:=0 to lUnZipper.Entries.Count-1 do
+      begin
+      AssertEquals('Host system of '+lUnZipper.Entries[lI].ArchiveFileName,OS_OSX,lUnZipper.Entries[lI].OS);
+      AssertEquals('Attributes of '+lUnZipper.Entries[lI].ArchiveFileName,cOSXModes[lI],lUnZipper.Entries[lI].Attributes);
+      end;
+    AssertTrue('dir is a directory',lUnZipper.Entries[0].IsDirectory);
+    AssertFalse('dir is no link',lUnZipper.Entries[0].IsLink);
+    AssertFalse('link is no directory',lUnZipper.Entries[1].IsDirectory);
+    AssertTrue('link is a link',lUnZipper.Entries[1].IsLink);
+    AssertFalse('file.txt is no directory',lUnZipper.Entries[2].IsDirectory);
+    AssertFalse('file.txt is no link',lUnZipper.Entries[2].IsLink);
+  finally
+    lUnZipper.Free;
+  end;
 end;
 
 

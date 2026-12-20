@@ -30,7 +30,7 @@ type
   TNamespacePairArray = array of TNamespacePair;
 
 const
-  cNamespaceMap: array[0..2359] of TNamespacePair = (
+  cNamespaceMap: array[0..2365] of TNamespacePair = (
     (Plain: 'a52'; Dotted: 'Api.A52'),
     (Plain: 'abactions'; Dotted: 'MacOsApi.ABActions'),
     (Plain: 'abaddressbook'; Dotted: 'MacOsApi.ABAddressBook'),
@@ -697,6 +697,9 @@ const
     (Plain: 'fpdddbf'; Dotted: 'Data.Dict.Dbf'),
     (Plain: 'fpdddiff'; Dotted: 'Data.Dict.Diff'),
     (Plain: 'fpddfb'; Dotted: 'Data.Dict.Fb'),
+    (Plain: 'fpddmariadb31'; Dotted: 'Data.Dict.Mariadb31'),
+    (Plain: 'fpddmariadb33'; Dotted: 'Data.Dict.Mariadb33'),
+    (Plain: 'fpddmariadb34'; Dotted: 'Data.Dict.Mariadb34'),
     (Plain: 'fpddmssql'; Dotted: 'Data.Dict.Mssql'),
     (Plain: 'fpddmysql267'; Dotted: 'Data.Dict.Mysql267'),
     (Plain: 'fpddmysql40'; Dotted: 'Data.Dict.Mysql40'),
@@ -1569,8 +1572,11 @@ const
     (Plain: 'major'; Dotted: 'System.CdRom.Major'),
     (Plain: 'mapi'; Dotted: 'WinApi.Mapi'),
     (Plain: 'mapkit'; Dotted: 'Api.Cocoa.MapKit'),
+    (Plain: 'mariadb31conn'; Dotted: 'Data.SqlDb.Mariadb31'),
     (Plain: 'mariadb31dyn'; Dotted: 'Api.Mariadb31dyn'),
+    (Plain: 'mariadb33conn'; Dotted: 'Data.SqlDb.Mariadb33'),
     (Plain: 'mariadb33dyn'; Dotted: 'Api.Mariadb33dyn'),
+    (Plain: 'mariadb34conn'; Dotted: 'Data.SqlDb.Mariadb34'),
     (Plain: 'mariadb34dyn'; Dotted: 'Api.Mariadb34dyn'),
     (Plain: 'maskutils'; Dotted: 'System.Maskutils'),
     (Plain: 'math64'; Dotted: 'MacOsApi.Math64'),

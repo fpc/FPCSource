@@ -232,13 +232,13 @@ implementation
               begin
                 for i := 0 to tenumdef(psd.elementdef).symtable.SymList.Count - 1 do
                   begin
-                    DynSetInclude(pcs^,tenumsym(tenumdef(psd.elementdef).symtable.SymList[i]).value);
+                    pcs^.Include(tenumsym(tenumdef(psd.elementdef).symtable.SymList[i]).value);
                   end;
               end;
             orddef :
               begin
                 for i:=torddef(psd.elementdef).low.ToInt64 to torddef(psd.elementdef).high.ToInt64 do
-                  DynSetInclude(pcs^,i);
+                  pcs^.Include(i);
               end;
             else
               internalerror(2019050516);
@@ -337,7 +337,7 @@ implementation
          { empty set then return false }
          if not assigned(tsetdef(right.resultdef).elementdef) or
             ((right.nodetype = setconstn) and
-             DynSetIsEmpty(tsetconstnode(right).value_set)) then
+             tsetconstnode(right).value_set.IsEmpty) then
           begin
             t:=cordconstnode.create(0,pasbool1type,false);
             typecheckpass(t);
@@ -366,10 +366,10 @@ implementation
                  { value > high(longint) if we don't take the signedness    }
                  { into account                                             }
                  if Tordconstnode(left).value.signed then
-                   t:=cordconstnode.create(byte(DynSetIn(Tsetconstnode(right).value_set, tordconstnode(left).value.AsInt64)),
+                   t:=cordconstnode.create(byte(tordconstnode(left).value.AsInt64 in Tsetconstnode(right).value_set),
                      pasbool1type,true)
                  else
-                   t:=cordconstnode.create(byte(DynSetIn(Tsetconstnode(right).value_set, tordconstnode(left).value.AsQWord)),
+                   t:=cordconstnode.create(byte(tordconstnode(left).value.AsQWord in Tsetconstnode(right).value_set),
                      pasbool1type,true);
                  typecheckpass(t);
                  result:=t;
@@ -1050,7 +1050,11 @@ implementation
               begin
                 if ([m_iso,m_extpas]*current_settings.modeswitches)<>[] then
                   cgmessage1(cg_e_case_missing_value,tostr(tordconstnode(left).value))
-                else
+                { only warn if the selector was already constant in the source:
+                  if it became constant through inlining or another optimization
+                  (e.g. TranslatePlaceholderCP inlined via fpc_AnsiStr_Check_CodePage),
+                  the warning would refer to code the user did not write }
+                else if not forinline then
                   cgmessage(cg_w_case_incomplete);
                 { no else block, so there is no code to execute at all }
                 result:=cnothingnode.create;

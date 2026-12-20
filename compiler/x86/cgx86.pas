@@ -482,7 +482,7 @@ unit cgx86;
             hreg:=GetAddressRegister(list);
             if (cs_large in current_settings.globalswitches) and assigned(ref.symbol) then
               begin
-                list.concat(taicpu.op_sym_ofs_reg(A_MOVABS,S_Q,ref.symbol,ref.offset+10,hreg));
+                list.concat(taicpu.op_sym_ofs_reg(A_MOVABS,S_Q,ref.symbol,ref.offset,hreg));
                 ref.symbol:=nil;
               end
             else
@@ -1229,7 +1229,13 @@ unit cgx86;
                       begin
                         tmpref:=dirref;
                         tmpref.refaddr:=ADDR_FULL;
-                        list.concat(Taicpu.op_ref_reg(A_MOV,tcgsize2opsize[OS_ADDR],tmpref,r));
+{$ifdef x86_64}
+                        if (cs_large in current_settings.globalswitches) or
+                           (tmpref.offset<low(longint)) or (tmpref.offset>high(longint)) then
+                          list.concat(Taicpu.op_ref_reg(A_MOVABS,S_Q,tmpref,r))
+                        else
+{$endif x86_64}
+                          list.concat(Taicpu.op_ref_reg(A_MOV,tcgsize2opsize[OS_ADDR],tmpref,r));
                       end
                   end
                 else
@@ -3370,39 +3376,50 @@ unit cgx86;
 {$endif i386}
 {$ifdef x86_64}
 {$ifndef NOTARGETWIN}
-           { windows guards only a few pages for stack growing,
-             so we have to access every page first              }
+           { Windows commits the stack one guard page at a time, so a large
+             frame touches each page from the top down first. The pages are
+             touched below rsp, which moves only after all of them: the
+             unwind information describes the allocation only once it is
+             made, so rsp must not have moved when a touch raises a stack
+             overflow }
            if (target_info.system=system_x86_64_win64) and
               (localsize>=winstackpagesize) then
              begin
                if localsize div winstackpagesize<=5 then
                  begin
-                    decrease_sp(localsize);
                     for i:=1 to localsize div winstackpagesize do
                       begin
-                         reference_reset_base(href,NR_RSP,localsize-i*winstackpagesize+4,ctempposinvalid,4,[]);
+                         reference_reset_base(href,NR_RSP,4-i*winstackpagesize,ctempposinvalid,4,[]);
                          list.concat(Taicpu.op_reg_ref(A_MOV,S_L,NR_EAX,href));
                       end;
-                    reference_reset_base(href,NR_RSP,0,ctempposinvalid,4,[]);
-                    list.concat(Taicpu.op_reg_ref(A_MOV,S_L,NR_EAX,href));
                  end
                else
                  begin
                     current_asmdata.getjumplabel(again);
                     getcpuregister(list,NR_R10);
+                    getcpuregister(list,NR_R11);
+                    list.concat(Taicpu.op_reg_reg(A_MOV,S_Q,NR_RSP,NR_R11));
                     list.concat(Taicpu.op_const_reg(A_MOV,S_Q,localsize div winstackpagesize,NR_R10));
                     a_label(list,again);
-                    decrease_sp(winstackpagesize);
-                    reference_reset_base(href,NR_RSP,0,ctempposinvalid,4,[]);
+                    list.concat(Taicpu.op_const_reg(A_SUB,S_Q,winstackpagesize,NR_R11));
+                    reference_reset_base(href,NR_R11,0,ctempposinvalid,4,[]);
                     list.concat(Taicpu.op_reg_ref(A_MOV,S_L,NR_EAX,href));
                     if UseIncDec then
                       list.concat(Taicpu.op_reg(A_DEC,S_Q,NR_R10))
                     else
                       list.concat(Taicpu.op_const_reg(A_SUB,S_Q,1,NR_R10));
                     a_jmp_cond(list,OC_NE,again);
-                    decrease_sp(localsize mod winstackpagesize);
+                    ungetcpuregister(list,NR_R11);
                     ungetcpuregister(list,NR_R10);
-                 end
+                 end;
+               { the bottom of the allocation, when it is not a whole number
+                 of pages below rsp }
+               if (localsize mod winstackpagesize)<>0 then
+                 begin
+                   reference_reset_base(href,NR_RSP,-localsize,ctempposinvalid,4,[]);
+                   list.concat(Taicpu.op_reg_ref(A_MOV,S_L,NR_EAX,href));
+                 end;
+               decrease_sp(localsize);
              end
            else
 {$endif NOTARGETWIN}

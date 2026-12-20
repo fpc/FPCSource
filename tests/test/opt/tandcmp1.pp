@@ -51,6 +51,43 @@ begin
     result := 2;
 end;
 
+type
+  TWordRec = record
+    w1, w2, w3, w4: Word;
+  end;
+
+var
+  grec: TWordRec;
+
+function getwordrec: TWordRec; noinline;
+begin
+  result := grec;
+end;
+
+function f6(a: Cardinal): LongInt; noinline;
+begin
+  if Byte(a and $ffff) = $E3 then
+    result := 1
+  else
+    result := 2;
+end;
+
+function f7(a: Cardinal): LongInt; noinline;
+begin
+  if ShortInt(a and $ffff) < 0 then
+    result := 1
+  else
+    result := 2;
+end;
+
+function f8: LongInt; noinline;
+begin
+  if Byte(getwordrec.w2) <> $E3 then
+    result := 1
+  else
+    result := 2;
+end;
+
 procedure check(got, expected: LongInt; nr: LongInt);
 begin
   if got <> expected then
@@ -79,6 +116,21 @@ begin
 
   check(f5(200), 1, 13);
   check(f5(50), 2, 14);
+
+  check(f6($ABE3), 1, 15);
+  check(f6($1234ABE3), 1, 16);
+  check(f6($AB00), 2, 17);
+
+  check(f7($0080), 1, 18);
+  check(f7($017F), 2, 19);
+
+  grec.w1 := $1234;
+  grec.w2 := $ABE3;
+  grec.w3 := $2D57;
+  grec.w4 := $5678;
+  check(f8, 2, 20);
+  grec.w2 := $AB00;
+  check(f8, 1, 21);
 
   writeln('ok');
 end.

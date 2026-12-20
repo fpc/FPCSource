@@ -973,7 +973,7 @@ procedure FPC_psabieh_ExceptionCleanUp(reason: FPC_Unwind_Reason_Code; exc:PFPC_
     ExceptWrapper^.FObject:=nil;
     if assigned(ExceptWrapper^.frames) then
       freemem(ExceptWrapper^.frames);
-    Dispose(ExceptWrapper);
+    ReleaseExceptEntry(ExceptWrapper);
   end;
 
 function PushExceptObject(Obj : TObject; AnAddr : CodePointer; AFrame : Pointer): PExceptObject; forward;

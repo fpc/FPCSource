@@ -33,7 +33,7 @@ QUIC is described in three RFCs:
   You can use `Read`, `Write`, `ReadBuffer` and `WriteBuffer` on them.
 - A low-level connection class (`TQuicConnection`) that does no network work at all.
   You give it data, and it gives you data back. You decide how to send it.
-- Session resumption and 0-RTT. A client that connected before can connect again faster,
+- Session resumption and 0-RTT with OpenSSL and GnuTLS. A client that connected before can connect again faster,
   and it can send data before the handshake is finished.
   **Warning:** an attacker can record 0-RTT data and send it again to another server process,
   or to the same server after a restart. Use 0-RTT only for requests that are safe to repeat.
@@ -54,22 +54,26 @@ If you need HTTP/3, use the package `fcl-http3`. It is built on top of `fcl-quic
 ## What do you need?
 
 - The package uses the unit `fpsockets`, which older versions do not have.
-- A TLS library with QUIC support, one of:
+- A TLS implementation with QUIC support, one of:
+  - **The native TLS 1.3 code of `fcl-tls`** (unit `FpQuic.Native`). It needs no external library.
+    It has no session resumption and no 0-RTT; see [The native backend](#the-native-backend).
   - **OpenSSL 3.5 or later.** Older OpenSSL versions do not have the QUIC functions that this package needs.
     Many Linux systems still have OpenSSL 3.0, so you may need to install a newer version yourself.
   - **GnuTLS 3.7 or later.** 0-RTT needs GnuTLS 3.7.2 or later. With GnuTLS, a server detects a client that
     sends the same 0-RTT data twice only within one server process.
-- The packages `fcl-base`, `fcl-hash`, `fcl-net`, `openssl`, `gnutls` and `rtl-objpas`.
+- The packages `fcl-base`, `fcl-hash`, `fcl-tls`, `fcl-net`, `openssl`, `gnutls` and `rtl-objpas`.
 
 ## Units
 
 You normally need only two units:
 
-- `FpQuic.OpenSSL` or `FpQuic.GnuTLS`: the TLS library to use. Using the unit is enough to select it,
-  just like `opensslsockets` and `gnutlssockets` for TCP sockets.
+- `FpQuic.Native`, `FpQuic.OpenSSL` or `FpQuic.GnuTLS`: the TLS implementation to use. Using the unit is enough to
+  select it, just like `opensslsockets` and `gnutlssockets` for TCP sockets. When a program uses more than one,
+  the unit initialized last is the default; `QuicSetDefaultTLSBackend('Native')` (or `'OpenSSL'`, `'GnuTLS'`)
+  chooses another one, and `TQuicClient` and `TQuicServer` also take a backend as an argument.
 - `FpQuic.Endpoint`: the client, the server, connections and streams.
 
-The TLS settings (`TQuicTLSConfig`) are the same for both libraries.
+The TLS settings (`TQuicTLSConfig`) are the same for all three.
 
 The unit names already contain a dot. They are the same in a normal build and in a namespaced (dotted) build of Free Pascal.
 
@@ -103,6 +107,8 @@ QuicInitOpenSSL('/opt/openssl-3.5/lib/libssl.so.3', '/opt/openssl-3.5/lib/libcry
 To use GnuTLS instead, put `FpQuic.GnuTLS` in the `uses` clause and call `QuicInitGnuTLS` (an empty name
 uses the GnuTLS library of the system). Without either call, the library is loaded with its default name when the
 first client or server is created.
+
+With `FpQuic.Native` there is nothing to load: skip this step.
 
 On Unix, put `cthreads` first in the `uses` clause. The package uses threads.
 
@@ -212,6 +218,22 @@ begin
 end.
 ```
 
+## The native backend
+
+`FpQuic.Native` runs the TLS 1.3 handshake with the code of the `fcl-tls` package, and protects packets with the
+AES-GCM, ChaCha20-Poly1305 and AES code of `fcl-hash`. No external library is loaded.
+
+- Cipher suites: `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384` and `TLS_CHACHA20_POLY1305_SHA256`.
+- Key exchange: X25519MLKEM768, x25519, P-256 and P-384. Server certificates: ECDSA P-256 and P-384, and RSA.
+- Server: the certificate chain and key of `CertificateFile`/`PrivateKeyFile` or `CertificateData`/`PrivateKeyData`,
+  in PEM format. A key protected by a password cannot be used: `TQuicTLSConfig` has no password.
+- Client: with `VerifyPeer`, the server certificate is checked against `CAFile` and the certificates in `CAPath`.
+  When both are empty, the trust store of the operating system is used (`SSL_CERT_FILE` and `SSL_CERT_DIR` replace it).
+- Not supported: session tickets, resumption and 0-RTT (`Resume` returns `False`), client certificates,
+  and `EnableEarlyData` has no effect.
+- `TQuicNativeContext.ServerConfig` and `ClientConfig` give the `fcl-tls` settings, for example the key exchange
+  groups, for sessions created afterwards.
+
 ## Rules for freeing objects
 
 - You must free each stream that you get from `OpenStream` or `AcceptStream`.
@@ -263,8 +285,11 @@ QUIC_OPENSSL_DIR=/opt/openssl-3.5/lib tests/testquic --all
 
 `QUIC_OPENSSL_DIR` is the directory with `libssl.so.3` and `libcrypto.so.3` of OpenSSL 3.5.
 You can leave it out when OpenSSL 3.5 is the default OpenSSL of your system.
+The tests of the native backend also need OpenSSL and GnuTLS: they compare its ciphers and handshakes with them.
 
 `tests/interop/opensslinterop.pp` checks that this package can talk to the QUIC code of OpenSSL itself.
+Its optional fifth argument selects the backend of `TQuicClient` and `TQuicServer`: `OpenSSL` (the default),
+`GnuTLS` or `Native`.
 
 ## More information
 

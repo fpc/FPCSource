@@ -27,6 +27,9 @@ src/datadict/fpddmysql83.pp=namespaced/Data.Dict.Mysql83.pp
 src/datadict/fpddmysql84.pp=namespaced/Data.Dict.Mysql84.pp
 src/datadict/fpddmysql90.pp=namespaced/Data.Dict.Mysql90.pp
 src/datadict/fpddmysql267.pp=namespaced/Data.Dict.Mysql267.pp
+src/datadict/fpddmariadb31.pp=namespaced/Data.Dict.Mariadb31.pp
+src/datadict/fpddmariadb33.pp=namespaced/Data.Dict.Mariadb33.pp
+src/datadict/fpddmariadb34.pp=namespaced/Data.Dict.Mariadb34.pp
 src/paradox/paradox.pp=namespaced/Data.Paradox.pp
 {s*:src/paradox/}=namespaced/
 {i+:src/paradox/}
@@ -86,6 +89,11 @@ src/sqldb/mysql/mysql83conn.pas=namespaced/Data.SqlDb.Mysql83.pp
 src/sqldb/mysql/mysql84conn.pas=namespaced/Data.SqlDb.Mysql84.pp
 src/sqldb/mysql/mysql90conn.pas=namespaced/Data.SqlDb.Mysql90.pp
 src/sqldb/mysql/mysql267conn.pas=namespaced/Data.SqlDb.Mysql267.pp
+src/sqldb/mariadb/mariadb31conn.pas=namespaced/Data.SqlDb.Mariadb31.pp
+{s*:src/sqldb/mariadb/}=namespaced/
+{i+:src/sqldb/mariadb/}
+src/sqldb/mariadb/mariadb33conn.pas=namespaced/Data.SqlDb.Mariadb33.pp
+src/sqldb/mariadb/mariadb34conn.pas=namespaced/Data.SqlDb.Mariadb34.pp
 src/sqldb/oracle/oracleconnection.pp=namespaced/Data.SqlDb.Oracle.pp
 {s*:src/sqldb/oracle/}=namespaced/
 {i+:src/sqldb/oracle/}

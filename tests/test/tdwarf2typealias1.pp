@@ -1,4 +1,4 @@
-{ %opt=-gw -godwarfproperty }
+{ %opt=-gw2 -godwarfproperty }
 { %target=linux,win32,win64 }
 
 program tdwarf2typealias1;
@@ -9,7 +9,7 @@ program tdwarf2typealias1;
 
 uses
   udwarf2typealias1_a,
-  udwarfhelper, udwarfdump, regexpr, SysUtils;
+  dwarfinforeader, udwarfhelper, SysUtils;
 
 const
   PROG_NAME='tdwarf2typealias1.pp';
