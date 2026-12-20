@@ -1310,7 +1310,7 @@ Unit racpugas;
 
       procedure add_reg_with_offset(ash:TAsmSehDirective;hreg:tregister;hnum:aint;neg:boolean);
         begin
-          if (neg and ((hnum>0) or (hnum<maxoffset(ash)) or (((-hnum) and $7)<>0))) or
+          if (neg and ((hnum>=0) or (hnum<maxoffset(ash)) or (((-hnum) and $7)<>0))) or
               (not neg and ((hnum<0) or (hnum>maxoffset(ash)) or ((hnum and $7)<>0))) then
             Message1(asmr_e_bad_seh_directive_offset,sehdirectivestr[actsehdirective])
           else
@@ -1423,7 +1423,7 @@ Unit racpugas;
             begin
               hreg:=actasmregister;
               Consume(AS_REGISTER);
-              if (getregtype(hreg)<>R_MMREGISTER) or (getsubreg(hreg)<>R_SUBWHOLE) or (getsupreg(hreg)<8) then
+              if (getregtype(hreg)<>R_MMREGISTER) or (getsubreg(hreg)<>R_SUBMMD) or (getsupreg(hreg)<8) or (getsupreg(hreg)>15) then
                 Message1(asmr_e_bad_seh_directive_register,sehdirectivestr[actsehdirective]);
               Consume(AS_COMMA);
               hnum:=BuildConstExpression(false,false);
@@ -1434,12 +1434,12 @@ Unit racpugas;
             begin
               hreg:=actasmregister;
               consume(AS_REGISTER);
-              if (getregtype(hreg)<>R_MMREGISTER) or (getsubreg(hreg)<>R_SUBWHOLE) or (getsupreg(hreg)<8) then
+              if (getregtype(hreg)<>R_MMREGISTER) or (getsubreg(hreg)<>R_SUBMMD) or (getsupreg(hreg)<8) or (getsupreg(hreg)>14) then
                 Message1(asmr_e_bad_seh_directive_register,sehdirectivestr[actsehdirective]);
               consume(AS_COMMA);
               hreg2:=actasmregister;
               consume(AS_REGISTER);
-              if (getregtype(hreg2)<>R_MMREGISTER) or (getsubreg(hreg2)<>R_SUBWHOLE) or (getsupreg(hreg2)<>getsupreg(hreg)+1) then
+              if (getregtype(hreg2)<>R_MMREGISTER) or (getsubreg(hreg2)<>R_SUBMMD) or (getsupreg(hreg2)<>getsupreg(hreg)+1) then
                 Message1(asmr_e_bad_seh_directive_register,sehdirectivestr[actsehdirective]);
               consume(AS_COMMA);
               hnum:=BuildConstExpression(false,false);
