@@ -1094,6 +1094,13 @@ implementation
                    records_only:=false;
                  p:=ttypeconvnode(p).left;
                end;
+            inlinen :
+              begin
+                { unaligned(x), aligned(x) and volatile(x) are x itself }
+                if not(tinlinenode(p).inlinenumber in [in_unaligned_x,in_aligned_x,in_volatile_x]) then
+                  break;
+                p:=tcallparanode(tinlinenode(p).left).left;
+              end;
             loadn :
               begin
                 if (tloadnode(p).symtableentry.typ in [staticvarsym,localvarsym,paravarsym]) then

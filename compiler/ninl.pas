@@ -4123,7 +4123,7 @@ implementation
                 begin
                   resultdef:=left.resultdef;
                   { volatile only makes sense if the value is in memory }
-                  make_not_regable(left,[ra_addr_regable]);
+                  make_not_regable(tcallparanode(left).left,[ra_addr_regable]);
                 end;
               in_assert_x_y :
                 begin
