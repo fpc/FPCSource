@@ -1851,6 +1851,8 @@ type
     FNestedDataSetClass: TDataSetClass;
     FParentUpdateCount: Integer;
     Procedure DoInsertAppend(DoAppend : Boolean);
+    // Gives up the edited record and returns to browse state; does not call BeforeCancel and AfterCancel
+    procedure AbandonRecord;
     function GetNestedDataSets: TFPList;
     procedure OpenNestedDataSets;
     procedure CloseNestedDataSets;

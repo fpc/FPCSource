@@ -22,11 +22,14 @@ type
     FSeenBefore: Integer;
     FSeenAfter: Integer;
     FLimit: Integer;
+    FCancelEvents: Integer;
     procedure DoValidate(Sender: TField);
     procedure DoFilterRecord(DataSet: TDataSet; var Accept: Boolean);
     procedure DoLimitFilter(DataSet: TDataSet; var Accept: Boolean);
+    procedure DoRefuseRecord(DataSet: TDataSet);
     function FailedLocate(aDataSet: TDataSet): Boolean;
     function FailedLookup(aDataSet: TDataSet): Boolean;
+    procedure DoCountCancel(DataSet: TDataSet);
     function NewBufDataset: TBufDataset;
     procedure CheckTextFile(aData: TFixedFormatDataSet; const aLine, aChangedLine: string);
     procedure CheckConvert(aDataSet: TDataSet; aField: TField; aToNative: Boolean; const aWhat: string);
@@ -78,6 +81,8 @@ type
     procedure TestApplyUpdatesResyncRaises;
     // MoveBy onto a record that follows a list of record buffers that is not full moves onto it
     procedure TestMoveByOntoAddedRecord;
+    // Insert, InsertRecord and AppendRecord that raise leave the dataset in browse state
+    procedure TestInsertRaises;
   end;
 
 implementation
@@ -926,6 +931,136 @@ begin
     CheckAfter('ApplyUpdates whose resync raises',lRaised,lData,dsBrowse);
   finally
     lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.DoRefuseRecord(DataSet: TDataSet);
+begin
+  raise EFilterRefused.Create('Refused');
+end;
+
+procedure TTestLocalDatasets.DoCountCancel(DataSet: TDataSet);
+begin
+  Inc(FCancelEvents);
+end;
+
+procedure TTestLocalDatasets.TestInsertRaises;
+type
+  TInsertKind = (ikInsert,ikAppend,ikInsertRecord,ikAppendRecord);
+
+  procedure CheckDataset(aData: TDataSet);
+
+    procedure TryInsert(const aWhat: string; aKind: TInsertKind; const aValues: array of const; aClass: ExceptClass;
+      aCount: Integer = 2);
+    var
+      lClass: TClass;
+    begin
+      lClass:=nil;
+      if aCount>0 then
+        aData.First;
+      FCancelEvents:=0;
+      try
+        case aKind of
+          ikInsert: aData.Insert;
+          ikAppend: aData.Append;
+          ikInsertRecord: aData.InsertRecord(aValues);
+          ikAppendRecord: aData.AppendRecord(aValues);
+        end;
+      except
+        on E: Exception do
+          lClass:=E.ClassType;
+      end;
+      AssertTrue(aData.ClassName+', '+aWhat+': the exception of the failure',(lClass<>nil) and lClass.InheritsFrom(aClass));
+      AssertTrue(aData.ClassName+', '+aWhat+': browse state',aData.State=dsBrowse);
+      AssertEquals(aData.ClassName+', '+aWhat+': events of Cancel',0,FCancelEvents);
+      AssertEquals(aData.ClassName+', '+aWhat+': records',aCount,aData.RecordCount);
+      AssertEquals(aData.ClassName+', '+aWhat+': empty',aCount=0,aData.IsEmpty);
+      if aCount>0 then
+        begin
+        aData.First;
+        AssertEquals(aData.ClassName+', '+aWhat+': first record',1,aData.FieldByName('N').AsInteger);
+        aData.Next;
+        AssertEquals(aData.ClassName+', '+aWhat+': second record',2,aData.FieldByName('N').AsInteger);
+        end;
+    end;
+
+  begin
+    aData.BeforeCancel:=@DoCountCancel;
+    aData.AfterCancel:=@DoCountCancel;
+    TryInsert('AppendRecord in an empty dataset',ikAppendRecord,['text'],EDatabaseError,0);
+    aData.OnNewRecord:=@DoRefuseRecord;
+    TryInsert('Insert in an empty dataset, OnNewRecord raises',ikInsert,[],EFilterRefused,0);
+    aData.OnNewRecord:=nil;
+    aData.AppendRecord([1,'a']);
+    aData.AppendRecord([2,'b']);
+    TryInsert('AppendRecord, the first value is refused',ikAppendRecord,['text'],EDatabaseError);
+    TryInsert('InsertRecord, the last value is refused',ikInsertRecord,[3,'c','text'],EDatabaseError);
+    aData.BeforePost:=@DoRefuseRecord;
+    TryInsert('AppendRecord, BeforePost raises',ikAppendRecord,[3,'c'],EFilterRefused);
+    TryInsert('InsertRecord, BeforePost raises',ikInsertRecord,[3,'c'],EFilterRefused);
+    aData.BeforePost:=nil;
+    aData.AfterInsert:=@DoRefuseRecord;
+    TryInsert('AppendRecord, AfterInsert raises',ikAppendRecord,[3,'c'],EFilterRefused);
+    aData.AfterInsert:=nil;
+    aData.OnNewRecord:=@DoRefuseRecord;
+    TryInsert('Insert, OnNewRecord raises',ikInsert,[],EFilterRefused);
+    TryInsert('Append, OnNewRecord raises',ikAppend,[],EFilterRefused);
+    TryInsert('AppendRecord, OnNewRecord raises',ikAppendRecord,[3,'c'],EFilterRefused);
+    aData.OnNewRecord:=nil;
+    // an edited record that cannot be posted stays in edit
+    aData.First;
+    aData.Edit;
+    aData.FieldByName('S').AsString:='x';
+    aData.BeforePost:=@DoRefuseRecord;
+    try
+      aData.AppendRecord([3,'c']);
+    except
+      on E: EFilterRefused do;
+    end;
+    aData.BeforePost:=nil;
+    AssertTrue(aData.ClassName+', the edited record is kept',aData.State=dsEdit);
+    AssertEquals(aData.ClassName+', its value','x',aData.FieldByName('S').AsString);
+    aData.Cancel;
+    AssertEquals(aData.ClassName+', events of Cancel itself',2,FCancelEvents);
+    // so does a new record
+    aData.Insert;
+    aData.FieldByName('S').AsString:='y';
+    aData.BeforePost:=@DoRefuseRecord;
+    try
+      aData.AppendRecord([3,'c']);
+    except
+      on E: EFilterRefused do;
+    end;
+    aData.BeforePost:=nil;
+    AssertTrue(aData.ClassName+', the new record is kept',aData.State=dsInsert);
+    AssertEquals(aData.ClassName+', its value','y',aData.FieldByName('S').AsString);
+    aData.Cancel;
+  end;
+
+var
+  lMem: TMemDataset;
+  lBuf: TBufDataset;
+begin
+  lMem:=TMemDataset.Create(nil);
+  try
+    lMem.FieldDefs.Add('N',ftInteger);
+    lMem.FieldDefs.Add('S',ftString,10);
+    lMem.FieldDefs.Add('M',ftInteger);
+    lMem.CreateTable;
+    lMem.Open;
+    CheckDataset(lMem);
+  finally
+    lMem.Free;
+  end;
+  lBuf:=TBufDataset.Create(nil);
+  try
+    lBuf.FieldDefs.Add('N',ftInteger);
+    lBuf.FieldDefs.Add('S',ftString,10);
+    lBuf.FieldDefs.Add('M',ftInteger);
+    lBuf.CreateDataset;
+    CheckDataset(lBuf);
+  finally
+    lBuf.Free;
   end;
 end;
 
