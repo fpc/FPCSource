@@ -3458,8 +3458,9 @@ unit cgx86;
                   current_asmdata.asmcfi.cfa_offset(list,hreg,-(regsize+sizeof(pint)*2+localsize))
                 else
                   begin
-                    current_asmdata.asmcfi.cfa_offset(list,hreg,-(regsize+sizeof(pint)+localsize));
-                    current_asmdata.asmcfi.cfa_def_cfa_offset(list,regsize+localsize+sizeof(pint));
+                    { pushed before the locals are allocated }
+                    current_asmdata.asmcfi.cfa_offset(list,hreg,-(regsize+sizeof(pint)));
+                    current_asmdata.asmcfi.cfa_def_cfa_offset(list,regsize+sizeof(pint));
                   end;
               end;
         end;
@@ -3735,10 +3736,27 @@ unit cgx86;
         href: treference;
         usedregs: tcpuregisterset;
         regs_to_save_int: tcpuregisterarray;
+        sp_based_cfa: boolean;
+        cfaoffset: longint;
       begin
         href:=current_procinfo.save_regs_ref;
         usedregs:=rg[R_INTREGISTER].used_in_proc-paramanager.get_volatile_registers_int(current_procinfo.procdef.proccalloption);
         regs_to_save_int:=paramanager.get_saved_registers_int(current_procinfo.procdef.proccalloption);
+        { without a frame pointer the CFA is relative to the stack pointer: the
+          locals are released just before this, and each pop moves it. Rows are
+          written while registers are still pushed; the caller writes the last
+          one, for the return address alone }
+        sp_based_cfa:=use_pop and (current_procinfo.framepointer=NR_STACK_POINTER_REG);
+        cfaoffset:=sizeof(pint);
+        if sp_based_cfa then
+          begin
+            for r:=low(regs_to_save_int) to high(regs_to_save_int) do
+              if regs_to_save_int[r] in usedregs then
+                inc(cfaoffset,sizeof(aint));
+            if (current_procinfo.final_localsize<>0) and
+               (cfaoffset<>sizeof(pint)) then
+              current_asmdata.asmcfi.cfa_def_cfa_offset(list,cfaoffset);
+          end;
         for r:=high(regs_to_save_int) downto low(regs_to_save_int) do
           if regs_to_save_int[r] in usedregs then
             begin
@@ -3753,6 +3771,12 @@ unit cgx86;
                   inc(href.offset,sizeof(aint));
                 end;
               current_asmdata.asmcfi.cfa_restore(list,hreg);
+              if sp_based_cfa then
+                begin
+                  dec(cfaoffset,sizeof(aint));
+                  if cfaoffset<>sizeof(pint) then
+                    current_asmdata.asmcfi.cfa_def_cfa_offset(list,cfaoffset);
+                end;
             end;
       end;
 
