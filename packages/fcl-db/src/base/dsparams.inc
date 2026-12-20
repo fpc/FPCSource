@@ -1004,8 +1004,18 @@ end;
 
 Procedure TParam.AssignToField(Field : TField);
 
+const
+  // Types whose value is assigned through a typed property, which cannot pass on Null
+  TypedValueTypes = [ftShortInt, ftByte, ftSmallint, ftWord, ftInteger, ftAutoInc, ftLongWord, ftLargeInt, ftCurrency, ftFloat,
+    ftBoolean, ftBlob, ftGraphic..ftTypedBinary, ftOraBlob, ftOraClob, ftString, ftMemo, ftFixedChar, ftTime, ftDate,
+    ftDateTime, ftFmtBCD, ftFixedWideChar, ftWideString, ftWideMemo, ftExtended, ftSingle];
+
 begin
-  if Assigned(Field) then
+  if not Assigned(Field) then
+    exit;
+  if VarIsNull(FValue) and (FDataType in TypedValueTypes) and not (Field is TObjectField) then
+    Field.Clear
+  else
     case FDataType of
       ftUnknown  : DatabaseErrorFmt(SUnknownParamFieldType,[Name],DataSet);
       ftShortInt : Field.AsInteger:=AsShortInt;

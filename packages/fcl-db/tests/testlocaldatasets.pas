@@ -56,6 +56,10 @@ type
     procedure TestFMTBCDAsCurrency;
     // TParam.AssignFromField and AssignToField take the text of a wide memo field
     procedure TestParamWideMemo;
+    // A Null parameter assigned to a field clears the field
+    procedure TestNullParamToField;
+    // TField.Clear empties a field of a TSdfDataSet
+    procedure TestSdfClearField;
     // The message of an EUpdateError is the native error text, '%' included
     procedure TestUpdateErrorMessage;
     // PSGetUpdateException of a dataset passes on the message of the exception
@@ -614,6 +618,102 @@ begin
   finally
     lParam.Free;
     lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestNullParamToField;
+var
+  lData: TMemDataset;
+  lParam: TParam;
+  lRaised: Boolean;
+
+  procedure CheckNull(const aName: string; aType: TFieldType);
+  begin
+    lParam.DataType:=aType;
+    lParam.Value:=Null;
+    lData.FieldByName(aName).Assign(lParam);
+    AssertTrue(aName+' after Assign of a Null parameter',lData.FieldByName(aName).IsNull);
+  end;
+
+begin
+  lData:=TMemDataset.Create(nil);
+  lParam:=TParam.Create(nil);
+  try
+    lData.FieldDefs.Add('I',ftInteger);
+    lData.FieldDefs.Add('B',ftBoolean);
+    lData.FieldDefs.Add('D',ftDateTime);
+    lData.FieldDefs.Add('S',ftString,10);
+    lData.CreateTable;
+    lData.Open;
+    lData.AppendRecord([5,True,Now,'x']);
+    lData.Edit;
+    CheckNull('I',ftInteger);
+    CheckNull('B',ftBoolean);
+    CheckNull('D',ftDateTime);
+    CheckNull('S',ftString);
+    // a cleared parameter is not Null, but empty
+    lParam.DataType:=ftInteger;
+    lParam.Clear;
+    lData.FieldByName('I').Assign(lParam);
+    AssertFalse('I after Assign of a cleared parameter',lData.FieldByName('I').IsNull);
+    lParam.AsInteger:=7;
+    lData.FieldByName('I').Assign(lParam);
+    AssertEquals('I after Assign of a parameter with a value',7,lData.FieldByName('I').AsInteger);
+    // the type of the parameter still decides
+    lParam.DataType:=ftDataSet;
+    lParam.Value:=Null;
+    lData.FieldByName('I').Assign(lParam);
+    AssertEquals('I after Assign of a Null dataset parameter',7,lData.FieldByName('I').AsInteger);
+    lParam.DataType:=ftUnknown;
+    lParam.Value:=Null;
+    lRaised:=False;
+    try
+      lData.FieldByName('I').Assign(lParam);
+    except
+      on E: EDatabaseError do
+        lRaised:=True;
+    end;
+    AssertTrue('A Null parameter without a type is refused',lRaised);
+    lData.Cancel;
+  finally
+    lParam.Free;
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestSdfClearField;
+var
+  lData: TSdfDataSet;
+  lLines: TStringList;
+  lFileName: string;
+begin
+  lFileName:=GetTempFileName;
+  lLines:=TStringList.Create;
+  try
+    lLines.Add('x,1');
+    lLines.SaveToFile(lFileName);
+  finally
+    lLines.Free;
+  end;
+  lData:=TSdfDataSet.Create(nil);
+  try
+    lData.Schema.Add('S');
+    lData.Schema.Add('N');
+    lData.FileName:=lFileName;
+    lData.Open;
+    AssertEquals('The field before Clear','x',lData.FieldByName('S').AsString);
+    lData.Edit;
+    lData.FieldByName('S').Clear;
+    AssertTrue('The field after Clear',lData.FieldByName('S').IsNull);
+    lData.Post;
+    AssertTrue('The field after Post',lData.FieldByName('S').IsNull);
+    lData.Delete;
+    AssertTrue('No record',lData.IsEmpty);
+    lData.FieldByName('S').NewValue:=Null;
+    lData.Close;
+  finally
+    lData.Free;
+    DeleteFile(lFileName);
   end;
 end;
 

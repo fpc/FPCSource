@@ -734,10 +734,11 @@ end;
 procedure TFixedFormatDataSet.SetFieldData(Field: TField; Buffer: Pointer);
 var
   RecBuf: PAnsiChar;
+  HasRecord: Boolean;
 begin
   if not (State in dsWriteModes) then
     DatabaseErrorFmt(SNotEditing, [Name], Self);
-  GetActiveRecBuf(TRecordBuffer(RecBuf));
+  HasRecord := GetActiveRecBuf(TRecordBuffer(RecBuf));
   if Field.FieldNo > 0 then
   begin
     if State = dsCalcFields then
@@ -746,10 +747,13 @@ begin
       DatabaseErrorFmt(SReadOnlyField, [Field.DisplayName]);
     if State in [dsEdit, dsInsert, dsNewValue] then
       Field.Validate(Buffer);
-    if Assigned(Buffer) and (Field.FieldKind <> fkInternalCalc) then
+    if HasRecord and (Field.FieldKind <> fkInternalCalc) then
     begin
       SetFieldOfs(TRecordBuffer(RecBuf), Field.FieldNo);
-      Move(Buffer^, RecBuf[0], Field.DataSize);
+      if Assigned(Buffer) then
+        Move(Buffer^, RecBuf[0], Field.DataSize)
+      else
+        RecBuf[0] := #0; // just ''=Null
     end;
   end
   else // fkCalculated, fkLookup
