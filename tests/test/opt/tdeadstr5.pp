@@ -1,6 +1,8 @@
 { %OPT=-O3 -Oodeadstore }
 { an assignment to a part of a variable does not make a preceding assignment
-  to the whole variable dead, the other parts keep their values }
+  to the whole variable dead, the other parts keep their values; the same
+  applies to an assignment to a variable typecasted to a managed type, it
+  releases the old value }
 program tdeadstr5;
 
 {$mode objfpc}
@@ -46,6 +48,22 @@ function f32(v : word) : longint;
     f32:=x;
   end;
 
+function managed(p : pointer;const s : ansistring) : boolean;
+  begin
+    p:=nil;
+    ansistring(p):=s;
+    result:=ansistring(p)=s;
+    ansistring(p):='';
+  end;
+
+function managedintf(p : pointer;const i : IInterface) : boolean;
+  begin
+    p:=nil;
+    IInterface(p):=i;
+    result:=IInterface(p)=i;
+    IInterface(p):=nil;
+  end;
+
 begin
   if f64(5)<>$1122334400000005 then
     halt(1);
@@ -53,5 +71,9 @@ begin
     halt(2);
   if fout<>$1122334400000005 then
     halt(3);
+  if not(managed(pointer(1),paramstr(0))) then
+    halt(4);
+  if not(managedintf(pointer(1),TInterfacedObject.Create)) then
+    halt(5);
   writeln('ok');
 end.

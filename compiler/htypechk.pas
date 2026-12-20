@@ -200,7 +200,9 @@ interface
 
     { sets varsym varstate field correctly }
     type
-      tvarstateflag = (vsf_must_be_valid,vsf_use_hints,vsf_use_hint_for_string_result);
+      tvarstateflag = (vsf_must_be_valid,vsf_use_hints,vsf_use_hint_for_string_result,
+        { the location is read and written, even if it is already marked as written only }
+        vsf_modify);
       tvarstateflags = set of tvarstateflag;
     procedure set_varstate(p:tnode;newstate:tvarstate;varstateflags:tvarstateflags);
 
@@ -1286,7 +1288,15 @@ implementation
                      end;
                    else
                      ;
-               end;
+                 end;
+                 { the old value is read when it is finalized }
+                 if (newstate=vs_written) and
+                   ttypeconvnode(p).writes_unmanaged_as_managed then
+                   begin
+                     newstate:=vs_readwritten;
+                     { mark_write set already nf_write, but the variable is read as well }
+                     varstateflags:=varstateflags+[vsf_must_be_valid,vsf_modify];
+                   end;
                  p:=tunarynode(p).left;
                end;
              subscriptn :
@@ -1390,7 +1400,7 @@ implementation
                    vs_written:
                      include(tloadnode(p).flags,nf_write);
                    vs_readwritten:
-                     if not(nf_write in tloadnode(p).flags) then
+                     if (vsf_modify in varstateflags) or not(nf_write in tloadnode(p).flags) then
                        include(tloadnode(p).flags,nf_modify);
                    else
                      ;

@@ -72,6 +72,10 @@ interface
           function pass_typecheck:tnode;override;
           function simplify(forinline : boolean):tnode; override;
           procedure mark_write;override;
+          { returns true if a write through the conversion writes a location
+            of a non-managed type as a managed type, e.g. ansistring(p):=s: then
+            the old value is finalized, so it is read as well }
+          function writes_unmanaged_as_managed:boolean;
           function docompare(p: tnode) : boolean; override;
           function retains_value_location:boolean;
           function assign_allowed:boolean;
@@ -4161,6 +4165,15 @@ implementation
       begin
         if not(convtype=tc_pointer_2_array) then
           left.mark_write;
+      end;
+
+
+    function ttypeconvnode.writes_unmanaged_as_managed:boolean;
+      begin
+        { nothing guarantees that the location contains a valid value of the
+          managed type, so its old value matters }
+        result:=is_managed_type(resultdef) and
+          not(is_managed_type(left.resultdef));
       end;
 
     function ttypeconvnode.first_cord_to_pointer : tnode;
