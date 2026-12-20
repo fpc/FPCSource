@@ -342,14 +342,14 @@ interface
 
           { An earlier node optimisation turns (x and const) = x into (x and const) <> 0
             if PopCnt(const) = 1, so don't bother checking anything other than 0 }
-          if (compvaln.value.svalue<>0) or (nodetype in [gten,ltn]) or
+          if (compvaln.value.AsInt64<>0) or (nodetype in [gten,ltn]) or
             { If the condition is <= or >, the optimisation can still work as
               long as the bit in question isn't the sign bit }
             (
               (nodetype in [gtn,lten]) and
               (
-                ((inputn.location.size=OS_S64) and (andconstn.value.svalue=$8000000000000000)) or
-                (not (inputn.location.size in [OS_64,OS_S64,OS_32]) and (longword(andconstn.value.uvalue)=$80000000))
+                ((inputn.location.size=OS_S64) and (andconstn.value.AsInt64=Int64($8000000000000000))) or
+                (not (inputn.location.size in [OS_64,OS_S64,OS_32]) and (andconstn.value.AsDWord=$80000000))
               )
             )
             then
@@ -363,7 +363,7 @@ interface
 
           hlcg.location_force_reg(current_asmdata.CurrAsmList,inputn.location,inputn.resultdef,inputn.resultdef,true);
 
-          if not is_shifter_const(andconstn.value.svalue, inputn.location.size) then
+          if not is_shifter_const(andconstn.value.AsInt64, inputn.location.size) then
             begin
               secondpass(andconstn);
               hlcg.location_force_reg(current_asmdata.CurrAsmList,andconstn.location,andconstn.resultdef,andconstn.resultdef,false);
@@ -372,7 +372,7 @@ interface
           else
             begin
               Include(andconstn.transientflags,tnf_do_not_execute);
-              current_asmdata.CurrAsmList.concat(taicpu.op_reg_const(A_TST,inputn.location.register,andconstn.value.svalue));
+              current_asmdata.CurrAsmList.concat(taicpu.op_reg_const(A_TST,inputn.location.register,andconstn.value.AsInt64));
             end;
 
           location_reset(location,LOC_FLAGS,OS_NO);

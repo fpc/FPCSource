@@ -151,7 +151,7 @@ implementation
                if divider = NR_NO then
                  begin
                    divider:=cg.getintregister(current_asmdata.CurrAsmList,opsize);
-                   cg.a_load_const_reg(current_asmdata.CurrAsmList,opsize,tordconstnode(right).value.svalue,divider);
+                   cg.a_load_const_reg(current_asmdata.CurrAsmList,opsize,tordconstnode(right).value.AsInt64,divider);
                  end;
 
                current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg(op,resultreg,numerator,divider));
@@ -253,13 +253,13 @@ implementation
                     if (nodetype=modn) then { Signed mod doesn't work properly }
                       begin
                         divider:=cg.getintregister(current_asmdata.CurrAsmList,opsize);
-                        cg.a_load_const_reg(current_asmdata.CurrAsmList,opsize,tordconstnode(right).value.svalue,divider);
+                        cg.a_load_const_reg(current_asmdata.CurrAsmList,opsize,tordconstnode(right).value.AsInt64,divider);
                         genOrdConstNodeDiv;
                       end
                     else
                       begin
                         { Read signed value to avoid Internal Error 200706094 }
-                        dividend := tordconstnode(right).value.svalue;
+                        dividend := tordconstnode(right).value.AsInt64;
 
                         calc_divconst_magic_signed(resultdef.size * 8, dividend, reciprocal_signed, shift);
                         cg.a_load_const_reg(current_asmdata.CurrAsmList, opsize, reciprocal_signed, resultreg);
@@ -334,7 +334,7 @@ implementation
                   end
                 else
                   begin
-                    calc_divconst_magic_unsigned(resultdef.size * 8, tordconstnode(right).value, reciprocal, magic_add, shift);
+                    calc_divconst_magic_unsigned(resultdef.size * 8, tordconstnode(right).value.AsQWord, reciprocal, magic_add, shift);
                     { Add explicit typecast to tcgint type, to avoid range or overflow check }
                     cg.a_load_const_reg(current_asmdata.CurrAsmList, opsize, tcgint(reciprocal), resultreg);
                     { UMULH is only available for the full 64-bit registers }
@@ -355,7 +355,7 @@ implementation
                     if (nodetype=modn) then
                       begin
                         divider:=cg.getintregister(current_asmdata.CurrAsmList,opsize);
-                        cg.a_load_const_reg(current_asmdata.CurrAsmList,opsize,tordconstnode(right).value.svalue,divider);
+                        cg.a_load_const_reg(current_asmdata.CurrAsmList,opsize,tordconstnode(right).value.AsInt64,divider);
                       end;
 
                     if magic_add then
@@ -442,7 +442,7 @@ implementation
             if divider = NR_NO then
               begin
                 divider:=cg.getintregister(current_asmdata.CurrAsmList,opsize);
-                cg.a_load_const_reg(current_asmdata.CurrAsmList,opsize,tordconstnode(right).value.svalue,divider);
+                cg.a_load_const_reg(current_asmdata.CurrAsmList,opsize,tordconstnode(right).value.AsInt64,divider);
               end;
 
             current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg_reg_reg(A_MSUB,resultreg,

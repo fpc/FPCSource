@@ -86,7 +86,7 @@ implementation
             { need we to test the first value }
             if first and (t^._low>get_min_value(left.resultdef)) then
               begin
-                cg.a_cmp_const_reg_label(current_asmdata.CurrAsmList,opcgsize,jmp_lt,aint(t^._low.svalue),hregister,elselabel);
+                cg.a_cmp_const_reg_label(current_asmdata.CurrAsmList,opcgsize,jmp_lt,aint(t^._low.AsInt64),hregister,elselabel);
               end;
             if t^._low=t^._high then
               begin
@@ -96,7 +96,7 @@ implementation
                    begin
                      { use unsigned_opcgsize here to avoid unnecessary sign extensions, at this place hregister will never be negative, because
                        then genlinearlist wouldn't be used }
-                     cg.a_op_const_reg_reg_checkoverflow(current_asmdata.CurrAsmList, OP_SUB, unsigned_opcgsize, aint(t^._low.svalue-last.svalue), hregister, hregister,
+                     cg.a_op_const_reg_reg_checkoverflow(current_asmdata.CurrAsmList, OP_SUB, unsigned_opcgsize, aint(t^._low.AsInt64-last.AsInt64), hregister, hregister,
                        true,ovloc);
                      cg.a_jmp_flags(current_asmdata.CurrAsmList,F_EQ,blocklabel(t^.blockid));
                    end;
@@ -115,7 +115,7 @@ implementation
                         begin
                           { use unsigned_opcgsize here to avoid unnecessary sign extensions, at this place hregister will never be negative, because
                             then genlinearlist wouldn't be use }
-                          cg.a_op_const_reg_reg_checkoverflow(current_asmdata.CurrAsmList, OP_SUB, unsigned_opcgsize, aint(t^._low.svalue), hregister, hregister,
+                          cg.a_op_const_reg_reg_checkoverflow(current_asmdata.CurrAsmList, OP_SUB, unsigned_opcgsize, aint(t^._low.AsInt64), hregister, hregister,
                             true,ovloc);
                         end;
                    end
@@ -127,17 +127,17 @@ implementation
 
                      { use unsigned_opcgsize here to avoid unnecessary sign extensions, at this place hregister will never be negative, because
                        then genlinearlist wouldn't be use }
-                     cg.a_op_const_reg_reg_checkoverflow(current_asmdata.CurrAsmList, OP_SUB, unsigned_opcgsize, aint(t^._low.svalue - last.svalue), hregister, hregister,
+                     cg.a_op_const_reg_reg_checkoverflow(current_asmdata.CurrAsmList, OP_SUB, unsigned_opcgsize, aint(t^._low.AsInt64 - last.AsInt64), hregister, hregister,
                        true,ovloc);
                      { no jump necessary here if the new range starts at }
                      { at the value following the previous one           }
-                     if (aint(t^._low.svalue - last.svalue) <> 1) or
+                     if (aint(t^._low.AsInt64 - last.AsInt64) <> 1) or
                         (not lastrange) then
                        cg.a_jmp_flags(current_asmdata.CurrAsmList,cond_lt,elselabel);
                    end;
                  { use unsigned_opcgsize here to avoid unnecessary sign extensions, at this place hregister will never be negative, because
                    then genlinearlist wouldn't be use }
-                 cg.a_op_const_reg_reg_checkoverflow(current_asmdata.CurrAsmList,OP_SUB,unsigned_opcgsize,aint(t^._high.svalue - t^._low.svalue), hregister, hregister,
+                 cg.a_op_const_reg_reg_checkoverflow(current_asmdata.CurrAsmList,OP_SUB,unsigned_opcgsize,aint(t^._high.AsInt64 - t^._low.AsInt64), hregister, hregister,
                    true,ovloc);
                  cg.a_jmp_flags(current_asmdata.CurrAsmList,cond_le,blocklabel(t^.blockid));
 
@@ -202,7 +202,7 @@ implementation
           if assigned(t^.less) then
             genitem(list,t^.less);
           { fill possible hole }
-          i:=last.svalue+1;
+          i:=last.AsInt64+1;
           while i<=t^._low.svalue-1 do
             begin
               if target_info.system=system_aarch64_win64 then
@@ -211,7 +211,7 @@ implementation
                 list.concat(Tai_const.Create_rel_sym(jtitemconsttype,tablelabel,elselabel));
               inc(i);
             end;
-          i:=t^._low.svalue;
+          i:=t^._low.AsInt64;
           while i<=t^._high.svalue do
             begin
               if target_info.system=system_aarch64_win64 then
