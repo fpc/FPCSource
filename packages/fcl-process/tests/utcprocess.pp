@@ -39,6 +39,8 @@ type
     procedure TestSimple;
     procedure TestSimpleParam;
     Procedure TestExitStatus;
+    Procedure TestCurrentDirectory;
+    Procedure TestCurrentDirectoryNotExist;
     Procedure TestWaitFor;
     Procedure TestOptionWaitOnExit;
     Procedure TestTerminate;
@@ -197,6 +199,42 @@ begin
   Proc.Execute;
   Proc.WaitOnExit;
   AssertEquals('Exit code',23,Proc.ExitCode);
+end;
+
+procedure TTestProcess.TestCurrentDirectory;
+// run a helper in a directory with a non ASCII name
+var
+  Dir, FN : String;
+begin
+  Dir:=GetTestFile('fpcproc_'#$C3#$A4#$C3#$B6#$C3#$BC);
+  FN:=IncludeTrailingPathDelimiter(Dir)+fntouch;
+  if not DirectoryExists(Dir) then
+    AssertTrue('Create directory '+Dir,CreateDir(Dir));
+  DeleteFile(FN);
+  try
+    Proc.Executable:=GetHelper(dotouch);
+    Proc.CurrentDirectory:=Dir;
+    Proc.Execute;
+    WaitForProcess(Proc);
+    AssertEquals('Exit code',0,Proc.ExitCode);
+    WaitForFile(FN);
+    AssertFileContent(FN,fntouch);
+  finally
+    DeleteFile(FN);
+    RemoveDir(Dir);
+  end;
+end;
+
+procedure TTestProcess.TestCurrentDirectoryNotExist;
+// the child cannot change to the directory and exits with 127
+begin
+  {$IFDEF UNIX}
+  Proc.Executable:=GetHelper(dotouch);
+  Proc.CurrentDirectory:=GetTestFile('fpcproc_doesnotexist_'#$C3#$A4);
+  Proc.Execute;
+  Proc.WaitOnExit;
+  AssertEquals('Exit code',127,Proc.ExitCode);
+  {$ENDIF}
 end;
 
 procedure TTestProcess.TestWaitFor;

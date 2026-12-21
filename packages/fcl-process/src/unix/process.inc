@@ -349,7 +349,8 @@ Var
   Argv     : PPAnsiChar;
   FoundName,
   PName    : String;
-  SysCurrentDir: String;
+  SysCurrentDir,
+  SysPName : RawByteString;
 
 begin
   FDescriptors[phtInput].PrepareHandles;
@@ -382,8 +383,11 @@ begin
             raise EProcess.CreateFmt(SErrNoSuchProgram,[PName]);
         end;
 
-        // convert FCurrentDirectory codepage before fpFork, otherwise risk of deadlock with
-        // other thread also converting strings
+        { Convert all strings before fpFork: the child must not convert strings or
+          allocate memory, because another thread may hold the heap or iconv lock
+          during the fork. Only the forking thread exists in the child, so such a
+          lock is never released there -> deadlock. }
+        SysPName:=ToSingleByteFileSystemEncodedFileName(PName);
         if (FCurrentDirectory<>'') then
           SysCurrentDir:=ToSingleByteFileSystemEncodedFileName(FCurrentDirectory)
         else
@@ -426,15 +430,13 @@ begin
             { We're in the child }
             if (SysCurrentDir<>'') then
                begin
-{$push}{$i-}
-                 ChDir(SysCurrentDir);
                  { exit if the requested working directory does not exist (can
                    use DirectoryExists, that would not be atomic; cannot change
                    before forking because that would also change the CWD of the
-                   parent, which could influence other threads }
-                 if ioresult<>0 then
+                   parent, which could influence other threads.
+                   Use the PAnsiChar syscall, ChDir would convert the string. }
+                 if fpchdir(PAnsiChar(SysCurrentDir))<>0 then
                    fpexit(127);
-{$pop}
                end;
             if FDescriptors[phtInput].ResolveProcessHandle<>StdInputHandle then
                begin
@@ -460,10 +462,12 @@ begin
               FForkEvent(Self);
             if (poRunSuspended in Options) then
               fpkill(fpgetpid,SIGSTOP);
+            { use the PAnsiChar syscall, the RawByteString overloads of the
+              unit Unix convert the filename }
             if FEnv<>Nil then
-              fpexecve(PName,Argv,Fenv)
+              fpexecve(PAnsiChar(SysPName),Argv,FEnv)
             else
-              fpexecv(PName,argv);
+              fpexecve(PAnsiChar(SysPName),Argv,envp);
             fpExit(127);
           end
       Finally
