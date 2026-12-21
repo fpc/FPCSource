@@ -623,6 +623,7 @@ var
   ClearCode,
   EOICode: Word;
   ContProgress: Boolean;
+  lEndOfData: Boolean;
 
 begin
   DataComp:=nil;
@@ -630,6 +631,8 @@ begin
   try
     // read dictionary size
     Stream.read(FInitialCodeSize, 1);
+    if (FInitialCodeSize < 2) or (FInitialCodeSize > 11) then
+      raise Exception.Create('Invalid GIF LZW code size');
 
     // search end of compressor table
     OldPos:=Stream.Position;
@@ -640,7 +643,6 @@ begin
       begin
         inc(PackedSize, B);
         Stream.Seek(B, soFromCurrent);
-        CodeMask := (1 shl CodeSize) - 1;
       end;
     until (B = 0)  or (Stream.Position>=Stream.Size);
 
@@ -690,17 +692,21 @@ begin
     FirstChar := 0;
     Data := 0;
     Bits := 0;
+    lEndOfData := False;
     // LZW decompression gif
-    while (UnpackedSize > 0) and (PackedSize > 0) do
+    while (UnpackedSize > 0) and (PackedSize > 0) and not lEndOfData do
     begin
       Inc(Data, SourcePtr^ shl Bits);
       Inc(Bits, 8);
-      while Bits >= CodeSize do
+      while (Bits >= CodeSize) and (UnpackedSize > 0) do
       begin
         Code := Data and CodeMask;
         Data := Data shr CodeSize;
         Dec(Bits, CodeSize);
-        if Code = EOICode then Break;
+        // End of information, or a code that is not in the table yet
+        lEndOfData := (Code = EOICode) or (Code > FreeCode)
+                      or ((OldCode = 4096) and (Code > ClearCode));
+        if lEndOfData then Break;
         if Code = ClearCode then
         begin
           CodeSize := FInitialCodeSize + 1;
@@ -709,7 +715,6 @@ begin
           OldCode := 4096;
           Continue;
         end;
-        if Code > FreeCode then Break;
         if OldCode = 4096 then
         begin
           FirstChar := Suffix[Code];
@@ -735,21 +740,27 @@ begin
         FirstChar := Suffix[Code];
         StackPointer^ := FirstChar;
         Inc(StackPointer);
-        Prefix[FreeCode] := OldCode;
-        Suffix[FreeCode] := FirstChar;
-        if (FreeCode = CodeMask) and
-           (CodeSize < 12) then
+        if FreeCode < 4096 then
         begin
-          Inc(CodeSize);
-          CodeMask := (1 shl CodeSize) - 1;
+          Prefix[FreeCode] := OldCode;
+          Suffix[FreeCode] := FirstChar;
+          if (FreeCode = CodeMask) and
+             (CodeSize < 12) then
+          begin
+            Inc(CodeSize);
+            CodeMask := (1 shl CodeSize) - 1;
+          end;
+          Inc(FreeCode);
         end;
-        if FreeCode < 4095 then Inc(FreeCode);
         OldCode := InCode;
         repeat
           Dec(StackPointer);
-          Target^ := StackPointer^;
-          Inc(Target);
-          Dec(UnpackedSize);
+          if UnpackedSize > 0 then
+          begin
+            Target^ := StackPointer^;
+            Inc(Target);
+            Dec(UnpackedSize);
+          end;
         until StackPointer = @Stack;
       end;
       Inc(SourcePtr);

@@ -81,7 +81,52 @@ type
     procedure TestAPlacedFrameWithoutCompositingKeepsItsOwnSize;
   end;
 
+  { LZW data written code by code: data that ends early, says too much or
+    fills the code table. }
+  TTestGIFLZWData = class(TTestCase)
+  private
+    FImage: TFPMemoryImage;
+    FReader: TFPReaderGif;
+    FStream: TMemoryStream;
+    FData: array of Byte;
+    FBits: Cardinal;
+    FBitCount: Integer;
+    // Appends a code of aSize bits to the LZW data, low bit first.
+    procedure AddCode(aCode: Cardinal; aSize: Integer);
+    // Puts a GIF of one frame of that size with a table of red, green,
+    // blue and yellow and the LZW data added in FStream.
+    procedure BuildFrame(aWidth, aHeight: Integer; aMinCodeSize: Byte);
+    // Reads FStream into FImage and returns the message of the exception
+    // raised, or an empty string.
+    function ReadFrame: String;
+    // The colour of the pixel of FImage, as a triple of 8-bit channels.
+    function ColorAt(aX, aY: Integer): String;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    // The data of issue 42244: a code past the table, then codes that are not in it yet
+    procedure TestACodeNotInTheTableEndsTheData;
+    // The first code after a clear code is a code that is not in the table yet
+    procedure TestAFirstCodeNotInTheTableEndsTheData;
+    // Codes that make more pixels than the frame holds
+    procedure TestPixelsPastTheFrameAreDropped;
+    // Codes after the end of information code
+    procedure TestNothingIsReadAfterTheEnd;
+    // The code table is full and its last code is used again (issue 42241)
+    procedure TestAFullCodeTableStaysAsItIs;
+    // LZW code sizes outside 2..11
+    procedure TestAWrongCodeSizeIsRefused;
+  end;
+
 implementation
+
+const
+  Red = '255,0,0,255';
+  Green = '0,255,0,255';
+  Blue = '0,0,255,255';
+  Yellow = '255,255,0,255';
+
 
 // A colour of 8-bit channels, opaque.
 function RGB(aRed, aGreen, aBlue: Byte): TFPColor;
@@ -566,7 +611,245 @@ begin
 end;
 
 
+{ TTestGIFLZWData }
+
+procedure TTestGIFLZWData.SetUp;
+
+begin
+  inherited SetUp;
+  FReader := TFPReaderGif.Create;
+  FStream := TMemoryStream.Create;
+  FImage := TFPMemoryImage.Create(0, 0);
+  FData := nil;
+  FBits := 0;
+  FBitCount := 0;
+end;
+
+
+procedure TTestGIFLZWData.TearDown;
+
+begin
+  FreeAndNil(FImage);
+  FreeAndNil(FReader);
+  FreeAndNil(FStream);
+  inherited TearDown;
+end;
+
+
+procedure TTestGIFLZWData.AddCode(aCode: Cardinal; aSize: Integer);
+
+begin
+  FBits := FBits or (aCode shl FBitCount);
+  Inc(FBitCount, aSize);
+  while FBitCount >= 8 do
+    begin
+    SetLength(FData, Length(FData) + 1);
+    FData[High(FData)] := FBits and $FF;
+    FBits := FBits shr 8;
+    Dec(FBitCount, 8);
+    end;
+end;
+
+
+procedure TTestGIFLZWData.BuildFrame(aWidth, aHeight: Integer;
+  aMinCodeSize: Byte);
+
+var
+  lText: String;
+  lPos, lCount: Integer;
+
+begin
+  if FBitCount > 0 then
+    AddCode(0, 8 - FBitCount);
+  FStream.Clear;
+  lText := 'GIF89a';
+  FStream.WriteBuffer(lText[1], 6);
+  FStream.WriteWord(NtoLE(Word(aWidth)));
+  FStream.WriteWord(NtoLE(Word(aHeight)));
+  FStream.WriteByte($81);
+  FStream.WriteByte(0);
+  FStream.WriteByte(0);
+  FStream.WriteByte(255); FStream.WriteByte(0); FStream.WriteByte(0);
+  FStream.WriteByte(0); FStream.WriteByte(255); FStream.WriteByte(0);
+  FStream.WriteByte(0); FStream.WriteByte(0); FStream.WriteByte(255);
+  FStream.WriteByte(255); FStream.WriteByte(255); FStream.WriteByte(0);
+  FStream.WriteByte($2C);
+  FStream.WriteWord(0);
+  FStream.WriteWord(0);
+  FStream.WriteWord(NtoLE(Word(aWidth)));
+  FStream.WriteWord(NtoLE(Word(aHeight)));
+  FStream.WriteByte(0);
+  FStream.WriteByte(aMinCodeSize);
+  lPos := 0;
+  while lPos < Length(FData) do
+    begin
+    lCount := Length(FData) - lPos;
+    if lCount > 255 then
+      lCount := 255;
+    FStream.WriteByte(lCount);
+    FStream.WriteBuffer(FData[lPos], lCount);
+    Inc(lPos, lCount);
+    end;
+  FStream.WriteByte(0);
+  FStream.WriteByte($3B);
+  FStream.Position := 0;
+end;
+
+
+function TTestGIFLZWData.ReadFrame: String;
+
+begin
+  Result := '';
+  try
+    FImage.LoadFromStream(FStream, FReader);
+  except
+    on E: Exception do
+      Result := E.Message;
+  end;
+end;
+
+
+function TTestGIFLZWData.ColorAt(aX, aY: Integer): String;
+
+begin
+  Result := ColorText(FImage.Colors[aX, aY]);
+end;
+
+
+procedure TTestGIFLZWData.TestACodeNotInTheTableEndsTheData;
+
+begin
+  FData := [$B7, $01];
+  BuildFrame(1, 1, 2);
+  AssertEquals('the frame is read', '', ReadFrame);
+  AssertEquals('of one pixel', 1, FImage.Width);
+  AssertEquals('which nothing was decoded into', Red, ColorAt(0, 0));
+end;
+
+
+procedure TTestGIFLZWData.TestAFirstCodeNotInTheTableEndsTheData;
+
+begin
+  AddCode(4, 3);
+  AddCode(2, 3);
+  AddCode(4, 3);
+  AddCode(6, 3);
+  AddCode(1, 3);
+  BuildFrame(3, 1, 2);
+  AssertEquals('the frame is read', '', ReadFrame);
+  AssertEquals('the pixel before the clear code', Blue, ColorAt(0, 0));
+  AssertEquals('nothing is decoded from the code after it', Red, ColorAt(1, 0));
+  AssertEquals('nor from the codes after that', Red, ColorAt(2, 0));
+end;
+
+
+procedure TTestGIFLZWData.TestPixelsPastTheFrameAreDropped;
+
+begin
+  // Clear, 1, then codes 6 to 9 that each make one pixel more than the one before: 15 pixels
+  AddCode(4, 3);
+  AddCode(1, 3);
+  AddCode(6, 3);
+  AddCode(7, 3);
+  AddCode(8, 4);
+  AddCode(9, 4);
+  AddCode(5, 4);
+  BuildFrame(2, 1, 2);
+  AssertEquals('the frame is read', '', ReadFrame);
+  AssertEquals('the first pixel', Green, ColorAt(0, 0));
+  AssertEquals('the second', Green, ColorAt(1, 0));
+end;
+
+
+procedure TTestGIFLZWData.TestNothingIsReadAfterTheEnd;
+
+var
+  I: Integer;
+
+begin
+  AddCode(4, 3);
+  AddCode(3, 3);
+  AddCode(5, 3);
+  for I := 1 to 4 do
+    AddCode(2, 3);
+  BuildFrame(3, 1, 2);
+  AssertEquals('the frame is read', '', ReadFrame);
+  AssertEquals('the pixel before the end', Yellow, ColorAt(0, 0));
+  AssertEquals('the codes after the end are not read', Red, ColorAt(1, 0));
+  AssertEquals('none of them', Red, ColorAt(2, 0));
+end;
+
+
+procedure TTestGIFLZWData.TestAFullCodeTableStaysAsItIs;
+
+const
+  cLiterals = 4091;
+  cRepeats = 3;
+  cColors: array[0..3] of String = (Red, Green, Blue, Yellow);
+
+var
+  I, lSize: Integer;
+  lFree, lMask: Cardinal;
+
+begin
+  // Literals i mod 4 fill codes 6..4095; code 4095 is then literal 4089 followed by literal 4090
+  lSize := 3;
+  lFree := 6;
+  lMask := 7;
+  AddCode(4, lSize);
+  for I := 0 to cLiterals - 1 do
+    begin
+    AddCode(I mod 4, lSize);
+    if (I > 0) and (lFree < 4096) then
+      begin
+      if (lFree = lMask) and (lSize < 12) then
+        begin
+        Inc(lSize);
+        lMask := (1 shl lSize) - 1;
+        end;
+      Inc(lFree);
+      end;
+    end;
+  AssertEquals('the literals fill the table', 4096, lFree);
+  for I := 1 to cRepeats do
+    AddCode(4095, lSize);
+  AddCode(5, lSize);
+  BuildFrame(cLiterals + 2 * cRepeats, 1, 2);
+  AssertEquals('the frame is read', '', ReadFrame);
+  AssertEquals('the last literal', cColors[(cLiterals - 1) mod 4],
+    ColorAt(cLiterals - 1, 0));
+  for I := 0 to cRepeats - 1 do
+    begin
+    AssertEquals(Format('code 4095 number %d, first pixel', [I + 1]),
+      cColors[(cLiterals - 2) mod 4], ColorAt(cLiterals + 2 * I, 0));
+    AssertEquals(Format('code 4095 number %d, second pixel', [I + 1]),
+      cColors[(cLiterals - 1) mod 4], ColorAt(cLiterals + 2 * I + 1, 0));
+    end;
+end;
+
+
+procedure TTestGIFLZWData.TestAWrongCodeSizeIsRefused;
+
+const
+  cSizes: array[0..3] of Byte = (0, 1, 12, 200);
+
+var
+  I: Integer;
+
+begin
+  for I := 0 to High(cSizes) do
+    begin
+    FData := [$FF, $FF, $FF];
+    FBitCount := 0;
+    BuildFrame(1, 1, cSizes[I]);
+    AssertEquals(Format('LZW code size %d', [cSizes[I]]),
+      'Invalid GIF LZW code size', ReadFrame);
+    end;
+end;
+
+
 initialization
   RegisterTest('gifread', TTestGIFFrames);
   RegisterTest('gifread', TTestGIFSingleImage);
+  RegisterTest('gifread', TTestGIFLZWData);
 end.
