@@ -454,7 +454,7 @@ begin
                end;
             if not (poStdErrToOutPut in Options) and (FDescriptors[phtError].ResolveProcessHandle<>StdErrorHandle) then
                begin
-               if FDescriptors[phtOutput].IOType=iotPipe then
+               if FDescriptors[phtError].IOType=iotPipe then
                  FDescriptors[phtError].CloseOurHandle;
                safefpdup2(FDescriptors[phtError].ResolveProcessHandle,2);
                end;

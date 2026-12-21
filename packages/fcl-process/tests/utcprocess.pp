@@ -72,6 +72,7 @@ type
     Procedure TestCloseInputStream;
     Procedure TestCloseOutputStream;
     Procedure TestCloseStderrStream;
+    Procedure TestCloseStderrPipeOutputFile;
     // Activates a process without executable or command line.
     Procedure TestActivateWithoutExecutable;
   end;
@@ -828,6 +829,25 @@ begin
   WaitForProcess(Proc);
 end;
 
+procedure TTestProcess.TestCloseStderrPipeOutputFile;
+// Stderr is a pipe, output is not. The child must close our end of the stderr
+// pipe, otherwise it holds a reader itself, and when we close our end, it
+// does not get a broken pipe, but blocks forever when the pipe buffer is full.
+begin
+  Proc.Executable:=GetHelper(genout);
+  // write about 1 MB to stderr, more than a pipe buffer can hold
+  Proc.Parameters.Add('-100000');
+  Proc.OutputDescriptor.FileName:=GetTestFile(fntestoutput);
+  Proc.ErrorDescriptor.IOType:=iotPipe;
+  Proc.Execute;
+  try
+    Proc.CloseStderr;
+    AssertTrue('Process did not terminate after CloseStderr',Proc.WaitOnExit(10000));
+  finally
+    if Proc.Running then
+      Proc.Terminate(1);
+  end;
+end;
 
 procedure TTestProcess.TestActivateWithoutExecutable;
 
