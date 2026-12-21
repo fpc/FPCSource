@@ -1336,7 +1336,8 @@ IMPLEMENTATION
     var
 {$ifndef use_ansistring}
       lav : {$ifopt r+} 0..high ( aValue ) {$else} Integer {$endif};
-      i   : {$ifopt r+} 0..high ( aValue ) {$else} Integer {$endif};
+      { + 1, here and in pfnb: the position behind a sign that ends the longest text }
+      i   : {$ifopt r+} 0..high ( aValue ) + 1 {$else} Integer {$endif};
 {$else}
       lav : {$ifopt r+} longword {$else} longword {$endif};
       i   : {$ifopt r+} longword {$else} longword {$endif};
@@ -1354,7 +1355,7 @@ IMPLEMENTATION
                 lp : ARRAY [ ife ]
 {$ifndef use_ansistring}
                        of {$ifopt r+} 0..high ( aValue ) {$else} Integer {$endif};
-                pfnb : {$ifopt r+} 0..high ( aValue ) {$else} Integer {$endif};
+                pfnb : {$ifopt r+} 0..high ( aValue ) + 1 {$else} Integer {$endif};
                 ps :   {$ifopt r+} 0..high ( aValue ) {$else} Integer {$endif};
                 pse :  {$ifopt r+} 0..high ( aValue ) {$else} Integer {$endif};
                 errp : {$ifopt r+} 0..high ( aValue ) {$else} Integer {$endif};
@@ -1369,7 +1370,17 @@ IMPLEMENTATION
                 p :    {$ifopt r+} -max_exp_scanned..max_exp_scanned {$else} Integer {$endif};
                 bh : tBCD_helper;
                 nbf : Boolean;
+                expdigit : Boolean;
                end;
+
+      { stores one digit; False if it is not 0 and in front of all digits a BCD can hold.
+        A digit behind them is left out }
+      function PutDigit ( var bh : tBCD_helper; aPos, aDigit : Integer ) : Boolean;
+        begin
+          result := ( aPos >= __lo_bh ) OR ( aDigit = 0 );
+          if ( aPos >= __lo_bh ) AND ( aPos <= __hi_bh )
+            then bh.Singles[aPos] := aDigit;
+         end;
 
     begin
       result := True;
@@ -1417,26 +1428,30 @@ IMPLEMENTATION
                                                   then lp[infrac] := i;
                                                end;
                                      end;
+                                    if inife = inexp
+                                      then expdigit := True;
                                    end;
-                        ',',
-                        '.': if ch = Format.DecimalSeparator then
-                             begin
-                               if inife <> inint then result := False
-                               else inife := infrac;
-                             end;
                         'e',
                         'E': if inife = inexp
                                then result := False
                                else inife := inexp;
                         '+',
-                        '-': if ( inife = inexp ) AND ( fp[inexp] = 0 )
+                        '-': if ( inife = inexp ) AND ( pse = 0 ) AND NOT expdigit
                                then pse := i // position of exponent sign
                                else result := False;
-                        else begin
-                          result := False;
-                          errp := i;
-                         end;
+                        #0: result := False; // as a separator: there is none
+                        else if ch = Format.DecimalSeparator then
+                             begin
+                               if inife <> inint then result := False
+                               else inife := infrac;
+                             end
+                             else result := ( ch = Format.ThousandSeparator ) AND ( inife <> inexp );
                        end;
+                      if not result
+                        then begin
+                          errp := i; // the first character that is not part of a number
+                          Break;
+                         end;
                      end;
                   if not result
                     then begin
@@ -1445,6 +1460,8 @@ IMPLEMENTATION
                         if aValue[i] <> ' '
                           then result := False;
                      end;
+                  if ( inife = inexp ) AND NOT expdigit
+                    then result := False;
                   if not result
                     then EXIT;
 
@@ -1479,33 +1496,32 @@ IMPLEMENTATION
                       for i := fp[infrac] TO lp[infrac] do
                         if aValue[i] <> Format.ThousandSeparator
                           then begin
-                            if p < ( MaxFmtBCDFractionSize + 2 )
-                              then begin
-                                Inc ( p );
-                                Singles[p] := Ord ( aValue[i] ) - Ord ( '0' );
-                               end;
+                            Inc ( p );
+                            if not PutDigit ( bh, p, Ord ( aValue[i] ) - Ord ( '0' ) )
+                              then EXIT ( False );
                            end;
                      end;
-                  LDig := p;
+                  if p < 0
+                    then LDig := 0
+                    else if p > __hi_bh
+                      then LDig := __hi_bh
+                      else LDig := p;
                   p := 1 - exp;
                   if fp[inint] <> 0
                     then
                       for i := lp[inint] DOWNTO fp[inint] do
                         if aValue[i] <> Format.ThousandSeparator
                           then begin
-                            if p > - ( MaxFmtBCDFractionSize + 2 )
-                              then begin
-                                Dec ( p );
-                                Singles[p] := Ord ( aValue[i] ) - Ord ( '0' );
-                               end
-                              else result := False;
+                            Dec ( p );
+                            if not PutDigit ( bh, p, Ord ( aValue[i] ) - Ord ( '0' ) )
+                              then EXIT ( False );
                            end;
-                  if not result
-                    then EXIT;
 
-                  FDig := p;
-                  if LDig < 0
-                    then LDig := 0;
+                  if p < __lo_bh
+                    then FDig := __lo_bh
+                    else if p > 1
+                      then FDig := 1
+                      else FDig := p;
                   Plac := LDig;
                   result := pack_BCD ( bh, BCD );
                  end;
