@@ -22,6 +22,9 @@ type
     FCurrentFile: String;
     FZipStream: TMemoryStream;
     FEntryStream: TMemoryStream;
+    FOS2EACount: Integer;
+    FLastOS2EAName: AnsiString;
+    FLastOS2EAData: TBytes;
     function TempFile(const aPrefix: String): String;
     procedure DoStartFile(Sender: TObject; const aFileName: AnsiString);
     procedure DoEndFile(Sender: TObject; const aRatio: Double);
@@ -31,10 +34,22 @@ type
     procedure DoDoneStream(Sender: TObject; var aStream: TStream; aItem: TFullZipFileEntry);
     procedure DoTerminateStartFile(Sender: TObject; const aFileName: AnsiString);
     procedure DoTerminateProgress(Sender: TObject; const aPct: Double);
+    procedure DoOS2ExtendedAttributes(Sender: TObject; aItem: TFullZipFileEntry; const aData: TBytes);
     procedure CheckSmallStream(aLevel: TCompressionLevel);
     procedure CheckZipEntries(aCount: Integer; aEmpty: Boolean);
     procedure WriteBackslashZip(const aZipFile: String; aOS: Byte);
     procedure WriteOSXZip(const aZipFile: String);
+    function BuildSampleOS2FEA2List: TBytes;
+    procedure WriteOS2EAZip(const aZipFile: String; const aEntryName: AnsiString;
+      aIsDir: Boolean; const aFEA2List: TBytes; aCType: Word;
+      aForceBSize: LongWord = 0; aUseForceBSize: Boolean = False;
+      aForceCRC: LongWord = 0; aUseForceCRC: Boolean = False;
+      aTruncateLocal: Boolean = False; aCorruptDeflate: Boolean = False);
+    procedure AssertOS2EAError(const aDesc, aZipFile: String);
+    function ReadFileText(const aFileName: String): AnsiString;
+    {$IFDEF OS2}
+    procedure AssertOS2PathHasEAs(const aPath: String);
+    {$ENDIF}
     function ExaminedName(const aZipFile: String; aConvert: Boolean): String;
   protected
     procedure SetUp; override;
@@ -66,9 +81,24 @@ type
     procedure TestOSXAttributes;
     // Terminates extraction in the middle of a large entry.
     procedure TestTerminate;
+    { Extracts stored OS/2 extended attributes from a file entry. }
+    procedure TestOS2EAStored;
+    { Extracts deflated OS/2 extended attributes from file, directory, and custom-stream entries. }
+    procedure TestOS2EADeflated;
+    { Rejects invalid, corrupt, or unsupported OS/2 extended attribute blocks with EZipError. }
+    procedure TestOS2EAErrors;
   end;
 
 implementation
+
+{$IFDEF OS2}
+uses
+  {$IFDEF FPC_DOTTEDUNITS}
+  OS2Api.DosCalls;
+  {$ELSE}
+  DosCalls;
+  {$ENDIF}
+{$ENDIF}
 
 // Delete aDir with all files and directories in it
 procedure DeleteTree(const aDir: String);
@@ -108,6 +138,9 @@ begin
   FDoneStreams:=0;
   FUnZipper:=nil;
   FCurrentFile:='';
+  FOS2EACount:=0;
+  FLastOS2EAName:='';
+  FLastOS2EAData:=nil;
 end;
 
 
@@ -779,6 +812,525 @@ begin
   AssertTrue('Entry before the terminated one is extracted',FileExists(FTempDir+'a.txt'));
   AssertFalse('Partially extracted big.bin is removed',FileExists(FTempDir+'big.bin'));
   AssertFalse('Entry after the terminated one is not extracted',FileExists(FTempDir+'c.txt'));
+end;
+
+
+procedure TTestZipper.DoOS2ExtendedAttributes(Sender: TObject; aItem: TFullZipFileEntry; const aData: TBytes);
+
+begin
+  Inc(FOS2EACount);
+  FLastOS2EAName:=aItem.ArchiveFileName;
+  FLastOS2EAData:=Copy(aData);
+end;
+
+
+function CalcTestCRC32(const aData: TBytes): LongWord;
+
+var
+  lI: SizeInt;
+
+begin
+  Result:=$FFFFFFFF;
+  for lI:=0 to Length(aData)-1 do
+    Result:=Crc_32_Tab[Byte(Result xor aData[lI])] xor ((Result shr 8) and $00FFFFFF);
+  Result:=not Result;
+end;
+
+
+{ Builds a valid 32-bit OS/2 FEA2LIST containing two attributes (UID and MODE),
+  4-byte aligned via oNextEntryOffset as produced by OS/2 Info-ZIP. }
+function TTestZipper.BuildSampleOS2FEA2List: TBytes;
+
+const
+  cRaw: array[0..47] of Byte = (
+    { cbList = 48 }
+    $30, $00, $00, $00,
+    { Entry 1 at offset 4: oNext=20, fEA=0, cbName=3, cbValue=8, 'UID'#0, EAT_BINARY(4 bytes)=0 }
+    $14, $00, $00, $00, $00, $03, $08, $00,
+    Ord('U'), Ord('I'), Ord('D'), $00,
+    $FE, $FF, $04, $00, $00, $00, $00, $00,
+    { Entry 2 at offset 24: oNext=0, fEA=0, cbName=4, cbValue=8, 'MODE'#0, EAT_BINARY(4 bytes)=$81ED + 3 pad bytes }
+    $00, $00, $00, $00, $00, $04, $08, $00,
+    Ord('M'), Ord('O'), Ord('D'), Ord('E'), $00,
+    $FE, $FF, $04, $00, $ED, $81, $00, $00,
+    $00, $00, $00
+  );
+
+begin
+  Result:=nil;
+  SetLength(Result,Length(cRaw));
+  Move(cRaw[0],Result[0],Length(cRaw));
+end;
+
+
+procedure TTestZipper.WriteOS2EAZip(const aZipFile: String; const aEntryName: AnsiString;
+  aIsDir: Boolean; const aFEA2List: TBytes; aCType: Word;
+  aForceBSize: LongWord; aUseForceBSize: Boolean;
+  aForceCRC: LongWord; aUseForceCRC: Boolean;
+  aTruncateLocal: Boolean; aCorruptDeflate: Boolean);
+
+var
+  lPayload, lFileContent, lLocalExtra, lCentralExtra: TBytes;
+  lCompStream: TMemoryStream;
+  lDeflate: TCompressionStream;
+  lZip: TFileStream;
+  lBSize, lCRC, lFileCRC, lCDPos, lCDSize: LongWord;
+  lLFH: Local_File_Header_Type;
+  lCFH: Central_File_Header_Type;
+  lECD: End_of_Central_Dir_Type;
+  lEDFH: Extensible_Data_Field_Header_Type;
+  lOS2Hdr: OS2_Extra_Field_Header_Type;
+
+  procedure AppendBytes(var aBuf: TBytes; const aSrc; aLen: SizeInt);
+  var
+    lOldLen: SizeInt;
+  begin
+    if aLen<=0 then
+      Exit;
+    lOldLen:=Length(aBuf);
+    SetLength(aBuf,lOldLen+aLen);
+    Move(aSrc,aBuf[lOldLen],aLen);
+  end;
+
+begin
+  if aIsDir then
+    lFileContent:=nil
+  else
+    begin
+    SetLength(lFileContent,5);
+    Move(PAnsiChar('hello')^,lFileContent[0],5);
+    end;
+  lFileCRC:=CalcTestCRC32(lFileContent);
+
+  if aUseForceBSize then
+    lBSize:=aForceBSize
+  else
+    lBSize:=Length(aFEA2List);
+  if aUseForceCRC then
+    lCRC:=aForceCRC
+  else
+    lCRC:=CalcTestCRC32(aFEA2List);
+
+  if aCType=8 then
+    begin
+    if aCorruptDeflate then
+      begin
+      SetLength(lPayload,4);
+      lPayload[0]:=$FF;
+      lPayload[1]:=$FF;
+      lPayload[2]:=$FF;
+      lPayload[3]:=$FF;
+      end
+    else
+      begin
+      lCompStream:=TMemoryStream.Create;
+      try
+        lDeflate:=TCompressionStream.Create(clDefault,lCompStream,True);
+        try
+          if Length(aFEA2List)>0 then
+            lDeflate.WriteBuffer(aFEA2List[0],Length(aFEA2List));
+        finally
+          lDeflate.Free;
+        end;
+        SetLength(lPayload,lCompStream.Size);
+        if lCompStream.Size>0 then
+          Move(lCompStream.Memory^,lPayload[0],lCompStream.Size);
+      finally
+        lCompStream.Free;
+      end;
+      end;
+    end
+  else
+    lPayload:=Copy(aFEA2List);
+
+  { Build local $0009 extra field }
+  lLocalExtra:=nil;
+  if aTruncateLocal then
+    begin
+    lEDFH.Header_ID:=NtoLE(Word(OS2_EXTRA_FIELD_ID));
+    lEDFH.Data_Size:=NtoLE(Word(4));
+    AppendBytes(lLocalExtra,lEDFH,SizeOf(lEDFH));
+    lBSize:=NtoLE(lBSize);
+    AppendBytes(lLocalExtra,lBSize,SizeOf(lBSize));
+    end
+  else
+    begin
+    lEDFH.Header_ID:=NtoLE(Word(OS2_EXTRA_FIELD_ID));
+    lEDFH.Data_Size:=NtoLE(Word(SizeOf(lOS2Hdr)+Length(lPayload)));
+    lOS2Hdr.Uncompressed_Size:=NtoLE(lBSize);
+    lOS2Hdr.Compress_Method:=NtoLE(aCType);
+    lOS2Hdr.Crc32:=NtoLE(lCRC);
+    AppendBytes(lLocalExtra,lEDFH,SizeOf(lEDFH));
+    AppendBytes(lLocalExtra,lOS2Hdr,SizeOf(lOS2Hdr));
+    if Length(lPayload)>0 then
+      AppendBytes(lLocalExtra,lPayload[0],Length(lPayload));
+    end;
+
+  { Build central directory $0009 extra field (4-byte BSize only) }
+  lCentralExtra:=nil;
+  lEDFH.Header_ID:=NtoLE(Word(OS2_EXTRA_FIELD_ID));
+  lEDFH.Data_Size:=NtoLE(Word(SizeOf(LongWord)));
+  AppendBytes(lCentralExtra,lEDFH,SizeOf(lEDFH));
+  if aUseForceBSize then
+    lBSize:=NtoLE(aForceBSize)
+  else
+    lBSize:=NtoLE(LongWord(Length(aFEA2List)));
+  AppendBytes(lCentralExtra,lBSize,SizeOf(lBSize));
+
+  FillChar(lLFH,SizeOf(lLFH),0);
+  lLFH.Signature:=NtoLE(LongInt(LOCAL_FILE_HEADER_SIGNATURE));
+  lLFH.Extract_Version_Reqd:=NtoLE(Word(20));
+  lLFH.Compress_Method:=0;
+  lLFH.Last_Mod_Date:=NtoLE(Word((46 shl 9) or (1 shl 5) or 1));
+  lLFH.Crc32:=NtoLE(lFileCRC);
+  lLFH.Compressed_Size:=NtoLE(LongWord(Length(lFileContent)));
+  lLFH.Uncompressed_Size:=NtoLE(LongWord(Length(lFileContent)));
+  lLFH.Filename_Length:=NtoLE(Word(Length(aEntryName)));
+  lLFH.Extra_Field_Length:=NtoLE(Word(Length(lLocalExtra)));
+
+  FillChar(lCFH,SizeOf(lCFH),0);
+  lCFH.Signature:=NtoLE(LongInt(CENTRAL_FILE_HEADER_SIGNATURE));
+  lCFH.MadeBy_Version:=NtoLE(Word((OS_OS2 shl 8) or 30));
+  lCFH.Extract_Version_Reqd:=lLFH.Extract_Version_Reqd;
+  lCFH.Compress_Method:=0;
+  lCFH.Last_Mod_Date:=lLFH.Last_Mod_Date;
+  lCFH.Crc32:=lLFH.Crc32;
+  lCFH.Compressed_Size:=lLFH.Compressed_Size;
+  lCFH.Uncompressed_Size:=lLFH.Uncompressed_Size;
+  lCFH.Filename_Length:=lLFH.Filename_Length;
+  lCFH.Extra_Field_Length:=NtoLE(Word(Length(lCentralExtra)));
+  if aIsDir then
+    lCFH.External_Attributes:=NtoLE(LongWord($41FF0010))
+  else
+    lCFH.External_Attributes:=NtoLE(LongWord($81A40020));
+  lCFH.Local_Header_Offset:=0;
+
+  lZip:=TFileStream.Create(aZipFile,fmCreate);
+  try
+    lZip.WriteBuffer(lLFH,SizeOf(lLFH));
+    if Length(aEntryName)>0 then
+      lZip.WriteBuffer(aEntryName[1],Length(aEntryName));
+    if Length(lLocalExtra)>0 then
+      lZip.WriteBuffer(lLocalExtra[0],Length(lLocalExtra));
+    if Length(lFileContent)>0 then
+      lZip.WriteBuffer(lFileContent[0],Length(lFileContent));
+
+    lCDPos:=lZip.Position;
+    lZip.WriteBuffer(lCFH,SizeOf(lCFH));
+    if Length(aEntryName)>0 then
+      lZip.WriteBuffer(aEntryName[1],Length(aEntryName));
+    if Length(lCentralExtra)>0 then
+      lZip.WriteBuffer(lCentralExtra[0],Length(lCentralExtra));
+    lCDSize:=lZip.Position-lCDPos;
+
+    FillChar(lECD,SizeOf(lECD),0);
+    lECD.Signature:=NtoLE(LongInt(END_OF_CENTRAL_DIR_SIGNATURE));
+    lECD.Entries_This_Disk:=NtoLE(Word(1));
+    lECD.Total_Entries:=NtoLE(Word(1));
+    lECD.Central_Dir_Size:=NtoLE(lCDSize);
+    lECD.Start_Disk_Offset:=NtoLE(lCDPos);
+    lZip.WriteBuffer(lECD,SizeOf(lECD));
+  finally
+    lZip.Free;
+  end;
+end;
+
+
+procedure TTestZipper.AssertOS2EAError(const aDesc, aZipFile: String);
+
+var
+  lUnZipper: TUnZipper;
+  lRaised: Boolean;
+
+begin
+  lRaised:=False;
+  lUnZipper:=TUnZipper.Create;
+  try
+    lUnZipper.FileName:=aZipFile;
+    lUnZipper.OutputPath:=FTempDir;
+    try
+      lUnZipper.UnZipAllFiles;
+    except
+      on EZipError do
+        lRaised:=True;
+    end;
+  finally
+    lUnZipper.Free;
+  end;
+  AssertTrue(aDesc+' raises EZipError',lRaised);
+end;
+
+
+function TTestZipper.ReadFileText(const aFileName: String): AnsiString;
+
+var
+  lStream: TFileStream;
+
+begin
+  Result:='';
+  lStream:=TFileStream.Create(aFileName,fmOpenRead);
+  try
+    SetLength(Result,lStream.Size);
+    if lStream.Size>0 then
+      lStream.ReadBuffer(Result[1],lStream.Size);
+  finally
+    lStream.Free;
+  end;
+end;
+
+
+{$IFDEF OS2}
+procedure TTestZipper.AssertOS2PathHasEAs(const aPath: String);
+
+var
+  lSysPath: RawByteString;
+  lFS4: TFileStatus4;
+  lRC: Cardinal;
+
+begin
+{$IFDEF EMX}
+  if os_mode<>osOS2 then
+    Exit;
+{$ENDIF}
+  lSysPath:=ToSingleByteFileSystemEncodedFileName(aPath);
+  FillChar(lFS4,SizeOf(lFS4),0);
+  lRC:=DosQueryPathInfo(PAnsiChar(lSysPath),ilQueryEASize,@lFS4,SizeOf(lFS4));
+  AssertEquals('DosQueryPathInfo rc for '+aPath,Int64(0),Int64(lRC));
+  AssertTrue('OS/2 EAs written to '+aPath,lFS4.cbList>SizeOf(LongWord));
+end;
+{$ENDIF}
+
+
+procedure TTestZipper.TestOS2EAStored;
+
+var
+  lZipFile: String;
+  lExpectedEA: TBytes;
+  lUnZipper: TUnZipper;
+
+begin
+  lExpectedEA:=BuildSampleOS2FEA2List;
+  lZipFile:=FTempDir+'os2ea_stored.zip';
+  WriteOS2EAZip(lZipFile,'stored.bin',False,lExpectedEA,0);
+
+  lUnZipper:=TUnZipper.Create;
+  try
+    lUnZipper.FileName:=lZipFile;
+    lUnZipper.OutputPath:=FTempDir;
+    lUnZipper.OnOS2ExtendedAttributes:=@DoOS2ExtendedAttributes;
+    lUnZipper.Examine;
+    AssertEquals('Entry count',1,lUnZipper.Entries.Count);
+    AssertEquals('Central dir OS2EASize',Length(lExpectedEA),lUnZipper.Entries[0].OS2EASize);
+    lUnZipper.UnZipAllFiles;
+  finally
+    lUnZipper.Free;
+  end;
+
+  AssertTrue('File extracted',FileExists(FTempDir+'stored.bin'));
+  AssertEquals('Stored EA file content','hello',ReadFileText(FTempDir+'stored.bin'));
+  AssertEquals('OS2 EA callback count',1,FOS2EACount);
+  AssertEquals('OS2 EA entry name','stored.bin',FLastOS2EAName);
+  AssertEquals('OS2 EA byte length',Length(lExpectedEA),Length(FLastOS2EAData));
+  AssertTrue('OS2 EA bytes match',CompareByte(lExpectedEA[0],FLastOS2EAData[0],Length(lExpectedEA))=0);
+{$IFDEF OS2}
+  AssertOS2PathHasEAs(FTempDir+'stored.bin');
+{$ENDIF}
+end;
+
+
+procedure TTestZipper.TestOS2EADeflated;
+
+var
+  lZipFile, lDirZip: String;
+  lExpectedEA: TBytes;
+  lUnZipper: TUnZipper;
+
+begin
+  lExpectedEA:=BuildSampleOS2FEA2List;
+  lZipFile:=FTempDir+'os2ea_deflated.zip';
+  WriteOS2EAZip(lZipFile,'deflated.bin',False,lExpectedEA,8);
+
+  { Disk extraction of deflated EA }
+  lUnZipper:=TUnZipper.Create;
+  try
+    lUnZipper.FileName:=lZipFile;
+    lUnZipper.OutputPath:=FTempDir;
+    lUnZipper.OnOS2ExtendedAttributes:=@DoOS2ExtendedAttributes;
+    lUnZipper.Examine;
+    AssertEquals('Central dir OS2EASize',Length(lExpectedEA),lUnZipper.Entries[0].OS2EASize);
+    lUnZipper.UnZipAllFiles;
+  finally
+    lUnZipper.Free;
+  end;
+  AssertTrue('Deflated EA file extracted',FileExists(FTempDir+'deflated.bin'));
+  AssertEquals('Deflated EA file content','hello',ReadFileText(FTempDir+'deflated.bin'));
+  AssertEquals('Deflated EA callback count',1,FOS2EACount);
+  AssertEquals('Deflated EA length',Length(lExpectedEA),Length(FLastOS2EAData));
+  AssertTrue('Deflated EA bytes match',CompareByte(lExpectedEA[0],FLastOS2EAData[0],Length(lExpectedEA))=0);
+{$IFDEF OS2}
+  AssertOS2PathHasEAs(FTempDir+'deflated.bin');
+{$ENDIF}
+
+  { Custom stream extraction also fires OnOS2ExtendedAttributes }
+  FOS2EACount:=0;
+  FLastOS2EAData:=nil;
+  FCheckContent:=True;
+  FExpectedContent:='hello';
+  FEntryStream:=TMemoryStream.Create;
+  try
+    lUnZipper:=TUnZipper.Create;
+    try
+      lUnZipper.FileName:=lZipFile;
+      lUnZipper.OnCreateStream:=@DoCreateStream;
+      lUnZipper.OnDoneStream:=@DoDoneStream;
+      lUnZipper.OnOS2ExtendedAttributes:=@DoOS2ExtendedAttributes;
+      lUnZipper.UnZipAllFiles;
+    finally
+      lUnZipper.Free;
+    end;
+  finally
+    FCheckContent:=False;
+    FreeAndNil(FEntryStream);
+  end;
+  AssertEquals('Custom stream EA callback count',1,FOS2EACount);
+  AssertEquals('Custom stream EA length',Length(lExpectedEA),Length(FLastOS2EAData));
+  AssertTrue('Custom stream EA bytes match',CompareByte(lExpectedEA[0],FLastOS2EAData[0],Length(lExpectedEA))=0);
+
+  { Directory entry with deflated EA }
+  FOS2EACount:=0;
+  FLastOS2EAData:=nil;
+  lDirZip:=FTempDir+'os2ea_dir.zip';
+  WriteOS2EAZip(lDirZip,'eadir/',True,lExpectedEA,8);
+  lUnZipper:=TUnZipper.Create;
+  try
+    lUnZipper.FileName:=lDirZip;
+    lUnZipper.OutputPath:=FTempDir;
+    lUnZipper.OnOS2ExtendedAttributes:=@DoOS2ExtendedAttributes;
+    lUnZipper.UnZipAllFiles;
+  finally
+    lUnZipper.Free;
+  end;
+  AssertTrue('EA directory created',DirectoryExists(FTempDir+'eadir'));
+  AssertEquals('Directory EA callback count',1,FOS2EACount);
+  AssertEquals('Directory EA length',Length(lExpectedEA),Length(FLastOS2EAData));
+  AssertTrue('Directory EA bytes match',CompareByte(lExpectedEA[0],FLastOS2EAData[0],Length(lExpectedEA))=0);
+{$IFDEF OS2}
+  AssertOS2PathHasEAs(FTempDir+'eadir');
+{$ENDIF}
+
+  { Flat extraction skips directory and does not fire OnOS2ExtendedAttributes }
+  FOS2EACount:=0;
+  FLastOS2EAData:=nil;
+  RemoveDir(FTempDir+'eadir');
+  lUnZipper:=TUnZipper.Create;
+  try
+    lUnZipper.FileName:=lDirZip;
+    lUnZipper.OutputPath:=FTempDir;
+    lUnZipper.Flat:=True;
+    lUnZipper.OnOS2ExtendedAttributes:=@DoOS2ExtendedAttributes;
+    lUnZipper.UnZipAllFiles;
+  finally
+    lUnZipper.Free;
+  end;
+  AssertFalse('Flat mode does not create directory',DirectoryExists(FTempDir+'eadir'));
+  AssertEquals('Flat mode skips directory EA callback',0,FOS2EACount);
+end;
+
+
+procedure TTestZipper.TestOS2EAErrors;
+
+var
+  lZipFile: String;
+  lGoodEA, lBadEA: TBytes;
+  lUnZipper: TUnZipper;
+
+begin
+  lGoodEA:=BuildSampleOS2FEA2List;
+
+  { Bad CRC }
+  lZipFile:=FTempDir+'os2ea_badcrc.zip';
+  WriteOS2EAZip(lZipFile,'badcrc.bin',False,lGoodEA,8,0,False,$DEADBEEF,True);
+  AssertOS2EAError('Bad EA CRC',lZipFile);
+
+  { Mismatched BSize (stored) }
+  lZipFile:=FTempDir+'os2ea_badsize_stored.zip';
+  WriteOS2EAZip(lZipFile,'badsize0.bin',False,lGoodEA,0,Length(lGoodEA)+4,True);
+  AssertOS2EAError('Mismatched stored EA BSize',lZipFile);
+
+  { Mismatched BSize (deflated, smaller than actual) }
+  lZipFile:=FTempDir+'os2ea_badsize_deflated.zip';
+  WriteOS2EAZip(lZipFile,'badsize8.bin',False,lGoodEA,8,Length(lGoodEA)-4,True);
+  AssertOS2EAError('Mismatched deflated EA BSize (smaller)',lZipFile);
+
+  { Mismatched BSize (deflated, larger than actual) }
+  lZipFile:=FTempDir+'os2ea_badsize_deflated_big.zip';
+  WriteOS2EAZip(lZipFile,'badsize8big.bin',False,lGoodEA,8,Length(lGoodEA)+4,True);
+  AssertOS2EAError('Mismatched deflated EA BSize (larger)',lZipFile);
+
+  { Corrupt deflate stream }
+  lZipFile:=FTempDir+'os2ea_corrupt_deflate.zip';
+  WriteOS2EAZip(lZipFile,'corruptdef.bin',False,lGoodEA,8,0,False,0,False,False,True);
+  AssertOS2EAError('Corrupt deflated EA stream',lZipFile);
+
+  { Unsupported CType (6 = Implode) }
+  lZipFile:=FTempDir+'os2ea_badctype.zip';
+  WriteOS2EAZip(lZipFile,'badctype.bin',False,lGoodEA,6);
+  AssertOS2EAError('Unsupported EA CType',lZipFile);
+
+  { Disabling ExtractOS2ExtendedAttributes without callback skips $0009 cleanly }
+  lUnZipper:=TUnZipper.Create;
+  try
+    lUnZipper.FileName:=lZipFile;
+    lUnZipper.OutputPath:=FTempDir;
+    lUnZipper.ExtractOS2ExtendedAttributes:=False;
+    lUnZipper.UnZipAllFiles;
+  finally
+    lUnZipper.Free;
+  end;
+  AssertTrue('File extracted when EA extraction disabled',FileExists(FTempDir+'badctype.bin'));
+  AssertEquals('File content when EA extraction disabled','hello',ReadFileText(FTempDir+'badctype.bin'));
+
+  { Truncated local $0009 header }
+  lZipFile:=FTempDir+'os2ea_trunc.zip';
+  WriteOS2EAZip(lZipFile,'trunc.bin',False,lGoodEA,0,0,False,0,False,True);
+  AssertOS2EAError('Truncated $0009 header',lZipFile);
+
+  { Malformed FEA2LIST: cbList in 5..7 (underflow check) }
+  SetLength(lBadEA,6);
+  FillChar(lBadEA[0],Length(lBadEA),0);
+  lBadEA[0]:=6;
+  lZipFile:=FTempDir+'os2ea_smallcblist.zip';
+  WriteOS2EAZip(lZipFile,'smallcblist.bin',False,lBadEA,0);
+  AssertOS2EAError('FEA2LIST cbList too small for entry header',lZipFile);
+
+  { Malformed FEA2LIST: cbList exceeds buffer }
+  lBadEA:=Copy(lGoodEA);
+  lBadEA[0]:=$FF;
+  lZipFile:=FTempDir+'os2ea_badcblist.zip';
+  WriteOS2EAZip(lZipFile,'badcblist.bin',False,lBadEA,8);
+  AssertOS2EAError('FEA2LIST cbList out of bounds',lZipFile);
+
+  { Malformed FEA2LIST: empty EA name (cbName = 0) }
+  lBadEA:=Copy(lGoodEA);
+  lBadEA[4+5]:=0;
+  lBadEA[4+8]:=0;
+  lZipFile:=FTempDir+'os2ea_emptyname.zip';
+  WriteOS2EAZip(lZipFile,'emptyname.bin',False,lBadEA,8);
+  AssertOS2EAError('FEA2LIST empty EA name',lZipFile);
+
+  { Malformed FEA2LIST: missing NUL terminator in szName }
+  lBadEA:=Copy(lGoodEA);
+  lBadEA[4+8+3]:=Ord('X');
+  lZipFile:=FTempDir+'os2ea_nonul.zip';
+  WriteOS2EAZip(lZipFile,'nonul.bin',False,lBadEA,8);
+  AssertOS2EAError('FEA2LIST missing NUL terminator',lZipFile);
+
+  { Malformed FEA2LIST: oNextEntryOffset smaller than entry size (overlap/loop) }
+  lBadEA:=Copy(lGoodEA);
+  lBadEA[4]:=4;
+  lZipFile:=FTempDir+'os2ea_badnext.zip';
+  WriteOS2EAZip(lZipFile,'badnext.bin',False,lBadEA,8);
+  AssertOS2EAError('FEA2LIST overlapping oNextEntryOffset',lZipFile);
 end;
 
 
