@@ -1729,7 +1729,8 @@ begin
   UpdateCursorPos;
   InternalCancel;
   FreeFieldBuffers;
-  if (State = dsInsert) and (FRecordCount = 1) then
+  // A unidirectional dataset holds one record, so its count does not tell that it is empty
+  if (State = dsInsert) and (FRecordCount = 1) and not IsUniDirectional then
     begin
     FEOF := true;
     FBOF := true;

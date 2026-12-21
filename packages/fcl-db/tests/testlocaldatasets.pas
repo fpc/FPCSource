@@ -95,6 +95,8 @@ type
     procedure TestMoveByOntoAddedRecord;
     // Insert, InsertRecord and AppendRecord that raise leave the dataset in browse state
     procedure TestInsertRaises;
+    // An abandoned insert into a unidirectional dataset with records does not make it empty
+    procedure TestInsertRaisesUniDirectional;
     // AsGuid of the fields that can hold a GUID, and of others
     procedure TestFieldAsGuid;
     // TParam.AsGuid, and a GUID parameter with fields and buffers
@@ -106,6 +108,106 @@ type
   end;
 
 implementation
+
+type
+  // The numbers 1 to Count, read forward only; accepts Insert
+  TNumberDataset = class(TDataSet)
+  private
+    FCount: Integer;
+    FIsOpen: Boolean;
+    FCursor: Integer;
+  protected
+    function AllocRecordBuffer: TRecordBuffer; override;
+    procedure FreeRecordBuffer(var Buffer: TRecordBuffer); override;
+    function GetCanModify: Boolean; override;
+    function GetRecord(Buffer: TRecordBuffer; GetMode: TGetMode; DoCheck: Boolean): TGetResult; override;
+    procedure InternalClose; override;
+    procedure InternalFirst; override;
+    procedure InternalInitFieldDefs; override;
+    procedure InternalInitRecord(Buffer: TRecordBuffer); override;
+    procedure InternalOpen; override;
+    function IsCursorOpen: Boolean; override;
+  public
+    constructor Create(aOwner: TComponent); override;
+    function GetFieldData(Field: TField; Buffer: Pointer): Boolean; override;
+  end;
+
+constructor TNumberDataset.Create(aOwner: TComponent);
+begin
+  inherited Create(aOwner);
+  SetUniDirectional(True);
+end;
+
+function TNumberDataset.AllocRecordBuffer: TRecordBuffer;
+begin
+  Result:=AllocMem(SizeOf(LongInt));
+end;
+
+procedure TNumberDataset.FreeRecordBuffer(var Buffer: TRecordBuffer);
+begin
+  FreeMem(Buffer);
+  Buffer:=nil;
+end;
+
+function TNumberDataset.GetCanModify: Boolean;
+begin
+  Result:=True;
+end;
+
+function TNumberDataset.GetRecord(Buffer: TRecordBuffer; GetMode: TGetMode; DoCheck: Boolean): TGetResult;
+begin
+  if (GetMode<>gmNext) or (FCursor=FCount) then
+    Exit(grEOF);
+  Inc(FCursor);
+  PLongInt(Buffer)^:=FCursor;
+  Result:=grOK;
+end;
+
+procedure TNumberDataset.InternalClose;
+begin
+  FIsOpen:=False;
+  BindFields(False);
+  if DefaultFields then
+    DestroyFields;
+end;
+
+procedure TNumberDataset.InternalFirst;
+begin
+  FCursor:=0;
+end;
+
+procedure TNumberDataset.InternalInitFieldDefs;
+begin
+  FieldDefs.Clear;
+  FieldDefs.Add('N',ftInteger);
+end;
+
+procedure TNumberDataset.InternalInitRecord(Buffer: TRecordBuffer);
+begin
+  PLongInt(Buffer)^:=0;
+end;
+
+procedure TNumberDataset.InternalOpen;
+begin
+  FCursor:=0;
+  InternalInitFieldDefs;
+  if DefaultFields then
+    CreateFields;
+  BindFields(True);
+  FIsOpen:=True;
+end;
+
+function TNumberDataset.IsCursorOpen: Boolean;
+begin
+  Result:=FIsOpen;
+end;
+
+function TNumberDataset.GetFieldData(Field: TField; Buffer: Pointer): Boolean;
+begin
+  Result:=PLongInt(ActiveBuffer)^<>0;
+  if Result and Assigned(Buffer) then
+    PLongInt(Buffer)^:=PLongInt(ActiveBuffer)^;
+end;
 
 type
   EFilterRefused = class(Exception);
@@ -1243,6 +1345,53 @@ begin
     CheckDataset(lBuf);
   finally
     lBuf.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestInsertRaisesUniDirectional;
+var
+  lData: TNumberDataset;
+
+  procedure CheckRest(const aWhat: string);
+  begin
+    AssertTrue(aWhat+': browse state',lData.State=dsBrowse);
+    AssertFalse(aWhat+': empty',lData.IsEmpty);
+    AssertFalse(aWhat+': EOF',lData.EOF);
+    lData.Next;
+    AssertEquals(aWhat+': the next record',2,lData.FieldByName('N').AsInteger);
+    lData.Next;
+    AssertEquals(aWhat+': the last record',3,lData.FieldByName('N').AsInteger);
+    lData.Next;
+    AssertTrue(aWhat+': EOF after the last record',lData.EOF);
+  end;
+
+begin
+  lData:=TNumberDataset.Create(nil);
+  try
+    lData.Open;
+    lData.Insert;
+    lData.Cancel;
+    AssertTrue('Cancel in an empty dataset: empty',lData.IsEmpty);
+    lData.Close;
+    lData.FCount:=3;
+    lData.Open;
+    AssertEquals('The first record',1,lData.FieldByName('N').AsInteger);
+    lData.OnNewRecord:=@DoRefuseRecord;
+    try
+      lData.Insert;
+      Fail('Insert did not raise');
+    except
+      on E: EFilterRefused do;
+    end;
+    CheckRest('Insert, OnNewRecord raises');
+    lData.Close;
+    lData.OnNewRecord:=nil;
+    lData.Open;
+    lData.Insert;
+    lData.Cancel;
+    CheckRest('Cancel');
+  finally
+    lData.Free;
   end;
 end;
 
