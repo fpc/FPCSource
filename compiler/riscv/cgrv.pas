@@ -966,6 +966,11 @@ unit cgrv;
             reference_reset_base(href,tmpreg,0,ctempposinvalid,0,ref.volatility);
           end;
 
+{$ifdef RISCV64}
+        { lw extends the sign itself }
+        if (fromsize=OS_32) and (tosize=OS_S32) then
+          fromsize:=OS_S32;
+{$endif RISCV64}
         case fromsize of
           OS_8: op:=A_LBU;
           OS_16: op:=A_LHU;

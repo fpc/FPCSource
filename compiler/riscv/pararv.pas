@@ -41,8 +41,6 @@ unit pararv;
 
         function get_funcretloc(p: tabstractprocdef; side: tcallercallee; forcetempdef: tdef): tcgpara;override;
 
-        procedure getcgtempparaloc(list: TAsmList; pd: tabstractprocdef; nr: longint; var cgpara: tcgpara);override;
-
         function create_paraloc_info_intern(p: tabstractprocdef; side: tcallercallee; paras: tparalist; var curintreg, curfloatreg, curmmreg: tsuperregister; var cur_stack_offset: aword; isVararg : boolean): longint;virtual;
         procedure create_paraloc_for_def(var para: TCGPara; varspez: tvarspez; paradef: tdef; var nextfloatreg, nextintreg: tsuperregister; var stack_offset: aword; const isVararg, forceintmem: boolean; const side: tcallercallee; const p: tabstractprocdef);virtual;
 
@@ -178,43 +176,6 @@ implementation
           result:=saved_regs
         else
           result:=empty_regs;
-      end;
-
-
-    procedure trvparamanager.getcgtempparaloc(list: TAsmList; pd : tabstractprocdef; nr : longint; var cgpara : tcgpara);
-      var
-        paraloc : pcgparalocation;
-        psym : tparavarsym;
-        pdef : tdef;
-      begin
-        psym:=tparavarsym(pd.paras[nr-1]);
-        pdef:=psym.vardef;
-        if push_addr_param(psym.varspez,pdef,pd.proccalloption) then
-          pdef:=cpointerdef.getreusable_no_free(pdef);
-        cgpara.reset;
-        cgpara.size:=def_cgsize(pdef);
-        cgpara.intsize:=tcgsize2size[cgpara.size];
-        cgpara.alignment:=get_para_align(pd.proccalloption);
-        cgpara.def:=pdef;
-        paraloc:=cgpara.add_location;
-        with paraloc^ do
-         begin
-           size:=def_cgsize(pdef);
-           def:=pdef;
-           if (nr<=8) and (RS_X10+nr-1<=rv_max_int_param_reg) then
-             begin
-               if nr=0 then
-                 internalerror(2024121501);
-               loc:=LOC_REGISTER;
-               register:=newreg(R_INTREGISTER,RS_X10+nr-1,R_SUBWHOLE);
-             end
-           else
-             begin
-               loc:=LOC_REFERENCE;
-               paraloc^.reference.index:=NR_STACK_POINTER_REG;
-               reference.offset:=sizeof(pint)*nr;
-             end;
-          end;
       end;
 
 
@@ -472,6 +433,13 @@ implementation
             end
           else
             internalerror(2024121401);
+{$ifdef RISCV64}
+        { the ABI requires that 32 bit integers are passed sign extended in
+          registers, even if they are unsigned }
+        if (loc=LOC_REGISTER) and (paracgsize=OS_32) and
+           (paradef.typ in [orddef,enumdef,setdef]) then
+          alllocdef:=s32inttype;
+{$endif RISCV64}
         if not assigned(alllocdef) then
           locdef:=paradef
         else

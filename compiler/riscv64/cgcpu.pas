@@ -156,6 +156,9 @@ implementation
         l: TAsmLabel;
         hr: treference;
       begin
+        { the register holds the value sign extended, also that of an unsigned type }
+        if size=OS_S32 then
+          a:=longint(a);
         if a=0 then
           a_load_reg_reg(list,size,size,NR_X0,register)
         else
