@@ -304,11 +304,11 @@ begin
   lInner.vType := lCustom.VarType;
   lRef.vType := lCustom.VarType or varByRef;
   CheckAll('a custom type by reference', Variant(lRef), eBadVarType);
-  { a registered custom type is its handler's and is not handed to Windows, by
-    VarToDateTime nor behind a variant held by reference: these raise as on main,
-    where Delphi asks the handler }
-  try VarToDateTime(Variant(lInner)); Verdict('a custom type VarToDateTime', eBare, '', '', nil);
-  except on E: Exception do Verdict('a custom type VarToDateTime', eBare, '', '', E); end;
+  { a registered custom type is its handler's and is not handed to Windows: VarToDateTime
+    asks the handler, which refuses; behind a variant held by reference this raises the
+    bare class, where Delphi asks the handler }
+  try VarToDateTime(Variant(lInner)); Verdict('a custom type VarToDateTime', eTypeCast, '', '', nil);
+  except on E: Exception do Verdict('a custom type VarToDateTime', eTypeCast, '', '', E); end;
   lRef.vType := varVariant or varByRef;
   CheckAll('a variant by reference to a custom type', Variant(lRef), eBare);
   lInner.vType := varEmpty;

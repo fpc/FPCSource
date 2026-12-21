@@ -3860,8 +3860,6 @@ end;
 {$ifndef FPUNONE}
 
 function VarToDateTime(const V: Variant): TDateTime;
-var
-  dest: TVarData;
 begin
   if IsNullSource(TVarData(V)) then
     begin
@@ -3869,14 +3867,8 @@ begin
         VarCastError(varNull, varDate);
       Result := 0;
     end
-  else if MayHoldDispatch(TVarData(V)) and DispatchDefault(TVarData(V), dest) then
-    try
-      Result := PlainToDate(dest);
-    finally
-      DoVarClear(dest);
-    end
   else
-    Result := PlainToDate(TVarData(V));
+    Result := sysvartotdatetime(V);
 end;
 
 
