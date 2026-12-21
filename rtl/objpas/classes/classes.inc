@@ -1528,10 +1528,10 @@ Type
     AClass : TComponentClass;
   end;
 
-{$ifndef i8086}
+{$ifndef CPUI8086}
 type
   TCodePtrList = TList;
-{$endif i8086}
+{$endif CPUI8086}
 
 Var
   InitHandlerList : TList;
