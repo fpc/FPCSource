@@ -578,6 +578,9 @@ Type
     function IsMatch(I: TFullZipFileEntry): Boolean;
     function EntryName(const aName: RawByteString; aOS: Byte): RawByteString;
     procedure ReadOS2ExtendedAttributes(Item: TFullZipFileEntry; ADataSize: Word; AExtraEndPos: Int64);
+    {$IFDEF OS2}
+    procedure SetOS2ExtendedAttributes(const AFileName: RawByteString; AIsDirectory: Boolean; const AData: TBytes);
+    {$ENDIF}
   Protected
     Procedure OpenInput;
     Procedure CloseOutput(Item : TFullZipFileEntry; var OutStream: TStream);
@@ -650,10 +653,23 @@ Type
 Implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
-uses System.RtlConsts;
+uses
+  {$IFDEF OS2}
+  OS2Api.DosCalls,
+  {$ENDIF}
+  System.RtlConsts;
 {$ELSE FPC_DOTTEDUNITS}
-uses rtlconsts;
+uses
+  {$IFDEF OS2}
+  DosCalls,
+  {$ENDIF}
+  rtlconsts;
 {$ENDIF FPC_DOTTEDUNITS}
+
+{$IFDEF OS2}
+type
+  TDateTime = System.TDateTime;
+{$ENDIF}
 
 ResourceString
   SErrBufsizeChange = 'Changing buffer size is not allowed while (un)zipping.';
@@ -672,6 +688,7 @@ ResourceString
   SErrEncryptionNotSupported = 'Cannot unzip item "%s": encryption is not supported.';
   SErrPatchSetNotSupported = 'Cannot unzip item "%s": patch sets are not supported.';
   SErrInvalidOS2EA = 'Invalid OS/2 extended attributes in %s.';
+  SErrSetOS2EA = 'Failed to set OS/2 extended attributes for "%s" (OS/2 error %d).';
 
 const
   ZIPBITFLAG_ENCRYPTION       = 1;
@@ -2479,6 +2496,43 @@ begin
   FLocalOS2EA:=EAData;
 end;
 
+{$IFDEF OS2}
+procedure TUnZipper.SetOS2ExtendedAttributes(const AFileName: RawByteString; AIsDirectory: Boolean; const AData: TBytes);
+var
+  SystemPath: RawByteString;
+  Len: SizeInt;
+  EAOp: {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.TEAOp2;
+  RC: Cardinal;
+begin
+{$IFDEF EMX}
+  if os_mode<>osOS2 then
+    Exit;
+{$ENDIF}
+  if (Length(AData)<=SizeOf(LongWord)) or (LEtoN(PLongWord(@AData[0])^)<=SizeOf(LongWord)) then
+    Exit;
+  SystemPath:=ToSingleByteFileSystemEncodedFileName(AFileName);
+  if AIsDirectory then
+    begin
+    Len:=Length(SystemPath);
+    if (Len>1) and (SystemPath[Len] in ['\','/']) and
+       not ((Len=3) and (SystemPath[2]=':')) then
+      SetLength(SystemPath,Len-1);
+    end;
+  if SystemPath='' then
+    Exit;
+  EAOp.fpGEA2List:=nil;
+  EAOp.fpFEA2List:={$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.PFEA2List(@AData[0]);
+  EAOp.oError:=0;
+  RC:={$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.DosSetPathInfo(
+    PAnsiChar(SystemPath),
+    {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.ilQueryEASize,
+    {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.PFileStatus(@EAOp),
+    SizeOf(EAOp),0);
+  if RC<>0 then
+    raise EZipError.CreateFmt(SErrSetOS2EA,[AFileName,RC]);
+end;
+{$ENDIF}
+
 procedure TUnZipper.ReadZipHeader(Item: TFullZipFileEntry; out AMethod: Word);
 Var
   S : RawByteString;
@@ -2922,6 +2976,11 @@ Var
   Var
     Attrs : Longint;
   begin
+    {$IFDEF OS2}
+    { Set OS/2 extended attributes before timestamps and read-only attributes }
+    if FExtractOS2ExtendedAttributes and (Length(FLocalOS2EA)>0) then
+      SetOS2ExtendedAttributes(OutputFileName, Item.IsDirectory, FLocalOS2EA);
+    {$ENDIF}
     // set attributes
     FileSetDate(OutputFileName, DateTimeToFileDate(Item.DateTime));
     if (Item.Attributes <> 0) then
