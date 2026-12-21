@@ -1170,7 +1170,22 @@ begin
 end;
 
 class function TPath.GetTempFileName: string;
+
+{$IFDEF MSWINDOWS}
+var
+  FN : array[0..MAX_PATH] of WideChar;
+{$ENDIF}
+
 begin
+{$IFDEF MSWINDOWS}
+  // As in Delphi, Windows creates the file (the 0), so that its name is taken when this returns
+  if not Assigned(OnGetTempFile) then
+    begin
+    if GetTempFileNameW(PWideChar(UnicodeString(GetTempPath)),'tmp',0,@FN[0])=0 then
+      RaiseLastOSError;
+    Exit(string(UnicodeString(PWideChar(@FN[0]))));
+    end;
+{$ENDIF}
   Result:={$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.GetTempFileName;
 end;
 
