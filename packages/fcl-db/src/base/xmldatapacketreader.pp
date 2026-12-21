@@ -93,9 +93,9 @@ type
 implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
-uses Xml.Writer, Xml.Read, System.Hash.Base64;
+uses Xml.Writer, Xml.Read, System.Hash.Base64, Data.FMTBcd;
 {$ELSE FPC_DOTTEDUNITS}
-uses xmlwrite, xmlread, base64;
+uses xmlwrite, xmlread, base64, FmtBCD;
 {$ENDIF FPC_DOTTEDUNITS}
 
 const
@@ -152,6 +152,10 @@ const
 
   XMLDateTimeFormats : Array [ftDate..ftDateTime] of String = (
     'yyyymmdd', 'hh:nn:ss.zzz', 'yyyymmdd"T"hh:nn:ss.zzz');
+
+var
+  // Numbers in a data packet: '.' as decimal separator, no thousand separator
+  XMLFormatSettings: TFormatSettings;
 
 resourcestring
   sUnknownXMLDatasetFormat = 'Unknown XML Dataset format';
@@ -544,6 +548,9 @@ var AFieldNode   : TDomNode;
     s: string;
     ws: widestring;
     lDateTime: TDateTime;
+    lFloat: Extended;
+    lCurr: Currency;
+    lBCD: TBCD;
 begin
   if AField=nil then
     Exit;
@@ -571,7 +578,22 @@ begin
           AField.AsDateTime := lDateTime
         else
           AField.AsString := s;
-      else;
+      ftFloat, ftCurrency, ftSingle, ftExtended:
+        if TryStrToFloat(s, lFloat, XMLFormatSettings) then
+          AField.AsExtended := lFloat
+        else
+          AField.AsString := s;
+      ftBCD:
+        if TryStrToCurr(s, lCurr, XMLFormatSettings) then
+          AField.AsCurrency := lCurr
+        else
+          AField.AsString := s;
+      ftFmtBCD:
+        if TryStrToBCD(s, lBCD, XMLFormatSettings) then
+          AField.AsBCD := lBCD
+        else
+          AField.AsString := s;
+      else
         AField.AsString := s;  // set it to the filterbuffer
     end;
     end
@@ -676,6 +698,16 @@ begin
     aNode.SetAttribute(aAttrName, UTF8Decode(AField.AsUTF8String))
   else if aDef.DataType in [ftDate, ftTime, ftDateTime] then
     aNode.SetAttribute(aAttrName, FormatDateTime(XMLDateTimeFormats[aDef.DataType], AField.AsDateTime))
+  else if aDef.DataType in [ftFloat, ftCurrency] then
+    aNode.SetAttribute(aAttrName, FloatToStrF(AField.AsFloat, ffGeneral, 17, 0, XMLFormatSettings))
+  else if aDef.DataType = ftSingle then
+    aNode.SetAttribute(aAttrName, FloatToStrF(AField.AsSingle, ffGeneral, 9, 0, XMLFormatSettings))
+  else if aDef.DataType = ftExtended then
+    aNode.SetAttribute(aAttrName, FloatToStr(AField.AsExtended, XMLFormatSettings))
+  else if aDef.DataType = ftBCD then
+    aNode.SetAttribute(aAttrName, CurrToStr(AField.AsCurrency, XMLFormatSettings))
+  else if aDef.DataType = ftFmtBCD then
+    aNode.SetAttribute(aAttrName, BCDToStr(AField.AsBCD, XMLFormatSettings))
   else
     aNode.SetAttribute(aAttrName, AField.AsString);
 end;
@@ -781,5 +813,8 @@ begin
 end;
 
 initialization
+  XMLFormatSettings := DefaultFormatSettings;
+  XMLFormatSettings.DecimalSeparator := '.';
+  XMLFormatSettings.ThousandSeparator := #0;
   RegisterDatapacketReader(TXMLDatapacketReader,dfXML);
 end.

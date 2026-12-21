@@ -113,6 +113,10 @@ type
     procedure TestWideStringFieldLength;
     // RecNo read in OnCalcFields, with and without filter and index.
     procedure TestRecNoInCalcFields;
+    // Float, currency and BCD fields saved and loaded as XML with ',' as decimal separator (bug 42232)
+    procedure TestFloatStreamingXMLLocale;
+    // XML with '.' and with locale decimal separators loaded with ',' as decimal separator (bug 42232)
+    procedure TestFloatLoadingXMLLocale;
   end;
 
 implementation
@@ -123,6 +127,16 @@ uses
 {$endif fpc}
   variants,
   FmtBCD;
+
+// Returns format settings with '.' as decimal separator and no thousand separator
+function XMLFormatSettingsForTest: TFormatSettings;
+
+begin
+  Result := DefaultFormatSettings;
+  Result.DecimalSeparator := '.';
+  Result.ThousandSeparator := #0;
+end;
+
 
 { TMyBufDataset }
 
@@ -1573,6 +1587,94 @@ begin
     AssertTrue('All records read back', lDS.EOF);
   finally
     lDS.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestFloatStreamingXMLLocale;
+
+var
+  lDS: TBufDataset;
+  lStream: TStringStream;
+  lSaved: TFormatSettings;
+
+begin
+  lSaved := DefaultFormatSettings;
+  lStream := TStringStream.Create('');
+  lDS := TBufDataset.Create(nil);
+  try
+    DefaultFormatSettings.DecimalSeparator := ',';
+    DefaultFormatSettings.ThousandSeparator := '.';
+    lDS.FieldDefs.Add('ID', ftInteger);
+    lDS.FieldDefs.Add('F', ftFloat);
+    lDS.FieldDefs.Add('TENTH', ftFloat);
+    lDS.FieldDefs.Add('C', ftCurrency);
+    lDS.FieldDefs.Add('S', ftSingle);
+    lDS.FieldDefs.Add('B', ftBCD, 4);
+    lDS.FieldDefs.Add('M', ftFmtBCD, 4);
+    lDS.FieldDefs[6].Precision := 18;
+    lDS.CreateDataset;
+    lDS.Append;
+    lDS.FieldByName('ID').AsInteger := 1;
+    lDS.FieldByName('F').AsFloat := 2808.25;
+    lDS.FieldByName('TENTH').AsFloat := 0.1;
+    lDS.FieldByName('C').AsCurrency := 1234.5;
+    lDS.FieldByName('S').AsSingle := 1.5;
+    lDS.FieldByName('B').AsCurrency := 12.34;
+    lDS.FieldByName('M').AsBCD := StrToBCD('1234.5678', XMLFormatSettingsForTest);
+    lDS.Post;
+    lDS.SaveToStream(lStream, dfXML);
+    lDS.Close;
+    CheckTrue(Pos('F="2808.25"', lStream.DataString) > 0, 'ftFloat is written with a "." decimal separator');
+    CheckTrue(Pos('C="1234.5"', lStream.DataString) > 0, 'ftCurrency is written with a "." decimal separator');
+    CheckTrue(Pos('S="1.5"', lStream.DataString) > 0, 'ftSingle is written with a "." decimal separator');
+    CheckTrue(Pos('B="12.34"', lStream.DataString) > 0, 'ftBCD is written with a "." decimal separator');
+    CheckTrue(Pos('M="1234.5678"', lStream.DataString) > 0, 'ftFmtBCD is written with a "." decimal separator');
+    lStream.Position := 0;
+    lDS.LoadFromStream(lStream, dfXML);
+    AssertEquals('ftFloat read back', 2808.25, lDS.FieldByName('F').AsFloat, 0);
+    AssertEquals('ftFloat 0.1 read back exactly', 0.1, lDS.FieldByName('TENTH').AsFloat, 0);
+    AssertEquals('ftCurrency read back', 1234.5, lDS.FieldByName('C').AsCurrency, 0);
+    AssertEquals('ftSingle read back', 1.5, lDS.FieldByName('S').AsSingle, 0);
+    AssertEquals('ftBCD read back', 12.34, lDS.FieldByName('B').AsCurrency, 0);
+    AssertEquals('ftFmtBCD read back', '1234.5678', BCDToStr(lDS.FieldByName('M').AsBCD, XMLFormatSettingsForTest));
+  finally
+    DefaultFormatSettings := lSaved;
+    lDS.Free;
+    lStream.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestFloatLoadingXMLLocale;
+
+const
+  cPacket = '<?xml version="1.0" encoding="utf-8"?><DATAPACKET Version="2.0"><METADATA><FIELDS>'
+    + '<FIELD attrname="ID" fieldtype="i8"/><FIELD attrname="Area" fieldtype="r8"/>'
+    + '</FIELDS><PARAMS/></METADATA><ROWDATA>'
+    + '<ROW ID="82" Area="2808.00"/><ROW ID="83" Area="2808,5"/>'
+    + '</ROWDATA></DATAPACKET>';
+
+var
+  lDS: TBufDataset;
+  lStream: TStringStream;
+  lSaved: TFormatSettings;
+
+begin
+  lSaved := DefaultFormatSettings;
+  lStream := TStringStream.Create(cPacket);
+  lDS := TBufDataset.Create(nil);
+  try
+    DefaultFormatSettings.DecimalSeparator := ',';
+    DefaultFormatSettings.ThousandSeparator := '.';
+    lDS.LoadFromStream(lStream, dfXML);
+    AssertEquals('Value with "." decimal separator', 2808.0, lDS.FieldByName('Area').AsFloat, 0);
+    lDS.Next;
+    AssertEquals('Value with the locale decimal separator', 2808.5, lDS.FieldByName('Area').AsFloat, 0);
+  finally
+    DefaultFormatSettings := lSaved;
+    lDS.Free;
+    lStream.Free;
   end;
 end;
 
