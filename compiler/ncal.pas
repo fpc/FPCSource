@@ -1218,6 +1218,9 @@ implementation
          n:=tcallparanode(inherited dogetcopy);
          n.callparaflags:=callparaflags;
          n.originalindex:=originalindex;
+         { determined in the first pass of the call, which its copy does not get again }
+         n.fcontains_stack_tainting_call_cached:=fcontains_stack_tainting_call_cached;
+         n.ffollowed_by_stack_tainting_call_cached:=ffollowed_by_stack_tainting_call_cached;
          n.parasym:=parasym;
          n.fparainit:=initcopy;
          if assigned(fparacopyback) then
@@ -2214,10 +2217,14 @@ implementation
          begin
            n.varargsparas:=tvarargsparalist.create(true);
            n.varargsparas.capacity:=varargsparas.count;
+           { the copy of a call whose first pass is done does not get another one, which
+             would determine the locations }
+           n.varargsparas.copyinfo(varargsparas);
            for i:=0 to varargsparas.count-1 do
              begin
                hp:=tparavarsym(varargsparas[i]);
                hpn:=cparavarsym.create(hp.realname,hp.paranr,hp.varspez,hp.vardef,[]);
+               hpn.paraloc[callerside]:=hp.paraloc[callerside].getcopy;
                n.varargsparas.add(hpn);
                para:=tcallparanode(n.left);
                while assigned(para) do

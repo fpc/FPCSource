@@ -143,6 +143,8 @@ unit parabase;
           { x86_64 requires %al to contain the no. SSE regs passed }
           mmregsused  : longint;
 {$endif x86_64}
+          { copies what was determined for the list as a whole, not its parameters }
+          procedure copyinfo(src : tvarargsparalist);
        end;
 
 
@@ -470,6 +472,19 @@ implementation
     procedure TParaList.SortParas;
       begin
         Sort(@ParaNrCompare);
+      end;
+
+
+{****************************************************************************
+                             TVarArgsParaList
+****************************************************************************}
+
+    procedure tvarargsparalist.copyinfo(src : tvarargsparalist);
+      begin
+        varargsinfo:=src.varargsinfo;
+{$ifdef x86_64}
+        mmregsused:=src.mmregsused;
+{$endif x86_64}
       end;
 
 
