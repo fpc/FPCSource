@@ -59,7 +59,7 @@ uses
 
 Const
   { Some popular predefined colors. Channel format is: RRGGBB }
-  clNone    = $1FFFFFFF;   // empty: no color
+  clPDFNone    = $1FFFFFFF;   // empty: no color
   clBlack   = $000000;
   clWhite   = $FFFFFF;
   clBlue    = $0000FF;
@@ -1283,7 +1283,7 @@ type
     procedure SetColor(AValue: TARGBColor);
   public
     constructor Create;
-    { clNone = no border. When not set: no border, black for radio buttons. }
+    { clPDFNone = no border. When not set: no border, black for radio buttons. }
     property Color: TARGBColor read FColor write SetColor;
     // Width in points, 0 = no border.
     property Size: TPDFFloat read FSize write FSize;
@@ -1304,10 +1304,10 @@ type
     constructor Create;
     destructor Destroy; override;
     { Text color; for check boxes and radio buttons the color of the mark.
-      clNone (default): the page's text color when the field is drawn for text and
+      clPDFNone (default): the page's text color when the field is drawn for text and
       combo box fields, the viewer's default for the marks. }
     property Color: TARGBColor read FColor write FColor;
-    { clNone = transparent. When not set: transparent, white for radio buttons. }
+    { clPDFNone = transparent. When not set: transparent, white for radio buttons. }
     property BackColor: TARGBColor read FBackColor write SetBackColor;
     property Border: TPDFAcroBorder read FBorder;
   end;
@@ -3129,7 +3129,7 @@ end;
 constructor TPDFAcroBorder.Create;
 begin
   inherited Create;
-  FColor := clNone;
+  FColor := clPDFNone;
   FSize := 1;
 end;
 
@@ -3142,8 +3142,8 @@ end;
 constructor TPDFAcroFieldStyle.Create;
 begin
   inherited Create;
-  FColor := clNone;
-  FBackColor := clNone;
+  FColor := clPDFNone;
+  FBackColor := clPDFNone;
   FBorder := TPDFAcroBorder.Create;
 end;
 
@@ -4134,7 +4134,7 @@ begin
   lItalic := False;
   if lFontIdx >= 0 then
     StdFontToAcroFont(APage.Document.Fonts[lFontIdx].Name, lFamily, lBold, lItalic);
-  if AField.FStyle.FColor <> clNone then
+  if AField.FStyle.FColor <> clPDFNone then
     AField.FDAColor := AField.FStyle.FColor
   else
     AField.FDAColor := APage.FLastFontColor;
@@ -7722,15 +7722,15 @@ begin
   else if AKind = akWidgetRadio then
     lBC := clBlack
   else
-    lBC := clNone;
+    lBC := clPDFNone;
   if AField.FStyle.FBackColorSet then
     lBG := AField.FStyle.FBackColor
   else if AKind = akWidgetRadio then
     lBG := clWhite
   else
-    lBG := clNone;
-  lHasBorder := (lBC <> clNone) and (lBorder.FSize > 0);
-  if (not lHasBorder) and (lBG = clNone) and (AKind <> akWidgetRadio) then
+    lBG := clPDFNone;
+  lHasBorder := (lBC <> clPDFNone) and (lBorder.FSize > 0);
+  if (not lHasBorder) and (lBG = clPDFNone) and (AKind <> akWidgetRadio) then
     Exit;
 
   lMK := CreateDictionary;
@@ -7741,7 +7741,7 @@ begin
     lMK.AddElement('BC', lArr);
     lArr.AddFreeFormArrayValues(RGBStr(lBC));
   end;
-  if lBG <> clNone then
+  if lBG <> clPDFNone then
   begin
     lArr := CreateArray;
     lMK.AddElement('BG', lArr);
@@ -7812,7 +7812,7 @@ begin
     else
       lColorCmd := TPDFColor.Command(False, lField.FDAColor);
   end;
-  if (an.FKind = akWidgetCheckBox) and (lField.Style.Color <> clNone) then
+  if (an.FKind = akWidgetCheckBox) and (lField.Style.Color <> clPDFNone) then
     lZaDb := EnsureAcroFormZaDb;
 
   lXRef := CreateGlobalXRef;
@@ -7868,7 +7868,7 @@ begin
         end;
         { /AP with the state names only, no streams: the viewer draws the check mark, its color comes from /DA. }
         AddAcroStateNames(lDict, 'Yes');
-        if lField.Style.Color <> clNone then
+        if lField.Style.Color <> clPDFNone then
           lDict.AddString('DA', '/' + lZaDb + ' 0 Tf ' + TPDFColor.Command(False, lField.Style.Color));
       end;
     akWidgetCombo, akWidgetListBox:
@@ -7946,7 +7946,7 @@ begin
   an := Pages[APageNum].Annots[AnnotNum];
   lField := an.Field;
   EnsureAcroForm;
-  if lField.Style.Color <> clNone then
+  if lField.Style.Color <> clPDFNone then
     lZaDb := EnsureAcroFormZaDb;
 
   // parent field: the on state of each button is its index in /Opt
@@ -7970,7 +7970,7 @@ begin
   lKids := CreateArray;
   lParent.AddElement('Kids', lKids);
   // the color of the dot comes from /DA, inherited by the widgets
-  if lField.Style.Color <> clNone then
+  if lField.Style.Color <> clPDFNone then
     lParent.AddString('DA', '/' + lZaDb + ' 0 Tf ' + TPDFColor.Command(False, lField.Style.Color));
 
   // one widget per option, with consecutive object numbers
