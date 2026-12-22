@@ -762,7 +762,7 @@ VAR a : word;                        {counter for codes of length k}
     el : word;                       {length of eob code=code 256}
 
 BEGIN
-  IF n > 256 THEN el := pword ( longint ( b ) + 256 * sizeof ( word ) ) ^
+  IF n > 256 THEN el := pword ( ptruint ( b ) + 256 * sizeof ( word ) ) ^
            ELSE el := BMAX;
   {generate counts for each bit length}
   fillchar ( c, sizeof ( c ), #0 );
@@ -906,7 +906,7 @@ BEGIN
           j := ( i AND ( ( 1 SHL w ) -1 ) ) SHR ( w -l [ h -1 ] );
 
           {test against bad input!}
-          pt := phuft ( longint ( u [ h -1 ] ) -sizeof ( huft ) );
+          pt := phuft ( ptruint ( u [ h -1 ] ) -sizeof ( huft ) );
           IF j > pt^.v_n THEN BEGIN
             huft_free ( pointer ( u [ 0 ] ) );
             huft_build := huft_error;
@@ -921,7 +921,7 @@ BEGIN
       {set up table entry in r}
       r.b := word ( k -w );
       r.v_t := NIL;   {Unused}   {***********}
-      IF longint ( p ) >= longint ( @v [ n ] ) THEN r.e := 99
+      IF ptruint ( p ) >= ptruint ( @v [ n ] ) THEN r.e := 99
       ELSE IF p^ < s THEN BEGIN
         IF p^ < 256 THEN r.e := 16 ELSE r.e := 15;
         r.v_n := p^;
