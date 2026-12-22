@@ -1765,11 +1765,36 @@ implementation
             (nf_is_currency in left.flags) and
             not (nf_is_currency in flags) then
             begin
-              n:=getcopy;
-              Include(n.flags,nf_is_currency);
-              result:=caddnode.create(slashn,n,crealconstnode.create_currency_scalar(resultdef));
+              if tfloatdef(resultdef).floattype=s32real then
+                begin
+                  { the value times 10000 seldom fits the 24 bit mantissa of a
+                    single, so divide as a double }
+                  result:=ctypeconvnode.create(ctypeconvnode.create(left,s64floattype),resultdef);
+                  left:=nil;
+                end
+              else
+                begin
+                  n:=getcopy;
+                  Include(n.flags,nf_is_currency);
+                  result:=caddnode.create(slashn,n,crealconstnode.create_currency_scalar(resultdef));
+                end;
             end;
          end;
+      end;
+
+
+    { To be called before a real value is multiplied by 10000 to become a
+      currency: the product seldom fits the 24 bit mantissa of a single. The
+      type of a constant is only the smallest one that holds its value (see
+      $MINFPCONSTPREC), so it is scaled with the best precision }
+    procedure widen_for_currency_scaling(var p : tnode);
+      begin
+        if not(tfloatdef(p.resultdef).floattype in [s32real,s64real]) then
+          exit;
+        if p.nodetype=realconstn then
+          inserttypeconv(p,pbestrealtype^)
+        else if tfloatdef(p.resultdef).floattype=s32real then
+          inserttypeconv(p,s64floattype);
       end;
 
 
@@ -1796,6 +1821,7 @@ implementation
           begin
             if not (nf_is_currency in left.flags) then
               begin
+                widen_for_currency_scaling(left);
                 left:=caddnode.create(muln,left,crealconstnode.create_currency_scalar(left.resultdef));
                 include(left.flags,nf_is_currency);
               end;
@@ -1825,6 +1851,7 @@ implementation
                if (nf_is_currency in flags) and is_currency(resultdef) and
                  not (nf_is_currency in left.flags) then { Regardless of whether or not the type is Currency }
                  begin
+                   widen_for_currency_scaling(left);
                    left:=caddnode.create_internal(muln,left,crealconstnode.create_currency_scalar(left.resultdef));
                    include(left.flags,nf_is_currency);
                    typecheckpass(left);
