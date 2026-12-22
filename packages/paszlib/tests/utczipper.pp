@@ -466,11 +466,10 @@ begin
   try
     lUnZipper.FileName:=lZipFile;
     lUnZipper.Examine;
-{$IFDEF MSWINDOWS}
-    AssertEquals('Backslash is stored as /','test/afile.txt',lUnZipper.Entries[0].ArchiveFileName);
-{$ELSE}
-    AssertEquals('Backslash is part of the name','test\afile.txt',lUnZipper.Entries[0].ArchiveFileName);
-{$ENDIF}
+    if DirectorySeparator = '\' then
+     AssertEquals('Backslash is stored as /','test/afile.txt',lUnZipper.Entries[0].ArchiveFileName)
+    else
+     AssertEquals('Backslash is part of the name','test\afile.txt',lUnZipper.Entries[0].ArchiveFileName);
   finally
     lUnZipper.Free;
   end;
