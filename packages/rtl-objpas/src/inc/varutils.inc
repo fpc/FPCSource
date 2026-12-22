@@ -442,7 +442,7 @@ begin
            begin
            P1 := SafeArrayCalculateElementAddress(psa,j);
            P2 := SafeArrayCalculateElementAddress(psaOut,j);
-           VariantCopy(PVarData(P2)^,PVarData(P2)^);
+           VariantCopy(PVarData(P2)^,PVarData(P1)^);
            end;
     end;
     Result:=VAR_OK;
