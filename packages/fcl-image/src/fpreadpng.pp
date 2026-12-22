@@ -183,7 +183,8 @@ var ChunkHeader : TChunkHeader;
     readCRC : longword;
     l : longword;
 begin
-  TheStream.Read (ChunkHeader,sizeof(ChunkHeader));
+  if TheStream.Read (ChunkHeader,sizeof(ChunkHeader)) <> sizeof(ChunkHeader) then
+    raise PNGImageException.Create ('Unexpected end of PNG stream');
   with chunk do
     begin
     // chunk header
@@ -211,7 +212,8 @@ begin
     l := TheStream.read (data^, alength);
     if l <> alength then
       raise PNGImageException.Create ('Chunk length exceeds stream length');
-    TheStream.Read (readCRC, sizeof(ReadCRC));
+    if TheStream.Read (readCRC, sizeof(readCRC)) <> sizeof(readCRC) then
+      raise PNGImageException.Create ('Unexpected end of PNG stream');
     l := CalculateCRC (All1Bits, ReadType, sizeOf(ReadType));
     l := CalculateCRC (l, data^, alength);
     {$IFDEF ENDIAN_LITTLE}
@@ -875,6 +877,7 @@ procedure TFPReaderPNG.DoDecompress;
 
   procedure Decode;
   var y, rp, ry, rx, l : integer;
+      l64 : int64;
       lf : byte;
       bytesRead : integer;
   begin
@@ -888,12 +891,15 @@ procedure TFPReaderPNG.DoDecompress;
       DeltaY := Delta[rp,1];
       if bytewidth = 1 then
         begin
-        l := (ScanLineLength[rp] div CountBitsUsed);
-        if (ScanLineLength[rp] mod CountBitsUsed) > 0 then
-          inc (l);
+        l64 := (Int64(ScanLineLength[rp]) div CountBitsUsed);
+        if (Int64(ScanLineLength[rp]) mod CountBitsUsed) > 0 then
+          inc (l64);
         end
       else
-        l := ScanLineLength[rp]*ByteWidth;
+        l64 := Int64(ScanLineLength[rp]) * Int64(ByteWidth);
+      if (l64 < 0) or (l64 > High(Integer)) then
+        raise PNGImageException.Create ('Scanline length exceeds limit');
+      l := Integer(l64);
       if (l>0) then
         begin
         GetMem (FPreviousLine, l);
