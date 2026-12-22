@@ -1952,7 +1952,7 @@ uses
           end
         else if parse_generic and not assigned(result) then
           begin
-            srsymtable:=symtablestack.top;
+            srsymtable:=symtablestack.topnoscope;
             if (srsymtable.symtabletype in [localsymtable,parasymtable]) and tstoreddef(srsymtable.defowner).is_specialization then
               { if we are currently specializing a routine we need to specialize into
                 the routine's local- or parasymtable so that they are correctly

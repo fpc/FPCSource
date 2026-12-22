@@ -75,6 +75,9 @@ interface
          function GetEscapedRealName: TSymStr;
          function  GetRealname: TSymStr;
          procedure SetRealname(const ANewName: TSymStr);
+      protected
+         { the name a symtable keeps the symbol under, before maybe_adjust_symname }
+         function  SymtableName: TSymStr; virtual;
       public
          typ   : tsymtyp;
          SymId : longint;
@@ -151,6 +154,9 @@ interface
            suspended module's saved symtablestack before RestoreState runs. }
          procedure remove(st:TSymtable);
          function  top:TSymtable;
+         { the topmost one that declarations can be inserted into: top, or the
+           one below the scopes of the statement lists being parsed }
+         function  topnoscope:TSymtable;
          function getcopyuntil(finalst: TSymtable): TSymtablestack;
        end;
 
@@ -226,6 +232,12 @@ implementation
         result:=GetRealname;
         if result=Name then
           result:='$'+result;
+      end;
+
+
+    function TSymEntry.SymtableName:TSymStr;
+      begin
+        result:=RealName;
       end;
 
 
@@ -362,7 +374,7 @@ implementation
         hashedid : THashedIDString;
         s : tsymstr;
       begin
-         s:=maybe_adjust_symname(sym.realname);
+         s:=maybe_adjust_symname(sym.SymtableName);
          if checkdup then
            begin
              hashedid.id:=s;
@@ -563,6 +575,19 @@ implementation
       else
         result:=false
     end;
+
+
+    function TSymtablestack.topnoscope:TSymtable;
+      var
+        hp : psymtablestackitem;
+      begin
+        hp:=stack;
+        while assigned(hp) and (hp^.symtable.symtabletype=scopesymtable) do
+          hp:=hp^.next;
+        if not assigned(hp) then
+          internalerror(2026122201);
+        result:=hp^.symtable;
+      end;
 
 
   function TSymtablestack.getcopyuntil(finalst: TSymtable): TSymtablestack;

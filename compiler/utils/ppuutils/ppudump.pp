@@ -2518,7 +2518,8 @@ const
          'm_statement_expressions', { enables expressions using statements like if, case, try }
          'm_reordered_operators',  { reordered operators, e.g. "a is not b", "a not in b" }
          'm_type_inquiry',         { the compile time operator "type of <operand>" }
-         'm_record_composition'    { enables record composition }
+         'm_record_composition',   { enables record composition }
+         'm_inline_vars'           { inline variable and constant declarations in statement blocks }
        );
        { optimizer }
        optimizerswitchname : array[toptimizerswitch] of string[50] =
@@ -4037,6 +4038,7 @@ begin
              readabstractvarsym('Global Variable symbol ',varoptions,TPpuVarDef(def));
              write  ([space,' DefaultConst : ']);
              readderef('');
+             writeln([space,'  Block local : ',getboolean]);
              if (vo_has_mangledname in varoptions) then
                writeln([space,'Mangledname : ',readsymstr(ppufile)]);
              if vo_has_section in varoptions then
@@ -4050,6 +4052,7 @@ begin
              readabstractvarsym('Local Variable symbol ',varoptions);
              write  ([space,' DefaultConst : ']);
              readderef('');
+             writeln([space,'  Block local : ',getboolean]);
            end;
 
          ibparavarsym :
@@ -4058,6 +4061,7 @@ begin
              readabstractvarsym('Parameter Variable symbol ',varoptions,TPpuVarDef(def));
              write  ([space,' DefaultConst : ']);
              readderef('',TPpuParamDef(def).DefaultValue);
+             writeln([space,'  Block local : ',getboolean]);
              writeln([space,'       ParaNr : ',getword]);
              writeln([space,'        Univ  : ',getboolean]);
              writeln([space,'     VarState : ',getbyte]);

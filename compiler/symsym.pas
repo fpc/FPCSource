@@ -161,7 +161,9 @@ interface
           function find_procdef_byprocvardef(d:Tprocvardef):Tprocdef;
           function find_procdef_byfuncrefdef(d:tobjectdef):tprocdef;
           function find_procdef_assignment_operator(fromdef,todef:tdef;var besteq:tequaltype;isexplicit:boolean):Tprocdef;
-          function find_procdef_enumerator_operator(fromdef,todef:tdef;var besteq:tequaltype):Tprocdef;
+          { todef=nil: whatever the type of its Current; ambiguous if another operator takes fromdef as
+            well and its Current has another type than currentdef }
+          function find_procdef_enumerator_operator(fromdef,todef:tdef;var besteq:tequaltype;out currentdef:tdef;out ambiguous:boolean):Tprocdef;
           procedure add_generic_overload(sym:tprocsym);
           function could_be_implicitly_specialized:boolean;inline;
           property ProcdefList:TFPObjectList read FProcdefList;
@@ -286,11 +288,15 @@ interface
           { the variable is not living at entry of the scope, so it does not need to be initialized if it is a reg. var
             (not written to ppu, because not important and would change interface crc) }
           noregvarinitneeded : boolean;
+          { a variable or constant declared in a statement list (see tscopesymtable): name is not
+            its declared name, which another one can have too }
+          is_blocklocal : boolean;
           { not stored in PPU! }
           capture_sym : tsym;
           constructor create(st:tsymtyp;const n : TSymStr;vsp:tvarspez;def:tdef;vopts:tvaroptions);
           constructor ppuload(st:tsymtyp;ppufile:tcompilerppufile);
           function globalasmsym: boolean;
+          function SymtableName:TSymStr;override;
           procedure ppuwrite(ppufile:tcompilerppufile);override;
           procedure buildderef;override;
           procedure deref;override;
@@ -572,6 +578,10 @@ interface
 
     function same_constvalue(consttyp:tconsttyp;const value1,value2:tconstvalue):boolean;
 
+    { the name of sym as declared, in upper case: a symtable keeps a variable declared in a
+      statement list under another name }
+    function sym_source_upname(sym:TSymEntry):TSymStr;
+
 implementation
 
     uses
@@ -606,6 +616,16 @@ implementation
     function get_high_value_sym(vs: tparavarsym):tabstractvarsym;
       begin
         result := tabstractvarsym(vs.owner.Find('high'+vs.name));
+      end;
+
+
+    function sym_source_upname(sym:TSymEntry):TSymStr;
+      begin
+        if (sym.typ in [localvarsym,staticvarsym]) and
+           tabstractnormalvarsym(sym).is_blocklocal then
+          result:=upper(sym.realname)
+        else
+          result:=sym.name;
       end;
 
 
@@ -1519,7 +1539,7 @@ implementation
         result:=bestpd;
       end;
 
-      function Tprocsym.find_procdef_enumerator_operator(fromdef,todef:tdef;var besteq:tequaltype):Tprocdef;
+      function Tprocsym.find_procdef_enumerator_operator(fromdef,todef:tdef;var besteq:tequaltype;out currentdef:tdef;out ambiguous:boolean):Tprocdef;
       var
         paraidx, realparamcount,
         i, j : longint;
@@ -1531,10 +1551,11 @@ implementation
         eq      : tequaltype;
       begin
         { This function will return the pprocdef of pprocsym that
-          is the best match for fromdef and todef. }
-        result:=nil;
+          is the best match for fromdef and todef, for fromdef alone if todef is nil. }
         bestpd:=nil;
         besteq:=te_incompatible;
+        currentdef:=nil;
+        ambiguous:=false;
         for i:=0 to ProcdefList.Count-1 do
           begin
             pd:=tprocdef(ProcdefList[i]);
@@ -1546,7 +1567,8 @@ implementation
             if (current = nil) then
               continue;
             // compare current result def with the todef
-            if (equal_defs(todef, current.propdef) or
+            if (todef=nil) or
+               (equal_defs(todef, current.propdef) or
                 { shortstrings of different lengths are ok as result }
                 (is_shortstring(todef) and is_shortstring(current.propdef))) and
                { the result type must be always really equal and not an alias,
@@ -1582,17 +1604,17 @@ implementation
                        (df_unique in tparavarsym(pd.paras[paraidx]).vardef.defoptions)) then
                       eq:=te_convert_l1;
 
-                    if eq=te_exact then
-                      begin
-                        besteq:=eq;
-                        result:=pd;
-                        exit;
-                      end;
                     if eq>besteq then
                       begin
                         bestpd:=pd;
                         besteq:=eq;
-                      end;
+                        currentdef:=current.propdef;
+                        ambiguous:=false;
+                      end
+                    else if (eq=besteq) and
+                       (eq<>te_incompatible) and
+                       not equal_defs(currentdef,current.propdef) then
+                      ambiguous:=true;
                   end;
               end;
           end;
@@ -2479,6 +2501,7 @@ implementation
          fillchar(localloc,sizeof(localloc),0);
          fillchar(initialloc,sizeof(initialloc),0);
          ppufile.getderef(defaultconstsymderef);
+         is_blocklocal:=ppufile.getboolean;
       end;
 
     function tabstractnormalvarsym.globalasmsym: boolean;
@@ -2518,12 +2541,25 @@ implementation
       begin
          inherited ppuwrite(ppufile);
          ppufile.putderef(defaultconstsymderef);
+         ppufile.putboolean(is_blocklocal);
       end;
 
 
     function tabstractnormalvarsym.is_captured:boolean;
       begin
         result:=assigned(capture_sym);
+      end;
+
+
+    function tabstractnormalvarsym.SymtableName:TSymStr;
+      begin
+        if not is_blocklocal then
+          exit(inherited SymtableName);
+        { the symbol's id is unique in its module, the same whatever was compiled before and
+          kept in the ppu; the declared name only makes the result readable, and is shortened
+          so that the whole of it is an identifier the symbol tables can look up }
+        result:='INLINEVAR'+tostr(SymId+1)+'$';
+        result:=result+copy(upper(realname),1,maxidlen-length(result));
       end;
 
 

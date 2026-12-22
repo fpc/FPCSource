@@ -287,6 +287,12 @@ interface
        enumerator_get, enumerator_move: tprocdef; enumerator_current: tpropertysym): tnode;
     function create_for_in_loop(hloopvar, hloopbody, expr: tnode): tnode;
 
+    { a try-finally around body that the compiler adds. A bare raise in body is one of the
+      exception handler body stands in. Where the raise cannot unwind the try-finally, it leaves
+      that first, through a loop around it that runs once: then a Break or Continue of a loop
+      outside does so too }
+    function create_cleanup_region(body, cleanup: tnode): tnode;
+
     { converts all for nodes in the tree into while nodes,
       returns true if something was converted }
     function ConvertForLoops(var n : tnode) : Boolean;
@@ -812,63 +818,179 @@ implementation
 
 
     type
-      preraiseinfo = ^treraiseinfo;
-      treraiseinfo = record
-        { tells behind the loop that a bare raise left it }
+      { what a loop is left for: it is done behind the loop }
+      tleaveaction = (la_none,la_raise,la_break,la_continue);
+
+      pleaveinfo = ^tleaveinfo;
+      tleaveinfo = record
+        { the action that left the loop }
         pending : ttempcreatenode;
-        found : boolean;
+        { the statements are those of a loop: a break or continue is not looked for }
+        inloop,
+        { the statements are those of a try-except: a bare raise is one of its handlers }
+        inexceptblock : boolean;
+        { the actions found, and where }
+        found : set of tleaveaction;
+        positions : array[tleaveaction] of tfileposinfo;
       end;
 
-    procedure leave_loops_for_reraise(var n: tnode; var info: treraiseinfo);forward;
+    procedure leave_loops_for_actions(var n: tnode; var info: tleaveinfo);forward;
 
-    function leave_loop_for_reraise(var n: tnode; arg: pointer): foreachnoderesult;
+    procedure init_leaveinfo(out info: tleaveinfo; inloop: boolean);
+      begin
+        info.pending:=ctempcreatenode.create(u8inttype,u8inttype.size,tt_persistent,false);
+        info.inloop:=inloop;
+        info.inexceptblock:=false;
+        info.found:=[];
+      end;
+
+
+    function pending_is(const info: tleaveinfo; action: tleaveaction): tnode;
+      begin
+        result:=caddnode.create(equaln,ctemprefnode.create(info.pending),
+          cordconstnode.create(ord(action),u8inttype,false));
+      end;
+
+
+    function set_pending(const info: tleaveinfo; action: tleaveaction): tnode;
+      begin
+        result:=cassignmentnode.create(ctemprefnode.create(info.pending),
+          cordconstnode.create(ord(action),u8inttype,false));
+      end;
+
+
+    function leave_loop_for_action(var n: tnode; arg: pointer): foreachnoderesult;
       var
-        info: preraiseinfo absolute arg;
-        inner: treraiseinfo;
+        info: pleaveinfo absolute arg;
+
+      procedure leave_for(action: tleaveaction);
+        var
+          statements: tstatementnode;
+          newn: tnode;
+        begin
+          newn:=internalstatements(statements);
+          addstatement(statements,set_pending(info^,action));
+          addstatement(statements,cbreaknode.create);
+          newn.fileinfo:=n.fileinfo;
+          typecheckpass(newn);
+          include(info^.found,action);
+          info^.positions[action]:=n.fileinfo;
+          n.free;
+          n:=newn;
+          result:=fen_norecurse_true;
+        end;
+
+      var
+        inner: tleaveinfo;
         statements: tstatementnode;
         newn: tnode;
+        action: tleaveaction;
+      begin
+        result:=fen_false;
+        case n.nodetype of
+          raisen:
+            if not assigned(traisenode(n).left) and not info^.inexceptblock then
+              leave_for(la_raise);
+          breakn:
+            if not info^.inloop then
+              leave_for(la_break);
+          continuen:
+            if not info^.inloop then
+              leave_for(la_continue);
+          whilerepeatn,
+          forn:
+            begin
+              if not info^.inexceptblock then
+                begin
+                  inner:=info^;
+                  inner.inloop:=true;
+                  inner.found:=[];
+                  if n.nodetype=forn then
+                    leave_loops_for_actions(tloopnode(n).t2,inner)
+                  else
+                    leave_loops_for_actions(tloopnode(n).right,inner);
+                  if la_raise in inner.found then
+                    begin
+                      newn:=internalstatements(statements);
+                      addstatement(statements,n);
+                      addstatement(statements,cifnode.create(
+                        pending_is(info^,la_raise),cbreaknode.create,nil));
+                      if assigned(n.resultdef) then
+                        typecheckpass(newn);
+                      n:=newn;
+                      include(info^.found,la_raise);
+                      info^.positions[la_raise]:=inner.positions[la_raise];
+                    end;
+                end;
+              result:=fen_norecurse_false;
+            end;
+          tryexceptn:
+            begin
+              { a bare raise in the statements it protects is refused }
+              if not info^.inloop then
+                begin
+                  inner:=info^;
+                  inner.inexceptblock:=true;
+                  inner.found:=[];
+                  leave_loops_for_actions(ttryexceptnode(n).left,inner);
+                  leave_loops_for_actions(ttryexceptnode(n).right,inner);
+                  leave_loops_for_actions(ttryexceptnode(n).t1,inner);
+                  for action:=la_break to la_continue do
+                    if action in inner.found then
+                      begin
+                        include(info^.found,action);
+                        info^.positions[action]:=inner.positions[action];
+                      end;
+                end;
+              result:=fen_norecurse_false;
+            end;
+          else
+            ;
+        end;
+      end;
+
+
+    { The bare raises in n that are those of the handler n stands in, and unless n is in a loop
+      the breaks and continues that are not of a loop in n: each is noted and leaves the
+      statements by a break instead, and so does each loop in n that such a raise leaves }
+    procedure leave_loops_for_actions(var n: tnode; var info: tleaveinfo);
+      begin
+        if assigned(n) then
+          foreachnodestatic(pm_postprocess,n,@leave_loop_for_action,@info);
+      end;
+
+
+    { behind the loop: what it was left for }
+    procedure add_pending_actions(var statements: tstatementnode; const info: tleaveinfo);
+      var
+        action: tleaveaction;
+        n: tnode;
+      begin
+        for action:=la_raise to la_continue do
+          if action in info.found then
+            begin
+              case action of
+                la_raise:
+                  n:=craisenode.create(nil,nil,nil);
+                la_break:
+                  n:=cbreaknode.create;
+                else
+                  n:=ccontinuenode.create;
+              end;
+              n.fileinfo:=info.positions[action];
+              addstatement(statements,cifnode.create(pending_is(info,action),n,nil));
+            end;
+        addstatement(statements,ctempdeletenode.create(info.pending));
+      end;
+
+
+    function is_own_bare_raise(var n: tnode; arg: pointer): foreachnoderesult;
       begin
         result:=fen_false;
         case n.nodetype of
           raisen:
             if not assigned(traisenode(n).left) then
-              begin
-                newn:=internalstatements(statements);
-                addstatement(statements,cassignmentnode.create(
-                  ctemprefnode.create(info^.pending),
-                  cordconstnode.create(1,pasbool1type,false)));
-                addstatement(statements,cbreaknode.create);
-                newn.fileinfo:=n.fileinfo;
-                typecheckpass(newn);
-                n.free;
-                n:=newn;
-                info^.found:=true;
-                result:=fen_norecurse_true;
-              end;
-          whilerepeatn,
-          forn:
-            begin
-              inner.pending:=info^.pending;
-              inner.found:=false;
-              if n.nodetype=forn then
-                leave_loops_for_reraise(tloopnode(n).t2,inner)
-              else
-                leave_loops_for_reraise(tloopnode(n).right,inner);
-              if inner.found then
-                begin
-                  newn:=internalstatements(statements);
-                  addstatement(statements,n);
-                  addstatement(statements,cifnode.create(
-                    ctemprefnode.create(info^.pending),cbreaknode.create,nil));
-                  if assigned(n.resultdef) then
-                    typecheckpass(newn);
-                  n:=newn;
-                  info^.found:=true;
-                end;
-              result:=fen_norecurse_false;
-            end;
-          { a bare raise in its handlers is theirs, and one in the statements it
-            protects is refused, as in a try-finally }
+              result:=fen_norecurse_true;
           tryexceptn:
             result:=fen_norecurse_false;
           else
@@ -877,11 +999,32 @@ implementation
       end;
 
 
-    { The bare raises in n that are those of the handler n stands in: each is noted and
-      leaves the loop instead, and so does each loop in n that such a raise leaves }
-    procedure leave_loops_for_reraise(var n: tnode; var info: treraiseinfo);
+    function create_cleanup_region(body, cleanup: tnode): tnode;
+      var
+        info: tleaveinfo;
+        statements: tstatementnode;
       begin
-        foreachnodestatic(pm_postprocess,n,@leave_loop_for_reraise,@info);
+        result:=ctryfinallynode.create(body,cleanup);
+        { on 64 bit Windows the exception that is raised again unwinds the try-finally }
+        if (target_info.system in [system_x86_64_win64,system_aarch64_win64]) or
+           not foreachnodestatic(body,@is_own_bare_raise,nil) then
+          exit;
+        init_leaveinfo(info,false);
+        leave_loops_for_actions(ttryfinallynode(result).left,info);
+        { a Break or Continue does not happen if a finally part raises on its way out and the
+          exception is handled in body: then the end of body is reached }
+        if info.found*[la_break,la_continue]<>[] then
+          ttryfinallynode(result).left:=cblocknode.create(
+            cstatementnode.create(ttryfinallynode(result).left,
+              cstatementnode.create(set_pending(info,la_none),nil)));
+        body:=result;
+        result:=internalstatements(statements);
+        addstatement(statements,info.pending);
+        addstatement(statements,set_pending(info,la_none));
+        { a loop that runs once, for the breaks that leave it }
+        addstatement(statements,cwhilerepeatnode.create(
+          cordconstnode.create(1,pasbool1type,false),body,false,true));
+        add_pending_actions(statements,info);
       end;
 
 
@@ -890,7 +1033,7 @@ implementation
       var
         loopstatement, loopbodystatement: tstatementnode;
         enumvar: ttempcreatenode;
-        reraise: treraiseinfo;
+        reraise: tleaveinfo;
         loopbody, whileloopnode,
         enum_get, enum_move, enum_current, enum_get_params: tnode;
         propaccesslist: tpropaccesslist;
@@ -902,7 +1045,7 @@ implementation
 
         enumerator_is_class := is_class(enumerator_get.returndef);
         enumerator_destructor:=nil;
-        reraise.found:=false;
+        reraise.found:=[];
         if enumerator_is_class then
           begin
             enumerator_destructor:=tobjectdef(enumerator_get.returndef).find_destructor;
@@ -913,14 +1056,12 @@ implementation
                   exception frame as the innermost one, so it leaves the loop first,
                   which calls the enumerator's destructor, and is done behind it. On 64 bit
                   Windows the exception that is raised again unwinds the loop }
-                reraise.pending:=ctempcreatenode.create(pasbool1type,pasbool1type.size,tt_persistent,false);
-                leave_loops_for_reraise(hloopbody,reraise);
-                if reraise.found then
+                init_leaveinfo(reraise,true);
+                leave_loops_for_actions(hloopbody,reraise);
+                if reraise.found<>[] then
                   begin
                     addstatement(loopstatement,reraise.pending);
-                    addstatement(loopstatement,cassignmentnode.create(
-                      ctemprefnode.create(reraise.pending),
-                      cordconstnode.create(0,pasbool1type,false)));
+                    addstatement(loopstatement,set_pending(reraise,la_none));
                   end
                 else
                   reraise.pending.free;
@@ -1022,13 +1163,8 @@ implementation
         { free the temp variable for enumerator }
         addstatement(loopstatement,ctempdeletenode.create(enumvar));
 
-        if reraise.found then
-          begin
-            addstatement(loopstatement,cifnode.create(
-              ctemprefnode.create(reraise.pending),
-              craisenode.create(nil,nil,nil),nil));
-            addstatement(loopstatement,ctempdeletenode.create(reraise.pending));
-          end;
+        if reraise.found<>[] then
+          add_pending_actions(loopstatement,reraise);
       end;
 
 

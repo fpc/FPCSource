@@ -709,8 +709,9 @@ type
     exportedmacrosymtable, { }
     localmacrosymtable,    { }
     enumsymtable,          { symtable for enum members       }
-    arraysymtable          { used to store parameterised type
+    arraysymtable,         { used to store parameterised type
                              in array                        }
+    scopesymtable          { names declared in a statement list }
   );
 
   { options for symtables }

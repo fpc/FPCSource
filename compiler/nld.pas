@@ -392,6 +392,18 @@ implementation
                   ) then
                  make_not_regable(self,[ra_different_scope]);
                resultdef:=tabstractvarsym(symtableentry).vardef;
+               { a variable declared in a statement list of the main program or of a unit's
+                 initialization or finalization is captured as a local is }
+               if tstaticvarsym(symtableentry).is_blocklocal and
+                  assigned(current_procinfo) and
+                  (current_procinfo.procdef.localst<>symtable) then
+                 begin
+                   current_procinfo.add_captured_sym(symtableentry,resultdef,fileinfo);
+                   { a nested routine loads it through the Self of the anonymous
+                     function around it }
+                   if current_procinfo.procdef.parast.symtablelevel>normal_function_level then
+                     current_procinfo.set_needs_parentfp(normal_function_level);
+                 end;
                if vo_is_thread_var in tstaticvarsym(symtableentry).varoptions then
                  result:=handle_threadvar_access;
              end;

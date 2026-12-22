@@ -390,6 +390,8 @@ implementation
            not (vo_is_default_var in tabstractvarsym(p).varoptions) or
            (tabstractvarsym(p).varspez<>vs_const)
          ) and
+         { an inline variable is initialized where it is declared }
+         not tabstractnormalvarsym(p).is_blocklocal and
          (is_managed_type(tabstractvarsym(p).vardef) or
           ((m_iso in current_settings.modeswitches) and (tabstractvarsym(p).vardef.typ=filedef))
          ) then
@@ -413,6 +415,8 @@ implementation
            not(vo_is_default_var in tabstractvarsym(p).varoptions) or
            (tabstractvarsym(p).varspez<>vs_const)
          ) and
+         { an inline variable is finalized at the end of its block }
+         not tlocalvarsym(p).is_blocklocal and
          is_managed_type(tlocalvarsym(p).vardef) and
          not tlocalvarsym(p).is_unsafe_ref then
         sym_maybe_finalize(tstatementnode(arg^),tsym(p));
@@ -441,6 +445,8 @@ implementation
                 ) and
                not(vo_is_funcret in tstaticvarsym(p).varoptions) and
                not(vo_is_external in tstaticvarsym(p).varoptions) and
+               { an inline variable is finalized at the end of its block }
+               not tstaticvarsym(p).is_blocklocal and
                is_managed_type(tstaticvarsym(p).vardef) and
                not tstaticvarsym(p).is_unsafe_ref and
                not (
@@ -939,7 +945,10 @@ implementation
           )
          ) and
          (tabstractnormalvarsym(p).varoptions*[vo_is_parentfp,vo_is_internal]=[]) and
-         not assigned(tabstractnormalvarsym(p).defaultconstsym);
+         not assigned(tabstractnormalvarsym(p).defaultconstsym) and
+         { an inline constant cannot be assigned, also not by trashing }
+         not (tabstractnormalvarsym(p).is_blocklocal and
+              (tabstractnormalvarsym(p).varspez=vs_const));
     end;
 
 

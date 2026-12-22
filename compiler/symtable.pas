@@ -294,6 +294,23 @@ interface
           constructor create;
        end;
 
+       { the names declared in a statement list (inline variables), on the symtable stack from
+         the first of these declarations to the end of the list. The variables themselves are
+         locals of the routine: its symtable owns them, under names of their own }
+       tscopesymtable = class(TSymtable)
+       private
+          flocalst : TSymtable;
+       public
+          constructor create(localst:TSymtable);
+          { puts it on the stack above the scopes around it, but below the with statements
+            opened since: a field hides the declared name, as in Delphi }
+          procedure push;
+          procedure addsym(sym:tabstractnormalvarsym);
+          function checkduplicate(var hashedid:THashedIDString;sym:TSymEntry):boolean;override;
+          procedure insertsym(sym:TSymEntry;checkdup:boolean=true);override;
+          procedure insertdef(def:TDefEntry);override;
+       end;
+
        tmacrosymtable = class(tstoredsymtable)
        public
           constructor create(exported: boolean);
@@ -341,6 +358,9 @@ interface
     procedure incompatibletypes(def1,def2:tdef);
     procedure hidesym(sym:TSymEntry);
     procedure duplicatesym(var hashedid: THashedIDString; dupsym, origsym:TSymEntry; warn: boolean);
+    { reports name, about to be declared in the routine's own symtable, if a statement list
+      being parsed declares it already }
+    procedure check_scopes_for_duplicate(const name:TSymStr);
     function handle_generic_dummysym(sym:TSymEntry;var symoptions:tsymoptions):boolean;
     { writes all declarations for the specified system unit symbol }
     procedure write_system_parameter_lists(const name:string);
@@ -381,7 +401,10 @@ interface
     function  search_struct_member(pd : tabstractrecorddef;const s : string):tsym;
     function  search_struct_member_no_helper(pd : tabstractrecorddef;const s : string):tsym;
     function  search_assignment_operator(from_def,to_def:Tdef;explicit:boolean):Tprocdef;
-    function  search_enumerator_operator(from_def,to_def:Tdef):Tprocdef;
+    function  search_enumerator_operator(from_def,to_def:Tdef):Tprocdef;overload;
+    { to_def=nil: the operator a for-in loop over from_def takes whatever its variable's type, current_def being the
+      type of its Current; ambiguous where two of the nearest scope's take from_def equally well and differ in it }
+    function  search_enumerator_operator(from_def,to_def:Tdef;out current_def:Tdef;out ambiguous:boolean):Tprocdef;overload;
     function  search_management_operator(mop:tmanagementoperator;pd:Tdef):Tprocdef;
     { searches for the helper definition that's currently active for pd }
     function  search_last_objectpascal_helper(pd : tdef;contextclassh : tabstractrecorddef;out odef : tobjectdef):boolean;
@@ -2959,6 +2982,123 @@ implementation
 
 
 {****************************************************************************
+                              TScopeSymtable
+****************************************************************************}
+
+    constructor tscopesymtable.create(localst:TSymtable);
+      begin
+        inherited create('');
+        symtabletype:=scopesymtable;
+        symtablelevel:=localst.symtablelevel;
+        flocalst:=localst;
+        { the routine's symtable owns the symbols }
+        SymList.OwnsObjects:=false;
+      end;
+
+
+    procedure tscopesymtable.push;
+      var
+        item,
+        above : psymtablestackitem;
+      begin
+        above:=nil;
+        item:=symtablestack.stack;
+        while (item^.symtable<>flocalst) and (item^.symtable.symtabletype<>scopesymtable) do
+          begin
+            above:=item;
+            item:=item^.next;
+          end;
+        if assigned(above) then
+          symtablestack.pushafter(self,above^.symtable)
+        else
+          symtablestack.push(self);
+      end;
+
+
+    procedure tscopesymtable.addsym(sym:tabstractnormalvarsym);
+      var
+        hashedid : THashedIDString;
+      begin
+        hashedid.id:=maybe_adjust_symname(sym.realname);
+        { a duplicate gets a name nothing can find }
+        checkduplicate(hashedid,sym);
+        SymList.Add(hashedid.id,sym);
+      end;
+
+
+    { as if sym were declared in the routine's own symtable, but a name that such a declaration
+      hides for the rest of the routine is hidden by the scope alone, and so until it ends }
+    function tscopesymtable.checkduplicate(var hashedid:THashedIDString;sym:TSymEntry):boolean;
+
+      function hidden_by_scope(hsym:tsym):boolean;
+        begin
+          case hsym.typ of
+            localvarsym,
+            absolutevarsym:
+              result:=(m_duplicate_names in current_settings.modeswitches) and
+                (vo_is_funcret in tabstractvarsym(hsym).varoptions) and
+                not((m_result in current_settings.modeswitches) and
+                    (vo_is_result in tabstractvarsym(hsym).varoptions));
+            namespacesym:
+              result:=true;
+            unitsym:
+              result:=[m_delphi,m_iso]*current_settings.modeswitches<>[];
+            programparasym:
+              result:=(m_isolike_program_para in current_settings.modeswitches) and
+                (tprogramparasym(hsym).isoindex<>0);
+            typesym:
+              { see handle_generic_dummysym }
+              result:=(m_delphi in current_settings.modeswitches) and
+                (sp_generic_dummy in hsym.symoptions) and
+                (ttypesym(hsym).typedef.typ=undefineddef);
+            else
+              result:=false;
+          end;
+        end;
+
+      var
+        item : psymtablestackitem;
+        hsym : tsym;
+      begin
+        { the scopes around it, and the variable of an "on e: exception do" }
+        item:=symtablestack.stack;
+        while item^.symtable<>flocalst do
+          begin
+            if item^.symtable.symtabletype in [scopesymtable,exceptsymtable] then
+              begin
+                hsym:=tsym(item^.symtable.FindWithHash(hashedid));
+                if assigned(hsym) then
+                  begin
+                    duplicatesym(hashedid,sym,hsym,false);
+                    exit(true);
+                  end;
+              end;
+            item:=item^.next;
+          end;
+        hsym:=tsym(flocalst.FindWithHash(hashedid));
+        if not assigned(hsym) and
+           (flocalst.symtabletype=staticsymtable) and
+           assigned(current_module.globalsymtable) then
+          hsym:=tsym(current_module.globalsymtable.FindWithHash(hashedid));
+        if assigned(hsym) and hidden_by_scope(hsym) then
+          exit(false);
+        result:=flocalst.checkduplicate(hashedid,sym);
+      end;
+
+
+    procedure tscopesymtable.insertsym(sym:TSymEntry;checkdup:boolean=true);
+      begin
+        internalerror(2026122202);
+      end;
+
+
+    procedure tscopesymtable.insertdef(def:TDefEntry);
+      begin
+        internalerror(2026122203);
+      end;
+
+
+{****************************************************************************
                           TMacroSymtable
 ****************************************************************************}
 
@@ -3145,6 +3285,31 @@ implementation
         if assigned(dupsym) then
           include(tsym(dupsym).symoptions,sp_implicitrename);
       end;
+
+    procedure check_scopes_for_duplicate(const name:TSymStr);
+      var
+        hashedid : THashedIDString;
+        item : psymtablestackitem;
+        hsym : tsym;
+      begin
+        hashedid.id:=TSymtable.maybe_adjust_symname(name);
+        item:=symtablestack.stack;
+        while assigned(item) and
+              not(item^.symtable.symtabletype in [localsymtable,staticsymtable,globalsymtable]) do
+          begin
+            if item^.symtable.symtabletype=scopesymtable then
+              begin
+                hsym:=tsym(item^.symtable.FindWithHash(hashedid));
+                if assigned(hsym) then
+                  begin
+                    Message1(sym_e_duplicate_id,hsym.realname);
+                    exit;
+                  end;
+              end;
+            item:=item^.next;
+          end;
+      end;
+
 
     function handle_generic_dummysym(sym:TSymEntry;var symoptions:tsymoptions):boolean;
       begin
@@ -3780,6 +3945,9 @@ implementation
                           include(current_procinfo.flags,pi_uses_static_symtable);
                         if not (ssf_no_addsymref in flags) then
                           addsymref(srsym);
+                        { a scope has only the name }
+                        if srsymtable.symtabletype=scopesymtable then
+                          srsymtable:=srsym.owner;
                         result:=true;
                         exit;
                       end;
@@ -3852,6 +4020,9 @@ implementation
                        (srsym.owner.symtabletype=staticsymtable) then
                       include(current_procinfo.flags,pi_uses_static_symtable);
                     addsymref(srsym);
+                    { a scope has only the name }
+                    if srsymtable.symtabletype=scopesymtable then
+                      srsymtable:=srsym.owner;
                     result:=true;
                     exit;
                   end;
@@ -4416,7 +4587,7 @@ implementation
       end;
 
 
-    function search_enumerator_operator(from_def,to_def:Tdef): Tprocdef;
+    function search_enumerator_operator(from_def,to_def:Tdef;out current_def:Tdef;out ambiguous:boolean): Tprocdef;
       var
         sym : Tprocsym;
         hashedid : THashedIDString;
@@ -4425,10 +4596,14 @@ implementation
         currpd,
         bestpd : tprocdef;
         stackitem : psymtablestackitem;
+        currdef : tdef;
+        currambiguous : boolean;
       begin
         hashedid.id:='enumerator';
         besteq:=te_incompatible;
         bestpd:=nil;
+        current_def:=nil;
+        ambiguous:=false;
         stackitem:=symtablestack.stack;
         while assigned(stackitem) do
           begin
@@ -4439,11 +4614,13 @@ implementation
                   internalerror(200910241);
                 { if the source type is an alias then this is only the second choice,
                   if you mess with this code, check tw4093 }
-                currpd:=sym.find_procdef_enumerator_operator(from_def,to_def,curreq);
+                currpd:=sym.find_procdef_enumerator_operator(from_def,to_def,curreq,currdef,currambiguous);
                 if curreq>besteq then
                   begin
                     besteq:=curreq;
                     bestpd:=currpd;
+                    current_def:=currdef;
+                    ambiguous:=currambiguous;
                     if (besteq=te_exact) then
                       break;
                   end;
@@ -4452,6 +4629,15 @@ implementation
           end;
         result:=bestpd;
     end;
+
+
+    function search_enumerator_operator(from_def,to_def:Tdef): Tprocdef;
+      var
+        current_def : tdef;
+        ambiguous : boolean;
+      begin
+        result:=search_enumerator_operator(from_def,to_def,current_def,ambiguous);
+      end;
 
 
     function search_management_operator(mop:tmanagementoperator;pd:Tdef):Tprocdef;
