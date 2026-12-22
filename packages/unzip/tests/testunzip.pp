@@ -581,14 +581,16 @@ begin
   AssertEquals('nested.txt content','nested payload',
     ReadFileText('out1'+DirectorySeparator+'dir1'+DirectorySeparator+'dir2'+DirectorySeparator+'nested.txt'));
 
-  { Wildcard filter (*.txt) into pre-created directory }
-  ForceDirectories('out_wild'+DirectorySeparator+'dir1'+DirectorySeparator+'dir2');
+  { Wildcard filter (*.txt) creates missing parent directories automatically }
+  ForceDirectories('out_wild');
   lCount:=FileUnzip('multi.zip','out_wild','*.txt',nil,nil);
   AssertEquals('Wildcard *.txt count',3,lCount);
   AssertTrue('Wildcard first.txt extracted',FileExists('out_wild'+DirectorySeparator+'first.txt'));
   AssertFalse('Wildcard big.bin skipped',FileExists('out_wild'+DirectorySeparator+'big.bin'));
   AssertTrue('Wildcard nested.txt extracted',
     FileExists('out_wild'+DirectorySeparator+'dir1'+DirectorySeparator+'dir2'+DirectorySeparator+'nested.txt'));
+  AssertEquals('Wildcard nested.txt content','nested payload',
+    ReadFileText('out_wild'+DirectorySeparator+'dir1'+DirectorySeparator+'dir2'+DirectorySeparator+'nested.txt'));
 
   { NoRecurseDirs flattens nested paths }
   ForceDirectories('out_flat');

@@ -2244,7 +2244,7 @@ VAR err : integer;
     ziptype, aResult : integer;
     p, p1 : PAnsiChar;
     isadir : boolean;
-    oldcurdir : string [ 80 ];
+    oldcurdir : string{$ifndef BIT32} [ 80 ]{$endif};
 
 BEGIN
   getmem ( slide, wsize );
@@ -2331,7 +2331,7 @@ BEGIN
   err := ioresult;
   {create directories not yet in path}
   isadir := ( out_name [ strlen ( out_name ) -1 ] in ['/','\'] );
-  IF ( err = 3 ) OR isadir THEN BEGIN  {path not found}
+  IF ( err = 3 ) {$ifdef unix} OR ( err = 2 ) {$endif} OR isadir THEN BEGIN  {path not found}
     {$push} {$I-}
     getdir ( 0, oldcurdir );
     {$pop}
@@ -2340,7 +2340,15 @@ BEGIN
     p1 := strrscan ( buf, DirSep );
     IF p1 <> NIL THEN inc ( p1 );  {pointer to filename}
     p := strtok ( buf, DirSep );
-{$ifndef unix}
+{$ifdef unix}
+    IF ( p <> NIL ) AND ( p [ 0 ] = #0 ) THEN BEGIN
+      {$push} {$I-}
+      chdir ( '/' );
+      {$pop}
+      err := ioresult;
+      p := strtok ( NIL, DirSep );
+    END;
+{$else}
     IF ( p <> NIL ) AND ( p [ 1 ] = ':' ) THEN BEGIN
       strcopy ( buf0, 'c:\' );    {set drive}
       buf0 [ 0 ] := p [ 0 ];
