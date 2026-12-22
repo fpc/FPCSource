@@ -811,11 +811,86 @@ implementation
       end;
 
 
+    type
+      preraiseinfo = ^treraiseinfo;
+      treraiseinfo = record
+        { tells behind the loop that a bare raise left it }
+        pending : ttempcreatenode;
+        found : boolean;
+      end;
+
+    procedure leave_loops_for_reraise(var n: tnode; var info: treraiseinfo);forward;
+
+    function leave_loop_for_reraise(var n: tnode; arg: pointer): foreachnoderesult;
+      var
+        info: preraiseinfo absolute arg;
+        inner: treraiseinfo;
+        statements: tstatementnode;
+        newn: tnode;
+      begin
+        result:=fen_false;
+        case n.nodetype of
+          raisen:
+            if not assigned(traisenode(n).left) then
+              begin
+                newn:=internalstatements(statements);
+                addstatement(statements,cassignmentnode.create(
+                  ctemprefnode.create(info^.pending),
+                  cordconstnode.create(1,pasbool1type,false)));
+                addstatement(statements,cbreaknode.create);
+                newn.fileinfo:=n.fileinfo;
+                typecheckpass(newn);
+                n.free;
+                n:=newn;
+                info^.found:=true;
+                result:=fen_norecurse_true;
+              end;
+          whilerepeatn,
+          forn:
+            begin
+              inner.pending:=info^.pending;
+              inner.found:=false;
+              if n.nodetype=forn then
+                leave_loops_for_reraise(tloopnode(n).t2,inner)
+              else
+                leave_loops_for_reraise(tloopnode(n).right,inner);
+              if inner.found then
+                begin
+                  newn:=internalstatements(statements);
+                  addstatement(statements,n);
+                  addstatement(statements,cifnode.create(
+                    ctemprefnode.create(info^.pending),cbreaknode.create,nil));
+                  if assigned(n.resultdef) then
+                    typecheckpass(newn);
+                  n:=newn;
+                  info^.found:=true;
+                end;
+              result:=fen_norecurse_false;
+            end;
+          { a bare raise in its handlers is theirs, and one in the statements it
+            protects is refused, as in a try-finally }
+          tryexceptn:
+            result:=fen_norecurse_false;
+          else
+            ;
+        end;
+      end;
+
+
+    { The bare raises in n that are those of the handler n stands in: each is noted and
+      leaves the loop instead, and so does each loop in n that such a raise leaves }
+    procedure leave_loops_for_reraise(var n: tnode; var info: treraiseinfo);
+      begin
+        foreachnodestatic(pm_postprocess,n,@leave_loop_for_reraise,@info);
+      end;
+
+
     function create_enumerator_for_in_loop(hloopvar, hloopbody, expr: tnode;
        enumerator_get, enumerator_move: tprocdef; enumerator_current: tpropertysym): tnode;
       var
         loopstatement, loopbodystatement: tstatementnode;
         enumvar: ttempcreatenode;
+        reraise: treraiseinfo;
         loopbody, whileloopnode,
         enum_get, enum_move, enum_current, enum_get_params: tnode;
         propaccesslist: tpropaccesslist;
@@ -826,6 +901,31 @@ implementation
         result:=internalstatements(loopstatement);
 
         enumerator_is_class := is_class(enumerator_get.returndef);
+        enumerator_destructor:=nil;
+        reraise.found:=false;
+        if enumerator_is_class then
+          begin
+            enumerator_destructor:=tobjectdef(enumerator_get.returndef).find_destructor;
+            if assigned(enumerator_destructor) and assigned(hloopbody) and
+               not(target_info.system in [system_x86_64_win64,system_aarch64_win64]) then
+              begin
+                { the loop gets a try-finally below. A bare raise needs its handler's
+                  exception frame as the innermost one, so it leaves the loop first,
+                  which calls the enumerator's destructor, and is done behind it. On 64 bit
+                  Windows the exception that is raised again unwinds the loop }
+                reraise.pending:=ctempcreatenode.create(pasbool1type,pasbool1type.size,tt_persistent,false);
+                leave_loops_for_reraise(hloopbody,reraise);
+                if reraise.found then
+                  begin
+                    addstatement(loopstatement,reraise.pending);
+                    addstatement(loopstatement,cassignmentnode.create(
+                      ctemprefnode.create(reraise.pending),
+                      cordconstnode.create(0,pasbool1type,false)));
+                  end
+                else
+                  reraise.pending.free;
+              end;
+          end;
 
         { create a temp variable for enumerator }
         enumvar := ctempcreatenode.create(
@@ -891,7 +991,6 @@ implementation
         if enumerator_is_class then
           begin
             { insert a try-finally and call the destructor for the enumerator in the finally section }
-            enumerator_destructor:=tobjectdef(enumerator_get.returndef).find_destructor;
             if assigned(enumerator_destructor) then
               begin
                 whileloopnode:=ctryfinallynode.create(
@@ -922,6 +1021,14 @@ implementation
 
         { free the temp variable for enumerator }
         addstatement(loopstatement,ctempdeletenode.create(enumvar));
+
+        if reraise.found then
+          begin
+            addstatement(loopstatement,cifnode.create(
+              ctemprefnode.create(reraise.pending),
+              craisenode.create(nil,nil,nil),nil));
+            addstatement(loopstatement,ctempdeletenode.create(reraise.pending));
+          end;
       end;
 
 
