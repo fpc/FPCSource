@@ -2364,13 +2364,12 @@ Begin
     they're not valid in Windows file names anyway.
   }
   OldDirectorySeparators:=AllowDirectorySeparators;
-  {$ifdef Windows}
-  // Explicitly allow / and \ regardless of what Windows supports
-  AllowDirectorySeparators:=['\','/'];
-  {$else}
+  if DirectorySeparator = '\' then
+  // Explicitly allow / and \ regardless of what the underlying OS supports
+   AllowDirectorySeparators:=['\','/']
+  else
   // Follow the standard: only allow / regardless of actual separator on OS
-  AllowDirectorySeparators:=['/'];
-  {$endif}
+   AllowDirectorySeparators:=['/'];
   Path:=ExtractFilePath(OutFileName);
   OutStream:=Nil;
   If Assigned(FOnCreateStream) then
