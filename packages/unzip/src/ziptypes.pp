@@ -139,6 +139,11 @@ UnzipQuestionProc = FUNCTION ( Rec : pReportRec ) : Boolean;
    return FALSE is you want the existing file to be skipped
 }
 
+UnzipOS2EAProc = PROCEDURE ( FileName : PAnsiChar; Data : Pointer; DataSize : LongWord );
+{$ifdef Delphi32}STDCALL;{$endif}
+{ procedural type for OS/2 extended attributes callback: called after a file
+  or directory with a validated $0009 FEA2LIST extra field is extracted }
+
 
 {Error codes returned by the main unzip functions}
 CONST
@@ -157,6 +162,8 @@ CONST
   unzip_NotZipfile     = -12;   {not a zip file}
   unzip_SeriousError   = -100;  {serious error}
   unzip_MissingParameter = -500; {missing parameter}
+
+  OS2_Extra_Field_ID   = $0009; {OS/2 extended attributes extra field ID}
 
 
 { the various unzip methods }
