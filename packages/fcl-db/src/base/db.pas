@@ -46,6 +46,7 @@ type
 {LargeInt}
   LargeInt = Int64;
   PLargeInt= ^LargeInt;
+  LargeUInt = QWord;
 
 { Auxiliary type }
   TStringFieldBuffer = Array[0..dsMaxStringSize] of AnsiChar;
@@ -374,6 +375,7 @@ type
     function GetAsFloat: Double; virtual;
     function GetAsGuid: TGUID; virtual;
     function GetAsLargeInt: Largeint; virtual;
+    function GetAsLargeUInt: LargeUInt; virtual;
     function GetAsLongint: Longint; virtual;
     function GetAsLongWord: LongWord; virtual;
     function GetAsInteger: Longint; virtual;
@@ -411,6 +413,7 @@ type
     procedure SetAsFloat(AValue: Double); virtual;
     procedure SetAsGuid(const AValue: TGUID); virtual;
     procedure SetAsLargeInt(AValue: Largeint); virtual;
+    procedure SetAsLargeUInt(AValue: LargeUInt); virtual;
     procedure SetAsLongint(AValue: Longint); virtual;
     procedure SetAsLongWord(AValue: LongWord); virtual;
     procedure SetAsInteger(AValue: Longint); virtual;
@@ -456,6 +459,8 @@ type
     property AsLongint: Longint read GetAsLongint write SetAsLongint;
     property AsLongWord: LongWord read GetAsLongWord write SetAsLongWord;
     property AsLargeInt: LargeInt read GetAsLargeInt write SetAsLargeInt;
+    // The 64 bits of AsLargeInt without a sign
+    property AsLargeUInt: LargeUInt read GetAsLargeUInt write SetAsLargeUInt;
     property AsInteger: Longint read GetAsInteger write SetAsInteger;
     property AsSingle: Single read GetAsSingle write SetAsSingle;
     property AsString: string read GetAsString write SetAsString;
@@ -538,6 +543,7 @@ type
     function GetAsGuid: TGUID; override;
     function GetAsInteger: Longint; override;
     function GetAsLargeInt: Largeint; override;
+    function GetAsLargeUInt: LargeUInt; override;
     function GetAsLongWord: LongWord; override;
     function GetAsString: String; override;
     function GetAsAnsiString: AnsiString; override;
@@ -554,6 +560,7 @@ type
     procedure SetAsGuid(const AValue: TGUID); override;
     procedure SetAsInteger(AValue: Longint); override;
     procedure SetAsLargeInt(AValue: Largeint); override;
+    procedure SetAsLargeUInt(AValue: LargeUInt); override;
     procedure SetAsLongWord(AValue: LongWord); override;
     procedure SetAsString(const AValue: String); override;
     procedure SetAsAnsiString(const AValue: AnsiString); override;

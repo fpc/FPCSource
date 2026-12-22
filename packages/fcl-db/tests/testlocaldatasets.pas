@@ -101,6 +101,8 @@ type
     procedure TestParamAsGuid;
     // AsBCD of the field classes that do not store a BCD or a floating point value
     procedure TestFieldAsBCD;
+    // AsLargeUInt shares the 64 bits of AsLargeInt, and is text without a sign in a string field
+    procedure TestFieldAsLargeUInt;
   end;
 
 implementation
@@ -1487,6 +1489,37 @@ begin
         Fail(lData.Fields[i].ClassName+' read');
       except
         on E: eBCDException do;
+      end;
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestFieldAsLargeUInt;
+var
+  lData: TBufDataset;
+  i: Integer;
+  lWhat: string;
+begin
+  lData:=NewTypedDataset([ftLargeint,ftLongWord,ftInteger,ftFloat,ftString,ftWideString],[0,0,0,0,30,30]);
+  try
+    for i:=0 to 5 do
+      begin
+      lWhat:=lData.Fields[i].ClassName+', ';
+      if i<4 then
+        AssertTrue(lWhat+'null reads as 0',lData.Fields[i].AsLargeUInt=0);
+      lData.Fields[i].AsLargeUInt:=100;
+      AssertEquals(lWhat+'value','100',lData.Fields[i].AsString);
+      AssertTrue(lWhat+'read back',lData.Fields[i].AsLargeUInt=100);
+      end;
+    lData.Fields[0].AsLargeUInt:=High(QWord);
+    AssertTrue('the highest value as LargeInt',lData.Fields[0].AsLargeInt=-1);
+    AssertTrue('the highest value read back',lData.Fields[0].AsLargeUInt=High(QWord));
+    for i:=4 to 5 do
+      begin
+      lData.Fields[i].AsLargeUInt:=High(QWord);
+      AssertEquals('the highest value as text','18446744073709551615',lData.Fields[i].AsString);
+      AssertTrue('the highest value read back from text',lData.Fields[i].AsLargeUInt=High(QWord));
       end;
   finally
     lData.Free;

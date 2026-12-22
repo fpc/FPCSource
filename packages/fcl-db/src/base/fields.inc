@@ -662,6 +662,11 @@ begin
   Raise AccessError(SLargeInt);
 end;
 
+function TField.GetAsLargeUInt: LargeUInt;
+begin
+  Result := LargeUInt(GetAsLargeInt);
+end;
+
 function TField.GetAsLongint: Longint;
 
 begin
@@ -1093,6 +1098,11 @@ begin
   Raise AccessError(SLargeInt);
 end;
 
+procedure TField.SetAsLargeUInt(AValue: LargeUInt);
+begin
+  SetAsLargeInt(LargeInt(AValue));
+end;
+
 procedure TField.SetAsString(const AValue: string);
 begin
   Raise AccessError(SString);
@@ -1454,6 +1464,11 @@ begin
   Result:=StrToInt64(GetAsString);
 end;
 
+function TStringField.GetAsLargeUInt: LargeUInt;
+begin
+  Result:=StrToQWord(GetAsString);
+end;
+
 function TStringField.GetAsLongWord: LongWord;
 begin
   Result:=StrToDWord(GetAsString);
@@ -1607,6 +1622,11 @@ procedure TStringField.SetAsLargeInt(AValue: Largeint);
 
 begin
   SetAsString(IntToStr(AValue));
+end;
+
+procedure TStringField.SetAsLargeUInt(AValue: LargeUInt);
+begin
+  SetAsString(UIntToStr(AValue));
 end;
 
 procedure TStringField.SetAsLongWord(AValue: LongWord);
