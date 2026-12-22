@@ -193,7 +193,10 @@ uses
         A_RDINSTRET,A_RDINSTRETH,A_RDCYCLE,A_RDCYCLEH,A_RDTIME,A_RDTIMEH,A_CSRR,A_CSRW,A_CSRS,A_CSRC,A_CSRWI,
         A_CSRSI,A_CSRCI,
 
-{$i rvvop.inc}
+{$i rvvop.inc},
+
+        { address in the thread local storage, initial-exec model }
+        A_LA_TLS_IE
       );
 
       { This should define the array of instructions as string }

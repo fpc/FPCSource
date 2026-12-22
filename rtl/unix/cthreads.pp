@@ -80,6 +80,12 @@ interface
 
 {$define basicevents_with_pthread_cond}
 
+{ pthread_getspecific is slow on this CPU, so the address of a thread's variables
+  is kept in the thread local storage of the ELF file instead of a pthread key }
+{$if defined(linux) and defined(cpuriscv64) and not defined(VER3_2)}
+{$define elf_tls_threadvarblock}
+{$endif}
+
 Procedure SetCThreadManager;
 
 implementation
@@ -152,8 +158,46 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
 
 
     var
+{$ifndef elf_tls_threadvarblock}
       TLSKey,
+{$endif elf_tls_threadvarblock}
       CleanupKey : pthread_key_t;
+
+{$ifdef elf_tls_threadvarblock}
+    { Returns the address of a pointer in the thread local storage of the calling
+      thread }
+    function ThreadVarBlock : PPointer; assembler; nostackframe;
+      asm
+        la.tls.ie a0,.LThreadVarBlock
+        add a0,a0,tp
+        .section ".tbss"
+        .balign 8
+      .LThreadVarBlock:
+        .quad 0
+        .text
+      end;
+{$endif elf_tls_threadvarblock}
+
+
+    function GetThreadVarBlock : pointer; inline;
+      begin
+{$ifdef elf_tls_threadvarblock}
+        GetThreadVarBlock:=ThreadVarBlock()^;
+{$else elf_tls_threadvarblock}
+        GetThreadVarBlock:=pthread_getspecific(tlskey);
+{$endif elf_tls_threadvarblock}
+      end;
+
+
+    procedure SetThreadVarBlock(p : pointer); inline;
+      begin
+{$ifdef elf_tls_threadvarblock}
+        ThreadVarBlock()^:=p;
+{$else elf_tls_threadvarblock}
+        pthread_setspecific(tlskey,p);
+{$endif elf_tls_threadvarblock}
+      end;
+
 
     procedure CInitThreadvar(var offset : dword;size : dword);
       begin
@@ -245,7 +289,7 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
         { allocate room on the heap for the thread vars }
         DataIndex:=Pointer(Fpmmap(nil,threadvarblocksize,3,MAP_PRIVATE+MAP_ANONYMOUS,-1,0));
         FillChar(DataIndex^,threadvarblocksize,0);
-        pthread_setspecific(tlskey,dataindex);
+        SetThreadVarBlock(dataindex);
 {$endif FPC_SECTION_THREADVARS}
       end;
 
@@ -266,13 +310,13 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
             b) accesses to threadvars from DoneThread or anything it
                calls would allocate new threadvar memory
         }
-        pthread_setspecific(tlskey,p);
+        SetThreadVarBlock(p);
         { clean up }
         DoneThread;
         { the pthread routine that calls us is supposed to do this, but doesn't
           at least on Mac OS X 10.6 }
         pthread_setspecific(CleanupKey,nil);
-        pthread_setspecific(tlskey,nil);
+        SetThreadVarBlock(nil);
       end;
 
 
@@ -316,11 +360,11 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
           SetStackWalkTop;
 {$endif has_stack_walk_top}
         { instruct the pthreads system to clean up this thread when it exits.
-          Use current tlskey as value so that if tlskey is cleared before
-          CleanupKey is called, we still know its value (the order in which
-          pthread tls data is zeroed by pthreads is undefined, and under some
-          systems the tlskey is cleared first) }
-        pthread_setspecific(CleanupKey,pthread_getspecific(tlskey));
+          Use the address of the thread vars as value so that if tlskey is
+          cleared before CleanupKey is called, we still know it (the order in
+          which pthread tls data is zeroed by pthreads is undefined, and under
+          some systems the tlskey is cleared first) }
+        pthread_setspecific(CleanupKey,GetThreadVarBlock);
       end;
 
 
@@ -328,22 +372,51 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
       var
         P : Pointer;
       begin
-        P:=pthread_getspecific(tlskey);
+        P:=GetThreadVarBlock;
         { a thread which we did not create? }
         if (P=Nil) then
           begin
             HookThread;
             // If this also goes wrong: bye bye threadvars...
-            P:=pthread_getspecific(tlskey);
+            P:=GetThreadVarBlock;
           end;
         CRelocateThreadvar:=P+Offset;
       end;
 
 
+{$ifdef elf_tls_threadvarblock}
+    { CRelocateThreadvar for a thread that has its thread variables already,
+      without a stack frame }
+    function TLSRelocateThreadvar(offset : dword) : pointer; assembler; nostackframe;
+      asm
+        mv a1,a0
+        mv t1,ra
+        { changes only a0 }
+        call ThreadVarBlock
+        mv ra,t1
+        ld a0,(a0)
+        beqz a0,.LNoThreadVarBlock
+        slli a1,a1,32
+        srli a1,a1,32
+        add a0,a0,a1
+        ret
+      .LNoThreadVarBlock:
+        mv a0,a1
+        tail CRelocateThreadvar
+      end;
+{$endif elf_tls_threadvarblock}
+
+
     procedure CReleaseThreadVars;
       begin
 {$ifndef FPC_SECTION_THREADVARS}
-        Fpmunmap(pointer(pthread_getspecific(tlskey)),threadvarblocksize);
+        Fpmunmap(GetThreadVarBlock,threadvarblocksize);
+{$ifdef elf_tls_threadvarblock}
+        { the destructor of another key can still use a thread variable. The C
+          library sets the values of the keys to nil at the end of a thread, but
+          not this one }
+        SetThreadVarBlock(nil);
+{$endif elf_tls_threadvarblock}
 {$endif FPC_SECTION_THREADVARS}
       end;
 
@@ -662,8 +735,12 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
     if (InterLockedExchange(longint(TLSInitialized),ord(true)) = 0) then
       begin
         { We're still running in single thread mode, setup the TLS }
+{$ifdef elf_tls_threadvarblock}
+        InitThreadVars(@TLSRelocateThreadvar);
+{$else elf_tls_threadvarblock}
         pthread_key_create(@TLSKey,nil);
         InitThreadVars(@CRelocateThreadvar);
+{$endif elf_tls_threadvarblock}
         { used to clean up threads that we did not create ourselves:
            a) the default value for a key (and hence also this one) in
               new threads is NULL, and if it's still like that when the

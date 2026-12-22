@@ -178,7 +178,10 @@ unit itcpugas;
         'rdinstret','rdinstreth','rdcycle','rdcycleh','rdtime','rdtimeh','csrr','csrw','csrs','csrc','csrwi',
         'csrsi','csrci',
 
-{$i rvvatt.inc}
+{$i rvvatt.inc},
+
+        { address in the thread local storage, initial-exec model }
+        'la.tls.ie'
         );
 
     function gas_regnum_search(const s: string): Tregister;
