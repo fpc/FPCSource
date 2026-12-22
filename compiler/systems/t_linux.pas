@@ -1011,8 +1011,18 @@ begin
 
  { Create some replacements }
  { note: linux does not use exportlib.initname/fininame due to the custom startup code }
-  InitStr:='-init FPC_SHARED_LIB_START';
-  FiniStr:='-fini FPC_LIB_EXIT';
+  { on RISC-V si_dll holds the .init_array and .fini_array entries instead: not
+    every C library there looks at DT_INIT and DT_FINI }
+  if target_info.system in [system_riscv32_linux,system_riscv64_linux] then
+    begin
+      InitStr:='';
+      FiniStr:='';
+    end
+  else
+    begin
+      InitStr:='-init FPC_SHARED_LIB_START';
+      FiniStr:='-fini FPC_LIB_EXIT';
+    end;
   SoNameStr:='-soname '+ExtractFileName(current_module.sharedlibfilename);
   if (cs_link_map in current_settings.globalswitches) then
      mapstr:='-Map '+maybequoted(ChangeFileExt(current_module.sharedlibfilename,'.map'));
