@@ -37,6 +37,7 @@ unit rarvgas;
         procedure handleopcode;override;
         procedure BuildReference(oper : trvoperand);
         procedure BuildOperand(oper : trvoperand);
+        procedure BuildVType(oper : trvoperand);
         procedure BuildOpCode(instr : trvinstruction);
         procedure ReadAt(oper : trvoperand);
         procedure ReadSym(oper : trvoperand);
@@ -615,6 +616,12 @@ unit rarvgas;
               { save the type of register used. }
               tempreg:=actasmregister;
               Consume(AS_REGISTER);
+              { the mask of a vector instruction }
+              if (tempreg=NR_V0) and (actasmtoken=AS_ID) and (lower(actasmpattern)='.t') then
+                begin
+                  tempreg:=NR_V0T;
+                  Consume(AS_ID);
+                end;
               if (actasmtoken in [AS_END,AS_SEPARATOR,AS_COMMA]) then
                   begin
                     if not (oper.opr.typ in [OPR_NONE,OPR_REGISTER]) then
@@ -654,9 +661,61 @@ unit rarvgas;
                                 trvgasreader
 *****************************************************************************}
 
+    { Which part of a vtype s names, and its bits there: 0 the element width,
+      1 the register group size, 2 the tail policy, 3 the mask policy; -1 if
+      it names none. }
+    function vtype_field(const s: string; out bits: longint): longint;
+      const
+        names: array[0..14] of string[3] = ('E8','E16','E32','E64',
+          'M1','M2','M4','M8','MF8','MF4','MF2','TU','TA','MU','MA');
+        fields: array[0..14] of shortint = (0,0,0,0,1,1,1,1,1,1,1,2,2,3,3);
+        values: array[0..14] of byte = ($00,$08,$10,$18,0,1,2,3,5,6,7,0,$40,0,$80);
+      var
+        i: longint;
+      begin
+        result:=-1;
+        bits:=0;
+        for i:=low(names) to high(names) do
+          if s=names[i] then
+            begin
+              bits:=values[i];
+              exit(fields[i]);
+            end;
+      end;
+
+
+    { reads the vtype of vsetvli and vsetivli, e.g. e32,m1,ta,ma, as one constant;
+      as in GNU as the parts after the element width can be left out }
+    procedure trvgasreader.BuildVType(oper: trvoperand);
+      var
+        last, field, bits: longint;
+      begin
+        oper.opr.typ:=OPR_CONSTANT;
+        oper.opr.val:=0;
+        last:=-1;
+        repeat
+          field:=-1;
+          if actasmtoken=AS_ID then
+            field:=vtype_field(actasmpattern,bits);
+          if field<=last then
+            begin
+              Message(asmr_e_syn_operand);
+              RecoverConsume(true);
+              exit;
+            end;
+          oper.opr.val:=oper.opr.val or bits;
+          last:=field;
+          Consume(AS_ID);
+          if actasmtoken in [AS_SEPARATOR,AS_END] then
+            exit;
+          Consume(AS_COMMA);
+        until false;
+      end;
+
+
     procedure trvgasreader.BuildOpCode(instr : trvinstruction);
       var
-        operandnum : longint;
+        operandnum, l : longint;
       Begin
         { opcode }
         if (actasmtoken<>AS_OPCODE) then
@@ -705,7 +764,12 @@ unit rarvgas;
                 break;
               end;
           else
-            BuildOperand(instr.Operands[operandnum] as trvoperand);
+            if ((instr.opcode=A_VSETVLI) or (instr.opcode=A_VSETIVLI)) and
+               (operandnum=3) and (actasmtoken=AS_ID) and
+               (vtype_field(actasmpattern,l)=0) then
+              BuildVType(instr.Operands[operandnum] as trvoperand)
+            else
+              BuildOperand(instr.Operands[operandnum] as trvoperand);
           end; { end case }
         until false;
         if (operandnum=1) and (instr.Operands[operandnum].opr.typ=OPR_NONE) then

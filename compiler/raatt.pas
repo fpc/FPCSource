@@ -343,6 +343,7 @@ unit raatt;
              amo* instructions contain a postfix with size, and optionally memory ordering
              fence* can contain memory type identifier
              floating point instructions contain size, and optionally rounding mode
+             vector instructions contain the kinds of their operands, vsext.vf2
            }
            case c of
              '.':
@@ -350,7 +351,7 @@ unit raatt;
                  repeat
                    actasmpattern:=actasmpattern+c;
                    c:=current_scanner.asmgetchar;
-                 until not(c in ['a'..'z','A'..'Z','.']);
+                 until not(c in ['a'..'z','A'..'Z','0'..'9','.']);
                end;
            end;
 {$endif riscv}

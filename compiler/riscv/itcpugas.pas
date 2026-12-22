@@ -29,7 +29,7 @@ unit itcpugas;
       cpubase, cgbase;
 
     const
-      gas_op2str: array[tasmop] of string[14] = ('<none>',
+      gas_op2str: array[tasmop] of string[17] = ('<none>',
         'nop','call','la','lla','lga','li','mv','not','neg','negw',
         'sext.b','sext.h','zext.b','zext.h','seqz','snez','sltz','sgtz',
         'fmv.s','fabs.s','fneg.s','fmv.d','fabs.d','fneg.d','fneg.q',
@@ -176,7 +176,9 @@ unit itcpugas;
 
         { pseudo instructions for accessing control and status registers }
         'rdinstret','rdinstreth','rdcycle','rdcycleh','rdtime','rdtimeh','csrr','csrw','csrs','csrc','csrwi',
-        'csrsi','csrci'
+        'csrsi','csrci',
+
+{$i rvvatt.inc}
         );
 
     function gas_regnum_search(const s: string): Tregister;
