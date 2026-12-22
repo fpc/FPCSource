@@ -170,18 +170,28 @@ const
   pagesize = '0x1000';
 {$endif}
 var
-  s: string;
+  s, ldname, tools: string;
 begin
+  if cs_link_lld in current_settings.globalswitches then
+    begin
+      ldname:='ld.lld';
+      tools:='llvm-';
+    end
+  else
+    begin
+      ldname:='ld';
+      tools:='';
+    end;
   with Info do
    begin
      { Specify correct max-page-size and common-page-size to prevent big gaps between sections in resulting executable }
-     s:='ld -z max-page-size='+pagesize+' -z common-page-size='+pagesize+' -z noexecstack -z now -z relro --build-id $OPT -L. -T $RES -o $EXE';
+     s:=ldname+' -z max-page-size='+pagesize+' -z common-page-size='+pagesize+' -z noexecstack -z now -z relro --build-id=sha1 $OPT -L. -T $RES -o $EXE';
      ExeCmd[1]:=s + ' --entry=_start';
      DllCmd[1]:=s + ' -shared -soname $SONAME';
-     DllCmd[2]:='strip --strip-unneeded $EXE';
-     ExtDbgCmd[1]:='objcopy --only-keep-debug $EXE $DBG';
-     ExtDbgCmd[2]:='objcopy --add-gnu-debuglink=$DBG $EXE';
-     ExtDbgCmd[3]:='strip --strip-unneeded $EXE';
+     DllCmd[2]:=tools+'strip --strip-unneeded $EXE';
+     ExtDbgCmd[1]:=tools+'objcopy --only-keep-debug $EXE $DBG';
+     ExtDbgCmd[2]:=tools+'objcopy --add-gnu-debuglink=$DBG $EXE';
+     ExtDbgCmd[3]:=tools+'strip --strip-unneeded $EXE';
 {$ifdef cpu64bitalu}
      DynamicLinker:='/system/bin/linker64';
 {$else}
@@ -355,13 +365,14 @@ begin
 
       add('SECTIONS');
       add('{');
-      add('  .data           :');
+      { extra by FPC. Not in ".data": ld.lld cannot merge it into the .data of the
+        original linker script }
+      add('  .fpcdata        :');
       add('  {');
-      { extra by FPC }
       add('    KEEP (*(.fpc .fpc.n_version .fpc.n_links))');
       add('  }');
       add('}');
-      add('INSERT AFTER .data1');
+      add('INSERT AFTER .data;');
 
       // Define different aliases for normal and JNI libraries
       if FJNIOnLoadName <> '' then
@@ -426,6 +437,23 @@ begin
         opts:=opts+' -E';
     end;
 
+  if cs_link_lld in current_settings.globalswitches then
+    begin
+      { older versions of Android write wrong stack traces for files with a separate
+        segment for read-only data }
+      opts:=opts + ' --no-rosegment';
+{$ifdef aarch64}
+      { as clang does for Android }
+      opts:=opts + ' --fix-cortex-a53-843419';
+{$endif aarch64}
+{$ifdef arm}
+      { if the objects are named in a linker script, ld.lld writes jumps to
+        absolute addresses into position independent code without this }
+      if IsSharedLib or (cs_create_pic in current_settings.moduleswitches) then
+        opts:=opts + ' --pic-veneer';
+{$endif arm}
+    end;
+
   opts:=Trim(opts + ' ' + Info.ExtraOptions);
 
 { Write used files and libraries }
@@ -443,16 +471,27 @@ begin
   if IsSharedLib then
     Replace(cmdstr,'$SONAME',ExtractFileName(outname));
 
-  { We should use BFD version of LD, since GOLD version does not support INSERT command in linker scripts }
-  s:=utilsprefix+binstr+'.bfd';
-  if (source_info.exeext<>'') then
-    s:=s+source_info.exeext;
-  s:=FindUtil(s,false);
-  if FileExists(s, True) then
-    binstr:=s
+  if cs_link_lld in current_settings.globalswitches then
+    begin
+      s:=utilsprefix+binstr;
+      { on the host, FindUtil would replace ".lld" by the extension }
+      if not(cs_link_on_target in current_settings.globalswitches) then
+        s:=s+source_info.exeext;
+      binstr:=FindUtil(s);
+    end
   else
-    // fallback to ld for very old or custom binutils
-    binstr:=FindUtil(utilsprefix+BinStr);
+    begin
+      { We should use BFD version of LD, since GOLD version does not support INSERT command in linker scripts }
+      s:=utilsprefix+binstr+'.bfd';
+      if (source_info.exeext<>'') then
+        s:=s+source_info.exeext;
+      s:=FindUtil(s,false);
+      if FileExists(s, True) then
+        binstr:=s
+      else
+        // fallback to ld for very old or custom binutils
+        binstr:=FindUtil(utilsprefix+BinStr);
+    end;
 
   success:=DoExec(binstr,CmdStr,true,false);
 

@@ -96,7 +96,8 @@ unit agarmgas;
         inherited;
         InstrWriter := TArmInstrWriter.create(self);
 {$ifndef llvm}
-        if GenerateThumb2Code then
+        { clang supports the unified syntax only }
+        if GenerateThumb2Code or (asminfo^.id=as_clang_gas) then
 {$endif}
           TArmInstrWriter(InstrWriter).unified_syntax:=true;
       end;
@@ -151,6 +152,13 @@ unit agarmgas;
           result:='-mfloat-abi=softfp -meabi=5 '+result
         else if (target_info.abi = abi_eabi) and (current_settings.fputype = fpu_soft) then
           result:='-mfloat-abi=soft -meabi=5 '+result;
+
+        if asminfo^.id=as_clang_gas then
+          begin
+            { options clang does not know, and does not need for these targets }
+            Replace(result,'-meabi=5 ','');
+            Replace(result,'-mthumb-interwork ','');
+          end;
       end;
 
     procedure TArmGNUAssembler.WriteExtraHeader;
@@ -507,8 +515,25 @@ unit agarmgas;
           );
 
 
+       as_arm_clang_gas_info : tasminfo =
+          (
+            id     : as_clang_gas;
+            idtxt  : 'AS-CLANG';
+            asmbin : 'clang';
+            { no warnings: clang gives one for every stack frame that saves the program counter }
+            asmcmd : '-x assembler -c -target $TRIPLET -Wa,--no-warn -o $OBJ $EXTRAOPT -x assembler $ASM';
+            supported_targets : [system_arm_android];
+            flags : [af_needar,af_smartlink_sections,af_supports_dwarf,af_no_stabs,af_llvm];
+            labelprefix : '.L';
+            labelmaxlen : -1;
+            comment : '# ';
+            dollarsign: '$';
+          );
+
+
 begin
   RegisterAssembler(as_arm_gas_info,TARMGNUAssembler);
   RegisterAssembler(as_arm_gas_darwin_info,TArmAppleGNUAssembler);
   RegisterAssembler(as_arm_clang_darwin_info,TArmAppleGNUAssembler);
+  RegisterAssembler(as_arm_clang_gas_info,TARMGNUAssembler);
 end.

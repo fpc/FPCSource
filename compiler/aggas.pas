@@ -1163,7 +1163,11 @@ implementation
                        cpu_i386:
                          begin
                            writer.AsmWrite(ait_const2str[aitconst_32bit]);
-                           writer.AsmWrite(tai_const(hp).sym.name+'-_GLOBAL_OFFSET_TABLE_');
+                           { the same relocation; clang refuses to subtract an undefined symbol }
+                           if asminfo^.id=as_clang_gas then
+                             writer.AsmWrite(tai_const(hp).sym.name+'@GOTOFF')
+                           else
+                             writer.AsmWrite(tai_const(hp).sym.name+'-_GLOBAL_OFFSET_TABLE_');
                          end;
                      else
                        InternalError(2014022602);
