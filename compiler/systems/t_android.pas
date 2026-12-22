@@ -162,13 +162,20 @@ end;
 
 
 procedure TLinkerAndroid.SetDefaultInfo;
+const
+{$if defined(aarch64) or defined(x86_64)}
+  { devices with memory pages of 16 KB exist }
+  pagesize = '0x4000';
+{$else}
+  pagesize = '0x1000';
+{$endif}
 var
   s: string;
 begin
   with Info do
    begin
      { Specify correct max-page-size and common-page-size to prevent big gaps between sections in resulting executable }
-     s:='ld -z max-page-size=0x1000 -z common-page-size=0x1000 -z noexecstack -z now -z relro --build-id $OPT -L. -T $RES -o $EXE';
+     s:='ld -z max-page-size='+pagesize+' -z common-page-size='+pagesize+' -z noexecstack -z now -z relro --build-id $OPT -L. -T $RES -o $EXE';
      ExeCmd[1]:=s + ' --entry=_start';
      DllCmd[1]:=s + ' -shared -soname $SONAME';
      DllCmd[2]:='strip --strip-unneeded $EXE';
