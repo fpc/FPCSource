@@ -1,7 +1,7 @@
 { %norun }
 { %needlibrary }
 { %target=linux }
-{ %cpu=i386,x86_64,arm,aarch64 }
+{ %cpu=i386,x86_64,arm,aarch64,riscv32,riscv64 }
 { %opt=-O- }
 
 { The library of tlibwalk1b: raises and catches an exception and returns how

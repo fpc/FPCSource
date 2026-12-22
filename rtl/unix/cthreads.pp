@@ -55,7 +55,8 @@
   on these processors reads no more than two pointers above the frame's address.
   Thumb-1 code has no stack walk }
 {$if (defined(linux) or defined(android)) and not defined(cputhumb) and
-     (defined(cpui386) or defined(cpux86_64) or defined(cpuarm) or defined(cpuaarch64))}
+     (defined(cpui386) or defined(cpux86_64) or defined(cpuarm) or defined(cpuaarch64) or
+      defined(cpuriscv))}
 {$define has_stack_walk_top}
 {$endif}
 
