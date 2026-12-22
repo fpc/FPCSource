@@ -625,6 +625,17 @@ begin
     Result:=FValue;
 end;
 
+Function TParam.GetAsGuid: TGUID;
+var
+  S: string;
+begin
+  S:=AsString;
+  if S='' then
+    Result:=Default(TGUID)
+  else
+    Result:=StringToGUID(S);
+end;
+
 Function TParam.GetAsInteger: Longint;
 begin
   If IsNull then
@@ -805,6 +816,12 @@ Procedure TParam.SetAsFloat(const AValue: Double);
 begin
   FDataType:=ftFloat;
   Value:=AValue;
+end;
+
+Procedure TParam.SetAsGuid(const AValue: TGUID);
+begin
+  FDataType:=ftGuid;
+  Value:=GUIDToString(AValue);
 end;
 
 Procedure TParam.SetAsInteger(AValue: Longint);
@@ -1008,7 +1025,7 @@ const
   // Types whose value is assigned through a typed property, which cannot pass on Null
   TypedValueTypes = [ftShortInt, ftByte, ftSmallint, ftWord, ftInteger, ftAutoInc, ftLongWord, ftLargeInt, ftCurrency, ftFloat,
     ftBoolean, ftBlob, ftGraphic..ftTypedBinary, ftOraBlob, ftOraClob, ftString, ftMemo, ftFixedChar, ftTime, ftDate,
-    ftDateTime, ftFmtBCD, ftFixedWideChar, ftWideString, ftWideMemo, ftExtended, ftSingle];
+    ftDateTime, ftFmtBCD, ftFixedWideChar, ftWideString, ftWideMemo, ftExtended, ftSingle, ftGuid];
 
 begin
   if not Assigned(Field) then
@@ -1050,6 +1067,10 @@ begin
       ftWideMemo : Field.AsWideString:=AsWideString;
       ftExtended : Field.AsExtended:=Value;
       ftSingle   : Field.AsSingle:=AsSingle;
+      ftGuid     : if Field.IsBlob then
+                     Field.AsString:=AsString
+                   else
+                     Field.AsGuid:=AsGuid;
     else
       If not (DataType in [ftCursor, ftArray, ftDataset,ftReference]) then
         DatabaseErrorFmt(SBadParamFieldType, [Name], DataSet);
@@ -1089,6 +1110,7 @@ begin
       ftTime,
       ftDate,
       ftDateTime : AsDateTime:=Field.AsDateTime;
+      ftGuid,
       ftBytes,
       ftVarBytes : Value:=Field.AsVariant;
       ftFmtBCD   : AsFMTBCD:=Field.AsBCD;
@@ -1159,6 +1181,7 @@ begin
     ftString,
     ftMemo,
     ftAdt,
+    ftGuid,
     ftFixedChar:
       begin
       S:=AsAnsiString;
@@ -1226,6 +1249,7 @@ begin
     ftString,
     ftFixedChar,
     ftMemo,
+    ftGuid,
     ftADT      : Result:=Length(AsString)+1;
     ftBytes,
     ftVarBytes : if VarIsArray(FValue) then
@@ -1317,6 +1341,7 @@ begin
     ftBoolean  : AsBoolean:=PWordBool(Buffer)^;
     ftString,
     ftFixedChar: AsString:=StrPas(Buffer);
+    ftGuid     : Value:=StrPas(Buffer);
     ftMemo     : AsMemo:=StrPas(Buffer);
     ftTime     : AsTime:=FromTimeStamp(PInteger(Buffer)^,DateDelta);
     ftDate     : Asdate:=FromTimeStamp(0,PInteger(Buffer)^);

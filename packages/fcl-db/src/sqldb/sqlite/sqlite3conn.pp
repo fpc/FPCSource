@@ -254,6 +254,7 @@ begin
                 end;
         ftString,
         ftFixedChar,
+        ftGuid,
         ftMemo: begin // According to SQLite documentation, CLOB's (ftMemo) have the Text affinity
                 ustr:= P.AsUTF8String;
                 checkerror(sqlite3_bind_text(fstatement,I, PAllocStr(ustr), length(ustr), @freebindstring));

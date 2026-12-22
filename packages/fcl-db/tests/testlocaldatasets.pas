@@ -31,6 +31,10 @@ type
     function FailedLookup(aDataSet: TDataSet): Boolean;
     procedure DoCountCancel(DataSet: TDataSet);
     function NewBufDataset: TBufDataset;
+    // An open TBufDataset with one field of each type, named F0, F1, ..., in a new record
+    function NewTypedDataset(const aTypes: array of TFieldType; const aSizes: array of Integer): TBufDataset;
+    // Whether reading AsGuid, or setting it, raises an EDatabaseError
+    function GuidRefused(aField: TField; aSet: Boolean): Boolean;
     procedure CheckTextFile(aData: TFixedFormatDataSet; const aLine, aChangedLine: string);
     procedure CheckConvert(aDataSet: TDataSet; aField: TField; aToNative: Boolean; const aWhat: string);
     procedure CheckAfter(const aWhat: string; aRaised: Boolean; aDataSet: TDataSet; aState: TDataSetState);
@@ -91,6 +95,10 @@ type
     procedure TestMoveByOntoAddedRecord;
     // Insert, InsertRecord and AppendRecord that raise leave the dataset in browse state
     procedure TestInsertRaises;
+    // AsGuid of the fields that can hold a GUID, and of others
+    procedure TestFieldAsGuid;
+    // TParam.AsGuid, and a GUID parameter with fields and buffers
+    procedure TestParamAsGuid;
   end;
 
 implementation
@@ -1299,6 +1307,135 @@ begin
     lShort.Free;
     lSource.Free;
     lData.Free;
+  end;
+end;
+
+function TTestLocalDatasets.NewTypedDataset(const aTypes: array of TFieldType; const aSizes: array of Integer): TBufDataset;
+var
+  i: Integer;
+begin
+  Result:=TBufDataset.Create(nil);
+  for i:=0 to High(aTypes) do
+    Result.FieldDefs.Add('F'+IntToStr(i),aTypes[i],aSizes[i]);
+  Result.CreateDataset;
+  Result.Append;
+end;
+
+const
+  cGuid: TGUID = '{01234567-89AB-CDEF-0123-456789ABCDEF}';
+  cGuidText = '{01234567-89AB-CDEF-0123-456789ABCDEF}';
+
+function TTestLocalDatasets.GuidRefused(aField: TField; aSet: Boolean): Boolean;
+begin
+  Result:=False;
+  try
+    if aSet then
+      aField.AsGuid:=cGuid
+    else
+      aField.AsGuid;
+  except
+    on E: EDatabaseError do
+      Result:=True;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestFieldAsGuid;
+var
+  lData: TBufDataset;
+  i: Integer;
+  lWhat: string;
+begin
+  lData:=NewTypedDataset(
+    [ftGuid, ftString, ftWideString, ftBytes, ftVarBytes, ftBytes, ftVarBytes, ftBytes, ftVarBytes, ftBytes, ftInteger, ftMemo],
+    [38,     38,       38,           16,      16,         38,      38,         76,      76,         20,      0,         0]);
+  try
+    for i:=0 to 8 do
+      begin
+      lWhat:='field '+IntToStr(i)+', ';
+      AssertTrue(lWhat+'null reads as the empty GUID',IsEqualGUID(Default(TGUID),lData.Fields[i].AsGuid));
+      lData.Fields[i].AsGuid:=cGuid;
+      AssertFalse(lWhat+'null after a value',lData.Fields[i].IsNull);
+      AssertEquals(lWhat+'read back',cGuidText,GUIDToString(lData.Fields[i].AsGuid));
+      end;
+    for i:=0 to 2 do
+      AssertEquals('text of field '+IntToStr(i),cGuidText,lData.Fields[i].AsString);
+    for i:=3 to 4 do
+      begin
+      AssertEquals('bytes of field '+IntToStr(i),SizeOf(TGUID),Length(lData.Fields[i].AsBytes));
+      AssertTrue('value of the bytes of field '+IntToStr(i),CompareMem(@cGuid,@lData.Fields[i].AsBytes[0],SizeOf(TGUID)));
+      end;
+    for i:=5 to 6 do
+      AssertEquals('text in the 38 bytes of field '+IntToStr(i),cGuidText,string(lData.Fields[i].AsAnsiString));
+    for i:=7 to 8 do
+      AssertEquals('text in the 76 bytes of field '+IntToStr(i),cGuidText,string(lData.Fields[i].AsUnicodeString));
+    AssertEquals('AsGuid of the field class',cGuidText,GUIDToString((lData.Fields[0] as TGuidField).AsGuid));
+    lData.Fields[9].AsBytes:=lData.Fields[3].AsBytes;
+    lData.Fields[10].AsInteger:=1;
+    lData.Fields[11].AsString:=cGuidText;
+    for i:=9 to 11 do
+      begin
+      AssertTrue('field '+IntToStr(i)+' cannot be read',GuidRefused(lData.Fields[i],False));
+      AssertTrue('field '+IntToStr(i)+' cannot be set',GuidRefused(lData.Fields[i],True));
+      end;
+    lData.Fields[1].AsString:='no GUID';
+    try
+      lData.Fields[1].AsGuid;
+      Fail('AsGuid of other text');
+    except
+      on E: EConvertError do;
+    end;
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestParamAsGuid;
+var
+  lData: TBufDataset;
+  lParams: TParams;
+  lParam, lOther: TParam;
+  lBuffer: array[0..99] of AnsiChar;
+begin
+  lParams:=TParams.Create(nil);
+  lData:=NewTypedDataset([ftGuid,ftString,ftBytes,ftMemo],[38,38,16,0]);
+  try
+    lParam:=TParam.Create(lParams,ptInput);
+    lOther:=TParam.Create(lParams,ptInput);
+    AssertTrue('null reads as the empty GUID',IsEqualGUID(Default(TGUID),lParam.AsGuid));
+    lParam.AsGuid:=cGuid;
+    AssertTrue('data type',lParam.DataType=ftGuid);
+    AssertTrue('bound',lParam.Bound);
+    AssertEquals('text',cGuidText,lParam.AsString);
+    AssertEquals('read back',cGuidText,GUIDToString(lParam.AsGuid));
+    // a buffer
+    AssertEquals('data size',Length(cGuidText)+1,lParam.GetDataSize);
+    lParam.GetData(@lBuffer);
+    AssertEquals('buffer',cGuidText,string(PAnsiChar(@lBuffer)));
+    lOther.AsGuid:=Default(TGUID);
+    lOther.SetData(@lBuffer);
+    AssertTrue('data type after SetData',lOther.DataType=ftGuid);
+    AssertEquals('value after SetData',cGuidText,lOther.AsString);
+    // fields
+    lParam.AssignToField(lData.Fields[0]);
+    lParam.AssignToField(lData.Fields[1]);
+    lParam.AssignToField(lData.Fields[2]);
+    lParam.AssignToField(lData.Fields[3]);
+    AssertEquals('GUID field',cGuidText,lData.Fields[0].AsString);
+    AssertEquals('string field',cGuidText,lData.Fields[1].AsString);
+    AssertEquals('bytes field',cGuidText,GUIDToString(lData.Fields[2].AsGuid));
+    AssertEquals('memo field',cGuidText,lData.Fields[3].AsString);
+    lOther.Clear;
+    lOther.AssignFromField(lData.Fields[0]);
+    AssertTrue('data type from a field',lOther.DataType=ftGuid);
+    AssertEquals('value from a field',cGuidText,lOther.AsString);
+    lData.Fields[0].Clear;
+    lOther.AssignFromField(lData.Fields[0]);
+    AssertTrue('null from a field',lOther.IsNull);
+    lOther.AssignToField(lData.Fields[1]);
+    AssertTrue('null to a field',lData.Fields[1].IsNull);
+  finally
+    lData.Free;
+    lParams.Free;
   end;
 end;
 

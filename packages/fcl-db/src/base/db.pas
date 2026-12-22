@@ -372,6 +372,7 @@ type
     function GetAsDateTime: TDateTime; virtual;
     function GetAsExtended: Extended; virtual;
     function GetAsFloat: Double; virtual;
+    function GetAsGuid: TGUID; virtual;
     function GetAsLargeInt: Largeint; virtual;
     function GetAsLongint: Longint; virtual;
     function GetAsLongWord: LongWord; virtual;
@@ -408,6 +409,7 @@ type
     procedure SetAsDateTime(AValue: TDateTime); virtual;
     procedure SetAsExtended(AValue: Extended); virtual;
     procedure SetAsFloat(AValue: Double); virtual;
+    procedure SetAsGuid(const AValue: TGUID); virtual;
     procedure SetAsLargeInt(AValue: Largeint); virtual;
     procedure SetAsLongint(AValue: Longint); virtual;
     procedure SetAsLongWord(AValue: LongWord); virtual;
@@ -450,6 +452,7 @@ type
     property AsDateTime: TDateTime read GetAsDateTime write SetAsDateTime;
     property AsExtended: Extended read GetAsExtended write SetAsExtended;
     property AsFloat: Double read GetAsFloat write SetAsFloat;
+    property AsGuid: TGUID read GetAsGuid write SetAsGuid;
     property AsLongint: Longint read GetAsLongint write SetAsLongint;
     property AsLongWord: LongWord read GetAsLongWord write SetAsLongWord;
     property AsLargeInt: LargeInt read GetAsLargeInt write SetAsLargeInt;
@@ -532,6 +535,7 @@ type
     function GetAsBoolean: Boolean; override;
     function GetAsDateTime: TDateTime; override;
     function GetAsFloat: Double; override;
+    function GetAsGuid: TGUID; override;
     function GetAsInteger: Longint; override;
     function GetAsLargeInt: Largeint; override;
     function GetAsLongWord: LongWord; override;
@@ -546,6 +550,7 @@ type
     procedure SetAsBoolean(AValue: Boolean); override;
     procedure SetAsDateTime(AValue: TDateTime); override;
     procedure SetAsFloat(AValue: Double); override;
+    procedure SetAsGuid(const AValue: TGUID); override;
     procedure SetAsInteger(AValue: Longint); override;
     procedure SetAsLargeInt(AValue: Largeint); override;
     procedure SetAsLongWord(AValue: LongWord); override;
@@ -968,6 +973,7 @@ type
   protected
     class procedure CheckTypeSize(AValue: Longint); override;
     function GetAsBytes: TBytes; override;
+    function GetAsGuid: TGUID; override;
     function GetAsUnicodeString: Unicodestring; override;
     function GetAsAnsiString: Ansistring; override;
     function GetAsVariant: Variant; override;
@@ -975,6 +981,7 @@ type
     function GetAsString : String; override;
     Procedure SetAsString(const S : String); override;
     procedure SetAsBytes(const AValue: TBytes); override;
+    procedure SetAsGuid(const AValue: TGUID); override;
     procedure SetAsAnsiString(const AValue: ansistring); override;
     procedure SetAsUnicodeString(const AValue: unicodestring); override;
     procedure SetVarValue(const AValue: Variant); override;
@@ -1218,12 +1225,8 @@ type
   protected
     class procedure CheckTypeSize(AValue: Longint); override;
     function GetDefaultWidth: Longint; override;
-
-    function GetAsGuid: TGUID;
-    procedure SetAsGuid(const AValue: TGUID);
   public
     constructor Create(AOwner: TComponent); override;
-    property AsGuid: TGUID read GetAsGuid write SetAsGuid;
   end;
 
 { TObjectField }
@@ -1538,6 +1541,7 @@ type
     Function GetAsCurrency: Currency;
     Function GetAsDateTime: TDateTime;
     Function GetAsFloat: Double;
+    Function GetAsGuid: TGUID;
     Function GetAsInteger: Longint;
     Function GetAsLargeInt: LargeInt;
     Function GetAsLongWord: LongWord;
@@ -1562,6 +1566,7 @@ type
     Procedure SetAsDate(const AValue: TDateTime);
     Procedure SetAsDateTime(const AValue: TDateTime);
     Procedure SetAsFloat(const AValue: Double);
+    Procedure SetAsGuid(const AValue: TGUID);
     Procedure SetAsInteger(AValue: Longint);
     Procedure SetAsLargeInt(AValue: LargeInt);
     Procedure SetAsLongWord(AValue: LongWord);
@@ -1604,6 +1609,7 @@ type
     Property AsDate : TDateTime read GetAsDateTime write SetAsDate;
     Property AsDateTime : TDateTime read GetAsDateTime write SetAsDateTime;
     Property AsFloat : Double read GetAsFloat write SetAsFloat;
+    Property AsGuid : TGUID read GetAsGuid write SetAsGuid;
     Property AsInteger : LongInt read GetAsInteger write SetAsInteger;
     Property AsLargeInt : LargeInt read GetAsLargeInt write SetAsLargeInt;
     Property AsLongWord: LongWord read GetAsLongWord write SetAsLongWord;
