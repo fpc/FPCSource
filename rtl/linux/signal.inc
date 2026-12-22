@@ -328,11 +328,20 @@ type
     sa_resv :  array [0..0] of cint;
   end;
   {$else not mips}
+  {$if defined(cpuriscv32) or defined(cpuriscv64) or defined(cpuloongarch64)}
+  sigactionrec = record
+    sa_handler: sigactionhandler_t;
+    sa_flags: culong;
+    sa_mask: sigset_t;
+    sa_restorer: sigrestorerhandler_t; { only for source compatibility, not in the kernel's record }
+  end;
+  {$else}
   sigactionrec = record
     sa_handler: sigactionhandler_t;
     sa_flags: culong;
     sa_restorer: sigrestorerhandler_t;
     sa_mask: sigset_t;
   end;
+  {$endif}
   {$endif not mips}
 {$endif}
