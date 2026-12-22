@@ -67,6 +67,9 @@ const
     '        MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. }';
 
   WEIGHT_LEVEL_COUNT = 3;
+  // Value of TPropRec.DecompositionDelta for a code point without canonical decomposition
+  NO_DECOMPOSITION = Low(LongInt);
+  MAX_CODE_POINT = $10FFFF;
 
 type
   // Unicode General Category
@@ -197,9 +200,12 @@ type
     PropID          : Word;
     CCC             : Byte; // Canonical Combining Class
     NumericIndex    : Byte;
-    SimpleUpperCase : UInt24;
-    SimpleLowerCase : UInt24;
-    DecompositionID : SmallInt;
+    // Simple upper case mapping minus the code point, 0 when there is none
+    UpperDelta      : LongInt;
+    // Simple lower case mapping minus the code point, 0 when there is none
+    LowerDelta      : LongInt;
+    // Decomposition index minus the code point, NO_DECOMPOSITION when there is none
+    DecompositionDelta : LongInt;
   public
     property Category : TUnicodeCategory read GetCategory write SetCategory;
     property WhiteSpace : Boolean read GetWhiteSpace write SetWhiteSpace;
@@ -384,17 +390,23 @@ type
   TBmpSecondTableItem = array[0..255] of Word;
   TBmpSecondTable = array of TBmpSecondTableItem;
 
-  T3lvlBmp1Table = array[0..255] of Byte;
-  T3lvlBmp2TableItem = array[0..15] of Word;
-  T3lvlBmp2Table = array of T3lvlBmp2TableItem;
-  T3lvlBmp3TableItem = array[0..15] of Word;
-  T3lvlBmp3Table = array of T3lvlBmp3TableItem;
-
   TucaBmpFirstTable = array[0..255] of Byte;
   TucaBmpSecondTableItem = array[0..255] of Cardinal;
   TucaBmpSecondTable = array of TucaBmpSecondTableItem;
   PucaBmpFirstTable = ^TucaBmpFirstTable;
   PucaBmpSecondTable = ^TucaBmpSecondTable;
+
+  TPropIDArray = array of Integer;
+
+  // Three level index of property ids over a code point range
+  TPropIndex = record
+    Base    : TUnicodeCodePoint;  // first code point of the range
+    MidBits : Integer;            // bits of a code point that select a second level entry
+    LowBits : Integer;            // bits of a code point that select a third level entry
+    Top     : TPropIDArray;       // second level block of each top entry
+    Mid     : TPropIDArray;       // third level block of each second level entry
+    Low     : TPropIDArray;       // property id of each third level entry
+  end;
 
 const
   LOW_SURROGATE_BEGIN  = Word($DC00);
@@ -408,12 +420,6 @@ type
   TOBmpFirstTable = array[0..(HIGH_SURROGATE_COUNT-1)] of Word;
   TOBmpSecondTableItem = array[0..(LOW_SURROGATE_COUNT-1)] of Word;
   TOBmpSecondTable = array of TOBmpSecondTableItem;
-
-  T3lvlOBmp1Table = array[0..1023] of Byte;
-  T3lvlOBmp2TableItem = array[0..31] of Word;
-  T3lvlOBmp2Table = array of T3lvlOBmp2TableItem;
-  T3lvlOBmp3TableItem = array[0..31] of Word;
-  T3lvlOBmp3Table = array of T3lvlOBmp3TableItem;
 
   TucaOBmpFirstTable = array[0..(HIGH_SURROGATE_COUNT-1)] of Word;
   TucaOBmpSecondTableItem = array[0..(LOW_SURROGATE_COUNT-1)] of Cardinal;
@@ -549,27 +555,44 @@ const
     var   ASecondTable  : TBmpSecondTable;
     const ADataLineList : TDataLineRecArray
   );
-  procedure MakeBmpTables3Levels(
-    var   AFirstTable   : T3lvlBmp1Table;
-    var   ASecondTable  : T3lvlBmp2Table;
-    var   AThirdTable  : T3lvlBmp3Table;
-    const ADataLineList : TDataLineRecArray
-  );
   procedure GenerateBmpTables(
           ADest : TStream;
     var   AFirstTable   : TBmpFirstTable;
     var   ASecondTable  : TBmpSecondTable
   );
-  procedure Generate3lvlBmpTables(
-          ADest : TStream;
-    var   AFirstTable   : T3lvlBmp1Table;
-    var   ASecondTable  : T3lvlBmp2Table;
-    var   AThirdTable   : T3lvlBmp3Table
+  // Return the property id of every code point from 0 to $10FFFF
+  function MakePropIDs(const ADataLineList : TDataLineRecArray) : TPropIDArray;
+  // Build the index of the 1 shl ABits code points from ABase with the given block sizes
+  procedure MakePropIndex(
+    out   AIndex   : TPropIndex;
+    const APropIDs : TPropIDArray;
+          ABase    : TUnicodeCodePoint;
+          ABits,
+          AMidBits,
+          ALowBits : Integer
+  );
+  // Build the smallest index of the 1 shl ABits code points from ABase
+  procedure MakeSmallestPropIndex(
+    out   AIndex     : TPropIndex;
+    const APropIDs   : TPropIDArray;
+          ABase      : TUnicodeCodePoint;
+          ABits,
+          APropCount : Integer
+  );
+  // Return the size in bytes of the generated tables of an index
+  function PropIndexSize(const AIndex : TPropIndex; APropCount : Integer) : Integer;
+  // Return the property id of a code point in an index
+  function LookupPropIndex(const AIndex : TPropIndex; ACodePoint : TUnicodeCodePoint) : Integer;
+  // Write the tables of an index as constants whose names start with APrefix
+  procedure GeneratePropIndex(
+          ADest      : TStream;
+    const APrefix    : string;
+    const AIndex     : TPropIndex;
+          APropCount : Integer
   );
   procedure GeneratePropTable(
           ADest     : TStream;
-    const APropList : TPropRecArray;
-    const AEndian   : TEndianKind
+    const APropList : TPropRecArray
   );
   procedure GenerateNumericTable(
           ADest         : TStream;
@@ -611,37 +634,17 @@ const
     var   ASecondTable  : TOBmpSecondTable;
     const ADataLineList : TDataLineRecArray
   );
-  procedure MakeOBmpTables3Levels(
-    var   AFirstTable   : T3lvlOBmp1Table;
-    var   ASecondTable  : T3lvlOBmp2Table;
-    var   AThirdTable  : T3lvlOBmp3Table;
-    const ADataLineList : TDataLineRecArray
-  );
   procedure GenerateOBmpTables(
           ADest : TStream;
     var   AFirstTable   : TOBmpFirstTable;
     var   ASecondTable  : TOBmpSecondTable
   );
-  procedure Generate3lvlOBmpTables(
-          ADest : TStream;
-    var   AFirstTable   : T3lvlOBmp1Table;
-    var   ASecondTable  : T3lvlOBmp2Table;
-    var   AThirdTable   : T3lvlOBmp3Table
-  );
   function GetProp(
     const AHighS,
           ALowS         : Word;
     const AProps        : TPropRecArray;
     var   AFirstTable   : TOBmpFirstTable;
     var   ASecondTable  : TOBmpSecondTable
-  ): PPropRec; inline;overload;
-  function GetProp(
-    const AHighS,
-          ALowS         : Word;
-    const AProps        : TPropRecArray;
-    var   AFirstTable   : T3lvlOBmp1Table;
-    var   ASecondTable  : T3lvlOBmp2Table;
-    var   AThirdTable   : T3lvlOBmp3Table
   ): PPropRec; inline;overload;
   procedure FromUCS4(const AValue : TUnicodeCodePoint; var AHighS, ALowS : Word);inline;
   function ToUCS4(const AHighS, ALowS : Word) : TUnicodeCodePoint; inline;
@@ -1583,15 +1586,11 @@ begin
       if (AProp.Category = p^.Category) and
          (AProp.CCC = p^.CCC) and
          (AProp.NumericIndex = p^.NumericIndex) and
-         (AProp.SimpleUpperCase = p^.SimpleUpperCase) and
-         (AProp.SimpleLowerCase = p^.SimpleLowerCase) and
+         (AProp.UpperDelta = p^.UpperDelta) and
+         (AProp.LowerDelta = p^.LowerDelta) and
          (AProp.WhiteSpace = p^.WhiteSpace) and
          (AProp.UnifiedIdeograph = p^.UnifiedIdeograph) and
-         //
-         (AProp.DecompositionID =  p^.DecompositionID) and
-         (*   ( (AProp.DecompositionID = -1 ) and (p^.DecompositionID = -1) ) or
-             ( (AProp.DecompositionID <> -1 ) and (p^.DecompositionID <> -1) )
-         *)
+         (AProp.DecompositionDelta = p^.DecompositionDelta) and
          (AProp.HangulSyllable = p^.HangulSyllable)
       then begin
         Result := i;
@@ -1733,6 +1732,15 @@ var
     end;
   end;
 
+  // Return the case mapping AMapping minus ACodePoint, or 0 for an empty mapping.
+  function CaseDelta(ACodePoint : TUnicodeCodePoint; const AMapping : ansistring) : LongInt;
+  begin
+    if (AMapping = '') then
+      Result := 0
+    else
+      Result := LongInt(StringToCodePoint(AMapping)) - LongInt(ACodePoint);
+  end;
+
   procedure ParseLine();
   var
     locCP : TUnicodeCodePoint;
@@ -1770,15 +1778,15 @@ var
     s := NextToken();//Decomposition_Type
     locDecompItem := ParseCanonicalDecomposition(s);
     if (Length(locDecompItem) = 0) then
-      locProp.DecompositionID := -1
+      locProp.DecompositionDelta := NO_DECOMPOSITION
     else begin
-      locProp.DecompositionID := IndexOf(locDecompItem,ADecomposition);
-      if (locProp.DecompositionID = -1) then begin
+      k := IndexOf(locDecompItem,ADecomposition);
+      if (k = -1) then begin
         k := Length(ADecomposition);
-        locProp.DecompositionID := k;
         SetLength(ADecomposition,k+1);
         ADecomposition[k] := locDecompItem;
       end;
+      locProp.DecompositionDelta := k - LongInt(locCP);
     end;
 
     numVal := EvaluateFloat(NextToken());
@@ -1806,8 +1814,8 @@ var
     NextToken();//Bidi_Mirrored
     NextToken();//Unicode_l_Name
     NextToken();//ISO_Comment
-    locProp.SimpleUpperCase := StringToCodePoint(NextToken());
-    locProp.SimpleLowerCase := StringToCodePoint(NextToken());
+    locProp.UpperDelta := CaseDelta(locCP,NextToken());
+    locProp.LowerDelta := CaseDelta(locCP,NextToken());
     NextToken();//Simple_Title_Case_Mapping
     locProp.WhiteSpace := IsWhiteSpace(locCP,AWhiteSpaces);
     locProp.HangulSyllable := IsHangulSyllable(locCP,AHangulList);
@@ -1845,7 +1853,7 @@ var
     FillChar(r,SizeOf(r),#0);
     r.PropID := 0;
     r.Category := ucUnassigned;
-    r.DecompositionID := -1;
+    r.DecompositionDelta := NO_DECOMPOSITION;
     r.NumericIndex := 0;
     APropList[0] := r;
     Inc(actualPropLen);
@@ -1967,95 +1975,255 @@ begin
   SetLength(ASecondTable,locSecondActualLen);
 end;
 
-type
-  P3lvlBmp3TableItem = ^T3lvlBmp3TableItem;
-function IndexOf(
-  const AItem  : P3lvlBmp3TableItem;
-  const ATable : T3lvlBmp3Table;
-  const ATableActualLength : Integer
-) : Integer;overload;
+function MakePropIDs(const ADataLineList : TDataLineRecArray) : TPropIDArray;
+
 var
   i : Integer;
-  p : P3lvlBmp3TableItem;
+  locCP : TUnicodeCodePoint;
+
 begin
-  Result := -1;
-  if (ATableActualLength > 0) then begin
-    p := @ATable[0];
-    for i := 0 to ATableActualLength - 1 do begin
-      if CompareMem(p,AItem,SizeOf(T3lvlBmp3TableItem)) then begin
-        Result := i;
-        Break;
-      end;
-      Inc(p);
-    end;
+  Result := nil;
+  SetLength(Result,MAX_CODE_POINT + 1);
+  for i := Low(ADataLineList) to High(ADataLineList) do begin
+    if (ADataLineList[i].LineType = 0) then
+      Result[ADataLineList[i].CodePoint] := ADataLineList[i].PropID
+    else
+      for locCP := ADataLineList[i].StartCodePoint to ADataLineList[i].EndCodePoint do
+        Result[locCP] := ADataLineList[i].PropID;
   end;
 end;
 
-type
-  P3lvlBmp2TableItem = ^T3lvlBmp2TableItem;
-function IndexOf(
-  const AItem  : P3lvlBmp2TableItem;
-  const ATable : T3lvlBmp2Table
-) : Integer;overload;
+
+// Return the number of the block of ACount values from AStart in ASource, adding it to ATable when it is new.
+function AddPropBlock(
+        AList   : TStringList;
+  var   ATable  : TPropIDArray;
+  const ASource : TPropIDArray;
+        AStart,
+        ACount  : Integer
+) : Integer;
+
 var
-  i : Integer;
-  p : P3lvlBmp2TableItem;
+  locKey : RawByteString;
+  locIndex : Integer;
+
 begin
-  Result := -1;
-  if (Length(ATable) > 0) then begin
-    p := @ATable[0];
-    for i := 0 to Length(ATable) - 1 do begin
-      if CompareMem(p,AItem,SizeOf(T3lvlBmp2TableItem)) then begin
-        Result := i;
-        Break;
-      end;
-      Inc(p);
-    end;
-  end;
+  locKey := '';
+  SetString(locKey,PAnsiChar(@ASource[AStart]),ACount * SizeOf(Integer));
+  if AList.Find(locKey,locIndex) then
+    exit(PtrInt(AList.Objects[locIndex]));
+  Result := Length(ATable) div ACount;
+  AList.AddObject(locKey,TObject(PtrInt(Result)));
+  SetLength(ATable,Length(ATable) + ACount);
+  Move(ASource[AStart],ATable[Length(ATable) - ACount],ACount * SizeOf(Integer));
 end;
-procedure MakeBmpTables3Levels(
-  var   AFirstTable   : T3lvlBmp1Table;
-  var   ASecondTable  : T3lvlBmp2Table;
-  var   AThirdTable  : T3lvlBmp3Table;
-  const ADataLineList : TDataLineRecArray
+
+
+// Return a sorted, case sensitive string list that compares bytes.
+function CreateBlockList() : TStringList;
+
+begin
+  Result := TStringList.Create();
+  Result.UseLocale := False;
+  Result.CaseSensitive := True;
+  Result.Sorted := True;
+end;
+
+
+procedure MakePropIndex(
+  out   AIndex   : TPropIndex;
+  const APropIDs : TPropIDArray;
+        ABase    : TUnicodeCodePoint;
+        ABits,
+        AMidBits,
+        ALowBits : Integer
 );
+
 var
-  locLowByte0, locLowByte1, locHighByte : Byte;
-  locTableItem2 : T3lvlBmp2TableItem;
-  locTableItem3 : T3lvlBmp3TableItem;
-  locCP : TUnicodeCodePoint;
-  i, locThirdActualLen : Integer;
+  locLowList, locMidList : TStringList;
+  locMidBlock : TPropIDArray;
+  locTop, locMid : Integer;
+
 begin
-  SetLength(AThirdTable,120);
-  locThirdActualLen := 0;
-  for locHighByte := 0 to 255 do begin
-    FillChar(locTableItem2,SizeOf(locTableItem2),#0);
-    for locLowByte0 := 0 to 15 do begin
-      FillChar(locTableItem3,SizeOf(locTableItem3),#0);
-      for locLowByte1 := 0 to 15 do begin
-        locCP := (locHighByte * 256) + (locLowByte0*16) + locLowByte1;
-        locTableItem3[locLowByte1] := GetPropID(locCP,ADataLineList);
-      end;
-      i := IndexOf(@locTableItem3,AThirdTable,locThirdActualLen);
-      if (i = -1) then begin
-        if (locThirdActualLen = Length(AThirdTable)) then
-          SetLength(AThirdTable,locThirdActualLen + 50);
-        i := locThirdActualLen;
-        AThirdTable[i] := locTableItem3;
-        Inc(locThirdActualLen);
-      end;
-      locTableItem2[locLowByte0] := i;
+  AIndex.Base := ABase;
+  AIndex.MidBits := AMidBits;
+  AIndex.LowBits := ALowBits;
+  AIndex.Top := nil;
+  AIndex.Mid := nil;
+  AIndex.Low := nil;
+  SetLength(AIndex.Top,1 shl (ABits - AMidBits - ALowBits));
+  locMidBlock := nil;
+  SetLength(locMidBlock,1 shl AMidBits);
+  locLowList := CreateBlockList();
+  locMidList := CreateBlockList();
+  try
+    for locTop := 0 to High(AIndex.Top) do begin
+      for locMid := 0 to High(locMidBlock) do
+        locMidBlock[locMid] := AddPropBlock(
+          locLowList,AIndex.Low,APropIDs,
+          ABase + (locTop shl (AMidBits + ALowBits)) + (locMid shl ALowBits),
+          1 shl ALowBits
+        );
+      AIndex.Top[locTop] := AddPropBlock(locMidList,AIndex.Mid,locMidBlock,0,1 shl AMidBits);
     end;
-    i := IndexOf(@locTableItem2,ASecondTable);
-    if (i = -1) then begin
-      i := Length(ASecondTable);
-      SetLength(ASecondTable,(i + 1));
-      ASecondTable[i] := locTableItem2;
-    end;
-    AFirstTable[locHighByte] := i;
+  finally
+    locMidList.Free();
+    locLowList.Free();
   end;
-  SetLength(AThirdTable,locThirdActualLen);
 end;
+
+
+// Return the size in bytes of a table entry that holds values up to AMax.
+function PropEntrySize(AMax : Integer) : Integer;
+
+begin
+  if (AMax <= High(Byte)) then
+    Result := 1
+  else
+    Result := 2;
+end;
+
+
+// Return the name of the type of a table entry that holds values up to AMax.
+function PropEntryType(AMax : Integer) : string;
+
+begin
+  if (PropEntrySize(AMax) = 1) then
+    Result := 'Byte'
+  else
+    Result := 'Word';
+end;
+
+
+function PropIndexSize(const AIndex : TPropIndex; APropCount : Integer) : Integer;
+
+var
+  locMidCount, locLowCount : Integer;
+
+begin
+  locMidCount := Length(AIndex.Mid) shr AIndex.MidBits;
+  locLowCount := Length(AIndex.Low) shr AIndex.LowBits;
+  Result := Length(AIndex.Top) * PropEntrySize(locMidCount - 1) +
+            Length(AIndex.Mid) * PropEntrySize(locLowCount - 1) +
+            Length(AIndex.Low) * PropEntrySize(APropCount - 1);
+end;
+
+
+procedure MakeSmallestPropIndex(
+  out   AIndex     : TPropIndex;
+  const APropIDs   : TPropIDArray;
+        ABase      : TUnicodeCodePoint;
+        ABits,
+        APropCount : Integer
+);
+
+const
+  MIN_BLOCK_BITS = 1;
+  MAX_BLOCK_BITS = 8;
+
+var
+  locCandidate : TPropIndex;
+  locMidBits, locLowBits, locSize, locBestSize : Integer;
+
+begin
+  if (APropCount > High(Word) + 1) then
+    raise Exception.CreateFmt('Too many property records for a Word index: %d',[APropCount]);
+  locBestSize := -1;
+  for locMidBits := MIN_BLOCK_BITS to MAX_BLOCK_BITS do
+    for locLowBits := MIN_BLOCK_BITS to MAX_BLOCK_BITS do begin
+      if (locMidBits + locLowBits > ABits) then
+        Continue;
+      MakePropIndex(locCandidate,APropIDs,ABase,ABits,locMidBits,locLowBits);
+      locSize := PropIndexSize(locCandidate,APropCount);
+      if (locBestSize = -1) or (locSize < locBestSize) then begin
+        locBestSize := locSize;
+        AIndex := locCandidate;
+      end;
+    end;
+end;
+
+
+function LookupPropIndex(const AIndex : TPropIndex; ACodePoint : TUnicodeCodePoint) : Integer;
+
+var
+  locOffset : TUnicodeCodePoint;
+  locMidBlock, locLowBlock : Integer;
+
+begin
+  locOffset := ACodePoint - AIndex.Base;
+  locMidBlock := AIndex.Top[locOffset shr (AIndex.MidBits + AIndex.LowBits)];
+  locLowBlock := AIndex.Mid[
+    (locMidBlock shl AIndex.MidBits) +
+    Integer((locOffset shr AIndex.LowBits) and ((1 shl AIndex.MidBits) - 1))
+  ];
+  Result := AIndex.Low[(locLowBlock shl AIndex.LowBits) + Integer(locOffset and ((1 shl AIndex.LowBits) - 1))];
+end;
+
+
+procedure GeneratePropIndex(
+        ADest      : TStream;
+  const APrefix    : string;
+  const AIndex     : TPropIndex;
+        APropCount : Integer
+);
+
+const
+  LINE_WIDTH = 100;
+
+  procedure AddLine(const ALine : ansistring);
+  var
+    buffer : ansistring;
+  begin
+    buffer := ALine + sLineBreak;
+    ADest.Write(buffer[1],Length(buffer));
+  end;
+
+  // Write ATable as a constant of blocks of 1 shl ABlockBits entries, a flat array when ABlockBits is 0.
+  procedure AddTable(const AName : string; const ATable : TPropIDArray; ABlockBits, AMax : Integer);
+  var
+    locBlockSize, locBlockCount, locBlock, locEntry : Integer;
+    locLine, locItem : string;
+  begin
+    locBlockSize := 1 shl ABlockBits;
+    locBlockCount := Length(ATable) div locBlockSize;
+    if (ABlockBits = 0) then
+      AddLine(Format('  %s : array[0..%d] of %s = (',[AName,High(ATable),PropEntryType(AMax)]))
+    else
+      AddLine(Format('  %s : array[0..%d] of array[0..%d] of %s = (',
+                     [AName,locBlockCount - 1,locBlockSize - 1,PropEntryType(AMax)]));
+    locLine := '';
+    for locBlock := 0 to locBlockCount - 1 do begin
+      locItem := '';
+      for locEntry := 0 to locBlockSize - 1 do begin
+        if (locEntry > 0) then
+          locItem := locItem + ',';
+        locItem := locItem + IntToStr(ATable[(locBlock * locBlockSize) + locEntry]);
+      end;
+      if (ABlockBits > 0) then
+        locItem := '(' + locItem + ')';
+      if (locBlock < locBlockCount - 1) then
+        locItem := locItem + ',';
+      if (locLine <> '') and (Length(locLine) + Length(locItem) > LINE_WIDTH) then begin
+        AddLine('    ' + locLine);
+        locLine := '';
+      end;
+      locLine := locLine + locItem;
+    end;
+    if (locLine <> '') then
+      AddLine('    ' + locLine);
+    AddLine('  );' + sLineBreak);
+  end;
+
+begin
+  AddLine('const');
+  AddLine(Format('  %s_MID_BITS = %d;',[APrefix,AIndex.MidBits]));
+  AddLine(Format('  %s_LOW_BITS = %d;',[APrefix,AIndex.LowBits]));
+  AddLine('');
+  AddTable(APrefix + '_TABLE_1',AIndex.Top,0,(Length(AIndex.Mid) shr AIndex.MidBits) - 1);
+  AddTable(APrefix + '_TABLE_2',AIndex.Mid,AIndex.MidBits,(Length(AIndex.Low) shr AIndex.LowBits) - 1);
+  AddTable(APrefix + '_TABLE_3',AIndex.Low,AIndex.LowBits,APropCount - 1);
+end;
+
 
 procedure GenerateLicenceText(ADest : TStream);
 var
@@ -2116,71 +2284,6 @@ begin
   AddLine('  );' + sLineBreak);
 end;
 
-//----------------------------------
-procedure Generate3lvlBmpTables(
-        ADest : TStream;
-  var   AFirstTable   : T3lvlBmp1Table;
-  var   ASecondTable  : T3lvlBmp2Table;
-  var   AThirdTable   : T3lvlBmp3Table
-);
-
-  procedure AddLine(const ALine : ansistring);
-  var
-    buffer : ansistring;
-  begin
-    buffer := ALine + sLineBreak;
-    ADest.Write(buffer[1],Length(buffer));
-  end;
-
-var
-  i, j, c : Integer;
-  locLine : string;
-begin
-  AddLine('const');
-  AddLine('  UC_TABLE_1 : array[0..255] of Byte = (');
-  locLine := '';
-  for i := Low(AFirstTable) to High(AFirstTable) - 1 do begin
-    locLine := locLine + IntToStr(AFirstTable[i]) + ',';
-    if (((i+1) mod 16) = 0) then begin
-      locLine := '    ' + locLine;
-      AddLine(locLine);
-      locLine := '';
-    end;
-  end;
-  locLine := locLine + IntToStr(AFirstTable[High(AFirstTable)]);
-  locLine := '    ' + locLine;
-  AddLine(locLine);
-  AddLine('  );' + sLineBreak);
-
-  AddLine('  UC_TABLE_2 : array[0..' + IntToStr(Length(ASecondTable)-1) +'] of array[0..15] of Word = (');
-  c := High(ASecondTable);
-  for i := Low(ASecondTable) to c do begin
-    locLine := '(';
-    for j := Low(T3lvlBmp2TableItem) to High(T3lvlBmp2TableItem) do
-      locLine := locLine + IntToStr(ASecondTable[i][j]) + ',';
-    Delete(locLine,Length(locLine),1);
-    locLine := '    ' + locLine + ')';
-    if (i < c) then
-      locLine := locLine + ',';
-    AddLine(locLine);
-  end;
-  AddLine('  );' + sLineBreak);
-
-  AddLine('  UC_TABLE_3 : array[0..' + IntToStr(Length(AThirdTable)-1) +'] of array[0..15] of Word = (');
-  c := High(AThirdTable);
-  for i := Low(AThirdTable) to c do begin
-    locLine := '(';
-    for j := Low(T3lvlBmp3TableItem) to High(T3lvlBmp3TableItem) do
-      locLine := locLine + IntToStr(AThirdTable[i][j]) + ',';
-    Delete(locLine,Length(locLine),1);
-    locLine := '    ' + locLine + ')';
-    if (i < c) then
-      locLine := locLine + ',';
-    AddLine(locLine);
-  end;
-  AddLine('  );' + sLineBreak);
-end;
-
 function UInt24ToStr(const AValue : UInt24; const AEndian : TEndianKind): string;inline;
 begin
   if (AEndian = ekBig) then
@@ -2201,9 +2304,17 @@ end;
 
 procedure GeneratePropTable(
         ADest     : TStream;
-  const APropList : TPropRecArray;
-  const AEndian   : TEndianKind
+  const APropList : TPropRecArray
 );
+
+  // Return the source text of a decomposition delta.
+  function DecompositionToStr(const AValue : LongInt) : string;
+  begin
+    if (AValue = NO_DECOMPOSITION) then
+      Result := 'UC_NO_DECOMPOSITION'
+    else
+      Result := IntToStr(AValue);
+  end;
 
   procedure AddLine(const ALine : ansistring);
   var
@@ -2224,16 +2335,16 @@ begin
   AddLine('  UC_PROP_ARRAY : array[0..(UC_PROP_REC_COUNT-1)] of TUC_Prop = (');
   locLine := '';
   p := @APropList[0];
-  for i := Low(APropList) to High(APropList) do begin //locLine := '    (CD:' + IntToStr(p^.CategoryData) + ';' +
-    locLine := locLine + '(C:' + IntToStr(p^.CategoryData) + ';' +
+  for i := Low(APropList) to High(APropList) do begin
+    locLine := locLine + '(UD:' + IntToStr(p^.UpperDelta) + ';' +
+                          'LD:' + IntToStr(p^.LowerDelta) + ';' +
+                          'DD:' + DecompositionToStr(p^.DecompositionDelta) + ';' +
+                          'C:' + IntToStr(p^.CategoryData) + ';' +
                           'C3:' + IntToStr(p^.CCC) + ';' +
-                          'N:' + IntToStr(p^.NumericIndex) + ';' +
-                          'UC:' + UInt24ToStr(p^.SimpleUpperCase,AEndian) + ';' +
-                          'LC:' + UInt24ToStr(p^.SimpleLowerCase,AEndian) + ';' +
-                          'D:' + IntToStr(p^.DecompositionID) + ')';
+                          'N:' + IntToStr(p^.NumericIndex) + ')';
     if (i < High(APropList)) then
       locLine := locLine + ',';
-    if (((i+1) mod 2) = 0) then begin
+    if (((i+1) mod 3) = 0) then begin
       locLine := '    ' + locLine;
       AddLine(locLine);
       locLine := '';
@@ -3692,96 +3803,6 @@ begin
   SetLength(ASecondTable,locSecondActualLen);
 end;
 
-type
-  P3lvlOBmp3TableItem = ^T3lvlOBmp3TableItem;
-function IndexOf(
-  const AItem  : P3lvlOBmp3TableItem;
-  const ATable : T3lvlOBmp3Table;
-  const ATableActualLength : Integer
-) : Integer;overload;
-var
-  i : Integer;
-  p : P3lvlOBmp3TableItem;
-begin
-  Result := -1;
-  if (ATableActualLength > 0) then begin
-    p := @ATable[0];
-    for i := 0 to ATableActualLength - 1 do begin
-      if CompareMem(p,AItem,SizeOf(T3lvlOBmp3TableItem)) then begin
-        Result := i;
-        Break;
-      end;
-      Inc(p);
-    end;
-  end;
-end;
-
-type
-  P3lvlOBmp2TableItem = ^T3lvlOBmp2TableItem;
-function IndexOf(
-  const AItem  : P3lvlOBmp2TableItem;
-  const ATable : T3lvlOBmp2Table
-) : Integer;overload;
-var
-  i : Integer;
-  p : P3lvlOBmp2TableItem;
-begin
-  Result := -1;
-  if (Length(ATable) > 0) then begin
-    p := @ATable[0];
-    for i := 0 to Length(ATable) - 1 do begin
-      if CompareMem(p,AItem,SizeOf(T3lvlOBmp2TableItem)) then begin
-        Result := i;
-        Break;
-      end;
-      Inc(p);
-    end;
-  end;
-end;
-procedure MakeOBmpTables3Levels(
-  var   AFirstTable   : T3lvlOBmp1Table;
-  var   ASecondTable  : T3lvlOBmp2Table;
-  var   AThirdTable  : T3lvlOBmp3Table;
-  const ADataLineList : TDataLineRecArray
-);
-var
-  locLowByte0, locLowByte1, locHighByte : Word;
-  locTableItem2 : T3lvlOBmp2TableItem;
-  locTableItem3 : T3lvlOBmp3TableItem;
-  locCP : TUnicodeCodePoint;
-  i, locThirdActualLen : Integer;
-begin
-  SetLength(AThirdTable,120);
-  locThirdActualLen := 0;
-  for locHighByte := 0 to 1023 do begin
-    FillChar(locTableItem2,SizeOf(locTableItem2),#0);
-    for locLowByte0 := 0 to 31 do begin
-      FillChar(locTableItem3,SizeOf(locTableItem3),#0);
-      for locLowByte1 := 0 to 31 do begin
-        locCP := ToUCS4(HIGH_SURROGATE_BEGIN + locHighByte,LOW_SURROGATE_BEGIN + (locLowByte0*32) + locLowByte1);
-        locTableItem3[locLowByte1] := GetPropID(locCP,ADataLineList);
-      end;
-      i := IndexOf(@locTableItem3,AThirdTable,locThirdActualLen);
-      if (i = -1) then begin
-        if (locThirdActualLen = Length(AThirdTable)) then
-          SetLength(AThirdTable,locThirdActualLen + 50);
-        i := locThirdActualLen;
-        AThirdTable[i] := locTableItem3;
-        Inc(locThirdActualLen);
-      end;
-      locTableItem2[locLowByte0] := i;
-    end;
-    i := IndexOf(@locTableItem2,ASecondTable);
-    if (i = -1) then begin
-      i := Length(ASecondTable);
-      SetLength(ASecondTable,(i + 1));
-      ASecondTable[i] := locTableItem2;
-    end;
-    AFirstTable[locHighByte] := i;
-  end;
-  SetLength(AThirdTable,locThirdActualLen);
-end;
-
 procedure GenerateOBmpTables(
         ADest : TStream;
   var   AFirstTable   : TOBmpFirstTable;
@@ -3833,72 +3854,6 @@ begin
   AddLine('  );' + sLineBreak);
 end;
 
-
-//----------------------------------
-procedure Generate3lvlOBmpTables(
-        ADest : TStream;
-  var   AFirstTable   : T3lvlOBmp1Table;
-  var   ASecondTable  : T3lvlOBmp2Table;
-  var   AThirdTable   : T3lvlOBmp3Table
-);
-
-  procedure AddLine(const ALine : ansistring);
-  var
-    buffer : ansistring;
-  begin
-    buffer := ALine + sLineBreak;
-    ADest.Write(buffer[1],Length(buffer));
-  end;
-
-var
-  i, j, c : Integer;
-  locLine : string;
-begin
-  AddLine('const');
-  AddLine('  UCO_TABLE_1 : array[0..1023] of Word = (');
-  locLine := '';
-  for i := Low(AFirstTable) to High(AFirstTable) - 1 do begin
-    locLine := locLine + IntToStr(AFirstTable[i]) + ',';
-    if (((i+1) mod 20) = 0) then begin
-      locLine := '    ' + locLine;
-      AddLine(locLine);
-      locLine := '';
-    end;
-  end;
-  locLine := locLine + IntToStr(AFirstTable[High(AFirstTable)]);
-  locLine := '    ' + locLine;
-  AddLine(locLine);
-  AddLine('  );' + sLineBreak);
-
-  AddLine('  UCO_TABLE_2 : array[0..' + IntToStr(Length(ASecondTable)-1) +'] of array[0..31] of Word = (');
-  c := High(ASecondTable);
-  for i := Low(ASecondTable) to c do begin
-    locLine := '(';
-    for j := Low(T3lvlOBmp2TableItem) to High(T3lvlOBmp2TableItem) do
-      locLine := locLine + IntToStr(ASecondTable[i][j]) + ',';
-    Delete(locLine,Length(locLine),1);
-    locLine := '    ' + locLine + ')';
-    if (i < c) then
-      locLine := locLine + ',';
-    AddLine(locLine);
-  end;
-  AddLine('  );' + sLineBreak);
-
-  AddLine('  UCO_TABLE_3 : array[0..' + IntToStr(Length(AThirdTable)-1) +'] of array[0..31] of Word = (');
-  c := High(AThirdTable);
-  for i := Low(AThirdTable) to c do begin
-    locLine := '(';
-    for j := Low(T3lvlOBmp3TableItem) to High(T3lvlOBmp3TableItem) do
-      locLine := locLine + IntToStr(AThirdTable[i][j]) + ',';
-    Delete(locLine,Length(locLine),1);
-    locLine := '    ' + locLine + ')';
-    if (i < c) then
-      locLine := locLine + ',';
-    AddLine(locLine);
-  end;
-  AddLine('  );' + sLineBreak);
-end;
-
 function GetProp(
   const AHighS,
         ALowS         : Word;
@@ -3908,19 +3863,6 @@ function GetProp(
 ): PPropRec;
 begin
   Result := @AProps[ASecondTable[AFirstTable[AHighS-HIGH_SURROGATE_BEGIN]][ALowS-LOW_SURROGATE_BEGIN]];
-end;
-
-function GetProp(
-  const AHighS,
-        ALowS         : Word;
-  const AProps        : TPropRecArray;
-  var   AFirstTable   : T3lvlOBmp1Table;
-  var   ASecondTable  : T3lvlOBmp2Table;
-  var   AThirdTable   : T3lvlOBmp3Table
-): PPropRec;
-begin
-  Result := @AProps[AThirdTable[ASecondTable[AFirstTable[AHighS]][ALowS div 32]][ALowS mod 32]];
-  //Result := @AProps[ASecondTable[AFirstTable[AHighS-HIGH_SURROGATE_BEGIN]][ALowS-LOW_SURROGATE_BEGIN]];
 end;
 
 { TUCA_PropItemContextTreeRec }

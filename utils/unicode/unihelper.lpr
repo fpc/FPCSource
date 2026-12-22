@@ -79,19 +79,14 @@ var
   decompositionBook : TDecompositionBook;
   data : TDataLineRecArray;
   //----------------
-  lvl3table1 : T3lvlBmp1Table;
-  lvl3table2 : T3lvlBmp2Table;
-  lvl3table3 : T3lvlBmp3Table;
+  propIDs : TPropIDArray;
+  bmpIndex, obmpIndex : TPropIndex;
   //----------------
   s : ansistring;
   i, k, h : Integer;
   p : PDataLineRec;
   r : TDataLineRecArray;
-  olvl3table1 : T3lvlOBmp1Table;
-  olvl3table2 : T3lvlOBmp2Table;
-  olvl3table3 : T3lvlOBmp3Table;
   //----------------
-  hs, ls : Word;
   ucaFirstTable   : TucaBmpFirstTable;
   ucaSecondTable  : TucaBmpSecondTable;
   ucaoFirstTable   : TucaoBmpFirstTable;
@@ -181,7 +176,7 @@ begin
     for i := 0 to Length(ucaBook.Lines) - 1 do begin
       h := GetPropID(ucaBook.Lines[i].CodePoints[0],data);
       if (h <> -1) and
-         ({props[h].HangulSyllable or} (props[h].DecompositionID <> -1))
+         ({props[h].HangulSyllable or} (props[h].DecompositionDelta <> NO_DECOMPOSITION))
       then begin
         Inc(k);
         ucaBook.Lines[i].Stored := False;
@@ -284,61 +279,48 @@ begin
     WriteLn('   First Table length = ',Length(firstTable));
     WriteLn('   Second Table length = ',Length(secondTable));}
 
-    WriteLn('BMP Tables building ...', DateTimeToStr(Now));
-    MakeBmpTables3Levels(lvl3table1,lvl3table2,lvl3table3,data);
-    WriteLn(' 3 Levels Tables :');
-    WriteLn('       Len 1 = ',Length(lvl3table1));
-    WriteLn('       Len 2 = ',Length(lvl3table2));
-    WriteLn('       Len 3 = ',Length(lvl3table3));
-    for i := 0 to 255 do begin
-      for k := 0 to 15 do begin
-        for h := 0 to 15 do begin
-          if lvl3table3[lvl3table2[lvl3table1[i]][k]][h] <>
-             GetPropID(256*i + 16*k +h,data)
-          then begin
-            writeln('3 levels errors, i=',i,'; k=',k,'; h=',h);
-          end;
-        end;
+    WriteLn('Index tables building ...', DateTimeToStr(Now));
+    propIDs := MakePropIDs(data);
+    MakeSmallestPropIndex(bmpIndex,propIDs,0,16,Length(props));
+    MakeSmallestPropIndex(obmpIndex,propIDs,$10000,20,Length(props));
+    WriteLn('  BMP : mid bits = ',bmpIndex.MidBits,'; low bits = ',bmpIndex.LowBits,
+            '; size = ',PropIndexSize(bmpIndex,Length(props)));
+    WriteLn('  OBMP : mid bits = ',obmpIndex.MidBits,'; low bits = ',obmpIndex.LowBits,
+            '; size = ',PropIndexSize(obmpIndex,Length(props)));
+    stream.Clear();
+    for i := 0 to MAX_CODE_POINT do begin
+      if (i <= $FFFF) then
+        k := LookupPropIndex(bmpIndex,i)
+      else
+        k := LookupPropIndex(obmpIndex,i);
+      if (k <> propIDs[i]) then begin
+        s := Format('#%d-%d  #%d',[i,propIDs[i],k]) + sLineBreak;
+        stream.Write(s[1],Length(s));
       end;
     end;
+    stream.SaveToFile(outputPath + 'diff-index.txt');
+    stream.Clear();
+    GenerateLicenceText(stream);
 
     binStreamNE.Clear();
     binStreamOE.Clear();
     WriteLn('Source generation ...', DateTimeToStr(Now));
     GenerateNumericTable(stream,numericTable,False);
     WriteLn('BMP Tables sources ...', DateTimeToStr(Now));
-      Generate3lvlBmpTables(stream,lvl3table1,lvl3table2,lvl3table3);
+      GeneratePropIndex(stream,'UC',bmpIndex,Length(props));
     WriteLn('Properties Table sources ...', DateTimeToStr(Now));
       {tmpStream.Clear();
       GenerateNumericTable(tmpStream,numericTable,True);
       tmpStream.SaveToFile(outputPath + 'unicodenumtable.pas');
       tmpStream.Clear();}
-      GeneratePropTable(binStreamNE,props,ENDIAN_NATIVE);
-      GeneratePropTable(binStreamOE,props,ENDIAN_NON_NATIVE);
+      GeneratePropTable(stream,props);
 //-------------------------------------------
 
    r := Compress(data);
 
 //-------------------
-    WriteLn('OBMP Tables building ...', DateTimeToStr(Now));
-    MakeOBmpTables3Levels(olvl3table1,olvl3table2,olvl3table3,r);
-    WriteLn(' 3 Levels Tables :');
-    WriteLn('       Len 1 = ',Length(olvl3table1));
-    WriteLn('       Len 2 = ',Length(olvl3table2));
-    WriteLn('       Len 3 = ',Length(olvl3table3));
-    for i := 0 to 1023 do begin
-      for k := 0 to 31 do begin
-        for h := 0 to 31 do begin
-          if olvl3table3[olvl3table2[olvl3table1[i]][k]][h] <>
-             GetPropID(ToUCS4(HIGH_SURROGATE_BEGIN + i,LOW_SURROGATE_BEGIN + (k*32) + h),data)
-          then begin
-            writeln('3, OBMP levels errors, i=',i,'; k=',k,'; h=',h);
-          end;
-        end;
-      end;
-    end;
     WriteLn('OBMP Tables sources ...', DateTimeToStr(Now));
-    Generate3lvlOBmpTables(stream,olvl3table1,olvl3table2,olvl3table3);
+    GeneratePropIndex(stream,'UCO',obmpIndex,Length(props));
 
   //---------------------
     WriteLn('Decomposition  Table sources ...', DateTimeToStr(Now));
@@ -350,44 +332,6 @@ begin
     binStreamNE.Clear();
     binStreamOE.Clear();
 
-
-    h := -1;
-    for i := Low(data) to High(data) do
-      if (data[i].CodePoint > $FFFF) then begin
-        h := i;
-        Break;
-      end;
-    stream.Clear();
-    for i := h to High(data) do begin
-      p := @data[i];
-      if (p^.LineType = 0) then begin
-        FromUCS4(p^.CodePoint,hs,ls);
-        //k := GetProp(hs,ls,props,ofirstTable,osecondTable)^.PropID;
-        k := GetProp(
-               (hs-HIGH_SURROGATE_BEGIN),(ls-LOW_SURROGATE_BEGIN),
-               props,olvl3table1,olvl3table2,olvl3table3
-             )^.PropID;
-        if (p^.PropID <> k) then begin
-          s := Format('#%d-%d  #%d',[p^.CodePoint,p^.PropID,k]) + sLineBreak;
-          stream.Write(s[1],Length(s));
-        end;
-      end else begin
-        for h := p^.StartCodePoint to p^.EndCodePoint do begin
-          FromUCS4(h,hs,ls);
-          //k := GetProp(hs,ls,props,ofirstTable,osecondTable)^.PropID;
-          k := GetProp(
-                 (hs-HIGH_SURROGATE_BEGIN),(ls-LOW_SURROGATE_BEGIN),
-                 props,olvl3table1,olvl3table2,olvl3table3
-               )^.PropID;
-          if (p^.PropID <> k) then begin
-            s := Format('##%d;%d-%d  #%d',[p^.StartCodePoint,p^.EndCodePoint,p^.PropID,k]) + sLineBreak;
-            stream.Write(s[1],Length(s));
-            Break
-          end;
-        end;
-      end;
-    end;
-    stream.SaveToFile(outputPath + 'diff-obmp.txt');
 
     stream.Clear();
     for i := Low(data) to High(data) do begin
