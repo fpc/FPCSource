@@ -86,7 +86,9 @@ Type
       ct_CH32V_IMAC_62K_20K,
       ct_CH32V_IMAFC_224K_32K,
       ct_CH32V_IMAFC_480K_32K,
-      ct_CH32V_IMAFC_480K_64K
+      ct_CH32V_IMAFC_480K_64K,
+      ct_CH32V_IMC_256K_32K,
+      ct_CH32V_EC_64K_20K
      );
 
    tcontrollerdatatype = record
@@ -149,7 +151,9 @@ Const
       (controllertypestr:'CH32V_IMAC_62K_20K'  ; controllerunitstr:'CH32VxBootstrap'; cputype:cpu_rv32imac;  fputype:fpu_none; flashbase:$00000000; flashsize:$0000F800; srambase:$20000000; sramsize:$00005000),
       (controllertypestr:'CH32V_IMAFC_224K_32K'; controllerunitstr:'CH32VxBootstrap'; cputype:cpu_rv32imafc; fputype:fpu_none; flashbase:$00000000; flashsize:$00038000; srambase:$20000000; sramsize:$00008000),
       (controllertypestr:'CH32V_IMAFC_480K_32K'; controllerunitstr:'CH32VxBootstrap'; cputype:cpu_rv32imafc; fputype:fpu_none; flashbase:$00000000; flashsize:$00078000; srambase:$20000000; sramsize:$00008000),
-      (controllertypestr:'CH32V_IMAFC_480K_64K'; controllerunitstr:'CH32VxBootstrap'; cputype:cpu_rv32imafc; fputype:fpu_none; flashbase:$00000000; flashsize:$00078000; srambase:$20000000; sramsize:$00010000)
+      (controllertypestr:'CH32V_IMAFC_480K_64K'; controllerunitstr:'CH32VxBootstrap'; cputype:cpu_rv32imafc; fputype:fpu_none; flashbase:$00000000; flashsize:$00078000; srambase:$20000000; sramsize:$00010000),
+      (controllertypestr:'CH32V_IMC_256K_32K'  ; controllerunitstr:'CH32VxBootstrap'; cputype:cpu_rv32imc;   fputype:fpu_none; flashbase:$00000000; flashsize:$00040000; srambase:$20000000; sramsize:$00008000),
+      (controllertypestr:'CH32V_EC_64K_20K'    ; controllerunitstr:'CH32VxBootstrap'; cputype:cpu_rv32ec;    fputype:fpu_none; flashbase:$00000000; flashsize:$00010000; srambase:$20000000; sramsize:$00005000)
    );
    {$POP}
 
