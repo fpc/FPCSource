@@ -265,6 +265,15 @@ PROCEDURE CloseZipFile ( VAR Zprec : tZiprec );  {Only free buffer, file only op
 
 IMPLEMENTATION
 
+{$IFDEF OS2}
+USES
+{$IFDEF FPC_DOTTEDUNITS}
+  OS2Api.DosCalls;
+{$ELSE FPC_DOTTEDUNITS}
+  DosCalls;
+{$ENDIF FPC_DOTTEDUNITS}
+{$ENDIF OS2}
+
 VAR
 ZipReport : UnzipReportProc;        {Global Status Report Callback}
 ZipQuestion : UnzipQuestionProc;    {Global "Question" Callback}
@@ -2549,6 +2558,43 @@ BEGIN
   END;
 END;
 
+{$IFDEF OS2}
+FUNCTION SetOS2ExtendedAttributes ( AFileName : PAnsiChar; AIsDirectory : boolean;
+  AData : pbytearr; ADataSize : LongWord ) : integer;
+VAR
+  PathBuf : TDirtype;
+  Len : LongWord;
+  EAOp : {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.TEAOp2;
+  RC : Cardinal;
+BEGIN
+  SetOS2ExtendedAttributes := unzip_Ok;
+{$IFDEF EMX}
+  IF os_mode <> osOS2 THEN
+    exit;
+{$ENDIF}
+  IF ( AData = NIL ) OR ( ADataSize <= SizeOf ( LongWord ) ) OR
+     ( LEtoN ( Unaligned ( PLongWord ( @AData^ [ 0 ] ) ^ ) ) <= SizeOf ( LongWord ) ) THEN
+    exit;
+  strlcopy ( PathBuf, AFileName, SizeOf ( PathBuf ) - 1 );
+  Len := strlen ( PathBuf );
+  IF AIsDirectory AND ( Len > 1 ) AND ( PathBuf [ Len - 1 ] in [ '\', '/' ] ) AND
+     NOT ( ( Len = 3 ) AND ( PathBuf [ 1 ] = ':' ) ) THEN
+    PathBuf [ Len - 1 ] := #0;
+  IF PathBuf [ 0 ] = #0 THEN
+    exit;
+  EAOp.fpGEA2List := NIL;
+  EAOp.fpFEA2List := {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.PFEA2List ( AData );
+  EAOp.oError := 0;
+  RC := {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.DosSetPathInfo (
+    PathBuf,
+    {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.ilQueryEASize,
+    {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.PFileStatus ( @EAOp ),
+    SizeOf ( EAOp ), 0 );
+  IF RC <> 0 THEN
+    SetOS2ExtendedAttributes := unzip_WriteErr;
+END;
+{$ENDIF OS2}
+
 {******************** main low level function: unzipfile ********************}
 {written and not copyrighted by Christian Ghisler}
 FUNCTION unzipfile ( in_name : PAnsiChar;out_name : PAnsiChar;offset : longint;
@@ -2749,6 +2795,10 @@ BEGIN
         IF @ZipOS2EA <> NIL THEN
 {$ENDIF}
           ZipOS2EA ( out_name, eabuf, easize );
+{$IFDEF OS2}
+        IF ExtractOS2EA THEN
+          aResult := SetOS2ExtendedAttributes ( out_name, TRUE, eabuf, easize );
+{$ENDIF OS2}
       END;
       FreeEA;
       freemem ( slide, wsize );
@@ -2824,6 +2874,13 @@ BEGIN
       IF @ZipOS2EA <> NIL THEN
 {$ENDIF}
         ZipOS2EA ( out_name, eabuf, easize );
+{$IFDEF OS2}
+      IF ExtractOS2EA THEN BEGIN
+        aResult := SetOS2ExtendedAttributes ( out_name, FALSE, eabuf, easize );
+        IF aResult <> unzip_Ok THEN
+          unzipfile := aResult;
+      END;
+{$ENDIF OS2}
     END;
     filemode := 2;
     reset ( outfile );
