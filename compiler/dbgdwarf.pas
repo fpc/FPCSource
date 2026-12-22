@@ -4354,7 +4354,7 @@ implementation
                          same goes for Solaris native assembler
                          ... and riscv }
 
-                       (target_info.system in systems_darwin+[system_riscv32_linux,system_riscv64_linux,
+                       (target_info.system in systems_darwin+[system_riscv32_linux,system_riscv64_linux,system_riscv64_android,
                                                               system_riscv32_embedded,system_riscv64_embedded,
                                                               system_riscv32_freertos]) or
                        (target_asm.id=as_solaris_as) then

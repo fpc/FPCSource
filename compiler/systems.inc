@@ -218,7 +218,8 @@
              system_mipsel_ps1,         { 123 }
              system_wasm32_wasip1threads,{ 124 }
              system_wasm32_wasip2,      { 125 }
-             system_powerpc64_freebsd   { 126 }
+             system_powerpc64_freebsd,  { 126 }
+             system_riscv64_android     { 127 }
        );
 
      type

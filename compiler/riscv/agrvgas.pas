@@ -369,7 +369,7 @@ unit agrvgas;
          idtxt  : 'AS';
          asmbin : 'as';
          asmcmd : '-o $OBJ $EXTRAOPT -march=$ARCH -mabi=$ABI $ASM';
-         supported_targets : [system_riscv32_linux,system_riscv64_linux];
+         supported_targets : [system_riscv32_linux,system_riscv64_linux,system_riscv64_android];
          flags : [af_needar,af_smartlink_sections,af_supports_dwarf];
          labelprefix : '.L';
          labelmaxlen : -1;

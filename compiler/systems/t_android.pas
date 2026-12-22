@@ -414,6 +414,14 @@ begin
   opts:='';
   if not IsSharedLib and (cs_create_pic in current_settings.moduleswitches) then
     opts:=opts + ' --pic-executable';
+{$ifdef RISCV64}
+  opts:=opts + ' -m elf64lriscv';
+  { Android's C library keeps the shadow call stack of the thread in the
+    register gp. GNU ld can use gp as a base to address data, but it does not
+    in a shared library or a position independent program }
+  if not IsSharedLib and not (cs_create_pic in current_settings.moduleswitches) then
+    opts:=opts + ' --no-relax';
+{$endif RISCV64}
   if (cs_link_strip in current_settings.globalswitches) and
      not (cs_link_separate_dbg_file in current_settings.globalswitches) then
     opts:=opts + ' -s';
@@ -558,5 +566,10 @@ initialization
   RegisterExport(system_mipsel_android,texportlibandroid);
   RegisterTarget(system_mipsel_android_info);
 {$endif MIPSEL}
+{$ifdef RISCV64}
+  RegisterImport(system_riscv64_android,timportlibandroid);
+  RegisterExport(system_riscv64_android,texportlibandroid);
+  RegisterTarget(system_riscv64_android_info);
+{$endif RISCV64}
   RegisterRes(res_elf_info,TWinLikeResourceFile);
 end.

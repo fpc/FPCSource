@@ -55,7 +55,7 @@ implementation
      attr_arch: String;
     begin
       inherited InsertObjectInfo;
-      if (target_info.system in systems_linux) then
+      if (target_info.system in (systems_linux+systems_android)) then
         begin
           if (cs_create_pic in current_settings.moduleswitches) then
             current_asmdata.asmlists[al_start].Concat(tai_directive.create(asd_option,'pic'))

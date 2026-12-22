@@ -70,6 +70,10 @@ function fpc_setjmp(var S : jmp_buf) : longint;[Public, alias : 'FPC_SETJMP'];co
     fsw f27, 41*4(a0)
 {$endif FPUF}
 
+{$ifdef ANDROID}
+    sd gp,  jmp_buf.x3(a0)
+{$endif ANDROID}
+
     addi x10, x0, 0
   end;
 
@@ -126,6 +130,9 @@ procedure fpc_longjmp(var S : jmp_buf;value : longint);[Public, alias : 'FPC_LON
 
     fsrm t0
 {$endif FPUF}
+{$ifdef ANDROID}
+    ld gp,  jmp_buf.x3(a0)
+{$endif ANDROID}
     ld sp, 13*8(a0)
 
     beq a1, x0, .Lone

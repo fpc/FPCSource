@@ -67,6 +67,9 @@ Android-aarch64 : GCC 4.9
 
 Android-x86_64 : GCC 4.9
 
+Android-riscv64 : Clang 21.0.0 of the NDK r30
+                  (--target=riscv64-linux-android37 -march=rv64gc -O2 -c)
+
 haiku-i386 : gcc 2.95.3-haiku-100818
 
 haiku-x86_64 : gcc version 7.3.0 (2018_05_01)
