@@ -453,8 +453,8 @@ end;
   ---------------------------------------------------------------------}
 
 Const
-  SBCD = 'BCD';
   SBoolean = 'Boolean';
+  SCurrency = 'Currency';
   SDateTime = 'TDateTime';
   SFloat = 'Float';
   SGuid = 'Guid';
@@ -608,7 +608,7 @@ end;
 
 function TField.GetAsBCD: TBCD;
 begin
-  raise AccessError(SBCD);
+  Result := StrToBCD(GetAsString);
 end;
 
 function TField.GetAsBoolean: Boolean;
@@ -1012,8 +1012,12 @@ begin
 end;
 
 procedure TField.SetAsBCD(const AValue: TBCD);
+var
+  C: Currency;
 begin
-  Raise AccessError(SBCD);
+  if not BCDToCurr(AValue, C) then
+    raise AccessError(SCurrency);
+  SetAsCurrency(C);
 end;
 
 procedure TField.SetAsBytes(const AValue: TBytes);
@@ -1560,6 +1564,11 @@ begin
       end
     end;
   SetCodePage(AValue, FCodePage, False);
+end;
+
+procedure TStringField.SetAsBCD(const AValue: TBCD);
+begin
+  SetAsString(BCDToStr(AValue));
 end;
 
 procedure TStringField.SetAsBoolean(AValue: Boolean);

@@ -7,7 +7,7 @@ interface
 
 uses
   fpcunit, testregistry,
-  Classes, SysUtils, Variants, db, dbconst, memds, bufdataset, dbf, sdfdata, sqldb;
+  Classes, SysUtils, Variants, FmtBCD, db, dbconst, memds, bufdataset, dbf, sdfdata, sqldb;
 
 type
 
@@ -99,6 +99,8 @@ type
     procedure TestFieldAsGuid;
     // TParam.AsGuid, and a GUID parameter with fields and buffers
     procedure TestParamAsGuid;
+    // AsBCD of the field classes that do not store a BCD or a floating point value
+    procedure TestFieldAsBCD;
   end;
 
 implementation
@@ -1436,6 +1438,58 @@ begin
   finally
     lData.Free;
     lParams.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestFieldAsBCD;
+var
+  lData: TBufDataset;
+  i: Integer;
+  lWhat, lText: string;
+begin
+  lData:=NewTypedDataset(
+    [ftShortInt, ftByte, ftSmallint, ftWord, ftInteger, ftLongWord, ftLargeint, ftString, ftWideString, ftBoolean, ftDateTime],
+    [0,          0,      0,          0,      0,         0,          0,          30,       30,           0,         0]);
+  try
+    for i:=0 to 8 do
+      begin
+      lWhat:=lData.Fields[i].ClassName+', ';
+      AssertEquals(lWhat+'null reads as 0','0',BCDToStr(lData.Fields[i].AsBCD));
+      lData.Fields[i].AsBCD:=StrToBCD('100');
+      AssertEquals(lWhat+'value','100',lData.Fields[i].AsString);
+      AssertEquals(lWhat+'read back','100',BCDToStr(lData.Fields[i].AsBCD));
+      lText:='12'+DefaultFormatSettings.DecimalSeparator+'25';
+      lData.Fields[i].AsBCD:=StrToBCD(lText);
+      if i<7 then
+        lText:='12';
+      AssertEquals(lWhat+'a value with places',lText,lData.Fields[i].AsString);
+      AssertEquals(lWhat+'a value with places read back',lText,BCDToStr(lData.Fields[i].AsBCD));
+      end;
+    lData.Fields[6].AsLargeInt:=High(Int64);
+    AssertEquals('the highest integer','9223372036854775807',BCDToStr(lData.Fields[6].AsBCD));
+    lData.Fields[6].AsLargeInt:=Low(Int64);
+    AssertEquals('the lowest integer','-9223372036854775808',BCDToStr(lData.Fields[6].AsBCD));
+    lData.Fields[7].AsBCD:=StrToBCD('12345678901234567890123456789');
+    AssertEquals('text of many digits','12345678901234567890123456789',lData.Fields[7].AsString);
+    AssertEquals('text of many digits read back','12345678901234567890123456789',BCDToStr(lData.Fields[7].AsBCD));
+    try
+      lData.Fields[6].AsBCD:=StrToBCD('12345678901234567890123456789');
+      Fail('a value that no currency holds');
+    except
+      on E: EDatabaseError do;
+    end;
+    // a boolean and a date have a text that is no number
+    lData.Fields[9].AsBoolean:=True;
+    lData.Fields[10].AsDateTime:=EncodeDate(2026,1,2);
+    for i:=9 to 10 do
+      try
+        lData.Fields[i].AsBCD;
+        Fail(lData.Fields[i].ClassName+' read');
+      except
+        on E: eBCDException do;
+      end;
+  finally
+    lData.Free;
   end;
 end;
 

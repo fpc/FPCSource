@@ -547,6 +547,7 @@ type
     function GetDefaultWidth: Longint; override;
     procedure GetText(var AText: string; ADisplayText: Boolean); override;
     function GetValue(out AValue: RawByteString): Boolean;
+    procedure SetAsBCD(const AValue: TBCD); override;
     procedure SetAsBoolean(AValue: Boolean); override;
     procedure SetAsDateTime(AValue: TDateTime); override;
     procedure SetAsFloat(AValue: Double); override;
