@@ -201,7 +201,8 @@ begin
   FPalette.count := 0;
   For I:=0 To Size-1 Do
   Begin
-    Stream.Read(RGBEntry, SizeOf(RGBEntry));
+    if Stream.Read(RGBEntry, SizeOf(RGBEntry)) <> SizeOf(RGBEntry) then
+      raise Exception.Create('Unexpected end of GIF palette');
     With c do
     begin
       Red:=RGBEntry.Red or (RGBEntry.Red shl 8);
@@ -400,7 +401,8 @@ var
   Img: TFPCustomImage;
 begin
   // descriptor
-  Stream.Read(FDescriptor, SizeOf(FDescriptor));
+  if Stream.Read(FDescriptor, SizeOf(FDescriptor)) <> SizeOf(FDescriptor) then
+    raise Exception.Create('Unexpected end of GIF image descriptor');
   {$IFDEF ENDIAN_BIG}
     with FDescriptor do
       begin
@@ -523,15 +525,15 @@ class function TFPReaderGif.InternalSize(Stream:TStream): TPoint;
     Labels,
     SkipByte : byte;
   begin
-    Stream.read(Introducer,1);
+    if Stream.read(Introducer,1) <> 1 then Exit($3B);
     if Introducer = $21 then
     begin
-       Stream.read(Labels,1);
+       if Stream.read(Labels,1) <> 1 then Exit($3B);
        Case Labels of
          $FE, $FF :     // Comment Extension block or Application Extension block
               while Stream.Position < Stream.Size do
               begin
-                if Stream.Read(SkipByte, 1) <> 1 then Break;
+                if Stream.Read(SkipByte, 1) <> 1 then Exit($3B);
                 if SkipByte = 0 then Break;
                 Stream.Seek(SkipByte, soFromCurrent);
               end;
@@ -541,11 +543,11 @@ class function TFPReaderGif.InternalSize(Stream:TStream): TPoint;
               end;
          $01 :        // Plain Text Extension block
               begin
-                Stream.Read(SkipByte, 1);
+                if Stream.Read(SkipByte, 1) <> 1 then Exit($3B);
                 Stream.Seek(SkipByte, soFromCurrent);
                 while Stream.Position < Stream.Size do
                 begin
-                  if Stream.Read(SkipByte, 1) <> 1 then Break;
+                  if Stream.Read(SkipByte, 1) <> 1 then Exit($3B);
                   if SkipByte = 0 then Break;
                   Stream.Seek(SkipByte, soFromCurrent);
                 end;
@@ -565,7 +567,8 @@ var
 begin
   Result := Point(-1, 1);
 
-  Stream.Read(hdr, SizeOf(hdr));
+  if Stream.Read(hdr, SizeOf(hdr)) <> SizeOf(hdr) then
+    Exit;
 
   // Skip global palette if there is one
   if (hdr.Packedbit and $80) <> 0 then
@@ -579,11 +582,12 @@ begin
   // Skip extensions until image descriptor is found ($2C)
   repeat
     introducer := LocalSkipBlock(Stream);
-  until (introducer = $2C) or (Stream.Position>=Stream.Size);
-  if Stream.Position>=Stream.Size then
+  until (introducer = $2C) or (introducer = $3B) or (Stream.Position>=Stream.Size);
+  if (introducer <> $2C) or (Stream.Position>=Stream.Size) then
     Exit;
 
-  Stream.Read(descr, SizeOf(descr));
+  if Stream.Read(descr, SizeOf(descr)) <> SizeOf(descr) then
+    Exit;
   with descr do
   begin
    {$IFDEF ENDIAN_BIG}
@@ -630,7 +634,8 @@ begin
   ContProgress:=true;
   try
     // read dictionary size
-    Stream.read(FInitialCodeSize, 1);
+    if Stream.read(FInitialCodeSize, 1) <> 1 then
+      raise Exception.Create('Unexpected end of GIF image data');
     if (FInitialCodeSize < 2) or (FInitialCodeSize > 11) then
       raise Exception.Create('Invalid GIF LZW code size');
 
@@ -638,7 +643,11 @@ begin
     OldPos:=Stream.Position;
     PackedSize := 0;
     Repeat
-      Stream.read(B, 1);
+      if Stream.read(B, 1) <> 1 then
+      begin
+        B := 0;
+        Break;
+      end;
       if B > 0 then
       begin
         inc(PackedSize, B);
@@ -658,7 +667,11 @@ begin
     SourcePtr:=DataComp;
     Stream.Position:=OldPos;
     Repeat
-      Stream.read(B, 1);
+      if Stream.read(B, 1) <> 1 then
+      begin
+        B := 0;
+        Break;
+      end;
       if B > 0 then
       begin
          Stream.ReadBuffer(SourcePtr^, B);
@@ -847,14 +860,14 @@ var
   Identifier : string[11];
   Data : packed array[0..2] of byte;
 begin
-  Stream.Read(BlockSize,1);
+  if Stream.Read(BlockSize,1) <> 1 then Exit;
   if BlockSize = 11 then
   begin
     SetLength(Identifier,11);
     if Stream.Read(Identifier[1],11) <> 11 then Exit;
     if Identifier = 'NETSCAPE2.0' then
     begin
-      Stream.Read(BlockSize,1);
+      if Stream.Read(BlockSize,1) <> 1 then Exit;
       if (BlockSize >= 3) and (Stream.Read(Data,3) = 3) then
       begin
         FLoopCount:=Data[1] or (Data[2] shl 8);
@@ -902,32 +915,34 @@ var
   Labels,
   SkipByte : byte;
 begin
-  Stream.read(Introducer,1);
+  if Stream.read(Introducer,1) <> 1 then Exit($3B);
   if Introducer = $21 then
   begin
-     Stream.read(Labels,1);
+     if Stream.read(Labels,1) <> 1 then Exit($3B);
      Case Labels of
        $FF :         // Application Extension block
             ReadLoopCount(Stream);
        $FE :         // Comment Extension block
             while Stream.Position < Stream.Size do
             begin
-              if Stream.Read(SkipByte, 1) <> 1 then Break;
+              if Stream.Read(SkipByte, 1) <> 1 then Exit($3B);
               if SkipByte = 0 then Break;
               Stream.Seek(SkipByte, soFromCurrent);
             end;
        $F9 :         // Graphics Control Extension block
             begin
-              Stream.Read(FGraphicsCtrlExt, SizeOf(FGraphicsCtrlExt));
-              FGraphCtrlExt:=True;
+              if Stream.Read(FGraphicsCtrlExt, SizeOf(FGraphicsCtrlExt)) = SizeOf(FGraphicsCtrlExt) then
+                FGraphCtrlExt:=True
+              else
+                Exit($3B);
             end;
        $01 :        // Plain Text Extension block
             begin
-              Stream.Read(SkipByte, 1);
+              if Stream.Read(SkipByte, 1) <> 1 then Exit($3B);
               Stream.Seek(SkipByte, soFromCurrent);
               while Stream.Position < Stream.Size do
               begin
-                if Stream.Read(SkipByte, 1) <> 1 then Break;
+                if Stream.Read(SkipByte, 1) <> 1 then Exit($3B);
                 if SkipByte = 0 then Break;
                 Stream.Seek(SkipByte, soFromCurrent);
               end;
