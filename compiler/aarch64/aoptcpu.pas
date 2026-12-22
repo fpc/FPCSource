@@ -237,16 +237,8 @@ Implementation
 
       while(i<p.ops) do
         begin
-          case p.oper[I]^.typ of
-            top_reg:
-              Result := (p.oper[I]^.reg = reg);
-            top_ref:
-              Result :=
-                (p.oper[I]^.ref^.base = reg) or
-                (p.oper[I]^.ref^.index = reg);
-            else
-              ;
-          end;
+          { reg can be the 32 bit view of a register the instruction reads as 64 bit and vice versa }
+          Result := RegInOp(reg,p.oper[I]^);
           { Bailout if we found something }
           if Result then
             exit;
