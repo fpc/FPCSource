@@ -183,6 +183,9 @@ implementation
               begin
                 result:=cunaryminusnode.create(left);
                 left:=nil;
+                { ensure that the negation does not get a larger type than the division has }
+                if assigned(resultdef) then
+                  result:=ctypeconvnode.create_internal(result,resultdef);
                 exit;
               end;
             if (mdnf_isomod in moddivnodeflags) and

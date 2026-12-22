@@ -1101,7 +1101,9 @@ const
               (left.isequal(tmoddivnode(right).left)) and not(might_have_sideeffects(left)) { and
 	      not(cs_check_overflow in localswitches) } then
               begin
-                result:=caddnode.create(muln,cmoddivnode.create(divn,left,tmoddivnode(right).right.getcopy),tmoddivnode(right).right);
+                result:=ctypeconvnode.create_internal(
+                  caddnode.create(muln,cmoddivnode.create(divn,left,tmoddivnode(right).right.getcopy),tmoddivnode(right).right),
+                  resultdef);
                 left:=nil;
                 tmoddivnode(right).right:=nil;
                 exit;
@@ -1764,7 +1766,10 @@ const
                       (v<=torddef(resultdef).high) then
                       begin
                         MessagePos(fileinfo,opt_r_folded_int_add_sub_consts);
-                        result:=caddnode.create(addn,taddnode(left).left.getcopy,cordconstnode.create(v,resultdef,false));
+                        { ensure that the addition does not get a larger type }
+                        result:=ctypeconvnode.create_internal(
+                          caddnode.create(addn,taddnode(left).left.getcopy,cordconstnode.create(v,resultdef,false)),
+                          resultdef);
                         exit;
                       end;
                   end;
