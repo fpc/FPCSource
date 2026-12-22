@@ -65,6 +65,7 @@ implementation
     procedure trv32notnode.second_boolean;
       var
         tlabel, flabel: tasmlabel;
+        hreg: tregister;
       begin
         secondpass(left);
         if not handle_locjump then
@@ -83,10 +84,31 @@ implementation
                 begin
                   hlcg.location_force_reg(current_asmdata.CurrAsmList,left.location,left.resultdef,left.resultdef,false);
 
-                  location_reset(location,LOC_REGISTER,OS_INT);
-                  location.register:=hlcg.getintregister(current_asmdata.CurrAsmList,s32inttype);
+                  if left.location.size in [OS_64,OS_S64] then
+                    begin
+                      hreg:=cg.getintregister(current_asmdata.CurrAsmList,OS_INT);
+                      cg.a_op_reg_reg_reg(current_asmdata.CurrAsmList,OP_OR,OS_32,left.location.register64.reghi,left.location.register64.reglo,hreg);
+                    end
+                  else
+                    hreg:=left.location.register;
 
-                  current_asmdata.CurrAsmList.Concat(taicpu.op_reg_reg_const(A_SLTIU,location.register,left.location.register,1));
+                  location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
+                  location.register:=cg.getintregister(current_asmdata.CurrAsmList,OS_INT);
+
+                  current_asmdata.CurrAsmList.Concat(taicpu.op_reg_reg_const(A_SLTIU,location.register,hreg,1));
+
+                  { for C booleans the result must be 0 or -1 }
+                  if is_cbool(resultdef) then
+                    cg.a_op_reg_reg(current_asmdata.CurrAsmList,OP_NEG,OS_SINT,location.register,location.register);
+
+                  if location.size in [OS_64,OS_S64] then
+                    begin
+                      location.register64.reghi:=cg.getintregister(current_asmdata.CurrAsmList,OS_INT);
+                      if is_cbool(resultdef) then
+                        cg.a_load_reg_reg(current_asmdata.CurrAsmList,OS_32,OS_32,location.register64.reglo,location.register64.reghi)
+                      else
+                        cg.a_load_const_reg(current_asmdata.CurrAsmList,OS_32,0,location.register64.reghi);
+                    end;
                end;
               else
                 internalerror(2003042401);

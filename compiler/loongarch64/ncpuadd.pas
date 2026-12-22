@@ -79,7 +79,7 @@ implementation
         if nf_swapped in flags then
           swapleftright;
 
-        location_reset(location,LOC_REGISTER,OS_INT);
+        location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
         location.register:=cg.getintregister(current_asmdata.CurrAsmList,OS_INT);
 
         if signed then op:=A_SLT else op:=A_SLTU;
