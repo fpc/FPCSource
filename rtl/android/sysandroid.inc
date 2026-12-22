@@ -75,9 +75,15 @@ procedure CommonMainAndroid(aIsLibrary: boolean);
 const
   EmptyEnv: array[0..2] of PAnsiChar = (nil, nil, nil);
   EmptyCmdLine: array[0..1] of PAnsiChar = ( '', nil );
+  MaxFirstFrames = 8*1024*1024;
 begin
-  // Get the current stack pointer, adjust and save it
-  __stkptr:=pointer(ptruint(Sptr) or $FFFF);
+  // The kernel places the arguments and the environment of a program above its first stack frame.
+  // A library that was loaded before may have moved the environment to the heap
+  if not aIsLibrary and (_environ > Sptr) and (ptruint(_environ) - ptruint(Sptr) < MaxFirstFrames) then
+    __stkptr:=_environ
+  else
+    // Get the current stack pointer, adjust and save it
+    __stkptr:=pointer(ptruint(Sptr) or $FFFF);
   // Get the environment from the environ variable of libc
   if _environ = nil then
     operatingsystem_parameter_envp:=@EmptyEnv
