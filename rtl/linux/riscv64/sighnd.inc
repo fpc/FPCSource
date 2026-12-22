@@ -40,5 +40,6 @@ begin
   if res<>0 then
     HandleErrorAddrFrame(res,
       pointer(uContext^.uc_mcontext.pc),
-      pointer(uContext^.uc_mcontext.regs[29]));
+      { x8, also named s0 or fp, is the frame pointer }
+      pointer(uContext^.uc_mcontext.regs[8]));
 end;

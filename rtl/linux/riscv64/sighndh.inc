@@ -19,16 +19,12 @@
 type
   PSigContext = ^TSigContext;
   TSigContext = record
-    fault_address : cULong;
-    regs : array[0..30] of cULong;
-    sp : cULong;
     pc : cULong;
-    pstate : cULong;
-    __pad : cULong;
-    { The following field should be 16-byte-aligned. Currently the
-      directive for specifying alignment is buggy, so the preceding
-      field was added so that the record has the right size. }
-    __reserved : array[0..4095] of cUChar;
+    { the integer registers x1..x31; x0 is always zero }
+    regs : array[1..31] of cULong;
+    { the floating point registers and fcsr, in the size of the widest
+      registers (the Q extension) }
+    fpregs : array[0..131] of cUInt;
   end;
 
   stack_t = record
@@ -42,6 +38,12 @@ type
     uc_flags : cULong;
     uc_link : PUContext;
     uc_stack : stack_t;
-    uc_mcontext : TSigContext;
     uc_sigmask : sigset_t;
+    {$if sizeof(sigset_t)<128}
+    { the kernel reserves 1024 bits for the signal mask }
+    __unused : array[1..128-sizeof(sigset_t)] of byte;
+    {$endif}
+    { in the kernel's record, uc_mcontext is aligned to 16 bytes }
+    __pad : cULong;
+    uc_mcontext : TSigContext;
   end;
