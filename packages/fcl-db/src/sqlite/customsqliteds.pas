@@ -780,6 +780,7 @@ var
   ValError: Word;
   FieldRow: PAnsiChar;
   FieldOffset: Integer;
+  TextSize: Integer;
 begin
   if Field.FieldNo >= 0 then
     FieldOffset := Field.FieldNo - 1
@@ -801,7 +802,12 @@ begin
     case Field.Datatype of
     ftString:
       begin
-        Move(FieldRow^, PAnsiChar(Buffer)^, StrBufSize(FieldRow));
+        // SQLite does not limit a text to the size of its column
+        TextSize := StrBufSize(FieldRow);
+        if TextSize > Field.DataSize then
+          TextSize := Field.DataSize;
+        Move(FieldRow^, PAnsiChar(Buffer)^, TextSize - 1);
+        PAnsiChar(Buffer)[TextSize - 1] := #0;
       end;
     ftInteger, ftAutoInc:
       begin

@@ -1163,9 +1163,9 @@ var
   R,F : TJSONData;
   B : WordBool;
   s: string;
-  w : widestring;
   D : TDateTime;
   FV : Double;
+  W : Word;
   I : Longint;
   li : int64;
 
@@ -1194,21 +1194,12 @@ begin
   case Field.DataType of
     ftfixedwidechar,
     ftwideString:
-    begin
-    W:=UTF8ToString(F.AsString);
-    if (length(W)>0) then
-      Move(W[1],Buffer^,Length(W)*SizeOf(Widechar)+1)
-    else
-      PAnsiChar(Buffer)^:=#0;
-    end;
+      StrPLCopy(PWideChar(Buffer),UTF8ToString(F.AsString),Field.Size);
     ftfixedchar,
     ftString:
       begin
       S:=F.AsString;
-      if (length(s)>0) then
-        Move(S[1],Buffer^,Length(S)+1)
-      else
-        PAnsiChar(Buffer)^:=#0;
+      StrPLCopy(PAnsiChar(Buffer),S,Field.DataSize-1);
       end;
     ftBoolean:
       begin
@@ -1228,9 +1219,13 @@ begin
       Move(FV,Buffer^,sizeof(Double));
       end;
     ftSmallint,
-    ftInteger,
-    ftAutoInc,
     ftword:
+      begin
+      W:=Word(F.AsInteger);
+      Move(W,Buffer^,SizeOf(W));
+      end;
+    ftInteger,
+    ftAutoInc:
       begin
       I:=F.AsInteger;
       Move(I,Buffer^,SizeOf(I));
@@ -1263,6 +1258,7 @@ begin
     SetLength(W,Field.Size);
     if (length(W)>0) then
       Move(Buffer^,W[1],Field.Size*SizeOf(Widechar));
+    SetLength(W,StrLen(PWideChar(W))); // The text ends at the first #0
     F:=TJSONString.Create(W);
     end;
     ftfixedchar,
@@ -1282,10 +1278,13 @@ begin
       end;
     ftFloat:
       F:=TJSONFloatNumber.Create(PDouble(Buffer)^);
-    ftSmallint,
-    ftInteger,
-    ftAutoInc,
+    // The buffer of a TLongintField is a Longint, that of another caller can have DataSize bytes
+    ftSmallint:
+      F:=TJSONIntegerNumber.Create(Smallint(PLongint(Buffer)^));
     ftword:
+      F:=TJSONIntegerNumber.Create(Word(PLongint(Buffer)^));
+    ftInteger,
+    ftAutoInc:
       F:=TJSONIntegerNumber.Create(PLongint(Buffer)^);
     ftLargeint:
       begin

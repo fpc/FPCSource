@@ -20,6 +20,8 @@ type
     procedure TestApplyUpdates;
     // Binary data in a BLOB column survives insert, edit and reopen
     procedure TestBinaryBlob;
+    // A text that is longer than its column is cut to the size of the field
+    procedure TestLongText;
   end;
 
 implementation
@@ -111,6 +113,49 @@ begin
     CheckBlobBytes('After edit and reopen', lDataset.FieldByName('Data'), lData);
     lDataset.Next;
     CheckTrue(lDataset.FieldByName('Data').IsNull, 'Unassigned blob is NULL after reopen');
+  finally
+    lDataset.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTSqlite3Dataset.TestLongText;
+
+const
+  // The text, and what a field of 10 characters makes of it
+  cTexts: array[0..2, 0..1] of string = (('abc', 'abc'), ('0123456789', '0123456789'), ('0123456789abcdef', '0123456789'));
+  cFill = $5A;
+
+var
+  lDataset: TSqlite3Dataset;
+  lField: TField;
+  lBuffer: array[0..31] of Byte;
+  i, j: Integer;
+
+begin
+  lDataset := TSqlite3Dataset.Create(nil);
+  try
+    lDataset.FileName := ':memory:';
+    lDataset.TableName := 'TextTest';
+    lDataset.PrimaryKey := 'Id';
+    lDataset.ExecSQL('Create Table TextTest (Id INTEGER PRIMARY KEY, Name VARCHAR(10));');
+    for i := 0 to High(cTexts) do
+      lDataset.ExecSQL(Format('Insert Into TextTest Values (%d, ''%s'');', [i, cTexts[i, 0]]));
+    lDataset.SQL := 'Select * From TextTest Order By Id';
+    lDataset.Open;
+    lField := lDataset.FieldByName('Name');
+    CheckEquals(11, lField.DataSize, 'Data size');
+    for i := 0 to High(cTexts) do
+      begin
+      FillChar(lBuffer, SizeOf(lBuffer), cFill);
+      CheckTrue(lField.GetData(@lBuffer), 'Not null');
+      CheckEquals(cTexts[i, 1], string(PAnsiChar(@lBuffer)), 'Text in the buffer');
+      for j := lField.DataSize to High(lBuffer) do
+        CheckEquals(cFill, lBuffer[j], 'Byte behind the buffer');
+      CheckEquals(cTexts[i, 1], lField.AsString, 'Text of the field');
+      lDataset.Next;
+      end;
+    CheckTrue(lDataset.EOF, 'All texts were read');
   finally
     lDataset.Free;
   end;

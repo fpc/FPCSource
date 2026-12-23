@@ -1,4 +1,4 @@
-{ Tests on TMemDataset, TBufDataset, TDbf and TSdfDataSet instances that the tests create themselves; registered for every connector }
+{ Tests on TMemDataset, TBufDataset, TDbf, TSdfDataSet and TExtJSJSONObjectDataSet instances that the tests create themselves; registered for every connector }
 unit TestLocalDatasets;
 
 {$mode objfpc}{$H+}
@@ -39,6 +39,7 @@ type
     function GuidRefused(aField: TField; aSet: Boolean): Boolean;
     procedure CheckTextFile(aData: TFixedFormatDataSet; const aLine, aChangedLine: string);
     procedure CheckConvert(aDataSet: TDataSet; aField: TField; aToNative: Boolean; const aWhat: string);
+    procedure CheckDataSize(aField: TField; const aValue, aStored: string);
     procedure CheckAfter(const aWhat: string; aRaised: Boolean; aDataSet: TDataSet; aState: TDataSetState);
     procedure CheckFilterRaises(const aWhat: string; aDataSet: TDataSet);
   published
@@ -93,6 +94,10 @@ type
     procedure TestFixedFormatFields;
     // The field definition made from a persistent ADT field keeps the size that is stored in the field
     procedure TestADTFieldDefSize;
+    // A TMemDataset reads and writes DataSize bytes of a value
+    procedure TestMemDatasetDataSize;
+    // A JSON dataset reads and writes DataSize bytes of a value, also when the text in the JSON data is longer than the field
+    procedure TestJSONDatasetDataSize;
     // A raising filter event leaves a TSdfDataSet usable
     procedure TestSdfFilterRaises;
     // LoadFromStream of a truncated stream leaves the dataset closed and usable
@@ -118,6 +123,9 @@ type
   end;
 
 implementation
+
+uses
+  fpjson, jsonparser, extjsdataset;
 
 type
   // The numbers 1 to Count, read forward only; accepts Insert
@@ -406,6 +414,32 @@ begin
       lInside:=False;
   AssertTrue(aWhat+': nothing written past DataSize',lInside);
   AssertEquals(aWhat+': converted text',Copy(lSrc,1,aField.Size),UnicodeString(PWideChar(@lDest[0])));
+end;
+
+{ aField has aStored as its value. Reads it into a buffer that goes on behind DataSize bytes, sets aValue, and writes the first value back
+  from that buffer }
+procedure TTestLocalDatasets.CheckDataSize(aField: TField; const aValue, aStored: string);
+var
+  lBuffer: array of Byte;
+  i: Integer;
+  lInside: Boolean;
+begin
+  lBuffer:=nil;
+  SetLength(lBuffer,aField.DataSize+2*cExtra);
+  FillChar(lBuffer[0],Length(lBuffer),cFill);
+  AssertTrue(aField.FieldName+': not null',aField.GetData(@lBuffer[0]));
+  lInside:=True;
+  for i:=aField.DataSize to High(lBuffer) do
+    if lBuffer[i]<>cFill then
+      lInside:=False;
+  AssertTrue(aField.FieldName+': nothing written past DataSize',lInside);
+  AssertEquals(aField.FieldName+': value read by the field',aStored,aField.AsString);
+  aField.DataSet.Edit;
+  aField.AsString:=aValue;
+  AssertEquals(aField.FieldName+': other value',aValue,aField.AsString);
+  aField.SetData(@lBuffer[0]);
+  aField.DataSet.Post;
+  AssertEquals(aField.FieldName+': value written back',aStored,aField.AsString);
 end;
 
 procedure TTestLocalDatasets.CheckAfter(const aWhat: string; aRaised: Boolean; aDataSet: TDataSet; aState: TDataSetState);
@@ -1303,6 +1337,101 @@ begin
     AssertEquals('Size of the field',2,lADT.Size);
     AssertEquals('Size of the created definition',5,lData.FieldDefs[1].Size);
     AssertEquals('Child definitions',2,lData.FieldDefs[1].ChildDefs.Count);
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestMemDatasetDataSize;
+var
+  lData: TMemDataset;
+  lField: TField;
+  lStream: TStringStream;
+begin
+  lData:=TMemDataset.Create(nil);
+  try
+    lData.FieldDefs.Add('W',ftWord);
+    lData.FieldDefs.Add('S',ftSmallint);
+    lData.FieldDefs.Add('B',ftByte);
+    lData.FieldDefs.Add('T',ftString,5);
+    lData.CreateTable;
+    lData.Open;
+    lData.AppendRecord([65535,-2,200,'abc']);
+    CheckDataSize(lData.FieldByName('W'),'1','65535');
+    CheckDataSize(lData.FieldByName('S'),'1','-2');
+    CheckDataSize(lData.FieldByName('B'),'1','200');
+    CheckDataSize(lData.FieldByName('T'),'12345','abc');
+    // The bytes behind the buffers were not copied into the record
+    lStream:=TStringStream.Create('');
+    try
+      lData.SaveToStream(lStream);
+      AssertEquals('Bytes from behind a buffer in the record',0,Pos(StringOfChar(AnsiChar(cFill),2),lStream.DataString));
+    finally
+      lStream.Free;
+    end;
+  finally
+    lData.Free;
+  end;
+  // A field that is smaller than its place in the record
+  lData:=TMemDataset.Create(nil);
+  try
+    lData.FieldDefs.Add('T',ftString,10);
+    lData.CreateTable;
+    lData.Open;
+    lData.AppendRecord(['abcdefghij']);
+    lData.Close;
+    lField:=TStringField.Create(lData);
+    lField.FieldName:='T';
+    lField.Size:=5;
+    lField.DataSet:=lData;
+    lData.Open;
+    AssertEquals('Value cut to the smaller field','abcde',lField.AsString);
+    lData.Edit;
+    lField.AsString:='12345';
+    lData.Post;
+    AssertEquals('Value of the smaller field','12345',lField.AsString);
+    lData.Close;
+    lField.Free;
+    lData.Open;
+    AssertEquals('Value in the record','12345',lData.FieldByName('T').AsString);
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestJSONDatasetDataSize;
+var
+  lData: TExtJSJSONObjectDataSet;
+  lRow: TJSONObject;
+begin
+  lData:=TExtJSJSONObjectDataSet.Create(nil);
+  try
+    lData.FieldDefs.Add('W',ftWord);
+    lData.FieldDefs.Add('S',ftSmallint);
+    lData.FieldDefs.Add('T',ftString,5);
+    lData.FieldDefs.Add('U',ftWideString,5);
+    lData.Rows:=GetJSON('[{"W":65535,"S":-2,"T":"abcdefghij","U":"abcdefghij"},{"T":"ab","U":"ab"},{"T":"","U":""}]') as TJSONArray;
+    lData.Open;
+    CheckDataSize(lData.FieldByName('W'),'1','65535');
+    CheckDataSize(lData.FieldByName('S'),'1','-2');
+    CheckDataSize(lData.FieldByName('T'),'xy','abcde');
+    CheckDataSize(lData.FieldByName('U'),'xy','abcde');
+    lRow:=lData.Rows.Objects[0];
+    AssertEquals('W in the JSON data',65535,lRow.Integers['W']);
+    AssertEquals('S in the JSON data',-2,lRow.Integers['S']);
+    lData.Edit;
+    lData.FieldByName('T').AsString:='xy';
+    lData.FieldByName('U').AsString:='xy';
+    lData.Post;
+    lRow:=lData.Rows.Objects[0];
+    AssertEquals('T in the JSON data','xy',lRow.Strings['T']);
+    AssertEquals('U in the JSON data','xy',lRow.Strings['U']);
+    lData.Next;
+    CheckDataSize(lData.FieldByName('T'),'xy','ab');
+    CheckDataSize(lData.FieldByName('U'),'xy','ab');
+    lData.Next;
+    CheckDataSize(lData.FieldByName('T'),'xy','');
+    CheckDataSize(lData.FieldByName('U'),'xy','');
   finally
     lData.Free;
   end;

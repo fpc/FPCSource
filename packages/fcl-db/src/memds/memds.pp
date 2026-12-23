@@ -85,6 +85,7 @@ type
     function  MDSGetRecordOffset(ARecNo: integer): longint;
     function  MDSGetFieldOffset(FieldNo: integer): integer;
     function  MDSGetBufferSize(FieldNo: integer): integer;
+    function  MDSGetValueSize(Field: TField): integer;
     function  MDSGetActiveBuffer(out Buffer: TRecordBuffer): Boolean;
     procedure MDSReadRecord(Buffer:TRecordBuffer;ARecNo:Integer);
     procedure MDSWriteRecord(Buffer:TRecordBuffer;ARecNo:Integer);
@@ -511,6 +512,15 @@ begin
 {$ENDIF}
 end;
 
+// The number of bytes to copy between a record and the buffer of a caller. A value can have more room in the record
+// than the DataSize bytes that the caller provides. The DataSize of a blob is 0, and its buffer is a TMDSBlobField
+function TMemDataset.MDSGetValueSize(Field: TField): integer;
+begin
+  Result:=GetIntegerPointer(FFieldSizes, Field.FieldNo-1)^;
+  if not Field.IsBlob and (Field.DataSize<Result) then
+    Result:=Field.DataSize;
+end;
+
 function TMemDataset.MDSGetActiveBuffer(out Buffer: TRecordBuffer): Boolean;
 begin
   case State of
@@ -906,7 +916,7 @@ begin
    begin
    result := not getfieldisnull(pointer(srcbuffer),I);
    if result and assigned(Buffer) then
-     Move(GetRecordBufferPointer(SrcBuffer, GetIntegerPointer(ffieldoffsets,I)^)^, Buffer^, GetIntegerPointer(FFieldSizes, I)^);
+     Move(GetRecordBufferPointer(SrcBuffer, GetIntegerPointer(ffieldoffsets,I)^)^, Buffer^, MDSGetValueSize(Field));
    end
  else // Calculated, Lookup
    begin
@@ -935,8 +945,8 @@ begin
    else
      begin
      unsetfieldisnull(pointer(DestBuffer),I);
-     J:=GetIntegerPointer(FFieldSizes, I)^;
-     if Field.DataType=ftString then
+     J:=MDSGetValueSize(Field);
+     if (Field.DataType=ftString) and (J=GetIntegerPointer(FFieldSizes, I)^) then
        Dec(J); // Do not move terminating 0, which is in the size.
      Move(Buffer^, GetRecordBufferPointer(DestBuffer, getIntegerPointer(FFieldOffsets, I)^)^, J);
      end;
