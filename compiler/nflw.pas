@@ -1774,7 +1774,7 @@ implementation
           { RiscV fmin/fmax/fminm/fmaxm uses the IEEE semantics (2008 or 201x) of min/max regarding NaN (using either
             always the NaN or non-NaN operand instead of the second one in case on is NaN), so
             we can use them only when fast math is on }
-          ((cs_opt_fastmath in current_settings.optimizerswitches) and
+          ((cs_opt_fastmath in current_settings.optimizerswitches) and (current_settings.fputype>=fpu_fd) and
            ((is_single(tassignmentnode(thenstmnt).left.resultdef) and (CPURV_HAS_F in cpu_capabilities[current_settings.cputype])) or
             (is_double(tassignmentnode(thenstmnt).left.resultdef) and (CPURV_HAS_D in cpu_capabilities[current_settings.cputype])) or
             (is_quad(tassignmentnode(thenstmnt).left.resultdef) and (CPURV_HAS_Q in cpu_capabilities[current_settings.cputype])))) and

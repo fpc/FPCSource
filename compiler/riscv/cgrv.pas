@@ -1264,7 +1264,7 @@ unit cgrv;
         ai: taicpu;
         l: TAsmLabel;
       begin
-        if (CPURV_HAS_F in cpu_capabilities[current_settings.cputype]) and
+        if (current_settings.fputype>=fpu_fd) and
           needs_check_for_fpu_exceptions then
           begin
             r:=getintregister(list,OS_INT);
