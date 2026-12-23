@@ -398,6 +398,10 @@ implementation
         if not (tosize in [OS_8..OS_INT,OS_S8..OS_SINT]) then
           internalerror(2022111939);
 
+        { ld.w/ldptr.w do the sign extension themselves }
+        if (fromsize=OS_32) and (tosize=OS_S32) then
+          fromsize:=OS_S32;
+
         hlist:=TAsmList.create;
         have_done:=false;
         usizef:=tcgsize2unsigned[fromsize];
