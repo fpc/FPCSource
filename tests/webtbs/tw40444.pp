@@ -41,6 +41,8 @@ begin
   read(f,c); check(c='c',3);
   check(eoln(f),4);
   check(not eof(f),5);
+  check(f^=' ',8);
+  check(eoln(f),9);
   read(f,c); check(c=' ',6);
   check(eof(f),7);
   close(f);
@@ -61,6 +63,7 @@ begin
   makefile(3);
   read(f,c); read(f,c); check(c='b',30);
   check(eoln(f),31);
+  check(f^=' ',34);
   check(not eof(f),32);
   readln(f);
   check(eof(f),33);
@@ -99,6 +102,7 @@ begin
   read(f,c); check(c='y',71);
   check(eoln(f),72);
   check(not eof(f),73);
+  check(f^=' ',76);
   read(f,c); check(c=' ',74);
   check(eof(f),75);
   close(f);
