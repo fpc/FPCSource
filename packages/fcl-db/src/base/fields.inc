@@ -2220,6 +2220,15 @@ begin
   inherited;
 end;
 
+{ TUnsignedAutoIncField }
+
+constructor TUnsignedAutoIncField.Create(AOwner: TComponent);
+
+begin
+  inherited Create(AOwner);
+  SetDataType(ftAutoInc);
+end;
+
 { ---------------------------------------------------------------------
     TLongWordField
   ---------------------------------------------------------------------}

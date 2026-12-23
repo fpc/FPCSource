@@ -753,6 +753,13 @@ type
     property MinValue: LongWord read FMinValue write SetMinValue default 0;
   end;
 
+{ TUnsignedAutoIncField }
+
+  TUnsignedAutoIncField = class(TLongWordField)
+  public
+    constructor Create(AOwner: TComponent); override;
+  end;
+
 { TLargeintField }
 
   TLargeintField = class(TNumericField)

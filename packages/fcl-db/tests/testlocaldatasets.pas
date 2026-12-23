@@ -58,6 +58,8 @@ type
     procedure TestValueBuffer;
     // A dataset can override the methods that take a TValueBuffer
     procedure TestValueBufferOverride;
+    // TUnsignedAutoIncField has the values of an auto-increment field up to 4294967295
+    procedure TestUnsignedAutoIncField;
     // DataConvert of a TWideStringField writes at most DataSize bytes and a value is truncated to Size
     procedure TestWideStringDataConvert;
     // A ftFixedWideChar field stores and converts its text as a ftWideString field does
@@ -710,6 +712,45 @@ begin
     AssertEquals('reads',1,lData.Reads);
     AssertEquals('value',1234,lData.Fields[0].AsInteger);
   finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestUnsignedAutoIncField;
+var
+  lData: TBufDataset;
+  lField: TUnsignedAutoIncField;
+  lParam: TParam;
+begin
+  lParam:=nil;
+  lData:=TBufDataset.Create(nil);
+  try
+    lField:=TUnsignedAutoIncField.Create(lData);
+    lField.FieldName:='ID';
+    lField.DataSet:=lData;
+    AssertTrue('data type',lField.DataType=ftAutoInc);
+    lData.CreateDataset;
+    lData.Append;
+    lData.Post;
+    AssertEquals('first value','1',lField.AsString);
+    lData.Edit;
+    lField.AsLargeInt:=4294967295;
+    lData.Post;
+    AssertEquals('highest value',4294967295,lField.AsLargeInt);
+    AssertEquals('highest value as text','4294967295',lField.AsString);
+    lParam:=TParam.Create(nil);
+    lParam.AssignFromField(lField);
+    AssertEquals('highest value in a parameter','4294967295',lParam.AsString);
+    lParam.Clear;
+    lParam.AssignFieldValue(lField,lField.Value);
+    AssertTrue('data type of the parameter',lParam.DataType=ftLongWord);
+    AssertEquals('highest value in the parameter of an update',4294967295,lParam.AsLargeInt);
+    lData.Edit;
+    lField.AsLargeInt:=1;
+    lParam.AssignToField(lField);
+    AssertEquals('highest value from a parameter',4294967295,lField.AsLargeInt);
+  finally
+    lParam.Free;
     lData.Free;
   end;
 end;

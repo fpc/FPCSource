@@ -1091,8 +1091,11 @@ begin
       ftSmallint : AsSmallint:=Field.AsInteger;
       // Need TField.AsWord
       ftWord     : AsWord:=Field.AsInteger;
-      ftInteger,
-      ftAutoInc  : AsInteger:=Field.AsInteger;
+      ftInteger  : AsInteger:=Field.AsInteger;
+      ftAutoInc  : if Field is TUnsignedAutoIncField then
+                     AsLongWord:=Field.AsLongWord
+                   else
+                     AsInteger:=Field.AsInteger;
       ftLargeInt : AsLargeInt:=Field.AsLargeInt;
       ftLongWord : AsLongWord:=Field.AsLongWord;
       ftBCD,
@@ -1140,6 +1143,8 @@ begin
       FDataType := ftFixedWideChar
     else if (Field.DataType = ftWideMemo) and (Field.Size > 255) then
       FDataType := ftWideString
+    else if Field is TUnsignedAutoIncField then
+      FDataType := ftLongWord
     else
       FDataType := Field.DataType;
 
