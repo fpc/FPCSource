@@ -93,6 +93,8 @@ type
     procedure TestApplyUpdatesResyncRaises;
     // MoveBy onto a record that follows a list of record buffers that is not full moves onto it
     procedure TestMoveByOntoAddedRecord;
+    // GetDetailDataSets lists the datasets that are linked as details, but no nested one
+    procedure TestGetDetailDataSets;
     // Insert, InsertRecord and AppendRecord that raise leave the dataset in browse state
     procedure TestInsertRaises;
     // An abandoned insert into a unidirectional dataset with records does not make it empty
@@ -1392,6 +1394,91 @@ begin
     CheckRest('Cancel');
   finally
     lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestGetDetailDataSets;
+var
+  lMaster, lA, lB, lC: TBufDataset;
+  lDbf: TDbf;
+  lSource1, lSource2: TDataSource;
+  lField: TDataSetField;
+  lLinks: array[0..3] of TDataLink;
+  lLink: TDataLink;
+  lList: TList;
+  lOwner: TComponent;
+
+  function NewDataset(const aName: string): TBufDataset;
+  begin
+    Result:=TBufDataset.Create(lOwner);
+    Result.Name:=aName;
+  end;
+
+  function NewSource: TDataSource;
+  begin
+    Result:=TDataSource.Create(lOwner);
+    Result.DataSet:=lMaster;
+  end;
+
+  procedure CheckDetails(const aWhat, aExpected: string);
+  var
+    lNames: string;
+    i: Integer;
+  begin
+    lMaster.GetDetailDataSets(lList);
+    lNames:='';
+    for i:=0 to lList.Count-1 do
+      lNames:=lNames+TDataSet(lList[i]).Name;
+    AssertEquals(aWhat,aExpected,lNames);
+  end;
+
+begin
+  FillChar(lLinks,SizeOf(lLinks),0);
+  lOwner:=TComponent.Create(nil);
+  lList:=TList.Create;
+  try
+    lMaster:=NewDataset('Master');
+    lA:=NewDataset('A');
+    lB:=NewDataset('B');
+    lC:=NewDataset('C');
+    lList.Add(lA);
+    CheckDetails('without a data source','');
+    lSource1:=NewSource;
+    lSource2:=NewSource;
+    lLinks[0]:=TDataLink.Create;
+    lLinks[1]:=TMasterDataLink.Create(lA);
+    lLinks[2]:=TMasterDataLink.Create(lB);
+    lLinks[3]:=TMasterDataLink.Create(lC);
+    lLinks[0].DataSource:=lSource1;
+    CheckDetails('a link that is no detail link','');
+    lLinks[1].DataSource:=lSource1;
+    lLinks[2].DataSource:=lSource1;
+    lLinks[3].DataSource:=lSource2;
+    CheckDetails('details of two data sources','CBA');
+    lField:=TDataSetField.Create(lMaster);
+    lField.FieldName:='NESTED';
+    lField.DataSet:=lMaster;
+    lB.DataSetField:=lField;
+    CheckDetails('B is nested','CA');
+    lB.DataSetField:=nil;
+    CheckDetails('B is no longer nested','CBA');
+    lSource2.DataSet:=nil;
+    CheckDetails('the first data source alone','BA');
+    lLinks[3].DataSource:=nil;
+    lLinks[3].Free;
+    lLinks[3]:=TMasterDataLink.Create(lA);
+    lLinks[3].DataSource:=lSource1;
+    CheckDetails('A is linked twice','ABA');
+    // A TDbf has a link of its own
+    lDbf:=TDbf.Create(lOwner);
+    lDbf.Name:='D';
+    lDbf.MasterSource:=lSource1;
+    CheckDetails('a TDbf','DABA');
+  finally
+    for lLink in lLinks do
+      lLink.Free;
+    lList.Free;
+    lOwner.Free;
   end;
 end;
 

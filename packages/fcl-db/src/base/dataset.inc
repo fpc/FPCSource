@@ -704,6 +704,29 @@ begin
   // empty stub
 end;
 
+procedure TDataSet.GetDetailDataSets(List: TList);
+
+var
+  i, j: Integer;
+  lSource: TDataSource;
+  lDetail: TDataSet;
+
+begin
+  List.Clear;
+  for i:=MyDataSourceCount-1 downto 0 do
+    begin
+    lSource:=MyDataSources[i];
+    for j:=lSource.DataLinkCount-1 downto 0 do
+      if lSource.DataLink[j] is TDetailDataLink then
+        begin
+        lDetail:=TDetailDataLink(lSource.DataLink[j]).DetailDataSet;
+        // A nested dataset belongs to its DataSetField
+        if Assigned(lDetail) and (lDetail.DataSetField=nil) then
+          List.Add(lDetail);
+        end;
+    end;
+end;
+
 function TDataSet.GetFieldData(Field: TField; Buffer: Pointer): Boolean;
 
 begin

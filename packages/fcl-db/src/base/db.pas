@@ -2060,6 +2060,8 @@ type
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     function ActiveBuffer: TRecordBuffer;
+    // Fills List with the datasets that are linked to this one as details, from the last data source and link to the first
+    procedure GetDetailDataSets(List: TList); virtual;
     function GetFieldData(Field: TField; Buffer: Pointer): Boolean; overload; virtual;
     function GetFieldData(Field: TField; Buffer: Pointer; NativeFormat: Boolean): Boolean; overload; virtual;
     procedure SetFieldData(Field: TField; Buffer: Pointer); overload; virtual;

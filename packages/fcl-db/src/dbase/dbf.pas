@@ -143,7 +143,7 @@ type
     property Items[N: Integer]: TDbfIndexDef read GetItem write SetItem; default;
   end;
 //====================================================================
-  TDbfMasterLink = class(TDataLink)
+  TDbfMasterLink = class(TDetailDataLink)
   private
     FDetailDataSet: TDbf;
     FParser: TDbfParser;
@@ -158,6 +158,7 @@ type
   protected
     procedure ActiveChanged; override;
     procedure CheckBrowseMode; override;
+    function GetDetailDataSet: TDataSet; override;
     procedure LayoutChanged; override;
     procedure RecordChanged(Field: TField); override;
 
@@ -3222,6 +3223,11 @@ begin
   FParser.Free;
 
   inherited;
+end;
+
+function TDbfMasterLink.GetDetailDataSet: TDataSet;
+begin
+  Result := FDetailDataSet;
 end;
 
 procedure TDbfMasterLink.ActiveChanged;
