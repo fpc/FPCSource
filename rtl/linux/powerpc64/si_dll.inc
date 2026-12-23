@@ -634,6 +634,7 @@ procedure save_argc_argv_envp_stkptr_fpcret(argc: longint; argv, envp: PPAnsiCha
     operatingsystem_parameter_argc:=argc;
     operatingsystem_parameter_argv:=argv;
     operatingsystem_parameter_envp:=envp;
+    CheckStartParameters;
     initialstkptr:=stkptr;
   end;
 

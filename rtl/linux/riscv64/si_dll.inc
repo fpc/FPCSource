@@ -24,6 +24,7 @@ procedure __FPC_shared_lib_start(argc : dword;argv,envp : pointer); cdecl;
     operatingsystem_parameter_argc:=argc;    { Copy the argument count      }
     operatingsystem_parameter_argv:=argv;    { Copy the argument pointer    }
     operatingsystem_parameter_envp:=envp;    { Copy the environment pointer }
+    CheckStartParameters;
     initialstkptr:=get_frame;
 
     PASCALMAIN;

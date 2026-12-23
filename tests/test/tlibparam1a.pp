@@ -34,7 +34,23 @@ begin
 end;
 
 
+// Return the number of environment variables seen by the library
+function LibEnvCount: Longint; cdecl;
+
+begin
+  Result:=GetEnvironmentVariableCount;
+end;
+
+
+// Return 1 if the library sees the environment variable aName with the value aValue
+function LibEnvIs(aName, aValue: PAnsiChar): Longint; cdecl;
+
+begin
+  Result:=Ord(GetEnvironmentVariable(AnsiString(aName))=AnsiString(aValue));
+end;
+
+
 exports
-  LibParamCount, LibParamStr, LibSysParamStr;
+  LibParamCount, LibParamStr, LibSysParamStr, LibEnvCount, LibEnvIs;
 
 end.

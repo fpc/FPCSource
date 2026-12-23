@@ -22,6 +22,7 @@ begin
   SysInitEntryInformation.OS.argc:=argc;
   SysInitEntryInformation.OS.argv:=argv;
   SysInitEntryInformation.OS.envp:=envp;
+  CheckStartParameters;
   SysInitEntryInformation.OS.stkptr:=get_frame;
   SysInitEntryInformation.OS.stklen:=StackLength;
   SysInitEntryInformation.OS.haltproc:=@_FPC_shared_lib_haltproc;
@@ -30,6 +31,7 @@ begin
   operatingsystem_parameter_argc:=argc;
   operatingsystem_parameter_argv:=argv;
   operatingsystem_parameter_envp:=envp;
+  CheckStartParameters;
   InitialStkPtr:=get_frame;
   PASCALMAIN;
 {$endif FPC_HAS_INDIRECT_ENTRY_INFORMATION}
