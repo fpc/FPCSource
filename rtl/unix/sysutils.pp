@@ -169,7 +169,7 @@ function InternalInquireSignal(RtlSigNum: Integer; out act: SigActionRec; fromin
   begin
     result:=ssNotHooked;
     if (RtlSigNum<>RTL_SIGDEFAULT) and
-       (RtlSigNum<RTL_SIGLAST) then
+       (RtlSigNum<=RTL_SIGLAST) then
       begin
         if (frominit or
             siginfo[RtlSigNum].hooked) and
@@ -260,7 +260,7 @@ procedure AbandonSignalHandler(RtlSigNum: Integer);
     if not signalinfoinited then
       initsignalinfo;
     if (RtlSigNum<>RTL_SIGDEFAULT) and
-       (RtlSigNum<RTL_SIGLAST) then
+       (RtlSigNum<=RTL_SIGLAST) then
       siginfo[RtlSigNum].hooked:=false;
   end;
 
