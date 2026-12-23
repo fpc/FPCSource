@@ -44,7 +44,7 @@ Function SearchLabel(const s: string; var hl: tasmlabel;emit:boolean): boolean;
 type
   TOprType=(OPR_NONE,OPR_CONSTANT,OPR_SYMBOL,OPR_LOCAL,
             OPR_REFERENCE,OPR_REGISTER,OPR_COND,OPR_REGSET,
-            OPR_SHIFTEROP,OPR_MODEFLAGS,OPR_SPECIALREG,
+            OPR_SHIFTEROP,OPR_MODEFLAGS,OPR_SPECIALREG,OPR_CSR,OPR_ROUNDINGMODE,
             OPR_REGPAIR,OPR_FENCEFLAGS,OPR_INDEXEDREG,OPR_FLOATCONSTANT,
             OPR_FUNCTYPE,OPR_NAME);
 
@@ -91,6 +91,9 @@ type
 {$endif aarch64}
 {$if defined(riscv32) or defined(riscv64)}
       OPR_FENCEFLAGS: (fenceflags : TFenceFlags);
+      OPR_ROUNDINGMODE: (roundingmode : TRoundingMode);
+      OPR_CSR       : (csr : TCSRName);
+      OPR_FLOATCONSTANT: (floatval : bestreal; special_value : TAsmRealSpecialValue);
 {$endif aarch64}
 {$ifdef wasm32}
       OPR_FLOATCONSTANT: (floatval:double);
@@ -1348,6 +1351,12 @@ end;
 {$if defined(riscv32) or defined(riscv64)}
              OPR_FENCEFLAGS:
                ai.loadfenceflags(i-1,fenceflags);
+             OPR_ROUNDINGMODE:
+               ai.loadroundingmode(i-1,roundingmode);
+             OPR_CSR:
+               ai.loadcsr(i-1,csr);
+             OPR_FLOATCONSTANT:
+               ai.loadrealconst(i-1,floatval,special_value);
 {$endif riscv32 or riscv64}
 {$ifdef wasm32}
               OPR_FLOATCONSTANT:

@@ -35,9 +35,11 @@ unit rarvgas;
         function is_register(const s: string): boolean; override;
         function is_asmopcode(const s: string):boolean;override;
         procedure handleopcode;override;
+        procedure MaybeAddConstant(oper : trvoperand; betweenbracket : boolean);
         procedure BuildReference(oper : trvoperand);
         procedure BuildOperand(oper : trvoperand);
         procedure BuildVType(oper : trvoperand);
+        function BuildNamedOperand(oper : trvoperand; nr : longint) : boolean;
         procedure BuildOpCode(instr : trvinstruction);
         procedure ReadAt(oper : trvoperand);
         procedure ReadSym(oper : trvoperand);
@@ -56,7 +58,7 @@ unit rarvgas;
       { aasm }
       aasmbase,aasmtai,aasmdata,aasmcpu,
       { symtable }
-      symconst,symsym,symdef,
+      symconst,symbase,symtype,symsym,symdef,
       { parser }
       procinfo,
       rabase,rautils,
@@ -151,6 +153,32 @@ unit rarvgas;
       end;
 
 
+    { adds e.g. the +4 of Symbol+4 to an operand }
+    procedure trvgasreader.MaybeAddConstant(oper : trvoperand; betweenbracket : boolean);
+      var
+        l : TCGInt;
+      begin
+        if not(actasmtoken in [AS_PLUS,AS_MINUS]) then
+          exit;
+        l:=BuildConstExpression(true,betweenbracket);
+        case oper.opr.typ of
+          OPR_CONSTANT :
+            inc(oper.opr.val,l);
+          OPR_LOCAL :
+            inc(oper.opr.localsymofs,l);
+          OPR_REFERENCE :
+            inc(oper.opr.ref.offset,l);
+          OPR_SYMBOL :
+            inc(oper.opr.symofs,l);
+          OPR_NONE :
+            { an unknown identifier }
+            ;
+          else
+            internalerror(2003092016);
+        end;
+      end;
+
+
     procedure trvgasreader.BuildReference(oper: trvoperand);
 
       procedure Consume_RParen;
@@ -170,12 +198,6 @@ unit rarvgas;
               end;
            end;
         end;
-
-      var
-        l : TCGInt;
-        relsym: string;
-        asmsymtyp: tasmsymtype;
-        isflags: tindsymflags;
 
       begin
         Consume(AS_LPAREN);
@@ -211,74 +233,11 @@ unit rarvgas;
           AS_ID:
             Begin
               ReadSym(oper);
-              case actasmtoken of
-                AS_PLUS:
-                  begin
-                    { add a constant expression? }
-                    l:=BuildConstExpression(true,true);
-                    case oper.opr.typ of
-                      OPR_CONSTANT :
-                        inc(oper.opr.val,l);
-                      OPR_LOCAL :
-                        inc(oper.opr.localsymofs,l);
-                      OPR_REFERENCE :
-                        inc(oper.opr.ref.offset,l);
-                      else
-                        internalerror(2003092016);
-                    end;
-                  end;
-                AS_MINUS:
-                  begin
-                    Consume(AS_MINUS);
-                    BuildConstSymbolExpression(false,true,false,l,relsym,asmsymtyp);
-                    if (relsym<>'') then
-                      begin
-                        if (oper.opr.typ = OPR_REFERENCE) then
-                          oper.opr.ref.relsymbol:=current_asmdata.RefAsmSymbol(relsym,AT_DATA)
-                        else
-                          begin
-                            Message(asmr_e_invalid_reference_syntax);
-                            RecoverConsume(false);
-                          end
-                      end
-                    else
-                      begin
-                        case oper.opr.typ of
-                          OPR_CONSTANT :
-                            dec(oper.opr.val,l);
-                          OPR_LOCAL :
-                            dec(oper.opr.localsymofs,l);
-                          OPR_REFERENCE :
-                            dec(oper.opr.ref.offset,l);
-                          else
-                            internalerror(2007092601);
-                        end;
-                      end;
-                  end;
-                else
-                  ;
-              end;
+              MaybeAddConstant(oper,true);
               Consume(AS_RPAREN);
               if actasmtoken=AS_AT then
                 ReadAt(oper);
             End;
-          AS_COMMA: { (, ...  can either be scaling, or index }
-            Begin
-              Consume(AS_COMMA);
-              { Index }
-              if (actasmtoken=AS_REGISTER) then
-                Begin
-                  oper.opr.ref.index:=actasmregister;
-                  Consume(AS_REGISTER);
-                  { check for scaling ... }
-                  Consume_RParen;
-                end
-              else
-                begin
-                  Message(asmr_e_invalid_reference_syntax);
-                  RecoverConsume(false);
-                end;
-            end;
         else
           Begin
             Message(asmr_e_invalid_reference_syntax);
@@ -292,6 +251,7 @@ unit rarvgas;
       var
         expr : string;
         typesize,l : TCGInt;
+        entered_paren: Boolean;
 
 
         procedure AddLabelOperand(hl:tasmlabel);
@@ -306,7 +266,54 @@ unit rarvgas;
              begin
                oper.InitRef;
                oper.opr.ref.symbol:=hl;
+               if actasmtoken in [AS_PLUS,AS_MINUS] then
+                 oper.opr.ref.offset:=BuildConstExpression(true,entered_paren);
              end;
+          end;
+
+
+        { reads the base register of e.g. 4(a0) or %lo(symbol)(a0), which ends the operand }
+        procedure BuildBase;
+          begin
+            oper.InitRef;
+            Consume(AS_LPAREN);
+            if actasmtoken=AS_REGISTER then
+              begin
+                oper.opr.ref.base:=actasmregister;
+                Consume(AS_REGISTER);
+                if actasmtoken=AS_RPAREN then
+                  begin
+                    Consume(AS_RPAREN);
+                    if actasmtoken in [AS_COMMA,AS_SEPARATOR,AS_END] then
+                      exit;
+                  end;
+              end;
+            Message(asmr_e_invalid_reference_syntax);
+            RecoverConsume(false);
+          end;
+
+
+        { reads a constant, or a memory reference that begins with its offset }
+        procedure BuildNumber;
+          var
+            value: tcgint;
+            hs: string;
+            hssymtyp: TAsmSymType;
+          begin
+            BuildConstSymbolExpression(true,entered_paren,true,value,hs,hssymtyp);
+            if hs<>'' then
+              begin
+                oper.opr.typ:=OPR_SYMBOL;
+                oper.opr.symofs:=value;
+                oper.opr.symbol:=current_asmdata.RefAsmSymbol(hs,hssymtyp);
+              end
+            else
+              begin
+                oper.opr.typ:=OPR_CONSTANT;
+                oper.opr.val:=aint(value);
+                if actasmtoken=AS_LPAREN then
+                  BuildBase;
+              end;
           end;
 
 
@@ -335,7 +342,7 @@ unit rarvgas;
                   end;
               end;
             if actasmtoken in [AS_PLUS,AS_MINUS] then
-              inc(l,BuildConstExpression(true,false));
+              inc(l,BuildConstExpression(true,entered_paren));
             case oper.opr.typ of
               OPR_LOCAL :
                 begin
@@ -362,6 +369,9 @@ unit rarvgas;
                 inc(oper.opr.ref.offset,l);
               OPR_SYMBOL:
                 Message(asmr_e_invalid_symbol_ref);
+              OPR_NONE:
+                { an unknown identifier }
+                ;
               else
                 internalerror(200309221);
             end;
@@ -445,9 +455,7 @@ unit rarvgas;
       var
         tempreg : tregister;
         hl : tasmlabel;
-        ofs : aint;
         refaddr: trefaddr;
-        entered_paren: Boolean;
       Begin
         expr:='';
         entered_paren:=false;
@@ -461,6 +469,7 @@ unit rarvgas;
               begin
                 Message(asmr_e_invalid_reference_syntax);
                 RecoverConsume(false);
+                exit;
               end
             else
               begin
@@ -472,10 +481,13 @@ unit rarvgas;
                   refaddr:=addr_hi20
                 else if lower(actasmpattern)='lo' then
                   refaddr:=addr_lo12
+                else if lower(actasmpattern)='got_pcrel_hi' then
+                  refaddr:=addr_got_pcrel_hi
                 else
                   begin
                     Message(asmr_e_invalid_reference_syntax);
                     RecoverConsume(false);
+                    exit;
                   end;
 
                 consume(AS_ID);
@@ -489,25 +501,28 @@ unit rarvgas;
             Begin
               oper.InitRef;
               BuildReference(oper);
+              { an offset or a constant can stand in parentheses }
+              if actasmtoken=AS_LPAREN then
+                BuildBase
+              else if (oper.opr.typ=OPR_REFERENCE) and
+                 (oper.opr.ref.refaddr=addr_no) and
+                 (oper.opr.ref.base=NR_NO) and
+                 not assigned(oper.opr.ref.symbol) then
+                begin
+                  l:=oper.opr.ref.offset;
+                  oper.opr.typ:=OPR_CONSTANT;
+                  oper.opr.val:=l;
+                end;
             end;
 
           AS_INTNUM,
           AS_MINUS,
-          AS_PLUS:
-            Begin
-              { Constant memory offset }
-              { This must absolutely be followed by (  }
-              oper.InitRef;
-              oper.opr.ref.offset:=BuildConstExpression(True,False);
-              if actasmtoken<>AS_LPAREN then
-                begin
-                  ofs:=oper.opr.ref.offset;
-                  BuildConstantOperand(oper);
-                  inc(oper.opr.val,ofs);
-                end
-              else
-                BuildReference(oper);
-            end;
+          AS_PLUS,
+          AS_STRING,
+          AS_TYPE,
+          AS_SIZEOF,
+          AS_VMTOFFSET:
+            BuildNumber;
 
           AS_DOT,
           AS_ID: { A constant expression, or a Variable ref.  }
@@ -540,7 +555,7 @@ unit rarvgas;
                   Begin
                     if not (oper.opr.typ in [OPR_NONE,OPR_CONSTANT]) then
                      Message(asmr_e_invalid_operand_type);
-                    BuildConstantOperand(oper);
+                    BuildNumber;
                   end
                  else
                   begin
@@ -588,28 +603,11 @@ unit rarvgas;
                   end;
                   if actasmtoken=AS_DOT then
                     MaybeRecordOffset;
-                  { add a constant expression? }
-                  if (actasmtoken=AS_PLUS) then
-                   begin
-                     l:=BuildConstExpression(true,entered_paren);
-                     case oper.opr.typ of
-                       OPR_CONSTANT :
-                         inc(oper.opr.val,l);
-                       OPR_LOCAL :
-                         inc(oper.opr.localsymofs,l);
-                       OPR_REFERENCE :
-                         inc(oper.opr.ref.offset,l);
-                       else
-                         internalerror(2003092017);
-                     end;
-                   end
+                  MaybeAddConstant(oper,entered_paren);
                end;
               { Do we have a indexing reference, then parse it also }
               if actasmtoken=AS_LPAREN then
-                begin
-                  oper.InitRef;
-                  BuildReference(oper);
-                end;
+                BuildBase;
             end;
           AS_REGISTER: { Register, a variable reference or a constant reference  }
             Begin
@@ -649,11 +647,18 @@ unit rarvgas;
 
             oper.opr.ref.refaddr:=refaddr;
             Consume(AS_RPAREN);
+            if actasmtoken=AS_LPAREN then
+              BuildBase;
           end
         else if (oper.opr.typ=OPR_REFERENCE) and
-           (oper.opr.ref.refaddr=addr_no) and
+           (oper.opr.ref.refaddr in [addr_no,addr_full]) and
            assigned(oper.opr.ref.symbol) then
-          oper.opr.ref.refaddr:=addr_full;
+          begin
+            { no instruction adds a register to an address of its own }
+            if oper.opr.ref.base<>NR_NO then
+              Message(asmr_e_invalid_reference_syntax);
+            oper.opr.ref.refaddr:=addr_full;
+          end;
       end;
 
 
@@ -713,9 +718,109 @@ unit rarvgas;
       end;
 
 
+    { Reads operand nr if it is a name that only this operand of the instruction
+      can be: a control and status register, a rounding mode or a value of fli.
+      Returns false if it is none. }
+    function trvgasreader.BuildNamedOperand(oper : trvoperand; nr : longint) : boolean;
+      var
+        name : string;
+
+        { Which names there are is known to the assembler. A constant of the
+          program, or the offset of a field, is the number of the register;
+          other symbols, such as SysUtils.Time, cannot be meant. }
+        procedure BuildCSR;
+          var
+            srsym : tsym;
+            srsymtable : TSymtable;
+          begin
+            asmsearchsym(actasmpattern,srsym,srsymtable);
+            result:=(length(name)<=high(TCSRName)) and
+              not(assigned(srsym) and
+                  (srsym.typ in [constsym,enumsym,typesym]));
+            if result then
+              begin
+                oper.opr.typ:=OPR_CSR;
+                oper.opr.csr:=name;
+              end;
+          end;
+
+        procedure BuildRoundingMode;
+          var
+            rm : TRoundingMode;
+          begin
+            for rm:=RM_RNE to high(TRoundingMode) do
+              if name=roundingmode2str[rm] then
+                begin
+                  oper.opr.typ:=OPR_ROUNDINGMODE;
+                  oper.opr.roundingmode:=rm;
+                  result:=true;
+                end;
+          end;
+
+        procedure BuildSpecialValue(const s : string; value : TAsmRealSpecialValue);
+          var
+            l : tcgint;
+          begin
+            if (name=s) and
+               not SearchIConstant(actasmpattern,l) then
+              begin
+                oper.opr.typ:=OPR_FLOATCONSTANT;
+                oper.opr.special_value:=value;
+                result:=true;
+              end;
+          end;
+
+      begin
+        result:=false;
+        if actasmtoken<>AS_ID then
+          exit;
+        name:=lower(actasmpattern);
+        case actopcode of
+          A_CSRW,A_CSRS,A_CSRC,A_CSRWI,A_CSRSI,A_CSRCI:
+            if nr=1 then
+              BuildCSR;
+          A_CSRRW,A_CSRRS,A_CSRRC,A_CSRRWI,A_CSRRSI,A_CSRRCI,A_CSRR:
+            if nr=2 then
+              BuildCSR;
+          A_FLI_S,A_FLI_D,A_FLI_Q,A_FLI_H:
+            if nr=2 then
+              begin
+                BuildSpecialValue('min',ARSV_Min);
+                BuildSpecialValue('inf',ARSV_Inf);
+                BuildSpecialValue('nan',ARSV_Nan);
+              end;
+          A_FSQRT_S,A_FCVT_W_S,A_FCVT_WU_S,A_FCVT_S_W,A_FCVT_S_WU,
+          A_FSQRT_D,A_FCVT_D_S,A_FCVT_S_D,
+          A_FCVT_W_D,A_FCVT_WU_D,A_FCVT_D_W,A_FCVT_D_WU,
+{$ifdef RISCV64}
+          A_FCVT_L_S,A_FCVT_LU_S,A_FCVT_S_L,A_FCVT_S_LU,
+          A_FCVT_L_D,A_FCVT_LU_D,A_FCVT_D_L,A_FCVT_D_LU,
+{$endif RISCV64}
+          A_FROUND_S,A_FROUNDNX_S,A_FROUND_D,A_FROUNDNX_D,
+          A_FROUND_H,A_FROUNDNX_H,A_FROUND_Q,A_FROUNDNX_Q,
+          A_FCVTMOD_W_D:
+            if nr=3 then
+              BuildRoundingMode;
+          A_FADD_S,A_FSUB_S,A_FMUL_S,A_FDIV_S,
+          A_FADD_D,A_FSUB_D,A_FMUL_D,A_FDIV_D:
+            if nr=4 then
+              BuildRoundingMode;
+          A_FMADD_S,A_FMSUB_S,A_FNMSUB_S,A_FNMADD_S,
+          A_FMADD_D,A_FMSUB_D,A_FNMSUB_D,A_FNMADD_D:
+            if nr=5 then
+              BuildRoundingMode;
+          else
+            ;
+        end;
+        if result then
+          Consume(AS_ID);
+      end;
+
+
     procedure trvgasreader.BuildOpCode(instr : trvinstruction);
       var
         operandnum, l : longint;
+        operand_expected : boolean;
       Begin
         { opcode }
         if (actasmtoken<>AS_OPCODE) then
@@ -742,7 +847,19 @@ unit rarvgas;
            exit;
          end;
         { Read the operands }
+        operand_expected:=true;
         repeat
+          { a comma stands between two operands and nowhere else }
+          if (actasmtoken in [AS_COMMA,AS_SEPARATOR,AS_END])=operand_expected then
+            begin
+              Message(asmr_e_syn_operand);
+              RecoverConsume(false);
+              break;
+            end;
+          operand_expected:=actasmtoken=AS_COMMA;
+          if (operandnum<=max_operands) and
+             BuildNamedOperand(instr.Operands[operandnum] as trvoperand,operandnum) then
+            continue;
           case actasmtoken of
             AS_COMMA: { Operand delimiter }
               Begin
@@ -781,6 +898,8 @@ unit rarvgas;
     function trvgasreader.is_register(const s: string): boolean;
       var
         reg: TRegister;
+        srsym: tsym;
+        srsymtable: TSymtable;
       begin
         result:=inherited is_register(s);
         { reg found?
@@ -789,6 +908,15 @@ unit rarvgas;
         if not(result) then
           begin
             reg:=is_extra_reg(s);
+            { a floating point register's name can be a name of the program, too }
+            if (reg<>NR_NO) and
+               (getregtype(reg)=R_FPUREGISTER) then
+              begin
+                asmsearchsym(s,srsym,srsymtable);
+                if assigned(srsym) or
+                   (prevasmtoken=AS_DOT) then
+                  reg:=NR_NO;
+              end;
             if reg<>NR_NO then
               begin
                 actasmregister:=reg;

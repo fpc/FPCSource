@@ -313,6 +313,7 @@ interface
        ,top_fenceflags
        ,top_roundingmode
        ,top_realconst
+       ,top_csr
 {$endif defined(riscv)}
 {$ifdef wasm}
        ,top_functype
@@ -569,6 +570,7 @@ interface
             top_fenceflags : (fenceflags : TFenceFlags);
             top_roundingmode : (roundingmode : TRoundingMode);
             top_realconst : (val_real:bestreal;special_value : TAsmRealSpecialValue);
+            top_csr : (csr : TCSRName);
         {$endif defined(riscv32) or defined(riscv64)}
         {$ifdef wasm}
             top_functype : (functype: TWasmFuncType);

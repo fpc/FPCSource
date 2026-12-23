@@ -344,11 +344,15 @@ uses
                        RM_RTZ,
                        RM_RDN,
                        RM_RUP,
-                       RM_RMM);
+                       RM_RMM,
+                       RM_DYN);
+
+      { the name of a control and status register, for the assembler }
+      TCSRName = string[15];
 
     const
       roundingmode2str : array[TRoundingMode] of string[3] = ('',
-        'rne','rtz','rdn','rup','rmm');
+        'rne','rtz','rdn','rup','rmm','dyn');
 
 
 
@@ -680,7 +684,7 @@ implementation
         end;
 
       const
-        extraregs : array[0..32] of treg2str = (
+        extraregs : array[0..64] of treg2str = (
           (name: 'A0'; reg : NR_X10),
           (name: 'A1'; reg : NR_X11),
           (name: 'A2'; reg : NR_X12),
@@ -713,7 +717,39 @@ implementation
           (name: 'T3'; reg : NR_X28),
           (name: 'T4'; reg : NR_X29),
           (name: 'T5'; reg : NR_X30),
-          (name: 'T6'; reg : NR_X31)
+          (name: 'T6'; reg : NR_X31),
+          (name: 'FT0'; reg : NR_F0),
+          (name: 'FT1'; reg : NR_F1),
+          (name: 'FT2'; reg : NR_F2),
+          (name: 'FT3'; reg : NR_F3),
+          (name: 'FT4'; reg : NR_F4),
+          (name: 'FT5'; reg : NR_F5),
+          (name: 'FT6'; reg : NR_F6),
+          (name: 'FT7'; reg : NR_F7),
+          (name: 'FS0'; reg : NR_F8),
+          (name: 'FS1'; reg : NR_F9),
+          (name: 'FA0'; reg : NR_F10),
+          (name: 'FA1'; reg : NR_F11),
+          (name: 'FA2'; reg : NR_F12),
+          (name: 'FA3'; reg : NR_F13),
+          (name: 'FA4'; reg : NR_F14),
+          (name: 'FA5'; reg : NR_F15),
+          (name: 'FA6'; reg : NR_F16),
+          (name: 'FA7'; reg : NR_F17),
+          (name: 'FS2'; reg : NR_F18),
+          (name: 'FS3'; reg : NR_F19),
+          (name: 'FS4'; reg : NR_F20),
+          (name: 'FS5'; reg : NR_F21),
+          (name: 'FS6'; reg : NR_F22),
+          (name: 'FS7'; reg : NR_F23),
+          (name: 'FS8'; reg : NR_F24),
+          (name: 'FS9'; reg : NR_F25),
+          (name: 'FS10';reg : NR_F26),
+          (name: 'FS11';reg : NR_F27),
+          (name: 'FT8'; reg : NR_F28),
+          (name: 'FT9'; reg : NR_F29),
+          (name: 'FT10';reg : NR_F30),
+          (name: 'FT11';reg : NR_F31)
           );
 
       var

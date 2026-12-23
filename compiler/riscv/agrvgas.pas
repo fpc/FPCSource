@@ -63,9 +63,6 @@ unit agrvgas;
     begin
        with ref do
         begin
-          if ((offset < -2048) or (offset > 2047)) and
-             (refaddr = addr_no) then
-            internalerror(2006052501);
           case refaddr of
             addr_no:
               s := '';
@@ -102,7 +99,11 @@ unit agrvgas;
                 s:=s+'+'+tostr(offset)
               else
                 s:=s+tostr(offset);
-            end;
+            end
+          else
+           if (index=NR_NO) and
+              not assigned(symbol) then
+            s:=s+'0';
 
            if not(refaddr in [addr_no,addr_pic_no_got,addr_plt]) then
              begin
@@ -111,14 +112,10 @@ unit agrvgas;
 
            if (index=NR_NO) then
              begin
-                if offset=0 then
-                  begin
-                    if not (assigned(symbol)) then
-                      s:=s+'0';
-                  end;
                 if (base<>NR_NO) then
                   s:=s+'('+gas_regname(base)+')'
-                else if not assigned(symbol) then
+                else if not assigned(symbol) and
+                   (refaddr=addr_no) then
                   s:=s+'(0)';
              end
            else if (index<>NR_NO) and (base<>NR_NO) then
@@ -180,6 +177,8 @@ unit agrvgas;
           end;
         top_roundingmode:
           getopstr:=roundingmode2str[o.roundingmode];
+        top_csr:
+          getopstr:=o.csr;
         top_realconst:
           case o.special_value of
             ARSV_None:

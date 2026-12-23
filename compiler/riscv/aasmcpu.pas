@@ -91,6 +91,7 @@ uses
 
          procedure loadroundingmode(opidx:aint;_roundmode:TRoundingMode);
          procedure loadfenceflags(opidx:aint;_flags:TFenceFlags);
+         procedure loadcsr(opidx:aint;const _csr:TCSRName);
          procedure loadbool(opidx:aint;_b:boolean);
          procedure loadrealconst(opidx:longint;const _value:bestreal;_special_value:TAsmRealSpecialValue);
 
@@ -141,7 +142,7 @@ uses cutils, cclasses;
           begin
             if typ<>top_realconst then
               clearop(opidx);
-            special_value:=special_value;
+            special_value:=_special_value;
             val_real:=_value;
             typ:=top_realconst;
           end;
@@ -469,6 +470,19 @@ uses cutils, cclasses;
              clearop(opidx);
            fenceflags:=_flags;
            typ:=top_fenceflags;
+         end;
+      end;
+
+
+    procedure taicpu.loadcsr(opidx: aint; const _csr: TCSRName);
+      begin
+        allocate_oper(opidx+1);
+        with oper[opidx]^ do
+         begin
+           if typ<>top_csr then
+             clearop(opidx);
+           csr:=_csr;
+           typ:=top_csr;
          end;
       end;
 
