@@ -1496,6 +1496,14 @@ Unit raarmgas;
         instr.SetInstructionOpsize;
         instr.CheckOperandSizes;
         }
+        { GNU as takes these without an S postfix as the thumb instructions that
+          set the flags, except in the unified syntax for Thumb-2, where the
+          postfix makes the difference }
+        if (GenerateThumbCode or (GenerateThumb2Code and not is_unified)) and
+           (instr.oppostfix=PF_None) and
+           ((instr.opcode=A_MVN) or
+            ((instr.opcode=A_MOV) and (instr.Operands[2].opr.typ=OPR_CONSTANT))) then
+          instr.oppostfix:=PF_S;
         instr.ConcatInstruction(curlist);
         instr.Free;
         actoppostfix:=PF_None;
