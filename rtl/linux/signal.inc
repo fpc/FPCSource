@@ -21,8 +21,16 @@
 Const
   { For sending a signal }
 {$if defined(CPUSPARC) or defined(CPUSPARC64)}
+  SA_ONSTACK   = 1;
+  SA_RESTART   = 2;
+  SA_RESETHAND = 4;
+  SA_NOCLDSTOP = 8;
+  SA_NODEFER   = $20;
+  SA_NOCLDWAIT = $100;
   SA_SIGINFO   = $200;
-  SA_NOMASK    = $20;
+
+  SA_NOMASK    = SA_NODEFER;
+  SA_ONESHOT   = SA_RESETHAND;
 
   SIG_BLOCK   = 1;
   SIG_UNBLOCK = 2;
