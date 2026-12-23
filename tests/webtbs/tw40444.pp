@@ -1,7 +1,8 @@
 {$mode iso}
 program tw40444;
 {
-  Test eof and eoln in ISO mode on a text file whose last line has no line end.
+  Test eof, eoln, get and the buffer variable in ISO mode, also on text files whose
+  last line has no line end.
 }
 var
   f: text;
@@ -27,9 +28,37 @@ begin
     3: writeln(f,'ab');
     4: ;
     5: begin writeln(f,'l1'); write(f,'l2'); end;
+    6: write(f,'ab',chr(13),chr(10),'c',chr(13),chr(10));
+    { line ends next to the end of the text buffer }
+    7: for i:=1 to 256 do write(f,'x');
+    8: begin for i:=1 to 255 do write(f,'x'); writeln(f); write(f,'x'); end;
   end;
   close(f);
   reset(f);
+end;
+
+{ read file s by get, it must have the given number of components, including the line ends, and lines }
+procedure checkget(s, components, lines, code: integer);
+begin
+  makefile(s);
+  n:=0;
+  i:=0;
+  { do not loop endlessly if get does not advance }
+  while not eof(f) and (n<1000) do
+    begin
+      if eoln(f) then
+        begin
+          check(f^=' ',code);
+          i:=i+1;
+        end
+      else
+        check(f^<>' ',code+1);
+      get(f);
+      n:=n+1;
+    end;
+  check(n=components,code+2);
+  check(i=lines,code+3);
+  close(f);
 end;
 
 begin
@@ -94,6 +123,14 @@ begin
     end;
   check(n=2,60);
   close(f);
+
+  checkget(1,4,1,80);
+  checkget(3,3,1,90);
+  checkget(4,0,0,100);
+  checkget(5,6,2,110);
+  checkget(6,5,2,120);
+  checkget(7,257,1,130);
+  checkget(8,258,2,140);
 
   rewrite(f);
   write(f,'xy');

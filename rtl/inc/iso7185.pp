@@ -14,6 +14,9 @@
 
  **********************************************************************}
 
+{ get must handle an end-of-line like read in ISO mode, also the implied one }
+{$modeswitch isoio}
+
 unit iso7185;
 
   interface
