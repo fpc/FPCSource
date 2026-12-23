@@ -262,6 +262,8 @@ type
     Procedure TestEmptyDeprecated;
     Procedure TestEmptyPlatform;
     Procedure TestOneField;
+    Procedure TestFieldNamedInline;
+    Procedure TestPropertyNamedInline;
     Procedure TestOneFieldComment;
     Procedure TestOneFieldDeprecated;
     Procedure TestOneFieldPlatform;
@@ -1920,6 +1922,25 @@ procedure TTestRecordTypeParser.TestOneField;
 begin
   TestFields(['x : integer'],'',False);
   AssertOneIntegerField([]);
+end;
+
+procedure TTestRecordTypeParser.TestFieldNamedInline;
+
+// inline is a directive, not a reserved word: it may name a field
+begin
+  TestFields(['inline : integer'],'',False);
+  AssertEquals('Member count',1,TheRecord.Members.Count);
+  AssertEquals('Field name','inline',TPasElement(TheRecord.Members[0]).Name);
+end;
+
+procedure TTestRecordTypeParser.TestPropertyNamedInline;
+
+begin
+  Parser.Options:=[po_delphi];
+  TestFields(['FInline : boolean;','property Inline : boolean read FInline write FInline'],'',False);
+  AssertEquals('Member count',2,TheRecord.Members.Count);
+  AssertEquals('Property name','Inline',TPasElement(TheRecord.Members[1]).Name);
+  AssertEquals('Property read','FInline',TPasProperty(TheRecord.Members[1]).ReadAccessorName);
 end;
 
 procedure TTestRecordTypeParser.TestOneFieldComment;
