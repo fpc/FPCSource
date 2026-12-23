@@ -878,7 +878,7 @@ end;
 function TTestProcess.GetHelper(const aHelper: string) : String;
 begin
   if TestDir='' then
-    TestDir:=ExtractFilePath(ParamStr(0));
+    TestDir:=ExtractFilePath(ExpandFileName(ParamStr(0)));
   Result:=IncludeTrailingPathDelimiter(TestDir)+aHelper;
   {$IFDEF WINDOWS}
   Result:=Result+'.exe';
