@@ -300,6 +300,8 @@ begin
 //           log(etDebug,Format('Begin request body role & flags: %d %d',[Beton(Role),Flags]));
          end;
     FCGI_PARAMS :       begin
+                        if FStreamingContentReceived then
+                          Exit;
                         FRequestHeadersInitialized := False;
                         if AFCGIRecord^.contentLength=0 then
                           Result := False
@@ -352,6 +354,8 @@ end;
 
 function TFCGIRequest.DoGetCGIVar(const AVarName: String): String;
 begin
+  if not Assigned(FCGIParams) then
+    Exit('');
   Result:=FCGIParams.Values[AVarName];
 end;
 
@@ -363,12 +367,17 @@ var
 
   function GetVarLength : Integer;
   begin
+    if i>=RecordLength then
+      Exit(0);
     if (ARecord^.ContentData[i] and 128) = 0 then
       Result:=ARecord^.ContentData[i]
     else
       begin
       if (I+3>=RecordLength) then
-        Result:=0
+        begin
+        i:=RecordLength;
+        Exit(0);
+        end
       else
         begin
         Result:=Int64(((ARecord^.ContentData[i] and $7f) shl 24)) + (ARecord^.ContentData[i+1] shl 16)
@@ -382,11 +391,14 @@ var
   function GetBytes(ALength : integer) : TBytes;
   begin
     Result:=[];
-    if (ALength<0) then
-      ALength:=0;
+    if (ALength<=0) or (i>=RecordLength) or (ALength>RecordLength-i) then
+      begin
+      if ALength>0 then
+        i:=RecordLength;
+      Exit;
+      end;
     SetLength(Result,ALength);
-    if (ALength>0) and ((i+aLength)<=RecordLength) then
-      move(ARecord^.ContentData[i],Result[0],ALength);
+    move(ARecord^.ContentData[i],Result[0],ALength);
     inc(i,ALength);
   end;
 
@@ -414,8 +426,12 @@ begin
   while i < RecordLength do
     begin
     NameLength:=GetVarLength;
+    if i >= RecordLength then
+      break;
     ValueLength:=GetVarLength;
-    if (NameLength + ValueLength + i > RecordLength) then
+    if (NameLength < 0) or (ValueLength < 0)
+       or (NameLength > RecordLength - i)
+       or (ValueLength > RecordLength - i - NameLength) then
       break;
     Name:=MakeString(GetBytes(NameLength));
     Value:=GetBytes(ValueLength);
@@ -451,7 +467,7 @@ begin
          PathInfo:=Copy(Tmp,RPos('/',Tmp)-1,ValueLength);
       pihSkipFirstScriptComponent:
         begin
-        Delete(Value,1,RPos('/',ScriptName));
+        Delete(Tmp,1,RPos('/',ScriptName));
         PathInfo:=Tmp;
         end;
     end;
@@ -1065,11 +1081,14 @@ begin
     begin
     if ARequestID>=FRequestsAvail then
       begin
-      inc(FRequestsAvail,10);
+      FRequestsAvail:=ARequestID+1;
       SetLength(FRequestsArray,FRequestsAvail);
       end;
-    assert(not assigned(FRequestsArray[ARequestID].Request));
-    assert(not assigned(FRequestsArray[ARequestID].Response));
+    if assigned(FRequestsArray[ARequestID].Request) or assigned(FRequestsArray[ARequestID].Response) then
+      begin
+      FreeAndNil(FRequestsArray[ARequestID].Response);
+      FreeAndNil(FRequestsArray[ARequestID].Request);
+      end;
     ATempRequest:=CreateRequest;
     InitRequest(ATempRequest);
     ATempRequest.RequestID:=ARequestID;
@@ -1080,7 +1099,9 @@ begin
     FRequestsArray[ARequestID].Request := ATempRequest;
     end;
   if (ARequestID>=FRequestsAvail) then
-    Raise ERangeError.CreateFmt('Request ID out of range [0..%d[',[ARequestID])
+    Raise ERangeError.CreateFmt('Request ID out of range [0..%d[',[FRequestsAvail])
+  else if not Assigned(FRequestsArray[ARequestID].Request) then
+    Raise EHTTP.CreateFmt('Missing FCGI_BEGIN_REQUEST for request ID %d',[ARequestID])
   else if FRequestsArray[ARequestID].Request.ProcessFCGIRecord(AFCGI_Record) then
     begin
     ARequest:=FRequestsArray[ARequestID].Request;
@@ -1209,7 +1230,17 @@ begin
         end
       else
         try
-        Result:=ProcessRecord(AFCGI_Record,ARequest,AResponse);
+          try
+            Result:=ProcessRecord(AFCGI_Record,ARequest,AResponse);
+          except
+            on E : Exception do
+              begin
+              Log(etError,Format(SErrReadingRequest,[E.Message]));
+              CloseConnection;
+              DiscardRequests;
+              Result:=False;
+              end;
+          end;
         Finally
           FreeMem(AFCGI_Record);
           AFCGI_Record:=Nil;
