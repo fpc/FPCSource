@@ -4,6 +4,7 @@
 var
   wo: word;
   si: smallint;
+  li: longint;
 
 begin
   wo:=$9876;
@@ -27,4 +28,13 @@ begin
     halt(7);
   if swapendian(si)<>smallint($9012) then
     halt(8);
+
+  li:=$12345690;
+  if swapendian(li)<>longint($90563412) then
+    halt(9);
+  if swapendian(li)>=0 then
+    halt(10);
+  li:=longint($90563412);
+  if swapendian(li)<>$12345690 then
+    halt(11);
 end.
