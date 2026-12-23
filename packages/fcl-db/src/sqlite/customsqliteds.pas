@@ -2024,24 +2024,24 @@ var
 begin
   if Value = FBeginItem then
   begin
-    writeln('FCurrentItem set to FBeginItem: ',IntToHex(Integer(Value),0));
+    writeln('FCurrentItem set to FBeginItem: ',IntToHex(PtrUInt(Value),0));
     FFCurrentItem:=Value;
   end
   else
     if Value = FEndItem then
     begin
-      writeln('FCurrentItem set to FEndItem: ',IntToHex(Integer(Value),0));
+      writeln('FCurrentItem set to FEndItem: ',IntToHex(PtrUInt(Value),0));
       FFCurrentItem:=Value;
     end
     else
       if Value = FCacheItem then
       begin
-        writeln('FCurrentItem set to FCacheItem: ',IntToHex(Integer(Value),0));
+        writeln('FCurrentItem set to FCacheItem: ',IntToHex(PtrUInt(Value),0));
         FFCurrentItem:=Value;
       end
       else
       begin
-        writeln('FCurrentItem set from ',IntToHex(Integer(FFCurrentItem),0),' to ',IntToHex(Integer(Value),0));
+        writeln('FCurrentItem set from ',IntToHex(PtrUInt(FFCurrentItem),0),' to ',IntToHex(PtrUInt(Value),0));
         Ano:=GetItemPos;
         writeln('Item position is ',ANo);
         FFCurrentItem:=Value;

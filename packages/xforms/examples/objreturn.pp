@@ -23,7 +23,7 @@ var
 fd_form0 : PFD_form;
 
 { callbacks for form form0 }
-procedure return_cb(ob : PFL_OBJECT; data : longint); cdecl;
+procedure return_cb(ob : PFL_OBJECT; data : PtrInt); cdecl;
 
 begin
     fl_addto_browser(fd_form0^.br, PAnsiChar(data));
@@ -76,19 +76,19 @@ begin
   obj := fl_add_valslider(FL_HOR_SLIDER,12,55,138,22,'');
   fdui^.obj[0] := obj;
     fl_set_object_lalign(obj,FL_ALIGN_BOTTOM or FL_ALIGN_INSIDE);
-    fl_set_object_callback(obj,PFL_CALLBACKPTR(@return_cb),longint(Preturn));
+    fl_set_object_callback(obj,PFL_CALLBACKPTR(@return_cb),PtrInt(Preturn));
      fl_set_slider_return(obj, FL_RETURN_CHANGED);
   obj := fl_add_counter(FL_NORMAL_COUNTER,12,85,138,22,'');
   fdui^.obj[1] := obj;
     fl_set_object_lalign(obj,FL_ALIGN_BOTTOM or FL_ALIGN_INSIDE);
-    fl_set_object_callback(obj,PFL_CALLBACKPTR(@return_cb),longint(PCounter));
+    fl_set_object_callback(obj,PFL_CALLBACKPTR(@return_cb),PtrInt(PCounter));
   obj := fl_add_input(FL_NORMAL_INPUT,12,187,138,25,'');
   fdui^.obj[3] := obj;
     fl_set_object_lalign(obj,FL_ALIGN_LEFT or FL_ALIGN_INSIDE);
-    fl_set_object_callback(obj,PFL_CALLBACKPTR(@return_cb),longint(Pinput));
+    fl_set_object_callback(obj,PFL_CALLBACKPTR(@return_cb),PtrInt(Pinput));
   obj := fl_add_input(FL_NORMAL_INPUT,12,150,138,25,'');
   fdui^.obj[2] := obj;
-    fl_set_object_callback(obj,PFL_CALLBACKPTR(@return_cb),longint(Pinput1));
+    fl_set_object_callback(obj,PFL_CALLBACKPTR(@return_cb),PtrInt(Pinput1));
   obj := fl_add_browser(FL_NORMAL_BROWSER,170,55,140,160,'');
   fdui^.br := obj;
   obj := fl_add_choice(FL_NORMAL_CHOICE,80,12,168,27,'');

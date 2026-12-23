@@ -296,9 +296,9 @@ end;
 
 procedure luaL_addchar(B: PluaL_Buffer; c: AnsiChar);
 begin
-  if Cardinal(@(B^.p)) < (Cardinal(@(B^.buffer[0])) + LUAL_BUFFERSIZE) then
+  if B^.p >= (PAnsiChar(@(B^.buffer[0])) + LUAL_BUFFERSIZE) then
     luaL_prepbuffer(B);
-  B^.p[1] := c;
+  B^.p^ := c;
   B^.p := B^.p + 1;
 end;
 

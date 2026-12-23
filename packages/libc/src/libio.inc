@@ -38,7 +38,7 @@ end;
 
 Function _IO_getwc_unlocked(_fp: P_IO_FILE): longint;
 begin
-  if Cardinal(_fp^._wide_data^._IO_read_ptr)>=Cardinal(_fp^._wide_data^._IO_read_end) then
+  if PtrUInt(_fp^._wide_data^._IO_read_ptr)>=PtrUInt(_fp^._wide_data^._IO_read_end) then
     Result:=__wuflow(_fp)
   else
     begin
@@ -51,7 +51,7 @@ end;
 Function _IO_putwc_unlocked(_wch: wchar_t; _fp: P_IO_FILE): longint;
 begin
 { //!! MVC
-  if Cardinal(_fp^._wide_data^._IO_write_ptr)>=Cardinal(_fp^._wide_data^._IO_write_end) then
+  if PtrUInt(_fp^._wide_data^._IO_write_ptr)>=PtrUInt(_fp^._wide_data^._IO_write_end) then
     Result:=__woverflow(_fp, _wch)
   else
     begin

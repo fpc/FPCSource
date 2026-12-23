@@ -361,7 +361,7 @@ begin
     raise EAsyncError.Create(ResultCode);
   end else
     Result := UserData;
-  {$IFDEF fpAsyncDebug}WriteLn('TEventLoop.SetIONotify: Filehandle=', AHandle, ', Result=', Integer(Result));{$ENDIF}
+  {$IFDEF fpAsyncDebug}WriteLn('TEventLoop.SetIONotify: Filehandle=', AHandle, ', Result=', PtrUInt(Result));{$ENDIF}
 end;
 
 procedure TEventLoop.ClearIONotify(AHandle: Pointer);
@@ -369,7 +369,7 @@ var
   Data: PNotifyData;
 begin
   Data := PNotifyData(AHandle);
-  {$IFDEF fpAsyncDebug}WriteLn('TEventLoop.ClearIONotify: Filehandle=', Data^.FileHandle, ', Data=', Integer(AHandle));{$ENDIF}
+  {$IFDEF fpAsyncDebug}WriteLn('TEventLoop.ClearIONotify: Filehandle=', Data^.FileHandle, ', Data=', PtrUInt(AHandle));{$ENDIF}
   asyncClearIOCallback(Handle, Data^.FileHandle);
   FreeNotifyData(Self, Data);
 end;
@@ -404,7 +404,7 @@ begin
     raise EAsyncError.Create(ResultCode);
   end else
     Result := UserData;
-  {$IFDEF fpAsyncDebug}WriteLn('TEventLoop.SetDataAvailableNotify: Filehandle=', AHandle, ', Result=', Integer(Result));{$ENDIF}
+  {$IFDEF fpAsyncDebug}WriteLn('TEventLoop.SetDataAvailableNotify: Filehandle=', AHandle, ', Result=', PtrUInt(Result));{$ENDIF}
 end;
 
 procedure TEventLoop.ClearDataAvailableNotify(AHandle: Pointer);
@@ -412,7 +412,7 @@ var
   Data: PNotifyData;
 begin
   Data := PNotifyData(AHandle);
-  {$IFDEF fpAsyncDebug}WriteLn('TEventLoop.ClearDataAvailableNotify: Filehandle=', Data^.FileHandle, ', Data=', Integer(AHandle));{$ENDIF}
+  {$IFDEF fpAsyncDebug}WriteLn('TEventLoop.ClearDataAvailableNotify: Filehandle=', Data^.FileHandle, ', Data=', PtrUInt(AHandle));{$ENDIF}
   asyncClearDataAvailableCallback(Handle, Data^.FileHandle);
   FreeNotifyData(Self, Data);
 end;
@@ -446,7 +446,7 @@ begin
     raise EAsyncError.Create(ResultCode);
   end else
     Result := UserData;
-  {$IFDEF fpAsyncDebug}WriteLn('TEventLoop.SetCanWriteNotify: Filehandle=', AHandle, ', Result=', Integer(Result));{$ENDIF}
+  {$IFDEF fpAsyncDebug}WriteLn('TEventLoop.SetCanWriteNotify: Filehandle=', AHandle, ', Result=', PtrUInt(Result));{$ENDIF}
 end;
 
 procedure TEventLoop.ClearCanWriteNotify(AHandle: Pointer);
@@ -454,7 +454,7 @@ var
   Data: PNotifyData;
 begin
   Data := PNotifyData(AHandle);
-  {$IFDEF fpAsyncDebug}WriteLn('TEventLoop.ClearCanWriteNotify: Filehandle=', Data^.FileHandle, ', Data=', Integer(AHandle));{$ENDIF}
+  {$IFDEF fpAsyncDebug}WriteLn('TEventLoop.ClearCanWriteNotify: Filehandle=', Data^.FileHandle, ', Data=', PtrUInt(AHandle));{$ENDIF}
   asyncClearCanWriteCallback(Handle, Data^.FileHandle);
   FreeNotifyData(Self, Data);
 end;

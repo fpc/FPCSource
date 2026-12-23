@@ -9157,7 +9157,7 @@ end;
 
 function FieldOffset(const Struc; const Field): Cardinal;
 begin
-  Result := Cardinal(@Field) - Cardinal(@Struc);
+  Result := PtrUInt(@Field) - PtrUInt(@Struc);
 end;
 
 function IMAGE_FIRST_SECTION(NtHeader: PImageNtHeaders): PImageSectionHeader;

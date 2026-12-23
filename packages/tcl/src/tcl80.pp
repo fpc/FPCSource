@@ -1010,9 +1010,9 @@ begin
      if interp = nil then
         result := nil
      else if TCL_VERSION_MAJOR >= 8 then // pretty sure it happened in this version
-        result := pHashTable(longint(interp) + sizeof(Tcl_Interp) + sizeof(pointer))
+        result := pHashTable(PtrUInt(interp) + sizeof(Tcl_Interp) + sizeof(pointer))
      else
-        result := pHashTable(longint(interp) + sizeof(Tcl_Interp));
+        result := pHashTable(PtrUInt(interp) + sizeof(Tcl_Interp));
 end;
 
 {$IFNDEF USE_C}

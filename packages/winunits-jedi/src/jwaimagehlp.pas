@@ -2803,7 +2803,7 @@ end;
 
 function RVA_TO_ADDR(Mapping, Rva: Pointer): Pointer;
 begin
-  Result := Pointer(Cardinal(Mapping) + Cardinal(Rva));
+  Result := Pointer(PtrUInt(Mapping) + PtrUInt(Rva));
 end;
 
 
