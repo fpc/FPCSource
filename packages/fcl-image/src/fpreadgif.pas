@@ -206,7 +206,7 @@ begin
   For I:=0 To Size-1 Do
   Begin
     if Stream.Read(RGBEntry, SizeOf(RGBEntry)) <> SizeOf(RGBEntry) then
-      raise Exception.Create('Unexpected end of GIF palette');
+      raise FPImageException.Create('Unexpected end of GIF palette');
     With c do
     begin
       Red:=RGBEntry.Red or (RGBEntry.Red shl 8);
@@ -229,7 +229,7 @@ begin
        ((Version = '87a') or
        (Version = '89a')) then
     else
-    Raise Exception.Create('Unknown/Unsupported GIF image type');
+    Raise FPImageException.Create('Unknown/Unsupported GIF image type');
 
     FResolution := Packedbit and $70 shr 5 + 1;
     FBitsPerPixel:=Packedbit and 7 + 1;
@@ -249,9 +249,9 @@ begin
         FBackground:=FGraphicsCtrlExt.ColorIndex;
     end;
     if (FWidth <= 0) or (FWidth > 65535) or (FHeight <= 0) or (FHeight > 65535) then
-      raise Exception.Create('Invalid GIF dimensions');
+      raise FPImageException.Create('Invalid GIF dimensions');
     if Int64(FWidth) * (Int64(FHeight) + 1) > cMaxPixels then
-      raise Exception.Create('GIF image data too large');
+      raise FPImageException.Create('GIF image data too large');
     FLineSize:=FWidth*(FHeight+1);
     If FTransparent then
     begin
@@ -402,7 +402,7 @@ var
 begin
   // descriptor
   if Stream.Read(FDescriptor, SizeOf(FDescriptor)) <> SizeOf(FDescriptor) then
-    raise Exception.Create('Unexpected end of GIF image descriptor');
+    raise FPImageException.Create('Unexpected end of GIF image descriptor');
   {$IFDEF ENDIAN_BIG}
     with FDescriptor do
       begin
@@ -475,7 +475,7 @@ begin
     // If no previous, we keep transparent. 
     // TODO: A GIF can name a background colour for it
     if Int64(ScreenWidth) * ScreenHeight > cMaxPixels then
-      raise Exception.Create('GIF screen too large');
+      raise FPImageException.CreateFmt ('GIF screen too large (>%d)',[cmaxpixels]);
     FCanvas.SetSize(ScreenWidth,ScreenHeight);
     C:=colTransparent;
     for Y:=0 to FCanvas.Height-1 do
@@ -637,9 +637,9 @@ begin
   try
     // read dictionary size
     if Stream.read(FInitialCodeSize, 1) <> 1 then
-      raise Exception.Create('Unexpected end of GIF image data');
+      raise FPImageException.Create('Unexpected end of GIF image data');
     if (FInitialCodeSize < 2) or (FInitialCodeSize > 11) then
-      raise Exception.Create('Invalid GIF LZW code size');
+      raise FPImageException.CreateFMT('Invalid GIF LZW code size %d',[FInitialCodeSize]);
 
     // search end of compressor table
     OldPos:=Stream.Position;
@@ -691,7 +691,7 @@ begin
 
     // A code takes at least FInitialCodeSize+1 bits and makes at most 4096 pixels
     if Int64(FWidth) * FHeight > (Int64(PackedSize) * 8 div (FInitialCodeSize + 1)) * 4096 then
-      raise Exception.Create('GIF image data too short for its size');
+      raise FPImageException.Create('GIF image data too short for its size');
     // Every frame of an animation comes through here, so the line of the
     // frame before it is what this grows or shrinks.
     ReAllocMem(FScanLine,FLineSize);

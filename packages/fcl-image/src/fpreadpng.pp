@@ -338,7 +338,7 @@ end;
 procedure TFPReaderPNG.ReadResolutionValues;
 begin
   if (chunk.alength<>sizeof(TPNGPhysicalDimensions))
-  then raise Exception.Create('ctpHYs Chunk Size not Valid for TPNGPhysicalDimensions');
+  then raise FPImageException.Create('ctpHYs Chunk Size not Valid for TPNGPhysicalDimensions');
   if (PPNGPhysicalDimensions(chunk.data)^.Unit_Specifier = 1) then
     begin
     TheImage.ResolutionUnit :=ruPixelsPerCentimeter;

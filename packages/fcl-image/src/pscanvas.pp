@@ -2085,7 +2085,7 @@ begin
 {     I := 0;
      if FDocument.Count < 1 then begin
         // added pattern when no postscript exists - this shouldn't happen
-        raise exception.create('Pattern inserted with no postscript existing');
+        raise fpimageexception.create('Pattern inserted with no postscript existing');
         exit;
      end;
 
@@ -2229,7 +2229,7 @@ var
 begin
   CheckStream;
   If FDocStarted then
-    Raise Exception.Create(SErrDocumentAlreadyStarted);
+    Raise FPImageException.Create(SErrDocumentAlreadyStarted);
   FCanvas:=TPostScriptCanvas.Create(FStream);
   FCanvas.Height:=Self.Height;
   FCanvas.Width:=Self.width;
@@ -2301,7 +2301,7 @@ Procedure TPostScript.CheckStream;
 
 begin
   If Not Assigned(FStream) then
-    Raise Exception.Create(SErrNoStreamAssigned);
+    Raise FPImageException.Create(SErrNoStreamAssigned);
 end;
 
 { TPSPen }
@@ -2354,7 +2354,7 @@ var
 begin
   // If nothing in the canvas, error
   if FStream.Size=0 then
-    raise exception.create('Empty pattern');
+    raise FPImageException.create('Empty pattern');
   FPostScript.Clear;
   With FPostScript do
     begin
