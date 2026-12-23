@@ -548,6 +548,7 @@ uses cutils, cclasses;
           A_XOR,A_OR,A_AND,A_SRL,A_SRA,
 
           A_ROR,A_ROL,A_RORI,
+          A_ZEXT_B,A_ZEXT_H,A_SEXT_B,A_SEXT_H,
 
           A_MUL,A_MULH,A_MULHSU,A_MULHU,
           A_DIV,A_DIVU,A_REM,A_REMU,
@@ -602,7 +603,7 @@ uses cutils, cclasses;
           A_ADDIW,A_SLLIW,A_SRLIW,A_SRAIW,
           A_ADDW,A_SLLW,A_SRLW,A_SUBW,A_SRAW,
           A_LD,A_LWU,
-          A_ZEXT_B,A_ZEXT_H,A_ZEXT_W,A_SEXT_B,A_SEXT_H,A_SEXT_W:
+          A_ZEXT_W,A_SEXT_W:
             if opnr=0 then
               result:=operand_write
             else
