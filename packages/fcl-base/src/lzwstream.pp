@@ -420,10 +420,9 @@ end;
 function TLZWDecompressionStream.Seek(const Offset: Int64; Origin: TSeekOrigin
   ): Int64;
 begin
-  if (Offset=0) and (Origin=soCurrent) then
-    Result:=FPosition
-  else
-    Result:=inherited Seek(Offset, Origin);
+  // Forward only, other positions raise an exception.
+  FakeSeekForward(Offset,Origin,FPosition);
+  Result:=FPosition;
 end;
 
 procedure TLZWDecompressionStream.MoveFromBuffer(Dest : PByte; aCount : Integer);
