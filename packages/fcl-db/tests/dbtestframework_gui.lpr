@@ -31,6 +31,7 @@ uses
 {$ENDIF}
   // DB unittest
   TestBasics,
+  TestSqlTimSt,
   TestLocalDatasets,
   TestDBBasics,
   TestFieldTypes,

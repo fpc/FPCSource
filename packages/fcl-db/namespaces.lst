@@ -46,6 +46,7 @@ src/base/dbwhtml.pp=namespaced/Data.Dbwhtml.pp
 src/base/sqlscript.pp=namespaced/Data.Sql.Script.pp
 src/base/dbcoll.pp=namespaced/Data.Collection.pp
 src/base/sqltypes.pp=namespaced/Data.Sql.Types.pp
+src/base/sqltimst.pp=namespaced/Data.SqlTimSt.pp
 src/base/dbconst.pas=namespaced/Data.Consts.pas
 src/base/bufdataset_parser.pp=namespaced/Data.Bufdataset_parser.pp
 src/base/db.pas=namespaced/Data.Db.pas

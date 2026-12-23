@@ -134,6 +134,9 @@ begin
     T:=P.Targets.AddUnit('dbconst.pas');
     T.ResourceStrings:=true;
 
+    T:=P.Targets.AddUnit('sqltimst.pp');
+    T.ResourceStrings:=true;
+
     T:=P.Targets.AddUnit('sqltypes.pp');
 
     T:=P.Targets.AddUnit('sqlscript.pp');
