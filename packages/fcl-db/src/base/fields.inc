@@ -822,6 +822,17 @@ begin
     Result:=FDataset.GetFieldData(Self,Buffer,NativeFormat);
 end;
 
+function TField.GetData(var Buffer: TValueBuffer; NativeFormat: Boolean): Boolean;
+
+begin
+  if not Assigned(FDataSet) then
+    DatabaseErrorFmt(SNoDataset,[FieldName]);
+  if FValidating then
+    Result:=GetData(Pointer(Buffer),NativeFormat)
+  else
+    Result:=FDataSet.GetFieldData(Self,Buffer,NativeFormat);
+end;
+
 function TField.GetSize: Integer;
 
 begin
@@ -1145,6 +1156,16 @@ begin
   FDataSet.SetFieldData(Self,Buffer, NativeFormat);
 end;
 
+procedure TField.SetData(Buffer: TValueBuffer; NativeFormat: Boolean);
+
+begin
+  if not Assigned(FDataSet) then
+    DatabaseErrorFmt(SNoDataset,[DisplayName]);
+  if (FFieldKind=fkInternalCalc) and (FDataSet.State=dsCalcFields) then
+    DatabaseErrorFmt(SNotEditing,[FDataSet.Name],FDataSet);
+  FDataSet.SetFieldData(Self,Buffer,NativeFormat);
+end;
+
 procedure TField.SetDataset(AValue: TDataset);
 
 begin
@@ -1224,6 +1245,12 @@ begin
       FValidating:=False;
     end;
     end;
+end;
+
+procedure TField.Validate(Buffer: TValueBuffer);
+
+begin
+  Validate(Pointer(Buffer));
 end;
 
 class function TField.IsBlob: Boolean;

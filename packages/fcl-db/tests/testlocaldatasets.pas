@@ -23,6 +23,7 @@ type
     FSeenAfter: Integer;
     FLimit: Integer;
     FCancelEvents: Integer;
+    FValidated: string;
     procedure DoValidate(Sender: TField);
     procedure DoFilterRecord(DataSet: TDataSet; var Accept: Boolean);
     procedure DoLimitFilter(DataSet: TDataSet; var Accept: Boolean);
@@ -30,6 +31,7 @@ type
     function FailedLocate(aDataSet: TDataSet): Boolean;
     function FailedLookup(aDataSet: TDataSet): Boolean;
     procedure DoCountCancel(DataSet: TDataSet);
+    procedure DoValidateBuffer(Sender: TField);
     function NewBufDataset: TBufDataset;
     // An open TBufDataset with one field of each type, named F0, F1, ..., in a new record
     function NewTypedDataset(const aTypes: array of TFieldType; const aSizes: array of Integer): TBufDataset;
@@ -52,6 +54,10 @@ type
     procedure TestStringFieldTransliterate;
     // A TWideStringField larger than dsMaxStringSize stores its whole value, also as seen by OnValidate
     procedure TestLargeWideStringValidate;
+    // Values read, written and validated through a TValueBuffer
+    procedure TestValueBuffer;
+    // A dataset can override the methods that take a TValueBuffer
+    procedure TestValueBufferOverride;
     // DataConvert of a TWideStringField writes at most DataSize bytes and a value is truncated to Size
     procedure TestWideStringDataConvert;
     // A ftFixedWideChar field stores and converts its text as a ftWideString field does
@@ -237,6 +243,14 @@ type
     procedure Resync(Mode: TResyncMode); override;
   end;
 
+  { TBufDataset that counts the calls of the methods that take a TValueBuffer }
+  TValueBufferDataset = class(TBufDataset)
+  public
+    Reads, Writes: Integer;
+    function GetFieldData(Field: TField; var Buffer: TValueBuffer; NativeFormat: Boolean): Boolean; override;
+    procedure SetFieldData(Field: TField; Buffer: TValueBuffer; NativeFormat: Boolean); override;
+  end;
+
   { TDataLink that tells the first record it shows and how far it last scrolled }
   TScrollLink = class(TDataLink)
   public
@@ -249,6 +263,20 @@ type
 const
   cExtra = 16;
   cFill = $5A;
+
+{ TValueBufferDataset }
+
+function TValueBufferDataset.GetFieldData(Field: TField; var Buffer: TValueBuffer; NativeFormat: Boolean): Boolean;
+begin
+  Inc(Reads);
+  Result:=inherited GetFieldData(Field,Buffer,NativeFormat);
+end;
+
+procedure TValueBufferDataset.SetFieldData(Field: TField; Buffer: TValueBuffer; NativeFormat: Boolean);
+begin
+  Inc(Writes);
+  inherited SetFieldData(Field,Buffer,NativeFormat);
+end;
 
 { TTranslateDataset }
 
@@ -570,6 +598,117 @@ begin
     Check('Value of the field size',StringOfChar(WideChar('x'),lField.Size));
     lData.Post;
     AssertEquals('Value after Post',StringOfChar(WideChar('x'),lField.Size),lField.AsUnicodeString);
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.DoValidateBuffer(Sender: TField);
+var
+  lBuffer: TValueBuffer;
+begin
+  lBuffer:=nil;
+  SetLength(lBuffer,Sender.DataSize);
+  if Sender.GetData(lBuffer) then
+    FValidated:=IntToStr(PLongint(lBuffer)^)
+  else
+    FValidated:='null';
+end;
+
+procedure TTestLocalDatasets.TestValueBuffer;
+var
+  lData: TBufDataset;
+  lMem: TMemDataset;
+  lField, lDate: TField;
+  lBuffer, lNil: TValueBuffer;
+begin
+  lNil:=nil;
+  lBuffer:=nil;
+  lData:=TBufDataset.Create(nil);
+  try
+    lData.FieldDefs.Add('N',ftInteger);
+    lData.FieldDefs.Add('D',ftDateTime);
+    lData.CreateDataset;
+    lData.Append;
+    lField:=lData.FieldByName('N');
+    lField.OnValidate:=@DoValidateBuffer;
+    SetLength(lBuffer,lField.DataSize);
+    AssertFalse('null',lField.GetData(lBuffer));
+    PLongint(lBuffer)^:=1234;
+    lField.SetData(lBuffer);
+    AssertEquals('value',1234,lField.AsInteger);
+    AssertEquals('value in OnValidate','1234',FValidated);
+    PLongint(lBuffer)^:=0;
+    AssertTrue('not null',lField.GetData(lBuffer));
+    AssertEquals('value read',1234,PLongint(lBuffer)^);
+    AssertTrue('not null, without a buffer',lField.GetData(lNil));
+    // The methods of the dataset
+    PLongint(lBuffer)^:=5678;
+    lData.SetFieldData(lField,lBuffer);
+    AssertEquals('value set by the dataset',5678,lField.AsInteger);
+    PLongint(lBuffer)^:=0;
+    AssertTrue('not null in the dataset',lData.GetFieldData(lField,lBuffer));
+    AssertEquals('value read from the dataset',5678,PLongint(lBuffer)^);
+    // A buffer that is only validated
+    PLongint(lBuffer)^:=9;
+    lField.Validate(lBuffer);
+    AssertEquals('Validate','9',FValidated);
+    AssertEquals('value after Validate',5678,lField.AsInteger);
+    lField.SetData(lNil);
+    AssertTrue('null after nil',lField.IsNull);
+    AssertEquals('null in OnValidate','null',FValidated);
+    // A date in the format of TField
+    lDate:=lData.FieldByName('D');
+    SetLength(lBuffer,lDate.DataSize);
+    PDateTime(lBuffer)^:=EncodeDate(2024,2,29);
+    lDate.SetData(lBuffer,False);
+    AssertEquals('date',EncodeDate(2024,2,29),lDate.AsDateTime,0);
+    PDateTime(lBuffer)^:=0;
+    AssertTrue('date is not null',lDate.GetData(lBuffer,False));
+    AssertEquals('date read',EncodeDate(2024,2,29),PDateTime(lBuffer)^,0);
+  finally
+    lData.Free;
+  end;
+  // A TMemDataset stores a date in another format
+  lMem:=TMemDataset.Create(nil);
+  try
+    lMem.FieldDefs.Add('D',ftDateTime);
+    lMem.CreateTable;
+    lMem.Open;
+    lMem.Append;
+    lDate:=lMem.Fields[0];
+    AssertFalse('converted date is null',lDate.GetData(lNil,False));
+    lDate.SetData(lBuffer,False);
+    AssertEquals('converted date',EncodeDate(2024,2,29),lDate.AsDateTime,0);
+    PDateTime(lBuffer)^:=0;
+    AssertTrue('converted date is not null',lDate.GetData(lBuffer,False));
+    AssertEquals('converted date read',EncodeDate(2024,2,29),PDateTime(lBuffer)^,0);
+    AssertTrue('converted date without a buffer',lDate.GetData(lNil,False));
+    lDate.SetData(lNil,False);
+    AssertTrue('converted date after nil',lDate.IsNull);
+  finally
+    lMem.Free;
+  end;
+end;
+
+procedure TTestLocalDatasets.TestValueBufferOverride;
+var
+  lData: TValueBufferDataset;
+  lBuffer: TValueBuffer;
+begin
+  lBuffer:=nil;
+  lData:=TValueBufferDataset.Create(nil);
+  try
+    lData.FieldDefs.Add('N',ftInteger);
+    lData.CreateDataset;
+    lData.Append;
+    SetLength(lBuffer,SizeOf(Longint));
+    PLongint(lBuffer)^:=1234;
+    lData.Fields[0].SetData(lBuffer);
+    AssertEquals('writes',1,lData.Writes);
+    AssertTrue('not null',lData.Fields[0].GetData(lBuffer));
+    AssertEquals('reads',1,lData.Reads);
+    AssertEquals('value',1234,lData.Fields[0].AsInteger);
   finally
     lData.Free;
   end;

@@ -51,6 +51,9 @@ type
 { Auxiliary type }
   TStringFieldBuffer = Array[0..dsMaxStringSize] of AnsiChar;
 
+  // The value of a field in its DataSize bytes. The caller sets the length, or passes nil for a null value
+  TValueBuffer = TBytes;
+
 { Misc Dataset types }
 
   TDataSetState = (dsInactive, dsBrowse, dsEdit, dsInsert, dsSetKey,
@@ -441,13 +444,16 @@ type
     procedure FocusControl;
     function GetData(Buffer: Pointer): Boolean; overload;
     function GetData(Buffer: Pointer; NativeFormat : Boolean): Boolean; overload;
+    function GetData(var Buffer: TValueBuffer; NativeFormat: Boolean = True): Boolean; overload;
     class function IsBlob: Boolean; virtual;
     function IsValidChar(InputChar: AnsiChar): Boolean; virtual;
     procedure RefreshLookupList;
     procedure SetData(Buffer: Pointer); overload;
     procedure SetData(Buffer: Pointer; NativeFormat : Boolean); overload;
+    procedure SetData(Buffer: TValueBuffer; NativeFormat: Boolean = True); overload;
     procedure SetFieldType(AValue: TFieldType); virtual;
-    procedure Validate(Buffer: Pointer);
+    procedure Validate(Buffer: Pointer); overload;
+    procedure Validate(Buffer: TValueBuffer); overload;
     property AsBCD: TBCD read GetAsBCD write SetAsBCD;
     property AsBoolean: Boolean read GetAsBoolean write SetAsBoolean;
     property AsBytes: TBytes read GetAsBytes write SetAsBytes;
@@ -2066,6 +2072,11 @@ type
     function GetFieldData(Field: TField; Buffer: Pointer; NativeFormat: Boolean): Boolean; overload; virtual;
     procedure SetFieldData(Field: TField; Buffer: Pointer); overload; virtual;
     procedure SetFieldData(Field: TField; Buffer: Pointer; NativeFormat: Boolean); overload; virtual;
+    // These call the methods above, which a dataset has to override. A TField calls the ones with NativeFormat
+    function GetFieldData(Field: TField; var Buffer: TValueBuffer): Boolean; overload; virtual;
+    function GetFieldData(Field: TField; var Buffer: TValueBuffer; NativeFormat: Boolean): Boolean; overload; virtual;
+    procedure SetFieldData(Field: TField; Buffer: TValueBuffer); overload; virtual;
+    procedure SetFieldData(Field: TField; Buffer: TValueBuffer; NativeFormat: Boolean); overload; virtual;
     procedure Append;
     procedure AppendRecord(const Values: array of const);
     function BookmarkValid(ABookmark: TBookmark): Boolean; virtual;
