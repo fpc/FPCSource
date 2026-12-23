@@ -361,24 +361,28 @@ function AnsiStrLower(Str: PAnsiChar): PAnsiChar;
 var
   s, res: ansistring;
 begin
+  Result:=Str;
+  if Str = nil then
+    exit;
   s:=Str;
   res:=LowerAnsiString(s);
   if Length(res) > Length(s) then
     SetLength(res, Length(s));
-  Move(PAnsiChar(res)^, Str, Length(res) + 1);
-  Result:=Str;
+  Move(PAnsiChar(res)^, Str^, Length(res) + 1);
 end;
 
 function AnsiStrUpper(Str: PAnsiChar): PAnsiChar;
 var
   s, res: ansistring;
 begin
+  Result:=Str;
+  if Str = nil then
+    exit;
   s:=Str;
   res:=UpperAnsiString(s);
   if Length(res) > Length(s) then
     SetLength(res, Length(s));
-  Move(PAnsiChar(res)^, Str, Length(res) + 1);
-  Result:=Str;
+  Move(PAnsiChar(res)^, Str^, Length(res) + 1);
 end;
 
 function CodePointLength(const Str: PAnsiChar; MaxLookAead: PtrInt): Ptrint;
