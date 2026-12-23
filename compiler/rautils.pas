@@ -394,8 +394,8 @@ Function TExprParse.Priority(_Operator : Char) : aint;
 begin
   Priority:=0;
   Case _Operator OF
-    '(','[' :
-      Priority:=0;
+    '(','[' :                 // lower than all operators: none may remove them from the stack
+      Priority:=-1;
     '|','^','~' :             // the lowest priority: OR, XOR, NOT
       Priority:=0;
     '&' :                     // bigger priority: AND
@@ -460,7 +460,12 @@ begin
                    end;
                   OpPop(opr);                          { Pop off and ignore the '(' }
                 end;
-  '+','-','~' : Begin
+          '~' : { NOT has no left operand }
+                if (I>1) and (Expr[I-1] in ['0'..'9',')',']']) then
+                  Message(asmr_e_expr_illegal)
+                else
+                  OpPush('~',true);
+      '+','-' : Begin
                   { workaround for -2147483648 }
                   if (expr[I]='-') and (expr[i+1] in ['0'..'9']) then
                    begin
