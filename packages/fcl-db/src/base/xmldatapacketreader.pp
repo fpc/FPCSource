@@ -154,7 +154,7 @@ const
     'yyyymmdd', 'hh:nn:ss.zzz', 'yyyymmdd"T"hh:nn:ss.zzz');
 
 var
-  // Numbers in a data packet: '.' as decimal separator, no thousand separator
+  // Numbers and times in a data packet: '.' as decimal separator, no thousand separator, ':' as time separator
   XMLFormatSettings: TFormatSettings;
 
 resourcestring
@@ -697,7 +697,7 @@ begin
   else if aDef.DataType in [ftString, ftFixedChar] then
     aNode.SetAttribute(aAttrName, UTF8Decode(AField.AsUTF8String))
   else if aDef.DataType in [ftDate, ftTime, ftDateTime] then
-    aNode.SetAttribute(aAttrName, FormatDateTime(XMLDateTimeFormats[aDef.DataType], AField.AsDateTime))
+    aNode.SetAttribute(aAttrName, FormatDateTime(XMLDateTimeFormats[aDef.DataType], AField.AsDateTime, XMLFormatSettings))
   else if aDef.DataType in [ftFloat, ftCurrency] then
     aNode.SetAttribute(aAttrName, FloatToStrF(AField.AsFloat, ffGeneral, 17, 0, XMLFormatSettings))
   else if aDef.DataType = ftSingle then
@@ -816,5 +816,6 @@ initialization
   XMLFormatSettings := DefaultFormatSettings;
   XMLFormatSettings.DecimalSeparator := '.';
   XMLFormatSettings.ThousandSeparator := #0;
+  XMLFormatSettings.TimeSeparator := ':';
   RegisterDatapacketReader(TXMLDatapacketReader,dfXML);
 end.
