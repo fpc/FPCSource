@@ -15,12 +15,12 @@ asm
   bge x10,x0,.Ldone
   li x5, -4095
   blt x10,x5,.Ldone
-  sw x1, -4(x2)
-  addi x2, x2, -4
+  addi x2, x2, -16
+  sw x1, 0(x2)
   sub x10, x0, x10
   jal x1, seterrno
-  addi x2, x2, 4
-  lw x1, -4(x2)
+  lw x1, 0(x2)
+  addi x2, x2, 16
   addi x10,x0, -1
 .Ldone:
 end;
@@ -34,12 +34,12 @@ asm
   bge x10,x0,.Ldone
   li x5, -4095
   blt x10,x5,.Ldone
-  sw x1, -4(x2)
-  addi x2, x2, -4
+  addi x2, x2, -16
+  sw x1, 0(x2)
   sub x10, x0, x10
   jal x1, seterrno
-  addi x2, x2, 4
-  lw x1, -4(x2)
+  lw x1, 0(x2)
+  addi x2, x2, 16
   addi x10,x0, -1
 .Ldone:
 end;
@@ -54,12 +54,12 @@ asm
   bge x10,x0,.Ldone
   li x5, -4095
   blt x10,x5,.Ldone
-  sw x1, -4(x2)
-  addi x2, x2, -4
+  addi x2, x2, -16
+  sw x1, 0(x2)
   sub x10, x0, x10
   jal x1, seterrno
-  addi x2, x2, 4
-  lw x1, -4(x2)
+  lw x1, 0(x2)
+  addi x2, x2, 16
   addi x10,x0, -1
 .Ldone:
 end;
@@ -75,12 +75,12 @@ asm
   bge x10,x0,.Ldone
   li x5, -4095
   blt x10,x5,.Ldone
-  sw x1, -4(x2)
-  addi x2, x2, -4
+  addi x2, x2, -16
+  sw x1, 0(x2)
   sub x10, x0, x10
   jal x1, seterrno
-  addi x2, x2, 4
-  lw x1, -4(x2)
+  lw x1, 0(x2)
+  addi x2, x2, 16
   addi x10,x0, -1
 .Ldone:
 end;
@@ -97,12 +97,12 @@ asm
   bge x10,x0,.Ldone
   li x5, -4095
   blt x10,x5,.Ldone
-  sw x1, -4(x2)
-  addi x2, x2, -4
+  addi x2, x2, -16
+  sw x1, 0(x2)
   sub x10, x0, x10
   jal x1, seterrno
-  addi x2, x2, 4
-  lw x1, -4(x2)
+  lw x1, 0(x2)
+  addi x2, x2, 16
   addi x10,x0, -1
 .Ldone:
 end;
@@ -120,12 +120,12 @@ asm
   bge x10,x0,.Ldone
   li x5, -4095
   blt x10,x5,.Ldone
-  sw x1, -4(x2)
-  addi x2, x2, -4
+  addi x2, x2, -16
+  sw x1, 0(x2)
   sub x10, x0, x10
   jal x1, seterrno
-  addi x2, x2, 4
-  lw x1, -4(x2)
+  lw x1, 0(x2)
+  addi x2, x2, 16
   addi x10,x0, -1
 .Ldone:
 end;
@@ -144,12 +144,12 @@ asm
   bge x10,x0,.Ldone
   li x5, -4095
   blt x10,x5,.Ldone
-  sw x1, -4(x2)
-  addi x2, x2, -4
+  addi x2, x2, -16
+  sw x1, 0(x2)
   sub x10, x0, x10
   jal x1, seterrno
-  addi x2, x2, 4
-  lw x1, -4(x2)
+  lw x1, 0(x2)
+  addi x2, x2, 16
   addi x10,x0, -1
 .Ldone:
 end;

@@ -95,7 +95,8 @@ unit cpupi;
          floatsavesize : aword;
          regs: tcpuregisterset;
       begin
-        maxpushedparasize:=align(maxpushedparasize,max(current_settings.alignment.localalignmin,4));
+        { the floating point registers are saved above the parameters, aligned to 8 }
+        maxpushedparasize:=align(maxpushedparasize,max(current_settings.alignment.localalignmin,8));
         floatsavesize:=0;
         { the same registers as in tcgrv.g_proc_entry }
         regs:=cg.rg[R_FPUREGISTER].used_in_proc-paramanager.get_volatile_registers_fpu(pocall_stdcall);
