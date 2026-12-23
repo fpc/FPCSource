@@ -289,8 +289,13 @@ const
   { XOpen, XPG 4.2 }
   POLLRDNORM  = $0040;
   POLLRDBAND  = $0080;
+{$if defined(cpumips) or defined(cpumipsel) or defined(cpusparc) or defined(cpusparc64)}
+  POLLWRNORM  = POLLOUT;
+  POLLWRBAND  = $0100;
+{$else}
   POLLWRNORM  = $0100;
   POLLWRBAND  = $0200;
+{$endif}
 
 type
   pollfd = record
@@ -324,7 +329,8 @@ CONST
     O_CREAT   =       $200;
     O_TRUNC   =       $400;
     O_EXCL    =       $800;
-    O_SYNC    =      $2000;
+    O_DSYNC   =      $2000;
+    O_SYNC    =    $800000 or O_DSYNC;
     O_NONBLOCK =     $4000;
     O_NDELAY  =      O_NONBLOCK or 4;
     O_NOCTTY  =      $8000;
@@ -341,7 +347,8 @@ CONST
     O_APPEND  =         $8;
     O_NONBLOCK =       $80;
     O_NDELAY  =     O_NONBLOCK;
-    O_SYNC    =        $10;
+    O_DSYNC   =        $10;
+    O_SYNC    =      $4000 or O_DSYNC;
     O_DIRECT  =      $8000;
     O_DIRECTORY =   $10000;
     O_NOFOLLOW =    $20000;
@@ -353,7 +360,8 @@ CONST
     O_APPEND  =       $400;
     O_NONBLOCK =      $800;
     O_NDELAY  =     O_NONBLOCK;
-    O_SYNC    =      $1000;
+    O_DSYNC   =      $1000;
+    O_SYNC    =    $100000 or O_DSYNC;
     O_DIRECT  =      $4000;
     O_DIRECTORY =   $10000;
     O_NOFOLLOW =    $20000;
@@ -436,7 +444,14 @@ CONST
   MAP_DENYWRITE  = $2000;       { ETXTBSY }
   MAP_EXECUTABLE = $4000;      { mark it as an executable }
   MAP_LOCKED     = $8000;      { pages are locked }
-  MAP_NORESERVE  = $4000;      { don't check for reservations }
+  MAP_NORESERVE  = $400;       { don't check for reservations }
+ {$elseif defined(cpusparc) or defined(cpusparc64)}
+  MAP_ANONYMOUS  = $20;
+  MAP_GROWSDOWN  = $200;       { stack-like segment }
+  MAP_DENYWRITE  = $800;       { ETXTBSY }
+  MAP_EXECUTABLE = $1000;      { mark it as an executable }
+  MAP_LOCKED     = $100;       { pages are locked }
+  MAP_NORESERVE  = $40;        { don't check for reservations }
  {$else}
   MAP_ANONYMOUS  = $20;
   MAP_GROWSDOWN  = $100;       { stack-like segment }
