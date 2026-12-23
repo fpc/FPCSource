@@ -3,8 +3,8 @@
 Optional, manual tool: it is not part of fpmake or the unit tests.
 
   pip install pyyaml jsonpath-rfc9535        (preferably in a virtual environment)
-  fpc -Mobjfpc -Sh -Fusrc -FUlib -FElib test/diff/ourjson.pp
-  python test/diff/diff11.py scalars|merge|path [count] [seed] [--exe path/to/ourjson]
+  fpc -Mobjfpc -Sh -Fusrc -FUlib -FElib tests/diff/ourjson.pp
+  python tests/diff/diff11.py scalars|merge|path [count] [seed] [--exe path/to/ourjson]
 
 scalars  ypoYAML11Scalars against PyYAML (known, intended differences are listed in the README)
 merge    ypoMergeKeys against PyYAML
@@ -35,7 +35,7 @@ def find_ours():
     if os.path.isfile(p):
         return p
     sys.exit('ourjson not found: build it with\n'
-             '  fpc -Mobjfpc -Sh -Fusrc -FUlib -FElib test/diff/ourjson.pp\n'
+             '  fpc -Mobjfpc -Sh -Fusrc -FUlib -FElib tests/diff/ourjson.pp\n'
              'or pass --exe')
 
 

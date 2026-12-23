@@ -1,3 +1,4 @@
+{ %OPT=-Sh -Fcutf8 }
 program testyaml;
 
 {$mode objfpc}{$H+}

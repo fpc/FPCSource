@@ -26,7 +26,7 @@
     </RunParams>
     <Units>
       <Unit>
-        <Filename Value="testyaml.lpr"/>
+        <Filename Value="testyaml.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>

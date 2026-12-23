@@ -19,7 +19,7 @@ upgraded to a complete YAML 1.2.2 implementation with a writer and comment round
 ## Conformance
 
 Checked against the [YAML test suite](https://github.com/yaml/yaml-test-suite) (data release 2022-01-17)
-with `test/yamltestsuite.pp`:
+with `tests/yamltestsuite.pp`:
 
 | Check       | What is verified                                                            | Result    |
 |-------------|-----------------------------------------------------------------------------|-----------|
@@ -224,7 +224,7 @@ Where comments go when the original place cannot be kept:
 - with two comments for one node (`[ # one` followed by `item, # two`), the first becomes a comment line;
 - a comment line is indented like the node that follows it.
 
-`test/yamlfuzz.pp` checks that no comment is ever lost. What it still finds, a few times in 60,000 mutated
+`tests/yamlfuzz.pp` checks that no comment is ever lost. What it still finds, a few times in 60,000 mutated
 inputs, is text that changes layout once more when written a second time (blank lines and comments around
 `? key` entries without a value). The data and the comments are the same in both.
 
@@ -274,7 +274,7 @@ Inside the FPC source tree, the package is built by `fpmake.pp` as before; it in
 
 ```
 mkdir lib
-fpc -Mobjfpc -Sh -Fusrc -FUlib -FElib test/testyaml.lpr   # likewise the other programs in test/ and examples/
+fpc -Mobjfpc -Sh -Fusrc -FUlib -FElib tests/testyaml.pp   # likewise the other programs in tests/ and examples/
 lib/testyaml --all --format=plain
 git clone -b data https://github.com/yaml/yaml-test-suite
 lib/yamltestsuite yaml-test-suite
@@ -284,7 +284,7 @@ lib/yamlpathsuite jsonpath-compliance-test-suite/cts.json
 
 The commands are the same in cmd, PowerShell and sh; only the program names differ, because Windows needs a backslash and the extension in cmd (`lib\testyaml.exe`). Free Pascal does not create the output directory, hence the `mkdir`. The library itself needs no build step apart from this: the units in `src` are compiled with the programs that use them.
 
-`test/yamlfuzz.pp` is a mutation fuzzer: it mutates seed files (for example the test suite) and checks that
+`tests/yamlfuzz.pp` is a mutation fuzzer: it mutates seed files (for example the test suite) and checks that
 parsing never crashes, that written text parses back to the same data, that comments survive, and that
 writing is stable. `yamlfuzz -n 40000 -s 1 -o failures yaml-test-suite` runs in a few seconds;
 `-o` saves every failing input, the same `-s` seed reproduces the same inputs.
@@ -294,9 +294,9 @@ merged pairs agree with their source, that no key is both merged and explicit, a
 same after writing and reading again, with the keys in the same order. After a merged value was changed in code the
 order of keys may differ (the changed pair is written as a key of its own, after the `<<`), so the keys are compared sorted.
 
-`test/diff/` holds an optional differential test against other implementations: `diff11.py scalars|merge`
+`tests/diff/` holds an optional differential test against other implementations: `diff11.py scalars|merge`
 compares `ypoYAML11Scalars` and `ypoMergeKeys` with PyYAML (YAML 1.1) on generated inputs, `diff11.py path` compares
-JSONPath with `jsonpath-rfc9535`, the Python reference implementation. It runs only on request: build `test/diff/ourjson.pp` like the other test programs (it is not part of fpmake), `pip install pyyaml jsonpath-rfc9535`, then `python test/diff/diff11.py path 6000 1`.
+JSONPath with `jsonpath-rfc9535`, the Python reference implementation. It runs only on request: build `tests/diff/ourjson.pp` like the other test programs (it is not part of fpmake), `pip install pyyaml jsonpath-rfc9535`, then `python tests/diff/diff11.py path 6000 1`.
 Differences that are intended: sexagesimal numbers (`1:30`) are not supported, floats like `1e3` are accepted as in
 YAML 1.2, and PyYAML does not accept `-.5`.
 

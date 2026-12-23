@@ -101,7 +101,7 @@ begin
       end;
 
     // Example programs are not compiled by fpmake, their sources are installed with --installexamples.
-    // The tests are in test/ (see README.md).
+    // The tests are in tests/ (see README.md).
     P.ExamplePath.Add('examples');
     T:=P.Targets.AddExampleProgram('dumpyaml.pp');
     T:=P.Targets.AddExampleProgram('yaml2json.pp');
