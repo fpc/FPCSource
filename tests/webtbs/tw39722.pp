@@ -1,5 +1,5 @@
 { %norun }
-{ %opt=-dtest\$FPCCPU -dtest\$FPCOS -dtest\$FPCCPUtest -dtest\$FPCOStest }
+{ %opt=-dtest$FPCCPU -dtest$FPCOS -dtest$FPCCPUtest -dtest$FPCOStest }
 
 begin
 { test the most frequent combinations }
