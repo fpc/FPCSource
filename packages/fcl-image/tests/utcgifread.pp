@@ -79,6 +79,10 @@ type
     procedure TestTheFrameOfASingleImageIsThereToBeRead;
     procedure TestAPlacedFrameIsReadOntoTheScreen;
     procedure TestAPlacedFrameWithoutCompositingKeepsItsOwnSize;
+    // A screen of more than 256 megapixels
+    procedure TestAScreenTooLargeIsRefused;
+    // A screen of more than 256 megapixels, read without compositing
+    procedure TestAScreenTooLargeWithoutCompositingIsNotMade;
   end;
 
   { LZW data written code by code: data that ends early, says too much or
@@ -117,6 +121,12 @@ type
     procedure TestAFullCodeTableStaysAsItIs;
     // LZW code sizes outside 2..11
     procedure TestAWrongCodeSizeIsRefused;
+    // A clear code followed by the end of information code
+    procedure TestAnEndRightAfterTheClearLeavesTheFirstColour;
+    // A frame larger than its LZW data can make
+    procedure TestDataTooShortForTheSizeIsRefused;
+    // A comment extension cut off by the end of the file
+    procedure TestATruncatedExtensionEndsTheFile;
   end;
 
 implementation
@@ -611,6 +621,44 @@ begin
 end;
 
 
+procedure TTestGIFSingleImage.TestAScreenTooLargeIsRefused;
+
+const
+  cSizes: array[0..1, 0..1] of Integer = ((65535, 65535), (16385, 16384));
+
+var
+  I: Integer;
+  lMessage: String;
+
+begin
+  for I := 0 to High(cSizes) do
+    begin
+    BuildPlacedFrame(cSizes[I, 0], cSizes[I, 1], 0, 0);
+    lMessage := '';
+    try
+      FImage.LoadFromStream(FStream, FReader);
+    except
+      on E: Exception do
+        lMessage := E.Message;
+    end;
+    AssertEquals(Format('a screen of %d by %d', [cSizes[I, 0], cSizes[I, 1]]),
+      'GIF screen too large', lMessage);
+    end;
+end;
+
+
+procedure TTestGIFSingleImage.TestAScreenTooLargeWithoutCompositingIsNotMade;
+
+begin
+  BuildPlacedFrame(65535, 65535, 0, 0);
+  FReader.Composite := False;
+  FImage.LoadFromStream(FStream, FReader);
+  AssertEquals('the image is the two pixels the frame holds', 2,
+    FImage.Width);
+  AssertEquals('and two tall', 2, FImage.Height);
+end;
+
+
 { TTestGIFLZWData }
 
 procedure TTestGIFLZWData.SetUp;
@@ -831,7 +879,7 @@ end;
 procedure TTestGIFLZWData.TestAWrongCodeSizeIsRefused;
 
 const
-  cSizes: array[0..3] of Byte = (0, 1, 12, 200);
+  cSizes: array[0..4] of Byte = (0, 1, 12, 13, 200);
 
 var
   I: Integer;
@@ -845,6 +893,64 @@ begin
     AssertEquals(Format('LZW code size %d', [cSizes[I]]),
       'Invalid GIF LZW code size', ReadFrame);
     end;
+end;
+
+
+procedure TTestGIFLZWData.TestAnEndRightAfterTheClearLeavesTheFirstColour;
+
+var
+  X, Y: Integer;
+
+begin
+  AddCode(4, 3);
+  AddCode(5, 3);
+  BuildFrame(4, 4, 2);
+  AssertEquals('the frame is read', '', ReadFrame);
+  for Y := 0 to 3 do
+    for X := 0 to 3 do
+      AssertEquals(Format('pixel %d,%d has the first colour', [X, Y]), Red, ColorAt(X, Y));
+end;
+
+
+procedure TTestGIFLZWData.TestDataTooShortForTheSizeIsRefused;
+
+const
+  cMessage = 'GIF image data too short for its size';
+
+begin
+  // Clear, 0, end: 2 bytes of 3-bit codes, at most 5 codes of 4096 pixels
+  FData := [$44, $01];
+  BuildFrame(20480, 1, 2);
+  AssertEquals('a frame of as many pixels as 5 codes can make is read', '', ReadFrame);
+  BuildFrame(20481, 1, 2);
+  AssertEquals('a frame of one pixel more is refused', cMessage, ReadFrame);
+  BuildFrame(16383, 16383, 2);
+  AssertEquals('a frame of 16383 by 16383 is refused', cMessage, ReadFrame);
+end;
+
+
+procedure TTestGIFLZWData.TestATruncatedExtensionEndsTheFile;
+
+const
+  cHeader: array[0..23] of Byte = (
+    $47, $49, $46, $38, $39, $61, $01, $00, $01, $00, $81, $00, $00,
+    $FF, $00, $00, $00, $FF, $00, $00, $00, $FF, $FF, $FF);
+  cBlockInside: array[0..10] of Byte = (
+    $00, $21, $FE, $08, $70, $61, $72, $74, $69, $61, $6C);
+  cSizeOnly: array[0..4] of Byte = ($00, $21, $FE, $40, $41);
+
+begin
+  FStream.WriteBuffer(cHeader, SizeOf(cHeader));
+  FStream.WriteBuffer(cBlockInside, SizeOf(cBlockInside));
+  FStream.Position := 0;
+  AssertEquals('a file ending inside a comment block is read', '', ReadFrame);
+  AssertEquals('without a frame', 0, FImage.Width);
+  FStream.Clear;
+  FStream.WriteBuffer(cHeader, SizeOf(cHeader));
+  FStream.WriteBuffer(cSizeOnly, SizeOf(cSizeOnly));
+  FStream.Position := 0;
+  AssertEquals('a file ending after the size of a comment block is read', '', ReadFrame);
+  AssertEquals('without a frame either', 0, FImage.Width);
 end;
 
 

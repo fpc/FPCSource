@@ -180,6 +180,10 @@ type
 
 implementation
 
+const
+  // Largest number of pixels of a frame or of the screen
+  cMaxPixels = 256*1024*1024;
+
 { TGifFrame }
 
 destructor TGifFrame.Destroy;
@@ -246,13 +250,9 @@ begin
     end;
     if (FWidth <= 0) or (FWidth > 65535) or (FHeight <= 0) or (FHeight > 65535) then
       raise Exception.Create('Invalid GIF dimensions');
-    if Int64(FWidth) * (Int64(FHeight) + 1) > 256*1024*1024 then
+    if Int64(FWidth) * (Int64(FHeight) + 1) > cMaxPixels then
       raise Exception.Create('GIF image data too large');
     FLineSize:=FWidth*(FHeight+1);
-    // Every frame of an animation comes through here, so the line of the
-    // frame before it is what this grows or shrinks.
-    ReAllocMem(FScanLine,FLineSize);
-    FillChar(FScanLine^, FLineSize, 0);
     If FTransparent then
     begin
       C:=FPalette.Color[FBackground];
@@ -474,6 +474,8 @@ begin
   begin
     // If no previous, we keep transparent. 
     // TODO: A GIF can name a background colour for it
+    if Int64(ScreenWidth) * ScreenHeight > cMaxPixels then
+      raise Exception.Create('GIF screen too large');
     FCanvas.SetSize(ScreenWidth,ScreenHeight);
     C:=colTransparent;
     for Y:=0 to FCanvas.Height-1 do
@@ -686,6 +688,14 @@ begin
     Progress(psRunning, trunc(100.0 * (Stream.position / Stream.size)),
              False, Rect(0,0,0,0), '', ContProgress);
     if not ContProgress then exit(false);
+
+    // A code takes at least FInitialCodeSize+1 bits and makes at most 4096 pixels
+    if Int64(FWidth) * FHeight > (Int64(PackedSize) * 8 div (FInitialCodeSize + 1)) * 4096 then
+      raise Exception.Create('GIF image data too short for its size');
+    // Every frame of an animation comes through here, so the line of the
+    // frame before it is what this grows or shrinks.
+    ReAllocMem(FScanLine,FLineSize);
+    FillChar(FScanLine^, FLineSize, 0);
 
     SourcePtr:=DataComp;
     Target := FScanLine;
