@@ -404,12 +404,11 @@ implementation
       end;
 
 
-    procedure readinterfaceiid;
+    { sets the GUID to the constant p, and frees p }
+    procedure setinterfaceiid(p : tnode);
       var
-        p : tnode;
         valid : boolean;
       begin
-        p:=comp_expr([ef_accept_equal]);
         if p.nodetype=stringconstn then
           begin
             stringdispose(current_objectdef.iidstr);
@@ -423,7 +422,6 @@ implementation
         else
           Message(parser_e_illegal_expression);
         p.free;
-        p := nil;
       end;
 
     procedure get_cpp_or_java_class_external_status(od: tobjectdef);
@@ -841,14 +839,31 @@ implementation
           current_objectdef.extendeddef:=hdef;
       end;
 
-    procedure parse_guid;
+    { reads the optional GUID of an interface. Without one, the first bracket
+      can hold attributes of the first member, which are added to rtti_attrs_def }
+    procedure parse_guid(var rtti_attrs_def: trtti_attribute_list);
+      var
+        p: tnode;
+        flags: texprflags;
       begin
-        { read GUID }
         if (current_objectdef.objecttype in [odt_interfacecom,odt_interfacecorba,odt_dispinterface]) and
            try_to_consume(_LECKKLAMMER) then
           begin
-            readinterfaceiid;
-            consume(_RECKKLAMMER);
+            flags:=[ef_accept_equal];
+            { a dispinterface must have a GUID }
+            if (m_prefixed_attributes in current_settings.modeswitches) and
+               (current_objectdef.objecttype<>odt_dispinterface) then
+              include(flags,ef_check_attr_suffix);
+            p:=comp_expr(flags);
+            if (ef_check_attr_suffix in flags) and
+               (p.nodetype=typen) and
+               is_system_custom_attribute_descendant(p.resultdef) then
+              parse_rttiattributes(rtti_attrs_def,nil,p)
+            else
+              begin
+                setinterfaceiid(p);
+                consume(_RECKKLAMMER);
+              end;
           end
         else if (current_objectdef.objecttype=odt_dispinterface) then
           message(parser_e_dispinterface_needs_a_guid);
@@ -1071,7 +1086,8 @@ implementation
       end;
 
 
-    procedure parse_object_members;
+    { rtti_attrs_def: the attributes of the first member that were read already }
+    procedure parse_object_members(rtti_attrs_def: trtti_attribute_list);
 
       var
         typedconstswritable: boolean;
@@ -1081,7 +1097,6 @@ implementation
         threadvar_fields : boolean;
         vdoptions: tvar_dec_options;
         fieldlist: tfpobjectlist;
-        rtti_attrs_def: trtti_attribute_list;
         attr_element_count,fldCount : Integer;
         method_def : tprocdef;
 
@@ -1223,7 +1238,6 @@ implementation
         class_fields:=false;
         is_final:=false;
         final_fields:=false;
-        rtti_attrs_def:=nil;
         hadgeneric:=false;
         threadvar_fields:=false;
         object_member_blocktype:=bt_general;
@@ -1531,6 +1545,7 @@ implementation
         s: TSymStr;
         st: TSymtable;
         olddef: tdef;
+        rtti_attrs_def: trtti_attribute_list;
       begin
         old_current_structdef:=current_structdef;
         old_current_genericdef:=current_genericdef;
@@ -1736,9 +1751,6 @@ implementation
                 (oo_is_invokable in tobjectdef(current_objectdef.childof).objectoptions) then
               include(current_objectdef.objectoptions,oo_is_invokable);
 
-            { parse optional GUID for interfaces }
-            parse_guid;
-
             { classes can handle links to themself not only inside type blocks
               but in const blocks too. Additionally this is needed to parse parameters that are
               specializations of the currently parsed type in basically everything except C++ and
@@ -1753,6 +1765,11 @@ implementation
               end
             else
               olddef:=nil;
+
+            { parse optional GUID for interfaces, or attributes of the first
+              member, which can refer to the interface itself }
+            rtti_attrs_def:=nil;
+            parse_guid(rtti_attrs_def);
 
             { if set explicitly, apply $RTTI directive to current object }
             if current_module.rtti_directive.clause<>rtc_none then
@@ -1771,7 +1788,7 @@ implementation
               current_objectdef.insertvmt;
 
             { parse and insert object members }
-            parse_object_members;
+            parse_object_members(rtti_attrs_def);
 
             if assigned(olddef) then
               begin

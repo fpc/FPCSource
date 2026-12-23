@@ -47,8 +47,10 @@ interface
     procedure property_dec;
     procedure resourcestring_dec(out had_generic:boolean);
     { ref_found, when given, is set if the list holds the system unit's RefAttribute (Delphi's Ref),
-      which is not added to rtti_attrs_def }
-    procedure parse_rttiattributes(var rtti_attrs_def:trtti_attribute_list;ref_found:pboolean=nil);
+      which is not added to rtti_attrs_def.
+      first_class, when given, is the class of the first attribute: it and the opening bracket have
+      been read already }
+    procedure parse_rttiattributes(var rtti_attrs_def:trtti_attribute_list;ref_found:pboolean=nil;first_class:tnode=nil);
     { gives a specialization the attributes written on its generic's declaration }
     procedure specialize_rtti_attributes(genericdef,specialization:tstoreddef);
     function parse_forward_declaration(sym:tsym;gentypename,genorgtypename:tidstring;genericdef:tdef;generictypelist:tfphashobjectlist;out newtype:ttypesym):tdef;
@@ -76,13 +78,6 @@ implementation
        { cpu-information }
        cpuinfo
        ;
-
-    function is_system_custom_attribute_descendant(def:tdef):boolean;
-    begin
-      if not assigned(class_tcustomattribute) then
-        class_tcustomattribute:=tobjectdef(search_system_type('TCUSTOMATTRIBUTE').typedef);
-      Result:=def_is_related(def,class_tcustomattribute);
-    end;
 
     function readconstant(const orgname:string;const filepos:tfileposinfo; out nodetype: tnodetype):tconstsym;
       var
@@ -443,7 +438,7 @@ implementation
          internalerror(2012111101);
       end;
 
-    procedure parse_rttiattributes(var rtti_attrs_def:trtti_attribute_list;ref_found:pboolean);
+    procedure parse_rttiattributes(var rtti_attrs_def:trtti_attribute_list;ref_found:pboolean;first_class:tnode);
 
       function read_attr_paras:tnode;
         var
@@ -567,7 +562,8 @@ implementation
         asclass,
         parasok : boolean;
       begin
-        consume(_LECKKLAMMER);
+        if not assigned(first_class) then
+          consume(_LECKKLAMMER);
         if assigned(ref_found) then
           refsym:=try_search_system_type('REFATTRIBUTE')
         else
@@ -575,7 +571,13 @@ implementation
 
         repeat
           { Parse attribute type }
-          p:=factor(false,[ef_type_only,ef_check_attr_suffix]);
+          if assigned(first_class) then
+            begin
+              p:=first_class;
+              first_class:=nil;
+            end
+          else
+            p:=factor(false,[ef_type_only,ef_check_attr_suffix]);
           if p.nodetype=typen then
             begin
               typesym:=ttypesym(ttypenode(p).typesym);

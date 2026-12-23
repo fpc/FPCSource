@@ -187,6 +187,9 @@ interface
     { - objectdef: if it inherits from otherdef or they are equal              }
     function def_is_related(curdef,otherdef:tdef):boolean;
 
+    { whether def is a class that descends from the system unit's TCustomAttribute }
+    function is_system_custom_attribute_descendant(def:tdef):boolean;
+
     { Checks whether two defs for parameters or result types of a generic }
     { routine can be considered as equal. Requires the symtables of the   }
     { procdefs the parameters defs shall belong to.                       }
@@ -2981,6 +2984,14 @@ implementation
           else
             result:=false;
         end;
+      end;
+
+
+    function is_system_custom_attribute_descendant(def:tdef):boolean;
+      begin
+        if not assigned(class_tcustomattribute) then
+          class_tcustomattribute:=tobjectdef(search_system_type('TCUSTOMATTRIBUTE').typedef);
+        result:=def_is_related(def,class_tcustomattribute);
       end;
 
 

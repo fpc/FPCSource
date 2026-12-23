@@ -36,6 +36,9 @@ interface
         ef_accept_equal,
         ef_type_only,
         ef_had_specialize,
+        { an identifier can name an attribute class without its suffix. Without
+          ef_type_only, an attribute class gives its type node, with the
+          arguments still to be read, and anything else is an expression }
         ef_check_attr_suffix
       );
       texprflags = set of texprflag;
@@ -88,6 +91,10 @@ implementation
        scanner,
        pbase,pinline,ptype,pgenutil,psub,procinfo,cpuinfo
        ;
+
+    const
+       { what can follow the class of an attribute }
+       tokens_after_attribute_class = [_RECKKLAMMER,_COMMA,_LKLAMMER];
 
     function sub_expr(pred_level:Toperator_precedence;flags:texprflags;factornode:tnode):tnode;forward;
     procedure parse_unambiguous_inline_specialization(var p1:tnode;flags:texprflags);forward;
@@ -3205,6 +3212,19 @@ implementation
 
 
     function factor_handle_sym(srsym:tsym;srsymtable:tsymtable;var again:boolean;getaddr:boolean;unit_found:boolean;flags:texprflags;var spezcontext:tspecializationcontext):tnode;
+
+      { whether only the type itself is read, and no cast to it }
+      function typeonly(def:tdef):boolean;
+        begin
+          result:=(ef_type_only in flags) or
+            (
+              (ef_check_attr_suffix in flags) and
+              (current_scanner.token in tokens_after_attribute_class) and
+              is_class(def) and
+              is_system_custom_attribute_descendant(def)
+            );
+        end;
+
       var
         hdef : tdef;
         pd : tprocdef;
@@ -3321,7 +3341,7 @@ implementation
                              if srsym.typ<>typesym then
                                internalerror(2015071705);
                              hdef:=ttypesym(srsym).typedef;
-                             result:=handle_factor_typenode(hdef,getaddr,again,srsym,ef_type_only in flags);
+                             result:=handle_factor_typenode(hdef,getaddr,again,srsym,typeonly(hdef));
                            end;
                        end
                      else
@@ -3333,7 +3353,7 @@ implementation
                      if ((hdef=cvarianttype) or (hdef=colevarianttype)) and
                         not(cs_compilesystem in current_settings.moduleswitches) then
                        include(current_module.moduleflags,mf_uses_variants);
-                     result:=handle_factor_typenode(hdef,getaddr,again,srsym,ef_type_only in flags);
+                     result:=handle_factor_typenode(hdef,getaddr,again,srsym,typeonly(hdef));
                    end;
                end;
             end;
@@ -3618,8 +3638,10 @@ implementation
            end;
 
          var
-           srsym: tsym;
-           srsymtable: TSymtable;
+           srsym,
+           attrsym: tsym;
+           srsymtable,
+           attrsymtable: TSymtable;
            hdef: tdef;
            orgstoredpattern,
            storedpattern: string;
@@ -3674,12 +3696,12 @@ implementation
                srsym:=nil;
                if ef_check_attr_suffix in flags then
                  begin
-                   if not (ef_type_only in flags) then
-                     internalerror(2019063001);
                    consume(_ID);
                    consumeid:=false;
-                   if current_scanner.token<>_POINT then
-                     searchsym_type(storedpattern+custom_attribute_suffix,srsym,srsymtable);
+                   if (current_scanner.token<>_POINT) and
+                      searchsym_type(storedpattern+custom_attribute_suffix,srsym,srsymtable) and
+                      (srsym.typ<>typesym) then
+                     srsym:=nil;
                  end;
                if not assigned(srsym) then
                  begin
@@ -3717,6 +3739,35 @@ implementation
                    { store the position of the token before consuming it }
                    tokenpos:=current_filepos;
                    consume(t);
+                 end;
+               { where an expression can stand as well, the name as written is
+                 used, unless the one with the suffix is an attribute class and the
+                 next token can follow one, or it is a generic to be specialized
+                 and the name as written is none }
+               if ([ef_type_only,ef_check_attr_suffix]*flags=[ef_check_attr_suffix]) and
+                   assigned(srsym) and
+                   (srsym.name=storedpattern+custom_attribute_suffix) and
+                   not (
+                     (current_scanner.token in tokens_after_attribute_class) and
+                     (srsym.typ=typesym) and
+                     is_class(ttypesym(srsym).typedef) and
+                     is_system_custom_attribute_descendant(ttypesym(srsym).typedef)
+                   ) then
+                 begin
+                   attrsym:=srsym;
+                   attrsymtable:=srsymtable;
+                   if unit_found then
+                     searchsym_in_module(find_module_from_symtable(attrsymtable),storedpattern,srsym,srsymtable)
+                   else
+                     searchsym(storedpattern,srsym,srsymtable);
+                   if (current_scanner.token in [_LT,_LSHARPBRACKET]) and
+                      (attrsym.typ=typesym) and
+                      (sp_generic_dummy in attrsym.symoptions) and
+                      not (assigned(srsym) and (sp_generic_dummy in srsym.symoptions)) then
+                     begin
+                       srsym:=attrsym;
+                       srsymtable:=attrsymtable;
+                     end;
                  end;
                { named parameter support }
                found_arg_name:=false;
@@ -5189,7 +5240,7 @@ implementation
              if pred_level=highest_precedence then
                p2:=factor(false,[])
              else
-               p2:=sub_expr(succ(pred_level),flags+[ef_accept_equal],nil);
+               p2:=sub_expr(succ(pred_level),flags-[ef_check_attr_suffix]+[ef_accept_equal],nil);
              case oldt of
                _PLUS :
                  p1:=caddnode.create(addn,p1,p2);
