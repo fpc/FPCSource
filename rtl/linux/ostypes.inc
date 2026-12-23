@@ -362,9 +362,19 @@ CONST
     O_NDELAY  =     O_NONBLOCK;
     O_DSYNC   =      $1000;
     O_SYNC    =    $100000 or O_DSYNC;
+{$if defined(cpuarm) or defined(cpuaarch64) or defined(cpum68k)}
+    O_DIRECTORY =    $4000;
+    O_NOFOLLOW =     $8000;
+    O_DIRECT  =     $10000;
+{$elseif defined(cpupowerpc) or defined(cpupowerpc64)}
+    O_DIRECTORY =    $4000;
+    O_NOFOLLOW =     $8000;
+    O_DIRECT  =     $20000;
+{$else}
     O_DIRECT  =      $4000;
     O_DIRECTORY =   $10000;
     O_NOFOLLOW =    $20000;
+{$endif}
 {$endif not cpumips}
     O_CLOEXEC =     $80000;
 {$endif not (cpusparc or cpusparc64)}
@@ -390,10 +400,10 @@ CONST
 {$if defined(cpusparc) or defined(cpusparc64)}
     O_LARGEFILE =   $40000;
 {$endif}
-{$if defined(cpupowerpc)}
+{$if defined(cpupowerpc) or defined(cpupowerpc64)}
     O_LARGEFILE =   $10000;
 {$endif}
-{$if defined(cpui386) or defined(cpux86_64) or defined(cpuia64) or defined(cpuxtensa) or defined(cpuriscv32) or defined(loongarch64)}
+{$if defined(cpui386) or defined(cpux86_64) or defined(cpuia64) or defined(cpuxtensa) or defined(cpuriscv32) or defined(cpuloongarch64)}
     O_LARGEFILE =    $8000;
 {$endif}
 {$if defined(cpumips) or defined(cpumipsel)}
@@ -451,6 +461,13 @@ CONST
   MAP_DENYWRITE  = $800;       { ETXTBSY }
   MAP_EXECUTABLE = $1000;      { mark it as an executable }
   MAP_LOCKED     = $100;       { pages are locked }
+  MAP_NORESERVE  = $40;        { don't check for reservations }
+ {$elseif defined(cpupowerpc) or defined(cpupowerpc64)}
+  MAP_ANONYMOUS  = $20;
+  MAP_GROWSDOWN  = $100;       { stack-like segment }
+  MAP_DENYWRITE  = $800;       { ETXTBSY }
+  MAP_EXECUTABLE = $1000;      { mark it as an executable }
+  MAP_LOCKED     = $80;        { pages are locked }
   MAP_NORESERVE  = $40;        { don't check for reservations }
  {$else}
   MAP_ANONYMOUS  = $20;
