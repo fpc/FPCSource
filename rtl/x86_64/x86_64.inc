@@ -108,7 +108,7 @@ asm
 end;
 
 procedure Move_RepMovsB; assembler; nostackframe;
-{ rcx = src - dst, rdx = (dst + count) and -16, r8 = (dst + count) and -16 - dst, r9 = dst + count, xmm5 = last 16 bytes of src. }
+{ rcx = src - dst, rdx = (dst + count - 1) and -16, r8 = (dst + count - 1) and -16 - dst - 32, r9 = dst + count, xmm5 = last 16 bytes of src. }
 asm
 {$ifdef FPC_ABI_WIN64}
     push   %rsi
@@ -158,17 +158,16 @@ asm
 .LTail:
     sub    %rax, %r8             { r8 = remaining }
     sub    %r8, %rdx             { rdx = dest }
-{$ifdef FPC_ABI_WIN64}           { Jumping to the Move will violate the SEH rules on the function epilogue, so has to rep movsb the tail, too... }
+{ Win64: jumping to Move would violate the SEH rules on the function epilogue, so has to rep movsb the tail, too...
+  SysV: can jump to Move after setting correct arguments in correct registers, but rep movsb reuses the source code. ^^" }
     lea    (%rax,%rdx), %rsi     { rsi = src = rep movsb source }
     mov    %rdx, %rdi            { rdi = dst = rep movsb dest }
     mov    %r8, %rcx             { rcx = remaining = rep movsb count }
     rep movsb
+{$ifdef FPC_ABI_WIN64}
     pop    %rdi
     pop    %rsi
-{$else}
-    lea    (%rax,%rdx), %rcx     { rcx = src }
-    jmp    Move                  { Remaining piece ("a" in the example above). }
-{$endif}
+{$endif FPC_ABI_WIN64}
 end;
 {$endif move_use_fast_repmovstos}
 
