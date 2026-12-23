@@ -599,20 +599,13 @@ unit raatt;
                        actasmtoken:=AS_INTNUM;
                        exit;
                      end;
-                   '1'..'7': { octal }
-                     begin
-                       actasmpattern:=actasmpattern + c;
+                   else { octal, zero as well }
+                     Begin
                        while c in ['0'..'7'] do
                         Begin
                           actasmpattern:=actasmpattern + c;
                           c:=current_scanner.asmgetchar;
                         end;
-                       actasmpattern:=tostr(ParseVal(actasmpattern,8));
-                       actasmtoken:=AS_INTNUM;
-                       exit;
-                     end;
-                   else { octal number zero value...}
-                     Begin
                        actasmpattern:=tostr(ParseVal(actasmpattern,8));
                        actasmtoken:=AS_INTNUM;
                        exit;
