@@ -461,6 +461,8 @@ Const
   SInteger = 'Integer';
   SLargeInt = 'LargeInt';
   SLongWord = 'LongWord';
+  SSQLTimeStamp = 'SQLTimeStamp';
+  SSQLTimeStampOffset = 'SQLTimeStampOffset';
   SVariant = 'Variant';
   SString = 'String';
   SBytes = 'Bytes';
@@ -655,6 +657,18 @@ end;
 function TField.GetAsSingle: Single;
 begin
   Result := GetAsFloat;
+end;
+
+function TField.GetAsSQLTimeStamp: TSQLTimeStamp;
+
+begin
+  raise AccessError(SSQLTimeStamp);
+end;
+
+function TField.GetAsSQLTimeStampOffset: TSQLTimeStampOffset;
+
+begin
+  raise AccessError(SSQLTimeStampOffset);
 end;
 
 function TField.GetAsLargeInt: Largeint;
@@ -1056,6 +1070,18 @@ end;
 procedure TField.SetAsSingle(AValue: Single);
 begin
   SetAsFloat(AValue);
+end;
+
+procedure TField.SetAsSQLTimeStamp(const AValue: TSQLTimeStamp);
+
+begin
+  raise AccessError(SSQLTimeStamp);
+end;
+
+procedure TField.SetAsSQLTimeStampOffset(const AValue: TSQLTimeStampOffset);
+
+begin
+  raise AccessError(SSQLTimeStampOffset);
 end;
 
 procedure TField.SetAsExtended(AValue: Extended);
@@ -1462,6 +1488,12 @@ begin
   Result:=StrToDateTime(GetAsString);
 end;
 
+function TStringField.GetAsSQLTimeStamp: TSQLTimeStamp;
+
+begin
+  Result:=StrToSQLTimeStamp(GetAsString);
+end;
+
 function TStringField.GetAsFloat: Double;
 
 begin
@@ -1626,6 +1658,12 @@ procedure TStringField.SetAsDateTime(AValue: TDateTime);
 
 begin
   SetAsString(DateTimeToStr(AValue));
+end;
+
+procedure TStringField.SetAsSQLTimeStamp(const AValue: TSQLTimeStamp);
+
+begin
+  SetAsString(SQLTimeStampToStr('',AValue));
 end;
 
 procedure TStringField.SetAsFloat(AValue: Double);
@@ -3223,6 +3261,13 @@ begin
 end;
 
 
+function TDateTimeField.GetAsSQLTimeStamp: TSQLTimeStamp;
+
+begin
+  Result:=DateTimeToSQLTimeStamp(GetAsDateTime);
+end;
+
+
 function TDateTimeField.GetAsString: string;
 
 begin
@@ -3272,6 +3317,13 @@ procedure TDateTimeField.SetAsFloat(AValue: Double);
 
 begin
   SetAsDateTime(AValue);
+end;
+
+
+procedure TDateTimeField.SetAsSQLTimeStamp(const AValue: TSQLTimeStamp);
+
+begin
+  SetAsDateTime(SQLTimeStampToDateTime(AValue));
 end;
 
 
@@ -3329,6 +3381,226 @@ begin
     end;
 end;
 
+
+
+{ TSQLTimeStampField }
+
+constructor TSQLTimeStampField.Create(AOwner: TComponent);
+
+begin
+  inherited Create(AOwner);
+  SetDataType(ftTimeStamp);
+end;
+
+procedure TSQLTimeStampField.SetFieldType(AValue: TFieldType);
+
+begin
+  if (AValue in [ftTimeStamp,ftOraTimeStamp]) and (DataType<>ftTimeStampOffset) then
+    SetDataType(AValue);
+end;
+
+procedure TSQLTimeStampField.SetDisplayFormat(const AValue: string);
+
+begin
+  if FDisplayFormat=AValue then
+    exit;
+  FDisplayFormat:=AValue;
+  PropertyChanged(True);
+end;
+
+function TSQLTimeStampField.GetAsDateTime: TDateTime;
+
+begin
+  Result:=SQLTimeStampToDateTime(GetAsSQLTimeStamp);
+end;
+
+function TSQLTimeStampField.GetAsFloat: Double;
+
+begin
+  Result:=GetAsDateTime;
+end;
+
+function TSQLTimeStampField.GetAsSQLTimeStamp: TSQLTimeStamp;
+
+begin
+  if not GetData(@Result) then
+    Result:=NullSQLTimeStamp;
+end;
+
+function TSQLTimeStampField.GetAsString: string;
+
+begin
+  GetText(Result,False);
+end;
+
+function TSQLTimeStampField.GetAsVariant: variant;
+
+var
+  lValue: TSQLTimeStamp;
+
+begin
+  if GetData(@lValue) then
+    Result:=VarSQLTimeStampCreate(lValue)
+  else
+    Result:=Null;
+end;
+
+function TSQLTimeStampField.GetDataSize: Integer;
+
+begin
+  Result:=SizeOf(TSQLTimeStamp);
+end;
+
+procedure TSQLTimeStampField.GetText(var AText: string; ADisplayText: Boolean);
+
+var
+  lValue: TSQLTimeStamp;
+
+begin
+  if not GetData(@lValue) then
+    AText:=''
+  else if ADisplayText then
+    AText:=SQLTimeStampToStr(FDisplayFormat,lValue)
+  else
+    AText:=SQLTimeStampToStr('',lValue);
+end;
+
+procedure TSQLTimeStampField.SetAsDateTime(AValue: TDateTime);
+
+begin
+  SetAsSQLTimeStamp(DateTimeToSQLTimeStamp(AValue));
+end;
+
+procedure TSQLTimeStampField.SetAsFloat(AValue: Double);
+
+begin
+  SetAsDateTime(AValue);
+end;
+
+procedure TSQLTimeStampField.SetAsSQLTimeStamp(const AValue: TSQLTimeStamp);
+
+begin
+  SetData(@AValue);
+end;
+
+procedure TSQLTimeStampField.SetAsString(const AValue: string);
+
+begin
+  if AValue='' then
+    Clear
+  else
+    SetAsSQLTimeStamp(StrToSQLTimeStamp(AValue));
+end;
+
+procedure TSQLTimeStampField.SetVarValue(const AValue: Variant);
+
+begin
+  SetAsSQLTimeStamp(VarToSQLTimeStamp(AValue));
+end;
+
+{ TSQLTimeStampOffsetField }
+
+constructor TSQLTimeStampOffsetField.Create(AOwner: TComponent);
+
+begin
+  inherited Create(AOwner);
+  SetDataType(ftTimeStampOffset);
+end;
+
+function TSQLTimeStampOffsetField.GetAsDateTime: TDateTime;
+
+var
+  lValue: TSQLTimeStampOffset;
+
+begin
+  if GetData(@lValue) then
+    Result:=SQLTimeStampOffsetToDateTime(lValue)
+  else
+    Result:=0;
+end;
+
+function TSQLTimeStampOffsetField.GetAsSQLTimeStamp: TSQLTimeStamp;
+
+var
+  lValue: TSQLTimeStampOffset;
+
+begin
+  // The time in the zone of the offset, as in Delphi
+  lValue:=GetAsSQLTimeStampOffset;
+  Result:=PSQLTimeStamp(@lValue)^;
+end;
+
+function TSQLTimeStampOffsetField.GetAsSQLTimeStampOffset: TSQLTimeStampOffset;
+
+begin
+  if not GetData(@Result) then
+    Result:=NullSQLTimeStampOffset;
+end;
+
+function TSQLTimeStampOffsetField.GetAsVariant: variant;
+
+var
+  lValue: TSQLTimeStampOffset;
+
+begin
+  if GetData(@lValue) then
+    Result:=VarSQLTimeStampOffsetCreate(lValue)
+  else
+    Result:=Null;
+end;
+
+function TSQLTimeStampOffsetField.GetDataSize: Integer;
+
+begin
+  Result:=SizeOf(TSQLTimeStampOffset);
+end;
+
+procedure TSQLTimeStampOffsetField.GetText(var AText: string; ADisplayText: Boolean);
+
+var
+  lValue: TSQLTimeStampOffset;
+
+begin
+  if not GetData(@lValue) then
+    AText:=''
+  else if ADisplayText then
+    AText:=SQLTimeStampOffsetToStr(DisplayFormat,lValue)
+  else
+    AText:=SQLTimeStampOffsetToStr('',lValue);
+end;
+
+procedure TSQLTimeStampOffsetField.SetAsDateTime(AValue: TDateTime);
+
+begin
+  SetAsSQLTimeStampOffset(DateTimeToSQLTimeStampOffset(AValue));
+end;
+
+procedure TSQLTimeStampOffsetField.SetAsSQLTimeStamp(const AValue: TSQLTimeStamp);
+
+begin
+  SetAsSQLTimeStampOffset(UTCToOffset(AValue));
+end;
+
+procedure TSQLTimeStampOffsetField.SetAsSQLTimeStampOffset(const AValue: TSQLTimeStampOffset);
+
+begin
+  SetData(@AValue);
+end;
+
+procedure TSQLTimeStampOffsetField.SetAsString(const AValue: string);
+
+begin
+  if AValue='' then
+    Clear
+  else
+    SetAsSQLTimeStampOffset(StrToSQLTimeStampOffset(AValue));
+end;
+
+procedure TSQLTimeStampOffsetField.SetVarValue(const AValue: Variant);
+
+begin
+  SetAsSQLTimeStampOffset(VarToSQLTimeStampOffset(AValue));
+end;
 
 
 { TBinaryField }
@@ -4429,6 +4701,11 @@ begin
   Result := GetAsVariant;
 end;
 
+function TVariantField.GetAsSQLTimeStamp: TSQLTimeStamp;
+begin
+  Result := VarToSQLTimeStamp(GetAsVariant);
+end;
+
 function TVariantField.GetAsString: string;
 begin
   Result := VarToStr(GetAsVariant);
@@ -4463,6 +4740,11 @@ end;
 procedure TVariantField.SetAsInteger(AValue: Longint);
 begin
   SetVarValue(aValue);
+end;
+
+procedure TVariantField.SetAsSQLTimeStamp(const aValue: TSQLTimeStamp);
+begin
+  SetVarValue(VarSQLTimeStampCreate(aValue));
 end;
 
 procedure TVariantField.SetAsString(const aValue: string);

@@ -878,9 +878,9 @@ procedure RegisterDatapacketReader(ADatapacketReaderClass : TDatapacketReaderCla
 implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
-uses System.Variants, Data.Consts, Data.FMTBcd, System.StrUtils;
+uses System.Variants, Data.Consts, Data.FMTBcd, Data.SqlTimSt, System.StrUtils;
 {$ELSE FPC_DOTTEDUNITS}
-uses variants, dbconst, FmtBCD, strutils;
+uses variants, dbconst, FmtBCD, SqlTimSt, strutils;
 {$ENDIF FPC_DOTTEDUNITS}
 
 Const
@@ -1025,6 +1025,16 @@ end;
 function DBCompareBCD(subValue, aValue: pointer; size: integer; options: TLocateOptions): LargeInt;
 begin
   result:=BCDCompare(PBCD(subValue)^, PBCD(aValue)^);
+end;
+
+function DBCompareSQLTimeStamp(subValue, aValue: pointer; size: integer; options: TLocateOptions): LargeInt;
+begin
+  result:=CompareSQLTimeStamp(PSQLTimeStamp(subValue)^, PSQLTimeStamp(aValue)^);
+end;
+
+function DBCompareSQLTimeStampOffset(subValue, aValue: pointer; size: integer; options: TLocateOptions): LargeInt;
+begin
+  result:=CompareSQLTimeStampOffset(PSQLTimeStampOffset(subValue)^, PSQLTimeStampOffset(aValue)^);
 end;
 
 function DBCompareBytes(subValue, aValue: pointer; size: integer; options: TLocateOptions): LargeInt;
@@ -1889,8 +1899,10 @@ begin
                  ftLongWord : F1.AsLongWord:=F2.AsLongWord;
                  ftDate     : F1.AsDateTime:=F2.AsDateTime;
                  ftTime     : F1.AsDateTime:=F2.AsDateTime;
-                 ftTimestamp,
                  ftDateTime : F1.AsDateTime:=F2.AsDateTime;
+                 ftTimeStamp,
+                 ftOraTimeStamp    : F1.AsSQLTimeStamp:=F2.AsSQLTimeStamp;
+                 ftTimeStampOffset : F1.AsSQLTimeStampOffset:=F2.AsSQLTimeStampOffset;
                  ftCurrency : F1.AsCurrency:=F2.AsCurrency;
                  ftBCD,
                  ftFmtBCD   : F1.AsBCD:=F2.AsBCD;
@@ -2440,6 +2452,10 @@ begin
         ACompareRec.CompareFunc := @DBCompareDouble;
       ftFmtBCD:
         ACompareRec.CompareFunc := @DBCompareBCD;
+      ftTimeStamp, ftOraTimeStamp:
+        ACompareRec.CompareFunc := @DBCompareSQLTimeStamp;
+      ftTimeStampOffset:
+        ACompareRec.CompareFunc := @DBCompareSQLTimeStampOffset;
       ftVarBytes:
         ACompareRec.CompareFunc := @DBCompareVarBytes;
       ftBytes:
@@ -2818,6 +2834,9 @@ begin
       ftDataSet  : result := sizeof(TBufBlobField);
     ftExtended   : Result := sizeof(Extended);
     ftSingle     : Result := sizeof(Single);
+    ftTimeStamp,
+      ftOraTimeStamp : Result := sizeof(TSQLTimeStamp);
+    ftTimeStampOffset : Result := sizeof(TSQLTimeStampOffset);
     ftADT,
       ftArray    : Result := GetObjectFieldSize(FieldDef);
   else

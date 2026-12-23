@@ -745,7 +745,8 @@ begin
     begin
     case DT of
       ftDate, ftTime, ftDateTime: TDateTimeRec(aDest^) := DateTimeToDateTimeRec(DT, TDateTime(aSource^));
-      ftTimeStamp               : TTimeStamp(aDest^) := TTimeStamp(aSource^);
+      ftTimeStamp, ftOraTimeStamp: TSQLTimeStamp(aDest^) := TSQLTimeStamp(aSource^);
+      ftTimeStampOffset         : TSQLTimeStampOffset(aDest^) := TSQLTimeStampOffset(aSource^);
       ftBCD                     : TBCD(aDest^) := CurrToBCD(Currency(aSource^));
       ftFMTBCD                  : TBcd(aDest^) := TBcd(aSource^);
   // See notes from mantis bug-report 8204 for more information
@@ -758,7 +759,8 @@ begin
     begin
     case DT of
       ftDate, ftTime, ftDateTime: TDateTime(aDest^) := DateTimeRecToDateTime(DT, TDateTimeRec(aSource^));
-      ftTimeStamp               : TTimeStamp(aDest^) := TTimeStamp(aSource^);
+      ftTimeStamp, ftOraTimeStamp: TSQLTimeStamp(aDest^) := TSQLTimeStamp(aSource^);
+      ftTimeStampOffset         : TSQLTimeStampOffset(aDest^) := TSQLTimeStampOffset(aSource^);
       ftBCD                     : BCDToCurr(TBCD(aSource^),Currency(aDest^));
       ftFMTBCD                  : TBcd(aDest^) := TBcd(aSource^);
   //    ftBytes                   : ;

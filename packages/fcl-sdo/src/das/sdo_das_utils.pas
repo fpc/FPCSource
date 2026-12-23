@@ -73,6 +73,10 @@ const
     , StringType
     {$IFEND}
     // ftSingle
+    {$IF Declared(ftTimeStampOffset)}
+    , StringType
+    {$IFEND}
+    // ftTimeStampOffset
     {$ELSE}
     , StringType, StringType, StringType, StringType, StringType, StringType
     // ftConnection, ftParams, ftStream, ftTimeStampOffset, ftObject, ftSingle

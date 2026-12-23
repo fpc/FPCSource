@@ -1550,7 +1550,8 @@ Const
      rftUnknown, rftString, rftDateTime, rftFloat, rftString, rftString       // ftIDispatch, ftGuid, ftTimeStamp, ftFMTBcd, ftFixedWideChar, ftWideMemo
 {$IFNDEF VER3_2_2}
      ,rftDateTime, rftDateTime, rftInteger, rftInteger, rftInteger, rftFloat,  // ftOraTimeStamp, ftOraInterval, ftLongWord, ftShortint, ftByte, ftExtended
-     rftFloat // Single
+     rftFloat, // Single
+     rftDateTime // ftTimeStampOffset
 {$ENDIF}
      );
 

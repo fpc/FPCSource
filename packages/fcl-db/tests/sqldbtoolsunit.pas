@@ -148,7 +148,8 @@ const
       {ftShortint} '',
       {ftByte} '',
       {ftExtended} '',
-      {ftSingle} ''
+      {ftSingle} '',
+      {ftTimeStampOffset} ''
     );
 
   // names as returned by ODBC SQLGetInfo(..., SQL_DBMS_NAME, ...) and GetConnectionInfo(citServerType)

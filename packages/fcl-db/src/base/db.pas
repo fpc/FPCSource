@@ -25,9 +25,9 @@ unit DB;
 interface
 
 {$IFDEF FPC_DOTTEDUNITS}
-uses System.Classes,System.SysUtils,System.Variants,Data.FMTBcd,System.Maskutils;
+uses System.Classes,System.SysUtils,System.Variants,Data.FMTBcd,System.Maskutils,Data.SqlTimSt;
 {$ELSE FPC_DOTTEDUNITS}
-uses Classes,SysUtils,Variants,FmtBCD,MaskUtils;
+uses Classes,SysUtils,Variants,FmtBCD,MaskUtils,SqlTimSt;
 {$ENDIF FPC_DOTTEDUNITS}
 
 const
@@ -126,7 +126,7 @@ type
     ftDataSet, ftOraBlob, ftOraClob, ftVariant, ftInterface,
     ftIDispatch, ftGuid, ftTimeStamp, ftFMTBcd, ftFixedWideChar, ftWideMemo,
     ftOraTimeStamp, ftOraInterval, ftLongWord, ftShortint, ftByte, ftExtended,
-    ftSingle);
+    ftSingle, ftTimeStampOffset);
 
 { Part of DBCommon, but temporarily defined here (bug 8206) }
 
@@ -385,6 +385,8 @@ type
     function GetAsVariant: variant; virtual;
     function GetOldValue: variant; virtual;
     function GetAsSingle: Single; virtual;
+    function GetAsSQLTimeStamp: TSQLTimeStamp; virtual;
+    function GetAsSQLTimeStampOffset: TSQLTimeStampOffset; virtual;
     function GetAsString: string; virtual;
     function GetAsAnsiString: AnsiString; virtual;
     function GetAsUnicodeString: UnicodeString; virtual;
@@ -422,6 +424,8 @@ type
     procedure SetAsInteger(AValue: Longint); virtual;
     procedure SetAsVariant(const AValue: variant); virtual;
     procedure SetAsSingle(AValue: Single); virtual;
+    procedure SetAsSQLTimeStamp(const AValue: TSQLTimeStamp); virtual;
+    procedure SetAsSQLTimeStampOffset(const AValue: TSQLTimeStampOffset); virtual;
     procedure SetAsString(const AValue: string); virtual;
     procedure SetAsAnsiString(const AValue: AnsiString); virtual;
     procedure SetAsUnicodeString(const AValue: UnicodeString); virtual;
@@ -469,6 +473,8 @@ type
     property AsLargeUInt: LargeUInt read GetAsLargeUInt write SetAsLargeUInt;
     property AsInteger: Longint read GetAsInteger write SetAsInteger;
     property AsSingle: Single read GetAsSingle write SetAsSingle;
+    property AsSQLTimeStamp: TSQLTimeStamp read GetAsSQLTimeStamp write SetAsSQLTimeStamp;
+    property AsSQLTimeStampOffset: TSQLTimeStampOffset read GetAsSQLTimeStampOffset write SetAsSQLTimeStampOffset;
     property AsString: string read GetAsString write SetAsString;
     property AsAnsiString: AnsiString read GetAsAnsiString write SetAsAnsiString;
     property AsUnicodeString: UnicodeString read GetAsUnicodeString write SetAsUnicodeString;
@@ -551,6 +557,7 @@ type
     function GetAsLargeInt: Largeint; override;
     function GetAsLargeUInt: LargeUInt; override;
     function GetAsLongWord: LongWord; override;
+    function GetAsSQLTimeStamp: TSQLTimeStamp; override;
     function GetAsString: String; override;
     function GetAsAnsiString: AnsiString; override;
     function GetAsUTF8String: UTF8String; override;
@@ -568,6 +575,7 @@ type
     procedure SetAsLargeInt(AValue: Largeint); override;
     procedure SetAsLargeUInt(AValue: LargeUInt); override;
     procedure SetAsLongWord(AValue: LongWord); override;
+    procedure SetAsSQLTimeStamp(const AValue: TSQLTimeStamp); override;
     procedure SetAsString(const AValue: String); override;
     procedure SetAsAnsiString(const AValue: AnsiString); override;
     procedure SetAsUTF8String(const AValue: UTF8String); override;
@@ -956,12 +964,14 @@ type
   protected
     function GetAsDateTime: TDateTime; override;
     function GetAsFloat: Double; override;
+    function GetAsSQLTimeStamp: TSQLTimeStamp; override;
     function GetAsString: string; override;
     function GetAsVariant: variant; override;
     function GetDataSize: Integer; override;
     procedure GetText(var AText: string; ADisplayText: Boolean); override;
     procedure SetAsDateTime(AValue: TDateTime); override;
     procedure SetAsFloat(AValue: Double); override;
+    procedure SetAsSQLTimeStamp(const AValue: TSQLTimeStamp); override;
     procedure SetAsString(const AValue: string); override;
     procedure SetVarValue(const AValue: Variant); override;
   public
@@ -986,6 +996,54 @@ type
     procedure SetAsString(const AValue: string); override;
   public
     constructor Create(AOwner: TComponent); override;
+  end;
+
+{ TSQLTimeStampField }
+
+  TSQLTimeStampField = class(TField)
+  private
+    FDisplayFormat : String;
+    procedure SetDisplayFormat(const AValue: string);
+  protected
+    function GetAsDateTime: TDateTime; override;
+    function GetAsFloat: Double; override;
+    function GetAsSQLTimeStamp: TSQLTimeStamp; override;
+    function GetAsString: string; override;
+    function GetAsVariant: variant; override;
+    function GetDataSize: Integer; override;
+    procedure GetText(var AText: string; ADisplayText: Boolean); override;
+    procedure SetAsDateTime(AValue: TDateTime); override;
+    procedure SetAsFloat(AValue: Double); override;
+    procedure SetAsSQLTimeStamp(const AValue: TSQLTimeStamp); override;
+    procedure SetAsString(const AValue: string); override;
+    procedure SetVarValue(const AValue: Variant); override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    procedure SetFieldType(AValue: TFieldType); override;
+    property Value: TSQLTimeStamp read GetAsSQLTimeStamp write SetAsSQLTimeStamp;
+  published
+    property DisplayFormat: string read FDisplayFormat write SetDisplayFormat;
+    property EditMask;
+  end;
+
+{ TSQLTimeStampOffsetField }
+
+  TSQLTimeStampOffsetField = class(TSQLTimeStampField)
+  protected
+    function GetAsDateTime: TDateTime; override;
+    function GetAsSQLTimeStamp: TSQLTimeStamp; override;
+    function GetAsSQLTimeStampOffset: TSQLTimeStampOffset; override;
+    function GetAsVariant: variant; override;
+    function GetDataSize: Integer; override;
+    procedure GetText(var AText: string; ADisplayText: Boolean); override;
+    procedure SetAsDateTime(AValue: TDateTime); override;
+    procedure SetAsSQLTimeStamp(const AValue: TSQLTimeStamp); override;
+    procedure SetAsSQLTimeStampOffset(const AValue: TSQLTimeStampOffset); override;
+    procedure SetAsString(const AValue: string); override;
+    procedure SetVarValue(const AValue: Variant); override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    property Value: TSQLTimeStampOffset read GetAsSQLTimeStampOffset write SetAsSQLTimeStampOffset;
   end;
 
 { TBinaryField }
@@ -1225,6 +1283,9 @@ type
 
     function GetAsInteger: Longint; override;
     procedure SetAsInteger(AValue: Longint); override;
+
+    function GetAsSQLTimeStamp: TSQLTimeStamp; override;
+    procedure SetAsSQLTimeStamp(const aValue: TSQLTimeStamp); override;
 
     function GetAsString: string; override;
     procedure SetAsString(const aValue: string); override;
@@ -1568,6 +1629,8 @@ type
     Function GetAsLongWord: LongWord;
     Function GetAsMemo: string;
     Function GetAsSingle: Single;
+    Function GetAsSQLTimeStamp: TSQLTimeStamp;
+    Function GetAsSQLTimeStampOffset: TSQLTimeStampOffset;
     Function GetAsString: string;
     Function GetAsAnsiString: AnsiString;
     Function GetAsUnicodeString: UnicodeString;
@@ -1595,6 +1658,8 @@ type
     Procedure SetAsShortInt(const AValue: LongInt);
     Procedure SetAsSingle(AValue: Single);
     Procedure SetAsSmallInt(AValue: LongInt);
+    Procedure SetAsSQLTimeStamp(const AValue: TSQLTimeStamp);
+    Procedure SetAsSQLTimeStampOffset(const AValue: TSQLTimeStampOffset);
     Procedure SetAsString(const AValue: string);
     Procedure SetAsAnsiString(const AValue: AnsiString);
     Procedure SetAsUTF8String(const AValue: UTF8String);
@@ -1638,6 +1703,8 @@ type
     Property AsShortInt : LongInt read GetAsInteger write SetAsShortInt;
     Property AsSingle : Single read GetAsSingle write SetAsSingle;
     Property AsSmallInt : LongInt read GetAsInteger write SetAsSmallInt;
+    Property AsSQLTimeStamp : TSQLTimeStamp read GetAsSQLTimeStamp write SetAsSQLTimeStamp;
+    Property AsSQLTimeStampOffset : TSQLTimeStampOffset read GetAsSQLTimeStampOffset write SetAsSQLTimeStampOffset;
     Property AsString : string read GetAsString write SetAsString;
     Property AsAnsiString : AnsiString read GetAsAnsiString write SetAsAnsiString;
     Property AsUTF8String: UTF8String read GetAsUTF8String write SetAsUTF8String;
@@ -2579,13 +2646,14 @@ const
       {ftFMTBcd} varDouble,
       {ftFixedWideChar} varOleStr,
       {ftWideMemo} varOleStr,
-      {ftOraTimeStamp} varUnknown,
+      {ftOraTimeStamp} varOleStr,
       {ftOraInterval} varUnknown,
       {ftLongWord} varLongWord,
       {ftShortint} varShortint,
       {ftByte} varByte,
       {ftExtended} varDouble,
-      {ftSingle} varSingle
+      {ftSingle} varSingle,
+      {ftTimeStampOffset} varOleStr
     );
 
 
@@ -2638,7 +2706,8 @@ Const
       {ftShortint} 'Shortint',
       {ftByte} 'Byte',
       {ftExtended} 'Extended',
-      {ftSingle} 'Single'
+      {ftSingle} 'Single',
+      {ftTimeStampOffset} 'TimeStampOffset'
     );
 
 
@@ -2681,17 +2750,18 @@ const
       { ftInterface} Nil,
       { ftIDispatch} Nil,
       { ftGuid} TGuidField,
-      { ftTimeStamp} Nil,
+      { ftTimeStamp} TSQLTimeStampField,
       { ftFMTBcd} TFMTBCDField,
       { ftFixedWideString} TWideStringField,
       { ftWideMemo} TWideMemoField,
-      { ftOraTimeStamp} nil,
+      { ftOraTimeStamp} TSQLTimeStampField,
       { ftOraInterval} nil,
       { ftLongWord} TLongWordField,
       { ftShortint} TShortintField,
       { ftByte} TByteField,
       { ftExtended} TExtendedField,
-      { ftSingle} TSingleField
+      { ftSingle} TSingleField,
+      { ftTimeStampOffset} TSQLTimeStampOffsetField
     );
 
   dsEditModes = [dsEdit, dsInsert, dsSetKey];

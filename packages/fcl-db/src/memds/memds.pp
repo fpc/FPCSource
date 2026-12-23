@@ -194,10 +194,10 @@ implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  Data.Consts, System.Variants, Data.FMTBcd;
+  Data.Consts, System.Variants, Data.FMTBcd, Data.SqlTimSt;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  DBConst, Variants, FmtBCD;
+  DBConst, Variants, FmtBCD, SqlTimSt;
 {$ENDIF FPC_DOTTEDUNITS}
 
 ResourceString
@@ -504,6 +504,10 @@ begin
   ftByte:     Result := SizeOf(Byte);
   ftExtended: Result := SizeOf(Extended);
   ftSingle  : Result := SizeOf(Single);
+  ftTimeStamp, ftOraTimeStamp:
+              Result := SizeOf(TSQLTimeStamp);
+  ftTimeStampOffset:
+              Result := SizeOf(TSQLTimeStampOffset);
  else
   RaiseError(SErrFieldTypeNotSupported,[FD.Name]);
  end;
@@ -1213,6 +1217,9 @@ begin
                   ftLongWord : F1.AsLongWord:=F2.AsLongWord;
                   ftExtended : F1.AsExtended:=F2.AsExtended;
                   ftSingle   : F1.AsSingle:=F2.AsSingle;
+                  ftTimeStamp,
+                  ftOraTimeStamp    : F1.AsSQLTimeStamp:=F2.AsSQLTimeStamp;
+                  ftTimeStampOffset : F1.AsSQLTimeStampOffset:=F2.AsSQLTimeStampOffset;
                   else         F1.AsString:=F2.AsString;
                 end;
               end;

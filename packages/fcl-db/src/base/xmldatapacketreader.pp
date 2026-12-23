@@ -93,13 +93,13 @@ type
 implementation
 
 {$IFDEF FPC_DOTTEDUNITS}
-uses Xml.Writer, Xml.Read, System.Hash.Base64, Data.FMTBcd;
+uses Xml.Writer, Xml.Read, System.Hash.Base64, Data.FMTBcd, Data.SqlTimSt;
 {$ELSE FPC_DOTTEDUNITS}
-uses xmlwrite, xmlread, base64, FmtBCD;
+uses xmlwrite, xmlread, base64, FmtBCD, SqlTimSt;
 {$ENDIF FPC_DOTTEDUNITS}
 
 const
-  XMLFieldTypeNames : Array [TFieldType] of String[16] =
+  XMLFieldTypeNames : Array [TFieldType] of String[21] =
     (
       'Unknown',
       'string',
@@ -137,7 +137,7 @@ const
       '',
       '',
       'string:Guid',        // ftGuid
-      '',
+      'SQLdateTime:Formatted', // ftTimeStamp
       'fixedFMT',           // ftFmtBCD
       'string.uni',         // ftFixedWideChar
       'bin.hex:WideText',   // ftWideMemo
@@ -147,7 +147,8 @@ const
       'i1',                 // ftShortint
       'ui1',                // ftByte
       '',                   // ftExtended
-      'r4'                  // ftSingle
+      'r4',                 // ftSingle
+      'SQLdateTimeOffset'   // ftTimeStampOffset
     );
 
   XMLDateTimeFormats : Array [ftDate..ftDateTime] of String = (
@@ -205,6 +206,18 @@ begin
       aResult := aResult + lPart;
     end;
   Result := True;
+end;
+
+// Converts a time stamp with an offset, as in '20240229T13:14:15.167 +10:30'
+function TryXMLToTimeStampOffset(const aValue: string; out aResult: TSQLTimeStampOffset): Boolean;
+
+var
+  lDateTime: TDateTime;
+
+begin
+  Result := TryXMLToDateTime(ftDateTime, Copy(aValue, 1, 21), lDateTime)
+            and TryStrToSQLTimeStampOffset(Copy(aValue, 1, 4) + '-' + Copy(aValue, 5, 2) + '-' + Copy(aValue, 7, 2) + ' '
+                                           + Copy(aValue, 10, Length(aValue)), aResult, XMLFormatSettings);
 end;
 
 { TXMLDatapacketReader }
@@ -548,6 +561,7 @@ var AFieldNode   : TDomNode;
     s: string;
     ws: widestring;
     lDateTime: TDateTime;
+    lStampOffset: TSQLTimeStampOffset;
     lFloat: Extended;
     lCurr: Currency;
     lBCD: TBCD;
@@ -576,6 +590,16 @@ begin
       ftDate, ftTime, ftDateTime:
         if TryXMLToDateTime(aDef.DataType, s, lDateTime) then
           AField.AsDateTime := lDateTime
+        else
+          AField.AsString := s;
+      ftTimeStamp, ftOraTimeStamp:
+        if TryXMLToDateTime(ftDateTime, s, lDateTime) then
+          AField.AsDateTime := lDateTime
+        else
+          AField.AsString := s;
+      ftTimeStampOffset:
+        if TryXMLToTimeStampOffset(s, lStampOffset) then
+          AField.AsSQLTimeStampOffset := lStampOffset
         else
           AField.AsString := s;
       ftFloat, ftCurrency, ftSingle, ftExtended:
@@ -708,6 +732,10 @@ begin
     aNode.SetAttribute(aAttrName, CurrToStr(AField.AsCurrency, XMLFormatSettings))
   else if aDef.DataType = ftFmtBCD then
     aNode.SetAttribute(aAttrName, BCDToStr(AField.AsBCD, XMLFormatSettings))
+  else if aDef.DataType in [ftTimeStamp, ftOraTimeStamp] then
+    aNode.SetAttribute(aAttrName, SQLTimeStampToStr(XMLDateTimeFormats[ftDateTime], AField.AsSQLTimeStamp, XMLFormatSettings))
+  else if aDef.DataType = ftTimeStampOffset then
+    aNode.SetAttribute(aAttrName, SQLTimeStampOffsetToStr(XMLDateTimeFormats[ftDateTime], AField.AsSQLTimeStampOffset, XMLFormatSettings))
   else
     aNode.SetAttribute(aAttrName, AField.AsString);
 end;
@@ -814,6 +842,9 @@ end;
 
 initialization
   XMLFormatSettings := DefaultFormatSettings;
+  // For TryXMLToTimeStampOffset
+  XMLFormatSettings.DateSeparator := '-';
+  XMLFormatSettings.ShortDateFormat := 'yyyy-mm-dd';
   XMLFormatSettings.DecimalSeparator := '.';
   XMLFormatSettings.ThousandSeparator := #0;
   XMLFormatSettings.TimeSeparator := ':';

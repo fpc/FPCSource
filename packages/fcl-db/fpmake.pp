@@ -121,6 +121,7 @@ begin
           AddInclude('database.inc');
           AddInclude('dsparams.inc');
           AddUnit('dbconst');
+          AddUnit('sqltimst');
         end;
 
     T:=P.Targets.AddUnit('dbcoll.pp');

@@ -676,6 +676,16 @@ begin
     Result:=FValue;
 end;
 
+Function TParam.GetAsSQLTimeStamp: TSQLTimeStamp;
+begin
+  Result:=VarToSQLTimeStamp(FValue);
+end;
+
+Function TParam.GetAsSQLTimeStampOffset: TSQLTimeStampOffset;
+begin
+  Result:=VarToSQLTimeStampOffset(FValue);
+end;
+
 Function TParam.GetAsString: string;
 var P: Pointer;
 begin
@@ -866,6 +876,19 @@ begin
   Value:=AValue;
 end;
 
+Procedure TParam.SetAsSQLTimeStamp(const AValue: TSQLTimeStamp);
+begin
+  if FDataType<>ftOraTimeStamp then
+    FDataType:=ftTimeStamp;
+  Value:=VarSQLTimeStampCreate(AValue);
+end;
+
+Procedure TParam.SetAsSQLTimeStampOffset(const AValue: TSQLTimeStampOffset);
+begin
+  FDataType:=ftTimeStampOffset;
+  Value:=VarSQLTimeStampOffsetCreate(AValue);
+end;
+
 Procedure TParam.SetAsString(const AValue: string);
 begin
   if FDataType <> ftFixedChar then
@@ -932,6 +955,10 @@ begin
     else
       if VarIsFmtBCD(Value) then
         FDataType:=ftFmtBCD
+      else if VarIsSQLTimeStamp(Value) then
+        FDataType:=ftTimeStamp
+      else if VarIsSQLTimeStampOffset(Value) then
+        FDataType:=ftTimeStampOffset
       else if VarIsArray(AValue) and (VarType(AValue) and varTypeMask = varByte) then
         FDataType:=ftVarBytes
       else
@@ -960,6 +987,13 @@ begin
   if FDataType=AValue then Exit;
   FDataType:=AValue;
   VT:=FieldTypetoVariantMap[AValue];
+  // A date or a time stamp would lose its milliseconds in a text
+  if (VarType(FValue)=varDate) or VarIsSQLTimeStamp(FValue) or VarIsSQLTimeStampOffset(FValue) then
+    case AValue of
+      ftTimeStamp,
+      ftOraTimeStamp : VT:=VarSQLTimeStamp;
+      ftTimeStampOffset : VT:=VarSQLTimeStampOffset;
+    end;
   If (VT=varError) then
     clear
   else
@@ -1023,7 +1057,8 @@ Procedure TParam.AssignToField(Field : TField);
 
 const
   // Types whose value is assigned through a typed property, which cannot pass on Null
-  TypedValueTypes = [ftShortInt, ftByte, ftSmallint, ftWord, ftInteger, ftAutoInc, ftLongWord, ftLargeInt, ftCurrency, ftFloat,
+  TypedValueTypes = [ftTimeStamp, ftOraTimeStamp, ftTimeStampOffset,
+    ftShortInt, ftByte, ftSmallint, ftWord, ftInteger, ftAutoInc, ftLongWord, ftLargeInt, ftCurrency, ftFloat,
     ftBoolean, ftBlob, ftGraphic..ftTypedBinary, ftOraBlob, ftOraClob, ftString, ftMemo, ftFixedChar, ftTime, ftDate,
     ftDateTime, ftFmtBCD, ftFixedWideChar, ftWideString, ftWideMemo, ftExtended, ftSingle, ftGuid];
 
@@ -1059,6 +1094,12 @@ begin
       ftTime,
       ftDate,
       ftDateTime : Field.AsDateTime:=AsDateTime;
+      ftTimeStamp,
+      ftOraTimeStamp : Field.AsSQLTimeStamp:=AsSQLTimeStamp;
+      ftTimeStampOffset : if Field is TDateTimeField then
+                            Field.AsDateTime:=AsDateTime
+                          else
+                            Field.AsSQLTimeStampOffset:=AsSQLTimeStampOffset;
       ftBytes,
       ftVarBytes : Field.AsVariant:=Value;
       ftFmtBCD   : Field.AsBCD:=AsFMTBCD;
@@ -1115,7 +1156,10 @@ begin
       ftDateTime : AsDateTime:=Field.AsDateTime;
       ftGuid,
       ftBytes,
-      ftVarBytes : Value:=Field.AsVariant;
+      ftVarBytes,
+      ftTimeStamp,
+      ftOraTimeStamp,
+      ftTimeStampOffset : Value:=Field.AsVariant;
       ftFmtBCD   : AsFMTBCD:=Field.AsBCD;
       ftFixedWideChar,
       ftWideString,
@@ -1228,6 +1272,9 @@ begin
     ftShortInt : PShortInt(Buffer)^:=AsShortInt;
     ftByte     : PByte(Buffer)^:=AsByte;
     ftSingle   : PSingle(Buffer)^:=AsSingle;
+    ftTimeStamp,
+    ftOraTimeStamp : PSQLTimeStamp(Buffer)^:=AsSQLTimeStamp;
+    ftTimeStampOffset : PSQLTimeStampOffset(Buffer)^:=AsSQLTimeStampOffset;
   else
     If not (DataType in [ftCursor, ftArray, ftDataset,ftReference]) then
       DatabaseErrorFmt(SBadParamFieldType, [Name], DataSet);
@@ -1273,6 +1320,9 @@ begin
     ftShortInt : Result:=SizeOf(ShortInt);
     ftByte     : Result:=SizeOf(Byte);
     ftSingle   : Result:=SizeOf(Single);
+    ftTimeStamp,
+    ftOraTimeStamp : Result:=SizeOf(TSQLTimeStamp);
+    ftTimeStampOffset : Result:=SizeOf(TSQLTimeStampOffset);
   else
     DatabaseErrorFmt(SBadParamFieldType,[Name],DataSet);
   end;
@@ -1360,6 +1410,9 @@ begin
     ftShortInt : AsShortInt:=PShortInt(Buffer)^;
     ftByte     : AsByte:=PByte(Buffer)^;
     ftSingle   : AsSingle:=PSingle(Buffer)^;
+    ftTimeStamp,
+    ftOraTimeStamp : AsSQLTimeStamp:=PSQLTimeStamp(Buffer)^;
+    ftTimeStampOffset : AsSQLTimeStampOffset:=PSQLTimeStampOffset(Buffer)^;
   else
     DatabaseErrorFmt(SBadParamFieldType,[Name],DataSet);
   end;

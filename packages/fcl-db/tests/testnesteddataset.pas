@@ -2734,27 +2734,31 @@ procedure TTestNestedDataSet.TestAssignNullParam;
 
 var
   lParam: TParam;
+  lType: TFieldType;
   lRaised: Boolean;
 
 begin
   AddSimpleParents(1);
   AppendSimple(Nested, 1, 'a');
-  lRaised := False;
-  lParam := TParam.Create(nil);
-  try
-    lParam.DataType := ftInteger;
-    lParam.Value := Null;
+  for lType in [ftInteger, ftTimeStamp, ftTimeStampOffset] do
+    begin
+    lRaised := False;
+    lParam := TParam.Create(nil);
     try
-      FParent.FieldByName('DETAILS').Assign(lParam);
-    except
-      on E: EDatabaseError do
-        lRaised := True;
+      lParam.DataType := lType;
+      lParam.Value := Null;
+      try
+        FParent.FieldByName('DETAILS').Assign(lParam);
+      except
+        on E: EDatabaseError do
+          lRaised := True;
+      end;
+    finally
+      lParam.Free;
     end;
-  finally
-    lParam.Free;
-  end;
-  AssertTrue('A Null parameter of a scalar type is refused', lRaised);
-  AssertEquals('The rows are kept', 1, Nested.RecordCount);
+    AssertTrue('A Null parameter of a scalar type is refused, ' + FieldTypeNames[lType], lRaised);
+    AssertEquals('The rows are kept, ' + FieldTypeNames[lType], 1, Nested.RecordCount);
+    end;
 end;
 
 

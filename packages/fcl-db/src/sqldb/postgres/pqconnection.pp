@@ -1241,7 +1241,8 @@ const TypeStrings : array[TFieldType] of string =
       'smallint',  // ftShortint
       'smallint',  // ftByte
       'Unknown',   // ftExtended
-      'real'       // ftSingle
+      'real',      // ftSingle
+      'Unknown'    // ftTimeStampOffset
 {$ENDIF}
     );
 

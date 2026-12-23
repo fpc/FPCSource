@@ -223,7 +223,8 @@ Const
     {ftShortint} 4,
     {ftByte} 3,
     {ftExtended} 20,
-    {ftSingle} 8
+    {ftSingle} 8,
+    {ftTimeStampOffset} 0
     );
 
   Function CalcLbool: integer;

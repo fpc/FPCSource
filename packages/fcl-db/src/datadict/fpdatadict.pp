@@ -1911,7 +1911,7 @@ Const
     'VARCHAR', 'BIGINT', '', '', '',
     '', '', '', '', '',
     '', 'CHAR(38)', 'TIMESTAMP', 'DECIMAL','CHAR','CLOB',
-    '', '', 'BIGINT', 'SMALLINT', 'SMALLINT', 'FLOAT','REAL');
+    '', '', 'BIGINT', 'SMALLINT', 'SMALLINT', 'FLOAT','REAL','');
 
 { ---------------------------------------------------------------------
   Constants which can be localized

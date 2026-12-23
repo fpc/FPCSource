@@ -7,7 +7,7 @@ interface
 
 uses
   fpcunit, testregistry,
-  Classes, SysUtils, Variants, SqlTimSt;
+  Classes, SysUtils, Variants, SqlTimSt, db, bufdataset, memds, xmldatapacketreader;
 
 type
 
@@ -53,6 +53,30 @@ type
     procedure TestVariantFromValues;
     procedure TestVariantCompare;
     procedure TestCompare;
+  end;
+
+  { TTestSQLTimeStampFields }
+
+  TTestSQLTimeStampFields = class(TSQLTimeStampTestCase)
+  private
+    // Creates an open dataset with the fields TS, OFS, ORA, S, DT, V and N, in a new record
+    function NewDataset: TBufDataset;
+    function OffsetStamp: TSQLTimeStampOffset;
+    procedure FillStamps(aData: TDataSet);
+    procedure CheckStamps(const aWhat: string; aData: TDataSet);
+    procedure CheckOrder(aData: TBufDataset; const aField, aExpected: string);
+    procedure CheckRefused(aField: TField);
+  published
+    procedure TestStampField;
+    procedure TestOffsetField;
+    // AsSQLTimeStamp of the other field classes that can hold a date
+    procedure TestOtherFields;
+    procedure TestParams;
+    // Time stamps saved and loaded by a TBufDataset, and copied from one dataset to another
+    procedure TestStreaming;
+    procedure TestCopy;
+    // Indexes and Locate on time stamp fields of a TBufDataset
+    procedure TestIndex;
   end;
 
 implementation
@@ -479,6 +503,408 @@ begin
   AssertTrue('a later moment',CompareSQLTimeStampOffset(StrToSQLTimeStampOffset('2024/02/29 00:30 +01:00'),StrToSQLTimeStampOffset('2024/02/29 00:30 +00:30'))<0);
 end;
 
+{ TTestSQLTimeStampFields }
+
+function TTestSQLTimeStampFields.NewDataset: TBufDataset;
+begin
+  Result:=TBufDataset.Create(nil);
+  Result.FieldDefs.Add('TS',ftTimeStamp);
+  Result.FieldDefs.Add('OFS',ftTimeStampOffset);
+  Result.FieldDefs.Add('ORA',ftOraTimeStamp);
+  Result.FieldDefs.Add('S',ftString,40);
+  Result.FieldDefs.Add('DT',ftDateTime);
+  Result.FieldDefs.Add('V',ftVariant);
+  Result.FieldDefs.Add('N',ftInteger);
+  Result.CreateDataset;
+  Result.Append;
+end;
+
+function TTestSQLTimeStampFields.OffsetStamp: TSQLTimeStampOffset;
+begin
+  Result:=DateTimeToSQLTimeStampOffset(SQLTimeStampToDateTime(cStamp),10,30);
+end;
+
+procedure TTestSQLTimeStampFields.CheckRefused(aField: TField);
+begin
+  try
+    aField.AsSQLTimeStamp;
+    Fail(aField.ClassName+' is read');
+  except
+    on E: EDatabaseError do;
+  end;
+  try
+    aField.AsSQLTimeStamp:=cStamp;
+    Fail(aField.ClassName+' is set');
+  except
+    on E: EDatabaseError do;
+  end;
+end;
+
+procedure TTestSQLTimeStampFields.TestStampField;
+var
+  lData: TBufDataset;
+  lField: TField;
+  lName: string;
+begin
+  lData:=NewDataset;
+  try
+    for lName in ['TS','ORA'] do
+      begin
+      lField:=lData.FieldByName(lName);
+      AssertEquals('class',TSQLTimeStampField,lField.ClassType);
+      AssertEquals('data type',Ord(lData.FieldDefs.Find(lName).DataType),Ord(lField.DataType));
+      AssertEquals('data size',SizeOf(TSQLTimeStamp),lField.DataSize);
+      AssertTrue('null at first',lField.IsNull);
+      AssertEquals('null as a time stamp',Text(NullSQLTimeStamp),Text(lField.AsSQLTimeStamp));
+      AssertEquals('null as a date',0.0,lField.AsDateTime,0);
+      AssertEquals('null as text','',lField.AsString);
+      AssertTrue('null as a variant',VarIsNull(lField.AsVariant));
+      lField.AsSQLTimeStamp:=cStamp;
+      AssertEquals('time stamp',cStampText,Text(lField.AsSQLTimeStamp));
+      AssertEquals('date',SQLTimeStampToDateTime(cStamp),lField.AsDateTime,1E-9);
+      AssertEquals('number',SQLTimeStampToDateTime(cStamp),lField.AsFloat,1E-9);
+      AssertEquals('text','2024/02/29 13:14:15',lField.AsString);
+      AssertTrue('variant',VarIsSQLTimeStamp(lField.AsVariant));
+      AssertEquals('value of the variant',cStampText,Text(VarToSQLTimeStamp(lField.AsVariant)));
+      AssertEquals('Value of the field class',cStampText,Text((lField as TSQLTimeStampField).Value));
+      (lField as TSQLTimeStampField).DisplayFormat:='yyyy"-"mm';
+      AssertEquals('display text','2024-02',lField.DisplayText);
+      lField.AsString:='2023/01/02 03:04';
+      AssertEquals('set by text','2023-1-2 3:4:0.0',Text(lField.AsSQLTimeStamp));
+      lField.AsDateTime:=SQLTimeStampToDateTime(cStamp);
+      AssertEquals('set by a date',cStampText,Text(lField.AsSQLTimeStamp));
+      lField.AsFloat:=1.5;
+      AssertEquals('set by a number','1899-12-31 12:0:0.0',Text(lField.AsSQLTimeStamp));
+      lField.AsVariant:=VarSQLTimeStampCreate(cStamp);
+      AssertEquals('set by a variant',cStampText,Text(lField.AsSQLTimeStamp));
+      lField.AsString:='';
+      AssertTrue('null after an empty text',lField.IsNull);
+      lField.AsSQLTimeStamp:=cStamp;
+      lField.AsVariant:=Null;
+      AssertTrue('null after a null variant',lField.IsNull);
+      end;
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestSQLTimeStampFields.TestOffsetField;
+var
+  lData: TBufDataset;
+  lField: TField;
+  lDate: TDateTime;
+begin
+  lDate:=SQLTimeStampToDateTime(cStamp);
+  lData:=NewDataset;
+  try
+    lField:=lData.FieldByName('OFS');
+    AssertEquals('class',TSQLTimeStampOffsetField,lField.ClassType);
+    lField.SetFieldType(ftTimeStamp);
+    AssertTrue('data type',lField.DataType=ftTimeStampOffset);
+    AssertTrue('parent class',lField is TSQLTimeStampField);
+    AssertEquals('data size',SizeOf(TSQLTimeStampOffset),lField.DataSize);
+    AssertEquals('null as a time stamp',Text(NullSQLTimeStampOffset),Text(lField.AsSQLTimeStampOffset));
+    AssertEquals('null as a date',0.0,lField.AsDateTime,0);
+    AssertEquals('null as text','',lField.AsString);
+    AssertTrue('null as a variant',VarIsNull(lField.AsVariant));
+    lField.AsSQLTimeStampOffset:=OffsetStamp;
+    AssertEquals('time stamp',cStampText+' 10:30',Text(lField.AsSQLTimeStampOffset));
+    AssertEquals('time stamp without the offset',cStampText,Text(lField.AsSQLTimeStamp));
+    AssertEquals('date',SQLTimeStampOffsetToDateTime(OffsetStamp),lField.AsDateTime,1E-9);
+    AssertEquals('text','2024/02/29 13:14:15 +10:30',lField.AsString);
+    AssertTrue('variant',VarIsSQLTimeStampOffset(lField.AsVariant));
+    AssertEquals('Value of the field class',cStampText+' 10:30',Text((lField as TSQLTimeStampOffsetField).Value));
+    (lField as TSQLTimeStampField).DisplayFormat:='yyyy"-"mm';
+    AssertEquals('display text','2024-02 +10:30',lField.DisplayText);
+    lField.AsString:='2023/01/02 03:04 -00:30';
+    AssertEquals('set by text','2023-1-2 3:4:0.0 0:-30',Text(lField.AsSQLTimeStampOffset));
+    lField.AsDateTime:=lDate;
+    AssertEquals('set by a date',Text(DateTimeToSQLTimeStampOffset(lDate)),Text(lField.AsSQLTimeStampOffset));
+    AssertEquals('date read back',lDate,lField.AsDateTime,1E-9);
+    lField.AsSQLTimeStamp:=cStamp;
+    AssertEquals('set without an offset',cStampText+' 0:0',Text(lField.AsSQLTimeStampOffset));
+    lField.AsVariant:=VarSQLTimeStampOffsetCreate(OffsetStamp);
+    AssertEquals('set by a variant',cStampText+' 10:30',Text(lField.AsSQLTimeStampOffset));
+    lField.AsVariant:=Null;
+    AssertTrue('null after a null variant',lField.IsNull);
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestSQLTimeStampFields.TestOtherFields;
+var
+  lData: TBufDataset;
+begin
+  lData:=NewDataset;
+  try
+    lData.FieldByName('S').AsSQLTimeStamp:=cStamp;
+    AssertEquals('text','2024/02/29 13:14:15',lData.FieldByName('S').AsString);
+    AssertEquals('text read','2024-2-29 13:14:15.0',Text(lData.FieldByName('S').AsSQLTimeStamp));
+    lData.FieldByName('DT').AsSQLTimeStamp:=cStamp;
+    AssertEquals('date',SQLTimeStampToDateTime(cStamp),lData.FieldByName('DT').AsDateTime,1E-9);
+    AssertEquals('date read',cStampText,Text(lData.FieldByName('DT').AsSQLTimeStamp));
+    lData.FieldByName('V').AsSQLTimeStamp:=cStamp;
+    AssertTrue('variant',VarIsSQLTimeStamp(lData.FieldByName('V').AsVariant));
+    AssertEquals('variant read',cStampText,Text(lData.FieldByName('V').AsSQLTimeStamp));
+    CheckRefused(lData.FieldByName('N'));
+  finally
+    lData.Free;
+  end;
+end;
+
+procedure TTestSQLTimeStampFields.TestParams;
+var
+  lData: TBufDataset;
+  lParams: TParams;
+  lParam,lOther: TParam;
+  lStamp: TSQLTimeStamp;
+  lOffset: TSQLTimeStampOffset;
+begin
+  lParams:=TParams.Create(nil);
+  lData:=NewDataset;
+  try
+    lParam:=TParam.Create(lParams,ptInput);
+    lOther:=TParam.Create(lParams,ptInput);
+    AssertEquals('null',Text(NullSQLTimeStamp),Text(lParam.AsSQLTimeStamp));
+    AssertEquals('null offset',Text(NullSQLTimeStampOffset),Text(lParam.AsSQLTimeStampOffset));
+    // Without an offset
+    lParam.AsSQLTimeStamp:=cStamp;
+    AssertTrue('data type',lParam.DataType=ftTimeStamp);
+    AssertTrue('bound',lParam.Bound);
+    AssertEquals('value',cStampText,Text(lParam.AsSQLTimeStamp));
+    AssertEquals('date',SQLTimeStampToDateTime(cStamp),lParam.AsDateTime,1E-9);
+    AssertEquals('text','2024/02/29 13:14:15',lParam.AsString);
+    AssertEquals('data size',SizeOf(TSQLTimeStamp),lParam.GetDataSize);
+    lParam.GetData(@lStamp);
+    AssertEquals('buffer',cStampText,Text(lStamp));
+    lOther.DataType:=ftTimeStamp;
+    lOther.SetData(@lStamp);
+    AssertEquals('value from the buffer',cStampText,Text(lOther.AsSQLTimeStamp));
+    lParam.AssignToField(lData.FieldByName('TS'));
+    AssertEquals('time stamp field',cStampText,Text(lData.FieldByName('TS').AsSQLTimeStamp));
+    lParam.AssignToField(lData.FieldByName('DT'));
+    AssertEquals('date-time field',cStampText,Text(lData.FieldByName('DT').AsSQLTimeStamp));
+    lOther.AssignFromField(lData.FieldByName('TS'));
+    AssertTrue('data type from the field',lOther.DataType=ftTimeStamp);
+    AssertEquals('value from the field',cStampText,Text(lOther.AsSQLTimeStamp));
+    lOther.Clear;
+    lOther.DataType:=ftUnknown;
+    lOther.Value:=VarSQLTimeStampCreate(cStamp);
+    AssertTrue('data type from a variant',lOther.DataType=ftTimeStamp);
+    // The type for Oracle is kept, and so is the value if the type is changed
+    lOther.DataType:=ftOraTimeStamp;
+    AssertEquals('value with the type for Oracle',cStampText,Text(lOther.AsSQLTimeStamp));
+    lOther.SetData(@lStamp);
+    AssertTrue('type for Oracle after SetData',lOther.DataType=ftOraTimeStamp);
+    lData.FieldByName('ORA').AsSQLTimeStamp:=cStamp;
+    lOther.DataType:=ftUnknown;
+    lOther.AssignFromField(lData.FieldByName('ORA'));
+    AssertTrue('type for Oracle from a field',lOther.DataType=ftOraTimeStamp);
+    AssertEquals('value for Oracle from a field',cStampText,Text(lOther.AsSQLTimeStamp));
+    // A text stays one, also if it is no time stamp
+    lOther.AsString:='text';
+    lOther.DataType:=ftTimeStamp;
+    AssertEquals('text with the type of a time stamp','text',lOther.AsString);
+    lOther.AsString:='2024/02/29 13:14:15.167';
+    lOther.DataType:=ftOraTimeStamp;
+    AssertEquals('text read as a time stamp',cStampText,Text(lOther.AsSQLTimeStamp));
+    lOther.AsInteger:=7;
+    lOther.DataType:=ftTimeStamp;
+    AssertEquals('number with the type of a time stamp','7',lOther.AsString);
+    lOther.DataType:=ftUnknown;
+    lOther.AsDateTime:=SQLTimeStampToDateTime(cStamp);
+    lOther.DataType:=ftTimeStamp;
+    AssertEquals('value of a date',cStampText,Text(lOther.AsSQLTimeStamp));
+    lOther.DataType:=ftTimeStampOffset;
+    AssertEquals('value as a local time',Text(LocalToOffset(cStamp)),Text(lOther.AsSQLTimeStampOffset));
+    // With an offset
+    lParam.AsSQLTimeStampOffset:=OffsetStamp;
+    AssertTrue('data type with an offset',lParam.DataType=ftTimeStampOffset);
+    AssertEquals('value with an offset',cStampText+' 10:30',Text(lParam.AsSQLTimeStampOffset));
+    AssertEquals('data size with an offset',SizeOf(TSQLTimeStampOffset),lParam.GetDataSize);
+    lParam.GetData(@lOffset);
+    AssertEquals('buffer with an offset',cStampText+' 10:30',Text(lOffset));
+    lOther.DataType:=ftTimeStampOffset;
+    lOther.SetData(@lOffset);
+    AssertEquals('value with an offset from the buffer',cStampText+' 10:30',Text(lOther.AsSQLTimeStampOffset));
+    lParam.AssignToField(lData.FieldByName('OFS'));
+    AssertEquals('offset field',cStampText+' 10:30',Text(lData.FieldByName('OFS').AsSQLTimeStampOffset));
+    lParam.AssignToField(lData.FieldByName('DT'));
+    AssertEquals('date-time field from an offset',SQLTimeStampOffsetToDateTime(OffsetStamp),lData.FieldByName('DT').AsDateTime,1E-9);
+    lOther.AsString:='2024/02/29 13:14:15.167 +10:30';
+    lOther.DataType:=ftTimeStampOffset;
+    lOther.AssignToField(lData.FieldByName('OFS'));
+    AssertEquals('offset field from a text',cStampText+' 10:30',Text(lData.FieldByName('OFS').AsSQLTimeStampOffset));
+    lOther.Clear;
+    lOther.AssignToField(lData.FieldByName('DT'));
+    AssertEquals('date-time field from a cleared offset',0.0,lData.FieldByName('DT').AsDateTime,0);
+    try
+      lParam.AssignToField(lData.FieldByName('N'));
+      Fail('an integer field takes an offset');
+    except
+      on E: EDatabaseError do;
+    end;
+    lOther.AssignFromField(lData.FieldByName('OFS'));
+    AssertTrue('data type from the offset field',lOther.DataType=ftTimeStampOffset);
+    AssertEquals('value from the offset field',cStampText+' 10:30',Text(lOther.AsSQLTimeStampOffset));
+    lOther.Clear;
+    lOther.DataType:=ftUnknown;
+    lOther.Value:=VarSQLTimeStampOffsetCreate(OffsetStamp);
+    AssertTrue('data type from a variant with an offset',lOther.DataType=ftTimeStampOffset);
+    // Null
+    lData.FieldByName('TS').Clear;
+    lOther.AssignFromField(lData.FieldByName('TS'));
+    AssertTrue('null from a field',lOther.IsNull);
+    lOther.AssignToField(lData.FieldByName('OFS'));
+    AssertTrue('null to a field',lData.FieldByName('OFS').IsNull);
+  finally
+    lData.Free;
+    lParams.Free;
+  end;
+end;
+
+procedure TTestSQLTimeStampFields.FillStamps(aData: TDataSet);
+begin
+  aData.FieldByName('TS').AsSQLTimeStamp:=cStamp;
+  aData.FieldByName('OFS').AsSQLTimeStampOffset:=OffsetStamp;
+  aData.FieldByName('ORA').AsSQLTimeStamp:=cStamp;
+  aData.Post;
+  aData.Append;
+  aData.FieldByName('OFS').AsString:='2024/02/29 13:14:15.167 -00:30';
+  aData.Post;
+end;
+
+procedure TTestSQLTimeStampFields.CheckStamps(const aWhat: string; aData: TDataSet);
+begin
+  aData.First;
+  AssertEquals(aWhat+', time stamp',cStampText,Text(aData.FieldByName('TS').AsSQLTimeStamp));
+  AssertEquals(aWhat+', offset',cStampText+' 10:30',Text(aData.FieldByName('OFS').AsSQLTimeStampOffset));
+  AssertEquals(aWhat+', Oracle time stamp',cStampText,Text(aData.FieldByName('ORA').AsSQLTimeStamp));
+  aData.Next;
+  AssertTrue(aWhat+', null',aData.FieldByName('TS').IsNull);
+  AssertEquals(aWhat+', offset west of UTC',cStampText+' 0:-30',Text(aData.FieldByName('OFS').AsSQLTimeStampOffset));
+  aData.Next;
+  AssertTrue(aWhat+', two records',aData.EOF);
+end;
+
+procedure TTestSQLTimeStampFields.TestStreaming;
+var
+  lData,lLoaded: TBufDataset;
+  lStream: TMemoryStream;
+  lFormat: TDataPacketFormat;
+  lWhat,lXML: string;
+begin
+  for lFormat in [dfBinary,dfXML] do
+    begin
+    WriteStr(lWhat,lFormat);
+    lStream:=TMemoryStream.Create;
+    lData:=NewDataset;
+    lLoaded:=TBufDataset.Create(nil);
+    try
+      FillStamps(lData);
+      // A data packet does not depend on the format settings
+      DefaultFormatSettings.TimeSeparator:='.';
+      DefaultFormatSettings.ShortDateFormat:='dd/mm/yyyy';
+      lData.SaveToStream(lStream,lFormat);
+      lStream.Position:=0;
+      lLoaded.LoadFromStream(lStream,lFormat);
+      AssertTrue(lWhat+', type of the time stamp',lLoaded.FieldByName('TS').DataType=ftTimeStamp);
+      AssertTrue(lWhat+', type of the offset',lLoaded.FieldByName('OFS').DataType=ftTimeStampOffset);
+      AssertTrue(lWhat+', type of the Oracle time stamp',lLoaded.FieldByName('ORA').DataType=ftOraTimeStamp);
+      CheckStamps(lWhat,lLoaded);
+      if lFormat=dfXML then
+        begin
+        SetString(lXML,PAnsiChar(lStream.Memory),lStream.Size);
+        AssertTrue('time stamp in XML',Pos('TS="20240229T13:14:15.167"',lXML)>0);
+        AssertTrue('offset in XML',Pos('OFS="20240229T13:14:15.167 +10:30"',lXML)>0);
+        end;
+    finally
+      SetFormats;
+      lLoaded.Free;
+      lData.Free;
+      lStream.Free;
+    end;
+    end;
+end;
+
+procedure TTestSQLTimeStampFields.TestCopy;
+var
+  lSource,lBuf: TBufDataset;
+  lMem: TMemDataset;
+begin
+  lSource:=TBufDataset.Create(nil);
+  lMem:=TMemDataset.Create(nil);
+  lBuf:=TBufDataset.Create(nil);
+  try
+    lSource.FieldDefs.Add('TS',ftTimeStamp);
+    lSource.FieldDefs.Add('OFS',ftTimeStampOffset);
+    lSource.FieldDefs.Add('ORA',ftOraTimeStamp);
+    lSource.CreateDataset;
+    lSource.Append;
+    FillStamps(lSource);
+    lMem.CopyFromDataset(lSource);
+    AssertTrue('type of the Oracle time stamp',lMem.FieldByName('ORA').DataType=ftOraTimeStamp);
+    CheckStamps('TMemDataset',lMem);
+    lBuf.CopyFromDataset(lMem);
+    CheckStamps('TBufDataset',lBuf);
+  finally
+    lBuf.Free;
+    lMem.Free;
+    lSource.Free;
+  end;
+end;
+
+procedure TTestSQLTimeStampFields.CheckOrder(aData: TBufDataset; const aField, aExpected: string);
+var
+  lOrder: string;
+begin
+  aData.IndexFieldNames:=aField;
+  aData.First;
+  lOrder:='';
+  while not aData.EOF do
+    begin
+    lOrder:=lOrder+aData.FieldByName('N').AsString;
+    aData.Next;
+    end;
+  AssertEquals('order by '+aField,aExpected,lOrder);
+end;
+
+procedure TTestSQLTimeStampFields.TestIndex;
+const
+  // In UTC: 11:00, 10:00, 12:00
+  cOffsets: array[1..5] of string = ('2024/02/29 11:00 +00:00','2024/02/29 12:00 +02:00','2024/02/29 11:30 -00:30',
+    '1899/12/29 18:00 +00:00','1899/12/29 06:00 +00:00');
+  cStamps: array[1..5] of string = ('2024/02/29 11:00','2024/03/01','2023/12/31 23:59','1899/12/29 18:00','1899/12/29 06:00');
+var
+  lData: TBufDataset;
+  i: Integer;
+begin
+  lData:=NewDataset;
+  try
+    lData.Cancel;
+    for i:=1 to 5 do
+      begin
+      lData.Append;
+      lData.FieldByName('N').AsInteger:=i;
+      lData.FieldByName('TS').AsString:=cStamps[i];
+      lData.FieldByName('OFS').AsString:=cOffsets[i];
+      lData.Post;
+      end;
+    CheckOrder(lData,'TS','54312');
+    CheckOrder(lData,'OFS','54213');
+    AssertTrue('Locate a time stamp',lData.Locate('TS',VarSQLTimeStampCreate('2024/03/01'),[]));
+    AssertEquals('record of the time stamp',2,lData.FieldByName('N').AsInteger);
+    AssertTrue('Locate a date',lData.Locate('TS',VarFromDateTime(EncodeDate(2024,2,29)+EncodeTime(11,0,0,0)),[]));
+    AssertEquals('record of the date',1,lData.FieldByName('N').AsInteger);
+    AssertTrue('Locate an offset',lData.Locate('OFS',VarSQLTimeStampOffsetCreate('2024/02/29 14:00 +02:00'),[]));
+    AssertEquals('record of the offset',3,lData.FieldByName('N').AsInteger);
+  finally
+    lData.Free;
+  end;
+end;
+
 initialization
   RegisterTest(TTestSqlTimSt);
+  RegisterTest(TTestSQLTimeStampFields);
 end.

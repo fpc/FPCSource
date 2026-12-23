@@ -176,7 +176,8 @@ begin
       Result:=O.Items[O.Add(AFieldName,F.AsLargeInt)];
     ftDate:
       Result:=O.Items[O.Add(AFieldName,FormatDateTime('yyyy-mm-dd',F.AsDateTime))];
-    ftDateTime:
+    ftDateTime,
+    ftTimeStamp:
       Result:=O.Items[O.Add(AFieldName,FormatDateTime('yyyy-mm-dd hh":"nn":"ss',F.AsDateTime))];
     ftTime:
       Result:=O.Items[O.Add(AFieldName,FormatDateTime('hh":"nn":"ss',F.AsDateTime))];
