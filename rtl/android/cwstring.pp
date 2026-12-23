@@ -15,7 +15,6 @@
 
 {$mode objfpc}
 {$inline on}
-{$implicitexceptions off}
 
 {$IFNDEF FPC_DOTTEDUNITS}
 unit cwstring;
