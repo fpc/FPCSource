@@ -642,7 +642,7 @@ begin
         lMessage := E.Message;
     end;
     AssertEquals(Format('a screen of %d by %d', [cSizes[I, 0], cSizes[I, 1]]),
-      'GIF screen too large', lMessage);
+      'GIF screen too large (>268435456)', lMessage);
     end;
 end;
 
@@ -891,7 +891,7 @@ begin
     FBitCount := 0;
     BuildFrame(1, 1, cSizes[I]);
     AssertEquals(Format('LZW code size %d', [cSizes[I]]),
-      'Invalid GIF LZW code size', ReadFrame);
+      Format('Invalid GIF LZW code size %d', [cSizes[I]]), ReadFrame);
     end;
 end;
 
