@@ -717,9 +717,7 @@ Doesn't exist in BSD. Linux emu uses setpriority in a construct as below:
 
 begin
 {$if defined(generic_linux_syscalls) or defined(cpux86_64) or defined(cpuxtensa)}
-  { the same as the nice system call of the other targets: N is limited to
-    -40..40, the result is 0 on success, and EPERM if the priority may not be
-    increased (setpriority returns EACCES) }
+  { emulates the nice system call: N limited to -40..40, result 0, EPERM for EACCES }
   if N<-40 then
     N:=-40
   else if N>40 then
@@ -749,14 +747,12 @@ Function fpGetPriority(Which,Who:cint):cint;
 begin
   if (which<prio_process) or (which>prio_user) then
    begin
-     { We can save an interrupt here }
      fpgetpriority:=-1;
      fpsetErrno(ESysEinval);
    end
   else
    begin
-     { the system call returns 20-priority (1..40), so that it is not negative;
-       convert it like libc does }
+     { the system call returns 20-nice }
      fpGetPriority:=do_syscall(syscall_nr_GetPriority,which,who);
      if fpGetPriority>=0 then
        fpGetPriority:=20-fpGetPriority;
@@ -781,7 +777,6 @@ Function fpSetPriority(Which,Who,What:cint):cint;
 begin
   if (which<prio_process) or (which>prio_user) then
    begin
-     { We can save an interrupt here }
      fpSetPriority:=-1;
      fpseterrno(ESyseinval);
    end
