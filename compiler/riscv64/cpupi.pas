@@ -90,18 +90,11 @@ implementation
       begin
         maxpushedparasize:=align(maxpushedparasize,max(current_settings.alignment.localalignmin,8));
         floatsavesize:=0;
-        case current_settings.fputype of
-          fpu_fd:
-            begin
-              floatsavesize:=0;
-              regs:=cg.rg[R_FPUREGISTER].used_in_proc-paramanager.get_volatile_registers_fpu(pocall_stdcall);
-              for r:=RS_F0 to RS_F31 do
-                if r in regs then
-                  inc(floatsavesize,8);
-            end;
-          else
-            ;
-        end;
+        { the same registers as in tcgrv.g_proc_entry }
+        regs:=cg.rg[R_FPUREGISTER].used_in_proc-paramanager.get_volatile_registers_fpu(pocall_stdcall);
+        for r:=RS_F0 to RS_F31 do
+          if r in regs then
+            inc(floatsavesize,8);
         floatsavesize:=system.align(floatsavesize,max(current_settings.alignment.localalignmin,8));
         result:=Align(tg.direction*tg.lasttemp,max(current_settings.alignment.localalignmin,8))+maxpushedparasize+aint(floatsavesize);
 

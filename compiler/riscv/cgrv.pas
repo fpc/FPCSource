@@ -81,6 +81,7 @@ unit cgrv;
       protected
         function  fixref(list: TAsmList; var ref: treference): boolean;
         procedure maybeadjustresult(list: TAsmList; op: topcg; size: tcgsize; dst: tregister);
+        function saved_fpuregs_ref(list: TAsmList): treference;
       end;
 
   const
@@ -659,6 +660,24 @@ unit cgrv;
        end;
 
 
+    { returns where a routine saves the floating point registers: calc_stackframe_size
+      reserves room for them between the parameters of the called routines and the
+      locals. The stack pointer must have its final value. If the parameters take too
+      much room for an immediate offset, the return address register is used: a
+      routine that passes parameters has saved it }
+    function tcgrv.saved_fpuregs_ref(list: TAsmList): treference;
+      begin
+        if is_imm12(current_procinfo.maxpushedparasize+32*8) then
+          reference_reset_base(result,NR_STACK_POINTER_REG,current_procinfo.maxpushedparasize,ctempposinvalid,0,[])
+        else
+          begin
+            a_load_const_reg(list,OS_INT,current_procinfo.maxpushedparasize,NR_RETURN_ADDRESS_REG);
+            list.concat(taicpu.op_reg_reg_reg(A_ADD,NR_RETURN_ADDRESS_REG,NR_STACK_POINTER_REG,NR_RETURN_ADDRESS_REG));
+            reference_reset_base(result,NR_RETURN_ADDRESS_REG,0,ctempposinvalid,0,[]);
+          end;
+      end;
+
+
     procedure tcgrv.g_proc_entry(list: TAsmList; localsize: longint; nostackframe: boolean);
       const
 {$ifdef cpu64bitalu}
@@ -692,12 +711,6 @@ unit cgrv;
               if r in regs then
                 inc(stackcount,sizeof(pint));
 
-            { Float registers }
-            fregs:=rg[R_FPUREGISTER].used_in_proc-paramanager.get_volatile_registers_fpu(pocall_stdcall);
-            for r:=RS_F0 to RS_F31 do
-              if r in fregs then
-                inc(stackcount,8);
-
             inc(localsize,stackcount);
             if not is_imm12(-localsize) then
               begin
@@ -725,14 +738,6 @@ unit cgrv;
                   list.concat(taicpu.op_reg_ref(store_int_op,newreg(R_INTREGISTER,r,R_SUBWHOLE),href));
                 end;
 
-            { Float registers }
-            for r:=RS_F0 to RS_F31 do
-              if r in fregs then
-                begin
-                  dec(href.offset,8);
-                  list.concat(taicpu.op_reg_ref(A_FSD,newreg(R_FPUREGISTER,r,R_SUBWHOLE),href));
-                end;
-
             if current_procinfo.framepointer<>NR_STACK_POINTER_REG then
               list.concat(taicpu.op_reg_reg_const(A_ADDI,NR_FRAME_POINTER_REG,NR_STACK_POINTER_REG,stackAdjust));
 
@@ -747,6 +752,19 @@ unit cgrv;
                     a_load_const_reg(list,OS_INT,localsize,NR_RETURN_ADDRESS_REG);
                     list.concat(taicpu.op_reg_reg_reg(A_SUB,NR_STACK_POINTER_REG,NR_STACK_POINTER_REG,NR_RETURN_ADDRESS_REG));
                   end;
+              end;
+
+            { Float registers }
+            fregs:=rg[R_FPUREGISTER].used_in_proc-paramanager.get_volatile_registers_fpu(pocall_stdcall);
+            if fregs<>[] then
+              begin
+                href:=saved_fpuregs_ref(list);
+                for r:=RS_F0 to RS_F31 do
+                  if r in fregs then
+                    begin
+                      list.concat(taicpu.op_reg_ref(A_FSD,newreg(R_FPUREGISTER,r,R_SUBWHOLE),href));
+                      inc(href.offset,8);
+                    end;
               end;
           end;
       end;
@@ -780,12 +798,6 @@ unit cgrv;
               if r in regs then
                 inc(stacksize,sizeof(pint));
 
-            { Float registers }
-            fregs:=rg[R_FPUREGISTER].used_in_proc-paramanager.get_volatile_registers_fpu(pocall_stdcall);
-            for r:=RS_F0 to RS_F31 do
-              if r in fregs then
-                inc(stacksize,8);
-
             localsize:=current_procinfo.calc_stackframe_size+stacksize;
             if localsize>0 then
               begin
@@ -813,6 +825,19 @@ unit cgrv;
                 postcompensation:=localsize;
               end;
 
+            { Float registers }
+            fregs:=rg[R_FPUREGISTER].used_in_proc-paramanager.get_volatile_registers_fpu(pocall_stdcall);
+            if fregs<>[] then
+              begin
+                href:=saved_fpuregs_ref(list);
+                for r:=RS_F0 to RS_F31 do
+                  if r in fregs then
+                    begin
+                      list.concat(taicpu.op_reg_ref(A_FLD,newreg(R_FPUREGISTER,r,R_SUBWHOLE),href));
+                      inc(href.offset,8);
+                    end;
+              end;
+
             reference_reset_base(href,NR_STACK_POINTER_REG,postcompensation-stacksize,ctempposinvalid,0,[]);
 
             if precompensation>0 then
@@ -826,14 +851,6 @@ unit cgrv;
                     list.concat(taicpu.op_reg_reg_reg(A_ADD,NR_STACK_POINTER_REG,NR_STACK_POINTER_REG,NR_X12));
                   end;
               end;
-
-            { Float registers }
-            for r:=RS_F31 downto RS_F0 do
-              if r in fregs then
-                begin
-                  list.concat(taicpu.op_reg_ref(A_FLD,newreg(R_FPUREGISTER,r,R_SUBWHOLE),href));
-                  inc(href.offset,8);
-                end;
 
             for r:=RS_X31 downto RS_X0 do
               if r in regs then
