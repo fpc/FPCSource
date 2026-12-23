@@ -155,7 +155,11 @@ Type
 {$else cpu64}
     uid_t    = cuint32;         { used for user ID type        }
     gid_t    = cuint32;         { used for group IDs           }
+{$ifdef cpumips}
+    ipc_pid_t = cint;
+{$else cpumips}
     ipc_pid_t = cushort;      // still 16-bit
+{$endif cpumips}
 {$endif cpu64}
     TUid     = uid_t;
     pUid     = ^uid_t;
