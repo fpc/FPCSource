@@ -122,8 +122,8 @@ procedure lua_Lgetmetatable(L: Plua_State; tname: PAnsiChar);
 *)
 
 const
-  // note: this is just arbitrary, as it related to the BUFSIZ defined in stdio.h ...
-  LUAL_BUFFERSIZE = 4096;
+  // note: at least the BUFSIZ of the C library Lua is built with: 8192 for glibc, 512 for Windows
+  LUAL_BUFFERSIZE = 8192;
 
 type
   luaL_Buffer = record
