@@ -260,11 +260,21 @@ Unit racpugas;
                       begin
                         Consume(AS_HASH);
                         shift:=BuildConstExpression(false,true);
-                        if not(shift in [0,2+ord(is64bit)]) then
-                          do_error;
+                        { the size of the access is checked once the whole
+                          instruction has been read }
+                        if (shift<0) or (shift>4) then
+                          begin
+                            do_error;
+                            exit;
+                          end;
                         oper.opr.ref.shiftimm:=shift;
-                        test_end(require_rbracket);
+                      end
+                    else if oper.opr.ref.shiftmode=SM_LSL then
+                      begin
+                        do_error;
+                        exit;
                       end;
+                    test_end(require_rbracket);
                    end
                  else
                    begin
@@ -347,6 +357,12 @@ Unit racpugas;
               end;
             AS_ID :
               begin
+                if SearchIConstant(actasmpattern,o_int) then
+                  begin
+                    inc(oper.opr.ref.offset,BuildConstExpression(false,true));
+                    test_end(require_rbracket);
+                    exit;
+                  end;
                 recname:=actasmpattern;
                 Consume(AS_ID);
                 { Apple-style got page offset }
@@ -374,10 +390,15 @@ Unit racpugas;
                         exit
                       end;
                   end
-                else
+                else if actasmtoken=AS_DOT then
                   begin
                     BuildRecordOffsetSize(recname,o_int,s_int,recname,false);
                     inc(oper.opr.ref.offset,o_int);
+                  end
+                else
+                  begin
+                    do_error;
+                    exit;
                   end;
                 test_end(require_rbracket);
                 exit;
@@ -386,32 +407,6 @@ Unit racpugas;
               begin
                 do_error;
                 exit;
-              end;
-            AS_RBRACKET :
-              begin
-                if require_rbracket then
-                  begin
-                    test_end(require_rbracket);
-                    exit;
-                  end
-                else
-                  begin
-                    do_error; // unexpected rbracket
-                    exit;
-                  end;
-              end;
-            AS_SEPARATOR,AS_end :
-              begin
-                if not require_rbracket then
-                  begin
-                    test_end(false);
-                    exit;
-                  end
-                else
-                  begin
-                    do_error;
-                    exit;
-                  end;
               end;
             else
               begin
@@ -500,25 +495,37 @@ Unit racpugas;
 
     function taarch64attreader.TryBuildShifterOp(instr: taarch64instruction; opnr: longint): boolean;
 
-      procedure handlepara(sm : tshiftmode);
+      { false: the amount cannot be one, whatever the instruction }
+      function handlepara(sm : tshiftmode): boolean;
+        var
+          amount: tcgint;
         begin
+          result:=true;
           consume(AS_ID);
           fillchar(instr.operands[opnr].opr,sizeof(instr.operands[opnr].opr),0);
           instr.operands[opnr].opr.typ:=OPR_SHIFTEROP;
           instr.operands[opnr].opr.shifterop.shiftmode:=sm;
-          if (sm=SM_LSL) or
-             (actasmtoken=AS_HASH) then
+          if actasmtoken=AS_HASH then
             begin
               consume(AS_HASH);
-              instr.operands[opnr].opr.shifterop.shiftimm:=BuildConstExpression(false,false);
-            end;
+              amount:=BuildConstExpression(false,false);
+              if (amount>=0) and
+                 (amount<=63) then
+                instr.operands[opnr].opr.shifterop.shiftimm:=amount
+              else
+                result:=false;
+            end
+          { only an extension can stand without an amount }
+          else if not(sm in [SM_UXTB..SM_SXTX]) then
+            result:=false;
         end;
 
       const
-        shiftmode2str: array[SM_LSL..SM_SXTX] of string[4] =
+        shiftmode2str: array[SM_LSL..SM_MSL] of string[4] =
           ('LSL','LSR','ASR','ROR',
            'UXTB','UXTH','UXTW','UXTX',
-           'SXTB','SXTH','SXTW','SXTX');
+           'SXTB','SXTH','SXTW','SXTX',
+           'MSL');
       var
         sm: tshiftmode;
         i: longint;
@@ -531,8 +538,8 @@ Unit racpugas;
             for sm:=low(shiftmode2str) to high(shiftmode2str) do
               if actasmpattern=shiftmode2str[sm] then
                 begin
-                  handlepara(sm);
-                  if instr.operands[1].opr.typ=OPR_REGISTER then
+                  if handlepara(sm) and
+                     (instr.operands[1].opr.typ=OPR_REGISTER) then
                     begin
                       { the possible shifter ops depend on whether this
                         instruction uses sp and/or zr }
@@ -549,8 +556,6 @@ Unit racpugas;
                             end;
                         end;
                       result:=valid_shifter_operand(instr.opcode,useszr,usessp,instr.Is64bit,sm,instr.operands[opnr].opr.shifterop.shiftimm);
-                      if result then
-                        instr.Ops:=opnr;
                     end;
                   break;
                 end;
@@ -567,7 +572,7 @@ Unit racpugas;
         case actopcode of
           A_CSEL,A_CSINC,A_CSINV,A_CSNEG,A_CSET,A_CSETM,
           A_CINC,A_CINV,A_CNEG,A_CCMN,A_CCMP,
-          A_FCCMP,A_FCCMPE,
+          A_FCCMP,A_FCCMPE,A_FCSEL,
           A_B:
             begin
               { search for condition, conditions are always 2 chars }
@@ -607,7 +612,14 @@ Unit racpugas;
             for result:=low(arrangements) to high(arrangements) do
               if hs=arrangements[result] then
                 exit;
-            result:=R_SUBNONE;
+            case hs of
+              '.1Q': result:=R_SUBMM1Q;
+              '.2H': result:=R_SUBMM2H;
+              '.2B': result:=R_SUBMM2B;
+              '.4B': result:=R_SUBMM4B;
+              else
+                result:=R_SUBNONE;
+            end;
           end
         else
           case hs of
@@ -673,9 +685,7 @@ Unit racpugas;
                oper.opr.typ:=OPR_SYMBOL;
                oper.opr.symbol:=hl;
              end
-            else if (actopcode=A_ADR) or
-               (actopcode=A_ADRP) or
-               (actopcode=A_LDR) then
+            else
               begin
                 oper.InitRef;
                 MaybeAddGotAddrMode;
@@ -740,6 +750,9 @@ Unit racpugas;
                   inc(oper.opr.val,l);
               OPR_SYMBOL:
                 Message(asmr_e_invalid_symbol_ref);
+              OPR_NONE:
+                { the name is unknown, that has been said }
+                ;
               else
                 internalerror(200309221);
             end;
@@ -834,8 +847,11 @@ Unit racpugas;
                      Message1(asmr_e_invalid_arrangement,actasmpattern);
                 end
               else if getsubreg(result)=R_SUBNONE then
-                { Vxx without an arrangement is invalid, use Qxx to specify the entire 128 bits}
-                Message1(asmr_e_invalid_arrangement,'');
+                begin
+                  { Vxx without an arrangement is invalid, use Qxx to specify the entire 128 bits}
+                  Message1(asmr_e_invalid_arrangement,'');
+                  setsubreg(result,R_SUBMMWHOLE);
+                end;
             end;
         end;
 
@@ -855,6 +871,9 @@ Unit racpugas;
         hl: tasmlabel;
         icond: tasmcond;
         regindex: byte;
+        nregs,distance: longint;
+        inrange: boolean;
+        code: integer;
       Begin
         expr:='';
         case actasmtoken of
@@ -869,34 +888,26 @@ Unit racpugas;
               consume(AS_LSBRACKET);
               oper.opr.typ:=OPR_REGSET;
               oper.opr.basereg:=parsesetreg(R_SUBNONE);
-              oper.opr.nregs:=1;
+              nregs:=1;
 
-              while (actasmtoken<>AS_RSBRACKET) and (oper.opr.nregs<4) do
+              while actasmtoken in [AS_MINUS,AS_COMMA] do
                 begin
-                  if actasmtoken=AS_MINUS then
+                  inrange:=actasmtoken=AS_MINUS;
+                  consume(actasmtoken);
+                  tempreg:=parsesetreg(getsubreg(oper.opr.basereg));
+                  { v0 follows v31 }
+                  distance:=(getsupreg(tempreg)-getsupreg(oper.opr.basereg)-(nregs-1)) and 31;
+                  if not inrange and
+                     (distance<>1) then
+                    Message(asmr_e_a64_invalid_regset);
+                  inc(nregs,distance);
+                  if nregs>4 then
                     begin
-                      consume(AS_MINUS);
-                      tempreg:=parsesetreg(getsubreg(oper.opr.basereg));
-
-                      if (getsupreg(tempreg)-getsupreg(oper.opr.basereg))>=4 then
-                        Message(asmr_e_a64_regset_too_large);
-                      oper.opr.nregs:=getsupreg(tempreg)-getsupreg(oper.opr.basereg)+1;
-                      if actasmtoken<>AS_COMMA then
-                        break;
+                      Message(asmr_e_a64_regset_too_large);
+                      nregs:=4;
                     end;
-                  if actasmtoken=AS_COMMA then
-                    begin
-                      consume(AS_COMMA);
-                      tempreg:=parsesetreg(getsubreg(oper.opr.basereg));
-                      if (getsupreg(tempreg)-getsupreg(oper.opr.basereg))>=4 then
-                        Message(asmr_e_a64_regset_too_large);
-                      if getsupreg(tempreg)<>((getsupreg(oper.opr.basereg)+oper.opr.nregs) mod 32) then
-                        Message(asmr_e_a64_invalid_regset);
-                      inc(oper.opr.nregs);
-                    end
-                  else
-                    break;
                 end;
+              oper.opr.nregs:=nregs;
               consume(AS_RSBRACKET);
               if actasmtoken=AS_LBRACKET then
                 begin
@@ -914,7 +925,16 @@ Unit racpugas;
           AS_HASH: { Constant expression  }
             Begin
               Consume(AS_HASH);
-              BuildConstantOperand(oper);
+              if actasmtoken=AS_REALNUM then
+                begin
+                  oper.opr.typ:=OPR_FLOATCONSTANT;
+                  val(actasmpattern,oper.opr.floatval,code);
+                  if code<>0 then
+                    Message1(asmr_e_invalid_float_const,actasmpattern);
+                  Consume(AS_REALNUM);
+                end
+              else
+                BuildConstantOperand(oper);
             end;
 
           (*
@@ -1032,6 +1052,9 @@ Unit racpugas;
                          inc(oper.opr.localsymofs,l);
                        OPR_REFERENCE :
                          inc(oper.opr.ref.offset,l);
+                       OPR_NONE :
+                         { the name is unknown, that has been said }
+                         ;
                        else
                          internalerror(2003092005);
                      end;
@@ -1092,6 +1115,67 @@ Unit racpugas;
 *****************************************************************************}
 
     procedure taarch64attreader.BuildOpCode(instr: taarch64instruction);
+
+      function valid_ref(const ref: treference): boolean;
+        begin
+          if instr.opcode in [A_LDR,A_STR,A_LDUR,A_STUR,A_LDP,A_STP,A_LDNP,A_STNP] then
+            result:=simple_ref_type(instr.opcode,instr.cgsize,instr.oppostfix,ref)=sr_simple
+          { see ConvertCalljmp }
+          else if is_calljmp(instr.opcode) then
+            result:=true
+          { the assembler knows which references the other instructions take;
+            this is what the assembler writer can write }
+          else if assigned(ref.symbol) then
+            result:=(ref.index=NR_NO) and
+              ((ref.offset=0) or
+               (ref.refaddr=addr_pic)) and
+              ((ref.base=NR_NO) or
+               (ref.refaddr in [addr_pageoffset,addr_gotpageoffset]))
+          else
+            result:=(ref.base<>NR_NO) and
+              ((ref.index=NR_NO) or
+               (ref.offset=0));
+        end;
+
+
+      { the operand that can be a name of the instruction's own: a barrier's
+        domain, a prefetch or system operation, a system register }
+      function is_name(nr: longint): boolean;
+        var
+          l: aint;
+        begin
+          result:=false;
+          if actasmtoken<>AS_ID then
+            exit;
+          case instr.opcode of
+            { these take a number as well, and a constant of the program comes
+              before a name }
+            A_DMB,A_DSB,A_ISB,
+            A_PRFM,A_PRFUM:
+              result:=(nr=1) and
+                not SearchIConstant(actasmpattern,l);
+            A_AT,A_DC,A_TLBI,
+            A_MSR:
+              result:=nr=1;
+            A_MRS:
+              result:=nr=2;
+            else
+              ;
+          end;
+        end;
+
+      { what follows an operand without a comma would be read as another one in
+        its place }
+      procedure check_operand_end;
+        begin
+          if not(actasmtoken in [AS_COMMA,AS_SEPARATOR,AS_end]) then
+            begin
+              Message(asmr_e_syn_operand);
+              RecoverConsume(true);
+            end;
+        end;
+
+
       var
         operandnum : longint;
       Begin
@@ -1121,22 +1205,32 @@ Unit racpugas;
          end;
         { Read the operands }
         repeat
+          if (actasmtoken in [AS_COMMA,AS_SEPARATOR,AS_end]) and
+             (instr.Ops<operandnum) then
+            { nothing before or behind a comma }
+            Message(asmr_e_syn_operand);
           case actasmtoken of
             AS_COMMA: { Operand delimiter }
               Begin
                 { operandnum and not operandnum+1, because tinstruction is
                   one-based and taicpu is zero-based)
                 }
-                if can_be_shifter_operand(instr.opcode,operandnum) then
+                if can_be_shifter_operand(instr.opcode,operandnum) or
+                   { orr v0.4s, #1, lsl #8 }
+                   ((instr.opcode in [A_ORR,A_BIC]) and
+                    (operandnum=2) and
+                    (instr.operands[2].opr.typ=OPR_CONSTANT)) then
                   begin
                     Consume(AS_COMMA);
                     if not TryBuildShifterOp(instr,operandnum+1) then
                       Message(asmr_e_illegal_shifterop_syntax);
                     Inc(operandnum);
+                    instr.Ops:=operandnum;
+                    check_operand_end;
                   end
                 else
                   begin
-                    if operandnum>Max_Operands then
+                    if operandnum>=Max_Operands then
                       Message(asmr_e_too_many_operands)
                     else
                       Inc(operandnum);
@@ -1150,12 +1244,19 @@ Unit racpugas;
               end;
           else
             begin
-              BuildOperand(taarch64operand(instr.operands[operandnum]),instr.Is64bit);
+              if is_name(operandnum) then
+                begin
+                  instr.operands[operandnum].opr.typ:=OPR_NAME;
+                  instr.operands[operandnum].opr.name:=lower(actasmpattern);
+                  Consume(AS_ID);
+                end
+              else
+                BuildOperand(taarch64operand(instr.operands[operandnum]),instr.Is64bit);
               instr.Ops:=operandnum;
-              if instr.operands[operandnum].opr.typ=OPR_REFERENCE then
-                if simple_ref_type(instr.opcode,instr.cgsize,instr.oppostfix,instr.operands[operandnum].opr.ref)<>sr_simple then
-                  Message(asmr_e_invalid_reference_syntax);
-                ;
+              if (instr.operands[operandnum].opr.typ=OPR_REFERENCE) and
+                 not valid_ref(instr.operands[operandnum].opr.ref) then
+                Message(asmr_e_invalid_reference_syntax);
+              check_operand_end;
             end;
           end; { end case }
         until false;
@@ -1272,18 +1373,23 @@ Unit racpugas;
     procedure taarch64attreader.ConvertCalljmp(instr: taarch64instruction);
       var
         newopr : toprrec;
+        i : longint;
       begin
-        if instr.Operands[1].opr.typ=OPR_REFERENCE then
-          begin
-            newopr.typ:=OPR_SYMBOL;
-            newopr.symbol:=instr.Operands[1].opr.ref.symbol;
-            newopr.symofs:=instr.Operands[1].opr.ref.offset;
-            if (instr.Operands[1].opr.ref.base<>NR_NO) or
-              (instr.Operands[1].opr.ref.index<>NR_NO) or
-              (instr.Operands[1].opr.ref.refaddr<>addr_pic) then
-              Message(asmr_e_syn_operand);
-            instr.Operands[1].opr:=newopr;
-          end;
+        for i:=1 to instr.Ops do
+          if instr.Operands[i].opr.typ=OPR_REFERENCE then
+            if not assigned(instr.Operands[i].opr.ref.symbol) or
+               (instr.Operands[i].opr.ref.offset<>0) or
+               (instr.Operands[i].opr.ref.base<>NR_NO) or
+               (instr.Operands[i].opr.ref.index<>NR_NO) or
+               (instr.Operands[i].opr.ref.refaddr<>addr_pic) then
+              Message(asmr_e_syn_operand)
+            else
+              begin
+                newopr.typ:=OPR_SYMBOL;
+                newopr.symbol:=instr.Operands[i].opr.ref.symbol;
+                newopr.symofs:=0;
+                instr.Operands[i].opr:=newopr;
+              end;
       end;
 
     procedure taarch64attreader.handleopcode;

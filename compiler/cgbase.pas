@@ -307,6 +307,10 @@ interface
         , R_SUBMMH1          { = 33; for arrangement of v regs on aarch64; for use with ldN/stN }
         , R_SUBMMS1          { = 34; for arrangement of v regs on aarch64; for use with ldN/stN }
         , R_SUBMMD1          { = 35; for arrangement of v regs on aarch64; for use with ldN/stN }
+        , R_SUBMM1Q          { = 36; for arrangement of v regs on aarch64 }
+        , R_SUBMM2H          { = 37; for arrangement of v regs on aarch64 }
+        , R_SUBMM2B          { = 38; for arrangement of v regs on aarch64 }
+        , R_SUBMM4B          { = 39; for arrangement of v regs on aarch64 }
 {$endif aarch64}
 {$ifdef x86}
         , R_SUBMMT           { = 24; For Intel X86 AMX-Register }
@@ -790,6 +794,8 @@ implementation
             result:=result+'m2s';
           R_SUBMM4S:
             result:=result+'m4s';
+          R_SUBMM1D:
+            result:=result+'m1d';
           R_SUBMM2D:
             result:=result+'m2d';
           R_SUBMMB1:
@@ -800,6 +806,14 @@ implementation
             result:=result+'ms1';
           R_SUBMMD1:
             result:=result+'md1';
+          R_SUBMM1Q:
+            result:=result+'m1q';
+          R_SUBMM2H:
+            result:=result+'m2h';
+          R_SUBMM2B:
+            result:=result+'m2b';
+          R_SUBMM4B:
+            result:=result+'m4b';
 {$endif}
           else
             internalerror(200308252);

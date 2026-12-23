@@ -278,6 +278,7 @@ interface
 {$endif defined(arm) or defined(aarch64)}
 {$ifdef aarch64}
        ,top_indexedreg
+       ,top_name
 {$endif}
 {$ifdef m68k}
        { m68k only }
@@ -535,6 +536,8 @@ interface
         {$ifdef aarch64}
             top_regset : (basereg: tregister; nregs, regsetindex: byte);
             top_indexedreg : (indexedreg: tregister; regindex: byte);
+            { a name only the assembler knows, e.g. the ish of dmb ish }
+            top_name : (name: pshortstring);
         {$endif}
         {$ifdef m68k}
             top_regset : (dataregset,addrregset,fpuregset: tcpuregisterset);
@@ -3112,6 +3115,10 @@ implementation
                     add_reg_instruction_hook(self,shifterop^.rs);
                 end;
 {$endif ARM}
+{$ifdef aarch64}
+              top_name:
+                name:=stringdup(o.name^);
+{$endif aarch64}
               else
                 ;
              end;
@@ -3133,6 +3140,10 @@ implementation
               top_regset:
                 dispose(regset);
 {$endif ARM}
+{$ifdef aarch64}
+              top_name:
+                stringdispose(name);
+{$endif aarch64}
 {$ifdef jvm}
               top_string:
                 freemem(pcval);
@@ -3211,6 +3222,10 @@ implementation
                   p.oper[i]^.shifterop^:=oper[i]^.shifterop^;
                 end;
 {$endif ARM}
+{$ifdef aarch64}
+              top_name:
+                p.oper[i]^.name:=stringdup(oper[i]^.name^);
+{$endif aarch64}
               else
                 ;
             end;

@@ -210,6 +210,26 @@ unit raatt;
         len : longint;
         srsym : tsym;
         srsymtable : TSymtable;
+
+{$ifdef aarch64}
+      { reads a real number (fmov d0, #1.5) from its point or its exponent on }
+      procedure GetReal;
+        begin
+          if c='.' then
+            repeat
+              actasmpattern:=actasmpattern+c;
+              c:=current_scanner.asmgetchar;
+            until not(c in ['0'..'9']);
+          if upcase(c)='E' then
+            repeat
+              actasmpattern:=actasmpattern+c;
+              c:=current_scanner.asmgetchar;
+            until not(c in ['0'..'9']) and
+              not((c in ['+','-']) and (upcase(actasmpattern[length(actasmpattern)])='E'));
+          actasmtoken:=AS_REALNUM;
+        end;
+{$endif aarch64}
+
       begin
         c:=current_scanner.c;
         { save old token and reset new token }
@@ -517,6 +537,14 @@ unit raatt;
                     c:=current_scanner.asmgetchar;
                   end;
                  actasmpattern[0]:=chr(len);
+{$ifdef aarch64}
+                 if (c='.') or
+                    (upcase(c)='E') then
+                   begin
+                     GetReal;
+                     exit;
+                   end;
+{$endif aarch64}
                  actasmpattern:=tostr(ParseVal(actasmpattern,10));
                  actasmtoken:=AS_INTNUM;
                  exit;
@@ -599,6 +627,13 @@ unit raatt;
                        actasmtoken:=AS_INTNUM;
                        exit;
                      end;
+{$ifdef aarch64}
+                   '.','E': { real, e.g. 0.5 }
+                     begin
+                       GetReal;
+                       exit;
+                     end;
+{$endif aarch64}
                    else { octal, zero as well }
                      Begin
                        while c in ['0'..'7'] do
@@ -871,6 +906,18 @@ unit raatt;
                begin
                  actasmtoken:=AS_MINUS;
                  c:=current_scanner.asmgetchar;
+{$ifdef aarch64}
+                 { the sign of a number: expressions cannot hold a real one }
+                 while c in [' ',#9] do
+                   c:=current_scanner.asmgetchar;
+                 if (prevasmtoken=AS_HASH) and
+                    (c in ['0'..'9']) then
+                   begin
+                     GetToken;
+                     insert('-',actasmpattern,1);
+                     prevasmtoken:=AS_HASH;
+                   end;
+{$endif aarch64}
                  exit;
                end;
 

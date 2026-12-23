@@ -160,6 +160,7 @@ uses
          procedure loadrealconst(opidx: longint; const _value: bestreal);
          procedure loadregset(opidx: longint; _basereg: tregister; _nregs: byte; _regsetindex: byte = 255);
          procedure loadindexedreg(opidx: longint; _indexedreg: tregister; _regindex: byte);
+         procedure loadname(opidx: longint; const _name: string);
 
          constructor op_none(op : tasmop);
 
@@ -331,6 +332,18 @@ implementation
             indexedreg:=_indexedreg;
             regindex:=_regindex;
             typ:=top_indexedreg;
+          end;
+      end;
+
+
+    procedure taicpu.loadname(opidx: longint; const _name: string);
+      begin
+        allocate_oper(opidx+1);
+        clearop(opidx);
+        with oper[opidx]^ do
+          begin
+            name:=stringdup(_name);
+            typ:=top_name;
           end;
       end;
 
@@ -638,7 +651,7 @@ implementation
       const
         { invalid sizes for aarch64 are 0 }
         subreg2bytesize: array[TSubRegister] of byte =
-          (0,0,0,0,4,8,0,0,0,4,8,0,0,0,0,0,0,0,0,0,0,0,0,8,16,0,16,16,16,16,16,16,16,16,16,16);
+          (0,0,0,0,4,8,0,0,0,4,8,0,0,0,0,0,0,0,0,0,0,0,0,8,16,0,16,16,16,16,16,16,16,16,16,16,16,16,16,16);
       var
         scalefactor: byte;
       begin
@@ -767,7 +780,7 @@ implementation
         { base & index:
             * index cannot be the stack pointer
             * offset must be 0
-            * can scale with the size of the access
+            * can scale with the size of the access, or not at all
             * can zero/sign extend 32 bit index register, and/or multiple by
               access size
             * no pre/post-indexing except for ldN(r)/stN
@@ -784,8 +797,9 @@ implementation
                   if (ref.offset=0) and
                      (((ref.shiftmode=SM_None) and
                        (ref.shiftimm=0)) or
-                      ((ref.shiftmode in [SM_LSL,SM_UXTW,SM_SXTW]) and
-                       (ref.shiftimm=tcgsizep2size[size]))) then
+                      ((ref.shiftmode in [SM_LSL,SM_UXTW,SM_SXTW,SM_SXTX]) and
+                       ((ref.shiftimm=0) or
+                        (ref.shiftimm=tcgsizep2size[size])))) then
                     result:=sr_simple
                   else
                     result:=sr_complex;
@@ -837,7 +851,7 @@ implementation
                 begin
                   if (ref.addressmode=AM_OFFSET) and
                      (ref.offset>=0) and
-                     (ref.offset<(((1 shl 12)-1)*accesssize)) and
+                     (ref.offset<=(((1 shl 12)-1)*accesssize)) and
                      ((ref.offset mod accesssize)=0) then
                     result:=sr_simple
                   else if (ref.offset>=-256) and
@@ -955,10 +969,12 @@ implementation
             result:=opnr=3;
           A_CMN,
           A_CMP,
+          A_MOVI,
           A_MOVK,
           A_MOVZ,
           A_MOVN,
           A_MVN,
+          A_MVNI,
           A_NEG,
           A_TST:
             result:=opnr=2;
@@ -1007,6 +1023,13 @@ implementation
               ((shiftimm in [0,16]) or
                (is64bit and
                 (shiftimm in [32,48])));
+          A_MOVI,
+          A_MVNI:
+            result:=
+              ((sm=SM_LSL) and
+               (shiftimm in [0,8,16,24])) or
+              ((sm=SM_MSL) and
+               (shiftimm in [8,16]));
           else
             result:=false;
         end;

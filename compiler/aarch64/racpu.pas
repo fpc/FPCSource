@@ -72,12 +72,9 @@ unit racpu;
         case operands[1].opr.typ of
           OPR_REGISTER:
             result:=reg_cgsize(operands[1].opr.reg);
-          OPR_INDEXEDREG:
-            result:=reg_cgsize(operands[1].opr.indexedreg);
-          OPR_REGSET:
-            result:=OS_NO;
           else
-           internalerror(2014122002);
+            { a register set, or an operand the assembler refuses }
+            result:=OS_NO;
         end;
         { a 32 bit integer register could actually be 16 or 8 bit }
         if result=OS_32 then
@@ -93,6 +90,18 @@ unit racpu;
               result:=OS_S16;
             else
               Message(asmr_e_invalid_opcode_and_operand)
+          end
+        { loads with sign extension to 64 bit }
+        else if result=OS_64 then
+          case oppostfix of
+            PF_SB:
+              result:=OS_S8;
+            PF_SH:
+              result:=OS_S16;
+            PF_SW:
+              result:=OS_S32;
+            else
+              ;
           end;
       end;
 

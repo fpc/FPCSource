@@ -217,7 +217,9 @@ unit cpubase;
                           extended via (s|u)xtw with a shiftval of either 0 or
                           log2(transfer size of the load/store)
                     }
-                    SM_UXTB,SM_UXTH,SM_UXTW,SM_UXTX,SM_SXTB,SM_SXTH,SM_SXTW,SM_SXTX);
+                    SM_UXTB,SM_UXTH,SM_UXTW,SM_UXTX,SM_SXTB,SM_SXTH,SM_SXTW,SM_SXTX,
+                    { vector immediates (movi, mvni): shift left, ones shifted in }
+                    SM_MSL);
 
       tupdatereg = (UR_None,UR_Update);
 
@@ -442,6 +444,15 @@ unit cpubase;
                 R_SUBMM1D:
                   result:=OS_M128;
                 R_SUBMM2D:
+                  result:=OS_M128;
+                R_SUBMM1Q,
+                R_SUBMM2H,
+                R_SUBMM2B,
+                R_SUBMM4B,
+                R_SUBMMB1,
+                R_SUBMMH1,
+                R_SUBMMS1,
+                R_SUBMMD1:
                   result:=OS_M128;
                 R_SUBMMWHOLE:
                   result:=OS_M128;
