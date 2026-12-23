@@ -287,10 +287,19 @@ begin
     }
     While not FFinished do
       CheckSynchronize(100);
-  WaitFor := WaitForThreadTerminate(FHandle, 0);
-  { should actually check for errors in WaitForThreadTerminate, but no }
-  { error api is defined for that function                             }
-  FThreadReaped:=true;
+  { a thread can be joined only once, its handle may belong to another thread by now }
+  if FThreadReaped then
+    WaitFor := FReturnValue
+  { a thread cannot join itself, and in musl such a pthread_join never returns }
+  else if FThreadID=GetCurrentThreadID then
+    WaitFor := -1
+  else
+    begin
+      WaitFor := WaitForThreadTerminate(FHandle, 0);
+      { should actually check for errors in WaitForThreadTerminate, but no }
+      { error api is defined for that function                             }
+      FThreadReaped:=true;
+    end;
   { the last waiter frees a FreeOnTerminate thread that finished during the wait }
   if (InterlockedDecrement(FWaitState)=WaitStateDone) and FFreeOnTerminate then
     Free;
