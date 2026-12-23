@@ -573,6 +573,7 @@ uses cutils, cclasses;
           A_SD,
 {$endif RISCV64}
 
+          A_FSH,
           A_FSW,
           A_FSD,
           A_FSQ:
@@ -582,6 +583,7 @@ uses cutils, cclasses;
               result:=operand_read;
 
           // "flw rd,symbol,rt" uses rt for the address
+          A_FLH,
           A_FLW,
           A_FLD,
           A_FLQ:
@@ -712,6 +714,48 @@ uses cutils, cclasses;
               else
                 result:=operand_read;
             end;
+
+          { the instructions of rvxop.inc, as ranges in its order }
+
+          // stores and instructions without a destination
+          A_CBO_CLEAN..A_NTL_ALL,
+          A_SSPUSH,A_SSPOPCHK,A_LPAD,
+          A_HFENCE_VVMA,A_HFENCE_GVMA,
+          A_HSV_B..A_HSV_W,
+{$ifdef RISCV64}
+          A_HSV_D,
+{$endif RISCV64}
+          A_SINVAL_VMA..A_SCTRCLR,
+          A_VSE1_V,
+          A_FENCE_TSO..A_DRET:
+            result:=operand_read;
+
+          A_CZERO_EQZ,A_CZERO_NEZ,
+          A_AMOSWAP_B..A_AMOMAXU_H,
+          A_SSRDP,A_SSAMOSWAP_W,
+{$ifdef RISCV64}
+          A_SSAMOSWAP_D,
+          A_HLV_WU,A_HLV_D,
+{$endif RISCV64}
+          A_PACK..A_SM3P1,
+          A_FCVT_S_H..A_FCVT_H_Q,
+          A_HLV_B..A_HLVX_WU,
+          A_VPOPC_M:
+            if opnr=0 then
+              result:=operand_write
+            else
+              result:=operand_read;
+
+          // amocas compares the memory with the old value of its destination; vector
+          // registers as above
+          A_AMOCAS_W..A_AMOCAS_H,
+          A_VFNCVTBF16_F_F_W..A_VLE1_V,
+          A_VFREDSUM_VS,A_VFWREDSUM_VS,
+          A_VMORNOT_MM,A_VMANDNOT_MM:
+            if opnr=0 then
+              result:=operand_readwrite
+            else
+              result:=operand_read;
           else
             { got bitten already by this, so play safe and do not do nothing by default }
             Internalerror(2025021601);

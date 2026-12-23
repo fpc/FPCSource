@@ -196,7 +196,9 @@ uses
 {$i rvvop.inc},
 
         { address in the thread local storage, initial-exec model }
-        A_LA_TLS_IE
+        A_LA_TLS_IE,
+
+{$i rvxop.inc}
       );
 
       { This should define the array of instructions as string }

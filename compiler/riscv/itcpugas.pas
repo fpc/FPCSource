@@ -181,7 +181,9 @@ unit itcpugas;
 {$i rvvatt.inc},
 
         { address in the thread local storage, initial-exec model }
-        'la.tls.ie'
+        'la.tls.ie',
+
+{$i rvxatt.inc}
         );
 
     function gas_regnum_search(const s: string): Tregister;

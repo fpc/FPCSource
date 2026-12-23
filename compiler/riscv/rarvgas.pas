@@ -795,18 +795,25 @@ unit rarvgas;
 {$ifdef RISCV64}
           A_FCVT_L_S,A_FCVT_LU_S,A_FCVT_S_L,A_FCVT_S_LU,
           A_FCVT_L_D,A_FCVT_LU_D,A_FCVT_D_L,A_FCVT_D_LU,
+          A_FCVT_L_H,A_FCVT_LU_H,A_FCVT_H_L,A_FCVT_H_LU,A_FCVT_L_Q,A_FCVT_LU_Q,A_FCVT_Q_L,
+          A_FCVT_Q_LU,
 {$endif RISCV64}
           A_FROUND_S,A_FROUNDNX_S,A_FROUND_D,A_FROUNDNX_D,
           A_FROUND_H,A_FROUNDNX_H,A_FROUND_Q,A_FROUNDNX_Q,
-          A_FCVTMOD_W_D:
+          A_FCVTMOD_W_D,
+          A_FSQRT_H,A_FCVT_W_H,A_FCVT_WU_H,A_FCVT_H_W,A_FCVT_H_WU,A_FCVT_S_H,A_FCVT_H_S,A_FCVT_D_H,
+          A_FCVT_H_D,A_FCVT_BF16_S,A_FSQRT_Q,A_FCVT_S_Q,A_FCVT_Q_S,A_FCVT_D_Q,A_FCVT_Q_D,A_FCVT_W_Q,
+          A_FCVT_WU_Q,A_FCVT_Q_W,A_FCVT_Q_WU,A_FCVT_Q_H,A_FCVT_H_Q:
             if nr=3 then
               BuildRoundingMode;
           A_FADD_S,A_FSUB_S,A_FMUL_S,A_FDIV_S,
-          A_FADD_D,A_FSUB_D,A_FMUL_D,A_FDIV_D:
+          A_FADD_D,A_FSUB_D,A_FMUL_D,A_FDIV_D,
+          A_FADD_H,A_FSUB_H,A_FMUL_H,A_FDIV_H,A_FADD_Q,A_FSUB_Q,A_FMUL_Q,A_FDIV_Q:
             if nr=4 then
               BuildRoundingMode;
           A_FMADD_S,A_FMSUB_S,A_FNMSUB_S,A_FNMADD_S,
-          A_FMADD_D,A_FMSUB_D,A_FNMSUB_D,A_FNMADD_D:
+          A_FMADD_D,A_FMSUB_D,A_FNMSUB_D,A_FNMADD_D,
+          A_FMADD_H,A_FMSUB_H,A_FNMSUB_H,A_FNMADD_H,A_FMADD_Q,A_FMSUB_Q,A_FNMSUB_Q,A_FNMADD_Q:
             if nr=5 then
               BuildRoundingMode;
           else
@@ -968,8 +975,9 @@ unit rarvgas;
 
         { check atomic instructions }
         if (pos('AMO',hs)=1) or
+           (pos('SSAMO',hs)=1) or
            (pos('LR', hs)=1) or
-           (pos('SC', hs)=1) then
+           (pos('SC.', hs)=1) then
           begin
             l := length(hs)-1;
             while l>1 do
