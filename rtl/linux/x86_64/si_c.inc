@@ -78,6 +78,12 @@ procedure __libc_csu_fini; public name '__libc_csu_fini'; assembler;
   end;
 {$endif FPC_FULLVERSION>30202}
 
+{ Static non-PIE programs: crt1.o of glibc contains an empty _dl_relocate_static_pie, without it
+  the linker takes the one for static PIE programs from libc.a, which needs _DYNAMIC }
+procedure _dl_relocate_static_pie; public name '_dl_relocate_static_pie'; assembler; nostackframe;
+  asm
+  end;
+
 procedure main_stub; assembler; nostackframe;
   asm
     { save return address }
