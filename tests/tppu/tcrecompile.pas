@@ -67,6 +67,7 @@ type
     procedure TestReloadClassIs; // "is" on a loaded subclass after its parent unit is recompiled
     procedure TestCycle_ErrorInInline; // prg->u2->u0, a unit of a cycle waiting to be finished gets an error in an inline function
     procedure TestCycle_ReloadSpecialization; // prg->ant+bird, ant.impl->bird, bird specializes a generic of ant, change bird
+    procedure TestCycle_ReloadClassRef; // prg->ant+bird, ant.impl->bird, bird calls a class method of ant, change inline body in bird
 
     // -Ur Generate release unit files (never automatically recompile ppu)
     procedure TestUr_ignoreinclude1; // ant->bird, change bird.inc
@@ -1311,6 +1312,41 @@ begin
   Compile;
   // the main src is always compiled
   CheckCompiled(['cycle_reload_spec1_prg.pas']);
+end;
+
+procedure TTestRecompile.TestCycle_ReloadClassRef;
+// prg->ant+bird, ant.impl->bird, bird.intf->ant, bird calls a class method of ant (TAnt.InstanceSize),
+// change the body of the inline function of bird.
+// The list of created class types of bird (wpo info) must be re-resolved when ant is recompiled,
+// also if no wpo feedback file is generated; else bird.ppu is written with the freed class def of the old ant
+// (internal error 2016090204 or access violation). Any CPU and options. A use after free: reproducible for sure
+// with a compiler built with -gh and run with HEAPTRC=keepreleased (freed memory is poisoned).
+var
+  Dir: String;
+begin
+  Dir:='cycle_reload_classref1';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'cycle_reload_classref1_prg.pas';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'cycle_reload_classref1_bird.pas',
+    Dir+PathDelim+'src2'+PathDelim+'cycle_reload_classref1_bird.pas');
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+  CheckCompiled(['cycle_reload_classref1_prg.pas','cycle_reload_classref1_ant.pas','cycle_reload_classref1_bird.pas']);
+
+  Step:='Second compile';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
+  Compile;
+  // the main src is always compiled, the interface crc of bird changed (inline body), so ant must be recompiled as well
+  CheckCompiled(['cycle_reload_classref1_prg.pas','cycle_reload_classref1_ant.pas','cycle_reload_classref1_bird.pas']);
+
+  Step:='Third compile';
+  Compile;
+  // the main src is always compiled
+  CheckCompiled(['cycle_reload_classref1_prg.pas']);
 end;
 
 initialization
