@@ -77,6 +77,8 @@ procedure TTestHEIF.SetUp;
 
 begin
   inherited SetUp;
+  if not HEIFAvailable then
+    Fail('libheif is not available, install it to run the HEIF tests');
   FReader := TFPReaderHEIF.Create;
   FStream := TMemoryStream.Create;
 end;

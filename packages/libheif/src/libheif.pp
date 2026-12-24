@@ -868,7 +868,11 @@ end;
 
 
 initialization
-  Loadlibheif(libheif_library);
+  try
+    Loadlibheif(libheif_library);
+  except
+    // Ignore errors: programs using this unit must start without the library as well.
+  end;
 finalization
   Freelibheif;
 

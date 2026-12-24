@@ -89,7 +89,7 @@ begin
   lPos := Stream.Position;
   try
     lCount := Stream.Read(lHeader, SizeOf(lHeader));
-    Result := (lCount >= 12) and (heif_check_filetype(@lHeader[0], lCount) = heif_filetype_yes_supported);
+    Result := HEIFAvailable and (lCount >= 12) and (heif_check_filetype(@lHeader[0], lCount) = heif_filetype_yes_supported);
   finally
     Stream.Position := lPos;
   end;
@@ -103,6 +103,7 @@ var
   lSize: Int64;
 
 begin
+  RequireHEIF;
   CloseContext;
   lSize := aStream.Size - aStream.Position;
   if lSize <= 0 then
