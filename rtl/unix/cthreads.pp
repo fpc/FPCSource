@@ -409,15 +409,21 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
 
 
     procedure CReleaseThreadVars;
+{$ifndef FPC_SECTION_THREADVARS}
+      var
+        P : pointer;
+{$endif FPC_SECTION_THREADVARS}
       begin
 {$ifndef FPC_SECTION_THREADVARS}
-        Fpmunmap(GetThreadVarBlock,threadvarblocksize);
-{$ifdef elf_tls_threadvarblock}
-        { the destructor of another key can still use a thread variable. The C
-          library sets the values of the keys to nil at the end of a thread, but
-          not this one }
+        P:=GetThreadVarBlock;
+        if P=nil then
+          exit;
+        { neither key may lead to the block any more: the C library still runs
+          the destructors of the keys, and one of another library can use a
+          thread variable. It gets a new block then }
         SetThreadVarBlock(nil);
-{$endif elf_tls_threadvarblock}
+        pthread_setspecific(CleanupKey,nil);
+        Fpmunmap(P,threadvarblocksize);
 {$endif FPC_SECTION_THREADVARS}
       end;
 
