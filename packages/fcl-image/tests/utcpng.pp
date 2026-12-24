@@ -179,70 +179,10 @@ type
     function GetSize: Int64; override;
   end;
 
-const
-  cAllocLimit = 256 * 1024 * 1024;
-
-var
-  gSaveMM: TMemoryManager;
-
 function TUnknownSizeStream.GetSize: Int64;
 
 begin
   Result := -1;
-end;
-
-
-// GetMem of the memory manager LimitAllocations installs: refuses blocks of cAllocLimit bytes or more.
-function LimitedGetMem(aSize: PtrUInt): Pointer;
-
-begin
-  if aSize >= cAllocLimit then
-    raise EOutOfMemory.Create('Allocation above the test limit');
-  Result := gSaveMM.GetMem(aSize);
-end;
-
-
-// AllocMem of the memory manager LimitAllocations installs.
-function LimitedAllocMem(aSize: PtrUInt): Pointer;
-
-begin
-  if aSize >= cAllocLimit then
-    raise EOutOfMemory.Create('Allocation above the test limit');
-  Result := gSaveMM.AllocMem(aSize);
-end;
-
-
-// ReAllocMem of the memory manager LimitAllocations installs.
-function LimitedReAllocMem(var p: Pointer; aSize: PtrUInt): Pointer;
-
-begin
-  if aSize >= cAllocLimit then
-    raise EOutOfMemory.Create('Allocation above the test limit');
-  Result := gSaveMM.ReAllocMem(p, aSize);
-end;
-
-
-// Installs a memory manager that refuses blocks of cAllocLimit bytes or more.
-procedure LimitAllocations;
-
-var
-  lMM: TMemoryManager;
-
-begin
-  GetMemoryManager(gSaveMM);
-  lMM := gSaveMM;
-  lMM.GetMem := @LimitedGetMem;
-  lMM.AllocMem := @LimitedAllocMem;
-  lMM.ReAllocMem := @LimitedReAllocMem;
-  SetMemoryManager(lMM);
-end;
-
-
-// Restores the memory manager LimitAllocations replaced.
-procedure UnlimitAllocations;
-
-begin
-  SetMemoryManager(gSaveMM);
 end;
 
 
