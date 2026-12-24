@@ -273,16 +273,12 @@ end;
 
 function TFreeTypeFont.GetFlags (index:integer) : boolean;
 begin
-  if index = 5 then        //bold
-    begin
+  if index in [5, 6] then
     GetFace;
-    result := (FFace^.style_flags and FT_STYLE_FLAG_BOLD) <> 0;
-    end
-  else if index = 6 then    //italic
-    begin
-    GetFace;
-    result := (FFace^.style_flags and FT_STYLE_FLAG_ITALIC) <> 0;
-    end
+  if (index = 5) and assigned(FFace) then        //bold
+    result := (FFace^.style_flags and FT_STYLE_FLAG_BOLD) <> 0
+  else if (index = 6) and assigned(FFace) then   //italic
+    result := (FFace^.style_flags and FT_STYLE_FLAG_ITALIC) <> 0
   else
     result := inherited GetFlags (index);
 end;
