@@ -129,6 +129,13 @@ type
     procedure TestThePixelsStartAtTheirOffset;
     procedure TestAPaletteShorterThanTheDepth;
     procedure TestRLE8Delta;
+    procedure TestRLE8DeltaToTheEndOfTheLine;
+    procedure TestRLE4Delta;
+    procedure TestRLE8DeltaPastTheLineRaises;
+    procedure TestRLE8DeltaToALaterLinePastTheLineRaises;
+    procedure TestRLE8ChainedDeltasRaise;
+    procedure TestRLE4DeltaPastTheLineRaises;
+    procedure TestRLE4ChainedDeltasRaise;
     procedure TestRLE8EndOfBitmap;
     procedure Test32BitWithZeroReservedByteIsOpaque;
     procedure Test32BitWithFullAlphaIsOpaque;
@@ -1090,6 +1097,81 @@ begin
   CheckColor('Skipped pixels of the middle row are index 0', 3, 1, colBlack);
   CheckColor('Skipped pixels of the top row are index 0', 1, 0, colBlack);
   CheckColor('The pixel after the move lands on the top row', 3, 0, colRed);
+end;
+
+
+procedure TTestBMPReader.TestRLE8DeltaToTheEndOfTheLine;
+
+begin
+  { 4x1: 1 x red, move 3 right to the end of the line, end of line, end of bitmap }
+  Build(40, 4, 1, 8, BI_RLE8, 3, [],
+    [0, 0, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0],
+    [1, 1, 0, 2, 3, 0, 0, 0, 0, 1]);
+  ReadIt;
+  CheckColor('First pixel is red', 0, 0, colRed);
+  CheckColor('Skipped pixel at the end of the line is index 0', 3, 0, colBlack);
+end;
+
+
+procedure TTestBMPReader.TestRLE4Delta;
+
+begin
+  { 4x2, rows stored bottom first:
+    row 1: 1 x red, then move 2 right and 1 line on; row 0: 1 x green at x=3 }
+  Build(40, 4, 2, 4, BI_RLE4, 3, [],
+    [0, 0, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0],
+    [1, $11, 0, 2, 2, 1,
+     1, $22, 0, 1]);
+  ReadIt;
+  CheckColor('Bottom row starts red', 0, 1, colRed);
+  CheckColor('Skipped pixels of the bottom row are index 0', 1, 1, colBlack);
+  CheckColor('Skipped pixels of the top row are index 0', 0, 0, colBlack);
+  CheckColor('The pixel after the move lands on the top row', 3, 0, colGreen);
+end;
+
+
+procedure TTestBMPReader.TestRLE8DeltaPastTheLineRaises;
+
+begin
+  Build(40, 1, 1, 8, BI_RLE8, 2, [], [0, 0, 0, 0, 0, 0, 255, 0],
+    [0, 2, 255, 0, 0, 1]);
+  AssertRaises('A move right past the end of the line raises', FPImageException, @ReadIt);
+end;
+
+
+procedure TTestBMPReader.TestRLE8DeltaToALaterLinePastTheLineRaises;
+
+begin
+  Build(40, 1, 2, 8, BI_RLE8, 2, [], [0, 0, 0, 0, 0, 0, 255, 0],
+    [0, 2, 255, 1, 0, 1]);
+  AssertRaises('A move to the next line past its end raises', FPImageException, @ReadIt);
+end;
+
+
+procedure TTestBMPReader.TestRLE8ChainedDeltasRaise;
+
+begin
+  Build(40, 1, 1, 8, BI_RLE8, 2, [], [0, 0, 0, 0, 0, 0, 255, 0],
+    [0, 2, 255, 0, 0, 2, 255, 0, 0, 2, 255, 0, 0, 2, 255, 0, 0, 1]);
+  AssertRaises('Moves adding up past the end of the line raise', FPImageException, @ReadIt);
+end;
+
+
+procedure TTestBMPReader.TestRLE4DeltaPastTheLineRaises;
+
+begin
+  Build(40, 1, 1, 4, BI_RLE4, 2, [], [0, 0, 0, 0, 0, 0, 255, 0],
+    [0, 2, 255, 0, 0, 1]);
+  AssertRaises('A move right past the end of the line raises', FPImageException, @ReadIt);
+end;
+
+
+procedure TTestBMPReader.TestRLE4ChainedDeltasRaise;
+
+begin
+  Build(40, 1, 1, 4, BI_RLE4, 2, [], [0, 0, 0, 0, 0, 0, 255, 0],
+    [0, 2, 255, 0, 0, 2, 255, 0, 0, 2, 255, 0, 0, 2, 255, 0, 0, 1]);
+  AssertRaises('Moves adding up past the end of the line raise', FPImageException, @ReadIt);
 end;
 
 

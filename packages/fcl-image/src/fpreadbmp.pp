@@ -460,6 +460,8 @@ begin
         1: begin FRLEEnd:=True; break; end; { end of bitmap }
         2: begin  { Next pixel position. Skipped pixels should be left untouched, but we set them to zero }
              Stream.ReadBuffer(b0,1); Stream.ReadBuffer(b1,1);
+             if i+b0>ReadSize then
+               raise FPImageException.Create('Bad BMP RLE chunk at row '+inttostr(row)+', col '+inttostr(i)+', file offset $'+inttohex(Stream.Position,16) );
              DeltaX:=i+b0; DeltaY:=Row-b1;
            end
         else begin { absolute mode }
@@ -532,6 +534,8 @@ begin
           1: begin FRLEEnd:=True; break; end; { end of bitmap }
           2: begin  { Next pixel position. Skipped pixels should be left untouched, but we set them to zero }
                Stream.ReadBuffer(b0,1); Stream.ReadBuffer(b1,1);
+               if i+b0>tmpsize then
+                 raise FPImageException.Create('Bad BMP RLE chunk at row '+inttostr(row)+', col '+inttostr(i)+', file offset $'+inttohex(Stream.Position,16) );
                DeltaX:=i+b0; DeltaY:=Row-b1;
              end
           else begin { absolute mode }
