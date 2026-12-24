@@ -1771,9 +1771,8 @@ begin
   Result := nil;
   SetLength(Result, ACount);
 
+  LEnumerator := GetEnumerator;
   try
-    LEnumerator := GetEnumerator;
-
     i := 0;
     while LEnumerator.MoveNext do
     begin
@@ -1795,6 +1794,7 @@ var
   LEnumerator: TEnumerator<T>;
   LBuffer: TList<T>;
 begin
+  LEnumerator := nil;
   LBuffer := TList<T>.Create;
   try
     LEnumerator := GetEnumerator;
