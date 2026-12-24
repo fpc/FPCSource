@@ -815,6 +815,14 @@ unit cpupara;
           homogeneous float aggregate (HFA) under vectorcall. }
         if (calloption = pocall_vectorcall) then
           begin
+            { Win64 passes and returns any other record in memory; one of 1, 2,
+              4 or 8 bytes has been handled already. One or two Doubles are an
+              HFA, the check below decides about the rest }
+            if (result in [1,2]) and x86_64_use_ms_abi(calloption) and
+               not assigned(parentdef) and
+               not((classes[0].typ=X86_64_SSEDF_CLASS) and (classes[result-1].typ=X86_64_SSEDF_CLASS)) then
+              result := 0;
+
             if (result = 0) then
               result := try_build_homogeneous_aggregate(def,words,classes)
             else
