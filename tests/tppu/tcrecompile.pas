@@ -68,6 +68,7 @@ type
     procedure TestCycle_ErrorInInline; // prg->u2->u0, a unit of a cycle waiting to be finished gets an error in an inline function
     procedure TestCycle_ReloadSpecialization; // prg->ant+bird, ant.impl->bird, bird specializes a generic of ant, change bird
     procedure TestCycle_ReloadClassRef; // prg->ant+bird, ant.impl->bird, bird calls a class method of ant, change inline body in bird
+    procedure TestCycle_PpuWaitsCrc; // prg->ant+bird+cat, ant.impl->cat, cat->bird->ant, ant specializes a generic of cat, change ant
 
     // -Ur Generate release unit files (never automatically recompile ppu)
     procedure TestUr_ignoreinclude1; // ant->bird, change bird.inc
@@ -1347,6 +1348,39 @@ begin
   Compile;
   // the main src is always compiled
   CheckCompiled(['cycle_reload_classref1_prg.pas']);
+end;
+
+procedure TTestRecompile.TestCycle_PpuWaitsCrc;
+// prg->ant+bird+cat, ant.impl->cat, cat.intf->bird, bird.intf->ant, ant specializes a generic of cat, change ant.
+// ant is compiled from sources and waits for cat (implementation uses), cat and bird are loaded from ppu and
+// wait for the crc of ant: a dead lock. The scheduler must break it by recompiling cat or bird from sources,
+// else internal error 2026033114. Any CPU and options.
+var
+  Dir: String;
+begin
+  Dir:='cycle_ppuwait_crc1';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'cycle_ppuwait_crc1_prg.pas';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'cycle_ppuwait_crc1_ant.pas',
+    Dir+PathDelim+'src2'+PathDelim+'cycle_ppuwait_crc1_ant.pas');
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+  CheckCompiled(['cycle_ppuwait_crc1_prg.pas','cycle_ppuwait_crc1_ant.pas','cycle_ppuwait_crc1_bird.pas','cycle_ppuwait_crc1_cat.pas']);
+
+  Step:='Second compile';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
+  Compile;
+  // ant changed, the others of the cycle are recompiled as well
+  CheckCompiled(['cycle_ppuwait_crc1_prg.pas','cycle_ppuwait_crc1_ant.pas','cycle_ppuwait_crc1_bird.pas','cycle_ppuwait_crc1_cat.pas']);
+
+  Step:='Third compile';
+  Compile;
+  // the main src is always compiled
+  CheckCompiled(['cycle_ppuwait_crc1_prg.pas']);
 end;
 
 initialization
