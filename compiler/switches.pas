@@ -41,6 +41,8 @@ procedure recordpendingalignmentfullswitch(const alignment : talignmentinfo);
 procedure recordpendingsetalloc(alloc:shortint);
 procedure recordpendingpackenum(size:shortint);
 procedure recordpendingpackrecords(size:shortint);
+{ the alignment that $A+ and $ALIGN ON stand for }
+function default_on_packrecords:shortint;
 procedure recordpendingasmmode(asmmode:tasmmode);
 procedure recordpendingoptimizerswitches(optimizerswitches:toptimizerswitches);
 procedure flushpendingswitchesstate;
@@ -178,7 +180,7 @@ begin
        alignsw:
          begin
            if state='+' then
-             recordpendingpackrecords(4)
+             recordpendingpackrecords(default_on_packrecords)
            else
              recordpendingpackrecords(1);
          end;
@@ -389,6 +391,15 @@ procedure recordpendingpackrecords(size:shortint);
   begin
     pendingstate.nextpackrecords:=size;
     include(pendingstate.flags,psf_packrecords_changed);
+  end;
+
+
+function default_on_packrecords:shortint;
+  begin
+    if m_delphi in current_settings.modeswitches then
+      result:=8
+    else
+      result:=4;
   end;
 
 

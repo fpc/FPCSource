@@ -231,20 +231,20 @@ unit scandir;
            { Support also the ON and OFF as switch }
            hs:=current_scanner.readid;
            if (hs='ON') then
-            current_settings.packrecords:=4
+            recordpendingpackrecords(default_on_packrecords)
            else if (hs='OFF') then
-             current_settings.packrecords:=1
+             recordpendingpackrecords(1)
            else if m_mac in current_settings.modeswitches then
              begin
                { Support switches used in Apples Universal Interfaces}
                if (hs='MAC68K') then
-                 current_settings.packrecords:=mac68k_alignment
+                 recordpendingpackrecords(mac68k_alignment)
                { "power" alignment is the default C packrecords setting on
                  Mac OS X }
                else if (hs='POWER') or (hs='POWERPC') then
-                 current_settings.packrecords:=C_alignment
+                 recordpendingpackrecords(C_alignment)
                else if (hs='RESET') then
-                 current_settings.packrecords:=default_settings.packrecords
+                 recordpendingpackrecords(default_settings.packrecords)
                else
                  Message1(scan_e_illegal_pack_records,hs);
              end
@@ -255,7 +255,7 @@ unit scandir;
          begin
            b:=current_scanner.readval;
            case b of
-             1,2,4,8,16,32 : current_settings.packrecords:=b;
+             1,2,4,8,16,32 : recordpendingpackrecords(b);
            else
             Message1(scan_e_illegal_pack_records,tostr(b));
            end;
@@ -264,22 +264,22 @@ unit scandir;
 
     procedure dir_a1;
       begin
-        current_settings.packrecords:=1;
+        recordpendingpackrecords(1);
       end;
 
     procedure dir_a2;
       begin
-        current_settings.packrecords:=2;
+        recordpendingpackrecords(2);
       end;
 
     procedure dir_a4;
       begin
-        current_settings.packrecords:=4;
+        recordpendingpackrecords(4);
       end;
 
     procedure dir_a8;
       begin
-        current_settings.packrecords:=8;
+        recordpendingpackrecords(8);
       end;
 
     procedure dir_asmcpu;
