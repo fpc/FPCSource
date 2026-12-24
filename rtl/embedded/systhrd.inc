@@ -71,6 +71,8 @@ procedure SysEnterCriticalSection(var cs);
 
 function SysTryEnterCriticalSection(var cs):longint;
   begin
+    { without threads nobody else can hold the section, so it is always taken }
+    result:=1;
   end;
 
 
