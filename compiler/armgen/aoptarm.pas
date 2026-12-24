@@ -1461,6 +1461,7 @@ Implementation
               if taicpu(p).oper[0]^.reg = taicpu(hp1).oper[0]^.reg then
                 begin
                   DebugMsg(SPeepholeOptimization + 'Removed duplicate load instruction (load/load -> load/nop)', hp1);
+                  AllocRegBetween(taicpu(p).oper[0]^.reg, p, hp1, UsedRegs);
                   RemoveInstruction(hp1);
                   Result := True;
                   Exit;
@@ -1533,6 +1534,7 @@ Implementation
                   (taicpu(p).oppostfix=PF_None) then
                   begin
                     DebugMsg(SPeepholeOptimization + 'Removed redundant load instruction (store/load -> store/nop)', hp1);
+                    AllocRegBetween(SrcReg, p, hp1, UsedRegs);
                     RemoveInstruction(hp1);
                     Result := True;
                     Exit;
