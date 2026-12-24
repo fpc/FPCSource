@@ -250,6 +250,9 @@ begin
     lFlipY := lParts[2][1] = '+';
     end;
   lSize := Stream.Size - Stream.Position;
+  if (lSize < 0) or (lSize < Int64(lSlowCount) * 4) or
+     ((lFastCount > 1) and (lSize < Int64(lSlowCount) * 8)) then
+    raise FPImageException.Create('Unexpected end of HDR data');
   if lSize > Int64(lSlowCount) * lFastCount * 5 + Int64(lSlowCount) * 4 then
     lSize := Int64(lSlowCount) * lFastCount * 5 + Int64(lSlowCount) * 4;
   SetLength(FData, lSize);

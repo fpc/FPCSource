@@ -86,10 +86,12 @@ function ColorToRGBE(const aColor: TFPColor): TRGBE;
 
 var
   lMax, lMantissa, lScale: Double;
+  lMaxComponent: Word;
   lExponent: Integer;
 
 begin
-  lMax := MaxValue([aColor.Red, aColor.Green, aColor.Blue]) / 65535;
+  lMaxComponent := Max(aColor.Red, Max(aColor.Green, aColor.Blue));
+  lMax := lMaxComponent / 65535;
   if lMax < 1e-32 then
     begin
     Result.R := 0;
@@ -99,10 +101,11 @@ begin
     Exit;
     end;
   Frexp(lMax, lMantissa, lExponent);
-  lScale := lMantissa * 256 / lMax / 65535;
-  Result.R := Min(255, Trunc(aColor.Red * lScale));
-  Result.G := Min(255, Trunc(aColor.Green * lScale));
-  Result.B := Min(255, Trunc(aColor.Blue * lScale));
+  // The largest component maps to exactly lScale.
+  lScale := lMantissa * 256;
+  Result.R := Min(255, Trunc(lScale * (aColor.Red / lMaxComponent)));
+  Result.G := Min(255, Trunc(lScale * (aColor.Green / lMaxComponent)));
+  Result.B := Min(255, Trunc(lScale * (aColor.Blue / lMaxComponent)));
   Result.E := lExponent + 128;
 end;
 

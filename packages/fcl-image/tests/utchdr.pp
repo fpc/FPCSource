@@ -28,6 +28,8 @@ type
     procedure ReadXYZE;
     procedure ReadLongRun;
     procedure ReadBadResolution;
+    // Reads FStream with blocks of 256 MB or more refused.
+    procedure ReadLimited;
     procedure CheckColor(const aMessage: String; aX, aY: Integer; const aColor: TFPColor);
   protected
     procedure SetUp; override;
@@ -37,6 +39,7 @@ type
     procedure TestZeroExponentIsBlack;
     procedure TestValuesAboveOneAreClamped;
     procedure TestColorToRGBE;
+    procedure TestTheLargestComponentHasANormalizedMantissa;
     procedure TestBlackToRGBE;
     procedure TestContentsCheck;
     procedure TestReadFlatScanlines;
@@ -49,6 +52,11 @@ type
     procedure TestReadXYZERaises;
     procedure TestReadRunPastTheEndRaises;
     procedure TestReadBadResolutionRaises;
+    procedure TestTooFewBytesForTheRowsRaiseBeforeAllocating;
+    procedure TestNoDataForOnePixelRowsRaisesBeforeAllocating;
+    procedure TestNoDataAfterTheShortMagicRaisesBeforeAllocating;
+    procedure TestOnePixelRowsOfFourBytesAreRead;
+    procedure TestRowsOfAPixelAndARepeatAreRead;
     procedure TestWrittenHeader;
     procedure TestRoundTripIsClose;
     procedure TestCompressedEqualsFlat;
@@ -158,6 +166,18 @@ begin
 end;
 
 
+procedure TTestHDR.ReadLimited;
+
+begin
+  LimitAllocations;
+  try
+    ReadIt;
+  finally
+    UnlimitAllocations;
+  end;
+end;
+
+
 procedure TTestHDR.CheckColor(const aMessage: String; aX, aY: Integer; const aColor: TFPColor);
 
 begin
@@ -209,6 +229,24 @@ begin
   AssertEquals('Half of it has a mantissa of 64', 64, lPixel.G);
   AssertEquals('Zero has a mantissa of 0', 0, lPixel.B);
   AssertEquals('The exponent of 1 is 129', 129, lPixel.E);
+end;
+
+
+procedure TTestHDR.TestTheLargestComponentHasANormalizedMantissa;
+
+var
+  lPixel: TRGBE;
+  I: Integer;
+
+begin
+  for I := 1 to 65535 do
+    begin
+    lPixel := ColorToRGBE(FPColor(I, I div 2, 0));
+    if lPixel.R < 128 then
+      Fail(Format('The mantissa of the largest component %d is %d, below 128', [I, lPixel.R]));
+    if lPixel.G > lPixel.R div 2 then
+      Fail(Format('Half of %d has the mantissa %d, above half of %d', [I, lPixel.G, lPixel.R]));
+    end;
 end;
 
 
@@ -345,6 +383,55 @@ procedure TTestHDR.TestReadBadResolutionRaises;
 
 begin
   AssertRaises('A resolution line with two Y axes raises', FPImageException, @ReadBadResolution);
+end;
+
+
+procedure TTestHDR.TestTooFewBytesForTheRowsRaiseBeforeAllocating;
+
+begin
+  Build('-Y 16777216 +X 4', [0, 0, 0, 0, 0, 0, 0, 0]);
+  AssertRaises('16777216 rows of 4 pixels in 8 bytes are rejected before the image is sized', FPImageException, @ReadLimited);
+end;
+
+
+procedure TTestHDR.TestNoDataForOnePixelRowsRaisesBeforeAllocating;
+
+begin
+  Build('-Y 67108864 +X 1', []);
+  AssertRaises('67108864 rows without data are rejected before the image is sized', FPImageException, @ReadLimited);
+end;
+
+
+procedure TTestHDR.TestNoDataAfterTheShortMagicRaisesBeforeAllocating;
+
+const
+  cText: AnsiString = '#?RGBE'#10#10'-Y 16777216 +X 4'#10;
+
+begin
+  FStream.Clear;
+  FStream.WriteBuffer(cText[1], Length(cText));
+  FStream.Position := 0;
+  AssertRaises('A short magic header without data is rejected before the image is sized', FPImageException, @ReadLimited);
+end;
+
+
+procedure TTestHDR.TestOnePixelRowsOfFourBytesAreRead;
+
+begin
+  Build('-Y 2 +X 1', [128, 0, 0, 129, 0, 0, 128, 129]);
+  ReadIt;
+  CheckColor('The pixel of the first row', 0, 0, colRed);
+  CheckColor('The pixel of the second row', 0, 1, colBlue);
+end;
+
+
+procedure TTestHDR.TestRowsOfAPixelAndARepeatAreRead;
+
+begin
+  Build('-Y 2 +X 3', [0, 128, 0, 129, 1, 1, 1, 2, 128, 0, 0, 129, 1, 1, 1, 2]);
+  ReadIt;
+  CheckColor('The repeated pixel ending the first row', 2, 0, colGreen);
+  CheckColor('The repeated pixel ending the second row', 2, 1, colRed);
 end;
 
 
