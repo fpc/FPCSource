@@ -39,6 +39,7 @@ unit rarvgas;
         procedure BuildReference(oper : trvoperand);
         procedure BuildOperand(oper : trvoperand);
         procedure BuildVType(oper : trvoperand);
+        procedure BuildReal(oper : trvoperand);
         function BuildNamedOperand(oper : trvoperand; nr : longint) : boolean;
         procedure BuildOpCode(instr : trvinstruction);
         procedure ReadAt(oper : trvoperand);
@@ -718,6 +719,32 @@ unit rarvgas;
       end;
 
 
+    { reads the value of fli if it is a number; an expression cannot hold a real one }
+    procedure trvgasreader.BuildReal(oper : trvoperand);
+      var
+        negative: boolean;
+        code: integer;
+      begin
+        negative:=actasmtoken=AS_MINUS;
+        if negative then
+          Consume(AS_MINUS);
+        if not(actasmtoken in [AS_REALNUM,AS_INTNUM]) then
+          begin
+            Message(asmr_e_syn_operand);
+            RecoverConsume(true);
+            exit;
+          end;
+        oper.opr.typ:=OPR_FLOATCONSTANT;
+        oper.opr.special_value:=ARSV_None;
+        val(actasmpattern,oper.opr.floatval,code);
+        if code<>0 then
+          Message1(asmr_e_invalid_float_const,actasmpattern);
+        if negative then
+          oper.opr.floatval:=-oper.opr.floatval;
+        Consume(actasmtoken);
+      end;
+
+
     { Reads operand nr if it is a name that only this operand of the instruction
       can be: a control and status register, a rounding mode or a value of fli.
       Returns false if it is none. }
@@ -892,6 +919,10 @@ unit rarvgas;
                (operandnum=3) and (actasmtoken=AS_ID) and
                (vtype_field(actasmpattern,l)=0) then
               BuildVType(instr.Operands[operandnum] as trvoperand)
+            else if ((instr.opcode=A_FLI_S) or (instr.opcode=A_FLI_D) or
+                 (instr.opcode=A_FLI_H) or (instr.opcode=A_FLI_Q)) and
+               (operandnum=2) and (actasmtoken in [AS_REALNUM,AS_MINUS]) then
+              BuildReal(instr.Operands[operandnum] as trvoperand)
             else
               BuildOperand(instr.Operands[operandnum] as trvoperand);
           end; { end case }

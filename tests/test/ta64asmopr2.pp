@@ -52,6 +52,7 @@ asm
   // one operand between two commas
   fmov d0, #1.5
   fmov d0, #1.5 #2.5                          // { @msg=7049 }
+  fmov d0, #1.5e+                             // { @msg=7067 }
   dmb ish sy                                  // { @msg=7049 }
   add x0, x1, w2, uxtw x3                     // { @msg=7049 }
   add x0, , x2                                // { @msg=7049 }

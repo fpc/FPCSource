@@ -211,7 +211,7 @@ unit raatt;
         srsym : tsym;
         srsymtable : TSymtable;
 
-{$ifdef aarch64}
+{$if defined(aarch64) or defined(riscv32) or defined(riscv64)}
       { reads a real number (fmov d0, #1.5) from its point or its exponent on }
       procedure GetReal;
         begin
@@ -226,9 +226,12 @@ unit raatt;
               c:=current_scanner.asmgetchar;
             until not(c in ['0'..'9']) and
               not((c in ['+','-']) and (upcase(actasmpattern[length(actasmpattern)])='E'));
+          { val reads 1.5e+ as 1.5 }
+          if actasmpattern[length(actasmpattern)] in ['+','-'] then
+            Message1(asmr_e_invalid_float_const,actasmpattern);
           actasmtoken:=AS_REALNUM;
         end;
-{$endif aarch64}
+{$endif aarch64 or riscv32 or riscv64}
 
       begin
         c:=current_scanner.c;
@@ -537,14 +540,14 @@ unit raatt;
                     c:=current_scanner.asmgetchar;
                   end;
                  actasmpattern[0]:=chr(len);
-{$ifdef aarch64}
+{$if defined(aarch64) or defined(riscv32) or defined(riscv64)}
                  if (c='.') or
                     (upcase(c)='E') then
                    begin
                      GetReal;
                      exit;
                    end;
-{$endif aarch64}
+{$endif aarch64 or riscv32 or riscv64}
                  actasmpattern:=tostr(ParseVal(actasmpattern,10));
                  actasmtoken:=AS_INTNUM;
                  exit;
@@ -627,13 +630,13 @@ unit raatt;
                        actasmtoken:=AS_INTNUM;
                        exit;
                      end;
-{$ifdef aarch64}
+{$if defined(aarch64) or defined(riscv32) or defined(riscv64)}
                    '.','E': { real, e.g. 0.5 }
                      begin
                        GetReal;
                        exit;
                      end;
-{$endif aarch64}
+{$endif aarch64 or riscv32 or riscv64}
                    else { octal, zero as well }
                      Begin
                        while c in ['0'..'7'] do
@@ -1117,7 +1120,8 @@ unit raatt;
                 if negativ then
                  expr:='-'+expr;
                 val(expr,r,code);
-                if code<>0 then
+                { .quad has no fraction }
+                if (code<>0) or ((typ=s64comp) and (frac(r)<>0)) then
                  Begin
                    r:=0;
                    Message(asmr_e_invalid_float_expr);
