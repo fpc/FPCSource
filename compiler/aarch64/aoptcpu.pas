@@ -193,7 +193,7 @@ Implementation
             operand_readwrite:
               if RegInOp(reg,p.oper[i]^) then
                 { Depends on register's previous value }
-                exit;
+                exit(false);
 
             operand_write:
               case p.oper[i]^.typ of
@@ -326,7 +326,7 @@ Implementation
            will be optimized to
              str reg2, [reg1]
          }
-         RegLoadedWithNewValue(taicpu(p).oper[0]^.reg, p) then
+         (taicpu(p).spilling_get_operation_type(0)=operand_write) then
         begin
           dealloc:=FindRegDeAlloc(taicpu(p).oper[0]^.reg,tai(movp.Next));
           if assigned(dealloc) then
