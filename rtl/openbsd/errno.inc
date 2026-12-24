@@ -135,5 +135,9 @@ Const
         ESysEIDRM               = 89;           { Identifier removed }
         ESysENOMSG              = 90;           { No message of desired type }
         ESysENOTSUP             = 91;           { Not supported }
-        ESysELAST               = ESysENOTSUP;  { Must be equal largest errno }
+        ESysEBADMSG             = 92;           { Bad message }
+        ESysENOTRECOVERABLE     = 93;           { State not recoverable }
+        ESysEOWNERDEAD          = 94;           { Previous owner died }
+        ESysEPROTO              = 95;           { Protocol error }
+        ESysELAST               = ESysEPROTO;   { Must be equal largest errno }
 

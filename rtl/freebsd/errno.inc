@@ -131,7 +131,18 @@ Const
         ESysEOVERFLOW           = 84;           { Value too large to be stored in data type }
         ESysECANCELED           = 85;           { Operation canceled }
         ESysEILSEQ              = 86;           { Illegal byte sequence }
-        ESysELAST               = 86;           { Must be equal largest errno }
+        ESysENOATTR             = 87;           { Attribute not found }
+        ESysEDOOFUS             = 88;           { Programming error }
+        ESysEBADMSG             = 89;           { Bad message }
+        ESysEMULTIHOP           = 90;           { Multihop attempted }
+        ESysENOLINK             = 91;           { Link has been severed }
+        ESysEPROTO              = 92;           { Protocol error }
+        ESysENOTCAPABLE         = 93;           { Capabilities insufficient }
+        ESysECAPMODE            = 94;           { Not permitted in capability mode }
+        ESysENOTRECOVERABLE     = 95;           { State not recoverable }
+        ESysEOWNERDEAD          = 96;           { Previous owner died }
+        ESysEINTEGRITY          = 97;           { Integrity check failed }
+        ESysELAST               = 97;           { Must be equal largest errno }
 
 
 

@@ -552,11 +552,19 @@ Const
   RLIMIT_VMEM     =10;              { virtual process size (inclusive of mmap) }
   RLIMIT_AS       = RLIMIT_VMEM;
 {$ELSE}
+{$ifdef netbsd}
+  RLIMIT_AS       = 10;             { virtual process size (inclusive of mmap) }
+  RLIMIT_VMEM     = RLIMIT_AS;
+{$else}
   RLIMIT_AS       = 5;    	    { address space= resident set size}
+{$endif}
 {$ENDIF}
 
   {$ifdef FreeBSD}
-  RLIM_NLIMITS    =11;              { number of resource limits }
+  RLIM_NLIMITS    =17;              { number of resource limits }
+  {$endif}
+  {$ifdef netbsd}
+  RLIM_NLIMITS    =12;              { number of resource limits }
   {$endif}
   {$ifdef dragonfly}
   RLIM_NLIMITS    =12;              { number of resource limits }

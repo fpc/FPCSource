@@ -117,9 +117,9 @@ CONST
         PARODD          =    $2000;     { odd parity, else even }
         HUPCL           =    $4000;     { hang up on last close }
         CLOCAL          =    $8000;     { ignore modem status lines }
-        CCTS_OFLOW      =   $10000;     { CTS flow control of output }
-        CRTS_IFLOW      =   $20000;     { RTS flow control of input }
-        CRTSCTS         =   (CCTS_OFLOW or CRTS_IFLOW);
+        CRTSCTS         =   $10000;     { RTS/CTS full-duplex flow control }
+        CRTS_IFLOW      =   CRTSCTS;    { XXX compat }
+        CCTS_OFLOW      =   CRTSCTS;    { XXX compat }
         CDTR_IFLOW      =   $40000;     { DTR flow control of input }
         CDSR_OFLOW      =   $80000;     { DSR flow control of output }
         CCAR_OFLOW      =  $100000;     { DCD flow control of output }
@@ -243,14 +243,14 @@ struct winsize {
                 TIOCM_LE        =$0001;         { line enable }
                 TIOCM_DTR       =$0002;         { data terminal ready }
                 TIOCM_RTS       =$0004;         { request to send }
-                TIOCM_ST        =$0010;         { secondary transmit }
-                TIOCM_SR        =$0020;         { secondary receive }
-                TIOCM_CTS       =$0040;         { clear to send }
-                TIOCM_CAR       =$0100;         { carrier detect }
+                TIOCM_ST        =&0010;         { secondary transmit }
+                TIOCM_SR        =&0020;         { secondary receive }
+                TIOCM_CTS       =&0040;         { clear to send }
+                TIOCM_CAR       =&0100;         { carrier detect }
                 TIOCM_CD        =TIOCM_CAR;
-                TIOCM_RNG       =$0200;         { ring }
+                TIOCM_RNG       =&0200;         { ring }
                 TIOCM_RI        =TIOCM_RNG;
-                TIOCM_DSR       =$0400;         { data set ready }
+                TIOCM_DSR       =&0400;         { data set ready }
                                                 { 8-10 compat }
         TIOCEXCL         =IOCTLVOID+$7400+ 13;          { set exclusive use of tty }
         TIOCNXCL         =IOCTLVOID+$7400+ 14;          { reset exclusive use of tty }
