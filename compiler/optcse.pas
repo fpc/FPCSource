@@ -467,6 +467,16 @@ unit optcse;
             plists(arg)^.bucketlast[bucket]:=newindex;
           end;
 
+        { the code generators replace a division by a constant with a multiplication or
+          shifts, so the divisor must stay a constant }
+        if (result=fen_false) and
+           (n.nodetype in [divn,modn]) and
+           is_constintnode(tbinarynode(n).right) then
+          begin
+            foreachnodestatic(pm_postprocess,tbinarynode(n).left,@collectnodes2,arg);
+            result:=fen_norecurse_false;
+          end;
+
         { boolean and/or require a special handling: after evaluating the and/or node,
           the expressions of the right side might not be available due to short boolean
           evaluation, so after handling the right side, mark those expressions

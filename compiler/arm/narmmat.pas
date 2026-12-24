@@ -295,7 +295,10 @@ implementation
                   genOrdConstNodeDiv
                 else
     //              genOrdConstNodeMod;
-              end;
+              end
+            else
+              { first_moddivint keeps the node only if the divisor is a constant }
+              internalerror(2026122501);
 
             location.register:=resultreg;
           end;
