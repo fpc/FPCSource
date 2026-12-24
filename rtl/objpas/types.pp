@@ -335,6 +335,8 @@ type
 
   TDuplicates = (dupIgnore, dupAccept, dupError);
 
+  TWaitResult = (wrSignaled, wrTimeout, wrAbandoned, wrError);
+
   TPoint3D =
   {$ifndef FPC_REQUIRES_PROPER_ALIGNMENT}
     packed
