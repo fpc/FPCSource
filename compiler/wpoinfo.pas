@@ -217,8 +217,12 @@ implementation
       i: longint;
 
     begin
-      if (init_settings.genwpoptimizerswitches=[]) or
-         not assigned(fcalledvmtentriestemplist) then
+      { fcalledvmtentriestemplist is nil if nothing was loaded from a ppu
+        (not generating wpo info, see ppuload) and buildderef was not called;
+        else the lists are valid, also without wpo: the lists of a module
+        compiled from sources are filled always and must be re-resolved when
+        a used unit is recompiled, else buildderef gets freed defs }
+      if not assigned(fcalledvmtentriestemplist) then
         exit;
 
       { don't free deref arrays immediately after use, as the types may need
@@ -255,8 +259,7 @@ implementation
     var
       i: longint;
     begin
-      if (init_settings.genwpoptimizerswitches=[]) or
-         not assigned(fcalledvmtentriestemplist) then
+      if not assigned(fcalledvmtentriestemplist) then
         exit;
 
       for i:=0 to fcalledvmtentriestemplist.count-1 do
