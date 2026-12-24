@@ -738,6 +738,7 @@ function ttask_handler.check_cycle_wait_for_pas(scc_root: tmodule): boolean;
   choose a ppu module to recompile }
 var
   pas_mod, best: tmodule;
+  from_ppu: boolean;
 
   function search(m: tmodule): boolean;
   var
@@ -748,6 +749,15 @@ var
     Result:=false;
     if m.cycle_search_stamp=tmodule.cycle_stamp then exit;
     m.cycle_search_stamp:=tmodule.cycle_stamp;
+
+    if m.fromppu and (m<>pas_mod) and (m.state=ms_load) and m.ppu_waitingfor_crc
+        and (m.scc_tree_crc_wait<>nil) and (m.scc_root=pas_mod.scc_root)
+        and not pas_mod.crc_final then
+      begin
+        { m waits for the crc of all modules of its scc tree, including pas_mod }
+        best:=m;
+        exit(true);
+      end;
 
     uu:=tused_unit(m.used_units.First);
     while assigned(uu) do
@@ -812,27 +822,32 @@ begin
 
   { find one pas module (non ppu) }
   best:=nil;
-  tmodule.increase_cycle_stamp;
-  pas_mod:=scc_root;
-  while assigned(pas_mod) do
+  { first the modules compiled from sources (a ppu waiting for their crc or
+    interface), then the ppu modules }
+  for from_ppu:=false to true do
     begin
-      if pas_mod.fromppu then
+      tmodule.increase_cycle_stamp;
+      pas_mod:=scc_root;
+      while assigned(pas_mod) do
         begin
-          { dfs through the scc to find a ppu waiting for pas_mod and vice versus
-            Note: already searched pas are skipped, resulting in linear time }
-          search(pas_mod);
-
-          if best<>nil then
+          if pas_mod.fromppu=from_ppu then
             begin
-              { waiting ppu found -> recompile }
-              {$IFDEF DEBUG_CTASK}
-              writeln('PPUALGO ttask_handler.check_cycle_wait_for_pas breaking cycle, recompiling ',best.modulename^,' ',best.statestr,' ...');
-              {$ENDIF}
-              recompile_module(best);
-              exit(true);
+              { dfs through the scc to find a ppu waiting for pas_mod and vice versus
+                Note: already searched pas are skipped, resulting in linear time }
+              search(pas_mod);
+
+              if best<>nil then
+                begin
+                  { waiting ppu found -> recompile }
+                  {$IFDEF DEBUG_CTASK}
+                  writeln('PPUALGO ttask_handler.check_cycle_wait_for_pas breaking cycle, recompiling ',best.modulename^,' ',best.statestr,' ...');
+                  {$ENDIF}
+                  recompile_module(best);
+                  exit(true);
+                end;
             end;
+          pas_mod:=pas_mod.scc_next;
         end;
-      pas_mod:=pas_mod.scc_next;
     end;
 end;
 
