@@ -106,7 +106,8 @@ unit i_android;
             flags        : [tf_needs_symbol_size,tf_needs_symbol_type,tf_files_case_sensitive,
                             tf_needs_dwarf_cfi,tf_has_winlike_resources,
                             tf_pic_uses_got, tf_pic_default, tf_smartlink_sections,
-                            tf_safecall_exceptions,tf_supports_hidden_symbols];
+                            tf_safecall_exceptions,tf_safecall_clearstack,
+                            tf_supports_hidden_symbols];
             cpu          : cpu_i386;
             unit_env     : 'ANDROIDUNITS';
             extradefines : 'UNIX;HASUNIX';
@@ -163,7 +164,7 @@ unit i_android;
             first_parm_offset : 8;
             stacksize    : 8*1024*1024;
             stackalign   : 16;
-            abi : abi_default;
+            abi : abi_i386_dynalignedstack;
             llvmdatalayout : 'e-p:32:32:32-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:32:64-f32:32:32-f64:32:64-v64:64:64-v128:128:128-a0:0:64-f80:32:32-n8:16:32-S128';
           );
 
