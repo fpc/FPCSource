@@ -1,0 +1,85 @@
+{ %OPT=-O3 }
+
+{ loop strength reduction: the same multiplication of the loop variable might be
+  calculated with different sizes in one loop, so it cannot share one temp. }
+program tstrengthred1;
+
+{$mode objfpc}
+{$Q-,R-}
+
+var
+  a : array[0..3] of longint;
+  b : array[0..3] of int64;
+
+procedure testup;
+  var
+    i : longint;
+  begin
+    for i:=1000000000 to 1000000003 do
+      begin
+        a[i and 3]:=longint(i*7);
+        b[i and 3]:=int64(i)*7;
+      end;
+  end;
+
+
+procedure testdown;
+  var
+    i : longint;
+  begin
+    for i:=1000000003 downto 1000000000 do
+      begin
+        a[i and 3]:=longint(i*7);
+        b[i and 3]:=int64(i)*7;
+      end;
+  end;
+
+
+procedure check(errorcode : longint);
+  var
+    i : longint;
+    l : int64;
+  begin
+    l:=7000000000;
+    for i:=0 to 3 do
+      begin
+        if b[i]<>l then
+          halt(errorcode);
+        if a[i]<>longint(l and $ffffffff) then
+          halt(errorcode+1);
+        inc(l,7);
+      end;
+    fillchar(a,sizeof(a),0);
+    fillchar(b,sizeof(b),0);
+  end;
+
+
+procedure checkequal(l1,l2 : int64);
+  begin
+    if l1<>l2 then
+      halt(5);
+  end;
+
+
+{ this resulted in an instruction with registers of different sizes on aarch64 }
+procedure testand;
+  var
+    i : longint;
+    b : byte;
+  begin
+    for i:=0 to 255 do
+      begin
+        b:=(i*7) and $ff;
+        checkequal((i*7) and $ff,b);
+      end;
+  end;
+
+
+begin
+  testup;
+  check(1);
+  testdown;
+  check(3);
+  testand;
+  writeln('ok');
+end.
