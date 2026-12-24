@@ -113,6 +113,8 @@ type
     procedure WriteSample;
     // Builds a 3x2 gray image with the given orientation tag.
     procedure BuildOrientation(aOrientation: DWord);
+    // Fills the stack below the caller with garbage, then reads FStream.
+    procedure ReadOnASoiledStack;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -156,6 +158,8 @@ type
     procedure TestADirectoryOutsideTheStreamRaises;
     procedure TestContentsCheck;
     procedure TestACutHeaderIsRejected;
+    procedure TestNoStripOffsetsRaises;
+    procedure TestMoreBitsPerSampleThanSamplesRaises;
   end;
 
 implementation
@@ -1059,6 +1063,29 @@ begin
 end;
 
 
+// Fills 8 KB of stack with an invalid pointer value.
+procedure SoilTheStack;
+
+var
+  lBuf: array[0..1023] of PtrUInt;
+  I: Integer;
+
+begin
+  for I := 0 to High(lBuf) do
+    lBuf[I] := PtrUInt($DEADBEE8);
+  if lBuf[0] = 0 then
+    WriteLn(lBuf[1]);
+end;
+
+
+procedure TTestTIFFReader.ReadOnASoiledStack;
+
+begin
+  SoilTheStack;
+  ReadIt;
+end;
+
+
 procedure TTestTIFFReader.BuildOrientation(aOrientation: DWord);
 
 begin
@@ -1752,6 +1779,29 @@ begin
   AddChunk([1, 2]);
   FinishTiff;
   AssertRaises('A TIFF without photometric interpretation raises', FPImageException, @ReadIt);
+end;
+
+
+procedure TTestTIFFReader.TestNoStripOffsetsRaises;
+
+begin
+  AddBasics(1, 1, 1, [8]);
+  FinishTiff;
+  AssertRaises('A TIFF without strip offsets raises', FPImageException, @ReadOnASoiledStack);
+end;
+
+
+procedure TTestTIFFReader.TestMoreBitsPerSampleThanSamplesRaises;
+
+begin
+  AddEntry(256, 4, [2]);
+  AddEntry(257, 4, [1]);
+  AddEntry(258, 3, [8, 8]);
+  AddEntry(262, 3, [1]);
+  AddEntry(277, 3, [1]);
+  AddChunk([1, 2]);
+  FinishTiff;
+  AssertRaises('A TIFF with more bits per sample values than samples raises', FPImageException, @ReadOnASoiledStack);
 end;
 
 

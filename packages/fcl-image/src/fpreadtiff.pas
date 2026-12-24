@@ -2139,6 +2139,7 @@ begin
   ChunkByteCounts:=nil;
   Chunk:=nil;
   SampleBits:=nil;
+  PaletteValues:=nil;
   try
     // read chunk starts and sizes
     if ChunkType=tctTile then begin
