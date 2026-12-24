@@ -91,10 +91,14 @@ procedure Move_RepMovsF; assembler; nostackframe;
 asm
 {$ifdef FPC_ABI_WIN64}
     push   %rsi
+{$ifdef FPC_USE_WIN64_SEH}
 .seh_pushreg %rsi
+{$endif FPC_USE_WIN64_SEH}
     push   %rdi
+{$ifdef FPC_USE_WIN64_SEH}
 .seh_pushreg %rdi
 .seh_endprologue
+{$endif FPC_USE_WIN64_SEH}
 {$endif FPC_ABI_WIN64}
     lea    (%rcx,%rdx), %rsi
     mov    %rdx, %rdi
@@ -112,10 +116,14 @@ procedure Move_RepMovsB; assembler; nostackframe;
 asm
 {$ifdef FPC_ABI_WIN64}
     push   %rsi
+{$ifdef FPC_USE_WIN64_SEH}
 .seh_pushreg %rsi
+{$endif FPC_USE_WIN64_SEH}
     push   %rdi
+{$ifdef FPC_USE_WIN64_SEH}
 .seh_pushreg %rdi
 .seh_endprologue
+{$endif FPC_USE_WIN64_SEH}
 {$endif FPC_ABI_WIN64}
     {         dst = 3
               v
@@ -410,8 +418,10 @@ procedure FillXxxx_RepStos; assembler; nostackframe;
 asm
 {$ifdef FPC_ABI_WIN64}
     push   %rdi
+{$ifdef FPC_USE_WIN64_SEH}
 .seh_pushreg %rdi
 .seh_endprologue
+{$endif FPC_USE_WIN64_SEH}
 {$endif}
     mov    %rcx, %rdi { rdi = REP STOS destination. }
     lea    64(%rax), %rcx
