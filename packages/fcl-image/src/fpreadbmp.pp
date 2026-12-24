@@ -63,7 +63,7 @@ type
     protected
       ReadSize : Integer;       // Size (in bytes) of 1 scanline.
       BFI : TBitMapInfoHeader;  // The header as read from the stream.
-      FPalette : PFPcolor;      // Buffer with Palette entries. (useless now)
+      FPalette : PFPcolor;      // Buffer with Palette entries, filled by SetupRead.
       LineBuf : PByte;          // Buffer for 1 scanline. Can be Byte, Word, TColorRGB or TColorRGBA
       RedMask, GreenMask, BlueMask : longword; //Used if Compression=bi_bitfields
       RedShift, GreenShift, BlueShift : shortint;
@@ -370,8 +370,7 @@ begin
       32:
         SetupRead(0,BFI.Width*8*4,Stream);
     end;
-    { Note: it would be better to Fill the image palette in setupread instead of creating FPalette.
-      FPalette is indeed useless but we cannot remove it since it's not private :\ }
+    { Copy the palette read by SetupRead into the image }
     pallen:=0;
     if BFI.BitCount<=8 then
       if BFI.ClrUsed>0 then pallen:=BFI.ClrUsed
