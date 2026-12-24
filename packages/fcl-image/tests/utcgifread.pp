@@ -18,7 +18,7 @@ unit utcgifread;
 
 interface
 
-uses sysutils, classes, fpcunit, testregistry, fpimage, fpreadgif,
+uses sysutils, classes, fpcunit, testregistry, fpimage, fpimgtests, fpreadgif,
      fpwritegif;
 
 type
@@ -71,6 +71,10 @@ type
     // places every frame at the corner.
     procedure BuildPlacedFrame(aScreenWidth, aScreenHeight, aLeft,
       aTop: Integer);
+    // Puts aText in FStream.
+    procedure BuildRaw(const aText: String);
+    // Calls LoadFromStream of the reader on FStream.
+    procedure LoadDirectly;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -83,6 +87,11 @@ type
     procedure TestAScreenTooLargeIsRefused;
     // A screen of more than 256 megapixels, read without compositing
     procedure TestAScreenTooLargeWithoutCompositingIsNotMade;
+    procedure TestLoadingAnEmptyStreamIsRefused;
+    procedure TestLoadingATruncatedHeaderIsRefused;
+    procedure TestLoadingAWrongSignatureIsRefused;
+    procedure TestLoadingAShortStreamAfterAGoodOneIsRefused;
+    procedure TestClearForgetsTheScreenSize;
   end;
 
   { LZW data written code by code: data that ends early, says too much or
@@ -541,6 +550,72 @@ begin
   FStream.WriteByte(0);
   FStream.WriteByte($3B);
   FStream.Position := 0;
+end;
+
+
+procedure TTestGIFSingleImage.BuildRaw(const aText: String);
+
+begin
+  FStream.Clear;
+  if aText <> '' then
+    FStream.WriteBuffer(aText[1], Length(aText));
+  FStream.Position := 0;
+end;
+
+
+procedure TTestGIFSingleImage.LoadDirectly;
+
+begin
+  FReader.LoadFromStream(FStream);
+end;
+
+
+procedure TTestGIFSingleImage.TestLoadingAnEmptyStreamIsRefused;
+
+begin
+  BuildRaw('');
+  AssertRaises('An empty stream is refused', FPImageException, @LoadDirectly);
+end;
+
+
+procedure TTestGIFSingleImage.TestLoadingATruncatedHeaderIsRefused;
+
+begin
+  BuildRaw('GIF89a');
+  AssertRaises('A header that ends after the signature is refused', FPImageException, @LoadDirectly);
+end;
+
+
+procedure TTestGIFSingleImage.TestLoadingAWrongSignatureIsRefused;
+
+begin
+  BuildPlacedFrame(2, 2, 0, 0);
+  FStream.WriteBuffer(AnsiString('XYZ')[1], 3);
+  FStream.Position := 0;
+  AssertRaises('A file without the GIF signature is refused', FPImageException, @LoadDirectly);
+end;
+
+
+procedure TTestGIFSingleImage.TestLoadingAShortStreamAfterAGoodOneIsRefused;
+
+begin
+  BuildPlacedFrame(4, 3, 0, 0);
+  LoadDirectly;
+  AssertEquals('The good file is read', 1, FReader.ImageCount);
+  BuildRaw('XYZ');
+  AssertRaises('A short stream after a good one is refused', FPImageException, @LoadDirectly);
+end;
+
+
+procedure TTestGIFSingleImage.TestClearForgetsTheScreenSize;
+
+begin
+  BuildPlacedFrame(4, 3, 0, 0);
+  LoadDirectly;
+  AssertEquals('Screen width read', 4, FReader.ScreenWidth);
+  FReader.Clear;
+  AssertEquals('Screen width after Clear', 0, FReader.ScreenWidth);
+  AssertEquals('Screen height after Clear', 0, FReader.ScreenHeight);
 end;
 
 

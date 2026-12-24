@@ -285,7 +285,8 @@ begin
   FGlobalPalette := TFPPalette.Create(0);
 
   // header
-  Str.Read(FHeader,SizeOf(FHeader));
+  if Str.Read(FHeader,SizeOf(FHeader))<>SizeOf(FHeader) then
+    raise FPImageException.Create('Unexpected end of GIF header');
 
   // Endian Fix Mantis 8541. Gif is always little endian
   {$IFDEF ENDIAN_BIG}
@@ -379,7 +380,10 @@ begin
     if not ContProgress then exit;
 
     FFramesInfo:=InternalBeginFrames(Stream);
-    Progress(psRunning, trunc(100.0 * (Stream.position / Stream.size)), False, Rect(0,0,0,0), '', ContProgress);
+    if Stream.size > 0 then
+      Progress(psRunning, trunc(100.0 * (Stream.position / Stream.size)), False, Rect(0,0,0,0), '', ContProgress)
+    else
+      Progress(psRunning, 0, False, Rect(0,0,0,0), '', ContProgress);
     if not ContProgress then exit;
 
     repeat
@@ -987,6 +991,9 @@ begin
   FreeAndNil(FGlobalPalette);
   FreeAndNil(FCanvas);
   FreeAndNil(FRestore);
+  FillChar(FHeader, SizeOf(FHeader), 0);
+  FWidth:=0;
+  FHeight:=0;
   FLoopCount:=0;
   FLoopFound:=False;
 end;
