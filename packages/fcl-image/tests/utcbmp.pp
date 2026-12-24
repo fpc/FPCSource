@@ -112,6 +112,10 @@ type
     procedure ReadIt;
     procedure ReadTruncated;
     procedure ReadZeroWidth;
+    // Puts an 8-bit BMP whose palette is cut short in FStream.
+    procedure BuildTruncatedPalette;
+    // Reads FStream with FReader, ignoring the exception.
+    procedure ReadIgnoringErrors;
     procedure CheckColor(const aMessage: String; aX, aY: Integer; const aColor: TFPColor);
   protected
     procedure SetUp; override;
@@ -142,6 +146,10 @@ type
     procedure TestATruncatedFileRaises;
     procedure TestAZeroWidthRaises;
     procedure TestContentsCheckRejectsOtherData;
+    procedure TestATruncatedPaletteRaises;
+    procedure TestFailedReadsLeaveNothingAllocated;
+    procedure TestAFailedReadFreesItsBuffers;
+    procedure TestTheReaderWorksAfterATruncatedPalette;
   end;
 
 implementation
@@ -890,6 +898,24 @@ begin
 end;
 
 
+procedure TTestBMPReader.BuildTruncatedPalette;
+
+begin
+  Build(40, 4, 2, 8, BI_RGB, 0, [], [1, 2, 3, 0, 4, 5, 6, 0], []);
+end;
+
+
+procedure TTestBMPReader.ReadIgnoringErrors;
+
+begin
+  try
+    ReadIt;
+  except
+    on Exception do ;
+  end;
+end;
+
+
 procedure TTestBMPReader.ReadZeroWidth;
 
 begin
@@ -1212,6 +1238,62 @@ begin
   ReadIt;
   CheckColor('A fourth byte of 255 reads as opaque', 0, 0, RGB8(10, 20, 30));
   CheckColor('A fourth byte of 128 reads as half transparent', 1, 0, RGB8(40, 50, 60, 128));
+end;
+
+
+procedure TTestBMPReader.TestATruncatedPaletteRaises;
+
+begin
+  BuildTruncatedPalette;
+  AssertRaises('A palette cut short raises', EReadError, @ReadIt);
+end;
+
+
+procedure TTestBMPReader.TestFailedReadsLeaveNothingAllocated;
+
+var
+  lBefore: PtrUInt;
+  I: Integer;
+
+begin
+  BuildTruncatedPalette;
+  FImage.UsePalette := True;
+  FreeAndNil(FReader);
+  lBefore := GetFPCHeapStatus.CurrHeapUsed;
+  FReader := TFPReaderBMP.Create;
+  for I := 1 to 10 do
+    begin
+    FStream.Position := 0;
+    ReadIgnoringErrors;
+    end;
+  FreeAndNil(FReader);
+  AssertEquals('Ten failed reads with one reader leave no memory allocated', lBefore, GetFPCHeapStatus.CurrHeapUsed);
+end;
+
+
+procedure TTestBMPReader.TestAFailedReadFreesItsBuffers;
+
+var
+  lBefore: PtrUInt;
+
+begin
+  BuildTruncatedPalette;
+  FImage.UsePalette := True;
+  lBefore := GetFPCHeapStatus.CurrHeapUsed;
+  ReadIgnoringErrors;
+  AssertEquals('A failed read leaves no buffer allocated in the reader', lBefore, GetFPCHeapStatus.CurrHeapUsed);
+end;
+
+
+procedure TTestBMPReader.TestTheReaderWorksAfterATruncatedPalette;
+
+begin
+  BuildTruncatedPalette;
+  ReadIgnoringErrors;
+  Build(40, 2, 1, 8, BI_RGB, 2, [], [10, 20, 30, 0, 40, 50, 60, 0], [1, 0, 0, 0]);
+  ReadIt;
+  CheckColor('The first pixel after a failed read', 0, 0, FPColor(60 * 257, 50 * 257, 40 * 257));
+  CheckColor('The second pixel after a failed read', 1, 0, FPColor(30 * 257, 20 * 257, 10 * 257));
 end;
 
 

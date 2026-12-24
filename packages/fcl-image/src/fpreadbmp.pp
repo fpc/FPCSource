@@ -354,22 +354,22 @@ begin
       Img.Palette.Clear;
     end
     else Img.UsePalette:=false;
-    Case BFI.BitCount of
-      1 : { Monochrome }
-        SetupRead(2,Width,Stream);
-      4 :
-        SetupRead(16,Width*4,Stream);
-      8 :
-        SetupRead(256,Width*8,Stream);
-      16 :
-        SetupRead(0,Width*8*2,Stream);
-      24:
-        SetupRead(0,Width*8*3,Stream);
-      32:
-        SetupRead(0,Width*8*4,Stream);
-    end;
   end;
   Try
+    Case BFI.BitCount of
+      1 : { Monochrome }
+        SetupRead(2,BFI.Width,Stream);
+      4 :
+        SetupRead(16,BFI.Width*4,Stream);
+      8 :
+        SetupRead(256,BFI.Width*8,Stream);
+      16 :
+        SetupRead(0,BFI.Width*8*2,Stream);
+      24:
+        SetupRead(0,BFI.Width*8*3,Stream);
+      32:
+        SetupRead(0,BFI.Width*8*4,Stream);
+    end;
     { Note: it would be better to Fill the image palette in setupread instead of creating FPalette.
       FPalette is indeed useless but we cannot remove it since it's not private :\ }
     pallen:=0;
