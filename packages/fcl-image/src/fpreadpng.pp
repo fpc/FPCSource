@@ -179,9 +179,13 @@ end;
 
 procedure TFPReaderPNG.ReadChunk;
 
+const
+  ChunkReadStep = 1024*1024;
+
 var ChunkHeader : TChunkHeader;
     readCRC : longword;
-    l : longword;
+    l, lStep, lCap : longword;
+    lNew : PPNGByteArray;
 begin
   if TheStream.Read (ChunkHeader,sizeof(ChunkHeader)) <> sizeof(ChunkHeader) then
     raise PNGImageException.Create ('Unexpected end of PNG stream');
@@ -202,16 +206,32 @@ begin
       inc (aType);
     if alength > MaxChunkLength then
       raise PNGImageException.Create ('Invalid chunklength');
-    if alength > acapacity then
+    // Read in steps, growing the buffer only as far as the data received
+    l := 0;
+    while l < alength do
       begin
-      if acapacity > 0 then
-        freemem (data);
-      GetMem (data, alength);
-      acapacity := alength;
+      lStep := alength - l;
+      if lStep > ChunkReadStep then
+        lStep := ChunkReadStep;
+      if l + lStep > acapacity then
+        begin
+        lCap := acapacity * 2;
+        if lCap < l + lStep then
+          lCap := l + lStep;
+        if lCap > alength then
+          lCap := alength;
+        GetMem (lNew, lCap);
+        if l > 0 then
+          Move (data^, lNew^, l);
+        if acapacity > 0 then
+          FreeMem (data);
+        data := lNew;
+        acapacity := lCap;
+        end;
+      if TheStream.Read (data^[l], lStep) <> lStep then
+        raise PNGImageException.Create ('Chunk length exceeds stream length');
+      inc (l, lStep);
       end;
-    l := TheStream.read (data^, alength);
-    if l <> alength then
-      raise PNGImageException.Create ('Chunk length exceeds stream length');
     if TheStream.Read (readCRC, sizeof(readCRC)) <> sizeof(readCRC) then
       raise PNGImageException.Create ('Unexpected end of PNG stream');
     l := CalculateCRC (All1Bits, ReadType, sizeOf(ReadType));
