@@ -136,7 +136,7 @@ Implementation
           top_ref:
             begin
               if (taicpu(p1).oper[i]^.ref^.addressmode<>am_offset) and
-                 (reg=taicpu(p1).oper[i]^.ref^.base) then
+                 SuperRegistersEqual(reg,taicpu(p1).oper[i]^.ref^.base) then
                 begin
                   result:=true;
                   exit
