@@ -82,6 +82,7 @@ interface
           procedure reload;
           function ppuloadcancontinue(out firstwaiting: tmodule): boolean;
           function is_reload_needed(pu: tdependent_unit): boolean; override;
+          procedure build_derefs_for_reload; override;
           procedure restore_state;
           procedure store_state;
           procedure recompile_from_sources;
@@ -2356,6 +2357,38 @@ var
       end;
       Result:=true;
     end;
+
+    procedure tppumodule.build_derefs_for_reload;
+      var
+        old_module: tmodule;
+      begin
+        { A module compiled from sources builds the derefs of its interface when
+          the interface is complete, but those of its implementation and of the
+          registered defs/syms of its local symtable (e.g. the specializations
+          of generics of used units) only in writeppu. When a used unit is
+          recompiled while this module waits to be finished, the old defs of
+          the used unit are freed and re_resolve can not update the pointers to
+          them, because there are no derefs for them: writeppu then builds
+          derefs of freed objects. So build them now, while the old defs are
+          still valid (as writeppu does, building them again is harmless).
+          After an error no ppu is written any more, and the trees of the
+          inline procedures can then contain error defs, which have no deref. }
+        if fromppu or (errorcount>0) or
+           not (state in [ms_compiling_waitfinish,ms_compiled_waitcrc]) then
+          exit;
+        old_module:=current_module;
+        set_current_module(self);
+        derefdata.seek(derefdata.size);
+        tstoredsymtable(globalsymtable).buildderefimpl;
+        if assigned(wpoinfo) then
+          begin
+            tunitwpoinfo(wpoinfo).buildderef;
+            tunitwpoinfo(wpoinfo).buildderefimpl;
+          end;
+        if assigned(localsymtable) then
+          tstoredsymtable(localsymtable).buildderef_registered;
+        set_current_module(old_module);
+      end;
 
     function tppumodule.is_reload_needed(pu: tdependent_unit): boolean;
       begin

@@ -27,6 +27,7 @@ type
     procedure CleanOutputDir; overload;
     procedure CleanOutputDir(Dir: string); overload;
     procedure Compile;
+    procedure CompileFails(const ExpectedError: string); // the compile must fail with this error and without a crash of the compiler
     procedure CheckCompiled(const Must: TStringArray; const Optional: TStringArray = []);
     procedure TouchFile(const aFilename: string);
     procedure MakeDateDiffer(const File1, File2: string);
@@ -64,6 +65,8 @@ type
     procedure TestPrgNameClash1; // prg name clash with unit
     procedure TestReloadClass; // loaded class parameters and inline bodies after dependency reload
     procedure TestReloadClassIs; // "is" on a loaded subclass after its parent unit is recompiled
+    procedure TestCycle_ErrorInInline; // prg->u2->u0, a unit of a cycle waiting to be finished gets an error in an inline function
+    procedure TestCycle_ReloadSpecialization; // prg->ant+bird, ant.impl->bird, bird specializes a generic of ant, change bird
 
     // -Ur Generate release unit files (never automatically recompile ppu)
     procedure TestUr_ignoreinclude1; // ant->bird, change bird.inc
@@ -212,6 +215,28 @@ begin
           Compiled.Add(Filename);
       end;
     end;
+  finally
+    Lines.Free;
+    Params.Free;
+  end;
+end;
+
+procedure TTestRecompile.CompileFails(const ExpectedError: string);
+var
+  Params, Lines: TStringList;
+begin
+  Params:=TStringList.Create;
+  Lines:=nil;
+  try
+    Params.Add('-Fu'+UnitPath);
+    Params.Add('-FE'+OutDir);
+    Params.Add(MainSrc);
+    if RunTool(PP,Params,'',false,true,Lines) then
+      Fail('compile did not fail, Step='+Step);
+    if Pos(ExpectedError,Lines.Text)=0 then
+      Fail('missing error "'+ExpectedError+'", Step='+Step);
+    if (Pos('exception',Lines.Text)>0) or (Pos('Internal error',Lines.Text)>0) then
+      Fail('the compiler crashed, Step='+Step);
   finally
     Lines.Free;
     Params.Free;
@@ -1222,6 +1247,70 @@ begin
   Compile;
   // the main src is always compiled
   CheckCompiled(['generic_cycle1_prg.pas']);
+end;
+
+procedure TTestRecompile.TestCycle_ErrorInInline;
+// Any CPU and options. m->u2->u0, u0 (implementation uses u1, u2) gets an error in the body of its inline
+// function and is compiled while the other units of the cycle are loaded from ppu files; a unit of the cycle
+// has to be recompiled then. The derefs that are built for u0 before that (CRASH-001) must not be built after
+// an error: the inline tree contains error defs (internal error 2024011501).
+var
+  Dir: String;
+begin
+  Dir:='cycle_errinline1';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'cycle_errinline1_prg.pas';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'cycle_errinline1_u0.pas',
+    Dir+PathDelim+'src2'+PathDelim+'cycle_errinline1_u0.pas');
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+
+  Step:='Second compile';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
+  CompileFails('nosuchident');
+
+  Step:='Third compile';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  Compile;
+end;
+
+procedure TTestRecompile.TestCycle_ReloadSpecialization;
+// prg->ant+bird, ant.impl->bird, bird.intf->ant, bird specializes a generic of ant, change bird.
+// Recompiling ant must not leave bird with pointers to the freed defs of the old ant: bird has the
+// specialization in its implementation (static) symtable, its derefs must exist before ant is recompiled.
+// The compiler used the freed generic def (internal error 2016090204 or access violation) when writing
+// bird.ppu. Any CPU and options. A use after free: reproducible for sure with a compiler built with -gh
+// and run with HEAPTRC=keepreleased (freed memory is poisoned).
+var
+  Dir: String;
+begin
+  Dir:='cycle_reload_spec1';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'cycle_reload_spec1_prg.pas';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'cycle_reload_spec1_bird.pas',
+    Dir+PathDelim+'src2'+PathDelim+'cycle_reload_spec1_bird.pas');
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+  CheckCompiled(['cycle_reload_spec1_prg.pas','cycle_reload_spec1_ant.pas','cycle_reload_spec1_bird.pas']);
+
+  Step:='Second compile';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
+  Compile;
+  // the main src is always compiled, bird changed, so ant must be recompiled as well
+  CheckCompiled(['cycle_reload_spec1_prg.pas','cycle_reload_spec1_ant.pas','cycle_reload_spec1_bird.pas']);
+
+  Step:='Third compile';
+  Compile;
+  // the main src is always compiled
+  CheckCompiled(['cycle_reload_spec1_prg.pas']);
 end;
 
 initialization
