@@ -1979,6 +1979,10 @@ implementation
         current_filepos:=entrypos;
         current_structdef:=procdef.struct;
 
+        { the source code is completely typechecked, from now on only the compiler
+          creates nodes }
+        procvar_calls_inserted:=true;
+
         { store start of user code, it must be a block node, it will be used later one to
           check variable lifeness }
         include(code.flags,nf_usercode_entry);

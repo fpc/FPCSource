@@ -1455,6 +1455,7 @@ implementation
                      begin
                        { force variant array }
                        include(tarrayconstructornode(left).arrayconstructornodeflags,acnf_forcevaria);
+                       tarrayconstructornode(left).call_procvars;
                      end
                     else
                      begin

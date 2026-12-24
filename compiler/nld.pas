@@ -147,6 +147,7 @@ interface
           function pass_typecheck:tnode;override;
           function docompare(p: tnode): boolean; override;
           procedure force_type(def:tdef);
+          procedure call_procvars;
           procedure insert_typeconvs;
           function isempty : boolean;
 {$ifdef DEBUG_NODE_XML}
@@ -1426,6 +1427,25 @@ implementation
            while assigned(hp) do
             begin
               inserttypeconv(hp.left,def);
+              hp:=tarrayconstructornode(hp.right);
+            end;
+         end;
+      end;
+
+
+    procedure tarrayconstructornode.call_procvars;
+      var
+        hp : tarrayconstructornode;
+      begin
+        { procvars without arguments in variant arrays are always called by
+          Delphi. This cannot be left to insert_typeconvs: it is run by pass_1,
+          when procvars are no longer called implicitly, see maybe_call_procvar }
+        if assigned(left) then
+         begin
+           hp:=self;
+           while assigned(hp) do
+            begin
+              maybe_call_procvar(hp.left,true);
               hp:=tarrayconstructornode(hp.right);
             end;
          end;

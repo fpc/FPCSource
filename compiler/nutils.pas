@@ -457,6 +457,10 @@ implementation
         hp : tnode;
       begin
         result:=false;
+        { all implicit calls are already inserted, so the value of the procvar is wanted }
+        if assigned(current_procinfo) and
+           current_procinfo.procvar_calls_inserted then
+          exit;
         if not (p1.resultdef.typ in [procvardef,objectdef]) or
            (
              (p1.resultdef.typ=objectdef) and

@@ -906,10 +906,6 @@ implementation
 
     procedure insert_varargstypeconv(var p : tnode; iscvarargs: boolean);
       begin
-        { procvars without arguments in variant arrays are always called by
-          Delphi }
-        if not(iscvarargs) then
-          maybe_call_procvar(p,true);
         if not(iscvarargs) and
            (p.nodetype=stringconstn) and
            { don't cast to AnsiString if already casted to Wide/UnicodeString, issue #18266 }

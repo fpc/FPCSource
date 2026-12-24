@@ -135,6 +135,10 @@ unit procinfo;
             Requires different entry code for some targets. }
           ConstructorCallingConstructor: boolean;
 
+          { true, if all implicit calls of procvars (tp/delphi mode) in the source code
+            of the procedure have been inserted, see maybe_call_procvar }
+          procvar_calls_inserted : boolean;
+
           { true, if an FPU instruction has been generated which could raise an exception and where the flags
             need to be checked explicitly like on RISC-V or certain ARM architectures }
           FPUExceptionCheckNeeded : Boolean;
