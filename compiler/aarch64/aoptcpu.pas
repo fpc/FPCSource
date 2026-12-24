@@ -475,7 +475,7 @@ Implementation
             (hp1.typ <> ait_instruction) or
             (taicpu(hp1).condition <> C_None) or
             is_calljmp(taicpu(hp1).opcode) or
-            (taicpu(hp1).opcode in [A_BR, A_ERET, A_SVC, A_HVC, A_SMC, A_BRK, A_HLT,
+            (taicpu(hp1).opcode in [A_SVC, A_HVC, A_SMC, A_BRK, A_HLT,
               A_DMB, A_DSB, A_ISB, A_MSR, A_DC, A_TLBI, A_HINT, A_WFE, A_WFI,
               A_SEV, A_CLREX, A_YIELD]) then
             Exit;
