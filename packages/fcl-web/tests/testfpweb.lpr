@@ -6,7 +6,7 @@ uses
   {$IFDEF UNIX}cthreads,{$ENDIF} Classes, consoletestrunner, tchttproute, tcjwt,  tccookies, tchttpprotocol, jsonparser,
   fpjwasha256, fpjwasha512, fpjwasha384, fpjwaes256, fpjwarsa, testsqldbopenapi, sqldbrestopenapi,
   tchttpserverstop, tcfpwebcsrf, tchttpclientlimits, tchttpclientheaders, tchttpclienthooks, tchttpclienttruncated, tchttpserverkeepalive, tcfpwebfile, tchttpserverbody,
-  tcmultipart, tcfcgiwrite, tcfcgirecords, tcstreamingbody, tcresponseheaders, tcfilemodulelocation, tccorssupport, tcrestcors, tcopenapimodule, tcopenapiclient;
+  tcmultipart, tcfcgiwrite, tcfcgirecords, tcstreamingbody, tcfilemodulelisting, tcresponseheaders, tcfilemodulelocation, tccorssupport, tcrestcors, tcopenapimodule, tcopenapiclient;
 
 type
 
