@@ -326,6 +326,7 @@ interface
         class procedure increase_cycle_stamp;
         procedure disconnect_depending_modules; virtual;
         function is_reload_needed(du: tdependent_unit): boolean; virtual; // true if reload needed after self changed
+        procedure build_derefs_for_reload; virtual; // called before self is flagged for reload, while the defs it refers to are still valid
         class var finish_module: tfinish_module_event;
         procedure addimportedsym(sym:TSymEntry; check_if_exists: boolean = true);
         procedure derefimportedsymbols;
@@ -1207,6 +1208,7 @@ implementation
             {$IFDEF DEBUG_PPU_CYCLES}
             writeln('PPUALGO tmodule.flagdependent ',modulename^,' state=',statestr,', is used by ',BoolToStr(dm.in_interface,'interface','implementation'),' of ',m.modulename^,' ',m.statestr);
             {$ENDIF}
+            m.build_derefs_for_reload;
             m.do_reload:=true;
             Message1(unit_u_flag_for_reload,m.modulename^);
             { We have to flag the units that depend on this unit even
@@ -1330,6 +1332,10 @@ implementation
             uu.dependent_added:=false;
             uu:=tused_unit(uu.next);
           end;
+      end;
+
+    procedure tmodule.build_derefs_for_reload;
+      begin
       end;
 
     function tmodule.is_reload_needed(du: tdependent_unit): boolean;
