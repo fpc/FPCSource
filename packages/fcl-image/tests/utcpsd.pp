@@ -48,6 +48,8 @@ type
     procedure ReadTruncated;
     // Reads the stream from the start into a new image, swallowing any exception.
     procedure ReadTruncatedCatching;
+    // Reads the stream with blocks of 256 MB or more refused.
+    procedure ReadLimited;
     // Fails unless the pixel of FRead at (aX,aY) is aColor within aTolerance.
     procedure CheckColor(const aMessage: String; aX, aY: Integer; const aColor: TFPColor; aTolerance: Word = 0);
   protected
@@ -76,6 +78,10 @@ type
     procedure TestResourcesAndLayersAreSkipped;
     procedure TestResolutionResource;
     procedure TestUnknownCompressionRaises;
+    procedure TestUnknownCompressionOfAHugeImageRaisesBeforeAllocating;
+    procedure TestRawDataShorterThanAHugeImageRaisesBeforeAllocating;
+    procedure TestALineTableLongerThanTheStreamRaisesBeforeAllocating;
+    procedure TestShortDataOfALargeImageRaisesBeforeSizingTheImage;
     procedure TestPSBIsRejected;
     procedure TestReadingAfterAPrefix;
     procedure TestContentsCheck;
@@ -583,6 +589,50 @@ begin
   AssertEquals('The horizontal resolution', 72.0, FRead.ResolutionX, 0.001);
   AssertEquals('The vertical resolution', 150.0, FRead.ResolutionY, 0.001);
   CheckColor('The pixels after the resolution resource', 1, 0, RGB8(40, 50, 60));
+end;
+
+
+procedure TTestPSDReader.ReadLimited;
+
+begin
+  LimitAllocations;
+  try
+    ReadIt;
+  finally
+    UnlimitAllocations;
+  end;
+end;
+
+
+procedure TTestPSDReader.TestUnknownCompressionOfAHugeImageRaisesBeforeAllocating;
+
+begin
+  Build(65535, 4000, 2, 8, PSD_RGB, 2, []);
+  AssertRaises('An unknown compression is rejected before the image data is allocated', FPImageException, @ReadLimited);
+end;
+
+
+procedure TTestPSDReader.TestRawDataShorterThanAHugeImageRaisesBeforeAllocating;
+
+begin
+  Build(65535, 4000, 2, 8, PSD_RGB, 0, [1, 2, 3]);
+  AssertRaises('Raw data shorter than the image is rejected before the image data is allocated', FPImageException, @ReadLimited);
+end;
+
+
+procedure TTestPSDReader.TestALineTableLongerThanTheStreamRaisesBeforeAllocating;
+
+begin
+  Build(65535, 4000, 2, 8, PSD_RGB, 1, [0, 1]);
+  AssertRaises('A PackBits line table longer than the stream is rejected before the image data is allocated', FPImageException, @ReadLimited);
+end;
+
+
+procedure TTestPSDReader.TestShortDataOfALargeImageRaisesBeforeSizingTheImage;
+
+begin
+  Build(3, 20000, 20000, 8, PSD_RGB, 0, [1, 2, 3]);
+  AssertRaises('Raw data shorter than a large image is rejected before the image is sized', FPImageException, @ReadLimited);
 end;
 
 
