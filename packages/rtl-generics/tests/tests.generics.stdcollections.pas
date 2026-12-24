@@ -52,6 +52,8 @@ type
     procedure Test_RecordsList;
     procedure Test_VectorsList;
     procedure Test_MethodsList;
+    // Method pointers as keys, and compared by the default comparers.
+    procedure Test_MethodKeys;
 
     // My (c) tests
     procedure Test_SortedList;
@@ -520,6 +522,54 @@ begin
   C1.Free;
   C2.Free;
   C3.Free;
+end;
+
+procedure TTestStdCollections.Test_MethodKeys;
+type
+  TMyMethod = procedure (A: Integer) of object;
+var
+  Dict: TDictionary<TMyMethod, Integer>;
+  Cuckoo: TCuckooD2<TMyMethod, Integer>;
+  Comparer: IComparer<TMyMethod>;
+  C1, C2, C3: TSomeClass;
+  M1, M2: TMyMethod;
+  Value: Integer;
+begin
+  C1 := TSomeClass.Create;
+  C2 := TSomeClass.Create;
+  C3 := TSomeClass.Create;
+  Cuckoo := nil;
+  Dict := TDictionary<TMyMethod, Integer>.Create;
+  try
+    Dict.Add(C1.Foo, 1);
+    Dict.Add(C2.Foo, 2);
+    AssertTrue('Dictionary: found', Dict.TryGetValue(C2.Foo, Value));
+    AssertEquals('Dictionary: value', 2, Value);
+    AssertFalse('Dictionary: not there', Dict.ContainsKey(C3.Foo));
+
+    Cuckoo := TCuckooD2<TMyMethod, Integer>.Create;
+    Cuckoo.Add(C1.Foo, 1);
+    Cuckoo.Add(C2.Foo, 2);
+    AssertTrue('Hash list: found', Cuckoo.TryGetValue(C2.Foo, Value));
+    AssertEquals('Hash list: value', 2, Value);
+    AssertFalse('Hash list: not there', Cuckoo.ContainsKey(C3.Foo));
+
+    Comparer := TComparer<TMyMethod>.Default;
+    M1 := C1.Foo;
+    M2 := C2.Foo;
+    AssertEquals('Compared with itself', 0, Comparer.Compare(M1, M1));
+    AssertTrue('Two objects differ', Comparer.Compare(M1, M2) <> 0);
+    AssertTrue('Two objects differ, the other way round', Comparer.Compare(M2, M1) <> 0);
+    AssertTrue('The order is the same from both sides', (Comparer.Compare(M1, M2) < 0) = (Comparer.Compare(M2, M1) > 0));
+    AssertTrue('nil differs', Comparer.Compare(nil, M2) <> 0);
+    AssertEquals('nil and nil', 0, Comparer.Compare(nil, nil));
+  finally
+    Cuckoo.Free;
+    Dict.Free;
+    C1.Free;
+    C2.Free;
+    C3.Free;
+  end;
 end;
 
 procedure TTestStdCollections.Test_SortedList;

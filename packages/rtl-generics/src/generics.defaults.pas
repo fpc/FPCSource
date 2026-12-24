@@ -140,11 +140,15 @@ type
   end;
 
   TCompare = class
+  private type
+    // a method pointer as a comparer receives it: not every target passes the record TMethod in the same way
+    TMethodPointer = procedure of object;
   protected
     // warning ! self as PSpoofInterfacedTypeSizeObject
     class function _Binary(const ALeft, ARight): Integer;
     // warning ! self as PSpoofInterfacedTypeSizeObject
     class function _DynArray(const ALeft, ARight: Pointer): Integer;
+    class function _Method(const ALeft, ARight: TMethodPointer): Integer;
   public
     class function Integer(const ALeft, ARight: Integer): Integer;
     class function Int8(const ALeft, ARight: Int8): Integer;
@@ -183,6 +187,7 @@ type
     class function _Binary(const ALeft, ARight): Boolean;
     // warning ! self as PSpoofInterfacedTypeSizeObject
     class function _DynArray(const ALeft, ARight: Pointer): Boolean;
+    class function _Method(const ALeft, ARight: TCompare.TMethodPointer): Boolean;
   public
     class function Integer(const ALeft, ARight: Integer): Boolean;
     class function Int8(const ALeft, ARight: Int8): Boolean;
@@ -281,7 +286,7 @@ type
     class function AnsiString   (const AValue: AnsiString   ): UInt32; overload;
     class function WideString   (const AValue: WideString   ): UInt32; overload;
     class function UnicodeString(const AValue: UnicodeString): UInt32; overload;
-    class function Method       (const AValue: TMethod      ): UInt32; overload;
+    class function Method       (const AValue: TCompare.TMethodPointer): UInt32; overload;
     class function Variant      (const AValue: PVariant     ): UInt32; overload;
     class function Pointer      (const AValue: Pointer      ): UInt32; overload;
   public
@@ -338,7 +343,7 @@ type
     class procedure AnsiString   (const AValue: AnsiString   ; AHashList: PUInt32); overload;
     class procedure WideString   (const AValue: WideString   ; AHashList: PUInt32); overload;
     class procedure UnicodeString(const AValue: UnicodeString; AHashList: PUInt32); overload;
-    class procedure Method       (const AValue: TMethod      ; AHashList: PUInt32); overload;
+    class procedure Method       (const AValue: TCompare.TMethodPointer; AHashList: PUInt32); overload;
     class procedure Variant      (const AValue: PVariant     ; AHashList: PUInt32); overload;
     class procedure Pointer      (const AValue: Pointer      ; AHashList: PUInt32); overload;
   public
@@ -424,7 +429,7 @@ type
     Comparer_WideString_VMT   : TComparerVMT = (STD_RAW_INTERFACE_METHODS; Compare: @TCompare.WideString   );
     Comparer_UnicodeString_VMT: TComparerVMT = (STD_RAW_INTERFACE_METHODS; Compare: @TCompare.UnicodeString);
 
-    Comparer_Method_VMT : TComparerVMT = (STD_RAW_INTERFACE_METHODS; Compare: @TCompare.Method );
+    Comparer_Method_VMT : TComparerVMT = (STD_RAW_INTERFACE_METHODS; Compare: @TCompare._Method);
     Comparer_Variant_VMT: TComparerVMT = (STD_RAW_INTERFACE_METHODS; Compare: @TCompare.Variant);
     Comparer_Pointer_VMT: TComparerVMT = (STD_RAW_INTERFACE_METHODS; Compare: @TCompare.Pointer);
 
@@ -582,7 +587,7 @@ type
     EqualityComparer_WideString_VMT   : THashFactory.TEqualityComparerVMT = (STD_RAW_INTERFACE_METHODS; Equals: @TEquals.WideString   ; GetHashCode: @THashFactory.WideString   );
     EqualityComparer_UnicodeString_VMT: THashFactory.TEqualityComparerVMT = (STD_RAW_INTERFACE_METHODS; Equals: @TEquals.UnicodeString; GetHashCode: @THashFactory.UnicodeString);
 
-    EqualityComparer_Method_VMT : THashFactory.TEqualityComparerVMT = (STD_RAW_INTERFACE_METHODS; Equals: @TEquals.Method ; GetHashCode: @THashFactory.Method );
+    EqualityComparer_Method_VMT : THashFactory.TEqualityComparerVMT = (STD_RAW_INTERFACE_METHODS; Equals: @TEquals._Method; GetHashCode: @THashFactory.Method );
     EqualityComparer_Variant_VMT: THashFactory.TEqualityComparerVMT = (STD_RAW_INTERFACE_METHODS; Equals: @TEquals.Variant; GetHashCode: @THashFactory.Variant);
     EqualityComparer_Pointer_VMT: THashFactory.TEqualityComparerVMT = (STD_RAW_INTERFACE_METHODS; Equals: @TEquals.Pointer; GetHashCode: @THashFactory.Pointer);
 {.$WARNINGS ON} // do not enable warnings ever in this unit, or you will get many warnings about uninitialized TEqualityComparerVMT fields
@@ -703,7 +708,7 @@ type
     ExtendedEqualityComparer_WideString_VMT   : TExtendedHashFactory.TExtendedEqualityComparerVMT = (STD_RAW_INTERFACE_METHODS; Equals: @TEquals.WideString   ; GetHashCode: @THashFactory.WideString   ; GetHashList: @TExtendedHashFactory.WideString   );
     ExtendedEqualityComparer_UnicodeString_VMT: TExtendedHashFactory.TExtendedEqualityComparerVMT = (STD_RAW_INTERFACE_METHODS; Equals: @TEquals.UnicodeString; GetHashCode: @THashFactory.UnicodeString; GetHashList: @TExtendedHashFactory.UnicodeString);
 
-    ExtendedEqualityComparer_Method_VMT : TExtendedHashFactory.TExtendedEqualityComparerVMT = (STD_RAW_INTERFACE_METHODS; Equals: @TEquals.Method ; GetHashCode: @THashFactory.Method ; GetHashList: @TExtendedHashFactory.Method );
+    ExtendedEqualityComparer_Method_VMT : TExtendedHashFactory.TExtendedEqualityComparerVMT = (STD_RAW_INTERFACE_METHODS; Equals: @TEquals._Method; GetHashCode: @THashFactory.Method ; GetHashList: @TExtendedHashFactory.Method );
     ExtendedEqualityComparer_Variant_VMT: TExtendedHashFactory.TExtendedEqualityComparerVMT = (STD_RAW_INTERFACE_METHODS; Equals: @TEquals.Variant; GetHashCode: @THashFactory.Variant; GetHashList: @TExtendedHashFactory.Variant);
     ExtendedEqualityComparer_Pointer_VMT: TExtendedHashFactory.TExtendedEqualityComparerVMT = (STD_RAW_INTERFACE_METHODS; Equals: @TEquals.Pointer; GetHashCode: @THashFactory.Pointer; GetHashList: @TExtendedHashFactory.Pointer);
 {.$WARNINGS ON} // do not enable warnings ever in this unit, or you will get many warnings about uninitialized TEqualityComparerVMT fields
@@ -1546,6 +1551,11 @@ begin
   Result := CompareMemRange(@ALeft, @ARight, SizeOf(System.TMethod));
 end;
 
+class function TCompare._Method(const ALeft, ARight: TMethodPointer): Integer;
+begin
+  Result := TCompare.Method(TMethod(ALeft), TMethod(ARight));
+end;
+
 {-----------------------------------------------------------------------------------------------------------------------
   Comparers for Variant
 {----------------------------------------------------------------------------------------------------------------------}
@@ -1785,6 +1795,11 @@ begin
   Result := (ALeft.Code = ARight.Code) and (ALeft.Data = ARight.Data);
 end;
 
+class function TEquals._Method(const ALeft, ARight: TCompare.TMethodPointer): Boolean;
+begin
+  Result := TEquals.Method(TMethod(ALeft), TMethod(ARight));
+end;
+
 {-----------------------------------------------------------------------------------------------------------------------
   Equality Comparers for Variant
 {----------------------------------------------------------------------------------------------------------------------}
@@ -1984,9 +1999,9 @@ end;
   GetHashCode for Delegates
 {----------------------------------------------------------------------------------------------------------------------}
 
-class function THashFactory.Method(const AValue: TMethod): UInt32;
+class function THashFactory.Method(const AValue: TCompare.TMethodPointer): UInt32;
 begin
-  Result := HASH_FACTORY.GetHashCode(@AValue, SizeOf(System.TMethod), 0);
+  Result := HASH_FACTORY.GetHashCode(@TMethod(AValue), SizeOf(System.TMethod), 0);
 end;
 
 {-----------------------------------------------------------------------------------------------------------------------
@@ -2201,9 +2216,9 @@ end;
   GetHashCode for Delegates
 {----------------------------------------------------------------------------------------------------------------------}
 
-class procedure TExtendedHashFactory.Method(const AValue: TMethod; AHashList: PUInt32);
+class procedure TExtendedHashFactory.Method(const AValue: TCompare.TMethodPointer; AHashList: PUInt32);
 begin
-  EXTENDED_HASH_FACTORY.GetHashList(@AValue, SizeOf(System.TMethod), AHashList, []);
+  EXTENDED_HASH_FACTORY.GetHashList(@TMethod(AValue), SizeOf(System.TMethod), AHashList, []);
 end;
 
 {-----------------------------------------------------------------------------------------------------------------------
