@@ -15,7 +15,10 @@ uses sysutils, classes, fpcunit, testregistry, fpimage, fpimgtests,
 type
   TTiffTestEntry = record
     Tag, Typ: Word;
+    // One value per byte for type 2 (ascii).
     Values: array of DWord;
+    // Count written in the directory instead of the number of values, unless 0.
+    ClaimedCount: DWord;
   end;
 
   TTestTIFFRoundTrip = class(TTestCase)
@@ -93,6 +96,8 @@ type
     procedure StartTiff(aBigEndian: Boolean);
     // Adds a directory entry of type aType (3 short, 4 long, 5 rational as pairs).
     procedure AddEntry(aTag, aType: Word; const aValues: array of DWord);
+    // Adds an ascii entry of aText and a terminating zero; aClaimedCount replaces its count unless 0.
+    procedure AddString(aTag: Word; const aText: AnsiString; aClaimedCount: DWord = 0);
     // Adds width, height, bits per sample, photometric interpretation, samples per pixel and compression unless 0.
     procedure AddBasics(aWidth, aHeight, aPhotometric: DWord; const aBits: array of DWord; aCompression: DWord = TiffCompressionNone);
     // Adds a strip, or a tile if FTiled is set.
@@ -160,6 +165,11 @@ type
     procedure TestACutHeaderIsRejected;
     procedure TestNoStripOffsetsRaises;
     procedure TestMoreBitsPerSampleThanSamplesRaises;
+    procedure TestALongDescriptionIsRead;
+    procedure TestAShortDescriptionIsRead;
+    procedure TestAnEmptyDescriptionIsIgnored;
+    procedure TestADescriptionLongerThanTheStreamRaises;
+    procedure TestADescriptionSlightlyPastTheEndRaises;
   end;
 
 implementation
@@ -832,9 +842,26 @@ begin
   SetLength(FEntries, lCount + 1);
   FEntries[lCount].Tag := aTag;
   FEntries[lCount].Typ := aType;
+  FEntries[lCount].ClaimedCount := 0;
   SetLength(FEntries[lCount].Values, Length(aValues));
   for I := 0 to High(aValues) do
     FEntries[lCount].Values[I] := aValues[I];
+end;
+
+
+procedure TTestTIFFReader.AddString(aTag: Word; const aText: AnsiString; aClaimedCount: DWord);
+
+var
+  I: Integer;
+  lValues: array of DWord;
+
+begin
+  SetLength(lValues, Length(aText) + 1);
+  for I := 1 to Length(aText) do
+    lValues[I - 1] := Ord(aText[I]);
+  lValues[Length(aText)] := 0;
+  AddEntry(aTag, 2, lValues);
+  FEntries[High(FEntries)].ClaimedCount := aClaimedCount;
 end;
 
 
@@ -898,7 +925,9 @@ end;
 function EntryBytes(const aEntry: TTiffTestEntry): DWord;
 
 begin
-  if aEntry.Typ = 3 then
+  if aEntry.Typ = 2 then
+    Result := Length(aEntry.Values)
+  else if aEntry.Typ = 3 then
     Result := 2 * Length(aEntry.Values)
   else
     Result := 4 * Length(aEntry.Values);
@@ -909,7 +938,9 @@ end;
 function EntryCount(const aEntry: TTiffTestEntry): DWord;
 
 begin
-  if aEntry.Typ = 5 then
+  if aEntry.ClaimedCount > 0 then
+    Result := aEntry.ClaimedCount
+  else if aEntry.Typ = 5 then
     Result := Length(aEntry.Values) div 2
   else
     Result := Length(aEntry.Values);
@@ -932,7 +963,9 @@ var
 
   begin
     for K := 0 to High(aEntry.Values) do
-      if aEntry.Typ = 3 then
+      if aEntry.Typ = 2 then
+        FStream.WriteByte(aEntry.Values[K])
+      else if aEntry.Typ = 3 then
         W16(aEntry.Values[K])
       else
         W32(aEntry.Values[K]);
@@ -1802,6 +1835,66 @@ begin
   AddChunk([1, 2]);
   FinishTiff;
   AssertRaises('A TIFF with more bits per sample values than samples raises', FPImageException, @ReadOnASoiledStack);
+end;
+
+
+procedure TTestTIFFReader.TestALongDescriptionIsRead;
+
+begin
+  AddBasics(1, 1, 1, [8]);
+  AddString(270, 'A gray pixel');
+  AddChunk([0]);
+  FinishTiff;
+  ReadIt;
+  AssertEquals('The description stored after the directory', 'A gray pixel', FRead.Extra[TiffImageDescription]);
+end;
+
+
+procedure TTestTIFFReader.TestAShortDescriptionIsRead;
+
+begin
+  AddBasics(1, 1, 1, [8]);
+  AddString(270, 'abc');
+  AddChunk([0]);
+  FinishTiff;
+  ReadIt;
+  AssertEquals('The description stored inside the entry', 'abc', FRead.Extra[TiffImageDescription]);
+  AssertEquals('The width read after the short description', 1, FRead.Width);
+end;
+
+
+procedure TTestTIFFReader.TestAnEmptyDescriptionIsIgnored;
+
+begin
+  AddBasics(1, 1, 1, [8]);
+  AddEntry(270, 2, []);
+  AddChunk([77]);
+  FinishTiff;
+  ReadIt;
+  AssertEquals('A description of count 0 is no description', '', FRead.Extra[TiffImageDescription]);
+  CheckColor('The pixel after an empty description', 0, 0, Gray8(77));
+end;
+
+
+procedure TTestTIFFReader.TestADescriptionLongerThanTheStreamRaises;
+
+begin
+  AddBasics(1, 1, 1, [8]);
+  AddString(270, 'hello!', 65535);
+  AddChunk([0]);
+  FinishTiff;
+  AssertRaises('A description longer than the rest of the stream raises', FPImageException, @ReadIt);
+end;
+
+
+procedure TTestTIFFReader.TestADescriptionSlightlyPastTheEndRaises;
+
+begin
+  AddBasics(1, 1, 1, [8]);
+  AddString(270, 'hello!', 12);
+  AddChunk([0]);
+  FinishTiff;
+  AssertRaises('A description a few bytes longer than the rest of the stream raises', FPImageException, @ReadIt);
 end;
 
 

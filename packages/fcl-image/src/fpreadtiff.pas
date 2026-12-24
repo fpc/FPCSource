@@ -1733,7 +1733,7 @@ begin
   if EntryType<>2 then
     TiffError('asciiz expected, but found '+IntToStr(EntryType));
   EntryCount:=ReadEntryOffset;
-  SetLength(Result,EntryCount-1);
+  if EntryCount=0 then exit;
 
   if FBigTiff
   then MaxByteCount :=8
@@ -1743,14 +1743,23 @@ begin
     // long string -> next Data is the offset
     EntryStart:=ReadEntryOffset;
     SetStreamPos(EntryStart);
-    s.Read(Result[1],EntryCount-1);
+    if (s.Position > s.Size) or (EntryCount-1 > SizeUInt(s.Size - s.Position)) then
+      TiffError('Unexpected end of stream');
+    SetLength(Result,EntryCount-1);
+    if s.Read(Result[1],EntryCount-1) <> Int64(EntryCount-1) then
+      TiffError('Unexpected end of stream');
   end else begin
     // short string -> stored directly in the next MaxByteCount bytes
+    if (s.Position > s.Size) or (MaxByteCount > SizeUInt(s.Size - s.Position)) then
+      TiffError('Unexpected end of stream');
+    SetLength(Result,EntryCount-1);
     if Result<>'' then
-      s.Read(Result[1],length(Result));
+      if s.Read(Result[1],length(Result)) <> length(Result) then
+        TiffError('Unexpected end of stream');
     // skip rest of MaxByteCount bytes
     if length(Result)<MaxByteCount then
-      s.Read(EntryStart,MaxByteCount-length(Result));
+      if s.Read(EntryStart,MaxByteCount-length(Result)) <> (MaxByteCount-length(Result)) then
+        TiffError('Unexpected end of stream');
   end;
 end;
 
