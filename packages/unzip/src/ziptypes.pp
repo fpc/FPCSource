@@ -164,6 +164,8 @@ CONST
   unzip_MissingParameter = -500; {missing parameter}
 
   OS2_Extra_Field_ID   = $0009; {OS/2 extended attributes extra field ID}
+  OS2_EA_Type_ASCII    = $FFFD; {OS/2 EAT_ASCII extended attribute data type}
+  OS2_EA_LongName      = '.LONGNAME'; {OS/2 .LONGNAME extended attribute name}
 
 
 { the various unzip methods }

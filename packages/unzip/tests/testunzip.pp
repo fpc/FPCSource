@@ -92,8 +92,11 @@ type
       aForceCRC: LongWord = 0; aUseForceCRC: Boolean = False;
       aTruncateLocal: Boolean = False; aCorruptDeflate: Boolean = False);
     function ReadFileText(const aFileName: String): AnsiString;
+    function ExtractLongNameEA(const aData: TBytes; out aLongName: AnsiString): Boolean;
+    function FindLoggedLongName(const aPath: AnsiString; out aLongName: AnsiString): Boolean;
     {$IFDEF OS2}
     procedure AssertOS2PathHasEAs(const aPath: String);
+    procedure AssertOS2PathLongName(const aPath: String; const aExpected: AnsiString);
     {$ENDIF}
   protected
     procedure SetUp; override;
@@ -119,6 +122,12 @@ type
     procedure TestOS2EADeflated;
     { Rejects invalid, corrupt, or unsupported OS/2 extended attribute blocks. }
     procedure TestOS2EAErrors;
+    { Maps non-8.3 filenames to 8.3 names and emits OS/2 .LONGNAME EAs. }
+    procedure TestOS2LongNameMapping;
+    { Handles nested long directories, 8.3 collisions, overwrite prompts, and NoRecurseDirs. }
+    procedure TestOS2LongNameDirsAndCollisions;
+    { Combines .LONGNAME EA with archive $0009 EAs and verifies CRC error cleanup. }
+    procedure TestOS2LongNameWithOS2EA;
   end;
 
 const
@@ -127,10 +136,17 @@ const
   END_OF_CENTRAL_DIR_SIG  = $06054B50;
   DATA_DESC_SIG           = $08074B50;
 
+type
+  TOS2EALogEntry = record
+    Path: AnsiString;
+    Data: TBytes;
+  end;
+
 var
   GOS2EACount: Integer;
   GLastOS2EAName: AnsiString;
   GLastOS2EAData: TBytes;
+  GOS2EALog: array of TOS2EALogEntry;
   GReportStartArchive: Integer;
   GReportEndArchive: Integer;
   GReportFileStart: Integer;
@@ -177,6 +193,8 @@ begin
 end;
 
 procedure HandleOS2EA(FileName: PAnsiChar; Data: Pointer; DataSize: LongWord);
+var
+  lIdx: Integer;
 begin
   Inc(GOS2EACount);
   GLastOS2EAName:=StrPas(FileName);
@@ -186,6 +204,10 @@ begin
     SetLength(GLastOS2EAData,DataSize);
     Move(Data^,GLastOS2EAData[0],DataSize);
     end;
+  lIdx:=Length(GOS2EALog);
+  SetLength(GOS2EALog,lIdx+1);
+  GOS2EALog[lIdx].Path:=GLastOS2EAName;
+  GOS2EALog[lIdx].Data:=Copy(GLastOS2EAData);
 end;
 
 function CalcCRC32(const aData: TBytes): LongWord;
@@ -239,6 +261,7 @@ begin
   GOS2EACount:=0;
   GLastOS2EAName:='';
   GLastOS2EAData:=nil;
+  GOS2EALog:=nil;
   GReportStartArchive:=0;
   GReportEndArchive:=0;
   GReportFileStart:=0;
@@ -254,6 +277,7 @@ begin
   SetUnZipOS2EAProc(nil);
   SetNoRecurseDirs(False);
   SetExtractOS2ExtendedAttributes(True);
+  SetForceOS2LongNameEA(False);
 end;
 
 procedure TTestUnzip.TearDown;
@@ -263,6 +287,8 @@ begin
   SetUnZipOS2EAProc(nil);
   SetNoRecurseDirs(False);
   SetExtractOS2ExtendedAttributes(True);
+  SetForceOS2LongNameEA(False);
+  GOS2EALog:=nil;
   SetCurrentDir(FOldDir);
   DeleteTree(FTempDir);
 end;
@@ -595,6 +621,60 @@ begin
   end;
 end;
 
+function TTestUnzip.ExtractLongNameEA(const aData: TBytes; out aLongName: AnsiString): Boolean;
+var
+  lCbList, lNextOff, lValOff: LongWord;
+  lNameLen: Byte;
+  lValLen, lEAType, lStrLen: Word;
+  lEAName: AnsiString;
+begin
+  aLongName:='';
+  Result:=False;
+  if Length(aData)<4 then
+    Exit;
+  lCbList:=LEtoN(Unaligned(PLongWord(@aData[0])^));
+  if (lCbList<>LongWord(Length(aData))) or (lCbList<12) then
+    Exit;
+  lNextOff:=LEtoN(Unaligned(PLongWord(@aData[4])^));
+  if lNextOff<>0 then
+    Exit;
+  if aData[8]<>0 then
+    Exit;
+  lNameLen:=aData[9];
+  lValLen:=LEtoN(Unaligned(PWord(@aData[10])^));
+  if (lNameLen<>Length(OS2_EA_LongName)) or
+     (12+LongWord(lNameLen)+1+LongWord(lValLen)<>lCbList) then
+    Exit;
+  if aData[12+lNameLen]<>0 then
+    Exit;
+  SetLength(lEAName,lNameLen);
+  Move(aData[12],lEAName[1],lNameLen);
+  if lEAName<>OS2_EA_LongName then
+    Exit;
+  lValOff:=12+LongWord(lNameLen)+1;
+  if lValLen<4 then
+    Exit;
+  lEAType:=LEtoN(Unaligned(PWord(@aData[lValOff])^));
+  lStrLen:=LEtoN(Unaligned(PWord(@aData[lValOff+2])^));
+  if (lEAType<>OS2_EA_Type_ASCII) or (LongWord(lStrLen)+4<>LongWord(lValLen)) then
+    Exit;
+  SetLength(aLongName,lStrLen);
+  if lStrLen>0 then
+    Move(aData[lValOff+4],aLongName[1],lStrLen);
+  Result:=True;
+end;
+
+function TTestUnzip.FindLoggedLongName(const aPath: AnsiString; out aLongName: AnsiString): Boolean;
+var
+  lI: Integer;
+begin
+  aLongName:='';
+  Result:=False;
+  for lI:=High(GOS2EALog) downto 0 do
+    if (GOS2EALog[lI].Path=aPath) and ExtractLongNameEA(GOS2EALog[lI].Data,aLongName) then
+      Exit(True);
+end;
+
 {$IFDEF OS2}
 procedure TTestUnzip.AssertOS2PathHasEAs(const aPath: String);
 var
@@ -611,6 +691,44 @@ begin
   lRC:=DosQueryPathInfo(PAnsiChar(lSysPath),ilQueryEASize,@lFS4,SizeOf(lFS4));
   AssertEquals('DosQueryPathInfo rc for '+aPath,Int64(0),Int64(lRC));
   AssertTrue('OS/2 EAs written to '+aPath,lFS4.cbList>SizeOf(LongWord));
+end;
+
+procedure TTestUnzip.AssertOS2PathLongName(const aPath: String; const aExpected: AnsiString);
+var
+  lSysPath: RawByteString;
+  lGEABuf: array[0..31] of Byte;
+  lFEABuf: array[0..511] of Byte;
+  lEAOp: TEAOp2;
+  lRC: Cardinal;
+  lNameLen: LongWord;
+  lCbList: LongWord;
+  lBytes: TBytes;
+  lActual: AnsiString;
+begin
+{$IFDEF EMX}
+  if os_mode<>osOS2 then
+    Exit;
+{$ENDIF}
+  lSysPath:=ToSingleByteFileSystemEncodedFileName(aPath);
+  lNameLen:=Length(OS2_EA_LongName);
+  FillChar(lGEABuf,SizeOf(lGEABuf),0);
+  Unaligned(PLongWord(@lGEABuf[0])^):=NtoLE(LongWord(4+4+1+lNameLen+1));
+  lGEABuf[8]:=Byte(lNameLen);
+  Move(OS2_EA_LongName[1],lGEABuf[9],lNameLen);
+  FillChar(lFEABuf,SizeOf(lFEABuf),0);
+  Unaligned(PLongWord(@lFEABuf[0])^):=NtoLE(LongWord(SizeOf(lFEABuf)));
+  lEAOp.fpGEA2List:=PGEA2List(@lGEABuf[0]);
+  lEAOp.fpFEA2List:=PFEA2List(@lFEABuf[0]);
+  lEAOp.oError:=0;
+  lRC:=DosQueryPathInfo(PAnsiChar(lSysPath),ilQueryEAs,PFileStatus(@lEAOp),SizeOf(lEAOp));
+  AssertEquals('DosQueryPathInfo ilQueryEAs rc for '+aPath,Int64(0),Int64(lRC));
+  lCbList:=LEtoN(Unaligned(PLongWord(@lFEABuf[0])^));
+  AssertTrue('Returned FEA2LIST size valid for '+aPath,(lCbList>=12) and (lCbList<=SizeOf(lFEABuf)));
+  lBytes:=nil;
+  SetLength(lBytes,lCbList);
+  Move(lFEABuf[0],lBytes[0],lCbList);
+  AssertTrue('Extracted OS/2 .LONGNAME EA for '+aPath,ExtractLongNameEA(lBytes,lActual));
+  AssertEquals('OS/2 .LONGNAME EA value for '+aPath,aExpected,lActual);
 end;
 {$ENDIF}
 
@@ -1149,6 +1267,346 @@ begin
   WriteOS2EAZip(lZipFile,'badnext.bin',False,lBadEA,8);
   lRC:=UnzipFile(PAnsiChar(lZipFile),'err/badnext.bin',0,0,0);
   AssertEquals('FEA2LIST overlapping oNextEntryOffset returns unzip_ZipFileErr',unzip_ZipFileErr,lRC);
+end;
+
+procedure TTestUnzip.TestOS2LongNameMapping;
+var
+  lEntries: array[0..7] of TZipEntrySpec;
+  lCount: LongInt;
+  lLongName: AnsiString;
+begin
+  FillChar(lEntries,SizeOf(lEntries),0);
+  lEntries[0].Name:='short.txt';
+  lEntries[0].Content:='c0';
+  lEntries[0].Method:=0;
+
+  lEntries[1].Name:='very_long_filename.txt';
+  lEntries[1].Content:='c1';
+  lEntries[1].Method:=8;
+
+  lEntries[2].Name:='doc.html';
+  lEntries[2].Content:='c2';
+  lEntries[2].Method:=0;
+
+  lEntries[3].Name:='archive.tar.gz';
+  lEntries[3].Content:='c3';
+  lEntries[3].Method:=8;
+
+  lEntries[4].Name:='my file+a=b[1].jpeg';
+  lEntries[4].Content:='c4';
+  lEntries[4].Method:=0;
+
+  lEntries[5].Name:='.gitignore';
+  lEntries[5].Content:='c5';
+  lEntries[5].Method:=0;
+
+  lEntries[6].Name:='trailing.';
+  lEntries[6].Content:='c6';
+  lEntries[6].Method:=0;
+
+  lEntries[7].Name:='aux.txt';
+  lEntries[7].Content:='c7';
+  lEntries[7].Method:=0;
+
+  WriteZipArchive('longnames.zip',lEntries);
+
+  ForceDirectories('out_ln');
+  SetUnZipOS2EAProc(@HandleOS2EA);
+  AssertFalse('Default ForceOS2LongNameEA is False',SetForceOS2LongNameEA(True));
+  lCount:=FileUnzip('longnames.zip','out_ln',AllFiles,nil,nil);
+  AssertEquals('Mapped long names extract count',8,lCount);
+
+  { Valid 8.3 name is untouched and emits no .LONGNAME EA }
+  AssertEquals('short.txt content','c0',ReadFileText('out_ln'+DirectorySeparator+'short.txt'));
+  AssertFalse('short.txt has no .LONGNAME EA',
+    FindLoggedLongName('out_ln'+DirectorySeparator+'short.txt',lLongName));
+
+  { Mapped 8.3 names exist with expected contents and .LONGNAME EAs }
+  AssertEquals('VERY_LON.TXT content','c1',ReadFileText('out_ln'+DirectorySeparator+'VERY_LON.TXT'));
+  AssertTrue('VERY_LON.TXT .LONGNAME logged',
+    FindLoggedLongName('out_ln'+DirectorySeparator+'VERY_LON.TXT',lLongName));
+  AssertEquals('VERY_LON.TXT .LONGNAME value','very_long_filename.txt',lLongName);
+
+  AssertEquals('DOC.HTM content','c2',ReadFileText('out_ln'+DirectorySeparator+'DOC.HTM'));
+  AssertTrue('DOC.HTM .LONGNAME logged',
+    FindLoggedLongName('out_ln'+DirectorySeparator+'DOC.HTM',lLongName));
+  AssertEquals('DOC.HTM .LONGNAME value','doc.html',lLongName);
+
+  AssertEquals('ARCHIVE_.GZ content','c3',ReadFileText('out_ln'+DirectorySeparator+'ARCHIVE_.GZ'));
+  AssertTrue('ARCHIVE_.GZ .LONGNAME logged',
+    FindLoggedLongName('out_ln'+DirectorySeparator+'ARCHIVE_.GZ',lLongName));
+  AssertEquals('ARCHIVE_.GZ .LONGNAME value','archive.tar.gz',lLongName);
+
+  AssertEquals('MY_FILE_.JPE content','c4',ReadFileText('out_ln'+DirectorySeparator+'MY_FILE_.JPE'));
+  AssertTrue('MY_FILE_.JPE .LONGNAME logged',
+    FindLoggedLongName('out_ln'+DirectorySeparator+'MY_FILE_.JPE',lLongName));
+  AssertEquals('MY_FILE_.JPE .LONGNAME value','my file+a=b[1].jpeg',lLongName);
+
+  AssertEquals('_GITIGNO content','c5',ReadFileText('out_ln'+DirectorySeparator+'_GITIGNO'));
+  AssertTrue('_GITIGNO .LONGNAME logged',
+    FindLoggedLongName('out_ln'+DirectorySeparator+'_GITIGNO',lLongName));
+  AssertEquals('_GITIGNO .LONGNAME value','.gitignore',lLongName);
+
+  AssertEquals('TRAILING content','c6',ReadFileText('out_ln'+DirectorySeparator+'TRAILING'));
+  AssertTrue('TRAILING .LONGNAME logged',
+    FindLoggedLongName('out_ln'+DirectorySeparator+'TRAILING',lLongName));
+  AssertEquals('TRAILING .LONGNAME value','trailing.',lLongName);
+
+  AssertEquals('AUX_.TXT content','c7',ReadFileText('out_ln'+DirectorySeparator+'AUX_.TXT'));
+  AssertTrue('AUX_.TXT .LONGNAME logged',
+    FindLoggedLongName('out_ln'+DirectorySeparator+'AUX_.TXT',lLongName));
+  AssertEquals('AUX_.TXT .LONGNAME value','aux.txt',lLongName);
+
+  AssertEquals('Total .LONGNAME EA callbacks (7 mapped, 1 valid 8.3)',7,GOS2EACount);
+{$IFDEF OS2}
+  AssertOS2PathLongName('out_ln'+DirectorySeparator+'VERY_LON.TXT','very_long_filename.txt');
+  AssertOS2PathLongName('out_ln'+DirectorySeparator+'ARCHIVE_.GZ','archive.tar.gz');
+{$ENDIF}
+
+  { Disabling ForceOS2LongNameEA restores native long filename extraction on LFN hosts }
+{$IFNDEF OS2}
+  AssertTrue('Previous ForceOS2LongNameEA was True',SetForceOS2LongNameEA(False));
+  GOS2EACount:=0;
+  GOS2EALog:=nil;
+  ForceDirectories('out_lfn');
+  lCount:=FileUnzip('longnames.zip','out_lfn','very_long_filename.txt',nil,nil);
+  AssertEquals('Native LFN extract count',1,lCount);
+  AssertEquals('Native LFN content','c1',
+    ReadFileText('out_lfn'+DirectorySeparator+'very_long_filename.txt'));
+  AssertEquals('No .LONGNAME EA emitted on native LFN',0,GOS2EACount);
+{$ENDIF}
+end;
+
+procedure TTestUnzip.TestOS2LongNameDirsAndCollisions;
+var
+  lEntries: array[0..6] of TZipEntrySpec;
+  lCount: LongInt;
+  lLongName: AnsiString;
+  lStream: TFileStream;
+  lText: AnsiString;
+  lOutDir: AnsiString;
+begin
+  FillChar(lEntries,SizeOf(lEntries),0);
+  { Nested long dirs without explicit preceding dir entries }
+  lEntries[0].Name:='long_directory_one/sub_long_dir/long_file_alpha.txt';
+  lEntries[0].Content:='alpha';
+  lEntries[0].Method:=8;
+
+  { Colliding second long file in the SAME long directory }
+  lEntries[1].Name:='long_directory_one/sub_long_dir/long_file_beta.txt';
+  lEntries[1].Content:='beta';
+  lEntries[1].Method:=0;
+
+  { Colliding second long directory }
+  lEntries[2].Name:='long_directory_two/inside_second.txt';
+  lEntries[2].Content:='second';
+  lEntries[2].Method:=8;
+
+  { Explicit directory entry for already-created colliding directory }
+  lEntries[3].Name:='long_directory_two/';
+  lEntries[3].Content:='';
+  lEntries[3].Method:=0;
+  lEntries[3].Attr:=$10;
+
+  { Native 8.3 file followed by long file whose base 8.3 collides with it }
+  lEntries[4].Name:='COLLIDE_.TXT';
+  lEntries[4].Content:='native83';
+  lEntries[4].Method:=0;
+
+  lEntries[5].Name:='collide_long.txt';
+  lEntries[5].Content:='mapped_long';
+  lEntries[5].Method:=0;
+
+  { Third colliding file in first subdir }
+  lEntries[6].Name:='long_directory_one/sub_long_dir/long_file_gamma.txt';
+  lEntries[6].Content:='gamma';
+  lEntries[6].Method:=0;
+
+  WriteZipArchive('longdirs.zip',lEntries);
+
+  { Target directory itself already exists with a long name: must NOT be remapped }
+  lOutDir:='existing_long_target_dir';
+  ForceDirectories(lOutDir);
+  SetUnZipOS2EAProc(@HandleOS2EA);
+  SetForceOS2LongNameEA(True);
+  lCount:=FileUnzip('longdirs.zip',PAnsiChar(lOutDir),AllFiles,nil,nil);
+  AssertEquals('Nested long dirs extract count',7,lCount);
+
+  { Verify mapped directory tree and contents }
+  AssertTrue('First long dir mapped to LONG_DIR',
+    DirectoryExists(lOutDir+DirectorySeparator+'LONG_DIR'));
+  AssertTrue('Nested sub dir mapped to SUB_LONG',
+    DirectoryExists(lOutDir+DirectorySeparator+'LONG_DIR'+DirectorySeparator+'SUB_LONG'));
+  AssertTrue('Second colliding dir mapped to LONG_D~1',
+    DirectoryExists(lOutDir+DirectorySeparator+'LONG_D~1'));
+
+  AssertEquals('alpha content','alpha',
+    ReadFileText(lOutDir+DirectorySeparator+'LONG_DIR'+DirectorySeparator+'SUB_LONG'+DirectorySeparator+'LONG_FIL.TXT'));
+  AssertEquals('beta content','beta',
+    ReadFileText(lOutDir+DirectorySeparator+'LONG_DIR'+DirectorySeparator+'SUB_LONG'+DirectorySeparator+'LONG_F~1.TXT'));
+  AssertEquals('gamma content','gamma',
+    ReadFileText(lOutDir+DirectorySeparator+'LONG_DIR'+DirectorySeparator+'SUB_LONG'+DirectorySeparator+'LONG_F~2.TXT'));
+  AssertEquals('second content','second',
+    ReadFileText(lOutDir+DirectorySeparator+'LONG_D~1'+DirectorySeparator+'INSIDE_S.TXT'));
+  AssertEquals('native 8.3 content preserved','native83',
+    ReadFileText(lOutDir+DirectorySeparator+'COLLIDE_.TXT'));
+  AssertEquals('colliding long file disambiguated','mapped_long',
+    ReadFileText(lOutDir+DirectorySeparator+'COLLID~1.TXT'));
+
+  { Verify .LONGNAME EAs for directories and files }
+  AssertTrue('LONG_DIR .LONGNAME logged',
+    FindLoggedLongName(lOutDir+DirectorySeparator+'LONG_DIR'+DirectorySeparator,lLongName));
+  AssertEquals('LONG_DIR .LONGNAME','long_directory_one',lLongName);
+
+  AssertTrue('SUB_LONG .LONGNAME logged',
+    FindLoggedLongName(lOutDir+DirectorySeparator+'LONG_DIR'+DirectorySeparator+'SUB_LONG'+DirectorySeparator,lLongName));
+  AssertEquals('SUB_LONG .LONGNAME','sub_long_dir',lLongName);
+
+  AssertTrue('LONG_D~1 .LONGNAME logged',
+    FindLoggedLongName(lOutDir+DirectorySeparator+'LONG_D~1'+DirectorySeparator,lLongName));
+  AssertEquals('LONG_D~1 .LONGNAME','long_directory_two',lLongName);
+
+  AssertTrue('LONG_F~1.TXT .LONGNAME logged',
+    FindLoggedLongName(lOutDir+DirectorySeparator+'LONG_DIR'+DirectorySeparator+'SUB_LONG'+DirectorySeparator+'LONG_F~1.TXT',lLongName));
+  AssertEquals('LONG_F~1.TXT .LONGNAME','long_file_beta.txt',lLongName);
+
+  AssertTrue('COLLID~1.TXT .LONGNAME logged',
+    FindLoggedLongName(lOutDir+DirectorySeparator+'COLLID~1.TXT',lLongName));
+  AssertEquals('COLLID~1.TXT .LONGNAME','collide_long.txt',lLongName);
+
+{$IFDEF OS2}
+  AssertOS2PathLongName(lOutDir+DirectorySeparator+'LONG_DIR','long_directory_one');
+  AssertOS2PathLongName(lOutDir+DirectorySeparator+'LONG_D~1','long_directory_two');
+  AssertOS2PathLongName(lOutDir+DirectorySeparator+'COLLID~1.TXT','collide_long.txt');
+{$ENDIF}
+
+  { Overwrite prompt matches existing mapped file by .LONGNAME without creating ~3 duplicate }
+  lStream:=TFileStream.Create(
+    lOutDir+DirectorySeparator+'LONG_DIR'+DirectorySeparator+'SUB_LONG'+DirectorySeparator+'LONG_F~1.TXT',
+    fmCreate);
+  try
+    lText:='modified_beta';
+    lStream.WriteBuffer(lText[1],Length(lText));
+  finally
+    lStream.Free;
+  end;
+  GQuestionCount:=0;
+  GQuestionAnswer:=False;
+  lCount:=FileUnzip('longdirs.zip',PAnsiChar(lOutDir),AllFiles,nil,@HandleQuestion);
+  AssertEquals('Re-extract with decline overwrite count',7,lCount);
+  AssertTrue('Question callback invoked for mapped existing files',GQuestionCount>=6);
+  AssertEquals('Declined mapped file preserved','modified_beta',
+    ReadFileText(lOutDir+DirectorySeparator+'LONG_DIR'+DirectorySeparator+'SUB_LONG'+DirectorySeparator+'LONG_F~1.TXT'));
+  AssertFalse('No spurious LONG_F~3.TXT created',
+    FileExists(lOutDir+DirectorySeparator+'LONG_DIR'+DirectorySeparator+'SUB_LONG'+DirectorySeparator+'LONG_F~3.TXT'));
+
+  { Overwrite allowed updates existing mapped file in place }
+  GQuestionCount:=0;
+  GQuestionAnswer:=True;
+  lCount:=FileUnzip('longdirs.zip',PAnsiChar(lOutDir),AllFiles,nil,@HandleQuestion);
+  AssertEquals('Re-extract with allow overwrite count',7,lCount);
+  AssertEquals('Allowed overwrite restored beta content','beta',
+    ReadFileText(lOutDir+DirectorySeparator+'LONG_DIR'+DirectorySeparator+'SUB_LONG'+DirectorySeparator+'LONG_F~1.TXT'));
+  AssertFalse('Still no spurious LONG_F~3.TXT',
+    FileExists(lOutDir+DirectorySeparator+'LONG_DIR'+DirectorySeparator+'SUB_LONG'+DirectorySeparator+'LONG_F~3.TXT'));
+
+  { NoRecurseDirs flattens long files to 8.3 and skips long directory entries }
+  ForceDirectories('out_ln_flat');
+  GOS2EACount:=0;
+  GOS2EALog:=nil;
+  SetNoRecurseDirs(True);
+  lCount:=FileUnzip('longdirs.zip','out_ln_flat',AllFiles,nil,nil);
+  SetNoRecurseDirs(False);
+  AssertEquals('NoRecurseDirs long extract count',7,lCount);
+  AssertFalse('NoRecurseDirs does not create LONG_DIR',
+    DirectoryExists('out_ln_flat'+DirectorySeparator+'LONG_DIR'));
+  AssertFalse('NoRecurseDirs does not create LONG_D~1',
+    DirectoryExists('out_ln_flat'+DirectorySeparator+'LONG_D~1'));
+  AssertEquals('Flattened alpha content','alpha',
+    ReadFileText('out_ln_flat'+DirectorySeparator+'LONG_FIL.TXT'));
+  AssertEquals('Flattened beta content','beta',
+    ReadFileText('out_ln_flat'+DirectorySeparator+'LONG_F~1.TXT'));
+  AssertTrue('Flattened beta .LONGNAME logged',
+    FindLoggedLongName('out_ln_flat'+DirectorySeparator+'LONG_F~1.TXT',lLongName));
+  AssertEquals('Flattened beta .LONGNAME','long_file_beta.txt',lLongName);
+end;
+
+procedure TTestUnzip.TestOS2LongNameWithOS2EA;
+var
+  lExpectedEA: TBytes;
+  lEntries: array[0..0] of TZipEntrySpec;
+  lCount, lRC: LongInt;
+  lLongName: AnsiString;
+begin
+  lExpectedEA:=BuildSampleOS2FEA2List;
+  WriteOS2EAZip('long_with_ea.zip','very_long_ea_file.txt',False,lExpectedEA,8);
+  WriteOS2EAZip('long_dir_with_ea.zip','very_long_ea_dir/',True,lExpectedEA,8);
+
+  ForceDirectories('out_lnea');
+  SetUnZipOS2EAProc(@HandleOS2EA);
+  SetForceOS2LongNameEA(True);
+
+  { File with both $0009 EA and mapped long filename }
+  lCount:=FileUnzip('long_with_ea.zip','out_lnea',AllFiles,nil,nil);
+  AssertEquals('Long file with $0009 EA extract count',1,lCount);
+  AssertEquals('Long file content','hello',
+    ReadFileText('out_lnea'+DirectorySeparator+'VERY_LON.TXT'));
+  AssertEquals('Both $0009 EA and .LONGNAME EA delivered',2,GOS2EACount);
+  AssertEquals('First callback path is mapped 8.3 path',
+    'out_lnea'+DirectorySeparator+'VERY_LON.TXT',GOS2EALog[0].Path);
+  AssertEquals('First callback is $0009 EA length',Length(lExpectedEA),Length(GOS2EALog[0].Data));
+  AssertTrue('First callback is $0009 EA bytes',
+    CompareByte(lExpectedEA[0],GOS2EALog[0].Data[0],Length(lExpectedEA))=0);
+  AssertEquals('Second callback path is mapped 8.3 path',
+    'out_lnea'+DirectorySeparator+'VERY_LON.TXT',GOS2EALog[1].Path);
+  AssertTrue('Second callback is .LONGNAME EA',
+    ExtractLongNameEA(GOS2EALog[1].Data,lLongName));
+  AssertEquals('Second callback .LONGNAME value','very_long_ea_file.txt',lLongName);
+{$IFDEF OS2}
+  AssertOS2PathHasEAs('out_lnea'+DirectorySeparator+'VERY_LON.TXT');
+  AssertOS2PathLongName('out_lnea'+DirectorySeparator+'VERY_LON.TXT','very_long_ea_file.txt');
+{$ENDIF}
+
+  { Directory with both $0009 EA and mapped long dirname }
+  GOS2EACount:=0;
+  GOS2EALog:=nil;
+  lCount:=FileUnzip('long_dir_with_ea.zip','out_lnea',AllFiles,nil,nil);
+  AssertEquals('Long dir with $0009 EA extract count',1,lCount);
+  AssertTrue('Mapped long dir exists',DirectoryExists('out_lnea'+DirectorySeparator+'VERY_LON'));
+  AssertEquals('Dir received both $0009 EA and .LONGNAME EA',2,GOS2EACount);
+  AssertEquals('Dir first callback is $0009 EA',Length(lExpectedEA),Length(GOS2EALog[0].Data));
+  AssertTrue('Dir second callback is .LONGNAME EA',
+    ExtractLongNameEA(GOS2EALog[1].Data,lLongName));
+  AssertEquals('Dir .LONGNAME value','very_long_ea_dir',lLongName);
+{$IFDEF OS2}
+  AssertOS2PathHasEAs('out_lnea'+DirectorySeparator+'VERY_LON');
+  AssertOS2PathLongName('out_lnea'+DirectorySeparator+'VERY_LON','very_long_ea_dir');
+{$ENDIF}
+
+  { Corrupt CRC long file is erased and emits no .LONGNAME EA }
+  GOS2EACount:=0;
+  GOS2EALog:=nil;
+  FillChar(lEntries,SizeOf(lEntries),0);
+  lEntries[0].Name:='corrupt_long_filename.txt';
+  lEntries[0].Content:='bad crc payload';
+  lEntries[0].Method:=8;
+  lEntries[0].CorruptCRC:=True;
+  WriteZipArchive('long_badcrc.zip',lEntries);
+  lRC:=UnzipFile('long_badcrc.zip','out_lnea/corrupt_long_filename.txt',0,0,0);
+  AssertEquals('Corrupt CRC long file returns unzip_CRCErr',unzip_CRCErr,lRC);
+  AssertFalse('Corrupt mapped file erased',
+    FileExists('out_lnea'+DirectorySeparator+'CORRUPT_.TXT'));
+  AssertEquals('Corrupt file emits no .LONGNAME EA',0,GOS2EACount);
+
+  { Disabling EA extraction still maps and extracts long files cleanly }
+  SetUnZipOS2EAProc(nil);
+  SetExtractOS2ExtendedAttributes(False);
+  ForceDirectories('out_noea');
+  lCount:=FileUnzip('long_with_ea.zip','out_noea',AllFiles,nil,nil);
+  SetExtractOS2ExtendedAttributes(True);
+  AssertEquals('Disabled EA long file extract count',1,lCount);
+  AssertEquals('Disabled EA long file content','hello',
+    ReadFileText('out_noea'+DirectorySeparator+'VERY_LON.TXT'));
 end;
 
 var
