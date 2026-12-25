@@ -13,6 +13,7 @@ var
   HexTextA: AnsiString;
   HexTextW: WideString;
   BinBytes, HexBytes: TBytes;
+  Single: Word;
 
 begin
   { mode dependent char }
@@ -89,6 +90,35 @@ begin
     SetLength(HexBytes, 0);
     SetLength(BinBytes, 0);
   end;
+
+  { a buffer without a type, and arrays of bytes }
+  SetLength(HexTextA, Length(BinByteArray) * 2);
+  BinToHex(BinByteArray, PAnsiChar(HexTextA), Length(BinByteArray));
+  if HexTextA <> '00020307080A0B0C0D0E0F' then halt(16);
+
+  SetLength(HexTextW, Length(BinByteArray) * 2);
+  BinToHex(BinByteArray, PWideChar(HexTextW), Length(BinByteArray));
+  if HexTextW <> '00020307080A0B0C0D0E0F' then halt(17);
+
+  Single := NtoBE(Word($5AC3));
+  SetLength(HexTextA, 4);
+  BinToHex(Single, PAnsiChar(HexTextA), 2);
+  if HexTextA <> '5AC3' then halt(18);
+
+  SetLength(HexTextW, 4);
+  BinToHex(Single, PWideChar(HexTextW), 2);
+  if HexTextW <> '5AC3' then halt(19);
+
+  BinBytes := TBytes.Create(1, 4, 250);
+  SetLength(HexTextA, 6);
+  BinToHex(BinBytes, PAnsiChar(HexTextA), 3);
+  if HexTextA <> '0104FA' then halt(20);
+
+  SetLength(HexTextW, 6);
+  BinToHex(BinBytes, PWideChar(HexTextW), 3);
+  if HexTextW <> '0104FA' then halt(21);
+  BinToHex(BinBytes, PWideChar(HexTextW), 0);
+  if HexTextW <> '0104FA' then halt(22);
 
   writeln('everything passed');
 end.

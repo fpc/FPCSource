@@ -251,6 +251,8 @@ procedure BinToHex(const BinValue; HexValue: PWideChar; BinBufSize: Integer); ov
 procedure BinToHex(BinValue: PAnsiChar; HexValue: PAnsiChar; BinBufSize: Integer); overload;
 procedure BinToHex(BinValue: PAnsiChar; HexValue: PWideChar; BinBufSize: Integer); overload;
 procedure BinToHex(const BinValue; HexValue: PAnsiChar; BinBufSize: Integer); overload;
+procedure BinToHex(const BinValue: array of Byte; HexValue: PAnsiChar; BinBufSize: Integer); overload;
+procedure BinToHex(const BinValue: array of Byte; HexValue: PWideChar; BinBufSize: Integer); overload;
 procedure BinToHex(BinValue: Pointer; HexValue: PAnsiChar; BinBufSize: Integer); overload;
 function HexToBin(HexText: PAnsiChar; BinBuffer: PAnsiChar; BinBufSize: Integer): Integer; overload;
 function HexToBin(const HexText: PWideChar; HexTextOffset: Integer; var BinBuffer: TBytes; BinBufOffset: Integer; Count: Integer): Integer; overload;
@@ -3326,12 +3328,26 @@ end;
 
 procedure BinToHex(const BinValue; HexValue: PAnsiChar; BinBufSize: Integer);
 begin
-  BinToHex(PAnsiChar(BinValue), HexValue, BinBufSize);
+  BinToHex(PAnsiChar(@BinValue), HexValue, BinBufSize);
  end;
 
 procedure BinToHex(const BinValue; HexValue: PWideChar; BinBufSize: Integer);
 begin
-  BinToHex(PAnsiChar(BinValue), HexValue, BinBufSize);
+  BinToHex(PAnsiChar(@BinValue), HexValue, BinBufSize);
+end;
+
+{ a dynamic array given to the untyped forms would be the reference, not the bytes }
+
+procedure BinToHex(const BinValue: array of Byte; HexValue: PAnsiChar; BinBufSize: Integer);
+begin
+  if BinBufSize > 0 then
+    BinToHex(PAnsiChar(@BinValue[0]), HexValue, BinBufSize);
+end;
+
+procedure BinToHex(const BinValue: array of Byte; HexValue: PWideChar; BinBufSize: Integer);
+begin
+  if BinBufSize > 0 then
+    BinToHex(PAnsiChar(@BinValue[0]), HexValue, BinBufSize);
 end;
 
 
