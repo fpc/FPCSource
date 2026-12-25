@@ -109,6 +109,7 @@ type
     procedure TestCycleHelperReadd1; // prg->u6->u1 (interface uses u0), u0 (implementation uses u1 and u4) declares a class...
     procedure TestCycle_ErrorAfterReset; // prg->u7->u1, a unit waiting to be finished is recompiled and the recompile stops with an error
     procedure TestCycle_PendingSpecialization; // prg->u7->u0, units with pending specializations of generics of a recompiled unit are reloaded
+    procedure TestCycle_ReloadDebugInfo; // prg->u7->u0, debug info of a reloaded unit: local vars with types of a recompiled unit
   end;
 
 
@@ -1540,6 +1541,35 @@ begin
   UnitPath:=Dir+';'+Dir+PathDelim+'src2';
   MainSrc:=Dir+PathDelim+'cycle_reload_spec2_u6.pas';
   ExtraOption:='-O2';
+  Compile;
+end;
+
+procedure TTestRecompile.TestCycle_ReloadDebugInfo;
+// Any CPU with debug info (DWARF). After the first compile (no options) u5 gets a new function in its interface and
+// the unit u6 is compiled alone with debug info (-gl or -g). u2 has generated its code (F2 has a local variable of
+// the class TC0 of u0) and waits to be finished, then u0 is recompiled once more and u2 is only reloaded. The types
+// of local variables have no derefs, so they still point to the discarded defs of u0, and they are read again when
+// the debug info of u2 is written (access violation in dbgdwarf). A use after free: reproducible for sure with a
+// compiler built with -gh and run with HEAPTRC=keepreleased.
+var
+  Dir: String;
+begin
+  Dir:='cycle_reload_dbg1';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'cycle_reload_dbg1_prg.pas';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'cycle_reload_dbg1_u5.pas',
+    Dir+PathDelim+'src2'+PathDelim+'cycle_reload_dbg1_u5.pas');
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+
+  Step:='Second compile';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
+  MainSrc:=Dir+PathDelim+'cycle_reload_dbg1_u6.pas';
+  ExtraOption:='-gl';
   Compile;
 end;
 

@@ -941,9 +941,17 @@ implementation
             asmdata:=nil;
           end;
         DoneDebugInfo(self,current_debuginfo_reset);
-        globalsymtable.free;
+        { A unit which uses this one and already has generated its code can
+          still be waiting to be finished. The types of the local variables of
+          its subroutines have no derefs, so they keep pointing to the defs of
+          the discarded compilation, which are only read again to write the
+          debug information: keep these defs then. }
+        if not (cs_debuginfo in init_settings.moduleswitches+current_settings.moduleswitches) then
+          begin
+            globalsymtable.free;
+            localsymtable.free;
+          end;
         globalsymtable:=nil;
-        localsymtable.free;
         localsymtable:=nil;
         globalmacrosymtable.free;
         globalmacrosymtable:=nil;
