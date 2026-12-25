@@ -812,14 +812,19 @@ Implementation
 
 
      else if (taicpu(p).ops=2) and
+       { the source might be a constant as well }
+       (taicpu(p).oper[1]^.typ=top_reg) and
        (getsubreg(taicpu(p).oper[0]^.reg)=R_SUBD) and
        GetNextInstruction(p, hp1) and
        { Faster to get it out of the way than go through MatchInstruction }
        (hp1.typ=ait_instruction) and
        (taicpu(hp1).ops=3) and
        MatchInstruction(hp1,[A_ADD,A_SUB],[taicpu(p).condition], [PF_None,PF_S]) and
+       MatchOpType(taicpu(hp1),top_reg,top_reg,top_reg) and
        (getsubreg(taicpu(hp1).oper[2]^.reg)=R_SUBQ) and
        (getsupreg(taicpu(p).oper[0]^.reg)=getsupreg(taicpu(hp1).oper[2]^.reg)) and
+       { the mov is removed, so its destination must not be used by the other operand }
+       (getsupreg(taicpu(p).oper[0]^.reg)<>getsupreg(taicpu(hp1).oper[1]^.reg)) and
        RegEndOfLife(taicpu(hp1).oper[2]^.reg,taicpu(hp1)) then
        begin
          DebugMsg(SPeepholeOptimization + 'MovOp2AddUtxw 1 done', p);
