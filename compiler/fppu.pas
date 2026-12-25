@@ -2303,9 +2303,16 @@ var
       begin
         if pu.u.crc_final then
         begin
+          { a unit compiled with -Ur only depends on the interface crc, see
+            load_usedunits_section: if it was rejected only here, units using
+            it could already be finished (internal error 2026022510) }
           if (pu.u.interface_crc<>pu.interface_checksum)
               or (pu.u.indirect_crc<>pu.indirect_checksum)
-              or (pu.u.crc<>pu.checksum) then
+              or (
+                {$IFNDEF DisableUrCRC}
+                (not (mf_release in moduleflags)) and
+                {$ENDIF}
+                (pu.u.crc<>pu.checksum)) then
           begin
             {$ifdef DEBUG_UNIT_CRC_CHANGES}
             Comment(V_Normal,'  implcrc change: '+hexstr(pu.u.crc,8)+' for '+pu.u.ppufilename+' <> '+hexstr(pu.checksum,8)+' in unit '+realmodulename^);
