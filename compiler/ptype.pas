@@ -278,6 +278,7 @@ implementation
                  if (def.typ=objectdef) then
                    def:=find_real_class_definition(tobjectdef(def),false);
                  consume(_POINT);
+                 current_scanner.reserved_word_as_id;
                  if (structstackindex>=0) and
                     (tabstractrecorddef(currentstructstack[structstackindex]).objname^=current_scanner.pattern) then
                    begin

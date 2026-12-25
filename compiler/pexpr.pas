@@ -1928,6 +1928,7 @@ implementation
             (is_object(hdef) or is_record(hdef)) then
            begin
              consume(_POINT);
+             current_scanner.reserved_word_as_id;
              { handles calling methods declared in parent objects
                using "parentobject.methodname()" }
              if assigned(current_structdef) and
@@ -2049,6 +2050,7 @@ implementation
                   not is_javainterface(hdef) then
                 begin
                   consume(_POINT);
+                  current_scanner.reserved_word_as_id;
                   { allows @Object.Method }
                   { also allows static methods and variables }
                   result:=ctypenode.create(hdef);
@@ -2637,6 +2639,12 @@ implementation
                { procvar.<something> can never mean anything so always
                  try to call it in case it returns a record/object/... }
                maybe_call_procvar(p1,is_invokable(p1.resultdef) and not is_funcref(p1.resultdef));
+
+               if (current_scanner.token<>_ID) and
+                  ((p1.nodetype=typen) or
+                   ((p1.nodetype=loadvmtaddrn) and (tloadvmtaddrnode(p1).left.nodetype=typen)) or
+                   (p1.resultdef.typ=variantdef)) then
+                 current_scanner.reserved_word_as_id;
 
                if (p1.nodetype=ordconstn) and
                    not is_boolean(p1.resultdef) and

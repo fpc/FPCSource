@@ -404,6 +404,10 @@ implementation
                         exit;
                       end;
                   end;
+                { system.string has a branch of its own }
+                if (current_scanner.token<>_STRING) or
+                   (tmodule(tunitsym(srsym).module).globalsymtable<>systemunit) then
+                  current_scanner.reserved_word_as_id;
                 case current_scanner.token of
                   _ID:
                     begin

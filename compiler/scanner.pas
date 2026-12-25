@@ -294,6 +294,9 @@ interface
           { scans one token from the input; returns true if only a macro substitution or comment was read }
           function  scantoken:boolean;
           procedure readtoken(allowrecordtoken:boolean);
+          { in Delphi, a reserved word is an identifier behind the point after a type,
+            a unit or a variant: "TKind.Set" }
+          procedure reserved_word_as_id;
           function  readpreproc:ttoken;
           function  readpreprocint(var value:int64;const place:string):boolean;
           function  readpreprocset(conform_to:tsetdef;var value:tdynset;const place:string):boolean;
@@ -6365,6 +6368,18 @@ type
           while scantoken do
             flushpendingswitchesstate;
         lasttoken:=token;
+      end;
+
+
+    procedure tscannerfile.reserved_word_as_id;
+      begin
+        if (m_delphi in current_settings.modeswitches) and
+           (token<>_ID) and (idtoken<>_NOID) then
+          begin
+            token:=_ID;
+            idtoken:=_ID;
+            lasttoken:=_ID;
+          end;
       end;
 
 
