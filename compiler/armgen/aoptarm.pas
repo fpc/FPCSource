@@ -352,6 +352,7 @@ Implementation
          (MatchInstruction(hp1, [A_CMP,A_CMN], [C_None], [PF_None]) and
          ValidShift(2,shiftimm) and
          MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) and
+         not(MatchOperand(taicpu(hp1).oper[0]^, taicpu(p).oper[0]^.reg)) and
          (getsupreg(taicpu(hp1).oper[0]^.reg)<>RS_XZR))
         ) and
         RegEndofLife(taicpu(p).oper[0]^.reg,taicpu(hp1)) and
