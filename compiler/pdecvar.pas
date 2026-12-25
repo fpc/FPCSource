@@ -681,6 +681,8 @@ implementation
                                    handle_calling_convention(storedprocdef,hcc_default_actions_intf_struct);
                                  p.propaccesslist[palt_stored].procdef:=Tprocsym(sym).Find_procdef_bypara(storedprocdef.paras,storedprocdef.returndef,[cpo_allowdefaults,cpo_ignorehidden]);
                                  if not assigned(p.propaccesslist[palt_stored].procdef) then
+                                   p.propaccesslist[palt_stored].procdef:=p.find_accessor_with_other_index(Tprocsym(sym),storedprocdef,[cpo_allowdefaults,cpo_ignorehidden]);
+                                 if not assigned(p.propaccesslist[palt_stored].procdef) then
                                    message(parser_e_ill_property_storage_sym);
                                  { Not needed anymore }
                                  storedprocdef.owner.deletedef(storedprocdef);

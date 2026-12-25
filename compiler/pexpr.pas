@@ -1455,6 +1455,7 @@ implementation
          callflags  : tcallnodeflags;
          propaccesslist : tpropaccesslist;
          sym: tsym;
+         indexdef : tdef;
       begin
          { NameOf(property) needs neither parameters nor read access }
          if nameof_active and (current_scanner.token=_RKLAMMER) then
@@ -1478,6 +1479,12 @@ implementation
          if (ppo_indexed in propsym.propoptions) then
            begin
              p2:=cordconstnode.create(propsym.index,propsym.indexdef,true);
+             if current_scanner.token=_ASSIGNMENT then
+               indexdef:=propsym.get_index_def(palt_write)
+             else
+               indexdef:=propsym.get_index_def(palt_read);
+             if indexdef<>propsym.indexdef then
+               inserttypeconv_internal(p2,indexdef);
              paras:=ccallparanode.create(p2,paras);
            end;
          { we need only a write property if a := follows }

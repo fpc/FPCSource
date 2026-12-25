@@ -391,6 +391,9 @@ interface
        tpropaccesslisttypes=(palt_none,palt_read,palt_write,palt_stored);
 
        tpropertysym = class(Tstoredsym)
+         private
+           { returns the parameter of an accessor that gets the index, or nil }
+           function find_index_para(accessor: tabstractprocdef): tparavarsym;
          protected
            procedure finalize_getter_or_setter_for_sym(getset: tpropaccesslisttypes; sym: tsym; fielddef: tdef; accessordef: tprocdef); virtual;
          public
@@ -421,6 +424,11 @@ interface
           procedure makeduplicate(p: tpropertysym; readprocdef, writeprocdef: tprocdef; out paranr: word);
           procedure add_accessor_parameters(readprocdef, writeprocdef: tprocdef);
           procedure add_index_parameter(var paranr: word; readprocdef, writeprocdef: tprocdef);
+          { In Delphi, an index fits an accessor with an Integer and with any
+            enumeration: returns such an accessor, or nil }
+          function find_accessor_with_other_index(sym: tprocsym; accessordef: tabstractprocdef; cpo: tcompare_paras_options): tprocdef;
+          { returns the type that an accessor needs for the index }
+          function get_index_def(getset: tpropaccesslisttypes): tdef;
           { set up the accessors for this property }
           procedure add_getter_or_setter_for_sym(getset: tpropaccesslisttypes; sym: tsym; fielddef: tdef; accessordef: tprocdef);
           procedure register_override(overriddenprop: tpropertysym);
@@ -1804,6 +1812,95 @@ implementation
       end;
 
 
+    function tpropertysym.find_index_para(accessor: tabstractprocdef): tparavarsym;
+      var
+        i,
+        paracount: longint;
+      begin
+        { it follows the parameters of the property }
+        if ppo_hasparameters in propoptions then
+          paracount:=parast.symlist.count
+        else
+          paracount:=0;
+        for i:=0 to accessor.paras.count-1 do
+          begin
+            result:=tparavarsym(accessor.paras[i]);
+            if not(vo_is_hidden_para in result.varoptions) then
+              begin
+                if paracount=0 then
+                  exit;
+                dec(paracount);
+              end;
+          end;
+        result:=nil;
+      end;
+
+
+    function tpropertysym.get_index_def(getset: tpropaccesslisttypes): tdef;
+      var
+        accesslist: tpropaccesslist;
+        para: tparavarsym;
+      begin
+        result:=indexdef;
+        if getpropaccesslist(getset,accesslist) and
+           assigned(accesslist.procdef) and
+           (accesslist.procdef.typ=procdef) then
+          begin
+            para:=find_index_para(tprocdef(accesslist.procdef));
+            { the same comparison as for the declaration, so only an accessor
+              that find_accessor_with_other_index returned }
+            if assigned(para) and
+               (compare_defs(indexdef,para.vardef,nothingn)<te_equal) then
+              result:=para.vardef;
+          end;
+      end;
+
+
+    function tpropertysym.find_accessor_with_other_index(sym: tprocsym; accessordef: tabstractprocdef; cpo: tcompare_paras_options): tprocdef;
+
+      function is_index_def(def: tdef): boolean;
+        begin
+          result:=(def.typ=enumdef) or
+{$if defined(cpu8bitalu) or defined(cpu16bitalu)}
+            (def=s16inttype);
+{$else}
+            (def=s32inttype);
+{$endif}
+        end;
+
+      var
+        i: longint;
+        pd: tprocdef;
+        indexpara,
+        para: tparavarsym;
+      begin
+        result:=nil;
+        if not(m_delphi in current_settings.modeswitches) or
+           not(ppo_indexed in propoptions) or
+           not is_index_def(indexdef) then
+          exit;
+        indexpara:=find_index_para(accessordef);
+        if not assigned(indexpara) then
+          exit;
+        for i:=0 to sym.procdeflist.count-1 do
+          begin
+            pd:=tprocdef(sym.procdeflist[i]);
+            para:=find_index_para(pd);
+            if assigned(para) and
+               is_index_def(para.vardef) and
+               (para.varspez in [vs_value,vs_const]) and
+               ((sp_static in symoptions)=pd.no_self_node) then
+              begin
+                indexpara.vardef:=para.vardef;
+                result:=check_procdef_paras(pd,accessordef.paras,accessordef.returndef,cpo);
+                if assigned(result) then
+                  break;
+              end;
+          end;
+        indexpara.vardef:=indexdef;
+      end;
+
+
     procedure tpropertysym.add_getter_or_setter_for_sym(getset: tpropaccesslisttypes; sym: tsym; fielddef: tdef; accessordef: tprocdef);
       var
         cpo: tcompare_paras_options;
@@ -1821,6 +1918,8 @@ implementation
                  (cs_varpropsetter in current_settings.localswitches) then
                 include(cpo,cpo_ignorevarspez);
               propaccesslist[getset].procdef:=tprocsym(sym).find_procdef_bypara(accessordef.paras,accessordef.returndef,cpo);
+              if not assigned(propaccesslist[getset].procdef) then
+                propaccesslist[getset].procdef:=find_accessor_with_other_index(tprocsym(sym),accessordef,cpo);
               if not assigned(propaccesslist[getset].procdef) or
                  { because of cpo_ignorehidden we need to compare if it is a static class method and we have a class property }
                  ((sp_static in symoptions)<>tprocdef(propaccesslist[getset].procdef).no_self_node) or
