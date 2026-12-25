@@ -489,6 +489,8 @@ implementation
           taicpu(hp1).oper[1]^.ref^.offset:=taicpu(p).oper[2]^.val;
           taicpu(hp1).oper[1]^.ref^.base:=taicpu(p).oper[1]^.reg;
 
+          AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+
           DebugMsg('Peephole AddiMem2Mem performed', hp1);
 
           RemoveInstr(p);
@@ -574,6 +576,9 @@ implementation
           taicpu(hp1).loadreg(1,taicpu(p).oper[2]^.reg);
           taicpu(hp1).condition:=C_EQ;
 
+          AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+          AllocRegBetween(taicpu(p).oper[2]^.reg,p,hp1,UsedRegs);
+
           DebugMsg('Peephole SubBxx2Beq performed', hp1);
 
           RemoveInstr(p);
@@ -626,6 +631,8 @@ implementation
                 taicpu(hp1).condition:=C_GE;
             end;
 
+          AllocRegBetween(taicpu(p).oper[2]^.reg,p,hp1,UsedRegs);
+
           DebugMsg('Peephole SltuB2B 1 performed', hp1);
 
           RemoveInstr(p);
@@ -667,6 +674,9 @@ implementation
               else
                 taicpu(hp1).condition:=C_GE;
             end;
+
+          AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+          AllocRegBetween(taicpu(p).oper[2]^.reg,p,hp1,UsedRegs);
 
           DebugMsg('Peephole SltuB2B 2 performed', hp1);
 
@@ -775,6 +785,8 @@ implementation
               taicpu(hp1).loadreg(1,taicpu(p).oper[1]^.reg);
               taicpu(hp1).loadconst(2, taicpu(p).oper[2]^.val and taicpu(hp1).oper[2]^.val);
 
+              AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+
               DebugMsg('Peephole AndiAndi2Andi performed', hp1);
 
               RemoveInstr(p);
@@ -797,6 +809,8 @@ implementation
             RegEndOfLife(taicpu(p).oper[0]^.reg, taicpu(hp1)) then
             begin
               taicpu(hp1).loadreg(0,taicpu(p).oper[1]^.reg);
+
+              AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
 
               DebugMsg('Peephole AndiSb2Sb performed', hp1);
 
