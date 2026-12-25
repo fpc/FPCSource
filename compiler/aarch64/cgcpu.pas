@@ -1445,7 +1445,9 @@ implementation
           OP_NEG,
           OP_NOT:
             begin
-              if (op=OP_NOT) and (size in [OS_8,OS_S8]) then
+              { inverting only the lower 8 bits keeps a zero extended value zero
+                extended, but it would destroy the sign extension of an OS_S8 value }
+              if (op=OP_NOT) and (size=OS_8) then
                 list.concat(taicpu.op_reg_reg_const(A_EOR,dst,src,255))
               else
                 begin
