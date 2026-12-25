@@ -13,6 +13,11 @@ program testfpimage;
 
 uses
 {$IFDEF UNIX}
+{$IFDEF FPC_DOTTEDUNITS}
+  UnixApi.CThreads,
+{$ELSE}
+  cthreads,
+{$ENDIF}
 {$IFDEF UNICODERTL}
   cwstring,
 {$ENDIF}
