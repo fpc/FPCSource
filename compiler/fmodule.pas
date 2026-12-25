@@ -321,11 +321,12 @@ interface
         procedure adddependency(callermodule:tmodule; frominterface : boolean);
         procedure removedependency(callermodule:tmodule);
         function hasdependency(callermodule:tmodule): boolean;
-        procedure flagdependent;
+        procedure flagdependent(resetunit: tmodule=nil);
         function find_used_unit_compiling: tmodule; // find a used module compiling/loading, even indirect
         class procedure increase_cycle_stamp;
         procedure disconnect_depending_modules; virtual;
         function is_reload_needed(du: tdependent_unit): boolean; virtual; // true if reload needed after self changed
+        procedure forget_helpers_of(resetunit: tmodule); virtual; // the class helpers of resetunit, that is going to be reset (its defs are freed), are removed from extendeddefs
         procedure build_derefs_for_reload; virtual; // called before self is flagged for reload, while the defs it refers to are still valid
         class var finish_module: tfinish_module_event;
         procedure addimportedsym(sym:TSymEntry; check_if_exists: boolean = true);
@@ -1169,7 +1170,7 @@ implementation
         Result:=false;
       end;
 
-    procedure tmodule.flagdependent;
+    procedure tmodule.flagdependent(resetunit: tmodule);
       var
         dm : tdependent_unit;
         m , bm: tmodule;
@@ -1182,6 +1183,9 @@ implementation
         while assigned(dm) do
         begin
           m:=dm.u;
+          { the defs of resetunit are freed, whatever the state of m and whether m is flagged for reload }
+          if assigned(resetunit) then
+            m.forget_helpers_of(resetunit);
           if m.state in [ms_compiled,ms_processed] then
           begin
             { Inconsistency: ms_compiled must only be set when all depending units (even indirect)
@@ -1220,7 +1224,7 @@ implementation
               must also be re-resolved, because they will also contain
               pointers to procdefs in the old trgobj (in case of a
               recompile, all old defs are freed) }
-            m.flagdependent;
+            m.flagdependent(resetunit);
           end;
           dm:=tdependent_unit(dm.next);
         end;
@@ -1332,6 +1336,10 @@ implementation
             uu.dependent_added:=false;
             uu:=tused_unit(uu.next);
           end;
+      end;
+
+    procedure tmodule.forget_helpers_of(resetunit: tmodule);
+      begin
       end;
 
     procedure tmodule.build_derefs_for_reload;

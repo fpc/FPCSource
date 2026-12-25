@@ -103,6 +103,8 @@ type
     procedure TestGeneric_Cycle1; // prg->ant->bird, bird.impl->ant, TAnt->TBird
     procedure TestGeneric_Cycle2; // prg->ant.impl->bird, bird.impl->ant, TAnt->TBird
     procedure TestCycleHelperReresolve1; // prg->u0..u4, class helper TH4 for TC4 in u4 (interface uses u1), u3 (implementation...
+    procedure TestCycleHelperExtdefs1; // prg->u0..u4 in a unit cycle, a class helper is declared in a unit that is recompiled...
+    procedure TestCycleHelperReadd1; // prg->u6->u1 (interface uses u0), u0 (implementation uses u1 and u4) declares a class...
   end;
 
 
@@ -1413,6 +1415,69 @@ begin
   Step:='Third compile';
   Compile;
   CheckCompiled(['cycle_helper_reresolve1_prg.pas']);
+end;
+
+procedure TTestRecompile.TestCycleHelperExtdefs1;
+// Any CPU and options. prg->u0..u4 in a unit cycle, a class helper is declared in a unit that is recompiled (u3
+// is changed), another unit that is compiled from source waits for the end of the cycle: its extendeddefs still
+// pointed to the helper objectdefs of the recompiled unit that had been freed, and popping the unit symtables in
+// finish_compile_unit stopped with internal error 2011031501 or SIGSEGV in remove_helpers.
+var
+  Dir: String;
+begin
+  Dir:='cycle_helper_extdefs1';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'cycle_helper_extdefs1_prg.pas';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'cycle_helper_extdefs1_u3.pas',
+    Dir+PathDelim+'src2'+PathDelim+'cycle_helper_extdefs1_u3.pas');
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+  CheckCompiled(['cycle_helper_extdefs1_prg.pas','cycle_helper_extdefs1_u0.pas','cycle_helper_extdefs1_u1.pas','cycle_helper_extdefs1_u2.pas','cycle_helper_extdefs1_u3.pas']);
+
+  Step:='Second compile';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
+  Compile;
+  CheckCompiled(['cycle_helper_extdefs1_prg.pas','cycle_helper_extdefs1_u3.pas'],['cycle_helper_extdefs1_u0.pas','cycle_helper_extdefs1_u1.pas']);
+
+  Step:='Third compile';
+  Compile;
+  CheckCompiled(['cycle_helper_extdefs1_prg.pas']);
+end;
+
+procedure TTestRecompile.TestCycleHelperReadd1;
+// Any CPU and options. prg->u6->u1 (interface uses u0), u0 (implementation uses u1 and u4) declares a class
+// helper TH0 for TC0, u1 (implementation uses u4) calls a method of that helper; a new overload of F1 is added
+// to the interface of u1. u0 is recompiled while u1 waits for the end of the cycle: the class helper of the old
+// u0 is removed from extendeddefs of u1 and has to be added again after the reload (error 'Identifier idents no
+// member' when it was not; it depends on the heap layout, seen with a -gh compiler without keepreleased).
+var
+  Dir: String;
+begin
+  Dir:='cycle_helper_readd1';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'cycle_helper_readd1_prg.pas';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'cycle_helper_readd1_u1.pas',
+    Dir+PathDelim+'src2'+PathDelim+'cycle_helper_readd1_u1.pas');
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+  CheckCompiled(['cycle_helper_readd1_prg.pas','cycle_helper_readd1_u0.pas','cycle_helper_readd1_u1.pas','cycle_helper_readd1_u4.pas','cycle_helper_readd1_u6.pas']);
+
+  Step:='Second compile';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
+  Compile;
+  CheckCompiled(['cycle_helper_readd1_prg.pas','cycle_helper_readd1_u1.pas'],['cycle_helper_readd1_u0.pas','cycle_helper_readd1_u4.pas','cycle_helper_readd1_u6.pas']);
+
+  Step:='Third compile';
+  Compile;
+  CheckCompiled(['cycle_helper_readd1_prg.pas']);
 end;
 
 initialization

@@ -51,6 +51,7 @@ interface
           ppufile    : tcompilerppufile; { the PPU file }
           sourcefn   : TPathStr; { Source specified with "uses .. in '..'" }
           comments   : TCmdStrList;
+          helperunits: TFPList; { units whose class helpers were removed from extendeddefs because they were reset; added again by reload }
           nsprefix   : TCmdStr; { Namespace prefix the unit was found with }
 {$ifdef Test_Double_checksum}
           interface_read_crc_index,
@@ -82,6 +83,7 @@ interface
           procedure reload;
           function ppuloadcancontinue(out firstwaiting: tmodule): boolean;
           function is_reload_needed(pu: tdependent_unit): boolean; override;
+          procedure forget_helpers_of(resetunit: tmodule); override;
           procedure build_derefs_for_reload; override;
           procedure restore_state;
           procedure store_state;
@@ -156,7 +158,7 @@ uses
   SysUtils,
   cfileutl,
   systems,version,options,
-  symtable, symsym,
+  symconst, symtable, symdef, symsym,
   wpoinfo,
   scanner,
   aasmbase,ogbase,
@@ -190,6 +192,7 @@ var
         freederefunitimportsyms;
         unitimportsymsderefs.free;
         unitimportsymsderefs:=nil;
+        helperunits.free;
         inherited Destroy;
       end;
 
@@ -221,6 +224,8 @@ var
         freederefunitimportsyms;
         unitimportsymsderefs.free;
         unitimportsymsderefs:=tfplist.create;
+        if assigned(helperunits) then
+          helperunits.clear;
         inherited reset(for_recompile);
       end;
 
@@ -2358,6 +2363,43 @@ var
       Result:=true;
     end;
 
+    procedure tppumodule.forget_helpers_of(resetunit: tmodule);
+      var
+        i, j: longint;
+        list: TFPObjectList;
+        st: tsymtable;
+      begin
+        { The class helpers of resetunit that were added to extendeddefs while the
+          symtables of the used units were pushed are freed with the old defs of
+          resetunit and there are no derefs for them: remove them (the symtables
+          are popped by finish_compile_unit, remove_helpers then finds nothing). }
+        if not assigned(extendeddefs) then
+          exit;
+        for i:=extendeddefs.count-1 downto 0 do
+          begin
+            list:=TFPObjectList(extendeddefs[i]);
+            for j:=list.count-1 downto 0 do
+              begin
+                st:=tobjectdef(list[j]).owner;
+                while assigned(st) and not (st.symtabletype in [symconst.globalsymtable,symconst.staticsymtable]) do
+                  if assigned(st.defowner) then
+                    st:=st.defowner.owner
+                  else
+                    st:=nil;
+                if assigned(st) and (st.moduleid=resetunit.moduleid) then
+                  begin
+                    list.delete(j);
+                    if not assigned(helperunits) then
+                      helperunits:=TFPList.create;
+                    if helperunits.indexof(resetunit)<0 then
+                      helperunits.add(resetunit);
+                  end;
+              end;
+            if list.count=0 then
+              extendeddefs.delete(i);
+          end;
+      end;
+
     procedure tppumodule.build_derefs_for_reload;
       var
         old_module: tmodule;
@@ -2465,7 +2507,7 @@ var
         if fromppu then
           ppu_discarded:=true;
         { Flag modules to reload }
-        flagdependent;
+        flagdependent(self);
         { Reset stack, parser, scanner, etc }
         if not fromppu then
           end_of_parsing;
@@ -2712,6 +2754,7 @@ var
     procedure tppumodule.reload;
       var
         firstwaiting: tmodule;
+        i: longint;
       begin
         if not do_reload then
           Internalerror(2026021015);
@@ -2739,6 +2782,14 @@ var
         do_reload:=false;
         set_current_module(self);
         re_resolve;
+        { the helpers of the units that were recompiled in the meantime are the new ones }
+        if assigned(helperunits) then
+          begin
+            for i:=0 to helperunits.count-1 do
+              if assigned(tmodule(helperunits[i]).globalsymtable) then
+                tdefawaresymtablestack(symtablestack).add_unit_helpers(tmodule(helperunits[i]).globalsymtable);
+            helperunits.clear;
+          end;
       end;
 
     procedure tppumodule.discardppu;
