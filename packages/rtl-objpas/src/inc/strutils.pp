@@ -129,8 +129,8 @@ type
   TStringSearchOptions = set of TStringSearchOption;
   TStringSeachOption = TStringSearchOption;
 
-Function SearchBuf(Buf: PAnsiChar; BufLen: SizeInt; SelStart, SelLength: SizeInt; SearchString: String; Options: TStringSearchOptions): PAnsiChar;
-Function SearchBuf(Buf: PAnsiChar; BufLen: SizeInt; SelStart, SelLength: SizeInt; SearchString: String): PAnsiChar;inline; // ; Options: TStringSearchOptions = [soDown]
+Function SearchBuf(Buf: PAnsiChar; BufLen: SizeInt; SelStart, SelLength: SizeInt; SearchString: AnsiString; Options: TStringSearchOptions): PAnsiChar;
+Function SearchBuf(Buf: PAnsiChar; BufLen: SizeInt; SelStart, SelLength: SizeInt; SearchString: AnsiString): PAnsiChar;inline; // ; Options: TStringSearchOptions = [soDown]
 Function PosEx(const SubStr, S: Ansistring; Offset: SizeInt): SizeInt;inline;
 Function PosEx(const SubStr, S: Ansistring): SizeInt;inline;
 Function PosEx(c:AnsiChar; const S: AnsiString; Offset: SizeInt): SizeInt;inline;
@@ -1667,7 +1667,7 @@ begin
             ((wordend = bufend) or ((wordend+1)^ in worddelimiters));
 end;
 
-function SearchDown(buf,aStart,endchar:PAnsiChar; SearchString:string;
+function SearchDown(buf,aStart,endchar:PAnsiChar; SearchString:ansistring;
     Equals : TEqualFunction; WholeWords:boolean) : PAnsiChar;
 var Found : boolean;
     s, c : PAnsiChar;
@@ -1701,7 +1701,7 @@ begin
     result := nil;
 end;
 
-function SearchUp(buf,aStart,endchar:PAnsiChar; SearchString:string;
+function SearchUp(buf,aStart,endchar:PAnsiChar; SearchString:ansistring;
     equals : TEqualFunction; WholeWords:boolean) : PAnsiChar;
 var Found : boolean;
     s, c, l : PAnsiChar;
@@ -1739,7 +1739,7 @@ begin
 end;
 
 //function SearchDown(buf,aStart,endchar:PAnsiChar; SearchString:string; equal : TEqualFunction; WholeWords:boolean) : PAnsiChar;
-function SearchBuf(Buf: PAnsiChar; BufLen: SizeInt; SelStart, SelLength: SizeInt; SearchString: String; Options: TStringSearchOptions
+function SearchBuf(Buf: PAnsiChar; BufLen: SizeInt; SelStart, SelLength: SizeInt; SearchString: AnsiString; Options: TStringSearchOptions
   ): PAnsiChar;
 var
   equal : TEqualFunction;
@@ -1761,7 +1761,7 @@ begin
 end;
 
 
-function SearchBuf(Buf: PAnsiChar; BufLen: SizeInt; SelStart, SelLength: SizeInt; SearchString: String): PAnsiChar; // ; Options: TStringSearchOptions = [soDown]
+function SearchBuf(Buf: PAnsiChar; BufLen: SizeInt; SelStart, SelLength: SizeInt; SearchString: AnsiString): PAnsiChar; // ; Options: TStringSearchOptions = [soDown]
 begin
   Result:=SearchBuf(Buf,BufLen,SelStart,SelLength,SearchString,[soDown]);
 end;
