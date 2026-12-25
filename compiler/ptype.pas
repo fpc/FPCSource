@@ -304,7 +304,14 @@ implementation
                        begin
                          if not allowspecialization then
                            Message(parser_e_no_local_para_def);
-                         generate_specialization(t2,isunitspecific,false,'',srsym.name,srsymtable);
+                         if assigned(srsym) then
+                           generate_specialization(t2,isunitspecific,false,'',srsym.name,srsymtable)
+                         else if t2.typ=forwarddef then
+                           begin
+                             { a type that is not declared yet cannot be specialized }
+                             Message1(type_e_type_is_not_completly_defined,t2.typename);
+                             t2:=generrordef;
+                           end;
                        end;
                      def:=t2;
                    end;
