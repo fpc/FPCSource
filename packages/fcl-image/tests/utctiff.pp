@@ -146,6 +146,10 @@ type
     procedure TestPalette8Bit;
     procedure TestPalette4Bit;
     procedure TestPalette1Bit;
+    procedure TestA32BitFloatPaletteImageRaises;
+    procedure TestA64BitFloatPaletteImageRaises;
+    procedure TestA32BitFloatNaNSampleIsBlack;
+    procedure TestA64BitFloatNaNSampleIsBlack;
     procedure TestBilevelBlackIsZero;
     procedure TestBilevelWhiteIsZero;
     procedure TestBilevelFillOrder2;
@@ -1568,6 +1572,56 @@ begin
       CheckColor(Format('1-bit palette pixel %d is entry 1', [I]), I, 0, colBlue)
     else
       CheckColor(Format('1-bit palette pixel %d is entry 0', [I]), I, 0, colRed);
+end;
+
+
+procedure TTestTIFFReader.TestA32BitFloatPaletteImageRaises;
+
+begin
+  AddBasics(1, 1, 3, [32]);
+  AddEntry(320, 3, [0, 0, 0]);
+  AddEntry(339, 3, [TiffSampleFormatIEEEFloat]);
+  AddChunk([$FF, $FF, $FF, $FF]);
+  FinishTiff;
+  AssertRaises('A palette image with 32-bit float samples raises', FPImageException, @ReadIt);
+end;
+
+
+procedure TTestTIFFReader.TestA64BitFloatPaletteImageRaises;
+
+begin
+  AddBasics(1, 1, 3, [64]);
+  AddEntry(320, 3, [0, 0, 0]);
+  AddEntry(339, 3, [TiffSampleFormatIEEEFloat]);
+  AddChunk([0, 0, 0, 0, 0, 0, $F8, $FF]);
+  FinishTiff;
+  AssertRaises('A palette image with 64-bit float samples raises', FPImageException, @ReadIt);
+end;
+
+
+procedure TTestTIFFReader.TestA32BitFloatNaNSampleIsBlack;
+
+begin
+  AddBasics(2, 1, 1, [32]);
+  AddEntry(339, 3, [TiffSampleFormatIEEEFloat]);
+  AddChunk([$FF, $FF, $FF, $FF, 0, 0, $80, $3F]);
+  FinishTiff;
+  ReadIt;
+  CheckColor('A 32-bit float NaN sample', 0, 0, colBlack);
+  CheckColor('A 32-bit float sample of 1.0 after a NaN', 1, 0, colWhite);
+end;
+
+
+procedure TTestTIFFReader.TestA64BitFloatNaNSampleIsBlack;
+
+begin
+  AddBasics(2, 1, 1, [64]);
+  AddEntry(339, 3, [TiffSampleFormatIEEEFloat]);
+  AddChunk([0, 0, 0, 0, 0, 0, $F8, $FF, 0, 0, 0, 0, 0, 0, $F0, $3F]);
+  FinishTiff;
+  ReadIt;
+  CheckColor('A 64-bit float NaN sample', 0, 0, colBlack);
+  CheckColor('A 64-bit float sample of 1.0 after a NaN', 1, 0, colWhite);
 end;
 
 
