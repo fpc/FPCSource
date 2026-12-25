@@ -48,7 +48,8 @@ interface
           cpo_rtlproc,
           cpo_generic,                // two different undefined defs (or a constraint in the forward) alone or in open arrays are
                                       // treated as exactly equal (also in open arrays) if they are owned by their respective procdefs
-          cpo_ignoreself              // ignore Self parameter, but leave other hidden parameters
+          cpo_ignoreself,             // ignore Self parameter, but leave other hidden parameters
+          cpo_nativeint_is_ptrint     // NativeInt and PtrInt, NativeUInt and PtrUInt are equal
        );
 
        tcompare_paras_options = set of tcompare_paras_option;
@@ -2312,6 +2313,15 @@ implementation
       var
          i1,i2     : byte;
 
+      { NativeInt and NativeUInt are unique types made of PtrInt and PtrUInt }
+      function is_nativeint_of(uniquedef,def: tdef): boolean;
+        begin
+          result:=(df_unique in uniquedef.defoptions) and
+            (uniquedef.owner=systemunit) and assigned(uniquedef.typesym) and
+            (((def=ptrsinttype) and (uniquedef.typesym.name='NATIVEINT')) or
+             ((def=ptruinttype) and (uniquedef.typesym.name='NATIVEUINT')));
+        end;
+
       procedure skip_args;
         var
           skipped : boolean;
@@ -2391,7 +2401,10 @@ implementation
 
              { Unique types must match exact }
              if ((df_unique in currpara1.vardef.defoptions) or (df_unique in currpara2.vardef.defoptions)) and
-                (currpara1.vardef<>currpara2.vardef) then
+                (currpara1.vardef<>currpara2.vardef) and
+                not((cpo_nativeint_is_ptrint in cpoptions) and
+                    (is_nativeint_of(currpara1.vardef,currpara2.vardef) or
+                     is_nativeint_of(currpara2.vardef,currpara1.vardef))) then
                exit;
 
              { Handle hidden parameters separately, because self is

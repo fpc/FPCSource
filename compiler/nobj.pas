@@ -190,6 +190,7 @@ implementation
         pdoverload : boolean;
         srsym : tsym;
         st : tsymtable;
+        paraoptions : tcompare_paras_options;
 
       // returns true if we can stop checking, false if we have to continue
       function found_entry(var vmtpd: tprocdef; var vmtentryvis: tvisibility; updatevalues: boolean): boolean;
@@ -223,7 +224,7 @@ implementation
             end;
 
           { compare parameter types only, no specifiers yet }
-          hasequalpara:=(compare_paras(vmtpd.paras,pd.paras,cp_none,[cpo_ignoreuniv,cpo_ignorehidden])>=te_equal);
+          hasequalpara:=(compare_paras(vmtpd.paras,pd.paras,cp_none,paraoptions)>=te_equal);
 
           { check that we are not trying to override a final method }
           { in Java, new virtual inheritance trees can never be started ->
@@ -369,7 +370,7 @@ implementation
 
                   { All parameter specifiers and some procedure the flags have to match
                     except abstract and override }
-                  if (compare_paras(vmtpd.paras,pd.paras,cp_all,[cpo_ignoreuniv,cpo_ignorehidden])<te_equal) or
+                  if (compare_paras(vmtpd.paras,pd.paras,cp_all,paraoptions)<te_equal) or
                      (vmtpd.proccalloption<>pd.proccalloption) or
                      (vmtpd.proctypeoption<>pd.proctypeoption) or
                      ((vmtpd.procoptions*po_comp)<>(pd.procoptions*po_comp)) then
@@ -494,10 +495,25 @@ implementation
         pdoverload:=(po_overload in pd.procoptions);
 
         { compare with all stored definitions }
+        paraoptions:=[cpo_ignoreuniv,cpo_ignorehidden];
         for i:=0 to _class.vmtentries.Count-1 do
           begin
             if found_entry(pvmtentry(_class.vmtentries[i])^.procdef, pvmtentry(_class.vmtentries[i])^.visibility,true) then
               exit;
+          end;
+
+        { the RTL of Delphi declares methods with NativeInt that have PtrInt in our RTL:
+          without an exact match, the one overrides the other }
+        if (m_delphi in current_settings.modeswitches) and is_class(_class) and
+           (po_overridingmethod in pd.procoptions) then
+          begin
+            include(paraoptions,cpo_nativeint_is_ptrint);
+            for i:=0 to _class.vmtentries.Count-1 do
+              begin
+                if (pvmtentry(_class.vmtentries[i])^.procdef.owner<>pd.owner) and
+                   found_entry(pvmtentry(_class.vmtentries[i])^.procdef, pvmtentry(_class.vmtentries[i])^.visibility,true) then
+                  exit;
+              end;
           end;
 
         { in case of Objective-C, also check the categories that apply to this

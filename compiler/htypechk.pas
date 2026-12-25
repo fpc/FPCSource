@@ -2325,6 +2325,24 @@ implementation
 
       var
         changedhierarchy : boolean;
+        overriddenpd : tprocdef;
+
+      { returns the method that methodpd overrides although a NativeInt stands for a
+        PtrInt there, else nil: the comparison is that of is_new_vmt_entry in nobj }
+      function get_overridden_with_other_paras(methodpd:tprocdef):tprocdef;
+        var
+          parent : tobjectdef;
+        begin
+          result:=nil;
+          if not(po_overridingmethod in methodpd.procoptions) or not is_class(methodpd.struct) then
+            exit;
+          parent:=tobjectdef(methodpd.struct).childof;
+          if not assigned(parent) or (methodpd.extnumber>=parent.vmtentries.count) then
+            exit;
+          result:=pvmtentry(parent.vmtentries[methodpd.extnumber])^.procdef;
+          if compare_paras(result.paras,methodpd.paras,cp_none,[cpo_ignoreuniv,cpo_ignorehidden])>=te_equal then
+            result:=nil;
+        end;
 
       function processprocsym(srsym:tprocsym; out foundanything: boolean):boolean;
         var
@@ -2365,6 +2383,11 @@ implementation
                     if not(po_msgstr in pd.procoptions) or
                        (pd.messageinf.str^<>current_procinfo.procdef.messageinf.str^) then
                       continue
+                  end
+                else if assigned(overriddenpd) then
+                  begin
+                    if pd<>overriddenpd then
+                      continue;
                   end
                 else if (compare_paras(current_procinfo.procdef.paras,pd.paras,cp_all,[cpo_ignorehidden])<te_equal) then
                   continue;
@@ -2425,6 +2448,9 @@ implementation
         hasoverload:=false;
         extendeddef:=nil;
         changedhierarchy:=false;
+        overriddenpd:=nil;
+        if cc_anoninherited in flags then
+          overriddenpd:=get_overridden_with_other_paras(current_procinfo.procdef);
         while assigned(structdef) do
          begin
            { first search in helpers for this type }
