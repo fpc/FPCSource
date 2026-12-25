@@ -118,7 +118,6 @@ begin
   WriteLn ('FileNameCaseSensitive = ', FileNameCaseSensitive);
   WriteLn ('IsFileNameCaseSensitive('''+TempDir+''') = ', IsFileNameCaseSensitive(TempDir));
   Writeln('Setting FileNameCaseSensitive to result of IsFileNameCaseSensitive('''+TempDir+''');');
-  FileNameCaseSensitive:=IsFileNameCaseSensitive(TempDir);
  {$ENDIF FPC}
   WriteLn ('TempDir = ', TempDir);
   WriteLn ('SetCurrentDir result = ', SetCurrentDir (TempDir));
@@ -126,6 +125,9 @@ begin
 {$ELSE DEBUG}
   SetCurrentDir (TempDir);
 {$ENDIF DEBUG}
+{$IFDEF FPC}
+  FileNameCaseSensitive := IsFileNameCaseSensitive (TempDir);
+{$ENDIF FPC}
   for I := 1 to TestFilesNumber do
    FileClose (FileCreate (TestFiles [I]));
 

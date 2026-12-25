@@ -276,6 +276,17 @@ begin
      MatchFound := mkExactMatch;
      Result := ExtractFilePath (Result) + SR.Name;
      FindClose (SR);
+{$IFDEF UNIX}
+(* FindFirst returns the name as passed if it contains no wildcards, get the *)
+(* name as stored on a case insensitive file system. *)
+     if not IsFileNameCaseSensitive (Result) then
+      begin
+       ItemsFound := 0;
+       TryCase (ExtractFilePath (Result), ExtractFileName (Result));
+       if ItemsFound = 1 then
+        Result := FoundPath;
+      end;
+{$ENDIF UNIX}
     end
    else
     begin
