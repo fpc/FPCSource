@@ -2403,6 +2403,7 @@ var
     procedure tppumodule.build_derefs_for_reload;
       var
         old_module: tmodule;
+        i: longint;
       begin
         { A module compiled from sources builds the derefs of its interface when
           the interface is complete, but those of its implementation and of the
@@ -2421,6 +2422,11 @@ var
         old_module:=current_module;
         set_current_module(self);
         derefdata.seek(derefdata.size);
+        { the specializations whose methods are still to be generated are used
+          after the reload, but not all of them are registered (yet) and only
+          registered defs of the static symtable get derefs }
+        for i:=0 to pendingspecializations.count-1 do
+          tdef(pendingspecializations[i]).register_def;
         tstoredsymtable(globalsymtable).buildderefimpl;
         if assigned(wpoinfo) then
           begin
