@@ -201,7 +201,7 @@ begin
     NewSubMenu('~E~dit', hcNoContext, NewMenu(
       StdEditMenuItems(
       NewLine(
-      NewItem('~S~hwo clipboard', '', kbNoKey, cmShowClip, hcNoContext,
+      NewItem('~S~how clipboard', '', kbNoKey, cmShowClip, hcNoContext,
       NewLine(
       NewItem('Use ~l~ocal clipboard', '', kbNoKey, cmLocalClip, hcNoContext,
       NewItem('Use ~O~S clipboard', '', kbNoKey, cmOSClip, hcNoContext,
