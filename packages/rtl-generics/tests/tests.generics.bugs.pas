@@ -49,6 +49,10 @@ type
     Procedure TestListBinarySearchInsertIndex;
     Procedure TestListBinarySearchEmpty;
     Procedure TestToArrayWithoutEnumerator;
+    Procedure TestDictionaryNilComparer;
+    Procedure TestHashMapNilComparer;
+    Procedure TestListNilComparer;
+    Procedure TestSortedSetNilComparer;
   end;
 
 implementation
@@ -307,6 +311,74 @@ begin
     AssertEquals('ToArray: ENoEnumerator, ToArrayImpl: ENoEnumerator', Seen);
   finally
     Source.Free;
+  end;
+end;
+
+procedure TTestBugs.TestDictionaryNilComparer;
+// nil stands for the default comparer, as in Delphi
+var
+  Dict: TDictionary<string, Integer>;
+  Objects: TObjectDictionary<string, TObject>;
+begin
+  Objects := nil;
+  Dict := TDictionary<string, Integer>.Create(IEqualityComparer<string>(nil));
+  try
+    Dict.Add('one', 1);
+    Dict.Add('two', 2);
+    AssertTrue('Dict contains two', Dict.ContainsKey('two'));
+    AssertFalse('Dict does not contain three', Dict.ContainsKey('three'));
+    Objects := TObjectDictionary<string, TObject>.Create([doOwnsValues], 16, nil);
+    Objects.Add('one', nil);
+    AssertTrue('Objects contains one', Objects.ContainsKey('one'));
+  finally
+    Objects.Free;
+    Dict.Free;
+  end;
+end;
+
+procedure TTestBugs.TestHashMapNilComparer;
+var
+  Map: THashMap<string, Integer>;
+begin
+  Map := THashMap<string, Integer>.Create(IExtendedEqualityComparer<string>(nil));
+  try
+    Map.Add('one', 1);
+    Map.Add('two', 2);
+    AssertTrue('Map contains two', Map.ContainsKey('two'));
+    AssertFalse('Map does not contain three', Map.ContainsKey('three'));
+  finally
+    Map.Free;
+  end;
+end;
+
+procedure TTestBugs.TestListNilComparer;
+var
+  List: TList<Integer>;
+begin
+  List := TList<Integer>.Create(IComparer<Integer>(nil));
+  try
+    List.Add(2);
+    List.Add(1);
+    List.Sort;
+    AssertEquals('sorted', 1, List[0]);
+    AssertEquals('IndexOf 2', 1, List.IndexOf(2));
+  finally
+    List.Free;
+  end;
+end;
+
+procedure TTestBugs.TestSortedSetNilComparer;
+var
+  Items: TSortedSet<Integer>;
+begin
+  Items := TSortedSet<Integer>.Create(IComparer<Integer>(nil));
+  try
+    AssertTrue('2 added', Items.Add(2));
+    AssertTrue('1 added', Items.Add(1));
+    AssertFalse('2 is there', Items.Add(2));
+    AssertEquals('Count', 2, Items.Count);
+  finally
+    Items.Free;
   end;
 end;
 

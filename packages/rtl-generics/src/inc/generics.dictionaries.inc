@@ -82,7 +82,10 @@ end;
 constructor TCustomDictionary<CUSTOM_DICTIONARY_CONSTRAINTS>.Create(ACapacity: SizeInt;
   const AComparer: IEqualityComparer<TKey>);
 begin
-  FEqualityComparer := AComparer;
+  if AComparer = nil then
+    FEqualityComparer := TEqualityComparer<TKey>.Default(THashFactory)
+  else
+    FEqualityComparer := AComparer;
   SetCapacity(ACapacity);
 end;
 
@@ -1667,7 +1670,10 @@ begin
   CUCKOO_INDEX_SIZE := UInt32.GetBitsLength - (THashFactory.HASH_FUNCTIONS_MASK_SIZE + 1);
   CUCKOO_HASH_SIGN := THashFactory.HASH_FUNCTIONS_MASK shl CUCKOO_INDEX_SIZE;
 
-  FEqualityComparer := AComparer;
+  if AComparer = nil then
+    FEqualityComparer := TExtendedEqualityComparer<TKey>.Default(THashFactory)
+  else
+    FEqualityComparer := AComparer;
   SetCapacity(ACapacity);
 end;
 

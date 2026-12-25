@@ -2027,7 +2027,10 @@ end;
 constructor TList<T>.Create(const AComparer: IComparer<T>);
 begin
   InitializeList;
-  FComparer := AComparer;
+  if AComparer = nil then
+    FComparer := TComparer<T>.Default
+  else
+    FComparer := AComparer;
 end;
 
 constructor TList<T>.Create(ACollection: TEnumerable<T>);
@@ -4410,7 +4413,10 @@ end;
 
 constructor TCustomAVLTreeMap<TREE_CONSTRAINTS>.Create(const AComparer: IComparer<TKey>);
 begin
-  FComparer := AComparer;
+  if AComparer = nil then
+    FComparer := TComparer<TKey>.Default
+  else
+    FComparer := AComparer;
 end;
 
 function TCustomAVLTreeMap<TREE_CONSTRAINTS>.NewNode: PNode;
