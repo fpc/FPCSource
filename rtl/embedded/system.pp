@@ -48,11 +48,21 @@ Unit System;
 
 const
 {$ifdef FPC_HAS_FEATURE_TEXTIO}
+{$ifdef CPUI8086}
+  { as the compiler's target record for i8086-embedded, which multi-line
+    string literals follow, and as a PC console expects }
+  LineEnding = #13#10;
+{$else CPUI8086}
   LineEnding = #10;
+{$endif CPUI8086}
 {$endif FPC_HAS_FEATURE_TEXTIO}
 {$ifdef FPC_HAS_FEATURE_FILEIO}
   LFNSupport = true;
+{$ifdef CPUI8086}
+  DirectorySeparator = '\';
+{$else CPUI8086}
   DirectorySeparator = '/';
+{$endif CPUI8086}
   DriveSeparator = ':';
   ExtensionSeparator = '.';
   PathSeparator = ':';
