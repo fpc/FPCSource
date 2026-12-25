@@ -615,8 +615,9 @@ Implementation
            MatchOperand(taicpu(p).oper[0]^, taicpu(hp1).oper[taicpu(hp1).ops-2]^) xor
            MatchOperand(taicpu(p).oper[0]^, taicpu(hp1).oper[taicpu(hp1).ops-1]^)
          ) and
-         { for SUB, the last operand must match, there is no RSB on AArch64 }
-         ((taicpu(hp1).opcode<>A_SUB) or
+         { for SUB, the last operand must match, there is no RSB on AArch64;
+           BIC and ORN invert the last operand, so they cannot be swapped either }
+         (not(taicpu(hp1).opcode in [A_SUB,A_BIC,A_ORN]) or
           MatchOperand(taicpu(p).oper[0]^, taicpu(hp1).oper[taicpu(hp1).ops-1]^)) then
         begin
           { for the two operand instructions, start also at the second operand as they are not always commutative
