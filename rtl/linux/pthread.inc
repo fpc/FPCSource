@@ -297,7 +297,17 @@ Var
     pthread_timedjoin_np : function(__th:pthread_t; __thread_return:ppointer; __abstime:ptimespec):cint;cdecl;
     pthread_getattr_np : function(__th:pthread_t; __attr:ppthread_attr_t):cint;cdecl;
     pthread_attr_getstack : function(__attr:ppthread_attr_t; __stackaddr:ppointer; __stacksize:psize_t):cint;cdecl;
+    { glibc 2.31 or later, nil if not available }
+    pthread_clockjoin_np : function(__th:pthread_t; __thread_return:ppointer; __clockid:cint; __abstime:ptimespec):cint;cdecl;
 
+const
+  { with a 64 bit time_t on a 32 bit target the time64 entry point of glibc
+    (2.34 or later) must be used, like glibc does with _TIME_BITS=64 }
+{$if defined(FPC_TIME_BITS64) and not defined(CPU64)}
+  pthread_clockjoin_np_name = '__pthread_clockjoin_np64';
+{$else}
+  pthread_clockjoin_np_name = 'pthread_clockjoin_np';
+{$endif}
 
 Var
   PthreadDLL : TLibHandle;
@@ -391,6 +401,7 @@ begin
   Pointer(sem_post     ) := PthreadDLM.GetProcAddress(PthreadDLL,'sem_post');
   Pointer(sem_getvalue ) := PthreadDLM.GetProcAddress(PthreadDLL,'sem_getvalue');
   Pointer(pthread_mutexattr_settype) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_mutexattr_settype');
+  Pointer(pthread_clockjoin_np) := PthreadDLM.GetProcAddress(PthreadDLL,pthread_clockjoin_np_name);
   Pointer(pthread_setname_np) := PthreadDLM.GetProcAddress(PthreadDLL,'pthread_setname_np');
   Pointer(pthread_timedjoin_np) := PthreadDLM.GetProcAddress(PthreadDLL,pthread_timedjoin_np_name);
 end;

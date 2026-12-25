@@ -164,7 +164,7 @@ unit optdfa;
               end;
             inlinen:
               begin
-                if not(tinlinenode(n).inlinenumber in [in_aligned_x,in_unaligned_x]) then
+                if not(tinlinenode(n).inlinenumber in [in_aligned_x,in_unaligned_x,in_volatile_x]) then
                   exit;
                 n:=tcallparanode(tinlinenode(n).left).left;
               end;

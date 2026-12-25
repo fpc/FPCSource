@@ -56,7 +56,8 @@ implementation
     function trvrealconstnode.is_real_constant: boolean;
 
       begin
-        result:=is_number_float(value_real) and (value_real=0.0) and (get_real_sign(value_real)=1) and
+        result:=(current_settings.fputype>=fpu_fd) and
+          is_number_float(value_real) and (value_real=0.0) and (get_real_sign(value_real)=1) and
           (
             ((CPURV_HAS_F in cpu_capabilities[current_settings.cputype]) and is_single(resultdef))
 {$ifdef RISCV64}

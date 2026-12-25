@@ -1,6 +1,6 @@
 { %needlibrary }
 { %target=linux }
-{ %cpu=x86_64,aarch64 }
+{ %cpu=i386,x86_64,arm,aarch64 }
 { %opt=-O- }
 { %delfiles=tlibwalk1a }
 
@@ -22,12 +22,15 @@ type
   TRaiseFrameCount = function: longint; cdecl;
 
 const
-{$ifdef cpuaarch64}
+{$if defined(cpuaarch64)}
   NoFrame = pointer($f302187400000000);
-{$else}
+{$elseif defined(cpux86_64)}
   { above every user stack, and not a canonical address with four or five
     level paging }
   NoFrame = pointer($0100000000000000);
+{$else}
+  { above every user stack, in the page no process has }
+  NoFrame = pointer($fffffff0);
 {$endif}
   Depth = 32;
 
@@ -37,13 +40,43 @@ var
   gCount: longint;
 
 { Calls aFunc with the frame pointer register set to aFrame }
-{$ifdef cpuaarch64}
+{$if defined(cpuaarch64)}
 function CallWithFrame(aFunc, aFrame: pointer): longint; assembler; nostackframe;
 asm
   stp x29, x30, [sp, #-16]!
   mov x29, x1
   blr x0
   ldp x29, x30, [sp], #16
+end;
+{$elseif defined(cputhumb)}
+{ Thumb-1 code cannot walk the stack }
+function CallWithFrame(aFunc, aFrame: pointer): longint;
+begin
+  CallWithFrame:=2;
+end;
+{$elseif defined(cpuarm)}
+function CallWithFrame(aFunc, aFrame: pointer): longint; assembler; nostackframe;
+asm
+  stmfd sp!, {r11, lr}
+  mov r11, r1
+{$ifdef CPUARM_HAS_BLX}
+  blx r0
+{$else}
+  mov lr, pc
+  mov pc, r0
+{$endif}
+  ldmfd sp!, {r11, pc}
+end;
+{$elseif defined(cpui386)}
+{$asmmode att}
+function CallWithFrame(aFunc, aFrame: pointer): longint; register; assembler; nostackframe;
+asm
+  pushl %ebp
+  subl $8, %esp
+  movl %edx, %ebp
+  call *%eax
+  addl $8, %esp
+  popl %ebp
 end;
 {$else}
 {$asmmode att}

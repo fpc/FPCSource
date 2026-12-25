@@ -93,6 +93,9 @@ endif
 ifeq ($(ARCH),arm)
 CPU_UNITS+=$(INTRINSICSUNIT)
 endif
+ifeq ($(ARCH),riscv64)
+CPU_UNITS+=$(INTRINSICSUNIT)
+endif
 
 
 # Causes release PPU files not to be recompiled
@@ -131,7 +134,12 @@ ifeq ($(ARCH),mipsel)
   ASTARGET=-mips32 -KPIC
 endif
 
-ifneq ($(findstring $(ARCH),aarch64 x86_64),)
+# Same architecture and ABI as the compiled units
+ifeq ($(ARCH),riscv64)
+  ASTARGET=-march=rv64imafdc -mabi=lp64d
+endif
+
+ifneq ($(findstring $(ARCH),aarch64 x86_64 riscv64),)
   CPUBITS=64
 else
   CPUBITS=32

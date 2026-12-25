@@ -276,17 +276,20 @@ var
   iconvindex: longint;
 {$endif}
   iconvname, toencoding: shortstring;
+  named: boolean;
 begin
   current_DefaultSystemCodePage:=DefaultSystemCodePage;
 {$if declared(iconvindex)}
   iconvindex:=GetCodepageData(DefaultSystemCodePage);
-  if iconvindex<>-1 then
+  named:=iconvindex<>-1;
+  if named then
     iconvname:=UnixCpMap[iconvindex].name
   else
     { default to UTF-8 on Unix platforms }
     iconvname:=UTF8Name;
 {$else}
   { Unix locale settings are ignored on iPhoneOS/iPhoneSimulator }
+  named:=false;
   iconvname:='UTF-8';
 {$endif}
   toencoding:=iconvname;
@@ -296,6 +299,14 @@ begin
     toencoding:=toencoding+#0;
   iconvname:=iconvname+#0;
   iconv_wide2ansi:=iconv_open(PAnsiChar(@toencoding[1]),unicode_encoding2);
+  { an iconv that refuses the //TRANSLIT suffix (musl's) refuses every name with it, so the plain
+    name is opened instead; not for UTF-8, which Wide2AnsiMove encodes itself when there is no
+    converter, nor for a code page this unit has no name for }
+  if (iconv_wide2ansi=iconv_t(-1)) and
+     not assigned(iconvctl) and
+     named and
+     (DefaultSystemCodePage<>CP_UTF8) then
+    iconv_wide2ansi:=iconv_open(PAnsiChar(@iconvname[1]),unicode_encoding2);
   iconv_ansi2wide:=iconv_open(unicode_encoding2,PAnsiChar(@iconvname[1]));
   if assigned(iconvctl) and
      (iconv_wide2ansi<>iconv_t(-1)) then
@@ -337,7 +348,7 @@ end;
 
 function open_iconv_for_cps(cp: TSystemCodePage; const otherencoding: PAnsiChar; cp_is_from: boolean): iconv_t;
   var
-    iconvindex: longint;
+    iconvindex, firstindex: longint;
     toencoding: rawbytestring;
     transliterate: cint;
   begin
@@ -351,6 +362,7 @@ function open_iconv_for_cps(cp: TSystemCodePage; const otherencoding: PAnsiChar;
     iconvindex:=GetCodepageData(cp);
     if iconvindex=-1 then
       exit;
+    firstindex:=iconvindex;
     repeat
       if cp_is_from then
         open_iconv_for_cps:=iconv_open(otherencoding,PAnsiChar(UnixCpMap[iconvindex].name))
@@ -365,6 +377,20 @@ function open_iconv_for_cps(cp: TSystemCodePage; const otherencoding: PAnsiChar;
     until (open_iconv_for_cps<>iconv_t(-1)) or
           (iconvindex>high(UnixCpMap)) or
           (UnixCpMap[iconvindex].cp<>cp);
+    { as in InitThread, the plain names, after every name with the suffix }
+    if (open_iconv_for_cps=iconv_t(-1)) and
+       not cp_is_from and
+       not assigned(iconvctl) and
+       (cp<>CP_UTF8) then
+    begin
+      iconvindex:=firstindex;
+      repeat
+        open_iconv_for_cps:=iconv_open(PAnsiChar(UnixCpMap[iconvindex].name),otherencoding);
+        inc(iconvindex);
+      until (open_iconv_for_cps<>iconv_t(-1)) or
+            (iconvindex>high(UnixCpMap)) or
+            (UnixCpMap[iconvindex].cp<>cp);
+    end;
     if not cp_is_from and
       (open_iconv_for_cps<>iconv_t(-1)) and
       assigned(iconvctl) then
@@ -545,6 +571,43 @@ procedure Wide2AnsiMove(source:pwidechar; var dest:RawByteString; cp:TSystemCode
   end;
 
 
+{ macOS' iconv reads a '-' that ends an encoded part of UTF-7 text as a character
+  when it is the last byte; the end of the text ends that part too (RFC 2152), so
+  the '-' is left out there. At the start of an encoded part, '+-' is a '+'. }
+{$if defined(darwin) and not (defined(ios) or defined(iphonesim))}
+  {$define ICONV_READS_UTF7_END_DASH}
+{$endif}
+
+{$ifdef ICONV_READS_UTF7_END_DASH}
+function utf7_len_for_iconv(source: PAnsiChar; len: SizeInt): SizeInt;
+  var
+    i, runlen: SizeInt;
+    inrun: boolean;
+  begin
+    utf7_len_for_iconv:=len;
+    if (len<=0) or (source[len-1]<>'-') then
+      exit;
+    inrun:=false;
+    runlen:=0;
+    for i:=0 to len-2 do
+      if inrun then
+        begin
+          if source[i] in ['A'..'Z','a'..'z','0'..'9','+','/'] then
+            inc(runlen)
+          else
+            inrun:=false;
+        end
+      else if source[i]='+' then
+        begin
+          inrun:=true;
+          runlen:=0;
+        end;
+    if inrun and (runlen>0) then
+      utf7_len_for_iconv:=len-1;
+  end;
+{$endif ICONV_READS_UTF7_END_DASH}
+
+
 procedure Ansi2WideMove(source:PAnsiChar; cp:TSystemCodePage; var dest:widestring; len:SizeInt);
   var
     outlength,
@@ -614,6 +677,15 @@ procedure Ansi2WideMove(source:PAnsiChar; cp:TSystemCodePage; var dest:widestrin
       end;
     mynil:=nil;
     my0:=0;
+{$ifdef ICONV_READS_UTF7_END_DASH}
+    if cp=CP_UTF7 then
+      begin
+        { the converter kept for the system code page can still be in an
+          encoded part: the previous text did not end it }
+        iconv(use_iconv,@mynil,@my0,@mynil,@my0);
+        len:=utf7_len_for_iconv(source,len);
+      end;
+{$endif ICONV_READS_UTF7_END_DASH}
     // extra space
     outlength:=len+1;
     setlength(dest,outlength);
@@ -759,6 +831,10 @@ function Ansi2UnicodeBuf(Source: PAnsiChar; SourceLen: SizeInt; CodePage: TSyste
       end;
     lOut:=lStart;
     lSrc:=Source;
+{$ifdef ICONV_READS_UTF7_END_DASH}
+    if CodePage=CP_UTF7 then
+      SourceLen:=utf7_len_for_iconv(Source,SourceLen);
+{$endif ICONV_READS_UTF7_END_DASH}
     lSrcLeft:=SourceLen;
     lOk:=true;
     while lOk and (iconv(lIconv,@lSrc,@lSrcLeft,@lOut,@lOutLeft)=size_t(-1)) do

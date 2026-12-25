@@ -10,9 +10,16 @@ unit utcftfont;
 interface
 
 uses sysutils, classes, types, fpcunit, testregistry, fpimage, fpimgtests,
-     fpcanvas, fpimgcanv, ftfont;
+     fpcanvas, fpimgcanv, freetype, ftfont;
 
 type
+  // Gives the tests access to the protected size selection.
+  TTestFontManager = class(TFontManager)
+  public
+    // Selects aSize at aResolution for the current font.
+    procedure SelectSize(aSize, aResolution: Integer);
+  end;
+
   TTestFreeTypeFont = class(TTestCase)
   private
     FImage: TFPMemoryImage;
@@ -22,6 +29,9 @@ type
     function InkBounds: TRect;
     // Number of distinct colours among the pixels.
     function InkColors: Integer;
+    procedure MeasureWithoutAName;
+    procedure MakeStringOfAnUnknownID;
+    procedure SelectSizeWithoutAFont;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -49,9 +59,105 @@ type
     procedure TestTextRectUnderlinesThePrefix;
     procedure TestTextRectFillsAnOpaqueBackground;
     procedure TestTextFitInfoCountsTheCharactersThatFit;
+    procedure TestAFontWithoutANameIsNotBoldOrItalic;
+    procedure TestMeasuringAFontWithoutANameRaises;
+    procedure TestAnUnknownIDHasNoFace;
+    procedure TestMakeStringOfAnUnknownIDRaises;
+    procedure TestSelectingASizeWithoutAFontRaises;
   end;
 
 implementation
+
+procedure TTestFontManager.SelectSize(aSize, aResolution: Integer);
+
+begin
+  GetSize(aSize, aResolution);
+end;
+
+
+procedure TTestFreeTypeFont.MeasureWithoutAName;
+
+var
+  lFont: TFreeTypeFont;
+
+begin
+  lFont := TFreeTypeFont.Create;
+  try
+    FCanvas.Font := lFont;
+    FCanvas.TextWidth('x');
+  finally
+    FCanvas.Font := FFont;
+    lFont.Free;
+  end;
+end;
+
+
+procedure TTestFreeTypeFont.MakeStringOfAnUnknownID;
+
+begin
+  FontMgr.GetString(1000, AnsiString('x'), 10, 0).Free;
+end;
+
+
+procedure TTestFreeTypeFont.SelectSizeWithoutAFont;
+
+var
+  lManager: TTestFontManager;
+
+begin
+  lManager := TTestFontManager.Create;
+  try
+    lManager.SelectSize(12, 96);
+  finally
+    lManager.Free;
+  end;
+end;
+
+
+procedure TTestFreeTypeFont.TestAFontWithoutANameIsNotBoldOrItalic;
+
+var
+  lFont: TFreeTypeFont;
+
+begin
+  lFont := TFreeTypeFont.Create;
+  try
+    AssertFalse('A font without a name is not bold', lFont.Bold);
+    AssertFalse('A font without a name is not italic', lFont.Italic);
+  finally
+    lFont.Free;
+  end;
+end;
+
+
+procedure TTestFreeTypeFont.TestMeasuringAFontWithoutANameRaises;
+
+begin
+  AssertRaises('Measuring text in a font without a name raises', FreeTypeException, @MeasureWithoutAName);
+end;
+
+
+procedure TTestFreeTypeFont.TestAnUnknownIDHasNoFace;
+
+begin
+  AssertTrue('Font ID -1 has no face', FontMgr.GetFreeTypeFont(-1) = nil);
+  AssertTrue('A font ID past the loaded fonts has no face', FontMgr.GetFreeTypeFont(1000) = nil);
+end;
+
+
+procedure TTestFreeTypeFont.TestMakeStringOfAnUnknownIDRaises;
+
+begin
+  AssertRaises('Making a string in an unknown font raises', FreeTypeException, @MakeStringOfAnUnknownID);
+end;
+
+
+procedure TTestFreeTypeFont.TestSelectingASizeWithoutAFontRaises;
+
+begin
+  AssertRaises('Selecting a size before any font raises', FreeTypeException, @SelectSizeWithoutAFont);
+end;
+
 
 procedure TTestFreeTypeFont.SetUp;
 

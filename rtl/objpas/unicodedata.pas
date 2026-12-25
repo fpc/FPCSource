@@ -279,6 +279,9 @@ const
     (c : 0; b : 0; a : 0;);
   {$endif ENDIAN_LITTLE}
 
+  // Value of TUC_Prop.DD for a code point without canonical decomposition
+  UC_NO_DECOMPOSITION = Low(LongInt);
+
 type
   PUC_Prop = ^TUC_Prop;
 
@@ -300,18 +303,22 @@ type
     function GetNumericValue: Double;inline;
     function GetUnifiedIdeograph : Boolean;inline;
   public //Shortned names
+    UD : LongInt;   //SimpleUpperCase minus the code point, 0 for none
+    LD : LongInt;   //SimpleLowerCase minus the code point, 0 for none
+    DD : LongInt;   //DecompositionID minus the code point, UC_NO_DECOMPOSITION for none
     C  : Byte;      //CategoryData
     C3 : Byte;      //Canonical Combining Class
     N  : Byte;      //NumericIndex
-    UC : UInt24;    //SimpleUpperCase
-    LC : UInt24;    //SimpleLowerCase
-    D  : SmallInt;  //DecompositionID
+  public
+    // Simple upper case mapping of ACodePoint, 0 when it has none
+    function SimpleUpperCaseOf(const ACodePoint : UCS4Char) : UCS4Char;inline;
+    // Simple lower case mapping of ACodePoint, 0 when it has none
+    function SimpleLowerCaseOf(const ACodePoint : UCS4Char) : UCS4Char;inline;
+    // Index of the canonical decomposition of ACodePoint, -1 when it has none
+    function DecompositionIDOf(const ACodePoint : UCS4Char) : SmallInt;inline;
   public
     property CategoryData : Byte read C write C;
     property NumericIndex    : Byte read N write N;
-    property SimpleUpperCase : UInt24 read UC write UC;
-    property SimpleLowerCase : UInt24 read LC write LC;
-    property DecompositionID : SmallInt read D write D;
   public
     property Category : Byte read GetCategory write SetCategory;
     property WhiteSpace : Boolean read GetWhiteSpace write SetWhiteSpace;
@@ -1605,6 +1612,36 @@ end;
   {$INCLUDE unicodedata_be.inc}
 {$ENDIF ENDIAN_BIG}
 
+function TUC_Prop.SimpleUpperCaseOf(const ACodePoint : UCS4Char) : UCS4Char;
+
+begin
+  if (UD = 0) then
+    Result := 0
+  else
+    Result := UCS4Char(LongInt(ACodePoint) + UD);
+end;
+
+
+function TUC_Prop.SimpleLowerCaseOf(const ACodePoint : UCS4Char) : UCS4Char;
+
+begin
+  if (LD = 0) then
+    Result := 0
+  else
+    Result := UCS4Char(LongInt(ACodePoint) + LD);
+end;
+
+
+function TUC_Prop.DecompositionIDOf(const ACodePoint : UCS4Char) : SmallInt;
+
+begin
+  if (DD = UC_NO_DECOMPOSITION) then
+    Result := -1
+  else
+    Result := SmallInt(LongInt(ACodePoint) + DD);
+end;
+
+
 procedure FromUCS4(const AValue : UCS4Char; out AHighS, ALowS : UnicodeChar);
 begin
   AHighS := UnicodeChar((AValue - $10000) shr 10 + $d800);
@@ -1648,34 +1685,25 @@ begin
   Result:=
     @UC_PROP_ARRAY[
        UC_TABLE_3[
-         UC_TABLE_2[UC_TABLE_1[hi(ACodePoint)]]
-           [lo(ACodePoint) shr 4]
-       ][lo(ACodePoint) and $F]
-     ];    {
-    @UC_PROP_ARRAY[
-       UC_TABLE_2[
-         (UC_TABLE_1[WordRec(ACodePoint).Hi] * 256) +
-         WordRec(ACodePoint).Lo
-       ]
-     ];}
+         UC_TABLE_2[UC_TABLE_1[ACodePoint shr (UC_MID_BITS + UC_LOW_BITS)]]
+           [(ACodePoint shr UC_LOW_BITS) and ((1 shl UC_MID_BITS) - 1)]
+       ][ACodePoint and ((1 shl UC_LOW_BITS) - 1)]
+     ];
 end;
 
 function GetProps(const AHighS, ALowS : UnicodeChar): PUC_Prop;overload;{$IFDEF INLINE_SUPPORT_PRIVATE_VARS}inline;{$ENDIF}
+var
+  locOffset : Cardinal;
 begin
+  locOffset := (Cardinal(Word(AHighS) - HIGH_SURROGATE_BEGIN) shl 10) +
+               (Word(ALowS) - LOW_SURROGATE_BEGIN);
   Result:=
     @UC_PROP_ARRAY[
        UCO_TABLE_3[
-         UCO_TABLE_2[UCO_TABLE_1[Word(AHighS)-HIGH_SURROGATE_BEGIN]]
-           [(Word(ALowS) - LOW_SURROGATE_BEGIN) div 32]
-       ][(Word(ALowS) - LOW_SURROGATE_BEGIN) mod 32]
-     ];    {
-  Result:=
-    @UC_PROP_ARRAY[
-       UCO_TABLE_2[
-         (UCO_TABLE_1[Word(AHighS)-HIGH_SURROGATE_BEGIN] * HIGH_SURROGATE_COUNT) +
-         Word(ALowS) - LOW_SURROGATE_BEGIN
-       ]
-     ]; }
+         UCO_TABLE_2[UCO_TABLE_1[locOffset shr (UCO_MID_BITS + UCO_LOW_BITS)]]
+           [(locOffset shr UCO_LOW_BITS) and ((1 shl UCO_MID_BITS) - 1)]
+       ][locOffset and ((1 shl UCO_LOW_BITS) - 1)]
+     ];
 end;
 
 function GetProps(const ACodePoint : Cardinal) : PUC_Prop;inline;
@@ -1699,6 +1727,7 @@ var
   pu : PUC_Prop;
   locIsSurrogate : Boolean;
   r : UnicodeString;
+  cp, mapped : UCS4Char;
 begin
   c := Length(AString);
   SetLength(r,2*c);
@@ -1721,8 +1750,11 @@ begin
           exit(ERROR_INVALID_CODEPOINT_SEQUENCE);
         end;
         pu := GetProps(pp^,AString[i+1]);
-      end;
-      if (pu^.SimpleUpperCase = 0) then begin
+        cp := ToUCS4(pp[0],pp[1]);
+      end else
+        cp := Word(pp^);
+      mapped := pu^.SimpleUpperCaseOf(cp);
+      if (mapped = 0) then begin
         pr^ := pp^;
         if locIsSurrogate then begin
           Inc(pp);
@@ -1731,10 +1763,10 @@ begin
           pr^ := pp^;
         end;
       end else begin
-        if (pu^.SimpleUpperCase <= $FFFF) then begin
-          pr^ := UnicodeChar(Word(pu^.SimpleUpperCase));
+        if (mapped <= $FFFF) then begin
+          pr^ := UnicodeChar(Word(mapped));
         end else begin
-          FromUCS4(UCS4Char(Cardinal(pu^.SimpleUpperCase)),pr^,PUnicodeChar(PtrUInt(pr)+SizeOf(UnicodeChar))^);
+          FromUCS4(mapped,pr^,PUnicodeChar(PtrUInt(pr)+SizeOf(UnicodeChar))^);
           Inc(pr);
         end;
         if locIsSurrogate then begin
@@ -1765,6 +1797,7 @@ var
   pu : PUC_Prop;
   locIsSurrogate : Boolean;
   r : UnicodeString;
+  cp, mapped : UCS4Char;
 begin
   c := Length(AString);
   SetLength(r,2*c);
@@ -1787,8 +1820,11 @@ begin
           exit(ERROR_INVALID_CODEPOINT_SEQUENCE);
         end;
         pu := GetProps(pp^,AString[i+1]);
-      end;
-      if (pu^.SimpleLowerCase = 0) then begin
+        cp := ToUCS4(pp[0],pp[1]);
+      end else
+        cp := Word(pp^);
+      mapped := pu^.SimpleLowerCaseOf(cp);
+      if (mapped = 0) then begin
         pr^ := pp^;
         if locIsSurrogate then begin
           Inc(pp);
@@ -1797,10 +1833,10 @@ begin
           pr^ := pp^;
         end;
       end else begin
-        if (pu^.SimpleLowerCase <= $FFFF) then begin
-          pr^ := UnicodeChar(Word(pu^.SimpleLowerCase));
+        if (mapped <= $FFFF) then begin
+          pr^ := UnicodeChar(Word(mapped));
         end else begin
-          FromUCS4(UCS4Char(Cardinal(pu^.SimpleLowerCase)),pr^,PUnicodeChar(PtrUInt(pr)+SizeOf(UnicodeChar))^);
+          FromUCS4(mapped,pr^,PUnicodeChar(PtrUInt(pr)+SizeOf(UnicodeChar))^);
           Inc(pr);
         end;
         if locIsSurrogate then begin
@@ -1902,9 +1938,9 @@ begin
     cu := PopStack();
     locIsWord := (cu <= MAX_WORD);
     if locIsWord then
-      decIdx := GetProps(Word(cu))^.DecompositionID
+      decIdx := GetProps(Word(cu))^.DecompositionIDOf(cu)
     else
-      decIdx := GetProps(cu)^.DecompositionID;
+      decIdx := GetProps(cu)^.DecompositionIDOf(cu);
     if (decIdx = -1) then
       AddResult(cu)
     else
@@ -2050,6 +2086,7 @@ var
   locIsSurrogate : Boolean;
   cpArray : array[0..7] of Cardinal;
   cp : Cardinal;
+  decIdx : SmallInt;
 begin
   c := ALength;
   SetLength(Result,(MAX_EXPAND*c));
@@ -2071,14 +2108,13 @@ begin
           Continue;
         end;
         pu := GetProps(pp[0],pp[1]);
-      end;
+        cp := ToUCS4(pp[0],pp[1]);
+      end else
+        cp := Word(pp^);
       if pu^.HangulSyllable then begin
         if locIsSurrogate then begin
-          cp := ToUCS4(pp[0],pp[1]);
           Inc(pp);
           Inc(i);
-        end else begin
-          cp := Word(pp^);
         end;
         kc := DecomposeHangul(cp,@cpArray[0]);
         for k := 0 to kc - 1 do begin
@@ -2093,7 +2129,8 @@ begin
         if (kc > 0) then
           Dec(pr);
       end else begin
-        if (pu^.DecompositionID = -1) then begin
+        decIdx := pu^.DecompositionIDOf(cp);
+        if (decIdx = -1) then begin
           pr^ := pp^;
           if locIsSurrogate then begin
             Inc(pp);
@@ -2102,7 +2139,7 @@ begin
             pr^ := pp^;
           end;
         end else begin
-          k := Decompose(pu^.DecompositionID,pr);
+          k := Decompose(decIdx,pr);
           pr := pr + (k - 1);
           if locIsSurrogate then begin
             Inc(pp);

@@ -84,15 +84,15 @@ Const
       'PostNet'
     );
 
-Function StringAllowsBarEncoding(S : AnsiString; aEncoding : TBarcodeEncoding) : Boolean;
-Function StringToBarTypeArray(S : AnsiString; aEncoding : TBarcodeEncoding) : TBarTypeArray;
-Function StringToBarcodeParams(S : AnsiString; aEncoding : TBarcodeEncoding) : TBarParamsArray;
+Function StringAllowsBarEncoding(const S : AnsiString; aEncoding : TBarcodeEncoding) : Boolean;
+Function StringToBarTypeArray(const S : AnsiString; aEncoding : TBarcodeEncoding) : TBarTypeArray;
+Function StringToBarcodeParams(const S : AnsiString; aEncoding : TBarcodeEncoding) : TBarParamsArray;
 Function IntToBarTypeArray(I: Int64; aEncoding : TBarcodeEncoding; aWidth : Integer = 0) : TBarTypeArray;
 Function IntToBarcodeParams(I : Int64; aEncoding : TBarcodeEncoding; aWidth : Integer = 0) : TBarParamsArray;
 Function BarTypeToBarParams(aType : TBarType) : TBarParams;
-Function BarTypeArrayToBarParamsArray(anArray : TBarTypeArray) : TBarParamsArray;
+Function BarTypeArrayToBarParamsArray(const anArray : TBarTypeArray) : TBarParamsArray;
 Function CalcBarWidths(aEncoding : TBarcodeEncoding; aUnit : Integer; AWeight : Double) : TBarWidthArray;
-Function CalcStringWidthInBarCodeEncoding(S : AnsiString;aEncoding : TBarcodeEncoding; aUnit : Integer; AWeight : Double) : Cardinal;
+Function CalcStringWidthInBarCodeEncoding(const S : AnsiString;aEncoding : TBarcodeEncoding; aUnit : Integer; AWeight : Double) : Cardinal;
 
 // Check with barcode unit
 
@@ -191,7 +191,7 @@ Const
     ( 8, 9, 9, 8, 9, 8)    // 9
   );
 
-Procedure AddToArray(A : TBarTypeArray; var aPos : integer; Elements : Array of TBarType);
+Procedure AddToArray(A : TBarTypeArray; var aPos : integer; const Elements : Array of TBarType);
 
 Var
   I,L : Integer;
@@ -333,7 +333,7 @@ begin
     Dec(Result);
 end;
 
-Function AllowEncode39 (S : AnsiString) : boolean;
+Function AllowEncode39 (const S : AnsiString) : boolean;
 
 Var
   I,L : integer;
@@ -349,7 +349,7 @@ begin
     end;
 end;
 
-Function Encode39(S : AnsiString; aCheckSum : Boolean) : TBarTypeArray;
+Function Encode39(const S : AnsiString; aCheckSum : Boolean) : TBarTypeArray;
 
 Const
   StartStopIndex = 39;
@@ -401,7 +401,7 @@ begin
     end;
 end;
 
-function AllowEncode39Extended(S : AnsiString) : boolean;
+function AllowEncode39Extended(const S : AnsiString) : boolean;
 
 Var
   I,L : integer;
@@ -417,7 +417,7 @@ begin
     end;
 end;
 
-function Encode39Extended(S : AnsiString; aCheckSum : boolean): TBarTypeArray;
+function Encode39Extended(const S : AnsiString; aCheckSum : boolean): TBarTypeArray;
 
 // Extended uses an encoding for the first 127 characters...
 
@@ -526,7 +526,7 @@ begin
     Dec(Result);
 end;
 
-Function AllowEncode93 (S : AnsiString) : boolean;
+Function AllowEncode93 (const S : AnsiString) : boolean;
 
 Var
   I,L : integer;
@@ -542,7 +542,7 @@ begin
     end;
 end;
 
-Function Encode93(S : AnsiString) : TBarTypeArray;
+Function Encode93(const S : AnsiString) : TBarTypeArray;
 
 Const
   Code93Start : Array[1..6] of TBarType =  ( 4, 0, 4, 0, 7, 0);
@@ -589,7 +589,7 @@ begin
   AddToArray(Result,P,Code93Stop);
 end;
 
-function AllowEncode93Extended(S : AnsiString) : boolean;
+function AllowEncode93Extended(const S : AnsiString) : boolean;
 
 Var
   I,L : integer;
@@ -606,7 +606,7 @@ begin
 end;
 
 
-function Encode93Extended(S: AnsiString) : TBarTypeArray;
+function Encode93Extended(const S: AnsiString) : TBarTypeArray;
 
 const
   CharEncoding: array[0..127] of string[2] = (
@@ -665,7 +665,7 @@ Const
     ( 5, 0, 4, 1, 4, 1, 5, 0)    // 9
   );
 
-function EncodeMSI(S : AnsiString) : TBarTypeArray;
+function EncodeMSI(const S : AnsiString) : TBarTypeArray;
 
   function SumDigits(D: integer): integer;
 
@@ -759,7 +759,7 @@ begin
     Dec(Result);
 end;
 
-Function AllowEncodeCodaBar (S : AnsiString) : boolean;
+Function AllowEncodeCodaBar (const S : AnsiString) : boolean;
 
 Var
   I,L : integer;
@@ -776,7 +776,7 @@ begin
 end;
 
 
-Function EncodeCodaBar(S : AnsiString) : TBarTypeArray;
+Function EncodeCodaBar(const S : AnsiString) : TBarTypeArray;
 
   Function AddZero(C :TCodaBarChar) : TCodabarCharZero;
 
@@ -824,7 +824,7 @@ Const
   );
 
 
-Function EncodePostNet (S : AnsiString) : TBarTypeArray;
+Function EncodePostNet (const S : AnsiString) : TBarTypeArray;
 
 var
   i,P : integer;
@@ -1017,7 +1017,7 @@ begin
     Result:=-1;
 end;
 
-Function AllowEncode128A(S : AnsiString) : Boolean;
+Function AllowEncode128A(const S : AnsiString) : Boolean;
 
 Var
   I,L : integer;
@@ -1033,7 +1033,7 @@ begin
     end;
 end;
 
-Function Encode128A(S : AnsiString) : TBarTypeArray;
+Function Encode128A(const S : AnsiString) : TBarTypeArray;
 
 Var
   CS,I,P,Idx : integer;
@@ -1068,7 +1068,7 @@ begin
     Result:=-1;
 end;
 
-Function AllowEncode128B(S : AnsiString) : Boolean;
+Function AllowEncode128B(const S : AnsiString) : Boolean;
 
 Var
   I,L : integer;
@@ -1084,7 +1084,7 @@ begin
     end;
 end;
 
-Function Encode128B(S : AnsiString) : TBarTypeArray;
+Function Encode128B(const S : AnsiString) : TBarTypeArray;
 
 
 Var
@@ -1110,7 +1110,7 @@ begin
   AddToArray(Result,P,StopEncoding128);
 end;
 
-Function C(S : AnsiString) : TBarTypeArray;
+Function C(const S : AnsiString) : TBarTypeArray;
 
   function IndexOfChar(c: AnsiChar): integer;
 
@@ -1203,7 +1203,7 @@ Const
     (false, True, false, True, false)     // 9
   );
 
-Function Encode2of5Interleaved(S : AnsiString) : TBarTypeArray;
+Function Encode2of5Interleaved(const S : AnsiString) : TBarTypeArray;
 
 Const
   Encode2of5Start : Array [1..4] of TBarType = (4,0,4,0);
@@ -1234,7 +1234,7 @@ begin
   AddToArray(Result,P,Encode2of5Stop);
 end;
 
-Function Encode2of5Industrial(S : AnsiString) : TBarTypeArray;
+Function Encode2of5Industrial(const S : AnsiString) : TBarTypeArray;
 
 Const
   Encode2of5Start : Array [1..6] of TBarType = (5,0,5,0,4,0);
@@ -1261,7 +1261,7 @@ begin
   AddToArray(Result,P,Encode2of5Stop);
 end;
 
-Function Encode2of5Matrix(S : AnsiString) : TBarTypeArray;
+Function Encode2of5Matrix(const S : AnsiString) : TBarTypeArray;
 
 Const
   Encode2of5Start : Array [1..6] of TBarType = (6,0,4,0,4,0);
@@ -1297,7 +1297,7 @@ end;
   Global routines
   ---------------------------------------------------------------------}
 
-Function AllNumerical (S : AnsiString) : boolean;
+Function AllNumerical (const S : AnsiString) : boolean;
 
 Var
   I,L : integer;
@@ -1313,7 +1313,7 @@ begin
     end;
 end;
 
-Function StringAllowsBarEncoding(S : AnsiString; aEncoding : TBarcodeEncoding) : Boolean;
+Function StringAllowsBarEncoding(const S : AnsiString; aEncoding : TBarcodeEncoding) : Boolean;
 
 begin
   if (AEncoding in NumericalEncodings) then
@@ -1333,7 +1333,7 @@ begin
 end;
 
 
-Function StringToBarTypeArray(S : AnsiString; aEncoding : TBarcodeEncoding) : TBarTypeArray;
+Function StringToBarTypeArray(const S : AnsiString; aEncoding : TBarcodeEncoding) : TBarTypeArray;
 
 begin
   SetLength(Result,0);
@@ -1358,7 +1358,7 @@ begin
   end;
 end;
 
-Function StringToBarcodeParams(S : AnsiString; aEncoding : TBarcodeEncoding) : TBarParamsArray;
+Function StringToBarcodeParams(const S : AnsiString; aEncoding : TBarcodeEncoding) : TBarParamsArray;
 
 begin
   Result:=BarTypeArrayToBarParamsArray(StringToBarTypeArray(S,aEncoding));
@@ -1390,7 +1390,7 @@ begin
   Result:=BarTypes[aType];
 end;
 
-Function BarTypeArrayToBarParamsArray(anArray : TBarTypeArray) : TBarParamsArray;
+Function BarTypeArrayToBarParamsArray(const anArray : TBarTypeArray) : TBarParamsArray;
 
 Var
   I: Integer;
@@ -1430,7 +1430,7 @@ begin
   Result[bw200]:=Result[bwWeighted]*2;
 end;
 
-function CalcStringWidthInBarCodeEncoding(S : AnsiString;aEncoding: TBarcodeEncoding; aUnit: Integer; AWeight: Double): Cardinal;
+function CalcStringWidthInBarCodeEncoding(const S : AnsiString;aEncoding: TBarcodeEncoding; aUnit: Integer; AWeight: Double): Cardinal;
 
 Var
   BP : TBarParams;

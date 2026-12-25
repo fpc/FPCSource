@@ -320,6 +320,8 @@ begin
   Result:=RtlCaptureStackBackTrace(skipframes+1,count,frames^,nil);
 end;
 
+{$push}
+{$codealign localmin=16}          { TContext record requires this: RtlVirtualUnwind stores to it aligned }
 { note: context must be passed by value, so modifications are made to a local copy }
 function GetBacktrace(Context: TContext; StartingFrame: Pointer; out Frames: PPointer): Longint;
 var
@@ -385,6 +387,7 @@ begin
   until False;
   Result:=FrameCount;
 end;
+{$pop}
 
 
 function RunErrorCodeSEH(const rec: TExceptionRecord; const context: TContext): Longint;

@@ -32,9 +32,23 @@ type
     reserved2 : array[0..23] of dword;
   end;
 
+  stack_t = record
+    ss_sp : pointer;
+    ss_flags : cint;
+    ss_size : size_t;
+  end;
+
+  { The third parameter of a signal handler installed with SA_SIGINFO points
+    to the struct ucontext of the kernel (uc_flags, uc_link, uc_stack,
+    uc_mcontext, uc_sigmask). TSigContext starts with the fields before
+    uc_mcontext, so the following fields are the ones of uc_mcontext, the
+    struct sigcontext of the kernel (arch/x86/include/uapi/asm/sigcontext.h) }
   PSigContext = ^TSigContext;
   TSigContext = record
-    __pad00 : array[0..4] of qword;
+    uc_flags : culong;
+    uc_link : pointer;
+    uc_stack : stack_t;
+    { uc_mcontext }
     r8,
     r9,
     r10,
@@ -56,7 +70,7 @@ type
     cs,
     gs,
     fs,
-    __pad0 : word;
+    ss : word;                // only set if uc_flags contains UC_SIGCONTEXT_SS
     err,
     trapno,
     oldmask,

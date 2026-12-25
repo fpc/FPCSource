@@ -122,8 +122,8 @@ procedure lua_Lgetmetatable(L: Plua_State; tname: PAnsiChar);
 *)
 
 const
-  // note: this is just arbitrary, as it related to the BUFSIZ defined in stdio.h ...
-  LUAL_BUFFERSIZE = 4096;
+  // note: at least the BUFSIZ of the C library Lua is built with: 8192 for glibc, 512 for Windows
+  LUAL_BUFFERSIZE = 8192;
 
 type
   luaL_Buffer = record
@@ -296,9 +296,9 @@ end;
 
 procedure luaL_addchar(B: PluaL_Buffer; c: AnsiChar);
 begin
-  if Cardinal(@(B^.p)) < (Cardinal(@(B^.buffer[0])) + LUAL_BUFFERSIZE) then
+  if B^.p >= (PAnsiChar(@(B^.buffer[0])) + LUAL_BUFFERSIZE) then
     luaL_prepbuffer(B);
-  B^.p[1] := c;
+  B^.p^ := c;
   B^.p := B^.p + 1;
 end;
 

@@ -180,6 +180,10 @@ type
 
 implementation
 
+const
+  // Largest number of pixels of a frame or of the screen
+  cMaxPixels = 256*1024*1024;
+
 { TGifFrame }
 
 destructor TGifFrame.Destroy;
@@ -201,7 +205,8 @@ begin
   FPalette.count := 0;
   For I:=0 To Size-1 Do
   Begin
-    Stream.Read(RGBEntry, SizeOf(RGBEntry));
+    if Stream.Read(RGBEntry, SizeOf(RGBEntry)) <> SizeOf(RGBEntry) then
+      raise FPImageException.Create('Unexpected end of GIF palette');
     With c do
     begin
       Red:=RGBEntry.Red or (RGBEntry.Red shl 8);
@@ -224,7 +229,7 @@ begin
        ((Version = '87a') or
        (Version = '89a')) then
     else
-    Raise Exception.Create('Unknown/Unsupported GIF image type');
+    Raise FPImageException.Create('Unknown/Unsupported GIF image type');
 
     FResolution := Packedbit and $70 shr 5 + 1;
     FBitsPerPixel:=Packedbit and 7 + 1;
@@ -244,14 +249,10 @@ begin
         FBackground:=FGraphicsCtrlExt.ColorIndex;
     end;
     if (FWidth <= 0) or (FWidth > 65535) or (FHeight <= 0) or (FHeight > 65535) then
-      raise Exception.Create('Invalid GIF dimensions');
-    if Int64(FWidth) * (Int64(FHeight) + 1) > 256*1024*1024 then
-      raise Exception.Create('GIF image data too large');
+      raise FPImageException.Create('Invalid GIF dimensions');
+    if Int64(FWidth) * (Int64(FHeight) + 1) > cMaxPixels then
+      raise FPImageException.Create('GIF image data too large');
     FLineSize:=FWidth*(FHeight+1);
-    // Every frame of an animation comes through here, so the line of the
-    // frame before it is what this grows or shrinks.
-    ReAllocMem(FScanLine,FLineSize);
-    FillChar(FScanLine^, FLineSize, 0);
     If FTransparent then
     begin
       C:=FPalette.Color[FBackground];
@@ -284,7 +285,8 @@ begin
   FGlobalPalette := TFPPalette.Create(0);
 
   // header
-  Str.Read(FHeader,SizeOf(FHeader));
+  if Str.Read(FHeader,SizeOf(FHeader))<>SizeOf(FHeader) then
+    raise FPImageException.Create('Unexpected end of GIF header');
 
   // Endian Fix Mantis 8541. Gif is always little endian
   {$IFDEF ENDIAN_BIG}
@@ -378,7 +380,10 @@ begin
     if not ContProgress then exit;
 
     FFramesInfo:=InternalBeginFrames(Stream);
-    Progress(psRunning, trunc(100.0 * (Stream.position / Stream.size)), False, Rect(0,0,0,0), '', ContProgress);
+    if Stream.size > 0 then
+      Progress(psRunning, trunc(100.0 * (Stream.position / Stream.size)), False, Rect(0,0,0,0), '', ContProgress)
+    else
+      Progress(psRunning, 0, False, Rect(0,0,0,0), '', ContProgress);
     if not ContProgress then exit;
 
     repeat
@@ -400,7 +405,8 @@ var
   Img: TFPCustomImage;
 begin
   // descriptor
-  Stream.Read(FDescriptor, SizeOf(FDescriptor));
+  if Stream.Read(FDescriptor, SizeOf(FDescriptor)) <> SizeOf(FDescriptor) then
+    raise FPImageException.Create('Unexpected end of GIF image descriptor');
   {$IFDEF ENDIAN_BIG}
     with FDescriptor do
       begin
@@ -472,6 +478,8 @@ begin
   begin
     // If no previous, we keep transparent. 
     // TODO: A GIF can name a background colour for it
+    if Int64(ScreenWidth) * ScreenHeight > cMaxPixels then
+      raise FPImageException.CreateFmt ('GIF screen too large (>%d)',[cmaxpixels]);
     FCanvas.SetSize(ScreenWidth,ScreenHeight);
     C:=colTransparent;
     for Y:=0 to FCanvas.Height-1 do
@@ -523,15 +531,15 @@ class function TFPReaderGif.InternalSize(Stream:TStream): TPoint;
     Labels,
     SkipByte : byte;
   begin
-    Stream.read(Introducer,1);
+    if Stream.read(Introducer,1) <> 1 then Exit($3B);
     if Introducer = $21 then
     begin
-       Stream.read(Labels,1);
+       if Stream.read(Labels,1) <> 1 then Exit($3B);
        Case Labels of
          $FE, $FF :     // Comment Extension block or Application Extension block
               while Stream.Position < Stream.Size do
               begin
-                if Stream.Read(SkipByte, 1) <> 1 then Break;
+                if Stream.Read(SkipByte, 1) <> 1 then Exit($3B);
                 if SkipByte = 0 then Break;
                 Stream.Seek(SkipByte, soFromCurrent);
               end;
@@ -541,11 +549,11 @@ class function TFPReaderGif.InternalSize(Stream:TStream): TPoint;
               end;
          $01 :        // Plain Text Extension block
               begin
-                Stream.Read(SkipByte, 1);
+                if Stream.Read(SkipByte, 1) <> 1 then Exit($3B);
                 Stream.Seek(SkipByte, soFromCurrent);
                 while Stream.Position < Stream.Size do
                 begin
-                  if Stream.Read(SkipByte, 1) <> 1 then Break;
+                  if Stream.Read(SkipByte, 1) <> 1 then Exit($3B);
                   if SkipByte = 0 then Break;
                   Stream.Seek(SkipByte, soFromCurrent);
                 end;
@@ -565,7 +573,8 @@ var
 begin
   Result := Point(-1, 1);
 
-  Stream.Read(hdr, SizeOf(hdr));
+  if Stream.Read(hdr, SizeOf(hdr)) <> SizeOf(hdr) then
+    Exit;
 
   // Skip global palette if there is one
   if (hdr.Packedbit and $80) <> 0 then
@@ -579,11 +588,12 @@ begin
   // Skip extensions until image descriptor is found ($2C)
   repeat
     introducer := LocalSkipBlock(Stream);
-  until (introducer = $2C) or (Stream.Position>=Stream.Size);
-  if Stream.Position>=Stream.Size then
+  until (introducer = $2C) or (introducer = $3B) or (Stream.Position>=Stream.Size);
+  if (introducer <> $2C) or (Stream.Position>=Stream.Size) then
     Exit;
 
-  Stream.Read(descr, SizeOf(descr));
+  if Stream.Read(descr, SizeOf(descr)) <> SizeOf(descr) then
+    Exit;
   with descr do
   begin
    {$IFDEF ENDIAN_BIG}
@@ -623,24 +633,31 @@ var
   ClearCode,
   EOICode: Word;
   ContProgress: Boolean;
+  lEndOfData: Boolean;
 
 begin
   DataComp:=nil;
   ContProgress:=true;
   try
     // read dictionary size
-    Stream.read(FInitialCodeSize, 1);
+    if Stream.read(FInitialCodeSize, 1) <> 1 then
+      raise FPImageException.Create('Unexpected end of GIF image data');
+    if (FInitialCodeSize < 2) or (FInitialCodeSize > 11) then
+      raise FPImageException.CreateFMT('Invalid GIF LZW code size %d',[FInitialCodeSize]);
 
     // search end of compressor table
     OldPos:=Stream.Position;
     PackedSize := 0;
     Repeat
-      Stream.read(B, 1);
+      if Stream.read(B, 1) <> 1 then
+      begin
+        B := 0;
+        Break;
+      end;
       if B > 0 then
       begin
         inc(PackedSize, B);
         Stream.Seek(B, soFromCurrent);
-        CodeMask := (1 shl CodeSize) - 1;
       end;
     until (B = 0)  or (Stream.Position>=Stream.Size);
 
@@ -656,7 +673,11 @@ begin
     SourcePtr:=DataComp;
     Stream.Position:=OldPos;
     Repeat
-      Stream.read(B, 1);
+      if Stream.read(B, 1) <> 1 then
+      begin
+        B := 0;
+        Break;
+      end;
       if B > 0 then
       begin
          Stream.ReadBuffer(SourcePtr^, B);
@@ -671,6 +692,14 @@ begin
     Progress(psRunning, trunc(100.0 * (Stream.position / Stream.size)),
              False, Rect(0,0,0,0), '', ContProgress);
     if not ContProgress then exit(false);
+
+    // A code takes at least FInitialCodeSize+1 bits and makes at most 4096 pixels
+    if Int64(FWidth) * FHeight > (Int64(PackedSize) * 8 div (FInitialCodeSize + 1)) * 4096 then
+      raise FPImageException.Create('GIF image data too short for its size');
+    // Every frame of an animation comes through here, so the line of the
+    // frame before it is what this grows or shrinks.
+    ReAllocMem(FScanLine,FLineSize);
+    FillChar(FScanLine^, FLineSize, 0);
 
     SourcePtr:=DataComp;
     Target := FScanLine;
@@ -690,17 +719,21 @@ begin
     FirstChar := 0;
     Data := 0;
     Bits := 0;
+    lEndOfData := False;
     // LZW decompression gif
-    while (UnpackedSize > 0) and (PackedSize > 0) do
+    while (UnpackedSize > 0) and (PackedSize > 0) and not lEndOfData do
     begin
       Inc(Data, SourcePtr^ shl Bits);
       Inc(Bits, 8);
-      while Bits >= CodeSize do
+      while (Bits >= CodeSize) and (UnpackedSize > 0) do
       begin
         Code := Data and CodeMask;
         Data := Data shr CodeSize;
         Dec(Bits, CodeSize);
-        if Code = EOICode then Break;
+        // End of information, or a code that is not in the table yet
+        lEndOfData := (Code = EOICode) or (Code > FreeCode)
+                      or ((OldCode = 4096) and (Code > ClearCode));
+        if lEndOfData then Break;
         if Code = ClearCode then
         begin
           CodeSize := FInitialCodeSize + 1;
@@ -709,7 +742,6 @@ begin
           OldCode := 4096;
           Continue;
         end;
-        if Code > FreeCode then Break;
         if OldCode = 4096 then
         begin
           FirstChar := Suffix[Code];
@@ -735,21 +767,27 @@ begin
         FirstChar := Suffix[Code];
         StackPointer^ := FirstChar;
         Inc(StackPointer);
-        Prefix[FreeCode] := OldCode;
-        Suffix[FreeCode] := FirstChar;
-        if (FreeCode = CodeMask) and
-           (CodeSize < 12) then
+        if FreeCode < 4096 then
         begin
-          Inc(CodeSize);
-          CodeMask := (1 shl CodeSize) - 1;
+          Prefix[FreeCode] := OldCode;
+          Suffix[FreeCode] := FirstChar;
+          if (FreeCode = CodeMask) and
+             (CodeSize < 12) then
+          begin
+            Inc(CodeSize);
+            CodeMask := (1 shl CodeSize) - 1;
+          end;
+          Inc(FreeCode);
         end;
-        if FreeCode < 4095 then Inc(FreeCode);
         OldCode := InCode;
         repeat
           Dec(StackPointer);
-          Target^ := StackPointer^;
-          Inc(Target);
-          Dec(UnpackedSize);
+          if UnpackedSize > 0 then
+          begin
+            Target^ := StackPointer^;
+            Inc(Target);
+            Dec(UnpackedSize);
+          end;
         until StackPointer = @Stack;
       end;
       Inc(SourcePtr);
@@ -836,14 +874,14 @@ var
   Identifier : string[11];
   Data : packed array[0..2] of byte;
 begin
-  Stream.Read(BlockSize,1);
+  if Stream.Read(BlockSize,1) <> 1 then Exit;
   if BlockSize = 11 then
   begin
     SetLength(Identifier,11);
     if Stream.Read(Identifier[1],11) <> 11 then Exit;
     if Identifier = 'NETSCAPE2.0' then
     begin
-      Stream.Read(BlockSize,1);
+      if Stream.Read(BlockSize,1) <> 1 then Exit;
       if (BlockSize >= 3) and (Stream.Read(Data,3) = 3) then
       begin
         FLoopCount:=Data[1] or (Data[2] shl 8);
@@ -891,32 +929,34 @@ var
   Labels,
   SkipByte : byte;
 begin
-  Stream.read(Introducer,1);
+  if Stream.read(Introducer,1) <> 1 then Exit($3B);
   if Introducer = $21 then
   begin
-     Stream.read(Labels,1);
+     if Stream.read(Labels,1) <> 1 then Exit($3B);
      Case Labels of
        $FF :         // Application Extension block
             ReadLoopCount(Stream);
        $FE :         // Comment Extension block
             while Stream.Position < Stream.Size do
             begin
-              if Stream.Read(SkipByte, 1) <> 1 then Break;
+              if Stream.Read(SkipByte, 1) <> 1 then Exit($3B);
               if SkipByte = 0 then Break;
               Stream.Seek(SkipByte, soFromCurrent);
             end;
        $F9 :         // Graphics Control Extension block
             begin
-              Stream.Read(FGraphicsCtrlExt, SizeOf(FGraphicsCtrlExt));
-              FGraphCtrlExt:=True;
+              if Stream.Read(FGraphicsCtrlExt, SizeOf(FGraphicsCtrlExt)) = SizeOf(FGraphicsCtrlExt) then
+                FGraphCtrlExt:=True
+              else
+                Exit($3B);
             end;
        $01 :        // Plain Text Extension block
             begin
-              Stream.Read(SkipByte, 1);
+              if Stream.Read(SkipByte, 1) <> 1 then Exit($3B);
               Stream.Seek(SkipByte, soFromCurrent);
               while Stream.Position < Stream.Size do
               begin
-                if Stream.Read(SkipByte, 1) <> 1 then Break;
+                if Stream.Read(SkipByte, 1) <> 1 then Exit($3B);
                 if SkipByte = 0 then Break;
                 Stream.Seek(SkipByte, soFromCurrent);
               end;
@@ -951,6 +991,9 @@ begin
   FreeAndNil(FGlobalPalette);
   FreeAndNil(FCanvas);
   FreeAndNil(FRestore);
+  FillChar(FHeader, SizeOf(FHeader), 0);
+  FWidth:=0;
+  FHeight:=0;
   FLoopCount:=0;
   FLoopFound:=False;
 end;

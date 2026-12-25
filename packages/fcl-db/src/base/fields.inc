@@ -453,10 +453,11 @@ end;
   ---------------------------------------------------------------------}
 
 Const
-  SBCD = 'BCD';
   SBoolean = 'Boolean';
+  SCurrency = 'Currency';
   SDateTime = 'TDateTime';
   SFloat = 'Float';
+  SGuid = 'Guid';
   SInteger = 'Integer';
   SLargeInt = 'LargeInt';
   SLongWord = 'LongWord';
@@ -607,7 +608,7 @@ end;
 
 function TField.GetAsBCD: TBCD;
 begin
-  raise AccessError(SBCD);
+  Result := StrToBCD(GetAsString);
 end;
 
 function TField.GetAsBoolean: Boolean;
@@ -646,6 +647,11 @@ begin
   raise AccessError(SDateTime);
 end;
 
+function TField.GetAsGuid: TGUID;
+begin
+  raise AccessError(SGuid);
+end;
+
 function TField.GetAsSingle: Single;
 begin
   Result := GetAsFloat;
@@ -654,6 +660,11 @@ end;
 function TField.GetAsLargeInt: Largeint;
 begin
   Raise AccessError(SLargeInt);
+end;
+
+function TField.GetAsLargeUInt: LargeUInt;
+begin
+  Result := LargeUInt(GetAsLargeInt);
 end;
 
 function TField.GetAsLongint: Longint;
@@ -809,6 +820,12 @@ begin
     end
   else
     Result:=FDataset.GetFieldData(Self,Buffer,NativeFormat);
+end;
+
+function TField.GetSize: Integer;
+
+begin
+  Result:=FSize;
 end;
 
 function TField.GetDataSize: Integer;
@@ -1000,8 +1017,12 @@ begin
 end;
 
 procedure TField.SetAsBCD(const AValue: TBCD);
+var
+  C: Currency;
 begin
-  Raise AccessError(SBCD);
+  if not BCDToCurr(AValue, C) then
+    raise AccessError(SCurrency);
+  SetAsCurrency(C);
 end;
 
 procedure TField.SetAsBytes(const AValue: TBytes);
@@ -1037,6 +1058,11 @@ begin
   Raise AccessError(SFloat);
 end;
 
+procedure TField.SetAsGuid(const AValue: TGUID);
+begin
+  raise AccessError(SGuid);
+end;
+
 procedure TField.SetAsVariant(const AValue: variant);
 
 begin
@@ -1070,6 +1096,11 @@ end;
 procedure TField.SetAsLargeInt(AValue: Largeint);
 begin
   Raise AccessError(SLargeInt);
+end;
+
+procedure TField.SetAsLargeUInt(AValue: LargeUInt);
+begin
+  SetAsLargeInt(LargeInt(AValue));
 end;
 
 procedure TField.SetAsString(const AValue: string);
@@ -1410,6 +1441,17 @@ begin
   Result:=StrToFloat(GetAsString);
 end;
 
+function TStringField.GetAsGuid: TGUID;
+var
+  S: string;
+begin
+  S := GetAsString;
+  if S = '' then
+    Result := Default(TGUID)
+  else
+    Result := StringToGUID(S);
+end;
+
 function TStringField.GetAsInteger: Longint;
 
 begin
@@ -1420,6 +1462,11 @@ function TStringField.GetAsLargeInt: Largeint;
 
 begin
   Result:=StrToInt64(GetAsString);
+end;
+
+function TStringField.GetAsLargeUInt: LargeUInt;
+begin
+  Result:=StrToQWord(GetAsString);
 end;
 
 function TStringField.GetAsLongWord: LongWord;
@@ -1534,6 +1581,11 @@ begin
   SetCodePage(AValue, FCodePage, False);
 end;
 
+procedure TStringField.SetAsBCD(const AValue: TBCD);
+begin
+  SetAsString(BCDToStr(AValue));
+end;
+
 procedure TStringField.SetAsBoolean(AValue: Boolean);
 
 begin
@@ -1555,6 +1607,11 @@ begin
   SetAsString(FloatToStr(AValue));
 end;
 
+procedure TStringField.SetAsGuid(const AValue: TGUID);
+begin
+  SetAsString(GUIDToString(AValue));
+end;
+
 procedure TStringField.SetAsInteger(AValue: Longint);
 
 begin
@@ -1565,6 +1622,11 @@ procedure TStringField.SetAsLargeInt(AValue: Largeint);
 
 begin
   SetAsString(IntToStr(AValue));
+end;
+
+procedure TStringField.SetAsLargeUInt(AValue: LargeUInt);
+begin
+  SetAsString(UIntToStr(AValue));
 end;
 
 procedure TStringField.SetAsLongWord(AValue: LongWord);
@@ -2182,8 +2244,12 @@ begin
 end;
 
 function TLongWordField.GetAsString: string;
+var L : LongWord;
 begin
-  Result:=IntToStr(GetAsLongWord);
+  If GetValue(L) then
+    Result:=IntToStr(L)
+  else
+    Result:='';
 end;
 
 function TLongWordField.GetAsVariant: variant;
@@ -3231,6 +3297,9 @@ end;
 
 { TBinaryField }
 
+const
+  GuidTextLength = 38;
+
 class procedure TBinaryField.CheckTypeSize(AValue: Longint);
 
 begin
@@ -3244,6 +3313,26 @@ function TBinaryField.GetAsBytes: TBytes;
 begin
   if not GetValue(Result) then
     SetLength(Result, 0);
+end;
+
+// A GUID is stored as its 16 bytes, or as its text with one or two bytes per character
+function TBinaryField.GetAsGuid: TGUID;
+var
+  B: TBytes;
+begin
+  B := GetAsBytes;
+  case Length(B) of
+    0:
+      Result := Default(TGUID);
+    SizeOf(TGUID):
+      Move(B[0], Result, SizeOf(TGUID));
+    GuidTextLength:
+      Result := StringToGUID(GetAsAnsiString);
+    GuidTextLength * SizeOf(WideChar):
+      Result := StringToGUID(GetAsUnicodeString);
+  else
+    Result := inherited GetAsGuid;
+  end;
 end;
 
 function TBinaryField.GetAsUnicodeString: Unicodestring;
@@ -3359,6 +3448,26 @@ begin
   SetData(P, True)
 end;
 
+
+procedure TBinaryField.SetAsGuid(const AValue: TGUID);
+var
+  B: TBytes;
+begin
+  case Size of
+    SizeOf(TGUID):
+      begin
+      SetLength(B, SizeOf(TGUID));
+      Move(AValue, B[0], SizeOf(TGUID));
+      SetAsBytes(B);
+      end;
+    GuidTextLength:
+      SetAsAnsiString(GUIDToString(AValue));
+    GuidTextLength * SizeOf(WideChar):
+      SetAsUnicodeString(GUIDToString(AValue));
+  else
+    inherited SetAsGuid(AValue);
+  end;
+end;
 
 procedure TBinaryField.SetAsAnsiString(const AValue: ansistring);
 var B : TBytes;
@@ -4241,27 +4350,9 @@ begin
     DatabaseErrorFmt(SInvalidFieldSize,[AValue]);
 end;
 
-function TGuidField.GetAsGuid: TGUID;
-const
-  nullguid: TGUID = '{00000000-0000-0000-0000-000000000000}';
-var
-  S: string;
-begin
-  S := GetAsString;
-  if S = '' then
-    Result := nullguid
-  else
-    Result := StringToGuid(S);
-end;
-
 function TGuidField.GetDefaultWidth: LongInt;
 begin
   Result := 38;
-end;
-
-procedure TGuidField.SetAsGuid(const AValue: TGUID);
-begin
-  SetAsString(GuidToString(AValue));
 end;
 
 { TVariantField }
@@ -4507,6 +4598,18 @@ constructor TADTField.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   SetDataType(ftADT);
+end;
+
+function TADTField.GetSize: Integer;
+
+var
+  i: Integer;
+
+begin
+  Result:=FieldCount;
+  for i:=0 to FieldCount-1 do
+    if Fields[i].DataType=ftADT then
+      Inc(Result,Fields[i].Size);
 end;
 
 { TDataSetField }

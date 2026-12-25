@@ -38,7 +38,6 @@ unit cpupara;
         function push_addr_param(varspez: tvarspez; def: tdef; calloption: tproccalloption): boolean; override;
         function ret_in_param(def: tdef; pd: tabstractprocdef): boolean; override;
 
-        procedure getcgtempparaloc(list: TAsmList; pd : tabstractprocdef; nr: longint; var cgpara: tcgpara); override;
         function create_paraloc_info(p: tabstractprocdef; side: tcallercallee): longint; override;
         function create_varargs_paraloc_info(p: tabstractprocdef; side: tcallercallee; varargspara: tvarargsparalist): longint; override;
         function get_funcretloc(p : tabstractprocdef; side: tcallercallee; forcetempdef: tdef): tcgpara;override;
@@ -66,42 +65,6 @@ implementation
     function tcpuparamanager.get_volatile_registers_fpu(calloption: tproccalloption): tcpuregisterset;
       begin
         result:=[RS_F0..RS_F31]-[RS_F24..RS_F31];
-      end;
-
-    procedure tcpuparamanager.getcgtempparaloc(list: TAsmList; pd : tabstractprocdef; nr: longint; var cgpara: tcgpara);
-      var
-        paraloc: pcgparalocation;
-        psym: tparavarsym;
-        pdef: tdef;
-      begin
-        psym:=tparavarsym(pd.paras[nr-1]);
-        pdef:=psym.vardef;
-        if push_addr_param(psym.varspez,pdef,pd.proccalloption) then
-          pdef:=cpointerdef.getreusable_no_free(pdef);
-        cgpara.reset;
-        cgpara.size := def_cgsize(pdef);
-        cgpara.intsize := tcgsize2size[cgpara.size];
-        cgpara.alignment := get_para_align(pd.proccalloption);
-        cgpara.def:=pdef;
-        paraloc := cgpara.add_location;
-        with paraloc^ do
-          begin
-            size := def_cgsize(pdef);
-            def := pdef;
-            if (nr <= 8) then
-              begin
-                if (nr = 0) then
-                  internalerror(2022111916);
-                loc := LOC_REGISTER;
-                register := newreg(R_INTREGISTER, RS_R4 + nr-1, R_SUBWHOLE);
-              end
-            else
-              begin
-                loc := LOC_REFERENCE;
-                paraloc^.reference.index := NR_STACK_POINTER_REG;
-                reference.offset := sizeof(aint) * (nr - 9);
-              end;
-          end;
       end;
 
     function getparaloc(p: tdef): tcgloc;
@@ -403,6 +366,11 @@ implementation
           else
             internalerror(2022111921);
 
+        { the ABI requires that 32 bit integers are passed sign extended in
+          registers, even if they are unsigned }
+        if (loc=LOC_REGISTER) and (paracgsize=OS_32) and
+           (paradef.typ in [orddef,enumdef,setdef]) then
+          alllocdef:=s32inttype;
         if not assigned(alllocdef) then
           locdef:=paradef
         else

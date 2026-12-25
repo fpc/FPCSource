@@ -18,6 +18,8 @@ type
     function Make(aGray: Boolean; aDepth: Word; aAlpha: Boolean; aWidth, aHeight: Integer): TFPCustomImage;
     // Checks that the colour stored at (1,1) comes back as expected.
     procedure CheckStore(const aMessage: String; aImage: TFPCustomImage; const aStored, aExpected: TFPColor);
+    procedure SetNegativeSize;
+    procedure SetWrappingSize;
   published
     procedure TestTheClassForEachDescriptor;
     procedure TestEachClassReportsItsDescriptor;
@@ -33,6 +35,8 @@ type
     procedure TestGrayImagesStoreTheLumaOfAColor;
     procedure TestANewCompactImageIsBlack;
     procedure TestGrowingKeepsThePixels;
+    procedure TestNegativeSizeRaises;
+    procedure TestWrappingSizeRaises;
     procedure TestMinimumOfAGrayOpaqueEightBitImage;
     procedure TestMinimumOfAColorImage;
     procedure TestMinimumOfATranslucentImage;
@@ -247,6 +251,54 @@ begin
         Inc(lDepth, 8);
         end;
       end;
+end;
+
+
+procedure TTestCompactImg.SetNegativeSize;
+
+var
+  lImage: TFPCustomImage;
+
+begin
+  lImage := Make(False, 16, True, 2, 2);
+  try
+    lImage.SetSize(-1, -1);
+  finally
+    lImage.Free;
+  end;
+end;
+
+
+procedure TTestCompactImg.SetWrappingSize;
+
+var
+  lImage: TFPCustomImage;
+
+begin
+  lImage := Make(False, 16, True, 2, 2);
+  try
+{$ifdef CPU64}
+    lImage.SetSize(2147352580, 1073807362);
+{$else}
+    lImage.SetSize(16385, 32768);
+{$endif}
+  finally
+    lImage.Free;
+  end;
+end;
+
+
+procedure TTestCompactImg.TestNegativeSizeRaises;
+
+begin
+  AssertRaises('A negative size raises', FPImageException, @SetNegativeSize);
+end;
+
+
+procedure TTestCompactImg.TestWrappingSizeRaises;
+
+begin
+  AssertRaises('A size whose byte count wraps around raises', EOutOfMemory, @SetWrappingSize);
 end;
 
 

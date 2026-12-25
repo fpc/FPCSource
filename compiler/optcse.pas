@@ -862,6 +862,13 @@ unit optcse;
           { x87 consts would end up in memory, so loading them in temps. makes no sense }
           and use_vectorfpu(n.resultdef)
 {$endif x86}
+          { a real constant whose address or the address of a part of it might
+            be taken (e.g. it is passed to a constref parameter of an inlined
+            routine) must stay in memory: a temp which might be put into a
+            register results in an internal error or in storing the register
+            into memory for each use; make_not_regable marks such a constant,
+            inlining copies the mark }
+          and not(nf_address_taken in n.flags)
           ) or
           CSEOnReference(n) then
           begin
@@ -902,7 +909,9 @@ unit optcse;
         hp: tnode;
       begin
         result:=fen_true;
-        if tnode(pconstentry(arg)^.valuenode).isequal(n) then
+        if tnode(pconstentry(arg)^.valuenode).isequal(n) and
+          { see collectconsts, isequal ignores the flags }
+          not((n.nodetype=realconstn) and (nf_address_taken in n.flags)) then
           begin
             { shall we take the address? }
             if CSEOnReference(pconstentry(arg)^.valuenode) then
@@ -983,11 +992,16 @@ unit optcse;
         rootblock:=nil;
         { estimate how many int registers can be used }
         if pi_do_call in current_procinfo.flags then
-          max_int_regs_assigned:=length(paramanager.get_saved_registers_int(current_procinfo.procdef.proccalloption))
-          { we store only addresses, so take care of the relation between address sizes and register sizes }
-            div max(sizeof(PtrUInt) div sizeof(ALUUInt),1)
-          { heuristics, just use a quarter of all registers at maximum }
-            div 4
+          begin
+            max_int_regs_assigned:=length(paramanager.get_saved_registers_int(current_procinfo.procdef.proccalloption))
+            { we store only addresses, so take care of the relation between address sizes and register sizes }
+              div max(sizeof(PtrUInt) div sizeof(ALUUInt),1);
+            { heuristics, just use half of all registers at maximum if there are enough, else only a quarter }
+            if max_int_regs_assigned>=8 then
+              max_int_regs_assigned:=max_int_regs_assigned div 2
+            else
+              max_int_regs_assigned:=max_int_regs_assigned div 4;
+          end
         else
           max_int_regs_assigned:=max(first_int_imreg div 4,1);
 {$if defined(x86) or defined(aarch64) or defined(arm)}
@@ -1020,7 +1034,7 @@ unit optcse;
                 then
                   begin
                     if fpu_regs_assigned>=max_fpu_regs_assigned then
-                      break;
+                      continue;
                     old_current_filepos:=current_filepos;
                     current_filepos:=current_procinfo.entrypos;
                     if not(assigned(createblock)) then
@@ -1045,7 +1059,7 @@ unit optcse;
                 then
                   begin
                     if int_regs_assigned>=max_int_regs_assigned then
-                      break;
+                      continue;
                     old_current_filepos:=current_filepos;
                     current_filepos:=current_procinfo.entrypos;
                     if not(assigned(createblock)) then

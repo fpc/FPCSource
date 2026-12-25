@@ -2507,6 +2507,7 @@ var
   {$endif}
   {$ifdef cpucapabilities}
   cf   : tcpuflags;
+  cputype : tcputype;
   cpuflagsstr,
   extrasettings : string;
   {$endif cpucapabilities}
@@ -2726,54 +2727,33 @@ begin
          begin
            s:=upper(copy(more,j+1));
 {$ifdef cpucapabilities}
-           { find first occurrence of + or - }
-
-  {$ifdef x86_64}
-           { Workaround - don't remove the "-" signs from ICELAKE-CLIENT,
-             ICELAKE-SERVER, SKYLAKE-X, X86-64 and X86-64-V1 etc. }
-           if (Copy(s,1,8)='ICELAKE-') and
-             (
-               (Copy(s,9,6)='CLIENT') or
-               (Copy(s,9,6)='SERVER')
-             ) then
+           { capabilities follow the type, each with a + or a -; the name of a type
+             can hold these itself (ARMV8.1-A, X86-64-V3, ISAA+), so the longest
+             that fits is taken; without a name it is cpu_none's empty one }
+           extrasettings:='';
+           l:=-1;
+           for cputype in tcputype do
+             if (length(cputypestr[cputype])>l) and
+                (Copy(s,1,length(cputypestr[cputype]))=cputypestr[cputype]) and
+                ((length(s)=length(cputypestr[cputype])) or
+                 (s[length(cputypestr[cputype])+1] in ['+','-'])) then
+               l:=length(cputypestr[cputype]);
+           if l>=0 then
              begin
-               extrasettings:=Copy(s,15,Length(s));
-               deletepos:=PosCharset(['+','-'],extrasettings);
-             end
-           else if (Copy(s,1,9)='SKYLAKE-X') or
-             ((Copy(s,1,8)='X86-64-V') and (s[9] in ['1','2','3','4'])) then
-             begin
-               extrasettings:=Copy(s,10,Length(s));
-               deletepos:=PosCharset(['+','-'],extrasettings);
-             end
-           else if (Copy(s,1,6)='X86-64') then
-             begin
-               extrasettings:=Copy(s,7,Length(s));
-               deletepos:=PosCharset(['+','-'],extrasettings);
-             end
-           else
-  {$endif x86_64}
-             deletepos:=PosCharset(['+','-'],s);
-
-           if deletepos<>0 then
-             begin
-               extrasettings:=Copy(s,deletepos,Length(s));
-               Delete(s,deletepos,Length(s));
-              end
-           else
-             extrasettings:='';
+               extrasettings:=Copy(s,l+1,Length(s));
+               Delete(s,l+1,Length(s));
+             end;
 {$endif cpucapabilities}
            if not(Setcputype(s,init_settings)) then
              IllegalPara(opt);
 {$ifdef cpucapabilities}
            while extrasettings<>'' do
              begin
+               includecapability:=extrasettings[1]='+';
                Delete(extrasettings,1,1);
-               includecapability:=true;
                deletepos:=PosCharset(['+','-'],extrasettings);
                if deletepos<>0 then
                  begin
-                   includecapability:=extrasettings[deletepos]='+';
                    s:=Copy(extrasettings,1,deletepos-1);
                    Delete(extrasettings,1,deletepos-1);
                  end
@@ -2785,13 +2765,12 @@ begin
                for cf in tcpuflags do
                  begin
                    Str(cf,cpuflagsstr);
-                   { expect that the cpuflagsstr i.e. the enum as well contains _HAS_ }
-                   if Pos('_HAS_',cpuflagsstr)<>0 then
+                   { some are internal, e.g. CPUAVR_2_BYTE_PC }
+                   if Pos('_HAS_',cpuflagsstr)=0 then
+                     continue;
                    { get rid of prefix including _HAS_ }
-                     Delete(cpuflagsstr,1,Pos('_HAS_',cpuflagsstr)+4)
-                   else
-                     Internalerror(2021110601);
-                   if s=cpuflagsstr then
+                   Delete(cpuflagsstr,1,Pos('_HAS_',cpuflagsstr)+4);
+                   if s=upper(cpuflagsstr) then
                      begin
                        if includecapability then
                          Include(cpu_capabilities[init_settings.cputype],cf)
@@ -5554,6 +5533,13 @@ begin
         init_settings.fputype:=fpu_soft;
       if not(init_settings.fputype in [fpu_none,fpu_soft,fpu_libgcc]) then
         Message2(option_unsupported_fpu,fputypestr[init_settings.fputype],'Thumb');
+      { this code depends on the divided syntax, in which an instruction without the
+        postfix S can set the flags; clang supports the unified syntax only }
+      if target_asm.id=as_clang_gas then
+        begin
+          Message2(option_valgrind_heaptrc_mismatch,'-Aas-clang','-CITHUMB');
+          StopOptions(1);
+        end;
 {$if defined(FPC_ARMEL) or defined(FPC_ARMHF)}
       target_info.llvmdatalayout:='e-p:32:32:32-i1:8:32-i8:8:32-i16:16:32-i32:32:32-i64:64:64-f32:32:32-f64:64:64-v64:64:64-v128:64:128-a0:0:32-n32-S64';
 {$else FPC_ARMAL or FPC_ARMHF}

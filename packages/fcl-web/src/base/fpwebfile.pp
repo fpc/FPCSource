@@ -434,7 +434,7 @@ function TFPCustomFileModule.GetDirectoryListing(const aDir, aBaseURL: String): 
 Var
   lRec : TSearchRec;
   lDirs,lFiles : TStringList;
-  S,lTitle : String;
+  S,lTitle,lSafeBase : String;
   B : TStringBuilder;
 
 begin
@@ -468,10 +468,11 @@ begin
       B.Append('<li><a href="../">../</a></li>'+sLineBreak);
     // Percent-encode each name for the href. '%' is marked unsafe so a literal '%'
     // in a name round-trips through GetRequestFileName's HTTPDecode.
+    lSafeBase:=EncHTML(aBaseURL);
     For S in lDirs do
-      B.Append('<li><a href="'+aBaseURL+HTTPEncode(S,[Ord('%')],False)+'/">'+EncHTML(S)+'/</a></li>'+sLineBreak);
+      B.Append('<li><a href="'+lSafeBase+HTTPEncode(S,[Ord('%')],False)+'/">'+EncHTML(S)+'/</a></li>'+sLineBreak);
     For S in lFiles do
-      B.Append('<li><a href="'+aBaseURL+HTTPEncode(S,[Ord('%')],False)+'">'+EncHTML(S)+'</a></li>'+sLineBreak);
+      B.Append('<li><a href="'+lSafeBase+HTTPEncode(S,[Ord('%')],False)+'">'+EncHTML(S)+'</a></li>'+sLineBreak);
     B.Append('</ul>'+sLineBreak+'</body>'+sLineBreak+'</html>'+sLineBreak);
     Result:=B.ToString;
   finally
@@ -521,6 +522,8 @@ begin
     lBase:=Copy(lBase,1,P-1);
   if lBase='' then
     lBase:='/';
+  if lBase[1]<>'/' then
+    lBase:='/'+lBase;
   lBase:=IncludeHTTPPathDelimiter(lBase);
   PrepareResponse(aResponse);
   if aResponse.ContentSent then

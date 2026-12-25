@@ -133,8 +133,8 @@ Const
         ESysPROTO               = 92;           { Protocol error }
 
         ESysNOMEDIUM            = 93;           { linux }
-        ESysUNUSED94            = 94;
-        ESysUNUSED95            = 95;
+        ESysNOTRECOVERABLE      = 94;           { State not recoverable }
+        ESysOWNERDEAD           = 95;           { Previous owner died }
         ESysUNUSED96            = 96;
         ESysUNUSED97            = 97;
         ESysUNUSED98            = 98;

@@ -724,13 +724,13 @@ end;
 
 Function PPP_CONTROL(const p): __u8;
 begin
-  Result:=P__u8(Cardinal(@p) + SizeOf(__u8))^;
+  Result:=P__u8(PtrUInt(@p) + SizeOf(__u8))^;
 end;
 
 Function PPP_PROTOCOL(const p): __u16;
 begin
-  Result:=P__u8(Cardinal(@p) + SizeOf(__u8)*2)^ shl 8;
-  Result:=Result + P__u8(Cardinal(@p) + SizeOf(__u8)*3)^
+  Result:=P__u8(PtrUInt(@p) + SizeOf(__u8)*2)^ shl 8;
+  Result:=Result + P__u8(PtrUInt(@p) + SizeOf(__u8)*3)^
 end;
 
 Function CCP_CODE(dp: Pointer): Byte;

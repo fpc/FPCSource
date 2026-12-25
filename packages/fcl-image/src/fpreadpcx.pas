@@ -165,8 +165,12 @@ begin
       raise FPImageException.CreateFmt('Unsupported PCX layout: %d bits, %d planes', [BitsPerPixel, ColorPlanes]);
     BytesPerPixel := BitsPerPixel * ColorPlanes;
     FCompressed   := Encoding = 1;
+    if (XMax < XMin) or (YMax < YMin) then
+      raise FPImageException.Create('Invalid PCX dimensions');
     Img.Width     := XMax - XMin + 1;
     Img.Height    := YMax - YMin + 1;
+    if BytesPerLine < (Int64(Img.Width) * BitsPerPixel + 7) div 8 then
+      raise FPImageException.Create('PCX BytesPerLine smaller than image width');
 
     Img.ResolutionUnit:=ruPixelsPerInch;
     Img.ResolutionX :=HRes;

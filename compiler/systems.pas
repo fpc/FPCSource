@@ -265,7 +265,8 @@ interface
        system_any = system_none;
 
        systems_wince = [system_arm_wince,system_i386_wince];
-       systems_android = [system_arm_android, system_aarch64_android, system_i386_android, system_x86_64_android, system_mipsel_android];
+       systems_android = [system_arm_android, system_aarch64_android, system_i386_android, system_x86_64_android, system_mipsel_android,
+                          system_riscv64_android];
        systems_linux = [system_i386_linux,system_x86_64_linux,system_powerpc_linux,system_powerpc64_linux,
                        system_arm_linux,system_sparc_linux,system_sparc64_linux,system_m68k_linux,
                        system_x86_6432_linux,system_mipseb_linux,system_mipsel_linux,system_aarch64_linux,
@@ -473,7 +474,8 @@ interface
 
        { all systems where a value parameter passed by reference must be copied
          on the caller side rather than on the callee side }
-       systems_caller_copy_addr_value_para = [system_aarch64_ios,system_aarch64_iphonesim,system_aarch64_darwin,system_aarch64_linux,system_aarch64_win64,system_aarch64_freebsd];
+       systems_caller_copy_addr_value_para = [system_aarch64_ios,system_aarch64_iphonesim,system_aarch64_darwin,system_aarch64_linux,system_aarch64_win64,system_aarch64_freebsd,
+         system_aarch64_android,system_aarch64_embedded];
 
        { all PPC ABIs that use a TOC register to address globals }
        abis_ppc_toc = [
@@ -1231,7 +1233,11 @@ begin
 {$endif riscv32}
 
 {$ifdef riscv64}
-  default_target(system_riscv64_linux);
+  {$ifdef cpuriscv64}
+    default_target(source_info.system);
+  {$else cpuriscv64}
+    default_target(system_riscv64_linux);
+  {$endif cpuriscv64}
 {$endif riscv64}
 
 {$ifdef xtensa}

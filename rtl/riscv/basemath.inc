@@ -109,6 +109,57 @@ procedure ClearAllExceptions(RaisePending: Boolean);
     softfloat_exception_flags:=[];
     clearfflags;
   end;
+
+
+{$define FPC_MATH_HAS_EXCEPTION_FLAGS}
+
+{ only writes fflags, so unlike SetNativeFPUControlWord it does not change the
+  default FPU state of new threads }
+procedure setfflags(flags: sizeuint); nostackframe; assembler;
+  asm
+    fsflags a0
+  end;
+
+
+function GetExceptions: TArithmeticExceptions;
+  var
+    fflags: sizeuint;
+  begin
+    Result:=softfloat_exception_flags;
+    fflags:=GetNativeFPUControlWord.cw;
+    if (fflags and fpu_nv)<>0 then
+      Include(Result,exInvalidOp);
+    if (fflags and fpu_dz)<>0 then
+      Include(Result,exZeroDivide);
+    if (fflags and fpu_of)<>0 then
+      Include(Result,exOverflow);
+    if (fflags and fpu_uf)<>0 then
+      Include(Result,exUnderflow);
+    if (fflags and fpu_nx)<>0 then
+      Include(Result,exPrecision);
+  end;
+
+
+function SetExceptions(const Exceptions: TArithmeticExceptions): TArithmeticExceptions;
+  var
+    fflags: sizeuint;
+  begin
+    Result:=GetExceptions;
+    fflags:=0;
+    if exInvalidOp in Exceptions then
+      fflags:=fflags or fpu_nv;
+    if exZeroDivide in Exceptions then
+      fflags:=fflags or fpu_dz;
+    if exOverflow in Exceptions then
+      fflags:=fflags or fpu_of;
+    if exUnderflow in Exceptions then
+      fflags:=fflags or fpu_uf;
+    if exPrecision in Exceptions then
+      fflags:=fflags or fpu_nx;
+    setfflags(fflags);
+    { fflags has no denormal flag, keep it in software }
+    softfloat_exception_flags:=Exceptions*[exDenormalized];
+  end;
 {$else}
 function GetRoundMode: TFPURoundingMode;
   begin

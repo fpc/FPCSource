@@ -2276,6 +2276,9 @@ end;
 procedure fpc_Read_Text_Char_intern(var f : Text; out c: AnsiChar); iocheck; [external name 'FPC_READ_TEXT_CHAR'];
 
 
+var
+  EolnBufVar : AnsiChar;
+
 function fpc_GetBuf_Text(var f : Text) : pansichar; iocheck; compilerproc;
 Begin
   if TextRec(f).mode=fmOutput then
@@ -2283,12 +2286,19 @@ Begin
       Result:=@TextRec(f).Bufptr^[TextRec(f).BufPos];
       exit;
     end;
-  Result:=@TextRec(f).Bufptr^[TextRec(f).BufEnd];
+  { the buffer variable is a space at an end-of-line (ISO 7185, 6.4.3.5), use a
+    separate variable, as eoln needs the unchanged buffer;
+    set it each time, as the program might have assigned a value to it; such a
+    value is lost, though ISO 7185 requires to keep it till the next get/read }
+  EolnBufVar:=' ';
+  Result:=@EolnBufVar;
   If not CheckRead(f) then
     exit;
+  { at the end of the file, a missing end-of-line is implied }
   If TextRec(f).BufPos>=TextRec(f).BufEnd Then
     exit;
-  Result:=@TextRec(f).Bufptr^[TextRec(f).BufPos];
+  if not(TextRec(f).Bufptr^[TextRec(f).BufPos] in [#10,#13,#26]) then
+    Result:=@TextRec(f).Bufptr^[TextRec(f).BufPos];
 end;
 
 

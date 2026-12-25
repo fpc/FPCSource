@@ -210,6 +210,26 @@ unit raatt;
         len : longint;
         srsym : tsym;
         srsymtable : TSymtable;
+
+{$ifdef aarch64}
+      { reads a real number (fmov d0, #1.5) from its point or its exponent on }
+      procedure GetReal;
+        begin
+          if c='.' then
+            repeat
+              actasmpattern:=actasmpattern+c;
+              c:=current_scanner.asmgetchar;
+            until not(c in ['0'..'9']);
+          if upcase(c)='E' then
+            repeat
+              actasmpattern:=actasmpattern+c;
+              c:=current_scanner.asmgetchar;
+            until not(c in ['0'..'9']) and
+              not((c in ['+','-']) and (upcase(actasmpattern[length(actasmpattern)])='E'));
+          actasmtoken:=AS_REALNUM;
+        end;
+{$endif aarch64}
+
       begin
         c:=current_scanner.c;
         { save old token and reset new token }
@@ -343,6 +363,7 @@ unit raatt;
              amo* instructions contain a postfix with size, and optionally memory ordering
              fence* can contain memory type identifier
              floating point instructions contain size, and optionally rounding mode
+             vector instructions contain the kinds of their operands, vsext.vf2
            }
            case c of
              '.':
@@ -350,7 +371,7 @@ unit raatt;
                  repeat
                    actasmpattern:=actasmpattern+c;
                    c:=current_scanner.asmgetchar;
-                 until not(c in ['a'..'z','A'..'Z','.']);
+                 until not(c in ['a'..'z','A'..'Z','0'..'9','.']);
                end;
            end;
 {$endif riscv}
@@ -516,6 +537,14 @@ unit raatt;
                     c:=current_scanner.asmgetchar;
                   end;
                  actasmpattern[0]:=chr(len);
+{$ifdef aarch64}
+                 if (c='.') or
+                    (upcase(c)='E') then
+                   begin
+                     GetReal;
+                     exit;
+                   end;
+{$endif aarch64}
                  actasmpattern:=tostr(ParseVal(actasmpattern,10));
                  actasmtoken:=AS_INTNUM;
                  exit;
@@ -598,20 +627,20 @@ unit raatt;
                        actasmtoken:=AS_INTNUM;
                        exit;
                      end;
-                   '1'..'7': { octal }
+{$ifdef aarch64}
+                   '.','E': { real, e.g. 0.5 }
                      begin
-                       actasmpattern:=actasmpattern + c;
+                       GetReal;
+                       exit;
+                     end;
+{$endif aarch64}
+                   else { octal, zero as well }
+                     Begin
                        while c in ['0'..'7'] do
                         Begin
                           actasmpattern:=actasmpattern + c;
                           c:=current_scanner.asmgetchar;
                         end;
-                       actasmpattern:=tostr(ParseVal(actasmpattern,8));
-                       actasmtoken:=AS_INTNUM;
-                       exit;
-                     end;
-                   else { octal number zero value...}
-                     Begin
                        actasmpattern:=tostr(ParseVal(actasmpattern,8));
                        actasmtoken:=AS_INTNUM;
                        exit;
@@ -877,6 +906,18 @@ unit raatt;
                begin
                  actasmtoken:=AS_MINUS;
                  c:=current_scanner.asmgetchar;
+{$ifdef aarch64}
+                 { the sign of a number: expressions cannot hold a real one }
+                 while c in [' ',#9] do
+                   c:=current_scanner.asmgetchar;
+                 if (prevasmtoken=AS_HASH) and
+                    (c in ['0'..'9']) then
+                   begin
+                     GetToken;
+                     insert('-',actasmpattern,1);
+                     prevasmtoken:=AS_HASH;
+                   end;
+{$endif aarch64}
                  exit;
                end;
 

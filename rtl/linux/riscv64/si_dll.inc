@@ -16,7 +16,9 @@
                         Shared library start/halt
  ******************************************************************************}
 
-procedure _FPC_shared_lib_start(argc : dword;argv,envp : pointer); cdecl; public name 'FPC_SHARED_LIB_START'; public name '_start';
+procedure LibExit; external name 'FPC_LIB_EXIT';
+
+procedure __FPC_shared_lib_start(argc : dword;argv,envp : pointer); cdecl;
   begin
 
     operatingsystem_parameter_argc:=argc;    { Copy the argument count      }
@@ -25,6 +27,19 @@ procedure _FPC_shared_lib_start(argc : dword;argv,envp : pointer); cdecl; public
     initialstkptr:=get_frame;
 
     PASCALMAIN;
+  end;
+
+{ versions of the GNU C library do not look at DT_INIT and DT_FINI on RISC-V: a
+  library starts and stops through .init_array and .fini_array }
+procedure _FPC_shared_lib_start; assembler; nostackframe; public name 'FPC_SHARED_LIB_START'; public name '_start';
+  asm
+    .L_FPC_shared_lib_start:
+    .section ".init_array","aw"
+    .dc.a .L_FPC_shared_lib_start
+    .section ".fini_array","aw"
+    .dc.a LibExit
+    .text
+    jal x0, __FPC_shared_lib_start
   end;
 
 { this routine is only called when the halt() routine of the RTL embedded in

@@ -8299,7 +8299,8 @@ begin
         DisableIsClass;
         if Not AllowMethods then
           ParseExc(nErrRecordPropertiesNotAllowed,SErrRecordPropertiesNotAllowed);
-        ExpectToken(tkIdentifier);
+        // `inline` is a directive, not a reserved word: it can name a property
+        ExpectTokens([tkIdentifier,tkinline]);
         Prop:=ParseProperty(ARec,CurtokenString,v,LastToken=tkclass);
         ARec.Members.Add(Prop);
         Engine.FinishScope(stDeclaration,Prop);
@@ -8342,6 +8343,7 @@ begin
       tkabsolute,
       tkis,
       tkSelf, // Count as field name
+      tkinline,
       tkIdentifier :
         begin
         if (Curtoken=tkGeneric) and AllowVisibility then
@@ -8838,6 +8840,7 @@ begin
       CurSection:=stClassThreadVar;
       end;
     tkabsolute,
+    tkinline,
     tkIdentifier:
      // create the TPasVariable here, so that SourceLineNumber is correct
       if CheckCurTokenIsFinal(aType) then
@@ -9002,7 +9005,7 @@ begin
       curSection:=stNone;
       if not haveClass then
         SaveComments;
-      ExpectIdentifier;
+      ExpectIdentifier([tkinline]);
       PropEl:=ParseProperty(AType,CurtokenString,CurVisibility,HaveClass);
       AType.Members.Add(PropEl);
       Engine.FinishScope(stDeclaration,PropEl);

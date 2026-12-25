@@ -95,6 +95,7 @@ Type
     FOutSize : Cardinal;
     FOutRead : Cardinal;
     FFirstRead : Boolean;
+    FEndCodeRead : Boolean; // the end code was read, nothing after it is part of the data
     FPosition : Int64;
     procedure MoveFromBuffer(Dest: PByte; aCount: Integer);
   Protected
@@ -284,6 +285,8 @@ begin
     Dec(FCodeBufferLength, FCurBitLength);
     FCodeBuffer := FCodeBuffer shr FCurBitLength;
     end;
+  if Result=TiffEoiCode then
+    FEndCodeRead:=True;
 end;
 
 procedure TLZWDecompressionStream.WriteStringFromCode(aCode: integer; AddFirstChar: boolean = false);
@@ -334,6 +337,8 @@ begin
   // Determine a number of bytes we want to read
   FOutSize:=0;
   FOutRead:=0;
+  if FEndCodeRead then
+    exit;
   FillCapacity:=BufferCapacity-8;
   if FFirstRead and (zoTIFFCodes in FOptions) then
     begin

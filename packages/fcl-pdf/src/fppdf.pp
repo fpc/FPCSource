@@ -59,7 +59,7 @@ uses
 
 Const
   { Some popular predefined colors. Channel format is: RRGGBB }
-  clNone    = $1FFFFFFF;   // empty: no color
+  clPDFNone    = $1FFFFFFF;   // empty: no color
   clBlack   = $000000;
   clWhite   = $FFFFFF;
   clBlue    = $0000FF;
@@ -249,6 +249,12 @@ type
     procedure Write(const AStream: TStream); override;
   public
     constructor Create(Const ADocument : TPDFDocument; const AValue: Boolean);overload;
+  end;
+
+  // The PDF null object
+  TPDFNull = class(TPDFDocumentObject)
+  protected
+    procedure Write(const AStream: TStream); override;
   end;
 
 
@@ -977,6 +983,9 @@ type
     { Uses Field.Options, Value, Editable, Alignment, ReadOnly, Required, SetFont, Style. }
     Procedure DrawComboBoxField(const AAnnot: TPDFAnnot; const APosX, APosY, AWidth, AHeight: TPDFFloat;
       const AName: String);
+    { Uses Field.Options, Value (or Values with MultiSelect), Alignment, ReadOnly, Required, SetFont, Style. }
+    Procedure DrawListBoxField(const AAnnot: TPDFAnnot; const APosX, APosY, AWidth, AHeight: TPDFFloat;
+      const AName: String);
     { Radio group: one button per Field.Options string (its export value), Field.Value
       is the selected one. The first button is at APosX/APosY, the next ones follow at
       ADeltaX/ADeltaY steps. Labels are not drawn. Uses ReadOnly, Required and Style too. }
@@ -1274,7 +1283,7 @@ type
     procedure SetColor(AValue: TARGBColor);
   public
     constructor Create;
-    { clNone = no border. When not set: no border, black for radio buttons. }
+    { clPDFNone = no border. When not set: no border, black for radio buttons. }
     property Color: TARGBColor read FColor write SetColor;
     // Width in points, 0 = no border.
     property Size: TPDFFloat read FSize write FSize;
@@ -1295,10 +1304,10 @@ type
     constructor Create;
     destructor Destroy; override;
     { Text color; for check boxes and radio buttons the color of the mark.
-      clNone (default): the page's text color when the field is drawn for text and
+      clPDFNone (default): the page's text color when the field is drawn for text and
       combo box fields, the viewer's default for the marks. }
     property Color: TARGBColor read FColor write FColor;
-    { clNone = transparent. When not set: transparent, white for radio buttons. }
+    { clPDFNone = transparent. When not set: transparent, white for radio buttons. }
     property BackColor: TARGBColor read FBackColor write SetBackColor;
     property Border: TPDFAcroBorder read FBorder;
   end;
@@ -1311,11 +1320,13 @@ type
     FExportValue: String;
     FChecked: Boolean;
     FOptions: TStrings;
+    FValues: TStrings;
     FMaxLen: Integer;
     FReadOnly: Boolean;
     FRequired: Boolean;
     FMultiline: Boolean;
     FEditable: Boolean;
+    FMultiSelect: Boolean;
     FAlignment: TPDFAcroTextAlignment;
     FFontIndex: Integer;          // as given to SetFont, -1 = LastFont
     FFontSize: TPDFFloat;         // as given to SetFont, -1 = LastFont
@@ -1328,9 +1339,11 @@ type
     FDASize: TPDFFloat;           // 0 = the viewer picks the size
     FDAColor: TARGBColor;
     FRadioIndex: Integer;         // radio groups: selected option, -1 = none, resolved when drawn
+    FListIndexes: array of Integer; // list boxes: selected options in ascending order, resolved when drawn
     FStyle: TPDFAcroFieldStyle;
     FObjNum: Integer;             // filled in when written
     procedure SetOptions(AValue: TStrings);
+    procedure SetValues(AValue: TStrings);
   public
     constructor Create;
     destructor Destroy; override;
@@ -1345,14 +1358,16 @@ type
       const ABold: Boolean = False; const AItalic: Boolean = False);
     { Field name (/T), given to Draw*Field. Must be unique in the document. }
     property Name: String read FName;
-    // Initial value of text and combo box fields; selected option of a radio group.
+    // Initial value of text and combo box fields; selected option of a radio group or list box.
     property Value: String read FValue write FValue;
     { "On" state name of check boxes. Not used yet: 'Yes' is always written. }
     property ExportValue: String read FExportValue write FExportValue;
     // Initial state of check boxes.
     property Checked: Boolean read FChecked write FChecked;
-    // Combo box items or radio group export values, copied on assignment.
+    // Combo and list box items or radio group export values, copied on assignment.
     property Options: TStrings read FOptions write SetOptions;
+    // Selected options of a list box with MultiSelect (Value is used otherwise), copied on assignment.
+    property Values: TStrings read FValues write SetValues;
     // 0 = unlimited. Text fields only.
     property MaxLen: Integer read FMaxLen write FMaxLen;
     property ReadOnly: Boolean read FReadOnly write FReadOnly;
@@ -1361,7 +1376,9 @@ type
     property Multiline: Boolean read FMultiline write FMultiline;
     // The user can type a value that is not in Options. Combo boxes only.
     property Editable: Boolean read FEditable write FEditable;
-    // Text and combo box fields.
+    // More than one option can be selected. List boxes only.
+    property MultiSelect: Boolean read FMultiSelect write FMultiSelect;
+    // Text, combo and list box fields.
     property Alignment: TPDFAcroTextAlignment read FAlignment write FAlignment;
     // The values given to SetFont.
     property FontIndex: Integer read FFontIndex;
@@ -1711,6 +1728,8 @@ type
     { Writes /MK and /BS (border, background) of a form field widget. }
     procedure AddAcroFieldStyle(const ADict: TPDFDictionary; const AField: TPDFAcroField;
       const AKind: TPDFAnnotKind); virtual;
+    { Writes /AP /N with the state names only (null values, no streams). }
+    procedure AddAcroStateNames(const ADict: TPDFDictionary; const AOnState: String); virtual;
     { Writes the widget of a form-field annotation and adds it to /AcroForm /Fields. }
     function CreateFormFieldEntry(const APageNum, AnnotNum: integer): integer; virtual;
     { Writes a radio group (parent field + one widget per option); returns the first widget. }
@@ -1939,6 +1958,8 @@ resourcestring
   rsErrFieldNameRequired = 'A form field needs a name.';
   rsErrRadioNoOptions = 'A radio group needs at least one option.';
   rsErrRadioValueNotInOptions = 'The radio group value is not one of its options.';
+  rsErrListNoOptions = 'A list box needs at least one option.';
+  rsErrListValueNotInOptions = 'A list box value is not one of its options.';
   rsErrShortImageData = 'Image data too short: %d bytes needed, %d given.';
 
 { Includes font metrics constant arrays for the standard PDF fonts. They are
@@ -3108,7 +3129,7 @@ end;
 constructor TPDFAcroBorder.Create;
 begin
   inherited Create;
-  FColor := clNone;
+  FColor := clPDFNone;
   FSize := 1;
 end;
 
@@ -3121,8 +3142,8 @@ end;
 constructor TPDFAcroFieldStyle.Create;
 begin
   inherited Create;
-  FColor := clNone;
-  FBackColor := clNone;
+  FColor := clPDFNone;
+  FBackColor := clPDFNone;
   FBorder := TPDFAcroBorder.Create;
 end;
 
@@ -3143,6 +3164,7 @@ begin
   inherited Create;
   FStyle := TPDFAcroFieldStyle.Create;
   FOptions := TStringList.Create;
+  FValues := TStringList.Create;
   FRadioIndex := -1;
   FExportValue := 'Yes';
   FFontIndex := -1;
@@ -3153,6 +3175,7 @@ destructor TPDFAcroField.Destroy;
 begin
   FreeAndNil(FStyle);
   FreeAndNil(FOptions);
+  FreeAndNil(FValues);
   inherited Destroy;
 end;
 
@@ -3162,6 +3185,14 @@ begin
     FOptions.Clear
   else
     FOptions.Assign(AValue);
+end;
+
+procedure TPDFAcroField.SetValues(AValue: TStrings);
+begin
+  if AValue = nil then
+    FValues.Clear
+  else
+    FValues.Assign(AValue);
 end;
 
 procedure TPDFAcroField.SetFont(const AFontIndex: Integer; const AFontSize: TPDFFloat;
@@ -4103,7 +4134,7 @@ begin
   lItalic := False;
   if lFontIdx >= 0 then
     StdFontToAcroFont(APage.Document.Fonts[lFontIdx].Name, lFamily, lBold, lItalic);
-  if AField.FStyle.FColor <> clNone then
+  if AField.FStyle.FColor <> clPDFNone then
     AField.FDAColor := AField.FStyle.FColor
   else
     AField.FDAColor := APage.FLastFontColor;
@@ -4113,13 +4144,28 @@ begin
   AField.FDAItalic := lItalic or AField.FItalic;
 end;
 
+{ Index of the option equal to AValue (case sensitive), -1 if there is none. }
+function AcroOptionIndex(AOptions: TStrings; const AValue: String): Integer;
+var
+  i: Integer;
+begin
+  Result := -1;
+  for i := 0 to AOptions.Count - 1 do
+    if AOptions[i] = AValue then
+    begin
+      Result := i;
+      Exit;
+    end;
+end;
+
 { Common part of Draw*Field: all checks are done before the annotation is modified. }
 procedure DrawAcroField(APage: TPDFPage; AAnnot: TPDFAnnot; const AKind: TPDFAnnotKind;
   const APosX, APosY, AWidth, AHeight: TPDFFloat; const AName: String;
   const ADeltaX: TPDFFloat = 0; const ADeltaY: TPDFFloat = 0);
 var
   p1, p2, p3: TPDFCoord;
-  lRadioIdx, i: Integer;
+  lRadioIdx, i, k: Integer;
+  lListIdx: array of Integer;
 begin
   if APage.Annots.IndexOf(AAnnot) < 0 then
     raise EPDF.Create(rsErrAnnotNotOnPage);
@@ -4144,7 +4190,34 @@ begin
         raise EPDF.Create(rsErrRadioValueNotInOptions);
     end;
   end;
-  if AKind in [akWidgetText, akWidgetCombo] then
+  SetLength(lListIdx, 0);
+  if AKind = akWidgetListBox then
+  begin
+    if AAnnot.Field.Options.Count = 0 then
+      raise EPDF.Create(rsErrListNoOptions);
+    if AAnnot.Field.MultiSelect then
+    begin
+      for k := 0 to AAnnot.Field.Values.Count - 1 do
+        if AcroOptionIndex(AAnnot.Field.Options, AAnnot.Field.Values[k]) < 0 then
+          raise EPDF.Create(rsErrListValueNotInOptions);
+      // the selected options, in ascending order
+      for i := 0 to AAnnot.Field.Options.Count - 1 do
+        if AcroOptionIndex(AAnnot.Field.Values, AAnnot.Field.Options[i]) >= 0 then
+        begin
+          SetLength(lListIdx, Length(lListIdx) + 1);
+          lListIdx[High(lListIdx)] := i;
+        end;
+    end
+    else if AAnnot.Field.Value <> '' then
+    begin
+      k := AcroOptionIndex(AAnnot.Field.Options, AAnnot.Field.Value);
+      if k < 0 then
+        raise EPDF.Create(rsErrListValueNotInOptions);
+      SetLength(lListIdx, 1);
+      lListIdx[0] := k;
+    end;
+  end;
+  if AKind in [akWidgetText, akWidgetCombo, akWidgetListBox] then
     ResolveAcroFieldFont(APage, AAnnot.Field);
   p1 := APage.Matrix.Transform(APosX, APosY);
   APage.DoUnitConversion(p1);
@@ -4160,6 +4233,7 @@ begin
   AAnnot.FRadioDX := p3.X - p1.X;
   AAnnot.FRadioDY := p3.Y - p1.Y;
   AAnnot.Field.FRadioIndex := lRadioIdx;
+  AAnnot.Field.FListIndexes := lListIdx;
   AAnnot.Field.FName := AName;
   AAnnot.FKind := AKind;
 end;
@@ -4180,6 +4254,12 @@ Procedure TPDFPage.DrawComboBoxField(const AAnnot: TPDFAnnot; const APosX, APosY
   const AName: String);
 begin
   DrawAcroField(Self, AAnnot, akWidgetCombo, APosX, APosY, AWidth, AHeight, AName);
+end;
+
+Procedure TPDFPage.DrawListBoxField(const AAnnot: TPDFAnnot; const APosX, APosY, AWidth, AHeight: TPDFFloat;
+  const AName: String);
+begin
+  DrawAcroField(Self, AAnnot, akWidgetListBox, APosX, APosY, AWidth, AHeight, AName);
 end;
 
 Procedure TPDFPage.DrawRadioField(const AAnnot: TPDFAnnot; const APosX, APosY, AWidth, AHeight: TPDFFloat;
@@ -4874,6 +4954,11 @@ constructor TPDFBoolean.Create(Const ADocument : TPDFDocument; const AValue: Boo
 begin
   inherited Create(ADocument);
   FValue:=AValue;
+end;
+
+procedure TPDFNull.Write(const AStream: TStream);
+begin
+  WriteString('null', AStream);
 end;
 
 procedure TPDFInteger.Write(const AStream: TStream);
@@ -7637,15 +7722,15 @@ begin
   else if AKind = akWidgetRadio then
     lBC := clBlack
   else
-    lBC := clNone;
+    lBC := clPDFNone;
   if AField.FStyle.FBackColorSet then
     lBG := AField.FStyle.FBackColor
   else if AKind = akWidgetRadio then
     lBG := clWhite
   else
-    lBG := clNone;
-  lHasBorder := (lBC <> clNone) and (lBorder.FSize > 0);
-  if (not lHasBorder) and (lBG = clNone) and (AKind <> akWidgetRadio) then
+    lBG := clPDFNone;
+  lHasBorder := (lBC <> clPDFNone) and (lBorder.FSize > 0);
+  if (not lHasBorder) and (lBG = clPDFNone) and (AKind <> akWidgetRadio) then
     Exit;
 
   lMK := CreateDictionary;
@@ -7656,7 +7741,7 @@ begin
     lMK.AddElement('BC', lArr);
     lArr.AddFreeFormArrayValues(RGBStr(lBC));
   end;
-  if lBG <> clNone then
+  if lBG <> clPDFNone then
   begin
     lArr := CreateArray;
     lMK.AddElement('BG', lArr);
@@ -7686,14 +7771,26 @@ begin
   end;
 end;
 
+procedure TPDFDocument.AddAcroStateNames(const ADict: TPDFDictionary; const AOnState: String);
+var
+  lAP, lN: TPDFDictionary;
+begin
+  lAP := CreateDictionary;
+  ADict.AddElement('AP', lAP);
+  lN := CreateDictionary;
+  lAP.AddElement('N', lN);
+  lN.AddElement(AOnState, TPDFNull.Create(Self));
+  lN.AddElement('Off', TPDFNull.Create(Self));
+end;
+
 function TPDFDocument.CreateFormFieldEntry(const APageNum, AnnotNum: integer): integer;
 
 var
   lDict, lAcroFormDict: TPDFDictionary;
-  lFontRes, lColorCmd, lZaDb: String;
+  lFontRes, lColorCmd, lZaDb, lIdxStr: String;
   an: TPDFAnnot;
   lField: TPDFAcroField;
-  ar, lOptsArr, lFieldsArr: TPDFArray;
+  ar, lOptsArr, lFieldsArr, lValArr, lIdxArr: TPDFArray;
   lXRef: TPDFXRef;
   s: string;
   i, flags: integer;
@@ -7715,7 +7812,7 @@ begin
     else
       lColorCmd := TPDFColor.Command(False, lField.FDAColor);
   end;
-  if (an.FKind = akWidgetCheckBox) and (lField.Style.Color <> clNone) then
+  if (an.FKind = akWidgetCheckBox) and (lField.Style.Color <> clPDFNone) then
     lZaDb := EnsureAcroFormZaDb;
 
   lXRef := CreateGlobalXRef;
@@ -7769,8 +7866,9 @@ begin
           lDict.AddName('V', 'Off');
           lDict.AddName('AS', 'Off');
         end;
-        { No /AP streams: the viewer draws the check mark; its color comes from /DA. }
-        if lField.Style.Color <> clNone then
+        { /AP with the state names only, no streams: the viewer draws the check mark, its color comes from /DA. }
+        AddAcroStateNames(lDict, 'Yes');
+        if lField.Style.Color <> clPDFNone then
           lDict.AddString('DA', '/' + lZaDb + ' 0 Tf ' + TPDFColor.Command(False, lField.Style.Color));
       end;
     akWidgetCombo, akWidgetListBox:
@@ -7783,7 +7881,37 @@ begin
           if lField.Editable then
             flags := flags or (1 shl 18);
         end;
-        lDict.AddString('V', lField.Value);
+        // MultiSelect flag
+        if (an.FKind = akWidgetListBox) and lField.MultiSelect then
+          flags := flags or (1 shl 21);
+        if an.FKind = akWidgetListBox then
+        begin
+          // /V: the selected item or an array of them, /I: their indexes
+          if Length(lField.FListIndexes) = 1 then
+            lDict.AddString('V', lField.Options[lField.FListIndexes[0]])
+          else if Length(lField.FListIndexes) > 1 then
+          begin
+            lValArr := CreateArray;
+            lDict.AddElement('V', lValArr);
+            for i := 0 to High(lField.FListIndexes) do
+              lValArr.AddItem(CreateString(lField.Options[lField.FListIndexes[i]]));
+          end;
+          if Length(lField.FListIndexes) > 0 then
+          begin
+            lIdxStr := '';
+            for i := 0 to High(lField.FListIndexes) do
+            begin
+              if i > 0 then
+                lIdxStr := lIdxStr + ' ';
+              lIdxStr := lIdxStr + IntToStr(lField.FListIndexes[i]);
+            end;
+            lIdxArr := CreateArray;
+            lDict.AddElement('I', lIdxArr);
+            lIdxArr.AddFreeFormArrayValues(lIdxStr);
+          end;
+        end
+        else
+          lDict.AddString('V', lField.Value);
         lDict.AddString('DA', '/' + lFontRes + ' ' + lField.FDASize.ToString + ' Tf ' + lColorCmd);
         if lField.Alignment <> atoLeft then
           lDict.AddInteger('Q', Ord(lField.Alignment));
@@ -7818,7 +7946,7 @@ begin
   an := Pages[APageNum].Annots[AnnotNum];
   lField := an.Field;
   EnsureAcroForm;
-  if lField.Style.Color <> clNone then
+  if lField.Style.Color <> clPDFNone then
     lZaDb := EnsureAcroFormZaDb;
 
   // parent field: the on state of each button is its index in /Opt
@@ -7842,7 +7970,7 @@ begin
   lKids := CreateArray;
   lParent.AddElement('Kids', lKids);
   // the color of the dot comes from /DA, inherited by the widgets
-  if lField.Style.Color <> clNone then
+  if lField.Style.Color <> clPDFNone then
     lParent.AddString('DA', '/' + lZaDb + ' 0 Tf ' + TPDFColor.Command(False, lField.Style.Color));
 
   // one widget per option, with consecutive object numbers
@@ -7867,8 +7995,9 @@ begin
       lKid.AddName('AS', IntToStr(i))
     else
       lKid.AddName('AS', 'Off');
-    // no /AP: the viewer draws the circle and the dot from /MK and /BS
+    // /AP with the state names only, no streams: the viewer draws the circle and the dot from /MK and /BS
     AddAcroFieldStyle(lKid, lField, akWidgetRadio);
+    AddAcroStateNames(lKid, IntToStr(i));
   end;
 
   // add to /AcroForm /Fields

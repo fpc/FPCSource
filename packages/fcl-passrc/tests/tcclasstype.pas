@@ -208,6 +208,8 @@ type
     procedure TestRecordHelperOneMethod;
     procedure TestEscapedVisibilityVar;
     procedure TestEscapedAbsoluteVar;
+    procedure TestFieldNamedInline;
+    procedure TestPropertyNamedInline;
     procedure TestClassRTTIInherit;
     procedure TestClassRTTIExplicit;
     procedure TestClassRTTIExplicitFields;
@@ -2441,6 +2443,26 @@ begin
   AssertNotNull('Have 1 field',Field1);
   AssertMemberName('absolute');
   AssertVisibility;
+end;
+
+procedure TTestClassType.TestFieldNamedInline;
+
+// inline is a directive, not a reserved word: it may name a field
+begin
+  AddMember('inline : integer');
+  ParseClass;
+  AssertNotNull('Have 1 field',Field1);
+  AssertMemberName('inline');
+  AssertVisibility;
+end;
+
+procedure TTestClassType.TestPropertyNamedInline;
+
+begin
+  AddMember('FInline : boolean');
+  AddMember('property Inline : boolean read FInline write FInline');
+  ParseClass;
+  AssertProperty(Property2,visDefault,'Inline','FInline','FInline','','',0,False,False);
 end;
 
 procedure TTestClassType.TestClassRTTIInherit;

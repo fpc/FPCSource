@@ -62,6 +62,23 @@ begin
       AddUnit('fpyaml.types');
       AddUnit('fpyaml.data');
       AddUnit('fpyaml.scanner');
+      AddUnit('fpyaml.events');
+      end;
+
+    T:=P.Targets.AddUnit('fpyaml.events.pp');
+    with T.Dependencies do
+      begin
+      AddUnit('fpyaml.strings');
+      AddUnit('fpyaml.types');
+      AddUnit('fpyaml.scanner');
+      end;
+
+    T:=P.Targets.AddUnit('fpyaml.writer.pp');
+    with T.Dependencies do
+      begin
+      AddUnit('fpyaml.strings');
+      AddUnit('fpyaml.types');
+      AddUnit('fpyaml.data');
       end;
 
    T:=P.Targets.AddUnit('fpyaml.json.pp');
@@ -71,6 +88,24 @@ begin
      AddUnit('fpyaml.types');
      AddUnit('fpyaml.data');
      end;
+
+    T:=P.Targets.AddUnit('fpyaml.iregexp.pp');
+
+    T:=P.Targets.AddUnit('fpyaml.path.pp');
+    with T.Dependencies do
+      begin
+      AddUnit('fpyaml.strings');
+      AddUnit('fpyaml.types');
+      AddUnit('fpyaml.data');
+      AddUnit('fpyaml.iregexp');
+      end;
+
+    // Example programs are not compiled by fpmake, their sources are installed with --installexamples.
+    // The tests are in tests/ (see README.md).
+    P.ExamplePath.Add('examples');
+    T:=P.Targets.AddExampleProgram('dumpyaml.pp');
+    T:=P.Targets.AddExampleProgram('yaml2json.pp');
+    T:=P.Targets.AddExampleProgram('yamlfmt.pp');
 
 {$ifndef ALLPACKAGES}
     Run;

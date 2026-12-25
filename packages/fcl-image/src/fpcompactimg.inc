@@ -205,7 +205,7 @@ var
   lRow, lWidth, lHeight: integer;
 
 begin
-  lSize:=ptruint(aNewWidth)*ptruint(aNewHeight)*aElemSize;
+  lSize:=ImageDataSize(aNewWidth,aNewHeight,aElemSize);
   if lSize=0 then
     lNew:=nil
   else

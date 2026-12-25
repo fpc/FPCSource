@@ -86,7 +86,7 @@ implementation
         if nf_swapped in flags then
           swapleftright;
 
-        location_reset(location,LOC_REGISTER,OS_INT);
+        location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
         location.register:=cg.getintregister(current_asmdata.CurrAsmList,OS_INT);
 
         if signed then op:=A_SLT else op:=A_SLTU;
@@ -338,10 +338,11 @@ implementation
 
     function trvaddnode.use_fma: boolean;
       begin
-        Result:=(is_single(left.resultdef) and is_single(right.resultdef) and
+        Result:=(current_settings.fputype>=fpu_fd) and
+          ((is_single(left.resultdef) and is_single(right.resultdef) and
           (CPURV_HAS_F in cpu_capabilities[current_settings.cputype])) or
           (is_double(left.resultdef) and is_double(right.resultdef) and
-          (CPURV_HAS_D in cpu_capabilities[current_settings.cputype]));
+          (CPURV_HAS_D in cpu_capabilities[current_settings.cputype])));
       end;
 
 

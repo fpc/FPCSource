@@ -119,7 +119,10 @@
     {$define NO_SYSCALL_PSELECT6}
     {$define NO_SYSCALL_PPOLL}
   {$endif cpuarm}
-  {$define userenameat}
+  { riscv64 has only renameat2 }
+  {$ifndef cpuriscv64}
+    {$define userenameat}
+  {$endif cpuriscv64}
   {$undef usestime}
   {$undef OLDMMAP}
   {$ifndef cpu64}

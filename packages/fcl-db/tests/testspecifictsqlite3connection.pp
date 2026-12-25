@@ -32,6 +32,8 @@ type
     procedure TestRemoveFunction;
     procedure TestCreateFunctionNotConnected;
     procedure TestReplaceLowerForLike;
+    // A GUID parameter is passed as its text
+    procedure TestGuidParam;
   end;
 
 implementation
@@ -232,6 +234,27 @@ begin
   finally
     Connection.ExecuteDirect('drop table fpdev_like');
   end;
+end;
+
+
+procedure TTestSpecificTSQLite3Connection.TestGuidParam;
+
+const
+  cGuid: TGUID = '{01234567-89AB-CDEF-0123-456789ABCDEF}';
+
+begin
+  with SQLDBConnector.Query do
+    begin
+    Close;
+    SQL.Text := 'select typeof(:G) || '' '' || :G';
+    Params.ParamByName('G').AsGuid := cGuid;
+    Open;
+    try
+      AssertEquals('text ' + GUIDToString(cGuid), Fields[0].AsString);
+    finally
+      Close;
+    end;
+    end;
 end;
 
 

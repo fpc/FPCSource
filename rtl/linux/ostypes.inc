@@ -137,7 +137,17 @@ type
     stx_rdev_minor : cuint32;
     stx_dev_major : cuint32;
     stx_dev_minor : cuint32;
-    __spare2 : array[0..13] of cuint64;
+    stx_mnt_id : cuint64;                     { Linux 5.8, STATX_MNT_ID }
+    stx_dio_mem_align : cuint32;              { Linux 6.1, STATX_DIOALIGN }
+    stx_dio_offset_align : cuint32;
+    stx_subvol : cuint64;                     { Linux 6.10, STATX_SUBVOL }
+    stx_atomic_write_unit_min : cuint32;      { Linux 6.11, STATX_WRITE_ATOMIC }
+    stx_atomic_write_unit_max : cuint32;
+    stx_atomic_write_segments_max : cuint32;
+    stx_dio_read_offset_align : cuint32;      { Linux 6.14, STATX_DIO_READ_ALIGN }
+    stx_atomic_write_unit_max_opt : cuint32;  { Linux 6.16, STATX_WRITE_ATOMIC }
+    __spare2 : array[0..0] of cuint32;
+    __spare3 : array[0..7] of cuint64;
   end;
   pstatx64 = ^tstatx64;
 
@@ -221,7 +231,16 @@ type
                 { this must be really kernel_off_t: it must be 32 bit on i386 }
                 l_start : kernel_off_t; { starting offset }
                 l_len   : kernel_off_t; { len = 0 means until end of file }
+{$if defined(cpumips) and not defined(cpu64)}
+                { o32 ABI: struct flock of glibc and struct compat_flock of the
+                  kernel; the uapi header of 32 bit kernels since 5.19 has
+                  l_sysid after l_pid }
+                l_sysid : clong;
                 l_pid   : pid_t;        { lock owner }
+                pad     : array[0..3] of clong;
+{$else}
+                l_pid   : pid_t;        { lock owner }
+{$endif}
 {$if defined(cpusparc) or defined(cpusparc64)}
                 __pad   : cshort;
 {$endif}
@@ -270,8 +289,13 @@ const
   { XOpen, XPG 4.2 }
   POLLRDNORM  = $0040;
   POLLRDBAND  = $0080;
+{$if defined(cpumips) or defined(cpumipsel) or defined(cpusparc) or defined(cpusparc64)}
+  POLLWRNORM  = POLLOUT;
+  POLLWRBAND  = $0100;
+{$else}
   POLLWRNORM  = $0100;
   POLLWRBAND  = $0200;
+{$endif}
 
 type
   pollfd = record
@@ -305,7 +329,8 @@ CONST
     O_CREAT   =       $200;
     O_TRUNC   =       $400;
     O_EXCL    =       $800;
-    O_SYNC    =      $2000;
+    O_DSYNC   =      $2000;
+    O_SYNC    =    $800000 or O_DSYNC;
     O_NONBLOCK =     $4000;
     O_NDELAY  =      O_NONBLOCK or 4;
     O_NOCTTY  =      $8000;
@@ -322,7 +347,8 @@ CONST
     O_APPEND  =         $8;
     O_NONBLOCK =       $80;
     O_NDELAY  =     O_NONBLOCK;
-    O_SYNC    =        $10;
+    O_DSYNC   =        $10;
+    O_SYNC    =      $4000 or O_DSYNC;
     O_DIRECT  =      $8000;
     O_DIRECTORY =   $10000;
     O_NOFOLLOW =    $20000;
@@ -334,10 +360,21 @@ CONST
     O_APPEND  =       $400;
     O_NONBLOCK =      $800;
     O_NDELAY  =     O_NONBLOCK;
-    O_SYNC    =      $1000;
+    O_DSYNC   =      $1000;
+    O_SYNC    =    $100000 or O_DSYNC;
+{$if defined(cpuarm) or defined(cpuaarch64) or defined(cpum68k)}
+    O_DIRECTORY =    $4000;
+    O_NOFOLLOW =     $8000;
+    O_DIRECT  =     $10000;
+{$elseif defined(cpupowerpc) or defined(cpupowerpc64)}
+    O_DIRECTORY =    $4000;
+    O_NOFOLLOW =     $8000;
+    O_DIRECT  =     $20000;
+{$else}
     O_DIRECT  =      $4000;
     O_DIRECTORY =   $10000;
     O_NOFOLLOW =    $20000;
+{$endif}
 {$endif not cpumips}
     O_CLOEXEC =     $80000;
 {$endif not (cpusparc or cpusparc64)}
@@ -363,10 +400,10 @@ CONST
 {$if defined(cpusparc) or defined(cpusparc64)}
     O_LARGEFILE =   $40000;
 {$endif}
-{$if defined(cpupowerpc)}
+{$if defined(cpupowerpc) or defined(cpupowerpc64)}
     O_LARGEFILE =   $10000;
 {$endif}
-{$if defined(cpui386) or defined(cpux86_64) or defined(cpuia64) or defined(cpuxtensa) or defined(cpuriscv32) or defined(loongarch64)}
+{$if defined(cpui386) or defined(cpux86_64) or defined(cpuia64) or defined(cpuxtensa) or defined(cpuriscv32) or defined(cpuloongarch64)}
     O_LARGEFILE =    $8000;
 {$endif}
 {$if defined(cpumips) or defined(cpumipsel)}
@@ -417,7 +454,21 @@ CONST
   MAP_DENYWRITE  = $2000;       { ETXTBSY }
   MAP_EXECUTABLE = $4000;      { mark it as an executable }
   MAP_LOCKED     = $8000;      { pages are locked }
-  MAP_NORESERVE  = $4000;      { don't check for reservations }
+  MAP_NORESERVE  = $400;       { don't check for reservations }
+ {$elseif defined(cpusparc) or defined(cpusparc64)}
+  MAP_ANONYMOUS  = $20;
+  MAP_GROWSDOWN  = $200;       { stack-like segment }
+  MAP_DENYWRITE  = $800;       { ETXTBSY }
+  MAP_EXECUTABLE = $1000;      { mark it as an executable }
+  MAP_LOCKED     = $100;       { pages are locked }
+  MAP_NORESERVE  = $40;        { don't check for reservations }
+ {$elseif defined(cpupowerpc) or defined(cpupowerpc64)}
+  MAP_ANONYMOUS  = $20;
+  MAP_GROWSDOWN  = $100;       { stack-like segment }
+  MAP_DENYWRITE  = $800;       { ETXTBSY }
+  MAP_EXECUTABLE = $1000;      { mark it as an executable }
+  MAP_LOCKED     = $80;        { pages are locked }
+  MAP_NORESERVE  = $40;        { don't check for reservations }
  {$else}
   MAP_ANONYMOUS  = $20;
   MAP_GROWSDOWN  = $100;       { stack-like segment }
@@ -437,14 +488,44 @@ CONST
   F_GetLk  = 7;
   F_SetLk  = 8;
   F_SetLkW = 9;
-  F_SetOwn = 5;
-  F_GetOwn = 6;
+  F_SetOwn = 6;
+  F_GetOwn = 5;
+{$elseif defined(cpumips)}
+  F_GetLk  = 14;
+  F_SetLk  = 6;
+  F_SetLkW = 7;
+  F_SetOwn = 24;
+  F_GetOwn = 23;
 {$else}
   F_GetLk  = 5;
   F_SetLk  = 6;
   F_SetLkW = 7;
   F_SetOwn = 8;
   F_GetOwn = 9;
+{$endif}
+
+  { l_type of FLock and FLock64 }
+{$if defined(cpusparc) or defined(cpusparc64)}
+  F_RDLCK  = 1;
+  F_WRLCK  = 2;
+  F_UNLCK  = 3;
+{$else}
+  F_RDLCK  = 0;
+  F_WRLCK  = 1;
+  F_UNLCK  = 2;
+{$endif}
+
+{$ifndef cpu64}
+  { for fpfcntl with FLock64 (64 bit offsets on 32 bit targets) }
+{$ifdef cpumips}
+  F_GetLk64  = 33;
+  F_SetLk64  = 34;
+  F_SetLkW64 = 35;
+{$else}
+  F_GetLk64  = 12;
+  F_SetLk64  = 13;
+  F_SetLkW64 = 14;
+{$endif}
 {$endif}
 
   F_SETLEASE = 1024;

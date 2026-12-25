@@ -85,10 +85,14 @@ implementation
                 begin
                   hlcg.location_force_reg(current_asmdata.CurrAsmList,left.location,left.resultdef,left.resultdef,false);
 
-                  location_reset(location,LOC_REGISTER,OS_INT);
+                  location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
                   location.register:=hlcg.getintregister(current_asmdata.CurrAsmList,s64inttype);
 
                   current_asmdata.CurrAsmList.Concat(taicpu.op_reg_reg_const(A_SLTIU,location.register,left.location.register,1));
+
+                  { for C booleans the result must be 0 or -1 }
+                  if is_cbool(resultdef) then
+                    cg.a_op_reg_reg(current_asmdata.CurrAsmList,OP_NEG,OS_SINT,location.register,location.register);
                end;
               else
                 internalerror(2003042401);

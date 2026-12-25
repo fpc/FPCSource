@@ -22,6 +22,11 @@ type
     procedure ReadPixelWithoutPalette;
     procedure WritePixelBeyondPalette;
     procedure WritePixelMinusOne;
+    procedure SetNegativeWidth;
+    procedure SetNegativeHeight;
+    procedure SetWrappingSize;
+    procedure SetHugePaletteSize;
+    procedure SetSizeAboveSizeInt;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -39,6 +44,13 @@ type
     procedure TestShrinkingKeepsThePixels;
     procedure TestResizingAPaletteImageKeepsTheIndices;
     procedure TestSizeZeroAndBack;
+    procedure TestZeroWidthOrHeight;
+    procedure TestNegativeWidthRaises;
+    procedure TestNegativeHeightRaises;
+    procedure TestWrappingSizeRaises;
+    procedure TestHugePaletteSizeRaises;
+    procedure TestSizeAboveSizeIntRaises;
+    procedure TestRejectedSizeKeepsTheImage;
     procedure TestWidthAndHeightPropertiesResize;
     procedure TestNoPaletteByDefault;
     procedure TestSwitchingToAPaletteKeepsTheColors;
@@ -290,6 +302,122 @@ begin
   FImage[1, 1] := colRed;
   AssertColorsEqual('An image resized from nothing works', colRed, FImage[1, 1]);
   AssertColorsEqual('and starts transparent', colTransparent, FImage[0, 0]);
+end;
+
+
+procedure TTestMemoryImage.SetNegativeWidth;
+
+begin
+  FImage.SetSize(-1, 2);
+end;
+
+
+procedure TTestMemoryImage.SetNegativeHeight;
+
+begin
+  FImage.SetSize(2, -1);
+end;
+
+
+procedure TTestMemoryImage.SetWrappingSize;
+
+begin
+{$ifdef CPU64}
+  FImage.SetSize(2147352580, 1073807362);
+{$else}
+  FImage.SetSize(16385, 32768);
+{$endif}
+end;
+
+
+procedure TTestMemoryImage.SetHugePaletteSize;
+
+begin
+  FImage.UsePalette := True;
+{$ifdef CPU64}
+  FImage.SetSize(High(Integer), High(Integer));
+{$else}
+  FImage.SetSize(32768, 32769);
+{$endif}
+end;
+
+
+procedure TTestMemoryImage.SetSizeAboveSizeInt;
+
+begin
+{$ifdef CPU64}
+  FImage.SetSize(High(Integer), (1 shl 29) + 2);
+{$else}
+  FImage.SetSize(16384, 16385);
+{$endif}
+end;
+
+
+procedure TTestMemoryImage.TestZeroWidthOrHeight;
+
+begin
+  FImage.SetSize(5, 0);
+  AssertEquals('Width with height 0', 5, FImage.Width);
+  AssertEquals('Height 0', 0, FImage.Height);
+  FImage.SetSize(0, 5);
+  AssertEquals('Width 0', 0, FImage.Width);
+  AssertEquals('Height with width 0', 5, FImage.Height);
+end;
+
+
+procedure TTestMemoryImage.TestNegativeWidthRaises;
+
+begin
+  AssertRaises('A negative width raises', FPImageException, @SetNegativeWidth);
+end;
+
+
+procedure TTestMemoryImage.TestNegativeHeightRaises;
+
+begin
+  AssertRaises('A negative height raises', FPImageException, @SetNegativeHeight);
+end;
+
+
+procedure TTestMemoryImage.TestWrappingSizeRaises;
+
+begin
+  AssertRaises('A size whose byte count wraps around raises', EOutOfMemory, @SetWrappingSize);
+end;
+
+
+procedure TTestMemoryImage.TestHugePaletteSizeRaises;
+
+begin
+  AssertRaises('A palette image too large for memory raises', EOutOfMemory, @SetHugePaletteSize);
+end;
+
+
+procedure TTestMemoryImage.TestSizeAboveSizeIntRaises;
+
+begin
+  AssertRaises('A byte count above High(SizeInt) raises', EOutOfMemory, @SetSizeAboveSizeInt);
+end;
+
+
+procedure TTestMemoryImage.TestRejectedSizeKeepsTheImage;
+
+begin
+  FImage.SetSize(3, 2);
+  FImage[2, 1] := colRed;
+  try
+    SetWrappingSize;
+  except
+    on EOutOfMemory do ;
+  end;
+  try
+    SetNegativeWidth;
+  except
+    on FPImageException do ;
+  end;
+  AssertEquals('Width unchanged', 3, FImage.Width);
+  AssertEquals('Height unchanged', 2, FImage.Height);
+  AssertColorsEqual('Pixels unchanged', colRed, FImage[2, 1]);
 end;
 
 

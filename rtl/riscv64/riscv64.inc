@@ -259,7 +259,7 @@ procedure inclocked(var l:int64);
 function SwapEndian(const AValue: SmallInt): SmallInt; assembler; nostackframe;
 asm
   rev8 a0, a0
-  srli a0, a0, 48
+  srai a0, a0, 48
 end;
 
 
@@ -273,7 +273,7 @@ end;
 function SwapEndian(const AValue: LongInt): LongInt; assembler; nostackframe;
 asm
   rev8 a0, a0
-  srli a0, a0, 32
+  srai a0, a0, 32
 end;
 
 

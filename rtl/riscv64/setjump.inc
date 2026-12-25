@@ -32,7 +32,8 @@ function fpc_setjmp(var S : jmp_buf) : longint;[Public, alias : 'FPC_SETJMP'];co
     sd sp,  13*8(a0)
 
 {$if defined(FPUFD) or defined(FPUD)}
-    frcsr t0
+    { without the flags: longjmp must not bring back a handled exception }
+    frrm t0
 
     sd t0,   14*8(a0)
 
@@ -50,7 +51,8 @@ function fpc_setjmp(var S : jmp_buf) : longint;[Public, alias : 'FPC_SETJMP'];co
     fsd f27, 26*8(a0)
 {$endif FPUFD or FPUD}
 {$if defined(FPUF)}
-    frcsr t0
+    { without the flags: longjmp must not bring back a handled exception }
+    frrm t0
 
     sd t0,   14*8(a0)
 
@@ -67,6 +69,10 @@ function fpc_setjmp(var S : jmp_buf) : longint;[Public, alias : 'FPC_SETJMP'];co
     fsw f26, 40*4(a0)
     fsw f27, 41*4(a0)
 {$endif FPUF}
+
+{$ifdef ANDROID}
+    sd gp,  jmp_buf.x3(a0)
+{$endif ANDROID}
 
     addi x10, x0, 0
   end;
@@ -89,7 +95,7 @@ procedure fpc_longjmp(var S : jmp_buf;value : longint);[Public, alias : 'FPC_LON
     ld s11,12*8(a0)
 
 {$if defined(FPUFD) or defined(FPUD)}
-    ld sp,   14*8(a0)
+    ld t0,   14*8(a0)
 
     fld f8,  15*8(a0)
     fld f9,  16*8(a0)
@@ -104,10 +110,10 @@ procedure fpc_longjmp(var S : jmp_buf;value : longint);[Public, alias : 'FPC_LON
     fld f26, 25*8(a0)
     fld f27, 26*8(a0)
 
-    fscsr sp
+    fsrm t0
 {$endif FPUFD or FPUD}
 {$if defined(FPUF)}
-    ld sp,   14*8(a0)
+    ld t0,   14*8(a0)
 
     flw f8,  30*4(a0)
     flw f9,  31*4(a0)
@@ -122,8 +128,11 @@ procedure fpc_longjmp(var S : jmp_buf;value : longint);[Public, alias : 'FPC_LON
     flw f26, 40*4(a0)
     flw f27, 41*4(a0)
 
-    fscsr sp
+    fsrm t0
 {$endif FPUF}
+{$ifdef ANDROID}
+    ld gp,  jmp_buf.x3(a0)
+{$endif ANDROID}
     ld sp, 13*8(a0)
 
     beq a1, x0, .Lone

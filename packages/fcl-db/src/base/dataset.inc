@@ -1071,15 +1071,22 @@ var i : integer;
 begin
   ValuesSize:=Length(Values);
   if ValuesSize>FieldCount then DatabaseError(STooManyFields,self);
-  if DoAppend then
-    Append
-  else
-    Insert;
-
-  for i := 0 to ValuesSize-1 do
-    Fields[i].AssignValue(Values[i]);
-  Post;
-
+  // A record that is still being edited is posted first, so after this only the new record can be in insert state
+  if State in dsEditModes then
+    CheckBrowseMode;
+  try
+    if DoAppend then
+      Append
+    else
+      Insert;
+    for i := 0 to ValuesSize-1 do
+      Fields[i].AssignValue(Values[i]);
+    Post;
+  except
+    if State = dsInsert then
+      AbandonRecord;
+    raise;
+  end;
 end;
 
 // Adds to aDefs a field definition for aField named aName, with child definitions for its child fields.
@@ -1090,9 +1097,13 @@ var
   lObject: TObjectField;
 
 begin
-  lSize:=aField.Size;
   if aField is TArrayField then
-    lSize:=TArrayField(aField).FieldCount;
+    lSize:=TArrayField(aField).FieldCount
+  else if aField is TADTField then
+    // Size is the number of its child fields
+    lSize:=aField.FSize
+  else
+    lSize:=aField.Size;
   Result:=aDefs.FieldDefClass.Create(aDefs,aName,aField.DataType,lSize,aField.Required,aDefs.Count+1);
   with Result do
     begin
@@ -1712,6 +1723,30 @@ begin
   Result:=False
 end;
 
+procedure TDataSet.AbandonRecord;
+
+begin
+  UpdateCursorPos;
+  InternalCancel;
+  FreeFieldBuffers;
+  // A unidirectional dataset holds one record, so its count does not tell that it is empty
+  if (State = dsInsert) and (FRecordCount = 1) and not IsUniDirectional then
+    begin
+    FEOF := true;
+    FBOF := true;
+    FRecordCount := 0;
+    InitRecord(ActiveBuffer);
+    SetState(dsBrowse);
+    DataEvent(deDatasetChange,0);
+    end
+  else
+    begin
+    SetState(dsBrowse);
+    SetCurrentRecord(FActiveRecord);
+    resync([]);
+    end;
+end;
+
 procedure TDataSet.Cancel;
 
 begin
@@ -1719,24 +1754,7 @@ begin
     begin
     DataEvent(deCheckBrowseMode,0);
     DoBeforeCancel;
-    UpdateCursorPos;
-    InternalCancel;
-    FreeFieldBuffers;
-    if (State = dsInsert) and (FRecordCount = 1) then
-      begin
-      FEOF := true;
-      FBOF := true;
-      FRecordCount := 0;
-      InitRecord(ActiveBuffer);
-      SetState(dsBrowse);
-      DataEvent(deDatasetChange,0);
-      end
-    else
-      begin
-      SetState(dsBrowse);
-      SetCurrentRecord(FActiveRecord);
-      resync([]);
-      end;
+    AbandonRecord;
     DoAfterCancel;
     end;
 end;
@@ -1936,8 +1954,8 @@ begin
   try
     DoOnNewRecord;
   except
-    SetCurrentRecord(FActiveRecord);
-    resync([]);
+    if State = dsInsert then
+      AbandonRecord;
     raise;
   end;
   // mark as not modified.

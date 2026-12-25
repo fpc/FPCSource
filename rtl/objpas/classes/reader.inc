@@ -1365,7 +1365,7 @@ begin
       begin
         Result:=ReadWideString;
       end;
-    vaString:
+    vaString,vaLString:
       begin
         Result:=ReadString;
       end;

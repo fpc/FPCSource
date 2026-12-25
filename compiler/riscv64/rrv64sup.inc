@@ -96,4 +96,5 @@ RS_V28 = $1C;
 RS_V29 = $1D;
 RS_V30 = $1E;
 RS_V31 = $1F;
+RS_V0T = $00;
 RS_FCSR = $01;

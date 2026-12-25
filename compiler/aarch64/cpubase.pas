@@ -217,7 +217,9 @@ unit cpubase;
                           extended via (s|u)xtw with a shiftval of either 0 or
                           log2(transfer size of the load/store)
                     }
-                    SM_UXTB,SM_UXTH,SM_UXTW,SM_UXTX,SM_SXTB,SM_SXTH,SM_SXTW,SM_SXTX);
+                    SM_UXTB,SM_UXTH,SM_UXTW,SM_UXTX,SM_SXTB,SM_SXTH,SM_SXTW,SM_SXTX,
+                    { vector immediates (movi, mvni): shift left, ones shifted in }
+                    SM_MSL);
 
       tupdatereg = (UR_None,UR_Update);
 
@@ -416,6 +418,12 @@ unit cpubase;
           R_MMREGISTER :
             begin
               case getsubreg(reg) of
+                { Bn }
+                R_SUBL:
+                  result:=OS_M8;
+                { Hn }
+                R_SUBW:
+                  result:=OS_M16;
                 R_SUBMMD:
                   result:=OS_F64;
                 R_SUBMMS:
@@ -437,6 +445,15 @@ unit cpubase;
                   result:=OS_M128;
                 R_SUBMM2D:
                   result:=OS_M128;
+                R_SUBMM1Q,
+                R_SUBMM2H,
+                R_SUBMM2B,
+                R_SUBMM4B,
+                R_SUBMMB1,
+                R_SUBMMH1,
+                R_SUBMMS1,
+                R_SUBMMD1:
+                  result:=OS_M128;
                 R_SUBMMWHOLE:
                   result:=OS_M128;
                 else
@@ -451,14 +468,14 @@ unit cpubase;
 
     function is_calljmp(o:tasmop):boolean;{$ifdef USEINLINE}inline;{$endif USEINLINE}
       begin
-        is_calljmp:=o in [A_B,A_BL,A_BLR,A_RET,A_CBNZ,A_CBZ,A_TBNZ,A_TBZ];
+        is_calljmp:=o in [A_B,A_BL,A_BLR,A_BR,A_RET,A_ERET,A_CBNZ,A_CBZ,A_TBNZ,A_TBZ];
       end;
 
 
     function is_calljmpmaybeuncondret(o:tasmop):boolean;{$ifdef USEINLINE}inline;{$endif USEINLINE}
       begin
         { Note that the caller still has to check the instruction's condition }
-        is_calljmpmaybeuncondret:=(o in [A_B,A_BL,A_BLR,A_RET]);
+        is_calljmpmaybeuncondret:=(o in [A_B,A_BL,A_BLR,A_BR,A_RET,A_ERET]);
       end;
 
 

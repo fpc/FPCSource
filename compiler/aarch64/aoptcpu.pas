@@ -47,6 +47,7 @@ Interface
         function RegLoadedWithNewValue(reg: tregister; hp: tai): boolean;override;
         function InstructionLoadsFromReg(const reg: TRegister; const hp: tai): boolean;override;
         function LookForPostindexedPattern(var p : tai) : boolean;
+        function ForwardStoreToLoad(var p : tai) : boolean;
       public
         { With these routines, there's optimisation code that's general for all ARM platforms }
         function OptPass1LDR(var p: tai): Boolean; override;
@@ -67,6 +68,7 @@ Interface
         function OptPass2B(var p: tai): Boolean;
         function OptPass2LDRSTR(var p: tai): boolean;
         function OptPass2MOV(var p: tai): Boolean;
+        function RemoveMovBySwappingRegs(var p: tai): Boolean;
 
         function PostPeepholeOptAND(var p: tai): Boolean;
         function PostPeepholeOptCMP(var p: tai): boolean;
@@ -191,7 +193,7 @@ Implementation
             operand_readwrite:
               if RegInOp(reg,p.oper[i]^) then
                 { Depends on register's previous value }
-                exit;
+                exit(false);
 
             operand_write:
               case p.oper[i]^.typ of
@@ -237,16 +239,8 @@ Implementation
 
       while(i<p.ops) do
         begin
-          case p.oper[I]^.typ of
-            top_reg:
-              Result := (p.oper[I]^.reg = reg);
-            top_ref:
-              Result :=
-                (p.oper[I]^.ref^.base = reg) or
-                (p.oper[I]^.ref^.index = reg);
-            else
-              ;
-          end;
+          { reg can be the 32 bit view of a register the instruction reads as 64 bit and vice versa }
+          Result := RegInOp(reg,p.oper[I]^);
           { Bailout if we found something }
           if Result then
             exit;
@@ -332,7 +326,7 @@ Implementation
            will be optimized to
              str reg2, [reg1]
          }
-         RegLoadedWithNewValue(taicpu(p).oper[0]^.reg, p) then
+         (taicpu(p).spilling_get_operation_type(0)=operand_write) then
         begin
           dealloc:=FindRegDeAlloc(taicpu(p).oper[0]^.reg,tai(movp.Next));
           if assigned(dealloc) then
@@ -399,11 +393,183 @@ Implementation
     end;
 
 
+  { Returns the number of bytes accessed by the load/store instruction p or 0
+    if it is not known }
+  function MemAccessSize(p: taicpu): longint;
+    begin
+      Result := 0;
+      case p.opcode of
+        A_LDR, A_LDUR, A_STR, A_STUR:
+          case p.oppostfix of
+            PF_B, PF_SB:
+              Result := 1;
+            PF_H, PF_SH:
+              Result := 2;
+            PF_SW:
+              Result := 4;
+            PF_None:
+              Result := tcgsize2size[reg_cgsize(p.oper[0]^.reg)];
+            else
+              ;
+          end;
+        A_LDP, A_STP:
+          case p.oppostfix of
+            PF_SW:
+              Result := 8;
+            PF_None:
+              Result := 2 * tcgsize2size[reg_cgsize(p.oper[0]^.reg)];
+            else
+              ;
+          end;
+        else
+          ;
+      end;
+    end;
+
+
+  {
+    optimize
+      str   reg1,[ref]
+      ...                       (no call, no jump, no label, no write to the
+                                 stored memory, no change of reg1 and the
+                                 registers used by ref)
+      ldr   reg3,[ref]
+
+    into
+
+      str   reg1,[ref]
+      ...
+      mov   reg3,reg1           (or the corresponding sign/zero extension)
+
+    If reg1 is the zero register, any load that reads only bytes written by
+    the store is replaced by a move of zero.
+  }
+  function TCpuAsmOptimizer.ForwardStoreToLoad(var p: tai): boolean;
+    const
+      MaxScan = 16;
+    var
+      hp1: tai;
+      StoreRef: treference;
+      StoreSize, AccessSize, AccessOfs, i, Count: longint;
+      SrcReg, DstReg: TRegister;
+      HasRef, IsZero: boolean;
+      NewOp: TAsmOp;
+    begin
+      Result := False;
+      if not MatchInstruction(p, [A_STR, A_STUR], [C_None], [PF_None, PF_B, PF_H]) or
+        (taicpu(p).ops <> 2) then
+        Exit;
+
+      SrcReg := taicpu(p).oper[0]^.reg;
+      StoreRef := taicpu(p).oper[1]^.ref^;
+      StoreSize := MemAccessSize(taicpu(p));
+      if (getregtype(SrcReg) <> R_INTREGISTER) or
+        (StoreRef.addressmode <> AM_OFFSET) or
+        (StoreSize = 0) then
+        Exit;
+      IsZero := getsupreg(SrcReg) = RS_XZR;
+
+      hp1 := p;
+      for Count := 1 to MaxScan do
+        begin
+          if not GetNextInstruction(hp1, hp1) or
+            (hp1.typ <> ait_instruction) or
+            (taicpu(hp1).condition <> C_None) or
+            is_calljmp(taicpu(hp1).opcode) or
+            (taicpu(hp1).opcode in [A_SVC, A_HVC, A_SMC, A_BRK, A_HLT,
+              A_DMB, A_DSB, A_ISB, A_MSR, A_DC, A_TLBI, A_HINT, A_WFE, A_WFI,
+              A_SEV, A_CLREX, A_YIELD]) then
+            Exit;
+
+          { adr, adrp and add take a symbol as reference operand, but do not
+            access memory }
+          HasRef := False;
+          if not (taicpu(hp1).opcode in [A_ADR, A_ADRP, A_ADD]) then
+            for i := 0 to taicpu(hp1).ops - 1 do
+              if taicpu(hp1).oper[i]^.typ = top_ref then
+                HasRef := True;
+
+          if HasRef then
+            case taicpu(hp1).opcode of
+              A_LDR, A_LDUR:
+                if (taicpu(hp1).ops = 2) and
+                  (getregtype(taicpu(hp1).oper[0]^.reg) = R_INTREGISTER) and
+                  RefsAlmostEqual(taicpu(hp1).oper[1]^.ref^, StoreRef) then
+                  begin
+                    DstReg := taicpu(hp1).oper[0]^.reg;
+                    AccessSize := MemAccessSize(taicpu(hp1));
+                    AccessOfs := taicpu(hp1).oper[1]^.ref^.offset;
+                    if (AccessSize > 0) and
+                      (AccessOfs >= StoreRef.offset) and
+                      (AccessOfs + AccessSize <= StoreRef.offset + StoreSize) then
+                      begin
+                        if IsZero then
+                          begin
+                            DebugMsg(SPeepholeOptimization + 'Forwarded stored zero to load (StrLdr2StrMov 1)', hp1);
+                            taicpu(hp1).opcode := A_MOV;
+                            taicpu(hp1).oppostfix := PF_None;
+                            if getsubreg(DstReg) = R_SUBQ then
+                              taicpu(hp1).loadreg(1, NR_XZR)
+                            else
+                              taicpu(hp1).loadreg(1, NR_WZR);
+                            Result := True;
+                            Exit;
+                          end
+                        else if (AccessOfs = StoreRef.offset) and
+                          (AccessSize = StoreSize) then
+                          begin
+                            NewOp := LoadPostfixToMoveOp(taicpu(hp1).oppostfix);
+                            if (NewOp = A_MOV) and (getsubreg(DstReg) <> getsubreg(SrcReg)) then
+                              NewOp := A_NONE;
+                            { the zero extensions write a 32 bit register }
+                            if (NewOp in [A_UXTB, A_UXTH]) and (getsubreg(DstReg) <> R_SUBD) then
+                              NewOp := A_NONE;
+                            if NewOp <> A_NONE then
+                              begin
+                                { the extension instructions read the 32 bit register }
+                                if NewOp <> A_MOV then
+                                  setsubreg(SrcReg, R_SUBD);
+                                DebugMsg(SPeepholeOptimization + 'Forwarded stored register to load (StrLdr2StrMov 2)', hp1);
+                                taicpu(hp1).opcode := NewOp;
+                                taicpu(hp1).oppostfix := PF_None;
+                                taicpu(hp1).loadreg(1, SrcReg);
+                                AllocRegBetween(SrcReg, p, hp1, UsedRegs);
+                                Result := True;
+                                Exit;
+                              end;
+                          end;
+                      end;
+                  end;
+              A_LDP:
+                ;
+              A_STR, A_STUR, A_STP:
+                begin
+                  { only stores to locations not overlapping with the stored
+                    data can be skipped }
+                  AccessSize := MemAccessSize(taicpu(hp1));
+                  if (AccessSize = 0) or
+                    RefsMightOverlap(taicpu(hp1).oper[taicpu(hp1).ops - 1]^.ref^, StoreRef, AccessSize, StoreSize) then
+                    Exit;
+                end;
+              else
+                { any other instruction accessing memory }
+                Exit;
+            end;
+
+          if ((StoreRef.base <> NR_NO) and RegModifiedByInstruction(StoreRef.base, hp1)) or
+            ((StoreRef.index <> NR_NO) and RegModifiedByInstruction(StoreRef.index, hp1)) or
+            (not IsZero and RegModifiedByInstruction(SrcReg, hp1)) then
+            Exit;
+        end;
+    end;
+
+
   function TCpuAsmOptimizer.OptPass1STR(var p: tai): Boolean;
     begin
       Result := False;
       if inherited OptPass1STR(p) or
-        LookForPostindexedPattern(p) then
+        LookForPostindexedPattern(p) or
+        ForwardStoreToLoad(p) then
         Exit(True);
 
       if getsupreg(taicpu(p).oper[0]^.reg) = RS_WZR then
@@ -1323,12 +1489,181 @@ Implementation
     end;
 
 
+  {
+    optimize
+      mov   xA,xB
+      ...             (instructions not writing xA or xB, reads of xA)
+      op    xB,...    (xA still live)
+      ...             (code until xA and xB are both released)
+
+    into
+      ...             (reads of xA replaced by xB)
+      op    xA,...
+      ...             (xA and xB swapped)
+
+    Such moves remain if the register allocator assigned the same register to
+    the source of a copy and to a value calculated from it.
+  }
+  function TCpuAsmOptimizer.RemoveMovBySwappingRegs(var p: tai): Boolean;
+    const
+      MaxScan = 32;
+    var
+      RegA, RegB: TRegister;
+      hp, hp1, W: tai;
+      Count: longint;
+      LiveA, LiveB, WPassed: boolean;
+
+      { replaces RegA by RegB and after W also RegB by RegA, up to W, RegB
+        still contains the copied value }
+      procedure RenameReg(var reg: TRegister);
+        begin
+          if SuperRegistersEqual(reg, RegA) then
+            setsupreg(reg, getsupreg(RegB))
+          else if WPassed and SuperRegistersEqual(reg, RegB) then
+            setsupreg(reg, getsupreg(RegA));
+        end;
+
+      procedure RenameOperands(instr: taicpu);
+        var
+          j: longint;
+        begin
+          for j := 0 to instr.ops - 1 do
+            case instr.oper[j]^.typ of
+              top_reg:
+                RenameReg(instr.oper[j]^.reg);
+              top_ref:
+                begin
+                  RenameReg(instr.oper[j]^.ref^.base);
+                  RenameReg(instr.oper[j]^.ref^.index);
+                end;
+              else
+                ;
+            end;
+        end;
+
+    begin
+      Result := False;
+      if (taicpu(p).ops <> 2) or
+        (taicpu(p).condition <> C_None) or
+        (taicpu(p).oppostfix <> PF_None) or
+        (taicpu(p).oper[1]^.typ <> top_reg) then
+        Exit;
+      RegA := taicpu(p).oper[0]^.reg;
+      RegB := taicpu(p).oper[1]^.reg;
+      { the frame pointer, lr, sp and xzr cannot be swapped }
+      if (RegA = RegB) or
+        (getregtype(RegA) <> R_INTREGISTER) or
+        (getsubreg(RegA) <> R_SUBQ) or
+        (getsupreg(RegA) > RS_X28) or
+        (getsupreg(RegB) > RS_X28) then
+        Exit;
+
+      { first part: look for the instruction W writing RegB }
+      W := nil;
+      hp := tai(p.Next);
+      Count := 0;
+      while not Assigned(W) do
+        begin
+          if not Assigned(hp) then
+            Exit;
+          case hp.typ of
+            ait_regalloc:
+              if SuperRegistersEqual(tai_regalloc(hp).reg, RegA) or
+                SuperRegistersEqual(tai_regalloc(hp).reg, RegB) then
+                Exit;
+            ait_instruction:
+              begin
+                Inc(Count);
+                if (Count > MaxScan) or
+                  is_calljmp(taicpu(hp).opcode) or
+                  RegModifiedByInstruction(RegA, hp) then
+                  Exit;
+                if RegModifiedByInstruction(RegB, hp) then
+                  begin
+                    { RegB must be the destination and not be modified in
+                      another way, e.g. by movk or a pre-/post-indexed reference }
+                    if (taicpu(hp).oper[0]^.typ <> top_reg) or
+                      not SuperRegistersEqual(taicpu(hp).oper[0]^.reg, RegB) or
+                      (taicpu(hp).spilling_get_operation_type(0) <> operand_write) then
+                      Exit;
+                    W := hp;
+                  end;
+              end;
+            else
+              if not (hp.typ in SkipInstr) then
+                Exit;
+          end;
+          hp := tai(hp.Next);
+        end;
+
+      { second part: check that RegA and RegB are released before any
+        label, jump or call }
+      LiveA := True;
+      LiveB := True;
+      while LiveA or LiveB do
+        begin
+          if not Assigned(hp) then
+            Exit;
+          case hp.typ of
+            ait_regalloc:
+              if tai_regalloc(hp).ratype in [ra_alloc, ra_dealloc] then
+                begin
+                  if SuperRegistersEqual(tai_regalloc(hp).reg, RegA) then
+                    LiveA := tai_regalloc(hp).ratype = ra_alloc
+                  else if SuperRegistersEqual(tai_regalloc(hp).reg, RegB) then
+                    LiveB := tai_regalloc(hp).ratype = ra_alloc;
+                end;
+            ait_instruction:
+              begin
+                Inc(Count);
+                if (Count > MaxScan) or
+                  is_calljmp(taicpu(hp).opcode) then
+                  Exit;
+              end;
+            else
+              if not (hp.typ in SkipInstr) then
+                Exit;
+          end;
+          hp := tai(hp.Next);
+        end;
+
+      { everything is fine, do the transformation; hp is the first tai after
+        the range in which RegA and RegB are swapped }
+      DebugMsg(SPeepholeOptimization + 'Removed mov by swapping registers (MovOp2Op)', p);
+      Result := True;
+      hp1 := tai(p.Next);
+      RemoveCurrentP(p);
+      WPassed := False;
+      while hp1 <> hp do
+        begin
+          case hp1.typ of
+            ait_instruction:
+              begin
+                RenameOperands(taicpu(hp1));
+                if hp1 = W then
+                  begin
+                    setsupreg(taicpu(W).oper[0]^.reg, getsupreg(RegA));
+                    WPassed := True;
+                  end;
+              end;
+            ait_regalloc:
+              RenameReg(tai_regalloc(hp1).reg);
+            else
+              ;
+          end;
+          hp1 := tai(hp1.Next);
+        end;
+    end;
+
+
   function TCpuAsmOptimizer.OptPass2MOV(var p: tai): Boolean;
     var
       hp1: tai;
       X: Integer;
     begin
-      Result := False;
+      Result := RemoveMovBySwappingRegs(p);
+      if Result then
+        Exit;
 
       { Merge MOV and CSEL instructions left behind by OptPass2B - that is,
         change:
@@ -1582,6 +1917,8 @@ Implementation
               Result:=OptPass1LDR(p);
             A_STR:
               Result:=OptPass1STR(p);
+            A_STUR:
+              Result:=ForwardStoreToLoad(p);
             A_MOV:
               Result:=OptPass1Mov(p);
             A_MOVZ:

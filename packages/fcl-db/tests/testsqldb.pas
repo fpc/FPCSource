@@ -107,6 +107,8 @@ type
     Procedure TestRollBackUnprepares;
     // A transaction committed while another transaction of the connection has an open query (issue 33873)
     procedure TestSecondTransactionCommits;
+    // MySQL ClientFlags: refused while connected, mcfFoundRows counts matched rows (MR 1007)
+    procedure TestMySQLClientFlags;
   end;
 
   { TTestTSQLScript }
@@ -121,7 +123,7 @@ type
 implementation
 
 uses
-  pqconnection, variants;
+  pqconnection, variants, typinfo;
 
 type
   { Access to the protected TSQLConnection.GetAsSQLText }
@@ -1777,6 +1779,50 @@ end;
 procedure TTestTSQLConnection.TestRollBackUnprepares;
 begin
   TestUnprepare(False);
+end;
+
+
+procedure TTestTSQLConnection.TestMySQLClientFlags;
+
+var
+  lConn: TSQLConnection;
+  lQuery: TSQLQuery;
+  lRaised: Boolean;
+
+  // Updates the one row to the value it already has and returns the rows affected
+  function UpdateUnchanged: TRowsCount;
+
+  begin
+    lQuery.SQL.Text := 'update FPDEV2 set a=''x'' where id=1';
+    lQuery.ExecSQL;
+    Result := lQuery.RowsAffected;
+    SQLDBConnector.Transaction.Commit;
+  end;
+
+begin
+  if SQLServerType <> ssMySQL then
+    Ignore(STestNotApplicable);
+  lConn := SQLDBConnector.Connection;
+  SQLDBConnector.ExecuteDirect('create table FPDEV2 (id integer not null, a varchar(10), constraint PK_FPDEV2 primary key(id))');
+  SQLDBConnector.CommitDDL;
+  SQLDBConnector.ExecuteDirect('insert into FPDEV2 values (1, ''x'')');
+  SQLDBConnector.Transaction.Commit;
+  lQuery := SQLDBConnector.Query;
+  AssertEquals('No client flags by default', '', GetSetProp(lConn, 'ClientFlags'));
+  AssertEquals('Without mcfFoundRows only changed rows count', 0, UpdateUnchanged);
+  lRaised := False;
+  try
+    SetSetProp(lConn, 'ClientFlags', 'mcfFoundRows');
+  except
+    on EDatabaseError do
+      lRaised := True;
+  end;
+  AssertTrue('Setting ClientFlags while connected raises EDatabaseError', lRaised);
+  lConn.Close;
+  SetSetProp(lConn, 'ClientFlags', 'mcfFoundRows');
+  AssertEquals('ClientFlags set while disconnected', 'mcfFoundRows', GetSetProp(lConn, 'ClientFlags'));
+  lConn.Open;
+  AssertEquals('With mcfFoundRows matched rows count', 1, UpdateUnchanged);
 end;
 
 

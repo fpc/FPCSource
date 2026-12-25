@@ -197,12 +197,78 @@ unit agrvgas;
     end;
 
 
+    { the extensions p needs which the processor type does not have, as the
+      operand of .option arch; empty if there are none }
+    function missing_extensions(p: tai): string;
+      var
+        capabilities: set of tcpuflags;
+      begin
+        result:='';
+        if not assigned(p) or (p.typ<>ait_instruction) then
+          exit;
+        capabilities:=cpu_capabilities[current_settings.cputype];
+        case taicpu(p).opcode of
+{$ifdef RISCV64}
+          A_SH1ADD_UW,A_SH2ADD_UW,A_SH3ADD_UW,A_SLLI_UW,
+{$endif RISCV64}
+          A_ADD_UW,A_SH1ADD,A_SH2ADD,A_SH3ADD:
+            if not(CPURV_HAS_ZBA in capabilities) then
+              result:='+zba';
+{$ifdef RISCV64}
+          A_CLZW,A_CPOPW,A_CTZW,A_ROLW,A_RORIW,A_RORW,
+{$endif RISCV64}
+          A_ANDN,A_CLZ,A_CPOP,A_CTZ,A_MAX,A_MAXU,A_MIN,A_MINU,A_ORC_B,A_ORN,
+          A_REV8,A_ROL,A_ROR,A_RORI,A_XNOR:
+            if not(CPURV_HAS_ZBB in capabilities) then
+              result:='+zbb';
+          A_CLMUL,A_CLMULH,A_CLMULR:
+            if not(CPURV_HAS_ZBC in capabilities) then
+              result:='+zbc';
+          A_BCLR,A_BCLRI,A_BEXT,A_BEXTI,A_BINV,A_BINVI,A_BSET,A_BSETI:
+            if not(CPURV_HAS_ZBS in capabilities) then
+              result:='+zbs';
+          A_PAUSE:
+            if not(CPURV_HAS_ZIHINTPAUSE in capabilities) then
+              result:='+zihintpause';
+          A_VSETIVLI..A_VZEXT_VF8:
+            result:='+v';
+          A_VANDN_VV..A_VWSLL_VX:
+            result:='+v,+zvbb';
+          A_VCLMUL_VV..A_VCLMULH_VX:
+            result:='+v,+zvbc';
+          A_VGHSH_VV..A_VGMUL_VV:
+            result:='+v,+zvkg';
+          A_VAESDF_VS..A_VAESZ_VS:
+            result:='+v,+zvkned';
+          A_VSHA2CH_VV..A_VSHA2MS_VV:
+            result:='+v,+zvknhb';
+          A_VSM4K_VI..A_VSM4R_VV:
+            result:='+v,+zvksed';
+          A_VSM3C_VI..A_VSM3ME_VV:
+            result:='+v,+zvksh';
+          else
+            ;
+        end;
+      end;
+
+
     Procedure TRVInstrWriter.WriteInstruction(hp : tai);
     var op: TAsmOp;
         s: string;
         i: byte;
         sep: string[3];
+        extensions: string;
     begin
+      { An assembler block may use instructions the processor type does not
+        have. The assembler takes them for the lines between these options
+        only, so that it uses them nowhere else. }
+      extensions:=missing_extensions(hp);
+      if (extensions<>'') and (missing_extensions(tai(hp.previous))<>extensions) then
+        begin
+          owner.writer.AsmWriteLn(#9'.option push');
+          owner.writer.AsmWriteLn(#9'.option arch, '+extensions);
+        end;
+
       s:=#9+gas_op2str[taicpu(hp).opcode];
 
       if taicpu(hp).condition<>C_None then
@@ -226,6 +292,9 @@ unit agrvgas;
         end;
 
       owner.writer.AsmWriteLn(s);
+
+      if (extensions<>'') and (missing_extensions(tai(hp.next))<>extensions) then
+        owner.writer.AsmWriteLn(#9'.option pop');
     end;
 
 
@@ -300,7 +369,7 @@ unit agrvgas;
          idtxt  : 'AS';
          asmbin : 'as';
          asmcmd : '-o $OBJ $EXTRAOPT -march=$ARCH -mabi=$ABI $ASM';
-         supported_targets : [system_riscv32_linux,system_riscv64_linux];
+         supported_targets : [system_riscv32_linux,system_riscv64_linux,system_riscv64_android];
          flags : [af_needar,af_smartlink_sections,af_supports_dwarf];
          labelprefix : '.L';
          labelmaxlen : -1;

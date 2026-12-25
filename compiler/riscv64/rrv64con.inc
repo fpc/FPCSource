@@ -96,4 +96,5 @@ NR_V28 = tregister($0400001C);
 NR_V29 = tregister($0400001D);
 NR_V30 = tregister($0400001E);
 NR_V31 = tregister($0400001F);
+NR_V0T = tregister($04010000);
 NR_FCSR = tregister($05000001);

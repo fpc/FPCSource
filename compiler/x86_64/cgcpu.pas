@@ -197,8 +197,9 @@ unit cgcpu;
                   current_asmdata.asmcfi.cfa_offset(list,hreg,-(regsize+sizeof(pint)*2+localsize))
                 else
                   begin
-                    current_asmdata.asmcfi.cfa_offset(list,hreg,-(regsize+sizeof(pint)+localsize));
-                    current_asmdata.asmcfi.cfa_def_cfa_offset(list,regsize+sizeof(pint)+localsize);
+                    { pushed before the locals are allocated }
+                    current_asmdata.asmcfi.cfa_offset(list,hreg,-(regsize+sizeof(pint)));
+                    current_asmdata.asmcfi.cfa_def_cfa_offset(list,regsize+sizeof(pint));
                   end;
               end;
         end;

@@ -673,8 +673,7 @@ implementation
                       { the outer self is the capturer of the outer procdef }
                       sym:=get_or_create_capturer(curpd);
                       { ensure that the outer capturer isn't put into a register anymore }
-                      tabstractvarsym(sym).different_scope:=true;
-                      tabstractvarsym(sym).varregable:=vr_none;
+                      make_not_regable_sym(tabstractvarsym(sym),[ra_different_scope]);
                     end
                   else
                     begin
@@ -1117,6 +1116,12 @@ implementation
           n1:=ccallnode.create(create_paras(pinested.procdef),ps,capturedef.symtable,cloadnode.create(capturer,capturer.owner),[],nil);
           { captured variables cannot be in registers }
           make_not_regable(tcallnode(n1).methodpointer,[ra_addr_regable,ra_addr_taken]);
+          { the nested function accesses the capturer through its parentfp:
+            mark it as used already now, as calls to the nested function
+            might be processed before the new code of the nested function,
+            and they would leave out an unused parentfp }
+          if capturer.owner.symtabletype=localsymtable then
+            pinested.set_needs_parentfp(tprocdef(capturer.owner.defowner).parast.symtablelevel);
         end
       else if n.resultdef.typ=procvardef then
         begin

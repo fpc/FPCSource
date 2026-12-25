@@ -10,7 +10,7 @@ unit utcpng;
 interface
 
 uses sysutils, classes, fpcunit, testregistry, zstream, fpimage, fpimgtests,
-     fpreadpng, fpwritepng;
+     pngcomn, fpreadpng, fpwritepng;
 
 type
   // A sample of the pixel (aX,aY), channel aChannel, in the bit depth of the file.
@@ -128,10 +128,19 @@ type
     procedure ReadIndexBeyondPalette;
     procedure ReadBadDepth;
     procedure ReadTruncated;
+    function NoiseSample(aX, aY, aChannel: Integer): Word;
+    // Puts a PNG whose header chunk claims to be almost 2 GB long in FStream.
+    procedure BuildClaimedHugeChunk(aUnknownSize: Boolean);
+    procedure ReadLimited;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
+    procedure TestAChunkLongerThanTheStreamIsRefused;
+    procedure TestAChunkLongerThanAStreamOfUnknownSizeIsRefused;
+    procedure TestTheReaderWorksAfterAFailedChunk;
+    procedure TestReadingFromADecompressionStream;
+    procedure TestALargeChunkIsRead;
     procedure TestEveryFilterRGB8;
     procedure TestEveryFilterRGBA16;
     procedure TestEveryFilterGray1;
@@ -162,6 +171,20 @@ type
   end;
 
 implementation
+
+type
+  // A memory stream that does not report its size, as a pipe.
+  TUnknownSizeStream = class(TMemoryStream)
+  protected
+    function GetSize: Int64; override;
+  end;
+
+function TUnknownSizeStream.GetSize: Int64;
+
+begin
+  Result := -1;
+end;
+
 
 var
   CRCTable: array[0..255] of LongWord;
@@ -1518,6 +1541,129 @@ procedure TTestPNGDecoding.TestATruncatedFileRaises;
 
 begin
   AssertRaises('A file cut in the middle raises', FPImageException, @ReadTruncated);
+end;
+
+
+function TTestPNGDecoding.NoiseSample(aX, aY, aChannel: Integer): Word;
+
+var
+  lH: QWord;
+
+begin
+  lH := (QWord(aX) * 374761393 + QWord(aY) * 668265263 + QWord(aChannel) * 2246822519) and $FFFFFFFF;
+  lH := ((lH xor (lH shr 13)) * 1274126177) and $FFFFFFFF;
+  Result := (lH xor (lH shr 16)) and $FF;
+end;
+
+
+procedure TTestPNGDecoding.BuildClaimedHugeChunk(aUnknownSize: Boolean);
+
+const
+  cData: array[0..32] of Byte = (
+    $89, $50, $4E, $47, $0D, $0A, $1A, $0A,
+    $7F, $00, $00, $0D, $49, $48, $44, $52,
+    $00, $00, $00, $04, $00, $00, $00, $04, $08, $02, $00, $00, $00,
+    $00, $00, $00, $00);
+
+begin
+  FreeAndNil(FStream);
+  if aUnknownSize then
+    FStream := TUnknownSizeStream.Create
+  else
+    FStream := TMemoryStream.Create;
+  FStream.WriteBuffer(cData, SizeOf(cData));
+  FStream.Position := 0;
+end;
+
+
+procedure TTestPNGDecoding.ReadLimited;
+
+begin
+  LimitAllocations;
+  try
+    FImage.LoadFromStream(FStream, FReader);
+  finally
+    UnlimitAllocations;
+  end;
+end;
+
+
+procedure TTestPNGDecoding.TestAChunkLongerThanTheStreamIsRefused;
+
+begin
+  BuildClaimedHugeChunk(False);
+  AssertRaises('A chunk longer than the stream is refused without allocating its length',
+    PNGImageException, @ReadLimited);
+end;
+
+
+procedure TTestPNGDecoding.TestAChunkLongerThanAStreamOfUnknownSizeIsRefused;
+
+begin
+  BuildClaimedHugeChunk(True);
+  AssertRaises('A chunk longer than a stream of unknown size is refused without allocating its length',
+    PNGImageException, @ReadLimited);
+end;
+
+
+procedure TTestPNGDecoding.TestTheReaderWorksAfterAFailedChunk;
+
+begin
+  Prepare(3, 2, 2, 8, False, 0);
+  CheckDecoded('Before the bad file');
+  BuildClaimedHugeChunk(True);
+  try
+    ReadLimited;
+  except
+    on Exception do ;
+  end;
+  CheckDecoded('After the bad file');
+end;
+
+
+procedure TTestPNGDecoding.TestReadingFromADecompressionStream;
+
+var
+  lZip: TMemoryStream;
+  lCompressor: TCompressionStream;
+  lDecompressor: TDecompressionStream;
+  lX, lY: Integer;
+
+begin
+  Prepare(5, 4, 2, 8, False, 0);
+  FreeAndNil(FStream);
+  FStream := FBuilder.Build;
+  lZip := TMemoryStream.Create;
+  try
+    lCompressor := TCompressionStream.Create(cldefault, lZip);
+    try
+      lCompressor.CopyFrom(FStream, 0);
+    finally
+      lCompressor.Free;
+    end;
+    lZip.Position := 0;
+    lDecompressor := TDecompressionStream.Create(lZip);
+    try
+      FImage.LoadFromStream(lDecompressor, FReader);
+    finally
+      lDecompressor.Free;
+    end;
+  finally
+    lZip.Free;
+  end;
+  for lY := 0 to 3 do
+    for lX := 0 to 4 do
+      AssertColorsEqual(Format('Pixel (%d,%d) read through a decompression stream', [lX, lY]), Expected(lX, lY), FImage[lX, lY]);
+end;
+
+
+procedure TTestPNGDecoding.TestALargeChunkIsRead;
+
+begin
+  Prepare(800, 700, 2, 8, False, 0);
+  FBuilder.Sample := @NoiseSample;
+  CheckDecoded('One data chunk of more than a megabyte');
+  AssertTrue('The data chunk is larger than a megabyte', FStream.Size > 1024 * 1024);
 end;
 
 

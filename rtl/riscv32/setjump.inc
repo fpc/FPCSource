@@ -35,7 +35,8 @@ function fpc_setjmp(var S : jmp_buf) : longint;[Public, alias : 'FPC_SETJMP'];co
     sw sp,   jmp_buf.sp(a0)
 
 {$if defined(FPUFD) or defined(FPUD)}
-    frcsr t0
+    { without the flags: longjmp must not bring back a handled exception }
+    frrm t0
 
     sw t0,   jmp_buf.fcsr(a0)
 
@@ -53,7 +54,8 @@ function fpc_setjmp(var S : jmp_buf) : longint;[Public, alias : 'FPC_SETJMP'];co
     fsd f27, jmp_buf.f27(a0)
 {$endif FPUFD or FPUD}
 {$if defined(FPUF)}
-    frcsr t0
+    { without the flags: longjmp must not bring back a handled exception }
+    frrm t0
 
     sw t0,   jmp_buf.fcsr(a0)
 
@@ -94,7 +96,7 @@ procedure fpc_longjmp(var S : jmp_buf;value : longint);[Public, alias : 'FPC_LON
     {$endif  CPURV_HAS_16REGISTERS}
 
 {$if defined(FPUFD) or defined(FPUD)}
-    lw sp,   jmp_buf.fcsr(a0)
+    lw t0,   jmp_buf.fcsr(a0)
 
     fld f8,  jmp_buf.f8(a0)
     fld f9,  jmp_buf.f9(a0)
@@ -109,10 +111,10 @@ procedure fpc_longjmp(var S : jmp_buf;value : longint);[Public, alias : 'FPC_LON
     fld f26, jmp_buf.f26(a0)
     fld f27, jmp_buf.f27(a0)
 
-    fscsr sp
+    fsrm t0
 {$endif FPUFD or FPUD}
 {$if defined(FPUF)}
-    lw sp,   jmp_buf.fcsr(a0)
+    lw t0,   jmp_buf.fcsr(a0)
 
     flw f8,  jmp_buf.f8(a0)
     flw f9,  jmp_buf.f9(a0)
@@ -127,7 +129,7 @@ procedure fpc_longjmp(var S : jmp_buf;value : longint);[Public, alias : 'FPC_LON
     flw f26, jmp_buf.f26(a0)
     flw f27, jmp_buf.f27(a0)
 
-    fscsr sp
+    fsrm t0
 {$endif FPUF}
     lw sp, jmp_buf.sp(a0)
 

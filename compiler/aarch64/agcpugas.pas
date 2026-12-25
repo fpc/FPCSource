@@ -63,7 +63,8 @@ unit agcpugas;
       gas_shiftmode2str : array[tshiftmode] of string[4] = (
         '','lsl','lsr','asr','ror',
         'uxtb','uxth','uxtw','uxtx',
-        'sxtb','sxth','sxtw','sxtx');
+        'sxtb','sxth','sxtw','sxtx',
+        'msl');
 
     const
       cputype_to_gas_march : array[tcputype] of string = (
@@ -709,7 +710,11 @@ unit agcpugas;
               addr_pic,
               { for locals replaced by temp symbols on LLVM }
               addr_no:
-                result:=ref.symbol.name;
+                begin
+                  result:=ref.symbol.name;
+                  if ref.offset<>0 then
+                    result:=result+tostr_with_plus(ref.offset);
+                end;
               else
                 internalerror(2015022302);
             end
@@ -761,7 +766,9 @@ unit agcpugas;
                   begin
                     if ref.refaddr<>addr_no then
                       internalerror(2014121502);
-                    if (ref.offset<>0) then
+                    { [x0], #0 and [x0, #0]! are other instructions than [x0] }
+                    if (ref.offset<>0) or
+                       (ref.addressmode<>AM_OFFSET) then
                       result:=result+', #'+tostr(ref.offset);
                   end;
               end;
@@ -788,7 +795,9 @@ unit agcpugas;
           top_shifterop:
             begin
               getopstr:=gas_shiftmode2str[o.shifterop^.shiftmode];
-              if o.shifterop^.shiftimm<>0 then
+              { only an extension can stand without an amount }
+              if (o.shifterop^.shiftimm<>0) or
+                 not(o.shifterop^.shiftmode in [SM_UXTB..SM_SXTX]) then
                 getopstr:=getopstr+' #'+tostr(o.shifterop^.shiftimm)
             end;
           top_const:
@@ -799,7 +808,9 @@ unit agcpugas;
           top_conditioncode:
             getopstr:=cond2str[o.cc];
           top_ref:
-            if is_calljmp(hp.opcode) then
+            { the assembler refuses a variable on the stack as target }
+            if is_calljmp(hp.opcode) and
+               (o.ref^.base=NR_NO) then
               begin
                 if o.ref^.refaddr<>addr_full then
                   internalerror(2014122220);
@@ -835,6 +846,8 @@ unit agcpugas;
             begin
               result:=gas_regname(o.indexedreg)+'['+tostr(o.regindex)+']';
             end;
+          top_name:
+            result:=o.name^;
           else
             internalerror(2014121507);
         end;

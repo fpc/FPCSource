@@ -179,11 +179,16 @@ end;
 
 procedure TFPReaderPNG.ReadChunk;
 
+const
+  ChunkReadStep = 1024*1024;
+
 var ChunkHeader : TChunkHeader;
     readCRC : longword;
-    l : longword;
+    l, lStep, lCap : longword;
+    lNew : PPNGByteArray;
 begin
-  TheStream.Read (ChunkHeader,sizeof(ChunkHeader));
+  if TheStream.Read (ChunkHeader,sizeof(ChunkHeader)) <> sizeof(ChunkHeader) then
+    raise PNGImageException.Create ('Unexpected end of PNG stream');
   with chunk do
     begin
     // chunk header
@@ -201,17 +206,34 @@ begin
       inc (aType);
     if alength > MaxChunkLength then
       raise PNGImageException.Create ('Invalid chunklength');
-    if alength > acapacity then
+    // Read in steps, growing the buffer only as far as the data received
+    l := 0;
+    while l < alength do
       begin
-      if acapacity > 0 then
-        freemem (data);
-      GetMem (data, alength);
-      acapacity := alength;
+      lStep := alength - l;
+      if lStep > ChunkReadStep then
+        lStep := ChunkReadStep;
+      if l + lStep > acapacity then
+        begin
+        lCap := acapacity * 2;
+        if lCap < l + lStep then
+          lCap := l + lStep;
+        if lCap > alength then
+          lCap := alength;
+        GetMem (lNew, lCap);
+        if l > 0 then
+          Move (data^, lNew^, l);
+        if acapacity > 0 then
+          FreeMem (data);
+        data := lNew;
+        acapacity := lCap;
+        end;
+      if TheStream.Read (data^[l], lStep) <> lStep then
+        raise PNGImageException.Create ('Chunk length exceeds stream length');
+      inc (l, lStep);
       end;
-    l := TheStream.read (data^, alength);
-    if l <> alength then
-      raise PNGImageException.Create ('Chunk length exceeds stream length');
-    TheStream.Read (readCRC, sizeof(ReadCRC));
+    if TheStream.Read (readCRC, sizeof(readCRC)) <> sizeof(readCRC) then
+      raise PNGImageException.Create ('Unexpected end of PNG stream');
     l := CalculateCRC (All1Bits, ReadType, sizeOf(ReadType));
     l := CalculateCRC (l, data^, alength);
     {$IFDEF ENDIAN_LITTLE}
@@ -336,7 +358,7 @@ end;
 procedure TFPReaderPNG.ReadResolutionValues;
 begin
   if (chunk.alength<>sizeof(TPNGPhysicalDimensions))
-  then raise Exception.Create('ctpHYs Chunk Size not Valid for TPNGPhysicalDimensions');
+  then raise FPImageException.Create('ctpHYs Chunk Size not Valid for TPNGPhysicalDimensions');
   if (PPNGPhysicalDimensions(chunk.data)^.Unit_Specifier = 1) then
     begin
     TheImage.ResolutionUnit :=ruPixelsPerCentimeter;
@@ -875,6 +897,7 @@ procedure TFPReaderPNG.DoDecompress;
 
   procedure Decode;
   var y, rp, ry, rx, l : integer;
+      l64 : int64;
       lf : byte;
       bytesRead : integer;
   begin
@@ -888,12 +911,15 @@ procedure TFPReaderPNG.DoDecompress;
       DeltaY := Delta[rp,1];
       if bytewidth = 1 then
         begin
-        l := (ScanLineLength[rp] div CountBitsUsed);
-        if (ScanLineLength[rp] mod CountBitsUsed) > 0 then
-          inc (l);
+        l64 := (Int64(ScanLineLength[rp]) div CountBitsUsed);
+        if (Int64(ScanLineLength[rp]) mod CountBitsUsed) > 0 then
+          inc (l64);
         end
       else
-        l := ScanLineLength[rp]*ByteWidth;
+        l64 := Int64(ScanLineLength[rp]) * Int64(ByteWidth);
+      if (l64 < 0) or (l64 > High(Integer)) then
+        raise PNGImageException.Create ('Scanline length exceeds limit');
+      l := Integer(l64);
       if (l>0) then
         begin
         GetMem (FPreviousLine, l);

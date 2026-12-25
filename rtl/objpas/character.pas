@@ -1219,7 +1219,7 @@ end;
 
 class function TCharacter.ToLower(AChar : UnicodeChar) : UnicodeChar;
 begin
-  Result := UnicodeChar(Word(GetProps(Word(AChar))^.SimpleLowerCase));
+  Result := UnicodeChar(Word(GetProps(Word(AChar))^.SimpleLowerCaseOf(Word(AChar))));
   if (Result = UnicodeChar(0)) then
     Result := AChar;
 end;
@@ -1241,14 +1241,14 @@ end;
 
 class function TCharacter.ToLower(aChar: UCS4Char): UCS4Char;
 begin
-  Result := UCS4Char(Cardinal(GetProps(aChar)^.SimpleLowerCase));
+  Result := GetProps(aChar)^.SimpleLowerCaseOf(aChar);
   if (Result = UCS4Char(0)) then
     Result := aChar;
 end;
 
 class function TCharacter.ToUpper(AChar : UnicodeChar) : UnicodeChar;
 begin
-  Result := UnicodeChar(Word(GetProps(Word(AChar))^.SimpleUpperCase));
+  Result := UnicodeChar(Word(GetProps(Word(AChar))^.SimpleUpperCaseOf(Word(AChar))));
   if (Result = UnicodeChar(0)) then
     Result := AChar;
 end;
@@ -1270,7 +1270,7 @@ end;
 
 class function TCharacter.ToUpper(aChar: UCS4Char): UCS4Char;
 begin
-  Result := UCS4Char(Cardinal(GetProps(aChar)^.SimpleUpperCase));
+  Result := GetProps(aChar)^.SimpleUpperCaseOf(aChar);
   if (Result = UCS4Char(0)) then
     Result := aChar;
 end;

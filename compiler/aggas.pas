@@ -581,12 +581,13 @@ implementation
            begin
              writer.AsmWrite('.section ');
              { sectionname may rename those sections, so we do not write flags/progbits for them,
-               the assembler will ignore them/spite out a warning anyways }
+               the assembler will ignore them/spit out a warning anyways }
              if not(atype in [sec_data,sec_rodata,sec_rodata_norel]) and
                 not(asminfo^.id=as_solaris_as) and
                 not(atype=sec_fpc) and
                 not(atype=sec_note) and
-                not(target_info.system in (systems_embedded+systems_freertos)) then
+                (not(target_info.system in (systems_embedded+systems_freertos)) or
+                ((target_info.cpu=cpu_avr) and (atype=sec_user) and (aname='.eeprom'))) then
                begin
                  usesectionflags:=true;
                  usesectionprogbits:=true;
@@ -1162,7 +1163,11 @@ implementation
                        cpu_i386:
                          begin
                            writer.AsmWrite(ait_const2str[aitconst_32bit]);
-                           writer.AsmWrite(tai_const(hp).sym.name+'-_GLOBAL_OFFSET_TABLE_');
+                           { the same relocation; clang refuses to subtract an undefined symbol }
+                           if asminfo^.id=as_clang_gas then
+                             writer.AsmWrite(tai_const(hp).sym.name+'@GOTOFF')
+                           else
+                             writer.AsmWrite(tai_const(hp).sym.name+'-_GLOBAL_OFFSET_TABLE_');
                          end;
                      else
                        InternalError(2014022602);

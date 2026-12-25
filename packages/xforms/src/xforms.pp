@@ -479,7 +479,7 @@ Tflobjs = record
     form : PForm;               { the form this object belong        }
     u_vdata : Pointer;
     u_cdata : PAnsiChar;
-    u_ldata : longint;
+    u_ldata : PtrInt;
 
     objclass : Longint ;                { class of object, button, slider etc }
     thetype : Longint;          { type within the class              }
@@ -535,7 +535,7 @@ Tflobjs = record
     click_timeout : cardinal;
     c_vdata : pointer;          { for class use }
     c_cdata : PAnsiChar;            { For class use }
-    c_ldata : longint;          { for class use }
+    c_ldata : PtrInt;           { for class use }
     cspec_size : cardinal;
     aux_col1, aux_col2 : TFL_COLOR;
     dbl_background : TFL_COLOR;
@@ -582,7 +582,7 @@ Tform = record
     fdui : Pointer;
     u_vdata : pointer;          { for application         }
     u_cdata : PAnsiChar;
-    u_ldata : longint;
+    u_ldata : PtrInt;
 
     thelabel : PAnsiChar;           { window title            }
     window : cardinal;  { X resource ID for window }
@@ -636,7 +636,7 @@ TFD_Any = record
   form : PFL_FORM;
   vdata : Pointer;
   cdata : PAnsiChar;
-  ldata : longint;
+  ldata : PtrInt;
   end;
 
 PFD_ANY = ^TFD_ANY;
@@ -812,7 +812,7 @@ Procedure fl_get_object_bbox (p1 : PFL_OBJECT; p2,p3,p4,p5 : PFL_COORD); cdecl;e
 Procedure fl_call_object_callback(p1 : PFL_OBJECT);  cdecl;external;
 Function fl_set_object_prehandler(p1 : PFL_OBJECT; p2 : PFL_HANDLEPTR) : PFL_HANDLEPTR ; cdecl;external;
 Function fl_set_object_posthandler(p1 : PFL_OBJECT; p2 : PFL_HANDLEPTR): PFL_HANDLEPTR ; cdecl;external;
-Function fl_set_object_callback(p1 : PFL_OBJECT; p2 : PFL_CALLBACKPTR; p3 :longint) : PFL_CALLBACKPTR ; cdecl;external;
+Function fl_set_object_callback(p1 : PFL_OBJECT; p2 : PFL_CALLBACKPTR; p3 : PtrInt) : PFL_CALLBACKPTR ; cdecl;external;
 {
 #define fl_set_object_align   fl_set_object_lalign
 #define fl_set_call_back      fl_set_object_callback
@@ -1588,7 +1588,7 @@ Procedure fl_set_browser_hscrollbar(p1 : PFL_OBJECT; p2 :  Longint ); cdecl;exte
 Procedure fl_set_browser_leftslider(p1 : PFL_OBJECT; p2 :  Longint ); cdecl;external;
 Procedure fl_set_browser_line_selectable(p1 : PFL_OBJECT; p2 : Longint ; p3 :Longint ); cdecl;external;
 Procedure fl_get_browser_dimension(p1 : PFL_OBJECT; p2,p3,p4,p5 : PFL_COORD); cdecl;external;
-Procedure fl_set_browser_dblclick_callback(p1 : PFL_OBJECT; p2 : PFL_CALLBACKPTR; p3 :longint); cdecl;external;
+Procedure fl_set_browser_dblclick_callback(p1 : PFL_OBJECT; p2 : PFL_CALLBACKPTR; p3 : PtrInt); cdecl;external;
 {
 #define fl_set_browser_leftscrollbar fl_set_browser_leftslider
 }

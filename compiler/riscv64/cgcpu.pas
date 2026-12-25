@@ -97,7 +97,7 @@ implementation
           list.Concat(taicpu.op_reg_reg_const(A_ADDIW,reg2,reg1,0))
         else if (tosize=OS_S32) and (tcgsize2unsigned[fromsize]=OS_64) then
           list.Concat(taicpu.op_reg_reg_const(A_ADDIW,reg2,reg1,0))
-        else if (CPURV_HAS_ZBA in cpu_capabilities[current_settings.cputype]) and (tosize=OS_32) and (tcgsize2unsigned[fromsize]=OS_64) then
+        else if (CPURV_HAS_ZBA in cpu_capabilities[current_settings.cputype]) and (tosize=OS_32) and (fromsize in [OS_S32,OS_64,OS_S64]) then
           list.Concat(taicpu.op_reg_reg(A_ZEXT_W,reg2,reg1))
         else if (CPURV_HAS_ZBB in cpu_capabilities[current_settings.cputype]) and (tcgsize2unsigned[tosize]=OS_64) and (fromsize=OS_S8) then
           list.Concat(taicpu.op_reg_reg(A_SEXT_B,reg2,reg1))
@@ -156,6 +156,9 @@ implementation
         l: TAsmLabel;
         hr: treference;
       begin
+        { the register holds the value sign extended, also that of an unsigned type }
+        if size=OS_S32 then
+          a:=longint(a);
         if a=0 then
           a_load_reg_reg(list,size,size,NR_X0,register)
         else

@@ -512,7 +512,8 @@ type
     FMimeItems: TMimeItems;
     FKeepFullContents: Boolean;
     FStreamingContent: TBytes;
-    FStreamingContentRead: Integer;
+    FStreamingContentRead: SizeInt;
+    FStreamingBodySize: Int64;
     FOnStreamEncodingEvent: TOnStreamEncodingEvent;
     FKeepUploadedFiles: Boolean;
     FIsEarlyData: Boolean;
@@ -2375,7 +2376,10 @@ begin
   Sep:=DashDash+boundary+CRLF;
   Slen:=length(Sep);
   // The parts are between the first marker and the last marker
-  lStart:=Pos(Sep,Cnt)+SLen;
+  lStart:=Pos(Sep,Cnt);
+  if lStart=0 then
+    Exit;
+  Inc(lStart,SLen);
   lLast:=Pos(DashDash+Boundary+DashDash,Cnt)-1;
   While lStart<=lLast do
     begin
@@ -2898,11 +2902,19 @@ end;
 
 procedure TRequest.ProcessStreamingContent(const State: TContentStreamingState; const Buf; const Size: SizeInt);
 var
-  Err : EHTTP;
+  HeaderCL: Int64;
 begin
-  // The check has normally been performed before we get here, but this is a catch-all mechanism.
-  if (MaxBodySize>0) and (Size>MaxBodySize) then
+  if State=cssStart then
+    begin
+    FStreamingBodySize:=0;
+    if (MaxBodySize>0) and HeaderIsSet(hhContentLength)
+       and TryStrToInt64(GetHeader(hhContentLength),HeaderCL) and (HeaderCL>MaxBodySize) then
+      PayloadTooLarge('Payload size exceeds maximum size');
+    end;
+  if (MaxBodySize>0) and (Size>MaxBodySize-FStreamingBodySize) then
     PayloadTooLarge('Payload size exceeds maximum size');
+  if Size>0 then
+    Inc(FStreamingBodySize,Size);
   if state = cssStart then
     FStreamingContentType := DerriveStreamingContentType;
   case FStreamingContentType of
@@ -3005,23 +3017,41 @@ end;
 
 procedure TRequest.ProcessStreamingSetContent(const State: TContentStreamingState; const Buf; const Size: SizeInt);
 var
-  CL: LongInt;
+  CL, NewLen, NewCap: SizeInt;
+  HeaderCL: Int64;
 begin
   {$ifdef CGIDEBUG} SendMethodEnter('ProcessStreamingSetContent');{$endif CGIDEBUG}
   if State=cssStart then
     begin
+    FStreamingContentRead:=0;
+    FStreamingContent:=[];
     // First time this code is called. Search for a content-length
     // header and use it as hint for the content-length.
-    if HeaderIsSet(hhContentLength) and TryStrToInt(GetHeader(hhContentLength), CL) and (CL>0) then
-      SetLength(FStreamingContent, CL);
+    if HeaderIsSet(hhContentLength) and TryStrToInt64(GetHeader(hhContentLength), HeaderCL)
+       and (HeaderCL>0) and (HeaderCL<=MaxInt) then
+      SetLength(FStreamingContent, HeaderCL);
     end;
-
-  CL := FStreamingContentRead;
-  FStreamingContentRead := CL+Size;
-  if Length(FStreamingContent) < FStreamingContentRead then
-    SetLength(FStreamingContent, FStreamingContentRead);
   if Size > 0 then
+    begin
+    if Size > High(SizeInt) - FStreamingContentRead then
+      PayloadTooLarge('Payload size exceeds maximum size');
+    CL := FStreamingContentRead;
+    NewLen := CL + Size;
+    if Length(FStreamingContent) < NewLen then
+      begin
+      if Length(FStreamingContent) > High(SizeInt) div 2 then
+        NewCap := High(SizeInt)
+      else
+        NewCap := Length(FStreamingContent) * 2;
+      if NewCap < NewLen then
+        NewCap := NewLen;
+      if (MaxBodySize>0) and (NewCap > MaxBodySize) and (NewLen <= MaxBodySize) then
+        NewCap := MaxBodySize;
+      SetLength(FStreamingContent, NewCap);
+      end;
     Move(Buf, FStreamingContent[CL], Size);
+    FStreamingContentRead := NewLen;
+    end;
   if State=cssEnd then
     begin
     SetLength(FStreamingContent, FStreamingContentRead);

@@ -840,6 +840,9 @@ uses
           MYSQL_TIMESTAMP_DATE = 0,
           MYSQL_TIMESTAMP_DATETIME = 1,
           MYSQL_TIMESTAMP_TIME = 2
+{$IFDEF mysql80}
+          ,MYSQL_TIMESTAMP_DATETIME_TZ = 3  // temporary type, 8.0.19 and newer
+{$ENDIF}
         );
 
         Pst_mysql_time = ^st_mysql_time;
@@ -853,6 +856,9 @@ uses
           second_part: culong;
           neg:         my_bool;
           time_type:   mysql_timestamp_type;
+{$IFDEF mysql80}
+          time_zone_displacement: cint;    // 8.0.19 and newer
+{$ENDIF}
         end;
 
         PMYSQL_TIME = ^MYSQL_TIME;
@@ -955,7 +961,7 @@ uses
        PMYSQL_ROWS = ^MYSQL_ROWS;
 
        PMYSQL_ROW_OFFSET = ^MYSQL_ROW_OFFSET;         // offset to current row
-       MYSQL_ROW_OFFSET = MYSQL_ROWS;
+       MYSQL_ROW_OFFSET = PMYSQL_ROWS;
 
 {  ------------ Start of declaration in "my_alloc.h"     --------------------  }
 { $include "my_alloc.h"}
@@ -981,6 +987,18 @@ uses
           free : PUSED_MEM;      // blocks with free memory in it
           used : PUSED_MEM;      // blocks almost without free memory
           pre_alloc : PUSED_MEM; // preallocated block
+{$IF DEFINED(mysql57) and not DEFINED(mysql80)}
+          // 5.7.9 and newer 5.7 releases
+          min_malloc : csize_t;
+          block_size : csize_t;
+          block_num : cuint;
+          first_block_usage : cuint;
+          max_capacity : csize_t;
+          allocated_size : csize_t;
+          error_for_capacity_exceeded : my_bool;
+          error_handler : procedure ;cdecl;
+          m_psi_key : cuint;
+{$ELSE}
           min_malloc : cuint;    // if block have less memory it will be put in 'used' list
           block_size : cuint;    // initial block size
           block_num : cuint;     // allocated blocks counter
@@ -988,6 +1006,7 @@ uses
        MAX_BLOCK_USAGE_BEFORE_DROP block will be dropped in 'used' list)     }
           first_block_usage : cuint;
           error_handler : procedure ;cdecl;
+{$ENDIF}
        end;
      MEM_ROOT = st_mem_root;
      PMEM_ROOT = ^MEM_ROOT;
@@ -2159,7 +2178,14 @@ begin
     pointer(mysql_stmt_next_result) := GetProcedureAddress(MysqlLibraryHandle,'mysql_stmt_next_result');
 
     if mysql_library_init(argc, argv, groups) <> 0 then
+      begin
+      mysql_library_end;
+      UnloadLibrary(MysqlLibraryHandle);
+      MysqlLibraryHandle := NilHandle;
+      MysqlLoadedLibrary := '';
+      Dec(RefCount);
       Exit;
+      end;
     end
   else
     inc(RefCount);

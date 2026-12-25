@@ -439,7 +439,7 @@ begin
   { Combo boxes }
   Divider(Y - 6);
   P.SetFont(FtBold, 11);
-  P.WriteText(15, Y, 'Combo boxes');
+  P.WriteText(15, Y, 'Combo and list boxes');
   P.SetFont(FtTitle, 10);
   Y := Y + 10;
 
@@ -460,6 +460,22 @@ begin
     an.Field.Alignment := atoCenter;
     an.Field.SetFont(FtMono, 10);
     P.DrawComboBoxField(an, 120, Y + 1.5, 50, 7, 'combo2');
+
+    { List boxes, to the right of the next two combo rows }
+    an := P.Annots.AddAnnot;
+    an.Field.Options := SL;
+    an.Field.Value := 'Option 2';
+    P.DrawListBoxField(an, 120, Y + 20.5, 35, 15, 'list1');
+    an := P.Annots.AddAnnot;
+    an.Field.Options := SL;
+    an.Field.MultiSelect := True;
+    an.Field.Values.Add('Option 1');
+    an.Field.Values.Add('Option 3');
+    P.DrawListBoxField(an, 160, Y + 20.5, 35, 15, 'list2');
+    P.SetFont(FtTitle, 8);
+    P.WriteText(120, Y + 24.5, 'List box');
+    P.WriteText(160, Y + 24.5, 'Multiple selection');
+    P.SetFont(FtTitle, 10);
     Y := Y + 11;
 
     P.WriteText(15, Y, 'Editable');

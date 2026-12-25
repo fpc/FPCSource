@@ -977,11 +977,14 @@ end;
        try
          if Count=0 then
          repeat
+           { a source can answer fewer bytes than asked before its end }
            i:=Source.Read(buffer^,BufferSize);
+           if i<0 then
+             raise EReadError.Create(SReadError);
            if i>0 then
              WriteBuffer(buffer^,i);
            Inc(Result,i);
-         until i<BufferSize
+         until i=0
          else
          while Count>0 do
          begin

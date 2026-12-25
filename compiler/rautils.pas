@@ -46,7 +46,7 @@ type
             OPR_REFERENCE,OPR_REGISTER,OPR_COND,OPR_REGSET,
             OPR_SHIFTEROP,OPR_MODEFLAGS,OPR_SPECIALREG,
             OPR_REGPAIR,OPR_FENCEFLAGS,OPR_INDEXEDREG,OPR_FLOATCONSTANT,
-            OPR_FUNCTYPE);
+            OPR_FUNCTYPE,OPR_NAME);
 
   TOprRec = record
     case typ:TOprType of
@@ -86,6 +86,8 @@ type
       OPR_INDEXEDREG: (indexedreg: tregister; regindex: byte);
       OPR_SHIFTEROP : (shifterop : tshifterop);
       OPR_COND      : (cc : tasmcond);
+      OPR_FLOATCONSTANT: (floatval:double);
+      OPR_NAME      : (name:string[31]);
 {$endif aarch64}
 {$if defined(riscv32) or defined(riscv64)}
       OPR_FENCEFLAGS: (fenceflags : TFenceFlags);
@@ -392,8 +394,8 @@ Function TExprParse.Priority(_Operator : Char) : aint;
 begin
   Priority:=0;
   Case _Operator OF
-    '(','[' :
-      Priority:=0;
+    '(','[' :                 // lower than all operators: none may remove them from the stack
+      Priority:=-1;
     '|','^','~' :             // the lowest priority: OR, XOR, NOT
       Priority:=0;
     '&' :                     // bigger priority: AND
@@ -458,7 +460,12 @@ begin
                    end;
                   OpPop(opr);                          { Pop off and ignore the '(' }
                 end;
-  '+','-','~' : Begin
+          '~' : { NOT has no left operand }
+                if (I>1) and (Expr[I-1] in ['0'..'9',')',']']) then
+                  Message(asmr_e_expr_illegal)
+                else
+                  OpPush('~',true);
+      '+','-' : Begin
                   { workaround for -2147483648 }
                   if (expr[I]='-') and (expr[i+1] in ['0'..'9']) then
                    begin
@@ -1333,6 +1340,10 @@ end;
                 ai.loadregset(i-1,basereg,nregs,regsetindex);
               OPR_INDEXEDREG:
                 ai.loadindexedreg(i-1,indexedreg,regindex);
+              OPR_FLOATCONSTANT:
+                ai.loadrealconst(i-1,floatval);
+              OPR_NAME:
+                ai.loadname(i-1,name);
 {$endif aarch64}
 {$if defined(riscv32) or defined(riscv64)}
              OPR_FENCEFLAGS:

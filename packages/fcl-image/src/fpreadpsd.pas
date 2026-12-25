@@ -251,7 +251,6 @@ begin
     FLineSize:=Int64(FPlaneSize)*Channels;
     if (FLineSize <= 0) or (FLineSize > 2*1024*1024*1024) then
       raise FPImageException.Create('PSD image data too large');
-    GetMem(FScanLine,FLineSize);
   end;
 end;
 
@@ -401,7 +400,6 @@ begin
 
     if Assigned(OnCreateImage) then
       OnCreateImage(Self,Img);
-    Img.SetSize(FWidth,FHeight);
 
     // Image Resources Section
     ReadResourceBlocks;
@@ -418,6 +416,8 @@ begin
       Raise FPImageException.Create('Unknown compression type');
     If FCompressed then
     begin
+      if (Stream.Position > Stream.Size) or (Int64(FHeight) * FChannelCount * 2 > Stream.Size - Stream.Position) then
+        raise FPImageException.Create('PSD data truncated');
       SetLength(FLengthOfLine, FHeight * FChannelCount);
       Stream.ReadBuffer(FLengthOfLine[0], 2 * Length(FLengthOfLine));
       FByteRead:=0;
@@ -425,9 +425,17 @@ begin
       if not ContProgress then exit;
       for H := 0 to High(FLengthOfLine) do
         Inc(FByteRead, BEtoN(FLengthOfLine[H]));
+      if (Stream.Position > Stream.Size) or (FByteRead > Stream.Size - Stream.Position) then
+        raise FPImageException.Create('PSD data truncated');
     end else
+    begin
+      if (Stream.Position > Stream.Size) or (FLineSize > Stream.Size - Stream.Position) then
+        raise FPImageException.Create('PSD data truncated');
       FByteRead:= FLineSize;
+    end;
 
+    Img.SetSize(FWidth,FHeight);
+    GetMem(FScanLine,FLineSize);
     ReadScanLine(Stream);
     Progress(FPimage.psRunning, trunc(100.0 * (Stream.position / Stream.size)), False, Rect(0,0,0,0), '', ContProgress);
     if not ContProgress then exit;

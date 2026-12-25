@@ -171,6 +171,7 @@ type
     procedure TestNestedSaveToStream;
     procedure TestNestedLoadFromStream;
     procedure TestClearField;
+    procedure TestAssignNullParam;
     procedure TestManyRows;
     // interaction with the parent
     procedure TestEditPutsParentInEdit;
@@ -2726,6 +2727,34 @@ begin
   FParent.FieldByName('DETAILS').Clear;
   AssertTrue('Clear deletes the rows', Nested.IsEmpty);
   AssertTrue('Field is null', FParent.FieldByName('DETAILS').IsNull);
+end;
+
+
+procedure TTestNestedDataSet.TestAssignNullParam;
+
+var
+  lParam: TParam;
+  lRaised: Boolean;
+
+begin
+  AddSimpleParents(1);
+  AppendSimple(Nested, 1, 'a');
+  lRaised := False;
+  lParam := TParam.Create(nil);
+  try
+    lParam.DataType := ftInteger;
+    lParam.Value := Null;
+    try
+      FParent.FieldByName('DETAILS').Assign(lParam);
+    except
+      on E: EDatabaseError do
+        lRaised := True;
+    end;
+  finally
+    lParam.Free;
+  end;
+  AssertTrue('A Null parameter of a scalar type is refused', lRaised);
+  AssertEquals('The rows are kept', 1, Nested.RecordCount);
 end;
 
 

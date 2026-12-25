@@ -1520,6 +1520,7 @@ implementation
           highval   : TConstExprInt;
           indexdef  : tdef;
           hdef      : tdef;
+          genelemdef : tdef;
           arrdef    : tarraydef;
 
         procedure setdefdecl(def:tdef);
@@ -1727,7 +1728,35 @@ implementation
                 def:=arrdef;
              end;
            consume(_OF);
-           read_anon_type(tt2,true,nil);
+           { element def of the generic array, for function references and nested arrays }
+           genelemdef:=nil;
+           if assigned(genericdef) and (genericdef.typ=arraydef) then
+             begin
+               genelemdef:=tarraydef(genericdef).elementdef;
+               hdef:=def;
+               while (hdef<>arrdef) and assigned(genelemdef) and (genelemdef.typ=arraydef) do
+                 begin
+                   hdef:=tarraydef(hdef).elementdef;
+                   genelemdef:=tarraydef(genelemdef).elementdef;
+                 end;
+               if assigned(genelemdef) and
+                  not is_funcref(genelemdef) and
+                  (genelemdef.typ<>arraydef) then
+                 genelemdef:=nil;
+             end;
+           read_anon_type(tt2,true,tstoreddef(genelemdef));
+           if assigned(tt2) and
+              (tt2.typ=procvardef) and
+              (po_is_function_ref in tprocvardef(tt2).procoptions) then
+             begin
+               if not (m_function_references in current_settings.modeswitches) and
+                   not (po_is_block in tprocvardef(tt2).procoptions) then
+                 Message(sym_e_error_in_type_def)
+               else
+                 adjust_funcref(tt2,nil,nil);
+               if current_scanner.replay_stack_depth=0 then
+                 tt2.register_def;
+             end;
            { set element type of the last array definition }
            if assigned(arrdef) then
              begin

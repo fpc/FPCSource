@@ -6,17 +6,11 @@ Uses classes,sysutils;
 
 Procedure DoRef (P : Pointer);
 
-Type PLongint = ^Longint;
-
 begin
   If P=Nil then
     Writeln ('(Ref : Empty string)')
   else
-{$ifdef fpc}
-    Writeln (' (Ref: ',Plongint(Longint(P)-4)^,',Len: ',PLongint(Longint(P)-8)^,')');
-{$else}
-    Writeln (' (Ref: ',Plongint(Longint(P)-8)^,',Len: ',PLongint(Longint(P)-4)^,')');
-{$endif}
+    Writeln (' (Ref: ',StringRefCount(AnsiString(P)),',Len: ',Length(AnsiString(P)),')');
 end;
 
 Procedure test;

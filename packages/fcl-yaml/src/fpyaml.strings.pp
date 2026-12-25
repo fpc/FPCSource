@@ -46,9 +46,10 @@ resourcestring
   SErrMissingColonInKey = 'Missing ":" while scanning for a simple key.';
   SErrMissingDirectiveName = 'Missing directive name.';
   SErrMissingTagURI = 'Missing tag URI.';
+  SErrInvalidVerbatimTag = 'Invalid verbatim tag "%s": expected a local tag ("!name") or a URI.';
   SErrNoSimpleKeyAvailable = 'No simple key available.';
   SErrNoWhiteSpaceAtDirectiveEnd = 'Tag directive must end with whitespace or line break.';
-  SErrUnexpectedBlockEntry = 'block entries are not allowed in flow context.';
+  SErrUnexpectedBlockEntry = 'Block sequence entries are not allowed in this context.';
   SErrUnexpectedCharacter = 'Unexpected character found: "%s".';
   SErrUnexpectedCharacterInTag = 'Unexpected character in "%s". Expected "!", got "%s" instead.';
   SErrUnexpectedCharInDirectiveValue = 'Unexpected character in directive value.';
@@ -60,6 +61,26 @@ resourcestring
   SErrUnknownCharacter = 'Unknown character encountered.';
   SErrUnknownDirective = 'Unknown directive name: "%s".';
   SErrVersionNumberTooLong = 'Version number too long.';
+  SErrBadIndentation = 'Line is not indented deeply enough for the enclosing block.';
+  SErrLeadingBlankTooLong = 'A leading blank line of a block scalar has more spaces than the first content line.';
+  SErrInvalidTagChar = 'Invalid character in tag: "%s".';
+  SErrCommentNeedsSpace = 'A comment must be separated from other tokens by whitespace.';
+  SErrTrailingAfterDocEnd = 'Unexpected content after document end marker.';
+  SErrUnsupportedEncoding = 'Unsupported or invalid stream encoding.';
+
+  // Event parser
+  SErrExpectedDocumentStart = 'Did not find expected document start "---".';
+  SErrDirectiveNotAllowed = 'A directive is only allowed at the start of the stream or after a document end marker "...".';
+  SErrDuplicateTagDirective = 'Duplicate %%TAG directive for handle "%s".';
+  SErrUnsupportedVersion = 'Unsupported YAML version: %s.';
+  SErrUndefinedTagHandle = 'Undefined tag handle: "%s".';
+  SErrExpectedNodeContent = 'Did not find expected node content, got token %s.';
+  SErrExpectedBlockEntry = 'Did not find expected "-" indicator while parsing a block sequence, got token %s.';
+  SErrExpectedKey = 'Did not find expected key while parsing a block mapping, got token %s.';
+  SErrExpectedFlowSeqEnd = 'Did not find expected "," or "]" while parsing a flow sequence, got token %s.';
+  SErrExpectedFlowMapEnd = 'Did not find expected "," or "}" while parsing a flow mapping, got token %s.';
+  SErrBlockCollectionOnDocStartLine = 'A block collection cannot start on the same line as the document start marker.';
+  SErrDuplicateProperty = 'A node can have only one anchor and one tag.';
 
   // Parser
   SErrDoubleAnchor    = 'Double anchor: encountered new anchor "%s", current is "%s".';
@@ -67,14 +88,23 @@ resourcestring
   SErrAliasNotAllowed = 'Alias not allowed at stream level.';
   SErrUnexpectedToken = 'Unexpected token %s with value: "%s".';
   SErrUnknownAlias    = 'Unknown alias: "%s".';
+  SErrUnexpectedEvent = 'Unexpected event: %s.';
+  SErrAliasExpansionTooBig = 'Alias expansion exceeds the maximum of %d nodes.';
+  SErrAtPosition = '%s (line %d, column %d)';
+
+  // Writer
+  SErrCannotWrite = 'Cannot write YAML data of type "%s".';
 
   // Convert to JSON
   SErrOnlyScalarKeys = 'Only scalar keys can be converted to JSON keys.';
   SErrUnknownYAMLtype = 'Unknown YAML data type : "%s".';
   SErrOnlySingleDocument = 'Can only convert YAML stream with 1 document.';
   SErrOnlySingleValue = 'Can only convert YAML document with 1 value.';
+  SErrInvalidAnchorName = 'Invalid anchor name: "%s".';
+  SErrJSONNoSpecialFloat = 'The value "%s" cannot be represented in JSON.';
+  SErrJSONDuplicateKey = 'Duplicate mapping key "%s" cannot be converted to JSON.';
+  SErrIntegerOutOfRange = 'Integer value out of range: "%s".';
 
 implementation
 
 end.
-

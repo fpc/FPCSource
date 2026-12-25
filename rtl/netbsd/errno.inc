@@ -152,8 +152,10 @@ Const
         ESysEMULTIHOP           = 94;           { Multihop attempted }
         ESysENOLINK             = 95;           { Link has been severed }
         ESysEPROTO              = 96;           { Protocol error }
+        ESysEOWNERDEAD          = 97;           { Previous owner died }
+        ESysENOTRECOVERABLE     = 98;           { State not recoverable }
 
-        ESysELAST               = 96;           { Must be equal largest errno }
+        ESysELAST               = 98;           { Must be equal largest errno }
 
 
 

@@ -79,6 +79,8 @@ type
         end;
 
         Tdecompressionstream=class(Tcustomzlibstream)
+        private
+          Fatend:boolean;             {The end of the compressed data was read.}
         protected
           raw_read,compressed_read:int64;
           skipheader:boolean;
@@ -371,6 +373,12 @@ var err:smallint;
     lastavail:longint;
 
 begin
+  { do not read what follows the compressed data in the source }
+  if Fatend then
+    begin
+      read:=0;
+      exit;
+    end;
   Fstream.next_out:=@buffer;
   Fstream.avail_out:=count;
   lastavail:=count;
@@ -388,12 +396,14 @@ begin
         end;
       err:=inflate(Fstream,Z_NO_FLUSH);
       if err=Z_STREAM_END then
-        break;
+        begin
+          Fatend:=true;
+          dec(compressed_read,Fstream.avail_in);
+          break;
+        end;
       if err<>Z_OK then
         raise Edecompressionerror.create(zerror(err));
     end;
-  if err=Z_STREAM_END then
-    dec(compressed_read,Fstream.avail_in);
   inc(raw_read,lastavail-Fstream.avail_out);
   read:=count-Fstream.avail_out;
 end;
@@ -401,9 +411,17 @@ end;
 procedure Tdecompressionstream.reset;
 
 var err:smallint;
+    back:int64;
 
 begin
-  source.seek(-compressed_read,sofromcurrent);
+  back:=compressed_read;
+  { at the end, compressed_read leaves out the bytes that follow the data }
+  if Fatend then
+    inc(back,Fstream.avail_in);
+  if source.seek(-back,soCurrent)=-1 then
+    raise Edecompressionerror.create(Sseek_failed);
+  Fatend:=false;
+  Fstream.avail_in:=0;
   raw_read:=0;
   compressed_read:=0;
   inflateEnd(Fstream);

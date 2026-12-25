@@ -1733,7 +1733,7 @@ begin
   if EntryType<>2 then
     TiffError('asciiz expected, but found '+IntToStr(EntryType));
   EntryCount:=ReadEntryOffset;
-  SetLength(Result,EntryCount-1);
+  if EntryCount=0 then exit;
 
   if FBigTiff
   then MaxByteCount :=8
@@ -1743,14 +1743,23 @@ begin
     // long string -> next Data is the offset
     EntryStart:=ReadEntryOffset;
     SetStreamPos(EntryStart);
-    s.Read(Result[1],EntryCount-1);
+    if (s.Position > s.Size) or (EntryCount-1 > SizeUInt(s.Size - s.Position)) then
+      TiffError('Unexpected end of stream');
+    SetLength(Result,EntryCount-1);
+    if s.Read(Result[1],EntryCount-1) <> Int64(EntryCount-1) then
+      TiffError('Unexpected end of stream');
   end else begin
     // short string -> stored directly in the next MaxByteCount bytes
+    if (s.Position > s.Size) or (MaxByteCount > SizeUInt(s.Size - s.Position)) then
+      TiffError('Unexpected end of stream');
+    SetLength(Result,EntryCount-1);
     if Result<>'' then
-      s.Read(Result[1],length(Result));
+      if s.Read(Result[1],length(Result)) <> length(Result) then
+        TiffError('Unexpected end of stream');
     // skip rest of MaxByteCount bytes
     if length(Result)<MaxByteCount then
-      s.Read(EntryStart,MaxByteCount-length(Result));
+      if s.Read(EntryStart,MaxByteCount-length(Result)) <> (MaxByteCount-length(Result)) then
+        TiffError('Unexpected end of stream');
   end;
 end;
 
@@ -1787,7 +1796,7 @@ end;
 procedure TFPReaderTiff.ReadValues(StreamPos: SizeUInt; out EntryType: word; out
   EntryCount: SizeUInt; out Buffer: Pointer; out ByteCount: PtrUInt);
 var
-  EntryStart: SizeUInt;
+  EntryStart, ElemSize: SizeUInt;
   MaxByteCount:Byte;
 
 begin
@@ -1801,17 +1810,20 @@ begin
   EntryCount:=ReadEntryOffset;
   if EntryCount=0 then exit;
   case EntryType of
-  1,6,7: ByteCount:=EntryCount; // byte
-  2: ByteCount:=EntryCount; // asciiz
-  3,8: ByteCount:=2*EntryCount; // short
-  4,9: ByteCount:=4*EntryCount; // long
-  5,10: ByteCount:=8*EntryCount; // rational
-  11: ByteCount:=4*EntryCount; // single
-  12: ByteCount:=8*EntryCount; // double
-  16,17,18: ByteCount:=8*EntryCount; // 64 Bit Integer
+  1,6,7: ElemSize:=1; // byte
+  2: ElemSize:=1; // asciiz
+  3,8: ElemSize:=2; // short
+  4,9: ElemSize:=4; // long
+  5,10: ElemSize:=8; // rational
+  11: ElemSize:=4; // single
+  12: ElemSize:=8; // double
+  16,17,18: ElemSize:=8; // 64 Bit Integer
   else
     TiffError('invalid EntryType '+IntToStr(EntryType));
   end;
+  if EntryCount > (High(PtrUInt) div ElemSize) then
+    TiffError('EntryCount overflow');
+  ByteCount:=ElemSize*EntryCount;
 
   if FBigTiff
   then MaxByteCount :=8
@@ -1822,8 +1834,14 @@ begin
     EntryStart:=ReadEntryOffset;
     SetStreamPos(EntryStart);
   end;
+  if (s.Position > s.Size) or (ByteCount > SizeUInt(s.Size - s.Position)) then
+    TiffError('Unexpected end of stream');
   GetMem(Buffer,ByteCount);
-  s.Read(Buffer^,ByteCount);
+  if s.Read(Buffer^,ByteCount) <> Int64(ByteCount) then
+  begin
+    ReAllocMem(Buffer,0);
+    TiffError('Unexpected end of stream');
+  end;
 end;
 
 procedure TFPReaderTiff.ReadShortOrLongValues(StreamPos: SizeUInt; out
@@ -2139,6 +2157,7 @@ begin
   ChunkByteCounts:=nil;
   Chunk:=nil;
   SampleBits:=nil;
+  PaletteValues:=nil;
   try
     // read chunk starts and sizes
     if ChunkType=tctTile then begin

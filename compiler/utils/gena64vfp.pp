@@ -24,5 +24,9 @@ begin
       writeln('V',i,'_4S,$04,$1d,$',hexstr(i,2),',v',i,'.4s,',i+64,',',i+64);
       writeln('V',i,'_1D,$04,$1e,$',hexstr(i,2),',v',i,'.1d,',i+64,',',i+64);
       writeln('V',i,'_2D,$04,$1f,$',hexstr(i,2),',v',i,'.2d,',i+64,',',i+64);
+      writeln('V',i,'_1Q,$04,$24,$',hexstr(i,2),',v',i,'.1q,',i+64,',',i+64);
+      writeln('V',i,'_2H,$04,$25,$',hexstr(i,2),',v',i,'.2h,',i+64,',',i+64);
+      writeln('V',i,'_2B,$04,$26,$',hexstr(i,2),',v',i,'.2b,',i+64,',',i+64);
+      writeln('V',i,'_4B,$04,$27,$',hexstr(i,2),',v',i,'.4b,',i+64,',',i+64);
     end;
 end.

@@ -270,7 +270,7 @@
 
 [AESIMC]
 
-[EASMC]
+[AESMC]
 
 [BIF]
 
@@ -302,7 +302,7 @@
 
 [FABD]
 
-[BACGE]
+[FACGE]
 
 [FABS]
 
@@ -370,7 +370,7 @@
 
 [FMAXNMP]
 
-[FMANMV]
+[FMAXNMV]
 
 [FMAXP]
 
@@ -476,7 +476,7 @@
 
 [RSHRN2]
 
-[SRUBHN]
+[RSUBHN]
 
 [RSUBHN2]
 
@@ -542,7 +542,7 @@
 
 [SMAXP]
 
-[SMAXC]
+[SMAXV]
 
 [SMIN]
 
@@ -602,7 +602,7 @@
 
 [SQSHRN]
 
-[SQSRHN2]
+[SQSHRN2]
 
 [SQSHRUN]
 
@@ -618,7 +618,7 @@
 
 [SQXTUN2]
 
-[SRHQDD]
+[SRHADD]
 
 [SRI]
 
@@ -654,7 +654,7 @@
 
 [ST4]
 
-[SUBQADD]
+[SUQADD]
 
 [SXTL]
 
@@ -680,9 +680,9 @@
 
 [UADALP]
 
-[UADDLL]
+[UADDL]
 
-[UADDLL2]
+[UADDL2]
 
 [UADDLP]
 
@@ -774,7 +774,7 @@
 
 [UZP2]
 
-[XTN1]
+[XTN]
 
 [XTN2]
 
@@ -868,3 +868,31 @@
 [ABS]
 
 [CTZ]
+
+[UMULL2]
+
+[USHLL]
+
+[UQSHRN2]
+
+[SUBHN]
+
+[SUBHN2]
+
+[FCVTN]
+
+[FCVTN2]
+
+[SABD]
+
+[SABDL]
+
+[SABDL2]
+
+[SXTL2]
+
+[UXTL2]
+
+[UDOT]
+
+[FADDP]

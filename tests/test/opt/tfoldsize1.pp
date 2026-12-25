@@ -1,0 +1,150 @@
+{ %OPT=-O2 -OoCONSTPROP }
+
+{ a calculation in 32 bits keeps this size when it is simplified: its result wraps around, also on a
+  CPU with 64-bit registers }
+
+{$mode objfpc}
+{$inline on}
+{$q-,r-}
+
+var
+  errors: longint = 0;
+
+procedure check(const name: string; value, expected: int64);
+  begin
+    if value <> expected then
+      begin
+        writeln(name, ': ', value, ', expected ', expected);
+        inc(errors);
+      end;
+  end;
+
+{ (x +/- const) +/- const }
+
+function addsub(l: longint): int64; noinline;
+  begin
+    addsub := longint(longint(l + 10) - 3);
+  end;
+
+function subsub(l: longint): int64; noinline;
+  begin
+    subsub := longint(longint(l - 10) - 3);
+  end;
+
+function subadd(l: longint): int64; noinline;
+  begin
+    subadd := longint(longint(l - 10) + 3);
+  end;
+
+function addsubsame(l: longint): int64; noinline;
+  begin
+    addsubsame := longint(longint(l + 10) - 10);
+  end;
+
+{ the sum of the constants is the largest or the smallest value of the type, or one outside }
+
+function submax(l: longint): int64; noinline;
+  begin
+    submax := longint(longint(l - (-high(longint) + 1)) - (-1));
+  end;
+
+function submaxplus1(l: longint): int64; noinline;
+  begin
+    submaxplus1 := longint(longint(l - (-high(longint) + 1)) - (-2));
+  end;
+
+function submin(l: longint): int64; noinline;
+  begin
+    submin := longint(longint(l - high(longint)) - 1);
+  end;
+
+function subminminus1(l: longint): int64; noinline;
+  begin
+    subminminus1 := longint(longint(l - high(longint)) - 2);
+  end;
+
+function subsubpositive(l: longint): boolean; noinline;
+  begin
+    subsubpositive := longint(longint(l - 10) - 3) > 0;
+  end;
+
+function subsubnested(l, m: longint): int64; noinline;
+  begin
+    subsubnested := longint(longint(longint(l - 10) - 3) + m);
+  end;
+
+{ x div -1, where the divisor is known only after inlining or after constant propagation }
+
+function divide(l, m: longint): int64; inline;
+  begin
+    divide := longint(l div m);
+  end;
+
+function divideinlined(l: longint): int64; noinline;
+  begin
+    divideinlined := divide(l, -1);
+  end;
+
+function dividepropagated(l: longint): int64; noinline;
+  var
+    m: longint;
+  begin
+    m := -1;
+    dividepropagated := longint(l div m);
+  end;
+
+function divideadd(l, m, n: longint): longint; inline;
+  begin
+    divideadd := longint(longint(l div m) + n);
+  end;
+
+function divideaddinlined(l: longint): longint; noinline;
+  begin
+    divideaddinlined := divideadd(l, -1, 5);
+  end;
+
+{$q+}
+{ the division is checked, and its result fits in 64 bits; the cast is not }
+function dividechecked(l, m: longint): int64; inline;
+  begin
+    dividechecked := longint((l div m) {$q-});
+  end;
+
+{ x - x mod const, where the constant is known only after inlining }
+
+function multipleadd(l, m, n: longint): longint; inline;
+  begin
+    multipleadd := longint(longint(l - l mod m) + n);
+  end;
+
+function multipleaddinlined(l: longint): longint; noinline;
+  begin
+    multipleaddinlined := multipleadd(l, 8, 5);
+  end;
+
+begin
+  check('l - l mod 8 + 5', multipleaddinlined(-13), -3);
+  check('l + 10 - 3', addsub(high(longint)), low(longint) + 6);
+  check('l + 10 - 3, no overflow', addsub(5), 12);
+  check('l - 10 - 3', subsub(low(longint)), high(longint) - 12);
+  check('l - 10 - 3, no overflow', subsub(5), -8);
+  check('l - 10 + 3', subadd(low(longint)), high(longint) - 6);
+  check('l + 10 - 10', addsubsame(high(longint)), high(longint));
+  check('constants high(longint)', submax(1), low(longint));
+  check('constants high(longint) + 1', submaxplus1(1), low(longint) + 1);
+  check('constants low(longint)', submin(-1), high(longint));
+  check('constants low(longint) - 1', subminminus1(-1), high(longint) - 1);
+  check('l - 10 - 3 > 0', ord(subsubpositive(low(longint))), 1);
+  check('l - 10 - 3 + m', subsubnested(low(longint), 20), low(longint) + 7);
+  check('l div -1, inlined', divideinlined(low(longint)), low(longint));
+  check('l div -1, inlined, no overflow', divideinlined(5), -5);
+  check('l div -1, propagated', dividepropagated(low(longint)), low(longint));
+  check('l div -1, propagated, no overflow', dividepropagated(-7), 7);
+  check('l div -1, all inlined', divide(low(longint), -1), low(longint));
+{$ifdef CPU64}
+  check('l div -1, checked, cast unchecked', dividechecked(low(longint), -1), low(longint));
+{$endif CPU64}
+  check('l div -1 + 5',divideaddinlined(-7), 12);
+  if errors <> 0 then
+    halt(1);
+end.

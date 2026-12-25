@@ -586,7 +586,10 @@ implementation
   a threadvar. }
 procedure set_inexact_flag;
 begin
-    include(softfloat_exception_flags,float_flag_inexact);
+    if float_flag_inexact in softfloat_exception_mask then
+      include(softfloat_exception_flags,float_flag_inexact)
+    else
+      float_raise(float_flag_inexact);
 end;
 
 {*----------------------------------------------------------------------------

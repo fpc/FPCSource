@@ -480,6 +480,13 @@ begin
 end;
 
 
+{ the distance table of a dynamic block that declares no distance codes:
+  both entries are invalid codes }
+const
+  no_distances : array[0..1] of inflate_huft = (
+    (Exop:192;bits:1;base:0), (Exop:192;bits:1;base:0)
+  );
+
 function inflate_trees_dynamic(
     nl : cardinal;                    { number of literal/length codes }
     nd : cardinal;                    { number of distance codes }
@@ -526,10 +533,10 @@ begin
   { build distance tree }
   r := huft_build(Pcardinalarray(@c[nl])^, nd, 0,
                   cpdist, cpdext, @td, bd, hp, hn, v^);
-  if (r <> Z_OK) or ((bd = 0) and (nl > 257)) then
+  if (r <> Z_OK) then
   begin
     if (r = Z_DATA_ERROR) then
-      z.msg := 'oversubscribed literal/length tree'
+      z.msg := 'oversubscribed distance tree'
     else
       if (r = Z_BUF_ERROR) then
       begin
@@ -537,19 +544,21 @@ begin
         r := Z_OK;
       end;
 {$else}
-        z.msg := 'incomplete literal/length tree';
+        z.msg := 'incomplete distance tree';
         r := Z_DATA_ERROR;
-      end
-      else
-        if (r <> Z_MEM_ERROR) then
-        begin
-          z.msg := 'empty distance tree with lengths';
-          r := Z_DATA_ERROR;
-        end;
+      end;
     freemem(v);
     inflate_trees_dynamic := r;
     exit;
 {$endif}
+  end;
+
+  { no distance codes: a block of literals only. A distance code read
+    in it is refused as invalid. }
+  if (bd = 0) then
+  begin
+    td := @no_distances[0];
+    bd := 1;
   end;
 
   { done }

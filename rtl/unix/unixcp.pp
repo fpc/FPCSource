@@ -39,7 +39,7 @@ type
 * http://msdn2.microsoft.com/en-us/library/ms776446.aspx
 *)
 const
-  UnixCpMapLimit = 406{$ifndef aix}-83{$endif}{$ifdef ACCEPT_646}+1{$endif};
+  UnixCpMapLimit = 407{$ifndef aix}-83{$endif}{$ifdef ACCEPT_646}+1{$endif};
   UnixCpMap: array[-1..UnixCpMapLimit] of TUnixCpData =
   ((cp:0; name: 'UTF-8'), { invalid/unknown -> utf-8 }
    (cp:37; name:'IBM037'), (* IBM EBCDIC US-Canada *)
@@ -633,6 +633,7 @@ const
    (cp:57009; name:'x-iscii-ma'), (* ISCII Malayalam *)
    (cp:57010; name:'x-iscii-gu'), (* ISCII Gujarati *)
    (cp:57011; name:'x-iscii-pa'), (* ISCII Punjabi *)
+   (cp:65000; name:'UTF-7'),
    (cp:65001; name:'UTF-8'),
    (cp:65001; name:'CP65001'),
    (cp:65001; name:'UTF8'));

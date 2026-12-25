@@ -188,6 +188,7 @@ interface
 
     { Register Allocation }
     procedure make_not_regable(p : tnode; how: tregableinfoflags);
+    procedure make_not_regable_sym(sym : tabstractvarsym; how: tregableinfoflags);
 
     { procvar handling }
     function  is_proc2procvar_load(p:tnode;out realprocdef:tprocdef):boolean;
@@ -200,7 +201,9 @@ interface
 
     { sets varsym varstate field correctly }
     type
-      tvarstateflag = (vsf_must_be_valid,vsf_use_hints,vsf_use_hint_for_string_result);
+      tvarstateflag = (vsf_must_be_valid,vsf_use_hints,vsf_use_hint_for_string_result,
+        { the location is read and written, even if it is already marked as written only }
+        vsf_modify);
       tvarstateflags = set of tvarstateflag;
     procedure set_varstate(p:tnode;newstate:tvarstate;varstateflags:tvarstateflags);
 
@@ -396,7 +399,14 @@ implementation
                                        is_currency(rd)
                                      )
                                    ) and
-                                   (treetyp in (bit_manipulation_operators+numerical_operators))
+                                   (
+                                     (treetyp in (bit_manipulation_operators+rational_operators)) or
+                                     (
+                                       is_integer(ld) and
+                                       is_integer(rd) and
+                                       (treetyp in [divn,modn])
+                                     )
+                                   )
                                  ) or
                                  (
                                    is_fpu(rd) and
@@ -1062,6 +1072,29 @@ implementation
                           Register Calculation
 ****************************************************************************}
 
+    procedure make_not_regable_sym_intern(sym : tabstractvarsym; how: tregableinfoflags; records_only: boolean);
+      begin
+        if (ra_addr_taken in how) then
+          sym.addr_taken:=true;
+        if (ra_different_scope in how) then
+          sym.different_scope:=true;
+        if (sym.varregable <> vr_none) and
+           ((not records_only) or
+            (sym.vardef.typ = recorddef)) then
+          if (sym.typ = paravarsym) and
+             (ra_addr_regable in how) then
+            sym.varregable:=vr_addr
+          else
+            sym.varregable:=vr_none;
+      end;
+
+
+    procedure make_not_regable_sym(sym : tabstractvarsym; how: tregableinfoflags);
+      begin
+        make_not_regable_sym_intern(sym,how,false);
+      end;
+
+
     { marks an lvalue as "unregable" }
     procedure make_not_regable_intern(p : tnode; how: tregableinfoflags; records_only: boolean);
       begin
@@ -1095,23 +1128,17 @@ implementation
                    records_only:=false;
                  p:=ttypeconvnode(p).left;
                end;
+            inlinen :
+              begin
+                { unaligned(x), aligned(x) and volatile(x) are x itself }
+                if not(tinlinenode(p).inlinenumber in [in_unaligned_x,in_aligned_x,in_volatile_x]) then
+                  break;
+                p:=tcallparanode(tinlinenode(p).left).left;
+              end;
             loadn :
               begin
                 if (tloadnode(p).symtableentry.typ in [staticvarsym,localvarsym,paravarsym]) then
-                  begin
-                    if (ra_addr_taken in how) then
-                      tabstractvarsym(tloadnode(p).symtableentry).addr_taken:=true;
-                    if (ra_different_scope in how) then
-                      tabstractvarsym(tloadnode(p).symtableentry).different_scope:=true;
-                    if (tabstractvarsym(tloadnode(p).symtableentry).varregable <> vr_none) and
-                       ((not records_only) or
-                        (tabstractvarsym(tloadnode(p).symtableentry).vardef.typ = recorddef)) then
-                      if (tloadnode(p).symtableentry.typ = paravarsym) and
-                         (ra_addr_regable in how) then
-                        tabstractvarsym(tloadnode(p).symtableentry).varregable:=vr_addr
-                      else
-                        tabstractvarsym(tloadnode(p).symtableentry).varregable:=vr_none;
-                  end;
+                  make_not_regable_sym_intern(tabstractvarsym(tloadnode(p).symtableentry),how,records_only);
                 break;
               end;
             temprefn :
@@ -1122,6 +1149,13 @@ implementation
                    ((not records_only) or
                     (ttemprefnode(p).tempinfo^.typedef.typ = recorddef)) then
                   ttemprefnode(p).excludetempflag(ti_may_be_in_reg);
+                break;
+              end;
+            realconstn :
+              begin
+                { the constant must stay in memory, see do_consttovar }
+                if (ra_addr_taken in how) then
+                  include(p.flags,nf_address_taken);
                 break;
               end;
             else
@@ -1262,7 +1296,15 @@ implementation
                      end;
                    else
                      ;
-               end;
+                 end;
+                 { the old value is read when it is finalized }
+                 if (newstate=vs_written) and
+                   ttypeconvnode(p).writes_unmanaged_as_managed then
+                   begin
+                     newstate:=vs_readwritten;
+                     { mark_write set already nf_write, but the variable is read as well }
+                     varstateflags:=varstateflags+[vsf_must_be_valid,vsf_modify];
+                   end;
                  p:=tunarynode(p).left;
                end;
              subscriptn :
@@ -1283,6 +1325,14 @@ implementation
                  else if (newstate = vs_written) then
                    exclude(varstateflags,vsf_must_be_valid);
                  p:=tunarynode(p).left;
+               end;
+             inlinen :
+               begin
+                 { aligned, unaligned and volatile keep the location of their argument }
+                 if tinlinenode(p).inlinenumber in [in_aligned_x,in_unaligned_x,in_volatile_x] then
+                   p:=tcallparanode(tinlinenode(p).left).left
+                 else
+                   break;
                end;
              { do not parse calln }
              calln :
@@ -1366,7 +1416,7 @@ implementation
                    vs_written:
                      include(tloadnode(p).flags,nf_write);
                    vs_readwritten:
-                     if not(nf_write in tloadnode(p).flags) then
+                     if (vsf_modify in varstateflags) or not(nf_write in tloadnode(p).flags) then
                        include(tloadnode(p).flags,nf_modify);
                    else
                      ;

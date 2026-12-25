@@ -51,9 +51,11 @@
 {$define has_schedparam}
 {$endif}
 
-{ a thread's stack can be asked for (pthread_getattr_np), and a stack walk reads
-  a frame record of two pointers at the frame's address }
-{$if (defined(linux) or defined(android)) and (defined(cpux86_64) or defined(cpuaarch64))}
+{ The C library can tell a thread's stack (pthread_getattr_np), and a stack walk
+  on these processors reads no more than two pointers above the frame's address.
+  Thumb-1 code has no stack walk }
+{$if (defined(linux) or defined(android)) and not defined(cputhumb) and
+     (defined(cpui386) or defined(cpux86_64) or defined(cpuarm) or defined(cpuaarch64))}
 {$define has_stack_walk_top}
 {$endif}
 
@@ -77,6 +79,12 @@ interface
 {$endif darwin}
 
 {$define basicevents_with_pthread_cond}
+
+{ pthread_getspecific is slow on this CPU, so the address of a thread's variables
+  is kept in the thread local storage of the ELF file instead of a pthread key }
+{$if defined(linux) and defined(cpuriscv64) and not defined(VER3_2)}
+{$define elf_tls_threadvarblock}
+{$endif}
 
 Procedure SetCThreadManager;
 
@@ -150,8 +158,46 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
 
 
     var
+{$ifndef elf_tls_threadvarblock}
       TLSKey,
+{$endif elf_tls_threadvarblock}
       CleanupKey : pthread_key_t;
+
+{$ifdef elf_tls_threadvarblock}
+    { Returns the address of a pointer in the thread local storage of the calling
+      thread }
+    function ThreadVarBlock : PPointer; assembler; nostackframe;
+      asm
+        la.tls.ie a0,.LThreadVarBlock
+        add a0,a0,tp
+        .section ".tbss"
+        .balign 8
+      .LThreadVarBlock:
+        .quad 0
+        .text
+      end;
+{$endif elf_tls_threadvarblock}
+
+
+    function GetThreadVarBlock : pointer; inline;
+      begin
+{$ifdef elf_tls_threadvarblock}
+        GetThreadVarBlock:=ThreadVarBlock()^;
+{$else elf_tls_threadvarblock}
+        GetThreadVarBlock:=pthread_getspecific(tlskey);
+{$endif elf_tls_threadvarblock}
+      end;
+
+
+    procedure SetThreadVarBlock(p : pointer); inline;
+      begin
+{$ifdef elf_tls_threadvarblock}
+        ThreadVarBlock()^:=p;
+{$else elf_tls_threadvarblock}
+        pthread_setspecific(tlskey,p);
+{$endif elf_tls_threadvarblock}
+      end;
+
 
     procedure CInitThreadvar(var offset : dword;size : dword);
       begin
@@ -243,7 +289,7 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
         { allocate room on the heap for the thread vars }
         DataIndex:=Pointer(Fpmmap(nil,threadvarblocksize,3,MAP_PRIVATE+MAP_ANONYMOUS,-1,0));
         FillChar(DataIndex^,threadvarblocksize,0);
-        pthread_setspecific(tlskey,dataindex);
+        SetThreadVarBlock(dataindex);
 {$endif FPC_SECTION_THREADVARS}
       end;
 
@@ -264,19 +310,19 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
             b) accesses to threadvars from DoneThread or anything it
                calls would allocate new threadvar memory
         }
-        pthread_setspecific(tlskey,p);
+        SetThreadVarBlock(p);
         { clean up }
         DoneThread;
         { the pthread routine that calls us is supposed to do this, but doesn't
           at least on Mac OS X 10.6 }
         pthread_setspecific(CleanupKey,nil);
-        pthread_setspecific(tlskey,nil);
+        SetThreadVarBlock(nil);
       end;
 
 
 {$ifdef has_stack_walk_top}
     { Sets StackWalkTop to the top of the calling thread's stack as the C
-      library reports it, less the two pointers of a frame record on this CPU,
+      library reports it, less the two pointers a frame record can take there,
       so that a stack walk in a library reads a frame record only inside the
       stack. It stays nil, and the walk unbounded, where the C library cannot
       tell the stack }
@@ -314,11 +360,11 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
           SetStackWalkTop;
 {$endif has_stack_walk_top}
         { instruct the pthreads system to clean up this thread when it exits.
-          Use current tlskey as value so that if tlskey is cleared before
-          CleanupKey is called, we still know its value (the order in which
-          pthread tls data is zeroed by pthreads is undefined, and under some
-          systems the tlskey is cleared first) }
-        pthread_setspecific(CleanupKey,pthread_getspecific(tlskey));
+          Use the address of the thread vars as value so that if tlskey is
+          cleared before CleanupKey is called, we still know it (the order in
+          which pthread tls data is zeroed by pthreads is undefined, and under
+          some systems the tlskey is cleared first) }
+        pthread_setspecific(CleanupKey,GetThreadVarBlock);
       end;
 
 
@@ -326,22 +372,51 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
       var
         P : Pointer;
       begin
-        P:=pthread_getspecific(tlskey);
+        P:=GetThreadVarBlock;
         { a thread which we did not create? }
         if (P=Nil) then
           begin
             HookThread;
             // If this also goes wrong: bye bye threadvars...
-            P:=pthread_getspecific(tlskey);
+            P:=GetThreadVarBlock;
           end;
         CRelocateThreadvar:=P+Offset;
       end;
 
 
+{$ifdef elf_tls_threadvarblock}
+    { CRelocateThreadvar for a thread that has its thread variables already,
+      without a stack frame }
+    function TLSRelocateThreadvar(offset : dword) : pointer; assembler; nostackframe;
+      asm
+        mv a1,a0
+        mv t1,ra
+        { changes only a0 }
+        call ThreadVarBlock
+        mv ra,t1
+        ld a0,(a0)
+        beqz a0,.LNoThreadVarBlock
+        slli a1,a1,32
+        srli a1,a1,32
+        add a0,a0,a1
+        ret
+      .LNoThreadVarBlock:
+        mv a0,a1
+        tail CRelocateThreadvar
+      end;
+{$endif elf_tls_threadvarblock}
+
+
     procedure CReleaseThreadVars;
       begin
 {$ifndef FPC_SECTION_THREADVARS}
-        Fpmunmap(pointer(pthread_getspecific(tlskey)),threadvarblocksize);
+        Fpmunmap(GetThreadVarBlock,threadvarblocksize);
+{$ifdef elf_tls_threadvarblock}
+        { the destructor of another key can still use a thread variable. The C
+          library sets the values of the keys to nil at the end of a thread, but
+          not this one }
+        SetThreadVarBlock(nil);
+{$endif elf_tls_threadvarblock}
 {$endif FPC_SECTION_THREADVARS}
       end;
 
@@ -660,8 +735,12 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
     if (InterLockedExchange(longint(TLSInitialized),ord(true)) = 0) then
       begin
         { We're still running in single thread mode, setup the TLS }
+{$ifdef elf_tls_threadvarblock}
+        InitThreadVars(@TLSRelocateThreadvar);
+{$else elf_tls_threadvarblock}
         pthread_key_create(@TLSKey,nil);
         InitThreadVars(@CRelocateThreadvar);
+{$endif elf_tls_threadvarblock}
         { used to clean up threads that we did not create ourselves:
            a) the default value for a key (and hence also this one) in
               new threads is NULL, and if it's still like that when the
@@ -865,21 +944,38 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
 {$if defined(linux) and defined(dynpthreads)}
       LTimeout: ttimespec;
       LNow: timeval;
+      LClockJoin: boolean;
 {$endif}
     begin
       LResultP:=nil;
 {$if defined(linux) and defined(dynpthreads)}
       if (TimeoutMs>0) and Assigned(pthread_timedjoin_np) then
         begin
-          fpgettimeofday(@LNow,nil);
-          LTimeout.tv_sec:=LNow.tv_sec+(TimeoutMs div 1000);
-          LTimeout.tv_nsec:=(TimeoutMs mod 1000)*1000000+LNow.tv_usec*1000;
+          { pthread_clockjoin_np waits with CLOCK_MONOTONIC, so the time out
+            does not depend on changes of the system time; pthread_timedjoin_np
+            only supports CLOCK_REALTIME }
+          LClockJoin:=false;
+{$ifndef android}
+          if Assigned(pthread_clockjoin_np) then
+            LClockJoin:=clock_gettime(CLOCK_MONOTONIC,@LTimeout)=0;
+{$endif}
+          if not LClockJoin then
+            begin
+              fpgettimeofday(@LNow,nil);
+              LTimeout.tv_sec:=LNow.tv_sec;
+              LTimeout.tv_nsec:=LNow.tv_usec*1000;
+            end;
+          inc(LTimeout.tv_sec,TimeoutMs div 1000);
+          inc(LTimeout.tv_nsec,(TimeoutMs mod 1000)*1000000);
           if LTimeout.tv_nsec>=1000000000 then
             begin
               inc(LTimeout.tv_sec);
               dec(LTimeout.tv_nsec,1000000000);
             end;
-          LRes:=pthread_timedjoin_np(pthread_t(threadHandle),@LResultP,@LTimeout);
+          if LClockJoin then
+            LRes:=pthread_clockjoin_np(pthread_t(threadHandle),@LResultP,CLOCK_MONOTONIC,@LTimeout)
+          else
+            LRes:=pthread_timedjoin_np(pthread_t(threadHandle),@LResultP,@LTimeout);
         end
       else
 {$endif}

@@ -1870,7 +1870,7 @@ begin
 
   {$IFDEF DEBUG_VARIANTS}
   if __DEBUG_VARIANTS then begin
-    WriteLn('DoVarCmp $', IntToHex(Cardinal(@vl),8), ' ', GetEnumName(TypeInfo(TVarOp), Ord(OpCode)) ,' $', IntToHex(Cardinal(@vr),8));
+    WriteLn('DoVarCmp $', IntToHex(PtrUInt(@vl),SizeOf(Pointer)*2), ' ', GetEnumName(TypeInfo(TVarOp), Ord(OpCode)) ,' $', IntToHex(PtrUInt(@vr),SizeOf(Pointer)*2));
     DumpVariant('DoVarCmp/vl', vl);
     WriteLn('lct ', GetEnumName(TypeInfo(TCommonType), Ord(lct)));
 
@@ -2328,7 +2328,7 @@ begin
 
   {$IFDEF DEBUG_VARIANTS}
   if __DEBUG_VARIANTS then begin
-    WriteLn('SysVarOp $', IntToHex(Cardinal(@TVarData(Left)),8), ' ', GetEnumName(TypeInfo(TVarOp), Ord(OpCode)) ,' $', IntToHex(Cardinal(@TVarData(Right)),8));
+    WriteLn('SysVarOp $', IntToHex(PtrUInt(@TVarData(Left)),SizeOf(Pointer)*2), ' ', GetEnumName(TypeInfo(TVarOp), Ord(OpCode)) ,' $', IntToHex(PtrUInt(@TVarData(Right)),SizeOf(Pointer)*2));
     DumpVariant('SysVarOp/TVarData(Left)', TVarData(Left));
     WriteLn('lct ', GetEnumName(TypeInfo(TCommonType), Ord(lct)));
 
@@ -3860,8 +3860,6 @@ end;
 {$ifndef FPUNONE}
 
 function VarToDateTime(const V: Variant): TDateTime;
-var
-  dest: TVarData;
 begin
   if IsNullSource(TVarData(V)) then
     begin
@@ -3869,14 +3867,8 @@ begin
         VarCastError(varNull, varDate);
       Result := 0;
     end
-  else if MayHoldDispatch(TVarData(V)) and DispatchDefault(TVarData(V), dest) then
-    try
-      Result := PlainToDate(dest);
-    finally
-      DoVarClear(dest);
-    end
   else
-    Result := PlainToDate(TVarData(V));
+    Result := sysvartotdatetime(V);
 end;
 
 

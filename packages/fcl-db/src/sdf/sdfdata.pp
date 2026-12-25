@@ -423,9 +423,6 @@ begin
       else
         FEnc:=DefaultSystemCodePage;
       DataLen:=FieldDefDataSize(FieldDefs.Add(Trim(LstFields.Names[i]), ftString, Len, 0, False,False,FieldDefs.Count+1,FEnc));
-{$IFDEF FPC_REQUIRES_PROPER_ALIGNMENT}
-      DataLen := Align(DataLen, SizeOf(PtrInt));
-{$ENDIF}
       Inc(FRecordSize, DataLen);
     end;
   finally
@@ -737,10 +734,11 @@ end;
 procedure TFixedFormatDataSet.SetFieldData(Field: TField; Buffer: Pointer);
 var
   RecBuf: PAnsiChar;
+  HasRecord: Boolean;
 begin
   if not (State in dsWriteModes) then
     DatabaseErrorFmt(SNotEditing, [Name], Self);
-  GetActiveRecBuf(TRecordBuffer(RecBuf));
+  HasRecord := GetActiveRecBuf(TRecordBuffer(RecBuf));
   if Field.FieldNo > 0 then
   begin
     if State = dsCalcFields then
@@ -749,10 +747,13 @@ begin
       DatabaseErrorFmt(SReadOnlyField, [Field.DisplayName]);
     if State in [dsEdit, dsInsert, dsNewValue] then
       Field.Validate(Buffer);
-    if Assigned(Buffer) and (Field.FieldKind <> fkInternalCalc) then
+    if HasRecord and (Field.FieldKind <> fkInternalCalc) then
     begin
       SetFieldOfs(TRecordBuffer(RecBuf), Field.FieldNo);
-      Move(Buffer^, RecBuf[0], Field.DataSize);
+      if Assigned(Buffer) then
+        Move(Buffer^, RecBuf[0], Field.DataSize)
+      else
+        RecBuf[0] := #0; // just ''=Null
     end;
   end
   else // fkCalculated, fkLookup
@@ -774,9 +775,6 @@ begin
   while (i < FieldNo) and (i < FieldDefs.Count) do
   begin
     Len := FieldDefDataSize(FieldDefs[i-1]);
-{$IFDEF FPC_REQUIRES_PROPER_ALIGNMENT}
-    Len := Align(Len, SizeOf(PtrInt));
-{$ENDIF}
     Inc(Buffer, Len);
     Inc(i);
   end;

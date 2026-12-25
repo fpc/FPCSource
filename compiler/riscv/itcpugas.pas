@@ -29,11 +29,11 @@ unit itcpugas;
       cpubase, cgbase;
 
     const
-      gas_op2str: array[tasmop] of string[14] = ('<none>',
+      gas_op2str: array[tasmop] of string[17] = ('<none>',
         'nop','call','la','lla','lga','li','mv','not','neg','negw',
-        'sext.b','sext.h','zext.b','zext.h','seqz','sneg','sltz','sgtz',
+        'sext.b','sext.h','zext.b','zext.h','seqz','snez','sltz','sgtz',
         'fmv.s','fabs.s','fneg.s','fmv.d','fabs.d','fneg.d','fneg.q',
-        'beqz','bnez','blez','bgez','bltz','bgtz','gt','ble',
+        'beqz','bnez','blez','bgez','bltz','bgtz','bgt','ble',
         'bgtu','bleu','j','jr','ret','tail',
         'lui','auipc','jal','jalr',
         'b','lb','lh','lw','lbu','lhu',
@@ -96,7 +96,7 @@ unit itcpugas;
         'roriw',
         'rorw',
 {$endif RISCV64}
-        'bclr','bclri','bext','bexti','binv','binvi','bset','seti',{ 'sext.b','sext.h', }
+        'bclr','bclri','bext','bexti','binv','binvi','bset','bseti',{ 'sext.b','sext.h', }
         'sh1add',
 {$ifdef RISCV64}
         'sh1add.uw',
@@ -153,15 +153,15 @@ unit itcpugas;
         'fminm.s','fmaxm.s','fminm.d','fmaxm.d','fminm.h','fmaxm.h','fminm.q','fmaxm.q',
         'fround.s','froundnx.s','fround.d','froundnx.d','fround.h','froundnx.h','fround.q','froundnx.q',
         'fcvtmod.w.d',
-        'fmvh.x.d,','fmvp.d.x','fmvh.x.q','fmvp.q.x',
-        'fleq.s,','fltq.s',
-        'fleq.d,','fltq.d',
-        'fleq.h,','fltq.h',
-        'fleq.q,','fltq.q',
+        'fmvh.x.d','fmvp.d.x','fmvh.x.q','fmvp.q.x',
+        'fleq.s','fltq.s',
+        'fleq.d','fltq.d',
+        'fleq.h','fltq.h',
+        'fleq.q','fltq.q',
 
         { q-extension }
         'flq','fsq',
-        'fmax.q','fmax.q',
+        'fmin.q','fmax.q',
         'feq.q','flt.q','fle.q','fclass.q',
 
         { Zihintpause }
@@ -176,7 +176,12 @@ unit itcpugas;
 
         { pseudo instructions for accessing control and status registers }
         'rdinstret','rdinstreth','rdcycle','rdcycleh','rdtime','rdtimeh','csrr','csrw','csrs','csrc','csrwi',
-        'csrsi','csrci'
+        'csrsi','csrci',
+
+{$i rvvatt.inc},
+
+        { address in the thread local storage, initial-exec model }
+        'la.tls.ie'
         );
 
     function gas_regnum_search(const s: string): Tregister;

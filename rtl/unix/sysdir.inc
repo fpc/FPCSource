@@ -42,7 +42,10 @@ begin
       exit;
     end;
   If Fprmdir(PAnsiChar(S))<0 Then
-   Errno2Inoutres
+   Errno2Inoutres;
+  { newer macOS versions return EINVAL instead of ENOTEMPTY for .. }
+  if InOutRes=218 then
+   InOutRes:=5;
 End;
 
 

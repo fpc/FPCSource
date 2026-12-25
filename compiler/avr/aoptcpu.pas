@@ -59,10 +59,13 @@ Type
     function OptPass1MOV(var p : tai) : boolean;
     function OptPass1PUSH(var p : tai) : boolean;
     function OptPass1RCALL(var p : tai) : boolean;
+    function OptPass1ROL(var p : tai) : boolean;
+    function OptPass1LSR(var p : tai) : boolean;
     function OptPass1SBI(var p : tai) : boolean;
     function OptPass1SBR(var p : tai) : boolean;
     function OptPass1STS(var p : tai) : boolean;
     function OptPass1SUB(var p : tai) : boolean;
+    function OptPass1SWAP(var p : tai): boolean;
 
     function OptPass2MOV(var p : tai) : boolean;
   End;
@@ -890,6 +893,52 @@ Implementation
       end;
     end;
 
+  function TCpuAsmOptimizer.OptPass1SWAP(var p: tai): boolean;
+    var
+      hp1 : tai;
+      n : integer;
+    begin
+      Result:=false;
+      if GetNextInstruction(p,hp1) then
+        begin
+          { change
+            swap rX    (bit 4..7 is now bit 0..3)
+            andi rX, 15
+            lsr rX * n (shift bits n times to the right)
+            sbrs/sbrc rX,0
+
+            into
+            sbrs/sbrc rX,n+4
+          }
+          if MatchInstruction(hp1,A_ANDI) and
+            (taicpu(hp1).oper[0]^.reg=taicpu(p).oper[0]^.reg) and
+            (taicpu(hp1).oper[1]^.val=15) then
+            begin
+              n:=-1;
+              repeat
+                inc(n);
+                GetNextInstructionUsingReg(hp1,hp1,taicpu(p).oper[0]^.reg);
+              until (hp1=nil) or (n>3) or not MatchInstruction(hp1,A_LSR);
+
+              if (MatchInstruction(hp1,A_SBRS) or
+                 MatchInstruction(hp1,A_SBRC)) and
+                 (n<3) and
+                 (taicpu(hp1).oper[1]^.val=0) then
+                begin
+                  taicpu(hp1).oper[1]^.val:=4+n;
+                  RemoveCurrentP(p);
+                  repeat
+                    RemoveCurrentP(p);
+                    dec(n);
+                  until (n<0) or not MatchInstruction(p,A_LSR);
+                  p:=hp1;
+                  DebugMsg('Peephole SwapAndiLsrSbrx2Sbrx performed', p);
+                  result:=true;
+                end;
+            end
+        end;
+    end;
+
 
   function TCpuAsmOptimizer.OptPass2MOV(var p: tai): boolean;
     var
@@ -1134,6 +1183,138 @@ Implementation
            hp1.Free;
 
            result:=true;
+        end;
+    end;
+
+  function TCpuAsmOptimizer.OptPass1ROL(var p: tai): boolean;
+    var
+      hp1 : tai;
+    begin
+      Result:=false;
+      if GetNextInstruction(p,hp1) then
+        begin
+          { change
+            rol rX
+            rol rX
+            rol rX
+            andi rX, 3
+            sbrs/sbrc rX,0
+
+            into
+            sbrs/sbrc rX,6
+          }
+          if MatchInstruction(hp1,A_ROL) and
+            (taicpu(hp1).oper[0]^.reg=taicpu(p).oper[0]^.reg) and
+            GetNextInstruction(hp1, hp1) and
+            MatchInstruction(hp1,A_ROL) and
+            (taicpu(hp1).oper[0]^.reg=taicpu(p).oper[0]^.reg) and
+            GetNextInstruction(hp1, hp1) and
+            MatchInstruction(hp1,A_ANDI) and
+            (taicpu(hp1).oper[0]^.reg=taicpu(p).oper[0]^.reg) and
+            (taicpu(hp1).oper[1]^.val=3) and
+            GetNextInstruction(hp1, hp1) and
+            (MatchInstruction(hp1,A_SBRS) or
+            MatchInstruction(hp1,A_SBRC)) and
+            (taicpu(hp1).oper[1]^.val=0) then
+            begin
+              taicpu(hp1).oper[1]^.val:=6;
+              RemoveCurrentP(p);
+              RemoveCurrentP(p);
+              RemoveCurrentP(p);
+              RemoveCurrentP(p,hp1);
+              DebugMsg('Peephole RolRolRolAndiSbrx2Sbrx performed', p);
+              result:=true;
+            end
+          { Convert
+            rol rX
+            clr rX
+            rol rX
+            sbrs/sbrc rX,0
+
+            into
+            sbrs/sbrc rX,7
+          }
+          else if MatchInstruction(hp1,A_CLR) and
+             (taicpu(hp1).oper[0]^.reg=taicpu(p).oper[0]^.reg) and
+             GetNextInstruction(hp1, hp1) and
+             MatchInstruction(hp1,A_ROL) and
+             (taicpu(hp1).oper[0]^.reg=taicpu(p).oper[0]^.reg) and
+             GetNextInstruction(hp1, hp1) and
+             (MatchInstruction(hp1,A_SBRS) or
+             MatchInstruction(hp1,A_SBRC)) and
+             (taicpu(hp1).oper[1]^.val=0) then
+            begin
+              taicpu(hp1).oper[1]^.val:=7;
+              RemoveCurrentP(p);
+              RemoveCurrentP(p);
+              RemoveCurrentP(p,hp1);
+              DebugMsg('Peephole RolClrRolSbrx2Sbrx performed', p);
+              result:=true;
+            end
+        end;
+    end;
+
+  function TCpuAsmOptimizer.OptPass1LSR(var p: tai): boolean;
+    var
+      hp1 : tai;
+      n : integer;
+    begin
+      Result:=false;
+      if GetNextInstruction(p,hp1) then
+        begin
+          {  Convert
+             lsr rX
+             sbrs/sbrc rX,0
+
+             into
+             sbrs/sbrc rX,1
+          }
+          if (MatchInstruction(hp1,A_SBRS) or
+            MatchInstruction(hp1,A_SBRC)) and
+            (taicpu(hp1).oper[0]^.reg=taicpu(p).oper[0]^.reg) and
+            (taicpu(hp1).oper[1]^.val=0) then
+            begin
+              taicpu(hp1).oper[1]^.val:=1;
+              asml.Remove(p);
+              p.Free;
+              p:=hp1;
+              DebugMsg('Peephole LsrSbrx2Sbrx performed', p);
+              result:=true;
+            end
+          { change
+            lsr rX * n (shift bits n times to the right)
+            sbrs/sbrc rX,0
+
+            into
+            sbrs/sbrc rX,n
+          }
+          else if MatchInstruction(hp1,A_LSR) and
+            (taicpu(hp1).oper[0]^.reg=taicpu(p).oper[0]^.reg) then
+            begin
+              n:=1;
+              repeat
+                inc(n);
+                GetNextInstructionUsingReg(hp1,hp1,taicpu(p).oper[0]^.reg);
+              until (hp1=nil) or (n>7) or not MatchInstruction(hp1,A_LSR);
+
+
+              if (MatchInstruction(hp1,A_SBRS) or
+                 MatchInstruction(hp1,A_SBRC)) and
+                 (taicpu(hp1).oper[0]^.reg=taicpu(p).oper[0]^.reg) and
+                 (taicpu(hp1).oper[1]^.val=0) and (n<8) then
+                begin
+                  taicpu(hp1).oper[1]^.val:=n;
+                  repeat
+                    GetNextInstruction(p,hp1);
+                    asml.Remove(p);
+                    p.Free;
+                    p:=hp1;
+                    dec(n);
+                  until (n=0) or not MatchInstruction(hp1,A_LSR);
+                  DebugMsg('Peephole LsrSbrx2Sbrx2 performed', p);
+                  result:=true;
+                end;
+            end
         end;
     end;
 
@@ -1488,6 +1669,12 @@ Implementation
                   Result:=OptPass1LDD(p);
                 A_IN:
                   Result:=OptPass1IN(p);
+                A_LSR:
+                  Result:=OptPass1LSR(p);
+                A_ROL:
+                  Result:=OptPass1ROL(p);
+                A_SWAP:
+                  Result:=OptPass1SWAP(p);
                 A_SBRS,
                 A_SBRC:
                   Result:=OptPass1SBR(p);

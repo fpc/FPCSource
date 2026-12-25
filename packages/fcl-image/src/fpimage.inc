@@ -680,6 +680,18 @@ begin
     result := b;
 end;
 
+// Returns the byte count of an aWidth x aHeight image of aElemSize bytes per pixel; raises for negative or too large sizes.
+function ImageDataSize(aWidth, aHeight: Integer; aElemSize: PtrUInt): PtrUInt;
+
+begin
+  if (aWidth<0) or (aHeight<0) then
+    raise FPImageException.CreateFmt('Invalid image dimensions: %dx%d',[aWidth,aHeight]);
+  if (aWidth>0) and (PtrUInt(aHeight)>(PtrUInt(High(SizeInt)) div aElemSize) div PtrUInt(aWidth)) then
+    raise EOutOfMemory.Create('Image size too large');
+  Result:=aElemSize*PtrUInt(aWidth)*PtrUInt(aHeight);
+end;
+
+
 procedure TFPMemoryImage.SetSize (AWidth, AHeight : integer);
 var w, h, r: integer;
     rr , old, es : ptruint;
@@ -687,12 +699,12 @@ var w, h, r: integer;
 begin
   if (AWidth <> Width) or (AHeight <> Height) then
     begin
-    old := Height * Width;
+    old := ptruint(Height) * ptruint(Width);
     if Assigned(FPalette) then
       es:=SizeOf(integer)
     else
       es:=SizeOf(TFPColor);
-    rr:=es*AWidth*AHeight;
+    rr:=ImageDataSize(AWidth,AHeight,es);
     if rr = 0 then
       NewData := nil
     else

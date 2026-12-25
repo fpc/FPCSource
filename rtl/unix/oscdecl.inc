@@ -53,6 +53,15 @@ begin
 end;
 
 
+{$if defined(linux) and not defined(cpu64)}
+{ libc passes F_GetLk64, F_SetLk64 and F_SetLkW64 to the fcntl64 system call }
+Function  FpFcntl      (fildes : cInt; cmd : cInt; var arg : flock64): cInt;
+begin
+  FpFcntl:=real_FpFcntl(fildes, cmd, @arg);
+end;
+{$endif}
+
+
 { ********************************************************************* }
 { fpopen                                                                }
 { ********************************************************************* }

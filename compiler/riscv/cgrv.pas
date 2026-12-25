@@ -81,6 +81,7 @@ unit cgrv;
       protected
         function  fixref(list: TAsmList; var ref: treference): boolean;
         procedure maybeadjustresult(list: TAsmList; op: topcg; size: tcgsize; dst: tregister);
+        function saved_fpuregs_ref(list: TAsmList): treference;
       end;
 
   const
@@ -659,6 +660,35 @@ unit cgrv;
        end;
 
 
+    { the calling convention for processors with 16 registers aligns the stack
+      pointer to the size of a register only }
+    function frame_alignment: longint;
+      begin
+        if target_info.abi=abi_riscv_ilp32e then
+          result:=sizeof(pint)
+        else
+          result:=target_info.stackalign;
+      end;
+
+
+    { returns where a routine saves the floating point registers: calc_stackframe_size
+      reserves room for them between the parameters of the called routines and the
+      locals. The stack pointer must have its final value. If the parameters take too
+      much room for an immediate offset, the return address register is used: a
+      routine that passes parameters has saved it }
+    function tcgrv.saved_fpuregs_ref(list: TAsmList): treference;
+      begin
+        if is_imm12(current_procinfo.maxpushedparasize+32*8) then
+          reference_reset_base(result,NR_STACK_POINTER_REG,current_procinfo.maxpushedparasize,ctempposinvalid,0,[])
+        else
+          begin
+            a_load_const_reg(list,OS_INT,current_procinfo.maxpushedparasize,NR_RETURN_ADDRESS_REG);
+            list.concat(taicpu.op_reg_reg_reg(A_ADD,NR_RETURN_ADDRESS_REG,NR_STACK_POINTER_REG,NR_RETURN_ADDRESS_REG));
+            reference_reset_base(result,NR_RETURN_ADDRESS_REG,0,ctempposinvalid,0,[]);
+          end;
+      end;
+
+
     procedure tcgrv.g_proc_entry(list: TAsmList; localsize: longint; nostackframe: boolean);
       const
 {$ifdef cpu64bitalu}
@@ -670,7 +700,7 @@ unit cgrv;
         regs, fregs: tcpuregisterset;
         r: TSuperRegister;
         href: treference;
-        stackcount, stackAdjust: longint;
+        stackAdjust: longint;
       begin
         if not(nostackframe) then
           begin
@@ -687,36 +717,27 @@ unit cgrv;
             if (pi_do_call in current_procinfo.flags) then
               regs:=regs+[RS_RETURN_ADDRESS_REG];
 
-            stackcount:=0;
-            for r:=RS_X0 to RS_X31 do
-              if r in regs then
-                inc(stackcount,sizeof(pint));
-
-            { Float registers }
-            fregs:=rg[R_FPUREGISTER].used_in_proc-paramanager.get_volatile_registers_fpu(pocall_stdcall);
-            for r:=RS_F0 to RS_F31 do
-              if r in fregs then
-                inc(stackcount,8);
-
-            inc(localsize,stackcount);
-            if not is_imm12(-localsize) then
+            { localsize has room for all registers that a routine can save, see
+              set_first_temp_offset and calc_stackframe_size. The frame is allocated at
+              once if possible, otherwise in two steps that keep the alignment }
+            localsize:=align(localsize,frame_alignment);
+            if is_imm12(localsize) then
+              stackAdjust:=localsize
+            else
               begin
-                if not (RS_RETURN_ADDRESS_REG in regs) then
-                  begin
-                    include(regs,RS_RETURN_ADDRESS_REG);
-                    inc(localsize,sizeof(pint));
-                  end;
+                { may be needed as temporary register for the second step }
+                include(regs,RS_RETURN_ADDRESS_REG);
+                stackAdjust:=0;
+                for r:=RS_X0 to RS_X31 do
+                  if r in regs then
+                    inc(stackAdjust,sizeof(pint));
+                stackAdjust:=align(stackAdjust,frame_alignment);
               end;
+            if stackAdjust>0 then
+              list.concat(taicpu.op_reg_reg_const(A_ADDI,NR_STACK_POINTER_REG,NR_STACK_POINTER_REG,-stackAdjust));
+            dec(localsize,stackAdjust);
 
-            reference_reset_base(href,NR_STACK_POINTER_REG,stackcount,ctempposinvalid,0,[]);
-
-            stackAdjust:=0;
-            if stackcount>0 then
-              begin
-                list.concat(taicpu.op_reg_reg_const(A_ADDI,NR_STACK_POINTER_REG,NR_STACK_POINTER_REG,-stackcount));
-                stackAdjust:=stackcount;
-                dec(localsize,stackcount);
-              end;
+            reference_reset_base(href,NR_STACK_POINTER_REG,stackAdjust,ctempposinvalid,0,[]);
 
             for r:=RS_X0 to RS_X31 do
               if r in regs then
@@ -725,21 +746,11 @@ unit cgrv;
                   list.concat(taicpu.op_reg_ref(store_int_op,newreg(R_INTREGISTER,r,R_SUBWHOLE),href));
                 end;
 
-            { Float registers }
-            for r:=RS_F0 to RS_F31 do
-              if r in fregs then
-                begin
-                  dec(href.offset,8);
-                  list.concat(taicpu.op_reg_ref(A_FSD,newreg(R_FPUREGISTER,r,R_SUBWHOLE),href));
-                end;
-
             if current_procinfo.framepointer<>NR_STACK_POINTER_REG then
               list.concat(taicpu.op_reg_reg_const(A_ADDI,NR_FRAME_POINTER_REG,NR_STACK_POINTER_REG,stackAdjust));
 
             if localsize>0 then
               begin
-                localsize:=align(localsize,sizeof(pint));
-
                 if is_imm12(-localsize) then
                   list.concat(taicpu.op_reg_reg_const(A_ADDI,NR_STACK_POINTER_REG,NR_STACK_POINTER_REG,-localsize))
                 else
@@ -747,6 +758,19 @@ unit cgrv;
                     a_load_const_reg(list,OS_INT,localsize,NR_RETURN_ADDRESS_REG);
                     list.concat(taicpu.op_reg_reg_reg(A_SUB,NR_STACK_POINTER_REG,NR_STACK_POINTER_REG,NR_RETURN_ADDRESS_REG));
                   end;
+              end;
+
+            { Float registers }
+            fregs:=rg[R_FPUREGISTER].used_in_proc-paramanager.get_volatile_registers_fpu(pocall_stdcall);
+            if fregs<>[] then
+              begin
+                href:=saved_fpuregs_ref(list);
+                for r:=RS_F0 to RS_F31 do
+                  if r in fregs then
+                    begin
+                      list.concat(taicpu.op_reg_ref(A_FSD,newreg(R_FPUREGISTER,r,R_SUBWHOLE),href));
+                      inc(href.offset,8);
+                    end;
               end;
           end;
       end;
@@ -762,7 +786,7 @@ unit cgrv;
       var
         r: tsuperregister;
         regs, fregs: tcpuregisterset;
-        stacksize, localsize, precompensation, postcompensation: longint;
+        localsize, precompensation, postcompensation: longint;
         href: treference;
       begin
         if not(nostackframe) then
@@ -775,35 +799,11 @@ unit cgrv;
             if (pi_do_call in current_procinfo.flags) then
               regs:=regs+[RS_RETURN_ADDRESS_REG];
 
-            stacksize:=0;
-            for r:=RS_X31 downto RS_X0 do
-              if r in regs then
-                inc(stacksize,sizeof(pint));
-
-            { Float registers }
-            fregs:=rg[R_FPUREGISTER].used_in_proc-paramanager.get_volatile_registers_fpu(pocall_stdcall);
-            for r:=RS_F0 to RS_F31 do
-              if r in fregs then
-                inc(stacksize,8);
-
-            localsize:=current_procinfo.calc_stackframe_size+stacksize;
-            if localsize>0 then
-              begin
-                localsize:=align(localsize,sizeof(pint));
-
-                if not is_imm12(-localsize) then
-                  begin
-                    if not (RS_RETURN_ADDRESS_REG in regs) then
-                      begin
-                        include(regs,RS_RETURN_ADDRESS_REG);
-                        inc(localsize,sizeof(pint));
-                        inc(stacksize,sizeof(pint));
-                      end;
-                  end;
-              end;
-
+            { the same calculation as in g_proc_entry }
+            localsize:=align(current_procinfo.calc_stackframe_size,frame_alignment);
             if not is_imm12(localsize) then
               begin
+                include(regs,RS_RETURN_ADDRESS_REG);
                 precompensation:=localsize-2032;
                 postcompensation:=localsize-precompensation;
               end
@@ -813,7 +813,20 @@ unit cgrv;
                 postcompensation:=localsize;
               end;
 
-            reference_reset_base(href,NR_STACK_POINTER_REG,postcompensation-stacksize,ctempposinvalid,0,[]);
+            { Float registers }
+            fregs:=rg[R_FPUREGISTER].used_in_proc-paramanager.get_volatile_registers_fpu(pocall_stdcall);
+            if fregs<>[] then
+              begin
+                href:=saved_fpuregs_ref(list);
+                for r:=RS_F0 to RS_F31 do
+                  if r in fregs then
+                    begin
+                      list.concat(taicpu.op_reg_ref(A_FLD,newreg(R_FPUREGISTER,r,R_SUBWHOLE),href));
+                      inc(href.offset,8);
+                    end;
+              end;
+
+            reference_reset_base(href,NR_STACK_POINTER_REG,postcompensation,ctempposinvalid,0,[]);
 
             if precompensation>0 then
               begin
@@ -827,19 +840,11 @@ unit cgrv;
                   end;
               end;
 
-            { Float registers }
-            for r:=RS_F31 downto RS_F0 do
-              if r in fregs then
-                begin
-                  list.concat(taicpu.op_reg_ref(A_FLD,newreg(R_FPUREGISTER,r,R_SUBWHOLE),href));
-                  inc(href.offset,8);
-                end;
-
-            for r:=RS_X31 downto RS_X0 do
+            for r:=RS_X0 to RS_X31 do
               if r in regs then
                 begin
+                  dec(href.offset,sizeof(pint));
                   list.concat(taicpu.op_reg_ref(load_op,newreg(R_INTREGISTER,r,R_SUBWHOLE),href));
-                  inc(href.offset,sizeof(pint));
                 end;
 
             if postcompensation>0 then
@@ -949,6 +954,11 @@ unit cgrv;
             reference_reset_base(href,tmpreg,0,ctempposinvalid,0,ref.volatility);
           end;
 
+{$ifdef RISCV64}
+        { lw extends the sign itself }
+        if (fromsize=OS_32) and (tosize=OS_S32) then
+          fromsize:=OS_S32;
+{$endif RISCV64}
         case fromsize of
           OS_8: op:=A_LBU;
           OS_16: op:=A_LHU;
@@ -1242,7 +1252,7 @@ unit cgrv;
         ai: taicpu;
         l: TAsmLabel;
       begin
-        if (CPURV_HAS_F in cpu_capabilities[current_settings.cputype]) and
+        if (current_settings.fputype>=fpu_fd) and
           needs_check_for_fpu_exceptions then
           begin
             r:=getintregister(list,OS_INT);

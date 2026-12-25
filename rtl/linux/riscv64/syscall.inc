@@ -15,14 +15,14 @@ asm
   bge x10,x0,.Ldone
   li x5, -4095
   blt x10,x5,.Ldone
-  sd x1, -8(x2)
-  addi x2, x2, -8
+  addi x2, x2, -16
+  sd x1, 0(x2)
   sub x10, x0, x10
 .Ll1:
   auipc x1, %pcrel_hi(seterrno)
   jalr x1, x1, %pcrel_lo(.Ll1)
-  addi x2, x2, 8
-  ld x1, -8(x2)
+  ld x1, 0(x2)
+  addi x2, x2, 16
   addi x10,x0, -1
 .Ldone:
 end;
@@ -36,14 +36,14 @@ asm
   bge x10,x0,.Ldone
   li x5, -4095
   blt x10,x5,.Ldone
-  sd x1, -8(x2)
-  addi x2, x2, -8
+  addi x2, x2, -16
+  sd x1, 0(x2)
   sub x10, x0, x10
 .Ll1:
   auipc x1, %pcrel_hi(seterrno)
   jalr x1, x1, %pcrel_lo(.Ll1)
-  addi x2, x2, 8
-  ld x1, -8(x2)
+  ld x1, 0(x2)
+  addi x2, x2, 16
   addi x10,x0, -1
 .Ldone:
 end;
@@ -58,14 +58,14 @@ asm
   bge x10,x0,.Ldone
   li x5, -4095
   blt x10,x5,.Ldone
-  sd x1, -8(x2)
-  addi x2, x2, -8
+  addi x2, x2, -16
+  sd x1, 0(x2)
   sub x10, x0, x10
 .Ll1:
   auipc x1, %pcrel_hi(seterrno)
   jalr x1, x1, %pcrel_lo(.Ll1)
-  addi x2, x2, 8
-  ld x1, -8(x2)
+  ld x1, 0(x2)
+  addi x2, x2, 16
   addi x10,x0, -1
 .Ldone:
 end;
@@ -81,14 +81,14 @@ asm
   bge x10,x0,.Ldone
   li x5, -4095
   blt x10,x5,.Ldone
-  sd x1, -8(x2)
-  addi x2, x2, -8
+  addi x2, x2, -16
+  sd x1, 0(x2)
   sub x10, x0, x10
 .Ll1:
   auipc x1, %pcrel_hi(seterrno)
   jalr x1, x1, %pcrel_lo(.Ll1)
-  addi x2, x2, 8
-  ld x1, -8(x2)
+  ld x1, 0(x2)
+  addi x2, x2, 16
   addi x10,x0, -1
 .Ldone:
 end;
@@ -105,14 +105,14 @@ asm
   bge x10,x0,.Ldone
   li x5, -4095
   blt x10,x5,.Ldone
-  sd x1, -8(x2)
-  addi x2, x2, -8
+  addi x2, x2, -16
+  sd x1, 0(x2)
   sub x10, x0, x10
 .Ll1:
   auipc x1, %pcrel_hi(seterrno)
   jalr x1, x1, %pcrel_lo(.Ll1)
-  addi x2, x2, 8
-  ld x1, -8(x2)
+  ld x1, 0(x2)
+  addi x2, x2, 16
   addi x10,x0, -1
 .Ldone:
 end;
@@ -130,14 +130,14 @@ asm
   bge x10,x0,.Ldone
   li x5, -4095
   blt x10,x5,.Ldone
-  sd x1, -8(x2)
-  addi x2, x2, -8
+  addi x2, x2, -16
+  sd x1, 0(x2)
   sub x10, x0, x10
 .Ll1:
   auipc x1, %pcrel_hi(seterrno)
   jalr x1, x1, %pcrel_lo(.Ll1)
-  addi x2, x2, 8
-  ld x1, -8(x2)
+  ld x1, 0(x2)
+  addi x2, x2, 16
   addi x10,x0, -1
 .Ldone:
 end;
@@ -156,14 +156,14 @@ asm
   bge x10,x0,.Ldone
   li x5, -4095
   blt x10,x5,.Ldone
-  sd x1, -8(x2)
-  addi x2, x2, -8
+  addi x2, x2, -16
+  sd x1, 0(x2)
   sub x10, x0, x10
 .Ll1:
   auipc x1, %pcrel_hi(seterrno)
   jalr x1, x1, %pcrel_lo(.Ll1)
-  addi x2, x2, 8
-  ld x1, -8(x2)
+  ld x1, 0(x2)
+  addi x2, x2, 16
   addi x10,x0, -1
 .Ldone:
 end;

@@ -96,4 +96,5 @@ tregister($0400001C),
 tregister($0400001D),
 tregister($0400001E),
 tregister($0400001F),
+tregister($04010000),
 tregister($05000001)

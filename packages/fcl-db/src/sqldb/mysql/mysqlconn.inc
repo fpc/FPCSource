@@ -221,6 +221,20 @@ Const
 {$ENDIF}
 
 Type
+  // Client flags passed to mysql_real_connect, next to CLIENT_MULTI_RESULTS
+  TMySQLClientFlag = (
+    mcfFoundRows,                 // CLIENT_FOUND_ROWS: rows affected counts matched rows, not changed rows
+    mcfNoSchema,                  // CLIENT_NO_SCHEMA: refuse database.table.column
+    mcfCompress,                  // CLIENT_COMPRESS: use the compressed protocol
+    mcfLocalFiles,                // CLIENT_LOCAL_FILES: allow LOAD DATA LOCAL
+    mcfIgnoreSpace,               // CLIENT_IGNORE_SPACE: allow spaces after function names
+    mcfInteractive,               // CLIENT_INTERACTIVE: use interactive_timeout instead of wait_timeout
+    mcfIgnoreSigpipe,             // CLIENT_IGNORE_SIGPIPE: the client library does not install a SIGPIPE handler
+    mcfMultiStatements,           // CLIENT_MULTI_STATEMENTS: allow several statements separated by ';'
+    mcfCanHandleExpiredPasswords  // CLIENT_CAN_HANDLE_EXPIRED_PASSWORDS: connect with an expired password
+  );
+  TMySQLClientFlags = set of TMySQLClientFlag;
+
   TTransactionName = Class(TSQLHandle)
   protected
   end;
@@ -252,11 +266,13 @@ Type
     FHostInfo: String;
     FServerInfo: String;
     FMySQL : PMySQL;
+    FClientFlags: TMySQLClientFlags;
 {$IFDEF MYSQL50_UP}
     FConnectionCharsetInfo: MY_CHARSET_INFO;
 {$ENDIF}
     function GetClientInfo: string;
     function GetServerStatus: String;
+    procedure SetClientFlags(const aValue: TMySQLClientFlags);
     procedure ConnectMySQL(var HMySQL: PMySQL);
     procedure ExecuteDirectMySQL(const query : string);
     function InternalStrToBCD(C: PAnsiChar; Len: integer): tBCD;
@@ -327,6 +343,8 @@ Type
     property ServerStatus : String read GetServerStatus;
   published
     Property SkipLibraryVersionCheck : Boolean Read FSkipLibraryVersionCheck Write FSkipLibraryVersionCheck;
+    // Client flags used when connecting; can only be changed while disconnected
+    Property ClientFlags : TMySQLClientFlags Read FClientFlags Write SetClientFlags default [];
     property DatabaseName;
     property HostName;
     property KeepConnection;
@@ -575,6 +593,29 @@ begin
   raise ESQLDatabaseError.CreateFmt(Msg, [MySQLError], Comp, MySQLErrno, MySQLState);
 end;
 
+// Returns the CLIENT_* bit mask for a set of client flags
+function ClientFlagsToMask(const aFlags: TMySQLClientFlags): cardinal;
+
+var
+  lFlag: TMySQLClientFlag;
+
+begin
+  Result := 0;
+  for lFlag in aFlags do
+    case lFlag of
+      mcfFoundRows: Result := Result or CLIENT_FOUND_ROWS;
+      mcfNoSchema: Result := Result or CLIENT_NO_SCHEMA;
+      mcfCompress: Result := Result or CLIENT_COMPRESS;
+      mcfLocalFiles: Result := Result or CLIENT_LOCAL_FILES;
+      mcfIgnoreSpace: Result := Result or CLIENT_IGNORE_SPACE;
+      mcfInteractive: Result := Result or CLIENT_INTERACTIVE;
+      mcfIgnoreSigpipe: Result := Result or CLIENT_IGNORE_SIGPIPE;
+      mcfMultiStatements: Result := Result or CLIENT_MULTI_STATEMENTS;
+      mcfCanHandleExpiredPasswords: Result := Result or CLIENT_CAN_HANDLE_EXPIRED_PASSWORDS;
+    end;
+end;
+
+
 function MysqlOption(const OptionName: string; out AMysql_Option: mysql_option) : boolean;
 var AMysql_Option_i: mysql_option;
 begin
@@ -621,6 +662,16 @@ begin
   Result := mysql_stat(FMYSQL);
 end;
 
+procedure TConnectionName.SetClientFlags(const aValue: TMySQLClientFlags);
+
+begin
+  if FClientFlags = aValue then
+    Exit;
+  CheckDisconnected;
+  FClientFlags := aValue;
+end;
+
+
 Function TConnectionName.GetInsertID: int64;
 begin
   CheckConnected;
@@ -635,6 +686,9 @@ Var
   AMysql_Option: mysql_option;
   OptStr: ansistring;
   OptInt: cuint;
+{$IFDEF MYSQL80_UP}
+  OptLong: culong;
+{$ENDIF}
   Opt: pointer;
   CS,H,U,P : AnsiString;
 
@@ -652,6 +706,16 @@ begin
         Opt := @OptInt
       else
         Opt := PAnsiChar(OptStr);
+{$IFDEF MYSQL80_UP}
+      // The client reads these two as unsigned long
+      if AMysql_Option in [MYSQL_OPT_MAX_ALLOWED_PACKET,MYSQL_OPT_NET_BUFFER_LENGTH] then
+        begin
+        val(OptStr,OptLong,e);
+        if e<>0 then
+          DatabaseError(Format(SErrSettingParameter,[Params.Names[i]]),Self);
+        Opt := @OptLong;
+        end;
+{$ENDIF}
       if mysql_options(HMySQL,AMysql_Option,Opt) <> 0 then
           MySQLError(HMySQL,Format(SErrSettingParameter,[Params.Names[i]]),Self);
       end;
@@ -659,7 +723,7 @@ begin
   H:=HostName;
   U:=UserName;
   P:=Password;
-  if mysql_real_connect(HMySQL,PAnsiChar(H),PAnsiChar(U),PAnsiChar(P),Nil,APort,Nil,CLIENT_MULTI_RESULTS) = nil then //CLIENT_MULTI_RESULTS is required by CALL SQL statement(executes stored procedure), that produces result sets
+  if mysql_real_connect(HMySQL,PAnsiChar(H),PAnsiChar(U),PAnsiChar(P),Nil,APort,Nil,CLIENT_MULTI_RESULTS or ClientFlagsToMask(FClientFlags)) = nil then //CLIENT_MULTI_RESULTS is required by CALL SQL statement(executes stored procedure), that produces result sets
     MySQLError(HMySQL,SErrServerConnectFailed,Self);
 
   if (trim(CharSet) <> '') then
@@ -824,21 +888,26 @@ var
   FullVersion: string;
 begin
   InitialiseMysql;
-  if not SkipLibraryVersionCheck then
-    begin
-    FullVersion:=strpas(mysql_get_client_info());
-    // Version string should start with version number:
-    // Note: in case of MariaDB version mismatch: tough luck, we report MySQL
-    // version only.
+  try
+    if not SkipLibraryVersionCheck then
+      begin
+      FullVersion:=strpas(mysql_get_client_info());
+      // Version string should start with version number:
+      // Note: in case of MariaDB version mismatch: tough luck, we report MySQL
+      // version only.
 {$IFDEF MYSQL81_UP}
-    if not ClientVersionAccepted(FullVersion) then
+      if not ClientVersionAccepted(FullVersion) then
 {$ELSE}
-    if (pos(MySQLVersion, FullVersion) <> 1) and
-       (pos(MariaDBVersion, FullVersion) <> 1) then
+      if (pos(MySQLVersion, FullVersion) <> 1) and
+         (pos(MariaDBVersion, FullVersion) <> 1) then
 {$ENDIF}
-      Raise EInOutError.CreateFmt(SErrVersionMisMatch,[ClassName,MySQLVersion,FullVersion]);
-    end;
-  inherited DoInternalConnect;
+        Raise EInOutError.CreateFmt(SErrVersionMisMatch,[ClassName,MySQLVersion,FullVersion]);
+      end;
+    inherited DoInternalConnect;
+  except
+    ReleaseMysql;
+    raise;
+  end;
   try
     ConnectToServer;
     SelectDatabase;

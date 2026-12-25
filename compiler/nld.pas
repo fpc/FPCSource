@@ -147,6 +147,7 @@ interface
           function pass_typecheck:tnode;override;
           function docompare(p: tnode): boolean; override;
           procedure force_type(def:tdef);
+          procedure call_procvars;
           procedure insert_typeconvs;
           function isempty : boolean;
 {$ifdef DEBUG_NODE_XML}
@@ -414,6 +415,14 @@ implementation
                    { reference in nested procedures, variable needs to be in memory }
                    { and behaves as if its address escapes its parent block         }
                    make_not_regable(self,[ra_different_scope]);
+                   { the same applies to the associated high parameter: it might
+                     be accessed only during the first pass of the nested
+                     procedure (e.g. by an assignment to an open string), but
+                     the code of the parent procedure is generated before }
+                   if (symtableentry.typ=paravarsym) and
+                      paramanager.push_high_param(tparavarsym(symtableentry).varspez,tparavarsym(symtableentry).vardef,
+                        tabstractprocdef(symtable.defowner).proccalloption) then
+                     make_not_regable_sym(get_high_value_sym(tparavarsym(symtableentry)),[ra_different_scope]);
                  end
                { if this is a nested function and it uses the Self parameter then
                  consider this as captured as well (needed for anonymous functions) }
@@ -1418,6 +1427,25 @@ implementation
            while assigned(hp) do
             begin
               inserttypeconv(hp.left,def);
+              hp:=tarrayconstructornode(hp.right);
+            end;
+         end;
+      end;
+
+
+    procedure tarrayconstructornode.call_procvars;
+      var
+        hp : tarrayconstructornode;
+      begin
+        { procvars without arguments in variant arrays are always called by
+          Delphi. This cannot be left to insert_typeconvs: it is run by pass_1,
+          when procvars are no longer called implicitly, see maybe_call_procvar }
+        if assigned(left) then
+         begin
+           hp:=self;
+           while assigned(hp) do
+            begin
+              maybe_call_procvar(hp.left,true);
               hp:=tarrayconstructornode(hp.right);
             end;
          end;

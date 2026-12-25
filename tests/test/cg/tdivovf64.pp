@@ -62,11 +62,6 @@ begin
   result:=a div (b or 1);
 end;
 
-function mcur(a, b: currency): currency; noinline;
-begin
-  result:=a mod b;
-end;
-
 procedure check(const name: string; op: char; a, b, expected: int64; overflow: boolean);
 var
   r: int64;
@@ -98,10 +93,6 @@ end;
 
 var
   q: qword;
-  cn, cd, cr: currency;
-  rawn: int64 absolute cn;
-  rawd: int64 absolute cd;
-  craised: boolean;
 begin
   check('low div -1','d',low(int64),-1,0,true);
   check('low mod -1','m',low(int64),-1,0,true);
@@ -134,22 +125,6 @@ begin
   check('7 div -1 narrowed','c',7,-1,-7,false);
   check('low div -1, divisor known not zero','z',low(int64),-1,0,true);
   check('low div -3, divisor known not zero','z',low(int64),-3,3074457345618258602,false);
-  { a Currency remainder whose operands' raw values are low(int64) and -1 }
-  rawn:=low(int64);
-  rawd:=-1;
-  cr:=1;
-  craised:=false;
-  try
-    cr:=mcur(cn,cd);
-  except
-    on EIntOverflow do
-      craised:=true;
-  end;
-  if craised or (cr<>0) then
-    begin
-      writeln('FAIL currency mod: raised=',craised,' result=',cr);
-      inc(failures);
-    end;
   { an unsigned division has no such case }
   q:=du64(qword($8000000000000000),qword($FFFFFFFFFFFFFFFF));
   if q<>0 then

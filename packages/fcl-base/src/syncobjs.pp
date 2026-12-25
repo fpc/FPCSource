@@ -39,6 +39,12 @@
 {$ENDIF}
 {$ENDIF}
 
+{$IF DEFINED(LINUX) and not DEFINED(ANDROID)}
+{ The time out of TSemaphore and TMutex uses the monotonic clock if the C library has
+  sem_clockwait and pthread_mutex_clocklock (glibc 2.30 or later), see LoadClockWait }
+{$DEFINE SEM_MUTEX_CLOCKWAIT}
+{$ENDIF}
+
 
 {$IFNDEF FPC_DOTTEDUNITS}
 unit SyncObjs;
@@ -487,9 +493,11 @@ uses Windows;
 
 {$ifdef UNIX}
 {$IFDEF FPC_DOTTEDUNITS}
-uses {$IFDEF CONDVAR_MUTEX_CLOCK}LinuxApi, {$ENDIF}UnixApi.Unix, UnixApi.Base, UnixApi.Pthreads;
+uses {$IF DEFINED(CONDVAR_MUTEX_CLOCK) or DEFINED(SEM_MUTEX_CLOCKWAIT)}LinuxApi, {$ENDIF}{$IFDEF SEM_MUTEX_CLOCKWAIT}UnixApi.Dl, {$ENDIF}
+  UnixApi.Unix, UnixApi.Base, System.InitC, UnixApi.Pthreads;
 {$ELSE}
-uses {$IFDEF CONDVAR_MUTEX_CLOCK}linux, {$ENDIF}unix, baseunix, pthreads;
+uses {$IF DEFINED(CONDVAR_MUTEX_CLOCK) or DEFINED(SEM_MUTEX_CLOCKWAIT)}linux, {$ENDIF}{$IFDEF SEM_MUTEX_CLOCKWAIT}dl, {$ENDIF}
+  unix, baseunix, initc, pthreads;
 {$ENDIF}
 {$endif}
 
@@ -1075,6 +1083,54 @@ begin
     dec(tfuture.tv_nsec,1000000000);
     end;
 end;
+
+{$IFDEF SEM_MUTEX_CLOCKWAIT}
+type
+  TSemClockWait = function(__sem: Psem_t; __clock: clockid_t; __abstime: Ptimespec): cint; cdecl;
+  TMutexClockLock = function(__mutex: Ppthread_mutex_t; __clock: clockid_t; __abstime: Ptimespec): cint; cdecl;
+
+const
+{$IF DEFINED(FPC_TIME_BITS64) and not DEFINED(CPU64)}
+  { with a 64 bit time_t on a 32 bit target the time64 entry points of glibc
+    must be used, like glibc does with _TIME_BITS=64 }
+  SemClockWaitName = '__sem_clockwait64';
+  MutexClockLockName = '__pthread_mutex_clocklock64';
+{$ELSE}
+  SemClockWaitName = 'sem_clockwait';
+  MutexClockLockName = 'pthread_mutex_clocklock';
+{$ENDIF}
+
+var
+  { nil if the C library does not have these functions (glibc before 2.30, musl),
+    then the time out uses the system time like before }
+  gSemClockWait: TSemClockWait = nil;
+  gMutexClockLock: TMutexClockLock = nil;
+
+{ The functions are looked up at run time and not imported, so that programs
+  still start with an older C library }
+procedure LoadClockWait;
+
+begin
+  Pointer(gSemClockWait):=dlsym(RTLD_DEFAULT,SemClockWaitName);
+  Pointer(gMutexClockLock):=dlsym(RTLD_DEFAULT,MutexClockLockName);
+end;
+
+{ Absolute time out on the monotonic clock, aTimeout in milliseconds }
+function MonotonicMSecsFromNow(aTimeout: Cardinal; out aUntil: TTimespec): Boolean;
+
+begin
+  Result:=clock_gettime(CLOCK_MONOTONIC,@aUntil)=0;
+  if not Result then
+    exit;
+  aUntil.tv_sec:=aUntil.tv_sec+(aTimeout div 1000);
+  aUntil.tv_nsec:=aUntil.tv_nsec+(aTimeout mod 1000)*1000000;
+  if aUntil.tv_nsec>=1000000000 then
+    begin
+    inc(aUntil.tv_sec);
+    dec(aUntil.tv_nsec,1000000000);
+    end;
+end;
+{$ENDIF SEM_MUTEX_CLOCKWAIT}
 {$ENDIF UNIX}
 
 { ---------------------------------------------------------------------
@@ -1171,6 +1227,8 @@ var
   errno : integer;
   {$IFDEF USE_SEM_TRYWAIT}
   tnew : timeval;
+  {$ELSE}
+  lRes : cint;
   {$ENDIF}
   tnow : timeval;
   Tmp: ttimespec;
@@ -1182,18 +1240,38 @@ begin
     begin
     if sem_trywait(@FSem) = 0 then
       Result:=wrSignaled
-    else if (fpGetErrno=ESysEAGAIN) then
+    else if (fpgetCerrno=ESysEAGAIN) then
       Result:=wrTimeout
     end
   else if (aTimeout<>INFINITE) then
     begin
-    fpgettimeofday(@tnow,Nil);
+    { the sem_* functions return -1 and set errno of the C library }
     {$IFNDEF USE_SEM_TRYWAIT} // not in Darwin
-    MsecsFromNow(tnow,aTimeOut,tmp);
-    errno:=sem_timedwait(@FSem,@tmp);
+    {$IFDEF SEM_MUTEX_CLOCKWAIT}
+    if Assigned(gSemClockWait) then
+      begin
+      if not MonotonicMSecsFromNow(aTimeout,tmp) then
+        exit;
+      lRes:=gSemClockWait(@FSem,CLOCK_MONOTONIC,@tmp);
+      end
+    else
+    {$ENDIF SEM_MUTEX_CLOCKWAIT}
+      begin
+      fpgettimeofday(@tnow,Nil);
+      MsecsFromNow(tnow,aTimeOut,tmp);
+      lRes:=sem_timedwait(@FSem,@tmp);
+      end;
+    if lRes=0 then
+      errno:=0
+    else
+      errno:=fpgetCerrno;
     {$ELSE USE_SEM_TRYWAIT}
+    fpgettimeofday(@tnow,Nil);
     Repeat
-      ErrNo:=sem_trywait(@FSem);
+      if sem_trywait(@FSem)=0 then
+        ErrNo:=0
+      else
+        ErrNo:=fpgetCerrno;
       if ErrNo=ESysEAGAIN then
         begin
         Sleep(10);
@@ -1448,29 +1526,39 @@ begin
     ErrNo:=pthread_mutex_trylock(@FMutex);
     if ErrNo=0 then
       Result:=wrSignaled
-    else if (Errno=ESysEAGAIN) then
+    else if (Errno=ESysEBUSY) then { the mutex is locked }
       Result:=wrTimeout
     end
   else if (aTimeout<>INFINITE) then
     begin
     // Todo: maybe write small helper function, reuse it here and in semaphore
-    fpgettimeofday(@tnow,Nil);
     {$IFNDEF USE_pthread_mutex_trylock }
-    MsecsFromNow(tnow,aTimeOut,tmp);
-    ErrNo:=pthread_mutex_timedlock(@FMutex,@tmp);
+    {$IFDEF SEM_MUTEX_CLOCKWAIT}
+    if Assigned(gMutexClockLock) then
+      begin
+      if not MonotonicMSecsFromNow(aTimeout,tmp) then
+        exit;
+      ErrNo:=gMutexClockLock(@FMutex,CLOCK_MONOTONIC,@tmp);
+      end
+    else
+    {$ENDIF SEM_MUTEX_CLOCKWAIT}
+      begin
+      fpgettimeofday(@tnow,Nil);
+      MsecsFromNow(tnow,aTimeOut,tmp);
+      ErrNo:=pthread_mutex_timedlock(@FMutex,@tmp);
+      end;
     {$ELSE}
+    fpgettimeofday(@tnow,Nil);
     Repeat
       ErrNo:=pthread_mutex_trylock(@FMutex);
-      if ErrNo=ESysEAGAIN then
+      if ErrNo=ESysEBUSY then
         begin
         Sleep(10);
         fpgettimeofday(@tnew,Nil);
         if MSecsBetween(tnew,tnow)>aTimeOut then
           errNo:=ESysETIMEDOUT;
-        end
-      else if ErrNo=ESysEINTR then
-        ErrNo:=ESysEAGAIN;
-    until (ErrNo<>ESysEAGAIN);
+        end;
+    until (ErrNo<>ESysEBUSY);
     {$ENDIF}
     if ErrNo=0 then
       Result:=wrSignaled
@@ -2456,8 +2544,13 @@ begin
 end;
 
 
-{$IFDEF NATIVE_CONDVAR_CS}
+{$IF DEFINED(NATIVE_CONDVAR_CS) or DEFINED(SEM_MUTEX_CLOCKWAIT)}
 initialization
+{$IFDEF NATIVE_CONDVAR_CS}
   LoadNativeCondVar;
+{$ENDIF}
+{$IFDEF SEM_MUTEX_CLOCKWAIT}
+  LoadClockWait;
+{$ENDIF}
 {$ENDIF}
 end.

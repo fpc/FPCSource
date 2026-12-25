@@ -32,8 +32,12 @@ type
     procedure TestLookupListValueOfKey;
     // Size of object fields is not checked as that of a scalar field
     procedure TestObjectFieldSize;
+    // Size of a TADTField counts its child fields, with those of child ADT fields
+    procedure TestADTFieldSize;
     // Setting BlockReadSize through a TDataSet reference reaches an override of SetBlockReadSize
     procedure TestBlockReadSizeOverride;
+    // MoveBy through a TDataSet reference reaches an override
+    procedure TestMoveByOverride;
     // TFieldDef.FieldClass and CreateField use GetFieldClass(FieldDef), which defaults to GetFieldClass(FieldType)
     procedure TestGetFieldClassPerFieldDef;
     // Default Size of TGuidField, TStringField and TWideStringField
@@ -81,6 +85,13 @@ Type
   public
     Calls: Integer;
     Seen: Integer;
+  end;
+
+  { Dataset that records the distance MoveBy is called with }
+  TMoveByDataSet = class(TBareDataSet)
+  public
+    Distance: Longint;
+    function MoveBy(aDistance: Longint): Longint; override;
   end;
 
   { Dataset that chooses the field class of the field definition W64 }
@@ -645,6 +656,49 @@ begin
   end;
 end;
 
+procedure TTestBasics.TestADTFieldSize;
+
+  function AddChild(aClass: TFieldClass; aParent: TObjectField; const aName: string): TField;
+  begin
+    Result:=aClass.Create(nil);
+    Result.FieldName:=aName;
+    Result.ParentField:=aParent;
+  end;
+
+var
+  lADT, lInner: TADTField;
+  lArray: TArrayField;
+  lLast: TField;
+begin
+  lADT:=TADTField.Create(nil);
+  try
+    AssertEquals('No child fields',0,lADT.Size);
+    AddChild(TStringField,lADT,'Street');
+    AddChild(TStringField,lADT,'City');
+    AssertEquals('Two child fields',2,lADT.Size);
+    lADT.Size:=7;
+    AssertEquals('Setting Size does not change it',2,lADT.Size);
+    lInner:=TADTField(AddChild(TADTField,lADT,'Inner'));
+    AddChild(TStringField,lInner,'A');
+    AddChild(TStringField,lInner,'B');
+    AssertEquals('A nested ADT field',2,lInner.Size);
+    AssertEquals('A child ADT field counts with its own child fields',5,lADT.Size);
+    AddChild(TStringField,lInner,'C');
+    AssertEquals('A child field added to the child ADT field, read through a TField',6,TField(lADT).Size);
+    lArray:=TArrayField(AddChild(TArrayField,lADT,'Arr'));
+    AddChild(TIntegerField,lArray,'E1');
+    AddChild(TIntegerField,lArray,'E2');
+    AssertEquals('A child array field counts once',7,lADT.Size);
+    lLast:=AddChild(TStringField,lADT,'Last');
+    AssertEquals('Another child field',8,lADT.Size);
+    lLast.ParentField:=nil;
+    lLast.Free;
+    AssertEquals('A child field taken out again',7,lADT.Size);
+  finally
+    lADT.Free;
+  end;
+end;
+
 procedure TTestBasics.TestBlockReadSizeOverride;
 var
   lBare: TBlockReadDataSet;
@@ -671,6 +725,31 @@ begin
     AssertTrue('An inactive dataset refuses a positive BlockReadSize',lRaised);
   finally
     lBare.Free;
+  end;
+end;
+
+function TMoveByDataSet.MoveBy(aDistance: Longint): Longint;
+begin
+  Distance:=aDistance;
+  Result:=1;
+end;
+
+procedure TTestBasics.TestMoveByOverride;
+var
+  lMoveBy: TMoveByDataSet;
+  lDataSet: TDataSet;
+begin
+  lMoveBy:=TMoveByDataSet.Create(nil);
+  try
+    lDataSet:=lMoveBy;
+    AssertEquals('Result of the override',1,lDataSet.MoveBy(5));
+    AssertEquals('Distance seen by the override',5,lMoveBy.Distance);
+    lDataSet.Next;
+    AssertEquals('Distance when Next is called',1,lMoveBy.Distance);
+    lDataSet.Prior;
+    AssertEquals('Distance when Prior is called',-1,lMoveBy.Distance);
+  finally
+    lMoveBy.Free;
   end;
 end;
 

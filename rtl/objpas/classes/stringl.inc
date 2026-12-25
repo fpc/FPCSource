@@ -1467,7 +1467,7 @@ Procedure TStrings.LoadFromStream(Stream: TStream; IgnoreEncoding : Boolean);
 Var
   Buffer : AnsiString;
   BufLen : SizeInt;
-  BytesRead, I, BufDelta : Longint;
+  BytesRead, BufDelta : Longint;
 
 begin
   if not IgnoreEncoding then
@@ -1480,16 +1480,21 @@ begin
   try
     Buffer:='';
     BufLen:=0;
-    I:=1;
+    BufDelta:=LoadBufSize;
     Repeat
-      BufDelta:=LoadBufSize*I;
-      SetLength(Buffer,BufLen+BufDelta);
-      BytesRead:=Stream.Read(Buffer[BufLen+1],BufDelta);
-      inc(BufLen,BufDelta);
-      If I<LoadMaxGrow then
-        I:=I shl 1;
-    Until BytesRead<>BufDelta;
-    SetLength(Buffer, BufLen-BufDelta+BytesRead);
+      If BufLen=Length(Buffer) then
+        begin
+        SetLength(Buffer,BufLen+BufDelta);
+        If BufDelta<LoadMaxGrow then
+          BufDelta:=BufDelta shl 1;
+        end;
+      // A stream can answer fewer bytes than asked before its end.
+      BytesRead:=Stream.Read(Buffer[BufLen+1],Length(Buffer)-BufLen);
+      if BytesRead<0 then
+        raise EReadError.Create(SReadError);
+      inc(BufLen,BytesRead);
+    Until BytesRead=0;
+    SetLength(Buffer,BufLen);
     SetTextStr(Buffer);
     SetLength(Buffer,0);
   finally
@@ -1511,7 +1516,7 @@ Var
   Buffer : TBytes;
   T : string;
   BufLen : SizeInt;
-  BytesRead, I, BufDelta, PreambleLength : Longint;
+  BytesRead, BufDelta, PreambleLength : Longint;
 
 begin
   // reread into a buffer
@@ -1519,16 +1524,21 @@ begin
   try
     SetLength(Buffer,0);
     BufLen:=0;
-    I:=1;
+    BufDelta:=LoadBufSize;
     Repeat
-      BufDelta:=LoadBufSize*I;
-      SetLength(Buffer,BufLen+BufDelta);
-      BytesRead:=Stream.Read(Buffer[BufLen],BufDelta);
-      inc(BufLen,BufDelta);
-      If I<LoadMaxGrow then
-        I:=I shl 1;
-    Until BytesRead<>BufDelta;
-    SetLength(Buffer,BufLen-BufDelta+BytesRead);
+      If BufLen=Length(Buffer) then
+        begin
+        SetLength(Buffer,BufLen+BufDelta);
+        If BufDelta<LoadMaxGrow then
+          BufDelta:=BufDelta shl 1;
+        end;
+      // A stream can answer fewer bytes than asked before its end.
+      BytesRead:=Stream.Read(Buffer[BufLen],Length(Buffer)-BufLen);
+      if BytesRead<0 then
+        raise EReadError.Create(SReadError);
+      inc(BufLen,BytesRead);
+    Until BytesRead=0;
+    SetLength(Buffer,BufLen);
     PreambleLength:=TEncoding.GetBufferEncoding(Buffer,AEncoding,FDefaultEncoding);
 {$if sizeof(char)=1}
     T:=AEncoding.GetAnsiString(Buffer,PreambleLength,Length(Buffer)-PreambleLength);

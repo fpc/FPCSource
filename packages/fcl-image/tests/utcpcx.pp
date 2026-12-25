@@ -27,6 +27,11 @@ type
     procedure ReadIt;
     procedure ReadTruncatedSafely;
     procedure ReadSixteenBits;
+    procedure ReadShortTrueColorLines;
+    procedure ReadShortPlaneLines;
+    procedure ReadShortPackedLines;
+    procedure ReadSwappedXBounds;
+    procedure ReadSwappedYBounds;
     procedure CheckColor(const aMessage: String; aX, aY: Integer; const aColor: TFPColor);
   protected
     procedure SetUp; override;
@@ -47,6 +52,12 @@ type
     procedure TestTwoBitsInOnePlane;
     procedure TestARunOfNothingIsSkipped;
     procedure TestAnUnsupportedLayoutRaises;
+    procedure TestBytesPerLineShorterThanATrueColorRowRaises;
+    procedure TestBytesPerLineShorterThanAPlaneRowRaises;
+    procedure TestBytesPerLineShorterThanAPackedRowRaises;
+    procedure TestBytesPerLineOfExactlyOneRowIsRead;
+    procedure TestXMaxBelowXMinRaises;
+    procedure TestYMaxBelowYMinRaises;
     procedure TestEightBitWithPalette;
     procedure TestEightBitReaderStopsAfterThePalette;
     procedure TestRLERunsAndEscapedBytes;
@@ -315,6 +326,62 @@ begin
 end;
 
 
+procedure TTestPCX.ReadShortTrueColorLines;
+
+begin
+  Build(8, 3, 4, 1, 2, 0, [1, 2, 3, 4, 5, 6]);
+  ReadIt;
+end;
+
+
+procedure TTestPCX.ReadShortPlaneLines;
+
+begin
+  Build(1, 4, 17, 1, 2, 0, [0, 0, 0, 0, 0, 0, 0, 0]);
+  ReadIt;
+end;
+
+
+procedure TTestPCX.ReadShortPackedLines;
+
+begin
+  Build(4, 1, 5, 1, 2, 0, [0, 0]);
+  ReadIt;
+end;
+
+
+procedure TTestPCX.ReadSwappedXBounds;
+
+var
+  lHeader: TPCXHeader;
+
+begin
+  Build(8, 1, 1, 1, 2, 0, [0, 0]);
+  lHeader := ReadHeader;
+  lHeader.XMin := 5;
+  lHeader.XMax := 2;
+  FStream.Position := 0;
+  FStream.WriteBuffer(lHeader, SizeOf(lHeader));
+  ReadIt;
+end;
+
+
+procedure TTestPCX.ReadSwappedYBounds;
+
+var
+  lHeader: TPCXHeader;
+
+begin
+  Build(8, 1, 1, 1, 2, 0, [0, 0]);
+  lHeader := ReadHeader;
+  lHeader.YMin := 5;
+  lHeader.YMax := 2;
+  FStream.Position := 0;
+  FStream.WriteBuffer(lHeader, SizeOf(lHeader));
+  ReadIt;
+end;
+
+
 procedure TTestPCX.TestFourBitsInOnePlane;
 
 begin
@@ -355,6 +422,50 @@ procedure TTestPCX.TestAnUnsupportedLayoutRaises;
 
 begin
   AssertRaises('16 bits in one plane is rejected', FPImageException, @ReadSixteenBits);
+end;
+
+
+procedure TTestPCX.TestBytesPerLineShorterThanATrueColorRowRaises;
+
+begin
+  AssertRaises('2 bytes per line for 4 pixels of 24 bits is rejected', FPImageException, @ReadShortTrueColorLines);
+end;
+
+
+procedure TTestPCX.TestBytesPerLineShorterThanAPlaneRowRaises;
+
+begin
+  AssertRaises('2 bytes per plane line for 17 pixels of 1 bit is rejected', FPImageException, @ReadShortPlaneLines);
+end;
+
+
+procedure TTestPCX.TestBytesPerLineShorterThanAPackedRowRaises;
+
+begin
+  AssertRaises('2 bytes per line for 5 pixels of 4 bits is rejected', FPImageException, @ReadShortPackedLines);
+end;
+
+
+procedure TTestPCX.TestBytesPerLineOfExactlyOneRowIsRead;
+
+begin
+  Build(8, 3, 3, 1, 3, 0, [10, 20, 30, 40, 50, 60, 70, 80, 90]);
+  ReadIt;
+  CheckColor('The last pixel of a row that fills its bytes per line', 2, 0, RGB8(30, 60, 90));
+end;
+
+
+procedure TTestPCX.TestXMaxBelowXMinRaises;
+
+begin
+  AssertRaises('XMax below XMin is rejected', FPImageException, @ReadSwappedXBounds);
+end;
+
+
+procedure TTestPCX.TestYMaxBelowYMinRaises;
+
+begin
+  AssertRaises('YMax below YMin is rejected', FPImageException, @ReadSwappedYBounds);
 end;
 
 

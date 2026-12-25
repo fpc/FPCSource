@@ -1219,6 +1219,9 @@ implementation
          n:=tcallparanode(inherited dogetcopy);
          n.callparaflags:=callparaflags;
          n.originalindex:=originalindex;
+         { determined in the first pass of the call, which its copy does not get again }
+         n.fcontains_stack_tainting_call_cached:=fcontains_stack_tainting_call_cached;
+         n.ffollowed_by_stack_tainting_call_cached:=ffollowed_by_stack_tainting_call_cached;
          n.parasym:=parasym;
          n.fparainit:=initcopy;
          if assigned(fparacopyback) then
@@ -1453,6 +1456,7 @@ implementation
                      begin
                        { force variant array }
                        include(tarrayconstructornode(left).arrayconstructornodeflags,acnf_forcevaria);
+                       tarrayconstructornode(left).call_procvars;
                      end
                     else
                      begin
@@ -2215,10 +2219,14 @@ implementation
          begin
            n.varargsparas:=tvarargsparalist.create(true);
            n.varargsparas.capacity:=varargsparas.count;
+           { the copy of a call whose first pass is done does not get another one, which
+             would determine the locations }
+           n.varargsparas.copyinfo(varargsparas);
            for i:=0 to varargsparas.count-1 do
              begin
                hp:=tparavarsym(varargsparas[i]);
                hpn:=cparavarsym.create(hp.realname,hp.paranr,hp.varspez,hp.vardef,[]);
+               hpn.paraloc[callerside]:=hp.paraloc[callerside].getcopy;
                n.varargsparas.add(hpn);
                para:=tcallparanode(n.left);
                while assigned(para) do
@@ -3226,6 +3234,17 @@ implementation
                 begin
                   { Output variable }
                   outnode := para.left;
+                  { the destination of an ansistring has the type of the
+                    parameter (RawByteString) here, so the constant would get
+                    the code page of the default ansistring type: fold only
+                    if the code page passed to the helper is the same }
+                  if is_ansistring(outnode.resultdef) then
+                    begin
+                      para := GetParaFromIndex(paracount - 4);
+                      if not(assigned(para) and is_constintnode(para.left) and
+                        (tordconstnode(para.left).value = getansistringdef.encoding)) then
+                        exit;
+                    end;
                   para := GetParaFromIndex(paracount - 2);
 
                   if Assigned(para) then

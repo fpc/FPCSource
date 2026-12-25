@@ -38,10 +38,7 @@ asm
   pop {r0,r1,r2,pc}
 .text
 end;
-{$endif not(defined(CPUTHUMB)) and not(defined(CPUTHUMB2))}
-
-{$if FPC_FULLVERSION >= 30200}
-{$if defined(CPU_HAS_THUMB))}
+{$else not(defined(CPUTHUMB)) and not(defined(CPUTHUMB2))}
 Procedure SignalToHandleErrorAddrFrame_Thumb(Errno : longint;addr : CodePointer; frame : Pointer); nostackframe; assembler;
 asm
 .thumb_func
@@ -58,12 +55,14 @@ asm
   mov lr, r0
   pop {r0,r1,r2,pc}
 .text
-{$if not(defined(CPUTHUMB)) and not(defined(CPUTHUMB2))}
-.code 32
-{$endif not(defined(CPUTHUMB)) and not(defined(CPUTHUMB2))}
 end;
-{$endif defined(CPU_HAS_THUMB))}
-{$endif FPC_FULLVERSION >= 30200}
+{$endif not(defined(CPUTHUMB)) and not(defined(CPUTHUMB2))}
+
+const
+  { state bits of the CPSR }
+  CPSR_T  = $00000020; { Thumb code }
+  CPSR_J  = $01000000; { Jazelle code, with CPSR_T ThumbEE code }
+  CPSR_IT = $0600FC00; { inside an IT block }
 
 procedure SignalToRunerror(Sig: longint; { _a2,_a3,_a4 : dword; } SigContext: PSigInfo; uContext : PuContext); public name '_FPC_DEFAULTSIGHANDLER'; cdecl;
 var
@@ -103,24 +102,15 @@ begin
       ucontext^.uc_mcontext.arm_r0:=res;
       ucontext^.uc_mcontext.arm_r1:=uContext^.uc_mcontext.arm_pc;
       ucontext^.uc_mcontext.arm_r2:=uContext^.uc_mcontext.arm_fp;
-{$if FPC_FULLVERSION >= 30200}
+      { continue in the state of the run time library's own code, whatever the
+        state of the code is that raised the signal, e.g. Thumb code of libc }
 {$if not(defined(CPUTHUMB)) and not(defined(CPUTHUMB2))}
-      if (ucontext^.uc_mcontext.arm_cpsr and (1 shl 5))=0 then
-        begin
-          ucontext^.uc_mcontext.arm_pc:=ptruint(@SignalToHandleErrorAddrFrame_ARM);
-        end
-      else
-{$endif not(defined(CPUTHUMB)) and not(defined(CPUTHUMB2))}
-        begin
-{$if defined(CPU_HAS_THUMB))}
-          ucontext^.uc_mcontext.arm_pc:=ptruint(@SignalToHandleErrorAddrFrame_Thumb);
-{$else defined(CPU_HAS_THUMB))}
-          halt(217);
-{$endif defined(CPU_HAS_THUMB))}
-        end;
-{$else}
       ucontext^.uc_mcontext.arm_pc:=ptruint(@SignalToHandleErrorAddrFrame_ARM);
-{$endif}
+      ucontext^.uc_mcontext.arm_cpsr:=ucontext^.uc_mcontext.arm_cpsr and not(dword(CPSR_T or CPSR_J or CPSR_IT));
+{$else not(defined(CPUTHUMB)) and not(defined(CPUTHUMB2))}
+      ucontext^.uc_mcontext.arm_pc:=ptruint(@SignalToHandleErrorAddrFrame_Thumb);
+      ucontext^.uc_mcontext.arm_cpsr:=(ucontext^.uc_mcontext.arm_cpsr and not(dword(CPSR_J or CPSR_IT))) or CPSR_T;
+{$endif not(defined(CPUTHUMB)) and not(defined(CPUTHUMB2))}
     end;
 end;
 

@@ -52,7 +52,7 @@ end;}
 
 Function g_filename_index(path : Pgchar) : Pgchar;
 begin
-  g_filename_index := Pointer(Longint(g_basename(path))-Longint(path));
+  g_filename_index := Pointer(PtrUInt(g_basename(path))-PtrUInt(path));
 end;
 
 Function g_filename_pointer(file_name:Pgchar):Pgchar;

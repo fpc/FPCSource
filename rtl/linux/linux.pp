@@ -579,6 +579,12 @@ Const
   STATX_BASIC_STATS = $000007ff;
   STATX_BTIME = $00000800;
   STATX_ALL = $00000fff;
+  STATX_MNT_ID = $00001000;
+  STATX_DIOALIGN = $00002000;
+  STATX_MNT_ID_UNIQUE = $00004000;
+  STATX_SUBVOL = $00008000;
+  STATX_WRITE_ATOMIC = $00010000;
+  STATX_DIO_READ_ALIGN = $00020000;
   STATX__RESERVED = $80000000;
   STATX_ATTR_COMPRESSED = $00000004;
   STATX_ATTR_IMMUTABLE = $00000010;
@@ -586,6 +592,10 @@ Const
   STATX_ATTR_NODUMP = $00000040;
   STATX_ATTR_ENCRYPTED = $00000800;
   STATX_ATTR_AUTOMOUNT = $00001000;
+  STATX_ATTR_MOUNT_ROOT = $00002000;
+  STATX_ATTR_VERITY = $00100000;
+  STATX_ATTR_DAX = $00200000;
+  STATX_ATTR_WRITE_ATOMIC = $00400000;
 
 Type
   statx_timestamp = record
@@ -616,7 +626,17 @@ Type
     stx_rdev_minor : __u32;
     stx_dev_major : __u32;
     stx_dev_minor : __u32;
-    __spare2 : array[0..13] of __u64;
+    stx_mnt_id : __u64;                     { Linux 5.8, STATX_MNT_ID }
+    stx_dio_mem_align : __u32;              { Linux 6.1, STATX_DIOALIGN }
+    stx_dio_offset_align : __u32;
+    stx_subvol : __u64;                     { Linux 6.10, STATX_SUBVOL }
+    stx_atomic_write_unit_min : __u32;      { Linux 6.11, STATX_WRITE_ATOMIC }
+    stx_atomic_write_unit_max : __u32;
+    stx_atomic_write_segments_max : __u32;
+    stx_dio_read_offset_align : __u32;      { Linux 6.14, STATX_DIO_READ_ALIGN }
+    stx_atomic_write_unit_max_opt : __u32;  { Linux 6.16, STATX_WRITE_ATOMIC }
+    __spare2 : array[0..0] of __u32;
+    __spare3 : array[0..7] of __u64;
   end;
   pstatx = ^tstatx;
 

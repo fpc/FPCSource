@@ -39,6 +39,8 @@ type
     procedure TestSimple;
     procedure TestSimpleParam;
     Procedure TestExitStatus;
+    Procedure TestCurrentDirectory;
+    Procedure TestCurrentDirectoryNotExist;
     Procedure TestWaitFor;
     Procedure TestOptionWaitOnExit;
     Procedure TestTerminate;
@@ -70,6 +72,7 @@ type
     Procedure TestCloseInputStream;
     Procedure TestCloseOutputStream;
     Procedure TestCloseStderrStream;
+    Procedure TestCloseStderrPipeOutputFile;
     // Activates a process without executable or command line.
     Procedure TestActivateWithoutExecutable;
   end;
@@ -197,6 +200,42 @@ begin
   Proc.Execute;
   Proc.WaitOnExit;
   AssertEquals('Exit code',23,Proc.ExitCode);
+end;
+
+procedure TTestProcess.TestCurrentDirectory;
+// run a helper in a directory with a non ASCII name
+var
+  Dir, FN : String;
+begin
+  Dir:=GetTestFile('fpcproc_'#$C3#$A4#$C3#$B6#$C3#$BC);
+  FN:=IncludeTrailingPathDelimiter(Dir)+fntouch;
+  if not DirectoryExists(Dir) then
+    AssertTrue('Create directory '+Dir,CreateDir(Dir));
+  DeleteFile(FN);
+  try
+    Proc.Executable:=GetHelper(dotouch);
+    Proc.CurrentDirectory:=Dir;
+    Proc.Execute;
+    WaitForProcess(Proc);
+    AssertEquals('Exit code',0,Proc.ExitCode);
+    WaitForFile(FN);
+    AssertFileContent(FN,fntouch);
+  finally
+    DeleteFile(FN);
+    RemoveDir(Dir);
+  end;
+end;
+
+procedure TTestProcess.TestCurrentDirectoryNotExist;
+// the child cannot change to the directory and exits with 127
+begin
+  {$IFDEF UNIX}
+  Proc.Executable:=GetHelper(dotouch);
+  Proc.CurrentDirectory:=GetTestFile('fpcproc_doesnotexist_'#$C3#$A4);
+  Proc.Execute;
+  Proc.WaitOnExit;
+  AssertEquals('Exit code',127,Proc.ExitCode);
+  {$ENDIF}
 end;
 
 procedure TTestProcess.TestWaitFor;
@@ -790,6 +829,25 @@ begin
   WaitForProcess(Proc);
 end;
 
+procedure TTestProcess.TestCloseStderrPipeOutputFile;
+// Stderr is a pipe, output is not. The child must close our end of the stderr
+// pipe, otherwise it holds a reader itself, and when we close our end, it
+// does not get a broken pipe, but blocks forever when the pipe buffer is full.
+begin
+  Proc.Executable:=GetHelper(genout);
+  // write about 1 MB to stderr, more than a pipe buffer can hold
+  Proc.Parameters.Add('-100000');
+  Proc.OutputDescriptor.FileName:=GetTestFile(fntestoutput);
+  Proc.ErrorDescriptor.IOType:=iotPipe;
+  Proc.Execute;
+  try
+    Proc.CloseStderr;
+    AssertTrue('Process did not terminate after CloseStderr',Proc.WaitOnExit(10000));
+  finally
+    if Proc.Running then
+      Proc.Terminate(1);
+  end;
+end;
 
 procedure TTestProcess.TestActivateWithoutExecutable;
 
@@ -820,7 +878,7 @@ end;
 function TTestProcess.GetHelper(const aHelper: string) : String;
 begin
   if TestDir='' then
-    TestDir:=ExtractFilePath(ParamStr(0));
+    TestDir:=ExtractFilePath(ExpandFileName(ParamStr(0)));
   Result:=IncludeTrailingPathDelimiter(TestDir)+aHelper;
   {$IFDEF WINDOWS}
   Result:=Result+'.exe';

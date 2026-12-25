@@ -1,4 +1,5 @@
 { %NEEDLIBRARY }
+{ %NEEDEDAFTER }
 { %skiptarget=$nosharedlib }
 { %delfiles=tweaklib1 }
 

@@ -398,10 +398,12 @@ begin
 end;
 
 procedure TBinaryObjectWriter.WriteVariant(const VarValue: Variant);
+var
+  Text: WideString;
 begin
-  { The variant manager will handle varbyref and vararray transparently for us
+  { The variant manager will handle varbyref transparently for us
   }
-  case (tvardata(VarValue).vtype and varTypeMask) of
+  case (tvardata(VarValue).vtype and (varTypeMask or varArray)) of
     varEmpty:
       begin
         WriteValue(vaNil);
@@ -411,7 +413,7 @@ begin
         WriteValue(vaNull);
       end;
     { all integer sizes must be split for big endian systems }
-    varShortInt,varSmallInt,varInteger,varInt64:
+    varShortInt,varSmallInt,varInteger,varInt64,varByte,varWord,varLongWord:
       begin
         WriteInteger(VarValue);
       end;
@@ -441,9 +443,20 @@ begin
         WriteDate(VarValue);
       end;
 {$endif fpunone}
-    varOleStr,varString:
+    varOleStr,varString,varUString:
       begin
         WriteWideString(VarValue);
+      end;
+    { a custom variant type is written as the text it converts to }
+    varUString+1..varTypeMask:
+      begin
+        try
+          Text:=VarValue;
+        except
+          on EVariantError do
+            raise EWriteError.CreateFmt(SUnsupportedPropertyVariantType, [Ord(tvardata(VarValue).vtype)]);
+        end;
+        WriteWideString(Text);
       end;
     else
       raise EWriteError.CreateFmt(SUnsupportedPropertyVariantType, [Ord(tvardata(VarValue).vtype)]);

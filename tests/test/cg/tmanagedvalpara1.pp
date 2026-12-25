@@ -63,6 +63,28 @@ type
     destructor Destroy; override;
   end;
 
+  {$packenum 1}
+  TKind = (kA, kB, kC, kD);
+  {$packenum default}
+  TKindPart = kA..kC;
+
+  { an object with a managed field, passed by value }
+  TItem = object
+    Count: longint;
+    List: array of longint;
+    procedure AssignFrom(L: TItem);
+  end;
+
+  { static arrays whose index is narrower than an address, and one whose
+    index does not fit 32 bits }
+  TItems = class
+    ByKind: array[TKindPart] of TItem;
+    BySigned: array[-2..1] of TItem;
+{$ifdef cpu64}
+    ByWide: array[$100000000..$100000002] of TItem;
+{$endif}
+  end;
+
 var
   Failed: boolean = false;
   Alive: array[0..9] of boolean;
@@ -76,6 +98,7 @@ var
   HandleRefs: array[1..32] of longint;
   Handles, UnknownHandles, MisalignedHandles: longint;
   citems: array of TRecC;
+  Seen: longint;
 
 destructor TNumbered.Destroy;
 begin
@@ -122,9 +145,12 @@ end;
 
 class operator TRecH.AddRef(var x: TRecH);
 begin
-  { an AddRef operator may use atomic operations on its fields }
+{$ifdef cpu64}
+  { an AddRef operator may use atomic operations on its fields; a 32-bit target
+    can align the stack to 4 bytes only (i386-win32) }
   if (ptruint(@x.h) and (sizeof(x.h)-1))<>0 then
     inc(MisalignedHandles);
+{$endif}
   if (x.h>=1) and (x.h<=Handles) then
     inc(HandleRefs[x.h])
   else
@@ -213,6 +239,86 @@ begin
   end;
 end;
 {$pop}
+
+procedure TItem.AssignFrom(L: TItem);
+begin
+  Count:=L.Count;
+  if length(L.List)=1 then
+    inc(Seen,L.List[0]);
+end;
+
+{ elements of static arrays given by value: the address kept for the copy
+  holds an index that can be narrower than an address }
+procedure NarrowIndices;
+var
+  a, b: TItems;
+  k: TKind;
+  j: longint;
+{$ifdef cpu64}
+  n: int64;
+{$endif}
+begin
+  a:=TItems.Create;
+  b:=TItems.Create;
+  for k in TKindPart do
+    begin
+      b.ByKind[k].Count:=ord(k)+10;
+      setlength(b.ByKind[k].List,1);
+      b.ByKind[k].List[0]:=ord(k)+1;
+    end;
+  for j:=-2 to 1 do
+    begin
+      b.BySigned[j].Count:=j+20;
+      setlength(b.BySigned[j].List,1);
+      b.BySigned[j].List[0]:=j+100;
+    end;
+
+  { a byte enumeration }
+  Seen:=0;
+  for k in TKindPart do
+    a.ByKind[k].AssignFrom(b.ByKind[k]);
+  if Seen<>1+2+3 then
+    Fail('a byte enumeration index: '+IntToStr(Seen));
+  for k in TKindPart do
+    if (a.ByKind[k].Count<>ord(k)+10) or (DynArrayRefCount(pointer(b.ByKind[k].List))<>1) then
+      Fail('a byte enumeration index: element '+IntToStr(ord(k)));
+
+  { a longint, negative too }
+  Seen:=0;
+  for j:=-2 to 1 do
+    a.BySigned[j].AssignFrom(b.BySigned[j]);
+  if Seen<>98+99+100+101 then
+    Fail('a longint index: '+IntToStr(Seen));
+  for j:=-2 to 1 do
+    if (a.BySigned[j].Count<>j+20) or (DynArrayRefCount(pointer(b.BySigned[j].List))<>1) then
+      Fail('a longint index: element '+IntToStr(j));
+
+  { a constant index }
+  Seen:=0;
+  a.ByKind[kB].AssignFrom(b.ByKind[kB]);
+  if Seen<>2 then
+    Fail('a constant index: '+IntToStr(Seen));
+
+{$ifdef cpu64}
+  { an index that does not fit 32 bits }
+  for n:=$100000000 to $100000002 do
+    begin
+      b.ByWide[n].Count:=n-$100000000+30;
+      setlength(b.ByWide[n].List,1);
+      b.ByWide[n].List[0]:=n-$100000000+1000;
+    end;
+  Seen:=0;
+  for n:=$100000000 to $100000002 do
+    a.ByWide[n].AssignFrom(b.ByWide[n]);
+  if Seen<>1000+1001+1002 then
+    Fail('an index that does not fit 32 bits: '+IntToStr(Seen));
+  for n:=$100000000 to $100000002 do
+    if (a.ByWide[n].Count<>n-$100000000+30) or (DynArrayRefCount(pointer(b.ByWide[n].List))<>1) then
+      Fail('an index that does not fit 32 bits: element '+IntToStr(n));
+{$endif}
+  a.Free;
+  b.Free;
+end;
 
 constructor TRecC.Init(const v: ansistring);
 begin
@@ -446,6 +552,7 @@ begin
     Fail('a record without a Copy operator: a handle that was never made');
   if MisalignedHandles<>0 then
     Fail('a record without a Copy operator: AddRef got a misaligned copy');
+  NarrowIndices;
 
 {$if defined(cpuaarch64) and not defined(android) and not defined(embedded)}
   { on other targets such a record can be copied to the stack before the rest is

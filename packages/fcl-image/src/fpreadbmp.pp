@@ -63,7 +63,7 @@ type
     protected
       ReadSize : Integer;       // Size (in bytes) of 1 scanline.
       BFI : TBitMapInfoHeader;  // The header as read from the stream.
-      FPalette : PFPcolor;      // Buffer with Palette entries. (useless now)
+      FPalette : PFPcolor;      // Buffer with Palette entries, filled by SetupRead.
       LineBuf : PByte;          // Buffer for 1 scanline. Can be Byte, Word, TColorRGB or TColorRGBA
       RedMask, GreenMask, BlueMask : longword; //Used if Compression=bi_bitfields
       RedShift, GreenShift, BlueShift : shortint;
@@ -354,24 +354,23 @@ begin
       Img.Palette.Clear;
     end
     else Img.UsePalette:=false;
-    Case BFI.BitCount of
-      1 : { Monochrome }
-        SetupRead(2,Width,Stream);
-      4 :
-        SetupRead(16,Width*4,Stream);
-      8 :
-        SetupRead(256,Width*8,Stream);
-      16 :
-        SetupRead(0,Width*8*2,Stream);
-      24:
-        SetupRead(0,Width*8*3,Stream);
-      32:
-        SetupRead(0,Width*8*4,Stream);
-    end;
   end;
   Try
-    { Note: it would be better to Fill the image palette in setupread instead of creating FPalette.
-      FPalette is indeed useless but we cannot remove it since it's not private :\ }
+    Case BFI.BitCount of
+      1 : { Monochrome }
+        SetupRead(2,BFI.Width,Stream);
+      4 :
+        SetupRead(16,BFI.Width*4,Stream);
+      8 :
+        SetupRead(256,BFI.Width*8,Stream);
+      16 :
+        SetupRead(0,BFI.Width*8*2,Stream);
+      24:
+        SetupRead(0,BFI.Width*8*3,Stream);
+      32:
+        SetupRead(0,BFI.Width*8*4,Stream);
+    end;
+    { Copy the palette read by SetupRead into the image }
     pallen:=0;
     if BFI.BitCount<=8 then
       if BFI.ClrUsed>0 then pallen:=BFI.ClrUsed
@@ -460,6 +459,8 @@ begin
         1: begin FRLEEnd:=True; break; end; { end of bitmap }
         2: begin  { Next pixel position. Skipped pixels should be left untouched, but we set them to zero }
              Stream.ReadBuffer(b0,1); Stream.ReadBuffer(b1,1);
+             if i+b0>ReadSize then
+               raise FPImageException.Create('Bad BMP RLE chunk at row '+inttostr(row)+', col '+inttostr(i)+', file offset $'+inttohex(Stream.Position,16) );
              DeltaX:=i+b0; DeltaY:=Row-b1;
            end
         else begin { absolute mode }
@@ -532,6 +533,8 @@ begin
           1: begin FRLEEnd:=True; break; end; { end of bitmap }
           2: begin  { Next pixel position. Skipped pixels should be left untouched, but we set them to zero }
                Stream.ReadBuffer(b0,1); Stream.ReadBuffer(b1,1);
+               if i+b0>tmpsize then
+                 raise FPImageException.Create('Bad BMP RLE chunk at row '+inttostr(row)+', col '+inttostr(i)+', file offset $'+inttohex(Stream.Position,16) );
                DeltaX:=i+b0; DeltaY:=Row-b1;
              end
           else begin { absolute mode }

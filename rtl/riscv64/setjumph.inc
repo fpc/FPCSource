@@ -30,6 +30,10 @@ type
     f8,f9,f18,f19,f20,f21,
     f22,f23,f24,f25,f26,f27: longword;
 {$endif FPUF}
+{$ifdef ANDROID}
+    { gp, the pointer into the shadow call stack of the thread }
+    x3: qword;
+{$endif ANDROID}
    end;
    pjmp_buf = ^jmp_buf;
 

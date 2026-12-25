@@ -15,7 +15,10 @@ uses sysutils, classes, fpcunit, testregistry, fpimage, fpimgtests,
 type
   TTiffTestEntry = record
     Tag, Typ: Word;
+    // One value per byte for types 1 (byte) and 2 (ascii).
     Values: array of DWord;
+    // Count written in the directory instead of the number of values, unless 0.
+    ClaimedCount: DWord;
   end;
 
   TTestTIFFRoundTrip = class(TTestCase)
@@ -93,6 +96,8 @@ type
     procedure StartTiff(aBigEndian: Boolean);
     // Adds a directory entry of type aType (3 short, 4 long, 5 rational as pairs).
     procedure AddEntry(aTag, aType: Word; const aValues: array of DWord);
+    // Adds an ascii entry of aText and a terminating zero; aClaimedCount replaces its count unless 0.
+    procedure AddString(aTag: Word; const aText: AnsiString; aClaimedCount: DWord = 0);
     // Adds width, height, bits per sample, photometric interpretation, samples per pixel and compression unless 0.
     procedure AddBasics(aWidth, aHeight, aPhotometric: DWord; const aBits: array of DWord; aCompression: DWord = TiffCompressionNone);
     // Adds a strip, or a tile if FTiled is set.
@@ -113,6 +118,10 @@ type
     procedure WriteSample;
     // Builds a 3x2 gray image with the given orientation tag.
     procedure BuildOrientation(aOrientation: DWord);
+    // Fills the stack below the caller with garbage, then reads FStream.
+    procedure ReadOnASoiledStack;
+    // Reads FStream with blocks of 256 MB or more refused.
+    procedure ReadLimited;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -156,6 +165,17 @@ type
     procedure TestADirectoryOutsideTheStreamRaises;
     procedure TestContentsCheck;
     procedure TestACutHeaderIsRejected;
+    procedure TestNoStripOffsetsRaises;
+    procedure TestMoreBitsPerSampleThanSamplesRaises;
+    procedure TestALongDescriptionIsRead;
+    procedure TestAShortDescriptionIsRead;
+    procedure TestAnEmptyDescriptionIsIgnored;
+    procedure TestADescriptionLongerThanTheStreamRaises;
+    procedure TestADescriptionSlightlyPastTheEndRaises;
+    procedure TestTheXMPIsRead;
+    procedure TestValuesLongerThanTheStreamRaise;
+    procedure TestACountThatWrapsTheByteCountRaises;
+    procedure TestABigTiffCountThatWrapsTheByteCountRaises;
   end;
 
 implementation
@@ -828,9 +848,26 @@ begin
   SetLength(FEntries, lCount + 1);
   FEntries[lCount].Tag := aTag;
   FEntries[lCount].Typ := aType;
+  FEntries[lCount].ClaimedCount := 0;
   SetLength(FEntries[lCount].Values, Length(aValues));
   for I := 0 to High(aValues) do
     FEntries[lCount].Values[I] := aValues[I];
+end;
+
+
+procedure TTestTIFFReader.AddString(aTag: Word; const aText: AnsiString; aClaimedCount: DWord);
+
+var
+  I: Integer;
+  lValues: array of DWord;
+
+begin
+  SetLength(lValues, Length(aText) + 1);
+  for I := 1 to Length(aText) do
+    lValues[I - 1] := Ord(aText[I]);
+  lValues[Length(aText)] := 0;
+  AddEntry(aTag, 2, lValues);
+  FEntries[High(FEntries)].ClaimedCount := aClaimedCount;
 end;
 
 
@@ -894,7 +931,9 @@ end;
 function EntryBytes(const aEntry: TTiffTestEntry): DWord;
 
 begin
-  if aEntry.Typ = 3 then
+  if aEntry.Typ in [1, 2] then
+    Result := Length(aEntry.Values)
+  else if aEntry.Typ = 3 then
     Result := 2 * Length(aEntry.Values)
   else
     Result := 4 * Length(aEntry.Values);
@@ -905,7 +944,9 @@ end;
 function EntryCount(const aEntry: TTiffTestEntry): DWord;
 
 begin
-  if aEntry.Typ = 5 then
+  if aEntry.ClaimedCount > 0 then
+    Result := aEntry.ClaimedCount
+  else if aEntry.Typ = 5 then
     Result := Length(aEntry.Values) div 2
   else
     Result := Length(aEntry.Values);
@@ -928,7 +969,9 @@ var
 
   begin
     for K := 0 to High(aEntry.Values) do
-      if aEntry.Typ = 3 then
+      if aEntry.Typ in [1, 2] then
+        FStream.WriteByte(aEntry.Values[K])
+      else if aEntry.Typ = 3 then
         W16(aEntry.Values[K])
       else
         W32(aEntry.Values[K]);
@@ -1055,6 +1098,41 @@ begin
   finally
     lWriter.Free;
     lImage.Free;
+  end;
+end;
+
+
+// Fills 8 KB of stack with an invalid pointer value.
+procedure SoilTheStack;
+
+var
+  lBuf: array[0..1023] of PtrUInt;
+  I: Integer;
+
+begin
+  for I := 0 to High(lBuf) do
+    lBuf[I] := PtrUInt($DEADBEE8);
+  if lBuf[0] = 0 then
+    WriteLn(lBuf[1]);
+end;
+
+
+procedure TTestTIFFReader.ReadOnASoiledStack;
+
+begin
+  SoilTheStack;
+  ReadIt;
+end;
+
+
+procedure TTestTIFFReader.ReadLimited;
+
+begin
+  LimitAllocations;
+  try
+    ReadIt;
+  finally
+    UnlimitAllocations;
   end;
 end;
 
@@ -1752,6 +1830,152 @@ begin
   AddChunk([1, 2]);
   FinishTiff;
   AssertRaises('A TIFF without photometric interpretation raises', FPImageException, @ReadIt);
+end;
+
+
+procedure TTestTIFFReader.TestNoStripOffsetsRaises;
+
+begin
+  AddBasics(1, 1, 1, [8]);
+  FinishTiff;
+  AssertRaises('A TIFF without strip offsets raises', FPImageException, @ReadOnASoiledStack);
+end;
+
+
+procedure TTestTIFFReader.TestMoreBitsPerSampleThanSamplesRaises;
+
+begin
+  AddEntry(256, 4, [2]);
+  AddEntry(257, 4, [1]);
+  AddEntry(258, 3, [8, 8]);
+  AddEntry(262, 3, [1]);
+  AddEntry(277, 3, [1]);
+  AddChunk([1, 2]);
+  FinishTiff;
+  AssertRaises('A TIFF with more bits per sample values than samples raises', FPImageException, @ReadOnASoiledStack);
+end;
+
+
+procedure TTestTIFFReader.TestALongDescriptionIsRead;
+
+begin
+  AddBasics(1, 1, 1, [8]);
+  AddString(270, 'A gray pixel');
+  AddChunk([0]);
+  FinishTiff;
+  ReadIt;
+  AssertEquals('The description stored after the directory', 'A gray pixel', FRead.Extra[TiffImageDescription]);
+end;
+
+
+procedure TTestTIFFReader.TestAShortDescriptionIsRead;
+
+begin
+  AddBasics(1, 1, 1, [8]);
+  AddString(270, 'abc');
+  AddChunk([0]);
+  FinishTiff;
+  ReadIt;
+  AssertEquals('The description stored inside the entry', 'abc', FRead.Extra[TiffImageDescription]);
+  AssertEquals('The width read after the short description', 1, FRead.Width);
+end;
+
+
+procedure TTestTIFFReader.TestAnEmptyDescriptionIsIgnored;
+
+begin
+  AddBasics(1, 1, 1, [8]);
+  AddEntry(270, 2, []);
+  AddChunk([77]);
+  FinishTiff;
+  ReadIt;
+  AssertEquals('A description of count 0 is no description', '', FRead.Extra[TiffImageDescription]);
+  CheckColor('The pixel after an empty description', 0, 0, Gray8(77));
+end;
+
+
+procedure TTestTIFFReader.TestADescriptionLongerThanTheStreamRaises;
+
+begin
+  AddBasics(1, 1, 1, [8]);
+  AddString(270, 'hello!', 65535);
+  AddChunk([0]);
+  FinishTiff;
+  AssertRaises('A description longer than the rest of the stream raises', FPImageException, @ReadIt);
+end;
+
+
+procedure TTestTIFFReader.TestADescriptionSlightlyPastTheEndRaises;
+
+begin
+  AddBasics(1, 1, 1, [8]);
+  AddString(270, 'hello!', 12);
+  AddChunk([0]);
+  FinishTiff;
+  AssertRaises('A description a few bytes longer than the rest of the stream raises', FPImageException, @ReadIt);
+end;
+
+
+procedure TTestTIFFReader.TestTheXMPIsRead;
+
+var
+  lXMP: TBytes;
+
+begin
+  AddBasics(1, 1, 1, [8]);
+  AddEntry(700, 1, [60, 120, 47, 62, 10, 11]);
+  AddChunk([0]);
+  FinishTiff;
+  ReadIt;
+  lXMP := FRead.Metadata[MetaXMP];
+  AssertEquals('The XMP block has its count of bytes', 6, Length(lXMP));
+  AssertEquals('The first XMP byte', 60, lXMP[0]);
+  AssertEquals('The last XMP byte', 11, lXMP[5]);
+end;
+
+
+procedure TTestTIFFReader.TestValuesLongerThanTheStreamRaise;
+
+begin
+  AddBasics(1, 1, 1, [8]);
+  AddEntry(700, 1, [60, 120, 47, 62, 10, 11]);
+  FEntries[High(FEntries)].ClaimedCount := 1000;
+  AddChunk([0]);
+  FinishTiff;
+  AssertRaises('XMP values longer than the rest of the stream raise', FPImageException, @ReadLimited);
+end;
+
+
+procedure TTestTIFFReader.TestACountThatWrapsTheByteCountRaises;
+
+begin
+  AddEntry(256, 4, [1]);
+  AddEntry(257, 4, [1]);
+  AddEntry(258, 3, [8, 8, 8]);
+  FEntries[High(FEntries)].ClaimedCount := $80000003;
+  AddEntry(262, 3, [1]);
+  AddEntry(277, 3, [1]);
+  AddChunk([0]);
+  FinishTiff;
+  AssertRaises('A count of shorts whose byte count wraps on 32 bits raises', FPImageException, @ReadLimited);
+end;
+
+
+procedure TTestTIFFReader.TestABigTiffCountThatWrapsTheByteCountRaises;
+
+const
+  cBigTiff: array[0..87] of Byte = (
+    $49, $49, $2B, $00, $08, $00, $00, $00, $10, $00, $00, $00, $00, $00, $00, $00,
+    $02, $00, $00, $00, $00, $00, $00, $00,
+    $00, $01, $04, $00, $01, $00, $00, $00, $00, $00, $00, $00, $01, $00, $00, $00, $00, $00, $00, $00,
+    $02, $01, $03, $00, $03, $00, $00, $00, $00, $00, $00, $80, $48, $00, $00, $00, $00, $00, $00, $00,
+    $00, $00, $00, $00, $00, $00, $00, $00,
+    $08, $00, $08, $00, $08, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00);
+
+begin
+  FreeAndNil(FStream);
+  FStream := BytesStream(cBigTiff);
+  AssertRaises('A BigTIFF count of shorts whose byte count wraps on 64 bits raises', FPImageException, @ReadLimited);
 end;
 
 

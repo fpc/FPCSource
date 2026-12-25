@@ -55,6 +55,9 @@ type
     Procedure TestGetPathRoot;
     Procedure TestGetRandomFileName;
     Procedure TestGetTempFileName;
+    {$IFDEF MSWINDOWS}
+    Procedure TestGetTempFileNameCreatesFile;
+    {$ENDIF}
     Procedure TestGetTempPath;
     Procedure TestGetHomePath;
     Procedure TestGetDocumentsPath;
@@ -713,6 +716,36 @@ begin
   AssertEquals('Prefix',1,Pos('ttt',FN));
   AssertTrue('2 Not empty extension',0<Length(ExtractFileExt(FN)));
 end;
+
+{$IFDEF MSWINDOWS}
+procedure TTestTPath.TestGetTempFileNameCreatesFile;
+
+Var
+  FN,FN2 : String;
+  S : TFileStream;
+
+begin
+  FN:=TPath.GetTempFileName;
+  try
+    AssertEquals('Path',TPath.GetTempPath,ExtractFilePath(FN));
+    AssertTrue('File created',FileExists(FN));
+    S:=TFileStream.Create(FN,fmOpenRead or fmShareDenyNone);
+    try
+      AssertEquals('File empty',0,S.Size);
+    finally
+      S.Free;
+    end;
+    FN2:=TPath.GetTempFileName;
+    try
+      AssertTrue('Second name differs',FN<>FN2);
+    finally
+      DeleteFile(FN2);
+    end;
+  finally
+    DeleteFile(FN);
+  end;
+end;
+{$ENDIF}
 
 procedure TTestTPath.TestGetTempPath;
 

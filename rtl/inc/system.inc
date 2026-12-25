@@ -37,6 +37,7 @@ Procedure HandleError (Errno : TExitCode); external name 'FPC_HANDLEERROR';
 Procedure HandleErrorFrame (Errno : TExitCode;frame : Pointer); forward;
 Procedure HandleErrorAddrFrame (Errno : TExitCode;addr : CodePointer; frame : Pointer); forward;
 Procedure HandleErrorAddrFrameInd (Errno : TExitCode;addr : CodePointer; frame : Pointer); forward;
+function StackWalkBound: pointer; forward;
 
 {$ifdef FPC_HAS_FEATURE_TEXTIO}
 type
@@ -945,16 +946,9 @@ End;
 {$ifndef FPC_SYSTEM_HAS_STACKTOP}
 function StackTop: pointer;
 begin
-  { In a library, StackBottom and StackLength do not describe the calling
-    thread's stack: the walk's bound is the one the thread manager found for
-    it, or there is none }
+  { No upper stack bound in a library }
   if IsLibrary then
-    begin
-      if assigned(StackWalkTop) then
-        result:=StackWalkTop
-      else
-        result:=pointer(ptruint(high(ptruint)));
-    end
+    result:=pointer(ptruint(high(ptruint)))
   { Avoid wrap to zero on 32-bit }
   else if ptruint(StackBottom) > high(ptruint) - StackLength then
     result:=pointer(ptruint(high(ptruint)))
@@ -962,6 +956,16 @@ begin
     result:=StackBottom + StackLength;
 end;
 {$endif FPC_SYSTEM_HAS_STACKTOP}
+
+{ The upper bound of a stack walk on the calling thread. In a library it is the
+  one the thread manager found for the thread, if it found one }
+function StackWalkBound: pointer;
+begin
+  if IsLibrary and assigned(StackWalkTop) then
+    result:=StackWalkTop
+  else
+    result:=StackTop;
+end;
 
 {$ifndef FPC_SYSTEM_HAS_GET_PC_ADDR}
   { This provides a dummy implementation
@@ -1482,7 +1486,7 @@ begin
   get_caller_stackinfo(curr_frame,curr_addr);
   i:=-skipframes;
   while (i<count) and (curr_frame>prev_frame) and
-     (curr_frame<StackTop) do
+     (curr_frame<StackWalkBound) do
     begin
       if (curr_addr=nil) or
          (curr_frame=nil) then
@@ -1590,7 +1594,7 @@ Begin
     is_dev:=do_isdevice(textrec(f).Handle);
     { sanity checks, new frame pointer must be always greater than the old one, further
       it must point into the stack area, else something went wrong }
-    while (fp>prevfp) and (fp<StackTop) do
+    while (fp>prevfp) and (fp<StackWalkBound) do
      Begin
        prevfp:=fp;
        get_caller_stackinfo(fp,addr);

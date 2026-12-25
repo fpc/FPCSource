@@ -18,7 +18,7 @@ unit utcgifread;
 
 interface
 
-uses sysutils, classes, fpcunit, testregistry, fpimage, fpreadgif,
+uses sysutils, classes, fpcunit, testregistry, fpimage, fpimgtests, fpreadgif,
      fpwritegif;
 
 type
@@ -71,6 +71,10 @@ type
     // places every frame at the corner.
     procedure BuildPlacedFrame(aScreenWidth, aScreenHeight, aLeft,
       aTop: Integer);
+    // Puts aText in FStream.
+    procedure BuildRaw(const aText: String);
+    // Calls LoadFromStream of the reader on FStream.
+    procedure LoadDirectly;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -79,9 +83,69 @@ type
     procedure TestTheFrameOfASingleImageIsThereToBeRead;
     procedure TestAPlacedFrameIsReadOntoTheScreen;
     procedure TestAPlacedFrameWithoutCompositingKeepsItsOwnSize;
+    // A screen of more than 256 megapixels
+    procedure TestAScreenTooLargeIsRefused;
+    // A screen of more than 256 megapixels, read without compositing
+    procedure TestAScreenTooLargeWithoutCompositingIsNotMade;
+    procedure TestLoadingAnEmptyStreamIsRefused;
+    procedure TestLoadingATruncatedHeaderIsRefused;
+    procedure TestLoadingAWrongSignatureIsRefused;
+    procedure TestLoadingAShortStreamAfterAGoodOneIsRefused;
+    procedure TestClearForgetsTheScreenSize;
+  end;
+
+  { LZW data written code by code: data that ends early, says too much or
+    fills the code table. }
+  TTestGIFLZWData = class(TTestCase)
+  private
+    FImage: TFPMemoryImage;
+    FReader: TFPReaderGif;
+    FStream: TMemoryStream;
+    FData: array of Byte;
+    FBits: Cardinal;
+    FBitCount: Integer;
+    // Appends a code of aSize bits to the LZW data, low bit first.
+    procedure AddCode(aCode: Cardinal; aSize: Integer);
+    // Puts a GIF of one frame of that size with a table of red, green,
+    // blue and yellow and the LZW data added in FStream.
+    procedure BuildFrame(aWidth, aHeight: Integer; aMinCodeSize: Byte);
+    // Reads FStream into FImage and returns the message of the exception
+    // raised, or an empty string.
+    function ReadFrame: String;
+    // The colour of the pixel of FImage, as a triple of 8-bit channels.
+    function ColorAt(aX, aY: Integer): String;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    // The data of issue 42244: a code past the table, then codes that are not in it yet
+    procedure TestACodeNotInTheTableEndsTheData;
+    // The first code after a clear code is a code that is not in the table yet
+    procedure TestAFirstCodeNotInTheTableEndsTheData;
+    // Codes that make more pixels than the frame holds
+    procedure TestPixelsPastTheFrameAreDropped;
+    // Codes after the end of information code
+    procedure TestNothingIsReadAfterTheEnd;
+    // The code table is full and its last code is used again (issue 42241)
+    procedure TestAFullCodeTableStaysAsItIs;
+    // LZW code sizes outside 2..11
+    procedure TestAWrongCodeSizeIsRefused;
+    // A clear code followed by the end of information code
+    procedure TestAnEndRightAfterTheClearLeavesTheFirstColour;
+    // A frame larger than its LZW data can make
+    procedure TestDataTooShortForTheSizeIsRefused;
+    // A comment extension cut off by the end of the file
+    procedure TestATruncatedExtensionEndsTheFile;
   end;
 
 implementation
+
+const
+  Red = '255,0,0,255';
+  Green = '0,255,0,255';
+  Blue = '0,0,255,255';
+  Yellow = '255,255,0,255';
+
 
 // A colour of 8-bit channels, opaque.
 function RGB(aRed, aGreen, aBlue: Byte): TFPColor;
@@ -489,6 +553,72 @@ begin
 end;
 
 
+procedure TTestGIFSingleImage.BuildRaw(const aText: String);
+
+begin
+  FStream.Clear;
+  if aText <> '' then
+    FStream.WriteBuffer(aText[1], Length(aText));
+  FStream.Position := 0;
+end;
+
+
+procedure TTestGIFSingleImage.LoadDirectly;
+
+begin
+  FReader.LoadFromStream(FStream);
+end;
+
+
+procedure TTestGIFSingleImage.TestLoadingAnEmptyStreamIsRefused;
+
+begin
+  BuildRaw('');
+  AssertRaises('An empty stream is refused', FPImageException, @LoadDirectly);
+end;
+
+
+procedure TTestGIFSingleImage.TestLoadingATruncatedHeaderIsRefused;
+
+begin
+  BuildRaw('GIF89a');
+  AssertRaises('A header that ends after the signature is refused', FPImageException, @LoadDirectly);
+end;
+
+
+procedure TTestGIFSingleImage.TestLoadingAWrongSignatureIsRefused;
+
+begin
+  BuildPlacedFrame(2, 2, 0, 0);
+  FStream.WriteBuffer(AnsiString('XYZ')[1], 3);
+  FStream.Position := 0;
+  AssertRaises('A file without the GIF signature is refused', FPImageException, @LoadDirectly);
+end;
+
+
+procedure TTestGIFSingleImage.TestLoadingAShortStreamAfterAGoodOneIsRefused;
+
+begin
+  BuildPlacedFrame(4, 3, 0, 0);
+  LoadDirectly;
+  AssertEquals('The good file is read', 1, FReader.ImageCount);
+  BuildRaw('XYZ');
+  AssertRaises('A short stream after a good one is refused', FPImageException, @LoadDirectly);
+end;
+
+
+procedure TTestGIFSingleImage.TestClearForgetsTheScreenSize;
+
+begin
+  BuildPlacedFrame(4, 3, 0, 0);
+  LoadDirectly;
+  AssertEquals('Screen width read', 4, FReader.ScreenWidth);
+  FReader.Clear;
+  AssertEquals('Screen width after Clear', 0, FReader.ScreenWidth);
+  AssertEquals('Screen height after Clear', 0, FReader.ScreenHeight);
+end;
+
+
 procedure TTestGIFSingleImage.TestOneImageStillReadsIntoTheImageGiven;
 
 var
@@ -566,7 +696,341 @@ begin
 end;
 
 
+procedure TTestGIFSingleImage.TestAScreenTooLargeIsRefused;
+
+const
+  cSizes: array[0..1, 0..1] of Integer = ((65535, 65535), (16385, 16384));
+
+var
+  I: Integer;
+  lMessage: String;
+
+begin
+  for I := 0 to High(cSizes) do
+    begin
+    BuildPlacedFrame(cSizes[I, 0], cSizes[I, 1], 0, 0);
+    lMessage := '';
+    try
+      FImage.LoadFromStream(FStream, FReader);
+    except
+      on E: Exception do
+        lMessage := E.Message;
+    end;
+    AssertEquals(Format('a screen of %d by %d', [cSizes[I, 0], cSizes[I, 1]]),
+      'GIF screen too large (>268435456)', lMessage);
+    end;
+end;
+
+
+procedure TTestGIFSingleImage.TestAScreenTooLargeWithoutCompositingIsNotMade;
+
+begin
+  BuildPlacedFrame(65535, 65535, 0, 0);
+  FReader.Composite := False;
+  FImage.LoadFromStream(FStream, FReader);
+  AssertEquals('the image is the two pixels the frame holds', 2,
+    FImage.Width);
+  AssertEquals('and two tall', 2, FImage.Height);
+end;
+
+
+{ TTestGIFLZWData }
+
+procedure TTestGIFLZWData.SetUp;
+
+begin
+  inherited SetUp;
+  FReader := TFPReaderGif.Create;
+  FStream := TMemoryStream.Create;
+  FImage := TFPMemoryImage.Create(0, 0);
+  FData := nil;
+  FBits := 0;
+  FBitCount := 0;
+end;
+
+
+procedure TTestGIFLZWData.TearDown;
+
+begin
+  FreeAndNil(FImage);
+  FreeAndNil(FReader);
+  FreeAndNil(FStream);
+  inherited TearDown;
+end;
+
+
+procedure TTestGIFLZWData.AddCode(aCode: Cardinal; aSize: Integer);
+
+begin
+  FBits := FBits or (aCode shl FBitCount);
+  Inc(FBitCount, aSize);
+  while FBitCount >= 8 do
+    begin
+    SetLength(FData, Length(FData) + 1);
+    FData[High(FData)] := FBits and $FF;
+    FBits := FBits shr 8;
+    Dec(FBitCount, 8);
+    end;
+end;
+
+
+procedure TTestGIFLZWData.BuildFrame(aWidth, aHeight: Integer;
+  aMinCodeSize: Byte);
+
+var
+  lText: String;
+  lPos, lCount: Integer;
+
+begin
+  if FBitCount > 0 then
+    AddCode(0, 8 - FBitCount);
+  FStream.Clear;
+  lText := 'GIF89a';
+  FStream.WriteBuffer(lText[1], 6);
+  FStream.WriteWord(NtoLE(Word(aWidth)));
+  FStream.WriteWord(NtoLE(Word(aHeight)));
+  FStream.WriteByte($81);
+  FStream.WriteByte(0);
+  FStream.WriteByte(0);
+  FStream.WriteByte(255); FStream.WriteByte(0); FStream.WriteByte(0);
+  FStream.WriteByte(0); FStream.WriteByte(255); FStream.WriteByte(0);
+  FStream.WriteByte(0); FStream.WriteByte(0); FStream.WriteByte(255);
+  FStream.WriteByte(255); FStream.WriteByte(255); FStream.WriteByte(0);
+  FStream.WriteByte($2C);
+  FStream.WriteWord(0);
+  FStream.WriteWord(0);
+  FStream.WriteWord(NtoLE(Word(aWidth)));
+  FStream.WriteWord(NtoLE(Word(aHeight)));
+  FStream.WriteByte(0);
+  FStream.WriteByte(aMinCodeSize);
+  lPos := 0;
+  while lPos < Length(FData) do
+    begin
+    lCount := Length(FData) - lPos;
+    if lCount > 255 then
+      lCount := 255;
+    FStream.WriteByte(lCount);
+    FStream.WriteBuffer(FData[lPos], lCount);
+    Inc(lPos, lCount);
+    end;
+  FStream.WriteByte(0);
+  FStream.WriteByte($3B);
+  FStream.Position := 0;
+end;
+
+
+function TTestGIFLZWData.ReadFrame: String;
+
+begin
+  Result := '';
+  try
+    FImage.LoadFromStream(FStream, FReader);
+  except
+    on E: Exception do
+      Result := E.Message;
+  end;
+end;
+
+
+function TTestGIFLZWData.ColorAt(aX, aY: Integer): String;
+
+begin
+  Result := ColorText(FImage.Colors[aX, aY]);
+end;
+
+
+procedure TTestGIFLZWData.TestACodeNotInTheTableEndsTheData;
+
+begin
+  FData := [$B7, $01];
+  BuildFrame(1, 1, 2);
+  AssertEquals('the frame is read', '', ReadFrame);
+  AssertEquals('of one pixel', 1, FImage.Width);
+  AssertEquals('which nothing was decoded into', Red, ColorAt(0, 0));
+end;
+
+
+procedure TTestGIFLZWData.TestAFirstCodeNotInTheTableEndsTheData;
+
+begin
+  AddCode(4, 3);
+  AddCode(2, 3);
+  AddCode(4, 3);
+  AddCode(6, 3);
+  AddCode(1, 3);
+  BuildFrame(3, 1, 2);
+  AssertEquals('the frame is read', '', ReadFrame);
+  AssertEquals('the pixel before the clear code', Blue, ColorAt(0, 0));
+  AssertEquals('nothing is decoded from the code after it', Red, ColorAt(1, 0));
+  AssertEquals('nor from the codes after that', Red, ColorAt(2, 0));
+end;
+
+
+procedure TTestGIFLZWData.TestPixelsPastTheFrameAreDropped;
+
+begin
+  // Clear, 1, then codes 6 to 9 that each make one pixel more than the one before: 15 pixels
+  AddCode(4, 3);
+  AddCode(1, 3);
+  AddCode(6, 3);
+  AddCode(7, 3);
+  AddCode(8, 4);
+  AddCode(9, 4);
+  AddCode(5, 4);
+  BuildFrame(2, 1, 2);
+  AssertEquals('the frame is read', '', ReadFrame);
+  AssertEquals('the first pixel', Green, ColorAt(0, 0));
+  AssertEquals('the second', Green, ColorAt(1, 0));
+end;
+
+
+procedure TTestGIFLZWData.TestNothingIsReadAfterTheEnd;
+
+var
+  I: Integer;
+
+begin
+  AddCode(4, 3);
+  AddCode(3, 3);
+  AddCode(5, 3);
+  for I := 1 to 4 do
+    AddCode(2, 3);
+  BuildFrame(3, 1, 2);
+  AssertEquals('the frame is read', '', ReadFrame);
+  AssertEquals('the pixel before the end', Yellow, ColorAt(0, 0));
+  AssertEquals('the codes after the end are not read', Red, ColorAt(1, 0));
+  AssertEquals('none of them', Red, ColorAt(2, 0));
+end;
+
+
+procedure TTestGIFLZWData.TestAFullCodeTableStaysAsItIs;
+
+const
+  cLiterals = 4091;
+  cRepeats = 3;
+  cColors: array[0..3] of String = (Red, Green, Blue, Yellow);
+
+var
+  I, lSize: Integer;
+  lFree, lMask: Cardinal;
+
+begin
+  // Literals i mod 4 fill codes 6..4095; code 4095 is then literal 4089 followed by literal 4090
+  lSize := 3;
+  lFree := 6;
+  lMask := 7;
+  AddCode(4, lSize);
+  for I := 0 to cLiterals - 1 do
+    begin
+    AddCode(I mod 4, lSize);
+    if (I > 0) and (lFree < 4096) then
+      begin
+      if (lFree = lMask) and (lSize < 12) then
+        begin
+        Inc(lSize);
+        lMask := (1 shl lSize) - 1;
+        end;
+      Inc(lFree);
+      end;
+    end;
+  AssertEquals('the literals fill the table', 4096, lFree);
+  for I := 1 to cRepeats do
+    AddCode(4095, lSize);
+  AddCode(5, lSize);
+  BuildFrame(cLiterals + 2 * cRepeats, 1, 2);
+  AssertEquals('the frame is read', '', ReadFrame);
+  AssertEquals('the last literal', cColors[(cLiterals - 1) mod 4],
+    ColorAt(cLiterals - 1, 0));
+  for I := 0 to cRepeats - 1 do
+    begin
+    AssertEquals(Format('code 4095 number %d, first pixel', [I + 1]),
+      cColors[(cLiterals - 2) mod 4], ColorAt(cLiterals + 2 * I, 0));
+    AssertEquals(Format('code 4095 number %d, second pixel', [I + 1]),
+      cColors[(cLiterals - 1) mod 4], ColorAt(cLiterals + 2 * I + 1, 0));
+    end;
+end;
+
+
+procedure TTestGIFLZWData.TestAWrongCodeSizeIsRefused;
+
+const
+  cSizes: array[0..4] of Byte = (0, 1, 12, 13, 200);
+
+var
+  I: Integer;
+
+begin
+  for I := 0 to High(cSizes) do
+    begin
+    FData := [$FF, $FF, $FF];
+    FBitCount := 0;
+    BuildFrame(1, 1, cSizes[I]);
+    AssertEquals(Format('LZW code size %d', [cSizes[I]]),
+      Format('Invalid GIF LZW code size %d', [cSizes[I]]), ReadFrame);
+    end;
+end;
+
+
+procedure TTestGIFLZWData.TestAnEndRightAfterTheClearLeavesTheFirstColour;
+
+var
+  X, Y: Integer;
+
+begin
+  AddCode(4, 3);
+  AddCode(5, 3);
+  BuildFrame(4, 4, 2);
+  AssertEquals('the frame is read', '', ReadFrame);
+  for Y := 0 to 3 do
+    for X := 0 to 3 do
+      AssertEquals(Format('pixel %d,%d has the first colour', [X, Y]), Red, ColorAt(X, Y));
+end;
+
+
+procedure TTestGIFLZWData.TestDataTooShortForTheSizeIsRefused;
+
+const
+  cMessage = 'GIF image data too short for its size';
+
+begin
+  // Clear, 0, end: 2 bytes of 3-bit codes, at most 5 codes of 4096 pixels
+  FData := [$44, $01];
+  BuildFrame(20480, 1, 2);
+  AssertEquals('a frame of as many pixels as 5 codes can make is read', '', ReadFrame);
+  BuildFrame(20481, 1, 2);
+  AssertEquals('a frame of one pixel more is refused', cMessage, ReadFrame);
+  BuildFrame(16383, 16383, 2);
+  AssertEquals('a frame of 16383 by 16383 is refused', cMessage, ReadFrame);
+end;
+
+
+procedure TTestGIFLZWData.TestATruncatedExtensionEndsTheFile;
+
+const
+  cHeader: array[0..23] of Byte = (
+    $47, $49, $46, $38, $39, $61, $01, $00, $01, $00, $81, $00, $00,
+    $FF, $00, $00, $00, $FF, $00, $00, $00, $FF, $FF, $FF);
+  cBlockInside: array[0..10] of Byte = (
+    $00, $21, $FE, $08, $70, $61, $72, $74, $69, $61, $6C);
+  cSizeOnly: array[0..4] of Byte = ($00, $21, $FE, $40, $41);
+
+begin
+  FStream.WriteBuffer(cHeader, SizeOf(cHeader));
+  FStream.WriteBuffer(cBlockInside, SizeOf(cBlockInside));
+  FStream.Position := 0;
+  AssertEquals('a file ending inside a comment block is read', '', ReadFrame);
+  AssertEquals('without a frame', 0, FImage.Width);
+  FStream.Clear;
+  FStream.WriteBuffer(cHeader, SizeOf(cHeader));
+  FStream.WriteBuffer(cSizeOnly, SizeOf(cSizeOnly));
+  FStream.Position := 0;
+  AssertEquals('a file ending after the size of a comment block is read', '', ReadFrame);
+  AssertEquals('without a frame either', 0, FImage.Width);
+end;
+
+
 initialization
   RegisterTest('gifread', TTestGIFFrames);
   RegisterTest('gifread', TTestGIFSingleImage);
+  RegisterTest('gifread', TTestGIFLZWData);
 end.

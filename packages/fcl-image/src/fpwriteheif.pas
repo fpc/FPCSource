@@ -155,6 +155,7 @@ var
   lError: Theif_error;
 
 begin
+  RequireHEIF;
   CloseContext;
   if not HEIFCanEncode(FCompression) then
     raise FPImageException.CreateFmt('libheif has no %s encoder', [HEIFCompressionNames[FCompression]]);

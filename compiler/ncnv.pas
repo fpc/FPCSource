@@ -72,6 +72,10 @@ interface
           function pass_typecheck:tnode;override;
           function simplify(forinline : boolean):tnode; override;
           procedure mark_write;override;
+          { returns true if a write through the conversion writes a location
+            of a non-managed type as a managed type, e.g. ansistring(p):=s: then
+            the old value is finalized, so it is read as well }
+          function writes_unmanaged_as_managed:boolean;
           function docompare(p: tnode) : boolean; override;
           function retains_value_location:boolean;
           function assign_allowed:boolean;
@@ -903,10 +907,6 @@ implementation
 
     procedure insert_varargstypeconv(var p : tnode; iscvarargs: boolean);
       begin
-        { procvars without arguments in variant arrays are always called by
-          Delphi }
-        if not(iscvarargs) then
-          maybe_call_procvar(p,true);
         if not(iscvarargs) and
            (p.nodetype=stringconstn) and
            { don't cast to AnsiString if already casted to Wide/UnicodeString, issue #18266 }
@@ -1766,11 +1766,36 @@ implementation
             (nf_is_currency in left.flags) and
             not (nf_is_currency in flags) then
             begin
-              n:=getcopy;
-              Include(n.flags,nf_is_currency);
-              result:=caddnode.create(slashn,n,crealconstnode.create_currency_scalar(resultdef));
+              if tfloatdef(resultdef).floattype=s32real then
+                begin
+                  { the value times 10000 seldom fits the 24 bit mantissa of a
+                    single, so divide as a double }
+                  result:=ctypeconvnode.create(ctypeconvnode.create(left,s64floattype),resultdef);
+                  left:=nil;
+                end
+              else
+                begin
+                  n:=getcopy;
+                  Include(n.flags,nf_is_currency);
+                  result:=caddnode.create(slashn,n,crealconstnode.create_currency_scalar(resultdef));
+                end;
             end;
          end;
+      end;
+
+
+    { To be called before a real value is multiplied by 10000 to become a
+      currency: the product seldom fits the 24 bit mantissa of a single. The
+      type of a constant is only the smallest one that holds its value (see
+      $MINFPCONSTPREC), so it is scaled with the best precision }
+    procedure widen_for_currency_scaling(var p : tnode);
+      begin
+        if not(tfloatdef(p.resultdef).floattype in [s32real,s64real]) then
+          exit;
+        if p.nodetype=realconstn then
+          inserttypeconv(p,pbestrealtype^)
+        else if tfloatdef(p.resultdef).floattype=s32real then
+          inserttypeconv(p,s64floattype);
       end;
 
 
@@ -1797,6 +1822,7 @@ implementation
           begin
             if not (nf_is_currency in left.flags) then
               begin
+                widen_for_currency_scaling(left);
                 left:=caddnode.create(muln,left,crealconstnode.create_currency_scalar(left.resultdef));
                 include(left.flags,nf_is_currency);
               end;
@@ -1826,6 +1852,7 @@ implementation
                if (nf_is_currency in flags) and is_currency(resultdef) and
                  not (nf_is_currency in left.flags) then { Regardless of whether or not the type is Currency }
                  begin
+                   widen_for_currency_scaling(left);
                    left:=caddnode.create_internal(muln,left,crealconstnode.create_currency_scalar(left.resultdef));
                    include(left.flags,nf_is_currency);
                    typecheckpass(left);
@@ -4171,6 +4198,15 @@ implementation
       begin
         if not(convtype=tc_pointer_2_array) then
           left.mark_write;
+      end;
+
+
+    function ttypeconvnode.writes_unmanaged_as_managed:boolean;
+      begin
+        { nothing guarantees that the location contains a valid value of the
+          managed type, so its old value matters }
+        result:=is_managed_type(resultdef) and
+          not(is_managed_type(left.resultdef));
       end;
 
     function ttypeconvnode.first_cord_to_pointer : tnode;
