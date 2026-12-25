@@ -136,27 +136,9 @@ begin
   inherited;
 end;
 
-function TCustomDictionary<CUSTOM_DICTIONARY_CONSTRAINTS>.ToArray(ACount: SizeInt): TArray<TDictionaryPair>;
-var
-  i: SizeInt;
-  LEnumerator: TEnumerator<TDictionaryPair>;
-begin
-  Result := nil;
-  SetLength(Result, ACount);
-  LEnumerator := DoGetEnumerator;
-
-  i := 0;
-  while LEnumerator.MoveNext do
-  begin
-    Result[i] := LEnumerator.Current;
-    Inc(i);
-  end;
-  LEnumerator.Free;
-end;
-
 function TCustomDictionary<CUSTOM_DICTIONARY_CONSTRAINTS>.ToArray: TArray<TDictionaryPair>;
 begin
-  Result := ToArray(Count);
+  Result := ToArrayImpl(Count);
 end;
 
 { TCustomDictionaryEnumerator<T, CUSTOM_DICTIONARY_CONSTRAINTS> }
@@ -579,6 +561,11 @@ end;
 function TOpenAddressing<OPEN_ADDRESSING_CONSTRAINTS>.DoGetEnumerator: TEnumerator<TDictionaryPair>;
 begin
   Result := GetEnumerator;
+end;
+
+function TOpenAddressing<OPEN_ADDRESSING_CONSTRAINTS>.GetPtrEnumerator: TEnumerator<PDictionaryPair>;
+begin
+  Result := Ptr^.GetEnumerator;
 end;
 
 procedure TOpenAddressing<OPEN_ADDRESSING_CONSTRAINTS>.SetCapacity(ACapacity: SizeInt);
@@ -2086,6 +2073,11 @@ end;
 function TDeamortizedDArrayCuckooMap<CUCKOO_CONSTRAINTS>.DoGetEnumerator: TEnumerator<TDictionaryPair>;
 begin
   Result := GetEnumerator;
+end;
+
+function TDeamortizedDArrayCuckooMap<CUCKOO_CONSTRAINTS>.GetPtrEnumerator: TEnumerator<PDictionaryPair>;
+begin
+  Result := Ptr^.GetEnumerator;
 end;
 
 procedure TDeamortizedDArrayCuckooMap<CUCKOO_CONSTRAINTS>.SetCapacity(ACapacity: SizeInt);

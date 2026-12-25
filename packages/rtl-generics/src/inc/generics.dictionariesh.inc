@@ -42,9 +42,7 @@ type
 
   { TCustomDictionary }
 
-  // bug #24283 and #24097 (forward declaration) - should be:
-  // TCustomDictionary<CUSTOM_DICTIONARY_CONSTRAINTS> = class(TEnumerable<TPair<TKey, TValue> >);
-  TCustomDictionary<CUSTOM_DICTIONARY_CONSTRAINTS> = class abstract
+  TCustomDictionary<CUSTOM_DICTIONARY_CONSTRAINTS> = class abstract(TEnumerable<TPair<TKey, TValue>>)
   public type
     //  workaround... no generics types in generics types
     TDictionaryPair = TPair<TKey, TValue>;
@@ -59,9 +57,6 @@ type
     FMaxLoadFactor: single;
   protected
     procedure SetCapacity(ACapacity: SizeInt); virtual; abstract;
-    // bug #24283. workaround for this class because can't inherit from TEnumerable
-    function DoGetEnumerator: TEnumerator<TDictionaryPair>; virtual; abstract; {override;}
-
     procedure SetMaxLoadFactor(AValue: single); virtual; abstract;
     function GetLoadFactor: single; virtual; abstract;
     function GetCapacity: SizeInt; virtual; abstract;
@@ -72,10 +67,7 @@ type
 
     procedure Clear; virtual; abstract;
     procedure Add(const APair: TPair<TKey, TValue>); virtual; abstract;
-  strict private // bug #24283. workaround for this class because can't inherit from TEnumerable
-    function ToArray(ACount: SizeInt): TArray<TDictionaryPair>; overload;
-  public
-    function ToArray: TArray<TDictionaryPair>; virtual; final; {override; final; // bug #24283} overload;
+    function ToArray: TArray<TDictionaryPair>; override; final;
 
     constructor Create; virtual; overload;
     constructor Create(ACapacity: SizeInt); virtual; overload;
@@ -234,7 +226,6 @@ type
 
       TKeyCollection = class(TDictionaryEnumerable<TKeyEnumerator, TPKeyEnumerator, TKey, CUSTOM_DICTIONARY_CONSTRAINTS>);
 
-    // bug #24283 - workaround related to lack of DoGetEnumerator
     function GetEnumerator: TPairEnumerator; reintroduce;
   private
     function GetKeys: TKeyCollection;
@@ -254,8 +245,8 @@ type
     procedure UpdateItemsThreshold(ASize: SizeInt); override;
 
     procedure SetCapacity(ACapacity: SizeInt); override;
-    // bug #24283 - can't descend from TEnumerable
     function DoGetEnumerator: TEnumerator<TDictionaryPair>; override;
+    function GetPtrEnumerator: TEnumerator<PDictionaryPair>; override;
     procedure SetMaxLoadFactor(AValue: single); override;
     function GetLoadFactor: single; override;
     function GetCapacity: SizeInt; override;
@@ -515,7 +506,6 @@ type
 
       TKeyCollection = class(TDictionaryEnumerable<TKeyEnumerator, TPKeyEnumerator, TKey, CUSTOM_DICTIONARY_CONSTRAINTS>);
 
-    // bug #24283 - workaround related to lack of DoGetEnumerator
     function GetEnumerator: TPairEnumerator; reintroduce;
   private
     function GetKeys: TKeyCollection;
@@ -534,8 +524,8 @@ type
     function GetQueueCount: SizeInt;
   protected
     procedure SetCapacity(ACapacity: SizeInt); override;
-    // bug #24283 - can't decadent from TEnumerable
     function DoGetEnumerator: TEnumerator<TDictionaryPair>; override;
+    function GetPtrEnumerator: TEnumerator<PDictionaryPair>; override;
     procedure SetMaxLoadFactor(AValue: single); override;
     function GetLoadFactor: single; override;
     function GetCapacity: SizeInt; override;

@@ -12,6 +12,10 @@ Type
 {$IFDEF FPC}
   EDictionary = EListError;
   TMyPair = specialize TPair<Integer,String>;
+  TMyPairs = specialize TEnumerable<TMyPair>;
+  TMyPairList = specialize TList<TMyPair>;
+  TMyHashMap = Class(specialize THashMap<Integer,String>);
+  TMyPairPointers = specialize TEnumerator<TMyPairs.PT>;
 {$ENDIF}
   { TTestSimpleDictionary }
 
@@ -60,6 +64,9 @@ Type
     procedure TestValueNotification;
     procedure TestValueNotificationDelete;
     procedure TestKeyValueNotificationSet;
+    procedure TestEnumerable;
+    procedure TestCreateFromDictionary;
+    procedure TestPtrEnumerator;
   end;
 
 implementation
@@ -530,6 +537,88 @@ begin
   Dict[2]:='Six';
   DoneExpectKeys;
   DoneExpectValues;
+end;
+
+procedure TTestSimpleDictionary.TestEnumerable;
+// A dictionary is a TEnumerable of its pairs, as in Delphi
+Var
+  Pairs : TMyPairs;
+  Pair : TMyPair;
+  List : TMyPairList;
+  Sum : Integer;
+begin
+  DoAdd(3);
+  Pairs:=Dict;
+  Sum:=0;
+  For Pair in Pairs do
+    begin
+    AssertEquals('Value of the pair',IntToStr(Pair.Key),Pair.Value);
+    Inc(Sum,Pair.Key);
+    end;
+  AssertEquals('All keys',6,Sum);
+  AssertEquals('ToArray',3,Length(Pairs.ToArray));
+  List:=TMyPairList.Create(Dict);
+  try
+    AssertEquals('List of the pairs',3,List.Count);
+  finally
+    List.Free;
+  end;
+end;
+
+procedure TTestSimpleDictionary.TestCreateFromDictionary;
+Var
+  Copied : TMySimpleDict;
+  Map : TMyHashMap;
+begin
+  DoAdd(3);
+  Map:=Nil;
+  Copied:=TMySimpleDict.Create(Dict);
+  try
+    AssertEquals('Count',3,Copied.Count);
+    AssertEquals('Value','2',Copied[2]);
+    Map:=TMyHashMap.Create(Copied);
+    AssertEquals('Count of the hash map',3,Map.Count);
+    AssertEquals('Value in the hash map','3',Map[3]);
+  finally
+    Map.Free;
+    Copied.Free;
+  end;
+end;
+
+procedure TTestSimpleDictionary.TestPtrEnumerator;
+// The pointers are those to the pairs in the dictionary: a value set through one is found there
+
+  procedure Mark(aPointers : TMyPairPointers);
+  begin
+    try
+      While aPointers.MoveNext do
+        aPointers.Current^.Value:='*'+aPointers.Current^.Value;
+    finally
+      aPointers.Free;
+    end;
+  end;
+
+Var
+  Map : TMyHashMap;
+  I : Integer;
+begin
+  Mark(Dict.GetPtrEnumerator);
+  DoAdd(20);
+  Map:=TMyHashMap.Create;
+  try
+    Mark(Map.GetPtrEnumerator);
+    For I:=1 to 20 do
+      Map.Add(I,IntToStr(I));
+    Mark(Dict.GetPtrEnumerator);
+    Mark(Map.GetPtrEnumerator);
+    For I:=1 to 20 do
+      begin
+      AssertEquals('Dictionary','*'+IntToStr(I),Dict[I]);
+      AssertEquals('Hash map','*'+IntToStr(I),Map[I]);
+      end;
+  finally
+    Map.Free;
+  end;
 end;
 
 begin
