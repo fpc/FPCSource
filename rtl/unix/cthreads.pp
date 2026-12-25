@@ -164,6 +164,14 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
 {$endif elf_tls_threadvarblock}
       CleanupKey : pthread_key_t;
 
+{$ifdef FPC_SECTION_THREADVARS}
+    const
+      { values of CleanupKey for a thread which is to be finalized in the first
+        or in the second round of calls of the pthread key destructors }
+      CleanupInFirstRound = pointer(1);
+      CleanupInSecondRound = pointer(2);
+{$endif FPC_SECTION_THREADVARS}
+
 {$ifdef elf_tls_threadvarblock}
     { Returns the address of a pointer in the thread local storage of the calling
       thread }
@@ -312,12 +320,35 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
                calls would allocate new threadvar memory
         }
         SetThreadVarBlock(p);
+{$ifdef FPC_SECTION_THREADVARS}
+        { The destructors of other keys can use thread variables, and nothing
+          would initialize the thread again after DoneThread, as they are read
+          directly. The order of the destructors is unspecified, so wait for
+          the next round of calls }
+        if p=CleanupInFirstRound then
+          begin
+            pthread_setspecific(CleanupKey,CleanupInSecondRound);
+            exit;
+          end;
+{$endif FPC_SECTION_THREADVARS}
         { clean up }
         DoneThread;
         { the pthread routine that calls us is supposed to do this, but doesn't
           at least on Mac OS X 10.6 }
         pthread_setspecific(CleanupKey,nil);
         SetThreadVarBlock(nil);
+      end;
+
+
+    { Finalizes the calling thread, which the RTL has started and which ends }
+    procedure FinishRTLThread;
+      begin
+{$ifdef FPC_SECTION_THREADVARS}
+        { CthreadCleanup calls DoneThread, after the destructors of other keys }
+        if pthread_setspecific(CleanupKey,CleanupInFirstRound)=0 then
+          exit;
+{$endif FPC_SECTION_THREADVARS}
+        DoneThread;
       end;
 
 
@@ -728,7 +759,7 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
 {$ifdef linux}
         RemoveTidEntries(pthread_self());
 {$endif linux}
-        DoneThread;
+        FinishRTLThread;
         pthread_exit(ThreadMain);
       end;
 
@@ -878,7 +909,7 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
 {$ifdef linux}
       RemoveTidEntries(pthread_self());
 {$endif linux}
-      DoneThread;
+      FinishRTLThread;
       pthread_detach(pthread_t(pthread_self()));
       pthread_exit(pointer(ptrint(ExitCode)));
     end;
