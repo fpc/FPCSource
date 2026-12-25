@@ -10031,6 +10031,8 @@ unit aoptx86;
                      DebugMsg(SPeepholeOptimization + 'CmpJccMov2MovCmpJcc', p);
                      asml.Remove(hp_mov);
                      asml.InsertBefore(hp_mov, p);
+                     { it is part of the comparison now, not of the statement after the jump }
+                     taicpu(hp_mov).fileinfo := taicpu(p).fileinfo;
                      AllocRegBetween(taicpu(hp_mov).oper[1]^.reg, hp_mov, hp_jcc, UsedRegs);
                      taicpu(p).loadreg(1, taicpu(hp_mov).oper[1]^.reg);
                      taicpu(p).loadconst(0, v);
