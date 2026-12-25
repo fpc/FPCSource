@@ -51,7 +51,32 @@ unit optloadmodifystore;
       globtype,globals,verbose,nutils,compinnr,
       defutil,defcmp,htypechk,pass_1,constexp,
       nadd,ncal,ncon,ncnv,ninl,nmat,
-      symdef;
+      symtype,symdef;
+
+{$if defined(enable_shl_shr_assign_x_y) and not defined(llvm)}
+    { shiftnode shifts a variable of type def that was converted to a type of at
+      least the same size. Does a shift of the variable itself give the same
+      lower bits? }
+    function can_shift_variable(shiftnode: tshlshrnode; def: tdef): boolean;
+      begin
+        result:=(def.size=shiftnode.resultdef.size) or
+          (
+            { bits of the sign extension would be shifted in }
+            not((shiftnode.nodetype=shrn) and is_signed(def)) and
+            { x86_64 uses the lower 6 bits of the count for 64 bits, and the lower
+              5 bits for less }
+            (
+              not(is_64bitint(shiftnode.resultdef)) or
+              (
+                is_constintnode(shiftnode.right) and
+                (get_ordinal_value(shiftnode.right)>=0) and
+                (get_ordinal_value(shiftnode.right)<=31)
+              )
+            )
+          );
+      end;
+{$endif enable_shl_shr_assign_x_y and not llvm}
+
 
     function try_opt_assignmentnode(assignmentnode: tassignmentnode): tnode;
 {$ifndef llvm}
@@ -404,6 +429,7 @@ unit optloadmodifystore;
                (ttypeconvnode(tshlshrnode(ttypeconvnode(right).left).left).convtype=tc_int_2_int) and
                are_equal_ints(right.resultdef,ttypeconvnode(tshlshrnode(ttypeconvnode(right).left).left).left.resultdef) and
                ttypeconvnode(tshlshrnode(ttypeconvnode(right).left).left).left.isequal(left) and
+               can_shift_variable(tshlshrnode(ttypeconvnode(right).left),left.resultdef) and
                is_integer(tshlshrnode(ttypeconvnode(right).left).left.resultdef) and
                is_integer(tshlshrnode(ttypeconvnode(right).left).right.resultdef) and
                is_integer(ttypeconvnode(tshlshrnode(ttypeconvnode(right).left).left).left.resultdef) and
