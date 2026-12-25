@@ -21,6 +21,7 @@ type
     FPP: string;
     FStep: string;
     FUnitPath: string;
+    FExtraOption: string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -36,6 +37,7 @@ type
     property UnitPath: string read FUnitPath write FUnitPath;
     property IncPath: string read FIncPath write FIncPath;
     property OutDir: string read FOutDir write FOutDir;
+    property ExtraOption: string read FExtraOption write FExtraOption; // one more compiler option for the next compiles
     property MainSrc: string read FMainSrc write FMainSrc;
     property Compiled: TStringList read FCompiled write FCompiled;
     property OptionUr: boolean read FOptionUr write FOptionUr;
@@ -106,6 +108,7 @@ type
     procedure TestCycleHelperExtdefs1; // prg->u0..u4 in a unit cycle, a class helper is declared in a unit that is recompiled...
     procedure TestCycleHelperReadd1; // prg->u6->u1 (interface uses u0), u0 (implementation uses u1 and u4) declares a class...
     procedure TestCycle_ErrorAfterReset; // prg->u7->u1, a unit waiting to be finished is recompiled and the recompile stops with an error
+    procedure TestCycle_PendingSpecialization; // prg->u7->u0, units with pending specializations of generics of a recompiled unit are reloaded
   end;
 
 
@@ -118,6 +121,7 @@ procedure TTestRecompile.SetUp;
 begin
   inherited SetUp;
   UnitPath:='';
+  ExtraOption:='';
   IncPath:='';
   OutDir:='';
   MainSrc:='';
@@ -205,6 +209,8 @@ begin
     Params.Add('-FE'+OutDir);
     if OptionUr then
       Params.Add('-Ur');
+    if ExtraOption>'' then
+      Params.Add(ExtraOption);
     Params.Add(MainSrc);
     if not RunTool(PP,Params,'',false,true,Lines) then
       Fail('compile failed, Step='+Step);
@@ -1505,6 +1511,36 @@ begin
   Step:='Second compile';
   UnitPath:=Dir+';'+Dir+PathDelim+'src2';
   CompileFails('Duplicate identifier');
+end;
+
+procedure TTestRecompile.TestCycle_PendingSpecialization;
+// Any CPU. After the first compile u5 is changed and the unit u6 is compiled alone with other options (-O2; with
+// the same options the units are compiled in an order that does not show the bug). u2 (its static
+// symtable has specializations of generics of u0 and u1 whose methods are still to be generated) waits to be
+// finished, is flagged for reload and reloaded after u0 and u1 were recompiled. Those specializations were not
+// registered, so they had no derefs and kept pointing to the freed generic defs (access violation in
+// find_module_from_symtable, called from generate_specialization_procs). A use after free: reproducible for
+// sure with a compiler built with -gh and run with HEAPTRC=keepreleased.
+var
+  Dir: String;
+begin
+  Dir:='cycle_reload_spec2';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'cycle_reload_spec2_prg.pas';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'cycle_reload_spec2_u5.pas',
+    Dir+PathDelim+'src2'+PathDelim+'cycle_reload_spec2_u5.pas');
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+
+  Step:='Second compile';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
+  MainSrc:=Dir+PathDelim+'cycle_reload_spec2_u6.pas';
+  ExtraOption:='-O2';
+  Compile;
 end;
 
 initialization
