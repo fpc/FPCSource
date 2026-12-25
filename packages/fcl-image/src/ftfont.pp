@@ -37,8 +37,9 @@ type
 
   FreeTypeFontException = class (TFPFontException);
 
-  TFreeTypeFont = class (TFPCustomDrawFont)
+  TFreeTypeFont = class (TFPCustomDrawFont, IFPObserver)
   private
+    FFontManager : TFontManager;
     FResolution : longword;
     FAntiAliased : boolean;
     FLastText : TBaseStringBitmaps;
@@ -48,6 +49,10 @@ type
     FAngle : real;
     FSettingAngle : boolean;
     procedure ClearLastText;
+    function GetManager : TFontManager;
+    procedure SetFontManager (AValue : TFontManager);
+    procedure CheckFontID;
+    procedure FPOObservedChanged (ASender : TObject; Operation : TFPObservedOperation; Data : Pointer);
   protected
     procedure DrawLastText (atX,atY:integer);
     procedure DrawChar (x,y:integer; data:PByteArray; pitch, width, height:integer); virtual;
@@ -86,6 +91,8 @@ type
     property FontID : integer read FFontID;
     property Resolution : longword read FResolution write FResolution;
     property AntiAliased : boolean read FAntiAliased write FAntiAliased;
+    // The manager loading and rendering the font, owned by the caller; nil uses the global FontMgr.
+    property FontManager : TFontManager read FFontManager write SetFontManager;
     property Size : real read FRealSize write SetRealSize;
     // The rotation of the text in radians, counter-clockwise; Orientation follows it in tenths of a degree.
     property Angle : real read FAngle write SetAngle;
@@ -130,13 +137,60 @@ end;
 destructor TFreeTypeFont.Destroy;
 begin
   ClearLastText;
+  if assigned(FFontManager) then
+    FFontManager.FPODetachObserver(Self);
   inherited Destroy;
+end;
+
+// Returns the manager of the font: its own, or the global FontMgr.
+function TFreeTypeFont.GetManager : TFontManager;
+begin
+  if assigned(FFontManager) then
+    result := FFontManager
+  else
+    begin
+    InitEngine;
+    result := FontMgr;
+    end;
+end;
+
+procedure TFreeTypeFont.SetFontManager (AValue : TFontManager);
+begin
+  if AValue = FFontManager then
+    exit;
+  if assigned(FFontManager) then
+    FFontManager.FPODetachObserver(Self);
+  FFontManager := AValue;
+  if assigned(FFontManager) then
+    FFontManager.FPOAttachObserver(Self);
+  ClearLastText;
+  FFace := nil;
+  FFontID := -1;
+end;
+
+// Requests the font from the manager when it has no font ID yet.
+procedure TFreeTypeFont.CheckFontID;
+begin
+  if (FFontID < 0) and allocated and (Name <> '') then
+    FFontID := GetManager.RequestFont(Name, FIndex);
+end;
+
+procedure TFreeTypeFont.FPOObservedChanged (ASender : TObject; Operation : TFPObservedOperation; Data : Pointer);
+begin
+  if (Operation = ooFree) and (ASender = FFontManager) then
+    begin
+    FFontManager := nil;
+    ClearLastText;
+    FFace := nil;
+    FFontID := -1;
+    end;
 end;
 
 procedure TFreeTypeFont.DoCopyProps (From:TFPCanvasHelper);
 var f : TFreeTypeFont;
 begin
   inherited;
+  FRealSize := inherited Size;
   if from is TFreeTypeFont then
     begin
     f := TFreeTypeFont(from);
@@ -144,7 +198,12 @@ begin
     FAntiAliased := f.FAntiAliased;
     FResolution := f.FResolution;
     FAngle := f.FAngle;
+    FRealSize := f.FRealSize;
+    FontManager := f.FFontManager;
     end;
+  ClearLastText;
+  FFace := nil;
+  FFontID := -1;
 end;
 
 procedure TFreeTypeFont.SetName (AValue:string);
@@ -153,7 +212,7 @@ begin
   ClearLastText;
   FFace := nil;
   if allocated then
-    FFontID := FontMgr.RequestFont(Name, FIndex);
+    FFontID := GetManager.RequestFont(Name, FIndex);
 end;
 
 procedure TFreeTypeFont.SetRealSize(ARealSize: real);
@@ -170,7 +229,7 @@ begin
   ClearLastText;
   FFace := nil;
   if allocated then
-    FFontID := FontMgr.RequestFont(Name, FIndex);
+    FFontID := GetManager.RequestFont(Name, FIndex);
 end;
 
 procedure TFreeTypeFont.SetSize (AValue : integer);
@@ -191,8 +250,7 @@ end;
 
 procedure TFreeTypeFont.DoAllocateResources;
 begin
-  InitEngine;
-  FFontID := FontMgr.RequestFont(Name, FIndex);
+  FFontID := GetManager.RequestFont(Name, FIndex);
 end;
 
 procedure TFreeTypeFont.DoDeAllocateResources;
@@ -267,8 +325,9 @@ end;
 
 procedure TFreeTypeFont.GetFace;
 begin
+  CheckFontID;
   if not assigned(FFace) then
-    FFace := FontMgr.GetFreeTypeFont (FFontID);
+    FFace := GetManager.GetFreeTypeFont (FFontID);
 end;
 
 function TFreeTypeFont.GetFlags (index:integer) : boolean;
@@ -307,11 +366,12 @@ begin
     b := true;
   if b then
     begin
-    FontMgr.Resolution := FResolution;
+    CheckFontID;
+    GetManager.Resolution := FResolution;
     if FAntiAliased then
-      FLastText := FontMgr.GetStringGray (FFontId, aText, FRealSize, Angle)
+      FLastText := GetManager.GetStringGray (FFontId, aText, FRealSize, Angle)
     else
-      FLastText := FontMgr.GetString (FFontId, aText, FRealSize, Angle);
+      FLastText := GetManager.GetString (FFontId, aText, FRealSize, Angle);
     end;
 end;
 
@@ -339,11 +399,12 @@ begin
     b := true;
   if b then
     begin
-    FontMgr.Resolution := FResolution;
+    CheckFontID;
+    GetManager.Resolution := FResolution;
     if FAntiAliased then
-      FLastText := FontMgr.GetStringGray (FFontId, aText, FRealSize, Angle)
+      FLastText := GetManager.GetStringGray (FFontId, aText, FRealSize, Angle)
     else
-      FLastText := FontMgr.GetString (FFontId, aText, FRealSize, Angle);
+      FLastText := GetManager.GetString (FFontId, aText, FRealSize, Angle);
     end;
 end;
 
@@ -376,6 +437,7 @@ var
 begin
   aMetrics := Default(TFPTextMetric);
   Result := False;
+  CheckFontID;
   if FFontID < 0 then
     exit;
   GetFace;

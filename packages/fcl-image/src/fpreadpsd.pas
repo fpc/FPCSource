@@ -279,7 +279,8 @@ var
 
 begin
   case blockID of
-  PSD_RESN_INFO:begin
+  PSD_RESN_INFO:if Size >= SizeOf(TResolutionInfo) then
+          begin
             ResolutionInfo :=TResolutionInfo(Data^);
             //MaxM: Do NOT Remove the Casts after BEToN
             Img.ResolutionUnit :=PSDResolutionUnitToResolutionUnit(BEToN(Word(ResolutionInfo.hResUnit)));
@@ -315,7 +316,6 @@ var
      blockData,
      curBlock :PPSDResourceBlock;
      curBlockData :PPSDResourceBlockData;
-     signature:String[4];
      blockName:ShortString;
      blockID:Word;
      dataSize:LongWord;
@@ -338,23 +338,24 @@ var
          // Bounds check: need at least sizeof(TPSDResourceBlock) bytes for the block header
          if pPosition + sizeof(TPSDResourceBlock) > TotalBlockSize then break;
 
-         signature :=curBlock^.Types;
-
-         if (signature=PSD_ResourceSectionSignature) then
+         if (curBlock^.Types[0]=PSD_ResourceSectionSignature[1]) and
+            (curBlock^.Types[1]=PSD_ResourceSectionSignature[2]) and
+            (curBlock^.Types[2]=PSD_ResourceSectionSignature[3]) and
+            (curBlock^.Types[3]=PSD_ResourceSectionSignature[4]) then
          begin
            blockID :=BEtoN(Word(curBlock^.ID));
-           blockName :=curBlock^.Name;
-           setLength(blockName, curBlock^.NameLen);
-           curBlockData :=PPSDResourceBlockData(curBlock);
-
-           Inc(Pointer(curBlockData), sizeof(TPSDResourceBlock));
-
-           if (curBlock^.NameLen>0) then //MaxM: Maybe tested, in all my tests is always 0
+           blockName :='';
+           if curBlock^.NameLen > 0 then
            begin
-             Inc(Pointer(curBlockData), curBlock^.NameLen);
-             if not(Odd(curBlock^.NameLen))
-             then Inc(Pointer(curBlockData), 1);
+             if pPosition + 7 + curBlock^.NameLen > TotalBlockSize then break;
+             setLength(blockName, curBlock^.NameLen);
+             Move(curBlock^.Name, blockName[1], curBlock^.NameLen);
            end;
+           // The name is a Pascal string padded to an even size, its length byte included
+           curBlockData :=PPSDResourceBlockData(curBlock);
+           Inc(Pointer(curBlockData), 7 + curBlock^.NameLen);
+           if not(Odd(curBlock^.NameLen))
+           then Inc(Pointer(curBlockData), 1);
 
            pPosition :=Pointer(curBlockData)-Pointer(blockData);
            // Bounds check: need 4 bytes for dataSize
@@ -365,12 +366,16 @@ var
 
            pPosition :=Pointer(curBlockData)-Pointer(blockData);
            // Bounds check: need dataSize bytes for data
-           if pPosition + dataSize > TotalBlockSize then break;
+           if dataSize > TotalBlockSize - pPosition then break;
 
            ReadResourceBlockData(Img, blockID, blockName, dataSize, curBlockData);
            Inc(Pointer(curBlockData), dataSize);
          end
-         else Inc(Pointer(curBlockData), 1); //skip padding or something went wrong, search for next '8BIM'
+         else
+         begin
+           curBlockData :=PPSDResourceBlockData(curBlock);
+           Inc(Pointer(curBlockData), 1); //skip padding or something went wrong, search for next '8BIM'
+         end;
 
          curBlock :=PPSDResourceBlock(curBlockData);
          pPosition :=Pointer(curBlockData)-Pointer(blockData);

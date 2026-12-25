@@ -20,6 +20,23 @@ type
     Property DidChange : Boolean Read FDidChange;
     property LinkCount;
     property Links;
+  public
+    procedure AddLink(aLink: TImageLink);
+    procedure DeleteLink(aLink: TImageLink);
+    function LinkContains(aLink: TImageLink): Boolean;
+    function LinkContains(aLink: TImageLink; aStartIndex: Integer): Boolean;
+  end;
+
+  { TMyLinkOwner }
+
+  // Takes its link out of a list that is freed, as controls do.
+  TMyLinkOwner = class(TComponent)
+  private
+    FLink: TImageLink;
+    FNewLink: TImageLink;
+    FNotified: Integer;
+  protected
+    procedure Notification(AComponent: TComponent; Operation: TOperation); override;
   end;
 
   { TestBaseImageList }
@@ -31,9 +48,11 @@ type
     FList1: TBaseImageList;
     FList2: TBaseImageList;
     FLink1Change : TObject;
+    FLink1Changes : Integer;
     procedure FreeLink1;
     procedure FreeLink2;
     procedure Link1Changed(Sender: TObject);
+    procedure Link2ChangedFreeLink1(Sender: TObject);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -47,6 +66,13 @@ type
     procedure TestChangeLink;
     procedure TestSetLinkIgnoreChange;
     procedure TestFreeList;
+    procedure TestFreeListChange;
+    procedure TestFreeListIgnoreImages;
+    procedure TestFreeListFreesLink;
+    procedure TestFreeListNotification;
+    procedure TestAddLinkTwice;
+    procedure TestAddLinkOtherList;
+    procedure TestLinkContains;
     procedure TestFreeLink;
     procedure TestSetImageIndex;
   end;
@@ -64,6 +90,42 @@ function TMyImageList.GetCount: Integer;
 begin
   Result:=0;
 end;
+
+procedure TMyImageList.AddLink(aLink: TImageLink);
+begin
+  inherited AddLink(aLink);
+end;
+
+procedure TMyImageList.DeleteLink(aLink: TImageLink);
+begin
+  inherited DeleteLink(aLink);
+end;
+
+function TMyImageList.LinkContains(aLink: TImageLink): Boolean;
+begin
+  Result:=inherited LinkContains(aLink);
+end;
+
+function TMyImageList.LinkContains(aLink: TImageLink; aStartIndex: Integer): Boolean;
+begin
+  Result:=inherited LinkContains(aLink,aStartIndex);
+end;
+
+{ TMyLinkOwner }
+
+procedure TMyLinkOwner.Notification(AComponent: TComponent; Operation: TOperation);
+begin
+  inherited Notification(AComponent,Operation);
+  if (Operation=opRemove) and (AComponent is TMyImageList) then
+    begin
+    Inc(FNotified);
+    TMyImageList(AComponent).DeleteLink(FLink);
+    if Assigned(FNewLink) then
+      FNewLink.Images:=TMyImageList(AComponent);
+    end;
+end;
+
+{ TestBaseImageList }
 
 procedure TestBaseImageList.TestHookUp;
 
@@ -125,6 +187,94 @@ begin
   AssertNull('Link 2 no images',Link2.Images);
 end;
 
+procedure TestBaseImageList.TestFreeListChange;
+begin
+  Link1.Images:=List1;
+  FLink1Changes:=0;
+  FreeAndNil(FList1);
+  AssertEquals('Link 1 changed',1,FLink1Changes);
+  AssertNull('No list any more',FLink1Change);
+end;
+
+procedure TestBaseImageList.TestFreeListIgnoreImages;
+begin
+  Link1.Images:=List1;
+  Link1.IgnoreImages:=True;
+  FLink1Changes:=0;
+  FreeAndNil(FList1);
+  AssertEquals('Link 1 not changed',0,FLink1Changes);
+  AssertNull('Link 1 no images',Link1.Images);
+end;
+
+procedure TestBaseImageList.TestFreeListFreesLink;
+begin
+  Link1.Images:=List1;
+  Link2.Images:=List1;
+  Link2.OnChange:=@Link2ChangedFreeLink1;
+  FreeAndNil(FList1);
+  AssertNull('Link 1 freed',Link1);
+  AssertNull('Link 2 no images',Link2.Images);
+end;
+
+procedure TestBaseImageList.TestFreeListNotification;
+var
+  lOwner: TMyLinkOwner;
+begin
+  lOwner:=TMyLinkOwner.Create(Nil);
+  try
+    lOwner.FLink:=Link1;
+    lOwner.FNewLink:=Link2;
+    TMyImageList(List1).AddLink(Link1);
+    List1.FreeNotification(lOwner);
+    FreeAndNil(FList1);
+    AssertEquals('Notified',1,lOwner.FNotified);
+    AssertNull('Link 1 no images',Link1.Images);
+    AssertNull('Link 2 no images',Link2.Images);
+  finally
+    lOwner.Free;
+  end;
+end;
+
+procedure TestBaseImageList.TestAddLinkTwice;
+begin
+  TMyImageList(List1).AddLink(Link1);
+  AssertSame('Link 1 images',List1,Link1.Images);
+  TMyImageList(List1).AddLink(Link1);
+  AssertEquals('Count',1,TMyImageList(List1).LinkCount);
+  TMyImageList(List1).DeleteLink(Link1);
+  AssertEquals('Count after delete',0,TMyImageList(List1).LinkCount);
+end;
+
+procedure TestBaseImageList.TestAddLinkOtherList;
+begin
+  Link1.Images:=List1;
+  TMyImageList(List2).AddLink(Link1);
+  AssertSame('Moved',List2,Link1.Images);
+  AssertEquals('Count list 1',0,TMyImageList(List1).LinkCount);
+  AssertEquals('Count list 2',1,TMyImageList(List2).LinkCount);
+  // not in this list
+  TMyImageList(List1).DeleteLink(Link1);
+  AssertSame('Still in list 2',List2,Link1.Images);
+  FreeLink1;
+  AssertEquals('Count list 2 after free',0,TMyImageList(List2).LinkCount);
+end;
+
+procedure TestBaseImageList.TestLinkContains;
+begin
+  AssertFalse('Empty',TMyImageList(List1).LinkContains(Link1));
+  Link1.Images:=List1;
+  Link2.Images:=List1;
+  AssertTrue('Link 1',TMyImageList(List1).LinkContains(Link1));
+  AssertTrue('Link 2',TMyImageList(List1).LinkContains(Link2));
+  AssertTrue('Link 1, index 0',TMyImageList(List1).LinkContains(Link1,0));
+  AssertTrue('Link 1, index 1',TMyImageList(List1).LinkContains(Link1,1));
+  AssertTrue('Link 2, index 0',TMyImageList(List1).LinkContains(Link2,0));
+  AssertTrue('Link 2, index 5',TMyImageList(List1).LinkContains(Link2,5));
+  Link1.Images:=Nil;
+  AssertFalse('Link 1 removed',TMyImageList(List1).LinkContains(Link1));
+  AssertFalse('Link 1 removed, index 0',TMyImageList(List1).LinkContains(Link1,0));
+end;
+
 procedure TestBaseImageList.TestFreeLink;
 begin
   Link1.Images:=List1;
@@ -171,6 +321,12 @@ end;
 procedure TestBaseImageList.Link1Changed(Sender: TObject);
 begin
   FLink1Change:=Sender;
+  Inc(FLink1Changes);
+end;
+
+procedure TestBaseImageList.Link2ChangedFreeLink1(Sender: TObject);
+begin
+  FreeLink1;
 end;
 
 procedure TestBaseImageList.TearDown;

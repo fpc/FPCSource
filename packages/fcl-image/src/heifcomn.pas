@@ -64,6 +64,10 @@ function HEIFEnterLibrary: TFPUExceptionMask;
 procedure HEIFLeaveLibrary(const aMask: TFPUExceptionMask);
 // Raises EHEIFError when aError is not heif_error_Ok.
 procedure CheckHEIF(const aError: Theif_error);
+// Returns True when libheif could be loaded.
+function HEIFAvailable: Boolean;
+// Raises FPImageException when libheif could not be loaded.
+procedure RequireHEIF;
 // Returns True when libheif has a decoder for aCompression.
 function HEIFCanDecode(aCompression: THEIFCompression): Boolean;
 // Returns True when libheif has an encoder for aCompression.
@@ -105,17 +109,32 @@ begin
 end;
 
 
+function HEIFAvailable: Boolean;
+
+begin
+  Result := Assigned(heif_context_alloc);
+end;
+
+
+procedure RequireHEIF;
+
+begin
+  if not HEIFAvailable then
+    raise FPImageException.CreateFmt('Could not load library: %s', [libheif_library]);
+end;
+
+
 function HEIFCanDecode(aCompression: THEIFCompression): Boolean;
 
 begin
-  Result := heif_have_decoder_for_format(HEIFCompressionFormats[aCompression]) <> 0;
+  Result := HEIFAvailable and (heif_have_decoder_for_format(HEIFCompressionFormats[aCompression]) <> 0);
 end;
 
 
 function HEIFCanEncode(aCompression: THEIFCompression): Boolean;
 
 begin
-  Result := heif_have_encoder_for_format(HEIFCompressionFormats[aCompression]) <> 0;
+  Result := HEIFAvailable and (heif_have_encoder_for_format(HEIFCompressionFormats[aCompression]) <> 0);
 end;
 
 end.

@@ -1678,13 +1678,15 @@ unit cpupara;
                 end;
 
             { on vectorcall, if a record has only one field and that field is a
-              single or double, it has to be handled like a single/double }
+              single or double, it has to be handled like a single/double,
+              unless the record is passed by address }
             if (p.proccalloption=pocall_vectorcall) and
                ((paradef.typ=recorddef) {or
                is_object(paradef)}) and
                tabstractrecordsymtable(tabstractrecorddef(paradef).symtable).has_single_field(fdef) and
                (fdef.typ=floatdef) and
-               (tfloatdef(fdef).floattype in [s32real,s64real]) then
+               (tfloatdef(fdef).floattype in [s32real,s64real]) and
+               not push_addr_param(hp.varspez,paradef,p.proccalloption) then
               paralocdef:=fdef;
 
             pushaddr:=push_addr_param(hp.varspez,paralocdef,p.proccalloption);

@@ -115,6 +115,8 @@ type
     procedure TestRecNoInCalcFields;
     // Float, currency and BCD fields saved and loaded as XML with ',' as decimal separator (bug 42232)
     procedure TestFloatStreamingXMLLocale;
+    // Time and date-time fields saved and loaded as XML with '.' as time separator
+    procedure TestTimeStreamingXMLLocale;
     // XML with '.' and with locale decimal separators loaded with ',' as decimal separator (bug 42232)
     procedure TestFloatLoadingXMLLocale;
   end;
@@ -1638,6 +1640,42 @@ begin
     AssertEquals('ftSingle read back', 1.5, lDS.FieldByName('S').AsSingle, 0);
     AssertEquals('ftBCD read back', 12.34, lDS.FieldByName('B').AsCurrency, 0);
     AssertEquals('ftFmtBCD read back', '1234.5678', BCDToStr(lDS.FieldByName('M').AsBCD, XMLFormatSettingsForTest));
+  finally
+    DefaultFormatSettings := lSaved;
+    lDS.Free;
+    lStream.Free;
+  end;
+end;
+
+
+procedure TTestSpecificTBufDataset.TestTimeStreamingXMLLocale;
+
+var
+  lDS: TBufDataset;
+  lStream: TStringStream;
+  lSaved: TFormatSettings;
+  lDate, lTime: TDateTime;
+
+begin
+  lDate := EncodeDate(2024, 2, 29);
+  lTime := EncodeTime(13, 14, 15, 167);
+  lSaved := DefaultFormatSettings;
+  lStream := TStringStream.Create('');
+  lDS := TBufDataset.Create(nil);
+  try
+    DefaultFormatSettings.TimeSeparator := '.';
+    lDS.FieldDefs.Add('T', ftTime);
+    lDS.FieldDefs.Add('DT', ftDateTime);
+    lDS.CreateDataset;
+    lDS.AppendRecord([lTime, lDate + lTime]);
+    lDS.SaveToStream(lStream, dfXML);
+    lDS.Close;
+    CheckTrue(Pos('T="13:14:15.167"', lStream.DataString) > 0, 'ftTime is written with a ":" time separator');
+    CheckTrue(Pos('DT="20240229T13:14:15.167"', lStream.DataString) > 0, 'ftDateTime is written with a ":" time separator');
+    lStream.Position := 0;
+    lDS.LoadFromStream(lStream, dfXML);
+    AssertEquals('ftTime read back', lTime, lDS.FieldByName('T').AsDateTime, 1E-9);
+    AssertEquals('ftDateTime read back', lDate + lTime, lDS.FieldByName('DT').AsDateTime, 1E-9);
   finally
     DefaultFormatSettings := lSaved;
     lDS.Free;

@@ -55,6 +55,7 @@ interface
 uses
 {$IFDEF FPC_DOTTEDUNITS}
   {$IFNDEF VER3_2}
+  System.Types,
   system.timespan,
   {$ENDIF}
   {$IFDEF UNIX}
@@ -68,6 +69,7 @@ uses
 
 {$ELSE FPC_DOTTEDUNITS}
   {$IFNDEF VER3_2}
+  Types,
   system.timespan,
   {$ENDIF}
   {$IFDEF UNIX}
@@ -99,8 +101,19 @@ type
    ELockException = Class(ESyncObjectException);
    ELockRecursionException = Class(ESyncObjectException);
 
+{$IFDEF VER3_2}
    TWaitResult = (wrSignaled, wrTimeout, wrAbandoned, wrError);
+{$ELSE}
+   TWaitResult = {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}Types.TWaitResult;
 
+const
+   wrSignaled = TWaitResult.wrSignaled;
+   wrTimeout = TWaitResult.wrTimeout;
+   wrAbandoned = TWaitResult.wrAbandoned;
+   wrError = TWaitResult.wrError;
+
+type
+{$ENDIF}
    TSynchroObject = class(TObject)
       procedure Acquire;virtual;
       procedure Release;virtual;

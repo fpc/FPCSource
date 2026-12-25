@@ -61,6 +61,7 @@ Type
     LinkTypeSetExplicitly : boolean;
     LinkerSetExplicitly : boolean;
     MemoryModelSetExplicitly : boolean;
+    SeparateDbgFileSetExplicitly : boolean;
     Constructor Create;
     Destructor Destroy;override;
     procedure WriteLogo;
@@ -2351,6 +2352,7 @@ begin
   FPUSetExplicitly:=false;
   CPUSetExplicitly:=false;
   OptCPUSetExplicitly:=false;
+  SeparateDbgFileSetExplicitly:=false;
   FileLevel:=0;
   Quickinfo:='';
   ParaIncludeCfgPath:=TSearchPathList.Create;
@@ -4290,6 +4292,7 @@ begin
          include(init_settings.globalswitches,cs_link_pthread);
        'g' :
          begin
+           SeparateDbgFileSetExplicitly:=true;
            If UnsetBool(More, j, opt, false) then
              exclude(init_settings.globalswitches,cs_link_separate_dbg_file)
            else
@@ -5356,6 +5359,15 @@ begin
      ) and
      not(cs_link_separate_dbg_file in init_settings.globalswitches) then
     exclude(init_settings.globalswitches,cs_link_strip);
+
+  { the linker does not copy dwarf debug info into the binary on Darwin, so the
+    line info unit needs a dSYM bundle; this must be done after handling
+    cs_link_strip, as -gl alone shall not cause the binary to be stripped }
+  if (target_info.system in systems_darwin) and
+     (cs_use_lineinfo in init_settings.globalswitches) and
+     not(option.SeparateDbgFileSetExplicitly) and
+     (target_dbg.id in [dbg_dwarf2,dbg_dwarf3,dbg_dwarf4,dbg_dwarf5]) then
+    include(init_settings.globalswitches,cs_link_separate_dbg_file);
 
   { choose a reasonable tls model }
   if (tf_section_threadvars in target_info.flags) and (init_settings.tlsmodel=tlsm_none) then

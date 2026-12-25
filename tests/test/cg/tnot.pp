@@ -62,6 +62,20 @@ begin
     writeln('Passed!');
 end;
 
+{ the result of the not is compared directly, i.e. without storing it before,
+  so its upper bits must be correctly sign/zero extended }
+procedure testsmallints(s8: shortint; u8: byte; s16: smallint; u16: word);
+begin
+  Write('not shortint should be 90...');
+  test(ord((not s8)=90),1);
+  Write('not byte should be $5A...');
+  test(ord((not u8)=$5A),1);
+  Write('not smallint should be 23130...');
+  test(ord((not s16)=23130),1);
+  Write('not word should be $5A5A...');
+  test(ord((not u16)=$5A5A),1);
+end;
+
 const
   lb = longbool(false);
 
@@ -98,6 +112,9 @@ Begin
    longres := not getintres;
    Write('Value should be $8080...');
    test(longres, $FFFF8080);
+
+   WriteLn('------------------------- 8/16 BIT INTEGERS ------------------------------');
+   testsmallints(-91,$A5,-23131,$A5A5);
 
    WriteLn('----------------------------- BOOLEAN -----------------------------------');
 

@@ -692,12 +692,9 @@ end;
 
 function TGZipDecompressionStream.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
 begin
-  // accept Seek(0, soBeginning) if nothing read yet
-  // this is needed for the TStream.CopyFrom() method
-  if (Offset = 0) and (Origin = TSeekOrigin.soBeginning) and (FUncompressedSize = 0) then
-    Result := 0
-  else
-    Result := inherited Seek(Offset, Origin);
+  // Forward only, other positions raise an exception.
+  FakeSeekForward(Offset, Origin, FDecompressionStream.Position);
+  Result := FDecompressionStream.Position;
 end;
 
 end.

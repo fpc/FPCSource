@@ -24,6 +24,8 @@ type
     procedure TestSeekBackRefused;
     // Reads at the end of the data: the source is not read again.
     procedure TestReadAtEnd;
+    // Seeks in a TGZipDecompressionStream, which is possible forward only.
+    procedure TestGZipSeek;
   end;
 
 implementation
@@ -321,6 +323,73 @@ begin
     AssertEquals('Bytes read at the end, with bytes behind',0,lDecoder.Read(lRead[0],1));
     AssertEquals('Compression rate',lRate,lDecoder.get_compressionrate,0);
   finally
+    lDecoder.Free;
+    lCompressed.Free;
+  end;
+end;
+
+
+procedure TTestZStream.TestGZipSeek;
+
+const
+  cText = 'test me test me';
+
+var
+  lCompressed, lCopy: TMemoryStream;
+  lEncoder: TGZipCompressionStream;
+  lDecoder: TGZipDecompressionStream;
+  lText: AnsiString;
+
+  procedure CheckRefused(const aName: string; aOffset: Int64; aOrigin: TSeekOrigin; aPosition: Int64);
+
+  var
+    lRaised: Boolean;
+
+  begin
+    lRaised:=False;
+    try
+      lDecoder.Seek(aOffset,aOrigin);
+    except
+      on EStreamError do
+        lRaised:=True;
+    end;
+    AssertTrue(aName+' raises EStreamError',lRaised);
+    AssertEquals(aName+': position',aPosition,lDecoder.Position);
+  end;
+
+begin
+  lText:=cText;
+  lDecoder:=nil;
+  lCopy:=nil;
+  lCompressed:=TMemoryStream.Create;
+  try
+    lEncoder:=TGZipCompressionStream.Create(lCompressed);
+    try
+      lEncoder.WriteBuffer(lText[1],Length(lText));
+    finally
+      lEncoder.Free;
+    end;
+    lCompressed.Position:=0;
+    lDecoder:=TGZipDecompressionStream.Create(lCompressed);
+    AssertEquals('Position at the start',0,lDecoder.Position);
+    AssertEquals('First byte',Ord('t'),lDecoder.ReadByte);
+    AssertEquals('Position after one byte',1,lDecoder.Position);
+    lDecoder.Position:=5;
+    AssertEquals('Position after a seek forward',5,lDecoder.Position);
+    CheckRefused('Back to the start',0,soBeginning,5);
+    CheckRefused('One byte back',-1,soCurrent,5);
+    CheckRefused('The end',0,soEnd,5);
+    AssertEquals('Byte after a seek forward',Ord('m'),lDecoder.ReadByte);
+    AssertEquals('Seek to the last position',Length(lText),lDecoder.Seek(Length(lText),soBeginning));
+    CheckRefused('Behind the last position',1,soCurrent,Length(lText));
+    FreeAndNil(lDecoder);
+    lCompressed.Position:=0;
+    lDecoder:=TGZipDecompressionStream.Create(lCompressed);
+    lCopy:=TMemoryStream.Create;
+    AssertEquals('Bytes copied',Length(lText),lCopy.CopyFrom(lDecoder,0));
+    AssertTrue('Data copied',CompareMem(@lText[1],lCopy.Memory,Length(lText)));
+  finally
+    lCopy.Free;
     lDecoder.Free;
     lCompressed.Free;
   end;

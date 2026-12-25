@@ -117,7 +117,7 @@ type
       destructor destroy; override;
   end;
 
-  TFontManager = class
+  TFontManager = class(TPersistent)
     private
       FTLib : PFT_Library;
       FList : TList;
@@ -215,6 +215,12 @@ Var
   {$ENDIF}
 
 implementation
+
+{$IFDEF DYNAMIC}
+var
+  // Serializes the first load of the FreeType library by concurrent managers.
+  LoadLock : TRTLCriticalSection;
+{$ENDIF}
 
 procedure FTError (Event:string; Err:integer);
 begin
@@ -336,8 +342,13 @@ begin
   FList := Tlist.Create;
   FPaths := TStringList.Create;
 {$IFDEF DYNAMIC}
-  if Pointer(FT_Init_FreeType)=Nil then
-    InitializeFreetype();
+  EnterCriticalSection(LoadLock);
+  try
+    if Pointer(FT_Init_FreeType)=Nil then
+      InitializeFreetype();
+  finally
+    LeaveCriticalSection(LoadLock);
+  end;
 {$ENDIF}
   r := FT_Init_FreeType(FTLib);
   if r <> 0  then
@@ -1090,4 +1101,12 @@ initialization
   {$ifdef WINDOWS}
   SetWindowsFontPath;
   {$endif}
+  {$IFDEF DYNAMIC}
+  InitCriticalSection(LoadLock);
+  {$ENDIF}
+
+finalization
+  {$IFDEF DYNAMIC}
+  DoneCriticalSection(LoadLock);
+  {$ENDIF}
 end.

@@ -1,5 +1,5 @@
 { %skiptarget=$nosharedlib,os2 }
-{ %opt=-gl -O- win32,win64%-WN }
+{ %opt=-gl -O- win32,win64%-WN darwin%-Xg }
 { %delopt=-XX }
 { %norun }
 library tlib1a;

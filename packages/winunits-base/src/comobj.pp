@@ -1856,13 +1856,20 @@ HKCR
       end;
 
     constructor TAutoIntfObject.Create(TypeLib: ITypeLib; const Guid: TGuid);
+      var
+        Count: longint;
       begin
 {$ifdef DEBUG_COM}
          if printcom then
         WriteLn('TAutoIntfObject.Create: ', GUIDToString(Guid));
 {$endif}
         OleCheck(TypeLib.GetTypeInfoOfGuid(Guid, fTypeInfo));
+        Count := RefCount;
         OleCheck(QueryInterface(Guid, fInterfacePointer));
+        { a reference the object holds on itself would keep it alive for ever. The
+          interface can also be one of another object, by delegation: that one is kept }
+        if RefCount > Count then
+          _Release;
       end;
 
     { TAutoObject }

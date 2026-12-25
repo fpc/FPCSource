@@ -3102,7 +3102,12 @@ implementation
 
     procedure hidesym(sym:TSymEntry);
       begin
-        sym.realname:='$hidden'+sym.realname;
+        { units can still be found by compiler generated code, see searchsym,
+          so their name must not depend on the case used in the source }
+        if tsym(sym).typ=unitsym then
+          sym.realname:='$hidden'+sym.name
+        else
+          sym.realname:='$hidden'+sym.realname;
         tsym(sym).visibility:=vis_hidden;
       end;
 
@@ -3680,7 +3685,9 @@ implementation
       begin
         case s[1] of
           internal_macro_escape_unit_namespace_name:
-            result:=searchsym_maybe_with_symoption(copy(s,2,length(s)-1),srsym,srsymtable,[ssf_unit_or_namespace_only],sp_none)
+            { the unit might be hidden by another symbol with the same name, see hidesym }
+            result:=searchsym_maybe_with_symoption(copy(s,2,length(s)-1),srsym,srsymtable,[ssf_unit_or_namespace_only],sp_none) or
+              searchsym_maybe_with_symoption('hidden'+copy(s,2,length(s)-1),srsym,srsymtable,[ssf_unit_or_namespace_only],sp_none);
           else
             result:=searchsym_maybe_with_symoption(s,srsym,srsymtable,[],sp_none);
         end

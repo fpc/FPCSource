@@ -53,6 +53,7 @@ type
   public
     constructor Create(aOwner : TComponent); override;
     destructor Destroy; override;
+    procedure BeforeDestruction; override;
     procedure Change; virtual;
     procedure BeginUpdate;
     procedure EndUpdate;
@@ -110,7 +111,11 @@ procedure TBaseImageList.AddLink(aLink: TImageLink);
 begin
   if Not assigned(aLink) then
     exit;
-  FList.Add(aLink);
+  if Assigned(aLink.FImages) and (aLink.FImages<>Self) then
+    aLink.FImages.FList.Remove(aLink);
+  if FList.IndexOf(aLink)<0 then
+    FList.Add(aLink);
+  aLink.FImages:=Self;
 end;
 
 procedure TBaseImageList.DeleteLink(aLink: TImageLink);
@@ -119,17 +124,17 @@ begin
   if not Assigned(aLink) then
     exit;
   FList.Remove(aLink);
-  aLink.FImages:=Nil;
+  if aLink.FImages=Self then
+    aLink.FImages:=Nil;
 end;
 
 
 function TBaseImageList.LinkContains(const aLink: TImageLink; const aStartIndex: Integer): Boolean;
 
 begin
-  Result:=False;
-  if (aStartIndex<0) or (aStartIndex>=LinkCount) then
-    exit;
-  Result:=FList.IndexOf(aLink)>=aStartIndex;
+  { aStartIndex only says where the link probably is }
+  Result:=((aStartIndex>=0) and (aStartIndex<FList.Count) and (FList[aStartIndex]=Pointer(aLink)))
+          or (FList.IndexOf(aLink)>=0);
 end;
 
 
@@ -178,9 +183,30 @@ end;
 destructor TBaseImageList.Destroy;
 
 begin
+  { the components that are told in here that the list goes can still add and
+    delete links }
+  inherited Destroy;
   ClearList;
   FreeAndNil(FList);
-  inherited Destroy;
+end;
+
+
+procedure TBaseImageList.BeforeDestruction;
+
+var
+  aIndex : Integer;
+
+begin
+  { tell the links while the list is still complete. A link that is told can
+    remove others }
+  aIndex:=FList.Count;
+  While aIndex>0 do
+    begin
+    Dec(aIndex);
+    if aIndex<FList.Count then
+      TImageLink(FList[aIndex]).Images:=Nil;
+    end;
+  inherited BeforeDestruction;
 end;
 
 

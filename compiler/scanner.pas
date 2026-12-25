@@ -1155,6 +1155,7 @@ type
     class function try_parse_number(const s:string):texprvalue; static;
     class function try_parse_real(const s:string):texprvalue; static;
     function evaluate(v:texprvalue;op:ttoken):texprvalue;
+    procedure typecast(todef:tdef);
     procedure error(expecteddef, place: string);
     function isBoolean: Boolean;
     function isInt: Boolean;
@@ -1227,6 +1228,19 @@ type
           begin
             new(pguid(value.valueptr));
             pguid(value.valueptr)^:=pguid(c.value.valueptr)^;
+          end;
+        { pointers are handled like ordinals, only def tells the difference }
+        constnil:
+          begin
+            consttyp:=constord;
+            value.valueord:=0;
+            def:=voidpointertype;
+          end;
+        constpointer:
+          begin
+            consttyp:=constord;
+            value.valueord:=c.value.valueordptr;
+            def:=voidpointertype;
           end;
         else
           value:=c.value;
@@ -1348,7 +1362,9 @@ type
                   (is_ordinal(v.def) or is_fpu(v.def)) and
                   (is_ordinal(def) or is_fpu(def))
                 ) or
-                (is_stringlike(v.def) and is_stringlike(def));
+                (is_stringlike(v.def) and is_stringlike(def)) or
+                ((v.def.typ=pointerdef) and (def.typ=pointerdef) and
+                 (op in [_EQ,_NE,_LT,_GT,_GTE,_LTE]));
         if not result then
           Message2(type_e_incompatible_types,def.typename,v.def.typename);
       end;
@@ -1477,7 +1493,8 @@ type
           end
         else if check_compatible then
           begin
-            if (is_ordinal(def) and is_ordinal(v.def)) then
+            if (is_ordinal(def) and is_ordinal(v.def)) or
+               (def.typ=pointerdef) then
               begin
                 lv:=value.valueord;
                 rv:=v.value.valueord;
@@ -1586,6 +1603,22 @@ type
         else
           result:=texprvalue.create_error;
       end;
+    end;
+
+  procedure texprvalue.typecast(todef:tdef);
+    begin
+      { consttyp of pointers is constord as well }
+      if (consttyp=constord) and is_ordinal(todef) then
+        adaptrange(todef,value.valueord,rc_explicit)
+      else if (consttyp=constord) and (todef.typ=pointerdef) then
+        adaptrange(ptruinttype,value.valueord,rc_explicit)
+      { no follow-up error for error values }
+      else if consttyp<>constnone then
+        begin
+          Message2(type_e_incompatible_types,def.typename,todef.typename);
+          exit;
+        end;
+      def:=todef;
     end;
 
   procedure texprvalue.error(expecteddef, place: string);
@@ -2438,6 +2471,16 @@ type
                                           result:=texprvalue.create_int(tenumsym(srsym).value);
                                         end;
                                     end;
+                                  typesym:
+                                    { type cast }
+                                    if current_scanner.preproc_token=_LKLAMMER then
+                                      begin
+                                        result.free;
+                                        preproc_consume(_LKLAMMER);
+                                        result:=preproc_sub_expr(opcompare,eval);
+                                        preproc_consume(_RKLAMMER);
+                                        result.typecast(ttypesym(srsym).typedef);
+                                      end;
                                   else
                                     ;
                                 end;
@@ -2460,7 +2503,8 @@ type
                               preproc_consume(_LKLAMMER);
                               current_scanner.skipspace;
 
-                              result:=preproc_factor(false);
+                              result.free;
+                              result:=preproc_sub_expr(opcompare,false);
                               if current_scanner.preproc_token =_RKLAMMER then
                                 preproc_consume(_RKLAMMER)
                               else

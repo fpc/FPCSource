@@ -6,6 +6,7 @@ program testrunner.rtlgenerics;
 {$mode objfpc}{$H+}
 
 uses
+  {$ifdef unix}cthreads,{$endif}
   consoletestrunner,
   tests.generics.bugs,
   tests.generics.hashmaps,
@@ -15,6 +16,7 @@ uses
   tests.generics.sets,
   tests.generics.queue,
   tests.generics.stack,
+  tests.generics.threadedqueue,
   tests.generics.dictionary,
   tests.generics.dictionary2
   ;

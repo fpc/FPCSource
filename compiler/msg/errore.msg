@@ -4679,7 +4679,7 @@ P*2WT_Specify MPW tool type application (Classic Mac OS)
 **2XD_Try to link units dynamically      (defines FPC_LINK_DYNAMIC)
 **2Xe_Use external linker
 **2Xf_Substitute pthread library name for linking (BSD)
-**2Xg_Create debuginfo in a separate file and add a debuglink section to executable
+**2Xg_Create debuginfo in a separate file and add a debuglink section to executable (default for -gl on Darwin)
 **2Xi_Use internal linker
 L*2XlS<x>_LLVM utilities suffix (e.g. -7 in case clang is called clang-7)
 W*2XlS<x>_LLVM utilities suffix (e.g. -17 in case llvm-mc is called llvm-mc-17)

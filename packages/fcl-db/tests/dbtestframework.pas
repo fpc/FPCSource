@@ -40,6 +40,7 @@ uses
   TestSpecificTMemDataset,
   TestDBExport,
   tccsvdataset,
+  tcsqldblib,
   testsqlscript,
   testdddiff,
   testddutils,

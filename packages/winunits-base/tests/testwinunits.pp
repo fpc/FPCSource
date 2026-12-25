@@ -6,7 +6,7 @@ program testwinunits;
 {$mode objfpc}{$H+}
 
 uses
-  consoletestrunner, utcdispvariant, utctypelibimport, utctypelibidxprop, utcactivexexports, utcbcrypt, utcwmpointer;
+  consoletestrunner, utcdispvariant, utctypelibimport, utctypelibidxprop, utcactivexexports, utcbcrypt, utcwmpointer, utcautointf;
 
 var
   Application: TTestRunner;

@@ -1,6 +1,6 @@
 { %OPT=-O3 }
 { tests merged constant stores, store to load forwarding, folding of
-  (x op c1) op c2, folding of sign extensions into shifted operands and the
+  (x op c1) op c2, folding of sign and zero extensions into operands and the
   removal of register copies by swapping registers }
 {$mode objfpc}
 {$Q-}
@@ -500,10 +500,52 @@ procedure testshifts;
     check((b[0]=-5) and (b[1]=25) and (b[2]=-5) and (b[3]=13),98);
   end;
 
+var
+  gq: qword;
+
+procedure addtogq(a,b: qword); noinline;
+  begin
+    gq:=gq+a+b;
+  end;
+
+{ the zero extended value is used by both operands of the addition, so it must
+  not be folded into only one of them }
+function doubleext(a: longword): qword; noinline;
+  var
+    q: qword;
+  begin
+    addtogq(1,2);
+    q:=a;
+    addtogq(q+q,q-q);
+    result:=qword(a)+qword(a)+gq;
+  end;
+
+{ the subtrahend is a constant loaded by a mov and not a zero extended register }
+{$push}
+{$optimization noconstprop}
+function subconst: boolean; noinline;
+  var
+    a,b: longword;
+  begin
+    a:=$80000000;
+    b:=$7fffffff;
+    result:=a-b=1;
+  end;
+{$pop}
+
+procedure testextensions;
+  begin
+    gq:=0;
+    check(doubleext(4)=19,93);
+    check(gq=11,94);
+    check(subconst,95);
+  end;
+
 begin
   teststores;
   testforwarding;
   testfolding;
   testshifts;
+  testextensions;
   writeln('ok');
 end.

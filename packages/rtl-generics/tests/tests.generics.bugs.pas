@@ -48,9 +48,40 @@ type
     Procedure TestHashMapIStringComparer;
     Procedure TestListBinarySearchInsertIndex;
     Procedure TestListBinarySearchEmpty;
+    Procedure TestToArrayWithoutEnumerator;
   end;
 
 implementation
+
+type
+  ENoEnumerator = class(Exception);
+
+  TNoEnumerator = class(TEnumerable<Integer>)
+  protected
+    function DoGetEnumerator: TEnumerator<Integer>; override;
+  public
+    function ToArrayOf(ACount: SizeInt): TArray<Integer>;
+  end;
+
+{ leaves something other than nil where the next routine has its variables }
+procedure FillStack;
+var
+  Filler: array[0..4095] of Byte;
+begin
+  FillChar(Filler, SizeOf(Filler), $11);
+end;
+
+function TNoEnumerator.DoGetEnumerator: TEnumerator<Integer>;
+begin
+  Result := nil;
+  raise ENoEnumerator.Create('no enumerator');
+end;
+
+function TNoEnumerator.ToArrayOf(ACount: SizeInt): TArray<Integer>;
+begin
+  FillStack;
+  Result := ToArrayImpl(ACount);
+end;
 
 { TTestBugs }
 
@@ -247,6 +278,35 @@ begin
     AssertEquals('BinarySearch in empty list with capacity gives index 0', 0, Idx);
   finally
     List.Free;
+  end;
+end;
+
+procedure TTestBugs.TestToArrayWithoutEnumerator;
+{ the exception of GetEnumerator has to come out of ToArray, and nothing that
+  was never created may be freed }
+var
+  Source: TNoEnumerator;
+  Seen: string;
+begin
+  Source := TNoEnumerator.Create;
+  try
+    Seen := '';
+    try
+      FillStack;
+      Source.ToArray;
+    except
+      on E: Exception do
+        Seen := 'ToArray: ' + E.ClassName;
+    end;
+    try
+      Source.ToArrayOf(2);
+    except
+      on E: Exception do
+        Seen := Seen + ', ToArrayImpl: ' + E.ClassName;
+    end;
+    AssertEquals('ToArray: ENoEnumerator, ToArrayImpl: ENoEnumerator', Seen);
+  finally
+    Source.Free;
   end;
 end;
 

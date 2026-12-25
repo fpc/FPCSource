@@ -704,6 +704,29 @@ begin
   // empty stub
 end;
 
+procedure TDataSet.GetDetailDataSets(List: TList);
+
+var
+  i, j: Integer;
+  lSource: TDataSource;
+  lDetail: TDataSet;
+
+begin
+  List.Clear;
+  for i:=MyDataSourceCount-1 downto 0 do
+    begin
+    lSource:=MyDataSources[i];
+    for j:=lSource.DataLinkCount-1 downto 0 do
+      if lSource.DataLink[j] is TDetailDataLink then
+        begin
+        lDetail:=TDetailDataLink(lSource.DataLink[j]).DetailDataSet;
+        // A nested dataset belongs to its DataSetField
+        if Assigned(lDetail) and (lDetail.DataSetField=nil) then
+          List.Add(lDetail);
+        end;
+    end;
+end;
+
 function TDataSet.GetFieldData(Field: TField; Buffer: Pointer): Boolean;
 
 begin
@@ -760,19 +783,43 @@ begin
     if Field.DataSize <= dsMaxStringSize then
       begin
       Result := GetfieldData(Field, @AStatBuffer);
-      if Result then DataConvert(Field,@AStatBuffer,Buffer,False);
+      if Result and Assigned(Buffer) then DataConvert(Field,@AStatBuffer,Buffer,False);
       end
     else
       begin
       GetMem(ADynBuffer,Field.DataSize);
       try
         Result := GetfieldData(Field, ADynBuffer);
-        if Result then DataConvert(Field,ADynBuffer,Buffer,False);
+        if Result and Assigned(Buffer) then DataConvert(Field,ADynBuffer,Buffer,False);
       finally
         FreeMem(ADynBuffer);
         end;
       end;
     end;
+end;
+
+function TDataSet.GetFieldData(Field: TField; var Buffer: TValueBuffer): Boolean;
+
+begin
+  Result:=GetFieldData(Field,Pointer(Buffer));
+end;
+
+function TDataSet.GetFieldData(Field: TField; var Buffer: TValueBuffer; NativeFormat: Boolean): Boolean;
+
+begin
+  Result:=GetFieldData(Field,Pointer(Buffer),NativeFormat);
+end;
+
+procedure TDataSet.SetFieldData(Field: TField; Buffer: TValueBuffer);
+
+begin
+  SetFieldData(Field,Pointer(Buffer));
+end;
+
+procedure TDataSet.SetFieldData(Field: TField; Buffer: TValueBuffer; NativeFormat: Boolean);
+
+begin
+  SetFieldData(Field,Pointer(Buffer),NativeFormat);
 end;
 
 Function DateTimeRecToDateTime(DT: TFieldType; Data: TDateTimeRec): TDateTime;
@@ -831,7 +878,7 @@ Var
   ADynBuffer : PAnsiChar;
 
 begin
-  if NativeFormat then
+  if NativeFormat or not Assigned(Buffer) then
     SetFieldData(Field, Buffer)
   else
     begin

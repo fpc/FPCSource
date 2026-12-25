@@ -725,7 +725,7 @@ implementation
       success:=DoExec(BinStr,cmdstr,true,false);
       if (success and
           (extdbgbinstr<>'') and
-          (cs_link_nolink in current_settings.globalswitches)) then
+          not(cs_link_nolink in current_settings.globalswitches)) then
         success:=DoExec(extdbgbinstr,extdbgcmdstr,false,false);
 
     { Strip the library ? }

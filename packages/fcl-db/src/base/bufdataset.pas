@@ -606,7 +606,7 @@ type
     FUpdateBuffer   : TRecordsUpdateBuffer;
     FCurrentUpdateBuffer : integer;
     FAutoIncValue   : longint;
-    FAutoIncField   : TAutoIncField;
+    FAutoIncField   : TField;
     FIndexes        : TBufDataSetIndexDefs;
     FParser         : TBufDatasetParser;
     FFieldBufPositions : array of longint;
@@ -1665,9 +1665,9 @@ begin
     if FAutoIncValue>-1 then
     begin
       for i := 0 to Fields.Count-1 do
-        if Fields[i] is TAutoIncField then
+        if (Fields[i] is TAutoIncField) or (Fields[i] is TUnsignedAutoIncField) then
         begin
-          FAutoIncField := TAutoIncField(Fields[i]);
+          FAutoIncField := Fields[i];
           Break;
         end;
     end;

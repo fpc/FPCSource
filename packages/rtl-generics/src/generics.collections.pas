@@ -410,6 +410,59 @@ type
     property Duplicates: TDuplicates read FDuplicates write FDuplicates;
   end;
 
+  // A queue of a limited depth for several threads: a push waits for a free place and a pop for an item,
+  // each no longer than its time out in milliseconds; High(Cardinal) waits without a limit.
+  TThreadedQueue<T> = class
+  private type
+    // what the threads of one side wait for: the pushing ones for free places, the popping ones for items
+    TStock = record
+      Count: NativeInt;
+      Timeout: Cardinal;
+      Event: PRTLEvent;
+    end;
+  private
+    FBuffer: TArray<T>;
+    FFirst: NativeInt;
+    FPlaces: TStock;
+    FItems: TStock;
+    FLock: TRTLCriticalSection;
+    FShutDown: Boolean;
+    FTotalItemsPushed: UInt64;
+    FTotalItemsPopped: UInt64;
+    procedure Lock; inline;
+    procedure Unlock; inline;
+    function WaitFor(var AStock: TStock): Boolean;
+    procedure PassOn(var AStock: TStock);
+    procedure Add(var AStock: TStock; ACount: NativeInt);
+    // Both return the number of items in the queue afterwards
+    function Put(const AItem: T; out AOutcome: TWaitResult): NativeInt;
+    function Take(var AItem: T; out AOutcome: TWaitResult): NativeInt;
+  public
+    constructor Create(AQueueDepth: Integer = 10; PushTimeout: Cardinal = High(Cardinal); PopTimeout: Cardinal = High(Cardinal));
+    destructor Destroy; override;
+
+    // Adds ADelta places, or takes free ones away if it is negative
+    procedure Grow(ADelta: NativeInt);
+    // wrTimeout: no place became free in time. A queue that is shut down answers wrSignaled and does not take the item.
+    function PushItem(const AItem: T): TWaitResult; overload;
+    function PushItem(const AItem: T; out AQueueSize: NativeInt): TWaitResult; overload;
+    function PushItem(const AItem: T; out AQueueSize: Integer): TWaitResult; overload;
+    // wrTimeout: no item came in time. AItem is Default(T) where there is none.
+    function PopItem: T; overload;
+    function PopItem(out AQueueSize: NativeInt): T; overload;
+    function PopItem(out AQueueSize: Integer): T; overload;
+    function PopItem(out AQueueSize: NativeInt; var AItem: T): TWaitResult; overload;
+    function PopItem(out AQueueSize: Integer; var AItem: T): TWaitResult; overload;
+    function PopItem(var AItem: T): TWaitResult; overload;
+    // Ends every wait; the items in the queue can still be popped
+    procedure DoShutDown;
+
+    property QueueSize: NativeInt read FItems.Count;
+    property ShutDown: Boolean read FShutDown;
+    property TotalItemsPushed: UInt64 read FTotalItemsPushed;
+    property TotalItemsPopped: UInt64 read FTotalItemsPopped;
+  end;
+
   TQueue<T> = class(TCustomList<T>)
   public type
     TPointersEnumerator = class(TCustomPointersEnumerator<T, PT>)
@@ -1771,9 +1824,8 @@ begin
   Result := nil;
   SetLength(Result, ACount);
 
+  LEnumerator := GetEnumerator;
   try
-    LEnumerator := GetEnumerator;
-
     i := 0;
     while LEnumerator.MoveNext do
     begin
@@ -1795,6 +1847,7 @@ var
   LEnumerator: TEnumerator<T>;
   LBuffer: TList<T>;
 begin
+  LEnumerator := nil;
   LBuffer := TList<T>.Create;
   try
     LEnumerator := GetEnumerator;
@@ -2687,6 +2740,241 @@ begin
 {$ifdef FPC_HAS_FEATURE_THREADING}
   System.LeaveCriticalSection(FLock);
 {$endif}
+end;
+
+{ TThreadedQueue<T> }
+
+constructor TThreadedQueue<T>.Create(AQueueDepth: Integer; PushTimeout, PopTimeout: Cardinal);
+begin
+  inherited Create;
+{$ifdef FPC_HAS_FEATURE_THREADING}
+  InitCriticalSection(FLock);
+  FPlaces.Event := RTLEventCreate;
+  FItems.Event := RTLEventCreate;
+{$endif}
+  FPlaces.Timeout := PushTimeout;
+  FItems.Timeout := PopTimeout;
+  SetLength(FBuffer, AQueueDepth);
+  FPlaces.Count := AQueueDepth;
+end;
+
+destructor TThreadedQueue<T>.Destroy;
+begin
+  DoShutDown;
+{$ifdef FPC_HAS_FEATURE_THREADING}
+  RTLEventDestroy(FItems.Event);
+  RTLEventDestroy(FPlaces.Event);
+  DoneCriticalSection(FLock);
+{$endif}
+  inherited Destroy;
+end;
+
+procedure TThreadedQueue<T>.Lock;
+begin
+{$ifdef FPC_HAS_FEATURE_THREADING}
+  System.EnterCriticalSection(FLock);
+{$endif}
+end;
+
+procedure TThreadedQueue<T>.Unlock;
+begin
+{$ifdef FPC_HAS_FEATURE_THREADING}
+  System.LeaveCriticalSection(FLock);
+{$endif}
+end;
+
+// The lock is held; it is given up while the thread waits. Returns whether it did: PassOn has to follow then.
+function TThreadedQueue<T>.WaitFor(var AStock: TStock): Boolean;
+{$ifdef FPC_HAS_FEATURE_THREADING}
+var
+  LStart, LLeft: Int64;
+begin
+  // without an event there is no thread manager, and no other thread to wait for
+  Result := (AStock.Count <= 0) and not FShutDown and (AStock.Timeout > 0) and Assigned(AStock.Event);
+  if not Result then
+    Exit;
+
+  LStart := GetTickCount64;
+  LLeft := AStock.Timeout;
+  repeat
+    Unlock;
+    if AStock.Timeout = High(Cardinal) then
+      RTLEventWaitFor(AStock.Event)
+    else if LLeft > High(LongInt) then
+      RTLEventWaitFor(AStock.Event, High(LongInt))
+    else
+      RTLEventWaitFor(AStock.Event, LLeft);
+    Lock;
+    if AStock.Timeout <> High(Cardinal) then
+      LLeft := LStart + AStock.Timeout - Int64(GetTickCount64);
+  until (AStock.Count > 0) or FShutDown or (LLeft <= 0);
+end;
+{$else}
+begin
+  Result := False;
+end;
+{$endif}
+
+// The event wakes one thread, which resets it. That thread passes it on if there is something left for the next one.
+procedure TThreadedQueue<T>.PassOn(var AStock: TStock);
+begin
+{$ifdef FPC_HAS_FEATURE_THREADING}
+  if (AStock.Count > 0) or FShutDown then
+    RTLEventSetEvent(AStock.Event);
+{$endif}
+end;
+
+// The lock is held
+procedure TThreadedQueue<T>.Add(var AStock: TStock; ACount: NativeInt);
+begin
+{$ifdef FPC_HAS_FEATURE_THREADING}
+  if (AStock.Count <= 0) and (AStock.Count + ACount > 0) then
+    RTLEventSetEvent(AStock.Event);
+{$endif}
+  Inc(AStock.Count, ACount);
+end;
+
+procedure TThreadedQueue<T>.Grow(ADelta: NativeInt);
+var
+  LBuffer: TArray<T>;
+  i: NativeInt;
+begin
+  Lock;
+  try
+    if Length(FBuffer) + ADelta < FItems.Count then
+      raise EArgumentOutOfRangeException.CreateRes(@SArgumentOutOfRange);
+    SetLength(LBuffer, Length(FBuffer) + ADelta);
+    for i := 0 to FItems.Count - 1 do
+      LBuffer[i] := FBuffer[(FFirst + i) mod Length(FBuffer)];
+    FBuffer := LBuffer;
+    FFirst := 0;
+    Add(FPlaces, ADelta);
+  finally
+    Unlock;
+  end;
+end;
+
+function TThreadedQueue<T>.Put(const AItem: T; out AOutcome: TWaitResult): NativeInt;
+var
+  LWaited: Boolean;
+begin
+  Lock;
+  try
+    LWaited := WaitFor(FPlaces);
+    if FShutDown then
+      AOutcome := wrSignaled
+    else if FPlaces.Count > 0 then
+    begin
+      FBuffer[(FFirst + FItems.Count) mod Length(FBuffer)] := AItem;
+      Dec(FPlaces.Count);
+      Add(FItems, 1);
+      Inc(FTotalItemsPushed);
+      AOutcome := wrSignaled;
+    end
+    else
+      AOutcome := wrTimeout;
+    Result := FItems.Count;
+  finally
+    if LWaited then
+      PassOn(FPlaces);
+    Unlock;
+  end;
+end;
+
+function TThreadedQueue<T>.Take(var AItem: T; out AOutcome: TWaitResult): NativeInt;
+var
+  LWaited: Boolean;
+begin
+  // what it held is released before the lock is taken
+  AItem := Default(T);
+  Lock;
+  try
+    LWaited := WaitFor(FItems);
+    if FItems.Count > 0 then
+    begin
+      AItem := FBuffer[FFirst];
+      FBuffer[FFirst] := Default(T);
+      FFirst := (FFirst + 1) mod Length(FBuffer);
+      Dec(FItems.Count);
+      Add(FPlaces, 1);
+      Inc(FTotalItemsPopped);
+      AOutcome := wrSignaled;
+    end
+    else if FShutDown then
+      AOutcome := wrSignaled
+    else
+      AOutcome := wrTimeout;
+    Result := FItems.Count;
+  finally
+    if LWaited then
+      PassOn(FItems);
+    Unlock;
+  end;
+end;
+
+function TThreadedQueue<T>.PushItem(const AItem: T): TWaitResult;
+begin
+  Put(AItem, Result);
+end;
+
+function TThreadedQueue<T>.PushItem(const AItem: T; out AQueueSize: NativeInt): TWaitResult;
+begin
+  AQueueSize := Put(AItem, Result);
+end;
+
+function TThreadedQueue<T>.PushItem(const AItem: T; out AQueueSize: Integer): TWaitResult;
+begin
+  AQueueSize := Put(AItem, Result);
+end;
+
+function TThreadedQueue<T>.PopItem(var AItem: T): TWaitResult;
+begin
+  Take(AItem, Result);
+end;
+
+function TThreadedQueue<T>.PopItem(out AQueueSize: NativeInt; var AItem: T): TWaitResult;
+begin
+  AQueueSize := Take(AItem, Result);
+end;
+
+function TThreadedQueue<T>.PopItem(out AQueueSize: Integer; var AItem: T): TWaitResult;
+begin
+  AQueueSize := Take(AItem, Result);
+end;
+
+function TThreadedQueue<T>.PopItem: T;
+var
+  LOutcome: TWaitResult;
+begin
+  Take(Result, LOutcome);
+end;
+
+function TThreadedQueue<T>.PopItem(out AQueueSize: NativeInt): T;
+var
+  LOutcome: TWaitResult;
+begin
+  AQueueSize := Take(Result, LOutcome);
+end;
+
+function TThreadedQueue<T>.PopItem(out AQueueSize: Integer): T;
+var
+  LOutcome: TWaitResult;
+begin
+  AQueueSize := Take(Result, LOutcome);
+end;
+
+procedure TThreadedQueue<T>.DoShutDown;
+begin
+  Lock;
+  try
+    FShutDown := True;
+{$ifdef FPC_HAS_FEATURE_THREADING}
+    RTLEventSetEvent(FPlaces.Event);
+    RTLEventSetEvent(FItems.Event);
+{$endif}
+  finally
+    Unlock;
+  end;
 end;
 
 { TQueue<T>.TPointersEnumerator }

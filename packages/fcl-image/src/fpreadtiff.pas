@@ -331,6 +331,8 @@ begin
       if RegularSampleCnt<>1 then
         TiffError('palette images expect one sample per pixel, but found '+
           IntToStr(SampleCnt));
+      if (IFD.SampleFormat = TiffSampleFormatIEEEFloat) or (SampleBits[0] > 16) then
+        TiffError('Palette images require integer samples <= 16 bit');
 
       if IFD.ColorMap > 0 then
       begin
@@ -545,7 +547,9 @@ begin
       MinVal:=FMinSampleValue;
       MaxVal:=FMaxSampleValue;
       Range:=MaxVal-MinVal;
-      if Range<>0 then
+      if IsNan(FloatValue) then
+        FloatValue:=0
+      else if Range<>0 then
         FloatValue:=(FloatValue-MinVal)/Range
       else
         FloatValue:=0;
@@ -565,7 +569,9 @@ begin
       MinVal:=FMinSampleValue;
       MaxVal:=FMaxSampleValue;
       Range:=MaxVal-MinVal;
-      if Range<>0 then
+      if IsNan(FloatValue) then
+        FloatValue:=0
+      else if Range<>0 then
         FloatValue:=(FloatValue-MinVal)/Range
       else
         FloatValue:=0;
@@ -2937,6 +2943,7 @@ begin
   TableCount:=0;
   OldCode := NoCode;
   try
+    try
     repeat
       Code:=GetNextCode;
       //WriteLn('DecompressLZW Code=',Code);
@@ -2964,6 +2971,10 @@ begin
           Error('LZW code out of bounds');
       end;
     until false;
+    except
+      ReAllocMem(NewBuffer,0);
+      raise;
+    end;
   finally
     ClearTable;
   end;

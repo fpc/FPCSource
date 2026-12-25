@@ -63,6 +63,11 @@
         <IsPartOfProject Value="True"/>
         <UnitName Value="UTCWmPointer"/>
       </Unit>
+      <Unit>
+        <Filename Value="utcautointf.pp"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="UTCAutoIntf"/>
+      </Unit>
     </Units>
   </ProjectOptions>
   <CompilerOptions>

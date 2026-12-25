@@ -25,6 +25,7 @@ type
     FOS2EACount: Integer;
     FLastOS2EAName: AnsiString;
     FLastOS2EAData: TBytes;
+    FUnsafeZip: String;
     function TempFile(const aPrefix: String): String;
     procedure DoStartFile(Sender: TObject; const aFileName: AnsiString);
     procedure DoEndFile(Sender: TObject; const aRatio: Double);
@@ -51,6 +52,14 @@ type
     procedure AssertOS2PathHasEAs(const aPath: String);
     {$ENDIF}
     function ExaminedName(const aZipFile: String; aConvert: Boolean): String;
+    // Writes a zip of Unix entries aNames with contents aContents; entries in aLinks are symbolic links.
+    procedure WriteUnixZip(const aZipFile: String; const aNames, aContents: array of AnsiString;
+      const aLinks: array of Boolean);
+    // Extracts aZipFile into FTempDir/out, or into the current directory if aOutputPath is False.
+    procedure ExtractUnsafe(const aZipFile: String; aOutputPath: Boolean = True;
+      aAllowUnsafe: Boolean = False; aFlat: Boolean = False);
+    // Extracts the zip in FUnsafeZip into FTempDir/out.
+    procedure ExtractUnsafeZip;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -87,9 +96,28 @@ type
     procedure TestOS2EADeflated;
     { Rejects invalid, corrupt, or unsupported OS/2 extended attribute blocks with EZipError. }
     procedure TestOS2EAErrors;
+    procedure TestADotDotEntryRaises;
+    procedure TestADotDotEntryInsideTheOutputIsExtracted;
+    procedure TestAnAbsoluteEntryWithoutOutputPathRaises;
+    procedure TestAnAbsoluteEntryIsExtractedInsideTheOutputPath;
+    procedure TestAFlatDotDotEntryIsExtracted;
+    procedure TestAllowUnsafePathsExtractsOutside;
+    {$IFDEF UNIX}
+    procedure TestAnAbsoluteLinkTargetRaises;
+    procedure TestARelativeLinkTargetOutsideRaises;
+    procedure TestARelativeLinkTargetInsideIsCreated;
+    procedure TestALinkAndAnEntryBelowItRaise;
+    procedure TestAnEntryBelowAnExistingLinkRaises;
+    procedure TestAnExistingLinkInPlaceOfAnEntryIsReplaced;
+    {$ENDIF}
   end;
 
 implementation
+
+{$IFDEF UNIX}
+uses
+  BaseUnix;
+{$ENDIF}
 
 {$IFDEF OS2}
 uses
@@ -109,12 +137,14 @@ var
 
 begin
   lPath:=IncludeTrailingPathDelimiter(aDir);
-  if FindFirst(lPath+AllFilesMask,faAnyFile,lInfo)=0 then
+  if FindFirst(lPath+AllFilesMask,faAnyFile or faSymLink,lInfo)=0 then
     try
       repeat
         if (lInfo.Name='.') or (lInfo.Name='..') then
           Continue;
-        if (lInfo.Attr and faDirectory)<>0 then
+        if (lInfo.Attr and faSymLink)<>0 then
+          DeleteFile(lPath+lInfo.Name)
+        else if (lInfo.Attr and faDirectory)<>0 then
           DeleteTree(lPath+lInfo.Name)
         else
           DeleteFile(lPath+lInfo.Name);
@@ -1332,6 +1362,251 @@ begin
   WriteOS2EAZip(lZipFile,'badnext.bin',False,lBadEA,8);
   AssertOS2EAError('FEA2LIST overlapping oNextEntryOffset',lZipFile);
 end;
+
+
+procedure TTestZipper.WriteUnixZip(const aZipFile: String; const aNames, aContents: array of AnsiString;
+  const aLinks: array of Boolean);
+
+var
+  lZipper: TZipper;
+  lStreams: array of TStringStream;
+  lData: TBytes;
+  lFile: TFileStream;
+  lI, lEntry: Integer;
+  lMode: LongWord;
+
+begin
+  SetLength(lStreams,Length(aNames));
+  lZipper:=TZipper.Create;
+  try
+    lZipper.FileName:=aZipFile;
+    for lI:=0 to High(aNames) do
+      begin
+      lStreams[lI]:=TStringStream.Create(aContents[lI]);
+      lZipper.Entries.AddFileEntry(lStreams[lI],aNames[lI]);
+      end;
+    lZipper.ZipAllFiles;
+  finally
+    lZipper.Free;
+    for lI:=0 to High(lStreams) do
+      lStreams[lI].Free;
+  end;
+  lFile:=TFileStream.Create(aZipFile,fmOpenRead);
+  try
+    SetLength(lData,lFile.Size);
+    lFile.ReadBuffer(lData[0],Length(lData));
+  finally
+    lFile.Free;
+  end;
+  lEntry:=0;
+  for lI:=0 to Length(lData)-42 do
+    if (lData[lI]=$50) and (lData[lI+1]=$4B) and (lData[lI+2]=1) and (lData[lI+3]=2) then
+      begin
+      if aLinks[lEntry] then
+        lMode:=$A1FF
+      else
+        lMode:=$81A4;
+      lData[lI+5]:=OS_UNIX;
+      lData[lI+38]:=0;
+      lData[lI+39]:=0;
+      lData[lI+40]:=Byte(lMode);
+      lData[lI+41]:=Byte(lMode shr 8);
+      Inc(lEntry);
+      end;
+  AssertEquals('Central directory entries',Length(aNames),lEntry);
+  lFile:=TFileStream.Create(aZipFile,fmCreate);
+  try
+    lFile.WriteBuffer(lData[0],Length(lData));
+  finally
+    lFile.Free;
+  end;
+end;
+
+
+procedure TTestZipper.ExtractUnsafe(const aZipFile: String; aOutputPath, aAllowUnsafe, aFlat: Boolean);
+
+var
+  lUnZipper: TUnZipper;
+
+begin
+  ForceDirectories(FTempDir+'out');
+  lUnZipper:=TUnZipper.Create;
+  try
+    lUnZipper.FileName:=aZipFile;
+    if aOutputPath then
+      lUnZipper.OutputPath:=FTempDir+'out';
+    lUnZipper.AllowUnsafePaths:=aAllowUnsafe;
+    lUnZipper.Flat:=aFlat;
+    lUnZipper.UnZipAllFiles;
+  finally
+    lUnZipper.Free;
+  end;
+end;
+
+
+procedure TTestZipper.ExtractUnsafeZip;
+
+begin
+  ExtractUnsafe(FUnsafeZip);
+end;
+
+
+procedure TTestZipper.TestADotDotEntryRaises;
+
+begin
+  FUnsafeZip:=FTempDir+'dotdot.zip';
+  WriteUnixZip(FUnsafeZip,['../escaped.txt'],['outside'],[False]);
+  AssertException('An entry starting with ../ raises',EZipError,@ExtractUnsafeZip);
+  AssertFalse('The entry is not written outside the output path',FileExists(FTempDir+'escaped.txt'));
+end;
+
+
+procedure TTestZipper.TestADotDotEntryInsideTheOutputIsExtracted;
+
+begin
+  FUnsafeZip:=FTempDir+'dotdot.zip';
+  WriteUnixZip(FUnsafeZip,['a/../b.txt'],['inside'],[False]);
+  ExtractUnsafeZip;
+  AssertEquals('An entry whose .. stays inside the output path','inside',
+    ReadFileText(FTempDir+'out'+DirectorySeparator+'b.txt'));
+end;
+
+
+procedure TTestZipper.TestAnAbsoluteEntryWithoutOutputPathRaises;
+
+var
+  lZipFile: String;
+  lRaised: Boolean;
+
+begin
+  lZipFile:=FTempDir+'absolute.zip';
+  WriteUnixZip(lZipFile,[FTempDir+'absolute.txt'],['outside'],[False]);
+  lRaised:=False;
+  try
+    ExtractUnsafe(lZipFile,False);
+  except
+    on EZipError do
+      lRaised:=True;
+  end;
+  AssertTrue('An absolute entry without output path raises',lRaised);
+  AssertFalse('The absolute entry is not written',FileExists(FTempDir+'absolute.txt'));
+end;
+
+
+procedure TTestZipper.TestAnAbsoluteEntryIsExtractedInsideTheOutputPath;
+
+begin
+  FUnsafeZip:=FTempDir+'absolute.zip';
+  WriteUnixZip(FUnsafeZip,['/absolute.txt'],['inside'],[False]);
+  ExtractUnsafeZip;
+  AssertEquals('An absolute entry is placed below the output path','inside',
+    ReadFileText(FTempDir+'out'+DirectorySeparator+'absolute.txt'));
+end;
+
+
+procedure TTestZipper.TestAFlatDotDotEntryIsExtracted;
+
+begin
+  FUnsafeZip:=FTempDir+'flat.zip';
+  WriteUnixZip(FUnsafeZip,['../dir/flat.txt'],['inside'],[False]);
+  ExtractUnsafe(FUnsafeZip,True,False,True);
+  AssertEquals('Flat extraction keeps only the file name','inside',
+    ReadFileText(FTempDir+'out'+DirectorySeparator+'flat.txt'));
+end;
+
+
+procedure TTestZipper.TestAllowUnsafePathsExtractsOutside;
+
+begin
+  FUnsafeZip:=FTempDir+'dotdot.zip';
+  WriteUnixZip(FUnsafeZip,['../escaped.txt'],['outside'],[False]);
+  ExtractUnsafe(FUnsafeZip,True,True);
+  AssertEquals('AllowUnsafePaths extracts outside the output path','outside',
+    ReadFileText(FTempDir+'escaped.txt'));
+end;
+
+
+{$IFDEF UNIX}
+procedure TTestZipper.TestAnAbsoluteLinkTargetRaises;
+
+begin
+  ForceDirectories(FTempDir+'target');
+  FUnsafeZip:=FTempDir+'link.zip';
+  WriteUnixZip(FUnsafeZip,['lnk'],[FTempDir+'target'],[True]);
+  AssertException('A link to an absolute path raises',EZipError,@ExtractUnsafeZip);
+  AssertEquals('The link is not created','',fpReadLink(FTempDir+'out/lnk'));
+end;
+
+
+procedure TTestZipper.TestARelativeLinkTargetOutsideRaises;
+
+begin
+  FUnsafeZip:=FTempDir+'link.zip';
+  WriteUnixZip(FUnsafeZip,['sub/lnk'],['../../target'],[True]);
+  AssertException('A link to a path above the output path raises',EZipError,@ExtractUnsafeZip);
+  AssertEquals('The link is not created','',fpReadLink(FTempDir+'out/sub/lnk'));
+end;
+
+
+procedure TTestZipper.TestARelativeLinkTargetInsideIsCreated;
+
+begin
+  FUnsafeZip:=FTempDir+'link.zip';
+  WriteUnixZip(FUnsafeZip,['file.txt','sub/lnk'],['inside','../file.txt'],[False,True]);
+  ExtractUnsafeZip;
+  AssertEquals('A link to a path inside the output path is created','../file.txt',
+    fpReadLink(FTempDir+'out/sub/lnk'));
+  AssertEquals('The link leads to the file','inside',ReadFileText(FTempDir+'out/sub/lnk'));
+end;
+
+
+procedure TTestZipper.TestALinkAndAnEntryBelowItRaise;
+
+begin
+  FUnsafeZip:=FTempDir+'link.zip';
+  WriteUnixZip(FUnsafeZip,['dir/x.txt','lnk','lnk/y.txt'],['inside','dir','below'],[False,True,False]);
+  AssertException('An entry below a link of the archive raises',EZipError,@ExtractUnsafeZip);
+  AssertEquals('The link inside the output path is created','dir',fpReadLink(FTempDir+'out/lnk'));
+  AssertFalse('No file is written through the link',FileExists(FTempDir+'out/dir/y.txt'));
+end;
+
+
+procedure TTestZipper.TestAnEntryBelowAnExistingLinkRaises;
+
+begin
+  ForceDirectories(FTempDir+'out');
+  ForceDirectories(FTempDir+'target');
+  AssertEquals('The test link is created',0,fpSymlink(PAnsiChar(FTempDir+'target'),PAnsiChar(FTempDir+'out/lnk')));
+  FUnsafeZip:=FTempDir+'link.zip';
+  WriteUnixZip(FUnsafeZip,['lnk/x.txt'],['through'],[False]);
+  AssertException('An entry below an existing link raises',EZipError,@ExtractUnsafeZip);
+  AssertFalse('No file is written through the link',FileExists(FTempDir+'target/x.txt'));
+end;
+
+
+procedure TTestZipper.TestAnExistingLinkInPlaceOfAnEntryIsReplaced;
+
+var
+  lFile: TStringList;
+
+begin
+  ForceDirectories(FTempDir+'out');
+  lFile:=TStringList.Create;
+  try
+    lFile.Text:='keep';
+    lFile.SaveToFile(FTempDir+'victim.txt');
+  finally
+    lFile.Free;
+  end;
+  AssertEquals('The test link is created',0,fpSymlink(PAnsiChar(FTempDir+'victim.txt'),PAnsiChar(FTempDir+'out/f.txt')));
+  FUnsafeZip:=FTempDir+'replace.zip';
+  WriteUnixZip(FUnsafeZip,['f.txt'],['new'],[False]);
+  ExtractUnsafeZip;
+  AssertEquals('The file the link led to is kept','keep'+LineEnding,ReadFileText(FTempDir+'victim.txt'));
+  AssertEquals('The link is no longer there','',fpReadLink(FTempDir+'out/f.txt'));
+  AssertEquals('The entry is written in place of the link','new',ReadFileText(FTempDir+'out/f.txt'));
+end;
+{$ENDIF}
 
 
 initialization

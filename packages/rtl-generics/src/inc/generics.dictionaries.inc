@@ -302,9 +302,8 @@ begin
   Result := nil;
   SetLength(Result, GetCount);
 
+  LEnumerator := GetEnumerator;
   try
-    LEnumerator := GetEnumerator;
-
     i := 0;
     while LEnumerator.MoveNext do
     begin
@@ -1509,9 +1508,8 @@ var
 begin
   SetLength(Result, GetCount);
 
+  LEnumerator := GetEnumerator;
   try
-    LEnumerator := GetEnumerator;
-
     i := 0;
     while LEnumerator.MoveNext do
     begin

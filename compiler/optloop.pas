@@ -46,7 +46,7 @@ unit optloop;
 {$endif i386}
       verbose,
       symbase,symconst,symdef,symsym,symtype,
-      defutil,
+      defutil,defcmp,
       nutils,
       nadd,nbas,nflw,ncon,ninl,ncal,nld,nmem,ncnv,
       ncgmem,
@@ -252,8 +252,10 @@ unit optloop;
         result:=false;
         for i:=0 to ninductions-1 do
           begin
-            { do we already maintain one expression? }
-            if inductions[i].expr.isequal(n) then
+            { do we already maintain one expression? isequal does not compare the
+              result type: i*7 might be calculated with 32 and with 64 bit in the same loop }
+            if inductions[i].expr.isequal(n) and
+              equal_defs(inductions[i].expr.resultdef,n.resultdef) then
               begin
                 case n.nodetype of
                   muln:
