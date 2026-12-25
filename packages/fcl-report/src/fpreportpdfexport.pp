@@ -54,6 +54,7 @@ type
     FOutlineExpandLevel: Integer;
     FOutlineItems: array of TPDFOutlineItem;
     FOutlineLevels: array of Integer;
+    FPageCount: Integer;
   protected
     procedure   AddOutlineEntry(const APageIndex: Integer; const ABand: TFPReportCustomBand); virtual;
     procedure   RenderElement(pg: TPDFPage; ABand: TFPReportCustomBand; el: TFPReportElement); virtual;
@@ -61,6 +62,8 @@ type
     procedure   DoExecute(const ARTObjects: TFPList); override;
     procedure   SetupPDFDocument; virtual;
     procedure   RenderFrame(const APage: TPDFPage; const ABand: TFPReportCustomBand; const AFrame: TFPReportFrame; const APos: TPDFCoord; const AWidth, AHeight: TFPReportUnits); virtual;
+    // A link '#page:N' (N from 1) jumps to page N, any other value is an external URI
+    procedure   AddLink(const APage: TPDFPage; const APosX, APosY, AWidth, AHeight: TFPReportUnits; const ALink: String); virtual;
     procedure   RenderHyperlink(const APage: TPDFPage; const AOffsetX, AOffsetY: TFPReportUnits; const AElement: TFPReportElement); virtual;
     procedure   RenderMemo(const APage: TPDFPage; const ABand: TFPReportCustomBand; const AMemo: TFPReportCustomMemo); virtual;
     procedure   RenderShape(const APage: TPDFPage; const ABand: TFPReportCustomBand; const AShape: TFPReportCustomShape); virtual;
@@ -333,7 +336,7 @@ begin
     if txtblk is TFPHTTPTextBlock then
     begin
 {$IFDEF PDF_HASEXTERNALLINK}
-      APage.AddExternalLink(lPt1.X + txtblk.Pos.Left, lYPos, txtblk.Width, txtblk.Height, TFPHTTPTextBlock(txtblk).URL);
+      AddLink(APage, lPt1.X + txtblk.Pos.Left, lYPos, txtblk.Width, txtblk.Height, TFPHTTPTextBlock(txtblk).URL);
 {$ENDIF}
     end;
   end;
@@ -772,6 +775,7 @@ var
   lPDFPaper: TPDFPaper;
 
 begin
+  FPageCount:=ARTObjects.Count;
   SetupPDFDocument;
   SetLength(FOutlineItems,0);
   SetLength(FOutlineLevels,0);
@@ -865,8 +869,28 @@ begin
     exit;
   lLayout:=AElement.RTLayout;
   { PDF link rectangles are positioned by their bottom-left corner }
-  APage.AddExternalLink(AOffsetX + lLayout.Left, AOffsetY + lLayout.Top + lLayout.Height,
+  AddLink(APage, AOffsetX + lLayout.Left, AOffsetY + lLayout.Top + lLayout.Height,
     lLayout.Width, lLayout.Height, AElement.Hyperlink);
+end;
+
+procedure TFPReportExportPDF.AddLink(const APage: TPDFPage; const APosX, APosY, AWidth, AHeight: TFPReportUnits; const ALink: String);
+
+const
+  PagePrefix = '#page:';
+
+var
+  lPage: Integer;
+
+begin
+  if Pos(PagePrefix, ALink)<>1 then
+    begin
+    APage.AddExternalLink(APosX, APosY, AWidth, AHeight, ALink);
+    exit;
+    end;
+  lPage:=StrToIntDef(Copy(ALink, Length(PagePrefix)+1, MaxInt), 0);
+  // links to a page that does not exist are ignored
+  if (lPage>=1) and (lPage<=FPageCount) then
+    APage.AddInternalLink(APosX, APosY, AWidth, AHeight, lPage-1);
 end;
 
 
