@@ -75,7 +75,8 @@ type
     // -Ur Generate release unit files (never automatically recompile ppu)
     procedure TestUr_ignoreinclude1; // ant->bird, change bird.inc
     procedure TestUr_newmainsrc1; // ant->bird, change bird.pas
-    procedure TestUr_cycle2; //  ant->bird, bird.impl->ant
+    procedure TestUr_cycle2;
+    procedure TestUr_CycleGeneric; // prg->u0, a unit compiled without -Ur in a cycle of -Ur units changes its implementation //  ant->bird, bird.impl->ant
     procedure TestUr_pkg1; // pkg2 uses pkg1, pk1 changes
 
     // positions in a loaded ppu
@@ -1571,6 +1572,44 @@ begin
   MainSrc:=Dir+PathDelim+'cycle_reload_dbg1_u6.pas';
   ExtraOption:='-gl';
   Compile;
+end;
+
+procedure TTestRecompile.TestUr_CycleGeneric;
+// Any CPU, no options but the -Ur of the second compile. u0 uses u1 and u2 (implementation), u1 uses u0
+// (interface) and u3 (implementation), u3 uses u2 (interface) and u0 (implementation). First u2 is compiled
+// alone without -Ur, then the program with -Ur, so all other units are release ppus. Then the implementation
+// of u2 (the body of a generic function) changes. A release unit only depends on the interface crc of the
+// used units. That was not done everywhere: u0 was rejected for the implementation crc of u2 only after u1
+// had been finished (internal error 2026022510). With other options of the third compile (e.g. -O3 or -vi)
+// the units are loaded in an order that does not show the bug.
+var
+  Dir: String;
+begin
+  Dir:='ur_cycle_generic1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'ur_cycle_generic1_u2.pas',
+    Dir+PathDelim+'src2'+PathDelim+'ur_cycle_generic1_u2.pas');
+
+  Step:='Compile u2 without -Ur';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  MainSrc:=Dir+PathDelim+'src1'+PathDelim+'ur_cycle_generic1_u2.pas';
+  CleanOutputDir;
+  Compile;
+  CheckCompiled(['ur_cycle_generic1_u2.pas']);
+
+  Step:='Compile the program with -Ur';
+  MainSrc:=Dir+PathDelim+'ur_cycle_generic1_prg.pas';
+  OptionUr:=true;
+  Compile;
+  CheckCompiled(['ur_cycle_generic1_prg.pas','ur_cycle_generic1_u0.pas','ur_cycle_generic1_u1.pas','ur_cycle_generic1_u3.pas']);
+
+  Step:='Compile after the change of u2';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
+  OptionUr:=false;
+  Compile;
+  // u0 and u3 may be recompiled: it depends on the order in which the units are loaded
+  CheckCompiled(['ur_cycle_generic1_prg.pas','ur_cycle_generic1_u2.pas'],['ur_cycle_generic1_u0.pas','ur_cycle_generic1_u3.pas']);
 end;
 
 initialization
