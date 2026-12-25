@@ -2937,6 +2937,7 @@ begin
   TableCount:=0;
   OldCode := NoCode;
   try
+    try
     repeat
       Code:=GetNextCode;
       //WriteLn('DecompressLZW Code=',Code);
@@ -2964,6 +2965,10 @@ begin
           Error('LZW code out of bounds');
       end;
     until false;
+    except
+      ReAllocMem(NewBuffer,0);
+      raise;
+    end;
   finally
     ClearTable;
   end;
