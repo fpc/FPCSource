@@ -58,6 +58,8 @@ type
     procedure TestReadingWithoutAnImage;
     procedure TestReadingDoesNotLeak;
     procedure TestATruncatedFileRaises;
+    procedure TestAnEightBitTruecolorImageRaises;
+    procedure TestAnEightBitRLETruecolorImageRaises;
     procedure TestContentsCheck;
   end;
 
@@ -453,6 +455,26 @@ begin
   Build(2, 24, $20, 4, 4, 0, 0, 0, [], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   AssertRaises('A file that ends in the middle of the pixels raises', Exception, @ReadTruncated);
+end;
+
+
+procedure TTestTGA.TestAnEightBitTruecolorImageRaises;
+
+var
+  lData: array[0..63] of Byte;
+
+begin
+  FillChar(lData, SizeOf(lData), 0);
+  Build(2, 8, $20, 64, 1, 0, 0, 0, [], lData);
+  AssertRaises('A truecolor image of 8 bits per pixel raises', FPImageException, @ReadIt);
+end;
+
+
+procedure TTestTGA.TestAnEightBitRLETruecolorImageRaises;
+
+begin
+  Build(10, 8, $20, 64, 1, 0, 0, 0, [], [$BF, 0]);
+  AssertRaises('An RLE truecolor image of 8 bits per pixel raises', FPImageException, @ReadIt);
 end;
 
 

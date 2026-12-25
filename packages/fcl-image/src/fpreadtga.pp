@@ -136,6 +136,8 @@ begin
     Compressed:=ImgType>8;
     If Compressed then
       ImgType:=ImgType-8;
+    if (ImgType = TARGA_TRUECOLOR_IMAGE) and (BytesPerPixel < 16) then
+      raise FPImageException.Create('Unsupported truecolor Targa pixel depth');
     FLineSize:=(BytesPerPixel div 8)*ToWord(Width);
     GetMem(FScanLine,FLineSize);
 
