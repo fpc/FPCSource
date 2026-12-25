@@ -122,6 +122,7 @@ interface
           function typecheck_variant_to_interface : tnode; virtual;
           function typecheck_interface_to_variant : tnode; virtual;
           function typecheck_array_2_dynarray : tnode; virtual;
+          function typecheck_array_to_pointer : tnode; virtual;
           function typecheck_elem_2_openarray : tnode; virtual;
           function typecheck_arrayconstructor_to_dynarray : tnode; virtual;
           function typecheck_arrayconstructor_to_array : tnode; virtual;
@@ -157,6 +158,7 @@ interface
           function _typecheck_variant_to_interface : tnode;
           function _typecheck_interface_to_variant : tnode;
           function _typecheck_array_2_dynarray : tnode;
+          function _typecheck_array_to_pointer : tnode;
           function _typecheck_elem_2_openarray : tnode;
           function _typecheck_arrayconstructor_to_dynarray : tnode;
           function _typecheck_arrayconstructor_to_array : tnode;
@@ -2173,6 +2175,15 @@ implementation
       end;
 
 
+    function ttypeconvnode.typecheck_array_to_pointer : tnode;
+      begin
+        result:=nil;
+        { before the first pass, which can let a function write its result to the
+          array directly }
+        make_not_regable(left,[ra_addr_regable,ra_addr_taken]);
+      end;
+
+
     function ttypeconvnode.typecheck_array_2_dynarray : tnode;
       var
         newstatement : tstatementnode;
@@ -2549,6 +2560,12 @@ implementation
     function ttypeconvnode._typecheck_array_2_dynarray : tnode;
       begin
         result := typecheck_array_2_dynarray;
+      end;
+
+
+    function ttypeconvnode._typecheck_array_to_pointer : tnode;
+      begin
+        result := typecheck_array_to_pointer;
       end;
 
 
@@ -3059,7 +3076,7 @@ implementation
           { ansistring_2_pchar } nil,
           { string_2_chararray } @ttypeconvnode._typecheck_string_to_chararray,
           { chararray_2_string } @ttypeconvnode._typecheck_chararray_to_string,
-          { array_2_pointer } nil,
+          { array_2_pointer } @ttypeconvnode._typecheck_array_to_pointer,
           { pointer_2_array } nil,
           { int_2_int } @ttypeconvnode._typecheck_int_to_int,
           { int_2_bool } nil,
