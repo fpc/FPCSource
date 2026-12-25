@@ -102,6 +102,7 @@ type
     procedure TestGeneric_IndirectUses; // TODO: specialization of an inherited class in an indirectly used unit
     procedure TestGeneric_Cycle1; // prg->ant->bird, bird.impl->ant, TAnt->TBird
     procedure TestGeneric_Cycle2; // prg->ant.impl->bird, bird.impl->ant, TAnt->TBird
+    procedure TestCycleHelperReresolve1; // prg->u0..u4, class helper TH4 for TC4 in u4 (interface uses u1), u3 (implementation...
   end;
 
 
@@ -1381,6 +1382,37 @@ begin
   Compile;
   // the main src is always compiled
   CheckCompiled(['cycle_ppuwait_crc1_prg.pas']);
+end;
+
+procedure TTestRecompile.TestCycleHelperReresolve1;
+// Any CPU and options. prg->u0..u4, class helper TH4 for TC4 in u4 (interface uses u1), u3 (implementation uses
+// u1) specializes a generic of u1; change u3. u3 is recompiled, u0 and u4 that were loaded from ppu are
+// reloaded: re-resolving the ppu-loaded unit u4 stopped with internal error 200611031 (tprocsym.deref: the
+// procsym CH$HH, that is created for the class helper when the ppu is loaded, has no derefs).
+var
+  Dir: String;
+begin
+  Dir:='cycle_helper_reresolve1';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'cycle_helper_reresolve1_prg.pas';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'cycle_helper_reresolve1_u3.pas',
+    Dir+PathDelim+'src2'+PathDelim+'cycle_helper_reresolve1_u3.pas');
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+  CheckCompiled(['cycle_helper_reresolve1_prg.pas','cycle_helper_reresolve1_u0.pas','cycle_helper_reresolve1_u1.pas','cycle_helper_reresolve1_u2.pas','cycle_helper_reresolve1_u3.pas','cycle_helper_reresolve1_u4.pas']);
+
+  Step:='Second compile';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
+  Compile;
+  CheckCompiled(['cycle_helper_reresolve1_prg.pas','cycle_helper_reresolve1_u3.pas'],['cycle_helper_reresolve1_u0.pas','cycle_helper_reresolve1_u1.pas']);
+
+  Step:='Third compile';
+  Compile;
+  CheckCompiled(['cycle_helper_reresolve1_prg.pas']);
 end;
 
 initialization

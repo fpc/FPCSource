@@ -1164,6 +1164,14 @@ implementation
         d  : tderef;
         sym : tsym;
       begin
+        { The procdefs of the special procsyms of class helpers (class_helper_prefix,
+          see create_class_helper_for_procdef) are not stored: tobjectdef.derefimpl adds
+          them again. They are the procdefs of the helper itself, which are not freed when
+          a used unit is recompiled, so they stay as they are. Such a procsym is created
+          after the derefs of the symtable were built (when a ppu is loaded), so
+          FProcdefDerefList can be missing. }
+        if copy(name,1,length(class_helper_prefix))=class_helper_prefix then
+          exit;
         { Clear all procdefs }
         ProcdefList.Clear;
         if not assigned(FProcdefDerefList) then

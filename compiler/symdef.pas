@@ -8610,8 +8610,10 @@ implementation
           end
         else if (psym.typ<>procsym) then
           internalerror(2009111501);
-        { add ourselves to this special procsym }
-        tprocsym(psym).procdeflist.add(def);
+        { add ourselves to this special procsym (a procsym that already has us:
+          the procdefs stay in it when the unit is re-resolved) }
+        if tprocsym(psym).procdeflist.indexof(def)<0 then
+          tprocsym(psym).procdeflist.add(def);
       end;
 
 
