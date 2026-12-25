@@ -47,13 +47,7 @@ implementation
 uses
 {$IFDEF OS2}
  {$IFDEF FPC}
-     DosCalls,
- {$ELSE FPC}
-  {$IFDEF VirtualPascal}
-     OS2Base,
-  {$ELSE VirtualPascal}
-     BseDos,
-  {$ENDIF VirtualPascal}
+     OS2API.DosCalls,
  {$ENDIF FPC}
 {$ELSE}
  {$IFDEF WIN32}
