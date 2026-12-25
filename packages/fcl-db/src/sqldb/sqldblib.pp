@@ -36,6 +36,7 @@ Type
   private
     FCType: String;
     FEnabled: Boolean;
+    FLoaded: Boolean;
     FLibraryName: String;
     procedure CheckDisabled;
     procedure SetCType(const AValue: String);
@@ -64,7 +65,7 @@ Resourcestring
 
 procedure TSQLDBLibraryLoader.CheckDisabled;
 begin
-  If not (csLoading in ComponentState) and Enabled then
+  If not (csLoading in ComponentState) and FLoaded then
     DatabaseError(SErrConnnected,Self);
 end;
 
@@ -106,7 +107,8 @@ end;
 procedure TSQLDBLibraryLoader.Loaded;
 begin
   inherited;
-  If FEnabled and (FCType<>'') and (FLibraryName<>'') then
+  // The designer keeps the stored Enabled without loading the library
+  If FEnabled and (FCType<>'') and (FLibraryName<>'') and not (csDesigning in ComponentState) then
     LoadLibrary;
 end;
 
@@ -129,6 +131,7 @@ begin
   L:=D.LoadFunction();
   if (L<>Nil) then
     L(LibraryName);
+  FLoaded:=True;
   FEnabled:=True;
 end;
 
@@ -139,10 +142,14 @@ Var
   l : TLibraryUnLoadFunction;
 
 begin
-  D:=GetConnectionDef;
-  L:=D.UnLoadFunction;
-  if L<>Nil then
-    L;
+  if FLoaded then
+    begin
+    D:=GetConnectionDef;
+    L:=D.UnLoadFunction;
+    if L<>Nil then
+      L;
+    FLoaded:=False;
+    end;
   FEnabled:=False;
 end;
 
