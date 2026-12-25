@@ -1,5 +1,5 @@
 { %skiptarget=$nosharedlib,os2 }
-{ %opt=-gl -O- darwin%-Xg }
+{ %opt=-gl -O- }
 { %needlibrary }
 { %delfiles=tlib1a }
 {$goto on}
