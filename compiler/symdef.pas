@@ -1147,6 +1147,7 @@ interface
          procedure pushcommon(st:tsymtable);
        public
          destructor destroy; override;
+         procedure add_unit_helpers(st:tsymtable);
          procedure push(st: TSymtable); override;
          procedure pushafter(st,afterst:TSymtable); override;
          procedure pop(st: TSymtable); override;
@@ -2073,6 +2074,14 @@ implementation
             ) then
           { nested helpers will be added as well }
           add_helpers_and_generics(st,true,pushed);
+      end;
+
+
+    { adds the class helpers of the (global/static) symtable of a unit to current_module.extendeddefs again, e.g. after the unit was recompiled }
+    procedure tdefawaresymtablestack.add_unit_helpers(st:tsymtable);
+      begin
+        if sto_has_helper in st.tableoptions then
+          add_helpers_and_generics(st,false,nil);
       end;
 
 
