@@ -126,10 +126,15 @@ begin
     for i := 0 to Entries.Count - 1 do
     begin
         Entry := PInitFinalEntry(Entries[i]);
-        if Entry^.finifunc <> '' then
-            finalList.Concat(taicpu.op_sym(A_BL, current_asmdata.RefAsmSymbol(entry^.finifunc, AT_FUNCTION)));
         if Entry^.initfunc <> '' then
             initList.Concat(taicpu.op_sym(A_BL, current_asmdata.RefAsmSymbol(entry^.initfunc, AT_FUNCTION)));
+    end;
+    { units are finalized in the reverse order of their initialization }
+    for i := Entries.Count - 1 downto 0 do
+    begin
+        Entry := PInitFinalEntry(Entries[i]);
+        if Entry^.finifunc <> '' then
+            finalList.Concat(taicpu.op_sym(A_BL, current_asmdata.RefAsmSymbol(entry^.finifunc, AT_FUNCTION)));
     end;
 
     GenExit(finalList);

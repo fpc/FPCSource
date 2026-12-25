@@ -5181,16 +5181,7 @@ implementation
        begin
          { initialize units }
          if not(current_module.islibrary) then
-           begin
-             if tf_init_final_units_by_calls in target_info.flags then
-               begin
-                 { Only insert call if there are init functions }
-                 if cnodeutils.has_init_list then
-                   cg.a_call_name(list,'FPC_INIT_FUNC_TABLE',false);
-               end
-             else
-               g_call_system_proc(list,'fpc_initializeunits',[],nil).resetiftemp;
-           end
+           g_call_system_proc(list,'fpc_initializeunits',[],nil).resetiftemp
          else
            g_call_system_proc(list,'fpc_libinitializeunits',[],nil).resetiftemp;
        end;
