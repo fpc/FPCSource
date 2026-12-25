@@ -33,8 +33,8 @@ unit opttail;
   implementation
 
     uses
-      globtype,
-      symconst,symsym,
+      globtype,constexp,
+      symconst,symtype,symbase,symsym,
       defcmp,defutil,
       nutils,nbas,nflw,ncal,nld,ncnv,nmem,
       pass_1,
@@ -49,6 +49,215 @@ unit opttail;
       end;
 
 
+    { is the address of the argument passed for this parameter? }
+    function is_passed_by_address(para: tparavarsym; p: tabstractprocdef): boolean;
+      begin
+        result:=(para.varspez in [vs_var,vs_out,vs_constref]) or
+          ((para.varspez=vs_const) and
+           paramanager.push_addr_param(para.varspez,para.vardef,p.proccalloption)) or
+          ((para.varspez=vs_value) and
+           is_open_array(para.vardef));
+      end;
+
+
+    { is sym a variable in the stack frame of p? An open array by value is one:
+      it is a copy }
+    function is_in_frame(sym: tsym; p: tprocdef): boolean;
+      begin
+        case sym.typ of
+          localvarsym:
+            result:=sym.owner=p.localst;
+          paravarsym:
+            result:=(sym.owner=p.parast) and
+              ((tparavarsym(sym).varspez=vs_value) or
+               not is_passed_by_address(tparavarsym(sym),p));
+          else
+            result:=false;
+        end;
+      end;
+
+
+    { does st have a variable that cannot be used again after the jump? A pointer
+      or a nested routine can still refer to it, or it has a managed type: it has
+      to start empty then, and its data ends with it }
+    function has_unsupported_variable(st: tsymtable; p: tprocdef): boolean;
+      var
+        i: longint;
+        sym: tsym;
+      begin
+        result:=true;
+        for i:=0 to st.symlist.count-1 do
+          begin
+            sym:=tsym(st.symlist[i]);
+            { of a parameter that is passed by its address, a nested routine reads
+              this address from the frame }
+            if (sym.typ in [localvarsym,paravarsym]) and
+               tabstractvarsym(sym).different_scope then
+              exit;
+            if is_in_frame(sym,p) and
+               (tabstractvarsym(sym).addr_taken or
+                is_managed_type(tabstractvarsym(sym).vardef)) then
+              exit;
+          end;
+        result:=false;
+      end;
+
+
+    { can p go on with the address of n, the argument for para, if the call becomes
+      a jump? Then n must not be in the stack frame, which is used again. If para
+      is an open array by value, n has to be the copy that p has }
+    function can_keep_address(n: tnode; para: tparavarsym; p: tprocdef): boolean;
+      var
+        needscopy: boolean;
+      begin
+        result:=false;
+        needscopy:=para.varspez=vs_value;
+        repeat
+          case n.nodetype of
+            derefn:
+              begin
+                n:=tderefnode(n).left;
+                while n.nodetype=typeconvn do
+                  n:=ttypeconvnode(n).left;
+                { slices are loaded this way }
+                if n.nodetype=addrn then
+                  n:=taddrnode(n).left
+                { the data of a dynamic array or a string lives as long as the
+                  variable }
+                else if not is_managed_type(n.resultdef) then
+                  begin
+                    result:=not needscopy;
+                    exit;
+                  end;
+              end;
+            subscriptn:
+              begin
+                n:=tsubscriptnode(n).left;
+                if is_implicit_pointer_object_type(n.resultdef) then
+                  begin
+                    result:=not needscopy;
+                    exit;
+                  end;
+              end;
+            vecn:
+              begin
+                { p releases its copy by the address that the parameter has at the
+                  end, so this must stay the address of the first element }
+                if needscopy and not is_constintvalue(tvecnode(n).right,0) then
+                  exit;
+                n:=tvecnode(n).left;
+                if n.resultdef.typ=pointerdef then
+                  begin
+                    result:=not needscopy;
+                    exit;
+                  end;
+              end;
+            typeconvn:
+              begin
+                if not(ttypeconvnode(n).convtype in [tc_equal,tc_elem_2_openarray,tc_dynarray_2_openarray]) then
+                  exit;
+                n:=ttypeconvnode(n).left;
+              end;
+            loadn:
+              begin
+                if needscopy then
+                  result:=tloadnode(n).symtableentry=para
+                else
+                  result:=(tloadnode(n).symtableentry.typ in [staticvarsym,localvarsym,paravarsym]) and
+                    not is_in_frame(tloadnode(n).symtableentry,p);
+                exit;
+              end;
+            else
+              exit;
+          end;
+        until false;
+      end;
+
+
+    function is_load_of(var n: tnode; arg: pointer): foreachnoderesult;
+      begin
+        if (n.nodetype=loadn) and (tloadnode(n).symtableentry=tsym(arg)) then
+          result:=fen_norecurse_true
+        else
+          result:=fen_false;
+      end;
+
+
+    { does n take the address of the open array arg or of an element, or pass it to
+      another parameter than arg? }
+    function is_element_address(var n: tnode; arg: pointer): foreachnoderesult;
+      var
+        para: tparavarsym;
+      begin
+        result:=fen_false;
+        if n.nodetype=callparan then
+          begin
+            para:=tcallparanode(n).parasym;
+            if assigned(para) and
+               (para<>tparavarsym(arg)) and
+               is_passed_by_address(para,tabstractprocdef(para.owner.defowner)) and
+               foreachnodestatic(tcallparanode(n).left,@is_load_of,arg) then
+              result:=fen_norecurse_true;
+          end
+        else if (nf_address_taken in n.flags) and foreachnodestatic(n,@is_load_of,arg) then
+          result:=fen_norecurse_true;
+      end;
+
+
+    { is a value of this type kept in registers while it is calculated? }
+    function is_register_value(def: tdef): boolean;
+      begin
+        result:=(def.typ in [orddef,enumdef,floatdef,pointerdef,classrefdef]) or
+          is_smallset(def) or
+          ((def.typ=procvardef) and tprocvardef(def).is_addressonly) or
+          (is_implicit_pointer_object_type(def) and not is_managed_type(def));
+      end;
+
+
+    { can the value of n be a pointer into a temp? Such a pointer is valid until
+      the call returns, but after the jump, the next call changes the temp. A temp
+      is needed for a value that is not kept in registers, such as the result of a
+      function that returns a record, and can be needed for an argument that is
+      passed by its address }
+    function can_use_temp(var n: tnode; arg: pointer): foreachnoderesult;
+      var
+        found: boolean;
+      begin
+        case n.nodetype of
+          tempcreaten:
+            found:=(ti_addr_taken in ttempcreatenode(n).tempflags) or
+              not is_register_value(ttempcreatenode(n).tempinfo^.typedef);
+          callparan:
+            found:=assigned(tcallparanode(n).parasym) and
+              is_passed_by_address(tcallparanode(n).parasym,tabstractprocdef(tcallparanode(n).parasym.owner.defowner));
+          { variables, constants, and nodes without a value of their own }
+          loadn,temprefn,derefn,subscriptn,vecn,
+          stringconstn,setconstn,guidconstn,
+          blockn,statementn,nothingn:
+            found:=false;
+          typeconvn:
+            case ttypeconvnode(n).convtype of
+              tc_elem_2_openarray,tc_dynarray_2_openarray,tc_nil_2_methodprocvar:
+                found:=false;
+              { a record or an array can be made of an expression }
+              tc_equal:
+                found:=is_register_value(ttypeconvnode(n).left.resultdef) and
+                  not is_register_value(n.resultdef);
+              else
+                found:=not is_register_value(n.resultdef);
+            end;
+          else
+            found:=assigned(n.resultdef) and
+              not is_void(n.resultdef) and
+              not is_register_value(n.resultdef);
+        end;
+        if found then
+          result:=fen_norecurse_true
+        else
+          result:=fen_false;
+      end;
+
+
     procedure do_opttail(var n : tnode;p : tprocdef);
 
       var
@@ -59,15 +268,21 @@ unit opttail;
         var
           usedcallnode : tcallnode;
 
-        function has_copyback_paras(call: tcallnode): boolean;
+        function has_unsupported_paras(call: tcallnode): boolean;
           var
             n: tcallparanode;
           begin
+            result:=foreachnodestatic(tnode(call.callinitblock),@can_use_temp,nil);
+            if result then
+              exit;
             n:=tcallparanode(call.left);
-            result:=false;
             while assigned(n) do
               begin
-                if assigned(n.fparacopyback) then
+                if assigned(n.fparacopyback) or
+                   foreachnodestatic(tnode(n.fparainit),@can_use_temp,nil) or
+                   foreachnodestatic(n.left,@can_use_temp,nil) or
+                   (is_passed_by_address(n.parasym,p) and
+                    not can_keep_address(n.left,n.parasym,p)) then
                   begin
                     result:=true;
                     exit;
@@ -82,7 +297,7 @@ unit opttail;
               (n.nodetype=calln) and
               (tcallnode(n).procdefinition=p) and
               (not assigned(tcallnode(n).methodpointer)) and
-              (not has_copyback_paras(tcallnode(n))) and
+              (not has_unsupported_paras(tcallnode(n))) and
               { the cleanup is skipped by the jump, so it may only release
                 temps, but not e.g. the copy of a value parameter made by
                 the caller }
@@ -160,11 +375,7 @@ unit opttail;
                             addstatement(calcstatements,paranode.fparainit);
                             paranode.fparainit:=nil;
                           end;
-                        useaddr:=(paranode.parasym.varspez in [vs_var,vs_constref]) or
-                          ((paranode.parasym.varspez=vs_const) and
-                          paramanager.push_addr_param(paranode.parasym.varspez,paranode.parasym.vardef,p.proccalloption)) or
-                          ((paranode.parasym.varspez=vs_value) and
-                          is_open_array(paranode.parasym.vardef));
+                        useaddr:=is_passed_by_address(paranode.parasym,p);
                         if useaddr then
                           begin
                             tempnode:=ctempcreatenode.create(voidpointertype,voidpointertype.size,tt_persistent,true);
@@ -272,7 +483,12 @@ unit opttail;
                  and slow down things anyways so a tail recursion call
                  makes no sense
                }
-               is_managed_type(vardef) then
+               is_managed_type(vardef) or
+               { p goes on with the same copy after the jump }
+               ((varspez=vs_value) and is_open_array(vardef) and
+                foreachnodestatic(n,@is_element_address,p.paras[i])) or
+               { the jump cannot assign a new copy }
+               ((varspez=vs_value) and is_array_of_const(vardef)) then
               begin
 {$ifdef debug_opttail}
         writeln('====================================================================================');
@@ -287,20 +503,19 @@ unit opttail;
                 exit;
               end;
 
-{$ifdef fix_opttail}
-        { check if the local parameters should prevent tail recursion elimination }
-        for i:=0 to p.localst.count-1 do
-          with tabstractvarsym(p.localst[i]) do
-            if is_managed_type(vardef) then
-              begin
+        { the jump uses the stack frame again, but until the call returns, its
+          variables can still be accessed through a pointer or by a nested
+          routine }
+        if has_unsupported_variable(p.localst,p) or
+           has_unsupported_variable(p.parast,p) then
+          begin
 {$ifdef debug_opttail}
         writeln('====================================================================================');
-        writeln('callnode: ',p.gettypename,' tail call opt disabled because local ',i,' ',realname,' is managed');
+        writeln('callnode: ',p.gettypename,' tail call opt disabled because its stack frame cannot be used again');
         writeln('====================================================================================');
 {$endif debug_opttail}
-                exit;
-              end;
-{$endif fix_opttail}
+            exit;
+          end;
 
         labelsym:=clabelsym.create('$opttail');
         labelnode:=clabelnode.create(cnothingnode.create,labelsym);
