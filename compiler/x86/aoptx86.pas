@@ -5724,7 +5724,13 @@ unit aoptx86;
           ) then
           begin
             if OpsEqual(taicpu(hp2).oper[1]^, taicpu(p).oper[0]^) and
-              (taicpu(hp2).oper[0]^.typ=top_reg) then
+              (taicpu(hp2).oper[0]^.typ=top_reg) and
+              { a shift in a smaller size can give other bits: shr and sar need the
+                upper ones, and shl uses 6 bits of the count only for 64 bits }
+              ((topsize2memsize[taicpu(hp1).opsize]<=topsize2memsize[taicpu(hp2).opsize]) or
+               ((taicpu(hp1).opcode<>A_SHR) and (taicpu(hp1).opcode<>A_SAR) and
+                ((taicpu(hp1).opcode<>A_SHL) or (topsize2memsize[taicpu(hp1).opsize]<64)))
+              ) then
               { change   movsX/movzX    reg/ref, reg2
                          add/sub/or/... reg3/$const, reg2
                          mov            reg2 reg/ref
@@ -16137,6 +16143,10 @@ unit aoptx86;
           OpsEqual(taicpu(hp2).oper[1]^,taicpu(p).oper[0]^) and
           ((taicpu(p).opsize in [S_BW,S_BL]) and (taicpu(hp2).opsize=S_B) or
            (taicpu(p).opsize in [S_WL]) and (taicpu(hp2).opsize=S_W)) and
+          { a shift to the right moves bits of the extension into the result, so
+            it must fill up with the same bits }
+          ((taicpu(hp1).opcode<>A_SHR) or (taicpu(p).opcode=A_MOVZX)) and
+          ((taicpu(hp1).opcode<>A_SAR) or (taicpu(p).opcode<>A_MOVZX)) and
 {$ifdef i386}
            { not all registers have byte size sub registers on i386 }
            ((taicpu(hp2).opsize<>S_B) or (getsupreg(taicpu(hp1).oper[0]^.reg) in [RS_EAX, RS_EBX, RS_ECX, RS_EDX])) and
@@ -16174,7 +16184,11 @@ unit aoptx86;
               2:
                 begin
                   taicpu(hp1).loadoper(1,taicpu(hp2).oper[1]^);
-                  if (taicpu(hp1).oper[0]^.typ = top_reg) then
+                  { the count of a shift is always in %cl }
+                  if (taicpu(hp1).oper[0]^.typ = top_reg) and
+                    (taicpu(hp1).opcode<>A_SHL) and
+                    (taicpu(hp1).opcode<>A_SHR) and
+                    (taicpu(hp1).opcode<>A_SAR) then
                     setsubreg(taicpu(hp1).oper[0]^.reg,getsubreg(taicpu(hp2).oper[0]^.reg));
                 end;
               else
