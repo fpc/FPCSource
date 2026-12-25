@@ -1744,8 +1744,11 @@ function SearchBuf(Buf: PAnsiChar; BufLen: SizeInt; SelStart, SelLength: SizeInt
 var
   equal : TEqualFunction;
 begin
-  SelStart := SelStart + SelLength;
-  if (SearchString = '') or (SelStart > BufLen) or (SelStart < 0) then
+  if soDown in Options then
+    SelStart := SelStart + SelLength
+  else if SelStart >= BufLen then
+    SelStart := BufLen - 1;
+  if (SearchString = '') or (SelStart >= BufLen) or (SelStart < 0) then
     result := nil
   else
     begin
