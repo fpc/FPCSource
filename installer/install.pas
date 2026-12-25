@@ -22,10 +22,6 @@ program install;
 (* application if running in OS/2 VDM (DOS) window. Used   *)
 (* only if compiling with TP/BP (see conditionals below).  *)
 
-{$IFDEF OS2}
- {$DEFINE DLL}
-{$ENDIF DLL}
-
 {$IFDEF VER60}
  {$DEFINE TP}
 {$ENDIF}
