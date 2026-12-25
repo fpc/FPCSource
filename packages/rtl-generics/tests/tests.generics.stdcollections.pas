@@ -57,6 +57,8 @@ type
 
     // My (c) tests
     procedure Test_SortedList;
+    // Plain procedures, in a list and as keys.
+    procedure Test_Procedures;
     procedure Test_Queue;
     procedure Test_GenericListBox;
 
@@ -591,6 +593,49 @@ begin
     AssertEquals(Format('Wrong item (%d) index (%d) in TSortedList',[LSortedList[i], i]), i, LSortedList[i]);
 
   LSortedList.Free;
+end;
+
+procedure ProcA(A: Integer);
+begin
+end;
+
+procedure ProcB(A: Integer);
+begin
+  gDestroyCount := A;
+end;
+
+procedure ProcC(A: Integer);
+begin
+  gDestroyCount := -A;
+end;
+
+procedure TTestStdCollections.Test_Procedures;
+type
+  TMyProc = procedure (A: Integer);
+var
+  List: TList<TMyProc>;
+  Dict: TDictionary<TMyProc, Integer>;
+  Value: Integer;
+begin
+  Dict := nil;
+  List := TList<TMyProc>.Create;
+  try
+    List.Add(ProcA);
+    List.Add(ProcB);
+    AssertEquals('List: first', 0, List.IndexOf(ProcA));
+    AssertEquals('List: second', 1, List.IndexOf(ProcB));
+    AssertEquals('List: not there', -1, List.IndexOf(ProcC));
+
+    Dict := TDictionary<TMyProc, Integer>.Create;
+    Dict.Add(ProcA, 1);
+    Dict.Add(ProcB, 2);
+    AssertTrue('Dictionary: found', Dict.TryGetValue(ProcB, Value));
+    AssertEquals('Dictionary: value', 2, Value);
+    AssertFalse('Dictionary: not there', Dict.ContainsKey(ProcC));
+  finally
+    Dict.Free;
+    List.Free;
+  end;
 end;
 
 procedure TTestStdCollections.Test_Queue;

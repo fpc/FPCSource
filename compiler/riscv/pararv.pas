@@ -204,10 +204,15 @@ implementation
             However, for "procedure of object" we must use the same calling
             convention as for "8 byte record" due to the need for
             interchangeability with the TMethod record type.
+
+            const makes no difference: TypInfo.SetMethodProp passes a TMethod to
+            a setter and cannot know whether the setter has const. Only mwpascal
+            passes every const record by reference.
           }
           procvardef,
           recorddef:
-            result := not(def.size in [0..sizeof(aint)*2]) or (varspez = vs_const);
+            result := not(def.size in [0..sizeof(aint)*2]) or
+              ((varspez = vs_const) and (calloption = pocall_mwpascal));
           arraydef:
             result:=(tarraydef(def).highrange>=tarraydef(def).lowrange) or
                              is_open_array(def) or

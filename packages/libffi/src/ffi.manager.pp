@@ -375,6 +375,8 @@ function ConstRecordIsIndirect(aTypeInfo: PTypeInfo; aManaged: Boolean): Boolean
 begin
 {$IF DEFINED(CPUX86_64)}
   Result := (aTypeInfo^.Kind = tkObject) or (GetTypeData(aTypeInfo)^.RecSize > 16);
+{$ELSEIF DEFINED(CPURISCV32) or DEFINED(CPURISCV64)}
+  Result := (aTypeInfo^.Kind = tkObject) or (GetTypeData(aTypeInfo)^.RecSize > 2 * SizeOf(Pointer));
 {$ELSE}
   Result := aManaged and (GetTypeData(aTypeInfo)^.RecSize > SizeOf(Pointer));
 {$ENDIF}
