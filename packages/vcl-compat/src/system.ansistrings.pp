@@ -1329,7 +1329,7 @@ end;
 
 function StrPas(const Str: PAnsiChar): AnsiString;
 begin
-  Result:={$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.StrNextChar(Str);
+  Result:=Str;
 end;
 
 function StrPCopy(Dest: PAnsiChar; const Source: AnsiString): PAnsiChar;

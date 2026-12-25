@@ -2760,8 +2760,23 @@ end;
 
 
 function StrNextChar(const Str: PAnsiChar): PAnsiChar;
+const
+  MaxCharLength = 16; { MB_LEN_MAX }
+var
+  avail,len: SizeInt;
 begin
-  result:=Str+StrCharLength(Str);
+  result:=Str;
+  if (Str=nil) or (Str^=#0) then
+    exit;
+  { not every string manager looks for the end of the text itself }
+  avail:=1;
+  while (avail<MaxCharLength) and (Str[avail]<>#0) do
+    inc(avail);
+  len:=widestringmanager.CodePointLengthProc(Str,avail);
+  { skip an invalid byte }
+  if (len<=0) or (len>avail) then
+    len:=1;
+  inc(result,len);
 end;
 
 

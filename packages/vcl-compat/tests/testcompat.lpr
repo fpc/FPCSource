@@ -6,7 +6,7 @@ uses
   {$IFDEF UNIX}cwstring, cthreads,{$ENDIF}
   Classes, consoletestrunner, tcnetencoding, tciotuils, utmessagemanager, utcdevices, utcanalytics, utcimagelist, utcnotifications,
   utcjson, utcpush, utchash, utcregex, utcjsontypes, utcregexapi, utthreading, utccredentials, utcjsonbuilders, utcjsoniterator,
-  utcjsonreaders, utcjsonconverters, utcjsonserializers;
+  utcjsonreaders, utcjsonconverters, utcjsonserializers, utcansistrings;
 
 type
 
