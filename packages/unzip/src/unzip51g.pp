@@ -2564,7 +2564,7 @@ FUNCTION SetOS2ExtendedAttributes ( AFileName : PAnsiChar; AIsDirectory : boolea
 VAR
   PathBuf : TDirtype;
   Len : LongWord;
-  EAOp : {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.TEAOp2;
+  EAOp : TEAOp2;
   RC : Cardinal;
 BEGIN
   SetOS2ExtendedAttributes := unzip_Ok;
@@ -2583,12 +2583,12 @@ BEGIN
   IF PathBuf [ 0 ] = #0 THEN
     exit;
   EAOp.fpGEA2List := NIL;
-  EAOp.fpFEA2List := {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.PFEA2List ( AData );
+  EAOp.fpFEA2List := PFEA2List ( AData );
   EAOp.oError := 0;
-  RC := {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.DosSetPathInfo (
+  RC := DosSetPathInfo (
     PathBuf,
-    {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.ilQueryEASize,
-    {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.PFileStatus ( @EAOp ),
+    ilQueryEASize,
+    PFileStatus ( @EAOp ),
     SizeOf ( EAOp ), 0 );
   IF RC <> 0 THEN
     SetOS2ExtendedAttributes := unzip_WriteErr;
