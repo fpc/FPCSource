@@ -105,6 +105,7 @@ type
     procedure TestCycleHelperReresolve1; // prg->u0..u4, class helper TH4 for TC4 in u4 (interface uses u1), u3 (implementation...
     procedure TestCycleHelperExtdefs1; // prg->u0..u4 in a unit cycle, a class helper is declared in a unit that is recompiled...
     procedure TestCycleHelperReadd1; // prg->u6->u1 (interface uses u0), u0 (implementation uses u1 and u4) declares a class...
+    procedure TestCycle_ErrorAfterReset; // prg->u7->u1, a unit waiting to be finished is recompiled and the recompile stops with an error
   end;
 
 
@@ -1478,6 +1479,32 @@ begin
   Step:='Third compile';
   Compile;
   CheckCompiled(['cycle_helper_readd1_prg.pas']);
+end;
+
+procedure TTestRecompile.TestCycle_ErrorAfterReset;
+// Any CPU and options. u1 (changed: u0, used in its interface, is also added to the uses of its implementation,
+// "Duplicate identifier") is compiled with a (not fatal) error and waits for the end of the unit cycle; then it
+// is reset to be recompiled and the recompile stops before its first procedure. tmodule.reset freed
+// tmodule.procinfo without setting it to nil, so it was freed a second time at the end of the compiler
+// (access violation after the error messages).
+var
+  Dir: String;
+begin
+  Dir:='cycle_errreload1';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'cycle_errreload1_prg.pas';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'cycle_errreload1_u1.pas',
+    Dir+PathDelim+'src2'+PathDelim+'cycle_errreload1_u1.pas');
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+
+  Step:='Second compile';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
+  CompileFails('Duplicate identifier');
 end;
 
 initialization
