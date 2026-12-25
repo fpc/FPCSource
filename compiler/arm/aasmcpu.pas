@@ -749,226 +749,168 @@ implementation
 
     function taicpu.spilling_get_operation_type(opnr: longint): topertype;
       begin
-        if GenerateThumbCode then
-          case opcode of
-            A_ADC,A_ADD,A_AND,A_BIC,
-            A_EOR,A_CLZ,A_RBIT,
-            A_LDR,A_LDRB,A_LDRBT,A_LDRH,A_LDRSB,
-            A_LDRSH,A_LDRT,
-            A_MOV,A_MVN,A_MLA,A_MUL,
-            A_ORR,A_RSB,A_RSC,A_SBC,A_SUB,
-            A_SWP,A_SWPB,
-            A_LDF,A_FLT,A_FIX,
-            A_ADF,A_DVF,A_FDV,A_FML,
-            A_RFS,A_RFC,A_RDF,
-            A_RMF,A_RPW,A_RSF,A_SUF,A_ABS,A_ACS,A_ASN,A_ATN,A_COS,
-            A_EXP,A_LOG,A_LGN,A_MVF,A_MNF,A_FRD,A_MUF,A_POL,A_RND,A_SIN,A_SQT,A_TAN,
-            A_LFM,
-            A_FLDS,A_FLDD,
-            A_FMRX,A_FMXR,A_FMSTAT,
-            A_FMSR,A_FMRS,A_FMDRR,
-            A_FCPYS,A_FCPYD,A_FCVTSD,A_FCVTDS,
-            A_FABSS,A_FABSD,A_FSQRTS,A_FSQRTD,A_FMULS,A_FMULD,
-            A_FADDS,A_FADDD,A_FSUBS,A_FSUBD,A_FDIVS,A_FDIVD,
-            A_FMACS,A_FMACD,A_FMSCS,A_FMSCD,A_FNMACS,A_FNMACD,
-            A_FNMSCS,A_FNMSCD,A_FNMULS,A_FNMULD,
-            A_FMDHR,A_FMRDH,A_FMDLR,A_FMRDL,
-            A_FNEGS,A_FNEGD,
-            A_FSITOS,A_FSITOD,A_FTOSIS,A_FTOSID,
-            A_FTOUIS,A_FTOUID,A_FUITOS,A_FUITOD,
-            A_SXTB16,A_UXTB16,
-            A_UXTB,A_UXTH,A_SXTB,A_SXTH,
-            A_NEG,
-            A_VABS,A_VADD,A_VCVT,A_VDIV,A_VLDR,A_VMOV,A_VMUL,A_VNEG,A_VSQRT,A_VSUB,
-            A_MRS,A_MSR:
-              if opnr=0 then
-                result:=operand_readwrite
-              else
-                result:=operand_read;
-            A_BKPT,A_B,A_BL,A_BLX,A_BX,
-            A_CMN,A_CMP,A_TEQ,A_TST,
-            A_CMF,A_CMFE,A_WFS,A_CNF,
-            A_FCMPS,A_FCMPD,A_FCMPES,A_FCMPED,A_FCMPEZS,A_FCMPEZD,
-            A_FCMPZS,A_FCMPZD,
-            A_VCMP,A_VCMPE:
-              result:=operand_read;
-            A_SMLAL,A_UMLAL:
-              if opnr in [0,1] then
-                result:=operand_readwrite
-              else
-                result:=operand_read;
-             A_SMULL,A_UMULL,
-             A_FMRRD:
-              if opnr in [0,1] then
-                result:=operand_readwrite
-              else
-                result:=operand_read;
-            A_STR,A_STRB,A_STRBT,
-            A_STRH,A_STRT,A_STF,A_SFM,
-            A_FSTS,A_FSTD,
-            A_VSTR:
-              { important is what happens with the involved registers }
-              if opnr=0 then
-                result := operand_read
-              else
-                { check for pre/post indexed }
-                result := operand_read;
-            //Thumb2
-            A_LSL, A_LSR, A_ROR, A_ASR, A_SDIV, A_UDIV, A_MOVW, A_MOVT, A_MLS, A_BFI,
-            A_SMMLA,A_SMMLS:
-              if opnr in [0] then
-                result:=operand_readwrite
-              else
-                result:=operand_read;
-            A_BFC:
-              if opnr in [0] then
-                result:=operand_readwrite
-              else
-                result:=operand_read;
-            A_LDREX:
-              if opnr in [0] then
-                result:=operand_readwrite
-              else
-                result:=operand_read;
-            A_STREX:
-              result:=operand_write;
-            A_LDM:
-              if opnr=0 then
-                result:=operand_readwrite
-              else
-                result:=operand_write;
-            A_STM:
-              if opnr=0 then
-                result:=operand_readwrite
-              else
-                result:=operand_read;
-            A_ADR:
-              if opnr=0 then
-                result:=operand_write
-              else
-                result:=operand_read;
+        case opcode of
+          { "add rd,rm" is "add rd,rd,rm" }
+          A_ADC,A_ADD,A_ADDW,A_AND,A_BIC,A_ORN,A_EOR,A_ORR,A_RSB,A_RSC,A_SBC,A_SUB,
+          A_MUL,A_SDIV,A_UDIV,A_LSL,A_LSR,A_ASR,A_ROR,A_QADD,A_QDADD,A_QDSUB,A_QSUB,
+          A_SMULBB,A_SMULBT,A_SMULTB,A_SMULTT,A_SMULWB,A_SMULWT,A_SMUAD,A_SMUSD,
+          A_SMMUL,A_PKHTB,A_PKHBT,A_SXTAB,A_SXTAB16,A_SXTAH,A_UXTAB,A_UXTAB16,
+          A_UXTAH,A_SEL,A_USAD8,A_QADD16,A_QADD8,A_QASX,A_QSAX,A_QSUB16,A_QSUB8,
+          A_SADD16,A_SADD8,A_SASX,A_SSAX,A_SSUB16,A_SSUB8,A_SHADD16,A_SHADD8,
+          A_SHASX,A_SHSAX,A_SHSUB16,A_SHSUB8,A_UADD16,A_UADD8,A_UASX,A_USAX,
+          A_USUB16,A_USUB8,A_UHADD16,A_UHADD8,A_UHASX,A_UHSAX,A_UHSUB16,A_UHSUB8,
+          A_UQADD16,A_UQADD8,A_UQASX,A_UQSAX,A_UQSUB16,A_UQSUB8,A_VADD,A_VDIV,
+          A_VEOR,A_VMUL,A_VNMUL,A_VSUB:
+            if opnr<>0 then
+              result:=operand_read
+            else if ops=2 then
+              result:=operand_readwrite
             else
-              internalerror(200403151);
-          end
-        else
-          case opcode of
-            A_ADC,A_ADD,A_AND,A_BIC,A_ORN,
-            A_EOR,A_CLZ,A_RBIT,
-            A_LDR,A_LDRB,A_LDRBT,A_LDRH,A_LDRSB,
-            A_LDRSH,A_LDRT,
-            A_MOV,A_MVN,A_MLA,A_MUL,
-            A_ORR,A_RSB,A_RSC,A_SBC,A_SUB,
-            A_SWP,A_SWPB,
-            A_LDF,A_FLT,A_FIX,
-            A_ADF,A_DVF,A_FDV,A_FML,
-            A_RFS,A_RFC,A_RDF,
-            A_RMF,A_RPW,A_RSF,A_SUF,A_ABS,A_ACS,A_ASN,A_ATN,A_COS,
-            A_EXP,A_LOG,A_LGN,A_MVF,A_MNF,A_FRD,A_MUF,A_POL,A_RND,A_SIN,A_SQT,A_TAN,
-            A_LFM,
-            A_FLDS,A_FLDD,
-            A_FMRX,A_FMXR,A_FMSTAT,
-            A_FMSR,A_FMRS,A_FMDRR,
-            A_FCPYS,A_FCPYD,A_FCVTSD,A_FCVTDS,
-            A_FABSS,A_FABSD,A_FSQRTS,A_FSQRTD,A_FMULS,A_FMULD,
-            A_FADDS,A_FADDD,A_FSUBS,A_FSUBD,A_FDIVS,A_FDIVD,
-            A_FMACS,A_FMACD,A_FMSCS,A_FMSCD,A_FNMACS,A_FNMACD,
-            A_FNMSCS,A_FNMSCD,A_FNMULS,A_FNMULD,
-            A_FMDHR,A_FMRDH,A_FMDLR,A_FMRDL,
-            A_FNEGS,A_FNEGD,
-            A_FSITOS,A_FSITOD,A_FTOSIS,A_FTOSID,
-            A_FTOUIS,A_FTOUID,A_FUITOS,A_FUITOD,
-            A_SXTB16,A_UXTB16,
-            A_UXTB,A_UXTH,A_SXTB,A_SXTH,
-            A_NEG,
-            A_VABS,A_VADD,A_VCVT,A_VDIV,A_VLDR,A_VMUL,A_VNEG,A_VSQRT,A_VSUB,
-            A_VEOR,
-            A_VMRS,A_VMSR,
-            A_MRS,A_MSR:
-              if opnr=0 then
-                result:=operand_write
-              else
-                result:=operand_read;
-            A_VMOV:
-              { "vmov rt,rt2,dm" and "vmov rt,rt2,sm,sm1" also write their
-                second operand }
-              if (opnr=0) or
-                 ((opnr=1) and (ops>=3) and
-                  (oper[0]^.typ=top_reg) and (getregtype(oper[0]^.reg)=R_INTREGISTER) and
-                  (oper[1]^.typ=top_reg) and (getregtype(oper[1]^.reg)=R_INTREGISTER)) then
-                result:=operand_write
-              else
-                result:=operand_read;
-            A_BKPT,A_B,A_BL,A_BLX,A_BX,
-            A_CMN,A_CMP,A_TEQ,A_TST,
-            A_CMF,A_CMFE,A_WFS,A_CNF,
-            A_FCMPS,A_FCMPD,A_FCMPES,A_FCMPED,A_FCMPEZS,A_FCMPEZD,
-            A_FCMPZS,A_FCMPZD,
-            A_VCMP,A_VCMPE:
-              result:=operand_read;
-            A_SMLAL,A_UMLAL:
-              if opnr in [0,1] then
-                result:=operand_readwrite
-              else
-                result:=operand_read;
-             A_SMULL,A_UMULL,
-             A_FMRRD:
-              if opnr in [0,1] then
-                result:=operand_write
-              else
-                result:=operand_read;
-            A_STR,A_STRB,A_STRBT,
-            A_STRH,A_STRT,A_STF,A_SFM,
-            A_FSTS,A_FSTD,
-            A_VSTR:
-              { important is what happens with the involved registers }
-              if opnr=0 then
-                result := operand_read
-              else
-                { check for pre/post indexed }
-                result := operand_read;
-            //Thumb2
-            A_LSL, A_LSR, A_ROR, A_ASR, A_SDIV, A_UDIV, A_MOVW, A_MOVT, A_MLS, A_BFI,
-            A_QADD,
-            A_PKHTB,A_PKHBT,
-            A_SMMLA,A_SMMLS,A_SMUAD,A_SMUSD:
-              if opnr in [0] then
-                result:=operand_write
-              else
-                result:=operand_read;
-            A_VFMA,A_VFMS,A_VFNMA,A_VFNMS,
-            A_BFC:
-              if opnr in [0] then
-                result:=operand_readwrite
-              else
-                result:=operand_read;
-            A_LDREX:
-              if opnr in [0] then
-                result:=operand_write
-              else
-                result:=operand_read;
-            A_STREX:
               result:=operand_write;
-            A_LDM:
-              if opnr=0 then
-                result:=operand_readwrite
-              else
-                result:=operand_write;
-            A_STM:
-              if opnr=0 then
-                result:=operand_readwrite
-              else
-                result:=operand_read;
-            A_ADR:
-              if opnr=0 then
-                result:=operand_write
-              else
-                result:=operand_read;
+          A_CLZ,A_RBIT,A_REV,A_REV16,A_REVSH,
+          A_LDRB,A_LDRBT,A_LDRH,A_LDRHT,A_LDRSB,A_LDRSBT,
+          A_LDRSH,A_LDRSHT,A_LDRT,
+          A_LDREX,A_LDREXB,A_LDREXH,
+          { the first operand gets the status }
+          A_STREX,A_STREXB,A_STREXD,A_STREXH,
+          A_MOV,A_MVN,A_MLA,
+          A_SWP,A_SWPB,
+          A_LDF,A_FLT,A_FIX,
+          A_ADF,A_DVF,A_FDV,A_FML,
+          A_RFS,A_RFC,A_RDF,
+          A_RMF,A_RPW,A_RSF,A_SUF,A_ABS,A_ACS,A_ASN,A_ATN,A_COS,
+          A_EXP,A_LOG,A_LGN,A_MVF,A_MNF,A_FRD,A_MUF,A_POL,A_RND,A_SIN,A_SQT,A_TAN,
+          A_LFM,
+          A_FLDS,A_FLDD,
+          A_FMRX,A_FMXR,A_FMSTAT,
+          A_FMSR,A_FMRS,A_FMDRR,
+          A_FCPYS,A_FCPYD,A_FCVTSD,A_FCVTDS,
+          A_FABSS,A_FABSD,A_FSQRTS,A_FSQRTD,A_FMULS,A_FMULD,
+          A_FADDS,A_FADDD,A_FSUBS,A_FSUBD,A_FDIVS,A_FDIVD,
+          A_FNMULS,A_FNMULD,
+          A_FMRDH,A_FMRDL,
+          A_FNEGS,A_FNEGD,
+          A_FSITOS,A_FSITOD,A_FTOSIS,A_FTOSID,
+          A_FTOUIS,A_FTOUID,A_FUITOS,A_FUITOD,
+          A_SXTB16,A_UXTB16,
+          A_UXTB,A_UXTH,A_SXTB,A_SXTH,
+          A_NEG,
+          A_VABS,A_VCVT,A_VCVTR,A_VLDR,A_VNEG,A_VSQRT,
+          A_VMRS,A_VMSR,
+          A_MRS,A_MSR,
+          A_ADR,
+          A_RRX,A_MOVW,A_MLS,
+          A_SBFX,A_UBFX,
+          A_SSAT,A_SSAT16,A_USAT,A_USAT16,
+          A_SMLABB,A_SMLABT,A_SMLATB,A_SMLATT,A_SMLAWB,A_SMLAWT,
+          A_SMLAD,A_SMLSD,A_SMMLA,A_SMMLS,
+          A_USADA8:
+            if opnr=0 then
+              result:=operand_write
             else
-              begin
-                writeln(opcode);
-                internalerror(2004031502);
-              end;
-          end;
+              result:=operand_read;
+          A_LDR:
+            { "ldr rt,rt2,ref" with the postfix D is ldrd }
+            if (opnr=0) or ((opnr=1) and (ops=3)) then
+              result:=operand_write
+            else
+              result:=operand_read;
+          { these change only a part of the first operand or accumulate in it }
+          A_BFC,A_BFI,A_MOVT,
+          A_FMDHR,A_FMDLR,
+          A_FMACS,A_FMACD,A_FMSCS,A_FMSCD,A_FNMACS,A_FNMACD,
+          A_FNMSCS,A_FNMSCD,
+          A_VMLA,A_VMLS,A_VNMLA,A_VNMLS,
+          A_VFMA,A_VFMS,A_VFNMA,A_VFNMS:
+            if opnr=0 then
+              result:=operand_readwrite
+            else
+              result:=operand_read;
+          A_VMOV:
+            { "vmov rt,rt2,dm", "vmov rt,rt2,sm,sm1", and "vmov sm,sm1,rt,rt2"
+              also write their second operand }
+            if (opnr=0) or
+               ((opnr=1) and (ops=4)) or
+               ((opnr=1) and (ops=3) and
+                (oper[0]^.typ=top_reg) and (getregtype(oper[0]^.reg)=R_INTREGISTER)) then
+              result:=operand_write
+            else
+              result:=operand_read;
+          A_SMULL,A_UMULL,
+          A_FMRRD:
+            if opnr in [0,1] then
+              result:=operand_write
+            else
+              result:=operand_read;
+          A_LDRD,A_LDREXD:
+            { all but the address }
+            if opnr<ops-1 then
+              result:=operand_write
+            else
+              result:=operand_read;
+          A_SMLAL,A_UMLAL,A_UMAAL,
+          A_SMLALBB,A_SMLALBT,A_SMLALTB,A_SMLALTT,
+          A_SMLALD,A_SMLSLD:
+            if opnr in [0,1] then
+              result:=operand_readwrite
+            else
+              result:=operand_read;
+          { after the coprocessor and its operation }
+          A_MRC,A_MRC2:
+            if opnr=2 then
+              result:=operand_write
+            else
+              result:=operand_read;
+          A_MRRC,A_MRRC2:
+            if opnr in [2,3] then
+              result:=operand_write
+            else
+              result:=operand_read;
+          A_BKPT,A_B,A_BL,A_BLX,A_BX,A_BXJ,A_CBZ,A_CBNZ,A_TBB,A_TBH,
+          A_SWI,A_SVC,A_SMC,A_UDF,
+          A_CMN,A_CMP,A_TEQ,A_TST,
+          A_CMF,A_CMFE,A_WFS,A_WFC,A_CNF,A_CNFE,
+          A_FCMPS,A_FCMPD,A_FCMPES,A_FCMPED,A_FCMPEZS,A_FCMPEZD,
+          A_FCMPZS,A_FCMPZD,
+          A_VCMP,A_VCMPE,
+          A_MCR,A_MCR2,A_MCRR,A_MCRR2,A_CDP,A_LDC,
+          A_PLD,A_PLDW,A_PLI,
+          A_PUSH,A_VPUSH,
+          { spilling_get_operation_type_ref checks for pre/post indexed }
+          A_STR,A_STRB,A_STRBT,A_STRD,
+          A_STRH,A_STRHT,A_STRT,A_STF,A_SFM,
+          A_FSTS,A_FSTD,
+          A_VSTR,
+          { no register operands }
+          A_NOP,A_SEV,A_WFE,A_WFI,A_YIELD,A_CLREX,A_DMB,A_DSB,A_ISB,
+          A_CPS,A_CPSID,A_CPSIE,A_SETEND,
+          A_IT,A_ITE,A_ITT,A_ITEE,A_ITTE,A_ITET,A_ITTT,A_ITEEE,
+          A_ITTEE,A_ITETE,A_ITTTE,A_ITEET,A_ITTET,A_ITETT,A_ITTTT:
+            result:=operand_read;
+          A_POP,A_VPOP:
+            result:=operand_write;
+          A_LDM,A_VLDM,A_FLDM:
+            if opnr=0 then
+              result:=operand_readwrite
+            else
+              result:=operand_write;
+          A_STM,A_VSTM,A_FSTM,
+          A_RFE,A_SRS:
+            if opnr=0 then
+              result:=operand_readwrite
+            else
+              result:=operand_read;
+          else
+            begin
+              writeln(opcode);
+              internalerror(2004031502);
+            end;
+        end;
+        { Thumb-1: most instructions have two operands only and read the first one,
+          too; the others get the same answer }
+        if (result=operand_write) and (opnr=0) and GenerateThumbCode and
+           (opcode<>A_ADR) and (opcode<>A_POP) then
+          result:=operand_readwrite;
         { an instruction executed under a condition leaves its destination
           unchanged when the condition fails, so the destination's old value
           is still needed }

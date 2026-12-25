@@ -506,26 +506,33 @@ uses cutils, cclasses;
             else
               result:=operand_read;
 
-          // UJ type
-          A_JAL:
-            if opnr=0 then
+          // these have a form without a destination
+          A_JAL,A_CALL,
+          A_FSCSR,A_FSRM,A_FSFLAGS,A_FSRMI,A_FSFLAGSI:
+            if (opnr=0) and (ops>1) then
+              result:=operand_write
+            else
+              result:=operand_read;
+
+          // "jalr rs" and "jalr rs,offset" have no destination
+          A_JALR:
+            if (opnr=0) and (ops>1) and
+               ((oper[1]^.typ=top_reg) or
+                ((oper[1]^.typ=top_ref) and (oper[1]^.ref^.base<>NR_NO))) then
               result:=operand_write
             else
               result:=operand_read;
 
           // I type
-          A_JALR,
           A_LA,A_LLA,A_LGA,A_LA_TLS_IE,A_LB,A_LH,A_LW,A_LBU,A_LHU,A_LI,A_MV,
           A_ADDI,A_SLTI,A_SLTIU,
           A_XORI,A_ORI,A_ANDI,
           A_SLLI,A_SRLI,A_SRAI,
 
-          A_FENCE,A_FENCE_I,
-          A_ECALL,A_EBREAK,
-          A_CSRRW,A_CSRRS,A_CSRRC,A_CSRRWI,A_CSRRSI,A_CSRRCI,
+          A_CSRRW,A_CSRRS,A_CSRRC,A_CSRRWI,A_CSRRSI,A_CSRRCI,A_CSRR,
+          A_RDINSTRET,A_RDINSTRETH,A_RDCYCLE,A_RDCYCLEH,A_RDTIME,A_RDTIMEH,
 
-          A_FRCSR,A_FRRM,A_FRFLAGS,A_FSCSR,A_FSRM,
-          A_FSFLAGS,A_FSRMI,A_FSFLAGSI:
+          A_FRCSR,A_FRRM,A_FRFLAGS:
             if opnr=0 then
               result:=operand_write
             else
@@ -533,22 +540,53 @@ uses cutils, cclasses;
 
           // SB type
           A_BEQZ,A_BNEZ,A_BLEZ,A_BGEZ,A_BLTZ,A_BGTZ,A_BGT,A_BLE,
-          A_BGTU,A_BLEU,A_Bxx:
+          A_BGTU,A_BLEU,A_Bxx,
+          A_J,A_JR,A_RET,A_TAIL:
             result:=operand_read;
 
-          // S type
+          // no destination
+          A_NOP,A_PAUSE,
+          A_FENCE,A_FENCE_I,
+          A_ECALL,A_EBREAK,
+          A_MRET,A_HRET,A_SRET,A_URET,
+          A_WFI,A_SFENCE_VM,
+          A_CSRW,A_CSRS,A_CSRC,A_CSRWI,A_CSRSI,A_CSRCI:
+            result:=operand_read;
+
+          // S type; "sw rs,symbol,rt" uses rt for the address
           A_SB,A_SH,A_SW,
+{$ifdef RISCV64}
+          A_SD,
+{$endif RISCV64}
 
           A_FSW,
-          A_FSD:
-            result:=operand_read;
+          A_FSD,
+          A_FSQ:
+            if opnr=2 then
+              result:=operand_write
+            else
+              result:=operand_read;
+
+          // "flw rd,symbol,rt" uses rt for the address
+          A_FLW,
+          A_FLD,
+          A_FLQ:
+            if opnr in [0,2] then
+              result:=operand_write
+            else
+              result:=operand_read;
 
           // R type
           A_ADD,A_SUB,A_SLL,A_SLT,A_SLTU,
           A_XOR,A_OR,A_AND,A_SRL,A_SRA,
+          A_NOT,A_NEG,A_NEGW,A_SEQZ,A_SNEZ,A_SLTZ,A_SGTZ,
 
           A_ROR,A_ROL,A_RORI,
           A_ZEXT_B,A_ZEXT_H,A_SEXT_B,A_SEXT_H,
+          A_ADD_UW,A_ANDN,A_ORN,A_XNOR,A_CLMUL,A_CLMULH,A_CLMULR,
+          A_CLZ,A_CPOP,A_CTZ,A_MAX,A_MAXU,A_MIN,A_MINU,A_ORC_B,A_REV8,
+          A_BCLR,A_BCLRI,A_BEXT,A_BEXTI,A_BINV,A_BINVI,A_BSET,A_BSETI,
+          A_SH1ADD,A_SH2ADD,A_SH3ADD,
 
           A_MUL,A_MULH,A_MULHSU,A_MULHU,
           A_DIV,A_DIVU,A_REM,A_REMU,
@@ -559,7 +597,7 @@ uses cutils, cclasses;
           A_FADD_S,A_FSUB_S,A_FMUL_S,A_FDIV_S,
           A_FSQRT_S,A_FSGNJ_S,A_FSGNJN_S,A_FSGNJX_S,
           A_FMIN_S,A_FMAX_S,
-          A_FMV_X_S,A_FEQ_S,A_FLT_S,A_FLE_S,A_FCLASS_S,
+          A_FMV_X_S,A_FMV_X_W,A_FEQ_S,A_FLT_S,A_FLE_S,A_FCLASS_S,
           A_FCVT_W_S,A_FCVT_WU_S,A_FCVT_S_W,A_FCVT_S_WU,
           A_FMV_S_X,A_FMV_W_X,
 
@@ -569,9 +607,17 @@ uses cutils, cclasses;
           A_FEQ_D,A_FLT_D,A_FLE_D,A_FCLASS_D,
           A_FCVT_D_S,A_FCVT_S_D,
           A_FCVT_W_D,A_FCVT_WU_D,A_FCVT_D_W,A_FCVT_D_WU,
-          A_FLW,
-          A_FLD,
-          A_FNEG_S,A_FNEG_D,A_FNEG_Q:
+          A_FMIN_Q,A_FMAX_Q,
+          A_FEQ_Q,A_FLT_Q,A_FLE_Q,A_FCLASS_Q,
+          A_FMV_S,A_FMV_D,A_FABS_S,A_FABS_D,
+          A_FNEG_S,A_FNEG_D,A_FNEG_Q,
+
+          A_FLI_S,A_FLI_D,A_FLI_Q,A_FLI_H,
+          A_FMINM_S,A_FMAXM_S,A_FMINM_D,A_FMAXM_D,A_FMINM_H,A_FMAXM_H,A_FMINM_Q,A_FMAXM_Q,
+          A_FROUND_S,A_FROUNDNX_S,A_FROUND_D,A_FROUNDNX_D,A_FROUND_H,A_FROUNDNX_H,A_FROUND_Q,A_FROUNDNX_Q,
+          A_FCVTMOD_W_D,
+          A_FMVH_X_D,A_FMVP_D_X,A_FMVH_X_Q,A_FMVP_Q_X,
+          A_FLEQ_S,A_FLTQ_S,A_FLEQ_D,A_FLTQ_D,A_FLEQ_H,A_FLTQ_H,A_FLEQ_Q,A_FLTQ_Q:
             if opnr=0 then
               result:=operand_write
             else
@@ -593,6 +639,7 @@ uses cutils, cclasses;
           A_DIVW,A_DIVUW,A_REMW,A_REMUW,
 
           A_RORIW,A_RORW,A_ROLW,
+          A_CLZW,A_CPOPW,A_CTZW,A_SH1ADD_UW,A_SH2ADD_UW,A_SH3ADD_UW,A_SLLI_UW,
 
           A_FCVT_L_S,A_FCVT_LU_S,
           A_FCVT_S_L,A_FCVT_S_LU,
@@ -608,10 +655,49 @@ uses cutils, cclasses;
               result:=operand_write
             else
               result:=operand_read;
-
-          A_SD:
-            result:=operand_read;
 {$endif RISCV64}
+
+          { vector instructions, as ranges in the order of rvvop.inc }
+
+          // stores
+          A_VS1R_V..A_VSE64_V,
+          A_VSM_V..A_VSUXSEG8EI64_V:
+            result:=operand_read;
+
+          // the destination is an integer or a floating point register
+          A_VSETIVLI..A_VSETVLI,
+          A_VCPOP_M,A_VFIRST_M,A_VFMV_F_S,A_VMV_X_S:
+            if opnr=0 then
+              result:=operand_write
+            else
+              result:=operand_read;
+
+          // the destination is a vector register: elements beyond the vector length or
+          // masked out can keep their values, and vmacc etc. accumulate in the others
+          A_VL1R_V..A_VLUXSEG8EI64_V,
+          A_VSEXT_VF2..A_VSEXT_VF8,
+          A_VAADD_VV..A_VCOMPRESS_VM,
+          A_VDIV_VV..A_VFDIV_VV,
+          A_VFMACC_VF..A_VFMUL_VV,
+          A_VFMV_S_F..A_VMSGE_VV,
+          A_VMSGEU_VI..A_VMSGEU_VV,
+          A_VMSGT_VI..A_VMV_V_X,
+          A_VMXNOR_MM..A_VSM3ME_VV:
+            if opnr=0 then
+              result:=operand_readwrite
+            else
+              result:=operand_read;
+
+          // "vmsge.vx vd,vs,rs,v0.t,vt": vt is a temporary register
+          A_VMSGE_VX,A_VMSGEU_VX:
+            case opnr of
+              0:
+                result:=operand_readwrite;
+              4:
+                result:=operand_write;
+              else
+                result:=operand_read;
+            end;
           else
             { got bitten already by this, so play safe and do not do nothing by default }
             Internalerror(2025021601);

@@ -2,6 +2,7 @@
     Copyright (c) 2026 by the Free Pascal development team
 
     RiscV vector instructions: opcodes, in the order of rvvatt.inc
+    taicpu.spilling_get_operation_type has ranges of them: a new one needs an answer there
 
     See the file COPYING.FPC, included in this distribution,
     for details about the copyright.
