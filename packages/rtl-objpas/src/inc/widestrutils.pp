@@ -38,6 +38,8 @@ function UnicodeStringReplace(const S, OldPattern, NewPattern: UnicodeString; Fl
 function UnicodeReplaceStr(const AText, AFromText, AToText: UnicodeString): UnicodeString; inline;
 function UnicodeReplaceText(const AText, AFromText, AToText: UnicodeString): UnicodeString; inline;
 
+function WStrPLCopy(Dest: PWideChar; const Source: UnicodeString; MaxLen: SizeUInt): PWideChar; inline;
+
 type
   TEncodeType = (etUSASCII, etUTF8, etANSI);
 
@@ -149,6 +151,11 @@ Function UnicodeStringReplace(const S, OldPattern, NewPattern: UnicodeString; Fl
 
 begin
   Result:=  {$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.UnicodeStringReplace(S,OldPattern,NewPattern,Flags);
+end;
+
+function WStrPLCopy(Dest: PWideChar; const Source: UnicodeString; MaxLen: SizeUInt): PWideChar; inline;
+begin
+  Result:=StrPLCopy(Dest,Source,MaxLen);
 end;
 
 function HasUTF8BOM(S: TStream): boolean;
