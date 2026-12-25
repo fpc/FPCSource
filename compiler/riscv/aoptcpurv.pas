@@ -452,6 +452,9 @@ implementation
          (taicpu(hp1).oper[1]^.typ=top_ref) and
          (taicpu(hp1).oper[1]^.ref^.base=taicpu(p).oper[0]^.reg) and
          (taicpu(hp1).oper[1]^.ref^.offset=0) and
+         { a store can also have x as its value }
+         not(MatchInstruction(hp1,[A_SB,A_SH,A_SW{$ifdef riscv64},A_SD{$endif}]) and
+             MatchOperand(taicpu(hp1).oper[0]^,taicpu(p).oper[0]^)) and
          (not RegModifiedBetween(taicpu(p).oper[1]^.reg, p,hp1)) and
          RegEndOfLife(taicpu(p).oper[0]^.reg, taicpu(hp1)) then
         begin
@@ -482,6 +485,9 @@ implementation
          (taicpu(hp1).oper[1]^.typ=top_ref) and
          (taicpu(hp1).oper[1]^.ref^.base=taicpu(p).oper[0]^.reg) and
          (taicpu(hp1).oper[1]^.ref^.offset=0) and
+         { a store can also have x as its value }
+         not(MatchInstruction(hp1,[A_SB,A_SH,A_SW{$ifdef riscv64},A_SD{$endif}]) and
+             MatchOperand(taicpu(hp1).oper[0]^,taicpu(p).oper[0]^)) and
          (not RegModifiedBetween(taicpu(p).oper[1]^.reg, p,hp1)) and
          RegEndOfLife(taicpu(p).oper[0]^.reg, taicpu(hp1)) then
         begin
@@ -737,16 +743,21 @@ implementation
             end
           else } if MatchInstruction(hp1,A_ANDI) and
             (taicpu(hp1).ops=3) and
-            (taicpu(hp1).oper[2]^.val>0) and
+            (taicpu(hp1).oper[2]^.typ=top_const) and
+            odd(taicpu(hp1).oper[2]^.val) and
             MatchOperand(taicpu(hp1).oper[1]^,taicpu(p).oper[0]^) and
-            (not RegModifiedBetween(taicpu(hp1).oper[0]^.reg, p,hp1)) then
+            (not RegModifiedBetween(taicpu(p).oper[1]^.reg, p,hp1)) and
+            RegEndOfLife(taicpu(p).oper[0]^.reg, taicpu(hp1)) then
             begin
+              taicpu(hp1).opcode:=A_SLTI;
+              taicpu(hp1).loadreg(1,taicpu(p).oper[1]^.reg);
+              taicpu(hp1).loadconst(2,taicpu(p).oper[2]^.val);
+
+              AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+
               DebugMsg('Peephole SltiAndi2Slti performed', hp1);
 
-              AllocRegBetween(taicpu(hp1).oper[0]^.reg,p,hp1,UsedRegs);
-
-              taicpu(p).loadreg(0,taicpu(hp1).oper[0]^.reg);
-              RemoveInstr(hp1);
+              RemoveInstr(p);
 
               result:=true;
               exit;
@@ -804,6 +815,9 @@ implementation
           else if MatchInstruction(hp1,A_SB) and
             (taicpu(hp1).ops=2) and
             MatchOperand(taicpu(p).oper[0]^,taicpu(hp1).oper[0]^) and
+            { x can also be the address }
+            (taicpu(hp1).oper[1]^.typ=top_ref) and
+            (taicpu(hp1).oper[1]^.ref^.base<>taicpu(p).oper[0]^.reg) and
             (taicpu(p).oper[2]^.val and $ff=$ff) and
             (not RegModifiedBetween(taicpu(p).oper[1]^.reg, p,hp1)) and
             RegEndOfLife(taicpu(p).oper[0]^.reg, taicpu(hp1)) then
@@ -824,15 +838,20 @@ implementation
             MatchOperand(taicpu(p).oper[0]^,taicpu(hp1).oper[1]^) and
             (taicpu(hp1).oper[2]^.typ=top_const) and
             (taicpu(hp1).oper[2]^.val=0) and
-             is_imm12(taicpu(p).oper[2]^.val) and
+            { a negative mask keeps the upper half of y }
+            (taicpu(p).oper[2]^.val>=0) and
             (not RegModifiedBetween(taicpu(p).oper[1]^.reg, p,hp1)) and
             RegEndOfLife(taicpu(p).oper[0]^.reg, taicpu(hp1)) then
             begin
-              taicpu(p).loadreg(0,taicpu(hp1).oper[0]^.reg);
+              taicpu(hp1).opcode:=A_ANDI;
+              taicpu(hp1).loadreg(1,taicpu(p).oper[1]^.reg);
+              taicpu(hp1).loadconst(2,taicpu(p).oper[2]^.val);
+
+              AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
 
               DebugMsg('Peephole AndiAddwi02Andi performed', hp1);
 
-              RemoveInstr(hp1);
+              RemoveInstr(p);
 
               result:=true;
              end
@@ -885,16 +904,21 @@ implementation
              end
            else } if MatchInstruction(hp1,A_ANDI) and
              (taicpu(hp1).ops=3) and
-             (taicpu(hp1).oper[2]^.val>0) and
+             (taicpu(hp1).oper[2]^.typ=top_const) and
+             odd(taicpu(hp1).oper[2]^.val) and
              MatchOperand(taicpu(hp1).oper[1]^,taicpu(p).oper[0]^) and
-             (not RegModifiedBetween(taicpu(hp1).oper[0]^.reg, p,hp1)) then
+             (not RegModifiedBetween(taicpu(p).oper[1]^.reg, p,hp1)) and
+             RegEndOfLife(taicpu(p).oper[0]^.reg, taicpu(hp1)) then
              begin
+               taicpu(hp1).opcode:=A_SLTIU;
+               taicpu(hp1).loadreg(1,taicpu(p).oper[1]^.reg);
+               taicpu(hp1).loadconst(2,taicpu(p).oper[2]^.val);
+
+               AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+
                DebugMsg('Peephole SltiuAndi2Sltiu performed', hp1);
 
-               AllocRegBetween(taicpu(hp1).oper[0]^.reg,p,hp1,UsedRegs);
-
-               taicpu(p).loadreg(0,taicpu(hp1).oper[0]^.reg);
-               RemoveInstr(hp1);
+               RemoveInstr(p);
 
                result:=true;
                exit;
