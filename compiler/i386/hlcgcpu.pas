@@ -156,14 +156,15 @@ implementation
             case cgpara.location^.loc of
               LOC_REFERENCE:
                 begin
-                  stacksize:=align(locintsize,cgpara.alignment);
                   if (not paramanager.use_fixed_stack) and
                      (cgpara.location^.reference.index=NR_STACK_POINTER_REG) then
                     cg.a_load_ref_cgpara(list,locsize,l.reference,cgpara)
                   else
                     begin
                       reference_reset_base(href,voidstackpointertype,cgpara.location^.reference.index,cgpara.location^.reference.offset,ctempposinvalid,cgpara.alignment,[]);
-                      cg.g_concatcopy(list,l.reference,href,stacksize);
+                      { not the aligned size: an extended has 10 bytes, and
+                        there may be no memory behind it }
+                      cg.g_concatcopy(list,l.reference,href,locintsize);
                     end;
                 end;
               LOC_FPUREGISTER:
