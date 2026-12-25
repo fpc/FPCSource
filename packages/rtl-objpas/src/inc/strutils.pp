@@ -131,6 +131,8 @@ type
 
 Function SearchBuf(Buf: PAnsiChar; BufLen: SizeInt; SelStart, SelLength: SizeInt; SearchString: AnsiString; Options: TStringSearchOptions): PAnsiChar;
 Function SearchBuf(Buf: PAnsiChar; BufLen: SizeInt; SelStart, SelLength: SizeInt; SearchString: AnsiString): PAnsiChar;inline; // ; Options: TStringSearchOptions = [soDown]
+Function SearchBuf(Buf: PWideChar; BufLen: SizeInt; SelStart, SelLength: SizeInt; const SearchString: UnicodeString; Options: TStringSearchOptions): PWideChar;
+Function SearchBuf(Buf: PWideChar; BufLen: SizeInt; SelStart, SelLength: SizeInt; const SearchString: UnicodeString): PWideChar;inline;
 Function PosEx(const SubStr, S: Ansistring; Offset: SizeInt): SizeInt;inline;
 Function PosEx(const SubStr, S: Ansistring): SizeInt;inline;
 Function PosEx(c:AnsiChar; const S: AnsiString; Offset: SizeInt): SizeInt;inline;
@@ -1765,6 +1767,89 @@ end;
 
 
 function SearchBuf(Buf: PAnsiChar; BufLen: SizeInt; SelStart, SelLength: SizeInt; SearchString: AnsiString): PAnsiChar; // ; Options: TStringSearchOptions = [soDown]
+begin
+  Result:=SearchBuf(Buf,BufLen,SelStart,SelLength,SearchString,[soDown]);
+end;
+
+{ Outside of ASCII, the blocks of punctuation, spaces and symbols are between words,
+  and so are surrogates. }
+function IsWordDelimiter(C: WideChar): Boolean;
+begin
+  case Ord(C) of
+    $0000..$007F:
+      Result:=AnsiChar(Ord(C)) in WordDelimiters;
+    $0080..$00A9,$00AB..$00B4,$00B6..$00B9,$00BB..$00BF,$00D7,$00F7,
+    $2000..$206F,$20A0..$20CF,$2190..$2BFF,$2E00..$2E7F,
+    $1680,$3000..$3004,$3008..$3020,$3030,$30FB,
+    $D800..$DFFF,
+    $FE10..$FE1F,$FE30..$FE6F,$FEFF..$FF0F,$FF1A..$FF20,$FF3B..$FF40,$FF5B..$FF65,$FFE0..$FFFF:
+      Result:=True;
+  else
+    Result:=False;
+  end;
+end;
+
+
+function SearchBuf(Buf: PWideChar; BufLen: SizeInt; SelStart, SelLength: SizeInt; const SearchString: UnicodeString; Options: TStringSearchOptions): PWideChar;
+var
+  LCase: PWideChar;
+
+  function IsMatch(P: PWideChar): Boolean;
+  var
+    I: SizeInt;
+  begin
+    for I:=1 to Length(SearchString) do
+      begin
+      if (P^<>SearchString[I]) and
+         ((LCase=nil) or (LCase[Ord(P^)]<>LCase[Ord(SearchString[I])])) then
+        Exit(False);
+      Inc(P);
+      end;
+    Result:=True;
+  end;
+
+  function IsWord(First, Behind: SizeInt): Boolean;
+  begin
+    Result:=((First=0) or IsWordDelimiter(Buf[First-1])) and
+      ((Behind=BufLen) or IsWordDelimiter(Buf[Behind]));
+  end;
+
+var
+  Start, Step, Len: SizeInt;
+begin
+  Result:=nil;
+  Len:=Length(SearchString);
+  if Len=0 then
+    Exit;
+  if soDown in Options then
+    begin
+    Start:=SelStart+SelLength;
+    Step:=1;
+    end
+  else
+    begin
+    { the match ends at SelStart at the latest }
+    if SelStart>=BufLen then
+      SelStart:=BufLen-1;
+    Start:=SelStart-Len+1;
+    Step:=-1;
+    end;
+  if (Start<0) or (Start>BufLen-Len) then
+    Exit;
+  if soMatchCase in Options then
+    LCase:=nil
+  else
+    LCase:=BoyerMoore.PrepareLCaseArrayW;
+  while (Start>=0) and (Start<=BufLen-Len) do
+    begin
+    if IsMatch(Buf+Start) and (not (soWholeWord in Options) or IsWord(Start,Start+Len)) then
+      Exit(Buf+Start);
+    Inc(Start,Step);
+    end;
+end;
+
+
+function SearchBuf(Buf: PWideChar; BufLen: SizeInt; SelStart, SelLength: SizeInt; const SearchString: UnicodeString): PWideChar;
 begin
   Result:=SearchBuf(Buf,BufLen,SelStart,SelLength,SearchString,[soDown]);
 end;
