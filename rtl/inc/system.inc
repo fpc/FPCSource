@@ -2122,6 +2122,22 @@ function min(v1,v2 : SizeInt) : SizeInt;
       result:=v2;
   end;
 
+{$ifdef USE_FILEREC_FULLNAME}
+type
+  TRecFullName = {$ifdef FPC_ANSI_TEXTFILEREC}RawByteString{$else}UnicodeString{$endif};
+
+{ Stores aName in the FullName field of a file record if it does not fit the Name field, clears the field otherwise }
+procedure SetRecFullName(var aFullName: Pointer; const aName: TRecFullName);
+
+begin
+  if Length(aName)>255 then
+    TRecFullName(aFullName):=aName
+  else
+    TRecFullName(aFullName):='';
+end;
+{$endif USE_FILEREC_FULLNAME}
+
+
 {$ifdef FPC_HAS_FEATURE_TEXTIO}
 { Text file }
 {$i text.inc}

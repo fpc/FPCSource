@@ -316,6 +316,31 @@ Begin
 End;
 
 
+const
+  { Value of TextRec._private after Close released the full name }
+  TextNameReleased = 2;
+
+{ True when Close released the full name of t }
+function TextRecNameReleased(const t: TextRec): Boolean; inline;
+
+begin
+  TextRecNameReleased:=t._private=TextNameReleased;
+end;
+
+
+{ The complete assigned name of t }
+function TextRecName(var t: TextRec): PFileTextRecChar;
+
+begin
+{$ifdef USE_FILEREC_FULLNAME}
+  if Assigned(t.FullName) then
+    TextRecName:=PFileTextRecChar(t.FullName)
+  else
+{$endif USE_FILEREC_FULLNAME}
+    TextRecName:=PFileTextRecChar(@t.Name);
+end;
+
+
 Procedure FileOpenFunc(var t:TextRec);
 var
   Flags : Longint;
@@ -330,12 +355,7 @@ Begin
      exit;
    end;
   End;
-{$ifdef USE_FILEREC_FULLNAME}
-  if Assigned(t.FullName) then
-    Do_Open(t,PFileTextRecChar(t.FullName),Flags,False)
-  else
-{$endif USE_FILEREC_FULLNAME}
-    Do_Open(t,PFileTextRecChar(@t.Name),Flags,False);
+  Do_Open(t,TextRecName(t),Flags,False);
   t.CloseFunc:=@FileCloseFunc;
   t.FlushFunc:=nil;
   if t.Mode=fmInput then
@@ -377,14 +397,13 @@ begin
 {$ifdef FPC_ANSI_TEXTFILEREC}
   TextRec(t).Name:=ToSingleByteFileSystemEncodedFileName(S);
 {$ifdef USE_FILEREC_FULLNAME}
-  if length(s)>255 then
-    RawByteString(TextRec(t).FullName):=ToSingleByteFileSystemEncodedFileName(S);
+  SetRecFullName(TextRec(t).FullName,ToSingleByteFileSystemEncodedFileName(s));
 {$endif USE_FILEREC_FULLNAME}
 {$else FPC_ANSI_TEXTFILEREC}
   TextRec(t).Name:=S;
 {$ifdef USE_FILEREC_FULLNAME}
-  if length(s)>255 then
-    UnicodeString(TextRec(t).FullName):=S;
+  if Length(s)>255 then
+    SetRecFullName(TextRec(t).FullName,s);
 {$endif USE_FILEREC_FULLNAME}
 {$endif FPC_ANSI_TEXTFILEREC}
   { null terminate, since the name array is regularly used as p(wide)AnsiChar }
@@ -401,14 +420,13 @@ Begin
   { ensure the characters in the record's filename are encoded correctly }
   TextRec(t).Name:=ToSingleByteFileSystemEncodedFileName(S);
 {$ifdef USE_FILEREC_FULLNAME}
-  if length(s)>255 then
-    RawByteString(TextRec(t).FullName):=ToSingleByteFileSystemEncodedFileName(S);
+  SetRecFullName(TextRec(t).FullName,ToSingleByteFileSystemEncodedFileName(s));
 {$endif USE_FILEREC_FULLNAME}
 {$else FPC_ANSI_TEXTFILEREC}
   TextRec(t).Name:=S;
 {$ifdef USE_FILEREC_FULLNAME}
-  if length(s)>255 then
-    UnicodeString(TextRec(t).FullName):=S;
+  if Length(s)>255 then
+    SetRecFullName(TextRec(t).FullName,s);
 {$endif USE_FILEREC_FULLNAME}
 {$endif FPC_ANSI_TEXTFILEREC}
   { null terminate, since the name array is regularly used as p(wide)AnsiChar }
@@ -453,7 +471,8 @@ Begin
 End;
 
 
-Procedure Close(var t : Text);[IOCheck];
+{ Closes t and keeps its assigned name }
+Procedure CloseTextKeepName(var t : Text);
 Begin
   if InOutRes<>0 then
    Exit;
@@ -477,12 +496,20 @@ Begin
       End
     else inOutRes := 103;
   End;
+End;
+
+
+Procedure Close(var t : Text);[IOCheck];
+Begin
+  if InOutRes<>0 then
+   Exit;
+  CloseTextKeepName(t);
 {$ifdef USE_FILEREC_FULLNAME}
-{$ifdef FPC_ANSI_TEXTFILEREC}
-  RawByteString(TextRec(t).FullName):='';
-{$else FPC_ANSI_TEXTFILEREC}
-  UnicodeString(TextRec(t).FullName):='';
-{$endif FPC_ANSI_TEXTFILEREC}
+  if Assigned(TextRec(t).FullName) then
+    begin
+      TRecFullName(TextRec(t).FullName):='';
+      TextRec(t)._private:=TextNameReleased;
+    end;
 {$endif USE_FILEREC_FULLNAME}
 End;
 
@@ -490,8 +517,13 @@ End;
 Procedure OpenText(var t : Text;mode,defHdl:Longint);
 Begin
   Case TextRec(t).mode Of {This gives the fastest code}
-   fmInput,fmOutput,fmInOut : Close(t);
-   fmClosed : ;
+   fmInput,fmOutput,fmInOut : CloseTextKeepName(t);
+   fmClosed :
+     if TextRecNameReleased(TextRec(t)) then
+       begin
+         InOutRes:=102;
+         exit;
+       end;
   else
    Begin
      InOutRes:=102;
@@ -563,12 +595,12 @@ Procedure Erase(var t:Text);[IOCheck];
 Begin
   if InOutRes<>0 then
     exit;
-  if TextRec(t).mode<>fmClosed then
+  if (TextRec(t).mode<>fmClosed) or TextRecNameReleased(TextRec(t)) then
     begin
       InOutRes:=102;
       exit;
     end;
-  Do_Erase(PFileTextRecChar(@TextRec(t).Name),false);
+  Do_Erase(TextRecName(TextRec(t)),false);
 End;
 
 
@@ -581,7 +613,7 @@ var
 Begin
   if InOutRes<>0 then
     exit;
-  if TextRec(t).mode<>fmClosed then
+  if (TextRec(t).mode<>fmClosed) or TextRecNameReleased(TextRec(t)) then
     begin
       InOutRes:=102;
       exit;
@@ -590,17 +622,32 @@ Begin
   { it's slightly faster to convert the unicodestring here to rawbytestring
     than doing it in do_rename(), because here we still know the length }
   fs:=ToSingleByteFileSystemEncodedFileName(s);
-  Do_Rename(PFileTextRecChar(@TextRec(t).Name),PAnsiChar(fs),false,true);
+  Do_Rename(TextRecName(TextRec(t)),PAnsiChar(fs),false,true);
   If InOutRes=0 then
-     TextRec(t).Name:=fs
+    begin
+      TextRec(t).Name:=fs;
+{$ifdef USE_FILEREC_FULLNAME}
+      SetRecFullName(TextRec(t).FullName,fs);
+{$endif USE_FILEREC_FULLNAME}
+      TextRec(t).Name[high(TextRec(t).Name)]:=#0;
+    end;
 {$else FPCRTL_FILESYSTEM_SINGLE_BYTE_API}
-  Do_Rename(PFileTextRecChar(@TextRec(t).Name),PUnicodeChar(S),false,false);
+  Do_Rename(TextRecName(TextRec(t)),PUnicodeChar(S),false,false);
   If InOutRes=0 then
-{$ifdef FPC_ANSI_TEXTTextRec}
-    TextRec(t).Name:=ToSingleByteFileSystemEncodedFileName(s);
+    begin
+{$ifdef FPC_ANSI_TEXTFILEREC}
+      TextRec(t).Name:=ToSingleByteFileSystemEncodedFileName(s);
+{$ifdef USE_FILEREC_FULLNAME}
+      SetRecFullName(TextRec(t).FullName,ToSingleByteFileSystemEncodedFileName(s));
+{$endif USE_FILEREC_FULLNAME}
 {$else FPC_ANSI_TEXTFILEREC}
-    TextRec(t).Name:=s
+      TextRec(t).Name:=s;
+{$ifdef USE_FILEREC_FULLNAME}
+      SetRecFullName(TextRec(t).FullName,s);
+{$endif USE_FILEREC_FULLNAME}
 {$endif FPC_ANSI_TEXTFILEREC}
+      TextRec(t).Name[high(TextRec(t).Name)]:=#0;
+    end;
 {$endif FPCRTL_FILESYSTEM_SINGLE_BYTE_API}
 End;
 {$endif FPC_HAS_FEATURE_WIDESTRINGS}
@@ -621,7 +668,7 @@ var
 Begin
   if InOutRes<>0 then
     exit;
-  if TextRec(t).mode<>fmClosed then
+  if (TextRec(t).mode<>fmClosed) or TextRecNameReleased(TextRec(t)) then
     begin
       InOutRes:=102;
       exit;
@@ -644,13 +691,22 @@ Begin
    pdst:=PUnicodeChar(fs);
    dstchangeable:=true;
 {$endif FPCRTL_FILESYSTEM_SINGLE_BYTE_API}
-  Do_Rename(PFileTextRecChar(@TextRec(t).Name),pdst,false,dstchangeable);
+  Do_Rename(TextRecName(TextRec(t)),pdst,false,dstchangeable);
   If InOutRes=0 then
-{$if defined(FPC_ANSI_TEXTTextRec) and not defined(FPCRTL_FILESYSTEM_SINGLE_BYTE_API)}
-    TextRec(t).Name:=ToSingleByteFileSystemEncodedFileName(fs)
-{$else FPC_ANSI_TEXTTextRec and not FPCRTL_FILESYSTEM_SINGLE_BYTE_API}
-    TextRec(t).Name:=fs
-{$endif FPC_ANSI_TEXTTextRec and not FPCRTL_FILESYSTEM_SINGLE_BYTE_API}
+    begin
+{$if defined(FPC_ANSI_TEXTFILEREC) and not defined(FPCRTL_FILESYSTEM_SINGLE_BYTE_API)}
+      TextRec(t).Name:=ToSingleByteFileSystemEncodedFileName(fs);
+{$ifdef USE_FILEREC_FULLNAME}
+      SetRecFullName(TextRec(t).FullName,ToSingleByteFileSystemEncodedFileName(fs));
+{$endif USE_FILEREC_FULLNAME}
+{$else FPC_ANSI_TEXTFILEREC and not FPCRTL_FILESYSTEM_SINGLE_BYTE_API}
+      TextRec(t).Name:=fs;
+{$ifdef USE_FILEREC_FULLNAME}
+      SetRecFullName(TextRec(t).FullName,fs);
+{$endif USE_FILEREC_FULLNAME}
+{$endif FPC_ANSI_TEXTFILEREC and not FPCRTL_FILESYSTEM_SINGLE_BYTE_API}
+      TextRec(t).Name[high(TextRec(t).Name)]:=#0;
+    end;
 End;
 {$endif FPC_HAS_FEATURE_ANSISTRINGS}
 
@@ -681,12 +737,12 @@ var
 Begin
   if InOutRes<>0 then
     exit;
-  if TextRec(t).mode<>fmClosed then
+  if (TextRec(t).mode<>fmClosed) or TextRecNameReleased(TextRec(t)) then
     begin
       InOutRes:=102;
       exit;
     end;
-  Do_Rename(PFileTextRecChar(@TextRec(t).Name),p,false,false);
+  Do_Rename(TextRecName(TextRec(t)),p,false,false);
   { check error code of do_rename }
   if InOutRes=0 then
     begin
@@ -3113,12 +3169,68 @@ Function GetFullName(var t:Text) : UnicodeString;
   begin
 {$ifdef USE_FILEREC_FULLNAME}
   if Assigned(TextRec(t).FullName) then
-    Result:=UnicodeString(TextRec(t).FullName)
+    Result:=TRecFullName(TextRec(t).FullName)
+  else if TextRecNameReleased(TextRec(t)) then
+    Result:=''
   else
 {$endif USE_FILEREC_FULLNAME}
     Result:=PFileTextRecChar(@TextRec(t).Name);
   end;
 {$endif FPC_HAS_FEATURE_UNICODESTRINGS}
+
+
+{$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
+Function GetAssignedFileName(var t:Text; aLong: Boolean) : AnsiString;
+
+begin
+{$ifdef FPC_HAS_FEATURE_UNICODESTRINGS}
+  if aLong then
+    Result:=AnsiString(GetFullName(t))
+  else
+{$endif FPC_HAS_FEATURE_UNICODESTRINGS}
+    Result:=PFileTextRecChar(@TextRec(t).Name);
+end;
+{$endif FPC_HAS_FEATURE_ANSISTRINGS}
+
+
+Function GetFileOpenMode(var t:Text) : LongInt;
+
+begin
+  GetFileOpenMode:=TextRec(t).Mode;
+end;
+
+
+Function IsFileOpen(var t:Text) : Boolean;
+
+begin
+  case TextRec(t).Mode of
+    fmInput,fmOutput,fmInOut,fmAppend : IsFileOpen:=True;
+  else
+    IsFileOpen:=False;
+  end;
+end;
+
+
+Function GetFileUserData(var t:Text) : Pointer;
+
+begin
+  GetFileUserData:=@TextRec(t).UserData;
+end;
+
+
+Function GetTextLineEnding(var t:Text) : ShortString;
+
+begin
+  GetTextLineEnding:=TextRec(t).LineEnd;
+end;
+
+
+Function GetTextBufSize(var t:Text) : SizeInt;
+
+begin
+  GetTextBufSize:=TextRec(t).BufSize;
+end;
+
 
 {*****************************************************************************
                                Initializing

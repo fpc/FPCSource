@@ -1480,6 +1480,18 @@ Procedure Truncate (var F:File);
 {$ifdef FPC_HAS_FEATURE_UNICODESTRINGS}
 Function GetFullName(var f:File) : UnicodeString;
 {$endif FPC_HAS_FEATURE_UNICODESTRINGS}
+{$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
+// Assigned name, the complete name if aLong is True, the name field of the record otherwise. A complete name longer than 255 characters is empty after Close.
+Function GetAssignedFileName(var f:File; aLong: Boolean) : AnsiString;
+{$endif FPC_HAS_FEATURE_ANSISTRINGS}
+// Current mode: one of the fmXXX constants
+Function GetFileOpenMode(var f:File) : LongInt;
+// True if the file is open
+Function IsFileOpen(var f:File) : Boolean;
+// Address of the 32-byte user data area of the file record
+Function GetFileUserData(var f:File) : Pointer;
+// Record size passed to Reset or Rewrite
+Function GetFileRecSize(var f:File) : SizeInt;
 {$endif FPC_HAS_FEATURE_FILEIO}
 
 
@@ -1542,6 +1554,20 @@ procedure SetTextCodePage(var T: Text; CodePage: TSystemCodePage);
 {$ifdef FPC_HAS_FEATURE_UNICODESTRINGS}
 Function GetFullName(var T:Text) : UnicodeString;
 {$endif FPC_HAS_FEATURE_UNICODESTRINGS}
+{$ifdef FPC_HAS_FEATURE_ANSISTRINGS}
+// Assigned name, the complete name if aLong is True, the name field of the record otherwise. A complete name longer than 255 characters is empty after Close.
+Function GetAssignedFileName(var t:Text; aLong: Boolean) : AnsiString;
+{$endif FPC_HAS_FEATURE_ANSISTRINGS}
+// Current mode: one of the fmXXX constants
+Function GetFileOpenMode(var t:Text) : LongInt;
+// True if the file is open
+Function IsFileOpen(var t:Text) : Boolean;
+// Address of the 32-byte user data area of the file record
+Function GetFileUserData(var t:Text) : Pointer;
+// Line ending written by WriteLn
+Function GetTextLineEnding(var t:Text) : ShortString;
+// Size in bytes of the text buffer
+Function GetTextBufSize(var t:Text) : SizeInt;
 procedure SetTextAutoFlush (var T: Text; AutoFlush: boolean);
 (* By default, output to text files is buffered in case of "regular" files,  *)
 (* i.e. files on regular block devices, and not buffered in case of various  *)
