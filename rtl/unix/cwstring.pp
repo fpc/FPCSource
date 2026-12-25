@@ -272,14 +272,11 @@ threadvar
 procedure InitThread;
 var
   transliterate: cint;
-{$if not(defined(ios) or defined(iphonesim))}
   iconvindex: longint;
-{$endif}
   iconvname, toencoding: shortstring;
   named: boolean;
 begin
   current_DefaultSystemCodePage:=DefaultSystemCodePage;
-{$if declared(iconvindex)}
   iconvindex:=GetCodepageData(DefaultSystemCodePage);
   named:=iconvindex<>-1;
   if named then
@@ -287,11 +284,6 @@ begin
   else
     { default to UTF-8 on Unix platforms }
     iconvname:=UTF8Name;
-{$else}
-  { Unix locale settings are ignored on iPhoneOS/iPhoneSimulator }
-  named:=false;
-  iconvname:='UTF-8';
-{$endif}
   toencoding:=iconvname;
   if not assigned(iconvctl) then
     toencoding:=toencoding+TransLitName+#0
@@ -1607,6 +1599,10 @@ begin
       exit;
     end;
 {$endif}
+{$if defined(ios) or defined(iphonesim)}
+  { Unix locale settings are ignored on iPhoneOS/iPhoneSimulator }
+  result:=CP_UTF8;
+{$else}
   { if none of the relevant LC_* environment variables are set, fall back to
     UTF-8 (this happens under some versions of OS X for GUI applications, which
     otherwise get CP_ASCII) }
@@ -1626,6 +1622,7 @@ begin
     end
   else
     Result:={$IFDEF FPC_DOTTEDUNITS}UnixApi.CP{$ELSE}unixcp{$ENDIF}.GetSystemCodepage;
+{$endif}
 end;
 
 procedure SetStdIOCodePage(var T: Text); inline;

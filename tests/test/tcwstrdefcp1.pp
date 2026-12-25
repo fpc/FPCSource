@@ -1,4 +1,4 @@
-{ %target=darwin }
+{ %target=darwin,ios,iphonesim }
 { cwstring converts to and from the code page a program sets as
   DefaultSystemCodePage, as on the other Unix targets }
 uses
