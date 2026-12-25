@@ -1619,7 +1619,8 @@ Implementation
                 (taicpu(p).oper[2]^.shifterop^.shiftmode = SM_LSR) and
                 (taicpu(hpfar1).ops>=1) and
                 (taicpu(hpfar1).oper[0]^.typ=top_reg) and
-                (not RegModifiedBetween(taicpu(hpfar1).oper[0]^.reg, p, hpfar1)) and
+                { this register is written at p then }
+                (not RegUsedBetween(taicpu(hpfar1).oper[0]^.reg, p, hpfar1)) and
                 RegEndOfLife(taicpu(p).oper[0]^.reg, taicpu(hpfar1)) then
                 begin
                   if (taicpu(p).oper[2]^.shifterop^.shiftimm >= 24 ) and
@@ -1633,6 +1634,7 @@ Implementation
                       ($ffffffff shr taicpu(p).oper[2]^.shifterop^.shiftimm)) then
                     begin
                       DebugMsg(SPeepholeOptimization + 'LsrAnd2Lsr done', hpfar1);
+                      AllocRegBetween(taicpu(hpfar1).oper[0]^.reg,p,hpfar1,UsedRegs);
                       taicpu(p).oper[0]^.reg:=taicpu(hpfar1).oper[0]^.reg;
                       asml.remove(hpfar1);
                       hpfar1.free;
@@ -1648,6 +1650,7 @@ Implementation
                     (BsfDWord(taicpu(hpfar1).oper[2]^.val)>=32-taicpu(p).oper[2]^.shifterop^.shiftimm) then
                     begin
                       DebugMsg(SPeepholeOptimization + 'LsrBic2Lsr done', hpfar1);
+                      AllocRegBetween(taicpu(hpfar1).oper[0]^.reg,p,hpfar1,UsedRegs);
                       taicpu(p).oper[0]^.reg:=taicpu(hpfar1).oper[0]^.reg;
                       asml.remove(hpfar1);
                       hpfar1.free;

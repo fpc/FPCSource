@@ -975,8 +975,8 @@ Implementation
                 (taicpu(hp1).ops = 2) and
                 MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) and
                 RegEndofLife(taicpu(p).oper[0]^.reg,taicpu(hp1)) and
-                { reg1 might not be modified in between }
-                not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
+                { reg3 is written at p then, so it may not be used in between }
+                not(RegUsedBetween(taicpu(hp1).oper[0]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole UxtbUxth2Uxtb done', p);
                   AllocRegBetween(taicpu(hp1).oper[0]^.reg,p,hp1,UsedRegs);
@@ -997,8 +997,8 @@ Implementation
                 (taicpu(hp1).ops = 2) and
                 MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) and
                 RegEndofLife(taicpu(p).oper[0]^.reg,taicpu(hp1)) and
-                { reg1 might not be modified in between }
-                not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
+                { reg3 is written at p then, so it may not be used in between }
+                not(RegUsedBetween(taicpu(hp1).oper[0]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole UxtbUxtb2Uxtb done', p);
                   AllocRegBetween(taicpu(hp1).oper[0]^.reg,p,hp1,UsedRegs);
@@ -1180,8 +1180,8 @@ Implementation
                 (taicpu(hp1).ops = 2) and
                 MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) and
                 RegEndofLife(taicpu(p).oper[0]^.reg,taicpu(hp1)) and
-                { reg1 might not be modified in between }
-                not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
+                { reg3 is written at p then, so it may not be used in between }
+                not(RegUsedBetween(taicpu(hp1).oper[0]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole SxtbSxth2Sxtb done', p);
                   AllocRegBetween(taicpu(hp1).oper[0]^.reg,p,hp1,UsedRegs);
@@ -1196,14 +1196,14 @@ Implementation
                 sxtb reg3,reg2
                 dealloc reg2
                 to
-                uxtb reg3,reg1
+                sxtb reg3,reg1
               }
               else if MatchInstruction(hp1, A_SXTB, [C_None], [PF_None]) and
                 (taicpu(hp1).ops = 2) and
                 MatchOperand(taicpu(hp1).oper[1]^, taicpu(p).oper[0]^.reg) and
                 RegEndofLife(taicpu(p).oper[0]^.reg,taicpu(hp1)) and
-                { reg1 might not be modified in between }
-                not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1)) then
+                { reg3 is written at p then, so it may not be used in between }
+                not(RegUsedBetween(taicpu(hp1).oper[0]^.reg,p,hp1)) then
                 begin
                   DebugMsg('Peephole SxtbSxtb2Sxtb done', p);
                   AllocRegBetween(taicpu(hp1).oper[0]^.reg,p,hp1,UsedRegs);
@@ -1795,7 +1795,8 @@ Implementation
             remove either the and or the lsl/xsr sequence if possible
           }
 
-          else if (taicpu(p).oper[2]^.val < high(int64)) and
+          else if (taicpu(p).condition=C_None) and
+            (taicpu(p).oper[2]^.val < high(int64)) and
 	    cutils.ispowerof2(taicpu(p).oper[2]^.val+1,i) and
             GetNextInstructionUsingReg(p,hp1,taicpu(p).oper[0]^.reg) and
             MatchInstruction(hp1, A_MOV, [taicpu(p).condition], [PF_None]) and
@@ -1813,10 +1814,10 @@ Implementation
                 mov reg2,reg1, lsl imm1
                 mov reg3,reg2, lsr/asr imm1
                 =>
-                and reg1,reg0,2^n-1
-                if lsr and 2^n-1>=imm1 or asr and 2^n-1>imm1
+                and reg3,reg0,2^n-1
+                if n+imm1<=32 for lsr, or n+imm1<32 for asr
               }
-              if GetNextInstructionUsingReg(hp1,hp2,taicpu(p).oper[0]^.reg) and
+              if GetNextInstructionUsingReg(hp1,hp2,taicpu(hp1).oper[0]^.reg) and
                 MatchInstruction(hp2, A_MOV, [taicpu(p).condition], [PF_None]) and
                 (taicpu(hp2).ops=3) and
                 MatchOperand(taicpu(hp2).oper[1]^, taicpu(hp1).oper[0]^.reg) and
@@ -1827,11 +1828,15 @@ Implementation
                 (taicpu(hp2).oper[2]^.shifterop^.shiftmode in [SM_ASR,SM_LSR]) and
                 (taicpu(hp1).oper[2]^.shifterop^.shiftimm=taicpu(hp2).oper[2]^.shifterop^.shiftimm) and
                 RegEndOfLife(taicpu(hp1).oper[0]^.reg,taicpu(hp2)) and
+                { reg3 is written at p then, so it may not be used in between }
+                not(RegUsedBetween(taicpu(hp2).oper[0]^.reg,p,hp1)) and
+                not(RegUsedBetween(taicpu(hp2).oper[0]^.reg,hp1,hp2)) and
                 ((i<32-taicpu(hp1).oper[2]^.shifterop^.shiftimm) or
                 ((i=32-taicpu(hp1).oper[2]^.shifterop^.shiftimm) and
                  (taicpu(hp2).oper[2]^.shifterop^.shiftmode=SM_LSR))) then
                 begin
                   DebugMsg('Peephole AndLslXsr2And done', p);
+                  AllocRegBetween(taicpu(hp2).oper[0]^.reg,p,hp2,UsedRegs);
                   taicpu(p).oper[0]^.reg:=taicpu(hp2).oper[0]^.reg;
                   asml.Remove(hp1);
                   asml.Remove(hp2);
