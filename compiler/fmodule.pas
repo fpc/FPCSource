@@ -931,6 +931,7 @@ implementation
               end;
             { release procinfo tree }
             tprocinfo(procinfo).destroy_tree;
+            procinfo:=nil;
           end;
         if assigned(asmdata) then
           begin
