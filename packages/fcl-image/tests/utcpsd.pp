@@ -77,6 +77,11 @@ type
     procedure TestRawStopsAtTheEndOfTheImage;
     procedure TestResourcesAndLayersAreSkipped;
     procedure TestResolutionResource;
+    procedure TestAResourceAfterPaddingIsFound;
+    procedure TestAResourceWithAnOddNameIsRead;
+    procedure TestAResourceWithAnEvenNameIsRead;
+    procedure TestAResolutionResourceTooShortIsIgnored;
+    procedure TestAResourceSizeThatWrapsIsIgnored;
     procedure TestUnknownCompressionRaises;
     procedure TestUnknownCompressionOfAHugeImageRaisesBeforeAllocating;
     procedure TestRawDataShorterThanAHugeImageRaisesBeforeAllocating;
@@ -561,6 +566,61 @@ begin
   FStream.Position := 0;
   ReadIt;
   AssertEquals('The reader stops after the last plane', lEnd, FStream.Position);
+end;
+
+
+procedure TTestPSDReader.TestAResourceAfterPaddingIsFound;
+
+begin
+  FResources := Bytes([0, Ord('8'), Ord('B'), Ord('I'), Ord('M'), $03, $ED, 0, 0, 0, 0, 0, 16,
+    $00, $48, $00, $00, 0, 1, 0, 1, $00, $96, $00, $00, 0, 1, 0, 1]);
+  BuildSmallRGB;
+  ReadIt;
+  AssertEquals('The resolution of a resource after a padding byte', 150.0, FRead.ResolutionY, 0.001);
+end;
+
+
+procedure TTestPSDReader.TestAResourceWithAnOddNameIsRead;
+
+begin
+  FResources := Bytes([Ord('8'), Ord('B'), Ord('I'), Ord('M'), $03, $ED, 1, Ord('R'), 0, 0, 0, 16,
+    $00, $48, $00, $00, 0, 1, 0, 1, $00, $96, $00, $00, 0, 1, 0, 1]);
+  BuildSmallRGB;
+  ReadIt;
+  AssertEquals('The resolution of a resource named with one character', 150.0, FRead.ResolutionY, 0.001);
+end;
+
+
+procedure TTestPSDReader.TestAResourceWithAnEvenNameIsRead;
+
+begin
+  FResources := Bytes([Ord('8'), Ord('B'), Ord('I'), Ord('M'), $03, $ED, 2, Ord('R'), Ord('s'), 0, 0, 0, 0, 16,
+    $00, $48, $00, $00, 0, 1, 0, 1, $00, $96, $00, $00, 0, 1, 0, 1]);
+  BuildSmallRGB;
+  ReadIt;
+  AssertEquals('The resolution of a resource named with two characters', 150.0, FRead.ResolutionY, 0.001);
+end;
+
+
+procedure TTestPSDReader.TestAResolutionResourceTooShortIsIgnored;
+
+begin
+  FResources := Bytes([Ord('8'), Ord('B'), Ord('I'), Ord('M'), $03, $ED, 0, 0, 0, 0, 0, 4,
+    $00, $48, $00, $00, 0, 1, 0, 1, $00, $96, $00, $00, 0, 1, 0, 1]);
+  BuildSmallRGB;
+  ReadIt;
+  AssertTrue('A resolution resource of 4 bytes sets no resolution unit', FRead.ResolutionUnit = ruNone);
+end;
+
+
+procedure TTestPSDReader.TestAResourceSizeThatWrapsIsIgnored;
+
+begin
+  FResources := Bytes([Ord('8'), Ord('B'), Ord('I'), Ord('M'), $04, $04, 0, 0, $FF, $FF, $FF, $F8,
+    1, 2, 3, 4]);
+  BuildSmallRGB;
+  ReadIt;
+  CheckColor('The pixels after a resource of size $FFFFFFF8', 1, 0, RGB8(40, 50, 60));
 end;
 
 
