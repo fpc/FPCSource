@@ -10,13 +10,15 @@ var
   TestStr: veryshortstring;
   s866: t866;
   s: AnsiString;
+  l: longint;
+  d: double;
 
 begin
   Str(-12:4, TestStr);
   if TestStr <> ' -1' then
     Halt(1);
 
-  { folding Str with a constant must keep the code page of the destination, see also tcpstr14 }
+  { folding Str with a constant must keep the code page of the destination }
   Str(123, s866);
   if StringCodePage(s866) <> 866 then
     Halt(2);
@@ -42,6 +44,21 @@ begin
     Halt(8);
   if s <> '123' then
     Halt(9);
+
+  { same for the helpers, use values unknown at compile time so Str is not folded }
+  l:=ParamCount+123;
+  Str(l, s866);
+  if StringCodePage(s866) <> 866 then
+    Halt(10);
+  if s866 <> '123' then
+    Halt(11);
+
+  d:=l;
+  Str(d:0:1, s866);
+  if StringCodePage(s866) <> 866 then
+    Halt(12);
+  if s866 <> '123.0' then
+    Halt(13);
 
   WriteLn('ok');
 end.
