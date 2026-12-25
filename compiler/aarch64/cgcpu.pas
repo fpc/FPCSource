@@ -27,7 +27,7 @@ interface
 
     uses
        globtype,parabase,
-       cgbase,cgutils,cgobj,
+       cgbase,cgutils,cgobj,cg128f64,
        aasmbase,aasmtai,aasmdata,aasmcpu,
        cpubase,cpuinfo,
        node,symconst,SymType,symdef,
@@ -111,6 +111,11 @@ interface
        private
         function save_regs(list: TAsmList; rt: tregistertype; lowsr, highsr: tsuperregister; sub: tsubregister): longint;
         procedure load_regs(list: TAsmList; rt: tregistertype; lowsr, highsr: tsuperregister; sub: tsubregister);
+      end;
+
+      tcg128faarch64 = class(tcg128f64)
+        procedure a_op128_reg_reg(list : TAsmList;op:TOpCG;size : tcgsize;regsrc,regdst : tregister128);override;
+        procedure a_op128_const_reg(list : TAsmList;op:TOpCG;size : tcgsize;valuelo,valuehi : int64;regdst : tregister128);override;
       end;
 
     procedure create_codegen;
@@ -2913,10 +2918,22 @@ implementation
       end;
 
 
+    procedure tcg128faarch64.a_op128_reg_reg(list : TAsmList;op:TOpCG;size : tcgsize;regsrc,regdst : tregister128);
+      begin
+        internalerror(2026122501);
+      end;
+
+
+    procedure tcg128faarch64.a_op128_const_reg(list : TAsmList;op:TOpCG;size : tcgsize;valuelo,valuehi : int64;regdst : tregister128);
+      begin
+        internalerror(2026122502);
+      end;
+
+
     procedure create_codegen;
       begin
         cg:=tcgaarch64.Create;
-        cg128:=tcg128.Create;
+        cg128:=tcg128faarch64.Create;
       end;
 
 end.
