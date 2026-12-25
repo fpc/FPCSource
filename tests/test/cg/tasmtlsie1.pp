@@ -6,6 +6,11 @@ program tasmtlsie1;
 
 {$mode objfpc}
 
+{ cthreads uses the instruction only if this is defined }
+{$ifndef FPC_HAS_LA_TLS_IE}
+{$error FPC_HAS_LA_TLS_IE is not defined}
+{$endif}
+
 { the C library sets up the thread local storage }
 {$linklib c}
 

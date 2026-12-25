@@ -4902,6 +4902,10 @@ procedure read_arguments(cmd:TCmdStr);
         def_system_macro('FPC_HAS_LWSYNC');
       {$endif}
 
+      {$ifdef riscv}
+        def_system_macro('FPC_HAS_LA_TLS_IE');
+      {$endif}
+
       def_system_macro('FPC_HAS_ANSICHAR_CHAR');
       { currently, all supported CPUs have an internal sar implementation }
         def_system_macro('FPC_HAS_INTERNAL_SAR');

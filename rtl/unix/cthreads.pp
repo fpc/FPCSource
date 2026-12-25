@@ -83,7 +83,7 @@ interface
 
 { pthread_getspecific is slow on this CPU, so the address of a thread's variables
   is kept in the thread local storage of the ELF file instead of a pthread key }
-{$if defined(linux) and defined(cpuriscv64) and not defined(VER3_2)}
+{$if defined(linux) and defined(cpuriscv64) and defined(FPC_HAS_LA_TLS_IE)}
 {$define elf_tls_threadvarblock}
 {$endif}
 
