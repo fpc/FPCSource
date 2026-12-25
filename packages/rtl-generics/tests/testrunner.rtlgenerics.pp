@@ -18,7 +18,8 @@ uses
   tests.generics.stack,
   tests.generics.threadedqueue,
   tests.generics.dictionary,
-  tests.generics.dictionary2
+  tests.generics.dictionary2,
+  tests.generics.objectdictionary
   ;
 
 var

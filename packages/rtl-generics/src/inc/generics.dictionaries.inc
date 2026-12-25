@@ -2443,3 +2443,61 @@ begin
 
   FOwnerships := AOwnerships;
 end;
+
+{ TObjectDictionary<TKey, TValue> }
+
+procedure TObjectDictionary<TKey, TValue>.SetOwnerships(AOwnerships: TDictionaryOwnerships);
+begin
+  if ((doOwnsKeys in AOwnerships) and (GetTypeKind(TKey) <> tkClass)) or
+     ((doOwnsValues in AOwnerships) and (GetTypeKind(TValue) <> tkClass)) then
+    raise EInvalidCast.CreateRes(@SOwnedMustBeObject);
+
+  FOwnerships := AOwnerships;
+end;
+
+procedure TObjectDictionary<TKey, TValue>.KeyNotify(const AKey: TKey;
+  ACollectionNotification: TCollectionNotification);
+begin
+  inherited;
+
+  if (doOwnsKeys in FOwnerships) and (ACollectionNotification = cnRemoved) then
+    TObject((@AKey)^).Free;
+end;
+
+procedure TObjectDictionary<TKey, TValue>.ValueNotify(const AValue: TValue;
+  ACollectionNotification: TCollectionNotification);
+begin
+  inherited;
+
+  if (doOwnsValues in FOwnerships) and (ACollectionNotification = cnRemoved) then
+    TObject((@AValue)^).Free;
+end;
+
+constructor TObjectDictionary<TKey, TValue>.Create(AOwnerships: TDictionaryOwnerships);
+begin
+  Create(AOwnerships, 0);
+end;
+
+constructor TObjectDictionary<TKey, TValue>.Create(AOwnerships: TDictionaryOwnerships;
+  ACapacity: SizeInt);
+begin
+  inherited Create(ACapacity);
+
+  SetOwnerships(AOwnerships);
+end;
+
+constructor TObjectDictionary<TKey, TValue>.Create(AOwnerships: TDictionaryOwnerships;
+  const AComparer: IEqualityComparer<TKey>);
+begin
+  inherited Create(AComparer);
+
+  SetOwnerships(AOwnerships);
+end;
+
+constructor TObjectDictionary<TKey, TValue>.Create(AOwnerships: TDictionaryOwnerships;
+  ACapacity: SizeInt; const AComparer: IEqualityComparer<TKey>);
+begin
+  inherited Create(ACapacity, AComparer);
+
+  SetOwnerships(AOwnerships);
+end;

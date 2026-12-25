@@ -657,7 +657,21 @@ type
 
   // for normal programmers to normal use =)
   TDictionary<TKey, TValue> = class(TOpenAddressingLP<TKey, TValue>);
-  TObjectDictionary<TKey, TValue> = class(TObjectOpenAddressingLP<TKey, TValue>);
+  TObjectDictionary<TKey, TValue> = class(TDictionary<TKey, TValue>)
+  private
+    FOwnerships: TDictionaryOwnerships;
+    procedure SetOwnerships(AOwnerships: TDictionaryOwnerships);
+  protected
+    procedure KeyNotify(const AKey: TKey; ACollectionNotification: TCollectionNotification); override;
+    procedure ValueNotify(const AValue: TValue; ACollectionNotification: TCollectionNotification); override;
+  public
+    constructor Create(AOwnerships: TDictionaryOwnerships); overload;
+    constructor Create(AOwnerships: TDictionaryOwnerships; ACapacity: SizeInt); overload;
+    constructor Create(AOwnerships: TDictionaryOwnerships;
+      const AComparer: IEqualityComparer<TKey>); overload;
+    constructor Create(AOwnerships: TDictionaryOwnerships; ACapacity: SizeInt;
+      const AComparer: IEqualityComparer<TKey>); overload;
+  end;
 
   TFastHashMap<TKey, TValue> = class(TCuckooD2<TKey, TValue>);
   TFastObjectHashMap<TKey, TValue> = class(TObjectCuckooD2<TKey, TValue>);

@@ -34,6 +34,7 @@ resourcestring
   SDictionaryKeyNNNDoesNotExist = 'Dictionary key "%s" does not exist';
   SItemNotFound = 'Item not found';
   SErrSameArrays = 'Cannot copy between same arrays';
+  SOwnedMustBeObject = 'Only keys or values that are objects can be owned';
 
 implementation
 
