@@ -255,6 +255,30 @@ Begin
 end;
 
 
+function AnsiStrScan(Str: PWideChar; Chr: WideChar): PWideChar;
+begin
+  Result:=StrScan(Str,Chr);
+end;
+
+
+function AnsiStrRScan(Str: PWideChar; Chr: WideChar): PWideChar;
+begin
+  Result:=StrRScan(Str,Chr);
+end;
+
+
+function StrNextChar(const Str: PWideChar): PWideChar;
+begin
+  Result:=Str;
+  if (Str=nil) or (Str^=#0) then
+    exit;
+  { a surrogate pair is one character }
+  if ((Ord(Result[0]) and $FC00)=$D800) and ((Ord(Result[1]) and $FC00)=$DC00) then
+    inc(Result);
+  inc(Result);
+end;
+
+
 function StrPas(Str: PWideChar): UnicodeString;overload;
 begin
   Result:=Str;

@@ -42,6 +42,9 @@ function StrMove(dest,source : PWideChar;l : SizeInt) : PWideChar; overload;
 function StrPLCopy(Dest: PWideChar; const Source: UnicodeString; MaxLen: SizeUInt): PWideChar; overload;
 function StrPCopy(Dest: PWideChar; const Source: UnicodeString): PWideChar; overload;
 function StrScan(P: PWideChar; C: WideChar): PWideChar; overload;
+function AnsiStrScan(Str: PWideChar; Chr: WideChar): PWideChar; overload;
+function AnsiStrRScan(Str: PWideChar; Chr: WideChar): PWideChar; overload;
+function StrNextChar(const Str: PWideChar): PWideChar; overload;
 function strnew(p : PWideChar) : PWideChar; overload;
 
 function StrPas(Str: PWideChar): UnicodeString;overload;
