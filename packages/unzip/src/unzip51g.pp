@@ -2946,7 +2946,7 @@ FUNCTION IsOS2PathComponentValid ( CONST AParentDir, AComp : ShortString ) : boo
 VAR
   Joined : ShortString;
   TestPath : TDirtype;
-  FS3 : {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.TFileStatus3;
+  FS3 : TFileStatus3;
   RC : Cardinal;
 BEGIN
   IsOS2PathComponentValid := TRUE;
@@ -2968,10 +2968,10 @@ BEGIN
     move ( Joined [ 1 ], TestPath [ 0 ], Length ( Joined ) );
   TestPath [ Length ( Joined ) ] := #0;
   FillChar ( FS3, SizeOf ( FS3 ), 0 );
-  RC := {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.DosQueryPathInfo (
+  RC := DosQueryPathInfo (
     TestPath,
-    {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.ilStandard,
-    {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.PFileStatus ( @FS3 ),
+    ilStandard,
+    PFileStatus ( @FS3 ),
     SizeOf ( FS3 ) );
   IsOS2PathComponentValid := ( RC <> OS2_ERROR_FILENAME_EXCED_RANGE ) AND
                              ( RC <> OS2_ERROR_INVALID_NAME );
@@ -2984,7 +2984,7 @@ VAR
   PathBuf : TDirtype;
   GEABuf : ARRAY [ 0..31 ] of byte;
   FEABuf : ARRAY [ 0..511 ] of byte;
-  EAOp : {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.TEAOp2;
+  EAOp : TEAOp2;
   NameLen : LongWord;
   RC : Cardinal;
 BEGIN
@@ -3015,13 +3015,13 @@ BEGIN
   GEABuf [ 9 + NameLen ] := 0;
   FillChar ( FEABuf, SizeOf ( FEABuf ), 0 );
   Unaligned ( PLongWord ( @FEABuf [ 0 ] ) ^ ) := NtoLE ( LongWord ( SizeOf ( FEABuf ) ) );
-  EAOp.fpGEA2List := {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.PGEA2List ( @GEABuf [ 0 ] );
-  EAOp.fpFEA2List := {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.PFEA2List ( @FEABuf [ 0 ] );
+  EAOp.fpGEA2List := PGEA2List ( @GEABuf [ 0 ] );
+  EAOp.fpFEA2List := PFEA2List ( @FEABuf [ 0 ] );
   EAOp.oError := 0;
-  RC := {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.DosQueryPathInfo (
+  RC := DosQueryPathInfo (
     PathBuf,
-    {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.ilQueryEAs,
-    {$IFDEF FPC_DOTTEDUNITS}OS2Api.{$ENDIF}DosCalls.PFileStatus ( @EAOp ),
+    ilQueryEAs,
+    PFileStatus ( @EAOp ),
     SizeOf ( EAOp ) );
   IF RC = 0 THEN
     QueryOS2LongNameEA := ExtractOS2LongNameFromFEA2List ( pbytearr ( @FEABuf [ 0 ] ),
