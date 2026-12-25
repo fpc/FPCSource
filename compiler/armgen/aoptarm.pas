@@ -1659,6 +1659,7 @@ Implementation
                 begin
                   DebugMsg('Peephole AndAnd2And done', p);
                   AllocRegBetween(taicpu(hp1).oper[0]^.reg,p,hp1,UsedRegs);
+                  taicpu(p).loadReg(0,taicpu(hp1).oper[0]^.reg);
                   if (taicpu(p).oper[2]^.val and taicpu(hp1).oper[2]^.val)=0 then
                     begin
                       DebugMsg('Peephole AndAnd2Mov0 1 done', p);
@@ -1672,7 +1673,6 @@ Implementation
                       DebugMsg('Peephole AndAnd2And 1 done', p);
                       taicpu(p).loadConst(2,taicpu(p).oper[2]^.val and taicpu(hp1).oper[2]^.val);
                       taicpu(p).oppostfix:=taicpu(hp1).oppostfix;
-                      taicpu(p).loadReg(0,taicpu(hp1).oper[0]^.reg);
                     end;
                   asml.remove(hp1);
                   hp1.free;
