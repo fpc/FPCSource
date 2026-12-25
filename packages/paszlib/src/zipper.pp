@@ -558,6 +558,7 @@ Type
     FFiles      : TStrings;
     FUseUTF8    : Boolean;
     FFlat       : Boolean;
+    FAllowUnsafePaths : Boolean;
     FConvertBackslashes : Boolean;
     FExtractOS2ExtendedAttributes : Boolean;
     FZipStream  : TStream;     { I/O file variables                         }
@@ -578,6 +579,10 @@ Type
     function IsMatch(I: TFullZipFileEntry): Boolean;
     function EntryName(const aName: RawByteString; aOS: Byte): RawByteString;
     procedure ReadOS2ExtendedAttributes(Item: TFullZipFileEntry; ADataSize: Word; AExtraEndPos: Int64);
+    procedure CheckSafePath(Item: TFullZipFileEntry; const aRelativeName: RawByteString);
+    {$IFDEF UNIX}
+    procedure CheckSafeLinkTarget(Item: TFullZipFileEntry; const aRelativeName, aTarget: RawByteString);
+    {$ENDIF}
     {$IFDEF OS2}
     procedure SetOS2ExtendedAttributes(const AFileName: RawByteString; AIsDirectory: Boolean; const AData: TBytes);
     {$ENDIF}
@@ -642,6 +647,8 @@ Type
     Property Entries : TFullZipFileEntries Read FEntries;
     Property UseUTF8 : Boolean Read FUseUTF8 Write FUseUTF8;
     Property Flat : Boolean Read FFlat Write FFlat; // enable flat extraction, like -j when using unzip
+    // Extract entries whose path or link target leads outside OutputPath, or that pass through a symbolic link.
+    Property AllowUnsafePaths : Boolean Read FAllowUnsafePaths Write FAllowUnsafePaths;
     // Replace \ with / in names of entries created on FAT, NTFS, HPFS or VFAT hosts
     Property ConvertBackslashes : Boolean Read FConvertBackslashes Write FConvertBackslashes;
     Property ExtractOS2ExtendedAttributes : Boolean Read FExtractOS2ExtendedAttributes Write FExtractOS2ExtendedAttributes;
@@ -687,6 +694,9 @@ ResourceString
   SErrNoStream = 'No stream is opened.';
   SErrEncryptionNotSupported = 'Cannot unzip item "%s": encryption is not supported.';
   SErrPatchSetNotSupported = 'Cannot unzip item "%s": patch sets are not supported.';
+  SErrUnsafePath = 'Cannot unzip item "%s": its path leads outside the output directory.';
+  SErrPathThroughLink = 'Cannot unzip item "%s": its path passes through the symbolic link "%s".';
+  SErrUnsafeLinkTarget = 'Cannot unzip item "%s": its link target "%s" leads outside the output directory.';
   SErrInvalidOS2EA = 'Invalid OS/2 extended attributes in %s.';
   SErrSetOS2EA = 'Failed to set OS/2 extended attributes for "%s" (OS/2 error %d).';
 
@@ -2964,6 +2974,7 @@ Var
   LinkTargetStream: TStringStream;
 {$endif}
   OutputFileName: RawByteString;
+  RelativeName: RawByteString;
   FOutStream: TStream;
   IsLink: Boolean;
   IsCustomStream: Boolean;
@@ -3066,6 +3077,7 @@ Var
       begin
       if Flat then
         OutputFileName:=ExtractFileName(OutputFileName);
+      RelativeName:=OutputFileName;
       if (FOutputPath<>'') then
         begin
         // Do not use IncludeTrailingPathdelimiter
@@ -3088,6 +3100,8 @@ Begin
     // Zip file always has / path separators
     IsCustomStream := Assigned(FOnCreateStream);
     GetOutputFileName;
+    if not (IsCustomStream or FAllowUnsafePaths) then
+      CheckSafePath(Item,RelativeName);
     IsLink := Item.IsLink;
 {$IFNDEF UNIX}
     if IsLink and Not IsCustomStream then
@@ -3121,8 +3135,14 @@ Begin
           LinkTargetStream := TStringStream.Create('');
           try
             Complete:=DoUnzip(LinkTargetStream);
+            if Complete and not FAllowUnsafePaths then
+              CheckSafeLinkTarget(Item,RelativeName,LinkTargetStream.DataString);
             if Complete then
+              begin
+              if ExtractFilePath(OutputFileName)<>'' then
+                ForceDirectories(ExtractFilePath(OutputFileName));
               fpSymlink(PAnsiChar(LinkTargetStream.DataString), PAnsiChar(OutputFileName));
+              end;
           finally
             LinkTargetStream.Free;
           end;
@@ -3158,6 +3178,81 @@ Begin
       CloseInput;
   end;
 end;
+
+// Returns the directory depth reached by walking aPath from depth aStart; -1 if it goes above depth 0.
+function WalkDepth(const aPath: RawByteString; aStart: Integer): Integer;
+
+var
+  lStart, lEnd: Integer;
+  lSegment: RawByteString;
+
+begin
+  Result:=aStart;
+  lStart:=1;
+  while lStart<=Length(aPath) do
+    begin
+    lEnd:=lStart;
+    while (lEnd<=Length(aPath)) and (aPath[lEnd]<>'/') and (aPath[lEnd]<>DirectorySeparator) do
+      Inc(lEnd);
+    lSegment:=Copy(aPath,lStart,lEnd-lStart);
+    if lSegment='..' then
+      begin
+      Dec(Result);
+      if Result<0 then
+        Exit(-1);
+      end
+    else if (lSegment<>'') and (lSegment<>'.') then
+      Inc(Result);
+    lStart:=lEnd+1;
+    end;
+end;
+
+
+// Returns True if aPath starts at a root directory or a drive.
+function IsAbsoluteName(const aPath: RawByteString): Boolean;
+
+begin
+  Result:=(aPath<>'') and ((aPath[1]='/') or (aPath[1]=DirectorySeparator) or (ExtractFileDrive(aPath)<>''));
+end;
+
+
+procedure TUnZipper.CheckSafePath(Item: TFullZipFileEntry; const aRelativeName: RawByteString);
+
+{$IFDEF UNIX}
+var
+  lPos: Integer;
+  lInfo: Stat;
+  lPath: RawByteString;
+{$ENDIF}
+
+begin
+  if ((FOutputPath='') and IsAbsoluteName(aRelativeName)) or (WalkDepth(aRelativeName,0)<0) then
+    raise EZipError.CreateFmt(SErrUnsafePath,[Item.ArchiveFileName]);
+{$IFDEF UNIX}
+  for lPos:=1 to Length(aRelativeName) do
+    if (aRelativeName[lPos]='/') and (lPos>1) then
+      begin
+      lPath:=FOutputPath+Copy(aRelativeName,1,lPos-1);
+      if (fpLstat(PAnsiChar(lPath),lInfo)=0) and fpS_ISLNK(lInfo.st_mode) then
+        raise EZipError.CreateFmt(SErrPathThroughLink,[Item.ArchiveFileName,lPath]);
+      end;
+  // An existing link in place of the entry is replaced, not written through
+  lPath:=FOutputPath+aRelativeName;
+  if (fpLstat(PAnsiChar(lPath),lInfo)=0) and fpS_ISLNK(lInfo.st_mode) then
+    fpUnlink(PAnsiChar(lPath));
+{$ENDIF}
+end;
+
+
+{$IFDEF UNIX}
+procedure TUnZipper.CheckSafeLinkTarget(Item: TFullZipFileEntry; const aRelativeName, aTarget: RawByteString);
+
+begin
+  if IsAbsoluteName(aTarget) or (WalkDepth(aTarget,WalkDepth(ExtractFilePath(aRelativeName),0))<0) then
+    raise EZipError.CreateFmt(SErrUnsafeLinkTarget,[Item.ArchiveFileName,aTarget]);
+end;
+{$ENDIF}
+
 
 Function TUnZipper.IsMatch(I : TFullZipFileEntry) : Boolean;
 
