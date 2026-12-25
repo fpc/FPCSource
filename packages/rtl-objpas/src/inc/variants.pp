@@ -3438,7 +3438,8 @@ end;
 
 function sysvararrayget(const a : Variant;indexcount : SizeInt;indices : plongint) : Variant;cdecl;
 var
-  src : TVarData;
+  src,
+  element : TVarData;
   p : pvararray;
   arraysrc : pvariant;
   arrayelementtype : TVarType;
@@ -3468,8 +3469,11 @@ begin
         end
       else
         begin
-          TVarData(Result).vType:=arrayelementtype;
-          VarResultCheck(SafeArrayGetElement(p,PVarArrayCoorArray(indices),@TVarData(Result).vPointer));
+          fillchar(element,sizeof(element),0);
+          element.vType:=arrayelementtype;
+          VarResultCheck(SafeArrayGetElement(p,PVarArrayCoorArray(indices),@element.vPointer));
+          DoVarClearIfComplex(TVarData(Result));
+          TVarData(Result):=element;
         end;
     end
   else
@@ -4004,6 +4008,7 @@ end;
 
 function VarAsError(AResult: HRESULT): Variant;
   begin
+    DoVarClearIfComplex(TVarData(Result));
     TVarData(Result).vType:=varError;
     TVarData(Result).vError:=AResult;
   end;
@@ -4180,14 +4185,20 @@ procedure VarArrayUnlock(const A: Variant);
 
 
 function VarArrayRef(const A: Variant): Variant;
+  var
+    vt : TVarType;
+    p : Pointer;
   begin
-    if (TVarData(a).vType and varArray)=0 then
-      VarInvalidArgError(TVarData(a).vType);
-    TVarData(Result).vType:=TVarData(a).vType or varByRef;
-    if (TVarData(a).vType and varByRef)=0 then
-      TVarData(Result).vPointer:=@TVarData(a).vArray
+    vt:=TVarData(a).vType;
+    if (vt and varArray)=0 then
+      VarInvalidArgError(vt);
+    if (vt and varByRef)=0 then
+      p:=@TVarData(a).vArray
     else
-      TVarData(Result).vPointer:=@TVarData(a).vPointer;
+      p:=TVarData(a).vPointer;
+    DoVarClearIfComplex(TVarData(Result));
+    TVarData(Result).vType:=vt or varByRef;
+    TVarData(Result).vPointer:=p;
   end;
 
 
