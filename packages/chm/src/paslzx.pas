@@ -636,12 +636,24 @@ begin
                     pState^.intel_started := 1; //* because we can't assume otherwise */
                     bits.ensure(16, inpos); //* get up to 16 pad bits into the buffer */
                     if (bits.bitsleft > 16) then Dec(inpos ,2); //* and align the bitstream! */
+                    if (endinp - inpos) < 12 then begin
+                        Result := DECR_ILLEGALDATA;
+                        bits.Free;
+                        Exit;
+                    end;
                     R0 := inpos[0] or (inpos[1]shl 8)or(inpos[2]shl 16)or(inpos[3]shl 24);
                     Inc(inpos,4);
                     R1 := inpos[0] or (inpos[1]shl 8)or(inpos[2]shl 16)or(inpos[3]shl 24);
                     Inc(inpos,4);
                     R2 := inpos[0] or (inpos[1]shl 8)or(inpos[2]shl 16)or(inpos[3]shl 24);
                     Inc(inpos,4);
+                    if (R0 = 0) or (R0 > window_size) or
+                       (R1 = 0) or (R1 > window_size) or
+                       (R2 = 0) or (R2 > window_size) then begin
+                        Result := DECR_ILLEGALDATA;
+                        bits.Free;
+                        Exit;
+                    end;
                 end;
             else
                 Result := DECR_ILLEGALDATA;
@@ -752,6 +764,11 @@ begin
                                 R0 := match_offset;
                             end;
 
+                            if (match_offset = 0) or (match_offset > window_size) then begin
+                              Result := DECR_ILLEGALDATA;
+                              bits.Free;
+                              Exit;
+                            end;
                             rundest := window + window_posn;
                             runsrc  := rundest - match_offset;
                             Inc(window_posn, match_length);
@@ -877,6 +894,11 @@ begin
                                 R0 := match_offset;
                             end;
 
+                            if (match_offset = 0) or (match_offset > window_size) then begin
+                              Result := DECR_ILLEGALDATA;
+                              bits.Free;
+                              Exit;
+                            end;
                             rundest := window + window_posn;
                             runsrc  := rundest - match_offset;
                             Inc(window_posn, match_length);
