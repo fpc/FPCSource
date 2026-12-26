@@ -15,6 +15,11 @@ var
   // FPC should accept this too
   WSAStartup2: function(wVersionRequired: Word; var WSData: TWSAData): Integer;stdcall = nil;
 
+const
+
+  // this is accepted for constants as well
+  WSAStartup3: function(wVersionRequired: Word; var WSData: TWSAData): Integer stdcall = nil;
+
 implementation
 
 end.
