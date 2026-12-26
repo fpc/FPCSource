@@ -54,6 +54,8 @@ type
     procedure Test_MethodsList;
     // Method pointers as keys, and compared by the default comparers.
     procedure Test_MethodKeys;
+    // Records as keys of a dictionary that needs four hash values.
+    procedure Test_RecordKeys;
 
     // My (c) tests
     procedure Test_SortedList;
@@ -571,6 +573,23 @@ begin
     C1.Free;
     C2.Free;
     C3.Free;
+  end;
+end;
+
+procedure TTestStdCollections.Test_RecordKeys;
+var
+  Points: TCuckooD4<TPoint, Integer>;
+  Value: Integer;
+begin
+  Points := TCuckooD4<TPoint, Integer>.Create;
+  try
+    Points.Add(Point(1, 2), 1);
+    Points.Add(Point(3, 4), 2);
+    AssertTrue('Found', Points.TryGetValue(Point(3, 4), Value));
+    AssertEquals('Value', 2, Value);
+    AssertFalse('Not there', Points.ContainsKey(Point(4, 3)));
+  finally
+    Points.Free;
   end;
 end;
 

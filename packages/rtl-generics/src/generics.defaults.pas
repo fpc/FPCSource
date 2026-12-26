@@ -3001,7 +3001,7 @@ begin
     if Assigned(Supplied) then
       Result := Supplied
     else
-      Result := TBinaryExtendedEqualityComparer<T>.Create(Nil)
+      Result := TBinaryExtendedEqualityComparer<T>.Create(AExtenedHashFactoryClass)
   end else
     Result := _LookupVtableInfoEx(giExtendedEqualityComparer, TypeInfo(T), SizeOf(T), AExtenedHashFactoryClass);
 end;
