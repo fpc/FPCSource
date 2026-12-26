@@ -4,7 +4,7 @@
 {$mode objfpc}
 {$endif fpc}
 uses
-  classes;
+  {$ifndef fpc}System.{$Endif}Classes;
 
 type
   to1 = class(TObject,IInterface)

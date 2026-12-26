@@ -3,7 +3,7 @@
 {$mode objfpc}
 {$endif fpc}
 uses
-  classes;
+  {$ifndef fpc}System.{$endif}Classes;
 
 type
   to1 = class(TObject,IInterface)
@@ -32,6 +32,8 @@ begin
       halt(1);
   except
     writeln('ok');
+ pointer(i1):=nil;
+
     halt(0);
   end;
   halt(1)
