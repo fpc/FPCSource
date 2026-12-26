@@ -44,7 +44,7 @@ type
   public
     constructor Create;
     destructor Destroy; override;
-    procedure Load(Const Instance: THandle); overload;
+    procedure Load(Const Instance: TFPResourceHMODULE); overload;
     procedure Load(Const AFileName : string); overload;
     property FixedInfo: TVersionFixedInfo read GetFixedInfo;
     property StringFileInfo: TVersionStringFileInfo read GetStringFileInfo;
@@ -208,7 +208,7 @@ begin
     FVersionInfo.FixedInfo;
 end;
 
-procedure TVersionInfo.Load(Const Instance: THandle);
+procedure TVersionInfo.Load(Const Instance: TFPResourceHMODULE);
 var
   Stream: TResourceStream;
 begin
