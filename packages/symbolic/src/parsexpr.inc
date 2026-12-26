@@ -110,7 +110,7 @@ CONST
  Priority          : array[padd..pnothing] of ArbInt=
                  (1,1,2,2,3,0,0,0,
                   4,4,4,4,4,4,4,4,
-                  4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,5);
+                  2,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,5);
 
  OppsXlat='+-*/^!()'; {Must match the first entries of ParseOperation.
                          Pos(OppsXlat,c)-1+ord(Padd) is typecast!}
@@ -218,6 +218,7 @@ begin
     pcos : RPNPush(NewFunc(cosx,RPNPop));
     ptan : RPNPush(NewFunc(tanx,RPNPop));
     psqr : RPNPush(NewFunc(sqrx,RPNPop));
+   psqrt : RPNPush(NewFunc(sqrtx,RPNPop));
     pexp : RPNPush(NewFunc(expx,RPNPop));
     pln  : RPNPush(NewFunc(lnx,RPNPop));
     pinv : RPNPush(NewFunc(invx,RPNPop));
@@ -262,10 +263,10 @@ var Count:ParseOperation;
 
 begin
  IsFunction:=pnothing;
- for Count:=pCos to pInv do {Minus is a pseudo function, and in this category
+ for Count:=pCos to plogn do {Minus is a pseudo function, and in this category
                             because it has only 1 argument}
   begin
-   If Copy(S,1,3)=ParserFunctionNamesUpper[Count] then
+   If S=ParserFunctionNamesUpper[Count] then
     IsFunction:=Count;
   end;
 end;
@@ -326,12 +327,13 @@ begin
         if I=1 then
          IsMinus:=true
         else
-         If Expr[I-1] IN ['+','(','*','/','-','^'] then
+         If Expr[I-1] IN ['+','(','*','/','-','^',','] then
           IsMinus:=true;
         If IsMinus then
          OperationNr:=PMinus;
        end;
-      While (OpTop > 0) AND
+      If OperationNr<>PMinus then {A prefix operator has no left operand}
+       While (OpTop > 0) AND
                 (Priority[OperationNr] <= Priority[OpStack[OpTop]]) DO
                  RPNOperation(OpPop);
       OpPush(OperationNr);
@@ -346,11 +348,15 @@ begin
                    end;
                   dec(i);
                  end;
-      ','      :  if Token <> '' then              {Two parameter functions}
-                   begin        { Send last built number to calc. }
-                    RPNCalc(Token);
-                    Token := '';
-                   end;
+      ','      :  begin                            {Two parameter functions}
+                   if Token <> '' then
+                    begin        { Send last built number to calc. }
+                     RPNCalc(Token);
+                     Token := '';
+                    end;
+                   While (OpTop > 0) AND (OpStack[OpTop] <> pleft) DO
+                    RPNOperation(OpPop);     { Finish the first parameter }
+                  end;
       '('      : OpPush(pleft);
       ')'      : begin
                   While OpStack[OpTop] <> pleft DO
@@ -410,6 +416,9 @@ begin
    CalcNode : begin
                 right:=ParseTreeToInfix(expr^.right);
                 left:=ParseTreeToInfix(expr^.left);
+                if (expr^.op=powo) and (expr^.left^.nodetype=funcnode) and
+                   (expr^.left^.fun=minus) then
+                 left:='('+left+')';              {(-x)^2 is not -x^2}
                 S:=left+InfixOperatorName[Expr^.op]+right;
                 if (expr^.op=addo) or (expr^.op=subo) then
                  S:='('+S+')';
@@ -436,8 +445,8 @@ begin
               end;
   Func2Node : begin
                S:=functionnames[expr^.fun];
-               Left:=ParseTreeToInfix(Expr^.son2right);
-               right:=ParseTreeToInfix(expr^.son2left);
+               Left:=ParseTreeToInfix(Expr^.son2left);
+               right:=ParseTreeToInfix(expr^.son2right);
                S:=S+'('+Left+','+Right+')';
               end;
   end;
