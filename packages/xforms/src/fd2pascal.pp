@@ -542,7 +542,7 @@ begin
   writeln (OutFile,'  TFD_',fp^.name,' = record');
   writeln (OutFile,'    ',fp^.name,' : PFL_FORM;');
   writeln (OutFile,'    vdata : Pointer;');
-  writeln (OutFile,'    ldata : Longint;');
+  writeln (OutFile,'    ldata : PtrInt;');
   cp:=fp^.controls;
   {Skip first control, is formbackground }
   if cp<>nil then cp:=cp^.nextcontrol;
@@ -1048,7 +1048,7 @@ end;
 Procedure EmitCallback (Const s : string);
 
 begin
-  writeln (OutFile,'Procedure ',s,' (Sender: PFL_OBJECT; Data : Longint); export;');
+  writeln (OutFile,'Procedure ',s,' (Sender: PFL_OBJECT; Data : PtrInt); export;');
   writeln (OutFile);
   writeln (OutFile,'begin');
   writeln (OutFile,'  { Place your code here }');

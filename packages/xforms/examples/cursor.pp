@@ -11,7 +11,7 @@ type
 TFD_cursor = record
         cursor : PFL_FORM;
         vdata : Pointer;
-        ldata : Longint;
+        ldata : PtrInt;
         end;
 PFD_Cursor = ^TFD_Cursor;
 

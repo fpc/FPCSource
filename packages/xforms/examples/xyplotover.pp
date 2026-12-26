@@ -10,7 +10,7 @@ TFD_fff = record
         fff : PFL_FORM;
         xyplot : PFL_OBJECT;
         vdata : pointer;
-        ldata : longint;
+        ldata : PtrInt;
 end;
 PFD_FFF = ^TFD_fff;
 

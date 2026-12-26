@@ -11,7 +11,7 @@ Const NGROUP = 4;
 type TFD_objsform = record
         objsform : PFL_Form;
         vdata : Pointer;
-        ldata : longint;
+        ldata : PtrInt;
         bitbutton,
         pixbutton,
         bit,

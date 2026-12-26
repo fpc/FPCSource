@@ -5,7 +5,7 @@ uses strings,xforms;
 type TFD_form0 = record
         form0 : PFL_FORM;
         vdata : pointer;
-        ldata : longint;
+        ldata : PtrInt;
         br : PFL_OBJECT;
 end;
 PFD_form0 = ^TFD_form0;

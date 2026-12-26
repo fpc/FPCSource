@@ -96,7 +96,7 @@ type TFD_NEwBut = record
         newbut : PFL_FORM;
         bexit : PFL_object;
         vdata : pointer;
-        ldata : Longint;
+        ldata : PtrInt;
 end;
 PFD_NewBut= ^TFD_NewBut;
 

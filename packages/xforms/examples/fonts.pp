@@ -10,7 +10,7 @@ TFD_fontsform = record
         sizeobj,
         textobj : PFL_OBJECT;
         vdata : pointer;
-        ldata : longint;
+        ldata : PtrInt;
 end;
 PFD_fontsform=^TFD_fontsform;
 

@@ -15,7 +15,7 @@ TFD_FORM = record
     br : PFL_OBJECT;
     when : PFL_OBJECT;
     vdata : pointer;
-    ldata : longint;
+    ldata : PtrInt;
 end;
 PFD_FORM = ^TFD_FORM;
 

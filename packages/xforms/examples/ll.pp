@@ -10,7 +10,7 @@ TFD_axypform = record
         xyplot : PFL_OBJECT;
         status : PFL_OBJECT;
         vdata : pointer;
-        ldata : longint;
+        ldata : PtrInt;
 end;
 PFD_axypform = ^TFD_axypform;
 

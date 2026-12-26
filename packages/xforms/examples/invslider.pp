@@ -8,7 +8,7 @@ TFD_inv = record
         sl : array[0..2] of PFL_OBJECT;
         done : PFL_OBJECT;
         vdata : pointer;
-        ldata : longint;
+        ldata : PtrInt;
         end;
 PFD_inv=^TFD_inv;
 

@@ -8,7 +8,7 @@ uses xforms,x,xlib;
 type TFD_canvasform = record
         canvasform : PFL_FORM;
         vdata : pointer;
-        ldata : longint;
+        ldata : PtrInt;
         canvas,
         br,
         keyboard,

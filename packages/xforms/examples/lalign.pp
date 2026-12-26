@@ -8,7 +8,7 @@ TFD_Form0 = record
         form0 : PFL_FORM;
         box,inside,center : PFL_Object;
         vdata : pointer;
-        ldata  : longint;
+        ldata  : PtrInt;
 end;
 PFD_Form0 = ^TFD_Form0;
 

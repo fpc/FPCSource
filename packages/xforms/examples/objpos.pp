@@ -6,7 +6,7 @@ const
   dx : TFL_Coord = 11 ;
   dy : TFL_Coord = 7 ;
 
-procedure move_cb(ob : PFL_OBJECT; data : longint);cdecl;
+procedure move_cb(ob : PFL_OBJECT; data : PtrInt);cdecl;
 
 var
    but : PFL_OBJECT;
@@ -36,7 +36,7 @@ begin
   form := fl_bgn_form(FL_DOWN_BOX,400,200);
     but := fl_add_button(FL_NORMAL_BUTTON,140,160,70,35,'Exit');
     obj := fl_add_button(FL_TOUCH_BUTTON,330,150,50,30,'Move');
-     fl_set_object_callback(obj,PFL_CALLBACKPTR(@move_cb),longint(but));
+     fl_set_object_callback(obj,PFL_CALLBACKPTR(@move_cb),PtrInt(but));
   fl_end_form();
 
   fl_show_form(form,FL_PLACE_MOUSE,FL_NOBORDER,'ObjPos');

@@ -5,7 +5,7 @@ uses xforms;
 type TFD_bwform = record
         bwform : PFL_FORM;
         vdata : pointer;
-        ldata : longint;
+        ldata : PtrInt;
         done,
         bw_choice,
         bwgroup,

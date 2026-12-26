@@ -5,7 +5,7 @@ uses xforms;
 type TFD_buttform = record
         buttform : PFL_FORM;
         vdata : pointer;
-        ldata : Longint;
+        ldata : PtrInt;
         backface,done,objsgroup,bbutt,pbutt,bw_obj : PFL_OBJECT;
 end;
 PFD_buttform = ^TFD_buttform;
