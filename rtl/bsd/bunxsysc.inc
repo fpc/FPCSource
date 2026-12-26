@@ -438,7 +438,7 @@ End;
 function FPexecv(path:PAnsiChar;argv:PPAnsiChar):cint;
 
 Begin
-  FPexecv:=do_syscall(syscall_nr_Execve,TSysParam(path),TSysParam(argv),TSysParam(envp));
+  FPexecv:=do_syscall(syscall_nr_Execve,TSysParam(path),TSysParam(argv),TSysParam(CurrentEnvP));
 End;
 
 CONST RUSAGE_SELF       = 0;

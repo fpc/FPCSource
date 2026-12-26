@@ -525,13 +525,13 @@ End;
 function FpExecL(Const PathName:RawByteString;const S:Array Of RawByteString):cint;
 
 Begin
-  FpExecL:=intFPExecl(PathName,S,EnvP,false);
+  FpExecL:=intFPExecl(PathName,S,CurrentEnvP,false);
 End;
 
 function FpExecLP(Const PathName:RawByteString;const S:Array Of RawByteString):cint;
 
 Begin
-  FpExecLP:=intFPExecl(PathName,S,EnvP,True);
+  FpExecLP:=intFPExecl(PathName,S,CurrentEnvP,True);
 End;
 
 function FpExecLPE(Const PathName:RawByteString;const S:Array Of RawByteString;env:PPAnsiChar):cint;
@@ -543,13 +543,13 @@ End;
 function FpExecV(Const PathName:RawByteString;args:PPAnsiChar):cint;
 
 Begin
- fpexecV:=intFpExecVEMaybeP (PathName,args,envp,false);
+ fpexecV:=intFpExecVEMaybeP (PathName,args,CurrentEnvP,false);
 End;
 
 function FpExecVP(Const PathName:RawByteString;args:PPAnsiChar):cint;
 
 Begin
- fpexecVP:=intFpExecVEMaybeP (PathName,args,envp,true);
+ fpexecVP:=intFpExecVEMaybeP (PathName,args,CurrentEnvP,true);
 End;
 
 function FpExecVPE(Const PathName:RawByteString;args,env:PPAnsiChar):cint;
@@ -618,7 +618,7 @@ begin { Changes as above }
      fpsigaction(SIGQUIT,@quitact,NIL);
      fpsigprocmask(SIG_SETMASK,@oldsigblock,NIL);
      {$ifndef SHELL_USE_FPEXEC}
-       fpExecve(p^,p,envp);
+       fpExecve(p^,p,CurrentEnvP);
      {$else}
        fpexecl('/bin/sh',['-c',Command]);
      {$endif}
@@ -990,7 +990,7 @@ begin
      pp[1]:=@temp[9];
      pp[2]:=@prog[1];
      pp[3]:=Nil;
-     fpExecve('/bin/sh',@pp,envp);
+     fpExecve('/bin/sh',@pp,CurrentEnvP);
      {$endif}
      fpexit(127);
    end
@@ -1105,7 +1105,7 @@ begin
      pp[1]:=@temp[9];
      pp[2]:=@prog[1];
      pp[3]:=Nil;
-     fpExecve('/bin/sh',@pp,envp);
+     fpExecve('/bin/sh',@pp,CurrentEnvP);
      {$endif}
      fpexit(127);
    end

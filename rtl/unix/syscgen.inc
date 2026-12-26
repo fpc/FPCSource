@@ -9,13 +9,13 @@ var
   np,cp : pansichar;
   len,i : longint;
 Begin
-  if (name=nil) or (envp=NIL) Then
+  p:=CurrentEnvP;
+  if (name=nil) or (p=NIL) Then
    exit(NIL);
   np:=name;
   while (np^<>#0) and (np^<>'=') DO
    inc(np);
   len:=np-name;
-  p:=envp;
   while (p^<>NIL) DO
    Begin
     cp:=p^;

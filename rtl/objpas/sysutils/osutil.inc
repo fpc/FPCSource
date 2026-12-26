@@ -65,6 +65,8 @@ Function FPCGetEnvStrFromP(EP : PPAnsiChar; Index : Integer) : String;
 
 begin
   Result:='';
+  if EP=nil then
+    exit;
   while assigned(EP^) and (Index>1) do
     begin
       dec(Index);

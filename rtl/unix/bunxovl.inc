@@ -92,7 +92,7 @@ var
   SystemPath: RawByteString;
 Begin
   SystemPath:=ToSingleByteFileSystemEncodedFileName(path);
-  FpExecv:=FpExecve (PAnsiChar(SystemPath),argv,envp);
+  FpExecv:=FpExecve (PAnsiChar(SystemPath),argv,CurrentEnvP);
 End;
 
 

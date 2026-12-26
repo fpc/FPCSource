@@ -100,7 +100,7 @@ begin
      pp^:=@f[1];
      inc(pp);
      pp^:=nil;
-     fpExecve(lpr,p,envp);
+     fpExecve(lpr,p,CurrentEnvP);
      { In trouble here ! }
      fpexit(127)
    end

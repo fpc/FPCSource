@@ -1663,13 +1663,13 @@ end;
 Function GetEnvironmentVariableCount : Integer;
 
 begin
-  Result:=FPCCountEnvVar(EnvP);
+  Result:=FPCCountEnvVar(CurrentEnvP);
 end;
 
 Function GetEnvironmentString(Index : Integer) : RTLString;
 
 begin
-  Result:=FPCGetEnvStrFromP(Envp,Index);
+  Result:=FPCGetEnvStrFromP(CurrentEnvP,Index);
 end;
 
 
@@ -1718,7 +1718,7 @@ Begin
   if pid=0 then
    begin
    {The child does the actual exec, and then exits}
-      fpexecve(PAnsiChar(pointer(LPath)),Cmdline2,envp);
+      fpexecve(PAnsiChar(pointer(LPath)),Cmdline2,CurrentEnvP);
    { If the execve fails, we return an exitvalue of 127, to let it be known}
      fpExit(127);
    end

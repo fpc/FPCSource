@@ -148,6 +148,10 @@ function do_isdevice(handle:thandle):boolean;forward;
 
 {$i sysos.inc}
 
+{$ifdef unix}
+{$i sysenv.inc}
+{$endif unix}
+
 
 {****************************************************************************
                     Include processor specific routines

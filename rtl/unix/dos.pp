@@ -874,8 +874,8 @@ var
   p      : PPAnsiChar;
 Begin
   envcnt:=0;
-  p:=envp;      {defined in system unit}
-  while (p^<>nil) do
+  p:=CurrentEnvP;
+  while (p<>nil) and (p^<>nil) do
    begin
      inc(envcnt);
      inc(p);
@@ -893,14 +893,14 @@ Begin
     envstr:=''
   else
     begin
-      p:=envp;      {defined in system unit}
+      p:=CurrentEnvP;
       i:=1;
-      while (i<Index) and (p^<>nil) do
+      while (p<>nil) and (i<Index) and (p^<>nil) do
         begin
           inc(i);
           inc(p);
         end;
-      if p=nil then
+      if (p=nil) or (p^=nil) then
         envstr:=''
       else
         envstr:=strpas(p^)

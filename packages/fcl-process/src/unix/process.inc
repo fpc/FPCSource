@@ -467,7 +467,7 @@ begin
             if FEnv<>Nil then
               fpexecve(PAnsiChar(SysPName),Argv,FEnv)
             else
-              fpexecve(PAnsiChar(SysPName),Argv,envp);
+              fpexecve(PAnsiChar(SysPName),Argv,CurrentEnvP);
             fpExit(127);
           end
       Finally
