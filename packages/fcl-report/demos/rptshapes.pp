@@ -20,18 +20,9 @@ type
   { TShapesDemo }
 
   TShapesDemo = class(TReportDemoApp)
-  private
-    lReportData: TFPReportUserData;
-    sl: TStringList;
-    procedure   GetReportDataFirst(Sender: TObject);
-    procedure   GetReportDataValue(Sender: TObject; const AValueName: String; var AValue: Variant);
-    procedure   GetReportDataEOF(Sender: TObject; var IsEOF: Boolean);
   protected
-    procedure   InitialiseData; override;
     procedure   CreateReportDesign; override;
   public
-    constructor Create(AOwner : TComponent); override;
-    destructor  Destroy; override;
     Class function Description : string; override;
   end;
 
@@ -42,44 +33,6 @@ uses
   fpTTF;
 
 { TShapesDemo }
-
-procedure TShapesDemo.GetReportDataFirst(Sender: TObject);
-begin
-  {$IFDEF gdebug}
-  writeln('GetReportDataFirst');
-  {$ENDIF}
-end;
-
-procedure TShapesDemo.GetReportDataValue(Sender: TObject; const AValueName: String; var AValue: Variant);
-begin
-  {$IFDEF gdebug}
-  writeln(Format('GetReportDataValue - %d', [lReportData.RecNo]));
-  {$ENDIF}
-  if AValueName = 'element' then
-  begin
-    AValue := sl[lReportData.RecNo-1];
-  end;
-end;
-
-procedure TShapesDemo.GetReportDataEOF(Sender: TObject; var IsEOF: Boolean);
-begin
-  {$IFDEF gdebug}
-  writeln(Format('GetReportDataEOF - %d', [lReportData.RecNo]));
-  {$ENDIF}
-  if lReportData.RecNo > sl.Count then
-    IsEOF := True
-  else
-    IsEOF := False;
-end;
-
-procedure TShapesDemo.InitialiseData;
-var
-  i: integer;
-begin
-  sl := TStringList.Create;
-  for i := 1 to 10 do
-    sl.Add(Format('Item %d', [i]));
-end;
 
 procedure TShapesDemo.CreateReportDesign;
 var
@@ -103,7 +56,6 @@ begin
   p.Margins.Top := 20;
   p.Margins.Right := 30;
   p.Margins.Bottom := 20;
-  p.Data := lReportData;
   p.Font.Name := 'LiberationSans';
 
   TitleBand := TFPReportTitleBand.Create(p);
@@ -208,22 +160,6 @@ begin
   Poly.Frame.BackgroundColor := TFPReportColor($E0E0E0);
 {$ENDIF}
 
-end;
-
-constructor TShapesDemo.Create(AOwner : TComponent);
-begin
-  Inherited;
-  lReportData := TFPReportUserData.Create(self);
-  lReportData.OnGetValue := @GetReportDataValue;
-  lReportData.OnGetEOF := @GetReportDataEOF;
-  lReportData.OnFirst := @GetReportDataFirst;
-end;
-
-destructor TShapesDemo.Destroy;
-begin
-  FreeAndNil(lReportData);
-  FreeAndNil(sl);
-  inherited Destroy;
 end;
 
 class function TShapesDemo.Description: string;

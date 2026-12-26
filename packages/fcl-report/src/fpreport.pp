@@ -12114,7 +12114,7 @@ begin
   IncPageNumber;
   if IsFirstPass then
     PerDesignerPageCount[RTCurDsgnPageIdx] := PerDesignerPageCount[RTCurDsgnPageIdx] + 1;
-  if (PageNumberPerDesignerPage = 1) then
+  if (PageNumberPerDesignerPage >= 1) then
     { remove title band }
     FTitle := nil;
   IncPageNumberPerDesignerPage;

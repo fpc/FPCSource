@@ -465,6 +465,8 @@ type
     procedure TestRTObjects3;
     procedure TestRTObjects4_OneDataItem;
     procedure TestRTObjects5_TwoDataItems;
+    procedure TestRTObjects6_TitleOnceWithPageData;
+    procedure TestRTObjects7_TitleOnceWithDataOverflow;
     procedure TestRTHyperlink;
     procedure TestRTOutline;
     procedure TestInternalFunction_Page;
@@ -3034,6 +3036,70 @@ begin
   {$IFDEF gdebug}
 //    writeln(Report.DebugPreparedPageAsJSON(0));
   {$ENDIF}
+end;
+
+// Number of title bands on runtime page aPage
+function TitleBandCount(aPage: TFPReportCustomPage): Integer;
+
+var
+  i: Integer;
+
+begin
+  Result:=0;
+  for i:=0 to aPage.BandCount-1 do
+    if aPage.Bands[i] is TFPReportCustomTitleBand then
+      Inc(Result);
+end;
+
+
+procedure TTestCustomReport.TestRTObjects6_TitleOnceWithPageData;
+var
+  p: TMyFPReportPage;
+  TitleBand: TFPReportTitleBand;
+  i: Integer;
+begin
+  SetReportData(10);
+
+  p := TMyFPReportPage.Create(Report);
+  p.Name := 'Page1';
+  p.SetupPage;
+  p.Data := Data;
+
+  TitleBand := TFPReportTitleBand.Create(p);
+  TitleBand.Layout.Height := 200;
+
+  Report.RunReport;
+  AssertEquals('One page per page data record', 10, Report.RTObjects.Count);
+  AssertEquals('Title band on the first page', 1, TitleBandCount(TFPReportCustomPage(Report.RTObjects[0])));
+  for i := 1 to Report.RTObjects.Count-1 do
+    AssertEquals(Format('No title band on page %d', [i+1]), 0, TitleBandCount(TFPReportCustomPage(Report.RTObjects[i])));
+end;
+
+procedure TTestCustomReport.TestRTObjects7_TitleOnceWithDataOverflow;
+var
+  p: TMyFPReportPage;
+  TitleBand: TFPReportTitleBand;
+  DataBand: TMyDataBand;
+  i: Integer;
+begin
+  SetReportData(100);
+
+  p := TMyFPReportPage.Create(Report);
+  p.Name := 'Page1';
+  p.SetupPage;
+  p.Data := Data;
+
+  TitleBand := TFPReportTitleBand.Create(p);
+  TitleBand.Layout.Height := 50;
+
+  DataBand := TMyDataBand.Create(p);
+  DataBand.Layout.Height := 23;
+
+  Report.RunReport;
+  AssertTrue('Data runs over more than 2 pages', Report.RTObjects.Count > 2);
+  AssertEquals('Title band on the first page', 1, TitleBandCount(TFPReportCustomPage(Report.RTObjects[0])));
+  for i := 1 to Report.RTObjects.Count-1 do
+    AssertEquals(Format('No title band on page %d', [i+1]), 0, TitleBandCount(TFPReportCustomPage(Report.RTObjects[i])));
 end;
 
 procedure TTestCustomReport.TestRTHyperlink;
