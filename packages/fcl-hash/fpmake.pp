@@ -53,6 +53,7 @@ begin
     T:=P.Targets.AddUnit('src/fptlsbigint.pas');
     T:=P.Targets.AddUnit('src/fprsa.pas');
     T:=P.Targets.AddUnit('src/onetimepass.pp');
+    T.Dependencies.AddUnit('fphashutils');
     
     T:=P.Targets.AddExampleunit('examples/demosha256.pp');
     // md5.ref

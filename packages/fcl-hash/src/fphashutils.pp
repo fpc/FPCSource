@@ -54,11 +54,37 @@ Function ExtractBetween(const ASource,aStart,aEnd : String) : String;
 Type
   TGetRandomBytes = function(aBytes : PByte; aCount: Integer): Boolean;
 
+// Fill aCount bytes at aBytes from the operating system's cryptographic random source:
+// BCryptGenRandom or RtlGenRandom on Windows, arc4random_buf on Darwin, /dev/urandom on other Unix systems.
+// False if there is no such source.
+Function OSGetRandomBytes(aBytes : PByte; aCount: Integer): Boolean;
+// True if OSGetRandomBytes is supported on this target.
+Function OSRandomBytesAvailable : Boolean;
+// Fill aCount bytes at aBytes from the RTL Random. Not cryptographically secure.
+Function InsecureRandomBytes(aBytes : PByte; aCount: Integer): Boolean;
+// True when GetRandomBytes is set and is not InsecureRandomBytes.
+Function CryptoRandomBytesAvailable : Boolean;
+// Fill aCount bytes at aBytes from GetRandomBytes. False, with the bytes zeroed, when CryptoRandomBytesAvailable
+// is False or the source fails.
+Function TrySecureRandomBytes(aBytes : PByte; aCount: Integer) : Boolean;
+
 var
+  // Random byte source used by this package (RSA, ECC, one-time passwords).
+  // Defaults to OSGetRandomBytes. On targets without a system source it defaults to InsecureRandomBytes,
+  // and the routines that need secure random bytes fail.
   GetRandomBytes : TGetRandomBytes;
 
 
 implementation
+
+{$IF DEFINED(WIN32) or DEFINED(WIN64)}
+uses
+  windows;
+{$ENDIF}
+
+{$IFDEF DARWIN}
+procedure arc4random_buf(aBuf: Pointer; aCount: SizeUInt); cdecl; external 'c' name 'arc4random_buf';
+{$ENDIF}
 
 Const
   HexDigits: Array[0..15] of AnsiChar = ('0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F');
@@ -355,82 +381,36 @@ begin
   Move(aBytes[0],Result[1],length(aBytes));
 end;
 
-type
-  TUInt32 = Cardinal;
-  PUInt32Array = ^TUInt32;
-  TLecuyer = record
-    rs1, rs2, rs3: UInt32;
-    SeedCount: UInt32;
-    ZeroBytesAllowed: boolean;
-    procedure Seed;
-    function Next: UInt32;
-  end;
-
-
-procedure TLecuyer.Seed;
-var
-  VLI: Array[0..2] of byte;
-  I : Integer;
-
-begin
-  I:=0;
-  Repeat
-    Inc(I);
-    if (Pointer(GetRandomBytes)=Nil) or not GetRandomBytes(@VLI,Sizeof(VLI)) then
-       Raise EHashUtil.Create('Cannot seed Lecuyer: no random bytes');
-    rs1 := VLI[0];
-    rs2 := VLI[1];
-    rs3 := VLI[2];
-  Until ((rs1>1) and (rs2>7) and (rs3>15)) or (I>100);
-  if I>100 then
-    Raise EHashUtil.Create('Cannot seed Lecuyer: no suitable random bytes');
-  SeedCount := 1;
-end;
-
-function TLecuyer.Next: UInt32;
-begin
-  repeat
-    if SeedCount and $FFFF = 0 then // reseed after 256KB of output
-      Seed
-    else
-      Inc(SeedCount);
-    Result := rs1;
-    rs1 := ((Result and -2) shl 12) xor (((Result shl 13) xor Result) shr 19);
-    Result := rs2;
-    rs2 := ((Result and -8) shl 4) xor (((Result shl 2) xor Result) shr 25);
-    Result := rs3;
-    rs3 := ((Result and -16) shl 17) xor (((Result shl 3) xor Result) shr 11);
-    Result := rs1 xor rs2 xor Result;
-    if ZeroBytesAllowed then exit;
-    if ((Result and $ff)<>0)
-        and ((Result and $ff00)<>0)
-        and ((Result and $ff0000)<>0)
-        and ((Result and $ff000000)<>0) then
-      exit;
-  until false;
-end;
-
 function CryptoGetRandomBytes(Buffer: PByte; const Count: Integer;
   ZeroBytesAllowed: boolean): Boolean;
+
 var
-  I, Remainder, Rounds: Integer;
-  Lecuyer: TLecuyer;
-  R: UInt32;
+  P, PEnd: PByte;
+  B: Byte;
+
 begin
-  Result := True;
-  Lecuyer.ZeroBytesAllowed:=ZeroBytesAllowed;
-  Lecuyer.Seed;
-  Rounds := Count div SizeOf(UInt32);
-  for I := 0 to Rounds-1 do
-    PUInt32Array(Buffer)[I] := Lecuyer.Next;
-  Remainder := Count mod SizeOf(UInt32);
-  if Remainder > 0 then
-  begin
-    R := Lecuyer.Next;
-    Move(R, Buffer[Rounds*SizeOf(UInt32)], Remainder);
-    R:=R-R;// Silence compiler warning
-  end;
+  if Count<=0 then
+    Exit(True);
+  Result:=TrySecureRandomBytes(Buffer,Count);
+  if not (Result and not ZeroBytesAllowed) then
+    Exit;
+  P:=Buffer;
+  PEnd:=Buffer+Count;
+  while P<PEnd do
+    begin
+    while P^=0 do
+      begin
+      if not TrySecureRandomBytes(@B,1) then
+        begin
+        FillChar(Buffer^,Count,0);
+        Exit(False);
+        end;
+      P^:=B;
+      end;
+    Inc(P);
+    end;
 end;
+
 
 function ExtractBetween(const ASource, aStart, aEnd: String): String;
 
@@ -447,24 +427,142 @@ begin
   Result:=Copy(aSource,P1,P2-P1);
 end;
 
-function IntGetRandomNumber(aBytes : PByte; aCount: Integer): Boolean;
+function InsecureRandomBytes(aBytes : PByte; aCount: Integer): Boolean;
 
 Var
-  i: Integer;
-  P : PByte;
+  P, PEnd : PByte;
 begin
   P:=aBytes;
-  i:=0;
-  while i<aCount do
+  PEnd:=aBytes;
+  if aCount>0 then
+    PEnd:=aBytes+aCount;
+  while P<PEnd do
     begin
     P^:=Random(256);
     Inc(P);
-    inc(i);
     end;
   Result:=True;
 end;
 
-begin
-  GetRandomBytes:=@IntGetRandomNumber;
-end.
+{$IF DEFINED(WIN32) or DEFINED(WIN64)}
+type
+  TBCryptGenRandom = function(hAlgorithm: Pointer; pbBuffer: PByte; cbBuffer: ULONG; dwFlags: ULONG): LONG; stdcall;
+  TRtlGenRandom = function(RandomBuffer: Pointer; RandomBufferLength: ULONG): BOOLEAN; stdcall;
 
+const
+  BCRYPT_USE_SYSTEM_PREFERRED_RNG = 2;
+
+var
+  WinBCryptGenRandom: TBCryptGenRandom = nil;
+  WinRtlGenRandom: TRtlGenRandom = nil;
+
+// Look up BCryptGenRandom and RtlGenRandom (SystemFunction036).
+procedure LoadWinRandom;
+
+var
+  lLib: HMODULE;
+
+begin
+  lLib:=LoadLibrary('bcrypt.dll');
+  if lLib<>0 then
+    Pointer(WinBCryptGenRandom):=GetProcAddress(lLib,'BCryptGenRandom');
+  lLib:=LoadLibrary('advapi32.dll');
+  if lLib<>0 then
+    Pointer(WinRtlGenRandom):=GetProcAddress(lLib,'SystemFunction036');
+end;
+{$ENDIF}
+
+{$IF DEFINED(UNIX) and not DEFINED(DARWIN)}
+// Fill aCount bytes at aBytes from /dev/urandom.
+function DevURandomBytes(aBytes : PByte; aCount: Integer): Boolean;
+
+var
+  lHandle: THandle;
+  lRead: Longint;
+
+begin
+  Result:=False;
+  lHandle:=FileOpen('/dev/urandom',fmOpenRead or fmShareDenyNone);
+  if lHandle=THandle(-1) then
+    Exit;
+  try
+    while aCount>0 do
+      begin
+      lRead:=FileRead(lHandle,aBytes^,aCount);
+      if lRead<=0 then
+        Exit;
+      Inc(aBytes,lRead);
+      Dec(aCount,lRead);
+      end;
+    Result:=True;
+  finally
+    FileClose(lHandle);
+  end;
+end;
+{$ENDIF}
+
+
+function OSGetRandomBytes(aBytes : PByte; aCount: Integer): Boolean;
+
+begin
+  if aCount<=0 then
+    Exit(aCount=0);
+{$IF DEFINED(WIN32) or DEFINED(WIN64)}
+  Result:=Assigned(WinBCryptGenRandom)
+          and (WinBCryptGenRandom(Nil,aBytes,aCount,BCRYPT_USE_SYSTEM_PREFERRED_RNG)=0);
+  if not Result and Assigned(WinRtlGenRandom) then
+    Result:=WinRtlGenRandom(aBytes,aCount);
+{$ELSEIF DEFINED(DARWIN)}
+  arc4random_buf(aBytes,aCount);
+  Result:=True;
+{$ELSEIF DEFINED(UNIX)}
+  Result:=DevURandomBytes(aBytes,aCount);
+{$ELSE}
+  Result:=False;
+{$ENDIF}
+end;
+
+
+function OSRandomBytesAvailable: Boolean;
+
+begin
+{$IF DEFINED(WIN32) or DEFINED(WIN64)}
+  Result:=Assigned(WinBCryptGenRandom) or Assigned(WinRtlGenRandom);
+{$ELSEIF DEFINED(UNIX)}
+  Result:=True;
+{$ELSE}
+  Result:=False;
+{$ENDIF}
+end;
+
+
+function CryptoRandomBytesAvailable: Boolean;
+
+begin
+  Result:=Assigned(GetRandomBytes) and (Pointer(GetRandomBytes)<>Pointer(@InsecureRandomBytes));
+end;
+
+
+function TrySecureRandomBytes(aBytes : PByte; aCount: Integer) : Boolean;
+
+begin
+  if aCount<=0 then
+    Exit(True);
+  Result:=CryptoRandomBytesAvailable and GetRandomBytes(aBytes,aCount);
+  if not Result then
+    FillChar(aBytes^,aCount,0);
+end;
+
+
+initialization
+{$IF DEFINED(WIN32) or DEFINED(WIN64)}
+  LoadWinRandom;
+{$ENDIF}
+  if OSRandomBytesAvailable then
+    GetRandomBytes:=@OSGetRandomBytes
+  else
+    begin
+    Randomize;
+    GetRandomBytes:=@InsecureRandomBytes;
+    end;
+end.
