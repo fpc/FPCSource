@@ -2207,6 +2207,8 @@ implementation
               IntfFlags:=IntfFlags or (1 shl ord(ifHasStrGUID));
             if (def.objecttype=odt_dispinterface) then
               IntfFlags:=IntfFlags or (1 shl ord(ifDispInterface));
+            if (oo_is_funcref in def.objectoptions) then
+              IntfFlags:=IntfFlags or (1 shl ord(ifMethRef));
             if (target_info.endian=endian_big) then
               IntfFlags:=reverse_byte(IntfFlags);
               {

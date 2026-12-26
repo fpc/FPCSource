@@ -177,7 +177,7 @@ const
 
 type
   { keep this in sync with TIntfFlag in rtl/objpas/typinfo.pp }
-  TCompilerIntfFlag = (ifHasGuid,ifDispInterface,ifDispatch,ifHasStrGUID);
+  TCompilerIntfFlag = (ifHasGuid,ifDispInterface,ifDispatch,ifHasStrGUID,ifUnused1,ifUnused2,ifMethRef);
 
   { Deref entry options }
   tdereftype = (deref_nil,

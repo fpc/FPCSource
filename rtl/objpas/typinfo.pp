@@ -94,7 +94,7 @@ unit TypInfo;
        TParamFlag     = (pfVar,pfConst,pfArray,pfAddress,pfReference,pfOut,pfConstRef
                          ,pfHidden,pfHigh,pfSelf,pfVmt,pfResult);
        TParamFlags    = set of TParamFlag;
-       TIntfFlag      = (ifHasGuid,ifDispInterface,ifDispatch,ifHasStrGUID);
+       TIntfFlag      = (ifHasGuid,ifDispInterface,ifDispatch,ifHasStrGUID,ifUnused1,ifUnused2,ifMethRef);
        TIntfFlags     = set of TIntfFlag;
        TIntfFlagsBase = set of TIntfFlag;
 
