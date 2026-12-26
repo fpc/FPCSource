@@ -47,6 +47,8 @@ var
   psysinfo: LongWord = 0;
   sysenter_supported : longint = 0;
 
+function libc_getauxval(atype: cuint32): cuint32; cdecl; weakexternal name 'getauxval';
+
 procedure InitSyscallIntf;
 var
   ep: PPAnsiChar;
@@ -54,26 +56,36 @@ var
 begin
 
   psysinfo := 0;
-  ep := envp;
-  while ep^ <> nil do
-    Inc(ep);
-
-  { skip the nil slots between the environment and auxv }
-  while ep^ = nil do
-    Inc(ep);
-
-  auxv := PElf32AuxiliaryVector(ep);
-
-  while auxv^.a_type <> AT_NULL do
+  if IsLibrary then
     begin
-      if auxv^.a_type = AT_SYSINFO then begin
-        psysinfo := auxv^.a_un.a_val;
-        if psysinfo <> 0 then
-          sysenter_supported := 1; // decision factor in asm syscall routines
-        Break;
-      end;
-      Inc(auxv);
+      { envp of a library need not be the array that the auxiliary vector follows }
+      if assigned(@libc_getauxval) then
+        psysinfo := libc_getauxval(AT_SYSINFO);
+    end
+  else if assigned(envp) then
+    begin
+      ep := envp;
+      while ep^ <> nil do
+        Inc(ep);
+
+      { skip the nil slots between the environment and auxv }
+      while ep^ = nil do
+        Inc(ep);
+
+      auxv := PElf32AuxiliaryVector(ep);
+
+      while auxv^.a_type <> AT_NULL do
+        begin
+          if auxv^.a_type = AT_SYSINFO then
+            begin
+              psysinfo := auxv^.a_un.a_val;
+              Break;
+            end;
+          Inc(auxv);
+        end;
     end;
+  if psysinfo <> 0 then
+    sysenter_supported := 1; // decision factor in asm syscall routines
 end;
 
 {***********************SYSENTER CODE END******************************}
