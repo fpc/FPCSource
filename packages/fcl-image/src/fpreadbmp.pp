@@ -370,6 +370,9 @@ begin
       32:
         SetupRead(0,BFI.Width*8*4,Stream);
     end;
+    if (BFI.Compression in [BI_RGB,BI_BITFIELDS]) and
+       (Int64(ReadSize)*BFI.Height>Stream.Size-Stream.Position) then
+      raise FPImageException.Create('BMP pixel data truncated');
     { Copy the palette read by SetupRead into the image }
     pallen:=0;
     if BFI.BitCount<=8 then

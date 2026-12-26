@@ -177,8 +177,8 @@ begin
     aEntry.Format := iefPNG;
     if lCount >= 26 then
       begin
-      aEntry.Width := BEtoN(PLongWord(@lBuf[16])^);
-      aEntry.Height := BEtoN(PLongWord(@lBuf[20])^);
+      aEntry.Width := Min(Int64(BEtoN(PLongWord(@lBuf[16])^)), High(Integer));
+      aEntry.Height := Min(Int64(BEtoN(PLongWord(@lBuf[20])^)), High(Integer));
       if lBuf[25] <= High(cPNGChannels) then
         aEntry.BitCount := lBuf[24] * cPNGChannels[lBuf[25]];
       end;
@@ -187,7 +187,7 @@ begin
     begin
     aEntry.Format := iefBMP;
     aEntry.Width := LEtoN(PLongInt(@lBuf[4])^);
-    aEntry.Height := Abs(LEtoN(PLongInt(@lBuf[8])^)) div 2;
+    aEntry.Height := Abs(Int64(LEtoN(PLongInt(@lBuf[8])^))) div 2;
     aEntry.BitCount := LEtoN(PWord(@lBuf[14])^);
     end;
 end;
@@ -225,6 +225,8 @@ var
   lBitmap: TFPMemoryImage;
   lUseAlpha, lUseMask: Boolean;
   lColor: TFPColor;
+  lRawHeight: LongInt;
+  lMaxPixels: Int64;
   i, x, y: Integer;
 
 begin
@@ -232,7 +234,10 @@ begin
     raise FPImageException.Create('Icon bitmap entry too short');
   lHeaderSize := LEtoN(PLongInt(@aData[0])^);
   lWidth := LEtoN(PLongInt(@aData[4])^);
-  lHeight := Abs(LEtoN(PLongInt(@aData[8])^)) div 2;
+  lRawHeight := LEtoN(PLongInt(@aData[8])^);
+  if lRawHeight = Low(LongInt) then
+    raise FPImageException.Create('Invalid icon bitmap dimensions');
+  lHeight := Abs(lRawHeight) div 2;
   lBits := LEtoN(PWord(@aData[14])^);
   lCompression := LEtoN(PLongInt(@aData[16])^);
   lColors := LEtoN(PLongInt(@aData[32])^);
@@ -251,14 +256,21 @@ begin
   lAndRow := ((Int64(lWidth) + 31) div 32) * 4;
   lAndStart := lPixelStart + lXorRow * lHeight;
   lUseMask := lCompression in [BI_RGB, BI_BITFIELDS];
+  if lUseMask and (lAndStart > Length(aData)) then
+    raise FPImageException.Create('Icon bitmap data truncated');
   lUseAlpha := False;
   if (lBits = 32) and (lCompression = BI_RGB) then
-    for i := 0 to lWidth * lHeight - 1 do
-      if (lPixelStart + i * 4 + 3 < Length(aData)) and (aData[lPixelStart + i * 4 + 3] <> 0) then
+    begin
+    lMaxPixels := (Int64(Length(aData)) - lPixelStart) div 4;
+    if Int64(lWidth) * lHeight < lMaxPixels then
+      lMaxPixels := Int64(lWidth) * lHeight;
+    for i := 0 to Integer(lMaxPixels) - 1 do
+      if aData[lPixelStart + i * 4 + 3] <> 0 then
         begin
         lUseAlpha := True;
         break;
         end;
+    end;
   lHeader := Copy(aData, 0, Length(aData));
   PLongInt(@lHeader[8])^ := NtoLE(LongInt(lHeight));
   PLongInt(@lHeader[20])^ := 0;

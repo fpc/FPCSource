@@ -38,6 +38,8 @@ type
     procedure AddTooLarge;
     procedure SaveNothing;
     procedure ReadTruncated;
+    // Reads FStream while allocations of 256 MB or more fail.
+    procedure ReadLimited;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -60,6 +62,10 @@ type
     procedure TestContentsCheck;
     procedure TestAnEntryBeyondTheEndIsRejected;
     procedure TestTooLargeImagesRaise;
+    procedure TestALargeEntryWithoutPixelsRaises;
+    procedure TestTheLowestHeightRaises;
+    procedure TestAPNGEntryOfAHugeWidthRaises;
+    procedure TestA32BitEntryWithoutItsMaskIsRead;
     procedure TestSavingNothingRaises;
     procedure TestImageWriteKeepsTheImagesAdded;
     procedure TestTheFormatsAreRegistered;
@@ -231,6 +237,66 @@ procedure TTestICO.ReadTruncated;
 begin
   FStream.Position := 0;
   ReadIt;
+end;
+
+
+procedure TTestICO.ReadLimited;
+
+begin
+  LimitAllocations;
+  try
+    ReadIt;
+  finally
+    UnlimitAllocations;
+  end;
+end;
+
+
+procedure TTestICO.TestALargeEntryWithoutPixelsRaises;
+
+begin
+  AddRaw(DIBHeader(65535, 65535, 32), 0, 0, 32);
+  BuildFile(IcoTypeIcon);
+  AssertRaises('A 65535 x 65535 entry without its pixels raises', FPImageException, @ReadLimited);
+end;
+
+
+procedure TTestICO.TestTheLowestHeightRaises;
+
+var
+  lData: TBytes;
+
+begin
+  lData := Concat(DIBHeader(1, 1, 32), TBytes.Create(0, 0, 255, 0,  0, 0, 0, 0));
+  PLongInt(@lData[8])^ := NtoLE(Low(LongInt));
+  AddRaw(lData, 1, 1, 32);
+  BuildFile(IcoTypeIcon);
+  AssertRaises('A bitmap height of Low(LongInt) raises', FPImageException, @ReadIt);
+end;
+
+
+procedure TTestICO.TestAPNGEntryOfAHugeWidthRaises;
+
+var
+  lData: TBytes;
+
+begin
+  lData := TBytes.Create($89, $50, $4E, $47, $0D, $0A, $1A, $0A,  0, 0, 0, 13, Ord('I'), Ord('H'), Ord('D'), Ord('R'),
+    $80, 0, 0, 0,  0, 0, 0, 1,  8, 6, 0, 0, 0,  0, 0, 0, 0);
+  AddRaw(lData, 0, 1, 32);
+  BuildFile(IcoTypeIcon);
+  AssertRaises('A PNG entry of width $80000000 raises', FPImageException, @ReadLimited);
+end;
+
+
+procedure TTestICO.TestA32BitEntryWithoutItsMaskIsRead;
+
+begin
+  AddRaw(Concat(DIBHeader(2, 1, 32), TBytes.Create(0, 0, 255, 0, 255, 0, 0, 0)), 2, 1, 32);
+  BuildFile(IcoTypeIcon);
+  ReadIt;
+  AssertColorsEqual('A 32-bit entry without its mask is opaque', colRed, FRead.Colors[0, 0]);
+  AssertColorsEqual('in every pixel', colBlue, FRead.Colors[1, 0]);
 end;
 
 

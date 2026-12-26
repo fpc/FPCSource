@@ -116,6 +116,8 @@ type
     procedure BuildTruncatedPalette;
     // Reads FStream with FReader, ignoring the exception.
     procedure ReadIgnoringErrors;
+    // Reads FStream while allocations of 256 MB or more fail.
+    procedure ReadLimited;
     procedure CheckColor(const aMessage: String; aX, aY: Integer; const aColor: TFPColor);
   protected
     procedure SetUp; override;
@@ -147,6 +149,7 @@ type
     procedure TestAZeroWidthRaises;
     procedure TestContentsCheckRejectsOtherData;
     procedure TestATruncatedPaletteRaises;
+    procedure TestALargeBitmapWithoutPixelsRaises;
     procedure TestFailedReadsLeaveNothingAllocated;
     procedure TestAFailedReadFreesItsBuffers;
     procedure TestTheReaderWorksAfterATruncatedPalette;
@@ -1238,6 +1241,26 @@ begin
   ReadIt;
   CheckColor('A fourth byte of 255 reads as opaque', 0, 0, RGB8(10, 20, 30));
   CheckColor('A fourth byte of 128 reads as half transparent', 1, 0, RGB8(40, 50, 60, 128));
+end;
+
+
+procedure TTestBMPReader.ReadLimited;
+
+begin
+  LimitAllocations;
+  try
+    ReadIt;
+  finally
+    UnlimitAllocations;
+  end;
+end;
+
+
+procedure TTestBMPReader.TestALargeBitmapWithoutPixelsRaises;
+
+begin
+  Build(40, 65535, 65535, 32, BI_RGB, 0, [], [], [0, 0, 0, 0]);
+  AssertRaises('A 65535 x 65535 bitmap of 4 pixel bytes raises', FPImageException, @ReadLimited);
 end;
 
 
