@@ -3105,7 +3105,7 @@ implementation
         { units can still be found by compiler generated code, see searchsym,
           so their name must not depend on the case used in the source }
         if tsym(sym).typ=unitsym then
-          sym.realname:='$hidden'+sym.name
+          sym.realname:='$hidden'+Upper(sym.realname)
         else
           sym.realname:='$hidden'+sym.realname;
         tsym(sym).visibility:=vis_hidden;
