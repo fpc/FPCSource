@@ -28,13 +28,23 @@ uses
   Classes, SysUtils, fpJSON, jsonscanner;
 {$ENDIF FPC_DOTTEDUNITS}
 
+Const
+  // Initial value for TBaseJSONReader.DefaultMaxDepth
+  DefaultJSONMaxDepth = 512;
+
 Type
 
   { TBaseJSONReader }
 
   TBaseJSONReader = Class(TObject)
   Private
+    class var FDefaultMaxDepth : Integer;
+  Private
     FScanner : TJSONScanner;
+    FDepth : Integer;
+    FMaxDepth : Integer;
+    procedure EnterLevel;
+    procedure LeaveLevel; inline;
     function GetO(AIndex: TJSONOption): Boolean;
     function GetOptions: TJSONOptions; inline;
     procedure SetO(AIndex: TJSONOption; AValue: Boolean);
@@ -74,6 +84,11 @@ Type
     destructor Destroy();override;
     // Parsing options
     Property Options : TJSONOptions Read GetOptions Write SetOptions;
+    // Maximum nesting depth of arrays and objects. Exceeding it raises EJSONParser. 0 means no limit.
+    // The reader is recursive: without a limit, deeply nested input overflows the stack.
+    Property MaxDepth : Integer Read FMaxDepth Write FMaxDepth;
+    // Initial value of MaxDepth for new instances, also used by GetJSON.
+    class property DefaultMaxDepth : Integer Read FDefaultMaxDepth Write FDefaultMaxDepth;
   end;
 
   TOnJSONBoolean = Procedure (Sender : TObject; Const AValue : Boolean) of object;
@@ -188,13 +203,28 @@ Resourcestring
   SErrNoScanner = 'No scanner. No source specified ?';
   SErrorAt = 'Error at line %d, Pos %d: ';
   SErrGarbageFound = 'Expected EOF, but got %s';
+  SErrMaxDepth = 'Maximum nesting depth (%d) exceeded.';
 
 { TBaseJSONReader }
 
+procedure TBaseJSONReader.EnterLevel;
+
+begin
+  if (FMaxDepth>0) and (FDepth>=FMaxDepth) then
+    DoError(Format(SErrMaxDepth,[FMaxDepth]));
+  Inc(FDepth);
+end;
+
+procedure TBaseJSONReader.LeaveLevel;
+
+begin
+  Dec(FDepth);
+end;
 
 procedure TBaseJSONReader.DoExecute;
 
 begin
+  FDepth:=0;
   if (FScanner=Nil) then
     DoError(SErrNoScanner);
   DoParse(False,True);
@@ -356,6 +386,7 @@ Var
   S : TJSONStringType;
 
 begin
+  EnterLevel;
   LastComma:=False;
   StartObject;
   T:=GetNextToken;
@@ -382,6 +413,7 @@ begin
   If LastComma and ((joStrict in Options) or not (joIgnoreTrailingComma in Options))  then // Test for ,} case
     DoError(SErrUnExpectedToken);
   EndObject;
+  LeaveLevel;
 end;
 
 // Current token is [, on exit current token is ]
@@ -393,6 +425,7 @@ Var
   S : TJSONOPTions;
 
 begin
+  EnterLevel;
   StartArray;
   LastComma:=False;
   Repeat
@@ -410,6 +443,7 @@ begin
   If LastComma and ((joStrict in S) or not (joIgnoreTrailingComma in S))  then // Test for ,] case
     DoError(SErrUnExpectedToken);
   EndArray;
+  LeaveLevel;
 end;
 
 // Get next token, discarding whitespace
@@ -435,6 +469,7 @@ end;
 constructor TBaseJSONReader.Create(Source: TStream; AUseUTF8 : Boolean = True);
 begin
   Inherited Create;
+  FMaxDepth:=FDefaultMaxDepth;
   FScanner:=TJSONScanner.Create(Source,[joUTF8]);
   if AUseUTF8 then
    Options:=Options + [joUTF8];
@@ -443,6 +478,7 @@ end;
 constructor TBaseJSONReader.Create(const Source: RawByteString; AUseUTF8 : Boolean = True);
 begin
   Inherited Create;
+  FMaxDepth:=FDefaultMaxDepth;
   FScanner:=TJSONScanner.Create(Source,[joUTF8]);
   if AUseUTF8 then
    Options:=Options + [joUTF8];
@@ -450,11 +486,13 @@ end;
 
 constructor TBaseJSONReader.Create(Source: TStream; AOptions: TJSONOptions);
 begin
+  FMaxDepth:=FDefaultMaxDepth;
   FScanner:=TJSONScanner.Create(Source,AOptions);
 end;
 
 constructor TBaseJSONReader.Create(const Source: RawByteString; AOptions: TJSONOptions);
 begin
+  FMaxDepth:=FDefaultMaxDepth;
   FScanner:=TJSONScanner.Create(Source,AOptions);
 end;
 
@@ -643,6 +681,7 @@ begin
   DoExecute;
 end;
 
-
+initialization
+  TBaseJSONReader.FDefaultMaxDepth:=DefaultJSONMaxDepth;
 end.
 

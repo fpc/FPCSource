@@ -47,6 +47,7 @@ type
     procedure CallNoHandler;
     procedure DoTrailingCommaErrorArray;
     procedure DoTrailingCommaErrorObject;
+    procedure DoTestDepth(const S: String; aMaxDepth: Integer; aOK: Boolean);
   Protected
     Procedure Setup; override;
   published
@@ -82,6 +83,11 @@ type
     Procedure TestMultiLineComment;
     Procedure TestIgnoreDuplicates;
     Procedure TestNoIgnoreDuplicates;
+    Procedure TestMaxDepthDefault;
+    Procedure TestMaxDepthProperty;
+    Procedure TestMaxDepthSiblings;
+    Procedure TestMaxDepthUnlimited;
+    Procedure TestMaxDepthGetJSON;
   end;
 
 implementation
@@ -877,6 +883,112 @@ begin
   end;
 end;
 
+
+// Parse S with given maximum depth (-1: keep default), check whether it is accepted.
+procedure TTestParser.DoTestDepth(const S: String; aMaxDepth: Integer; aOK: Boolean);
+
+Var
+  P : TJSONParser;
+  J : TJSONData;
+  Msg : String;
+
+begin
+  J:=Nil;
+  Msg:='';
+  P:=TJSONParser.Create(S,[joUTF8]);
+  Try
+    if aMaxDepth>=0 then
+      P.MaxDepth:=aMaxDepth;
+    try
+      J:=P.Parse;
+    except
+      on E : EJSONParser do
+        Msg:=E.Message;
+    end;
+    if aOK then
+      AssertEquals('No error','',Msg)
+    else
+      AssertTrue('Depth error, got: "'+Msg+'"',Pos('nesting depth',Msg)>0);
+  Finally
+    FreeAndNil(J);
+    FreeAndNil(P);
+  end;
+end;
+
+procedure TTestParser.TestMaxDepthDefault;
+
+Var
+  D : Integer;
+
+begin
+  D:=TJSONParser.DefaultMaxDepth;
+  AssertTrue('Have default limit',D>0);
+  DoTestDepth(StringOfChar('[',D)+StringOfChar(']',D),-1,True);
+  DoTestDepth(StringOfChar('[',D+1)+StringOfChar(']',D+1),-1,False);
+  // Unterminated, as in a denial of service attempt.
+  DoTestDepth(StringOfChar('[',1000000),-1,False);
+end;
+
+procedure TTestParser.TestMaxDepthProperty;
+
+begin
+  DoTestDepth('{"a":[{"b":1}]}',3,True);
+  DoTestDepth('{"a":[{"b":1}]}',2,False);
+  DoTestDepth('{"a":{"b":{}}}',2,False);
+  // Brackets in strings do not count
+  DoTestDepth('["[[[[{{{{"]',1,True);
+end;
+
+procedure TTestParser.TestMaxDepthSiblings;
+
+begin
+  DoTestDepth('[[],[],{},{},[]]',2,True);
+end;
+
+procedure TTestParser.TestMaxDepthUnlimited;
+
+Var
+  D : Integer;
+
+begin
+  D:=TJSONParser.DefaultMaxDepth*2;
+  DoTestDepth(StringOfChar('[',D)+StringOfChar(']',D),0,True);
+end;
+
+procedure TTestParser.TestMaxDepthGetJSON;
+
+Var
+  J : TJSONData;
+  Msg : String;
+  Old : Integer;
+
+begin
+  J:=Nil;
+  Msg:='';
+  try
+    J:=GetJSON(StringOfChar('[',1000000));
+  except
+    on E : EJSONParser do
+      Msg:=E.Message;
+  end;
+  FreeAndNil(J);
+  AssertTrue('Default limit used, got: "'+Msg+'"',Pos('nesting depth',Msg)>0);
+  Msg:='';
+  Old:=TJSONParser.DefaultMaxDepth;
+  TJSONParser.DefaultMaxDepth:=1;
+  try
+    try
+      J:=GetJSON('[[]]');
+    except
+      on E : EJSONParser do
+        Msg:=E.Message;
+    end;
+  finally
+    TJSONParser.DefaultMaxDepth:=Old;
+  end;
+  FreeAndNil(J);
+  AssertTrue('Changed default used, got: "'+Msg+'"',Pos('nesting depth',Msg)>0);
+end;
 
 initialization
   RegisterTest(TTestParser);

@@ -76,6 +76,7 @@ type
     procedure TestErrors;
     procedure TestGarbageOK;
     procedure TestGarbageFail;
+    procedure TestMaxDepth;
   end;
 
   { TTestReader }
@@ -162,6 +163,12 @@ type
 
 implementation
 
+
+procedure TBaseTestReader.TestMaxDepth;
+
+begin
+  DoTestError(StringOfChar('[',1000000));
+end;
 
 { TMyJSONReader }
 
