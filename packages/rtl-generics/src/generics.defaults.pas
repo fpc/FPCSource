@@ -2328,7 +2328,9 @@ end;
 class function TComparerService.TypeNeedsBinaryMethods<T>: Boolean;
 begin
   Result := (GetTypeKind(T) in TComparerService.UseBinaryMethods) or
-            ((GetTypeKind(T) = tkEnumeration) and not Assigned(TypeInfo(T)));
+            ((GetTypeKind(T) = tkEnumeration) and not Assigned(TypeInfo(T))) or
+            // a nested procedural variable: the shared routines expect one pointer
+            ((GetTypeKind(T) = tkProcVar) and (SizeOf(T) > SizeOf(CodePointer)));
 end;
 
 class function TComparerService.LookupComparer(ATypeInfo: PTypeInfo; ASize: SizeInt): Pointer;
@@ -3037,8 +3039,12 @@ end;
 { TBinaryComparer<T> }
 
 function TBinaryComparer<T>.Compare(const ALeft, ARight: T): Integer;
+var
+  // if T is a procedural type, @ALeft is the address of the routine
+  LLeft: Byte absolute ALeft;
+  LRight: Byte absolute ARight;
 begin
-  Result := BinaryCompare(@ALeft, @ARight, SizeOf(T));
+  Result := BinaryCompare(@LLeft, @LRight, SizeOf(T));
 end;
 
 { TBinaryEqualityComparer<T> }
@@ -3052,13 +3058,18 @@ begin
 end;
 
 function TBinaryEqualityComparer<T>.Equals(const ALeft, ARight: T): Boolean;
+var
+  LLeft: Byte absolute ALeft;
+  LRight: Byte absolute ARight;
 begin
-  Result := CompareMem(@ALeft, @ARight, SizeOf(T));
+  Result := CompareMem(@LLeft, @LRight, SizeOf(T));
 end;
 
 function TBinaryEqualityComparer<T>.GetHashCode(const AValue: T): UInt32;
+var
+  LValue: Byte absolute AValue;
 begin
-  Result := FHashFactory.GetHashCode(@AValue, SizeOf(T), 0);
+  Result := FHashFactory.GetHashCode(@LValue, SizeOf(T), 0);
 end;
 
 { TBinaryExtendedEqualityComparer<T> }
@@ -3073,8 +3084,10 @@ begin
 end;
 
 procedure TBinaryExtendedEqualityComparer<T>.GetHashList(const AValue: T; AHashList: PUInt32);
+var
+  LValue: Byte absolute AValue;
 begin
-  FExtendedHashFactory.GetHashList(@AValue, SizeOf(T), AHashList, []);
+  FExtendedHashFactory.GetHashList(@LValue, SizeOf(T), AHashList, []);
 end;
 
 { TDelphiHashFactory }

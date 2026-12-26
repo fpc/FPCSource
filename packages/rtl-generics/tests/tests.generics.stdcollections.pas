@@ -27,6 +27,7 @@
 unit tests.generics.stdcollections;
 
 {$mode delphi}
+{$modeswitch nestedprocvars}
 
 interface
 
@@ -56,6 +57,8 @@ type
     procedure Test_MethodKeys;
     // Records as keys of a dictionary that needs four hash values.
     procedure Test_RecordKeys;
+    // Nested procedural variables: the routine and the frame it belongs to.
+    procedure Test_NestedProcedures;
 
     // My (c) tests
     procedure Test_SortedList;
@@ -591,6 +594,71 @@ begin
   finally
     Points.Free;
   end;
+end;
+
+procedure TTestStdCollections.Test_NestedProcedures;
+type
+  TMyNested = procedure is nested;
+var
+  Calls: Integer;
+
+  procedure Compare(ALevel: Integer; const AOuter: TMyNested);
+
+    { ALevel makes both use the frame of Compare }
+    procedure One;
+    begin
+      Inc(Calls, ALevel + 1);
+    end;
+
+    procedure Two;
+    begin
+      Inc(Calls, ALevel + 2);
+    end;
+
+  var
+    List: TList<TMyNested>;
+    Dict: TDictionary<TMyNested, Integer>;
+    Cuckoo: TCuckooD4<TMyNested, Integer>;
+    Value: Integer;
+  begin
+    if ALevel = 0 then
+    begin
+      Compare(1, One);
+      Exit;
+    end;
+    { AOuter is One as well, but of the other call }
+    List := TList<TMyNested>.Create;
+    Dict := TDictionary<TMyNested, Integer>.Create;
+    Cuckoo := TCuckooD4<TMyNested, Integer>.Create;
+    try
+      List.Add(AOuter);
+      List.Add(One);
+      List.Add(nil);
+      AssertEquals('One of the outer call', 0, List.IndexOf(AOuter));
+      AssertEquals('One of this call', 1, List.IndexOf(One));
+      AssertEquals('nil', 2, List.IndexOf(nil));
+      AssertEquals('Two', -1, List.IndexOf(Two));
+      Dict.Add(AOuter, 1);
+      Dict.Add(One, 2);
+      AssertTrue('Dictionary: found', Dict.TryGetValue(One, Value));
+      AssertEquals('Dictionary: value', 2, Value);
+      AssertFalse('Dictionary: not there', Dict.ContainsKey(Two));
+      Cuckoo.Add(AOuter, 1);
+      Cuckoo.Add(One, 2);
+      AssertTrue('Four hash values: found', Cuckoo.TryGetValue(AOuter, Value));
+      AssertEquals('Four hash values: value', 1, Value);
+      AssertFalse('Four hash values: not there', Cuckoo.ContainsKey(Two));
+    finally
+      Cuckoo.Free;
+      Dict.Free;
+      List.Free;
+    end;
+  end;
+
+begin
+  Calls := 0;
+  Compare(0, nil);
+  AssertEquals('Calls', 0, Calls);
 end;
 
 procedure TTestStdCollections.Test_SortedList;
