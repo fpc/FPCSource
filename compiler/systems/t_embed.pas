@@ -990,8 +990,18 @@ begin
          Add('OUTPUT_ARCH(avr:51)');
        cpu_avr6:
          Add('OUTPUT_ARCH(avr:6)');
+       cpu_avrxmega2:
+         Add('OUTPUT_ARCH(avr:102)');
        cpu_avrxmega3:
          Add('OUTPUT_ARCH(avr:103)');
+       cpu_avrxmega4:
+         Add('OUTPUT_ARCH(avr:104)');
+       cpu_avrxmega5:
+         Add('OUTPUT_ARCH(avr:105)');
+       cpu_avrxmega6:
+         Add('OUTPUT_ARCH(avr:106)');
+       cpu_avrxmega7:
+         Add('OUTPUT_ARCH(avr:107)');
        cpu_avrtiny:
          Add('OUTPUT_ARCH(avr:100)');
        else
