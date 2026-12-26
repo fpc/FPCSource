@@ -2167,12 +2167,13 @@ begin
   {$endif}
   p:=@curblock[0];
   fillchar(p^,sizeof(TBtreeBlockHeader),#0);
-  p^.Length:=NToLE(Defblocksize-curind);
-  p^.NumberOfEntries:=Entries;
-  p^.IndexOfPrevBlock:=cardinal(lastblock); // lastblock can be -1, avoid rangecheck
-  p^.IndexOfNextBlock:=Blocknr;
-  if force and (blocknr=0) then   // only one listblock -> no indexblocks.
-    p^.IndexOfNextBlock:=dword(-1);
+  p^.Length:=NToLE(word(Defblocksize-curind));
+  p^.NumberOfEntries:=NToLE(word(Entries));
+  p^.IndexOfPrevBlock:=NToLE(cardinal(lastblock)); // lastblock can be -1, avoid rangecheck
+  if force then   // the last listblock
+    p^.IndexOfNextBlock:=dword(-1)
+  else
+    p^.IndexOfNextBlock:=NToLE(dword(Blocknr+1));
   IndexStream.Write(curblock[0],Defblocksize);
   fillchar(curblock[0],DefBlockSize,#0);
   MapStream.WritedwordLE(MapEntries);
@@ -2194,20 +2195,17 @@ begin
   writeln('prepindexblockn');
   {$endif}
   p:=@Blockn[IndexBlockNr];
-  p^.Length:=defblocksize-BlockInd;
-  p^.NumberOfEntries:=BlockEntries;
+  p^.Length:=NToLE(word(defblocksize-BlockInd));
+  p^.NumberOfEntries:=NToLE(word(BlockEntries));
 
 // p^.IndexOfChildBlock  // already entered on block creation, since of first entry, not last.
   inc(Indexblocknr);
   BlockEntries:=0;
   BlockInd:=0;
   if Indexblocknr>=length(blockn) then
-    begin
-      setlength(blockn,length(blockn)+1);  // larger increments also possible. #blocks is kept independently.
-      fillchar(blockn[0][0],sizeof(blockn[0]),#0);
-    end;
+    setlength(blockn,length(blockn)+1);  // larger increments also possible. #blocks is kept independently.
   p:=@Blockn[IndexBlockNr];
-  p^.IndexOfChildBlock:=ListingBlockNr;
+  p^.IndexOfChildBlock:=NToLE(dword(ListingBlockNr));
   blockind:=sizeof(TBTreeIndexBlockHeader);
 end;
 
@@ -2215,8 +2213,8 @@ procedure finalizeindexblockn(p:pbyte;var ind:integer;xEntries:integer);
 var ph:PBTreeIndexBlockHeader;
 begin
   ph:=PBTreeIndexBlockHeader(p);
-  ph^.Length:=defblocksize-Ind;
-  ph^.NumberOfEntries:=xEntries;
+  ph^.Length:=NToLE(word(defblocksize-Ind));
+  ph^.NumberOfEntries:=NToLE(word(xEntries));
 // p^.IndexOfChildBlock  // already entered on block creation, since of first entry, not last.
 //  inc(Ind);
 end;
@@ -2237,6 +2235,7 @@ begin
   pentry:=@p[indexentrysize-sizeof(dword)];         // ptr to last dword
   writedword(pentry,blocknr);                      // patch up the "index of child field"
   inc(blockind,indexentrysize);
+  inc(blockentries);
 end;
 
 procedure WritestrNT(var p:pbyte;const str:Unicodestring);
@@ -2259,7 +2258,15 @@ var p      : pbyte;
     i      : Integer;
     sb :TChmSiteMapSubItem;
 begin
-  inc(TotalEntries);
+  // what is written below, plus the head of a block
+  entrysize:=(Length(Str)+1)*sizeof(word)+sizeof(TBtreeBlockEntry)+2*sizeof(dword);
+  if item.seealso='' then
+    inc(entrysize,item.SubItemcount*sizeof(dword))
+  else
+    inc(entrysize,(Length(DecodeCharRefs(item.seealso))+1)*sizeof(word));
+  if entrysize+sizeof(TBtreeBlockHeader)>=DefBlockSize then
+    raise Exception.CreateFmt('The keyword "%s" does not fit into a block of the index',[String(Copy(Str,1,60))]);
+
   fillchar(testblock[0],DefBlockSize,#0);
   p:=@TestBlock[0];
 
@@ -2325,6 +2332,7 @@ begin
   inc(curind,entrysize);
   datastream.write(DataEntry,Sizeof(DataEntry));
   inc(Entries);
+  inc(TotalEntries);
 end;
 
 procedure MoveIndexEntry(nr:integer;bytes:integer;childblock:integer);
@@ -2346,13 +2354,11 @@ begin
       FinalizeIndexBlockn(@blocknplus1[blocknplusindex][0],blockind,blocknplusentries);
       inc(blocknplusindex);
       if blocknplusindex>=length(blocknplus1) then
-        begin
-          setlength(blocknplus1,length(blocknplus1)+1);
-          fillchar(blocknplus1[length(blocknplus1)-1][0],sizeof(blocknplus1[0]),#0);
-        end;
+        setlength(blocknplus1,length(blocknplus1)+1);
       blockInd:=Sizeof(TBTreeIndexBlockHeader);
-      pdword(@blocknplus1[blocknplusindex][0])[4]:=NToLE(ChildBlock);  /// init 2nd level index to first 1st level index block
-      end;
+      blocknplusentries:=0;
+      PBTreeIndexBlockHeader(@blocknplus1[blocknplusindex])^.IndexOfChildBlock:=NToLE(dword(ChildBlock));
+    end;
   {$ifdef binindex}
     writeln(' len:',length(blocknplus1),' blockind:',blockind,' index:',blocknplusindex);
     flush(stdout);
@@ -2364,7 +2370,7 @@ begin
   move(pscr^,pdest^,bytes);
   pdword(@pdest[bytes-sizeof(dword)])^:=NToLE(childblock);    // correcting the childindex
   inc (blockind,bytes);
-  inc(blocknplusentries); // not needed for writing, but used to check if something has been written. End condition
+  inc(blocknplusentries);
 end;
 
 function ScanIndexBlock(blk:Pbyte):Integer;
@@ -2372,19 +2378,28 @@ function ScanIndexBlock(blk:Pbyte):Integer;
 var start : pbyte;
     n     : Integer;
     i     : Integer;
+    seealso : Boolean;
 begin
   start:=@blk[sizeof(TBtreeIndexBlockHeader)];
   blk:=start;
   while pword(blk)^<>0 do   // skip wchar
     inc(pword(blk));
   inc(pword(blk));          // skip NT
+  seealso:=pword(blk)^<>0;
   inc(pword(blk));          // skip see also
   inc(pword(blk));          // skip depth
   inc(pdword(blk));         // skip Character Index.
   inc(pdword(blk));          // skip always  0
   n:=LEToN(pdword(blk)^);
   inc(pdword(blk));          // skip nr of pairs.
-  for i:= 1 to n do
+  if seealso then
+    begin
+      while pword(blk)^<>0 do    // skip the text of the see also
+        inc(pword(blk));
+      inc(pword(blk));
+    end
+  else
+    for i:= 1 to n do
       inc(pdword(blk));          // skip <n> topicids
   inc(pdword(blk));          // skip childindex
   Result:=blk-start;
@@ -2460,7 +2475,7 @@ begin
   indexblocknr:=0;   // nr of first index block.
   BlockEntries:=0;   // entries into current block;
   MapEntries  :=0;   // entries before the current listing block, for MAP file
-  TreeDepth   :=0;
+  TreeDepth   :=1;   // the listing blocks
 
   fillchar(testblock[0],DefBlockSize,#0);
   fillchar(curblock[0],DefBlockSize,#0);
@@ -2525,14 +2540,12 @@ begin
           {$endif}
 
           blockind      :=sizeof(TBtreeIndexBlockHeader);
-          pdword(@blockn[0][4])^:=NToLE(Listingblocks);  /// init 2nd level index to first 1st level index block
           blocknplusindex     :=0;
           blocknplusentries   :=0;
-          if length(blocknplus1)<1 then
-            begin
-              Setlength(blocknplus1,1);
-              fillchar(blocknplus1[0][0],sizeof(blocknplus1[0]),#0);
-            end;
+          blocknplus1         :=nil;
+          Setlength(blocknplus1,1);
+          // the first child of the next level is the first block of this one, which is written below
+          PBTreeIndexBlockHeader(@blocknplus1[0])^.IndexOfChildBlock:=NToLE(dword(blocknr));
 
           EntryToIndex        :=True;
           {$ifdef binindex}
@@ -2561,8 +2574,11 @@ begin
 
           inc(blocknr,indexblocknr);
 
+          // each block has room for one entry only: there would never be a root
+          if blocknplusindex>=indexblocknr then
+            raise Exception.Create('The keywords are too long for the index');
           indexblocknr:=blocknplusindex;
-          blockn:=copy(blocknplus1); setlength(blocknplus1,1);
+          blockn:=blocknplus1;
           {$ifdef binindex}
             printloopvars(5);
           {$endif}
@@ -2571,6 +2587,7 @@ begin
         end;
       indexStream.Write(blockn[0][0],defblocksize);
       inc(blocknr);
+      inc(TreeDepth);
     end;
   // Fixup header.
   hdr.ident[0]:=chr($3B); hdr.ident[1]:=chr($29);

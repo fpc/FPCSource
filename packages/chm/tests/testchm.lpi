@@ -38,6 +38,10 @@
         <IsPartOfProject Value="True"/>
         <UnitName Value="UTCPasLZNonSlide"/>
       </Unit>
+      <Unit>
+        <Filename Value="utcchmindex.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
     </Units>
   </ProjectOptions>
   <CompilerOptions>

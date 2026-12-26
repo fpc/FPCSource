@@ -5,7 +5,7 @@ program testchm;
 {$mode objfpc}{$H+}
 
 uses
-  consoletestrunner, utcpaslznonslide, utcpaslzx;
+  consoletestrunner, utcpaslznonslide, utcpaslzx, utcchmindex;
 
 var
   Application: TTestRunner;
