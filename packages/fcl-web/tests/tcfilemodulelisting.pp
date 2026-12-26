@@ -40,6 +40,8 @@ type
     procedure TestEncodedPathUnchanged;
     procedure TestBaseWithoutLeadingSlash;
     procedure TestListingDisabled;
+    procedure TestLocationRootListing;
+    procedure TestLocationRootListingDisabled;
   end;
 
 implementation
@@ -237,6 +239,27 @@ begin
   TFPCustomFileModule.AllowDirectoryListing:=False;
   List('/'+cLocation+'/sub/');
   AssertEquals('No listing when disabled',404,FCode);
+end;
+
+
+procedure TTestFileModuleListing.TestLocationRootListing;
+
+var
+  lHTML: String;
+
+begin
+  lHTML:=List('/'+cLocation+'/');
+  AssertEquals('The location root is listed',200,FCode);
+  AssertTrue('Directory link in the root listing',Pos('<a href="/'+cLocation+'/sub/">sub/</a>',lHTML)>0);
+end;
+
+
+procedure TTestFileModuleListing.TestLocationRootListingDisabled;
+
+begin
+  TFPCustomFileModule.AllowDirectoryListing:=False;
+  List('/'+cLocation+'/');
+  AssertEquals('The location root is refused when listing is disabled',400,FCode);
 end;
 
 

@@ -574,7 +574,7 @@ begin
     Exit;
     end;
   RFN:=GetRequestFileName(ARequest);
-  if (RFN='') then
+  if (RFN='') and Not AllowDirectoryListing then
     begin
     AResponse.SetStatus(400,True);
     if Assigned (OnLog) then
