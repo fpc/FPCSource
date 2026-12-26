@@ -128,6 +128,8 @@ begin
     Error(BZip2Initialize,bzip2_bad_header_magic);
   {Read the block size and allocate the working array.}
   Source.ReadBuffer(c,1);
+  if (c<'1') or (c>'9') then
+    Error(BZip2Initialize,bzip2_bad_header_magic);
   blocksize:=byte(c)-byte('0');
   GetMem(tt,blocksize*100000*sizeof(cardinal));
   decode_available:=high(decode_available);
@@ -481,11 +483,11 @@ begin
               if v^=0 then
                 move_mtf_block;
             end;
+          if t>=100000*blocksize then
+            error(SDecodingError,bzip2_data_error);
           inc(cftab[seq_to_unseq[n]]);
           tt^[t]:=ntole(cardinal(seq_to_unseq[n]));
           inc(t);
-          if t>100000*blocksize then
-            error(SDecodingError,bzip2_data_error);
           next_sym:=get_mtf_value;
         end;
     end;
