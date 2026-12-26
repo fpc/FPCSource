@@ -36,7 +36,10 @@ type
     FSource: string;
     FPos: integer;
     FExpectingKey: boolean; // Track context to distinguish keys from string values
+    FNesting: string; // Open '{' and '[' brackets, innermost last
   protected
+    procedure PushNesting(aOpen: char);
+    procedure PopNesting;
     procedure ProcessString(var endPos: integer; isKey: boolean);
     procedure ProcessNumber(var endPos: integer);
     function CheckForKeyword(var endPos: integer): boolean;
@@ -59,6 +62,17 @@ function DoJsonHighlighting(const Source: string): TSyntaxTokenArray;
 implementation
 
 { TJsonSyntaxHighlighter }
+
+procedure TJsonSyntaxHighlighter.PushNesting(aOpen: char);
+begin
+  FNesting := FNesting + aOpen;
+end;
+
+procedure TJsonSyntaxHighlighter.PopNesting;
+begin
+  if FNesting <> '' then
+    SetLength(FNesting, Length(FNesting) - 1);
+end;
 
 procedure TJsonSyntaxHighlighter.ProcessString(var endPos: integer; isKey: boolean);
 var
@@ -336,6 +350,7 @@ begin
   FPos := 1;
   EndPos := 0;
   FExpectingKey := True; // Start expecting a key in root object
+  FNesting := '';
 
   while FPos <= lLen do
   begin
@@ -367,6 +382,7 @@ begin
       AddToken('{', shSymbol);
       endPos := FPos;
       Inc(FPos);
+      PushNesting('{');
       FExpectingKey := True; // After opening brace, expect a key
       end;
     '}':
@@ -374,13 +390,15 @@ begin
       AddToken('}', shSymbol);
       endPos := FPos;
       Inc(FPos);
-      FExpectingKey := False; // After closing brace, context depends on parent
+      PopNesting;
+      FExpectingKey := False; // After closing brace, a comma or closing bracket follows
       end;
     '[':
       begin
       AddToken('[', shSymbol);
       endPos := FPos;
       Inc(FPos);
+      PushNesting('[');
       FExpectingKey := False; // Arrays contain values, not keys
       end;
     ']':
@@ -388,7 +406,8 @@ begin
       AddToken(']', shSymbol);
       endPos := FPos;
       Inc(FPos);
-      FExpectingKey := False; // After closing array, context depends on parent
+      PopNesting;
+      FExpectingKey := False; // After closing array, a comma or closing bracket follows
       end;
     ':':
       begin
@@ -402,10 +421,8 @@ begin
       AddToken(',', shSymbol);
       endPos := FPos;
       Inc(FPos);
-      // After comma, context depends on whether we're in object or array
-      // For simplicity, we'll assume we might be expecting a key
-      // (This is a limitation - proper JSON parsing would maintain a stack)
-      FExpectingKey := True;
+      // A key follows inside an object, or at the top level of a fragment
+      FExpectingKey := (FNesting = '') or (FNesting[Length(FNesting)] = '{');
       end;
     ' ', #9, #10, #13:
       begin

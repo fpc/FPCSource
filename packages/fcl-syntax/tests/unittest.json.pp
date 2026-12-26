@@ -46,6 +46,9 @@ type
     procedure TestJsonScientificNotation;
     procedure TestJsonEdgeCases;
     procedure TestJsonEmpty;
+    procedure TestJsonArrayStrings;
+    procedure TestJsonObjectsInArray;
+    procedure TestJsonArrayInObject;
   end;
 
 implementation
@@ -602,6 +605,52 @@ begin
   // Test empty array
   tokens := DoJsonHighlighting('[]');
   AssertTrue('Should handle empty array', Length(tokens) >= 2);
+end;
+
+procedure TTestJsonHighlighter.TestJsonArrayStrings;
+var
+  tokens: TSyntaxTokenArray;
+  i, count: Integer;
+begin
+  tokens := DoJsonHighlighting('["a", "b", "c"]');
+  count := 0;
+  for i := 0 to High(tokens) do
+    if Copy(tokens[i].Text, 1, 1) = '"' then
+    begin
+      AssertEquals('Array element ' + tokens[i].Text + ' is a string', Ord(shStrings), Ord(tokens[i].Kind));
+      Inc(count);
+    end;
+  AssertEquals('Three array elements', 3, count);
+end;
+
+procedure TTestJsonHighlighter.TestJsonObjectsInArray;
+var
+  tokens: TSyntaxTokenArray;
+  i: Integer;
+begin
+  tokens := DoJsonHighlighting('[{"a": "x"}, {"b": "y"}, "z"]');
+  for i := 0 to High(tokens) do
+    case tokens[i].Text of
+      '"a"', '"b"':
+        AssertEquals(tokens[i].Text + ' is a key', Ord(shKey), Ord(tokens[i].Kind));
+      '"x"', '"y"', '"z"':
+        AssertEquals(tokens[i].Text + ' is a string', Ord(shStrings), Ord(tokens[i].Kind));
+    end;
+end;
+
+procedure TTestJsonHighlighter.TestJsonArrayInObject;
+var
+  tokens: TSyntaxTokenArray;
+  i: Integer;
+begin
+  tokens := DoJsonHighlighting('{"cmd": ["ls", "--stdio"], "log": true}');
+  for i := 0 to High(tokens) do
+    case tokens[i].Text of
+      '"cmd"', '"log"':
+        AssertEquals(tokens[i].Text + ' is a key', Ord(shKey), Ord(tokens[i].Kind));
+      '"ls"', '"--stdio"':
+        AssertEquals(tokens[i].Text + ' is a string', Ord(shStrings), Ord(tokens[i].Kind));
+    end;
 end;
 
 initialization
