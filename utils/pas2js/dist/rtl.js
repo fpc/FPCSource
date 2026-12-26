@@ -840,6 +840,12 @@ var rtl = {
     return a<0 ? Math.ceil(a) : Math.floor(a);
   },
 
+  round: function(a){
+    // round half to even
+    var r = Math.round(a);
+    return (r-a===0.5 && r%2!==0) ? r-1 : r;
+  },
+
   checkMethodCall: function(obj,type){
     if (rtl.isObject(obj) && rtl.is(obj,type)) return;
     rtl.raiseE("EInvalidCast");

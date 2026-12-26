@@ -361,10 +361,12 @@ Works:
   - CurA+CurB -> CurA+CurB
   - CurA-CurB -> CurA-CurB
   - CurA*CurB -> CurA*CurB/10000
-  - CurA/CurB -> Math.floor(CurA/CurB*10000)
-  - CurA^^CurB -> Math.floor(Math.pow(CurA/10000,CurB/10000)*10000)
+  - CurA/CurB -> CurA/CurB*10000
+  - CurA^^CurB -> Math.pow(CurA/10000,CurB/10000)*10000
   - Double:=Currency  ->  Double:=Currency/10000
-  - Currency:=Double  -> Currency:=Math.floor(Double*10000)
+  - Currency:=Double  -> Currency:=rtl.round(Double*10000)
+  - expressions are rounded, half to even, when stored:
+      Currency:=Currency*Double  -> Currency:=rtl.round(Currency*Double)
   - jsvalue := currency  ->  jsvalue:=currency/10000
 - simplify Math.floor(constnumber) to truncated constnumber
 - Pointer of record
@@ -692,6 +694,7 @@ type
     pbifnSet_Union,
     pbifnSpaceLeft,
     pbifnStringSetLength,
+    pbifnRound, // rtl.round
     pbifnTrunc, // rtl.trunc
     pbifnUnitInit,
     // variables
@@ -888,6 +891,7 @@ const
     'unionSet', // pbifnSet_Union  rtl.unionSet +
     'spaceLeft', // pbifnSpaceLeft  rtl.spaceLeft
     'strSetLength', // pbifnStringSetLength  rtl.strSetLength
+    'round', // pbifnRound
     'trunc', // pbifnTrunc
     '$init', // pbifnUnitInit
     '$e', // pbivnExceptObject
@@ -2101,6 +2105,13 @@ type
     // js var
     Procedure AddToVarStatement(VarStat: TJSVariableStatement; Add: TJSElement;
       Src: TPasElement);
+    Function IsCurrencyFractional(Expr: TPasExpr; AContext: TConvertContext): boolean; virtual;
+    Function ConvertToCurrency(Expr: TPasExpr; const ExprResolved: TPasResolverResult;
+      JS: TJSElement; AContext: TConvertContext): TJSElement; virtual;
+    Function ConvertInitCurrency(const TypeResolved: TPasResolverResult;
+      Expr: TPasExpr; JS: TJSElement; AContext: TConvertContext): TJSElement; virtual;
+    Function ConvertInitExpr(PasType: TPasType; Expr: TPasExpr;
+      AContext: TConvertContext): TJSElement; virtual;
     Function CreateValInit(PasType: TPasType; Expr: TPasExpr; El: TPasElement;
       AContext: TConvertContext): TJSElement; virtual;
     Function CreateVarInit(El: TPasVariable; AContext: TConvertContext): TJSElement; virtual;
@@ -2135,6 +2146,7 @@ type
     Function CreateMulNumber(El: TPasElement; JS: TJSElement; n: TMaxPrecInt): TJSElement; virtual;
     Function CreateDivideNumber(El: TPasElement; JS: TJSElement; n: TMaxPrecInt): TJSElement; virtual;
     Function CreateTruncFloor(El: TPasElement; JS: TJSElement; FloorAndCeil: boolean): TJSElement; virtual;
+    Function CreateRound(El: TPasElement; JS: TJSElement): TJSElement; virtual;
     Function CreateDotNameExpr(PosEl: TPasElement; MExpr: TJSElement;
       const aName: TJSString): TJSDotMemberExpression; virtual;
     Function CreateDotExpression(aParent: TPasElement; Left, Right: TJSElement;
@@ -9856,6 +9868,15 @@ var
         +GetResolverResultDbg(RightResolved));
   end;
 
+  function IsConstant(Expr: TPasExpr): boolean;
+  var
+    Value: TResEvalValue;
+  begin
+    Value:=aResolver.Eval(Expr,[]);
+    Result:=Value<>nil;
+    ReleaseEvalValue(Value);
+  end;
+
   function CreateEqualCallback: TJSElement;
   var
     Call: TJSCallExpression;
@@ -10056,9 +10077,13 @@ begin
     eopEqual, eopNotEqual,  // Logical
     eopLessThan,eopGreaterThan, eopLessthanEqual,eopGreaterThanEqual: // ordering
       begin
+      // Note: the result is rounded when it is stored, see ConvertToCurrency
       // currency + currency  ->  currency + currency
       // currency + number  ->  currency + number*10000
       // number + currency  ->  number*10000 + currency
+      // currency = double  ->  currency === double*10000
+      // currency = doubleconst  ->  currency === rtl.round(doubleconst*10000)
+      // Note: as in FPC a constant is compared as currency, a variable is not rounded
       case El.OpCode of
       eopAdd: JSBinClass:=TJSAdditiveExpressionPlus;
       eopSubtract: JSBinClass:=TJSAdditiveExpressionMinus;
@@ -10071,13 +10096,27 @@ begin
       end;
       Result:=TJSBinary(CreateElement(JSBinClass,El));
       if LeftResolved.BaseType<>btCurrency then
+        begin
         A:=CreateMulNumber(El,A,10000);
+        if (not (El.OpCode in [eopAdd,eopSubtract]))
+            and (LeftResolved.BaseType in btAllJSFloats)
+            and IsConstant(El.left) then
+          A:=CreateRound(El,A);
+        end;
       TJSBinary(Result).A:=A; A:=nil;
       if RightResolved.BaseType<>btCurrency then
+        begin
         B:=CreateMulNumber(El,B,10000);
+        if (not (El.OpCode in [eopAdd,eopSubtract]))
+            and (RightResolved.BaseType in btAllJSFloats)
+            and IsConstant(El.right) then
+          B:=CreateRound(El,B);
+        end;
       TJSBinary(Result).B:=B; B:=nil;
       if (bsOverflowChecks in AContext.ScannerBoolSwitches)
-        and (El.OpCode in [eopAdd,eopSubtract]) then
+        and (El.OpCode in [eopAdd,eopSubtract])
+        and not IsCurrencyFractional(El,AContext) then
+          // Note: rtl.oc needs a whole number, a fraction is checked when stored
           Result:=CreateOverflowCheckCall(Result,El);
       exit;
       end;
@@ -10091,28 +10130,37 @@ begin
       TJSBinaryExpression(Result).B:=B; B:=nil;
       if (LeftResolved.BaseType=btCurrency) and (RightResolved.BaseType=btCurrency) then
         Result:=CreateDivideNumber(El,Result,10000);
-      if (bsOverflowChecks in AContext.ScannerBoolSwitches) then
+      if (bsOverflowChecks in AContext.ScannerBoolSwitches)
+          and not IsCurrencyFractional(El,AContext) then
         Result:=CreateOverflowCheckCall(Result,El);
       exit;
       end;
     eopDivide:
       begin
-      // currency / currency  ->  rtl.trunc((currency/currency)*10000)
-      // currency / number  ->  rtl.trunc(currency/number)
-      // number / currency  ->  rtl.trunc(number/currency)
+      // currency / currency  ->  (currency/currency)*10000
+      // currency / number  ->  currency/number
+      // double / currency  ->  (double/currency)*10000*10000
+      // integer / currency  ->  (integer/currency)*10000, Note: the resolver type is double
       Result:=TJSMultiplicativeExpressionDiv(CreateElement(TJSMultiplicativeExpressionDiv,El));
       TJSBinaryExpression(Result).A:=A; A:=nil;
       TJSBinaryExpression(Result).B:=B; B:=nil;
       if (LeftResolved.BaseType=btCurrency) and (RightResolved.BaseType=btCurrency) then
-        Result:=CreateMulNumber(El,Result,10000);
-      Result:=CreateTruncFloor(El,Result,true);
+        Result:=CreateMulNumber(El,Result,10000)
+      else if RightResolved.BaseType=btCurrency then
+        begin
+        aResolver.ComputeElement(El,ResolvedEl,[]);
+        if ResolvedEl.BaseType=btCurrency then
+          Result:=CreateMulNumber(El,Result,100000000)
+        else
+          Result:=CreateMulNumber(El,Result,10000);
+        end;
       exit;
       end;
     eopPower:
       begin
-      // currency^^currency  ->  rtl.trunc(Math.pow(currency/10000,currency/10000)*10000)
-      // currency^^number  ->  rtl.trunc(Math.pow(currency/10000,number)*10000)
-      // number^^currency  ->  rtl.trunc(Math.pow(number,currency/10000)*10000)
+      // currency^^currency  ->  Math.pow(currency/10000,currency/10000)*10000
+      // currency^^number  ->  Math.pow(currency/10000,number)*10000
+      // number^^currency  ->  Math.pow(number,currency/10000)*10000
       if LeftResolved.BaseType=btCurrency then
         A:=CreateDivideNumber(El,A,10000);
       if RightResolved.BaseType=btCurrency then
@@ -10122,7 +10170,6 @@ begin
       Call.AddArg(A); A:=nil;
       Call.AddArg(B); B:=nil;
       Result:=CreateMulNumber(El,Call,10000);
-      Result:=CreateTruncFloor(El,Result,true);
       end
     else
       RaiseNotSupported(El,AContext,20180422104215);
@@ -12271,7 +12318,7 @@ var
           RaiseInconsistency(20170206185126,TargetArg);
           end;
         AContext.Access:=caRead;
-        Arg:=ConvertExpression(TargetArg.ValueExpr,ArgContext);
+        Arg:=ConvertInitExpr(TargetArg.ArgType,TargetArg.ValueExpr,ArgContext);
         Elements.AddElement.Expr:=Arg;
         inc(i);
         end;
@@ -13377,6 +13424,9 @@ begin
   if from_bt=to_bt then
     begin
     Result:=ConvertExpression(Param,AContext);
+    if to_bt=btCurrency then
+      // e.g. currency(aCurrency*aDouble)
+      Result:=ConvertToCurrency(Param,ParamResolved,Result,AContext);
     exit;
     end;
 
@@ -13432,17 +13482,18 @@ begin
         Result:=ConvertExpression(Param,AContext);
         // Note: convert Param first in case it raises an exception
         if to_bt=btCurrency then
-          // jsvalue to currency -> rtl.trunc(value*10000)
-          Result:=CreateMulNumber(Param,Result,10000);
-        Result:=CreateTruncFloor(El,Result,true);
+          // jsvalue to currency -> rtl.round(value*10000)
+          Result:=CreateRound(El,CreateMulNumber(Param,Result,10000))
+        else
+          Result:=CreateTruncFloor(El,Result,true);
         exit;
         end;
       end
     else if (to_bt=btCurrency) and (from_bt in btAllJSFloats) then
       begin
-      // currency(double)  ->  double*10000
+      // currency(double)  ->  rtl.round(double*10000)
       Result:=ConvertExpression(Param,AContext);
-      Result:=CreateMulNumber(Param,Result,10000);
+      Result:=ConvertToCurrency(Param,ParamResolved,Result,AContext);
       exit;
       end;
     end
@@ -13954,6 +14005,23 @@ var
   TypeEl: TPasType;
   Call: TJSCallExpression;
   PrevEl: TPasElement;
+
+  function ConvertParam: TJSElement;
+  var
+    Param: TPasExpr;
+    ParamResolved: TPasResolverResult;
+  begin
+    Param:=TParamsExpr(El).Params[0];
+    if ResultEl<>nil then
+      begin
+      AContext.Resolver.ComputeElement(Param,ParamResolved,[]);
+      if ParamResolved.BaseType<>btContext then
+        exit(ConvertInitExpr(ResultEl.ResultType,Param,AContext));
+      // e.g. exit(aPromise)
+      end;
+    Result:=ConvertExpression(Param,AContext);
+  end;
+
 begin
   {$IFDEF VerbosePas2JS}
   writeln('TPasToJSConverter.ConvertBuiltIn_Exit ',GetObjName(El));
@@ -14047,7 +14115,7 @@ begin
       // create "Result = param; break $exit;"
       AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,El));
       AssignSt.LHS:=CreatePrimitiveDotExpr(ResultVarName,El);
-      AssignSt.Expr:=ConvertExpression(TParamsExpr(El).Params[0],AContext);
+      AssignSt.Expr:=ConvertParam;
       St:=TJSStatementList(CreateElement(TJSStatementList,El));
       St.A:=AssignSt;
       St.B:=Result;
@@ -14056,7 +14124,7 @@ begin
     else
       begin
       // create "return param;"
-      TJSReturnStatement(Result).Expr:=ConvertExpression(TParamsExpr(El).Params[0],AContext);
+      TJSReturnStatement(Result).Expr:=ConvertParam;
       end;
     end
   else
@@ -15413,6 +15481,12 @@ begin
     ParamJS:=ConvertExpression(Param,AContext);
     // copy value types: record, static array, set
     ParamJS:=CreateArrayEl(Param,ParamJS,AContext);
+    if AssignContext.LeftResolved.LoTypeEl is TPasArrayType then
+      begin
+      aResolver.ComputeElement(aResolver.GetArrayElType(
+        TPasArrayType(AssignContext.LeftResolved.LoTypeEl)),ParamResolved,[rcType]);
+      ParamJS:=ConvertInitCurrency(ParamResolved,Param,ParamJS,AContext);
+      end;
     Call.AddArg(ParamJS);
     // param: AnArray
     Call.AddArg(ConvertExpression(ArrParam,AContext));
@@ -19817,6 +19891,7 @@ function TPasToJSConverter.CreateArrayInit(ArrayType: TPasArrayType;
   var
     NextArrType: TPasArrayType;
     NextRgIndex: integer;
+    ElTypeResolved: TPasResolverResult;
 
     function ConvertSubValues(ExprArray: TPasExprArray): TJSArrayLiteral;
     var
@@ -19826,7 +19901,14 @@ function TPasToJSConverter.CreateArrayInit(ArrayType: TPasArrayType;
       Result:=TJSArrayLiteral(CreateElement(TJSArrayLiteral,El));
       for i:=0 to length(ExprArray)-1 do
         begin
-        JS:=CreateArrayEl(ExprArray[i],AContext);
+        if (ExprArray[i] is TArrayValues)
+            and ((NextRgIndex=0) or (NextRgIndex<length(CurArrType.Ranges))) then
+          // next dimension or nested array
+          JS:=ConvertArrayExpr(NextArrType,NextRgIndex,ExprArray[i])
+        else
+          JS:=CreateArrayEl(ExprArray[i],AContext);
+        if RgIndex>=length(CurArrType.Ranges)-1 then
+          JS:=ConvertInitCurrency(ElTypeResolved,ExprArray[i],JS,AContext);
         Result.Elements.AddElement.Expr:=JS;
         end;
     end;
@@ -19846,7 +19928,6 @@ function TPasToJSConverter.CreateArrayInit(ArrayType: TPasArrayType;
     end;
 
   var
-    ElTypeResolved: TPasResolverResult;
     Call: TJSCallExpression;
     aResolver: TPas2JSResolver;
   begin
@@ -19994,7 +20075,11 @@ function TPasToJSConverter.CreateArrayInit(ArrayType: TPasArrayType;
         else
           RaiseWrongTypeInArrayConstructor(20190215221457);
         Call.AddArg(CreateLiteralNumber(Param,VType));
-        Call.AddArg(ConvertExpression(Param,AContext));
+        if VType=pas2js_vtCurrency then
+          Call.AddArg(ConvertToCurrency(Param,ParamResolved,
+            ConvertExpression(Param,AContext),AContext))
+        else
+          Call.AddArg(ConvertExpression(Param,AContext));
         end;
       Result:=Call;
     finally
@@ -23950,21 +24035,11 @@ begin
       end
     else if AssignContext.LeftResolved.BaseType=btCurrency then
       begin
-      if AssignContext.RightResolved.BaseType=btCurrency then
-        // currency := currency
-      else if AssignContext.RightResolved.BaseType in btAllJSFloats then
-        begin
-        // currency := double  ->  currency := rtl.trunc(double*10000)
-        AssignContext.RightSide:=CreateMulNumber(El,AssignContext.RightSide,10000);
-        AssignContext.RightSide:=CreateTruncFloor(El,AssignContext.RightSide,true);
-        end
-      else if AssignContext.RightResolved.BaseType in btAllJSInteger then
-        begin
-        // currency := integer  ->  currency := double*10000
-        AssignContext.RightSide:=CreateMulNumber(El,AssignContext.RightSide,10000);
-        end
-      else
-        RaiseNotSupported(El,AContext,20181016094542,GetResolverResultDbg(AssignContext.RightResolved));
+      // currency := currency  ->  rounded, if right side can have a fraction
+      // currency := double  ->  currency := rtl.round(double*10000)
+      // currency := integer  ->  currency := integer*10000
+      AssignContext.RightSide:=ConvertToCurrency(El.Right,
+        AssignContext.RightResolved,AssignContext.RightSide,AContext);
       end
     else if AssignContext.RightResolved.BaseType=btCurrency then
       begin
@@ -25990,6 +26065,118 @@ begin
     end;
 end;
 
+function TPasToJSConverter.IsCurrencyFractional(Expr: TPasExpr;
+  AContext: TConvertContext): boolean;
+// Expr is of type currency
+// Returns true if the JS value of Expr can have a fraction.
+// As in FPC a currency expression is not rounded until it is stored.
+var
+  Bin: TBinaryExpr;
+  LeftResolved, RightResolved: TPasResolverResult;
+
+  function IsOperandFractional(Operand: TPasExpr;
+    const OperandResolved: TPasResolverResult): boolean;
+  begin
+    if OperandResolved.BaseType=btCurrency then
+      Result:=IsCurrencyFractional(Operand,AContext)
+    else
+      Result:=not (OperandResolved.BaseType in btAllJSInteger);
+  end;
+
+begin
+  Result:=false;
+  if Expr is TBinaryExpr then
+    begin
+    Bin:=TBinaryExpr(Expr);
+    case Bin.OpCode of
+    eopDivide,eopPower:
+      Result:=true;
+    eopAdd,eopSubtract,eopMultiply:
+      begin
+      AContext.Resolver.ComputeElement(Bin.Left,LeftResolved,[]);
+      AContext.Resolver.ComputeElement(Bin.Right,RightResolved,[]);
+      if (Bin.OpCode=eopMultiply)
+          and (LeftResolved.BaseType=btCurrency)
+          and (RightResolved.BaseType=btCurrency) then
+        // (currency*currency)/10000
+        Result:=true
+      else
+        Result:=IsOperandFractional(Bin.Left,LeftResolved)
+             or IsOperandFractional(Bin.Right,RightResolved);
+      end;
+    end;
+    end
+  else if Expr is TUnaryExpr then
+    begin
+    if TUnaryExpr(Expr).OpCode in [eopAdd,eopSubtract] then
+      Result:=IsCurrencyFractional(TUnaryExpr(Expr).Operand,AContext);
+    end
+  else if (Expr is TIfExpr) or (Expr is TCaseExpr) or (Expr is TTryExceptExpr) then
+    Result:=true;
+end;
+
+function TPasToJSConverter.ConvertToCurrency(Expr: TPasExpr;
+  const ExprResolved: TPasResolverResult; JS: TJSElement;
+  AContext: TConvertContext): TJSElement;
+// JS is the converted Expr. Convert it to a storable currency, a whole number.
+var
+  bt: TResolverBaseType;
+begin
+  Result:=JS;
+  bt:=ExprResolved.BaseType;
+  if bt=btRange then
+    bt:=ExprResolved.SubType;
+  if bt=btCurrency then
+    begin
+    if IsCurrencyFractional(Expr,AContext) then
+      begin
+      // e.g. currency*double  ->  rtl.round(currency*double)
+      Result:=CreateRound(Expr,Result);
+      if bsOverflowChecks in AContext.ScannerBoolSwitches then
+        Result:=CreateOverflowCheckCall(Result,Expr);
+      end;
+    end
+  else if bt in btAllJSFloats then
+    // double  ->  rtl.round(double*10000)
+    Result:=CreateRound(Expr,CreateMulNumber(Expr,Result,10000))
+  else if bt in btAllJSInteger then
+    // integer  ->  integer*10000
+    Result:=CreateMulNumber(Expr,Result,10000)
+  else
+    RaiseNotSupported(Expr,AContext,20261226201542,GetResolverResultDbg(ExprResolved));
+end;
+
+function TPasToJSConverter.ConvertInitCurrency(
+  const TypeResolved: TPasResolverResult; Expr: TPasExpr; JS: TJSElement;
+  AContext: TConvertContext): TJSElement;
+// JS is the converted Expr, which is stored in an element of type TypeResolved
+var
+  ExprResolved: TPasResolverResult;
+begin
+  Result:=JS;
+  if not ((TypeResolved.BaseType in btAllJSFloats+[btCurrency])
+      or AContext.Resolver.IsJSBaseType(TypeResolved,pbtJSValue)) then
+    exit;
+  AContext.Resolver.ComputeElement(Expr,ExprResolved,[]);
+  if TypeResolved.BaseType=btCurrency then
+    Result:=ConvertToCurrency(Expr,ExprResolved,Result,AContext)
+  else if ExprResolved.BaseType=btCurrency then
+    // double or jsvalue = currency  ->  currency/10000
+    Result:=CreateDivideNumber(Expr,Result,10000);
+end;
+
+function TPasToJSConverter.ConvertInitExpr(PasType: TPasType; Expr: TPasExpr;
+  AContext: TConvertContext): TJSElement;
+// convert the initial value of a variable or the default value of an argument
+var
+  TypeResolved: TPasResolverResult;
+begin
+  Result:=ConvertExpression(Expr,AContext);
+  if (AContext.Resolver=nil) or (PasType=nil) then exit;
+  AContext.Resolver.ComputeElement(PasType,TypeResolved,[rcType]);
+  Result:=ConvertInitCurrency(TypeResolved,Expr,Result,AContext);
+end;
+
 function TPasToJSConverter.CreateValInit(PasType: TPasType; Expr: TPasExpr;
   El: TPasElement; AContext: TConvertContext): TJSElement;
 var
@@ -25999,6 +26186,7 @@ var
   JSBaseType: TPas2jsBaseType;
   C: TClass;
   aResolver: TPas2JSResolver;
+  ExprResolved: TPasResolverResult;
   Value: TResEvalValue;
 begin
   T:=PasType;
@@ -26024,6 +26212,13 @@ begin
       {$ENDIF}
       RaiseNotSupported(Expr,AContext,20170415185927);
       end;
+    if aResolver<>nil then
+      begin
+      aResolver.ComputeElement(Expr,ExprResolved,[]);
+      if ExprResolved.BaseType=btCurrency then
+        // e.g. const c = aCurrency*1.5;
+        Result:=ConvertToCurrency(Expr,ExprResolved,Result,AContext);
+      end;
     exit;
     end;
 
@@ -26033,8 +26228,7 @@ begin
   else if C=TPasRecordType then
     Result:=CreateRecordInit(TPasRecordType(T),Expr,El,AContext)
   else if Assigned(Expr) then
-    // if there is an expression then simply convert it
-    Result:=ConvertExpression(Expr,AContext)
+    Result:=ConvertInitExpr(PasType,Expr,AContext)
   else if C=TPasSetType then
     // a "set" without initial value
     Result:=TJSObjectLiteral(CreateElement(TJSObjectLiteral,El))
@@ -26514,6 +26708,26 @@ begin
     Call.Expr:=CreatePrimitiveDotExpr(GetBIName(pbivnRTL)+'.'+GetBIName(pbifnTrunc),El)
   else
     Call.Expr:=CreatePrimitiveDotExpr('Math.floor',El);
+  Call.AddArg(JS);
+end;
+
+function TPasToJSConverter.CreateRound(El: TPasElement; JS: TJSElement
+  ): TJSElement;
+// create rtl.round(JS), round half to even
+var
+  Value: TJSValue;
+  Call: TJSCallExpression;
+begin
+  if (JS is TJSLiteral) and (TJSLiteral(JS).Value.ValueType=jstNumber) then
+    begin
+    Value:=TJSLiteral(JS).Value;
+    if not (IsNan(Value.AsNumber) or IsInfinite(Value.AsNumber)) then
+      Value.AsNumber:=Round(Value.AsNumber);
+    exit(JS);
+    end;
+  Call:=CreateCallExpression(El);
+  Result:=Call;
+  Call.Expr:=CreatePrimitiveDotExpr(GetBIName(pbivnRTL)+'.'+GetBIName(pbifnRound),El);
   Call.AddArg(JS);
 end;
 
@@ -27560,7 +27774,7 @@ begin
           RaiseNotSupported(Args,AContext,20170201193601);
         end;
       AContext.Access:=caRead;
-      Arg:=ConvertExpression(TargetArg.ValueExpr,ArgContext);
+      Arg:=ConvertInitExpr(TargetArg.ArgType,TargetArg.ValueExpr,ArgContext);
       Elements.AddElement.Expr:=Arg;
       inc(i);
       end;
@@ -27587,6 +27801,7 @@ var
 
 var
   ExprFlags: TPasResolverComputeFlags;
+  ElTypeResolved: TPasResolverResult;
   IsRecord, NeedVar, ArgTypeIsArray, aManaged: Boolean;
   ArgTypeEl, ExprTypeEl: TPasType;
   Call: TJSCallExpression;
@@ -27657,7 +27872,10 @@ begin
         // pass a single value to an open array -> [value]
         ArrLit:=TJSArrayLiteral(CreateElement(TJSArrayLiteral,El));
         Result:=ArrLit;
-        ArrLit.Elements.AddElement.Expr:=CreateArrayEl(El,AContext);
+        aResolver.ComputeElement(aResolver.GetArrayElType(TPasArrayType(ArgTypeEl)),
+          ElTypeResolved,[rcType]);
+        ArrLit.Elements.AddElement.Expr:=ConvertInitCurrency(ElTypeResolved,El,
+          CreateArrayEl(El,AContext),AContext);
         end
       else if ExprResolved.BaseType in btAllStringAndChars then
         begin
@@ -27698,15 +27916,12 @@ begin
       end
     else if ArgResolved.BaseType=btCurrency then
       begin
-      if ExprResolved.BaseType<>btCurrency then
-        begin
-        // pass double to currency  ->  *10000
-        Result:=CreateMulNumber(El,Result,10000);
-        end;
+      // pass double to currency  ->  rtl.round(double*10000)
+      Result:=ConvertToCurrency(El,ExprResolved,Result,AContext);
       end
     else if ExprResolved.BaseType=btCurrency then
       begin
-      if ArgResolved.BaseType<>btCurrency then
+      if (ArgResolved.BaseType<>btCurrency) and not ArgTypeIsArray then
         begin
         // pass currency to noncurrency
         // e.g. pass currency to double  -> /10000
