@@ -57,6 +57,9 @@ type
     procedure TestSectionErrNotStarted;
     procedure TestTextSection;
     procedure TestPartial;
+    procedure TestPartialNoUnescape;
+    procedure TestPartialNoUnescapeLongerThanTemplate;
+    procedure TestPartialNoUnescapeErrNonClosed;
     procedure TestParametricPartial;
     procedure TestParametricPartialWithBlock;
     procedure TestBlock;
@@ -722,6 +725,49 @@ begin
   AssertEquals('Correct partial','part',El.Partial.Data);
   AssertEquals('Correct partial',1,El.Partial.ChildCount);
   AssertElement(el.Partial,0,metText,'bcd',TMustacheTextElement);
+end;
+
+procedure TTestMustacheParser.TestPartialNoUnescape;
+
+Var
+  el : TMustachePartialElement;
+  lVar : TMustacheVariableElement;
+
+begin
+  AddPartial('part','b{{{c}}}d');
+  Template:='a{{>part}}e';
+  CallParser;
+  AssertResultCount(3);
+  el:=AssertElement(1,metPartial,'part',TMustachePartialElement) as TMustachePartialElement;
+  AssertEquals('Elements in partial',3,El.Partial.ChildCount);
+  AssertElement(el.Partial,0,metText,'b',TMustacheTextElement);
+  lVar:=AssertElement(el.Partial,1,metVariable,'c',TMustacheVariableElement) as TMustacheVariableElement;
+  AssertTrue('Triple mustache in partial is not escaped',lVar.NoUnescape);
+  AssertElement(el.Partial,2,metText,'d',TMustacheTextElement);
+end;
+
+procedure TTestMustacheParser.TestPartialNoUnescapeLongerThanTemplate;
+
+Var
+  el : TMustachePartialElement;
+  lVar : TMustacheVariableElement;
+
+begin
+  AddPartial('part','A much longer partial text with a raw value: {{{c}}}');
+  Template:='{{>part}}';
+  CallParser;
+  AssertResultCount(1);
+  el:=AssertElement(0,metPartial,'part',TMustachePartialElement) as TMustachePartialElement;
+  AssertEquals('Elements in partial',2,El.Partial.ChildCount);
+  lVar:=AssertElement(el.Partial,1,metVariable,'c',TMustacheVariableElement) as TMustacheVariableElement;
+  AssertTrue('Triple mustache at the end of a long partial is not escaped',lVar.NoUnescape);
+end;
+
+procedure TTestMustacheParser.TestPartialNoUnescapeErrNonClosed;
+begin
+  AddPartial('part','{{{c}}');
+  Template:='a{{>part}}e';
+  AssertException('Unclosed triple mustache in partial',EMustache,@CallParser,'Tag {{ opened on position 1 but not closed.');
 end;
 
 procedure TTestMustacheParser.TestParametricPartial;

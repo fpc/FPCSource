@@ -1200,7 +1200,7 @@ begin
           begin
           if (cStop='}}') then
             begin
-            if (FTemplate[NewPos+lStop]<>'}') then
+            if (NewPos+lStop>Total) or (aTemplate[NewPos+lStop]<>'}') then
               Raise EMustache.CreateFmt(SErrUnterminatedTag,[cStart,Current]);
             inc(NewPos);
             aName:=aName+'}';
