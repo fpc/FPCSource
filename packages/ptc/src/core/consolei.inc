@@ -322,7 +322,13 @@ begin
       end;
       if _console = nil then
         break;
-      _modes := _console.modes;
+      { a console that cannot list its modes adds none }
+      try
+        _modes := _console.modes;
+      except
+        on TPTCError do
+          SetLength(_modes, 0);
+      end;
       SetLength(FModes, Length(FModes) + Length(_modes));
       for local := Low(_modes) to High(_modes) do
       begin

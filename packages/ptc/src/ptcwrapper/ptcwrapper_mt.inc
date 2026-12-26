@@ -61,6 +61,7 @@ type
 
     Processed: Boolean;
     Success: Boolean;
+    ErrorMessage: AnsiString;
   end;
 
   TPTCWrapperCloseRequest = record
@@ -113,6 +114,7 @@ type
     FMoveMouseToRequest: TPTCWrapperMoveMouseToRequest;
   protected
     procedure Execute; override;
+    procedure WaitForOpen;
   public
     constructor Create;
     destructor Destroy; override;
@@ -185,7 +187,7 @@ procedure TPTCWrapperThread.Execute;
     I: Integer;
   begin
     if not FOpenRequest.Processed then
-    begin
+    try
       for I := Low(FSurface) to High(FSurface) do
         FSurface[I] := nil;
       with FOpenRequest do
@@ -228,6 +230,19 @@ procedure TPTCWrapperThread.Execute;
       FOpen := True;
       FOpenRequest.Success := True;
       FOpenRequest.Processed := True;
+    except
+      { WaitForOpen raises the error in the thread that called Open }
+      on E: TPTCError do
+      begin
+        for I := Low(FSurface) to High(FSurface) do
+          FSurface[I] := nil;
+        SetLength(FSurface, 0);
+        SetLength(FPixels, 0);
+        FOpen := False;
+        FOpenRequest.ErrorMessage := E.Message;
+        FOpenRequest.Success := False;
+        FOpenRequest.Processed := True;
+      end;
     end;
 
     if not FCloseRequest.Processed then
@@ -315,6 +330,16 @@ begin
   end;
 end;
 
+procedure TPTCWrapperThread.WaitForOpen;
+begin
+  repeat
+    ThreadSwitch;
+  until FOpenRequest.Processed;
+
+  if not FOpenRequest.Success then
+    raise TPTCError.Create(FOpenRequest.ErrorMessage);
+end;
+
 procedure TPTCWrapperThread.Open(const ATitle: AnsiString; AVirtualPages: Integer; APages: Integer = 0);
 begin
   FSurfaceCriticalSection.Acquire;
@@ -331,9 +356,7 @@ begin
     FSurfaceCriticalSection.Release;
   end;
 
-  repeat
-    ThreadSwitch;
-  until FOpenRequest.Processed;
+  WaitForOpen;
 end;
 
 procedure TPTCWrapperThread.Open(const ATitle: AnsiString; AFormat: IPTCFormat; AVirtualPages: Integer; APages: Integer = 0);
@@ -353,9 +376,7 @@ begin
     FSurfaceCriticalSection.Release;
   end;
 
-  repeat
-    ThreadSwitch;
-  until FOpenRequest.Processed;
+  WaitForOpen;
 end;
 
 procedure TPTCWrapperThread.Open(const ATitle: AnsiString; ASurfaceWidth, ASurfaceHeight, AWidth, AHeight: Integer; AFormat: IPTCFormat; AVirtualPages: Integer; APages: Integer = 0);
@@ -379,9 +400,7 @@ begin
     FSurfaceCriticalSection.Release;
   end;
 
-  repeat
-    ThreadSwitch;
-  until FOpenRequest.Processed;
+  WaitForOpen;
 end;
 
 procedure TPTCWrapperThread.Open(const ATitle: AnsiString; ASurfaceWidth, ASurfaceHeight: Integer; AMode: IPTCMode; AVirtualPages: Integer; APages: Integer = 0);
@@ -403,9 +422,7 @@ begin
     FSurfaceCriticalSection.Release;
   end;
 
-  repeat
-    ThreadSwitch;
-  until FOpenRequest.Processed;
+  WaitForOpen;
 end;
 
 procedure TPTCWrapperThread.Close;

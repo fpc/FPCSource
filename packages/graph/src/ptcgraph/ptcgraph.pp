@@ -21,6 +21,7 @@ unit ptcgraph;
 {//$define logging}
 {$define FPC_GRAPH_SUPPORTS_TRUECOLOR}
 {$modeswitch DEFAULTPARAMETERS+}
+{$modeswitch EXCEPTIONS+}
 
 {******************************************************************************}
                                     interface
@@ -641,7 +642,13 @@ begin
   else
     PTCWrapperObject.Option('windowed output');
 
-  PTCWrapperObject.Open(ATitle, AWidth, AHeight, ConsoleWidth, ConsoleHeight, AFormat, AVirtualPages, 0);
+  try
+    PTCWrapperObject.Open(ATitle, AWidth, AHeight, ConsoleWidth, ConsoleHeight, AFormat, AVirtualPages, 0);
+  except
+    { no console can open, e.g. X11 without a display }
+    on TPTCError do
+      _GraphResult := grNotDetected;
+  end;
 end;
 
 procedure ptc_InternalInitMode16(XResolution, YResolution, Pages: LongInt; UseCGAEmuPalette: Boolean);
@@ -651,6 +658,8 @@ begin
 {$ENDIF logging}
   { open the console }
   ptc_InternalOpen(WindowTitle, XResolution, YResolution, PTCFormat8, Pages);
+  if _GraphResult <> grOk then
+    exit;
   PTCWidth := XResolution;
   PTCHeight := YResolution;
   CurrentActivePage := 0;
@@ -676,6 +685,8 @@ begin
 {$ENDIF logging}
   { open the console }
   ptc_InternalOpen(WindowTitle, XResolution, YResolution, PTCFormat8, Pages);
+  if _GraphResult <> grOk then
+    exit;
   PTCWidth := XResolution;
   PTCHeight := YResolution;
   CurrentActivePage := 0;
@@ -691,6 +702,8 @@ begin
 {$ENDIF logging}
   { open the console }
   ptc_InternalOpen(WindowTitle, XResolution, YResolution, PTCFormat8, 1);
+  if _GraphResult <> grOk then
+    exit;
   PTCWidth := XResolution;
   PTCHeight := YResolution;
   CurrentActivePage := 0;
@@ -706,6 +719,8 @@ begin
 {$ENDIF logging}
   { open the console }
   ptc_InternalOpen(WindowTitle, XResolution, YResolution, PTCFormat8, Pages);
+  if _GraphResult <> grOk then
+    exit;
   PTCWidth := XResolution;
   PTCHeight := YResolution;
   CurrentActivePage := 0;
@@ -721,6 +736,8 @@ begin
 {$ENDIF logging}
   { open the console }
   ptc_InternalOpen(WindowTitle, XResolution, YResolution, PTCFormat8, Pages);
+  if _GraphResult <> grOk then
+    exit;
   PTCWidth := XResolution;
   PTCHeight := YResolution;
   CurrentActivePage := 0;
@@ -736,6 +753,8 @@ begin
 {$ENDIF logging}
   { open the console }
   ptc_InternalOpen(WindowTitle, XResolution, YResolution, PTCFormat15, Pages);
+  if _GraphResult <> grOk then
+    exit;
   PTCWidth := XResolution;
   PTCHeight := YResolution;
   CurrentActivePage := 0;
@@ -749,6 +768,8 @@ begin
 {$ENDIF logging}
   { open the console }
   ptc_InternalOpen(WindowTitle, XResolution, YResolution, PTCFormat16, Pages);
+  if _GraphResult <> grOk then
+    exit;
   PTCWidth := XResolution;
   PTCHeight := YResolution;
   CurrentActivePage := 0;
@@ -763,6 +784,8 @@ begin
 {$ENDIF logging}
   { open the console }
   ptc_InternalOpen(WindowTitle, XResolution, YResolution, PTCFormat32, Pages);
+  if _GraphResult <> grOk then
+    exit;
   PTCWidth := XResolution;
   PTCHeight := YResolution;
   CurrentActivePage := 0;
