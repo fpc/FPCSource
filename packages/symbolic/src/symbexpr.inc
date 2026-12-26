@@ -400,6 +400,7 @@ begin
                                        newcalc(mulo,newiconst(2),newfunc(sqrtx,copytree(son)))));
                    lnx :  deriv:=newcalc(mulo,newcalc(dvdo,newiconst(1),CopyTree(son)),
                                              deriv(son)); { dln(x)=x' * 1/x}
+                 lnxpix:  deriv:=newcalc(dvdo,deriv(son),newcalc(addo,newiconst(1),copytree(son))); { dx/(1+x) }
                    expx:  deriv:=newcalc(mulo,newfunc(expx,copytree(son)),deriv(son));
                  cotanx:  deriv:=newfunc(minus,Newcalc(dvdo,deriv(son),  { -dx/sqr(sin(x))}
                             newfunc(sqrx,newfunc(sinx,copytree(son)))));
@@ -422,7 +423,7 @@ begin
                                            newfunc(sqrx,copytree(son)))); { dx/(1-x^2) }
                arccoshx:  deriv:=newcalc(dvdo,deriv(son),newfunc(sqrtx,newcalc(subo,
                                            newfunc(sqrx,copytree(son)),newiconst(1)))); { dx/sqrt(x^2-1) }
-     lnxpix,arctan2x,
+     arctan2x,
      hypotx,lognx : ; {Should also raise exceptions, not implemented yet}
                     end;
                   end;
