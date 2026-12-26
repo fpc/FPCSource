@@ -405,7 +405,8 @@ begin
                             newfunc(sqrx,newfunc(sinx,copytree(son)))));
                   coshx:  deriv:=newcalc(mulo,newfunc(sinhx,copytree(son)),deriv(son));
                   sinhx:  deriv:=newcalc(mulo,newfunc(coshx,copytree(son)),deriv(son));
-               arcsinhx, {according to HP48?}
+               arcsinhx:  deriv:=newcalc(dvdo,deriv(son),newfunc(sqrtx,newcalc(addo,newiconst(1),
+                                newfunc(sqrx,copytree(son))))); { dx/sqrt(1+x^2) }
                 arcsinx:  deriv:=newcalc(dvdo,deriv(son),newfunc(sqrtx,newcalc(subo,newiconst(1),
                                 newfunc(sqrx,copytree(son)))));
                 arccosx:  deriv:=newfunc(minus,newcalc(dvdo,deriv(son),
@@ -417,10 +418,10 @@ begin
                                              deriv(son)); { dlog2(x)=x' * log2(e)/x}
                   stepx:   ;  {Should raise exception, not easily derivatable}
                   tanhx:  deriv:=newcalc(dvdo,deriv(son),newfunc(sqrx,newfunc(coshx,copytree(son))));
-               arctanhx:  deriv:=newcalc(dvdo,deriv(son),newfunc(sqrtx,newcalc(addo,newiconst(1),
-                                           newfunc(sqrx,copytree(son)))));
-               arccoshx:  deriv:=NewCalc(dvdo,deriv(son),newcalc(mulo,newcalc(subo,newfunc(sqrtx,copytree(son)),newiconst(1)),
-                                                                    newcalc(addo,newfunc(sqrtx,copytree(son)),newiconst(1))));
+               arctanhx:  deriv:=newcalc(dvdo,deriv(son),newcalc(subo,newiconst(1),
+                                           newfunc(sqrx,copytree(son)))); { dx/(1-x^2) }
+               arccoshx:  deriv:=newcalc(dvdo,deriv(son),newfunc(sqrtx,newcalc(subo,
+                                           newfunc(sqrx,copytree(son)),newiconst(1)))); { dx/sqrt(x^2-1) }
      lnxpix,arctan2x,
      hypotx,lognx : ; {Should also raise exceptions, not implemented yet}
                     end;
