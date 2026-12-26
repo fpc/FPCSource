@@ -195,9 +195,9 @@ begin
     Configure(s);
   {$ENDIF UNIX}
 
-  {$IFDEF Win32}
+  {$IF defined(Win32) or defined(Win64)}
     Configure('ptcpas.cfg');
-  {$ENDIF Win32}
+  {$ENDIF defined(Win32) or defined(Win64)}
 
   {$IFDEF GO32V2}
     Configure('ptcpas.cfg');

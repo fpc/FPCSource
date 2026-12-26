@@ -82,10 +82,10 @@ begin
 end;
 
 procedure TPTCError.Report;
-{$IFDEF Win32}
+{$IF defined(Win32) or defined(Win64)}
 var
   txt: AnsiString;
-{$ENDIF Win32}
+{$ENDIF defined(Win32) or defined(Win64)}
 {$IFDEF WinCE}
 var
   txt: WideString;
@@ -97,11 +97,11 @@ begin
   Writeln(stderr, 'error: ', FMessage);
   {$ENDIF GO32V2}
 
-  {$IFDEF Win32}
+  {$IF defined(Win32) or defined(Win64)}
 //  Win32Cursor_resurrect;
   txt := FMessage;
   MessageBoxA(0, PAnsiChar(txt), 'Error', MB_OK or MB_ICONERROR or MB_SETFOREGROUND or MB_TOPMOST);
-  {$ENDIF Win32}
+  {$ENDIF defined(Win32) or defined(Win64)}
 
   {$IFDEF WinCE}
   txt := FMessage;
