@@ -2359,9 +2359,12 @@ unit cgx86;
               a_load_reg_reg(list,reg_cgsize(src),REGCX_Size,src,REGCX);
               { Deallocate right before the instruction - it will be corrected
                 later by the register allocator (not correcting it will cause
-                it to be deallocated one instruction too late) }
-              ungetcpuregister(list,REGCX);
-              list.concat(taicpu.op_reg_reg(Topcg2asmop[op],tcgsize2opsize[size],NR_CL,dst));
+                it to be deallocated one instruction too late).  It names the
+                instruction: otherwise ECX could be used to load a spilled
+                operand of the instruction }
+              instr:=taicpu.op_reg_reg(Topcg2asmop[op],tcgsize2opsize[size],NR_CL,dst);
+              list.concat(tai_regalloc.dealloc(REGCX,instr));
+              list.concat(instr);
             end;
           else
             begin
@@ -2426,6 +2429,7 @@ unit cgx86;
 {$endif}
       var
         tmpref  : treference;
+        instr   : taicpu;
       begin
         tmpref:=ref;
         make_simple_ref(list,tmpref);
@@ -2454,9 +2458,12 @@ unit cgx86;
               a_load_reg_reg(list,reg_cgsize(reg),REGCX_Size,reg,REGCX);
               { Deallocate right before the instruction - it will be corrected
                 later by the register allocator (not correcting it will cause
-                it to be deallocated one instruction too late) }
-              ungetcpuregister(list,REGCX);
-              list.concat(taicpu.op_reg_ref(TOpCG2AsmOp[op],tcgsize2opsize[size],NR_CL,tmpref));
+                it to be deallocated one instruction too late).  It names the
+                instruction: otherwise ECX could be used to load a spilled
+                operand of the instruction }
+              instr:=taicpu.op_reg_ref(TOpCG2AsmOp[op],tcgsize2opsize[size],NR_CL,tmpref);
+              list.concat(tai_regalloc.dealloc(REGCX,instr));
+              list.concat(instr);
             end;
           OP_IMUL:
             begin
