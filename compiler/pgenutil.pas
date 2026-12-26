@@ -293,6 +293,9 @@ uses
         if hmodule=current_module then
           exit;
 
+        if current_module.genericunits.indexof(hmodule)<0 then
+          current_module.genericunits.add(hmodule);
+
         { Note: if hmodule.state=ms_load its implementation is not yet ready }
 
         if hmodule.state<ms_compiling_waitfinish then
