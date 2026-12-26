@@ -3464,6 +3464,16 @@ implementation
       begin
         result:=false;
 
+        { compiler generated interface wrappers may call every method which
+          implements an interface method, e.g. protected methods of the
+          delegate of an interface delegated to a class-type property }
+        if assigned(current_procinfo) and
+           (current_procinfo.procdef.synthetickind=tsk_interface_wrapper) then
+          begin
+            result:=true;
+            exit;
+          end;
+
         { Get objdectdef owner of the symtable for the is_related checks }
         if not assigned(symst) or
            not (symst.symtabletype in [objectsymtable,recordsymtable]) then

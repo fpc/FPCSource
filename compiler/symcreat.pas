@@ -1176,7 +1176,7 @@ implementation
       { now call through to the actual method }
       if pd.returndef<>voidtype then
         str:=str+'result:=';
-      str:=str+'&'+callthroughpd.procsym.realname+'(';
+      str:=str+wrapperinfo^.delegatepath+'&'+callthroughpd.procsym.realname+'(';
       addvisibleparameters(str,pd);
       str:=str+') end;';
       { add dummy file info so we can step in/through it }

@@ -808,25 +808,27 @@ implementation
         tcb.queue_emit_asmsym(fintfvtablelabels[intfindex],nonuniqueintf);
         { IOffset field }
         case AImplIntf.VtblImplIntf.IType of
-          etFieldValue, etFieldValueClass,
+          etFieldValue,
           etStandard:
             begin
               tcb.next_field:=tabstractrecorddef(interfaceentrydef).symtable.Find('IOFFSET') as tfieldvarsym;
               tcb.emit_tai(Tai_const.Create_sizeint(AImplIntf.VtblImplIntf.IOffset),sizeuinttype);
             end;
-          etStaticMethodResult, etStaticMethodClass:
+          etStaticMethodResult:
             begin
               tcb.next_field:=tabstractrecorddef(interfaceentrydef).symtable.Find('IOFFSETASCODEPTR') as tfieldvarsym;
               pd:=tprocdef(tpropertysym(AImplIntf.ImplementsGetter).propaccesslist[palt_read].procdef);
               tcb.queue_init(codeptruinttype);
               tcb.queue_emit_proc(pd);
             end;
-          etVirtualMethodResult, etVirtualMethodClass:
+          etVirtualMethodResult:
             begin
               tcb.next_field:=tabstractrecorddef(interfaceentrydef).symtable.Find('IOFFSET') as tfieldvarsym;
               pd:=tprocdef(tpropertysym(AImplIntf.ImplementsGetter).propaccesslist[palt_read].procdef);
               tcb.emit_tai(Tai_const.Create_sizeint(tobjectdef(pd.struct).vmtmethodoffset(pd.extnumber)),sizeuinttype);
             end;
+          else
+            internalerror(2026122702);
         end;
 
         { IIDStr }
@@ -1301,11 +1303,13 @@ implementation
                       tobjectdef(tprocdef(pd).struct).register_vmt_call(tprocdef(pd).extnumber);
                     tmps:=CreateWrapperName(_Class,ImplIntf,j,pd);
 
-                  if usehighlevelwrapper then
+                  { methods of a delegate can be called only by high level wrappers }
+                  if usehighlevelwrapper or (ImplIntf.DelegatePaths[j]<>'') then
                     begin
                       new(wrapperinfo);
                       wrapperinfo^.pd:=pd;
                       wrapperinfo^.offset:=ImplIntf.ioffset;
+                      wrapperinfo^.delegatepath:=ImplIntf.DelegatePaths[j];
                       { insert the wrapper procdef in the current unit's local
                         symbol table, but set the owning "struct" to the current
                         class (so self will have the correct type) }

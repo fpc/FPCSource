@@ -853,10 +853,12 @@ implementation
              if found then
                begin
                  { An interface may not be delegated by more than one property,
-                   it also may not have method mappings. }
+                   it also may not have method mappings if it is delegated to
+                   an interface-type property (Delphi allows method resolution
+                   clauses for delegation to class-type properties) }
                  if Assigned(ImplIntf.ImplementsGetter) then
                    message1(parser_e_duplicate_implements_clause,ImplIntf.IntfDef.typename);
-                 if Assigned(ImplIntf.NameMappings) then
+                 if Assigned(ImplIntf.NameMappings) and is_interface(p.propdef) then
                    message2(parser_e_mapping_no_implements,ImplIntf.IntfDef.typename,astruct.objrealname^);
 
                  ImplIntf.ImplementsGetter:=p;
@@ -881,14 +883,11 @@ implementation
                    else
                      internalerror(200802161);
                  end;
+                 { like in Delphi, an interface delegated to a class-type property
+                   is implemented by the class itself, the wrappers in its vtable
+                   call the methods of the delegate }
                  if not is_interface(p.propdef) then
-                   case ImplIntf.IType of
-                     etVirtualMethodResult: ImplIntf.IType := etVirtualMethodClass;
-                     etStaticMethodResult:  ImplIntf.IType := etStaticMethodClass;
-                     etFieldValue:          ImplIntf.IType := etFieldValueClass;
-                   else
-                     internalerror(200912101);
-                   end;
+                   ImplIntf.IType:=etStandard;
                end
              else
                message1(parser_e_implements_uses_non_implemented_interface,def.typename);

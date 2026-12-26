@@ -39,7 +39,8 @@ interface
         function  is_new_vmt_entry(pd:tprocdef; out overridesclasshelper: boolean):boolean;
         procedure add_new_vmt_entry(pd:tprocdef; allowoverridingmethod: boolean);
         function  check_msg_str(vmtpd, pd: tprocdef):boolean;
-        function  intf_search_procdef_by_name(proc: tprocdef;const name: string): tprocdef;
+        function  intf_search_procdef_by_name(proc: tprocdef;const name: string;searchclass: tobjectdef): tprocdef;
+        function  intf_search_delegated_procdef(ImplIntf:TImplementedInterface;proc:tprocdef;out delegatepath:ansistring):tprocdef;
         procedure intf_get_procdefs(ImplIntf:TImplementedInterface;IntfDef:TObjectDef);
         procedure intf_get_procdefs_recursive(ImplIntf:TImplementedInterface;IntfDef:TObjectDef);
         procedure prot_get_procdefs_recursive(ImplProt:TImplementedInterface;ProtDef:TObjectDef);
@@ -516,7 +517,7 @@ implementation
       end;
 
 
-    function TVMTBuilder.intf_search_procdef_by_name(proc: tprocdef;const name: string): tprocdef;
+    function TVMTBuilder.intf_search_procdef_by_name(proc: tprocdef;const name: string;searchclass: tobjectdef): tprocdef;
       const
         po_comp = [po_classmethod,po_staticmethod,po_interrupt,po_iocheck,po_msgint,
                    po_exports,po_varargs,po_explicitparaloc,po_nostackframe];
@@ -530,13 +531,16 @@ implementation
       begin
         result:=nil;
         hashedid.id:=name;
-        hclass:=_class;
+        hclass:=searchclass;
         while assigned(hclass) do
           begin
             srsym:=tsym(hclass.symtable.FindWithHash(hashedid));
+            { like Delphi, ignore the visibility when searching the class of
+              the delegate of an interface delegated to a class-type property }
             if assigned(srsym) and
                (srsym.typ=procsym) and
                ((hclass=_class) or
+                (searchclass<>_class) or
                 is_visible_for_object(srsym,_class)) then
               begin
                 overload:=false;
@@ -555,7 +559,8 @@ implementation
                       begin
                         { does the interface increase the visibility of the
                           implementing method? }
-                        if implprocdef.visibility<proc.visibility then
+                        if (searchclass=_class) and
+                           (implprocdef.visibility<proc.visibility) then
 {$ifdef jvm}
                           MessagePos2(implprocdef.fileinfo,type_e_interface_lower_visibility,proc.fullprocname(false),implprocdef.fullprocname(false));
 {$else}
@@ -576,6 +581,38 @@ implementation
       end;
 
 
+    { searches the method implementing proc in the class of the property to which
+      ImplIntf is delegated; if this class delegates the interface as well,
+      continue with its delegate }
+    function TVMTBuilder.intf_search_delegated_procdef(ImplIntf:TImplementedInterface;proc:tprocdef;out delegatepath:ansistring):tprocdef;
+      var
+        visited: TFPList;
+        getter: tpropertysym;
+      begin
+        result:=nil;
+        delegatepath:='self.';
+        visited:=TFPList.Create;
+        { a class can delegate an interface to an object of its own type }
+        while not assigned(result) and assigned(ImplIntf) and
+          assigned(ImplIntf.ImplementsGetter) and (visited.IndexOf(ImplIntf)=-1) do
+          begin
+            visited.Add(ImplIntf);
+            getter:=tpropertysym(ImplIntf.ImplementsGetter);
+            delegatepath:=delegatepath+'&'+getter.realname+'.';
+            if is_interface(getter.propdef) then
+              result:=proc
+            else
+              begin
+                result:=intf_search_procdef_by_name(proc,proc.procsym.name,tobjectdef(getter.propdef));
+                ImplIntf:=find_implemented_interface(tobjectdef(getter.propdef),ImplIntf.IntfDef);
+              end;
+          end;
+        visited.Free;
+        if not assigned(result) then
+          delegatepath:='';
+      end;
+
+
     procedure TVMTBuilder.intf_get_procdefs(ImplIntf:TImplementedInterface;IntfDef:TObjectDef);
       var
         i   : longint;
@@ -584,6 +621,7 @@ implementation
         prefix,
         mappedname: string;
         implprocdef: tprocdef;
+        delegatepath: ansistring;
       begin
         prefix:=ImplIntf.IntfDef.symtable.name^+'.';
         for i:=0 to IntfDef.symtable.DefList.Count-1 do
@@ -599,13 +637,22 @@ implementation
                   When modifying this code, ensure that webtbs/tw11862, webtbs/tw4950
                   and webtbf/tw19591 stay correct. }
                 implprocdef:=nil;
+                delegatepath:='';
                 hs:=prefix+tprocdef(def).procsym.name;
                 mappedname:=ImplIntf.GetMapping(hs);
                 if mappedname<>'' then
-                  implprocdef:=intf_search_procdef_by_name(tprocdef(def),mappedname);
+                  implprocdef:=intf_search_procdef_by_name(tprocdef(def),mappedname,_class);
                 if not assigned(implprocdef) then
                   if (mappedname='') or (ImplIntf.IntfDef<>IntfDef) then
-                    implprocdef:=intf_search_procdef_by_name(tprocdef(def),tprocdef(def).procsym.name);
+                    begin
+                      { like Delphi, search the methods of an interface which is
+                        delegated to a class-type property first in the class
+                        of the property, and then in the class itself }
+                      if ImplIntf.IType=etStandard then
+                        implprocdef:=intf_search_delegated_procdef(ImplIntf,tprocdef(def),delegatepath);
+                      if not assigned(implprocdef) then
+                        implprocdef:=intf_search_procdef_by_name(tprocdef(def),tprocdef(def).procsym.name,_class);
+                    end;
 
                 { Add procdef to the implemented interface }
                 if assigned(implprocdef) then
@@ -618,7 +665,7 @@ implementation
                         if is_javaclass(implprocdef.struct) and
                            (implprocdef.procsym.realname<>tprocdef(def).procsym.realname) then
                           implprocdef.procsym.realname:=tprocdef(def).procsym.realname;
-                        ImplIntf.AddImplProc(implprocdef);
+                        ImplIntf.AddImplProc(implprocdef,delegatepath);
                       end
                     else
                       begin
@@ -776,7 +823,8 @@ implementation
         for i:=0 to _class.ImplementedInterfaces.count-1 do
           begin
             ImplIntf:=TImplementedInterface(_class.ImplementedInterfaces[i]);
-            { if it implements itself and if it's not implemented by delegation }
+            { if it implements itself and if it's not implemented by delegation
+              to an interface }
             if (ImplIntf.VtblImplIntf=ImplIntf) and (ImplIntf.IType=etStandard) then
               begin
                 { allocate a pointer in the object memory }

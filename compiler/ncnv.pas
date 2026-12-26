@@ -4708,22 +4708,19 @@ implementation
                    etStandard:
                      { handle in pass 2 }
                      ;
-                   etFieldValue, etFieldValueClass:
+                   etFieldValue:
                      if is_interface(tobjectdef(resultdef)) then
                        begin
                          result:=left;
                          propaccesslist_to_node(result,tpropertysym(implintf.implementsgetter).owner,tpropertysym(implintf.implementsgetter).propaccesslist[palt_read]);
-                         { this ensures proper refcounting when field is of class type }
-                         if not is_interface(result.resultdef) then
-                           inserttypeconv(result, resultdef);
                          left:=nil;
                        end
                      else
                        begin
                          internalerror(200802213);
                        end;
-                   etStaticMethodResult, etStaticMethodClass,
-                   etVirtualMethodResult, etVirtualMethodClass:
+                   etStaticMethodResult,
+                   etVirtualMethodResult:
                      if is_interface(tobjectdef(resultdef)) then
                        begin
                          { TODO: generating a call to TObject.GetInterface instead could yield
@@ -4733,9 +4730,6 @@ implementation
                            tprocsym(tpropertysym(implintf.implementsgetter).propaccesslist[palt_read].firstsym^.sym).owner,
                            left,[],nil);
                          addsymref(tpropertysym(implintf.implementsgetter).propaccesslist[palt_read].firstsym^.sym);
-                         { if it is a class, process it further in a similar way }
-                         if not is_interface(result.resultdef) then
-                           inserttypeconv(result, resultdef);
                          left:=nil;
                        end
                      else if is_class(tobjectdef(resultdef)) then
@@ -4744,6 +4738,8 @@ implementation
                        end
                      else
                        internalerror(200802231);
+                   else
+                     internalerror(2026122701);
                  end;
                  break;
                end;

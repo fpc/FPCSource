@@ -15,6 +15,7 @@ type
 var
   o1 : to1;
   i1,i2 : IInterface;
+  d : TInterfacedObject;
 begin
   o1:=to1.create;
   o1.fi:=TInterfacedObject.Create;
@@ -25,6 +26,7 @@ begin
   if i2=nil then
     halt(1);
   writeln('setting o1.fi to nil');
+  d:=o1.fi;
   o1.fi:=nil;
   writeln('o1.fi niled');
   try
@@ -33,6 +35,9 @@ begin
     if i2=nil then
       halt(1);
   except
+    { restore the delegate, so that i1 can be released }
+    o1.fi:=d;
+    i1:=nil;
     o1.free;
     writeln('ok');
     halt(0);

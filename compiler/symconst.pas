@@ -518,6 +518,8 @@ type
   tskpara_interface_wrapper = record
     pd: pointer;
     offset: longint;
+    { see TImplementedInterface.DelegatePaths }
+    delegatepath: ansistring;
   end;
   pskpara_interface_wrapper = ^tskpara_interface_wrapper;
 

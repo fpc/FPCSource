@@ -14,6 +14,7 @@ type
 var
   o1 : to1;
   i1,i2 : IInterface;
+  d : TInterfacedObject;
 begin
   o1:=to1.create;
   o1.fi:=TInterfacedObject.Create;
@@ -24,6 +25,7 @@ begin
   if i2=nil then
     halt(1);
   writeln('setting o1.fi to nil');
+  d:=o1.fi;
   o1.fi:=nil;
   o1.free;
   try
@@ -31,9 +33,11 @@ begin
     if i2=nil then
       halt(1);
   except
+    { i1 references the freed o1, so it cannot be released anymore:
+      clear it and release the reference to the delegate it holds manually }
+    pointer(i1):=nil;
+    IInterface(d)._Release;
     writeln('ok');
- pointer(i1):=nil;
-
     halt(0);
   end;
   halt(1)

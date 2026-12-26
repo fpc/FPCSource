@@ -446,6 +446,9 @@ interface
          VtblImplIntf : TImplementedInterface;
          NameMappings : TFPHashList;
          ProcDefs     : TFPObjectList;
+         { qualifiers to call the corresponding ProcDefs which are methods of
+           a delegate, e.g. 'self.&Prop.', otherwise empty }
+         DelegatePaths : array of ansistring;
          ImplementsGetter :  tsym;
          ImplementsGetterDeref : tderef;
          ImplementsField : tsym;
@@ -457,7 +460,7 @@ interface
          procedure deref;
          procedure AddMapping(const origname, newname: string);
          function  GetMapping(const origname: string):string;
-         procedure AddImplProc(pd:tprocdef);
+         procedure AddImplProc(pd:tprocdef;const delegatepath:ansistring);
          function  IsImplMergePossible(MergingIntf:TImplementedInterface;out weight: longint): boolean;
          property  IOffset: longint read GetIOffset write fIOffset;
        end;
@@ -9394,7 +9397,7 @@ implementation
     function TImplementedInterface.GetIOffset: longint;
       begin
         if (fIOffset=-1) and
-           (IType in [etFieldValue,etFieldValueClass]) then
+           (IType=etFieldValue) then
           result:=tfieldvarsym(ImplementsField).fieldoffset
         else
           result:=fIOffset;
@@ -9485,7 +9488,7 @@ implementation
       end;
 
 
-    procedure TImplementedInterface.AddImplProc(pd:tprocdef);
+    procedure TImplementedInterface.AddImplProc(pd:tprocdef;const delegatepath:ansistring);
       begin
         if not assigned(procdefs) then
           procdefs:=TFPObjectList.Create(false);
@@ -9493,6 +9496,8 @@ implementation
         { interfaces can declare methods with the same name  }
         { and all of these get their own VMT entry           }
         procdefs.Add(pd);
+        setlength(DelegatePaths,procdefs.count);
+        DelegatePaths[procdefs.count-1]:=delegatepath;
       end;
 
 
@@ -9502,7 +9507,7 @@ implementation
       begin
         result:=false;
         { interfaces being implemented through delegation are not mergeable (FK) }
-        if (IType<>etStandard) or (MergingIntf.IType<>etStandard) or not(assigned(ProcDefs)) or not(assigned(MergingIntf.ProcDefs)) then
+        if assigned(ImplementsGetter) or assigned(MergingIntf.ImplementsGetter) or not(assigned(ProcDefs)) or not(assigned(MergingIntf.ProcDefs)) then
           exit;
         weight:=0;
         { empty interface is mergeable }
@@ -9558,6 +9563,7 @@ implementation
             for i:=0 to ProcDefs.Count-1 do
               Result.ProcDefs.add(tprocdef(procdefs[i]).getcopy);
           end;
+        result.DelegatePaths:=copy(DelegatePaths);
         result.ImplementsGetter:=ImplementsGetter;
         result.ImplementsGetterDeref.reset;
         result.ImplementsField:=ImplementsField;

@@ -124,6 +124,19 @@ begin
   writeln('  When delegating by ', by, ', Classname=', S);
 end;
 
+{ the temp. interface used by as is released at the end of the routine, this must
+  happen before the object is freed: an interface delegated to a class-type
+  property is implemented by the object itself }
+procedure ObjectAsTest(C: TInterfacedObject; out I: ITest);
+begin
+  I := C as ITest;
+end;
+
+procedure UnknownAsTest(const U: IUnknown; out I: ITest);
+begin
+  I := U as ITest;
+end;
+
 var
   T: Integer;
   C: TInterfacedObject;
@@ -237,7 +250,7 @@ begin
   for T := 0 to High(tests) do
   begin
     C := tests[T].c.Create;
-    I := C as ITest;
+    ObjectAsTest(C, I);
     if I<>nil then
     begin
       if I is TImpl then
@@ -259,7 +272,7 @@ begin
   for T := 0 to High(tests) do
   begin
     C := tests[T].c.Create;
-    I := C as ITest;
+    ObjectAsTest(C, I);
     if I<>nil then
       succ(tests[T].by, I.GetRefCount)
     else
@@ -275,7 +288,7 @@ begin
     P := nil;
     if C.GetInterfaceWeak(IUnknown, P) then
     begin
-      I := IUnknown(P) as ITest;
+      UnknownAsTest(IUnknown(P), I);
       if I<>nil then
         succ(tests[T].by, I.GetRefCount)
       else
@@ -291,7 +304,7 @@ begin
   for T := 0 to High(tests) do
   begin
     C := tests[T].c.Create;
-    I := C as ITest;
+    ObjectAsTest(C, I);
     if I<>nil then
     begin
       O := I as TImpl;

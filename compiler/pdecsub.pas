@@ -967,8 +967,9 @@ implementation
                    (IInterface is one of IUnknown), and a generic or specialized
                    one by a name other than its def's }
                  sp:=ImplIntf.IntfDef.symtable.name^;
-               { must be a directly implemented interface }
-               if Assigned(ImplIntf.ImplementsGetter) then
+               { must be a directly implemented interface or an interface
+                 delegated to a class-type property }
+               if ImplIntf.IType<>etStandard then
                  Message2(parser_e_implements_no_mapping,ImplIntf.IntfDef.typename,astruct.objrealname^);
                consume(_ID);
                { Create unique name <interface>.<method> }

@@ -33,12 +33,13 @@ begin
   writeln('i2 queried the first time');
   if i2=nil then
     halt(1);
+  { i1 is implemented by o1, which calls o1.fi.fi, so release it before }
+  i1 := nil;
   writeln('releasing and setting o1.fi to nil');
   o1.fi.free;
   o1.fi:=nil;
 
   o1.free;
-  i1 := nil;
   i2 := nil;
 
   writeln('ok');
