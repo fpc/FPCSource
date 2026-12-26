@@ -3516,10 +3516,12 @@ const
                   result:=maybe_convert_to_insert;
                   if assigned(result) then
                     exit;
-                  if not(is_dynamic_array(ld)) then
+                  { convert also if both operands are dynamic arrays: the concat
+                    helpers copy the raw data, so the element types must match }
+                  if is_dynamic_array(ld) then
+                    inserttypeconv(right,ld)
+                  else
                     inserttypeconv(left,rd);
-                  if not(is_dynamic_array(rd)) then
-                    inserttypeconv(right,ld);
                 end;
            end
 
