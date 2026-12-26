@@ -142,6 +142,11 @@ begin
       if (PtrUInt(aEntry)>=lFirst) and
          (PtrUInt(aEntry)-lFirst<PtrUInt(lRes^.Count)*SizeOf(TExceptReserveSlot)) then
         begin
+{$if not defined(CPUI386) and not defined(CPUX86_64)}
+          // This thread has to be done with the entry before another one can take it.
+          // On x86 the exchange orders all memory accesses.
+          ReadWriteBarrier;
+{$endif}
           InterlockedExchange(PExceptReserveSlot(aEntry)^.InUse,0);
           exit;
         end;
