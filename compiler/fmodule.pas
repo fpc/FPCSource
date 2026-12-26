@@ -292,6 +292,10 @@ interface
         { this contains a list of all units (tmodule) that are waiting for this unit to be
           finished }
         waitingunits: tfpobjectlist;
+        { units whose generics were specialized in this unit (when compiled from
+          sources): the method bodies are generated when this unit is finished, so
+          it has to wait again if such a unit is recompiled before that }
+        genericunits: tfpobjectlist;
 
         finishstate: pointer;
         specializestate : pointer;
@@ -322,6 +326,7 @@ interface
         procedure removedependency(callermodule:tmodule);
         function hasdependency(callermodule:tmodule): boolean;
         procedure flagdependent(resetunit: tmodule=nil);
+        procedure wait_again_for_generics_of(resetunit: tmodule);
         function find_used_unit_compiling: tmodule; // find a used module compiling/loading, even indirect
         class procedure increase_cycle_stamp;
         procedure disconnect_depending_modules; virtual;
@@ -703,6 +708,7 @@ implementation
         pendingspecializations:=tfphashobjectlist.create(false);
         waitingforunit:=tfpobjectlist.create(false);
         waitingunits:=tfpobjectlist.create(false);
+        genericunits:=tfpobjectlist.create(false);
         used_rtti_attrs:=tfpobjectlist.create(false);
         globalsymtable:=nil;
         localsymtable:=nil;
@@ -825,6 +831,8 @@ implementation
         waitingforunit := nil;
         waitingunits.free;
         waitingunits := nil;
+        genericunits.free;
+        genericunits := nil;
         used_rtti_attrs.free;
         used_rtti_attrs := nil;
         stringdispose(asmprefix);
@@ -1054,6 +1062,7 @@ implementation
            end;
         waitingforunit.free;
         waitingforunit:=tfpobjectlist.create(false);
+        genericunits.clear;
         linkunitofiles.Free;
         linkunitofiles:=TLinkContainer.Create;
         linkunitstaticlibs.Free;
@@ -1179,6 +1188,21 @@ implementation
         Result:=false;
       end;
 
+    procedure tmodule.wait_again_for_generics_of(resetunit: tmodule);
+      begin
+        { resetunit is going to be compiled again: until its implementation is
+          parsed there are no bodies for the methods of its generics }
+        if fromppu or
+            not (state in [ms_compile..ms_compiling_waitfinish]) or
+            (pendingspecializations.count=0) or
+            (genericunits.indexof(resetunit)<0) then
+          exit;
+        if waitingforunit.indexof(resetunit)<0 then
+          waitingforunit.add(resetunit);
+        if resetunit.waitingunits.indexof(self)<0 then
+          resetunit.waitingunits.add(self);
+      end;
+
     procedure tmodule.flagdependent(resetunit: tmodule);
       var
         dm : tdependent_unit;
@@ -1194,7 +1218,10 @@ implementation
           m:=dm.u;
           { the defs of resetunit are freed, whatever the state of m and whether m is flagged for reload }
           if assigned(resetunit) then
-            m.forget_helpers_of(resetunit);
+            begin
+              m.forget_helpers_of(resetunit);
+              m.wait_again_for_generics_of(resetunit);
+            end;
           if m.state in [ms_compiled,ms_processed] then
           begin
             { Inconsistency: ms_compiled must only be set when all depending units (even indirect)

@@ -110,6 +110,7 @@ type
     procedure TestCycleHelperReadd1; // prg->u6->u1 (interface uses u0), u0 (implementation uses u1 and u4) declares a class...
     procedure TestCycle_ErrorAfterReset; // prg->u7->u1, a unit waiting to be finished is recompiled and the recompile stops with an error
     procedure TestCycle_PendingSpecialization; // prg->u7->u0, units with pending specializations of generics of a recompiled unit are reloaded
+    procedure TestCycle_GenericUnitRecompiledTwice; // prg->u8->u6->u0, a unit waiting for the generic bodies of a unit which is recompiled again
     procedure TestCycle_ReloadDebugInfo; // prg->u7->u0, debug info of a reloaded unit: local vars with types of a recompiled unit
   end;
 
@@ -1542,6 +1543,32 @@ begin
   UnitPath:=Dir+';'+Dir+PathDelim+'src2';
   MainSrc:=Dir+PathDelim+'cycle_reload_spec2_u6.pas';
   ExtraOption:='-O2';
+  Compile;
+end;
+
+procedure TTestRecompile.TestCycle_GenericUnitRecompiledTwice;
+// Any CPU, no options. After the first compile the interface of u0 is changed (TR0 becomes packed). u4
+// specializes the generic TG2 of u2; in the rebuild it waits for the implementation of u2, is released when u2
+// has been compiled and then u2 is recompiled once more, before u4 is finished. u4 did not wait again, so the
+// body of the method TG2<integer>.Id was not available when u4 was finished: it was silently left out and
+// linking failed (undefined reference). The units without code are needed for the order of the compilation.
+var
+  Dir: String;
+begin
+  Dir:='cycle_generic_wait1';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'cycle_generic_wait1_prg.pas';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'cycle_generic_wait1_u0.pas',
+    Dir+PathDelim+'src2'+PathDelim+'cycle_generic_wait1_u0.pas');
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+
+  Step:='Compile after the change of u0';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
   Compile;
 end;
 
