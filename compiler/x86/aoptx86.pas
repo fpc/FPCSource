@@ -3790,7 +3790,8 @@ unit aoptx86;
                                     S_Q: NewSize := S_BQ;
 {$endif x86_64}
                                     else
-                                      InternalError(2018011510);
+                                      { an "and" of the same size changes nothing }
+                                      NewSize := S_NO;
                                   end;
                                 end
                               else
@@ -3815,7 +3816,8 @@ unit aoptx86;
                                     S_Q: NewSize := S_WQ;
 {$endif x86_64}
                                     else
-                                      InternalError(2018011511);
+                                      { an "and" of the same size changes nothing }
+                                      NewSize := S_NO;
                                   end;
                                 end
                               else
