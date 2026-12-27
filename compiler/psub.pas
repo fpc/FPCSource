@@ -43,6 +43,7 @@ interface
         procedure setup_tempgen;
         procedure TransformNodeTree;
         procedure convert_captured_syms;
+        procedure generate_code_tree_internal;
       public
         { code for the subroutine as tree }
         code : tnode;
@@ -1518,7 +1519,7 @@ implementation
       end;
 {$endif DEBUG_NODE_XML}
 
-    procedure tcgprocinfo.generate_code_tree;
+    procedure tcgprocinfo.generate_code_tree_internal;
       var
         hpi : tcgprocinfo;
       begin
@@ -1533,10 +1534,19 @@ implementation
         while assigned(hpi) do
           begin
             if not (df_generic in hpi.procdef.defoptions) then
-              hpi.generate_code_tree;
+              hpi.generate_code_tree_internal;
             hpi:=tcgprocinfo(hpi.next);
           end;
         resetprocdef;
+      end;
+
+
+    procedure tcgprocinfo.generate_code_tree;
+      begin
+        { convert all load nodes that might have been captured by a
+          capture object }
+        convert_captured_syms;
+        generate_code_tree_internal;
       end;
 
 
@@ -2396,7 +2406,11 @@ implementation
          { parse the code ... }
          code:=block(current_module.islibrary);
 
-         postprocess_capturer(self);
+         { the finalization can still add to the capturer it shares with the
+           initialization }
+         if not (procdef.proctypeoption in [potype_unitinit,potype_proginit]) or
+             (current_scanner.token<>_FINALIZATION) then
+           postprocess_capturer(self);
 
          if recordtokens then
            begin
@@ -2579,9 +2593,6 @@ implementation
                 { also generate the bodies for all previously done
                   specializations so that we might inline them }
                 generate_specialization_procs;
-                { convert all load nodes that might have been captured by a
-                  capture object }
-                tcgprocinfo(current_procinfo).convert_captured_syms;
                 tcgprocinfo(current_procinfo).generate_code_tree;
               end;
           end;

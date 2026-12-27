@@ -469,6 +469,16 @@ implementation
               st:=pd.localst;
           end;
 
+          { the finalization shares the symtable with the initialization, so it
+            uses the capturer that is created there, if any; it only runs if the
+            initialization has run, thus the instance exists }
+          if pd.proctypeoption=potype_unitfinalize then
+            begin
+              result:=tsym(st.find(capturer_var_name));
+              if assigned(result) then
+                exit;
+            end;
+
           def:=cobjectdef.create(odt_class,name,parent,false);
           include(def.objectoptions,oo_is_capturer);
           typesym:=ctypesym.create(name,def);
@@ -1559,7 +1569,13 @@ implementation
     var
       def: tobjectdef;
     begin
-      if not ctx.procdef.has_capturer then
+      if ctx.procdef.proctypeoption=potype_unitfinalize then
+        begin
+          { this can also be the capturer of the initialization }
+          if not assigned(ctx.procdef.owner.find(capturer_var_name)) then
+            exit;
+        end
+      else if not ctx.procdef.has_capturer then
         exit;
 
       def:=tobjectdef(get_capturer(ctx.procdef).vardef);
