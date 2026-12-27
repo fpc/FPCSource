@@ -101,6 +101,10 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
+        <Filename Value="utcwidestrutils.pp"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
         <Filename Value="tests.rtti.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit>
