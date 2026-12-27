@@ -77,6 +77,23 @@ begin
   P^.U32 := LongWord(QWord(P^.U32) shr 4);
 end;
 
+{ sar }
+
+procedure SarS8(P: PRec); noinline;
+begin
+  P^.S8 := SarLongint(P^.S8, 1);
+end;
+
+procedure SarU8(P: PRec); noinline;
+begin
+  P^.U8 := SarLongint(P^.U8, 1);
+end;
+
+procedure SarU16(P: PRec); noinline;
+begin
+  P^.U16 := SarLongint(P^.U16, 3);
+end;
+
 { shl }
 
 procedure ShlS8(P: PRec; Count: Byte); noinline;
@@ -151,6 +168,16 @@ begin
   R.U32 := $80000000;
   ShrU32(@R);
   Check('shr 4, LongWord as QWord', R.U32, $08000000);
+
+  R.S8 := -50;
+  SarS8(@R);
+  Check('sar 1, ShortInt', R.S8, -25);
+  R.U8 := 200;
+  SarU8(@R);
+  Check('sar 1, Byte', R.U8, 100);
+  R.U16 := 50000;
+  SarU16(@R);
+  Check('sar 3, Word', R.U16, 6250);
 
   R.S8 := 3;
   ShlS8(@R, 6);

@@ -196,6 +196,8 @@ unit aoptx86;
         class function IsExitCode(p : tai) : boolean; static;
         class function isFoldableArithOp(hp1 : taicpu; reg : tregister) : boolean; static;
         class procedure ChangeArithmeticOpSize(const p: taicpu; const NewSize: topsize); static;
+        { lets the arithmetic instruction p work directly on the destination of movp }
+        class procedure RetargetArithmeticOp(const p, movp: taicpu); static;
         class function IsShrMovZFoldable(shr_size, movz_size: topsize; Shift: TCGInt): Boolean; static;
         procedure RemoveLastDeallocForFuncRes(p : tai);
 
@@ -2436,6 +2438,17 @@ unit aoptx86;
           (NewBitSize<=63) then
           p.oper[0]^.val:=p.oper[0]^.val and ((qword(1) shl NewBitSize)-1);
         p.changeopsize(NewSize);
+      end;
+
+
+    class procedure TX86AsmOptimizer.RetargetArithmeticOp(const p, movp: taicpu);
+      begin
+        ChangeArithmeticOpSize(p,movp.opsize);
+        p.loadoper(p.ops-1,movp.oper[1]^);
+        { the count of a shift is always in %cl }
+        if (p.ops=2) and (p.oper[0]^.typ=top_reg) and
+          not(MatchInstruction(p,A_SHL,A_SHR,A_SAR,[])) then
+          setsubreg(p.oper[0]^.reg,getsubreg(movp.oper[0]^.reg));
       end;
 
 
@@ -5712,6 +5725,10 @@ unit aoptx86;
           MatchInstruction(hp2,A_MOV,[]) and
           (SuperRegistersEqual(taicpu(hp2).oper[0]^.reg,taicpu(p).oper[1]^.reg)) and
           (topsize2memsize[taicpu(hp1).opsize]>=topsize2memsize[taicpu(hp2).opsize]) and
+          { opsize matters for shifts, we could probably work around this, but it is not worth the effort }
+          ((topsize2memsize[taicpu(hp1).opsize]=topsize2memsize[taicpu(hp2).opsize]) or
+           not(MatchInstruction(hp1,A_SHL,A_SHR,A_SAR,[]))
+          ) and
           (
             IsFoldableArithOp(taicpu(hp1), taicpu(p).oper[1]^.reg)
 {$ifdef x86_64}
@@ -5724,13 +5741,7 @@ unit aoptx86;
           ) then
           begin
             if OpsEqual(taicpu(hp2).oper[1]^, taicpu(p).oper[0]^) and
-              (taicpu(hp2).oper[0]^.typ=top_reg) and
-              { a shift in a smaller size can give other bits: shr and sar need the
-                upper ones, and shl uses 6 bits of the count only for 64 bits }
-              ((topsize2memsize[taicpu(hp1).opsize]<=topsize2memsize[taicpu(hp2).opsize]) or
-               ((taicpu(hp1).opcode<>A_SHR) and (taicpu(hp1).opcode<>A_SAR) and
-                ((taicpu(hp1).opcode<>A_SHL) or (topsize2memsize[taicpu(hp1).opsize]<64)))
-              ) then
+              (taicpu(hp2).oper[0]^.typ=top_reg) then
               { change   movsX/movzX    reg/ref, reg2
                          add/sub/or/... reg3/$const, reg2
                          mov            reg2 reg/ref
@@ -5756,32 +5767,13 @@ unit aoptx86;
                           debug_op2str(taicpu(p).opcode)+debug_opsize2str(taicpu(p).opsize)+' '+
                           debug_op2str(taicpu(hp1).opcode)+debug_opsize2str(taicpu(hp1).opsize)+' '+
                           debug_op2str(taicpu(hp2).opcode)+debug_opsize2str(taicpu(hp2).opsize)+')',p);
-                    ChangeArithmeticOpSize(taicpu(hp1),taicpu(hp2).opsize);
                     {
                       ->
                         movswl  %si,%eax        movswl  %si,%eax      p
                         decw    %si             addw    %dx,%si       hp1
                         movw    %ax,%si         movw    %ax,%si       hp2
                     }
-                    case taicpu(hp1).ops of
-                      1:
-                        begin
-                          taicpu(hp1).loadoper(0, taicpu(hp2).oper[1]^);
-                          if taicpu(hp1).oper[0]^.typ=top_reg then
-                            setsubreg(taicpu(hp1).oper[0]^.reg,getsubreg(taicpu(hp2).oper[0]^.reg));
-                        end;
-                      2:
-                        begin
-                          taicpu(hp1).loadoper(1, taicpu(hp2).oper[1]^);
-                          if (taicpu(hp1).oper[0]^.typ=top_reg) and
-                            (taicpu(hp1).opcode<>A_SHL) and
-                            (taicpu(hp1).opcode<>A_SHR) and
-                            (taicpu(hp1).opcode<>A_SAR) then
-                            setsubreg(taicpu(hp1).oper[0]^.reg,getsubreg(taicpu(hp2).oper[0]^.reg));
-                        end;
-                      else
-                        internalerror(2008042701);
-                    end;
+                    RetargetArithmeticOp(taicpu(hp1),taicpu(hp2));
                     {
                       ->
                         decw    %si             addw    %dx,%si       p
@@ -5794,10 +5786,6 @@ unit aoptx86;
               end;
             if MatchOpType(taicpu(hp2),top_reg,top_reg) and
               not(SuperRegistersEqual(taicpu(hp1).oper[0]^.reg,taicpu(hp2).oper[1]^.reg)) and
-              ((topsize2memsize[taicpu(hp1).opsize]<= topsize2memsize[taicpu(hp2).opsize]) or
-               { opsize matters for these opcodes, we could probably work around this, but it is not worth the effort }
-               ((taicpu(hp1).opcode<>A_SHL) and (taicpu(hp1).opcode<>A_SHR) and (taicpu(hp1).opcode<>A_SAR))
-              ) and
               { if ref contains a symbol, we cannot change its size to a smaller size }
               ((taicpu(p).oper[0]^.typ<>top_ref) or (taicpu(p).oper[0]^.ref^.symbol=nil) or
                (topsize2memsize[taicpu(p).opsize]<=topsize2memsize[taicpu(hp2).opsize])
@@ -5855,7 +5843,6 @@ unit aoptx86;
                       end;
 {$endif x86_64}
 
-                    ChangeArithmeticOpSize(taicpu(hp1),taicpu(hp2).opsize);
                     taicpu(p).changeopsize(taicpu(hp2).opsize);
                     if taicpu(p).oper[0]^.typ=top_reg then
                       setsubreg(taicpu(p).oper[0]^.reg,getsubreg(taicpu(hp2).oper[0]^.reg));
@@ -5867,25 +5854,7 @@ unit aoptx86;
                         decw    %si             addw    %dx,%si       hp1
                         movw    %ax,%si         movw    %ax,%si       hp2
                     }
-                    case taicpu(hp1).ops of
-                      1:
-                        begin
-                          taicpu(hp1).loadoper(0, taicpu(hp2).oper[1]^);
-                          if taicpu(hp1).oper[0]^.typ=top_reg then
-                            setsubreg(taicpu(hp1).oper[0]^.reg,getsubreg(taicpu(hp2).oper[0]^.reg));
-                        end;
-                      2:
-                        begin
-                          taicpu(hp1).loadoper(1, taicpu(hp2).oper[1]^);
-                          if (taicpu(hp1).oper[0]^.typ=top_reg) and
-                            (taicpu(hp1).opcode<>A_SHL) and
-                            (taicpu(hp1).opcode<>A_SHR) and
-                            (taicpu(hp1).opcode<>A_SAR) then
-                            setsubreg(taicpu(hp1).oper[0]^.reg,getsubreg(taicpu(hp2).oper[0]^.reg));
-                        end;
-                      else
-                        internalerror(2018111801);
-                    end;
+                    RetargetArithmeticOp(taicpu(hp1),taicpu(hp2));
                     {
                       ->
                         decw    %si             addw    %dx,%si       p
@@ -16171,29 +16140,13 @@ unit aoptx86;
                 decw    %eax            addw    %edx,%eax     hp1
                 movw    %ax,%si         movw    %ax,%si       hp2
             }
-            ChangeArithmeticOpSize(taicpu(hp1),taicpu(hp2).opsize);
             {
               ->
                 movswl  %si,%eax        movswl  %si,%eax      p
                 decw    %si             addw    %dx,%si       hp1
                 movw    %ax,%si         movw    %ax,%si       hp2
             }
-            case taicpu(hp1).ops of
-              1:
-               taicpu(hp1).loadoper(0,taicpu(hp2).oper[1]^);
-              2:
-                begin
-                  taicpu(hp1).loadoper(1,taicpu(hp2).oper[1]^);
-                  { the count of a shift is always in %cl }
-                  if (taicpu(hp1).oper[0]^.typ = top_reg) and
-                    (taicpu(hp1).opcode<>A_SHL) and
-                    (taicpu(hp1).opcode<>A_SHR) and
-                    (taicpu(hp1).opcode<>A_SAR) then
-                    setsubreg(taicpu(hp1).oper[0]^.reg,getsubreg(taicpu(hp2).oper[0]^.reg));
-                end;
-              else
-                internalerror(2008042702);
-            end;
+            RetargetArithmeticOp(taicpu(hp1),taicpu(hp2));
             {
               ->
                 decw    %si             addw    %dx,%si       p
