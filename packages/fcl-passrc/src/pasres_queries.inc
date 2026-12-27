@@ -2587,7 +2587,12 @@ begin
           and (ResolveAliasType(TPasType(ResolvedEl.IdentEl)) is TPasSetType) then
         ParamsResolved[i]:=TPasType(ResolvedEl.IdentEl)
       else
-        ParamsResolved[i]:=ResolvedEl.LoTypeEl;
+        begin
+        ParamsResolved[i]:=ResolveSimpleAliasType(ResolvedEl.HiTypeEl);
+        // only "type X" is a type of its own
+        if not (ParamsResolved[i] is TPasTypeAliasType) then
+          ParamsResolved[i]:=ResolvedEl.LoTypeEl;
+        end;
       ConstExprsResolved[i]:=nil;
       if ParamsResolved[i]<>TPasType(GenericTemplateList[i]) then
         IsSelf:=false;
@@ -2665,7 +2670,13 @@ begin
         // twice), a still-unbound TEMPLATE parameter, a type declared INSIDE a
         // generic (generics.collections' `PT = ^T`, one per specialization), and
         // a specialized type itself.
-        if not IsSameType(Item.Params[j],ParamsResolved[j],prraAlias) then
+        if (Item.Params[j] is TPasTypeAliasType)
+            or (ParamsResolved[j] is TPasTypeAliasType) then
+          begin
+          if Item.Params[j]<>ParamsResolved[j] then
+            break;
+          end
+        else if not IsSameType(Item.Params[j],ParamsResolved[j],prraAlias) then
           begin
           if (Item.Params[j].Name<>'') and (ParamsResolved[j].Name<>'')
               and (Item.Params[j].Parent is TPasSection)
@@ -4226,6 +4237,11 @@ function TPasResolver.CheckClassIsClass(SrcType, DestType: TPasType): integer;
     DestParams:=DestSpecializedFromItem.Params;
     for i:=0 to length(SrcParams)-1 do
       begin
+      if ((SrcParams[i] is TPasTypeAliasType) or (DestParams[i] is TPasTypeAliasType))
+          and (SrcParams[i]<>DestParams[i])
+          and not (SrcParams[i] is TPasGenericTemplateType)
+          and not (DestParams[i] is TPasGenericTemplateType) then
+        exit(false);
       SrcParam:=ResolveAliasType(SrcParams[i]);
       DestParam:=ResolveAliasType(DestParams[i]);
       if (SrcParam is TPasGenericTemplateType)

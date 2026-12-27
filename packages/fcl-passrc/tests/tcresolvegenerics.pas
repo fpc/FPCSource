@@ -2223,24 +2223,25 @@ end;
 
 procedure TTestResolveGenerics.TestGen_Class_TypeAliasAssignFail;
 begin
-  exit;
-
   StartProgram(false);
   Add([
   '{$mode objfpc}',
   'type',
   '  TDate = type double;',
+  '  TReal = double;',
   '  TObject = class end;',
   '  generic TBird<T> = class',
   '  end;',
   'var',
   '  a: specialize TBird<double>;',
   '  b: specialize TBird<TDate>;',
+  '  c: specialize TBird<TReal>;',
   'begin',
+  '  a:=c;',
   '  a:=b;',
   '']);
-  CheckResolverException('Incompatible types: got  expected',
-    nGenericsWithoutSpecializationAsType);
+  CheckResolverException('Incompatible types: got "TBird<afile.TDate>" expected "TBird<System.Double>"',
+    nIncompatibleTypesGotExpected);
 end;
 
 procedure TTestResolveGenerics.TestGen_ExtClass_Array;
