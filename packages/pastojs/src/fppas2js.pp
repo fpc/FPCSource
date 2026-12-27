@@ -16893,8 +16893,6 @@ begin
     // add parameter: ancestor
     if Ancestor=nil then
       AncestorPath:='null'
-    else if AncestorIsExternal then
-      AncestorPath:=TPasClassType(Ancestor).ExternalName
     else
       AncestorPath:=CreateReferencePath(Ancestor,AContext,rpkPathAndName);
     Call.AddArg(CreatePrimitiveDotExpr(AncestorPath,El));
@@ -27065,8 +27063,9 @@ var
     if (ClassOrRec.ClassType=TPasClassType) and TPasClassType(ClassOrRec).IsExternal then
       repeat
         Prepend(Path,TPasClassType(ClassOrRec).ExternalName);
-        if ClassOrRec.Parent.ClassType=TPasClassType then
-          ClassOrRec := ClassOrRec.Parent as TPasClassType
+        if (ClassOrRec.Parent.ClassType=TPasClassType)
+            and TPasClassType(ClassOrRec.Parent).IsExternal then
+          ClassOrRec := TPasClassType(ClassOrRec.Parent)
         else
           break;
       until false
@@ -27292,9 +27291,7 @@ begin
   else if (ElClass=TPasClassType) and TPasClassType(El).IsExternal then
     begin
     // an external class -> use the literal
-    Result:=TPasClassType(El).ExternalName;
-    if El.Parent is TPasMembersType then
-      PrependClassOrRecName(Result,TPasMembersType(El.Parent));
+    PrependClassOrRecName(Result,TPasClassType(El));
     exit;
     end
   else if NeedsWithExpr then

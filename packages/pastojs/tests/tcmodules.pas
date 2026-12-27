@@ -743,6 +743,7 @@ type
     Procedure TestExternalClass_ForInJSArray;
     Procedure TestExternalClass_IncompatibleArgDuplicateIdentifier;
     Procedure TestExternalClass_NestedConstructor;
+    Procedure TestExternalClass_NestedAncestor;
 
     // class interfaces
     Procedure TestClassInterface_Corba;
@@ -22988,6 +22989,95 @@ begin
     '$mod.w = new $with1();',
     '$mod.w = new Object.Bird.Wing.Create();',
     '$mod.w = new Object.Bird.Wing.Create(31);',
+    '']));
+end;
+
+procedure TTestModule.TestExternalClass_NestedAncestor;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch externalclass}',
+  'type',
+  '  TObject = class',
+  '  end;',
+  '  TExtA = class external name ''ExtA''',
+  '    type TExtB = class external name ''ExtB''',
+  '      type TExtC = class external name ''ExtC''',
+  '        procedure DoIt;',
+  '      end;',
+  '    end;',
+  '  end;',
+  '  TAliasC = TExtA.TExtB.TExtC;',
+  '  TOuter = class',
+  '    type TExtD = class external name ''ExtD''',
+  '      type TExtE = class external name ''ExtE''',
+  '        procedure DoIt;',
+  '      end;',
+  '    end;',
+  '  end;',
+  '  TBird = class(TExtA.TExtB.TExtC)',
+  '    procedure Fly;',
+  '  end;',
+  '  TEagle = class(TAliasC)',
+  '  end;',
+  '  TAnt = class(TOuter.TExtD)',
+  '  end;',
+  '  TBee = class(TOuter.TExtD.TExtE)',
+  '    procedure Fly;',
+  '  end;',
+  'procedure TBird.Fly;',
+  'begin',
+  '  inherited DoIt;',
+  'end;',
+  'procedure TBee.Fly;',
+  'begin',
+  '  inherited DoIt;',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestExternalClass_NestedAncestor',
+    LinesToStr([ // statements
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TOuter", this.TObject, function () {',
+    '});',
+    'rtl.createClassExt(this, "TBird", ExtA.ExtB.ExtC, "", function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.Fly = function () {',
+    '    ExtA.ExtB.ExtC.DoIt.call(this);',
+    '  };',
+    '});',
+    'rtl.createClassExt(this, "TEagle", ExtA.ExtB.ExtC, "", function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'rtl.createClassExt(this, "TAnt", ExtD, "", function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'rtl.createClassExt(this, "TBee", ExtD.ExtE, "", function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.Fly = function () {',
+    '    ExtD.ExtE.DoIt.call(this);',
+    '  };',
+    '});',
+    '']),
+    LinesToStr([ // $mod.$main
     '']));
 end;
 
