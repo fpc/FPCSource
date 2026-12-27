@@ -2267,6 +2267,16 @@ function declocked(var l:int64):boolean;
 {$endif FPC_SYSTEM_HAS_DECLOCKED_INT64}
 
 
+{ Called where a reference count that was read without a lock is 1. Other threads may just
+  have given up their references: what they wrote before has to be visible from here on. }
+procedure acquire_unique_ref;{$ifdef SYSTEMINLINE}inline;{$endif}
+  begin
+{$ifdef CPUAARCH64}
+    ReadBarrier;
+{$endif CPUAARCH64}
+  end;
+
+
 {$ifdef CPU16}
 {$ifndef FPC_SYSTEM_HAS_INCLOCKED_SMALLINT}
 procedure inclocked(var l:smallint);

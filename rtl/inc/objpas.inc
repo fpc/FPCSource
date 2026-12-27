@@ -1462,7 +1462,10 @@ end;
                exit;
            end
          else
-           _Release:=0; { Work non-atomically in the common case of refcount = 1 (typical state for the last owner... which is often the only owner). }
+           begin
+             _Release:=0; { Work non-atomically in the common case of refcount = 1 (typical state for the last owner... which is often the only owner). }
+             acquire_unique_ref;
+           end;
          frefcount:=-1; { Prevent recursive _Release from destroying twice (bug 32168). }
          self.destroy;
       end;

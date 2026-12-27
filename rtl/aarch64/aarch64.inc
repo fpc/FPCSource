@@ -275,7 +275,11 @@ Function Sptr : Pointer;assembler; nostackframe;
                              Multithreading
 ****************************************************************************}
 
-{ perform a thread-safe inc/dec }
+{ perform a thread-safe inc/dec
+
+  A decrement acquires and releases: the thread that gives up the last reference to an
+  object sees everything the other threads have written to it before they gave up theirs.
+  An increment needs no order. }
 
 {$define FPC_SYSTEM_HAS_DECLOCKED_LONGINT}
 function declocked(var l : longint) : boolean;assembler;nostackframe;
@@ -284,14 +288,14 @@ function declocked(var l : longint) : boolean;assembler;nostackframe;
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
     mov    w1,#-1
-    ldadd  w1,w2,[x0]
+    ldaddal w1,w2,[x0]
     adds   w2,w2,w1
     cset   w0,eq
   {$else CPUAARCH64_HAS_LSE}
   .LDecLockedLoop:
-    ldxr   w1,[x0]
+    ldaxr  w1,[x0]
     subs   w1,w1,#1
-    stxr   w2,w1,[x0]
+    stlxr  w2,w1,[x0]
     cbnz   w2,.LDecLockedLoop
     cset   w0, eq
   {$endif CPUAARCH64_HAS_LSE}
@@ -320,14 +324,14 @@ function declocked(var l : int64) : boolean;assembler;nostackframe;
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
     mov    x1,#-1
-    ldadd  x1,x2,[x0]
+    ldaddal x1,x2,[x0]
     adds   x2,x2,x1
     cset   w0,eq
    {$else CPUAARCH64_HAS_LSE}
   .LDecLockedLoop:
-    ldxr   x1,[x0]
+    ldaxr  x1,[x0]
     subs   x1,x1,#1
-    stxr   w2,x1,[x0]
+    stlxr  w2,x1,[x0]
     cbnz   w2,.LDecLockedLoop
     cset   w0, eq
   {$endif CPUAARCH64_HAS_LSE}
@@ -362,13 +366,13 @@ function fpc_atomic_dec_32 (var Target: longint) : longint; assembler; nostackfr
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
     mov    w1,#-1
-    ldadd  w1,w2,[x0]
+    ldaddal w1,w2,[x0]
     add    w0,w2,w1
   {$else CPUAARCH64_HAS_LSE}
   .LInterDecLockedLoop:
-    ldxr   w1,[x0]
+    ldaxr  w1,[x0]
     subs   w1,w1,#1
-    stxr   w2,w1,[x0]
+    stlxr  w2,w1,[x0]
     cbnz   w2,.LInterDecLockedLoop
     mov    w0,w1
   {$endif CPUAARCH64_HAS_LSE}
@@ -476,13 +480,13 @@ function fpc_atomic_dec_64 (var Target: int64) : int64; assembler; nostackframe;
   asm
   {$ifdef CPUAARCH64_HAS_LSE}
     mov    x1,#-1
-    ldadd  x1,x2,[x0]
+    ldaddal x1,x2,[x0]
     add    x0,x2,x1
   {$else CPUAARCH64_HAS_LSE}
   .LInterDecLockedLoop:
-    ldxr   x1,[x0]
+    ldaxr  x1,[x0]
     sub    x1,x1,#1
-    stxr   w2,x1,[x0]
+    stlxr  w2,x1,[x0]
     cbnz   w2,.LInterDecLockedLoop
     mov    x0,x1
   {$endif CPUAARCH64_HAS_LSE}

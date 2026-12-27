@@ -86,13 +86,15 @@ procedure fpc_dynarray_clear(var p : pointer;ti : pointer); [Public,Alias:'FPC_D
     if not assigned(pv) then
       exit;
     p:=nil;
-    if (pv[-1].refcount=1) or (pv[-1].refcount>0) and declocked(pv[-1].refcount) then
-      begin
-        ti:=pdynarraytypedata(aligntoqword(ti+2+PByte(ti)[1]))^.elType;
-        if assigned(ti) then
-          int_finalizearray(pv,PPointer(ti)^,pv[-1].high+1);
-        freemem(pv-1);
-      end;
+    if pv[-1].refcount=1 then
+      acquire_unique_ref
+    else
+      if (pv[-1].refcount<=0) or not declocked(pv[-1].refcount) then
+        exit;
+    ti:=pdynarraytypedata(aligntoqword(ti+2+PByte(ti)[1]))^.elType;
+    if assigned(ti) then
+      int_finalizearray(pv,PPointer(ti)^,pv[-1].high+1);
+    freemem(pv-1);
   end;
 
 { alias for internal use }
@@ -186,6 +188,7 @@ procedure fpc_dynarray_setlength(var p : pointer;pti : pointer;
             end
           else
             begin
+               acquire_unique_ref;
                { Finalize if shrinking. }
                if assigned(eletypemngd) and (newlen<oldlen) then
                  int_finalizearray(p+elesize*newlen,eletypemngd,oldlen-newlen);
@@ -365,6 +368,7 @@ procedure fpc_dynarray_delete(var p : pointer;source,count : SizeInt;pti : point
         end
       else
         begin
+          acquire_unique_ref;
           { finalize the elements that will be removed }
           if assigned(eletypemngd) then
             int_FinalizeArray(pointer(oldp)+source*elesize,eletypemngd,count);
@@ -446,6 +450,7 @@ procedure fpc_dynarray_insert(var p : pointer;source : SizeInt;data : pointer;co
       end
     else
       begin
+        acquire_unique_ref;
         { dataofs >= 0 means that 'data' points into the source array with byte offset 'dataofs' from the header.
           dataofs < 0 means that 'data' does not point into the array. }
         dataofs:=-1;
@@ -522,6 +527,7 @@ procedure fpc_dynarray_concat_multi(var dest : pointer; pti: pointer; const sarr
     { Reallocate when possible; in the hope this will reuse the chunk more often than do a redundant copy. }
     if assigned(olddestp) and (olddestp[-1].refcount=1) then
       begin
+        acquire_unique_ref;
         if assigned(eletypemngd) then
           begin
             { Find dest occurrence among inputs. If found, reuse: remember its position, don't finalize now and don't AddRef later. }
@@ -617,6 +623,7 @@ procedure fpc_dynarray_concat(var dest : pointer; pti: pointer; const src1,src2 
     { Reallocate when possible; in the hope this will reuse the chunk more often than do a redundant copy. }
     if assigned(olddestp) and (olddestp[-1].refcount=1) then
       begin
+        acquire_unique_ref;
         { Finalize old dest contents, if they aren't going to be reused. }
         if assigned(eletypemngd) and (olddestp<>src1) and (olddestp<>src2) then
           int_FinalizeArray(olddestp,eletypemngd,olddestp[-1].high+1);
