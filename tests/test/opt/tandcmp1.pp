@@ -88,6 +88,19 @@ begin
     result := 2;
 end;
 
+{ the comparison needs the flags of the low byte, not those of the addition }
+function f9(var a: LongInt): Boolean; noinline;
+begin
+  inc(a);
+  result := (a and $ff) = 0;
+end;
+
+function f10(var a: Word): Boolean; noinline;
+begin
+  inc(a);
+  result := (a and $ff) <> 0;
+end;
+
 procedure check(got, expected: LongInt; nr: LongInt);
 begin
   if got <> expected then
@@ -96,6 +109,9 @@ begin
       halt(nr);
     end;
 end;
+
+var
+  l: LongInt;
 
 begin
   check(f1(200), 1, 1);
@@ -131,6 +147,13 @@ begin
   check(f8, 2, 20);
   grec.w2 := $AB00;
   check(f8, 1, 21);
+
+  l := 255;
+  check(ord(f9(l)), 1, 22);
+  check(ord(f9(l)), 0, 23);
+  grec.w1 := 511;
+  check(ord(f10(grec.w1)), 0, 24);
+  check(ord(f10(grec.w1)), 1, 25);
 
   writeln('ok');
 end.

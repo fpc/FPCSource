@@ -19158,6 +19158,9 @@ unit aoptx86;
         if (OpsEqual(taicpu(p).oper[0]^,taicpu(p).oper[1]^) or IsTestConstX) and
            GetLastInstruction(p, hp1) and
            (tai(hp1).typ = ait_instruction) and
+           { OpsEqual doesn't compare the sizes of references: "addl $1,(ref);
+             testb $-1,(ref)" needs the flags of the lowest byte alone }
+           (taicpu(hp1).opsize = taicpu(p).opsize) and
            GetNextInstruction(p,hp2) and
            MatchInstruction(hp2,A_SETcc,A_Jcc,A_CMOVcc,[]) then
           case taicpu(hp1).opcode Of
