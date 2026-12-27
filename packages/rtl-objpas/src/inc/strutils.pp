@@ -3405,7 +3405,7 @@ begin
     end;
   digits:=p-p2+1;
   if digits>0 then
-    fillchar(result[1],digits,#48);
+    FillCharType(PChar(Pointer(Result)),digits,'0');
 end;
 
 function intToBin(Value: int64; Digits:integer): string;
@@ -3426,7 +3426,7 @@ begin
     end;
   digits:=p-p2+1;
   if digits>0 then
-    fillchar(result[1],digits,#48);
+    FillCharType(PChar(Pointer(Result)),digits,'0');
 end;
 
 
