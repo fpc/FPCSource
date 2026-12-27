@@ -58,14 +58,7 @@ end;
 
 function Test4(Values: array of LongInt; Res: LongInt): LongInt;
 begin
-{ on aarch64, the caller copies the array and must free the copy after the call,
-  so the tail recursion cannot be removed }
-{$ifndef CPUAARCH64}
-  if not Assigned(stack) then
-    stack := get_frame
-  else if stack <> get_frame then
-    Halt(7);
-{$endif CPUAARCH64}
+  { every call needs its own copy of the array, so this recursion stays }
   if Length(Values) = 0 then
     Test4 := Res
   else
