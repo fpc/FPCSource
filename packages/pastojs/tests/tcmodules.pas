@@ -458,6 +458,7 @@ type
 
     // Default
     Procedure TestDefault_SignedInt;
+    Procedure TestDefault_Pointer;
     Procedure TestSet_IntRange;
     Procedure TestSet_AnonymousEnumType;
     Procedure TestSet_AnonymousEnumTypeChar; // ToDo
@@ -8005,6 +8006,37 @@ begin
     '$mod.n = 0;',
     '$mod.b = 0;',
     '$mod.l = 0;',
+    '']));
+end;
+
+procedure TTestModule.TestDefault_Pointer;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  'type',
+  '  TProc = procedure;',
+  'const',
+  '  c = Default(Pointer);',
+  'var',
+  '  p: Pointer;',
+  '  q: TProc;',
+  'begin',
+  '  p:=Default(Pointer);',
+  '  p:=Default(type of p);',
+  '  q:=Default(TProc);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestDefault_Pointer',
+    LinesToStr([ // statements
+    'this.c = null;',
+    'this.p = null;',
+    'this.q = null;',
+    '']),
+    LinesToStr([
+    '$mod.p = null;',
+    '$mod.p = null;',
+    '$mod.q = null;',
     '']));
 end;
 

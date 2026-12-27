@@ -15970,7 +15970,8 @@ begin
         ReleaseEvalValue(Value);
       end;
       end
-    else if (C=TPasClassType) or (C=TPasPointerType) or (C=TPasClassOfType) then
+    else if (C=TPasClassType) or (C=TPasPointerType) or (C=TPasClassOfType)
+        or C.InheritsFrom(TPasProcedureType) then
       begin
       Result:=CreateLiteralNull(El);
       exit;
@@ -15992,6 +15993,11 @@ begin
   btSet:
     begin
     Result:=TJSObjectLiteral(CreateElement(TJSObjectLiteral,El));
+    exit;
+    end;
+  btPointer:
+    begin
+    Result:=CreateLiteralNull(El);
     exit;
     end;
   end;
