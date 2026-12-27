@@ -2118,9 +2118,95 @@ implementation
       end;
 
 
+    { The register allocator and other parts of the code generator rely on the operands of some
+      instructions, but an instruction of an assembler block can have others. }
     function taicpu.CheckIfValid:boolean;
+
+      function is_intreg(opnr: longint): boolean;
+        begin
+          result:=(opnr<ops) and
+            (oper[opnr]^.typ=top_reg) and
+            (getregtype(oper[opnr]^.reg)=R_INTREGISTER);
+        end;
+
+
+      function is_type(opnr: longint; typ: toptype): boolean;
+        begin
+          result:=(opnr<ops) and (oper[opnr]^.typ=typ);
+        end;
+
+
+      { a register of an address or a shift }
+      function is_intreg_or_none(r: tregister): boolean;
+        begin
+          result:=(r=NR_NO) or (getregtype(r)=R_INTREGISTER);
+        end;
+
+
+      function has_valid_operands: boolean;
+        var
+          i : longint;
+        begin
+          result:=false;
+          for i:=0 to ops-1 do
+            case oper[i]^.typ of
+              { a comma without an operand }
+              top_none:
+                exit;
+              top_ref:
+                if not is_intreg_or_none(oper[i]^.ref^.base) or
+                   not is_intreg_or_none(oper[i]^.ref^.index) then
+                  exit;
+              top_shifterop:
+                if not is_intreg_or_none(oper[i]^.shifterop^.rs) then
+                  exit;
+              else
+                ;
+            end;
+          case opcode of
+            A_MOV,
+            A_ADD,A_ADC,A_SUB,A_SBC,
+            A_AND,A_BIC,A_EOR,A_ORR,
+            A_LSL,A_LSR,A_ASR,A_ROR:
+              result:=is_intreg(0) and (ops>=2) and
+                (not(is_type(2,top_reg) or is_type(2,top_shifterop)) or is_intreg(1)) and
+                (not is_type(2,top_reg) or is_intreg(2));
+            A_MUL:
+              result:=is_intreg(0) and is_intreg(1) and
+                (is_intreg(2) or (GenerateThumbCode and (ops=2)));
+            A_MLA,A_MLS,
+            A_UMULL,A_UMLAL,A_SMULL,A_SMLAL:
+              result:=is_intreg(0) and is_intreg(1) and is_intreg(2) and is_intreg(3);
+            A_CBZ,A_CBNZ,A_NEG:
+              result:=is_intreg(0);
+            A_LDR,A_LDRB,A_LDRH,A_LDRSB,A_LDRSH,A_LDRD,A_LDRT,A_LDRBT,
+            A_STR,A_STRB,A_STRH,A_STRD,A_STRT,A_STRBT:
+              result:=is_intreg(0) and
+                (is_type(1,top_ref) or
+                 { ldrd r0,r1,[r2] }
+                 (not(GenerateThumbCode) and
+                  ((opcode in [A_LDRD,A_STRD]) or (oppostfix=PF_D)) and
+                  is_intreg(1) and is_type(2,top_ref)));
+            A_LDM,A_STM,A_VLDM,A_VSTM,A_FLDM,A_FSTM:
+              result:=(is_type(0,top_ref) or is_type(0,top_reg)) and is_type(1,top_regset);
+            A_RFE,A_SRS:
+              result:=is_type(0,top_ref) or is_type(0,top_reg);
+            A_LFM,A_SFM:
+              result:=is_type(1,top_const);
+            A_SWI,A_SVC:
+              result:=is_type(0,top_const);
+            A_IT..A_ITTTT:
+              result:=is_type(0,top_conditioncode);
+            else
+              result:=true;
+          end;
+        end;
+
+
       begin
-        Result:=False; { unimplemented }
+        result:=has_valid_operands;
+        if not result then
+          MessagePos1(fileinfo,asmw_e_invalid_opcode_and_operands,gas_op2str[opcode]);
       end;
 
 

@@ -628,6 +628,7 @@ unit rgcpu;
             { prevent that the register allocator merges registers with frame/stack pointer
               if an instruction writes to the register }
             if (taicpu(p).ops>=1) and (taicpu(p).oper[0]^.typ=top_reg) and
+              (getregtype(taicpu(p).oper[0]^.reg)=regtype) and
               (taicpu(p).spilling_get_operation_type(0) in [operand_write,operand_readwrite]) then
               begin
                 { FIXME: temp variable r is needed here to avoid Internal error 20060521 }
@@ -637,6 +638,7 @@ unit rgcpu;
                 add_edge(getsupreg(taicpu(p).oper[0]^.reg),getsupreg(current_procinfo.framepointer));
               end;
             if (taicpu(p).ops>=2) and (taicpu(p).oper[1]^.typ=top_reg) and
+              (getregtype(taicpu(p).oper[1]^.reg)=regtype) and
               (taicpu(p).spilling_get_operation_type(1) in [operand_write,operand_readwrite]) then
               begin
                 { FIXME: temp variable r is needed here to avoid Internal error 20060521 }

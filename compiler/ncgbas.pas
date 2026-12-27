@@ -352,16 +352,22 @@ interface
                              end;
                            end;
                         end;
-{$if defined(x86) or defined(z80)}
+{$if defined(x86) or defined(z80) or defined(arm)}
                         { can only be checked now that all local operands }
-                        { have been resolved                              }
-                        taicpu(hp2).CheckIfValid;
-{$endif x86 or z80}
+                        { have been resolved; the code generator cannot   }
+                        { handle an instruction with wrong operands       }
+                        if not taicpu(hp2).CheckIfValid then
+                          begin
+                            hp2.free;
+                            hp2:=nil;
+                          end;
+{$endif x86 or z80 or arm}
                      end;
                   else
                     ;
                 end;
-                current_asmdata.CurrAsmList.concat(hp2);
+                if assigned(hp2) then
+                  current_asmdata.CurrAsmList.concat(hp2);
                 hp:=tai(hp.next);
               end;
              { restore used symbols }
@@ -372,6 +378,7 @@ interface
              hp:=tai(p_asm.first);
              while assigned(hp) do
               begin
+                hp2:=tai(hp.next);
                 case hp.typ of
                   ait_instruction :
                      begin
@@ -399,11 +406,16 @@ interface
                              end;
 {$endif x86}
                          end;
-{$if defined(x86) or defined(z80)}
+{$if defined(x86) or defined(z80) or defined(arm)}
                       { can only be checked now that all local operands }
-                      { have been resolved                              }
-                      taicpu(hp).CheckIfValid;
-{$endif x86 or z80}
+                      { have been resolved; the code generator cannot   }
+                      { handle an instruction with wrong operands       }
+                      if not taicpu(hp).CheckIfValid then
+                        begin
+                          p_asm.remove(hp);
+                          hp.free;
+                        end;
+{$endif x86 or z80 or arm}
                      end;
                   ait_const:
                     with tai_const(hp) do begin
@@ -425,7 +437,7 @@ interface
                   else
                     ;
                 end;
-                hp:=tai(hp.next);
+                hp:=hp2;
               end;
              { insert the list }
              current_asmdata.CurrAsmList.concatlist(p_asm);
