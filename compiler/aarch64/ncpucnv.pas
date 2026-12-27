@@ -32,6 +32,7 @@ interface
         protected
          function typecheck_int_to_real: tnode; override;
          function first_int_to_real: tnode; override;
+         function first_real_to_real: tnode; override;
 
         { procedure second_int_to_int;override; }
         { procedure second_string_to_string;override; }
@@ -57,7 +58,7 @@ interface
 implementation
 
   uses
-    verbose,globals,
+    globtype,verbose,globals,
     symdef,aasmdata,aasmbase,
     defutil,
     cgbase,cgutils,procinfo,
@@ -106,6 +107,14 @@ implementation
     begin
       result:=nil;
       expectloc:=LOC_MMREGISTER;
+    end;
+
+
+  function taarch64typeconvnode.first_real_to_real: tnode;
+    begin
+      result:=inherited;
+      if needs_check_for_fpu_exceptions then
+        include(current_procinfo.flags,pi_do_call);
     end;
 
 

@@ -219,7 +219,7 @@ implementation
       cpuinfo,
       htypechk,pass_1,procinfo,paramgr,
       nbas,ncon,nflw,ninl,ncnv,nmem,ncal,nutils,
-      cgbase,
+      cgbase,cgutils,
       optloadmodifystore,wpobase
       ;
 
@@ -1023,6 +1023,13 @@ implementation
 
          { assignment to refcounted variable -> inc/decref }
          if is_managed_type(left.resultdef) then
+           include(current_procinfo.flags,pi_do_call);
+
+         { a floating point assignment can perform the conversion directly, and
+           the check for an exception of it calls a helper }
+         if is_real(left.resultdef) and is_real(right.resultdef) and
+            (left.resultdef.size<>right.resultdef.size) and
+            needs_check_for_fpu_exceptions then
            include(current_procinfo.flags,pi_do_call);
 
          { a store into an [Unsafe] interface reference counts nothing: it is

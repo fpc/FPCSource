@@ -1229,9 +1229,10 @@ implementation
                (reg_cgsize(reg2)<>tosize) then
               internalerror(2014110913);
             instr:=taicpu.op_reg_reg(A_FCVT,reg2,reg1);
-            maybe_check_for_fpu_exception(list);
           end;
         list.Concat(instr);
+        if fromsize<>tosize then
+          maybe_check_for_fpu_exception(list);
       end;
 
 
