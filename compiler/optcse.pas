@@ -944,7 +944,7 @@ unit optcse;
             { shall we take the address? }
             if CSEOnReference(pconstentry(arg)^.valuenode) then
               begin
-                hp:=ctypeconvnode.create_internal(cderefnode.create(ctemprefnode.create(pconstentry(arg)^.temp)),pconstentry(arg)^.valuenode.resultdef);
+                hp:=ctypeconvnode.create_internal(cderefnode.create(ctemprefnode.create(pconstentry(arg)^.temp)),n.resultdef);
                 ttypeconvnode(hp).left.fileinfo:=n.fileinfo;
               end
             else

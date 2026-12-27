@@ -297,8 +297,34 @@ procedure vmtobject;
     dispose(p3,done);
   end;
 
+{ an array that is passed to a cdecl routine as an open array is still the array
+  it is everywhere else in the routine }
+type
+  tints = array[2..4] of longint;
+
+var
+  ints: tints = (1,2,3);
+  sum: longint;
+
+procedure addfirst(const a: array of longint); cdecl;
+  begin
+    inc(sum,a[0]);
+  end;
+
+procedure openarray;
+  var
+    copy: tints;
+  begin
+    addfirst(ints);
+    addfirst(ints);
+    copy:=ints;
+    check(sum=2,47);
+    check(copy[2]+copy[3]+copy[4]=6,48);
+  end;
+
 begin
   p;
+  openarray;
   vmtcreate;
   vmtmixed;
   vmtexcept;
