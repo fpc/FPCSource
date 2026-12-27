@@ -1,3 +1,8 @@
+{$ifdef BMI2}
+uses
+  cpu;
+{$endif}
+
 var
   gl: longint;
   gc: cardinal;
@@ -63,6 +68,10 @@ end;
 
 
 begin
+{$ifdef BMI2}
+  if not BMI2Support then
+    halt(0);
+{$endif}
   testsigned;
   testunsigned;
 end.

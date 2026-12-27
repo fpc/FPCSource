@@ -500,10 +500,11 @@ interface
           hlcg.a_load_loc_reg(current_asmdata.CurrAsmList,left.resultdef,osuinttype,left.location,reg);
         end;
 
+      { MULX multiplies unsigned values only; a product of 32 bits only gets
+        here if it needs the flags for an overflow check }
       if (CPUX86_HAS_BMI2 in cpu_capabilities[current_settings.cputype]) and
-        (not(needoverflowcheck) or
-        { 32->64 bit cannot overflow }
-        is_64bit(resultdef)) then
+        is_64bit(resultdef) and
+        unsigned then
         begin
           cg.getcpuregister(current_asmdata.CurrAsmList,NR_EDX);
           hlcg.a_load_loc_reg(current_asmdata.CurrAsmList,right.resultdef,osuinttype,right.location,NR_EDX);
