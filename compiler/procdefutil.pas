@@ -54,7 +54,7 @@ implementation
     cutils,cclasses,verbose,globals,
     fmodule,
     pass_1,
-    nobj,ncal,nmem,nld,nutils,
+    nobj,nadd,ncal,ncon,nflw,nmem,nld,nutils,
     ngenutil,
     symbase,symsym,symtable,defutil,defcmp,
     htypechk,
@@ -470,13 +470,15 @@ implementation
           end;
 
           { the finalization shares the symtable with the initialization, so it
-            uses the capturer that is created there, if any; it only runs if the
-            initialization has run, thus the instance exists }
+            uses the capturer that is created there, if any }
           if pd.proctypeoption=potype_unitfinalize then
             begin
               result:=tsym(st.find(capturer_var_name));
               if assigned(result) then
-                exit;
+                begin
+                  pd.has_capturer:=true;
+                  exit;
+                end;
             end;
 
           def:=cobjectdef.create(odt_class,name,parent,false);
@@ -1547,20 +1549,33 @@ implementation
     var
       capturer_sym,
       keepalive_sym : tabstractvarsym;
+      block : tnode;
+      blockstmt : tstatementnode;
     begin
       if ctx.procdef.has_capturer then
         begin
           capturer_sym:=get_capturer(ctx.procdef);
           {$ifdef DEBUG_CAPTURER}writeln('initialize_capturer @ ',ctx.procdef.procsym.RealName);{$endif}
 
-          addstatement(stmt,instantiate_capturer(capturer_sym));
-          attach_outer_capturer(ctx,capturer_sym,stmt);
-          initialize_captured_paras(ctx.procdef,capturer_sym,stmt);
+          block:=internalstatements(blockstmt);
+          addstatement(blockstmt,instantiate_capturer(capturer_sym));
+          attach_outer_capturer(ctx,capturer_sym,blockstmt);
+          initialize_captured_paras(ctx.procdef,capturer_sym,blockstmt);
 
           keepalive_sym:=get_capturer_alive(ctx.procdef);
           if not assigned(keepalive_sym) then
             internalerror(2022010701);
-          addstatement(stmt,cassignmentnode.create(cloadnode.create(keepalive_sym,keepalive_sym.owner),load_capturer(capturer_sym)));
+          addstatement(blockstmt,cassignmentnode.create(cloadnode.create(keepalive_sym,keepalive_sym.owner),load_capturer(capturer_sym)));
+
+          { the finalization uses the instance of the initialization if there is
+            one: it can also run without the initialization, for example after
+            a Halt in another unit }
+          if ctx.procdef.proctypeoption=potype_unitfinalize then
+            block:=cifnode.create(
+                     caddnode.create(equaln,load_capturer(capturer_sym),cnilnode.create),
+                     block,
+                     nil);
+          addstatement(stmt,block);
         end;
     end;
 
