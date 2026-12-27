@@ -207,6 +207,8 @@
          shift,lzz,lzn : longint;
 
       begin
+         if n=0 then
+           HandleErrorAddrFrameInd(200,get_pc_addr,get_frame);
 {$ifndef CPU64}
          { Use the usually faster 32-bit division if possible }
 	       if (hi(z) = 0) and (hi(n) = 0) then
@@ -216,8 +218,6 @@
 	         end;
 {$endif CPU64}
          fpc_div_qword:=0;
-         if n=0 then
-           HandleErrorAddrFrameInd(200,get_pc_addr,get_frame);
          if z=0 then
            exit;
          lzz:=BsrQWord(z);
@@ -250,6 +250,8 @@
          shift,lzz,lzn : longint;
 
       begin
+         if n=0 then
+           HandleErrorAddrFrameInd(200,get_pc_addr,get_frame);
 {$ifndef CPU64}
          { Use the usually faster 32-bit mod if possible }
          if (hi(z) = 0) and (hi(n) = 0) then
@@ -259,8 +261,6 @@
            end;
 {$endif CPU64}
          fpc_mod_qword:=0;
-         if n=0 then
-           HandleErrorAddrFrameInd(200,get_pc_addr,get_frame);
          if z=0 then
            exit;
          lzz:=BsrQword(z);
