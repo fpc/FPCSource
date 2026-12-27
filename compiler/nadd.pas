@@ -3310,6 +3310,15 @@ const
           begin
             if (nodetype in [addn,equaln,unequaln,lten,gten,ltn,gtn]) then
               begin
+                { An empty constant takes the type of the string it is compared
+                  with: that string need not be converted }
+                if (nodetype<>addn) and (ld.typ=stringdef) and
+                   (rt=stringconstn) and (tstringconstnode(right).cst_type=cst_conststring) and (tstringconstnode(right).len=0) then
+                  strtype:=tstringdef(ld).stringtype
+                else if (nodetype<>addn) and (rd.typ=stringdef) and
+                   (lt=stringconstn) and (tstringconstnode(left).cst_type=cst_conststring) and (tstringconstnode(left).len=0) then
+                  strtype:=tstringdef(rd).stringtype
+                else
                 { Is there a unicodestring? A string constant counts only while
                   it has no string type of its own, as a typecast gives it. Nor, in
                   Delphi modes, does a constant held as Unicode beside a
