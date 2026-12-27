@@ -73,12 +73,15 @@ end;
 {$ifdef FPC_HAS_FEATURE_HEAP}
 procedure GetMem(Out p:pointer;Size:ptruint);
 begin
-  p := MemoryManager.GetMem(Size);
+  if size<>0 then
+    p := MemoryManager.GetMem(Size)
+  else
+    p:=nil;
 end;
 
 procedure GetMemory(Out p:pointer;Size:ptruint);
 begin
-  GetMem(p,size);
+  p := MemoryManager.GetMem(Size)
 end;
 
 procedure FreeMem(p:pointer;Size:ptruint);
