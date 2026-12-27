@@ -106,6 +106,17 @@ implementation
         hreg : tregister;
         href : treference;
       begin
+        { a cdecl routine removes the address of its result from the stack,
+          but not on win32. Safecall routines with safecall exceptions get it
+          as an ordinary parameter }
+        if (procdefinition.proccalloption in clearstack_pocalls) and
+           not ((procdefinition.proccalloption=pocall_safecall) and
+                (tf_safecall_exceptions in target_info.flags)) and
+           paramanager.ret_in_param(procdefinition.returndef,procdefinition) and
+           ((target_info.system<>system_i386_win32) or
+            (target_info.abi=abi_old_win32_gnu)) then
+          dec(pop_size,sizeof(pint));
+
         if paramanager.use_fixed_stack then
           begin
             { very weird: in this case the callee does a "ret $4" and the }
@@ -121,26 +132,6 @@ implementation
               end;
             exit;
           end;
-
-        { on win32, the caller is responsible for removing the funcret     }
-        { pointer from the stack, unlike on Linux. Don't know about        }
-        { elsewhere (except Darwin, handled above), but since the default  }
-        { was "callee removes funcret pointer from stack" until now, we'll }
-        { keep that default for everyone else (ncgcal decreases popsize by }
-        { sizeof(aint) in case of ret_in_param())                          }
-        { This is only correct if the hidden funcret parameter
-          is not passed as a register.
-          As it is inserted in parast after all other hidden parameters,
-          it is always the first parameter (apart from hidden parentfp,
-          but this one is never put into a register (vs_nonregable set)
-          so funcret is always in EAX for register calling }
-        if ((target_info.system = system_i386_win32) and
-            not (target_info.abi=abi_old_win32_gnu)) and
-            paramanager.ret_in_param(procdefinition.returndef,procdefinition) and
-            not ((procdefinition.proccalloption=pocall_register) or
-                 ((procdefinition.proccalloption=pocall_internproc) and
-                  (pocall_default=pocall_register))) then
-          inc(pop_size,sizeof(aint));
 
         { better than an add on all processors }
         if pop_size=4 then

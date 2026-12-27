@@ -1074,8 +1074,10 @@ implementation
          regs_to_save_fpu:=paramanager.get_volatile_registers_fpu(procdefinition.proccalloption);
          regs_to_save_mm:=paramanager.get_volatile_registers_mm(procdefinition.proccalloption);
 
-         { Include Function result registers }
-         if (not is_void(resultdef)) then
+         { Include Function result registers (a safecall procedure returns an
+           HRESULT) }
+         if (not is_void(resultdef)) or
+            procdefinition.generate_safecall_wrapper then
           begin
             { The forced returntype may have a different size than the one
               declared for the procdef }
@@ -1315,8 +1317,9 @@ implementation
            freeparas;
 
          { Release registers, but not the registers that contain the
-           function result }
-         if (not is_void(resultdef)) then
+           function result or the HRESULT }
+         if (not is_void(resultdef)) or
+            procdefinition.generate_safecall_wrapper then
            begin
              retlocitem:=retloc.location;
              while assigned(retlocitem) do
@@ -1359,14 +1362,11 @@ implementation
          if procdefinition.proccalloption in clearstack_pocalls then
            begin
              pop_size:=pushedparasize;
-             { for Cdecl functions we don't need to pop the funcret when it
-               was pushed by para. Except for safecall functions with
-               safecall-exceptions enabled. In that case the funcret is always
-               returned as a para which is considered a normal para on the
-               c-side, so the funcret has to be pop'ed normally. }
-             if not ((procdefinition.proccalloption=pocall_safecall) and
-                     (tf_safecall_exceptions in target_info.flags)) and
-                paramanager.ret_in_param(procdefinition.returndef,procdefinition) then
+             { pushedparasize includes a frame pointer parameter that was
+               left out }
+             if (po_delphi_nested_cc in procdefinition.procoptions) and
+                not paramanager.use_fixed_stack and
+                not is_parentfp_pushed() then
                dec(pop_size,sizeof(pint));
              { Remove parameters/alignment from the stack }
              pop_parasize(pop_size);

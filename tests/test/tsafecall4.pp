@@ -26,11 +26,37 @@ begin
   raise exception.create('Ignore and return non-zero');
 end;
 
+{ the frame pointer parameter is removed after the call: the result has to be kept }
+procedure CallNested;
+var
+  b: integer;
+
+  procedure Nested(AParam: integer); safecall;
+  begin
+    if AParam=b then
+      raise exception.create('Ignore and return non-zero');
+  end;
+
+begin
+  b := 5;
+  Nested(5);
+end;
+
 var
   s : string;
   pass : boolean;
 
 begin
+  pass := false;
+  try
+    CallNested;
+  except
+    on E: ESafecallException do
+      pass := true;
+  end;
+  if not pass then
+    halt(13);
+
   pass := false;
   try
     SafecallProcedure($123456,$654321);
