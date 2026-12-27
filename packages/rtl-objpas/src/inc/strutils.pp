@@ -300,7 +300,8 @@ Function FindMatchesBoyerMooreCaseInSensitive(const S, OldPattern: String; out a
 Type
   TStringReplaceAlgorithm = (sraDefault,    // Default algoritm as used in StringUtils.
                              sraManySmall,       // Algorithm optimized for many small replacements.
-                             sraBoyerMoore  // Algorithm optimized for long replacements.
+                             sraBoyerMoore, // Algorithm optimized for long replacements.
+                             sraAhoCorasick // Algorithm optimized for many patterns at once, see StringsReplace.
                             );
 
 Function StringReplace(const S, OldPattern, NewPattern: string; Flags: TReplaceFlags; out aCount : Integer; Algorithm : TStringReplaceAlgorithm = sraDefault): string; overload;
@@ -308,6 +309,8 @@ Function StringReplace(const S, OldPattern, NewPattern: string; Flags: TReplaceF
 Function StringReplace(const S, OldPattern, NewPattern: string; Flags: TReplaceFlags; out aCount : SizeInt; Algorithm : TStringReplaceAlgorithm = sraDefault): string; overload;
 {$endif}
 Function StringReplace(const S, OldPattern, NewPattern: string; Flags: TReplaceFlags; Algorithm : TStringReplaceAlgorithm = sraDefault): string; overload;
+// StringsReplace using Algorithm. sraManySmall and sraBoyerMoore search one pattern: they are treated as sraDefault.
+function StringsReplace(const S: Ansistring; const OldPattern, NewPattern: array of Ansistring; Flags: TReplaceFlags; Algorithm : TStringReplaceAlgorithm): string; overload;
 { We need these for backwards compatibility:
   The compiler will stop searching and convert to ansistring if the widestring version of stringreplace is used.
   They currently simply refer to sysutils, till the new mechanisms are proven to work with unicode.}
@@ -933,6 +936,265 @@ begin
   end;
 end;
 
+type
+  TAhoCorasickNode = record
+    FirstChild, NextSibling: SizeInt; // 0 when there is none
+    Fail: SizeInt;                    // Node of the longest proper suffix
+    Pattern: SizeInt;                 // Lowest index+1 of the patterns ending here, 0 when there is none
+    Key: Byte;
+  end;
+
+  TAhoCorasickMatch = record
+    Position, Pattern: SizeInt;
+  end;
+  TAhoCorasickMatchArray = array of TAhoCorasickMatch;
+
+  { TAhoCorasick }
+
+  // Search tree of the reversed patterns: reading a text backwards gives the patterns that start at each position
+  TAhoCorasick = record
+  private
+    FNodes: array of TAhoCorasickNode;
+    FNodeCount: SizeInt;
+    FRoot: array[Byte] of SizeInt;
+    function FindChild(aNode: SizeInt; aKey: Byte): SizeInt; inline;
+    function NextNode(aNode: SizeInt; aKey: Byte): SizeInt; inline;
+    procedure AddPattern(const aPattern: AnsiString; aIndex: SizeInt);
+    procedure SetFailNodes;
+  public
+    // Build the tree for aPatterns. Empty patterns are ignored.
+    procedure Init(const aPatterns: array of AnsiString);
+    // Find the pattern with the lowest index at each position in S that is a multiple of aCharSize, last position first.
+    // Returns the number of matches, at most 1 (the first in S) if aAll is false.
+    function FindMatches(const S: AnsiString; aCharSize: Integer; aAll: Boolean; out aMatches: TAhoCorasickMatchArray): SizeInt;
+  end;
+
+
+function TAhoCorasick.FindChild(aNode: SizeInt; aKey: Byte): SizeInt;
+
+begin
+  if aNode=0 then
+    exit(FRoot[aKey]);
+  Result:=FNodes[aNode].FirstChild;
+  while (Result<>0) and (FNodes[Result].Key<>aKey) do
+    Result:=FNodes[Result].NextSibling;
+end;
+
+
+function TAhoCorasick.NextNode(aNode: SizeInt; aKey: Byte): SizeInt;
+
+begin
+  Result:=FindChild(aNode,aKey);
+  while (Result=0) and (aNode<>0) do
+    begin
+    aNode:=FNodes[aNode].Fail;
+    Result:=FindChild(aNode,aKey);
+    end;
+end;
+
+
+procedure TAhoCorasick.AddPattern(const aPattern: AnsiString; aIndex: SizeInt);
+
+var
+  lPos, lNode, lChild: SizeInt;
+  lKey: Byte;
+
+begin
+  lNode:=0;
+  lPos:=Length(aPattern);
+  while lPos>0 do
+    begin
+    lKey:=Ord(aPattern[lPos]);
+    lChild:=FindChild(lNode,lKey);
+    if lChild=0 then
+      begin
+      lChild:=FNodeCount;
+      Inc(FNodeCount);
+      FNodes[lChild].Key:=lKey;
+      FNodes[lChild].NextSibling:=FNodes[lNode].FirstChild;
+      FNodes[lNode].FirstChild:=lChild;
+      if lNode=0 then
+        FRoot[lKey]:=lChild;
+      end;
+    lNode:=lChild;
+    Dec(lPos);
+    end;
+  if (lNode<>0) and (FNodes[lNode].Pattern=0) then
+    FNodes[lNode].Pattern:=aIndex+1;
+end;
+
+
+procedure TAhoCorasick.SetFailNodes;
+
+var
+  lQueue: array of SizeInt;
+  lHead, lTail, lNode, lChild, lFail, lPattern: SizeInt;
+
+begin
+  lQueue:=nil;
+  SetLength(lQueue,FNodeCount);
+  lHead:=0;
+  lTail:=1;
+  while lHead<lTail do
+    begin
+    lNode:=lQueue[lHead];
+    Inc(lHead);
+    lChild:=FNodes[lNode].FirstChild;
+    while lChild<>0 do
+      begin
+      if lNode<>0 then
+        begin
+        lFail:=NextNode(FNodes[lNode].Fail,FNodes[lChild].Key);
+        FNodes[lChild].Fail:=lFail;
+        lPattern:=FNodes[lFail].Pattern;
+        if (lPattern<>0) and ((FNodes[lChild].Pattern=0) or (lPattern<FNodes[lChild].Pattern)) then
+          FNodes[lChild].Pattern:=lPattern;
+        end;
+      lQueue[lTail]:=lChild;
+      Inc(lTail);
+      lChild:=FNodes[lChild].NextSibling;
+      end;
+    end;
+end;
+
+
+procedure TAhoCorasick.Init(const aPatterns: array of AnsiString);
+
+var
+  I: Integer;
+  lSize: SizeInt;
+
+begin
+  lSize:=1;
+  for I:=0 to High(aPatterns) do
+    Inc(lSize,Length(aPatterns[I]));
+  FNodes:=nil;
+  SetLength(FNodes,lSize);
+  FNodeCount:=1;
+  FillChar(FRoot,SizeOf(FRoot),0);
+  for I:=0 to High(aPatterns) do
+    AddPattern(aPatterns[I],I);
+  SetFailNodes;
+end;
+
+
+function TAhoCorasick.FindMatches(const S: AnsiString; aCharSize: Integer; aAll: Boolean; out aMatches: TAhoCorasickMatchArray): SizeInt;
+
+var
+  lPos, lNode, lPattern: SizeInt;
+
+begin
+  Result:=0;
+  aMatches:=nil;
+  lNode:=0;
+  lPos:=Length(S);
+  while lPos>0 do
+    begin
+    lNode:=NextNode(lNode,Ord(S[lPos]));
+    lPattern:=FNodes[lNode].Pattern;
+    if (lPattern<>0) and ((aCharSize=1) or ((lPos-1) mod aCharSize=0)) then
+      begin
+      if not aAll then
+        Result:=0;
+      if Result=Length(aMatches) then
+        SetLength(aMatches,Result+Result div 2+16);
+      aMatches[Result].Position:=lPos;
+      aMatches[Result].Pattern:=lPattern-1;
+      Inc(Result);
+      end;
+    Dec(lPos);
+    end;
+end;
+
+
+// Replace OldPattern, searched in SearchS, by NewPattern in S. S and SearchS have the same length.
+function ReplaceAhoCorasick(const S, SearchS: AnsiString; const OldPattern, NewPattern: array of AnsiString; aCharSize: Integer; aAll: Boolean; out aCount: SizeInt): AnsiString;
+
+var
+  lSearch: TAhoCorasick;
+  lMatches: TAhoCorasickMatchArray;
+  I, lCount, lSize, lSource: SizeInt;
+  lDest: PAnsiChar;
+
+  procedure Append(aText: PAnsiChar; aLen: SizeInt);
+
+  begin
+    Move(aText^,lDest^,aLen);
+    Inc(lDest,aLen);
+  end;
+
+begin
+  aCount:=0;
+  lSearch.Init(OldPattern);
+  lCount:=lSearch.FindMatches(SearchS,aCharSize,aAll,lMatches);
+  if lCount=0 then
+    exit(S);
+  // Keep the matches that do not overlap a previous one, in the order of S
+  lSize:=Length(S);
+  lSource:=1;
+  I:=lCount-1;
+  while I>=0 do
+    begin
+    if lMatches[I].Position>=lSource then
+      begin
+      lSource:=lMatches[I].Position+Length(OldPattern[lMatches[I].Pattern]);
+      Inc(lSize,Length(NewPattern[lMatches[I].Pattern])-Length(OldPattern[lMatches[I].Pattern]));
+      Inc(aCount);
+      lMatches[lCount-aCount]:=lMatches[I];
+      end;
+    Dec(I);
+    end;
+  Result:='';
+  SetLength(Result,lSize);
+  lDest:=PAnsiChar(Result);
+  lSource:=1;
+  I:=lCount-1;
+  while I>=lCount-aCount do
+    begin
+    Append(PAnsiChar(S)+lSource-1,lMatches[I].Position-lSource);
+    Append(PAnsiChar(NewPattern[lMatches[I].Pattern]),Length(NewPattern[lMatches[I].Pattern]));
+    lSource:=lMatches[I].Position+Length(OldPattern[lMatches[I].Pattern]);
+    Dec(I);
+    end;
+  Append(PAnsiChar(S)+lSource-1,Length(S)-lSource+1);
+end;
+
+
+function StringReplaceAhoCorasick(const S, OldPattern, NewPattern: string; Flags: TReplaceFlags; out aCount: SizeInt): string;
+
+  function ToBytes(const aText: string): AnsiString;
+
+  begin
+{$if sizeof(Char)=1}
+    Result:=aText;
+{$else}
+    SetString(Result,PAnsiChar(Pointer(aText)),Length(aText)*SizeOf(Char));
+{$endif}
+  end;
+
+var
+  lSearchS, lOldPattern: string;
+  lResult: AnsiString;
+
+begin
+  lSearchS:=S;
+  lOldPattern:=OldPattern;
+  if rfIgnoreCase in Flags then
+    begin
+    lSearchS:=AnsiUpperCase(S);
+    lOldPattern:=AnsiUpperCase(OldPattern);
+    if (Length(lSearchS)<>Length(S)) or (Length(lOldPattern)<>Length(OldPattern)) then
+      exit({$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.StringReplace(S,OldPattern,NewPattern,Flags,aCount));
+    end;
+  lResult:=ReplaceAhoCorasick(ToBytes(S),ToBytes(lSearchS),[ToBytes(lOldPattern)],[ToBytes(NewPattern)],SizeOf(Char),rfReplaceAll in Flags,aCount);
+{$if sizeof(Char)=1}
+  Result:=lResult;
+{$else}
+  SetString(Result,PChar(Pointer(lResult)),Length(lResult) div SizeOf(Char));
+{$endif}
+end;
+
+
 function StringReplace(const S, OldPattern, NewPattern: string; Flags: TReplaceFlags; Algorithm: TStringReplaceAlgorithm): string;
 
 Var
@@ -950,6 +1212,7 @@ begin
     sraDefault    : Result:={$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.StringReplace(S,OldPattern,NewPattern,Flags,aCount);
     sraManySmall  : Result:=StringReplaceFast(S,OldPattern,NewPattern,Flags,aCount);
     sraBoyerMoore : Result:=StringReplaceBoyerMoore(S,OldPattern,NewPattern,Flags,aCount);
+    sraAhoCorasick: Result:=StringReplaceAhoCorasick(S,OldPattern,NewPattern,Flags,aCount);
   end;
 end;
 
@@ -983,6 +1246,11 @@ begin
     sraBoyerMoore :
       begin
       Result:=StringReplaceBoyerMoore(S,OldPattern,NewPattern,Flags,C);
+      aCount:=C;
+      end;
+    sraAhoCorasick:
+      begin
+      Result:=StringReplaceAhoCorasick(S,OldPattern,NewPattern,Flags,C);
       aCount:=C;
       end;
   end;
@@ -2005,6 +2273,39 @@ begin
 {$endif}
   SetLength(result,Rp);
 end;
+
+
+function StringsReplace(const S: AnsiString; const OldPattern, NewPattern: array of AnsiString; Flags: TReplaceFlags; Algorithm : TStringReplaceAlgorithm): string;
+
+var
+  lSearchS: AnsiString;
+  lOldPattern: array of AnsiString;
+  lSameLength: Boolean;
+  lCount: SizeInt;
+  I: Integer;
+
+begin
+  if Algorithm<>sraAhoCorasick then
+    exit(StringsReplace(S,OldPattern,NewPattern,Flags));
+  if High(OldPattern)<>High(NewPattern) then
+    raise Exception.Create(SErrAmountStrings);
+  if not (rfIgnoreCase in Flags) then
+    exit(ReplaceAhoCorasick(S,S,OldPattern,NewPattern,1,rfReplaceAll in Flags,lCount));
+  lSearchS:=AnsiUpperCase(S);
+  lSameLength:=Length(lSearchS)=Length(S);
+  lOldPattern:=nil;
+  SetLength(lOldPattern,Length(OldPattern));
+  for I:=0 to High(OldPattern) do
+    begin
+    lOldPattern[I]:=AnsiUpperCase(OldPattern[I]);
+    lSameLength:=lSameLength and (Length(lOldPattern[I])=Length(OldPattern[I]));
+    end;
+  if lSameLength then
+    Result:=ReplaceAhoCorasick(S,lSearchS,lOldPattern,NewPattern,1,rfReplaceAll in Flags,lCount)
+  else
+    Result:=StringsReplace(S,OldPattern,NewPattern,Flags);
+end;
+
 
 { ---------------------------------------------------------------------
     Delphi compat

@@ -1,4 +1,4 @@
-{ StringReplace with every TStringReplaceAlgorithm, for 1 and 2 byte Char }
+{ StringReplace and StringsReplace with every TStringReplaceAlgorithm, for 1 and 2 byte Char }
 program tstrreplalg;
 
 {$mode objfpc}{$h+}
@@ -7,7 +7,7 @@ uses
   {$ifdef unix}cwstring,{$endif} SysUtils, StrUtils;
 
 const
-  cAlgorithmNames: array[TStringReplaceAlgorithm] of string = ('sraDefault','sraManySmall','sraBoyerMoore');
+  cAlgorithmNames: array[TStringReplaceAlgorithm] of string = ('sraDefault','sraManySmall','sraBoyerMoore','sraAhoCorasick');
 
 var
   gFailed: Boolean = False;
@@ -56,8 +56,66 @@ begin
 end;
 
 
+// Checks StringsReplace of aOld by aNew in aSource with every algorithm
+procedure CheckStrings(const aSource: AnsiString; const aOld, aNew: array of AnsiString; aFlags: TReplaceFlags;
+  const aExpected, aMessage: string);
+
 var
   lAlgorithm: TStringReplaceAlgorithm;
+
+begin
+  for lAlgorithm in TStringReplaceAlgorithm do
+    Check(StringsReplace(aSource,aOld,aNew,aFlags,lAlgorithm)=aExpected,cAlgorithmNames[lAlgorithm]+' strings: '+aMessage);
+end;
+
+
+// Compares sraAhoCorasick with sraDefault for many patterns of the letters a, b and c in generated texts
+procedure CheckGenerated;
+
+var
+  lOld, lNew: array of AnsiString;
+  lSource: AnsiString;
+  lFlags: TReplaceFlags;
+  lRun, lIdx: Integer;
+
+  function RandomText(aLen: Integer): AnsiString;
+
+  var
+    lPos: Integer;
+
+  begin
+    Result:='';
+    SetLength(Result,aLen);
+    for lPos:=1 to aLen do
+      Result[lPos]:=AnsiChar(Ord('a')+Random(3)-32*Random(2));
+  end;
+
+begin
+  RandSeed:=1;
+  for lRun:=1 to 500 do
+    begin
+    SetLength(lOld,1+Random(80));
+    SetLength(lNew,Length(lOld));
+    for lIdx:=0 to High(lOld) do
+      begin
+      lOld[lIdx]:=RandomText(Random(8));
+      lNew[lIdx]:='<'+AnsiString(IntToStr(lIdx))+'>';
+      end;
+    lSource:=RandomText(Random(300));
+    lFlags:=[];
+    if Odd(lRun) then
+      Include(lFlags,rfIgnoreCase);
+    if lRun mod 5<>0 then
+      Include(lFlags,rfReplaceAll);
+    Check(StringsReplace(lSource,lOld,lNew,lFlags,sraAhoCorasick)=StringsReplace(lSource,lOld,lNew,lFlags),
+      'generated text '+IntToStr(lRun));
+    end;
+end;
+
+
+var
+  lAlgorithm: TStringReplaceAlgorithm;
+  lRaised: Boolean;
   lMatches: SizeIntArray;
 {$if sizeof(Char)=2}
   lS, lWide, lWideA: string;
@@ -75,6 +133,25 @@ begin
     CheckReplace(lAlgorithm,'abc','x','y',[rfReplaceAll],'abc',0,'no match');
     CheckReplace(lAlgorithm,'xyz','xyz','',[rfReplaceAll],'',1,'whole string');
     end;
+
+  CheckStrings('hohoho',['ho','hoh','hohoh'],['1','2','3'],[rfReplaceAll],'111','first pattern wins over a longer one');
+  CheckStrings('hohoho',['hohoh','hoh','ho'],['3','2','1'],[rfReplaceAll],'3o','longest pattern first');
+  CheckStrings('abcd',['bcd','abc'],['1','2'],[rfReplaceAll],'2d','first position wins over the pattern order');
+  CheckStrings('abcabd',['abd','bc','c'],['1','2','3'],[rfReplaceAll],'a21','pattern inside a partial match');
+  CheckStrings('xaXa',['','A'],['1','2'],[rfReplaceAll,rfIgnoreCase],'x2X2','empty pattern');
+  CheckStrings('abab',['b','a'],['','long'],[],'longbab','first occurrence only');
+  CheckStrings('ab',['ab','ab'],['',''],[rfReplaceAll],'','empty result');
+  CheckStrings('',['a'],['b'],[rfReplaceAll],'','empty source');
+  CheckStrings('abc',[],[],[rfReplaceAll],'abc','no patterns');
+  CheckGenerated;
+  lRaised:=False;
+  try
+    StringsReplace('a',['a'],['b','c'],[],sraAhoCorasick);
+  except
+    on E: Exception do
+      lRaised:=True;
+  end;
+  Check(lRaised,'different number of old and new patterns');
 
   Check(FindMatchesBoyerMooreCaseSensitive('abcabcabc','bc',lMatches,True),'FindMatchesBoyerMooreCaseSensitive finds matches');
   CheckMatches(lMatches,[2,5,8],'FindMatchesBoyerMooreCaseSensitive positions');
