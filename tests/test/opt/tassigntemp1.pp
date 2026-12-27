@@ -7,8 +7,12 @@ program tassigntemp1;
 
 {$mode objfpc}
 {$CODEALIGN LOCALMIN=16}
+{$ifdef cpui386}{$fputype sse2}{$endif}
 
 type
+  TRec = record
+    A, B, C, D: longint;
+  end;
   TPad = record
     pBytes: array[0..33] of byte;
   end;
@@ -50,6 +54,48 @@ begin
   Result := Quarter(a);
 end;
 
+{ The stack can be aligned to less than 16 bytes: then the copy must not need
+  more. Every parameter moves the locals of CopyRec }
+function MakeRec(a: longint): TRec; noinline;
+begin
+  Result.A := a;
+  Result.B := a + 1;
+  Result.C := a + 2;
+  Result.D := a + 3;
+end;
+
+function SumRec(const r: TRec): longint; noinline;
+begin
+  Result := r.A + r.B + r.C + r.D;
+end;
+
+function CopyRec(a: longint): longint; noinline;
+var
+  One, Two: TRec;
+begin
+  One := MakeRec(a);
+  Two := One;
+  Inc(One.A);
+  Result := SumRec(Two) + SumRec(One);
+end;
+
+{$push}{$warn 5024 off}
+function Copy1(a, b: longint): longint; cdecl; noinline;
+begin
+  Result := CopyRec(a);
+end;
+
+function Copy2(a, b, c: longint): longint; cdecl; noinline;
+begin
+  Result := CopyRec(a);
+end;
+
+function Copy3(a, b, c, d: longint): longint; cdecl; noinline;
+begin
+  Result := CopyRec(a);
+end;
+{$pop}
+
 var
   Pad: TPad;
   D: double;
@@ -79,6 +125,11 @@ begin
     begin
       writeln('row 4: ', S);
       halt(4);
+    end;
+  if (CopyRec(1) <> 21) or (Copy1(1, 0) <> 21) or (Copy2(1, 0, 0) <> 21) or (Copy3(1, 0, 0, 0) <> 21) then
+    begin
+      writeln('row 5');
+      halt(5);
     end;
   writeln('ok');
 end.

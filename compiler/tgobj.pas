@@ -145,7 +145,7 @@ unit tgobj;
 implementation
 
     uses
-       cutils,
+       cutils,systems,
        verbose,
        procinfo;
 
@@ -269,6 +269,8 @@ implementation
          bestslot:=nil;
          tl:=nil;
          bestatend:=false;
+         { a temp cannot be better aligned than the stack }
+         alignment:=min(alignment,target_info.stackalign);
          current_procinfo.updatestackalignment(alignment);
 
          if size=0 then
