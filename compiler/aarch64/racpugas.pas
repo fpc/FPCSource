@@ -72,6 +72,7 @@ Unit racpugas;
       symconst,symsym,symdef,
       procinfo,
       rabase,rautils,
+      itcpugas,
       cgutils,paramgr;
 
 
@@ -182,6 +183,14 @@ Unit racpugas;
               Message(asmr_e_invalid_reference_syntax);
             inc(oper.opr.ref.offset,l);
           end;
+      end;
+
+
+    { The instructions that copy and set memory write their operands back, in a
+      notation of their own: cpyfp [x0]!, [x1]!, x2! }
+    function writes_operands_back(op: tasmop): boolean;
+      begin
+        result:=(op>=A_CPYFP) and (op<=A_SETGETN);
       end;
 
 
@@ -419,6 +428,8 @@ Unit racpugas;
 
 
       procedure try_prepostindexed;
+        var
+          reg : string;
         begin
           Consume(AS_RBRACKET);
           case actasmtoken of
@@ -432,6 +443,13 @@ Unit racpugas;
             AS_NOT :
               begin   // pre-indexed
                 Consume(AS_NOT);
+                if writes_operands_back(actopcode) then
+                  begin
+                    reg:=gas_regname(oper.opr.ref.base);
+                    oper.opr.typ:=OPR_NAME;
+                    oper.opr.name:='['+reg+']!';
+                    exit;
+                  end;
                 oper.opr.ref.addressmode:=AM_PREINDEXED;
                 test_end(false);
                 exit;
@@ -573,10 +591,10 @@ Unit racpugas;
           A_CSEL,A_CSINC,A_CSINV,A_CSNEG,A_CSET,A_CSETM,
           A_CINC,A_CINV,A_CNEG,A_CCMN,A_CCMP,
           A_FCCMP,A_FCCMPE,A_FCSEL,
-          A_B:
+          A_B,A_BC:
             begin
               { search for condition, conditions are always 2 chars }
-              if (is_operand<>(actopcode=A_B)) and
+              if (is_operand<>((actopcode=A_B) or (actopcode=A_BC))) and
                  (length(hs)>1) then
                 begin
                   { workaround for DFA bug }
@@ -1079,7 +1097,15 @@ Unit racpugas;
                   consume(AS_INTNUM);
                   consume(AS_RBRACKET);
                 end;
-              if actasmtoken in [AS_END,AS_SEPARATOR,AS_COMMA] then
+              if (actasmtoken=AS_NOT) and
+                 (regindex=255) and
+                 writes_operands_back(actopcode) then
+                begin
+                  Consume(AS_NOT);
+                  oper.opr.typ:=OPR_NAME;
+                  oper.opr.name:=gas_regname(tempreg)+'!';
+                end
+              else if actasmtoken in [AS_END,AS_SEPARATOR,AS_COMMA] then
                 begin
                   if (oper.opr.typ<>OPR_NONE) then
                     Message(asmr_e_invalid_operand_type);
@@ -1151,14 +1177,21 @@ Unit racpugas;
             { these take a number as well, and a constant of the program comes
               before a name }
             A_DMB,A_DSB,A_ISB,
-            A_PRFM,A_PRFUM:
+            A_PRFM,A_PRFUM,A_RPRFM:
               result:=(nr=1) and
                 not SearchIConstant(actasmpattern,l);
-            A_AT,A_DC,A_TLBI,
-            A_MSR:
+            A_AT,A_BTI,A_CFP,A_COSP,A_CPP,A_DC,A_DVP,A_GCSB,A_IC,A_MSR,
+            A_MSRR,A_PSB,A_TLBI,A_TLBIP,A_TSB:
               result:=nr=1;
             A_MRS:
               result:=nr=2;
+            A_MRRS:
+              result:=nr=3;
+            { sys #3, c7, c14, #1, x0 }
+            A_SYS,A_SYSP:
+              result:=nr in [2,3];
+            A_SYSL:
+              result:=nr in [3,4];
             else
               ;
           end;
@@ -1299,14 +1332,16 @@ Unit racpugas;
         actinsmmsubreg:=R_SUBNONE;
         actinsmmsubregfixed:=false;
 
-        { b.cond ? }
-        if (length(hs)=4) and
-           (hs[1]='B') and
-           (hs[2]='.') then
+        { b.cond, bc.cond ? }
+        if (copy(hs,1,2)='B.') or
+           (copy(hs,1,3)='BC.') then
           begin
-            actopcode:=A_B;
+            if hs[2]='.' then
+              actopcode:=A_B
+            else
+              actopcode:=A_BC;
             actasmtoken:=AS_OPCODE;
-            actcondition:=ToConditionCode(copy(hs,3,length(actasmpattern)-2),false);
+            actcondition:=ToConditionCode(copy(hs,pos('.',hs)+1,length(hs)),false);
             if actcondition<>C_None then
               is_asmopcode:=true;
             exit;
