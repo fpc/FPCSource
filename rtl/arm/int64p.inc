@@ -82,9 +82,9 @@ asm
   // no overflow?
   beq .Lexit
 
-  mov r0,#215
-  mov r1,fp
-  bl HandleErrorFrame
+  // the caller may have no stack frame: fpc_overflow reads its own
+  ldmfd sp!,{r4,r5,r6,r14}
+  b fpc_overflow
 .Lexit:
   ldmfd sp!,{r4,r5,r6,r15}
 end;

@@ -115,10 +115,9 @@ asm
   .byte 7, 7, 6, 6, 5, 5, 4, 4, 3, 3, 2, 2, 1, 1, 0, 0
 
 .Lhandle_div_by_zero:
-  mov r0, #200
-  mov r1, r11
 {$ifdef FPC_IS_SYSTEM}
-  b   handleerrorframe
+  // the caller may have no stack frame: fpc_divbyzero reads its own
+  b   fpc_divbyzero
 {$endif}
 end;
 
