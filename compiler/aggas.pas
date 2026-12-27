@@ -91,6 +91,8 @@ interface
       TCPUInstrWriter = class
         constructor create(_owner: TGNUAssembler);
         procedure WriteInstruction(hp : tai); virtual; abstract;
+        { the CPU ($ASMCPU) of the instructions that follow, empty: any }
+        procedure WriteAsmCPU(const cpu : string); virtual;
        protected
         owner: TGNUAssembler;
       end;
@@ -1611,6 +1613,9 @@ implementation
              end;
 
            ait_directive :
+             if tai_directive(hp).directive=asd_cpu then
+               InstrWriter.WriteAsmCPU(tai_directive(hp).name)
+             else
              begin
                WriteDirectiveName(tai_directive(hp).directive);
                if tai_directive(hp).name <>'' then
@@ -1993,12 +1998,8 @@ implementation
 
     procedure TGNUAssembler.WriteDirectiveName(dir: TAsmDirective);
     begin
-      { TODO: implement asd_cpu for GAS => usually .arch or .cpu, but the CPU
-        name has to be translated as well }
-      if dir=asd_cpu then
-        writer.AsmWrite(asminfo^.comment+' CPU ')
       { indent for easier reading }
-      else if dir in [asd_option] then
+      if dir in [asd_option] then
         writer.AsmWrite(#9'.'+directivestr[dir]+' ')
       else
         writer.AsmWrite('.'+directivestr[dir]+' ');
@@ -2293,6 +2294,13 @@ implementation
        begin
          inherited create;
          owner := _owner;
+       end;
+
+
+     procedure TCPUInstrWriter.WriteAsmCPU(const cpu : string);
+       begin
+         { TODO: usually .arch or .cpu, but the CPU name has to be translated }
+         owner.writer.AsmWriteLn(owner.asminfo^.comment+' CPU '+cpu);
        end;
 
 end.

@@ -296,7 +296,8 @@ interface
              exit;
            end;
          { Switch to the CPU instruction set, specified by the $ASMCPU directive }
-         current_asmdata.CurrAsmList.Concat(tai_directive.create(asd_cpu,cputypestr[current_settings.asmcputype]));
+         if asmcputype<>current_settings.cputype then
+           current_asmdata.CurrAsmList.Concat(tai_directive.create(asd_cpu,cputypestr[asmcputype]));
 
          { Allocate registers used in the assembler block }
          { asmnf_has_registerlist means that registers are specified and already allocated }
@@ -435,7 +436,8 @@ interface
            cg.deallocallcpuregisters(current_asmdata.CurrAsmList);
 
          { Switch back to the CPU instruction set of the target CPU }
-         current_asmdata.CurrAsmList.Concat(tai_directive.create(asd_cpu,cputypestr[current_settings.cputype]));
+         if asmcputype<>current_settings.cputype then
+           current_asmdata.CurrAsmList.Concat(tai_directive.create(asd_cpu,cputypestr[current_settings.cputype]));
        end;
 
 

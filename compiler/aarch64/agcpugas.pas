@@ -37,6 +37,7 @@ unit agcpugas;
     type
       TAArch64InstrWriter=class(TCPUInstrWriter)
         procedure WriteInstruction(hp : tai);override;
+        procedure WriteAsmCPU(const cpu : string);override;
       end;
 
       TAArch64Assembler=class(TGNUassembler)
@@ -97,6 +98,10 @@ unit agcpugas;
         'armv8.9-a'
       );
 
+      { $ASMCPU ANY: what an assembler can add to ARMv8.8-A, as far as GNU as
+        2.38 and clang 17 know its name }
+      gas_any_extensions = '+aes+fp16+fp16fml+memtag+profile+sha2+sha3+sm4';
+
   implementation
 
     uses
@@ -106,12 +111,12 @@ unit agcpugas;
        cgbase,cgutils;
 
 
-    function GetmarchStr : String;
+    function GetmarchStr(cputype : tcputype) : String;
       var
         cf: tcpuflags;
       begin
-        Result:='-march='+cputype_to_gas_march[current_settings.cputype];
-        for cf in cpu_capabilities[current_settings.cputype] do
+        Result:=cputype_to_gas_march[cputype];
+        for cf in cpu_capabilities[cputype] do
           begin
             case cf of
               CPUAARCH64_HAS_DOTPROD:
@@ -132,7 +137,7 @@ unit agcpugas;
                 { currently, clang on aarch64-darwin does not support pauth and as
                   it is actually part of -march==armv8.4-a (and higher) we actually don't need it,
                   so ignore it at this point }
-                if not(current_settings.cputype>=cpu_armv84a) then
+                if not(cputype>=cpu_armv84a) then
                   Result:=Result+'+pauth';
               CPUAARCH64_HAS_TME:
                 Result:=Result+'+tme';
@@ -160,7 +165,7 @@ unit agcpugas;
       begin
         result:=inherited MakeCmdLine;
         if cputype_to_gas_march[current_settings.cputype] <> '' then
-          Replace(result,'$MARCHOPT',GetmarchStr)
+          Replace(result,'$MARCHOPT','-march='+GetmarchStr(current_settings.cputype))
         else
           Replace(result,'$MARCHOPT','');
       end;
@@ -180,7 +185,7 @@ unit agcpugas;
       begin
         result:=inherited MakeCmdLine;
         if cputype_to_gas_march[current_settings.cputype] <> '' then
-          Replace(result,'$MARCHOPT',GetmarchStr)
+          Replace(result,'$MARCHOPT','-march='+GetmarchStr(current_settings.cputype))
         else
           Replace(result,'$MARCHOPT','');
       end;
@@ -851,6 +856,24 @@ unit agcpugas;
           else
             internalerror(2014121507);
         end;
+      end;
+
+
+    procedure TAArch64InstrWriter.WriteAsmCPU(const cpu : string);
+      var
+        cputype: tcputype;
+      begin
+        if cpu='' then
+          begin
+            cputype:=cpu_armv88a;
+            if current_settings.cputype>cputype then
+              cputype:=current_settings.cputype;
+            owner.writer.AsmWriteLn(#9'.arch '+GetmarchStr(cputype)+gas_any_extensions);
+          end
+        else
+          for cputype:=low(tcputype) to high(tcputype) do
+            if cputypestr[cputype]=cpu then
+              owner.writer.AsmWriteLn(#9'.arch '+GetmarchStr(cputype));
       end;
 
 

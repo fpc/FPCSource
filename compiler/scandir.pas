@@ -290,6 +290,12 @@ unit scandir;
       begin
         current_scanner.skipspace;
         s:=current_scanner.readid;
+        { ARMV8.2-A }
+        while current_scanner.c in ['.','-','+','_','0'..'9','A'..'Z','a'..'z'] do
+          begin
+            s:=s+upcase(current_scanner.c);
+            current_scanner.readchar;
+          end;
         If Inside_asm_statement then
           Message1(scan_w_no_asm_reader_switch_inside_asm,s);
         if s='ANY' then

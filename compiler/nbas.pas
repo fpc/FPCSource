@@ -26,7 +26,7 @@ unit nbas;
 interface
 
     uses
-       globtype,
+       globtype,cpuinfo,
        cgbase,cgutils,
        aasmtai,aasmdata,aasmcpu,
        node,
@@ -81,6 +81,8 @@ interface
 
        tasmnode = class(tnode)
           asmnodeflags : TAsmNodeFlags;
+          { $ASMCPU of the block }
+          asmcputype : tcputype;
           p_asm : TAsmList;
           currenttai : tai;
           constructor create(p : TAsmList);virtual;
@@ -1062,6 +1064,7 @@ implementation
         inherited create(asmn);
         p_asm:=p;
         asmnodeflags:=[];
+        asmcputype:=current_settings.asmcputype;
         currenttai:=nil;
       end;
 
@@ -1171,6 +1174,7 @@ implementation
       begin
         n:=tasmnode(inherited dogetcopy);
         n.asmnodeflags:=asmnodeflags;
+        n.asmcputype:=asmcputype;
         if assigned(p_asm) then
           begin
             n.p_asm:=TAsmList.create;
