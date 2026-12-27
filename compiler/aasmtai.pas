@@ -458,7 +458,8 @@ interface
           ash_savexmm,ash_savefreg,ash_savefreg_x,ash_savefregp,ash_savefregp_x,ash_pushframe,
           ash_setfp,ash_addfp,ash_savefplr,ash_savefplr_x,
           ash_nop,
-          ash_pushnv,ash_savenv
+          ash_pushnv,ash_savenv,
+          ash_endproc_noepilogue
         );
 
 
@@ -501,7 +502,8 @@ interface
         '.seh_savexmm','.seh_savefreg','.seh_savefreg_x','.seh_savefregp','.seh_savefregp_x','.seh_pushframe',
         '.seh_setfp','.seh_addfp','.seh_savefplr','.seh_savefplr_x',
         '.seh_nop',
-        '.pushnv','.savenv'
+        '.pushnv','.savenv',
+        '.seh_endproc'
       );
       symbolpairkindstr: array[TSymbolPairKind] of string[11]=(
         '.set', '.set', '.thumb_set', '.localentry'
@@ -3563,7 +3565,8 @@ implementation
         sd_offset,     { savefplr_x }
         sd_none,       { nop }
         sd_reg,        { pushnv }
-        sd_none        { savenv }
+        sd_none,       { savenv }
+        sd_none        { endproc_noepilogue }
       );
 
     constructor tai_seh_directive.create(_kind:TAsmSehDirective);

@@ -2333,7 +2333,12 @@ implementation
         if (pi_has_unwind_info in current_procinfo.flags) then
           begin
             tcpuprocinfo(current_procinfo).dump_scopes(list);
-            list.concat(cai_seh_directive.create(ash_endproc));
+            { its last instructions, a call among them, are no exit code }
+            if not(nostackframe) and
+               (po_noreturn in current_procinfo.procdef.procoptions) then
+              list.concat(cai_seh_directive.create(ash_endproc_noepilogue))
+            else
+              list.concat(cai_seh_directive.create(ash_endproc));
           end;
       end;
 

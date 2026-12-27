@@ -442,7 +442,8 @@ unit agcpugas;
                         sehlist:=tasmlist.create;
                         inprologue:=true;
                       end;
-                    ash_endproc:
+                    ash_endproc,
+                    ash_endproc_noepilogue:
                       begin
                         if not assigned(sehlist) then
                           internalerror(2020041501);
@@ -511,7 +512,8 @@ unit agcpugas;
                             if handlerflags<>0 then
                               unwindrec:=unwindrec or (1 shl 20);  { X bit - exception data present }
 
-                            unwindrec:=unwindrec or (1 shl 21);  { E bit - single epilog }
+                            if seh.kind=ash_endproc then
+                              unwindrec:=unwindrec or (1 shl 21);  { E bit - single epilog }
                             { the epilog start index stays 0: the epilog is the exact
                               mirror of the prolog, so the same unwind codes describe
                               both from the start of the array. The field is a byte
