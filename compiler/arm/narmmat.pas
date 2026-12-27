@@ -494,9 +494,7 @@ implementation
 
       {This code is build like it gets called with sm=SM_LSR all the time, for SM_LSL dst* and src* have to be reversed
        This will generate
-         mov   shiftval1, shiftval
-         cmp   shiftval1, #64
-         movcs shiftval1, #64
+         and   shiftval1, shiftval, #63
          rsb   shiftval2, shiftval1, #32
          mov   dstlo, srclo, lsr shiftval1
          mov   dsthi, srchi, lsr shiftval1
@@ -512,13 +510,8 @@ implementation
           shiftval1:=cg.getintregister(current_asmdata.CurrAsmList,OS_INT);
           shiftval2:=cg.getintregister(current_asmdata.CurrAsmList,OS_INT);
 
-          cg.a_load_reg_reg(current_asmdata.CurrAsmList, OS_INT, OS_INT, shiftval, shiftval1);
-
-          {The ARM barrel shifter only considers the lower 8 bits of a register for the shift}
-          cg.a_reg_alloc(current_asmdata.CurrAsmList,NR_DEFAULTFLAGS);
-          emit_instr(taicpu.op_reg_const(A_CMP, shiftval1, 64));
-          emit_instr(setcondition(taicpu.op_reg_const(A_MOV, shiftval1, 64), C_CS));
-          cg.a_reg_dealloc(current_asmdata.CurrAsmList,NR_DEFAULTFLAGS);
+          {A shift count is taken modulo 64, as for a constant count and in the helpers of the RTL}
+          emit_instr(taicpu.op_reg_reg_const(A_AND, shiftval1, shiftval, 63));
 
           {Calculate how much the upper register needs to be shifted left}
           emit_instr(taicpu.op_reg_reg_const(A_RSB, shiftval2, shiftval1, 32));

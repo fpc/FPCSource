@@ -330,5 +330,20 @@ Begin
    int64res := int64res shr bytecnt;
    WriteLn('(SHR) Value should be 131071...',int64res);}
 
+{$if not defined(cpupowerpc64) and not defined(cpuriscv32)}
+   { a variable count is taken modulo 64, as a constant one is }
+   int64res:=1;
+   int64cnt:=65;
+   int64res:=int64res shl int64cnt;
+   Write('(SHL) Value should be 2...');
+   test(int64res, 2);
+
+   int64res:=4;
+   bytecnt:=-63;
+   int64res:=int64res shr bytecnt;
+   Write('(SHR) Value should be 2...');
+   test(int64res, 2);
+{$endif}
+
 {$ENDIF}
 end.
