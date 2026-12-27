@@ -283,7 +283,7 @@ interface
           unequaln:
             begin
               if right.location.loc=LOC_CONSTANT then
-                tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,A_CMP,def_cgsize(resultdef),left.location.register,right.location.value,NR_XZR,NR_NO,false,false)
+                tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,A_CMP,def_cgsize(left.resultdef),left.location.register,right.location.value,NR_XZR,NR_NO,false,false)
               else
                 current_asmdata.CurrAsmList.concat(taicpu.op_reg_reg(A_CMP,left.location.register,right.location.register));
               location.resflags:=getresflags(true);
@@ -302,8 +302,8 @@ interface
               tmpreg:=cg.getintregister(current_asmdata.CurrAsmList,left.location.size);
               if right.location.loc=LOC_CONSTANT then
                 begin
-                  hlcg.a_op_const_reg_reg(current_asmdata.CurrAsmList,OP_AND,resultdef,right.location.value,left.location.register,tmpreg);
-                  tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,A_CMP,def_cgsize(resultdef),tmpreg,right.location.value,NR_XZR,NR_NO,false,false)
+                  hlcg.a_op_const_reg_reg(current_asmdata.CurrAsmList,OP_AND,left.resultdef,right.location.value,left.location.register,tmpreg);
+                  tcgaarch64(cg).handle_reg_imm12_reg(current_asmdata.CurrAsmList,A_CMP,def_cgsize(left.resultdef),tmpreg,right.location.value,NR_XZR,NR_NO,false,false)
                 end
               else
                 begin
