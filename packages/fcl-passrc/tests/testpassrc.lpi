@@ -42,7 +42,7 @@
     </RequiredPackages>
     <Units>
       <Unit>
-        <Filename Value="testpassrc.lpr"/>
+        <Filename Value="testpassrc.pp"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>

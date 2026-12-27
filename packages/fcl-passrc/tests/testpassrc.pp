@@ -1,3 +1,4 @@
+{ %OPT=-Sc }
 program testpassrc;
 
 {$mode objfpc}{$H+}
