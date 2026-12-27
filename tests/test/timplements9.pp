@@ -73,6 +73,20 @@ type
     property Outer : TOuterIntf read GetOuter implements IFoo;
   end;
 
+  { the method resolution clause applies only to the interface of
+    TResolvedImpl itself }
+  TResolvedImpl = class(TInterfacedObject,IFoo)
+    function Foo : longint;
+    function Bar : longint;
+    function MyFoo : longint;
+    function IFoo.Foo = MyFoo;
+  end;
+
+  TOuterResolved = class(TObject,IFoo)
+    fimpl : TResolvedImpl;
+    property Impl : TResolvedImpl read fimpl implements IFoo;
+  end;
+
 
 constructor TFooImpl.Create(aval : longint);
   begin
@@ -137,6 +151,24 @@ function TOuterBase.MyBar : longint;
 function TNestedIntf.GetOuter : TOuterIntf;
   begin
     result:=fouter;
+  end;
+
+
+function TResolvedImpl.Foo : longint;
+  begin
+    result:=1;
+  end;
+
+
+function TResolvedImpl.Bar : longint;
+  begin
+    result:=3;
+  end;
+
+
+function TResolvedImpl.MyFoo : longint;
+  begin
+    result:=2;
   end;
 
 
@@ -249,6 +281,30 @@ procedure TestNested;
   end;
 
 
+{ a method resolution clause in the class of the delegate is not used when the
+  interface is obtained from the delegating object }
+procedure TestResolved;
+  var
+    o : TOuterResolved;
+    i1,i2 : IFoo;
+  begin
+    o:=TOuterResolved.Create;
+    o.fimpl:=TResolvedImpl.Create;
+    i1:=o;
+    if i1.Foo<>1 then
+      halt(60);
+    if i1.Bar<>3 then
+      halt(61);
+    i2:=o.fimpl;
+    if i2.Foo<>2 then
+      halt(62);
+    i2:=nil;
+    { frees o.fimpl }
+    i1:=nil;
+    o.free;
+  end;
+
+
 var
   of_ : TOuterField;
   os : TOuterStatic;
@@ -266,5 +322,6 @@ begin
   op:=TOuterPlain.Create;
   Test(op,op,2,40);
   TestNested;
+  TestResolved;
   writeln('ok');
 end.
