@@ -22,8 +22,32 @@ var
 		sideeffectOk := true;
 	end;
 
-{$ifdef windows}
+{$ifdef FPC_WINLIKEWIDESTRING}
 	function SysAllocStringLen(psz: pointer; len: dword): pointer; stdcall; external 'oleaut32.dll' name 'SysAllocStringLen';
+
+var
+	nextCalls: longint = 0;
+	firstNext: widestring;
+
+	{ firstNext at the first call, empty at the next ones }
+	function Next: widestring; noinline;
+	begin
+		inc(nextCalls);
+		if nextCalls = 1 then result := firstNext else result := '';
+	end;
+
+	function NextIsEmpty: boolean; inline;
+	begin
+		result := Next = '';
+	end;
+
+	procedure ExpectOnce(got, expected: boolean; const what: string);
+	begin
+		Expect(got, expected, what);
+		Expect(nextCalls = 1, true, what + ' calls the function once');
+		nextCalls := 0;
+	end;
+
 var
 	ws: widestring;
 {$endif}
@@ -68,10 +92,36 @@ begin
 		somethingFailed := true;
 	end;
 
-{$ifdef windows}
+{$ifdef FPC_WINLIKEWIDESTRING}
 	ws := '';
 	pointer(ws) := SysAllocStringLen(nil, 0);
+	Expect(pointer(ws) <> nil, true, 'SysAllocStringLen(nil, 0) <> nil');
 	Expect(length(ws) = 0, true, 'length(allocated but empty COM widestring) = 0');
+	Expect(ws = '', true, 'allocated but empty COM widestring = ''''');
+	Expect(ws <> '', false, 'allocated but empty COM widestring <> ''''');
+
+	firstNext := 'a';
+	ExpectOnce(Next = '', false, 'Next = ''''');
+	ExpectOnce(Next <> '', true, 'Next <> ''''');
+	ExpectOnce('' = Next, false, ''''' = Next');
+	ExpectOnce(Next > '', true, 'Next > ''''');
+	ExpectOnce(Next <= '', false, 'Next <= ''''');
+	ExpectOnce(length(Next) = 0, false, 'length(Next) = 0');
+	ExpectOnce(length(Next) <> 0, true, 'length(Next) <> 0');
+	ExpectOnce(length(Next) > 0, true, 'length(Next) > 0');
+	ExpectOnce(length(Next) <= 0, false, 'length(Next) <= 0');
+	ExpectOnce(0 = length(Next), false, '0 = length(Next)');
+	ExpectOnce(0 <> length(Next), true, '0 <> length(Next)');
+	ExpectOnce(0 < length(Next), true, '0 < length(Next)');
+	ExpectOnce(0 >= length(Next), false, '0 >= length(Next)');
+
+	{ inlined twice, so the comparison is copied }
+	ExpectOnce(NextIsEmpty, false, 'NextIsEmpty');
+	ExpectOnce(not NextIsEmpty, true, 'not NextIsEmpty');
+
+	firstNext := '';
+	ExpectOnce(Next = '', true, 'empty Next = ''''');
+	ExpectOnce(length(Next) <> 0, false, 'length(empty Next) <> 0');
 {$endif}
 
 	if somethingFailed then halt(1);
