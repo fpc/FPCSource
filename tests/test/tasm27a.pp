@@ -23,7 +23,7 @@ var
   Rec: TRec;
 
 const
-  x_size = 6*8*4+1;
+  x_size = (6*8+2)*4+1;
 procedure x; assembler;
 asm
   dd Rec.Str                    { dd Rec.Str }
@@ -79,6 +79,9 @@ asm
   dd tbyte ptr 5+[7]            { dd 12 }
   dd tbyte ptr 5-[7]            { dd -2 }
   dd tbyte ptr [5]              { dd 5 }
+
+  dd [5]+7                      { dd 12 }
+  dd [5]-7                      { dd -2 }
 end;
 procedure x_verify; assembler;
 asm
@@ -135,6 +138,9 @@ asm
   dd 12                         { dd tbyte ptr 5+[7] }
   dd -2                         { dd tbyte ptr 5-[7] }
   dd 5                          { dd tbyte ptr [5] }
+
+  dd 12                         { dd [5]+7 }
+  dd -2                         { dd [5]-7 }
 end;
 
 function CompareCode(cp, cp2: CodePointer; sz: Integer): Boolean;

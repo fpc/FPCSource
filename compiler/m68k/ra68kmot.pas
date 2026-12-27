@@ -711,7 +711,7 @@ var
                   if SearchIConstant(actasmpattern,l) then
                   begin
                     str(l, tempstr);
-                    expr := expr + tempstr;
+                    AddNumberToExpression(expr,tempstr);
                     Consume(AS_ID);
                   End else
                   if not allow_symbol then
@@ -781,14 +781,14 @@ var
                   end;
                 end;
       AS_INTNUM:  begin
-                   expr := expr + actasmpattern;
+                   AddNumberToExpression(expr,actasmpattern);
                    Consume(AS_INTNUM);
                   end;
       AS_BINNUM:  begin
                       tempstr := tostr(ParseVal(actasmpattern,2));
                       if tempstr = '' then
                        Message(asmr_e_error_converting_binary);
-                      expr:=expr+tempstr;
+                      AddNumberToExpression(expr,tempstr);
                       Consume(AS_BINNUM);
                   end;
 
@@ -796,14 +796,14 @@ var
                     tempstr := tostr(ParseVal(actasmpattern,16));
                     if tempstr = '' then
                      Message(asmr_e_error_converting_hexadecimal);
-                    expr:=expr+tempstr;
+                    AddNumberToExpression(expr,tempstr);
                     Consume(AS_HEXNUM);
                 end;
       AS_OCTALNUM: begin
                     tempstr := tostr(ParseVal(actasmpattern,8));
                     if tempstr = '' then
                      Message(asmr_e_error_converting_octal);
-                    expr:=expr+tempstr;
+                    AddNumberToExpression(expr,tempstr);
                     Consume(AS_OCTALNUM);
                   end;
       { go to next term }
@@ -1152,7 +1152,9 @@ var
             errorflag := true;
         end;
       end;
-      if tempstr <> '' then
+      if actasmtoken in [AS_ID,AS_INTNUM,AS_BINNUM,AS_HEXNUM,AS_OCTALNUM] then
+        AddNumberToExpression(expr,tempstr)
+      else
         expr := expr + tempstr;
       Consume(actasmtoken);
     until false;

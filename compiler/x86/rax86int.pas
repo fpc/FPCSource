@@ -1427,7 +1427,7 @@ Unit Rax86int;
               end;
             AS_INTNUM:
               Begin
-                expr:=expr + actasmpattern;
+                AddNumberToExpression(expr,actasmpattern);
                 Consume(AS_INTNUM);
               end;
 {$ifdef i8086}
@@ -1500,7 +1500,7 @@ Unit Rax86int;
                     end;
                  end;
                 str(l, tempstr);
-                expr:=expr + tempstr;
+                AddNumberToExpression(expr,tempstr);
                 if hasparen then
                   Consume(AS_RPAREN);
               end;
@@ -1532,7 +1532,7 @@ Unit Rax86int;
                   Message1(asmr_e_invalid_string_as_opcode_operand,actasmpattern);
                 end;
                 str(l, tempstr);
-                expr:=expr + tempstr;
+                AddNumberToExpression(expr,tempstr);
                 Consume(AS_STRING);
               end;
             AS_ID:
@@ -1561,7 +1561,7 @@ Unit Rax86int;
                 else if SearchIConstant(tempstr,l) then
                  begin
                    str(l, tempstr);
-                   expr:=expr + tempstr;
+                   AddNumberToExpression(expr,tempstr);
                  end
                 else
                  begin
@@ -1659,7 +1659,7 @@ Unit Rax86int;
                       else
                         begin
                           str(l, tempstr);
-                          expr:=expr + tempstr;
+                          AddNumberToExpression(expr,tempstr);
                         end
                     end
                    else if (actasmtoken<>AS_DOT) and
@@ -1669,7 +1669,7 @@ Unit Rax86int;
                      begin
                        { just a record type (without being followed by dot)
                          evaluates to 0. Ugly, but TP7 compatible. }
-                       expr:=expr+'0';
+                       AddNumberToExpression(expr,'0');
                      end
                    else
                     begin

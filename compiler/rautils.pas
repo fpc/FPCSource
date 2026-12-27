@@ -190,6 +190,8 @@ type
      Procedure OpPop(var _Operator:TExprOperator);
   end;
 
+  { Append a number to the text of an expression, which must not end in a value }
+  procedure AddNumberToExpression(var expression: string; const number: string);
   { Evaluate an expression string to a tcgint }
   Function CalculateExpression(const expression: string): tcgint;
 
@@ -418,12 +420,15 @@ Var
   I     : longint;
   Token : String;
   opr   : TExprOperator;
+  { a value ends in front of Expr[I] }
+  value : boolean;
 begin
   Evaluate:=0;
   { Reset stacks }
   OpTop :=0;
   RPNTop:=0;
   Token :='';
+  value:=false;
   { nothing to do ? }
   if Expr='' then
    exit;
@@ -434,6 +439,7 @@ begin
         Token:=Token + Expr[I];
         if I = Length(Expr) then          { Send last one to calculator }
          RPNCalc(Token,false);
+        value:=true;
       end
      else
       if Expr[I] in ['+', '-', '*', '/', '(', ')','[',']','^','&','|','%','~','<','>'] then
@@ -442,6 +448,13 @@ begin
           begin        { Send last built number to calc. }
             RPNCalc(Token,false);
             Token:='';
+          end;
+
+         { 1 (2), 1 not 2 }
+         if value and (Expr[I] in ['(','[','~']) then
+          begin
+            Message(asmr_e_expr_illegal);
+            exit;
           end;
 
          Case Expr[I] OF
@@ -463,11 +476,7 @@ begin
                    end;
                   OpPop(opr);                          { Pop off and ignore the '(' }
                 end;
-          '~' : { NOT has no left operand }
-                if (I>1) and (Expr[I-1] in ['0'..'9',')',']']) then
-                  Message(asmr_e_expr_illegal)
-                else
-                  OpPush('~',true);
+          '~' : OpPush('~',true);
       '+','-' : Begin
                   { workaround for -2147483648 }
                   if (expr[I]='-') and (expr[i+1] in ['0'..'9']) then
@@ -475,9 +484,7 @@ begin
                      token:='-';
                      expr[i]:='+';
                    end;
-                  { if start of expression then surely a prefix }
-                  { or if previous char was also an operator    }
-                  if (I = 1) or (not (Expr[I-1] in ['0'..'9',')'])) then
+                  if not value then
                     OpPush(Expr[I],true)
                   else
                     Begin
@@ -501,6 +508,7 @@ begin
                   OpPush(Expr[I],false);
                 end;
          end; { Case }
+         value:=value and (Expr[I] in [')',']']);
        end
      else
       Message(asmr_e_expr_illegal);  { Handle bad input error }
@@ -520,6 +528,16 @@ end;
 
 Destructor TExprParse.Destroy;
 Begin
+end;
+
+
+procedure AddNumberToExpression(var expression: string; const number: string);
+begin
+  if (expression<>'') and
+     (expression[length(expression)] in ['0'..'9',')',']']) then
+    Message(asmr_e_expr_illegal)
+  else
+    expression:=expression+number;
 end;
 
 

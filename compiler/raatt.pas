@@ -1714,7 +1714,7 @@ unit raatt;
               end;
             AS_INTNUM:
               Begin
-                expr:=expr + actasmpattern;
+                AddNumberToExpression(expr,actasmpattern);
                 Consume(AS_INTNUM);
               end;
             AS_DOLLAR:
@@ -1746,7 +1746,7 @@ unit raatt;
                   Message1(asmr_e_invalid_string_as_opcode_operand,actasmpattern);
                 end;
                 str(l, tempstr);
-                expr:=expr + tempstr;
+                AddNumberToExpression(expr,tempstr);
                 Consume(AS_STRING);
               end;
             AS_SIZEOF,
@@ -1787,7 +1787,7 @@ unit raatt;
                     end;
                  end;
                 str(l, tempstr);
-                expr:=expr + tempstr;
+                AddNumberToExpression(expr,tempstr);
               end;
             AS_VMTOFFSET:
               begin
@@ -1802,7 +1802,7 @@ unit raatt;
                     if (mangledname <> '') then
                       Message(asmr_e_wrong_sym_type);
                     str(k,tempstr);
-                    expr := expr + tempstr;
+                    AddNumberToExpression(expr,tempstr);
                   end
               end;
             AS_ID:
@@ -1815,7 +1815,7 @@ unit raatt;
                 if SearchIConstant(tempstr,l) then
                  begin
                    str(l, tempstr);
-                   expr:=expr + tempstr;
+                   AddNumberToExpression(expr,tempstr);
                  end
                 else
                  begin
@@ -1901,7 +1901,7 @@ unit raatt;
                       else
                         begin
                           str(l, tempstr);
-                          expr:=expr + tempstr;
+                          AddNumberToExpression(expr,tempstr);
                         end
                     end
                    else
