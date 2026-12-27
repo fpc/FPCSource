@@ -2,7 +2,8 @@
 { %OPT=-O2 }
 
 { A value is loaded, shifted and stored at the same address, but in another size:
-  the shift can only work on the memory itself if the size does not matter. }
+  the shift can only work on the memory itself if the size does not matter.
+  If it is stored as it is and used later, the load has to stay. }
 
 program tmovopmov1;
 
@@ -29,6 +30,29 @@ begin
       Failed := True;
     end;
 end;
+
+var
+  Global: LongInt = 1000;
+
+function LoadStore: LongInt; noinline;
+begin
+  Result := Global;
+  Global := Result;
+end;
+
+{$push}{$warnings off}
+{ the comparison of the value with itself does not end its use }
+function LoadStoreCompare(X: LongInt): LongInt; noinline;
+var
+  L: LongInt;
+begin
+  L := Global;
+  Global := L;
+  if L > L then
+    X := X + X;
+  Result := X + L;
+end;
+{$pop}
 
 procedure ShrLongToByte(P: PValue); noinline;
 begin
@@ -117,6 +141,9 @@ begin
   V.Q := Start;
   ShlWord(@V, 4);
   Check('shl count, Word', V.Q, QWord($123456789ABCEF00));
+  LoadStoreCompare(77);
+  Check('load and store', LoadStore, 1000);
+  Check('load, store and compare', LoadStoreCompare(5), 1005);
   if Failed then
     halt(1);
   writeln('ok');

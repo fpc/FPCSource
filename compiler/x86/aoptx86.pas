@@ -2260,6 +2260,8 @@ unit aoptx86;
                   if (
                     { xor %reg,%reg etc. is classed as a new value }
                     (([Ch_NoReadIfEqualRegs]*Ch)<>[]) and
+                    { but cmp %reg,%reg writes no register }
+                    InsChangeWritesOp(Ch, 1) and
                     MatchOpType(p, top_reg, top_reg) and
                     (p.oper[0]^.reg = p.oper[1]^.reg) and
                     Reg1WriteOverwritesReg2Entirely(p.oper[1]^.reg,reg)
@@ -4986,7 +4988,8 @@ unit aoptx86;
                         if (taicpu(p).oper[1]^.typ = top_reg) then
                           begin
                             TransferUsedRegs(TmpUsedRegs);
-                            if not RegUsedAfterInstruction(taicpu(p).oper[1]^.reg, p, TmpUsedRegs) then
+                            UpdateUsedRegs(TmpUsedRegs, tai(p.Next));
+                            if not RegInUsedRegs(taicpu(p).oper[1]^.reg, TmpUsedRegs) then
                               begin
                                 { reg2 is no longer in use }
                                 DebugMsg(SPeepholeOptimization + 'Mov2Nop 6 done',p);
