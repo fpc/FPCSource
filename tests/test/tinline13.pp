@@ -493,6 +493,35 @@ procedure tcl.test;
   end;
 
 
+{ the range of an argument is not the one of the parameter it is converted to }
+function above(v: cardinal): boolean; inline;
+  begin
+    result:=v>cardinal($fffffff9);
+  end;
+
+
+function abovewide(v: cardinal): boolean; inline;
+  begin
+    result:=v>int64($fffffff9);
+  end;
+
+
+function negative(v: longint): boolean; inline;
+  begin
+    result:=v<0;
+  end;
+
+
+procedure test13(c0,c: cardinal; l: longint; q: qword);
+  begin
+    check(above(c0-5),42);
+    check(abovewide(c0-5),43);
+    check(above(l),44);
+    check(negative(c),45);
+    check(negative(q),46);
+  end;
+
+
 begin
   check(testlabel(4)=1,2);
   check(testlabel(1)=0,3);
@@ -519,6 +548,7 @@ begin
   test11;
   test12(5,'5');
   gc.test;
+  test13(0,$ffffffff,-1,high(qword));
   if res=0 then
     writeln('ok');
   halt(res);

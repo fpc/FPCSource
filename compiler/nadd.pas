@@ -269,11 +269,16 @@ const
                    re-interpreted)
                 b) an "absolute" type conversion (also requires
                    re-interpretation)
+                c) an implicit type conversion that can change the value, e.g.
+                   from longint to cardinal
              }
              while (hp.nodetype=typeconvn) and
                    ([nf_internal,nf_explicit,nf_absolute] * hp.flags = []) do
                begin
                  hp:=ttypeconvnode(hp).left;
+                 if (hp.resultdef.typ=orddef) and
+                    not is_in_limit(hp.resultdef,realdef) then
+                   break;
                  realdef:=hp.resultdef;
                end;
              { could become an errordef in case of errors }
