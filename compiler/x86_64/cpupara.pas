@@ -1750,10 +1750,12 @@ unit cpupara;
             { cheat for now, we should copy the value to an mm reg as well (FK) }
             if varargsparas and
                use_ms_abi and
-               (paralocdef.typ = floatdef) then
+               (paralocdef.typ = floatdef) and
+               { on the stack, it stays a floating point value }
+               (intparareg <= high(paraintsupregs_winx64)) then
               begin
                 loc[1].typ:=X86_64_NO_CLASS;
-                if paracgsize=OS_F64 then
+                if paracgsize in [OS_F64,OS_C64] then
                   begin
                     loc[0].typ:=X86_64_INTEGER_CLASS;
                     paracgsize:=OS_64;

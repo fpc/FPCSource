@@ -172,6 +172,14 @@ begin
       has_errors:=true;
     end;
 
+  Writeln('Testing with several double arguments');
+  sprintf(p,'%.1f %.1f %.1f %.1f %.1f %d %.1f',1.5,2.5,3.5,si,d,l,4.5);
+  if strcomp(p,'1.5 2.5 3.5 32.1 45.5 45 4.5')<>0 then
+    begin
+      writeln('The output of sprintf for several doubles is wrong: ',p);
+      has_errors:=true;
+    end;
+
 {$ifdef TEST_EXTENDED}
   printf('Text containing long double: %Lf"%s"'+lineending,e,s2);
   sprintf(p,'Text containing long double: %Lf"%s"'+lineending,e,s2);
