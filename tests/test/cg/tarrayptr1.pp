@@ -9,6 +9,9 @@ type
   TText = array[0..39] of AnsiChar;
   TNumbers = array[0..15] of LongInt;
   PNumbers = ^LongInt;
+  TPair = array[0..1] of LongInt;
+  TSingles = array[0..1] of Single;
+  TOdd = array[0..2] of AnsiChar;
   TRec = record
     First: LongInt;
     Text: TText;
@@ -134,6 +137,47 @@ begin
     end;
 end;
 
+{ a small array that a function returns can be in a register }
+function Pair(A, B: LongInt): TPair;
+begin
+  Result[0] := A;
+  Result[1] := B;
+end;
+
+function Singles(A, B: Single): TSingles;
+begin
+  Result[0] := A;
+  Result[1] := B;
+end;
+
+function Odd3(A, B, C: AnsiChar): TOdd;
+begin
+  Result[0] := A;
+  Result[1] := B;
+  Result[2] := C;
+end;
+
+function FourOf(P, Q: PNumbers): LongInt;
+begin
+  Result := P[0] * 1000 + P[1] * 100 + Q[0] * 10 + Q[1];
+end;
+
+function TwoSingles(P: PSingle): LongInt;
+begin
+  Result := Trunc(P[0]) * 10 + Trunc(P[1]);
+end;
+
+procedure FunctionResult;
+var
+  S: ShortString;
+begin
+  Str(FourOf(Pair(1, 2), Pair(3, 4)), S);
+  Check('two function results', S, '1234');
+  Str(TwoSingles(Singles(5, 6)), S);
+  Check('singles', S, '56');
+  Check('three characters', Copy(ShortString(Reversed(Odd3('a', 'b', 'c'))), 1, 3), 'cba');
+end;
+
 procedure Parameter(A: TText);
 var
   P: PAnsiChar;
@@ -152,6 +196,7 @@ begin
   InLoop;
   Numbers;
   Field;
+  FunctionResult;
   T := 'abc';
   Parameter(T);
   if Failed then
