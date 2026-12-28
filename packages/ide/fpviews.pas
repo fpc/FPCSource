@@ -157,6 +157,7 @@ type
     public
       { Syntax highlight }
       function  IsReservedWord(const S: string): boolean; virtual;
+      function  IsStandardType(const S: string): boolean; virtual;
       function  IsAsmReservedWord(const S: string): boolean; virtual;
       function  GetSpecSymbolCount(SpecClass: TSpecSymbolClass): integer; virtual;
       function  GetSpecSymbol(SpecClass: TSpecSymbolClass; Index: integer): pstring; virtual;
@@ -465,6 +466,8 @@ procedure InitReservedWords;
 procedure DoneReservedWords;
 function GetReservedWordCount: integer;
 function GetReservedWord(Index: integer): string;
+function GetStandardTypeCount: integer;
+function GetStandardType(Index: integer): string;
 function GetAsmReservedWordCount: integer;
 function GetAsmReservedWord(Index: integer): string;
 
@@ -661,7 +664,8 @@ const
   GlobalNoNameCount : integer = 0;
 var
   ReservedWords  : array[1..ReservedWordMaxLen] of PStringCollection;
-  AsmReservedWords  : array[1..ReservedWordMaxLen] of PStringCollection;
+  StandardTypes  : array[1..StandardTypeMaxLen] of PStringCollection;
+  AsmReservedWords  : array[1..AssemblerInsMaxLen] of PStringCollection;
 
 {$ifdef useresstrings}
 resourcestring
@@ -976,6 +980,36 @@ begin
   GetReservedWord:=S;
 end;
 
+const StandardTypeCount = 36;
+const StandardTypeArr : array [0..StandardTypeCount-1] of string[StandardTypeMaxLen] =
+   ( 'Word','LongInt','LongWord','Byte','QWord','DWord','ShortInt','SmallInt','Integer','Int64',
+     'sizeint','sizeuint',
+     'Single','Double','Extended','Comp','Real','Currency',
+     'Boolean','Boolean16','Boolean32','ByteBool','WordBool','LongBool',
+     'Char','AnsiChar','WideChar',
+     'AnsiString','UnicodeString','WideString','RawByteString','Utf8String',
+     'PtrUint','PtrInt',
+     'Pointer','CodePointer'
+   );
+
+function GetStandardTypeCount: integer;
+var
+  Count,I: integer;
+begin
+  Count:=StandardTypeCount;
+  GetStandardTypeCount:=Count;
+end;
+
+function GetStandardType(Index: integer): string;
+var
+  Count,Idx,I: integer;
+  S: string;
+begin
+  S:='';
+  if (Index>=0) and (Index<StandardTypeCount) then
+    S:=StandardTypeArr[Index];
+  GetStandardType:=UpcaseStr(S);
+end;
 
 {$ifdef powerpc}
   {$define USE_TasmCondFlag}
@@ -1083,9 +1117,17 @@ begin
       if (Idx>=Low(ReservedWords)) and (Idx<=High(ReservedWords)) then
         ReservedWords[Idx]^.Insert(NewStr(WordS));
     end;
+  for I:=Low(StandardTypes) to High(StandardTypes) do
+    New(StandardTypes[I], Init(12,10));
+  for I:=1 to GetStandardTypeCount do
+    begin
+      WordS:=GetStandardType(I-1); Idx:=length(WordS);
+      if (Idx>=Low(StandardTypes)) and (Idx<=High(StandardTypes)) then
+        StandardTypes[Idx]^.Insert(NewStr(WordS));
+    end;
   for I:=Low(AsmReservedWords) to High(AsmReservedWords) do
     New(AsmReservedWords[I], Init(50,10));
-  for I:=1 to GetAsmReservedWordCount do
+  for I:=2 to GetAsmReservedWordCount do  { skip I=1 as it is place holder "NONE" }
     begin
       WordS:=UpcaseStr(GetAsmReservedWord(I-1)); Idx:=length(WordS);
       if (Idx>=Low(AsmReservedWords)) and (Idx<=High(AsmReservedWords)) then
@@ -1104,6 +1146,12 @@ begin
       begin
         dispose(ReservedWords[I],done);
         ReservedWords[I]:=nil;
+      end;
+  for I:=Low(StandardTypes) to High(StandardTypes) do
+    if assigned(StandardTypes[I]) then
+      begin
+        dispose(StandardTypes[I],done);
+        StandardTypes[I]:=nil;
       end;
   for I:=Low(AsmReservedWords) to High(AsmReservedWords) do
     if assigned(AsmReservedWords[I]) then
@@ -1128,6 +1176,23 @@ begin
     end;
   IsFPReservedWord:=_Is;
 end;
+
+
+function IsFPStandardType(const S: string): boolean;
+var _Is: boolean;
+    Idx,Item: sw_integer;
+    UpS: string;
+begin
+  Idx:=length(S); _Is:=false;
+  if (Low(StandardTypes)<=Idx) and (Idx<=High(StandardTypes)) and
+     (StandardTypes[Idx]<>nil) and (StandardTypes[Idx]^.Count<>0) then
+    begin
+      UpS:=UpcaseStr(S);
+      _Is:=StandardTypes[Idx]^.Search(@UpS,Item);
+    end;
+  IsFPStandardType:=_Is;
+end;
+
 
 function IsFPAsmReservedWord(S: string): boolean;
 var _Is: boolean;
@@ -1374,6 +1439,11 @@ end;
 function TSourceEditor.IsReservedWord(const S: string): boolean;
 begin
   IsReservedWord:=IsFPReservedWord(S);
+end;
+
+function TSourceEditor.IsStandardType(const S: string): boolean;
+begin
+  IsStandardType:=IsFPStandardType(S);
 end;
 
 function TSourceEditor.IsAsmReservedWord(const S: string): boolean;

@@ -1791,15 +1791,17 @@ begin
       ColorItem(label_colors_whitespace      , 200,
       ColorItem(label_colors_comments        , 201,
       ColorItem(label_colors_reservedwords   , 202,
+      ColorItem(label_colors_standardtypes   , 235,
       ColorItem(label_colors_identifiers     , 203,
       ColorItem(label_colors_strings         , 204,
       ColorItem(label_colors_numbers         , 205,
       ColorItem(label_colors_hexnumbers      , 212,
       ColorItem(label_colors_assembler       , 206,
+      ColorItem(label_colors_asm_instructions, 236,
       ColorItem(label_colors_symbols         , 207,
       ColorItem(label_colors_directives      , 211,
       ColorItem(label_colors_tabs            , 213,
-      nil))))))))))),
+      nil))))))))))))),
     nil))))))))));
   D^.HelpCtx:=hcColors;
   if ExecuteDialog(D, @AppPalette)=cmOK then

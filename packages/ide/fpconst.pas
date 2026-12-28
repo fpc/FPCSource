@@ -29,6 +29,8 @@ const
      MaxToolCount         = 16;
 
      ReservedWordMaxLen   = 16;
+     StandardTypeMaxLen   = 13;
+     AssemblerInsMaxLen   = 17;
 
      CompilerStatusUpdateDelay = 0.1; { in secs }
 
@@ -486,7 +488,8 @@ const
      CSourceWindow =
         #167#168#169#170#171#172#173#174#175#176#177#178#179#180#181#182 +
         #183#184#185#186#187#188#189#190#191#192#193#194#195#196#197#198 +
-        #199#200#201#202#203#204#205#206#207#208#209#210#211#212#213#214 ;
+        #199#200#201#202#203#204#205#206#207#208#209#210#211#212#213#214 +
+        #235#236;
 
      CBrowserWindow =
         #215#216#217#218#219#220#221#222#223#224#225#226;
@@ -528,7 +531,9 @@ const
          { CToolTip }
 {228-228}#$20 +
          { CHTMLSectionAttrs }
-{229-234}#$ff#$3a#$37#$ff#$ff#$ff;
+{229-234}#$ff#$3a#$37#$ff#$ff#$ff +
+         { Additional syntax colors in CSourceWindow }
+{235-236}#$1E#$1F;
 
 implementation
 

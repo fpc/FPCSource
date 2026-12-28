@@ -169,7 +169,8 @@ const
       coHexNumberColor    = 10;
       coTabColor          = 11;
       coAsmReservedColor  = 12;
-      coBreakColor        = 13;
+      coStandardTypeColor = 13;
+      coBreakColor        = 14;
       coFirstColor        = 0;
       coLastColor         = coBreakColor;
 
@@ -213,7 +214,7 @@ const
          'CommentBlock','UnCommentBlock');
 
       CIndicator    = #2#3#1;
-      CEditor       = #33#34#35#36#37#38#39#40#41#42#43#44#45#46#47#48#49#50;
+      CEditor       = #33#34#35#36#37#38#39#40#41#42#43#44#45#46#47#48#49#50#51;
 
       TAB      = #9;
       FindStrSize = 79;
@@ -622,6 +623,7 @@ type
    {a}function    GetSpecSymbolCount(SpecClass: TSpecSymbolClass): integer; virtual;
    {a}function    GetSpecSymbol(SpecClass: TSpecSymbolClass; Index: integer): pstring; virtual;
    {a}function    IsReservedWord(const S: string): boolean; virtual;
+   {a}function    IsStandardType(const S: string): boolean; virtual;
    {a}function    IsAsmReservedWord(const S: string): boolean; virtual;
     public
      { CodeTemplate support }
@@ -2562,7 +2564,7 @@ var
     if InAsm then
       begin
           if (SClass=ccAlpha) and Editor^.IsAsmReservedWord(WordS) then
-            C:=coReservedWordColor
+            C:=coAsmReservedColor
           else
             C:=coAssemblerColor;
       end
@@ -2585,6 +2587,8 @@ var
         begin
           if Editor^.IsReservedWord(WordS) then
             C:=coReservedWordColor
+          else if Editor^.IsStandardType(WordS) then
+            C:=coStandardTypeColor
           else
             C:=coIdentifierColor;
         end;
@@ -3600,6 +3604,12 @@ begin
   IsAsmReservedWord:=false;
 end;
 
+function TCustomCodeEditor.IsStandardType(const S: string): boolean;
+begin
+  { Abstract }
+  IsStandardType:=false;
+end;
+
 function TCustomCodeEditor.TranslateCodeTemplate(var Shortcut: string; ALines: PUnsortedStringCollection): boolean;
 begin
   { Abstract }
@@ -4299,7 +4309,9 @@ begin
   ColorTab[coTabColor]:=GetColor(15);
   { break same as error }
   ColorTab[coBreakColor]:=GetColor(16);
-  ColorTab[coAsmReservedColor]:=GetColor(17);
+  ColorTab[coStandardTypeColor]:=GetColor(17);
+  ColorTab[coAsmReservedColor]:=GetColor(18);
+
   SelectColor:=GetColor(10);
   HighlightColColor:=GetColor(11);
   HighlightRowColor:=GetColor(12);
