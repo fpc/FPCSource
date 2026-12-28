@@ -35,8 +35,40 @@ begin
 end;
 
 
+{ The divisor is the lower half of a value that is not zero }
+procedure TestDivLower(aValue : LongWord; aDivisor : QWord; aError : Integer);
+
+var
+  lResult : LongWord;
+  lRaised : Boolean;
+
+begin
+  lRaised:=False;
+  try
+    lResult:=aValue div LongWord(aDivisor or QWord($100000000));
+    WriteLn(aValue,' div ',aDivisor,' = ',lResult);
+  except
+    on E : EDivByZero do
+      lRaised:=True;
+  end;
+  if not lRaised then
+    Halt(aError);
+  lRaised:=False;
+  try
+    lResult:=aValue mod LongWord(aDivisor or QWord($100000000));
+    WriteLn(aValue,' mod ',aDivisor,' = ',lResult);
+  except
+    on E : EDivByZero do
+      lRaised:=True;
+  end;
+  if not lRaised then
+    Halt(aError+1);
+end;
+
+
 begin
   TestDivMod(17,0,1);
+  TestDivLower(17,0,7);
   TestDivMod(0,0,3);
   TestDivMod(QWord($123456789A),0,5);
   WriteLn('ok');

@@ -245,7 +245,7 @@ interface
     function has_node_of_type(n: TNode; TypeList: TNodeTypeSet): Boolean; {$IFDEF USEINLINE}inline;{$ENDIF USEINLINE}
 
     { returns true if n is guranteed not to return an ordinal zero }
-    function node_not_zero(n : tnode) : Boolean;
+    function node_not_zero(n : tnode; size : asizeint = sizeof(qword)) : Boolean;
 
 
 implementation
@@ -1944,12 +1944,14 @@ implementation
        end;
 
 
-     function node_not_zero(n: tnode): Boolean;
+     function node_not_zero(n: tnode; size: asizeint): Boolean;
        begin
-         result:=(is_constintnode(n) and (get_int_value(n)<>0)) or
-           ((n.resultdef.typ=orddef) and ((torddef(n.resultdef).low>0) or (torddef(n.resultdef).high<0))) or
-           ((n.nodetype=typeconvn) and (ttypeconvnode(n).convtype=tc_int_2_int) and (n.resultdef.size>=ttypeconvnode(n).resultdef.size) and node_not_zero(ttypeconvnode(n).left)) or
-           ((n.nodetype=orn) and (node_not_zero(taddnode(n).left) or node_not_zero(taddnode(n).right)));
+         { only the lowest size bytes of n count: a conversion cuts the others off }
+         size:=min(size,n.resultdef.size);
+         result:=(is_constintnode(n) and (get_int_value(n).uvalue shl (64-size*8)<>0)) or
+           ((n.resultdef.typ=orddef) and (n.resultdef.size=size) and ((torddef(n.resultdef).low>0) or (torddef(n.resultdef).high<0))) or
+           ((n.nodetype=typeconvn) and (ttypeconvnode(n).convtype=tc_int_2_int) and node_not_zero(ttypeconvnode(n).left,size)) or
+           ((n.nodetype=orn) and (node_not_zero(taddnode(n).left,size) or node_not_zero(taddnode(n).right,size)));
        end;
 
 end.

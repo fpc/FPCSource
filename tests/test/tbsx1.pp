@@ -110,6 +110,25 @@ begin
     writeln('BsrDWord(',x32,') returned ',r,', should be ',$ff);
     exit(false);
   end;
+  { the bit that is set is not in the lower half }
+  r:=BsrDWord(dword(x32 or qword($100000000)));
+  if r<>$ff then
+  begin
+    writeln('BsrDWord of the lower half returned ',r,', should be ',$ff);
+    exit(false);
+  end;
+  r:=BsrDWord(dword(x32 or qword($100)));
+  if r<>8 then
+  begin
+    writeln('BsrDWord($100) returned ',r,', should be 8');
+    exit(false);
+  end;
+  f:=BsfDWord(dword(x32 or qword($100000000)));
+  if f<>$ff then
+  begin
+    writeln('BsfDWord of the lower half returned ',f,', should be ',$ff);
+    exit(false);
+  end;
   result:=true;
 end;
 
