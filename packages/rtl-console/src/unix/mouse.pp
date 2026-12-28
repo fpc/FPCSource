@@ -135,7 +135,22 @@ begin
   if MouseCurOfs=Ofs then
     exit;
    upd:=false;
-  if assigned(EnhancedVideoBuf) then
+  if assigned(VideoBuf) then
+    begin
+      if (MouseCurOfs<>-1) and (VideoBuf^[MouseCurOfs]=MouseCurCell) then
+        begin
+          VideoBuf^[MouseCurOfs]:=MouseCurCell xor $7f00;
+          upd:=true;
+        end;
+      MouseCurOfs:=ofs;
+      if (MouseCurOfs<>-1) then
+        begin
+          MouseCurCell:=VideoBuf^[MouseCurOfs] xor $7f00;
+          VideoBuf^[MouseCurOfs]:=MouseCurCell;
+          upd:=true;
+        end;
+    end
+  else if assigned(EnhancedVideoBuf) then
     begin
       if (MouseCurOfs<>-1) then
         if EnhancedVideoBuf[MouseCurOfs].BackgroundColor=MouseCurBkg then
@@ -148,21 +163,6 @@ begin
         begin
           MouseCurBkg:=byte(EnhancedVideoBuf[MouseCurOfs].BackgroundColor xor $f);
           EnhancedVideoBuf[MouseCurOfs].BackgroundColor:=byte(MouseCurBkg);
-          upd:=true;
-        end;
-    end
-  else if assigned(VideoBuf) then
-    begin
-      if (MouseCurOfs<>-1) and (VideoBuf^[MouseCurOfs]=MouseCurCell) then
-        begin
-          VideoBuf^[MouseCurOfs]:=MouseCurCell xor $7f00;
-          upd:=true;
-        end;
-      MouseCurOfs:=ofs;
-      if (MouseCurOfs<>-1) then
-        begin
-          MouseCurCell:=VideoBuf^[MouseCurOfs] xor $7f00;
-          VideoBuf^[MouseCurOfs]:=MouseCurCell;
           upd:=true;
         end;
     end;
