@@ -2088,11 +2088,8 @@ Implementation
       RegSet :=
         paramanager.get_volatile_registers_int(current_procinfo.procdef.proccalloption) +
         current_procinfo.saved_regs_int;
-(*
-      { Don't use the frame register unless explicitly allowed (fixes i40111) }
-      if ([cs_useebp, cs_userbp] * current_settings.optimizerswitches) = [] then
-        Exclude(RegSet, RS_FRAME_POINTER_REG);
-*)
+      { it contains the return address and might not have been saved }
+      Exclude(RegSet, RS_X30);
       for CurrentSuperReg in RegSet do
         begin
           CurrentReg := newreg(R_INTREGISTER, TSuperRegister(CurrentSuperReg), RegSize);
