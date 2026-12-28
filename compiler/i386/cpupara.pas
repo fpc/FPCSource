@@ -45,6 +45,7 @@ unit cpupara;
           function create_varargs_paraloc_info(p : tabstractprocdef; side: tcallercallee; varargspara:tvarargsparalist):longint;override;
           procedure createtempparaloc(list: TAsmList;calloption : tproccalloption;parasym : tparavarsym;can_use_final_stack_loc : boolean;var cgpara:TCGPara);override;
           function get_funcretloc(p : tabstractprocdef; side: tcallercallee; forcetempdef: tdef): TCGPara;override;
+          function callee_pops_funcret(pd: tabstractprocdef): boolean;override;
        private
           procedure create_stdcall_paraloc_info(p : tabstractprocdef; side: tcallercallee;paras:tparalist;var parasize:longint);
           procedure create_register_paraloc_info(p : tabstractprocdef; side: tcallercallee;paras:tparalist;var parareg,parasize:longint);
@@ -413,6 +414,21 @@ unit cpupara;
                  paraloc^.register:=newreg(R_INTREGISTER,RS_FUNCTION_RETURN_REG,cgsize2subreg(R_INTREGISTER,retcgsize));
              end;
           end;
+      end;
+
+
+    function tcpuparamanager.callee_pops_funcret(pd: tabstractprocdef): boolean;
+      begin
+        { complex return values are removed from stack in C code PM,
+          but not on win32
+          and not for safecall with hidden exceptions, because the address of the
+          result is an ordinary parameter then and the exception is passed in EAX }
+        result:=(pd.proccalloption in clearstack_pocalls) and
+          ((target_info.system<>system_i386_win32) or
+           (target_info.abi=abi_old_win32_gnu)) and
+          not((pd.proccalloption=pocall_safecall) and
+              (tf_safecall_exceptions in target_info.flags)) and
+          ret_in_param(pd.returndef,pd);
       end;
 
 

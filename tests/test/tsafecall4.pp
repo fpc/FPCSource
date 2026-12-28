@@ -3,6 +3,8 @@
 program tsafecall4;
 
 {$mode objfpc}{$H+}
+{ the caller removes the frame pointer parameter of nested routines }
+{$modeswitch nestedprocvars}
 
 uses
   Classes, SysUtils;

@@ -106,17 +106,6 @@ implementation
         hreg : tregister;
         href : treference;
       begin
-        { a cdecl routine removes the address of its result from the stack,
-          but not on win32. Safecall routines with safecall exceptions get it
-          as an ordinary parameter }
-        if (procdefinition.proccalloption in clearstack_pocalls) and
-           not ((procdefinition.proccalloption=pocall_safecall) and
-                (tf_safecall_exceptions in target_info.flags)) and
-           paramanager.ret_in_param(procdefinition.returndef,procdefinition) and
-           ((target_info.system<>system_i386_win32) or
-            (target_info.abi=abi_old_win32_gnu)) then
-          dec(pop_size,sizeof(pint));
-
         if paramanager.use_fixed_stack then
           begin
             { very weird: in this case the callee does a "ret $4" and the }

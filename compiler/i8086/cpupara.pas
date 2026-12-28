@@ -58,6 +58,7 @@ unit cpupara;
           function create_varargs_paraloc_info(p : tabstractprocdef; side: tcallercallee; varargspara:tvarargsparalist):longint;override;
           procedure createtempparaloc(list: TAsmList;calloption : tproccalloption;parasym : tparavarsym;can_use_final_stack_loc : boolean;var cgpara:TCGPara);override;
           function get_funcretloc(p : tabstractprocdef; side: tcallercallee; forcetempdef: tdef): TCGPara;override;
+          function callee_pops_funcret(pd: tabstractprocdef): boolean;override;
        private
           procedure create_stdcall_paraloc_info(p : tabstractprocdef; side: tcallercallee;paras:tparalist;var parasize:longint);
           procedure create_register_paraloc_info(p : tabstractprocdef; side: tcallercallee;paras:tparalist;var parareg,parasize:longint);
@@ -406,6 +407,14 @@ unit cpupara;
                  paraloc^.register:=newreg(R_INTREGISTER,RS_FUNCTION_RETURN_REG,cgsize2subreg(R_INTREGISTER,retcgsize));
              end;
           end;
+      end;
+
+
+    function tcpuparamanager.callee_pops_funcret(pd: tabstractprocdef): boolean;
+      begin
+        { complex return values are removed from stack in C code PM }
+        result:=(pd.proccalloption in clearstack_pocalls) and
+          ret_in_param(pd.returndef,pd);
       end;
 
 

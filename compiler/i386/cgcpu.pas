@@ -392,29 +392,7 @@ unit cgcpu;
 
             list.concat(Taicpu.Op_none(A_IRET,S_NO));
           end
-        { Routines with the poclearstack flag set use only a ret }
-        else if (current_procinfo.procdef.proccalloption in clearstack_pocalls) and
-                (not paramanager.use_fixed_stack)  then
-         begin
-           { complex return values are removed from stack in C code PM }
-           { but not on win32 }
-           { and not for safecall with hidden exceptions, because the result }
-           { which contains the exception is passed in EAX }
-           if current_procinfo.framepointer<>NR_STACK_POINTER_REG then
-             list.concat(tai_regalloc.dealloc(NR_STACK_POINTER_REG,nil));
-
-           if ((target_info.system <> system_i386_win32) or
-               (target_info.abi=abi_old_win32_gnu)) and
-              not ((current_procinfo.procdef.proccalloption = pocall_safecall) and
-               (tf_safecall_exceptions in target_info.flags)) and
-              paramanager.ret_in_param(current_procinfo.procdef.returndef,
-                                       current_procinfo.procdef) then
-             list.concat(Taicpu.Op_const(A_RET,S_W,sizeof(aint)))
-           else
-             list.concat(Taicpu.Op_none(A_RET,S_NO));
-         end
-
-        { ... also routines with parasize=0 }
+        { routines with parasize=0 use only a ret }
         else if (parasize=0) then
          begin
            if current_procinfo.framepointer<>NR_STACK_POINTER_REG then

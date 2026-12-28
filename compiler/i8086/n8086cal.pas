@@ -56,7 +56,7 @@ implementation
       aasmtai,aasmdata,aasmcpu,
       ncal,nbas,nmem,nld,ncnv,
       hlcgobj,
-      symconst,symcpu,
+      symcpu,
       cga,cgobj,cgx86,cpuinfo;
 
 
@@ -77,11 +77,6 @@ implementation
       var
         hreg : tregister;
       begin
-        { a cdecl routine removes the address of its result from the stack }
-        if (procdefinition.proccalloption in clearstack_pocalls) and
-           paramanager.ret_in_param(procdefinition.returndef,procdefinition) then
-          dec(pop_size,sizeof(pint));
-
         if (paramanager.use_fixed_stack) then
           begin
             { very weird: in this case the callee does a "ret $4" and the }

@@ -167,6 +167,11 @@ unit paramgr;
           function has_strict_proc_signature: boolean; virtual;
           { Returns true if parasym is unused and can be optimized. }
           function can_opt_unused_para(parasym: tparavarsym): boolean;
+          { Returns true if a routine whose parameters are removed from the stack
+            by the caller (see clearstack_pocalls) nevertheless removes the
+            address of its result itself. Used for both sides of a call.
+            The default implementation returns false. }
+          function callee_pops_funcret(pd: tabstractprocdef): boolean; virtual;
          strict protected
           { common part of get_funcretloc; returns true if retloc is completely
             initialized afterwards }
@@ -862,6 +867,12 @@ implementation
         result:=(pd.proctypeoption<>potype_exceptfilter) and
           not parasym.is_used and
           pd.is_implemented;
+      end;
+
+
+    function tparamanager.callee_pops_funcret(pd: tabstractprocdef): boolean;
+      begin
+        result:=false;
       end;
 
 initialization

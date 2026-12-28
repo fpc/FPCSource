@@ -805,15 +805,12 @@ implementation
       var
         parasize : longint;
       begin
-        { c style clearstack does not need to remove parameters from the stack, only the
-          return value when it was pushed by arguments }
+        { c style clearstack does not need to remove parameters from the stack, on some
+          targets only the return value when it was pushed by arguments }
         if current_procinfo.procdef.proccalloption in clearstack_pocalls then
           begin
             parasize:=0;
-            { For safecall functions with safecall-exceptions enabled the funcret is always returned as a para
-              which is considered a normal para on the c-side, so the funcret has to be pop'ed normally. }
-            if not current_procinfo.procdef.generate_safecall_wrapper and
-               paramanager.ret_in_param(current_procinfo.procdef.returndef,current_procinfo.procdef) then
+            if paramanager.callee_pops_funcret(current_procinfo.procdef) then
               inc(parasize,sizeof(pint));
           end
         else

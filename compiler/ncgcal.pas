@@ -1362,6 +1362,8 @@ implementation
          if procdefinition.proccalloption in clearstack_pocalls then
            begin
              pop_size:=pushedparasize;
+             if paramanager.callee_pops_funcret(procdefinition) then
+               dec(pop_size,sizeof(pint));
              { pushedparasize includes a frame pointer parameter that was
                left out }
              if (po_delphi_nested_cc in procdefinition.procoptions) and
