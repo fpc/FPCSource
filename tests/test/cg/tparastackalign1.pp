@@ -37,6 +37,15 @@ type
     d: Double;
   end;
 
+  {$push}{$packrecords c}
+  { the offset of l is the alignment of an int64 }
+  PAlign = ^TAlign;
+  TAlign = record
+    b: Byte;
+    l: Int64;
+  end;
+  {$pop}
+
 var
   failures: longint = 0;
 
@@ -85,6 +94,40 @@ begin
   Check((h = 9) and (i = 10), 12);
 end;
 
+{ a local variable is aligned as in a C record (on i386 as the stack), also where
+  a nested routine reaches it through a frame pointer }
+function Aligned(p: Pointer): Boolean;
+begin
+  Result := PtrUInt(p) mod {$ifdef cpui386}4{$else}PtrUInt(@PAlign(nil)^.l){$endif} = 0;
+end;
+
+function Locals(a, b, c, d, e, f: LongInt): LongInt;
+var
+  s: Byte;
+  l: Int64;
+  i, j: LongInt;
+
+  procedure Nested;
+  var
+    s2: Byte;
+    l2: Int64;
+  begin
+    s2 := s;
+    l2 := l;
+    Check(Aligned(@l2), 14);
+    l := l2 + s2;
+  end;
+
+begin
+  i := b * c;
+  j := d * e + f;
+  s := 1;
+  l := a;
+  Check(Aligned(@l), 13);
+  Nested;
+  Result := i + j + l;
+end;
+
 var
   ed: TExtDbl;
   cq: TCExtQ;
@@ -112,6 +155,7 @@ begin
   BitsThen(1, 2, 3, 4, 5, 6, 7, bi, 9, 10);
   PairThen(1, 2, 3, 4, 5, 6, 7, pr, 9, 10);
   WholeThen(1, 2, 3, 4, 5, 6, 7, wh, 9, 10);
+  Check(Locals(1, 2, 3, 4, 5, 6) = 34, 15);
   writeln('sizes ', SizeOf(TExtDbl), ' ', SizeOf(TCExtQ), ' ', SizeOf(TPackedArr), ' ', SizeOf(TBits), ' ',
     SizeOf(TPair), ' ', SizeOf(TExtDblWhole));
   if failures <> 0 then

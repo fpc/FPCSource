@@ -89,10 +89,15 @@ unit cpupi;
         if tg.direction = -1 then
           begin
             if (target_info.system<>system_arm_ios) then
-              { Non-Darwin, worst case: r4-r10,r11,r13,r14,r15 is saved -> -28-16, but we
-                always adjust the frame pointer to point to the first stored
-                register (= last register in list above) -> + 4 }
-              tg.setfirsttemp(-28-16)
+              begin
+                { Non-Darwin, worst case: r4-r10,r11,r13,r14,r15 is saved -> -28-16, but we
+                  always adjust the frame pointer to point to the first stored
+                  register (= last register in list above) -> + 4 }
+                tg.setfirsttemp(-28-16);
+                { the first stored register is 4 bytes below the stack pointer on entry }
+                if target_info.stackalign>=8 then
+                  tg.setalignmentmismatch(4);
+              end
             else
               { on Darwin first r4-r7,r14 are saved, then r7 is adjusted to
                 point to the saved r7, and next r8,r10,r11 gets saved -> -24
