@@ -85,6 +85,7 @@ interface
           function is_reload_needed(pu: tdependent_unit): boolean; override;
           procedure forget_helpers_of(resetunit: tmodule); override;
           procedure build_derefs_for_reload; override;
+          procedure readd_unit_helpers;
           procedure restore_state;
           procedure store_state;
           procedure recompile_from_sources;
@@ -2407,6 +2408,46 @@ var
           end;
       end;
 
+    procedure tppumodule.readd_unit_helpers;
+
+      procedure add_used_units(from_interface: boolean);
+        var
+          uu: tused_unit;
+        begin
+          uu:=tused_unit(used_units.first);
+          while assigned(uu) do
+            begin
+              if (uu.in_interface=from_interface) and
+                  (helperunits.indexof(uu.u)>=0) and
+                  assigned(uu.u.globalsymtable) then
+                tdefawaresymtablestack(symtablestack).add_unit_helpers(uu.u.globalsymtable);
+              uu:=tused_unit(uu.next);
+            end;
+        end;
+
+      var
+        uu: tused_unit;
+      begin
+        { The last helper of a list is the active one, so the helpers can not
+          simply be appended: remove those of all units and add them again in
+          the order of a normal compilation.
+          Note: forget_helpers_of adds the unit to helperunits }
+        uu:=tused_unit(used_units.first);
+        while assigned(uu) do
+          begin
+            forget_helpers_of(uu.u);
+            uu:=tused_unit(uu.next);
+          end;
+        forget_helpers_of(self);
+        add_used_units(true);
+        if (helperunits.indexof(self)>=0) and assigned(globalsymtable) then
+          tdefawaresymtablestack(symtablestack).add_unit_helpers(globalsymtable);
+        add_used_units(false);
+        if (helperunits.indexof(self)>=0) and assigned(localsymtable) then
+          tdefawaresymtablestack(symtablestack).add_unit_helpers(localsymtable);
+        helperunits.clear;
+      end;
+
     procedure tppumodule.build_derefs_for_reload;
       var
         old_module: tmodule;
@@ -2767,7 +2808,6 @@ var
     procedure tppumodule.reload;
       var
         firstwaiting: tmodule;
-        i: longint;
       begin
         if not do_reload then
           Internalerror(2026021015);
@@ -2796,13 +2836,8 @@ var
         set_current_module(self);
         re_resolve;
         { the helpers of the units that were recompiled in the meantime are the new ones }
-        if assigned(helperunits) then
-          begin
-            for i:=0 to helperunits.count-1 do
-              if assigned(tmodule(helperunits[i]).globalsymtable) then
-                tdefawaresymtablestack(symtablestack).add_unit_helpers(tmodule(helperunits[i]).globalsymtable);
-            helperunits.clear;
-          end;
+        if assigned(helperunits) and (helperunits.count>0) then
+          readd_unit_helpers;
       end;
 
     procedure tppumodule.discardppu;
