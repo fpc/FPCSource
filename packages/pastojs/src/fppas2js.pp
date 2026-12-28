@@ -1466,7 +1466,8 @@ type
     coRTLVersionCheckSystem, // insert rtl version check into system unit init
     coRTLVersionCheckUnit, // insert rtl version check into every unit init
     coShortRefGlobals, // use short local variables for global identifiers
-    coObfuscateLocalIdentifiers // use auto generated names for private and local Pascal identifiers
+    coObfuscateLocalIdentifiers, // use auto generated names for private and local Pascal identifiers
+    coSetShortcuts // use simple JS operators for set expressions with a single element
     );
   TPasToJsConverterOptions = set of TPasToJsConverterOption;
 const
@@ -3112,6 +3113,8 @@ begin
     HandleBoolean(coShortRefGlobals,true);
   'jsobfuscatelocalidentifiers':
     HandleBoolean(coObfuscateLocalIdentifiers,true);
+  'jssetshortcuts':
+    HandleBoolean(coSetShortcuts,true);
   else
     DoLog(mtWarning,nWarnIllegalCompilerDirectiveX,sWarnIllegalCompilerDirectiveX,['optimization '+OptName]);
   end;
@@ -9909,10 +9912,26 @@ var
       Result:=CreateIntfRef(Result,AContext,El);
   end;
 
+  function ExtractSingleSetElement(Expr: TPasExpr; SetJS: TJSElement): TJSElement;
+  // if SetJS is "rtl.createSet(b)" return b and remove it from SetJS, otherwise return nil
+  var
+    Args: TJSArguments;
+  begin
+    Result:=nil;
+    if not (Expr is TParamsExpr) or (TParamsExpr(Expr).Kind<>pekSet) then exit;
+    if not (SetJS is TJSCallExpression) then exit;
+    Args:=TJSCallExpression(SetJS).Args;
+    // Note: a range has three arguments
+    if (Args=nil) or (Args.Elements.Count<>1) then exit;
+    Result:=Args.Elements[0].Expr;
+    Args.Elements[0].Expr:=nil;
+  end;
+
 var
   FunName: String;
   Call: TJSCallExpression;
   InOp: TJSRelationalExpressionIn;
+  SetElJS: TJSElement;
   TypeEl, LeftTypeEl, RightTypeEl: TPasType;
   SNE: TJSEqualityExpressionSNE;
   JSBinClass: TJSBinaryClass;
@@ -9958,6 +9977,24 @@ begin
       begin
       FreeAndNil(A);
       A:=CreateSetLiteralElement(El.left,AContext);
+      end;
+    if coSetShortcuts in Options then
+      begin
+      SetElJS:=ExtractSingleSetElement(El.right,B);
+      if SetElJS<>nil then
+        begin
+        // a in [b] -> a === b
+        // a not in [b] -> a !== b
+        FreeAndNil(B);
+        if El.OpCode=eopNotIn then
+          JSBinClass:=TJSEqualityExpressionSNE
+        else
+          JSBinClass:=TJSEqualityExpressionSEQ;
+        Result:=TJSBinary(CreateElement(JSBinClass,El));
+        TJSBinary(Result).A:=A; A:=nil;
+        TJSBinary(Result).B:=SetElJS;
+        exit;
+        end;
       end;
     InOp:=TJSRelationalExpressionIn(CreateElement(TJSRelationalExpressionIn,El));
     InOp.A:=A; A:=nil;

@@ -78,6 +78,15 @@ type
     // Obfuscate Identifiers
     procedure TestObfuscateLocalIdentifiers_Program; // ToDo
 
+    // unit optimization: jssetshortcuts
+    procedure TestOptSetShortcuts_InSingle_Enum;
+    procedure TestOptSetShortcuts_InSingle_Char;
+    procedure TestOptSetShortcuts_InSingle_Integer;
+    procedure TestOptSetShortcuts_InSingle_Precedence;
+    procedure TestOptSetShortcuts_NotInSingle;
+    procedure TestOptSetShortcuts_InOther_Keep;
+    procedure TestOptSetShortcuts_Off;
+
     // Whole Program Optimization - omit not used elements
     procedure TestWPO_OmitLocalVar;
     procedure TestWPO_OmitLocalProc;
@@ -1657,6 +1666,241 @@ begin
     '$mod.r.x = $mod.e.$class.Run(5);',
     '$mod.r.x = $mod.e.$class.Run(4);',
     '$mod.c = rtl.refSet($lm.cRedBlue);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptSetShortcuts_InSingle_Enum;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSSetShortcuts}',
+  'type TColor = (red,green,blue);',
+  'function GetColor: TColor;',
+  'begin',
+  '  Result:=blue;',
+  'end;',
+  'var',
+  '  c, d: TColor;',
+  '  b: boolean;',
+  'begin',
+  '  b:=c in [red];',
+  '  b:=c in [d];',
+  '  b:=green in [c];',
+  '  b:=GetColor in [GetColor()];',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptSetShortcuts_InSingle_Enum',
+    LinesToStr([
+    'this.TColor = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "green",',
+    '  green: 1,',
+    '  "2": "blue",',
+    '  blue: 2',
+    '};',
+    'this.GetColor = function () {',
+    '  var Result = 0;',
+    '  Result = $mod.TColor.blue;',
+    '  return Result;',
+    '};',
+    'this.c = 0;',
+    'this.d = 0;',
+    'this.b = false;',
+    '']),
+    LinesToStr([
+    '$mod.b = $mod.c === $mod.TColor.red;',
+    '$mod.b = $mod.c === $mod.d;',
+    '$mod.b = $mod.TColor.green === $mod.c;',
+    '$mod.b = $mod.GetColor() === $mod.GetColor();',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptSetShortcuts_InSingle_Char;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSSetShortcuts}',
+  'var',
+  '  c, d: char;',
+  '  s: string;',
+  '  b: boolean;',
+  'begin',
+  '  b:=c in [''a''];',
+  '  b:=c in [d];',
+  '  b:=''x'' in [c];',
+  '  b:=s[1] in [''b''];',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptSetShortcuts_InSingle_Char',
+    LinesToStr([
+    'this.c = "\x00";',
+    'this.d = "\x00";',
+    'this.s = "";',
+    'this.b = false;',
+    '']),
+    LinesToStr([
+    '$mod.b = $mod.c.charCodeAt() === 97;',
+    '$mod.b = $mod.c.charCodeAt() === $mod.d.charCodeAt();',
+    '$mod.b = 120 === $mod.c.charCodeAt();',
+    '$mod.b = $mod.s.charCodeAt(0) === 98;',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptSetShortcuts_InSingle_Integer;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSSetShortcuts}',
+  'var',
+  '  i, j: byte;',
+  '  b: boolean;',
+  'begin',
+  '  b:=i in [3];',
+  '  b:=i in [j];',
+  '  b:=i+1 in [j+2];',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptSetShortcuts_InSingle_Integer',
+    LinesToStr([
+    'this.i = 0;',
+    'this.j = 0;',
+    'this.b = false;',
+    '']),
+    LinesToStr([
+    '$mod.b = $mod.i === 3;',
+    '$mod.b = $mod.i === $mod.j;',
+    '$mod.b = ($mod.i + 1) === ($mod.j + 2);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptSetShortcuts_InSingle_Precedence;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSSetShortcuts}',
+  'var',
+  '  i, j: byte;',
+  '  b: boolean;',
+  'begin',
+  '  b:=not (i in [3]);',
+  '  b:=(i in [3]) and (j in [4]);',
+  '  b:=(i in [3]) = b;',
+  '  if i in [3] then ;',
+  '  while i in [3] do ;',
+  '  repeat until i in [3];',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptSetShortcuts_InSingle_Precedence',
+    LinesToStr([
+    'this.i = 0;',
+    'this.j = 0;',
+    'this.b = false;',
+    '']),
+    LinesToStr([
+    '$mod.b = !($mod.i === 3);',
+    '$mod.b = ($mod.i === 3) && ($mod.j === 4);',
+    '$mod.b = ($mod.i === 3) === $mod.b;',
+    'if ($mod.i === 3) ;',
+    'while ($mod.i === 3) {',
+    '};',
+    'do {',
+    '} while (!($mod.i === 3));',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptSetShortcuts_NotInSingle;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSSetShortcuts}',
+  'var',
+  '  i, j: byte;',
+  '  c: char;',
+  '  b: boolean;',
+  'begin',
+  '  b:=i not in [3];',
+  '  b:=i not in [j];',
+  '  b:=c not in [''a''];',
+  '  b:=not (i not in [3]);',
+  '  b:=i not in [1,2];',
+  '  if i not in [3] then ;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptSetShortcuts_NotInSingle',
+    LinesToStr([
+    'this.i = 0;',
+    'this.j = 0;',
+    'this.c = "\x00";',
+    'this.b = false;',
+    '']),
+    LinesToStr([
+    '$mod.b = $mod.i !== 3;',
+    '$mod.b = $mod.i !== $mod.j;',
+    '$mod.b = $mod.c.charCodeAt() !== 97;',
+    '$mod.b = !($mod.i !== 3);',
+    '$mod.b = !($mod.i in rtl.createSet(1, 2));',
+    'if ($mod.i !== 3) ;',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptSetShortcuts_InOther_Keep;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSSetShortcuts}',
+  'type TBytes = set of byte;',
+  'const Three = [3];',
+  'var',
+  '  i: byte;',
+  '  s: TBytes;',
+  '  b: boolean;',
+  'begin',
+  '  b:=i in s;',
+  '  b:=i in [1,2];',
+  '  b:=i in [1..3];',
+  '  b:=i in Three;',
+  '  b:=i in (s+[3]);',
+  '  s:=[3];',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptSetShortcuts_InOther_Keep',
+    LinesToStr([
+    'this.Three = rtl.createSet(3);',
+    'this.i = 0;',
+    'this.s = {};',
+    'this.b = false;',
+    '']),
+    LinesToStr([
+    '$mod.b = $mod.i in $mod.s;',
+    '$mod.b = $mod.i in rtl.createSet(1, 2);',
+    '$mod.b = $mod.i in rtl.createSet(null, 1, 3);',
+    '$mod.b = $mod.i in $mod.Three;',
+    '$mod.b = $mod.i in rtl.unionSet($mod.s, rtl.createSet(3));',
+    '$mod.s = rtl.createSet(3);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptSetShortcuts_Off;
+begin
+  StartProgram(false);
+  Converter.Options:=Converter.Options+[coSetShortcuts];
+  Add([
+  '{$optimization JSSetShortcuts-}',
+  'var',
+  '  i: byte;',
+  '  b: boolean;',
+  'begin',
+  '  b:=i in [3];',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptSetShortcuts_Off',
+    LinesToStr([
+    'this.i = 0;',
+    'this.b = false;',
+    '']),
+    LinesToStr([
+    '$mod.b = $mod.i in rtl.createSet(3);',
     '']));
 end;
 

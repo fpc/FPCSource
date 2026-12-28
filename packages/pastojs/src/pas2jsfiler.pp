@@ -298,7 +298,8 @@ const
     'RTLVersionCheckSystem',
     'RTLVersionCheckUnit',
     'ShortRefGlobals',
-    'ObfuscateLocalIdentifiers'
+    'ObfuscateLocalIdentifiers',
+    'SetShortcuts'
     );
 
   PCUDefaultTargetPlatform = PlatformBrowser;
