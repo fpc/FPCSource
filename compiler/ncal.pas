@@ -5854,9 +5854,11 @@ implementation
           exit(true);
 
         { Value parameters of which we know they are modified by definition
-          have to be copied to a temp }
+          have to be copied to a temp. If the address is taken, they can be
+          modified through a pointer }
         if (para.parasym.varspez=vs_value) and
-           not(para.parasym.varstate in [vs_initialised,vs_declared,vs_read]) then
+           (not(para.parasym.varstate in [vs_initialised,vs_declared,vs_read]) or
+            tparavarsym(para.parasym).addr_taken) then
           exit(true);
 
         { the compiler expects that it can take the address of parameters passed by reference in

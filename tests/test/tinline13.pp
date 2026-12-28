@@ -522,6 +522,29 @@ procedure test13(c0,c: cardinal; l: longint; q: qword);
   end;
 
 
+{ a parameter by value is changed through a pointer }
+type
+  tchars = array[0..2] of ansichar;
+
+procedure u14(v: tchars); inline;
+  var
+    p: pansichar;
+  begin
+    p:=v;
+    p[0]:='x';
+  end;
+
+
+procedure test14;
+  var
+    t: tchars;
+  begin
+    t:='abc';
+    u14(t);
+    check(t[0]='a',47);
+  end;
+
+
 begin
   check(testlabel(4)=1,2);
   check(testlabel(1)=0,3);
@@ -549,6 +572,7 @@ begin
   test12(5,'5');
   gc.test;
   test13(0,$ffffffff,-1,high(qword));
+  test14;
   if res=0 then
     writeln('ok');
   halt(res);
