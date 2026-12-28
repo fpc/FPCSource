@@ -130,6 +130,23 @@ procedure testand;
   end;
 
 
+{ the other factor is an element of an array that changes in the loop }
+procedure testelement(last : longint);
+  var
+    i,sum : longint;
+  begin
+    sum:=0;
+    a[1]:=10;
+    for i:=1 to last do
+      begin
+        sum:=sum+i*a[1];
+        a[1]:=a[1]+1;
+      end;
+    if sum<>120 then
+      halt(6);
+  end;
+
+
 begin
   testup;
   check(1);
@@ -137,5 +154,6 @@ begin
   check(3);
   testchecks;
   testand;
+  testelement(4);
   writeln('ok');
 end.

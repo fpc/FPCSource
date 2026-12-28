@@ -205,11 +205,7 @@ unit optloop;
                 { no definition in the loop? }
                   not(expr.optinfo^.index in tfornode(loop).t2.optinfo^.defsum);
             end;
-          vecn:
-            begin
-              result:=((tvecnode(expr).left.nodetype=loadn) or is_loop_invariant(loop,tvecnode(expr).left)) and
-                is_loop_invariant(loop,tvecnode(expr).right);
-            end;
+          { not vecn: the element can be changed in the loop, also by another name }
           typeconvn:
             result:=is_loop_invariant(loop,ttypeconvnode(expr).left);
           addn,subn:
