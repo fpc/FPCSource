@@ -45,6 +45,7 @@ function capturer_add_anonymous_proc(owner:tprocinfo;pd:tprocdef;out capturer:ts
 function capturer_add_procvar_or_proc(owner:tprocinfo;n:tnode;out capturer:tsym;out capturen:tnode):tobjectdef;
 procedure initialize_capturer(ctx:tprocinfo;var stmt:tstatementnode);
 procedure postprocess_capturer(ctx:tprocinfo);
+procedure replace_captured_self(ctx:tprocinfo;oldself,newself:tsym);
 procedure convert_captured_syms(pd:tprocdef;tree:tnode);
 
 implementation
@@ -560,11 +561,13 @@ implementation
           if ld.symtableentry=mapping^.oldsym then
             begin
               ld.symtableentry:=mapping^.newsym;
+              ld.symtable:=mapping^.newsym.owner;
               { make sure that the node is processed again }
               ld.resultdef:=nil;
               if assigned(ld.left) then
                 begin
-                  { no longer loaded through the frame pointer }
+                  { discard the frame pointer that the old symbol was loaded
+                    through }
                   ld.left.free;
                   ld.left:=nil;
                 end;
@@ -572,6 +575,54 @@ implementation
             end;
         end;
       result:=fen_true;
+    end;
+
+
+  procedure replace_captured_self(ctx:tprocinfo;oldself,newself:tsym);
+    var
+      mapping : tsym_mapping;
+
+    procedure replace_in(pi:tprocinfo);
+      var
+        old_current_procinfo,
+        hpi : tprocinfo;
+        info : pcapturedsyminfo;
+        i : longint;
+      begin
+        if assigned(tcgprocinfo(pi).code) then
+          begin
+            old_current_procinfo:=current_procinfo;
+            current_procinfo:=pi;
+            foreachnodestatic(pm_preprocess,tcgprocinfo(pi).code,@replace_self_sym,@mapping);
+            current_procinfo:=old_current_procinfo;
+          end;
+        { its nested routines use the same Self, but an anonymous function that
+          was converted already has one of its own }
+        hpi:=pi.get_first_nestedproc;
+        while assigned(hpi) do
+          begin
+            if not hpi.procdef.was_anonymous then
+              begin
+                if assigned(hpi.procdef.capturedsyms) then
+                  for i:=0 to hpi.procdef.capturedsyms.count-1 do
+                    begin
+                      info:=pcapturedsyminfo(hpi.procdef.capturedsyms[i]);
+                      if info^.sym=oldself then
+                        begin
+                          info^.sym:=newself;
+                          info^.def:=tabstractvarsym(newself).vardef;
+                        end;
+                    end;
+                replace_in(hpi);
+              end;
+            hpi:=tprocinfo(hpi.next);
+          end;
+      end;
+
+    begin
+      mapping.oldsym:=oldself;
+      mapping.newsym:=newself;
+      replace_in(ctx);
     end;
 
 
@@ -1238,7 +1289,6 @@ implementation
       sym : tsym;
       info : pcapturedsyminfo;
       pi : tprocinfo;
-      mapping : tsym_mapping;
     begin
       capturer:=nil;
       result:=funcref_intf_for_proc(pd,fileinfo_to_suffix(pd.fileinfo));
@@ -1346,16 +1396,15 @@ implementation
                       if not assigned(pi) then
                         internalerror(2022010906);
 
-                      mapping.oldsym:=selfsym;
-                      mapping.newsym:=outerself;
-
                       { replace all uses of the captured Self by the new Self
                         parameter }
-                      foreachnodestatic(pm_preprocess,tcgprocinfo(pi).code,@replace_self_sym,@mapping);
+                      replace_captured_self(pi,selfsym,outerself);
 
                       { update the captured symbol }
                       info^.sym:=outerself;
                       info^.def:=tabstractvarsym(outerself).vardef;
+                      if outerself.owner<>owner.procdef.parast then
+                        owner.procdef.add_captured_sym(info^.sym,info^.def,info^.fileinfo);
                     end
                   else if info^.sym.owner.defowner<>owner.procdef then
                     owner.procdef.add_captured_sym(info^.sym,info^.def,info^.fileinfo);
@@ -1641,6 +1690,25 @@ implementation
           end;
       end;
 
+    { the variable that holds the capturer, or the Self of a converted anonymous
+      function around pd if the capturer belongs to a routine around that: the
+      anonymous function can be called after that routine returned }
+    function capturer_access_sym(capturer:tobjectdef):tsym;
+      var
+        outerpd : tprocdef;
+      begin
+        outerpd:=pd;
+        while outerpd.owner.symtabletype=localsymtable do
+          begin
+            outerpd:=tprocdef(outerpd.owner.defowner);
+            if outerpd.localst=capturer.typesym.owner then
+              break;
+            if outerpd.was_anonymous then
+              exit(tsym(outerpd.parast.find('self')));
+          end;
+        result:=tsym(capturer.typesym.owner.find(capturer_var_name));
+      end;
+
     var
       i: longint;
       capturer : tobjectdef;
@@ -1730,7 +1798,7 @@ implementation
                 internalerror(2022012701);
               if not (capturer.typesym.owner.symtabletype in [localsymtable,staticsymtable]) then
                 internalerror(2022012702);
-              selfsym:=tsym(capturer.typesym.owner.find(capturer_var_name));
+              selfsym:=capturer_access_sym(capturer);
               if not assigned(selfsym) then
                 internalerror(2022012703);
               mapping^.selfnode:=self_tree_for_sym(selfsym,mapping^.newsym);

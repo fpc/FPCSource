@@ -391,8 +391,25 @@ implementation
       end;
 
     procedure tprocinfo.add_captured_sym(sym:tsym;def:tdef;const fileinfo:tfileposinfo);
+      var
+        pi : tprocinfo;
       begin
         procdef.add_captured_sym(sym,def,fileinfo);
+        { a routine nested in an anonymous function needs its parent to capture the
+          variable as well, unless it is one of the parent's own }
+        pi:=parent;
+        while assigned(pi) and not (po_anonymous in pi.procdef.procoptions) do
+          pi:=pi.parent;
+        if assigned(pi) and
+           (sym.typ<>procsym) and
+           (sym.owner<>parent.procdef.localst) and
+           (
+             (sym.owner<>parent.procdef.parast) or
+             { the Self of an anonymous function is that of the method }
+             ((po_anonymous in parent.procdef.procoptions) and
+              (vo_is_self in tabstractvarsym(sym).varoptions))
+           ) then
+          parent.add_captured_sym(sym,def,fileinfo);
       end;
 
     function tprocinfo.create_for_outlining(const basesymname: string; astruct: tabstractrecorddef; potype: tproctypeoption; resultdef: tdef; entrynodeinfo: tnode): tprocinfo;

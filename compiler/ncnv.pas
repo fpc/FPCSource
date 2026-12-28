@@ -2677,40 +2677,6 @@ implementation
       end;
 
 
-    type
-      tsym_mapping = record
-        oldsym:tsym;
-        newsym:tsym;
-      end;
-      psym_mapping = ^tsym_mapping;
-
-
-    function replace_self_sym(var n:tnode;arg:pointer):foreachnoderesult;
-      var
-        mapping : psym_mapping absolute arg;
-        ld : tloadnode;
-      begin
-        if n.nodetype=loadn then
-          begin
-            ld:=tloadnode(n);
-            if ld.symtableentry=mapping^.oldsym then
-              begin
-                ld.symtableentry:=mapping^.newsym;
-                { make sure that the node is processed again }
-                ld.resultdef:=nil;
-                if assigned(ld.left) then
-                  begin
-                    { no longer loaded through the frame pointer }
-                    ld.left.free;
-                    ld.left:=nil;
-                  end;
-                typecheckpass(n);
-              end;
-          end;
-        result:=fen_true;
-      end;
-
-
     function ttypeconvnode.typecheck_proc_to_procvar : tnode;
 
       function is_self_sym(sym:tsym):boolean;
@@ -2726,7 +2692,7 @@ implementation
         fpsym,
         selfsym,
         sym : tsym;
-        mapping : tsym_mapping;
+        newself : tsym;
         pi : tprocinfo;
         i : longint;
       begin
@@ -2842,8 +2808,7 @@ implementation
 
                             insert_self_and_vmt_para(pd);
 
-                            mapping.oldsym:=tsym(pcapturedsyminfo(tprocdef(pd).capturedsyms[0])^.sym);
-                            mapping.newsym:=nil;
+                            newself:=nil;
 
                             { find the new self parameter }
                             for i:=0 to tprocdef(pd).parast.symlist.count-1 do
@@ -2851,13 +2816,13 @@ implementation
                                 sym:=tsym(tprocdef(pd).parast.symlist[i]);
                                 if (sym.typ=paravarsym) and (vo_is_self in tparavarsym(sym).varoptions) then
                                   begin
-                                    mapping.newsym:=sym;
+                                    newself:=sym;
 
                                     break;
                                   end;
                               end;
 
-                            if not assigned(mapping.newsym) then
+                            if not assigned(newself) then
                               internalerror(2021062202);
 
                             { the anonymous function can only be a direct child of the
@@ -2875,7 +2840,7 @@ implementation
 
                             { replace all uses of the captured Self by the new Self
                               parameter }
-                            foreachnodestatic(pm_preprocess,tcgprocinfo(pi).code,@replace_self_sym,@mapping);
+                            replace_captured_self(pi,tsym(pcapturedsyminfo(tprocdef(pd).capturedsyms[0])^.sym),newself);
                           end
                         else
                           begin
