@@ -152,6 +152,55 @@ begin
     Result:=-1;
 end;
 
+{$if not(defined(cpui8086) or defined(cpuavr) or defined(cpuz80))}
+{$define SHIFT32}
+{ The last use of X2 is a cast to a smaller type. On i386 its sign extension must
+  not get lost if there is no register left for the result. A 16-bit processor
+  shifts a ShortInt in 16 bits, so the result is another one there. }
+type
+  TValues = array[0..7] of LongInt;
+  TBig = record
+    B: Byte;
+    S: SmallInt;
+    C: LongWord;
+    W: Word;
+  end;
+  TSmall = packed record
+    W: Word;
+    B: Byte;
+    I: ShortInt;
+  end;
+
+function CutShortInt(X0, X1: LongWord; X2: Int64; Z: TBig; Y: TSmall; P: PInt64; var A: TValues): LongInt;
+var
+  V0: SmallInt;
+  V1: LongWord;
+begin
+  V0:=1;
+  V1:=LongWord(X0);
+  Z.S:=((1-Ord((Byte(Z.B)>=(A[Z.W and 7])))));
+  A[Y.B and 7]:=((Ord((Byte(Y.B)=Byte(V0)))));
+  Z.W:=((1 or ((ShortInt(X2) shr 1) xor (Int64(V1) shr 19))));
+  X1:=LongWord(Y.B);
+  Result:=(((LongInt(Z.W) shr 14)+1));
+end;
+
+function CallCutShortInt: LongInt;
+var
+  A: TValues;
+  Z: TBig;
+  Y: TSmall;
+  P: Int64;
+begin
+  FillChar(A,SizeOf(A),0);
+  FillChar(Z,SizeOf(Z),0);
+  FillChar(Y,SizeOf(Y),0);
+  P:=0;
+  { ShortInt(128) shr 1 is $7FFFFFC0 }
+  Result:=CutShortInt(0,0,128,Z,Y,@P,A);
+end;
+{$endif}
+
 const
   Text: array[0..4] of Byte = (Ord('H'),Ord('e'),Ord('L'),Ord('l'),Ord('o'));
 
@@ -181,6 +230,9 @@ begin
   Check('Find h',Find(@Text,Length(Text),Ord('h')),0);
   Check('Find l',Find(@Text,Length(Text),Ord('l')),2);
   Check('Find x',Find(@Text,Length(Text),Ord('x')),-1);
+{$ifdef SHIFT32}
+  Check('CutShortInt 128',CallCutShortInt,4);
+{$endif}
   if Failures<>0 then
     Halt(1);
   WriteLn('ok');

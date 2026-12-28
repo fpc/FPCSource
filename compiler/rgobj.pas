@@ -2574,8 +2574,11 @@ unit rgobj;
                         if supregset_in(regs_to_spill_set,supreg) then
                           begin
                             { Remove loading of the register from its initial memory location
-                              (e.g. load of a stack parameter to the register). }
+                              (e.g. load of a stack parameter to the register).  The first
+                              instruction of a coalesced register is another one, e.g. a
+                              sign extension of the value. }
                             if (ratype=ra_alloc) and
+                               (getsupreg(reg)=supreg) and
                                (ri_has_initial_loc in reginfo[supreg].flags) and
                                (instr<>nil) then
                               begin
