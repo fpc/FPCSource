@@ -15047,7 +15047,12 @@ unit aoptx86;
               ait_instruction:
                 if MatchInstruction(hp1, A_MOV, [S_W, S_L{$ifdef x86_64}, S_Q{$endif x86_64}]) then
                   begin
-                    if fOptimizer.CanBeCMOV(hp1, fCondition, RefModified) then
+                    if fOptimizer.CanBeCMOV(hp1, fCondition, RefModified)
+{$ifdef x86_64}
+                      { a 32-bit CMOV also clears the upper half of the register if the condition is false }
+                      and ((taicpu(hp1).opsize <> S_L) or fOptimizer.UpperRegBitsZeroBefore(fInitialJump, taicpu(hp1).oper[1]^.reg))
+{$endif x86_64}
+                      then
                       begin
                         Inc(Result);
 
