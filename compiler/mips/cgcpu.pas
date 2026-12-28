@@ -1722,57 +1722,43 @@ procedure TCGMIPS.g_adjust_self_value(list:TAsmList;procdef: tprocdef;ioffset: t
 ****************************************************************************}
 
 
+{ base and displacement for the bytes of an unaligned value }
+procedure make_unaligned_ref(list: tasmlist; const ref: treference; out href: treference);
+begin
+  href := ref;
+  if assigned(ref.symbol) then
+    begin
+      { the low half of the address does not fit the other bytes if one of them is beyond a carry }
+      reference_reset_base(href,cg.getaddressregister(list),0,ref.temppos,ref.alignment,ref.volatility);
+      cg.a_loadaddr_ref_reg(list,ref,href.base);
+    end
+  else
+    tcgmips(cg).make_simple_ref(list,href);
+end;
+
+
 procedure TCg64MPSel.a_load64_reg_ref(list: tasmlist; reg: tregister64; const ref: treference);
 var
   tmpref: treference;
   tmpreg: tregister;
-  incr: shortint;
 begin
+  if (ref.alignment < 4) then
+    begin
+      make_unaligned_ref(list,ref,tmpref);
+      inherited a_load64_reg_ref(list,reg,tmpref);
+      exit;
+    end;
   tmpref := ref;
   tcgmips(cg).make_simple_ref(list,tmpref);
-  if (ref.alignment <4) then
+  if target_info.endian = endian_big then
     begin
-      if target_info.endian = endian_big then
-        begin
-          inc(tmpref.offset,7);
-          incr:=-1;
-	end
-      else
-        incr:=1;
-      list.concat(taicpu.op_reg_ref(A_SB,reg.reglo,tmpref));
-      Inc(tmpref.offset,incr);
-      list.concat(taicpu.op_reg_reg_const(A_SRL,reg.reglo,reg.reglo,8));
-      list.concat(taicpu.op_reg_ref(A_SB,reg.reglo,tmpref));
-      Inc(tmpref.offset,incr);
-      list.concat(taicpu.op_reg_reg_const(A_SRL,reg.reglo,reg.reglo,8));
-      list.concat(taicpu.op_reg_ref(A_SB,reg.reglo,tmpref));
-      Inc(tmpref.offset,incr);
-      list.concat(taicpu.op_reg_reg_const(A_SRL,reg.reglo,reg.reglo,8));
-      list.concat(taicpu.op_reg_ref(A_SB,reg.reglo,tmpref));
-      Inc(tmpref.offset,incr);
-      list.concat(taicpu.op_reg_ref(A_SB,reg.reghi,tmpref));
-      Inc(tmpref.offset,incr);
-      list.concat(taicpu.op_reg_reg_const(A_SRL,reg.reghi,reg.reghi,8));
-      list.concat(taicpu.op_reg_ref(A_SB,reg.reghi,tmpref));
-      Inc(tmpref.offset,incr);
-      list.concat(taicpu.op_reg_reg_const(A_SRL,reg.reghi,reg.reghi,8));
-      list.concat(taicpu.op_reg_ref(A_SB,reg.reghi,tmpref));
-      Inc(tmpref.offset,incr);
-      list.concat(taicpu.op_reg_reg_const(A_SRL,reg.reghi,reg.reghi,8));
-      list.concat(taicpu.op_reg_ref(A_SB,reg.reghi,tmpref));
-    end
-  else
-    begin
-      if target_info.endian = endian_big then
-        begin
-          tmpreg := reg.reglo;
-          reg.reglo := reg.reghi;
-          reg.reghi := tmpreg;
-        end;
-      list.concat(taicpu.op_reg_ref(A_SW,reg.reglo,tmpref));
-      Inc(tmpref.offset, 4);
-      list.concat(taicpu.op_reg_ref(A_SW,reg.reghi,tmpref));
+      tmpreg := reg.reglo;
+      reg.reglo := reg.reghi;
+      reg.reghi := tmpreg;
     end;
+  list.concat(taicpu.op_reg_ref(A_SW,reg.reglo,tmpref));
+  Inc(tmpref.offset, 4);
+  list.concat(taicpu.op_reg_ref(A_SW,reg.reghi,tmpref));
 end;
 
 
@@ -1780,61 +1766,24 @@ procedure TCg64MPSel.a_load64_ref_reg(list: tasmlist; const ref: treference; reg
 var
   tmpref: treference;
   tmpreg: tregister;
-  incr: shortint;
 begin
+  if (ref.alignment < 4) then
+    begin
+      make_unaligned_ref(list,ref,tmpref);
+      inherited a_load64_ref_reg(list,tmpref,reg);
+      exit;
+    end;
   tmpref := ref;
   tcgmips(cg).make_simple_ref(list,tmpref);
-  if (ref.alignment <4) then
+  if target_info.endian = endian_big then
     begin
-      tmpreg:=cg.getintregister(list,OS_INT);
-      if target_info.endian = endian_little then
-        begin
-          inc(tmpref.offset,7);
-	  incr:=-1;
-	end
-      else
-        incr:=1;
-      list.concat(taicpu.op_reg_ref(A_LBU,reg.reghi,tmpref));
-      Inc(tmpref.offset,incr);
-      list.concat(taicpu.op_reg_reg_const(A_SLL,reg.reghi,reg.reghi,8));
-      list.concat(taicpu.op_reg_ref(A_LBU,tmpreg,tmpref));
-      list.concat(taicpu.op_reg_reg_reg(A_ADDU,reg.reghi,reg.reghi,tmpreg));
-      Inc(tmpref.offset,incr);
-      list.concat(taicpu.op_reg_reg_const(A_SLL,reg.reghi,reg.reghi,8));
-      list.concat(taicpu.op_reg_ref(A_LBU,tmpreg,tmpref));
-      list.concat(taicpu.op_reg_reg_reg(A_ADDU,reg.reghi,reg.reghi,tmpreg));
-      Inc(tmpref.offset,incr);
-      list.concat(taicpu.op_reg_reg_const(A_SLL,reg.reghi,reg.reghi,8));
-      list.concat(taicpu.op_reg_ref(A_LBU,tmpreg,tmpref));
-      list.concat(taicpu.op_reg_reg_reg(A_ADDU,reg.reghi,reg.reghi,tmpreg));
-      Inc(tmpref.offset,incr);
-      list.concat(taicpu.op_reg_ref(A_LBU,reg.reglo,tmpref));
-      Inc(tmpref.offset,incr);
-      list.concat(taicpu.op_reg_reg_const(A_SLL,reg.reglo,reg.reglo,8));
-      list.concat(taicpu.op_reg_ref(A_LBU,tmpreg,tmpref));
-      list.concat(taicpu.op_reg_reg_reg(A_ADDU,reg.reglo,reg.reglo,tmpreg));
-      Inc(tmpref.offset,incr);
-      list.concat(taicpu.op_reg_reg_const(A_SLL,reg.reglo,reg.reglo,8));
-      list.concat(taicpu.op_reg_ref(A_LBU,tmpreg,tmpref));
-      list.concat(taicpu.op_reg_reg_reg(A_ADDU,reg.reglo,reg.reglo,tmpreg));
-      Inc(tmpref.offset,incr);
-      list.concat(taicpu.op_reg_reg_const(A_SLL,reg.reglo,reg.reglo,8));
-      list.concat(taicpu.op_reg_ref(A_LBU,tmpreg,tmpref));
-      list.concat(taicpu.op_reg_reg_reg(A_ADDU,reg.reglo,reg.reglo,tmpreg));
-      Inc(tmpref.offset,incr);
-    end
-  else
-    begin
-      if target_info.endian = endian_big then
-        begin
-          tmpreg := reg.reglo;
-          reg.reglo := reg.reghi;
-          reg.reghi := tmpreg;
-        end;
-      list.concat(taicpu.op_reg_ref(A_LW,reg.reglo,tmpref));
-      Inc(tmpref.offset, 4);
-      list.concat(taicpu.op_reg_ref(A_LW,reg.reghi,tmpref));
+      tmpreg := reg.reglo;
+      reg.reglo := reg.reghi;
+      reg.reghi := tmpreg;
     end;
+  list.concat(taicpu.op_reg_ref(A_LW,reg.reglo,tmpref));
+  Inc(tmpref.offset, 4);
+  list.concat(taicpu.op_reg_ref(A_LW,reg.reghi,tmpref));
 end;
 
 

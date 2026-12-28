@@ -399,9 +399,12 @@ interface
     procedure tcgtypeconvnode.second_pointer_to_array;
 
       begin
-        { assume natural alignment, volatility of pointer has no effect on the volatility
-          of the data it points to }
-        location_reset_ref(location,LOC_REFERENCE,OS_NO,resultdef.alignment,[]);
+        { assume natural alignment, except for arrays of packed records; volatility of
+          pointer has no effect on the volatility of the data it points to }
+        if not is_unaligned_record_storage(resultdef) then
+          location_reset_ref(location,LOC_REFERENCE,OS_NO,resultdef.alignment,[])
+        else
+          location_reset_ref(location,LOC_REFERENCE,OS_NO,1,[]);
         case left.location.loc of
           LOC_CREGISTER,
           LOC_REGISTER :

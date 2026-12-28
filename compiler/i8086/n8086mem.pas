@@ -119,9 +119,8 @@ implementation
         if tcpupointerdef(left.resultdef).x86pointertyp in [x86pt_far,x86pt_huge] then
           begin
             secondpass(left);
-            { assume natural alignment, except for packed records }
-            if not(resultdef.typ in [recorddef,objectdef]) or
-               (tabstractrecordsymtable(tabstractrecorddef(resultdef).symtable).usefieldalignment<>1) then
+            { assume natural alignment, except for packed records and arrays of them }
+            if not is_unaligned_record_storage(resultdef) then
               location_reset_ref(location,LOC_REFERENCE,def_cgsize(resultdef),resultdef.alignment,[])
             else
               location_reset_ref(location,LOC_REFERENCE,def_cgsize(resultdef),1,[]);

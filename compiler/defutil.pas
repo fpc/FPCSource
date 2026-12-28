@@ -183,6 +183,10 @@ interface
     {# Returns true if p is a bitpacked record }
     function is_packed_record_or_object(p: tdef) : boolean;
 
+    {# Returns true if p is a record or object whose fields have byte alignment, or
+       a static or open array of them: it may be at any address }
+    function is_unaligned_record_storage(p: tdef) : boolean;
+
     {# Returns true if p is a char array def }
     function is_chararray(p : tdef) : boolean;
 
@@ -1060,6 +1064,25 @@ implementation
         is_packed_record_or_object :=
            (p.typ in [recorddef,objectdef]) and
            (tabstractrecorddef(p).is_packed);
+      end;
+
+
+    function is_unaligned_record_storage(p: tdef) : boolean;
+      var
+        inarray: boolean;
+      begin
+        inarray:=false;
+        while (p.typ=arraydef) and
+              not(ado_IsDynamicArray in tarraydef(p).arrayoptions) do
+          begin
+            p:=tarraydef(p).elementdef;
+            inarray:=true;
+          end;
+        { an array of classes contains references }
+        result:=
+           (p.typ in [recorddef,objectdef]) and
+           not(inarray and is_implicit_pointer_object_type(p)) and
+           (tabstractrecordsymtable(tabstractrecorddef(p).symtable).usefieldalignment=1);
       end;
 
 

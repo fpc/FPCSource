@@ -238,9 +238,8 @@ implementation
         newoffset : tcgint;
       begin
          sym:=nil;
-         { assume natural alignment, except for packed records }
-         if not(resultdef.typ in [recorddef,objectdef]) or
-            (tabstractrecordsymtable(tabstractrecorddef(resultdef).symtable).usefieldalignment<>1) then
+         { assume natural alignment, except for packed records and arrays of them }
+         if not is_unaligned_record_storage(resultdef) then
            location_reset_ref(location,LOC_REFERENCE,def_cgsize(resultdef),resultdef.alignment,[])
          else
            location_reset_ref(location,LOC_REFERENCE,def_cgsize(resultdef),1,[]);

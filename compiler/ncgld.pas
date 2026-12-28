@@ -529,9 +529,8 @@ implementation
                         location.size:=int_cgsize(vd.size);
                         hlcg.a_load_loc_reg(current_asmdata.CurrAsmList,vd,vd,location,hregister);
                       end;
-                    { assume packed records may always be unaligned }
-                    if not(resultdef.typ in [recorddef,objectdef]) or
-                       (tabstractrecordsymtable(tabstractrecorddef(resultdef).symtable).usefieldalignment<>1) then
+                    { assume packed records and arrays of them may always be unaligned }
+                    if not is_unaligned_record_storage(resultdef) then
                       begin
                         alignment:=min(min(min(resultdef.alignment,current_settings.alignment.localalignmax),current_settings.alignment.constalignmax),current_settings.alignment.varalignmax);
                         location_reset_ref(location,LOC_REFERENCE,newsize,alignment,[]);
