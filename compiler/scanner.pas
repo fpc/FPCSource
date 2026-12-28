@@ -3896,6 +3896,9 @@ type
         if not assigned(buf) then
           internalerror(200511175);
 
+        { apply what is still pending, so that it is saved with the settings }
+        flushpendingswitchesstate;
+
         { save current scanner state }
         replaystack:=treplaystack.create(token,idtoken,orgpattern,pattern,
           cstringpattern,patternw,current_settings,replaytokenbuf,change_endian_for_replay,
@@ -3942,8 +3945,8 @@ type
     procedure tscannerfile.replaytoken;
       var
         wlen,mesgnb,copy_size : asizeint;
+        i : longint;
         specialtoken : tspecialgenerictoken;
-        i : byte;
         pmsg,prevmsg : pmessagestaterecord;
         msgset : thashset;
         msgfound : boolean;
