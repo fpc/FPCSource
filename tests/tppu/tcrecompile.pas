@@ -108,6 +108,7 @@ type
     procedure TestCycleHelperReresolve1; // prg->u0..u4, a unit with a class helper is loaded from ppu and re-resolved, change u3
     procedure TestCycleHelperExtdefs1; // prg->u3, u3 declares a class helper and is recompiled while another unit of the cycle waits, change u3
     procedure TestCycleHelperReadd1; // prg->u6->u1->u0, u0 declares a class helper used by u1 and is recompiled while u1 waits, change u1
+    procedure TestCycleHelperOrder1; // prg->u6->u1->u0+uh, u0 and uh declare helpers for the same class, u0 is recompiled while u1 waits, change u1
     procedure TestCycle_ErrorAfterReset; // prg->u7->u1, a unit waiting to be finished is recompiled and the recompile stops with an error
     procedure TestCycle_PendingSpecialization; // prg->u7->u0, units with pending specializations of generics of a recompiled unit are reloaded
     procedure TestCycle_GenericUnitRecompiledTwice; // prg->u8->u6->u0, a unit waiting for the generic bodies of a unit which is recompiled again
@@ -1488,6 +1489,30 @@ begin
   Step:='Third compile';
   Compile;
   CheckCompiled(['cycle_helper_readd1_prg.pas']);
+end;
+
+procedure TTestRecompile.TestCycleHelperOrder1;
+// Any CPU and options. u1 uses u0 and uh (interface), both declare a class helper for the same class: the helper
+// of uh is the active one. u0 is recompiled while u1 waits for the units of its implementation: the new helper of
+// u0 must be added before the one of uh, else u1 uses the helper of u0 (error 'Identifier idents no member').
+var
+  Dir: String;
+begin
+  Dir:='cycle_helper_order1';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src1';
+  OutDir:=Dir+PathDelim+'ppus';
+  MainSrc:=Dir+PathDelim+'cycle_helper_order1_prg.pas';
+  MakeDateDiffer(
+    Dir+PathDelim+'src1'+PathDelim+'cycle_helper_order1_u1.pas',
+    Dir+PathDelim+'src2'+PathDelim+'cycle_helper_order1_u1.pas');
+
+  Step:='First compile';
+  CleanOutputDir;
+  Compile;
+
+  Step:='Second compile';
+  UnitPath:=Dir+';'+Dir+PathDelim+'src2';
+  Compile;
 end;
 
 procedure TTestRecompile.TestCycle_ErrorAfterReset;
