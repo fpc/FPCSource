@@ -132,3 +132,4 @@ src/CoreAudio.pas=namespaced/Api.Cocoa.CoreAudio.pas
 src/AVKit.pas=namespaced/Api.Cocoa.AVKit.pas
 src/DefinedClassesCalendarStore.pas=namespaced/Api.Cocoa.DefinedClassesCalendarStore.pas
 src/ImageCaptureCore.pas=namespaced/Api.Cocoa.ImageCaptureCore.pas
+src/DefinedClassesMapKit.pas=namespaced/Api.Cocoa.DefinedClassesMapKit.pas
