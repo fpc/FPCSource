@@ -320,6 +320,8 @@ unit optloop;
                 { plain read of the loop variable? }
                 not(nf_write in taddnode(n).left.flags) and
                 not(nf_modify in taddnode(n).left.flags) and
+                { the sum that replaces the product is not checked for an overflow }
+                not(cs_check_overflow in n.localswitches) and
                 is_loop_invariant(currforloop,taddnode(n).right) then
                 begin
                   changedforloop:=true;
@@ -389,6 +391,8 @@ unit optloop;
                 { plain read of the loop variable? }
                 not(nf_write in tvecnode(n).right.flags) and
                 not(nf_modify in tvecnode(n).right.flags) and
+                { the pointer that replaces the element of an array is not checked against the range }
+                ((tvecnode(n).left.resultdef.typ=pointerdef) or not(cs_check_range in n.localswitches)) and
                 { direct array access? }
                 ((tvecnode(n).left.nodetype=loadn) or
                 { ... or loop invariant expression? }

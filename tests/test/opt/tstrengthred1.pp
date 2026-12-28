@@ -7,6 +7,15 @@ program tstrengthred1;
 {$mode objfpc}
 {$Q-,R-}
 
+uses
+  sysutils;
+
+type
+  trec = record
+    v,w,x : longint;
+  end;
+  trecs = array[0..2] of trec;
+
 var
   a : array[0..3] of longint;
   b : array[0..3] of int64;
@@ -61,6 +70,52 @@ procedure checkequal(l1,l2 : int64);
   end;
 
 
+{ a product or an array element that is checked is not replaced by a sum }
+{$Q+,R+}
+function lastproduct(last,factor : sizeint) : sizeint;
+  var
+    i : sizeint;
+  begin
+    result:=0;
+    for i:=1 to last do
+      result:=i*factor;
+  end;
+
+
+procedure fill(var r : trecs; last : longint);
+  var
+    i : longint;
+  begin
+    for i:=0 to last do
+      r[i].w:=i;
+  end;
+{$Q-,R-}
+
+
+procedure testchecks;
+  var
+    { what is behind the first array is there, so that nothing else is changed }
+    r : array[0..1] of trecs;
+  begin
+    r[1][0].w:=-1;
+    try
+      lastproduct(2,high(sizeint) div 2+1);
+      halt(7);
+    except
+      on eintoverflow do
+        ;
+    end;
+    try
+      fill(r[0],3);
+      halt(8);
+    except
+      on erangeerror do
+        if r[1][0].w<>-1 then
+          halt(9);
+    end;
+  end;
+
+
 { this resulted in an instruction with registers of different sizes on aarch64 }
 procedure testand;
   var
@@ -80,6 +135,7 @@ begin
   check(1);
   testdown;
   check(3);
+  testchecks;
   testand;
   writeln('ok');
 end.
