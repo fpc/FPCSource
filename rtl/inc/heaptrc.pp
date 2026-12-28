@@ -1057,7 +1057,7 @@ type
     procedure Unlock; inline;
 
   type
-    CheckFlag = (InsideLock, InTraceXxx, InDoGetFreeMem, InFreeToFreeItems, InSimplifiedFreeToFreeItems, InCheckHeap, InPublicCheckHeap);
+    CheckFlag = (InsideLock, InTraceXxx, InDoGetFreeMem, InFreeToFreeItems, InSimplifiedFreeToFreeItems, InCheckHeap, InPublicCheckHeap, InFinalization);
     CheckFlags = set of CheckFlag;
 
     // To call prevMgr.FreeMem outside Lock and, when KeepReleased is enabled, save on unlocking and locking again by performing up to length(p) prevMgr.FreeMems at once.
@@ -1077,7 +1077,7 @@ type
 
   const
     SumSizeAdjustmentPerItem = PtrUint(@Node(nil^).extraIfNoFullUserRequest); // Added to toFree.sumSize for each item to avoid zero sumSize when toFree is not empty.
-    CheckFlagsThatMeanFramesUninterestingInBacktraces = [Low(CheckFlag) .. High(CheckFlag)] - [CheckFlag.InsideLock];
+    CheckFlagsThatMeanFramesUninterestingInBacktraces = [Low(CheckFlag) .. High(CheckFlag)] - [CheckFlag.InsideLock, CheckFlag.InFinalization];
 
     // Offset from extraIfNoFullUserRequest to extraIfHasFullUserRequest... in practice, sizeof(SizeUint), but WHO KNOWS.
     OffsetFromExtraIfNoFullUserRequestToExtraIfHasFullUserRequest = PtrUint(@Node(nil^).extraIfHasFullUserRequest) - PtrUint(@Node(nil^).extraIfNoFullUserRequest);
@@ -1183,7 +1183,7 @@ type
       bytes, percents: SizeUint; // Values of KeepReleasedBytes and KeepReleasedPercents properties.
     end;
 
-    mgrInstalled, needCloseOutfp, errorInHeap: boolean;
+    mgrInstalled, needCloseOutfp, errorInHeap, finalized: boolean;
   {$ifdef FPC_HAS_FEATURE_THREADING}
     lockAlive: boolean; // lck exists: created after the unit initializations, never destroyed
   {$endif FPC_HAS_FEATURE_THREADING}
@@ -2106,7 +2106,7 @@ type
         write(outfp^, ', ');
       writeln(outfp^, 'and touched again at');
     end else
-      writeln(outfp^, 'pointer $', HexStr(p), ' does not point to valid memory block');
+      writeln(outfp^, 'pointer $', HexStr(p), ' does not point to valid memory block', pAnsiChar(#0' (heaptrc was finalized)') + ord(finalized));
     DumpStackAndMaybeThrowRunError(cf);
     dec(insideReport);
   end;
@@ -2177,7 +2177,7 @@ type
         writeln(outfp^, 'Allocated at:');
       DumpTrace(outfp^, n);
     end;
-    if ([CheckFlag.InCheckHeap, CheckFlag.InPublicCheckHeap] * cf = [CheckFlag.InCheckHeap]) or (CheckFlag.InFreeToFreeItems in cf) then
+    if ([CheckFlag.InCheckHeap, CheckFlag.InPublicCheckHeap, CheckFlag.InFinalization] * cf = [CheckFlag.InCheckHeap]) or (CheckFlag.InFreeToFreeItems in cf) then
       writeln(outfp^, 'Incidentally spotted by:')
     else
       writeln(outfp^, 'Detected by:');
@@ -3060,7 +3060,8 @@ initialization
 finalization
   if ht.mgrInstalled then
   begin
-    ht.FreeToFreeItems(0, []);
+    ht.Lock; // See #26708: if a racy application gets here, at least give a consistent report. What happens afterwards (or before) is outside heaptrc’s scope.
+    ht.FreeToFreeItems(0, [ht.CheckFlag.InsideLock]);
     if UseHeapTrace then
     begin
       IOResult;
@@ -3070,7 +3071,7 @@ finalization
           'Exitcode = ', ExitCode)
       else
       begin
-        CheckHeap; // Note ht.ReportCorrupted makes a slight difference between CheckHeap and ht.CheckHeap when forming a message.
+        ht.CheckHeap(High(SizeUint), [ht.CheckFlag.InsideLock, ht.CheckFlag.InFinalization]); // InFinalization makes possible ReportCorrupted use better wording (“detected” instead of “incidentally spotted”).
         ht.Report(ht.outfp^, GlobalSkipIfNoLeaks);
       end;
     end;
@@ -3081,6 +3082,8 @@ finalization
       )
     then
       ExitCode := 203;
+    ht.finalized := true; // Applications that don’t join their threads tend to reach ReportBadPointer, because heaptrc is finalized and doesn’t know about any pointers anymore. Let these applications know what happened — unless they crash before ReportBadPointer, which is even better.
+    ht.Unlock;
   end;
   ht.CloseOutfp;
   ht.Uninstall;
