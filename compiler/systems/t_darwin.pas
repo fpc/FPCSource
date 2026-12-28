@@ -358,6 +358,11 @@ implementation
 
 
     function tlinkerdarwin.GetLinkVersion: TCmdStr;
+      var
+        simulator: boolean;
+        sdkversion: TCmdStr;
+        sdk: double;
+        code: longint;
       begin
         if MacOSXVersionMin.isvalid then
           begin
@@ -370,7 +375,21 @@ implementation
           end
         else if iPhoneOSVersionMin.isvalid then
           begin
-            if target_info.system in [system_i386_iphonesim,system_x86_64_iphonesim,system_aarch64_iphonesim] then
+            simulator:=target_info.system in [system_i386_iphonesim,system_x86_64_iphonesim,system_aarch64_iphonesim];
+            { the version in the name of the SDK, such as iPhoneOS27.3.sdk }
+            sdkversion:=ExtractFileName(ChangeFileExt(ExcludeTrailingPathDelimiter(sysrootpath),''));
+            while (sdkversion<>'') and not(sdkversion[1] in ['0'..'9']) do
+              delete(sdkversion,1,1);
+            val(sdkversion,sdk,code);
+            if code<>0 then
+              sdkversion:=iPhoneOSVersionMin.str;
+            { the linkers know -platform_version since Xcode 11, which has the SDK of iOS 13 }
+            if (code<>0) or (sdk>=13) then
+              if simulator then
+                result:='-platform_version ios-simulator '+iPhoneOSVersionMin.str+' '+sdkversion
+              else
+                result:='-platform_version ios '+iPhoneOSVersionMin.str+' '+sdkversion
+            else if simulator then
               result:='-ios_simulator_version_min '+iPhoneOSVersionMin.str
             else
               result:='-iphoneos_version_min '+iPhoneOSVersionMin.str;
