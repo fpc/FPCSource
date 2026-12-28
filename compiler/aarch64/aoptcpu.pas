@@ -48,6 +48,8 @@ Interface
         function InstructionLoadsFromReg(const reg: TRegister; const hp: tai): boolean;override;
         function LookForPostindexedPattern(var p : tai) : boolean;
         function ForwardStoreToLoad(var p : tai) : boolean;
+        function FoldZeroOperand(var p: tai; hp1: tai): boolean;
+        function MoveConstBeforeStr(const p: tai): boolean;
       public
         { With these routines, there's optimisation code that's general for all ARM platforms }
         function OptPass1LDR(var p: tai): Boolean; override;
@@ -442,7 +444,8 @@ Implementation
       mov   reg3,reg1           (or the corresponding sign/zero extension)
 
     If reg1 is the zero register, any load that reads only bytes written by
-    the store is replaced by a move of zero.
+    the store is replaced by a move of zero. For other registers, a load of a
+    part of the stored value is replaced by ubfx/sbfx.
   }
   function TCpuAsmOptimizer.ForwardStoreToLoad(var p: tai): boolean;
     const
@@ -537,6 +540,31 @@ Implementation
                                 Result := True;
                                 Exit;
                               end;
+                          end
+                        { only a part of the stored value is loaded: a zero extended value can
+                          be always calculated with the 64 bit registers, for a sign extended
+                          one, the size of the result matters }
+                        else if not (taicpu(hp1).oppostfix in [PF_SB, PF_SH, PF_SW]) or
+                          (AccessOfs - StoreRef.offset + AccessSize <= tcgsize2size[reg_cgsize(DstReg)]) then
+                          begin
+                            DebugMsg(SPeepholeOptimization + 'Forwarded a part of the stored register to load (StrLdr2StrBfx)', hp1);
+                            if taicpu(hp1).oppostfix in [PF_SB, PF_SH, PF_SW] then
+                              taicpu(hp1).opcode := A_SBFX
+                            else
+                              begin
+                                taicpu(hp1).opcode := A_UBFX;
+                                setsubreg(DstReg, R_SUBQ);
+                              end;
+                            setsubreg(SrcReg, getsubreg(DstReg));
+                            taicpu(hp1).oppostfix := PF_None;
+                            taicpu(hp1).ops := 4;
+                            taicpu(hp1).loadreg(0, DstReg);
+                            taicpu(hp1).loadreg(1, SrcReg);
+                            taicpu(hp1).loadconst(2, (AccessOfs - StoreRef.offset) * 8);
+                            taicpu(hp1).loadconst(3, AccessSize * 8);
+                            AllocRegBetween(SrcReg, p, hp1, UsedRegs);
+                            Result := True;
+                            Exit;
                           end;
                       end;
                   end;
@@ -797,6 +825,50 @@ Implementation
     end;
 
 
+  {
+    optimize
+      mov   reg1,xzr
+      ...
+      add   reg2,reg3,reg1      (also sub, orr and eor, all but sub also with
+                                 swapped operands)
+
+    into
+      ...
+      mov   reg2,reg3
+  }
+  function TCpuAsmOptimizer.FoldZeroOperand(var p: tai; hp1: tai): boolean;
+    var
+      ZeroReg: TRegister;
+      i: longint;
+      ZeroEndOfLife: boolean;
+    begin
+      Result := False;
+      ZeroReg := taicpu(p).oper[0]^.reg;
+      if (taicpu(p).ops <> 2) or
+        (taicpu(p).oper[1]^.typ <> top_reg) or
+        (getsupreg(taicpu(p).oper[1]^.reg) <> RS_XZR) or
+        not MatchInstruction(hp1, [A_ADD, A_SUB, A_ORR, A_EOR], [C_None], [PF_None]) or
+        (taicpu(hp1).ops <> 3) or
+        not MatchOpType(taicpu(hp1), top_reg, top_reg, top_reg) then
+        Exit;
+
+      i := 2;
+      if (taicpu(hp1).opcode <> A_SUB) and MatchOperand(taicpu(hp1).oper[1]^, ZeroReg) then
+        i := 1;
+      if not MatchOperand(taicpu(hp1).oper[i]^, ZeroReg) then
+        Exit;
+
+      DebugMsg(SPeepholeOptimization + 'Folded zero operand (MovZeroOp2Mov)', hp1);
+      ZeroEndOfLife := RegEndOfLife(ZeroReg, taicpu(hp1));
+      taicpu(hp1).opcode := A_MOV;
+      taicpu(hp1).loadreg(1, taicpu(hp1).oper[3 - i]^.reg);
+      taicpu(hp1).ops := 2;
+      if ZeroEndOfLife and not RegInOp(ZeroReg, taicpu(hp1).oper[1]^) then
+        RemoveCurrentP(p);
+      Result := True;
+    end;
+
+
   function TCpuAsmOptimizer.OptPass1Mov(var p : tai): boolean;
     var
       hp1: tai;
@@ -845,7 +917,8 @@ Implementation
      }
      else if GetNextInstructionUsingReg(p, hp1, taicpu(p).oper[0]^.reg) then
        begin
-         if RemoveSuperfluousMove(p, hp1, 'MovMov2Mov') then
+         if RemoveSuperfluousMove(p, hp1, 'MovMov2Mov') or
+           FoldZeroOperand(p, hp1) then
            Result:=true
          else if (taicpu(p).ops = 2) and
            (tai(hp1).typ = ait_instruction) and
@@ -1337,6 +1410,85 @@ Implementation
     end;
 
 
+  {
+    optimize
+      str   reg1,[ref]
+      movz  reg2,...            (or movn; optionally followed by movk)
+      str   reg2,[ref+size]     (or ref-size)
+
+    into
+
+      movz  reg3,...
+      str   reg1,[ref]
+      str   reg3,[ref+size]
+
+    so the stores can be merged into an stp; reg3 is reg2 or if reg1 and reg2 are
+    the same, a free register
+  }
+  function TCpuAsmOptimizer.MoveConstBeforeStr(const p: tai): boolean;
+    var
+      FirstMov, LastMov, hp1, hp2: tai;
+      Reg1, Reg2, NewReg: TRegister;
+      Size: asizeint;
+    begin
+      Result := False;
+      Reg1 := taicpu(p).oper[0]^.reg;
+      Size := MemAccessSize(taicpu(p));
+      if not MatchInstruction(p, A_STR, [PF_None]) or
+        (getregtype(Reg1) <> R_INTREGISTER) or
+        (taicpu(p).oper[1]^.ref^.addressmode <> AM_OFFSET) or
+        (taicpu(p).oper[1]^.ref^.refaddr <> addr_no) or
+        (taicpu(p).oper[1]^.ref^.index <> NR_NO) or
+        not GetNextInstruction(p, FirstMov) or
+        not MatchInstruction(FirstMov, [A_MOVZ, A_MOVN], [PF_None]) then
+        Exit;
+
+      Reg2 := taicpu(FirstMov).oper[0]^.reg;
+      LastMov := FirstMov;
+      while GetNextInstruction(LastMov, hp1) and
+        MatchInstruction(hp1, A_MOVK, [PF_None]) and
+        (taicpu(hp1).oper[0]^.reg = Reg2) do
+        LastMov := hp1;
+
+      if not Assigned(hp1) or
+        (getsubreg(Reg1) <> getsubreg(Reg2)) or
+        RegInRef(Reg2, taicpu(p).oper[1]^.ref^) or
+        not MatchInstruction(hp1, A_STR, [PF_None]) or
+        (taicpu(hp1).oper[0]^.reg <> Reg2) or
+        not RefsAlmostEqual(taicpu(p).oper[1]^.ref^, taicpu(hp1).oper[1]^.ref^) or
+        (abs(taicpu(hp1).oper[1]^.ref^.offset - taicpu(p).oper[1]^.ref^.offset) <> Size) or
+        { the offsets must be valid for stp }
+        (min(taicpu(p).oper[1]^.ref^.offset, taicpu(hp1).oper[1]^.ref^.offset) < -64 * Size) or
+        (min(taicpu(p).oper[1]^.ref^.offset, taicpu(hp1).oper[1]^.ref^.offset) > 63 * Size) or
+        ((taicpu(p).oper[1]^.ref^.offset mod Size) <> 0) then
+        Exit;
+
+      NewReg := Reg2;
+      if Reg1 = Reg2 then
+        begin
+          if not RegEndOfLife(Reg2, taicpu(hp1)) then
+            Exit;
+          NewReg := GetIntRegisterBetween(getsubreg(Reg2), UsedRegs, p, hp1);
+          if NewReg = NR_NO then
+            Exit;
+        end
+      else
+        AllocRegBetween(Reg2, p, hp1, UsedRegs);
+
+      DebugMsg(SPeepholeOptimization + 'Moved constant in front of str (StrMovStr2MovStrStr)', p);
+      taicpu(hp1).oper[0]^.reg := NewReg;
+      repeat
+        hp2 := FirstMov;
+        if hp2 <> LastMov then
+          GetNextInstruction(hp2, FirstMov);
+        taicpu(hp2).oper[0]^.reg := NewReg;
+        AsmL.Remove(hp2);
+        AsmL.InsertBefore(hp2, p);
+      until hp2 = LastMov;
+      Result := True;
+    end;
+
+
   function TCpuAsmOptimizer.OptPass2LDRSTR(var p: tai): boolean;
     var
       hp1, hp1_last: tai;
@@ -1355,6 +1507,10 @@ Implementation
         else
           InternalError(2020081501);
       end;
+
+      { if it was successful, the stores are merged below }
+      if TargetOpcode = A_STP then
+        MoveConstBeforeStr(p);
 
       { reg appearing in ref invalidates these optimisations }
       if (TargetOpcode = A_STP) or not RegInRef(ThisRegister, taicpu(p).oper[1]^.ref^) then

@@ -116,9 +116,67 @@ procedure store7(out r: trec);
     r:=l;
   end;
 
+{ constants which need one and two instructions }
+procedure store8(var r: trec);
+  begin
+    r.a:=$12345678;
+    r.b:=5;
+    r.c:=6;
+    r.d:=$76543210;
+  end;
+
+procedure store9(var r: trec);
+  begin
+    r.a:=$12345678;
+    r.b:=$10000;
+    r.c:=$20000;
+    r.d:=$23450000+$10001;
+  end;
+
+{ constants which cannot be merged into one register }
+procedure store10(p: pint64);
+  begin
+    p[0]:=1;
+    p[1]:=$123456789abc;
+    p[2]:=-1;
+    p[3]:=-$123456789;
+  end;
+
+{ descending addresses }
+procedure store11(p: pint64);
+  begin
+    p[3]:=1;
+    p[2]:=2;
+    p[1]:=-3;
+    p[0]:=4;
+  end;
+
+procedure store12(p: plongint; l: longint);
+  begin
+    p[0]:=l;
+    p[1]:=-2;
+    p[2]:=-3;
+    p[3]:=l;
+  end;
+
+{ leaf routine with a lot of used registers, the return address must be kept }
+function store13(a,b,c,d,e,f,g: int64; p: pint64): int64;
+  var
+    h,i,j,k,l,m,n,o: int64;
+  begin
+    h:=a*b; i:=b*c; j:=c*d; k:=d*e; l:=e*f; m:=f*g; n:=g*a; o:=a*c;
+    p[0]:=101;
+    p[1]:=102;
+    result:=a+b*2+c*3+d*4+e*5+f*6+g*7+h*8+i*9+j*10+k*11+l*12+m*13+n*14+o*15+
+      (h xor i)+(j xor k)+(l xor m)+(n xor o);
+  end;
+
 procedure teststores;
   var
     r: trec;
+    a: array[0..4] of int64;
+    l: array[0..4] of longint;
+    i: longint;
   begin
     clearrec(r);
     store1(r);
@@ -141,6 +199,23 @@ procedure teststores;
     check((gpr.x=$aa) and (gpr.a=1) and (gpr.b=2) and (gpr.y=$bb),6);
     store7(r);
     check((r.a=11) and (r.b=12) and (r.c=13) and (r.d=14),7);
+    clearrec(r);
+    store8(r);
+    check((r.a=$12345678) and (r.b=5) and (r.c=6) and (r.d=$76543210),100);
+    clearrec(r);
+    store9(r);
+    check((r.a=$12345678) and (r.b=$10000) and (r.c=$20000) and (r.d=$23460001),101);
+    for i:=0 to 4 do
+      a[i]:=99;
+    store10(@a[0]);
+    check((a[0]=1) and (a[1]=$123456789abc) and (a[2]=-1) and (a[3]=-$123456789) and (a[4]=99),102);
+    store11(@a[0]);
+    check((a[0]=4) and (a[1]=-3) and (a[2]=2) and (a[3]=1) and (a[4]=99),103);
+    l[4]:=99;
+    store12(@l[0],7);
+    check((l[0]=7) and (l[1]=-2) and (l[2]=-3) and (l[3]=7) and (l[4]=99),104);
+    check(store13(1,2,3,4,5,6,7,@a[0])=1683,105);
+    check((a[0]=101) and (a[1]=102) and (a[2]=2),106);
   end;
 
 { store to load forwarding }
@@ -169,7 +244,7 @@ function fwd3(var v: tvariant): longint;
 
 function fwd4(var v: tvariant): int64;
   begin
-    { non-zero store must not be forwarded to a smaller load }
+    { the loads read only a part of the stored value }
     v.q:=$123456789;
     result:=v.lo+v.hi;
   end;
@@ -254,6 +329,55 @@ function fwd14(var v: tvariant; l: longint): longint;
     result:=v.sb[0];
   end;
 
+function fwd15(var v: tvariant; q: int64): int64;
+  begin
+    v.q:=q;
+    result:=v.lo;
+  end;
+
+function fwd16(var v: tvariant; q: int64): int64;
+  begin
+    v.q:=q;
+    result:=v.hi;
+  end;
+
+function fwd17(var v: tvariant; q: int64): qword;
+  begin
+    v.q:=q;
+    result:=longword(v.lo);
+  end;
+
+function fwd18(var v: tvariant; q: int64): qword;
+  begin
+    v.q:=q;
+    result:=v.w[3]+v.b[1];
+  end;
+
+function fwd19(var v: tvariant; q: int64): longint;
+  begin
+    v.q:=q;
+    result:=v.sb[6]+v.sb[1];
+  end;
+
+function fwd20(var v: tvariant; l: longint): longint;
+  begin
+    v.lo:=l;
+    result:=v.w[1]*2+v.sb[1];
+  end;
+
+{ a loaded zero is an operand }
+function zeroop(var r: trec; l: longint; q: int64): int64;
+  var
+    z: int64;
+  begin
+    r.a:=0;
+    r.b:=l+r.a;
+    r.c:=l-r.a;
+    r.d:=r.a-l;
+    z:=r.a;
+    result:=(q xor z)+(z or q)-z;
+  end;
+
 procedure testforwarding;
   var
     r: trec;
@@ -290,6 +414,14 @@ procedure testforwarding;
     check(fwd13(@p)=ptruint(@p),38);
     check(p[1]=1,39);
     check(fwd14(v,$1ff)=-1,93);
+    check(fwd15(v,int64($8123456789abcdef))=int64(longint($89abcdef)),110);
+    check(fwd16(v,int64($8123456789abcdef))=int64(longint($81234567)),111);
+    check(fwd17(v,int64($8123456789abcdef))=$89abcdef,112);
+    check(fwd18(v,int64($8123456789abcdef))=$8123+$cd,113);
+    check(fwd19(v,int64($8193456789abcdef))=shortint($93)+shortint($cd),114);
+    check(fwd20(v,longint($8123c567))=$8123*2+shortint($c5),115);
+    check(zeroop(r,-7,-9)=-18,116);
+    check((r.a=0) and (r.b=-7) and (r.c=-7) and (r.d=7),117);
   end;
 
 { folding of (x op c1) op c2 }
