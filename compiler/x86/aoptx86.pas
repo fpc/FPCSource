@@ -17129,6 +17129,12 @@ unit aoptx86;
             else
               Break;
 
+            { A write to either register, be it only to a part of it, ends the
+              range in which one can be read for the other }
+            if RegModifiedByInstruction(FullTargetReg,hp1) or
+              RegModifiedByInstruction(FullSourceReg,hp1) then
+              Break;
+
             old_hp1:=hp1;
           end;
 
