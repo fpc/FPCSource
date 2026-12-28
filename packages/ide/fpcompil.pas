@@ -532,6 +532,8 @@ var Active: boolean;
 begin
   Active:=GetState(sfActive);
   SetCmdState(CompileCmds,Active);
+  SetCmdState([cmFind,cmSearchAgain],Active);
+  SetCmdState([cmUndo,cmRedo],False);
   Message(Application,evBroadcast,cmCommandSetChanged,nil);
 end;
 

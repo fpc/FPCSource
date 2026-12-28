@@ -696,6 +696,7 @@ const
       menu_edit_copy         = '~C~opy';
       menu_edit_paste        = '~P~aste';
       menu_edit_clear        = 'C~l~ear';
+      menu_search_find       = '~F~ind...';
 
       msg_errorreadingfile = 'Error reading file %s';
       msg_loadingfile = 'Loading %s';
@@ -3483,9 +3484,10 @@ begin
     NewLine(
     NewItem(menu_msglocal_gotosource,'',kbNoKey,cmMsgGotoSource,hcMsgGotoSource,
     NewItem(menu_msglocal_tracksource,'',kbNoKey,cmMsgTrackSource,hcMsgTrackSource,
+    NewItem(menu_search_find,'',kbNoKey,cmFind,hcFind,
     NewLine(
     NewItem(menu_msglocal_saveas,'',kbNoKey,cmSaveAs,hcSaveAs,
-    nil)))))));
+    nil))))))));
   GetLocalMenu:=M;
 end;
 
@@ -3528,6 +3530,12 @@ begin
       begin
         DontClear:=false;
         case Event.KeyCode of
+          kbCtrlL :
+            begin
+              Message(@Self,evCommand,cmSearchAgain,nil);
+              ClearEvent(Event);
+              exit;
+            end;
           kbEnter :
             begin
               Message(@Self,evCommand,cmMsgGotoSource,nil);
@@ -3564,6 +3572,10 @@ begin
             Clear;
           cmSaveAs :
             SaveAs;
+          cmFind :
+            Find(FindStr);
+          cmSearchAgain:
+            SearchAgain(FindStr);
           else
             DontClear:=true;
         end;

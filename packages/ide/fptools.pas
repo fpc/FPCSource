@@ -116,6 +116,7 @@ type
       destructor  Done; virtual;
       procedure   FocusItem(i : sw_integer);
       procedure   SizeLimits(var Min, Max: TPoint); virtual;
+      procedure   UpdateCommands; virtual;
     private
       MsgLB : PToolMessageListBox;
     end;
@@ -1617,6 +1618,16 @@ begin
   inherited SizeLimits(Min,Max);
   Min.X:=20;
   Min.Y:=4;
+end;
+
+procedure TMessagesWindow.UpdateCommands;
+var Active: boolean;
+begin
+  Active:=GetState(sfActive);
+  SetCmdState(CompileCmds,Active);
+  SetCmdState([cmFind,cmSearchAgain],Active);
+  SetCmdState([cmUndo,cmRedo],False);
+  Message(Application,evBroadcast,cmCommandSetChanged,nil);
 end;
 
 function TMessagesWindow.GetPalette: PPalette;

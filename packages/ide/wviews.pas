@@ -131,6 +131,8 @@ type
       constructor Init(var Bounds: TRect; ANumCols: Word; AHScrollBar, AVScrollBar: PScrollBar);
       function    SaveToFile(const AFileName: string): boolean; virtual;
       function    SaveAs: Boolean; virtual;
+      procedure   Find(Const AFindStr : String); virtual;
+      function    SearchAgain(Const AFindStr : String): Boolean; virtual;
     end;
 
     PDlgWindow = ^TDlgWindow;
@@ -1510,6 +1512,84 @@ begin
           Title, label_name, fdOkButton, FileId)), @FileName);
   if Re <> cmCancel then
     SaveAs := SaveToFile(FileName);
+end;
+
+
+function CreateSimpleFindDialog: PDialog;
+var R,R1,R2: TRect;
+    D: PSearchHelperDialog;
+    IL1: PEditorInputLine;
+    Control : PView;
+begin
+  R.Assign(0,0,56,10);
+  New(D, Init(R, dialog_find));
+  with D^ do
+  begin
+    Options:=Options or ofCentered;
+    GetExtent(R); R.Grow(-3,-2);
+    R1.Copy(R); R1.B.X:=17; R1.B.Y:=R1.A.Y+1;
+    R2.Copy(R); R2.B.X:=R2.B.X-3;R2.A.X:=17; R2.B.Y:=R2.A.Y+1;
+    New(IL1, Init(R2, FindStrSize));
+    IL1^.Data^:=FindStr;
+    Insert(IL1);
+    Insert(New(PLabel, Init(R1, label_find_texttofind, IL1)));
+    R1.Assign(R2.B.X, R2.A.Y, R2.B.X+3, R2.B.Y);
+    Control := New(PHistory, Init(R1, IL1, TextFindId));
+    Insert(Control);
+
+    GetExtent(R); R.Grow(-13,-1); R.A.Y:=R.B.Y-2; R.B.X:=R.A.X+10;
+    Okbutton:=New(PButton, Init(R, btn_OK, cmOK, bfDefault));
+    Insert(OkButton);
+    R.Move(19,0);
+    Insert(New(PButton, Init(R, btn_Cancel, cmCancel, bfNormal)));
+  end;
+  IL1^.Select;
+  CreateSimpleFindDialog := D;
+end;
+
+procedure THSListBox.Find(Const AFindStr : String);
+type TFindDialogRec = packed record
+       Find     : String[FindStrSize];
+     end;
+var
+  FindRec: TFindDialogRec;
+begin
+  FindStr:=AFindStr;
+  with FindRec do
+  begin
+    Find := AFindStr;
+    if Application^.ExecuteDialog(CreateSimpleFindDialog, @FindRec) <> cmCancel then
+    begin
+      FindStr := Find;
+      if not SearchAgain(FindStr) then
+        EditorDialog(edSearchFailed,nil);
+    end;
+  end;
+end;
+
+function THSListBox.SearchAgain(Const AFindStr : String): Boolean;
+var i, count : sw_integer;
+    st : string;
+    FindS : string;
+begin
+  if assigned(List) then
+    Count:=List^.Count
+  else
+    Count:=0;
+  SearchAgain:=False;
+  FindS:=LowcaseStr(AFindStr);
+  if (Length(FindS)>0) and (Count>Focused) then
+    for i:=Focused+1 to Count-1 do
+      begin
+        st:=GetText(i,High(st));
+        st:=LowcaseStr(st);
+        if Pos(FindS,St)>0 then
+        begin
+          FocusItem(i);
+          SearchAgain:=true;
+          break;
+        end;
+      end;
 end;
 
 
