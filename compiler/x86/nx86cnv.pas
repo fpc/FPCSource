@@ -84,11 +84,11 @@ implementation
     procedure tx86typeconvnode.second_int_to_bool;
       var
 {$ifndef cpu64bitalu}
-        hreg2,
         hregister : tregister;
         href      : treference;
         i         : integer;
 {$endif not cpu64bitalu}
+        hreg      : tregister;
         resflags  : tresflags;
         hlabel    : tasmlabel;
         newsize   : tcgsize;
@@ -111,6 +111,13 @@ implementation
                 location.size:=newsize;
               exit;
            end;
+
+         newsize:=def_cgsize(resultdef);
+{$ifndef cpu64bitalu}
+         { the upper half of a 64 bit result is set separately }
+         if newsize in [OS_64,OS_S64] then
+           newsize:=OS_32;
+{$endif not cpu64bitalu}
 
          { Load left node into flag F_NE/F_E }
          resflags:=F_NE;
@@ -175,17 +182,16 @@ implementation
               end;
             LOC_JUMP :
               begin
-                location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
-                location.register:=cg.getintregister(current_asmdata.CurrAsmList,location.size);
+                hreg:=cg.getintregister(current_asmdata.CurrAsmList,newsize);
                 current_asmdata.getjumplabel(hlabel);
                 cg.a_label(current_asmdata.CurrAsmList,left.location.truelabel);
                 if not(is_cbool(resultdef)) then
-                  cg.a_load_const_reg(current_asmdata.CurrAsmList,location.size,1,location.register)
+                  cg.a_load_const_reg(current_asmdata.CurrAsmList,newsize,1,hreg)
                 else
-                  cg.a_load_const_reg(current_asmdata.CurrAsmList,location.size,-1,location.register);
+                  cg.a_load_const_reg(current_asmdata.CurrAsmList,newsize,-1,hreg);
                 cg.a_jmp_always(current_asmdata.CurrAsmList,hlabel);
                 cg.a_label(current_asmdata.CurrAsmList,left.location.falselabel);
-                cg.a_load_const_reg(current_asmdata.CurrAsmList,location.size,0,location.register);
+                cg.a_load_const_reg(current_asmdata.CurrAsmList,newsize,0,hreg);
                 cg.a_label(current_asmdata.CurrAsmList,hlabel);
               end;
             else
@@ -194,34 +200,28 @@ implementation
          if (left.location.loc<>LOC_JUMP) then
            begin
              { load flags to register }
-             location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
-{$ifndef cpu64bitalu}
-              if (location.size in [OS_64,OS_S64]) then
-                begin
-                  hreg2:=cg.getintregister(current_asmdata.CurrAsmList,OS_32);
-                  cg.g_flags2reg(current_asmdata.CurrAsmList,OS_32,resflags,hreg2);
-                  cg.a_reg_dealloc(current_asmdata.CurrAsmList,NR_DEFAULTFLAGS);
-                  if (is_cbool(resultdef)) then
-                    cg.a_op_reg_reg(current_asmdata.CurrAsmList,OP_NEG,OS_32,hreg2,hreg2);
-                  location.register64.reglo:=hreg2;
-                  location.register64.reghi:=cg.getintregister(current_asmdata.CurrAsmList,OS_32);
-                  if (is_cbool(resultdef)) then
-                    { reglo is either 0 or -1 -> reghi has to become the same }
-                    cg.a_load_reg_reg(current_asmdata.CurrAsmList,OS_32,OS_32,location.register64.reglo,location.register64.reghi)
-                  else
-                    { unsigned }
-                    cg.a_load_const_reg(current_asmdata.CurrAsmList,OS_32,0,location.register64.reghi);
-                end
-             else
-{$endif not cpu64bitalu}
-               begin
-                 location.register:=cg.getintregister(current_asmdata.CurrAsmList,location.size);
-                 cg.g_flags2reg(current_asmdata.CurrAsmList,location.size,resflags,location.register);
-                 cg.a_reg_dealloc(current_asmdata.CurrAsmList,NR_DEFAULTFLAGS);
-                 if (is_cbool(resultdef)) then
-                   cg.a_op_reg_reg(current_asmdata.CurrAsmList,OP_NEG,location.size,location.register,location.register);
-               end
+             hreg:=cg.getintregister(current_asmdata.CurrAsmList,newsize);
+             cg.g_flags2reg(current_asmdata.CurrAsmList,newsize,resflags,hreg);
+             cg.a_reg_dealloc(current_asmdata.CurrAsmList,NR_DEFAULTFLAGS);
+             if (is_cbool(resultdef)) then
+               cg.a_op_reg_reg(current_asmdata.CurrAsmList,OP_NEG,newsize,hreg,hreg);
            end;
+         location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
+{$ifndef cpu64bitalu}
+         if (location.size in [OS_64,OS_S64]) then
+           begin
+             location.register64.reglo:=hreg;
+             location.register64.reghi:=cg.getintregister(current_asmdata.CurrAsmList,OS_32);
+             if (is_cbool(resultdef)) then
+               { reglo is either 0 or -1 -> reghi has to become the same }
+               cg.a_load_reg_reg(current_asmdata.CurrAsmList,OS_32,OS_32,location.register64.reglo,location.register64.reghi)
+             else
+               { unsigned }
+               cg.a_load_const_reg(current_asmdata.CurrAsmList,OS_32,0,location.register64.reghi);
+           end
+         else
+{$endif not cpu64bitalu}
+           location.register:=hreg;
        end;
 
 

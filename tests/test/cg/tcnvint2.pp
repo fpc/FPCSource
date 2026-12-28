@@ -21,6 +21,7 @@ program tcnvint2;
 
 var
   failed   : boolean;
+  calls    : longint;
 
    function getbyte: byte;
      begin
@@ -52,6 +53,21 @@ var
      end;
 {$endif}
 
+{$ifndef tp}
+   { the right operand has a side effect, so it is evaluated by a jump }
+   function getqwordbool(q : qwordbool) : qwordbool;
+     begin
+       inc(calls);
+       getqwordbool := q;
+     end;
+
+   function getboolean64(q : boolean64) : boolean64;
+     begin
+       inc(calls);
+       getboolean64 := q;
+     end;
+{$endif}
+
    procedure Test(const s:string;b:boolean);
      begin
        Writeln(s,b);
@@ -65,6 +81,8 @@ var
  fromlong : longint;
 {$ifndef tp}
  fromint64 : int64;
+ qb1 : qwordbool;
+ q1  : boolean64;
 {$endif}
  b   : boolean;
  bb1 : bytebool;
@@ -186,6 +204,36 @@ begin
  fromlong := $02;
  lb1 := longbool(fromint64 > fromlong);
  Test('Value should be TRUE...',lb1);
+{$endif}
+{$ifndef tp}
+ { 64 bit booleans need two registers on 32 bit CPUs }
+ Writeln('Testing 64 bit booleans...');
+ b := getbyte=$10;
+ fromint64 := int64(qwordbool(b));
+ Test('boolean -> qwordbool : Value should be -1...',fromint64=-1);
+ fromint64 := int64(boolean64(b));
+ Test('boolean -> boolean64 : Value should be 1...',fromint64=1);
+ b := not b;
+ fromint64 := int64(qwordbool(b));
+ Test('boolean -> qwordbool : Value should be 0...',fromint64=0);
+ fromlong := $4000;
+ fromword := $1000;
+ fromint64 := int64(qwordbool(fromlong > fromword));
+ Test('Value should be -1...',fromint64=-1);
+ fromint64 := int64(qwordbool(fromlong < fromword));
+ Test('Value should be 0...',fromint64=0);
+ { left : LOC_JUMP  }
+ Writeln('Testing LOC_JUMP...');
+ qb1 := getqwordbool(true);
+ q1 := getboolean64(true);
+ fromint64 := int64(qwordbool(qb1 and getqwordbool(true)));
+ Test('Value should be -1...',fromint64=-1);
+ fromint64 := int64(qwordbool(qb1 and getqwordbool(false)));
+ Test('Value should be 0...',fromint64=0);
+ fromint64 := int64(boolean64(q1 and getboolean64(true)));
+ Test('Value should be 1...',fromint64=1);
+ fromint64 := int64(boolean64(not q1 or getboolean64(false)));
+ Test('Value should be 0...',fromint64=0);
 {$endif}
   if failed then
    begin

@@ -236,6 +236,9 @@ implementation
          resflags:=F_NE;
 
          newsize:=def_cgsize(resultdef);
+         { the upper half of a 64 bit result is set separately }
+         if newsize in [OS_64,OS_S64] then
+           newsize:=OS_32;
          opsize := def_cgsize(left.resultdef);
 
         if (left.location.loc in [LOC_SUBSETREG,LOC_CSUBSETREG,LOC_SUBSETREF,LOC_CSUBSETREF]) or
@@ -292,18 +295,16 @@ implementation
               end;
             LOC_JUMP :
               begin
-                { for now blindly copied from nx86cnv }
-                location_reset(location,LOC_REGISTER,newsize);
-                location.register:=cg.getintregister(current_asmdata.CurrAsmList,location.size);
+                hreg1:=cg.getintregister(current_asmdata.CurrAsmList,newsize);
                 current_asmdata.getjumplabel(hlabel);
                 cg.a_label(current_asmdata.CurrAsmList,left.location.truelabel);
                 if not(is_cbool(resultdef)) then
-                  cg.a_load_const_reg(current_asmdata.CurrAsmList,location.size,1,location.register)
+                  cg.a_load_const_reg(current_asmdata.CurrAsmList,newsize,1,hreg1)
                 else
-                  cg.a_load_const_reg(current_asmdata.CurrAsmList,location.size,-1,location.register);
+                  cg.a_load_const_reg(current_asmdata.CurrAsmList,newsize,-1,hreg1);
                 cg.a_jmp_always(current_asmdata.CurrAsmList,hlabel);
                 cg.a_label(current_asmdata.CurrAsmList,left.location.falselabel);
-                cg.a_load_const_reg(current_asmdata.CurrAsmList,location.size,0,location.register);
+                cg.a_load_const_reg(current_asmdata.CurrAsmList,newsize,0,hreg1);
                 cg.a_label(current_asmdata.CurrAsmList,hlabel);
               end;
             else
@@ -311,30 +312,25 @@ implementation
          end;
          if left.location.loc<>LOC_JUMP then
            begin
-             location_reset(location,LOC_REGISTER,newsize);
-             if newsize in [OS_64,OS_S64] then
-               begin
-                 hreg2:=cg.getintregister(current_asmdata.CurrAsmList,OS_32);
-                 cg.g_flags2reg(current_asmdata.CurrAsmList,OS_32,resflags,hreg2);
-                 if (is_cbool(resultdef)) then
-                   cg.a_op_reg_reg(current_asmdata.CurrAsmList,OP_NEG,OS_32,hreg2,hreg2);
-                 location.register64.reglo:=hreg2;
-                 location.register64.reghi:=cg.getintregister(current_asmdata.CurrAsmList,OS_32);
-                 if (is_cbool(resultdef)) then
-                   { reglo is either 0 or -1 -> reghi has to become the same }
-                   cg.a_load_reg_reg(current_asmdata.CurrAsmList,OS_32,OS_32,location.register64.reglo,location.register64.reghi)
-                 else
-                   { unsigned }
-                   cg.a_load_const_reg(current_asmdata.CurrAsmList,OS_32,0,location.register64.reghi);
-               end
-             else
-               begin
-                 location.register:=cg.getintregister(current_asmdata.CurrAsmList,newsize);
-                 cg.g_flags2reg(current_asmdata.CurrAsmList,newsize,resflags,location.register);
-                 if (is_cbool(resultdef)) then
-                   cg.a_op_reg_reg(current_asmdata.CurrAsmList,OP_NEG,newsize,location.register,location.register);
-               end
+             hreg1:=cg.getintregister(current_asmdata.CurrAsmList,newsize);
+             cg.g_flags2reg(current_asmdata.CurrAsmList,newsize,resflags,hreg1);
+             if (is_cbool(resultdef)) then
+               cg.a_op_reg_reg(current_asmdata.CurrAsmList,OP_NEG,newsize,hreg1,hreg1);
            end;
+         location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
+         if location.size in [OS_64,OS_S64] then
+           begin
+             location.register64.reglo:=hreg1;
+             location.register64.reghi:=cg.getintregister(current_asmdata.CurrAsmList,OS_32);
+             if (is_cbool(resultdef)) then
+               { reglo is either 0 or -1 -> reghi has to become the same }
+               cg.a_load_reg_reg(current_asmdata.CurrAsmList,OS_32,OS_32,location.register64.reglo,location.register64.reghi)
+             else
+               { unsigned }
+               cg.a_load_const_reg(current_asmdata.CurrAsmList,OS_32,0,location.register64.reghi);
+           end
+         else
+           location.register:=hreg1;
       end;
 
 

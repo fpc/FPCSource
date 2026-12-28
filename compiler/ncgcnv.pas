@@ -286,11 +286,32 @@ interface
         end;
         { load flags to register }
         location_reset(location,LOC_REGISTER,def_cgsize(resultdef));
-        location.register:=cg.getintregister(current_asmdata.CurrAsmList,location.size);
-        cg.g_flags2reg(current_asmdata.CurrAsmList,location.size,resflags,location.register);
+        newsize:=location.size;
+{$if not defined(cpu64bitalu) and not defined(cpuhighleveltarget)}
+        { the upper half of a 64 bit result is set separately }
+        if newsize in [OS_64,OS_S64] then
+          newsize:=OS_32;
+{$endif not cpu64bitalu and not cpuhighleveltarget}
+        hregister:=cg.getintregister(current_asmdata.CurrAsmList,newsize);
+        cg.g_flags2reg(current_asmdata.CurrAsmList,newsize,resflags,hregister);
         cg.a_reg_dealloc(current_asmdata.CurrAsmList,NR_DEFAULTFLAGS);
         if (is_cbool(resultdef)) then
-          cg.a_op_reg_reg(current_asmdata.CurrAsmList,OP_NEG,location.size,location.register,location.register);
+          cg.a_op_reg_reg(current_asmdata.CurrAsmList,OP_NEG,newsize,hregister,hregister);
+{$if not defined(cpu64bitalu) and not defined(cpuhighleveltarget)}
+        if location.size in [OS_64,OS_S64] then
+          begin
+            location.register64.reglo:=hregister;
+            location.register64.reghi:=cg.getintregister(current_asmdata.CurrAsmList,OS_32);
+            if (is_cbool(resultdef)) then
+              { reglo is either 0 or -1 -> reghi has to become the same }
+              cg.a_load_reg_reg(current_asmdata.CurrAsmList,OS_32,OS_32,location.register64.reglo,location.register64.reghi)
+            else
+              { unsigned }
+              cg.a_load_const_reg(current_asmdata.CurrAsmList,OS_32,0,location.register64.reghi);
+          end
+        else
+{$endif not cpu64bitalu and not cpuhighleveltarget}
+          location.register:=hregister;
       end;
 {$endif cpuflags}
 
