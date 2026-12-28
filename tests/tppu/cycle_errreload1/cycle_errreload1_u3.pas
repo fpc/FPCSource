@@ -7,7 +7,11 @@ type
     function Id(x: integer): integer;
   end;
 implementation
-generic function TK3<T>.Id(x: integer): integer; begin result := x + 1; end;
+generic function TK3<T>.Id(x: integer): integer;
+begin
+  result := x + 1;
+end;
+
 function F3(x: integer): integer; overload;
 begin
 end;

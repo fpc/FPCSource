@@ -11,8 +11,16 @@ type
     class function Make(v: integer): TA7; static;
   end;
 implementation
-function TA7.Get: integer; begin result := x + 1; end;
-class function TA7.Make(v: integer): TA7; begin result.x := v; end;
+function TA7.Get: integer;
+begin
+  result := x + 1;
+end;
+
+class function TA7.Make(v: integer): TA7;
+begin
+  result.x := v;
+end;
+
 function F7(x: integer): integer; overload;
 {$ifdef COND}
 {$endif}

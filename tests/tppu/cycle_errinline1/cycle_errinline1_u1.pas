@@ -8,5 +8,9 @@ type
   end;
 implementation
 uses cycle_errinline1_u2;
-generic function TK1<T>.Id(x: integer): integer; begin result := x + 1; end;
+generic function TK1<T>.Id(x: integer): integer;
+begin
+  result := x + 1;
+end;
+
 end.

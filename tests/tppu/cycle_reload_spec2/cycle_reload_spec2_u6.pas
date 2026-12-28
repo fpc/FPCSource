@@ -9,5 +9,11 @@ type
     function Id(x: T): T;
   end;
 implementation
-generic function TG6<T>.Id(x: T): T; begin v := x; result := T(1); result := v; end;
+generic function TG6<T>.Id(x: T): T;
+begin
+  v := x;
+  result := T(1);
+  result := v;
+end;
+
 end.

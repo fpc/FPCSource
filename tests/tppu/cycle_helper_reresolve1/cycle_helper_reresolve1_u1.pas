@@ -9,7 +9,13 @@ type
     function Id(x: T): T;
   end;
 implementation
-generic function TG1<T>.Id(x: T): T; begin v := x; result := T(1); result := v; end;
+generic function TG1<T>.Id(x: T): T;
+begin
+  v := x;
+  result := T(1);
+  result := v;
+end;
+
 function F1(x: integer): integer; overload;
 begin
 end;

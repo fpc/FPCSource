@@ -13,7 +13,13 @@ var
 function F5(x: integer): integer; overload;
 implementation
 uses cycle_reload_dbg1_u2;
-generic function TG5<T>.Id(x: T): T; begin v := x; result := T(1); result := v; end;
+generic function TG5<T>.Id(x: T): T;
+begin
+  v := x;
+  result := T(1);
+  result := v;
+end;
+
 function F5(x: integer): integer; overload;
 {$ifdef COND}
 {$endif}

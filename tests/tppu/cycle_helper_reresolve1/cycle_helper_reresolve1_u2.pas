@@ -10,7 +10,20 @@ type
     function St2(x: integer): integer;
   end;
 implementation
-procedure TC2.PM2; begin fp2 := 1; end;
-function TC2.Get2: integer; begin result := 1 + fp2; end;
-function TC2.St2(x: integer): integer; begin PM2; result := x + 1; end;
+procedure TC2.PM2;
+begin
+  fp2 := 1;
+end;
+
+function TC2.Get2: integer;
+begin
+  result := 1 + fp2;
+end;
+
+function TC2.St2(x: integer): integer;
+begin
+  PM2;
+  result := x + 1;
+end;
+
 end.
