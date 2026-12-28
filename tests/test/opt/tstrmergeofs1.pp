@@ -3,7 +3,9 @@
 { Byte constants written to a stack temporary are merged into wider writes.
   A word write needs an offset that is a multiple of 4: with a frame past 256 bytes,
   aarch64 cannot encode a word write at an offset that is only even, and the
-  program did not assemble. }
+  program did not assemble.
+  Two word stores are merged only if no store between them can write the same
+  place. }
 
 program tstrmergeofs1;
 
@@ -96,11 +98,28 @@ begin
   CheckBytes([$00, $11, $22, $33, $44, $55, $66, $77, $88, $99, $AA], cZeroFirst, 10);
 end;
 
+procedure StoreThree(p, q: plongword; a, b: longword);
+begin
+  p[0] := a;
+  q[0] := a;
+  p[1] := b;
+end;
+
+procedure SamePlace;
+var
+  lWords: array[0..1] of longword;
+begin
+  StoreThree(@lWords[0], @lWords[1], 1, 2);
+  if (lWords[0] <> 1) or (lWords[1] <> 2) then
+    halt(11);
+end;
+
 begin
   ZeroSecond;
   ZeroFirst;
   ZeroTwo;
   NoZero;
   SmallFrame;
+  SamePlace;
   writeln('ok');
 end.

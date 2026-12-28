@@ -2308,7 +2308,9 @@ Implementation
                 DebugMsg(SPeepholeOptimization + 'Merging stores: STR/STR -> STM' + OpcodeStr, p);
                 Result := True;
                 Exit;
-              end;
+              end
+            else
+              Break;
         end;
     end;
 
@@ -2345,8 +2347,9 @@ Implementation
               Inc(CorrectOffset, 4);
             end;
 
-          { This while loop effectively doea a Selection Sort on any STR
-            instructions that follow }
+          { This while loop takes the STR instructions that follow and stops at the
+            first one that does not fit: another one must not go past it, as it
+            may write to the same place }
           hp1 := p;
           while (LastReg < maxcpuregister) and
             GetNextInstruction(hp1, hp1) and (hp1.typ = ait_instruction) and
@@ -2395,7 +2398,9 @@ Implementation
                 { See if we can find another one to merge }
                 hp1 := p;
                 Continue;
-              end;
+              end
+            else
+              Break;
         end;
     end;
 

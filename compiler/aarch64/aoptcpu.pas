@@ -1640,6 +1640,12 @@ Implementation
                 else
                   Break;
 
+                { A store must not go past another one, of up to 16 bytes, that may
+                  write to one of the places next to the first store }
+                if (TargetOpcode = A_STP) and
+                  RefsMightOverlap(taicpu(hp1).oper[1]^.ref^, taicpu(p).oper[1]^.ref^, 16 + ValidOffset, 2 * ValidOffset) then
+                  Break;
+
                 { Don't continue looking for LDR/STR pairs if the address register
                   gets modified }
                 if RegModifiedByInstruction(taicpu(p).oper[1]^.ref^.base, hp1) then
