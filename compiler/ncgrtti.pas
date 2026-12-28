@@ -48,7 +48,7 @@ interface
         procedure params_write_rtti(def:tabstractprocdef;rt:trttitype;allow_hidden:boolean);
         procedure fields_write_rtti_data(tcb: ttai_typedconstbuilder; def: tabstractrecorddef; rt: trttitype);
         procedure methods_write_rtti(st:tsymtable;rt:trttitype;visibilities:tvisibilities;allow_hidden:boolean);
-        procedure write_rtti_extrasyms(def:Tdef;rt:Trttitype;mainrtti:Tasmsymbol);
+        procedure write_rtti_extrasyms(def:Tdef;rt:Trttitype;mainrtti:Tasmsymbol;rttidef:trecorddef);
         procedure prop_params_write_rtti(sym:tpropertysym;rt:trttitype);
         procedure published_write_rtti(def : tobjectdef;rt:trttitype);
         procedure record_extended_write_rtti(def:trecorddef;rt:trttitype);
@@ -2497,7 +2497,7 @@ implementation
       end;
 
 
-    procedure TRTTIWriter.write_rtti_extrasyms(def:Tdef;rt:Trttitype;mainrtti:Tasmsymbol);
+    procedure TRTTIWriter.write_rtti_extrasyms(def:Tdef;rt:Trttitype;mainrtti:Tasmsymbol;rttidef:trecorddef);
 
         type Penumsym = ^Tenumsym;
 
@@ -2665,9 +2665,6 @@ implementation
           t:Tenumsym;
           syms:tfplist;
           i:longint;
-          rttitypesym: ttypesym;
-          rttidef: trecorddef;
-          s:TIDString;
         begin
           { collect enumsyms belonging to this enum type (could be a subsection
             in case of a subrange type) }
@@ -2684,12 +2681,6 @@ implementation
             end;
           { sort the syms by enum name }
           syms.sort(@enumsym_compare_name);
-          s:=internaltypeprefixName[itp_rttidef]+def.rtti_mangledname(fullrtti);
-          rttitypesym:=try_search_current_module_type(s);
-          if not assigned(rttitypesym) or
-             (ttypesym(rttitypesym).typedef.typ<>recorddef) then
-            internalerror(2015071402);
-          rttidef:=trecorddef(ttypesym(rttitypesym).typedef);
           enumdef_rtti_string2ordindex(rttidef,syms);
           { sort the syms by enum value }
           syms.sort(@enumsym_compare_value);
@@ -2817,8 +2808,8 @@ implementation
         tcb: ttai_typedconstbuilder;
         opts : ttcasmlistoptions;
         rttilab: tasmsymbol;
-        rttidef: tdef;
-        s: TIDString;
+        rttidef: trecorddef;
+        s: TSymStr;
       begin
         { a distinct alias of a class or interface uses its original's type
           information (tobjectdef.rtti_mangledname) }
@@ -2845,6 +2836,10 @@ implementation
         { write rtti data }
         tcb:=ctai_typedconstbuilder.create([tcalo_make_dead_strippable,tcalo_data_force_indirect]);
         s:=internaltypeprefixName[itp_rttidef]+tstoreddef(def).rtti_mangledname(rt);
+        { a record with the same name would be used again, and only so many
+          characters of a name are compared }
+        if length(s)>maxidlen then
+          s:='';
 
         maybe_add_comment(tcb,'RTTI: begin Type '+def.GetTypeName+' ('+rttitypenames[rt]+')');
         tcb.begin_anonymous_record(
@@ -2864,7 +2859,7 @@ implementation
         current_module.add_public_asmsym(rttilab);
 
         { write additional data }
-        write_rtti_extrasyms(def,rt,rttilab);
+        write_rtti_extrasyms(def,rt,rttilab,rttidef);
       end;
 
     procedure TRTTIWriter.maybe_add_comment(tcb:ttai_typedconstbuilder;const comment : string);

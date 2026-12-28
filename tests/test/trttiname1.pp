@@ -60,6 +60,15 @@ type
   TOneOver = TPair<TLen113xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx,
     TLen113xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx>;
 
+  { of a length at which the names of the symbols for the types in it differ only
+    behind the last character an identifier can have }
+  TLen87xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx = class
+  public
+    type
+      TNested1 = (n1a, n1b);
+      TNested2 = (n2a, n2b, n2c, n2d);
+  end;
+
   { a managed field: the class has an initialization table }
   TStrBox = TBox<string>;
 
@@ -102,6 +111,8 @@ var
   lSys: string;
   lStrBox: TStrBox;
   lInit: PTypeInfo;
+  lFirst: TLen87xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.TNested1;
+  lSecond: TLen87xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.TNested2;
 begin
   { the system unit's name as this target spells it }
   lSys := TObject.UnitName;
@@ -144,6 +155,15 @@ begin
   lStrBox := TStrBox.Create;
   lStrBox.Value := StringOfChar('m', 3);
   lStrBox.Free;
+  CheckName('enumeration in a class with a long name', TypeInfo(TLen87xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.TNested1), 'TNested1');
+  CheckName('second enumeration in it', TypeInfo(TLen87xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.TNested2), 'TNested2');
+  ReadStr('n1b n2c', lFirst, lSecond);
+  WriteStr(lSys, lFirst, ' ', lSecond);
+  if (Ord(lFirst) <> 1) or (Ord(lSecond) <> 2) or (lSys <> 'n1b n2c') then
+    begin
+      writeln('names of the values: "', lSys, '", ', Ord(lFirst), ', ', Ord(lSecond));
+      Inc(gErrors);
+    end;
   { other kinds keep their own names }
   CheckName('object', TypeInfo(TPlainObject), 'TPlainObject');
   CheckName('interface', TypeInfo(IPlain), 'IPlain');
