@@ -12,6 +12,15 @@ asm
 end;
 {$endif}
 
+{$if defined(cpuarm) and not defined(darwin)}
+{$ASMCPU ANY}
+procedure Any; assembler; nostackframe;
+asm
+  vfma.f64 d0, d1, d2
+  sdiv r0, r1, r2
+end;
+{$endif}
+
 {$ifdef cpuaarch64}
 {$ASMCPU ANY}
 procedure Any; assembler; nostackframe;

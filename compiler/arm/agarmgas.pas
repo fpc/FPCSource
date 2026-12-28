@@ -45,6 +45,7 @@ unit agarmgas;
         unified_syntax: boolean;
 
         procedure WriteInstruction(hp : tai);override;
+        procedure WriteAsmCPU(const cpu : string);override;
       end;
 
       TArmAppleGNUAssembler=class(TAppleGNUassembler)
@@ -79,6 +80,26 @@ unit agarmgas;
         'armv7-m',
         'armv7e-m');
 
+      fputype_to_gas_fpu : array[tfputype] of string[15] = (
+        '', // fpu_none
+        'softvfp',
+        '', // fpu_libgcc
+        'fpa',
+        'fpa10',
+        'fpa11',
+        'vfpv2',
+        'vfpv3',
+        'neon-vfpv3',
+        'vfpv3-d16',
+        'fpv4-sp-d16', // fpu_fpv4_s16
+        'vfpv4',
+        'fpv4-sp-d16',
+        'neon-vfpv4',
+        'fpv5-d16',
+        'fpv5-sp-d16',
+        '' // fpu_fp_armv8
+      );
+
   implementation
 
     uses
@@ -106,37 +127,8 @@ unit agarmgas;
     function TArmGNUAssembler.MakeCmdLine: TCmdStr;
       begin
         result:=inherited MakeCmdLine;
-        case current_settings.fputype of
-          fpu_soft:
-            result:='-mfpu=softvfp '+result;
-          fpu_fpa:
-            result:='-mfpu=fpa '+result;
-          fpu_fpa10:
-            result:='-mfpu=fpa10 '+result;
-          fpu_fpa11:
-            result:='-mfpu=fpa11 '+result;
-          fpu_vfpv2:
-            result:='-mfpu=vfpv2 '+result;
-          fpu_vfpv3:
-            result:='-mfpu=vfpv3 '+result;
-          fpu_neon_vfpv3:
-            result:='-mfpu=neon-vfpv3 '+result;
-          fpu_vfpv3_d16:
-            result:='-mfpu=vfpv3-d16 '+result;
-          fpu_fpv4_sp_d16,
-          fpu_fpv4_s16:
-            result:='-mfpu=fpv4-sp-d16 '+result;
-          fpu_vfpv4:
-            result:='-mfpu=vfpv4 '+result;
-          fpu_neon_vfpv4:
-            result:='-mfpu=neon-vfpv4 '+result;
-          fpu_fpv5_sp_d16:
-            result:='-mfpu=fpv5-sp-d16 '+result;
-          fpu_fpv5_d16:
-            result:='-mfpu=fpv5-d16 '+result;
-          else
-            ;
-        end;
+        if fputype_to_gas_fpu[current_settings.fputype]<>'' then
+          result:='-mfpu='+fputype_to_gas_fpu[current_settings.fputype]+' '+result;
 
         if GenerateThumb2Code then
           result:='-march='+cputype_to_gas_march[current_settings.cputype]+' -mthumb -mthumb-interwork '+result
@@ -379,6 +371,42 @@ unit agarmgas;
           else
             internalerror(2002070604);
         end;
+      end;
+
+
+    procedure TArmInstrWriter.WriteAsmCPU(const cpu : string);
+      const
+        thumb_only = [cpu_armv6m,cpu_armv7m,cpu_armv7em];
+      var
+        cputype: tcputype;
+        arch,fpu: string;
+      begin
+        { vasm and clang for Mach-O do not know these directives; for a type
+          without ARM code clang would switch to Thumb code }
+        if not(owner.asminfo^.id in [as_gas,as_clang_gas]) or
+           not(Setoptimizecputype(cpu,cputype)) or
+           ((cputype in thumb_only) and (current_settings.instructionset=is_arm)) then
+          begin
+            inherited;
+            exit;
+          end;
+        arch:=cputype_to_gas_march[cputype];
+        fpu:=fputype_to_gas_fpu[current_settings.fputype];
+        { $ASMCPU ANY }
+        if cputype=cpu_none then
+          begin
+            if current_settings.cputype in thumb_only then
+              arch:='armv7e-m'
+            else
+              arch:='armv7ve';
+            { .fpu selects a single unit: this one has no FPA, and a unit
+              without a name could not be selected again behind the block }
+            if (fpu<>'') and not(FPUARM_HAS_FPA in fpu_capabilities[current_settings.fputype]) then
+              fpu:='neon-vfpv4';
+          end;
+        owner.writer.AsmWriteLn(#9'.arch '+arch);
+        if fpu<>'' then
+          owner.writer.AsmWriteLn(#9'.fpu '+fpu);
       end;
 
 
