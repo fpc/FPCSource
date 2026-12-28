@@ -2617,11 +2617,10 @@ var
 var
    sdata : ptruint; external name '__data_start__';
    ebss : ptruint; external name '__bss_end__';
-   TLSKey : PDWord; external name '_FPC_TlsKey';
-   TLSSize : DWord; external name '_FPC_TlsSize';
+{$endif}
 
-function TlsGetValue(dwTlsIndex : DWord) : pointer;
-  {$ifdef wince}cdecl{$else}stdcall{$endif};external KernelDLL name 'TlsGetValue';
+{$if defined(FPC_HAS_FEATURE_THREADING) and not defined(FPC_SECTION_THREADVARS)}
+function IsThreadvarPointer(p : pointer) : boolean; external name 'FPC_IS_THREADVAR_POINTER';
 {$endif}
 
 {$ifdef BEOS}
@@ -2642,9 +2641,6 @@ var
   get_ebp,stack_top : longword;
   bss_end : longword;
 {$endif go32v2}
-{$ifdef windows}
-  datap : pointer;
-{$endif windows}
 begin
   if p=nil then
     runerror(204);
@@ -2676,14 +2672,6 @@ begin
   { inside data, rdata ... bss }
   if (ptruint(p)>=ptruint(@sdata)) and (ptruint(p)<ptruint(@ebss)) then
     exit;
-  { is program multi-threaded and p inside Threadvar range? }
-  if TlsKey^<>dword(-1) then
-    begin
-      datap:=TlsGetValue(tlskey^);
-      if ((ptruint(p)>=ptruint(datap)) and
-          (ptruint(p)<ptruint(datap)+TlsSize)) then
-        exit;
-    end;
 {$endif windows}
 
 {$IFDEF OS2}
@@ -2734,6 +2722,11 @@ begin
   if area_for(p) <> B_ERROR then
     exit;
 {$endif BEOS}
+
+{$if defined(FPC_HAS_FEATURE_THREADING) and not defined(FPC_SECTION_THREADVARS)}
+  if IsThreadvarPointer(p) then
+    exit;
+{$endif}
 
   ht.Lock;
   first := ht.allNodes;

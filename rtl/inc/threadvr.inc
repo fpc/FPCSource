@@ -100,6 +100,35 @@ begin
       copy_unit_threadvars (tables[i]^);
   end;
 end;
+
+
+{ Returns true if p points into a relocated threadvar of the calling thread }
+function is_threadvar_pointer (p : pointer) : boolean; [public, alias : 'FPC_IS_THREADVAR_POINTER'];
+var
+  i : longint;
+  tableEntry : pltvInitEntry;
+  varp : pointer;
+begin
+  is_threadvar_pointer:=false;
+  if not assigned(fpc_threadvar_relocate_proc) then
+    exit;
+{$ifdef FPC_HAS_INDIRECT_ENTRY_INFORMATION}
+  with PltvInitTablesTable(EntryInformation.ThreadvarTablesTable)^ do
+{$else FPC_HAS_INDIRECT_ENTRY_INFORMATION}
+  with ThreadvarTablesTable do
+{$endif FPC_HAS_INDIRECT_ENTRY_INFORMATION}
+    for i := 1 to count do
+      begin
+        tableEntry:=tables[i]^;
+        while tableEntry^.varaddr <> nil do
+          begin
+            varp:=fpc_threadvar_relocate_proc(tableEntry^.varaddr^);
+            if (p>=varp) and (p<varp+tableEntry^.size) then
+              exit(true);
+            inc (pansichar (tableEntry), sizeof (tableEntry^));
+          end;
+      end;
+end;
 {$endif FPC_SECTION_THREADVARS}
 
 procedure InitThreadVars(RelocProc : TRelocateThreadVarHandler);
