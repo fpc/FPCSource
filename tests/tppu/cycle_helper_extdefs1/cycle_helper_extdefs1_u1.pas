@@ -20,11 +20,34 @@ type
     function HH: integer;
   end;
 implementation
-procedure TC1.PM1; begin fp1 := 1; end;
-function TC1.Get1: integer; begin result := 1 + fp1; end;
-function TC1.St1(x: integer): integer; begin PM1; result := x + 1; end;
-generic function TG1<T>.Id(x: T): T; begin v := x; result := T(1); result := v; end;
-function TH1.HH: integer; begin result := fb1 + 1; end;
+procedure TC1.PM1;
+begin
+  fp1 := 1;
+end;
+
+function TC1.Get1: integer;
+begin
+  result := 1 + fp1;
+end;
+
+function TC1.St1(x: integer): integer;
+begin
+  PM1;
+  result := x + 1;
+end;
+
+generic function TG1<T>.Id(x: T): T;
+begin
+  v := x;
+  result := T(1);
+  result := v;
+end;
+
+function TH1.HH: integer;
+begin
+  result := fb1 + 1;
+end;
+
 function F1(x: integer): integer; overload;
 begin
 end;

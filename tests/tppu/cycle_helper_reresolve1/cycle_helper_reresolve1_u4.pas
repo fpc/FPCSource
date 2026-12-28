@@ -16,10 +16,27 @@ type
     function HH: integer;
   end;
 implementation
-procedure TC4.PM4; begin fp4 := 1; end;
-function TC4.Get4: integer; begin result := 1 + fp4; end;
-function TC4.St4(x: integer): integer; begin PM4; result := x + 1; end;
-function TH4.HH: integer; begin result := fb4 + 1; end;
+procedure TC4.PM4;
+begin
+  fp4 := 1;
+end;
+
+function TC4.Get4: integer;
+begin
+  result := 1 + fp4;
+end;
+
+function TC4.St4(x: integer): integer;
+begin
+  PM4;
+  result := x + 1;
+end;
+
+function TH4.HH: integer;
+begin
+  result := fb4 + 1;
+end;
+
 function F4(x: integer): integer; overload;
 begin
 end;

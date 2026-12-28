@@ -75,8 +75,8 @@ type
     // -Ur Generate release unit files (never automatically recompile ppu)
     procedure TestUr_ignoreinclude1; // ant->bird, change bird.inc
     procedure TestUr_newmainsrc1; // ant->bird, change bird.pas
-    procedure TestUr_cycle2;
-    procedure TestUr_CycleGeneric; // prg->u0, a unit compiled without -Ur in a cycle of -Ur units changes its implementation //  ant->bird, bird.impl->ant
+    procedure TestUr_cycle2; //  ant->bird, bird.impl->ant
+    procedure TestUr_CycleGeneric; // prg->u0, a unit compiled without -Ur in a cycle of -Ur units changes its implementation
     procedure TestUr_pkg1; // pkg2 uses pkg1, pk1 changes
 
     // positions in a loaded ppu
@@ -105,9 +105,9 @@ type
     procedure TestGeneric_IndirectUses; // TODO: specialization of an inherited class in an indirectly used unit
     procedure TestGeneric_Cycle1; // prg->ant->bird, bird.impl->ant, TAnt->TBird
     procedure TestGeneric_Cycle2; // prg->ant.impl->bird, bird.impl->ant, TAnt->TBird
-    procedure TestCycleHelperReresolve1; // prg->u0..u4, class helper TH4 for TC4 in u4 (interface uses u1), u3 (implementation...
-    procedure TestCycleHelperExtdefs1; // prg->u0..u4 in a unit cycle, a class helper is declared in a unit that is recompiled...
-    procedure TestCycleHelperReadd1; // prg->u6->u1 (interface uses u0), u0 (implementation uses u1 and u4) declares a class...
+    procedure TestCycleHelperReresolve1; // prg->u0..u4, a unit with a class helper is loaded from ppu and re-resolved, change u3
+    procedure TestCycleHelperExtdefs1; // prg->u3, u3 declares a class helper and is recompiled while another unit of the cycle waits, change u3
+    procedure TestCycleHelperReadd1; // prg->u6->u1->u0, u0 declares a class helper used by u1 and is recompiled while u1 waits, change u1
     procedure TestCycle_ErrorAfterReset; // prg->u7->u1, a unit waiting to be finished is recompiled and the recompile stops with an error
     procedure TestCycle_PendingSpecialization; // prg->u7->u0, units with pending specializations of generics of a recompiled unit are reloaded
     procedure TestCycle_GenericUnitRecompiledTwice; // prg->u8->u6->u0, a unit waiting for the generic bodies of a unit which is recompiled again

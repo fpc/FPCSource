@@ -15,10 +15,27 @@ type
     function HH: integer;
   end;
 implementation
-procedure TC2.PM2; begin fp2 := 1; end;
-function TC2.Get2: integer; begin result := 1 + fp2; end;
-function TC2.St2(x: integer): integer; begin PM2; result := x + 1; end;
-function TH2.HH: integer; begin result := fb2 + 1; end;
+procedure TC2.PM2;
+begin
+  fp2 := 1;
+end;
+
+function TC2.Get2: integer;
+begin
+  result := 1 + fp2;
+end;
+
+function TC2.St2(x: integer): integer;
+begin
+  PM2;
+  result := x + 1;
+end;
+
+function TH2.HH: integer;
+begin
+  result := fb2 + 1;
+end;
+
 function F2(x: integer): integer; overload;
 begin
 end;

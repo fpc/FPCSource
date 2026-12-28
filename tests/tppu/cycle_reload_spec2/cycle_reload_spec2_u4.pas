@@ -11,8 +11,16 @@ type
     class function Make(v: integer): TA4; static;
   end;
 implementation
-function TA4.Get: integer; begin result := x + 1; end;
-class function TA4.Make(v: integer): TA4; begin result.x := v; end;
+function TA4.Get: integer;
+begin
+  result := x + 1;
+end;
+
+class function TA4.Make(v: integer): TA4;
+begin
+  result.x := v;
+end;
+
 function F4(x: integer): integer; overload;
 begin
 end;
