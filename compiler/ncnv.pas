@@ -3342,7 +3342,10 @@ implementation
                       begin
                         { this is already a procvar, if it is really equal
                           is checked below }
-                        convtype:=tc_equal;
+                        if resultdef.typ=procvardef then
+                          convtype:=tc_equal
+                        else
+                          convtype:=tc_procvar_2_funcref;
                         hp:=tcallnode(left).right.getcopy;
                         currprocdef:=tabstractprocdef(hp.resultdef);
                       end

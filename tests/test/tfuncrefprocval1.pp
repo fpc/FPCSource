@@ -11,6 +11,12 @@ type
   TPlain = procedure;
   TEvt = procedure of object;
   TRef = reference to procedure;
+  TGetRef = function: TRef;
+  TFunc = function: LongInt;
+  TFuncRef = reference to function: LongInt;
+  TArg = procedure(aValue: LongInt);
+  TArgDefault = procedure(aValue: LongInt = 1);
+  TArgRef = reference to procedure(aValue: LongInt);
 
   TRec = record
     P: TPlain;
@@ -62,6 +68,74 @@ begin
       writeln('failed: row ', aCode, ' got ', gHit);
       halt(aCode);
     end;
+end;
+
+function GetRef: TRef;
+begin
+  Result := One;
+end;
+
+function CountHit: LongInt;
+begin
+  Inc(gHit);
+  Result := gHit;
+end;
+
+function CallTwice(const aRef: TFuncRef): LongInt;
+begin
+  gHit := 0;
+  aRef();
+  Result := aRef();
+end;
+
+function Pick(aValue: LongInt): LongInt; overload;
+begin
+  Result := -1;
+end;
+
+function Pick(const aRef: TFuncRef): LongInt; overload;
+begin
+  Result := 1;
+end;
+
+procedure AddArg(aValue: LongInt);
+begin
+  Inc(gHit, aValue);
+end;
+
+procedure CheckArg(const aRef: TArgRef; aCode: LongInt);
+begin
+  gHit := 0;
+  aRef(5);
+  if gHit <> 5 then
+    halt(aCode);
+end;
+
+{ a variable that is passed to a parameter is not called first, unless only its
+  result fits or fits better }
+procedure Parameters;
+var
+  lPlain: TPlain;
+  lFunc: TFunc;
+  lGet: TGetRef;
+  lArg: TArg;
+  lDefault: TArgDefault;
+begin
+  lPlain := One;
+  Check(lPlain, 11);
+  gObj.E := gObj.M;
+  Check(gObj.E, 12);
+  lGet := GetRef;
+  Check(lGet, 13);
+  lFunc := CountHit;
+  if CallTwice(lFunc) <> 2 then
+    halt(14);
+  if Pick(lFunc) <> -1 then
+    halt(15);
+  lArg := AddArg;
+  CheckArg(lArg, 16);
+  lDefault := AddArg;
+  CheckArg(lDefault, 17);
 end;
 
 procedure InRoutine;
@@ -128,6 +202,7 @@ begin
   InRoutine;
   InGeneric<LongInt>(9);
   InGeneric<Byte>(10);
+  Parameters;
 
   gOther.Free;
   gObj.Free;

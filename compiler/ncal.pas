@@ -1394,7 +1394,10 @@ implementation
                never be a procvar (it's a loadparentfpnode). }
              if not(vo_is_parentfp in parasym.varoptions) and
                 (left.resultdef.typ=procvardef) and
-                not(parasym.vardef.typ in [procvardef,formaldef]) then
+                not(parasym.vardef.typ in [procvardef,formaldef]) and
+                { a function reference with this signature takes the procvar itself }
+                not(is_funcref(parasym.vardef) and
+                    (proc_to_funcref_conv(tprocvardef(left.resultdef),tobjectdef(parasym.vardef))<>te_incompatible)) then
                begin
                  if maybe_call_procvar(left,true) then
                    resultdef:=left.resultdef
