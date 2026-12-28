@@ -2369,6 +2369,7 @@ implementation
             include(defstates,ds_init_table_used);
           end;
         if assigned(typesym) and
+           not(sp_generic_unnamed_type in typesym.symoptions) and
            (owner.symtabletype in [staticsymtable,globalsymtable]) then
           result:=make_mangledname(prefix,typesym.owner,typesym.name)
         else
