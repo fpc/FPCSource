@@ -340,7 +340,7 @@ begin
     Mouse_Action($ffff, @MouseInt);                    { Set masks/interrupt }
   drawmousecursor:=false;
   CustomMouse_MouseIsVisible:=false;
-  if (screenwidth=132){ or (screenheight>50)} then
+  if (screenwidth>80) or (screenheight>50) then
     DoCustomMouse(true);
   ShowMouse;
 end;
