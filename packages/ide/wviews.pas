@@ -23,7 +23,6 @@ const
 
       cmCopyWin           = 240;
       cmPasteWin          = 241;
-      cmSelectAll         = 246;
       cmUnselect          = 247;
       cmCommentSel        = 250;
       cmUnCommentSel      = 251;

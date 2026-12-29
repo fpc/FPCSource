@@ -927,6 +927,9 @@ const
     Ord('9'), cmJumpMark9);
   BlockKeyCount = 30;
   BlockKeys: array[0..BlockKeyCount * 2] of Word = (BlockKeyCount,
+    //abcdefghijklmnopqrstuvwzxy
+    //         j  m   q      zx
+    Ord('A'), cmSelectAll,
     Ord('B'), cmStartSelect, Ord('C'), cmCopyBlock,
     Ord('H'), cmHideSelect, Ord('K'), cmEndSelect,
     Ord('Y'), cmDelSelect, Ord('V'), cmMoveBlock,
@@ -937,7 +940,7 @@ const
     Ord('N'), cmUpperCase, Ord('O'), cmLowerCase,
     Ord('D'), cmActivateMenu,
     Ord('E'), cmWordLowerCase, Ord('F'), cmWordUpperCase,
-    Ord('S'), cmSave, Ord('A'), cmCreateFold,
+    Ord('S'), cmSave, //Ord('G'), cmCreateFold,
     Ord('0'), cmSetMark0, Ord('1'), cmSetMark1, Ord('2'), cmSetMark2,
     Ord('3'), cmSetMark3, Ord('4'), cmSetMark4, Ord('5'), cmSetMark5,
     Ord('6'), cmSetMark6, Ord('7'), cmSetMark7, Ord('8'), cmSetMark8,

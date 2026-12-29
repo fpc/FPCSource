@@ -220,14 +220,17 @@ const
      cmDoReload          = 244;
      cmVectorRegisters   = 245;
 
-
      { in wviews.pas defined
-     cmSelectAll         = 246;
      cmUnselect          = 247;
      }
 
      cmPrint             = 248;
      cmSymPrevious       = 249; {previous symbol browser window}
+
+     { in wviews.pas defined
+     cmCommentSel        = 250;
+     cmUnCommentSel      = 251;
+     }
 
      cmNotImplemented    = 1000;
      cmNewFromTemplate   = 1001;

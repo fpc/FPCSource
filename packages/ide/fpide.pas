@@ -402,7 +402,7 @@ resourcestring  menu_local_gotosource = '~G~oto source';
                 menu_key_edit_paste_microsoft  = 'Ctrl+V';
                 menu_key_edit_clear    = 'Ctrl+Del';
                 menu_key_edit_all_microsoft = 'Ctrl+A';
-                menu_key_edit_all_borland = '';
+                menu_key_edit_all_borland = 'Ctrl+K A';
 
                 menu_key_run_run       = 'Ctrl+F9';
                 menu_key_run_stepover  = 'F8';
