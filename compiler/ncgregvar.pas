@@ -229,7 +229,12 @@ implementation
         info: tusedregvarsloopinfo;
       begin
         info.nodemap:=current_procinfo.get_dfa_nodemap;
-        if not(assigned(info.nodemap)) or
+        { if exceptions are used, there are no register variables, so the dfa
+          information is not needed; further, the nodemap might contain already freed
+          nodes: on SEH targets, the code of a finally block is freed as soon as it has
+          been generated, see tcgprocinfo.generate_exceptfilter }
+        if (pi_uses_exceptions in current_procinfo.flags) or
+           not(assigned(info.nodemap)) or
            not(assigned(n.optinfo)) or
            not(assigned(body)) or
            not(assigned(body.optinfo)) then

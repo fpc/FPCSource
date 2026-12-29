@@ -42,7 +42,6 @@ interface
     end;
 
     ti386tryfinallynode=class(tcgtryfinallynode)
-      finalizepi: tcgprocinfo;
       constructor create(l,r:TNode);override;
       constructor create_implicit(l,r:TNode);override;
       function pass_1: tnode;override;
@@ -414,7 +413,7 @@ procedure ti386tryfinallynode.pass_generate_code;
     { generate finally code as a separate procedure }
     { !!! this resets flowcontrol, how to check flow away? }
     if not implicitframe then
-      tcgprocinfo(current_procinfo).generate_exceptfilter(finalizepi);
+      tcgprocinfo(current_procinfo).generate_exceptfilter(tcgprocinfo(finalizepi));
 
     flowcontrol:=[fc_inflowcontrol];
     { right is a call to finalizer procedure }

@@ -62,6 +62,8 @@ unit procinfo;
           parent : tprocinfo;
           { the definition of the routine itself }
           procdef : tprocdef;
+          { code for the subroutine as tree }
+          code : tnode;
           { nested implicit finalization procedure, used for platform-specific
             exception handling }
           finalize_procinfo : tprocinfo;
@@ -271,6 +273,8 @@ implementation
 
     destructor tprocinfo.destroy;
       begin
+         code.free;
+         code := nil;
          nestedprocs.free;
          nestedprocs := nil;
          aktproccode.free;

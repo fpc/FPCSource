@@ -45,8 +45,6 @@ interface
         procedure convert_captured_syms;
         procedure generate_code_tree_internal;
       public
-        { code for the subroutine as tree }
-        code : tnode;
         { positions in the tree for init/final }
         entry_asmnode,
         loadpara_asmnode,
@@ -55,8 +53,6 @@ interface
         init_asmnode    : tasmnode;
         temps_finalized : boolean;
         dfabuilder : TDFABuilder;
-
-        destructor  destroy;override;
 
         function calc_stackframe_size : longint;override;
 
@@ -687,14 +683,6 @@ implementation
 {****************************************************************************
                                   TCGProcInfo
 ****************************************************************************}
-
-     destructor tcgprocinfo.destroy;
-       begin
-         code.free;
-         code := nil;
-         inherited destroy;
-       end;
-
 
     function tcgprocinfo.calc_stackframe_size:longint;
       begin

@@ -71,6 +71,10 @@ interface
     function foreachnode(procmethod : tforeachprocmethod; var n: tnode; f: foreachnodefunction; arg: pointer): boolean;
     function foreachnodestatic(var n: tnode; f: staticforeachnodefunction; arg: pointer): boolean;
     function foreachnodestatic(procmethod : tforeachprocmethod; var n: tnode; f: staticforeachnodefunction; arg: pointer): boolean;
+    { same as foreachnodestatic with pm_postprocess, but it processes also the code of finally
+      blocks which has been moved into a separate procedure (see ttryfinallynode.finally_code),
+      f must not replace nodes }
+    function foreachnodewithoutlined(n: tnode; f: staticforeachnodefunction; arg: pointer): boolean;
 
     { checks if the given node tree contains only nodes of the given type,
       if this isn't the case, an ie is thrown
@@ -261,6 +265,8 @@ implementation
         f: staticforeachnodefunction;
         arg: pointer;
         res: boolean;
+        { process also outlined finally blocks }
+        outlined: boolean;
         procedure perform(var n: tnode);
         procedure process_children(n: tnode);
         procedure process_casenode(n: tcasenode);
@@ -294,6 +300,8 @@ implementation
 
 
     procedure ForEachNodeContext.process_children(n: tnode);
+      var
+        finallycode: tnode;
       begin
         case n.nodetype of
           asn:
@@ -320,9 +328,20 @@ implementation
               perform(tloopnode(n).t1);
               perform(tloopnode(n).t2);
             end;
-          raisen, tryfinallyn:
-            { frame tree/copy of finally code }
+          raisen:
+            { frame tree }
             perform(ttertiarynode(n).third);
+          tryfinallyn:
+            begin
+              { copy of finally code }
+              perform(ttryfinallynode(n).third);
+              if outlined then
+                begin
+                  finallycode:=ttryfinallynode(n).finally_code;
+                  if finallycode<>ttryfinallynode(n).right then
+                    perform(finallycode);
+                end;
+            end;
           tempcreaten:
             { temp. initialization code }
             if assigned(ttempcreatenode(n).tempinfo^.tempinitcode) then
@@ -397,6 +416,21 @@ implementation
         fen.f := f;
         fen.arg := arg;
         fen.res := false;
+        fen.outlined := false;
+        fen.perform(n);
+        result := fen.res;
+      end;
+
+
+    function foreachnodewithoutlined(n: tnode; f: staticforeachnodefunction; arg: pointer): boolean;
+      var
+        fen: ForEachNodeContext;
+      begin
+        fen.procmethod := pm_postprocess;
+        fen.f := f;
+        fen.arg := arg;
+        fen.res := false;
+        fen.outlined := true;
         fen.perform(n);
         result := fen.res;
       end;
@@ -1895,7 +1929,7 @@ implementation
 
      function has_node_of_type(n: TNode; TypeList: TNodeTypeSet): Boolean;
        begin
-         Result := foreachnodestatic(n, @node_in_list, @TypeList);
+         Result := foreachnodewithoutlined(n, @node_in_list, @TypeList);
        end;
 
 

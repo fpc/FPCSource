@@ -234,16 +234,28 @@ interface
        end;
        ttryexceptnodeclass = class of ttryexceptnode;
 
+       { dummy nodes used by the dfa: tfe_normal to tfe_exception represent the ways to leave the
+         try block, their life info is the one at the entry of the finally block if it is entered
+         this way, their successor is the node executed after the finally block;
+         tfe_finallyexit is the successor of the finally block }
+       ttryfinallyedge = (tfe_normal,tfe_exit,tfe_break,tfe_continue,tfe_exception,tfe_finallyexit);
+
        { the third node is to store a copy of the finally code for llvm:
          it needs one copy to execute in case an exception occurs, and
          one in case no exception occurs }
        ttryfinallynode = class(ttertiarynode)
           implicitframe : boolean;
+          dfaedges : array[ttryfinallyedge] of tnode;
           constructor create(l,r:tnode);virtual;reintroduce;
           constructor create_implicit(l,r:tnode);virtual;
+          destructor destroy;override;
           function pass_typecheck:tnode;override;
           function pass_1 : tnode;override;
           function simplify(forinline:boolean): tnode;override;
+          procedure freedfaedges;
+          { returns the actual finally body node tree (may differ from right on SEH targets
+            where right has been replaced by a call to the outlined finalizer procedure) }
+          function finally_code : tnode;virtual;
        protected
           procedure adjust_estimated_stack_size; virtual;
        public
@@ -2830,6 +2842,31 @@ implementation
       end;
 
 
+    destructor ttryfinallynode.destroy;
+      begin
+        freedfaedges;
+        inherited destroy;
+      end;
+
+
+    procedure ttryfinallynode.freedfaedges;
+      var
+        e : ttryfinallyedge;
+      begin
+        for e:=low(e) to high(e) do
+          begin
+            dfaedges[e].free;
+            dfaedges[e]:=nil;
+          end;
+      end;
+
+
+    function ttryfinallynode.finally_code : tnode;
+      begin
+        result:=right;
+      end;
+
+
     function ttryfinallynode.pass_typecheck:tnode;
       begin
         result:=nil;
@@ -2898,6 +2935,7 @@ implementation
        begin
          result:=inherited dogetcopy;
          ttryfinallynode(result).implicitframe:=implicitframe;
+         fillchar(ttryfinallynode(result).dfaedges,sizeof(dfaedges),0);
        end;
 
 

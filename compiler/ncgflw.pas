@@ -36,7 +36,7 @@ interface
       symtype,symdef,
       aasmbase,aasmdata,
       node,nflw,
-      pass_2,cgbase,cgutils,ncgutil,ncgregvar,cgexcept;
+      pass_2,cgbase,cgutils,ncgutil,ncgregvar,cgexcept,procinfo;
 
     type
        tcgwhilerepeatnode = class(twhilerepeatnode)
@@ -100,6 +100,9 @@ interface
           procedure emit_jump_out_of_try_finally_frame(list: TasmList; const reason: byte; const finallycodelabel: tasmlabel; var excepttemps: tcgexceptionstatehandler.texceptiontemps; framelabel: tasmlabel);
           function get_jump_out_of_try_finally_frame_label(const finallyexceptionstate: tcgexceptionstatehandler.texceptionstate): tasmlabel;
         public
+          { on SEH targets, the finally block is moved into this procedure }
+          finalizepi : tprocinfo;
+          function finally_code : tnode;override;
           procedure handle_safecall_exception;
           procedure pass_generate_code;override;
        end;
@@ -115,7 +118,7 @@ implementation
       cutils,
       verbose,globals,systems,
       symconst,symsym,symtable,aasmtai,aasmcpu,defutil,
-      procinfo,parabase,
+      parabase,
       fmodule,
       cpubase,
       tgobj,paramgr,
@@ -872,6 +875,15 @@ implementation
     function tcgtryfinallynode.get_jump_out_of_try_finally_frame_label(const finallyexceptionstate: tcgexceptionstatehandler.texceptionstate): tasmlabel;
       begin
         current_asmdata.getjumplabel(result);
+      end;
+
+
+    function tcgtryfinallynode.finally_code : tnode;
+      begin
+        if assigned(finalizepi) and assigned(finalizepi.code) then
+          result:=finalizepi.code
+        else
+          result:=inherited finally_code;
       end;
 
 

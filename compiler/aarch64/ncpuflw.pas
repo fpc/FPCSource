@@ -42,7 +42,6 @@ interface
     end;
 
     taarch64tryfinallynode=class(tcgtryfinallynode)
-      finalizepi: tcgprocinfo;
       constructor create(l,r:TNode);override;
       constructor create_implicit(l,r:TNode);override;
       function simplify(forinline: boolean): tnode;override;
@@ -337,7 +336,7 @@ procedure taarch64tryfinallynode.pass_generate_code;
     flowcontrol:=[fc_inflowcontrol];
     { generate finally code as a separate procedure }
     if not implicitframe then
-      tcgprocinfo(current_procinfo).generate_exceptfilter(finalizepi);
+      tcgprocinfo(current_procinfo).generate_exceptfilter(tcgprocinfo(finalizepi));
     { right is a call to finalizer procedure }
     secondpass(right);
 
