@@ -84,6 +84,8 @@ interface
          Function WriteSymbolOrderFile: TCmdStr;
          Function GetSanitizerLibName(const basename: TCmdStr; withArch: boolean): TCmdStr;
          Function AddSanitizerLibrariesAndGetSearchDir(const platformname: TCmdStr; out sanitizerlibrarydir: TCmdStr): boolean;
+         { moves the debug info of the linked file fn to the .dbg file of the current module }
+         Function CreateSeparateDebugFile(const fn: TCmdStr): boolean;
       public
          Info : TLinkerInfo;
          Constructor Create;override;
@@ -1117,6 +1119,26 @@ Implementation
           end;
         MakeStaticLibrary:=success;
       end;
+
+    Function TExternalLinker.CreateSeparateDebugFile(const fn: TCmdStr): boolean;
+      var
+        i : longint;
+        binstr,
+        cmdstr : TCmdStr;
+      begin
+        result:=true;
+        for i:=low(Info.ExtDbgCmd) to high(Info.ExtDbgCmd) do
+          begin
+            SplitBinCmd(Info.ExtDbgCmd[i],binstr,cmdstr);
+            Replace(cmdstr,'$EXE',maybequoted(fn));
+            Replace(cmdstr,'$DBGX',current_module.dbgfilename);
+            Replace(cmdstr,'$DBG',maybequoted(current_module.dbgfilename));
+            result:=DoExec(FindUtil(utilsprefix+binstr),cmdstr,true,false);
+            if not result then
+              break;
+          end;
+      end;
+
 
     var
       pid: SizeUInt = 0;

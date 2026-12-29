@@ -398,7 +398,6 @@ end;
 
 function tlinkerandroid.DoLink(IsSharedLib: boolean): boolean;
 var
-  i: longint;
   binstr, cmdstr: TCmdStr;
   s, opts, outname: string;
   success: boolean;
@@ -505,18 +504,7 @@ begin
 
   { Create external .dbg file with debuginfo }
   if success and (cs_link_separate_dbg_file in current_settings.globalswitches) then
-    begin
-      for i:=1 to 3 do
-        begin
-          SplitBinCmd(Info.ExtDbgCmd[i],binstr,cmdstr);
-          Replace(cmdstr,'$EXE',maybequoted(outname));
-          Replace(cmdstr,'$DBGFN',maybequoted(extractfilename(current_module.dbgfilename)));
-          Replace(cmdstr,'$DBG',maybequoted(current_module.dbgfilename));
-          success:=DoExec(FindUtil(utilsprefix+BinStr),CmdStr,true,false);
-          if not success then
-            break;
-        end;
-    end;
+    success:=CreateSeparateDebugFile(outname);
 
   { Remove ResponseFile }
   if (success) and not(cs_link_nolink in current_settings.globalswitches) then

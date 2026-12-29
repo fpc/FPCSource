@@ -856,7 +856,6 @@ end;
 
 function TLinkerLinux.MakeExecutable:boolean;
 var
-  i : longint;
   binstr,
   cmdstr,
   mapstr,
@@ -952,19 +951,7 @@ begin
 
   { Create external .dbg file with debuginfo }
   if success and (cs_link_separate_dbg_file in current_settings.globalswitches) then
-    begin
-      for i:=1 to 3 do
-        begin
-          SplitBinCmd(Info.ExtDbgCmd[i],binstr,cmdstr);
-          Replace(cmdstr,'$EXE',maybequoted(current_module.exefilename));
-          Replace(cmdstr,'$DBGFN',maybequoted(extractfilename(current_module.dbgfilename)));
-          Replace(cmdstr,'$DBGX',current_module.dbgfilename);
-          Replace(cmdstr,'$DBG',maybequoted(current_module.dbgfilename));
-          success:=DoExec(FindUtil(utilsprefix+BinStr),CmdStr,true,false);
-          if not success then
-            break;
-        end;
-    end;
+    success:=CreateSeparateDebugFile(current_module.exefilename);
 
   { Remove ResponseFile }
   if (success) and not(cs_link_nolink in current_settings.globalswitches) then
@@ -1055,8 +1042,11 @@ begin
   Replace(cmdstr,'$GCSECTIONS',GCSectionsStr);
   success:=DoExec(FindUtil(utilsprefix+binstr),cmdstr,true,false);
 
+  { Create external .dbg file with debuginfo }
+  if success and (cs_link_separate_dbg_file in current_settings.globalswitches) then
+    success:=CreateSeparateDebugFile(current_module.sharedlibfilename)
 { Strip the library ? }
-  if success and (cs_link_strip in current_settings.globalswitches) then
+  else if success and (cs_link_strip in current_settings.globalswitches) then
    begin
      { only remove non global symbols and debugging info for a library }
      Info.DllCmd[2]:='strip --discard-all --strip-debug $EXE';
