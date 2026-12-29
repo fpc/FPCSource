@@ -12,11 +12,17 @@ type
 
   TTest = record
     class operator Implicit(const aArg: TTest): TString80;
+    function AsText: TString80;
   end;
 
 class operator TTest.Implicit(const aArg: TTest): TString80;
 begin
 
+end;
+
+function TTest.AsText: TString80;
+begin
+  Result := Self;
 end;
 
 var

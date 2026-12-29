@@ -4356,8 +4356,10 @@ implementation
                     break;
                   end;
                 { independently of the operator being better count if we encountered
-                  multiple String[x] operators }
-                if checkshortstring and assigned(currpd) and is_shortstring(currpd.returndef) then
+                  multiple String[x] operators; the same one is found again if its
+                  symtable is on the stack twice }
+                if checkshortstring and assigned(currpd) and (currpd<>bestpd) and
+                   is_shortstring(currpd.returndef) then
                   inc(shortstringcount);
                 if curreq>besteq then
                   begin
