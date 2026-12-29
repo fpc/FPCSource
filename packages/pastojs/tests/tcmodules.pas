@@ -511,6 +511,8 @@ type
     Procedure TestArray_Dynamic_Nil;
     Procedure TestArray_DynMultiDimensional;
     Procedure TestArray_DynamicAssign;
+    Procedure TestArray_DynamicTypeCast;
+    Procedure TestArray_DynamicExit;
     Procedure TestArray_StaticInt;
     Procedure TestArray_StaticAnonymousEnumIndex;
     Procedure TestArray_StaticBool;
@@ -520,6 +522,8 @@ type
     Procedure TestArray_StaticMultiDimConstOneElement;
     Procedure TestArray_StaticMultiDimPartialIndex;
     Procedure TestArray_StaticInFunction;
+    Procedure TestArray_StaticTypeCast;
+    Procedure TestArray_StaticExit;
     Procedure TestArray_StaticMultiDimEqualNotImplemented;
     Procedure TestArrayOfRecord;
     Procedure TestArray_StaticRecord;
@@ -11854,6 +11858,113 @@ begin
     '']));
 end;
 
+procedure TTestModule.TestArray_DynamicTypeCast;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArrayInt = array of longint;',
+  '  TAliasInt = TArrayInt;',
+  '  TOtherInt = array of longint;',
+  'function Get: TArrayInt;',
+  'begin',
+  'end;',
+  'procedure Run(a: TArrayInt; const b: TArrayInt);',
+  'begin',
+  'end;',
+  'var',
+  '  Arr, Arr2: TArrayInt;',
+  '  Other: TOtherInt;',
+  'begin',
+  '  arr:=TArrayInt(arr2);',
+  '  arr:=TAliasInt(arr2);',
+  '  arr:=TArrayInt(TAliasInt(arr2));',
+  '  other:=TOtherInt(arr2);',
+  '  arr:=TArrayInt(Get());',
+  '  arr:=TArrayInt(Get);',
+  '  arr:=TArrayInt(Copy(arr2));',
+  '  Run(TArrayInt(arr),TArrayInt(arr2));',
+  '  Run(TArrayInt(Get()),TArrayInt(Get()));',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_DynamicTypeCast',
+    LinesToStr([ // statements
+    'this.Get = function () {',
+    '  var Result = [];',
+    '  return Result;',
+    '};',
+    'this.Run = function (a, b) {',
+    '};',
+    'this.Arr = [];',
+    'this.Arr2 = [];',
+    'this.Other = [];',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.Arr = rtl.arrayRef($mod.Arr2);',
+    '$mod.Arr = rtl.arrayRef($mod.Arr2);',
+    '$mod.Arr = rtl.arrayRef($mod.Arr2);',
+    '$mod.Other = rtl.arrayRef($mod.Arr2);',
+    '$mod.Arr = $mod.Get();',
+    '$mod.Arr = $mod.Get();',
+    '$mod.Arr = rtl.arrayCopy(0, $mod.Arr2, 0);',
+    '$mod.Run(rtl.arrayRef($mod.Arr), $mod.Arr2);',
+    '$mod.Run($mod.Get(), $mod.Get());',
+    '']));
+end;
+
+procedure TTestModule.TestArray_DynamicExit;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArrayInt = array of longint;',
+  'function Get(const a: TArrayInt): TArrayInt;',
+  'begin',
+  '  exit(a);',
+  '  exit(TArrayInt(a));',
+  '  exit(Get(a));',
+  '  exit(Copy(a));',
+  '  exit(Result);',
+  'end;',
+  'function Fly(const a: TArrayInt): TArrayInt;',
+  'begin',
+  '  try',
+  '    exit(a);',
+  '  finally',
+  '    Result[0]:=1;',
+  '  end;',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_DynamicExit',
+    LinesToStr([ // statements
+    'this.Get = function (a) {',
+    '  var Result = [];',
+    '  return rtl.arrayRef(a);',
+    '  return rtl.arrayRef(a);',
+    '  return $mod.Get(a);',
+    '  return rtl.arrayCopy(0, a, 0);',
+    '  return Result;',
+    '  return Result;',
+    '};',
+    'this.Fly = function (a) {',
+    '  var Result = [];',
+    '  $exit: {',
+    '    try {',
+    '      Result = rtl.arrayRef(a);',
+    '      break $exit;',
+    '    } finally {',
+    '      Result[0] = 1;',
+    '    };',
+    '  };',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
 procedure TTestModule.TestArray_StaticInt;
 begin
   StartProgram(false);
@@ -12385,6 +12496,76 @@ begin
     '$mod.i = 2;',
     '$mod.i = rtl.rc(rtl.rcArrR(rtl.rcArrR($mod.a, $mod.i), $mod.i - 1), -2147483648, 2147483647);',
     'rtl.rcArrW(rtl.rcArrR($mod.a, $mod.i), $mod.i - 1, $mod.i);',
+    '']));
+end;
+
+procedure TTestModule.TestArray_StaticTypeCast;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArrayInt = array[1..2] of longint;',
+  '  TAliasInt = TArrayInt;',
+  'function Get: TArrayInt;',
+  'begin',
+  'end;',
+  'procedure Run(a: TArrayInt; const b: TArrayInt);',
+  'begin',
+  'end;',
+  'var',
+  '  Arr, Arr2: TArrayInt;',
+  'begin',
+  '  arr:=TArrayInt(arr2);',
+  '  arr:=TAliasInt(arr2);',
+  '  arr:=TArrayInt(Get());',
+  '  Run(TArrayInt(arr),TArrayInt(arr2));',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_StaticTypeCast',
+    LinesToStr([ // statements
+    'this.Get = function () {',
+    '  var Result = rtl.arraySetLength(null, 0, 2);',
+    '  return Result;',
+    '};',
+    'this.Run = function (a, b) {',
+    '};',
+    'this.Arr = rtl.arraySetLength(null, 0, 2);',
+    'this.Arr2 = rtl.arraySetLength(null, 0, 2);',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.Arr = $mod.Arr2.slice(0);',
+    '$mod.Arr = $mod.Arr2.slice(0);',
+    '$mod.Arr = $mod.Get();',
+    '$mod.Run($mod.Arr.slice(0), $mod.Arr2);',
+    '']));
+end;
+
+procedure TTestModule.TestArray_StaticExit;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TArrayInt = array[1..2] of longint;',
+  'function Get(const a: TArrayInt): TArrayInt;',
+  'begin',
+  '  exit(a);',
+  '  exit(Get(a));',
+  '  exit(Result);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_StaticExit',
+    LinesToStr([ // statements
+    'this.Get = function (a) {',
+    '  var Result = rtl.arraySetLength(null, 0, 2);',
+    '  return a.slice(0);',
+    '  return $mod.Get(a);',
+    '  return Result;',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
     '']));
 end;
 
@@ -33286,7 +33467,7 @@ begin
     '$mod.Arr[7] = $mod.TheArray[8];',
     '$mod.Arr[0] = rtl.length($mod.TheArray) - 1;',
     '$mod.Arr = rtl.arrayRef($mod.ArrInt);',
-    '$mod.ArrInt = $mod.Arr;',
+    '$mod.ArrInt = rtl.arrayRef($mod.Arr);',
     'if (rtl.length($mod.TheArray) === 0) ;',
     'if (rtl.length($mod.TheArray) === 0) ;',
     'if (rtl.length($mod.TheArray) > 0) ;',

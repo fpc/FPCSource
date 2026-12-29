@@ -2065,7 +2065,7 @@ type
     Function IsSystemUnit(aModule: TPasModule): boolean; virtual;
     Function HasTypeInfo(El: TPasType; AContext: TConvertContext): boolean; virtual;
     Function IsClassRTTICreatedBefore(aClass: TPasClassType; Before: TPasElement; AConText: TConvertContext): boolean;
-    Function IsExprTemporaryVar(Expr: TPasExpr): boolean; virtual;
+    Function IsExprTemporaryVar(Expr: TPasExpr; AContext: TConvertContext): boolean; virtual;
     Function IsExprPropertySetterConst(Expr: TPasExpr; AContext: TConvertContext): boolean; virtual;
     Procedure FindAvailableLocalName(var aName: string; JSExpr: TJSElement);
     Function GetImplJSProcScope(El: TPasElement; Src: TJSSourceElements;
@@ -14120,6 +14120,7 @@ var
   var
     Param: TPasExpr;
     ParamResolved: TPasResolverResult;
+    ArrType: TPasArrayType;
   begin
     Param:=TParamsExpr(El).Params[0];
     if ResultEl<>nil then
@@ -14130,6 +14131,20 @@ var
       // e.g. exit(aPromise)
       end;
     Result:=ConvertExpression(Param,AContext);
+    if (ResultEl<>nil)
+        and (TypeEl is TPasArrayType)
+        and (ParamResolved.LoTypeEl is TPasArrayType)
+        and (ParamResolved.IdentEl<>ResultEl)
+        and not IsExprTemporaryVar(Param,AContext) then
+      begin
+      ArrType:=TPasArrayType(ParamResolved.LoTypeEl);
+      if length(ArrType.Ranges)>0 then
+        // exit(StaticArray)  ->  return a clone
+        Result:=CreateCloneStaticArray(Param,ArrType,Result,AContext)
+      else if not (ArrType.Parent is TPasArgument) then
+        // exit(DynArray)  ->  return rtl.arrayRef(DynArray)
+        Result:=CreateArrayRef(Param,Result);
+      end;
   end;
 
 begin
@@ -23977,7 +23992,7 @@ var
     if not lRightIsTempValid then
       begin
       lRightIsTempValid:=true;
-      lRightIsTemp:=IsExprTemporaryVar(El.Right);
+      lRightIsTemp:=IsExprTemporaryVar(El.Right,AContext);
       end;
     Result:=lRightIsTemp;
   end;
@@ -25632,7 +25647,26 @@ begin
     end;
 end;
 
-function TPasToJSConverter.IsExprTemporaryVar(Expr: TPasExpr): boolean;
+function TPasToJSConverter.IsExprTemporaryVar(Expr: TPasExpr;
+  AContext: TConvertContext): boolean;
+
+  function IsArrayTypeCast(Params: TParamsExpr): boolean;
+  // returns true for ArrayType(Param), where Param is an array too
+  var
+    aResolver: TPas2JSResolver;
+    ValueResolved, ParamResolved: TPasResolverResult;
+  begin
+    Result:=false;
+    aResolver:=AContext.Resolver;
+    if (aResolver=nil) or (length(Params.Params)<>1) then exit;
+    aResolver.ComputeElement(Params.Value,ValueResolved,[rcNoImplicitProc]);
+    if not (ValueResolved.IdentEl is TPasType)
+        or not aResolver.IsArrayType(ValueResolved) then
+      exit;
+    aResolver.ComputeElement(Params.Params[0],ParamResolved,[]);
+    Result:=aResolver.IsArrayType(ParamResolved);
+  end;
+
 var
   Params: TParamsExpr;
   Ref: TResolvedReference;
@@ -25650,12 +25684,16 @@ begin
     begin
     Params:=TParamsExpr(Expr);
     if Params.Kind=pekFuncParams then
+      begin
+      if IsArrayTypeCast(Params) then
+        exit(IsExprTemporaryVar(Params.Params[0],AContext));
       exit(true);
+      end;
     end
   else if C.InheritsFrom(TBinaryExpr) then
     begin
     if TBinaryExpr(Expr).OpCode=eopSubIdent then
-      exit(IsExprTemporaryVar(TBinaryExpr(Expr).right));
+      exit(IsExprTemporaryVar(TBinaryExpr(Expr).right,AContext));
     exit(true);
     end;
 
@@ -27907,7 +27945,7 @@ var
     if not ExprIsTempValid then
       begin
       ExprIsTempValid:=true;
-      ExprIsTemp:=IsExprTemporaryVar(El);
+      ExprIsTemp:=IsExprTemporaryVar(El,AContext);
       end;
     Result:=ExprIsTemp;
   end;
