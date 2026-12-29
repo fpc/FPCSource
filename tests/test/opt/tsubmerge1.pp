@@ -60,6 +60,15 @@ begin
     Result := a + b;
 end;
 
+{ on 32-bit processors, the upper half needs the borrow of the last subtraction }
+{$push}
+{$optimization level3}
+function Remainder(l: LongWord): Int64; noinline;
+begin
+  Result := l mod 10 - 9;
+end;
+{$pop}
+
 var
   d: Int64;
 begin
@@ -85,5 +94,7 @@ begin
     Halt(5);
   if not InRangeStored(0, 0, 1, d) or (d <> 0) then
     Halt(6);
+  if Remainder(4) <> -5 then
+    Halt(12);
   WriteLn('ok');
 end.

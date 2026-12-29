@@ -18906,12 +18906,13 @@ unit aoptx86;
           begin
             { Make doubly sure the flags aren't in use because the order of additions may affect them }
             TransferUsedRegs(TmpUsedRegs);
-            UpdateUsedRegs(TmpUsedRegs, tai(p.next));
-            hp2 := p;
+            UpdateUsedRegsBetween(TmpUsedRegs, tai(p.next), hp1);
 
-            while not (cs_opt_level3 in current_settings.optimizerswitches) and
-              GetNextInstruction(hp2, hp2) and (hp2 <> hp1) do
-              UpdateUsedRegs(TmpUsedRegs, tai(hp2.next));
+            { nor may an instruction in between read the flags of the first one }
+            hp2 := p;
+            while GetNextInstruction(hp2, hp2) and (hp2 <> hp1) do
+              if RegReadByInstruction(NR_DEFAULTFLAGS, hp2) then
+                Exit;
 
             if not RegInUsedRegs(NR_DEFAULTFLAGS, TmpUsedRegs) then
               begin
