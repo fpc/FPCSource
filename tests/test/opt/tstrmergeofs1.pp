@@ -5,7 +5,7 @@
   aarch64 cannot encode a word write at an offset that is only even, and the
   program did not assemble.
   Two word stores are merged only if no store between them can write the same
-  place. }
+  place. If the last constant is used again, its register has to hold it. }
 
 program tstrmergeofs1;
 
@@ -114,7 +114,32 @@ begin
     halt(11);
 end;
 
+function LastUsedAgain(p: PByte; n: LongInt): LongInt; noinline;
+var
+  r: Byte;
 begin
+  p[0] := 1;
+  p[1] := 2;
+  p[2] := 3;
+  r := 4;
+  p[3] := r;
+  while n > 0 do
+    begin
+      p[4 + n] := r;
+      Dec(n);
+    end;
+  Result := r;
+end;
+
+var
+  Buf: array[0..7] of Byte;
+
+begin
+  if (LastUsedAgain(@Buf[0], 2) <> 4) or (Buf[3] <> 4) or (Buf[6] <> 4) then
+    begin
+      writeln('last constant used again: ', Buf[3], ' ', Buf[6]);
+      halt(100);
+    end;
   ZeroSecond;
   ZeroFirst;
   ZeroTwo;

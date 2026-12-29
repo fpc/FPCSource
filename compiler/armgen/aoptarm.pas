@@ -2380,6 +2380,9 @@ Implementation
       if not (CPUARM_HAS_EXTENDED_CONSTANTS in cpu_capabilities[current_settings.cputype]) then
         Exit;
 {$endif ARM}
+      { the constant for the lower address becomes the lower part }
+      if target_info.endian = endian_big then
+        Exit;
 
       ThisReg := NR_NO; { Safe initialisation }
 
@@ -2519,7 +2522,9 @@ Implementation
                                                             RemoveInstruction(p_second);
                                                             RemoveInstruction(hp1_second);
                                                             RemoveInstruction(hp2_second);
-                                                            RemoveInstruction(hp3);
+                                                            { the last constant can still be needed }
+                                                            if RegEndOfLife(ThisReg, taicpu(hp3_second)) then
+                                                              RemoveInstruction(hp3);
                                                             RemoveInstruction(hp3_second);
                                                             Result := True;
 {$ifdef AARCH64}
