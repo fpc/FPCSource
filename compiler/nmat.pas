@@ -154,11 +154,23 @@ implementation
         if is_constintnode(right) then
           begin
             rv:=tordconstnode(right).value;
+            if (nodetype=modn) and
+              ((rv=1) or ((rv=-1) and not(mdnf_isomod in moddivnodeflags))) then
+              begin
+                if might_have_sideeffects(left,[mhs_exceptions]) then
+                  begin
+                    { the result is known, but the left side has to be evaluated }
+                    result:=ctypeconvnode.create_internal(caddnode.create_internal(andn,left,
+                      cordconstnode.create(0,left.resultdef,false)),left.resultdef);
+                    left:=nil;
+                  end
+                else
+                  result:=cordconstnode.create(0,left.resultdef,true);
+                exit;
+              end;
             if rv = 1 then
               begin
                 case nodetype of
-                  modn:
-                    result := cordconstnode.create(0,left.resultdef,true);
                   divn:
                     result := left.getcopy;
                   else
@@ -194,14 +206,7 @@ implementation
                  Message(cg_e_mod_only_defined_for_pos_quotient);
                  { recover }
                  tordconstnode(right).value := 1;
-               end
-            else if (rv=-1) and
-              (nodetype=modn) then
-              begin
-                result:=cordconstnode.create(0,left.resultdef,true);
-                left:=nil;
-                exit;
-              end;
+               end;
             if (nodetype=divn) and (left.nodetype=divn) and is_constintnode(tmoddivnode(left).right) and
               { we need a type and the types must be consistent }
               assigned(resultdef) and
