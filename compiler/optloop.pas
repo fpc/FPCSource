@@ -381,7 +381,13 @@ unit optloop;
                 (tvecnode(n).right.isequal(currforloop.left) or
                  { fpc usually creates a type cast to access an array }
                  ((tvecnode(n).right.nodetype=typeconvn) and
-                  ttypeconvnode(tvecnode(n).right).left.isequal(currforloop.left)
+                  ttypeconvnode(tvecnode(n).right).left.isequal(currforloop.left) and
+                  { an explicit cast can cut the variable or change its sign }
+                  ((tvecnode(n).right.resultdef.size>=sizesinttype.size) or
+                   ((tvecnode(n).right.resultdef.size=currforloop.left.resultdef.size) and
+                    (is_signed(tvecnode(n).right.resultdef)=is_signed(currforloop.left.resultdef))) or
+                   ((tvecnode(n).right.resultdef.size>currforloop.left.resultdef.size) and
+                    (is_signed(tvecnode(n).right.resultdef) or not(is_signed(currforloop.left.resultdef)))))
                  )
                 ) and
                 { plain read of the loop variable? }

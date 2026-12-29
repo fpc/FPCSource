@@ -146,6 +146,23 @@ procedure testelement(last : longint);
       halt(6);
   end;
 
+{ the index is cut: it does not grow in each turn }
+var
+  t : array[0..299] of trec;
+
+procedure testcut(first,last : longint);
+  var
+    i,sum : longint;
+  begin
+    for i:=0 to 299 do
+      t[i].v:=i;
+    sum:=0;
+    for i:=first to last do
+      sum:=sum*2+t[byte(i)].v;
+    if sum<>3053 then
+      halt(7);
+  end;
+
 
 begin
   testup;
@@ -155,5 +172,6 @@ begin
   testchecks;
   testand;
   testelement(4);
+  testcut(254,257);
   writeln('ok');
 end.
