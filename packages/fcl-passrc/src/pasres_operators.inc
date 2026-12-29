@@ -2120,6 +2120,10 @@ begin
                         ParamResolved,ResolvedEl,Flags);
         end;
       end
+    else if IsArrayCreate(Params)<>nil then
+      // ArrayType.Create(...)
+      SetResolverValueExpr(ResolvedEl,btContext,ResolvedEl.LoTypeEl,
+        ResolvedEl.HiTypeEl,Params,[rrfReadable])
     else if (DeclEl is TPasType) then
       begin
       // type cast

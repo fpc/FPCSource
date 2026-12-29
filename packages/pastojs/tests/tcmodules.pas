@@ -319,6 +319,7 @@ type
     Procedure TestInteger_AssignOutsideConst;
     Procedure TestCurrency;
     Procedure TestCurrency_InitialValues;
+    Procedure TestCurrency_Varargs;
     Procedure TestCurrency_Round;
     Procedure TestForBoolDo;
     Procedure TestForIntDo;
@@ -421,6 +422,7 @@ type
     Procedure TestEnum_Name;
     Procedure TestEnum_Number;
     Procedure TestEnum_ConstFail;
+    Procedure TestEnum_CompareConst;
     Procedure TestEnum_Functions;
     Procedure TestEnumRg_Functions;
     Procedure TestEnum_AsParams;
@@ -480,6 +482,7 @@ type
     Procedure TestLogicalOperators;
     Procedure TestBitwiseOperators;
     Procedure TestBitwiseOperatorsLongword;
+    Procedure TestBitwiseOperatorsLongwordConst;
     Procedure TestFunctionInt;
     Procedure TestFunctionString;
     Procedure TestIfThen;
@@ -548,6 +551,8 @@ type
     Procedure TestArray_InsertDelete;
     Procedure TestArray_InsertDelete_VarParam;
     Procedure TestArray_Add_Append;
+    Procedure TestArray_Create;
+    Procedure TestArray_CreateWrongElTypeFail;
     Procedure TestArray_DynArrayConstObjFPC;
     Procedure TestArray_DynArrayConstDelphi;
     Procedure TestArray_ArrayLitAsParam;
@@ -4306,6 +4311,41 @@ begin
     '']));
 end;
 
+procedure TTestModule.TestBitwiseOperatorsLongwordConst;
+begin
+  StartProgram(false);
+  Add([
+  'const c = 3;',
+  'var',
+  '  a: longword;',
+  'begin',
+  '  a:=$F0000000 or 1;',
+  '  a:=a or 1;',
+  '  a:=1 or a;',
+  '  a:=a xor c;',
+  '  a:=a and 255;',
+  '  a:=a and not $FF;',
+  '  a:=a or -5;',
+  '  a:=a xor -1;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestBitwiseOperatorsLongwordConst',
+    LinesToStr([ // statements
+    'this.c = 3;',
+    'this.a = 0;',
+    '']),
+    LinesToStr([ // this.$main
+    '$mod.a = rtl.lw(0xF0000000 | 1);',
+    '$mod.a = rtl.lw($mod.a | 1);',
+    '$mod.a = rtl.lw(1 | $mod.a);',
+    '$mod.a = rtl.lw($mod.a ^ 3);',
+    '$mod.a = $mod.a & 255;',
+    '$mod.a = rtl.lw($mod.a & ~0xFF);',
+    '$mod.a = rtl.or($mod.a, -5);',
+    '$mod.a = rtl.xor($mod.a, -1);',
+    '']));
+end;
+
 procedure TTestModule.TestPrgProcVar;
 begin
   StartProgram(false);
@@ -6656,6 +6696,43 @@ begin
   '  e:=green;']);
   SetExpectedPasResolverError('not yet implemented: Red:TPasEnumValue [20180126202434] "enum const"',3002);
   ConvertProgram;
+end;
+
+procedure TTestModule.TestEnum_CompareConst;
+begin
+  StartProgram(false);
+  Add([
+  'type TEnum = (red, green);',
+  'const',
+  '  e = red=red;',
+  '  n = red<>red;',
+  '  l = green<red;',
+  '  g = green>red;',
+  '  le = green<=green;',
+  '  ge = red>=green;',
+  'var b: boolean;',
+  'begin',
+  '  b:=red=red;',
+  '  b:=red<green;',
+  '  if e and not n and not l and g and le and not ge then ;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestEnum_CompareConst',
+    LinesToStr([ // statements
+    'this.TEnum = {"0": "red", red: 0, "1": "green", green: 1};',
+    'this.e = this.TEnum.red === this.TEnum.red;',
+    'this.n = this.TEnum.red !== this.TEnum.red;',
+    'this.l = this.TEnum.green < this.TEnum.red;',
+    'this.g = this.TEnum.green > this.TEnum.red;',
+    'this.le = this.TEnum.green <= this.TEnum.green;',
+    'this.ge = this.TEnum.red >= this.TEnum.green;',
+    'this.b = false;',
+    '']),
+    LinesToStr([ // this.$main
+    '$mod.b = $mod.TEnum.red === $mod.TEnum.red;',
+    '$mod.b = $mod.TEnum.red < $mod.TEnum.green;',
+    'if (true && !false && !false && true && true && !false) ;',
+    '']));
 end;
 
 procedure TTestModule.TestEnum_Functions;
@@ -9857,6 +9934,38 @@ begin
     '$mod.x = [15000, 20000, $mod.U];',
     '$mod.E = [[15000], [20000]];',
     '$mod.x = rtl.arrayInsert(25000, $mod.x, 0);',
+    '']));
+end;
+
+procedure TTestModule.TestCurrency_Varargs;
+begin
+  StartProgram(false);
+  Add([
+  'procedure Writeln; varargs; external name ''console.log'';',
+  'var',
+  '  c: currency;',
+  '  d: double;',
+  '  i: longint;',
+  '  s: string;',
+  'begin',
+  '  Writeln(c);',
+  '  Writeln(c:0:4,c+1);',
+  '  Writeln(d,d:8:2);',
+  '  Writeln(i:5,s:6,true:7);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestCurrency_Varargs',
+    LinesToStr([ // statements
+    'this.c = 0;',
+    'this.d = 0.0;',
+    'this.i = 0;',
+    'this.s = "";',
+    '']),
+    LinesToStr([ // this.$main
+    'console.log($mod.c / 10000);',
+    'console.log(rtl.floatToStr($mod.c / 10000, 0, 4), ($mod.c + 10000) / 10000);',
+    'console.log($mod.d, rtl.floatToStr($mod.d, 8, 2));',
+    'console.log(rtl.spaceLeft("" + $mod.i, 5), rtl.spaceLeft($mod.s, 6), rtl.spaceLeft("" + true, 7));',
     '']));
 end;
 
@@ -13850,6 +13959,95 @@ begin
     '$mod.ArrFlag = rtl.arrayPushN($mod.ArrFlag, $mod.TFlag.small);',
     '$mod.ArrFlag = rtl.arrayPushN($mod.ArrFlag, $mod.TFlag.small, $mod.TFlag.big);',
     '']));
+end;
+
+procedure TTestModule.TestArray_Create;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TSet = set of byte;',
+  '  TSets = array of TSet;',
+  '  TInts = array of longint;',
+  '  TIntInts = array of TInts;',
+  '  TCurs = array of currency;',
+  '  TRec = record x: longint; end;',
+  '  TRecs = array of TRec;',
+  'procedure Run(a: TInts);',
+  'begin',
+  'end;',
+  'function Fly: longint;',
+  'begin',
+  'end;',
+  'var',
+  '  s: TSets;',
+  '  a: TInts;',
+  '  aa: TIntInts;',
+  '  c: TCurs;',
+  '  r: TRec;',
+  '  rs: TRecs;',
+  '  i: longint;',
+  'begin',
+  '  s:=TSets.Create([1,2],[3]);',
+  '  a:=TInts.Create(1);',
+  '  a:=TInts.Create(1,i,Fly);',
+  '  aa:=TIntInts.Create([1,2],[3],a);',
+  '  aa:=TIntInts.Create(TInts.Create(1,2));',
+  '  c:=TCurs.Create(1.5);',
+  '  rs:=TRecs.Create(r);',
+  '  Run(TInts.Create(3,4));',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_Create',
+    LinesToStr([ // statements
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '});',
+    'this.Run = function (a) {',
+    '};',
+    'this.Fly = function () {',
+    '  var Result = 0;',
+    '  return Result;',
+    '};',
+    'this.s = [];',
+    'this.a = [];',
+    'this.aa = [];',
+    'this.c = [];',
+    'this.r = this.TRec.$new();',
+    'this.rs = [];',
+    'this.i = 0;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.s = [rtl.createSet(1, 2), rtl.createSet(3)];',
+    '$mod.a = [1];',
+    '$mod.a = [1, $mod.i, $mod.Fly()];',
+    '$mod.aa = [[1, 2], [3], $mod.a];',
+    '$mod.aa = [[1, 2]];',
+    '$mod.c = [15000];',
+    '$mod.rs = [$mod.TRec.$clone($mod.r)];',
+    '$mod.Run([3, 4]);',
+    '']));
+end;
+
+procedure TTestModule.TestArray_CreateWrongElTypeFail;
+begin
+  StartProgram(false);
+  Add([
+  'type TInts = array of longint;',
+  'var a: TInts;',
+  'begin',
+  '  a:=TInts.Create(1,''abc'');',
+  '']);
+  SetExpectedPasResolverError('Incompatible types: got "String" expected "Longint"',
+    nIncompatibleTypesGotExpected);
+  ConvertProgram;
 end;
 
 procedure TTestModule.TestArray_DynArrayConstObjFPC;

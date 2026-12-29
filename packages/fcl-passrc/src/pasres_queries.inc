@@ -2045,6 +2045,24 @@ begin
     Result:=TPasArrayType(Ref.Declaration);
 end;
 
+function TPasResolver.IsArrayCreate(Params: TParamsExpr): TPasArrayType;
+// returns the array type of "ArrayType.Create(...)", otherwise nil
+var
+  Right: TPasExpr;
+  Decl: TPasElement;
+begin
+  Result:=nil;
+  if (Params=nil) or (Params.Kind<>pekFuncParams) then exit;
+  if not (Params.Value is TBinaryExpr) or (Params.Value.OpCode<>eopSubIdent) then exit;
+  Right:=TBinaryExpr(Params.Value).Right;
+  if not (Right is TPrimitiveExpr) or not (Right.CustomData is TResolvedReference) then exit;
+  if CompareText(TPrimitiveExpr(Right).Value,'Create')<>0 then exit;
+  Decl:=TResolvedReference(Right.CustomData).Declaration;
+  // Note: UnitName.Create(...) is a typecast if the array type is named Create
+  if (Decl is TPasArrayType) and (CompareText(Decl.Name,'Create')<>0) then
+    Result:=TPasArrayType(Decl);
+end;
+
 function TPasResolver.IsArrayOperatorAdd(Expr: TPasExpr): boolean;
 begin
   Result:=(Expr<>nil) and (Expr.ClassType=TBinaryExpr) and (Expr.OpCode=eopAdd)

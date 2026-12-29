@@ -1020,6 +1020,9 @@ begin
       begin
       // Resolve .Create as a reference to the array type itself
       CreateReference(LLoTypeEl, El.Right, rraRead);
+      if (El.Parent is TParamsExpr) and (TParamsExpr(El.Parent).Value=El)
+          and (TParamsExpr(El.Parent).Kind=pekFuncParams) then
+        FinishArrayCreateParams(TParamsExpr(El.Parent),TPasArrayType(LLoTypeEl));
       exit;
       end;
     // default: search for type helpers
@@ -2704,6 +2707,29 @@ procedure TPasResolver.MarkArrayExprRecursive(Expr: TPasExpr;
 
 begin
   Traverse(Expr,ArrType,0);
+end;
+
+procedure TPasResolver.FinishArrayCreateParams(Params: TParamsExpr;
+  ArrType: TPasArrayType);
+// check and mark the elements of ArrayType.Create(...)
+var
+  i: Integer;
+  Param: TPasExpr;
+  ElTypeResolved, ParamResolved: TPasResolverResult;
+begin
+  ComputeElement(ArrType.ElType,ElTypeResolved,[rcType]);
+  Include(ElTypeResolved.Flags,rrfWritable);
+  for i:=0 to length(Params.Params)-1 do
+    begin
+    Param:=Params.Params[i];
+    FinishCallArgAccess(Param,rraRead);
+    ComputeElement(Param,ParamResolved,[rcNoImplicitProcType]);
+    CheckAssignResCompatibility(ElTypeResolved,ParamResolved,Param,true);
+    CheckAssignExprRange(ElTypeResolved,Param);
+    if (ElTypeResolved.BaseType=btContext)
+        and (ElTypeResolved.LoTypeEl is TPasArrayType) then
+      MarkArrayExprRecursive(Param,TPasArrayType(ElTypeResolved.LoTypeEl));
+    end;
 end;
 
 procedure TPasResolver.DeanonymizeType(El: TPasType);

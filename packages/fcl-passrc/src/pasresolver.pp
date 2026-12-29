@@ -1834,6 +1834,7 @@ type
     procedure AccessExpr(Expr: TPasExpr; Access: TResolvedRefAccess);
     function MarkArrayExpr(Expr: TParamsExpr; ArrayType: TPasArrayType): boolean; virtual;
     procedure MarkArrayExprRecursive(Expr: TPasExpr; ArrType: TPasArrayType); virtual;
+    procedure FinishArrayCreateParams(Params: TParamsExpr; ArrType: TPasArrayType); virtual;
     procedure DeanonymizeType(El: TPasType); virtual;
     procedure FinishModule(CurModule: TPasModule); virtual;
     procedure FinishUsesClause; virtual;
@@ -2856,6 +2857,7 @@ type
     function IsProcedureType(const ResolvedEl: TPasResolverResult; HasValue: boolean): boolean;
     function IsArrayType(const ResolvedEl: TPasResolverResult): boolean;
     function IsArrayExpr(Expr: TParamsExpr): TPasArrayType;
+    function IsArrayCreate(Params: TParamsExpr): TPasArrayType; // ArrayType.Create(...)
     function IsArrayOperatorAdd(Expr: TPasExpr): boolean;
     function IsTypeCast(Params: TParamsExpr): boolean;
     function ExprNeedsSpecialization(Expr: TPasExpr): boolean;

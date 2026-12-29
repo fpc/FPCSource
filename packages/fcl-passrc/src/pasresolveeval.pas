@@ -3183,6 +3183,17 @@ begin
     {$Q+}
     {$R+}
     case LeftValue.Kind of
+    revkEnum:
+      case RightValue.Kind of
+      revkEnum:
+        TResEvalBool(Result).B:=TResEvalEnum(LeftValue).Index=TResEvalEnum(RightValue).Index;
+      else
+        {$IFDEF VerbosePasResolver}
+        writeln('TResExprEvaluator.EvalBinaryNEqualExpr enum ',Expr.OpCode,' ? Left=',LeftValue.AsDebugString,' Right=',RightValue.AsDebugString);
+        {$ENDIF}
+        Result.Free;
+        RaiseNotYetImplemented(20261229100001,Expr);
+      end;
     revkBool:
       case RightValue.Kind of
       revkBool:
@@ -3379,6 +3390,26 @@ begin
     {$Q+}
     {$R+}
     case LeftValue.Kind of
+    revkEnum:
+      case RightValue.Kind of
+      revkEnum:
+        case Expr.OpCode of
+        eopLessThan:
+          TResEvalBool(Result).B:=TResEvalEnum(LeftValue).Index < TResEvalEnum(RightValue).Index;
+        eopGreaterThan:
+          TResEvalBool(Result).B:=TResEvalEnum(LeftValue).Index > TResEvalEnum(RightValue).Index;
+        eopLessthanEqual:
+          TResEvalBool(Result).B:=TResEvalEnum(LeftValue).Index <= TResEvalEnum(RightValue).Index;
+        eopGreaterThanEqual:
+          TResEvalBool(Result).B:=TResEvalEnum(LeftValue).Index >= TResEvalEnum(RightValue).Index;
+        end;
+      else
+        {$IFDEF VerbosePasResolver}
+        writeln('TResExprEvaluator.EvalBinaryLessGreaterExpr enum ',Expr.OpCode,' ? Left=',LeftValue.AsDebugString,' Right=',RightValue.AsDebugString);
+        {$ENDIF}
+        Result.Free;
+        RaiseNotYetImplemented(20261229100002,Expr);
+      end;
     revkInt:
       case RightValue.Kind of
       revkInt:

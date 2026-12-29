@@ -9975,12 +9975,6 @@ Var
         +GetResolverResultDbg(RightResolved));
   end;
 
-  function BitwiseOpNeedLongwordFix: boolean;
-  begin
-    Result:=((LeftResolved.BaseType=btLongWord) and (RightResolved.BaseType<=btLongWord))
-        or ((RightResolved.BaseType=btLongWord) and (LeftResolved.BaseType<=btLongWord));
-  end;
-
   function IsNonNegative31Bit(const Resolved: TPasResolverResult; Expr: TPasExpr): boolean;
   // true if Expr is always in range 0..$7fffffff, so a JS bitwise operation
   // with a NativeInt gives the correct result
@@ -10002,6 +9996,42 @@ Var
     finally
       ReleaseEvalValue(Value);
     end;
+  end;
+
+  function HasLongwordAndConst(Negative: boolean): boolean;
+  // true if one operand is a longword and the other a longint constant with
+  // the given sign
+  var
+    Value: TResEvalValue;
+    Expr: TPasExpr;
+  begin
+    Result:=false;
+    if (LeftResolved.BaseType=btLongWord) and (RightResolved.BaseType=btLongint) then
+      Expr:=El.right
+    else if (RightResolved.BaseType=btLongWord) and (LeftResolved.BaseType=btLongint) then
+      Expr:=El.left
+    else
+      exit;
+    Value:=AContext.Resolver.Eval(Expr,[]);
+    if Value=nil then exit;
+    Result:=(Value.Kind=revkInt) and ((TResEvalInt(Value).Int<0)=Negative);
+    ReleaseEvalValue(Value);
+  end;
+
+  function BitwiseOpNeedLongwordFix: boolean;
+  begin
+    // Note: "longword and nonnegative-longint" is never negative
+    Result:=((LeftResolved.BaseType=btLongWord) and (RightResolved.BaseType<=btLongWord))
+        or ((RightResolved.BaseType=btLongWord) and (LeftResolved.BaseType<=btLongWord))
+        or HasLongwordAndConst(El.OpCode=eopAnd);
+  end;
+
+  function BitwiseOrXorNeedNativeInt: boolean;
+  // true if the result can be outside of 32 bit
+  begin
+    Result:=(LeftResolved.BaseType in [btIntDouble,btUIntDouble])
+        or (RightResolved.BaseType in [btIntDouble,btUIntDouble])
+        or HasLongwordAndConst(true);
   end;
 
   function CreateBitwiseLongwordOp(A, B: TJSElement; C: TJSBinaryClass): TJSElement;
@@ -10213,8 +10243,7 @@ begin
                      or (RightResolved.BaseType in btAllJSInteger));
           if UseBitwiseOp then
             begin
-            if ((LeftResolved.BaseType in [btIntDouble,btUIntDouble])
-                or (RightResolved.BaseType in [btIntDouble,btUIntDouble])) then
+            if BitwiseOrXorNeedNativeInt then
               begin
               Call:=CreateCallExpression(El);
               Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnBitwiseNativeIntOr)]);
@@ -10246,8 +10275,7 @@ begin
                      or (RightResolved.BaseType in btAllJSInteger));
           if UseBitwiseOp then
             begin
-            if ((LeftResolved.BaseType in [btIntDouble,btUIntDouble])
-                or (RightResolved.BaseType in [btIntDouble,btUIntDouble])) then
+            if BitwiseOrXorNeedNativeInt then
               begin
               Call:=CreateCallExpression(El);
               Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnBitwiseNativeIntXor)]);
@@ -13375,6 +13403,12 @@ begin
       if aResolver.IsExternalBracketAccessor(TargetProc) then
         exit(CreateExternalBracketAccessorCall(El,AContext));
       TargetProcType:=TargetProc.ProcType;
+      end
+    else if aResolver.IsArrayCreate(El)<>nil then
+      begin
+      // ArrayType.Create(a,b)  ->  [a,b]
+      Result:=CreateArrayInit(aResolver.IsArrayCreate(El),El,El,AContext);
+      exit;
       end
     else if (C=TPasClassType)
         or (C=TPasClassOfType)
@@ -20729,9 +20763,11 @@ function TPasToJSConverter.CreateArrayInit(ArrayType: TPasArrayType;
       Result:=ConvertSubValues(TArrayValues(CurExpr).Values);
       exit;
       end
-    else if (CurExpr.ClassType=TParamsExpr) and (TParamsExpr(CurExpr).Kind=pekSet) then
+    else if (CurExpr.ClassType=TParamsExpr)
+        and ((TParamsExpr(CurExpr).Kind=pekSet)
+          or (aResolver.IsArrayCreate(TParamsExpr(CurExpr))<>nil)) then
       begin
-      // [...,...]
+      // [...,...]  or  ArrayType.Create(...,...)
       Result:=ConvertSubValues(TParamsExpr(CurExpr).Params);
       exit;
       end
@@ -26306,6 +26342,7 @@ function TPasToJSConverter.IsExprTemporaryVar(Expr: TPasExpr;
     Result:=false;
     aResolver:=AContext.Resolver;
     if (aResolver=nil) or (length(Params.Params)<>1) then exit;
+    if aResolver.IsArrayCreate(Params)<>nil then exit;
     aResolver.ComputeElement(Params.Value,ValueResolved,[rcNoImplicitProc]);
     if not (ValueResolved.IdentEl is TPasType)
         or not aResolver.IsArrayType(ValueResolved) then
@@ -28611,7 +28648,20 @@ begin
     begin
     // simple conversion
     AContext.Access:=caRead;
+    aResolver:=AContext.Resolver;
+    if aResolver<>nil then
+      begin
+      aResolver.ComputeElement(El,ExprResolved,[]);
+      if (El.format1<>nil)
+          and (ExprResolved.BaseType in btAllJSBooleans+btAllJSInteger
+            +btAllJSFloats+btAllJSStringAndChars+[btCurrency]) then
+        // e.g. writeln(d:10:2)
+        exit(ConvertBuiltInStrParam(El,AContext,true,true));
+      end;
     Result:=ConvertExpression(El,AContext);
+    if (aResolver<>nil) and (ExprResolved.BaseType=btCurrency) then
+      // pass currency  -> /10000
+      Result:=CreateDivideNumber(El,Result,10000);
     exit;
     end;
 
