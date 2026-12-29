@@ -13,5 +13,6 @@ begin
 end;
 
 begin
-  TMyObject.Method([]);
+  if TMyObject.Method([]) then
+    halt(1);
 end.

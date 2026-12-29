@@ -419,7 +419,7 @@ implementation
          else if is_emptyset(right) and
            not(might_have_sideeffects(left,[mhs_exceptions])) then
            begin
-             t:=cordconstnode.create(1, pasbool1type, false);
+             t:=cordconstnode.create(0, pasbool1type, false);
              typecheckpass(t);
              result:=t;
              exit;
