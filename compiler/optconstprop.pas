@@ -224,6 +224,8 @@ unit optconstprop;
             if (tinlinenode(n).inlinenumber=in_dec_x) or (tinlinenode(n).inlinenumber=in_inc_x) then
               begin
                 if tnode(tassignmentnode(arg).left).isequal(tcallparanode(tinlinenode(n).left).left) and
+                  { a pointer moves by elements, not by bytes }
+                  (tassignmentnode(arg).left.resultdef.typ<>pointerdef) and
                   { Internal Inc/Dec flags are created through a tree transformation from
                     a previous ConstProp pass.  Setting it prevents an infinite loop where
                     Inc/Dec nodes are converted into an Add/Sub tree, and then converted
