@@ -191,6 +191,7 @@ type
     procedure TestPC_Enum;
     procedure TestPC_Set;
     procedure TestPC_Set_InFunction;
+    procedure TestPC_Set_Shared;
     procedure TestPC_SetOfAnonymousEnumType;
     procedure TestPC_ArrayOfAnonymousEnumIndex;
     procedure TestPC_Record;
@@ -2551,6 +2552,46 @@ begin
   'begin',
   '  Dirs:=[east];',
   'end;',
+  '']);
+  WriteReadUnit;
+end;
+
+procedure TTestPrecompile.TestPC_Set_Shared;
+begin
+  Converter.Options:=Converter.Options+[coShareSets];
+  StartUnit(false);
+  Add([
+  'interface',
+  'type',
+  '  TSet = set of byte;',
+  '  TObject = class',
+  '    F: TSet;',
+  '    procedure Run;',
+  '  end;',
+  'procedure DoIt(s: TSet = [1,2]);',
+  'function IsA(b: byte): boolean;',
+  'implementation',
+  'procedure TObject.Run;',
+  'begin',
+  '  F:=[1,2];',
+  '  F:=F+[1,2]+[3,4];',
+  'end;',
+  'procedure DoIt(s: TSet);',
+  '  procedure Sub;',
+  '  begin',
+  '    s:=[5,6];',
+  '  end;',
+  'begin',
+  '  Sub;',
+  '  s:=[1,2];',
+  'end;',
+  'function IsA(b: byte): boolean;',
+  'begin',
+  '  DoIt;',
+  '  Result:=b in [1,2];',
+  'end;',
+  'initialization',
+  '  DoIt([1,2]);',
   '']);
   WriteReadUnit;
 end;

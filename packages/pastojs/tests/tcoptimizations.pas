@@ -116,6 +116,11 @@ type
     procedure TestOptDirectReturn_Exit;
     procedure TestOptDirectReturn_Exit_Keep;
     procedure TestOptDirectReturn_Off;
+    procedure TestOptShareSets;
+    procedure TestOptShareSets_Keep;
+    procedure TestOptShareSets_SetShortcuts;
+    procedure TestOptShareSets_Off;
+    procedure TestOptShareSets_Unit;
 
     // Whole Program Optimization - omit not used elements
     procedure TestWPO_OmitLocalVar;
@@ -3186,6 +3191,183 @@ begin
     '']),
     LinesToStr([
     '$mod.Add(1, 2);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptShareSets;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSShareSets}',
+  'type TSet = set of byte;',
+  'var',
+  '  s: TSet;',
+  '  b: boolean;',
+  '  c: char;',
+  'procedure DoIt(t: TSet);',
+  'begin',
+  '  s:=t;',
+  '  s:=[1,2];',
+  'end;',
+  'begin',
+  '  b:=3 in [1,2];',
+  '  b:=c in [''a''..''z'',''_''];',
+  '  s:=[1,2];',
+  '  s:=s+[3,4];',
+  '  DoIt([1,2]);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShareSets',
+    LinesToStr([
+    'var $set = rtl.refSet(rtl.createSet(1, 2));',
+    'var $set1 = rtl.refSet(rtl.createSet(null, 97, 122, 95));',
+    'var $set2 = rtl.refSet(rtl.createSet(3, 4));',
+    'this.s = {};',
+    'this.b = false;',
+    'this.c = "\x00";',
+    'this.DoIt = function (t) {',
+    '  $mod.s = rtl.refSet(t);',
+    '  $mod.s = $set;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.b = 3 in $set;',
+    '$mod.b = $mod.c.charCodeAt() in $set1;',
+    '$mod.s = $set;',
+    '$mod.s = rtl.unionSet($mod.s, $set2);',
+    '$mod.DoIt($set);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptShareSets_Keep;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSShareSets}',
+  'type TSet = set of byte;',
+  'const Named = [1,2];',
+  'var',
+  '  s: TSet = [1,2];',
+  '  n: byte;',
+  'procedure DoIt;',
+  'const k: TSet = [1,2];',
+  'begin',
+  '  s:=k;',
+  'end;',
+  'begin',
+  '  s:=[];',
+  '  s:=[1,n];',
+  '  s:=Named;',
+  '  DoIt;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShareSets_Keep',
+    LinesToStr([
+    'this.Named = rtl.createSet(1, 2);',
+    'this.s = rtl.createSet(1, 2);',
+    'this.n = 0;',
+    'var k = rtl.createSet(1, 2);',
+    'this.DoIt = function () {',
+    '  $mod.s = rtl.refSet(k);',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.s = {};',
+    '$mod.s = rtl.createSet(1, $mod.n);',
+    '$mod.s = rtl.refSet($mod.Named);',
+    '$mod.DoIt();',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptShareSets_SetShortcuts;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSShareSets}',
+  '{$optimization JSSetShortcuts}',
+  'type TSet = set of byte;',
+  'var',
+  '  s: TSet;',
+  '  n: byte;',
+  '  b: boolean;',
+  'begin',
+  '  b:=n in [1];',
+  '  b:=[1]*s=[];',
+  '  b:=s*[1]<>[];',
+  '  s:=s*[1];',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShareSets_SetShortcuts',
+    LinesToStr([
+    'var $set = rtl.refSet(rtl.createSet(1));',
+    'this.s = {};',
+    'this.n = 0;',
+    'this.b = false;',
+    '']),
+    LinesToStr([
+    '$mod.b = $mod.n === 1;',
+    '$mod.b = !(1 in $mod.s);',
+    '$mod.b = 1 in $mod.s;',
+    '$mod.s = rtl.intersectSet($mod.s, $set);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptShareSets_Off;
+begin
+  StartProgram(false);
+  Converter.Options:=Converter.Options+[coShareSets];
+  Add([
+  '{$optimization JSShareSets-}',
+  'type TSet = set of byte;',
+  'var s: TSet;',
+  'begin',
+  '  s:=[1,2];',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShareSets_Off',
+    LinesToStr([
+    'this.s = {};',
+    '']),
+    LinesToStr([
+    '$mod.s = rtl.createSet(1, 2);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptShareSets_Unit;
+begin
+  StartUnit(false);
+  Add([
+  '{$optimization JSShareSets}',
+  'interface',
+  'function IsA(b: byte): boolean;',
+  'implementation',
+  'function IsB(b: byte): boolean;',
+  'begin',
+  '  exit(b in [1,2]);',
+  'end;',
+  'function IsA(b: byte): boolean;',
+  'begin',
+  '  exit(IsB(b) and (b in [1,2]));',
+  'end;',
+  '']);
+  ConvertUnit;
+  CheckSource('TestOptShareSets_Unit',
+    LinesToStr([
+    'var $impl = $mod.$impl;',
+    'var $set = rtl.refSet(rtl.createSet(1, 2));',
+    'this.IsA = function (b) {',
+    '  var Result = false;',
+    '  return $impl.IsB(b) && (b in $set);',
+    '  return Result;',
+    '};',
+    '']),
+    '',
+    LinesToStr([
+    '$impl.IsB = function (b) {',
+    '  var Result = false;',
+    '  return b in $set;',
+    '  return Result;',
+    '};',
     '']));
 end;
 

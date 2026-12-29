@@ -302,7 +302,8 @@ const
     'SetShortcuts',
     'InlineRefIndex',
     'FoldConstants',
-    'DirectReturn'
+    'DirectReturn',
+    'ShareSets'
     );
 
   PCUDefaultTargetPlatform = PlatformBrowser;

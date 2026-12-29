@@ -713,6 +713,8 @@ type
     pbivnLocalModuleRef,
     pbivnLocalProcRef,
     pbivnLocalTypeRef,
+    pbivnLocalSet,
+    pbivnLocalSetPCU,
     pbivnLoop,
     pbivnLoopEnd,
     pbivnLoopIn,
@@ -909,6 +911,8 @@ const
     '$lm', // pbivnLocalModuleRef
     '$lp', // pbivnLocalProcRef
     '$lt', // pbivnLocalTypeRef
+    '$set', // pbivnLocalSet
+    '$pset', // pbivnLocalSetPCU
     '$l', // pbivnLoop
     '$end', // pbivnLoopEnd
     '$in', // pbivnLoopIn
@@ -1470,7 +1474,8 @@ type
     coSetShortcuts, // use simple JS operators for set expressions with a single element
     coInlineRefIndex, // use constant array indexes directly in by-reference getters and setters
     coFoldConstants, // compute operations on integer, boolean and string literals
-    coDirectReturn // omit Result if it is unused or only assigned by the last statement
+    coDirectReturn, // omit Result if it is unused or only assigned by the last statement
+    coShareSets // create constant set literals once per module
     );
   TPasToJsConverterOptions = set of TPasToJsConverterOption;
 const
@@ -1827,6 +1832,15 @@ type
 
   TRootContext = Class(TConvertContext)
   public
+    type
+      TSharedSet = record
+        JS: string; // e.g. rtl.createSet(1,2)
+        Name: string; // JS variable
+        Proc: TPasProcedure; // only with coStoreImplJS
+        Src: TJSSourceElements; // only with coStoreImplJS
+      end;
+  public
+    SharedSets: array of TSharedSet;
     ResourceStrings: TJSVarDeclaration;
     GlobalClassMethods: TArrayOfPasProcedure;
     procedure AddGlobalClassMethod(p: TPasProcedure);
@@ -2205,6 +2219,7 @@ type
     function CreateDelaySpecializeInit(El: TPasGenericType; AContext: TConvertContext): TJSElement; virtual;
     // enum and sets
     Function CreateReferencedSet(El: TPasElement; SetExpr: TJSElement): TJSElement; virtual;
+    Function CreateSharedSet(El: TParamsExpr; SetExpr: TJSCallExpression; AContext: TConvertContext): TJSElement; virtual;
     // record
     Function CreateRecordInit(aRecord: TPasRecordType; Expr: TPasExpr;
       El: TPasElement; AContext: TConvertContext): TJSElement; virtual;
@@ -3143,6 +3158,8 @@ begin
     HandleBoolean(coFoldConstants,true);
   'jsdirectreturn':
     HandleBoolean(coDirectReturn,true);
+  'jssharesets':
+    HandleBoolean(coShareSets,true);
   else
     DoLog(mtWarning,nWarnIllegalCompilerDirectiveX,sWarnIllegalCompilerDirectiveX,['optimization '+OptName]);
   end;
@@ -14311,6 +14328,8 @@ begin
       if Result=nil then
         Call.Free;
     end;
+    if (coShareSets in Options) and (aResolver<>nil) then
+      Result:=CreateSharedSet(El,Call,AContext);
     end;
 end;
 
@@ -20005,6 +20024,107 @@ begin
   Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnSet_Reference)]);
   Call.AddArg(SetExpr);
   Result:=Call;
+end;
+
+function TPasToJSConverter.CreateSharedSet(El: TParamsExpr;
+  SetExpr: TJSCallExpression; AContext: TConvertContext): TJSElement;
+// If all elements are literals, SetExpr is moved to a global variable
+//   var $set = rtl.refSet(rtl.createSet(...));
+// and the variable is returned, otherwise SetExpr is returned.
+
+  function IsEmptySet(Expr: TPasExpr): boolean;
+  begin
+    Result:=(Expr is TParamsExpr) and (Expr.Kind=pekSet)
+        and (length(TParamsExpr(Expr).Params)=0);
+  end;
+
+  function UsesSetShortcut: boolean;
+  // true for "a in [b]", "[a]*b=[]" and "[a]*b<>[]"
+  var
+    Bin, Parent: TBinaryExpr;
+  begin
+    Result:=false;
+    if not (coSetShortcuts in Options) or (SetExpr.Args.Elements.Count<>1) then exit;
+    if not (El.Parent is TBinaryExpr) then exit;
+    Bin:=TBinaryExpr(El.Parent);
+    if Bin.OpCode in [eopIn,eopNotIn] then
+      exit(true);
+    if (Bin.OpCode<>eopMultiply) or not (Bin.Parent is TBinaryExpr) then exit;
+    Parent:=TBinaryExpr(Bin.Parent);
+    Result:=(Parent.OpCode in [eopEqual,eopNotEqual])
+        and (IsEmptySet(Parent.Left) or IsEmptySet(Parent.Right));
+  end;
+
+var
+  i, Count: Integer;
+  RootContext: TRootContext;
+  GlobalCtx: TFunctionContext;
+  Proc, ImplProc: TPasProcedure;
+  ProcScope: TPas2JSProcedureScope;
+  Src: TJSSourceElements;
+  JS, aName: String;
+  V: TJSVariableStatement;
+begin
+  Result:=SetExpr;
+  if AContext.GetFunctionContext.IsGlobal then exit; // executed once
+  if El.Parent is TPasConst then exit; // is already a global variable
+  for i:=0 to SetExpr.Args.Elements.Count-1 do
+    if not (SetExpr.Args.Elements[i].Expr is TJSLiteral) then exit;
+  if UsesSetShortcut then exit;
+
+  Proc:=nil;
+  ProcScope:=nil;
+  Src:=nil;
+  if coStoreImplJS in Options then
+    begin
+    // the variable is stored with the precompiled procedure
+    Proc:=AContext.Resolver.GetTopLvlProc(AContext.PasElement);
+    if Proc=nil then exit;
+    ProcScope:=TPas2JSProcedureScope(Proc.CustomData);
+    ImplProc:=ProcScope.ImplProc;
+    if ImplProc<>nil then
+      ProcScope:=TPas2JSProcedureScope(ImplProc.CustomData);
+    if ProcScope.ImplJS=nil then exit;
+    GlobalCtx:=AContext.GetGlobalFunc;
+    if not (GlobalCtx.JSElement is TJSSourceElements) then exit;
+    Src:=TJSSourceElements(GlobalCtx.JSElement);
+    aName:=GetBIName(pbivnLocalSetPCU);
+    end
+  else
+    aName:=GetBIName(pbivnLocalSet);
+
+  RootContext:=AContext.GetRootContext as TRootContext;
+  JS:=CreatePrecompiledJS(SetExpr);
+  Count:=length(RootContext.SharedSets);
+  i:=0;
+  while (i<Count) and ((RootContext.SharedSets[i].JS<>JS)
+      or (RootContext.SharedSets[i].Proc<>Proc)
+      or (RootContext.SharedSets[i].Src<>Src)) do
+    inc(i);
+  if i<Count then
+    begin
+    aName:=RootContext.SharedSets[i].Name;
+    SetExpr.Free;
+    end
+  else
+    begin
+    if Count>0 then
+      aName:=aName+IntToStr(Count);
+    SetLength(RootContext.SharedSets,Count+1);
+    RootContext.SharedSets[Count].JS:=JS;
+    RootContext.SharedSets[Count].Name:=aName;
+    RootContext.SharedSets[Count].Proc:=Proc;
+    RootContext.SharedSets[Count].Src:=Src;
+    V:=CreateVarStatement(aName,CreateReferencedSet(El,SetExpr),El);
+    if Src<>nil then
+      begin
+      AddToSourceElements(Src,V);
+      ProcScope.AddGlobalJS(CreatePrecompiledJS(V));
+      end
+    else
+      AddHeaderStatement(V,El,AContext);
+    end;
+  Result:=CreatePrimitiveDotExpr(aName,El);
 end;
 
 function TPasToJSConverter.CreateRecordInit(aRecord: TPasRecordType;
