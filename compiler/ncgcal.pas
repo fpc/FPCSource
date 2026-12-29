@@ -633,7 +633,11 @@ implementation
         case location.loc of
           LOC_REFERENCE :
             begin
-              if is_managed_type(resultdef) then
+              { the result of a record constructor is the variable it was called
+                for, unless it was called for the type (see gen_self_tree) }
+              if is_managed_type(resultdef) and
+                 ((procdefinition.proctypeoption<>potype_constructor) or
+                  ((methodpointer.nodetype=typen) and not(cnf_inherited in callnodeflags))) then
                  hlcg.g_finalize(current_asmdata.CurrAsmList,resultdef,location.reference);
                tg.ungetiftemp(current_asmdata.CurrAsmList,location.reference);
             end;
