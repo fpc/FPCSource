@@ -715,6 +715,7 @@ type
     pbivnLocalTypeRef,
     pbivnLocalSet,
     pbivnLocalSetPCU,
+    pbivnLocalRef,
     pbivnLoop,
     pbivnLoopEnd,
     pbivnLoopIn,
@@ -913,6 +914,7 @@ const
     '$lt', // pbivnLocalTypeRef
     '$set', // pbivnLocalSet
     '$pset', // pbivnLocalSetPCU
+    '$ref', // pbivnLocalRef
     '$l', // pbivnLoop
     '$end', // pbivnLoopEnd
     '$in', // pbivnLoopIn
@@ -1475,7 +1477,8 @@ type
     coInlineRefIndex, // use constant array indexes directly in by-reference getters and setters
     coFoldConstants, // compute operations on integer, boolean and string literals
     coDirectReturn, // omit Result if it is unused or only assigned by the last statement
-    coShareSets // create constant set literals once per module
+    coShareSets, // create constant set literals once per module
+    coShareRefs // create reference objects of local variables once per function
     );
   TPasToJsConverterOptions = set of TPasToJsConverterOption;
 const
@@ -1489,6 +1492,15 @@ type
     ruAssignedAtEnd, // the last statement is "Result:=value", no other use
     ruUnused // no use, all paths end with exit(value) or raise
     );
+
+  { TPas2JSRefUse - uses of a local variable as by-reference argument }
+
+  TPas2JSRefUse = record
+    Decl: TPasElement; // the variable
+    Block: TPasImplBlock; // innermost block containing all uses, outside of loops
+    Shared: boolean; // used more than once or in a loop
+  end;
+  TPas2JSRefUses = array of TPas2JSRefUse;
 
   { TPas2jsPasScanner }
 
@@ -1566,6 +1578,15 @@ type
       end;
       PResultUseData = ^TResultUseData;
     procedure OnCheckResultUse(El: TPasElement; arg: pointer);
+  protected
+    type
+      TRefUseData = record
+        Root: TPasImplBlock;
+        RefUses: TPas2JSRefUses;
+      end;
+      PRefUseData = ^TRefUseData;
+    procedure OnCollectRefUse(El: TPasElement; arg: pointer);
+    function GetRefBlock(El: TPasElement; Root: TPasImplBlock; out InLoop: boolean): TPasImplBlock;
   protected
     type
       TPRFindExtSystemClass = record
@@ -1771,6 +1792,8 @@ type
     function IsExitWithValue(Expr: TPasExpr): boolean; virtual;
     function EndsWithExit(El: TPasImplElement): boolean; virtual;
     function GetResultUsage(ImplProc: TPasProcedure): TPas2JSResultUsage; virtual;
+    function IsLocalVariable(El: TPasElement): boolean; virtual;
+    function GetRefUses(Root: TPasImplBlock): TPas2JSRefUses; virtual;
   end;
 
 //------------------------------------------------------------------------------
@@ -1859,6 +1882,17 @@ type
   end;
   TFCLocalVars = array of TFCLocalIdentifier;
 
+  { TFCSharedRef - reference object stored in a local JS variable }
+
+  TFCSharedRef = record
+    Decl: TPasElement; // the referenced variable
+    JS: string; // e.g. {get:function(){return i;},set:function(v){i=v;}}
+    Name: string; // JS variable
+    Block: TPasImplBlock;
+    VarSt: TJSElement; // not yet added to Block
+  end;
+  TFCSharedRefs = array of TFCSharedRef;
+
   { TFunctionContext
     Module Function: PasElement is TPasProcedure (ImplProc), ThisPas=nil
     Method: PasElement is TPasProcedure (ImplProc), ThisPas is TPasMembersType }
@@ -1874,6 +1908,9 @@ type
     BodySt: TJSElement;
     TrySt: TJSTryFinallyStatement;
     FinallyFirst, FinallyLast: TJSStatementList;
+    RefUses: TPas2JSRefUses;
+    RefUsesValid: boolean; // true if RefUses was computed
+    SharedRefs: TFCSharedRefs;
     constructor Create(PasEl: TPasElement; JSEl: TJSElement;
       aParent: TConvertContext); override;
     destructor Destroy; override;
@@ -2220,6 +2257,7 @@ type
     // enum and sets
     Function CreateReferencedSet(El: TPasElement; SetExpr: TJSElement): TJSElement; virtual;
     Function CreateSharedSet(El: TParamsExpr; SetExpr: TJSCallExpression; AContext: TConvertContext): TJSElement; virtual;
+    Function CreateSharedRef(El: TPasExpr; RefObj: TJSObjectLiteral; AContext: TConvertContext): TJSElement; virtual;
     // record
     Function CreateRecordInit(aRecord: TPasRecordType; Expr: TPasExpr;
       El: TPasElement; AContext: TConvertContext): TJSElement; virtual;
@@ -3160,6 +3198,8 @@ begin
     HandleBoolean(coDirectReturn,true);
   'jssharesets':
     HandleBoolean(coShareSets,true);
+  'jssharerefs':
+    HandleBoolean(coShareRefs,true);
   else
     DoLog(mtWarning,nWarnIllegalCompilerDirectiveX,sWarnIllegalCompilerDirectiveX,['optimization '+OptName]);
   end;
@@ -3530,6 +3570,105 @@ begin
         and (TParamsExpr(El.Parent).Value=El)
         and IsExitWithValue(TParamsExpr(El.Parent))) then
       Data^.HasHiddenUse:=true;
+    end;
+end;
+
+procedure TPas2JSResolver.OnCollectRefUse(El: TPasElement; arg: pointer);
+var
+  Data: PRefUseData absolute arg;
+  Ref: TResolvedReference;
+  Decl, Decl2: TPasElement;
+  Bin: TBinaryExpr;
+  Block: TPasImplBlock;
+  InLoop, OtherInLoop: boolean;
+  i: Integer;
+begin
+  if not (El is TPrimitiveExpr) or not (El.CustomData is TResolvedReference) then exit;
+  Ref:=TResolvedReference(El.CustomData);
+  Decl:=Ref.Declaration;
+  if not IsLocalVariable(Decl) then exit;
+  if Ref.Access in [rraVarParam,rraOutParam] then
+    begin
+    // built-in procedures like SetLength assign directly
+    if (El.Parent is TParamsExpr)
+        and (TParamsExpr(El.Parent).Value.CustomData is TResolvedReference) then
+      begin
+      Decl2:=TResolvedReference(TParamsExpr(El.Parent).Value.CustomData).Declaration;
+      if Decl2.CustomData is TResElDataBuiltInProc then exit;
+      end;
+    end
+  else
+    begin
+    // check for a type helper call, e.g. "v.Proc"
+    if not (El.Parent is TBinaryExpr) then exit;
+    Bin:=TBinaryExpr(El.Parent);
+    if (Bin.OpCode<>eopSubIdent) or (Bin.Left<>El)
+        or not (Bin.Right.CustomData is TResolvedReference) then exit;
+    if not IsHelperMethod(TResolvedReference(Bin.Right.CustomData).Declaration) then exit;
+    end;
+
+  Block:=GetRefBlock(El,Data^.Root,InLoop);
+  if Block=nil then exit;
+  i:=length(Data^.RefUses)-1;
+  while (i>=0) and (Data^.RefUses[i].Decl<>Decl) do
+    dec(i);
+  if i<0 then
+    begin
+    i:=length(Data^.RefUses);
+    SetLength(Data^.RefUses,i+1);
+    Data^.RefUses[i].Decl:=Decl;
+    Data^.RefUses[i].Block:=Block;
+    Data^.RefUses[i].Shared:=InLoop;
+    exit;
+    end;
+  Data^.RefUses[i].Shared:=true;
+  // find the innermost block containing all uses
+  while (Block<>nil) and (Block<>Data^.RefUses[i].Block)
+      and not Data^.RefUses[i].Block.HasParent(Block) do
+    Block:=GetRefBlock(Block,Data^.Root,OtherInLoop);
+  if Block=nil then
+    Block:=Data^.Root;
+  Data^.RefUses[i].Block:=Block;
+end;
+
+function TPas2JSResolver.GetRefBlock(El: TPasElement; Root: TPasImplBlock; out
+  InLoop: boolean): TPasImplBlock;
+// returns the innermost statement list above El, which is outside of all loops
+// returns nil if El is not in Root or in a nested function
+var
+  Child, Parent: TPasElement;
+  C: TClass;
+  ForLoop: TPasImplForLoop;
+begin
+  Result:=nil;
+  InLoop:=false;
+  Child:=El;
+  while Child<>Root do
+    begin
+    Parent:=Child.Parent;
+    if (Parent=nil) or (Parent is TProcedureBody) then
+      exit(nil);
+    C:=Parent.ClassType;
+    if (C=TPasImplWhileDo) or (C=TPasImplRepeatUntil) then
+      begin
+      Result:=nil;
+      InLoop:=true;
+      end
+    else if C=TPasImplForLoop then
+      begin
+      ForLoop:=TPasImplForLoop(Parent);
+      if (Child<>ForLoop.StartExpr) and (Child<>ForLoop.EndExpr) then
+        begin
+        Result:=nil;
+        InLoop:=true;
+        end;
+      end
+    else if (Result=nil)
+        and ((Parent=Root) or (C=TPasImplBeginBlock) or (C=TPasImplTry)
+          or (C=TPasImplTryFinally) or (C=TPasImplTryExcept))
+        and (TPasImplBlock(Parent).Elements.IndexOf(Child)>=0) then
+      Result:=TPasImplBlock(Parent);
+    Child:=Parent;
     end;
 end;
 
@@ -8078,6 +8217,28 @@ begin
     Result:=ruUnused;
 end;
 
+function TPas2JSResolver.IsLocalVariable(El: TPasElement): boolean;
+var
+  C: TClass;
+begin
+  if El=nil then exit(false);
+  C:=El.ClassType;
+  if C=TPasVariable then
+    Result:=El.Parent is TProcedureBody
+  else
+    Result:=(C=TPasArgument) or (C=TPasResultElement);
+end;
+
+function TPas2JSResolver.GetRefUses(Root: TPasImplBlock): TPas2JSRefUses;
+var
+  Data: TRefUseData;
+begin
+  Data:=Default(TRefUseData);
+  Data.Root:=Root;
+  Root.ForEachCall(@OnCollectRefUse,@Data);
+  Result:=Data.RefUses;
+end;
+
 { TParamContext }
 
 constructor TParamContext.Create(PasEl: TPasElement; JSEl: TJSElement;
@@ -8217,6 +8378,8 @@ var
   i: Integer;
 begin
   FreeAndNil(IntfElReleases);
+  for i:=0 to length(SharedRefs)-1 do
+    FreeAndNil(SharedRefs[i].VarSt);
   for i:=0 to length(LocalVars)-1 do
     FreeAndNil(LocalVars[i]);
   ThisVar:=nil;
@@ -19183,6 +19346,26 @@ function TPasToJSConverter.ConvertImplBlockElements(El: TPasImplBlock;
   AContext: TConvertContext; NilIfEmpty: boolean): TJSElement;
 var
   First, Last: TJSStatementList;
+
+  procedure AddSharedRefs(PosEl: TPasElement);
+  // add the new "var $ref = {...};" of this block
+  var
+    FuncContext: TFunctionContext;
+    j: Integer;
+    VarSt: TJSElement;
+  begin
+    FuncContext:=AContext.GetFunctionContext;
+    if FuncContext=nil then exit;
+    for j:=0 to length(FuncContext.SharedRefs)-1 do
+      begin
+      VarSt:=FuncContext.SharedRefs[j].VarSt;
+      if (VarSt=nil) or (FuncContext.SharedRefs[j].Block<>El) then continue;
+      FuncContext.SharedRefs[j].VarSt:=nil;
+      AddToStatementList(First,Last,VarSt,PosEl);
+      end;
+  end;
+
+var
   I : Integer;
   PasImpl: TPasImplElement;
   JSImpl : TJSElement;
@@ -19205,6 +19388,7 @@ begin
         begin
         PasImpl:=TPasImplElement(El.Elements[i]);
         JSImpl:=ConvertElement(PasImpl,AContext);
+        AddSharedRefs(PasImpl);
         if JSImpl=nil then
           continue; // e.g. "inherited;" when there is no ancestor proc
         //writeln('TPasToJSConverter.ConvertImplBlockElements ',i,' ',JSImpl.ClassName);
@@ -20157,6 +20341,68 @@ begin
       end
     else
       AddHeaderStatement(V,El,AContext);
+    end;
+  Result:=CreatePrimitiveDotExpr(aName,El);
+end;
+
+function TPasToJSConverter.CreateSharedRef(El: TPasExpr;
+  RefObj: TJSObjectLiteral; AContext: TConvertContext): TJSElement;
+// If the local variable El is passed by reference several times or in a loop,
+// RefObj is moved to a local variable in front of the first use
+//   var $ref = {get: function () {...}, set: function (v) {...}};
+// and the variable is returned, otherwise RefObj is returned.
+var
+  FuncContext: TFunctionContext;
+  Decl: TPasElement;
+  Block: TPasImplBlock;
+  Body: TProcedureBody;
+  JS, aName: String;
+  i, Count: Integer;
+begin
+  Result:=RefObj;
+  if not (El is TPrimitiveExpr) or not (El.CustomData is TResolvedReference) then exit;
+  Decl:=TResolvedReference(El.CustomData).Declaration;
+  if not AContext.Resolver.IsLocalVariable(Decl) then exit;
+
+  FuncContext:=AContext.GetFunctionContext;
+  if not FuncContext.RefUsesValid then
+    begin
+    if FuncContext.PasElement is TPasProcedure then
+      begin
+      Body:=TPasProcedure(FuncContext.PasElement).Body;
+      if (Body<>nil) and (Body.Body<>nil) then
+        FuncContext.RefUses:=AContext.Resolver.GetRefUses(Body.Body);
+      end;
+    FuncContext.RefUsesValid:=true;
+    end;
+
+  i:=length(FuncContext.RefUses)-1;
+  while (i>=0) and (FuncContext.RefUses[i].Decl<>Decl) do
+    dec(i);
+  if (i<0) or not FuncContext.RefUses[i].Shared then exit;
+  Block:=FuncContext.RefUses[i].Block;
+  if not El.HasParent(Block) then exit;
+
+  JS:=CreatePrecompiledJS(RefObj);
+  Count:=length(FuncContext.SharedRefs);
+  i:=0;
+  while (i<Count) and ((FuncContext.SharedRefs[i].Decl<>Decl)
+      or (FuncContext.SharedRefs[i].JS<>JS)) do
+    inc(i);
+  if i<Count then
+    begin
+    aName:=FuncContext.SharedRefs[i].Name;
+    RefObj.Free;
+    end
+  else
+    begin
+    aName:=FuncContext.AddLocalJSVar(GetBIName(pbivnLocalRef),true).Name;
+    SetLength(FuncContext.SharedRefs,Count+1);
+    FuncContext.SharedRefs[Count].Decl:=Decl;
+    FuncContext.SharedRefs[Count].JS:=JS;
+    FuncContext.SharedRefs[Count].Name:=aName;
+    FuncContext.SharedRefs[Count].Block:=Block;
+    FuncContext.SharedRefs[Count].VarSt:=CreateVarStatement(aName,RefObj,El);
     end;
   Result:=CreatePrimitiveDotExpr(aName,El);
 end;
@@ -29033,12 +29279,13 @@ var
   SetterArgName: String;
   TypeEl: TPasType;
   FuncContext: TFunctionContext;
-  aManaged, HasCustomSetter: Boolean;
+  aManaged, HasCustomSetter, IsLocalVar: Boolean;
   Call: TJSCallExpression;
   StList: TJSStatementList;
 begin
   // pass reference -> create a temporary JS object with a getter and setter
   Obj:=nil;
+  IsLocalVar:=false;
   FullGetter:=nil;
   ParamContext:=TParamContext.Create(El,nil,AContext);
   GetPathExpr:=nil;
@@ -29097,6 +29344,7 @@ begin
       else
         begin
         // local var
+        IsLocalVar:=true;
         GetExpr:=FullGetter;
         FullGetter:=nil;
         if SetExpr=nil then
@@ -29328,7 +29576,10 @@ begin
     FuncSt.AFunction.Body.A:=SetExpr;
     SetExpr:=nil;
 
-    Result:=Obj;
+    if IsLocalVar and (Obj.Elements.Count=2) and (coShareRefs in Options) then
+      Result:=CreateSharedRef(El,Obj,AContext)
+    else
+      Result:=Obj;
   finally
     if Result=nil then
       begin

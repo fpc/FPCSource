@@ -167,6 +167,7 @@ type
     coFoldConstants, // -O1
     coDirectReturn, // -O1
     coShareSets, // -O1
+    coShareRefs, // -O1
     // source map
     coSourceMapCreate,
     coSourceMapInclude,
@@ -191,10 +192,10 @@ const
   DefaultResourceMode = rmHTML;
 
   coShowAll = [coShowErrors..coShowDebug];
-  coAllOptimizations = [coEnumValuesAsNumbers..coShareSets];
+  coAllOptimizations = [coEnumValuesAsNumbers..coShareRefs];
   coO0 = [coKeepNotUsedPrivates,coKeepNotUsedDeclarationsWPO];
   coO1 = [coEnumValuesAsNumbers,coSetShortcuts,coInlineRefIndex,coFoldConstants,
-    coDirectReturn,coShareSets];
+    coDirectReturn,coShareSets,coShareRefs];
   coO2 = coO1+[coShortRefGlobals
     {$IFDEF EnableObfuscateIdentifiers},coObfuscateLocalIdentifiers{$ENDIF}];
 
@@ -237,6 +238,7 @@ const
     'Compute operations on integer, boolean and string literals',
     'Omit the Result variable if it is unused or only assigned by the last statement',
     'Create constant set literals once per module',
+    'Create reference objects of local variables once per function',
     'Create source map',
     'Include Pascal sources in source map',
     'Do not shorten filenames in source map',
@@ -1124,6 +1126,8 @@ begin
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coDirectReturn);
   if coShareSets in Compiler.Options then
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coShareSets);
+  if coShareRefs in Compiler.Options then
+    Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coShareRefs);
 
   if coLowerCase in Compiler.Options then
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coLowerCase)
@@ -3863,6 +3867,7 @@ begin
         Log.LogPlain('FoldConstants');
         Log.LogPlain('DirectReturn');
         Log.LogPlain('ShareSets');
+        Log.LogPlain('ShareRefs');
       end;
     't':
       // write list of supported targets
@@ -3923,6 +3928,7 @@ begin
      'foldconstants': SetOption(coFoldConstants,Enable);
      'directreturn': SetOption(coDirectReturn,Enable);
      'sharesets': SetOption(coShareSets,Enable);
+     'sharerefs': SetOption(coShareRefs,Enable);
     else
       Log.LogMsgIgnoreFilter(nUnknownOptimizationOption,[QuoteStr(aValue)]);
     end;
@@ -4961,6 +4967,7 @@ begin
   w('      -OoFoldConstants[-]: Compute operations on integer, boolean and string constants, e.g. 2*3. Default in -O1.');
   w('      -OoDirectReturn[-]: Omit the Result variable if it is unused or only assigned by the last statement. Default in -O1.');
   w('      -OoShareSets[-]: Create constant set literals once per module, e.g. a in [b,c]. Default in -O1.');
+  w('      -OoShareRefs[-]: Create the reference objects for var and out arguments once per local variable. Default in -O1.');
   {$IFDEF EnableObfuscateIdentifiers}
   w('      -OoObfuscateLocalIdentifiers[-]: Use auto generated names for private and local Pascal identifiers. Default enabled in -O2');
   {$ENDIF}
@@ -5200,6 +5207,7 @@ begin
   Log.LogPlain('  FoldConstants');
   Log.LogPlain('  DirectReturn');
   Log.LogPlain('  ShareSets');
+  Log.LogPlain('  ShareRefs');
   Log.LogLn;
   Log.LogPlain('Supported Whole Program Optimizations:');
   Log.LogPlain('  RemoveNotUsedDeclarations');

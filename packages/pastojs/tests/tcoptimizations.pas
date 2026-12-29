@@ -121,6 +121,15 @@ type
     procedure TestOptShareSets_SetShortcuts;
     procedure TestOptShareSets_Off;
     procedure TestOptShareSets_Unit;
+    procedure TestOptShareRefs_Loop;
+    procedure TestOptShareRefs_Block;
+    procedure TestOptShareRefs_Nested;
+    procedure TestOptShareRefs_AnonymousFunction;
+    procedure TestOptShareRefs_RangeCheck;
+    procedure TestOptShareRefs_TypeHelper;
+    procedure TestOptShareRefs_Keep;
+    procedure TestOptShareRefs_BuiltInProc;
+    procedure TestOptShareRefs_Off;
 
     // Whole Program Optimization - omit not used elements
     procedure TestWPO_OmitLocalVar;
@@ -3368,6 +3377,578 @@ begin
     '  return b in $set;',
     '  return Result;',
     '};',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptShareRefs_Loop;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSShareRefs}',
+  'procedure Add(var a: longint; n: longint);',
+  'begin',
+  '  a:=a+n;',
+  'end;',
+  'procedure DoIt(n: longint);',
+  'var i, j: longint;',
+  'begin',
+  '  if n=0 then exit;',
+  '  for i:=1 to 3 do',
+  '    while n>0 do',
+  '      Add(j,i);',
+  '  repeat',
+  '    Add(j,1);',
+  '  until j>10;',
+  'end;',
+  'begin',
+  '  DoIt(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShareRefs_Loop',
+    LinesToStr([
+    'this.Add = function (a, n) {',
+    '  a.set(a.get() + n);',
+    '};',
+    'this.DoIt = function (n) {',
+    '  var i = 0;',
+    '  var j = 0;',
+    '  if (n === 0) return;',
+    '  var $ref = {',
+    '    get: function () {',
+    '      return j;',
+    '    },',
+    '    set: function (v) {',
+    '      j = v;',
+    '    }',
+    '  };',
+    '  for (i = 1; i <= 3; i++) while (n > 0) $mod.Add($ref, i);',
+    '  do {',
+    '    $mod.Add($ref, 1);',
+    '  } while (!(j > 10));',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptShareRefs_Block;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSShareRefs}',
+  'procedure Add(var a: longint; n: longint);',
+  'begin',
+  '  a:=a+n;',
+  'end;',
+  'function DoIt(n: longint): longint;',
+  'var i: longint;',
+  'begin',
+  '  if n=0 then',
+  '  begin',
+  '    i:=2;',
+  '    Add(i,1);',
+  '    Add(i,2);',
+  '  end',
+  '  else',
+  '    Add(n,1);',
+  '  try',
+  '    Add(Result,1);',
+  '  finally',
+  '    Add(Result,2);',
+  '  end;',
+  'end;',
+  'begin',
+  '  DoIt(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShareRefs_Block',
+    LinesToStr([
+    'this.Add = function (a, n) {',
+    '  a.set(a.get() + n);',
+    '};',
+    'this.DoIt = function (n) {',
+    '  var Result = 0;',
+    '  var i = 0;',
+    '  if (n === 0) {',
+    '    i = 2;',
+    '    var $ref = {',
+    '      get: function () {',
+    '        return i;',
+    '      },',
+    '      set: function (v) {',
+    '        i = v;',
+    '      }',
+    '    };',
+    '    $mod.Add($ref, 1);',
+    '    $mod.Add($ref, 2);',
+    '  } else $mod.Add({',
+    '    get: function () {',
+    '      return n;',
+    '    },',
+    '    set: function (v) {',
+    '      n = v;',
+    '    }',
+    '  }, 1);',
+    '  var $ref1 = {',
+    '    get: function () {',
+    '      return Result;',
+    '    },',
+    '    set: function (v) {',
+    '      Result = v;',
+    '    }',
+    '  };',
+    '  try {',
+    '    $mod.Add($ref1, 1);',
+    '  } finally {',
+    '    $mod.Add($ref1, 2);',
+    '  };',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptShareRefs_Nested;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSShareRefs}',
+  'procedure Add(var a: longint; n: longint);',
+  'begin',
+  '  a:=a+n;',
+  'end;',
+  'procedure DoIt(n: longint);',
+  '  procedure Sub(m: longint);',
+  '  begin',
+  '    Add(n,m);',
+  '    Add(n,m);',
+  '  end;',
+  'begin',
+  '  Sub(1);',
+  '  Add(n,1);',
+  '  Add(n,2);',
+  'end;',
+  'begin',
+  '  DoIt(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShareRefs_Nested',
+    LinesToStr([
+    'this.Add = function (a, n) {',
+    '  a.set(a.get() + n);',
+    '};',
+    'this.DoIt = function (n) {',
+    '  function Sub(m) {',
+    '    var $ref = {',
+    '      get: function () {',
+    '        return n;',
+    '      },',
+    '      set: function (v) {',
+    '        n = v;',
+    '      }',
+    '    };',
+    '    $mod.Add($ref, m);',
+    '    $mod.Add($ref, m);',
+    '  };',
+    '  Sub(1);',
+    '  var $ref = {',
+    '    get: function () {',
+    '      return n;',
+    '    },',
+    '    set: function (v) {',
+    '      n = v;',
+    '    }',
+    '  };',
+    '  $mod.Add($ref, 1);',
+    '  $mod.Add($ref, 2);',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptShareRefs_AnonymousFunction;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch anonymousfunctions}',
+  '{$modeswitch functionreferences}',
+  '{$optimization JSShareRefs}',
+  'type TProc = reference to procedure;',
+  'procedure Add(var a: longint; n: longint);',
+  'begin',
+  '  a:=a+n;',
+  'end;',
+  'procedure DoIt(n: longint);',
+  'var p: TProc;',
+  'begin',
+  '  Add(n,1);',
+  '  p:=procedure',
+  '    begin',
+  '      Add(n,2);',
+  '      Add(n,3);',
+  '    end;',
+  'end;',
+  'begin',
+  '  DoIt(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShareRefs_AnonymousFunction',
+    LinesToStr([
+    'this.Add = function (a, n) {',
+    '  a.set(a.get() + n);',
+    '};',
+    'this.DoIt = function (n) {',
+    '  var p = null;',
+    '  $mod.Add({',
+    '    get: function () {',
+    '      return n;',
+    '    },',
+    '    set: function (v) {',
+    '      n = v;',
+    '    }',
+    '  }, 1);',
+    '  p = function () {',
+    '    var $ref = {',
+    '      get: function () {',
+    '        return n;',
+    '      },',
+    '      set: function (v) {',
+    '        n = v;',
+    '      }',
+    '    };',
+    '    $mod.Add($ref, 2);',
+    '    $mod.Add($ref, 3);',
+    '  };',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptShareRefs_RangeCheck;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSShareRefs}',
+  '{$R+}',
+  'type TSmall = 1..5;',
+  'procedure SetA(out a: TSmall);',
+  'begin',
+  'end;',
+  'procedure SetB(out b);',
+  'begin',
+  'end;',
+  'procedure DoIt;',
+  'var s: TSmall;',
+  'begin',
+  '  SetA(s);',
+  '  SetA(s);',
+  '  SetB(s);',
+  '  SetB(s);',
+  'end;',
+  'begin',
+  '  DoIt;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShareRefs_RangeCheck',
+    LinesToStr([
+    'this.SetA = function (a) {',
+    '  rtl.rc(a.get(), 1, 5);',
+    '};',
+    'this.SetB = function (b) {',
+    '};',
+    'this.DoIt = function () {',
+    '  var s = 0;',
+    '  var $ref = {',
+    '    get: function () {',
+    '      return s;',
+    '    },',
+    '    set: function (v) {',
+    '      rtl.rc(v, 1, 5);',
+    '      s = v;',
+    '    }',
+    '  };',
+    '  $mod.SetA($ref);',
+    '  $mod.SetA($ref);',
+    '  var $ref1 = {',
+    '    get: function () {',
+    '      return s;',
+    '    },',
+    '    set: function (v) {',
+    '      s = v;',
+    '    }',
+    '  };',
+    '  $mod.SetB($ref1);',
+    '  $mod.SetB($ref1);',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt();',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptShareRefs_TypeHelper;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch typehelpers}',
+  '{$optimization JSShareRefs}',
+  'type',
+  '  THelp = type helper for longint',
+  '    procedure Up;',
+  '  end;',
+  'procedure THelp.Up;',
+  'begin',
+  'end;',
+  'procedure DoIt;',
+  'var i: longint;',
+  'begin',
+  '  while i<3 do',
+  '    i.Up;',
+  'end;',
+  'begin',
+  '  DoIt;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShareRefs_TypeHelper',
+    LinesToStr([
+    'rtl.createHelper(this, "THelp", null, function () {',
+    '  this.Up = function () {',
+    '  };',
+    '});',
+    'this.DoIt = function () {',
+    '  var i = 0;',
+    '  var $ref = {',
+    '    get: function () {',
+    '      return i;',
+    '    },',
+    '    set: function (v) {',
+    '      i = v;',
+    '    }',
+    '  };',
+    '  while (i < 3) $mod.THelp.Up.call($ref);',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt();',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptShareRefs_Keep;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSShareRefs}',
+  'type TRec = record x: longint; end;',
+  'var g: longint;',
+  'procedure Add(var a: longint; n: longint);',
+  'begin',
+  '  a:=a+n;',
+  'end;',
+  'procedure Pass(var a: longint);',
+  'var',
+  '  r: TRec;',
+  '  b: array of longint;',
+  '  i: longint;',
+  'begin',
+  '  Add(a,1);',
+  '  Add(a,2);',
+  '  Add(r.x,1);',
+  '  Add(r.x,2);',
+  '  Add(b[i],1);',
+  '  Add(b[i],2);',
+  'end;',
+  'begin',
+  '  Add(g,1);',
+  '  Add(g,2);',
+  '  Pass(g);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShareRefs_Keep',
+    LinesToStr([
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '});',
+    'this.g = 0;',
+    'this.Add = function (a, n) {',
+    '  a.set(a.get() + n);',
+    '};',
+    'this.Pass = function (a) {',
+    '  var r = $mod.TRec.$new();',
+    '  var b = [];',
+    '  var i = 0;',
+    '  $mod.Add(a, 1);',
+    '  $mod.Add(a, 2);',
+    '  $mod.Add({',
+    '    p: r,',
+    '    get: function () {',
+    '      return this.p.x;',
+    '    },',
+    '    set: function (v) {',
+    '      this.p.x = v;',
+    '    }',
+    '  }, 1);',
+    '  $mod.Add({',
+    '    p: r,',
+    '    get: function () {',
+    '      return this.p.x;',
+    '    },',
+    '    set: function (v) {',
+    '      this.p.x = v;',
+    '    }',
+    '  }, 2);',
+    '  $mod.Add({',
+    '    a: i,',
+    '    p: b,',
+    '    get: function () {',
+    '      return this.p[this.a];',
+    '    },',
+    '    set: function (v) {',
+    '      this.p[this.a] = v;',
+    '    }',
+    '  }, 1);',
+    '  $mod.Add({',
+    '    a: i,',
+    '    p: b,',
+    '    get: function () {',
+    '      return this.p[this.a];',
+    '    },',
+    '    set: function (v) {',
+    '      this.p[this.a] = v;',
+    '    }',
+    '  }, 2);',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Add({',
+    '  p: $mod,',
+    '  get: function () {',
+    '    return this.p.g;',
+    '  },',
+    '  set: function (v) {',
+    '    this.p.g = v;',
+    '  }',
+    '}, 1);',
+    '$mod.Add({',
+    '  p: $mod,',
+    '  get: function () {',
+    '    return this.p.g;',
+    '  },',
+    '  set: function (v) {',
+    '    this.p.g = v;',
+    '  }',
+    '}, 2);',
+    '$mod.Pass({',
+    '  p: $mod,',
+    '  get: function () {',
+    '    return this.p.g;',
+    '  },',
+    '  set: function (v) {',
+    '    this.p.g = v;',
+    '  }',
+    '});',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptShareRefs_BuiltInProc;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSShareRefs}',
+  'type TArr = array of longint;',
+  'procedure Fill(var a: TArr);',
+  'begin',
+  'end;',
+  'procedure DoIt;',
+  'var b: TArr;',
+  'begin',
+  '  SetLength(b,3);',
+  '  Fill(b);',
+  'end;',
+  'begin',
+  '  DoIt;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShareRefs_BuiltInProc',
+    LinesToStr([
+    'this.Fill = function (a) {',
+    '};',
+    'this.DoIt = function () {',
+    '  var b = [];',
+    '  b = rtl.arraySetLength(b, 0, 3);',
+    '  $mod.Fill({',
+    '    get: function () {',
+    '      return b;',
+    '    },',
+    '    set: function (v) {',
+    '      b = v;',
+    '    }',
+    '  });',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt();',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptShareRefs_Off;
+begin
+  StartProgram(false);
+  Converter.Options:=Converter.Options+[coShareRefs];
+  Add([
+  '{$optimization JSShareRefs-}',
+  'procedure Add(var a: longint; n: longint);',
+  'begin',
+  '  a:=a+n;',
+  'end;',
+  'procedure DoIt(n: longint);',
+  'begin',
+  '  Add(n,1);',
+  '  Add(n,2);',
+  'end;',
+  'begin',
+  '  DoIt(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShareRefs_Off',
+    LinesToStr([
+    'this.Add = function (a, n) {',
+    '  a.set(a.get() + n);',
+    '};',
+    'this.DoIt = function (n) {',
+    '  $mod.Add({',
+    '    get: function () {',
+    '      return n;',
+    '    },',
+    '    set: function (v) {',
+    '      n = v;',
+    '    }',
+    '  }, 1);',
+    '  $mod.Add({',
+    '    get: function () {',
+    '      return n;',
+    '    },',
+    '    set: function (v) {',
+    '      n = v;',
+    '    }',
+    '  }, 2);',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt(1);',
     '']));
 end;
 
