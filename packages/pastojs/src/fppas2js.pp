@@ -1470,7 +1470,7 @@ type
     coSetShortcuts, // use simple JS operators for set expressions with a single element
     coInlineRefIndex, // use constant array indexes directly in by-reference getters and setters
     coFoldConstants, // compute operations on integer, boolean and string literals
-    coDirectReturn // return the value directly if Result is only assigned by the last statement
+    coDirectReturn // omit Result if it is unused or only assigned by the last statement
     );
   TPasToJsConverterOptions = set of TPasToJsConverterOption;
 const
@@ -1478,6 +1478,12 @@ const
 
 type
   TPas2JSResolver = class;
+
+  TPas2JSResultUsage = (
+    ruNormal, // needs a Result variable
+    ruAssignedAtEnd, // the last statement is "Result:=value", no other use
+    ruUnused // no use, all paths end with exit(value) or raise
+    );
 
   { TPas2jsPasScanner }
 
@@ -1757,7 +1763,9 @@ type
     function IsHelperForMember(El: TPasElement): boolean; virtual;
     function ImplBlockReadsDecl(Block: TPasImplBlock; Decl: TPasElement): boolean; virtual;
     function ImplBlockRefersDecl(Block: TPasImplBlock; Decl: TPasElement): boolean; virtual;
-    function IsResultOnlyAssignedAtEnd(ImplProc: TPasProcedure): boolean; virtual;
+    function IsExitWithValue(Expr: TPasExpr): boolean; virtual;
+    function EndsWithExit(El: TPasImplElement): boolean; virtual;
+    function GetResultUsage(ImplProc: TPasProcedure): TPas2JSResultUsage; virtual;
   end;
 
 //------------------------------------------------------------------------------
@@ -3472,7 +3480,6 @@ procedure TPas2JSResolver.OnCheckResultUse(El: TPasElement; arg: pointer);
 var
   Data: PResultUseData absolute arg;
   Decl: TPasElement;
-  Params: TParamsExpr;
   Decls: TFPList;
   i: Integer;
 begin
@@ -3502,13 +3509,10 @@ begin
       and (Decl.CustomData is TResElDataBuiltInProc)
       and (TResElDataBuiltInProc(Decl.CustomData).BuiltIn=bfExit) then
     begin
-    if El.Parent is TParamsExpr then
-      begin
-      Params:=TParamsExpr(El.Parent);
-      if (Params.Value=El) and (length(Params.Params)>0) then
-        exit; // exit(value)
-      end;
-    Data^.HasHiddenUse:=true;
+    if not ((El.Parent is TParamsExpr)
+        and (TParamsExpr(El.Parent).Value=El)
+        and IsExitWithValue(TParamsExpr(El.Parent))) then
+      Data^.HasHiddenUse:=true;
     end;
 end;
 
@@ -7937,37 +7941,124 @@ begin
   Result:=Data.El<>nil;
 end;
 
-function TPas2JSResolver.IsResultOnlyAssignedAtEnd(ImplProc: TPasProcedure
-  ): boolean;
-// true if the last statement is "Result:=value" and Result is not used elsewhere
+function TPas2JSResolver.IsExitWithValue(Expr: TPasExpr): boolean;
+// true if Expr is "exit(value)"
+var
+  Params: TParamsExpr;
+  Decl: TPasElement;
+begin
+  Result:=false;
+  if not (Expr is TParamsExpr) then exit;
+  Params:=TParamsExpr(Expr);
+  if (length(Params.Params)=0) or (Params.Value=nil)
+      or not (Params.Value.CustomData is TResolvedReference) then
+    exit;
+  Decl:=TResolvedReference(Params.Value.CustomData).Declaration;
+  Result:=(Decl is TPasUnresolvedSymbolRef)
+      and (Decl.CustomData is TResElDataBuiltInProc)
+      and (TResElDataBuiltInProc(Decl.CustomData).BuiltIn=bfExit);
+end;
+
+function TPas2JSResolver.EndsWithExit(El: TPasImplElement): boolean;
+// true if all paths through El end with exit(value) or raise
+
+  function LastEndsWithExit(Block: TPasImplBlock): boolean;
+  begin
+    Result:=(Block.Elements.Count>0)
+        and EndsWithExit(TPasImplElement(Block.Elements[Block.Elements.Count-1]));
+  end;
+
+  function AllEndWithExit(Block: TPasImplBlock): boolean;
+  var
+    i: Integer;
+  begin
+    for i:=0 to Block.Elements.Count-1 do
+      if not EndsWithExit(TPasImplElement(Block.Elements[i])) then
+        exit(false);
+    Result:=true;
+  end;
+
+var
+  C: TClass;
+  aTry: TPasImplTry;
+begin
+  Result:=false;
+  if El=nil then exit;
+  C:=El.ClassType;
+  if C=TPasImplSimple then
+    Result:=IsExitWithValue(TPasImplSimple(El).Expr)
+  else if C=TPasImplRaise then
+    Result:=true
+  else if (C=TPasImplBeginBlock) or (C=TPasImplCaseElse) then
+    Result:=LastEndsWithExit(TPasImplBlock(El))
+  else if C=TPasImplIfElse then
+    Result:=EndsWithExit(TPasImplIfElse(El).IfBranch)
+        and EndsWithExit(TPasImplIfElse(El).ElseBranch)
+  else if C=TPasImplWithDo then
+    Result:=EndsWithExit(TPasImplWithDo(El).Body)
+  else if C=TPasImplCaseStatement then
+    Result:=EndsWithExit(TPasImplCaseStatement(El).Body)
+  else if C=TPasImplExceptOn then
+    Result:=EndsWithExit(TPasImplExceptOn(El).Body)
+  else if C=TPasImplCaseOf then
+    // Note: Elements contains the else branch
+    Result:=(TPasImplCaseOf(El).ElseBranch<>nil) and AllEndWithExit(TPasImplBlock(El))
+  else if C=TPasImplTry then
+    begin
+    aTry:=TPasImplTry(El);
+    if not LastEndsWithExit(aTry) then exit;
+    if aTry.FinallyExcept is TPasImplTryFinally then
+      exit(true);
+    if aTry.FinallyExcept.Elements.Count=0 then exit;
+    if TPasElement(aTry.FinallyExcept.Elements[0]) is TPasImplExceptOn then
+      Result:=AllEndWithExit(aTry.FinallyExcept)
+          and ((aTry.ElseBranch=nil) or LastEndsWithExit(aTry.ElseBranch))
+    else
+      Result:=LastEndsWithExit(aTry.FinallyExcept);
+    end;
+end;
+
+function TPas2JSResolver.GetResultUsage(ImplProc: TPasProcedure
+  ): TPas2JSResultUsage;
 var
   DeclProc: TPasProcedure;
   ResultEl: TPasResultElement;
   Block: TPasImplBlock;
-  LastEl: TPasElement;
+  LastEl: TPasImplElement;
   Assign: TPasImplAssign;
   Data: TResultUseData;
 begin
-  Result:=false;
+  Result:=ruNormal;
   DeclProc:=(ImplProc.CustomData as TPas2JSProcedureScope).DeclarationProc;
   if DeclProc=nil then
     DeclProc:=ImplProc; // Note: references refer to ResultEl of DeclProc
   ResultEl:=TPasFunctionType(DeclProc.ProcType).ResultEl;
   Block:=ImplProc.Body.Body;
   if (Block=nil) or (Block.Elements.Count=0) then exit;
-  LastEl:=TPasElement(Block.Elements[Block.Elements.Count-1]);
-  if not (LastEl is TPasImplAssign) then exit;
-  Assign:=TPasImplAssign(LastEl);
-  if (Assign.Kind<>akDefault) or not (Assign.Left is TPrimitiveExpr) then exit;
-  if not (Assign.Left.CustomData is TResolvedReference) then exit;
-  if TResolvedReference(Assign.Left.CustomData).Declaration<>ResultEl then exit;
+  LastEl:=TPasImplElement(Block.Elements[Block.Elements.Count-1]);
+  if LastEl is TPasImplAssign then
+    begin
+    Assign:=TPasImplAssign(LastEl);
+    if (Assign.Kind<>akDefault) or not (Assign.Left is TPrimitiveExpr) then exit;
+    if not (Assign.Left.CustomData is TResolvedReference) then exit;
+    if TResolvedReference(Assign.Left.CustomData).Declaration<>ResultEl then exit;
+    end
+  else if not EndsWithExit(LastEl) then
+    exit;
   if IsManagedJSType(ResolveAliasType(ResultEl.ResultType)) then exit;
 
   Data.ResultEl:=ResultEl;
   Data.RefCount:=0;
   Data.HasHiddenUse:=false;
   ImplProc.Body.ForEachCall(@OnCheckResultUse,@Data);
-  Result:=(Data.RefCount=1) and not Data.HasHiddenUse;
+  if Data.HasHiddenUse then exit;
+  if LastEl is TPasImplAssign then
+    begin
+    if Data.RefCount=1 then
+      Result:=ruAssignedAtEnd;
+    end
+  else if Data.RefCount=0 then
+    Result:=ruUnused;
 end;
 
 { TParamContext }
@@ -16894,7 +16985,17 @@ Var
     FunType: TPasFunctionType;
     VarSt: TJSVariableStatement;
     ImplScope: TPas2JSProcedureScope;
+    Usage: TPas2JSResultUsage;
   begin
+    Usage:=ruNormal;
+    if (coDirectReturn in Options) and (AContext.Resolver<>nil) then
+      Usage:=AContext.Resolver.GetResultUsage(TPasProcedure(El.Parent));
+    if Usage=ruUnused then
+      begin
+      HasResult:=false;
+      exit;
+      end;
+
     Proc:=El.Parent as TPasProcedure;
     FunType:=Proc.ProcType as TPasFunctionType;
     ResultEl:=FunType.ResultEl;
@@ -16913,8 +17014,7 @@ Var
     // add 'var result=initvalue'
     VarSt:=CreateVarStatement(ResultVarName,
       CreateValInit(ResultEl.ResultType,nil,ResultEl,aContext),ResultEl);
-    if (coDirectReturn in Options) and (AContext.Resolver<>nil)
-        and AContext.Resolver.IsResultOnlyAssignedAtEnd(TPasProcedure(El.Parent)) then
+    if Usage=ruAssignedAtEnd then
       begin
       ResultVarSt:=VarSt;
       exit;

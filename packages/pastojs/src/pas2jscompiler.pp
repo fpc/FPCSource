@@ -234,7 +234,7 @@ const
     'Use simple operators for sets with a single element',
     'Inline constant array indexes in by-reference arguments',
     'Compute operations on integer, boolean and string literals',
-    'Omit the Result variable if it is only assigned by the last statement',
+    'Omit the Result variable if it is unused or only assigned by the last statement',
     'Create source map',
     'Include Pascal sources in source map',
     'Do not shorten filenames in source map',
@@ -4953,7 +4953,7 @@ begin
   w('      -OoSetShortcuts[-]: Use simple operators for sets with a single element, e.g. a in [b]. Default in -O1.');
   w('      -OoInlineRefIndex[-]: Use constant array indexes directly when passing an array element by reference. Default in -O1.');
   w('      -OoFoldConstants[-]: Compute operations on integer, boolean and string constants, e.g. 2*3. Default in -O1.');
-  w('      -OoDirectReturn[-]: Omit the Result variable if it is only assigned by the last statement. Default in -O1.');
+  w('      -OoDirectReturn[-]: Omit the Result variable if it is unused or only assigned by the last statement. Default in -O1.');
   {$IFDEF EnableObfuscateIdentifiers}
   w('      -OoObfuscateLocalIdentifiers[-]: Use auto generated names for private and local Pascal identifiers. Default enabled in -O2');
   {$ENDIF}
