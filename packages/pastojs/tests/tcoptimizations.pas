@@ -97,6 +97,15 @@ type
     procedure TestOptInlineRefIndex_COMIntf;
     procedure TestOptInlineRefIndex_Off;
 
+    // unit optimization: jsfoldconstants
+    procedure TestOptFoldConstants_Integer;
+    procedure TestOptFoldConstants_Bitwise;
+    procedure TestOptFoldConstants_Boolean;
+    procedure TestOptFoldConstants_String;
+    procedure TestOptFoldConstants_Float_Keep;
+    procedure TestOptFoldConstants_Checks;
+    procedure TestOptFoldConstants_Off;
+
     // Whole Program Optimization - omit not used elements
     procedure TestWPO_OmitLocalVar;
     procedure TestWPO_OmitLocalProc;
@@ -2369,6 +2378,218 @@ begin
     '      this.p[this.a] = v;',
     '    }',
     '});',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptFoldConstants_Integer;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSFoldConstants}',
+  'const Two = 2;',
+  'var',
+  '  i: longint;',
+  '  n: nativeint;',
+  'begin',
+  '  i:=2*3+7;',
+  '  i:=(2+3)*(Two-4);',
+  '  i:=i - -5;',
+  '  i:=-(-3);',
+  '  i:=17 div 5;',
+  '  i:=-17 div 5;',
+  '  i:=-17 mod 5;',
+  '  i:=2*3*i;',
+  '  i:=i+(2*3);',
+  '  n:=$100000000+$FF;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptFoldConstants_Integer',
+    LinesToStr([
+    'this.Two = 2;',
+    'this.i = 0;',
+    'this.n = 0;',
+    '']),
+    LinesToStr([
+    '$mod.i = 13;',
+    '$mod.i = -10;',
+    '$mod.i = $mod.i - -5;',
+    '$mod.i = 3;',
+    '$mod.i = 3;',
+    '$mod.i = -3;',
+    '$mod.i = -2;',
+    '$mod.i = 6 * $mod.i;',
+    '$mod.i = $mod.i + 6;',
+    '$mod.n = 4294967551;',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptFoldConstants_Bitwise;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSFoldConstants}',
+  'var',
+  '  i: longint;',
+  '  w: longword;',
+  'begin',
+  '  i:=$F0 or $0F;',
+  '  i:=$FF and not $0F;',
+  '  i:=6 xor 3;',
+  '  i:=1 shl 10;',
+  '  i:=1024 shr 3;',
+  '  w:=$F0000000 or $80000001;',
+  '  w:=$F0000000 or 1;',
+  '  w:=$FFFFFFFF and $FFFF0000;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptFoldConstants_Bitwise',
+    LinesToStr([
+    'this.i = 0;',
+    'this.w = 0;',
+    '']),
+    LinesToStr([
+    '$mod.i = 255;',
+    '$mod.i = 240;',
+    '$mod.i = 5;',
+    '$mod.i = 1024;',
+    '$mod.i = 128;',
+    '$mod.w = 4026531841;',
+    '$mod.w = 0xF0000000 | 1;',
+    '$mod.w = 4294901760;',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptFoldConstants_Boolean;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSFoldConstants}',
+  'var',
+  '  b: boolean;',
+  'begin',
+  '  b:=(3>2) and not (4=5);',
+  '  b:=true xor true;',
+  '  b:=(2>=3) or (1<>1);',
+  '  b:=''a''=''b'';',
+  '  b:=b and (2<3);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptFoldConstants_Boolean',
+    LinesToStr([
+    'this.b = false;',
+    '']),
+    LinesToStr([
+    '$mod.b = true;',
+    '$mod.b = false;',
+    '$mod.b = false;',
+    '$mod.b = false;',
+    '$mod.b = $mod.b && true;',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptFoldConstants_String;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSFoldConstants}',
+  'const Name = ''Bob'';',
+  'var',
+  '  s: string;',
+  'begin',
+  '  s:=''foo''+''bar'';',
+  '  s:=''a''+''b''+s+''c''+''d'';',
+  '  s:=s+''a''+''b''+''c''+s+''d''+''e'';',
+  '  s:=s+''a''+Name+''b'';',
+  '  s:=''Hi ''+Name;',
+  '  s:=''a''#13+''b'';',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptFoldConstants_String',
+    LinesToStr([
+    'this.Name = "Bob";',
+    'this.s = "";',
+    '']),
+    LinesToStr([
+    '$mod.s = "foobar";',
+    '$mod.s = "ab" + $mod.s + "cd";',
+    '$mod.s = $mod.s + "abc" + $mod.s + "de";',
+    '$mod.s = $mod.s + "a" + $mod.Name + "b";',
+    '$mod.s = "Hi " + $mod.Name;',
+    '$mod.s = "a\rb";',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptFoldConstants_Float_Keep;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSFoldConstants}',
+  'var',
+  '  d: double;',
+  'begin',
+  '  d:=1/4;',
+  '  d:=1.5+2.25;',
+  '  d:=-0.5;',
+  '  d:=-0.0;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptFoldConstants_Float_Keep',
+    LinesToStr([
+    'this.d = 0.0;',
+    '']),
+    LinesToStr([
+    '$mod.d = 1 / 4;',
+    '$mod.d = 1.5 + 2.25;',
+    '$mod.d = -0.5;',
+    '$mod.d = -0.0;',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptFoldConstants_Checks;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSFoldConstants}',
+  '{$Q+,R+}',
+  'var',
+  '  i: longint;',
+  'begin',
+  '  i:=2*3+7;',
+  '  i:=i+2*3;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptFoldConstants_Checks',
+    LinesToStr([
+    'this.i = 0;',
+    '']),
+    LinesToStr([
+    '$mod.i = 13;',
+    '$mod.i = rtl.rc($mod.i + 6, -2147483648, 2147483647);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptFoldConstants_Off;
+begin
+  StartProgram(false);
+  Converter.Options:=Converter.Options+[coFoldConstants];
+  Add([
+  '{$optimization JSFoldConstants-}',
+  'var',
+  '  i: longint;',
+  '  s: string;',
+  'begin',
+  '  i:=2*3+7;',
+  '  s:=''foo''+''bar'';',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptFoldConstants_Off',
+    LinesToStr([
+    'this.i = 0;',
+    'this.s = "";',
+    '']),
+    LinesToStr([
+    '$mod.i = (2 * 3) + 7;',
+    '$mod.s = "foo" + "bar";',
     '']));
 end;
 

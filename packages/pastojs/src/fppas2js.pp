@@ -1468,7 +1468,8 @@ type
     coShortRefGlobals, // use short local variables for global identifiers
     coObfuscateLocalIdentifiers, // use auto generated names for private and local Pascal identifiers
     coSetShortcuts, // use simple JS operators for set expressions with a single element
-    coInlineRefIndex // use constant array indexes directly in by-reference getters and setters
+    coInlineRefIndex, // use constant array indexes directly in by-reference getters and setters
+    coFoldConstants // compute operations on integer, boolean and string literals
     );
   TPasToJsConverterOptions = set of TPasToJsConverterOption;
 const
@@ -2046,6 +2047,7 @@ type
     Function IsLiteralInteger(El: TJSElement; out Number: TMaxPrecInt): boolean;
     Function IsLiteralNumber(El: TJSElement; out n: TJSNumber): boolean;
     Function IsLiteralNull(El: TJSElement): boolean;
+    Function FoldConstJS(JS: TJSElement; El: TPasElement): TJSElement; virtual;
     // Name mangling
     Function GetOverloadName(El: TPasElement; AContext: TConvertContext): string;
     Function CanClashWithGlobal(El: TPasElement): boolean;
@@ -3118,6 +3120,8 @@ begin
     HandleBoolean(coSetShortcuts,true);
   'jsinlinerefindex':
     HandleBoolean(coInlineRefIndex,true);
+  'jsfoldconstants':
+    HandleBoolean(coFoldConstants,true);
   else
     DoLog(mtWarning,nWarnIllegalCompilerDirectiveX,sWarnIllegalCompilerDirectiveX,['optimization '+OptName]);
   end;
@@ -9428,6 +9432,267 @@ begin
   n:=Value.AsNumber;
 end;
 
+function TPasToJSConverter.FoldConstJS(JS: TJSElement; El: TPasElement
+  ): TJSElement;
+// Replaces an operation on integer, boolean or string literals with its result.
+// Bitwise operators are folded if the 32 bit JS result is the Pascal result.
+// Returns JS if it cannot be folded, otherwise JS is freed.
+
+  function IsSafeInteger(n: TMaxPrecInt): boolean;
+  begin
+    Result:=(n>=MinSafeIntDouble) and (n<=MaxSafeIntDouble);
+  end;
+
+  function IsInteger(Expr: TJSElement; out n: TMaxPrecInt): boolean;
+  begin
+    Result:=IsLiteralInteger(Expr,n) and IsSafeInteger(n);
+  end;
+
+  function IsValue(Expr: TJSElement; aType: TJSType): boolean;
+  begin
+    Result:=(Expr is TJSLiteral)
+        and (TJSLiteral(Expr).Value.ValueType=aType)
+        and (TJSLiteral(Expr).Value.CustomValue='');
+  end;
+
+  function ToInt32(n: TMaxPrecInt): longint;
+  // JS conversion of an operand of a bitwise operator
+  begin
+    n:=n mod $100000000;
+    if n<0 then
+      n:=n+$100000000;
+    if n>$7fffffff then
+      n:=n-$100000000;
+    Result:=longint(n);
+  end;
+
+  procedure SetInteger(n: TMaxPrecInt);
+  begin
+    if not IsSafeInteger(n) then exit;
+    JS.Free;
+    FoldConstJS:=CreateLiteralNumber(El,n);
+  end;
+
+  procedure SetBoolean(b: boolean);
+  begin
+    JS.Free;
+    FoldConstJS:=CreateLiteralBoolean(El,b);
+  end;
+
+  procedure SetBitwise(JSResult, PasResult: TMaxPrecInt; IsLongword: boolean);
+  // IsLongword: the operation is the argument of rtl.lw
+  begin
+    if IsLongword then
+      begin
+      if JSResult<0 then
+        JSResult:=JSResult+$100000000;
+      PasResult:=PasResult and $ffffffff;
+      end;
+    if JSResult=PasResult then
+      SetInteger(JSResult);
+  end;
+
+  procedure FoldUnary(Expr: TJSUnaryExpression; IsLongword: boolean);
+  var
+    C: TClass;
+    n: TMaxPrecInt;
+  begin
+    C:=Expr.ClassType;
+    if C=TJSUnaryNotExpression then
+      begin
+      if IsValue(Expr.A,jstBoolean) then
+        SetBoolean(not TJSLiteral(Expr.A).Value.AsBoolean);
+      end
+    else if IsInteger(Expr.A,n) then
+      begin
+      if C=TJSUnaryPlusExpression then
+        SetInteger(n)
+      else if C=TJSUnaryInvExpression then
+        SetBitwise(not ToInt32(n),not n,IsLongword)
+      else if (C=TJSUnaryMinusExpression) and (n<>0) then
+        // Note: in JS -0 is a float
+        SetInteger(-n);
+      end;
+  end;
+
+  procedure FoldIntegers(C: TClass; a, b: TMaxPrecInt; IsLongword: boolean);
+  var
+    n: TMaxPrecInt;
+  begin
+    if C=TJSAdditiveExpressionPlus then
+      SetInteger(a+b)
+    else if C=TJSAdditiveExpressionMinus then
+      SetInteger(a-b)
+    else if C=TJSMultiplicativeExpressionMul then
+      begin
+      if (a=0) or (b=0) then
+        begin
+        // Note: in JS 0*-1 is -0
+        if (a>=0) and (b>=0) then
+          SetInteger(0);
+        end
+      else if Abs(a)<=MaxSafeIntDouble div Abs(b) then
+        SetInteger(a*b);
+      end
+    else if C=TJSMultiplicativeExpressionMod then
+      begin
+      if b=0 then exit;
+      n:=a mod b;
+      // Note: in JS -4%2 is -0
+      if (n<>0) or (a>=0) then
+        SetInteger(n);
+      end
+    else if C=TJSBitwiseAndExpression then
+      SetBitwise(ToInt32(a) and ToInt32(b),a and b,IsLongword)
+    else if C=TJSBitwiseOrExpression then
+      SetBitwise(ToInt32(a) or ToInt32(b),a or b,IsLongword)
+    else if C=TJSBitwiseXOrExpression then
+      SetBitwise(ToInt32(a) xor ToInt32(b),a xor b,IsLongword)
+    else if C=TJSLShiftExpression then
+      begin
+      if (b>=0) and (b<=31) then
+        SetBitwise(ToInt32(TMaxPrecInt(ToInt32(a)) shl b),a shl b,IsLongword);
+      end
+    else if C=TJSURShiftExpression then
+      begin
+      if (a>=0) and (a<=$ffffffff) and (b>=0) and (b<=31) then
+        SetInteger(a shr b);
+      end
+    else if C=TJSEqualityExpressionSEQ then
+      SetBoolean(a=b)
+    else if C=TJSEqualityExpressionSNE then
+      SetBoolean(a<>b)
+    else if C=TJSRelationalExpressionLT then
+      SetBoolean(a<b)
+    else if C=TJSRelationalExpressionGT then
+      SetBoolean(a>b)
+    else if C=TJSRelationalExpressionLE then
+      SetBoolean(a<=b)
+    else if C=TJSRelationalExpressionGE then
+      SetBoolean(a>=b);
+  end;
+
+  procedure FoldBooleans(C: TClass; a, b: boolean);
+  begin
+    if C=TJSLogicalAndExpression then
+      SetBoolean(a and b)
+    else if C=TJSLogicalOrExpression then
+      SetBoolean(a or b)
+    else if C=TJSEqualityExpressionSEQ then
+      SetBoolean(a=b)
+    else if C=TJSEqualityExpressionSNE then
+      SetBoolean(a<>b);
+  end;
+
+  procedure FoldStrings(C: TClass; const a, b: TJSString);
+  var
+    s: TJSString;
+  begin
+    if C=TJSAdditiveExpressionPlus then
+      begin
+      s:=a+b;
+      JS.Free;
+      FoldConstJS:=CreateLiteralJSString(El,s);
+      end
+    else if C=TJSEqualityExpressionSEQ then
+      SetBoolean(a=b)
+    else if C=TJSEqualityExpressionSNE then
+      SetBoolean(a<>b);
+  end;
+
+  procedure MergeStringAdd(Bin: TJSBinaryExpression);
+  // (x+"a")+"b"  ->  x+"ab"
+  var
+    Left: TJSBinaryExpression;
+    Value: TJSValue;
+  begin
+    if not (Bin.A is TJSAdditiveExpressionPlus) then exit;
+    Left:=TJSBinaryExpression(Bin.A);
+    if not IsValue(Left.B,jstString) then exit;
+    Value:=TJSLiteral(Left.B).Value;
+    Value.AsString:=Value.AsString+TJSLiteral(Bin.B).Value.AsString;
+    Bin.A:=nil;
+    JS.Free;
+    FoldConstJS:=Left;
+  end;
+
+  procedure FoldBinary(Bin: TJSBinaryExpression; IsLongword: boolean);
+  var
+    a, b: TMaxPrecInt;
+  begin
+    if IsInteger(Bin.A,a) and IsInteger(Bin.B,b) then
+      FoldIntegers(Bin.ClassType,a,b,IsLongword)
+    else if IsValue(Bin.A,jstBoolean) and IsValue(Bin.B,jstBoolean) then
+      FoldBooleans(Bin.ClassType,TJSLiteral(Bin.A).Value.AsBoolean,
+        TJSLiteral(Bin.B).Value.AsBoolean)
+    else if IsValue(Bin.A,jstString) and IsValue(Bin.B,jstString) then
+      FoldStrings(Bin.ClassType,TJSLiteral(Bin.A).Value.AsString,
+        TJSLiteral(Bin.B).Value.AsString)
+    else if (Bin is TJSAdditiveExpressionPlus) and IsValue(Bin.B,jstString) then
+      MergeStringAdd(Bin);
+  end;
+
+  function IsRTLCall(Call: TJSCallExpression; Func: TPas2JSBuiltInName): boolean;
+  // true if Call is "rtl.Func(arg)"
+  var
+    DotExpr: TJSDotMemberExpression;
+  begin
+    Result:=false;
+    if (Call.Args=nil) or (Call.Args.Elements.Count<>1) then exit;
+    if not (Call.Expr is TJSDotMemberExpression) then exit;
+    DotExpr:=TJSDotMemberExpression(Call.Expr);
+    Result:=(DotExpr.Name=TJSString(GetBIName(Func)))
+        and (DotExpr.MExpr is TJSPrimaryExpressionIdent)
+        and (TJSPrimaryExpressionIdent(DotExpr.MExpr).Name=TJSString(GetBIName(pbivnRTL)));
+  end;
+
+  procedure FoldCall(Call: TJSCallExpression);
+  var
+    Arg: TJSArrayLiteralElement;
+    Bin: TJSBinaryExpression;
+    a, b, n: TMaxPrecInt;
+  begin
+    if IsRTLCall(Call,pbifnTrunc) then
+      begin
+      // rtl.trunc(a/b)
+      Arg:=Call.Args.Elements[0];
+      if not (Arg.Expr is TJSMultiplicativeExpressionDiv) then exit;
+      Bin:=TJSBinaryExpression(Arg.Expr);
+      if not IsInteger(Bin.A,a) or not IsInteger(Bin.B,b) or (b=0) then exit;
+      n:=a div b;
+      // Note: in JS -1/5 is truncated to -0
+      if (n<>0) or ((a>=0) and (b>0)) then
+        SetInteger(n);
+      end
+    else if IsRTLCall(Call,pbifnOverflowCheckInt) then
+      begin
+      // rtl.oc(a)
+      Arg:=Call.Args.Elements[0];
+      Arg.Expr:=FoldConstJS(Arg.Expr,El);
+      if IsInteger(Arg.Expr,n) then
+        SetInteger(n);
+      end
+    else if IsRTLCall(Call,pbifnBitwiseLongwordFix) then
+      begin
+      // rtl.lw(a and b)
+      Arg:=Call.Args.Elements[0];
+      if Arg.Expr is TJSBinaryExpression then
+        FoldBinary(TJSBinaryExpression(Arg.Expr),true)
+      else if Arg.Expr is TJSUnaryExpression then
+        FoldUnary(TJSUnaryExpression(Arg.Expr),true);
+      end;
+  end;
+
+begin
+  Result:=JS;
+  if JS is TJSBinaryExpression then
+    FoldBinary(TJSBinaryExpression(JS),false)
+  else if JS is TJSUnaryExpression then
+    FoldUnary(TJSUnaryExpression(JS),false)
+  else if JS is TJSCallExpression then
+    FoldCall(TJSCallExpression(JS));
+end;
+
 function TPasToJSConverter.IsLiteralNull(El: TJSElement): boolean;
 begin
   Result:=(El is TJSLiteral) and TJSLiteral(El).Value.IsNull;
@@ -10700,6 +10965,8 @@ begin
         if SubBin=El then exit;
         end;
       // next
+      if coFoldConstants in Options then
+        Result:=FoldConstJS(Result,SubBin);
       A:=Result;
       Result:=nil;
       if aResolver<>nil then
@@ -16304,6 +16571,8 @@ begin
     Result:=ConvertTryExceptExpr(TTryExceptExpr(El),AContext)
   else
     RaiseNotSupported(El,AContext,20161024191314);
+  if (coFoldConstants in Options) and ((C=TUnaryExpr) or (C=TBinaryExpr)) then
+    Result:=FoldConstJS(Result,El);
 end;
 
 function TPasToJSConverter.CreatePrimitiveDotExpr(Path: string;
