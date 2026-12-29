@@ -399,6 +399,9 @@ interface
     { Look for a system procedure (no overloads supported) }
     { returns a list of helpers in the current module for the def }
     function get_objectpascal_helpers(pd : tdef):TFPObjectList;
+    { adds the active helpers for pd and its parent classes that have operators, each
+      followed by its own parents }
+    procedure add_operator_helpers(pd : tdef;contextclassh : tabstractrecorddef;var helpers : TFPList);
 
 {*** Object Helpers ***}
     function search_default_property(pd : tabstractrecorddef) : tpropertysym;
@@ -4381,6 +4384,9 @@ implementation
 
 
     function search_assignment_operator(from_def,to_def:Tdef;explicit:boolean):Tprocdef;
+      var
+        helpers : TFPList;
+        i : integer;
       begin
         { search record/object symtable first for a suitable operator; only for
           this search, so the module's helpers and generics stay as they are }
@@ -4388,6 +4394,13 @@ implementation
           symtablestack.pushplain(tabstractrecorddef(from_def).symtable);
         if to_def.typ in [recorddef,objectdef] then
           symtablestack.pushplain(tabstractrecorddef(to_def).symtable);
+        { the operators of their helpers come before that }
+        helpers:=nil;
+        add_operator_helpers(to_def,current_structdef,helpers);
+        add_operator_helpers(from_def,current_structdef,helpers);
+        if assigned(helpers) then
+          for i:=helpers.count-1 downto 0 do
+            symtablestack.pushplain(tobjectdef(helpers[i]).symtable);
 
         { if type conversion is explicit then search first for explicit
           operator overload and if not found then use implicit operator }
@@ -4409,6 +4422,10 @@ implementation
           end;
 
         { restore symtable stack }
+        if assigned(helpers) then
+          for i:=0 to helpers.count-1 do
+            symtablestack.popplain(tobjectdef(helpers[i]).symtable);
+        helpers.free;
         if to_def.typ in [recorddef,objectdef] then
           symtablestack.popplain(tabstractrecorddef(to_def).symtable);
         if from_def.typ in [recorddef,objectdef] then
@@ -4715,6 +4732,46 @@ implementation
               { just to be sure that none uses odef }
               odef:=nil;
           end;
+      end;
+
+    procedure add_operator_helpers(pd : tdef;contextclassh : tabstractrecorddef;var helpers : TFPList);
+
+      procedure add(helperdef : tobjectdef);
+        begin
+          while assigned(helperdef) do
+            begin
+              if sto_has_operator in helperdef.symtable.tableoptions then
+                TFPList.AddOnDemand(helpers,helperdef);
+              helperdef:=helperdef.childof;
+            end;
+        end;
+
+      var
+        list : TFPObjectList;
+        i : integer;
+        odef : tobjectdef;
+      begin
+        repeat
+          if m_multi_helpers in current_settings.modeswitches then
+            begin
+              list:=get_objectpascal_helpers(pd);
+              if assigned(list) then
+                for i:=list.count-1 downto 0 do
+                  begin
+                    odef:=tobjectdef(list[i]);
+                    if (odef.owner.symtabletype in [staticsymtable,globalsymtable]) or
+                       is_visible_for_object(odef.typesym,contextclassh) then
+                      add(odef);
+                  end;
+            end
+          else if search_last_objectpascal_helper(pd,contextclassh,odef) then
+            add(odef);
+          { the helpers of a parent class as well }
+          if pd.typ=objectdef then
+            pd:=tobjectdef(pd).childof
+          else
+            pd:=nil;
+        until not assigned(pd);
       end;
 
     function search_objectpascal_helper(pd : tdef;contextclassh : tabstractrecorddef;const s: string; out srsym: tsym; out srsymtable: tsymtable):boolean;

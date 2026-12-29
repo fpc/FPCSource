@@ -1416,6 +1416,7 @@ implementation
 
     procedure parse_proc_dec_finish(pd:tprocdef;flags:tparse_proc_flags;astruct:tabstractrecorddef);
       var
+        operatordef: tdef;
         locationstr: string;
         i: integer;
         found: boolean;
@@ -1623,7 +1624,8 @@ implementation
               if optoken in [_OP_INITIALIZE, _OP_FINALIZE, _OP_ADDREF, _OP_COPY] then
                 begin
                   { single var parameter to point the record }
-                  if (optoken in [_OP_INITIALIZE, _OP_FINALIZE, _OP_ADDREF]) and
+                  if is_objectpascal_helper(pd.struct) or
+                     (optoken in [_OP_INITIALIZE, _OP_FINALIZE, _OP_ADDREF]) and
                      (
                       (pd.parast.SymList.Count<>1) or
                       (tparavarsym(pd.parast.SymList[0]).vardef<>pd.struct) or
@@ -1641,8 +1643,9 @@ implementation
                      ) then
                     Message(parser_e_overload_impossible);
 
-                  trecordsymtable(pd.procsym.Owner).includemanagementoperator(
-                    token2managementoperator(optoken));
+                  if not is_objectpascal_helper(pd.struct) then
+                    trecordsymtable(pd.procsym.Owner).includemanagementoperator(
+                      token2managementoperator(optoken));
                   pd.returndef:=voidtype
                 end
               else
@@ -1656,20 +1659,24 @@ implementation
                  begin
                    read_returndef(pd);
                    { check that class operators have either return type of structure or }
-                   { at least one argument of that type                                 }
+                   { at least one argument of that type; for a helper it is the type    }
+                   { that it extends                                                    }
+                   operatordef:=pd.struct;
+                   if is_objectpascal_helper(operatordef) then
+                     operatordef:=tobjectdef(operatordef).extendeddef;
                    if (po_classmethod in pd.procoptions) and
-                      (pd.returndef <> pd.struct) then
+                      (pd.returndef <> operatordef) then
                      begin
                        found:=false;
                        for i := 0 to pd.parast.SymList.Count - 1 do
-                         if tparavarsym(pd.parast.SymList[i]).vardef=pd.struct then
+                         if tparavarsym(pd.parast.SymList[i]).vardef=operatordef then
                            begin
                              found:=true;
                              break;
                            end;
                        if not found then
-                         if assigned(pd.struct) then
-                           Message1(parser_e_at_least_one_argument_must_be_of_type,pd.struct.RttiName)
+                         if assigned(operatordef) then
+                           Message1(parser_e_at_least_one_argument_must_be_of_type,operatordef.typename)
                          else
                            MessagePos(pd.fileinfo,type_e_type_id_expected);
                      end;

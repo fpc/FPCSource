@@ -1167,6 +1167,16 @@ implementation
           is_classdef:=false;
           { read class method/field/property }
           consume(_CLASS);
+          if is_objectpascal_helper(current_structdef) and
+             not hadgeneric and
+             ((current_scanner.token=_OPERATOR) or
+              ((current_scanner.token=_ID) and (current_scanner.idtoken=_OPERATOR))) then
+            begin
+              check_unbound_attributes;
+              parse_record_method_dec(current_structdef,true,false);
+              fields_allowed:=false;
+              exit;
+            end;
           { class modifier is only allowed for procedures, functions, }
           { constructors, destructors, fields and properties          }
           if not((current_scanner.token in [_FUNCTION,_PROCEDURE,_PROPERTY,_VAR,_DESTRUCTOR,_THREADVAR]) or (current_scanner.token=_CONSTRUCTOR)) then

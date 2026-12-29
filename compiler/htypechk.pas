@@ -2493,6 +2493,10 @@ implementation
                   not hasoverload then
                  break;
              end;
+           { operators are not inherited; add_operator_helpers returned the parents
+             of a helper, too }
+           if FOperator<>NOTOKEN then
+             break;
            if is_objectpascal_helper(structdef) and
               (
                 (tobjectdef(structdef).extendeddef.typ=recorddef) or
@@ -2639,6 +2643,7 @@ implementation
         st    : TSymtable;
         contextstructdef : tabstractrecorddef;
         ProcdefOverloadList : TFPObjectList;
+        helpers : TFPList;
         cpoptions : tcompare_paras_options;
       begin
         FCandidateProcs:=nil;
@@ -2652,11 +2657,17 @@ implementation
         else
         if (FOperator<>NOTOKEN) then
           begin
-            { check operands and if they contain records then search in records,
-              then search in unit }
+            { check operands and if they have helpers or contain records then
+              search in those, then search in unit }
             pt:=tcallparanode(FParaNode);
             while assigned(pt) do
               begin
+                helpers:=nil;
+                add_operator_helpers(pt.resultdef,current_structdef,helpers);
+                if assigned(helpers) then
+                  for j:=0 to helpers.count-1 do
+                    collect_overloads_in_struct(tobjectdef(helpers[j]),ProcdefOverloadList,flags,spezcontext);
+                helpers.free;
                 if (pt.resultdef.typ=recorddef) and
                     (sto_has_operator in tabstractrecorddef(pt.resultdef).symtable.tableoptions) then
                   collect_overloads_in_struct(tabstractrecorddef(pt.resultdef),ProcdefOverloadList,flags,spezcontext);
