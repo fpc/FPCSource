@@ -1453,10 +1453,21 @@ implementation
            ) or
            ((mhs_exceptions in pmhs_flags(arg)^) and
             ((n.nodetype in [derefn,vecn,divn,slashn]) or
+             ((n.nodetype=modn) and not(is_constintnode(tbinarynode(n).right))) or
              ((n.nodetype=subscriptn) and is_implicit_pointer_object_type(tsubscriptnode(n).left.resultdef)) or
              ((n.nodetype in [addn,subn,muln,unaryminusn]) and (n.localswitches*[cs_check_overflow,cs_check_range]<>[])) or
+             (n.nodetype=asn) or
+             ((n.nodetype=inlinen) and (tinlinenode(n).inlinenumber in [in_succ_x,in_pred_x,in_abs_long]) and
+              (n.localswitches*[cs_check_overflow,cs_check_range]<>[])) or
+             { an implicit conversion to a type that does not have all the values }
+             ((n.nodetype=typeconvn) and (cs_check_range in n.localswitches) and (n.flags*[nf_explicit,nf_internal]=[]) and
+              (ttypeconvnode(n).convtype=tc_int_2_int) and
+              not(is_in_limit(ttypeconvnode(n).left.resultdef,n.resultdef))) or
              { float operations could throw an exception }
-             ((n.nodetype in [addn,subn,muln,slashn,unaryminusn,equaln,unequaln,gten,gtn,lten,ltn]) and is_real_or_cextended(tunarynode(n).left.resultdef))
+             ((n.nodetype in [addn,subn,muln,slashn,unaryminusn,equaln,unequaln,gten,gtn,lten,ltn]) and is_real_or_cextended(tunarynode(n).left.resultdef)) or
+             ((n.nodetype=inlinen) and
+              (tinlinenode(n).inlinenumber in [in_trunc_real,in_round_real,in_frac_real,in_int_real,in_sqr_real,in_sqrt_real,
+                in_ln_real,in_exp_real,in_cos_real,in_sin_real,in_arctan_real]))
             )
            ) or
            ((n.nodetype=loadn) and

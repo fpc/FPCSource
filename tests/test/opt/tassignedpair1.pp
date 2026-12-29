@@ -23,6 +23,29 @@ type
 var
   Calls, Failed: LongInt;
 
+{ the second test can raise an exception, so it is only done after the first }
+function ThreeAndRest(k, a, n: Int64): Boolean;
+begin
+  Result := (k = 3) and (a mod n = 1);
+end;
+
+function ThreeAndTrunc(k: LongInt; d: Double): Boolean;
+begin
+  Result := (k = 3) and (Trunc(d) = 5);
+end;
+
+function ThreeAndCast(k: PtrInt; o: TObject): Boolean;
+begin
+  Result := (k = 3) and ((o as TObj) = nil);
+end;
+
+{$push}{$q+}{$r+}
+function ThreeAndNext(k, n: LongInt): Boolean;
+begin
+  Result := (k = 3) and (Succ(n) = 5);
+end;
+{$pop}
+
 function AFunc: LongInt;
 begin
   Inc(Calls);
@@ -137,8 +160,10 @@ end;
 
 var
   o: TObj;
+  Other: TObject;
 begin
   o := TObj.Create;
+  Other := TObject.Create;
   Check(NoFunc(@AFunc, @AFunc), False, 'functions, both set');
   Check(NoPtrFunc(@APtrFunc, @APtrFunc), False, 'pointer functions, both set');
   Check(NoField(Rec(@AFunc, @AFunc)), False, 'fields, both set');
@@ -169,6 +194,15 @@ begin
   Check(NoFuncOrPtr(nil, nil), True, 'function and pointer nil');
   Check(NoFuncAndNumber(nil, 42), True, 'function nil, number equal');
   Check(NumberAndNoFunc(41, nil), False, 'number different, function nil');
+  Check(ThreeAndRest(2, 7, 0), False, 'number different, division by zero');
+  Check(ThreeAndRest(3, 7, 6), True, 'number and remainder equal');
+  Check(ThreeAndTrunc(2, 1e300), False, 'number different, float too large');
+  Check(ThreeAndTrunc(3, 5.5), True, 'number and integer part equal');
+  Check(ThreeAndCast(2, Other), False, 'number different, wrong class');
+  Check(ThreeAndCast(3, nil), True, 'number equal, nil');
+  Check(ThreeAndNext(2, High(LongInt)), False, 'number different, overflow');
+  Check(ThreeAndNext(3, 4), True, 'number and next number equal');
+  Other.Free;
   o.Free;
   if Failed <> 0 then
     Halt(2);
