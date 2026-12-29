@@ -184,6 +184,15 @@ var
   uwdata: array [0..3] of byte;
   zero: word;
 begin
+  FXdataSec:=objdata.createsection('.xdata.n_'+lower(FName^),4,[oso_data,oso_load]);
+  if objdata.currpass<2 then
+    begin
+      { only the sizes are needed before the data is written in pass 2 }
+      objdata.alloc(4+align(FCount*2,4));
+      if Assigned(FHandler) then
+        objdata.alloc(sizeof(longint));
+      exit;
+    end;
   if FCount>255 then
     InternalError(2011072301);
   if not FPrologueEndSeen then
@@ -193,7 +202,6 @@ begin
   if codegenerror then
     exit;
 
-  FXdataSec:=objdata.createsection('.xdata.n_'+lower(FName^),4,[oso_data,oso_load]);
   FXdataSym:=objdata.symboldefine('$unwind$'+FName^,AB_GLOBAL,AT_DATA);
   uwdata[0]:=(FFlags shl 3) or 1;
   uwdata[1]:=FPrologueEndPos-FFrameStartSym.address;
@@ -284,7 +292,9 @@ begin
   if FXdataSec=nil then
     generate_prologue_data(objdata);
 
-  if not codegenerror then
+  if objdata.currpass<2 then
+    objdata.SetSection(FFrameStartSec)
+  else if not codegenerror then
     begin
       pdatasec:=objdata.createsection(sec_pdata,lower(FName^));
       objdata.writereloc(0,4,FFrameStartSym,RELOC_RVA);

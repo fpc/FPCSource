@@ -1914,6 +1914,10 @@ Implementation
              ait_cutobject :
                if SmartAsm then
                 break;
+{$ifndef DISABLE_WIN64_SEH}
+             ait_seh_directive :
+               tai_seh_directive(hp).generate_code(objdata);
+{$endif DISABLE_WIN64_SEH}
              ait_eabi_attribute :
                begin
                  eabi_section:=ObjData.findsection('.ARM.attributes');
@@ -2126,6 +2130,10 @@ Implementation
                      internalerror(2010011102);
                  end;
                end;
+{$ifndef DISABLE_WIN64_SEH}
+             ait_seh_directive :
+               tai_seh_directive(hp).generate_code(objdata);
+{$endif DISABLE_WIN64_SEH}
              ait_eabi_attribute :
                begin
                  eabi_section:=ObjData.findsection('.ARM.attributes');
