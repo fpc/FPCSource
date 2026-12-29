@@ -252,9 +252,13 @@ var
    end;
 
 
+  var
+    calls : longint;
+
   { returns result in register }
   function getop : tbigenum;
     begin
+      inc(calls);
       getop := A_BFSET;
     end;
 
@@ -316,7 +320,8 @@ var
 
      { Left : LOC_REGISTER               }
      { right : no set at all             }
-     if getop in [] then
+     calls := 0;
+     if (getop in []) or (calls <> 1) then
        passed:=false;
 
      { Left : LOC_REGISTER               }

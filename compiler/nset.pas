@@ -339,7 +339,16 @@ implementation
             ((right.nodetype = setconstn) and
              tsetconstnode(right).value_set.IsEmpty) then
           begin
-            t:=cordconstnode.create(0,pasbool1type,false);
+            if might_have_sideeffects(left) then
+              begin
+                { the result is known, but the left side has to be evaluated }
+                t:=ctypeconvnode.create_internal(caddnode.create_internal(andn,
+                  ctypeconvnode.create_internal(left,u32inttype),
+                  cordconstnode.create(0,u32inttype,false)),pasbool1type);
+                left:=nil;
+              end
+            else
+              t:=cordconstnode.create(0,pasbool1type,false);
             typecheckpass(t);
             result:=t;
             exit;
