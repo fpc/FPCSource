@@ -3641,7 +3641,7 @@ unit_w_unsupported_esp_idf_version=10071_W_Unsupported esp-idf version
 #
 #  Options
 #
-# 11071 is the last used one
+# 11075 is the last used one
 #
 # BeginOfTeX
 %
@@ -3817,6 +3817,9 @@ option_n_win16_set_default_large_memory_model=11070_N_Setting memory model for W
 % i8086-win16 requires at least large memory model.
 option_e_avr_cvt_unsupported=11071_E_CVT option not supported for $1
 % The CVT option is not supported by the selected MCU
+option_unsupported_abi=11075_F_The selected ABI "$1" is not supported by the selected instruction set "$2"
+% The RISC-V cpu types with 16 registers (RV32E, RV32EC) need the ILP32E ABI: the other ABIs pass
+% arguments in registers these cpus do not have. Without \var{-Ca}, such a cpu type selects ILP32E.
 %
 % \end{description}
 # EndOfTeX

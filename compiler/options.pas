@@ -5597,8 +5597,27 @@ begin
 
 {$if defined(riscv32) or defined(riscv64)}
   { RISC-V defaults }
+{$ifdef RISCV32}
+  { the E variants have only 16 integer registers and need the ilp32e calling
+    convention, so a cpu type with 16 registers selects it unless an abi is
+    given explicitly }
+  if not(option.ABISetExplicitly) and
+     (CPURV_HAS_16REGISTERS in cpu_capabilities[init_settings.cputype]) then
+    target_info.abi:=abi_riscv_ilp32e;
+{$endif RISCV32}
   case target_info.abi of
 {$ifdef RISCV32}
+    abi_riscv_ilp32e:
+      begin
+        { keep a cpu type with 16 registers, e.g. the one of a controller }
+        if not(CPURV_HAS_16REGISTERS in cpu_capabilities[init_settings.cputype]) and
+           not option.CPUSetExplicitly then
+          begin
+            init_settings.cputype:=cpu_rv32ec;
+            if not option.OptCPUSetExplicitly then
+              init_settings.optimizecputype:=cpu_rv32ec;
+          end;
+      end;
     abi_riscv_ilp32f:
       begin
         if not option.CPUSetExplicitly then
@@ -5700,6 +5719,14 @@ begin
     else
       ;
   end;
+
+{$ifdef RISCV32}
+  { every calling convention but ilp32e passes arguments in registers which the
+    cpu types with 16 registers do not have }
+  if (CPURV_HAS_16REGISTERS in cpu_capabilities[init_settings.cputype]) and
+     (target_info.abi<>abi_riscv_ilp32e) then
+    Message2(option_unsupported_abi,abiinfo[target_info.abi].name,cputypestr[init_settings.cputype]);
+{$endif RISCV32}
 
   { check if the fpu type requires the F and D extension }
   if (init_settings.fputype in [fpu_fd]) and not((cpu_capabilities[init_settings.cputype]*[CPURV_HAS_F,CPURV_HAS_D])=[CPURV_HAS_F,CPURV_HAS_D]) then
