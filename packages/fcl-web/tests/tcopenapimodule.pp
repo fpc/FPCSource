@@ -116,6 +116,8 @@ end;
 procedure TTestOpenAPIModule.SetUp;
 
 begin
+  THTTPRouter.SetServiceClass(THTTPRouter);
+  TOpenAPITestModule.RegisterAPIRoutes(TestBaseURL);
   FRequest:=TRequest.Create;
   FResponse:=TOpenAPITestResponse.Create(FRequest);
   FModule:=TOpenAPITestModule.CreateNew(Nil,0);
@@ -202,6 +204,5 @@ end;
 
 
 initialization
-  TOpenAPITestModule.RegisterAPIRoutes(TestBaseURL);
   RegisterTest(TTestOpenAPIModule);
 end.

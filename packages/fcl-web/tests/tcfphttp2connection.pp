@@ -113,6 +113,7 @@ type
     { PING + basic error frames }
     procedure TestPingNonAckAnsweredWithAckSamePayload;         
     procedure TestPingAckIgnoredNoResponse;                     
+    procedure TestDataOnIdleStreamClosesConnection;
     procedure TestStreamErrorEmitsRSTStreamConnectionSurvives;  
     procedure TestConnectionErrorEmitsGoAwayAndCloses;          
     { full error handling + §6.8 GOAWAY last-stream-id }
@@ -1672,7 +1673,47 @@ begin
   end;
 end;
 
-{ A stream-scoped violation (DATA on an unopened stream ->
+{ DATA on an idle stream is a connection error (RFC 9113 §5.1): GOAWAY with
+  PROTOCOL_ERROR, HandleNextFrame returns False and the connection is Closing. }
+
+procedure TTestHTTP2Connection.TestDataOnIdleStreamClosesConnection;
+var
+  Dup: TDuplexStream;
+  Conn: TH2Connection;
+  Outp: TBytesStream;
+  H: TH2FrameHeader;
+  LastStreamID, Code: Cardinal;
+begin
+  Dup := TDuplexStream.Create(Concat(ValidClientInput,
+    DataFrameBytes(1, Bytes([$41, $42, $43]), 0)));
+  try
+    Conn := TH2Connection.Create(Dup);
+    try
+      Conn.Start;
+      AssertFalse('DATA on idle stream: HandleNextFrame returns False', Conn.HandleNextFrame);
+      AssertTrue('DATA on idle stream: connection is Closing', Conn.Closing);
+
+      Outp := OutputAfterBootstrap(Dup);
+      try
+        H := ReadFrameHeader(Outp);
+        AssertEquals('emitted frame is GOAWAY', Ord(ftGoAway), H.FrameType);
+        ReadGoAwayFrame(Outp, H, LastStreamID, Code);
+        AssertEquals('GOAWAY last-stream-id', 0, Integer(LastStreamID));
+        AssertEquals('GOAWAY error code is PROTOCOL_ERROR',
+          Cardinal(Ord(ecProtocolError)), Code);
+        AssertEquals('no further frames emitted', Outp.Size, Outp.Position);
+      finally
+        Outp.Free;
+      end;
+    finally
+      Conn.Free;
+    end;
+  finally
+    Dup.Free;
+  end;
+end;
+
+{ A stream-scoped violation (DATA on stream 1, closed implicitly by opening 3 ->
   EH2StreamError(ecStreamClosed,1)) is converted to RST_STREAM on that stream;
   HandleNextFrame returns True and the connection survives (not Closing). }
 
@@ -1684,12 +1725,14 @@ var
   H: TH2FrameHeader;
   Code: Cardinal;
 begin
-  Dup := TDuplexStream.Create(Concat(ValidClientInput,
-    DataFrameBytes(1, Bytes([$41, $42, $43]), 0)));   // DATA on never-opened stream 1
+  Dup := TDuplexStream.Create(Concat(Concat(ValidClientInput,
+    HeadersFrameBytes(3, StaticGetFragment, H2_FLAG_END_STREAM)),
+    DataFrameBytes(1, Bytes([$41, $42, $43]), 0)));   // DATA on closed stream 1
   try
     Conn := TH2Connection.Create(Dup);
     try
       Conn.Start;
+      AssertTrue('HEADERS on stream 3 is processed', Conn.HandleNextFrame);
       AssertTrue('HandleNextFrame returns True (stream error, conn survives)',
         Conn.HandleNextFrame);
       AssertFalse('connection not Closing after stream error', Conn.Closing);
@@ -1867,9 +1910,9 @@ end;
 
 { a stream error produces EXACTLY ONE RST_STREAM and the
   connection survives; a following valid frame on a higher stream id is processed
-  normally. DATA on unopened stream 1 -> EH2StreamError(ecStreamClosed) -> one
-  RST_STREAM(1); then a valid HEADERS(3) is processed (HNF #2 True, not Closing,
-  no echo since OnRequestReady is unassigned). }
+  normally. HEADERS(3) closes stream 1 implicitly; DATA on stream 1 ->
+  EH2StreamError(ecStreamClosed) -> one RST_STREAM(1); then a valid HEADERS(5) is
+  processed (HNF #3 True, not Closing, no echo since OnRequestReady is unassigned). }
 
 procedure TTestHTTP2Connection.TestStreamErrorRSTThenConnectionSurvivesAndProcessesNextFrame;
 var
@@ -1879,17 +1922,19 @@ var
   H: TH2FrameHeader;
   Code: Cardinal;
 begin
-  Dup := TDuplexStream.Create(Concat(Concat(ValidClientInput,
-    DataFrameBytes(1, FilledBytes(4, $00))),                       // DATA on unopened 1
-    HeadersFrameBytes(3, StaticGetFragment, H2_FLAG_END_STREAM))); // valid, higher id
+  Dup := TDuplexStream.Create(Concat(Concat(Concat(ValidClientInput,
+    HeadersFrameBytes(3, StaticGetFragment, H2_FLAG_END_STREAM)),
+    DataFrameBytes(1, FilledBytes(4, $00))),                       // DATA on closed 1
+    HeadersFrameBytes(5, StaticGetFragment, H2_FLAG_END_STREAM))); // valid, higher id
   try
     Conn := TH2Connection.Create(Dup);
     try
       Conn.Start;
-      AssertTrue('HNF #1 returns True (stream error, conn survives)',
+      AssertTrue('HNF #1 returns True (HEADERS on stream 3)', Conn.HandleNextFrame);
+      AssertTrue('HNF #2 returns True (stream error, conn survives)',
         Conn.HandleNextFrame);
       AssertFalse('not Closing after stream error', Conn.Closing);
-      AssertTrue('HNF #2 returns True (next valid frame processed)',
+      AssertTrue('HNF #3 returns True (next valid frame processed)',
         Conn.HandleNextFrame);
       AssertFalse('still not Closing after the valid frame', Conn.Closing);
 

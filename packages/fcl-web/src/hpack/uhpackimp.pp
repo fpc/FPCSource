@@ -1587,7 +1587,7 @@ var
   j: integer;
   H: THPackHeaderField;
 begin
-  for j := 1 to Pred(EntriesCount()) do begin
+  for j := 1 to EntriesCount() do begin
     H:=GetEntry(j);
     if H.FName=aName then begin
       Result:=j;
@@ -1603,7 +1603,7 @@ var
   j: integer;
   H: THPackHeaderField;
 begin
-  for j := 1 to Pred(EntriesCount()) do begin
+  for j := 1 to EntriesCount() do begin
     H:=GetEntry(j);
     if (H.FName=aName) and (H.FValue=aValue) then begin
       Result:=H;
@@ -1619,7 +1619,7 @@ var
   j: integer;
   H: THPackHeaderField;
 begin
-  for j := 1 to Pred(EntriesCount()) do begin
+  for j := 1 to EntriesCount() do begin
     H:=GetEntry(j);
     if (H.FName=aName) and (H.FValue=aValue) then begin
       Result:=j;
@@ -1635,7 +1635,7 @@ var
   j: integer;
   H: THPackHeaderField;
 begin
-  for j := 1 to Pred(EntriesCount()) do begin
+  for j := 1 to EntriesCount() do begin
     H:=GetEntry(j);
     if H=aHeader then begin
       Result:=j;

@@ -3,7 +3,7 @@ program fpcunithttp2;
 {$mode objfpc}{$H+}
 
 uses
-  Classes, consoletestrunner, tcfphttp2consts, tcfphttp2frames, tcfphttp2connection, tcfphttp2request, tcfphttp2server, tcfphttp2limits,sysutils;
+  {$IFDEF UNIX}cthreads,{$ENDIF} Classes, consoletestrunner, tcfphttp2consts, tcfphttp2frames, tcfphttp2connection, tcfphttp2request, tcfphttp2server, tcfphttp2limits,sysutils;
 
 type
 

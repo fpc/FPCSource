@@ -501,9 +501,8 @@ begin
         AssertEquals('DATA on stream 1', 1, Integer(H.StreamID));
         AssertTrue('DATA carries END_STREAM', (H.Flags and H2_FLAG_END_STREAM) <> 0);
         Payload := ReadDataFrame(Outp, H);
-        Expected := Bytes([Ord('h'), Ord('e'), Ord('l'), Ord('l'), Ord('o'), Ord(' '),
-          Ord('b'), Ord('o'), Ord('d'), Ord('y')]);
-        AssertSameBytes('DATA payload equals Content', Expected, Payload);
+        Expected := BytesOf('hello body' + LineEnding);
+        AssertSameBytes('DATA payload equals Content with a line ending', Expected, Payload);
         AssertEquals('no further frames', Outp.Size, Outp.Position);
       finally
         Outp.Free;
@@ -695,8 +694,7 @@ begin
           AssertEquals('response DATA frame', Ord(ftData), H.FrameType);
           AssertTrue('response DATA END_STREAM', (H.Flags and H2_FLAG_END_STREAM) <> 0);
           Payload := ReadDataFrame(Outp, H);
-          Expected := Bytes([Ord('H'), Ord('i'), Ord(' '), Ord('t'), Ord('h'),
-            Ord('e'), Ord('r'), Ord('e')]);
+          Expected := BytesOf('Hi there' + LineEnding);
           AssertSameBytes('response body', Expected, Payload);
         finally
           Outp.Free;

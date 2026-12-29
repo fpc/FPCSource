@@ -943,8 +943,8 @@ begin
     Result.SetFieldByName('HTTP2-Settings', aSettingsValue);
 end;
 
-{ (a) base64url HTTP2-Settings round-trips to the exact TH2SettingsArray, and a
-  standard padded base64 value of the same payload decodes identically. }
+{ (a) base64url HTTP2-Settings round-trips to the exact TH2SettingsArray; the
+  standard base64 alphabet is refused. }
 
 procedure TTestHTTP2Handler.TestTryDecodeHTTP2SettingsRoundTrip;
 var
@@ -974,15 +974,10 @@ begin
     Req.Free;
   end;
 
-  // The SAME payload as standard padded base64 decodes identically (alphabet +
-  // padding tolerance).
+  AssertTrue('standard base64 of the payload has a /', Pos('/', B64(Payload, False)) > 0);
   Req := H2CRequest('h2c', B64(Payload, False), True);
   try
-    AssertTrue('padded standard base64 also decodes', TryDecodeHTTP2Settings(Req, Decoded));
-    AssertEquals('same count from padded base64', 2, Length(Decoded));
-    AssertEquals('same id[0] from padded base64',
-      Integer(H2_SETTINGS_MAX_CONCURRENT_STREAMS), Integer(Decoded[0].Identifier));
-    AssertEquals('same value[1] from padded base64', 65535, Integer(Decoded[1].Value));
+    AssertFalse('standard base64 alphabet refused', TryDecodeHTTP2Settings(Req, Decoded));
   finally
     Req.Free;
   end;
