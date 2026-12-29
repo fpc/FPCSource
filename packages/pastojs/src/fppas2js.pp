@@ -9912,8 +9912,8 @@ var
       Result:=CreateIntfRef(Result,AContext,El);
   end;
 
-  function ExtractSingleSetElement(Expr: TPasExpr; SetJS: TJSElement): TJSElement;
-  // if SetJS is "rtl.createSet(b)" return b and remove it from SetJS, otherwise return nil
+  function GetSingleSetElement(Expr: TPasExpr; SetJS: TJSElement): TJSArrayLiteralElement;
+  // if SetJS is "rtl.createSet(b)" return the argument b, otherwise return nil
   var
     Args: TJSArguments;
   begin
@@ -9923,15 +9923,83 @@ var
     Args:=TJSCallExpression(SetJS).Args;
     // Note: a range has three arguments
     if (Args=nil) or (Args.Elements.Count<>1) then exit;
-    Result:=Args.Elements[0].Expr;
-    Args.Elements[0].Expr:=nil;
+    Result:=Args.Elements[0];
+  end;
+
+  function IsCallFree(JS: TJSElement): boolean;
+  // true if JS consists of literals, identifiers and member accesses
+  begin
+    if JS is TJSDotMemberExpression then
+      Result:=IsCallFree(TJSDotMemberExpression(JS).MExpr)
+    else if JS is TJSBracketMemberExpression then
+      Result:=IsCallFree(TJSBracketMemberExpression(JS).MExpr)
+          and IsCallFree(TJSBracketMemberExpression(JS).Name)
+    else
+      Result:=(JS is TJSLiteral) or (JS is TJSPrimaryExpression);
+  end;
+
+  function IsEmptySetLiteral(JS: TJSElement): boolean;
+  begin
+    Result:=(JS is TJSObjectLiteral) and (TJSObjectLiteral(JS).Elements.Count=0);
+  end;
+
+  function CreateIntersectionIsEmpty: TJSElement;
+  // [a]*b=[]  -> !(a in b)
+  // [a]*b<>[] -> a in b
+  // returns nil if El has another form
+  var
+    MulExpr: TPasExpr;
+    MulJS: TJSElement;
+    MulArgs: TJSArguments;
+    SingleArg, SetArg: TJSArrayLiteralElement;
+    InJS: TJSRelationalExpressionIn;
+  begin
+    Result:=nil;
+    if IsEmptySetLiteral(B) then
+      begin
+      MulExpr:=El.left;
+      MulJS:=A;
+      end
+    else if IsEmptySetLiteral(A) then
+      begin
+      MulExpr:=El.right;
+      MulJS:=B;
+      end
+    else
+      exit;
+    if not (MulExpr is TBinaryExpr) or (TBinaryExpr(MulExpr).OpCode<>eopMultiply) then exit;
+    if not (MulJS is TJSCallExpression) then exit;
+    MulArgs:=TJSCallExpression(MulJS).Args;
+    if (MulArgs=nil) or (MulArgs.Elements.Count<>2) then exit;
+
+    SetArg:=MulArgs.Elements[1];
+    SingleArg:=GetSingleSetElement(TBinaryExpr(MulExpr).left,MulArgs.Elements[0].Expr);
+    if SingleArg=nil then
+      begin
+      // b*[a] -> a in b, only if the evaluation order of a and b does not matter
+      SetArg:=MulArgs.Elements[0];
+      SingleArg:=GetSingleSetElement(TBinaryExpr(MulExpr).right,MulArgs.Elements[1].Expr);
+      if SingleArg=nil then exit;
+      if not (SingleArg.Expr is TJSLiteral)
+          and not (IsCallFree(SingleArg.Expr) and IsCallFree(SetArg.Expr)) then
+        exit;
+      end;
+
+    InJS:=TJSRelationalExpressionIn(CreateElement(TJSRelationalExpressionIn,El));
+    InJS.A:=SingleArg.Expr; SingleArg.Expr:=nil;
+    InJS.B:=SetArg.Expr; SetArg.Expr:=nil;
+    FreeAndNil(A);
+    FreeAndNil(B);
+    Result:=InJS;
+    if El.OpCode=eopEqual then
+      Result:=CreateUnaryNot(Result,El);
   end;
 
 var
   FunName: String;
   Call: TJSCallExpression;
   InOp: TJSRelationalExpressionIn;
-  SetElJS: TJSElement;
+  SingleArg: TJSArrayLiteralElement;
   TypeEl, LeftTypeEl, RightTypeEl: TPasType;
   SNE: TJSEqualityExpressionSNE;
   JSBinClass: TJSBinaryClass;
@@ -9949,6 +10017,11 @@ begin
   if (LeftResolved.BaseType in [btSet,btArrayOrSet])
       and (RightResolved.BaseType in [btSet,btArrayOrSet]) then
     begin
+    if (coSetShortcuts in Options) and (El.OpCode in [eopEqual,eopNotEqual]) then
+      begin
+      Result:=CreateIntersectionIsEmpty;
+      if Result<>nil then exit;
+      end;
     // set operators -> rtl.operatorfunction(a,b)
     case El.OpCode of
     eopAdd: FunName:=GetBIName(pbifnSet_Union);
@@ -9980,19 +10053,19 @@ begin
       end;
     if coSetShortcuts in Options then
       begin
-      SetElJS:=ExtractSingleSetElement(El.right,B);
-      if SetElJS<>nil then
+      SingleArg:=GetSingleSetElement(El.right,B);
+      if SingleArg<>nil then
         begin
         // a in [b] -> a === b
         // a not in [b] -> a !== b
-        FreeAndNil(B);
         if El.OpCode=eopNotIn then
           JSBinClass:=TJSEqualityExpressionSNE
         else
           JSBinClass:=TJSEqualityExpressionSEQ;
         Result:=TJSBinary(CreateElement(JSBinClass,El));
         TJSBinary(Result).A:=A; A:=nil;
-        TJSBinary(Result).B:=SetElJS;
+        TJSBinary(Result).B:=SingleArg.Expr; SingleArg.Expr:=nil;
+        FreeAndNil(B);
         exit;
         end;
       end;

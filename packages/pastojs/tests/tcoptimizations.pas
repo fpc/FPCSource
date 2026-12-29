@@ -85,6 +85,10 @@ type
     procedure TestOptSetShortcuts_InSingle_Precedence;
     procedure TestOptSetShortcuts_NotInSingle;
     procedure TestOptSetShortcuts_InOther_Keep;
+    procedure TestOptSetShortcuts_IntersectSingle_Empty;
+    procedure TestOptSetShortcuts_IntersectSingle_Right;
+    procedure TestOptSetShortcuts_IntersectSingle_CharInt;
+    procedure TestOptSetShortcuts_IntersectOther_Keep;
     procedure TestOptSetShortcuts_Off;
 
     // Whole Program Optimization - omit not used elements
@@ -1881,6 +1885,227 @@ begin
     '']));
 end;
 
+procedure TTestOptimizations.TestOptSetShortcuts_IntersectSingle_Empty;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSSetShortcuts}',
+  'type',
+  '  TColor = (red,green,blue);',
+  '  TColors = set of TColor;',
+  'function GetSet: TColors;',
+  'begin',
+  'end;',
+  'function GetColor: TColor;',
+  'begin',
+  'end;',
+  'var',
+  '  c: TColor;',
+  '  s, t: TColors;',
+  '  b: boolean;',
+  'begin',
+  '  b:=[c]*s=[];',
+  '  b:=[c]*s<>[];',
+  '  b:=[red]*s=[];',
+  '  b:=[]=[c]*s;',
+  '  b:=[]<>[c]*s;',
+  '  b:=[c]*(s+t)=[];',
+  '  b:=[GetColor]*GetSet<>[];',
+  '  b:=not ([c]*s=[]);',
+  '  b:=([c]*s<>[]) and ([red]*t=[]);',
+  '  if [c]*s<>[] then ;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptSetShortcuts_IntersectSingle_Empty',
+    LinesToStr([
+    'this.TColor = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "green",',
+    '  green: 1,',
+    '  "2": "blue",',
+    '  blue: 2',
+    '};',
+    'this.GetSet = function () {',
+    '  var Result = {};',
+    '  return Result;',
+    '};',
+    'this.GetColor = function () {',
+    '  var Result = 0;',
+    '  return Result;',
+    '};',
+    'this.c = 0;',
+    'this.s = {};',
+    'this.t = {};',
+    'this.b = false;',
+    '']),
+    LinesToStr([
+    '$mod.b = !($mod.c in $mod.s);',
+    '$mod.b = $mod.c in $mod.s;',
+    '$mod.b = !($mod.TColor.red in $mod.s);',
+    '$mod.b = !($mod.c in $mod.s);',
+    '$mod.b = $mod.c in $mod.s;',
+    '$mod.b = !($mod.c in rtl.unionSet($mod.s, $mod.t));',
+    '$mod.b = $mod.GetColor() in $mod.GetSet();',
+    '$mod.b = !!($mod.c in $mod.s);',
+    '$mod.b = ($mod.c in $mod.s) && !($mod.TColor.red in $mod.t);',
+    'if ($mod.c in $mod.s) ;',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptSetShortcuts_IntersectSingle_Right;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSSetShortcuts}',
+  'type',
+  '  TColor = (red,green,blue);',
+  '  TColors = set of TColor;',
+  'function GetSet: TColors;',
+  'begin',
+  'end;',
+  'function GetColor: TColor;',
+  'begin',
+  'end;',
+  'var',
+  '  c: TColor;',
+  '  s: TColors;',
+  '  b: boolean;',
+  'begin',
+  '  b:=s*[c]=[];',
+  '  b:=s*[red]<>[];',
+  '  b:=[]=s*[c];',
+  '  b:=GetSet*[c]=[];',
+  '  b:=s*[GetColor]=[];',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptSetShortcuts_IntersectSingle_Right',
+    LinesToStr([
+    'this.TColor = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "green",',
+    '  green: 1,',
+    '  "2": "blue",',
+    '  blue: 2',
+    '};',
+    'this.GetSet = function () {',
+    '  var Result = {};',
+    '  return Result;',
+    '};',
+    'this.GetColor = function () {',
+    '  var Result = 0;',
+    '  return Result;',
+    '};',
+    'this.c = 0;',
+    'this.s = {};',
+    'this.b = false;',
+    '']),
+    LinesToStr([
+    '$mod.b = !($mod.c in $mod.s);',
+    '$mod.b = $mod.TColor.red in $mod.s;',
+    '$mod.b = !($mod.c in $mod.s);',
+    '$mod.b = rtl.eqSet(rtl.intersectSet($mod.GetSet(), rtl.createSet($mod.c)), {});',
+    '$mod.b = rtl.eqSet(rtl.intersectSet($mod.s, rtl.createSet($mod.GetColor())), {});',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptSetShortcuts_IntersectSingle_CharInt;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSSetShortcuts}',
+  'type',
+  '  TChars = set of char;',
+  '  TBytes = set of byte;',
+  'function GetBytes: TBytes;',
+  'begin',
+  'end;',
+  'var',
+  '  c: char;',
+  '  i: byte;',
+  '  cs: TChars;',
+  '  bs: TBytes;',
+  '  b: boolean;',
+  'begin',
+  '  b:=[''a'']*cs=[];',
+  '  b:=[c]*cs<>[];',
+  '  b:=cs*[''a'']<>[];',
+  '  b:=[i]*bs=[];',
+  '  b:=GetBytes*[3]<>[];',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptSetShortcuts_IntersectSingle_CharInt',
+    LinesToStr([
+    'this.GetBytes = function () {',
+    '  var Result = {};',
+    '  return Result;',
+    '};',
+    'this.c = "\x00";',
+    'this.i = 0;',
+    'this.cs = {};',
+    'this.bs = {};',
+    'this.b = false;',
+    '']),
+    LinesToStr([
+    '$mod.b = !(97 in $mod.cs);',
+    '$mod.b = $mod.c.charCodeAt() in $mod.cs;',
+    '$mod.b = 97 in $mod.cs;',
+    '$mod.b = !($mod.i in $mod.bs);',
+    '$mod.b = 3 in $mod.GetBytes();',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptSetShortcuts_IntersectOther_Keep;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSSetShortcuts}',
+  'type',
+  '  TColor = (red,green,blue);',
+  '  TColors = set of TColor;',
+  'var',
+  '  c: TColor;',
+  '  s, t: TColors;',
+  '  b: boolean;',
+  'begin',
+  '  b:=[red,blue]*s=[];',
+  '  b:=[red..blue]*s=[];',
+  '  b:=[c]*s=[red];',
+  '  b:=[c]*s=t;',
+  '  b:=s*t=[];',
+  '  b:=[c]+s=[];',
+  '  b:=[c]*s<=[];',
+  '  s:=[c]*s;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptSetShortcuts_IntersectOther_Keep',
+    LinesToStr([
+    'this.TColor = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "green",',
+    '  green: 1,',
+    '  "2": "blue",',
+    '  blue: 2',
+    '};',
+    'this.c = 0;',
+    'this.s = {};',
+    'this.t = {};',
+    'this.b = false;',
+    '']),
+    LinesToStr([
+    '$mod.b = rtl.eqSet(rtl.intersectSet(rtl.createSet($mod.TColor.red, $mod.TColor.blue), $mod.s), {});',
+    '$mod.b = rtl.eqSet(rtl.intersectSet(rtl.createSet(null, $mod.TColor.red, $mod.TColor.blue), $mod.s), {});',
+    '$mod.b = rtl.eqSet(rtl.intersectSet(rtl.createSet($mod.c), $mod.s), rtl.createSet($mod.TColor.red));',
+    '$mod.b = rtl.eqSet(rtl.intersectSet(rtl.createSet($mod.c), $mod.s), $mod.t);',
+    '$mod.b = rtl.eqSet(rtl.intersectSet($mod.s, $mod.t), {});',
+    '$mod.b = rtl.eqSet(rtl.unionSet(rtl.createSet($mod.c), $mod.s), {});',
+    '$mod.b = rtl.leSet(rtl.intersectSet(rtl.createSet($mod.c), $mod.s), {});',
+    '$mod.s = rtl.intersectSet(rtl.createSet($mod.c), $mod.s);',
+    '']));
+end;
+
 procedure TTestOptimizations.TestOptSetShortcuts_Off;
 begin
   StartProgram(false);
@@ -1889,18 +2114,22 @@ begin
   '{$optimization JSSetShortcuts-}',
   'var',
   '  i: byte;',
+  '  s: set of byte;',
   '  b: boolean;',
   'begin',
   '  b:=i in [3];',
+  '  b:=[i]*s=[];',
   '']);
   ConvertProgram;
   CheckSource('TestOptSetShortcuts_Off',
     LinesToStr([
     'this.i = 0;',
+    'this.s = {};',
     'this.b = false;',
     '']),
     LinesToStr([
     '$mod.b = $mod.i in rtl.createSet(3);',
+    '$mod.b = rtl.eqSet(rtl.intersectSet(rtl.createSet($mod.i), $mod.s), {});',
     '']));
 end;
 
