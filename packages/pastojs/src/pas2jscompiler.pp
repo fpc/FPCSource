@@ -163,6 +163,7 @@ type
     coShortRefGlobals, // -O2
     coObfuscateLocalIdentifiers, // -O2
     coSetShortcuts, // -O1
+    coInlineRefIndex, // -O1
     // source map
     coSourceMapCreate,
     coSourceMapInclude,
@@ -187,9 +188,9 @@ const
   DefaultResourceMode = rmHTML;
 
   coShowAll = [coShowErrors..coShowDebug];
-  coAllOptimizations = [coEnumValuesAsNumbers..coSetShortcuts];
+  coAllOptimizations = [coEnumValuesAsNumbers..coInlineRefIndex];
   coO0 = [coKeepNotUsedPrivates,coKeepNotUsedDeclarationsWPO];
-  coO1 = [coEnumValuesAsNumbers,coSetShortcuts];
+  coO1 = [coEnumValuesAsNumbers,coSetShortcuts,coInlineRefIndex];
   coO2 = coO1+[coShortRefGlobals
     {$IFDEF EnableObfuscateIdentifiers},coObfuscateLocalIdentifiers{$ENDIF}];
 
@@ -228,6 +229,7 @@ const
     'Create short local variables for globals',
     'Obfuscate local identifiers',
     'Use simple operators for sets with a single element',
+    'Inline constant array indexes in by-reference arguments',
     'Create source map',
     'Include Pascal sources in source map',
     'Do not shorten filenames in source map',
@@ -1107,6 +1109,8 @@ begin
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coObfuscateLocalIdentifiers);
   if coSetShortcuts in Compiler.Options then
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coSetShortcuts);
+  if coInlineRefIndex in Compiler.Options then
+    Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coInlineRefIndex);
 
   if coLowerCase in Compiler.Options then
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coLowerCase)
@@ -3842,6 +3846,7 @@ begin
         Log.LogPlain('RemoveNotUsedDeclarations');
         Log.LogPlain('ShortRefGlobals');
         Log.LogPlain('SetShortcuts');
+        Log.LogPlain('InlineRefIndex');
       end;
     't':
       // write list of supported targets
@@ -3898,6 +3903,7 @@ begin
      'shortrefglobals': SetOption(coShortRefGlobals,Enable);
      'obfuscatelocalidentifiers': SetOption(coObfuscateLocalIdentifiers,Enable);
      'setshortcuts': SetOption(coSetShortcuts,Enable);
+     'inlinerefindex': SetOption(coInlineRefIndex,Enable);
     else
       Log.LogMsgIgnoreFilter(nUnknownOptimizationOption,[QuoteStr(aValue)]);
     end;
@@ -4932,6 +4938,7 @@ begin
   w('      -OoRemoveNotUsedPublished[-] : Default is disabled');
   w('      -OoShortRefGlobals[-]: Insert JS local var for types, modules and static functions. Default enabled in -O2');
   w('      -OoSetShortcuts[-]: Use simple operators for sets with a single element, e.g. a in [b]. Default in -O1.');
+  w('      -OoInlineRefIndex[-]: Use constant array indexes directly when passing an array element by reference. Default in -O1.');
   {$IFDEF EnableObfuscateIdentifiers}
   w('      -OoObfuscateLocalIdentifiers[-]: Use auto generated names for private and local Pascal identifiers. Default enabled in -O2');
   {$ENDIF}
@@ -5167,6 +5174,7 @@ begin
   Log.LogPlain('  RemoveNotUsedPrivates');
   Log.LogPlain('  ShortRefGlobals');
   Log.LogPlain('  SetShortcuts');
+  Log.LogPlain('  InlineRefIndex');
   Log.LogLn;
   Log.LogPlain('Supported Whole Program Optimizations:');
   Log.LogPlain('  RemoveNotUsedDeclarations');

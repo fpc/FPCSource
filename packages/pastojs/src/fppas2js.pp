@@ -1467,7 +1467,8 @@ type
     coRTLVersionCheckUnit, // insert rtl version check into every unit init
     coShortRefGlobals, // use short local variables for global identifiers
     coObfuscateLocalIdentifiers, // use auto generated names for private and local Pascal identifiers
-    coSetShortcuts // use simple JS operators for set expressions with a single element
+    coSetShortcuts, // use simple JS operators for set expressions with a single element
+    coInlineRefIndex // use constant array indexes directly in by-reference getters and setters
     );
   TPasToJsConverterOptions = set of TPasToJsConverterOption;
 const
@@ -3115,6 +3116,8 @@ begin
     HandleBoolean(coObfuscateLocalIdentifiers,true);
   'jssetshortcuts':
     HandleBoolean(coSetShortcuts,true);
+  'jsinlinerefindex':
+    HandleBoolean(coInlineRefIndex,true);
   else
     DoLog(mtWarning,nWarnIllegalCompilerDirectiveX,sWarnIllegalCompilerDirectiveX,['optimization '+OptName]);
   end;
@@ -28254,6 +28257,23 @@ var
     Expr:=nil;
   end;
 
+  function CloneIndexLiteral(Expr: TJSElement): TJSLiteral;
+  // returns nil if Expr is not a number or string literal
+  var
+    Value: TJSValue;
+  begin
+    Result:=nil;
+    if not (Expr is TJSLiteral) then exit;
+    Value:=TJSLiteral(Expr).Value;
+    case Value.ValueType of
+    jstNumber: Result:=CreateLiteralNumber(El,Value.AsNumber);
+    jstString: Result:=CreateLiteralJSString(El,Value.AsString);
+    else
+      exit;
+    end;
+    Result.Value.CustomValue:=Value.CustomValue;
+  end;
+
   function IfReadOnlyCreateRaiseE(const ParamContext: TParamContext): TJSElement;
   begin
     if not (rrfWritable in ResolvedEl.Flags) then
@@ -28307,7 +28327,7 @@ var
 var
   ParamContext: TParamContext;
   FullGetter, GetPathExpr, SetPathExpr, GetExpr, SetExpr, ParamExpr,
-    RHS, RgCheck: TJSElement;
+    RHS, RgCheck, SetIndexExpr: TJSElement;
   AssignSt: TJSSimpleAssignStatement;
   ObjLit: TJSObjectLiteralElement;
   FuncSt: TJSFunctionDeclarationStatement;
@@ -28444,18 +28464,30 @@ begin
       //  get:function{return this.p[this.a];},
       //  set:function(v){this.p[this.a]=v;}
       // }
+      // with coInlineRefIndex and a constant index:
+      // {p:path.arr,
+      //  get:function{return this.p[0];},
+      //  set:function(v){this.p[0]=v;}
+      // }
       BracketExpr:=TJSBracketMemberExpression(FullGetter);
       ParamExpr:=BracketExpr.Name;
 
-      // create "a:ParamExpr"
-      AddVar(TempRefParamName,ParamExpr);
+      SetIndexExpr:=nil;
+      if coInlineRefIndex in Options then
+        SetIndexExpr:=CloneIndexLiteral(ParamExpr);
+      if SetIndexExpr=nil then
+        begin
+        // create "a:ParamExpr"
+        AddVar(TempRefParamName,ParamExpr);
+        BracketExpr.Name:=CreatePrimitiveDotExpr('this.'+TempRefParamName,El);
+        SetIndexExpr:=CreatePrimitiveDotExpr('this.'+TempRefParamName,El);
+        end;
 
       // create GetPathExpr "this.arr"
       GetPathExpr:=BracketExpr.MExpr;
 
       // GetExpr  "this.p[this.a]"
       BracketExpr.MExpr:=CreatePrimitiveDotExpr('this.'+TempRefGetPathName,El);
-      BracketExpr.Name:=CreatePrimitiveDotExpr('this.'+TempRefParamName,El);
       GetExpr:=BracketExpr;
       FullGetter:=nil;
 
@@ -28463,7 +28495,7 @@ begin
       BracketExpr:=TJSBracketMemberExpression(CreateElement(TJSBracketMemberExpression,El));
       SetExpr:=BracketExpr;
       BracketExpr.MExpr:=CreatePrimitiveDotExpr('this.'+TempRefGetPathName,El);
-      BracketExpr.Name:=CreatePrimitiveDotExpr('this.'+TempRefParamName,El);
+      BracketExpr.Name:=SetIndexExpr;
       end
     else if FullGetter.ClassType=TJSCallExpression then
       begin

@@ -91,6 +91,12 @@ type
     procedure TestOptSetShortcuts_IntersectOther_Keep;
     procedure TestOptSetShortcuts_Off;
 
+    // unit optimization: jsinlinerefindex
+    procedure TestOptInlineRefIndex_Const;
+    procedure TestOptInlineRefIndex_Variable_Keep;
+    procedure TestOptInlineRefIndex_COMIntf;
+    procedure TestOptInlineRefIndex_Off;
+
     // Whole Program Optimization - omit not used elements
     procedure TestWPO_OmitLocalVar;
     procedure TestWPO_OmitLocalProc;
@@ -2130,6 +2136,239 @@ begin
     LinesToStr([
     '$mod.b = $mod.i in rtl.createSet(3);',
     '$mod.b = rtl.eqSet(rtl.intersectSet(rtl.createSet($mod.i), $mod.s), {});',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInlineRefIndex_Const;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSInlineRefIndex}',
+  '{$optimization EnumNumbers}',
+  'type',
+  '  TColor = (red,green,blue);',
+  'const',
+  '  Two = 2;',
+  'var',
+  '  a: array of longint;',
+  '  m: array of array of longint;',
+  '  s: array[5..7] of longint;',
+  '  c: array[TColor] of longint;',
+  'procedure Run(var i: longint);',
+  'begin',
+  '  i:=i+1;',
+  'end;',
+  'begin',
+  '  Run(a[0]);',
+  '  Run(a[Two]);',
+  '  Run(m[3][4]);',
+  '  Run(s[6]);',
+  '  Run(c[blue]);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInlineRefIndex_Const',
+    LinesToStr([
+    'this.TColor = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "green",',
+    '  green: 1,',
+    '  "2": "blue",',
+    '  blue: 2',
+    '};',
+    'this.Two = 2;',
+    'this.a = [];',
+    'this.m = [];',
+    'this.s = rtl.arraySetLength(null, 0, 3);',
+    'this.c = rtl.arraySetLength(null, 0, 3);',
+    'this.Run = function (i) {',
+    '  i.set(i.get() + 1);',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Run({',
+    '  p: $mod.a,',
+    '  get: function () {',
+    '      return this.p[0];',
+    '    },',
+    '  set: function (v) {',
+    '      this.p[0] = v;',
+    '    }',
+    '});',
+    '$mod.Run({',
+    '  p: $mod.a,',
+    '  get: function () {',
+    '      return this.p[2];',
+    '    },',
+    '  set: function (v) {',
+    '      this.p[2] = v;',
+    '    }',
+    '});',
+    '$mod.Run({',
+    '  p: $mod.m[3],',
+    '  get: function () {',
+    '      return this.p[4];',
+    '    },',
+    '  set: function (v) {',
+    '      this.p[4] = v;',
+    '    }',
+    '});',
+    '$mod.Run({',
+    '  p: $mod.s,',
+    '  get: function () {',
+    '      return this.p[1];',
+    '    },',
+    '  set: function (v) {',
+    '      this.p[1] = v;',
+    '    }',
+    '});',
+    '$mod.Run({',
+    '  p: $mod.c,',
+    '  get: function () {',
+    '      return this.p[2];',
+    '    },',
+    '  set: function (v) {',
+    '      this.p[2] = v;',
+    '    }',
+    '});',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInlineRefIndex_Variable_Keep;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSInlineRefIndex}',
+  'var',
+  '  a: array of longint;',
+  '  m: array of array of longint;',
+  '  n: longint;',
+  'procedure Run(var i: longint);',
+  'begin',
+  '  i:=i+1;',
+  'end;',
+  'begin',
+  '  Run(a[n]);',
+  '  Run(a[n+1]);',
+  '  Run(m[n][3]);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInlineRefIndex_Variable_Keep',
+    LinesToStr([
+    'this.a = [];',
+    'this.m = [];',
+    'this.n = 0;',
+    'this.Run = function (i) {',
+    '  i.set(i.get() + 1);',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Run({',
+    '  a: $mod.n,',
+    '  p: $mod.a,',
+    '  get: function () {',
+    '      return this.p[this.a];',
+    '    },',
+    '  set: function (v) {',
+    '      this.p[this.a] = v;',
+    '    }',
+    '});',
+    '$mod.Run({',
+    '  a: $mod.n + 1,',
+    '  p: $mod.a,',
+    '  get: function () {',
+    '      return this.p[this.a];',
+    '    },',
+    '  set: function (v) {',
+    '      this.p[this.a] = v;',
+    '    }',
+    '});',
+    '$mod.Run({',
+    '  p: $mod.m[$mod.n],',
+    '  get: function () {',
+    '      return this.p[3];',
+    '    },',
+    '  set: function (v) {',
+    '      this.p[3] = v;',
+    '    }',
+    '});',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInlineRefIndex_COMIntf;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces com}',
+  '{$optimization JSInlineRefIndex}',
+  'type',
+  '  IUnknown = interface',
+  '    function _AddRef: longint;',
+  '    function _Release: longint;',
+  '  end;',
+  'procedure Run(var i: IUnknown);',
+  'begin',
+  'end;',
+  'var',
+  '  a: array of IUnknown;',
+  'begin',
+  '  Run(a[1]);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInlineRefIndex_COMIntf',
+    LinesToStr([
+    'rtl.createInterface(this, "IUnknown", "{D7ADB0E1-758A-322B-BDDF-21CD521DDFA9}", ["_AddRef", "_Release"], null);',
+    'this.Run = function (i) {',
+    '};',
+    'this.a = null;',
+    '']),
+    LinesToStr([
+    '$mod.Run({',
+    '  p: $mod.a,',
+    '  get: function () {',
+    '      return this.p[1];',
+    '    },',
+    '  set: function (v) {',
+    '      rtl.setIntfP(this.p, 1, v);',
+    '    }',
+    '});',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInlineRefIndex_Off;
+begin
+  StartProgram(false);
+  Converter.Options:=Converter.Options+[coInlineRefIndex];
+  Add([
+  '{$optimization JSInlineRefIndex-}',
+  'var',
+  '  a: array of longint;',
+  'procedure Run(var i: longint);',
+  'begin',
+  '  i:=i+1;',
+  'end;',
+  'begin',
+  '  Run(a[0]);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInlineRefIndex_Off',
+    LinesToStr([
+    'this.a = [];',
+    'this.Run = function (i) {',
+    '  i.set(i.get() + 1);',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Run({',
+    '  a: 0,',
+    '  p: $mod.a,',
+    '  get: function () {',
+    '      return this.p[this.a];',
+    '    },',
+    '  set: function (v) {',
+    '      this.p[this.a] = v;',
+    '    }',
+    '});',
     '']));
 end;
 
