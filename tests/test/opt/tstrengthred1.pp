@@ -1,4 +1,5 @@
-{ %OPT=-O3 }
+{ %OPT=-O3 -vo }
+{ %SCANMESSAGES=14002,14003 }
 
 { loop strength reduction: the same multiplication of the loop variable might be
   calculated with different sizes in one loop, so it cannot share one temp. }
@@ -20,6 +21,10 @@ var
   a : array[0..3] of longint;
   b : array[0..3] of int64;
 
+{ whether the strength of these multiplications and array accesses is reduced
+  depends on the CPU, so do not check the remarks }
+{$warn 14002 off}
+{$warn 14003 off}
 procedure testup;
   var
     i : longint;
@@ -70,7 +75,39 @@ procedure checkequal(l1,l2 : int64);
   end;
 
 
-{ a product or an array element that is checked is not replaced by a sum }
+{$warn 14002 on}
+{$warn 14003 on}
+
+
+{ a product or an array element that is not checked is replaced by a sum, last is
+  a parameter so the loops are not unrolled }
+procedure testreduced(last,factor : sizeint);
+  var
+    i : sizeint;
+    p : array[0..3] of sizeint;
+    r : trecs;
+  begin
+    for i:=0 to last do
+      begin
+        p[i and 3]:=i*factor; { @msg=14002 }
+        r[i].w:=i+1; { @msg=14003 }
+      end;
+    if (p[0]<>0) or (p[1]<>7) or (p[2]<>14) or
+      (r[0].w<>1) or (r[1].w<>2) or (r[2].w<>3) then
+      halt(10);
+    for i:=last downto 0 do
+      begin
+        p[i and 3]:=factor*i; { @msg=14002 }
+        r[i].w:=i+4; { @msg=14003 }
+      end;
+    if (p[0]<>0) or (p[1]<>7) or (p[2]<>14) or
+      (r[0].w<>4) or (r[1].w<>5) or (r[2].w<>6) then
+      halt(11);
+  end;
+
+
+{ a product or an array element that is checked is not replaced by a sum, so
+  there must be no remark }
 {$Q+,R+}
 function lastproduct(last,factor : sizeint) : sizeint;
   var
@@ -116,7 +153,9 @@ procedure testchecks;
   end;
 
 
-{ this resulted in an instruction with registers of different sizes on aarch64 }
+{ this resulted in an instruction with registers of different sizes on aarch64,
+  the reduction depends on the CPU as well }
+{$warn 14002 off}
 procedure testand;
   var
     i : longint;
@@ -128,6 +167,7 @@ procedure testand;
         checkequal((i*7) and $ff,b);
       end;
   end;
+{$warn 14002 on}
 
 
 { the other factor is an element of an array that changes in the loop }
@@ -153,9 +193,10 @@ var
 procedure testcut(first,last : longint);
   var
     i,sum : longint;
+    j : sizeint;
   begin
-    for i:=0 to 299 do
-      t[i].v:=i;
+    for j:=0 to 299 do
+      t[j].v:=j; { @msg=14003 }
     sum:=0;
     for i:=first to last do
       sum:=sum*2+t[byte(i)].v;
@@ -169,6 +210,7 @@ begin
   check(1);
   testdown;
   check(3);
+  testreduced(2,7);
   testchecks;
   testand;
   testelement(4);

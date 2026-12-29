@@ -321,6 +321,7 @@ unit optloop;
                 is_loop_invariant(currforloop,taddnode(n).right) then
                 begin
                   changedforloop:=true;
+                  MessagePos(n.fileinfo,opt_r_strength_reduced_mul);
                   { did we use the same expression before already? }
                   if not(findpreviousstrengthreduction(n)) then
                     begin
@@ -407,6 +408,7 @@ unit optloop;
                 then
                 begin
                   changedforloop:=true;
+                  MessagePos(n.fileinfo,opt_r_strength_reduced_vec);
                   { did we use the same expression before already? }
                   if not(findpreviousstrengthreduction(n)) then
                     begin

@@ -3996,7 +3996,7 @@ package_u_ppl_filename=13029_U_PPL filename $1
 #
 # Optimization remarks
 #
-# 14001 is the last used one
+# 14003 is the last used one
 #
 # BeginOfTeX
 % \section{Optimization remarks}
@@ -4011,6 +4011,14 @@ opt_r_folded_int_add_sub_consts=14000_R_Folded the constants of nested integer a
 opt_r_removed_int_conv=14001_R_Removed integer type conversion to $1 and back to $2
 % A conversion of an integer to a larger or equally sized integer type and back
 % to the original type, e.g. \var{longint(int64(l))}, was removed.
+opt_r_strength_reduced_mul=14002_R_Strength reduction: replaced multiplication by the loop variable
+% The multiplication of the loop variable of a for loop by a loop invariant
+% expression was replaced by a temporary variable which is increased or decreased
+% in each iteration.
+opt_r_strength_reduced_vec=14003_R_Strength reduction: replaced array access indexed by the loop variable
+% The access to an array element indexed by the loop variable of a for loop was
+% replaced by a pointer which is increased or decreased in each iteration, so the
+% address of the element does not need to be calculated by a multiplication.
 % \end{description}
 # EndOfTeX
 
