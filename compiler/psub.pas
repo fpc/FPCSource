@@ -1522,8 +1522,11 @@ implementation
       var
         hpi : tcgprocinfo;
       begin
-        { generate code for this procedure }
-        generate_code;
+        { generate code for this procedure; a finally block has been generated together
+          with the routine around it, unless its try statement was unreachable and has
+          been removed }
+        if (procdef.proctypeoption<>potype_exceptfilter) or assigned(tg) then
+          generate_code;
         { process nested procedures }
         hpi:=tcgprocinfo(get_first_nestedproc);
         while assigned(hpi) do
