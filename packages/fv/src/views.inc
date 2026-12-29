@@ -3886,10 +3886,10 @@ BEGIN
            Ni := Focused - Size.Y Else Exit;          { One column left }
          kbPgDn: Ni := Focused + Size.Y * NumCols;    { One page down }
          kbPgUp: Ni := Focused - Size.Y * NumCols;    { One page up }
-         kbHome: Ni := 0;                             { Move to first item }
-         kbEnd: Ni := Range - 1;                      { Move to last item }
-         kbCtrlPgDn: Ni := TopItem + (Size.Y*NumCols)-1;{ Move to bottom }
-         kbCtrlPgUp: Ni := TopItem;                   { Move to top }
+         kbCtrlPgUp: Ni := 0;                         { Move to first item }
+         kbCtrlPgDn: Ni := Range - 1;                 { Move to last item }
+         kbEnd: Ni := TopItem + (Size.Y*NumCols)-1;   { Move to bottom }
+         kbHome: Ni := TopItem;                       { Move to top }
          Else Exit;
        End;
        MoveFocus(Ni);                                 { Move the focus }
