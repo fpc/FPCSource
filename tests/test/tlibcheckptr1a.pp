@@ -13,6 +13,9 @@ uses
 
 function ReadIt(aValue: plongint): longint; cdecl;
 begin
+  { reference counts are changed without a lock otherwise }
+  if not IsMultiThread then
+    exit(-1);
   Result:=aValue^;
 end;
 

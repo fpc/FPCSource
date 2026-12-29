@@ -1803,6 +1803,9 @@ initialization
       runerror(211);
     end;
   SetCThreadManager;
+  { the host can have several threads that the RTL knows nothing of }
+  if IsLibrary then
+    InitMultiThreading;
 finalization
 {$ifdef linux}
   DoneTidEntries;
