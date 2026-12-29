@@ -208,6 +208,29 @@ begin
     end;
 end;
 
+{ the compiler can multiply two Cardinals without a sign }
+function CardinalProduct(A, B: LongWord): Int64;
+begin
+  CardinalProduct := Int64(A) * B;
+end;
+
+procedure CardinalChecks;
+begin
+  Inc(Checks, 2);
+  if CardinalProduct(2147483648, 4294967295) <> 9223372034707292160 then
+    begin
+      WriteLn('wrong product of two Cardinals');
+      Inc(Failures);
+    end;
+  try
+    CardinalProduct(4294967295, 4294967295);
+    WriteLn('no overflow for two Cardinals');
+    Inc(Failures);
+  except
+    on EIntOverflow do;
+  end;
+end;
+
 begin
   SignedChecks(32, Low(LongInt), High(LongInt));
   UnsignedChecks(32, High(LongWord));
@@ -233,5 +256,6 @@ begin
   Check(True, 64, '*', 281474976710656, 281474976710656, 0, True);
   Check(False, 64, '*', 4294967297, 4294967297, 0, True);
   RandomMulChecks;
+  CardinalChecks;
   if Failures <> 0 then Halt(1);
 end.

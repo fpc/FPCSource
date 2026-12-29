@@ -4659,6 +4659,17 @@ const
                     not is_64bit(ttypeconvnode(n).left.resultdef);
         end;
 
+      { the product of two unsigned 32-bit values can be too large for an Int64,
+        which an unsigned multiplication does not notice }
+      function unsigned_product_overflows: boolean;
+        begin
+          result := (cs_check_overflow in localswitches) and
+                    is_signed(resultdef) and
+                    is_u32bitint(ttypeconvnode(left).left.resultdef) and
+                    (((right.nodetype = ordconstn) and (tordconstnode(right).value > high(longint))) or
+                     (is_32to64typeconv(right) and is_u32bitint(ttypeconvnode(right).left.resultdef)));
+        end;
+
       var
         temp: tnode;
         leftoriginallysigned,
@@ -4678,6 +4689,7 @@ const
             { a Currency product is signed: an unsigned widening would make it
               a QWord }
             if (leftoriginallysigned or not is_currency(resultdef)) and
+               not unsigned_product_overflows and
                ((is_32bitordconst(right,canbesignedconst, canbeunsignedconst) and
                  ((leftoriginallysigned and canbesignedconst) or
                   (not leftoriginallysigned and canbeunsignedconst))) or
