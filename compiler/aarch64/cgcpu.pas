@@ -106,7 +106,6 @@ interface
         procedure g_adjust_self_value(list: TAsmList; procdef: tprocdef; ioffset: tcgint);override;
         procedure g_check_for_fpu_exception(list: TAsmList; force, clear, preserve_flags: boolean);override;
         procedure g_local_unwind(list: TAsmList; l: TAsmLabel);override;
-        procedure adjust_exceptfilter_ref(var ref: treference; for_finalization: boolean);override;
         procedure g_profilecode(list: TAsmList);override;
        private
         function save_regs(list: TAsmList; rt: tregistertype; lowsr, highsr: tsuperregister; sub: tsubregister): longint;
@@ -583,6 +582,12 @@ implementation
              RS_Q16,RS_Q17,RS_Q18,RS_Q19,RS_Q20,RS_Q21,RS_Q22,RS_Q23,
              RS_Q24,RS_Q25,RS_Q26,RS_Q27,RS_Q28,RS_Q29,RS_Q30,RS_Q31],
             first_mm_imreg,[]);
+
+        { in a finally block of Win64 the framepointer is a register that is
+          available otherwise }
+        if assigned(current_procinfo) and
+           (current_procinfo.framepointer<>NR_STACK_POINTER_REG) then
+          getcpuregister(current_procinfo.aktproccode,current_procinfo.framepointer);
       end;
 
 
@@ -1945,6 +1950,37 @@ implementation
 
 
     procedure tcgaarch64.g_proc_entry(list: TAsmList; localsize: longint; nostackframe: boolean);
+
+      { ai stands for a calculation with the size of a frame, which was not
+        known when it was generated }
+      procedure set_frame_calculation(code: TAsmList; ai: tai; op: tasmop; src: tregister; size: longint);
+        var
+          calclist: TAsmList;
+        begin
+          calclist:=TAsmList.create;
+          handle_reg_imm12_reg(calclist,op,OS_ADDR,src,size,taicpu(ai).oper[0]^.reg,NR_IP0,false,true);
+          code.insertlistafter(ai,calclist);
+          calclist.free;
+          code.remove(ai);
+          ai.free;
+        end;
+
+      procedure set_filter_framepointers(pi: tprocinfo; framesize: longint);
+        begin
+          pi:=pi.get_first_nestedproc;
+          while assigned(pi) do
+            begin
+              if assigned(tcpuprocinfo(pi).framepointer_ai) then
+                begin
+                  set_frame_calculation(current_asmdata.asmlists[al_procedures],
+                    tcpuprocinfo(pi).framepointer_ai,A_SUB,NR_FP,framesize);
+                  tcpuprocinfo(pi).framepointer_ai:=nil;
+                  set_filter_framepointers(pi,framesize);
+                end;
+              pi:=tprocinfo(pi.next);
+            end;
+        end;
+
       var
         hitem: tlinkedlistitem;
         seh_proc: tai_seh_directive;
@@ -1952,7 +1988,8 @@ implementation
         genloadframeforexcept,
         suppress_endprologue: boolean;
         ref: treference;
-        totalstackframesize: longint;
+        totalstackframesize,
+        i: longint;
       begin
         { on aarch64, we need to store the link register and the generate a frame pointer if the subroutine either
           - receives parameters on the stack
@@ -2005,18 +2042,7 @@ implementation
                       gen_load_frame_for_exceptfilter(list)
                     else
                       genloadframeforexcept:=true;
-                    { On AArch64-Win64, the exceptfilter handler's own temps
-                      are SP-relative (not mapped to parent frame). Allocate
-                      enough stack for all handler temps (calc_stackframe_size)
-                      and also for the handler's outgoing call parameters. }
-                    if target_info.system=system_aarch64_win64 then
-                      begin
-                        localsize:=current_procinfo.calc_stackframe_size;
-                        if Align(current_procinfo.maxpushedparasize,16)>localsize then
-                          localsize:=Align(current_procinfo.maxpushedparasize,16);
-                      end
-                    else
-                      localsize:=current_procinfo.maxpushedparasize;
+                    localsize:=current_procinfo.maxpushedparasize;
                   end;
               end;
 
@@ -2047,10 +2073,6 @@ implementation
                   end;
               end;
 
-            { Store total stack frame size for use by exceptfilter temp access.
-              This is the offset from FP to SP after prolog completes, including
-              saved registers and local variables. }
-            tcpuprocinfo(current_procinfo).total_stackframe_size:=totalstackframesize;
             { By default, we use the frame pointer to access parameters passed via
               the stack and the stack pointer to address local variables and temps
               because
@@ -2086,6 +2108,14 @@ implementation
                 current_procinfo.procdef.localst.SymList.ForEachCall(@FixupOffsets,@totalstackframesize);
                 current_procinfo.procdef.parast.SymList.ForEachCall(@FixupOffsets,@totalstackframesize);
               end;
+            if target_info.system=system_aarch64_win64 then
+              if current_procinfo.procdef.proctypeoption<>potype_exceptfilter then
+                set_filter_framepointers(current_procinfo,totalstackframesize)
+              else
+                for i:=0 to tcpuprocinfo(current_procinfo).unwindframe_ais.count-1 do
+                  { 16: the saved frame pointer and return address }
+                  set_frame_calculation(current_procinfo.aktproccode,
+                    tai(tcpuprocinfo(current_procinfo).unwindframe_ais[i]),A_ADD,NR_SP,totalstackframesize+16);
           end;
 
         if not (pi_has_unwind_info in current_procinfo.flags) then
@@ -2116,7 +2146,14 @@ implementation
         templist.free;
 
         if genloadframeforexcept then
-          gen_load_frame_for_exceptfilter(list);
+          begin
+            gen_load_frame_for_exceptfilter(list);
+            { replaced by set_filter_framepointers }
+            list.concat(tai_regalloc.alloc(current_procinfo.framepointer,nil));
+            tcpuprocinfo(current_procinfo).framepointer_ai:=
+              taicpu.op_reg_reg_reg(A_SUB,current_procinfo.framepointer,NR_FP,NR_IP0);
+            list.concat(tcpuprocinfo(current_procinfo).framepointer_ai);
+          end;
       end;
 
 
@@ -2834,10 +2871,23 @@ implementation
           Since the standard prolog saves FP/LR with "stp fp,lr,[sp,#-16]!",
           SP-at-entry = FP + 16. RtlUnwindEx validates TargetFrame >= EstablisherFrame,
           so passing FP alone fails (FP is 16 bytes below EstablisherFrame).
-          Passing FP+16 satisfies the validation and matches the frame correctly. }
-        reg:=getaddressregister(list);
-        a_op_const_reg_reg(list,OP_ADD,OS_ADDR,16,NR_FRAME_POINTER_REG,reg);
-        a_load_reg_cgpara(list,OS_ADDR,reg,para1);
+          Passing FP+16 satisfies the validation and matches the frame correctly.
+          In a finally block, FP is the one of the routine around it. There the
+          address is calculated from SP and the size of the frame of the block,
+          g_proc_entry inserts it. }
+        if current_procinfo.procdef.proctypeoption<>potype_exceptfilter then
+          begin
+            reg:=getaddressregister(list);
+            a_op_const_reg_reg(list,OP_ADD,OS_ADDR,16,NR_FRAME_POINTER_REG,reg);
+            a_load_reg_cgpara(list,OS_ADDR,reg,para1);
+          end
+        else
+          begin
+            para1.check_simple_location;
+            paramanager.allocparaloc(list,para1.location);
+            list.concat(taicpu.op_reg_reg_reg(A_ADD,para1.location^.register,NR_SP,NR_IP0));
+            tcpuprocinfo(current_procinfo).unwindframe_ais.add(list.last);
+          end;
         { pass target label address }
         para2.check_simple_location;
         if para2.location^.loc in [LOC_CREGISTER,LOC_REGISTER] then
@@ -2857,62 +2907,6 @@ implementation
         g_call(list,'_FPC_local_unwind');
         para2.done;
         para1.done;
-      end;
-
-
-    procedure tcgaarch64.adjust_exceptfilter_ref(var ref: treference; for_finalization: boolean);
-      var
-        stackframe_size: longint;
-      begin
-        { Convert SP-relative temps to FP-relative for exceptfilter on AArch64-Win64.
-          The exceptfilter ($fin$) has its own SP but receives parent's FP as x0
-          and sets its FP (x29) to that value. Temps were allocated with SP-relative
-          offsets in the parent function, so accessing them via SP in the exceptfilter
-          would fail. Convert to FP-relative using the parent's total stack frame size.
-          After parent's prolog: FP points to saved x29/x30, SP = FP - totalstackframesize.
-          A temp at [SP + X] is at [FP - totalstackframesize + X] = [FP + (X - totalstackframesize)].
-
-          This is called from two places:
-          1. ncgbas.pas (temprefnode) - during normal code gen for exceptfilter procs
-             for_finalization=false, current_procinfo IS the exceptfilter
-          2. hlcgobj.pas (finalizetempvariables) - during finalization for parent procs
-             for_finalization=true, current_procinfo is parent with exceptfilter finalize_procinfo }
-        if target_info.system<>system_aarch64_win64 then
-          exit;
-
-        if for_finalization then
-          begin
-            { Finalization context: current_procinfo is the parent,
-              finalize_procinfo is the exceptfilter we're generating finalization for }
-            if not assigned(current_procinfo.finalize_procinfo) then
-              exit;
-            if current_procinfo.finalize_procinfo.procdef.proctypeoption<>potype_exceptfilter then
-              exit;
-            if ref.base<>current_procinfo.framepointer then
-              exit;
-            if current_procinfo.framepointer=NR_FRAME_POINTER_REG then
-              exit;
-            stackframe_size:=tcpuprocinfo(current_procinfo).total_stackframe_size;
-          end
-        else
-          begin
-            { Normal code gen context: current_procinfo IS the exceptfilter.
-              Distinguish parent temps from handler temps using the boundary
-              saved in generate_code_exceptfilters. Parent temps (offset below
-              the boundary) must be converted to FP-relative to access the
-              parent's stack frame. Handler temps (offset at or above the
-              boundary) stay SP-relative in the handler's own stack frame. }
-            if current_procinfo.procdef.proctypeoption<>potype_exceptfilter then
-              exit;
-            if ref.base<>NR_STACK_POINTER_REG then
-              exit;
-            if ref.offset>=tcgprocinfo(current_procinfo.parent).exceptfilter_parent_tempend then
-              exit;
-            stackframe_size:=tcpuprocinfo(current_procinfo.parent).total_stackframe_size;
-          end;
-
-        ref.base:=NR_FRAME_POINTER_REG;
-        dec(ref.offset, stackframe_size);
       end;
 
 

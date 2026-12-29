@@ -586,9 +586,11 @@ interface
         if not(ti_valid in tempflags) then
           internalerror(200108231);
         location:=tempinfo^.location;
-        { Allow CPU-specific adjustment of temp references (e.g., for exceptfilters) }
-        if location.loc=LOC_REFERENCE then
-          cg.adjust_exceptfilter_ref(location.reference,false);
+        { a finally block has another stack pointer than the routine whose temps it uses }
+        if (location.loc in [LOC_REFERENCE,LOC_CREFERENCE]) and
+           (location.reference.base=NR_STACK_POINTER_REG) and
+           (current_procinfo.procdef.proctypeoption=potype_exceptfilter) then
+          location.reference.base:=current_procinfo.framepointer;
         case tempinfo^.location.loc of
           LOC_REFERENCE:
             begin

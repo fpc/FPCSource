@@ -161,7 +161,12 @@ implementation
         hsym   : tparavarsym;
         href   : treference;
       begin
-        if (current_procinfo.procdef.parast.symtablelevel=parentpd.parast.symtablelevel) then
+        currpi:=current_procinfo;
+        { a finally block works in the frame of the routine around it }
+        while (currpi.procdef.proctypeoption=potype_exceptfilter) and
+          (currpi.procdef.parast.symtablelevel>parentpd.parast.symtablelevel) do
+          currpi:=currpi.parent;
+        if (currpi.procdef.parast.symtablelevel=parentpd.parast.symtablelevel) then
           begin
             location_reset(location,LOC_REGISTER,def_cgsize(parentfpvoidpointertype));
             location.register:=current_procinfo.framepointer;
@@ -169,7 +174,6 @@ implementation
         else
           begin
             location_reset(location,LOC_REGISTER,def_cgsize(parentfpvoidpointertype));
-            currpi:=current_procinfo;
             { load framepointer of current proc }
             hsym:=tparavarsym(currpi.procdef.parentfpsym);
             if (currpi.procdef.owner.symtablelevel=parentpd.parast.symtablelevel) and (hsym.localloc.loc in [LOC_REGISTER,LOC_CREGISTER]) then

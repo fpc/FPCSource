@@ -48,7 +48,7 @@ implementation
   uses
     cutils,verbose,
     defutil,
-    aasmdata,cpubase,
+    aasmdata,cpubase,procinfo,
     cgutils,
     cgobj;
 
@@ -59,10 +59,10 @@ implementation
       inherited pass_generate_code;
       { see the comments in tcgaarch64.g_proc_entry }
       if (location.loc in [LOC_REGISTER,LOC_CREGISTER]) and
-         (location.register=NR_STACK_POINTER_REG) then
+         (location.register=current_procinfo.framepointer) then
         if (kind=lpf_forpara) then
           location.register:=NR_FRAME_POINTER_REG
-        else
+        else if (location.register=NR_STACK_POINTER_REG) then
           begin
             { load stack pointer in a different register, as many instructions
               cannot directly work with the stack pointer. The register

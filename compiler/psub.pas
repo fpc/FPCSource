@@ -34,17 +34,7 @@ interface
 
     type
       tcgprocinfo = class(tprocinfo)
-      private type
-        ttempinfo_flags_entry = record
-          tempinfo : ptempinfo;
-          flags : ttempinfoflags;
-        end;
-        ptempinfo_flags_entry = ^ttempinfo_flags_entry;
       private
-        tempinfo_flags_map : TFPList;
-        tempflags_swapped : boolean;
-        procedure swap_tempflags;
-        function store_node_tempflags(var n: tnode; arg: pointer): foreachnoderesult;
         procedure CreateInlineInfo;
         { returns the node which is the start of the user code, this is needed by the dfa }
         function GetUserCode: tnode;
@@ -53,8 +43,6 @@ interface
         procedure setup_tempgen;
         procedure TransformNodeTree;
         procedure convert_captured_syms;
-      protected
-        procedure generate_code_exceptfilters;
       public
         { code for the subroutine as tree }
         code : tnode;
@@ -66,12 +54,6 @@ interface
         init_asmnode    : tasmnode;
         temps_finalized : boolean;
         dfabuilder : TDFABuilder;
-        { Last temp offset of the parent procedure at the time exceptfilter
-          code generation begins. Temps below this boundary belong to the parent
-          and must be adjusted to FP-relative in the handler. Temps at or above
-          this boundary belong to the handler and stay SP-relative.
-          Only used on AArch64-Win64. }
-        exceptfilter_parent_tempend : longint;
 
         destructor  destroy;override;
 
@@ -80,16 +62,12 @@ interface
         procedure printproc(pass:string);
         procedure generate_code;
         procedure generate_code_tree;
-        procedure generate_exceptfilter(nestedpi: tcgprocinfo);
+        procedure generate_exceptfilter(nestedpi: tcgprocinfo); virtual;
         procedure generate_exit_label(list: tasmlist); virtual;
         procedure resetprocdef;
         procedure add_to_symtablestack;
         procedure remove_from_symtablestack;
         procedure parse_body;
-
-        procedure store_tempflags;
-        procedure apply_tempflags;
-        procedure reset_tempflags;
 
         function has_assembler_child : boolean;
         procedure set_eh_info; override;
@@ -711,7 +689,6 @@ implementation
 
      destructor tcgprocinfo.destroy;
        begin
-         TFPList.FreeAndNilDisposing(tempinfo_flags_map,TypeInfo(ttempinfo_flags_entry));
          code.free;
          code := nil;
          inherited destroy;
@@ -1376,134 +1353,6 @@ implementation
       end;
 
 
-    function tcgprocinfo.store_node_tempflags(var n: tnode; arg: pointer): foreachnoderesult;
-      var
-        nodeset : THashSet absolute arg;
-        entry : ptempinfo_flags_entry;
-        i : longint;
-        {hashsetitem: PHashSetItem;}
-      begin
-        result:=fen_true;
-        case n.nodetype of
-          tempcreaten:
-            begin
-              {$ifdef EXTDEBUG}
-              comment(V_Debug,'keeping track of new temp node: '+hexstr(ttempbasenode(n).tempinfo));
-              {$endif EXTDEBUG}
-              nodeset.FindOrAdd(ttempbasenode(n).tempinfo,sizeof(pointer));
-            end;
-          tempdeleten:
-            begin
-              {$ifdef EXTDEBUG}
-              comment(V_Debug,'got temp delete node: '+hexstr(ttempbasenode(n).tempinfo));
-              {$endif EXTDEBUG}
-              { don't remove temp nodes so that outside code can know if some temp
-                was only created in here }
-              (*hashsetitem:=nodeset.find(ttempbasenode(n).tempinfo,sizeof(pointer));
-              if assigned(hashsetitem) then
-                begin
-                  {$ifdef EXTDEBUG}
-                  comment(V_Debug,'no longer keeping track of temp node');
-                  {$endif EXTDEBUG}
-                  writeln('no longer keeping track of temp node');
-                  nodeset.Remove(hashsetitem);
-                end;*)
-            end;
-          temprefn:
-            begin
-              {$ifdef EXTDEBUG}
-              comment(V_Debug,'found temp ref node: '+hexstr(ttempbasenode(n).tempinfo));
-              {$endif EXTDEBUG}
-              if not assigned(nodeset.find(ttempbasenode(n).tempinfo,sizeof(pointer))) then
-                begin
-                  for i:=0 to tempinfo_flags_map.count-1 do
-                    begin
-                      entry:=ptempinfo_flags_entry(tempinfo_flags_map[i]);
-                      {$ifdef EXTDEBUG}
-                      comment(V_Debug,'comparing with tempinfo: '+hexstr(entry^.tempinfo));
-                      {$endif EXTDEBUG}
-                      if entry^.tempinfo=ttempbasenode(n).tempinfo then
-                        begin
-                          {$ifdef EXTDEBUG}
-                          comment(V_Debug,'temp node exists');
-                          {$endif EXTDEBUG}
-                          exit;
-                        end;
-                    end;
-                  {$ifdef EXTDEBUG}
-                  comment(V_Debug,'storing node');
-                  {$endif EXTDEBUG}
-                  new(entry);
-                  entry^.tempinfo:=ttempbasenode(n).tempinfo;
-                  entry^.flags:=ttempinfoaccessor.gettempinfoflags(entry^.tempinfo);
-                  tempinfo_flags_map.add(entry);
-                end
-              else
-                begin
-                  {$ifdef EXTDEBUG}
-                  comment(V_Debug,'ignoring node');
-                  {$endif EXTDEBUG}
-                end;
-            end;
-          else
-            ;
-        end;
-      end;
-
-
-    procedure tcgprocinfo.store_tempflags;
-      var
-        nodeset : THashSet;
-      begin
-        if assigned(tempinfo_flags_map) then
-          internalerror(2020040601);
-        {$ifdef EXTDEBUG}
-        comment(V_Debug,'storing temp nodes of '+procdef.mangledname);
-        {$endif EXTDEBUG}
-        tempinfo_flags_map:=tfplist.create;
-        nodeset:=THashSet.Create(32,false,false);
-        foreachnode(code,@store_node_tempflags,nodeset);
-        nodeset.free;
-        nodeset := nil;
-      end;
-
-
-    procedure tcgprocinfo.swap_tempflags;
-      var
-        entry : ptempinfo_flags_entry;
-        i : longint;
-        tempflags : ttempinfoflags;
-      begin
-        if not assigned(tempinfo_flags_map) then
-          exit;
-        for i:=0 to tempinfo_flags_map.count-1 do
-          begin
-            entry:=ptempinfo_flags_entry(tempinfo_flags_map[i]);
-            tempflags:=ttempinfoaccessor.gettempinfoflags(entry^.tempinfo);
-            ttempinfoaccessor.settempinfoflags(entry^.tempinfo,entry^.flags);
-            entry^.flags:=tempflags;
-          end;
-      end;
-
-
-    procedure tcgprocinfo.apply_tempflags;
-      begin
-        if tempflags_swapped then
-          internalerror(2020040602);
-        swap_tempflags;
-        tempflags_swapped:=true;
-      end;
-
-
-    procedure tcgprocinfo.reset_tempflags;
-      begin
-        if not tempflags_swapped then
-          internalerror(2020040603);
-        swap_tempflags;
-        tempflags_swapped:=false;
-      end;
-
-
 {$ifdef DEBUG_NODE_XML}
     procedure tcgprocinfo.XMLPrintProc(FirstHalf: Boolean);
       var
@@ -1686,36 +1535,6 @@ implementation
         resetprocdef;
       end;
 
-
-    procedure tcgprocinfo.generate_code_exceptfilters;
-      var
-        hpi : tcgprocinfo;
-      begin
-        { On AArch64-Win64, exceptfilter code generation is deferred (after the
-          parent's prolog has been emitted). Record the parent's current lasttemp
-          so that adjust_exceptfilter_ref can distinguish parent temps (which must
-          be converted to FP-relative) from handler temps (which stay SP-relative
-          in the handler's own stack frame). Also discard the TG free list to
-          prevent handler temps from reusing freed parent param/local slots,
-          which would cause collisions with still-live parent data. }
-        if target_info.system=system_aarch64_win64 then
-          begin
-            exceptfilter_parent_tempend:=tg.lasttemp;
-            tg.discard_freelist;
-          end;
-        hpi:=tcgprocinfo(get_first_nestedproc);
-        while assigned(hpi) do
-          begin
-            if (hpi.procdef.proctypeoption=potype_exceptfilter) and
-               assigned(hpi.code) then
-              begin
-                hpi.apply_tempflags;
-                generate_exceptfilter(hpi);
-                hpi.reset_tempflags;
-              end;
-            hpi:=tcgprocinfo(hpi.next);
-          end;
-      end;
 
     { For SEH, the code from 'finally' blocks must be put into a separate procedures,
       which can be called by OS during stack unwind. This resembles nested procedures,
@@ -2172,12 +1991,7 @@ implementation
             cg.set_regalloc_live_range_direction(rad_forward);
 
             if assigned(finalize_procinfo) then
-              begin
-                if target_info.system in [system_aarch64_win64] then
-                  tcgprocinfo(finalize_procinfo).store_tempflags
-                else
-                  generate_exceptfilter(tcgprocinfo(finalize_procinfo));
-              end
+              generate_exceptfilter(tcgprocinfo(finalize_procinfo))
             else if not temps_finalized then
               begin
                 hlcg.gen_finalize_code(templist);
@@ -2409,9 +2223,6 @@ implementation
             finish_eh;
 
             hlcg.record_generated_code_for_procdef(current_procinfo.procdef,aktproccode,aktlocaldata);
-
-            { now generate code for any exception filters (they need the tempgen) }
-            generate_code_exceptfilters;
 
             { only now we can remove the temps }
             if (procdef.proctypeoption<>potype_exceptfilter) then

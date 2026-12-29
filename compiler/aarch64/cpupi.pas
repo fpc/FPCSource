@@ -26,9 +26,10 @@ unit cpupi;
 interface
 
   uses
+    cclasses,
     procinfo,
     psub,
-    aasmdata,aasmbase;
+    aasmdata,aasmbase,aasmtai;
 
   type
     tcpuprocinfo=class(tcgprocinfo)
@@ -37,12 +38,17 @@ interface
       scopecount: longint;
       unwindflags: byte;
     public
-      { Total stack frame size including saved registers (for SEH on AArch64-Win64).
-        This is the offset from FP to SP after the prolog completes. }
-      total_stackframe_size: longint;
+      { variables of the on clauses whose code is being generated }
+      onvars: TFPObjectList;
+      { finally block: stands for the calculation of the framepointer, which needs
+        the size of the frame of the routine around it }
+      framepointer_ai: tai;
+      { finally block: the same for the address behind its own frame, see g_local_unwind }
+      unwindframe_ais: TFPObjectList;
       constructor create(aparent: tprocinfo); override;
       destructor destroy; override;
       procedure set_first_temp_offset; override;
+      procedure generate_exceptfilter(nestedpi: tcgprocinfo); override;
       procedure add_finally_scope(startlabel,endlabel,handler:TAsmSymbol;implicit:Boolean);
       procedure add_except_scope(trylabel,exceptlabel,endlabel,filter:TAsmSymbol);
       procedure dump_scopes(list:tasmlist);
@@ -53,10 +59,10 @@ implementation
   uses
     cutils,
     fmodule,
-    symtable,
+    symconst,symtype,symsym,symtable,
     tgobj,
-    cpubase,
-    aasmtai;
+    node,nbas,nutils,
+    cgbase,cgutils,cpubase,systems;
 
   const
     SCOPE_FINALLY=0;
@@ -76,11 +82,18 @@ implementation
             bigger positive offsets in the instructions
       }
       framepointer:=NR_STACK_POINTER_REG;
+      if target_info.system=system_aarch64_win64 then
+        begin
+          onvars:=TFPObjectList.create(false);
+          unwindframe_ais:=TFPObjectList.create(false);
+        end;
     end;
 
   destructor tcpuprocinfo.destroy;
     begin
       scopes.free;
+      onvars.free;
+      unwindframe_ais.free;
       inherited destroy;
     end;
 
@@ -88,6 +101,84 @@ implementation
     begin
      { leave room for allocated parameters }
      tg.setfirsttemp(align(maxpushedparasize,16));
+    end;
+
+  type
+    { old, new: the register that addresses the frame of the routine }
+    pregister = ^tregister;
+    pframebases = ^tframebases;
+    tframebases = record
+      old,new: tregister;
+    end;
+
+  procedure set_frame_base(p: TObject; arg: pointer);
+    var
+      sym: tabstractnormalvarsym absolute p;
+
+    procedure set_base(var loc: tlocation);
+      begin
+        if (loc.loc in [LOC_REFERENCE,LOC_CREFERENCE]) and
+           (loc.reference.base=pframebases(arg)^.old) then
+          loc.reference.base:=pframebases(arg)^.new;
+      end;
+
+    begin
+      if not(tsym(p).typ in [paravarsym,localvarsym]) then
+        exit;
+      set_base(sym.initialloc);
+      set_base(sym.localloc);
+    end;
+
+  { an assembler block that names the register arg points to as changed }
+  function asm_changes_reg(var n: tnode; arg: pointer): foreachnoderesult;
+    var
+      p: tai;
+    begin
+      result:=fen_false;
+      if (n.nodetype<>asmn) or not assigned(tasmnode(n).p_asm) then
+        exit;
+      p:=tai(tasmnode(n).p_asm.first);
+      while assigned(p) do
+        begin
+          if (p.typ=ait_regalloc) and (tai_regalloc(p).reg=pregister(arg)^) then
+            begin
+              result:=fen_norecurse_true;
+              exit;
+            end;
+          p:=tai(p.next);
+        end;
+    end;
+
+  procedure tcpuprocinfo.generate_exceptfilter(nestedpi: tcgprocinfo);
+
+    procedure set_framepointer(r: tregister);
+      var
+        bases: tframebases;
+      begin
+        bases.old:=framepointer;
+        bases.new:=r;
+        framepointer:=r;
+        procdef.parast.SymList.ForEachCall(@set_frame_base,@bases);
+        procdef.localst.SymList.ForEachCall(@set_frame_base,@bases);
+        onvars.ForEachCall(@set_frame_base,@bases);
+      end;
+
+    var
+      oldframepointer,
+      basereg: tregister;
+    begin
+      { a finally block works in the frame of its routine, but has a stack
+        pointer of its own: a register that its code keeps takes the place of
+        the one of the routine }
+      oldframepointer:=framepointer;
+      basereg:=NR_X19;
+      while (getsupreg(basereg)<RS_X28) and
+        foreachnodestatic(pm_postprocess,nestedpi.code,@asm_changes_reg,@basereg) do
+        setsupreg(basereg,getsupreg(basereg)+1);
+      set_framepointer(basereg);
+      nestedpi.framepointer:=framepointer;
+      inherited generate_exceptfilter(nestedpi);
+      set_framepointer(oldframepointer);
     end;
 
   procedure tcpuprocinfo.add_finally_scope(startlabel,endlabel,handler:TAsmSymbol;implicit:Boolean);

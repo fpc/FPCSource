@@ -114,6 +114,7 @@ procedure taarch64onnode.pass_generate_code;
         exceptvarsym.localloc.size:=OS_ADDR;
         tg.GetLocal(current_asmdata.CurrAsmList,sizeof(pint),voidpointertype,exceptvarsym.localloc.reference);
         cg.a_load_reg_ref(current_asmdata.CurrAsmList,OS_ADDR,OS_ADDR,NR_FUNCTION_RESULT_REG,exceptvarsym.localloc.reference);
+        tcpuprocinfo(current_procinfo).onvars.add(exceptvarsym);
       end;
     cg.a_reg_dealloc(current_asmdata.CurrAsmList,NR_FUNCTION_RESULT_REG);
 
@@ -123,6 +124,7 @@ procedure taarch64onnode.pass_generate_code;
     { deallocate exception symbol }
     if assigned(exceptvarsym) then
       begin
+        tcpuprocinfo(current_procinfo).onvars.remove(exceptvarsym);
         tg.UngetLocal(current_asmdata.CurrAsmList,exceptvarsym.localloc.reference);
         exceptvarsym.localloc.loc:=LOC_INVALID;
       end;
@@ -333,9 +335,9 @@ procedure taarch64tryfinallynode.pass_generate_code;
       oldflowcontrol:=oldflowcontrol+(flowcontrol*[fc_exit,fc_break,fc_continue]);
 
     flowcontrol:=[fc_inflowcontrol];
-    { store the tempflags so that we can generate the finally handler later on }
+    { generate finally code as a separate procedure }
     if not implicitframe then
-      finalizepi.store_tempflags;
+      tcgprocinfo(current_procinfo).generate_exceptfilter(finalizepi);
     { right is a call to finalizer procedure }
     secondpass(right);
 

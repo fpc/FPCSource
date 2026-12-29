@@ -472,13 +472,6 @@ unit cgobj;
           procedure maybe_check_for_fpu_exception(list: TAsmList);
           procedure maybe_check_for_fpu_compare_exception(list: TAsmList);
 
-          { Called to adjust references in exceptfilter handlers. Override
-            in CPU-specific code generator for platforms that need special handling
-            (e.g., AArch64-Win64 where SP-relative references must be converted to FP-relative).
-            Set for_finalization=true when called during finalization of parent's temps
-            for an exceptfilter (current_procinfo is parent, finalize_procinfo is exceptfilter). }
-          procedure adjust_exceptfilter_ref(var ref: treference; for_finalization: boolean); virtual;
-
          protected
           function g_indirect_sym_load(list:TAsmList;const symname: string; const flags: tindsymflags): tregister;virtual;
        end;
@@ -3143,11 +3136,6 @@ implementation
         g_check_for_fpu_exception(list,false,true,true);
       end;
 
-
-    procedure tcg.adjust_exceptfilter_ref(var ref: treference; for_finalization: boolean);
-      begin
-        { empty by default, override in CPU-specific code generator }
-      end;
 
 {*****************************************************************************
                                     TCG64
