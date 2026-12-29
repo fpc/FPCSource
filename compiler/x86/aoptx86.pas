@@ -14775,7 +14775,9 @@ unit aoptx86;
                         { Make sure the MOV doesn't use the other register }
                         not RegInOp(SourceReg, taicpu(hp1).oper[0]^) and
                         { And make sure the source register is not used afterwards }
-                        not RegInUsedRegs(SourceReg, UsedRegs) then
+                        not RegInUsedRegs(SourceReg, UsedRegs) and
+                        { ...or before the TEST }
+                        not RegUsedBetween(SourceReg, hp2, p) then
                         begin
                           DebugMsg(SPeepholeOptimization + 'OpTest2OpTest (register swap) done', hp2);
 
