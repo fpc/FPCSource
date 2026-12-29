@@ -930,8 +930,97 @@ implementation
 
 
   function TRVCpuAsmOptimizer.OptPass1SxxI(var p: tai): boolean;
+
+    { hp1 is the next instruction that uses the target of p, it reads it as its
+      first operand and is the last one to do so; the source of p is unchanged there }
+    function GetOnlyUse(out hp1: tai; const ops: array of TAsmOp): boolean;
+      begin
+        result:=GetNextInstructionUsingReg(p,hp1,taicpu(p).oper[0]^.reg) and
+          MatchInstruction(hp1,ops) and
+          (taicpu(hp1).ops=3) and
+          MatchOperand(taicpu(p).oper[0]^,taicpu(hp1).oper[1]^) and
+          (taicpu(hp1).oper[2]^.typ=top_const) and
+          (MatchOperand(taicpu(p).oper[0]^,taicpu(hp1).oper[0]^) or
+           RegEndOfLife(taicpu(p).oper[0]^.reg,taicpu(hp1))) and
+          not(RegModifiedBetween(taicpu(p).oper[1]^.reg,p,hp1));
+      end;
+
+    var
+      hp1: tai;
+{$ifdef riscv64}
+      hp2: tai;
+{$endif riscv64}
     begin
       result:=false;
+      {
+        Changes
+          srli x, y, #a
+          srli z, x, #b
+          dealloc x
+        To
+          srli z, y, #a+b
+      }
+      if MatchInstruction(p,A_SRLI) and
+         GetOnlyUse(hp1,[A_SRLI]) and
+         (taicpu(p).oper[2]^.val+taicpu(hp1).oper[2]^.val<sizeof(aint)*8) then
+        begin
+          AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+          taicpu(hp1).loadreg(1,taicpu(p).oper[1]^.reg);
+          taicpu(hp1).loadconst(2,taicpu(p).oper[2]^.val+taicpu(hp1).oper[2]^.val);
+          DebugMsg('Peephole SrliSrli2Srli performed',hp1);
+          RemoveInstr(p);
+          exit(true);
+        end;
+{$ifdef riscv64}
+      if MatchInstruction(p,A_SLLI) and
+         (taicpu(p).oper[2]^.val=32) and
+         GetOnlyUse(hp1,[A_SRLI]) then
+        begin
+          {
+            Changes
+              slli x, y, #32
+              srli z, x, #32+a
+              dealloc x
+            To
+              srliw z, y, #a
+          }
+          if taicpu(hp1).oper[2]^.val>32 then
+            begin
+              AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp1,UsedRegs);
+              taicpu(hp1).opcode:=A_SRLIW;
+              taicpu(hp1).loadreg(1,taicpu(p).oper[1]^.reg);
+              taicpu(hp1).loadconst(2,taicpu(hp1).oper[2]^.val-32);
+              DebugMsg('Peephole SlliSrli2Srliw performed',hp1);
+              RemoveInstr(p);
+              exit(true);
+            end;
+          {
+            Changes
+              slli x, y, #32
+              srli x, x, #32
+              addiw/slliw/srliw/sraiw z, x, #a
+              dealloc x
+            To
+              addiw/slliw/srliw/sraiw z, y, #a
+          }
+          if (taicpu(hp1).oper[2]^.val=32) and
+             MatchOperand(taicpu(p).oper[0]^,taicpu(hp1).oper[0]^) and
+             GetNextInstructionUsingReg(hp1,hp2,taicpu(p).oper[0]^.reg) and
+             MatchInstruction(hp2,[A_ADDIW,A_SLLIW,A_SRLIW,A_SRAIW]) and
+             MatchOperand(taicpu(p).oper[0]^,taicpu(hp2).oper[1]^) and
+             (MatchOperand(taicpu(p).oper[0]^,taicpu(hp2).oper[0]^) or
+              RegEndOfLife(taicpu(p).oper[0]^.reg,taicpu(hp2))) and
+             not(RegModifiedBetween(taicpu(p).oper[1]^.reg,hp1,hp2)) then
+            begin
+              AllocRegBetween(taicpu(p).oper[1]^.reg,p,hp2,UsedRegs);
+              taicpu(hp2).loadreg(1,taicpu(p).oper[1]^.reg);
+              DebugMsg('Peephole SlliSrliOpW2OpW performed',hp2);
+              RemoveInstr(hp1);
+              RemoveInstr(p);
+              exit(true);
+            end;
+        end;
+{$endif riscv64}
       if (taicpu(p).oper[2]^.val=0) and
         MatchOperand(taicpu(p).oper[0]^,taicpu(p).oper[1]^) then
         begin

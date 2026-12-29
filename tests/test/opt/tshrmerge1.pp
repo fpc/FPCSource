@@ -113,8 +113,77 @@ begin
   result := result shr 31;
 end;
 
+{ the low half of a 64-bit value: its zero extension meets a shift or a 32-bit operation }
+type
+  trec = record
+    v: longword;
+  end;
+
+function x23(a: int64): longword; noinline;
+begin
+  result := longword(a) shr 23;
+end;
+
+function xadd(a: int64): longint; noinline;
+begin
+  result := longint(longword(a)) + 5;
+end;
+
+function xsar(a: int64): longint; noinline;
+begin
+  result := sarlongint(longint(longword(a)), 4);
+end;
+
+function xshl(a: int64): longword; noinline;
+begin
+  result := longword(a) shl 3;
+end;
+
+function xrec(a: trec): longword; noinline;
+begin
+  result := (a.v shr 31) + (a.v shr 7) + (a.v and 15);
+end;
+
+{ the value is needed behind the operation, too }
+function xboth(a: int64): int64; noinline;
+var
+  w: longword;
+begin
+  w := longword(a);
+  result := int64(w) + longint(w + 1);
+end;
+
+function q32_5(a: qword): qword; noinline;
+begin
+  result := a shr 32;
+  result := result shr 5;
+end;
+
+function q40_20(a: qword): qword; noinline;
+var
+  t: qword;
+begin
+  t := a shr 40;
+  result := t shr 20;
+  result := result + t;
+end;
+
+const
+  x = int64($F123456789ABCDEF);
+var
+  r: trec;
+
 begin
   errors := 0;
+  r.v := $89ABCDEF;
+  check(x23(x), $89ABCDEF shr 23, 'x23');
+  check(qword(int64(xadd(x))), qword(int64(longint($89ABCDEF) + 5)), 'xadd');
+  check(qword(int64(xsar(x))), qword(int64(longint($F89ABCDE))), 'xsar');
+  check(xshl(x), $4D5E6F78, 'xshl');
+  check(xrec(r), 1 + ($89ABCDEF shr 7) + 15, 'xrec');
+  check(qword(xboth(x)), qword(int64($89ABCDEF) + longint($89ABCDF0)), 'xboth');
+  check(q32_5(qword(x)), $F1234567 shr 5, 'q32_5');
+  check(q40_20(qword(x)), ($F12345 shr 20) + $F12345, 'q40_20');
   check(d16_16($12345678), 0, 'longword 16+16');
   check(d20_20($12345678), 0, 'longword 20+20');
   check(d16_15($92345678), 1, 'longword 16+15');
