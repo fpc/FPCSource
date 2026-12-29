@@ -51,6 +51,41 @@ begin
   Move(aValue,Result,SizeOf(Result));
 end;
 
+function AddZero(const aValue: double): double;
+begin
+  Result:=aValue+0.0;
+end;
+
+function ZeroAdd(const aValue: double): double;
+begin
+  Result:=0.0+aValue;
+end;
+
+function SubZero(const aValue: double): double;
+begin
+  Result:=aValue-0.0;
+end;
+
+function SubNegZero(const aValue: double): double;
+begin
+  Result:=aValue-(-0.0);
+end;
+
+function ZeroSub(const aValue: double): double;
+begin
+  Result:=0.0-aValue;
+end;
+
+function MulZero(const aValue: double): double;
+begin
+  Result:=aValue*0.0;
+end;
+
+function ZeroMul(const aValue: double): double;
+begin
+  Result:=0.0*aValue;
+end;
+
 begin
 {$ifdef cpui386}
   if not(has_sse2_support) then
@@ -86,5 +121,14 @@ begin
     halt(11);
   if SingleBits(s[3])<>0 then
     halt(12);
+  { these are only the other operand or 0.0 with fast math }
+  if (Bits(AddZero(d[3]))<>0) or (Bits(ZeroAdd(d[3]))<>0) then
+    halt(13);
+  if (Bits(SubZero(d[3]))<>NegZeroBits) or (Bits(SubNegZero(d[3]))<>0) then
+    halt(14);
+  if Bits(ZeroSub(d[2]))<>0 then
+    halt(15);
+  if (Bits(MulZero(-3.0))<>NegZeroBits) or (Bits(ZeroMul(-3.0))<>NegZeroBits) then
+    halt(16);
   writeln('ok');
 end.

@@ -1284,17 +1284,14 @@ const
               begin
                 if lt=realconstn then
                   begin
-                    if (trealconstnode(left).value_real=0) and (nodetype in [addn,muln,subn,slashn]) then
+                    if (cs_opt_fastmath in current_settings.optimizerswitches) and
+                      (trealconstnode(left).value_real=0) and (nodetype in [addn,muln,subn,slashn]) then
                       begin
                         case nodetype of
                           addn:
                             begin
-                              { -0.0+(+0.0)=+0.0 so we cannot carry out this optimization if no fastmath is passed }
-                              if not(cs_opt_fastmath in current_settings.optimizerswitches) then
-                                begin
-                                  result:=PruneKeepRight();
-                                  exit;
-                                end;
+                              result:=PruneKeepRight();
+                              exit;
                             end;
                           slashn,
                           muln:
@@ -1329,7 +1326,8 @@ const
                   end
                 else if rt=realconstn then
                   begin
-                    if (trealconstnode(right).value_real=0) and (nodetype in [addn,muln,subn]) then
+                    if (cs_opt_fastmath in current_settings.optimizerswitches) and
+                      (trealconstnode(right).value_real=0) and (nodetype in [addn,muln,subn]) then
                       begin
                         case nodetype of
                           subn,
