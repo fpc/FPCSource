@@ -511,8 +511,7 @@ end;
 
 function AnsiStrLastChar(P: PAnsiChar): PAnsiChar;
 begin
-  result:=StrEnd(P);
-  Dec(Result);
+  result:={$IFDEF FPC_DOTTEDUNITS}System.{$ENDIF}SysUtils.AnsiStrLastChar(P);
 end;
 
 function AnsiStrLComp(S1, S2: PAnsiChar; MaxLen: Cardinal): Integer;

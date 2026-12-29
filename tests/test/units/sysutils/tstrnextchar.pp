@@ -23,6 +23,12 @@ begin
   Check('end', '', 0);
   if StrNextChar(PAnsiChar(nil)) <> nil then
     Halt(2);
+  { an empty text has no last character }
+  if Assigned(AnsiLastChar(AnsiString(''))) or Assigned(AnsiLastChar(UnicodeString(''))) or
+     Assigned(AnsiStrLastChar(nil)) or Assigned(AnsiStrLastChar(#0)) then
+    Halt(3);
+  if (AnsiLastChar(AnsiString('ab'))^ <> 'b') or (AnsiLastChar(UnicodeString('ab'))^ <> 'b') then
+    Halt(4);
 {$ifdef unix}
   if DefaultSystemCodePage = CP_UTF8 then
   begin

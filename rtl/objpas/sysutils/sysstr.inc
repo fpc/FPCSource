@@ -524,24 +524,25 @@ end;
 function AnsiLastChar(const S: AnsiString): PAnsiChar;
 
 begin
-  //!! No multibyte yet, so we return the last one.
-  result:=StrEnd(PAnsiChar(pointer(S)));  // strend checks for nil
-  Dec(Result);
+  result:=AnsiStrLastChar(PAnsiChar(pointer(S)));
 end ;
 
 function AnsiLastChar(const S: UnicodeString): PWideChar;
 
 begin
   //!! No multibyte yet, so we return the last one.
-  result:=StrEnd(PWideChar(Pointer(S)));  // strend checks for nil
-  Dec(Result);
+  result:=PWideChar(Pointer(S));
+  if (Result=nil) or (Result^=#0) then
+    Exit(nil);
+  Result:=StrEnd(Result)-1;
 end ;
 
 function AnsiStrLastChar(Str: PAnsiChar): PAnsiChar;
 begin
   //!! No multibyte yet, so we return the last one.
-  result:=StrEnd(Str);
-  Dec(Result);
+  if (Str=nil) or (Str^=#0) then
+    Exit(nil);
+  Result:=StrEnd(Str)-1;
 end ;
 
 
