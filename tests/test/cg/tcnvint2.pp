@@ -55,6 +55,11 @@ var
 
 {$ifndef tp}
    { the right operand has a side effect, so it is evaluated by a jump }
+   function getlongbool(l : longbool) : longbool;
+   begin
+     getlongbool := l;
+   end;
+
    function getqwordbool(q : qwordbool) : qwordbool;
      begin
        inc(calls);
@@ -235,6 +240,12 @@ begin
  fromint64 := int64(boolean64(not q1 or getboolean64(false)));
  Test('Value should be 0...',fromint64=0);
 {$endif}
+ fromint64 := longint(byte(getlongbool(true)));
+ Test('Value should be 255...',fromint64=255);
+ fromint64 := byte(getlongbool(true))+1;
+ Test('Value should be 256...',fromint64=256);
+ fromint64 := longint(word(getlongbool(true)));
+ Test('Value should be 65535...',fromint64=65535);
   if failed then
    begin
      Writeln('Some tests failed!');
