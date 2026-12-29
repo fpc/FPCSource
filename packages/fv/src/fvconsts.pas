@@ -265,6 +265,9 @@ const
   { fvclip Unit }
   cmPasteText   = 77;    {bracketed paste, osc52 paste}
 
+  { for Editor }
+  cmSelectAll   = 78;    { Select all text command }
+
   { StdDlg Unit   800 - ? }
   cmFileOpen    = 800;   { Returned from TFileDialog when Open pressed }
   cmFileReplace = 801;   { Returned from TFileDialog when Replace pressed }

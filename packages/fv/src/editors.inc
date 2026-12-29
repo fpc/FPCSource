@@ -568,9 +568,7 @@ CONST
   sfSearchFailed = NotFoundValue;
 
   { Arrays that hold all the command keys and options. }
-  { Editor command constants for new features. }
-  cmSelectAll   = 250;
-  FirstKeys : array[0..46 * 2] of Word = (46, Ord (^A),    cmSelectAll,
+  FirstKeys : array[0..46 * 2] of Word = (46, Ord (^A),    cmWordLeft,
                                               Ord (^B),    cmReformPara,
                                               Ord (^C),    cmPageDown,
                                               Ord (^D),    cmCharRight,
@@ -654,7 +652,7 @@ CONST
   { MARK   - Stop. } { Added cmJumpMark# to allow place marking.       }
   { INDENT - Stop. } { Moved IndentMode here from Firstkeys.           }
 
-  BlockKeys : array[0..20 * 2] of Word = (20, Ord ('0'), cmSetMark0,
+  BlockKeys : array[0..21 * 2] of Word = (21, Ord ('0'), cmSetMark0,
                                               Ord ('1'), cmSetMark1,
                                               Ord ('2'), cmSetMark2,
                                               Ord ('3'), cmSetMark3,
@@ -664,6 +662,7 @@ CONST
                                               Ord ('7'), cmSetMark7,
                                               Ord ('8'), cmSetMark8,
                                               Ord ('9'), cmSetMark9,
+                                              Ord ('A'), cmSelectAll,
                                               Ord ('B'), cmStartSelect,
                                               Ord ('C'), cmPaste,
                                               Ord ('D'), cmSave,
