@@ -45,6 +45,7 @@ type
     function WaitDone(aTimeoutMS: Integer): Boolean;
     procedure Poke;
     procedure CheckStops(const aMsg: String);
+    procedure CheckFreeWithSilentClient(aThreadMode: TThreadMode);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -55,6 +56,8 @@ type
     procedure TestStopFromHandler;
     procedure TestStopFromHandlerIdleTimeout;
     procedure TestRestartSamePort;
+    procedure TestFreeWithSilentClientThreaded;
+    procedure TestFreeWithSilentClientThreadPool;
   end;
 
 implementation
@@ -262,6 +265,30 @@ begin
 end;
 
 
+// Free the server while a client is connected that sends nothing
+procedure TTestHTTPServerStop.CheckFreeWithSilentClient(aThreadMode: TThreadMode);
+
+var
+  lClient: TInetSocket;
+  lStart: QWord;
+
+begin
+  StartServer(0, aThreadMode);
+  FThread.Server.RequestReadTimeout:=2*StopTimeoutMS;
+  lClient:=TInetSocket.Create('127.0.0.1', FPort, 1000);
+  try
+    Sleep(300); // time for the server to accept the connection and wait for data
+    FThread.Server.Active:=False;
+    CheckStops('silent client');
+    lStart:=GetTickCount64;
+    FreeAndNil(FThread);
+    AssertTrue('the server is freed within '+IntToStr(StopTimeoutMS)+' ms', GetTickCount64-lStart<StopTimeoutMS);
+  finally
+    lClient.Free;
+  end;
+end;
+
+
 procedure TTestHTTPServerStop.TestStopBlockingAccept;
 
 begin
@@ -317,6 +344,20 @@ begin
   StartServer(0, tmNone);
   FThread.Server.Active:=False;
   CheckStops('second run on the same port');
+end;
+
+
+procedure TTestHTTPServerStop.TestFreeWithSilentClientThreaded;
+
+begin
+  CheckFreeWithSilentClient(tmThread);
+end;
+
+
+procedure TTestHTTPServerStop.TestFreeWithSilentClientThreadPool;
+
+begin
+  CheckFreeWithSilentClient(tmThreadPool);
 end;
 
 

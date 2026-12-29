@@ -966,8 +966,9 @@ procedure TFPHTTPServerConnectionListHandler.CloseConnectionSocket(aConnection: 
 begin
   if Not aConnection.IsUpgraded then
     begin
-    {$IFDEF FPC_DOTTEDUNITS}System.Net.{$ENDIF}Sockets.CloseSocket(aConnection.Socket.Handle);
     aConnection.FKeepAlive:=False; // to exit the keep-alive loop for hanging sockets
+    // Ends a blocked read; the socket is closed when the connection is freed
+    aConnection.Socket.WakeBlockedRead;
     end;
 end;
 
