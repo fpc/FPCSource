@@ -383,10 +383,13 @@ unit optloop;
                  { fpc usually creates a type cast to access an array }
                  ((tvecnode(n).right.nodetype=typeconvn) and
                   ttypeconvnode(tvecnode(n).right).left.isequal(currforloop.left) and
-                  { an explicit cast can cut the variable or change its sign }
+                  { an explicit cast can cut the variable or change its sign, the latter does not
+                    matter if all indexes of the array are values of the variable }
                   ((tvecnode(n).right.resultdef.size>=sizesinttype.size) or
                    ((tvecnode(n).right.resultdef.size=currforloop.left.resultdef.size) and
-                    (is_signed(tvecnode(n).right.resultdef)=is_signed(currforloop.left.resultdef))) or
+                    ((is_signed(tvecnode(n).right.resultdef)=is_signed(currforloop.left.resultdef)) or
+                     (is_integer(tvecnode(n).right.resultdef) and
+                      is_in_limit(tvecnode(n).right.resultdef,currforloop.left.resultdef)))) or
                    ((tvecnode(n).right.resultdef.size>currforloop.left.resultdef.size) and
                     (is_signed(tvecnode(n).right.resultdef) or not(is_signed(currforloop.left.resultdef)))))
                  )
@@ -435,9 +438,14 @@ unit optloop;
                       addstatement(initcodestatements,tempnode);
 
                       startvaltemp:=maybereplacewithtemp(currforloop.right,initcode,initcodestatements,currforloop.right.resultdef.size,true);
-                      nn:=caddrnode.create(
-                          cvecnode.create(tvecnode(n).left.getcopy,ctypeconvnode.create_internal(currforloop.right.getcopy,tvecnode(n).right.resultdef))
-                        );
+                      { the loop might start outside of the array, so extend the starting value
+                        according to its own sign and not according to the one of the index }
+                      nn:=currforloop.right.getcopy;
+                      if is_integer(tvecnode(n).right.resultdef) and (tvecnode(n).right.resultdef.size<sizesinttype.size) then
+                        nn:=ctypeconvnode.create_internal(nn,sizesinttype)
+                      else
+                        nn:=ctypeconvnode.create_internal(nn,tvecnode(n).right.resultdef);
+                      nn:=caddrnode.create(cvecnode.create(tvecnode(n).left.getcopy,nn));
                       { If the calculation is not performed at the end
                         it is needed to adjust the starting value }
                       if not docalcatend then

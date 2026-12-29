@@ -193,15 +193,34 @@ var
 procedure testcut(first,last : longint);
   var
     i,sum : longint;
-    j : sizeint;
   begin
-    for j:=0 to 299 do
-      t[j].v:=j; { @msg=14003 }
+    for i:=0 to 299 do
+      t[i].v:=i; { @msg=14003 }
     sum:=0;
     for i:=first to last do
       sum:=sum*2+t[byte(i)].v;
     if sum<>3053 then
       halt(7);
+  end;
+
+
+{ the loops start or end outside of the array, uses the values set by testcut }
+procedure testoutside(first,last : longint);
+  var
+    i,sum : longint;
+  begin
+    sum:=0;
+    for i:=first to last do
+      if i>=0 then
+        sum:=sum+t[i].v; { @msg=14003 }
+    for i:=-3 to last do
+      if i>=0 then
+        sum:=sum+t[i].v; { @msg=14003 }
+    for i:=last+298 downto first do
+      if (i>=0) and (i<=299) then
+        sum:=sum+t[i].v; { @msg=14003 }
+    if sum<>44870 then
+      halt(12);
   end;
 
 
@@ -215,5 +234,6 @@ begin
   testand;
   testelement(4);
   testcut(254,257);
+  testoutside(-3,4);
   writeln('ok');
 end.
