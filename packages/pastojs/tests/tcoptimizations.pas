@@ -105,6 +105,15 @@ type
     procedure TestOptFoldConstants_Float_Keep;
     procedure TestOptFoldConstants_Checks;
     procedure TestOptFoldConstants_Off;
+    procedure TestOptDirectReturn;
+    procedure TestOptDirectReturn_Method;
+    procedure TestOptDirectReturn_Unit;
+    procedure TestOptDirectReturn_Array;
+    procedure TestOptDirectReturn_Keep;
+    procedure TestOptDirectReturn_Record_Keep;
+    procedure TestOptDirectReturn_Asm_Keep;
+    procedure TestOptDirectReturn_Format_Keep;
+    procedure TestOptDirectReturn_Off;
 
     // Whole Program Optimization - omit not used elements
     procedure TestWPO_OmitLocalVar;
@@ -2590,6 +2599,415 @@ begin
     LinesToStr([
     '$mod.i = (2 * 3) + 7;',
     '$mod.s = "foo" + "bar";',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptDirectReturn;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSDirectReturn}',
+  'function Add(a,b: longint): longint;',
+  'begin',
+  '  Result:=a+b;',
+  'end;',
+  'function Fact(n: longint): longint;',
+  'begin',
+  '  if n<2 then exit(1);',
+  '  Fact:=n*Fact(n-1);',
+  'end;',
+  'function Twice(n: longint): longint;',
+  'var i: longint;',
+  '  function Inner(m: longint): longint;',
+  '  begin',
+  '    Result:=m*2;',
+  '  end;',
+  'begin',
+  '  i:=Inner(n);',
+  '  Result:=i;',
+  'end;',
+  'begin',
+  '  Add(1,2);',
+  '  Fact(3);',
+  '  Twice(4);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptDirectReturn',
+    LinesToStr([
+    'this.Add = function (a, b) {',
+    '  return a + b;',
+    '};',
+    'this.Fact = function (n) {',
+    '  if (n < 2) return 1;',
+    '  return n * $mod.Fact(n - 1);',
+    '};',
+    'this.Twice = function (n) {',
+    '  var i = 0;',
+    '  function Inner(m) {',
+    '    return m * 2;',
+    '  };',
+    '  i = Inner(n);',
+    '  return i;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Add(1, 2);',
+    '$mod.Fact(3);',
+    '$mod.Twice(4);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptDirectReturn_Method;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSDirectReturn}',
+  'type',
+  '  TObject = class',
+  '    F: longint;',
+  '    function GetF: longint;',
+  '    function ReadF: longint;',
+  '  end;',
+  'function TObject.GetF: longint;',
+  'begin',
+  '  Result:=F;',
+  'end;',
+  'function TObject.ReadF: longint;',
+  'begin',
+  '  F:=Result;',
+  '  Result:=F;',
+  'end;',
+  'var o: TObject;',
+  'begin',
+  '  o.GetF;',
+  '  o.ReadF;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptDirectReturn_Method',
+    LinesToStr([
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '    this.F = 0;',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  this.GetF = function () {',
+    '    return this.F;',
+    '  };',
+    '  this.ReadF = function () {',
+    '    var Result = 0;',
+    '    this.F = Result;',
+    '    Result = this.F;',
+    '    return Result;',
+    '  };',
+    '});',
+    'this.o = null;',
+    '']),
+    LinesToStr([
+    '$mod.o.GetF();',
+    '$mod.o.ReadF();',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptDirectReturn_Unit;
+begin
+  StartUnit(false);
+  Add([
+  '{$optimization JSDirectReturn}',
+  'interface',
+  'function Add(a,b: longint): longint;',
+  'implementation',
+  'function Add(a,b: longint): longint;',
+  'begin',
+  '  Result:=a+b;',
+  'end;',
+  '']);
+  ConvertUnit;
+  CheckSource('TestOptDirectReturn_Unit',
+    LinesToStr([
+    'this.Add = function (a, b) {',
+    '  return a + b;',
+    '};',
+    '']),
+    '');
+end;
+
+procedure TTestOptimizations.TestOptDirectReturn_Array;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSDirectReturn}',
+  'type',
+  '  TDyn = array of longint;',
+  '  TStat = array[0..1] of longint;',
+  '  TEnum = (a,b);',
+  '  TSet = set of TEnum;',
+  'var',
+  '  d: TDyn;',
+  '  t: TStat;',
+  '  s: TSet;',
+  'function GetDyn: TDyn;',
+  'begin',
+  '  Result:=d;',
+  'end;',
+  'function GetStat: TStat;',
+  'begin',
+  '  Result:=t;',
+  'end;',
+  'function GetSet: TSet;',
+  'begin',
+  '  Result:=s;',
+  'end;',
+  'begin',
+  '  GetDyn;',
+  '  GetStat;',
+  '  GetSet;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptDirectReturn_Array',
+    LinesToStr([
+    'this.TEnum = {',
+    '  "0": "a",',
+    '  a: 0,',
+    '  "1": "b",',
+    '  b: 1',
+    '};',
+    'this.d = [];',
+    'this.t = rtl.arraySetLength(null, 0, 2);',
+    'this.s = {};',
+    'this.GetDyn = function () {',
+    '  return rtl.arrayRef($mod.d);',
+    '};',
+    'this.GetStat = function () {',
+    '  return $mod.t.slice(0);',
+    '};',
+    'this.GetSet = function () {',
+    '  return rtl.refSet($mod.s);',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.GetDyn();',
+    '$mod.GetStat();',
+    '$mod.GetSet();',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptDirectReturn_Keep;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSDirectReturn}',
+  '{$COperators on}',
+  'function PlainExit(n: longint): longint;',
+  'begin',
+  '  if n=0 then exit;',
+  '  Result:=n;',
+  'end;',
+  'function ReadBefore(n: longint): longint;',
+  'begin',
+  '  if n=Result then n:=3;',
+  '  Result:=n;',
+  'end;',
+  'function Compound(n: longint): longint;',
+  'begin',
+  '  Result+=n;',
+  'end;',
+  'function Nested(n: longint): longint;',
+  '  procedure Sub;',
+  '  begin',
+  '    n:=Result;',
+  '  end;',
+  'begin',
+  '  Sub;',
+  '  Result:=n;',
+  'end;',
+  'function InTry(n: longint): longint;',
+  'begin',
+  '  try',
+  '    Result:=n;',
+  '  finally',
+  '    n:=2;',
+  '  end;',
+  'end;',
+  'begin',
+  '  PlainExit(1);',
+  '  ReadBefore(1);',
+  '  Compound(1);',
+  '  Nested(1);',
+  '  InTry(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptDirectReturn_Keep',
+    LinesToStr([
+    'this.PlainExit = function (n) {',
+    '  var Result = 0;',
+    '  if (n === 0) return Result;',
+    '  Result = n;',
+    '  return Result;',
+    '};',
+    'this.ReadBefore = function (n) {',
+    '  var Result = 0;',
+    '  if (n === Result) n = 3;',
+    '  Result = n;',
+    '  return Result;',
+    '};',
+    'this.Compound = function (n) {',
+    '  var Result = 0;',
+    '  Result += n;',
+    '  return Result;',
+    '};',
+    'this.Nested = function (n) {',
+    '  var Result = 0;',
+    '  function Sub() {',
+    '    n = Result;',
+    '  };',
+    '  Sub();',
+    '  Result = n;',
+    '  return Result;',
+    '};',
+    'this.InTry = function (n) {',
+    '  var Result = 0;',
+    '  try {',
+    '    Result = n;',
+    '  } finally {',
+    '    n = 2;',
+    '  };',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.PlainExit(1);',
+    '$mod.ReadBefore(1);',
+    '$mod.Compound(1);',
+    '$mod.Nested(1);',
+    '$mod.InTry(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptDirectReturn_Record_Keep;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSDirectReturn}',
+  'type',
+  '  TRec = record x: longint; end;',
+  'var r: TRec;',
+  'function GetRec: TRec;',
+  'begin',
+  '  Result:=r;',
+  'end;',
+  'begin',
+  '  if GetRec.x=0 then ;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptDirectReturn_Record_Keep',
+    LinesToStr([
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '});',
+    'this.r = this.TRec.$new();',
+    'this.GetRec = function () {',
+    '  var Result = $mod.TRec.$new();',
+    '  Result.$assign($mod.r);',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    'if ($mod.GetRec().x === 0) ;',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptDirectReturn_Asm_Keep;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSDirectReturn}',
+  'function GetIt(n: longint): longint;',
+  'begin',
+  '  asm',
+  '  Result = 3;',
+  '  end;',
+  '  Result:=n;',
+  'end;',
+  'begin',
+  '  GetIt(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptDirectReturn_Asm_Keep',
+    LinesToStr([
+    'this.GetIt = function (n) {',
+    '  var Result = 0;',
+    '  Result = 3;',
+    '  Result = n;',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.GetIt(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptDirectReturn_Format_Keep;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSDirectReturn}',
+  'var s: string;',
+  'function GetIt(n: longint): longint;',
+  'begin',
+  '  str(n:Result,s);',
+  '  Result:=n;',
+  'end;',
+  'begin',
+  '  GetIt(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptDirectReturn_Format_Keep',
+    LinesToStr([
+    'this.s = "";',
+    'this.GetIt = function (n) {',
+    '  var Result = 0;',
+    '  $mod.s = rtl.spaceLeft("" + n, Result);',
+    '  Result = n;',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.GetIt(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptDirectReturn_Off;
+begin
+  StartProgram(false);
+  Converter.Options:=Converter.Options+[coDirectReturn];
+  Add([
+  '{$optimization JSDirectReturn-}',
+  'function Add(a,b: longint): longint;',
+  'begin',
+  '  Result:=a+b;',
+  'end;',
+  'begin',
+  '  Add(1,2);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptDirectReturn_Off',
+    LinesToStr([
+    'this.Add = function (a, b) {',
+    '  var Result = 0;',
+    '  Result = a + b;',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Add(1, 2);',
     '']));
 end;
 

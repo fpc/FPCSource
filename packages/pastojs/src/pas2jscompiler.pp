@@ -165,6 +165,7 @@ type
     coSetShortcuts, // -O1
     coInlineRefIndex, // -O1
     coFoldConstants, // -O1
+    coDirectReturn, // -O1
     // source map
     coSourceMapCreate,
     coSourceMapInclude,
@@ -189,9 +190,10 @@ const
   DefaultResourceMode = rmHTML;
 
   coShowAll = [coShowErrors..coShowDebug];
-  coAllOptimizations = [coEnumValuesAsNumbers..coFoldConstants];
+  coAllOptimizations = [coEnumValuesAsNumbers..coDirectReturn];
   coO0 = [coKeepNotUsedPrivates,coKeepNotUsedDeclarationsWPO];
-  coO1 = [coEnumValuesAsNumbers,coSetShortcuts,coInlineRefIndex,coFoldConstants];
+  coO1 = [coEnumValuesAsNumbers,coSetShortcuts,coInlineRefIndex,coFoldConstants,
+    coDirectReturn];
   coO2 = coO1+[coShortRefGlobals
     {$IFDEF EnableObfuscateIdentifiers},coObfuscateLocalIdentifiers{$ENDIF}];
 
@@ -232,6 +234,7 @@ const
     'Use simple operators for sets with a single element',
     'Inline constant array indexes in by-reference arguments',
     'Compute operations on integer, boolean and string literals',
+    'Omit the Result variable if it is only assigned by the last statement',
     'Create source map',
     'Include Pascal sources in source map',
     'Do not shorten filenames in source map',
@@ -1115,6 +1118,8 @@ begin
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coInlineRefIndex);
   if coFoldConstants in Compiler.Options then
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coFoldConstants);
+  if coDirectReturn in Compiler.Options then
+    Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coDirectReturn);
 
   if coLowerCase in Compiler.Options then
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coLowerCase)
@@ -3852,6 +3857,7 @@ begin
         Log.LogPlain('SetShortcuts');
         Log.LogPlain('InlineRefIndex');
         Log.LogPlain('FoldConstants');
+        Log.LogPlain('DirectReturn');
       end;
     't':
       // write list of supported targets
@@ -3910,6 +3916,7 @@ begin
      'setshortcuts': SetOption(coSetShortcuts,Enable);
      'inlinerefindex': SetOption(coInlineRefIndex,Enable);
      'foldconstants': SetOption(coFoldConstants,Enable);
+     'directreturn': SetOption(coDirectReturn,Enable);
     else
       Log.LogMsgIgnoreFilter(nUnknownOptimizationOption,[QuoteStr(aValue)]);
     end;
@@ -4946,6 +4953,7 @@ begin
   w('      -OoSetShortcuts[-]: Use simple operators for sets with a single element, e.g. a in [b]. Default in -O1.');
   w('      -OoInlineRefIndex[-]: Use constant array indexes directly when passing an array element by reference. Default in -O1.');
   w('      -OoFoldConstants[-]: Compute operations on integer, boolean and string constants, e.g. 2*3. Default in -O1.');
+  w('      -OoDirectReturn[-]: Omit the Result variable if it is only assigned by the last statement. Default in -O1.');
   {$IFDEF EnableObfuscateIdentifiers}
   w('      -OoObfuscateLocalIdentifiers[-]: Use auto generated names for private and local Pascal identifiers. Default enabled in -O2');
   {$ENDIF}
@@ -5183,6 +5191,7 @@ begin
   Log.LogPlain('  SetShortcuts');
   Log.LogPlain('  InlineRefIndex');
   Log.LogPlain('  FoldConstants');
+  Log.LogPlain('  DirectReturn');
   Log.LogLn;
   Log.LogPlain('Supported Whole Program Optimizations:');
   Log.LogPlain('  RemoveNotUsedDeclarations');

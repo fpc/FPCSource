@@ -1469,7 +1469,8 @@ type
     coObfuscateLocalIdentifiers, // use auto generated names for private and local Pascal identifiers
     coSetShortcuts, // use simple JS operators for set expressions with a single element
     coInlineRefIndex, // use constant array indexes directly in by-reference getters and setters
-    coFoldConstants // compute operations on integer, boolean and string literals
+    coFoldConstants, // compute operations on integer, boolean and string literals
+    coDirectReturn // return the value directly if Result is only assigned by the last statement
     );
   TPasToJsConverterOptions = set of TPasToJsConverterOption;
 const
@@ -1545,6 +1546,15 @@ type
       PHasElReadingDeclData = ^THasElReadingDeclData;
     procedure OnHasElReadingDecl(El: TPasElement; arg: pointer);
     procedure OnHasElRefersDecl(El: TPasElement; arg: pointer);
+  protected
+    type
+      TResultUseData = record
+        ResultEl: TPasResultElement;
+        RefCount: integer; // number of references to ResultEl
+        HasHiddenUse: boolean; // has asm block or exit without parameter
+      end;
+      PResultUseData = ^TResultUseData;
+    procedure OnCheckResultUse(El: TPasElement; arg: pointer);
   protected
     type
       TPRFindExtSystemClass = record
@@ -1747,6 +1757,7 @@ type
     function IsHelperForMember(El: TPasElement): boolean; virtual;
     function ImplBlockReadsDecl(Block: TPasImplBlock; Decl: TPasElement): boolean; virtual;
     function ImplBlockRefersDecl(Block: TPasImplBlock; Decl: TPasElement): boolean; virtual;
+    function IsResultOnlyAssignedAtEnd(ImplProc: TPasProcedure): boolean; virtual;
   end;
 
 //------------------------------------------------------------------------------
@@ -3122,6 +3133,8 @@ begin
     HandleBoolean(coInlineRefIndex,true);
   'jsfoldconstants':
     HandleBoolean(coFoldConstants,true);
+  'jsdirectreturn':
+    HandleBoolean(coDirectReturn,true);
   else
     DoLog(mtWarning,nWarnIllegalCompilerDirectiveX,sWarnIllegalCompilerDirectiveX,['optimization '+OptName]);
   end;
@@ -3452,6 +3465,50 @@ begin
     Ref:=TResolvedReference(El.CustomData);
     if Ref.Declaration=Data^.Decl then
       Data^.El:=El;
+    end;
+end;
+
+procedure TPas2JSResolver.OnCheckResultUse(El: TPasElement; arg: pointer);
+var
+  Data: PResultUseData absolute arg;
+  Decl: TPasElement;
+  Params: TParamsExpr;
+  Decls: TFPList;
+  i: Integer;
+begin
+  if El is TPasImplAsmStatement then
+    Data^.HasHiddenUse:=true
+  else if El is TPasInlineVarDeclStatement then
+    begin
+    // Note: ForEachCall does not visit the declarations
+    Decls:=TPasInlineVarDeclStatement(El).Declarations;
+    for i:=0 to Decls.Count-1 do
+      TPasElement(Decls[i]).ForEachCall(@OnCheckResultUse,arg);
+    end
+  else if El is TPasExpr then
+    begin
+    // Note: ForEachCall does not visit the format expressions
+    if TPasExpr(El).Format1<>nil then
+      TPasExpr(El).Format1.ForEachCall(@OnCheckResultUse,arg);
+    if TPasExpr(El).Format2<>nil then
+      TPasExpr(El).Format2.ForEachCall(@OnCheckResultUse,arg);
+    end;
+
+  if not (El.CustomData is TResolvedReference) then exit;
+  Decl:=TResolvedReference(El.CustomData).Declaration;
+  if Decl=Data^.ResultEl then
+    inc(Data^.RefCount)
+  else if (Decl is TPasUnresolvedSymbolRef)
+      and (Decl.CustomData is TResElDataBuiltInProc)
+      and (TResElDataBuiltInProc(Decl.CustomData).BuiltIn=bfExit) then
+    begin
+    if El.Parent is TParamsExpr then
+      begin
+      Params:=TParamsExpr(El.Parent);
+      if (Params.Value=El) and (length(Params.Params)>0) then
+        exit; // exit(value)
+      end;
+    Data^.HasHiddenUse:=true;
     end;
 end;
 
@@ -7878,6 +7935,39 @@ begin
   Data.El:=nil;
   Block.ForEachCall(@OnHasElRefersDecl,@Data);
   Result:=Data.El<>nil;
+end;
+
+function TPas2JSResolver.IsResultOnlyAssignedAtEnd(ImplProc: TPasProcedure
+  ): boolean;
+// true if the last statement is "Result:=value" and Result is not used elsewhere
+var
+  DeclProc: TPasProcedure;
+  ResultEl: TPasResultElement;
+  Block: TPasImplBlock;
+  LastEl: TPasElement;
+  Assign: TPasImplAssign;
+  Data: TResultUseData;
+begin
+  Result:=false;
+  DeclProc:=(ImplProc.CustomData as TPas2JSProcedureScope).DeclarationProc;
+  if DeclProc=nil then
+    DeclProc:=ImplProc; // Note: references refer to ResultEl of DeclProc
+  ResultEl:=TPasFunctionType(DeclProc.ProcType).ResultEl;
+  Block:=ImplProc.Body.Body;
+  if (Block=nil) or (Block.Elements.Count=0) then exit;
+  LastEl:=TPasElement(Block.Elements[Block.Elements.Count-1]);
+  if not (LastEl is TPasImplAssign) then exit;
+  Assign:=TPasImplAssign(LastEl);
+  if (Assign.Kind<>akDefault) or not (Assign.Left is TPrimitiveExpr) then exit;
+  if not (Assign.Left.CustomData is TResolvedReference) then exit;
+  if TResolvedReference(Assign.Left.CustomData).Declaration<>ResultEl then exit;
+  if IsManagedJSType(ResolveAliasType(ResultEl.ResultType)) then exit;
+
+  Data.ResultEl:=ResultEl;
+  Data.RefCount:=0;
+  Data.HasHiddenUse:=false;
+  ImplProc.Body.ForEachCall(@OnCheckResultUse,@Data);
+  Result:=(Data.RefCount=1) and not Data.HasHiddenUse;
 end;
 
 { TParamContext }
@@ -16779,6 +16869,7 @@ Var
   ProcBody: TPasImplBlock;
   ResultEl: TPasResultElement;
   ResultVarName: String;
+  ResultVarSt: TJSVariableStatement; // not yet added "var Result"
   ResStrVarEl: TJSVarDeclaration;
   ResStrVarElAdd: boolean;
 
@@ -16822,8 +16913,63 @@ Var
     // add 'var result=initvalue'
     VarSt:=CreateVarStatement(ResultVarName,
       CreateValInit(ResultEl.ResultType,nil,ResultEl,aContext),ResultEl);
+    if (coDirectReturn in Options) and (AContext.Resolver<>nil)
+        and AContext.Resolver.IsResultOnlyAssignedAtEnd(TPasProcedure(El.Parent)) then
+      begin
+      ResultVarSt:=VarSt;
+      exit;
+      end;
     Add(VarSt,ResultEl);
     Result:=SLFirst;
+  end;
+
+  function ReplaceResultAssign(BodySt: TJSElement): boolean;
+  // replace the last statement "Result = value;" with "return value;"
+  var
+    List: TJSStatementList;
+    LastSt: TJSElement;
+    AssignSt: TJSSimpleAssignStatement;
+    RetSt: TJSReturnStatement;
+  begin
+    Result:=false;
+    if not (BodySt is TJSStatementList) then exit;
+    List:=TJSStatementList(BodySt);
+    while List.B is TJSStatementList do
+      List:=TJSStatementList(List.B);
+    if List.B<>nil then
+      LastSt:=List.B
+    else
+      LastSt:=List.A;
+    if not (LastSt is TJSSimpleAssignStatement) then exit;
+    AssignSt:=TJSSimpleAssignStatement(LastSt);
+    if not (AssignSt.LHS is TJSPrimaryExpressionIdent)
+        or (TJSPrimaryExpressionIdent(AssignSt.LHS).Name<>TJSString(ResultVarName)) then
+      exit;
+    RetSt:=TJSReturnStatement(CreateElement(TJSReturnStatement,
+      TPasElement(ProcBody.Elements[ProcBody.Elements.Count-1])));
+    RetSt.Expr:=AssignSt.Expr;
+    AssignSt.Expr:=nil;
+    if List.B<>nil then
+      List.B:=RetSt
+    else
+      List.A:=RetSt;
+    AssignSt.Free;
+    Result:=true;
+  end;
+
+  procedure PrependResultVar;
+  // insert the "var Result" in front of all statements
+  var
+    List: TJSStatementList;
+  begin
+    List:=TJSStatementList(CreateElement(TJSStatementList,ResultEl));
+    List.A:=ResultVarSt;
+    ResultVarSt:=nil;
+    List.B:=SLFirst;
+    SLFirst:=List;
+    if SLLast=nil then
+      SLLast:=List;
+    ConvertDeclarations:=SLFirst;
   end;
 
   Procedure AddFunctionResultReturn;
@@ -17026,6 +17172,7 @@ begin
   SLLast:=nil;
   ResultEl:=nil;
   ResultVarName:='';
+  ResultVarSt:=nil;
   ResStrVarEl:=nil;
   ResStrVarElAdd:=false;
   try
@@ -17098,7 +17245,14 @@ begin
           BodySt:=FuncContext.BodySt;
           end;
 
+        if (ResultVarSt<>nil) and ReplaceResultAssign(BodySt) then
+          begin
+          FreeAndNil(ResultVarSt);
+          HasResult:=false;
+          end;
         Add(BodySt,ProcBody);
+        if ResultVarSt<>nil then
+          PrependResultVar;
         end;
       end;
 
@@ -17124,6 +17278,7 @@ begin
         ConvertDeclarations:=PrependHoistedVars(TFunctionContext(AContext),SLFirst,El);
       end;
   finally
+    ResultVarSt.Free;
     ResStrVarEl.Free;
   end;
 end;

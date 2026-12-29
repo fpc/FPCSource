@@ -301,7 +301,8 @@ const
     'ObfuscateLocalIdentifiers',
     'SetShortcuts',
     'InlineRefIndex',
-    'FoldConstants'
+    'FoldConstants',
+    'DirectReturn'
     );
 
   PCUDefaultTargetPlatform = PlatformBrowser;
