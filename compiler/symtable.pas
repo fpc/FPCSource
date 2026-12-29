@@ -4706,9 +4706,9 @@ implementation
           begin
             i:=list.count-1;
             repeat
-              odef:=tobjectdef(list[list.count-1]);
+              odef:=tobjectdef(list[i]);
               result:=(odef.owner.symtabletype in [staticsymtable,globalsymtable]) or
-                      is_visible_for_object(tobjectdef(list[i]).typesym,contextclassh);
+                      is_visible_for_object(odef.typesym,contextclassh);
               dec(i);
             until result or (i<0);
             if not result then
