@@ -59,6 +59,9 @@ implementation
        pbase,ptype,pexpr,
        { codegen }
        procinfo,cgbase,
+{$ifdef x86_64}
+       win64unw,
+{$endif x86_64}
        { assembler reader }
        rabase,
        { scanner }
@@ -1709,6 +1712,9 @@ implementation
              hl:=asmreader.assemble as TAsmList;
              if (not hl.empty) then
                begin
+{$ifdef x86_64}
+                 leave_handlerdata(hl);
+{$endif x86_64}
                  { mark boundaries of assembler block, this is necessary for optimizer }
                  hl.insert(tai_marker.create(mark_asmblockstart));
                  hl.concat(tai_marker.create(mark_asmblockend));

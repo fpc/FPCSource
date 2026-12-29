@@ -60,10 +60,13 @@ type
   end;
 
 
+{ adds the switch back to the code section to an assembler block that ends in its handler data }
+procedure leave_handlerdata(list:TAsmList);
+
 implementation
 
 uses
-  cutils,globals,verbose,cpubase;
+  cutils,globals,verbose,cpubase,procinfo;
 
 const
   UWOP_PUSH_NONVOL     = 0;  { info = register number }
@@ -133,6 +136,23 @@ end;
 
 
 { TWin64CFI }
+
+procedure leave_handlerdata(list:TAsmList);
+var
+  hp : tai;
+begin
+  hp:=tai(list.last);
+  while assigned(hp) and (hp.typ<>ait_section) do
+    begin
+      if (hp.typ=ait_seh_directive) and (tai_seh_directive(hp).kind=ash_handlerdata) then
+        begin
+          new_section(list,sec_code,lower(current_procinfo.procdef.mangledname),0);
+          exit;
+        end;
+      hp:=tai(hp.previous);
+    end;
+end;
+
 
 constructor TWin64CFI.create;
 begin
@@ -298,7 +318,7 @@ begin
     begin
       pdatasec:=objdata.createsection(sec_pdata,lower(FName^));
       objdata.writereloc(0,4,FFrameStartSym,RELOC_RVA);
-      objdata.writereloc(FFrameStartSec.Size,4,FFrameStartSym,RELOC_RVA);
+      objdata.writereloc(FFrameStartSec.Size-FFrameStartSym.address,4,FFrameStartSym,RELOC_RVA);
       objdata.writereloc(0,4,FXdataSym,RELOC_RVA);
       { restore previous state }
       objdata.SetSection(FFrameStartSec);
