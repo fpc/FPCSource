@@ -5093,7 +5093,6 @@ implementation
 
             { don't free reused nodes }
             methodpointer:=nil;
-            maybe_reset_para_callnode;
             parameters:=nil;
           end;
 
