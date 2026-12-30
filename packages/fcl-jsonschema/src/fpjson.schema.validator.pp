@@ -119,6 +119,7 @@ Type
     function LookupRef(const aURI : String) : TJSONSchema;
     function DynamicTarget(const aName : String; aTarget : TJSONSchema) : TJSONSchema;
     function IsEvaluated(const aKey : String) : Boolean;
+    function BranchScore : Integer;
     procedure ValidateMember(const aKey : String; aJSON : TJSONData; aSchema : TJSONSchema);
     procedure ValidateRef(aJSON : TJSONData; aTarget : TJSONSchema);
     procedure CleanUpValidation;
@@ -1006,7 +1007,10 @@ begin
         begin
         aCount:=Messages.Count;
         PushPath(Obj.Names[I]);
-        DoValidateJSON(Obj.Items[I],lSchema);
+        if lSchema.MatchType=smNone then
+          AddMessage(aSchema,jskAdditionalProperties,vmtError,Format(SErrPropertyNotAllowed,[Obj.Names[I]]))
+        else
+          DoValidateJSON(Obj.Items[I],lSchema);
         PopPath;
         MarkEvaluated(Obj.Names[I]);
         Result:=(Messages.ErrorCount(aCount)=0) and Result;
@@ -1212,7 +1216,9 @@ begin
     While (Result=-1) and (I<aCount) do
       begin
       Messages.Clear;
+      PushPath(IntToStr(I));
       DoValidateJSON(Arr[i],aSchema);
+      PopPath;
       if (Messages.ErrorCount>0) then
         Result:=I;
       inc(I);
@@ -1383,7 +1389,8 @@ begin
        end;
      end;
   end;
-  if not OK then
+  // For items, the errors of the failing element have been reported already.
+  if not OK and not (aKeyword in [jskItems,jskPrefixItems,jskAdditionalItems]) then
     AddMessage(aSchema, aKeyword,vmtError, Format(SViolatesArrayCondition, [sValue, aKeyword.AsString,sCond]));
   Result:=OK;
 end;
@@ -1450,7 +1457,8 @@ function TJSONSchemaValidator.CheckInList(aJSON: TJSONData; aSchema: TJSONSchema
 var
   aList : TJSONSchemaList;
   i,aCount : Integer;
-  M : TValidationMessageList;
+  M,Failed,Best : TValidationMessageList;
+  Score,BestScore : Integer;
 
 begin
   Result:=True;
@@ -1463,6 +1471,11 @@ begin
   if (Not Assigned(aList)) or (aList.Count=0) then
     Exit;
   M:=SaveMessages;
+  // allOf reports the errors of every branch that fails,
+  // anyOf and oneOf those of the branch that came closest.
+  Failed:=CreateMessageList;
+  Best:=Nil;
+  BestScore:=Low(Integer);
   try
     aCount:=0;
     for I:=0 to aList.Count-1 do
@@ -1470,7 +1483,19 @@ begin
       Messages.Clear;
       DoValidateJSON(aJSON,AList[i]);
       if Messages.ErrorCount=0 then
-        Inc(aCount);
+        Inc(aCount)
+      else if aKeyword=jskAllOf then
+        Failed.AddMessages(Messages)
+      else
+        begin
+        Score:=BranchScore;
+        if Score>BestScore then
+          begin
+          BestScore:=Score;
+          FreeAndNil(Best);
+          Best:=SaveMessages;
+          end;
+        end;
       end;
     Case aKeyword of
       jskAnyOf : Result:=(aCount>0);
@@ -1479,9 +1504,40 @@ begin
     end
   finally
     RestoreMessages(M);
+    if not Result then
+      begin
+      Messages.AddMessages(Failed);
+      if (aCount=0) and Assigned(Best) then
+        Messages.AddMessages(Best);
+      end;
+    Failed.Free;
+    Best.Free;
   end;
-  if not Result then
+  if not Result and (aKeyword<>jskAllOf) then
     AddMessage(aSchema,aKeyword,vmtError,Format(SErrListCountMismatch,[aKeyword.AsString,aCount,aList.Count]));
+end;
+
+// How close the current messages, those of a failed branch, are to a match.
+function TJSONSchemaValidator.BranchScore: Integer;
+
+var
+  I,Depth : Integer;
+  lPath : String;
+
+begin
+  lPath:=CurrentPath;
+  Depth:=0;
+  for I:=0 to Messages.Count-1 do
+    if Messages[I].MessageType=vmtError then
+      begin
+      // A branch for another type of value is the least likely one.
+      if (Messages[I].Keyword=jskType) and (Messages[I].Path=lPath) then
+        exit(Low(Integer)+1);
+      // Otherwise the deeper it got, the better.
+      if Length(Messages[I].Path)>Depth then
+        Depth:=Length(Messages[I].Path);
+      end;
+  Result:=Depth*1000-Messages.ErrorCount;
 end;
 
 function TJSONSchemaValidator.EqualData(aData1,aData2 : TJSONData) : Boolean;
@@ -1554,6 +1610,7 @@ var
   I,aCount : Integer;
 
 begin
+  Result:=True;
   aCount:=aList.Count;
   if aCount=0 then
     exit;
@@ -1565,7 +1622,7 @@ begin
     Inc(I);
     end;
   if not Result then
-    AddMessage(aSchema,jskConst,vmtError,Format(SErrNotInList,[aList.AsJSON]));
+    AddMessage(aSchema,jskEnum,vmtError,Format(SErrNotInList,[aList.AsJSON]));
 end;
 
 function TJSONSchemaValidator.CheckKeyword(aJSON: TJSONData; aSchema: TJSONSchema; aKeyword: TJSONSchemaKeyword): Boolean;
@@ -1693,7 +1750,14 @@ begin
   if (aJSON.JSONType=jtObject) and aSchema.HasKeywordData(jskUnevaluatedProperties) then
     for I:=0 to Obj.Count-1 do
       if not IsEvaluated(Obj.Names[I]) then
-        ValidateMember(Obj.Names[I],Obj.Items[I],aSchema.UnevaluatedProperties);
+        if aSchema.UnevaluatedProperties.MatchType=smNone then
+          begin
+          PushPath(Obj.Names[I]);
+          AddMessage(aSchema,jskUnevaluatedProperties,vmtError,Format(SErrPropertyNotAllowed,[Obj.Names[I]]));
+          PopPath;
+          end
+        else
+          ValidateMember(Obj.Names[I],Obj.Items[I],aSchema.UnevaluatedProperties);
   if (aJSON.JSONType=jtArray) and aSchema.HasKeywordData(jskUnevaluatedItems) then
     for I:=0 to Arr.Count-1 do
       if not IsEvaluated(IntToStr(I)) then

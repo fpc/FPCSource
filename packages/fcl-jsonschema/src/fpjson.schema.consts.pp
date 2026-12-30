@@ -168,6 +168,7 @@ Resourcestring
   SErrMissingRequiredDependent = 'Missing required dependent "%s"';
   SErrNotEqual = 'Not equal to JSON value %s';
   SErrSchemaMatchesNot = 'JSON data Matches "not" schema';
+  SErrPropertyNotAllowed = 'Property "%s" is not allowed';
   SErrNotInList = 'Not in list of JSON values %s';
   SErrUnresolvedRef = 'Unable to resolve reference "%s"';
 

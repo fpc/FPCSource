@@ -47,7 +47,7 @@ Type
   protected
     procedure ResolveRemote(Sender : TObject; const aRef : String; var aSchema : TJSONSchema);
     procedure AssertInvalidJSON(const aSchema, aValid, aInvalid : String);
-  Published
+    Procedure AssertFirstError(const aJSON, aPath : String; aKeyword : TJSONSchemaKeyword);  Published
     Procedure TestHookup;
     Procedure TestAny;
     Procedure TestNone;
@@ -131,6 +131,11 @@ Type
     Procedure TestStringLengthInCharacters;
     Procedure TestMultipleOfFraction;
     Procedure TestUniqueItemsIgnoresKeyOrder;
+    Procedure TestErrorInAllOf;
+    Procedure TestErrorInClosestAnyOfBranch;
+    Procedure TestErrorInOneOfBranch;
+    Procedure TestErrorInItems;
+    Procedure TestErrorForForbiddenProperty;
     Procedure TestDependentSchemasOnObject;
     Procedure TestUnevaluatedProperties;
     Procedure TestUnevaluatedPropertiesSeeAllOf;
@@ -1022,6 +1027,57 @@ begin
   SetSchemaJSON('{'+STree);
   AssertValid('The outer restriction is for the root only','{"a":{"b":{},"c":{}}}');
   AssertInValid('A child that is no object','{"a":1}');
+end;
+
+procedure TTestSchemaValidator.AssertFirstError(const aJSON, aPath: String; aKeyword: TJSONSchemaKeyword);
+
+var
+  Data : TJSONData;
+  I : Integer;
+
+begin
+  Data:=GetJSON(aJSON);
+  try
+    FValidator.Reset;
+    AssertFalse('Invalid',FValidator.ValidateJSON(Data,Schema));
+    I:=0;
+    While FValidator.Messages[I].MessageType<>vmtError do
+      Inc(I);
+    AssertEquals('Path',aPath,FValidator.Messages[I].Path);
+    AssertEquals('Keyword',aKeyword.AsString,FValidator.Messages[I].Keyword.AsString);
+  finally
+    Data.Free;
+  end;
+end;
+
+procedure TTestSchemaValidator.TestErrorInAllOf;
+begin
+  SetSchemaJSON('{"allOf":[{"type":"object"},{"properties":{"a":{"maximum":2}}}]}');
+  AssertFirstError('{"a":9}','a',jskMaximum);
+end;
+
+procedure TTestSchemaValidator.TestErrorInClosestAnyOfBranch;
+begin
+  SetSchemaJSON('{"anyOf":[{"type":"string"},{"type":"object","properties":{"a":{"maximum":2}}}]}');
+  AssertFirstError('{"a":9}','a',jskMaximum);
+end;
+
+procedure TTestSchemaValidator.TestErrorInOneOfBranch;
+begin
+  SetSchemaJSON('{"oneOf":[{"required":["x","y"],"properties":{"a":{}}},{"properties":{"a":{"maximum":2}}}]}');
+  AssertFirstError('{"a":9}','a',jskMaximum);
+end;
+
+procedure TTestSchemaValidator.TestErrorInItems;
+begin
+  SetSchemaJSON('{"properties":{"l":{"items":{"type":"string"}}}}');
+  AssertFirstError('{"l":["x",1]}','l.1',jskType);
+end;
+
+procedure TTestSchemaValidator.TestErrorForForbiddenProperty;
+begin
+  SetSchemaJSON('{"properties":{"a":{}},"additionalProperties":false}');
+  AssertFirstError('{"a":1,"b":2}','b',jskAdditionalProperties);
 end;
 
 procedure TTestSchemaValidator.AssertInvalidJSON(const aSchema, aValid, aInvalid: String);
