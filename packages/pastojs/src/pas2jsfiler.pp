@@ -5834,6 +5834,18 @@ end;
 
 function TPCUReader.CreateSpecializedElement(
   PendSpec: TPCUReaderPendingSpecialized): boolean;
+
+  function IsWaitingForType(El: TPasElement): boolean;
+  // true if El is an alias or a forward class, whose type is not yet read
+  begin
+    while (El is TPasAliasType) and (El.ClassType<>TPasSpecializeType) do
+      El:=TPasAliasType(El).DestType;
+    Result:=(El=nil)
+      or ((El.ClassType=TPasClassType) and TPasClassType(El).IsForward
+        and (El.CustomData is TResolvedReference)
+        and (TResolvedReference(El.CustomData).Declaration=nil));
+  end;
+
 var
   RefParams, ElParams: TFPList;
   i, Id: Integer;
@@ -5876,6 +5888,8 @@ begin
       //writeln('TPCUReader.CreateSpecializedElement SpecName=',PendSpec.SpecName,' Id=',PendSpec.Id,' WAITING for param ',i,': ',Param.Id);
       exit(false);
       end;
+    if IsWaitingForType(Ref.Element) then
+      exit(false);
     Param.Element:=Ref.Element;
     end;
   // all RefParams resolved -> specialize
