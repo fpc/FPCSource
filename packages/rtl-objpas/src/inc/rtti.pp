@@ -2243,7 +2243,7 @@ begin
       begin
         if not Assigned(aArgs[unhidden].TypeInfo) then
           args[i].ValueRef := Nil
-        else if aArgs[unhidden].Kind = tkDynArray then
+        else if (aArgs[unhidden].Kind = tkDynArray) or (aArgs[unhidden].IsOpenArray and (aArgs[unhidden].GetArrayLength > 0)) then
           args[i].ValueRef := PPointer(aArgs[unhidden].GetReferenceToRawData)^
         else
           args[i].ValueRef := aArgs[unhidden].GetReferenceToRawData;
@@ -4337,7 +4337,7 @@ begin
     Exit;
   if ATypeInfo^.Kind <> tkArray then
     Exit;
-  if not Assigned(AArray) then
+  if not Assigned(AArray) and (ALength <> 0) then
     Exit;
   if ALength < 0 then
     Exit;

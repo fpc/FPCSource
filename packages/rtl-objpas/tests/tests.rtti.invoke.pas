@@ -158,7 +158,10 @@ type
 
 
   TTestInvokeMethodVars = class(TTestInvokeMethodTests)
+  Private
+    function SumOpenArrays(const aInts, aNone: array of LongInt; aLast: LongInt): LongInt;
   Published
+    procedure TestOpenArrayValues;
     Procedure Test1;
     Procedure Test2;
     Procedure Test3;
@@ -2335,6 +2338,38 @@ end;
 { ----------------------------------------------------------------------
   TTestInvokeMethodVars
   ----------------------------------------------------------------------}
+
+type
+  TSumOpenArraysMethod = function(const aInts, aNone: array of LongInt; aLast: LongInt): LongInt of object;
+
+function TTestInvokeMethodVars.SumOpenArrays(const aInts, aNone: array of LongInt; aLast: LongInt): LongInt;
+var
+  i: LongInt;
+begin
+  Result := 1000 * aLast + 100 * Length(aNone);
+  for i in aInts do
+    Inc(Result, i);
+end;
+
+procedure TTestInvokeMethodVars.TestOpenArrayValues;
+var
+  context: TRttiContext;
+  method: TSumOpenArraysMethod;
+  callable, res: TValue;
+  ints: array[0..2] of LongInt = (1, 2, 3);
+  none: array of LongInt = Nil;
+begin
+  method := @SumOpenArrays;
+  TValue.Make(@method, TypeInfo(TSumOpenArraysMethod), callable);
+  context := TRttiContext.Create;
+  try
+    res := (context.GetType(TypeInfo(TSumOpenArraysMethod)) as TRttiInvokableType).Invoke(callable,
+      [TValue.specialize FromOpenArray<LongInt>(ints), TValue.specialize FromOpenArray<LongInt>(none), TValue.specialize From<LongInt>(4)]);
+    CheckEquals(4006, res.AsInteger, 'open array, empty open array, last argument');
+  finally
+    context.Free;
+  end;
+end;
 
 procedure TTestInvokeMethodVars.Test1;
 begin
