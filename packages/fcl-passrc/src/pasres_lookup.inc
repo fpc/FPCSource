@@ -1377,7 +1377,7 @@ begin
     if El.ClassType=TPasProperty then
       VarType:=GetPasPropertyType(TPasProperty(El))
     else
-      VarType:=TPasVariable(El).VarType;
+      VarType:=GetVariableType(TPasVariable(El));
     VarType:=ResolveAliasType(VarType);
     if VarType is TPasProcedureType then
       begin

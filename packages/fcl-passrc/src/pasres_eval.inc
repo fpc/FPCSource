@@ -609,7 +609,8 @@ begin
     RaiseContextXInvalidY(20171221200823,'property Current','read accessor',Loop.StartExpr);
   // check result type fits for-loop variable
   ComputeElement(CurrentProp,CurrentResolved,[rcType]);
-  if CheckAssignResCompatibility(VarResolved,CurrentResolved,Loop.VariableName,false)=cIncompatible then
+  if (VarResolved.BaseType<>btNone) // btNone: type of the variable is not yet known
+      and (CheckAssignResCompatibility(VarResolved,CurrentResolved,Loop.VariableName,false)=cIncompatible) then
     RaiseIncompatibleTypeRes(20171221200018,nIncompatibleTypesGotExpected,[],VarResolved,CurrentResolved,Loop.VariableName);
 
   PopScope; // pop EnumeratorScope
@@ -990,7 +991,7 @@ begin
   if Decl is TPasType then
     Result:=TPasType(Decl)
   else if Decl is TPasVariable then
-    Result:=TPasVariable(Decl).VarType
+    Result:=GetVariableType(TPasVariable(Decl))
   else if Decl.ClassType=TPasArgument then
     Result:=TPasArgument(Decl).ArgType
   else if Decl.ClassType=TPasResultElement then
@@ -1058,7 +1059,8 @@ begin
   if C=TPasConst then
     begin
     if (TPasConst(Decl).Expr<>nil)
-        and (TPasConst(Decl).IsConst or (TPasConst(Decl).VarType=nil)) then
+        and (TPasConst(Decl).IsConst or (TPasConst(Decl).VarType=nil))
+        and not IsRunTimeConst(Decl) then
       begin
       if TPasConst(Decl).VarType<>nil then
         begin

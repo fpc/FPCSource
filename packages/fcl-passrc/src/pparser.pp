@@ -112,6 +112,7 @@ const
   nInvalidMessageType = 2058;
   nErrCompilationAborted = 2059; // FPC = 1018;
   nErrInvalidParamsForDirectiveX = 2060;
+  nParserInlineDeclNeedsBlock = 2061;
 
 // resourcestring patterns of messages
 resourcestring
@@ -176,6 +177,7 @@ resourcestring
   SErrInvalidMessageType = 'Invalid message type: string or integer expression expected';
   SErrCompilationAborted = 'Compilation aborted';
   SErrInvalidParamsForDirectiveX = 'Invalid parameters for compiler directive %s';
+  SParserInlineDeclNeedsBlock = 'An inline variable or constant declaration is only allowed in a statement block';
 
 type
   TPasScopeType = (
@@ -191,6 +193,9 @@ type
     stExceptOnExpr,
     stExceptOnStatement,
     stForLoopHeader,
+    stForLoop, // after the loop body
+    stInlineVar, // calls BeginScope when the names of a TPasInlineVarDeclStatement become visible
+    stInlineVarBlock, // end of a statement list with TPasInlineVarDeclStatement(s)
     stDeclaration, // e.g. a TPasProperty, TPasVariable, TPasArgument, ...
     stAncestors, // the list of ancestors and interfaces of a class
     stInitialFinalization
@@ -299,7 +304,7 @@ type
   private
     const FTokenRingSize = 32;
     type
-      TDeclParseType = (dptBasic,dptFull,dptInline);
+      TDeclParseType = (dptBasic,dptFull);
 
       { TTokenRec }
 
@@ -323,6 +328,7 @@ type
         {$IFDEF VerbosePasParserWriteln}
         function GetPrefix: string;
         {$ENDIF VerbosePasParserWriteln}
+        procedure FinishInlineVars; // end of the statement list of CurBlock
         function CloseBlock: boolean; // true if parent reached
         function CloseStatement(CloseIfs: boolean): boolean; // true if parent reached
         procedure CreateBlock(NewBlock: TPasImplBlock);
@@ -342,7 +348,7 @@ type
         procedure ParseRaise;
         procedure ParseWhile;
         procedure ParseWith;
-        procedure ParseVarStatement;
+        procedure ParseInlineDeclaration;
       end;
       //PParseStatementParams = ^TParseStatementParams;
   private
@@ -386,7 +392,7 @@ type
     function GetVariableModifiers(Parent: TPasElement;
       Out VarMods: TVariableModifiers; Out LibName, ExportName: TPasExpr;
       const AllowedMods: TVariableModifiers): string;
-    function GetVariableValueAndLocation(Parent : TPasElement; IsUntypedInline : Boolean; Out Value: TPasExpr; Out AbsoluteExpr: TPasExpr; Out Location: String): Boolean;
+    function GetVariableValueAndLocation(Parent : TPasElement; Out Value: TPasExpr; Out AbsoluteExpr: TPasExpr; Out Location: String): Boolean;
     procedure HandleProcedureModifier(Parent: TPasElement; pm : TProcedureModifier; IsBracketed : Boolean = false);
     procedure HandleProcedureTypeModifier(ProcType: TPasProcedureType; ptm : TProcTypeModifier);
     procedure ParseMembersLocalConsts(AType: TPasMembersType; AVisibility: TPasMemberVisibility);
@@ -584,6 +590,8 @@ type
       Element: TPasProcedureType; ProcType: TProcType; OfObjectPossible: Boolean);
     procedure ParseProcedureBody(Parent: TPasElement);
     function ParseMethodResolution(Parent: TPasElement): TPasMethodResolution;
+    procedure FinishInlineVars(Block: TPasImplBlock);
+    function IsInlineVarType(El: TPasElement): boolean;
     procedure ParseProcBeginBlock(Parent: TProcedureBody);
     procedure ParseProcAsmBlock(Parent: TProcedureBody);
     // Properties for external access
@@ -1815,7 +1823,9 @@ function TPasParser.IsAnonymousProcAllowed(El: TPasElement): boolean;
 begin
   while El is TPasExpr do
     El:=El.Parent;
-  Result:=El is TPasImplBlock; // only in statements
+  if (El is TPasVariable) and (El.Parent is TPasInlineVarDeclStatement) then
+    El:=El.Parent; // initial value of an inline variable
+  Result:=El is TPasImplElement; // only in statements
 end;
 
 function TPasParser.CheckPackMode: TPackMode;
@@ -4283,11 +4293,13 @@ begin
     if (CurToken=tkend) then
     begin
       ExpectToken(tkDot);
+      FinishInlineVars(Section);
       Engine.FinishScope(stInitialFinalization,Section);
       exit;
     end
     else if (CurToken=tkfinalization) then
     begin
+      FinishInlineVars(Section);
       Engine.FinishScope(stInitialFinalization,Section);
       ParseFinalization;
       exit;
@@ -4314,6 +4326,7 @@ begin
     if (CurToken=tkend) then
     begin
       ExpectToken(tkDot);
+      FinishInlineVars(Section);
       Engine.FinishScope(stInitialFinalization,Section);
       exit;
     end
@@ -5634,7 +5647,7 @@ begin
 end;
 
 
-function TPasParser.GetVariableValueAndLocation(Parent: TPasElement; IsUntypedInline: Boolean; out Value: TPasExpr; out
+function TPasParser.GetVariableValueAndLocation(Parent: TPasElement; out Value: TPasExpr; out
   AbsoluteExpr: TPasExpr; out Location: String): Boolean;
 
 var
@@ -5645,18 +5658,11 @@ begin
   AbsoluteExpr:=Nil;
   Location:='';
   NextToken;
-  if IsUntypedInline then
-    Result:=CurToken=tkAssign
-  else
-    Result:=CurToken=tkEqual;
+  Result:=CurToken=tkEqual;
   if Result then
     begin
     NextToken;
-    if IsUntypedInline then
-      Value := DoParseExpression(Parent)
-    else
-      Value := DoParseConstValueExpression(Parent);
-
+    Value := DoParseConstValueExpression(Parent);
     end;
   if (CurToken=tkAbsolute) then
     begin
@@ -5772,7 +5778,6 @@ var
   VarMods, AllowedVarMods: TVariableModifiers;
   D,Mods,AbsoluteLocString: string;
   OldForceCaret,ok,ExternalStruct: Boolean;
-  IsUntyped : Boolean;
 
 begin
   Value:=Nil;
@@ -5783,7 +5788,6 @@ begin
   AttrCnt:=0;
   VarCnt:=0;
   ok:=false;
-  IsUntyped:=False;
   try
     D:=SaveComments; // This means we support only one comment per 'list'.
     VarEl:=nil;
@@ -5811,14 +5815,6 @@ begin
       case CurToken of
       tkColon: break;
       tkComma: ExpectIdentifier;
-      tkAssign :
-        begin
-        if VarParseType<>dptInline then
-          ParseExc(nParserExpectedCommaColon,SParserExpectedCommaColon);
-        UnGetToken; // Value parsing starts with NextToken
-        IsUnTyped:=True;
-        break;
-        end;
       else
         ParseExc(nParserExpectedCommaColon,SParserExpectedCommaColon);
       end;
@@ -5863,8 +5859,8 @@ begin
     H:=CheckHint(Nil,False);
     // read value and location
     // VarEl is the last created TPasVariable
-    If VarParseType in [dptFull,dptInline]then
-      GetVariableValueAndLocation(VarEl,IsUnTyped,Value,AbsoluteExpr,AbsoluteLocString);
+    If VarParseType=dptFull then
+      GetVariableValueAndLocation(VarEl,Value,AbsoluteExpr,AbsoluteLocString);
     if VarCnt>1 then
       begin
       // multiple variables
@@ -6369,6 +6365,14 @@ begin
 end;
 
 
+function TPasParser.IsInlineVarType(El: TPasElement): boolean;
+// true if El is the anonymous type of an inline variable
+begin
+  Result:=(El.Parent is TPasVariable)
+    and ((El.Parent.Parent is TPasInlineVarDeclStatement)
+      or (El.Parent.Parent is TPasImplForLoop));
+end;
+
 function TPasParser.CheckProcedureArgs(Parent: TPasElement; Args: TFPList;
   ProcType: TProcType): boolean;
 
@@ -6414,7 +6418,10 @@ begin
         tkIdentifier: // e.g. procedure cdecl;
           UngetToken;
       else
-        ParseExcTokenError(';');
+        if IsInlineVarType(Parent) then
+          UngetToken // e.g. var p: procedure := Proc
+        else
+          ParseExcTokenError(';');
       end;
     end;
     end;
@@ -6834,8 +6841,10 @@ Var
   LastToken: TToken;
   Tok : String;
   CC : TCallingConvention;
+  IsInlineVar: Boolean;
 
 begin
+  IsInlineVar:=IsProcType and IsInlineVarType(Element);
   ModTokenCount:=0;
   //writeln('TPasParser.ParseProcedureOrFunction IsProcType=',IsProcType,' IsAnonymous=',IsAnonymous);
   Repeat
@@ -6848,6 +6857,12 @@ begin
       // for example: const p: procedure = nil;
       UngetToken;
       Engine.FinishScope(stProcedureHeader,Element);
+      exit;
+      end;
+    if IsInlineVar and not (CurToken in [tkIdentifier,tkSemicolon]) then
+      begin
+      // for example: "var p: procedure := Proc", "for var p: procedure in List do"
+      UngetToken;
       exit;
       end;
     If CurToken=tkSemicolon then
@@ -6882,7 +6897,9 @@ begin
             end;
           end;
       end;
-      if IsProcType then
+      if IsInlineVar then
+        // the declaration can continue with an initial value
+      else if IsProcType then
         begin
         ExpectTokens([tkSemicolon,tkEqual]);
         if CurToken=tkEqual then
@@ -7260,6 +7277,20 @@ begin
     CheckToken(tkSemicolon);
 end;
 
+procedure TPasParser.FinishInlineVars(Block: TPasImplBlock);
+// called at the end of the statement list of Block:
+// the names of its inline variables and constants are no longer visible
+var
+  i: Integer;
+begin
+  for i:=0 to Block.Elements.Count-1 do
+    if TPasElement(Block.Elements[i]).ClassType=TPasInlineVarDeclStatement then
+      begin
+      Engine.FinishScope(stInlineVarBlock,Block);
+      exit;
+      end;
+end;
+
 // Starts after the "begin" token
 procedure TPasParser.ParseProcBeginBlock(Parent: TProcedureBody);
 var
@@ -7287,6 +7318,7 @@ begin
           ExpectToken(tkend);
       end;
     until false;
+    FinishInlineVars(BeginBlock);
   finally
     Scanner.UnSetNonToken(tkobjccategory);
     Scanner.UnSetNonToken(tkobjcprotocol);
@@ -7426,6 +7458,8 @@ var
        tkBraceOpen,tkSquaredBraceOpen,
        tkMinus,tkPlus,tkinherited,tkType
        ];
+    if msInlineVars in CurrentModeswitches then
+      RestartTokens:=RestartTokens+[tkvar,tkconst];
     Result:=(Curtoken<>tkEOF);
     if Result then
       Result:=TryErrorRecovery(CreateRecovery(E,RestartTokens,false));
@@ -7560,14 +7594,12 @@ begin
           break;
       tkEOF:
         CheckToken(tkend);
-      tkVar:
+      tkVar,tkConst:
         begin
         if not (msInlineVars in CurrentModeswitches) then
           ParseExcSyntaxError;
         CheckStatementCanStart;
-        NextToken;
-        Params.ParseVarStatement;
-        Params.CloseStatement(true);
+        Params.ParseInlineDeclaration;
         end;
       tkAt,tkAtAt,
       tkIdentifier,tkspecialize,
@@ -9507,12 +9539,20 @@ begin
 end;
 {$ENDIF VerbosePasParserWriteln}
 
+procedure TPasParser.TParseStatementParams.FinishInlineVars;
+begin
+  Parser.FinishInlineVars(CurBlock);
+end;
+
 function TPasParser.TParseStatementParams.CloseBlock: boolean;
 var C: TPasImplBlockClass;
   NeedUnget: Boolean;
   tk: TToken;
 begin
   C:=TPasImplBlockClass(CurBlock.ClassType);
+  if (C<>TPasImplTry) and (C<>TPasImplRepeatUntil) then
+    // Note: the names of a try or repeat block ended at finally, except or until
+    FinishInlineVars;
   if C=TPasImplExceptOn then
     begin
     Parser.Engine.FinishScope(stExceptOnStatement,CurBlock);
@@ -9532,7 +9572,9 @@ begin
       Parser.UngetToken;
     end
   else if C=TPasImplWithDo then
-    Parser.Engine.FinishScope(stWithExpr,CurBlock);
+    Parser.Engine.FinishScope(stWithExpr,CurBlock)
+  else if C=TPasImplForLoop then
+    Parser.Engine.FinishScope(stForLoop,CurBlock);
   CurBlock:=CurBlock.Parent as TPasImplBlock;
   Result:=CurBlock=Parent;
 end;
@@ -9673,6 +9715,7 @@ begin
   if CurBlock is TPasImplTry then
   begin
     //writeln(GetPrefix,'EXCEPT');
+    FinishInlineVars;
     TryExc:=TPasImplTryExcept(CreateElement(TPasImplTryExcept));
     TPasImplTry(CurBlock).FinallyExcept:=TryExc;
     CurBlock:=TryExc;
@@ -9692,6 +9735,7 @@ begin
   end;
   if CurBlock is TPasImplTry then
   begin
+    FinishInlineVars;
     TryFin:=TPasImplTryFinally(CreateElement(TPasImplTryFinally));
     TPasImplTry(CurBlock).FinallyExcept:=TryFin;
     CurBlock:=TryFin;
@@ -9729,7 +9773,8 @@ var
   CastParams: TParamsExpr;
   lt: TLoopType;
   SrcPos: TPasSourcePos;
-  isVarDef : Boolean;
+  isVarDef, OldForceCaret: Boolean;
+  VarEl: TPasVariable;
 begin
   ForLoop:=TPasImplForLoop(CreateElement(TPasImplForLoop));
   isVarDef:=False;
@@ -9745,7 +9790,13 @@ begin
   Parser.ExpectIdentifier;
   Expr:=Parser.CreatePrimitiveExpr(ForLoop,pekIdent,Parser.CurTokenString);
   ForLoop.VariableName:=Expr;
-  ForLoop.IsVarDef:=IsVarDef;
+  VarEl:=nil;
+  if IsVarDef then
+    begin
+    VarEl:=TPasVariable(Parser.CreateElement(TPasVariable,Parser.CurTokenString,
+                                             ForLoop,visDefault,Parser.CurTokenPos));
+    ForLoop.Variable:=VarEl;
+    end;
   repeat
     Parser.NextToken;
     case Parser.CurToken of
@@ -9759,7 +9810,13 @@ begin
         begin
         if not IsVarDef then
           Parser.ParseExc(nParserExpectedAssignIn,SParserExpectedAssignIn);
-        ForLoop.VarType:=Parser.ParseType(ForLoop,SrcPos);
+        OldForceCaret:=Parser.Scanner.SetForceCaret(True);
+        try
+          ForLoop.VarType:=Parser.ParseVarType(VarEl);
+        finally
+          Parser.Scanner.SetForceCaret(OldForceCaret);
+        end;
+        VarEl.VarType:=ForLoop.VarType;
         // We should be on identifier
         end;
       tkin:
@@ -9855,7 +9912,10 @@ begin
               ImplCmd:=TPasImplCommand(CreateElement(TPasImplCommand));
               CurBlock.AddElement(ImplCmd); // this sets TPasImplIfElse(CurBlock).IfBranch:=El
               CloseBlock;
-            end;
+            end
+          else
+            // a name declared by "if c then var a:=1" is not visible in the else branch
+            FinishInlineVars;
           Parser.UngetToken;
           break; // add next statement as ElseBranch
         end;
@@ -9920,20 +9980,124 @@ begin
   until false;
 end;
 
-procedure TPasParser.TParseStatementParams.ParseVarStatement;
+procedure TPasParser.TParseStatementParams.ParseInlineDeclaration;
+// var a: Integer
+// var a,b: Integer
+// var a: Integer := Expr
+// var a: Integer = Expr
+// var a := Expr
+// const c = Expr
+// const c: Integer = Expr
+// On start CurToken is var or const
+// On end CurToken is the last token of the declaration
+var
+  VarSt: TPasInlineVarDeclStatement;
+
+  procedure FinishDeclarations;
+  var
+    i: Integer;
+  begin
+    for i:=0 to VarSt.Declarations.Count-1 do
+      Parser.Engine.FinishScope(stDeclaration,TPasElement(VarSt.Declarations[i]));
+  end;
 
 var
-  VarSt : TPasInlineVarDeclStatement;
-  SrcPos: TPasSourcePos;
+  IsConst, OldForceCaret: Boolean;
+  VarClass: TPTreeElement;
+  VarEl: TPasVariable;
+  VarType: TPasType;
+  FirstVar, i: Integer;
 begin
-  // var a : Integer;
-  // var a : Integer = Expr;
-  // var a := Expr;
-  SrcPos:=Parser.CurTokenPos;
-  VarSt:=TPasInlineVarDeclStatement(CreateElement(TPasInlineVarDeclStatement,SrcPos));
-  NewImplElement:=VarSt;
+  IsConst:=Parser.CurToken=tkconst;
+  if not (msDelphi in Parser.CurrentModeswitches) then
+    if (CurBlock is TPasImplIfElse)
+        or (CurBlock is TPasImplWhileDo)
+        or (CurBlock is TPasImplForLoop)
+        or (CurBlock is TPasImplWithDo)
+        or (CurBlock is TPasImplCaseStatement)
+        or (CurBlock is TPasImplExceptOn) then
+      Parser.ParseExc(nParserInlineDeclNeedsBlock,SParserInlineDeclNeedsBlock);
+
+  VarSt:=TPasInlineVarDeclStatement(CreateElement(TPasInlineVarDeclStatement));
   CurBlock.AddElement(VarSt);
-  Parser.ParseVarList(VarSt,VarSt.Declarations,visDefault,dptInline);
+  if NewImplElement=nil then
+    NewImplElement:=VarSt;
+
+  Parser.NextToken;
+  // attributes
+  if not IsConst then
+    while (Parser.CurToken=tkSquaredBraceOpen)
+        and (msPrefixedAttributes in Parser.CurrentModeswitches) do
+      begin
+      VarSt.Declarations.Add(Parser.ParseAttributes(VarSt,false));
+      Parser.NextToken;
+      end;
+  FirstVar:=VarSt.Declarations.Count;
+
+  // names
+  if IsConst then
+    VarClass:=TPasConst
+  else
+    VarClass:=TPasVariable;
+  repeat
+    Parser.CheckToken(tkIdentifier);
+    VarEl:=TPasVariable(Parser.CreateElement(VarClass,Parser.CurTokenString,
+                                             VarSt,visDefault,Parser.CurTokenPos));
+    VarSt.Declarations.Add(VarEl);
+    if IsConst then
+      TPasConst(VarEl).IsConst:=true;
+    Parser.NextToken;
+    if IsConst or (Parser.CurToken<>tkComma) then
+      break;
+    Parser.NextToken;
+  until false;
+
+  if Parser.CurToken=tkColon then
+    begin
+    // type
+    OldForceCaret:=Parser.Scanner.SetForceCaret(True);
+    try
+      VarType:=Parser.ParseVarType(VarEl);
+    finally
+      Parser.Scanner.SetForceCaret(OldForceCaret);
+    end;
+    for i:=FirstVar to VarSt.Declarations.Count-1 do
+      TPasVariable(VarSt.Declarations[i]).VarType:=VarType;
+    // the names are visible in the value
+    Parser.Engine.BeginScope(stInlineVar,VarSt);
+
+    Parser.NextToken;
+    if IsConst then
+      Parser.CheckToken(tkEqual);
+    if Parser.CurToken in [tkAssign,tkEqual] then
+      begin
+      if VarSt.Declarations.Count-FirstVar>1 then
+        Parser.ParseExc(nParserOnlyOneVariableCanBeInitialized,SParserOnlyOneVariableCanBeInitialized);
+      Parser.NextToken;
+      VarEl.Expr:=Parser.DoParseExpression(VarEl);
+      end;
+    FinishDeclarations;
+    end
+  else
+    begin
+    // type is inferred from the value
+    if IsConst then
+      Parser.CheckToken(tkEqual)
+    else if Parser.CurToken<>tkAssign then
+      Parser.ParseExc(nParserExpectedCommaColon,SParserExpectedCommaColon);
+    if VarSt.Declarations.Count-FirstVar>1 then
+      Parser.ParseExc(nParserOnlyOneVariableCanBeInitialized,SParserOnlyOneVariableCanBeInitialized);
+    Parser.NextToken;
+    VarEl.Expr:=Parser.DoParseExpression(VarEl);
+    FinishDeclarations;
+    // the name is not visible in the value
+    Parser.Engine.BeginScope(stInlineVar,VarSt);
+    end;
+  // CurToken is behind the declaration
+  if not (Parser.CurToken in [tkSemicolon,tkend,tkelse,tkotherwise,
+      tkuntil,tkfinally,tkexcept,tkfinalization]) then
+    Parser.ParseExcTokenError(TokenInfos[tkSemicolon]);
+  Parser.UngetToken;
 end;
 
 function TPasParser.TParseStatementParams.ParseOn: boolean;
@@ -10037,6 +10201,7 @@ begin
     end;
   if CurBlock is TPasImplRepeatUntil then
     begin
+    FinishInlineVars;
     Parser.NextToken;
     Left:=Parser.DoParseExpression(CurBlock);
     Parser.UngetToken;

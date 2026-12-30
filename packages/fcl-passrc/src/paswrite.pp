@@ -145,6 +145,7 @@ type
     procedure WriteImplCaseStatement(ACaseStatement: TPasImplCaseStatement;
       AAutoInsertBeginEnd: boolean=true); virtual;
     procedure WriteImplForLoop(AForLoop: TPasImplForLoop); virtual;
+    procedure WriteImplInlineVarDecl(ADecl: TPasInlineVarDeclStatement); virtual;
     procedure WriteImplWhileDo(aWhileDo : TPasImplWhileDo); virtual;
     procedure WriteImplRepeatUntil(aRepeatUntil : TPasImplRepeatUntil); virtual;
     procedure WriteImplTryFinallyExcept(aTry: TPasImplTry); virtual;
@@ -1337,6 +1338,8 @@ begin
       WriteImplWithDo(TPasImplWithDo(aElement))
   else if AElement.InheritsFrom(TPasImplLabelMark) then
       WriteImplLabelMark(TPasImplLabelMark(aElement))
+  else if AElement.InheritsFrom(TPasInlineVarDeclStatement) then
+      WriteImplInlineVarDecl(TPasInlineVarDeclStatement(aElement))
   else
     raise EPasWriter.CreateFmt('Writing not yet implemented for %s implementation elements',[AElement.ClassName]);
 end;
@@ -1613,6 +1616,60 @@ begin
   Result:=E.GetDeclaration(True);
 end;
 
+procedure TPasWriter.WriteImplInlineVarDecl(ADecl: TPasInlineVarDeclStatement);
+var
+  i, j: Integer;
+  El: TPasElement;
+  LastVar: TPasVariable;
+begin
+  LastVar:=nil;
+  for i:=0 to ADecl.Declarations.Count-1 do
+    begin
+    El:=TPasElement(ADecl.Declarations[i]);
+    if i=0 then
+      begin
+      if El is TPasConst then
+        Add('const ')
+      else
+        Add('var ');
+      end;
+    if El is TPasAttributes then
+      begin
+      Add('[');
+      for j:=0 to length(TPasAttributes(El).Calls)-1 do
+        begin
+        if j>0 then
+          Add(',');
+        Add(GetExpr(TPasAttributes(El).Calls[j]));
+        end;
+      Add('] ');
+      end
+    else
+      begin
+      if LastVar<>nil then
+        Add(', ');
+      LastVar:=TPasVariable(El);
+      Add(LastVar.SafeName);
+      end;
+    end;
+  if LastVar=nil then
+    exit;
+  if LastVar.VarType<>nil then
+    begin
+    Add(': ');
+    WriteType(LastVar.VarType,False);
+    end;
+  if LastVar.Expr<>nil then
+    begin
+    if LastVar is TPasConst then
+      Add(' = ')
+    else
+      Add(' := ');
+    Add(GetExpr(LastVar.Expr));
+    end;
+  AddLn(';');
+end;
+
 procedure TPasWriter.WriteImplForLoop(AForLoop: TPasImplForLoop);
 
 Const
@@ -1621,10 +1678,19 @@ Const
 begin
   With aForLoop do
     begin
+    Add('for ');
+    if IsVarDef then
+      Add('var ');
+    Add(GetExpr(VariableName));
+    if IsVarDef and (VarType<>nil) then
+      begin
+      Add(': ');
+      WriteType(VarType,False);
+      end;
     If LoopType=ltIn then
-      Add('for %s in %s do',[GetExpr(VariableName),GetExpr(StartExpr)])
+      Add(' in %s do',[GetExpr(StartExpr)])
     else
-      Add('for %s:=%s %s %s do',[GetExpr(VariableName),GetExpr(StartExpr),
+      Add(':=%s %s %s do',[GetExpr(StartExpr),
                                    ToNames[Down],GetExpr(EndExpr)]);
     if assigned(Body) then
       begin

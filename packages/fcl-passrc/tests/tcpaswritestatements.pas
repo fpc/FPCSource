@@ -207,6 +207,7 @@ type
 
     TTestStatementWriterSpecials = class(TTestStatementWriterBase)
     published
+        procedure TestInlineVars;
         procedure TestGotoInIfThen;
         procedure TestAssignToAddress;
         procedure TestFinalizationNoSemicolon;
@@ -2770,6 +2771,23 @@ begin
         '    contains alias A;', '    contains B: TChild;',
         '    contains TChild;', '  end;', '', 'begin', 'end.', '']),
         PasProgram);
+end;
+
+procedure TTestStatementWriterSpecials.TestInlineVars;
+begin
+    AddStatements(['{$modeswitch inlinevars}', 'var a: integer;',
+        'var b, c: integer;', 'var d: integer := 1;', 'var e := a + 1;',
+        'const f = 2;', 'const g: integer = 3;',
+        'for var i := 1 to 3 do', '  a := i;',
+        'for var j: integer := 3 downto 1 do', '  a := j;',
+        'for var k in l do', '  a := k;']);
+    ParseModule;
+    AssertPasWriteOutput('output', BuildString(['program afile;',
+        '', '', 'begin', '  var a: Integer;', '  var b, c: Integer;',
+        '  var d: Integer := 1;', '  var e := a + 1;', '  const f = 2;',
+        '  const g: Integer = 3;', '  for var i:=1 to 3 do',
+        '    a := i;', '  for var j: Integer:=3 downto 1 do', '    a := j;',
+        '  for var k in l do', '    a := k;', 'end.', '']), PasProgram);
 end;
 
 procedure TTestStatementWriterSpecials.TestGotoInIfThen;

@@ -72,6 +72,9 @@ type
     procedure TestDF_EngineForwardLoopNeedsSecondPass;
     procedure TestDF_EngineBackwardReachesEntry;
     procedure TestDF_EngineUnreachableNodeGetsState;
+    Procedure TestDF_InlineVarReadBeforeAssign;
+    Procedure TestDF_InlineVarAssigned;
+    Procedure TestDF_InlineVarInLoop;
   end;
 
 implementation
@@ -707,6 +710,68 @@ begin
   finally
     lCFG.Free;
   end;
+end;
+
+procedure TTestDataFlow.TestDF_InlineVarReadBeforeAssign;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'procedure Alpha;',
+  'begin',
+  '  var a: longint;',
+  '  var b := a;',
+  '  if b > 1 then ;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  AnalyzeProgram;
+  CheckHint(nUninitializedVariable, 'Variable "a" does not seem to be initialized');
+end;
+
+procedure TTestDataFlow.TestDF_InlineVarAssigned;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'procedure Alpha;',
+  'begin',
+  '  var a: longint;',
+  '  a := 1;',
+  '  var b: longint := a;',
+  '  for var i := a to b do',
+  '    if i > 1 then ;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  AnalyzeProgram;
+  CheckNoHints;
+end;
+
+procedure TTestDataFlow.TestDF_InlineVarInLoop;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'procedure Alpha;',
+  'begin',
+  '  for var i := 1 to 3 do',
+  '  begin',
+  '    var a: longint;',
+  '    if a > 1 then ;',
+  '    a := i;',
+  '  end;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  AnalyzeProgram;
+  CheckHint(nUninitializedVariable, 'Variable "a" does not seem to be initialized');
 end;
 
 initialization

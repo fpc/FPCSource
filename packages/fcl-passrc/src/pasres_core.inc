@@ -1737,6 +1737,13 @@ begin
       FoundContext:=FindData.ElScope.Element as TPasMembersType;
       end;
     end;
+  if (FoundVisibility=visStrictPrivate)
+      and (FindData.Found.ClassType=TPasClassOfType)
+      and (FindData.Found.Parent.CustomData is TPasClassScope)
+      and (TPasClassScope(FindData.Found.Parent.CustomData).CanonicalClassOf=FindData.Found) then
+    // the internal "class of" type, e.g. a type argument inferred from
+    // the inline variable "var c:=TObject"
+    FoundVisibility:=visPublic;
   if FoundVisibility in [visPrivate,visProtected,visStrictPrivate,visStrictProtected] then
     begin
     Context:=GetVisibilityContext;
@@ -1898,6 +1905,7 @@ begin
     PushParserSpecializeType(El as TPasSpecializeType);
     end;
   stWithExpr: PushWithExprScope(El as TPasExpr);
+  stInlineVar: BeginInlineVars(El as TPasInlineVarDeclStatement);
   else
     RaiseMsg(20181210163324,nNotYetImplemented,sNotYetImplemented+' BeginScope',[IntToStr(ord(ScopeType))],nil);
   end;
@@ -1919,6 +1927,8 @@ begin
   stExceptOnExpr: FinishExceptOnExpr;
   stExceptOnStatement: FinishExceptOnStatement;
   stForLoopHeader: FinishForLoopHeader(El as TPasImplForLoop);
+  stForLoop,
+  stInlineVarBlock: RemoveInlineVarScopes(El as TPasImplElement);
   stDeclaration: FinishDeclaration(El);
   stAncestors: FinishAncestors(El as TPasClassType);
   stInitialFinalization: FinishInitialFinalization(El as TPasImplBlock);

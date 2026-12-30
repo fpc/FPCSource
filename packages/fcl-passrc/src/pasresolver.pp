@@ -1230,14 +1230,51 @@ type
     destructor Destroy; override;
   end;
 
+  { TPasInlineVarScope - the names of a TPasInlineVarDeclStatement }
+
+  TPasInlineVarScope = Class(TPasIdentifierScope)
+  end;
+
+  { TPasForVarScope - the variable of a "for var" loop, Element is the TPasImplForLoop }
+
+  TPasForVarScope = Class(TPasInlineVarScope)
+  public
+    class function IsStoredInElement: boolean; override;
+    class function FreeOnPop: boolean; override;
+  end;
+
+  { TPasInlineVarData - CustomData of an inline variable or constant or the
+    variable of a "for var" loop }
+
+  TPasInlineVarData = Class(TResolveData)
+  public
+    InferredType: TPasType; // if TPasVariable.VarType=nil, see TPasResolver.GetVariableType
+    IsRunTimeConst: boolean; // for TPasConst: true = readonly variable, false = constant without a type
+  end;
+
+  { TPRInferInt - the type of an integer expression of an inline declaration }
+
+  TPRInferInt = record
+    Kind: TResolverBaseType;
+    MinVal, MaxVal: TMaxPrecInt; // Note: MaxVal of QWord is High(TMaxPrecInt)
+    IsConst: boolean;
+    IsUntyped: boolean; // a constant without a type of its own, e.g. a literal
+    Value: TMaxPrecInt; // if IsConst
+    ValueIsUInt: boolean; // Value is the bit pattern of a number above High(TMaxPrecInt)
+    TypeEl: TPasType; // can be nil
+  end;
+
   { TPasForLoopScope }
 
   TPasForLoopScope = Class(TPasScope)
   public
+    VarScope: TPasForVarScope; // for "for var", owned
+    ForInArray: boolean; // Delphi "for var v in [..]": [..] is an array, not a set
     GetEnumerator: TPasFunction;
     MoveNext: TPasFunction;
     Current: TPasProperty;
     ForInFlattenDepth: Integer; // >1 when a for-in flattens leading array dimensions (multi-dim for-in)
+    destructor Destroy; override;
   end;
 
   { TPasSubExprScope - base class for sub scopes aka dotted scopes }
@@ -1657,6 +1694,7 @@ type
     FStoreSrcColumns: boolean;
     FStashScopeCount: integer;
     FStashScopes: TPasScopeArray; // stack of scopes
+    FSpecializingInlineVars: boolean;
     FTopScope: TPasScope;
     procedure ClearResolveDataList(Kind: TResolveDataListKind);
     function GetBaseTypeNames(bt: TResolverBaseType): string;
@@ -1785,6 +1823,7 @@ type
     procedure AddTryExceptExprOn(El: TTryExceptExprOn); virtual;
     procedure AddWithDo(El: TPasImplWithDo); virtual;
     procedure ResolveImplBlock(Block: TPasImplBlock); virtual;
+    procedure ResolveImplBody(Parent, Body: TPasImplElement); virtual;
     procedure ResolveImplElement(El: TPasImplElement); virtual;
     procedure ResolveImplCaseOf(CaseOf: TPasImplCaseOf); virtual;
     procedure ResolveCaseLabels(CaseExpr: TPasExpr; LabelLists: TFPList;
@@ -1797,6 +1836,11 @@ type
     function FindProcOverloadFor(Proc: TPasProcedure;
       TargetType: TPasProcedureType): TPasProcedure;
     procedure ResolveImplAssign(El: TPasImplAssign); virtual;
+    function ComputeAssignRHS(const LeftResolved: TPasResolverResult; Right: TPasExpr;
+      out RightResolved: TPasResolverResult): TPasResolverComputeFlags;
+    procedure CheckAssignRHS(const LeftResolved: TPasResolverResult; var RightResolved: TPasResolverResult;
+      Right: TPasExpr; Flags: TPasResolverComputeFlags);
+    procedure CheckAssignExpr(const LeftResolved: TPasResolverResult; Right: TPasExpr);
     procedure ResolveImplSimple(El: TPasImplSimple); virtual;
     procedure ResolveImplRaise(El: TPasImplRaise); virtual;
     procedure ResolveExpr(El: TPasExpr; Access: TResolvedRefAccess); virtual;
@@ -1835,6 +1879,7 @@ type
     function MarkArrayExpr(Expr: TParamsExpr; ArrayType: TPasArrayType): boolean; virtual;
     procedure MarkArrayExprRecursive(Expr: TPasExpr; ArrType: TPasArrayType); virtual;
     procedure FinishArrayCreateParams(Params: TParamsExpr; ArrType: TPasArrayType); virtual;
+    function GetLastModuleSection(aModule: TPasModule): TPasSection;
     procedure DeanonymizeType(El: TPasType); virtual;
     procedure FinishModule(CurModule: TPasModule); virtual;
     procedure FinishUsesClause; virtual;
@@ -1873,6 +1918,44 @@ type
     procedure FinishParserSpecializeType(El: TPasSpecializeType); virtual;
     procedure FinishWithDo(El: TPasImplWithDo); virtual;
     procedure FinishForLoopHeader(Loop: TPasImplForLoop); virtual;
+    // inline variables
+    procedure InsertInlineVarScope(Scope: TPasInlineVarScope);
+    procedure RemoveInlineVarScopes(Container: TPasImplElement);
+    function GetInlineModeSwitches(El: TPasElement): TModeSwitches;
+    function InDeferredWith: boolean;
+    function IsMemberVisibleHere(El: TPasElement): boolean;
+    procedure CheckInlineVarDuplicate(El: TPasVariable); virtual;
+    procedure BeginInlineVars(El: TPasInlineVarDeclStatement); virtual;
+    function AddInlineVarData(El: TPasVariable): TPasInlineVarData;
+    procedure FinishInlineVar(El: TPasVariable); virtual;
+    procedure FinishForVar(Loop: TPasImplForLoop); virtual;
+    function IsTemplateConstExpr(Expr: TPasExpr): boolean;
+    function IsDefaultIntrinsic(Params: TParamsExpr): boolean;
+    function IsSizeIntrinsic(Params: TParamsExpr): boolean;
+    function IsUntypedConstText(Expr: TPasExpr): boolean;
+    function IsConstReal(Expr: TPasExpr; out HasOwnType: boolean): boolean;
+    function IsArrayConstructor(Expr: TPasExpr): boolean;
+    function IsOverloadedProc(Proc: TPasProcedure): boolean;
+    procedure RaiseInlineVarType(Id: TMaxPrecInt; ErrorEl: TPasElement);
+    procedure CheckInferredArray(Params: TParamsExpr; ElType: TPasType);
+    function HasRangeParam(Params: TParamsExpr): boolean;
+    function CreateInferredArrayType(ElType: TPasType; El: TPasVariable): TPasType; virtual;
+    function CreateInferredSetType(const R: TPasResolverResult; El: TPasVariable): TPasType; virtual;
+    function InferFuncRefType(Expr: TProcedureExpr; El: TPasVariable): TPasType; virtual;
+    function GetInferBaseType(bt: TResolverBaseType): TPasType; virtual;
+    function GetInferIntOfType(bt: TResolverBaseType): TPRInferInt;
+    function GetInferIntOfValue(Value: TMaxPrecInt; IsUInt: boolean): TPRInferInt;
+    function GetInferIntClass(const Int: TPRInferInt): TResolverBaseType;
+    function GetInferIntOperand(const Int, Other: TPRInferInt): TPRInferInt;
+    function GetInferIntCommonClass(const Left, Right: TPRInferInt): TResolverBaseType;
+    function GetInferIntBitwise(OpCode: TExprOpCode; const Left, Right: TPRInferInt): TResolverBaseType;
+    function GetInferIntType(const Int: TPRInferInt): TPasType;
+    function GetInferFlags(El: TPasElement): TPasResolverComputeFlags;
+    function InferInt(Expr: TPasExpr; out Int: TPRInferInt): boolean; virtual;
+    function InferArrayElType(Params: TParamsExpr; El: TPasVariable): TPasType; virtual;
+    function InferInlineVarType(Expr: TPasExpr; El: TPasVariable): TPasType; virtual;
+    function InferForVarType(Loop: TPasImplForLoop): TPasType; virtual;
+    function InferForInVarType(Loop: TPasImplForLoop): TPasType; virtual;
     procedure FinishDeclaration(El: TPasElement); virtual;
     procedure FinishVariable(El: TPasVariable); virtual;
     procedure FinishProperty(PropEl: TPasProperty); virtual;
@@ -2124,6 +2207,7 @@ type
     procedure SpecializeImplCaseStatement(GenEl, SpecEl: TPasImplCaseStatement);
     procedure SpecializeImplAssign(GenEl, SpecEl: TPasImplAssign);
     procedure SpecializeImplSimple(GenEl, SpecEl: TPasImplSimple);
+    procedure SpecializeInlineVarDecl(GenEl, SpecEl: TPasInlineVarDeclStatement);
     procedure SpecializeImplForLoop(GenEl, SpecEl: TPasImplForLoop);
     procedure SpecializeImplTry(GenEl, SpecEl: TPasImplTry);
     procedure SpecializeImplExceptOn(GenEl, SpecEl: TPasImplExceptOn);
@@ -2771,6 +2855,9 @@ type
     function GetProcTemplateTypes(Proc: TPasProcedure): TFPList; // list of TPasGenericTemplateType
     function GetProcName(Proc: TPasProcedure; WithTemplates: boolean = true): string;
     function GetPasPropertyAncestor(El: TPasProperty; WithRedeclarations: boolean = false): TPasProperty;
+    class function IsInlineVar(El: TPasElement): boolean;
+    class function IsRunTimeConst(El: TPasElement): boolean;
+    class function GetVariableType(El: TPasVariable): TPasType; // VarType or the inferred type
     function GetPasPropertyType(El: TPasProperty): TPasType;
     function GetPasPropertyArgs(El: TPasProperty): TFPList;
     function GetPasPropertyGetter(El: TPasProperty): TPasElement;
@@ -3839,6 +3926,7 @@ end;
 {$i pasres_lookup.inc}
 {$i pasres_finish.inc}
 {$i pasres_statements.inc}
+{$i pasres_inlinevars.inc}
 {$i pasres_expressions.inc}
 {$i pasres_add.inc}
 {$i pasres_operators.inc}

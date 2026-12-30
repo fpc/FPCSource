@@ -113,6 +113,7 @@ end;
 
 procedure TPasResolver.AddRecordType(El: TPasRecordType; TypeParams: TFPList);
 var
+  IsAnonymous: Boolean;
   Scope: TPasRecordScope;
   C: TClass;
 begin
@@ -120,9 +121,11 @@ begin
   writeln('TPasResolver.AddRecordType ',GetObjName(El),' Parent=',GetObjName(El.Parent));
   {$ENDIF}
   C:=El.Parent.ClassType;
-  if (El.Name='') then
+  IsAnonymous:=El.Name='';
+  if IsAnonymous then
     begin
     // anonymous record
+    // Note: an inline variable can be inside a "with" or initialization section
     if (C=TPasVariable)
         or (C=TPasConst)
         or (C=TPasVariant)
@@ -143,11 +146,12 @@ begin
     end;
   PopGenericParamScope(El);
 
-  if not (TopScope is TPasIdentifierScope) then
+  if not (TopScope is TPasIdentifierScope) and not IsAnonymous then
     RaiseInvalidScopeForElement(20160922163508,El);
 
   if El.Name<>'' then begin
-    AddIdentifier(TPasIdentifierScope(TopScope),El.Name,El,pikSimple);
+    if TopScope is TPasIdentifierScope then
+      AddIdentifier(TPasIdentifierScope(TopScope),El.Name,El,pikSimple);
     {$IFDEF VerbosePasResolver}
     if FPendingForwardProcs.IndexOf(El)=0 then
       RaiseNotYetImplemented(20190804114737,El);
@@ -317,6 +321,7 @@ end;
 procedure TPasResolver.AddVariable(El: TPasVariable);
 begin
   if (El.Name='') then exit; // anonymous var
+  if IsInlineVar(El) then exit; // added by BeginInlineVars and FinishForVar
   {$IFDEF VerbosePasResolver}
   writeln('TPasResolver.AddVariable ',GetObjName(El));
   {$ENDIF}
@@ -357,7 +362,7 @@ begin
   {$IFDEF VerbosePasResolver}
   writeln('TPasResolver.AddEnumType ',GetObjName(El));
   {$ENDIF}
-  if not (TopScope is TPasIdentifierScope) then
+  if (El.Name<>'') and not (TopScope is TPasIdentifierScope) then
     RaiseInvalidScopeForElement(20160929205732,El);
   if El.Name<>'' then
     AddIdentifier(TPasIdentifierScope(TopScope),El.Name,El,pikSimple)
@@ -432,6 +437,17 @@ begin
       TPasIdentifierScope(Scope).AddIdentifier(El.Name,El,pikSimple);
       break;
       end
+    else if (Scope is TPasInlineVarScope) or (Scope is TPasExceptOnScope) then
+      begin
+      // type of an inline variable: the enum values belong to the procedure or section
+      Old:=TPasIdentifierScope(Scope).FindLocalIdentifier(El.Name);
+      if Old<>nil then
+        RaiseMsg(20261230101700,nDuplicateIdentifier,sDuplicateIdentifier,
+                 [El.Name,GetElementSourcePosStr(Old.Element)],El);
+      end
+    else if (Scope is TPasWithScope) or (Scope is TPasWithExprScope)
+        or (Scope is TPasInitialFinalizationScope) then
+      // type of an inline variable
     else
       break;
     end;
@@ -685,6 +701,7 @@ begin
         or (C=TPasWithScope)
         or (C=ScopeClass_WithExpr)
         or (C=TPasExceptOnScope)
+        or C.InheritsFrom(TPasInlineVarScope)
         or (C=TPasForLoopScope) then
       // ok
     else

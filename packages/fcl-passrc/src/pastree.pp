@@ -1786,6 +1786,8 @@ type
     constructor Create(const aName : TPasTreeString; aParent: TPasElement); override;
     procedure FreeChildren(Prepare: boolean); override;
     destructor Destroy; override;
+    procedure ForEachCall(const aMethodCall: TOnForEachPasElement;
+      const Arg: Pointer); override;
   end;
 
 
@@ -6307,6 +6309,16 @@ procedure TPasInlineVarDeclStatement.FreeChildren(Prepare: boolean);
 begin
   FreeChildList(Declarations,Prepare);
   inherited FreeChildren(Prepare);
+end;
+
+procedure TPasInlineVarDeclStatement.ForEachCall(
+  const aMethodCall: TOnForEachPasElement; const Arg: Pointer);
+var
+  i: Integer;
+begin
+  inherited ForEachCall(aMethodCall, Arg);
+  for i:=0 to Declarations.Count-1 do
+    ForEachChildCall(aMethodCall,Arg,TPasElement(Declarations[i]),false);
 end;
 
 destructor TPasInlineVarDeclStatement.Destroy;

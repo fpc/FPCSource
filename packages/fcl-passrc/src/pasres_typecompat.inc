@@ -2095,7 +2095,8 @@ function TPasResolver.CheckAssignCompatibilityArrayType(const LHS,
 
     Expr:=Values.ExprEl;
     if (Expr=nil) and (Values.IdentEl is TPasConst)
-        and (TPasConst(Values.IdentEl).VarType=nil) then
+        and (TPasConst(Values.IdentEl).VarType=nil)
+        and not IsRunTimeConst(Values.IdentEl) then
       Expr:=TPasVariable(Values.IdentEl).Expr;
     IsConstExpr:=(Expr<>nil) and ExprEvaluator.IsConst(Expr);
     if IsConstExpr then

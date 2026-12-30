@@ -214,6 +214,9 @@ type
     procedure TestLA_IsComplete_FullDependency;
     procedure TestLA_IsComplete_InterfaceOnlyDependency;
     procedure TestLA_IsComplete_InterfaceOnlyDependencyInImplementation;
+    Procedure TestM_Hint_InlineVar;
+    Procedure TestM_Hint_InlineVar_Main;
+    Procedure TestM_Hint_InlineVar_Used;
   end;
 
 function dbgs(a: TPSRefAccess) : string;
@@ -4241,6 +4244,86 @@ begin
   AnalyzeUnit;
   AssertEquals('IsComplete',false,Analyzer.IsComplete);
   AssertEquals('OnUnresolvedRef calls',1,FUnresolvedRefCount);
+end;
+
+procedure TTestUseAnalyzer.TestM_Hint_InlineVar;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'procedure Run;',
+  'var w: longint;',
+  'begin',
+  '  var a: longint;',
+  '  var b := 3;',
+  '  const c = 4;',
+  '  var d := 5;',
+  '  w:=d;',
+  '  for var i:=1 to w do',
+  '    begin',
+  '    var e: string;',
+  '    end;',
+  'end;',
+  'begin',
+  '  Run;',
+  'end.',
+  '']);
+  AnalyzeProgram;
+  CheckUseAnalyzerHint(mtHint,nPALocalVariableNotUsed,'Local variable "a" not used');
+  CheckUseAnalyzerHint(mtHint,nPALocalVariableIsAssignedButNeverUsed,'Local variable "b" is assigned but never used');
+  CheckUseAnalyzerHint(mtHint,nPALocalXYNotUsed,'Local constant "c" not used');
+  CheckUseAnalyzerHint(mtHint,nPALocalVariableNotUsed,'Local variable "e" not used');
+  CheckUseAnalyzerUnexpectedHints;
+end;
+
+procedure TTestUseAnalyzer.TestM_Hint_InlineVar_Main;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'function Get: longint;',
+  'begin',
+  '  Result:=1;',
+  'end;',
+  'begin',
+  '  if Get>1 then var a := Get else var b: word;',
+  'end.',
+  '']);
+  AnalyzeProgram;
+  CheckUseAnalyzerHint(mtHint,nPALocalVariableIsAssignedButNeverUsed,'Local variable "a" is assigned but never used');
+  CheckUseAnalyzerHint(mtHint,nPALocalVariableNotUsed,'Local variable "b" not used');
+  CheckUseAnalyzerUnexpectedHints;
+end;
+
+procedure TTestUseAnalyzer.TestM_Hint_InlineVar_Used;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  '{$modeswitch anonymousfunctions}',
+  '{$modeswitch functionreferences}',
+  'type',
+  '  TFunc = reference to function: longint;',
+  '  TRec = record x: longint; end;',
+  'function Get(f: TFunc): TRec;',
+  'begin',
+  '  Result.x:=f();',
+  'end;',
+  'begin',
+  '  var a := 3;',
+  '  var f := function: longint',
+  '    begin',
+  '      var c := a;',
+  '      Result:=c;',
+  '    end;',
+  '  var r := Get(f);',
+  '  if r.x>1 then ;',
+  'end.',
+  '']);
+  AnalyzeProgram;
+  CheckUseAnalyzerUnexpectedHints;
 end;
 
 initialization

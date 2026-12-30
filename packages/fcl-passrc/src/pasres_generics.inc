@@ -2500,6 +2500,8 @@ begin
     SpecializeImplAssign(TPasImplAssign(GenEl),TPasImplAssign(SpecEl))
   else if C=TPasImplSimple then
     SpecializeImplSimple(TPasImplSimple(GenEl),TPasImplSimple(SpecEl))
+  else if C=TPasInlineVarDeclStatement then
+    SpecializeInlineVarDecl(TPasInlineVarDeclStatement(GenEl),TPasInlineVarDeclStatement(SpecEl))
   else if C=TPasImplForLoop then
     SpecializeImplForLoop(TPasImplForLoop(GenEl),TPasImplForLoop(SpecEl))
   else if C=TPasImplTry then
@@ -3341,6 +3343,8 @@ begin
   NewClass:=TPTreeElement(GenImplEl.ClassType);
   SpecImplEl:=TPasImplElement(CreateOwnedElement(NewClass,GenImplEl.Name,SpecEl));
   SpecializeElement(GenImplEl,SpecImplEl);
+  if NewClass=TPasInlineVarDeclStatement then
+    RemoveInlineVarScopes(SpecEl as TPasImplElement);
 end;
 
 procedure TPasResolver.SpecializeElImplAlias(GenEl, SpecEl: TPasImplBlock;
@@ -3816,6 +3820,7 @@ begin
     SpecEl.Elements.Add(NewImpl);
     SpecializeElement(GenImpl,NewImpl);
     end;
+  RemoveInlineVarScopes(SpecEl);
 end;
 
 procedure TPasResolver.SpecializeImplAsmStatement(GenEl,
@@ -3904,19 +3909,105 @@ begin
   SpecializeElExpr(GenEl,SpecEl,GenEl.Expr,SpecEl.Expr);
 end;
 
+procedure TPasResolver.SpecializeInlineVarDecl(GenEl,
+  SpecEl: TPasInlineVarDeclStatement);
+// Note: the types are inferred anew
+var
+  i: Integer;
+  GenDecl, SpecDecl: TPasElement;
+  GenVar, SpecVar, TypeVar: TPasVariable;
+  IsTyped, OldSpecializing: Boolean;
+begin
+  // create the elements
+  TypeVar:=nil;
+  for i:=0 to GenEl.Declarations.Count-1 do
+    begin
+    GenDecl:=TPasElement(GenEl.Declarations[i]);
+    SpecDecl:=CreateOwnedElement(TPTreeElement(GenDecl.ClassType),GenDecl.Name,SpecEl);
+    SpecEl.Declarations.Add(SpecDecl);
+    if GenDecl is TPasVariable then
+      begin
+      SpecializePasElementProperties(GenDecl,SpecDecl);
+      GenVar:=TPasVariable(GenDecl);
+      if (GenVar.VarType<>nil) and (GenVar.VarType.Parent=GenVar) then
+        begin
+        // the owner of the type of "var a,b: T"
+        TypeVar:=TPasVariable(SpecDecl);
+        SpecializeElType(GenVar,TypeVar,GenVar.VarType,TypeVar.VarType);
+        end;
+      end
+    else
+      SpecializeElement(GenDecl,SpecDecl);
+    end;
+  IsTyped:=false;
+  for i:=0 to GenEl.Declarations.Count-1 do
+    begin
+    GenDecl:=TPasElement(GenEl.Declarations[i]);
+    if not (GenDecl is TPasVariable) then continue;
+    GenVar:=TPasVariable(GenDecl);
+    SpecVar:=TPasVariable(SpecEl.Declarations[i]);
+    SpecVar.Modifiers:=GenVar.Modifiers;
+    SpecVar.VarModifiers:=GenVar.VarModifiers;
+    if GenVar is TPasConst then
+      TPasConst(SpecVar).IsConst:=TPasConst(GenVar).IsConst;
+    if GenVar.VarType=nil then continue;
+    IsTyped:=true;
+    if SpecVar.VarType<>nil then continue;
+    if TypeVar<>nil then
+      SpecVar.VarType:=TypeVar.VarType
+    else
+      SpecializeElType(GenVar,SpecVar,GenVar.VarType,SpecVar.VarType);
+    end;
+
+  OldSpecializing:=FSpecializingInlineVars;
+  FSpecializingInlineVars:=true;
+  try
+    if IsTyped then
+      BeginInlineVars(SpecEl);
+    for i:=0 to GenEl.Declarations.Count-1 do
+      begin
+      GenDecl:=TPasElement(GenEl.Declarations[i]);
+      if not (GenDecl is TPasVariable) then continue;
+      GenVar:=TPasVariable(GenDecl);
+      SpecVar:=TPasVariable(SpecEl.Declarations[i]);
+      SpecializeElExpr(GenVar,SpecVar,GenVar.Expr,SpecVar.Expr);
+      FinishVariable(SpecVar);
+      end;
+    if not IsTyped then
+      BeginInlineVars(SpecEl);
+  finally
+    FSpecializingInlineVars:=OldSpecializing;
+  end;
+end;
+
 procedure TPasResolver.SpecializeImplForLoop(GenEl, SpecEl: TPasImplForLoop);
 var
+  OldSpecializing: Boolean;
   i: Integer;
   GenImpl, NewImpl: TPasImplElement;
   NewClass: TPTreeElement;
 begin
+  SpecEl.IsVarDef:=GenEl.IsVarDef;
+  SpecEl.ImplicitTyped:=GenEl.ImplicitTyped;
   if GenEl.Variable<>nil then
-    RaiseNotYetImplemented(20190808142627,GenEl);
+    begin
+    SpecEl.Variable:=TPasVariable(CreateOwnedElement(
+      TPTreeElement(GenEl.Variable.ClassType),GenEl.Variable.Name,SpecEl));
+    SpecializePasElementProperties(GenEl.Variable,SpecEl.Variable);
+    SpecializeElType(GenEl.Variable,SpecEl.Variable,GenEl.Variable.VarType,SpecEl.Variable.VarType);
+    SpecEl.VarType:=SpecEl.Variable.VarType;
+    end;
   SpecializeElExpr(GenEl,SpecEl,GenEl.VariableName,SpecEl.VariableName);
   SpecEl.LoopType:=GenEl.LoopType;
   SpecializeElExpr(GenEl,SpecEl,GenEl.StartExpr,SpecEl.StartExpr);
   SpecializeElExpr(GenEl,SpecEl,GenEl.EndExpr,SpecEl.EndExpr);
-  FinishForLoopHeader(SpecEl);
+  OldSpecializing:=FSpecializingInlineVars;
+  FSpecializingInlineVars:=true;
+  try
+    FinishForLoopHeader(SpecEl);
+  finally
+    FSpecializingInlineVars:=OldSpecializing;
+  end;
 
   // SpecEl.Body is set via AddElement
   for i:=0 to GenEl.Elements.Count-1 do
@@ -3929,6 +4020,7 @@ begin
     SpecEl.AddElement(NewImpl);
     SpecializeElement(GenImpl,NewImpl);
     end;
+  RemoveInlineVarScopes(SpecEl);
 end;
 
 procedure TPasResolver.SpecializeImplTry(GenEl, SpecEl: TPasImplTry);

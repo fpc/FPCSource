@@ -2585,15 +2585,14 @@ begin
     lc.Free;
   end;
 
-  AssertFalse('a for var control variable is not declared by this resolver, so '
-    + 'the fixture carrying both loop forms does not resolve at all',
+  AssertTrue('the fixture carrying both loop forms resolves',
     Resolves('anonprobe.pas', cCaptureBothLoopForms));
 
   lc := TFpSonarIssueCollector.Create;
   try
     RunAloneSrc(NewCapturesLoopVar, cCapturesLoopVarId, 'anonprobe.pas',
       cCaptureBothLoopForms, lc);
-    AssertEquals('so neither rule reports the mixed fixture', 0,
+    AssertEquals('the classic loop site of the mixed fixture is this rule''s', 1,
       CountById(lc, cCapturesLoopVarId));
   finally
     lc.Free;
@@ -2603,7 +2602,7 @@ begin
   try
     RunAloneSrc(NewInlineVarCaptured, cInlineVarCapturedId, 'anonprobe.pas',
       cCaptureBothLoopForms, lc);
-    AssertEquals('and no row is reported by both', 0,
+    AssertEquals('and the for var site is the neighbour''s', 1,
       CountById(lc, cInlineVarCapturedId));
     AssertEquals('no rule fault', 0, CountById(lc, cErrorId));
   finally

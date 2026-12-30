@@ -3568,18 +3568,9 @@ procedure TPas2JSResolver.OnCheckResultUse(El: TPasElement; arg: pointer);
 var
   Data: PResultUseData absolute arg;
   Decl: TPasElement;
-  Decls: TFPList;
-  i: Integer;
 begin
   if El is TPasImplAsmStatement then
     Data^.HasHiddenUse:=true
-  else if El is TPasInlineVarDeclStatement then
-    begin
-    // Note: ForEachCall does not visit the declarations
-    Decls:=TPasInlineVarDeclStatement(El).Declarations;
-    for i:=0 to Decls.Count-1 do
-      TPasElement(Decls[i]).ForEachCall(@OnCheckResultUse,arg);
-    end
   else if El is TPasExpr then
     begin
     // Note: ForEachCall does not visit the format expressions
@@ -3607,8 +3598,6 @@ end;
 procedure TPas2JSResolver.OnCheckLocalUse(El: TPasElement; arg: pointer);
 var
   Data: PLocalUseData absolute arg;
-  Decls: TFPList;
-  i: Integer;
   Parent: TPasElement;
 begin
   if Data^.HasOtherUse then exit;
@@ -3616,13 +3605,6 @@ begin
     begin
     Data^.HasOtherUse:=true;
     exit;
-    end
-  else if El is TPasInlineVarDeclStatement then
-    begin
-    // Note: ForEachCall does not visit the declarations
-    Decls:=TPasInlineVarDeclStatement(El).Declarations;
-    for i:=0 to Decls.Count-1 do
-      TPasElement(Decls[i]).ForEachCall(@OnCheckLocalUse,arg);
     end;
 
   if not (El.CustomData is TResolvedReference) then exit;

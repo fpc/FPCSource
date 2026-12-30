@@ -244,6 +244,10 @@ type
     // Returns the folded value of the program const named aName
     // (caller frees it via ReleaseEvalValue).
     function EvalProgramConst(const aName: string): TResEvalValue;
+    // inline variables
+    procedure OnCollectInlineVar(El: TPasElement; Arg: Pointer);
+    procedure CheckInferredTypes(const Expected: array of string);
+    procedure CheckInlineVarDuplicate(const aName: string);
   Published
     Procedure TestEmpty;
     Procedure TestEmptyVarSectionFail;
@@ -435,6 +439,52 @@ type
     Procedure TestTryExceptExpr_Generic;
 
     // type of
+    // inline variables
+    Procedure TestInlineVar_Typed;
+    Procedure TestInlineVar_VisibleInOwnValue;
+    Procedure TestInlineVar_ScopeEnd;
+    Procedure TestInlineVar_WithFieldHidesName;
+    Procedure TestInlineVar_AnonymousTypes;
+    Procedure TestInlineVar_ProcTypes;
+    Procedure TestInlineVar_AnonymousProcCapture;
+    Procedure TestInlineVar_NotVisibleBeforeFail;
+    Procedure TestInlineVar_NotVisibleAfterBlockFail;
+    Procedure TestInlineVar_NotVisibleInUntilFail;
+    Procedure TestInlineVar_NotVisibleInElseFail;
+    Procedure TestInlineVar_UntypedInOwnValueFail;
+    Procedure TestInlineVar_ForVarAfterLoopFail;
+    Procedure TestInlineVar_Duplicate_LocalFail;
+    Procedure TestInlineVar_Duplicate_OuterBlockFail;
+    Procedure TestInlineVar_Duplicate_SameStatementFail;
+    Procedure TestInlineVar_Duplicate_ArgFail;
+    Procedure TestInlineVar_Duplicate_ForwardArgFail;
+    Procedure TestInlineVar_Duplicate_ResultFail;
+    Procedure TestInlineVar_Duplicate_GlobalFail;
+    Procedure TestInlineVar_Duplicate_ForVarFail;
+    Procedure TestInlineVar_Duplicate_WithFail;
+    Procedure TestInlineVar_Duplicate_OwnNameFail;
+    Procedure TestInlineVar_Duplicate_EnumValueFail;
+    Procedure TestInlineVar_DuplicateAllowed;
+    Procedure TestInlineVar_Const;
+    Procedure TestInlineVar_Const_AssignFail;
+    Procedure TestInlineVar_ConstTyped_AssignFail;
+    Procedure TestInlineVar_ConstTyped_CaseFail;
+    Procedure TestInlineVar_ConstDelphi_CaseFail;
+    Procedure TestInlineVar_ConstRuntime_RangeFail;
+    Procedure TestInlineVar_Const_AddrFail;
+    Procedure TestInlineVar_InferSimple;
+    Procedure TestInlineVar_InferArray;
+    Procedure TestInlineVar_InferProc;
+    Procedure TestInlineVar_InferClassOf;
+    Procedure TestInlineVar_InferTypeFail;
+    Procedure TestInlineVar_InferProcFail;
+    Procedure TestInlineVar_InferEmptyArrayFail;
+    Procedure TestInlineVar_InferOverloadedFail;
+    Procedure TestInlineVar_ForVar;
+    Procedure TestInlineVar_ForVar_AssignFail;
+    Procedure TestInlineVar_ForInSetDuplicateFail;
+    Procedure TestInlineVar_InferInteger;
+
     Procedure TestTypeOf_Var;
     Procedure TestTypeOf_AliasAndTypeAlias;
     Procedure TestTypeOf_Derived;
@@ -5258,6 +5308,1337 @@ begin
   '  w:=Bird.Pick(1,2);',
   '']);
   ParseProgram;
+end;
+
+procedure TTestResolver.CheckInlineVarDuplicate(const aName: string);
+var
+  Msg: String;
+begin
+  try
+    ParseModule;
+  except
+    on E: EPasResolve do
+      begin
+      Msg:='Duplicate identifier "'+aName+'"';
+      AssertEquals('message',Msg,LeftStr(E.Message,length(Msg)));
+      AssertEquals('message number',nDuplicateIdentifier,E.MsgNumber);
+      exit;
+      end;
+  end;
+  Fail('Missing exception duplicate identifier "'+aName+'"');
+end;
+
+procedure TTestResolver.OnCollectInlineVar(El: TPasElement; Arg: Pointer);
+var
+  i: Integer;
+  Decls: TFPList;
+begin
+  if El is TPasInlineVarDeclStatement then
+    begin
+    Decls:=TPasInlineVarDeclStatement(El).Declarations;
+    for i:=0 to Decls.Count-1 do
+      if TPasVariable(Decls[i]).VarType=nil then
+        TFPList(Arg).Add(Decls[i]);
+    end
+  else if (El is TPasVariable) and (El.Parent is TPasImplForLoop)
+      and (TPasVariable(El).VarType=nil) then
+    TFPList(Arg).Add(El);
+end;
+
+procedure TTestResolver.CheckInferredTypes(const Expected: array of string);
+// check the types of all inline variables without a type, in source order
+
+  function GetTypeName(El: TPasType): string;
+  begin
+    if El=nil then
+      exit('nil');
+    Result:=El.Name;
+    if (El.ClassType=TPasArrayType) and (El.Parent is TPasVariable) then
+      Result:='array of '+GetTypeName(TPasArrayType(El).ElType)
+    else if (El.ClassType=TPasSetType)
+        and ((El.Name='') or (El.Parent is TPasVariable)) then
+      Result:='set of '+GetTypeName(TPasSetType(El).EnumType)
+    else if Result='' then
+      Result:=El.ElementTypeName;
+  end;
+
+  function Normalize(const aName: string): string;
+  begin
+    Result:=lowercase(aName);
+    case Result of
+    'cardinal': Result:='longword';
+    'integer','tmyint': Result:='longint';
+    'uint64': Result:='qword';
+    end;
+  end;
+
+var
+  Vars: TFPList;
+  i: Integer;
+  El: TPasVariable;
+  Msg: String;
+begin
+  Vars:=TFPList.Create;
+  try
+    Module.ForEachCall(@OnCollectInlineVar,Vars);
+    AssertEquals('number of inferred types',length(Expected),Vars.Count);
+    for i:=0 to Vars.Count-1 do
+      begin
+      El:=TPasVariable(Vars[i]);
+      Msg:='type of '+El.Name+' at '+ResolverEngine.GetElementSourcePosStr(El);
+      if El.Expr<>nil then
+        Msg:=Msg+': '+El.Expr.GetDeclaration(true);
+      AssertEquals(Msg,Normalize(Expected[i]),Normalize(GetTypeName(ResolverEngine.GetVariableType(El))));
+      end;
+  finally
+    Vars.Free;
+  end;
+end;
+
+procedure TTestResolver.TestInlineVar_Typed;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'var {#gi}i: longint;',
+  'procedure Test;',
+  'begin',
+  '  {@gi}i:=1;',
+  '  begin',
+  '    var {#li}i: word := 2;',
+  '    {@li}i:=3;',
+  '    var {#a}a, {#b}b: longint;',
+  '    {@a}a:={@li}i;',
+  '    {@b}b:={@a}a;',
+  '  end;',
+  '  {@gi}i:=4;',
+  'end;',
+  'begin',
+  '  {@gi}i:=1;',
+  '  begin',
+  '    var {#mi}j: longint = {@gi}i;',
+  '    {@mi}j:=2;',
+  '  end;',
+  'end.',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestInlineVar_VisibleInOwnValue;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'var {#gp}p: pointer;',
+  'procedure Test;',
+  'begin',
+  '  begin',
+  '    var {#lp}p: pointer := @{@lp}p;',
+  '  end;',
+  '  begin',
+  '    var {#q}p := {@gp}p;',
+  '    {@q}p:=nil;',
+  '  end;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestInlineVar_ScopeEnd;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'var {#gi}i: longint;',
+  '  b: boolean;',
+  'procedure Test;',
+  'begin',
+  '  repeat',
+  '    var {#r}i: longint := 1;',
+  '    {@r}i:=2;',
+  '  until {@gi}i>3;',
+  '  try',
+  '    var {#t}i: longint := 1;',
+  '    {@t}i:=2;',
+  '  finally',
+  '    {@gi}i:=3;',
+  '  end;',
+  '  try',
+  '    var {#u}i: longint := 1;',
+  '    {@u}i:=2;',
+  '  except',
+  '    {@gi}i:=3;',
+  '  end;',
+  '  if b then',
+  '    var {#v}i: longint := 1',
+  '  else',
+  '    {@gi}i:=4;',
+  '  while b do var {#w}i: longint := 1;',
+  '  {@gi}i:=5;',
+  '  case {@gi}i of',
+  '  1: var {#c}i: longint := 1;',
+  '  2: {@gi}i:=6;',
+  '  end;',
+  '  for var {#f}i: word := {@gi}i to 3 do',
+  '    b:={@f}i=3;',
+  '  {@gi}i:=7;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestInlineVar_WithFieldHidesName;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TRec = record',
+  '    {#x}x: longint;',
+  '    {#y}y: longint;',
+  '  end;',
+  'var r: TRec;',
+  'procedure Test;',
+  'begin',
+  '  with r do',
+  '    begin',
+  '    var {#ly}y: longint := {@x}x;',
+  '    {@y}y:=1;',
+  '    end;',
+  '  begin',
+  '    var {#lx}x: longint := 1;',
+  '    with r do',
+  '      {@x}x:=2;',
+  '    {@lx}x:=3;',
+  '  end;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestInlineVar_AnonymousTypes;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TArr<T> = record F: T; end;',
+  '  TRec = record x: longint; end;',
+  'var r: TRec;',
+  'begin',
+  '  with r do',
+  '    begin',
+  '    var a: record q: longint; end;',
+  '    a.q:=x;',
+  '    var e: (red, green);',
+  '    e:=red;',
+  '    var s: set of (blue, black) := [blue];',
+  '    var g: TArr<longint>;',
+  '    g.F:=x;',
+  '    var n: array[0..2] of byte;',
+  '    n[0]:=1;',
+  '    var p: ^longint := @a.q;',
+  '    p^:=2;',
+  '    end;',
+  '  for var i: (aa, bb) := aa to bb do ;',
+  'end.',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestInlineVar_ProcTypes;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type TProcedure = procedure;',
+  'procedure Run; begin end;',
+  'procedure RunC; cdecl; begin end;',
+  'function Get(a: longint): longint; begin end;',
+  'begin',
+  '  var p: procedure := Run;',
+  '  p();',
+  '  var f: function(a: longint): longint := Get;',
+  '  f(3);',
+  '  var c: procedure cdecl := RunC;',
+  '  c();',
+  '  var arr: array of TProcedure;',
+  '  for var e: procedure in arr do',
+  '    e();',
+  'end.',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestInlineVar_AnonymousProcCapture;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  '{$modeswitch anonymousfunctions}',
+  '{$modeswitch functionreferences}',
+  'type TFunc = reference to function: longint;',
+  'var {#gi}i: longint;',
+  'procedure Run(f: TFunc); begin end;',
+  'procedure Test;',
+  'begin',
+  '  var {#li}i: longint := 3;',
+  '  Run(function: longint',
+  '    begin',
+  '      var {#k}k := {@li}i;',
+  '      Result:={@k}k;',
+  '    end);',
+  '  for var {#j}j := 1 to 3 do',
+  '    Run(function: longint',
+  '      begin',
+  '        Result:={@j}j;',
+  '      end);',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  ParseProgram;
+  CheckInferredTypes([
+    'longint', 'longint']);
+end;
+
+procedure TTestResolver.TestInlineVar_NotVisibleBeforeFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'begin',
+  '  i:=1;',
+  '  var i: longint;',
+  'end.',
+  '']);
+  CheckResolverException('identifier not found "i"',nIdentifierNotFound);
+end;
+
+procedure TTestResolver.TestInlineVar_NotVisibleAfterBlockFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'procedure Test;',
+  'begin',
+  '  begin',
+  '    var i: longint;',
+  '  end;',
+  '  i:=1;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  CheckResolverException('identifier not found "i"',nIdentifierNotFound);
+end;
+
+procedure TTestResolver.TestInlineVar_NotVisibleInUntilFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'procedure Test;',
+  'begin',
+  '  repeat',
+  '    var i: longint := 1;',
+  '  until i>3;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  CheckResolverException('identifier not found "i"',nIdentifierNotFound);
+end;
+
+procedure TTestResolver.TestInlineVar_NotVisibleInElseFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'begin',
+  '  if true then var i:=1 else i:=2;',
+  'end.',
+  '']);
+  CheckResolverException('identifier not found "i"',nIdentifierNotFound);
+end;
+
+procedure TTestResolver.TestInlineVar_UntypedInOwnValueFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'begin',
+  '  var i := i;',
+  'end.',
+  '']);
+  CheckResolverException('identifier not found "i"',nIdentifierNotFound);
+end;
+
+procedure TTestResolver.TestInlineVar_ForVarAfterLoopFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'procedure Test;',
+  'begin',
+  '  for var i:=1 to 3 do ;',
+  '  i:=1;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  CheckResolverException('identifier not found "i"',nIdentifierNotFound);
+end;
+
+procedure TTestResolver.TestInlineVar_Duplicate_LocalFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'procedure Test;',
+  'var a: longint;',
+  'begin',
+  '  var A: word;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  CheckInlineVarDuplicate('A');
+end;
+
+procedure TTestResolver.TestInlineVar_Duplicate_OuterBlockFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'procedure Test;',
+  'begin',
+  '  var a: word;',
+  '  begin',
+  '    var a: word;',
+  '  end;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  CheckInlineVarDuplicate('a');
+end;
+
+procedure TTestResolver.TestInlineVar_Duplicate_SameStatementFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'begin',
+  '  var a, a: word;',
+  'end.',
+  '']);
+  CheckInlineVarDuplicate('a');
+end;
+
+procedure TTestResolver.TestInlineVar_Duplicate_ArgFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'procedure Test(a: word);',
+  'begin',
+  '  var a: word;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  CheckInlineVarDuplicate('a');
+end;
+
+procedure TTestResolver.TestInlineVar_Duplicate_ForwardArgFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'procedure Test(a: word); forward;',
+  'procedure Test;',
+  'begin',
+  '  var a: word;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  CheckInlineVarDuplicate('a');
+end;
+
+procedure TTestResolver.TestInlineVar_Duplicate_ResultFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'function Test: word;',
+  'begin',
+  '  var result: word;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  CheckInlineVarDuplicate('result');
+end;
+
+procedure TTestResolver.TestInlineVar_Duplicate_GlobalFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'var a: word;',
+  'begin',
+  '  var a: word;',
+  'end.',
+  '']);
+  CheckInlineVarDuplicate('a');
+end;
+
+procedure TTestResolver.TestInlineVar_Duplicate_ForVarFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'procedure Test;',
+  'begin',
+  '  for var i:=1 to 2 do',
+  '    for var i:=1 to 2 do ;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  CheckInlineVarDuplicate('i');
+end;
+
+procedure TTestResolver.TestInlineVar_Duplicate_WithFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'type',
+  '  TRec = record x: word; end;',
+  'var r: TRec;',
+  'procedure Test;',
+  'begin',
+  '  with r do begin',
+  '    var x: word;',
+  '  end;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  CheckInlineVarDuplicate('x');
+end;
+
+procedure TTestResolver.TestInlineVar_Duplicate_OwnNameFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'function Test: word;',
+  'begin',
+  '  var Test: word;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  CheckInlineVarDuplicate('Test');
+end;
+
+procedure TTestResolver.TestInlineVar_Duplicate_EnumValueFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'procedure Test;',
+  'begin',
+  '  var red: word;',
+  '  var e: (green,red);',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  CheckInlineVarDuplicate('red');
+end;
+
+procedure TTestResolver.TestInlineVar_DuplicateAllowed;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TRec = record x: word; end;',
+  '  TObject = class end;',
+  '  TBird = class',
+  '    y: word;',
+  '    function Fly: word;',
+  '  end;',
+  'var r: TRec;',
+  'function TBird.Fly: word;',
+  'begin',
+  '  var {#ly}y: word := 1;',
+  '  {@ly}y:=2;',
+  '  var {#fly}Fly: word := 1;',
+  '  {@fly}Fly:=2;',
+  'end;',
+  'procedure Test;',
+  'begin',
+  '  begin',
+  '    var {#a}a: word;',
+  '    {@a}a:=1;',
+  '  end;',
+  '  begin',
+  '    var {#b}a: word;',
+  '    {@b}a:=1;',
+  '  end;',
+  '  with r do',
+  '    begin',
+  '    var x: word;',
+  '    end;',
+  'end;',
+  'begin',
+  'end.',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestInlineVar_Const;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'procedure Test;',
+  'begin',
+  '  const c = 3;',
+  '  const d = c+1;',
+  '  const s = ''abc'';',
+  '  var a: array[0..d] of byte;',
+  '  a[d]:=c;',
+  '  var i: longint = 1;',
+  '  case i of',
+  '    c: i:=2;',
+  '    d: i:=3;',
+  '  end;',
+  'end;',
+  'begin',
+  '  const e: word = 3;',
+  '  var i: longint := e;',
+  'end.',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestInlineVar_Const_AssignFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'begin',
+  '  const c = 3;',
+  '  c:=4;',
+  'end.',
+  '']);
+  CheckResolverException('Can''t assign values to const variable',nCantAssignValuesToConstVariable);
+end;
+
+procedure TTestResolver.TestInlineVar_ConstTyped_AssignFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'begin',
+  '  const c: word = 3;',
+  '  c:=4;',
+  'end.',
+  '']);
+  CheckResolverException('Can''t assign values to const variable',nCantAssignValuesToConstVariable);
+end;
+
+procedure TTestResolver.TestInlineVar_ConstTyped_CaseFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'begin',
+  '  const c: word = 3;',
+  '  case 1 of',
+  '    c: ;',
+  '  end;',
+  'end.',
+  '']);
+  CheckResolverException('Constant expression expected',nConstantExpressionExpected);
+end;
+
+procedure TTestResolver.TestInlineVar_ConstDelphi_CaseFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'begin',
+  '  const c = 3;',
+  '  case 1 of',
+  '    c: ;',
+  '  end;',
+  'end.',
+  '']);
+  CheckResolverException('Constant expression expected',nConstantExpressionExpected);
+end;
+
+procedure TTestResolver.TestInlineVar_ConstRuntime_RangeFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'var i: longint;',
+  'begin',
+  '  const c = i;',
+  '  var a: array[0..c] of byte;',
+  'end.',
+  '']);
+  CheckResolverException('Constant expression expected',nConstantExpressionExpected);
+end;
+
+procedure TTestResolver.TestInlineVar_Const_AddrFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'var p: pointer;',
+  'begin',
+  '  const c = 3;',
+  '  p:=@c;',
+  'end.',
+  '']);
+  CheckResolverException('Variable identifier expected',nVariableIdentifierExpected);
+end;
+
+procedure TTestResolver.TestInlineVar_InferSimple;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TColor = (red, green);',
+  '  TColors = set of TColor;',
+  '  TRec = record x: word; end;',
+  '  TObject = class end;',
+  '  TBird = class end;',
+  'var',
+  '  r: TRec;',
+  '  cs: TColors;',
+  '  b: TBird;',
+  '  sg: single;',
+  'function GetWord: word; begin end;',
+  'begin',
+  '  var a:=red;',
+  '  var c:=[red]+cs;',
+  '  var d:=r;',
+  '  var e:=r.x;',
+  '  var f:=b;',
+  '  var g:=nil;',
+  '  var h:=@r;',
+  '  var i:=true;',
+  '  var j:=GetWord;',
+  '  var k:=1.5;',
+  '  var l:=sg;',
+  '  var m:=''a'';',
+  '  var n:=''abc'';',
+  '  var o:=''a''+''b'';',
+  '  var p:=TBird(b);',
+  '  var q:=1<2;',
+  '  var s:=cs;',
+  '  var t:=[''a''..''c''];',
+  'end.',
+  '']);
+  ParseProgram;
+  CheckInferredTypes([
+    'TColor', 'set of TColor', 'TRec', 'word', 'TBird', 'Pointer',
+    'Pointer', 'boolean', 'word', 'extended', 'single', 'char',
+    'string', 'string', 'TBird', 'boolean', 'TColors', 'set of char']);
+end;
+
+procedure TTestResolver.TestInlineVar_InferArray;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'var',
+  '  b: byte;',
+  '  c: longword;',
+  '  sg: single;',
+  '  d: double;',
+  'begin',
+  '  var a1:=[b];',
+  '  var a2:=[b,1];',
+  '  var a3:=[1,2];',
+  '  var a4:=[c,1];',
+  '  var a5:=[1,3000000000];',
+  '  var a6:=[sg,d];',
+  '  var a7:=[''a'',''bob''];',
+  '  var a8:=[''a'',''b''];',
+  '  var a9:=[[1,2],[3]];',
+  'end.',
+  '']);
+  ParseProgram;
+  CheckInferredTypes([
+    'array of byte', 'array of longint', 'array of longint', 'array of int64', 'array of int64', 'array of double',
+    'array of string', 'array of char', 'array of array of longint']);
+end;
+
+procedure TTestResolver.TestInlineVar_InferProc;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  '{$modeswitch anonymousfunctions}',
+  '{$modeswitch functionreferences}',
+  'procedure Run(i: longint); begin end;',
+  'begin',
+  '  var p := @Run;',
+  '  p(3);',
+  '  var f := function(a: longint): word begin Result:=a; end;',
+  '  var w := f(4);',
+  'end.',
+  '']);
+  ParseProgram;
+  CheckInferredTypes([
+    'procedure type', 'function type', 'word']);
+end;
+
+procedure TTestResolver.TestInlineVar_InferClassOf;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TObject = class',
+  '    class procedure Fly;',
+  '  end;',
+  'class procedure TObject.Fly; begin end;',
+  'begin',
+  '  var c := TObject;',
+  '  c.Fly;',
+  'end.',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolver.TestInlineVar_InferTypeFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'begin',
+  '  var a := longint;',
+  'end.',
+  '']);
+  CheckResolverException('The type of an inline variable or constant cannot be inferred from this expression',nInlineVarTypeCannotBeInferred);
+end;
+
+procedure TTestResolver.TestInlineVar_InferProcFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'procedure Run; begin end;',
+  'begin',
+  '  var a := Run;',
+  'end.',
+  '']);
+  CheckResolverException('The type of an inline variable or constant cannot be inferred from this expression',nInlineVarTypeCannotBeInferred);
+end;
+
+procedure TTestResolver.TestInlineVar_InferEmptyArrayFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'begin',
+  '  var a := [];',
+  'end.',
+  '']);
+  CheckResolverException('The type of an inline variable or constant cannot be inferred from this expression',nInlineVarTypeCannotBeInferred);
+end;
+
+procedure TTestResolver.TestInlineVar_InferOverloadedFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'procedure Run; overload; begin end;',
+  'procedure Run(i: word); overload; begin end;',
+  'begin',
+  '  var a := @Run;',
+  'end.',
+  '']);
+  CheckResolverException('The type of an inline variable or constant cannot be inferred from this expression',nInlineVarTypeCannotBeInferred);
+end;
+
+procedure TTestResolver.TestInlineVar_ForVar;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TColor = (red, green);',
+  '  TObject = class end;',
+  '  TEnumerator = class',
+  '    function GetCurrent: word;',
+  '    function MoveNext: boolean;',
+  '    property Current: word read GetCurrent;',
+  '  end;',
+  '  TList = class',
+  '    function GetEnumerator: TEnumerator;',
+  '  end;',
+  'function TEnumerator.GetCurrent: word; begin end;',
+  'function TEnumerator.MoveNext: boolean; begin end;',
+  'function TList.GetEnumerator: TEnumerator; begin end;',
+  'var',
+  '  b: byte;',
+  '  c: longword;',
+  '  arr: array of single;',
+  '  l: TList;',
+  '  s: string;',
+  '  cs: set of TColor;',
+  'begin',
+  '  for var i:=1 to 3 do ;',
+  '  for var i:=b to 3 do ;',
+  '  for var i:=c downto 3 do ;',
+  '  for var i:=red to green do ;',
+  '  for var i:=''a'' to ''c'' do ;',
+  '  for var i in arr do ;',
+  '  for var i in l do ;',
+  '  for var i in s do ;',
+  '  for var i in cs do ;',
+  '  for var i in TColor do ;',
+  '  for var i in [''bob'',''a''] do ;',
+  '  for var i in [3,3] do ;',
+  'end.',
+  '']);
+  ParseProgram;
+  CheckInferredTypes([
+    'longint', 'longint', 'longword', 'TColor', 'char', 'single',
+    'word', 'char', 'TColor', 'TColor', 'string', 'longint']);
+end;
+
+procedure TTestResolver.TestInlineVar_ForVar_AssignFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'begin',
+  '  for var i:=1 to 3 do',
+  '    i:=2;',
+  'end.',
+  '']);
+  CheckResolverException('Illegal assignment to for-loop variable "i"',nIllegalAssignmentToForLoopVar);
+end;
+
+procedure TTestResolver.TestInlineVar_ForInSetDuplicateFail;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'begin',
+  '  for var c in [''c'',''a'',''a''] do ;',
+  'end.',
+  '']);
+  CheckResolverException('range check error in set constructor or duplicate set element',nRangeCheckInSetConstructor);
+end;
+
+procedure TTestResolver.TestInlineVar_InferInteger;
+const
+  // expression, type as given by the compiler, see tests/test/tinlvar27.pp
+  Rows: array[0..302,0..1] of string = (
+    ('-B','longint'),
+    ('-SI','longint'),
+    ('-W','longint'),
+    ('-C','int64'),
+    ('-J','int64'),
+    ('-I','longint'),
+    ('-Bg','longint'),
+    ('+B','longint'),
+    ('+C','longword'),
+    ('+SI','longint'),
+    ('+W','longint'),
+    ('+U','qword'),
+    ('not Byte(7)','longint'),
+    ('not Word(7)','longint'),
+    ('not ShortInt(7)','longint'),
+    ('not 7','longint'),
+    ('not Cardinal(7)','longword'),
+    ('not Integer(7)','longint'),
+    ('not Int64(7)','int64'),
+    ('not UInt64(7)','qword'),
+    ('not 3000000000','longint'),
+    ('not B','byte'),
+    ('not SI','shortint'),
+    ('not W','word'),
+    ('not C','longword'),
+    ('not I','longint'),
+    ('not U','qword'),
+    ('-Cardinal(5)','longint'),
+    ('-Byte(5)','longint'),
+    ('-Int64(5)','longint'),
+    ('-3000000000','int64'),
+    ('-2147483648','longint'),
+    ('-9223372036854775808','int64'),
+    ('B and W','word'),
+    ('B or W','word'),
+    ('B xor SI','smallint'),
+    ('B and SI','smallint'),
+    ('SI and SM','smallint'),
+    ('B and SM','smallint'),
+    ('W and SM','longint'),
+    ('W or B','word'),
+    ('W or SI','longint'),
+    ('B and 300','smallint'),
+    ('B or 300','smallint'),
+    ('B xor 300','smallint'),
+    ('B and -1','smallint'),
+    ('B or -1','smallint'),
+    ('B xor 255','byte'),
+    ('B and 256','smallint'),
+    ('B and Integer(3)','longint'),
+    ('B and Byte(3)','byte'),
+    ('B or Word(300)','word'),
+    ('SI and 255','smallint'),
+    ('SI or 1','shortint'),
+    ('SI or 200','smallint'),
+    ('SI and -2','shortint'),
+    ('W and $FFFF','word'),
+    ('W and $FFFFF','longint'),
+    ('W or 70000','longint'),
+    ('Sb and 1','shortint'),
+    ('Sb or 8','shortint'),
+    ('B and I','longint'),
+    ('I and B','longint'),
+    ('B or I','longint'),
+    ('C and B','longword'),
+    ('C or B','longword'),
+    ('C and SI','longword'),
+    ('C or SI','int64'),
+    ('C and I','longword'),
+    ('I and C','longword'),
+    ('C xor I','int64'),
+    ('C and $FF','longword'),
+    ('C or $FF','longword'),
+    ('I and $FF','longint'),
+    ('I and $FFFFFFFF','longword'),
+    ('I or $80000000','int64'),
+    ('C and -1','longword'),
+    ('C or -1','int64'),
+    ('C and Integer(-1)','longword'),
+    ('J and I','int64'),
+    ('J and C','int64'),
+    ('J and $FF','int64'),
+    ('J or 1','int64'),
+    ('B and J','int64'),
+    ('U and 1','qword'),
+    ('U and I','qword'),
+    ('U or J','qword'),
+    ('U and -1','qword'),
+    ('J and U','qword'),
+    ('B + W','longint'),
+    ('B - W','longint'),
+    ('B * B','longint'),
+    ('SI + B','longint'),
+    ('SI + SI','longint'),
+    ('C + B','longword'),
+    ('C + SI','int64'),
+    ('C + W','longword'),
+    ('C - B','longword'),
+    ('C - C','longword'),
+    ('C - 1','longword'),
+    ('C + I','int64'),
+    ('C - I','int64'),
+    ('I * I','longint'),
+    ('I * J','int64'),
+    ('U - 1','qword'),
+    ('U + J','qword'),
+    ('U * C','qword'),
+    ('U + C','qword'),
+    ('J + C','int64'),
+    ('Sb + 1','longint'),
+    ('Bg + 1','longint'),
+    ('Bg + C','longword'),
+    ('Bg + Bg','longint'),
+    ('Bg - 1','longint'),
+    ('C + Byte(5)','longword'),
+    ('C + ShortInt(5)','int64'),
+    ('C + Word(5)','longword'),
+    ('C + Ord(''a'')','longword'),
+    ('C + Cardinal(5)','longword'),
+    ('C + Integer(5)','int64'),
+    ('C + Int64(5)','int64'),
+    ('C + TMyInt(5)','int64'),
+    ('C + TBig(5)','longword'),
+    ('C + High(Byte)','longword'),
+    ('C + High(Integer)','int64'),
+    ('C + Low(Cardinal)','longword'),
+    ('C + Low(Word)','longword'),
+    ('B + Integer(1)','longint'),
+    ('B + Byte(1)','longint'),
+    ('I + Cardinal(5)','int64'),
+    ('I + Byte(5)','longint'),
+    ('I + Low(Cardinal)','int64'),
+    ('C5','longint'),
+    ('CBig','longword'),
+    ('C5T','longint'),
+    ('C5TB','byte'),
+    ('C5B','longint'),
+    ('C5C','longword'),
+    ('C5I','longint'),
+    ('CI64','int64'),
+    ('C + C5','longword'),
+    ('C + CN1','int64'),
+    ('I + CBig','int64'),
+    ('C + C5E','longword'),
+    ('C + C5T','int64'),
+    ('C + C5TB','longword'),
+    ('C + C5C','longword'),
+    ('C + C5I','int64'),
+    ('C + C5B','longword'),
+    ('I + C5C','int64'),
+    ('I + CI64','int64'),
+    ('C + (C5 + 1)','longword'),
+    ('C + (C5I + 1)','longword'),
+    ('C + (C5B + 1)','longword'),
+    ('C + (C5C + 1)','longword'),
+    ('C + (CI64 + 1)','int64'),
+    ('I + (Cardinal(2) + 3)','longint'),
+    ('I + (C5C + 1)','longint'),
+    ('I + (Cardinal(5) and 3)','longint'),
+    ('I + (Cardinal($FFFFFFF0) + 1)','int64'),
+    ('C + -5','int64'),
+    ('C + -Integer(5)','int64'),
+    ('C + (-(-5))','longword'),
+    ('C + (-Integer(-5))','longword'),
+    ('C + (not 0)','int64'),
+    ('C + (not -6)','longword'),
+    ('C + (not Integer(-6))','longword'),
+    ('C + (Integer(5) shl 1)','longword'),
+    ('C + (5 shl 1)','longword'),
+    ('C + (Byte(7) and 3)','longword'),
+    ('C + (Integer(7) and 3)','longword'),
+    ('C + (5 - 3)','longword'),
+    ('C + (Integer(5) div 2)','longword'),
+    ('C + (Integer(5) div 1)','longword'),
+    ('C + (3 - 5)','int64'),
+    ('C + Integer(5) * 2','longword'),
+    ('C + (10 div 2)','longword'),
+    ('C + (+5)','longword'),
+    ('C + (+Integer(5))','int64'),
+    ('C + (Integer(5))','int64'),
+    ('C + Integer(2 + 3)','int64'),
+    ('I + (3000000000 - 1)','int64'),
+    ('C + (I mod 1)','int64'),
+    ('C + 1 + 2','longword'),
+    ('C + 1 - 2','longword'),
+    ('I + 1 + 2','longint'),
+    ('B + 1 + 2','longint'),
+    ('B - 1 + C','int64'),
+    ('I + 2147483648','int64'),
+    ('I + 4294967296','int64'),
+    ('I - 9223372036854775808','qword'),
+    ('C + 4294967296','int64'),
+    ('C + 9223372036854775808','qword'),
+    ('J + 1','int64'),
+    ('U + 1','qword'),
+    ('B + 3000000000','longword'),
+    ('SI + 3000000000','int64'),
+    ('B + 9223372036854775808','qword'),
+    ('9223372036854775808','qword'),
+    ('9223372036854775807','int64'),
+    ('4294967295','longword'),
+    ('4294967296','int64'),
+    ('2147483648','longword'),
+    ('2147483647','longint'),
+    ('B div B','longint'),
+    ('B div 1','longint'),
+    ('B mod 7','longint'),
+    ('C div 2','longword'),
+    ('C div I','int64'),
+    ('I div C','int64'),
+    ('C mod 10','longword'),
+    ('C mod -10','int64'),
+    ('I mod 10','longint'),
+    ('I mod C','int64'),
+    ('J div B','int64'),
+    ('U div 3','qword'),
+    ('U mod 10','qword'),
+    ('U div I','qword'),
+    ('U div J','qword'),
+    ('W div B','longint'),
+    ('Bg div 2','longint'),
+    ('I div 1','longint'),
+    ('I mod 1','longint'),
+    ('C div 1','longword'),
+    ('SI div SI','longint'),
+    ('7 div 2','longint'),
+    ('Byte(7) div 2','longint'),
+    ('Cardinal(7) div 2','longint'),
+    ('Int64(7) div 2','int64'),
+    ('UInt64(7) mod 4','qword'),
+    ('-7 div 2','longint'),
+    ('-7 mod 3','longint'),
+    ('C div Integer(2)','int64'),
+    ('B shl 1','longint'),
+    ('B shr 1','longint'),
+    ('B shl 0','longint'),
+    ('W shl 4','longint'),
+    ('SI shl 1','longint'),
+    ('SI shr 1','longint'),
+    ('I shl 1','longint'),
+    ('I shr 1','longint'),
+    ('C shl 1','longword'),
+    ('C shr 1','longword'),
+    ('J shl 1','int64'),
+    ('JN shr 1','int64'),
+    ('U shr 1','qword'),
+    ('I shl B','longint'),
+    ('I shl J','longint'),
+    ('B shl J','longint'),
+    ('C shl I','longword'),
+    ('Bg shl 1','longint'),
+    ('Byte(5) shl 1','longint'),
+    ('Cardinal(5) shl 1','longint'),
+    ('5 shl 1','longint'),
+    ('-5 shr 1','longint'),
+    ('-1 shr 1','longint'),
+    ('Integer(-1) shr 1','longint'),
+    ('ShortInt(-1) shr 1','longint'),
+    ('Byte(200) shl 4','longint'),
+    ('1 shl 31','longint'),
+    ('1 shl 32','longint'),
+    ('1 shl 40','longint'),
+    ('3000000000 shl 1','longint'),
+    ('3000000000 shr 1','longint'),
+    ('Cardinal(1) shl 31','longword'),
+    ('Cardinal(1) shl 32','longint'),
+    ('Int64(1) shl 63','int64'),
+    ('Int64(1) shl 64','int64'),
+    ('UInt64(1) shl 63','qword'),
+    ('Int64(-1) shr 1','int64'),
+    ('4294967296 shl 1','int64'),
+    ('4294967296 shr 33','int64'),
+    ('1 shl -1','longint'),
+    ('3000000000 - 1','longword'),
+    ('4000000000 + 1','longword'),
+    ('Cardinal(5) + 1','longint'),
+    ('UInt64(5) + 6','qword'),
+    ('Int64(5) + 1','int64'),
+    ('Int64(5) div 1','int64'),
+    ('Cardinal(5) + Integer(-6)','int64'),
+    ('5 - 6','longint'),
+    ('Byte(200) + Byte(100)','longint'),
+    ('Cardinal(5) * -1','int64'),
+    ('Int64(5) and 3','int64'),
+    ('3000000000 and 3','longint'),
+    ('3000000000 or 1','longword'),
+    ('-1 and 3000000000','longword'),
+    ('Byte(7) xor -1','longint'),
+    ('Int64(M) + M','int64'),
+    ('Int64(1 shl 40)','int64'),
+    ('M + 1','longint'),
+    ('Int64(M + M)','int64'),
+    ('Int64(M) + M','int64'),
+    ('Int64((-M - 1) div -1)','int64'),
+    ('C div -1','int64'),
+    ('I - I mod 4 + 1','longint'),
+    ('Int64(M * -1 - 2)','int64'),
+    ('M - 1','longint'),
+    ('-M - 1','longint'),
+    ('C + 294967295','longword'),
+    ('C - C','longword'),
+    ('(C0 + 65535) * 65537','longword'),
+    ('I div 2','longint'));
+var
+  i: Integer;
+  Types: array of string;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  '{$q-}{$r-}',
+  'type',
+  '  Integer = LongInt;',
+  '  Cardinal = LongWord;',
+  '  UInt64 = QWord;',
+  '  NativeInt = Int64;',
+  '  NativeUInt = QWord;',
+  'type',
+  '  TSub = 2..5;',
+  '  TBig = 0..100000;',
+  '  TMyInt = type LongInt;',
+  '  TE = (eA, eB, eC);',
+  'const',
+  '  C5 = 5;',
+  '  CN1 = -1;',
+  '  CBig = 3000000000;',
+  '  C5E = 2 + 3;',
+  '  C5T: LongInt = 5;',
+  '  C5TB: Byte = 5;',
+  '  C5C = Cardinal(5);',
+  '  C5I = Integer(5);',
+  '  C5B = Byte(5);',
+  '  CI64 = Int64(5);',
+  'var',
+  '  B: Byte = 200;',
+  '  SI: ShortInt = -5;',
+  '  W: Word = 60000;',
+  '  SM: SmallInt = -300;',
+  '  I: LongInt = -7;',
+  '  M: LongInt = High(LongInt);',
+  '  C: LongWord = 4000000000;',
+  '  C0: LongWord = 0;',
+  '  J: Int64 = 9;',
+  '  JN: Int64 = -9;',
+  '  U: QWord = 10;',
+  '  E: TE = eB;',
+  '  Sb: TSub = 3;',
+  '  Bg: TBig = 100;',
+  'begin']);
+  SetLength(Types,length(Rows));
+  for i:=0 to High(Rows) do
+    begin
+    Add('  begin var x:='+Rows[i,0]+'; end;');
+    Types[i]:=Rows[i,1];
+    end;
+  Add('end.');
+  ParseProgram;
+  CheckInferredTypes(Types);
 end;
 
 procedure TTestResolver.TestTypeOf_Var;

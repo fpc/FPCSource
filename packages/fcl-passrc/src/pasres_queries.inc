@@ -478,7 +478,12 @@ begin
           exit;
         end;
       eopAddress:
-        if (ResolvedEl.BaseType=btProc) and (ResolvedEl.IdentEl is TPasProcedure) then
+        if (ResolvedEl.IdentEl is TPasConst) and IsInlineVar(ResolvedEl.IdentEl)
+            and not IsRunTimeConst(ResolvedEl.IdentEl) then
+          // an inline constant without a type has no address
+          RaiseMsg(20261230101900,nVariableIdentifierExpected,sVariableIdentifierExpected,
+            [],TUnaryExpr(El).Operand)
+        else if (ResolvedEl.BaseType=btProc) and (ResolvedEl.IdentEl is TPasProcedure) then
           begin
           // In {$mode tp} typed-address is off, so a NESTED procedure's address
           // is a plain Pointer, NOT a procedural value — compatible with a
@@ -598,14 +603,23 @@ begin
     // e.g. 'var a:b' -> compute b, use a as IdentEl
     if rcConstant in Flags then
       RaiseConstantExprExp(20170216152737,StartEl);
-    ComputeElement(TPasVariable(El).VarType,ResolvedEl,Flags+[rcType],StartEl);
+    ComputeElement(GetVariableType(TPasVariable(El)),ResolvedEl,Flags+[rcType],StartEl);
     ResolvedEl.IdentEl:=El;
     ResolvedEl.Flags:=[rrfReadable,rrfWritable];
     end
   else if (ElClass=TPasConst) then
     begin
     // e.g. 'var a:b' -> compute b, use a as IdentEl
-    if TPasConst(El).VarType<>nil then
+    if IsRunTimeConst(El) then
+      begin
+      // an inline const, which is a readonly variable
+      if rcConstant in Flags then
+        RaiseConstantExprExp(20261230101800,StartEl);
+      ComputeElement(GetVariableType(TPasConst(El)),ResolvedEl,Flags+[rcType],StartEl);
+      ResolvedEl.IdentEl:=El;
+      ResolvedEl.Flags:=[rrfReadable];
+      end
+    else if TPasConst(El).VarType<>nil then
       begin
       {  typed const
          A typed constant (IsConst=false) is a writable initialised variable, 
@@ -926,7 +940,7 @@ begin
   if IdentEl<>nil then
     begin
     if IdentEl is TPasVariable then
-      exit(TPasVariable(IdentEl).VarType<>nil)
+      exit(GetVariableType(TPasVariable(IdentEl))<>nil)
     else if IdentEl.ClassType=TPasArgument then
       exit(TPasArgument(IdentEl).ArgType<>nil)
     else if IdentEl.ClassType=TPasResultElement then
@@ -1482,7 +1496,7 @@ begin
     C:=IdentEl.ClassType;
     if (C=TPasVariable)
         or (C=TPasConst) then
-      aType:=TPasVariable(IdentEl).VarType
+      aType:=GetVariableType(TPasVariable(IdentEl))
     else if C=TPasProperty then
       aType:=GetPasPropertyType(TPasProperty(IdentEl))
     else if C=TPasArgument then
@@ -3078,7 +3092,7 @@ begin
     begin
     C:=IdentEl.ClassType;
     if C.InheritsFrom(TPasVariable) then
-      TypeEl:=TPasVariable(IdentEl).VarType
+      TypeEl:=GetVariableType(TPasVariable(IdentEl))
     else if C=TPasArgument then
       TypeEl:=TPasArgument(IdentEl).ArgType
     else if C=TPasResultElement then

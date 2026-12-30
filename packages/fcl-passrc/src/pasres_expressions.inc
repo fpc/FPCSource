@@ -55,8 +55,8 @@ var
     ParentDecl:=aExpr.Parent;
     while ParentDecl is TPasExpr do
       ParentDecl:=ParentDecl.Parent;
-    if not (ParentDecl is TPasConst) then exit;
-    ConstType:=TPasConst(ParentDecl).VarType;
+    if not (ParentDecl is TPasConst) and not IsInlineVar(ParentDecl) then exit;
+    ConstType:=TPasVariable(ParentDecl).VarType;
     while ConstType<>nil do
       begin
       ConstType:=ResolveAliasType(ConstType);
@@ -123,7 +123,8 @@ begin
     FindData.Found:=DeclEl;
     end;
 
-  if (DeclEl is TPasVariable) and El.HasParent(DeclEl) then
+  // Note: a typed inline variable is visible in its own value
+  if (DeclEl is TPasVariable) and El.HasParent(DeclEl) and not IsInlineVar(DeclEl) then
     RaiseIdentifierNotFound(20230712105546,aName,El);
 
   Ref:=CreateReference(DeclEl,El,Access,@FindData);
@@ -1593,7 +1594,7 @@ begin
       CheckTypeCast(TPasType(FoundEl),Params,true)
     else if FoundEl is TPasVariable then
       begin
-      TypeEl:=ResolveAliasType(TPasVariable(FoundEl).VarType);
+      TypeEl:=ResolveAliasType(GetVariableType(TPasVariable(FoundEl)));
       if TypeEl is TPasProcedureType then
         CheckIncompatibleProc(CallName,TPasProcedureType(TypeEl),TemplParamsCnt)
       else
@@ -2732,6 +2733,20 @@ begin
     end;
 end;
 
+function TPasResolver.GetLastModuleSection(aModule: TPasModule): TPasSection;
+begin
+  if aModule is TPasProgram then
+    Result:=TPasProgram(aModule).ProgramSection
+  else if aModule is TPasLibrary then
+    Result:=TPasLibrary(aModule).LibrarySection
+  else
+    begin
+    Result:=aModule.ImplementationSection;
+    if Result=nil then
+      Result:=aModule.InterfaceSection;
+    end;
+end;
+
 procedure TPasResolver.DeanonymizeType(El: TPasType);
 
   procedure InsertInFront(NewParent, Child: TPasElement; List: TFPList);
@@ -2810,6 +2825,9 @@ begin
   repeat
     if p=nil then
       RaiseNotYetImplemented(20220320165553,El);
+    if (p is TInitializationSection) or (p is TFinalizationSection) then
+      // type of an inline variable -> add to the declarations of the module
+      p:=GetLastModuleSection(p.GetModule);
     if (p is TPasDeclarations) or (p is TPasMembersType) then
       begin
       if CurName='' then

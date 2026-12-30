@@ -147,6 +147,31 @@ Type
     Procedure TestInlineVarDeclaration;
     Procedure TestInlineVarDeclarationDotted;
     Procedure TestInlineVarDeclarationNoType;
+    Procedure TestInlineVarDeclarationValue;
+    Procedure TestInlineVarDeclarationValueEqual;
+    Procedure TestInlineVarDeclarationMultiple;
+    Procedure TestInlineConstDeclaration;
+    Procedure TestInlineVarDeclarationNoSemicolon;
+    Procedure TestInlineVarDeclarationSingleDelphi;
+    Procedure TestInlineVarDeclarationAbsoluteFail;
+    Procedure TestInlineVarDeclarationHintFail;
+    Procedure TestInlineVarDeclarationExternalFail;
+    Procedure TestInlineVarDeclarationNoTypeNoValueFail;
+    Procedure TestInlineVarDeclarationConstNoValueFail;
+    Procedure TestInlineVarDeclarationConstTwoNamesFail;
+    Procedure TestInlineVarDeclarationTwoNamesValueFail;
+    Procedure TestInlineVarDeclarationTwoNamesInferFail;
+    Procedure TestInlineVarDeclarationInferEqualFail;
+    Procedure TestInlineVarDeclarationIfBodyFail;
+    Procedure TestInlineVarDeclarationElseBodyFail;
+    Procedure TestInlineVarDeclarationWhileBodyFail;
+    Procedure TestInlineVarDeclarationForBodyFail;
+    Procedure TestInlineVarDeclarationWithBodyFail;
+    Procedure TestInlineVarDeclarationCaseBodyFail;
+    Procedure TestInlineVarDeclarationOnBodyFail;
+    Procedure TestInlineVarDeclarationNoSwitchFail;
+    Procedure TestInlineVarDeclarationConstNoSwitchFail;
+    Procedure TestInlineVarDeclarationMissingSemicolonFail;
   end;
 
 
@@ -2175,6 +2200,270 @@ begin
   ]);
   ParseModule;
   AssertStatement('Var declaration statement',TPasInlineVarDeclStatement);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationValue;
+var
+  St: TPasInlineVarDeclStatement;
+  V: TPasVariable;
+begin
+  AddStatements([
+    '{$modeswitch inlinevars}',
+    'var a: integer := 1;'
+  ]);
+  ParseModule;
+  St:=AssertStatement('declaration',TPasInlineVarDeclStatement,0) as TPasInlineVarDeclStatement;
+  AssertEquals('count',1,St.Declarations.Count);
+  V:=TPasVariable(St.Declarations[0]);
+  AssertEquals('class',TPasVariable,V.ClassType);
+  AssertEquals('name','a',V.Name);
+  AssertNotNull('type',V.VarType);
+  AssertExpression('value',V.Expr,pekNumber,'1');
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationValueEqual;
+var
+  St: TPasInlineVarDeclStatement;
+  V: TPasVariable;
+begin
+  AddStatements([
+    '{$modeswitch inlinevars}',
+    'var a: integer = 1;'
+  ]);
+  ParseModule;
+  St:=AssertStatement('declaration',TPasInlineVarDeclStatement,0) as TPasInlineVarDeclStatement;
+  V:=TPasVariable(St.Declarations[0]);
+  AssertNotNull('type',V.VarType);
+  AssertExpression('value',V.Expr,pekNumber,'1');
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationMultiple;
+var
+  St: TPasInlineVarDeclStatement;
+  V: TPasVariable;
+begin
+  AddStatements([
+    '{$modeswitch inlinevars}',
+    'var a, b: integer;'
+  ]);
+  ParseModule;
+  St:=AssertStatement('declaration',TPasInlineVarDeclStatement,0) as TPasInlineVarDeclStatement;
+  AssertEquals('count',2,St.Declarations.Count);
+  V:=TPasVariable(St.Declarations[1]);
+  AssertEquals('name','b',V.Name);
+  AssertSame('same type',TPasVariable(St.Declarations[0]).VarType,V.VarType);
+end;
+
+procedure TTestStatementParser.TestInlineConstDeclaration;
+var
+  St: TPasInlineVarDeclStatement;
+  V: TPasVariable;
+begin
+  AddStatements([
+    '{$modeswitch inlinevars}',
+    'const a = 1;',
+    'const b: integer = 2;'
+  ]);
+  ParseModule;
+  St:=AssertStatement('declaration',TPasInlineVarDeclStatement,0) as TPasInlineVarDeclStatement;
+  V:=TPasVariable(St.Declarations[0]);
+  AssertEquals('class',TPasConst,V.ClassType);
+  AssertTrue('IsConst',TPasConst(V).IsConst);
+  AssertNull('no type',V.VarType);
+  AssertExpression('value',V.Expr,pekNumber,'1');
+  St:=AssertStatement('second',TPasInlineVarDeclStatement,1) as TPasInlineVarDeclStatement;
+  V:=TPasVariable(St.Declarations[0]);
+  AssertNotNull('type',V.VarType);
+  AssertExpression('value',V.Expr,pekNumber,'2');
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationNoSemicolon;
+var
+  Block: TPasImplBeginBlock;
+begin
+  AddStatements([
+    '{$modeswitch inlinevars}',
+    'begin',
+    '  b;',
+    '  var a := 1',
+    'end;'
+  ]);
+  ParseModule;
+  Block:=AssertStatement('block',TPasImplBeginBlock,0) as TPasImplBeginBlock;
+  AssertEquals('statements',2,Block.Elements.Count);
+  AssertEquals('declaration',TPasInlineVarDeclStatement,TObject(Block.Elements[1]).ClassType);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationSingleDelphi;
+var
+  I: TPasImplIfElse;
+begin
+  AddStatements([
+    'if c then var a := 1 else var b := 2;',
+    'while c do var d: word;'
+  ]);
+  Scanner.CurrentModeSwitches:=Scanner.CurrentModeSwitches+[msDelphi,msInlineVars];
+  ParseModule;
+  I:=AssertStatement('if',TPasImplIfElse,0) as TPasImplIfElse;
+  AssertEquals('if branch',TPasInlineVarDeclStatement,I.IfBranch.ClassType);
+  AssertEquals('else branch',TPasInlineVarDeclStatement,I.ElseBranch.ClassType);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationAbsoluteFail;
+begin
+  ExpectParserError('Absolute',[
+    '{$modeswitch inlinevars}',
+    'var a: word absolute b;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationHintFail;
+begin
+  ExpectParserError('Hint',[
+    '{$modeswitch inlinevars}',
+    'var a: word deprecated;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationExternalFail;
+begin
+  ExpectParserError('External',[
+    '{$modeswitch inlinevars}',
+    'var a: word external;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationNoTypeNoValueFail;
+begin
+  ExpectParserError('NoTypeNoValue',[
+    '{$modeswitch inlinevars}',
+    'var a;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationConstNoValueFail;
+begin
+  ExpectParserError('ConstNoValue',[
+    '{$modeswitch inlinevars}',
+    'const a: word;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationConstTwoNamesFail;
+begin
+  ExpectParserError('ConstTwoNames',[
+    '{$modeswitch inlinevars}',
+    'const a, b = 1;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationTwoNamesValueFail;
+begin
+  ExpectParserError('TwoNamesValue',[
+    '{$modeswitch inlinevars}',
+    'var a, b: word := 1;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationTwoNamesInferFail;
+begin
+  ExpectParserError('TwoNamesInfer',[
+    '{$modeswitch inlinevars}',
+    'var a, b := 1;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationInferEqualFail;
+begin
+  ExpectParserError('InferEqual',[
+    '{$modeswitch inlinevars}',
+    'var a = 1;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationIfBodyFail;
+begin
+  ExpectParserError('IfBody',[
+    '{$modeswitch inlinevars}',
+    'if a then var b := 1;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationElseBodyFail;
+begin
+  ExpectParserError('ElseBody',[
+    '{$modeswitch inlinevars}',
+    'if a then c else var b := 1;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationWhileBodyFail;
+begin
+  ExpectParserError('WhileBody',[
+    '{$modeswitch inlinevars}',
+    'while a do var b := 1;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationForBodyFail;
+begin
+  ExpectParserError('ForBody',[
+    '{$modeswitch inlinevars}',
+    'for a := 1 to 2 do var b := 1;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationWithBodyFail;
+begin
+  ExpectParserError('WithBody',[
+    '{$modeswitch inlinevars}',
+    'with a do var b := 1;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationCaseBodyFail;
+begin
+  ExpectParserError('CaseBody',[
+    '{$modeswitch inlinevars}',
+    'case a of',
+    '1: var b := 1;',
+    'end;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationOnBodyFail;
+begin
+  ExpectParserError('OnBody',[
+    '{$modeswitch inlinevars}',
+    'try',
+    'c;',
+    'except',
+    'on e: d do const b = 1;',
+    'end;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationNoSwitchFail;
+begin
+  ExpectParserError('NoSwitch',[
+    'var a: word;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationConstNoSwitchFail;
+begin
+  ExpectParserError('ConstNoSwitch',[
+    'const a = 1;'
+  ]);
+end;
+
+procedure TTestStatementParser.TestInlineVarDeclarationMissingSemicolonFail;
+begin
+  ExpectParserError('MissingSemicolon',[
+    '{$modeswitch inlinevars}',
+    'var a := 1',
+    'b;'
+  ]);
 end;
 
 procedure TTestStatementParser.TestGotoInIfThen;

@@ -2376,7 +2376,7 @@ begin
     // on-branch of a try-except-expression, resolved while E is in scope
     ResolveExpr(TTryExceptExprOn(El).Value,rraRead)
   else
-    ResolveImplElement(TPasImplExceptOn(El).Body);
+    ResolveImplBody(TPasImplExceptOn(El),TPasImplExceptOn(El).Body);
   PopScope;
 end;
 
@@ -2407,7 +2407,17 @@ begin
   CreateScope(Loop,TPasForLoopScope);
 
   // loop var
-  ResolveExpr(Loop.VariableName,rraReadAndAssign);
+  if Loop.IsVarDef then
+    begin
+    FinishForVar(Loop);
+    if InDeferredWith then
+      begin
+      InsertInlineVarScope(TPasForLoopScope(Loop.CustomData).VarScope);
+      exit; // checked by the specialization
+      end;
+    end
+  else
+    ResolveExpr(Loop.VariableName,rraReadAndAssign);
   ComputeElement(Loop.VariableName,VarResolved,[rcNoImplicitProc,rcSetReferenceFlags]);
   if not ResolvedElCanBeVarParam(VarResolved,Loop.VariableName) then
     RaiseVarExpected(20170216151955,Loop.VariableName,VarResolved.IdentEl);
@@ -2415,7 +2425,8 @@ begin
   C:=IdentEl.ClassType;
   if (C=TPasArgument)
     or (C=TPasResultElement)
-    or ((C=TPasVariable) and ((IdentEl.Parent is TProcedureBody) or (IdentEl.Parent is TPasSection))) then
+    or ((C=TPasVariable) and ((IdentEl.Parent is TProcedureBody) or (IdentEl.Parent is TPasSection)
+      or IsInlineVar(IdentEl))) then
     // loop var is simple local var
   else
     begin
@@ -2426,7 +2437,8 @@ begin
     end;
 
   // resolve start expression
-  ResolveExpr(Loop.StartExpr,rraRead);
+  if not Loop.IsVarDef then
+    ResolveExpr(Loop.StartExpr,rraRead);
   ComputeElement(Loop.StartExpr,StartResolved,[rcSetReferenceFlags]);
 
   case Loop.LoopType of
@@ -2439,7 +2451,8 @@ begin
     CheckAssignExprRange(VarResolved,Loop.StartExpr);
 
     // end value
-    ResolveExpr(Loop.EndExpr,rraRead);
+    if not Loop.IsVarDef then
+      ResolveExpr(Loop.EndExpr,rraRead);
     ComputeElement(Loop.EndExpr,EndResolved,[rcSetReferenceFlags]);
     if CheckAssignResCompatibility(VarResolved,EndResolved,Loop.EndExpr,false)=cIncompatible then
       RaiseIncompatibleTypeRes(20170216152001,nIncompatibleTypesGotExpected,
@@ -2449,7 +2462,17 @@ begin
   ltIn:
     begin
     // check range
-    EnumeratorFound:=CheckForIn(Loop,VarResolved,StartResolved);
+    if Loop.IsVarDef and IsGenericTemplType(StartResolved) then
+      // checked by the specialization
+      EnumeratorFound:=true
+    else if (Loop.CustomData as TPasForLoopScope).ForInArray then
+      begin
+      // Delphi "for var v in [..]" iterates over the elements of an array
+      CheckInferredArray(TParamsExpr(Loop.StartExpr),GetVariableType(Loop.Variable));
+      EnumeratorFound:=true;
+      end
+    else
+      EnumeratorFound:=CheckForIn(Loop,VarResolved,StartResolved);
     if (not EnumeratorFound)
         and not (StartResolved.IdentEl is TPasType)
         and (rrfReadable in StartResolved.Flags) then
@@ -2664,6 +2687,10 @@ begin
   else
     RaiseNotYetImplemented(20171108221334,Loop);
   end;
+
+  if Loop.IsVarDef then
+    // the variable is visible in the body
+    InsertInlineVarScope(TPasForLoopScope(Loop.CustomData).VarScope);
 end;
 
 procedure TPasResolver.FinishDeclaration(El: TPasElement);
@@ -2728,6 +2755,11 @@ var
   BaseResolved: TPasResolverResult;
   GenWalk: TPasElement;
 begin
+  if IsInlineVar(El) then
+    begin
+    FinishInlineVar(El);
+    exit;
+    end;
   if (El.Visibility=visPublished) then
     begin
     // a constant in a published section has no RTTI, so it is harmless

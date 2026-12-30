@@ -990,7 +990,7 @@ begin
         and (ParamResolved.IdentEl.ClassType<>TPasConst) then
       begin
       // low/high of a set VARIABLE (fpc only): the bounds of its set type
-      TypeEl:=ResolveAliasType(TPasVariable(ParamResolved.IdentEl).VarType);
+      TypeEl:=ResolveAliasType(GetVariableType(TPasVariable(ParamResolved.IdentEl)));
       if TypeEl is TPasSetType then
         begin
         EvalSetType(TPasSetType(TypeEl));
@@ -2440,7 +2440,7 @@ begin
     if Decl is TPasType then
       aType:=TPasType(Decl)
     else if Decl is TPasVariable then
-      aType:=TPasVariable(Decl).VarType
+      aType:=GetVariableType(TPasVariable(Decl))
     else if Decl.ClassType=TPasArgument then
       aType:=TPasArgument(Decl).ArgType;
     {$IFDEF VerbosePasResolver}

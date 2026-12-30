@@ -315,6 +315,8 @@ type
     procedure EmitVariableHints(El: TPasVariable); virtual;
     procedure EmitProcedureHints(El: TPasProcedure); virtual;
     procedure EmitFunctionResultHints(El: TPasFunction); virtual;
+    procedure OnEmitInlineVarHints(El: TPasElement; Arg: Pointer);
+    procedure EmitBlockHints(Block: TPasImplBlock); virtual;
   public
     constructor Create;
     destructor Destroy; override;
@@ -1271,7 +1273,7 @@ begin
   C:=El.ClassType;
   if C=TPasUnresolvedSymbolRef then
   else if (C=TPasVariable) or (C=TPasConst) then
-    UseSubEl(TPasVariable(El).VarType)
+    UseSubEl(Resolver.GetVariableType(TPasVariable(El)))
   else if (C=TPasArgument) then
     UseSubEl(TPasArgument(El).ArgType)
   else if C=TPasProperty then
@@ -1647,6 +1649,19 @@ begin
       UseVariable(ForScope.Current,rraRead,false);
       end;
     UseImplElement(ForLoop.Body);
+    end
+  else if C=TPasInlineVarDeclStatement then
+    begin
+    // inline var or const
+    // Note: the initial value is always computed, even if the variable is unused
+    for i:=0 to TPasInlineVarDeclStatement(El).Declarations.Count-1 do
+      begin
+      SubEl:=TPasElement(TPasInlineVarDeclStatement(El).Declarations[i]);
+      if (SubEl.ClassType=TPasVariable) and (TPasVariable(SubEl).Expr<>nil) then
+        UseVariable(TPasVariable(SubEl),rraAssign,false)
+      else if (SubEl.ClassType=TPasConst) and Resolver.IsRunTimeConst(SubEl) then
+        UseExpr(TPasConst(SubEl).Expr);
+      end;
     end
   else if C=TPasImplIfElse then
     begin
@@ -2763,7 +2778,7 @@ begin
       Usage.Access:=paiaWrite;
     UpdateVarAccess(IsRead,IsWrite);
     // then use recursively
-    UseElType(El,El.VarType,paumElement);
+    UseElType(El,Resolver.GetVariableType(El),paumElement);
     UseExpr(El.Expr);
     UseExpr(El.LibraryName);
     UseExpr(El.ExportName);
@@ -3293,8 +3308,32 @@ begin
     begin
     // check declarations
     EmitDeclarationsHints(El.Body);
-    // ToDo: emit hints for statements
+    EmitBlockHints(El.Body.Body);
+    // ToDo: emit hints for other statements
     end;
+end;
+
+procedure TPasAnalyzer.OnEmitInlineVarHints(El: TPasElement; Arg: Pointer);
+var
+  Decls: TFPList;
+  i: Integer;
+  Decl: TPasElement;
+begin
+  if not (El is TPasInlineVarDeclStatement) then exit;
+  Decls:=TPasInlineVarDeclStatement(El).Declarations;
+  for i:=0 to Decls.Count-1 do
+    begin
+    Decl:=TPasElement(Decls[i]);
+    if Decl is TPasVariable then
+      EmitVariableHints(TPasVariable(Decl));
+    end;
+end;
+
+procedure TPasAnalyzer.EmitBlockHints(Block: TPasImplBlock);
+// hints for the inline variables and constants
+begin
+  if Block=nil then exit;
+  Block.ForEachCall(@OnEmitInlineVarHints,nil);
 end;
 
 procedure TPasAnalyzer.EmitFunctionResultHints(El: TPasFunction);
@@ -3451,8 +3490,8 @@ begin
     EmitSectionHints(aModule.InterfaceSection);
     EmitSectionHints(aModule.ImplementationSection);
     end;
-  //EmitBlockHints(aModule.InitializationSection);
-  //EmitBlockHints(aModule.FinalizationSection);
+  EmitBlockHints(aModule.InitializationSection);
+  EmitBlockHints(aModule.FinalizationSection);
 end;
 
 function TPasAnalyzer.FindUsedElement(El: TPasElement): TPAElement;

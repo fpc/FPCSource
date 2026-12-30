@@ -449,6 +449,16 @@ begin
   if Block=nil then exit;
   for i:=0 to Block.Elements.Count-1 do
     ResolveImplElement(TPasImplElement(Block.Elements[i]));
+  RemoveInlineVarScopes(Block);
+end;
+
+procedure TPasResolver.ResolveImplBody(Parent, Body: TPasImplElement);
+// Body is a branch of the statement Parent
+begin
+  if Body=nil then exit;
+  ResolveImplElement(Body);
+  if Body.ClassType=TPasInlineVarDeclStatement then
+    RemoveInlineVarScopes(Parent);
 end;
 
 procedure TPasResolver.ResolveImplElement(El: TPasImplElement);
@@ -474,21 +484,27 @@ begin
   else if C=TPasImplIfElse then
     begin
     ResolveStatementConditionExpr(TPasImplIfElse(El).ConditionExpr);
-    ResolveImplElement(TPasImplIfElse(El).IfBranch);
-    ResolveImplElement(TPasImplIfElse(El).ElseBranch);
+    ResolveImplBody(El,TPasImplIfElse(El).IfBranch);
+    ResolveImplBody(El,TPasImplIfElse(El).ElseBranch);
     end
   else if C=TPasImplWhileDo then
     begin
     ResolveStatementConditionExpr(TPasImplWhileDo(El).ConditionExpr);
-    ResolveImplElement(TPasImplWhileDo(El).Body);
+    ResolveImplBody(El,TPasImplWhileDo(El).Body);
     end
   else if C=TPasImplCaseOf then
     ResolveImplCaseOf(TPasImplCaseOf(El))
   else if C=TPasImplLabelMark then
     ResolveImplLabelMark(TPasImplLabelMark(El))
   else if C=TPasImplForLoop then
+    begin
     // the header was already resolved
-    ResolveImplElement(TPasImplForLoop(El).Body)
+    if (El.CustomData is TPasForLoopScope)
+        and (TPasForLoopScope(El.CustomData).VarScope<>nil) then
+      InsertInlineVarScope(TPasForLoopScope(El.CustomData).VarScope);
+    ResolveImplBody(El,TPasImplForLoop(El).Body);
+    RemoveInlineVarScopes(El);
+    end
   else if C=TPasImplTry then
     begin
     ResolveImplBlock(TPasImplTry(El));
@@ -508,6 +524,13 @@ begin
     ResolveImplAsm(TPasImplAsmStatement(El))
   else if C=TPasImplWithDo then
     ResolveImplWithDo(TPasImplWithDo(El))
+  else if C=TPasInlineVarDeclStatement then
+    begin
+    // the declarations were already resolved -> the names are visible from here
+    // Note: there is no scope if the parser continued after an error in the declaration
+    if El.CustomData<>nil then
+      InsertInlineVarScope(El.CustomData as TPasInlineVarScope);
+    end
   else
     RaiseNotYetImplemented(20160922163445,El,'TPasResolver.ResolveImplElement');
 end;
@@ -536,7 +559,7 @@ begin
     begin
     El:=TPasElement(CaseOf.Elements[i]);
     if El.ClassType=TPasImplCaseStatement then
-      ResolveImplElement(TPasImplCaseStatement(El).Body)
+      ResolveImplBody(TPasImplCaseStatement(El),TPasImplCaseStatement(El).Body)
     else
       ResolveImplBlock(TPasImplCaseElse(El));
     end;
@@ -1019,7 +1042,7 @@ begin
   if (WithScope.ExpressionScopes.Count=0)
       or not (wesfDeferredTemplate in
               TPasWithExprScope(WithScope.ExpressionScopes[WithScope.ExpressionScopes.Count-1]).Flags) then
-    ResolveImplElement(El.Body);
+    ResolveImplBody(El,El.Body);
   PopWithScope(El);
 end;
 
@@ -1183,6 +1206,68 @@ begin
     Result:=SearchIn(TPasProgram(aModule).ProgramSection);
 end;
 
+function TPasResolver.ComputeAssignRHS(const LeftResolved: TPasResolverResult;
+  Right: TPasExpr; out RightResolved: TPasResolverResult): TPasResolverComputeFlags;
+begin
+  Result:=[rcSetReferenceFlags];
+  if IsProcedureType(LeftResolved,true) then
+    begin
+    if (msDelphi in CurrentParser.CurrentModeswitches) then
+      Include(Result,rcNoImplicitProc) // a proc type can use param less procs
+    else
+      Include(Result,rcNoImplicitProcType); // a proc type can use a param less proc type
+    end;
+  {$IFDEF VerbosePasResolver}
+  writeln('TPasResolver.ComputeAssignRHS Left=',GetResolverResultDbg(LeftResolved),' Flags=',dbgs(Result));
+  {$ENDIF}
+  ComputeElement(Right,RightResolved,Result);
+  // @overloadedProc := to a typed procvar: re-select the matching overload.
+  if RefineProcAddrForTarget(LeftResolved,Right) then
+    ComputeElement(Right,RightResolved,Result);
+end;
+
+procedure TPasResolver.CheckAssignRHS(const LeftResolved: TPasResolverResult;
+  var RightResolved: TPasResolverResult; Right: TPasExpr;
+  Flags: TPasResolverComputeFlags);
+// check Left:=Right, see ComputeAssignRHS
+begin
+  // In Delphi mode, when LHS is a proc type and RHS resolved as btProc
+  // (proc reference), the signatures may not match — e.g. when the RHS
+  // is a parameterless function that RETURNS a compatible proc type
+  // (f := t.TestCaptureSelf, tfuncref24/46). Try the proc-reference
+  // interpretation first; if incompatible, fall back to auto-call by
+  // re-resolving without rcNoImplicitProc (also flips the reference flags
+  // from rrfNoImplicitCallWithoutParams to rrfImplicitCallWithoutParams).
+  if (rcNoImplicitProc in Flags) and (RightResolved.BaseType=btProc) then
+    begin
+    if CheckAssignResCompatibility(LeftResolved,RightResolved,Right,false)<>cIncompatible then
+      // proc reference interpretation succeeded — skip redundant re-check
+    else
+      begin
+      Exclude(Flags,rcNoImplicitProc);
+      Exclude(Flags,rcNoImplicitProcType);
+      ComputeElement(Right,RightResolved,Flags);
+      CheckAssignResCompatibility(LeftResolved,RightResolved,Right,true);
+      end;
+    end
+  else
+    CheckAssignResCompatibility(LeftResolved,RightResolved,Right,true);
+  CheckAssignExprRange(LeftResolved,Right);
+  if (LeftResolved.BaseType=btContext) and (LeftResolved.LoTypeEl.ClassType=TPasArrayType) then
+    MarkArrayExprRecursive(Right,TPasArrayType(LeftResolved.LoTypeEl));
+end;
+
+procedure TPasResolver.CheckAssignExpr(const LeftResolved: TPasResolverResult;
+  Right: TPasExpr);
+// check Left:=Right, Right was already resolved
+var
+  RightResolved: TPasResolverResult;
+  Flags: TPasResolverComputeFlags;
+begin
+  Flags:=ComputeAssignRHS(LeftResolved,Right,RightResolved);
+  CheckAssignRHS(LeftResolved,RightResolved,Right,Flags);
+end;
+
 procedure TPasResolver.ResolveImplAssign(El: TPasImplAssign);
 var
   LeftResolved, RightResolved: TPasResolverResult;
@@ -1211,12 +1296,6 @@ var
         [],El.Right);
   end;
 
-  procedure RefineOverloadedProcAddr;
-  begin
-    if RefineProcAddrForTarget(LeftResolved,El.Right) then
-      ComputeElement(El.Right,RightResolved,Flags);
-  end;
-
 begin
   if El.Kind=akDefault then
     Access:=rraAssign
@@ -1238,20 +1317,7 @@ begin
       and (TPrimitiveExpr(GetRightMostExpr(El.Left)).Kind=pekIdent)
       and not (GetRightMostExpr(El.Left).CustomData is TResolvedReference) then
     exit;
-  Flags:=[rcSetReferenceFlags];
-  if IsProcedureType(LeftResolved,true) then
-    begin
-    if (msDelphi in CurrentParser.CurrentModeswitches) then
-      Include(Flags,rcNoImplicitProc) // a proc type can use param less procs
-    else
-      Include(Flags,rcNoImplicitProcType); // a proc type can use a param less proc type
-    end;
-  {$IFDEF VerbosePasResolver}
-  writeln('TPasResolver.ResolveImplAssign Left=',GetResolverResultDbg(LeftResolved),' Flags=',dbgs(Flags));
-  {$ENDIF}
-  ComputeElement(El.Right,RightResolved,Flags);
-  // @overloadedProc := to a typed procvar: re-select the matching overload.
-  RefineOverloadedProcAddr;
+  Flags:=ComputeAssignRHS(LeftResolved,El.Right,RightResolved);
   {$IFDEF VerbosePasResolver}
   writeln('TPasResolver.ResolveImplAssign Right=',GetResolverResultDbg(RightResolved));
   {$ENDIF}
@@ -1259,36 +1325,18 @@ begin
   case El.Kind of
   akDefault:
     begin
-    // In Delphi mode, when LHS is a proc type and RHS resolved as btProc
-    // (proc reference), the signatures may not match — e.g. when the RHS
-    // is a parameterless function that RETURNS a compatible proc type
-    // (f := t.TestCaptureSelf, tfuncref24/46). Try the proc-reference
-    // interpretation first; if incompatible, fall back to auto-call by
-    // re-resolving without rcNoImplicitProc (also flips the reference flags
-    // from rrfNoImplicitCallWithoutParams to rrfImplicitCallWithoutParams).
-    if (rcNoImplicitProc in Flags) and (RightResolved.BaseType=btProc) then
-      begin
-      if CheckAssignResCompatibility(LeftResolved,RightResolved,El.Right,false)<>cIncompatible then
-        // proc reference interpretation succeeded — skip redundant re-check
-      else
-        begin
-        Exclude(Flags,rcNoImplicitProc);
-        Exclude(Flags,rcNoImplicitProcType);
-        ComputeElement(El.Right,RightResolved,Flags);
-        CheckAssignResCompatibility(LeftResolved,RightResolved,El.Right,true);
-        end;
-      end
-    else if (LeftResolved.IdentEl is TPasProperty)
+    if not ((rcNoImplicitProc in Flags) and (RightResolved.BaseType=btProc))
+        and (LeftResolved.IdentEl is TPasProperty)
         and (CheckAssignResCompatibility(LeftResolved,RightResolved,El.Right,false)=cIncompatible)
         and (GetPropertySetterForValue(TPasProperty(LeftResolved.IdentEl),El.Right)
              <>GetPasPropertySetter(TPasProperty(LeftResolved.IdentEl))) then
+      begin
       // an overloaded setter takes this value, though the property type does not
+      CheckAssignExprRange(LeftResolved,El.Right);
+      end
     else
-      CheckAssignResCompatibility(LeftResolved,RightResolved,El.Right,true);
+      CheckAssignRHS(LeftResolved,RightResolved,El.Right,Flags);
     CheckVarPropSetter;
-    CheckAssignExprRange(LeftResolved,El.Right);
-    if (LeftResolved.BaseType=btContext) and (LeftResolved.LoTypeEl.ClassType=TPasArrayType) then
-      MarkArrayExprRecursive(El.Right,TPasArrayType(LeftResolved.LoTypeEl));
     end;
   akAdd, akMinus,akMul,akDivision:
     begin

@@ -258,6 +258,10 @@ type
     procedure TestGen_TypeOf_Specialize;
     procedure TestGen_TypeOf_FuncResult;
     procedure TestGen_TypeOf_TypeParamExpr;
+    Procedure TestGen_InlineVar;
+    Procedure TestGen_InlineVar_InferPerSpecialization;
+    Procedure TestGen_InlineVar_With;
+    Procedure TestGen_InlineVar_ConstParam;
   end;
 
 implementation
@@ -4457,6 +4461,120 @@ begin
   'begin',
   '  {@RunLongint}Run(specialize Add<byte,word>(b,w));',
   '  {@RunString}Run(specialize Add<string,string>(s,s));',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolveGenerics.TestGen_InlineVar;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'generic procedure Run<T>(const a: T);',
+  'begin',
+  '  var {#va}b: T := a;',
+  '  {@va}b:=a;',
+  '  var {#vc}c := {@va}b;',
+  '  {@vc}c:=a;',
+  '  var d, e: array of T;',
+  '  SetLength(d,3);',
+  '  d[0]:={@vc}c;',
+  '  e:=d;',
+  '  for var x in e do',
+  '    {@vc}c:=x;',
+  '  begin',
+  '    const {#k}k = 3;',
+  '    var arr: array[0..k] of T;',
+  '    arr[{@k}k]:=a;',
+  '  end;',
+  'end;',
+  'procedure {#RunByte}Test(b: byte); overload; begin end;',
+  'procedure {#RunStr}Test(b: string); overload; begin end;',
+  'begin',
+  '  specialize Run<byte>(3);',
+  '  specialize Run<string>(''a'');',
+  'end.',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolveGenerics.TestGen_InlineVar_InferPerSpecialization;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'procedure Num(var i: byte); overload; begin end;',
+  'procedure Num(var i: string); overload; begin end;',
+  'generic procedure SetTo<T>(var a: T; const b: T);',
+  'begin',
+  '  a:=b;',
+  'end;',
+  'generic procedure Run<T>(const a: T);',
+  'begin',
+  '  var v := a;',
+  '  specialize SetTo<T>(v,a);',
+  '  var w := Default(T);',
+  '  specialize SetTo<T>(w,a);',
+  'end;',
+  'begin',
+  '  specialize Run<byte>(3);',
+  '  specialize Run<word>(3);',
+  '  specialize Run<string>(''a'');',
+  'end.',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolveGenerics.TestGen_InlineVar_With;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode delphi}',
+  'type',
+  '  TRec = record x: word; end;',
+  '  TBox<T> = record',
+  '    procedure Run(const r: T);',
+  '  end;',
+  'procedure TBox<T>.Run(const r: T);',
+  'var w: word;',
+  'begin',
+  '  if w>1 then',
+  '    var a: T := r',
+  '  else if w>2 then',
+  '    var b := w;',
+  '  for var i := 1 to w do',
+  '    var c := i;',
+  '  begin',
+  '    var c := w;',
+  '    w:=c;',
+  '  end;',
+  'end;',
+  'var b: TBox<TRec>;',
+  '  r: TRec;',
+  'begin',
+  '  b.Run(r);',
+  'end.',
+  '']);
+  ParseProgram;
+end;
+
+procedure TTestResolveGenerics.TestGen_InlineVar_ConstParam;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'generic procedure Run<const n: longint>;',
+  'begin',
+  '  const c = n+1;',
+  '  var a: longint := c;',
+  '  a:=c+n;',
+  'end;',
+  'begin',
+  '  specialize Run<3>;',
+  'end.',
   '']);
   ParseProgram;
 end;

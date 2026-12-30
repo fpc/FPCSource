@@ -54,6 +54,7 @@ begin
           AddInclude('pasres_lookup.inc');
           AddInclude('pasres_finish.inc');
           AddInclude('pasres_statements.inc');
+          AddInclude('pasres_inlinevars.inc');
           AddInclude('pasres_expressions.inc');
           AddInclude('pasres_add.inc');
           AddInclude('pasres_operators.inc');

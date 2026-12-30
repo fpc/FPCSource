@@ -178,6 +178,7 @@ type
     procedure TransferNode(aNode: TPasCFGNode; aState: TFPList);
     function IsSimpleVarType(V: TPasVariable): Boolean;
     procedure CollectLocals(Decls: TPasDeclarations; List: TFPList);
+    procedure OnCollectInlineVars(El: TPasElement; Arg: Pointer);
     procedure AnalyzeRoutine(Body: TPasElement; Locals: TFPList);
     procedure AnalyzeProcs(Decls: TPasDeclarations);
   protected
@@ -612,6 +613,7 @@ end;
 procedure TPasDataFlowAnalyzer.ProcessStmt(El: TPasElement);
 var
   I: Integer;
+  lDecl: TPasElement;
 begin
   if El = nil then Exit;
 
@@ -635,6 +637,20 @@ begin
     ProcessExpr(TPasImplForLoop(El).EndExpr);
     // The loop control variable is assigned by the loop header.
     ProcessExpr(TPasImplForLoop(El).VariableName);
+  end
+  else if El is TPasInlineVarDeclStatement then
+  begin
+    for I := 0 to TPasInlineVarDeclStatement(El).Declarations.Count - 1 do
+    begin
+      lDecl := TPasElement(TPasInlineVarDeclStatement(El).Declarations[I]);
+      if not (lDecl is TPasVariable) then
+        Continue;
+      if TPasVariable(lDecl).Expr <> nil then
+        ProcessExpr(TPasVariable(lDecl).Expr)
+      else
+        // each time the statement is reached the variable has no value
+        FState.Remove(lDecl);
+    end;
   end
   else if El is TPasImplCaseOf then
     ProcessExpr(TPasImplCaseOf(El).CaseExpr)
@@ -678,8 +694,8 @@ var
   Resolved: TPasResolverResult;
 begin
   Result := False;
-  if V.VarType = nil then Exit;
-  FResolver.ComputeElement(V.VarType, Resolved, [rcType]);
+  if FResolver.GetVariableType(V) = nil then Exit;
+  FResolver.ComputeElement(FResolver.GetVariableType(V), Resolved, [rcType]);
   if Resolved.BaseType in (btAllInteger + btAllFloats + btAllBooleans +
        btAllChars + [btPointer, btCurrency]) then
     Result := True
@@ -710,13 +726,31 @@ begin
 end;
 
 
+procedure TPasDataFlowAnalyzer.OnCollectInlineVars(El: TPasElement; Arg: Pointer);
+var
+  I: Integer;
+  Decl: TPasElement;
+begin
+  if not (El is TPasInlineVarDeclStatement) then Exit;
+  for I := 0 to TPasInlineVarDeclStatement(El).Declarations.Count - 1 do
+  begin
+    Decl := TPasElement(TPasInlineVarDeclStatement(El).Declarations[I]);
+    if (Decl.ClassType = TPasVariable) and (TPasVariable(Decl).Expr = nil) and
+       IsSimpleVarType(TPasVariable(Decl)) then
+      TFPList(Arg).Add(Decl);
+  end;
+end;
+
+
 procedure TPasDataFlowAnalyzer.AnalyzeRoutine(Body: TPasElement; Locals: TFPList);
 var
   lCFG: TPasCFG;
   lEngine: TPasDataFlowEngine;
   lLattice: TPasAssignedLattice;
 begin
-  if not (Body is TPasImplBlock) or (Locals.Count = 0) then Exit;
+  if not (Body is TPasImplBlock) then Exit;
+  Body.ForEachCall(@OnCollectInlineVars, Locals);
+  if Locals.Count = 0 then Exit;
   FTracked.Clear;
   FTracked.Assign(Locals);
   FAssigned.Clear;
