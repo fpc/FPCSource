@@ -30,7 +30,7 @@ interface
       cclasses,
       globtype,
       symconst,symtype,symsym,symtable,
-      node;
+      defcmp,node;
 
     type
 
@@ -391,6 +391,28 @@ implementation
       end;
 
 
+    { whether n is the address of an overloaded routine that nothing selected an overload of:
+      its type is the one of the overload declared first. A typecast gives it a type. (In a
+      mode with tp procvars the address is a plain pointer) }
+    function is_overloaded_proc_addr(n:tnode):boolean;
+      var
+        hp : tnode;
+      begin
+        result:=false;
+        if (n.nodetype<>typeconvn) or
+           (n.resultdef.typ<>procvardef) or
+           (ttypeconvnode(n).convtype<>tc_proc_2_procvar) or
+           { a typecast to an equal type leaves only its type, which has a name, unlike the
+             one made for the address }
+           assigned(n.resultdef.typesym) then
+          exit;
+        hp:=ttypeconvnode(n).left;
+        result:=(hp.nodetype=loadn) and
+          (tloadnode(hp).symtableentry.typ=procsym) and
+          (tprocsym(tloadnode(hp).symtableentry).procdeflist.count>1);
+      end;
+
+
     { the type "var x := n" gives x, following Delphi's rules: a constant takes its type
       from its value, an array constructor makes a dynamic array, an anonymous function makes a
       function reference; generrordef, with an error given, if n has no type a variable can take }
@@ -410,7 +432,7 @@ implementation
             Message(parser_e_inline_var_no_type);
             exit(generrordef);
           end;
-        if is_void(result) or (result.typ=procdef) then
+        if is_void(result) or (result.typ=procdef) or is_overloaded_proc_addr(n) then
           begin
             Message(parser_e_inline_var_no_type);
             exit(generrordef);
