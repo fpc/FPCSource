@@ -213,6 +213,10 @@ type
     class procedure DoMake(ABuffer: pointer; ATypeInfo: PTypeInfo; ACopy: Boolean; out Result: TValue); static;
     // Address of element AIndex of the array data and the element type
     function GetArrayElementData(AIndex: SizeInt; out AElType: PTypeInfo): Pointer;
+    // Assign the value, converted to ATypeInfo, to the variable of that type at ABuffer
+    procedure AssignTo(ABuffer: Pointer; ATypeInfo: PTypeInfo);
+    // The same for a var or out parameter, ATypeInfo is Nil for an untyped one
+    procedure AssignToParam(ABuffer: Pointer; ATypeInfo: PTypeInfo);
   public
     class function Empty: TValue; static;
     class procedure Make(ABuffer: pointer; ATypeInfo: PTypeInfo; out result: TValue); static;
@@ -717,7 +721,10 @@ type
     fCallback: TMethodImplementationCallback;
     fArgs: specialize TArray<TFunctionCallParameterInfo>;
     fArgLen: SizeInt;
-    fRefArgs: specialize TArray<SizeInt>;
+    fRefArgs: array of record
+      Index: SizeInt;
+      ParamType: PTypeInfo;
+    end;
     fFlags: TFunctionCallFlags;
     fResult: PTypeInfo;
     fCC: TCallConv;
@@ -5374,17 +5381,32 @@ procedure TValue.SetArrayElement(AIndex: SizeInt; constref AValue: TValue);
 var
   data: Pointer;
   eltype: PTypeInfo;
-  elvalue: TValue;
 begin
   data := GetArrayElementData(AIndex, eltype);
-  if not AValue.TryCast(eltype, elvalue) then
+  AValue.AssignTo(data, eltype);
+end;
+
+procedure TValue.AssignToParam(ABuffer: Pointer; ATypeInfo: PTypeInfo);
+begin
+  if Assigned(ATypeInfo) then
+    AssignTo(ABuffer, ATypeInfo)
+  { the value of an untyped parameter is its address, unless the callback put another one in its place }
+  else if (TypeInfo <> System.TypeInfo(Pointer)) or (FData.FAsPointer <> ABuffer) then
+    ExtractRawData(ABuffer);
+end;
+
+procedure TValue.AssignTo(ABuffer: Pointer; ATypeInfo: PTypeInfo);
+var
+  value: TValue;
+begin
+  if not TryCast(ATypeInfo, value) then
     raise EInvalidCast.Create(SErrInvalidTypecast);
-  if eltype^.Kind = tkSString then
-    PShortString(data)^ := Copy(PShortString(elvalue.GetReferenceToRawData)^, 1, GetTypeData(eltype)^.MaxLength)
-  else if Assigned(elvalue.FData.FValueData) then
-    IntCopy(elvalue.FData.FValueData.GetReferenceToRawData, data, eltype)
+  if IsManaged(ATypeInfo) then
+    IntCopy(value.GetReferenceToRawData, ABuffer, ATypeInfo)
+  else if ATypeInfo^.Kind = tkSString then
+    PShortString(ABuffer)^ := Copy(PShortString(value.GetReferenceToRawData)^, 1, GetTypeData(ATypeInfo)^.MaxLength)
   else
-    Move(elvalue.GetReferenceToRawData^, data^, elvalue.DataSize);
+    value.ExtractRawData(ABuffer);
 end;
 
 function TValue.TryAsOrdinal(out AResult: int64): boolean;
@@ -6322,7 +6344,8 @@ begin
   SetLength(fRefArgs, Length(fArgs));
   while i < Length(fArgs) do begin
     if (fArgs[i].ParamFlags * [pfVar, pfOut] <> []) and not (pfHidden in fArgs[i].ParamFlags) then begin
-      fRefArgs[refargs] := fArgLen;
+      fRefArgs[refargs].Index := fArgLen;
+      fRefArgs[refargs].ParamType := fArgs[i].ParamType;
       Inc(refargs);
     end;
 
@@ -6377,12 +6400,11 @@ begin
   fCallback(aContext, args, res);
 
   { copy back var/out parameters }
-  for i := 0 to High(fRefArgs) do begin
-    args[fRefArgs[i]].ExtractRawData(aArgs[fRefArgs[i]]);
-  end;
+  for i := 0 to High(fRefArgs) do
+    args[fRefArgs[i].Index].AssignToParam(aArgs[fRefArgs[i].Index], fRefArgs[i].ParamType);
 
   if Assigned(fResult) then
-    res.ExtractRawData(aResult);
+    res.AssignTo(aResult, fResult);
 end;
 
 constructor TMethodImplementation.Create(aCC: TCallConv; aArgs: specialize TArray<TFunctionCallParameterInfo>; aResult: PTypeInfo; aFlags: TFunctionCallFlags; aUserData: Pointer; aCallback: TMethodImplementationCallback);

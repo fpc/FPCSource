@@ -156,6 +156,7 @@ TTestImpl = class(TTestCase)
   TTestMethodVars = class(TTestImplBase)
   private
     procedure OnRaiseInvokable(aInvokable: TRttiInvokableType; const aArgs: TValueArray; out aResult: TValue);
+    procedure OnConvertInvokable(aInvokable: TRttiInvokableType; const aArgs: TValueArray; out aResult: TValue);
   Published
     Procedure TestMethodVar1;
     Procedure TestMethodVar2;
@@ -184,6 +185,7 @@ TTestImpl = class(TTestCase)
     procedure TestMethodVarVariant;
     // Exception raised in the implementation handler reaches the caller
     procedure TestMethodVarRaise;
+    procedure TestMethodVarConvert;
 {$ifdef win64}
     // The generated implementation code has Win64 unwind information
     procedure TestMethodVarUnwindInfo;
@@ -1610,6 +1612,57 @@ begin
         msg:=e.Message;
     end;
     CheckEquals('Raised in handler', msg, 'Exception from the handler caught by the caller');
+  finally
+    impl.Free;
+    context.Free;
+  end;
+end;
+
+
+type
+  TTestConvertMethod = function(var aInt: LongInt; var aText: AnsiString; var aUntyped): LongInt of object;
+
+{ gives back values of smaller types, leaves the untyped parameter alone }
+procedure TTestMethodVars.OnConvertInvokable(aInvokable: TRttiInvokableType; const aArgs: TValueArray; out aResult: TValue);
+
+begin
+  TValueArray(aArgs)[1]:=TValue.specialize From<ShortInt>(-2);
+  TValueArray(aArgs)[2]:=TValue.specialize From<AnsiString>('after');
+  aResult:=TValue.specialize From<ShortInt>(-1);
+end;
+
+
+procedure TTestMethodVars.TestMethodVarConvert;
+
+var
+  context: TRttiContext;
+  method: TRttiMethodType;
+  impl: TMethodImplementation;
+  mrec: TMethod;
+  int, res: LongInt;
+  text, before: AnsiString;
+  untyped: Int64;
+
+begin
+  impl:=Nil;
+  context:=TRttiContext.Create;
+  try
+    method:=context.GetType(TypeInfo(TTestConvertMethod)) as TRttiMethodType;
+    try
+      impl:=method.CreateImplementation(@OnConvertInvokable);
+    except
+      on e: ENotImplemented do
+        Exit;
+    end;
+    mrec.Data:=Self;
+    mrec.Code:=impl.CodeAddress;
+    int:=0;
+    before:=StringOfChar('b', 10);
+    text:=before;
+    untyped:=99;
+    res:=TTestConvertMethod(mrec)(int, text, untyped);
+    CheckEquals('-1 -2 after 1 99', Format('%d %d %s %d %d', [res, int, text, StringRefCount(before), untyped]),
+      'result, var parameters, references to the string that was replaced, untyped parameter');
   finally
     impl.Free;
     context.Free;
