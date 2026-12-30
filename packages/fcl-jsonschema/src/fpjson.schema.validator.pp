@@ -107,6 +107,7 @@ Type
     FEvaluated : TStringList;
     FEvaluatedData : TJSONData;
     FDefaultSchema : String;
+    FIgnoreUnresolvedRefs : Boolean;
     FDialect : TValidationDialect;
     // The meta-schema of the document leaves out the validation vocabulary.
     FNoAssertions : Boolean;
@@ -191,6 +192,9 @@ Type
     property Messages : TValidationMessageList Read FMessages;
     Property MessageTypes : TValidationMessageTypes Read FMessageTypes Write FMessageTypes;
     Property Epsilon : Double Read FEpsilon Write FEpsilon;
+    // Accept any value where a $ref cannot be resolved, as earlier versions did.
+    // The reference is then reported as a warning instead of an error.
+    Property IgnoreUnresolvedRefs : Boolean Read FIgnoreUnresolvedRefs Write FIgnoreUnresolvedRefs;
     // The $schema to assume for a document that does not declare one.
     Property DefaultSchema : String Read FDefaultSchema Write FDefaultSchema;
     Property OnResolveSchemaURI : TResolveSchemaEvent Read FOnResolveSchemaURI Write FOnResolveSchemaURI;
@@ -2101,6 +2105,7 @@ function TJSONSchemaValidator.ValidateJSON(aJSON: TJSONData; aSchema: TJSONSchem
 
 var
   I : Integer;
+  lType : TValidationMessageType;
 
 begin
   FMessages.Clear;
@@ -2114,9 +2119,14 @@ begin
   FDocuments.Clear;
   FUnresolved.Clear;
   DoValidateJSON(aJSON,aSchema);
+  if IgnoreUnresolvedRefs then
+    lType:=vmtWarning
+  else
+    lType:=vmtError;
   For I:=0 to FUnresolved.Count-1 do
-    AddMessage(aSchema,jskRef,vmtError,Format(SErrUnresolvedRef,[FUnresolved[I]]));
-  Result:=(FMessages.ErrorCount=0) and (FUnresolved.Count=0);
+    AddMessage(aSchema,jskRef,lType,Format(SErrUnresolvedRef,[FUnresolved[I]]));
+  // AddMessage drops what MessageTypes excludes, the verdict must not depend on that.
+  Result:=(FMessages.ErrorCount=0) and (IgnoreUnresolvedRefs or (FUnresolved.Count=0));
 end;
 
 end.

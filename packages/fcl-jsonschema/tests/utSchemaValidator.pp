@@ -117,6 +117,7 @@ Type
     Procedure TestRecursiveRefWithoutAnchor;
     Procedure TestUnresolvedRefFails;
     Procedure TestUnresolvedRefUnderNotFails;
+    Procedure TestIgnoreUnresolvedRefs;
     Procedure TestRefRelativeToId;
     Procedure TestRefWithEscapedPointer;
     Procedure TestRefIntoSingleItems;
@@ -1110,6 +1111,28 @@ procedure TTestSchemaValidator.TestUnresolvedRefUnderNotFails;
 begin
   SetSchemaJSON('{"not":{"$ref":"#/$defs/nope"}}');
   AssertInValid('not must not hide it','1');
+end;
+
+procedure TTestSchemaValidator.TestIgnoreUnresolvedRefs;
+
+var
+  Data : TJSONData;
+
+begin
+  FValidator.IgnoreUnresolvedRefs:=True;
+  SetSchemaJSON('{"properties":{"a":{"$ref":"#/$defs/nope"},"b":{"type":"integer"}}}');
+  AssertValid('nothing is checked at the reference','{"a":1,"b":2}');
+  AssertInValid('the rest still is','{"a":1,"b":"x"}');
+  // It is still reported.
+  Data:=GetJSON('{"a":1}');
+  try
+    AssertTrue('Valid',FValidator.ValidateJSON(Data,Schema));
+    AssertEquals('Errors',0,FValidator.Messages.ErrorCount);
+    AssertEquals('Messages',1,FValidator.Messages.Count);
+    AssertTrue('Warning',FValidator.Messages[0].MessageType=vmtWarning);
+  finally
+    Data.Free;
+  end;
 end;
 
 procedure TTestSchemaValidator.TestRefRelativeToId;
