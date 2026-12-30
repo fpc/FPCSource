@@ -124,7 +124,6 @@ const
     { references to the current and the parent directory }
     CurDirRef: TFExpandString = DirectorySeparator + '.' + DirectorySeparator;
     UpDirRef: TFExpandString = DirectorySeparator + '..' + DirectorySeparator;
-    UpDirEnd: TFExpandString = DirectorySeparator + '..';
 {$IFDEF FPC_FEXPAND_MULTIPLE_UPDIR}
     MultiUpDirRef: TFExpandString = DirectorySeparator + '...';
 {$ENDIF FPC_FEXPAND_MULTIPLE_UPDIR}
@@ -573,8 +572,9 @@ begin
 {$IFNDEF FPC_FEXPAND_NO_DOTS_UPDIR}
     {Then remove also a reference to '\..' at the end of line
     + the previous directory, of course,...}
-    I := Pos (UpDirEnd, Dirs);
-    if (I <> 0) and (I = Length (Dirs) - 2) then
+    I := Length (Dirs) - 2;
+    if (I > 0) and (Dirs [I] = DirectorySeparator)
+                       and (Dirs [I + 1] = '.') and (Dirs [I + 2] = '.') then
         begin
             J := Pred (I);
             while (J > 0) and (Dirs [J] <> DirectorySeparator) do

@@ -250,7 +250,7 @@ end;
 
 
 // Expands aName, with every E replaced by a non-ASCII letter, as RawByteString and as UnicodeString
-procedure CheckExpandNonAscii(const aName,aExpected : String);
+procedure CheckExpandBoth(const aName,aExpected : String);
 
 const
   SLetter : UnicodeString = #$00E9;
@@ -269,17 +269,31 @@ begin
 end;
 
 
+procedure TestExpandDotNames;
+
+begin
+  CheckExpandBoth('a/..b/c/..','a/..b');
+  CheckExpandBoth('..b/c/..','..b');
+  CheckExpandBoth('a/..b/..','a');
+  CheckExpandBoth('a/..b/../c/..','a');
+  CheckExpandBoth('a/..b','a/..b');
+  CheckExpandBoth('a/b../c/..','a/b..');
+  CheckExpandBoth('a/..','');
+  CheckExpandBoth('..','');
+end;
+
+
 procedure TestExpandNonAscii;
 
 begin
   DefaultFileSystemCodePage:=CP_UTF8;
   DefaultRTLFileSystemCodePage:=CP_UTF8;
-  CheckExpandNonAscii('E//b','E/b');
-  CheckExpandNonAscii('E/./b','E/b');
-  CheckExpandNonAscii('E/b/.','E/b');
-  CheckExpandNonAscii('E/a/../b','E/b');
-  CheckExpandNonAscii('EEE/a/../b/../c','EEE/c');
-  CheckExpandNonAscii('EE/a/..','EE');
+  CheckExpandBoth('E//b','E/b');
+  CheckExpandBoth('E/./b','E/b');
+  CheckExpandBoth('E/b/.','E/b');
+  CheckExpandBoth('E/a/../b','E/b');
+  CheckExpandBoth('EEE/a/../b/../c','EEE/c');
+  CheckExpandBoth('EE/a/..','EE');
 end;
 
 
@@ -327,6 +341,9 @@ begin
   SysutilsTest('FileNameFileSearch',@TestFileSearch);
   SysutilsTest('FileNameExpandCodePage',@TestExpandFileNameCodePage);
   SysutilsTest('FileNameExpandNonAscii',@TestExpandNonAscii);
+{$IFNDEF HASAMIGA}
+  SysutilsTest('FileNameExpandDotNames',@TestExpandDotNames);
+{$ENDIF}
 {$IFDEF MSWINDOWS}
   SysutilsTest('FileNameExpandWindows',@TestExpandWindowsFileName);
 {$ENDIF}
