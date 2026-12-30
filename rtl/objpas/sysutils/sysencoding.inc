@@ -51,7 +51,7 @@ end;
 
 class function TEncoding.GetANSI: TEncoding;
 begin
-  Result := GetStandard(seAnsi, @CreateANSI);
+  Result := GetStandard(TStandardEncoding.seAnsi, @CreateANSI);
 end;
 
 function TEncoding.GetAnsiBytes(const S: ansistring): TBytes;
@@ -90,7 +90,7 @@ end;
 
 class function TEncoding.GetASCII: TEncoding;
 begin
-  Result := GetStandard(seAscii, @CreateASCII);
+  Result := GetStandard(TStandardEncoding.seAscii, @CreateASCII);
 end;
 
 class function TEncoding.CreateBigEndianUnicode: TEncoding;
@@ -100,7 +100,7 @@ end;
 
 class function TEncoding.GetBigEndianUnicode: TEncoding;
 begin
-  Result := GetStandard(seBigEndianUnicode, @CreateBigEndianUnicode);
+  Result := GetStandard(TStandardEncoding.seBigEndianUnicode, @CreateBigEndianUnicode);
 end;
 
 class function TEncoding.GetDefault: TEncoding;
@@ -149,7 +149,7 @@ end;
 
 class function TEncoding.GetUnicode: TEncoding;
 begin
-  Result := GetStandard(seUnicode, @CreateUnicode);
+  Result := GetStandard(TStandardEncoding.seUnicode, @CreateUnicode);
 end;
 
 class function TEncoding.CreateUTF7: TEncoding;
@@ -159,7 +159,7 @@ end;
 
 class function TEncoding.GetUTF7: TEncoding;
 begin
-  Result := GetStandard(seUTF7, @CreateUTF7);
+  Result := GetStandard(TStandardEncoding.seUTF7, @CreateUTF7);
 end;
 
 class function TEncoding.CreateUTF8: TEncoding;
@@ -169,7 +169,7 @@ end;
 
 class function TEncoding.GetUTF8: TEncoding;
 begin
-  Result := GetStandard(seUTF8, @CreateUTF8);
+  Result := GetStandard(TStandardEncoding.seUTF8, @CreateUTF8);
 end;
 
 class destructor TEncoding.Destroy;

@@ -7,6 +7,10 @@ uses
   {$ifdef unix}cwstring,{$endif}
   SysUtils, Classes;
 
+{$if declared(seUTF8)}
+  {$error The names of a private type of TEncoding are visible}
+{$endif}
+
 function CheckCodePage(const B: TBytes; AEncoding: TEncoding): Boolean;
 var
   DetectedEncoding: TEncoding;

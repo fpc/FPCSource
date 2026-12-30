@@ -27,6 +27,8 @@ type
   TEncoding = class
   strict private
     type
+      {$push}
+      {$ScopedEnums on}
       TStandardEncoding = (
         seAnsi,
         seAscii,
@@ -34,6 +36,7 @@ type
         seBigEndianUnicode,
         seUTF7,
         seUTF8);
+      {$pop}
       TCreateEncodingProc = function: TEncoding; // "case Se of" or the like is simpler but would link all encodings into the executable.
     Class Var
       FStandardEncodings: array[TStandardEncoding] of TEncoding;
