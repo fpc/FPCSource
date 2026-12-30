@@ -40,7 +40,8 @@ Var
   InitListLength : Integer = 10; // Initial length of test/suite lists
   GrowFactor : Double = 3/2; // Grow factor when list needs to be grown.
   DefaultSuiteName : Shortstring = 'Globals'; // Default name to use
-  RequirePassed : Boolean = False; // If set to true, tests must explicitly call passed.
+  StopOnFailure : Boolean = False; // If set to true, a failed assertion raises EFail, ending the test. Main thread only.
+  RequirePassed : Boolean = False; // If set to true, a test that makes no assertion fails.
   DefaultDoubleDelta : Double = 1E-14;
   DefaultSingleDelta : Single = 1E-9;
   DefaultExtendedDelta : Extended = 1E-14;
@@ -124,7 +125,7 @@ Type
     Suites : TSuiteList;            // Test Suites inside this suite
     Tests : TTestList;              // Tests in this suite
     Setup : TTestSetup;             // Setup function, executed once at start of suite.
-    Teardown : TTestTearDown;       // Teardown function. By Default executed once at end of suite (regardless of errors)
+    Teardown : TTestTearDown;       // Teardown function. By Default executed once at end of suite (regardless of test errors)
     Name : TTestString;             // Name of the suite, must not be empty.
     Options: TSuiteOptions;         // True if the suite is active (
     ParentSuite : PSuite;           // Parent suites of this suite
@@ -138,7 +139,7 @@ Type
     trOK,                  // Test ran OK
     trSuiteInactive,       // Suite was inactive (only on suite records)
     trSuiteSetupFailed,    // Suite setup failed (only on suite records)
-    trSuiteTearDownFailed, // Suite setup failed (only on suite records)
+    trSuiteTearDownFailed, // Suite teardown failed (only on suite records)
     trTestInactive,        // test was inactive
     trTestIgnore,          // test was ignored
     trAssertFailed,        // An assertion failed.
@@ -325,8 +326,7 @@ Function FailExit(Const Msg : TTestString) : Boolean;
 // Mark test as ignored with given message, raising EIgnore.
 // will not return, but for symmetry has the same call signature
 Function IgnoreExit(Const Msg : TTestString) : Boolean;
-// If RequirePassed = True, then this must be called to mark a test as passed.
-// Otherwise it is marked 'unimplemented' if assert was never called during execution of the test.
+// Mark test as passed. Counts as an assertion for RequirePassed.
 Function AssertPassed (AMessage : TTestString=''): Boolean;
  // Mark test as passed if ACondition = true, failed if False. Returns ACondition
 Function AssertTrue(const AMessage : TTestString; ACondition : Boolean): Boolean;
@@ -503,10 +503,10 @@ Procedure ProcessSysCommandline;
 // Process command line, run tests based on variables set.
 // Program exit codes:
 // 0 : All tests completed succesfully
-// 1 : tests completed with failures.
+// 1 : tests completed with failures, or a suite setup/teardown failed.
 // 3 : Suite not found (-s --suite)
-// 4 : Testsuite didn't run correct.
-// 6 : Test not found (-t --test)
+// 4 : Test not found (-t --test)
+// 5 : Testsuite didn't run correct, or a test halted the program.
 Procedure RunAllSysTests;
 // Return the OS for which the system was compiled, as a lowercase string.
 // This can help when registering tests.
@@ -541,6 +541,7 @@ Var
   GlobalSuiteTearDownFailureHandler : TSuiteTearDownFailureHandler;
   CurrentSuite : PSuite;
   CurrentTest : PTest;
+  InTestCode : Boolean;
   CurrentRun : TRunSummary;
   CurrentSuiteResult,
   CurrentResult : PResultRecord;
@@ -1364,7 +1365,11 @@ begin
   Inc(CurrentRun.AssertCount);
   Result:=AResult;
   if (Not Result) and (Assigned(CurrentResult)) then
+    begin
     SetTestResult(CurrentResult^,trAssertFailed,ACondition);
+    if StopOnFailure and InTestCode then
+      raise EFail.Create(ACondition);
+    end;
 end;
 
 function CountResults(Results: PResultRecord): Integer;
@@ -2115,7 +2120,7 @@ begin
 end;
 
 
-Function RunTestHandler(aTest : PTest) : String;
+Function RunTestHandler(aTest : PTest) : TTestString;
 
 Var
   EC : TClass;
@@ -2126,6 +2131,7 @@ begin
   EC:=Nil;
   EM:='';
   SaveCodePages;
+  InTestCode:=True;
   try
     if assigned(aTest^.Run) then
       Result:=aTest^.Run()
@@ -2145,12 +2151,17 @@ begin
       EM:=E.TOString;
       end;
   end;
+  InTestCode:=False;
   // Read IOResult so it is reset.
   if IOResult<>0 then;
   // Treat exception.
   if (EC<>CurrentResult^.ExpectException) then
     begin
-    if (CurrentResult^.ExpectException=Nil) then
+    if (EC=EIgnore) then
+      SetTestResult(trTestIgnore,EM)
+    else if (EC=EFail) then
+      SetTestResult(trAssertFailed,EM)
+    else if (CurrentResult^.ExpectException=Nil) then
       Result:=EM
     else
       With CurrentResult^ do
@@ -2212,7 +2223,10 @@ begin
             Fail(S)
           else if (CurrentResult^.TestResult=trEmpty) then
             if (CurrentAsserts=CurrentRun.AssertCount) and RequirePassed then
-              Inc(CurrentRun.TestsUnimplemented)
+              begin
+              Inc(CurrentRun.TestsUnimplemented);
+              SetTestResult(trAssertFailed,'No assertion was made');
+              end
             else
               SetTestResult(trOK,'');
         Finally
@@ -2267,6 +2281,7 @@ Var
   StartTime : TDateTime;
   R2 : TTestError;
   OldCurrentSuite : PSuite;
+  SetupOK : Boolean;
   SuiteResult : PResultRecord;
 
 begin
@@ -2294,14 +2309,15 @@ begin
           Result:=RunSuiteSetup(ASuite,SuiteResult);
           end;
         Stage:=ssRun;
+        SetupOK:=(Result=teOK);
         For I:=0 to Asuite^.Suites.Count-1 do
-          If (Result=teOK) or (CurrentErrorAction=eaIgnore) then
+          If SetupOK and ((Result=teOK) or (CurrentErrorAction=eaIgnore)) then
             Result:=RunSingleSuite(ASuite^.Suites.Items[i],I=0);
         // Reset current result
         CurrentSuiteResult:=SuiteResult;
         CurrentResult:=SuiteResult;
         For I:=0 to Asuite^.Tests.Count-1 do
-          If (Result=teOK) or (CurrentErrorAction=eaIgnore) then
+          If SetupOK and ((Result=teOK) or (CurrentErrorAction=eaIgnore)) then
             begin
             T:=Asuite^.Tests.Items[i];
             if Not (toInactive in T^.Options) then
@@ -2310,7 +2326,8 @@ begin
               Inc(CurrentRun.TestsInactive)
             end;
         Stage:=ssTeardown;
-        Result:=RunSuiteTearDown(ASuite,SuiteResult);
+        if SetupOK and not (soSetupTearDownPerTest in ASuite^.Options) then
+          Result:=RunSuiteTearDown(ASuite,SuiteResult);
       Finally
          Inc(CurrentRun.SuitesRun);
          SuiteResult^.ElapsedTime:=GetTimeDiff(StartTime);
@@ -2376,11 +2393,14 @@ begin
     Result:=RunGlobalSuiteStartHandler(ASuite);
     if ContinueTest(Result) then
       begin
-      Result:=RunSuiteSetup(ASuite,SuiteResult);
-      if ContinueTest(Result) then
+      Result:=teOK;
+      if not (soSetupTearDownPerTest in ASuite^.Options) then
+        Result:=RunSuiteSetup(ASuite,SuiteResult);
+      if (Result=teOK) then
         begin
-        Result:=CombineError(Result,RunSingleTest(ATest));
-        Result:=CombineError(Result,RunSuiteTearDown(ASuite,SuiteResult));
+        Result:=RunSingleTest(ATest);
+        if not (soSetupTearDownPerTest in ASuite^.Options) then
+          Result:=CombineError(Result,RunSuiteTearDown(ASuite,SuiteResult));
         end;
       end;
   finally
@@ -2475,7 +2495,6 @@ end;
 function RunTest(ASuite: PSuite; ATest: PTest): TTestError;
 begin
   Result:=SetTestError(teOK);
-  ProcessSysCommandline;
   if (ASuite=Nil) then
     Result:=SetTestError(teNoSuite)
   else if (ATest=Nil) then
@@ -2489,7 +2508,7 @@ end;
 Procedure SysHalt;
 
 begin
-  if CurrentRun.TestsFailed<>0 then
+  if (CurrentRun.TestsFailed<>0) or (CurrentRun.SuitesFailed<>0) then
     Halt(1)
   else
     Halt(0);
@@ -2602,7 +2621,7 @@ Const
   SUnknown = 'Unknown';
   SErrorMessage = 'Error message';
   SSuiteSetupFailed = 'Suite setup failed';
-  SSuiteTearDownFailed = 'Suite setup failed';
+  SSuiteTearDownFailed = 'Suite teardown failed';
   // Elapsed time
   STime = 'Time';
 
@@ -2671,6 +2690,8 @@ Var
 begin
   S:='';
   Str(Msec mod 1000,Result);
+  While Length(Result)<3 do
+    Result:='0'+Result;
   MSec:=Msec div 1000;
   If (Msec=0) then
     Result:='0.'+Result
@@ -2888,14 +2909,14 @@ end;
 Procedure SysSuiteSetupFailedHandler (ASuite : PSuite; Const AError : TTestString);
 
 begin
-  If (CurrentRunMode=rvVerbose) then
+  If (CurrentRunMode<>rvQuiet) then
     Writeln(FSys^,SSuiteSetupFailed,' : ',ASuite^.Name,' : ',AError)
 end;
 
 Procedure SysSuiteTearDownFailedHandler (ASuite : PSuite; Const AError : TTestString);
 
 begin
-  If (CurrentRunMode=rvVerbose) then
+  If (CurrentRunMode<>rvQuiet) then
     Writeln(FSys^,SSuiteTeardownFailed,' : ',ASuite^.Name,' : ',AError)
 end;
 
@@ -3040,7 +3061,7 @@ begin
       begin
       If (S='') then
         begin
-        S:=ParamStr(0)
+        S:=ParamStr(0)+'.log';
         end;
       SysOutputFileName:=S;
       end
@@ -3053,13 +3074,14 @@ begin
   if (SysOutputFileName<>'') then
     begin
     {$i-}
-    Close(LogFile);
     Assign(LogFile,SysOutputFileName);
     Rewrite(LogFile);
     if (IOResult<>0) then
-      FSys:=@LogFile
-    else
-      CurrentRunMode:=rvQuiet
+      begin
+      Writeln(StdErr,'Cannot create ',SysOutputFileName);
+      Halt(5);
+      end;
+    FSys:=@LogFile;
     {$i+}
     end
   else
@@ -3119,7 +3141,7 @@ begin
         R:=RunSuite(S)
       else
         R:=RunAllTests;
-      If (R<>teOK) then
+      If not (R in [teOK,teSuiteSetupFailed,teSuiteTeardownFailed]) then
         Halt(5)
       else
         SysHalt;
@@ -3246,6 +3268,16 @@ initialization
   SetupSysHandlers;
 
 finalization
+  if Assigned(CurrentTest) then
+    begin
+    // Clear pending I/O error.
+    if IOResult<>0 then;
+    Writeln(FSys^);
+    Writeln(FSys^,'Run aborted in test ',CurrentSuite^.Name,'.',CurrentTest^.Name);
+    Flush(FSys^);
+    if ExitCode=0 then
+      ExitCode:=5;
+    end;
 
   TearDownSysHandlers;
   TearDownTestRegistry;
