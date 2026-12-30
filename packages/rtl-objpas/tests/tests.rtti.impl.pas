@@ -157,6 +157,7 @@ TTestImpl = class(TTestCase)
   private
     procedure OnRaiseInvokable(aInvokable: TRttiInvokableType; const aArgs: TValueArray; out aResult: TValue);
     procedure OnConvertInvokable(aInvokable: TRttiInvokableType; const aArgs: TValueArray; out aResult: TValue);
+    procedure OnOpenArrayInvokable(aInvokable: TRttiInvokableType; const aArgs: TValueArray; out aResult: TValue);
   Published
     Procedure TestMethodVar1;
     Procedure TestMethodVar2;
@@ -186,6 +187,7 @@ TTestImpl = class(TTestCase)
     // Exception raised in the implementation handler reaches the caller
     procedure TestMethodVarRaise;
     procedure TestMethodVarConvert;
+    procedure TestMethodVarOpenArray;
 {$ifdef win64}
     // The generated implementation code has Win64 unwind information
     procedure TestMethodVarUnwindInfo;
@@ -1663,6 +1665,76 @@ begin
     res:=TTestConvertMethod(mrec)(int, text, untyped);
     CheckEquals('-1 -2 after 1 99', Format('%d %d %s %d %d', [res, int, text, StringRefCount(before), untyped]),
       'result, var parameters, references to the string that was replaced, untyped parameter');
+  finally
+    impl.Free;
+    context.Free;
+  end;
+end;
+
+
+type
+  TShortStr3 = String[3];
+  TIntegerArray = array of LongInt;
+  TTestOpenArrayMethod = procedure(var aInts: array of LongInt; const aShort: array of TShortStr3; aTexts: array of AnsiString; aEmpty: array of LongInt; var aLast: AnsiString) of object;
+
+{ changes the arrays and returns what it was given }
+procedure TTestMethodVars.OnOpenArrayInvokable(aInvokable: TRttiInvokableType; const aArgs: TValueArray; out aResult: TValue);
+
+begin
+  TValueArray(aArgs)[5]:=Format('%d %s %d %s %s %s %s %d', [
+    aArgs[1].GetArrayLength, aArgs[1].GetArrayElement(1).ToString,
+    aArgs[2].GetArrayLength, aArgs[2].GetArrayElement(0).ToString, aArgs[2].GetArrayElement(1).ToString,
+    aArgs[3].GetArrayElement(0).ToString, aArgs[3].GetArrayElement(1).ToString,
+    aArgs[4].GetArrayLength]);
+  aArgs[1].SetArrayElement(2, TValue.specialize From<LongInt>(77));
+  aArgs[3].SetArrayElement(1, TValue.specialize From<AnsiString>('changed'));
+  aResult:=TValue.Empty;
+end;
+
+
+procedure TTestMethodVars.TestMethodVarOpenArray;
+
+var
+  context: TRttiContext;
+  method: TRttiMethodType;
+  impl: TMethodImplementation;
+  mrec: TMethod;
+  ints: array[0..2] of LongInt = (11, 22, 33);
+  short: array[0..1] of TShortStr3 = ('abc', 'de');
+  texts: array[0..1] of AnsiString;
+  last: AnsiString;
+  refs: SizeInt;
+  none: TIntegerArray = Nil;
+  callable: TValue;
+  args: TValueArray;
+
+begin
+  impl:=Nil;
+  context:=TRttiContext.Create;
+  try
+    method:=context.GetType(TypeInfo(TTestOpenArrayMethod)) as TRttiMethodType;
+    try
+      impl:=method.CreateImplementation(@OnOpenArrayInvokable);
+    except
+      on e: ENotImplemented do
+        Exit;
+    end;
+    mrec.Data:=Self;
+    mrec.Code:=impl.CodeAddress;
+    texts[0]:=StringOfChar('x', 5);
+    texts[1]:=StringOfChar('y', 5);
+    refs:=StringRefCount(texts[0]) + StringRefCount(texts[1]);
+    last:='';
+    TTestOpenArrayMethod(mrec)(ints, short, texts, none, last);
+    CheckEquals('3 22 2 abc de xxxxx yyyyy 0', last, 'arrays in the handler');
+    CheckEquals(77, ints[2], 'var array is changed');
+    CheckEquals(refs, StringRefCount(texts[0]) + StringRefCount(texts[1]), 'references to the elements');
+    CheckEquals('yyyyy', texts[1], 'array passed by value is not changed');
+    TValue.Make(@mrec, TypeInfo(TTestOpenArrayMethod), callable);
+    args:=[TValue.specialize FromOpenArray<LongInt>(ints), TValue.specialize FromOpenArray<TShortStr3>(short), TValue.specialize FromOpenArray<AnsiString>(texts),
+      TValue.specialize FromOpenArray<LongInt>(none), TValue.specialize From<AnsiString>('')];
+    method.Invoke(callable, args);
+    CheckEquals('3 22 2 abc de xxxxx yyyyy 0', args[4].AsAnsiString, 'arrays of a call by Invoke');
   finally
     impl.Free;
     context.Free;

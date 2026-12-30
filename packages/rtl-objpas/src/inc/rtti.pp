@@ -721,8 +721,11 @@ type
     fCallback: TMethodImplementationCallback;
     fArgs: specialize TArray<TFunctionCallParameterInfo>;
     fArgLen: SizeInt;
+    { number of the arguments with the high bounds of the open arrays }
+    fDataLen: SizeInt;
     fRefArgs: array of record
       Index: SizeInt;
+      DataIndex: SizeInt;
       ParamType: PTypeInfo;
     end;
     fFlags: TFunctionCallFlags;
@@ -6347,6 +6350,52 @@ begin
   Result := fLowLevelCallback.CodeAddress;
 end;
 
+type
+  { the type information of an open array parameter is that of its elements }
+  POpenArrayType = ^TOpenArrayType;
+  TOpenArrayType = record
+    ElementType: PTypeInfo;
+    Info: TTypeInfo;
+    Data: TTypeData;
+  end;
+
+var
+  { one for each type of elements, a TRttiContext can keep a reference to it }
+  OpenArrayTypes: array of POpenArrayType;
+
+function GetOpenArrayType(aElementType: PTypeInfo): PTypeInfo;
+var
+  arraytype: POpenArrayType;
+begin
+{$ifdef FPC_HAS_FEATURE_THREADING}
+  EnterCriticalsection(PoolLock);
+  try
+{$endif}
+    for arraytype in OpenArrayTypes do
+      if arraytype^.ElementType = aElementType then
+        Exit(@arraytype^.Info);
+    arraytype := AllocMem(SizeOf(arraytype^));
+    arraytype^.ElementType := aElementType;
+    arraytype^.Info.Kind := tkArray;
+    Result := @arraytype^.Info;
+    GetTypeData(Result)^.ArrayData.ElTypeRef := @arraytype^.ElementType;
+    OpenArrayTypes := Concat(OpenArrayTypes, [arraytype]);
+{$ifdef FPC_HAS_FEATURE_THREADING}
+  finally
+    LeaveCriticalsection(PoolLock);
+  end;
+{$endif}
+end;
+
+procedure FreeOpenArrayTypes;
+var
+  arraytype: POpenArrayType;
+begin
+  for arraytype in OpenArrayTypes do
+    FreeMem(arraytype);
+  OpenArrayTypes := Nil;
+end;
+
 procedure TMethodImplementation.InitArgs;
 var
   i, refargs: SizeInt;
@@ -6355,8 +6404,9 @@ begin
   refargs := 0;
   SetLength(fRefArgs, Length(fArgs));
   while i < Length(fArgs) do begin
-    if (fArgs[i].ParamFlags * [pfVar, pfOut] <> []) and not (pfHidden in fArgs[i].ParamFlags) then begin
+    if (fArgs[i].ParamFlags * [pfVar, pfOut] <> []) and (fArgs[i].ParamFlags * [pfHidden, pfArray] = []) then begin
       fRefArgs[refargs].Index := fArgLen;
+      fRefArgs[refargs].DataIndex := fDataLen;
       fRefArgs[refargs].ParamType := fArgs[i].ParamType;
       Inc(refargs);
     end;
@@ -6366,8 +6416,11 @@ begin
       if (i = Length(fArgs)) or not (pfHigh in fArgs[i].ParamFlags) then
         raise EInsufficientRtti.Create(SErrMethodImplCreateFailed);
       Inc(fArgLen);
-    end else if not (pfHidden in fArgs[i].ParamFlags) or (pfSelf in fArgs[i].ParamFlags) then
-      Inc(fArgLen)
+      Inc(fDataLen, 2);
+    end else if not (pfHidden in fArgs[i].ParamFlags) or (pfSelf in fArgs[i].ParamFlags) then begin
+      Inc(fArgLen);
+      Inc(fDataLen);
+    end
     else if (pfResult in fArgs[i].ParamFlags) then
       fResult := fArgs[i].ParamType;
 
@@ -6379,11 +6432,19 @@ end;
 
 procedure TMethodImplementation.HandleCallback(const aArgs: specialize TArray<Pointer>; aResult: Pointer; aContext: Pointer);
 var
-  i, argidx, validx: SizeInt;
+  i, argidx, validx, count: SizeInt;
   args: TValueArray;
   res: TValue;
+  arraytype: PTypeInfo;
+  elements: Pointer;
+  copies: array of record
+    Elements: TBytes;
+    ElementType: PTypeInfo;
+    Count: SizeInt;
+  end;
 begin
-  Assert(fArgLen = Length(aArgs), 'Length of arguments does not match');
+  Assert(fDataLen = Length(aArgs), 'Length of arguments does not match');
+  copies:=[];
   args:=[];
   SetLength(args, fArgLen);
   argidx := 0;
@@ -6391,12 +6452,23 @@ begin
   i := 0;
   while i < Length(fArgs) do begin
     if pfArray in fArgs[i].ParamFlags then begin
-      Inc(validx);
+      count := PSizeInt(aArgs[validx + 1])^ + 1;
+      arraytype := GetOpenArrayType(fArgs[i].ParamType);
+      TValue.MakeOpenArray(aArgs[validx], count, arraytype, args[argidx]);
+      { the callback gets a copy of an array that is passed by value }
+      if (fArgs[i].ParamFlags * [pfVar, pfOut, pfConst, pfConstRef] = []) and (count > 0) then begin
+        SetLength(copies, Length(copies) + 1);
+        SetLength(copies[High(copies)].Elements, count * args[argidx].FData.FElSize + 1);
+        elements := @copies[High(copies)].Elements[0];
+        copies[High(copies)].ElementType := fArgs[i].ParamType;
+        copies[High(copies)].Count := count;
+        Move(aArgs[validx]^, elements^, count * args[argidx].FData.FElSize);
+        AddRefArray(elements, fArgs[i].ParamType, count);
+        TValue.MakeOpenArray(elements, count, arraytype, args[argidx]);
+      end;
       Inc(i);
-      Assert((i < Length(fArgs)) and (pfHigh in fArgs[i].ParamFlags), 'Expected high parameter after open array parameter');
-      TValue.MakeOpenArray(aArgs[validx - 1], SizeInt(aArgs[validx]), fArgs[i].ParamType, args[argidx]);
       Inc(argidx);
-      Inc(validx);
+      Inc(validx, 2);
     end else if not (pfHidden in fArgs[i].ParamFlags) or (pfSelf in fArgs[i].ParamFlags) then begin
       if Assigned(fArgs[i].ParamType) then
         TValue.Make(aArgs[validx], fArgs[i].ParamType, args[argidx])
@@ -6409,11 +6481,16 @@ begin
     Inc(i);
   end;
 
-  fCallback(aContext, args, res);
+  try
+    fCallback(aContext, args, res);
+  finally
+    for i := 0 to High(copies) do
+      FinalizeArray(@copies[i].Elements[0], copies[i].ElementType, copies[i].Count);
+  end;
 
   { copy back var/out parameters }
   for i := 0 to High(fRefArgs) do
-    args[fRefArgs[i].Index].AssignToParam(aArgs[fRefArgs[i].Index], fRefArgs[i].ParamType);
+    args[fRefArgs[i].Index].AssignToParam(aArgs[fRefArgs[i].DataIndex], fRefArgs[i].ParamType);
 
   if Assigned(fResult) then
     res.AssignTo(aResult, fResult);
@@ -9828,6 +9905,7 @@ initialization
 finalization
   FreeAndNil(GRttiPool[False]);
   FreeAndNil(GRttiPool[True]);
+  FreeOpenArrayTypes;
 {$ifdef FPC_HAS_FEATURE_THREADING}
   DoneCriticalSection(PoolLock);
 {$endif}
