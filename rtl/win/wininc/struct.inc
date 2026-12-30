@@ -4721,6 +4721,22 @@ Const
      TMEMORYSTATUS = MEMORYSTATUS;
      PMEMORYSTATUS = ^MEMORYSTATUS;
 
+     MEMORYSTATUSEX = record
+          dwLength        : DWORD;
+          dwMemoryLoad    : DWORD;
+          ullTotalPhys    : DWORDLONG;
+          ullAvailPhys    : DWORDLONG;
+          ullTotalPageFile: DWORDLONG;
+          ullAvailPageFile: DWORDLONG;
+          ullTotalVirtual : DWORDLONG;
+          ullAvailVirtual : DWORDLONG;
+          ullAvailExtendedVirtual : DWORDLONG;
+     end;
+     LPMEMORYSTATUSEX = ^MEMORYSTATUSEX;
+     _MEMORYSTATUSEX = MEMORYSTATUSEX;
+     TMEMORYSTATUSEX = MEMORYSTATUSEX;
+     PMEMORYSTATUSEX = ^MEMORYSTATUSEX;
+
      MENUEX_TEMPLATE_HEADER = record
           wVersion : WORD;
           wOffset : WORD;
