@@ -1418,10 +1418,13 @@ procedure TTestValueArray.TestSetArrayElementCast;
 
 type
   TDoubleArrayDyn = array of Double;
+  TString3 = String[3];
+  TShortStringArrayDyn = array of TString3;
 
 var
   arr: TArrayOfLongintDyn;
   darr: TDoubleArrayDyn;
+  sarr: TShortStringArrayDyn;
   v: TValue;
 
 begin
@@ -1453,6 +1456,17 @@ begin
   CheckEquals(4.0, darr[0], 0, 'Double element from LongInt');
   v.SetArrayElement(0, TValue.{$ifdef fpc}specialize{$endif} From<Int64>(5));
   CheckEquals(5.0, darr[0], 0, 'Double element from Int64');
+  SetLength(sarr, 2);
+  sarr[1] := 'two';
+  TValue.Make(@sarr, TypeInfo(TShortStringArrayDyn), v);
+  v.SetArrayElement(0, v.GetArrayElement(1));
+  CheckEquals('two two', sarr[0] + ' ' + sarr[1], 'String[3] element');
+  v.SetArrayElement(0, TValue.{$ifdef fpc}specialize{$endif} From<WideChar>('w'));
+  CheckEquals('w two', sarr[0] + ' ' + sarr[1], 'String[3] element from WideChar');
+  {$ifdef fpc}
+  v := TValue.specialize FromOpenArray<TString3>(sarr);
+  CheckEquals('two', v.GetArrayElement(1).ToString, 'String[3] element of an open array');
+  {$endif}
 end;
 
 

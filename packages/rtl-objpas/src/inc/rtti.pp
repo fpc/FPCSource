@@ -4358,7 +4358,10 @@ begin
   Result.FData.FValueData := TValueDataIntImpl.CreateRef(@AArray, ATypeInfo, False);
   Result.FData.FArrLength := ALength;
   Make(Nil, Result.TypeData^.ArrayData.ElType, el);
-  Result.FData.FElSize := el.DataSize;
+  if el.Kind = tkSString then
+    Result.FData.FElSize := el.TypeData^.MaxLength + 1
+  else
+    Result.FData.FElSize := el.DataSize;
 end;
 
 class function TValue.From(aTypeInfo: PTypeInfo; ABuffer: Pointer): TValue;
@@ -5376,7 +5379,9 @@ begin
   data := GetArrayElementData(AIndex, eltype);
   if not AValue.TryCast(eltype, elvalue) then
     raise EInvalidCast.Create(SErrInvalidTypecast);
-  if Assigned(elvalue.FData.FValueData) and (eltype^.Kind <> tkSString) then
+  if eltype^.Kind = tkSString then
+    PShortString(data)^ := Copy(PShortString(elvalue.GetReferenceToRawData)^, 1, GetTypeData(eltype)^.MaxLength)
+  else if Assigned(elvalue.FData.FValueData) then
     IntCopy(elvalue.FData.FValueData.GetReferenceToRawData, data, eltype)
   else
     Move(elvalue.GetReferenceToRawData^, data^, elvalue.DataSize);
