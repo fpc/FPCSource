@@ -27,6 +27,7 @@ var
   Setups, TearDowns : Integer;
   FinallyReached, EndReached : Boolean;
   WrongResults : String;
+  PreviousTestStart : TTestStartHandler;
 
 { ---------------------------------------------------------------------
   Scenario tests
@@ -65,6 +66,22 @@ begin
   Inc(TearDowns);
   if Setups<>TearDowns then
     Result:='teardown without setup';
+end;
+
+
+// Counts the test in Setups and calls the previous hook
+procedure CountingTestStart(aTest : PTest; aSuite : PSuite);
+
+begin
+  Inc(Setups);
+  PreviousTestStart(aTest,aSuite);
+end;
+
+
+procedure DoCheckHook;
+
+begin
+  AssertEquals('Calls of the test start hook',1,Setups);
 end;
 
 
@@ -180,6 +197,13 @@ begin
   Reset(lFile);
   {$I+}
   Halt(0);
+end;
+
+
+procedure DoFailSpecialCharacters;
+
+begin
+  FailExit('a'#9'b'#13#10'c\d');
 end;
 
 
@@ -373,6 +397,20 @@ begin
       AddTest('ErrorResult',@DoErrorResult,AddSuite('S'));
       Include(AddTest('Inactive',@DoPass,'S')^.Options,toInactive);
       end;
+    'nested':
+      begin
+      AddTest('Special'#9'name',@DoFailSpecialCharacters,AddSuite('Child',AddSuite('S')));
+      AddTest('Ignore',@DoIgnore,'S');
+      AddTest('Pass',@DoPass,'S');
+      Include(AddTest('Inactive',@DoPass,'S')^.Options,toInactive);
+      AddTest('Skipped',@DoPass,AddSuite('InactiveSuite',GetSuite('S')));
+      Include(GetSuite('S.InactiveSuite')^.Options,soInactive);
+      end;
+    'hook':
+      begin
+      PreviousTestStart:=SetTestStartHandler(@CountingTestStart);
+      AddTest('Hook',@DoCheckHook,AddSuite('S'));
+      end;
     'single':
       begin
       SetTimeHook(@Now);
@@ -390,37 +428,68 @@ end;
   Tests
   ---------------------------------------------------------------------}
 
-// Runs scenario aName, optionally limited to test aTest of suite S.
-// Checks the exit code, and that the output contains all aExpected strings.
-procedure CheckScenario(const aName,aTest : String; aExitCode : Integer; const aExpected : array of String);
+// Runs scenario aName with option aOption, optionally limited to test aTest of suite S.
+// Returns the output, and the exit code in aExitCode.
+function GetScenarioOutput(const aName,aTest,aOption : String; out aExitCode : Integer) : String;
 
 var
-  lFileName,lOutput,lPrefix : String;
-  lExitCode,I : Integer;
+  lFileName : String;
   lLines : TStringList;
 
 begin
-  lPrefix:=aName+' '+aTest+': ';
-  lOutput:='';
+  Result:='';
   lFileName:=GetTempFileName;
   lLines:=TStringList.Create;
   try
     if aTest='' then
-      lExitCode:=ExecuteProcess(ParamStr(0),[ScenarioOption+aName,'-n','--output='+lFileName])
+      aExitCode:=ExecuteProcess(ParamStr(0),[ScenarioOption+aName,aOption,'--output='+lFileName])
     else
-      lExitCode:=ExecuteProcess(ParamStr(0),[ScenarioOption+aName,'-n','--output='+lFileName,'-s','S','-t',aTest]);
+      aExitCode:=ExecuteProcess(ParamStr(0),[ScenarioOption+aName,aOption,'--output='+lFileName,'-s','S','-t',aTest]);
     if FileExists(lFileName) then
       begin
       lLines.LoadFromFile(lFileName);
-      lOutput:=lLines.Text;
+      Result:=lLines.Text;
       end;
   finally
     lLines.Free;
     DeleteFile(lFileName);
   end;
+end;
+
+
+// Runs scenario aName, optionally limited to test aTest of suite S.
+// Checks the exit code, and that the output contains all aExpected strings.
+procedure CheckScenario(const aName,aTest : String; aExitCode : Integer; const aExpected : array of String);
+
+var
+  lOutput,lPrefix : String;
+  lExitCode,I : Integer;
+
+begin
+  lPrefix:=aName+' '+aTest+': ';
+  lOutput:=GetScenarioOutput(aName,aTest,'-n',lExitCode);
   AssertEquals(lPrefix+'exit code',aExitCode,lExitCode);
   for I:=0 to High(aExpected) do
     AssertTrue(lPrefix+'"'+aExpected[I]+'" in output: '+lOutput,Pos(aExpected[I],lOutput)>0);
+end;
+
+
+// Runs scenario aName with the line format, optionally limited to test aTest of suite S.
+// Checks the exit code, and that the output has exactly the records in aExpected, with | as field separator.
+procedure CheckLines(const aName,aTest : String; aExitCode : Integer; const aExpected : array of String);
+
+var
+  lOutput,lExpected,lPrefix : String;
+  lExitCode,I : Integer;
+
+begin
+  lPrefix:=aName+' '+aTest+' lines: ';
+  lOutput:=GetScenarioOutput(aName,aTest,'--format=lines',lExitCode);
+  lExpected:='';
+  for I:=0 to High(aExpected) do
+    lExpected:=lExpected+'#punit|'+aExpected[I]+LineEnding;
+  AssertEquals(lPrefix+'exit code',aExitCode,lExitCode);
+  AssertEquals(lPrefix+'output',lExpected,StringReplace(lOutput,#9,'|',[rfReplaceAll]));
 end;
 
 
@@ -513,6 +582,27 @@ begin
 end;
 
 
+procedure TestLineFormat;
+
+var
+  lExitCode : Integer;
+
+begin
+  CheckLines('nested','',1,['run|3','inactive|S/InactiveSuite/Skipped','inactive|S/Inactive',
+                            'start|S/Child/Special\tname','fail|S/Child/Special\tname|0|a\tb\r\nc\\d',
+                            'start|S/Ignore','ignored|S/Ignore|0|Not here',
+                            'start|S/Pass','ok|S/Pass|0','end|3|1|1|0']);
+  CheckLines('nested','Pass',0,['run|1','start|S/Pass','ok|S/Pass|0','end|1|0|0|0']);
+  CheckLines('nested','Inactive',5,['run|0','inactive|S/Inactive','end|0|1|0|0']);
+  CheckLines('setup','',1,['run|2','setupfail|S|broken setup','end|0|0|0|1']);
+  CheckLines('teardown','',1,['run|1','start|S/Pass','ok|S/Pass|0','teardownfail|S|broken teardown','end|1|0|0|1']);
+  CheckLines('hook','',0,['run|1','start|S/Hook','ok|S/Hook|0','end|1|0|0|0']);
+  CheckLines('halt','',5,['run|2','start|S/Halt','abort|S/Halt|5']);
+  GetScenarioOutput('pass','','--format=other',lExitCode);
+  AssertEquals('Exit code for an unknown format',5,lExitCode);
+end;
+
+
 procedure TestTimeString;
 
 begin
@@ -539,6 +629,7 @@ begin
   AddTest('Assertions',@TestAssertions,'PUnit');
   AddTest('Inactive',@TestInactive,'PUnit');
   AddTest('Single',@TestSingle,'PUnit');
+  AddTest('LineFormat',@TestLineFormat,'PUnit');
   AddTest('TimeString',@TestTimeString,'PUnit');
   RunAllSysTests;
 end.

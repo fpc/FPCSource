@@ -483,6 +483,24 @@ Type
     rvVerbose // Lots of messages
   );
 
+  // Output format of system hooks.
+  // rfLines writes one record per line: #punit, a record type and its fields, separated by tabs.
+  // A record can follow unfinished output of a test on the same line.
+  //   run <number of tests to run>
+  //   start <test>
+  //   ok | empty <test> <milliseconds>
+  //   fail | error | ignored <test> <milliseconds> <message>
+  //   inactive <test>
+  //   setupfail | teardownfail <suite> <message>
+  //   abort <test> <exit code>
+  //   end <tests run> <tests failed> <tests ignored> <suites failed>
+  // Tests and suites are written with their parent suites, separated by /.
+  // Tab, LF, CR and backslash in a field are written as \t \n \r \\.
+  TSysRunFormat = (
+    rfText,  // Text, depends on the verbosity
+    rfLines  // One record per line, regardless of the verbosity
+  );
+
 // Setup system hooks. Called by unit initialization.
 Procedure SetupSysHandlers;
 // Teardown system hooks. Called by unit finalization.
@@ -491,12 +509,17 @@ Procedure TearDownSysHandlers;
 Function GetSysRunVerbosity: TSysRunVerbosity;
 /// Set currentsystem run mode
 Function SetSysRunVerbosity(AMode : TSysRunVerbosity) : TSysRunVerbosity;
+// Get current output format.
+Function GetSysRunFormat : TSysRunFormat;
+// Set the output format, returns the old value.
+Function SetSysRunFormat(AFormat : TSysRunFormat) : TSysRunFormat;
 // Set system hook variables based on commandline.
 // -v --verbose: verbose messaging
 // -f --failures: only output failures
 // -q --quiet: no messaging
 // -n --normal: no messaging
 // -o --output=Name: write to named file.
+// --format=text|lines: output format.
 // -s --suite=Suite:  name of suite to run
 // -t --test=name of test to run. If no suite is specified, DefaultSuiteName is assumed.
 // -l --list simply list all tests.
@@ -545,6 +568,8 @@ Var
   CurrentTest : PTest;
   InTestCode : Boolean;
   CurrentRun : TRunSummary;
+  // Test given to RunTest. Nil when running suites.
+  RequestedTest : PTest;
   CurrentSuiteResult,
   CurrentResult : PResultRecord;
 
@@ -2371,7 +2396,9 @@ begin
     begin
     SetLength(A,1);
     A[0]:=ASuite;
+    RequestedTest:=ATest;
     Result:=RunGlobalRunStartHandler(A);
+    RequestedTest:=Nil;
     SetLength(A,0);
     If not ContinueTest(Result) then
       exit;
@@ -2629,6 +2656,7 @@ Const
 
   SUsage = 'Usage:';
   SHelpL = '-l --list         list all tests (observes -s)';
+  SHelpFormat = '   --format=name  output format: text (default) or lines (one record per line)';
   SHelpF = '-f --failures     only show names and errors of failed tests';
   SHelpH = '-h --help         this help message';
   SHelpN = '-n --normal       normal log level';
@@ -2660,10 +2688,197 @@ Var
   SysSuiteName : TTestString;
   SysRunMode : TRunMode;
   SysSuiteIndent : String;
+  CurrentRunFormat : TSysRunFormat;
+
+{ ---------------------------------------------------------------------
+  Output in line format
+  ---------------------------------------------------------------------}
+
+Const
+  SLineMarker = '#punit';
+
+// Escape the characters that separate fields and records
+Function LineEscape(Const S : TTestString) : TTestString;
+
+Var
+  I : Integer;
+
+begin
+  Result:='';
+  For I:=1 to Length(S) do
+    Case S[I] of
+      #9 : Result:=Result+'\t';
+      #10 : Result:=Result+'\n';
+      #13 : Result:=Result+'\r';
+      '\' : Result:=Result+'\\';
+    else
+      Result:=Result+S[I];
+    end;
+end;
+
+
+// Name of a suite, preceded by its parent suites
+Function LineSuiteName(ASuite : PSuite) : TTestString;
+
+begin
+  Result:=ASuite^.Name;
+  While ASuite^.ParentSuite<>Nil do
+    begin
+    ASuite:=ASuite^.ParentSuite;
+    Result:=ASuite^.Name+'/'+Result;
+    end;
+end;
+
+
+// Write the marker, the record type and the name, leaving the line open
+Procedure LineStart(Const ARecord,AName : TTestString);
+
+begin
+  Write(FSys^,SLineMarker,#9,ARecord,#9,LineEscape(AName));
+end;
+
+
+// End the line and write it out
+Procedure LineEnd;
+
+begin
+  Writeln(FSys^);
+  Flush(FSys^);
+end;
+
+
+// Number of tests that will be run in a suite and its sub suites
+Function LineCountTests(ASuite : PSuite) : Integer;
+
+Var
+  I : Integer;
+
+begin
+  Result:=0;
+  if soInactive in ASuite^.Options then
+    exit;
+  For I:=0 to ASuite^.Suites.Count-1 do
+    Inc(Result,LineCountTests(ASuite^.Suites.Items[I]));
+  For I:=0 to ASuite^.Tests.Count-1 do
+    if not (toInactive in ASuite^.Tests.Items[I]^.Options) then
+      Inc(Result);
+end;
+
+
+// Write a record for each inactive test in a suite and its sub suites
+Procedure LineInactiveTests(ASuite : PSuite; AInactive : Boolean);
+
+Var
+  I : Integer;
+
+begin
+  AInactive:=AInactive or (soInactive in ASuite^.Options);
+  For I:=0 to ASuite^.Suites.Count-1 do
+    LineInactiveTests(ASuite^.Suites.Items[I],AInactive);
+  For I:=0 to ASuite^.Tests.Count-1 do
+    if AInactive or (toInactive in ASuite^.Tests.Items[I]^.Options) then
+      begin
+      LineStart('inactive',LineSuiteName(ASuite)+'/'+ASuite^.Tests.Items[I]^.Name);
+      LineEnd;
+      end;
+end;
+
+
+Procedure LineRunStart(Const Suites : TSuiteArray);
+
+Var
+  I,TC : Integer;
+
+begin
+  TC:=0;
+  if RequestedTest<>Nil then
+    TC:=Ord(not ((toInactive in RequestedTest^.Options) or (soInactive in Suites[0]^.Options)))
+  else
+    For I:=0 to Length(Suites)-1 do
+      Inc(TC,LineCountTests(Suites[I]));
+  Write(FSys^,SLineMarker,#9,'run',#9,TC);
+  LineEnd;
+  if RequestedTest=Nil then
+    For I:=0 to Length(Suites)-1 do
+      LineInactiveTests(Suites[I],False);
+end;
+
+
+Procedure LineRunComplete(Const AResult : TRunSummary);
+
+begin
+  With AResult do
+    Write(FSys^,SLineMarker,#9,'end',#9,TestsRun,#9,TestsFailed,#9,TestsIgnored,#9,SuitesFailed);
+  LineEnd;
+end;
+
+
+Procedure LineSuiteSetupFailed(ASuite : PSuite; Const AError : TTestString);
+
+begin
+  LineStart('setupfail',LineSuiteName(ASuite));
+  Write(FSys^,#9,LineEscape(AError));
+  LineEnd;
+end;
+
+
+Procedure LineSuiteTearDownFailed(ASuite : PSuite; Const AError : TTestString);
+
+begin
+  LineStart('teardownfail',LineSuiteName(ASuite));
+  Write(FSys^,#9,LineEscape(AError));
+  LineEnd;
+end;
+
+
+Procedure LineTestStart(ATest : PTest; ASuite : PSuite);
+
+begin
+  if toInactive in ATest^.Options then
+    exit;
+  LineStart('start',LineSuiteName(ASuite)+'/'+ATest^.Name);
+  LineEnd;
+end;
+
+
+Procedure LineTestComplete(ATest : PTest; ASuite : PSuite; Const AResultRecord : PResultRecord);
+
+Const
+  Records : Array[TTestResult] of TTestString =
+    ('empty','ok','inactive','fail','fail','inactive','ignored','fail','error','error');
+
+begin
+  With AResultRecord^ do
+    begin
+    LineStart(Records[TestResult],LineSuiteName(ASuite)+'/'+ATest^.Name);
+    if not (TestResult in [trSuiteInactive,trTestInactive]) then
+      Write(FSys^,#9,ElapsedTime);
+    if not (TestResult in [trEmpty,trOK,trSuiteInactive,trTestInactive]) then
+      Write(FSys^,#9,LineEscape(TestMessage));
+    end;
+  LineEnd;
+end;
+
+
+// Write the test that was running when the program stopped
+Procedure LineAbort;
+
+begin
+  LineStart('abort',LineSuiteName(CurrentSuite)+'/'+CurrentTest^.Name);
+  Write(FSys^,#9,ExitCode);
+  LineEnd;
+end;
+
+
+{ ---------------------------------------------------------------------
+  Output in text format
+  ---------------------------------------------------------------------}
 
 Procedure SysSuiteStartHandler (ASuite : PSuite);
 
 begin
+  if CurrentRunFormat=rfLines then
+    exit;
   if (ASuite<>SysSuite) then
     begin
     SysSuiteIndent:=SysSuiteIndent+'  ';
@@ -2679,6 +2894,11 @@ end;
 Procedure SysTestStartHandler (ATest : PTest; ASuite : PSuite);
 
 begin
+  if CurrentRunFormat=rfLines then
+    begin
+    LineTestStart(ATest,ASuite);
+    exit;
+    end;
   if CurrentRunMode in [rvQuiet,rvFailures] then
     Exit;
   Write(FSys^,SysSuiteIndent+'  ',STest,' ',ATest^.Name,': ');
@@ -2725,6 +2945,11 @@ Var
   TR : TTestResult;
 
 begin
+  if CurrentRunFormat=rfLines then
+    begin
+    LineTestComplete(ATest,ASuite,AResultRecord);
+    exit;
+    end;
   if (CurrentRunMode=rvQuiet) then exit;
   F:=CurrentRunMode=rvFailures;
   O:=False;
@@ -2820,6 +3045,8 @@ Var
   Stats : TSuiteStats;
 
 begin
+  if CurrentRunFormat=rfLines then
+    exit;
   if CurrentRunMode=rvFailures then
     Delete(SysSuiteIndent,1,2);
   if CurrentRunMode in [rvQuiet,rvFailures] then
@@ -2847,6 +3074,11 @@ Var
   I,TC : Integer;
 
 begin
+  if CurrentRunFormat=rfLines then
+    begin
+    LineRunStart(Suites);
+    exit;
+    end;
   if (CurrentRunmode in [rvQuiet,rvFailures]) then
     exit;
   TC:=0;
@@ -2863,6 +3095,11 @@ Procedure SysRunCompleteHandler (Const AResult : TRunSummary);
 
 
 begin
+  if CurrentRunFormat=rfLines then
+    begin
+    LineRunComplete(AResult);
+    exit;
+    end;
   if (CurrentRunMode=rvQuiet) then exit;
   if (CurrentRunMode=rvFailures) then
     begin
@@ -2912,6 +3149,11 @@ end;
 Procedure SysSuiteSetupFailedHandler (ASuite : PSuite; Const AError : TTestString);
 
 begin
+  if CurrentRunFormat=rfLines then
+    begin
+    LineSuiteSetupFailed(ASuite,AError);
+    exit;
+    end;
   If (CurrentRunMode<>rvQuiet) then
     Writeln(FSys^,SSuiteSetupFailed,' : ',ASuite^.Name,' : ',AError)
 end;
@@ -2919,6 +3161,11 @@ end;
 Procedure SysSuiteTearDownFailedHandler (ASuite : PSuite; Const AError : TTestString);
 
 begin
+  if CurrentRunFormat=rfLines then
+    begin
+    LineSuiteTearDownFailed(ASuite,AError);
+    exit;
+    end;
   If (CurrentRunMode<>rvQuiet) then
     Writeln(FSys^,SSuiteTeardownFailed,' : ',ASuite^.Name,' : ',AError)
 end;
@@ -2964,6 +3211,20 @@ function SetSysRunVerbosity(AMode: TSysRunVerbosity): TSysRunVerbosity;
 begin
   Result:=CurrentRunMode;
   CurrentRunMode:=AMode;
+end;
+
+function GetSysRunFormat: TSysRunFormat;
+
+begin
+  Result:=CurrentRunFormat;
+end;
+
+
+function SetSysRunFormat(AFormat: TSysRunFormat): TSysRunFormat;
+
+begin
+  Result:=CurrentRunFormat;
+  CurrentRunFormat:=AFormat;
 end;
 
 
@@ -3060,6 +3321,15 @@ begin
       SysRunMode:=rmList
     else if (S='-h') or (S='--help') then
       SysRunMode:=rmHelp
+    else if S='--format=text' then
+      SetSysRunFormat(rfText)
+    else if S='--format=lines' then
+      SetSysRunFormat(rfLines)
+    else if Copy(S,1,8)='--format' then
+      begin
+      Writeln(StdErr,'Unknown output format: ',S);
+      Halt(5);
+      end
     else if TestO('o','output') then
       begin
       If (S='') then
@@ -3098,6 +3368,7 @@ Procedure SysShowHelp;
 begin
   Writeln(SUsage);
   Writeln(SHelpF);
+  Writeln(SHelpFormat);
   Writeln(SHelpH);
   Writeln(SHelpL);
   Writeln(SHelpN);
@@ -3275,11 +3546,16 @@ finalization
     begin
     // Clear pending I/O error.
     if IOResult<>0 then;
-    Writeln(FSys^);
-    Writeln(FSys^,'Run aborted in test ',CurrentSuite^.Name,'.',CurrentTest^.Name);
-    Flush(FSys^);
     if ExitCode=0 then
       ExitCode:=5;
+    if CurrentRunFormat=rfLines then
+      LineAbort
+    else
+      begin
+      Writeln(FSys^);
+      Writeln(FSys^,'Run aborted in test ',CurrentSuite^.Name,'.',CurrentTest^.Name);
+      Flush(FSys^);
+      end;
     end;
 
   TearDownSysHandlers;
