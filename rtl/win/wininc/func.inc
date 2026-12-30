@@ -75,7 +75,7 @@ procedure GlobalUnfix(hMem:HGLOBAL); external 'kernel32' name 'GlobalUnfix';
 function GlobalWire(hMem:HGLOBAL):LPVOID; external 'kernel32' name 'GlobalWire';
 function GlobalUnWire(hMem:HGLOBAL):WINBOOL; external 'kernel32' name 'GlobalUnWire';
 procedure GlobalMemoryStatus(lpBuffer:LPMEMORYSTATUS); external 'kernel32' name 'GlobalMemoryStatus';
-procedure GlobalMemoryStatusEx(lpBuffer:LPMEMORYSTATUSEX); external 'kernel32' name 'GlobalMemoryStatusEx';
+function GlobalMemoryStatusEx(lpBuffer:LPMEMORYSTATUSEX): BOOL; external 'kernel32' name 'GlobalMemoryStatusEx';
 
 function LocalAlloc(uFlags:UINT; uBytes:PTRUINT):HLOCAL; external 'kernel32' name 'LocalAlloc';
 function LocalDiscard(hlocMem:HLOCAL):HLOCAL;
