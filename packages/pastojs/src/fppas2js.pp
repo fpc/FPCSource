@@ -1478,7 +1478,8 @@ type
     coFoldConstants, // compute operations on integer, boolean and string literals
     coDirectReturn, // omit Result if it is unused or only assigned by the last statement
     coShareSets, // create constant set literals once per module
-    coShareRefs // create reference objects of local variables once per function
+    coShareRefs, // create reference objects of local variables once per function
+    coCombineVars // combine consecutive var statements of a function
     );
   TPasToJsConverterOptions = set of TPasToJsConverterOption;
 const
@@ -2177,6 +2178,7 @@ type
     Procedure AddToStatementList(St: TJSStatementList; Add: TJSElement; Src: TPasElement); overload;
     Procedure PrependToStatementList(var St: TJSElement; Add: TJSElement; PosEl: TPasElement);
     // js var
+    Procedure CombineVarStatements(St: TJSElement; PosEl: TPasElement); virtual;
     Procedure AddToVarStatement(VarStat: TJSVariableStatement; Add: TJSElement;
       Src: TPasElement);
     Function IsCurrencyFractional(Expr: TPasExpr; AContext: TConvertContext): boolean; virtual;
@@ -3200,6 +3202,8 @@ begin
     HandleBoolean(coShareSets,true);
   'jssharerefs':
     HandleBoolean(coShareRefs,true);
+  'jscombinevars':
+    HandleBoolean(coCombineVars,true);
   else
     DoLog(mtWarning,nWarnIllegalCompilerDirectiveX,sWarnIllegalCompilerDirectiveX,['optimization '+OptName]);
   end;
@@ -9267,6 +9271,7 @@ function TPasToJSConverter.ConvertUnaryExpression(El: TUnaryExpr;
 
 Var
   U : TJSUnaryExpression;
+  SubEx: TJSAdditiveExpressionMinus;
   E : TJSElement;
   ResolvedEl: TPasResolverResult;
   BitwiseNot, NeedLongWordBitFix: Boolean;
@@ -9305,6 +9310,14 @@ begin
       if aResolver<>nil then
         begin
         aResolver.ComputeElement(El.Operand,ResolvedEl,[]);
+        if ResolvedEl.BaseType in [btIntDouble,btUIntDouble] then
+          begin
+          // JS ~ works on 32 bits  ->  -1 - value
+          SubEx:=TJSAdditiveExpressionMinus(CreateElement(TJSAdditiveExpressionMinus,El));
+          SubEx.A:=CreateLiteralNumber(El,-1);
+          SubEx.B:=E;
+          exit(SubEx);
+          end;
         BitwiseNot:=ResolvedEl.BaseType in btAllJSInteger;
         NeedLongWordBitFix:=ResolvedEl.BaseType=btLongWord;
         end
@@ -12195,9 +12208,24 @@ end;
 function TPasToJSConverter.ConvertIntToInt(Arg: TJSElement; FromBT,
   ToBT: TResolverBaseType; PosEl: TPasElement; ArgContext: TConvertContext
   ): TJSElement;
+
+  function WrapLiteral(n: TMaxPrecInt): TMaxPrecInt;
+  begin
+    case ToBT of
+    btByte: Result:=n and $ff;
+    btShortInt: Result:=((n and $ff) xor $80)-$80;
+    btWord: Result:=n and $ffff;
+    btSmallInt: Result:=((n and $ffff) xor $8000)-$8000;
+    btLongWord: Result:=n and $ffffffff;
+    btLongint: Result:=((n and $ffffffff) xor $80000000)-$80000000;
+    else
+      Result:=n;
+    end;
+  end;
+
 var
   aResolver: TPas2JSResolver;
-  MinVal, MaxVal: TMaxPrecInt;
+  MinVal, MaxVal, Value, Wrapped: TMaxPrecInt;
   Call: TJSCallExpression;
   ShiftEx: TJSURShiftExpression;
 begin
@@ -12212,7 +12240,17 @@ begin
   else if ToBT=btCurrency then
     // integer to currency -> value*10000
     Result:=CreateMulNumber(PosEl,Result,10000);
-  if (ToBT<>btIntDouble) and not (Result is TJSLiteral) then
+  if IsLiteralInteger(Result,Value) then
+    begin
+    // e.g. longint($FFFFFFFF)  ->  -1
+    Wrapped:=WrapLiteral(Value);
+    if Wrapped<>Value then
+      begin
+      Result.Free;
+      Result:=CreateLiteralNumber(PosEl,Wrapped);
+      end;
+    end
+  else if (ToBT<>btIntDouble) and not (Result is TJSLiteral) then
     begin
     if bsRangeChecks in ArgContext.ScannerBoolSwitches then
       begin
@@ -17593,6 +17631,9 @@ begin
       else
         ConvertDeclarations:=PrependHoistedVars(TFunctionContext(AContext),SLFirst,El);
       end;
+
+    if IsProcBody and (coCombineVars in Options) then
+      CombineVarStatements(ConvertDeclarations,El);
   finally
     ResultVarSt.Free;
     ResStrVarEl.Free;
@@ -19394,6 +19435,8 @@ begin
         //writeln('TPasToJSConverter.ConvertImplBlockElements ',i,' ',JSImpl.ClassName);
         AddToStatementList(First,Last,JSImpl,PasImpl);
         end;
+      if coCombineVars in Options then
+        CombineVarStatements(First,El);
       Result:=First;
     finally
       if Result=nil then
@@ -27128,6 +27171,46 @@ begin
     writeln('TPasToJSConverter.PrependToStatementList St=',GetObjName(St));
     {$ENDIF}
     RaiseNotSupported(PosEl,nil,20181002154026,GetObjName(St));
+    end;
+end;
+
+procedure TPasToJSConverter.CombineVarStatements(St: TJSElement;
+  PosEl: TPasElement);
+// If St is a statement list, "var a = 1; var b = 2;" becomes "var a = 1, b = 2;"
+// Nested lists are not changed.
+var
+  List: TJSStatementList;
+  VarSt, NextVarSt: TJSVariableStatement;
+  Next, NextSt: TJSElement;
+begin
+  while St is TJSStatementList do
+    begin
+    List:=TJSStatementList(St);
+    if List.A is TJSVariableStatement then
+      begin
+      VarSt:=TJSVariableStatement(List.A);
+      repeat
+        Next:=List.B;
+        if Next is TJSStatementList then
+          NextSt:=TJSStatementList(Next).A
+        else
+          NextSt:=Next;
+        if not (NextSt is TJSVariableStatement) then break;
+        NextVarSt:=TJSVariableStatement(NextSt);
+        if NextVarSt.VarType<>VarSt.VarType then break;
+        AddToVarStatement(VarSt,NextVarSt.VarDecl,PosEl);
+        NextVarSt.VarDecl:=nil;
+        if Next is TJSStatementList then
+          begin
+          List.B:=TJSStatementList(Next).B;
+          TJSStatementList(Next).B:=nil;
+          end
+        else
+          List.B:=nil;
+        Next.Free;
+      until false;
+      end;
+    St:=List.B;
     end;
 end;
 

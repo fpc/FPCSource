@@ -168,6 +168,7 @@ type
     coDirectReturn, // -O1
     coShareSets, // -O1
     coShareRefs, // -O1
+    coCombineVars, // -O1
     // source map
     coSourceMapCreate,
     coSourceMapInclude,
@@ -192,10 +193,10 @@ const
   DefaultResourceMode = rmHTML;
 
   coShowAll = [coShowErrors..coShowDebug];
-  coAllOptimizations = [coEnumValuesAsNumbers..coShareRefs];
+  coAllOptimizations = [coEnumValuesAsNumbers..coCombineVars];
   coO0 = [coKeepNotUsedPrivates,coKeepNotUsedDeclarationsWPO];
   coO1 = [coEnumValuesAsNumbers,coSetShortcuts,coInlineRefIndex,coFoldConstants,
-    coDirectReturn,coShareSets,coShareRefs];
+    coDirectReturn,coShareSets,coShareRefs,coCombineVars];
   coO2 = coO1+[coShortRefGlobals
     {$IFDEF EnableObfuscateIdentifiers},coObfuscateLocalIdentifiers{$ENDIF}];
 
@@ -239,6 +240,7 @@ const
     'Omit the Result variable if it is unused or only assigned by the last statement',
     'Create constant set literals once per module',
     'Create reference objects of local variables once per function',
+    'Combine consecutive var statements of a function',
     'Create source map',
     'Include Pascal sources in source map',
     'Do not shorten filenames in source map',
@@ -1128,6 +1130,8 @@ begin
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coShareSets);
   if coShareRefs in Compiler.Options then
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coShareRefs);
+  if coCombineVars in Compiler.Options then
+    Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coCombineVars);
 
   if coLowerCase in Compiler.Options then
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coLowerCase)
@@ -3868,6 +3872,7 @@ begin
         Log.LogPlain('DirectReturn');
         Log.LogPlain('ShareSets');
         Log.LogPlain('ShareRefs');
+        Log.LogPlain('CombineVars');
       end;
     't':
       // write list of supported targets
@@ -3929,6 +3934,7 @@ begin
      'directreturn': SetOption(coDirectReturn,Enable);
      'sharesets': SetOption(coShareSets,Enable);
      'sharerefs': SetOption(coShareRefs,Enable);
+     'combinevars': SetOption(coCombineVars,Enable);
     else
       Log.LogMsgIgnoreFilter(nUnknownOptimizationOption,[QuoteStr(aValue)]);
     end;
@@ -4968,6 +4974,7 @@ begin
   w('      -OoDirectReturn[-]: Omit the Result variable if it is unused or only assigned by the last statement. Default in -O1.');
   w('      -OoShareSets[-]: Create constant set literals once per module, e.g. a in [b,c]. Default in -O1.');
   w('      -OoShareRefs[-]: Create the reference objects for var and out arguments once per local variable. Default in -O1.');
+  w('      -OoCombineVars[-]: Combine consecutive var statements of a function, e.g. var a = 0, b = 0. Default in -O1.');
   {$IFDEF EnableObfuscateIdentifiers}
   w('      -OoObfuscateLocalIdentifiers[-]: Use auto generated names for private and local Pascal identifiers. Default enabled in -O2');
   {$ENDIF}
@@ -5208,6 +5215,7 @@ begin
   Log.LogPlain('  DirectReturn');
   Log.LogPlain('  ShareSets');
   Log.LogPlain('  ShareRefs');
+  Log.LogPlain('  CombineVars');
   Log.LogLn;
   Log.LogPlain('Supported Whole Program Optimizations:');
   Log.LogPlain('  RemoveNotUsedDeclarations');

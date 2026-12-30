@@ -313,6 +313,8 @@ type
     Procedure TestIntegerRange;
     Procedure TestIntegerTypecasts;
     Procedure TestIntegerTypecastsOfOperators;
+    Procedure TestIntegerTypecastsOfConst;
+    Procedure TestInteger_BitwiseNotNativeInt;
     Procedure TestInteger_BitwiseShrNativeInt;
     Procedure TestInteger_BitwiseShlNativeInt;
     Procedure TestInteger_SystemFunc;
@@ -9507,6 +9509,91 @@ begin
     '$mod.b = ~$mod.b & 255;',
     '$mod.si = ((($mod.si >>> 1) & 255) << 24) >> 24;',
     '$mod.b = $mod.b >>> 1;',
+    '']));
+end;
+
+procedure TTestModule.TestIntegerTypecastsOfConst;
+begin
+  StartProgram(false);
+  Add([
+  'const',
+  '  c = $FFFFFFFE;',
+  '  a: array[0..1] of longint = (longint($FFFFFFFF),longint($7FFFFFFF));',
+  'var',
+  '  b: byte;',
+  '  si: shortint;',
+  '  w: word;',
+  '  sm: smallint;',
+  '  lw: longword;',
+  '  li: longint;',
+  '  n: nativeint;',
+  'begin',
+  '  b:=byte($1FF);',
+  '  si:=shortint($80);',
+  '  si:=shortint($7F);',
+  '  w:=word($12345);',
+  '  sm:=smallint($FFFF);',
+  '  lw:=longword(-1);',
+  '  lw:=longword($100000002);',
+  '  li:=longint($80000000);',
+  '  li:=longint(c);',
+  '  n:=nativeint($FFFFFFFF);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestIntegerTypecastsOfConst',
+    LinesToStr([
+    'this.c = 0xFFFFFFFE;',
+    'this.a = [-1, 0x7FFFFFFF];',
+    'this.b = 0;',
+    'this.si = 0;',
+    'this.w = 0;',
+    'this.sm = 0;',
+    'this.lw = 0;',
+    'this.li = 0;',
+    'this.n = 0;',
+    '']),
+    LinesToStr([
+    '$mod.b = 255;',
+    '$mod.si = -128;',
+    '$mod.si = 0x7F;',
+    '$mod.w = 9029;',
+    '$mod.sm = -1;',
+    '$mod.lw = -1 >>> 0;',
+    '$mod.lw = 2;',
+    '$mod.li = -2147483648;',
+    '$mod.li = -2;',
+    '$mod.n = 0xFFFFFFFF;',
+    '']));
+end;
+
+procedure TTestModule.TestInteger_BitwiseNotNativeInt;
+begin
+  StartProgram(false);
+  Add([
+  'var',
+  '  i: nativeint;',
+  '  u: nativeuint;',
+  '  li: longint;',
+  'begin',
+  '  i:=not i;',
+  '  i:=i and not (nativeint(1) shl li);',
+  '  u:=u and not u;',
+  '  i:=not (i+1);',
+  '  i:=i and not li;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestInteger_BitwiseNotNativeInt',
+    LinesToStr([
+    'this.i = 0;',
+    'this.u = 0;',
+    'this.li = 0;',
+    '']),
+    LinesToStr([
+    '$mod.i = -1 - $mod.i;',
+    '$mod.i = rtl.and($mod.i, -1 - rtl.shl(1, $mod.li));',
+    '$mod.u = rtl.and($mod.u, -1 - $mod.u);',
+    '$mod.i = -1 - ($mod.i + 1);',
+    '$mod.i = rtl.and($mod.i, ~$mod.li);',
     '']));
 end;
 

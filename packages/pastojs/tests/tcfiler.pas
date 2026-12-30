@@ -193,6 +193,7 @@ type
     procedure TestPC_Set_InFunction;
     procedure TestPC_Set_Shared;
     procedure TestPC_ShareRefs;
+    procedure TestPC_CombineVars;
     procedure TestPC_SetOfAnonymousEnumType;
     procedure TestPC_ArrayOfAnonymousEnumIndex;
     procedure TestPC_Record;
@@ -2620,6 +2621,27 @@ begin
   '  Sub;',
   '  Add(n,1);',
   '  Add(n,2);',
+  'end;',
+  'initialization',
+  '  DoIt(1);',
+  '']);
+  WriteReadUnit;
+end;
+
+procedure TTestPrecompile.TestPC_CombineVars;
+begin
+  Converter.Options:=Converter.Options+[coCombineVars];
+  StartUnit(false);
+  Add([
+  'interface',
+  'function DoIt(n: longint): longint;',
+  'implementation',
+  'function DoIt(n: longint): longint;',
+  'var i, j: longint;',
+  'begin',
+  '  i:=n;',
+  '  j:=i;',
+  '  Result:=j;',
   'end;',
   'initialization',
   '  DoIt(1);',

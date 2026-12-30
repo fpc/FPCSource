@@ -304,7 +304,8 @@ const
     'FoldConstants',
     'DirectReturn',
     'ShareSets',
-    'ShareRefs'
+    'ShareRefs',
+    'CombineVars'
     );
 
   PCUDefaultTargetPlatform = PlatformBrowser;

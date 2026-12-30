@@ -130,6 +130,10 @@ type
     procedure TestOptShareRefs_Keep;
     procedure TestOptShareRefs_BuiltInProc;
     procedure TestOptShareRefs_Off;
+    procedure TestOptCombineVars;
+    procedure TestOptCombineVars_Block;
+    procedure TestOptCombineVars_Asm;
+    procedure TestOptCombineVars_Off;
 
     // Whole Program Optimization - omit not used elements
     procedure TestWPO_OmitLocalVar;
@@ -3949,6 +3953,193 @@ begin
     '']),
     LinesToStr([
     '$mod.DoIt(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptCombineVars;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSCombineVars}',
+  'function DoIt(n: longint): longint;',
+  'var',
+  '  i, j: longint;',
+  '  s: string = ''a'';',
+  '  function Sub: longint;',
+  '  var k, l: longint;',
+  '  begin',
+  '    k:=1;',
+  '    l:=2;',
+  '    Result:=k+l+i;',
+  '  end;',
+  'begin',
+  '  i:=n;',
+  '  j:=Sub;',
+  '  Result:=i+j;',
+  '  s:=s+''b'';',
+  'end;',
+  'begin',
+  '  DoIt(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptCombineVars',
+    LinesToStr([
+    'this.DoIt = function (n) {',
+    '  var Result = 0, i = 0, j = 0, s = "a";',
+    '  function Sub() {',
+    '    var Result = 0, k = 0, l = 0;',
+    '    k = 1;',
+    '    l = 2;',
+    '    Result = k + l + i;',
+    '    return Result;',
+    '  };',
+    '  i = n;',
+    '  j = Sub();',
+    '  Result = i + j;',
+    '  s = s + "b";',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptCombineVars_Block;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSCombineVars}',
+  '{$optimization JSShareRefs}',
+  'type TRec = record x: longint; end;',
+  'procedure Swap(var a,b: longint);',
+  'begin',
+  'end;',
+  'function Get: TRec;',
+  'begin',
+  'end;',
+  'procedure DoIt(n: longint);',
+  'var i, j: longint;',
+  'begin',
+  '  with Get do i:=x;',
+  '  if n>0 then',
+  '    begin',
+  '    Swap(i,j);',
+  '    Swap(i,j);',
+  '    end;',
+  '  for i:=1 to n do ;',
+  'end;',
+  'begin',
+  '  DoIt(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptCombineVars_Block',
+    LinesToStr([
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '});',
+    'this.Swap = function (a, b) {',
+    '};',
+    'this.Get = function () {',
+    '  var Result = $mod.TRec.$new();',
+    '  return Result;',
+    '};',
+    'this.DoIt = function (n) {',
+    '  var i = 0, j = 0, $with = $mod.Get();',
+    '  i = $with.x;',
+    '  if (n > 0) {',
+    '    var $ref = {',
+    '      get: function () {',
+    '        return i;',
+    '      },',
+    '      set: function (v) {',
+    '        i = v;',
+    '      }',
+    '    }, $ref1 = {',
+    '      get: function () {',
+    '        return j;',
+    '      },',
+    '      set: function (v) {',
+    '        j = v;',
+    '      }',
+    '    };',
+    '    $mod.Swap($ref, $ref1);',
+    '    $mod.Swap($ref, $ref1);',
+    '  };',
+    '  for (var $l = 1, $end = n; $l <= $end; $l++) i = $l;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptCombineVars_Asm;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSCombineVars}',
+  'procedure DoIt;',
+  'var i: longint;',
+  'begin',
+  '  asm',
+  '    var a = 1;',
+  '    var b = 2;',
+  '  end;',
+  '  i:=1;',
+  'end;',
+  'begin',
+  '  DoIt;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptCombineVars_Asm',
+    LinesToStr([
+    'this.DoIt = function () {',
+    '  var i = 0;',
+    '  var a = 1;',
+    '  var b = 2;',
+    '  i = 1;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt();',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptCombineVars_Off;
+begin
+  StartProgram(false);
+  Converter.Options:=Converter.Options+[coCombineVars];
+  Add([
+  '{$optimization JSCombineVars-}',
+  'procedure DoIt;',
+  'var i, j: longint;',
+  'begin',
+  '  i:=1;',
+  '  j:=i;',
+  'end;',
+  'begin',
+  '  DoIt;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptCombineVars_Off',
+    LinesToStr([
+    'this.DoIt = function () {',
+    '  var i = 0;',
+    '  var j = 0;',
+    '  i = 1;',
+    '  j = i;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.DoIt();',
     '']));
 end;
 
