@@ -232,6 +232,44 @@ unit optcse;
       end;
 {$pop}
 
+    { returns true if n1 has the value of n2 and also does the range and overflow checks of n2,
+      so that n2 can be replaced by n1 }
+    function is_cse_equal(n1,n2 : tnode) : boolean;
+
+      function checks(n : tnode) : tlocalswitches;
+        begin
+          result:=[];
+          case n.nodetype of
+            addn,subn,muln,divn,modn,unaryminusn,vecn,inlinen:
+              result:=n.localswitches*[cs_check_range,cs_check_overflow];
+            typeconvn:
+              if (n.flags*[nf_explicit,nf_internal]=[]) and
+                 not(is_in_limit(ttypeconvnode(n).left.resultdef,n.resultdef)) then
+                result:=n.localswitches*[cs_check_range];
+            else
+              ;
+          end;
+        end;
+
+      begin
+        result:=n1.isequal(n2);
+        if not(result) or not(assigned(n1)) then
+          exit;
+        result:=checks(n2)<=checks(n1);
+        if n1.inheritsfrom(tbinarynode) then
+          result:=result and
+            ((is_cse_equal(tbinarynode(n1).left,tbinarynode(n2).left) and
+              is_cse_equal(tbinarynode(n1).right,tbinarynode(n2).right)) or
+             ((tnf_swapable in n1.transientflags) and
+              is_cse_equal(tbinarynode(n1).left,tbinarynode(n2).right) and
+              is_cse_equal(tbinarynode(n1).right,tbinarynode(n2).left)))
+        else if n1.inheritsfrom(tunarynode) then
+          result:=result and is_cse_equal(tunarynode(n1).left,tunarynode(n2).left);
+        if n1.inheritsfrom(ttertiarynode) then
+          result:=result and is_cse_equal(ttertiarynode(n1).third,ttertiarynode(n2).third);
+      end;
+
+
     { collectnodes needs the address of itself to call foreachnodestatic,
       so we need a wrapper because @<func> inside <func doesn't work }
 
@@ -427,7 +465,7 @@ unit optcse;
               begin
                 next:=plists(arg)^.nextinbucket[i];
                 if (plists(arg)^.hashes[i]=hash) and (i in plists(arg)^.avail) and
-                  tnode(plists(arg)^.nodelist[i]).isequal(n) then
+                  is_cse_equal(tnode(plists(arg)^.nodelist[i]),n) then
                   begin
                     { use always the first occurrence }
                     if plists(arg)^.equalto[i]<>pointer(-1) then
