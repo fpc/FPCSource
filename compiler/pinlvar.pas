@@ -300,6 +300,65 @@ implementation
       end;
 
 
+    { the string type that holds all elements of the array constructor n, if the first one is a
+      character and a string follows: "['a', 'bob']" is an array of strings, as "['bob', 'a']" is.
+      Nil for any other constructor }
+    function inline_text_element_def(n:tnode):tdef;
+      var
+        hp,el : tnode;
+        def : tdef;
+        wide : boolean;
+      begin
+        result:=nil;
+        if not assigned(tarrayconstructornode(n).left) or
+           not is_anychar(tarrayconstructornode(n).left.resultdef) then
+          exit;
+        wide:=false;
+        hp:=n;
+        while assigned(hp) do
+          begin
+            el:=tarrayconstructornode(hp).left;
+            def:=el.resultdef;
+            if is_anychar(def) then
+              begin
+                if el.nodetype=ordconstn then
+                  wide:=wide or (tordconstnode(el).value>255)
+                else
+                  wide:=wide or is_widechar(def);
+              end
+            else if is_conststring_array(def) or
+               ((el.nodetype=stringconstn) and
+                not(nf_explicit in el.flags) and
+                (tstringconstnode(el).cst_type in [cst_conststring,cst_shortstring])) then
+              begin
+                { a constant adapts to a string type that is not limited in length }
+                if not assigned(result) or is_shortstring(result) then
+                  result:=inline_string_def;
+              end
+            else if def.typ<>stringdef then
+              exit(nil)
+            else if not assigned(result) then
+              result:=def
+            else if not equal_defs(result,def) then
+              begin
+                if is_shortstring(def) then
+                  begin
+                    if is_shortstring(result) then
+                      result:=cshortstringtype;
+                  end
+                else if is_shortstring(result) then
+                  result:=def
+                else
+                  { also for two ansistrings of different code pages }
+                  result:=cunicodestringtype;
+              end;
+            hp:=tarrayconstructornode(hp).right;
+          end;
+        if assigned(result) and wide and not is_wide_or_unicode_string(result) then
+          result:=cunicodestringtype;
+      end;
+
+
     { the type of the elements of the array constructor n, nil or void if it has none }
     function constructor_element_def(n:tnode):tdef;
       begin
@@ -307,6 +366,9 @@ implementation
         if n.nodetype=arrayconstructorn then
           begin
             result:=inferred_element_def(n);
+            if assigned(result) then
+              exit;
+            result:=inline_text_element_def(n);
             if assigned(result) then
               exit;
             result:=tarraydef(n.resultdef).elementdef;
