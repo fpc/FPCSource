@@ -82,7 +82,10 @@ implementation
             { hack to avoid double division by 10000, as it's
               already done by typecheckpass.resultdef_int_to_real }
             if is_currency(left.resultdef) then
-              left.resultdef := s64inttype
+              begin
+                inserttypeconv_internal(left,s64inttype);
+                firstpass(left);
+              end
             else if not is_signed(left.resultdef) then
               begin
                 fname := 'fpc_qword_to_double';

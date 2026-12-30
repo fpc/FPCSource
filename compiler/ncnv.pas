@@ -4350,7 +4350,7 @@ implementation
                 { hack to avoid double division by 10000, as it's
                   already done by typecheckpass.resultdef_int_to_real }
                 if is_currency(left.resultdef) then
-                  left.resultdef := s64inttype;
+                  inserttypeconv_internal(left,s64inttype);
                 if is_signed(left.resultdef) then
                   fname:='i64to'
                 else
@@ -4384,7 +4384,7 @@ implementation
                 { hack to avoid double division by 10000, as it's
                   already done by typecheckpass.resultdef_int_to_real }
                 if is_currency(left.resultdef) then
-                  left.resultdef := s64inttype;
+                  inserttypeconv_internal(left,s64inttype);
                 if is_signed(left.resultdef) then
                   fname:='int64_to_'
                 else

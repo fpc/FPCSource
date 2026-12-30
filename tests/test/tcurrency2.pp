@@ -5,6 +5,7 @@ program tcurrency2;
   when it is saved across a call that evaluates the other operand }
 
 {$mode objfpc}
+{$inline on}
 
 var
   errors: longint = 0;
@@ -23,7 +24,13 @@ begin
     end;
 end;
 
+function G(const c: currency): currency; inline;
+begin
+  result:=c;
+end;
+
 var
+  d: double;
   a, b, c: currency;
   i: longint;
   ca: array[0..1] of currency;
@@ -111,6 +118,13 @@ begin
 {$endif FPC_CURRENCY_IS_INT64}
   i:=3;
   check('call*integer',F(a)*i,7.5);
+  { an inlined call has to keep its type }
+  d:=G(a);
+  if d<>2.5 then
+    begin
+      writeln('inlined call into a double: ',d:0:4,', expected 2.5');
+      inc(errors);
+    end;
   TestFastMathRuntime(43200.0,43200.0,1.5);
   TestFastMathConstProp;
   if errors<>0 then
