@@ -145,6 +145,9 @@ type
     procedure TestOptOmitConstants_Asm;
     procedure TestOptOmitConstants_Unit;
     procedure TestOptOmitConstants_LibraryExport;
+    procedure TestOptShareRefs_InlineVar;
+    procedure TestOptCombineVars_InlineVar;
+    procedure TestOptOmitConstants_InlineConst;
     procedure TestOptOmitConstants_Off;
 
     // Whole Program Optimization - omit not used elements
@@ -6031,6 +6034,112 @@ begin
     '});',
     '']);
   CheckDiff('TestWPO_RTTI_PrivateField',ExpectedSrc,ActualSrc);
+end;
+
+procedure TTestOptimizations.TestOptShareRefs_InlineVar;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSShareRefs}',
+  '{$modeswitch inlinevars}',
+  'procedure Add(var a: longint; n: longint);',
+  'begin',
+  'end;',
+  'procedure DoIt;',
+  'begin',
+  '  var i:=1;',
+  '  Add(i,1);',
+  '  Add(i,2);',
+  'end;',
+  'begin',
+  '  DoIt;',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptShareRefs_InlineVar',
+    LinesToStr([ // statements
+    'this.Add = function (a, n) {',
+    '};',
+    'this.DoIt = function () {',
+    '  var i = 1;',
+    '  var $ref = {',
+    '    get: function () {',
+    '        return i;',
+    '      },',
+    '    set: function (v) {',
+    '        i = v;',
+    '      }',
+    '  };',
+    '  $mod.Add($ref, 1);',
+    '  $mod.Add($ref, 2);',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.DoIt();',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptCombineVars_InlineVar;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSCombineVars}',
+  '{$modeswitch inlinevars}',
+  'procedure DoIt(n: longint);',
+  'var a: longint;',
+  'begin',
+  '  var i:=n;',
+  '  var j:=i+1;',
+  '  a:=j;',
+  '  begin',
+  '    var k:=a;',
+  '    var l: longint;',
+  '    l:=k;',
+  '  end;',
+  'end;',
+  'begin',
+  '  DoIt(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptCombineVars_InlineVar',
+    LinesToStr([ // statements
+    'this.DoIt = function (n) {',
+    '  var a = 0, i = n, j = i + 1;',
+    '  a = j;',
+    '  var k = a, l = 0;',
+    '  l = k;',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.DoIt(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptOmitConstants_InlineConst;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSOmitConstants}',
+  '{$modeswitch inlinevars}',
+  'procedure DoIt(n: longint);',
+  'begin',
+  '  const a = 3;',
+  '  const b = n+a;',
+  '  n:=a+b;',
+  'end;',
+  'begin',
+  '  DoIt(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptOmitConstants_InlineConst',
+    LinesToStr([ // statements
+    'this.DoIt = function (n) {',
+    '  var b = n + 3;',
+    '  n = 3 + b;',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.DoIt(1);',
+    '']));
 end;
 
 Initialization

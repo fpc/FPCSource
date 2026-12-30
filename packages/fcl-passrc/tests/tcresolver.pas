@@ -473,6 +473,7 @@ type
     Procedure TestInlineVar_ConstRuntime_RangeFail;
     Procedure TestInlineVar_Const_AddrFail;
     Procedure TestInlineVar_InferSimple;
+    Procedure TestInlineVar_ArrayInit;
     Procedure TestInlineVar_InferArray;
     Procedure TestInlineVar_InferProc;
     Procedure TestInlineVar_InferClassOf;
@@ -6081,6 +6082,24 @@ begin
     'TColor', 'set of TColor', 'TRec', 'word', 'TBird', 'Pointer',
     'Pointer', 'boolean', 'word', 'extended', 'single', 'char',
     'string', 'string', 'TBird', 'boolean', 'TColors', 'set of char']);
+end;
+
+procedure TTestResolver.TestInlineVar_ArrayInit;
+begin
+  StartProgram(false);
+  Add([
+  '{$mode objfpc}',
+  '{$modeswitch inlinevars}',
+  'type',
+  '  TDyn = array of longint;',
+  'var d: TDyn;',
+  'begin',
+  '  d:=[1,2];',
+  '  var a: TDyn:=[3,4];',
+  '  a:=d;',
+  '']);
+  ParseProgram;
+  CheckResolverUnexpectedHints;
 end;
 
 procedure TTestResolver.TestInlineVar_InferArray;

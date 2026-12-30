@@ -96,6 +96,10 @@ type
     procedure TestGen_ProcType_ParamUnitImpl;
     // procedure TestGen_ProcType_TemplateCountOverload_ObjFPC; ObjFPC does not support that in FPC
     procedure TestGen_ProcType_TemplateCountOverload_Delphi;
+
+    // inline variables
+    procedure TestGenProc_InlineVar;
+    procedure TestGen_Class_InlineVar_COM;
   end;
 
 implementation
@@ -3034,6 +3038,153 @@ begin
     LinesToStr([ // $mod.$main
     '$mod.p = $mod.Run;',
     '$mod.q = $mod.Fly;',
+    '']));
+end;
+
+procedure TTestGenerics.TestGenProc_InlineVar;
+begin
+  StartProgram(false);
+  Add([
+  '{$modeswitch inlinevars}',
+  'generic function Run<T>(a: T): T;',
+  'var arr: array of T;',
+  'begin',
+  '  var b:=a;',
+  '  var c: T;',
+  '  c:=b;',
+  '  for var i:=1 to 2 do c:=b;',
+  '  for var d in arr do c:=d;',
+  '  Result:=c;',
+  'end;',
+  'begin',
+  '  specialize Run<word>(3);',
+  '  specialize Run<string>(''a'');',
+  '']);
+  ConvertProgram;
+  CheckSource('TestGenProc_InlineVar',
+    LinesToStr([ // statements
+    'this.Run$G1 = function (a) {',
+    '  var Result = 0;',
+    '  var arr = [];',
+    '  var b = a;',
+    '  var c = 0;',
+    '  c = b;',
+    '  for (var i = 1; i <= 2; i++) c = b;',
+    '  for (var $in = arr, $l = 0, $end = rtl.length($in) - 1; $l <= $end; $l++) {',
+    '    var d = $in[$l];',
+    '    c = d;',
+    '  };',
+    '  Result = c;',
+    '  return Result;',
+    '};',
+    'this.Run$G2 = function (a) {',
+    '  var Result = "";',
+    '  var arr = [];',
+    '  var b = a;',
+    '  var c = "";',
+    '  c = b;',
+    '  for (var i = 1; i <= 2; i++) c = b;',
+    '  for (var $in = arr, $l = 0, $end = rtl.length($in) - 1; $l <= $end; $l++) {',
+    '    var d = $in[$l];',
+    '    c = d;',
+    '  };',
+    '  Result = c;',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.Run$G1(3);',
+    '$mod.Run$G2("a");',
+    '']));
+end;
+
+procedure TTestGenerics.TestGen_Class_InlineVar_COM;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces com}',
+  '{$modeswitch inlinevars}',
+  'type',
+  '  IUnknown = interface',
+  '    function _AddRef: longint;',
+  '    function _Release: longint;',
+  '  end;',
+  '  TObject = class(IUnknown)',
+  '    function _AddRef: longint; virtual; abstract;',
+  '    function _Release: longint; virtual; abstract;',
+  '  end;',
+  'function Get: IUnknown;',
+  'begin',
+  'end;',
+  'procedure Run(n: longint);',
+  'begin',
+  'end;',
+  'type',
+  '  generic TBird<T> = class',
+  '    procedure Fly(a: T);',
+  '  end;',
+  'procedure TBird.Fly(a: T);',
+  'begin',
+  '  begin',
+  '    var b:=a;',
+  '    Run(1);',
+  '  end;',
+  '  Run(2);',
+  'end;',
+  'var',
+  '  i: specialize TBird<IUnknown>;',
+  '  w: specialize TBird<word>;',
+  'begin',
+  '  i.Fly(nil);',
+  '  w.Fly(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestGen_Class_InlineVar_COM',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{D7ADB0E1-758A-322B-BDDF-21CD521DDFA9}", ["_AddRef", "_Release"], null);',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '  rtl.addIntf(this, $mod.IUnknown);',
+    '});',
+    'this.Get = function () {',
+    '  var Result = null;',
+    '  return Result;',
+    '};',
+    'this.Run = function (n) {',
+    '};',
+    'rtl.createClass(this, "TBird$G1", this.TObject, function () {',
+    '  this.Fly = function (a) {',
+    '    rtl._AddRef(a);',
+    '    var b = null;',
+    '    try {',
+    '      b = rtl.setIntfL(b, a);',
+    '      $mod.Run(1);',
+    '      b = rtl.setIntfL(b, null);',
+    '      $mod.Run(2);',
+    '    } finally {',
+    '      rtl._Release(a);',
+    '      rtl._Release(b);',
+    '    };',
+    '  };',
+    '  rtl.addIntf(this, $mod.IUnknown);',
+    '}, "TBird<test1.IUnknown>");',
+    'this.i = null;',
+    'rtl.createClass(this, "TBird$G2", this.TObject, function () {',
+    '  this.Fly = function (a) {',
+    '    var b = a;',
+    '    $mod.Run(1);',
+    '    $mod.Run(2);',
+    '  };',
+    '  rtl.addIntf(this, $mod.IUnknown);',
+    '}, "TBird<System.Word>");',
+    'this.w = null;',
+    '']),
+    LinesToStr([ // $mod.$main
+    '$mod.i.Fly(null);',
+    '$mod.w.Fly(1);',
     '']));
 end;
 

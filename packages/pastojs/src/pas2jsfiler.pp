@@ -992,6 +992,7 @@ type
     procedure WriteImplCaseStatement(Obj: TJSONObject; El: TPasImplCaseStatement; aContext: TPCUWriterContext); virtual;
     procedure WriteImplCaseElse(Obj: TJSONObject; El: TPasImplCaseElse; aContext: TPCUWriterContext); virtual;
     procedure WriteImplForLoop(Obj: TJSONObject; El: TPasImplForLoop; aContext: TPCUWriterContext); virtual;
+    procedure WriteImplInlineVarDecl(Obj: TJSONObject; El: TPasInlineVarDeclStatement; aContext: TPCUWriterContext); virtual;
     procedure WriteImplAssign(Obj: TJSONObject; El: TPasImplAssign; aContext: TPCUWriterContext); virtual;
     procedure WriteImplSimple(Obj: TJSONObject; El: TPasImplSimple; aContext: TPCUWriterContext); virtual;
     procedure WriteImplTry(Obj: TJSONObject; El: TPasImplTry; aContext: TPCUWriterContext); virtual;
@@ -1330,6 +1331,7 @@ type
     procedure ReadImplCaseStatement(Obj: TJSONObject; El: TPasImplCaseStatement; aContext: TPCUReaderContext); virtual;
     procedure ReadImplCaseElse(Obj: TJSONObject; El: TPasImplCaseElse; aContext: TPCUReaderContext); virtual;
     procedure ReadImplForLoop(Obj: TJSONObject; El: TPasImplForLoop; aContext: TPCUReaderContext); virtual;
+    procedure ReadImplInlineVarDecl(Obj: TJSONObject; El: TPasInlineVarDeclStatement; aContext: TPCUReaderContext); virtual;
     procedure ReadImplAssign(Obj: TJSONObject; El: TPasImplAssign; aContext: TPCUReaderContext); virtual;
     procedure ReadImplSimple(Obj: TJSONObject; El: TPasImplSimple; aContext: TPCUReaderContext); virtual;
     procedure ReadImplTry(Obj: TJSONObject; El: TPasImplTry; aContext: TPCUReaderContext); virtual;
@@ -4009,6 +4011,11 @@ begin
     Obj.Add('Type','ForLoop');
     WriteImplForLoop(Obj,TPasImplForLoop(El),aContext);
     end
+  else if C=TPasInlineVarDeclStatement then
+    begin
+    Obj.Add('Type','InlineVar');
+    WriteImplInlineVarDecl(Obj,TPasInlineVarDeclStatement(El),aContext);
+    end
   else if C=TPasImplAssign then
     begin
     Obj.Add('Type','Assign');
@@ -5143,12 +5150,27 @@ begin
   WritePasElement(Obj,El,aContext);
   if El.LoopType<>ltNormal then
     Obj.Add('Loop',PCUForLoopType[El.LoopType]);
+  // Note: write the declaration in front of the reference
+  if El.IsVarDef then
+    begin
+    WriteElementProperty(Obj,El,'VarDef',El.Variable,aContext);
+    if El.ImplicitTyped then
+      Obj.Add('Implicit',true);
+    end
+  else if El.Variable<>nil then
+    RaiseMsg(20200104172120,El);
   WriteExpr(Obj,El,'Var',El.VariableName,aContext);
   WriteExpr(Obj,El,'Start',El.StartExpr,aContext);
   WriteExpr(Obj,El,'End',El.EndExpr,aContext);
   WriteElementProperty(Obj,El,'Body',El.Body,aContext);
-  if El.Variable<>nil then
-    RaiseMsg(20200104172120,El);
+end;
+
+procedure TPCUWriter.WriteImplInlineVarDecl(Obj: TJSONObject;
+  El: TPasInlineVarDeclStatement; aContext: TPCUWriterContext);
+// Note: the inferred types are not stored, the specialization infers them anew
+begin
+  WritePasElement(Obj,El,aContext);
+  WriteElementList(Obj,El,'Decl',El.Declarations,aContext);
 end;
 
 procedure TPCUWriter.WriteImplAssign(Obj: TJSONObject; El: TPasImplAssign;
@@ -8331,6 +8353,8 @@ begin
     Result:=CreateElement(TPasImplCaseElse,Name,Parent);
   'ForLoop':
     Result:=CreateElement(TPasImplForLoop,Name,Parent);
+  'InlineVar':
+    Result:=CreateElement(TPasInlineVarDeclStatement,Name,Parent);
   'Assign':
     Result:=CreateElement(TPasImplAssign,Name,Parent);
   'Simple':
@@ -8473,6 +8497,8 @@ begin
     ReadImplCaseElse(Obj,TPasImplCaseElse(El),aContext)
   else if C=TPasImplForLoop then
     ReadImplForLoop(Obj,TPasImplForLoop(El),aContext)
+  else if C=TPasInlineVarDeclStatement then
+    ReadImplInlineVarDecl(Obj,TPasInlineVarDeclStatement(El),aContext)
   else if C=TPasImplAssign then
     ReadImplAssign(Obj,TPasImplAssign(El),aContext)
   else if C=TPasImplSimple then
@@ -10295,12 +10321,28 @@ begin
     else
       RaiseMsg(20200105195924,El,s);
     end;
+  El.Variable:=TPasVariable(ReadElementProperty(Obj,El,'VarDef',TPasVariable,aContext));
+  if El.Variable<>nil then
+    begin
+    El.IsVarDef:=true;
+    El.VarType:=El.Variable.VarType;
+    ReadBoolean(Obj,'Implicit',El.ImplicitTyped,El);
+    end;
   El.VariableName:=ReadExpr(Obj,El,'Var',aContext);
   El.StartExpr:=ReadExpr(Obj,El,'Start',aContext);
   El.EndExpr:=ReadExpr(Obj,El,'End',aContext);
   Body:=TPasImplElement(ReadElementProperty(Obj,El,'Body',TPasImplElement,aContext));
   if Body<>nil then
     El.AddElement(Body);
+end;
+
+procedure TPCUReader.ReadImplInlineVarDecl(Obj: TJSONObject;
+  El: TPasInlineVarDeclStatement; aContext: TPCUReaderContext);
+begin
+  ReadPasElement(Obj,El,aContext);
+  ReadElementList(Obj,El,'Decl',El.Declarations,
+    {$IFDEF CheckPasTreeRefCount}'TPasInlineVarDeclStatement.Declarations'{$ELSE}true{$ENDIF}
+    ,aContext);
 end;
 
 procedure TPCUReader.ReadImplAssign(Obj: TJSONObject; El: TPasImplAssign;

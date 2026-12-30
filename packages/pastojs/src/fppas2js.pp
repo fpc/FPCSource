@@ -1372,7 +1372,8 @@ const
     msMultilineStrings,
     msDelphiMultilineStrings,
     msStatementExpressions,
-    msTypeInquiry];
+    msTypeInquiry,
+    msInlineVars];
 
   bsAllPas2jsBoolSwitchesReadOnly = [
     bsLongStrings
@@ -1655,6 +1656,8 @@ type
     procedure FinishArrayType(El: TPasArrayType); override;
     procedure FinishAncestors(aClass: TPasClassType); override;
     procedure FinishVariable(El: TPasVariable); override;
+    function CreateInferredArrayType(ElType: TPasType; El: TPasVariable): TPasType; override;
+    procedure FinishForVar(Loop: TPasImplForLoop); override;
     procedure FinishArgument(El: TPasArgument); override;
     procedure FinishProcedureType(El: TPasProcedureType); override;
     procedure FinishProperty(PropEl: TPasProperty); override;
@@ -1912,6 +1915,17 @@ type
   end;
   TFCSharedRefs = array of TFCSharedRef;
 
+  { TFCReleaseRegion - a try, finally, except or on-do block. Its managed inline
+    variables are released by one implicit try..finally }
+
+  TFCReleaseRegion = class
+  public
+    Prev: TFCReleaseRegion;
+    Vars: TFPList; // list of TPasVariable
+    constructor Create(aPrev: TFCReleaseRegion);
+    destructor Destroy; override;
+  end;
+
   { TFunctionContext
     Module Function: PasElement is TPasProcedure (ImplProc), ThisPas=nil
     Method: PasElement is TPasProcedure (ImplProc), ThisPas is TPasMembersType }
@@ -1930,6 +1944,8 @@ type
     RefUses: TPas2JSRefUses;
     RefUsesValid: boolean; // true if RefUses was computed
     SharedRefs: TFCSharedRefs;
+    ReleaseRegion: TFCReleaseRegion; // current innermost region, nil = function body
+    ReservedNames: TStringList; // JS names inline variables must not use, see GetInlineVarName
     constructor Create(PasEl: TPasElement; JSEl: TJSElement;
       aParent: TConvertContext); override;
     destructor Destroy; override;
@@ -1938,6 +1954,9 @@ type
     function AddHoistedJSVar(const aName: string): string;
     function HasHoistedVars: boolean;
     procedure Add_InterfaceRelease(El: TPasElement);
+    procedure Add_InlineVarRelease(El: TPasVariable);
+    procedure PushReleaseRegion;
+    procedure PopReleaseRegion;
     function CreateLocalIdentifier(const Prefix: string; El: TPasElement; aKind: TCtxVarKind): string; virtual;
     function ToString: string; override;
     function GetLocalName(El: TPasElement; const Filter: TCtxVarKinds): string; override;
@@ -2144,6 +2163,8 @@ type
     Function CanClashWithGlobal(El: TPasElement): boolean;
     Function TransformToJSName(ErrorEl: TPasElement; Const AName: String; CheckGlobal: boolean; AContext : TConvertContext): String; virtual;
     Function TransformElToJSName(El: TPasElement; AContext : TConvertContext) : String; virtual;
+    Procedure OnCollectExceptVar(El: TPasElement; arg: pointer);
+    Function GetInlineVarName(El: TPasVariable; AContext: TConvertContext): string; virtual;
     Function TransformModuleName(El: TPasModule; AddModulesPrefix: boolean; AContext : TConvertContext) : String; virtual;
     Function IsReservedWord(const aName: string; CheckGlobal: boolean): boolean; virtual;
     Function GetTypeInfoName(El: TPasType; AContext: TConvertContext;
@@ -2254,7 +2275,7 @@ type
       RTLFunc: TPas2JSBuiltInName; PosEl: TPasElement): TJSCallExpression; virtual;
     Function CreateRangeCheckCall_TypeRange(aType: TPasType; GetExpr: TJSElement;
       AContext: TConvertContext; PosEl: TPasElement): TJSCallExpression; virtual;
-    Procedure PrepareAssignDifferentIntegers(El: TPasImplAssign; AssignContext: TAssignContext); virtual;
+    Procedure PrepareAssignDifferentIntegers(PosEl: TPasElement; RightExpr: TPasExpr; AssignContext: TAssignContext); virtual;
     // reference
     Function CreateReferencePath(El: TPasElement; AContext: TConvertContext;
       Kind: TRefPathKind; Full: boolean = false; Ref: TResolvedReference = nil): string; virtual;
@@ -2393,6 +2414,20 @@ type
     Function ConvertBeginEndStatement(El: TPasImplBeginBlock; AContext: TConvertContext; NilIfEmpty: boolean): TJSElement; virtual;
     Function ConvertStatement(El: TPasImplStatement; AContext: TConvertContext ): TJSElement; virtual;
     Function ConvertAssignStatement(El: TPasImplAssign; AContext: TConvertContext): TJSElement; virtual;
+    Function CreateAssignOrVarInit(El: TPasElement; LeftExpr: TPasExpr; InlineVar: TPasVariable;
+      RightExpr: TPasExpr; Kind: TAssignKind; AContext: TConvertContext): TJSElement; virtual;
+    Function ConvertInlineVarDecl(El: TPasInlineVarDeclStatement; AContext: TConvertContext): TJSElement; virtual;
+    Function ConvertInlineVar(El: TPasVariable; AContext: TConvertContext): TJSElement; virtual;
+    Function IsManagedInlineVar(El: TPasElement; AContext: TConvertContext): boolean; virtual;
+    Function CreateSetManagedNil(El: TPasVariable; AContext: TConvertContext): TJSElement; virtual;
+    Procedure AddInlineVarsNil(Block: TPasImplBlock; Before: TPasElement;
+      var First, Last: TJSStatementList; AContext: TConvertContext); virtual;
+    Function CreateLoopExit(El: TPasExpr; JumpSt: TJSElement; AContext: TConvertContext): TJSElement; virtual;
+    Function CreateRegionFinally(BodySt: TJSElement; PosEl: TPasElement; FuncContext: TFunctionContext): TJSElement; virtual;
+    Function CreateReleaseCall(El: TPasElement; AContext: TConvertContext): TJSElement; virtual;
+    Function CreateAssignVarStatement(AssignSt: TJSSimpleAssignStatement; El: TPasVariable;
+      AContext: TConvertContext): TJSElement; virtual;
+    Function ConvertRegionBlock(El: TPasImplBlock; AContext: TConvertContext): TJSElement; virtual;
     Function ConvertDirectAssignArrayStatement(El: TPasImplAssign; AssignContext: TAssignContext): TJSElement; virtual;
     Function ConvertDirectAssignArrayConcat(El: TPasImplAssign; Params: TParamsExpr; AssignContext: TAssignContext): TJSElement; virtual;
     Function ConvertDirectAssignArrayAdd(El: TPasImplAssign; Bin: TBinaryExpr; AssignContext: TAssignContext): TJSElement; virtual;
@@ -4843,7 +4878,7 @@ var
   AbsExpr: TPasExpr;
   ResolvedAbsol: TPasResolverResult;
   AbsIdent: TPasElement;
-  TypeEl, ElTypeEl: TPasType;
+  VarType, TypeEl, ElTypeEl: TPasType;
   GUID: TGUID;
 begin
   inherited FinishVariable(El);
@@ -4934,6 +4969,9 @@ begin
   else if (ParentC=TPasImplExceptOn) or (ParentC=TTryExceptExprOn) then
     // except on var
     RaiseVarModifierNotSupported(LocalVarModifiersAllowed)
+  else if IsInlineVar(El) then
+    // inline var or const
+    RaiseVarModifierNotSupported(LocalVarModifiersAllowed)
   else if ParentC=TImplementationSection then
     // implementation var
     RaiseVarModifierNotSupported(ImplementationVarModifiersAllowed)
@@ -4968,9 +5006,10 @@ begin
       AddExternalPath(ExtName,El.ExportName);
     end;
 
-  if El.VarType<>nil then
+  VarType:=GetVariableType(El);
+  if VarType<>nil then
     begin
-    TypeEl:=ResolveAliasType(El.VarType);
+    TypeEl:=ResolveAliasType(VarType);
 
     if TypeEl.ClassType=TPasPointerType then
       begin
@@ -4983,7 +5022,7 @@ begin
 
     if El.Expr<>nil then
       begin
-      if IsManagedJSType(TypeEl) then
+      if IsManagedJSType(TypeEl) and not IsInlineVar(El) then
         begin
         if El.Expr is TNilExpr then
           // ok
@@ -4999,6 +5038,31 @@ begin
         end;
       end;
     end;
+end;
+
+function TPas2JSResolver.CreateInferredArrayType(ElType: TPasType;
+  El: TPasVariable): TPasType;
+begin
+  Result:=inherited CreateInferredArrayType(ElType,El);
+  if IsManagedJSType(ElType) then
+    begin
+    if Result.CustomData=nil then
+      CreateScope(Result,ScopeClass_Array);
+    (Result.CustomData as TPas2JSArrayScope).Managed:=true;
+    end;
+end;
+
+procedure TPas2JSResolver.FinishForVar(Loop: TPasImplForLoop);
+var
+  ElType: TPasType;
+begin
+  inherited FinishForVar(Loop);
+  if not (Loop.CustomData as TPasForLoopScope).ForInArray then exit;
+  ElType:=GetVariableType(Loop.Variable);
+  if ElType=nil then exit; // inferred by the specialization
+  // Delphi "for var v in [..]": [..] is an array, not a set
+  MarkArrayExprRecursive(Loop.StartExpr,
+    CreateInferredArrayType(ElType,Loop.Variable) as TPasArrayType);
 end;
 
 procedure TPas2JSResolver.FinishArgument(El: TPasArgument);
@@ -8400,6 +8464,7 @@ function TPas2JSResolver.EvalInlineConst(El: TPasConst): TResEvalValue;
 begin
   Result:=nil;
   if not El.IsConst or (El.Expr=nil) then exit;
+  if IsRunTimeConst(El) then exit;
   Result:=Eval(El.Expr,[refConst]);
   if (Result<>nil)
       and not (Result.Kind in [revkNil,revkBool,revkInt,revkUInt,revkFloat,revkEnum]) then
@@ -8428,7 +8493,9 @@ var
 begin
   if El=nil then exit(false);
   C:=El.ClassType;
-  if C=TPasVariable then
+  if IsInlineVar(El) then
+    Result:=true
+  else if C=TPasVariable then
     Result:=El.Parent is TProcedureBody
   else
     Result:=(C=TPasArgument) or (C=TPasResultElement);
@@ -8567,6 +8634,20 @@ begin
   Result:=inherited FindPrecompiledVar(El, WithParents);
 end;
 
+{ TFCReleaseRegion }
+
+constructor TFCReleaseRegion.Create(aPrev: TFCReleaseRegion);
+begin
+  Prev:=aPrev;
+  Vars:=TFPList.Create;
+end;
+
+destructor TFCReleaseRegion.Destroy;
+begin
+  FreeAndNil(Vars);
+  inherited Destroy;
+end;
+
 { TFunctionContext }
 
 constructor TFunctionContext.Create(PasEl: TPasElement; JSEl: TJSElement;
@@ -8583,6 +8664,9 @@ var
   i: Integer;
 begin
   FreeAndNil(IntfElReleases);
+  while ReleaseRegion<>nil do
+    PopReleaseRegion;
+  FreeAndNil(ReservedNames);
   for i:=0 to length(SharedRefs)-1 do
     FreeAndNil(SharedRefs[i].VarSt);
   for i:=0 to length(LocalVars)-1 do
@@ -8664,6 +8748,29 @@ begin
     IntfElReleases:=TFPList.Create;
   if IntfElReleases.IndexOf(El)>=0 then exit;
   IntfElReleases.Add(El);
+end;
+
+procedure TFunctionContext.Add_InlineVarRelease(El: TPasVariable);
+// El is released at the end of the current region
+begin
+  if ReleaseRegion=nil then
+    Add_InterfaceRelease(El)
+  else if ReleaseRegion.Vars.IndexOf(El)<0 then
+    ReleaseRegion.Vars.Add(El);
+end;
+
+procedure TFunctionContext.PushReleaseRegion;
+begin
+  ReleaseRegion:=TFCReleaseRegion.Create(ReleaseRegion);
+end;
+
+procedure TFunctionContext.PopReleaseRegion;
+var
+  Region: TFCReleaseRegion;
+begin
+  Region:=ReleaseRegion;
+  ReleaseRegion:=Region.Prev;
+  Region.Free;
 end;
 
 function TFunctionContext.CreateLocalIdentifier(const Prefix: string;
@@ -9017,6 +9124,55 @@ begin
     +' pas='+GetObjName(PasElement)
     +' js='+GetObjName(JSElement)
     +' Global='+BoolToStr(IsGlobal,true);
+end;
+
+function IsManagedReleaseBlock(Block: TPasElement): boolean;
+// true if Block has its own implicit try..finally, which releases its inline variables
+begin
+  Result:=(Block is TPasImplTry)
+    or (Block is TPasImplTryHandler)
+    or (Block is TInitializationSection)
+    or (Block is TFinalizationSection)
+    or (Block.Parent is TProcedureBody)
+    or (Block.Parent is TPasImplExceptOn);
+end;
+
+function IsLoopStatement(El: TPasElement): boolean;
+begin
+  Result:=(El is TPasImplWhileDo)
+    or (El is TPasImplRepeatUntil)
+    or (El is TPasImplForLoop);
+end;
+
+function IsInlineVarList(El: TPasElement): boolean;
+// true if El is a statement list, converted by ConvertImplBlockElements
+begin
+  Result:=(El is TPasImplBeginBlock)
+    or (El is TPasImplRepeatUntil)
+    or (El is TPasImplCaseElse)
+    or (El is TPasImplTry)
+    or (El is TPasImplTryHandler)
+    or (El is TInitializationSection)
+    or (El is TFinalizationSection);
+end;
+
+function IsJumpStatement(El: TPasElement): boolean;
+// true for exit, break, continue and raise
+var
+  Expr: TPasExpr;
+  Decl: TPasElement;
+begin
+  if El is TPasImplRaise then
+    exit(true);
+  Result:=false;
+  if not (El is TPasImplSimple) then exit;
+  Expr:=TPasImplSimple(El).Expr;
+  if (Expr is TParamsExpr) and (TParamsExpr(Expr).Kind=pekFuncParams) then
+    Expr:=TParamsExpr(Expr).Value;
+  if not (Expr.CustomData is TResolvedReference) then exit;
+  Decl:=TResolvedReference(Expr.CustomData).Declaration;
+  Result:=(Decl.CustomData is TResElDataBuiltInProc)
+    and (TResElDataBuiltInProc(Decl.CustomData).BuiltIn in [bfExit,bfBreak,bfContinue]);
 end;
 
 { TPasToJSConverter }
@@ -10294,6 +10450,8 @@ begin
   else if El.Parent is TProcedureBody then
     Result:=true
   else if (El.Parent is TPasImplExceptOn) or (El.Parent is TTryExceptExprOn) then
+    Result:=true
+  else if TPasResolver.IsInlineVar(El) then
     Result:=true
   else
     Result:=false;
@@ -14987,15 +15145,13 @@ end;
 function TPasToJSConverter.ConvertBuiltInContinue(El: TPasExpr;
   AContext: TConvertContext): TJSElement;
 begin
-  if AContext=nil then;
-  Result:=TJSContinueStatement(CreateElement(TJSContinueStatement,El));
+  Result:=CreateLoopExit(El,CreateElement(TJSContinueStatement,El),AContext);
 end;
 
 function TPasToJSConverter.ConvertBuiltInBreak(El: TPasExpr;
   AContext: TConvertContext): TJSElement;
 begin
-  if AContext=nil then;
-  Result:=TJSBreakStatement(CreateElement(TJSBreakStatement,El));
+  Result:=CreateLoopExit(El,CreateElement(TJSBreakStatement,El),AContext);
 end;
 
 function TPasToJSConverter.ConvertBuiltIn_Exit(El: TPasExpr;
@@ -19637,6 +19793,9 @@ begin
         //writeln('TPasToJSConverter.ConvertImplBlockElements ',i,' ',JSImpl.ClassName);
         AddToStatementList(First,Last,JSImpl,PasImpl);
         end;
+      if not IsManagedReleaseBlock(El)
+          and not IsJumpStatement(TPasElement(El.Elements[El.Elements.Count-1])) then
+        AddInlineVarsNil(El,nil,First,Last,AContext);
       if coCombineVars in Options then
         CombineVarStatements(First,El);
       Result:=First;
@@ -19820,13 +19979,13 @@ begin
     if El.FinallyExcept is TPasImplTryFinally then
       begin
       T:=TJSTryFinallyStatement(CreateElement(TJSTryFinallyStatement,El));
-      T.Block:=ConvertImplBlockElements(El,AContext,true);
-      T.BFinally:=ConvertImplBlockElements(El.FinallyExcept,AContext,true);
+      T.Block:=ConvertRegionBlock(El,AContext);
+      T.BFinally:=ConvertRegionBlock(El.FinallyExcept,AContext);
       end
     else
       begin
       T:=TJSTryCatchStatement(CreateElement(TJSTryCatchStatement,El));
-      T.Block:=ConvertImplBlockElements(El,AContext,true);
+      T.Block:=ConvertRegionBlock(El,AContext);
       // always set the catch except object, needed by nodejs
       T.Ident:=TJSString(GetBIName(pbivnExceptObject));
       ExceptBlock:=El.FinallyExcept;
@@ -19845,7 +20004,7 @@ begin
           Last:=IfSt;
           end;
         if El.ElseBranch<>nil then
-          Last.BFalse:=ConvertImplBlockElements(El.ElseBranch,AContext,true)
+          Last.BFalse:=ConvertRegionBlock(El.ElseBranch,AContext)
         else
           begin
           // default else: throw exceptobject
@@ -19858,7 +20017,7 @@ begin
         begin
         if El.ElseBranch<>nil then
           RaiseNotSupported(El.ElseBranch,AContext,20170205003014);
-        T.BCatch:=ConvertImplBlockElements(ExceptBlock,AContext,true);
+        T.BCatch:=ConvertRegionBlock(ExceptBlock,AContext);
         end;
       end;
     Result:=T;
@@ -22398,6 +22557,8 @@ begin
         LHS:=nil;
         AssignSt.Expr:=RHS;
         RHS:=nil;
+        if El.IsVarDef then
+          WhileSt.Body:=CreateAssignVarStatement(AssignSt,El.Variable,AContext);
         end;
     finally
       FreeAndNil(DotContext);
@@ -23989,15 +24150,8 @@ end;
 procedure TPasToJSConverter.AddFunctionFinallyRelease(SubEl: TPasElement;
   FuncContext: TFunctionContext);
 // add to finally: rtl._Release(IntfVar)
-var
-  Call: TJSCallExpression;
-  FuncName: String;
 begin
-  Call:=CreateCallExpression(SubEl);
-  AddFunctionFinallySt(Call,SubEl,FuncContext);
-  FuncName:=GetBIName(pbifnIntf_Release);
-  Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),FuncName]);
-  Call.AddArg(CreateReferencePathExpr(SubEl,FuncContext));
+  AddFunctionFinallySt(CreateReleaseCall(SubEl,FuncContext),SubEl,FuncContext);
 end;
 
 function TPasToJSConverter.CreateExitLabelBlock(BodySt: TJSElement;
@@ -24115,7 +24269,15 @@ begin
       begin
       // enclose body in try..finally and add release statement
       P:=TPasElement(FuncContext.IntfElReleases[i]);
-      if P.ClassType=TPasVariable then
+      if TPasResolver.IsInlineVar(P) then
+        begin
+        // add in front of try..finally "var i = null;"
+        AddInFrontOfFunctionTry(CreateVarStatement(TransformElToJSName(P,FuncContext),
+          CreateLiteralNull(P),P),PosEl,FuncContext);
+        // add in finally: "rtl._Release(i);"
+        AddFunctionFinallyRelease(P,FuncContext);
+        end
+      else if P.ClassType=TPasVariable then
         begin
         AddFunctionFinallyRelease(P,FuncContext);
         end
@@ -25144,6 +25306,15 @@ end;
 
 function TPasToJSConverter.ConvertAssignStatement(El: TPasImplAssign;
   AContext: TConvertContext): TJSElement;
+begin
+  Result:=CreateAssignOrVarInit(El,El.Left,nil,El.Right,El.Kind,AContext);
+end;
+
+function TPasToJSConverter.CreateAssignOrVarInit(El: TPasElement;
+  LeftExpr: TPasExpr; InlineVar: TPasVariable; RightExpr: TPasExpr;
+  Kind: TAssignKind; AContext: TConvertContext): TJSElement;
+// convert  LeftExpr:=RightExpr
+// or the initial value of an inline variable, then El is InlineVar and LeftExpr is nil
 var
   lRightIsTemp, lRightIsTempValid: boolean;
   lLeftIsConstSetter, lLeftIsConstSetterValid: boolean;
@@ -25152,11 +25323,11 @@ var
   begin
     {$IFDEF VerbosePas2JS}
     writeln('NotSupported Left=',GetResolverResultDbg(AssignContext.LeftResolved),
-      '  Op=',AssignKindNames[El.Kind],
+      '  Op=',AssignKindNames[Kind],
       '  Right=',GetResolverResultDbg(AssignContext.RightResolved));
     {$ENDIF}
     RaiseNotSupported(El,AContext,id,
-      GetResolverResultDbg(AssignContext.LeftResolved)+AssignKindNames[El.Kind]
+      GetResolverResultDbg(AssignContext.LeftResolved)+AssignKindNames[Kind]
         +GetResolverResultDbg(AssignContext.RightResolved));
   end;
 
@@ -25166,10 +25337,11 @@ var
     if not lRightIsTempValid then
       begin
       lRightIsTempValid:=true;
-      lRightIsTemp:=IsExprTemporaryVar(El.Right,AContext)
+      lRightIsTemp:=IsExprTemporaryVar(RightExpr,AContext)
         or ((coSkipArrayClone in Options)
-          and AContext.Resolver.IsResultAssignAtEnd(El)
-          and AContext.Resolver.IsReturnedLocalArray(El.Right));
+          and (LeftExpr<>nil)
+          and AContext.Resolver.IsResultAssignAtEnd(TPasImplAssign(El))
+          and AContext.Resolver.IsReturnedLocalArray(RightExpr));
       end;
     Result:=lRightIsTemp;
   end;
@@ -25180,7 +25352,7 @@ var
     if not lLeftIsConstSetterValid then
       begin
       lLeftIsConstSetterValid:=true;
-      lLeftIsConstSetter:=IsExprPropertySetterConst(El.Left,AContext);
+      lLeftIsConstSetter:=(LeftExpr<>nil) and IsExprPropertySetterConst(LeftExpr,AContext);
       end;
     Result:=lLeftIsConstSetter
   end;
@@ -25205,8 +25377,8 @@ var
       Call.AddArg(AssignSt);
       Result:=Call;
       end;
-    Call.AddArg(CreateLiteralNumber(El.Right,MinVal));
-    Call.AddArg(CreateLiteralNumber(El.Right,MaxVal));
+    Call.AddArg(CreateLiteralNumber(RightExpr,MinVal));
+    Call.AddArg(CreateLiteralNumber(RightExpr,MaxVal));
   end;
 
   function ApplyRangeCheck_Type(AssignSt: TJSElement; aType: TPasType): TJSElement;
@@ -25261,7 +25433,10 @@ begin
   try
     if aResolver<>nil then
       begin
-      aResolver.ComputeElement(El.Left,AssignContext.LeftResolved,[rcNoImplicitProc]);
+      if InlineVar<>nil then
+        aResolver.ComputeElement(InlineVar,AssignContext.LeftResolved,[rcNoImplicitProc])
+      else
+        aResolver.ComputeElement(LeftExpr,AssignContext.LeftResolved,[rcNoImplicitProc]);
       Flags:=[];
       LeftIsProcType:=aResolver.IsProcedureType(AssignContext.LeftResolved,false);
       if LeftIsProcType then
@@ -25271,7 +25446,7 @@ begin
         else
           Include(Flags,rcNoImplicitProcType);
         end;
-      aResolver.ComputeElement(El.Right,AssignContext.RightResolved,Flags);
+      aResolver.ComputeElement(RightExpr,AssignContext.RightResolved,Flags);
       {$IFDEF VerbosePas2JS}
       writeln('TPasToJSConverter.ConvertAssignStatement Left={',GetResolverResultDbg(AssignContext.LeftResolved),'} Right={',GetResolverResultDbg(AssignContext.RightResolved),'}');
       {$ENDIF}
@@ -25281,7 +25456,7 @@ begin
         begin
         // Delphi allows assigning a proc without @: proctype:=proc
         LeftTypeEl:=AssignContext.LeftResolved.LoTypeEl;
-        AssignContext.RightSide:=CreateCallback(El.Right,
+        AssignContext.RightSide:=CreateCallback(RightExpr,
              AssignContext.RightResolved,
              TPasProcedureType(LeftTypeEl).CallingConvention=ccSafeCall,
              AContext);
@@ -25293,10 +25468,10 @@ begin
           // array:=nil
           if aResolver.IsManagedJSType(AssignContext.LeftResolved.LoTypeEl) then
             // -> rtl.setIntfL(...,null,...)
-            AssignContext.RightSide:=CreateLiteralNull(El.Right)
+            AssignContext.RightSide:=CreateLiteralNull(RightExpr)
           else
             // -> array=[]
-            AssignContext.RightSide:=TJSArrayLiteral(CreateElement(TJSArrayLiteral,El.Right));
+            AssignContext.RightSide:=TJSArrayLiteral(CreateElement(TJSArrayLiteral,RightExpr));
           end;
         end
       else if AssignContext.LeftResolved.BaseType=btContext then
@@ -25305,7 +25480,7 @@ begin
         if (LeftTypeEl.ClassType=TPasRecordType)
             and (AssignContext.RightResolved.BaseType in btAllStrings) then
           begin
-          if aResolver.GetAssignGUIDString(TPasRecordType(LeftTypeEl),El.Right,GUID) then
+          if aResolver.GetAssignGUIDString(TPasRecordType(LeftTypeEl),RightExpr,GUID) then
             begin
             // guidvar:='{...}';  ->  convert string to GUID object { D1:x12345678, D2:0x1234,...}
             // Note: the "guidvar.$assign()" is done by left side
@@ -25317,17 +25492,17 @@ begin
           end;
         if (LeftTypeEl.ClassType=TPasArrayType) then
           begin
-          if (El.Kind<>akDefault) then
-            aResolver.RaiseMsg(20201028212754,nIllegalQualifier,sIllegalQualifier,[AssignKindNames[El.Kind]],El);
-          if aResolver.IsReadEqWrite(AssignContext.LeftResolved) then
+          if (Kind<>akDefault) then
+            aResolver.RaiseMsg(20201028212754,nIllegalQualifier,sIllegalQualifier,[AssignKindNames[Kind]],El);
+          if (LeftExpr<>nil) and aResolver.IsReadEqWrite(AssignContext.LeftResolved) then
             begin
-            AssignContext.RightSide:=ConvertDirectAssignArrayStatement(El,AssignContext);
+            AssignContext.RightSide:=ConvertDirectAssignArrayStatement(TPasImplAssign(El),AssignContext);
             end;
           end;
         end;
       end;
     if AssignContext.RightSide=nil then
-      AssignContext.RightSide:=ConvertExpression(El.Right,AContext);
+      AssignContext.RightSide:=ConvertExpression(RightExpr,AContext);
 
     if (AssignContext.RightResolved.BaseType in [btSet,btArrayOrSet])
         and (AssignContext.RightResolved.IdentEl<>nil) then
@@ -25337,14 +25512,14 @@ begin
       //writeln('TPasToJSConverter.ConvertAssignStatement SET variable Right={',GetResolverResultDbg(AssignContext.RightResolved),'} AssignContext.RightResolved.IdentEl=',GetObjName(AssignContext.RightResolved.IdentEl));
       {$ENDIF}
       // create  rtl.refSet(right)
-      AssignContext.RightSide:=CreateReferencedSet(El.Right,AssignContext.RightSide);
+      AssignContext.RightSide:=CreateReferencedSet(RightExpr,AssignContext.RightSide);
       end
     else if AssignContext.LeftResolved.BaseType=btCurrency then
       begin
       // currency := currency  ->  rounded, if right side can have a fraction
       // currency := double  ->  currency := rtl.round(double*10000)
       // currency := integer  ->  currency := integer*10000
-      AssignContext.RightSide:=ConvertToCurrency(El.Right,
+      AssignContext.RightSide:=ConvertToCurrency(RightExpr,
         AssignContext.RightResolved,AssignContext.RightSide,AContext);
       end
     else if AssignContext.RightResolved.BaseType=btCurrency then
@@ -25358,7 +25533,7 @@ begin
         and (AssignContext.RightResolved.BaseType in btAllJSInteger) then
       begin
       // AnInteger := OtherInteger
-      PrepareAssignDifferentIntegers(El,AssignContext);
+      PrepareAssignDifferentIntegers(El,RightExpr,AssignContext);
       end
     else if AssignContext.RightResolved.BaseType in btAllStringAndChars then
       begin
@@ -25367,7 +25542,7 @@ begin
         if AssignContext.LeftResolved.LoTypeEl is TPasArrayType then
           begin
           // AnArray:=aString  -> AnArray:=aString.split("")
-          AssignContext.RightSide:=CreateDotSplit(El.Right,AssignContext.RightSide);
+          AssignContext.RightSide:=CreateDotSplit(RightExpr,AssignContext.RightSide);
           end;
         end;
       end
@@ -25385,7 +25560,7 @@ begin
             {$IFDEF VerbosePas2JS}
             writeln('TPasToJSConverter.ConvertAssignStatement STATIC ARRAY variable Right={',GetResolverResultDbg(AssignContext.RightResolved),'} AssignContext.RightResolved.IdentEl=',GetObjName(AssignContext.RightResolved.IdentEl));
             {$ENDIF}
-            AssignContext.RightSide:=CreateCloneStaticArray(El.Right,
+            AssignContext.RightSide:=CreateCloneStaticArray(RightExpr,
                    TPasArrayType(RightTypeEl),AssignContext.RightSide,AContext);
             end;
           end
@@ -25397,8 +25572,8 @@ begin
           if (AssignContext.LeftResolved.BaseType=btContext)
               and (AssignContext.LeftResolved.LoTypeEl is TPasArrayType) then
             begin
-            if El.Kind<>akDefault then
-              aResolver.RaiseMsg(20201028213335,nIllegalQualifier,sIllegalQualifier,[AssignKindNames[El.Kind]],El);
+            if Kind<>akDefault then
+              aResolver.RaiseMsg(20201028213335,nIllegalQualifier,sIllegalQualifier,[AssignKindNames[Kind]],El);
             if (not RightIsTemporaryVar) and (not LeftIsConstSetter) then
               begin
               if aResolver.IsManagedJSType(AssignContext.LeftResolved.LoTypeEl) then
@@ -25408,7 +25583,7 @@ begin
               else
                 begin
                 // DynArrayA := DynArrayB  ->  DynArrayA = rtl.arrayRef(DynArrayB)
-                AssignContext.RightSide:=CreateArrayRef(El.Right,AssignContext.RightSide);
+                AssignContext.RightSide:=CreateArrayRef(RightExpr,AssignContext.RightSide);
                 end;
               end;
             end;
@@ -25457,10 +25632,10 @@ begin
                 begin
                 // IntfVar:=ClassInstVar
                 if TPasClassType(RightTypeEl).IsExternal then
-                  RaiseNotSupported(El.Right,AContext,20180327210004,'external class instance');
+                  RaiseNotSupported(RightExpr,AContext,20180327210004,'external class instance');
                 if AssignContext.LeftResolved.LoTypeEl=nil then
-                  RaiseNotSupported(El.Right,AContext,20180327204021);
-                Call:=CreateCallExpression(El.Right);
+                  RaiseNotSupported(RightExpr,AContext,20180327204021);
+                Call:=CreateCallExpression(RightExpr);
                 case TPasClassType(LeftTypeEl).InterfaceType of
                 // COM: $ir.ref(id,rtl.queryIntfT(ClassInstVar,IntfVarType))
                 citCom:
@@ -25514,22 +25689,33 @@ begin
         LeftTypeEl:=AssignContext.LeftResolved.LoTypeEl;
         if (LeftTypeEl is TPasProcedureType)
             and (TPasProcedureType(AssignContext.LeftResolved.LoTypeEl).CallingConvention=ccSafeCall)
-            and (El.Right is TUnaryExpr)
-            and (TUnaryExpr(El.Right).OpCode=eopAddress) then
+            and (RightExpr is TUnaryExpr)
+            and (TUnaryExpr(RightExpr).OpCode=eopAddress) then
           begin
           // aSafeCall:=@Proc
-          AssignContext.RightSide:=CreateSafeCallback(El.Right,AssignContext.RightSide,AContext);
+          AssignContext.RightSide:=CreateSafeCallback(RightExpr,AssignContext.RightSide,AContext);
           end;
         end;
       end;
     // convert left side
-    LHS:=ConvertExpression(El.Left,AssignContext);
+    if InlineVar<>nil then
+      begin
+      LHS:=CreateReferencePathExpr(InlineVar,AContext);
+      if (AssignContext.LeftResolved.BaseType=btContext)
+          and (AssignContext.LeftResolved.LoTypeEl is TPasRecordType) then
+        // there is no old record -> TRec.$clone(right)
+        AssignContext.RightSide:=CreateRecordCallClone(El,
+          TPasRecordType(AssignContext.LeftResolved.LoTypeEl),
+          AssignContext.RightSide,AContext);
+      end
+    else
+      LHS:=ConvertExpression(LeftExpr,AssignContext);
 
     if AssignContext.Call<>nil then
       begin
       // left side is a Setter -> RightSide was already inserted as parameter
       if AssignContext.RightSide<>nil then
-        RaiseInconsistency(20170207215544,El.Left);
+        RaiseInconsistency(20170207215544,El);
       Result:=LHS;
       end
     else
@@ -25551,7 +25737,7 @@ begin
         end;
 
       // create normal assign statement
-      case El.Kind of
+      case Kind of
         akDefault: T:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,El));
         akAdd: T:=TJSAddEqAssignStatement(CreateElement(TJSAddEqAssignStatement,El));
         akMinus: T:=TJSSubEqAssignStatement(CreateElement(TJSSubEqAssignStatement,El));
@@ -25574,7 +25760,7 @@ begin
           if LeftTypeEl is TPasUnresolvedSymbolRef then
             begin
             if not aResolver.GetIntegerRange(AssignContext.LeftResolved.BaseType,MinVal,MaxVal) then
-              RaiseNotSupported(El.Left,AContext,20180119154120);
+              RaiseNotSupported(El,AContext,20180119154120);
             Result:=CreateRangeCheck(Result,MinVal,MaxVal,pbifnRangeCheckInt);
             end
           else if LeftTypeEl.ClassType=TPasRangeType then
@@ -25608,6 +25794,276 @@ begin
       LHS.Free;
     AssignContext.RightSide.Free;
     AssignContext.Free;
+  end;
+end;
+
+function TPasToJSConverter.IsManagedInlineVar(El: TPasElement;
+  AContext: TConvertContext): boolean;
+// true if El is an inline variable, which must be released
+var
+  V: TPasVariable;
+begin
+  Result:=false;
+  if (AContext.Resolver=nil) or not TPasResolver.IsInlineVar(El) then exit;
+  V:=TPasVariable(El);
+  if not AContext.Resolver.IsManagedJSType(TPasResolver.GetVariableType(V)) then exit;
+  Result:=(V.Expr<>nil) or (V.Parent is TPasImplForLoop) or IsElementUsed(V);
+end;
+
+function TPasToJSConverter.CreateSetManagedNil(El: TPasVariable;
+  AContext: TConvertContext): TJSElement;
+// create  i = rtl.setIntfL(i,null)
+var
+  Call: TJSCallExpression;
+  AssignSt: TJSSimpleAssignStatement;
+begin
+  Call:=CreateCallExpression(El);
+  Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnIntfSetIntfL)]);
+  Call.AddArg(CreateReferencePathExpr(El,AContext));
+  Call.AddArg(CreateLiteralNull(El));
+  AssignSt:=TJSSimpleAssignStatement(CreateElement(TJSSimpleAssignStatement,El));
+  AssignSt.LHS:=CreateReferencePathExpr(El,AContext);
+  AssignSt.Expr:=Call;
+  Result:=AssignSt;
+end;
+
+procedure TPasToJSConverter.AddInlineVarsNil(Block: TPasImplBlock;
+  Before: TPasElement; var First, Last: TJSStatementList;
+  AContext: TConvertContext);
+// set the managed inline variables of the statement list Block to nil
+// If Before<>nil only those declared in front of the statement Before.
+var
+  i, j: Integer;
+  El, Decl: TPasElement;
+  Decls: TFPList;
+begin
+  for i:=0 to Block.Elements.Count-1 do
+    begin
+    El:=TPasElement(Block.Elements[i]);
+    if El=Before then exit;
+    if not (El is TPasInlineVarDeclStatement) then continue;
+    Decls:=TPasInlineVarDeclStatement(El).Declarations;
+    for j:=0 to Decls.Count-1 do
+      begin
+      Decl:=TPasElement(Decls[j]);
+      if IsManagedInlineVar(Decl,AContext) then
+        AddToStatementList(First,Last,CreateSetManagedNil(TPasVariable(Decl),AContext),Decl);
+      end;
+    end;
+end;
+
+function TPasToJSConverter.CreateLoopExit(El: TPasExpr; JumpSt: TJSElement;
+  AContext: TConvertContext): TJSElement;
+// JumpSt is a break or continue. In front of it set the managed inline variables
+// of all left blocks to nil.
+var
+  ParentEl, Child: TPasElement;
+  First, Last: TJSStatementList;
+begin
+  First:=nil;
+  Last:=nil;
+  Child:=El;
+  ParentEl:=El.Parent;
+  while (ParentEl<>nil) and not (ParentEl is TProcedureBody) do
+    begin
+    if IsInlineVarList(ParentEl) and not IsManagedReleaseBlock(ParentEl) then
+      AddInlineVarsNil(TPasImplBlock(ParentEl),Child,First,Last,AContext);
+    if IsLoopStatement(ParentEl) then break;
+    if (ParentEl is TPasImplTry)
+        and (TPasImplTry(ParentEl).FinallyExcept is TPasImplTryFinally)
+        and (Child<>TPasImplTry(ParentEl).FinallyExcept) then
+      // the finally block might use the variables of the outer blocks
+      // -> they are released by the next pass or by the implicit finally
+      break;
+    Child:=ParentEl;
+    ParentEl:=ParentEl.Parent;
+    end;
+  if First=nil then
+    exit(JumpSt);
+  AddToStatementList(First,Last,JumpSt,El);
+  Result:=First;
+end;
+
+function TPasToJSConverter.ConvertInlineVar(El: TPasVariable;
+  AContext: TConvertContext): TJSElement;
+// can return nil
+
+  function IsInLoop: boolean;
+  // true if El can be executed several times inside its release region
+  var
+    ParentEl: TPasElement;
+  begin
+    ParentEl:=El.Parent.Parent;
+    while (ParentEl<>nil) and not (ParentEl is TProcedureBody) do
+      begin
+      if IsLoopStatement(ParentEl) then
+        exit(true);
+      if IsManagedReleaseBlock(ParentEl) then
+        exit(false);
+      ParentEl:=ParentEl.Parent;
+      end;
+    Result:=false;
+  end;
+
+var
+  Managed, UseVarInit: Boolean;
+  AssignSt: TJSSimpleAssignStatement;
+begin
+  Result:=nil;
+  Managed:=IsManagedInlineVar(El,AContext);
+  if Managed then
+    AContext.GetFunctionContext.Add_InlineVarRelease(El);
+
+  if El.Expr=nil then
+    begin
+    if Managed then
+      begin
+      // the "var i = null;" is in front of the implicit try..finally
+      if IsInLoop then
+        Result:=CreateSetManagedNil(El,AContext);
+      exit;
+      end;
+    if not IsElementUsed(El) then exit;
+    UseVarInit:=true;
+    end
+  else if AContext.Resolver=nil then
+    UseVarInit:=true
+  else if (El.ClassType=TPasConst) and not TPasResolver.IsRunTimeConst(El) then
+    begin
+    // constant without type
+    if not IsElementUsed(El) or CanOmitConst(TPasConst(El),AContext) then exit;
+    UseVarInit:=true;
+    end
+  else
+    UseVarInit:=(not Managed) and ((El.Expr is TRecordValues) or (El.Expr is TArrayValues));
+
+  if UseVarInit then
+    begin
+    Result:=CreateVarStatement(TransformElToJSName(El,AContext),
+                               CreateVarInit(El,AContext),El);
+    exit;
+    end;
+
+  Result:=CreateAssignOrVarInit(El,nil,El,El.Expr,akDefault,AContext);
+  if not Managed then
+    begin
+    // i = expr;  ->  var i = expr;
+    if not (Result is TJSSimpleAssignStatement) then
+      RaiseNotSupported(El,AContext,20261230200000,GetObjName(Result));
+    AssignSt:=TJSSimpleAssignStatement(Result);
+    Result:=CreateAssignVarStatement(AssignSt,El,AContext);
+    end;
+end;
+
+function TPasToJSConverter.CreateAssignVarStatement(
+  AssignSt: TJSSimpleAssignStatement; El: TPasVariable;
+  AContext: TConvertContext): TJSElement;
+// convert  i = expr  to  var i = expr
+begin
+  Result:=CreateVarStatement(TransformElToJSName(El,AContext),AssignSt.Expr,El);
+  AssignSt.Expr:=nil;
+  AssignSt.Free;
+end;
+
+function TPasToJSConverter.ConvertInlineVarDecl(
+  El: TPasInlineVarDeclStatement; AContext: TConvertContext): TJSElement;
+// can return nil
+var
+  i: Integer;
+  Decl: TPasElement;
+  First, Last: TJSStatementList;
+begin
+  First:=nil;
+  Last:=nil;
+  for i:=0 to El.Declarations.Count-1 do
+    begin
+    Decl:=TPasElement(El.Declarations[i]);
+    if not (Decl is TPasVariable) then
+      continue; // e.g. TPasAttributes
+    AddToStatementList(First,Last,ConvertInlineVar(TPasVariable(Decl),AContext),Decl);
+    end;
+  if not IsInlineVarList(El.Parent) and not (El.Parent is TPasImplExceptOn) then
+    // a single statement, e.g. "if b then var i:=...;"  -> El is the whole block
+    for i:=0 to El.Declarations.Count-1 do
+      begin
+      Decl:=TPasElement(El.Declarations[i]);
+      if IsManagedInlineVar(Decl,AContext) then
+        AddToStatementList(First,Last,CreateSetManagedNil(TPasVariable(Decl),AContext),Decl);
+      end;
+  if (First<>nil) and (First.B=nil) then
+    begin
+    Result:=First.A;
+    First.A:=nil;
+    First.Free;
+    end
+  else
+    Result:=First;
+end;
+
+function TPasToJSConverter.CreateRegionFinally(BodySt: TJSElement;
+  PosEl: TPasElement; FuncContext: TFunctionContext): TJSElement;
+// If the current region has managed inline variables, convert BodySt to
+//   var i = null;
+//   try{
+//     BodySt
+//   }finally{
+//     rtl._Release(i);
+//   }
+var
+  Vars: TFPList;
+  First, Last, FinallyFirst, FinallyLast: TJSStatementList;
+  TrySt: TJSTryFinallyStatement;
+  i: Integer;
+  V: TPasVariable;
+begin
+  Result:=BodySt;
+  Vars:=FuncContext.ReleaseRegion.Vars;
+  if Vars.Count=0 then exit;
+  First:=nil;
+  Last:=nil;
+  FinallyFirst:=nil;
+  FinallyLast:=nil;
+  for i:=0 to Vars.Count-1 do
+    begin
+    V:=TPasVariable(Vars[i]);
+    AddToStatementList(First,Last,CreateVarStatement(
+      TransformElToJSName(V,FuncContext),CreateLiteralNull(V),V),V);
+    AddToStatementList(FinallyFirst,FinallyLast,CreateReleaseCall(V,FuncContext),V);
+    end;
+  TrySt:=TJSTryFinallyStatement(CreateElement(TJSTryFinallyStatement,PosEl));
+  TrySt.Block:=BodySt;
+  TrySt.BFinally:=FinallyFirst;
+  AddToStatementList(First,Last,TrySt,PosEl);
+  Result:=First;
+end;
+
+function TPasToJSConverter.CreateReleaseCall(El: TPasElement;
+  AContext: TConvertContext): TJSElement;
+// create  rtl._Release(El)
+var
+  Call: TJSCallExpression;
+begin
+  Call:=CreateCallExpression(El);
+  Call.Expr:=CreateMemberExpression([GetBIName(pbivnRTL),GetBIName(pbifnIntf_Release)]);
+  Call.AddArg(CreateReferencePathExpr(El,AContext));
+  Result:=Call;
+end;
+
+function TPasToJSConverter.ConvertRegionBlock(El: TPasImplBlock;
+  AContext: TConvertContext): TJSElement;
+// convert the statements of a try, finally, except or else block
+var
+  FuncContext: TFunctionContext;
+begin
+  FuncContext:=AContext.GetFunctionContext;
+  if FuncContext=nil then
+    exit(ConvertImplBlockElements(El,AContext,true));
+  FuncContext.PushReleaseRegion;
+  try
+    Result:=ConvertImplBlockElements(El,AContext,true);
+    Result:=CreateRegionFinally(Result,El,FuncContext);
+  finally
+    FuncContext.PopReleaseRegion;
   end;
 end;
 
@@ -26011,6 +26467,18 @@ var
         exit(false);
         end;
 
+      if ForScope.ForInArray then
+        begin
+        // Delphi: for var v in [a,b,c] do
+        HasInVar:=true;
+        if aResolver.IsManagedJSType(VarResolved.LoTypeEl) then
+          InKind:=ikArrayManaged
+        else
+          InKind:=ikArray;
+        StartInt:=0;
+        exit;
+        end;
+
       aResolver.ComputeElement(El.StartExpr,InResolved,[]);
       HasInVar:=true;
       InValue:=aResolver.Eval(El.StartExpr,[],false);
@@ -26385,6 +26853,8 @@ begin
         SimpleAss.Expr:=CreateLiteralNumber(El.StartExpr,StartInt)
       else
         SimpleAss.Expr:=ConvertExpression(El.StartExpr,AContext);
+      if El.IsVarDef then
+        List.A:=CreateAssignVarStatement(SimpleAss,El.Variable,AContext);
       PosEl:=El.StartExpr;
       end;
 
@@ -26395,6 +26865,13 @@ begin
         // add for("var $l" in <startexpr>)
         VarStat:=TJSVariableStatement(CreateElement(TJSVariableStatement,PosEl));
         VarStat.VarDecl:=CreatePrimitiveDotExpr(CurLoopVarName,PosEl);
+        TJSForInStatement(ForSt).LHS:=VarStat;
+        end
+      else if El.IsVarDef then
+        begin
+        // add for("var <varname>" in <startexpr>)
+        VarStat:=TJSVariableStatement(CreateElement(TJSVariableStatement,PosEl));
+        VarStat.VarDecl:=ConvertExpression(El.VariableName,AContext);
         TJSForInStatement(ForSt).LHS:=VarStat;
         end
       else
@@ -26481,6 +26958,8 @@ begin
         SimpleAss.Expr:=CreateLiteralNumber(El.StartExpr,StartInt)
       else
         SimpleAss.Expr:=ConvertExpression(El.StartExpr,AContext);
+      if El.IsVarDef then
+        TJSForStatement(ForSt).Init:=CreateAssignVarStatement(SimpleAss,El.Variable,AContext);
       PosEl:=El.StartExpr;
       end;
 
@@ -26567,7 +27046,8 @@ begin
               SimpleAss.Expr:=Call;
               if VarResolved.IdentEl=nil then
                 RaiseNotSupported(El.VariableName,AContext,20250625190022,'for-in variable');
-              FuncContext.Add_InterfaceRelease(VarResolved.IdentEl)
+              if not El.IsVarDef then
+                FuncContext.Add_InterfaceRelease(VarResolved.IdentEl);
               end;
             end;
           else
@@ -26589,6 +27069,8 @@ begin
           SimpleAss.Expr:=CreateStrictNotEqual0(SimpleAss.Expr,PosEl);
           end
         end;
+      if El.IsVarDef and (InKind<>ikArrayManaged) then
+        ForSt.Body:=CreateAssignVarStatement(SimpleAss,El.Variable,AContext);
       end;
 
     // add body
@@ -26606,7 +27088,7 @@ begin
         end;
       end;
 
-    if (aResolver<>nil) and (InKind=ikArray) and HasLoopVar then
+    if (aResolver<>nil) and (InKind=ikArray) and HasLoopVar and not El.IsVarDef then
       Statements:=AddCopyLoopVarAfterLoop(Statements,CurEndVarName);
 
     Result:=Statements;
@@ -27760,7 +28242,7 @@ end;
 function TPasToJSConverter.CreateVarInit(El: TPasVariable;
   AContext: TConvertContext): TJSElement;
 begin
-  Result:=CreateValInit(El.VarType,El.Expr,El,AContext);
+  Result:=CreateValInit(TPasResolver.GetVariableType(El),El.Expr,El,AContext);
 end;
 
 function TPasToJSConverter.CreateVarStatement(const aName: String;
@@ -28328,8 +28810,8 @@ begin
   end;
 end;
 
-procedure TPasToJSConverter.PrepareAssignDifferentIntegers(El: TPasImplAssign;
-  AssignContext: TAssignContext);
+procedure TPasToJSConverter.PrepareAssignDifferentIntegers(PosEl: TPasElement;
+  RightExpr: TPasExpr; AssignContext: TAssignContext);
 
   function CutToUIntDouble(IntValue: TMaxPrecInt): TMaxPrecInt;
   begin
@@ -28352,15 +28834,15 @@ begin
   RightBT:=AssignContext.RightResolved.BaseType;
 
   if not aResolver.GetIntegerRange(LeftBT,LeftMinVal,LeftMaxVal) then
-    RaiseNotSupported(El.Left,AssignContext,20210815195159);
+    RaiseNotSupported(PosEl,AssignContext,20210815195159);
   if not aResolver.GetIntegerRange(RightBT,RightMinVal,RightMaxVal) then
-    RaiseNotSupported(El.Right,AssignContext,20210815195228);
+    RaiseNotSupported(RightExpr,AssignContext,20210815195228);
   if (LeftMinVal<=RightMinVal) and (LeftMaxVal>=RightMaxVal) then
     exit; // right is subset of left
 
   // right might not fit into left
 
-  Value:=aResolver.Eval(El.Right,[]);
+  Value:=aResolver.Eval(RightExpr,[]);
   try
     if Value<>nil then
       begin
@@ -28381,7 +28863,7 @@ begin
           end
         else
           {$IFDEF Pas2js}
-          RaiseNotSupported(El.right,AssignContext,20210815214534);
+          RaiseNotSupported(RightExpr,AssignContext,20210815214534);
           {$ELSE}
           IntValue:=PMaxPrecInt(@TResEvalUInt(Value).UInt)^;
           {$ENDIF}
@@ -28389,7 +28871,7 @@ begin
       revkExternal:
         exit;
       else
-        RaiseNotSupported(El.Right,AssignContext,20210815204203,'right='+Value.AsDebugString);
+        RaiseNotSupported(RightExpr,AssignContext,20210815204203,'right='+Value.AsDebugString);
       end;
 
       case LeftBT of
@@ -28429,7 +28911,7 @@ begin
         end;
       if AssignContext.RightSide<>nil then
         AssignContext.RightSide.Free;
-      AssignContext.RightSide:=CreateLiteralNumber(El.Right,IntValue);
+      AssignContext.RightSide:=CreateLiteralNumber(RightExpr,IntValue);
       end;
   finally
     ReleaseEvalValue(Value);
@@ -28462,6 +28944,8 @@ var
       RaiseNotSupported(El,AContext,20170203121306,GetObjName(El));
     if (El.Parent.ClassType=TPasImplExceptOn)
         or (El.Parent.ClassType=TTryExceptExprOn) then
+      exit(true);
+    if TPasResolver.IsInlineVar(El) then
       exit(true);
     if not (El.Parent is TProcedureBody) then exit;
     Result:=true;
@@ -29863,7 +30347,7 @@ begin
           FuncContext:=AContext.GetFunctionContext;
           if ResolvedEl.IdentEl is TPasResultElement then
             FuncContext.ResultNeedsIntfRelease:=true
-          else
+          else if not TPasResolver.IsInlineVar(ResolvedEl.IdentEl) then
             FuncContext.Add_InterfaceRelease(ResolvedEl.IdentEl);
           end
         else if (SetExpr is TJSSimpleAssignStatement)
@@ -30177,6 +30661,22 @@ function TPasToJSConverter.ConvertExceptOn(El: TPasImplExceptOn;
 // convert "on E:T do ;" to "if(T.isPrototypeOf(exceptObject)){ var E=exceptObject; }"
 // convert "on TExternal do ;" to "if(rtl.isExt(exceptObject,TExternal)){}"
 
+  function ConvertBody: TJSElement;
+  var
+    FuncContext: TFunctionContext;
+  begin
+    FuncContext:=AContext.GetFunctionContext;
+    if FuncContext=nil then
+      exit(ConvertElement(El.Body,AContext));
+    FuncContext.PushReleaseRegion;
+    try
+      Result:=ConvertElement(El.Body,AContext);
+      Result:=CreateRegionFinally(Result,El,FuncContext);
+    finally
+      FuncContext.PopReleaseRegion;
+    end;
+  end;
+
 Var
   IfSt : TJSIfStatement;
   ListFirst , ListLast: TJSStatementList;
@@ -30200,11 +30700,11 @@ begin
       ListFirst.A:=V;
       // add statements
       if El.Body<>nil then
-        AddToStatementList(ListFirst,ListLast,ConvertElement(El.Body,AContext),El);
+        AddToStatementList(ListFirst,ListLast,ConvertBody,El);
       end
     else if El.Body<>nil then
       // add statements
-      IfSt.BTrue:=ConvertElement(El.Body,AContext);
+      IfSt.BTrue:=ConvertBody;
 
     Result:=IfSt;
   finally
@@ -30215,7 +30715,9 @@ end;
 
 function TPasToJSConverter.ConvertStatement(El: TPasImplStatement;
   AContext: TConvertContext): TJSElement;
-
+var
+  ForLoop: TPasImplForLoop;
+  First, Last: TJSStatementList;
 begin
   Result:=Nil;
   if (El is TPasImplRaise) then
@@ -30230,8 +30732,26 @@ begin
     Result:=ConvertWithStatement(TPasImplWithDo(El),AContext)
   else if (El is TPasImplExceptOn) then
     Result:=ConvertExceptOn(TPasImplExceptOn(El),AContext)
+  else if (El is TPasInlineVarDeclStatement) then
+    Result:=ConvertInlineVarDecl(TPasInlineVarDeclStatement(El),AContext)
   else if (El is TPasImplForLoop) then
-    Result:=ConvertForStatement(TPasImplForLoop(El),AContext)
+    begin
+    ForLoop:=TPasImplForLoop(El);
+    if ForLoop.IsVarDef and IsManagedInlineVar(ForLoop.Variable,AContext) then
+      begin
+      AContext.GetFunctionContext.Add_InlineVarRelease(ForLoop.Variable);
+      Result:=ConvertForStatement(ForLoop,AContext);
+      if Result=nil then exit;
+      // set the variable to nil after the loop
+      First:=nil;
+      Last:=nil;
+      AddToStatementList(First,Last,Result,El);
+      AddToStatementList(First,Last,CreateSetManagedNil(ForLoop.Variable,AContext),El);
+      Result:=First;
+      end
+    else
+      Result:=ConvertForStatement(ForLoop,AContext);
+    end
   else if (El is TPasImplAsmStatement) then
     Result:=ConvertAsmStatement(TPasImplAsmStatement(El),AContext)
   else
@@ -30738,9 +31258,120 @@ begin
       Result:=TransformToJSName(El,GetOverloadName(aType,AContext),
                                 CanClashWithGlobal(aType),AContext);
     end
+  else if TPasResolver.IsInlineVar(El) then
+    Result:=GetInlineVarName(TPasVariable(El),AContext)
   else
     Result:=TransformToJSName(El,GetOverloadName(El,AContext),
                                   CanClashWithGlobal(El),AContext);
+end;
+
+procedure TPasToJSConverter.OnCollectExceptVar(El: TPasElement; arg: pointer);
+var
+  Names: TStringList absolute arg;
+  VarEl: TPasVariable;
+begin
+  VarEl:=nil;
+  if El is TPasImplExceptOn then
+    VarEl:=TPasImplExceptOn(El).VarEl
+  else if El is TTryExceptExprOn then
+    VarEl:=TTryExceptExprOn(El).VarEl;
+  if VarEl<>nil then
+    Names.Add(TransformToJSName(VarEl,VarEl.Name,true,nil));
+end;
+
+function TPasToJSConverter.GetInlineVarName(El: TPasVariable;
+  AContext: TConvertContext): string;
+// An inline variable is only visible in its block, but a JS var is visible in
+// the whole function, so clashing names get a number: i, i$1, i$2, ...
+var
+  FuncContext: TFunctionContext;
+  Names: TStringList;
+
+  procedure CollectNames;
+  var
+    ParentEl, Root: TPasElement;
+    Decls, Args: TFPList;
+    Decl: TPasElement;
+    Proc: TPasProcedure;
+    Scope: TPas2JSProcedureScope;
+    i: Integer;
+  begin
+    Root:=nil;
+    ParentEl:=El.Parent;
+    while ParentEl<>nil do
+      begin
+      if (ParentEl is TPasImplBlock) and not (ParentEl.Parent is TPasImplElement) then
+        Root:=ParentEl
+      else if ParentEl is TProcedureBody then
+        begin
+        Decls:=TProcedureBody(ParentEl).Declarations;
+        for i:=0 to Decls.Count-1 do
+          begin
+          Decl:=TPasElement(Decls[i]);
+          if Decl.Name<>'' then
+            Names.Add(TransformToJSName(Decl,GetOverloadName(Decl,AContext),true,AContext));
+          end;
+        end
+      else if ParentEl is TPasProcedure then
+        begin
+        Proc:=TPasProcedure(ParentEl);
+        if Proc.CustomData is TPas2JSProcedureScope then
+          begin
+          Scope:=TPas2JSProcedureScope(Proc.CustomData);
+          if Scope.ResultVarName<>'' then
+            Names.Add(Scope.ResultVarName);
+          if Scope.DeclarationProc<>nil then
+            Proc:=Scope.DeclarationProc;
+          end;
+        if Proc.ProcType is TPasFunctionType then
+          Names.Add(ResolverResultVar);
+        Args:=Proc.ProcType.Args;
+        for i:=0 to Args.Count-1 do
+          begin
+          Decl:=TPasElement(Args[i]);
+          Names.Add(TransformToJSName(Decl,Decl.Name,true,AContext));
+          end;
+        end;
+      ParentEl:=ParentEl.Parent;
+      end;
+    if Root<>nil then
+      Root.ForEachCall(@OnCollectExceptVar,Names);
+  end;
+
+  function IsUsed(const aName: string): boolean;
+  begin
+    Result:=(FuncContext.FindLocalVar(aName,true)<>nil) or (Names.IndexOf(aName)>=0);
+  end;
+
+var
+  aName: String;
+  i: Integer;
+begin
+  Result:=AContext.GetLocalName(El,cvkAll);
+  if Result<>'' then exit;
+
+  aName:=TransformToJSName(El,El.Name,true,AContext);
+  FuncContext:=AContext.GetFunctionContext;
+  if FuncContext=nil then
+    exit(aName);
+  if FuncContext.ReservedNames=nil then
+    begin
+    FuncContext.ReservedNames:=TStringList.Create;
+    FuncContext.ReservedNames.CaseSensitive:=true;
+    Names:=FuncContext.ReservedNames;
+    CollectNames;
+    end
+  else
+    Names:=FuncContext.ReservedNames;
+
+  Result:=aName;
+  i:=0;
+  while IsUsed(Result) do
+    begin
+    inc(i);
+    Result:=aName+'$'+IntToStr(i);
+    end;
+  FuncContext.AddLocalVar(Result,El,cvkNone,false);
 end;
 
 function TPasToJSConverter.TransformModuleName(El: TPasModule;

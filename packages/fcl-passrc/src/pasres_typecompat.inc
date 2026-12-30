@@ -2275,7 +2275,7 @@ function TPasResolver.CheckAssignCompatibilityArrayType(const LHS,
       begin
       // array literal
 
-      if (ErrorEl.Parent is TPasVariable) then
+      if (ErrorEl.Parent is TPasVariable) and not IsInlineVar(ErrorEl.Parent) then
         begin
         // array initialization  e.g.  var a: tarray = []
         if msDelphi in CurrentParser.CurrentModeswitches then

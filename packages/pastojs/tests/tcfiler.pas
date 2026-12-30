@@ -233,6 +233,8 @@ type
     procedure TestPC_GenericFunction_WithDo;
     procedure TestPC_GenericFunction_CaseOf;
     procedure TestPC_GenericFunction_ForLoop;
+    procedure TestPC_GenericFunction_InlineVar;
+    procedure TestPC_GenericFunction_ForVar;
     procedure TestPC_GenericFunction_Simple;
     procedure TestPC_GenericFunction_TryFinally;
     procedure TestPC_GenericFunction_TryExcept;
@@ -1319,6 +1321,8 @@ begin
           or (C=TPasWithScope)
           or (C=TPas2JSWithExprScope)
           or (C=TPasForLoopScope)
+          or (C=TPasInlineVarScope)
+          or (C=TPasInlineVarData) // inferred anew by the specialization
           or (C=TPasExceptOnScope)
           or C.InheritsFrom(TResEvalValue) then
         exit
@@ -1609,6 +1613,9 @@ begin
     CheckRestoredImplCaseStatement(Path,TPasImplCaseStatement(Orig),TPasImplCaseStatement(Rest),Flags)
   else if (C=TPasImplCaseElse) then
     CheckRestoredImplCaseElse(Path,TPasImplCaseElse(Orig),TPasImplCaseElse(Rest),Flags)
+  else if (C=TPasInlineVarDeclStatement) then
+    CheckRestoredElementList(Path+'.Declarations',TPasInlineVarDeclStatement(Orig).Declarations,
+      TPasInlineVarDeclStatement(Rest).Declarations,Flags)
   else if (C=TPasImplForLoop) then
     CheckRestoredImplForLoop(Path,TPasImplForLoop(Orig),TPasImplForLoop(Rest),Flags)
   else if (C=TPasImplAssign) then
@@ -2278,6 +2285,8 @@ begin
   CheckRestoredElement(Path+'.EndExpr',Orig.EndExpr,Rest.EndExpr,Flags);
   CheckRestoredElement(Path+'.Body',Orig.Body,Rest.Body,Flags);
   CheckRestoredElement(Path+'.Variable',Orig.Variable,Rest.Variable,Flags);
+  AssertEquals(Path+'.IsVarDef',Orig.IsVarDef,Rest.IsVarDef);
+  AssertEquals(Path+'.ImplicitTyped',Orig.ImplicitTyped,Rest.ImplicitTyped);
 end;
 
 procedure TCustomTestPrecompile.CheckRestoredImplAssign(const Path: string;
@@ -3490,6 +3499,53 @@ begin
   '  for j:=1+4 to 3*7 do ;',
   '  for k:=-1 to 2 do l:=l;',
   '  for c in char do ;',
+  'end;',
+  '']);
+  WriteReadUnit;
+end;
+
+procedure TTestPrecompile.TestPC_GenericFunction_InlineVar;
+begin
+  StartUnit(false);
+  Add([
+  '{$modeswitch inlinevars}',
+  'interface',
+  'generic function Run<T>(a: T): T;',
+  'implementation',
+  'generic function Run<T>(a: T): T;',
+  'begin',
+  '  var b:=a;',
+  '  var c,d: T;',
+  '  c:=b;',
+  '  d:=c;',
+  '  var e,f: array of T;',
+  '  e:=f;',
+  '  const k = 3;',
+  '  const l: word = k+1;',
+  '  begin',
+  '    var w:=l;',
+  '    w:=w+k;',
+  '  end;',
+  '  Result:=d;',
+  'end;',
+  '']);
+  WriteReadUnit;
+end;
+
+procedure TTestPrecompile.TestPC_GenericFunction_ForVar;
+begin
+  StartUnit(false);
+  Add([
+  '{$modeswitch inlinevars}',
+  'interface',
+  'generic function Run<T>(a: T): T;',
+  'implementation',
+  'generic function Run<T>(a: T): T;',
+  'var arr: array of T;',
+  'begin',
+  '  for var i:=1 to 3 do ;',
+  '  for var j: word:=3 downto 1 do ;',
+  '  for var b in arr do Result:=b;',
   'end;',
   '']);
   WriteReadUnit;
