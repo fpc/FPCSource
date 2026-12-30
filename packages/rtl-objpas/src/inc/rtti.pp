@@ -162,6 +162,7 @@ type
     procedure CastIntegerToInt64(out aRes: Boolean; out ADest: TValue; aDestType: PTypeInfo);
     procedure CastIntegerToQWord(out aRes: Boolean; out ADest: TValue; aDestType: PTypeInfo);
     procedure CastFromInteger(out aRes: Boolean; out ADest: TValue; aDestType: PTypeInfo);
+    procedure CastFromBool(out aRes: Boolean; out ADest: TValue; aDestType: PTypeInfo);
     // from Ansichar
     procedure CastCharToString(out aRes: Boolean; out ADest: TValue; aDestType: PTypeInfo);
     procedure CastFromAnsiChar(out aRes: Boolean; out ADest: TValue; aDestType: PTypeInfo);
@@ -3952,6 +3953,18 @@ begin
   end;
 end;
 
+procedure TValue.CastFromBool(out aRes: Boolean; out ADest: TValue; aDestType: PTypeInfo);
+
+begin
+  aRes:=aDestType^.Kind=tkBool;
+  if aRes then
+    { the bits of True are all set in a ByteBool, WordBool, LongBool or QWordBool }
+    if GetTypeData(aDestType)^.OrdType in [otSByte,otSWord,otSLong,otSQWord] then
+      aDest:=FromOrdinal(aDestType,-Ord(AsBoolean))
+    else
+      aDest:=FromOrdinal(aDestType,Ord(AsBoolean));
+end;
+
 procedure TValue.CastFromAnsiChar(out aRes: Boolean; out ADest: TValue; aDestType: PTypeInfo);
 
 begin
@@ -4145,6 +4158,7 @@ procedure TValue.CastFromType(out aRes: Boolean; out ADest: TValue; aDestType: P
 begin
   Case Kind of
     tkInteger : CastFromInteger(aRes,aDest,aDestType);
+    tkBool : CastFromBool(aRes,aDest,aDestType);
     tkChar : CastFromAnsiChar(aRes,aDest,aDestType);
     tkEnumeration : CastFromEnum(aRes,aDest,aDestType);
     tkFloat : CastFromFloat(aRes,aDest,aDestType);

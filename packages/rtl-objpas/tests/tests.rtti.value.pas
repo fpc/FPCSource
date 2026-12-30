@@ -2263,6 +2263,10 @@ begin
   CheckTrue('test_str' = TValue.{$ifdef fpc}specialize{$endif} From<ShortString>('test_str')
               .{$ifdef fpc}specialize{$endif} Cast<AnsiString>
               .{$ifdef fpc}specialize{$endif} AsType<AnsiString>, 'TValue.From<shortring>.Cast<AnsiString> failed');
+
+  CheckEquals(-1, LongInt(TValue.{$ifdef fpc}specialize{$endif} From<Boolean>(True).{$ifdef fpc}specialize{$endif} AsType<LongBool>), 'Boolean to LongBool');
+  CheckEquals(0, LongInt(TValue.{$ifdef fpc}specialize{$endif} From<Boolean>(False).{$ifdef fpc}specialize{$endif} AsType<LongBool>), 'Boolean False to LongBool');
+  CheckEquals(1, Ord(TValue.{$ifdef fpc}specialize{$endif} From<ByteBool>(ByteBool(2)).{$ifdef fpc}specialize{$endif} AsType<Boolean>), 'ByteBool to Boolean');
 end;
 
 procedure TTestValueGeneral.TestCastInt64ToFloat;
