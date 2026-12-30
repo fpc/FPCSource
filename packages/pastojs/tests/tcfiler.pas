@@ -194,6 +194,7 @@ type
     procedure TestPC_Set_Shared;
     procedure TestPC_ShareRefs;
     procedure TestPC_CombineVars;
+    procedure TestPC_SkipArrayClone;
     procedure TestPC_SetOfAnonymousEnumType;
     procedure TestPC_ArrayOfAnonymousEnumIndex;
     procedure TestPC_Record;
@@ -2645,6 +2646,26 @@ begin
   'end;',
   'initialization',
   '  DoIt(1);',
+  '']);
+  WriteReadUnit;
+end;
+
+procedure TTestPrecompile.TestPC_SkipArrayClone;
+begin
+  Converter.Options:=Converter.Options+[coSkipArrayClone];
+  StartUnit(false);
+  Add([
+  'interface',
+  'type TStat = array[0..2] of longint;',
+  'function DoIt(n: longint): TStat;',
+  'implementation',
+  'function DoIt(n: longint): TStat;',
+  'var a: TStat;',
+  'begin',
+  '  a[0]:=n;',
+  '  if n>1 then exit(a);',
+  '  Result:=a;',
+  'end;',
   '']);
   WriteReadUnit;
 end;

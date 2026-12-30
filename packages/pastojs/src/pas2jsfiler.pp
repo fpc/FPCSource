@@ -305,7 +305,8 @@ const
     'DirectReturn',
     'ShareSets',
     'ShareRefs',
-    'CombineVars'
+    'CombineVars',
+    'SkipArrayClone'
     );
 
   PCUDefaultTargetPlatform = PlatformBrowser;

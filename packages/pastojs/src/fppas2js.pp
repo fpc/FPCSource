@@ -1479,7 +1479,8 @@ type
     coDirectReturn, // omit Result if it is unused or only assigned by the last statement
     coShareSets, // create constant set literals once per module
     coShareRefs, // create reference objects of local variables once per function
-    coCombineVars // combine consecutive var statements of a function
+    coCombineVars, // combine consecutive var statements of a function
+    coSkipArrayClone // do not clone or share arrays that have no other reference
     );
   TPasToJsConverterOptions = set of TPasToJsConverterOption;
 const
@@ -1579,6 +1580,15 @@ type
       end;
       PResultUseData = ^TResultUseData;
     procedure OnCheckResultUse(El: TPasElement; arg: pointer);
+  protected
+    type
+      TLocalUseData = record
+        Decl: TPasElement;
+        Body: TProcedureBody;
+        HasOtherUse: boolean; // used by a nested function, a finally block, @ or asm
+      end;
+      PLocalUseData = ^TLocalUseData;
+    procedure OnCheckLocalUse(El: TPasElement; arg: pointer);
   protected
     type
       TRefUseData = record
@@ -1793,6 +1803,9 @@ type
     function IsExitWithValue(Expr: TPasExpr): boolean; virtual;
     function EndsWithExit(El: TPasImplElement): boolean; virtual;
     function GetResultUsage(ImplProc: TPasProcedure): TPas2JSResultUsage; virtual;
+    function IsLastStatement(El: TPasImplElement): boolean; virtual;
+    function IsReturnedLocalArray(Expr: TPasExpr): boolean; virtual;
+    function IsResultAssignAtEnd(El: TPasImplAssign): boolean; virtual;
     function IsLocalVariable(El: TPasElement): boolean; virtual;
     function GetRefUses(Root: TPasImplBlock): TPas2JSRefUses; virtual;
   end;
@@ -3204,6 +3217,8 @@ begin
     HandleBoolean(coShareRefs,true);
   'jscombinevars':
     HandleBoolean(coCombineVars,true);
+  'jsskiparrayclone':
+    HandleBoolean(coSkipArrayClone,true);
   else
     DoLog(mtWarning,nWarnIllegalCompilerDirectiveX,sWarnIllegalCompilerDirectiveX,['optimization '+OptName]);
   end;
@@ -3574,6 +3589,45 @@ begin
         and (TParamsExpr(El.Parent).Value=El)
         and IsExitWithValue(TParamsExpr(El.Parent))) then
       Data^.HasHiddenUse:=true;
+    end;
+end;
+
+procedure TPas2JSResolver.OnCheckLocalUse(El: TPasElement; arg: pointer);
+var
+  Data: PLocalUseData absolute arg;
+  Decls: TFPList;
+  i: Integer;
+  Parent: TPasElement;
+begin
+  if Data^.HasOtherUse then exit;
+  if El is TPasImplAsmStatement then
+    begin
+    Data^.HasOtherUse:=true;
+    exit;
+    end
+  else if El is TPasInlineVarDeclStatement then
+    begin
+    // Note: ForEachCall does not visit the declarations
+    Decls:=TPasInlineVarDeclStatement(El).Declarations;
+    for i:=0 to Decls.Count-1 do
+      TPasElement(Decls[i]).ForEachCall(@OnCheckLocalUse,arg);
+    end;
+
+  if not (El.CustomData is TResolvedReference) then exit;
+  if TResolvedReference(El.CustomData).Declaration<>Data^.Decl then exit;
+  Parent:=El.Parent;
+  while Parent<>Data^.Body do
+    begin
+    if (Parent=nil)
+        or (Parent is TProcedureBody)
+        or (Parent is TPasImplTryFinally)
+        or ((Parent is TUnaryExpr)
+          and (TUnaryExpr(Parent).OpCode in [eopAddress,eopMemAddress])) then
+      begin
+      Data^.HasOtherUse:=true;
+      exit;
+      end;
+    Parent:=Parent.Parent;
     end;
 end;
 
@@ -8219,6 +8273,102 @@ begin
     end
   else if Data.RefCount=0 then
     Result:=ruUnused;
+end;
+
+function TPas2JSResolver.IsLastStatement(El: TPasImplElement): boolean;
+// true if only finally blocks can run between El and the end of the function
+var
+  Parent: TPasElement;
+  C: TClass;
+  Block: TPasImplBlock;
+begin
+  Result:=false;
+  repeat
+    Parent:=El.Parent;
+    if Parent is TProcedureBody then exit(true);
+    if Parent=nil then exit;
+    C:=Parent.ClassType;
+    if (C=TPasImplBeginBlock) or (C=TPasImplCaseElse) or (C=TPasImplTry)
+        or C.InheritsFrom(TPasImplTryHandler) then
+      begin
+      Block:=TPasImplBlock(Parent);
+      if (Block.Elements.Count>0) // Note: the handlers of a try are not in Elements
+          and (Block.Elements.IndexOf(El)>=0)
+          and (TPasElement(Block.Elements[Block.Elements.Count-1])<>El) then
+        exit;
+      end
+    else if (C<>TPasImplIfElse) and (C<>TPasImplWithDo) and (C<>TPasImplCaseOf)
+        and (C<>TPasImplCaseStatement) and (C<>TPasImplExceptOn) then
+      exit;
+    El:=TPasImplElement(Parent);
+  until false;
+end;
+
+function TPas2JSResolver.IsReturnedLocalArray(Expr: TPasExpr): boolean;
+// Expr is the value a function returns.
+// true if Expr is a local array, that is not accessible after the return
+var
+  Decl, Parent: TPasElement;
+  DeclProc: TPasProcedure;
+  Data: TLocalUseData;
+begin
+  Result:=false;
+  if not (Expr is TPrimitiveExpr) or not (Expr.CustomData is TResolvedReference) then
+    exit;
+  Decl:=TResolvedReference(Expr.CustomData).Declaration;
+  Parent:=Expr.Parent;
+  while (Parent<>nil) and not (Parent is TProcedureBody) do
+    Parent:=Parent.Parent;
+  if Parent=nil then exit;
+  Data.Body:=TProcedureBody(Parent);
+
+  if Decl.ClassType=TPasVariable then
+    begin
+    if (Decl.Parent<>Data.Body) or (TPasVariable(Decl).AbsoluteExpr<>nil)
+        or (TPasVariable(Decl).VarModifiers<>[]) then
+      exit;
+    if IsManagedJSType(ResolveAliasType(TPasVariable(Decl).VarType)) then exit;
+    end
+  else if Decl.ClassType=TPasArgument then
+    begin
+    if (TPasArgument(Decl).Access<>argDefault) or (TPasArgument(Decl).ArgType=nil)
+        or (TPasArgument(Decl).ArgType.Parent=Decl) then
+      exit;
+    DeclProc:=(Data.Body.Parent.CustomData as TPas2JSProcedureScope).DeclarationProc;
+    if DeclProc=nil then
+      DeclProc:=Data.Body.Parent as TPasProcedure;
+    if Decl.Parent<>DeclProc.ProcType then exit;
+    if IsManagedJSType(ResolveAliasType(TPasArgument(Decl).ArgType)) then exit;
+    end
+  else
+    exit;
+
+  Data.Decl:=Decl;
+  Data.HasOtherUse:=false;
+  Data.Body.ForEachCall(@OnCheckLocalUse,@Data);
+  Result:=not Data.HasOtherUse;
+end;
+
+function TPas2JSResolver.IsResultAssignAtEnd(El: TPasImplAssign): boolean;
+// true if El is "Result:=value" of the current function and its last statement
+var
+  Decl, Parent: TPasElement;
+  DeclProc: TPasProcedure;
+begin
+  Result:=false;
+  if (El.Kind<>akDefault) or not (El.Left is TPrimitiveExpr)
+      or not (El.Left.CustomData is TResolvedReference) then
+    exit;
+  Decl:=TResolvedReference(El.Left.CustomData).Declaration;
+  if not (Decl is TPasResultElement) then exit;
+  Parent:=El.Parent;
+  while (Parent<>nil) and not (Parent is TPasProcedure) do
+    Parent:=Parent.Parent;
+  if Parent=nil then exit;
+  DeclProc:=(Parent.CustomData as TPas2JSProcedureScope).DeclarationProc;
+  if DeclProc=nil then
+    DeclProc:=TPasProcedure(Parent);
+  Result:=(Decl.Parent=DeclProc.ProcType) and IsLastStatement(El);
 end;
 
 function TPas2JSResolver.IsLocalVariable(El: TPasElement): boolean;
@@ -14840,7 +14990,9 @@ var
         and (TypeEl is TPasArrayType)
         and (ParamResolved.LoTypeEl is TPasArrayType)
         and (ParamResolved.IdentEl<>ResultEl)
-        and not IsExprTemporaryVar(Param,AContext) then
+        and not IsExprTemporaryVar(Param,AContext)
+        and not ((coSkipArrayClone in Options)
+          and AContext.Resolver.IsReturnedLocalArray(Param)) then
       begin
       ArrType:=TPasArrayType(ParamResolved.LoTypeEl);
       if length(ArrType.Ranges)>0 then
@@ -16118,7 +16270,8 @@ begin
     writeln('TPasToJSConverter.ConvertBuiltInConcatArray Count=',length(El.Params));
     {$ENDIF}
     Result:=ConvertExpression(Param0,AContext);
-    if not aResolver.IsManagedJSType(ParamResolved.LoTypeEl) then
+    if not aResolver.IsManagedJSType(ParamResolved.LoTypeEl)
+        and not ((coSkipArrayClone in Options) and IsExprTemporaryVar(Param0,AContext)) then
       Result:=CreateArrayRef(El,Result);
     end
   else
@@ -24964,7 +25117,10 @@ var
     if not lRightIsTempValid then
       begin
       lRightIsTempValid:=true;
-      lRightIsTemp:=IsExprTemporaryVar(El.Right,AContext);
+      lRightIsTemp:=IsExprTemporaryVar(El.Right,AContext)
+        or ((coSkipArrayClone in Options)
+          and AContext.Resolver.IsResultAssignAtEnd(El)
+          and AContext.Resolver.IsReturnedLocalArray(El.Right));
       end;
     Result:=lRightIsTemp;
   end;
@@ -26640,16 +26796,55 @@ function TPasToJSConverter.IsExprTemporaryVar(Expr: TPasExpr;
     Result:=aResolver.IsArrayType(ParamResolved);
   end;
 
+  function IsGetterCall(RefEl: TPasExpr; ArgCount: integer): boolean;
+  // returns true if RefEl is a property with ArgCount arguments and a Pascal getter function
+  var
+    Prop: TPasProperty;
+    Getter: TPasElement;
+  begin
+    Result:=false;
+    if not (RefEl.CustomData is TResolvedReference)
+        or not (TResolvedReference(RefEl.CustomData).Declaration is TPasProperty) then
+      exit;
+    Prop:=TPasProperty(TResolvedReference(RefEl.CustomData).Declaration);
+    if AContext.Resolver.GetPasPropertyArgs(Prop).Count<>ArgCount then exit;
+    Getter:=AContext.Resolver.GetPasPropertyGetter(Prop);
+    Result:=(Getter is TPasProcedure)
+      and not TPasProcedure(Getter).IsExternal
+      and not ((Getter.Parent is TPasClassType) and TPasClassType(Getter.Parent).IsExternal);
+  end;
+
 var
   Params: TParamsExpr;
   Ref: TResolvedReference;
   C: TClass;
+  Value: TPasExpr;
 begin
   if Expr.CustomData is TResolvedReference then
     begin
     Ref:=TResolvedReference(Expr.CustomData);
     if [rrfNewInstance,rrfImplicitCallWithoutParams]*Ref.Flags<>[] then
       exit(true);
+    end;
+
+  if (coSkipArrayClone in Options) and (AContext.Resolver<>nil) then
+    begin
+    if (Expr is TPrimitiveExpr) and IsGetterCall(Expr,0) then
+      exit(true);
+    if (Expr is TParamsExpr) and (TParamsExpr(Expr).Kind=pekArrayParams) then
+      begin
+      Params:=TParamsExpr(Expr);
+      Value:=Params;
+      if not (Params.CustomData is TResolvedReference) then
+        begin
+        // Obj.Prop[Param]
+        Value:=Params.Value;
+        while (Value is TBinaryExpr) and (TBinaryExpr(Value).OpCode=eopSubIdent) do
+          Value:=TBinaryExpr(Value).right;
+        end;
+      if IsGetterCall(Value,length(Params.Params)) then
+        exit(true);
+      end;
     end;
 
   C:=Expr.ClassType;
@@ -29714,7 +29909,8 @@ begin
       if C=TPasArrayType then
         begin
         ArrayType:=TPasArrayType(TypeEl);
-        if length(ArrayType.Ranges)>0 then
+        if (length(ArrayType.Ranges)>0)
+            and not ((coSkipArrayClone in Options) and IsExprTemporaryVar(El,AContext)) then
           // add static array variable  ->  clone
           Result:=CreateCloneStaticArray(El,ArrayType,Result,AContext);
         end
