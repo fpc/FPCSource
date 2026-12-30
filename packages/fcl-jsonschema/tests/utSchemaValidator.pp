@@ -122,6 +122,10 @@ Type
     Procedure TestRefIntoSingleItems;
     Procedure TestRefResolvedByHandler;
     Procedure TestDynamicRef;
+    Procedure TestEmptyEnum;
+    Procedure TestPatternCountsCharacters;
+    Procedure TestPatternUnicodeCategories;
+    Procedure TestMetaSchemaWithoutValidation;
     Procedure TestDependenciesDraft7;
     Procedure TestConstIgnoresKeyOrder;
     Procedure TestEnumComparesNumbers;
@@ -1219,6 +1223,48 @@ end;
 procedure TTestSchemaValidator.TestUniqueItemsIgnoresKeyOrder;
 begin
   AssertInvalidJSON('{"uniqueItems":true}','[1,"1",true]','[{"a":1,"b":2},{"b":2,"a":1}]');
+end;
+
+procedure TTestSchemaValidator.TestEmptyEnum;
+begin
+  SetSchemaJSON('{"enum":[]}');
+  AssertInValid('nothing is in an empty list','1');
+end;
+
+procedure TTestSchemaValidator.TestPatternCountsCharacters;
+begin
+  AssertInvalidJSON('{"pattern":"^.{2}$"}','"\u00e9\u00e9"','"\u00e9"');
+  AssertInvalidJSON('{"patternProperties":{"^.$":{"type":"integer"}}}','{"\u00e9":1}','{"\u00e9":"x"}');
+end;
+
+procedure TTestSchemaValidator.TestPatternUnicodeCategories;
+begin
+  AssertInvalidJSON('{"pattern":"^\\p{Letter}+$"}','"a\u00e9\u044f"','"a1"');
+  AssertInvalidJSON('{"pattern":"^\\p{Nd}+$"}','"1\u09ea"','"a"');
+  AssertInvalidJSON('{"pattern":"^[\\p{Lu}_-]+$"}','"A_-"','"a"');
+  AssertInvalidJSON('{"pattern":"^\\P{L}+$"}','"1-]"','"a"');
+  // An escaped backslash is no category.
+  AssertInvalidJSON('{"pattern":"^\\\\p$"}','"\\p"','"p"');
+end;
+
+procedure TTestSchemaValidator.TestMetaSchemaWithoutValidation;
+
+var
+  Meta : TJSONSchema;
+
+begin
+  Meta:=TJSONSchema.Create;
+  try
+    Meta.Vocabulary.AddVocabulary('https://json-schema.org/draft/2020-12/vocab/applicator').Enabled:=True;
+    FRemote:=Meta;
+    FValidator.OnResolveSchemaURI:=@ResolveRemote;
+    SetSchemaJSON('{"$schema":"http://example.com/other.json","properties":{"a":false,"b":{"minimum":10}}}');
+    AssertValid('minimum is not part of this dialect','{"b":1}');
+    AssertInValid('applicators still are','{"a":1}');
+  finally
+    FRemote:=Nil;
+    Meta.Free;
+  end;
 end;
 
 initialization

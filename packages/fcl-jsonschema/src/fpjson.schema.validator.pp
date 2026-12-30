@@ -108,7 +108,10 @@ Type
     FEvaluatedData : TJSONData;
     FDefaultSchema : String;
     FDialect : TValidationDialect;
+    // The meta-schema of the document leaves out the validation vocabulary.
+    FNoAssertions : Boolean;
     function DialectOf(aSchema : TJSONSchema) : TValidationDialect;
+    function LacksValidationVocabulary(aSchema : TJSONSchema) : Boolean;
     function RecursiveTarget(aSchema : TJSONSchema) : TJSONSchema;
     function ResourceID(aSchema : TJSONSchema) : String;
     function BaseURI(aSchema : TJSONSchema) : String;
@@ -197,9 +200,9 @@ implementation
 
 uses
   {$IFDEF FPC_DOTTEDUNITS}
-  FpJson.Schema.Consts, System.Regexpr
+  FpJson.Schema.Consts, System.Character, System.URegexpr
   {$ELSE}
-  FpJson.Schema.Consts, RegExpr
+  FpJson.Schema.Consts, Character, uregexpr
   {$ENDIF}
   ;
 
@@ -339,6 +342,129 @@ begin
       Inc(I);
       end;
     end;
+end;
+
+const
+  // The keywords of the validation vocabulary.
+  AssertionKeywords = [jskType,jskConst,jskEnum,jskMultipleOf,jskMaximum,jskExclusiveMaximum,
+    jskMinimum,jskExclusiveMinimum,jskMaxLength,jskMinLength,jskPattern,jskMaxItems,jskMinItems,
+    jskUniqueItems,jskMaxContains,jskMinContains,jskMaxProperties,jskMinProperties,jskRequired,
+    jskDependentRequired];
+
+{ Regular expressions }
+
+// The characters of a Unicode general category such as "L" or "Nd", or of
+// all others, as the contents of a character class. Empty if unknown.
+function CategoryRanges(const aName : String; aNegated : Boolean) : UnicodeString;
+
+const
+  Short : array[TUnicodeCategory] of String = (
+    'Lu','Ll','Lt','Lm','Lo','Mn','Mc','Me','Nd','Nl','No','Pc','Pd','Ps','Pe','Pi','Pf','Po',
+    'Sm','Sc','Sk','So','Zs','Zl','Zp','Cc','Cf','Cs','Co','Cn');
+  // Long names that stand for a short one.
+  Long : array[0..17,0..1] of String = (
+    ('Letter','L'),('Mark','M'),('Number','N'),('Punctuation','P'),('punct','P'),('Symbol','S'),
+    ('Separator','Z'),('Other','C'),('Uppercase_Letter','Lu'),('Lowercase_Letter','Ll'),
+    ('Titlecase_Letter','Lt'),('Modifier_Letter','Lm'),('Other_Letter','Lo'),('Decimal_Number','Nd'),
+    ('digit','Nd'),('Letter_Number','Nl'),('Other_Number','No'),('Space_Separator','Zs'));
+
+var
+  Name : String;
+  Wanted : set of TUnicodeCategory;
+  Category : TUnicodeCategory;
+  I,Code,First : Integer;
+  Match : Boolean;
+
+begin
+  Result:='';
+  Name:=aName;
+  For I:=Low(Long) to High(Long) do
+    if aName=Long[I,0] then
+      Name:=Long[I,1];
+  Wanted:=[];
+  For Category:=Low(TUnicodeCategory) to High(TUnicodeCategory) do
+    // "L" stands for every category that starts with L.
+    if (Name<>'') and (Copy(Short[Category],1,Length(Name))=Name) then
+      Include(Wanted,Category);
+  if Wanted=[] then
+    exit;
+  // The basic multilingual plane: a character of the expression is one UTF-16 code unit.
+  First:=-1;
+  For Code:=0 to $10000 do
+    begin
+    Match:=(Code<$10000) and ((TCharacter.GetUnicodeCategory(UnicodeChar(Code)) in Wanted)<>aNegated);
+    if Match and (First<0) then
+      First:=Code
+    else if (not Match) and (First>=0) then
+      begin
+      Result:=Result+UnicodeString('\x{'+IntToHex(First,4)+'}');
+      if Code-1>First then
+        Result:=Result+UnicodeString('-\x{'+IntToHex(Code-1,4)+'}');
+      First:=-1;
+      end;
+    end;
+end;
+
+// Replaces \p{..} and \P{..}, which the regular expression unit does not know.
+// Anything it cannot replace is left as it is, for that unit to complain about.
+function ExpandCategories(const aPattern : UnicodeString) : UnicodeString;
+
+var
+  I,Close : Integer;
+  InClass,Negated : Boolean;
+  Ranges : UnicodeString;
+
+begin
+  Result:='';
+  InClass:=False;
+  I:=1;
+  While I<=Length(aPattern) do
+    begin
+    if (aPattern[I]='\') and (I<Length(aPattern)) then
+      begin
+      Negated:=aPattern[I+1]='P';
+      if (Negated or (aPattern[I+1]='p')) and (I+2<=Length(aPattern)) and (aPattern[I+2]='{') then
+        begin
+        Close:=I+3;
+        While (Close<=Length(aPattern)) and (aPattern[Close]<>'}') do
+          Inc(Close);
+        Ranges:='';
+        if Close<=Length(aPattern) then
+          Ranges:=CategoryRanges(String(Copy(aPattern,I+3,Close-I-3)),Negated);
+        if Ranges<>'' then
+          begin
+          if InClass then
+            Result:=Result+Ranges
+          else
+            Result:=Result+'['+Ranges+']';
+          I:=Close+1;
+          Continue;
+          end;
+        end;
+      // Any other escape, as it is.
+      Result:=Result+Copy(aPattern,I,2);
+      Inc(I,2);
+      Continue;
+      end;
+    if aPattern[I]='[' then
+      InClass:=True
+    else if aPattern[I]=']' then
+      InClass:=False;
+    Result:=Result+aPattern[I];
+    Inc(I);
+    end;
+end;
+
+function CreatePattern(const aPattern : String) : TRegExpr;
+
+begin
+  Result:=TRegExpr.Create;
+  try
+    Result.Expression:=ExpandCategories(UTF8Decode(aPattern));
+  except
+    Result.Free;
+    Raise;
+  end;
 end;
 
 { TValidationMessageTypeHelper }
@@ -778,9 +904,9 @@ begin
     jskPattern:
       begin
       sCond:=aSchema.Validations.Pattern;
-      Rex:=TRegExpr.Create(sCond);
+      Rex:=CreatePattern(sCond);
       try
-        Ok:=Rex.Exec(sCheck);
+        Ok:=Rex.Exec(UTF8Decode(sCheck));
       finally
         Rex.Free;
       end;
@@ -965,11 +1091,11 @@ var
 begin
   For I:=0 to aProperties.Count-1 do
     begin
-    Rex:=TRegExpr.Create(aProperties[i].Name);
+    Rex:=CreatePattern(aProperties[i].Name);
     try
       for Idx:=0 to Obj.Count-1 do
         begin
-        if Rex.Exec(Obj.Names[Idx]) then
+        if Rex.Exec(UTF8Decode(Obj.Names[Idx])) then
           aList.AddObject(Obj.Names[Idx],Obj.Items[Idx]);
         end;
     finally
@@ -1030,11 +1156,11 @@ begin
   Result:=True;
   For I:=0 to aProperties.Count-1 do
     begin
-    Rex:=TRegExpr.Create(aProperties[i].Name);
+    Rex:=CreatePattern(aProperties[i].Name);
     try
       for Idx:=0 to Obj.Count-1 do
         begin
-          if Rex.Exec(Obj.Names[Idx]) then
+          if Rex.Exec(UTF8Decode(Obj.Names[Idx])) then
             Result:=CheckObjectproperty(Obj,Idx,aProperties[i]) and Result;
           end;
       finally
@@ -1612,8 +1738,6 @@ var
 begin
   Result:=True;
   aCount:=aList.Count;
-  if aCount=0 then
-    exit;
   Result:=False;
   I:=0;
   While (Not Result) and (I<aCount) do
@@ -1781,6 +1905,10 @@ begin
   // If no schema, cannot go further
   if (lSchema=Nil) then
     begin
+    // The specification does not say what to do with a reference that cannot be
+    // resolved (draft-07 core 8.3.2, 2020-12 core 9.2). Accepting every value would
+    // hide the mistake, so it is an error. A referenced schema need not be fetched
+    // from its URI (2020-12 core 8.2.3): supply it with OnResolveSchemaURI.
     // Reported at the end of validation, so that "not" or "anyOf" cannot hide it.
     if aSchema.Ref<>'' then
       FUnresolved.Add(aSchema.Ref)
@@ -1805,7 +1933,7 @@ begin
       smConstrained :
         begin
         for akeyword in TJSonSchemaKeyword do
-          if aSchema.HasKeywordData(aKeyword) then
+          if aSchema.HasKeywordData(aKeyword) and not (FNoAssertions and (aKeyword in AssertionKeywords)) then
             CheckKeyword(aJSON,aSchema,aKeyword);
         CheckUnevaluated(aJSON,aSchema);
         CleanUpValidation;
@@ -1940,6 +2068,28 @@ begin
     Result:=vdLatest;
 end;
 
+function TJSONSchemaValidator.LacksValidationVocabulary(aSchema: TJSONSchema): Boolean;
+
+var
+  Meta : TJSONSchema;
+  I : Integer;
+
+begin
+  Result:=False;
+  // The published meta-schemas all have it, do not ask the caller for them.
+  if (aSchema=Nil) or (aSchema.Schema='') or (Pos('json-schema.org',aSchema.Schema)>0) then
+    exit;
+  Meta:=Nil;
+  if Assigned(OnResolveSchemaURI) then
+    OnResolveSchemaURI(Self,aSchema.Schema,Meta);
+  if (Meta=Nil) or (Meta.Vocabulary.Count=0) then
+    exit;
+  For I:=0 to Meta.Vocabulary.Count-1 do
+    if Pos('/vocab/validation',Meta.Vocabulary[I].URL)>0 then
+      exit;
+  Result:=True;
+end;
+
 procedure TJSONSchemaValidator.Reset;
 begin
   FPathCount:=0;
@@ -1957,6 +2107,7 @@ begin
   FreeAndNil(FEvaluated);
   FEvaluatedData:=Nil;
   FDialect:=DialectOf(aSchema);
+  FNoAssertions:=LacksValidationVocabulary(aSchema);
   // The documents may have changed since the last call.
   FResources.Clear;
   FDynamicAnchors.Clear;

@@ -901,7 +901,7 @@ end;
 function TJSONSchemaValidations.HasKeywordData(aKeyword: TJSONSchemaKeyword): Boolean;
 begin
   case aKeyword of
-    jskEnum : Result:=Assigned(FEnum) and (FEnum.Count>0);
+    jskEnum : Result:=(jskEnum in FKeywordData) or (Assigned(FEnum) and (FEnum.Count>0));
     jskRequired : Result:=Assigned(FRequired) and (Required.Count>0);
     jskDependentRequired : Result:=Assigned(FDependentRequired) and (FDependentRequired.Count>0);
     jskContentSchema : Result:=Assigned(FContentSchema);

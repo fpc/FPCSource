@@ -402,7 +402,12 @@ begin
       jskExclusiveMaximum: ASchema.Validations.ExclusiveMaximum := ReadNumber(aData);
       jskExclusiveMinimum: ASchema.Validations.ExclusiveMinimum := ReadNumber(aData);
       jskMultipleOf : ASchema.Validations.MultipleOf := ReadNumber(aData);
-      jskEnum: ReadArray(aData,ASchema.Validations.Enum);
+      jskEnum:
+        begin
+        // Assigning marks the keyword as set, even when the list is empty.
+        ASchema.Validations.Enum:=TJSONArray.Create;
+        ReadArray(aData,ASchema.Validations.Enum);
+        end;
       jskItems: ReadItems(aData,ASchema);
       jskPrefixItems: ReadSchemaArray(aData,aSchema,aSchema.PrefixItems);
       // For backwards compatibility
