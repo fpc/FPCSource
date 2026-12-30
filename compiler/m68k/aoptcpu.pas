@@ -130,6 +130,7 @@ unit aoptcpu;
                 (not assigned(oper.ref^.symbol)) and
                 (oper.ref^.index = NR_NO) and
                 (oper.ref^.direction = dir_none) and
+                (oper.ref^.offset = 0) and
                 isaddressregister(oper.ref^.base) and
                 (SuperRegistersEqual(oper.ref^.base,reg));
       end;
