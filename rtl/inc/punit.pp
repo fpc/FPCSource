@@ -2766,6 +2766,7 @@ begin
     Writeln(FSys^,' ',SysTimeString(AResultRecord^.ElapsedTime))
   else if (O or Not F) then
     Writeln(FSys^);
+  Flush(FSys^);
 end;
 
 Procedure GetResultStats(AResults : PResultRecord; Var Stats : TSuiteStats);
