@@ -730,7 +730,7 @@ var rtl = {
   asIntfT: function (obj,intftype){
     var i = rtl.getIntfG(obj,intftype.$guid);
     if (i!==null) return i;
-    rtl.raiseEInvalidCast();
+    rtl.raiseE("EInvalidCast");
   },
 
   intfIsIntfT: function(intf,intftype){
@@ -741,7 +741,7 @@ var rtl = {
     if (!intf) return null;
     var i = rtl.getIntfG(intf.$o,intftype.$guid);
     if (i) return i;
-    rtl.raiseEInvalidCast();
+    rtl.raiseE("EInvalidCast");
   },
 
   intfIsClass: function(intf,classtype){

@@ -157,6 +157,10 @@ type
     procedure TestOptInitVars_COMInterface;
     procedure TestOptInitVars_CombineVars;
     procedure TestOptInitVars_RangeCheck;
+    procedure TestOptInitVars_ForLoop;
+    procedure TestOptInitVars_Block;
+    procedure TestOptInitVars_BlockAnonymous;
+    procedure TestOptInitVars_ForLoopCombineVars;
     procedure TestOptInitVars_Off;
 
     // Whole Program Optimization - omit not used elements
@@ -184,6 +188,13 @@ type
     procedure TestWPO_UseUnit;
     procedure TestWPO_OmitConstants;
     procedure TestWPO_RangeErrorConstructor;
+    procedure TestWPO_InvalidCastConstructor_As;
+    procedure TestWPO_InvalidCastConstructor_ObjectChecks;
+    procedure TestWPO_InvalidCastConstructor_Asm;
+    procedure TestWPO_InvalidCastConstructor_NotUsed;
+    procedure TestWPO_IntOverflowConstructor;
+    procedure TestWPO_IntOverflowConstructor_Section;
+    procedure TestWPO_IntOverflowConstructor_NotUsed;
     procedure TestWPO_ArrayOfConst_Use;
     procedure TestWPO_ArrayOfConst_NotUsed;
     procedure TestWPO_Class_PropertyInOtherUnit;
@@ -5153,7 +5164,6 @@ begin
     '  var ByRef = 0;',
     '  var InLoop = 0;',
     '  var InWith = 0;',
-    '  var i = 0;',
     '  var Rec = $mod.TRec.$new();',
     '  var Rec2 = $mod.TRec.$new();',
     '  var Base = 0;',
@@ -5176,7 +5186,7 @@ begin
     '      }',
     '  });',
     '  ByRef = 6;',
-    '  for (i = 1; i <= 2; i++) InLoop = i;',
+    '  for (var i = 1; i <= 2; i++) InLoop = i;',
     '  i = 7;',
     '  InLoop = 8;',
     '  InWith = Rec.x;',
@@ -5537,6 +5547,259 @@ begin
     '']),
     LinesToStr([
     '$mod.DoIt(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInitVars_ForLoop;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSInitVars}',
+  '',
+  'type',
+  '  TRec = record x: longint; end;',
+  '  TSet = set of 0..5;',
+  'procedure Run(n: longint; const Arr: array of TRec; const s: TSet);',
+  'var',
+  '  ConstRange, OnlyLoops, Inner, InBranch, Later, OwnEnd, InSet: longint;',
+  '  r: TRec;',
+  'begin',
+  '  for ConstRange:=1 to 3 do ;',
+  '  n:=ConstRange;',
+  '  for OnlyLoops:=1 to n do ;',
+  '  for OnlyLoops:=n downto 1 do',
+  '    for Inner:=OnlyLoops to n do ;',
+  '  if n>1 then',
+  '    for InBranch:=1 to n do ;',
+  '  for Later:=1 to n do ;',
+  '  if Later>1 then ;',
+  '  for OwnEnd:=1 to OwnEnd do ;',
+  '  for r in Arr do',
+  '    n:=r.x;',
+  '  for InSet in s do',
+  '    n:=InSet;',
+  'end;',
+  'begin',
+  '  Run(1,[],[]);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInitVars_ForLoop',
+    LinesToStr([
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '});',
+    'this.Run = function (n, Arr, s) {',
+    '  var Later = 0;',
+    '  var OwnEnd = 0;',
+    '  for (var ConstRange = 1; ConstRange <= 3; ConstRange++) ;',
+    '  n = ConstRange;',
+    '  for (var $l = 1, $end = n; $l <= $end; $l++) var OnlyLoops = $l;',
+    '  for (var $l1 = n; $l1 >= 1; $l1--) {',
+    '    OnlyLoops = $l1;',
+    '    for (var $l2 = OnlyLoops, $end1 = n; $l2 <= $end1; $l2++) var Inner = $l2;',
+    '  };',
+    '  if (n > 1) for (var $l3 = 1, $end2 = n; $l3 <= $end2; $l3++) var InBranch = $l3;',
+    '  for (var $l4 = 1, $end3 = n; $l4 <= $end3; $l4++) Later = $l4;',
+    '  if (Later > 1) ;',
+    '  for (var $l5 = 1, $end4 = OwnEnd; $l5 <= $end4; $l5++) OwnEnd = $l5;',
+    '  for (var $in = Arr, $l6 = 0, $end5 = rtl.length($in) - 1; $l6 <= $end5; $l6++) {',
+    '    var r = $in[$l6];',
+    '    n = r.x;',
+    '  };',
+    '  if ($end5 >= 0) r = $mod.TRec.$clone(r);',
+    '  for (var $l7 in s) {',
+    '    var InSet = +$l7;',
+    '    n = InSet;',
+    '  };',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Run(1, [], {});',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInitVars_Block;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSInitVars}',
+  '',
+  'procedure Run(n: longint);',
+  'var',
+  '  Single, TwoBlocks, ReadFirst, InTry, InHandler, InExcept, InUntil, AfterContinue: longint;',
+  'begin',
+  '  while n>0 do',
+  '    begin',
+  '    Single:=n;',
+  '    n:=Single-1;',
+  '    if ReadFirst>1 then ;',
+  '    ReadFirst:=n;',
+  '    end;',
+  '  if n>1 then',
+  '    begin',
+  '    TwoBlocks:=1;',
+  '    n:=TwoBlocks;',
+  '    end',
+  '  else',
+  '    begin',
+  '    TwoBlocks:=2;',
+  '    n:=TwoBlocks;',
+  '    end;',
+  '  try',
+  '    InTry:=n;',
+  '    n:=InTry;',
+  '    InHandler:=n;',
+  '  except',
+  '    n:=InHandler;',
+  '    InExcept:=n;',
+  '    n:=InExcept;',
+  '  end;',
+  '  repeat',
+  '    InUntil:=n;',
+  '    if n=1 then continue;',
+  '    AfterContinue:=n;',
+  '  until InUntil=AfterContinue;',
+  'end;',
+  'begin',
+  '  Run(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInitVars_Block',
+    LinesToStr([
+    'this.Run = function (n) {',
+    '  var TwoBlocks = 0;',
+    '  var ReadFirst = 0;',
+    '  var InHandler = 0;',
+    '  var AfterContinue = 0;',
+    '  while (n > 0) {',
+    '    var Single = n;',
+    '    n = Single - 1;',
+    '    if (ReadFirst > 1) ;',
+    '    ReadFirst = n;',
+    '  };',
+    '  if (n > 1) {',
+    '    TwoBlocks = 1;',
+    '    n = TwoBlocks;',
+    '  } else {',
+    '    TwoBlocks = 2;',
+    '    n = TwoBlocks;',
+    '  };',
+    '  try {',
+    '    var InTry = n;',
+    '    n = InTry;',
+    '    InHandler = n;',
+    '  } catch ($e) {',
+    '    n = InHandler;',
+    '    var InExcept = n;',
+    '    n = InExcept;',
+    '  };',
+    '  do {',
+    '    var InUntil = n;',
+    '    if (n === 1) continue;',
+    '    AfterContinue = n;',
+    '  } while (!(InUntil === AfterContinue));',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Run(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInitVars_BlockAnonymous;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSInitVars}',
+  '',
+  'type',
+  '  TProc = reference to procedure;',
+  'procedure Run(n: longint);',
+  'var',
+  '  Outer, OuterLoop: longint;',
+  '  p: TProc;',
+  'begin',
+  '  p:=procedure',
+  '    var',
+  '      i, j: longint;',
+  '    begin',
+  '      Outer:=n;',
+  '      n:=Outer;',
+  '      for OuterLoop:=1 to n do ;',
+  '      for i:=1 to n do',
+  '        begin',
+  '        j:=i;',
+  '        n:=j;',
+  '        end;',
+  '    end;',
+  '  p();',
+  'end;',
+  'begin',
+  '  Run(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInitVars_BlockAnonymous',
+    LinesToStr([
+    'this.Run = function (n) {',
+    '  var Outer = 0;',
+    '  var OuterLoop = 0;',
+    '  var p = function () {',
+    '    Outer = n;',
+    '    n = Outer;',
+    '    for (var $l = 1, $end = n; $l <= $end; $l++) OuterLoop = $l;',
+    '    for (var $l1 = 1, $end1 = n; $l1 <= $end1; $l1++) {',
+    '      var i = $l1;',
+    '      var j = i;',
+    '      n = j;',
+    '    };',
+    '  };',
+    '  p();',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Run(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptInitVars_ForLoopCombineVars;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSInitVars}',
+  '',
+  '{$optimization JSCombineVars}',
+  'procedure Run(n: longint);',
+  'var',
+  '  i, j, k: longint;',
+  'begin',
+  '  for i:=1 to n do',
+  '    begin',
+  '    j:=i;',
+  '    k:=j;',
+  '    n:=k;',
+  '    end;',
+  'end;',
+  'begin',
+  '  Run(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptInitVars_ForLoopCombineVars',
+    LinesToStr([
+    'this.Run = function (n) {',
+    '  for (var $l = 1, $end = n; $l <= $end; $l++) {',
+    '    var i = $l, j = i, k = j;',
+    '    n = k;',
+    '  };',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Run(1);',
     '']));
 end;
 
@@ -6300,6 +6563,396 @@ begin
   '  });',
   '  rtl.createClass(this, "ERangeError", this.TObject, function () {',
   '  });',
+  '});',
+  '']));
+end;
+
+procedure TTestOptimizations.TestWPO_InvalidCastConstructor_As;
+begin
+  AddModuleWithIntfImplSrc('sysutils.pp',
+    LinesToStr([
+    'type',
+    '  TObject = class',
+    '    constructor Create;',
+    '    constructor Make;',
+    '  end;',
+    '  EInvalidCast = class',
+    '  end;',
+    '  TBird = class',
+    '    procedure Fly;',
+    '  end;',
+    '']),
+    LinesToStr([
+    'constructor TObject.Create;',
+    'begin',
+    'end;',
+    'constructor TObject.Make;',
+    'begin',
+    'end;',
+    'procedure TBird.Fly;',
+    'begin',
+    'end;',
+    '']));
+  StartProgram(true);
+  Add([
+  'uses sysutils;',
+  'var',
+  '  o: TObject;',
+  '  b: TBird;',
+  'begin',
+  '  b:=o as TBird;',
+  '']);
+  ConvertProgram;
+  CheckUnit('sysutils.pp',
+  LinesToStr([
+  'rtl.module("sysutils", ["system"], function () {',
+  '  var $mod = this;',
+  '  rtl.createClass(this, "TObject", null, function () {',
+  '    this.$init = function () {',
+  '    };',
+  '    this.$final = function () {',
+  '    };',
+  '    this.Create = function () {',
+  '      return this;',
+  '    };',
+  '  });',
+  '  rtl.createClass(this, "EInvalidCast", this.TObject, function () {',
+  '  });',
+  '  rtl.createClass(this, "TBird", this.TObject, function () {',
+  '  });',
+  '});',
+  '']));
+end;
+
+procedure TTestOptimizations.TestWPO_InvalidCastConstructor_ObjectChecks;
+begin
+  AddModuleWithIntfImplSrc('sysutils.pp',
+    LinesToStr([
+    'type',
+    '  TObject = class',
+    '    constructor Create;',
+    '    constructor Make;',
+    '  end;',
+    '  EInvalidCast = class',
+    '  end;',
+    '  TBird = class',
+    '    procedure Fly;',
+    '  end;',
+    '']),
+    LinesToStr([
+    'constructor TObject.Create;',
+    'begin',
+    'end;',
+    'constructor TObject.Make;',
+    'begin',
+    'end;',
+    'procedure TBird.Fly;',
+    'begin',
+    'end;',
+    '']));
+  StartProgram(true);
+  Add([
+  'uses sysutils;',
+  '{$ObjectChecks on}',
+  'procedure DoIt(o: TObject);',
+  'var b: TBird;',
+  'begin',
+  '  b:=TBird(o);',
+  'end;',
+  '{$ObjectChecks off}',
+  'begin',
+  '  DoIt(nil);',
+  '']);
+  ConvertProgram;
+  CheckUnit('sysutils.pp',
+  LinesToStr([
+  'rtl.module("sysutils", ["system"], function () {',
+  '  var $mod = this;',
+  '  rtl.createClass(this, "TObject", null, function () {',
+  '    this.$init = function () {',
+  '    };',
+  '    this.$final = function () {',
+  '    };',
+  '    this.Create = function () {',
+  '      return this;',
+  '    };',
+  '  });',
+  '  rtl.createClass(this, "EInvalidCast", this.TObject, function () {',
+  '  });',
+  '  rtl.createClass(this, "TBird", this.TObject, function () {',
+  '  });',
+  '});',
+  '']));
+end;
+
+procedure TTestOptimizations.TestWPO_InvalidCastConstructor_Asm;
+begin
+  AddModuleWithIntfImplSrc('sysutils.pp',
+    LinesToStr([
+    'type',
+    '  TObject = class',
+    '    constructor Create;',
+    '    constructor Make;',
+    '  end;',
+    '  EInvalidCast = class',
+    '  end;',
+    '  TBird = class',
+    '    procedure Fly;',
+    '  end;',
+    '']),
+    LinesToStr([
+    'constructor TObject.Create;',
+    'begin',
+    'end;',
+    'constructor TObject.Make;',
+    'begin',
+    'end;',
+    'procedure TBird.Fly;',
+    'begin',
+    'end;',
+    '']));
+  StartProgram(true);
+  Add([
+  'uses sysutils;',
+  'var',
+  '  b: TBird;',
+  'begin',
+  '  if b=nil then ;',
+  '  asm',
+  '  rtl.raiseE("EInvalidCast");',
+  '  end;',
+  '']);
+  ConvertProgram;
+  CheckUnit('sysutils.pp',
+  LinesToStr([
+  'rtl.module("sysutils", ["system"], function () {',
+  '  var $mod = this;',
+  '  rtl.createClass(this, "TObject", null, function () {',
+  '    this.$init = function () {',
+  '    };',
+  '    this.$final = function () {',
+  '    };',
+  '    this.Create = function () {',
+  '      return this;',
+  '    };',
+  '  });',
+  '  rtl.createClass(this, "EInvalidCast", this.TObject, function () {',
+  '  });',
+  '  rtl.createClass(this, "TBird", this.TObject, function () {',
+  '  });',
+  '});',
+  '']));
+end;
+
+procedure TTestOptimizations.TestWPO_InvalidCastConstructor_NotUsed;
+begin
+  AddModuleWithIntfImplSrc('sysutils.pp',
+    LinesToStr([
+    'type',
+    '  TObject = class',
+    '    constructor Create;',
+    '    constructor Make;',
+    '  end;',
+    '  EInvalidCast = class',
+    '  end;',
+    '  TBird = class',
+    '    procedure Fly;',
+    '  end;',
+    '']),
+    LinesToStr([
+    'constructor TObject.Create;',
+    'begin',
+    'end;',
+    'constructor TObject.Make;',
+    'begin',
+    'end;',
+    'procedure TBird.Fly;',
+    'begin',
+    'end;',
+    '']));
+  StartProgram(true);
+  Add([
+  'uses sysutils;',
+  'var',
+  '  o: TObject;',
+  '  b: TBird;',
+  'begin',
+  '  b:=TBird(o);',
+  '']);
+  ConvertProgram;
+  CheckUnit('sysutils.pp',
+  LinesToStr([
+  'rtl.module("sysutils", ["system"], function () {',
+  '  var $mod = this;',
+  '  rtl.createClass(this, "TObject", null, function () {',
+  '    this.$init = function () {',
+  '    };',
+  '    this.$final = function () {',
+  '    };',
+  '  });',
+  '  rtl.createClass(this, "TBird", this.TObject, function () {',
+  '  });',
+  '});',
+  '']));
+end;
+
+procedure TTestOptimizations.TestWPO_IntOverflowConstructor;
+begin
+  AddModuleWithIntfImplSrc('sysutils.pp',
+    LinesToStr([
+    'type',
+    '  TObject = class',
+    '    constructor Create;',
+    '    constructor Make;',
+    '  end;',
+    '  EIntOverflow = class',
+    '  end;',
+    'procedure Run;',
+    '']),
+    LinesToStr([
+    'constructor TObject.Create;',
+    'begin',
+    'end;',
+    'constructor TObject.Make;',
+    'begin',
+    'end;',
+    'procedure Run;',
+    'begin',
+    'end;',
+    '']));
+  StartProgram(true);
+  Add([
+  'uses sysutils;',
+  '{$Q+}',
+  'function DoIt(a: longint): longint;',
+  'begin',
+  '  Result:=a+1;',
+  'end;',
+  '{$Q-}',
+  'begin',
+  '  DoIt(1);',
+  '  Run;',
+  '']);
+  ConvertProgram;
+  CheckUnit('sysutils.pp',
+  LinesToStr([
+  'rtl.module("sysutils", ["system"], function () {',
+  '  var $mod = this;',
+  '  rtl.createClass(this, "TObject", null, function () {',
+  '    this.$init = function () {',
+  '    };',
+  '    this.$final = function () {',
+  '    };',
+  '    this.Create = function () {',
+  '      return this;',
+  '    };',
+  '  });',
+  '  rtl.createClass(this, "EIntOverflow", this.TObject, function () {',
+  '  });',
+  '  this.Run = function () {',
+  '  };',
+  '});',
+  '']));
+end;
+
+procedure TTestOptimizations.TestWPO_IntOverflowConstructor_Section;
+begin
+  AddModuleWithIntfImplSrc('sysutils.pp',
+    LinesToStr([
+    'type',
+    '  TObject = class',
+    '    constructor Create;',
+    '    constructor Make;',
+    '  end;',
+    '  EIntOverflow = class',
+    '  end;',
+    'procedure Run;',
+    '']),
+    LinesToStr([
+    'constructor TObject.Create;',
+    'begin',
+    'end;',
+    'constructor TObject.Make;',
+    'begin',
+    'end;',
+    'procedure Run;',
+    'begin',
+    'end;',
+    '']));
+  StartProgram(true);
+  Add([
+  '{$Q+}',
+  'uses sysutils;',
+  'var i: longint;',
+  '{$Q-}',
+  'begin',
+  '  i:=i+1;',
+  '  Run;',
+  '']);
+  ConvertProgram;
+  CheckUnit('sysutils.pp',
+  LinesToStr([
+  'rtl.module("sysutils", ["system"], function () {',
+  '  var $mod = this;',
+  '  rtl.createClass(this, "TObject", null, function () {',
+  '    this.$init = function () {',
+  '    };',
+  '    this.$final = function () {',
+  '    };',
+  '    this.Create = function () {',
+  '      return this;',
+  '    };',
+  '  });',
+  '  rtl.createClass(this, "EIntOverflow", this.TObject, function () {',
+  '  });',
+  '  this.Run = function () {',
+  '  };',
+  '});',
+  '']));
+end;
+
+procedure TTestOptimizations.TestWPO_IntOverflowConstructor_NotUsed;
+begin
+  AddModuleWithIntfImplSrc('sysutils.pp',
+    LinesToStr([
+    'type',
+    '  TObject = class',
+    '    constructor Create;',
+    '    constructor Make;',
+    '  end;',
+    '  EIntOverflow = class',
+    '  end;',
+    'procedure Run;',
+    '']),
+    LinesToStr([
+    'constructor TObject.Create;',
+    'begin',
+    'end;',
+    'constructor TObject.Make;',
+    'begin',
+    'end;',
+    'procedure Run;',
+    'begin',
+    'end;',
+    '']));
+  StartProgram(true);
+  Add([
+  'uses sysutils;',
+  'function DoIt(a: longint): longint;',
+  'begin',
+  '  Result:=a+1;',
+  'end;',
+  'begin',
+  '  DoIt(1);',
+  '  Run;',
+  '']);
+  ConvertProgram;
+  CheckUnit('sysutils.pp',
+  LinesToStr([
+  'rtl.module("sysutils", ["system"], function () {',
+  '  var $mod = this;',
+  '  this.Run = function () {',
+  '  };',
   '});',
   '']));
 end;

@@ -247,6 +247,9 @@ type
     procedure TestPC_SpecializeClassSameUnit;
     procedure TestPC_Specialize_LocalTypeInUnit;
     procedure TestPC_Specialize_ClassForward;
+    procedure TestPC_Specialize_ForwardClassParam;
+    procedure TestPC_Specialize_ForwardClassParamTwice;
+    procedure TestPC_Specialize_ForwardClassParamAlias;
     procedure TestPC_InlineSpecialize_LocalTypeInUnit;
     procedure TestPC_Specialize_Array;
     procedure TestPC_Specialize_ProcType;
@@ -2738,9 +2741,14 @@ begin
   'function DoIt(a: longint): longint;',
   'implementation',
   'function DoIt(a: longint): longint;',
-  'var i, j: longint;',
+  'var i, j, k, l: longint;',
   'begin',
   '  i:=a;',
+  '  for k:=1 to a do',
+  '    begin',
+  '    l:=k;',
+  '    i:=i+l;',
+  '    end;',
   '  if i>1 then',
   '    j:=i;',
   '  Result:=j;',
@@ -3840,6 +3848,80 @@ begin
   '  b.a:=nil;',
   'end;',
   'begin',
+  '']);
+  WriteReadUnit;
+end;
+
+procedure TTestPrecompile.TestPC_Specialize_ForwardClassParam;
+begin
+  StartUnit(false);
+  Add([
+  '{$mode delphi}',
+  'interface',
+  'type',
+  '  TObject = class',
+  '  end;',
+  '  TBird<T> = class',
+  '    a: T;',
+  '  end;',
+  '  TAnt = class;',
+  '  TAntBird = TBird<TAnt>;',
+  '  TAnt = class',
+  '    b: TAntBird;',
+  '  end;',
+  'implementation',
+  '']);
+  WriteReadUnit;
+end;
+
+procedure TTestPrecompile.TestPC_Specialize_ForwardClassParamTwice;
+begin
+  StartUnit(false);
+  Add([
+  '{$mode delphi}',
+  'interface',
+  'type',
+  '  TObject = class',
+  '  end;',
+  '  TBird<T> = class',
+  '    a: T;',
+  '  end;',
+  '  TAnt = class;',
+  '  TAntBird = TBird<TAnt>;',
+  '  TAnt = class',
+  '    b: TAntBird;',
+  '  end;',
+  '  TLateBird = TBird<TAnt>;',
+  'var',
+  '  Ant: TAnt;',
+  '  Late: TLateBird;',
+  'implementation',
+  'begin',
+  '  Late.a:=Ant;',
+  '  Ant.b.a:=Ant;',
+  '']);
+  WriteReadUnit;
+end;
+
+procedure TTestPrecompile.TestPC_Specialize_ForwardClassParamAlias;
+begin
+  StartUnit(false);
+  Add([
+  '{$mode delphi}',
+  'interface',
+  'type',
+  '  TObject = class',
+  '  end;',
+  '  TBird<T> = class',
+  '    a: T;',
+  '  end;',
+  '  TAnt = class;',
+  '  TAntAlias = TAnt;',
+  '  TAntBird = TBird<TAntAlias>;',
+  '  TAnt = class',
+  '    b: TAntBird;',
+  '  end;',
+  'implementation',
   '']);
   WriteReadUnit;
 end;

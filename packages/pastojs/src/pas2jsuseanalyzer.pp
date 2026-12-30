@@ -20,6 +20,8 @@ Works:
 - Array of Const marks function System.VarRecs()
 - TPascalDescendantOfExt.Create marks class method NewInstance
 - Collects the identifiers in asm blocks and in the precompiled JS of procedures
+- Type and overflow checks mark class EInvalidCast and EIntOverflow in unit SysUtils
+  and their constructor Create
 
 }
 {$IFNDEF FPC_DOTTEDUNITS}
@@ -33,15 +35,29 @@ interface
 
 {$IFDEF FPC_DOTTEDUNITS}
 uses
-  System.Classes,
-  Pascal.UseAnalyzer, Pascal.Tree, Pascal.Resolver,
+  System.Classes, System.SysUtils,
+  Pascal.UseAnalyzer, Pascal.Tree, Pascal.Resolver, Pascal.Scanner,
   Pas2Js.Compiler.Transpiler;
 {$ELSE FPC_DOTTEDUNITS}
 uses
-  Classes,
-  PasUseAnalyzer, PasTree, PasResolver,
+  Classes, SysUtils,
+  PasUseAnalyzer, PasTree, PasResolver, PScanner,
   FPPas2Js;
 {$ENDIF FPC_DOTTEDUNITS}
+
+type
+  // exception classes of unit SysUtils, that rtl.raiseE uses by name
+  TPas2JSRaisedClass = (
+    prcInvalidCast,
+    prcIntOverflow
+    );
+  TPas2JSRaisedClasses = set of TPas2JSRaisedClass;
+
+const
+  Pas2JSRaisedClassNames: array[TPas2JSRaisedClass] of string = (
+    'EInvalidCast',
+    'EIntOverflow'
+    );
 
 type
 
@@ -51,11 +67,16 @@ type
   private
     FJSNames: TPasResHashList; // case sensitive identifiers found in JavaScript
     FExportedElements: TPasAnalyzerKeySet; // tree of TPasElement
+    FRaisedClasses: TPas2JSRaisedClasses; // classes that used code can raise
+    FSysUtils: TPasModule; // only set by whole program analysis
     procedure AddJSName(const aName: string);
   protected
     procedure AddJSNames(const JS: string); virtual;
     procedure AddPrecompiledNames(ImplJS: TPas2JSPrecompiledJS); virtual;
     procedure AddAsmNames(El: TPasImplAsmStatement); virtual;
+    procedure AddRaisedClass(aRaised: TPas2JSRaisedClass); virtual;
+    procedure AddRaisedClasses(const BoolSwitches: TBoolSwitches); virtual;
+    procedure UseRaisedClass(aRaised: TPas2JSRaisedClass); virtual;
     procedure CreateTree; override;
     function UseModule(aModule: TPasModule; Mode: TPAUseMode): boolean; override;
     procedure UseImplBlock(Block: TPasImplBlock; Mark: boolean); override;
@@ -77,8 +98,14 @@ implementation
 
 procedure TPas2JSAnalyzer.AddJSName(const aName: string);
 begin
-  if FJSNames.Find(aName)=nil then
-    FJSNames.Add(aName,Self);
+  if FJSNames.Find(aName)<>nil then exit;
+  FJSNames.Add(aName,Self);
+  case aName of
+  'EInvalidCast','as','asExt','intfAsClass','intfAsIntfT','asIntfT','checkMethodCall':
+    AddRaisedClass(prcInvalidCast);
+  'EIntOverflow','oc':
+    AddRaisedClass(prcIntOverflow);
+  end;
 end;
 
 procedure TPas2JSAnalyzer.AddJSNames(const JS: string);
@@ -115,9 +142,59 @@ begin
     AddJSNames(El.Tokens.Text);
 end;
 
+procedure TPas2JSAnalyzer.AddRaisedClass(aRaised: TPas2JSRaisedClass);
+begin
+  if aRaised in FRaisedClasses then exit;
+  Include(FRaisedClasses,aRaised);
+  if FSysUtils<>nil then
+    UseRaisedClass(aRaised);
+end;
+
+procedure TPas2JSAnalyzer.AddRaisedClasses(const BoolSwitches: TBoolSwitches);
+begin
+  if bsObjectChecks in BoolSwitches then
+    AddRaisedClass(prcInvalidCast);
+  if bsOverflowChecks in BoolSwitches then
+    AddRaisedClass(prcIntOverflow);
+end;
+
+procedure TPas2JSAnalyzer.UseRaisedClass(aRaised: TPas2JSRaisedClass);
+// mark the class in FSysUtils and the constructor, that rtl.raiseE uses by name
+var
+  Identifier: TPasIdentifier;
+  aClass: TPasClassType;
+  ClassScope: TPasClassScope;
+begin
+  if FSysUtils.InterfaceSection=nil then exit;
+  Identifier:=TPasSectionScope(FSysUtils.InterfaceSection.CustomData).FindLocalIdentifier(
+    Pas2JSRaisedClassNames[aRaised]);
+  if (Identifier=nil) or not (Identifier.Element is TPasClassType) then exit;
+  aClass:=TPasClassType(Identifier.Element);
+  if aClass.IsForward or (aClass.ObjKind<>okClass) then exit;
+  UseClassOrRecType(aClass,paumElement);
+  ClassScope:=aClass.CustomData as TPasClassScope;
+  while ClassScope<>nil do
+    begin
+    Identifier:=ClassScope.FindLocalIdentifier('Create');
+    while Identifier<>nil do
+      begin
+      if (Identifier.Element.ClassType=TPasConstructor)
+          and (TPasConstructor(Identifier.Element).ProcType.Args.Count=0) then
+        begin
+        UseProcedure(TPasConstructor(Identifier.Element));
+        exit;
+        end;
+      Identifier:=Identifier.NextSameIdentifier;
+      end;
+    ClassScope:=ClassScope.AncestorScope;
+    end;
+end;
+
 procedure TPas2JSAnalyzer.CreateTree;
 begin
   inherited CreateTree;
+  FRaisedClasses:=[];
+  FSysUtils:=nil;
   FJSNames.Free;
   FJSNames:=TPasResHashList.Create;
   FExportedElements.Free;
@@ -133,9 +210,31 @@ function TPas2JSAnalyzer.UseModule(aModule: TPasModule; Mode: TPAUseMode
       AddPrecompiledNames(TPas2JSInitialFinalizationScope(Block.CustomData).ImplJS);
   end;
 
+  procedure AddSection(Section: TPasSection);
+  begin
+    if (Section<>nil) and (Section.CustomData is TPasSectionScope) then
+      AddRaisedClasses(TPasSectionScope(Section.CustomData).BoolSwitches);
+  end;
+
+var
+  Raised: TPas2JSRaisedClass;
 begin
   Result:=inherited UseModule(aModule,Mode);
   if not Result then exit;
+  if (ScopeModule=nil) and (FSysUtils=nil)
+      and (SameText(aModule.Name,'sysutils') or SameText(aModule.Name,'system.sysutils')) then
+    begin
+    FSysUtils:=aModule;
+    for Raised in FRaisedClasses do
+      UseRaisedClass(Raised);
+    end;
+  AddRaisedClasses(TPasModuleScope(aModule.CustomData).BoolSwitches);
+  AddSection(aModule.InterfaceSection);
+  AddSection(aModule.ImplementationSection);
+  if aModule is TPasProgram then
+    AddSection(TPasProgram(aModule).ProgramSection)
+  else if aModule is TPasLibrary then
+    AddSection(TPasLibrary(aModule).LibrarySection);
   AddBlockNames(aModule.InitializationSection);
   AddBlockNames(aModule.FinalizationSection);
 end;
@@ -167,6 +266,7 @@ begin
   if Scope.ImplProc<>nil then
     Scope:=Scope.ImplProc.CustomData as TPas2JSProcedureScope;
   AddPrecompiledNames(Scope.ImplJS);
+  AddRaisedClasses(Scope.BoolSwitches);
 end;
 
 procedure TPas2JSAnalyzer.UseExportSymbol(El: TPasExportSymbol);
@@ -235,6 +335,8 @@ var
 begin
   if El=nil then exit;
   inherited UseExpr(El);
+  if (El.ClassType=TBinaryExpr) and (TBinaryExpr(El).OpCode=eopAs) then
+    AddRaisedClass(prcInvalidCast);
 
   Ref:=nil;
   if El.CustomData is TResolvedReference then
