@@ -1858,6 +1858,9 @@ end;
 
 procedure TTestValueSimple.TestTryCastUnicodeString;
 
+type
+  TString1 = String[1];
+
 var
   S: string;
   V, V2: TValue;
@@ -1865,6 +1868,14 @@ begin
   S := 'str';
   V := S;
   CheckTrue(V.TryCast(TypeInfo(UnicodeString), V2),'Cast OK');
+  V := TValue.{$ifdef fpc}specialize{$endif} From<AnsiChar>('c');
+  CheckEquals('c', V.{$ifdef fpc}specialize{$endif} AsType<UnicodeString>, 'AnsiChar to UnicodeString');
+  CheckEquals('c', V.{$ifdef fpc}specialize{$endif} AsType<ShortString>, 'AnsiChar to ShortString');
+  CheckTrue(V.TryCast(TypeInfo(TString1), V2), 'AnsiChar to String[1]');
+  CheckTrue(V2.TypeInfo = TypeInfo(TString1), 'type of the String[1]');
+  V := TValue.{$ifdef fpc}specialize{$endif} From<WideChar>(#$20AC);
+  CheckEquals(3, Length(V.{$ifdef fpc}specialize{$endif} AsType<UTF8String>), 'WideChar to UTF8String');
+  CheckEquals(1, Length(V.{$ifdef fpc}specialize{$endif} AsType<UnicodeString>), 'WideChar to UnicodeString');
 end;
 
 type

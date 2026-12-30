@@ -3334,6 +3334,9 @@ procedure TValue.CastCharToString(out aRes: Boolean; out ADest: TValue; aDestTyp
 var
   Tmp: AnsiChar;
   S : RawByteString;
+  SS : ShortString;
+  WS : WideString;
+  US : UnicodeString;
 
 begin
   Tmp:=AsAnsiChar;
@@ -3342,11 +3345,20 @@ begin
     tkChar:
       TValue.Make(NativeInt(Tmp), aDestType, aDest);
     tkString:
-      TValue.Make(@Tmp,System.TypeInfo(ShortString),aDest);
+      begin
+      SS:=Copy(ShortString(Tmp),1,GetTypeData(aDestType)^.MaxLength);
+      TValue.Make(@SS,aDestType,aDest);
+      end;
     tkWString:
-      TValue.Make(@Tmp,System.TypeInfo(WideString),aDest);
+      begin
+      WS:=Tmp;
+      TValue.Make(@WS,System.TypeInfo(WideString),aDest);
+      end;
     tkUString:
-      TValue.Make(@Tmp,System.TypeInfo(UnicodeString),aDest);
+      begin
+      US:=Tmp;
+      TValue.Make(@US,System.TypeInfo(UnicodeString),aDest);
+      end;
     tkAString:
       begin
       SetString(S, PAnsiChar(@Tmp), 1);
@@ -3365,7 +3377,7 @@ var
   RS: RawByteString;
   SS : ShortString;
   WS : WideString;
-  US : WideString;
+  US : UnicodeString;
 
 begin
   Tmp:=AsWideChar;
@@ -3374,8 +3386,8 @@ begin
     tkWChar: TValue.Make(NativeInt(Tmp), aDestType, aDest);
     tkString:
       begin
-      SS:=Tmp;
-      TValue.Make(@SS,System.TypeInfo(ShortString),aDest);
+      SS:=Copy(ShortString(Tmp),1,GetTypeData(aDestType)^.MaxLength);
+      TValue.Make(@SS,aDestType,aDest);
       end;
     tkWString:
       begin
@@ -3389,7 +3401,7 @@ begin
       end;
     tkAString:
       begin
-      SetString(RS,PAnsiChar(@Tmp),1);
+      RS:=UTF8Encode(UnicodeString(Tmp));
       SetCodePage(RS,GetTypeData(aDestType)^.CodePage);
       TValue.Make(@RS,aDestType,aDest);
       end;
