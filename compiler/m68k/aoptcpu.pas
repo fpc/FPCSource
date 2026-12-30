@@ -37,6 +37,8 @@ unit aoptcpu;
 
     Type
       TCpuAsmOptimizer = class(TAsmOptimizer)
+        class function IsOperAddressIndirectWithReg(const oper: TOper; reg: tregister): boolean;
+
         function RegLoadedWithNewValue(reg: tregister; hp: tai): boolean; override;
         function PeepHoleOptPass1Cpu(var p: tai): boolean; override;
 
@@ -120,6 +122,16 @@ unit aoptcpu;
                  exit;
                end;
           end;
+      end;
+
+    class function TCpuAsmOptimizer.IsOperAddressIndirectWithReg(const oper: TOper; reg: tregister): boolean;
+      begin
+        result:=(oper.typ = top_ref) and
+                (not assigned(oper.ref^.symbol)) and
+                (oper.ref^.index = NR_NO) and
+                (oper.ref^.direction = dir_none) and
+                isaddressregister(oper.ref^.base) and
+                (SuperRegistersEqual(oper.ref^.base,reg));
       end;
 
     function TCpuAsmOptimizer.MaybeRealConstOperSimplify(var p: tai): boolean;
@@ -342,6 +354,36 @@ unit aoptcpu;
               end;
             end;
           exit;
+        end;
+
+      if GetNextInstruction(p,next) and
+         (next.typ = ait_instruction) and
+         (taicpu(next).opcode = A_ADDQ) and
+         (taicpu(next).oper[1]^.typ = top_reg) and
+         isaddressregister(taicpu(next).oper[1]^.reg) and
+         (taicpu(next).oper[0]^.typ = top_const) and
+         (((taicpu(next).oper[0]^.val = 1) and (taicpu(p).opsize = S_B)) or
+          ((taicpu(next).oper[0]^.val = 2) and (taicpu(p).opsize = S_W)) or
+          ((taicpu(next).oper[0]^.val = 4) and (taicpu(p).opsize = S_L))) then
+        begin
+          if IsOperAddressIndirectWithReg(taicpu(p).oper[0]^,taicpu(next).oper[1]^.reg) then
+            begin
+              DebugMsg('Optimizer: ADDQ folded into post-increment of address indirect #1',p);
+              taicpu(p).oper[0]^.ref^.direction := dir_inc;
+              UpdateUsedRegs(p);
+              RemoveInstruction(next);
+              result:=true;
+            end;
+          if not result and IsOperAddressIndirectWithReg(taicpu(p).oper[1]^,taicpu(next).oper[1]^.reg) then
+            begin
+              DebugMsg('Optimizer: ADDQ folded into post-increment of address indirect #2',p);
+              taicpu(p).oper[1]^.ref^.direction := dir_inc;
+              UpdateUsedRegs(p);
+              RemoveInstruction(next);
+              result:=true;
+            end;
+          if result then
+            exit;
         end;
 
       if GetNextInstruction(p,next) and
