@@ -11881,6 +11881,7 @@ begin
   '  a: longint;',
   '  s: string;',
   '  arr: array of longint;',
+  '  arr2: array[1..3,1..3] of longint;',
   'begin',
   '  Inc(a,{#b1}b);',
   '  Dec(a,{#b2}b);',
@@ -11889,6 +11890,9 @@ begin
   '  Insert({#b5}b,arr,{#b6}b);',
   '  Delete(arr,{#b7}b,{#b8}b);',
   '  a:=length({#b9}GetStr);',
+  '  a:=arr[{#b10}b];',
+  '  arr[{#b11}b+1]:=a;',
+  '  a:=arr2[{#b12}b,{#b13}b];',
   '']);
   ParseProgram;
   aMarker:=FirstSrcMarker;

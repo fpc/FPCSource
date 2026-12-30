@@ -510,7 +510,10 @@ var
       RaiseMsg(20170216152415,nWrongNumberOfParametersForArray,sWrongNumberOfParametersForArray,
         [],Params);
     Param:=Params.Params[ArgNo];
-    ComputeElement(Param,ParamResolved,[]);
+    if RaiseOnError then
+      ComputeElement(Param,ParamResolved,[rcSetReferenceFlags])
+    else
+      ComputeElement(Param,ParamResolved,[]);
     inc(ArgNo);
   end;
 

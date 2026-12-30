@@ -529,6 +529,7 @@ type
     Procedure TestArray_StaticInFunction;
     Procedure TestArray_StaticTypeCast;
     Procedure TestArray_StaticExit;
+    Procedure TestArray_IndexImplicitCall;
     Procedure TestArray_StaticMultiDimEqualNotImplemented;
     Procedure TestArrayOfRecord;
     Procedure TestArray_StaticRecord;
@@ -12780,6 +12781,91 @@ begin
     '};',
     '']),
     LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestArray_IndexImplicitCall;
+begin
+  StartProgram(false);
+  Add([
+  'type',
+  '  TEnum = (red,blue);',
+  '  TFunc = function: longint;',
+  '  TObject = class',
+  '    Arr: array of longint;',
+  '    function GetIndex: longint;',
+  '    procedure Run;',
+  '  end;',
+  'var',
+  '  Dyn: array of longint;',
+  '  Stat: array[1..3] of longint;',
+  '  Matrix: array of array of longint;',
+  '  Enums: array[TEnum] of longint;',
+  '  Func: TFunc;',
+  'function GetInt: longint;',
+  'begin',
+  'end;',
+  'function GetEnum: TEnum;',
+  'begin',
+  'end;',
+  'function TObject.GetIndex: longint;',
+  'begin',
+  'end;',
+  'procedure TObject.Run;',
+  'begin',
+  '  Arr[GetIndex]:=Arr[Self.GetIndex];',
+  'end;',
+  'begin',
+  '  Dyn[GetInt]:=Dyn[GetInt+1];',
+  '  Stat[GetInt]:=Stat[-GetInt];',
+  '  Matrix[GetInt,GetInt]:=Matrix[GetInt][GetInt];',
+  '  Enums[GetEnum]:=Dyn[Dyn[GetInt]];',
+  '  Dyn[Func]:=Dyn[GetInt()];',
+  '']);
+  ConvertProgram;
+  CheckSource('TestArray_IndexImplicitCall',
+    LinesToStr([
+    'this.TEnum = {',
+    '  "0": "red",',
+    '  red: 0,',
+    '  "1": "blue",',
+    '  blue: 1',
+    '};',
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '    this.Arr = [];',
+    '  };',
+    '  this.$final = function () {',
+    '    this.Arr = undefined;',
+    '  };',
+    '  this.GetIndex = function () {',
+    '    var Result = 0;',
+    '    return Result;',
+    '  };',
+    '  this.Run = function () {',
+    '    this.Arr[this.GetIndex()] = this.Arr[this.GetIndex()];',
+    '  };',
+    '});',
+    'this.Dyn = [];',
+    'this.Stat = rtl.arraySetLength(null, 0, 3);',
+    'this.Matrix = [];',
+    'this.Enums = rtl.arraySetLength(null, 0, 2);',
+    'this.Func = null;',
+    'this.GetInt = function () {',
+    '  var Result = 0;',
+    '  return Result;',
+    '};',
+    'this.GetEnum = function () {',
+    '  var Result = 0;',
+    '  return Result;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Dyn[$mod.GetInt()] = $mod.Dyn[$mod.GetInt() + 1];',
+    '$mod.Stat[$mod.GetInt() - 1] = $mod.Stat[-$mod.GetInt() - 1];',
+    '$mod.Matrix[$mod.GetInt()][$mod.GetInt()] = $mod.Matrix[$mod.GetInt()][$mod.GetInt()];',
+    '$mod.Enums[$mod.GetEnum()] = $mod.Dyn[$mod.Dyn[$mod.GetInt()]];',
+    '$mod.Dyn[$mod.Func()] = $mod.Dyn[$mod.GetInt()];',
     '']));
 end;
 
