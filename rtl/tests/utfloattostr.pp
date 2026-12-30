@@ -2,6 +2,7 @@ unit utfloattostr;
 
 {$mode objfpc}
 {$h+}
+{$optimization nofastmath}
 interface
 
 { Test for FloatToStr and CurrToStr functions. }

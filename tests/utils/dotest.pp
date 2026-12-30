@@ -79,6 +79,7 @@ var
   to avoid need to call lowercase again and again ... }
   CompilerCPU,
   CompilerTarget,
+  CompilerSubTarget,
   CompilerVersion,
   DefaultCompilerCPU,
   DefaultCompilerTarget,
@@ -568,6 +569,8 @@ begin
     CompilerFullTarget:=CompilerTarget
   else
     CompilerFullTarget:=CompilerCPU+'-'+CompilerTarget;
+  if (CompilerSubTarget<>'') and not UseOSOnly then
+    CompilerFullTarget:=CompilerFullTarget+'-'+CompilerSubTarget;
 end;
 
 { Set the three constants above according to
@@ -1579,6 +1582,8 @@ begin
       { Add -Ssource_file_name for dosbox_wrapper }
       if pos('dosbox_wrapper',EmulatorName)>0 then
         s:=s+' -S'+PPFile[current];
+      if Config.Args<>'' then
+        s:=s+' '+Config.Args;
       execres:=ExecuteEmulated(EmulatorName,EmulatorOpts+' '+s,FullExeLogFile,StartTicks,EndTicks);
       {$I-}
        ChDir(OldDir);
@@ -1636,6 +1641,8 @@ begin
         execcmd:=execcmd+' ./'+SplitFileName(TestRemoteExe)
       else
         execcmd:=execcmd+' '+TestRemoteExe;
+      if Config.Args<>'' then
+        execcmd:=execcmd+' '+Config.Args;
       execcmd:=execcmd+' ; echo TestExitCode: $?';
       if (deAfter in DelExecutable) and
          not Config.NeededAfter then
@@ -1693,9 +1700,9 @@ begin
       { don't redirect interactive and graph programs }
       StartTicks:=GetMicroSTicks;
       if Config.IsInteractive or Config.UsesGraph then
-        execres:=ExecuteRedir(CurrDir+SplitFileName(TestExe),'','','','')
+        execres:=ExecuteRedir(CurrDir+SplitFileName(TestExe),Config.Args,'','','')
       else
-        execres:=ExecuteRedir(CurrDir+SplitFileName(TestExe),'','',FullExeLogFile,'stdout');
+        execres:=ExecuteRedir(CurrDir+SplitFileName(TestExe),Config.Args,'',FullExeLogFile,'stdout');
       EndTicks:=GetMicroSTicks;
       {$I-}
        ChDir(OldDir);
@@ -1832,6 +1839,7 @@ procedure getargs;
     writeln('  -R<remote>          run the tests remotely with the given rsh/ssh address');
     writeln('  -S                  use ssh instead of rsh');
     writeln('  -T[cpu-]<os>        run tests for target cpu and os');
+    writeln('  -T<cpu>-<os>-<sub>  run tests for target cpu and os, with the units of the given sub-target');
     writeln('  -U<remotepara>');
     writeln('                      pass additional parameter to remote program. Multiple -U can be used');
     writeln('  -V                  be verbose');
@@ -1933,6 +1941,12 @@ procedure getargs;
            begin
              CompilerCPU:=Copy(Para,1,j-1);
              CompilerTarget:=Copy(Para,j+1,length(para));
+             j:=Pos('-',CompilerTarget);
+             if j>0 then
+               begin
+                 CompilerSubTarget:=Copy(CompilerTarget,j+1,length(CompilerTarget));
+                 CompilerTarget:=Copy(CompilerTarget,1,j-1);
+               end;
            end
          else
            CompilerTarget:=Para
@@ -2091,6 +2105,9 @@ begin
         TestOutputDir:=OutputDir;
       if UniqueSuffix<>'' then
         LogSuffix:=UniqueSuffix
+      else if SplitBasePath(PPDir)='root' then
+        { the makefile handles the parallel directories as part of the test directory }
+        LogSuffix:='testlog'
       else
         LogSuffix:=SplitBasePath(PPDir)+'log';
       ResLogFile:=OutputFileName('log',LogSuffix);

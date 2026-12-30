@@ -1,3 +1,5 @@
+{ %ARGS=-f }
+{ %OPT=-gh }
 { Runs all RTL unit tests. }
 program testrtl;
 

@@ -400,6 +400,7 @@ function GetConfig(const logprefix,fn:string;out aConfig:TConfig):boolean;
       'NEEDEDAFTER': aConfig.NeededAfter:=true;
       'TIMEOUT': aConfig.Timeout:=StrToIntDef(aValue,0);
       'FILES': aConfig.Files:=aValue;
+      'ARGS': aConfig.Args:=aValue;
       'WPOPARAS': aConfig.wpoparas:=aValue;
       'WPOPASSES': aConfig.wpopasses:=StrToIntDef(aValue,0);
       'DELFILES': aConfig.DelFiles:=aValue;

@@ -249,5 +249,7 @@ end;
 
 begin
   SysutilsTest('SwitchToMultiThread',@TestSwitchToMultiThread);
+{$IF NOT DEFINED(GO32V2) and NOT DEFINED(MSDOS) and NOT DEFINED(WASIP1)}
   SysutilsTest('trwsync',@trwsync);
+{$ENDIF}
 end.

@@ -247,6 +247,8 @@ Type
     { %SCANMESSAGES: not stored in the database yet }
     ScanMsgs      : TLongintArray;
     MsgMarkers    : array of TMsgMarker;
+    { %ARGS: not stored in the database yet }
+    Args          : string;
     Property NeedCPU : String Read CPU Write CPU;
     Property MinVersion : String Read Version Write Version;
     Property UsesGraph : boolean read Graph Write Graph;

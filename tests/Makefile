@@ -2544,7 +2544,16 @@ endif
 ifndef TEST_FPC_FULLVERSION
 TEST_FPC_FULLVERSION:=$(word 7,$(TEST_FPC_COMPILERINFO))
 endif
+ifdef TEST_UNICODERTL
+TEST_FULL_TARGET=$(TEST_CPU_TARGET)-$(TEST_OS_TARGET)-unicodertl
+override TEST_OPT+=-dUNICODERTL -Municodestrings
+TSTUNITSGOAL=rtl
+TSTUNITSOPT=SUB_TARGET=unicodertl FPC_DOTTEDUNITS=1
+else
 TEST_FULL_TARGET=$(TEST_CPU_TARGET)-$(TEST_OS_TARGET)
+TSTUNITSGOAL=
+TSTUNITSOPT=
+endif
 ifneq ($(findstring $(OS_SOURCE),$(LIMIT83fs)),)
 TEST_TARGETSUFFIX=$(TEST_OS_TARGET)
 else
@@ -2591,6 +2600,11 @@ inWinDOS=1
 inDOS=1
 SINGLEDOTESTRUNS=1
 endif
+ifdef TEST_UNICODERTL
+ifdef SINGLEDOTESTRUNS
+$(error TEST_UNICODERTL cannot be combined with SINGLEDOTESTRUNS)
+endif
+endif
 ifndef FAILLIST
 export FAILLIST:=$(TEST_OUTPUTDIR)/faillist
 endif
@@ -2611,7 +2625,7 @@ endif
 LOGFILES=$(TEST_LOG) $(TEST_LONGLOG) $(TEST_FAILLIST) $(TEST_SEPLOG)
 LOGEXT=.testlog .tbslog .tbflog .webtbslog .webtbflog
 TESTUNITDIRS=system dos crt objects strings sysutils math sharemem strutils matrix lineinfo ucomplex fpwidestring cpu fmtbcd windows classes character dateutil fpcunit softfpu variants sortbase sortalgs linux unixutil types nullable convutils fgl
-TESTDIRECTDIRS=
+TESTDIRECTDIRS=../rtl/tests
 TESTSUBDIRS=cg cg/variants cg/cdecl cpu8/avr cpu16 cpu16/i8086 library opt wasm $(addprefix units/,$(TESTUNITDIRS))
 TESTPACKAGESDIRS=cocoaint fcl-base fcl-xml rtl-extra rtl-unicode univint webtbs win-base unzip zlib
 TESTPACKAGESUBDIRS=$(addprefix packages/,$(TESTPACKAGESDIRS))
@@ -2626,7 +2640,11 @@ endif
 ifndef CHUNKSIZE
 export CHUNKSIZE:=15
 endif
+ifdef TEST_UNICODERTL
+TESTDIRS:=../rtl/tests
+else
 TESTDIRS:=test $(addprefix test/,$(TESTSUBDIRS)) $(TESTDIRECTDIRS)
+endif
 .PHONY: utils tstunits copyfiles testprep
 $(TEST_OUTPUTDIR):
 	$(MKDIRTREE) $(TEST_OUTPUTDIR)
@@ -2654,9 +2672,9 @@ CREATELST=./createlst$(SRCEXEEXT)
 endif
 tstunits:
 ifdef inOS2
-	$(MAKE) -C tstunits FPC_VERSION= FPC=$(TEST_FPC) NATIVE_FPC=$(FPC) CPU_TARGET=$(TEST_CPU_TARGET) OS_TARGET=$(TEST_OS_TARGET) SUBARCH=$(TEST_SUBARCH) "OPT=$(TEST_OPT)" CCOMPILER=$(TEST_CCOMPILER) BINUTILSPREFIX=$(TEST_BINUTILSPREFIX)
+	$(MAKE) -C tstunits $(TSTUNITSGOAL) $(TSTUNITSOPT) FPC_VERSION= FPC=$(TEST_FPC) NATIVE_FPC=$(FPC) CPU_TARGET=$(TEST_CPU_TARGET) OS_TARGET=$(TEST_OS_TARGET) SUBARCH=$(TEST_SUBARCH) "OPT=$(TEST_OPT)" CCOMPILER=$(TEST_CCOMPILER) BINUTILSPREFIX=$(TEST_BINUTILSPREFIX)
 else
-	$(MAKE) -C tstunits FPC_VERSION= FPC=$(TEST_FPC) NATIVE_FPC=$(FPC) CPU_TARGET=$(TEST_CPU_TARGET) OS_TARGET=$(TEST_OS_TARGET) SUBARCH=$(TEST_SUBARCH) 'OPT=$(TEST_OPT)' CCOMPILER=$(TEST_CCOMPILER) BINUTILSPREFIX=$(TEST_BINUTILSPREFIX)
+	$(MAKE) -C tstunits $(TSTUNITSGOAL) $(TSTUNITSOPT) FPC_VERSION= FPC=$(TEST_FPC) NATIVE_FPC=$(FPC) CPU_TARGET=$(TEST_CPU_TARGET) OS_TARGET=$(TEST_OS_TARGET) SUBARCH=$(TEST_SUBARCH) 'OPT=$(TEST_OPT)' CCOMPILER=$(TEST_CCOMPILER) BINUTILSPREFIX=$(TEST_BINUTILSPREFIX)
 endif
 .PHONY: create_c_objects delete_c_objects copyfiles test_c_objects
 C_SOURCE_DIR=test/cg/obj
@@ -2773,6 +2791,9 @@ endif
 ifdef TEST_OPT
 override DOTESTOPT+=$(addprefix -Y, $(TEST_OPT))
 endif
+ifdef TEST_UNICODERTL
+override DOTESTOPT+=-Y-dFPC_DOTTEDUNITS
+endif
 ifdef TEST_REMOTEPW
 override DOTESTOPT+=-U-pw -U$(TEST_REMOTEPW)
 endif
@@ -2888,6 +2909,7 @@ $(MAKEINC): $(GPARMAKE) $(CREATELST)
 	$(Q)$(MAKE) $(TEST_OUTPUTDIR)
 	$(Q)$(CREATELST) filelisttest.lst $(TESTDIRS)
 	$(Q)$(GPARMAKE) $(GPARMAKE_OPT) $(MAKEINC) test 1 $(CHUNKSIZE) @filelisttest.lst
+ifndef TEST_UNICODERTL
 	$(Q)$(CREATELST) filelisttbs.lst tbs
 	$(Q)$(GPARMAKE) -a $(GPARMAKE_OPT) $(MAKEINC) tbs 10000 $(CHUNKSIZE) @filelisttbs.lst
 	$(Q)$(CREATELST) filelisttbf.lst tbf
@@ -2896,6 +2918,7 @@ $(MAKEINC): $(GPARMAKE) $(CREATELST)
 	$(Q)$(GPARMAKE) -a $(GPARMAKE_OPT) $(MAKEINC) webtbs 20000 $(CHUNKSIZE) @filelistwebtbs.lst
 	$(Q)$(CREATELST) filelistwebtbf.lst webtbf
 	$(Q)$(GPARMAKE) -a $(GPARMAKE_OPT) $(MAKEINC) webtbf 30000 $(CHUNKSIZE) @filelistwebtbf.lst
+endif
 ifeq (,$(findstring clean,$(firstword $(MAKECMDGOALS))))
 ifneq (,$(findstring all,$(MAKECMDGOALS)))
 ifneq (,$(wildcard $(MAKEINC)))
@@ -2914,7 +2937,7 @@ clean_test:
 	-$(DEL) core gmon.out testprep-stamp.$(TEST_FULL_TARGET) dotgz$(SRCBATCHEXT)
 clean: clean_sources fpc_clean
 	$(MAKE) clean_test CPU_TARGET=$(TEST_CPU_TARGET) OS_TARGET=$(TEST_OS_TARGET) SUBARCH=$(TEST_SUBARCH)
-	$(MAKE) -C tstunits clean CPU_TARGET=$(TEST_CPU_TARGET) OS_TARGET=$(TEST_OS_TARGET) SUBARCH=$(TEST_SUBARCH)
+	$(MAKE) -C tstunits clean $(TSTUNITSOPT) CPU_TARGET=$(TEST_CPU_TARGET) OS_TARGET=$(TEST_OS_TARGET) SUBARCH=$(TEST_SUBARCH)
 	-$(DEL) filelisttest.lst filelisttbs.lst filelisttbf.lst filelistwebtbs.lst filelistwebtbf.lst
 distclean: clean fpc_distclean
 	$(DELTREE) output

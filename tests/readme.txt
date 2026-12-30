@@ -34,6 +34,18 @@ that can be compiled and run in parallel. E.g.
 Make sure to clean the test suite between two runs for the same platform.
 
 
+Testing the unicode RTL
+-----------------------
+
+  make full TEST_FPC=path_to_your_compiler TEST_UNICODERTL=1
+
+builds the RTL with unicode strings and dotted unit names, and runs the tests in
+../rtl/tests with it. The units and the results are stored in the directory
+<cpu>-<os>-unicodertl, next to those of the normal RTL. The other tests do not
+support dotted unit names and are not run. Use TEST_UNICODERTL=1 also for the
+"digest" and "clean" targets.
+
+
 Directories
 -----------
 webtbs...........Tests for web-bug-database bugs (should compile/run)
@@ -48,6 +60,8 @@ tbs..............Tests for other bugs, added by the fpc core team
                    (success in compilation) Digits in filename is a serial no
 tbf..............Tests for other bugs, added by the fpc core team
                    (fail compile) Digits in filename is a serial no
+../rtl/tests.....Unit tests for the RTL, based on punit. The test units (ut*.pp)
+                   are combined in the program testrtl
 units............Helper units for doing the tests
 utils............Utilities for processing tests
 
@@ -97,6 +111,7 @@ RECOMPILE..........After compiling a test, recompile the test for a second
 		   during the second compilation.
 NORUN..............Do not execute test, only compile it
 INTERACTIVE........Do not execute test, as it requires user intervention
+ARGS...............Command line arguments for the execution of the test
 NOTE...............Output note when compiling/executing test
 NEEDLIBRARY........Adds -rpath to the linker for unix. This is needed to
                    test runtime library tests. The library needs the -FE.
