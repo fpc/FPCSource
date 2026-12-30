@@ -207,6 +207,15 @@ procedure SysInitFPU;
   end;
 
 
+{ initializes the softfloat state of a thread that was not started by the RTL and leaves its FPU settings alone }
+{$define FPC_SYSTEM_HAS_SYSINITFOREIGNFPU}
+procedure SysInitForeignFPU;
+  begin
+    setfpustate(getfpcr);
+    softfloat_exception_flags:=[];
+  end;
+
+
 {$define FPC_SYSTEM_HAS_SYSRESETFPU}
 Procedure SysResetFPU;{$ifdef SYSTEMINLINE}inline;{$endif}
 begin

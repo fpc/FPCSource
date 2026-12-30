@@ -2488,6 +2488,15 @@ begin
 end;
 
 {$endif FPC_SYSTEM_HAS_SYSINITFPU}
+
+{$ifndef FPC_SYSTEM_HAS_SYSINITFOREIGNFPU}
+{ initializes the softfloat state of a thread that was not started by the RTL and leaves its FPU settings alone }
+procedure SysInitForeignFPU;{$ifdef SYSTEMINLINE}inline;{$endif}
+  begin
+    softfloat_exception_mask:=[float_flag_underflow,float_flag_inexact,float_flag_denormal];
+    softfloat_exception_flags:=[];
+  end;
+{$endif FPC_SYSTEM_HAS_SYSINITFOREIGNFPU}
 {$endif}
 
 {$ifndef FPC_SYSTEM_HAS_FPC_CPUINIT}

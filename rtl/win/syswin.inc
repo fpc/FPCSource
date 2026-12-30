@@ -450,7 +450,7 @@ function Dll_entry{$ifdef FPC_HAS_INDIRECT_ENTRY_INFORMATION}(constref info : TE
 
            { NS : no idea what is correct to pass here - pass dummy value for now }
            { passing a dummy is ok, the correct value is read from the coff header of SysInstance (FK) }
-           InitThread($1000000); { Assume everything is idempotent there, as the thread could have been created with BeginThread... }
+           InitThread($1000000,true); { Assume everything is idempotent there, as the thread could have been created with BeginThread... }
 
            if assigned(Dll_Thread_Attach_Hook) then
              Dll_Thread_Attach_Hook(DllParam);

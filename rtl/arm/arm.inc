@@ -319,6 +319,15 @@ begin
   setfpscr(getfpscr and not(FPSCR_EXCEPTIONS));
 end;
 
+
+{ initializes the softfloat state of a thread that was not started by the RTL and leaves its FPU settings alone }
+{$define FPC_SYSTEM_HAS_SYSINITFOREIGNFPU}
+procedure SysInitForeignFPU;
+begin
+  setfpustate(getfpscr);
+  softfloat_exception_flags:=[];
+end;
+
 {$endif defined(FPUARM_HAS_VFP_EXTENSION)}
 {$endif not(defined(wince)) and not(defined(gba)) and not(defined(nds)) and not(defined(FPUSOFT)) and not(defined(FPULIBGCC))}
 

@@ -126,7 +126,8 @@ Function SetThreadManager(Const NewTM : TThreadManager) : Boolean;
   heap
 }
 procedure InitThreadVars(RelocProc : TRelocateThreadVarHandler);
-procedure InitThread(stklen:SizeUInt);
+{ foreign: the thread was not started by the RTL }
+procedure InitThread(stklen:SizeUInt;foreign:boolean=false);
 procedure DoneThread;
 
 {*****************************************************************************

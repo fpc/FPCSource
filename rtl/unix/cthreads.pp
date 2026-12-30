@@ -386,7 +386,7 @@ Type  PINTRTLEvent = ^TINTRTLEvent;
         { stack checking does not know the stack size of a thread the RTL did
           not start, so pretend it is really large to prevent spurious stack
           overflow errors }
-        InitThread(1000000000);
+        InitThread(1000000000,true);
 {$ifdef has_stack_walk_top}
         if IsLibrary then
           SetStackWalkTop;

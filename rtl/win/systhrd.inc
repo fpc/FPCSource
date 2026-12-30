@@ -335,7 +335,7 @@ function WinTryEnterCriticalSection(var cs : TRTLCriticalSection):longint;
           begin
             SysAllocateThreadVars;
             dataindex:=TlsGetValue(tlskey^);
-            InitThread($1000000);
+            InitThread($1000000,true);
           end;
         SetLastError(errorsave);
         Result:=DataIndex+Offset;
@@ -405,7 +405,16 @@ function WinTryEnterCriticalSection(var cs : TRTLCriticalSection):longint;
 {$endif win32}
               SetThreadStackGuaranteeTo(StackMargin);
 {$endif wince}
-          end;
+          end
+{$ifndef FPUNONE}
+        else if IsLibrary then
+          begin
+            { DllMain takes every thread for one of the host program }
+            SysInitFPU;
+            SysResetFPU;
+          end
+{$endif FPUNONE}
+        ;
 
         dispose(pthreadinfo(param));
 

@@ -32,12 +32,20 @@ Var
                            Threadvar initialization
 *****************************************************************************}
 
-    procedure InitThread(stklen:SizeUInt);
+    procedure InitThread(stklen:SizeUInt;foreign:boolean=false);
       begin
 {$ifndef FPUNONE}
-        SysInitFPU;
-        { the call to SysResetFPU should not be needed here, but SysInitFPU is not properly implemented for all CPUs yet }
-        SysResetFPU;
+{$ifdef FPC_HAS_FEATURE_DYNLIBS}
+        { don't let libraries influence the FPU settings of the threads of the host program }
+        if foreign and IsLibrary then
+          SysInitForeignFPU
+        else
+{$endif FPC_HAS_FEATURE_DYNLIBS}
+          begin
+            SysInitFPU;
+            { the call to SysResetFPU should not be needed here, but SysInitFPU is not properly implemented for all CPUs yet }
+            SysResetFPU;
+          end;
 {$endif}
 {$ifndef HAS_MEMORYMANAGER}
         { initialize this thread's heap }
