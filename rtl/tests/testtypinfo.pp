@@ -1,4 +1,4 @@
-{ %ARGS=-f }
+{ %PUNIT }
 { Runs the unit tests of TypInfo. }
 program testtypinfo;
 

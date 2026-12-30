@@ -1,4 +1,4 @@
-{ %ARGS=-f }
+{ %PUNIT }
 { %OPT=-gh }
 { Runs the unit tests of SysUtils. }
 program testsysutils;

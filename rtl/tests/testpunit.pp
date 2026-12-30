@@ -1,4 +1,4 @@
-{ %ARGS=-f }
+{ %PUNIT }
 { Tests of punit.
   Each test starts this program again with --scenario=name, and checks the
   exit code and the output of that run. }
