@@ -308,7 +308,8 @@ const
     'CombineVars',
     'SkipArrayClone',
     'OmitConstants',
-    'InitVars'
+    'InitVars',
+    'CompoundAssign'
     );
 
   PCUDefaultTargetPlatform = PlatformBrowser;

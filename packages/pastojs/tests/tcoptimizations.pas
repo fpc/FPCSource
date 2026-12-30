@@ -162,6 +162,12 @@ type
     procedure TestOptInitVars_BlockAnonymous;
     procedure TestOptInitVars_ForLoopCombineVars;
     procedure TestOptInitVars_Off;
+    procedure TestOptCompoundAssign;
+    procedure TestOptCompoundAssign_Paths;
+    procedure TestOptCompoundAssign_Keep;
+    procedure TestOptCompoundAssign_ExternalClass;
+    procedure TestOptCompoundAssign_RangeCheck;
+    procedure TestOptCompoundAssign_Off;
 
     // Whole Program Optimization - omit not used elements
     procedure TestWPO_OmitLocalVar;
@@ -5832,6 +5838,330 @@ begin
     '']),
     LinesToStr([
     '$mod.DoIt(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptCompoundAssign;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSCompoundAssign}',
+  '',
+  'type',
+  '  TInts = array of longint;',
+  'procedure Run(Arr: TInts; i: longint; d: double; c: currency; s: string);',
+  'begin',
+  '  Arr[i]:=Arr[i]*2;',
+  '  Arr[i]:=Arr[i]+i;',
+  '  Arr[i]:=Arr[i]-(i-1);',
+  '  Arr[i]:=Arr[i] mod 3;',
+  '  Arr[i]:=Arr[i] and 7;',
+  '  Arr[i]:=Arr[i] or 7;',
+  '  Arr[i]:=Arr[i] xor 7;',
+  '  Arr[i]:=Arr[i] shl 1;',
+  '  Arr[i]:=Arr[i] shr 1;',
+  '  Arr[i]:=3*Arr[i];',
+  '  Arr[i]:=3+Arr[i];',
+  '  d:=d/2;',
+  '  c:=c+1;',
+  '  s:=s+''a'';',
+  'end;',
+  'begin',
+  '  Run(nil,0,1,1,'''');',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptCompoundAssign',
+    LinesToStr([
+    'this.Run = function (Arr, i, d, c, s) {',
+    '  Arr[i] *= 2;',
+    '  Arr[i] += i;',
+    '  Arr[i] -= i - 1;',
+    '  Arr[i] %= 3;',
+    '  Arr[i] &= 7;',
+    '  Arr[i] |= 7;',
+    '  Arr[i] ^= 7;',
+    '  Arr[i] <<= 1;',
+    '  Arr[i] >>>= 1;',
+    '  Arr[i] *= 3;',
+    '  Arr[i] += 3;',
+    '  d /= 2;',
+    '  c += 10000;',
+    '  s += "a";',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Run([], 0, 1, 10000, "");',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptCompoundAssign_Paths;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSCompoundAssign}',
+  '',
+  'type',
+  '  TObject = class end;',
+  '  TRec = record x: longint; end;',
+  '  TBird = class',
+  '    Arr: array[1..5] of longint;',
+  '    Recs: array of TRec;',
+  '    Matrix: array of array of longint;',
+  '    Next: TBird;',
+  '    FSize: longint;',
+  '    property Size: longint read FSize write FSize;',
+  '    procedure Run(i: longint);',
+  '  end;',
+  'var',
+  '  Global: array of longint;',
+  'procedure TBird.Run(i: longint);',
+  'begin',
+  '  Arr[i]:=Arr[i]*2;',
+  '  Next.Next.Arr[i]:=Next.Next.Arr[i]*2;',
+  '  Recs[i+1].x:=Recs[i+1].x*2;',
+  '  Matrix[i,3]:=Matrix[i,3]*2;',
+  '  Size:=Size*2;',
+  '  Global[-i]:=Global[-i]*2;',
+  '  with Next do',
+  '    FSize:=FSize*2;',
+  'end;',
+  'begin',
+  '  TBird(nil).Run(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptCompoundAssign_Paths',
+    LinesToStr([
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '  };',
+    '  this.$final = function () {',
+    '  };',
+    '});',
+    'rtl.recNewT(this, "TRec", function () {',
+    '  this.x = 0;',
+    '  this.$eq = function (b) {',
+    '    return this.x === b.x;',
+    '  };',
+    '  this.$assign = function (s) {',
+    '    this.x = s.x;',
+    '    return this;',
+    '  };',
+    '});',
+    'rtl.createClass(this, "TBird", this.TObject, function () {',
+    '  this.$init = function () {',
+    '    $mod.TObject.$init.call(this);',
+    '    this.Arr = rtl.arraySetLength(null, 0, 5);',
+    '    this.Recs = [];',
+    '    this.Matrix = [];',
+    '    this.Next = null;',
+    '    this.FSize = 0;',
+    '  };',
+    '  this.$final = function () {',
+    '    this.Arr = undefined;',
+    '    this.Recs = undefined;',
+    '    this.Matrix = undefined;',
+    '    this.Next = undefined;',
+    '    $mod.TObject.$final.call(this);',
+    '  };',
+    '  this.Run = function (i) {',
+    '    this.Arr[i - 1] *= 2;',
+    '    this.Next.Next.Arr[i - 1] *= 2;',
+    '    this.Recs[i + 1].x *= 2;',
+    '    this.Matrix[i][3] *= 2;',
+    '    this.FSize *= 2;',
+    '    $mod.Global[-i] *= 2;',
+    '    var $with = this.Next;',
+    '    $with.FSize *= 2;',
+    '  };',
+    '});',
+    'this.Global = [];',
+    '']),
+    LinesToStr([
+    'null.Run(1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptCompoundAssign_Keep;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSCompoundAssign}',
+  '',
+  'type',
+  '  TObject = class',
+  '    FSize: longint;',
+  '    Arr: array of longint;',
+  '    function GetSize: longint;',
+  '    procedure SetSize(Value: longint);',
+  '    function GetNext: TObject;',
+  '    property Size: longint read GetSize write SetSize;',
+  '    property Next: TObject read GetNext;',
+  '  end;',
+  'function TObject.GetSize: longint;',
+  'begin',
+  '  Result:=1;',
+  'end;',
+  'procedure TObject.SetSize(Value: longint);',
+  'begin',
+  '  FSize:=Value;',
+  'end;',
+  'function TObject.GetNext: TObject;',
+  'begin',
+  '  Result:=Self;',
+  'end;',
+  'function GetIndex: longint;',
+  'begin',
+  '  Result:=1;',
+  'end;',
+  'procedure Run(o: TObject; i, j: longint; s: string; b: boolean);',
+  'begin',
+  '  o.Arr[GetIndex()]:=o.Arr[GetIndex()]*2;',
+  '  o.Next.FSize:=o.Next.FSize*2;',
+  '  o.Size:=o.Size*2;',
+  '  o.Arr[i]:=o.Arr[j]*2;',
+  '  o.Arr[i]:=5-o.Arr[i];',
+  '  o.Arr[i]:=j*o.Arr[i];',
+  '  o.Arr[i]:=o.Arr[i]+2-j;',
+  '  o.Arr[i]:=o.Arr[i] div 2;',
+  '  s:=''a''+s;',
+  '  b:=b and (i>1);',
+  'end;',
+  'begin',
+  '  Run(TObject(nil),1,2,'''',true);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptCompoundAssign_Keep',
+    LinesToStr([
+    'rtl.createClass(this, "TObject", null, function () {',
+    '  this.$init = function () {',
+    '    this.FSize = 0;',
+    '    this.Arr = [];',
+    '  };',
+    '  this.$final = function () {',
+    '    this.Arr = undefined;',
+    '  };',
+    '  this.GetSize = function () {',
+    '    var Result = 0;',
+    '    Result = 1;',
+    '    return Result;',
+    '  };',
+    '  this.SetSize = function (Value) {',
+    '    this.FSize = Value;',
+    '  };',
+    '  this.GetNext = function () {',
+    '    var Result = null;',
+    '    Result = this;',
+    '    return Result;',
+    '  };',
+    '});',
+    'this.GetIndex = function () {',
+    '  var Result = 0;',
+    '  Result = 1;',
+    '  return Result;',
+    '};',
+    'this.Run = function (o, i, j, s, b) {',
+    '  o.Arr[$mod.GetIndex()] = o.Arr[$mod.GetIndex()] * 2;',
+    '  o.GetNext().FSize = o.GetNext().FSize * 2;',
+    '  o.SetSize(o.GetSize() * 2);',
+    '  o.Arr[i] = o.Arr[j] * 2;',
+    '  o.Arr[i] = 5 - o.Arr[i];',
+    '  o.Arr[i] = j * o.Arr[i];',
+    '  o.Arr[i] = (o.Arr[i] + 2) - j;',
+    '  o.Arr[i] = rtl.trunc(o.Arr[i] / 2);',
+    '  s = "a" + s;',
+    '  b = b && (i > 1);',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Run(null, 1, 2, "", true);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptCompoundAssign_ExternalClass;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSCompoundAssign}',
+  '',
+  '{$modeswitch externalclass}',
+  'type',
+  '  TNode = class external name ''Node''',
+  '    Next: TNode;',
+  '    Value: longint;',
+  '  end;',
+  'procedure Run(Node: TNode);',
+  'begin',
+  '  Node.Value:=Node.Value*2;',
+  '  Node.Next.Value:=Node.Next.Value*2;',
+  'end;',
+  'begin',
+  '  Run(nil);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptCompoundAssign_ExternalClass',
+    LinesToStr([
+    'this.Run = function (Node) {',
+    '  Node.Value *= 2;',
+    '  Node.Next.Value = Node.Next.Value * 2;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Run(null);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptCompoundAssign_RangeCheck;
+begin
+  StartProgram(false);
+  Add([
+  '{$optimization JSCompoundAssign}',
+  '',
+  '{$R+}',
+  'procedure Run(b: byte; d: double);',
+  'begin',
+  '  b:=b+1;',
+  '  d:=d+1;',
+  'end;',
+  'begin',
+  '  Run(1,1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptCompoundAssign_RangeCheck',
+    LinesToStr([
+    'this.Run = function (b, d) {',
+    '  rtl.rc(b, 0, 255);',
+    '  b = rtl.rc(b + 1, 0, 255);',
+    '  d += 1;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Run(1, 1);',
+    '']));
+end;
+
+procedure TTestOptimizations.TestOptCompoundAssign_Off;
+begin
+  Converter.Options:=Converter.Options+[coCompoundAssign];
+  StartProgram(false);
+  Add([
+  '{$optimization JSCompoundAssign-}',
+  '',
+  'procedure Run(i: longint);',
+  'begin',
+  '  i:=i*2;',
+  'end;',
+  'begin',
+  '  Run(1);',
+  '']);
+  ConvertProgram;
+  CheckSource('TestOptCompoundAssign_Off',
+    LinesToStr([
+    'this.Run = function (i) {',
+    '  i = i * 2;',
+    '};',
+    '']),
+    LinesToStr([
+    '$mod.Run(1);',
     '']));
 end;
 

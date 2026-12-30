@@ -199,6 +199,7 @@ type
     procedure TestPC_SkipArrayClone;
     procedure TestPC_OmitConstants;
     procedure TestPC_InitVars;
+    procedure TestPC_CompoundAssign;
     procedure TestPC_SetOfAnonymousEnumType;
     procedure TestPC_ArrayOfAnonymousEnumIndex;
     procedure TestPC_Record;
@@ -2752,6 +2753,24 @@ begin
   '  if i>1 then',
   '    j:=i;',
   '  Result:=j;',
+  'end;',
+  '']);
+  WriteReadUnit;
+end;
+
+procedure TTestPrecompile.TestPC_CompoundAssign;
+begin
+  Converter.Options:=Converter.Options+[coCompoundAssign];
+  StartUnit(false);
+  Add([
+  'interface',
+  'procedure DoIt(a: longint);',
+  'implementation',
+  'var Arr: array of longint;',
+  'procedure DoIt(a: longint);',
+  'begin',
+  '  Arr[a]:=Arr[a]*2;',
+  '  a:=a+1;',
   'end;',
   '']);
   WriteReadUnit;

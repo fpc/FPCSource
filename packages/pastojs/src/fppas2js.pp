@@ -1483,7 +1483,8 @@ type
     coCombineVars, // combine consecutive var statements of a function
     coSkipArrayClone, // do not clone or share arrays that have no other reference
     coOmitConstants, // omit the declaration of constants, that are only used as literals
-    coInitVars // declare a local variable at its first assignment
+    coInitVars, // declare a local variable at its first assignment
+    coCompoundAssign // use "a += b" for "a = a + b"
     );
   TPasToJsConverterOptions = set of TPasToJsConverterOption;
 const
@@ -2255,6 +2256,8 @@ type
     Procedure PrependToStatementList(var St: TJSElement; Add: TJSElement; PosEl: TPasElement);
     // js var
     Procedure CombineVarStatements(St: TJSElement; PosEl: TPasElement); virtual;
+    Function CreateCompoundAssign(El: TPasImplAssign; AssignSt: TJSSimpleAssignStatement;
+      const LeftResolved: TPasResolverResult; AContext: TConvertContext): TJSElement; virtual;
     Function ConvertInitVar(El: TPasImplElement; St: TJSElement; AContext: TConvertContext;
       IsAlwaysRun: boolean): TJSElement; virtual;
     Procedure RemoveStatement(var First, Last: TJSStatementList; St: TJSElement); virtual;
@@ -3305,6 +3308,8 @@ begin
     HandleBoolean(coOmitConstants,true);
   'jsinitvars':
     HandleBoolean(coInitVars,true);
+  'jscompoundassign':
+    HandleBoolean(coCompoundAssign,true);
   else
     DoLog(mtWarning,nWarnIllegalCompilerDirectiveX,sWarnIllegalCompilerDirectiveX,['optimization '+OptName]);
   end;
@@ -26124,6 +26129,10 @@ begin
             end;
           end;
         end;
+      if (aResolver<>nil) and (InlineVar=nil) and (coCompoundAssign in Options)
+          and (Result.ClassType=TJSSimpleAssignStatement) then
+        Result:=CreateCompoundAssign(TPasImplAssign(El),TJSSimpleAssignStatement(Result),
+          AssignContext.LeftResolved,AContext);
       end;
   finally
     if Result=nil then
@@ -28293,6 +28302,145 @@ begin
       end;
     St:=List.B;
     end;
+end;
+
+function TPasToJSConverter.CreateCompoundAssign(El: TPasImplAssign;
+  AssignSt: TJSSimpleAssignStatement; const LeftResolved: TPasResolverResult;
+  AContext: TConvertContext): TJSElement;
+// convert "a = a + b" to "a += b", if evaluating a has no side effects
+// convert "a = 2 * a" to "a *= 2", if a is a number
+
+  function IsSamePath(A, B: TJSElement): boolean;
+  // true if A and B are the same expression without calls
+  var
+    C: TClass;
+    ValA, ValB: TJSValue;
+  begin
+    Result:=false;
+    if (A=nil) or (B=nil) then exit;
+    C:=A.ClassType;
+    if C<>B.ClassType then exit;
+    if C=TJSPrimaryExpressionIdent then
+      Result:=(TJSPrimaryExpressionIdent(A).Name=TJSPrimaryExpressionIdent(B).Name)
+        and (Pos('(',String(TJSPrimaryExpressionIdent(A).Name))<1)
+    else if C=TJSPrimaryExpressionThis then
+      Result:=true
+    else if C=TJSDotMemberExpression then
+      Result:=(TJSDotMemberExpression(A).Name=TJSDotMemberExpression(B).Name)
+        and (Pos('(',String(TJSDotMemberExpression(A).Name))<1)
+        and IsSamePath(TJSDotMemberExpression(A).MExpr,TJSDotMemberExpression(B).MExpr)
+    else if C=TJSBracketMemberExpression then
+      Result:=IsSamePath(TJSBracketMemberExpression(A).MExpr,TJSBracketMemberExpression(B).MExpr)
+        and IsSamePath(TJSBracketMemberExpression(A).Name,TJSBracketMemberExpression(B).Name)
+    else if C=TJSLiteral then
+      begin
+      ValA:=TJSLiteral(A).Value;
+      ValB:=TJSLiteral(B).Value;
+      if (ValA.ValueType<>ValB.ValueType) or (ValA.CustomValue<>ValB.CustomValue) then exit;
+      case ValA.ValueType of
+      jstNumber: Result:=ValA.AsNumber=ValB.AsNumber;
+      jstString: Result:=ValA.AsString=ValB.AsString;
+      end;
+      end
+    else if C.InheritsFrom(TJSAdditiveExpression)
+        or C.InheritsFrom(TJSMultiplicativeExpression) then
+      Result:=IsSamePath(TJSBinary(A).A,TJSBinary(B).A)
+        and IsSamePath(TJSBinary(A).B,TJSBinary(B).B)
+    else if C=TJSUnaryMinusExpression then
+      Result:=IsSamePath(TJSUnary(A).A,TJSUnary(B).A);
+  end;
+
+  function ReadsExternalMember(Expr: TPasExpr; IsTarget: boolean): boolean;
+  // true if Expr reads a member of an external class, except the assigned one
+  var
+    Decl: TPasElement;
+    i: Integer;
+  begin
+    Result:=true;
+    if not IsTarget and (Expr.CustomData is TResolvedReference) then
+      begin
+      Decl:=TResolvedReference(Expr.CustomData).Declaration;
+      if Decl is TPasProperty then
+        Decl:=AContext.Resolver.GetPasPropertyGetter(TPasProperty(Decl));
+      if (Decl<>nil) and (Decl.Parent is TPasClassType)
+          and TPasClassType(Decl.Parent).IsExternal then exit;
+      end;
+    if Expr is TBinaryExpr then
+      begin
+      if ReadsExternalMember(TBinaryExpr(Expr).Left,false)
+          or ReadsExternalMember(TBinaryExpr(Expr).Right,
+               IsTarget and (TBinaryExpr(Expr).OpCode=eopSubIdent)) then exit;
+      end
+    else if Expr is TParamsExpr then
+      begin
+      if ReadsExternalMember(TParamsExpr(Expr).Value,false) then exit;
+      for i:=0 to length(TParamsExpr(Expr).Params)-1 do
+        if ReadsExternalMember(TParamsExpr(Expr).Params[i],false) then exit;
+      end
+    else if Expr is TUnaryExpr then
+      begin
+      if ReadsExternalMember(TUnaryExpr(Expr).Operand,false) then exit;
+      end;
+    Result:=false;
+  end;
+
+var
+  Bin: TJSBinaryExpression;
+  C: TJSAssignStatementClass;
+  Value: TJSElement;
+  IsNumber: Boolean;
+begin
+  Result:=AssignSt;
+  if not (AssignSt.Expr is TJSBinaryExpression) then exit;
+  Bin:=TJSBinaryExpression(AssignSt.Expr);
+  if Bin is TJSAdditiveExpressionPlus then
+    C:=TJSAddEqAssignStatement
+  else if Bin is TJSAdditiveExpressionMinus then
+    C:=TJSSubEqAssignStatement
+  else if Bin is TJSMultiplicativeExpressionMul then
+    C:=TJSMulEqAssignStatement
+  else if Bin is TJSMultiplicativeExpressionDiv then
+    C:=TJSDivEqAssignStatement
+  else if Bin is TJSMultiplicativeExpressionMod then
+    C:=TJSModEqAssignStatement
+  else if Bin is TJSBitwiseAndExpression then
+    C:=TJSANDEqAssignStatement
+  else if Bin is TJSBitwiseOrExpression then
+    C:=TJSOREqAssignStatement
+  else if Bin is TJSBitwiseXOrExpression then
+    C:=TJSXOREqAssignStatement
+  else if Bin is TJSLShiftExpression then
+    C:=TJSLShiftEqAssignStatement
+  else if Bin is TJSRShiftExpression then
+    C:=TJSRShiftEqAssignStatement
+  else if Bin is TJSURShiftExpression then
+    C:=TJSURShiftEqAssignStatement
+  else
+    exit;
+
+  IsNumber:=LeftResolved.BaseType in (btAllJSInteger+btAllJSFloats+[btCurrency]);
+  if IsSamePath(AssignSt.LHS,Bin.A) then
+    Value:=Bin.B
+  else if IsNumber and (Bin.A is TJSLiteral)
+      and (TJSLiteral(Bin.A).Value.ValueType=jstNumber)
+      and ((C=TJSAddEqAssignStatement) or (C=TJSMulEqAssignStatement)
+        or (C=TJSANDEqAssignStatement) or (C=TJSOREqAssignStatement)
+        or (C=TJSXOREqAssignStatement))
+      and IsSamePath(AssignSt.LHS,Bin.B) then
+    Value:=Bin.A
+  else
+    exit;
+  if ReadsExternalMember(El.Left,true) then exit;
+
+  Result:=TJSElement(CreateElement(C,El));
+  TJSAssignStatement(Result).LHS:=AssignSt.LHS;
+  TJSAssignStatement(Result).Expr:=Value;
+  AssignSt.LHS:=nil;
+  if Value=Bin.A then
+    Bin.A:=nil
+  else
+    Bin.B:=nil;
+  AssignSt.Free;
 end;
 
 function TPasToJSConverter.ConvertInitVar(El: TPasImplElement; St: TJSElement;

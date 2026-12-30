@@ -172,6 +172,7 @@ type
     coSkipArrayClone, // -O1
     coOmitConstants, // -O1
     coInitVars, // -O1
+    coCompoundAssign, // -O1
     // source map
     coSourceMapCreate,
     coSourceMapInclude,
@@ -196,11 +197,11 @@ const
   DefaultResourceMode = rmHTML;
 
   coShowAll = [coShowErrors..coShowDebug];
-  coAllOptimizations = [coEnumValuesAsNumbers..coInitVars];
+  coAllOptimizations = [coEnumValuesAsNumbers..coCompoundAssign];
   coO0 = [coKeepNotUsedPrivates,coKeepNotUsedDeclarationsWPO];
   coO1 = [coEnumValuesAsNumbers,coSetShortcuts,coInlineRefIndex,coFoldConstants,
     coDirectReturn,coShareSets,coShareRefs,coCombineVars,coSkipArrayClone,
-    coOmitConstants,coInitVars];
+    coOmitConstants,coInitVars,coCompoundAssign];
   coO2 = coO1+[coShortRefGlobals
     {$IFDEF EnableObfuscateIdentifiers},coObfuscateLocalIdentifiers{$ENDIF}];
 
@@ -248,6 +249,7 @@ const
     'Do not clone arrays that have no other reference',
     'Omit constants that are only used as literals',
     'Declare local variables at their first assignment',
+    'Use compound assignment operators',
     'Create source map',
     'Include Pascal sources in source map',
     'Do not shorten filenames in source map',
@@ -1146,6 +1148,8 @@ begin
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coOmitConstants);
   if coInitVars in Compiler.Options then
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coInitVars);
+  if coCompoundAssign in Compiler.Options then
+    Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coCompoundAssign);
 
   if coLowerCase in Compiler.Options then
     Include(Result,{$IFDEF FPC_DOTTEDUNITS}Pas2Js.Compiler.Transpiler{$ELSE}fppas2js{$ENDIF}.coLowerCase)
@@ -3902,6 +3906,7 @@ begin
         Log.LogPlain('SkipArrayClone');
         Log.LogPlain('OmitConstants');
         Log.LogPlain('InitVars');
+        Log.LogPlain('CompoundAssign');
       end;
     't':
       // write list of supported targets
@@ -3967,6 +3972,7 @@ begin
      'skiparrayclone': SetOption(coSkipArrayClone,Enable);
      'omitconstants': SetOption(coOmitConstants,Enable);
      'initvars': SetOption(coInitVars,Enable);
+     'compoundassign': SetOption(coCompoundAssign,Enable);
     else
       Log.LogMsgIgnoreFilter(nUnknownOptimizationOption,[QuoteStr(aValue)]);
     end;
@@ -5010,6 +5016,7 @@ begin
   w('      -OoSkipArrayClone[-]: Do not clone arrays that have no other reference, e.g. a returned local array. Default in -O1.');
   w('      -OoOmitConstants[-]: Omit constants that are only used as literals. Constants visible to other units are only omitted with -Jc. Default in -O1.');
   w('      -OoInitVars[-]: Declare a local variable at its first assignment, if it has no earlier use. Default in -O1.');
+  w('      -OoCompoundAssign[-]: Use compound assignments, a += b instead of a = a + b. Default in -O1.');
   {$IFDEF EnableObfuscateIdentifiers}
   w('      -OoObfuscateLocalIdentifiers[-]: Use auto generated names for private and local Pascal identifiers. Default enabled in -O2');
   {$ENDIF}
@@ -5254,6 +5261,7 @@ begin
   Log.LogPlain('  SkipArrayClone');
   Log.LogPlain('  OmitConstants');
   Log.LogPlain('  InitVars');
+  Log.LogPlain('  CompoundAssign');
   Log.LogLn;
   Log.LogPlain('Supported Whole Program Optimizations:');
   Log.LogPlain('  RemoveNotUsedDeclarations');
