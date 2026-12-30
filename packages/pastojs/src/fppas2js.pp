@@ -26163,9 +26163,9 @@ begin
               JS:=ConvertExpression(SubParams.Params[i],ParentContext);
               Call.AddArg(JS);
               end;
+            Result:=Call;
             if AssignContext.Resolver.IsManagedJSType(AssignContext.LeftResolved.LoTypeEl) then
               Result:=CreateIntfRef(Result,AssignContext,El);
-            Result:=Call;
           finally
             if Result=nil then
               Call.Free;

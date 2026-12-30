@@ -796,7 +796,10 @@ var rtl = {
   setIntfP: function(path,name,value,skipAddRef){
     var old = path[name];
     //console.log('rtl.setIntfP path='+path+' name='+name+' old="'+(old?old.$name:'null')+'" value="'+(value?value.$name:'null')+'"');
-    if (old === value) return;
+    if (old === value){
+      if (skipAddRef && (old !== null)) old._Release(); // value has an AddRef
+      return;
+    }
     if (old !== null){
       path[name]=null;
       old._Release();
@@ -1151,10 +1154,14 @@ var rtl = {
   },
 
   arrayPush: function(type,a){
+    // type: see rtl.arrayClone
+    // type R: the result has an AddRef for the caller
     if(a===null){
       a=(type==='R') ? rtl.arrayManaged(1) : [];
     } else if (a.$pas2jsrefcnt>1){
       a=rtl.arrayCopy(type,a,0,a.length);
+    } else if (type==='R'){
+      a._AddRef(); // same array: the caller releases the old reference
     }
     rtl.arrayClone(type,arguments,2,arguments.length,a,a.length);
     return a;

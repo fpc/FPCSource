@@ -792,6 +792,7 @@ type
     Procedure TestClassInterface_COM_ForInterfaceInObject;
     Procedure TestClassInterface_COM_ArrayOfIntf_AssignVar;
     Procedure TestClassInterface_COM_ArrayOfIntf_AssignPlus;
+    Procedure TestClassInterface_COM_ArrayOfIntf_AssignConcat;
     Procedure TestClassInterface_COM_ArrayOfIntf_AssignArg;
     Procedure TestClassInterface_COM_ArrayOfIntf_InitFail;
     Procedure TestClassInterface_COM_ArrayOfIntf_FunctionResult;
@@ -25793,6 +25794,45 @@ begin
     '    a = rtl.setIntfL(a, rtl.arrayConcat("R", $ir.ref(2, rtl.arrayManaged(1, 2, [i])), a), true);',
     '  } finally {',
     '    $ir.free();',
+    '    rtl._Release(a);',
+    '  };',
+    '};',
+    '']),
+    LinesToStr([ // $mod.$main
+    '']));
+end;
+
+procedure TTestModule.TestClassInterface_COM_ArrayOfIntf_AssignConcat;
+begin
+  StartProgram(false);
+  Add([
+  '{$interfaces com}',
+  'type',
+  '  IUnknown = interface end;',
+  '  TArr = array of IUnknown;',
+  'var g: TArr;',
+  'procedure Run;',
+  'var',
+  '  i: IUnknown;',
+  '  a: TArr;',
+  'begin',
+  '  a:=Concat(a,[i]);',
+  '  g:=Concat(g,[i]);',
+  'end;',
+  'begin',
+  '']);
+  ConvertProgram;
+  CheckSource('TestClassInterface_COM_ArrayOfIntf_AssignConcat',
+    LinesToStr([ // statements
+    'rtl.createInterface(this, "IUnknown", "{B92D5841-758A-322B-B800-000000000000}", [], null);',
+    'this.g = null;',
+    'this.Run = function () {',
+    '  var i = null;',
+    '  var a = null;',
+    '  try {',
+    '    a = rtl.setIntfL(a, rtl.arrayPush("R", a, i), true);',
+    '    rtl.setIntfP($mod, "g", rtl.arrayPush("R", $mod.g, i), true);',
+    '  } finally {',
     '    rtl._Release(a);',
     '  };',
     '};',
