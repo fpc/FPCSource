@@ -60,8 +60,10 @@ tbs..............Tests for other bugs, added by the fpc core team
                    (success in compilation) Digits in filename is a serial no
 tbf..............Tests for other bugs, added by the fpc core team
                    (fail compile) Digits in filename is a serial no
-../rtl/tests.....Unit tests for the RTL, based on punit. The test units (ut*.pp)
-                   are combined in the program testrtl
+../rtl/tests.....Unit tests for the RTL, based on punit. There is one program
+                   (test*.pp) per RTL unit, which combines the test units
+                   (ut*.pp) for it. The program rtltest contains all of them,
+                   it is not run by the test suite
 units............Helper units for doing the tests
 utils............Utilities for processing tests
 

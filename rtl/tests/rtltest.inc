@@ -1,0 +1,58 @@
+{ Main program for the RTL unit tests, included after the program clause.
+  TEST_<unit> selects the tests of an RTL unit, TEST_ALL selects all tests. }
+
+{$mode objfpc}{$H+}
+
+{$IFDEF FPC_DOTTEDUNITS}
+uses
+  {$IFDEF UNIX}
+  UnixApi.CThreads, {$IFDEF DARWIN}IosApi.Iosxwstr{$ELSE}UnixApi.CWString{$ENDIF},
+  {$ENDIF}
+  System.SysUtils, System.PUnit,
+{$ELSE FPC_DOTTEDUNITS}
+uses
+  {$IFDEF UNIX}
+  cthreads, {$IFDEF DARWIN}iosxwstr{$ELSE}cwstring{$ENDIF},
+  {$ENDIF}
+  SysUtils, punit,
+{$ENDIF FPC_DOTTEDUNITS}
+{$IF DEFINED(TEST_SYSUTILS) or DEFINED(TEST_ALL)}
+  {$IF DEFINED(WIN32) or DEFINED(WIN64)}utsyswin, {$ENDIF}
+  utsysutils, utstrtotime, utstrcmp, utastrcmp, utwstrcmp, utuplow,
+  utunifile, utsysstr, utsystext, utdatetime, utstrtoint, utexcept,
+  utmarshal, utstrtobool, utstrtofloat, utscanf, utrwsync, utformat,
+  utfloattostr, utfilename, utffirst, utfile, utfexpand, utexpfncase,
+  utextractquote, utexec, utbytesof, utdirex, utencoding, utencodingerr,
+  utsyshelpers, utstringhelp, utstringbuild, utustringbuild,
+{$ENDIF}
+{$IF DEFINED(TEST_DOS) or DEFINED(TEST_ALL)}
+  utfattr, utenv, utdfexp, utfsearch, utverify,
+{$ENDIF}
+{$IF DEFINED(TEST_CLASSES) or DEFINED(TEST_ALL)}
+  utclasses,
+{$ENDIF}
+{$IF DEFINED(TEST_STRINGS) or DEFINED(TEST_ALL)}
+  utstrcopy, utstrings1,
+{$ENDIF}
+{$IF DEFINED(TEST_MATH) or DEFINED(TEST_ALL)}
+  utmath,
+{$ENDIF}
+{$IF DEFINED(TEST_TYPES) or DEFINED(TEST_ALL)}
+  uttypes,
+{$ENDIF}
+{$IF DEFINED(TEST_TYPINFO) or DEFINED(TEST_ALL)}
+  uttypinfo, utattrs, utcrtti10, utcrtti11, utcrtti12, utcrtti13, utcrtti14,
+{$ENDIF}
+{$IF DEFINED(TEST_FGL) or DEFINED(TEST_ALL)}
+  utfgl,
+{$ENDIF}
+{$IF DEFINED(TEST_SYSTEM) or DEFINED(TEST_ALL)}
+  utcmonitor,
+{$ENDIF}
+  utrtl;
+
+begin
+  SetTimeHook(@Now);
+  StopOnFailure:=True;
+  RunAllSysTests;
+end.
